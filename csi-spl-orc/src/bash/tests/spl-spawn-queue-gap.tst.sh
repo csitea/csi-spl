@@ -173,7 +173,8 @@ echo "${LAUNCH_ID:-c-281} %42"
 STUB
 chmod +x "$T/bin/launch"
 # the archive read (SPL-4955, SPL-5671) and the pause read (spec 179): every topic live unless a case says otherwise
-printf '#!/usr/bin/env bash\necho "{\\"lanes\\":[]}"\n' >"$T/bin/archived-live"; chmod +x "$T/bin/archived-live"
+# shellcheck disable=SC2016 # expanded by the stub, not here
+printf '#!/usr/bin/env bash\ncase "$1" in ????????) echo "{\\"lanes\\":[],\\"topic\\":\\"$1-0000-4000-8000-000000000000\\"}";; *) echo "{\\"lanes\\":[]}";; esac\n' >"$T/bin/archived-live"; chmod +x "$T/bin/archived-live"
 # shellcheck disable=SC2016 # expanded by the stub, not here
 printf '#!/usr/bin/env bash\necho "${WINDOWS:-12}"\n' >"$T/bin/windows"; chmod +x "$T/bin/windows"
 # shellcheck disable=SC2016 # expanded by the stub, not here
@@ -201,7 +202,7 @@ menv() {
     "SPAWN_SHARE_BANDS={\"refactor\": [20, 30], \"bug\": [20, 30], \"feature\": [40, 100]}" "RHYTHM_NOW=2026-01-15T12:00Z" \
     "TOKEN_BURN_STATE_DIR=$T/burn" "SPAWN_PLACE_BURN_CMD=$T/bin/burn" "BURN_JSON=$T/burn.json" \
     "SPAWN_PLACE_ARCHIVED_CMD=$T/bin/archived-live" "SPAWN_PLACE_PAUSED_CMD=$T/bin/archived-live" \
-    "SPOOL_AGENT_HOME=$T/agent-home" \
+    "SPOOL_AGENT_HOME=$T/agent-home" "SPAWN_ISSUE=SPL-1" \
     "SPAWN_PLACE_BOXES=sat,box-b,lab-deb-box,bx1,bx2,bx3,bx4,bx5"  # the boxes a hand pin may name (SPL-7944): lease.conf here lists none
 }
 on() {  # <machine> <action> [env...]
@@ -247,7 +248,7 @@ if [[ "$(jq -r .state <<<"$(hubrow "$A2")")" == open ]] &&
    grep -q "FATAL ask not queued: no issue without an epic and a git spec (owner HUM-10, t1 7a98c2d1 msg 5863d0d6): no spec folder named" <<<"$out"; then
   pass "enqueue: a placed brief with no spec and no epic is not queued, one FATAL line says what to add (control: hub-pg-split's brief names both and queued above)"
 else fail "no-spec enqueue: $out | $(hubrow "$A2")"; fi
-on pc do_spl_spawn_enqueue ASK_ID="$A2" SPAWN_CLASS=bug >/dev/null 2>&1
+on pc do_spl_spawn_enqueue ASK_DISCUSSION=7c0de153-0000-4000-8000-000000003170 ASK_ID="$A2" SPAWN_CLASS=bug >/dev/null 2>&1
 if grep -q "^c-001 c-002@sat note dispatch-c9beaa77-x queued, position 2 of 2," "$T/send.log"; then
   pass "enqueue: the second request is position 2 of 2, told on its own task, another box's sender as <ID>@<box>"
 else fail "second enqueue: $(sends)"; fi
@@ -310,7 +311,7 @@ put "$S2" c-002@box-desk dispatch-c9beaa77-cr "SPAWN REQUEST cron enqueue"
 : >"$T/send.log"
 for c in "$S1 4102 c-003 seat-3 s3" "$S2 302 c-001 cron cr"; do
   read -r n pid want what tk <<<"$c"
-  out="$(on pc do_spl_spawn_enqueue ASK_ID="$n" SPAWN_CLASS=bug SPOOL_FROM_GUARD_PROC="$P8" SPOOL_FROM_GUARD_PID="$pid" \
+  out="$(on pc do_spl_spawn_enqueue ASK_DISCUSSION=7c0de153-0000-4000-8000-000000003170 ASK_ID="$n" SPAWN_CLASS=bug SPOOL_FROM_GUARD_PROC="$P8" SPOOL_FROM_GUARD_PID="$pid" \
     PATH="$T/tmux8125:$PATH" 2>&1)"; rc=$?
   if (( rc == 0 )) && grep -q "^$want c-002 note dispatch-c9beaa77-$tk queued, position" "$T/send.log"; then
     pass "SPL-8125: a $what caller with no ASK_BY and no SPOOL_AGENT_ID sends its 'queued, position' note as $want"
@@ -542,7 +543,7 @@ rm -rf "$HB"
 # 6. no placement: handed to the holder, one at a time, the lock, placed by hand ------
 : >"$T/send.log"
 put "$A4" c-002@box-desk dispatch-c9beaa77-z "SPAWN REQUEST perf5"
-on pc do_spl_spawn_enqueue ASK_ID="$A4" SPAWN_CLASS=bug >/dev/null 2>&1
+on pc do_spl_spawn_enqueue ASK_DISCUSSION=7c0de153-0000-4000-8000-000000003170 ASK_ID="$A4" SPAWN_CLASS=bug >/dev/null 2>&1
 : >"$T/send.log"
 out="$(on pc do_spl_spawn_place 2>&1)"
 if [[ "$(jq -r .state <<<"$(hubrow "$A2")")" == acked ]] &&

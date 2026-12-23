@@ -124,7 +124,7 @@ do_spl_reflection_gather() {
     echo "PLAN reflection: would queue reflection-$night (refactor, specs_and_docs) with this brief:"
     cat "$brief"
   else
-    spl_reflection_queue "$night" "$brief" "$root" || rc=1
+    spl_reflection_queue "$night" "$brief" "$root" "$disc" || rc=1
   fi
   rm -f "$brief"
   ((rc == 0)) || return 1
@@ -726,7 +726,7 @@ spl_reflection_ask_id() {
   printf '%s-%s-5%s-a%s-%s' "${h:0:8}" "${h:8:4}" "${h:13:3}" "${h:17:3}" "${h:20:12}"
 }
 
-# spl_reflection_queue <night> <brief> <root>: the brief file, the ask, the enqueue.
+# spl_reflection_queue <night> <brief> <root> <discussion>: the brief file, the ask, the enqueue.
 # The brief is written 0660 like the other briefs: its source is a 0600 mktemp
 # file, and the placer reads it as another user of the group (SPL-5826).
 spl_reflection_queue() {
@@ -739,9 +739,9 @@ spl_reflection_queue() {
   id="$(spl_reflection_ask_id "$night")"
   from="$(spl_spawn_place_dispatch)"; from="${from:-$(spl_asks_holder)}"
   out="$(spl_asks_hub put --fleet "$LANE_FLEET" --id "$id" --kind task --role orch --from "$from" \
-    --topic "$slug" --summary "REFLECTION night of $night (refactor, specs_and_docs): the day's review page and at most 3 rows" 2>&1)" ||
+    --topic "$slug" ${4:+--discussion "$4"} --summary "REFLECTION night of $night (refactor, specs_and_docs): the day's review page and at most 3 rows" 2>&1)" ||
     { do_log "WARN reflection: the hub did not take the ask: $(tail -1 <<<"$out" | cut -c1-200)"; return 1; }
   ASK_ID="$id" SPAWN_CLASS=refactor SPAWN_KIND=specs_and_docs SPAWN_PLACE="$vendor:$slug" ASK_BY="$(spl_asks_holder)" \
-    SPAWN_URGENT=0 SPAWN_BYPASS='' do_spl_spawn_enqueue || { do_log "WARN reflection: the enqueue of $slug failed"; return 1; }
+    ASK_DISCUSSION="${4:-}" SPAWN_URGENT=0 SPAWN_BYPASS='' do_spl_spawn_enqueue || { do_log "WARN reflection: the enqueue of $slug failed"; return 1; }
   echo "OK reflection: queued $slug as $vendor:$slug, ask ${id:0:8}"
 }

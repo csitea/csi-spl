@@ -9,10 +9,15 @@
 # @description seats (001-003, lease.conf ids) name neither by design and are
 # @description left out, and so is a row whose agent has no pane on this box:
 # @description a write would bump updated_at and bring a dead lane back onto
-# @description the page (spec 153 3.2). Prints every row it looks at before and after, then
+# @description the page (spec 153 3.2). A lane with a pane here and no live row
+# @description of its own at all (SPL-7785: its put never landed, or an older
+# @description lane of the id wrote done over it) gets one when its files name
+# @description both (SPL-9316), unless its done row is younger than
+# @description LANE_DONE_GRACE_S: that window is closing. Prints every row it looks at before and after, then
 # @description the counts. A dry run unless DRY_RUN=0, which writes each
 # @description filled row with all its other fields kept (do_spl_lane_put).
 # @param DRY_RUN (optional) - 1 (default) prints only; 0 writes the filled rows
+# @param LANE_DONE_GRACE_S (optional) - default 900, as the lane map's window rows
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
 # @param LANE_BACKFILL_LIVE_IDS (optional) - the ids with a pane, space-separated; default read from tmux (spool_pane_of)
 # @param LANE_FLEET LANE_ENV LANE_TENANT LANE_DESK_BOX LANE_BOX LANE_HUB_CMD (optional) - as do_spl_lane_map
@@ -37,13 +42,14 @@ do_spl_lane_backfill_links() {
   [[ -n "${LANE_BACKFILL_LIVE_IDS+x}" ]] || SPOOL_ENV_NO_BINS=1 spool_env_resolve
   [[ "$LANE_MODE" == hub ]] || { do_log "FATAL no fleet (LANE_FLEET / LEASE_FLEET in lease.conf): no hub lane rows to fill"; return 1; }
   rows="$(spl_lane_hub --fleet "$LANE_FLEET" 2>&1)" || { do_log "FATAL the hub lane map did not answer: $(tail -1 <<<"$rows")"; return 2; }
-  rows="$(jq -c --arg b "$LANE_BOX" '.lanes[]? | select(.agent_box == $b and .state == "live")' <<<"$rows" 2>/dev/null)"
+  rows="$(jq -c --arg b "$LANE_BOX" '.lanes[]? | select(.agent_box == $b and .state == "live")' <<<"$rows" 2>/dev/null
+    lane_backfill_window_only "$rows")"
   while IFS= read -r row; do
     [[ -n "$row" ]] || continue
     id="$(jq -r .agent_id <<<"$row")"
     [[ "$id" =~ ^[acgmq]-[0-9]{3}$ ]] || continue
     lane_backfill_role_seat "$id" && continue
-    topic="$(jq -r '.topic // ""' <<<"$row")" issue="$(jq -r '.issue_key // ""' <<<"$row")"
+    topic="$(jq -r '.topic // "" | if . == "unknown" then "" else . end' <<<"$row")" issue="$(jq -r '.issue_key // "" | if . == "unknown" then "" else . end' <<<"$row")"
     [[ -n "$topic" && -n "$issue" ]] && continue
     lane_backfill_has_pane "$id" || { nopane=$((nopane + 1)); continue; }
     seen=$((seen + 1)) before=$((before + 1))
@@ -57,6 +63,8 @@ do_spl_lane_backfill_links() {
     printf 'AFTER  %s@%s topic=%s issue=%s\n' "$id" "$LANE_BOX" "${t:--}" "${i:--}"
     [[ -n "$t" && -n "$i" ]] || after=$((after + 1))
     [[ "$t" == "$topic" && "$i" == "$issue" ]] && continue
+    # a row the hub does not hold yet takes both or is refused (rdb 0264)
+    [[ -n "$t" && -n "$i" ]] || ! jq -e '.window_only' >/dev/null <<<"$row" || continue
     filled=$((filled + 1))
     [[ "$dry" == 1 ]] && continue
     LANE_AGENT="$id" LANE_STATE=live LANE_TOPIC="$t" LANE_ISSUE="$i" LANE_ORIGIN_ISSUE="$(jq -r '.origin_issue // ""' <<<"$row")" \
@@ -69,6 +77,28 @@ do_spl_lane_backfill_links() {
   [[ "$dry" == 1 ]] && do_log "INFO DRY_RUN=1: nothing written; DRY_RUN=0 writes the $filled filled row(s)"
   (( failed == 0 )) || return 2
   return 0
+}
+
+# lane_backfill_window_only HUB-ANSWER: one row per lane with a pane on this
+# box and no live hub row of <id>@<this box>: repo and branch of its worktree
+# (registry.tsv), scope of its brief's first heading, no topic and no issue
+# (the caller fills them).
+lane_backfill_window_only() {
+  local ids id wt br repo scope root="${SPOOL_ROOT:-/var/spool-hub}" grace="${LANE_DONE_GRACE_S:-900}"
+  if [[ -n "${LANE_BACKFILL_LIVE_IDS+x}" ]]; then ids="$LANE_BACKFILL_LIVE_IDS"; else ids="$(spl_lane_live_here | jq -r '.[]?' 2>/dev/null)"; fi
+  for id in $ids; do
+    jq -e --arg i "$id" --arg b "$LANE_BOX" --argjson g "$grace" '[.lanes[]? | select(.agent_id == $i and .agent_box == $b)
+      | select(.state == "live" or ((.updated_at // "" | sub("\\.[0-9]+"; "") | fromdateiso8601? // now) > now - $g))] | length == 0' <<<"$1" >/dev/null 2>&1 || continue
+    wt="$(awk -F'\t' -v i="$id" '$1 == i {w = $4} END {print w}' "$root/registry.tsv" 2>/dev/null)" br="" repo=""
+    if [[ -d "$wt" ]]; then
+      br="$(git -c safe.directory='*' -C "$wt" rev-parse --abbrev-ref HEAD 2>/dev/null)"
+      repo="$(git -c safe.directory='*' -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
+      repo="${repo%/.git}" repo="${repo##*/}"
+    fi
+    scope="$(grep -m1 -E '^#+ ' "$root/$id/lifetime/brief.md" 2>/dev/null | sed -E 's/^#+ +//; s/^Brief: *//')"
+    jq -nc --arg i "$id" --arg b "$LANE_BOX" --arg r "$repo" --arg br "$br" --arg s "$scope" \
+      '{agent_id: $i, agent_box: $b, state: "live", repo: $r, branch: $br, scope: $s, files: [], topic: "", issue_key: "", window_only: true}'
+  done
 }
 
 # lane_backfill_role_seat ID: a role seat (001-003 in any letter, or an id the

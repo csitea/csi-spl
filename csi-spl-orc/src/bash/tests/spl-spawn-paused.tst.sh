@@ -152,7 +152,8 @@ echo "$*" >>"$LAUNCH_LOG"
 echo "${LAUNCH_ID:-c-281} %42"
 STUB
 chmod +x "$T/bin/launch"
-printf '#!/usr/bin/env bash\necho "{\\"lanes\\":[]}"\n' >"$T/bin/archived-live"; chmod +x "$T/bin/archived-live"
+# shellcheck disable=SC2016 # expanded by the stub, not here
+printf '#!/usr/bin/env bash\ncase "$1" in ????????) echo "{\\"lanes\\":[],\\"topic\\":\\"$1-0000-4000-8000-000000000000\\"}";; *) echo "{\\"lanes\\":[]}";; esac\n' >"$T/bin/archived-live"; chmod +x "$T/bin/archived-live"
 # the pause read (spec 179 row B2, `spool lane --paused --topic <t>`): paused
 # for a topic one of PAUSED's prefixes starts (or that starts one of them),
 # PAUSED_FAIL=1 = an older binary's flag error, PAUSED_FAIL_ON=<prefix> = a
@@ -273,7 +274,7 @@ grep -q ' live1' "$T/launch.log" && [[ "$(jq -r .reason <<<"$(hubrow "$L1")")" =
 grep -qP "^$P1\t[0-9]+\ttopic aaaaaaaa paused by HUM-10 since 2026-11-30T08:00:00Z$" <<<"$(waits)" &&
   grep -q "INFO hold: ask ${P1:0:8}: topic aaaaaaaa paused by HUM-10 since 2026-11-30T08:00:00Z; it stays queued, never declined" <<<"$out" &&
   pass "2 its .place.wait line and one INFO line name the pause" || fail "2 wait line: $(waits) | $out"
-n="$(grep -c '^aaaaaaaa$' "$T/paused.log")"
+n="$(grep -c '^aaaaaaaa-0000-4000-8000-000000000000$' "$T/paused.log")"
 (( n == 1 )) && pass "2 one pause read of the topic of the two held rows in the tick ($n)" || fail "2 reads of aaaaaaaa: $n | $(cat "$T/paused.log")"
 out="$(on do_spl_spawn_queue PAUSED=aaaaaaaa SPAWN_QUEUE_SHARE=0 2>&1)"
 grep -q "^WAIT ${P1:0:8} topic aaaaaaaa paused by HUM-10 since 2026-11-30T08:00:00Z (as of " <<<"$out" && [[ "$(grep -c "^WAIT ${P1:0:8}" <<<"$out")" == 1 ]] &&
@@ -291,7 +292,7 @@ enq "$E1" p4 >/dev/null 2>&1
 : >"$T/paused.log"
 out="$(tick PAUSED_FAIL=1 LAUNCH_ID=c-809 2>&1)"
 # the hold pass reads aaaaaaaa once and stops; the take re-reads the head's topic afresh
-[[ "$(paste -sd' ' "$T/paused.log")" == "aaaaaaaa aaaaaaaa" && "$(grep -c 'could not be read: placed as before, no other topic read this pass' <<<"$out")" == 2 ]] &&
+[[ "$(paste -sd' ' "$T/paused.log")" == "aaaaaaaa-0000-4000-8000-000000000000 aaaaaaaa-0000-4000-8000-000000000000" && "$(grep -c 'could not be read: placed as before, no other topic read this pass' <<<"$out")" == 2 ]] &&
   pass "2 a hub that does not answer: the hold pass stops at its first failed read (topic eeeeeeee of the row behind is never read), the take re-reads only the head, every topic counts as live" ||
   fail "2 failed reads: $(cat "$T/paused.log") | $out"
 : >"$T/paused.log"

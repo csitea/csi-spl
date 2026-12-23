@@ -3410,7 +3410,7 @@ spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN] [TRIED]
     return 0
   fi
   (( rc != 0 )) || { spl_spawn_place_unread "$holder" "$id" "$3" "$4" "$out"; return 0; }
-  (( rc != 16 )) || { do_log "INFO ask ${id:0:8}: not launched, $(sed -n 's/^spawn-window: REFUSED [^:]*: //p' <<<"$out" | tail -1)"; return 0; }  # SPL-7233: another placer has it
+  ! spl_spawn_place_not_launched "$holder" "$2" "$rc" "$out" || return 0  # SPL-7233, SPL-9316: no retry
   ! nxt="$(BOX_PICK_REVIEW_SEAT="$seat" spl_spawn_place_review_next "$5" "$3" "$rc" "$out" "${7:-}" "$2" "${6:-}")" || { spl_spawn_place_launch "$1" "$2" "${nxt%%$'\t'*}" "$4" "$5" "${nxt#*$'\t'}" "${7:-} $3"; return $?; }  # SPL-8301: the next vendor of the precedence
   spl_spawn_q_op queue "$id" "$holder" >/dev/null
   if (( rc == 10 )); then
@@ -3434,6 +3434,17 @@ spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN] [TRIED]
   fi
   spl_spawn_place_stopped_note "$id" "$out"; do_log "WARN ask ${id:0:8}: the launch of $3:$4 failed (exit $rc): back in line"
   spl_spawn_q_send "$holder" "$holder" blocker spawn-queue "**SPAWN QUEUE: the launch of ask ${id:0:8} ($3:$4) failed** (spawn-window exit $rc); it is back at position 1 and the placer retries it in ${SPAWN_PLACE_GAP_MIN:-10} min. Last lines: $(tail -3 <<<"$out" | tr '\n' ' ' | cut -c1-400)" || true
+}
+
+# 4a, the two refusals a retry does not change: 0 when RC is one of them, the
+# row dealt with. 16 (SPL-7233): another placer has it. 20 (SPL-9316): the lane
+# has no live discussion or no issue; the holder gets the row with the reason.
+spl_spawn_place_not_launched() {  # HOLDER ROW RC OUT
+  local why
+  (( $3 == 16 || $3 == 20 )) || return 1
+  why="$(sed -n 's/^spawn-window: REFUSED [^:]*: //p' <<<"$4" | tail -1)"
+  if (( $3 == 16 )); then do_log "INFO ask $(jq -r '.ask_id[0:8]' <<<"$2"): not launched, $why"; return 0; fi
+  spl_spawn_place_hand "$1" "$2" "lane refused, ${why%; nothing was spawned}"
 }
 
 # 4a, exit 11 of a spawn request: spawn-window stopped the START FAIL session

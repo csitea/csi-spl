@@ -505,8 +505,8 @@ jobs:
   # its own job beside hub-suite (spec 133 r28). Same runner, temp dir, Go
   # and fail-fast as hub-suite; a skipped gate still fails the job.
   # STORE, AUTH OR RDB ONLY (SPL-9085): on a push whose files since the last
-  # green run of this job touch no store, auth or rdb path (the rule of local
-  # PRE_PUSH_TIER=auto, _PP_AUTO_FULL_PATHS in check-pre-push.func.sh, reused
+  # green run of this job touch no store, auth or rdb path (the rule of the
+  # local api-pg gate part, _PP_PG_PATHS in check-pre-push.func.sh, reused
   # by csi-spl-iac/src/bash/scripts/ci-hub-pg-need.sh) nor its own inputs
   # (this file, go.mod / go.sum, csi-spl-api/src/bash), classify says
   # run_hub_pg=false and this job is SKIPPED, honestly: wf 20's pg leg then

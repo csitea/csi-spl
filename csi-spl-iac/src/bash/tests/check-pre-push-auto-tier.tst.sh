@@ -1,25 +1,23 @@
 #!/usr/bin/env bash
 #------------------------------------------------------------------------------
 # Purpose: spec 206 F1 row R01 (SPL-7810), "gate a change once", the gate half.
-#   PRE_PUSH_TIER=auto picks the full tier only for a change that touches
-#   csi-spl-rdb/, the hub store or the auth package; PRE_PUSH_REF=review keeps
-#   only the seconds-cheap correctness parts (PRE_PUSH_REVIEW_PARTS), never a
-#   heavy gate-slot part; every PART line carries ref= and lane=.
-#   1. auto + a migration change            -> tier=full (RED on master: auto refused)
-#   1b. PRE_PUSH_REF=master + auto + a migration -> tier=fast (SPL-7958: a land
-#      runs the quick tests, CI the rest); PRE_PUSH_TIER=full still full
-#   2. auto + a hub store change            -> tier=full
-#   3. auto + an auth package change        -> tier=full
-#   4. auto + an orc-only change            -> tier=fast
-#   5. auto + an unknown base ref           -> tier=full (never a silent fast)
-#   5b. auto + a store change on a branch with NO merge base with the base
-#      -> tier=full; _pp_changed rc 1, never an empty "touches nothing" list
-#      (R7 W1, RED on 06d014aa8a: the diff failed, the list was empty, fast)
-#   5c. the one git listing of _pp_changed (base...HEAD; SPL-8313 dropped the
-#      three working-tree listings) forced to fail (exit 128,
-#      a PATH wrapper) on a staged store change -> _pp_changed rc 1, tier=full
-#      (send-back 2, RED on 2c06361bfd: "diff HEAD" and "--cached" failing gave
-#      rc 0; with pipefail off, ls-files failing did too)
+#   PRE_PUSH_REF=review keeps only the seconds-cheap correctness parts
+#   (PRE_PUSH_REVIEW_PARTS), never a heavy gate-slot part; every PART line
+#   carries ref= and lane=. Since SPL-9248 (owner 2026-12-23: "The quick tests
+#   plus the database tests") no value but a hand-set full picks the full
+#   tier: the fast tier adds the api-pg part (the hub Postgres tests) from the
+#   diff. RED on master: no api-pg part, and auto on a non-master ref -> full.
+#   1-3. a migration, a hub store and an auth change, each with no tier, with
+#      auto and as a land (ref master, auto) -> tier=fast, api-pg, no orc part,
+#      PRE_PUSH_PG run; PRE_PUSH_TIER=full -> tier=full, no api-pg part (its
+#      api part runs the same tests)
+#   1b. the review push cuts api-pg and says so (the land gate runs it)
+#   4. an orc-only change, an api change elsewhere -> no api-pg, PRE_PUSH_PG none
+#   5. an unknown base ref -> fast, api-pg (never silently none)
+#   5b. a store change on a branch with NO merge base with the base -> api-pg;
+#      _pp_changed rc 1, never an empty "touches nothing" list (R7 W1)
+#   5c. the one git listing of _pp_changed (base...HEAD) forced to fail (exit
+#      128, a PATH wrapper) -> _pp_changed rc 1, api-pg
 #   6. review ref + an orc change           -> no orc / orc-features part; the
 #      cheap parts stay (RED on master: the review ref ran the orc part)
 #   7. PRE_PUSH_REVIEW_PARTS=all (the undo) -> the orc part again
@@ -28,6 +26,10 @@
 #   10. a bad PRE_PUSH_REF / PRE_PUSH_TIER  -> rc 2
 #   11. a real review run: PART lines carry ref=review lane=<AGENT_ID>, a cut
 #       part logs SKIP-review and never runs; a default run says ref=other
+#   12. a real api-pg run over a stub suite: it gets HUB_SUITE_PART=pg,
+#      SPL_API_TEST_TIER=full, HUB_PG_REQUIRED=1; a broken store test -> rc 1
+#      and the part FAILs; no Postgres on the box -> rc 1, the suite never
+#      runs, the line names postgres and the fix
 #   PLAN mode returns before any part runs (cases 1-10); case 11 stubs the
 #   parts it keeps. do_log and do_check_dist_hygiene are stubbed.
 #------------------------------------------------------------------------------
@@ -75,34 +77,48 @@ plan() {  # [env...]
 tier_of() { sed -n 's/.* tier=\([a-z]*\) .*/\1/p' <<<"$1"; }
 parts_of() { sed -n 's/.* parts=//p' <<<"$1"; }
 
-MIG="csi-spl-rdb/src/sql/postgres/spool-hub/0999_x.sql"
-lane mig "$MIG"
-p="$(plan PRE_PUSH_TIER=auto)"
-eq "1. auto + a migration change -> rc 0" "rc=0" "${p%% *}"
-eq "1. auto + a migration change -> tier=full" full "$(tier_of "$p")"
-eq "1. (control) no tier given -> still fast: auto is opt-in" fast "$(tier_of "$(plan)")"
-# 1b. a land on master (do_spl_push_master's gate and the hook's, both
-# PRE_PUSH_REF=master tier auto) runs the fast tier even for a migration: CI
-# runs the full one (owner HUM-10 2026-12-14, SPL-7958); full by hand still wins
-eq "1b. master ref + auto + a migration change -> tier=fast" fast "$(tier_of "$(plan PRE_PUSH_REF=master PRE_PUSH_TIER=auto)")"
-eq "1b. (control) master ref + PRE_PUSH_TIER=full -> tier=full" full "$(tier_of "$(plan PRE_PUSH_REF=master PRE_PUSH_TIER=full)")"
-eq "1b. (control) review ref + auto + a migration change -> still full" full "$(tier_of "$(plan PRE_PUSH_REF=review PRE_PUSH_TIER=auto)")"
-
-lane store csi-spl-api/src/go/spool-hub-api/internal/store/x.go
-eq "2. auto + a hub store change -> tier=full" full "$(tier_of "$(plan PRE_PUSH_TIER=auto)")"
-lane auth csi-spl-api/src/go/spool-hub-api/internal/auth/x.go
-eq "3. auto + an auth package change -> tier=full" full "$(tier_of "$(plan PRE_PUSH_TIER=auto)")"
+pg_of() { ( PRE_PUSH_PLAN=1 PRE_PUSH_TREE="$R" PRE_PUSH_BASE=base PRE_PUSH_LOG="$T/plan.log" PRE_PUSH_CACHE="$T/cache" \
+  PRE_PUSH_EXTRA_PATH='' PRE_PUSH_REF="${1:-other}" do_check_pre_push 2>&1 ) | sed -n 's/^PRE_PUSH_PG \([a-z]*\) .*/\1/p'; }
+API=csi-spl-api/src/go/spool-hub-api/internal
+# pg_case <n> <what> <path>: fast + the Postgres tests, never the orc suite
+pg_case() {
+  local n="$1" w="$2" v p
+  lane "pg$n" "$3"
+  for v in PRE_PUSH_REF=other PRE_PUSH_TIER=auto "PRE_PUSH_REF=master PRE_PUSH_TIER=auto"; do
+    # shellcheck disable=SC2086 # a list of assignments
+    p="$(plan $v)"
+    eq "$n. $w ($v) -> tier=fast" fast "$(tier_of "$p")"
+    has "$n. ... runs the Postgres tests" api-pg "$(parts_of "$p")"
+    hasnt "$n. ... and no orc part" orc "$(parts_of "$p")"
+  done
+  eq "$n. ... PRE_PUSH_PG says run" run "$(pg_of)"
+  p="$(plan PRE_PUSH_REF=master PRE_PUSH_TIER=full)"
+  eq "$n. (control) full by hand -> tier=full" full "$(tier_of "$p")"
+  has "$n. (control) ... its api part runs them" api "$(parts_of "$p")"
+  hasnt "$n. (control) ... not twice" api-pg "$(parts_of "$p")"
+}
+pg_case 1 "a migration change" csi-spl-rdb/src/sql/postgres/spool-hub/0999_x.sql
+hasnt "1b. a review push cuts them" api-pg "$(parts_of "$(plan PRE_PUSH_REF=review)")"
+eq "1b. ... and says cut" cut "$(pg_of review)"
+has "1b. a review-ready run that names the part keeps it" api-pg "$(parts_of "$(plan PRE_PUSH_REF=review PRE_PUSH_REVIEW_PARTS='hygiene api-pg')")"
+pg_case 2 "a hub store change" "$API/store/x.go"
+pg_case 3 "an auth package change" "$API/auth/x.go"
+for c in "orc csi-spl-orc/src/bash/run/x.func.sh" "apiother $API/msg/x.go"; do
+  # shellcheck disable=SC2086 # name and path
+  lane $c; p="$(plan PRE_PUSH_REF=master PRE_PUSH_TIER=auto)"
+  eq "4. ${c%% *}: auto -> tier=fast" fast "$(tier_of "$p")"
+  hasnt "4. ${c%% *}: no Postgres tests" api-pg "$(parts_of "$p")"
+  eq "4. ${c%% *}: PRE_PUSH_PG says none" none "$(pg_of)"
+done
 lane orc csi-spl-orc/src/bash/run/x.func.sh
-eq "4. auto + an orc-only change -> tier=fast" fast "$(tier_of "$(plan PRE_PUSH_TIER=auto)")"
-lane apiother csi-spl-api/src/go/spool-hub-api/internal/msg/x.go
-eq "4. auto + an api change outside store / auth -> tier=fast" fast "$(tier_of "$(plan PRE_PUSH_TIER=auto)")"
-lane orc csi-spl-orc/src/bash/run/x.func.sh
-eq "5. auto + an unknown base ref -> tier=full" full "$(tier_of "$(BASE=no-such-ref plan PRE_PUSH_TIER=auto)")"
+p="$(BASE=no-such-ref plan PRE_PUSH_TIER=auto)"
+eq "5. auto + an unknown base ref -> tier=fast" fast "$(tier_of "$p")"
+has "5. ... and the Postgres tests, never silently none" api-pg "$(parts_of "$p")"
 git -C "$R" checkout -q --orphan nomb; git -C "$R" rm -rqf .
 mkdir -p "$R/csi-spl-api/src/go/spool-hub-api/internal/store"; echo z >"$R/csi-spl-api/src/go/spool-hub-api/internal/store/z.go"
 git -C "$R" add -A; git -C "$R" commit -qm nomb
 _pp_changed "$R" base >/dev/null; eq "5b. no merge base -> _pp_changed rc 1" 1 "$?"
-eq "5b. auto + a store change, no merge base -> tier=full" full "$(tier_of "$(plan PRE_PUSH_TIER=auto)")"
+has "5b. a store change, no merge base -> the Postgres tests" api-pg "$(parts_of "$(plan PRE_PUSH_TIER=auto)")"
 # 5c. a PATH wrapper fails the one git call whose args hold $PP_FAIL_GIT
 REAL_GIT="$(command -v git)"; mkdir -p "$T/fakebin"
 printf '#!/usr/bin/env bash\ncase " $* " in *"$PP_FAIL_GIT"*) echo "fatal: forced (test 5c)" >&2; exit 128 ;; esac\nexec %q "$@"\n' \
@@ -117,8 +133,8 @@ for po in pipefail nopipefail; do
          PATH="$T/fakebin:$PATH" PP_FAIL_GIT="$pat" _pp_changed "$R" base >/dev/null 2>&1; echo $? )"
   eq "5c. git '${pat% }' fails ($po) -> _pp_changed rc 1" 1 "$rc"
 done
-eq "5c. git '${pat% }' fails -> tier=full" full \
-  "$(tier_of "$(PATH="$T/fakebin:$PATH" PP_FAIL_GIT="$pat" plan PRE_PUSH_TIER=auto)")"
+has "5c. git '${pat% }' fails -> the Postgres tests" api-pg \
+  "$(parts_of "$(PATH="$T/fakebin:$PATH" PP_FAIL_GIT="$pat" plan PRE_PUSH_TIER=auto)")"
 eq "5c. (control) no forced failure -> _pp_changed rc 0" 0 "$(_pp_changed "$R" base >/dev/null 2>&1; echo $?)"
 git -C "$R" reset -q; rm -rf "$R/csi-spl-api"
 lane orc csi-spl-orc/src/bash/run/x.func.sh
@@ -165,6 +181,33 @@ grep -q '^PRE_PUSH_REVIEW cut=.*orc' "$T/run.out" \
 run PRE_PUSH_ONLY=override SPOOL_AGENT_ID=c-998
 [[ "$(part_line hygiene)" == *" tier=fast ref=other lane=c-998"* ]] \
   && pass "11. a run with no ref says ref=other, lane from SPOOL_AGENT_ID" || fail "11. default ref" "$(part_line hygiene)"
+
+# 12. api-pg over a stub suite (the base has it too, so its re-check there is green)
+ST=csi-spl-api/src/bash/tests
+git -C "$R" checkout -q base; mkdir -p "$R/$ST"
+printf '#!/usr/bin/env bash\n[ "${1:-}" = --have-postgres ] && exit "${STUB_NO_PG:-0}"\nexit 0\n' >"$R/$ST/hub-pg.tst.sh"
+cat >"$R/$ST/run-all-tests.sh" <<EOF
+#!/usr/bin/env bash
+echo "part=\${HUB_SUITE_PART:-all} tier=\${SPL_API_TEST_TIER:-} required=\${HUB_PG_REQUIRED:-}" >>"$T/api.runs"
+[ ! -e "\$(dirname "\$0")/../../go/spool-hub-api/internal/store/broken.go" ] || { echo "--- FAIL: TestBrokenStore (0.00s)"; exit 1; }
+EOF
+git -C "$R" add -A; git -C "$R" commit -qm suite
+_pp_part_api() { :; }
+# only the postgres check of the real tool list: go, yq and gcc are not under test
+eval "_mt_real() $(declare -f _pp_missing_tools | sed 1d)"
+_pp_missing_tools() { [[ "$1" != api-pg ]] || _mt_real "$@" | grep '^postgres '; return 0; }
+lane pgok "$API/store/fine.go"; : >"$T/api.runs"
+run PRE_PUSH_REF=master PRE_PUSH_TIER=auto; eq "12. a sound store change -> rc 0" 0 "$?"
+eq "12. ... the suite ran once, only its Postgres half, Postgres required" "part=pg tier=full required=1" "$(cat "$T/api.runs")"
+[[ "$(part_line api-pg)" == *" PART api-pg PASS "*" tier=fast ref=master"* ]] && pass "12. ... PART api-pg PASS" || fail "12. line" "$(part_line api-pg)"
+lane pgbad "$API/store/broken.go"
+run PRE_PUSH_REF=master PRE_PUSH_TIER=auto; eq "12. a broken store test stops the push: rc 1" 1 "$?"
+[[ "$(part_line api-pg)" == *" PART api-pg FAIL "* ]] && pass "12. ... PART api-pg FAIL" || fail "12. line" "$(part_line api-pg)"
+: >"$T/api.runs"
+run PRE_PUSH_REF=master PRE_PUSH_TIER=auto STUB_NO_PG=1; eq "12. no Postgres on the box -> rc 1" 1 "$?"
+eq "12. ... the suite never ran" "" "$(cat "$T/api.runs")"
+[[ "$(part_line api-pg)" == *" FAIL "*"missing-tool=postgres"* ]] && grep -q 'missing tool: postgres -- .*docker pull' "$T/run.out" \
+  && pass "12. ... the line names postgres and the fix" || fail "12. no Postgres" "$(part_line api-pg) $(grep missing "$T/run.out")"
 
 echo "-- check-pre-push-auto-tier.tst.sh: $fails failed"
 [ "$fails" -eq 0 ]

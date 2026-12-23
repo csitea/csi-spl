@@ -110,7 +110,7 @@ standards](csi-spl-doc/doc/md/developer-guide.md#ws-doc-5396f07f-c552-4cc4-a2e1-
 
   The pre-push HOOK runs `do_check_pre_push` FAST: touched parts only, cached
   verdicts, slow parts in CI ([pre-push-gate.md](csi-spl-doc/doc/md/pre-push-gate.md)).
-  Touching the store or a migration: run `PRE_PUSH_TIER=full ./run -a do_check_pre_push`.
+  A store, auth or migration change adds the Postgres tests by itself (part `api-pg`, same page, 1.5).
 
   Pushing onto a red trunk is NOT the thing to avoid — that just serialises the
   fleet and punishes lanes that did nothing. Landing the red is.

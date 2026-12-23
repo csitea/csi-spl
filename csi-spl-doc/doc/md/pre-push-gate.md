@@ -29,7 +29,8 @@ once master moves on, the red may be fixed there and the gate runs again. An
 override or a lint-only run never records one. Moved to CI only, because
 each costs minutes and workflow 10 (and the 20 deploy gate) already runs it
 on every push and fails on a skip: api `go test -race` (plain `go test`
-stays), `build-stripped`, `hub-pg` (~384 s), `hub-gcs`; iac tests whose
+stays), `build-stripped`, `hub-pg` (but see 1.5: a store, auth or migration
+change runs it here too, as part `api-pg`), `hub-gcs`; iac tests whose
 header says `# pre-push-tier: slow` (terraform validate, tpl-gen renders).
 
 <a id="ws-doc-4a16087d-2c47-4e27-829f-2ce3d0027f1c"></a>
@@ -927,23 +928,29 @@ Spec 206 F1 (SPL-7810), row R01, the gate half: the heavy parts run once, at
 the land, on the tree that is pushed; a push for review runs only the cheap
 correctness parts. Three switches of `do_check_pre_push`:
 
-- `PRE_PUSH_TIER=auto` picks the tier from the change: `full` when it
-  touches `csi-spl-rdb/`, the hub store
-  (`csi-spl-api/src/go/spool-hub-api/internal/store`) or the auth package
-  (`.../internal/auth`), or when the change list cannot be computed (an
-  unknown base ref, a base with no merge base with `HEAD`, or any of the
-  four git listings failing: the commits ahead, the worktree, the index or
-  the untracked files, each checked on its own, git's error kept); else `fast`
-  (`_PP_AUTO_FULL_PATHS`). The run logs which, and why
-  (`PRE_PUSH_TIER=auto -> full (touches csi-spl-rdb)`). `fast` and `full`
-  set by hand still win, and no tier given is still `fast`. With
-  `PRE_PUSH_REF=master` (a land on master), `auto` is always `fast` since
-  2026-12-14 (owner order, SPL-7958): the land runs the quick tests of the
-  changed area and CI runs the full tier; `PRE_PUSH_TIER=full` by hand still
-  runs it.
+- **The diff adds the Postgres tests** (SPL-9248, owner HUM-10 2026-12-23,
+  t1 159bec58, msg 9f6eec1e: "The quick tests plus the database tests. The
+  full set stays in CI"). When the change touches `csi-spl-rdb/`, the hub
+  store (`csi-spl-api/src/go/spool-hub-api/internal/store`) or the auth
+  package (`.../internal/auth`) (`_PP_PG_PATHS`), or when the change list
+  cannot be computed (an unknown base ref, no merge base with `HEAD`, a failed
+  git listing), the fast tier also runs the part `api-pg`: the hub Postgres
+  tests and their coverage floors, the command of CI's `hub-pg` job
+  (`HUB_SUITE_PART=pg`). No variable asks for it, and nothing else of the full
+  tier comes with it: no whole orc suite. The run prints
+  `PRE_PUSH_PG run|none|cut (<why>)`. It takes a gate slot, and its verdict is
+  cached like the api part's. With neither PostgreSQL server binaries nor a
+  cached `postgres:16-alpine` image on the box the part FAILs
+  (`missing-tool=postgres`) and names the fix; it is never skipped.
+  Before it, a lander set `PRE_PUSH_TIER=full` for such a change, which also
+  ran the whole orc suite (894 files): 57 min in and not done, with every
+  landing behind it waiting (SPL-9242, n=1).
+- `PRE_PUSH_TIER=auto`, what the push worker, the hook and the land train pass
+  for `master`, is `fast`. `PRE_PUSH_TIER=full` is only a person's own choice,
+  by hand: no rule, seed or review check asks a lane for it.
   **CI uses the same rule for its Postgres gate** (SPL-9085): on a push, wf
   10's `classify` runs `csi-spl-iac/src/bash/scripts/ci-hub-pg-need.sh
-  --select`, which sources this file's `_pp_tier_auto` (the rule is not
+  --select`, which sources this gate's `_pp_pg_need` (the rule is not
   copied) over the files since the last run whose `hub: Postgres gate, pg
   coverage floor` job was green, plus that gate's own inputs (wf 10,
   `go.mod`/`go.sum`, `csi-spl-api/src/bash`). None touched ->
@@ -972,7 +979,10 @@ correctness parts. Three switches of `do_check_pre_push`:
   review run on the fast tier: the cheap parts plus the changed area of
   every touched module, orc included. Since SPL-8239 it no longer runs the
   whole orc suite for an orc change; the full tier runs in CI after the
-  land, or there when the lane's brief names `PRE_PUSH_TIER=full`.
+  land. It keeps `api-pg` on a store, auth or migration change, and its
+  `self-check:` line says `pg-tests=run` or `pg-tests=none` (SPL-9248). An
+  older brief that names `PRE_PUSH_TIER=full` is met by that, and an older
+  self-check line with `PRE_PUSH_TIER=full` still counts.
 
 Test: `csi-spl-iac/src/bash/tests/check-pre-push-auto-tier.tst.sh`.
 
@@ -991,10 +1001,10 @@ the hook's run finds the worker's tree pass:
 `SPL_PREPUSH_TIER` set by hand still wins on a `review` or `other` push. On
 a `master` push it may only raise the tier: `full` gives `full`, and any
 other value (`fast`, a typo) is ignored with a log line, so the land gate is
-never lower than `auto` (R7 g-525, SPL-7831). Since SPL-7958 `auto` on a
-master ref resolves to `fast`, a store, auth or rdb change included: CI
-(workflow 10, `hub-pg`) runs its full tier; `SPL_PREPUSH_TIER=full` runs it
-before the push. The worker's master run also carries the land
+never lower than `auto` (R7 g-525, SPL-7831). `auto` is `fast` (SPL-7958),
+with the Postgres tests on a store, auth or rdb change (SPL-9248); CI
+(workflow 10) runs the full tier; `SPL_PREPUSH_TIER=full` runs it before the
+push. The worker's master run also carries the land
 priority (`SPL_GATE_SLOT_PRIO=land`) for `master`, `main` and their
 `refs/heads/` forms. So a
 `PUSH_BRANCH=review/<x>` push runs only the cheap parts and takes no gate

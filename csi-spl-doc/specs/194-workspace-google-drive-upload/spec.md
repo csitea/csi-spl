@@ -1,8 +1,8 @@
 # 194 Workspace Google Drive upload
 
-Version v0.2 (2026-12-20), owner decisions recorded from poll `b9a1142c` (msg
-`327915c1-fe4b-44ba-9287-2c3baabfa553`). Doc only: nothing is built, no GCP
-resource or key was made, no Google API was called.
+Version v0.2.1 (2026-12-23), owner decisions recorded from poll `b9a1142c` (msg
+`327915c1-fe4b-44ba-9287-2c3baabfa553`). Built so far: row B1's code only
+(section 8); no GCP resource or key was made, no Google API was called.
 
 Source: the owner's topic in the csitea workspace, channel `#csi-legal`,
 `topic:32f85fd8-ed3f-4cc2-95f6-431b2bfbcd0d`. Issue: SPL-6398 (v0.1), SPL-8695
@@ -310,6 +310,15 @@ defect, then green).
 | B8 | **acceptance**: PDF of msg `9fca2272` (file_id `e5a0537e...3889`) lands in confirmed Shared Drive folder renamed per Q5 = A, re-post is a no-op, changed-bytes re-upload creates a new revision (Q3 = A), reply names path and link | prd, the owner's go | dry-run listing before real run (red: unconfirmed map or dry-run mismatch blocks; green: file lands in Shared Drive, re-post no-op, reply has path and link) | secret | claude |
 | B9 | docs: help page "Save files to Google Drive", operations page (key, rotation, leak) | `csi-spl-doc/` | `do_check_dist_hygiene`, `do_check_fleet_rules_drift`, `do_spl_claim_reruns_check` (red: dist hygiene or claim diff fails; green: all 3 exit 0) | specs_and_docs | agy |
 
+Built (code only, nothing applied): **B1** (SPL-9140): step
+`tf/072-gcp-drive-sa/` (one `google_service_account.drive`, `count` 0 when
+`drive_sa_id` is empty, no IAM resource, no key), cnf `env.drive.sa_id:
+drv-csitea` in `cnf/prd.env.yaml` only (dev renders `drive_sa_id = ""` and
+makes nothing), `drive.googleapis.com` in `cnf/all.env.yaml` 001
+`gcp_services` (enabling an API grants no one access), the tpl-gen renders,
+and its test `csi-spl-iac/src/bash/tests/tf-072-drive-sa.tst.sh`. The apply
+waits for S1.
+
 Owner steps, never a lane: S1 the go for the 072 apply; S2 the go for the
 key mint; S3 add `<SA_EMAIL>` to the Shared Drive as Content manager
 (section 3); S4 confirm the map (poll); S5 the go on the first dry-run
@@ -343,3 +352,4 @@ the same poll had Q6 = A; this final answer holds; no seventh item):
 |---|---|---|---|
 | v0.1 | 2026-11-24 | SPL-6398 | First draft for owner and cross-vendor review; 6 open questions in section 9. |
 | v0.2 | 2026-12-20 | SPL-8695 | Recorded owner's 6 answers from poll `b9a1142c` (msg `327915c1-fe4b-44ba-9287-2c3baabfa553`) as decisions in section 9; updated sections 2, 3, 4, 5, 6, 7, 8 to match; added red/green test column to build rows. |
+| v0.2.1 | 2026-12-23 | SPL-9140 | Section 8: row B1 built (step 072, cnf, renders, test); no apply, no key. |

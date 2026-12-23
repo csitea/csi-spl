@@ -321,6 +321,9 @@ type BoxSnapshot struct {
 	TopDirsUnvisited  int        `json:"top_dirs_unvisited,omitempty"`
 	TopDirsUnreadable int        `json:"top_dirs_unreadable,omitempty"`
 	DetailsRedacted   bool       `json:"details_redacted,omitempty"`
+	// Vendors is the box's agent logins per kind and OS user (SPL-9190,
+	// box_vendors.go): never a token, a key or an email.
+	Vendors []BoxVendor `json:"vendors,omitempty"`
 }
 
 // BoxDir is one of a snapshot's biggest directories (du): its path, the
@@ -352,6 +355,9 @@ func CheckBoxSnapshot(s BoxSnapshot) string {
 		return "top_dirs_unvisited / top_dirs_unreadable must be >= 0"
 	case len(s.TopDirs) > BoxTopDirsMax:
 		return "top_dirs lists at most 10 directories"
+	}
+	if why := CheckBoxVendors(s.Vendors); why != "" {
+		return why
 	}
 	for _, c := range s.CPUCoresPct {
 		if !isPct(c) {
@@ -398,6 +404,7 @@ func storedBoxSnapshot(s BoxSnapshot, at time.Time) BoxSnapshot {
 		s.CPUCoresPct = cores
 	}
 	s.TopDirs = append([]BoxDir(nil), s.TopDirs...)
+	s.Vendors = storedBoxVendors(s.Vendors)
 	if s.TopDirsAt != nil {
 		t := s.TopDirsAt.UTC()
 		s.TopDirsAt = &t

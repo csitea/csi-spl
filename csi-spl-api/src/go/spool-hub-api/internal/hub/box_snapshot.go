@@ -58,8 +58,14 @@ func checkSnapshot(snap *store.BoxSnapshot, at time.Time) string {
 		return ""
 	}
 	snap.At, snap.DetailsRedacted = at, false
-	if bound := at.Truncate(time.Microsecond); snap.TopDirsAt != nil && snap.TopDirsAt.After(bound) {
+	bound := at.Truncate(time.Microsecond)
+	if snap.TopDirsAt != nil && snap.TopDirsAt.After(bound) {
 		snap.TopDirsAt = &bound
+	}
+	for i := range snap.Vendors { // a vendor reading is never later than the row
+		if v := &snap.Vendors[i]; v.ReadAt != nil && v.ReadAt.After(bound) {
+			v.ReadAt = &bound
+		}
 	}
 	return store.CheckBoxSnapshot(*snap)
 }
@@ -75,6 +81,9 @@ func (s *Server) appendBoxSample(ctx context.Context, tenant string, b store.Box
 	}
 	if len(snap.TopDirs) > 0 && s.stripsTopDirs(ctx, tenant, b.Box) {
 		snap.TopDirs, snap.DetailsRedacted = nil, true
+	}
+	if snap.Vendors == nil { // a Refresh or an older box: the last logins stand (SPL-9190)
+		snap.Vendors = s.lastBoxVendors(ctx, bs, tenant, b.Box)
 	}
 	return bs.AppendBoxStatSnapshot(ctx, tenant, b, snap)
 }
@@ -200,8 +209,20 @@ func (s *Server) boxDetailGateFor(ctx context.Context, tenant string, a rbac.Acc
 }
 
 // boxSnapshots is the tenant's newest snapshot per box ("" = every box);
-// nil on a store without snapshots or a read error (logged).
+// nil on a store without snapshots or a read error (logged). The vendor
+// logins are left out: they are read on GET /v1/vendor-limits alone, under
+// its own gate (vendor_limits.go).
 func (s *Server) boxSnapshots(ctx context.Context, tenant, box string) map[string]store.BoxSnapshot {
+	out := s.boxSnapshotsWithVendors(ctx, tenant, box)
+	for b, snap := range out {
+		snap.Vendors = nil
+		out[b] = snap
+	}
+	return out
+}
+
+// boxSnapshotsWithVendors is boxSnapshots with the vendor logins kept.
+func (s *Server) boxSnapshotsWithVendors(ctx context.Context, tenant, box string) map[string]store.BoxSnapshot {
 	bs, ok := s.o.Store.(store.BoxSnapshots)
 	if !ok {
 		return nil
@@ -212,6 +233,16 @@ func (s *Server) boxSnapshots(ctx context.Context, tenant, box string) map[strin
 		return nil
 	}
 	return out
+}
+
+// lastBoxVendors is box's stored vendor logins, nil when none or unread.
+func (s *Server) lastBoxVendors(ctx context.Context, bs store.BoxSnapshots, tenant, box string) []store.BoxVendor {
+	old, err := bs.ListBoxSnapshots(ctx, tenant, box)
+	if err != nil {
+		s.o.Log.Warn().Err(err).Str("tenant", tenant).Str("box", box).Msg("box vendors: the last snapshot was not read")
+		return nil
+	}
+	return old[box].Vendors
 }
 
 // boxIsRecent is the Refresh's "recent" (8.7.1, v2): the box's newest row

@@ -26219,6 +26219,109 @@
         ]
       }
     },
+    "/v1/vendor-limits": {
+      "get": {
+        "description": "SPL-9190, spec 192 row L9. Rows come from each box's 5-minute box-stats sample (source box) and, for a (box, kind) the box reports nothing of, the AI vendors page's last status answer (source status). Sorted by the soonest expiry or reset; a box locked to someone else is left out. vendor_logins.manage (biz owners and admins).",
+        "operationId": "getVendorLimits",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "now": {
+                      "description": "RFC3339, the hub's clock",
+                      "type": "string"
+                    },
+                    "rows": {
+                      "items": {
+                        "description": "One agent login of one box, per kind and OS user: labels only, never a token, a key or an email",
+                        "properties": {
+                          "box": {
+                            "type": "string"
+                          },
+                          "expires_at": {
+                            "description": "RFC3339, the login token's expiry",
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string"
+                          },
+                          "limited": {
+                            "description": "limited now: the box says so, or 100 % used",
+                            "type": "boolean"
+                          },
+                          "os_user": {
+                            "description": "the OS user the login belongs to; empty on a status row",
+                            "type": "string"
+                          },
+                          "read_at": {
+                            "description": "RFC3339, when the box read it; absent on a status row",
+                            "type": "string"
+                          },
+                          "reported_at": {
+                            "description": "RFC3339, the hub's time of the box's sample",
+                            "type": "string"
+                          },
+                          "source": {
+                            "enum": [
+                              "box",
+                              "status"
+                            ],
+                            "type": "string"
+                          },
+                          "weekly_pct": {
+                            "description": "0..100, the weekly limit used",
+                            "type": "integer"
+                          },
+                          "weekly_reset": {
+                            "description": "RFC3339, when the weekly limit resets",
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The rows"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden: no vendor_logins.manage"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The box locks were not read"
+          }
+        },
+        "summary": "Token limits and expiry: every agent login of the workspace's boxes, per box, kind and OS user"
+      }
+    },
     "/v1/vendor-logins": {
       "get": {
         "description": "Spec 192 row L2. A box reads online, offline or rejoin_needed (no desk recipient). A relay's vendor URL is shown only to the member who started it. The audit's by is the member's display name, joined at read time.",

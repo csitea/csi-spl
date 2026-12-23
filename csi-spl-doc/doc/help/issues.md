@@ -124,6 +124,8 @@ Acceptance Criteria: a new issue opens with all three lines to fill in
 - Epics and features, subtasks, and issues Spool files itself do not need
   the lines. Issues created before the rule, and edits, are not affected.
 - Create does not refuse a missing line yet; once it does, this page says so.
+- A line you leave empty or leave out is saved as `Name: to be defined`, so
+  every issue shows a value for each attribute; replace it when you know.
 
 ---
 

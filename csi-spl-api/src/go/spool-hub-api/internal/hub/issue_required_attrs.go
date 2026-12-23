@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 )
@@ -59,8 +60,76 @@ var issueAttrsDefault = IssueAttrsRequired
 // optional list marker and bold around the name, the name in any case, the
 // value non-empty on the same line.
 func issueAttrLineRe(name string) *regexp.Regexp {
-	return regexp.MustCompile(`(?im)^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?` + regexp.QuoteMeta(name) +
+	if re, ok := issueAttrRes.Load(name); ok {
+		return re.(*regexp.Regexp)
+	}
+	re := regexp.MustCompile(`(?im)^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?` + regexp.QuoteMeta(name) +
 		`(?:\*\*)?[ \t]*:(?:\*\*)?[ \t]*(\S[^\n]*)$`)
+	issueAttrRes.Store(name, re)
+	return re
+}
+
+// IssueAttrDefault is the value a required attribute takes when nobody gave
+// one (SPL-8205 owner add-on, HUM-10, t1 3bd6710e msg ba32ca1c: "make sure
+// to add some default values for the newly required attributes to enforce
+// the certain non null values"): a new issue created without its line gets
+// `Name: to be defined` appended (issueAttrsFill), and a read of an issue
+// filed without it shows that value in attrs (issueAttrsOf). Spec 135
+// section 12.4.
+const IssueAttrDefault = "to be defined"
+
+// issueAttrRes caches each name's compiled line pattern: a list read runs it
+// per issue and per attribute.
+var issueAttrRes sync.Map
+
+// issueAttrEmptyRe matches name's line with no value (the WUI template's
+// `Name: `): group 1 the line up to its colon, group 2 a CR.
+func issueAttrEmptyRe(name string) *regexp.Regexp {
+	return regexp.MustCompile(`(?im)^([ \t]*(?:[-*][ \t]+)?(?:\*\*)?` + regexp.QuoteMeta(name) +
+		`(?:\*\*)?[ \t]*:(?:\*\*)?)[ \t]*(\r?)$`)
+}
+
+// issueAttrsFill gives each of lines desc has no non-empty value for the
+// value IssueAttrDefault: its first empty line (`Name: `) is filled in
+// place, else `Name: to be defined` is appended after a blank line; desc
+// unchanged when it has all.
+func issueAttrsFill(desc string, lines []string) string {
+	var add []string
+	for _, n := range lines {
+		if _, ok := IssueAttrValue(desc, n); ok {
+			continue
+		}
+		if loc := issueAttrEmptyRe(n).FindStringSubmatchIndex(desc); loc != nil {
+			desc = desc[:loc[3]] + " " + IssueAttrDefault + desc[loc[4]:]
+			continue
+		}
+		add = append(add, n+": "+IssueAttrDefault)
+	}
+	if len(add) == 0 {
+		return desc
+	}
+	if strings.TrimSpace(desc) == "" {
+		return strings.Join(add, "\n")
+	}
+	return strings.TrimRight(desc, "\n") + "\n\n" + strings.Join(add, "\n")
+}
+
+// issueAttrsOf is an issue's attrs as a read shows them: each of lines with
+// its value, IssueAttrDefault when the description has none (an issue filed
+// before its attribute, or edited without it); nil for an epic or a feature.
+func issueAttrsOf(i store.Issue, lines []string) map[string]string {
+	if i.IsEpic() || contains(i.Labels, store.IssueEpicLabel) {
+		return nil
+	}
+	m := make(map[string]string, len(lines))
+	for _, n := range lines {
+		v, ok := IssueAttrValue(i.Description, n)
+		if !ok {
+			v = IssueAttrDefault
+		}
+		m[n] = v
+	}
+	return m
 }
 
 // IssueAttrValue is the value of desc's `name:` line, trimmed; ok false when

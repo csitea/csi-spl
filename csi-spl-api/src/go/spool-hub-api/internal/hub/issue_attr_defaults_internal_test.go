@@ -1,0 +1,149 @@
+package hub
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
+)
+
+// SPL-8205 owner add-on (HUM-10, t1 3bd6710e msg ba32ca1c): every required
+// attribute has a default value, so none is ever null or empty, at the create
+// (issueAttrsFill) and at a read (issueAttrsOf, issueJSON.attrs). Spec 135
+// section 12.4.
+//
+// RED CONTROL: on af71db72 (before the defaults) none of these compile:
+// issueAttrsFill, issueAttrsOf, IssueAttrDefault and issueJSON.Attrs do not
+// exist, and a bare create keeps an empty description. Drop the
+// issueAttrsFill call in createIssueOn and TestIssueAttrDefaultsCreate fails
+// ("no default line").
+
+func TestIssueAttrsFill(t *testing.T) {
+	three := IssueAttrLines[:3]
+	all := "Context / Why: a\nScope & Non-Goals: b\nAcceptance Criteria: c"
+	def := func(n string) string { return n + ": " + IssueAttrDefault }
+	cases := []struct{ name, desc, want string }{
+		{"complete stays as it is", all, all},
+		{"empty gets all three", "", def("Context / Why") + "\n" + def("Scope & Non-Goals") + "\n" + def("Acceptance Criteria")},
+		{"blanks only gets all three", " \n\n", def("Context / Why") + "\n" + def("Scope & Non-Goals") + "\n" + def("Acceptance Criteria")},
+		{"a missing line is appended after a blank line", "Context / Why: a\nScope & Non-Goals: b\n",
+			"Context / Why: a\nScope & Non-Goals: b\n\n" + def("Acceptance Criteria")},
+		{"the empty WUI template is filled in place", "Context / Why: \nScope & Non-Goals: \nAcceptance Criteria: \n",
+			def("Context / Why") + "\n" + def("Scope & Non-Goals") + "\n" + def("Acceptance Criteria") + "\n"},
+		{"a bold empty line is filled in place", "x\n- **Acceptance Criteria**:\nContext / Why: a\nScope & Non-Goals: b",
+			"x\n- **Acceptance Criteria**: " + IssueAttrDefault + "\nContext / Why: a\nScope & Non-Goals: b"},
+		{"CRLF keeps its CR", "Context / Why: a\r\nScope & Non-Goals: b\r\nAcceptance Criteria:\r\n",
+			"Context / Why: a\r\nScope & Non-Goals: b\r\nAcceptance Criteria: " + IssueAttrDefault + "\r\n"},
+		{"a value written in the text is no line", "We need Acceptance Criteria: later.\nContext / Why: a\nScope & Non-Goals: b",
+			"We need Acceptance Criteria: later.\nContext / Why: a\nScope & Non-Goals: b\n\n" + def("Acceptance Criteria")},
+	}
+	for _, c := range cases {
+		got := issueAttrsFill(c.desc, three)
+		if got != c.want {
+			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)
+		}
+		if miss := missingIssueAttrs(issueRequest{Title: sp("t"), Description: &got}, three, nil); miss != nil {
+			t.Errorf("%s: still missing %q after the fill", c.name, miss)
+		}
+		if again := issueAttrsFill(got, three); again != got {
+			t.Errorf("%s: a second fill changed it: %q", c.name, again)
+		}
+	}
+}
+
+func TestIssueAttrsOf(t *testing.T) {
+	three := IssueAttrLines[:3]
+	got := issueAttrsOf(store.Issue{Description: "Context / Why: a\nAcceptance Criteria: \n"}, three)
+	want := map[string]string{"Context / Why": "a", "Scope & Non-Goals": IssueAttrDefault, "Acceptance Criteria": IssueAttrDefault}
+	if len(got) != len(want) {
+		t.Fatalf("attrs %v, want %v", got, want)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("attrs[%q] = %q, want %q", k, got[k], v)
+		}
+	}
+	if m := issueAttrsOf(store.Issue{}, three); m["Acceptance Criteria"] != IssueAttrDefault {
+		t.Errorf("an issue with no description: %v", m)
+	}
+	if m := issueAttrsOf(store.Issue{Labels: []string{store.IssueEpicLabel}}, three); m != nil {
+		t.Errorf("an epic carries no attrs: %v", m)
+	}
+	// The wire: every required attribute is a non-empty string, never null.
+	b, err := json.Marshal(toIssueJSON(store.Issue{TenantID: "t1", Number: 7}, func(int) (store.Issue, bool) { return store.Issue{}, false }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var w struct {
+		Attrs map[string]*string `json:"attrs"`
+	}
+	if err := json.Unmarshal(b, &w); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range IssueAttrLines {
+		if v := w.Attrs[n]; v == nil || *v == "" {
+			t.Errorf("issue JSON attrs[%q] is null or empty: %s", n, b)
+		}
+	}
+}
+
+// The create path: a new issue filed without its lines (a hub filer, the
+// agent CLI, an empty WUI template) is stored with each default line; an
+// epic is not; with the switch optional nothing is added.
+func TestIssueAttrDefaultsCreate(t *testing.T) {
+	r := newTaskRig(t)
+	ctx := context.Background()
+	create := func(title, desc string, labels []string) store.Issue {
+		t.Helper()
+		topic := r.post(t, "ops", "", "HUM-1", "discussion of "+title)
+		ds := []string{topic}
+		q := issueRequest{Title: &title, Discussions: &ds, Labels: &labels}
+		if desc != "" {
+			q.Description = &desc
+		}
+		i, ie := r.s.createIssue(ctx, r.tid, "HUM-1", q)
+		if ie != nil {
+			t.Fatalf("create %s: %+v", title, ie)
+		}
+		return i
+	}
+	r.s.o.IssueAttrs = IssueAttrsRequired
+	bare := create("bare", "", nil)
+	tpl := create("template", "## Source\nx\n\nContext / Why: the key is old\nScope & Non-Goals: \nAcceptance Criteria: \n", nil)
+	epic := create("an epic", "", []string{store.IssueEpicLabel})
+	r.s.o.IssueAttrs = IssueAttrsOptional
+	off := create("off", "", nil)
+
+	is := r.st.(store.Issues)
+	get := func(i store.Issue) store.Issue {
+		t.Helper()
+		got, err := is.GetIssue(ctx, r.tid, i.Number)
+		if err != nil {
+			t.Fatalf("get %d: %v", i.Number, err)
+		}
+		return got
+	}
+	for _, i := range []store.Issue{bare, tpl} {
+		d := get(i).Description
+		for _, n := range IssueAttrLines {
+			if _, ok := IssueAttrValue(d, n); !ok {
+				t.Errorf("%q: no default line for %s in %q", i.Title, n, d)
+			}
+		}
+	}
+	if d := get(tpl).Description; !strings.Contains(d, "Context / Why: the key is old\nScope & Non-Goals: "+IssueAttrDefault+"\n") {
+		t.Errorf("template: the given value is kept and the empty one filled in place: %q", d)
+	}
+	if d := get(epic).Description; d != "" {
+		t.Errorf("epic got lines: %q", d)
+	}
+	if d := get(off).Description; d != "" {
+		t.Errorf("optional switch added lines: %q", d)
+	}
+	// An issue whose description lost its lines later reads with the default.
+	if a := issueAttrsOf(get(off), IssueAttrLines); a["Acceptance Criteria"] != IssueAttrDefault {
+		t.Errorf("read default: %v", a)
+	}
+}

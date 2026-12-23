@@ -75,6 +75,10 @@ type issueJSON struct {
 	// archived issue sets them, both present; a live issue leaves them out.
 	Archived   *bool `json:"archived,omitempty"`
 	AutoClosed *bool `json:"auto_closed,omitempty"`
+	// Attrs (SPL-8205 defaults, issue_required_attrs.go): each required
+	// attribute's value from the description, IssueAttrDefault where it has
+	// none, so a read never shows one null; absent on an epic or a feature.
+	Attrs map[string]string `json:"attrs,omitempty"`
 }
 
 type issueLabelJSON struct {
@@ -146,7 +150,8 @@ func toIssueJSON(i store.Issue, get issueGetter) issueJSON {
 	return issueJSON{Key: i.Key(), Number: i.Number, Title: i.Title, Description: i.Description, Status: i.Status,
 		Priority: i.Priority, Level: i.Level, Assignee: i.Assignee, Reviewer: i.Reviewer, Labels: labels, Deadline: optRFC(i.Deadline),
 		Parent: parent, Kind: kind, Epic: epic, TaskID: i.TaskID, Channel: IssueChannel, CreatedBy: i.CreatedBy, CreatedAt: rfc(i.CreatedAt),
-		UpdatedBy: i.UpdatedBy, UpdatedAt: rfc(i.UpdatedAt), CompletedAt: optRFC(i.CompletedAt), CanceledAt: optRFC(i.CanceledAt), ArchivedAt: optRFC(i.ArchivedAt)}
+		UpdatedBy: i.UpdatedBy, UpdatedAt: rfc(i.UpdatedAt), CompletedAt: optRFC(i.CompletedAt), CanceledAt: optRFC(i.CanceledAt), ArchivedAt: optRFC(i.ArchivedAt),
+		Attrs: issueAttrsOf(i, IssueAttrLines)}
 }
 
 func toLabelJSON(l store.IssueLabel) issueLabelJSON {
@@ -386,6 +391,9 @@ func (s *Server) createIssueOn(ctx context.Context, tenant, actor, task string, 
 	}
 	p.Status = nil // the create sets it, with its clock, in the store
 	store.ApplyIssuePatch(&in, p)
+	if issueAttrsOn(s.o.IssueAttrs, issueAttrsDefault) && !issueRequestIsEpic(q) { // SPL-8205: a missing required attribute gets its default line
+		in.Description = issueAttrsFill(in.Description, IssueAttrLines)
+	}
 	if ie := s.checkAssigneeBy(ctx, tenant, actor, in.Assignee); ie != nil {
 		return store.Issue{}, ie
 	}

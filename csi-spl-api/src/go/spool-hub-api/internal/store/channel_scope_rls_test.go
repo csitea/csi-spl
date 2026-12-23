@@ -27,7 +27,8 @@ var channelScopeTables = []struct{ name, chanCol, msgCol string }{
 	{"channel_subscriptions", "channel_id", ""}, {"topic_head_parts", "channel", ""}, {"embed_visitors", "channel_id", ""},
 	{"message_reactions", "", "msg_id"}, {"message_revisions", "", "msg_id"}, {"message_kind_changes", "", "msg_id"},
 	{"message_moderation", "", "msg_id"}, {"message_answers", "", "answers"},
-	{"message_labels", "", "msg_id"}, // rdb 0361, spec 187 S11
+	{"message_labels", "", "msg_id"},     // rdb 0361, spec 187 S11
+	{"message_tag_stamps", "", "msg_id"}, // rdb 0419, spec 212 M1
 }
 
 // channelScopeExempt: the tables that name a channel or a message but are
@@ -114,6 +115,8 @@ func seedScopeFix(t *testing.T, pg *Postgres) scopeFix {
 		must(pg.AddReaction(ctx, c.tenant, m.MsgID, "HUM-1", "👍", now.Add(time.Second)))
 		must(pg.SetHidden(ctx, c.tenant, m.MsgID, false, "HUM-1", now.Add(time.Second)))
 		must(pg.AddMessageLabel(ctx, c.tenant, m.MsgID, "scope", "HUM-1", now.Add(time.Second)))
+		_, err = pg.AddMessageTag(ctx, MessageTagWrite{Tenant: c.tenant, MsgID: m.MsgID, Raw: "scope", By: "HUM-1", At: now.Add(time.Second)})
+		must(err)                                       // message_tag_stamps (rdb 0419)
 		must(pg.asOperator(ctx, func(tx pgx.Tx) error { // message_answers: the row ClaimAnswer writes
 			_, err := tx.Exec(ctx, `INSERT INTO message_answers (tenant_id, answers, answer_msg_id, seat, gen) VALUES ($1, $2, $3, 'CLE-07@box-a', 0)`,
 				c.tenant, m.MsgID, uuid4())

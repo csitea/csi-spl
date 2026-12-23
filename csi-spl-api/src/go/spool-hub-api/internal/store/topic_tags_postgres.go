@@ -296,8 +296,8 @@ func mvCopyTopicTags(m *pgMove, t MoveTable) error {
 	if err := m.copyDefault(t); err != nil {
 		return err
 	}
-	tasks := mpNonNil(m.b.Tasks)
-	n, err := remapTopicTagsTx(m.ctx, m.tx, m.req.Src, m.req.Dst, tasks, tasks)
+	ids := tagObjectIDs(m.b.Tasks, m.b.Msgs)
+	n, err := remapTopicTagsTx(m.ctx, m.tx, m.req.Src, m.req.Dst, ids, ids)
 	m.res.Copied["topic_tag_links"] += n // the workspace_doc part adds the docs'
 	return err
 }
@@ -306,8 +306,9 @@ func mvDeleteTopicTags(m *pgMove, t MoveTable) error {
 	if err := m.deleteDefault(t); err != nil {
 		return err
 	}
-	rows, err := m.tx.Query(m.ctx, `DELETE FROM topic_tag_links WHERE tenant_id = $1 AND task_id = ANY($2::uuid[]) AND kind = 'topic'
-		RETURNING tag_id::text`, m.req.Src, mpNonNil(m.b.Tasks))
+	rows, err := m.tx.Query(m.ctx, `DELETE FROM topic_tag_links WHERE tenant_id = $1
+		AND ((task_id = ANY($2::uuid[]) AND kind = 'topic') OR (task_id = ANY($3::uuid[]) AND kind = 'message'))
+		RETURNING tag_id::text`, m.req.Src, mpNonNil(m.b.Tasks), mpNonNil(m.b.Msgs))
 	if err != nil {
 		return err
 	}
@@ -319,9 +320,23 @@ func mvDeleteTopicTags(m *pgMove, t MoveTable) error {
 	return pruneTopicTagsTx(m.ctx, m.tx, m.req.Src, gone)
 }
 
-// remapTopicTagsTx writes the links of the <SRC> topics olds under <DST> as
-// the topics news (parallel; a move passes the same ids), by slug, each
-// link keeping its kind (a move's docs too, rdb 0383). Each slug
+// tagObjectIDs is the distinct ids of the topics and the messages of a set:
+// a card whose msg_id is its task_id is one id (spec 212 3.3).
+func tagObjectIDs(tasks, msgs []string) []string {
+	seen, out := map[string]bool{}, []string{}
+	for _, id := range append(append([]string{}, tasks...), msgs...) {
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// remapTopicTagsTx writes the links of the <SRC> objects olds (topics and
+// their messages) under <DST> as the objects news (parallel; a move passes
+// the same ids), by slug, each link keeping its kind and source (a move's
+// docs too, rdb 0383; a message's, rdb 0419). Each slug
 // <DST> lacks gets a new tag_id (internal/uid, spec 196 2.1). It answers the
 // links written. Runs asOperator (both workspaces).
 func remapTopicTagsTx(ctx context.Context, tx pgx.Tx, src, dst string, olds, news []string) (int, error) {
@@ -348,8 +363,8 @@ func remapTopicTagsTx(ctx context.Context, tx pgx.Tx, src, dst string, olds, new
 		ON CONFLICT (tenant_id, slug) DO NOTHING`, dst, ids, slugs, bys); err != nil {
 		return 0, err
 	}
-	tag, err := tx.Exec(ctx, `INSERT INTO topic_tag_links (tenant_id, task_id, tag_id, added_by, added_at, kind)
-		SELECT $2, mp.new, d.tag_id, l.added_by, l.added_at, l.kind FROM topic_tag_links l
+	tag, err := tx.Exec(ctx, `INSERT INTO topic_tag_links (tenant_id, task_id, tag_id, added_by, added_at, kind, source)
+		SELECT $2, mp.new, d.tag_id, l.added_by, l.added_at, l.kind, l.source FROM topic_tag_links l
 		JOIN unnest($3::uuid[], $4::uuid[]) AS mp (old, new) ON mp.old = l.task_id
 		JOIN topic_tags s ON s.tenant_id = l.tenant_id AND s.tag_id = l.tag_id
 		JOIN topic_tags d ON d.tenant_id = $2 AND d.slug = s.slug

@@ -598,13 +598,7 @@ r2="$(listrow "$A2")"
 ! grep -q "	no room: " "$T/pc/spool/asks/.place.wait" 2>/dev/null &&
   pass "49d. gap 4: with room the tick drops every \"no room: \" line" || fail "49d. gap 4 room left: $(cat "$T/pc/spool/asks/.place.wait")"
 
-# 5. the gap ---------------------------------------------------------------------
-out="$(on pc do_spl_spawn_place SPAWN_PLACE_GAP_MIN=10 2>&1)"
-[[ "$(jq -r .state <<<"$(hubrow "$A2")")" == queued ]] && grep -q "last placement started under 3 min ago (the floor)" <<<"$out" &&
-  [[ "$(cat "$T/pc/spool/asks/.place.agent")" == c-281@box-desk ]] &&
-  pass "the gap: under the 3 min floor the next placement waits; the launch named its lane in .place.agent" || fail "gap: $out"
-# SDLC row 06: the gap ends at the floor once the placed lane's heartbeat
-# progress_ts moved past the launch; else it holds to SPAWN_PLACE_GAP_MIN
+# lines moved to spl-spawn-queue-gap.tst.sh (SPL-9086); their helper definitions stay:
 GQ="$T/pc/spool/asks"; HB="$T/pc/spool/c-281"; mkdir -p "$HB"
 gap() {  # MIN_AGO_LAUNCH [env...]: the room verdict, launch MIN_AGO_LAUNCH ago
   local ago="$1"; shift
@@ -613,78 +607,8 @@ gap() {  # MIN_AGO_LAUNCH [env...]: the room verdict, launch MIN_AGO_LAUNCH ago
   on pc 'spl_asks_init >/dev/null 2>&1; if why="$(spl_spawn_place_no_room)"; then echo "hold: $why"; else echo room; fi' SPAWN_PLACE_GAP_MIN=10 "$@" 2>&1
 }
 iso() { date -u -d "@$(( $(date +%s) - $1 * 60 ))" +%Y-%m-%dT%H:%M:%SZ; }
-rm -f "$HB/heartbeat.json"
-out="$(gap 4)"
-[[ "$out" == "hold: the last placement started under 10 min ago and c-281@box-desk has no heartbeat or token-burn progress since" ]] &&
-  pass "4 min after the launch, no heartbeat.json: holds to the ceiling" || fail "no heartbeat: $out"
-printf '{"progress_ts": "%s"}\n' "$(iso 1)" >"$HB/heartbeat.json"
-out="$(gap 4)"
-[[ "$out" == room ]] && pass "4 min after the launch, progress_ts 1 min ago: the gap ends past the 3 min floor" || fail "heartbeat moved: $out"
-out="$(gap 2)"
-[[ "$out" == "hold: the last placement started under 3 min ago (the floor), its lane c-281@box-desk" ]] &&
-  pass "2 min after the launch, progress_ts moved: the floor still holds (SPL-8608: the line names the placed lane)" || fail "floor: $out"
-out="$(gap 4 PICK='hold reason=every box past its overflow mark')"
-[[ "$out" == "hold: the fleet load target says hold reason=every box past its overflow mark" ]] &&
-  pass "progress_ts moved but the load target says hold: it holds" || fail "load guard: $out"
-printf '{"progress_ts": "%s"}\n' "$(iso 6)" >"$HB/heartbeat.json"
-out="$(gap 4)"
-[[ "$out" == hold:*"no heartbeat or token-burn progress since" ]] && pass "progress_ts older than the launch: holds to the ceiling" || fail "old heartbeat: $out"
-echo 'not json' >"$HB/heartbeat.json"
-out="$(gap 4)"
-[[ "$out" == hold:*"no heartbeat or token-burn progress since" ]] && pass "an unreadable heartbeat.json: holds to the ceiling" || fail "unreadable: $out"
-printf '{"progress_ts": "%s"}\n' "$(iso 1)" >"$HB/heartbeat.json"
-touch -d "@$(( $(date +%s) - 300 ))" "$GQ/.place.agent"
-out="$(gap 4)"
-[[ "$out" == hold:*"no heartbeat or token-burn progress since" ]] &&
-  pass "a .place.agent older than the launch (the launch failed): holds to the ceiling" || fail "stale agent: $out"
-rm -f "$HB/heartbeat.json"
-# SPL-3574: an agy lane writes no heartbeat.json, and a lane on another box
-# has none here; both show progress by token burn. Here: a metered bucket of
-# the collector's buckets.tsv (id vendor model minute in out cr cw met dirty);
-# another box: the hub's fleet-tokens by_agent row of <box, id>.
 burn() { printf '%s\tagy\tgemini\t%s\t%s\t0\t0\t0\t%s\t0\n' "$1" "$(( ($(date +%s) - $2 * 60) / 60 * 60 ))" "$3" "$4" >"$T/burn/buckets.tsv"; }
-echo a-295@box-desk >"$GQ/.place.agent"
-burn a-295 1 0 0
-out="$(gap 4)"
-[[ "$out" == "hold: the last placement started under 10 min ago and a-295@box-desk has no heartbeat or token-burn progress since" ]] &&
-  pass "SPL-3574 CONTROL: an agy lane here whose pane is only alive (an unmetered sample): holds to the ceiling" || fail "agy unmetered: $out"
-burn a-295 1 1200 1
-out="$(gap 4)"
-[[ "$out" == room ]] && pass "SPL-3574: an agy lane here, no heartbeat.json, metered token burn 1 min ago: the gap ends past the floor" || fail "agy burn: $out"
-burn a-295 6 1200 1
-out="$(gap 4)"
-[[ "$out" == hold:*"no heartbeat or token-burn progress since" ]] && pass "SPL-3574 CONTROL: token burn only before the launch: holds" || fail "agy old burn: $out"
-burn a-296 1 1200 1
-out="$(gap 4)"
-[[ "$out" == hold:*"no heartbeat or token-burn progress since" ]] && pass "SPL-3574 CONTROL: another lane's token burn: holds" || fail "agy other id: $out"
-rm -f "$T/burn/buckets.tsv"
-echo a-394@sat >"$GQ/.place.agent"
 hubburn() { jq -n --arg a "$1" --arg b "$2" --argjson m "$3" --arg t "$(iso "$4")" '{by_agent: [{agent_id: $a, box: $b, vendor: "agy", is_metered: $m, last_active: $t}]}' >"$T/burn.json"; }
-rm -f "$T/burn.json"
-out="$(gap 4)"
-[[ "$out" == "hold: the last placement started under 10 min ago and a-394@sat has no heartbeat or token-burn progress since" ]] &&
-  pass "SPL-3574 CONTROL: a lane on another box, the hub has no token burn of it: holds to the ceiling" || fail "remote none: $out"
-hubburn a-394 sat true 1
-out="$(gap 4)"
-[[ "$out" == room ]] && pass "SPL-3574: a lane on another box with metered token burn on the hub 1 min ago: the gap ends past the floor" || fail "remote burn: $out"
-mkdir -p "$T/pc/spool/a-394"; printf '{"progress_ts": "%s"}\n' "$(iso 1)" >"$T/pc/spool/a-394/heartbeat.json"
-hubburn a-394 sat false 1
-out="$(gap 4)"
-[[ "$out" == hold:*"no heartbeat or token-burn progress since" ]] &&
-  pass "SPL-3574 CONTROL: a remote lane's pane only alive on the hub (unmetered), a same-id heartbeat here ignored: holds" || fail "remote unmetered: $out"
-rm -rf "$T/pc/spool/a-394"
-hubburn a-394 box-desk true 1
-out="$(gap 4)"
-[[ "$out" == hold:*"no heartbeat or token-burn progress since" ]] && pass "SPL-3574 CONTROL: the same id burning on another box: holds" || fail "remote other box: $out"
-hubburn a-394 sat true 6
-out="$(gap 4)"
-[[ "$out" == hold:*"no heartbeat or token-burn progress since" ]] && pass "SPL-3574 CONTROL: the remote lane's last metered minute is before the launch: holds" || fail "remote old: $out"
-# SPL-8608: a remote grok lane counts its tokens only when a turn ends
-# (usage.json), and a first turn ran past the 10 min cap (g-544, deb box,
-# 2026-12-19: 20:40:19Z -> 20:50:29Z), so its box sends an unmetered grok
-# sample for each minute with a model answer. Counting style, one tick a
-# minute after the launch (minutes 0..11): the held minutes, then the first
-# free one. RED on origin/master: the grok lane with answers held 10 minutes.
 gapcount() {  # prints "<held minutes> <first free minute>" over minutes 0..11
   local m held=0 free=-1 o
   for m in 0 1 2 3 4 5 6 7 8 9 10 11; do
@@ -693,138 +617,14 @@ gapcount() {  # prints "<held minutes> <first free minute>" over minutes 0..11
   done
   echo "$held $free"
 }
-echo g-394@sat >"$GQ/.place.agent"
-jq -n --arg t "$(iso 1)" '{by_agent: [{agent_id: "g-394", box: "sat", vendor: "grok", is_metered: false, last_active: $t}]}' >"$T/burn.json"
-out="$(gapcount)"
-[[ "$out" == "3 3" ]] && pass "SPL-8608: a remote grok lane whose box sent its model answers (unmetered grok rows): held 3 minutes, free at the 3 min floor" ||
-  fail "SPL-8608 remote grok answers: held/free $out"
-out="$(gap 2)"
-[[ "$out" == "hold: the last placement started under 3 min ago (the floor), its lane g-394@sat" ]] &&
-  pass "SPL-8608: the floor still holds a remote grok lane with answers, and names it" || fail "SPL-8608 floor: $out"
-rm -f "$T/burn.json"
-out="$(gapcount)"
-[[ "$out" == "10 10" ]] && pass "SPL-8608 CONTROL: a remote grok lane with no row on the hub: held the full 10 minutes" ||
-  fail "SPL-8608 remote grok none: held/free $out"
-jq -n --arg t "$(iso 1)" '{by_agent: [{agent_id: "a-394", box: "sat", vendor: "agy", is_metered: false, last_active: $t}]}' >"$T/burn.json"
-echo a-394@sat >"$GQ/.place.agent"
-out="$(gapcount)"
-[[ "$out" == "10 10" ]] && pass "SPL-8608 CONTROL: a remote agy lane whose pane is only alive (unmetered agy row): still held the full 10 minutes" ||
-  fail "SPL-8608 remote agy alive: held/free $out"
-jq -n --arg t "$(iso 1)" '{by_agent: [{agent_id: "g-394", box: "box-desk", vendor: "grok", is_metered: false, last_active: $t}]}' >"$T/burn.json"
-echo g-394@sat >"$GQ/.place.agent"
-out="$(gapcount)"
-[[ "$out" == "10 10" ]] && pass "SPL-8608 CONTROL: the same grok id answering on another box: held the full 10 minutes" ||
-  fail "SPL-8608 remote grok other box: held/free $out"
-rm -f "$T/burn.json"; echo c-281@box-desk >"$GQ/.place.agent"
-mkdir -p "$HB"; printf '{"progress_ts": "%s"}\n' "$(iso 0)" >"$HB/heartbeat.json"
-out="$(gapcount)"
-[[ "$out" == "3 3" ]] && pass "SPL-8608: a local lane is unchanged: its heartbeat frees the gap at the 3 min floor" || fail "SPL-8608 local: held/free $out"
-rm -f "$HB/heartbeat.json"
-out="$(gapcount)"
-[[ "$out" == "10 10" ]] && pass "SPL-8608: a local lane with no heartbeat is unchanged: held the full 10 minutes" || fail "SPL-8608 local none: held/free $out"
-# SPL-8828: the owner's wait between spawns on a box (SPL-8696, poll
-# 7e32770e: 2 min) is the cordon the orch sets on that box after each spawn
-# there (<spool root>/dispatch/cordon/<box>, min=2). The 3 min floor held
-# every remote placement past it: the far box measured 4 to 8 min between spawns.
-# A cordon on the placed lane's box written since the launch, shorter than
-# the floor, is the floor. RED on origin/master: "3 3".
 CD="$T/pc/spool/dispatch/cordon"; mkdir -p "$CD"
 cordon() {  # BOX MIN AT: written AT seconds after "now" (the launch at minute 0)
   printf 'until=%s at=%s by=c-001 min=%s\n' "$(( $(date +%s) + $2 * 60 ))" "$(date -u -d "@$(( $(date +%s) + $3 ))" +%FT%TZ)" "$2" >"$CD/$1"
 }
-echo c-394@sat >"$GQ/.place.agent"
-jq -n --arg t "$(iso 0)" '{by_agent: [{agent_id: "c-394", box: "sat", vendor: "claude", is_metered: true, last_active: $t}]}' >"$T/burn.json"
-out="$(gapcount)"
-[[ "$out" == "3 3" ]] && pass "SPL-8828 CONTROL: a remote lane with progress, no cordon on its box: free at the 3 min floor" || fail "SPL-8828 no cordon: held/free $out"
-cordon sat 2 0
-out="$(gapcount)"
-[[ "$out" == "2 2" ]] && pass "SPL-8828: its box cordoned 2 min at the launch (the owner's wait between spawns): free at 2 min, not the 3 min floor" ||
-  fail "SPL-8828 2 min cordon: held/free $out"
-out="$(gap 1)"
-[[ "$out" == "hold: the last placement started under 2 min ago (the floor) of the cordon on sat, its lane c-394@sat" ]] &&
-  pass "SPL-8828: the floor line names the cordon it follows" || fail "SPL-8828 floor line: $out"
-cordon sat 2 -$(( 20 * 60 ))
-out="$(gapcount)"
-[[ "$out" == "3 3" ]] && pass "SPL-8828 CONTROL: a cordon written long before the launch (an old one): the 3 min floor" || fail "SPL-8828 old cordon: held/free $out"
-cordon sat 5 0
-out="$(gapcount)"
-[[ "$out" == "3 3" ]] && pass "SPL-8828 CONTROL: a cordon longer than the floor does not lengthen the gap (the cordon holds its box itself)" || fail "SPL-8828 long cordon: held/free $out"
-rm -f "$CD/sat"; cordon box-desk 2 0
-out="$(gapcount)"
-[[ "$out" == "3 3" ]] && pass "SPL-8828 CONTROL: a 2 min cordon on another box than the placed lane's: the 3 min floor" || fail "SPL-8828 other box: held/free $out"
-rm -f "$CD/box-desk"; cordon sat 2 0; rm -f "$T/burn.json"
-out="$(gapcount)"
-[[ "$out" == "10 10" ]] && pass "SPL-8828 CONTROL: 2 min cordon, the lane shows no progress: still held to the 10 min cap" || fail "SPL-8828 cap: held/free $out"
-rm -rf "$CD"; echo c-281@box-desk >"$GQ/.place.agent"
-out="$(gap 11)"
-[[ "$out" == room ]] && pass "11 min after the launch, no heartbeat: the ceiling ends the gap" || fail "ceiling: $out"
-rm -rf "$HB"
-
-# 6. no placement: handed to the holder, one at a time, the lock, placed by hand ------
-: >"$T/send.log"
-put "$A4" c-002@box-desk dispatch-c9beaa77-z "SPAWN REQUEST perf5"
-on pc do_spl_spawn_enqueue ASK_ID="$A4" SPAWN_CLASS=bug >/dev/null 2>&1
-: >"$T/send.log"
-out="$(on pc do_spl_spawn_place 2>&1)"
-if [[ "$(jq -r .state <<<"$(hubrow "$A2")")" == acked ]] &&
-   grep -q "^c-001 c-001 blocker spawn-queue \*\*SPAWN QUEUE: place ask ${A2:0:8} now\*\*.*no placement was recorded.*PLACED_AS=<ID>@<box> ./run -a do_spl_spawn_placed" "$T/send.log"; then
-  pass "no placement: ONE blocker to the holder with the close command; the ask is placing"
-else fail "hand: $out | $(sends)"; fi
-out="$(on pc do_spl_spawn_place 2>&1)"
-[[ "$(jq -r .state <<<"$(hubrow "$A4")")" == queued && "$(grep -c . "$T/send.log")" == 1 ]] && grep -q "ask ${A2:0:8} is with the holder" <<<"$out" &&
-  pass "one at a time: while one is placing the next stays queued" || fail "one at a time: $out | $(sends)"
-out="$(on pc do_spl_spawn_place HUB_SKEW=$((31 * 60)) 2>&1)"
-r2="$(hubrow "$A2")"
-if grep -q "not placed within 30 min: back in line" <<<"$out" && [[ "$(jq -r .state <<<"$r2")" == acked ]] &&
-   [[ "$(grep -c "place ask ${A2:0:8} now" "$T/send.log")" == 2 ]]; then
-  pass "SPAWN_PLACE_LOCK_MIN: a stalled placement goes back at position 1 and is handed again before the one behind it"
-else fail "lock: $out | $r2 | $(sends)"; fi
-: >"$T/send.log"
-out="$(on pc do_spl_spawn_placed ASK_ID="${A2:0:8}" PLACED_AS=c-282@sat 2>&1)"
-[[ "$(jq -r .reason <<<"$(hubrow "$A2")")" == "placed: c-282@sat" ]] && grep -q "^c-001 c-002@sat note dispatch-c9beaa77-x placed: c-282@sat" "$T/send.log" &&
-  pass "do_spl_spawn_placed: done 'placed: c-282@sat', the sender told" || fail "placed: $out | $(sends)"
-on pc do_spl_spawn_placed ASK_ID="${A2:0:8}" PLACED_AS=x >/dev/null 2>&1 && fail "a bad PLACED_AS was taken" ||
-  pass "do_spl_spawn_placed refuses a PLACED_AS that is not <ID>@<box>"
-
-# 7. the launcher's HOLD --------------------------------------------------------------
-HUB_DIR="$T/hub" "$T/bin/hub" ask queue --fleet main --id "$A4" --by c-001@box-desk --placement claude:hub-pg-split >/dev/null
-out="$(on pc do_spl_spawn_place LAUNCH_RC=10 "LAUNCH_ERR=spawn-window: HOLD auto: waiting: claude weekly >= 90% on box-a, box-b: queue the lane, spawn nothing. Queue it; nothing was spawned." 2>&1)"
-r4="$(listrow "$A4")"
-[[ "$(jq -r .state <<<"$r4")" == queued && "$(jq -r .position <<<"$r4")" == 1 ]] &&
-  grep -q "launcher says HOLD (waiting: claude weekly >= 90% on box-a, box-b): back in line" <<<"$out" &&
-  pass "spawn-window HOLD (exit 10): back in line at position 1, its reason logged" || fail "launcher hold: $out | $r4"
-
-# 8. the queue view --------------------------------------------------------------------
-out="$(on pc do_spl_spawn_queue 2>&1)"
-grep -qE "^1/1 +3 +bug +${A4:0:8} +c-002@box-desk .*claude:hub-pg-split .*SPAWN REQUEST perf5" <<<"$out" &&
-  pass "do_spl_spawn_queue: POS, PRIO, CLASS, ask, sender, placement and summary" || fail "queue view: $out"
-grep -qE "^WAIT ${A4:0:8} waiting: claude weekly >= 90% on box-a, box-b \(as of [0-9]{2}:[0-9]{2}Z, held 0m ago\)$" <<<"$out" &&
-  pass "do_spl_spawn_queue: the held ask shows why it waits and when that was read (SPL-2035, SPL-7096)" || fail "queue wait: $out"
-# SPL-7096: a line written 200 min ago ("usage read 4m ago" then) is STALE
-# with its read time and the file's age, never a live reading; the fresh one
-# above reads as before. CONTROL: SPAWN_QUEUE_WAIT_STALE_MIN=300 -> not stale.
 W7096="$T/pc/spool/asks/.place.wait"; cp "$W7096" "$W7096.keep"
 AT7096=$(( $(date +%s) - 12000 ))
-printf '%s\t%s\t%s\n' "$A4" "$AT7096" "no box to start claude on: [box-a 100% usage read 4m ago]" >"$W7096"
-touch -d "@$AT7096" "$W7096"
-out="$(on pc do_spl_spawn_queue SPAWN_QUEUE_SHARE=0 2>&1)"
-grep -qxF "WAIT ${A4:0:8} STALE no box to start claude on: [box-a 100% usage read 4m ago] (as of $(date -u -d "@$AT7096" +%H:%MZ), 200m ago, past the 15m mark: not a live reading; .place.wait written 200m ago)" <<<"$out" &&
-  pass "SPL-7096: a WAIT line held 200 min ago prints STALE with its read time and the file's age" || fail "stale wait: $out"
-out="$(on pc do_spl_spawn_queue SPAWN_QUEUE_SHARE=0 SPAWN_QUEUE_WAIT_STALE_MIN=300 2>&1)"
-grep -qE "^WAIT ${A4:0:8} no box to start claude on: .* \(as of [0-9]{2}:[0-9]{2}Z, held 200m ago\)$" <<<"$out" && ! grep -q STALE <<<"$out" &&
-  pass "SPL-7096 control: under SPAWN_QUEUE_WAIT_STALE_MIN the same line is not stale" || fail "stale control: $out"
-mv -f "$W7096.keep" "$W7096"
-[[ "$(on pc do_spl_spawn_queue SPAWN_QUEUE_FORMAT=json 2>/dev/null | jq -r '.queue[0].position')" == 1 ]] &&
-  pass "do_spl_spawn_queue json" || fail "queue json"
-# SPL-7709: a row whose brief says `Blocker: <why>` shows <class>+blocker;
-# CONTROL: the same row without the line shows its class alone (above)
-cp "$T/briefs/hub-pg-split.md" "$T/briefs/hub-pg-split.md.keep"
-sed '1a Blocker: SPL-7641 lane cap holds every lane' "$T/briefs/hub-pg-split.md.keep" >"$T/briefs/hub-pg-split.md"
-out="$(on pc do_spl_spawn_queue SPAWN_QUEUE_SHARE=0 2>&1)"
-grep -qE "^1/1 +3 +bug\+blocker +${A4:0:8} " <<<"$out" &&
-  pass "SPL-7709: do_spl_spawn_queue shows a Blocker: row as bug+blocker" || fail "queue blocker: $out"
-mv -f "$T/briefs/hub-pg-split.md.keep" "$T/briefs/hub-pg-split.md"
-
+# the moved cases placed or closed the rows they queued; so do the rows still queued here
+jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
 # 10. SPL-1817: classes, bands, supply, the share report ---------------------------
 HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$A4" --by c-001@box-desk --reason "placed: c-283@box-desk" >/dev/null
 BYPASS_MSG=8cb6cc7d-7628-4ac3-be00-86e427bb3487
@@ -984,155 +784,22 @@ grep -q "^${F1}$" "$T/pc/spool/asks/.place.handed" && ! grep -q "^${H1}$" "$T/pc
   pass "the hand-off record is pruned once its ask left the line (control: a handed ask still queued stays)" ||
   fail "stale hand-off record: $(cat "$T/pc/spool/asks/.place.handed")"
 
-# 12. SPL-2088: a hand-pinned slug, the pinned box's load, the gap slot -----------
+# lines moved to spl-spawn-queue-pin.tst.sh (SPL-9086); their helper definitions stay:
 qids() { HUB_DIR="$T/hub" "$T/bin/hub" ask list --fleet main --role orch | jq -r '.asks[] | select(.state == "queued" or .state == "acked") | .ask_id'; }
-for i in $(qids); do HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$i" --by c-001@box-desk --reason "placed: c-499@box-desk" >/dev/null; done
 P1=d1d1d1d1-0000-4000-8000-000000000001; P2=d2d2d2d2-0000-4000-8000-000000000002; P3=d3d3d3d3-0000-4000-8000-000000000003
-printf 'brief text\n%s\n' "$ES" >"$T/briefs/qto-gap.md"
-put "$P1" c-002@box-desk dispatch-88982c94-p "SPAWN REQUEST hand-pinned to sat"
-on pc do_spl_spawn_enqueue ASK_ID="$P1" SPAWN_CLASS=bug SPAWN_PLACE=claude:hand-sat-qto-gap >/dev/null 2>&1
 SAT_FULL="BOX sat  load5 28.8  cpus 16  180%  full  band 50..85 (box)"
 SAT_BUSY="BOX sat  load5 17.99  cpus 16  112%  full  band 50..85 (box)"
-rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
-out="$(on pc do_spl_spawn_place "PICK_BOXES=$SAT_FULL" 2>&1)"
-[[ "$(jq -r .state <<<"$(hubrow "$P1")")" == queued && ! -s "$T/launch.log" && ! -e "$T/pc/spool/asks/.place.last" ]] &&
-  grep -q "pinned to sat: box sat at 180% is past its overflow mark (170%" <<<"$out" &&
-  pass "hand-sat- slug, sat past its overflow mark: HOLD, nothing launched, no gap slot burned" || fail "pin hold: $out | $(hubrow "$P1")"
-out="$(on pc do_spl_spawn_place "PICK_BOXES=$SAT_BUSY" LAUNCH_ID=c-501 2>&1)"
-[[ "$(jq -r .reason <<<"$(hubrow "$P1")")" == "placed: c-501@box-desk" && -e "$T/pc/spool/asks/.place.last" ]] &&
-  grep -q "^claude auto $T $T/briefs/qto-gap.md qto-gap SPAWN_BOX=sat$" "$T/launch.log" &&
-  pass "hand-sat-qto-gap: the brief of qto-gap is found and launched with SPAWN_BOX=sat (control: sat under its overflow mark)" ||
-  fail "pin launch: $out | $(hubrow "$P1") | $(cat "$T/launch.log")"
-grep -qx "qto-gap SPAWN_LANE_TOPIC=<unset>" "$T/launch.log.env" &&
-  pass "C6c twin: an ask topic dispatch-88982c94-p (an alias) sets no SPAWN_LANE_TOPIC" || fail "C6c twin: $(cat "$T/launch.log.env" 2>&1)"
-put "$P2" c-002@box-desk dispatch-88982c94 "SPAWN REQUEST sathand"
-on pc do_spl_spawn_enqueue ASK_ID="$P2" SPAWN_CLASS=bug SPAWN_PLACE=claude:sathand-qto-gap >/dev/null 2>&1
-: >"$T/launch.log"
-out="$(on pc do_spl_spawn_place LAUNCH_ID=c-502 2>&1)"
-[[ "$(jq -r .reason <<<"$(hubrow "$P2")")" == "placed: c-502@box-desk" ]] &&
-  grep -q "^claude auto $T $T/briefs/qto-gap.md qto-gap SPAWN_BOX=sat$" "$T/launch.log" &&
-  pass "sathand-qto-gap: same brief, SPAWN_BOX=sat" || fail "sathand: $out | $(cat "$T/launch.log")"
-grep -qx "qto-gap SPAWN_LANE_TOPIC=88982c94" "$T/launch.log.env" &&
-  pass "spec 153 3.12: an ask topic dispatch-88982c94 launches with its 8 hex for the hub to resolve" || fail "3.12 ask topic: $(cat "$T/launch.log.env" 2>&1)"
-put "$P3" c-002@box-desk dispatch-88982c94-r "SPAWN REQUEST needs judgement"
-on pc do_spl_spawn_enqueue ASK_ID="$P3" SPAWN_CLASS=bug >/dev/null 2>&1
-rm -f "$T/pc/spool/asks/.place.last"; : >"$T/send.log"
-out="$(on pc do_spl_spawn_place 2>&1)"
-[[ "$(jq -r .state <<<"$(hubrow "$P3")")" == acked && ! -e "$T/pc/spool/asks/.place.last" ]] && grep -q "place ask ${P3:0:8} now" "$T/send.log" &&
-  pass "a hand-off to the holder burns no SPAWN_PLACE_GAP_MIN slot (control: the launch above touched .place.last)" ||
-  fail "hand-off slot: $out | $(ls -la "$T/pc/spool/asks/")"
-HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$P3" --by c-001@box-desk --reason "placed: c-499@box-desk" >/dev/null
 P4=d4d4d4d4-0000-4000-8000-000000007944; P5=d5d5d5d5-0000-4000-8000-000000007944
-put "$P4" c-002@box-desk dispatch-7944-a "SPAWN REQUEST pinned to a dashed box id"
-out="$(on pc do_spl_spawn_enqueue ASK_ID="$P4" SPAWN_CLASS=bug SPAWN_PLACE=claude:hand-lab-deb-box-qto-gap 2>&1)"
-rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
-out+="$(on pc do_spl_spawn_place LAUNCH_ID=c-503 2>&1)"
-[[ "$(jq -r .reason <<<"$(hubrow "$P4")")" == "placed: c-503@box-desk" ]] &&
-  grep -q "^claude auto $T $T/briefs/qto-gap.md qto-gap SPAWN_BOX=lab-deb-box$" "$T/launch.log" &&
-  pass "SPL-7944: hand-lab-deb-box-qto-gap: the brief of qto-gap, launched with SPAWN_BOX=lab-deb-box (the whole box id)" ||
-  fail "dashed pin: $out | $(hubrow "$P4") | $(cat "$T/launch.log")"
-put "$P5" c-002@box-desk dispatch-7944-b "SPAWN REQUEST pinned to no known box"
-out="$(on pc do_spl_spawn_enqueue ASK_ID="$P5" SPAWN_CLASS=bug SPAWN_PLACE=claude:hand-nobox-qto-gap PICK_BOXES="BOX sat  load5 1.0" 2>&1)"; rc=$?  # a BOX line: with none the pin passes unchecked (R7 W1)
-[[ $rc != 0 && "$(jq -r .state <<<"$(hubrow "$P5")")" != queued ]] &&
-  grep -q "FATAL SPAWN_PLACE=claude:hand-nobox-qto-gap refused: its hand pin hand-nobox-qto-gap names no known box (known: lab-deb-box " <<<"$out" &&
-  pass "SPL-7944: a pin to no known box (hand-nobox-) is refused at enqueue, one line naming the known boxes, nothing queued" ||
-  fail "unknown pin: rc=$rc $out | $(hubrow "$P5")"
-HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$P5" --by c-001@box-desk --reason "refused: no known box" >/dev/null 2>&1
-
-# 12b. SPL-4009: a row pinned to a full box blocks nothing -----------------------
-# The head pinned to sat past its overflow mark leaves this tick's line: the
-# unpinned row behind it is placed in the same tick, the pinned one stays
-# queued with its WAIT line. CONTROLS: (a) every row pinned to the full box
-# -> nothing launched, each gets its hold line; (b) sat with room -> the
-# pinned head is placed first, as before.
 W1=d4d4d4d4-0000-4000-8000-000000000004; W2=d5d5d5d5-0000-4000-8000-000000000005
 W3=d6d6d6d6-0000-4000-8000-000000000006; W4=d7d7d7d7-0000-4000-8000-000000000007
 pinwait() { grep "^$1"$'\t' "$T/pc/spool/asks/.place.wait" 2>/dev/null | cut -f3; }
-put "$W1" c-002@box-desk dispatch-88982c94-s "SPAWN REQUEST pinned to sat, at the head"
-put "$W2" c-002@box-desk dispatch-88982c94-t "SPAWN REQUEST unpinned, behind it"
-on pc do_spl_spawn_enqueue ASK_ID="$W1" SPAWN_CLASS=bug SPAWN_PLACE=claude:hand-sat-qto-gap >/dev/null 2>&1
-on pc do_spl_spawn_enqueue ASK_ID="$W2" SPAWN_CLASS=bug SPAWN_PLACE=claude:qto-gap >/dev/null 2>&1
-rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
-out="$(on pc do_spl_spawn_place "PICK_BOXES=$SAT_FULL" LAUNCH_ID=c-503 2>&1)"
-[[ "$(jq -r .state <<<"$(hubrow "$W1")")" == queued && "$(jq -r .reason <<<"$(hubrow "$W2")")" == "placed: c-503@box-desk" ]] &&
-  grep -qx "claude auto $T $T/briefs/qto-gap.md qto-gap" "$T/launch.log" &&
-  grep -q "ask ${W1:0:8} is pinned to sat: box sat at 180% is past its overflow mark" <<<"$out" &&
-  [[ "$(pinwait "$W1")" == "pinned to sat: box sat at 180% is past its overflow mark"* ]] &&
-  pass "12b. the head pinned to a full sat blocks nothing: the unpinned row behind it is placed, the pinned one stays queued with its WAIT line (SPL-4009)" ||
-  fail "12b. pinned head blocks: $out | $(hubrow "$W1") | $(hubrow "$W2") | $(cat "$T/launch.log")"
-put "$W3" c-002@box-desk dispatch-88982c94-u "SPAWN REQUEST pinned to sat too"
-on pc do_spl_spawn_enqueue ASK_ID="$W3" SPAWN_CLASS=bug SPAWN_PLACE=claude:sathand-qto-gap >/dev/null 2>&1
-rm -f "$T/pc/spool/asks/.place.last" "$T/pc/spool/asks/.place.wait"; : >"$T/launch.log"
-out="$(on pc do_spl_spawn_place "PICK_BOXES=$SAT_FULL" 2>&1)"
-[[ "$(jq -r .state <<<"$(hubrow "$W1")")" == queued && "$(jq -r .state <<<"$(hubrow "$W3")")" == queued && ! -s "$T/launch.log" ]] &&
-  [[ "$(pinwait "$W1")" == "pinned to sat:"* && "$(pinwait "$W3")" == "pinned to sat:"* ]] &&
-  grep -q "the spawn queue is empty" <<<"$out" && [[ ! -e "$T/pc/spool/asks/.place.last" ]] &&
-  pass "12b. control (a): every queued row pinned to the full sat: nothing launched, each gets its hold line" ||
-  fail "12b. control (a): $out | $(cat "$T/launch.log") | $(cat "$T/pc/spool/asks/.place.wait" 2>&1)"
-put "$W4" c-002@box-desk dispatch-88982c94-v "SPAWN REQUEST unpinned, behind two pinned"
-on pc do_spl_spawn_enqueue ASK_ID="$W4" SPAWN_CLASS=bug SPAWN_PLACE=claude:qto-gap >/dev/null 2>&1
-: >"$T/launch.log"
-out="$(on pc do_spl_spawn_place "PICK_BOXES=$SAT_BUSY" LAUNCH_ID=c-504 2>&1)"
-[[ "$(jq -r .reason <<<"$(hubrow "$W1")")" == "placed: c-504@box-desk" && "$(jq -r .state <<<"$(hubrow "$W4")")" == queued ]] &&
-  grep -qx "claude auto $T $T/briefs/qto-gap.md qto-gap SPAWN_BOX=sat" "$T/launch.log" && [[ -z "$(pinwait "$W1")" ]] &&
-  pass "12b. control (b): sat with room: the pinned head is placed first, as before, its WAIT line gone" ||
-  fail "12b. control (b): $out | $(hubrow "$W1") | $(cat "$T/launch.log")"
-for i in $(qids); do HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$i" --by c-001@box-desk --reason "placed: c-499@box-desk" >/dev/null; done
-
-# 12c. SPL-4265: a launcher HOLD (spawn-window exit 10) of the head burns no
-# gap slot and blocks nothing: the next row the placer can launch is placed
-# in the same tick, the held head keeps position 1. Before, .place.last was
-# touched before the launch, the HOLD left it armed with no .place.agent, and
-# the gap held the whole queue SPAWN_PLACE_GAP_MIN behind the same head (15
-# HOLD lines and 40 rows unplaced on sat, 2026-10-29). CONTROLS: a hold with
-# nothing launchable behind it leaves .place.last as it was (absent, or its
-# old time); a real launch still arms the gap.
 G1=9a9a9a9a-0000-4000-8000-000000000001; G2=9b9b9b9b-0000-4000-8000-000000000002
-printf 'brief text\n%s\n' "$ES" >"$T/briefs/grok-head.md"
-put "$G1" c-002@box-desk dispatch-88982c94-w "SPAWN REQUEST a held grok head"
-put "$G2" c-002@box-desk dispatch-88982c94-x "SPAWN REQUEST a claude row behind it"
-on pc do_spl_spawn_enqueue ASK_ID="$G1" SPAWN_CLASS=bug SPAWN_PLACE=claude:grok-head >/dev/null 2>&1
-on pc do_spl_spawn_enqueue ASK_ID="$G2" SPAWN_CLASS=bug SPAWN_PLACE=claude:qto-gap >/dev/null 2>&1
-rm -f "$T/pc/spool/asks/.place.last" "$T/pc/spool/asks/.place.agent"; : >"$T/launch.log"
-out="$(on pc do_spl_spawn_place SPAWN_PLACE_GAP_MIN=10 LAUNCH_HOLD_SLUG=grok-head LAUNCH_ID=c-505 2>&1)"
-g1="$(listrow "$G1")"
-[[ "$(jq -r .state <<<"$g1")" == queued && "$(jq -r .position <<<"$g1")" == 1 && "$(jq -r .reason <<<"$(hubrow "$G2")")" == "placed: c-505@box-desk" ]] &&
-  grep -q "ask ${G1:0:8}: the launcher says HOLD (waiting: grok weekly >= 90% on box-a): back in line at position 1" <<<"$out" &&
-  [[ "$(sed -n 2p "$T/launch.log")" == "claude auto $T $T/briefs/qto-gap.md qto-gap" && "$(cat "$T/pc/spool/asks/.place.agent" 2>/dev/null)" == c-505@box-desk ]] &&
-  pass "12c. a launcher HOLD of the head blocks nothing: the row behind it is placed in the same tick, the held head keeps position 1 (SPL-4265)" ||
-  fail "12c. held head blocks the queue: $out | $g1 | $(hubrow "$G2") | $(cat "$T/launch.log")"
-out="$(on pc do_spl_spawn_place SPAWN_PLACE_GAP_MIN=10 LAUNCH_HOLD_SLUG=grok-head 2>&1)"
-grep -q "hold: the last placement started under 3 min ago (the floor)" <<<"$out" && [[ "$(jq -r .state <<<"$(hubrow "$G1")")" == queued ]] &&
-  pass "12c. control: the real launch of the row behind armed the gap" || fail "12c. gap after the launch: $out"
-for i in $(qids); do [[ "$i" == "$G1" ]] || HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$i" --by c-001@box-desk --reason "placed: c-499@box-desk" >/dev/null; done
-rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
-out="$(on pc do_spl_spawn_place SPAWN_PLACE_GAP_MIN=10 LAUNCH_HOLD_SLUG=grok-head 2>&1)"
-[[ ! -e "$T/pc/spool/asks/.place.last" && "$(jq -r .state <<<"$(hubrow "$G1")")" == queued && "$(grep -c . "$T/launch.log")" == 1 ]] &&
-  pass "12c. a HOLD with nothing launchable behind it burns no gap slot: .place.last stays absent" ||
-  fail "12c. the hold burned the gap: $out | $(cat "$T/launch.log")"
-out="$(on pc do_spl_spawn_place SPAWN_PLACE_GAP_MIN=10 LAUNCH_HOLD_SLUG=grok-head 2>&1)"
-! grep -q "hold: the last placement" <<<"$out" && grep -q "ask ${G1:0:8}: the launcher says HOLD" <<<"$out" &&
-  pass "12c. the next tick tries the held head again, no gap hold (before: 'no heartbeat' for SPAWN_PLACE_GAP_MIN)" ||
-  fail "12c. next tick: $out"
-old_t=$(( $(date +%s) - 20 * 60 )); touch -d "@$old_t" "$T/pc/spool/asks/.place.last"
-on pc do_spl_spawn_place SPAWN_PLACE_GAP_MIN=10 LAUNCH_HOLD_SLUG=grok-head >/dev/null 2>&1
-[[ "$(stat -c %Y "$T/pc/spool/asks/.place.last")" == "$old_t" ]] &&
-  pass "12c. a HOLD keeps an older .place.last at its time (the last real launch)" ||
-  fail "12c. .place.last moved: $(stat -c %Y "$T/pc/spool/asks/.place.last") != $old_t"
-for i in $(qids); do HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$i" --by c-001@box-desk --reason "placed: c-499@box-desk" >/dev/null; done
-
-# 12d. SPL-5143: a pinned box that never answers (spawn-window exit 8 on
-# spawn-remote exit 5) HOLDS like a full box: no gap slot, the next row in the
-# same tick, the pinned row queued, one log line a tick, no blocker. Before,
-# each failure re-armed the gap and the row was picked first again: 4 h with
-# nothing placed, 2026-11-07. CONTROL: another exit 8 (the box refused) still
-# fails as before, gap armed and the holder told.
+# the moved cases placed or closed the rows they queued; so do the rows still queued here
+jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
+# lines moved to spl-spawn-queue-dark.tst.sh (SPL-9086); their helper definitions stay:
 D1=9c9c9c9c-0000-4000-8000-000000000001; D2=9d9d9d9d-0000-4000-8000-000000000002
 D3=9e9e9e9e-0000-4000-8000-000000000003; D4=9f9f9f9f-0000-4000-8000-000000000004
 D5=90909090-0000-4000-8000-000000000005; D6=91919191-0000-4000-8000-000000000006
-printf 'brief text\n%s\n' "$ES" >"$T/briefs/dark-pin.md"
-printf '# Review of a lane\n%s\n' "$ES" >"$T/briefs/dark-seat-reviewer.md"
-printf 'brief text\n%s\n' "$ES" >"$T/briefs/dark-behind.md"
 dark_row() {  # ID SLUG
   put "$1" c-002@box-desk "dispatch-5143-${1:0:4}" "SPAWN REQUEST $2"
   on pc do_spl_spawn_enqueue ASK_ID="$1" SPAWN_CLASS=bug SPAWN_PLACE="claude:$2" >/dev/null 2>&1
@@ -1142,523 +809,42 @@ dark_tick() {  # [env...]: a tick once the 10 min gap has passed
   on pc do_spl_spawn_place SPAWN_PLACE_GAP_MIN=10 SPAWN_PLACE_DARK_RETRY_MIN=0 LAUNCH_DARK_SLUG=dark-pin "$@" 2>&1
 }
 dark_placed() { local i n=0; for i in "$@"; do [[ "$(jq -r .reason <<<"$(hubrow "$i")")" == placed:* ]] && n=$((n + 1)); done; echo "$n"; }
-dark_row "$D1" hand-sat-dark-pin; dark_row "$D2" dark-behind; dark_row "$D3" dark-behind; dark_row "$D4" dark-behind
-rm -f "$T/pc/spool/asks/.place.last" "$T/pc/spool/asks/.place.agent"; : >"$T/launch.log"; : >"$T/send.log"
-lines=0
-for n in 1 2 3; do
-  out="$(dark_tick LAUNCH_ID=c-50$n)"
-  lines=$(( lines + $(grep -c "ask ${D1:0:8}: no reply from sat" <<<"$out") ))
-done
-[[ "$(grep -c ' dark-pin SPAWN_BOX=sat$' "$T/launch.log")" == 3 && "$(dark_placed "$D2" "$D3" "$D4")" == 3 ]] &&
-  pass "12d. three silent launches of a pinned row: the three rows behind it are placed" ||
-  fail "12d. placed $(dark_placed "$D2" "$D3" "$D4") of 3 behind it: $(cat "$T/launch.log")"
-[[ "$(jq -r .state <<<"$(hubrow "$D1")")" == queued && "$(jq -r .position <<<"$(listrow "$D1")")" == 1 && "$lines" == 3 ]] &&
-  grep -q "^$D1"$'\t'".*no reply from sat" "$T/pc/spool/asks/.place.wait" &&
-  pass "12d. the pinned row stays queued at position 1, one log line a tick, its reason in .place.wait" ||
-  fail "12d. pinned row: $(hubrow "$D1") lines=$lines"
-! grep -q "${D1:0:8}" "$T/send.log" && pass "12d. a dark box sends the holder no failure blocker per tick" || fail "12d. blocker: $(sends)"
-dark_row "$D5" dark-behind; dark_row "$D6" hand-sat-dark-seat-reviewer
-printf '2026-01-15T12:00Z\t%s\t%s\tc-001@box-desk\n' "$D6" "$(sed -n 's/^SPL_SPAWN_REVIEW_SEAT_GO=//p' "$PROJ_ROOT/src/bash/run/spl-spawn-enqueue.func.sh")" >>"$T/pc/spool/asks/bypass.tsv"
-out="$(dark_tick "LAUNCH_DARK_SLUG=dark-pin dark-seat-reviewer" LAUNCH_ID=c-504)"
-# the seat is a feature + bypass on the hub (SPL-5638): taken as the flagged head, held first
-grep -q "hold: ask ${D6:0:8}: no reply from sat" <<<"$out" && ! grep -q "band pick: ask ${D6:0:8}" <<<"$out" &&
-  [[ "$(jq -r '"\(.state) \(.class) \(.flag)"' <<<"$(hubrow "$D6")")" == "queued feature bypass" && "$(dark_placed "$D5")" == 1 ]] &&
-  pass "12d. a review seat taken ahead of the bands, its box silent: the next row is placed in the same tick" ||
-  fail "12d. seat pick: $out | $(hubrow "$D5")"
-sed -i "/$D6/d" "$T/pc/spool/asks/bypass.tsv"
-HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$D6" --by c-001@box-desk --reason "placed: c-499@box-desk" >/dev/null
-rm -f "$T/pc/spool/asks/.place.last"; : >"$T/send.log"
-out="$(dark_tick LAUNCH_DARK_SLUG= LAUNCH_RC=8 "LAUNCH_ERR=spawn-window: the spawn on SPAWN_BOX=sat did not start (spawn-remote exit 4)")"
-[[ -e "$T/pc/spool/asks/.place.last" ]] && grep -q "the launch of claude:dark-pin failed (exit 8)" <<<"$out" && grep -q "ask ${D1:0:8} (claude:dark-pin) failed" "$T/send.log" &&
-  pass "12d. CONTROL: a box that refused (remote exit 4) still fails: gap armed, the holder told" ||
-  fail "12d. control: $out | $(sends)"
-for i in $(qids); do HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$i" --by c-001@box-desk --reason "placed: c-499@box-desk" >/dev/null; done
-
-# 12e. SPL-5143, R7 W1/W2/N1: a box that gave no reply is tried once per
-# SPAWN_PLACE_DARK_RETRY_MIN and its rows leave the line meanwhile, so they
-# use none of a tick's SPAWN_PLACE_HOLD_TRIES. A row dark for
-# SPAWN_PLACE_DARK_ALARM_MIN gets one blocker; its wait line keeps the start.
-rm -f "$T/pc/spool/asks/.place.dark"
 E0=e0e0e0e0-0000-4000-8000-00000000000; E1=e8e8e8e8-0000-4000-8000-00000000000; E7=e7e7e7e7-0000-4000-8000-00000000000
 DF="$T/pc/spool/asks/.place.dark"
-for n in 1 2 3 4 5 6; do printf 'brief text\n%s\n' "$ES" >"$T/briefs/dk$n.md"; done
 dk_tick() { dark_tick SPAWN_PLACE_DARK_RETRY_MIN=30 "LAUNCH_DARK_SLUG=dk1 dk2 dk3 dk4 dk5" "$@"; }
 dk_clean() { for i in $(qids); do HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$i" --by c-001@box-desk --reason "placed: c-499@box-desk" >/dev/null; done; rm -f "$DF" "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"; : >"$T/send.log"; }
-dk_clean
-for n in 1 2 3 4 5; do dark_row "${E0}$n" "hand-sat-dk$n"; done; dark_row "${E0}6" dk6
-out="$(dk_tick LAUNCH_ID=c-510)"
-[[ "$(grep -c ' dk[1-5] SPAWN_BOX=sat$' "$T/launch.log")" == 1 && "$(dark_placed "${E0}6")" == 1 ]] &&
-  pass "12e. five rows on one silent box: one launch tried, the row behind them placed in the same tick" ||
-  fail "12e. one box: placed $(dark_placed "${E0}6"): $(cat "$T/launch.log")"
-[[ "$(jq -r .state <<<"$(hubrow "${E0}1")")" == queued && "$(jq -r .state <<<"$(hubrow "${E0}5")")" == queued ]] &&
-  pass "12e. the rows pinned to the silent box stay queued" || fail "12e. rows: $(hubrow "${E0}1")"
-: >"$T/launch.log"; dark_row "${E1}1" dk6
-out="$(dk_tick LAUNCH_ID=c-511)"
-[[ "$(grep -c ' dk[1-5] SPAWN_BOX=' "$T/launch.log")" == 0 && "$(dark_placed "${E1}1")" == 1 && "$(grep -c "ask ${E0:0:8}" <<<"$out")" -ge 1 ]] &&
-  grep -q "^${E0}1"$'\t'".*no reply from sat since " "$T/pc/spool/asks/.place.wait" &&
-  pass "12e. inside the retry window the silent box costs no launch, the wait line carries its start" ||
-  fail "12e. window: $out | $(cat "$T/launch.log")"
-awk -F'\t' -v OFS='\t' -v o="$(( $(date +%s) - 3 * 3600 ))" '{ $3 = o; print }' "$DF" >"$DF.t" && mv "$DF.t" "$DF"
-: >"$T/send.log"; dark_row "${E1}2" dk6; dk_tick LAUNCH_ID=c-512 >/dev/null
-first="$(grep -c "${E0:0:8}" "$T/send.log")"
-dark_row "${E1}3" dk6; dk_tick LAUNCH_ID=c-513 >/dev/null
-[[ "$first" -ge 1 && "$(grep -c "${E0:0:8}" "$T/send.log")" == "$first" ]] && grep -q 'no reply' "$T/send.log" &&
-  pass "12e. a row dark past the alarm mark tells the holder once, not per tick" ||
-  fail "12e. alarm: first=$first $(sends)"
-awk -F'\t' -v OFS='\t' -v o="$(( $(date +%s) - 31 * 60 ))" '{ $4 = o; print }' "$DF" >"$DF.t" && mv "$DF.t" "$DF"
-: >"$T/launch.log"; dark_row "${E1}4" dk6; dk_tick LAUNCH_ID=c-514 >/dev/null
-[[ "$(grep -c ' dk[1-5] SPAWN_BOX=sat$' "$T/launch.log")" == 1 && "$(dark_placed "${E1}4")" == 1 ]] &&
-  pass "12e. the retry window over: one row of the box is tried again, one only" ||
-  fail "12e. retry: $(cat "$T/launch.log")"
-awk -F'\t' -v OFS='\t' -v o="$(( $(date +%s) - 31 * 60 ))" '{ $4 = o; print }' "$DF" >"$DF.t" && mv "$DF.t" "$DF"
-dark_tick SPAWN_PLACE_DARK_RETRY_MIN=30 LAUNCH_DARK_SLUG= LAUNCH_ID=c-515 >/dev/null
-[[ "$(grep -c $'\tsat\t' "$DF")" == 0 ]] && pass "12e. a launch that starts on the box clears its dark state" || fail "12e. clear: $(cat "$DF")"
-dk_clean
-for n in 1 2 3 4 5; do dark_row "${E7}$n" "hand-bx$n-dk$n"; done; dark_row "${E7}6" dk6
-dk_tick LAUNCH_ID=c-516 >/dev/null; dk_tick LAUNCH_ID=c-517 >/dev/null
-[[ "$(grep -c ' dk[1-5] SPAWN_BOX=' "$T/launch.log")" == 5 && "$(dark_placed "${E7}6")" == 1 ]] &&
-  pass "12e. five silent boxes: five tries once, the next tick places the row behind them" ||
-  fail "12e. five boxes: $(cat "$T/launch.log")"
-dk_clean
-# N1: the placer matches spawn-window's own line, so the real text is pinned
-grep -qF 'did not start (spawn-remote exit ${rc})" >&2; exit 8' "$PROJ_ROOT/src/bash/features/spawn-agents/scripts/spawn-window.sh" &&
-  grep -qF "'did not start (spawn-remote exit 5)\$'" "$PROJ_ROOT/src/bash/run/spl-spawn-place.func.sh" &&
-  pass "12e. spawn-window's pinned exit 8 line is the text the placer matches" ||
-  fail "12e. the launcher's line and the placer's match differ"
-
-# 12f. SPL-5397 (a-494, 2026-11-10 16:30Z: an agy review seat started on
-# a box without agy): spawn-window's REFUSED for a vendor CLI the box lacks
-# (exit 13) HOLDS like its HOLD: the row stays queued, the reason in
-# .place.wait, no blocker, no gap slot, the next row placed in the same tick;
-# a pinned slug the same. CONTROL: another exit 13 (no REFUSED line) still
-# fails as before, the holder told.
 N1=5f5f5f5f-0000-4000-8000-000000000001; N2=5e5e5e5e-0000-4000-8000-000000000002; N3=5d5d5d5d-0000-4000-8000-000000000003
-for n in 1 2; do printf 'brief text\n%s\n' "$ES" >"$T/briefs/nc$n.md"; done
-dk_clean
-dark_row "$N1" nc1; dark_row "$N2" hand-sat-nc2; dark_row "$N3" dk6; : >"$T/send.log"
-out="$(dark_tick LAUNCH_DARK_SLUG= "LAUNCH_NOCLI_SLUG=nc1 nc2" LAUNCH_ID=c-520)"
-out="$out"$'\n'"$(dark_tick LAUNCH_DARK_SLUG= "LAUNCH_NOCLI_SLUG=nc1 nc2" LAUNCH_ID=c-521)"
-[[ "$(jq -r .state <<<"$(hubrow "$N1")")" == queued && "$(jq -r .state <<<"$(hubrow "$N2")")" == queued && "$(dark_placed "$N3")" == 1 ]] &&
-  grep -q "hold: ask ${N1:0:8}: no box to start claude on: the lane would start here and this box has no claude CLI for the agent user (measured there: grok,mistral); it stays queued" <<<"$out" &&
-  pass "12f. the launcher refuses for a missing CLI: the row stays queued, held, the row behind it placed in the same tick" ||
-  fail "12f. no-CLI refusal: $out | $(hubrow "$N1") | $(hubrow "$N3")"
-grep -qE "^$N1"$'\t'"[0-9]+"$'\t'"no box to start claude on: the lane would start here" "$T/pc/spool/asks/.place.wait" &&
-  grep -qE "^$N2"$'\t'"[0-9]+"$'\t'"no box to start claude on: the lane would start here" "$T/pc/spool/asks/.place.wait" &&
-  [[ "$(jq -r .state <<<"$(hubrow "$N2")")" == queued ]] &&
-  grep -q ' nc2 SPAWN_BOX=sat$' "$T/launch.log" &&
-  pass "12f. its reason is in .place.wait; a slug pinned to such a box holds the same way" ||
-  fail "12f. wait: $(cat "$T/pc/spool/asks/.place.wait") | $(cat "$T/launch.log")"
-! grep -q "failed" "$T/send.log" && ! grep -q "failed (exit 13)" <<<"$out" &&
-  pass "12f. no failure blocker to the holder, no 'failed' line" || fail "12f. blocker: $(sends)"
-rm -f "$T/pc/spool/asks/.place.last"; : >"$T/send.log"
-out="$(dark_tick LAUNCH_DARK_SLUG= LAUNCH_RC=13 "LAUNCH_ERR=spawn-window: some other exit 13")"
-grep -q "the launch of claude:nc1 failed (exit 13)" <<<"$out" && grep -q "ask ${N1:0:8} (claude:nc1) failed" "$T/send.log" &&
-  pass "12f. CONTROL: an exit 13 without the REFUSED line still fails, the holder told" || fail "12f. control: $out | $(sends)"
-dk_clean
-grep -qF 'echo "spawn-window: REFUSED ${TITLE} (${KIND}) on $1: $2 (measured there: ${SW_CLIS:-none}); nothing was spawned" >&2' \
-  "$PROJ_ROOT/src/bash/features/spawn-agents/scripts/spawn-window.sh" &&
-  grep -qF "s/^spawn-window: REFUSED [^:]*: //p" "$PROJ_ROOT/src/bash/run/spl-spawn-place.func.sh" &&
-  pass "12f. spawn-window's REFUSED line is the text the placer matches" ||
-  fail "12f. the launcher's REFUSED line and the placer's match differ"
-
-# 12g. SPL-5470 (ask 2d10de53, 2026-11-13 06:23Z: its box answered o-805@<box>, the
-# placer logged "failed (exit 0)" and re-queued it): a codex seat id closes the
-# ask as placed. A launch that exits 0 with no id the placer can read is held,
-# acked, with one WARN and one blocker naming its output: no "failed" line, no
-# retry past SPAWN_PLACE_LOCK_MIN, the row behind it placed; do_spl_spawn_placed
-# closes it. CONTROL: a non-zero exit with no id still fails and re-queues.
 O1=5c5c5c5c-0000-4000-8000-000000000001; O2=5b5b5b5b-0000-4000-8000-000000000002; O3=5a5a5a5a-0000-4000-8000-000000000003; O4=59595959-0000-4000-8000-000000000004
-for n in 1 2 3; do printf 'brief text\n%s\n' "$ES" >"$T/briefs/cx$n.md"; done
-dk_clean
-dark_row "$O1" cx1
-out="$(dark_tick LAUNCH_DARK_SLUG= LAUNCH_ID=o-805@sat)"
-[[ "$(jq -r .reason <<<"$(hubrow "$O1")")" == "placed: o-805@sat" ]] && ! grep -q "failed (exit 0)" <<<"$out" && ! grep -q "(claude:cx1) failed" "$T/send.log" &&
-  pass "12g. the launcher prints a codex seat (o-805@sat), exit 0: the ask closes placed by o-805@sat, no failure blocker" ||
-  fail "12g. codex id: $out | $(hubrow "$O1") | $(sends)"
-dk_clean
-dark_row "$O2" cx2; dark_row "$O3" cx3
-out="$(dark_tick LAUNCH_DARK_SLUG= LAUNCH_ID=started)"
-[[ "$(jq -r .state <<<"$(hubrow "$O2")")" == acked ]] && ! grep -q "failed (exit 0)" <<<"$out" &&
-  grep -q "WARN ask ${O2:0:8}: the launch of claude:cx2 exited 0 but printed no agent id; held, not retried, until it is recorded. Output: .*started %42" <<<"$out" &&
-  grep -q "ask ${O2:0:8} (claude:cx2) exited 0 with no agent id read.*ASK_ID=${O2:0:8} PLACED_AS=<ID>@<box> ./run -a do_spl_spawn_placed" "$T/send.log" &&
-  pass "12g. exit 0 and no id read: the ask stays acked, one WARN with the output, one blocker with the record command" ||
-  fail "12g. unread: $out | $(hubrow "$O2") | $(sends)"
-: >"$T/launch.log"
-out="$(dark_tick LAUNCH_DARK_SLUG= LAUNCH_ID=c-530 HUB_SKEW=$((31 * 60)))"
-[[ "$(jq -r .state <<<"$(hubrow "$O2")")" == acked && "$(dark_placed "$O3")" == 1 ]] && ! grep -q " cx2$" "$T/launch.log" &&
-  ! grep -q "ask ${O2:0:8} was not placed within" <<<"$out" &&
-  pass "12g. past SPAWN_PLACE_LOCK_MIN it is not put back in line or launched again; the row behind it is placed" ||
-  fail "12g. no retry: $out | $(hubrow "$O2") | $(cat "$T/launch.log")"
-on pc do_spl_spawn_placed ASK_ID="${O2:0:8}" PLACED_AS=o-806@sat >/dev/null 2>&1
-[[ "$(jq -r .reason <<<"$(hubrow "$O2")")" == "placed: o-806@sat" ]] &&
-  pass "12g. do_spl_spawn_placed records the held ask" || fail "12g. record: $(hubrow "$O2")"
-dk_clean
-dark_row "$O4" cx1
-out="$(dark_tick LAUNCH_DARK_SLUG= LAUNCH_RC=3)"
-[[ "$(jq -r .state <<<"$(hubrow "$O4")")" == queued ]] && grep -q "the launch of claude:cx1 failed (exit 3): back in line" <<<"$out" &&
-  pass "12g. CONTROL: a non-zero exit with no id still fails and goes back in line" || fail "12g. control: $out | $(hubrow "$O4")"
-dk_clean
-# SPL-7233: the placer hands the launcher the ask it holds (SPAWN_ASK_ID, the
-# hub claim of spawn-window.sh), and a launcher refusal because another placer
-# holds or placed it (exit 16) is not put back in line and sends no blocker.
-# CONTROL: the exit 3 above went back in line.
 O16=58585858-0000-4000-8000-000000000016
-printf 'brief text\n%s\n' "$ES" >"$T/briefs/cx16.md"
-dark_row "$O16" cx16
-out="$(dark_tick LAUNCH_DARK_SLUG= LAUNCH_RC=16 "LAUNCH_ERR=spawn-window: REFUSED cx16: ask ${O16:0:8} is already being placed by c-001@sat: not starting a second seat (hub claim, SPL-7233); nothing was spawned")"
-[[ "$(jq -r .state <<<"$(hubrow "$O16")")" == acked ]] && grep -qxF "cx16 SPAWN_ASK_ID=$O16" "$T/launch.log.ask" &&
-  grep -q "ask ${O16:0:8}: not launched, ask ${O16:0:8} is already being placed by c-001@sat" <<<"$out" && ! grep -q "launch of claude:cx16 failed" <<<"$out" &&
-  pass "12g. SPL-7233: the launcher gets SPAWN_ASK_ID; its exit 16 (another placer) is not put back in line" ||
-  fail "12g. SPL-7233: $out | $(hubrow "$O16") | $(cat "$T/launch.log.ask" 2>/dev/null)"
-dk_clean
-printf '# R7 reviewer of SPL-5304\nAuthor: o-208@sat (codex)\nAlso names c-989.\n' >"$T/briefs/cx-reviewer.md"
-out="$(on pc "spl_spawn_place_authors '$T/briefs/cx-reviewer.md'" 2>&1)"
-[[ "$out" == "codex"$'\t'"o-208" ]] &&
-  pass "12g. a review brief with 'Author: o-208@sat': its author is the codex lane o-208, from the Author: line alone" ||
-  fail "12g. authors: [$out]"
-
-# 12h. SPL-5576: the 40-window ceiling count (spl_spawn_place_windows) counts a
-# codex window (o-NNN), tagged or not. CONTROL: a non-agent letter (x-123) and a
-# plain shell window are not counted.
-mkdir -p "$T/tmux12h"
-printf '#!/usr/bin/env bash\nprintf "%%s\\n" "c-100 fix x" "boxa: o-805 codex seat" "o-806" "g-012 y" "AGY-3 z" "x-123 not an agent" "bash"\n' >"$T/tmux12h/tmux"
-chmod +x "$T/tmux12h/tmux"
-out="$(on pc spl_spawn_place_windows SPAWN_PLACE_WINDOWS_CMD= PATH="$T/tmux12h:$PATH" 2>&1)"
-[[ "$out" == 5 ]] && pass "12h. the ceiling count reads 5 windows: c-100, both codex o-805 (tagged) and o-806, g-012, AGY-3; not x-123 or bash" ||
-  fail "12h. window count: [$out], want 5"
-
-# 13. SPL-2263 (owner HUM-10, t1 b61851fb): a mistral placement whose brief
-# names csi-spl-wui/ launches claude while mistral_ui_allowed is not true
-# (APP_PATH=$T has no cnf: the default false); SPL-2942: agy for a
-# specs_and_docs or i18n kind. CONTROL: a docs brief keeps mistral.
+# the moved cases placed or closed the rows they queued; so do the rows still queued here
+jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
+# lines moved to spl-spawn-queue-ui-swap.tst.sh (SPL-9086); their helper definitions stay:
 U1=b7b7b7b7-0000-4000-8000-000000000001; U2=b8b8b8b8-0000-4000-8000-000000000002
 U3=b9b9b9b9-0000-4000-8000-000000000003; U4=babababa-0000-4000-8000-000000000004
-printf 'Kind: i18n. Translate the hover in csi-spl-wui/src/components/x.vue\n%s\n' "$ES" >"$T/briefs/ui-hover.md"
-printf 'Class: bug. Kind: specs_and_docs. Rewrite csi-spl-doc/doc/md/x.md\n%s\n' "$ES" >"$T/briefs/docs-x.md"
-put "$U1" c-002@box-desk dispatch-b61851fb-u "SPAWN REQUEST ui hover"
-on pc do_spl_spawn_enqueue ASK_ID="$U1" SPAWN_CLASS=bug SPAWN_PLACE=mistral:ui-hover >/dev/null 2>&1
-rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
-out="$(on pc do_spl_spawn_place LAUNCH_ID=c-503 2>&1)"
-[[ "$(jq -r .reason <<<"$(hubrow "$U1")")" == "placed: c-503@box-desk" ]] &&
-  grep -q "^agy auto $T $T/briefs/ui-hover.md ui-hover$" "$T/launch.log" &&
-  grep -q "placed as mistral, launched as agy: mistral takes no UI work until do_spl_vendor_ui_retest passes" <<<"$out" &&
-  pass "a mistral placement with a Kind: i18n WUI brief launches agy" || fail "ui placement: $out | $(cat "$T/launch.log")"
-printf 'Kind: specs_and_docs\nR7 review of a claude row; files csi-spl-wui/src/pages/docs.vue\n%s\n' "$ES" >"$T/briefs/ui-review.md"
-# The review-seat cases below predate the review rule (owner HUM-10, t1
-# 91992830, 2026-11-24): they run with mistral_review_allowed true, the
-# branch they test; section 42 checks the rule itself. ui-review (a -review
-# slug, a review seat since that rule) is queued with it true and placed
-# under the rule: its heir is agy still.
 printf 'env:\n  box:\n    agent_split:\n      mistral_review_allowed: true\n' >"$T/review-on.yaml"
-put "$U3" c-002@box-desk dispatch-b61851fb-w "SPAWN REQUEST ui review"
-on pc do_spl_spawn_enqueue ASK_ID="$U3" SPAWN_CLASS=bug SPAWN_PLACE=mistral:ui-review SPAWN_PLACE_CNF="$T/review-on.yaml" >/dev/null 2>&1
-rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
-out="$(on pc do_spl_spawn_place LAUNCH_ID=a-507 2>&1)"
-[[ "$(jq -r .reason <<<"$(hubrow "$U3")")" == "placed: a-507@box-desk" ]] &&
-  grep -q "^agy auto $T $T/briefs/ui-review.md ui-review$" "$T/launch.log" &&
-  grep -q "placed as mistral, launched as agy: mistral sits on no review (review seat ui-review" <<<"$out" &&
-  pass "SPL-2942: a mistral placement with a Kind: specs_and_docs WUI brief launches agy, not claude" || fail "ui review placement: $out | $(cat "$T/launch.log")"
-printf 'env:\n  box:\n    agent_split:\n      mistral_coding_allowed: true\n' >"$T/coding-on-13.yaml"
-printf 'Kind: complex_coding\nSplit csi-spl-wui/src/pages/docs.vue\n%s\n' "$ES" >"$T/briefs/ui-code.md"
-put "$U4" c-002@box-desk dispatch-b61851fb-x "SPAWN REQUEST ui code"
-on pc do_spl_spawn_enqueue ASK_ID="$U4" SPAWN_CLASS=bug SPAWN_PLACE=mistral:ui-code SPAWN_PLACE_CNF="$T/coding-on-13.yaml" >/dev/null 2>&1
-rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
-out="$(on pc do_spl_spawn_place LAUNCH_ID=c-508 SPAWN_PLACE_CNF="$T/coding-on-13.yaml" 2>&1)"
-[[ "$(jq -r .reason <<<"$(hubrow "$U4")")" == "placed: c-508@box-desk" ]] &&
-  grep -q "^claude auto $T $T/briefs/ui-code.md ui-code$" "$T/launch.log" &&
-  grep -q "placed as mistral, launched as claude: mistral takes no UI work" <<<"$out" &&
-  pass "SPL-2942 control: a Kind: complex_coding WUI brief still launches claude" || fail "ui code placement: $out | $(cat "$T/launch.log")"
-put "$U2" c-002@box-desk dispatch-b61851fb-v "SPAWN REQUEST docs"
-on pc do_spl_spawn_enqueue ASK_ID="$U2" SPAWN_CLASS=bug SPAWN_PLACE=mistral:docs-x >/dev/null 2>&1
-: >"$T/launch.log"
-out="$(on pc do_spl_spawn_place LAUNCH_ID=m-504 2>&1)"
-grep -q "^mistral auto $T $T/briefs/docs-x.md docs-x$" "$T/launch.log" &&
-  pass "control: a mistral placement with a docs brief stays mistral" || fail "docs placement: $out | $(cat "$T/launch.log")"
-# SPL-3627 (ask c581963b): a data-rule brief (a "Data: secret" line, or the
-# prose "Data rule:" the c003 reviewer brief carried) swapped to claude, never
-# agy or qwen. Since SPL-7604 (owner HUM-10, t1 bc110159, msgs 6bc5e849,
-# b846aec4) agy takes secret work too, so it swaps like any specs_and_docs
-# WUI review: to agy, never qwen. The SPL-2942 case above (no marker) is the
-# same path.
 D1=bcbcbcbc-0000-4000-8000-000000000001; D2=bdbdbdbd-0000-4000-8000-000000000002
-printf 'Kind: specs_and_docs\nData: secret\nR7 review; files csi-spl-wui/src/utils/search.mjs\n%s\n' "$ES" >"$T/briefs/ui-data.md"
-printf 'Kind: specs_and_docs\nYou review. Data rule: claude, grok or mistral review it, never agy or qwen.\n5. `git grep -n "in:" -- csi-spl-wui/src/utils/search.mjs`\n%s\n' "$ES" >"$T/briefs/ui-data-prose.md"
-for d in "$D1 ui-data c-509" "$D2 ui-data-prose c-510"; do
-  read -r did dslug dlid <<<"$d"
-  put "$did" c-002@box-desk "dispatch-placer-vendor-$dslug" "SPAWN REQUEST $dslug"
-  on pc do_spl_spawn_enqueue ASK_ID="$did" SPAWN_CLASS=bug SPAWN_PLACE="mistral:$dslug" >/dev/null 2>&1
-  rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
-  out="$(on pc do_spl_spawn_place LAUNCH_ID="$dlid" 2>&1)"
-  grep -q "^agy auto $T $T/briefs/$dslug.md $dslug$" "$T/launch.log" && ! grep -qE '^(claude|qwen) ' "$T/launch.log" &&
-    grep -q "placed as mistral, launched as agy: mistral takes no UI work" <<<"$out" && ! grep -q "never agy" <<<"$out" &&
-    pass "SPL-7604: a mistral data-rule brief ($dslug, specs_and_docs, names csi-spl-wui/) launches agy, never qwen" ||
-    fail "data rule $dslug: $out | $(cat "$T/launch.log")"
-done
-# SPL-3776 (ask 47d75020): a mistral review seat (slug ending -reviewer) on a
-# Kind: secret brief writes no code: it stays mistral, never claude for a
-# claude author. CONTROL: a mistral coding row on a secret brief still swaps,
-# to claude, never agy. A review seat's swap onto its author's vendor is
-# refused: handed back to the holder, nothing launched; an Author: line names
-# the author, else every lane id the brief names (role seats 001-003 aside).
-# SPL-3954 (owner HUM-10, t1 1be0e370, msg 594d77e1: "Mistral may review
-# them, read-only"): the UI rule never swaps a review seat either, so a
-# mistral -reviewer seat whose brief names csi-spl-wui/ stays mistral; a
-# mistral review seat on a mistral author is refused. The ui-code and
-# ui-hover rows of 13 are the control: a mistral build row on WUI still swaps.
-# SPL-6028: a panel seat (slug ending -panel-seat, Kind: specs_and_docs) is
-# read-only too: a mistral one whose brief quotes a csi-spl-wui/src/ path
-# stays mistral (it swapped to agy before); on a mistral author it is refused.
-# SPL-6071: the -panel-seat-<vendor>[-<suffix>] form is a panel seat too
-# (-panel-seat-mistral, -panel-seat-mistral-2 stay mistral; they swapped to
-# agy before); CONTROL: a coding lane whose slug merely holds the words
-# (-orc-panel-seat-no-ui-swap, Kind: simple_coding) still swaps to claude.
-# SPL-6093: the -panel-seat-<digits> form is a panel seat too (-panel-seat-3,
-# -panel-seat-12 stay mistral; they swapped to agy before); CONTROL: a coding
-# lane -orc-panel-seat-3-no-ui-swap (Kind: simple_coding) still swaps to claude.
 R1=c3c3c3c3-0000-4000-8000-000000000001; R2=c4c4c4c4-0000-4000-8000-000000000002
 R3=c5c5c5c5-0000-4000-8000-000000000003; R4=c6c6c6c6-0000-4000-8000-000000000004
-printf 'Kind: secret\nThe cross-vendor R7 reviewer of c-709@box-desk, review only.\n%s\n' "$ES" >"$T/briefs/sec-x-reviewer.md"
-printf 'Kind: secret\nRotate the unlock key handling in csi-spl-api.\n%s\n' "$ES" >"$T/briefs/sec-code.md"
 R5=c7c7c7c7-0000-4000-8000-000000000005
-printf 'Kind: secret\nAuthor: m-709@box-desk\nR7 review of m-709@box-desk; files csi-spl-wui/src/utils/key.mjs; asks go to c-001.\n%s\n' "$ES" >"$T/briefs/sec-ui-reviewer.md"
-printf 'Kind: secret\nAuthor: g-709@box-desk\nR7 review of g-709 (prior seat c-711); files csi-spl-wui/src/utils/key.mjs\n%s\n' "$ES" >"$T/briefs/sec-grok-reviewer.md"
-printf 'Kind: specs_and_docs\nAuthor: c-715@box-desk\nR7 review of c-715; files csi-spl-wui/src/pages/docs.vue\n%s\n' "$ES" >"$T/briefs/ui-docs-reviewer.md"
 R6=c8c8c8c8-0000-4000-8000-000000000006; R7=c9c9c9c9-0000-4000-8000-000000000007
-printf 'Kind: specs_and_docs\nAuthor: c-717@box-desk\nRead-only panel seat on the plan of c-717. Live lanes to stay off: r99-01 edits csi-spl-wui/src/components/Foo.vue\n%s\n' "$ES" >"$T/briefs/r99-plan-panel-seat.md"
-printf 'Kind: specs_and_docs\nAuthor: m-718@box-desk\nRead-only panel seat on the plan of m-718; it names csi-spl-wui/src/pages/docs.vue\n%s\n' "$ES" >"$T/briefs/r98-plan-panel-seat.md"
 R8=cacacaca-0000-4000-8000-000000000008; R9=cbcbcbcb-0000-4000-8000-000000000009; R10=cccccccc-0000-4000-8000-000000000010
-for s6071 in r97-spec-panel-seat-mistral r96-spec-panel-seat-mistral-2; do
-  printf 'Kind: specs_and_docs\nAuthor: c-717@box-desk\nRead-only panel seat on the spec of c-717. Live lanes to stay off: r99-01 edits csi-spl-wui/src/components/Foo.vue\n%s\n' "$ES" >"$T/briefs/$s6071.md"
-done
-for s6093 in r95-orc-panel-seat-no-ui-swap r92-orc-panel-seat-3-no-ui-swap; do
-  printf 'Kind: simple_coding\nFix the panel seat swap in csi-spl-orc. Live lanes to stay off: r99-01 edits csi-spl-wui/src/components/Foo.vue\n%s\n' "$ES" >"$T/briefs/$s6093.md"
-done
 R11=cdcdcdcd-0000-4000-8000-000000000011; R12=cececece-0000-4000-8000-000000000012; R13=cfcfcfcf-0000-4000-8000-000000000013
-for s6093 in r94-spec-panel-seat-3 r93-monitoring-panel-seat-12; do
-  printf 'Kind: specs_and_docs\nAuthor: c-717@box-desk\nRead-only panel seat on the spec of c-717. Live lanes to stay off: r99-01 edits csi-spl-wui/src/components/Foo.vue\n%s\n' "$ES" >"$T/briefs/$s6093.md"
-done
-for r in "$R1 sec-x-reviewer m-511 mistral" "$R2 sec-code c-512 claude" "$R4 sec-grok-reviewer m-514 mistral" "$R5 ui-docs-reviewer m-515 mistral" "$R6 r99-plan-panel-seat m-516 mistral" \
-  "$R8 r97-spec-panel-seat-mistral m-523 mistral" "$R9 r96-spec-panel-seat-mistral-2 m-524 mistral" "$R10 r95-orc-panel-seat-no-ui-swap c-525 claude" \
-  "$R11 r94-spec-panel-seat-3 m-526 mistral" "$R12 r93-monitoring-panel-seat-12 m-527 mistral" "$R13 r92-orc-panel-seat-3-no-ui-swap c-528 claude"; do
-  read -r rid rslug rlid rto <<<"$r"
-  put "$rid" c-002@box-desk "dispatch-spl3776-$rslug" "SPAWN REQUEST $rslug"
-  on pc do_spl_spawn_enqueue ASK_ID="$rid" SPAWN_CLASS=bug SPAWN_KIND=specs_and_docs SPAWN_PLACE="mistral:$rslug" SPAWN_PLACE_CNF="$T/review-on.yaml" >/dev/null 2>&1
-  rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
-  out="$(on pc do_spl_spawn_place LAUNCH_ID="$rlid" SPAWN_PLACE_CNF="$T/review-on.yaml" 2>&1)"
-  [[ "$(jq -r .reason <<<"$(hubrow "$rid")")" == "placed: $rlid@box-desk" ]] &&
-    grep -q "^$rto auto $T $T/briefs/$rslug.md $rslug$" "$T/launch.log" && ! grep -qE '^(agy|qwen) ' "$T/launch.log" &&
-    pass "SPL-3776/SPL-3954: mistral:$rslug launches $rto, never agy or qwen" ||
-    fail "SPL-3776 $rslug: want $rto: $out | $(cat "$T/launch.log")"
-done
-put "$R3" c-002@box-desk dispatch-spl3776-sec-ui-reviewer "SPAWN REQUEST sec-ui-reviewer"
-on pc do_spl_spawn_enqueue ASK_ID="$R3" SPAWN_CLASS=bug SPAWN_KIND=specs_and_docs SPAWN_PLACE=mistral:sec-ui-reviewer SPAWN_PLACE_CNF="$T/review-on.yaml" >/dev/null 2>&1
-rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"; : >"$T/send.log"
-out="$(on pc do_spl_spawn_place LAUNCH_ID=c-513 SPAWN_PLACE_CNF="$T/review-on.yaml" 2>&1)"
-[[ "$(jq -r .state <<<"$(hubrow "$R3")")" == acked && ! -s "$T/launch.log" && ! -e "$T/pc/spool/asks/.place.last" ]] &&
-  grep -q "place ask ${R3:0:8} now.*review seat on mistral would review its author's vendor (mistral: m-709)" "$T/send.log" &&
-  grep -q "WARN ask ${R3:0:8}: placed as mistral, its swap is refused: .*review seat on mistral" <<<"$out" &&
-  pass "SPL-3776: a mistral review seat on a mistral author is handed back, nothing launched" ||
-  fail "SPL-3776 refusal: $out | launch: $(cat "$T/launch.log") | $(sends) | $(hubrow "$R3")"
-HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$R3" --by c-001@box-desk --reason "placed: g-513@box-desk" >/dev/null
-put "$R7" c-002@box-desk dispatch-spl6028-r98-plan-panel-seat "SPAWN REQUEST r98-plan-panel-seat"
-on pc do_spl_spawn_enqueue ASK_ID="$R7" SPAWN_CLASS=bug SPAWN_KIND=specs_and_docs SPAWN_PLACE=mistral:r98-plan-panel-seat SPAWN_PLACE_CNF="$T/review-on.yaml" >/dev/null 2>&1
-rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"; : >"$T/send.log"
-out="$(on pc do_spl_spawn_place LAUNCH_ID=m-519 SPAWN_PLACE_CNF="$T/review-on.yaml" 2>&1)"
-[[ "$(jq -r .state <<<"$(hubrow "$R7")")" == acked && ! -s "$T/launch.log" && ! -e "$T/pc/spool/asks/.place.last" ]] &&
-  grep -q "place ask ${R7:0:8} now.*review seat on mistral would review its author's vendor (mistral: m-718)" "$T/send.log" &&
-  pass "SPL-6028: a mistral panel seat on a mistral author is handed back, nothing launched" ||
-  fail "SPL-6028 refusal: $out | launch: $(cat "$T/launch.log") | $(sends) | $(hubrow "$R7")"
-HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$R7" --by c-001@box-desk --reason "placed: c-519@box-desk" >/dev/null
-
-# 13b. SPL-3018: the agy swap target out of quota. Its record on this box is
-# agy's banner in the watchdog's pane capture (ctx*/a-*/pane, reset = the
-# capture's mtime + "Resets in"), or lane-mix's S2 kind=limit verdict on an
-# a- lane. A review row (Kind: review, or "review" in the brief's name or
-# first heading) HOLDS, queued, one INFO line with the reset, and blocks no
-# other row; a non-review docs row launches claude; a stale banner = agy in.
+# the moved cases placed or closed the rows they queued; so do the rows still queued here
+jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
+# lines moved to spl-spawn-queue-agy-out.tst.sh (SPL-9086); their helper definitions stay:
 Q1=bbbb0001-0000-4000-8000-000000000001; Q2=bbbb0002-0000-4000-8000-000000000002
 WD13="$T/pc/spool/dispatch/wd"
-mkdir -p "$WD13/ctx.3/a-860"
-printf '> Read and follow your seed\n\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 13h53m38s.\nError ID: x-1\n' >"$WD13/ctx.3/a-860/pane"
-printf '# Lane brief: the cross-vendor R7 reviewer of row B8\nKind: specs_and_docs\nfiles csi-spl-wui/src/pages/docs.vue\n%s\n' "$ES" >"$T/briefs/ui-r7.md"
-printf 'Kind: specs_and_docs\nRewrite the help text in csi-spl-wui/src/pages/help.vue\n%s\n' "$ES" >"$T/briefs/ui-help.md"
-put "$Q1" c-002@box-desk dispatch-placer-agy-quota "SPAWN REQUEST ui r7"
-on pc do_spl_spawn_enqueue ASK_ID="$Q1" SPAWN_CLASS=bug SPAWN_PLACE=mistral:ui-r7 >/dev/null 2>&1
-put "$Q2" c-002@box-desk dispatch-placer-agy-quota "SPAWN REQUEST ui help"
-on pc do_spl_spawn_enqueue ASK_ID="$Q2" SPAWN_CLASS=bug SPAWN_PLACE=mistral:ui-help >/dev/null 2>&1
-rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
-out="$(on pc do_spl_spawn_place LAUNCH_ID=c-511 2>&1)"
-[[ "$(jq -r .state <<<"$(hubrow "$Q1")")" == queued ]] && ! grep -q "ui-r7" "$T/launch.log" &&
-  grep -q "INFO hold: ask ${Q1:0:8}: a review row stays cross-vendor (SPL-2942), and agy is out of quota until 20[0-9-]*T[0-9:]*Z (a-860 banner" <<<"$out" &&
-  grep -q "^${Q1}"$'\t'".*agy is out of quota until" "$T/pc/spool/asks/.place.wait" &&
-  pass "SPL-3018: agy out + a review row: held, queued, not launched, the reset named" || fail "agy out review: $out | $(cat "$T/launch.log")"
-[[ "$(jq -r .reason <<<"$(hubrow "$Q2")")" == "placed: c-511@box-desk" ]] &&
-  grep -q "^claude auto $T $T/briefs/ui-help.md ui-help$" "$T/launch.log" &&
-  grep -q "placed as mistral, launched as claude: .*agy is out of quota until" <<<"$out" &&
-  pass "SPL-3018: agy out + a non-review docs row: claude, and the held review row blocks it not" || fail "agy out docs: $out | $(cat "$T/launch.log")"
-rm -rf "$WD13/ctx.3"; mkdir -p "$WD13/ctx.1/a-861"
-echo 'HIT S2 kind=limit pane: quota' >"$WD13/ctx.1/a-861/out.s2"
-rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
-out="$(on pc do_spl_spawn_place LAUNCH_ID=a-512 2>&1)"
-[[ "$(jq -r .state <<<"$(hubrow "$Q1")")" == queued && ! -s "$T/launch.log" ]] &&
-  grep -q "INFO hold: ask ${Q1:0:8}: .*agy is out of quota until .*(a-861 S2 kind=limit" <<<"$out" &&
-  pass "SPL-3018: lane-mix's S2 kind=limit verdict on an a- lane holds it too" || fail "agy verdict: $out | $(cat "$T/launch.log")"
-rm -rf "$WD13/ctx.1"; mkdir -p "$WD13/ctx.3/a-860"
-printf '⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 13h53m38s.\n' >"$WD13/ctx.3/a-860/pane"
-touch -d '14 hours ago' "$WD13/ctx.3/a-860/pane"
-rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
-out="$(on pc do_spl_spawn_place LAUNCH_ID=a-513 2>&1)"
-[[ "$(jq -r .reason <<<"$(hubrow "$Q1")")" == "placed: a-513@box-desk" ]] &&
-  grep -q "^agy auto $T $T/briefs/ui-r7.md ui-r7$" "$T/launch.log" && ! grep -q "^${Q1}"$'\t' "$T/pc/spool/asks/.place.wait" &&
-  pass "SPL-3018 control: a banner past its reset = agy in: the review row launches agy" || fail "agy in: $out | $(cat "$T/launch.log")"
-rm -rf "$WD13"
-
-# 13b2. SPL-3846: agy_out reads only live lanes. A box on 2026-10-27 held every
-# agy row until 10-30T22:5xZ on dead a-338/a-665 captures ("Resets in 91h")
-# and a 90-min-old S2, while agy answered on both boxes. Live = an id in a
-# fresh agent-run.tsv; an answered probe (dispatch/vendor-probe/agy.ok) drops
-# any record not newer than it.
 AR="$T/pc/spool/dispatch/agent-run.tsv"
 agyout() { on pc 'spl_spawn_place_agy_out' 2>&1; }
 runrep() { { echo "# agent-run v1 ${2:-$(date +%s)}"; for i in $1; do printf '%s\trun\n' "$i"; done; } >"$AR"; }
-mkdir -p "$WD13/ctx.3/a-338"
-printf '⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 91h.\n' >"$WD13/ctx.3/a-338/pane"
-runrep "c-001 a-900"
-out="$(agyout)"
-[[ -z "$out" ]] && pass "SPL-3846: the banner of a dead a- id (not in a fresh agent-run.tsv) holds nothing" || fail "dead banner: $out"
-runrep "c-001 a-338"
-out="$(agyout)"
-grep -q "agy is out of quota until 20[0-9-]*T[0-9:]*Z (a-338 banner, Resets in 91h" <<<"$out" &&
-  pass "SPL-3846 control: the same banner on a live id still holds" || fail "live banner: $out"
-runrep "c-001 a-900" "$(( $(date +%s) - 900 ))"
-out="$(agyout)"
-[[ -n "$out" ]] && pass "SPL-3846 control: a stale agent-run.tsv = liveness unknown, the banner holds as before" || fail "stale report: $out"
-# SPL-4965: the watchdog rewrites its capture each pass, so the mtime is no read
-# time: "until" rolled forward for as long as a static banner stayed on screen.
-printf '⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h0m0s.\n' >"$WD13/ctx.3/a-338/pane"
-touch -d '3 hours ago' "$WD13/ctx.3/a-338/pane"; rm -f "$T/pc/spool/dispatch/vendor-probe/agy-limit-seen.tsv"; runrep "c-001 a-338"
-out="$(agyout)"
-[[ -z "$out" ]] && pass "SPL-4965: a 1 h banner read 3 h ago holds nothing" || fail "old banner: $out"
-touch "$WD13/ctx.3/a-338/pane"
-out="$(agyout)"
-[[ -z "$out" ]] && pass "SPL-4965 RED CONTROL: the same banner recaptured now does not roll until forward (FAILs before: until = mtime + 1 h)" || fail "rolled: $out"
-printf '⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h0m0s.\n' >"$WD13/ctx.3/a-338/pane"
-out="$(agyout)"
-grep -qE "agy is out of quota until 20[0-9-]*T[0-9:]*Z \(a-338 banner, Resets in 2h0m0s, read 0m ago\)" <<<"$out" &&
-  pass "SPL-4965 control: a real limit, a NEW banner, holds, and the line says how old the read is" || fail "new banner: $out"
-sed -i "s/^\(Resets in 2h0m0s\t\).*/\1$(( $(date +%s) - 1800 ))/" "$T/pc/spool/dispatch/vendor-probe/agy-limit-seen.tsv"; touch "$WD13/ctx.3/a-338/pane"
-out="$(agyout)"
-grep -q "read 30m ago)" <<<"$out" && pass "SPL-4965 control: inside its own reset the banner still holds, its age from the first sighting" || fail "aged banner: $out"
-rm -rf "$WD13/ctx.3"; agyout >/dev/null
-[[ ! -s "$T/pc/spool/dispatch/vendor-probe/agy-limit-seen.tsv" ]] && pass "SPL-4965: a record gone from the watchdog dir is forgotten" || fail "forget: $(cat "$T/pc/spool/dispatch/vendor-probe/agy-limit-seen.tsv")"
-mkdir -p "$WD13/ctx.1/a-665"
-echo 'HIT S2 kind=limit pane: quota' >"$WD13/ctx.1/a-665/out.s2"
-runrep "c-001"
-out="$(agyout)"
-[[ -z "$out" ]] && pass "SPL-3846: the S2 kind=limit of a dead a- id holds nothing" || fail "dead S2: $out"
-runrep "c-001 a-665"
-out="$(agyout)"
-grep -q "(a-665 S2 kind=limit" <<<"$out" && pass "SPL-3846 control: the S2 of a live id holds" || fail "live S2: $out"
-mkdir -p "$T/pc/spool/dispatch/vendor-probe"; touch -d '1 hour ago' "$WD13/ctx.1/a-665/out.s2"
-touch "$T/pc/spool/dispatch/vendor-probe/agy.ok"
-out="$(agyout)"
-[[ -z "$out" ]] && pass "SPL-3846: an agy probe that answered after the S2 drops it" || fail "probe S2: $out"
-touch -d '2 hours ago' "$T/pc/spool/dispatch/vendor-probe/agy.ok"
-out="$(agyout)"
-grep -q "(a-665 S2 kind=limit" <<<"$out" && pass "SPL-3846 control: a probe older than the S2 drops nothing" || fail "old probe: $out"
-rm -rf "$WD13" "$AR" "$T/pc/spool/dispatch/vendor-probe"
-
-# 13b2b. SPL-6891: agy's cached quota probe holds too. On 2026-11-30 a-614 and
-# a-902 stopped at once on "Individual quota reached"; each was closed, which
-# dropped the only live record, while agy-quota.tsv (the fallback lib's
-# reading) still said gemini-weekly 0.000000 until 12-03. The probe is read
-# from its file only, and nothing is re-probed. The fallback lib's own rule
-# wins: a listed model with room = agy is in. SPL-7619: a 0 holds until its
-# reset whatever the file's age (a-202 12-09, a-620 12-10: the reading was
-# past cache_s, sat's agy read in, the fall-over placed both into it).
 VP="$T/pc/spool/dispatch/vendor-probe"; mkdir -p "$VP"
-printf 'env:\n  box:\n    agent_split:\n      agy_fallback:\n        enabled: true\n        weekly_min: 0.05\n        five_hour_min: 0.05\n        alt_min: 0.10\n        models: [claude-sonnet-5-5-high]\n        kinds: [simple_coding]\n        cache_s: 300\n' >"$T/agyfb.yaml"
-sed 's/enabled: true/enabled: false/' "$T/agyfb.yaml" >"$T/agyfb-off.yaml"
-# SPL-8032: the readings carry the fixture account (SPL-7759 reuses a cached
-# reading only under the account it was read under), whoever runs the suite:
-# agy's account comes from a fixture home, never the runner's own agy login,
-# and a cache miss reads nothing live.
 AGH="$T/agyhome13b2b"; mkdir -p "$AGH/.gemini/antigravity-cli/log"
-echo 'applyAuthResult: email=fixture@example.com' >"$AGH/.gemini/antigravity-cli/log/cli-20261201_000000.log"
 AGA="$(printf '%s' fixture@example.com | sha256sum | cut -c1-8)"
-printf 'claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\n' >"$VP/agy-models.tsv"; echo "$AGA" >"$VP/agy-models.tsv.account"
 agyq() { on pc 'spl_spawn_place_agy_out' SPOOL_AGY_FALLBACK_CNF="${1:-$T/agyfb.yaml}" SPOOL_AGENT_HOME="$AGH" SPOOL_AGY_QUOTA_CMD=false SPOOL_AGY_MODELS_CMD=false 2>&1; }
 quota() { printf 'gemini-weekly\t%s\t%s\ngemini-5h\t0.900000\t-\n3p-weekly\t%s\t2026-12-06T09:30:19Z\n3p-5h\t1.000000\t-\n' "$1" "$2" "${3:-0.000000}" >"$VP/agy-quota.tsv"; echo "$AGA" >"$VP/agy-quota.tsv.account"; }
 RS="$(date -u -d '+3 hours' +%FT%TZ)"
-quota 0.000000 "$RS"
-out="$(agyq)"
-grep -qF "agy is out of quota until $RS (quota probe gemini-weekly 0.000000 until $RS, read 0m ago)" <<<"$out" &&
-  pass "SPL-6891 RED CONTROL: probe gemini-weekly 0 + a reset ahead, no live lane: agy out, the source named (FAILs before: nothing)" || fail "probe out: $out"
-quota 0.000000 "$(date -u -d '-1 hour' +%FT%TZ)"
-out="$(agyq)"
-[[ -z "$out" ]] && pass "SPL-6891: probe 0 with its reset past: agy in" || fail "probe past: $out"
-quota 0.000000 "$RS"; touch -d '10 minutes ago' "$VP/agy-quota.tsv"
-out="$(agyq)"; m="$(stat -c %Y "$VP/agy-quota.tsv")"
-grep -qF "agy is out of quota until $RS (quota probe gemini-weekly 0.000000 until $RS, read 10m ago)" <<<"$out" && [[ "$m" -lt "$(( $(date +%s) - 500 ))" ]] &&
-  pass "SPL-7619 RED CONTROL: a probe older than cache_s with gemini-weekly 0 and its reset ahead still holds agy out, and is not re-probed (FAILs before: nothing, agy in)" || fail "probe stale: $out (mtime $m)"
-quota 0.000000 "$RS" 0.500000; touch -d '10 minutes ago' "$VP/agy-quota.tsv" "$VP/agy-models.tsv"
-out="$(agyq)"
-[[ -z "$out" ]] && pass "SPL-7619: the same stale reading whose 3p pool has room: the launch switches, agy in" || fail "probe stale fallback: $out"
-touch "$VP/agy-models.tsv"
-quota 0.000000 "$RS" 0.500000
-out="$(agyq)"
-[[ -z "$out" ]] && pass "SPL-6891: fallback on and claude-sonnet-5-5-high's 3p pool has room: the launch switches, agy in" || fail "probe fallback: $out"
-echo deadbeef >"$VP/agy-quota.tsv.account"
-out="$(agyq)"
-grep -qF "(quota probe gemini-weekly 0.000000 until $RS" <<<"$out" &&
-  pass "SPL-8032 control: the same reading cached under another account is not reused (SPL-7759): no fallback, agy out" || fail "probe other account: $out"
-echo "$AGA" >"$VP/agy-quota.tsv.account"
-out="$(agyq "$T/agyfb-off.yaml")"
-grep -qF "(quota probe gemini-weekly 0.000000 until $RS" <<<"$out" && pass "SPL-6891 control: the same reading with the fallback switched off: agy out" || fail "probe fb off: $out"
-quota 0.000000 "$RS"; touch -d '1 minute ago' "$VP/agy-quota.tsv"; touch "$VP/agy.ok"
-out="$(agyq)"
-[[ -z "$out" ]] && pass "SPL-6891: an agy probe that answered after the reading drops it" || fail "probe agy.ok: $out"
-rm -rf "$VP" "$AGH" "$T/agyfb.yaml" "$T/agyfb-off.yaml"
-
-# 13b2b1. SPL-8126: a probe with no Gemini bucket proves nothing, so a closed
-# lane's banner holds. On 2026-12-15 one box's agy-quota.tsv read one line,
-# "gemini-weekly 0.063371 2026-12-22T13:53:08Z" (no gemini-5h), a-679 and
-# a-681 stopped at their seed on "Individual quota reached, Resets in 160h"
-# and were closed at 21:16Z: the live-only rule (SPL-3846) dropped both
-# banners, the probe hold needs a 0, and nothing held agy on that box.
 VP="$T/pc/spool/dispatch/vendor-probe"; mkdir -p "$VP" "$WD13/ctx.3/a-679"
-printf '⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 160h.\n' >"$WD13/ctx.3/a-679/pane"
-printf 'gemini-weekly\t0.063371\t%s\n' "$(date -u -d '+160 hours' +%FT%TZ)" >"$VP/agy-quota.tsv"
-runrep "c-001 a-900"
-out="$(agyout)"
-grep -qE "^agy is out of quota until 20[0-9-]*T[0-9:]*Z \(a-679 banner, Resets in 160h, a closed lane, and the quota probe reads no gemini-5h bucket, read 0m ago\)$" <<<"$out" &&
-  pass "SPL-8126 RED CONTROL: a closed lane's banner 'Resets in 160h' + a probe with no gemini-5h bucket: agy out, the source named (FAILs before: nothing, agy in)" || fail "no-bucket probe + closed banner: $out"
-printf 'gemini-weekly\t0.063371\t-\ngemini-5h\t0.900000\t-\n' >"$VP/agy-quota.tsv"; rm -f "$VP/agy-limit-seen.tsv"
-out="$(agyout)"
-[[ -z "$out" ]] && pass "SPL-8126 control: the same closed banner + a probe with both Gemini buckets: nothing held (SPL-3846 stands)" || fail "full probe + closed banner: $out"
-printf '3p-weekly\t1.000000\t-\n3p-5h\t1.000000\t-\n' >"$VP/agy-quota.tsv"; rm -f "$VP/agy-limit-seen.tsv"
-out="$(agyout)"
-grep -qF "a closed lane, and the quota probe reads no gemini-weekly / gemini-5h bucket" <<<"$out" &&
-  pass "SPL-8126: a probe with only the 3p pool: the closed banner holds, both missing buckets named" || fail "3p-only probe: $out"
-rm -f "$VP/agy-quota.tsv" "$VP/agy-limit-seen.tsv"
-out="$(agyout)"
-[[ -z "$out" ]] && pass "SPL-8126 control: no probe file at all: the closed banner holds nothing (SPL-3846 stands)" || fail "no probe + closed banner: $out"
-printf 'gemini-weekly\t0.063371\t-\n' >"$VP/agy-quota.tsv"; touch -d '1 minute ago' "$VP/agy-quota.tsv"; touch "$VP/agy.ok"
-out="$(agyout)"
-[[ -z "$out" ]] && pass "SPL-8126 control: agy.ok newer than the no-bucket probe and the banner: nothing held" || fail "agy.ok after: $out"
-rm -f "$VP/agy.ok" "$VP/agy-limit-seen.tsv"; touch "$VP/agy-quota.tsv"
-printf '⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h0m0s.\n' >"$WD13/ctx.3/a-679/pane"; touch -d '2 hours ago' "$WD13/ctx.3/a-679/pane"
-out="$(agyout)"
-[[ -z "$out" ]] && pass "SPL-8126 control: a closed banner past its reset + a no-bucket probe: nothing held" || fail "past closed banner: $out"
-rm -rf "$WD13" "$AR" "$VP"
-
-# 13b2b2. SPL-7769: the fallback lib's fresh quota read writes agy.ok. On
-# 2026-12-11 agy's login was renewed at 20:43Z and agy-quota-read.py answered
-# gemini-weekly 1.000 at 20:46Z, while a-449's old banner, judged S2
-# kind=limit since 20:35Z, refused every agy restart until 02:35Z: the placer
-# drops a record not newer than agy.ok, but nothing wrote agy.ok.
 VP="$T/pc/spool/dispatch/vendor-probe"; mkdir -p "$VP" "$WD13/ctx.1/a-665"
-printf 'env:\n  box:\n    agent_split:\n      agy_fallback:\n        enabled: true\n        weekly_min: 0.05\n        five_hour_min: 0.05\n        alt_min: 0.10\n        models: [claude-sonnet-5-5-high]\n        kinds: [simple_coding]\n        cache_s: 300\n' >"$T/agyfb.yaml"
 printf '#!/usr/bin/env bash\ncat -- "$AGYQ_OUT"\n' >"$T/bin/agyq"; chmod +x "$T/bin/agyq"
 agyread() {  # WEEKLY 5H [CMD]: one fresh read through the lib, its cache dropped first
   printf 'gemini-weekly\t%s\t-\ngemini-5h\t%s\t-\n3p-weekly\t0.000000\t-\n3p-5h\t0.000000\t-\n' "$1" "$2" >"$T/agyq.out"
@@ -1666,84 +852,9 @@ agyread() {  # WEEKLY 5H [CMD]: one fresh read through the lib, its cache droppe
   on pc 'source "$PROJ_PATH/src/bash/features/spawn-agents/lib/agy-fallback.inc.sh"; spool_agy_quota >/dev/null' \
     SPOOL_AGY_FALLBACK_CNF="$T/agyfb.yaml" SPOOL_AGY_PROBE_DIR="$VP" SPOOL_AGY_QUOTA_CMD="${3:-$T/bin/agyq}" AGYQ_OUT="$T/agyq.out" >/dev/null 2>&1
 }
-runrep "c-001 a-665"
-echo 'HIT S2 kind=limit pane: quota' >"$WD13/ctx.1/a-665/out.s2"; touch -d '1 hour ago' "$WD13/ctx.1/a-665/out.s2"
-out="$(agyq)"
-grep -q "(a-665 S2 kind=limit" <<<"$out" && pass "SPL-7769 control: a stale S2 on a live a- lane, no probe yet: agy out" || fail "stale S2 before: $out"
-agyread 0.000000 0.000000
-[[ ! -e "$VP/agy.ok" ]] && grep -q "(a-665 S2 kind=limit" <<<"$(agyq)" &&
-  pass "SPL-7769: a read with every bucket at 0 writes no agy.ok, the S2 still holds" || fail "zero read: $(ls "$VP")"
-agyread 1.000000 0.000000
-[[ ! -e "$VP/agy.ok" ]] && pass "SPL-7769: gemini-weekly 1 but gemini-5h 0 writes no agy.ok (it would drop that reading)" || fail "half read: $(ls "$VP")"
-agyread 1.000000 1.000000 false
-[[ ! -e "$VP/agy.ok" ]] && grep -q "(a-665 S2 kind=limit" <<<"$(agyq)" &&
-  pass "SPL-7769: a failed read writes no agy.ok, the S2 still holds" || fail "failed read: $(ls "$VP")"
-agyread 1.000000 1.000000
-out="$(agyq)"
-[[ -e "$VP/agy.ok" && -z "$out" ]] &&
-  pass "SPL-7769 RED CONTROL: a stale S2, then a read with Gemini at 1: agy.ok written, the S2 dropped, agy in (FAILs before: no writer, out for 6 h)" || fail "good read: $out | $(ls "$VP")"
-touch -d '2 minutes ago' "$VP/agy.ok"
-rm -rf "$WD13/ctx.1/a-665"; agyq >/dev/null; mkdir -p "$WD13/ctx.1/a-666"; runrep "c-001 a-666"
-echo 'HIT S2 kind=limit pane: quota' >"$WD13/ctx.1/a-666/out.s2"
-out="$(agyq)"
-grep -q "(a-666 S2 kind=limit" <<<"$out" && pass "SPL-7769 control: a limit first seen after the good read still holds" || fail "new S2 after ok: $out"
-rm -rf "$WD13" "$AR" "$VP" "$T/agyfb.yaml" "$T/agyq.out" "$T/bin/agyq"
-
-# 13b2c. SPL-7241: the S2 verdict's 6 h window is the fallback when no reset is
-# known. On 2026-12-03 agy's banner and its quota probe both said ~22:44Z, and
-# the S2 window held every agy row until 04:3xZ; each new a- lane's verdict
-# restarted the 6 h (22:06Z "until 04:01Z (a-430 S2)", 22:3xZ "until 04:34Z
-# (a-438 S2)"). An exact reset bounds the hold; the verdict's first sighting is
-# the box's, not the lane's.
 VP="$T/pc/spool/dispatch/vendor-probe"; mkdir -p "$VP" "$WD13/ctx.1/a-701" "$WD13/ctx.3/a-701"
 until_in() { local u; u="$(sed -nE 's/^agy is out of quota until ([0-9TZ:-]+) .*/\1/p' <<<"$1")"; [[ -n "$u" ]] || return 1; u="$(date -u -d "$u" +%s)" || return 1; (( u - $(date +%s) >= $2 - 120 && u - $(date +%s) <= $2 + 120 )); }
 banner() { printf '⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in %s.\n' "$2" >"$WD13/ctx.3/$1/pane"; }
-echo 'HIT S2 kind=limit pane: quota' >"$WD13/ctx.1/a-701/out.s2"
-banner a-701 13m
-out="$(agyout)"
-until_in "$out" 780 && grep -q "(a-701 banner, Resets in 13m" <<<"$out" &&
-  pass "SPL-7241 RED CONTROL: S2 + a banner 'Resets in 13m': until now+13m, not now+6h (FAILs before: the S2 window wins)" || fail "S2 + banner: $out"
-touch -d '1 hour ago' "$WD13/ctx.3/a-701/pane" "$WD13/ctx.1/a-701/out.s2"; rm -f "$VP/agy-limit-seen.tsv"
-out="$(agyout)"
-[[ -z "$out" ]] && pass "SPL-7241: S2 + a banner, both first seen 1 h ago, the reset past: agy in (it came back at the reset)" || fail "S2 + past banner: $out"
-# R7 W1 (c-720@sat C1b/C1): a verdict first seen AFTER the banner's reset is a
-# new limit; the stale banner must not make agy "in".
-touch "$WD13/ctx.1/a-701/out.s2"; rm -f "$VP/agy-limit-seen.tsv"
-out="$(agyout)"
-until_in "$out" 21600 && grep -q "(a-701 S2 kind=limit" <<<"$out" &&
-  pass "SPL-7241 RED CONTROL (R7 W1 C1b): a fresh S2 + a banner whose reset passed before it: the S2 window holds (FAILs before: agy in)" || fail "fresh S2 + stale banner: $out"
-rm -rf "$WD13/ctx.1/a-701"; mkdir -p "$WD13/ctx.1/a-702"; echo 'HIT S2 kind=limit pane: quota' >"$WD13/ctx.1/a-702/out.s2"; rm -f "$VP/agy-limit-seen.tsv"
-out="$(agyout)"
-until_in "$out" 21600 && grep -q "(a-702 S2 kind=limit" <<<"$out" &&
-  pass "SPL-7241 RED CONTROL (R7 W1 C1): a fresh S2 on a-702 + a stale banner on a-701: the S2 window holds (FAILs before: agy in)" || fail "fresh S2 a-702 + stale banner a-701: $out"
-rm -rf "$WD13/ctx.3" "$WD13/ctx.1/a-702"; mkdir -p "$WD13/ctx.1/a-701"; echo 'HIT S2 kind=limit pane: quota' >"$WD13/ctx.1/a-701/out.s2"
-rm -f "$VP/agy-limit-seen.tsv"
-printf 'env:\n  box:\n    agent_split:\n      agy_fallback:\n        enabled: false\n        cache_s: 300\n' >"$T/agyfb-off.yaml"
-quota 0.000000 "$(date -u -d '+20 minutes' +%FT%TZ)"
-out="$(agyq "$T/agyfb-off.yaml")"
-until_in "$out" 1200 && grep -q "(quota probe gemini-weekly 0.000000" <<<"$out" &&
-  pass "SPL-7241: S2 + a quota probe naming a reset in 20 min: until that reset" || fail "S2 + probe: $out"
-rm -f "$VP/agy-quota.tsv" "$VP/agy-limit-seen.tsv"
-out="$(agyout)"
-until_in "$out" 21600 && grep -q "(a-701 S2 kind=limit" <<<"$out" &&
-  pass "SPL-7241 control: the S2 verdict alone holds 6 h, as before (SPL-3846 / SPL-4965)" || fail "S2 alone: $out"
-sed -i "s/^\(agy S2\t\).*/\1$(( $(date +%s) - 1800 ))/" "$VP/agy-limit-seen.tsv"
-rm -rf "$WD13/ctx.1/a-701"; mkdir -p "$WD13/ctx.1/a-702"; echo 'HIT S2 kind=limit pane: quota' >"$WD13/ctx.1/a-702/out.s2"
-out="$(agyout)"
-until_in "$out" 19800 && grep -q "(a-702 S2 kind=limit" <<<"$out" &&
-  pass "SPL-7241 RED CONTROL: the verdict moves from a-701 (t0 = 30 min ago) to a-702: until t0+6h, not t0+6h30m (FAILs before: a new key per lane)" || fail "S2 moved: $out"
-rm -rf "$WD13/ctx.1"; mkdir -p "$WD13/ctx.3/a-701"; rm -f "$VP/agy-limit-seen.tsv"
-banner a-701 10m; touch -d '1 hour ago' "$WD13/ctx.3/a-701/pane"
-out="$(agyout)"
-[[ -z "$out" ]] && pass "SPL-7241 control: a banner past its reset and no S2: agy in" || fail "past banner alone: $out"
-rm -rf "$WD13" "$VP" "$T/agyfb-off.yaml"
-
-# 13b3. SPL-3998: a limit on the OTHER box holds too. On 2026-10-28 00:40Z the
-# main box's watchdog sent its S2 kind=limit blockers for a-958 and a-960;
-# sat's agy_out printed nothing and sat launched a-963 there 5 min later. The
-# record here is that blocker, relayed into the orchestrator's inbox and
-# archived by its ack; the lane is live when the lane map's load lists it in
-# that box's busy_ids (its BOX-0 row, src box).
 WDM="$T/pc/spool/c-001/archive"; mkdir -p "$WDM" "$T/pc/spool/dispatch/vendor-probe"
 wdmsg() {  # ID BOX RESET-EPOCH TS-EPOCH
   jq -n --arg b "WATCHDOG (093 S2 kind=limit): $1 is on its usage limit until $(date -u -d "@$3" +%FT%TZ): pane: Individual quota reached, Resets in 155h41m53s.. Harness agy, OS user <HARNESS_USER>, box $2, pane %1389. No restart: a restart hits the same limit." \
@@ -1754,165 +865,23 @@ printf '#!/usr/bin/env bash\nprintf "%%s\\n" "${LOAD_JSON:-}"\n' >"$T/bin/load";
 load() { printf '{"hub":"ok","load":[{"box":"sat","here":false,"live":true,"busy_ids":%s,"src":"%s"}]}' "$1" "${2:-box}"; }
 agyr() { on pc 'spl_asks_init; spl_spawn_place_agy_all_out' SPAWN_PLACE_LOAD_CMD="$T/bin/load" LOAD_JSON="$1" 2>&1; }
 NOW=$(date +%s)
-wdmsg a-958 sat $(( NOW + 155 * 3600 )) $(( NOW - 60 ))
-out="$(agyr "$(load '["a-958","c-394"]')")"
-[[ -z "$out" ]] && pass "SPL-5078: the other box's limit blocker alone is not out everywhere: this box is in" || fail "remote only: $out"
 WDB="$T/pc/spool/dispatch/wd/ctx.3/a-860"; mkdir -p "$WDB"
-printf '⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 13h53m38s.\n' >"$WDB/pane"
-out="$(agyr "$(load '["a-958"]')")"
-grep -q "^agy is out of quota until .*(a-860 banner.*; agy on sat is at its quota limit until $(date -u -d "@$(( NOW + 155 * 3600 ))" +%FT%TZ) (a-958@sat S2 kind=limit" <<<"$out" &&
-  pass "SPL-3998/SPL-5078: both boxes out: out everywhere, each box's why named" || fail "both out: $out"
-out="$(agyr "$(load '["c-394"]')")"
-grep -q "agy on sat is at its quota limit until .*blocker 330da055, sent [0-9]*m ago by a closed lane)" <<<"$out" &&
-  pass "SPL-7232: this box out, the other box's only blocker from a lane closed but sent 1 min ago: out everywhere (FAILs before: nothing)" || fail "fresh dead lane: $out"
-rm -f "$WDM"/*; wdmsg a-958 sat $(( NOW + 155 * 3600 )) $(( NOW - 7 * 3600 ))
-out="$(agyr "$(load '["c-394"]')")"
-[[ -z "$out" ]] && pass "SPL-5078: this box out, the other box's only blocker from a dead lane, 7 h old: that box is in, not out everywhere" || fail "dead lane: $out"
-rm -f "$WDM"/*; wdmsg a-958 sat $(( NOW + 155 * 3600 )) $(( NOW - 60 ))
-out="$(agyr "$(load '["c-394"]' rows)")"
-grep -q "agy on sat is at its quota limit until" <<<"$out" && pass "SPL-5078 control: rows only = liveness unknown: the blocker counts, out everywhere" || fail "rows only: $out"
-out="$(agyr "")"
-grep -q "agy on sat is at its quota limit until" <<<"$out" && pass "SPL-5078 control: no lane map = liveness unknown: the blocker counts, out everywhere" || fail "no load: $out"
-rm -f "$WDM"/*; wdmsg a-958 sat $(( NOW - 60 )) $(( NOW - 600 ))
-out="$(agyr "$(load '["a-958"]')")"
-[[ -z "$out" ]] && pass "SPL-5078 control: this box out, the other box's blocker past its reset: the other box is in" || fail "remote past: $out"
-rm -rf "$WDM" "$T/pc/spool/dispatch/vendor-probe" "$T/pc/spool/dispatch/wd/ctx.3"
-
-# 13b4. SPL-4020: the agy row's TARGET box. On 2026-10-28 08:10Z sat's placer
-# launched ask 0224b02b as a-097 onto the main box, whose agy seats had all
-# shown "Individual quota reached" (reset 11-03) and been closed: the
-# SPL-3998 hold reads live lanes only, so nothing held, and the box pick took
-# the main box. Here the pick names sat, sat's blocker is for a live a-958: a
-# closed lane's blocker no longer counts (SPL-5078, 13b3).
 B1=bbbb0041-0000-4000-8000-000000000041; B2=bbbb0042-0000-4000-8000-000000000042
-mkdir -p "$WDM"; wdmsg a-958 sat $(( NOW + 155 * 3600 )) $(( NOW - 60 ))
 RESET13=$(date -u -d "@$(( NOW + 155 * 3600 ))" +%FT%TZ)
-printf 'Kind: specs_and_docs\nReview csi-spl-doc/doc/md/agy-target.md\n%s\n' "$ES" >"$T/briefs/agy-target.md"
-put "$B1" c-002@box-desk dispatch-placer-agy-out-target-box "SPAWN REQUEST agy target"
-on pc do_spl_spawn_enqueue ASK_ID="$B1" SPAWN_CLASS=bug SPAWN_PLACE=agy:agy-target >/dev/null 2>&1
 DESK_FULL="BOX box-desk  load5 28.8  cpus 16  180%  full  band 50..85 (box)"
 agyp() { on pc do_spl_spawn_place SPAWN_PLACE_LOAD_CMD="$T/bin/load" LOAD_JSON="$(load '["a-958","c-394"]')" "$@" 2>&1; }
-rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
-out="$(agyp "PICK=sat reason=below its low mark" "PICK_BOXES=$DESK_FULL")"
-[[ "$(jq -r .state <<<"$(hubrow "$B1")")" == queued && ! -s "$T/launch.log" && ! -e "$T/pc/spool/asks/.place.last" ]] &&
-  grep -q "INFO hold: ask ${B1:0:8}: agy on sat is at its quota limit until $RESET13 (a-958@sat S2 kind=limit, its watchdog's blocker 330da055), and box box-desk at 180% is past its overflow mark" <<<"$out" &&
-  [[ "$(grep "^$B1"$'\t' "$T/pc/spool/asks/.place.wait" | cut -f3)" == "agy on sat is at its quota limit until $RESET13 "* ]] &&
-  pass "13b4. SPL-4020: the pick names sat, sat's agy on its limit (lane live), this box full: HOLD, queued, the reset in .place.wait" ||
-  fail "13b4. target out, here full: $out | $(hubrow "$B1") | $(cat "$T/launch.log")"
-out="$(agyp "PICK=sat reason=below its low mark" LAUNCH_ID=a-541)"
-[[ "$(jq -r .reason <<<"$(hubrow "$B1")")" == "placed: a-541@box-desk" ]] &&
-  grep -qx "agy auto $T $T/briefs/agy-target.md agy-target SPAWN_BOX=box-desk" "$T/launch.log" &&
-  grep -q "INFO ask ${B1:0:8}: agy on sat is at its quota limit until $RESET13 .*: it launches on box-desk" <<<"$out" &&
-  ! grep -q "^$B1"$'\t' "$T/pc/spool/asks/.place.wait" &&
-  pass "13b4. SPL-4020: the pick names sat, sat's agy on its limit, this box has room: launched on this box (SPAWN_BOX=box-desk), not on sat" ||
-  fail "13b4. target out, here free: $out | $(hubrow "$B1") | $(cat "$T/launch.log")"
-put "$B2" c-002@box-desk dispatch-placer-agy-out-target-box "SPAWN REQUEST agy pinned to sat"
-on pc do_spl_spawn_enqueue ASK_ID="$B2" SPAWN_CLASS=bug SPAWN_PLACE=agy:hand-sat-agy-target >/dev/null 2>&1
-rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
-out="$(agyp "PICK=box-desk reason=below its low mark")"
-[[ "$(jq -r .state <<<"$(hubrow "$B2")")" == queued && ! -s "$T/launch.log" ]] &&
-  grep -q "INFO hold: ask ${B2:0:8}: agy on sat is at its quota limit until $RESET13 .*, and the row is pinned there" <<<"$out" &&
-  pass "13b4. SPL-4020: a row pinned to sat while sat's agy is on its limit: HOLD, not launched there" ||
-  fail "13b4. pinned out: $out | $(hubrow "$B2") | $(cat "$T/launch.log")"
-HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$B2" --by c-001@box-desk --reason "placed: a-599@sat" >/dev/null
 B1=bbbb0043-0000-4000-8000-000000000043
-put "$B1" c-002@box-desk dispatch-placer-agy-out-target-box "SPAWN REQUEST agy target 2"
-on pc do_spl_spawn_enqueue ASK_ID="$B1" SPAWN_CLASS=bug SPAWN_PLACE=agy:agy-target >/dev/null 2>&1
-rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
-out="$(agyp "PICK=box-desk reason=below its low mark" LAUNCH_ID=a-542)"
-[[ "$(jq -r .reason <<<"$(hubrow "$B1")")" == "placed: a-542@box-desk" ]] &&
-  grep -qx "agy auto $T $T/briefs/agy-target.md agy-target SPAWN_BOX=box-desk" "$T/launch.log" &&
-  pass "13b4. control: the pick names this box (agy in): launched there, the box judged is its SPAWN_BOX" ||
-  fail "13b4. control target in: $out | $(cat "$T/launch.log")"
-# SPL-5208 (R7 W3 on SPL-5078): sat's blocker is from a CLOSED lane (a-958 not
-# in sat's busy_ids). It holds no box (W1), but the login it measured may still
-# be on its limit, so a row the pick sends to sat still goes to a box with no
-# blocker when one is in and has room (SPL-4020, the a-097 case).
 agyc() { on pc do_spl_spawn_place SPAWN_PLACE_LOAD_CMD="$T/bin/load" LOAD_JSON="$(load '["c-394"]')" "$@" 2>&1; }
-# SPL-7232: on 2026-12-03 the main box's agy was out until 12-09, but every
-# agy lane started there stopped at once on the limit and closed, so each
-# blocker came from a closed lane, the box read steer, and sat's placer kept
-# starting agy there (a-501, a-504, a-508, a-466, then a-598 .. a-695). A
-# closed lane's blocker sent within LANE_MIX_LIMIT_FRESH counts as live: the
-# pick names sat, this box full -> HOLD; pinned to sat -> HOLD; this box in
-# with room -> launched here. RED before the fix: the first two launch on sat.
 B1=bbbb0048-0000-4000-8000-000000000048
-put "$B1" c-002@box-desk dispatch-placer-agy-out-target-box "SPAWN REQUEST agy target fresh closed full"
-on pc do_spl_spawn_enqueue ASK_ID="$B1" SPAWN_CLASS=bug SPAWN_PLACE=agy:agy-target >/dev/null 2>&1
-rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
-out="$(agyc "PICK=sat reason=below its low mark" "PICK_BOXES=$DESK_FULL" LAUNCH_ID=a-547)"
-[[ "$(jq -r .state <<<"$(hubrow "$B1")")" == queued && ! -s "$T/launch.log" ]] &&
-  grep -q "INFO hold: ask ${B1:0:8}: agy on sat is at its quota limit until $RESET13 (a-958@sat S2 kind=limit, its watchdog's blocker 330da055, sent [0-9]*m ago by a closed lane), and box box-desk at 180% is past its overflow mark" <<<"$out" &&
-  pass "13b4. SPL-7232: the pick names sat, sat's blocker from a lane closed 1 min ago, this box full: HOLD, not launched on sat" ||
-  fail "13b4. fresh closed blocker, here full: $out | $(hubrow "$B1") | $(cat "$T/launch.log")"
-HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$B1" --by c-001@box-desk --reason "next case" >/dev/null
 B1=bbbb0049-0000-4000-8000-000000000049
-put "$B1" c-002@box-desk dispatch-placer-agy-out-target-box "SPAWN REQUEST agy pinned to sat fresh closed"
-on pc do_spl_spawn_enqueue ASK_ID="$B1" SPAWN_CLASS=bug SPAWN_PLACE=agy:hand-sat-agy-target >/dev/null 2>&1
-rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
-out="$(agyc "PICK=box-desk reason=below its low mark" LAUNCH_ID=a-548)"
-[[ "$(jq -r .state <<<"$(hubrow "$B1")")" == queued && ! -s "$T/launch.log" ]] &&
-  grep -q "INFO hold: ask ${B1:0:8}: agy on sat is at its quota limit until $RESET13 .*sent [0-9]*m ago by a closed lane), and the row is pinned there" <<<"$out" &&
-  pass "13b4. SPL-7232: a row pinned to sat, sat's blocker from a lane closed 1 min ago: HOLD, not launched there" ||
-  fail "13b4. fresh closed blocker, pinned: $out | $(hubrow "$B1") | $(cat "$T/launch.log")"
-HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$B1" --by c-001@box-desk --reason "next case" >/dev/null
 B1=bbbb004a-0000-4000-8000-00000000004a
-put "$B1" c-002@box-desk dispatch-placer-agy-out-target-box "SPAWN REQUEST agy target fresh closed free"
-on pc do_spl_spawn_enqueue ASK_ID="$B1" SPAWN_CLASS=bug SPAWN_PLACE=agy:agy-target >/dev/null 2>&1
-rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
-out="$(agyc "PICK=sat reason=below its low mark" LAUNCH_ID=a-549)"
-[[ "$(jq -r .reason <<<"$(hubrow "$B1")")" == "placed: a-549@box-desk" ]] &&
-  grep -qx "agy auto $T $T/briefs/agy-target.md agy-target SPAWN_BOX=box-desk" "$T/launch.log" &&
-  pass "13b4. SPL-7232 control: sat's fresh closed blocker, this box in with room: launched on this box" ||
-  fail "13b4. fresh closed blocker, here free: $out | $(hubrow "$B1") | $(cat "$T/launch.log")"
-# SPL-5208's own cases: the closed lane's blocker is 7 h old (past
-# LANE_MIX_LIMIT_FRESH), so it only steers.
-rm -f "$WDM"/*; wdmsg a-958 sat $(( NOW + 155 * 3600 )) $(( NOW - 7 * 3600 ))
 B1=bbbb0045-0000-4000-8000-000000000045
-put "$B1" c-002@box-desk dispatch-placer-agy-out-target-box "SPAWN REQUEST agy target closed"
-on pc do_spl_spawn_enqueue ASK_ID="$B1" SPAWN_CLASS=bug SPAWN_PLACE=agy:agy-target >/dev/null 2>&1
-rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
-out="$(agyc "PICK=sat reason=below its low mark" LAUNCH_ID=a-544)"
-[[ "$(jq -r .reason <<<"$(hubrow "$B1")")" == "placed: a-544@box-desk" ]] &&
-  grep -qx "agy auto $T $T/briefs/agy-target.md agy-target SPAWN_BOX=box-desk" "$T/launch.log" &&
-  grep -q "INFO ask ${B1:0:8}: agy on sat .*a closed lane's blocker.*: it launches on box-desk" <<<"$out" &&
-  pass "13b4. SPL-5208: the pick names sat, sat's blocker from a closed lane, this box in with room: launched on this box, not on sat" ||
-  fail "13b4. closed blocker, here free: $out | $(hubrow "$B1") | $(cat "$T/launch.log")"
 B1=bbbb0046-0000-4000-8000-000000000046
-put "$B1" c-002@box-desk dispatch-placer-agy-out-target-box "SPAWN REQUEST agy target closed full"
-on pc do_spl_spawn_enqueue ASK_ID="$B1" SPAWN_CLASS=bug SPAWN_PLACE=agy:agy-target >/dev/null 2>&1
-rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
-out="$(agyc "PICK=sat reason=below its low mark" "PICK_BOXES=$DESK_FULL" LAUNCH_ID=a-545)"
-[[ "$(jq -r .reason <<<"$(hubrow "$B1")")" == "placed: a-545@box-desk" ]] &&
-  grep -qx "agy auto $T $T/briefs/agy-target.md agy-target SPAWN_BOX=sat" "$T/launch.log" &&
-  ! grep -q "INFO hold: ask ${B1:0:8}" <<<"$out" &&
-  pass "13b4. SPL-5208 (W1 kept): sat's blocker from a closed lane, this box full: not held, launched on sat" ||
-  fail "13b4. closed blocker, here full: $out | $(hubrow "$B1") | $(cat "$T/launch.log")"
 WDH="$T/pc/spool/dispatch/wd/ctx.3/a-860"; mkdir -p "$WDH"
-printf '⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 13h53m38s.\n' >"$WDH/pane"
 B1=bbbb0047-0000-4000-8000-000000000047
-put "$B1" c-002@box-desk dispatch-placer-agy-out-target-box "SPAWN REQUEST agy every box out closed"
-on pc do_spl_spawn_enqueue ASK_ID="$B1" SPAWN_CLASS=bug SPAWN_PLACE=agy:agy-target >/dev/null 2>&1
-rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
-out="$(agyc "PICK=box-desk reason=below its low mark" LAUNCH_ID=a-546)"
-[[ "$(jq -r .reason <<<"$(hubrow "$B1")")" == "placed: a-546@box-desk" ]] &&
-  grep -qx "agy auto $T $T/briefs/agy-target.md agy-target SPAWN_BOX=sat" "$T/launch.log" &&
-  ! grep -q "INFO hold: ask ${B1:0:8}" <<<"$out" &&
-  pass "13b4. SPL-5208 (W1 kept): this box out, sat only on a closed lane's blocker: not held, launched on sat" ||
-  fail "13b4. every box out, closed only: $out | $(hubrow "$B1") | $(cat "$T/launch.log")"
-rm -rf "$T/pc/spool/dispatch/wd/ctx.3" "$T/pc/spool/dispatch/vendor-probe/agy-limit-seen.tsv"
-rm -f "$WDM"/*
 B1=bbbb0044-0000-4000-8000-000000000044
-put "$B1" c-002@box-desk dispatch-placer-agy-out-target-box "SPAWN REQUEST agy target 3"
-on pc do_spl_spawn_enqueue ASK_ID="$B1" SPAWN_CLASS=bug SPAWN_PLACE=agy:agy-target >/dev/null 2>&1
-rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
-out="$(agyp "PICK=sat reason=below its low mark" LAUNCH_ID=a-543)"
-[[ "$(jq -r .reason <<<"$(hubrow "$B1")")" == "placed: a-543@box-desk" ]] &&
-  grep -qx "agy auto $T $T/briefs/agy-target.md agy-target" "$T/launch.log" &&
-  pass "13b4. control: no blocker on any box: launched as before, no SPAWN_BOX (spawn-window picks)" ||
-  fail "13b4. control no blocker: $out | $(cat "$T/launch.log")"
-rm -rf "$WDM"
-
+# the moved cases placed or closed the rows they queued; so do the rows still queued here
+jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
 # 13b5. SPL-5078: an agy hold names its box. On 2026-11-04 every agy row waited
 # on a banner of one box while agy answered on the other; on 2026-11-06 one box
 # lost the agy program and its login, and a launch there would fail and retry.
@@ -2643,15 +1612,13 @@ out="$(tko 4)"
   pass "22b. SPL-8307 CONTROL: no SPAWN_TAKEOVER_OF queues as before, no Takeover-Of: line" || fail "22b. control: $(tst 4) $(tlines 4): $out"
 for n in 1 2 3 4; do HUB_DIR="$T/hub" "$T/bin/hub" ask dead --fleet main --id "c595000$n-0000-4000-8000-00000000000$n" --by c-001@box-desk --reason tko >/dev/null 2>&1; done
 
-# 9. the cron line ----------------------------------------------------------------------
+# lines moved to spl-spawn-queue-cron.tst.sh (SPL-9086); their helper definitions stay:
 cat >"$T/bin/crontab" <<'EOF'
 #!/usr/bin/env bash
 if [ "${1:-}" = -l ]; then cat "$FAKE_CRONTAB" 2>/dev/null; exit 0; fi
 cp "$1" "$FAKE_CRONTAB"
 EOF
 chmod +x "$T/bin/crontab"
-SRC="$T/shared"; mkdir -p "$SRC/csi-spl-orc"; printf '#!/bin/sh\n' >"$SRC/csi-spl-orc/run"; chmod +x "$SRC/csi-spl-orc/run"
-printf '5 * * * * x # csi-spl:orch-rotate\n' >"$T/crontab"
 cron() {
   # shellcheck disable=SC2016 # the action runs in the child shell
   env PATH="$T/bin:$PATH" FAKE_CRONTAB="$T/crontab" DESK_CRON_SRC="$SRC" SPAWN_PLACE_CRON_LOG_DIR="$T/cronlog" \
@@ -2662,194 +1629,26 @@ cron() {
     source "$PROJ_PATH/src/bash/run/spl-spawn-place-install-cron.func.sh"
     do_spl_spawn_place_install_cron'
 }
-# no override: the log dir derives from SPL_VAR_APP_DIR (r75-01)
-cron SPAWN_PLACE_CRON_LOG_DIR= SPL_VAR_APP_DIR="$T/var" DRY_RUN=1 >"$T/o" 2>&1; rc=$?
-(( rc == 0 )) && grep -qF "flock -n $T/var/spawn-place/spawn-place.lock " "$T/o" && grep -qF ">> $T/var/spawn-place/cron.out 2>&1" "$T/o" && [[ ! -e "$T/var" ]] &&
-  pass "cron: no override: the lock and cron.out sit under \$SPL_VAR_APP_DIR/spawn-place, a dry run creates nothing" || fail "cron derived log dir rc=$rc $(cat "$T/o")"
-cron DRY_RUN=0 >"$T/o" 2>&1; rc=$?
-line="$(grep '# csi-spl:spawn-place$' "$T/crontab")"
-# shellcheck disable=SC2016 # $HOME stays literal in the cron line
-want='PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$HOME/.local/bin'
-[[ $rc -eq 0 && "$line" == "* * * * * cd $SRC/csi-spl-orc && $want flock -n $T/cronlog/spawn-place.lock ./run -a do_spl_spawn_place >> $T/cronlog/cron.out 2>&1 # csi-spl:spawn-place" ]] &&
-  grep -q 'orch-rotate' "$T/crontab" &&
-  pass "cron: one line, PATH has /usr/local/bin (yq), flock -n, other lines kept" || fail "cron install rc=$rc: $(cat "$T/crontab") $(cat "$T/o")"
-cron DRY_RUN=0 >/dev/null 2>&1
-[[ "$(grep -c '# csi-spl:spawn-place$' "$T/crontab")" == 1 ]] && pass "cron: a second install is a no-op" || fail "cron lines: $(cat "$T/crontab")"
-cron SPAWN_PLACE_CRON_ACTION=check >"$T/o" 2>&1 && grep -q 'OK the spawn placer is installed' "$T/o" && ! grep -q 'other settings' "$T/o" &&
-  pass "cron: check says installed" || fail "cron check: $(cat "$T/o")"
-cron DRY_RUN=0 SPAWN_PLACE_CRON_ACTION=remove >/dev/null 2>&1
-! grep -q 'spawn-place' "$T/crontab" && grep -q 'orch-rotate' "$T/crontab" && pass "cron: remove takes only its line" || fail "cron remove: $(cat "$T/crontab")"
-
-# SPL-4955 (owner HUM-10, msg 51465f86; t1 2e46fcb6: archived 11-01, row 1bd6c305
-# placed 11-06 as c-702): a row whose topic is archived is not placed; the next
-# row is placed in the same tick. RED CONTROL: without spl_spawn_place_drop_archived
-# H1 launches and the first check fails.
 H1=71111111-0000-4000-8000-000000000001 H2=72222222-0000-4000-8000-000000000002 H3=73333333-0000-4000-8000-000000000003 H4=74444444-0000-4000-8000-000000000004
 printf '#!/usr/bin/env bash\nif [ "$1" = aaaaaaaa ]; then echo "{\\"lanes\\":[],\\"topic_archived_at\\":\\"2026-11-01T08:59:43Z\\"}"; else echo "{\\"lanes\\":[]}"; fi\n' >"$T/bin/archived"; chmod +x "$T/bin/archived"
-printf 'Kind: simple_coding\nEpic: SPL-8\nSpec: csi-spl-doc/specs/135-work-process\nbrief\n' | tee "$T/briefs/arch-a.md" "$T/briefs/arch-b.md" "$T/briefs/arch-c.md" "$T/briefs/arch-d.md" >/dev/null
 archq() {  # ASK_ID TOPIC SLUG
   put "$1" c-002@box-desk "$2" "SPAWN REQUEST $3"
   on pc do_spl_spawn_enqueue "${EH2[@]}" ASK_ID="$1" SPAWN_CLASS=feature SPAWN_PLACE="claude:$3" >>"$T/enq.log" 2>&1
 }
-jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
-printf 'SPL-8\twip\n' >"$T/epics.tsv"
-archq "$H1" dispatch-aaaaaaaa arch-a
-archq "$H2" dispatch-bbbbbbbb arch-b
-rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"; : >"$T/send.log"
-out="$(on pc do_spl_spawn_place "${EH2[@]}" SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived" LAUNCH_ID=c-731 2>&1)"
-r="$(hubrow "$H1")"
-[[ "$(jq -r .state <<<"$r")" == declined && "$(jq -r .reason <<<"$r")" == "discussion archived: topic aaaaaaaa was archived at 2026-11-01T08:59:43Z"* ]] && ! grep -q arch-a "$T/launch.log" &&
-  pass "SPL-4955 a row of an archived topic is declined with the reason, not launched" || fail "SPL-4955 archived row: $(tail -3 "$T/enq.log") | $out | $r | $(cat "$T/launch.log")"
-grep -q "arch-b" "$T/launch.log" && [[ "$(jq -r .reason <<<"$(hubrow "$H2")")" == "placed: c-731@box-desk" ]] &&
-  pass "SPL-4955 CONTROL: the live row behind it is placed in the same tick" || fail "SPL-4955 live row: $out | $(hubrow "$H2") | $(cat "$T/launch.log")"
-grep -q "c-001 c-002 note .*not placed: discussion archived" "$T/send.log" && grep -q "c-001 c-001 note spawn-queue .*ask ${H1:0:8} not placed" "$T/send.log" &&
-  pass "SPL-4955 its sender and the holder are told" || fail "SPL-4955 told: $(sends)"
-grep -qx 'Ask-Topic: bbbbbbbb' "$T/briefs/arch-b.md" && pass "SPL-4955 a launch writes the row's topic as the brief's Ask-Topic line" || fail "SPL-4955 Ask-Topic: $(cat "$T/briefs/arch-b.md")"
-# a failed read places as before, one WARN
 printf '#!/usr/bin/env bash\necho "flag provided but not defined: -topic"; exit 2\n' >"$T/bin/archived-old"; chmod +x "$T/bin/archived-old"
-archq "$H3" dispatch-aaaaaaaa arch-c
-rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
-out="$(on pc do_spl_spawn_place "${EH2[@]}" SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-old" LAUNCH_ID=c-732 2>&1)"
-grep -q arch-c "$T/launch.log" && grep -q "the archive state of topic aaaaaaaa could not be read" <<<"$out" &&
-  pass "SPL-4955 a failed read places as before, one WARN" || fail "SPL-4955 failed read: $out | $(cat "$T/launch.log")"
-# N1: an older binary or hub ignores --topic and answers the fleet's lanes, no stamp
 printf '#!/usr/bin/env bash\necho "{\\"lanes\\":[{\\"agent\\":\\"c-9\\"}]}"\n' >"$T/bin/archived-older"; chmod +x "$T/bin/archived-older"
-archq "$H4" dispatch-aaaaaaaa arch-d
-rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
-out="$(on pc do_spl_spawn_place "${EH2[@]}" SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-older" LAUNCH_ID=c-733 2>&1)"
-grep -q arch-d "$T/launch.log" && grep -q "too old to read the archive state of topic aaaaaaaa" <<<"$out" &&
-  pass "SPL-4955 lanes with no stamp prove old code: placed as before, one WARN" || fail "SPL-4955 old code: $out | $(cat "$T/launch.log")"
-# SPL-5671 (c-001@sat msg d327a69e: asks db9ba132, 8b754281, 75457836, e1de40f2,
-# 34ba5041 queued on archived topics, each dropped at the head and re-raised by
-# hand): the enqueue reads the archive state the placer reads and refuses an
-# archived topic or ASK_DISCUSSION; the queue view marks a queued row of one.
-# RED CONTROL: on origin/master's func files (no spl_spawn_q_enqueue_archived,
-# no spl_spawn_q_archived) J1 and J3 queue and the queue view marks nothing.
-jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
 printf '#!/usr/bin/env bash\ncase "$1" in aaaaaaaa*) echo "{\\"lanes\\":[],\\"topic_archived_at\\":\\"2026-11-15T16:22:00Z\\"}";; *) echo "{\\"lanes\\":[]}";; esac\n' >"$T/bin/archived-j"; chmod +x "$T/bin/archived-j"
 J1=56710001-0000-4000-8000-000000000001 J2=56710002-0000-4000-8000-000000000002 J3=56710003-0000-4000-8000-000000000003
 J4=56710004-0000-4000-8000-000000000004 J5=56710005-0000-4000-8000-000000000005 JD=aaaaaaaa-0000-4000-8000-000000005671
-put "$J1" c-002@box-desk dispatch-aaaaaaaa "SPAWN REQUEST on an archived topic"
-put "$J2" c-002@box-desk dispatch-bbbbbbbb "SPAWN REQUEST on a live topic"
-put "$J3" c-002@box-desk dispatch-bbbbbbbb "SPAWN REQUEST for an archived discussion"
-put "$J4" c-002@box-desk dispatch-aaaaaaaa "SPAWN REQUEST, the read fails"
-put "$J5" c-002@box-desk dispatch-aaaaaaaa "SPAWN REQUEST, the read is too old"
-: >"$T/send.log"
-out="$(on pc do_spl_spawn_enqueue ASK_ID="$J1" SPAWN_CLASS=bug SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-j" 2>&1)"; rc=$?
-if (( rc != 0 )) && [[ "$(jq -r .state <<<"$(hubrow "$J1")")" == open ]] && ! grep -q "$J1\|${J1:0:8}" "$T/send.log" &&
-   grep -q "^FATAL ask ${J1:0:8} not queued: its topic aaaaaaaa was archived at 2026-11-15T16:22:00Z, so the placer would decline it (SPL-4955): re-raise the request on a live task" <<<"$out"; then
-  pass "SPL-5671 an ask whose topic is archived is not queued (rc $rc): one FATAL line names the topic, its archived-at and the fix; its sender is told nothing"
-else fail "SPL-5671 archived topic: rc $rc | $out | $(hubrow "$J1") | $(sends)"; fi
-out="$(on pc do_spl_spawn_enqueue ASK_ID="$J2" SPAWN_CLASS=bug SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-j" 2>&1)"; rc=$?
-(( rc == 0 )) && [[ "$(jq -r .state <<<"$(hubrow "$J2")")" == queued ]] && ! grep -q 'WARN\|FATAL' <<<"$out" &&
-  pass "SPL-5671 CONTROL: an ask on a live topic is queued, no WARN" || fail "SPL-5671 live topic: rc $rc | $out | $(hubrow "$J2")"
-out="$(on pc do_spl_spawn_enqueue ASK_ID="$J3" SPAWN_CLASS=bug ASK_DISCUSSION="$JD" SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-j" 2>&1)"; rc=$?
-r="$(hubrow "$J3")"
-(( rc != 0 )) && [[ "$(jq -r .state <<<"$r")" == open && "$(jq -r '.discussion // ""' <<<"$r")" == "" ]] &&
-  grep -q "^FATAL ask ${J3:0:8} not queued: its topic $JD was archived at" <<<"$out" &&
-  pass "SPL-5671 an archived ASK_DISCUSSION on a live task is refused before the discussion is written" || fail "SPL-5671 ASK_DISCUSSION: rc $rc | $out | $r"
-out="$(on pc do_spl_spawn_enqueue ASK_ID="$J4" SPAWN_CLASS=bug SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-old" 2>&1)"; rc=$?
-(( rc == 0 )) && [[ "$(jq -r .state <<<"$(hubrow "$J4")")" == queued ]] &&
-  [[ "$(grep -c "^WARN ask ${J4:0:8}: the archive state of topic aaaaaaaa could not be read: queued as before. flag provided but not defined: -topic$" <<<"$out")" == 1 ]] &&
-  pass "SPL-5671 a failed read queues as before, one WARN with the read's last line" || fail "SPL-5671 failed read: rc $rc | $out | $(hubrow "$J4")"
-out="$(on pc do_spl_spawn_enqueue ASK_ID="$J5" SPAWN_CLASS=bug SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-older" 2>&1)"; rc=$?
-(( rc == 0 )) && [[ "$(jq -r .state <<<"$(hubrow "$J5")")" == queued ]] &&
-  [[ "$(grep -c "^WARN ask ${J5:0:8}: the spool binary or hub is too old to read the archive state of topic aaaaaaaa: queued as before$" <<<"$out")" == 1 ]] &&
-  pass "SPL-5671 a binary or hub too old for the read queues as before, one WARN" || fail "SPL-5671 too old: rc $rc | $out | $(hubrow "$J5")"
-# the queue view: J4 and J5 (aaaaaaaa, archived since) are marked, J2 (bbbbbbbb) is not; one read per topic
 printf '#!/usr/bin/env bash\necho "$1" >>"%s"\nexec "%s" "$1"\n' "$T/archived-j.calls" "$T/bin/archived-j" >"$T/bin/archived-jc"; chmod +x "$T/bin/archived-jc"
-out="$(on pc do_spl_spawn_queue SPAWN_QUEUE_SHARE=0 SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-jc" 2>&1)"
-if grep -q "^WARN ask ${J4:0:8} (position [0-9]*/3): its topic aaaaaaaa was archived at 2026-11-15T16:22:00Z, the placer will decline it: re-raise it on a live task" <<<"$out" &&
-   grep -q "^WARN ask ${J5:0:8} (position [0-9]*/3): its topic aaaaaaaa was archived" <<<"$out" &&
-   ! grep -q "WARN ask ${J2:0:8}" <<<"$out" && [[ "$(sort -u "$T/archived-j.calls" | wc -l)" == "$(wc -l <"$T/archived-j.calls")" ]]; then
-  pass "SPL-5671 the queue view marks each queued row of an archived topic, not the live one; one read per topic"
-else fail "SPL-5671 queue marks: $out | calls $(tr '\n' ' ' <"$T/archived-j.calls" 2>/dev/null)"; fi
-out="$(on pc do_spl_spawn_queue SPAWN_QUEUE_SHARE=0 SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-old" 2>&1)"
-[[ "$(grep -c 'archive state of 3 queued ask(s) could not be read, so none of them is marked: flag provided but not defined: -topic' <<<"$out")" == 1 ]] &&
-  ! grep -q 'was archived' <<<"$out" && grep -q "${J2:0:8}" <<<"$out" &&
-  pass "SPL-5671 a failed read marks nothing in the queue view, one WARN says so" || fail "SPL-5671 queue failed read: $out"
-out="$(on pc do_spl_spawn_queue SPAWN_QUEUE_SHARE=0 SPAWN_QUEUE_ARCHIVED=0 SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-j" 2>&1)"
-! grep -q 'was archived\|archive state' <<<"$out" && pass "SPL-5671 SPAWN_QUEUE_ARCHIVED=0 skips the read" || fail "SPL-5671 skip: $out"
-# SPL-7234: the enqueue reads the placer's topics (spl_spawn_place_archive_topics,
-# SPL-7213): an ask on a live task whose SPAWN_PLACE brief's Topic: uuid is
-# archived is refused; a spool task id on a brief line is not read.
-# RED CONTROL: origin/master before SPL-7234 queues J6.
 J6=56710006-0000-4000-8000-000000000006 J7=56710007-0000-4000-8000-000000000007
-printf '%s\nTopic: %s\n' "$ES" "$JD" >"$T/briefs/arch-brief-topic.md"
-printf '%s\nAsk-Topic: dispatch-aaaaaaaa\n' "$ES" >"$T/briefs/arch-brief-task.md"
-put "$J6" c-002@box-desk dispatch-bbbbbbbb "SPAWN REQUEST, its brief names an archived topic"
-put "$J7" c-002@box-desk dispatch-bbbbbbbb "SPAWN REQUEST, its brief names a task id"
-out="$(on pc do_spl_spawn_enqueue ASK_ID="$J6" SPAWN_CLASS=bug SPAWN_PLACE=claude:arch-brief-topic SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-j" 2>&1)"; rc=$?
-(( rc != 0 )) && [[ "$(jq -r .state <<<"$(hubrow "$J6")")" == open ]] &&
-  grep -q "^FATAL ask ${J6:0:8} not queued: its topic $JD was archived at 2026-11-15T16:22:00Z, so the placer would decline it (SPL-4955)" <<<"$out" &&
-  pass "SPL-7234 an ask whose SPAWN_PLACE brief's Topic: uuid is archived is not queued, one FATAL line names it" || fail "SPL-7234 brief topic: rc $rc | $out | $(hubrow "$J6")"
-out="$(on pc do_spl_spawn_enqueue ASK_ID="$J7" SPAWN_CLASS=bug SPAWN_PLACE=claude:arch-brief-task SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-j" 2>&1)"; rc=$?
-(( rc == 0 )) && [[ "$(jq -r .state <<<"$(hubrow "$J7")")" == queued ]] && ! grep -q 'archived' <<<"$out" &&
-  pass "SPL-7234 CONTROL: Ask-Topic: dispatch-<t8> on the brief is a task id, not read: queued" || fail "SPL-7234 task id: rc $rc | $out | $(hubrow "$J7")"
-jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
-# SPL-9039 (spec 153 3.21): a brief whose Topic:/Discussion: is a spool task
-# uuid (version 5) ran UNMAPPED: the hub refused its lane row (c-370, c-372 on
-# 2026-12-22). The enqueue resolves the lane's discussion through the hub's
-# lane-topic read (the archive read's .topic): the brief's lines, then
-# ASK_DISCUSSION, then its issue's discussions; it writes the one it found as
-# the brief's first Discussion: line, or refuses with ONE FATAL line.
-# RED CONTROL: on origin/master d84b2273f D1 queues and D2-D4 write no line.
 D1=90390001-0000-4000-8000-000000000001 D2=90390002-0000-4000-8000-000000000002 D3=90390003-0000-4000-8000-000000000003
 D4=90390004-0000-4000-8000-000000000004 D5=90390005-0000-4000-8000-000000000005 D6=90390006-0000-4000-8000-000000000006
 DV5=3c40ab10-1135-5e7b-bb89-a925a9cd25f4 DOK=7c0de153-9039-4000-8000-000000009039 DR5=5d5d5d5d-1135-5e7b-bb89-a925a9cd9039
-printf '#!/usr/bin/env bash\ncase "$1" in %s) echo "{\\"lanes\\":[],\\"topic\\":\\"%s\\"}";; *) echo "{\\"lanes\\":[]}";; esac\n' \
-  "$DR5" "$DR5" >"$T/bin/archived-d"; chmod +x "$T/bin/archived-d"
 DH=$'Spec: csi-spl-doc/specs/135-work-process\nEpic: SPL-1\n'"$RL"
 dbrief() { printf '# Lane brief: %s\n\n%s\n%s\n' "$1" "$DH" "$2" >"$T/briefs/$1.md"; }
 dput() { put "$1" c-002@box-desk "$DV5" "SPAWN REQUEST $2"; }  # the ask on the spool task, as c-370's and c-372's
 dline() { grep -m1 '^Discussion:' "$T/briefs/$1.md"; }
-dbrief d-v5 "Topic: $DV5 (spool task, context only)"; dput "$D1" "v5 topic, nothing else"
-out="$(on pc do_spl_spawn_enqueue ASK_ID="$D1" SPAWN_CLASS=bug SPAWN_PLACE=claude:d-v5 SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-d" 2>&1)"; rc=$?
-(( rc != 0 )) && [[ "$(jq -r .state <<<"$(hubrow "$D1")")" == open ]] && [[ "$(grep -c '^FATAL' <<<"$out")" == 1 ]] &&
-  grep -q "^FATAL ask ${D1:0:8} not queued: brief $T/briefs/d-v5.md names $DV5 on its Topic: line, which is no hub discussion" <<<"$out" &&
-  [[ -z "$(dline d-v5)" ]] &&
-  pass "SPL-9039 a brief whose Topic: is a spool task uuid, with no ASK_DISCUSSION and no issue, is not queued: ONE FATAL line names the brief and the line" ||
-  fail "SPL-9039 D1: rc $rc | $out | $(hubrow "$D1")"
-dbrief d-v5-ask "Topic: $DV5"; dput "$D2" "v5 topic, ASK_DISCUSSION"
-out="$(on pc do_spl_spawn_enqueue ASK_ID="$D2" SPAWN_CLASS=bug SPAWN_PLACE=claude:d-v5-ask ASK_DISCUSSION="$DOK" SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-d" 2>&1)"; rc=$?
-got="$(on pc '. "$PROJ_PATH/src/bash/features/spawn-agents/lib/lane-issue.inc.sh"; li_discussion_named_in_brief "'"$T/briefs/d-v5-ask.md"'"' 2>&1)"
-(( rc == 0 )) && [[ "$(jq -r .state <<<"$(hubrow "$D2")")" == queued && "$(dline d-v5-ask)" == "Discussion: $DOK" && "$got" == "$DOK" ]] &&
-  [[ "$(sed -n 3p "$T/briefs/d-v5-ask.md")" == "Discussion: $DOK" ]] &&
-  pass "SPL-9039 the v5 Topic: falls to ASK_DISCUSSION: queued, 'Discussion: <it>' written under the heading, the spawn's lane read (li_discussion_named_in_brief) now reads it" ||
-  fail "SPL-9039 D2: rc $rc | $out | $(hubrow "$D2") | read '$got' | $(cat "$T/briefs/d-v5-ask.md")"
-dbrief d-resolved "Topic: $DR5"; dput "$D3" "v5 topic the hub resolves (a dispatch-<topic8> relay hash)"
-out="$(on pc do_spl_spawn_enqueue ASK_ID="$D3" SPAWN_CLASS=bug SPAWN_PLACE=claude:d-resolved SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-d" 2>&1)"; rc=$?
-(( rc == 0 )) && [[ "$(jq -r .state <<<"$(hubrow "$D3")")" == queued && "$(dline d-resolved)" == "Discussion: $DR5" ]] &&
-  pass "SPL-9039 a version-5 Topic: the hub resolves is queued, the id it resolved to written as its Discussion: line" ||
-  fail "SPL-9039 D3: rc $rc | $out | $(cat "$T/briefs/d-resolved.md")"
-dbrief d-v4 "Topic: $DOK"; cp "$T/briefs/d-v4.md" "$T/d-v4.before"; dput "$D4" "v4 topic"
-out="$(on pc do_spl_spawn_enqueue ASK_ID="$D4" SPAWN_CLASS=bug SPAWN_PLACE=claude:d-v4 SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-d" 2>&1)"; rc=$?
-(( rc == 0 )) && [[ "$(jq -r .state <<<"$(hubrow "$D4")")" == queued ]] && cmp -s "$T/briefs/d-v4.md" "$T/d-v4.before" &&
-  ! grep -q 'SPL-9039' <<<"$out" &&
-  pass "SPL-9039 CONTROL: a Topic: uuid of another version is taken as the hub takes it: queued, no SPL-9039 line, the brief unchanged" ||
-  fail "SPL-9039 D4: rc $rc | $out | $(cat "$T/briefs/d-v4.md")"
-dbrief d-unread "Topic: $DV5"; dput "$D5" "v5 topic, the hub does not answer"
-out="$(on pc do_spl_spawn_enqueue ASK_ID="$D5" SPAWN_CLASS=bug SPAWN_PLACE=claude:d-unread SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-old" 2>&1)"; rc=$?
-(( rc == 0 )) && [[ "$(jq -r .state <<<"$(hubrow "$D5")")" == queued ]] &&
-  [[ "$(grep -c "^WARN ask ${D5:0:8}: the hub did not answer whether $DV5 is a discussion: queued as before (SPL-9039)$" <<<"$out")" == 1 ]] &&
-  pass "SPL-9039 a read the hub did not answer queues as before, one WARN" || fail "SPL-9039 D5: rc $rc | $out"
-dbrief d-dry "Topic: $DV5"; cp "$T/briefs/d-dry.md" "$T/d-dry.before"; dput "$D6" "v5 topic, dry run"
-out="$(on pc do_spl_spawn_enqueue ASK_ID="$D6" SPAWN_CLASS=bug SPAWN_PLACE=claude:d-dry ASK_DISCUSSION="$DOK" DRY_RUN=1 SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-d" 2>&1)"; rc=$?
-(( rc == 0 )) && cmp -s "$T/briefs/d-dry.md" "$T/d-dry.before" && grep -q "^DRY_RUN would write 'Discussion: $DOK' into $T/briefs/d-dry.md" <<<"$out" &&
-  pass "SPL-9039 DRY_RUN=1 names the Discussion: line it would write and leaves the brief alone" || fail "SPL-9039 D6: rc $rc | $out"
-# the issue's discussions, last: the v5 one it links is skipped, the default one left out, the live one taken
-printf '#!/usr/bin/env bash\necho "{\\"key\\":\\"$1\\",\\"default_discussion\\":\\"%s\\",\\"discussions\\":[{\\"task_id\\":\\"%s\\"},{\\"task_id\\":\\"%s\\"},{\\"task_id\\":\\"%s\\"}]}"\n' \
-  "$DOK" "$DV5" "$DOK" "$DR5" >"$T/bin/issue-d"; chmod +x "$T/bin/issue-d"
-printf '%s\n' "$DH" "Issue: SPL-77" "Topic: $DV5" >"$T/briefs/d-issue.md"
-out="$(on pc '. "$PROJ_PATH/src/bash/features/spawn-agents/lib/lane-issue.inc.sh"; spl_spawn_q_enqueue_discussion '"$D1"' "'"$T/briefs/d-issue.md"'"' SPAWN_DISCUSSION_ISSUE_CMD="$T/bin/issue-d" SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-d" 2>&1)"; rc=$?
-(( rc == 0 )) && [[ "$(dline d-issue)" == "Discussion: $DR5" && "$(head -1 "$T/briefs/d-issue.md")" == "Discussion: $DR5" ]] &&
-  pass "SPL-9039 the issue's discussions: its spool task uuid skipped, the default one left out, the one the hub takes written on top of a brief with no heading" ||
-  fail "SPL-9039 issue: rc $rc | $out | $(cat "$T/briefs/d-issue.md")"
-jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
-# 40. SPL-4966 (spec 146, what-broke-20261106 section 7 item 3). A logged review
-# seat's launch carries the review-seat mark, any other row's does not; a seat
-# a hold stops 30 min alarms once, through both channels: the blocker names the
-# seat and the hold, the #alerts post neither.
 AS="$T/asks-seat.log"; printf '#!/usr/bin/env bash\ncat >>"%s"; echo seat-alert-1\n' "$AS" >"$T/bin/alert"; chmod +x "$T/bin/alert"
 printf '#!/usr/bin/env bash\nexit 1\n' >"$T/bin/alert-no"; printf '#!/usr/bin/env bash\nexit 11\n' >"$T/bin/send-no"; chmod +x "$T/bin/alert-no" "$T/bin/send-no"
 Q40="$T/pc/spool/asks"
@@ -2870,108 +1669,9 @@ alarms() { grep -c 'review seat(s) held' "$T/send.log" 2>/dev/null; }
 posts() { cat "$AS" 2>/dev/null | grep -c 'review seat(s) held'; }
 N40=0
 HOLD_CLASSES='silent box|vendor CLI missing|brief on another box|agy quota|weekly quota|window ceiling|box cordoned|disk|box health|CPU overflow|CI cap|other'
-
-seat_clear; seat_q "$K1" k1-reviewer 0
-tick40 LAUNCH_ID=c-541 >/dev/null
-grep -q '^k1-reviewer BOX_PICK_REVIEW_SEAT=1$' "$T/launch.log.seat" && pass "40a. a logged review seat launches on the review-seat mark" || fail "40a. $(cat "$T/launch.log.seat")"
-seat_clear; seat_q "$K1" k1-parser-reviewer 0 "fix the parser, commit and push"
-out="$(tick40 LAUNCH_ID=c-541)"
-grep -q '^k1-parser-reviewer BOX_PICK_REVIEW_SEAT=0$' "$T/launch.log.seat" && grep -q "first heading does not say review" <<<"$out" &&
-  pass "40a. a coding lane named -reviewer is logged, and launches on the weekly mark" || fail "40a. forge: $(cat "$T/launch.log.seat") $out"
-seat_clear; seat_q "$K2" k2-plain-fix 0
-tick40 LAUNCH_ID=c-542 >/dev/null
-grep -q '^k2-plain-fix BOX_PICK_REVIEW_SEAT=0$' "$T/launch.log.seat" && pass "40a. CONTROL any other row launches on the weekly mark" || fail "40a. control: $(cat "$T/launch.log.seat")"
-
-seat_clear; seat_q "$K1" k1-reviewer 31
-printf 'Issue: SPL-9001\nAuthor: c-982@box-a (claude)\n' >>"$T/briefs/k1-reviewer.md"
-out="$(tick40 LAUNCH_HOLD_SLUG=k1-reviewer)"
-[[ "$(alarms)" == 0 ]] && grep -q 'back in line' <<<"$out" && pass "40b. first HOLD of a seat 31 min in line: no hold was known at the check, nothing yet" || fail "40b. first: $(sends) | $out"
-tick40 LAUNCH_HOLD_SLUG=k1-reviewer >/dev/null
-[[ "$(alarms)" == 1 && "$(posts)" == 1 ]] && grep -q "c-001 c-002 blocker spawn-queue .*ask ${K1:0:8} (claude:k1-reviewer), 3[0-9] min in line: waiting: grok weekly >= 90% on box-a" "$T/send.log" &&
-  grep -q "^- ask ${K1:0:8}, 3[0-9] min in line, held by: weekly quota; reviews: SPL-9001 \"R7 reviewer, review only\"; seat: claude; author: c-982@box-a$" "$AS" &&
-  grep -q "waiting: grok weekly >= 90% on box-a; reviews: SPL-9001 \"R7 reviewer, review only\"; seat: claude; author: c-982@box-a" "$T/send.log" &&
-  pass "40c. the next tick: one blocker to the dispatch holder naming the hold, and one #alerts post; both name the issue, the thing, the seat's vendor and the author (SPL-6219)" || fail "40c. $(sends) | $(cat "$AS" 2>/dev/null)"
-rm -f "$Q40/.place.seat-alarm.last"
-tick40 LAUNCH_HOLD_SLUG=k1-reviewer >/dev/null
-[[ "$(alarms)" == 1 && "$(posts)" == 1 ]] && pass "40d. the same seat, still held, past the alarm gap: no second alarm" || fail "40d. $(sends)"
-
-seat_clear; seat_q "$K1" k1-reviewer 29
-tick40 LAUNCH_HOLD_SLUG=k1-reviewer >/dev/null; tick40 LAUNCH_HOLD_SLUG=k1-reviewer >/dev/null
-[[ "$(alarms)" == 0 && "$(posts)" == 0 ]] && pass "40e. CONTROL held but 29 min in line: no alarm" || fail "40e. $(sends)"
-seat_clear; seat_q "$K2" k2-plain-fix 45
-tick40 LAUNCH_HOLD_SLUG=k2-plain-fix >/dev/null; tick40 LAUNCH_HOLD_SLUG=k2-plain-fix >/dev/null
-[[ "$(alarms)" == 0 ]] && pass "40e. CONTROL a row that is no logged seat, held 45 min: no alarm" || fail "40e. plain: $(sends)"
-
-seat_clear; seat_q "$K1" k1-reviewer 31
-out="$(tick40 WINDOWS=40)"
-[[ "$(alarms)" == 1 ]] && grep -q 'agent windows 40 >= the ceiling 40' "$T/send.log" && pass "40f. no launcher line, the window ceiling holds it: the alarm names the ceiling" || fail "40f. $(sends) | $out"
-seat_clear; seat_q "$K1" k1-reviewer 31
-touch "$Q40/.place.last"
-out="$(tick40 SPAWN_PLACE_GAP_MIN=10)"
-[[ "$(alarms)" == 0 ]] && grep -q 'hold: the last placement started' <<<"$out" && pass "40g. CONTROL only the gap between launches holds it: a pace, no alarm" || fail "40g. $(sends) | $out"
-
-seat_clear; seat_q "$K1" k1-reviewer 31; seat_q "$K3" k3-reviewer 33
-tick40 WINDOWS=40 >/dev/null
-[[ "$(alarms)" == 1 ]] && grep -q 'SPAWN QUEUE: 2 review seat(s) held' "$T/send.log" && pass "40h. two seats due in one tick: one alarm naming both" || fail "40h. $(sends)"
-seat_clear; seat_q "$K1" k1-reviewer 31
-tick40 WINDOWS=40 >/dev/null
-seat_q "$K3" k3-reviewer 33
-tick40 WINDOWS=40 >/dev/null
-[[ "$(alarms)" == 1 ]] && pass "40i. a seat due inside the alarm gap waits for the next alarm" || fail "40i. $(sends)"
-touch -d '31 minutes ago' "$Q40/.place.seat-alarm.last"
-tick40 WINDOWS=40 >/dev/null
-[[ "$(alarms)" == 2 ]] && grep -q "SPAWN QUEUE: 1 review seat(s) held.*ask ${K3:0:8}" "$T/send.log" && pass "40i. past the gap: it alarms, alone" || fail "40i. next: $(sends)"
-
-seat_clear; seat_q "$K1" k1-reviewer 31
-tick40 WINDOWS=40 SPAWN_QUEUE_SEND="$T/bin/send-no" ASKS_ALERT_CMD="$T/bin/alert-no" >/dev/null
-[[ ! -s "$Q40/.place.seat-alarm" ]] && pass "40j. neither channel took it: not recorded" || fail "40j. $(cat "$Q40/.place.seat-alarm")"
-tick40 WINDOWS=40 >/dev/null
-[[ "$(alarms)" == 1 ]] && pass "40j. ... and the next tick retries it" || fail "40j. retry: $(sends)"
-seat_clear; seat_q "$K1" k1-reviewer 31
-tick40 WINDOWS=40 SPAWN_QUEUE_SEND="$T/bin/send-no" >/dev/null
-[[ "$(posts)" == 1 && -s "$Q40/.place.seat-alarm" ]] && pass "40k. the blocker failed, #alerts took it: fired, recorded" || fail "40k. $(cat "$AS" 2>/dev/null)"
-seat_clear; seat_q "$K1" k1-reviewer 31
-out="$(tick40 WINDOWS=40 ASKS_ALERT_CMD="$T/bin/alert-no")"
-[[ "$(alarms)" == 1 ]] && grep -q 'WARN the review-seat alarm did not post in #alerts' <<<"$out" && pass "40k. #alerts failed, the blocker went: fired, with a WARN" || fail "40k. alert: $(sends) | $out"
-# A customer-style slug, and a hold line that names it, its brief path and a box:
-# the blocker has them, the post has none. The post's seat lines are an allow-list:
-# a ban list only finds what it guessed.
-seat_clear; seat_q "$K1" acme-corp-portal-reviewer 31
-printf '%s\t%s\t%s\n' "$K1" "$(date +%s)" "the launcher says acme-corp-portal-reviewer.md under /briefs/acme is held on box-acme" >"$Q40/.place.wait"
-tick40 WINDOWS=40 >/dev/null
-[[ "$(alarms)" == 1 && "$(posts)" == 1 ]] && grep -q "(claude:acme-corp-portal-reviewer), 3[0-9] min in line: the launcher says acme-corp-portal-reviewer.md under /briefs/acme" "$T/send.log" &&
-  pass "40l. a customer-style slug and a hold line naming it reach the blocker" || fail "40l. blocker: $(sends)"
-if grep -qiE 'acme|box-|/briefs' "$AS"; then fail "40l. the #alerts post carries the slug or the hold: $(cat "$AS")"
-elif [[ "$(grep '^- ' "$AS" | grep -cvE "^- ask ${K1:0:8}, [0-9]+ min in line, held by: ($HOLD_CLASSES); reviews: no Issue: line \"R7 reviewer, review only\"; seat: claude$")" != 0 || "$(grep -c '^- ' "$AS")" != 1 ]]; then fail "40l. a seat line of the post is more than id8, minutes, a hold class and the brief's issue, heading, vendor, author: $(cat "$AS")"
-else pass "40l. ... and not the #alerts post: its seat line is id8, minutes, a class of the fixed list and what the seat is"; fi
-# 40m. SPL-6219 (owner HUM-10, msgs b8f1b546 and c97d462d): each seat line of the
-# #alerts post says what the seat reviews: the brief's Issue: key and heading, the
-# seat's vendor, the author lane when an Author: line names one. A brief this box
-# cannot read says so. RED on origin/master f074057b5: its line ends at the hold class.
-seat_clear; seat_q "$K1" k1-reviewer 31 "R7 reviewer for SPL-6213 (a signalled pre-push run ends INTERRUPTED), grok, code review only"
-printf 'Issue: SPL-6213\nIssue-Role: shared\nAuthor: c-982@box-b (claude)\n' >>"$T/briefs/k1-reviewer.md"
-seat_q "$K3" k3-reviewer 33 "R7 reviewer, no author line"
-printf 'Issue: SPL-6214\n' >>"$T/briefs/k3-reviewer.md"
-tick40 WINDOWS=40 >/dev/null
 L1="- ask ${K1:0:8}, N min in line, held by: window ceiling; reviews: SPL-6213 \"R7 reviewer for SPL-6213 (a signalled pre-push run ends INTERRUPTED), grok, code review only\"; seat: claude; author: c-982@box-b"
 L3="- ask ${K3:0:8}, N min in line, held by: window ceiling; reviews: SPL-6214 \"R7 reviewer, no author line\"; seat: claude"
 seatlines() { sed -E 's/^(- ask [0-9a-f]{8}), 3[0-9] min in line/\1, N min in line/' "$AS" 2>/dev/null; }
-[[ "$(posts)" == 1 ]] && grep -qxF -e "$L1" <(seatlines) && grep -qxF -e "$L3" <(seatlines) &&
-  pass "40m. PROOF the #alerts seat lines name the issue key, the brief's heading, the seat's vendor and the author (none when no Author: line)" ||
-  fail "40m. post: $(cat "$AS" 2>/dev/null)"
-seat_clear; seat_q "$K1" k1-reviewer 31
-rm -f "$T/briefs/k1-reviewer.md"
-tick40 WINDOWS=40 >/dev/null
-[[ "$(posts)" == 1 ]] && grep -qxF -e "- ask ${K1:0:8}, N min in line, held by: window ceiling; reviews: brief not on this box; seat: claude" <(seatlines) &&
-  pass "40m. a brief not on this box: the line says so, never an empty field" || fail "40m. no brief: $(cat "$AS" 2>/dev/null)"
-seat_clear
-
-# 41. SPL-5686 (alerts panel task 5.5, owner poll 80d656c5): 19 review-seat
-# alarms in 42 h were seats held by the CPU overflow hold ("no box below 200 %
-# of its high"). A logged review seat now places under its own overflow mark
-# (SPAWN_PLACE_SEAT_OVERFLOW / cnf env.box.fleet_load.review_seat_overflow_pct),
-# its launch carries that mark; every other row still holds; the #alerts line
-# names the hold class. The pick stub holds below PICK_ROOM_AT.
 PL="$T/pick-ovf.log"
 cat >"$T/bin/pick-ovf" <<'STUB'
 #!/usr/bin/env bash
@@ -2982,47 +1682,8 @@ else echo "pick=hold reason=no box with a sample is below its overflow mark (${o
 STUB
 chmod +x "$T/bin/pick-ovf"
 tick41() { rm -f "$PL" "$T/launch.log.ovf"; : >"$T/launch.log"; tick40 SPAWN_PLACE_PICK_CMD="$T/bin/pick-ovf" PICK_LOG="$PL" PICK_ROOM_AT=300 "$@"; }
-
-seat_clear; seat_q "$K1" k1-reviewer 31
-out="$(tick41 SPAWN_PLACE_SEAT_OVERFLOW=300 LAUNCH_ID=c-561)"
-grep -q 'k1-reviewer$' "$T/launch.log" && grep -q '^k1-reviewer BOX_PICK_OVERFLOW=300$' "$T/launch.log.ovf" &&
-  [[ "$(alarms)" == 0 && "$(posts)" == 0 ]] && grep -q "review seat past the CPU overflow hold: ask ${K1:0:8} launches on the review seats' overflow mark 300%" <<<"$out" &&
-  pass "41a. PROOF a logged review seat 31 min in line under the CPU overflow hold: placed on its own mark 300%, the launch carries it, 0 review-seat alarms" ||
-  fail "41a. alarms=$(alarms) posts=$(posts) launch=$(cat "$T/launch.log") ovf=$(cat "$T/launch.log.ovf" 2>/dev/null) | $out"
-seat_clear; seat_q "$K2" k2-plain-fix 31
-out="$(tick41 SPAWN_PLACE_SEAT_OVERFLOW=300 LAUNCH_ID=c-562)"
-[[ ! -s "$T/launch.log" ]] && grep -q 'INFO hold: the fleet load target says hold reason=no box with a sample is below its overflow mark (200%' <<<"$out" &&
-  pass "41b. CONTROL a row that is no logged seat, same hold: still held at the overflow mark" || fail "41b. $(cat "$T/launch.log") | $out"
-seat_clear; seat_q "$K1" k1-reviewer 31; seat_q "$K2" k2-plain-fix 40
-out="$(tick41 SPAWN_PLACE_SEAT_OVERFLOW=300 LAUNCH_ID=c-563)"
-[[ "$(grep -c . "$T/launch.log")" == 1 ]] && grep -q 'k1-reviewer$' "$T/launch.log" && [[ "$(jq -r .state <<<"$(hubrow "$K2")")" == queued ]] &&
-  pass "41b. the seat behind a plain row is taken past the hold, the plain row stays queued" || fail "41b. behind: $(cat "$T/launch.log") | $(hubrow "$K2") | $out"
-seat_clear; seat_q "$K1" k1-reviewer 31
-out="$(tick41 SPAWN_PLACE_SEAT_OVERFLOW=300 PICK_ROOM_AT=400)"
-[[ ! -s "$T/launch.log" && "$(alarms)" == 1 && "$(posts)" == 1 ]] && grep -q "^- ask ${K1:0:8}, 3[0-9] min in line, held by: CPU overflow; reviews: no Issue: line \"R7 reviewer, review only\"; seat: claude$" "$AS" &&
-  grep -q "ask ${K1:0:8} (claude:k1-reviewer), 3[0-9] min in line: the fleet load target says hold" "$T/send.log" &&
-  pass "41c. every box past the seats' own mark too: held, one alarm, its #alerts line names the hold class CPU overflow" || fail "41c. $(sends) | $(cat "$AS" 2>/dev/null) | $out"
-seat_clear; seat_q "$K1" k1-reviewer 31
-out="$(tick41 LAUNCH_ID=c-564)"
-[[ ! -s "$T/launch.log" && "$(alarms)" == 1 ]] && ! grep -q 'BOX_PICK_OVERFLOW=300' "$PL" &&
-  pass "41d. CONTROL no seat mark set (no cnf, no env): held as before, the pick never re-run" || fail "41d. $(cat "$T/launch.log") | $(cat "$PL") | $out"
-seat_clear; seat_q "$K1" k1-reviewer 31
-out="$(tick41 SPAWN_PLACE_SEAT_OVERFLOW=150)"
-[[ ! -s "$T/launch.log" ]] && grep -q "WARN the review seats' overflow mark '150' is not a whole % above the overflow mark 200: no pass" <<<"$out" &&
-  pass "41d. a seat mark not above the overflow mark: no pass, one WARN" || fail "41d. low: $(cat "$T/launch.log") | $out"
-seat_clear; seat_q "$K1" k1-parser-reviewer 31 "fix the parser, commit and push"
-out="$(tick41 SPAWN_PLACE_SEAT_OVERFLOW=300)"
-[[ ! -s "$T/launch.log" ]] && pass "41e. a coding lane named -reviewer (no review heading): held at the overflow mark" || fail "41e. $(cat "$T/launch.log") | $out"
-seat_clear; seat_q "$K1" k1-reviewer 31
-printf 'env:\n  box:\n    fleet_load:\n      review_seat_overflow_pct: 300\n' >"$T/cnf41.yaml"
-out="$(tick41 SPAWN_PLACE_CNF="$T/cnf41.yaml" LAUNCH_ID=c-565)"
-grep -q 'k1-reviewer$' "$T/launch.log" && grep -q '^k1-reviewer BOX_PICK_OVERFLOW=300$' "$T/launch.log.ovf" &&
-  pass "41f. the mark read from cnf env.box.fleet_load.review_seat_overflow_pct" || fail "41f. $(cat "$T/launch.log") | $out"
-seat_clear; seat_q "$K1" k1-reviewer 31
-out="$(tick41 SPAWN_PLACE_SEAT_OVERFLOW=300 WINDOWS=40)"
-[[ ! -s "$T/launch.log" && "$(alarms)" == 1 ]] && grep -q "held by: window ceiling; reviews: no Issue: line \"R7 reviewer, review only\"; seat: claude$" "$AS" &&
-  pass "41g. CONTROL the window ceiling still holds a seat; its #alerts line says window ceiling" || fail "41g. $(cat "$T/launch.log") | $(cat "$AS" 2>/dev/null) | $out"
-seat_clear
+# the moved cases placed or closed the rows they queued; so do the rows still queued here
+jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
 # 41p. SPL-6834 (ask d788a371: grok:c002-spec173-build-grok-panel-seat queued
 # 6 h under the fleet-wide CPU overflow while a -reviewer queued later placed in
 # minutes). A panel seat (-panel-seat, -panel-seat-<digits>,

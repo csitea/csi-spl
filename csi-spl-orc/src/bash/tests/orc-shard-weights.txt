@@ -528,7 +528,13 @@ spl-spawn-group.tst.sh 50
 spl-spawn-place-argmax.tst.sh 2
 spl-spawn-place-supply.tst.sh 1
 spl-spawn-queue-issue.tst.sh 16
-spl-spawn-queue.tst.sh 246
+spl-spawn-queue-agy-out.tst.sh 20
+spl-spawn-queue-cron.tst.sh 37
+spl-spawn-queue-dark.tst.sh 33
+spl-spawn-queue-gap.tst.sh 19
+spl-spawn-queue-pin.tst.sh 8
+spl-spawn-queue-ui-swap.tst.sh 29
+spl-spawn-queue.tst.sh 156
 spl-spawn-review-notify.tst.sh 12
 spl-spawn-share.tst.sh 1
 spl-spec-progress.tst.sh 1

@@ -23,7 +23,7 @@
 # @param   exactly one human_id, or the run refuses. Set this or HUMAN_ID,
 # @param   not both. Stored and compared lower-cased.
 # @param MEMBER_ROLE (required) - a role id (biz_owner|product_owner|admin|
-# @param   developer|tester|pure_agent|biz_customer|regular_user; legacy
+# @param   developer|tester|pure_agent|biz_customer|regular_user|architect|visitor; legacy
 # @param   owner|member map). An unknown id fails on the rbac_roles FK and
 # @param   nothing changes.
 # @param ORDERED_BY - needed when DRY_RUN=0: the human who ordered this seat,

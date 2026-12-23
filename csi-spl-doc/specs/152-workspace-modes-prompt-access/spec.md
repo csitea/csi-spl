@@ -284,6 +284,12 @@ may do it today, so the default changes nothing (3.6).
 Counts: start 7, steer 10, review and accept 6, ship 4, administer 13 =
 40 actions; 39 cells x 8 roles = 312 cells. 16 ids exist, 23 are new.
 
+**Since SPL-9220 (specs/025 section 14) there are ten roles**, `architect` and
+`visitor` added: 390 cells, and a preset stores strict 80, corporate 46,
+move_fast 39 rows, agile 0. The architect follows the developer's column and
+always keeps `issues.prioritise` and `results.accept`; the visitor has no cell.
+The 312, 68, 43 and 35 below are the eight roles' numbers as measured then.
+
 ### 3.2 What the list does not hold
 
 - **Membership itself**: `topics.read`, `docs.read`, `self.keys`. Taking

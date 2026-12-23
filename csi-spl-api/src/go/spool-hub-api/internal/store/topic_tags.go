@@ -204,6 +204,7 @@ type memTopicTags struct {
 	tags   map[[2]string]string                  // (tenant, slug) -> tag_id
 	links  map[[2]string]map[string]TopicTagLink // (tenant, task) -> slug -> link
 	stamps map[[2]string]time.Time               // (tenant, task) -> updated_at
+	msg    memMsgTags                            // the messages' links (message_tags.go)
 }
 
 var memTopicTagRows sync.Map // *Memory -> *memTopicTags
@@ -211,7 +212,8 @@ var memTopicTagRows sync.Map // *Memory -> *memTopicTags
 // topicTagsLocked is s's rows, made on first use. The caller holds s.mu.
 func (s *Memory) topicTagsLocked() *memTopicTags {
 	v, _ := memTopicTagRows.LoadOrStore(s, &memTopicTags{tags: map[[2]string]string{},
-		links: map[[2]string]map[string]TopicTagLink{}, stamps: map[[2]string]time.Time{}})
+		links: map[[2]string]map[string]TopicTagLink{}, stamps: map[[2]string]time.Time{},
+		msg: memMsgTags{links: map[[2]string]map[string]MessageTag{}, stamps: map[[2]string]time.Time{}}})
 	return v.(*memTopicTags)
 }
 
@@ -225,20 +227,29 @@ func (tt *memTopicTags) slugs(tenant, task string) []string {
 	return out
 }
 
-// prune drops each slug's workspace tag that no topic links any more.
+// prune drops each slug's workspace tag that no object links any more (a
+// message's links included, rdb 0419).
 func (tt *memTopicTags) prune(tenant string, slugs []string) {
 	for _, slug := range slugs {
-		used := false
-		for k, l := range tt.links {
-			if _, ok := l[slug]; ok && k[0] == tenant {
-				used = true
-				break
-			}
-		}
-		if !used {
+		if !tt.linked(tenant, slug) {
 			delete(tt.tags, [2]string{tenant, slug})
 		}
 	}
+}
+
+// linked: some topic, doc or message of tenant links slug.
+func (tt *memTopicTags) linked(tenant, slug string) bool {
+	for k, l := range tt.links {
+		if _, ok := l[slug]; ok && k[0] == tenant {
+			return true
+		}
+	}
+	for k, l := range tt.msg.links {
+		if _, ok := l[slug]; ok && k[0] == tenant {
+			return true
+		}
+	}
+	return false
 }
 
 // syncIssueTagsLocked is the memory twin of rdb 0371's issue_tags_sync

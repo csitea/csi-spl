@@ -206,6 +206,7 @@ func (s *Memory) DeleteMessage(_ context.Context, tenant, msgID string) error {
 func (s *Memory) deleteMessageLocked(tenant, msgID string) {
 	k := [2]string{tenant, msgID}
 	delete(s.messages, k)
+	s.dropMessageTagsLocked(tenant, []string{msgID}) // rdb 0419's message_tags_drop
 	delete(s.revisions, k)
 	delete(s.kindChanges, k)
 	delete(s.reactions, k)

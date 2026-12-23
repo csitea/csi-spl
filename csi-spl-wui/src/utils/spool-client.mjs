@@ -184,8 +184,6 @@ const LAZY_METHODS = [
   'sendMessage',
   'topicSelect',
   'multicastCheck',
-  /* SPL-9232: the mock's frames from the browser's other tabs */
-  'onMockLive',
 ]
 
 export async function sha256Hex(buf) {
@@ -397,35 +395,11 @@ export function createSpoolClient({
 function mockHolder(mock) {
   /* { live, mock, state, dir, tenantMock, issuesMock, root, configError, conn, hubFetch }: what spool-client-lazy.mjs reads (live is set by createSpoolClient) */
   const mk = { mock, state: null, ready: null }
-  if (mock) {
-    mk.ready = import('./mock-data.mjs').then((data) => {
-      const state = data.cloneMock()
-      /* test hook (mock only): an e2e adds lines to the mock feed with
-         localStorage `spool.mock.extra-messages` (rows; archived_at = an archived card) */
-      const extra = storageGetJson('spool.mock.extra-messages', [])
-      if (Array.isArray(extra)) for (const m of extra) if (m && m.msg_id) (m.archived_at ? (state.archived ||= []) : state.messages).push(m)
-      state.memberships = Object.create(null)
-      state.openInvite = Object.create(null)
-      state.agentMembers = Object.create(null)
-      /* SPL-9232: the #issues topics read the mock's issues */
-      state.issueBook = mk.issuesMock
-      mk.state = state
-    })
-  }
-  let mockIssues = null
-  let mockFactory = null
-  mk.bindIssuesMock = (factory) => { mockFactory = factory }
-  mk.issuesMock = (fallback) => {
-    if (!mockIssues) {
-      if (typeof mockFactory !== 'function' && typeof fallback !== 'function') throw Object.assign(new Error('issues mock is not bound'), { status: 500, token: 'no_mock' })
-      mockIssues = (typeof mockFactory === 'function' ? mockFactory : fallback)((mk.state && mk.state.me && mk.state.me.id) || 'HUM-1')
-    }
-    return mockIssues
-  }
-  let mockDir = null
-  mk.dir = async () => (mockDir ||= (await import('./tenant-users-mock.mjs')).createMockDirectory())
-  let mockTenant = null
-  mk.tenantMock = async () => (mockTenant ||= (await import('./tenant-settings-mock.mjs')).createMockTenant())
+  /* SPL-9232: the store and its books (state, issuesMock, dir, tenantMock) are
+     seeded in the mock's own chunk, never in the entry one; gateMock holds
+     every call until they are there */
+  if (mock) mk.ready = import('./mock-data.mjs').then((data) => data.seedMock(mk))
+  mk.bindIssuesMock = (factory) => { mk.issuesFactory = factory }
   /* the mock's topic reads and send (spool-client-mock.mjs), out of the
      initial JS like act-as-mock.mjs; read as members, never bare names */
   mk.answers = () => import('./spool-client-mock.mjs')

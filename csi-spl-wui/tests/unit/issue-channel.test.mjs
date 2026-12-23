@@ -90,8 +90,33 @@ describe('issue-channel: the mock tenant (spool-client-mock.mjs)', () => {
     assert.ok(feed.messages.some((m) => m.opening && m.task_id === TASK))
   })
 
+  it('keeps a reply that names the topic only as its parent, in the feed, the topic and the count', async () => {
+    const c = client()
+    const before = (await c.listTopics({ channel: 'issues' })).topics.find((t) => t.task_id === TASK).count
+    const row = await c.sendMessage({ channel: 'issues', text: 'typed in the pane', parent_task_id: TASK, is_parent: 0 })
+    assert.notEqual(row.task_id, TASK, 'control: the reply has its own task_id')
+    assert.ok((await c.listMessages({ channel: 'issues' })).messages.some((m) => m.msg_id === row.msg_id), 'the feed poll keeps it')
+    assert.ok((await c.getTopic(TASK)).messages.some((m) => m.msg_id === row.msg_id))
+    assert.equal((await c.listTopics({ channel: 'issues' })).topics.find((t) => t.task_id === TASK).count, before + 1)
+  })
+
   it('refuses to start a topic in #issues that is no issue\'s (409)', async () => {
     const c = client()
     await assert.rejects(c.sendMessage({ channel: 'issues', text: 'new topic' }), (e) => e.status === 409 && e.token === 'issue_topic_needs_issue')
+  })
+})
+
+describe('the live #issues page read', () => {
+  it('sends no per_topic on channel=issues (the hub answers it 400), and still does on another channel', async () => {
+    const calls = []
+    const fetchFn = async (url) => {
+      calls.push(new URL(url).searchParams)
+      return new Response(JSON.stringify({ topics: [], next: null }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    const c = createSpoolClient({ mock: false, base: 'https://hub.invalid', fetchFn })
+    await c.listMessages({ channel: 'issues', limit: 50 })
+    await c.listMessages({ channel: 'issues', limit: 50, changedSince: 'cur' })
+    await c.listMessages({ channel: 'feedback', limit: 50 })
+    assert.deepEqual(calls.map((q) => [q.get('channel'), q.get('per_topic')]), [['issues', null], ['issues', null], ['feedback', '50']])
   })
 })

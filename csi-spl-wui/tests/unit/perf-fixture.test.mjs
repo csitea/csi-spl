@@ -5,7 +5,7 @@
 //
 //   1  the fixture has the plan's counts: 300 issue rows, 30 feed messages, 20 channels
 //   2  it is deterministic: two builds are byte-equal (no clock, no random)
-//   3  its storage keys are the mock's own hooks (utils/issues.mjs, utils/spool-client.mjs)
+//   3  its storage keys are the mock's own hooks (utils/issues.mjs, utils/mock-data.mjs)
 //   4  the channel patch extends MOCK_CHANNELS of the real mock-data.mjs
 //      once, and REFUSES a chunk without the anchor (a renamed literal must
 //      fail loudly, never measure the small tenant as the large one)
@@ -45,8 +45,8 @@ check('2 two builds are byte-equal', JSON.stringify(perfStorage()) === JSON.stri
 // --- 3 the mock's own hooks ---------------------------------------------------------
 const st = perfStorage()
 check('3 issues hook key is utils/issues.mjs MOCK_ISSUES_SEED_KEY', st[MOCK_ISSUES_SEED_KEY] === '300', JSON.stringify(Object.keys(st)))
-const client = readFileSync(join(WUI, 'src/utils/spool-client.mjs'), 'utf8')
-check('3 messages hook key is read by utils/spool-client.mjs', client.includes("'spool.mock.extra-messages'") && JSON.parse(st['spool.mock.extra-messages']).length === 30, 'hook gone')
+const mockData = readFileSync(join(WUI, 'src/utils/mock-data.mjs'), 'utf8')
+check('3 messages hook key is read by utils/mock-data.mjs seedMock', mockData.includes("'spool.mock.extra-messages'") && JSON.parse(st['spool.mock.extra-messages']).length === 30, 'hook gone')
 const seedCap = /mockStoredCount\(MOCK_ISSUES_SEED_KEY, (\d+)\)/.exec(readFileSync(join(WUI, 'src/utils/issues.mjs'), 'utf8'))
 check('3 the issues hook caps at or above 300', seedCap && Number(seedCap[1]) >= PERF_FIXTURE.issues, seedCap && seedCap[1])
 

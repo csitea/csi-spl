@@ -2202,7 +2202,7 @@ async function readPromptDoc(ctx, docId, opts) {
  * extra names put the first screen over budget (R7 g-885 W1, ci_initial and
  * ci_home_gzip_kb).
  */
-const TASK_OPS = { list: listTasks, save: saveTask, delete: deleteTask, run: runTaskNow, runs: listTaskRuns, preview: previewTask, instance: instanceTasks, label: setObjectLabel, labels: getObjectLabels, promptDoc: readPromptDoc }
+const TASK_OPS = { list: listTasks, save: saveTask, delete: deleteTask, run: runTaskNow, runs: listTaskRuns, preview: previewTask, instance: instanceTasks, label: setObjectLabel, labels: getObjectLabels, promptDoc: readPromptDoc, mockLive: onMockLive }
 async function tasks(ctx, op, ...args) {
   const fn = Object.hasOwn(TASK_OPS, op) ? TASK_OPS[op] : null
   if (!fn) throw Object.assign(new Error(`unknown task op ${op}`), { status: 400, token: 'bad_json' })
@@ -3283,7 +3283,6 @@ export const lazySpoolMethods = {
   setMessageKind,
   makeBlockerIssue,
   setReaction,
-  onMockLive,
   createChannel,
   listChannelMembers,
   addChannelMember,

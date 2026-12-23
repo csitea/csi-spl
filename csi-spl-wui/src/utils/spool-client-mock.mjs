@@ -80,10 +80,13 @@ function mockOpeningOf(state, taskId) {
   return issue ? mockIssueOpening(issue) : null
 }
 
+/* a reply sent in the topic pane has its own task_id and names the topic as its parent */
+const inIssueTopic = (m, id) => m.task_id === id || m.parent_task_id === id
+
 /* the comments of the live issues: a comment of an archived issue is not listed */
 function mockIssueComments(state, issues) {
   const live = new Set(issues.map((i) => i.task_id))
-  return state.messages.filter((m) => m.channel === ISSUES_CHANNEL_ID && live.has(m.task_id))
+  return state.messages.filter((m) => m.channel === ISSUES_CHANNEL_ID && (live.has(m.task_id) || live.has(m.parent_task_id)))
 }
 
 /** GET /v1/view/topics?channel=issues over the mock: one row per live issue, newest activity first. */
@@ -91,7 +94,7 @@ export function mockIssueTopics(state) {
   const issues = mockIssueRows(state)
   const comments = mockIssueComments(state, issues)
   const rows = issues.map((i) => {
-    const mine = comments.filter((m) => m.task_id === i.task_id)
+    const mine = comments.filter((m) => inIssueTopic(m, i.task_id))
     const last = mine.reduce((at, m) => (String(m.ts) > at ? String(m.ts) : at), String(i.updated_at || i.created_at || ''))
     return {
       task_id: i.task_id, parent_task_id: '', channel: ISSUES_CHANNEL_ID, subject: issueOpeningText(i.key, i.title),

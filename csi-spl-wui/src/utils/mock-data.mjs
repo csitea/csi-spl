@@ -1,5 +1,7 @@
 /** lde mock tenant. No product hostname. */
 
+import { storageGetJson } from './prefs.mjs'
+
 const T0 = '2026-09-18T10:00:00Z'
 
 /* The lde mock #lobby id (the welcome topic below) is MOCK_LOBBY_TASK_ID in
@@ -308,4 +310,38 @@ export function cloneMock() {
     boxes: MOCK_BOXES.map((b) => mockBoxNetwork({ ...b, agents: b.agents.slice() })),
     messages: MOCK_MESSAGES.map((m) => ({ ...m, files: (m.files || []).map((f) => ({ ...f })) })),
   }
+}
+
+/**
+ * Fills the mock client's holder (spool-client.mjs mockHolder): its store,
+ * its issues, its member directory and its workspace settings. Here, so a
+ * live first load never downloads it (SPL-9232).
+ *
+ * @param {Record<string, any>} mk
+ */
+export function seedMock(mk) {
+  const state = cloneMock()
+  /* test hook (mock only): an e2e adds lines to the mock feed with
+     localStorage `spool.mock.extra-messages` (rows; archived_at = an archived card) */
+  const extra = storageGetJson('spool.mock.extra-messages', [])
+  if (Array.isArray(extra)) for (const m of extra) if (m && m.msg_id) (m.archived_at ? (state.archived ||= []) : state.messages).push(m)
+  state.memberships = Object.create(null)
+  state.openInvite = Object.create(null)
+  state.agentMembers = Object.create(null)
+  let issues = null
+  mk.issuesMock = (fallback) => {
+    if (!issues) {
+      const make = typeof mk.issuesFactory === 'function' ? mk.issuesFactory : fallback
+      if (typeof make !== 'function') throw Object.assign(new Error('issues mock is not bound'), { status: 500, token: 'no_mock' })
+      issues = make(state.me.id || 'HUM-1')
+    }
+    return issues
+  }
+  /* the #issues topics read the same issues */
+  state.issueBook = mk.issuesMock
+  let dir = null
+  mk.dir = async () => (dir ||= (await import('./tenant-users-mock.mjs')).createMockDirectory())
+  let tenant = null
+  mk.tenantMock = async () => (tenant ||= (await import('./tenant-settings-mock.mjs')).createMockTenant())
+  mk.state = state
 }

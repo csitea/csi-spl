@@ -176,7 +176,7 @@ function signedOutTab(sessionState: string): boolean {
 /* SPL-9232: the mock's frames from the browser's other tabs reach the same
    listeners, on every page: /issues opens no socket, so ensure() may never run there */
 function listenMockFan(api: ReturnType<typeof useSpoolApi>) {
-  if (!mockFan) mockFan = api.onMockLive({ message: listeners, edited: editedListeners, deleted: deletedListeners, reaction: reactionListeners, issue: issueListeners })
+  if (!mockFan) mockFan = api.tasks('mockLive', { message: listeners, edited: editedListeners, deleted: deletedListeners, reaction: reactionListeners, issue: issueListeners })
 }
 
 /**

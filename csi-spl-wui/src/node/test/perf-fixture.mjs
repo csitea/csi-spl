@@ -11,7 +11,7 @@
 //               adds SPL-2 .., so /issues lists PERF_FIXTURE.issues rows (the
 //               mock's own SPL-1 is an epic, which the list shows no row for)
 //   • MESSAGES  the mock's own hook `spool.mock.extra-messages`
-//               (utils/spool-client.mjs) adds PERF_FIXTURE.messages feed rows
+//               (utils/mock-data.mjs seedMock) adds PERF_FIXTURE.messages feed rows
 //   • CHANNELS  the mock has no channel hook, so the runner rewrites the one
 //               mock-data chunk in flight (patchMockChannels): the minified
 //               MOCK_CHANNELS literal gains PERF_FIXTURE.channels rows. The

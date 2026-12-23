@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { createSpoolClient } from '../../src/utils/spool-client.mjs'
 import { lazySpoolMethods } from '../../src/utils/spool-client-lazy.mjs'
+import { seedMock } from '../../src/utils/mock-data.mjs'
 
 const read = (rel) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
 const exportsOf = (src) => [...src.matchAll(/^export (?:async )?(?:const|function) (\w+)/gm)].map((m) => m[1])
@@ -29,6 +30,21 @@ describe('mock data out of the live initial JS (P3-15)', () => {
     assert.ok(names.includes('cloneMock'), 'control: the export scan sees cloneMock')
     assert.doesNotMatch(client, /^import[^\n]*mock-data/m)
     for (const name of names) assert.doesNotMatch(client, bare(name), `${name} must be read as a member (data.${name}), never bare`)
+  })
+
+  it('SPL-9232: the mock store is seeded and its tab frames wired outside the entry chunk', () => {
+    for (const frag of ['spool.mock.extra-messages', 'openInvite', 'agentMembers', 'issueBook', 'onMockLive', 'createMockDirectory', 'createMockTenant', 'issues mock is not bound']) {
+      assert.ok(!client.includes(frag), `${frag} must not be in spool-client.mjs`)
+    }
+    const mk = {}
+    seedMock(mk)
+    const st = mk.state
+    assert.throws(() => mk.issuesMock(), (e) => e.token === 'no_mock')
+    const book = mk.issuesMock((me) => ({ me }))
+    assert.deepEqual(book, { me: 'HUM-1' })
+    assert.equal(st.issueBook(), book, 'the #issues topics and the issue calls read one book')
+    assert.deepEqual([st.memberships, st.openInvite, st.agentMembers].map((o) => Object.keys(o).length), [0, 0, 0])
+    assert.ok(st.messages.length > 0)
   })
 
   it('useLive takes the lobby id from mock-ids.ts, not mock-data.mjs', () => {

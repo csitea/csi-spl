@@ -38,9 +38,13 @@
 # @description      ~5 min refresh window (12-13 17:00Z and 12-14 00:55Z: the
 # @description      refresher renewed inside that window, its push landed
 # @description      2.5 and 14.7 min later, and the peer's own claude refreshed
-# @description      with the rotated token and died). One try per
-# @description      credential; a failed try warns and the vendor's own
-# @description      refresh decides, as before.
+# @description      with the rotated token and died). It holds the CLI's own
+# @description      refresh lock, so no live claude uses the same renewal token
+# @description      (SPL-9237). A try that did not use the token (rc 3) is
+# @description      repeated at the next tick; any other is the only one for
+# @description      its credential: it warns and the vendor's own refresh
+# @description      decides. Every try and its end is a "renew login-check@"
+# @description      line of cron.log, with its time.
 # @description   4. repair, only while the probe says ok: stop each stuck
 # @description      agent - its pane (and the wrapper that would relaunch
 # @description      claude in it), then ITS OWN claude pid (TERM, KILL after
@@ -409,7 +413,9 @@ _lc_pull() {
 # SPL-7898: on the refresher (a box that names peers), a credential that
 # expires in under LOGIN_RENEW_LEAD_MIN minutes is renewed now and pushed in
 # the same tick, before the scan and the probe can hold the tick (the refresher 12-13:
-# one tick held the lock 14 min). One try per credential (<state>/renew).
+# one tick held the lock 14 min). One try per credential (<state>/renew, written
+# before the try, so a killed one is not repeated); only a try that did not use
+# the renewal token (rc 3) drops the marker and is repeated (SPL-9237).
 _lc_renew() {
   local lead="${LOGIN_RENEW_LEAD_MIN:-20}" now sha exp left out rc v
   [[ "$lead" =~ ^[0-9]+$ ]] || lead=20
@@ -421,17 +427,30 @@ _lc_renew() {
   (( left > 0 && left < lead * 60 )) || return 0
   [[ "$(cat "$LC_STATE/renew" 2>/dev/null)" == "$sha" ]] && return 0
   if [[ "$LC_DRY" == 1 ]]; then LC_NOTE+=("PLAN renew the credential $sha here ($((left / 60)) min left), then push it to the peers"); return 0; fi
-  printf '%s' "$sha" >"$LC_STATE/renew" 2>/dev/null || true
+  if ! printf '%s' "$sha" 2>/dev/null >"$LC_STATE/renew"; then
+    _lc_renew_log "NOT tried for $sha: its marker cannot be written"
+    LC_WARN+=("renew of the credential $sha not tried: its marker cannot be written"); LC_WKEY+=" renew-marker:$sha"; return 0
+  fi
+  _lc_renew_log "try for $sha, $((left / 60)) min before its expiry"
   out="$($LC_CRED renew 2>&1)"; rc=$?; out="$(tail -n 1 <<<"$out")"
   if [[ "$rc" == 0 && "$out" =~ ^[0-9a-f]{12}\ [0-9]+$ ]]; then
-    echo "renew login-check@${LC_TAG:-box}: renewed $sha -> ${out%% *}, $((left / 60)) min before its expiry"
+    _lc_renew_log "renewed $sha -> ${out%% *}, $((left / 60)) min before its expiry"
     LC_NOTE+=("renewed the credential $sha -> ${out%% *}, $((left / 60)) min before its expiry")
     # shellcheck disable=SC2034  # read by name in _lc_peers
     v="ok renewed"; _lc_peers v
+  elif [[ "$rc" == 3 ]]; then
+    rm -f "$LC_STATE/renew"
+    _lc_renew_log "NOT started for $sha (${out:-no output}): tried again at the next tick"
+    LC_WARN+=("renew of the credential $sha not started (${out:-no output}): tried again each minute"); LC_WKEY+=" renew-wait:$sha"
   else
+    _lc_renew_log "FAILED for $sha (${out:-no output}): its renewal token may be used, not tried again"
     LC_WARN+=("renew of the credential $sha failed (${out:-no output}): the vendor's own refresh decides, as before"); LC_WKEY+=" renew:$sha"
   fi
 }
+
+# One line of the renewal in cron.log, with its own time (the cron stamps a
+# whole tick with one time).
+_lc_renew_log() { echo "renew login-check@${LC_TAG:-box}: $* [$(date -u +%Y-%m-%dT%H:%M:%SZ)]"; }
 
 # This box's credential, spec 132 section 3: a sample line in <state>/cred.log
 # when it changed since the last one ("<UTC> <sha12> <expiresAt ms>

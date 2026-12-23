@@ -55,6 +55,7 @@ The repair agent lane provides the self-heal action (`do_spl_agent_login_check`,
 - **Stop**: For each stuck login seat, stops the pane wrapper and sends TERM/KILL to its `claude` PID. (Re-checks the pane right before kill; respects a per-seat 10-minute cool-down, default).
 - **Restore**: Runs `do_spl_agent_identity_restore` once per tick per stuck seat (no `/login`). A re-check happens right before the stop to prevent needless restarts.
 - **Push**: The peer push helper pushes the credential to peers in `SPOOL_LOGIN_PEERS` (only accepts a Claude login).
+- **Early renewal**: The refresher renews the login in its last 20 minutes, under the Claude CLI's own refresh lock, so that no live seat uses the same renewal token (SPL-9237: on 2026-12-23 one such race revoked the login on every box). Each try is a `renew login-check@<box>` line of `cron.log`, and the CPU guard never sheds the login check. The cause and the design: [spec 058 section 9.4](../058-multi-machine-fleet/spec.md).
 - **Alert**: Sends one spool message to the dispatch lease holder deduplicated by state.
 - **Concurrency**: A per-box `flock` ensures one instance runs at a time.
 

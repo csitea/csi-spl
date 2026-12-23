@@ -87,8 +87,11 @@ newer.
 It also renews early: when its login has less than 20 minutes left
 (`LOGIN_RENEW_LEAD_MIN`, 0 = off), the tick first renews it in a throwaway
 folder, then pushes it at once. The satellite then has the new login before its
-own claude would try to renew the old one. It tries once per login; after a
-failed try the tick warns, and claude renews the login itself as before.
+own claude would try to renew the old one. It holds the CLI's own refresh lock
+meanwhile, so no running claude uses the same renewal token. A try that may have
+used that token is the only one for its login: when it fails the tick warns, and
+claude renews the login itself as before. One that did not use it is repeated
+each minute.
 
 **The home box is down:** nothing is pushed; the satellite keeps its login and
 renews it. Back up, the home box finds the newer login on the satellite and

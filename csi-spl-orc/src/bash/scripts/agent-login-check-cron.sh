@@ -20,6 +20,6 @@ esac
 [ -x "$ORC/run" ] || { say "FATAL $ORC/run not found or not executable"; exit 2; }
 
 ( cd "$ORC" && env SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" DRY_RUN="${LOGIN_CRON_DRY_RUN:-0}" ./run -a do_spl_agent_login_check 2>&1 ) |
-  grep -E '^(login-check|ALERT|PLAN|  |FATAL|WARN)|copied|FAILED' | sed "s/^/$(date -u +%Y-%m-%dT%H:%M:%SZ) /"
+  grep -E '^(login-check|renew login-check|ALERT|PLAN|  |FATAL|WARN)|copied|FAILED' | sed "s/^/$(date -u +%Y-%m-%dT%H:%M:%SZ) /"
 rc="${PIPESTATUS[0]}"
 [ "$rc" = 0 ] || exit 1

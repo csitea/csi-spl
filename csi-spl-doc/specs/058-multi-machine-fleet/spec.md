@@ -481,16 +481,16 @@ expiry, although the new file had landed at 01:00:09Z (n=1).
   - It copies the login into a throwaway config folder under the agent home
     (mode 700), with `expiresAt` set to now.
   - It runs the `claude -p` probe there, so claude refreshes the copy.
-  - The renewed copy must carry a refresh token and a later expiry, and the
-    live file must not have changed meanwhile. Only then is it written over
-    the live file (temp + mv, `.bak-login-<UTC>`, mode 600). The folder is
-    always removed.
+  - The CLI's own refresh lock is held meanwhile, and the renewed copy is
+    written over the live file (temp + mv, `.bak-login-<UTC>`, mode 600) as
+    soon as it carries a refresh token and a later expiry (9.4).
   - The same tick pushes the new credential to every peer.
 
   Every box then holds the new login about 20 min before any claude reaches
-  its own refresh window, and each claude re-reads it there. One try per
-  credential (`<state>/renew`). A failed try warns, and the vendor's own
-  refresh decides, as before.
+  its own refresh window, and each claude re-reads it there. A try that may
+  have used the renewal token is the only one for its credential
+  (`<state>/renew`): when it fails it warns, and the vendor's own refresh
+  decides. One that did not use it is repeated each minute (9.4).
 - **Peers keep the refresh token.** A stripped copy is never re-read in
   time (9.1, the third box).
 - **Grok has a cnf slot (landed by SPL-8037).** `env.box.agent_cred_sync.grok.main`
@@ -507,10 +507,83 @@ expiry, although the new file had landed at 01:00:09Z (n=1).
     tick, push after renew.
   - Controls: 30 min to expiry, no peers, lead 0 and `DRY_RUN=1` change
     nothing.
-  - A failed renew (expired probe, copy not renewed, live file changed)
-    writes nothing, warns, and is tried once.
+  - A failed renew (expired probe, copy not renewed) writes nothing, warns,
+    and is tried once.
+- The same file, case 26 (SPL-9237): the race of 9.4.
 - `spl-agent-cred-sync.tst.sh` case 16 (SPL-8037): the grok slot copies a
   newer `auth.json` and refuses an older one.
+
+### 9.4 One refresher of a renewal token at a time (SPL-9237)
+
+**What broke, 2026-12-23.** The refresher ran the early renewal at 01:13:01Z,
+19 min before the end of the login. Its log: "the live login changed
+meanwhile: not written", and a live login with expiry 0. The other boxes read
+"OAuth token revoked" from 01:13Z and 01:14Z, and every claude seat stopped
+until about 08:06Z.
+
+**The cause.** Not the CLI's own ~5 min refresh window: 19 min were left. The
+renewal itself sets a live claude off:
+
+1. The claude in the copy renews. The vendor ends the old access token at
+   that moment (9.1: "OAuth token revoked" on a box right after a renewal).
+2. The live file still held the old login until the probe's whole model call
+   was over, some seconds.
+3. A live claude that calls the API in those seconds gets a 401, re-reads the
+   live file, finds the old login and refreshes with its renewal token: the
+   second use. The vendor revokes the whole sign-in, the claude empties the
+   login (expiry 0).
+4. `renew` saw a changed live file and threw its copy away.
+
+So it could happen at every renewal; it needed one call in those seconds.
+
+How it is known, on the CLI 2.1.346 and 2.1.357, with a made-up login in an
+empty home, no network and a stub vendor (n=1 per case):
+
+| case | result |
+|---|---|
+| a login with 19 min left, the API answers 401 | the CLI uses the renewal token at once; refused, it prints "OAuth session expired and could not be refreshed" and writes expiry 0 |
+| the same, `<config folder>.lock` held, a new login written after 4 s | the CLI waits, takes the new login, answers |
+| the same, the lock held 30 s | the CLI gives up after about 17 s with the 401; the renewal token not used, the file unchanged |
+| the lock left behind, not touched | the CLI takes it over 60 s after its last touch |
+| `renew` before SPL-9237 with one live claude | the token used twice, the sign-in revoked, the live login emptied |
+| `renew` after SPL-9237 with one live claude | one use, the live claude answers, the live login is the new one |
+
+Not proven: that the real vendor revokes the sign-in on the second use (it was
+never tried on a live login), and which claude made the call at 01:13Z.
+
+**The design.** The smallest that keeps the copy: `renew` takes the lock the
+CLI itself takes to refresh, the folder `<config folder>.lock`. A lock of our
+own would stop only our scripts; no copy at all would mean setting the live
+login's expiry back, which sends every live claude to refresh at once.
+
+- The lock is held from before the copy until the renewed login is in the
+  live file, and touched every 0.2 s. The write comes as soon as the copy is
+  renewed, not after the probe's answer.
+- A renewed login is never thrown away. It is written whatever the probe said
+  and also when the live file changed meanwhile, for the old login is dead by
+  then. Only a live login with a later expiry than the one copied (a person
+  signed in) stays; the renewed one is then kept as `.bak-login-<UTC>`. When
+  it cannot be written, its folder (`.cred-renew.*`, mode 700) stays and the
+  alert names it.
+- `renew` exits 3 when the renewal token was not used: a claude holds the
+  lock (10 s wait, `LOGIN_RENEW_LOCK_WAIT_S`), the login changed before the
+  start, the copy could not be made, the CLI could not be started. The next
+  tick tries again. Exit 1 = it may have been used: never again for this
+  login. The marker is written before the try, and without it there is none.
+- An abandoned lock is not taken over by `renew`: two takers at once would be
+  the same race. The next claude that refreshes takes it over.
+- Each try and its end is a line `renew login-check@<box>: ... [<UTC>]` of
+  `agent-login-check/cron.log`: `try for`, `renewed`, `NOT started`,
+  `FAILED`. Before, the cron's filter dropped the success line.
+- The CPU guard no longer sheds the login check
+  ([cron-no-stack.md](../../doc/md/cron-no-stack.md) section 4.1): a shed of
+  20 min could skip the whole lead time.
+
+**What it does not cover.** The lock is per box. A peer that still holds the
+renewal token (9.2) and gets a 401 before the push lands is a second refresher
+that this lock does not stop. A box with `SPOOL_LOGIN_RENEW=0` holds no
+renewal token once the Auth Replicator has stripped it. The lock is the CLI's
+internal one: a new CLI version may change it, then the race is back.
 
 ## 10. A desk reads its channel's topics (SPL-7917)
 

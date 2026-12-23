@@ -522,6 +522,20 @@ The self-update now has its own dry switch, `WD_UPD_DRY`, independent of
   `spool_env_resolve` chose. When the Go path is off, `wd.log` gets ONE
   `GO off` line with the binary, where it came from and its answer, again
   only when that reason changes. Test: `wd-go-gather.tst.sh` cases 7 and 8.
+- **The login probe a snapshot reads** (SPL-9185): S2's "login-check is on
+  it" (SPL-5153) and the early end of a limit (SPL-5617) read login-check's
+  `<state>/probe`. A snapshot derives that state dir with `spl_run_paths`
+  from its source checkout (`DESK_CRON_SRC`, else `<wd dir>/starter.src`;
+  `spl_claude_login_state_dir`, SPL-5919). A worktree of a private clone
+  outside the `<base>/<org>/<app>` shape (`~/.spool/src-desk-cron`) derived
+  `<home>/../var/.spool/src/agent-login-check`, which nobody writes, so on
+  such a box every login screen went to the human. login-check now writes
+  the dir it uses to `<wd dir>/login-state.dir` on every tick (only when it
+  changed; nothing when the wd dir does not exist). A snapshot whose derived
+  dir does not exist reads that file and takes the dir when it is an
+  absolute path with no `..` that exists. Test:
+  `wd-login-state-shapes.tst.sh` (the box checkout, its worktree, a private
+  clone's worktree), `spl-agent-login-check.tst.sh` case 25.
 
 ## 7. The hooks, and the inbox-inject hook
 

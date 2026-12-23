@@ -25,15 +25,64 @@ declare -F spl_run_paths >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/sp
 # (DESK_CRON_SRC, else <wd>/starter.src), never one under the snapshot: the
 # live probe is never there, so the SPL-5617 heal could not fire and every
 # new sha failed its self-check on the missing probe (SPL-5919, 2026-11-18).
+#
+# SPL-9185: the source checkout may be a worktree of a PRIVATE clone that is
+# not in the <base>/<org>/<app> shape (deb: ~/.spool/src-desk-cron, a
+# worktree of ~/.spool/src), so the derived dir (<home>/../var/.spool/src/
+# agent-login-check) is one nobody writes. No path rule links such a clone to
+# the box checkout login-check runs from, so login-check publishes the dir it
+# really writes (spl_claude_login_state_publish, each tick) in the watchdog's
+# own dir, <wd>/login-state.dir, and a snapshot whose derived dir does not
+# exist reads it there. Both sides derive the dir with this one function.
 spl_claude_login_state_dir() {
   [[ -n "${LOGIN_STATE_DIR:-}" ]] && { echo "$LOGIN_STATE_DIR"; return 0; }
-  local src
+  local src d p
   src="$(_spl_claude_login_snapshot_src)"
   if [[ -n "$src" ]]; then
-    (unset SPL_VAR_APP_DIR; APP_PATH="$src" spl_run_paths 2>/dev/null && echo "$SPL_VAR_APP_DIR/agent-login-check") && return 0
+    d="$(unset SPL_VAR_APP_DIR; APP_PATH="$src" spl_run_paths 2>/dev/null && echo "$SPL_VAR_APP_DIR/agent-login-check")"
+    if [[ -n "$d" ]]; then
+      if [[ ! -d "$d" ]]; then
+        p="$(_spl_claude_login_published "$(spl_main_checkout 2>/dev/null)")"
+        [[ -n "$p" ]] && d="$p"
+      fi
+      echo "$d"; return 0
+    fi
   fi
   spl_run_paths 2>/dev/null || return 1
   echo "$SPL_VAR_APP_DIR/agent-login-check"
+}
+
+# spl_claude_login_state_note <wd dir> -> the file login-check publishes its
+# state dir in: <wd>/login-state.dir, next to starter.src.
+spl_claude_login_state_note() { printf '%s/login-state.dir\n' "${1%/}"; }
+
+# spl_claude_login_state_publish <state dir>: login-check's side. Writes
+# <state dir> to the watchdog dir's note (WD_STATE_DIR, else
+# ${LEASE_DIR:-$SPOOL_ROOT/dispatch}/wd, as the watchdog reads its
+# starter.src) when it differs; temp + mv. Nothing when that dir does not
+# exist (no watchdog on this spool root) or the dir is not absolute. rc 0.
+spl_claude_login_state_publish() {
+  local dir="${1%/}" wd f cur=""
+  [[ "$dir" == /* ]] || return 0
+  wd="${WD_STATE_DIR:-${LEASE_DIR:-${SPOOL_ROOT:-/var/spool-hub}/dispatch}/wd}"
+  [[ -d "$wd" ]] || return 0
+  f="$(spl_claude_login_state_note "$wd")"
+  { IFS= read -r cur <"$f"; } 2>/dev/null || true
+  [[ "$cur" == "$dir" ]] && return 0
+  { printf '%s\n' "$dir" >"$f.tmp.$$" && mv -f "$f.tmp.$$" "$f"; } 2>/dev/null || rm -f "$f.tmp.$$" 2>/dev/null
+  return 0
+}
+
+# _spl_claude_login_published <snapshot main checkout> -> the state dir
+# login-check published in that snapshot's watchdog dir (<wd>/code/<sha> ->
+# <wd>), when it is an absolute path with no '..' and a directory; else
+# nothing.
+_spl_claude_login_published() {
+  local main="$1" p=""
+  [[ "$main" == */code/* ]] || return 0
+  { IFS= read -r p <"$(spl_claude_login_state_note "${main%/code/*}")"; } 2>/dev/null || true
+  [[ "$p" =~ ^/[A-Za-z0-9._/-]+$ && "$p" != *"/.."* && -d "$p" ]] && printf '%s\n' "$p"
+  return 0
 }
 
 # _spl_claude_login_snapshot_src: the checkout a watchdog code snapshot came

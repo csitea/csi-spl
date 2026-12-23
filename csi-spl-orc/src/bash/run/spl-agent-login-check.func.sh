@@ -71,6 +71,8 @@
 # @description      runs (its checker.lock held) or the sha is the one it
 # @description      fetched (fetched.sha): never two claudes for one renewal.
 # @description      The first sha seen is recorded only.
+# @description Each tick writes its state dir to <wd>/login-state.dir (SPL-9185),
+# @description where a watchdog run from a private clone finds the probe.
 # @description A healthy box: 0 actions, one summary line. One tick at a time
 # @description (flock). Dry run unless DRY_RUN=0: plans, probes, no change.
 # @param DRY_RUN (optional) - 1 (default) or 0
@@ -86,6 +88,7 @@
 # @param LOGIN_PROBE_KICK_CMD (optional) - tests: replaces the detached start of the post-renewal probe, gets PROBE_VIA as $1
 # @param AUTH_REPLICA_STATE_DIR (optional) - the Auth Replicator's state dir (its checker.lock and fetched.sha), default <SPL_VAR_APP_DIR>/auth-replica
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
+# @param WD_STATE_DIR (optional) - the watchdog dir whose login-state.dir gets this tick's state dir (SPL-9185), default ${LEASE_DIR:-$SPOOL_ROOT/dispatch}/wd
 # @example ./run -a do_spl_agent_login_check
 # @example DRY_RUN=0 ./run -a do_spl_agent_login_check
 #------------------------------------------------------------------------------
@@ -118,6 +121,7 @@ do_spl_agent_login_check() {
   LC_STATE="$(_lc_state_dir)" || return 1
   LC_CRED="${LOGIN_CRED_CMD:-bash $PROJ_PATH/src/bash/scripts/agent-login-cred.sh}"
   mkdir -p "$LC_STATE" 2>/dev/null || { do_log "FATAL cannot create $LC_STATE"; return 1; }
+  _lc_state_publish "$LC_STATE"
   exec 8>>"$LC_STATE/tick.lock" || return 1
   flock -n 8 || { echo "login-check: another tick holds $LC_STATE/tick.lock - skipped"; return 0; }
   LC_TAG="$(ai_tag)"; LC_DRY="$dry"
@@ -296,6 +300,14 @@ _lc_state_dir() {
   declare -F spl_claude_login_state_dir >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/bash/funcs/spl-claude-login.func.sh"
   spl_claude_login_state_dir ||
     { echo "FATAL cannot derive the login check state dir (no tree for spl_run_paths): set LOGIN_STATE_DIR" >&2; return 1; }
+}
+
+# _lc_state_publish DIR: write DIR to the watchdog dir's login-state.dir
+# (spl_claude_login_state_publish, SPL-9185). The lib is sourced here: the
+# one _lc_state_dir sources runs in its caller's $(...) and is gone after it.
+_lc_state_publish() {
+  declare -F spl_claude_login_state_publish >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/bash/funcs/spl-claude-login.func.sh"
+  spl_claude_login_state_publish "$1"
 }
 
 # spl_lc_login_ok_after T NOW: 0 when this box's probe (<state>/probe) says

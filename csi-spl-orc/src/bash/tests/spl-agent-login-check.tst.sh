@@ -67,6 +67,8 @@
 #      expired, or the copy not renewed, or the live login changed meanwhile)
 #      writes nothing, warns, and is tried once per credential; no
 #      credential content in any output, call or state
+#  25. SPL-9185: the tick writes its state dir to <wd>/login-state.dir, where
+#      a watchdog run from a private clone finds the probe; no wd dir = none
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -509,6 +511,14 @@ for m in dead same race; do
   [ "$(renews)" = 1 ] || [ "$m" = race ] && pass "24. ...$m: one try per credential" || fail "24. $m retried ($(renews))"
 done
 PROBE_HERE="$PROBE_KEEP"
+
+# 25. SPL-9185: the tick publishes its state dir in the watchdog dir
+reset; mkdir -p "$T/spool/dispatch/wd"
+out="$(tick)"; rc=$?
+[ "$rc" = 0 ] && [ "$(cat "$T/spool/dispatch/wd/login-state.dir" 2>/dev/null)" = "$T/state" ] && ! grep -q 'login-state.dir' <<<"$out" \
+  && pass "25. the tick writes its state dir to <wd>/login-state.dir" || fail "25. note (rc $rc: $out; note '$(cat "$T/spool/dispatch/wd/login-state.dir" 2>/dev/null)')"
+reset; out="$(tick)"
+[ ! -e "$T/spool/dispatch/wd" ] && pass "25. no watchdog dir: none made" || fail "25. a wd dir was made ($(ls "$T/spool/dispatch"))"
 
 echo "spl-agent-login-check: $fails failed"
 exit $(( fails > 0 ))

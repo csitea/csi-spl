@@ -150,6 +150,16 @@ const (
 	PureAgent    = "pure_agent"
 	BizCustomer  = "biz_customer"
 	RegularUser  = "regular_user"
+	// Architect is developer plus docs.namespaces, issues.prioritise and
+	// results.accept (025 §14, rdb 0418; owner HUM-10 msg a87d03c6, poll
+	// 856df542 = A). The last two are developer's too today; naming them keeps
+	// them the architect's under every preset (lifecycle.go architectKeeps).
+	Architect = "architect"
+	// Visitor is a member who only reads (025 §14, rdb 0418): topics.read and
+	// docs.read. An admin grants it like any role, unlike DemoUser and
+	// ChannelGuest. rdb 0418's read_only_member policies refuse its writes in
+	// the database too.
+	Visitor = "visitor"
 	// DemoUser is a visitor from the Internet (specs/077): read, post, talk to
 	// the demo agents. Not in RoleIDs: no member route grants it, and the hub
 	// grants it nothing outside the open demo workspace (hub/demo.go).
@@ -184,7 +194,7 @@ const (
 func Exclusive(role string) bool { return role == DemoUser || role == ChannelGuest }
 
 // RoleIDs is every system role id, in the spec's order.
-var RoleIDs = []string{BizOwner, ProductOwner, Admin, Developer, Tester, PureAgent, BizCustomer, RegularUser}
+var RoleIDs = []string{BizOwner, ProductOwner, Admin, Developer, Tester, PureAgent, BizCustomer, RegularUser, Architect, Visitor}
 
 // ErrNotMember: the human holds no role in the tenant (or is disabled).
 var ErrNotMember = errors.New("rbac: not a member of the tenant")
@@ -282,7 +292,8 @@ var Permissions = []PermissionDoc{
 // hours.prices to biz_owner alone, pinned there by a CHECK (specs/107 21.5
 // rule 1, SPL-5871). rdb 0325 adds vendor_logins.manage to biz_owner and
 // admin (spec 192 section 2, Q-1 A). rdb 0349 adds docs.namespaces to
-// biz_owner, product_owner and admin (spec 137 namespaces.md Q1 = A).
+// biz_owner, product_owner and admin (spec 137 namespaces.md Q1 = A). rdb
+// 0418 adds architect and visitor (025 §14, SPL-9220).
 var Defaults = []Role{
 	{ID: BizOwner, TenantOwner: true, Perms: withMember(withAgents(TopicsRead, NotesSend, AgentsCommand, ChannelsManage,
 		MembersInvite, MembersRoles, BillingManage, TenantSettings, KeysManage, AuditRead, MembersImpersonate, DocsRead, DocsWrite,
@@ -304,6 +315,9 @@ var Defaults = []Role{
 		ResultsAccept, ShipApprove)...)},
 	{ID: RegularUser, Perms: withMember(withAgents(TopicsRead, NotesSend, AgentsCommand, ChannelsManage, DocsRead, DocsWrite,
 		ResultsAccept, ShipApprove)...)},
+	{ID: Architect, Perms: withMember(withAgents(TopicsRead, NotesSend, AgentsCommand, ChannelsManage, DocsRead, DocsWrite,
+		ResultsAccept, ShipApprove, DocsNamespaces)...)},
+	{ID: Visitor, Perms: sorted(TopicsRead, DocsRead)},
 	{ID: DemoUser, Perms: sorted(withAgents(TopicsRead, NotesSend, AgentsCommand, DocsRead)...)},
 	{ID: ChannelGuest, Perms: []string{}}, // empty, not nil: the store reads '{}'
 	{ID: TimeAccountant, Perms: sorted(HoursRead, HoursRates)},
@@ -311,8 +325,8 @@ var Defaults = []Role{
 	{ID: ExternalAccountant, Perms: sorted(CostsRead, CostsWrite)},
 }
 
-// withMember is p plus the four permissions every member role holds and
-// demo_user does not (rdb 0124), the five issue ids that ride with
+// withMember is p plus the four permissions every member role but visitor
+// holds and demo_user does not (rdb 0124), the five issue ids that ride with
 // topics.manage (rdb 0223) and costs.read (rdb 0229), sorted.
 func withMember(p ...string) []string {
 	return sorted(append(p, FilesWrite, TopicsManage, SelfKeys, ChannelsEdit,
@@ -372,6 +386,11 @@ func (a Access) Has(role string) bool {
 	}
 	return false
 }
+
+// ReadOnly reports a member whose only role is visitor (025 §14): the routes
+// that ask no permission of a member's own small writes refuse it. Next to
+// any other role the member keeps what that role may do.
+func (a Access) ReadOnly() bool { return len(a.Roles) == 1 && a.Roles[0] == Visitor }
 
 // HasAny reports whether any of roles is in the member's set.
 func (a Access) HasAny(roles ...string) bool {

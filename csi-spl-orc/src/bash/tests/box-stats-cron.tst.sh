@@ -20,6 +20,11 @@
 #      cached governor ACTION changes (SCALE_UP -> THROTTLE), not when it is
 #      the same; with cnf env.box.hwload on, the tick takes a fresh hwload
 #      reading into the cache first and the posted row carries its hw=.
+#   1d. the snapshot carries the box's agent logins (SPL-9190,
+#      snapshot.vendors from spl_box_vendor_facts); a binary that refuses
+#      them gets the same sample without them, snapshot kept; rows that are
+#      not a JSON array, or a v1 sample, go as they are.
+#      RED CONTROL: drop spl_box_stats_vendors -> 1d's first case fails.
 #   2. box-stats-cron.sh runs `./run -a do_post_box_stats` in its checkout,
 #      exits 1 on a failed post, refuses an agent worktree, --check-tools
 #   3. do_setup_box_stats_cron: a dry run writes nothing; install writes ONE
@@ -66,6 +71,8 @@ echo put >>"$HUB_DIR/order"
 s="$(cat)"
 # OLD_BIN=1: a spool binary from before used_kb refuses the field
 [ "${OLD_BIN:-0}" = 1 ] && [[ "$s" == *'"used_kb"'* ]] && { echo 'box-stats put: not one sample object: json: unknown field "used_kb"' >&2; exit 1; }
+# OLD_VENDORS=1: a spool binary from before SPL-9190 refuses the vendor logins
+[ "${OLD_VENDORS:-0}" = 1 ] && [[ "$s" == *'"vendors"'* ]] && { echo 'box-stats put: not one sample object: json: unknown field "vendors"' >&2; exit 1; }
 # OLD_HUB=1: a hub from before used_kb refuses the frame without naming it
 [ "${OLD_HUB:-0}" = 1 ] && [[ "$s" == *'"used_kb"'* ]] && { echo 'hub: 400 bad_frame: lane must be one box stat object' >&2; exit 1; }
 # V1_HUB=1: a hub from before the v2 fields (rows T10, T11, T13) refuses them the same way
@@ -120,7 +127,8 @@ DU="$T/avar/box-stats"
 post() {
   env -u PROJ_PATH SPOOL_ROOT="$T/spool" SPOOL_DESK_BOX=sat LANE_FLEET=main LANE_CI_CMD="${CI_JOBS_CMD:-echo 0}" LANE_HUB_CMD="$T/bin/hub" HUB_DIR="$T/hub" \
     LANE_BOX_SPOOL_CMD="$T/bin/boxspool" SPL_VAR_APP_DIR="$T/avar" \
-    LANE_LOADAVG="$T/loadavg" LANE_MEMINFO="$T/meminfo" LANE_NPROC=8 LANE_PANES_CMD="cat $T/panes" LANE_DF_CMD="cat $T/df" SPOOL_VENDOR_CLIS_CMD=false "$@" bash -c '
+    LANE_LOADAVG="$T/loadavg" LANE_MEMINFO="$T/meminfo" LANE_NPROC=8 LANE_PANES_CMD="cat $T/panes" LANE_DF_CMD="cat $T/df" SPOOL_VENDOR_CLIS_CMD=false \
+    LANE_VENDOR_FACTS_CMD="echo []" "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
     source "'"$PROJ_ROOT"'/src/bash/run/post-box-stats.func.sh"
@@ -184,6 +192,23 @@ out="$(post SPL_VAR_APP_DIR= POST_PRE='spl_run_paths() { return 1; }')"; rc=$?
   pass "no \$SPL_VAR_APP_DIR: the sample goes without --top-dirs, no du-cache" || fail "no var (rc=$rc): $(order) / $out"
 [[ "$(cat "$T/hub/sample.cpu-state")" == "" ]] &&
   pass "no \$SPL_VAR_APP_DIR: SPL_BOX_CPU_STATE is empty (the 250 ms window)" || fail "no var cpu state: $(cat "$T/hub/sample.cpu-state")"
+
+# 1.3b the agent logins (SPL-9190)
+VROWS='[{"kind":"claude","os_user":"agent-a","expires_at":"2027-01-15T08:00:00Z","weekly_pct":96,"limited":false,"read_at":"2027-01-15T05:13:20Z"}]'
+printf '%s\n' "$VROWS" >"$T/vrows.json"
+: >"$T/hub/calls"
+out="$(post LANE_VENDOR_FACTS_CMD="cat $T/vrows.json")"; rc=$?
+[[ $rc -eq 0 && "$(wc -l <"$T/hub/calls")" -eq 1 ]] &&
+  jq -e --argjson w "$V2" --argjson v "$VROWS" '. == ($w | .snapshot.vendors = $v)' <<<"$(tail -1 "$T/hub/stats.jsonl")" >/dev/null &&
+  pass "the snapshot carries the agent logins (snapshot.vendors), one put" || fail "vendors (rc=$rc): $out / $(tail -1 "$T/hub/stats.jsonl")"
+: >"$T/hub/calls"
+out="$(post LANE_VENDOR_FACTS_CMD="cat $T/vrows.json" OLD_VENDORS=1)"; rc=$?
+[[ $rc -eq 0 && "$(wc -l <"$T/hub/calls")" -eq 2 ]] && jq -e --argjson w "$V2" '. == $w' <<<"$(tail -1 "$T/hub/stats.jsonl")" >/dev/null &&
+  pass "a binary that refuses vendors: the same v2 sample again without them, snapshot kept (2 calls)" || fail "old vendors (rc=$rc): $out / $(tail -1 "$T/hub/stats.jsonl")"
+echo 'not json' >"$T/vrows.bad"
+out="$(post LANE_VENDOR_FACTS_CMD="cat $T/vrows.bad")"; rc=$?
+[[ $rc -eq 0 ]] && jq -e --argjson w "$V2" '. == $w' <<<"$(tail -1 "$T/hub/stats.jsonl")" >/dev/null &&
+  pass "rows that are not JSON: the sample goes as it is" || fail "bad rows (rc=$rc): $out / $(tail -1 "$T/hub/stats.jsonl")"
 
 # 1.3 the legacy fallbacks
 : >"$T/hub/calls"

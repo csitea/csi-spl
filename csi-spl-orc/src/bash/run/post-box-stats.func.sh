@@ -21,12 +21,18 @@
 # @description history. The hub, fleet, env and tenant are the lane map's
 # @description (spl_lane_init: env, then lease.conf). Before the BOX-0 row, with
 # @description cnf env.box.hwload on, a fresh `hwload` reading goes to the cache
-# @description the row's hw= carries (spl_box_hwload_refresh, SPL-9075).
+# @description the row's hw= carries (spl_box_hwload_refresh, SPL-9075). The
+# @description sample's snapshot carries this box's agent logins per kind and OS
+# @description user (snapshot.vendors, SPL-9190: token expiry, weekly % and reset,
+# @description limited, read time; spl_box_vendor_facts), which the hub answers on
+# @description GET /v1/vendor-limits; a binary or hub that refuses them gets the
+# @description sample again without them first.
 # @param LANE_FLEET / LANE_ENV / LANE_TENANT / LANE_DESK_BOX (optional) - as do_spl_lane_map
 # @param LANE_BOX_ROW_S (optional) - as do_spl_lane_map: the BOX-0 row is rewritten when it is this old, default 300 s
 # @param BOX_DU_EVERY_S (optional) - a top-dirs.json younger than this many seconds is not walked again, default 900
 # @param LANE_LOADAVG / LANE_MEMINFO / LANE_NPROC / LANE_DF_CMD / LANE_PANES_CMD / LANE_HUB_CMD (optional, tests) - replace the reads and the hub call
 # @param LANE_BOX_SPOOL_CMD (optional, tests) - replaces the local spool binary of `sample` and `du-cache`
+# @param LANE_VENDOR_FACTS_CMD (optional, tests) - replaces spl_box_vendor_facts: prints the JSON array of login rows
 # @example ./run -a do_post_box_stats
 #------------------------------------------------------------------------------
 
@@ -35,6 +41,10 @@ declare -F spl_var_app_subdir >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-run-paths.func.sh"
 declare -F spl_box_hwload_refresh >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-box-hwload.func.sh"
+declare -F spl_box_quota_keep_file >/dev/null ||
+  source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-box-quota.func.sh"
+declare -F spl_box_vendor_facts >/dev/null ||
+  source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-box-vendor-facts.func.sh"
 
 do_post_box_stats() {
   local live sample out rc dir=""
@@ -50,6 +60,7 @@ do_post_box_stats() {
     sample="$(spl_lane_box_sample "$live")" ||
       { do_log "FATAL cannot read this box's load, cpus or memory (/proc/loadavg, nproc, /proc/meminfo)"; return 1; }
   }
+  sample="$(spl_box_stats_vendors "$sample")"
   out="$(spl_box_stats_put "$sample")"; rc=$?
   spl_box_du_cache "$dir"
   (( rc == 0 )) || { do_log "FATAL the hub did not record the sample of $LANE_BOX: $(tail -1 <<<"$out")"; return 1; }
@@ -87,14 +98,31 @@ spl_box_stats_sample() {  # AGENTS_LIVE DIR
   jq -e -c 'select(type == "object")' <<<"$out" 2>/dev/null
 }
 
+# The box's agent logins (SPL-9190) into SAMPLE's snapshot: LANE_VENDOR_FACTS_CMD
+# in the tests, else spl_box_vendor_facts. A sample with no snapshot (the bash
+# collector's v1), no row, or rows that are not a JSON array goes as it is.
+spl_box_stats_vendors() {  # SAMPLE
+  local v
+  if [[ -n "${LANE_VENDOR_FACTS_CMD:-}" ]]; then
+    # shellcheck disable=SC2086 # a command line, split on purpose
+    v="$($LANE_VENDOR_FACTS_CMD 2>/dev/null)"
+  else
+    v="$(spl_box_vendor_facts 2>/dev/null)"
+  fi
+  jq -e -c --argjson v "${v:-[]}" 'if (.snapshot | type) == "object" and ($v | type) == "array" and ($v | length) > 0
+    then .snapshot.vendors = $v else . end' <<<"$1" 2>/dev/null || printf '%s\n' "$1"
+}
+
 # Put SAMPLE; a refused field (a binary's `unknown field`, an older hub's `one
-# box stat object`) sends it again stripped: first the legacy v1 object (no
-# snapshot, htop scalars or fstype), then also without used_kb (c-542). Prints
+# box stat object`) sends it again stripped: first without the vendor logins
+# (SPL-9190), then the legacy v1 object (no snapshot, htop scalars or fstype),
+# then also without used_kb (c-542). Prints
 # the sample the hub took, else the last error; any other failure is not
 # retried.
 spl_box_stats_put() {  # SAMPLE
   local s="$1" next out rc i=0
   local -a strip=(
+    'del(.snapshot.vendors)'
     '{box, load1, load5, load15, cpus, mem_total_kb, mem_avail_kb, swap_used_kb, agents_live,
       disks: [(.disks // [])[] | {mount, total_kb, avail_kb} + (if has("used_kb") then {used_kb} else {} end)]}'
     'del(.disks[]?.used_kb)')

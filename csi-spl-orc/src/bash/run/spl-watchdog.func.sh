@@ -4,7 +4,7 @@
 # @description model call. Every WD_TICK s it walks every local agent (a tmux
 # @description window named <id>[@<this box>], or a process carrying
 # @description SPOOL_AGENT_ID), fills its context dir once, runs each
-# @description situation script features/watchdog/situations/s[1-9].sh under
+# @description situation script features/watchdog/situations/s<N>.sh under
 # @description `timeout WD_SCRIPT_TIMEOUT` (a hung script costs one script one
 # @description tick, never the tick: FR-014), debounces the hits (6.1), applies
 # @description the guards of 6.2 and the limits of 6.3, writes the verdict
@@ -26,7 +26,8 @@
 # @description S6 clears a poke-shaped box and re-pokes, S7 Escape once (the
 # @description default-mode offer: bypass settings re-asserted + takeover,
 # @description "No, keep bypass permissions" as the fallback), S8 reports the
-# @description hook GAP once, S9 (spec 102 8, stuck: a keystroke that never
+# @description hook GAP once, S10 (SPL-9090, a harness pid in no tmux pane)
+# @description reports ONCE to the orchestrator and never stops it, S9 (spec 102 8, stuck: a keystroke that never
 # @description reached the model) sends the orchestrator the scrubbed pane
 # @description once, then takes over; an unpoked unread inbox file is poked
 # @description once (S9's POKE line). A takeover is do_spl_agent_restart
@@ -935,6 +936,8 @@ spl_wd_one() {
   [[ "$pid" == - ]] && pid=""
   [[ "$pane" == - ]] && pane=""
   spl_wd_gather "$id" "$pid" "$pane" "$now" "$tick" "$ctx"
+  # S10 (SPL-9090): a failed list-panes is no proof that the pane is gone
+  if [[ -e "$tick/tmux_down" ]]; then echo 1 > "$ctx/tmux_down"; else rm -f "$ctx/tmux_down"; fi
   skip="$(spl_wd_skip "$id" "$pid" "$now" "$tick" "$ctx")"
   if [[ -n "$skip" ]]; then
     rm -f "$WD_DIR/$id.hits"
@@ -977,8 +980,10 @@ spl_wd_run_scripts() {
 # one line per client "<session> <activity epoch> <window id>": the window the
 # client shows NOW, which the human guard compares (spec 102 3, the R3 note).
 spl_wd_tmux_lists() {
+  # <tick>/tmux_down when list-panes failed: S10 then judges no missing pane
+  rm -f "$1/tmux_down"
   spl_wd_tmux list-panes -a -F '#{pane_id}	#{pane_pid}	#{session_id}	#{window_name}	#{pane_current_command}	#{window_id}' \
-    > "$1/panes" 2>/dev/null || true
+    > "$1/panes" 2>/dev/null || echo 1 > "$1/tmux_down"
   spl_wd_tmux list-clients -F '#{session_id} #{client_activity} #{window_id}' > "$1/clients" 2>/dev/null || true
 }
 
@@ -1254,9 +1259,10 @@ spl_wd_rotating() {
 
 # ---- verdicts ----------------------------------------------------------------------
 
-# The debounce of a code in ticks (6.1): S2, S3 and S8 2, the rest 1 (S1 and
-# S6 carry their own age).
-spl_wd_need() { case "$1" in S2|S3|S8) echo 2 ;; *) echo 1 ;; esac; }
+# The debounce of a code in ticks (6.1): S2, S3, S8 and S10 2, the rest 1
+# (S1 and S6 carry their own age). S10's 2: a pane closing while its
+# harness exits is one tick of a pid with no pane, not an agent outside tmux.
+spl_wd_need() { case "$1" in S2|S3|S8|S10) echo 2 ;; *) echo 1 ;; esac; }
 
 # spl_wd_confirmed FILE: WD_CONF[<code>] = the evidence of the first
 # "<code>\t<evidence>[\t...]" line per code (awk -F'\t' $1, $2), read once
@@ -1331,11 +1337,13 @@ spl_wd_order_wait() {
 # 2026-10-24, 15 ticks of "pending S2 1/2: kind=limit", SPL-3278). A last
 # turn that ends waiting on an order holds a confirmed S9 (spl_wd_order_wait).
 spl_wd_judge() {
-  local id="$1" pid="$2" pane="$3" now="$4" ctx="$5" code ev cnt need main="" mainev="" pend="" extra="" act s2pend=""
+  local id="$1" pid="$2" pane="$3" now="$4" ctx="$5" code ev cnt need main="" mainev="" pend="" extra="" act s2pend="" s10pend=""
   # The order a verdict is picked in when several situations hit. S8 is never
   # the verdict: a silent hook is not a stuck agent (6.1). S7 before S9: a known
   # dialog gets its answer in one tick, S9 is the net for the rest (102 8.2).
-  local WD_ORDER="S3 S2 S7 S4 S5 S9 S1 S6"
+  # S10 first (SPL-9090): an agent in no pane is reported, never rung, keyed
+  # or taken over by another code: the retire is a human's or c-001's.
+  local WD_ORDER="S10 S3 S2 S7 S4 S5 S9 S1 S6"
   cat "$ctx"/out.s* 2>/dev/null | grep -E '^HIT S[0-9]+( |$)' | sort -u > "$ctx/hits" || true
   : > "$WD_DIR/$id.hits.new.$BASHPID"
   while read -r _ code ev; do
@@ -1343,7 +1351,7 @@ spl_wd_judge() {
     cnt=$(( ${cnt:-0} + 1 ))
     echo "$code $cnt" >> "$WD_DIR/$id.hits.new.$BASHPID"
     need="$(spl_wd_need "$code")"
-    if (( cnt < need )); then pend+=" (pending $code $cnt/$need: $ev)"; [[ "$code" == S2 ]] && s2pend=1; continue; fi
+    if (( cnt < need )); then pend+=" (pending $code $cnt/$need: $ev)"; [[ "$code" == S2 ]] && s2pend=1; [[ "$code" == S10 ]] && s10pend=1; continue; fi
     printf '%s\t%s\n' "$code" "$ev" >> "$ctx/confirmed"
   done < "$ctx/hits"
   mv -f "$WD_DIR/$id.hits.new.$BASHPID" "$WD_DIR/$id.hits"
@@ -1353,6 +1361,9 @@ spl_wd_judge() {
   if [[ -n "${WD_CONF[S9]+x}" ]] && ev="$(spl_wd_order_wait "$ctx")"; then
     unset 'WD_CONF[S9]'; pend+=" (S9 held: last turn $ev)"
   fi
+  # A pending S10 holds every other code for its tick: no ring or takeover
+  # of an agent that may be outside tmux (SPL-9090)
+  [[ -n "$s10pend" ]] && WD_ORDER=""
   for code in $WD_ORDER; do
     [[ "$code" == S9 && -n "$s2pend" ]] && continue
     if [[ -n "${WD_CONF[$code]+x}" ]]; then
@@ -1499,6 +1510,8 @@ spl_wd_act() {
         elif [[ "$ev" == modal=1* && ! -e "$WD_DIR/$id.ep.S7.esc" ]]; then spl_wd_once "$id" S7 esc "$now" "$ctx" spl_wd_key "$pane" Escape
         else spl_wd_once "$id" S7 note "$now" "$ctx" spl_wd_send peers note "$id" "WATCHDOG (093 S7): $id is blocked by a dialog (${ev#modal=? }) and is not able."; fi ;;
     S9) spl_wd_s9 "$id" "$ev" "$pane" "$now" "$ctx" | paste -sd ';' - ;;
+    S10) spl_wd_once "$id" S10 report "$now" "$ctx" spl_wd_send orchestrator alarm "$id" \
+          "WATCHDOG (093 S10): $id runs outside tmux on box $ROTATE_BOX: $ev. No agent runs where the admins cannot see it (SPL-8335). The watchdog reports only and stops nothing: retire it with tmux-close-window.sh --agent $id --retire (it refuses while the worktree holds unpushed work)." ;;
     S8) spl_wd_once "$id" S8 gap "$now" "$ctx" spl_wd_send peers note "$id" \
           "WATCHDOG (093 S8): GAP $id - its hook is silent ($ev). Progress is read from its transcript until spool-agent-hook.sh runs for it." ;;
   esac

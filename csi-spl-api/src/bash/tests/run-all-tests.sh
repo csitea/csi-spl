@@ -203,6 +203,9 @@ bash "$HERE/hub-live-stack.tst.sh"
 
 echo "== an interactive docker exec reads /dev/null or a pipe, never the caller's terminal (SPL-7670, no docker) =="
 bash "$HERE/docker-exec-stdin.tst.sh"
+
+echo "== a stopped Postgres gate leaves no container (SPL-9248, no docker) =="
+bash "$HERE/hub-pg-stop.tst.sh"
 fi
 
 if want pg; then

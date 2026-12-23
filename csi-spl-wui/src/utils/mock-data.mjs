@@ -10,6 +10,10 @@ const MOCK_ME = { id: 'HUM-1', box: 'box-wui', display: 'HUM-1@box-wui' }
 export const MOCK_CHANNELS = [
   { channel_id: 'lobby', name: 'lobby', created_by: 'HUM-1' },
   { channel_id: 'alerts', name: 'alerts', created_by: 'HUM-1' },
+  /* SPL-9232 (spec 039): the default #issues channel, one topic per issue
+     (spool-client-mock.mjs mockIssueTopics); feedback stays last, the
+     perf fixture's anchor (src/node/test/perf-fixture.mjs) */
+  { channel_id: 'issues', name: 'issues', created_by: 'hub' },
   { channel_id: 'feedback', name: 'feedback', created_by: 'hub' },
 ]
 

@@ -66,6 +66,7 @@ const uploadTokenExpiresAt = ref('')
 const lobbyFromHub = ref('')
 /* the hub's welcome frame arrived: only then does an empty lobby id mean "none" */
 const welcomed = ref(false)
+let mockFan: Promise<void> | null = null
 
 /**
  * The tab's one hub socket, with its frames fanned out to the listener sets.
@@ -189,6 +190,8 @@ export function useLive() {
     if (api.mock) {
       if (!identity.value) identity.value = 'HUM-1'
       state.value = 'mock'
+      /* SPL-9232: the mock's frames from the browser's other tabs reach the same listeners */
+      if (!mockFan) mockFan = api.onMockLive({ message: listeners, edited: editedListeners, deleted: deletedListeners, reaction: reactionListeners, issue: issueListeners })
       return null
     }
     if (signedOutTab(session.state)) return live

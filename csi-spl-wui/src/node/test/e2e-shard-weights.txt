@@ -370,6 +370,7 @@ tests/e2e/issue-dock-comment.test.mjs 15
 tests/e2e/issue-my-notes.test.mjs 4
 tests/e2e/issue-parent-search.test.mjs 7
 tests/e2e/issues-bulk-shift.test.mjs 6
+tests/e2e/issues-channel.test.mjs 120
 tests/e2e/issues-checkbox-header.test.mjs 4
 tests/e2e/issues-col-resize.test.mjs 8
 tests/e2e/issues-col-order.test.mjs 9

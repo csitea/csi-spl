@@ -6,7 +6,8 @@ describe('spool-client mock', () => {
   it('lists default channels and catch-up of 50', async () => {
     const c = createSpoolClient({ mock: true })
     const channels = await c.listChannels()
-    assert.deepEqual(channels.map((x) => x.channel_id), ['lobby', 'alerts', 'feedback'])
+    /* SPL-9232 (spec 039): #issues is a default channel too */
+    assert.deepEqual(channels.map((x) => x.channel_id), ['lobby', 'alerts', 'issues', 'feedback'])
     const { messages: feed, next } = await c.listMessages({ channel: 'lobby', limit: 50 })
     assert.ok(feed.length >= 1)
     assert.equal(feed.every((m) => m.channel === 'lobby'), true)

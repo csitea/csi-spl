@@ -462,6 +462,7 @@
                     <span v-else class="issues-title-cell issues-title-cell--edit">
                       <!-- SPL-1559: a new issue I have not opened carries the unread row's mark -->
                       <span class="issues-title" :title="issue.title"><span v-if="issue.unopened" class="unread-dot issues-unopened-dot" data-test="issues-row-unopened" aria-hidden="true" />{{ issue.title }}</span>
+                      <IssueTopicLink :task-id="issue.task_id" :issue-key="issue.key" />
                       <span v-if="issue.archived_at" class="issues-pill issues-archived-pill" data-test="issues-row-archived">{{ t('issues.archived_badge') }}</span>
                       <button v-if="!issue.archived_at" type="button" class="issues-title-edit" data-test="issues-row-title-edit" :aria-label="t('issues_crud.edit_title')" :title="t('issues_crud.edit_title')" @click.stop="startTitleEdit(issue)">
                         <UiIcon name="pencil" :size="14" />
@@ -637,6 +638,7 @@
                 <span v-for="id in issue.labels" :key="id" class="issues-pill"><i class="issues-dot" :style="dotStyle(id)" />{{ labelText(id) }}</span>
               </span>
             </button>
+            <IssueTopicLink variant="card" :task-id="issue.task_id" :issue-key="issue.key" />
           </li>
           <!-- inside the list, above the room the + button keeps free -->
           <li v-if="nextCursor && !loadError">

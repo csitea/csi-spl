@@ -5,7 +5,8 @@ import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useLive } from '~/composables/useLive'
 import { createShellBootstrap, shouldOpenHubSocket, startHubSocket, stopHubSocket } from '~/utils/shell-bootstrap.mjs'
 import { useMessageEmoji } from '~/composables/useMessageEmoji'
-import type { ReactionUpdate } from '~/types/spool'
+import { useTopicStore } from '~/stores/topic'
+import type { ReactionUpdate, SpoolMessage } from '~/types/spool'
 
 /**
  * Channel / DM tail. Live mode rides the hub WUI socket (003 wui-live-ws):
@@ -32,18 +33,12 @@ export function useSpoolEvents() {
     refreshRoster: () => roster.refresh(),
   })
   let timer: ReturnType<typeof setInterval> | null = null
-  let off: (() => unknown) | null = null
-  let offEdited: (() => unknown) | null = null
-  let offReaction: (() => unknown) | null = null
-  let offReconnect: (() => unknown) | null = null
+  const offs: LiveOffs = { message: null, edited: null, reaction: null, issue: null, reconnect: null }
   let offSession: (() => void) | null = null
 
-  /** Drops the four socket frame handlers, in the order they were wired. */
+  /** Drops the socket frame handlers, in the order they were wired. */
   function releaseLive() {
-    off = release(off)
-    offEdited = release(offEdited)
-    offReaction = release(offReaction)
-    offReconnect = release(offReconnect)
+    for (const k of LIVE_FRAMES) offs[k] = release(offs[k])
   }
 
   function stop() {
@@ -58,25 +53,22 @@ export function useSpoolEvents() {
   function start() {
     stop()
     if (!import.meta.client) return
+    const live = useLive()
     if (api.mock) {
       timer = setInterval(() => {
         void channel.refresh({ background: true })
         void roster.refresh()
       }, 4000)
+      /* SPL-9232: the mock has no socket; the frames of the browser's other tabs ride the same listeners */
+      listenLive(live, channel, emoji, offs)
+      live.ensure()
       void boot.start()
       return
     }
-    const live = useLive()
     function attach() {
       startHubSocket(live)
-      if (!off) off = live.onMessage((m) => channel.ingestLive(m))
-      /* an edit is a REPLACEMENT, so it takes its own frame and its
-         own path — ingestLive merges, and a merge drops a row already held */
-      if (!offEdited) offEdited = live.onEdited((m) => channel.applyEdited(m))
-      /* An emoji lands on every store that can be showing the message, the
-         middle card and the topic pane included. */
-      if (!offReaction) offReaction = live.onReaction((m) => emoji.applyEverywhere(m as unknown as ReactionUpdate))
-      if (!offReconnect) offReconnect = live.onReconnected(() => {
+      listenLive(live, channel, emoji, offs)
+      if (!offs.reconnect) offs.reconnect = live.onReconnected(() => {
         void channel.catchUp()
         void boot.onSession(String(session.state))
       })
@@ -93,6 +85,38 @@ export function useSpoolEvents() {
 
   onUnmounted(stop)
   return { start, stop }
+}
+
+type Off = (() => unknown) | null
+const LIVE_FRAMES = ['message', 'edited', 'reaction', 'reconnect', 'issue'] as const
+type LiveOffs = Record<(typeof LIVE_FRAMES)[number], Off>
+
+/** The frame listeners: a message, an edit, an emoji and an issue rename. */
+function listenLive(live: ReturnType<typeof useLive>, channel: ReturnType<typeof useChannelStore>, emoji: ReturnType<typeof useMessageEmoji>, offs: LiveOffs) {
+  if (!offs.message) offs.message = live.onMessage((m) => channel.ingestLive(m))
+  /* an edit is a REPLACEMENT, so it takes its own frame and its
+     own path — ingestLive merges, and a merge drops a row already held */
+  if (!offs.edited) offs.edited = live.onEdited((m) => channel.applyEdited(m))
+  /* An emoji lands on every store that can be showing the message, the
+     middle card and the topic pane included. */
+  if (!offs.reaction) offs.reaction = live.onReaction((m) => emoji.applyEverywhere(m as unknown as ReactionUpdate))
+  /* SPL-9232: a renamed issue's #issues topic opens with its new title, no reload */
+  if (!offs.issue) offs.issue = live.onIssue((f) => { void renameIssueTopic(channel, f) })
+}
+
+/**
+ * SPL-9232 (spec 039): an issues-v1 §5 frame's new title, on the opening row
+ * of that issue's topic wherever it is held: the channel feed's card and the
+ * open topic's pinned card (its header reads it).
+ */
+async function renameIssueTopic(channel: ReturnType<typeof useChannelStore>, frame: Record<string, unknown>) {
+  const { renameOpenings } = await import('~/utils/issue-channel.mjs')
+  const next = renameOpenings(channel.messages, frame) as typeof channel.messages
+  if (next !== channel.messages) channel.messages = next
+  const topic = useTopicStore()
+  const root = topic.rootMsg
+  const [renamed] = root ? renameOpenings([root], frame) as SpoolMessage[] : []
+  if (renamed && renamed !== root) topic.applyEditedRoot(renamed)
 }
 
 /** Calls an unsubscribe once, if one is held; the caller stores the null back. */

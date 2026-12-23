@@ -5657,5 +5657,11 @@
     "success": "Kui see töötas, ütleb terminal, et kast on paigas ja {app} sai {tool} tööriistad. Kui see ebaõnnestub, kleebi sama rida uuesti; pärast seda loo uus rida.",
     "disconnect": "Katkesta ühendus",
     "failed": "Liini ei õnnestunud luua. Proovige uuesti."
+  },
+  "issues_channel": {
+    "open_issue": "Ava probleem {key}",
+    "topic_link": "Arutelu",
+    "topic_link_aria": "Ava probleemi {key} arutelu kanalis #issues",
+    "composer_new": "Uue probleemi avamiseks kirjuta pealkiri"
   }
 }

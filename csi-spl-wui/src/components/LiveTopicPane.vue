@@ -21,7 +21,7 @@
       <!-- SPL-1133: the X at the chosen corner (Mac = here, the default) -->
       <!-- SPL-7320: on a phone the title is cut at 3 lines; a tap (or Enter / Space when focused) shows it whole, a second cuts it again (main.css) -->
       <UiCloseButton side="start" class="icon-btn topic-close" data-test="live-topic-close" @click="close()" />
-      <strong class="topic-heading__title" :class="{ 'is-archived': pane.archivedAt, 'is-whole': titleWhole }" data-test="topic-heading" data-selected="true" aria-current="true" :title="heading" :tabindex="phone ? 0 : undefined" :role="phone ? 'button' : undefined" :aria-expanded="phone ? titleWhole : undefined" @click="titleWhole = !titleWhole" @keydown.enter.space.prevent="phone && (titleWhole = !titleWhole)"><span v-if="titleText" class="topic-heading__label">{{ t('topic.list_title', { text: '' }) }}</span><span class="topic-heading__text">{{ titleText || t('topic.title') }}</span></strong>
+      <strong class="topic-heading__title" :class="{ 'is-archived': pane.archivedAt, 'is-whole': titleWhole }" data-test="topic-heading" data-selected="true" aria-current="true" :title="heading" :tabindex="phone ? 0 : undefined" :role="phone ? 'button' : undefined" :aria-expanded="phone ? titleWhole : undefined" @click="titleWhole = !titleWhole" @keydown.enter.space.prevent="phone && (titleWhole = !titleWhole)"><span v-if="titleText" class="topic-heading__label">{{ t('topic.list_title', { text: '' }) }}</span><NuxtLink v-if="issueKey && titleText" class="topic-heading__text topic-heading__issue" data-test="topic-heading-issue-link" :data-issue-key="issueKey" :to="localePath({ path: '/issues', query: { issue: issueKey } })" :aria-label="t('issues_channel.open_issue', { key: issueKey })" @click.stop>{{ titleText }}</NuxtLink><span v-else class="topic-heading__text">{{ titleText || t('topic.title') }}</span></strong>
       <ArchivedBadge v-if="pane.archivedAt" :at="pane.archivedAt" :show-when="true" :task-id="pane.taskId || ''" @unarchived="pane.archivedAt = ''" />
       <!-- spec 179 B6: "Agents paused by <who>"; a one-tap Resume for a viewer who may -->
       <LazyPausedBadge v-if="pane.taskId && paused" header :task-id="pane.taskId" :card="openingCard" />
@@ -180,6 +180,13 @@ const tagsEditable = computed(() => mayEditTopicTags({
 const tagRow = computed(() => Boolean(pane.taskId) && (tagsEditable.value || (tagStore.tagsByTask[String(pane.taskId)] || []).length > 0))
 
 /* The open topic's own title, selected at the top of this pane. */
+/* SPL-9232 (owner d649bfbd): an #issues topic's title, its opening "<KEY> <title>", links to the issue */
+const localePath = useLocalePath()
+const issueKey = computed(() => {
+  const rows = [openingCard.value, ...messages.value]
+  const op = rows.find((m) => m && m.opening && m.task_id === pane.taskId || '')
+  return op ? String(op.issue_key || '') : ''
+})
 const titleText = computed(() => plainText(topicTitleFromRows(pane.messages, messageRooted.value ? topic.rootMsg : null)))
 const heading = computed(() => (titleText.value ? t('topic.list_title', { text: titleText.value }) : t('topic.title')))
 /* SPL-7320: the phone's 3-line title shown whole after a tap; cut again for the next topic */

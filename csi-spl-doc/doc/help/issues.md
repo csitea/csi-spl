@@ -124,6 +124,32 @@ Scope & Non-Goals: in scope: the issue's own lines; out of scope: new fields
 
 ---
 
+## 8. Its discussion in #issues
+
+Every issue has exactly one discussion: its topic in the **`#issues`**
+channel, which every workspace has. The two are the same data, so a change
+in one shows in the other at once, with no reload:
+
+- The topic opens with the issue's key and title, for example
+  `SPL-12 Fix the login`. That whole line is a link to the issue; renaming
+  the issue changes it.
+- A comment written in the opened issue is a reply in the topic, and a reply
+  in the topic is a comment of the issue: the same for an edit, a file and an
+  emoji.
+- In the Issues list every row (and every card on a phone) carries a
+  **# Discussion** link, and the opened issue carries the same link in its
+  header: it opens the issue's topic in `#issues`. The topic's title in the
+  right pane links back to the issue. Both are ordinary links: open them in
+  a new tab, and **Back** returns to where you were.
+- A discussion an issue only links (its **Discussions** list) stays in that
+  list; it is never the issue's own topic.
+- A new topic in `#issues` is a new issue: the channel's **+** and a new line
+  typed in the channel open the new-issue form, with the line as its title.
+- `#issues` shows no unread badge and plays no sound; an archived or deleted
+  issue leaves the channel with its topic.
+
+---
+
 <a id="ws-doc-a0e9e129-b5c8-4feb-a7e9-5f4afaa2eb90"></a>
 ## Next Steps
 
@@ -132,4 +158,4 @@ To see how conversations and threads work, read
 Issues sort and other preferences, see
 [User Settings & Key Management](./user-settings.md).
 
-<!-- version: 1.1.0 · updated: 2026-12-16 -->
+<!-- version: 1.1.0 · updated: 2026-12-23 -->

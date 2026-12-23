@@ -5657,5 +5657,11 @@
     "success": "İşlem başarılı olduğunda, terminalde kutunun yerleştirildiği ve {app} uygulamasının {tool} araçlarını aldığı belirtilir. Başarısız olursa, aynı satırı tekrar yapıştırın; ardından yeni bir satır oluşturun.",
     "disconnect": "Bağlantıyı kes",
     "failed": "Bağlantı kurulamadı. Tekrar deneyin."
+  },
+  "issues_channel": {
+    "open_issue": "{key} konusunu aç",
+    "topic_link": "Tartışma",
+    "topic_link_aria": "#issues kanalında {key} tartışmasını aç",
+    "composer_new": "Yeni bir konu açmak için bir başlık yazın"
   }
 }

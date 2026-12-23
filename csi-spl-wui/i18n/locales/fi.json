@@ -5657,5 +5657,11 @@
     "success": "Kun se toimi, pääte ilmoittaa, että laatikko on paikallaan ja että {app} on saanut {tool} -työkalut. Jos se epäonnistuu, liitä sama rivi uudelleen; sen jälkeen kirjoita uusi rivi.",
     "disconnect": "Katkaise yhteys",
     "failed": "Linjan muodostaminen epäonnistui. Yritä uudelleen."
+  },
+  "issues_channel": {
+    "open_issue": "Avaa asia {key}",
+    "topic_link": "Keskustelu",
+    "topic_link_aria": "Avaa asian {key} keskustelu kanavalla #issues",
+    "composer_new": "Kirjoita otsikko avataksesi uuden asian"
   }
 }

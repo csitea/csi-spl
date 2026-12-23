@@ -44,7 +44,9 @@ function asNotes(rows: unknown): Note[] {
     if (!raw || typeof raw !== 'object') continue
     const m = raw as Record<string, unknown>
     const id = String(m.msg_id || '')
-    if (!id) continue
+    /* SPL-9232: the #issues topic's derived "<KEY> <title>" line is the
+       issue's own header here, never a comment */
+    if (!id || m.opening) continue
     out.push({
       ...(m as unknown as SpoolMessage),
       msg_id: id,

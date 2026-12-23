@@ -49,7 +49,8 @@
         </label>
         <!-- owner 6cd5873a: every question ALWAYS ends with "Chat about this";
              picking it is not an answer, it opens the reply box. SPL-1851:
-             it shows picked once the reader's chat reply exists -->
+             it shows picked once the reader's chat reply exists; SPL-9247:
+             and from the click on, as any choice not sent yet does -->
         <label class="poll-opt poll-opt--chat" data-testid="poll-chat">
           <input
             :type="form.multi ? 'checkbox' : 'radio'"
@@ -57,6 +58,7 @@
             :name="`${uid}-${qi}`"
             value=""
             :checked="chatChecked(qi)"
+            @click="onChatAgain(qi)"
             @change="onChat(qi, $event.target as HTMLInputElement)"
           >
           <span class="poll-opt__text">{{ t('poll.chat') }}</span>
@@ -66,9 +68,9 @@
     <div class="poll-foot">
       <!-- owner 8f0da7ca: a checkbox form also has a Send; SPL-5517: so has a
            radio form of several questions; a one-question radio form never -->
-      <button v-if="locks && canAnswer" type="submit" class="poll-send btn ghost" data-testid="poll-send" :disabled="!pending">{{ t('poll.send') }}</button>
+      <button v-if="locks && canAnswer" type="submit" class="poll-send btn ghost" data-testid="poll-send" :disabled="!canSend">{{ t('poll.send') }}</button>
       <span v-if="pending && left > 0" class="poll-lock" data-testid="poll-lock" role="timer">{{ t('poll.lock_in', { s: left }) }}</span>
-      <span class="poll-state" role="status" data-testid="poll-state" :data-state="state || undefined">{{ state === 'sent' ? t('poll.sent') : state === 'failed' ? t('poll.failed') : '' }}</span>
+      <span class="poll-state" role="status" data-testid="poll-state" :data-state="shownState || undefined">{{ shownState === 'sent' ? t('poll.sent') : shownState === 'failed' ? t('poll.failed') : '' }}</span>
     </div>
     <p v-if="answers.length" class="poll-answers" data-testid="poll-answers">
       <span class="poll-answers__label">{{ t('poll.answers') }}</span>
@@ -90,6 +92,7 @@ import { dmPeerOf, shownPerson } from '~/utils/channel-feed.mjs'
 import { COMPOSER_FOCUS_EVENT } from '~/utils/touch-ui'
 import { POLL_HOST, POLL_ROWS } from '~/utils/poll-fence.mjs'
 import { answerBody, answerMode, chatBody, formState, lockSeconds, locksWhenComplete, pollAnswers } from '~/utils/poll.mjs'
+import { adoptPollDraft, heldPollDraft, ownNewest, savePollDraft, settlePollDraft } from '~/utils/poll-draft.mjs'
 import { scrollerOf } from '~/utils/scroll-anchor.mjs'
 import type { PollShape } from '~/components/PollBody.vue'
 import type { SpoolMessage } from '~/types/spool'
@@ -148,45 +151,66 @@ const answers = computed(() => (msgId.value ? pollAnswers(rows.value, msgId.valu
 
 /* SPL-5954 (owner HUM-10, csitea 51150550): ONE state per form, the same
    for every reader: per question the newest answer or chat of anyone. The
-   form shows it until the reader clicks; their own draft holds until it is
+   form shows it until the reader clicks; their own click holds until it is
    posted, then the shared state takes over again (their answer is in it) */
 const shared = computed(() => (msgId.value ? formState(props.form, rows.value, msgId.value) : { picks: [], chats: [] }) as { picks: string[][], chats: string[] })
-const picks = ref<string[][]>(props.form.questions.map(() => []))
-const dirty = ref(false)
-watch([() => shared.value.picks, dirty], ([list]) => {
-  if (dirty.value) return
-  picks.value = props.form.questions.map((_, i) => (list[i] || []).slice())
+
+/* SPL-9247 (owner HUM-10, t1 66e16d99): what the reader clicked and has not
+   sent yet, per question; shared by every card of the form and kept over a
+   remount and a reload (utils/poll-draft.mjs) */
+type Click = { at: number, seen: number }
+type Draft = { picks: Record<number, Click & { keys: string[] }>, chats: Record<number, Click>, deadline: number, failed: boolean }
+const draft = computed(() => heldPollDraft(me.value, msgId.value).value as Draft | null)
+function keep(change: (d: Draft) => Draft, who = me.value, id = msgId.value) {
+  savePollDraft(who, id, change((heldPollDraft(who, id).value as Draft | null) || { picks: {}, chats: {}, deadline: 0, failed: false }))
+}
+const clicked = (): Click => ({ at: Date.now(), seen: ownNewest(rows.value, msgId.value, me.value) })
+function without<T>(o: Record<number, T>, qi: number) {
+  return Object.fromEntries(Object.entries(o).filter(([k]) => Number(k) !== qi)) as Record<number, T>
+}
+watch(me, (who, was) => { if (!was) adoptPollDraft(who, msgId.value) })
+watch([rows, draft], () => {
+  const left = settlePollDraft(props.form, draft.value, rows.value, msgId.value, me.value)
+  if (left !== draft.value) savePollDraft(me.value, msgId.value, left)
 }, { immediate: true })
 
-/* SPL-1851 (owner t1 d64c762a): a chat reply newer than the answer shows
-   "Chat about this" picked on its question (SPL-5954: anyone's, as the
-   answer is); a click on an option after it hides that chat (its ts) until
-   a newer chat comes */
-const chats = computed(() => shared.value.chats)
-const chatSeen = ref<Record<number, string>>({})
+const picks = computed(() => props.form.questions.map((_, i) => draft.value?.picks[i]?.keys || shared.value.picks[i] || []))
+/* SPL-1851 (owner t1 d64c762a): a chat newer than the answer shows "Chat
+   about this" picked on its question (SPL-5954: anyone's, as the answer is),
+   and so does the reader's own click on it before the reply is written. A
+   click on an option hides a posted chat. */
 function chatChecked(qi: number) {
-  const ts = chats.value[qi] || ''
-  return Boolean(ts) && chatSeen.value[qi] !== ts
+  return Boolean(draft.value?.chats[qi]) || (Boolean(shared.value.chats[qi]) && !draft.value?.picks[qi])
 }
 function optChecked(qi: number, key: string) {
   return (picks.value[qi] || []).includes(key) && (props.form.multi || !chatChecked(qi))
 }
+/* what an answer says: what the form shows, so a radio question on "Chat
+   about this" is left out */
+const outgoing = computed(() => picks.value.map((p, qi) => (!props.form.multi && props.form.questions[qi].kind !== 'button' && chatChecked(qi) ? [] : p)))
 
 const state = ref<'' | 'sent' | 'failed'>('')
+const shownState = computed(() => state.value || (draft.value?.failed ? 'failed' : ''))
+const sending = ref(0)
 async function post(qi = -1) {
   const m = msg.value
   if (!m || !canAnswer.value) return
-  const text = answerBody(props.form, picks.value, msgId.value)
+  const [who, id, sent] = [me.value, msgId.value, draft.value?.picks || {}]
+  const text = answerBody(props.form, outgoing.value, id)
   state.value = ''
+  sending.value++
   const release = holdPlace(qi)
   try {
     const row = await channel.send(text, String(m.task_id), [], m.channel ? String(m.channel) : undefined, 0, m.channel ? undefined : (dmPeerOf(m, me.value) || undefined)) as Partial<SpoolMessage> | undefined
     state.value = 'sent'
     sentRows.value = [...sentRows.value, { msg_id: String(row?.msg_id || ''), from: me.value, ts: String(row?.ts || ''), body: text } as SpoolMessage]
-    if (!pending.value) dirty.value = false
+    /* a click made while this was on its way still waits */
+    keep((d) => ({ ...d, failed: false, picks: Object.fromEntries(Object.entries(d.picks).filter(([k, p]) => sent[Number(k)] !== p)) }), who, id)
   } catch {
     state.value = 'failed'
+    keep((d) => ({ ...d, failed: true }), who, id)
   } finally {
+    sending.value--
     release()
   }
 }
@@ -238,33 +262,43 @@ function holdPlace(qi = -1) {
   return () => { until = Math.min(until, performance.now() + HOLD_SETTLE_MS) }
 }
 
-/* checkbox lock-in: one deadline for the whole form, from its first click */
-const deadline = ref(0)
+/* lock-in: one deadline for the whole form, from its first click. Every card
+   of the form counts it down; the first one to reach it posts and ends it */
 const now = ref(Date.now())
+const deadline = computed(() => draft.value?.deadline || 0)
 const pending = computed(() => deadline.value > 0)
 const left = computed(() => Math.max(0, Math.ceil((deadline.value - now.value) / 1000)))
+const canSend = computed(() => Object.keys(draft.value?.picks || {}).length > 0 && !sending.value)
+let armedHere = false
 let timer: ReturnType<typeof setInterval> | null = null
-function stopTimer() {
+function tick() {
+  now.value = Date.now()
+  if (pending.value && now.value >= deadline.value) lockIn()
+}
+watch(pending, (on) => {
   if (timer) clearInterval(timer)
-  timer = null
-  deadline.value = 0
+  timer = on ? setInterval(tick, 1000) : null
+  now.value = Date.now()
+}, { immediate: true })
+function stopTimer() {
+  if (pending.value) keep((d) => ({ ...d, deadline: 0 }))
 }
 function lockIn() {
-  if (!pending.value) return
+  if (!canSend.value) return
   stopTimer()
   void post()
 }
 function arm() {
+  armedHere = true
   if (pending.value) return
   now.value = Date.now()
-  deadline.value = now.value + lockSeconds(props.form.questions.length) * 1000
-  timer = setInterval(() => {
-    now.value = Date.now()
-    if (now.value >= deadline.value) lockIn()
-  }, 1000)
+  keep((d) => ({ ...d, deadline: now.value + lockSeconds(props.form.questions.length) * 1000 }))
 }
-/* a card that leaves the screen with picks waiting still sends them */
-onBeforeUnmount(lockIn)
+/* a card that leaves the screen with its picks waiting still sends them */
+onBeforeUnmount(() => {
+  if (armedHere && pending.value) lockIn()
+  if (timer) clearInterval(timer)
+})
 
 /* a Go button is done once the reader's answer holds its key; a second
    click posts nothing new */
@@ -276,12 +310,10 @@ function onGo(qi: number, key: string) {
 }
 
 function onPick(qi: number, key: string, on: boolean) {
-  dirty.value = true
-  chatSeen.value = { ...chatSeen.value, [qi]: chats.value[qi] || '' }
-  const next = picks.value.map((p) => p.slice())
-  if (props.form.multi) next[qi] = on ? [...new Set([...next[qi], key])].sort() : next[qi].filter((k) => k !== key)
-  else next[qi] = [key]
-  picks.value = next
+  const was = picks.value[qi] || []
+  const keys = !props.form.multi ? [key] : on ? [...new Set([...was, key])].sort() : was.filter((k) => k !== key)
+  keep((d) => ({ ...d, failed: false, picks: { ...d.picks, [qi]: { keys, ...clicked() } }, chats: props.form.multi ? d.chats : without(d.chats, qi) }))
+  const next = outgoing.value
   state.value = ''
   if (!locks.value) return void post(qi)
   if (locksWhenComplete(props.form, next)) {
@@ -294,14 +326,29 @@ function onPick(qi: number, key: string, on: boolean) {
 }
 
 /* "Chat about this": the topic opens, the reply box takes the caret with the
-   marker and the question quoted; the form shows what was posted until the
-   reply exists */
+   marker and the question quoted. SPL-9247: the click shows picked at once
+   and stays so; it posts nothing itself, the reply does. On a radio form it
+   takes the place of the question's waiting pick; a checkbox is a box of its
+   own, which a second click clears until the reply exists. */
 function onChat(qi: number, input?: HTMLInputElement) {
-  if (input) input.checked = chatChecked(qi)
-  for (const el of formEl.value?.querySelectorAll<HTMLInputElement>(`input[name="${uid}-${qi}"]`) || []) {
-    el.checked = el.value ? optChecked(qi, el.value) : chatChecked(qi)
-  }
   if (!canAnswer.value) return
+  if (input && props.form.multi && !input.checked) {
+    keep((d) => ({ ...d, chats: without(d.chats, qi) }))
+    input.checked = chatChecked(qi)
+    return
+  }
+  if (input) {
+    state.value = ''
+    keep((d) => ({ ...d, picks: props.form.multi ? d.picks : without(d.picks, qi), chats: { ...d.chats, [qi]: clicked() } }))
+  }
+  openReply(qi)
+}
+/* a radio that is already on fires no change: a click on it opens the reply
+   box again (the reader closed it before writing) */
+function onChatAgain(qi: number) {
+  if (!props.form.multi && canAnswer.value && chatChecked(qi)) openReply(qi)
+}
+function openReply(qi: number) {
   host?.open?.()
   const text = chatBody(props.form, msgId.value, qi)
   void nextTick(() => window.dispatchEvent(new CustomEvent(COMPOSER_FOCUS_EVENT, { detail: { text } })))

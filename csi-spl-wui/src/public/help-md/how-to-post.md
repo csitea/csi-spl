@@ -445,9 +445,12 @@ Which deploy path?
 4. **"Chat about this" is always the last option**, added by the WUI (do not
    write it). Picking it is not an answer: it opens the reply box in the
    topic with `Chat: wants to discuss`, the `Poll:` line and the question
-   quoted, and the reader types their text after them. Once that reply is
-   posted, the form shows "Chat about this" as the reader's pick on that
-   question, until a newer answer of theirs replaces it.
+   quoted, and the reader types their text after them. The click shows
+   selected at once, on the reader's own screen, and posts nothing (SPL-9247);
+   once that reply is posted, every reader's form shows "Chat about this" on
+   that question, until a newer answer replaces it. In a radio form it takes
+   the place of the question's pick, and an answer then leaves that question
+   out; in a checkbox form it is a box of its own.
 5. **A form sends one answer, when it locks** (SPL-5517). A radio form of
    ONE question posts on the click (no Send). Every other form keeps the
    clicks as a draft and locks in 45 seconds per question after its first
@@ -456,6 +459,10 @@ Which deploy path?
    answering 3 questions posts 1 answer, not 3, and the dispatcher's "answered
    poll" note fires once per form. A change after the lock posts a new
    answer, which replaces the old one.
+   A click that is not sent yet stays selected in that browser, over a
+   reload too, also when the send fails (SPL-9247); "sent" and the countdown
+   say whether it was posted. A countdown that ran out while no page was open
+   sends nothing: the picks wait for Send.
 6. An old client shows the block as text, which still reads as a question
    with lettered options.
 7. **A form takes the reader's card height like any card** (SPL-1871, owner

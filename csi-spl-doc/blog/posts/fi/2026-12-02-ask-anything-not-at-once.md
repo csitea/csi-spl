@@ -11,50 +11,38 @@ agy_review: a-930
 tags: [spool-hub, agents, queue, automation, open-source]
 draft: true
 ---
-Spool-Hub ajaa tekoälyagentteja 24/7, jotta laitteisto pysyy työssä — loppukäyttäjän täydessä hallinnassa.
+## Mittaa ensin
 
-Käytössä olevat **Keskustelusilmukat** (8 000 merkin kehotteet, 11 liipaisinta, tunti-/päiväaikataulut, 12 ajoa/tunti) ja hajautetut WebSocket-eliniät (4–5 min) uudelleenyhdistämisviiveineen tasaavat kysyntää; **Ajastetuissa tehtävissä** tallennus ja kiinteät toiminnot ovat valmiit (tekoälyajot, cron ja käyttöliittymä suunnitteilla). Kysyntä ylittää koneet ja kiintiöt, joten työ jonottaa — toistaiseksi.
+Tavoite: 110 runkoverkon committia/päivä (7 päivän keskiarvo).
 
-## 1. 📬 Viestistä pilkotuksi työksi
+| UTC-päivä | commits |
+|---|---|
+| 12–13 | 35 |
+| 12–14 | 53 |
+| 12–15 | 84 |
+| 12–16 | 74 |
+| 12–17 | **145** |
+| 12–18 (klo 11.16 asti) | 39 |
+| 7pv / 24h | 555 (**79,3/päivä**) / 159 |
 
-**Jakeluvuokran haltija** ottaa viestit vastaan (3 min tavoite, viivästetty otto 5 min jälkeen), vastaa tai jonottaa kaistan ja vastaa ketjusta. **Orkestroija** päättää, sijoittaa/kierrättää kaistoja, sulkee työt ja ajaa rajatut tuotantovaiheet. Työ pilkotaan **epiciin**, **git-speksiin** ja **yhteen asiaan per kaista** (ei yhtään ilman epiciä ja speksiä; yksi pieni tehtävä/worktree).
+Laskettu komennolla `git rev-list --count --since=<start> --until=<end> origin/master` (ei yhdistämisiä): 141/päivä (13.-27. marraskuuta), 63/päivä (4.-16. joulukuuta).
 
-## 2. 🚦 Jono, kuorma, kiintiöt ja työtilat
+## Kuka toimittaa
 
-Pyynnöt jonottavat järjestyksessä **(1) keskustelun prioriteetti (`1`–`5`, oletus `3`)**, **(2) luokka** (`ci`, `urgent`/`bypass`, `refactor`, `bug`, `feature`) ja **(3) jonotusaika**.
+**Kaista** (yksi tehtävä: rakentaminen, testaus, laskeutuminen, poistuminen), **Lähettäjä** (vastaukset/jonot), **Orkestroija** (sijoittaa/sulkee), **Arvioija** (toinen toimittaja; ei HYVÄKSYTTYÄ, ei laskeutumista).
 
-Kaistat käynnistyvät terveillä koneilla **ydinkuormatavoitteen** (CI-kuormitetut ottavat vähemmän), **40 agentti-ikkunan**, **työtilakohtaisen päivittäisen dynaamisen kuormanjaon** ja **viikoittaisten toimittajakiintiöiden** rajoissa (90% oletus; 95% grok/katselmointi; varavaihtoehto **2 epäonnistuneen yrityksen** jälkeen). Apurit seuraavat vanhemman prioriteettia (`3,2,1,0,0`); P1-etuajo-oikeus on speksattu, ei vielä kytketty.
+## Hidastuminen, jähmettyminen, paluu
 
-## 3. 🌙 Yörefaktorointi, nopeat päiväominaisuudet
+Rinnakkaislaskeutujat taistelivat porttipaikoista ja hylkäsivät vanhentuneita tarkistuksia; sarjoittaminen korjasi tämän ja laittoi sitten laatikot jonoon. Joulukuun 17. päivänä "PRIO-01 first" esti alemman prioriteetin alukset jäädyttäen 50 jonossa olleesta 53 kohteesta.
 
-Refaktorointi ja virheenkorjaus pyörivät jatkuvasti, mutta refaktorointi ajetaan yöllä, jotta päivälaitteisto rakentaa, varmistaa ja julkaisee ominaisuuksia nopeasti. 24h-kaistat: **20–30% refaktorointi, 20–30% virheet, 40–100% ominaisuudet**; päivällä (07:00–20:00 `Europe/Berlin`): **10–20% / 15–20% / 60%+** sekä arkipäivien refaktorointitauko (08:00–20:00); yöllä (20:00–07:00): **40–60% refaktorointi, 30–40% virheet**.
+Yksi transaktio nosti avoimet prioriteetit +1:een (pitäen 5:n 5:ssä), vapauttaen prioriteetin 1; `do_spl_unstuck_the_queue` ( `SPL-8408` ). **Valvonta → Kaistat** näyttää jonon.
 
-## 4. 🎛️ Keskeytä, diss ja arkistoi
+## Rekursiivinen itsensä kehittäminen
 
-**Keskeytä** pysäyttää vastaukset, pidättää jonopyynnöt, taltioi keskeneräisen työn, merkitsee asiat `onhold`-tilaan ja vapauttaa kaistat **Jatka**-komentoon asti; `diss` hylkää asiat; **Arkistoi** merkitsee avoimet asiat `diss` ja vapauttaa kaistat. Tuotantoviennit odottavat ihmisen GO-lupaa.
+Rekursiivinen itsensä kehittäminen tarkoittaa, että järjestelmä parantaa prosessia, joka parantaa sitä: agentit muuttavat laivaston koodia, kehotteita, sääntöjä, portteja ja tarkistusprosessia, jotta myöhemmät muutokset laskeutuvat nopeammin ja turvallisemmin.
 
-## 5. 👀 Ohjaus Kaistat-näkymästä
+Mitattu `origin/master` klo `2026-12-23T08:33Z` 7 päivän aikana ( `2026-12-16` - `2026-12-23` , `git rev-list --no-merges --count` ): **499/782** committia (**63,8 %**) muutti laitekalustoa ( `csi-spl-orc/` , `.github/workflows/` , `csi-spl-iac/src/bash/run/check-pre-push*` ), vs. **151** (**19,3 %**) tuotekoodille ( `csi-spl-api/` , `csi-spl-wui/` , `csi-spl-rdb/` ). Suljetut silmukat: `db0386e3fb` ohittaa uudelleenkäynnistyksen, kun väliin jäävät commitit eivät jaa polkua; `1f30f2044a` sisältää yhden porttivälin osien välillä; `76124c21a7` ohittaa selaimen e2e:n, kun WUI-syötteitä ei kosketa. Tuloste palautui 63:sta/päivä (4.-16. joulukuuta) 145:een 17. joulukuuta ja 111,7:ään/päivä 16.-23. joulukuuta.
 
-**Valvonta → Kaistat** (`Tila = Jonossa`) listaa **Keskustelu**, **Asiat**, **`sij.`** (`n/total`) ja **prioriteetin `1`–`5`** (lajiteltu prioriteetin ja `sij.` mukaan). Tallennus lukee jonon heti uudelleen (`"Prioriteetti 2 tallennettu; jono luetaan uudelleen"`). Ilman prioriteettia tekoäly päättää — täyttäen orkestroijan/jakelijan konteksti-ikkunat ja polttaen tokeneita tuloksetta.
+Raja: järjestelmä ei valitse tavoitteitaan; omistaja asettaa suunnan ja hyväksyy ne.
 
-## 6. ⏳ Hyvin järjestetty aikakone
-
-Spool-Hub muuttuu hyvin järjestetyksi aikakoneeksi: kirjoita ylös kaikki mitä haluat, seuraa ja priorisoi keskusteluja ja asioita ohjataksesi toiveidesi toteutumista — henkilökohtaisen moton ohjaamana:
-
-01. haaveile
-02. tiedä mitä haluat
-03. halua sitä todella
-04. sitoudu tekemään se, sijoita aikaa ja rahaa
-05. tiedä miten se tehdään
-06. osaa tehdä se
-07. tee se oikeasti
-08. ei katumusta tehdystä
-09. jatka eteenpäin
-
-## 🎯 Johtopäätös
-
-Sinä pidät ohjat käsissäsi — tekoäly hoitaa yksityiskohdat.
-
-Spool Hub on avointa lähdekoodia (GNU AGPL v3): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl).
-
-operated by [Csitea Oy AB](https://csitea.net)
+Spool Hub on avoimen lähdekoodin ohjelmisto (GNU AGPL v3): [github.com/csitea/csi-spl ](https://github.com/csitea/csi-spl) , jota ylläpitää [Csitea Oy AB ](https://csitea.net) .

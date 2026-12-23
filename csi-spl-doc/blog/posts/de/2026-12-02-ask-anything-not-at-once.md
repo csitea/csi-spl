@@ -11,50 +11,38 @@ agy_review: a-930
 tags: [spool-hub, agents, queue, automation, open-source]
 draft: true
 ---
-Spool-Hub betreibt KI-Agenten rund um die Uhr, damit Hardware ausgelastet bleibt — bei voller Kontrolle durch den Endnutzer.
+## Zuerst messen
 
-Aktive **Discussion loops** (8.000-Zeichen-Prompts, 11 Auslöser, stündliche/tägliche Zeitpläne, 12 Läufe/Stunde) und Jitter bei WebSocket-Laufzeiten (4–5 Min.) mit Wiederverbindungs-Backoffs drosseln die Last; bei **Scheduled tasks** sind Speicher und feste Aktionen fertig (KI-Läufe, Cron und UI geplant). Die Nachfrage übersteigt endliche Rechner und Kontingente, daher wartet Arbeit — zumindest noch.
+Ziel: 110 Trunk-Commits pro Tag (7-Tage-Durchschnitt).
 
-## 1. 📬 Vom Beitrag zur geschnittenen Aufgabe
+| UTC-Tag | Commits |
+|---|---|
+| 12-13 | 35 |
+| 12-14 | 53 |
+| 12-15 | 84 |
+| 12-16 | 74 |
+| 12-17 | **145** |
+| 12-18 (bis 11:16) | 39 |
+| 7 Tage / 24 Stunden | 555 (**79,3/Tag**) / 159 |
 
-Der **Dispatch-Lease-Halter** übernimmt Beiträge (3-Min.-Ziel, verzögert nach 5 Min.), antwortet oder reiht eine Bahn ein und führt den Thread. Der **Orchestrator** entscheidet, platziert/rotiert Bahnen, schließt Arbeit ab und führt geschützte Produktionsschritte aus. Arbeit wird in **Epic**, **Git-Spezifikation** und **ein Issue pro Bahn** geteilt (kein Issue ohne Epic und Spezifikation; eine kleine Aufgabe/Worktree).
+Gezählt mit `git rev-list --count --since=<start> --until=<end> origin/master` (ohne Merges): 141/Tag (13.-27. Nov.), 63/Tag (4.-16. Dez.).
 
-## 2. 🚦 Warteschlange, Last, Kontingente und Workspaces
+## Wer liefert
 
-Anfragen reihen sich nach **(1) Diskussionspriorität (`1`–`5`, Standard `3`)**, **(2) Klasse** (`ci`, `urgent`/`bypass`, `refactor`, `bug`, `feature`) und **(3) Wartezeit**.
+**Spur** (eine Aufgabe: bauen, testen, landen, verlassen), **Dispatcher** (beantwortet/wartet ein), **Orchestrator** (platziert/schließt), **Reviewer** (anderer Anbieter; kein PASS, keine Landung).
 
-Bahnen starten auf gesunden Rechnern unter **Kernlast-Ziel** (CI-belastete nehmen weniger), **40 Agentenfenstern**, **dynamischer täglicher Lastverteilung pro Workspace** und **wöchentlichen Anbieter-Kontingenten** (90% Standard; 95% Grok/Review; Ausweichmodell nach **2 Fehlversuchen**). Helfer folgen der Elternpriorität (`3,2,1,0,0`); P1-Verdrängung ist spezifiziert, noch nicht verdrahtet.
+## Verlangsamen, einfrieren, zurückkommen
 
-## 3. 🌙 Nächtliches Refactoring, schnelle Features am Tag
+Parallele Lander konkurrierten um Gate-Slots und verwarfen veraltete Prüfungen; die Serialisierung behob das Problem und reiht die Boxen anschließend in die Warteschlange ein. Am 17. Dezember blockierte „PRIO-01 first“ niedrigere Prioritäten und fror 50 von 53 in der Warteschlange befindlichen Elementen ein.
 
-Refactoring und Fehlerbehebung laufen dauerhaft, wobei Refactoring nachts läuft, damit Tages-Hardware Features schnell baut, prüft und ausliefert. 24h-Bänder: **20–30% Refactoring, 20–30% Bugs, 40–100% Features**; tagsüber (07:00–20:00 `Europe/Berlin`): **10–20% / 15–20% / 60%+** plus Werktags-Refactoring-Sperre (08:00–20:00); nachts (20:00–07:00): **40–60% Refactoring, 30–40% Bugs**.
+Eine Transaktion erhöhte die Priorität offener Prozesse um 1 (Priorität 5 blieb unverändert), wodurch Priorität 1 freigegeben wurde; `do_spl_unstuck_the_queue` (SPL-8403) automatisiert diesen Vorgang. Die Prozesse werden nun der Reihe nach verarbeitet, benötigen freie CPU/RAM und führen alle 5 Minuten einen Rebase durch – am 17. Dezember wurden 145 Commits erreicht. Größere Änderungen (>300 Zeilen oder P1) werden in Code-Review und Tests aufgeteilt ( `SPL-8408` ). Die Warteschlange wird unter **Überwachung → Lanes** angezeigt.
 
-## 4. 🎛️ Pause, diss und Archivieren
+## Rekursive Selbstverbesserung
 
-**Pause** stoppt Antworten, hält Warteschlangen-Anfragen, sichert offene Änderungen, setzt Issues auf `onhold` und gibt Bahnen bis **Resume** frei; **`diss`** verwirft Issues; **Archive** setzt offene Issues auf `diss` und gibt Bahnen frei. Produktions-Deploys warten auf menschliches GO.
+Rekursive Selbstverbesserung bedeutet, dass ein System den Prozess verbessert, der es selbst verbessert: Agenten ändern den Code der Flotte, die Eingabeaufforderungen, die Regeln, die Kontrollmechanismen und den Überprüfungsprozess, damit spätere Änderungen schneller und sicherer umgesetzt werden.
 
-## 5. 👀 Steuern über Lanes
+Gemessen auf `origin/master` am `2026-12-23T08:33Z` über 7 Tage ( `2026-12-16` bis `2026-12-23` , `git rev-list --no-merges --count` ): **499 von 782** Commits (**63,8 %**) betrafen die Fleet-Engineering-Komponenten ( `csi-spl-orc/` , `.github/workflows/` , `csi-spl-iac/src/bash/run/check-pre-push*` ), im Vergleich zu **151** (**19,3 %**) für den Produktcode ( `csi-spl-api/` , `csi-spl-wui/` , `csi-spl-rdb/` ). Geschlossene Schleifen: `db0386e3fb` überspringt das erneute Gating, wenn zwischengeschaltete Commits keinen gemeinsamen Pfad haben. `1f30f2044a` belegt einen Gate-Slot über mehrere Teile hinweg; `76124c21a7` überspringt die Browser-Ende-zu-Ende-Prüfung, wenn die WUI-Eingaben unverändert sind. Die Ausgabe erholte sich von 63/Tag (4.–16. Dez.) auf 145 am 17. Dez. und 111,7/Tag vom 16.–23. Dez.
 
-**Monitoring → Lanes** (`State = Queued`) listet **Discussion**, **Issues**, **`pos`** (`n/total`) und **Priorität `1`–`5`** (sortiert nach Priorität, `pos`). Speichern liest die Warteschlange sofort neu (`"Priority 2 saved; the queue is read again"`). Ohne Priorität entscheidet die KI — füllt Kontextfenster von Orchestrator/Dispatcher und verbrennt Token, ohne dass etwas passiert.
+Einschränkung: Das System wählt seine Ziele nicht selbst; der Eigentümer gibt die Richtung vor und genehmigt sie.
 
-## 6. ⏳ Eine gut organisierte Zeitmaschine
-
-Spool-Hub wird zur gut organisierten Zeitmaschine: Schreiben Sie alles auf, was Sie wollen, beobachten und triagieren Sie Diskussionen und Issues, um die Umsetzung Ihrer Wünsche zu steuern — geleitet von einem persönlichen Motto:
-
-01. Tagträumen
-02. wissen, was man will
-03. es wirklich wollen
-04. sich verpflichten, Zeit und Geld investieren
-05. wissen, wie es geht
-06. es können
-07. es tatsächlich tun
-08. nichts bereuen, es getan zu haben
-09. weitermachen
-
-## 🎯 Fazit
-
-Sie behalten die Kontrolle — die KI übernimmt die Details.
-
-Spool Hub ist Open Source (GNU AGPL v3): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl).
-
-operated by [Csitea Oy AB](https://csitea.net)
+Spool Hub ist Open Source (GNU AGPL v3): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl ](https://github.com/csitea/csi-spl) , betrieben von [Csitea Oy AB ](https://csitea.net) .

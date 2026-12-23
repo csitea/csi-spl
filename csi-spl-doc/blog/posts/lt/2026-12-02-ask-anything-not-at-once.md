@@ -11,50 +11,38 @@ agy_review: a-930
 tags: [spool-hub, agents, queue, automation, open-source]
 draft: true
 ---
-Spool-Hub vykdo DI agentus 24/7, kad įranga nuolat dirbtų — visiškai kontroliuojant galutiniam naudotojui.
+## Pirmiausia išmatuokite
 
-Veikiantys **Diskusijos ciklai** (8 000 simbolių užklausos, 11 paleidiklių, valandiniai/dieniniai tvarkaraščiai, 12 paleidimų/val.) ir atsitiktinė WebSocket trukmė (4–5 min.) su didėjančiais pakartotinio jungimosi intervalais subalansuoja apkrovą; **Suplanuotos užduotys** turi saugyklą ir fiksuotus veiksmus (DI paleidimai, cron ir sąsaja planuojami). Poreikis viršija ribotas mašinas ir kvotas, todėl darbai stoja į eilę — kol kas.
+Tikslas: 110 magistralinių pakeitimų/dieną (7 dienų vidurkis).
 
-## 1. 📬 Nuo įrašo iki padalinto darbo
+| UTC diena | įvykdo |
+|---|---|
+| 12–13 | 35 |
+| 12–14 | 53 |
+| 12–15 | 84 |
+| 12–16 | 74 |
+| 12–17 | **145** |
+| 12–18 (iki 11:16) | 39 |
+| 7d / 24h | 555 (**79,3 per dieną**) / 159 |
 
-**Skirstymo nuomos turėtojas** perima įrašus (3 min. tikslas, atidėtas perėmimas po 5 min.), atsako arba įtraukia liniją į eilę ir veda temą. **Orkestratorius** sprendžia, paskirsto/keičia linijas, užbaigia darbus ir vykdo ribotus gamybos veiksmus. Darbas skaidomas į **epą**, **git specifikaciją** ir **po vieną problemą linijai** (jokios be epo ir specifikacijos; viena maža užduotis/worktree).
+Skaičiuojama naudojant `git rev-list --count --since=<start> --until=<end> origin/master` (be sujungimo): 141/dieną (lapkričio 13–27 d.), 63/dieną (gruodžio 4–16 d.).
 
-## 2. 🚦 Eilė, apkrova, kvotos ir darbo sritys
+## Kas pristato
 
-Užklausos rikiuojamos pagal **(1) aptarimo prioritetą (`1`–`5`, numatytasis `3`)**, **(2) klasę** (`ci`, `urgent`/`bypass`, `refactor`, `bug`, `feature`) ir **(3) laukimo laiką**.
+**Eismas** (viena užduotis: statyba, testavimas, nusileidimas, išėjimas), **Dispečeris** (atsakymų/eilių), **Orkestratorius** (pateikia/uždaro), **Recenzentas** (kitas tiekėjas; jei nėra PASS, nėra nusileidimo).
 
-Linijos startuoja sveikose mašinose neviršijant **branduolių apkrovos tikslo** (CI apkrautos ima mažiau), **40 agentų langų**, **dinaminio kasdienio apkrovos paskirstymo pagal darbo sritį** ir **savaitinių tiekėjų kvotų** (90% numatytoji; 95% grok/peržiūra; atsarginis po **2 nesėkmingų bandymų**). Pagalbininkai seka tėvinį prioritetą (`3,2,1,0,0`); P1 perėmimas aprašytas, dar neprijungtas.
+## Sulėtėjimas, sustingimas, sugrįžimas
 
-## 3. 🌙 Naktinis refaktoringas, greitos dienos funkcijos
+Lygiagrečiai nusileidžiantys moduliai kovojo dėl vartų vietų ir atmetė pasenusius patikrinimus; serializavimas tai ištaisė, o tada sudėjo langelius į eilę. Gruodžio 17 d. „PRIO-01 first“ blokavo žemesnio prioriteto elementus, užšaldydamas 50 iš 53 eilėje laukusių elementų.
 
-Refaktoringas ir klaidų taisymas vyksta nuolat, o refaktoringas keliamas į naktį, kad dienos įranga greitai kurtų, tikrintų ir diegtų funkcijas. 24 val. juostos: **20–30% refaktoringas, 20–30% klaidos, 40–100% funkcijos**; dieną (07:00–20:00 `Europe/Berlin`): **10–20% / 15–20% / 60%+** bei darbo dienų refaktoringo pauzė (08:00–20:00); naktį (20:00–07:00): **40–60% refaktoringas, 30–40% klaidos**.
+Viena transakcija padidino atvirų prioritetų skaičių +1 (5 išliko ties 5), atlaisvindama 1 prioritetą; `do_spl_unstuck_the_queue` (SPL-8403) tai automatizuoja. Dabar langeliai nusileidžia paeiliui, reikalauja laisvos CPU/RAM vietos ir keičia bazę kas 5 minutes – gruodžio 17 d. pasiekti 145 pakeitimai. Dideli pakeitimai (>300 eilučių arba P1) padalins kodo peržiūrą ir testavimą ( `SPL-8408` ). **Stebėjimas → Eilės** rodo eilę.
 
-## 4. 🎛️ Pristabdyti, diss ir archyvuoti
+## Rekursinis savęs tobulinimas
 
-**Pristabdyti** sustabdo atsakymus, sulaiko eilės užklausas, išsaugo nebaigtą darbą, pažymi problemas `onhold` ir atlaisvina linijas iki **Tęsti**; `diss` atmeta problemas; **Archyvuoti** pažymi atviras problemas `diss` ir atlaisvina linijas. Gamybos diegimai laukia žmogaus GO.
+Rekursinis savęs tobulinimas reiškia, kad sistema tobulina procesą, kuris ją tobulina: agentai keičia transporto priemonių parko kodą, raginimus, taisykles, vartus ir peržiūros srautą, kad vėlesni pakeitimai vyktų greičiau ir saugiau.
 
-## 5. 👀 Valdymas iš Linijų
+Išmatuota `origin/master` serveryje `2026-12-23T08:33Z` per 7 dienas ( `2026-12-16` iki `2026-12-23` , `git rev-list --no-merges --count` ): **499 iš 782** pakeitimų (**63,8 %**) pakeitė įrenginių parką ( `csi-spl-orc/` , `.github/workflows/` , `csi-spl-iac/src/bash/run/check-pre-push*` ), palyginti su **151** (**19,3 %**) produkto kodui ( `csi-spl-api/` , `csi-spl-wui/` , `csi-spl-rdb/` ). Uždari ciklai: `db0386e3fb` praleidžia pakartotinį sinchronizavimą, kai įsikišantys pakeitimai nebendrina kelio; `1f30f2044a` turi vieną vartų lizdą tarp dalių; `76124c21a7` praleidžia naršyklės e2e, kai WUI įvesties duomenys neliečiami. Išvestis atsigavo nuo 63 per dieną (gruodžio 4–16 d.) iki 145 gruodžio 17 d. ir 111,7 per dieną gruodžio 16–23 d.
 
-**Stebėsena → Linijos** (`Būsena = Eilėje`) rodo **Aptarimas**, **Problemos**, **`vieta`** (`n/total`) ir **prioritetą `1`–`5`** (rikiuota pagal prioritetą, `vieta`). Išsaugojus eilė iškart perskaitoma (`"Prioritetas 2 išsaugotas; eilė skaitoma iš naujo"`). Be prioriteto sprendžia DI — užpildydamas orkestratoriaus/skirstytojo konteksto langus ir degindamas žetonus be rezultato.
+Riba: sistema nepasirenka savo tikslų; savininkas nustato kryptį ir juos patvirtina.
 
-## 6. ⏳ Gerai sutvarkyta laiko mašina
-
-Spool-Hub tampa gerai sutvarkyta laiko mašina: užrašykite viską, ko norite, tada stebėkite ir rūšiuokite aptarimus bei problemas savo norų įgyvendinimui valdyti — vedami asmeninio šūkio:
-
-01. svajoti
-02. žinoti, ko nori
-03. tikrai to norėti
-04. įsipareigoti, investuoti laiko ir pinigų
-05. žinoti, kaip tai padaryti
-06. sugebėti tai padaryti
-07. iš tikrųjų tai padaryti
-08. nesigailėti tai padarius
-09. judėti toliau
-
-## 🎯 Išvada
-
-Valdymas lieka jūsų rankose — DI pasirūpina detalėmis.
-
-Spool Hub yra atvirojo kodo (GNU AGPL v3): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl).
-
-operated by [Csitea Oy AB](https://csitea.net)
+„Spool Hub“ yra atvirojo kodo programa (GNU AGPL v3): [github.com/csitea/csi-spl ](https://github.com/csitea/csi-spl) , valdoma [Csitea Oy AB ](https://csitea.net) .

@@ -20,6 +20,8 @@
 #   4. the live cnf: every src_dir / file_streams path value is a token form.
 #   5. spl_var_app_subdir <var> <sub> (r71-01): the caller's var set to
 #      $SPL_VAR_APP_DIR/<sub>; no tree or a bad name: rc 1, var untouched.
+#   6. SPL-9201: a checkout in a home takes the state dir of box.env, else
+#      <var root>/<org>/<app>; never a dir derived from the home's path.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -66,6 +68,29 @@ R="$B/opt/acme/acme-app-wt/c-902"; mkdir -p "$R"; printf 'gitdir: ../../acme-app
 mine="$(APP_PATH="$APP_ROOT" bash -c 'source "$0"; spl_run_paths && echo "$SPL_VAR_APP_DIR"' "$LIB")"
 cron_folders() { env -u APP_PATH -u PROJ_PATH -u SPL_ORG_DIR -u SPL_VAR_APP_DIR -u SPL_WT_ROOT -u SPL_DESK_DIR SPOOL_TEST=1 FILE_STREAMS_FOLDERS= SPOOL_BOX_ENV=/nonexistent \
   bash -c 'source "$1"; [[ -n "$3" ]] && SPL_RUN_PATHS_TOP=; spl_file_stream_folders "$2"' _ "$PROJ_ROOT/src/bash/run/spl-file-stream-follow.func.sh" "$T/cnf.yaml" "${1:-}" 2>/dev/null; }
+
+# 6. SPL-9201: a checkout that is not under <root>/opt/<org>/<app> (a home).
+# The path rule reads <home's parent>/var/.<dir>/<clone>, a dir nobody made.
+H="$T/homes/u/.spool/src"; mkdir -p "$H/acme-app-orc"
+git -C "$H" init -q && git -C "$H" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m a
+git -C "$H" worktree add -q "$H-desk-cron" -b desk 2>/dev/null
+st() { env -u SPL_VAR_APP_DIR -u SPL_VAR_ORG_DIR -u SPL_VAR_ROOT -u SPOOL_BOX_ENV APP_PATH="$1" "${@:2}" bash -c 'source "$0"; spl_run_paths && echo "$SPL_VAR_APP_DIR|$SPL_VAR_ORG_DIR"' "$LIB" 2>&1; }
+for d in "$H" "$H-desk-cron"; do
+  out="$(st "$d" SPL_VAR_ROOT="$T/var")"
+  [[ "$out" == "$T/var/acme/acme-app|$T/var/acme" ]] && pass "6. ${d##*/} in a home: the state dir is <var root>/acme/acme-app" || fail "6. ${d##*/} in a home: $out"
+done
+out="$(st "$M" SPL_VAR_ROOT="$T/var")"
+[[ "$out" == "$B/var/acme/acme-app|$B/var/acme" ]] && pass "6. the canonical layout keeps its own var dir" || fail "6. canonical: $out"
+printf 'SPL_VAR_APP_DIR=%s\n' "$T/state/app/" >"$T/box.env"
+out="$(st "$H" SPOOL_BOX_ENV="$T/box.env")"
+[[ "$out" == "$T/state/app|$T/state" ]] && pass "6. SPL_VAR_APP_DIR of box.env names the state dir" || fail "6. box.env: $out"
+out="$(st "$M" SPOOL_BOX_ENV="$T/box.env" SPL_VAR_APP_DIR=/x/y)"
+[[ "$out" == "/x/y|"* ]] && pass "6. the environment wins over box.env" || fail "6. env over box.env: $out"
+printf 'SPL_VAR_APP_DIR=state/app\n' >"$T/box.env"
+out="$(st "$H" SPOOL_BOX_ENV="$T/box.env")"
+[[ "$out" == *"FATAL box config SPL_VAR_APP_DIR must be an absolute path"* && "$out" != *"|"* ]] && pass "6. a relative box.env value is refused" || fail "6. relative: $out"
+out="$(st "$H")"
+[[ "$out" != /var/* ]] && pass "6. a test never gets the live /var default" || fail "6. live default in a test: $out"
 
 # shellcheck disable=SC2016 # the tokens are literal
 got="$(printf '%s\n' 'a ${SPL_ORG_DIR}/r' '"${SPL_VAR_APP_DIR}/x.log" $HOME ${OTHER}' | APP_PATH="$W" bash -c 'source "$0"; spl_cnf_path_expand' "$LIB")"

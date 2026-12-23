@@ -22,7 +22,12 @@
 # @description                      <main checkout>-wt when it differs (the
 # @description                      lanes made before the row; spl_wt_roots)
 # @description   SPL_DESK_DIR       <main checkout>-desk-cron
-# @description <var> is run.sh's rule: <base>/../var. A cnf value carries the
+# @description <var>/<org>/<app> is this box's SPL_VAR_APP_DIR of box.env when
+# @description it names one; else run.sh's rule <base>/../var for a tree in the
+# @description canonical layout <root>/opt/<org>/<app>; else, for a checkout
+# @description anywhere else (a home, SPL-9201), /var/<org>/<app> with the names
+# @description taken from the module dirs, never from the path (spl_state_dir).
+# @description A cnf value carries the
 # @description tokens ${SPL_ORG_DIR} / ${SPL_VAR_APP_DIR}; its reader expands
 # @description them with spl_cnf_path_expand (a literal replace, never eval).
 # @description Each SPL_* var keeps an env override of the same name.
@@ -67,17 +72,43 @@ spl_main_checkout() {
   printf '%s\n' "$d"
 }
 
+# spl_state_dir <main> -> <var>/<org>/<app> of the main checkout <main>, the
+# order as in the header. A box.env value that is not an absolute path is a
+# FATAL, rc 1: a wrong state dir is worse than none. The /var default is the
+# live box's: a test (SPOOL_TEST=1) and a CI runner (GITHUB_ACTIONS), which is
+# no box, never get it and keep the path rule.
+# SPL_VAR_ROOT stands in for /var.
+spl_state_dir() {
+  local main="${1%/}" org base v app=""
+  org="${main%/*}"; base="${org%/*}"
+  declare -F spl_box_key >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-cloud-cnf.func.sh"
+  v="$(SPL_VAR_APP_DIR='' SPOOL_LIVE_ROOT="${SPOOL_LIVE_ROOT:-${SPOOL_ROOT:-/var/spool-hub}}" spl_box_key SPL_VAR_APP_DIR)"
+  if [[ -n "$v" ]]; then
+    [[ "$v" =~ ^/[A-Za-z0-9._/-]+$ && "$v" != *"/.."* ]] ||
+      { echo "FATAL box config SPL_VAR_APP_DIR must be an absolute path, got '$v'" >&2; return 1; }
+    printf '%s\n' "${v%/}"; return 0
+  fi
+  if [[ "$base" != */opt && ( "${SPOOL_TEST:-}${GITHUB_ACTIONS:-}" == "" || -n "${SPL_VAR_ROOT:-}" ) ]]; then
+    for app in "$main"/*-orc; do [[ -d "$app" ]] && break; app=""; done
+    app="${app##*/}"; app="${app%-orc}"
+  fi
+  if [[ -n "$app" ]]; then printf '%s/%s/%s\n' "${SPL_VAR_ROOT:-/var}" "${app%%-*}" "$app"
+  else printf '%s\n' "${base%/*}/var/${org##*/}/${main##*/}"; fi
+}
+
 # spl_run_paths: export SPL_ORG_DIR, SPL_VAR_APP_DIR, SPL_VAR_ORG_DIR
 # (<var>/<org>, org state), SPL_WT_ROOT, SPL_WT_ROOTS and SPL_DESK_DIR (one
 # already set is kept; an SPL_WT_ROOT from the env is the only root, so a
 # test's own root never reads the box's lanes). rc 1 when no tree is known.
 spl_run_paths() {
-  local main org base wt=""
+  local main st wt=""
   main="$(spl_main_checkout)" || return 1
-  org="${main%/*}"; base="${org%/*}"
-  : "${SPL_ORG_DIR:=$org}"
-  : "${SPL_VAR_APP_DIR:=${base%/*}/var/${org##*/}/${main##*/}}"
-  : "${SPL_VAR_ORG_DIR:=${base%/*}/var/${org##*/}}"
+  : "${SPL_ORG_DIR:=${main%/*}}"
+  if [[ -z "${SPL_VAR_APP_DIR:-}" || -z "${SPL_VAR_ORG_DIR:-}" ]]; then
+    st="$(spl_state_dir "$main")" || return 1
+    : "${SPL_VAR_APP_DIR:=$st}"
+    : "${SPL_VAR_ORG_DIR:=${st%/*}}"
+  fi
   if [[ -z "${SPL_WT_ROOT:-}" ]]; then
     wt="$(spl_wt_root_cnf "$main")"
     SPL_WT_ROOT="${wt:-${main}-wt}"
@@ -102,7 +133,7 @@ spl_run_paths() {
 # nothing (the root stays <main>-wt) with no cnf file, no row, or a value that
 # is not an absolute path once expanded (that one with a WARN on stderr).
 spl_wt_root_cnf() {
-  local main="${1%/}" f box tag v org base tv='${SPL_VAR_APP_DIR}' to='${SPL_ORG_DIR}'
+  local main="${1%/}" f box tag v st tv='${SPL_VAR_APP_DIR}' to='${SPL_ORG_DIR}'
   f="$main/csi-spl-cnf/csi-spl/all.env.yaml"
   [[ -n "$main" && -r "$f" ]] || return 0
   declare -F spl_box_name >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-desk-box.func.sh" 2>/dev/null || return 0
@@ -120,9 +151,8 @@ spl_wt_root_cnf() {
       if (k == t) tv = w; else if (k == b) bv = w }
     END { print (tv != "" ? tv : bv) }' "$f" 2>/dev/null)"
   [[ -n "$v" ]] || return 0
-  org="${main%/*}"; base="${org%/*}"
-  v="${v//"$tv"/${base%/*}/var/${org##*/}/${main##*/}}"
-  v="${v//"$to"/$org}"
+  if [[ "$v" == *"$tv"* ]]; then st="$(spl_state_dir "$main")" || return 0; v="${v//"$tv"/$st}"; fi
+  v="${v//"$to"/${main%/*}}"
   v="${v%/}"
   if [[ ! "$v" =~ ^/[A-Za-z0-9._/-]+$ || "$v" == *"/.."* || "$v" == "$main" ]]; then
     echo "WARN cnf env.box.lane_wt_root_by_box for this box is not an absolute path once expanded ('$v'): new lane worktrees stay under $main-wt" >&2

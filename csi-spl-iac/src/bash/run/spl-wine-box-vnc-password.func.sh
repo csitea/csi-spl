@@ -104,7 +104,9 @@ IFS= read -r pw
 umask 077
 printf '%s\n' "$pw" >/root/wine-box-vnc.pass.new
 mv -f /root/wine-box-vnc.pass.new /root/wine-box-vnc.pass
-vdir="/home/${DUSER}/.vnc"
+home="$(getent passwd "$DUSER" | cut -d: -f6)" || true
+[ -n "$home" ] || { echo "VNC_SET=refused-no-home"; exit 2; }
+vdir="$home/.vnc"
 install -d -o "$DUSER" -g "$DUSER" -m 0700 "$vdir"
 printf '%s\n' "$pw" | "$PWBIN" -f >"$vdir/passwd.new"
 unset pw

@@ -582,3 +582,39 @@ Unchanged:
   - Red on origin/master `3a16b99c13` (box-x read `[]`).
 - `TestTailReadsOnlyWhatTheBoxHolds` (CLE-34986) stays green.
 - `TestBackfillWithheldRowByTail` now reads the other box's row: 1, was 0.
+
+## 11. Code is generic; per-box differences live in configuration (SPL-9201)
+
+Owner HUM-10, t1 db3b180a, 2026-12-23:
+
+- "check once again that we do not create box specific code , but generic code
+  which is configurable for each one of the boxes" (msg 36558442), because "the
+  aim is to be able to support 10s of Debian OS boxes" (74c9a83b), "or at least
+  Linux one s" (18044652).
+- "we can create per box configuration files , but the logic in the code has to
+  be scalable" (4180eb2e), "not wiht hadcoded if ( boxname = foobar ) do
+  foobaz" (10a9667d).
+
+The rule:
+
+1. A box's own values (roles, peers, paths, slot counts) are configuration.
+   Its real names and hosts stay out of this public repo.
+2. Code reads keys, never a box name, a layout or a host. A missing key fails
+   fast or takes the default of the cnf.
+
+### 11.1 State paths
+
+`spl_run_paths` (`csi-spl-orc/lib/bash/funcs/spl-run-paths.func.sh`) names the
+state dir `SPL_VAR_APP_DIR` in this order:
+
+1. the environment;
+2. `SPL_VAR_APP_DIR` of box.env (an absolute path, else refused);
+3. a checkout at `<root>/opt/<org>/<app>`: `<root>/var/<org>/<app>`;
+4. a checkout anywhere else, such as a home: `/var/<org>/<app>`, the names
+   taken from the module dirs (`<app>-orc`), never from the path. A test and a
+   CI runner keep the path rule, so neither writes a live box's state.
+
+Before, rule 3 was the only one: a checkout at `<home>/.spool/src` read
+`<parent of home>/var/.spool/src`, a dir that does not exist, and the auth
+replicator failed on that box (n=1). A user's home comes from
+`getent passwd`, never from `/home/<user>`.

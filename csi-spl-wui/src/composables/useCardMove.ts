@@ -38,8 +38,9 @@ export function useCardMoveFlags(props: CardMoveProps, editing: Ref<boolean>, in
     lobbyTaskId: lobbyTask.value,
     channel: props.moveCtx?.channel || '',
   })
-  const canMoveTopic = computed(() => Boolean(props.topicMenu) && mayMoveTopic(props.msg, editorId.value, access.me, lobbyTask.value))
-  const canMoveMsg = computed(() => Boolean(props.moveCtx) && !props.topicMenu && mayMoveMessage(props.msg, editorId.value, access.me, rowPlace()))
+  /* SPL-9232: an #issues topic's derived opening line (no stored message) never moves */
+  const canMoveTopic = computed(() => Boolean(props.topicMenu) && !props.msg.opening && mayMoveTopic(props.msg, editorId.value, access.me, lobbyTask.value))
+  const canMoveMsg = computed(() => Boolean(props.moveCtx) && !props.topicMenu && !props.msg.opening && mayMoveMessage(props.msg, editorId.value, access.me, rowPlace()))
   /* a DM row an agent sent may move out to a channel topic, never become a topic of its own */
   const canPromoteMsg = computed(() => canMoveMsg.value && mayPromoteMessage(props.msg, editorId.value, access.me, rowPlace()))
   const movable = computed(() => {

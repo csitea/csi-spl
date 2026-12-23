@@ -1980,3 +1980,6 @@ html.pane-dragging-h * {
   cursor: row-resize !important;
   user-select: none !important;
 }
+
+/* SPL-9232: an #issues topic's title is the link to its issue */
+.topic-heading__issue { color: var(--color-accent); text-decoration: underline; text-underline-offset: 2px; }

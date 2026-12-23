@@ -18,6 +18,8 @@ import { mockBoxSendRefusal } from './box-lock.mjs'
 import { TOPIC_PRIORITY_DEFAULT } from './topic-list-order.mjs'
 import { LOOP_KEYS, loopBody, loopFormError } from './topic-loops.mjs'
 import { pauseRefusal } from './topic-pause.mjs'
+import { createMockIssues } from './issues.mjs'
+import { ISSUES_CHANNEL_ID, issueOpeningRow, issueOpeningText, withOpening } from './issue-channel.mjs'
 
 /** The priorities set in this mock, over the e2e hook `spool.mock.priorities`
     = { <task_id>: 1..5 } (spec 189 B5: a channel that holds unread P1 cards). */
@@ -57,8 +59,59 @@ function withEveryTag(topics, tagsOf, tags) {
   return topics.filter((t) => t.channel && tags.every((g) => (tagsOf[t.task_id] || []).includes(g)))
 }
 
+/* SPL-9232 (spec 039, the default #issues channel): the mock tenant's live
+   issues, the rows the hub lists as the #issues topics */
+function mockIssueRows(state) {
+  try {
+    return state.issueBook ? state.issueBook((me) => createMockIssues({ me })).all() : []
+  } catch {
+    return []
+  }
+}
+
+/** The opening row of an issue's topic, derived from the issue as the hub's topic read does. */
+function mockIssueOpening(i) {
+  return issueOpeningRow(i.task_id, { key: i.key, title: i.title, from: i.created_by, ts: i.created_at })
+}
+
+/** The opening of `taskId`'s topic when it is a live issue's, else null. */
+function mockOpeningOf(state, taskId) {
+  const issue = mockIssueRows(state).find((i) => i.task_id === taskId)
+  return issue ? mockIssueOpening(issue) : null
+}
+
+/* the comments of the live issues: a comment of an archived issue is not listed */
+function mockIssueComments(state, issues) {
+  const live = new Set(issues.map((i) => i.task_id))
+  return state.messages.filter((m) => m.channel === ISSUES_CHANNEL_ID && live.has(m.task_id))
+}
+
+/** GET /v1/view/topics?channel=issues over the mock: one row per live issue, newest activity first. */
+export function mockIssueTopics(state) {
+  const issues = mockIssueRows(state)
+  const comments = mockIssueComments(state, issues)
+  const rows = issues.map((i) => {
+    const mine = comments.filter((m) => m.task_id === i.task_id)
+    const last = mine.reduce((at, m) => (String(m.ts) > at ? String(m.ts) : at), String(i.updated_at || i.created_at || ''))
+    return {
+      task_id: i.task_id, parent_task_id: '', channel: ISSUES_CHANNEL_ID, subject: issueOpeningText(i.key, i.title),
+      first_ts: i.created_at, last_ts: last, count: mine.length + 1, kinds: {},
+      participants: [...new Set([i.created_by, ...mine.map((m) => m.from)])], issue_key: i.key, issue_title: i.title,
+    }
+  })
+  return rows.sort((a, b) => (a.last_ts < b.last_ts ? 1 : a.last_ts > b.last_ts ? -1 : 0))
+}
+
+/** The #issues feed's rows: each live issue's opening and its comments, oldest first. */
+function mockIssueFeed(state) {
+  const issues = mockIssueRows(state)
+  const rows = [...issues.map(mockIssueOpening), ...mockIssueComments(state, issues)]
+  return rows.sort((a, b) => (String(a.ts) < String(b.ts) ? -1 : String(a.ts) > String(b.ts) ? 1 : 0))
+}
+
 /** view-v1 §4.3 over the mock messages: one row per topic, no server pages. */
 export function mockListTopics(state, { limit = 50, channel, dm, peer, tags = [] } = {}) {
+  if (channel === ISSUES_CHANNEL_ID) return { topics: mockIssueTopics(state).slice(0, limit), next: null }
   let rows = state.messages.slice()
   if (channel) rows = rows.filter((m) => m.channel === channel)
   else if (dm) rows = rows.filter((m) => !m.channel)
@@ -166,12 +219,14 @@ export function mockGetTopic(state, id, { limit = 200, after, order, before, vie
   /* spec 196 2.4: the hub's full topic read carries its tags, sorted; absent when untagged */
   const tags = after ? [] : mockTopicTags(state)[id] || []
   if (tags.length) stamp.tags = tags.slice().sort()
-  if (order !== 'desc') return { task_id: id, messages: all, next: null, ...stamp }
+  /* SPL-9232: an issue's topic opens with its derived "<KEY> <title>" (not on an after= poll) */
+  const opening = after ? null : mockOpeningOf(state, id)
+  if (order !== 'desc') return withOpening({ task_id: id, messages: all, next: null, ...stamp }, opening, order)
   const desc = all.slice().reverse()
   const start = before ? desc.findIndex((m) => m.msg_id === before) + 1 : 0
   const page = desc.slice(start, start + limit)
   const more = start + limit < desc.length
-  return { task_id: id, messages: page, next: more && page.length ? page[page.length - 1].msg_id : null, ...stamp }
+  return withOpening({ task_id: id, messages: page, next: more && page.length ? page[page.length - 1].msg_id : null, ...stamp }, opening, order)
 }
 
 /** The flat messages of a channel or a DM peer, oldest first; mock has no server pages. */
@@ -181,7 +236,8 @@ export function mockListMessages(state, { channel, peer, limit = 50, since } = {
      held as the hub would hold a reply its socket just delivered */
   holdExtraMessages(state, true)
   let rows = state.messages.slice()
-  if (channel) rows = rows.filter((m) => m.channel === channel)
+  if (channel === ISSUES_CHANNEL_ID) rows = mockIssueFeed(state)
+  else if (channel) rows = rows.filter((m) => m.channel === channel)
   /* specs/058: a DM is per <ID>@<box>, as the hub's peer filter is */
   /* dc6d5e3f: plus the channel lines between me and that agent, as pointers */
   else if (peer) rows = [...rows.filter((m) => belongsTo(m, { peer: String(peer) })), ...mockDmPointers(rows, state.me && state.me.id, String(peer))]
@@ -263,6 +319,10 @@ export function mockSendMessage(state, p, uuid) {
   /* spec 025 box owner lock (B8): the hub's 403 box_locked, under the e2e hook `spool.mock.box-lock` */
   if (isAgentId(to)) mockBoxSendRefusal(state.me.id, seatBox)
   if (isAgentId(to) && channel) mockChannelBoxRefusal(channel, seatBox)
+  /* SPL-9232: a topic in #issues is an issue's discussion; the hub refuses to start one (409) */
+  if (channel === ISSUES_CHANNEL_ID && !mockIssueRows(state).some((i) => i.task_id === topic)) {
+    throw Object.assign(new Error('a topic in #issues is an issue\'s discussion: open an issue instead'), { status: 409, token: 'issue_topic_needs_issue' })
+  }
   const row = {
     v: 1,
     msg_id: msg_id || uuid(),
@@ -285,6 +345,7 @@ export function mockSendMessage(state, p, uuid) {
   /* 7.1.3: the hub keeps mc_id in a column, on neither the row nor the frame */
   if (mc_id) (state.multicast ||= {})[row.msg_id] = String(mc_id)
   mockNoteNonMembers(state, row)
+  mockFanout({ type: 'message', row })
   return row
 }
 
@@ -397,6 +458,67 @@ const MOCK_LIVE_CHANNEL = 'spool.mock.live'
 
 function mockLive() {
   return typeof BroadcastChannel === 'function' ? new BroadcastChannel(MOCK_LIVE_CHANNEL) : null
+}
+
+/* SPL-9232: this tab's id on the fanout, so a tab never hears its own frames */
+const MOCK_TAB = Math.random().toString(36).slice(2)
+
+/**
+ * The mock hub's frame to the browser's other tabs, as the hub sends one to
+ * every socket of the tenant: a message, an edit, a delete, a reaction or an
+ * issue. The two-page e2e (issues-channel) reads a write in one tab live in
+ * the other.
+ */
+export function mockFanout(frame) {
+  const bc = mockLive()
+  if (!bc) return
+  bc.postMessage(JSON.parse(JSON.stringify({ ...frame, tab: MOCK_TAB })))
+  bc.close()
+}
+
+function mockApplyRow(state, row) {
+  const at = state.messages.findIndex((m) => m.msg_id === row.msg_id)
+  if (at >= 0) state.messages[at] = { ...state.messages[at], ...row }
+}
+
+/* one frame from another tab into this tab's store; the listener's name, or '' */
+function mockTakeFrame(state, f) {
+  if (f.type === 'message' && f.row) {
+    if (state.messages.some((m) => m.msg_id === f.row.msg_id)) return ''
+    state.messages.push({ ...f.row })
+    return 'message'
+  }
+  if (f.type === 'message_edited' && f.row) { mockApplyRow(state, f.row); return 'edited' }
+  if (f.type === 'message_reaction') { mockApplyRow(state, { msg_id: f.msg_id, reactions: f.reactions }); return 'reaction' }
+  if (f.type === 'message_deleted') {
+    state.messages = state.messages.filter((m) => m.msg_id !== f.msg_id)
+    return 'deleted'
+  }
+  if (f.type === 'issue' && f.issue && state.issueBook) {
+    state.issueBook((me) => createMockIssues({ me })).adopt(f.issue)
+    return 'issue'
+  }
+  return ''
+}
+
+/**
+ * The receiving half: each frame another tab sent is applied to this tab's
+ * store and handed to the listener set of its kind (useLive's onMessage,
+ * onEdited, onDeleted, onReaction, onIssue).
+ *
+ * @param {object} state the mock store
+ * @param {Record<string, Set<(f: object) => void>>} sets
+ */
+export function mockOnLive(state, sets) {
+  const bc = mockLive()
+  if (!bc) return
+  bc.addEventListener('message', (e) => {
+    const f = e && e.data
+    if (!f || f.tab === MOCK_TAB) return
+    const kind = mockTakeFrame(state, f)
+    const row = f.row ? { ...f.row } : f
+    for (const fn of (kind && sets[kind]) || []) fn(row)
+  })
 }
 
 /**

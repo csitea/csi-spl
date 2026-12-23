@@ -13,9 +13,10 @@ import { topicQuery } from './topic-open.mjs'
  * message belongs to, with the open topic kept in ?topic= / ?in= (so the
  * parent card is the selected one) and the message itself as the hash (so
  * the thread pane scrolls to it). An issue's discussion is a topic in the
- * reserved `issues` id that the channel list never shows (spec 039 §3.4,
- * SPL-68 - it was #tasks until that channel was removed); its parent
- * section is the Issues tab with that issue selected.
+ * `issues` channel (spec 039 §3.4, SPL-68 - it was #tasks until that channel
+ * was removed). The channel list shows #issues since SPL-9232 (spec 039 "The
+ * default #issues channel"), but an issue comment's parent section stays
+ * the Issues tab with that issue selected: the issue is its home.
  */
 
 /** The channel id an issue's discussion lives in (hub store.ChannelIssues). */

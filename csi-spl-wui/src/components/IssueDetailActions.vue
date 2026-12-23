@@ -12,6 +12,8 @@
      epic or feature (level 1) binds epic:<KEY>, an issue key:<KEY>. -->
 <template>
   <div class="issue-actions" data-test="issues-detail-actions" role="group" :aria-label="t('issues_menu.label')">
+    <!-- SPL-9232 (spec 039): the open issue's ONE link to its own topic in #issues -->
+    <IssueTopicLink v-if="topicTask" variant="tool" :task-id="topicTask" :issue-key="props.note?.key" />
     <button
       v-for="b in buttons"
       :key="b.id"
@@ -42,7 +44,7 @@ const props = defineProps<{
   /** the link was just copied: the copy button shows a check and says so */
   copied?: boolean
   /** spec 155 B8: the open issue, for Add to note */
-  note?: { key: string, title: string, level?: number } | null
+  note?: { key: string, title: string, level?: number, task_id?: string } | null
 }>()
 const emit = defineEmits<{ (e: 'copy' | 'archive' | 'delete'): void }>()
 const { t } = useI18n({ useScope: 'global' })
@@ -58,6 +60,8 @@ const ALL: ActionButton[] = [
   { id: 'delete', icon: 'delete', labelKey: 'issues_menu.delete', danger: true },
 ]
 const note = useAddToNote()
+/* SPL-9232: the open issue's own topic in #issues */
+const topicTask = computed(() => String(props.note?.task_id || ''))
 onMounted(() => { if (props.note) note.probe() })
 const buttons = computed(() => ALL.filter((b) => {
   if (b.id === 'note') return Boolean(props.note?.key) && note.offered.value

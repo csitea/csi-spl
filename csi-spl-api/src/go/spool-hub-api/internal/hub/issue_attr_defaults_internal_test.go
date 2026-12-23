@@ -147,3 +147,19 @@ func TestIssueAttrDefaultsCreate(t *testing.T) {
 		t.Errorf("read default: %v", a)
 	}
 }
+
+// SPL-8206: an issue stored before its attribute existed reads back the
+// default, never empty, and a given value is read as written. RED with the
+// default removed from issueAttrsOf.
+func TestIssueRequiredAttrsOldIssueReads(t *testing.T) {
+	old := "Context / Why: a\nScope & Non-Goals: b\nAcceptance Criteria: c\n"
+	none := func(int) (store.Issue, bool) { return store.Issue{}, false }
+	for _, name := range []string{"Traceability anchor"} {
+		if v := toIssueJSON(store.Issue{TenantID: "t1", Number: 7, Description: old}, none).Attrs[name]; v != IssueAttrDefault {
+			t.Errorf("%s of an old issue = %q, want %q", name, v, IssueAttrDefault)
+		}
+		if v := toIssueJSON(store.Issue{TenantID: "t1", Number: 7, Description: old + name + ": given\n"}, none).Attrs[name]; v != "given" {
+			t.Errorf("%s given = %q", name, v)
+		}
+	}
+}

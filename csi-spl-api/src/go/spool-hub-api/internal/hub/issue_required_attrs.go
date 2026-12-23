@@ -37,6 +37,7 @@ var IssueAttrLines = []string{
 	"Context / Why",       // SPL-8203
 	"Scope & Non-Goals",   // SPL-8204; for a bug: reproduction, expected vs actual
 	"Acceptance Criteria", // SPL-8205; what must be true for the issue to be done
+	"Traceability anchor", // SPL-8206; its epic, spec and discussion
 }
 
 // issueAttrCheck looks at a create beyond its lines: the field to name in
@@ -44,7 +45,41 @@ var IssueAttrLines = []string{
 type issueAttrCheck func(q issueRequest, desc string) string
 
 // issueAttrChecks are the extra checks, run after the lines, in order.
-var issueAttrChecks []issueAttrCheck
+var issueAttrChecks = []issueAttrCheck{
+	issueAnchorEpic,       // SPL-8206
+	issueAnchorDiscussion, // SPL-8206
+}
+
+// issueAnchorEpic: the anchor is real only with a parent (parent_number):
+// the epic the create names as epic or parent. That it is an epic is the
+// store's check (ErrBadEpic).
+func issueAnchorEpic(q issueRequest, _ string) string {
+	for _, p := range []*string{q.Epic, q.Parent} {
+		if p != nil && strings.TrimSpace(*p) != "" {
+			return ""
+		}
+	}
+	return "epic"
+}
+
+// issueAnchorDiscussion: and with at least one linked discussion: the
+// discussions list, else, when the create sends none, a /t/<id> link of the
+// description (as namedDiscussions reads them; whether it resolves is
+// discussionsFor's check).
+func issueAnchorDiscussion(q issueRequest, desc string) string {
+	if q.Discussions == nil {
+		if topicLinkRe.MatchString(desc) {
+			return ""
+		}
+		return "discussions"
+	}
+	for _, d := range *q.Discussions {
+		if strings.TrimSpace(d) != "" {
+			return ""
+		}
+	}
+	return "discussions"
+}
 
 // The switch of Options.IssueAttrs.
 const (

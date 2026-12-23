@@ -21,6 +21,7 @@ const ctxDesc = "## Source\n/t/457d4cd2-7ab5-4bc4-915f-d6f13cafef69\n\n" +
 	"Context / Why: the owner cannot trace what agents do from the discussions to the issues.\n" +
 	"Scope & Non-Goals: in scope: a required Context / Why value.\n" +
 	"Acceptance Criteria: a create without the line is named missing.\n" +
+	"Traceability anchor: epic SPL-2383, spec csi-spl-doc/specs/135-work-process, discussion /t/457d4cd2-7ab5-4bc4-915f-d6f13cafef69\n" +
 	"Type & Priority: feature, prio 2\n"
 
 func sp(v string) *string { return &v }
@@ -121,6 +122,47 @@ func TestIssueRequiredAttrsAcceptance(t *testing.T) {
 	for _, c := range cases {
 		got := missingIssueAttrs(c.q, IssueAttrLines[:3], nil)
 		if strings.Join(got, "|") != strings.Join(c.want, "|") {
+			t.Errorf("%s: missing %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// SPL-8206: the live list carries Traceability anchor after Acceptance
+// Criteria, and the live checks name a create with no epic or no discussion.
+func TestIssueRequiredAttrsAnchor(t *testing.T) {
+	if len(IssueAttrLines) < 4 || IssueAttrLines[3] != "Traceability anchor" {
+		t.Fatalf("IssueAttrLines[3] must be Traceability anchor: %q", IssueAttrLines)
+	}
+	const topic = "457d4cd2-7ab5-4bc4-915f-d6f13cafef69"
+	three := "Context / Why: a\nScope & Non-Goals: b\nAcceptance Criteria: c\n"
+	line := three + "Traceability anchor: the epic and its discussion\n"
+	q := func(desc string, epic, parent *string, ds *[]string) issueRequest {
+		return issueRequest{Title: sp("t"), Description: sp(desc), Epic: epic, Parent: parent, Discussions: ds}
+	}
+	ds := &[]string{topic}
+	cases := []struct {
+		name string
+		q    issueRequest
+		want string
+	}{
+		{"line, epic and discussion", q(line, sp("SPL-1"), nil, ds), ""},
+		{"parent names the epic", q(line, nil, sp("SPL-1"), ds), ""},
+		{"a /t/ link of the description stands in for the list", q(line+"/t/"+topic+"\n", sp("SPL-1"), nil, nil), ""},
+		{"no line", q(three, sp("SPL-1"), nil, ds), "Traceability anchor"},
+		{"an empty line", q(three+"Traceability anchor: \n", sp("SPL-1"), nil, ds), "Traceability anchor"},
+		{"a suffix word on the name is no line", q(three+"Traceability anchors: x", sp("SPL-1"), nil, ds), "Traceability anchor"},
+		{"no epic", q(line, nil, nil, ds), "epic"},
+		{"a blank epic", q(line, sp(" "), sp(""), ds), "epic"},
+		{"no discussion", q(line, sp("SPL-1"), nil, nil), "discussions"},
+		{"an empty list, a link does not stand in", q(line+"/t/"+topic, sp("SPL-1"), nil, &[]string{}), "discussions"},
+		{"a blank discussion", q(line, sp("SPL-1"), nil, &[]string{" "}), "discussions"},
+		{"a short hex word is no /t/ link", q(line+"/t/457d", sp("SPL-1"), nil, nil), "discussions"},
+		{"nothing: each named once, in order", q(three, nil, nil, nil), "Traceability anchor|epic|discussions"},
+		{"an epic is exempt", issueRequest{Title: sp("t"), Kind: sp("epic")}, ""},
+	}
+	// The first two live checks are the anchor's: a later attribute's check changes nothing here.
+	for _, c := range cases {
+		if got := strings.Join(missingIssueAttrs(c.q, IssueAttrLines[:4], issueAttrChecks[:2]), "|"); got != c.want {
 			t.Errorf("%s: missing %q, want %q", c.name, got, c.want)
 		}
 	}

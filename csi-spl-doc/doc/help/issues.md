@@ -103,21 +103,24 @@ ticked, and **Reverse** to flip the direction.
 <a id="ws-doc-d1b0c9f9-4172-46ca-b55d-065f70b3d593"></a>
 ## 7. Required attributes
 
-Every new issue says why it exists, what it covers and when it is done, so
-anyone who opens it understands it without asking. For now each required attribute is a line in the
+Every new issue says why it exists, what it covers, when it is done and what
+it belongs to, so anyone who opens it understands it without asking. For now each required attribute is a line in the
 **Description**, written `Name: value`:
 
 ```
 Context / Why: the owner cannot trace agents' work back to its discussion
 Scope & Non-Goals: in scope: the issue's own lines; out of scope: new fields
-Acceptance Criteria: a new issue opens with all three lines to fill in
+Acceptance Criteria: a new issue opens with every line to fill in
+Traceability anchor: epic SPL-2383, spec 135, the discussion it came from
 ```
 
 - A new issue opens with the lines already in its Description; fill in each
   value after the colon.
 - Today the lines are **Context / Why**, **Scope & Non-Goals** (what is
-  in and what is left out) and **Acceptance Criteria** (what must be true
-  for the issue to be done). For a bug, Scope & Non-Goals says how to
+  in and what is left out), **Acceptance Criteria** (what must be true
+  for the issue to be done) and **Traceability anchor** (the epic, the spec
+  and the discussion the issue belongs to; the issue also needs that epic
+  and at least one linked discussion). For a bug, Scope & Non-Goals says how to
   reproduce it and the expected versus the actual result, and Acceptance
   Criteria says the reproduction now gives the expected result. More attributes
   follow, each added the same way. Later each moves into a field of its own.

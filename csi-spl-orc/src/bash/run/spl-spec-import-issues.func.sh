@@ -396,7 +396,8 @@ _spl_spec_issue_env() {
   local kind="$1" desc="$2" title="$3" status="$4" labels="$5" pkey="$6"
   unset ISSUE_TITLE ISSUE_DESCRIPTION ISSUE_DESCRIPTION_FILE ISSUE_STATUS ISSUE_LABELS \
     ISSUE_PARENT ISSUE_EPIC ISSUE_KIND ISSUE_REF ISSUE_ASSIGNEE ISSUE_PRIORITY \
-    ISSUE_LEVEL ISSUE_DEADLINE ISSUE_BODY ISSUE_BODY_FILE ISSUE_CONTEXT ISSUE_SCOPE ISSUE_ACCEPTANCE
+    ISSUE_LEVEL ISSUE_DEADLINE ISSUE_BODY ISSUE_BODY_FILE ISSUE_CONTEXT ISSUE_SCOPE ISSUE_ACCEPTANCE \
+    ISSUE_ANCHOR
   ISSUE_DESCRIPTION_FILE="$desc"
   export ISSUE_DESCRIPTION_FILE
   if [[ "$kind" != epic ]]; then
@@ -410,7 +411,7 @@ _spl_spec_issue_env() {
 
 # _spl_spec_attrs_env <kind> <labels> <parent key> <spec dir>: a created task
 # or doc row carries the required attribute lines (SPL-8203, SPL-8204,
-# SPL-8205; SPL-8206..8207 add theirs; do_spl_issue_create appends them; csi-spl-doc/doc/help/issues.md
+# SPL-8205, SPL-8206; SPL-8207 adds its own; do_spl_issue_create appends them; csi-spl-doc/doc/help/issues.md
 # section 7). An epic needs none; an update never sets them, so an issue
 # already filed is not rewritten.
 _spl_spec_attrs_env() {
@@ -418,7 +419,8 @@ _spl_spec_attrs_env() {
   ISSUE_CONTEXT="a task of spec $4 under epic $3, imported from its tasks.md (do_spl_spec_import_issues); the why is the spec's"
   ISSUE_SCOPE="in scope: this task's line of $4/tasks.md; out of scope: the spec's other tasks, each its own issue"
   ISSUE_ACCEPTANCE="this task's line of $4/tasks.md is done as written there and ticked"
-  export ISSUE_CONTEXT ISSUE_SCOPE ISSUE_ACCEPTANCE
+  ISSUE_ANCHOR="epic $3, spec csi-spl-doc/specs/$4${ISSUE_DISCUSSIONS:+, discussion $ISSUE_DISCUSSIONS}"
+  export ISSUE_CONTEXT ISSUE_SCOPE ISSUE_ACCEPTANCE ISSUE_ANCHOR
 }
 
 # _spl_spec_write_op <create|update> <ref>: the write, up to 3 tries with a

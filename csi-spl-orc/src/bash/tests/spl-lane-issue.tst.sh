@@ -846,6 +846,19 @@ run AGENT_ID=c-123 BRIEF="$T/b-acc.md" DESC_COPY="$T/da.md" LANE_ISSUE_POST=0 DR
 run AGENT_ID=c-123 BRIEF="$T/b-acc.md" DESC_COPY="$T/da2.md" LANE_ISSUE_POST=0 LANE_ISSUE_ACCEPTANCE=$'env\naccept' DRY_RUN=0
 grep -qx 'Acceptance Criteria: env accept' "$T/da2.md.create" &&
   pass "attrs: LANE_ISSUE_ACCEPTANCE beats the brief, on one line (SPL-8205)" || fail "accept env: $(cat "$T/da2.md.create")"
+# SPL-8206: the `Traceability anchor:` line, right after Acceptance Criteria:
+# the epic, spec and discussion the issue is filed under, the brief's own
+# line, or LANE_ISSUE_ANCHOR. RED with its spl_lane_issue_attr call removed.
+grep -qxE 'Traceability anchor: epic SPL-[0-9]+, spec csi-spl-doc/specs/[0-9]{3}-[a-z0-9-]+, discussion t1 /t/5ea2e615-ca23-451f-9fea-e1b87c369476' "$T/dc.md.create" &&
+  [[ "$(grep -A1 '^Acceptance Criteria:' "$T/dc.md.create" | sed -n 2p)" == 'Traceability anchor: '* ]] &&
+  pass "attrs: no line in the brief: Traceability anchor is its epic, spec and discussion (SPL-8206)" || fail "anchor derived: $(cat "$T/dc.md.create")"
+{ sed -n 1,2p "$T/brief.md"; printf -- '- **Traceability anchor:** the round plan, row 4\n'; sed -n '3,$p' "$T/brief.md"; } >"$T/b-anc.md"
+run AGENT_ID=c-123 BRIEF="$T/b-anc.md" DESC_COPY="$T/dn.md" LANE_ISSUE_POST=0 DRY_RUN=0
+[[ $rc -eq 0 && "$(grep -c '^Traceability anchor:' "$T/dn.md.create")" == 1 ]] && grep -qx 'Traceability anchor: the round plan, row 4' "$T/dn.md.create" &&
+  pass "attrs: the brief's own Traceability anchor line wins, written once (SPL-8206)" || fail "anchor brief (rc=$rc): $(cat "$T/dn.md.create")"
+run AGENT_ID=c-123 BRIEF="$T/b-anc.md" DESC_COPY="$T/dn2.md" LANE_ISSUE_POST=0 LANE_ISSUE_ANCHOR=$'env\nanchor' DRY_RUN=0
+grep -qx 'Traceability anchor: env anchor' "$T/dn2.md.create" &&
+  pass "attrs: LANE_ISSUE_ANCHOR beats the brief, on one line (SPL-8206)" || fail "anchor env: $(cat "$T/dn2.md.create")"
 
 # discussion: the first answer files the discussion's issue (owner Q1A).
 run AGENT_ID=c-002 LANE_ISSUE_OP=discussion LANE_ISSUE_TOPIC=5ea2e615-ca23-451f-9fea-e1b87c369476 LANE_ISSUE_TITLE='Evaluate the runner' LANE_ISSUE_TEXT='"is the VM dead?"' LANE_ISSUE_ANSWER=1 LANE_ISSUE_SPEC=csi-spl-doc/specs/135-work-process LANE_ISSUE_EPIC=SPL-1 DESC_COPY="$T/d2.md" DRY_RUN=0
@@ -859,6 +872,8 @@ grep -qx 'Scope & Non-Goals: in scope: what discussion t1 /t/5ea2e615-ca23-451f-
   pass "discussion: the issue carries a Scope & Non-Goals line from the title and topic (SPL-8204)" || fail "discussion scope: $(cat "$T/d2.md.create")"
 grep -qx 'Acceptance Criteria: what discussion t1 /t/5ea2e615-ca23-451f-9fea-e1b87c369476 decides for: Evaluate the runner is done, and the answer is posted back there.' "$T/d2.md.create" &&
   pass "discussion: the issue carries an Acceptance Criteria line from the title and topic (SPL-8205)" || fail "discussion accept: $(cat "$T/d2.md.create")"
+grep -qx 'Traceability anchor: epic SPL-1, spec csi-spl-doc/specs/135-work-process, discussion t1 /t/5ea2e615-ca23-451f-9fea-e1b87c369476' "$T/d2.md.create" &&
+  pass "discussion: the issue carries a Traceability anchor line, its epic, spec and topic (SPL-8206)" || fail "discussion anchor: $(cat "$T/d2.md.create")"
 ! grep -q '^post|.*In progress' "$T/calls.log" &&
   pass "... a discussion's first answer builds nothing: its post-back stays Planned, never In progress (SPL-6912)" || fail "discussion post says In progress: $(cat "$T/calls.log")"
 run AGENT_ID=c-002 LANE_ISSUE_OP=discussion LANE_ISSUE_TOPIC=5ea2e615-ca23-451f-9fea-e1b87c369476 DRY_RUN=0

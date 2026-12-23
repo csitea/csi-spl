@@ -490,7 +490,7 @@ third line of `IssueAttrLines`, matched as 12.1.
   the lane-end overrule follow-up and the epic close probe write their own.
 
 Tests: `api/internal/hub/issue_required_attrs_internal_test.go` (the line
-rule's cases, `TestIssueRequiredAttrsScope`, `TestIssueRequiredAttrsAcceptance`, the shared check with a second line and two checks),
+rule's cases, `TestIssueRequiredAttrsScope`, `TestIssueRequiredAttrsAcceptance`, `TestIssueRequiredAttrsAnchor`, the shared check with a second line and two checks),
 `issue_required_attrs_test.go` (both doors, with the second push: refused,
 created, epic and subtask exempt, update not checked, `optional` control);
 `csi-spl-wui/tests/unit/issue-attrs-template.test.mjs`;
@@ -506,7 +506,7 @@ some default values for the newly required attributes to enforce the
 certain non null values".
 
 The default value of every line of `IssueAttrLines` (Context / Why,
-Scope & Non-Goals, Acceptance Criteria) is `to be defined`
+Scope & Non-Goals, Acceptance Criteria, Traceability anchor) is `to be defined`
 (`IssueAttrDefault`, `api/internal/hub/issue_required_attrs.go`). It is
 applied in the hub, the one place every create passes (the browser and agent
 doors, the CLI, every orc filer, the blocker sweep and the epic cascade), so
@@ -530,6 +530,27 @@ no filer needs its own default:
   without its block stays ungated, as SPL-8208 defines.
 
 Tests: `api/internal/hub/issue_attr_defaults_internal_test.go`
-(`TestIssueAttrsFill`, `TestIssueAttrsOf`, `TestIssueAttrDefaultsCreate`).
+(`TestIssueAttrsFill`, `TestIssueAttrsOf`, `TestIssueAttrDefaultsCreate`,
+`TestIssueRequiredAttrsOldIssueReads`).
 
-<!-- version: 1.4.0 · updated: 2026-12-23 · last-edit: 2026-12-23T08:40:00Z -->
+### 12.5 Traceability anchor (SPL-8206)
+
+`Traceability anchor: <epic, spec, discussion>`, the fourth line of
+`IssueAttrLines`, matched as 12.1 (owner HUM-10, msgs 83fedc09 and
+835e06b1). Its default is 12.4's (msg ba32ca1c).
+
+- **Checks:** a line of words is not an anchor, so two `issueAttrChecks` go
+  with it: `issueAnchorEpic` names `epic` when the create carries no `epic`
+  or `parent` (`parent_number`), `issueAnchorDiscussion` names `discussions`
+  when it links none (an empty list, or no list and no `/t/<id>` link in the
+  description). As with every line, the doors do not call them yet.
+- **WUI:** the new-issue template's fourth line, `Traceability anchor: `;
+  "Turn into an issue" (12.1) fills it with the message's link.
+- **Agents:** `do_spl_lane_issue` writes it from `LANE_ISSUE_ANCHOR`, else
+  the brief's own `Traceability anchor:` line, else the epic, spec and
+  discussion it files under; `do_spl_issue_create` appends `ISSUE_ANCHOR`
+  after `ISSUE_ACCEPTANCE`; the spec import, the alert issue tick, the
+  vendor terms check, the lane-end overrule follow-up and the epic close
+  probe write their own epic, spec and discussion.
+
+<!-- version: 1.5.0 · updated: 2026-12-23 · last-edit: 2026-12-23T15:45:00Z -->

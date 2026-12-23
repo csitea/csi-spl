@@ -846,6 +846,13 @@ do_spl_issue_create() { printf 'create|%s\n' "${ISSUE_ACCEPTANCE:-<none>}" >>"$A
 _spl_spec_apply_row "$ATTR_WORK" 0 "$(attr_row create '' task)" >/dev/null 2>&1
 [[ "$(sed -n 1p "$ATTR_WORK/accept")" == 'create|this task'"'"'s line of 135-work-process/tasks.md is done as written there and ticked' ]] &&
   pass "SPL-8205: a created task row carries ISSUE_ACCEPTANCE (its Acceptance Criteria line)" || fail "accept create: $(cat "$ATTR_WORK/accept")"
+# SPL-8206: and ISSUE_ANCHOR, with the discussion when the run names one. RED without it in _spl_spec_attrs_env.
+do_spl_issue_create() { printf 'create|%s\n' "${ISSUE_ANCHOR:-<none>}" >>"$ATTR_WORK/anchor"; printf '{"op":"create","result":{"issue":{"key":"SPL-93"}}}\n'; }
+: >"$ATTR_WORK/anchor"
+ISSUE_DISCUSSIONS=/t/5ea2e615 _spl_spec_apply_row "$ATTR_WORK" 0 "$(attr_row create '' task)" >/dev/null 2>&1
+ISSUE_DISCUSSIONS='' _spl_spec_apply_row "$ATTR_WORK" 0 "$(attr_row create '' task)" >/dev/null 2>&1
+[[ "$(cat "$ATTR_WORK/anchor")" == $'create|epic SPL-50, spec csi-spl-doc/specs/135-work-process, discussion /t/5ea2e615\ncreate|epic SPL-50, spec csi-spl-doc/specs/135-work-process' ]] &&
+  pass "SPL-8206: a created task row carries ISSUE_ANCHOR (its Traceability anchor line)" || fail "anchor create: $(cat "$ATTR_WORK/anchor")"
 
 echo "=== $([[ $fails -eq 0 ]] && echo 'spec-import-issues: ALL PASS' || echo "$fails FAILED")"
 [[ $fails -eq 0 ]]

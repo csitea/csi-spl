@@ -118,6 +118,7 @@ case "\$a" in
     echo "ctx=\${ISSUE_CONTEXT:-}" >>"$T/ctx.log"
     echo "scope=\${ISSUE_SCOPE:-}" >>"$T/scope.log"
     echo "accept=\${ISSUE_ACCEPTANCE:-}" >>"$T/accept.log"
+    echo "anchor=\${ISSUE_ANCHOR:-}" >>"$T/anchor.log"
     n=\$(cat "$T/n" 2>/dev/null || echo 100); n=\$((n + 1)); echo \$n >"$T/n"
     echo "{\"result\":{\"issue\":{\"key\":\"SPL-\$n\"}}}"
     [ -f "$T/move.after.create" ] && echo "c-001@box-b 1" >"$SP/dispatch/lease.orch"
@@ -230,6 +231,10 @@ u='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
 # (ISSUE_ACCEPTANCE). RED without it in spl_ai_file.
 [[ "$(grep -c '^accept=alert fp:[0-9a-f]* no longer fires from .* after the fix, and a test that reproduces the fault is green$' "$T/accept.log")" -ge 1 ]] &&
   ! grep -qx 'accept=' "$T/accept.log" && pass "3. SPL-8205: every filed alert issue passes ISSUE_ACCEPTANCE" || fail "3. accept: $(cat "$T/accept.log" 2>&1)"
+# SPL-8206: and its Traceability anchor value, epic, spec and discussion
+# (ISSUE_ANCHOR). RED without it in spl_ai_file.
+[[ "$(grep -cE "^anchor=epic SPL-2364, spec csi-spl-doc/specs/146-reliability-round, discussion /t/$u\$" "$T/anchor.log")" -ge 1 ]] &&
+  ! grep -qx 'anchor=' "$T/anchor.log" && pass "3. SPL-8206: every filed alert issue passes ISSUE_ANCHOR" || fail "3. anchor: $(cat "$T/anchor.log" 2>&1)"
 [[ "$(grep -c "^alert-lane-at: $NOW\$" "$T/desc.log")" == 3 ]] && pass "3. the 3 lane issues record alert-lane-at in their description, the 4th none" ||
   fail "3. lane markers: $(grep -c alert-lane-at "$T/desc.log")"
 [[ "$(jq '[.fps[] | select(.key | test("^SPL-"))] | length' "$ST")" == 4 ]] && pass "3. the state maps 4 fingerprints to their keys" ||

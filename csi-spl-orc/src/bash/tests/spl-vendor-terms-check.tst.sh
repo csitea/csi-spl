@@ -191,6 +191,12 @@ if grep -q "^Acceptance Criteria: the vendor's current terms are read and record
 else
   fail "8. no Acceptance Criteria line: $(cat "$T/issue.log")"
 fi
+# SPL-8206: and its Traceability anchor line. RED without it in _spl_vendor_terms_create_issue.
+if grep -q "^Traceability anchor: epic SPL-2398, spec csi-spl-doc/specs/159-byo-ai-keys, discussion f8f9dfcc-" "$T/issue.log"; then
+  pass "8. SPL-8206: the opened issue's description carries a Traceability anchor line"
+else
+  fail "8. no Traceability anchor line: $(cat "$T/issue.log")"
+fi
 
 # Test 8: Missing quote (quote removed completely) -> issue opened
 sed -i "/You are welcome to share/d" "$T/fixtures/grok-consumer.html"

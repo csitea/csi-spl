@@ -29,6 +29,7 @@
 # @param ISSUE_CONTEXT (optional) - the issue's Context / Why value (SPL-8203, csi-spl-doc/doc/help/issues.md section 7): appended to the description as its `Context / Why: <value>` line; a description that already carries that line needs none
 # @param ISSUE_SCOPE (optional) - the issue's Scope & Non-Goals value (SPL-8204; a bug: its reproduction and expected vs actual): appended as its `Scope & Non-Goals: <value>` line, after Context / Why; a description that already carries that line needs none
 # @param ISSUE_ACCEPTANCE (optional) - the issue's Acceptance Criteria value (SPL-8205; what must be true for it to be done): appended as its `Acceptance Criteria: <value>` line, after Scope & Non-Goals; a description that already carries that line needs none
+# @param ISSUE_ANCHOR (optional) - the issue's Traceability anchor value (SPL-8206; its epic, spec and discussion): appended as its `Traceability anchor: <value>` line, after Acceptance Criteria; a description that already carries that line needs none
 # @param ISSUE_PARENT (optional) - a level-2 issue's key: the new issue is its subtask (level 3)
 # @param ISSUE_KIND (optional) - issue (default) | epic | feature (epics and features are level 1)
 # @param ISSUE_DESCRIPTION (needed for a level-2 issue: it names the spec, `Spec: csi-spl-doc/specs/NNN-<slug>`) - markdown, no fence needed (csi-spl-doc/doc/help/how-to-post.md); or ISSUE_DESCRIPTION_FILE
@@ -61,14 +62,15 @@ do_spl_issue_create() {
 }
 
 # spl_issue_attrs_append: the required attribute lines (SPL-8203) of each
-# set ISSUE_CONTEXT, ISSUE_SCOPE (SPL-8204), ISSUE_ACCEPTANCE (SPL-8205;
-# SPL-8206..8207 add their pair here), appended to the
+# set ISSUE_CONTEXT, ISSUE_SCOPE (SPL-8204), ISSUE_ACCEPTANCE (SPL-8205),
+# ISSUE_ANCHOR (SPL-8206; SPL-8207 adds its pair here), appended to the
 # description that is sent: the file when ISSUE_DESCRIPTION_FILE is set (a
 # copy, SPL_ISSUE_ATTR_TMP, removed by do_spl_issue_create; spool sends the
 # file over ISSUE_DESCRIPTION), else ISSUE_DESCRIPTION. None set: nothing.
 spl_issue_attrs_append() {
   local lines="" pair v
-  local -a pairs=('ISSUE_CONTEXT=Context / Why' 'ISSUE_SCOPE=Scope & Non-Goals' 'ISSUE_ACCEPTANCE=Acceptance Criteria')
+  local -a pairs=('ISSUE_CONTEXT=Context / Why' 'ISSUE_SCOPE=Scope & Non-Goals' 'ISSUE_ACCEPTANCE=Acceptance Criteria'
+    'ISSUE_ANCHOR=Traceability anchor')
   for pair in "${pairs[@]}"; do
     v="${pair%%=*}"; v="${!v:-}"
     [[ -n "$v" ]] || continue

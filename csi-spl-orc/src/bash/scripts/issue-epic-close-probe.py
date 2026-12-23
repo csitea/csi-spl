@@ -24,14 +24,17 @@ API = os.environ.get("PROBE_API", "").rstrip("/")
 AUTH = os.environ.get("PROBE_AUTH", "").rstrip("/") or API
 TENANT = os.environ.get("PROBE_TENANT", "")
 EMAIL = os.environ.get("PROBE_EMAIL", "")
-# SPL-8203..8205: a probe issue's required Context / Why, Scope & Non-Goals
-# and Acceptance Criteria lines (spec 135 section 12)
+# SPL-8203..8206: a probe issue's required Context / Why, Scope & Non-Goals,
+# Acceptance Criteria and Traceability anchor lines (spec 135 section 12);
+# {epic} is the probe's own epic, known once it is created
 PROBE_ISSUE_DESC = (
     "Context / Why: a probe issue of the epic close cascade (SPL-1643); the"
     " probe closes it with its epic.\n"
     "Scope & Non-Goals: in scope: the probe's own run; out of scope: every"
     " real issue.\n"
-    "Acceptance Criteria: the probe closes this issue with its epic."
+    "Acceptance Criteria: the probe closes this issue with its epic.\n"
+    "Traceability anchor: epic {epic}, spec csi-spl-doc/specs/135-work-process,"
+    " the workspace's default discussion."
 )
 PW_FILE = os.environ.get("PROBE_PW_FILE", "")
 
@@ -124,7 +127,7 @@ def main():
             "/v1/issues",
             {
                 "title": f"SPL-1643 probe issue {i} {tag}",
-                "description": PROBE_ISSUE_DESC,
+                "description": PROBE_ISSUE_DESC.format(epic=epic),
                 "epic": epic,
                 "status": "todo",
             },

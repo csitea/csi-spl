@@ -339,6 +339,8 @@ jobs:
           # the footer version: the predicted one; regenerated below if the
           # mint differs
           NUXT_PUBLIC_APP_VERSION: ${{ steps.pre.outputs.version }}
+          # SPL-9289: the commit build.json names, never GITHUB_SHA (trunk head)
+          NUXT_PUBLIC_BUILD_COMMIT: ${{ env.DEPLOY_SHA }}
         run: pnpm run generate
 
       # THE gate: everything above is a local build, everything below claims
@@ -433,6 +435,8 @@ jobs:
           NUXT_PUBLIC_SEO_INDEX: ${{ steps.cfg.outputs.seo_index }}
           # the footer version: the one minted above, not csi-spl-wui/.version
           NUXT_PUBLIC_APP_VERSION: ${{ steps.ver.outputs.version }}
+          # SPL-9289: the commit build.json names, never GITHUB_SHA (trunk head)
+          NUXT_PUBLIC_BUILD_COMMIT: ${{ env.DEPLOY_SHA }}
         run: pnpm run generate
 
       # Spec 072 A3: this env's runtime config (src/utils/runtime-config.mjs).
@@ -483,6 +487,23 @@ jobs:
           printf '{"commit":"%s","built_at":"%s","run":"%s","version":"%s"}\n' \
             "$DEPLOY_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$GITHUB_RUN_ID" "$VERSION" > .output/public/build.json
           cat .output/public/build.json
+
+      # SPL-9289: a page baked with another commit than build.json shows the
+      # "new version" bar for ever (prd 2026-12-23). Inline, not a script: an
+      # input sha's tree may be older than any script this would call.
+      - name: The page and build.json name the same commit
+        id: samecommit
+        if: steps.ver.outputs.stale != 'true'
+        working-directory: csi-spl-wui
+        run: |
+          set -euo pipefail
+          page="$(sed -nE '/buildCommit:"[0-9a-f]{40}"/{s/.*buildCommit:"([0-9a-f]{40})".*/\1/p;q;}' .output/public/index.html)"
+          json="$(jq -r '.commit // ""' .output/public/build.json)"
+          if [[ -z "$page" || "$page" != "$json" ]]; then
+            echo "::error::index.html is built from '${page:-no commit}', build.json names '${json}': no deploy"
+            exit 1
+          fi
+          echo "ok - index.html and build.json both name ${page:0:8}"
 
       - name: Render firebase.json from cnf
         if: steps.ver.outputs.stale != 'true'

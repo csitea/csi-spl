@@ -138,6 +138,11 @@ each env publishes about itself:
 | hub | `GET https://<env.dns.api_fqdn>/version` → `.commit` | 22's `/version` contract |
 | wui | `GET https://<env.dns.fqdn>/build.json` → `.commit` | 30's `build.json` stamp |
 
+30 bakes the same commit into the page (`NUXT_PUBLIC_BUILD_COMMIT` =
+`DEPLOY_SHA`, the dispatch's `sha` input or else trunk head) and refuses the
+deploy when `index.html` and `build.json` name different commits (SPL-9289):
+an open tab compares the two, and a mismatch keeps its "new version" bar up.
+
 A commit counts as lag **only when it changed an input of that component**, so
 a docs-only or iac-only trunk head is never red:
 

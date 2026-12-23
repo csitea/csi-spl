@@ -280,7 +280,7 @@ Environment:
 | `NUXT_PUBLIC_APP_VERSION` | Release version string shown in UI footer and build metadata | CI wf 30 via `do_release_version` | `csi-spl-wui/.version` | no |
 | `NUXT_PUBLIC_AUTH_BASE` | Hub origin for `/api/v1/auth/**` cross-origin endpoints | CI wf 30 at generate & `/config.json` (cnf `steps.019-firebase-static-site.wui_auth_base`) | `""` (same-origin) | no |
 | `NUXT_PUBLIC_AWAIT_REPLY_MINUTES` | Minutes composer hourglass spins before calm waiting indicator (SPL-1994) | CI wf 30 `/config.json` (cnf `env.wui.await_reply_minutes`) | `10` | no |
-| `NUXT_PUBLIC_BUILD_COMMIT` | Commit SHA baked into build for `build-watch` update check against `/build.json` | CI wf 30 via `GITHUB_SHA` | `""` (watch off) | no |
+| `NUXT_PUBLIC_BUILD_COMMIT` | Commit SHA baked into build for `build-watch` update check against `/build.json` | CI wf 30: the deployed commit (`DEPLOY_SHA`, as in `/build.json`); else `GITHUB_SHA` | `""` (watch off) | no |
 | `NUXT_PUBLIC_BUILD_RUN` | CI workflow run ID baked into build metadata | CI wf 30 via `GITHUB_RUN_ID` | `""` | no |
 | `NUXT_PUBLIC_DEFAULT_LOCALE` | Default un-prefixed locale for i18n routing (`en`, `bg`, etc.) | CI wf 30 at generate (cnf `env.i18n.default_locale`) | `en` | no |
 | `NUXT_PUBLIC_ENV_NAME` | Deployment environment name (`dev`, `prd`) shown in UI | CI wf 30 `/config.json` (`envName`) | `""` (lde) | no |

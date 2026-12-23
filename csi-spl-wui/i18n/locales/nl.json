@@ -2524,6 +2524,7 @@
     "col_boxes": "Boxen",
     "boxes_any": "Elke box",
     "ai_vendors": "AI-leveranciers",
+    "vendor_limits_nav": "Tokenlimieten",
     "vendor_logins": {
       "title": "AI-leveranciers",
       "hint": "Meld elke agentleverancier aan op elke machine van deze werkruimte. U meldt zich één keer aan en de aanmelding wordt naar de andere machines gekopieerd; een machine die geen andere machine bereikt, vraagt om een eigen aanmelding.",
@@ -2591,6 +2592,28 @@
         "admin_unconfirmed": "Een bevestigde beheerder of bedrijfseigenaar moet u eerst bevestigen.",
         "generic": "De hub antwoordde niet. Probeer het opnieuw."
       }
+    },
+    "vendor_limits": {
+      "title": "Tokenlimieten",
+      "hint": "Elke agentlogin in deze werkruimte: wanneer het token verloopt, hoeveel van de wekelijkse limiet is gebruikt en wanneer die limiet wordt gereset (het eerstvolgende moment). Een rij is gemarkeerd wanneer de limiet nu is bereikt of wanneer het token binnen 24 uur verloopt. Wordt elke 5 minuten bijgewerkt.",
+      "forbidden": "Alleen beheerders en bedrijfseigenaren kunnen de tokenlimieten zien.",
+      "load_error": "De tokenlimieten konden niet worden gelezen. Probeer het later opnieuw.",
+      "empty": "Er zijn nog geen aanmeldingen gemeld.",
+      "col_box": "Hostmachine",
+      "col_vendor": "Leverancier",
+      "col_user": "OS-gebruiker",
+      "col_expires": "Token verloopt",
+      "col_weekly": "Wekelijks gebruik",
+      "col_reset": "Limiet resets",
+      "col_read": "Laatste leesbeurt",
+      "status_row": "(van AI-leveranciers)",
+      "limited": "Beperkte oplage nu",
+      "expired": "Verlopen",
+      "expires_soon": "Verloopt binnen 24 uur.",
+      "unknown": "onbekend",
+      "pct": "{pct} %",
+      "in": "over {span}",
+      "ago": "{span} geleden"
     }
   },
   "help": {

@@ -13,6 +13,7 @@ export const TENANT_SECTION_LABELS: Readonly<Record<string, string>> = {
   agents: 'tenant_settings.agents',
   split: 'tenant_settings.split',
   'ai-vendors': 'tenant_settings.ai_vendors',
+  'vendor-limits': 'tenant_settings.vendor_limits_nav',
   'agent-keys': 'tenant_settings.agent_keys_nav',
   takeover: 'tenant_settings.takeover',
   channels: 'tenant_settings.channels',

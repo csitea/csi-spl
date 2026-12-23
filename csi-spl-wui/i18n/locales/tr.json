@@ -2524,6 +2524,7 @@
     "col_boxes": "Kutular",
     "boxes_any": "Herhangi bir kutu",
     "ai_vendors": "Yapay zekâ sağlayıcıları",
+    "vendor_limits_nav": "Token limitleri",
     "vendor_logins": {
       "title": "Yapay zekâ sağlayıcıları",
       "hint": "Her ajan sağlayıcısında bu çalışma alanının her makinesinde oturum açın. Bir kez oturum açarsınız ve oturum diğer makinelere kopyalanır; başka hiçbir makinenin ulaşamadığı bir makine kendi oturum açmasını ister.",
@@ -2591,6 +2592,28 @@
         "admin_unconfirmed": "Önce onaylanmış bir yönetici veya işletme sahibinin sizi onaylaması gerekir.",
         "generic": "Merkez yanıt vermedi. Yeniden deneyin."
       }
+    },
+    "vendor_limits": {
+      "title": "Token limitleri",
+      "hint": "Bu çalışma alanındaki her temsilci oturum açtığında: belirtecinin süresi dolduğunda, haftalık limitinin ne kadarını kullandığı ve bu limitin ne zaman sıfırlanacağı (en yakın olandan başlayarak) kaydedilir. Şu anda limit altında olan veya belirtecinin süresi 24 saat içinde dolacak olan işlemler için bir satır işaretlenir. Her 5 dakikada bir güncellenir.",
+      "forbidden": "Token limitlerini yalnızca yöneticiler ve işletme sahipleri görebilir.",
+      "load_error": "Token limitleri okunamadı. Lütfen daha sonra tekrar deneyin.",
+      "empty": "Henüz herhangi bir giriş bildirimi yapılmadı.",
+      "col_box": "Kutu",
+      "col_vendor": "Sağlayıcı",
+      "col_user": "İşletim sistemi kullanıcısı",
+      "col_expires": "Tokenin süresi doluyor",
+      "col_weekly": "Haftalık kullanım",
+      "col_reset": "Limit sıfırlamaları",
+      "col_read": "Son okuma",
+      "status_row": "(Yapay zeka tedarikçilerinden)",
+      "limited": "Şimdi sınırlı sayıda",
+      "expired": "Süresi doldu",
+      "expires_soon": "24 saat içinde geçerliliğini yitirecektir.",
+      "unknown": "bilinmiyor",
+      "pct": "{pct} %",
+      "in": "{span} sonra",
+      "ago": "{span} önce"
     }
   },
   "help": {

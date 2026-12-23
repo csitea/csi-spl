@@ -115,6 +115,7 @@ const LAZY_METHODS = [
   'vendorKeys',
   'signinRelay',
   'vendorLogins',
+  'vendorLimits',
   'editMessage',
   'deleteMessage',
   'mergeMessage',

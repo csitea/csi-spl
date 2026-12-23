@@ -2524,6 +2524,7 @@
     "col_boxes": "Maskiner",
     "boxes_any": "Vilken maskin som helst",
     "ai_vendors": "AI-leverantörer",
+    "vendor_limits_nav": "Tokengränser",
     "vendor_logins": {
       "title": "AI-leverantörer",
       "hint": "Logga in varje agentleverantör på varje maskin i den här arbetsytan. Du loggar in en gång och inloggningen kopieras till de andra maskinerna; en maskin som ingen annan når ber om en egen inloggning.",
@@ -2591,6 +2592,28 @@
         "admin_unconfirmed": "En bekräftad administratör eller företagsägare måste bekräfta dig först.",
         "generic": "Hubben svarade inte. Försök igen."
       }
+    },
+    "vendor_limits": {
+      "title": "Tokengränser",
+      "hint": "Varje agent loggar in i den här arbetsytan: när dess token löper ut, hur mycket av dess veckogräns den har använt och när den gränsen återställs, snarast först. En rad markeras när den är begränsad nu eller dess token löper ut inom 24 timmar. Uppdateras var 5:e minut.",
+      "forbidden": "Endast administratörer och företagsägare kan se tokengränserna.",
+      "load_error": "Tokengränserna kunde inte läsas. Försök igen senare.",
+      "empty": "Inga inloggningar har rapporterats ännu.",
+      "col_box": "Maskin",
+      "col_vendor": "Leverantör",
+      "col_user": "OS-användare",
+      "col_expires": "Token upphör att gälla",
+      "col_weekly": "Veckovis användning",
+      "col_reset": "Återställningar av gränser",
+      "col_read": "Senast läst",
+      "status_row": "(från AI-leverantörer)",
+      "limited": "Begränsad nu",
+      "expired": "Utgången",
+      "expires_soon": "Utgår inom 24 timmar",
+      "unknown": "okänd",
+      "pct": "{pct} %",
+      "in": "om {span}",
+      "ago": "för {span} sedan"
     }
   },
   "help": {

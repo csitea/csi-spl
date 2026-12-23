@@ -2524,6 +2524,7 @@
     "col_boxes": "Equipos",
     "boxes_any": "Cualquier equipo",
     "ai_vendors": "Proveedores de IA",
+    "vendor_limits_nav": "Límites de tokens",
     "vendor_logins": {
       "title": "Proveedores de IA",
       "hint": "Inicie sesión con cada proveedor de agentes en cada máquina de este espacio de trabajo. Inicia sesión una vez y el inicio de sesión se copia a las demás máquinas; una máquina a la que no llega ninguna otra pide su propio inicio de sesión.",
@@ -2591,6 +2592,28 @@
         "admin_unconfirmed": "Primero debe confirmarle un administrador o propietario del negocio confirmado.",
         "generic": "El hub no respondió. Inténtelo de nuevo."
       }
+    },
+    "vendor_limits": {
+      "title": "Límites de tokens",
+      "hint": "Cada agente que inicie sesión en este espacio de trabajo: cuándo vence su token, cuánto de su límite semanal ha utilizado y cuándo se restablece dicho límite (lo antes posible). Se marca una fila cuando el límite está vigente o cuando su token vence en las próximas 24 horas. Actualizado cada 5 minutos.",
+      "forbidden": "Solo los administradores y los propietarios de negocios pueden ver los límites de tokens.",
+      "load_error": "No se pudieron leer los límites de tokens. Inténtelo de nuevo más tarde.",
+      "empty": "Aún no se han reportado inicios de sesión.",
+      "col_box": "Equipo",
+      "col_vendor": "Proveedor",
+      "col_user": "Usuario del sistema operativo",
+      "col_expires": "El token caduca",
+      "col_weekly": "Uso semanal",
+      "col_reset": "Restablecimientos de límite",
+      "col_read": "Última lectura",
+      "status_row": "(de proveedores de IA)",
+      "limited": "Ahora limitado",
+      "expired": "Caducada",
+      "expires_soon": "Caduca en 24 horas.",
+      "unknown": "desconocido",
+      "pct": "{pct}",
+      "in": "dentro de {span}",
+      "ago": "hace {span}"
     }
   },
   "help": {

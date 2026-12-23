@@ -2953,6 +2953,19 @@ async function vendorLogins(ctx, op, kind, body) {
   throw new Error('vendorLogins: unknown op ' + op)
 }
 
+/**
+ * SPL-9190, spec 192 row L9: the Token limits section (utils/vendor-limits.mjs).
+ *   GET /v1/vendor-limits, vendor_logins.manage
+ */
+async function vendorLimits(ctx) {
+  const { live, mock } = ctx
+  if (mock) {
+    mockRecord403('vendor_logins.manage', '/v1/vendor-limits')
+    return (await import('./vendor-limits.mjs')).mockVendorLimits()
+  }
+  return live('/v1/vendor-limits')
+}
+
 /* the mock's uploaded bytes, per client (ctx) */
 const mockBlobs = new WeakMap()
 const blobsOf = (ctx) => {
@@ -3210,6 +3223,7 @@ export const lazySpoolMethods = {
   vendorKeys,
   signinRelay,
   vendorLogins,
+  vendorLimits,
   listOperatorWorkspaces,
   createOperatorWorkspace,
   patchOperatorWorkspace,

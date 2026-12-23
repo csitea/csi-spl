@@ -2524,6 +2524,7 @@
     "col_boxes": "Kastid",
     "boxes_any": "Mis tahes kast",
     "ai_vendors": "AI-teenusepakkujad",
+    "vendor_limits_nav": "Žetoonide limiidid",
     "vendor_logins": {
       "title": "AI-teenusepakkujad",
       "hint": "Logi iga agenditeenuse pakkujaga sisse selle tööruumi igas masinas. Logid sisse üks kord ja sisselogimine kopeeritakse teistesse masinatesse; masin, kuhu ükski teine ei ulatu, küsib oma sisselogimist.",
@@ -2591,6 +2592,28 @@
         "admin_unconfirmed": "Kinnitatud administraator või ärivaldaja peab sind esmalt kinnitama.",
         "generic": "Jaotur ei vastanud. Proovi uuesti."
       }
+    },
+    "vendor_limits": {
+      "title": "Žetoonide limiidid",
+      "hint": "Iga agendi sisselogimine sellesse tööruumi: millal tema tunnus aegub, kui palju ta oma nädalalimiiti on ära kasutanud ja millal see limiit lähtestatakse, alustades kõige varem kehtivast. Rida märgitakse, kui see on praegu piiratud või selle tunnus aegub 24 tunni jooksul. Uuendatakse iga 5 minuti järel.",
+      "forbidden": "Ainult administraatorid ja ettevõtte omanikud näevad tokeni limiite.",
+      "load_error": "Tokeni limiite ei õnnestunud lugeda. Proovige hiljem uuesti.",
+      "empty": "Sisselogimisi pole veel teatatud.",
+      "col_box": "Kast",
+      "col_vendor": "Tarnija",
+      "col_user": "OS-i kasutaja",
+      "col_expires": "Token aegub",
+      "col_weekly": "Iganädalane kasutamine",
+      "col_reset": "Piirangu lähtestamine",
+      "col_read": "Viimane lugemine",
+      "status_row": "(tehisintellekti müüjatelt)",
+      "limited": "Piiratud nüüd",
+      "expired": "Aegunud",
+      "expires_soon": "Aegub 24 tunni jooksul",
+      "unknown": "tundmatu",
+      "pct": "{pct} %",
+      "in": "{span} pärast",
+      "ago": "{span} eest"
     }
   },
   "help": {

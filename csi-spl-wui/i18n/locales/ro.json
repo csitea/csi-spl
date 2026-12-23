@@ -2524,6 +2524,7 @@
     "col_boxes": "Boxuri",
     "boxes_any": "Orice box",
     "ai_vendors": "Furnizori de IA",
+    "vendor_limits_nav": "Limite de tokenuri",
     "vendor_logins": {
       "title": "Furnizori de IA",
       "hint": "Conectați fiecare furnizor de agenți pe fiecare mașină a acestui spațiu de lucru. Vă conectați o singură dată, iar conectarea este copiată pe celelalte mașini; o mașină la care nu ajunge nicio alta cere propria conectare.",
@@ -2591,6 +2592,28 @@
         "admin_unconfirmed": "Mai întâi trebuie să vă confirme un administrator sau proprietar al afacerii confirmat.",
         "generic": "Hubul nu a răspuns. Încercați din nou."
       }
+    },
+    "vendor_limits": {
+      "title": "Limite de tokenuri",
+      "hint": "Fiecare agent se conectează în acest spațiu de lucru: când expiră tokenul său, cât din limita săptămânală a utilizat și când se resetează acea limită, cel mai devreme. Un rând este marcat atunci când este limitat acum sau când tokenul său expiră în termen de 24 de ore. Se actualizează la fiecare 5 minute.",
+      "forbidden": "Doar administratorii și proprietarii de afaceri pot vedea limitele tokenurilor.",
+      "load_error": "Limitele token-urilor nu au putut fi citite. Încercați din nou mai târziu.",
+      "empty": "Nu au fost raportate încă autentificări.",
+      "col_box": "Mașină",
+      "col_vendor": "Furnizor",
+      "col_user": "Utilizator sistem de operare",
+      "col_expires": "Jetonul expiră",
+      "col_weekly": "Utilizare săptămânală",
+      "col_reset": "Resetări ale limitelor",
+      "col_read": "Ultima citire",
+      "status_row": "(de la furnizorii de inteligență artificială)",
+      "limited": "Limitat acum",
+      "expired": "Expirat",
+      "expires_soon": "Expiră în 24 de ore",
+      "unknown": "necunoscut",
+      "pct": "{pct} %",
+      "in": "peste {span}",
+      "ago": "acum {span}"
     }
   },
   "help": {

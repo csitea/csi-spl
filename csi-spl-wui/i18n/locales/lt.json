@@ -2524,6 +2524,7 @@
     "col_boxes": "Dėžės",
     "boxes_any": "Bet kuri dėžė",
     "ai_vendors": "DI tiekėjai",
+    "vendor_limits_nav": "Žetonų limitai",
     "vendor_logins": {
       "title": "DI tiekėjai",
       "hint": "Prisijunkite prie kiekvieno agentų tiekėjo kiekviename šios darbo srities kompiuteryje. Prisijungiate vieną kartą, o prisijungimas nukopijuojamas į kitus kompiuterius; kompiuteris, kurio nepasiekia joks kitas, prašo atskiro prisijungimo.",
@@ -2591,6 +2592,28 @@
         "admin_unconfirmed": "Pirmiausia jus turi patvirtinti patvirtintas administratorius arba verslo savininkas.",
         "generic": "Centras neatsakė. Bandykite dar kartą."
       }
+    },
+    "vendor_limits": {
+      "title": "Žetonų limitai",
+      "hint": "Kiekvienas agentas, prisijungiantis šioje darbo srityje: kada baigiasi jo prieigos rakto galiojimo laikas, kiek jo savaitės limito jis išnaudojo ir kada tas limitas nustatomas iš naujo, pirmiausia – nuo anksčiausio. Eilutė pažymima, kai ji dabar apribota arba jos prieigos rakto galiojimo laikas baigiasi per 24 valandas. Atnaujinama kas 5 minutes.",
+      "forbidden": "Tik administratoriai ir verslo savininkai gali matyti žetonų limitus.",
+      "load_error": "Nepavyko nuskaityti žetonų limitų. Bandykite dar kartą vėliau.",
+      "empty": "Kol kas nepranešta apie jokius prisijungimus.",
+      "col_box": "Mašina",
+      "col_vendor": "Tiekėjas",
+      "col_user": "OS vartotojas",
+      "col_expires": "Žetono galiojimo laikas baigiasi",
+      "col_weekly": "Savaitinis naudojimas",
+      "col_reset": "Ribų atstatymas",
+      "col_read": "Paskutinį kartą skaityta",
+      "status_row": "(iš dirbtinio intelekto tiekėjų)",
+      "limited": "Dabar ribotas",
+      "expired": "Pasibaigęs",
+      "expires_soon": "Galioja per 24 valandas",
+      "unknown": "nežinomas",
+      "pct": "{pct} %",
+      "in": "po {span}",
+      "ago": "prieš {span}"
     }
   },
   "help": {

@@ -2524,6 +2524,7 @@
     "col_boxes": "Boxes",
     "boxes_any": "Any box",
     "ai_vendors": "AI vendors",
+    "vendor_limits_nav": "Token limits",
     "vendor_logins": {
       "title": "AI vendors",
       "hint": "Sign each agent vendor in on every box of this workspace. You sign in once, and the login is copied to the other boxes; a box no other box reaches asks for its own sign-in.",
@@ -2591,6 +2592,28 @@
         "admin_unconfirmed": "A confirmed admin or business owner must confirm you first.",
         "generic": "The hub did not answer. Try again."
       }
+    },
+    "vendor_limits": {
+      "title": "Token limits",
+      "hint": "Every agent login in this workspace: when its token expires, how much of its weekly limit it has used and when that limit resets, soonest first. A row is marked when it is limited now or its token expires within 24 hours. Updated every 5 minutes.",
+      "forbidden": "Only admins and business owners can see the token limits.",
+      "load_error": "The token limits could not be read. Try again later.",
+      "empty": "No logins have been reported yet.",
+      "col_box": "Box",
+      "col_vendor": "Vendor",
+      "col_user": "OS user",
+      "col_expires": "Token expires",
+      "col_weekly": "Weekly use",
+      "col_reset": "Limit resets",
+      "col_read": "Last read",
+      "status_row": "(from AI vendors)",
+      "limited": "Limited now",
+      "expired": "Expired",
+      "expires_soon": "Expires within 24 h",
+      "unknown": "unknown",
+      "pct": "{pct} %",
+      "in": "{span} from now",
+      "ago": "{span} ago"
     }
   },
   "help": {

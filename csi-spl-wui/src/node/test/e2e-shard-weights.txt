@@ -222,6 +222,8 @@
 # runner on a generated mock bundle (9, 11, 9 s by `date +%s`, n=3, 2026-12-21), until a refresh measures CI.
 # issues-newrow-desc (SPL-8976) is new: 37 s, its one runner line on a generated mock
 # bundle (n=1, 2026-12-22, local, the box loaded), until a refresh measures CI.
+# vendor-limits (SPL-9190) is new: 8 s, its one runner line on a generated mock bundle
+# (n=1, 2026-12-23), until a refresh measures CI.
 tests/e2e/about-page.test.mjs 7
 tests/e2e/act-as.test.mjs 13
 tests/e2e/add-to-note.test.mjs 138
@@ -703,6 +705,7 @@ tests/e2e/unread-sum.test.mjs 2
 tests/e2e/upload-hub-down.test.mjs 17
 tests/e2e/user-menu-lazy-mount.test.mjs 7
 tests/e2e/users-admin.test.mjs 17
+tests/e2e/vendor-limits.test.mjs 8
 tests/e2e/version-pop.test.mjs 11
 tests/e2e/version-v-prefix.test.mjs 2
 tests/e2e/workspace-doc-author-outline.test.mjs 2

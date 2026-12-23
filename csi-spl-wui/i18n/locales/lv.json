@@ -2524,6 +2524,7 @@
     "col_boxes": "Kastes",
     "boxes_any": "Jebkura kaste",
     "ai_vendors": "MI piegādātāji",
+    "vendor_limits_nav": "Žetonu ierobežojumi",
     "vendor_logins": {
       "title": "MI piegādātāji",
       "hint": "Piesakiet katru aģentu piegādātāju katrā šīs darbvietas datorā. Jūs piesakāties vienreiz, un pieteikšanās tiek nokopēta uz citiem datoriem; dators, ko nesasniedz neviens cits, prasa savu pieteikšanos.",
@@ -2591,6 +2592,28 @@
         "admin_unconfirmed": "Vispirms jums jāapstiprina apstiprinātam administratoram vai biznesa īpašniekam.",
         "generic": "Centrmezgls neatbildēja. Mēģiniet vēlreiz."
       }
+    },
+    "vendor_limits": {
+      "title": "Žetonu ierobežojumi",
+      "hint": "Katrs aģents piesakās šajā darbvietā: kad beidzas tā marķiera derīguma termiņš, cik daudz no tā nedēļas limita tas ir izmantojis un kad šis ierobežojums tiek atiestatīts, vispirms sākot ar ātrāko. Rinda tiek atzīmēta, ja tā tagad ir ierobežota vai tās marķiera derīguma termiņš beidzas 24 stundu laikā. Atjaunināts ik pēc 5 minūtēm.",
+      "forbidden": "Tokenu ierobežojumus var redzēt tikai administratori un uzņēmumu īpašnieki.",
+      "load_error": "Nevarēja nolasīt marķieru ierobežojumus. Mēģiniet vēlreiz vēlāk.",
+      "empty": "Vēl nav ziņots par nevienu pieteikšanos.",
+      "col_box": "Mašīna",
+      "col_vendor": "Piegādātājs",
+      "col_user": "OS lietotājs",
+      "col_expires": "Žetona derīguma termiņš beidzas",
+      "col_weekly": "Iknedēļas lietošana",
+      "col_reset": "Ierobežojumu atiestatīšana",
+      "col_read": "Pēdējoreiz lasīts",
+      "status_row": "(no mākslīgā intelekta pārdevējiem)",
+      "limited": "Ierobežots tagad",
+      "expired": "Beidzies",
+      "expires_soon": "Derīgs 24 stundu laikā",
+      "unknown": "nezināms",
+      "pct": "{pct} %",
+      "in": "pēc {span}",
+      "ago": "pirms {span}"
     }
   },
   "help": {

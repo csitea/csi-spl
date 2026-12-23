@@ -2524,6 +2524,7 @@
     "col_boxes": "Boxy",
     "boxes_any": "Ľubovoľný box",
     "ai_vendors": "Dodávatelia AI",
+    "vendor_limits_nav": "Limity tokenov",
     "vendor_logins": {
       "title": "Dodávatelia AI",
       "hint": "Prihláste každého dodávateľa agentov na každom stroji tohto pracovného priestoru. Prihlásite sa raz a prihlásenie sa skopíruje na ostatné stroje; stroj, na ktorý nedosiahne žiadny iný, žiada vlastné prihlásenie.",
@@ -2591,6 +2592,28 @@
         "admin_unconfirmed": "Najprv vás musí potvrdiť potvrdený administrátor alebo vlastník firmy.",
         "generic": "Hub neodpovedal. Skúste to znova."
       }
+    },
+    "vendor_limits": {
+      "title": "Limity tokenov",
+      "hint": "Každé prihlásenie agenta v tomto pracovnom priestore: kedy vyprší platnosť jeho tokenu, koľko z jeho týždenného limitu využil a kedy sa tento limit resetuje, čo najskôr. Riadok je označený, keď je platnosť limitu aktuálna alebo platnosť jeho tokenu vyprší do 24 hodín. Aktualizuje sa každých 5 minút.",
+      "forbidden": "Limity tokenov vidia iba administrátori a majitelia firiem.",
+      "load_error": "Limity tokenov sa nepodarilo prečítať. Skúste to znova neskôr.",
+      "empty": "Zatiaľ neboli hlásené žiadne prihlásenia.",
+      "col_box": "Stroj",
+      "col_vendor": "Dodávateľ",
+      "col_user": "Používateľ operačného systému",
+      "col_expires": "Platnosť tokenu vyprší",
+      "col_weekly": "Týždenné používanie",
+      "col_reset": "Obnovenie limitov",
+      "col_read": "Posledné čítanie",
+      "status_row": "(od dodávateľov umelej inteligencie)",
+      "limited": "Teraz obmedzené",
+      "expired": "Platnosť vypršala",
+      "expires_soon": "Platnosť vyprší do 24 hodín",
+      "unknown": "neznámy",
+      "pct": "{pct} %",
+      "in": "o {span}",
+      "ago": "pred {span}"
     }
   },
   "help": {

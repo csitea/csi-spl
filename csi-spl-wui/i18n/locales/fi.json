@@ -2524,6 +2524,7 @@
     "col_boxes": "Koneet",
     "boxes_any": "Mikä tahansa kone",
     "ai_vendors": "Tekoälytoimittajat",
+    "vendor_limits_nav": "Token-rajoitukset",
     "vendor_logins": {
       "title": "Tekoälytoimittajat",
       "hint": "Kirjaa jokainen agenttitoimittaja sisään tämän työtilan jokaisella koneella. Kirjaudut kerran, ja kirjautuminen kopioidaan muille koneille; kone, jota mikään muu ei tavoita, pyytää oman kirjautumisensa.",
@@ -2591,6 +2592,28 @@
         "admin_unconfirmed": "Vahvistetun ylläpitäjän tai liiketoiminnan omistajan on ensin vahvistettava sinut.",
         "generic": "Keskitin ei vastannut. Yritä uudelleen."
       }
+    },
+    "vendor_limits": {
+      "title": "Token-rajoitukset",
+      "hint": "Jokainen tähän työtilaan kirjautuva agentti: milloin sen token vanhenee, kuinka paljon sen viikoittaisesta rajasta se on käyttänyt ja milloin raja nollautuu, aikaisintaan ensimmäiseksi. Rivi merkitään, kun se on nyt rajoitettu tai sen token vanhenee 24 tunnin kuluessa. Päivitetään 5 minuutin välein.",
+      "forbidden": "Vain ylläpitäjät ja yritysten omistajat voivat nähdä token-rajoitukset.",
+      "load_error": "Tunnusrajoja ei voitu lukea. Yritä myöhemmin uudelleen.",
+      "empty": "Kirjautumisia ei ole vielä raportoitu.",
+      "col_box": "Kone",
+      "col_vendor": "Toimittaja",
+      "col_user": "Käyttöjärjestelmän käyttäjä",
+      "col_expires": "Tunnus vanhenee",
+      "col_weekly": "Viikoittainen käyttö",
+      "col_reset": "Rajojen nollaukset",
+      "col_read": "Viimeksi luettu",
+      "status_row": "(tekoälytoimittajilta)",
+      "limited": "Rajoitettu nyt",
+      "expired": "Vanhentunut",
+      "expires_soon": "Vanhenee 24 tunnin sisällä",
+      "unknown": "tuntematon",
+      "pct": "{pct} %",
+      "in": "{span} päästä",
+      "ago": "{span} sitten"
     }
   },
   "help": {

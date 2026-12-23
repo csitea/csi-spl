@@ -2524,6 +2524,7 @@
     "col_boxes": "Boxy",
     "boxes_any": "Dowolny box",
     "ai_vendors": "Dostawcy AI",
+    "vendor_limits_nav": "Limity tokenów",
     "vendor_logins": {
       "title": "Dostawcy AI",
       "hint": "Zaloguj każdego dostawcę agentów na każdej maszynie tego obszaru roboczego. Logujesz się raz, a logowanie jest kopiowane na pozostałe maszyny; maszyna, do której nie dociera żadna inna, prosi o własne logowanie.",
@@ -2591,6 +2592,28 @@
         "admin_unconfirmed": "Najpierw musi cię potwierdzić potwierdzony administrator lub właściciel firmy.",
         "generic": "Hub nie odpowiedział. Spróbuj ponownie."
       }
+    },
+    "vendor_limits": {
+      "title": "Limity tokenów",
+      "hint": "Każde logowanie agenta w tym obszarze roboczym: kiedy wygasa jego token, ile tygodniowego limitu zostało wykorzystane i kiedy limit ten zostanie zresetowany (najpierw najwcześniej). Wiersz jest oznaczony, gdy token jest teraz ograniczony lub gdy wygaśnie w ciągu 24 godzin. Aktualizowane co 5 minut.",
+      "forbidden": "Tylko administratorzy i właściciele firm widzą limity tokenów.",
+      "load_error": "Nie udało się odczytać limitów tokenów. Spróbuj ponownie później.",
+      "empty": "Nie zgłoszono jeszcze żadnych logowań.",
+      "col_box": "Maszyna",
+      "col_vendor": "Dostawca",
+      "col_user": "Użytkownik systemu operacyjnego",
+      "col_expires": "Token wygasa",
+      "col_weekly": "Stosowanie tygodniowe",
+      "col_reset": "Resetowanie limitów",
+      "col_read": "Ostatnio czytane",
+      "status_row": "(od dostawców sztucznej inteligencji)",
+      "limited": "Teraz ograniczone",
+      "expired": "Wygasło",
+      "expires_soon": "Wygasa w ciągu 24 godzin",
+      "unknown": "nieznany",
+      "pct": "{pct} %",
+      "in": "za {span}",
+      "ago": "{span} temu"
     }
   },
   "help": {

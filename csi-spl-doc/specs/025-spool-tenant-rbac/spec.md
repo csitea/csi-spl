@@ -145,6 +145,9 @@ this table as its recommended default.
 | keys.manage | Y | — | Y | — (OQ-3) | — | — | — | — |
 | audit.read | Y | Y (OQ-4) | Y | — | — | — | — | — |
 
+Two later system roles, `architect` and `visitor`, are in section 14; the
+accountant roles are in section 12.
+
 - **biz_owner** holds every permission but `members.invite` (admin only
   since 2026-09-25, §1.1). It is the tenant owner.
 - **product_owner** steers the work: reads, writes, tasks agents, makes
@@ -769,3 +772,96 @@ before the first sign-in.
   `invited_members_internal_test.go`: the label mask and the id shape. Red
   controls (2026-11-16): no mask -> I2 and I4 red; expired kept -> I1 red.
 - `csi-spl-wui/tests/unit/invited-members-client.test.mjs`.
+
+## 14. The architect and visitor roles (SPL-9220, 2026-12-23)
+
+Owner HUM-10, csitea topic 9f73e7c9: "add also the visitor role to this one
+Simple RBAC access: Clean role-based access control ( biz_owner , admin ,
+developer ) enforced at both API and PostgreSQL row-level security (RLS)
+layers." (msg 2dcc2ec4); "and the architect role" (msg 7068a34d); "spawn new
+discussion in the t1 workspace for that too , to actually add them with
+prio-02" (msg b7d7aab8).
+
+What an architect may do, HUM-10, t1 topic bb2fdd13, msg
+`a87d03c6-1786-4791-bd15-81a6e5d48458` (poll 856df542, answer A): "Everything a
+developer may, plus document namespaces, issue priorities and accepting
+agents' results".
+
+### 14.1 The grants
+
+Two system roles in `RoleIDs`, seeded by rdb `0418_architect_visitor_roles.sql`
+(equal to `rbac.Defaults`, `TestRBACSeedMatchesDefaults`):
+
+| role | holds |
+|---|---|
+| `architect` | every permission of `developer`, plus `docs.namespaces`, `issues.prioritise`, `results.accept` |
+| `visitor` | `topics.read`, `docs.read`, nothing else |
+
+- On the system grants `developer` already holds `issues.prioritise` and
+  `results.accept`, so today the one permission an architect has and a
+  developer lacks is `docs.namespaces`. The other two are the architect's own:
+  in every spec 152 preset the architect follows the developer's column and
+  keeps both, also where the preset takes them from the developer (strict).
+- Both are ordinary member roles: they combine with others (section 10.2; the
+  member holds the union), and `biz_owner` and `admin` cover them (section
+  3.4), so those two give them by invite or by role change, nobody else.
+- A preset gives the visitor no cell of the spec 152 list. No existing role's
+  grants change.
+
+### 14.2 The visitor beside `demo_user`, `channel_guest` and spec 214
+
+| | `visitor` | `demo_user` (specs/077) | `channel_guest` (specs/121) | `community_visitor` (specs/214, a draft, not built) |
+|---|---|---|---|---|
+| who | a member an admin invites | anybody, in the demo workspace | an embedded chat's website visitor | anybody, in a public community workspace |
+| how they get it | invite or role change | self-admission, for a short stay | the embed's session | self-admission |
+| reads | the workspace's topics and documents | the demo workspace | its one channel | the community workspace |
+| writes | nothing | own posts, demo agents | its one channel | own posts, never an agent |
+| combines with other roles | yes | no, exclusive | no, exclusive | no |
+
+`demo_user` and `channel_guest` stay as they are. Spec 214 names a role of its
+own, which no admin can grant. This section differs from that draft on one
+point: there is ONE visitor role an admin can give, `visitor`, and a workspace
+that wants its visitors to post grants `notes.send` to `visitor` in its own
+list (`tenant_role_grants`, spec 152). `TestVisitorGrantedNotesPosts` shows
+that such a visitor posts and still commands no agent. What 214 adds beyond
+that (self-admission, the workspace fence, moderation) stays with 214.
+
+### 14.3 What a visitor is refused, and where
+
+- **The API.** Every route that names a permission answers 403 without it.
+  Three groups of writes name none and refuse a member whose ONLY role is
+  `visitor` (`Access.ReadOnly`), 403 `read_only`: scheduled tasks
+  (`/v1/tasks`), saved views (`/v1/views`) and the box owner lock (its own
+  refusal). A visitor keeps what is its own and not the workspace's: its read
+  marks and channel order, its sign-in addresses, its keys and event log.
+- **The member list is names.** The roster gives a visitor each member's id,
+  name, picture and presence, no owner mark, interests or last-seen time; the
+  member card of somebody else has no address and no number; invited people
+  are listed without a label (`inviteHidden`). `GET /v1/members` asks
+  `members.invite` as before.
+- **The database.** RESTRICTIVE policies `read_only_member`, FOR INSERT, on
+  `messages`, `message_reactions`, `message_revisions`, `channels`, `issues`,
+  `workspace_doc` and `workspace_doc_version` refuse a row whose author holds
+  `visitor` and has no role that grants the table's permission in that
+  workspace. They bind nobody who does not hold `visitor`. Limits: an UPDATE
+  or a DELETE does not name its writer in the row, so those are refused by the
+  API alone; a row that records an older author (revision 1, a baseline
+  version, a copied message) is not judged.
+- **The web UI** sends nothing from the message box of a member without
+  `notes.send`; search in the same box still works. The hub's 403 is the
+  control.
+
+### 14.4 Tests
+
+- `internal/rbac/architect_visitor_test.go`: the exact grants, who may give
+  them, the presets, `ReadOnly`.
+- `internal/hub/architect_visitor_test.go`: a walk of every mutating route as a
+  visitor; reading and no posting; the workspace grant of `notes.send`; both
+  roles granted by `biz_owner` and `admin` and refused to every other role; the
+  names-only card.
+- `internal/store/read_only_member_test.go` (Postgres): each policy refuses the
+  visitor's insert and lets a developer, an architect, an agent and a
+  visitor-and-developer pass. Red control inside the test: with the policy
+  dropped the visitor's insert lands.
+
+<!-- version: 1.6.0 · updated: 2026-12-23 · last-edit: 2026-12-23T13:00:00Z -->

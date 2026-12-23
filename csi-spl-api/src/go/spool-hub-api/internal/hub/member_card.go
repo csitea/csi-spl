@@ -101,8 +101,8 @@ func (s *Server) handleMemberCard(w http.ResponseWriter, r *http.Request) {
 		// a number or a real name.
 		card.Email, card.Phone, card.FirstName, card.LastName = nil, nil, nil, nil
 	}
-	if slices.Contains(s.o.MemberCardNameOnlyWorkspaces, t.ID) {
-		card.Email, card.Phone = nil, nil // spec 154 12.4/12.5: t1 shows the first and last name only
+	if slices.Contains(s.o.MemberCardNameOnlyWorkspaces, t.ID) || (target != hum && s.readOnlySeat(r.Context(), t.ID, hum)) {
+		card.Email, card.Phone = nil, nil // spec 154 12.4/12.5: t1 shows the first and last name only; so does any workspace to a visitor (025 §14)
 	}
 	writeJSON(w, http.StatusOK, card)
 }

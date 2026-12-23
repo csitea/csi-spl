@@ -238,7 +238,7 @@
             :aria-label="phoneChips ? emojiBtnName : t('feed.emoji.add')"
             :title="t('feed.emoji.add')"
             :aria-expanded="pickerOpen ? 'true' : 'false'"
-            :disabled="!msg.msg_id || !!msg.pending"
+            :disabled="!msg.msg_id || !!msg.pending || opening"
             @click.stop="openPickerFromButton"
           >
             <UiIcon name="smile" :size="16" />
@@ -370,7 +370,9 @@
         class="msg-title"
         data-testid="card-title"
       >
-        <span class="msg-title__text" :title="titleText"><MessageRuns :parts="titleParts" /></span>
+        <!-- SPL-9232: an #issues topic's opening line is one link to its issue (owner d649bfbd) -->
+        <NuxtLink v-if="opening" class="msg-title__text msg-issue-open" data-test="issue-opening-link" :data-issue-key="msg.issue_key" :to="issueTo" :title="titleText" :aria-label="t('issues_channel.open_issue', { key: msg.issue_key })" @click.stop>{{ msg.body }}</NuxtLink>
+        <span v-if="!opening" class="msg-title__text" :title="titleText"><MessageRuns :parts="titleParts" /></span>
         <FileAttachment
           v-for="(f, i) in files"
           :key="'title-' + String(f.file_id || f.path || i)"
@@ -411,6 +413,7 @@
             />
             <MentionList :picker="editMp" />
           </div>
+          <p v-else-if="opening" class="msg-issue-open__p"><NuxtLink class="msg-issue-open" data-test="issue-opening-link" :data-issue-key="msg.issue_key" :to="issueTo" :aria-label="t('issues_channel.open_issue', { key: msg.issue_key })" @click.stop>{{ msg.body }}</NuxtLink></p>
           <MessageBody v-else :body="String(msg.body || '')" :at="msg.ts" no-previews />
           <FileAttachment
             v-for="(f, i) in files"
@@ -487,7 +490,7 @@
       :open="menuOpen"
       :x="menuPoint.x"
       :y="menuPoint.y"
-      :editable="!!editable && !editing"
+      :editable="!!editable && !editing && !opening"
       :merge-prev="!!mergePrev"
       :merge-next="!!mergeNext"
       :parent="showParent"
@@ -509,7 +512,7 @@
       :topic-pdf="topicPdf"
       :loops="showTopicLoops"
       :tasks="showTopicTasks"
-      :edit-tags="tagsEditable"
+      :edit-tags="tagsEditable && !opening"
       :pause="menuPause"
       :topic-select="topicSelect"
       :locks="menuLocks"
@@ -777,6 +780,10 @@ const priority = computed(() => {
 const prioBadge = computed(() => props.msg.is_parent !== 0 && priority.value !== TOPIC_PRIORITY_DEFAULT)
 /* spec 196 (row T5b): the tags of a middle-pane topic card, from the tag
    store (a /tag/ read, a write, a topic_tags frame); the channel pill on /tag/ only */
+/* SPL-9232 (spec 039): the derived opening of an #issues topic, "<KEY> <title>":
+   a link to the issue, and no edit, emoji, move, kind, archive or delete (it is no stored message) */
+const opening = computed(() => props.msg.opening === true && Boolean(props.msg.issue_key))
+const issueTo = computed(() => localePath({ path: '/issues', query: { issue: String(props.msg.issue_key || '') } }))
 const tagStore = useTopicTagsStore()
 const tagCard = computed(() => Boolean(props.topicLink) && props.msg.is_parent !== 0 && Boolean(props.msg.task_id))
 const cardTags = computed(() => (tagCard.value ? tagStore.tagsByTask[String(props.msg.task_id)] || [] : []))
@@ -787,7 +794,7 @@ const channelPill = computed(() => tagCard.value && Boolean(props.msg.channel) &
 const cardPause = useTopicPause(() => String(props.msg.task_id || ''), () => props.msg, () => (props.msg as { archived_at?: string }).archived_at)
 const cardPaused = computed(() => props.msg.is_parent !== 0 && Boolean(cardPause.pause.value))
 /* no entry where the hub refuses whoever asks: the lobby task's own card, an archived topic (R7 W1, W2) */
-const menuPause = computed(() => (props.topicMenu && isTopicCard(props.msg) && cardPause.offered.value ? { paused: cardPaused.value, allowed: cardPause.allowed.value } : undefined))
+const menuPause = computed(() => (props.topicMenu && !opening.value && isTopicCard(props.msg) && cardPause.offered.value ? { paused: cardPaused.value, allowed: cardPause.allowed.value } : undefined))
 /* spec 186 7.1.9 (SPL-7064): the same entry gate offers Free up resources and Close lanes */
 const cardFree = useTopicFree(() => String(props.msg.task_id || ''), () => String(props.msg.msg_id || ''))
 const closeAsk = useTopicCloseAsk()
@@ -847,11 +854,11 @@ async function removeFile(f: FileRef) {
    or an admin; Archive also a member the card is addressed to. The hub
    re-checks; this only decides what the menu offers. */
 const access = useAccessStore()
-const showTopicDelete = computed(() => Boolean(props.topicMenu) && mayChangeTopic(props.msg, editorId.value, access.me))
+const showTopicDelete = computed(() => Boolean(props.topicMenu) && !opening.value && mayChangeTopic(props.msg, editorId.value, access.me))
 /* HUM-10 (owner, t1 bb0091f1): in a topic pane every message's menu offers
    Archive topic, on the opener's permission; elsewhere the topic card does */
 const inPane = computed(() => props.paneOpener !== undefined)
-const showTopicArchive = computed(() => (inPane.value
+const showTopicArchive = computed(() => !opening.value && (inPane.value
   ? paneArchiveOffer(props.msg, props.paneOpener, editorId.value, access.me)
   : Boolean(props.topicMenu) && mayArchiveTopic(props.msg, editorId.value, access.me)))
 /* ... the left swipe stays on the pane's latest message (t1 7de82b71) */
@@ -863,18 +870,18 @@ const paneArchiveReply = computed(() => inPane.value && !props.topicMenu && show
 /* spec 182 L3 (answer 5 A): Discussion loops… on a topic card, for whom the archive setting allows */
 /* SPL-6205: a topic card of a channel / lobby feed (not inside an open topic) exports its whole topic */
 const topicPdf = computed(() => Boolean(props.topicMenu) && !inPane.value && Boolean(props.msg.task_id))
-const showTopicLoops = computed(() => Boolean(props.topicMenu) && mayArchiveTopic(props.msg, editorId.value, access.me))
+const showTopicLoops = computed(() => Boolean(props.topicMenu) && !opening.value && mayArchiveTopic(props.msg, editorId.value, access.me))
 const loopsOpen = ref(false)
 /* spec 185 F3 (plan H1 A): Forward… on every desktop card; disabled with the reason when there is nowhere to post */
 const forwardOpen = ref(false)
 const forwardLock = computed(() => forwardLockKey(access.can('notes.send'), prioChannel.channels, Object.keys(prioChannel.dmAt).length))
 /* spec 187 6.2 (D21): a channel topic card's Scheduled tasks, for every member */
-const showTopicTasks = computed(() => Boolean(props.topicMenu) && Boolean(props.msg.task_id) && Boolean(props.msg.channel))
-const kindSettable = computed(() => canSetKind(props.msg, editorId.value, access.me?.role ?? null))
+const showTopicTasks = computed(() => Boolean(props.topicMenu) && !opening.value && Boolean(props.msg.task_id) && Boolean(props.msg.channel))
+const kindSettable = computed(() => !opening.value && canSetKind(props.msg, editorId.value, access.me?.role ?? null))
 /* t1 5ea2e615 (owner db5ed497): a workspace owner makes an issue of a blocker */
 const canMakeIssue = computed(() => ownerAllows(access.me) && String(props.msg.kind || '') === 'blocker')
 /* SPL-3344 (HUM-10 t1 2a9e18c7): a blocker becomes a task in one step, where Kind -> Task is offered */
-const canMakeTask = computed(() => mayMakeTask(props.msg, editorId.value, access.me?.role ?? null))
+const canMakeTask = computed(() => !opening.value && mayMakeTask(props.msg, editorId.value, access.me?.role ?? null))
 
 const { titleOnly, linkPreviews, title, titleParts, titleText } = useCardTitle(props, editing, files)
 const { clipOn, userPx, clipped, clipStyle, startGrip, onGripClick, onGripKey } = useCardHeight(props, editing, clipEl, clipInner)
@@ -1348,6 +1355,17 @@ onMounted(() => {
 .msg-title__text :deep(.code-inline),
 .msg-title__text :deep(.msg-link) {
   white-space: nowrap;
+}
+/* SPL-9232: an #issues topic's opening line, key and title, is one link to the issue */
+.msg-issue-open {
+  color: var(--color-accent);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+.msg-issue-open__p {
+  margin: 0;
 }
 /* SPL-991 phone (<= 820 px): the card is full width and the header is one
    line - the names give way first (ellipsis) and the reactions take their own

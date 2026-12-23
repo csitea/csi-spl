@@ -1,0 +1,328 @@
+// SPL-9232 (owner HUM-10, t1 d32137c3: 9b835e0a, a86d39f1, d649bfbd,
+// 191868d8; spec 039 "The default #issues channel", hub SPL-9231): a default
+// #issues channel where each issue's "<KEY> <title>" opens its own topic and
+// the issue's comments are that topic's discussion, the same data in both
+// places, each linked to the other.
+//
+// Two pages of one browser on the mock tenant, at 1440 and at 390 px:
+//   P1 #issues is in the channel list with the default channels
+//   P2 the jumps, each a real link:
+//      a  the opening line of the issue's card in #issues opens the issue
+//      b  the topic pane's title opens the issue
+//      c  the row (desktop) / card (phone) link in Issues opens the topic
+//      d  the open issue's link opens the topic
+//      and Back returns to where the jump started
+//   P3 live, both ways, no reload: a comment in the issue shows in the open
+//      topic, a reply in the topic shows in the issue, an emoji in one shows
+//      in the other, and a rename changes the topic's opening line
+//   P6 the channel's + opens the new-issue form, never a new topic
+// Screenshots, light and dark, at both widths, go to SHOTS (default: none).
+//
+// CONTROL: on origin/master there is no #issues row and no link, so P1, P2
+// and P3 fail.
+//
+// Run:
+//   node tests/e2e/issues-channel.test.mjs
+//   BASE_URL=<generated bundle> node tests/e2e/issues-channel.test.mjs   # what CI does
+import { createRequire } from 'node:module'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { startServer } from './lib/server.mjs'
+import { CHROME_LAUNCH_ARGS } from './lib/viewport.mjs'
+
+const NAV = Number(process.env.NAV_TIMEOUT ?? 60000)
+const SHOTS = process.env.SHOTS || ''
+/* one seeded mock issue, the same in every tab (localStorage
+   spool.mock.issues-seed = 1, createMockIssues): SPL-2 "mock issue 1"; a
+   mock issue's task id is 00000000-0000-4000-8000-<n, 12 digits> */
+const KEY = 'SPL-2'
+const TASK = '00000000-0000-4000-8000-000000000002'
+const OPENING = '[data-test=issue-opening-link]'
+const HEAD_LINK = '[data-test=topic-heading-issue-link]'
+const TOPIC_LINK = '[data-test=issue-topic-link]'
+const COMMENT = '[data-test=issues-comment]'
+const INPUT = '[data-test=issues-comment-input]'
+
+const results = []
+const ok = (name, pass, ev) => {
+  results.push({ name, ok: pass })
+  console.log(`  ${pass ? 'OK  ' : 'FAIL'} ${name}${ev === undefined ? '' : ' ' + JSON.stringify(ev)}`)
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const until = (p, fn, arg, ms = 8000) => p.waitForFunction(fn, { timeout: ms, polling: 200 }, arg).then(() => true).catch(() => false)
+
+async function launch() {
+  const require = createRequire(import.meta.url)
+  for (const spec of [process.env.PUPPETEER_CORE, 'puppeteer-core'].filter(Boolean)) {
+    try {
+      const href = spec.startsWith('/') ? pathToFileURL(spec).href : pathToFileURL(require.resolve(spec)).href
+      const mod = await import(href)
+      const puppeteer = mod.default ?? mod
+      return puppeteer.launch({
+        executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+        headless: true, defaultViewport: null, args: CHROME_LAUNCH_ARGS,
+      })
+    } catch { /* try the next spec */ }
+  }
+  throw new Error('puppeteer-core not resolvable: set PUPPETEER_CORE')
+}
+
+async function page(browser, w, errors) {
+  const p = await browser.newPage()
+  await p.evaluateOnNewDocument(() => { try { localStorage.setItem('spool.mock.issues-seed', '1') } catch { /* no storage */ } })
+  p.on('pageerror', (e) => errors.push(String(e).slice(0, 200)))
+  if (process.env.E2E_VERBOSE_CONSOLE) p.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warn') console.log('    console', m.type(), m.text().slice(0, 300)) })
+  p.setDefaultNavigationTimeout(NAV)
+  await p.setViewport({ width: w, height: w > 600 ? 900 : 844, isMobile: w <= 600, hasTouch: w <= 600 })
+  return p
+}
+
+/* a goto that a client-side redirect of the page before it aborts is tried once more */
+async function nav(p, url) {
+  try {
+    await p.goto(url, { waitUntil: 'load', timeout: NAV })
+  } catch (e) {
+    if (!/ERR_ABORTED/.test(String(e))) throw e
+    await sleep(500)
+    await p.goto(url, { waitUntil: 'load', timeout: NAV })
+  }
+}
+
+/* Back returns to where the jump started: one Back above 820 px; on a phone
+   Back pops one level of the stack (useMobileStack, SPL-989: 3 -> 2 -> 1), so
+   it may take up to three. Answers the number of Backs, 0 = never. */
+async function backTo(p, fn, arg, phone) {
+  for (let n = 1; n <= (phone ? 3 : 1); n++) {
+    await p.goBack({ waitUntil: 'load' }).catch(() => {})
+    if (await until(p, fn, arg, 3000)) return n
+  }
+  return 0
+}
+
+const path = (p) => p.evaluate(() => location.pathname.replace(/^\/[a-z]{2}(?=\/)/, '') + location.search)
+const visible = (sel) => {
+  const el = document.querySelector(sel)
+  if (!el) return false
+  const r = el.getBoundingClientRect()
+  return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'
+}
+
+async function shot(p, name) {
+  if (!SHOTS) return
+  mkdirSync(SHOTS, { recursive: true })
+  for (const scheme of ['light', 'dark']) {
+    await p.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: scheme }])
+    await p.evaluate((s) => { document.documentElement.dataset.theme = s }, scheme).catch(() => {})
+    await sleep(250)
+    await p.screenshot({ path: join(SHOTS, `${name}-${scheme}.png`) })
+  }
+  await p.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }])
+  await p.evaluate(() => { delete document.documentElement.dataset.theme }).catch(() => {})
+}
+
+/** open the issue's topic in #issues by its link and wait for the opening card */
+async function openTopic(p, base) {
+  await nav(p, `${base}/channel/issues?topic=${TASK}`)
+  return until(p, (sel) => !!document.querySelector(sel), `[data-test=topic-section] ${OPENING}`, NAV)
+}
+
+async function openIssue(p, base) {
+  await nav(p, `${base}/issues?issue=${KEY}`)
+  return until(p, (sel) => !!document.querySelector(sel), INPUT, NAV)
+}
+
+async function p1(p, base, tag) {
+  await nav(p, `${base}/`)
+  const listed = await until(p, () => !!document.querySelector('a.nav-item[data-key="issues"]'), null, NAV)
+  const seen = listed && await p.evaluate(visible, 'a.nav-item[data-key="issues"]')
+  const lobby = await p.evaluate(() => !!document.querySelector('a.nav-item[data-key="lobby"]'))
+  ok(`${tag} P1 #issues is in the channel list with the default channels`, Boolean(seen && lobby), { listed, seen, lobby })
+  await shot(p, `issues-channel-list-${tag}`)
+}
+
+async function p2(p, base, tag) {
+  /* a: the opening line in the channel's list of topics */
+  await nav(p, `${base}/channel/issues`)
+  const card = `${OPENING}[data-issue-key="${KEY}"]`
+  const hasCard = await until(p, (sel) => !!document.querySelector(sel), card, NAV)
+  const text = hasCard ? await p.$eval(card, (a) => a.textContent.trim()) : ''
+  ok(`${tag} P2 the #issues card reads "<KEY> <title>"`, text === `${KEY} mock issue 1`, { text })
+  await shot(p, `issues-channel-feed-${tag}`)
+  const href = hasCard ? await p.$eval(card, (a) => a.getAttribute('href') || '') : ''
+  if (hasCard) await p.$eval(card, (a) => a.click())
+  const landed = await until(p, (k) => location.search.includes(`issue=${k}`) && !!document.querySelector('[data-test=issues-comment-input]'), KEY)
+  ok(`${tag} P2a the card's opening line is a link to the issue and opens it`, href.includes(`issue=${KEY}`) && landed, { href, at: await path(p) })
+  const back = await backTo(p, () => location.pathname.endsWith('/channel/issues') && !location.search.includes('topic='), null, tag === '390')
+  ok(`${tag} P2a Back returns to #issues`, back > 0, { backs: back, at: await path(p) })
+
+  /* b: the open topic's title */
+  const topicOpen = await openTopic(p, base)
+  const head = topicOpen && await until(p, (sel) => !!document.querySelector(sel), HEAD_LINK)
+  await shot(p, `issues-channel-topic-${tag}`)
+  if (head) await p.$eval(HEAD_LINK, (a) => a.click())
+  const landedB = await until(p, (k) => location.search.includes(`issue=${k}`), KEY)
+  ok(`${tag} P2b the topic's title opens the issue`, Boolean(head && landedB), { topicOpen, head, at: await path(p) })
+  const backB = await backTo(p, (t) => location.search.includes(`topic=${t}`), TASK, tag === '390')
+  ok(`${tag} P2b Back returns to the topic`, backB > 0, { backs: backB, at: await path(p) })
+
+  /* c: the row / card link in the Issues list */
+  await nav(p, `${base}/issues`)
+  const rowLink = `${TOPIC_LINK}[data-issue-key="${KEY}"]`
+  const hasRow = await until(p, (sel) => {
+    const a = [...document.querySelectorAll(sel)]
+    return a.some((x) => { const r = x.getBoundingClientRect(); return r.width > 0 && r.height > 0 })
+  }, rowLink, NAV)
+  await shot(p, `issues-list-topic-link-${tag}`)
+  const rowHref = hasRow ? await p.$eval(rowLink, (a) => a.getAttribute('href') || '') : ''
+  if (hasRow) {
+    await p.evaluate((sel) => [...document.querySelectorAll(sel)].find((x) => x.getBoundingClientRect().width > 0).click(), rowLink)
+  }
+  const landedC = await until(p, (t) => location.search.includes(`topic=${t}`) && location.pathname.endsWith('/channel/issues'), TASK)
+  ok(`${tag} P2c the Issues list links each issue to its topic, no menu`, Boolean(hasRow && landedC && rowHref.includes(TASK)), { rowHref, at: await path(p) })
+  const backC = await backTo(p, () => /\/issues$/.test(location.pathname) && !location.pathname.includes('/channel/') && !location.search.includes('issue='), null, tag === '390')
+  ok(`${tag} P2c Back returns to Issues`, backC > 0, { backs: backC, at: await path(p) })
+
+  /* d: the open issue's link */
+  const issueOpen = await openIssue(p, base)
+  const inIssue = `[data-testid=ui-dialog] ${TOPIC_LINK}, aside.issues-detail ${TOPIC_LINK}`
+  const hasD = issueOpen && await until(p, (sel) => !!document.querySelector(sel), inIssue)
+  await shot(p, `issue-open-topic-link-${tag}`)
+  if (hasD) await p.$eval(inIssue, (a) => a.click())
+  const landedD = await until(p, (t) => location.search.includes(`topic=${t}`), TASK)
+  ok(`${tag} P2d the open issue links to its topic`, Boolean(hasD && landedD), { issueOpen, hasD, at: await path(p) })
+  const backD = await backTo(p, (k) => location.search.includes(`issue=${k}`), KEY, tag === '390')
+  ok(`${tag} P2d Back returns to the issue`, backD > 0, { backs: backD, at: await path(p) })
+}
+
+/** a line typed into the composer of the open topic pane, sent on Enter */
+async function replyInTopic(p, text) {
+  const box = await p.evaluateHandle(() => {
+    const pane = document.querySelector('[data-test=topic-section]')
+    return (pane && pane.querySelector('textarea')) || document.querySelector('form.composer textarea')
+  })
+  const el = box.asElement()
+  if (!el) return false
+  await el.focus()
+  await p.keyboard.type(text)
+  await p.keyboard.press('Enter')
+  return true
+}
+
+const topicShows = (p, text) => until(p, (t) => {
+  const pane = document.querySelector('[data-test=topic-section]')
+  return !!pane && pane.innerText.includes(t)
+}, text)
+const issueShows = (p, text) => until(p, (t) => [...document.querySelectorAll('[data-test=issues-comment]')].some((c) => c.innerText.includes(t)), text)
+
+async function p3(browser, base, tag, errors) {
+  const issue = await page(browser, tag === '1440' ? 1440 : 390, errors)
+  const topic = await page(browser, tag === '1440' ? 1440 : 390, errors)
+  try {
+    const a = await openIssue(issue, base)
+    const b = await openTopic(topic, base)
+    ok(`${tag} P3 two pages: the issue in one, its topic in the other`, Boolean(a && b), { a, b, at: await path(issue) })
+    if (!a) await shot(issue, `debug-p3-issue-${tag}`)
+
+    const fromIssue = `issue comment ${tag} ${Date.now()}`
+    await issue.focus(INPUT)
+    await issue.type(INPUT, fromIssue)
+    await issue.keyboard.press('Enter')
+    const own = await issueShows(issue, fromIssue)
+    if (!own) await shot(issue, `debug-p3-comment-${tag}`)
+    ok(`${tag} P3 a comment in the issue shows live in the open topic`, own && await topicShows(topic, fromIssue), { own })
+
+    const fromTopic = `topic reply ${tag} ${Date.now()}`
+    const typed = await replyInTopic(topic, fromTopic)
+    ok(`${tag} P3 a reply in the topic shows live in the issue`, typed && await issueShows(issue, fromTopic), { typed })
+    await shot(topic, `issues-channel-live-topic-${tag}`)
+    await shot(issue, `issues-channel-live-issue-${tag}`)
+
+    /* an emoji on the reply, set in the issue, shows on the topic's card */
+    const reacted = await issue.evaluate((t) => {
+      const card = [...document.querySelectorAll('[data-test=issues-comment]')].find((c) => c.innerText.includes(t))
+      const btn = card && card.querySelector('[data-testid=msg-emoji-btn]')
+      if (!btn) return false
+      btn.click()
+      return true
+    }, fromTopic)
+    let picked = false
+    if (reacted) {
+      picked = await until(issue, () => !!document.querySelector('[data-testid=emoji-grid] button'), null, 3000)
+      if (picked) await issue.$eval('[data-testid=emoji-grid] button', (x) => x.click())
+    }
+    const chip = picked && await until(topic, (t) => {
+      const pane = document.querySelector('[data-test=topic-section]')
+      const card = pane && [...pane.querySelectorAll('article[data-msg-id]')].find((c) => c.innerText.includes(t))
+      return !!card && !!card.querySelector('[data-testid=msg-reaction]')
+    }, fromTopic)
+    ok(`${tag} P3 an emoji set in the issue shows live in the topic`, Boolean(chip), { reacted, picked })
+
+    /* a rename of the issue changes the topic's opening line */
+    const title = `renamed ${tag} ${Date.now()}`
+    const renamed = await issue.evaluate((t) => {
+      const el = document.querySelector('[data-test=issues-detail-title]')
+      if (!el) return false
+      el.focus()
+      el.value = t
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+      el.dispatchEvent(new Event('change', { bubbles: true }))
+      el.blur()
+      return true
+    }, title)
+    const opening = renamed && await until(topic, ([sel, t]) => {
+      const a = document.querySelector(sel)
+      return !!a && a.textContent.includes(t)
+    }, [`[data-test=topic-section] ${OPENING}`, title])
+    ok(`${tag} P3 a rename changes the topic's opening line live`, Boolean(opening), { renamed })
+  } finally {
+    await issue.close().catch(() => {})
+    await topic.close().catch(() => {})
+  }
+}
+
+async function p6(p, base, tag) {
+  await nav(p, `${base}/channel/issues`)
+  await until(p, () => !!document.querySelector('[data-test=feed-header-new-topic]'), null, NAV)
+  const clicked = await p.evaluate(() => {
+    const b = document.querySelector('[data-test=feed-header-new-topic]')
+    if (!b) return false
+    b.click()
+    return true
+  })
+  const form = clicked && await until(p, () => location.pathname.endsWith('/issues') && !!document.querySelector('[data-test=issues-newrow-title], [data-test=issues-detail-title]'))
+  ok(`${tag} P6 the #issues + opens the new-issue form`, Boolean(form), { clicked, at: await path(p) })
+}
+
+const server = await startServer()
+const browser = await launch()
+const errors = []
+try {
+  {
+    const w = await browser.newPage()
+    await w.goto(`${server.base}/issues`, { waitUntil: 'networkidle2', timeout: NAV }).catch(() => {})
+    await sleep(300)
+    await w.close()
+  }
+  for (const w of [1440, 390]) {
+    const tag = String(w)
+    console.log(`-- ${tag} px`)
+    const p = await page(browser, w, errors)
+    if (!process.env.E2E_ONLY_P3) {
+      await p1(p, server.base, tag)
+      await p2(p, server.base, tag)
+      await p6(p, server.base, tag)
+    }
+    await p.close()
+    await p3(browser, server.base, tag, errors)
+  }
+} catch (e) {
+  ok('harness', false, { error: String(e && e.stack || e).slice(0, 400) })
+} finally {
+  await browser.close().catch(() => {})
+  await server.stop()
+}
+ok('no page error', errors.length === 0, errors.slice(0, 3))
+const failed = results.filter((r) => !r.ok)
+console.log(`\n${results.length - failed.length}/${results.length} passed`)
+process.exit(failed.length ? 1 : 0)

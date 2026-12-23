@@ -45,7 +45,8 @@ const ISSUES_CHANNEL = 'issues'
 /**
  * A card a box may tick: a topic opener of a channel's topic list (the
  * lobby and general included), never a DM card (Q8 CHN), an `issues` card
- * (R1) or a reply. `listCard` is the feed's own say: a middle-pane topic
+ * (R1: an issue's topic is archived, moved or deleted with its issue, in
+ * Issues, also now that #issues is listed, SPL-9232) or a reply. `listCard` is the feed's own say: a middle-pane topic
  * list, not a thread.
  */
 export function selectableCard(msg: { task_id?: string | null, channel?: string | null, is_parent?: number | null } | null | undefined, listCard: boolean): boolean {

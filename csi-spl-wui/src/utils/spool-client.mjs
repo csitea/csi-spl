@@ -183,6 +183,8 @@ const LAZY_METHODS = [
   'sendMessage',
   'topicSelect',
   'multicastCheck',
+  /* SPL-9232: the mock's frames from the browser's other tabs */
+  'onMockLive',
 ]
 
 export async function sha256Hex(buf) {
@@ -404,6 +406,8 @@ function mockHolder(mock) {
       state.memberships = Object.create(null)
       state.openInvite = Object.create(null)
       state.agentMembers = Object.create(null)
+      /* SPL-9232: the #issues topics read the mock's issues */
+      state.issueBook = mk.issuesMock
       mk.state = state
     })
   }
@@ -732,7 +736,8 @@ function topicReads(mock, mk, conn, live, noteTopic) {
       /* spec 150 B3: the read carries the topic's priority (3 when nobody set it) */
       if (data && data.priority !== undefined) out.priority = noteTopic(id, data)
       else noteTopic(id, data)
-      return out
+      /* SPL-9232: an issue's topic opens with "<KEY> <title>", derived by the hub */
+      return data && data.opening && !after ? (await import('./issue-channel.mjs')).withReadOpening(out, data, order) : out
     },
     /**
      * specs/025 FR-006: the caller's role and permissions in the active
@@ -878,7 +883,7 @@ function feedReads(api, mock, mk) {
          inlines each topic's newest `limit` messages; a topic the answer
          carries no messages for is read on its own, as before. */
       const delta = changedSince && !before ? { since: changedSince, rx } : {}
-      const list = await api.listTopics({ limit: topics, before, perTopic: limit <= PER_TOPIC_MAX ? limit : 0, ...filter, ...delta })
+      const list = await api.listTopics({ limit: topics, before, perTopic: limit <= PER_TOPIC_MAX && channel !== 'issues' ? limit : 0, ...filter, ...delta })
       /* A topic is read newest first, so one with more messages than `limit`
          loses its opening line - and with it the middle card, because every
          later line may be is_parent 0. Its card is read on its own then

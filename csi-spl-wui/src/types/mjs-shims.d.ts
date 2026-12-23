@@ -82,6 +82,8 @@ declare module '~/utils/spool-client.mjs' {
     noteTopicPriority(taskId: string, priority: unknown): number | undefined
     /** spec 150 B7: fn(task_id, priority) on each kept value; returns the unsubscribe */
     onTopicPriority(fn: (taskId: string, priority: number) => void): () => void
+    /** SPL-9232: the mock's frames from the browser's other tabs, handed to the listener set of their kind (live: nothing) */
+    onMockLive(sets: Record<string, Set<(f: Record<string, unknown>) => void>>): Promise<void>
     /** spec 179 B6: the topic's pause as the last read, set or frame gave it; null = live, undefined = not seen */
     topicPauseOf(taskId: string): { by: string, at: string, reason: string } | null | undefined
     /** spec 179 B6: keep a pause from a hub answer or a `topic_paused` frame; one without `paused` is ignored */

@@ -5657,5 +5657,11 @@
     "success": "När det fungerade, säger terminalen att lådan är installerad och att {app} hämtade verktygen för {tool}. Om det misslyckas, klistra in samma rad igen; efter den tiden, skapa en ny rad.",
     "disconnect": "Koppla från",
     "failed": "Linjen kunde inte skapas. Försök igen."
+  },
+  "issues_channel": {
+    "open_issue": "Öppna ärendet {key}",
+    "topic_link": "Diskussion",
+    "topic_link_aria": "Öppna diskussionen om {key} i #issues",
+    "composer_new": "Skriv en rubrik för att öppna ett nytt ärende"
   }
 }

@@ -72,6 +72,14 @@ export interface SpoolMessage {
   /** dc6d5e3f: a channel line shown in the DM view of its agent (utils/dm-pointer.mjs). */
   pointer?: boolean
   /**
+   * SPL-9232 (spec 039): an #issues topic's opening line, "<KEY> <title>",
+   * derived from the issue at each read and never stored (utils/issue-channel.mjs):
+   * it links to the issue and takes no edit, reaction, file or move.
+   */
+  opening?: boolean
+  issue_key?: string
+  issue_title?: string
+  /**
    * Emoji added to this message (rdb 0037). Present on an opening message
    * (is_parent 1) and on a reply (is_parent 0). Empty when nobody has added one.
    */

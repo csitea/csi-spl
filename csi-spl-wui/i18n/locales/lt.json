@@ -5657,5 +5657,11 @@
     "success": "Kai tai suveikė, terminalas praneša, kad dėžutė įdėta ir kad {app} gavo {tool} įrankius. Jei nepavyksta, įklijuokite tą pačią eilutę dar kartą; po to parašykite naują eilutę.",
     "disconnect": "Atjungti",
     "failed": "Nepavyko užmegzti linijos. Bandykite dar kartą."
+  },
+  "issues_channel": {
+    "open_issue": "Atidaryti problemą {key}",
+    "topic_link": "Aptarimas",
+    "topic_link_aria": "Atidaryti {key} aptarimą kanale #issues",
+    "composer_new": "Įveskite pavadinimą, kad atidarytumėte naują problemą"
   }
 }

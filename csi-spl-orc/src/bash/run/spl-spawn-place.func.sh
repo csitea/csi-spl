@@ -31,7 +31,15 @@
 # @description      lane's box written since the launch and shorter than the
 # @description      floor (the owner's wait between spawns, SPL-8696) is the
 # @description      floor (SPL-8828). No room: it stays
-# @description      queued, one INFO line says why
+# @description      queued, one INFO line says why. THE GAP SKIP (SPL-9093;
+# @description      owner HUM-10, polls 3f3c2b53 = B, msg d05420ec, and
+# @description      bd638d0e = A, msg 942d1a7f): when the row the band takes
+# @description      next is at priority 1 (ci counts as 1) or a review, land or
+# @description      takeover row, neither the floor nor the ceiling holds it on
+# @description      a box whose CPU idle, read again since the last start, is
+# @description      SPAWN_PLACE_GAP_SKIP_IDLE_PCT (50) % or more; the other
+# @description      room rules, the pick order and one placement per tick stay
+# @description      (spl-spawn-place-gap-skip.func.sh)
 # @description   0b. WORK GROUPS (SPL-2370) - each group (do_spl_spawn_group_put)
 # @description      with fewer than its width N of rows in flight (queued,
 # @description      placing or running) gets its next waiting rows into this
@@ -332,6 +340,8 @@
 # @param SPAWN_PLACE_HOME_MIN (optional) - minutes a row queued from this box waits in line before this box, not holding the orch role, places it (the holder's first), default 10
 # @param SPAWN_PLACE_P1_RECHECK_MIN (optional) - minutes after which a home placer with no priority-1 hold of its own reads the hub again for a stale "held: waiting on" reason of its rows (SPL-8402), default 15
 # @param SPAWN_PLACE_GAP_FLOOR_MIN (optional) - minutes between two placements at least, when the placed lane shows progress, default 3; a shorter cordon on the placed lane's box written since the launch takes its place (SPL-8828)
+# @param SPAWN_PLACE_GAP_SKIP_IDLE_PCT (optional) - the CPU idle % of the picked box from which a priority 1, review, land or takeover row skips the gap (SPL-9093), overrides cnf env.box.fleet_load.gap_skip_idle_pct, default 50; 0 = no skip
+# @param SPAWN_PLACE_GAP_READ_S (optional) - seconds this box's idle is measured over at least before a gap skip, default 20
 # @param TOKEN_BURN_STATE_DIR (optional) - the token burn collector's state dir, whose buckets.tsv shows a lane's progress on this box, default <SPL_VAR_APP_DIR>/token-burn (spl_token_burn_state_dir)
 # @param SPAWN_PLACE_ARCHIVED_CMD (optional, tests) - gets a topic id, prints the hub's `lane --archived --topic` answer
 # @param SPAWN_PLACE_PAUSED_CMD (optional, tests) - gets a topic id, prints the hub's `lane --paused --topic` answer (spec 179)
@@ -370,6 +380,8 @@ declare -F spl_spawn_place_work_window_hold >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-work-windows.func.sh"
 declare -F spl_spawn_brief_missing_warn >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-brief-missing.func.sh"
+declare -F spl_spawn_place_gap_skip >/dev/null ||
+  source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-gap-skip.func.sh"
 
 do_spl_spawn_place() {
   spl_asks_init || return 1
@@ -509,6 +521,11 @@ spl_spawn_place_tick() {  # HOLDER [home]
   head="$(jq -c '.[0] // empty' <<<"$rows")"
   [[ -n "$head" ]] || { do_log "INFO the spawn queue is empty, or holds only asks for the holder while one is with it, or only asks the priority barrier holds"; return 0; }
   if why="$(spl_spawn_place_no_room)"; then
+    if spl_spawn_place_gap_skip "$head" "$rows" "$why"; then  # SPL-9093: this row only, the others wait the gap
+      spl_spawn_place_room_wait "" ""
+      spl_spawn_place_take_next "$holder" "$SPAWN_PLACE_GAP_PICK" "[$SPAWN_PLACE_GAP_PICK]"
+      return 0
+    fi
     spl_spawn_place_room_wait "$(jq -r '.ask_id' <<<"$head")" "$why"
     spl_spawn_place_seat_take "$holder" "$rows" "$why" && return 0
     [[ -z "$home" ]] && spl_spawn_place_preempt_take "$holder" "$head" "$rows" "$why" && return 0
@@ -1086,15 +1103,25 @@ spl_spawn_place_lander() {  # ROWS
 #            do_spl_review_split's two seats), is a standing reviewer seat
 #            (hand-<box>-review-standing), or holds -panel-seat (the caller
 #            then asks spl_spawn_place_seat_slug, the panel pattern's home);
-#   takerow: a takeover lane, its slug ends -takeover-r<N>;
+#   takerow: a takeover lane, its slug ends -takeover, then an optional
+#            -r<N> (-takeover, -r3-takeover, -takeover-r2; SPL-9093: 9 of the
+#            26 takeover briefs of one box ended in a bare -takeover);
 #   revrow:  any of the three.
 # The slug is the placement's part after "<vendor>:".
 spl_spawn_place_review_row_jq() {
   printf '%s' 'def rslug: (.placement // "") | sub("^[^:]*:"; "");
     def landrow: ._d == true or (rslug | test("-land[0-9]*(-r[0-9]+)?(-[0-9a-f]{7,40})?$"));
     def seatrow: rslug | test("(-reviewer|-r7)$|^hand-[A-Za-z0-9._-]+-review-standing$|-panel-seat");
-    def takerow: rslug | test("-takeover-r[0-9]+$");
+    def takerow: rslug | test("-takeover(-r[0-9]+)?$");
     def revrow: landrow or seatrow or takerow;'
+}
+
+# 0 when the revrow ROW is one: a -panel-seat slug that is no land or takeover
+# row only when spl_spawn_place_seat_slug calls it a panel seat.
+spl_spawn_place_review_row_ok() {  # ROW
+  [[ "$(jq -r '.placement // ""' <<<"$1")" != *-panel-seat* ]] ||
+    jq -e "$(spl_spawn_place_review_row_jq)"'landrow or takerow' >/dev/null <<<"$1" ||
+    spl_spawn_place_seat_slug "$(jq -r '.placement // ""' <<<"$1")"
 }
 
 # 3b. REVIEW ROWS FIRST (SPL-8926): the first queued launchable row of ROWS
@@ -1118,9 +1145,7 @@ spl_spawn_place_review_row_pick() {  # HEAD ROWS
   local r
   while IFS= read -r r; do
     [[ -n "$r" ]] || continue
-    [[ "$(jq -r '.placement // ""' <<<"$r")" != *-panel-seat* ]] ||
-      jq -e "$(spl_spawn_place_review_row_jq)"'landrow or takerow' >/dev/null <<<"$r" ||
-      spl_spawn_place_seat_slug "$(jq -r '.placement // ""' <<<"$r")" || continue
+    spl_spawn_place_review_row_ok "$r" || continue
     printf '%s' "$r"; return 0
   done < <(jq -c --argjson hp "$(jq "$(spl_spawn_place_prio_jq) eprio" <<<"$1")" "$(spl_spawn_place_prio_jq) $(spl_spawn_place_review_row_jq)"'
     [.[] | select(.state == "queued" and ._l != false and revrow)
@@ -1585,6 +1610,8 @@ spl_spawn_place_preempt() {  # HEAD WHY [HOLDER]
 # lane too (SPL-8608), so do_spl_spawn_place_gap_report splits every gap
 # minute by the box the lane went to. The floor follows the placed lane's box
 # cordon when that is shorter (SPL-8828, spl_spawn_place_cordon_floor).
+# A priority 1, review, land or takeover row may pass it on an idle box
+# (SPL-9093, spl_spawn_place_gap_skip).
 spl_spawn_place_gap_hold() {
   local d last now agent="" ceil=$(( ${SPAWN_PLACE_GAP_MIN:-10} * 60 )) floor=$(( ${SPAWN_PLACE_GAP_FLOOR_MIN:-3} * 60 ))
   local fmin="${SPAWN_PLACE_GAP_FLOOR_MIN:-3}" fwhy="" cmin
@@ -3375,6 +3402,7 @@ spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN] [TRIED]
   if (( rc == 0 )) && [[ -n "$agent" ]]; then
     [[ "$agent" == *@* ]] || agent="$agent@$ASKS_BOX"
     printf '%s\n' "$agent" >"$(spool_asks_dir)/.place.agent"
+    spl_spawn_place_gap_arm
     spl_spawn_place_wait "$id" ""; spl_spawn_place_dark_clear "${6:-}"
     spl_spawn_placed_close "$id" "$holder" "$agent"
     declare -F spl_review_notify_placed >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-review-notify.func.sh"

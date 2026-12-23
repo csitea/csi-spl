@@ -2132,6 +2132,47 @@ slot, orc-features with the lock busy holds no slot, with it free waits no
 second time; RED on origin/master 90355be0b9: "the run took 2 tickets" in
 cases 1 and 7).
 
+## 4h. Priority 1, review, land and takeover rows skip the gap on an idle box (SPL-9093)
+
+Owner HUM-10, t1 159bec58: poll 3f3c2b53 answer B (msg d05420ec), priority 1
+rows; widened 2026-12-23 12:01Z by poll bd638d0e answer A (msg 942d1a7f):
+"Widen SPL-9093 to review, land and takeover rows on a box with 50 % idle or
+more, and staff it next". The findings behind the polls, not re-measured
+here: SPL-9088 (n = 1 queue read), 3 priority 1 rows not started while two
+boxes were 50 to 65 % idle; SPL-9213, 24 review, land and takeover rows
+waiting (the oldest 15.6 h) on a box 93 % idle, median gap between its starts
+4 min.
+
+The rule (`spl_spawn_place_gap_skip`,
+`csi-spl-orc/src/bash/run/spl-spawn-place-gap-skip.func.sh`, called by
+`spl_spawn_place_tick` on a gap hold): the row the band takes next starts
+without waiting the floor or the ceiling when
+
+- it is at effective priority 1 (a ci row counts as 1) or a review, land or
+  takeover row by the band's own slug rule (spec 157 section 4.5). A takeover
+  slug may now end in a bare `-takeover` too, for the pick order as well;
+- the box it goes to (the box a hold set, else its pin, else the load pick) is
+  at least `env.box.fleet_load.gap_skip_idle_pct` % idle (50; 0 = no skip;
+  `SPAWN_PLACE_GAP_SKIP_IDLE_PCT` overrides);
+- **the burst guard**: that idle was read after the last launch ended, so rows
+  that wait together never start on one stale reading. The placing box reads
+  itself live (the box-stats collector, the busy share since that launch or
+  the last tick, over at least 20 s). Another box is read from its latest
+  `box_stats` sample on the hub, one per 5 min: there the skip helps only when
+  a sample came in since the launch, else the gap of sections 4c and 4d holds;
+- the last launch named its lane (a failed launch is not retried every tick).
+
+Unchanged: the window ceiling, the load pick and its cordons, the pins, one
+placement per tick, and the pick order: a flagged, dragged or blocker author
+row the band takes first still waits the gap, and the rows behind it with it.
+A row the launcher then holds is not replaced by another row in the same gap.
+The log line is `INFO gap skip: ask <ask8> ...`.
+
+Test: `orc/tests/spl-spawn-place-gap-skip.tst.sh` (RED with origin/master's
+placer: 19 of 33, "the last placement started under 3 min ago (the floor)";
+controls: 40 % and 49.9 % idle, an ordinary P2 author row, near slugs, a
+stale reading, five waiting rows on one sample -> one start).
+
 ## 5. Open points for the panel and the owner
 
 1. F2's rc 2 (57 holds a week on one box, a reviewer of the author's vendor)

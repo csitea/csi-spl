@@ -420,6 +420,10 @@ makes local timeouts meaningless as evidence: on 2026-10-11 one box ran at
 load 125 on 16 cores with 91% pressure, and a lane saw a fake navigation
 timeout. Pin `SPAWN_BOX=<box>`, with the reason in the report, only when the
 picker would choose the starved box, or when the owner orders a box.
+A queued row's box is its hand pin: the `SPAWN_PLACE` slug
+`hand-<box>-<slug>` (or `<box>hand-<slug>`); the queue stores no `SPAWN_BOX`,
+so `do_spl_spawn_enqueue` refuses a `SPAWN_BOX` that its slug does not pin
+(SPL-9234).
 
 - **Lane map check:** A seat with no recorded files (read-only, not a git repo) makes every `lane-map.sh --check` exit 4. Recording a non-repo path clears this.
 

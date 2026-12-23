@@ -5,6 +5,13 @@
 #          The preamble (fake hub, placer sandbox) and the helper
 #          definitions of the sections before it are copied from
 #          spl-spawn-queue.tst.sh; the cases themselves are unchanged.
+#          SPL-9234, added after the split: SPAWN_BOX the slug does not pin
+#          (another box, the head of a dashed pinned id, no pin, no
+#          SPAWN_PLACE) is refused at enqueue: one FATAL line naming both
+#          boxes and hand-<box>-<slug>, nothing queued, the brief unchanged
+#          (RED on origin/master fa841e1e1e: SPAWN_BOX was never read, each
+#          queued OK); CONTROLS: SPAWN_BOX equal to the dashed pin and
+#          SPAWN_BOX=local on this box's pin queue; unset is case P4.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -340,6 +347,33 @@ out="$(on pc do_spl_spawn_enqueue ASK_ID="$P5" SPAWN_CLASS=bug SPAWN_PLACE=claud
   pass "SPL-7944: a pin to no known box (hand-nobox-) is refused at enqueue, one line naming the known boxes, nothing queued" ||
   fail "unknown pin: rc=$rc $out | $(hubrow "$P5")"
 HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$P5" --by c-001@box-desk --reason "refused: no known box" >/dev/null 2>&1
+# SPL-9234: SPAWN_BOX must be the box the slug pins (spl_spawn_place_pin_r)
+B9234="$(sha256sum <"$T/briefs/qto-gap.md")"; n9234=0
+for c in "sat|claude:hand-lab-deb-box-qto-gap|pins lab-deb-box;|claude:hand-sat-qto-gap" \
+         "lab|claude:hand-lab-deb-box-qto-gap|pins lab-deb-box;|claude:hand-lab-qto-gap" \
+         "sat|claude:qto-gap|pins none;|claude:hand-sat-qto-gap" \
+         "local|claude:hand-sat-qto-gap|pins sat;|claude:hand-box-desk-qto-gap" \
+         "sat||no SPAWN_PLACE slug pins it|<vendor>:hand-sat-<slug>"; do
+  IFS='|' read -r want place why fix <<<"$c"; n9234=$((n9234 + 1))
+  Q="e${n9234}e${n9234}e${n9234}e${n9234}-0000-4000-8000-000000009234"
+  put "$Q" c-002@box-desk "dispatch-9234-$n9234" "SPAWN REQUEST with SPAWN_BOX=$want"
+  out="$(on pc do_spl_spawn_enqueue ASK_ID="$Q" SPAWN_CLASS=bug SPAWN_BOX="$want" ${place:+SPAWN_PLACE="$place"} 2>&1)"; rc=$?
+  [[ $rc != 0 && "$(jq -r .state <<<"$(hubrow "$Q")")" == open && "$(grep -c FATAL <<<"$out")" == 1 && "$(sha256sum <"$T/briefs/qto-gap.md")" == "$B9234" ]] &&
+    grep -F "FATAL ask ${Q:0:8} not queued: SPAWN_BOX=" <<<"$out" | grep -F "$why" | grep -F "$fix" >/dev/null &&
+    pass "SPL-9234: SPAWN_BOX=$want with SPAWN_PLACE=${place:-unset} is refused at enqueue: one FATAL line ($why, $fix), nothing queued, the brief unchanged" ||
+    fail "SPL-9234 refusal $want ${place:-unset}: rc=$rc $out | $(hubrow "$Q")"
+  HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$Q" --by c-001@box-desk --reason "refused: SPAWN_BOX" >/dev/null 2>&1
+done
+for c in "lab-deb-box|claude:hand-lab-deb-box-qto-gap" "local|claude:hand-box-desk-qto-gap"; do
+  IFS='|' read -r want place <<<"$c"; n9234=$((n9234 + 1))
+  Q="e${n9234}e${n9234}e${n9234}e${n9234}-0000-4000-8000-000000009234"
+  put "$Q" c-002@box-desk "dispatch-9234-$n9234" "SPAWN REQUEST with SPAWN_BOX=$want"
+  out="$(on pc do_spl_spawn_enqueue ASK_ID="$Q" SPAWN_CLASS=bug SPAWN_BOX="$want" SPAWN_PLACE="$place" 2>&1)"; rc=$?
+  [[ $rc == 0 && "$(jq -r .state <<<"$(hubrow "$Q")")" == queued ]] && ! grep -q FATAL <<<"$out" &&
+    pass "SPL-9234: CONTROL SPAWN_BOX=$want with its own pin $place is queued as before" ||
+    fail "SPL-9234 match $want $place: rc=$rc $out | $(hubrow "$Q")"
+  HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$Q" --by c-001@box-desk --reason "placed: c-499@box-desk" >/dev/null 2>&1
+done
 
 # 12b. SPL-4009: a row pinned to a full box blocks nothing -----------------------
 # The head pinned to sat past its overflow mark leaves this tick's line: the

@@ -67,6 +67,14 @@
 # @description A SPAWN_PLACE hand pin (hand-<box>-<slug>, <box>hand-<slug>) that
 # @description names no known box is refused (one FATAL line naming the known
 # @description boxes, nothing queued; SPL-7944, spl_spawn_place_pin_unknown).
+# @description SPAWN_BOX names the box a SPAWN_PLACE row must start on, and the
+# @description queue keeps no box of its own: the placer reads a row's box only
+# @description from its slug's hand pin (spl_spawn_place_pin_r). So SPAWN_BOX
+# @description set with a slug that pins another box or none, or with no
+# @description SPAWN_PLACE, is refused (one FATAL line naming the box asked for,
+# @description the box the slug pins or none, and the slug that pins it,
+# @description hand-<box>-<slug>; nothing queued, no brief changed; SPL-9234).
+# @description SPAWN_BOX equal to the slug's pin, or unset: as before.
 # @description A docs lane on a key it does not own shares it (SPL-6167): a
 # @description SPAWN_PLACE brief of kind specs_and_docs with an `Issue: <KEY>`
 # @description line and no `Issue-Role:` line gets `Issue-Role: shared`
@@ -109,6 +117,7 @@
 # @param SPAWN_BYPASS (optional) - the owner message id (a UUID) that explicitly asked for this feature outside the bands; ONLY on the owner's ask, recorded and listed by do_spl_spawn_share. The owner's review-seat GO (SPL_SPAWN_REVIEW_SEAT_GO) also takes a review seat of class refactor or bug (SPL-3349), queued as a feature + bypass, the hub's one flag ahead of the bands (SPL-5638); unset on a review seat (a SPAWN_PLACE slug ending in -reviewer, or a -panel-seat panel seat since SPL-6834; no SPAWN_URGENT) it IS that GO (SPL-3762)
 # @param ASK_ID (required) - the ask id, or its first 8 hex digits (do_spl_asks_open prints them)
 # @param SPAWN_PLACE (optional) - <vendor>:<slug>: the placer launches it itself, `spawn-window.sh <vendor> auto <workdir> <brief> <slug>`, with the brief file <slug>.md under SPAWN_PLACE_BRIEF_DIR on the orch box. Unset: the placer hands it to the orchestrator when it is next
+# @param SPAWN_BOX (optional) - the box the row must start on (local = this box): only checked, never stored; it must be the box SPAWN_PLACE's hand pin names (hand-<box>-<slug> or <box>hand-<slug>), else the ask is refused (SPL-9234); unset (the default): the slug alone decides
 # @param SPAWN_KIND (optional) - the lane's task kind (spec 115); unset reads the "Kind:" of the brief <slug>.md. A mistral placement of any kind but specs_and_docs or i18n is refused (owner HUM-10, t1 b61851fb, msg 91bf8278: mistral does docs and reviews only) while cnf env.box.agent_split.mistral_coding_allowed is not true; a mistral placement of a review seat (Kind: review, reviews or code_review, or a -reviewer, -review or panel-seat slug) is refused while env.box.agent_split.mistral_review_allowed is not true (owner HUM-10, t1 91992830, msgs 65a45673 and 591ca574)
 # @param ASK_DISCUSSION (optional) - the owner topic the ask works for, a lowercase UUID (spec 150 row B10b): the queue ranks by its priority. The hub fills it while the ask has none, never overwrites; unset, the hub's resolve of a topic dispatch-<topic8> stands
 # @param SPAWN_PARENT_LANE (optional) - the agent id (<ID> or <ID>@<box>) of the live lane this is a helper of (spec 153 3.22.9, row Q9): needs SPAWN_PLACE; the parent's priority (its issue's, 1..5) allows cnf env.box.prio_helpers helpers at once (queued or live, counted by the `Parent-Lane:` line of their briefs); at the allowance the ask is refused (one FATAL line, nothing queued), under it the brief gets `Parent-Lane: <ID>` and the ask the parent's discussion
@@ -144,6 +153,7 @@ do_spl_spawn_enqueue() {
   spl_asks_discussion_ok || return 1
   by="$(spl_asks_by)" || return 1
   id="$(spl_spawn_q_resolve)" || return 1
+  spl_spawn_q_box_pin_ok "$id" || return 1  # SPL-9234: before any write
   # before the archive read: a helper takes its parent's discussion (spec 153 3.22.9)
   spl_spawn_q_parent "$id" || return 1
   spl_spawn_q_takeover "$id" || return 1
@@ -162,6 +172,30 @@ do_spl_spawn_enqueue() {
     SPAWN_ENQUEUE_TOLD=0
     do_log "WARN ask ${id:0:8} is queued but its sender was not told"
   fi
+}
+
+# SPL-9234: SPAWN_BOX is no field of the queue: the placer starts a row on
+# the box its SPAWN_PLACE slug's hand pin names (spl_spawn_place_pin_r, the
+# one parse, so a box id with dashes reads whole) or, unpinned, on the box
+# its pick chooses. An enqueue with SPAWN_BOX=deb and a hand-sat- slug said
+# OK and the row stayed pinned to sat (row 4a354216, 2026-12-23). So a
+# SPAWN_BOX the slug does not pin is refused here, before anything is
+# written: one FATAL line with the box asked for, the box the slug pins (or
+# none) and the slug that would pin it. local is this box (ASKS_BOX).
+spl_spawn_q_box_pin_ok() {  # ID
+  [[ -n "${SPAWN_BOX:-}" ]] || return 0
+  local want="$SPAWN_BOX" place="${SPAWN_PLACE:-}" pin bare
+  [[ "$want" != local || -z "${ASKS_BOX:-}" ]] || want="$ASKS_BOX"
+  if [[ -z "$place" ]]; then
+    do_log "FATAL ask ${1:0:8} not queued: SPAWN_BOX=$want is never stored on the row and no SPAWN_PLACE slug pins it: queue it as SPAWN_PLACE=<vendor>:hand-$want-<slug> (SPL-9234)" >&2
+    return 1
+  fi
+  declare -F spl_spawn_place_pin_r >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-place.func.sh"
+  SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" SPAWN_PLACE_ONLY_BOX="" spl_spawn_place_pin_r "${place#*:}"
+  pin="$REPLY" bare="$PIN_SLUG"
+  [[ "$pin" != "$want" ]] || return 0
+  do_log "FATAL ask ${1:0:8} not queued: SPAWN_BOX=$want, but SPAWN_PLACE=$place pins ${pin:-none}; the placer takes the box from the slug only, so pin it as SPAWN_PLACE=${place%%:*}:hand-$want-$bare (SPL-9234)" >&2
+  return 1
 }
 
 # SPL-8307: SPAWN_TAKEOVER_OF=<ID>[@<box>] records which lane a takeover

@@ -38,6 +38,7 @@ var IssueAttrLines = []string{
 	"Scope & Non-Goals",   // SPL-8204; for a bug: reproduction, expected vs actual
 	"Acceptance Criteria", // SPL-8205; what must be true for the issue to be done
 	"Traceability anchor", // SPL-8206; its epic, spec and discussion
+	"Type & Priority",     // SPL-8207; Feature, Bug or Chore, then its priority
 }
 
 // issueAttrCheck looks at a create beyond its lines: the field to name in
@@ -48,6 +49,7 @@ type issueAttrCheck func(q issueRequest, desc string) string
 var issueAttrChecks = []issueAttrCheck{
 	issueAnchorEpic,       // SPL-8206
 	issueAnchorDiscussion, // SPL-8206
+	issueTypePriority,     // SPL-8207
 }
 
 // issueAnchorEpic: the anchor is real only with a parent (parent_number):
@@ -79,6 +81,21 @@ func issueAnchorDiscussion(q issueRequest, desc string) string {
 		}
 	}
 	return "discussions"
+}
+
+// issueTypePrioRe is a whole Type & Priority value: Feature, Bug or Chore in
+// any case, then optionally the priority 1..5 (`, prio 2`, `, 2`), then
+// optionally a note in parentheses.
+var issueTypePrioRe = regexp.MustCompile(`(?i)^(?:feature|bug|chore)(?:(?:[ \t]*,[ \t]*|[ \t]+)(?:prio[ \t]+)?[1-5])?(?:[ \t]*\(.*\))?$`)
+
+// issueTypePriority names the line when its value is no known type or its
+// priority is not 1..5. A missing line is named by the line check, and the
+// priority field itself is ranged by the store.
+func issueTypePriority(_ issueRequest, desc string) string {
+	if v, ok := IssueAttrValue(desc, "Type & Priority"); ok && !issueTypePrioRe.MatchString(v) {
+		return "Type & Priority (Feature, Bug or Chore, prio 1..5)"
+	}
+	return ""
 }
 
 // The switch of Options.IssueAttrs.

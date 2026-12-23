@@ -34,7 +34,9 @@
 # @description     brief's own line, LANE_ISSUE_ACCEPTANCE, or the brief's
 # @description     tests, a bug's reproduction showing the expected result;
 # @description     SPL-8206: `Traceability anchor:` from the brief's own line,
-# @description     LANE_ISSUE_ANCHOR, or its epic, spec and discussion);
+# @description     LANE_ISSUE_ANCHOR, or its epic, spec and discussion;
+# @description     SPL-8207: `Type & Priority:` from the brief's own line,
+# @description     LANE_ISSUE_TYPE_PRIO, or its class and priority);
 # @description     the hub will refuse a new issue without them (step 2).
 # @description     A brief line `Kind: answer` (or LANE_ISSUE_ANSWER=1) labels
 # @description     a filed issue `answer`: an evaluation or an answer to the owner.
@@ -161,6 +163,7 @@
 # @param LANE_ISSUE_SCOPE (optional) - the issue's `Scope & Non-Goals:` value (SPL-8204; a bug: its reproduction and expected vs actual); default the brief's own line, else a pointer to the brief's scope (place) or the discussion's decision (discussion)
 # @param LANE_ISSUE_ACCEPTANCE (optional) - the issue's `Acceptance Criteria:` value (SPL-8205; what must be true for it to be done); default the brief's own line, else a pointer to the brief's tests (place) or the discussion's decision (discussion)
 # @param LANE_ISSUE_ANCHOR (optional) - the issue's `Traceability anchor:` value (SPL-8206); default the brief's own line, else the epic, the spec and the discussion the issue is filed under
+# @param LANE_ISSUE_TYPE_PRIO (optional) - the issue's `Type & Priority:` value (SPL-8207), e.g. `Bug, prio 2`; default the brief's own line, else its class and priority (spl_lane_issue_type_prio)
 # @param LANE_ISSUE_STATUS (optional, end) - diss (default) | onhold (alias paused) | blocked | done (landed in another repo, or applied)
 # @param LANE_ISSUE_REASON (needed, end and drop; optional with done) - why the lane ends without landing, or why its queued row was dropped
 # @param LANE_LANDED_REPO (needed, end done in another repo) - the repo's cnf name, e.g. csi-rel or dvn-web
@@ -618,7 +621,7 @@ print(r.get("key", "") + "\t" + (ds[0] if ds else ""))' 2>/dev/null)" || rc=$?
 # expected vs actual are). SPL-8205: Acceptance Criteria (a bug's brief:
 # its reproduction shows the expected result). SPL-8206: Traceability anchor
 # (SLI_EPIC and SLI_SPEC as spl_lane_issue_guard set them; a workspace issue
-# may have neither). SPL-8207 adds its line here, one spl_lane_issue_attr call.
+# may have neither). SPL-8207: Type & Priority (spl_lane_issue_type_prio).
 spl_lane_issue_attrs() {
   local brief="$1" topic="$2" title="$3" link="none" why scope accept src anchor
   [[ "$topic" =~ ^[0-9a-f]{8}(-[0-9a-f-]{27})?$ ]] && link="$TENANT_ID /t/$topic"
@@ -641,7 +644,28 @@ spl_lane_issue_attrs() {
   spl_lane_issue_attr "$brief" 'Acceptance Criteria' "${LANE_ISSUE_ACCEPTANCE:-}" "$accept"
   anchor="${SLI_EPIC:+epic $SLI_EPIC, }${SLI_SPEC:+spec $SLI_SPEC, }discussion $link"
   spl_lane_issue_attr "$brief" 'Traceability anchor' "${LANE_ISSUE_ANCHOR:-}" "$anchor"
+  spl_lane_issue_attr "$brief" 'Type & Priority' "${LANE_ISSUE_TYPE_PRIO:-}" "$(spl_lane_issue_type_prio "$brief")"
   printf '\n'
+}
+
+# spl_lane_issue_type_prio BRIEF -> `<Feature|Bug|Chore>, prio <N>` (SPL-8207):
+# Bug for a Class: bug or alert brief, Chore for refactor, ci or an answer,
+# else Feature. N is the brief's `Priority:` for a queued row (SLI_ROW, the
+# op that sends it to the hub); every other op names no priority, so N is the
+# class default the hub takes (hub/issue_prio_default.go), and the value says
+# that a priority set on the discussion wins over it.
+spl_lane_issue_type_prio() {
+  local type=Feature prio=5 own=""
+  case "$(spl_lane_issue_class "$1")" in
+    bug) type=Bug prio=2 ;;
+    alert) type=Bug prio=1 ;;
+    refactor) type=Chore prio=2 ;;
+    *) if [[ "${LANE_ISSUE_ANSWER:-0}" == 1 ]] ||
+         { [[ -r "$1" ]] && grep -qiE '^(Kind:[[:space:]]*answer|Class:[[:space:]]*ci)[[:space:]]*$' "$1"; }; then type=Chore; fi ;;
+  esac
+  [[ -z "${SLI_ROW:-}" || ! -r "$1" ]] || own="$(grep -m1 -oE '^Priority:[[:space:]]*[1-5]([^0-9]|$)' "$1" | grep -oE '[1-5]' | sed -n 1p)"
+  if [[ -n "$own" ]]; then printf '%s, prio %s' "$type" "$own"; return 0; fi
+  printf '%s, prio %s (the default; a priority set on the discussion wins)' "$type" "$prio"
 }
 
 # spl_lane_issue_attr BRIEF NAME OVERRIDE DERIVED: one `NAME: value` line,

@@ -168,6 +168,39 @@ func TestIssueRequiredAttrsAnchor(t *testing.T) {
 	}
 }
 
+// SPL-8207: the live list carries Type & Priority last, and the live check
+// names a value that is no Feature, Bug or Chore, or a priority out of 1..5.
+func TestIssueRequiredAttrsTypePriority(t *testing.T) {
+	const name = "Type & Priority"
+	if len(IssueAttrLines) < 5 || IssueAttrLines[4] != name {
+		t.Fatalf("IssueAttrLines[4] must be %s: %q", name, IssueAttrLines)
+	}
+	const bad = name + " (Feature, Bug or Chore, prio 1..5)"
+	for v, want := range map[string]string{
+		"Feature, prio 2": "", "Bug, prio 1": "", "chore, prio 5": "", "BUG": "", "Bug, 2": "", "Bug prio 2": "", "Bug, prio 2\r": "",
+		"Feature, prio 5 (the default; a priority set on the discussion wins)": "",
+		"": name, " ": name,
+		"Other": bad, "Other, prio 2": bad, "Bugfix, prio 2": bad, "Bug-fix": bad, "A Bug": bad, "prio 2": bad, "Feature|Bug": bad,
+		"Bug, prio 0": bad, "Bug, prio 6": bad, "Bug, prio 12": bad, "Bug, prio": bad, "Bug, prio 2 or so": bad, "Bug2": bad,
+		IssueAttrDefault: bad, // the hub's own default, never an answer a create may give
+	} {
+		q := issueRequest{Title: sp("t"), Description: sp(name + ": " + v + "\nnext line\n")}
+		if got := strings.Join(missingIssueAttrs(q, IssueAttrLines[4:5], []issueAttrCheck{issueTypePriority}), "|"); got != want {
+			t.Errorf("%q: missing %q, want %q", v, got, want)
+		}
+	}
+	// The whole live rule: the reference passes, and a wrong type is refused at the check the doors will call.
+	s := &Server{o: Options{IssueAttrs: IssueAttrsRequired}}
+	q := issueRequest{Title: sp("t"), Description: sp(ctxDesc), Epic: sp("SPL-2383")}
+	if ie := s.checkIssueAttrs(context.Background(), "t1", q); ie != nil {
+		t.Errorf("the reference is refused: %v", ie)
+	}
+	q.Description = sp(strings.Replace(ctxDesc, "feature, prio 2", "Other, prio 2", 1))
+	if ie := s.checkIssueAttrs(context.Background(), "t1", q); ie == nil || !strings.Contains(ie.detail, "missing: "+bad+".") {
+		t.Errorf("type Other: %v", ie)
+	}
+}
+
 // The shared check the other attribute lanes plug into: every line and every
 // check that fails is named, in order, in one list.
 func TestMissingIssueAttrsSeam(t *testing.T) {

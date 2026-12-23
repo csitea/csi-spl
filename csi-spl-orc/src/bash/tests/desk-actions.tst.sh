@@ -808,6 +808,11 @@ es_create ISSUE_EPIC=SPL-1 ISSUE_DESCRIPTION="$SPEC_LINE" ISSUE_CONTEXT='the rel
 es_create ISSUE_EPIC=SPL-1 ISSUE_DESCRIPTION="$SPEC_LINE" ISSUE_ACCEPTANCE='the relay works' ISSUE_ANCHOR=$'epic SPL-1,\nits topic'
 [[ "$(cat "$T/issue.log")" == *"|$SPEC_LINE"$'\n\nAcceptance Criteria: the relay works\nTraceability anchor: epic SPL-1, its topic\n|'* ]] &&
   pass "ISSUE_ANCHOR: appended as the Traceability anchor line after Acceptance Criteria (SPL-8206)" || fail "anchor desc: $(cat "$T/issue.log")"
+# SPL-8207: ISSUE_TYPE_PRIO is appended as the `Type & Priority:` line, last,
+# and sends no --priority. RED with its pair removed from spl_issue_attrs_append.
+es_create ISSUE_EPIC=SPL-1 ISSUE_DESCRIPTION="$SPEC_LINE" ISSUE_ANCHOR='epic SPL-1' ISSUE_TYPE_PRIO=$'Bug,\nprio 2'
+[[ "$(cat "$T/issue.log")" == *"|$SPEC_LINE"$'\n\nTraceability anchor: epic SPL-1\nType & Priority: Bug, prio 2\n|'* ]] && ! grep -q -- '--priority' "$T/issue.log" &&
+  pass "ISSUE_TYPE_PRIO: appended as the Type & Priority line after Traceability anchor (SPL-8207)" || fail "type desc: $(cat "$T/issue.log")"
 # A workspace of the box map (its own repo, workspace-repo.inc.sh): the epic
 # is still needed, no csi-spl spec.
 printf 'acme\tdev\tacme-site\t/srv/acme\t-\thttps://site.example.com\tCLE-00\tbox-desk\n' >"$T/ws-map.tsv"

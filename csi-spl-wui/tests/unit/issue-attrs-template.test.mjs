@@ -1,6 +1,6 @@
 // SPL-8203, phase 1: the new-issue draft opens with the required attribute
 // lines (Context / Why; Scope & Non-Goals, SPL-8204; Acceptance Criteria,
-// SPL-8205; Traceability anchor, SPL-8206; SPL-8207 adds its own) as a template in
+// SPL-8205; Traceability anchor, SPL-8206; Type & Priority, SPL-8207) as a template in
 // Description, in the hub's order and
 // spelling (hub/issue_required_attrs.go IssueAttrLines), each value empty
 // for the person to fill in, and the issue form uses it.
@@ -34,6 +34,10 @@ describe('issueAttrsTemplate', () => {
   it('has Traceability anchor as its fourth line (SPL-8206)', () => {
     assert.equal(ISSUE_ATTR_LINES[3], 'Traceability anchor')
     assert.ok(issueAttrsTemplate().includes('\nAcceptance Criteria: \nTraceability anchor: \n'))
+  })
+  it('has Type & Priority as its fifth line (SPL-8207)', () => {
+    assert.equal(ISSUE_ATTR_LINES[4], 'Type & Priority')
+    assert.ok(issueAttrsTemplate().includes('\nTraceability anchor: \nType & Priority: \n'))
   })
   it('names exactly the hub\'s IssueAttrLines', () => {
     const go = readFileSync(`${root}../csi-spl-api/src/go/spool-hub-api/internal/hub/issue_required_attrs.go`, 'utf8')

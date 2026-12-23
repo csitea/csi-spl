@@ -853,6 +853,13 @@ ISSUE_DISCUSSIONS=/t/5ea2e615 _spl_spec_apply_row "$ATTR_WORK" 0 "$(attr_row cre
 ISSUE_DISCUSSIONS='' _spl_spec_apply_row "$ATTR_WORK" 0 "$(attr_row create '' task)" >/dev/null 2>&1
 [[ "$(cat "$ATTR_WORK/anchor")" == $'create|epic SPL-50, spec csi-spl-doc/specs/135-work-process, discussion /t/5ea2e615\ncreate|epic SPL-50, spec csi-spl-doc/specs/135-work-process' ]] &&
   pass "SPL-8206: a created task row carries ISSUE_ANCHOR (its Traceability anchor line)" || fail "anchor create: $(cat "$ATTR_WORK/anchor")"
+# SPL-8207: and ISSUE_TYPE_PRIO, from the row's labels. RED without it in _spl_spec_attrs_env.
+for l in task bug,task refactor debug; do
+  (_spl_spec_attrs_env task "$l" SPL-50 135-work-process; printf '%s|%s\n' "$l" "${ISSUE_TYPE_PRIO:-<none>}")
+done >"$ATTR_WORK/type"
+d='(the default; a priority set on the discussion wins)'
+[[ "$(cat "$ATTR_WORK/type")" == "task|Feature, prio 5 $d"$'\n'"bug,task|Bug, prio 2 $d"$'\n'"refactor|Chore, prio 2 $d"$'\n'"debug|Feature, prio 5 $d" ]] &&
+  pass "SPL-8207: a created row carries ISSUE_TYPE_PRIO from its labels (its Type & Priority line)" || fail "type create: $(cat "$ATTR_WORK/type")"
 
 echo "=== $([[ $fails -eq 0 ]] && echo 'spec-import-issues: ALL PASS' || echo "$fails FAILED")"
 [[ $fails -eq 0 ]]

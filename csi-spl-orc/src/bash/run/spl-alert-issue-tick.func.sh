@@ -378,15 +378,15 @@ spl_ai_file() {
   disc="$(jq -r '.topic' <<<"$a")"; [[ "$disc" =~ ^[0-9a-f-]{36}$ ]] || disc="$ALERT_ISSUE_DISCUSSION"
   spl_ai_description "$a" "$disc" >"$src/desc.$h.md"
   [[ "$(jq -r '.lane' <<<"$a")" == true ]] && printf '\nalert-lane-at: %s\n' "$now" >>"$src/desc.$h.md"
-  # SPL-8203..8206: the required Context / Why, Scope & Non-Goals,
-  # Acceptance Criteria and Traceability anchor lines (do_spl_issue_create
-  # appends them); an alert is a bug: its reproduction and expected vs actual, done
+  # SPL-8203..8207: the required Context / Why, Scope & Non-Goals,
+  # Acceptance Criteria, Traceability anchor and Type & Priority lines
+  # (do_spl_issue_create appends them); an alert is a bug: its reproduction and expected vs actual, done
   # when it stops firing
   ctx="$(jq -r '"alert fp:\(.hash) from \(.src) fired \(.count) time(s); an alert is a fault someone must fix: \(.text | gsub("[`\n]"; " ") | .[0:200])"' <<<"$a")"
   scope="$(jq -r '"a bug: reproduction: \(.src) raises alert fp:\(.hash); expected: no alert, actual: it fired \(.count) time(s); in scope: that fault only, other alerts are their own issues"' <<<"$a")"
   accept="$(jq -r '"alert fp:\(.hash) no longer fires from \(.src) after the fix, and a test that reproduces the fault is green"' <<<"$a")"
   anchor="epic $epic, spec ${ALERT_ISSUE_SPEC:-csi-spl-doc/specs/146-reliability-round}, discussion /t/$disc"
-  out="$(spl_ai_run ISSUE_TITLE="$title" ISSUE_DESCRIPTION_FILE="$src/desc.$h.md" ISSUE_CONTEXT="$ctx" ISSUE_SCOPE="$scope" ISSUE_ACCEPTANCE="$accept" ISSUE_ANCHOR="$anchor" ISSUE_DISCUSSIONS="$disc" ISSUE_PRIORITY=1 \
+  out="$(spl_ai_run ISSUE_TITLE="$title" ISSUE_DESCRIPTION_FILE="$src/desc.$h.md" ISSUE_CONTEXT="$ctx" ISSUE_SCOPE="$scope" ISSUE_ACCEPTANCE="$accept" ISSUE_ANCHOR="$anchor" ISSUE_TYPE_PRIO="Bug, prio 1" ISSUE_DISCUSSIONS="$disc" ISSUE_PRIORITY=1 \
     ISSUE_STATUS=todo ISSUE_EPIC="$epic" ENV="$ENV" TENANT_ID="$TENANT_ID" DESK_AGENT="$DESK_AGENT" -- do_spl_issue_create)"
   key="$(printf '%s\n' "$out" | jq -R -r 'fromjson? | (.result.issue.key // .result.key // empty)' 2>/dev/null | tail -1)"
   [[ "$key" =~ ^[A-Z]+-[0-9]+$ ]] || { do_log "WARN the issue of fp:$h was not filed: $(tail -3 <<<"$out" | tr '\n' ' ' | cut -c1-300)"; return 1; }

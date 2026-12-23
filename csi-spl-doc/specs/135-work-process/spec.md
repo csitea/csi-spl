@@ -490,7 +490,7 @@ third line of `IssueAttrLines`, matched as 12.1.
   the lane-end overrule follow-up and the epic close probe write their own.
 
 Tests: `api/internal/hub/issue_required_attrs_internal_test.go` (the line
-rule's cases, `TestIssueRequiredAttrsScope`, `TestIssueRequiredAttrsAcceptance`, `TestIssueRequiredAttrsAnchor`, the shared check with a second line and two checks),
+rule's cases, `TestIssueRequiredAttrsScope`, `TestIssueRequiredAttrsAcceptance`, `TestIssueRequiredAttrsAnchor`, `TestIssueRequiredAttrsTypePriority`, the shared check with a second line and two checks),
 `issue_required_attrs_test.go` (both doors, with the second push: refused,
 created, epic and subtask exempt, update not checked, `optional` control);
 `csi-spl-wui/tests/unit/issue-attrs-template.test.mjs`;
@@ -506,7 +506,7 @@ some default values for the newly required attributes to enforce the
 certain non null values".
 
 The default value of every line of `IssueAttrLines` (Context / Why,
-Scope & Non-Goals, Acceptance Criteria, Traceability anchor) is `to be defined`
+Scope & Non-Goals, Acceptance Criteria, Traceability anchor, Type & Priority) is `to be defined`
 (`IssueAttrDefault`, `api/internal/hub/issue_required_attrs.go`). It is
 applied in the hub, the one place every create passes (the browser and agent
 doors, the CLI, every orc filer, the blocker sweep and the epic cascade), so
@@ -553,4 +553,31 @@ Tests: `api/internal/hub/issue_attr_defaults_internal_test.go`
   vendor terms check, the lane-end overrule follow-up and the epic close
   probe write their own epic, spec and discussion.
 
-<!-- version: 1.5.0 · updated: 2026-12-23 · last-edit: 2026-12-23T15:45:00Z -->
+### 12.6 Type & Priority (SPL-8207)
+
+`Type & Priority: <Feature|Bug|Chore>, prio <1..5>`, the fifth line of
+`IssueAttrLines`, matched as 12.1 (owner HUM-10, msgs 83fedc09 and
+835e06b1).
+
+- **Default** (msg ba32ca1c): `to be defined`, as every line (12.4), not
+  `Feature, prio <N>`: the hub does not guess a type nobody chose, and the
+  priority is never null anyway, it has its own field (`priority`, 1..5,
+  default 5), which this line repeats and does not set.
+- **Check:** `issueTypePriority` names the line when its value does not
+  start with one of the three types (any case) or carries a priority out of
+  1..5; the priority may be left out, a note in parentheses may follow. A
+  create that writes `to be defined` itself fails it. As with every line, the
+  doors do not call it yet.
+- **WUI:** the new-issue template's fifth line, `Type & Priority: `.
+- **Agents:** `do_spl_lane_issue` writes it from `LANE_ISSUE_TYPE_PRIO`, else
+  the brief's own `Type & Priority:` line, else from the brief: `Class: bug`
+  or `alert` is Bug, `refactor`, `ci` or an answer is Chore, the rest is
+  Feature; a queued row's priority is the brief's `Priority:`, which the
+  enqueue sends to the hub. `do_spl_issue_create` appends `ISSUE_TYPE_PRIO`
+  after `ISSUE_ANCHOR`; the spec import takes the type from the row's
+  labels; the alert issue tick writes `Bug, prio 1`; the vendor terms check,
+  the lane-end overrule follow-up and the epic close probe write Chore. A
+  filer that names no priority writes the hub's class default and says that
+  a priority set on the discussion wins (SPL-4725).
+
+<!-- version: 1.6.0 · updated: 2026-12-23 · last-edit: 2026-12-23T16:00:00Z -->

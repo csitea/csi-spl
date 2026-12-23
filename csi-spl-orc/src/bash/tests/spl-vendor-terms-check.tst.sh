@@ -197,6 +197,12 @@ if grep -q "^Traceability anchor: epic SPL-2398, spec csi-spl-doc/specs/159-byo-
 else
   fail "8. no Traceability anchor line: $(cat "$T/issue.log")"
 fi
+# SPL-8207: and its Type & Priority line. RED without it in _spl_vendor_terms_create_issue.
+if grep -q "^Type & Priority: Chore, prio 2" "$T/issue.log"; then
+  pass "8. SPL-8207: the opened issue's description carries a Type & Priority line"
+else
+  fail "8. no Type & Priority line: $(cat "$T/issue.log")"
+fi
 
 # Test 8: Missing quote (quote removed completely) -> issue opened
 sed -i "/You are welcome to share/d" "$T/fixtures/grok-consumer.html"

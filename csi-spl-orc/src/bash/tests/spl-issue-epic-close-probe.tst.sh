@@ -105,6 +105,8 @@ run_fake 1; rc=$?
 # SPL-8206: each probe issue names its epic. RED without the line in PROBE_ISSUE_DESC.
 [[ "$(grep -c "^Traceability anchor: epic SPL-1, spec csi-spl-doc/specs/135-work-process, the workspace's default discussion\.\$" "$T/desc.log")" == 2 ]] &&
   pass "SPL-8206: both probe issues carry a Traceability anchor line with the probe's epic" || fail "probe anchor: $(cat "$T/desc.log")"
+[[ "$(grep -cx 'Type & Priority: Chore, prio 5' "$T/desc.log")" == 2 ]] &&
+  pass "SPL-8207: both probe issues carry a Type & Priority line" || fail "probe type: $(cat "$T/desc.log")"
 run_fake 0; rc=$?
 [[ $rc -eq 1 ]] && grep -q '^FAIL f-all-3-archived' "$T/probe.out" \
   && pass "CONTROL a hub without the cascade: rc 1, step f FAIL" || fail "CONTROL no-cascade hub: rc=$rc $(cat "$T/probe.out")"

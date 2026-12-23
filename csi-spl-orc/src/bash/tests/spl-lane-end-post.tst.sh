@@ -311,6 +311,9 @@ ok "8. SPL-8205: the follow-up's description carries one Acceptance Criteria lin
 [[ "$(grep -o 'Traceability anchor: ' "$T/issues.log" | wc -l)" == 1 ]] &&
   grep -q "Traceability anchor: epic SPL-2398, spec $SPEC, discussion /t/$TOPIC, follows SPL-18\." "$T/issues.log"
 ok "8. SPL-8206: the follow-up's description carries one Traceability anchor line" $?
+# SPL-8207: and ONE Type & Priority line. RED without it in _spl_lane_end_file.
+[[ "$(grep -o 'Type & Priority: ' "$T/issues.log" | wc -l)" == 1 ]] && grep -q "Type & Priority: Chore, prio 5 (the default; " "$T/issues.log"
+ok "8. SPL-8207: the follow-up's description carries one Type & Priority line" $?
 [[ -e "$T/issues.log.flags" && ! -s "$T/issues.log.flags" ]]; ok "8. no empty --parent or --description-file goes to the hub" $?
 [[ "$(posts)" == 2 ]] && grep -q '^\*\*Planned, not built yet.\*\* .*\[SPL-9001\](https://wui.invalid/issues?issue=SPL-9001)\. ' "$T/posts/002"
 ok "8. one line in the topic names the follow-up" $?

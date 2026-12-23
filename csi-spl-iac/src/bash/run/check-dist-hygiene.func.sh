@@ -16,6 +16,8 @@
 # @description That step also refuses a TRACKED .vibe/ dir anywhere in the tree
 # @description (spec 110 2.3): the rule lives in the workflow only, so the CI
 # @description gate and this action cannot hold two lists.
+# @description Then box-name-lint.py: no code line decides by a box name
+# @description (SPL-9201; the sites of before are in .box-name-baseline.txt).
 # @param HYGIENE_TREE (optional) - default: $APP_PATH, the checkout to sweep
 # @param HYGIENE_WORKFLOW (optional) - default: <tree>/.github/workflows/10_ci-quality.yml
 # @param HYGIENE_MSG_RANGES (optional) - default: none; rev-list ranges whose commit MESSAGES are swept too (do_check_commit_msg_hygiene, SPL-5613)
@@ -29,6 +31,15 @@
 _hyg_sweep_script() {
   yq -r '.jobs."distribution-hygiene".steps[] | select(.name == "Sweep") | .run' "$1" >"$2" 2>/dev/null
   [[ -s "$2" ]] && grep -q 'allow_line=' "$2"
+}
+
+# <exported tree>: no code line decides by a box name (box-name-lint.py, spec
+# 058 section 11). A tree with no baseline (another repo, a fixture) is not
+# held to it, and one line says so. In CI box-name-lint.tst.sh runs it.
+_hyg_box_names() {
+  [[ -f "$1/.box-name-baseline.txt" ]] || { echo "skip - box names in code: no .box-name-baseline.txt in this tree"; return 0; }
+  python3 "$(dirname "${BASH_SOURCE[0]}")/../scripts/box-name-lint.py" "$1" || return 1
+  echo "ok - box names in code"
 }
 
 do_check_dist_hygiene() {
@@ -60,6 +71,7 @@ do_check_dist_hygiene() {
   fi
 
   (cd "$tmp/tree" && bash "$tmp/sweep.sh") || rc=$?
+  _hyg_box_names "$tmp/tree" || rc=1
   rm -rf "$tmp"
   # The messages of the outgoing commits (SPL-5613): the pre-push hygiene part
   # passes its range here, so one call (and one test stub) covers both sweeps.

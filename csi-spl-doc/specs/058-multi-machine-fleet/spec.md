@@ -655,3 +655,15 @@ there first. `do_spl_agent_login_proof_start` writes `none` itself.
 `do_spl_docs_box` prefers the box that `DOCS_BOX_PREFER` (box.env) names, when
 it has the agy CLI. With no such key no box is preferred: the fallback or the
 only other box with the CLI is taken.
+
+### 11.5 The gate
+
+`csi-spl-iac/src/bash/scripts/box-name-lint.py`, run by
+`do_check_dist_hygiene` (so by the pre-push hygiene part) and by its test in
+CI, fails a code line that compares with, branches on, assigns or defaults to
+a box name in `.sh`, `.jq`, `.awk`, `.go` and `.py`. Comments may cite a box as
+evidence; tests are not read. A line whose word is no box (the `deb` package
+type) says `box-name-ok: <why>`. The names are the `names` row of
+`.box-name-baseline.txt` plus the private overlay's `boxes:` section, so a
+hidden box is refused only where that file exists. The other rows are the 12
+parameter defaults of before the gate, one per file; the list only shrinks.

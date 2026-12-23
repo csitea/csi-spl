@@ -1,0 +1,18 @@
+# Code lines that decide by a box name (csi-spl-iac/src/bash/scripts/box-name-lint.py,
+# spec 058 section 11). names: the public box names the lint looks for; the
+# hidden ones come from the private overlay. Then <file>|<hits>, the lines of
+# before the lint: defaults of a parameter that names a box. The list only
+# shrinks: make the default a key of the box config and delete the row.
+names|sat deb
+csi-spl-iac/src/bash/run/satellite-verify.func.sh|1
+csi-spl-orc/src/bash/run/box-peer-shell-grant.func.sh|1
+csi-spl-orc/src/bash/run/box-peer-ssh-grant.func.sh|1
+csi-spl-orc/src/bash/run/setup-reverse-tunnel.func.sh|1
+csi-spl-orc/src/bash/run/spl-private-overlay-drop.func.sh|1
+csi-spl-orc/src/bash/run/spl-private-overlay-install-cron.func.sh|1
+csi-spl-orc/src/bash/run/spl-private-overlay-merge.func.sh|1
+csi-spl-orc/src/bash/run/spl-private-overlay-pull.func.sh|1
+csi-spl-orc/src/bash/run/spl-private-overlay-sync.func.sh|1
+csi-spl-orc/src/bash/run/spl-tenant-host-provision.func.sh|1
+csi-spl-orc/src/bash/run/spl-tenant-host-reconcile.func.sh|1
+csi-spl-orc/src/bash/run/spl-tenant-host-reserve.func.sh|1

@@ -91,7 +91,7 @@ _box_pkg_drift_report() {
   awk -F '\t' '
     FILENAME == ARGV[1] {
       if ($0 ~ /^#/ || NF < 2) next
-      k = ($1 == "deb") ? "apt" : $1
+      k = ($1 == "deb") ? "apt" : $1  # box-name-ok: a package type
       want[k "\t" $2] = $1
       next
     }

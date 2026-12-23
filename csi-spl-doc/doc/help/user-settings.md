@@ -252,6 +252,7 @@ message feeds (the lobby, a channel, a DM, a topic and its replies),
 then press **Enter** or leave the field; a number outside 1-999 is not saved.
 Issues reads at most 500 rows at a time. Kept for this workspace.
 
+<a id="ws-doc-c25df99c-d0f8-4b12-8681-a56e4d3b4ab3"></a>
 ### 5.12 Topic pane position
 Where an open topic sits on a tablet or computer: **Beside the messages**
 (the default, the topic pane on the right) or **Below the messages** (the
@@ -407,6 +408,20 @@ permission. Its sections are:
     otherwise shows a short code for it, never the account's email.
   - **Who did what, when**: every log in, switch, renew, log out and copy,
     per box, with the member, the result and the account.
+- **Token limits** (`/tenant-settings/vendor-limits`): every agent login on
+  the workspace's boxes, one row per box, vendor and OS user, so you can see
+  which logins are about to run out before an agent stops. Only admins and
+  business owners see it, as for **AI vendors**. Each row shows when the
+  login's token expires, how much of the weekly limit it has used, when that
+  limit resets, and when the box last read it, each as a time from now
+  ("2h 10m from now", "3m ago") or *unknown*; point at a time to see it in
+  full. The soonest expiry or reset comes first. A row is marked **Limited
+  now** when its weekly limit is used up, **Expires within 24 h** when its
+  token runs out within a day, and **Expired** once it has. The boxes send
+  these with their load figures every 5 minutes; no token, key or email
+  address is ever sent or shown. A row whose OS user reads *(from AI
+  vendors)* comes from that box's last sign-in status on **AI vendors**, for
+  a box that does not report the vendor itself.
 - **Agent keys** (`/tenant-settings/agent-keys`): the workspace's own API key
   for each kind of agent, so the agents working for this workspace run on its
   own vendor account. Only admins and business owners see it. Each kind reads

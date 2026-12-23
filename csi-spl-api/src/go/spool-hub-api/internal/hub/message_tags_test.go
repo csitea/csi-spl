@@ -12,6 +12,8 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
+	"github.com/csitea/csi-spl/spool-hub-api/internal/billing"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/hub"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 )
 
@@ -227,5 +229,116 @@ func TestMessageTagsTopicDoor(t *testing.T) {
 	}
 	if code, out := call(t, r.e, r.tid, http.MethodGet, msgTagsPath(r.shMsg), r.admin, nil); code != http.StatusOK {
 		t.Errorf("admin GET of the open box's card: %d %v, want 200", code, out)
+	}
+}
+
+// The caller rules and the message's own door (spec 212 scope 8): with no
+// member session a GET reads as absent (404, agents have no read in M1) and
+// a write is 403; a DM inside a channel topic is absent to a member who
+// reads the topic but is not one of the DM's ends; an unpaid workspace
+// refuses a write with 402. Nothing a refusal answers is stored.
+// RED CONTROL: labelReader without its hum == "" check -> the session-less
+// GET reads 200; messageTagDoor without messageDoor -> HUM-2 reads the DM's
+// tags 200 and stores "leak"; topicCaller without its billing check -> the
+// unpaid POST is 200.
+func TestMessageTagsCallerDoors(t *testing.T) {
+	e := tagEnv(t)
+	tid, _ := e.tenant()
+	T := uuidV4()
+	card := tagCard(t, e, tid, T, "lobby", "HUM-1", "")
+	dm := dmInTopic(t, e, tid, T, "HUM-1")
+	for _, msg := range []string{card, dm} {
+		if code, out := addMsgTag(t, e, tid, msg, "HUM-1", "kept"); code != http.StatusOK {
+			t.Fatalf("author POST %s: %d %v", msg, code, out)
+		}
+	}
+	for _, c := range []struct {
+		name, method, msg, as string
+		body                  any
+		code                  int
+		token                 string
+	}{
+		{"GET, no member session", http.MethodGet, card, "", nil, http.StatusNotFound, "not_found"},
+		{"POST, no member session", http.MethodPost, card, "", map[string]any{"tag": "leak"}, http.StatusForbidden, "forbidden"},
+		{"DELETE, no member session", http.MethodDelete, card, "", nil, http.StatusForbidden, "forbidden"},
+		{"GET, a DM in the topic, not its end", http.MethodGet, dm, "HUM-2", nil, http.StatusNotFound, "not_found"},
+		{"POST, a DM in the topic, not its end", http.MethodPost, dm, "HUM-2", map[string]any{"tag": "leak"}, http.StatusNotFound, "not_found"},
+		{"DELETE, a DM in the topic, not its end", http.MethodDelete, dm, "HUM-2", nil, http.StatusNotFound, "not_found"},
+	} {
+		path := msgTagsPath(c.msg)
+		if c.method == http.MethodDelete {
+			path += "/kept"
+		}
+		if code, out := call(t, e, tid, c.method, path, c.as, c.body); code != c.code || out["error"] != c.token {
+			t.Errorf("%s: %d %v, want %d %s", c.name, code, out, c.code, c.token)
+		}
+	}
+	// CONTROL: the topic is open to HUM-2, and the DM to its end.
+	for _, c := range []struct{ msg, as string }{{card, "HUM-2"}, {dm, "HUM-1"}} {
+		if code, out := call(t, e, tid, http.MethodGet, msgTagsPath(c.msg), c.as, nil); code != http.StatusOK ||
+			!reflect.DeepEqual(msgTagSlugs(out["tags"]), []string{"kept"}) {
+			t.Fatalf("CONTROL GET %s as %s: %d %v", c.msg, c.as, code, out)
+		}
+	}
+	if err := e.st.SetBillingStatus(context.Background(), tid, billing.StatusUnpaid); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := addMsgTag(t, e, tid, card, "HUM-1", "leak"); code != billing.HTTPUnpaid || out["error"] != billing.TokenUnpaid {
+		t.Errorf("unpaid POST: %d %v", code, out)
+	}
+	if code, out := removeMsgTag(t, e, tid, card, "HUM-1", "kept"); code != billing.HTTPUnpaid || out["error"] != billing.TokenUnpaid {
+		t.Errorf("unpaid DELETE: %d %v", code, out)
+	}
+	got, err := e.st.(store.MessageTagStore).MessageTags(context.Background(), tid, []string{card, dm})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, msg := range []string{card, dm} {
+		if len(got[msg]) != 1 || got[msg][0].Slug != "kept" {
+			t.Errorf("a refused write changed %s's tags: %v", msg, got[msg])
+		}
+	}
+}
+
+// dmInTopic stores a reply of topic task that is a DM from -> CLE-07 (no
+// channel): its topic reads to every member, the message to its ends only.
+func dmInTopic(t *testing.T, e *env, tid, task, from string) string {
+	t.Helper()
+	id, at := uuidV4(), time.Now().UTC().Add(time.Second)
+	m := store.Message{TenantID: tid, MsgID: id, TaskID: task, IsParent: 0, TS: at, FromBox: hub.WUIBox,
+		FromID: from, ToBox: "box-b", ToID: "CLE-07", Kind: "note", Body: "a DM " + id,
+		Files: []byte(`[]`), Msg: []byte(`{"v":1,"body":"a DM ` + id + `"}`), Env: []byte(`{"id":"` + id + `"}`), ReceivedAt: at, ExpiresAt: at.Add(30 * 24 * time.Hour)}
+	if _, err := e.st.InsertMessage(context.Background(), m); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// A hidden message (specs/077 T016, the demo workspace) is gone from the
+// tag routes for a demo visitor, as from every read; the moderator who hid
+// it still reads its tags. A demo visitor's write is refused first
+// (topicCaller: demo_read_only).
+// RED CONTROL: messageTagDoor without messageDoor -> the visitor's GET of
+// the hidden message reads 200.
+func TestMessageTagsHidden(t *testing.T) {
+	m := newModRig(t)
+	if code, out := addMsgTag(t, m.e, m.demo, m.head, m.dev, "kept"); code != http.StatusOK {
+		t.Fatalf("developer POST: %d %v", code, out)
+	}
+	if code, out := call(t, m.e, m.demo, http.MethodGet, msgTagsPath(m.head), m.v[3], nil); code != http.StatusOK {
+		t.Fatalf("CONTROL: the visitor reads the shown message's tags: %d %v", code, out)
+	}
+	if code, _ := call(t, m.e, m.demo, http.MethodPut, "/v1/messages/"+m.head+"/hidden", m.admin, nil); code != http.StatusOK {
+		t.Fatalf("hide head: %d", code)
+	}
+	if code, out := call(t, m.e, m.demo, http.MethodGet, msgTagsPath(m.head), m.v[3], nil); code != http.StatusNotFound || out["error"] != "not_found" {
+		t.Errorf("visitor GET of the hidden message: %d %v, want 404 not_found", code, out)
+	}
+	if code, out := call(t, m.e, m.demo, http.MethodGet, msgTagsPath(m.head), m.admin, nil); code != http.StatusOK ||
+		!reflect.DeepEqual(msgTagSlugs(out["tags"]), []string{"kept"}) {
+		t.Errorf("moderator GET of the hidden message: %d %v, want 200 [kept]", code, out)
+	}
+	if code, out := addMsgTag(t, m.e, m.demo, m.head, m.v[3], "leak"); code != http.StatusForbidden || out["error"] != "demo_read_only" {
+		t.Errorf("visitor POST: %d %v, want 403 demo_read_only", code, out)
 	}
 }

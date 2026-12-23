@@ -2449,7 +2449,7 @@ rv45_q() {  # ASK SLUG [ISSUE-LINE]: brief SLUG (with ISSUE-LINE), queued as agy
 seat_clear; : >"$RV"
 out="$(rv45_q "$K1" r45-fix-r7 'Issue: SPL-77')"
 [[ "$(jq -r .state <<<"$(hubrow "$K1")")" == queued ]] && grep -qx 'SPL-77 r45-fix-r7' "$RV" &&
-  grep -q "INFO ask ${K1:0:8}: the hub takes no reviewer 'r45-fix-r7' for SPL-77 (agent ids only): left as it is" <<<"$out" &&
+  grep -q "INFO ask ${K1:0:8}: the hub takes no reviewer 'r45-fix-r7' for SPL-77 (a member or an agent id only): left as it is" <<<"$out" &&
   pass "45a. an -r7 seat's enqueue writes its slug as SPL-77's reviewer; the hub's bad_reviewer leaves it, the ask is queued" ||
   fail "45a. enqueue: $(cat "$RV") | $(hubrow "$K1") | $out"
 : >"$RV"
@@ -2495,6 +2495,39 @@ out+="$(on pc do_spl_spawn_placed ASK_ID="$K1" PLACED_AS=a-349@sat LI_HUB_REVIEW
 [[ ! -s "$RV" && "$(jq -r .reason <<<"$(hubrow "$K1")")" == "placed: a-349@sat" ]] && ! grep -q 'reviewer' <<<"$out" &&
   pass "45h. an -r7 seat whose Issue: key was filed at its enqueue (Issue-Filed:), queued and placed, writes no reviewer" ||
   fail "45h. own issue: $(cat "$RV") | $(hubrow "$K1") | $out"
+# 45i. SPL-9229 (owner msg 25d38f55): an R7 seat's write keeps a member
+# reviewer, on the hub leg the seam above stands in for: an agent or none is
+# replaced, an unreadable issue is not written, a set by hand (no KEEP)
+# replaces a member. CUR45: the issue's reviewer; "-" = the read fails
+kp45() {  # CUR CALL...
+  : >"$T/kp45.log"
+  on pc 'spl_spawn_reviewer_moved() { return 1; }; spl_lane_issue_desk() { :; }
+    spl_desk_issue_run() { echo "$*" >>"$T45"; [[ "$1" != get || "$CUR45" != - ]] || return 1
+      [[ "$1" != get ]] || jq -nc --arg r "$CUR45" "{result: {issue: {key: \"SPL-90\", reviewer: \$r}}}"; }
+    '"${*:2}"'; echo "rc=$?"' CUR45="$1" T45="$T/kp45.log" 2>&1
+}
+W45='update --ref SPL-90 --reviewer a-350@sat'
+out="$(kp45 HUM-10 spl_spawn_reviewer_hub SPL-90 a-350@sat 1)"
+[[ "$out" == $'kept the member reviewer HUM-10 of SPL-90\nrc=0' ]] && ! grep -q '^update' "$T/kp45.log" &&
+  pass "45i. an R7 seat's write keeps the member reviewer HUM-10: read, no update, rc 0" ||
+  fail "45i. member kept: [$out] $(cat "$T/kp45.log")"
+r45=""
+for c in "" a-336@box-z; do out="$(kp45 "$c" spl_spawn_reviewer_hub SPL-90 a-350@sat 1)"; r45+="$(grep -cx -- "$W45" "$T/kp45.log")$(tail -1 <<<"$out");"; done
+out="$(kp45 HUM-10 spl_spawn_reviewer_hub SPL-90 a-350@sat)"; r45+="$(grep -cx -- "$W45" "$T/kp45.log")$(tail -1 <<<"$out")"
+[[ "$r45" == "1rc=0;1rc=0;1rc=0" ]] &&
+  pass "45i. CONTROL: none and an agent are replaced, and a set by hand replaces a member" ||
+  fail "45i. control: [$r45] $out"
+out="$(kp45 - spl_spawn_reviewer_hub SPL-90 a-350@sat 1)"
+[[ "$(tail -1 <<<"$out")" == "rc=1" ]] && ! grep -q '^update' "$T/kp45.log" && grep -q "the current reviewer of SPL-90 is unreadable: not written" <<<"$out" &&
+  pass "45i. an issue that cannot be read is not written, rc 1" || fail "45i. unreadable: [$out] $(cat "$T/kp45.log")"
+printf '#!/usr/bin/env bash\necho "kept the member reviewer HUM-10 of $1"\n' >"$T/bin/reviewer-kept"; chmod +x "$T/bin/reviewer-kept"
+seat_clear
+rv45_q "$K1" r45-kept-r7 'Issue: SPL-90' >/dev/null
+out="$(on pc do_spl_spawn_placed ASK_ID="$K1" PLACED_AS=a-350@sat LI_HUB_REVIEWER_CMD="$T/bin/reviewer-kept" 2>&1)"
+[[ "$(jq -r .reason <<<"$(hubrow "$K1")")" == "placed: a-350@sat" ]] && ! grep -q 'reviewer set to' <<<"$out" &&
+  grep -q "INFO ask ${K1:0:8}: SPL-90 keeps its member reviewer, not set to a-350@sat (R7 seat agy:r45-kept-r7, SPL-9229)" <<<"$out" &&
+  pass "45i. the placement goes on and says the member reviewer is kept" || fail "45i. placed: $out"
+seat_clear
 # 45g. (W2): the live write is bounded: a stalled hub call is killed with its children
 # (delta R7 of dd41cf994c): the watchdog exiting while we kill its group made
 # 3 in 150 timeouts rc 143 with no line; 40 quick ones here, every one 124

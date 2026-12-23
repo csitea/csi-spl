@@ -46,9 +46,12 @@ spl_spawn_placed_close() {  # ID BY AS
 # Issue: line were language reviews (agy-i18n-review, bg-review), and placed
 # after the R7 they would replace its reviewer (R7 review of 0224ad0cd0).
 # A panel seat is none either: several sit on one issue. Never the
-# desk, never a clear: a write the hub refuses (it takes agent ids only, so
+# desk, never a clear: a write the hub refuses (it takes a member or an agent id, so
 # the slug today, rc bad_reviewer) or a failed write is one line and the
 # reviewer stays as it was; the enqueue and the placement go on either way.
+# A member reviewer (HUM-<n>, SPL-9229; owner msg 25d38f55: "HUMANS MUST be
+# able to be the reviewers of issues") is kept: the seat's write says "kept"
+# and changes nothing, and so does one whose read of the issue fails.
 spl_spawn_reviewer_seat() {  # PLACEMENT -> 0: an R7 seat
   [[ "${1#*:}" =~ -(reviewer|r7)$ ]]
 }
@@ -63,10 +66,12 @@ spl_spawn_reviewer_set() {  # ID PLACEMENT VALUE
   key="$(li_key_from_brief "$brief" 2>/dev/null)" ||
     { do_log "WARN ask ${1:0:8}: R7 seat $place has no brief with an Issue: line here: no reviewer set" >&2; return 0; }
   out="$(spl_spawn_reviewer_write "$key" "$val" 2>&1)" || rc=$?
-  if (( rc == 0 )); then
+  if (( rc == 0 )) && [[ "$out" == *"kept the member reviewer "* ]]; then
+    do_log "INFO ask ${1:0:8}: $key keeps its member reviewer, not set to $val (R7 seat $place, SPL-9229)" >&2
+  elif (( rc == 0 )); then
     do_log "INFO ask ${1:0:8}: $key reviewer set to $val (R7 seat $place, SPL-7202)" >&2
   elif [[ "$out" == *bad_reviewer* ]]; then
-    do_log "INFO ask ${1:0:8}: the hub takes no reviewer '$val' for $key (agent ids only): left as it is, set at placement (SPL-7202)" >&2
+    do_log "INFO ask ${1:0:8}: the hub takes no reviewer '$val' for $key (a member or an agent id only): left as it is, set at placement (SPL-7202)" >&2
   else
     do_log "WARN ask ${1:0:8}: $key reviewer not set to $val: $(tail -1 <<<"$out" | cut -c1-200)" >&2
   fi
@@ -85,31 +90,42 @@ spl_spawn_reviewer_write() {  # KEY VALUE
     return
   fi
   [[ "${SPOOL_TEST:-}" != 1 ]] || { echo "SPOOL_TEST=1: no hub write" >&2; return 1; }
-  spl_spawn_reviewer_bounded "${LI_HUB_TIMEOUT:-20}" spl_spawn_reviewer_hub "$1" "$2" </dev/null
+  spl_spawn_reviewer_bounded "${LI_HUB_TIMEOUT:-20}" spl_spawn_reviewer_hub "$1" "$2" 1 </dev/null
 }
 
-spl_spawn_reviewer_hub() {  # KEY VALUE: the desk's `spool issue update`
+# spl_spawn_reviewer_hub KEY VALUE [KEEP]: the desk's `spool issue update`.
+# KEEP 1 (an R7 seat's write): a member reviewer HUM-<n> stays (SPL-9229), rc 0
+# and one "kept the member reviewer" line; an issue that cannot be read is not
+# written, rc 1. Read and write run as the desk's owner, one after the other.
+spl_spawn_reviewer_hub() {  # KEY VALUE [KEEP]
+  local cur
   declare -F spl_lane_issue_desk >/dev/null || source "$PROJ_PATH/src/bash/run/spl-lane-issue.func.sh"
-  spl_spawn_reviewer_moved "$1" "$2" && return "$SPAWN_REVIEWER_HOP_RC"
+  spl_spawn_reviewer_moved "$1" "$2" "${3:-0}" && return "$SPAWN_REVIEWER_HOP_RC"
   spl_lane_issue_desk "${SPOOL_ROOT:-/var/spool-hub}" 0 >&2 || return 1
+  if [[ "${3:-0}" == 1 ]]; then
+    cur="$(RUN_STDOUT_IS_DATA=1 spl_desk_issue_run get --ref "$1" | tail -n 1 |
+      jq -er '(.result.issue // .result) | select(type == "object" and has("key")) | "reviewer=" + (.reviewer // "")' 2>/dev/null)" ||
+      { echo "the current reviewer of $1 is unreadable: not written" >&2; return 1; }
+    [[ ! "${cur#reviewer=}" =~ ^HUM-[0-9]+$ ]] || { echo "kept the member reviewer ${cur#reviewer=} of $1"; return 0; }
+  fi
   RUN_STDOUT_IS_DATA=1 spl_desk_issue_run update --ref "$1" --reviewer "$2"
 }
 
-# spl_spawn_reviewer_moved KEY VALUE: 0 when the lease's desk moved and the
+# spl_spawn_reviewer_moved KEY VALUE KEEP: 0 when the lease's desk moved and the
 # write just re-ran as its owner (do_spl_issue_reviewer_set), whose rc is in
 # SPAWN_REVIEWER_HOP_RC; 1 when it runs here. Why (SPL-7251): the placer cron
 # runs as the box user and the desk is 0700 under the agent user, so on sat
 # 2026-12-04 every R7 placement of the night said "FATAL no seated desk" and
 # its reviewer stayed empty. The same hop as do_spl_epic_reopen's.
-spl_spawn_reviewer_moved() {  # KEY VALUE
-  # shellcheck disable=SC2034 # ISSUE_REF, ISSUE_REVIEWER: spl_desk_action_hop passes them by name
-  local ENV="${ENV:-}" TENANT_ID="${TENANT_ID:-}" ISSUE_REF="$1" ISSUE_REVIEWER="$2" box hop_to
+spl_spawn_reviewer_moved() {  # KEY VALUE KEEP
+  # shellcheck disable=SC2034 # ISSUE_*: spl_desk_action_hop passes them by name
+  local ENV="${ENV:-}" TENANT_ID="${TENANT_ID:-}" ISSUE_REF="$1" ISSUE_REVIEWER="$2" ISSUE_REVIEWER_KEEP_MEMBER="$3" box hop_to
   spl_lane_issue_where "${SPOOL_ROOT:-/var/spool-hub}" >/dev/null 2>&1 || return 1
   box="${DESK_BOX:-$(spl_desk_box_default)}"
   hop_to="$(spl_desk_action_hop_to "$TENANT_ID" "$box")" || return 1
   SPAWN_REVIEWER_HOP_RC=0
   DRY_RUN=0 spl_desk_action_hop do_spl_issue_reviewer_set "$hop_to" "$TENANT_ID" "$box" "${DESK_AGENT:-}" \
-    ISSUE_REF ISSUE_REVIEWER || SPAWN_REVIEWER_HOP_RC=$?
+    ISSUE_REF ISSUE_REVIEWER ISSUE_REVIEWER_KEEP_MEMBER || SPAWN_REVIEWER_HOP_RC=$?
 }
 
 # spl_spawn_reviewer_bounded SECONDS CMD...: CMD (a function too, which

@@ -617,8 +617,9 @@ has "14. no sudo rule to the other root: the refusal, rc 1" "rc=1" "$out2"
 rev15() {
   : >"$T/as.log"
   SNIPPET='do_spl_desk_cnf() { SPL_HUB_URL=https://hub.invalid; }; spl_desk_box_default() { echo box-x; }
-    spl_desk_issue_run() { echo "WROTE-HERE as ${DESK_AGENT:-} $*" >>"$AS_LOG"; }
-    spl_spawn_reviewer_hub SPL-71 c-9@box-x; echo "rc=$?"' \
+    spl_desk_issue_run() { echo "WROTE-HERE as ${DESK_AGENT:-} $*" >>"$AS_LOG"
+      [[ "$1" != get ]] || echo "{\"result\":{\"issue\":{\"key\":\"SPL-71\",\"reviewer\":\"\"}}}"; }
+    spl_spawn_reviewer_hub SPL-71 c-9@box-x 1; echo "rc=$?"' \
     in_orc SPOOL_ROOT="$LI9" SPOOL_DESK_USER= SPOOL_BOX_ENV="$T/box.env.agent" SPOOL_BOX_USER="$BU" \
     SPL_ORG_APP=t-app SPL_DESK_AS_CMD="$AS6" AS_LOG="$T/as.log" "$@" 2>&1
 }
@@ -630,6 +631,7 @@ for su in "" "$DU"; do
   has "15. $w: the reviewer write: the hop runs the reviewer action" "$PROJ_ROOT/run -a do_spl_issue_reviewer_set" "$log"
   has "15. $w: the reviewer write: the hop carries the key" " ISSUE_REF=SPL-71" "$log"
   has "15. $w: the reviewer write: the hop carries the reviewer" " ISSUE_REVIEWER=c-9@box-x" "$log"
+  has "15. $w: the reviewer write: the hop keeps a member reviewer (SPL-9229)" " ISSUE_REVIEWER_KEEP_MEMBER=1" "$log"
   has "15. $w: the reviewer write: the workspace from lease.conf goes along" " TENANT_ID=hop-g" "$log"
   has "15. $w: the reviewer write: the env goes along" " ENV=dev " "$log"
   has "15. $w: the reviewer write: live" " DRY_RUN=0" "$log"

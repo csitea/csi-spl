@@ -559,6 +559,13 @@ login's expiry back, which sends every live claude to refresh at once.
 - The lock is held from before the copy until the renewed login is in the
   live file, and touched every 0.2 s. The write comes as soon as the copy is
   renewed, not after the probe's answer.
+- A TERM in the middle of a renewal ends nothing. `cron-no-stack.sh` sends it
+  to the whole job group, so `renew` ignores TERM, INT and HUP, and so do its
+  children (a trap would be back to its default there). It ignores PIPE too:
+  the reader of its output dies of the same TERM. The probe runs in a session
+  of its own, for `sudo` passes a TERM of the group on to `timeout`, which
+  would end the claude in the copy. A hung claude is still ended by the
+  probe's timeout (120 s). A TERM before `renew` starts stops the job as before.
 - A renewed login is never thrown away. It is written whatever the probe said
   and also when the live file changed meanwhile, for the old login is dead by
   then. Only a live login with a later expiry than the one copied (a person
@@ -583,7 +590,12 @@ login's expiry back, which sends every live claude to refresh at once.
 renewal token (9.2) and gets a 401 before the push lands is a second refresher
 that this lock does not stop. A box with `SPOOL_LOGIN_RENEW=0` holds no
 renewal token once the Auth Replicator has stripped it. The lock is the CLI's
-internal one: a new CLI version may change it, then the race is back.
+internal one: a new CLI version may change it, then the race is back. A KILL
+of the job group in the middle of a renewal ends `renew` itself (the reclaim of
+`cron-no-stack.sh` sends one 10 s after its TERM, to a job past its cap): the
+lock stays until a claude takes it over (60 s), and the claude in the copy may
+still renew there. The renewed login is then only in `.cred-renew.*` under the
+agent home: nothing writes it into the live file, and no alert names it.
 
 ## 10. A desk reads its channel's topics (SPL-7917)
 

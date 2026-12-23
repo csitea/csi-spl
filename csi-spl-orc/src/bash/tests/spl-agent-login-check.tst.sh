@@ -81,7 +81,12 @@
 #      got no answer is never repeated, nor one whose marker cannot be
 #      written. A newer login written meanwhile stays, the renewed one kept as
 #      .bak-login-<UTC>; one that cannot be written stays in its folder; each
-#      try and its end is a line of cron.log
+#      try and its end is a line of cron.log. With the real probe line
+#      (timeout in it): a TERM to the renew pid, to its group, or to
+#      cron-no-stack.sh above it, after the token was used: the lock stays
+#      held and fresh, the renewed login ends in the live file; a hung claude
+#      is still ended by the probe's timeout. A login replaced while the renew
+#      waits for the lock: not started
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -163,7 +168,7 @@ tick() {
   SNIPPET='do_spl_agent_login_check' in_orc SPOOL_ROOT="$T/spool" SPOOL_BOX_ENV="$T/spool/box.env" "${pa[@]}" SPOOL_BOX_TAG=box1 LOGIN_STATE_DIR="$T/state" \
     LOGIN_AGENTS_CMD="cat '$T/agents'" LOGIN_CAPTURE_CMD="$T/bin/capture" LOGIN_TURN_CMD="$T/bin/turn" \
     LOGIN_KILL_CMD="$T/bin/kill" LOGIN_RESTORE_CMD="$T/bin/restore" LOGIN_SEND="$T/bin/send" \
-    LOGIN_CRED_CMD="env LOGIN_CRED_FILE=$T/here/cred.json LOGIN_SUDO= bash $CRED" LOGIN_PROBE_CMD="$PROBE_HERE" \
+    LOGIN_CRED_CMD="env LOGIN_CRED_FILE=$T/here/cred.json LOGIN_SUDO=${CRED_SU:-} bash $CRED" LOGIN_PROBE_CMD="$PROBE_HERE" \
     LOGIN_PEER_CMD="$T/bin/peer" LOGIN_GONE_CMD="$T/bin/gone" LOGIN_PANECMD_CMD="$T/bin/panecmd" LOGIN_AGENT_HOME="$T/home" \
     LOGIN_PROBE_KICK_CMD="echo \"\$1\" >>'$T/kicks'" LOGIN_PROBE_EVERY="${EVERY:-0}" LOGIN_EXPIRY_WARN_MIN="${WARN_MIN:-0}" LOGIN_NOW="${NOW:-}" DRY_RUN="${DRY:-0}" 2>&1
 }
@@ -550,6 +555,8 @@ done
 [ "\$got" = 1 ] || { echo "Failed to authenticate. API Error: 401 OAuth token revoked"; exit 1; }
 if [ "\$(at)" = "\$a0" ]; then
   r="\$(jq -r .claudeAiOauth.refreshToken "\$f")"; echo use >>"\$V/uses"
+  # slow: used, the answer comes once \$V/go is there; hang: it never comes
+  case "\$(cat "\$V/mode")" in hang) exec sleep 300 ;; slow) for i in \$(seq 300); do [ ! -e "\$V/go" ] || break; sleep 0.1; done ;; esac
   if [ ! -e "\$V/dead" ] && [ "\$r" = "\$(cat "\$V/rt")" ]; then
     n=\$((\$(cat "\$V/n") + 1)); echo \$n >"\$V/n"; echo "at-V\$n" >"\$V/at"; echo "rt-V\$n-secret" >"\$V/rt"
     if [ "\$(cat "\$V/mode")" = lost ]; then [ -n "\${CLI_NOLOCK:-}" ] || rmdir "\$d.lock"; echo "API Error: Connection error"; exit 1; fi
@@ -628,7 +635,70 @@ mkdir -p "$T/orc/src/bash/scripts"; cp "$PROJ_ROOT/src/bash/scripts/agent-login-
 printf '#!/bin/bash\ncat <<X\nrenew login-check@b: try for s\nrenew login-check@b: renewed s -> t\nrenew login-check@b: FAILED for s\nrenew login-check@b: NOT started for s\nnoise\nX\n' >"$T/orc/run"; chmod +x "$T/orc/run"
 out="$(bash "$T/orc/src/bash/scripts/agent-login-check-cron.sh")"
 [ "$(grep -c 'renew login-check@b' <<<"$out")" = 4 ] && ! grep -q noise <<<"$out" && pass "26. cron.log gets every renew line, success too" || fail "26. cron.log ($out)"
+
+# 26. the live login replaced while the renew waits for the lock. The prefix
+# stub logs each file command, so the test knows when the renew is at the lock.
+printf '#!/bin/bash\necho "$1 ${*: -1}" >>"%s/su.log"\nexec "$@"\n' "$T" >"$T/bin/su"; chmod +x "$T/bin/su"
+race_reset ok; mkdir "$T/here.lock"; : >"$T/su.log"
+NOW=$NOW0 CRED_SU="$T/bin/su" LOGIN_RENEW_LOCK_WAIT_S=60 tick >"$T/tick26" & tpid=$!
+wait_event 60 grep -q '^mkdir .*/here\.lock$' "$T/su.log" || fail "26. replaced: the renew never came to the lock"
+cred "$T/newer.json" PERSON $(( (NOW0 + 28700) * 1000 )); mv "$T/newer.json" "$T/here/cred.json"
+echo at-PERSON >"$T/vendor/at"; echo rt-PERSON-secret >"$T/vendor/rt"; rmdir "$T/here.lock"
+wait "$tpid"; out="$(cat "$T/tick26")"
+grep -q '^renew login-check@box1: NOT started for .*changed before the start' <<<"$out" && [ "$(renews)" = 0 ] && [ "$(uses)" = 0 ] \
+  && [ ! -e "$T/state/renew" ] && [ ! -e "$T/here.lock" ] && grep -q rt-PERSON-secret "$T/here/cred.json" \
+  && pass "26. the login replaced while the renew waits for the lock: not started, no use, no marker, the new login untouched" \
+  || fail "26. replaced (renews $(renews), uses $(uses); $out)"
 PROBE_HERE="$PROBE_KEEP"
+
+# 26. a signal in the middle of a renewal, on the real probe line
+RENEW_ENV=(LOGIN_CRED_FILE="$T/here/cred.json" LOGIN_AGENT_HOME="$T/home" SPOOL_ROOT="$T/spool")
+sig_reset() { race_reset "$1"; mkdir -p "$T/home/.local/bin"; printf '#!/bin/bash\nexec "%s/bin/cli" "$CLAUDE_CONFIG_DIR"\n' "$T" >"$T/home/.local/bin/claude"; chmod +x "$T/home/.local/bin/claude"; }
+renew_bg() { env -u LOGIN_PROBE_CMD -u LOGIN_CLAUDE_BIN "${RENEW_ENV[@]}" LOGIN_SUDO="${CRED_SU:-}" LOGIN_PROBE_TIMEOUT="${PT:-60}" setsid "$@" >"$T/renew.out" 2>&1 & rpid=$!; }
+# the copies left, not the lock the stub claude makes beside one
+copies() { find "$T/home" -maxdepth 1 -name '.cred-renew.*' ! -name '*.lock' | wc -l; }
+used() { [ -s "$T/vendor/uses" ]; }
+lock_fresh() { local m; m="$(stat -c %Y "$T/here.lock" 2>/dev/null)" && [ $(( $(date +%s) - m )) -lt 60 ]; }
+# the lock set an hour back is fresh again: its holder still works
+lock_held() { touch -c -d '1 hour ago' "$T/here.lock"; wait_event 10 lock_fresh && [ "$(copies)" = 1 ]; }
+renew_idle() { env_idle "LOGIN_AGENT_HOME=$T/home"; }
+renewed_live() { wait_event 60 renew_idle && [ "$(uses)" = 1 ] && grep -q rt-V1-secret "$T/here/cred.json" && [ ! -e "$T/here.lock" ] && [ "$(copies)" = 0 ]; }
+sig_state() { echo "uses $(uses), live $(jq -r .claudeAiOauth.refreshToken "$T/here/cred.json"), lock $(ls -d "$T/here.lock" 2>&1), copies $(copies), out: $(cat "$T/renew.out")"; }
+
+sig_reset slow; renew_bg bash "$CRED" renew
+wait_event 60 used && lock_held && pass "26. the lock is touched while the claude in the copy runs" || fail "26. touch ($(sig_state))"
+kill -TERM "$rpid"; touch "$T/vendor/go"
+renewed_live && pass "26. TERM to the renew pid after the token was used: the renewed login is live, the lock released" || fail "26. TERM pid ($(sig_state))"
+
+sig_reset slow; renew_bg bash "$CRED" renew
+wait_event 60 used; kill -TERM -- "-$rpid"
+lock_held && pass "26. TERM to the renew's group: the lock stays held and fresh, the copy stays" || fail "26. TERM group, held ($(sig_state))"
+touch "$T/vendor/go"
+renewed_live && pass "26. ...then the renewed login is live, the lock released" || fail "26. TERM group ($(sig_state))"
+
+# as the cron runs it: the reader of the renew's output dies of the TERM too,
+# and sudo, the prefix of each file command and of the probe, passes the TERM
+# on to its command, which keeps an ignored signal ignored (the stub does both)
+cat >"$T/bin/relay.py" <<'EOF'
+import os, signal, sys
+pid = os.fork()
+if pid == 0:
+    os.execvp(sys.argv[1], sys.argv[1:])
+signal.signal(signal.SIGTERM, lambda *_: os.kill(pid, signal.SIGTERM))
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) & 255)
+EOF
+printf '#!/bin/bash\nout="$(bash "%s" renew 2>&1)"\necho "$out"\n' "$CRED" >"$T/bin/tickjob"; chmod +x "$T/bin/tickjob"
+sig_reset slow; CRED_SU="python3 -I $T/bin/relay.py" renew_bg bash "$PROJ_ROOT/src/bash/scripts/cron-no-stack.sh" "$T/cns.lock" "$T/bin/tickjob"
+wait_event 60 used; kill -TERM "$rpid"
+wait_event 60 pid_gone "$rpid" && lock_held && pass "26. TERM to cron-no-stack.sh above the renew: the job ends, the lock stays held and fresh, the copy stays" \
+  || fail "26. TERM wrapper, held ($(sig_state))"
+touch "$T/vendor/go"
+renewed_live && pass "26. ...then the renewed login is live, the lock released" || fail "26. TERM wrapper ($(sig_state))"
+
+sig_reset hang; PT=3 renew_bg bash "$CRED" renew
+wait_event 60 used; kill -TERM -- "-$rpid"
+wait_event 60 renew_idle && [ ! -e "$T/here.lock" ] && grep -q rt-V0-secret "$T/here/cred.json" && [ "$(copies)" = 0 ] \
+  && pass "26. a hung claude after a group TERM: the probe's timeout ends it, the lock released" || fail "26. hung ($(sig_state))"
 
 # 25. SPL-9185: the tick publishes its state dir in the watchdog dir
 reset; mkdir -p "$T/spool/dispatch/wd"

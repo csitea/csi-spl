@@ -352,7 +352,9 @@ lc_probe() {
       cmd="$LC_SU env HOME=$LC_HOME timeout ${LOGIN_PROBE_TIMEOUT:-120} $bin -p 'Reply with the single word ok.'"
     fi
   fi
-  out="$(cd / && env "${LC_PROBE_UNSET[@]}" LOGIN_PROBE_SLOT="$LC_SLOT" bash -c "$cmd" </dev/null 2>&1)"; rc=$?
+  # a renewal's probe runs in its own session: sudo passes a TERM of our group
+  # on to `timeout`, which would end the claude that is renewing (SPL-9237)
+  out="$(cd / && env "${LC_PROBE_UNSET[@]}" LOGIN_PROBE_SLOT="$LC_SLOT" ${LOGIN_RENEW_DIR:+setsid -w} bash -c "$cmd" </dev/null 2>&1)"; rc=$?
   out="$(printf '%s' "$out" | tr -s '\n\r\t' '   ' | cut -c1-160)"
   if grep -qiE "$LC_EXPIRED_RE" <<<"$out"; then echo "expired $out"
   elif grep -qiE "$LC_LIMITED_RE" <<<"$out"; then echo "limited $out"
@@ -385,8 +387,12 @@ lc_renew() {
   lock="$(lc_as readlink -f "${LC_FILE%/*}")"
   [ -n "$lock" ] || { echo "renew: no login folder: not started" >&2; return 3; }
   lock="$lock.lock"
-  # a TERM (cron, a reclaim) waits until the renewed login is written
-  trap : TERM INT HUP
+  # A TERM (cron-no-stack.sh sends it to the whole job group) must not end the
+  # renewal: ignored, not trapped, for a trap is back to its default in the
+  # children (the waiter). PIPE too: the reader of our output dies of that TERM.
+  # `timeout` in the probe sends TERM to a claude that does not ignore it, so a
+  # hung one is still ended. A KILL is a known limit (spec 058 section 9.4).
+  trap '' TERM INT HUP PIPE
   lc_renew_lock "$lock" || { echo "renew: a claude holds the refresh lock: not started" >&2; return 3; }
   read -r sha1 _ <<<"$(lc_stat)"
   if [ "$sha1" != "$sha0" ]; then

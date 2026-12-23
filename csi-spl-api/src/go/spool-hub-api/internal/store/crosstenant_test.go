@@ -426,6 +426,11 @@ func seedTenantAll(t *testing.T, pg *Postgres) crossSeed {
 	if _, err := pg.AddTopicTag(ctx, s.tenant, s.taskID, "release-notes", hum, now); err != nil {
 		t.Fatal(err)
 	}
+	// message_tag_stamps (rdb 0419, spec 212 M1): one tag on the seeded
+	// message writes its lock row (and a kind 'message' link).
+	if _, err := pg.AddMessageTag(ctx, MessageTagWrite{Tenant: s.tenant, MsgID: s.msgID, Raw: "release-notes", By: hum, At: now}); err != nil {
+		t.Fatal(err)
+	}
 	// topic_free_requests (rdb 0356, spec 186 7.1.9): one free-up request
 	// through the store API (topic_free_test.go).
 	if _, err := pg.SetTopicFree(ctx, s.tenant, s.taskID, TopicFreeAll, hum, now); err != nil {

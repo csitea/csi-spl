@@ -1900,6 +1900,12 @@
     "weekdays": "Пн Вт Ср Чт Пт Сб Нд"
   },
   "issues_view": {
+    "collapse_desc": "Згорнути опис і підзавдання",
+    "expand_desc": "Розгорнути опис і підзавдання",
+    "collapse_fields": "Згорнути поля",
+    "expand_fields": "Розгорнути поля",
+    "collapse_actions": "Згорнути кнопки",
+    "expand_actions": "Розгорнути кнопки",
     "group": "Групування",
     "col_key": "Ключ",
     "col_title": "Назва",

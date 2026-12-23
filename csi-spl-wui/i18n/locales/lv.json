@@ -1900,6 +1900,12 @@
     "weekdays": "P O T C Pk S Sv"
   },
   "issues_view": {
+    "collapse_desc": "Sakļaut aprakstu un apakšuzdevumus",
+    "expand_desc": "Izvērst aprakstu un apakšuzdevumus",
+    "collapse_fields": "Sakļaut laukus",
+    "expand_fields": "Izvērst laukus",
+    "collapse_actions": "Sakļaut pogas",
+    "expand_actions": "Izvērst pogas",
     "group": "Grupēt pēc",
     "col_key": "Atslēga",
     "col_title": "Nosaukums",

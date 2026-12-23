@@ -92,6 +92,12 @@ ticked, and **Reverse** to flip the direction.
   does nothing. The **Epic** picker in the row or the issue's detail does the same.
 - **Open**: opening an issue shows its full detail, including the description — a
   modal on tablets and computers, a full screen on a phone.
+- **More room for the discussion**: on a computer or a tablet wider than 820 px,
+  three small controls at the top of the opened issue collapse the description
+  (with the title and the subtasks), the fields on the right, and the buttons.
+  With the description and the fields collapsed the discussion fills the whole
+  window. Press a control again to bring its part back; this browser remembers
+  your choice.
 - **Delete**: remove a row you own from its row menu.
 
 > [!NOTE]

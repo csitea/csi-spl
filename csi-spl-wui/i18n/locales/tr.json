@@ -1900,6 +1900,12 @@
     "weekdays": "Pt Sa Ça Pe Cu Ct Pz"
   },
   "issues_view": {
+    "collapse_desc": "Açıklamayı ve alt işleri daralt",
+    "expand_desc": "Açıklamayı ve alt işleri genişlet",
+    "collapse_fields": "Alanları daralt",
+    "expand_fields": "Alanları genişlet",
+    "collapse_actions": "Düğmeleri daralt",
+    "expand_actions": "Düğmeleri genişlet",
     "group": "Gruplama",
     "col_key": "Anahtar",
     "col_title": "Başlık",

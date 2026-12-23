@@ -754,9 +754,15 @@
            643330e5): Copy link / Archive / Delete are separate buttons there,
            no ☰ menu. Desktop only; the phone header carries its own. -->
       <template v-if="!phone && detail && !creating" #tools>
-        <IssueDetailActions :copied="copiedKey === detail.key" :note="detail" @copy="detailCopy" @archive="detailArchive" @delete="detailDelete" />
+        <!-- SPL-9230: the text, the fields and these buttons collapse
+             (useIssueFolds); the title shows here while its field is away -->
+        <span v-if="partFolded.desc" class="issues-fold-title" data-test="issues-fold-title" :title="form?.title">{{ form?.title }}</span>
+        <template v-if="foldsOn">
+          <IssueFoldToggle v-for="part in (['desc', 'fields', 'actions'] as const)" :key="part" :part="part" :collapsed="partFolded[part]" @toggle="togglePart" />
+        </template>
+        <IssueDetailActions v-show="!partFolded.actions" id="issues-part-actions" :copied="copiedKey === detail.key" :note="detail" @copy="detailCopy" @archive="detailArchive" @delete="detailDelete" />
       </template>
-      <div v-if="form" class="issues-detail-in" data-test="issues-detail" :data-modal="phone ? 'false' : 'true'">
+      <div v-if="form" class="issues-detail-in" data-test="issues-detail" :data-modal="phone ? 'false' : 'true'" :data-fold-desc="partFolded.desc || undefined" :data-fold-fields="partFolded.fields || undefined" :data-fold-full="foldFull || undefined">
       <header v-if="phone" class="issues-detail__h">
         <!-- SPL-992: level 3 on a phone - Back goes to the list, like browser Back and a swipe right -->
         <MobileBack class="issues-mback" data-test="issues-detail-back" />
@@ -769,7 +775,7 @@
            ~30% is the property panel (one control per row, label|value aligned).
            On a phone the panel stacks below the description (single column). -->
       <div class="issues-detail-cols">
-        <div class="issues-detail-main">
+        <div id="issues-part-desc" class="issues-detail-main">
           <input
             ref="titleEl"
             class="issues-detail__title"
@@ -786,7 +792,7 @@
             :key="form.key || 'new'"
             class="issues-detail-desc"
             :text="form.description"
-            :save="saveDescription"
+            :save="saveDescriptionShown"
             :keep-open="creating"
             :attach="creating ? undefined : attachToDescription"
             @draft="onDescriptionDraft"
@@ -800,7 +806,7 @@
              CLE-77806: on a phone it stacks right under the description (owner:
              "the panel stacks below the description"), before the subtasks and
              discussion; on desktop CSS grid puts it in the right column. -->
-        <aside class="issues-detail-side" data-test="issues-detail-side">
+        <aside id="issues-part-fields" class="issues-detail-side" data-test="issues-detail-side">
           <div class="issues-panel" data-test="issues-props">
             <!-- Parent (an epic for an issue/feature, the parent for a subtask) -->
             <div v-if="(!isTopKind(form.kind) && form.kind !== 'subtask') || (form.kind === 'subtask' && detail)" class="issues-prow">
@@ -990,6 +996,8 @@
           <IssueSubtaskDialog v-model:open="subtaskOpen" :parent-key="form.key" :assignees="assigneeOptions" :discussions="parentDiscussions" @created="onSubtaskCreated" />
         </section>
         <section v-if="!creating && form.task_id" class="issues-talk issues-detail-talk" data-test="issues-talk">
+          <!-- SPL-9230: the error line sits in the description's part; collapsed, it shows here -->
+          <p v-if="partFolded.desc && saveError" class="issues-error issues-talk__error" role="alert" data-test="issues-fold-error">{{ t(saveError, { reason: saveReason }) }}</p>
           <!-- SPL-963: the discussion takes its titles / 5 rows / full -->
           <!-- rdb 0181 (owner t1 62e48cef): Discussion | History, Jira style -->
           <!-- SPL-2784 (plan issue-tabs-panel-plan.md row 02): only tabs in the
@@ -1044,6 +1052,7 @@
           <!-- SPL-5710 (HUM-24, topic bc7c22e1): the comment box sits right
                under the comments, with a visible "Comment" label; an
                unlabelled box below the discussions read as "no comment field" -->
+          <div class="issues-compose">
           <label class="issues-field issues-comment-field" data-test="issues-comment-field">
             <span class="issues-comment-field__label" data-test="issues-comment-label">{{ t('issues.comment_placeholder') }}</span>
             <!-- owner, topic 593a804a (SPL-973): no Comment button. Which key
@@ -1105,6 +1114,7 @@
               @change="commentFiles.onFiles"
               @cancel="commentFiles.onPickCancel"
             >
+          </div>
           </div>
           <!-- spec 155 2.12 (SPL-5769): the person's own notes that link this
                issue, under the comment box; nobody else's -->
@@ -1702,10 +1712,15 @@ function onCardActivate(issue: Issue) {
 }
 /* SPL-6646 (R7 W1): the card swipes rest in the select phase; one under way snaps back */
 watch(bulkOn, (on) => { if (on) restSwipe() })
+/* SPL-9230: the dialog's three collapsible parts; `e` and a save that fails
+   open the description's again */
+const { on: foldsOn, folded: partFolded, full: foldFull, toggle: togglePart, show: showPart, showOnFail } = useIssueFolds(() => !phone.value && Boolean(detail.value) && !creating.value && Boolean(form.value?.task_id))
+const saveDescriptionShown = showOnFail(saveDescription)
+const shownDescEl = computed(() => descEl.value && { edit: async () => { await showPart('desc'); await descEl.value?.edit() } })
 /* the page's keyboard and the click outside a pop-up: composables/useIssueKeys */
 useIssueKeys({
   route, pageEl, phone, modalOpen, creating, detail, form, flat, cursorKey, cursorCol, deadlineEditKey, filtersOpen, sortOpen, statusOpen,
-  selected, keysOn, menu, menuIndex, menuOptions, descEl, applyMenu, openMenu, cellEl, focusCell, stepCol, editCell, move, choose,
+  selected, keysOn, menu, menuIndex, menuOptions, descEl: shownDescEl, applyMenu, openMenu, cellEl, focusCell, stepCol, editCell, move, choose,
   closeDetail, startCreate, cancelCreate, clearSelection, toggleFocused, runIssueShortcut, detailOrDraft,
 })
 
@@ -2231,6 +2246,24 @@ select.issues-cell-select.issues-prio { display: inline-block; min-width: 3.25re
 .issues-detail-in[data-modal="true"] .issues-detail-subs { grid-area: subs; min-width: 0; }
 .issues-detail-in[data-modal="true"] .issues-detail-talk { grid-area: talk; min-width: 0; }
 .issues-detail-in[data-modal="true"] .issues-detail-side { grid-area: side; min-width: 0; border-inline-start: 1px solid var(--color-border); padding-inline-start: 20px; }
+/* SPL-9230 (owner, msg 7dfc72d0): a collapsed part gives its room to the
+   discussion. display: none, not v-if: an unsaved edit stays in its field.
+   With the description and the fields away the discussion is the dialog's
+   whole body: its panel is the one scroller, the comment box stays in view. */
+.issues-detail-in[data-fold-desc] :is(.issues-detail-main, .issues-detail-subs),
+.issues-detail-in[data-fold-fields] .issues-detail-side { display: none; }
+.issues-detail-in[data-modal="true"][data-fold-desc] .issues-detail-cols { grid-template-areas: "talk side"; }
+.issues-detail-in[data-modal="true"][data-fold-fields] .issues-detail-cols { grid-template-columns: minmax(0, 1fr); grid-template-areas: "main" "subs" "talk"; }
+.issues-detail-in[data-modal="true"][data-fold-full] { height: 100%; max-width: none; padding: 0; }
+.issues-detail-in[data-modal="true"][data-fold-full] .issues-detail-cols { flex: 1 1 0; min-height: 0; grid-template-areas: "talk"; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+.issues-detail-in[data-fold-full] .issues-talk { min-height: 0; gap: 0; }
+.issues-detail-in[data-fold-full] .issues-talk__bar { flex: 0 0 auto; padding-inline: 20px; }
+.issues-detail-in[data-fold-full] .issues-talk__error { padding: 8px 20px 0; }
+.issues-detail-in[data-fold-full] .issues-talk > [role="tabpanel"] { flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 8px 20px 0; }
+.issues-detail-in[data-fold-full] .issues-talk__panel > * { flex-shrink: 0; }
+.issues-compose { display: contents; }
+.issues-detail-in[data-fold-full] .issues-compose { display: flex; flex-direction: column; gap: 4px; position: sticky; bottom: 0; z-index: 2; padding-block: 8px; background: var(--color-surface); }
+.issues-fold-title { max-width: 30vw; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.875rem; color: var(--color-fg); }
 /* the phone stacks one column, in DOM order: description, panel, subtasks, discussion */
 .issues-detail-cols { display: flex; flex-direction: column; gap: 12px; }
 .issues-detail-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }

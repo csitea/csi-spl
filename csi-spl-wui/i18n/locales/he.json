@@ -1900,6 +1900,12 @@
     "weekdays": "ב׳ ג׳ ד׳ ה׳ ו׳ ש׳ א׳"
   },
   "issues_view": {
+    "collapse_desc": "כווץ את התיאור ואת תת־המשימות",
+    "expand_desc": "הרחב את התיאור ואת תת־המשימות",
+    "collapse_fields": "כווץ את השדות",
+    "expand_fields": "הרחב את השדות",
+    "collapse_actions": "כווץ את הכפתורים",
+    "expand_actions": "הרחב את הכפתורים",
     "group": "קיבוץ לפי",
     "col_key": "מפתח",
     "col_title": "כותרת",

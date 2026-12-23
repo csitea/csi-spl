@@ -64,9 +64,22 @@
 #      here (.bak-login-<UTC>, mode 600, the copy's folder gone) and pushes it
 #      to the peer in the same tick; controls: 30 min left, no peers, the
 #      lead 0, DRY_RUN=1 (plans only); a failed renew (the probe in the copy
-#      expired, or the copy not renewed, or the live login changed meanwhile)
-#      writes nothing, warns, and is tried once per credential; no
-#      credential content in any output, call or state
+#      expired, or the copy not renewed) writes nothing, warns, and is tried
+#      once per credential; the live login changed meanwhile, but not to a
+#      newer one: the renewed one is written; no credential content in any
+#      output, call or state
+#  25. SPL-9237 the renewal race, with a stub vendor that ends the old access
+#      token when it renews and revokes the whole sign-in when a renewal token
+#      is used twice, and a stub claude that behaves as measured on the CLI
+#      2.1.346 and 2.1.357 (a 401 -> <folder>.lock, re-read, refresh): a live
+#      seat that calls during the renewal waits, takes the new login and
+#      works; red control: with the lock ignored the sign-in is revoked and
+#      the login emptied. A held lock: not started, the token not used, tried
+#      again; so is a claude that cannot start. A try that used the token and
+#      got no answer is never repeated, nor one whose marker cannot be
+#      written. A newer login written meanwhile stays, the renewed one kept as
+#      .bak-login-<UTC>; one that cannot be written stays in its folder; each
+#      try and its end is a line of cron.log
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -473,7 +486,7 @@ renews() { grep -c '^renew-probe$' "$T/calls"; }
 renew_reset ok 600
 out="$(NOW=$NOW0 tick)"; rc=$?
 [ "$rc" = 0 ] && grep -q rt-GOODNEW-secret "$T/here/cred.json" && grep -q rt-GOODNEW-secret "$T/peer/cred.json" && [ "$(renews)" = 1 ] \
-  && grep -q '^renew login-check@[^ ]*: renewed [0-9a-f]\{12\} -> [0-9a-f]\{12\}, 1[0-9] min before its expiry$' <<<"$out" && grep -q 'copied=1 ' <<<"$out" \
+  && grep -q '^renew login-check@[^ ]*: renewed [0-9a-f]\{12\} -> [0-9a-f]\{12\}, 1[0-9] min before its expiry \[[0-9TZ:-]*\]$' <<<"$out" && grep -q 'copied=1 ' <<<"$out" \
   && pass "24. 10 min to expiry on the refresher: renewed in a copy, written here, pushed to the peer in the same tick" || fail "24. renew (rc $rc: $out; $(cat "$T/calls"))"
 [ "$(find "$T/here" -maxdepth 1 -name 'cred.json.bak-login-*' | wc -l)" = 1 ] && grep -q rt-GOOD "$T/here/"cred.json.bak-login-* \
   && [ "$(stat -c %a "$T/here/cred.json")" = 600 ] && [ -z "$(find "$T/home" "$T/here" -maxdepth 1 -name '.cred-renew.*' -o -maxdepth 1 -name '.cred-in*')" ] \
@@ -498,16 +511,121 @@ renew_reset ok 600
 out="$(NOW=$NOW0 DRY=1 tick)"
 grep -q rt-GOOD-secret "$T/here/cred.json" && [ "$(renews)" = 0 ] && grep -q 'PLAN renew the credential [0-9a-f]\{12\} here (1[0-9] min left)' <<<"$out" \
   && pass "24. DRY_RUN=1 plans the renew and changes nothing" || fail "24. dry ($out)"
-for m in dead same race; do
+for m in dead same; do
   renew_reset "$m" 600
   out="$(NOW=$NOW0 tick)"
   ! grep -q rt-GOODNEW-secret "$T/here/cred.json" && ! grep -q rt-GOODNEW-secret "$T/peer/cred.json" && [ "$(renews)" = 1 ] \
     && [ -z "$(find "$T/home" -maxdepth 1 -name '.cred-renew.*')" ] && grep -q 'renew of the credential [0-9a-f]\{12\} failed' "$T/calls" \
     && pass "24. a failed renew ($m): nothing written, the copy's folder gone, one warning" || fail "24. $m ($out; $(cat "$T/calls"))"
-  [ "$m" = race ] && grep -q rt-GOODX-secret "$T/here/cred.json" && pass "24. ...race: the login written meanwhile is kept" || { [ "$m" != race ] || fail "24. race kept ($(cat "$T/here/cred.json" | wc -c))"; }
   out="$(NOW=$NOW0 tick)"
-  [ "$(renews)" = 1 ] || [ "$m" = race ] && pass "24. ...$m: one try per credential" || fail "24. $m retried ($(renews))"
+  [ "$(renews)" = 1 ] && pass "24. ...$m: one try per credential" || fail "24. $m retried ($(renews))"
 done
+renew_reset race 600
+out="$(NOW=$NOW0 tick)"
+grep -q rt-GOODNEW-secret "$T/here/cred.json" && grep -q rt-GOODNEW-secret "$T/peer/cred.json" && grep -q rt-GOODX-secret "$T/here/"cred.json.bak-login-* \
+  && [ ! -e "$T/here.lock" ] && pass "24. race: the live login changed meanwhile, not to a newer one: the renewed one is written and pushed, the other kept as .bak-login" \
+  || fail "24. race ($out; $(cat "$T/calls"))"
+PROBE_HERE="$PROBE_KEEP"
+
+# 25. SPL-9237: two refreshers of one renewal token
+# The vendor's state in $T/vendor: at, rt (the live tokens), n, dead, uses.
+# cli DIR: a claude on DIR/cred.json or DIR/.credentials.json. CLI_NOLOCK=1 =
+# it ignores the lock (the red control). VENDOR_MODE (a file): lost = the
+# vendor renews but the answer is lost.
+cat >"$T/bin/cli" <<EOF
+#!/bin/bash
+V="$T/vendor" d="\$1" f="\$1/cred.json" got=0
+[ -f "\$f" ] || f="\$1/.credentials.json"
+at() { jq -r .claudeAiOauth.accessToken "\$f"; }
+save() { jq -nc --arg a "\$1" --arg r "\$2" --argjson e "\$3" '{claudeAiOauth:{accessToken:\$a,refreshToken:\$r,expiresAt:\$e}}' >"\$f.w" && mv "\$f.w" "\$f"; }
+works() { [ ! -e "\$V/dead" ] && [ "\$(at)" = "\$(cat "\$V/at")" ]; }
+a0="\$(at)"
+if [ "\$(jq -r .claudeAiOauth.expiresAt "\$f")" -gt "\$(date +%s%3N)" ] && works; then echo ok; exit 0; fi
+for i in \$(seq 40); do
+  if [ -n "\${CLI_NOLOCK:-}" ] || mkdir "\$d.lock" 2>/dev/null; then got=1; break; fi
+  sleep 0.1
+done
+[ "\$got" = 1 ] || { echo "Failed to authenticate. API Error: 401 OAuth token revoked"; exit 1; }
+if [ "\$(at)" = "\$a0" ]; then
+  r="\$(jq -r .claudeAiOauth.refreshToken "\$f")"; echo use >>"\$V/uses"
+  if [ ! -e "\$V/dead" ] && [ "\$r" = "\$(cat "\$V/rt")" ]; then
+    n=\$((\$(cat "\$V/n") + 1)); echo \$n >"\$V/n"; echo "at-V\$n" >"\$V/at"; echo "rt-V\$n-secret" >"\$V/rt"
+    if [ "\$(cat "\$V/mode")" = lost ]; then [ -n "\${CLI_NOLOCK:-}" ] || rmdir "\$d.lock"; echo "API Error: Connection error"; exit 1; fi
+    save "at-V\$n" "rt-V\$n-secret" $(( (NOW0 + 28800) * 1000 ))
+  else touch "\$V/dead"; save "" "" 0; fi
+fi
+[ -n "\${CLI_NOLOCK:-}" ] || rmdir "\$d.lock"
+works && { echo ok; exit 0; }
+echo "Failed to authenticate: OAuth session expired and could not be refreshed"; exit 1
+EOF
+chmod +x "$T/bin/cli"
+# The probe in the copy: the copy's claude renews; while it still answers, a
+# live seat calls the API (its old access token gets a 401) and ends first.
+PROBE_HERE="if [ -n \"\${LOGIN_RENEW_DIR:-}\" ]; then echo renew-probe >>'$T/calls'; m=\$(cat '$T/vendor/mode');
+  [ \$m != nostart ] || exit 127;
+  env -u CLI_NOLOCK '$T/bin/cli' \"\$LOGIN_RENEW_DIR\"; rc=\$?;
+  case \$m in seat) '$T/bin/cli' '$T/here' >'$T/seat' 2>&1;; newer) cp '$T/newer.json' '$T/here/cred.json'; echo at-PERSON >'$T/vendor/at'; echo rt-PERSON-secret >'$T/vendor/rt';; esac; exit \$rc;
+  else '$T/bin/cli' '$T/here'; fi"
+race_reset() {
+  reset; rm -rf "$T/vendor" "$T/seat" "$T/here.lock"; mkdir -p "$T/vendor" "$T/home"
+  echo "$1" >"$T/vendor/mode"; echo 0 >"$T/vendor/n"; echo at-V0 >"$T/vendor/at"; echo rt-V0-secret >"$T/vendor/rt"; : >"$T/vendor/uses"
+  printf '{"claudeAiOauth":{"accessToken":"at-V0","refreshToken":"rt-V0-secret","expiresAt":%s}}\n' $(( (NOW0 + 1140) * 1000 )) >"$T/here/cred.json"
+  chmod 600 "$T/here/cred.json"; cp -p "$T/here/cred.json" "$T/peer/cred.json"
+}
+uses() { grep -c use "$T/vendor/uses"; }
+leaks25() { printf '%s\n' "$out" >"$T/out25"; grep -rlE 'rt-V|at-V' "$T/out25" "$T/calls" "$T/state" 2>/dev/null | wc -l; }
+
+race_reset seat
+out="$(NOW=$NOW0 tick)"
+[ ! -e "$T/vendor/dead" ] && [ "$(uses)" = 1 ] && [ "$(cat "$T/seat")" = ok ] && grep -q rt-V1-secret "$T/here/cred.json" && cmp -s "$T/here/cred.json" "$T/peer/cred.json" \
+  && pass "25. a live seat calls during the renewal: one use of the renewal token, the seat works on the new login, the peer has it" \
+  || fail "25. race (dead: $(ls "$T/vendor"), uses $(uses), seat: $(cat "$T/seat"); $out)"
+[ ! -e "$T/here.lock" ] && [ "$(stat -c %a "$T/here/cred.json")" = 600 ] && [ "$(leaks25)" = 0 ] && [ -z "$(find "$T/home" -maxdepth 1 -name '.cred-renew.*')" ] \
+  && pass "25. ...the lock released, mode 600, no credential content in any output, call or state" || fail "25. after ($(ls -la "$T/here" "$T/home"))"
+grep -qE '^renew login-check@box1: try for [0-9a-f]{12}, 19 min before its expiry \[20[0-9-]{8}T[0-9:]{8}Z\]$' <<<"$out" \
+  && grep -qE '^renew login-check@box1: renewed [0-9a-f]{12} -> [0-9a-f]{12}, 19 min .*\[20[0-9-]{8}T[0-9:]{8}Z\]$' <<<"$out" \
+  && pass "25. ...the try and its success are lines with labels and times" || fail "25. lines ($out)"
+race_reset seat
+out="$(NOW=$NOW0 CLI_NOLOCK=1 tick)"
+[ -e "$T/vendor/dead" ] && [ "$(uses)" -ge 2 ] && pass "25. red control: a seat that ignores the lock uses the token twice and the vendor revokes the sign-in" || fail "25. red control (uses $(uses); $out)"
+
+race_reset ok; mkdir "$T/here.lock"
+out="$(NOW=$NOW0 LOGIN_RENEW_LOCK_WAIT_S=1 tick)"
+[ "$(renews)" = 0 ] && [ "$(uses)" = 0 ] && [ -d "$T/here.lock" ] && [ ! -e "$T/state/renew" ] && grep -q '^renew login-check@box1: NOT started for .*holds the refresh lock' <<<"$out" \
+  && pass "25. a claude holds the refresh lock: not started, its lock left alone, the token not used" || fail "25. lock held ($out; $(cat "$T/calls"))"
+rmdir "$T/here.lock"; out="$(NOW=$NOW0 tick)"
+[ "$(renews)" = 1 ] && [ "$(uses)" = 1 ] && grep -q rt-V1-secret "$T/here/cred.json" && pass "25. ...the next tick tries again and renews" || fail "25. lock retry ($out)"
+
+race_reset nostart
+out="$(NOW=$NOW0 tick)"; echo ok >"$T/vendor/mode"; out2="$(NOW=$NOW0 tick)"
+grep -q 'NOT started for' <<<"$out" && [ "$(renews)" = 2 ] && [ "$(uses)" = 1 ] && grep -q rt-V1-secret "$T/here/cred.json" \
+  && pass "25. a claude that cannot start (exit 127) used nothing: tried again, renewed" || fail "25. nostart ($out / $out2)"
+
+race_reset lost
+out="$(NOW=$NOW0 tick)"; echo ok >"$T/vendor/mode"; out2="$(NOW=$NOW0 tick)"
+[ "$(cat "$T/vendor/n")" = 1 ] && [ "$(renews)" = 1 ] && grep -q '^renew login-check@box1: FAILED for [0-9a-f]\{12\} .*not tried again \[' <<<"$out" && ! grep -q '^renew ' <<<"$out2" \
+  && pass "25. the token used and the answer lost: a FAILED line, never tried again" || fail "25. lost (renews $(renews); $out / $out2)"
+
+race_reset ok; mkdir -p "$T/state/renew"
+out="$(NOW=$NOW0 tick)"
+[ "$(renews)" = 0 ] && grep -q 'NOT tried for .*marker cannot be written' <<<"$out" && pass "25. no marker, no try (it could be repeated with a used token)" || fail "25. marker ($out)"
+
+race_reset newer; cred "$T/newer.json" PERSON $(( (NOW0 + 28700) * 1000 ))
+out="$(NOW=$NOW0 tick)"
+grep -q rt-PERSON-secret "$T/here/cred.json" && grep -q rt-V1-secret "$T/here/"cred.json.bak-login-* \
+  && pass "25. a newer login written meanwhile stays; the renewed one is kept as .bak-login-<UTC>" || fail "25. newer ($out; $(ls -A "$T/here"))"
+
+if [ "$(id -u)" = 0 ]; then echo "SKIP 25. an unwritable folder: root writes everywhere"; else
+  race_reset nowrite; chmod 500 "$T/here"
+  out="$(NOW=$NOW0 tick)"; chmod 700 "$T/here"
+  [ "$(find "$T/home" -maxdepth 1 -name '.cred-renew.*' | wc -l)" = 1 ] && grep -q rt-V1-secret "$T/home/".cred-renew.*/.credentials.json && grep -q 'FAILED for .*NOT written, the renewed login stays in .cred-renew' <<<"$out" \
+    && pass "25. the renewed login cannot be written: its folder stays, a FAILED line names it" || fail "25. nowrite ($out; $(ls -A "$T/home"))"
+fi
+
+mkdir -p "$T/orc/src/bash/scripts"; cp "$PROJ_ROOT/src/bash/scripts/agent-login-check-cron.sh" "$T/orc/src/bash/scripts/"
+printf '#!/bin/bash\ncat <<X\nrenew login-check@b: try for s\nrenew login-check@b: renewed s -> t\nrenew login-check@b: FAILED for s\nrenew login-check@b: NOT started for s\nnoise\nX\n' >"$T/orc/run"; chmod +x "$T/orc/run"
+out="$(bash "$T/orc/src/bash/scripts/agent-login-check-cron.sh")"
+[ "$(grep -c 'renew login-check@b' <<<"$out")" = 4 ] && ! grep -q noise <<<"$out" && pass "25. cron.log gets every renew line, success too" || fail "25. cron.log ($out)"
 PROBE_HERE="$PROBE_KEEP"
 
 echo "spl-agent-login-check: $fails failed"

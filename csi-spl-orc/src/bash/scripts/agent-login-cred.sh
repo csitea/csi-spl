@@ -20,9 +20,13 @@
 #                               LOGIN_BAK_KEEP, default 5), written to a temp
 #                               file in the same dir, then mv; prints "<sha12>"
 #   agent-login-cred.sh renew   slot 1 claude only: renewed now in a throwaway
-#                               copy (expiresAt set to now, the probe there),
-#                               then written as put does; "<sha12> <expiresAt ms>"
-#                               (SPL-7898: the refresher renews ahead of its peers)
+#                               copy (expiresAt set to now, the probe there)
+#                               under the CLI's own refresh lock, written as put
+#                               does; "<sha12> <expiresAt ms>" (SPL-7898: the
+#                               refresher renews ahead of its peers). Exit 3 =
+#                               not started, the renewal token was not used: it
+#                               may be tried again; exit 1 = it may have been
+#                               used: never again with this login (SPL-9237)
 #   agent-login-cred.sh acct    the account label "acct-<8 hex>" (sha256 of
 #                               oauthAccount.accountUuid), or "none"
 #   agent-login-cred.sh acctget {oauthAccount, hasCompletedOnboarding} of the
@@ -114,8 +118,9 @@
 # LOGIN_WS_USER and LOGIN_WS_RUNTIME count only under SPOOL_TEST=1.
 # usage also reads LOGIN_SLOT (1 or 2), LOGIN_USAGE_URL (a test stub),
 # LOGIN_USAGE_HOST (a hostname; the wrapper sets it) and
-# LOGIN_USAGE_TIMEOUT (seconds, default 15).
-# Exit: 0 done, 1 failed, 2 usage.
+# LOGIN_USAGE_TIMEOUT (seconds, default 15). renew: LOGIN_RENEW_LOCK_WAIT_S
+# (seconds to wait for the CLI's refresh lock, default 10).
+# Exit: 0 done, 1 failed, 2 usage, 3 renew not started (see renew).
 set -uo pipefail
 PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin${PATH:+:$PATH}"
 
@@ -358,32 +363,97 @@ lc_probe() {
 # lc_renew: renew the slot 1 Claude login NOW, ahead of its own refresh
 # window (SPL-7898). The login goes into a throwaway config folder under the
 # agent home (700) with its expiresAt set to now, so the probe there makes
-# claude refresh it; the renewed file must carry a refresh token and a later
-# expiry, and the live one must not have changed meanwhile; then it is
-# written over the live one as put does (temp + mv, .bak-login-<UTC>, 600).
-# The folder is always removed. Prints "<sha12> <expiresAt ms>"; 1 = not renewed.
+# claude refresh it.
+# One refresher at a time (SPL-9237, spec 058 section 9.4): the vendor ends the
+# old access token when it renews, so a live claude that calls in that moment
+# gets a 401 and refreshes with the renewal token of the live file, a second
+# use that revokes the whole sign-in. So the CLI's own refresh lock,
+# <config folder>.lock, is held from before the copy until the renewed login is
+# in the live file, which is as soon as the copy has it, not after the probe's
+# answer: a claude that waits on the lock re-reads the file and goes on.
+# A renewed login is never thrown away: it is written over the live one as put
+# does, whatever the probe said, unless the live one is newer than the one
+# copied (a person signed in): then it is kept as a .bak-login-<UTC>. When it
+# cannot be written, its folder stays; else the folder is always removed.
+# Prints "<sha12> <expiresAt ms>"; 1 = failed, the renewal token may be spent;
+# 3 = not started, it was not used.
 lc_renew() {
-  local d oexp nexp sha0 rc=1 out
+  local d oexp sha0 sha1 rc=1 out="" lock pid
   [ "$LC_KIND" = claude ] && [ -z "$LC_DIR2" ] || { echo "usage: renew is the fleet's claude slot 1 only" >&2; exit 2; }
   read -r sha0 oexp _ <<<"$(lc_stat)"
-  [[ "$oexp" =~ ^[1-9][0-9]*$ ]] || { echo "renew: no live login with an expiry" >&2; return 1; }
-  d="$(lc_as mktemp -d "$LC_HOME/.cred-renew.XXXXXX")" || { echo "renew: cannot make a folder" >&2; return 1; }
+  [[ "$oexp" =~ ^[1-9][0-9]*$ ]] || { echo "renew: no live login with an expiry" >&2; return 3; }
+  lock="$(lc_as readlink -f "${LC_FILE%/*}")"
+  [ -n "$lock" ] || { echo "renew: no login folder: not started" >&2; return 3; }
+  lock="$lock.lock"
+  # a TERM (cron, a reclaim) waits until the renewed login is written
+  trap : TERM INT HUP
+  lc_renew_lock "$lock" || { echo "renew: a claude holds the refresh lock: not started" >&2; return 3; }
+  read -r sha1 _ <<<"$(lc_stat)"
+  if [ "$sha1" != "$sha0" ]; then
+    lc_as rmdir "$lock"; echo "renew: the live login changed before the start: not started" >&2; return 3
+  fi
   # shellcheck disable=SC2016  # expanded by the inner shell
-  if lc_as bash -c 'umask 077; chmod 700 "$1" &&
+  if ! d="$(lc_as mktemp -d "$LC_HOME/.cred-renew.XXXXXX")" || ! lc_as bash -c 'umask 077; chmod 700 "$1" &&
       jq -c ".claudeAiOauth.expiresAt = (now * 1000 | floor)" "$2" >"$1/.credentials.json" &&
       { jq -c "{oauthAccount, hasCompletedOnboarding}" "$3" 2>/dev/null || echo "{}"; } >"$1/.claude.json"' _ "$d" "$LC_FILE" "$LC_JSON"; then
-    out="$(LC_DIR2="$d" LOGIN_RENEW_DIR="$d" lc_probe | sed -n 1p)"
-    nexp="$(lc_as jq -r '.claudeAiOauth.expiresAt // 0' "$d/.credentials.json" 2>/dev/null)"
-    if [ "${out%% *}" != ok ]; then echo "renew: the probe in the copy said ${out%% *}" >&2
-    elif ! [[ "$nexp" =~ ^[0-9]+$ ]] || (( nexp <= oexp )); then echo "renew: the copy was not renewed (expiry not later)" >&2
-    elif [ "$(lc_as sha256sum "$LC_FILE" | cut -c1-12)" != "$sha0" ]; then echo "renew: the live login changed meanwhile: not written" >&2
-    else
-      lc_as cat "$d/.credentials.json" | lc_write "$LC_FILE" "$LC_BAK" "$(date -u +%Y%m%dT%H%M%SZ)" lc_is_claude_login >/dev/null &&
-        { printf '%s %s\n' "$(lc_as sha256sum "$LC_FILE" | cut -c1-12)" "$nexp"; rc=0; }
-    fi
+    [ -z "$d" ] || lc_as rm -rf "$d"
+    lc_as rmdir "$lock"; echo "renew: cannot make the copy: not started" >&2; return 3
   fi
-  lc_as rm -rf "$d"
-  return "$rc"
+  exec 7< <(LC_DIR2="$d" LOGIN_RENEW_DIR="$d" lc_probe 2>/dev/null); pid=$!
+  lc_renew_wait "$lock" "$d" "$oexp" "$pid"
+  lc_renewed "$d" "$oexp" || { out="$(sed -n 1p <&7)"; lc_renewed "$d" "$oexp"; } && { lc_renew_keep "$d" "$oexp"; rc=$?; }
+  lc_as rmdir "$lock"
+  [ -n "$out" ] || out="$(sed -n 1p <&7)"
+  exec 7<&-
+  if [ "$rc" = 1 ]; then echo "renew: the copy was not renewed (the probe there said ${out%% *})" >&2; fi
+  # the CLI could not be started at all: nothing used the renewal token
+  if [ "$rc" = 1 ] && [[ "$out" =~ ^unknown\ rc=12[67]\  ]]; then rc=3; fi
+  [ "$rc" = 5 ] || lc_as rm -rf "$d"
+  case "$rc" in 0 | 3) return "$rc" ;; *) return 1 ;; esac
+}
+
+# lc_renew_lock LOCK: take the CLI's refresh lock, a folder made with mkdir,
+# within LOGIN_RENEW_LOCK_WAIT_S (10). Never taken over here, also when it
+# looks abandoned: the next claude that refreshes does that (after 60 s).
+lc_renew_lock() {
+  local until=$((SECONDS + ${LOGIN_RENEW_LOCK_WAIT_S:-10}))
+  until lc_as mkdir "$1" 2>/dev/null; do
+    ((SECONDS < until)) || return 1
+    sleep 0.5
+  done
+}
+
+# lc_renewed DIR OLDEXP: 0 when the copy in DIR holds a renewed login
+lc_renewed() {
+  lc_as jq -e --argjson o "$2" '.claudeAiOauth | (.refreshToken | strings | length > 0) and .expiresAt > $o' "$1/.credentials.json" >/dev/null 2>&1
+}
+
+# lc_renew_wait LOCK DIR OLDEXP PID: until the copy is renewed or the probe PID
+# has ended. It keeps LOCK fresh: a claude takes over one untouched for 60 s.
+lc_renew_wait() {
+  # shellcheck disable=SC2016  # expanded by the inner shell
+  lc_as bash -c 'while [ -d "/proc/$4" ]; do
+      touch -c "$1"
+      jq -e --argjson o "$3" ".claudeAiOauth | (.refreshToken | strings | length > 0) and .expiresAt > \$o" "$2/.credentials.json" >/dev/null 2>&1 && exit 0
+      sleep 0.2
+    done' _ "$@"
+}
+
+# lc_renew_keep DIR OLDEXP: the renewed login of DIR into the live file; prints
+# "<sha12> <expiresAt ms>". 4 = the live one is newer: it stays, the renewed
+# one is a .bak-login-<UTC>. 5 = not written: DIR must stay.
+lc_renew_keep() {
+  local ts lexp nexp
+  ts="$(date -u +%Y%m%dT%H%M%SZ)"
+  read -r _ lexp _ <<<"$(lc_stat)"
+  if [[ "$lexp" =~ ^[0-9]+$ ]] && ((lexp > $2)); then
+    lc_as cp -p "$1/.credentials.json" "$LC_FILE.$LC_BAK-$ts" || { echo "renew: NOT saved, the renewed login stays in ${1##*/}" >&2; return 5; }
+    echo "renew: a newer login was written meanwhile: it stays, the renewed one is kept as $LC_BAK-$ts" >&2; return 4
+  fi
+  nexp="$(lc_as jq -r .claudeAiOauth.expiresAt "$1/.credentials.json")"
+  lc_as cat "$1/.credentials.json" | lc_write "$LC_FILE" "$LC_BAK" "$ts" lc_is_claude_login >/dev/null ||
+    { echo "renew: NOT written, the renewed login stays in ${1##*/}" >&2; return 5; }
+  printf '%s %s\n' "$(lc_as sha256sum "$LC_FILE" | cut -c1-12)" "$nexp"
 }
 
 # ---- the f-ops (SPL-6487) ----------------------------------------------------

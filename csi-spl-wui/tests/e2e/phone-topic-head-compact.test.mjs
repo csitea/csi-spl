@@ -11,7 +11,8 @@
 //   phone 390x844, 360x780  the header is at most 25% of the viewport height
 //                   (its own height: the app's top bars above it are 119 px,
 //                   so its bottom cannot be); the title is row 1 (row 2 and
-//                   the tags under it) and at most 3 lines; where it is cut
+//                   the tags under it) and at most 3 lines, +T right after
+//                   it on its row (SPL-9150), the two >= 70% of the width; where it is cut
 //                   (always at 360) a tap shows it whole, a second cuts it;
 //                   a keyboard focuses it (a button, aria-expanded), Enter
 //                   shows it whole and Space cuts it (R7 W1);
@@ -159,6 +160,9 @@ async function shot(p, width) {
   console.log(`SHOT ${path}`)
 }
 
+/* SPL-9150 (owner HUM-10, t1 dfe330c5 msg f1813fe0): +T starts straight after the title, on its line */
+const plusAfterTitle = (s) => Boolean(s.add && s.title) && s.add.t < s.title.b && s.add.b > s.title.t && s.add.l - s.title.r >= 0 && s.add.l - s.title.r <= 12
+
 async function phone(browser, base, width, height) {
   const tag = `phone ${width}x${height}`
   const p = await openLong(browser, base, width, height)
@@ -168,10 +172,11 @@ async function phone(browser, base, width, height) {
   check(`${tag}: the header is at most 25% of the screen height`, s.head && s.head.h <= 0.25 * s.vh + 0.5, { head: s.head, limit: 0.25 * s.vh })
   check(`${tag}: the title is on top, one control row under it, tags hidden by default (SPL-7386)`, s.row2.t >= s.title.b - 1 && !s.tags, { title: s.title, row2: s.row2, tags: s.tags })
   const sameRow = (a, b) => Boolean(a && b) && Math.abs((a.t + a.b) / 2 - (b.t + b.b) / 2) <= 4
-  check(`${tag}: row 2 is ONE row left to right: +T, prio label, prio dropdown, rows-per-view (SPL-7386)`,
-    sameRow(s.add, s.prioSelect) && sameRow(s.prioSelect, s.clip) && s.add.r <= s.prioLabel.l + 1 && s.prioLabel.r <= s.prioSelect.l + 1 && s.prioSelect.r <= s.clip.l + 1 && s.row2.r - s.clip.r <= 12,
-    { add: s.add, prioLabel: s.prioLabel, prioSelect: s.prioSelect, clip: s.clip, row2: s.row2 })
-  check(`${tag}: the title takes the row (>= 70% of the screen width)`, s.title.w >= 0.7 * width, s.title)
+  check(`${tag}: row 2 is ONE row left to right: prio label, prio dropdown, rows-per-view (SPL-7386)`,
+    sameRow(s.prioSelect, s.clip) && s.prioLabel.r <= s.prioSelect.l + 1 && s.prioSelect.r <= s.clip.l + 1 && s.row2.r - s.clip.r <= 12,
+    { prioLabel: s.prioLabel, prioSelect: s.prioSelect, clip: s.clip, row2: s.row2 })
+  check(`${tag}: +T is on the title's row, right after it (0..12 px, SPL-9150)`, plusAfterTitle(s), { add: s.add, title: s.title })
+  check(`${tag}: the title and its +T take the row (>= 70% of the screen width, SPL-9150)`, s.add && s.add.r - s.title.l >= 0.7 * width, { title: s.title, add: s.add })
   /* 100 characters run to 4 lines at 360 (3 or 4 at 390, by the Pause icon's room): cut there */
   const cuts = s.titleCut
   check(`${tag}: the title is at most 3 lines${width < 390 ? ', cut' : ''}`, s.titleLines <= 3 && (width >= 390 || cuts), { cut: s.titleCut, lines: s.titleLines })
@@ -226,9 +231,10 @@ async function desktop(browser, base) {
   check(`${tag}: the title is no tab stop and no button (nothing to toggle)`, hd.tabindex === null && hd.role === null, hd)
   check(`${tag}: the tag adder reads "T", its name stays "Add tag"`, s.addText === 'T' && s.addName === 'Add tag', { text: s.addText, name: s.addName })
   const sameRowD = (a, b) => Boolean(a && b) && Math.abs((a.t + a.b) / 2 - (b.t + b.b) / 2) <= 4
-  check(`${tag}: row 2 is ONE row left to right (+T, prio label, prio dropdown, rows-per-view) and tags hidden by default (SPL-7386)`,
-    !s.tags && sameRowD(s.add, s.prioSelect) && sameRowD(s.prioSelect, s.clip) && s.add.r <= s.prioLabel.l + 1 && s.prioLabel.r <= s.prioSelect.l + 1 && s.prioSelect.r <= s.clip.l + 1 && s.row2.r - s.clip.r <= 12,
-    { tags: s.tags, add: s.add, prioLabel: s.prioLabel, prioSelect: s.prioSelect, clip: s.clip, row2: s.row2 })
+  check(`${tag}: row 2 is ONE row left to right (prio label, prio dropdown, rows-per-view) and tags hidden by default (SPL-7386)`,
+    !s.tags && sameRowD(s.prioSelect, s.clip) && s.prioLabel.r <= s.prioSelect.l + 1 && s.prioSelect.r <= s.clip.l + 1 && s.row2.r - s.clip.r <= 12,
+    { tags: s.tags, prioLabel: s.prioLabel, prioSelect: s.prioSelect, clip: s.clip, row2: s.row2 })
+  check(`${tag}: +T is on the title's row, right after it (0..12 px, SPL-9150)`, plusAfterTitle(s), { add: s.add, title: s.title })
   await p.close()
   const c = await openLong(browser, base, 1440, 900, `/channel/lobby?topic=${LONG}`)
   const cs = await c.evaluate(read)

@@ -746,7 +746,10 @@ _pp_tree_pass_add() {  # <key>
 #   (d) the other changes (master's new commits since that record's base,
 #       and the stack's other entries) touch none of that entry's part
 #       inputs (_pp_carry_shared): a file of the entry under the part's
-#       paths, a test that names one, or a test helper or runner.
+#       paths, a test that names one, a test helper or runner, a part path
+#       outside csi-spl-orc/, (orc-features) a file of a features/<f>/ the
+#       entry changes, or a file or function an entry file names, and
+#   (e) every git call of (d) succeeds: a failed one runs the part.
 # Anything else runs the part as before. CI workflow 10 still runs the
 # mapped orc and the feature tests on the landed sha.
 _PP_CARRY_PARTS_DEFAULT="orc orc-features"
@@ -759,8 +762,8 @@ _pp_carry_scope() { if [[ "$1" == orc ]]; then printf '%s' "${_PP_ORC_SCOPE:--}"
 # clean tree's change, oldest first; rc 1 = not carryable (dirty, a merge,
 # an empty commit, no change)
 _pp_carry_pids() {
-  local mb n out
-  [[ -z "$(git -C "$1" status --porcelain 2>/dev/null)" ]] || return 1
+  local mb n out st
+  st="$(git -C "$1" status --porcelain 2>/dev/null)" && [[ -z "$st" ]] || return 1
   mb="$(git -C "$1" merge-base "$2" HEAD 2>/dev/null)" || return 1
   [[ -z "$(git -C "$1" rev-list --merges "$mb..HEAD" 2>/dev/null)" ]] || return 1
   n="$(git -C "$1" rev-list --count "$mb..HEAD" 2>/dev/null)" || return 1
@@ -782,7 +785,7 @@ _pp_carry_add() {  # <tree> <base> <part>
 # review records carry onto this land run (the rules above)
 _pp_carry_has() {
   [[ "${_PP_REF:-}" == master ]] && _pp_carry_on "$3" || return 1
-  local f l mb recs e i=0 heads="" bases="" from to k omb osha
+  local f l mb recs e i=0 heads="" bases="" from to k omb osha sh
   f="$(_pp_carry_file)"; [[ -s "$f" ]] || return 1
   l="$(_pp_carry_pids "$1" "$2")" || return 1
   mb="$(head -n1 <<<"$l")"
@@ -801,7 +804,7 @@ _pp_carry_has() {
     read -r k omb osha <<<"$e"
     if (( i == 0 )); then from="$mb"; else from="${ls[i-1]}"; fi
     to="${ls[i+k-1]}"
-    [[ -z "$(_pp_carry_shared "$1" "$3" "$omb" "$mb" "$from" "$to")" ]] || return 1
+    sh="$(_pp_carry_shared "$1" "$3" "$omb" "$mb" "$from" "$to")" && [[ -z "$sh" ]] || return 1
     heads+="${heads:+,}${osha:0:12}"; bases+="${bases:+,}${omb:0:12}"; i=$(( i + k ))
   done
   printf 'carry=%s base=%s' "$heads" "$bases"
@@ -823,25 +826,36 @@ _pp_carry_match() {
 }
 # <tree> <part> <record base> <land base> <from> <to> -> the part's inputs of
 # the entry <from>..<to> that the other changes touch, one per line; nothing
-# = disjoint. The other changes: <record base>..<land base> (master's new
+# = disjoint. rc 1 (and a "git-error:" line) when any git call fails: the
+# caller then runs the part, it never reads a failed call as "disjoint"
+# (SPL-9086 W1). The other changes: <record base>..<land base> (master's new
 # commits) and the stack around the entry, <land base>..<from> and
-# <to>..HEAD. Inputs: a file of the entry under the part's paths; a test file
-# (*.tst.sh, test-*.sh) that names a non-.md file of the entry by its
-# basename, its stem or a function it defines (5+ characters: the orc map's
-# and the feature map's keys); any other file of a tests/ dir or directly
-# under features/ (helpers, runners, maps: every test reads them).
+# <to>..HEAD. Shared, each one line:
+#   - a file of the entry under the part's paths;
+#   - any part path outside csi-spl-orc/ (the orc map's --ext-paths, the go
+#     toolchain of orc-features): nothing maps it to a test, so it is shared;
+#   - orc-features: a file in a features/<f>/ the entry also changes;
+#   - a test file (*.tst.sh, test-*.sh) that names a non-.md file of the
+#     entry by its basename, its stem or a function it defines (5+
+#     characters: the orc map's and the feature map's keys);
+#   - any other file of a tests/ dir or directly under features/ (helpers,
+#     runners, maps: every test reads them);
+#   - the other way round (SPL-9086 W2a): a non-.md file of the entry under
+#     the part's paths that names a file the other changes touch, anywhere
+#     in the repo, or a function such a file defines.
 _pp_carry_shared() {
-  local tree="$1" mine theirs f r keys feat=csi-spl-orc/src/bash/features/
+  local tree="$1" mine all theirs ef f keys feat=csi-spl-orc/src/bash/features/
   local -a paths; read -r -a paths <<<"$(_pp_paths "$2")"
   (( ${#paths[@]} )) || return 0
-  mine="$(git -C "$tree" diff --name-only --no-renames "$5" "$6" -- "${paths[@]}" 2>/dev/null)"
-  theirs="$({ git -C "$tree" diff --name-only --no-renames "$3" "$4" -- "${paths[@]}"
-    for r in "$3..$4" "$4..$5" "$6..HEAD"; do
-      git -C "$tree" log --no-merges --format= --name-only --no-renames "$r" -- "${paths[@]}"
-    done; } 2>/dev/null | sed '/^$/d' | sort -u)"
+  ef="$(git -C "$tree" diff --name-only --no-renames "$5" "$6")" || { echo "git-error: diff $5 $6"; return 1; }
+  mine="$(_pp_carry_under "$ef" "${paths[@]}")"
+  all="$(_pp_carry_theirs "$tree" "$3" "$4" "$5" "$6")" || { echo "git-error: the other changes"; return 1; }
+  theirs="$(_pp_carry_under "$all" "${paths[@]}")"
   [[ -n "$theirs" ]] || return 0
   [[ -z "$mine" ]] || comm -12 <(sort -u <<<"$mine") <(printf '%s\n' "$theirs")
-  keys="$(_pp_carry_keys "$tree" "$5" "$6")"
+  grep -v '^csi-spl-orc/' <<<"$theirs"
+  [[ "$2" == orc-features ]] && _pp_carry_feat_dirs "$mine" "$theirs"
+  keys="$(_pp_carry_keys "$tree" "$ef")"
   while IFS= read -r f; do
     case "${f##*/}" in
       *.tst.sh|test-*.sh)
@@ -849,9 +863,46 @@ _pp_carry_shared() {
       *) [[ "$f" == */tests/* || ( "$f" == "$feat"* && "${f#"$feat"}" != */* ) ]] && echo "$f" ;;
     esac
   done <<<"$theirs"
+  keys="$(_pp_carry_keys "$tree" "$all")"
+  [[ -n "$keys" ]] || return 0
+  while IFS= read -r f; do
+    [[ -n "$f" && "$f" != *.md && -f "$tree/$f" ]] || continue
+    grep -qwFf <(printf '%s\n' "$keys") "$tree/$f" 2>/dev/null && echo "$f"
+  done <<<"$mine"
   return 0
 }
-# <tree> <from> <to> -> the names a test would select the entry by, one per line
+# <files> <path...> -> the files (newline list) under one of the paths
+_pp_carry_under() {
+  local files="$1"; shift
+  awk -v ps="$*" 'BEGIN { n = split(ps, p, " ") }
+    NF { for (i = 1; i <= n; i++) if ($0 == p[i] || index($0, p[i] "/") == 1) { print; next } }' <<<"$files"
+}
+# <tree> <record base> <land base> <from> <to> -> every file the other changes
+# touch, sorted; rc 1 when a git call fails
+_pp_carry_theirs() {
+  local t="$1" r out acc
+  acc="$(git -C "$t" diff --name-only --no-renames "$2" "$3")" || return 1
+  for r in "$2..$3" "$3..$4" "$5..HEAD"; do
+    out="$(git -C "$t" log --no-merges --format= --name-only --no-renames "$r")" || return 1
+    acc+=$'\n'"$out"
+  done
+  sed '/^$/d' <<<"$acc" | sort -u
+}
+# <mine> <theirs> -> each file of theirs in a features/<f>/ dir mine changes too
+_pp_carry_feat_dirs() {
+  local feat=csi-spl-orc/src/bash/features/ f d fdirs=""
+  while IFS= read -r f; do
+    [[ "$f" == "$feat"*/* ]] || continue
+    d="${f#"$feat"}"; fdirs+=" ${d%%/*} "
+  done <<<"$1"
+  [[ -n "$fdirs" ]] || return 0
+  while IFS= read -r f; do
+    [[ "$f" == "$feat"*/* ]] || continue
+    d="${f#"$feat"}"; [[ "$fdirs" == *" ${d%%/*} "* ]] && echo "$f"
+  done <<<"$2"
+  return 0
+}
+# <tree> <files> -> the names a test would select those files by, one per line
 _pp_carry_keys() {
   local f b s
   while IFS= read -r f; do
@@ -859,7 +910,7 @@ _pp_carry_keys() {
     b="${f##*/}"; s="${b%.func.sh}"; s="${s%.inc.sh}"; s="${s%.tst.sh}"; s="${s%.sh}"; s="${s%.*}"
     printf '%s\n' "$b"; (( ${#s} >= 5 )) && printf '%s\n' "$s"
     [[ "$b" == *.sh && -f "$1/$f" ]] && sed -nE 's/^[[:space:]]*(function[[:space:]]+)?([A-Za-z_][A-Za-z0-9_:-]{4,})[[:space:]]*\(\)[[:space:]]*\{?.*$/\2/p' "$1/$f"
-  done < <(git -C "$1" diff --name-only --no-renames "$2" "$3" 2>/dev/null)
+  done <<<"$2"
   return 0
 }
 

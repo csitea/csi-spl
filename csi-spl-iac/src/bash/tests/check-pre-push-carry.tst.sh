@@ -26,6 +26,12 @@
 #    12. a carried part takes no gate slot and writes no part-cache line
 #    13. a land train stack (lane B on lane A, each reviewed alone) carries
 #        when the entries share no input; CONTROL: B also touches A's file
+#    14. a failing git call in the disjoint check (the entry's files, the
+#        other changes, the entry's names) -> runs, never "disjoint" (W1)
+#    15. the entry's test names a function / a file master changed -> runs
+#        (W2a); master changes an orc --ext-paths path -> runs
+#    16. orc-features: master changes another file of the entry's
+#        features/<f>/, or use-go-toolchain.sh -> runs (W2b)
 #------------------------------------------------------------------------------
 set -uo pipefail
 unset PRE_PUSH_NO_CACHE PRE_PUSH_MODE PRE_PUSH_SKIP_PASSED PRE_PUSH_ONLY PRE_PUSH_LINT PRE_PUSH_LINT_ONLY PRE_PUSH_CROSS PRE_PUSH_E2E PRE_PUSH_FEATURES 2>/dev/null || true
@@ -90,6 +96,16 @@ gate() {  # [env...] -> rc; this run's verdict lines in $LOG
         _pp_missing_tools() { :; }; _ppl_plan() { _PPL_SELECTED=""; }; _ppl_typos() { :; }; _pp_release_note() { :; }
         _pp_part_orc() { echo orc >>"$RUNS"; grep -q good "$1/csi-spl-orc/flag"; }
         _pp_part_orc_features() { echo orc-features >>"$RUNS"; grep -q good "$1/csi-spl-orc/flag"; }
+        # case 14: CARRY_GIT_FAIL=diff|log|keys makes the carry check'"'"'s git calls fail
+        git() {
+          local a="$*"
+          case "${CARRY_GIT_FAIL:-}" in
+            diff) [[ "$a" == *"diff --name-only --no-renames"* && "$a" != *...* ]] && return 128 ;;
+            log)  [[ "$a" == *"log --no-merges --format= --name-only"* ]] && return 128 ;;
+            keys) [[ "$a" == *"diff --name-only --no-renames"* && "$a" != *...* && "$a" != *" -- "* ]] && return 128 ;;
+          esac
+          command git "$@"
+        }
         do_check_pre_push' "$FUNC" ) >/dev/null 2>&1
 }
 review() { gate PRE_PUSH_REF=review PRE_PUSH_REVIEW_PARTS="hygiene orc orc-features"; }
@@ -200,6 +216,38 @@ stack "$O/run/carry-b.sh"; eq "13. a stack of two reviewed lanes passes" 0 "$?"
 eq "13. ... without running orc" 0 "$(runs)"
 eq "13. ... logged carry=<A head>,<B head>" yes "$(grep -qE ' PART orc PASS-cached 0s .* carry=[0-9a-f]{12},[0-9a-f]{12} ' "$LOG" && echo yes || echo no)"
 stack "$O/run/carry-lib.func.sh"; eq "13. CONTROL: B also touches A's file -> orc runs" 1 "$(runs)"
+
+# 14. a failing git call never reads as "disjoint" (W1); the same land with
+#     git working carries (case 1), so each run here is red without the fix
+for m in diff log keys; do
+  fresh; review; trunk "$O/run/carry-other.sh" "echo other2"
+  : >"$RUNS"; land CARRY_GIT_FAIL=$m; eq "14. git fails in the carry check ($m) -> orc runs" 1 "$(runs)"
+  eq "14. ... not carried ($m)" no "$(carried)"
+done
+
+# 15. the entry's test reads what master changed (W2a): the lane changes a
+#     test to call a function / name a file; master changes that file only
+lane_test() {  # <line the lane's test gains>
+  fresh; printf '%s\n' "$1" >>"$R/$O/tests/carry-lib.tst.sh"
+  git -C "$R" commit -qam "lane: test"; review
+}
+lane_test "spl_carry_other_fn"; trunk "$O/run/carry-other.sh" "spl_carry_other_fn() { :; }"
+: >"$RUNS"; land; eq "15. the entry's test calls a function master changed -> orc runs" 1 "$(runs)"
+lane_test "bash ../run/carry-other.sh"; trunk "$O/run/carry-other.sh" "echo other2"
+: >"$RUNS"; land; eq "15. the entry's test names a file master changed -> orc runs" 1 "$(runs)"
+# ... an orc --ext-paths path (the map's outside paths) changed on master
+fresh; printf '#!/usr/bin/env bash\n[ "${1:-}" = --ext-paths ] && echo csi-spl-iac/tf/030\n' >"$R/$O/tests/changed-tests.sh"
+git -C "$R" add -A; git -C "$R" commit -qm "lane: map"; review
+trunk "csi-spl-iac/tf/030/main.tf" "# x"
+: >"$RUNS"; land; eq "15. master changes an orc --ext-paths path -> orc runs" 1 "$(runs)"
+
+# 16. orc-features (W2b): another file of the entry's feature dir, or the go toolchain
+fresh feat; review; trunk "$O/features/f1/scripts/f1-other.sh" "echo other"
+: >"$RUNS"; land; eq "16. master changes another file of features/f1/ -> orc-features runs" 1 "$(runs orc-features)"
+fresh feat; review; trunk "csi-spl-api/src/bash/use-go-toolchain.sh" "# go"
+: >"$RUNS"; land; eq "16. master changes use-go-toolchain.sh -> orc-features runs" 1 "$(runs orc-features)"
+fresh feat; review; trunk "$O/features/f2/scripts/f2.sh" "echo f2"
+: >"$RUNS"; land; eq "16. CONTROL: master changes another feature (f2) -> orc-features still carried" yes "$(carried orc-features)"
 
 echo "-- check-pre-push-carry.tst.sh: $fails failed"
 [ "$fails" -eq 0 ]

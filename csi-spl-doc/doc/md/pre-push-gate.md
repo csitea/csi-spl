@@ -1062,7 +1062,14 @@ slot and no run, only when all of these hold:
   The inputs are a file of the entry under the part's paths, a test
   (`*.tst.sh`, `test-*.sh`) that names a non-`.md` file of the entry by its
   basename, its stem or a function it defines, and any other file of a
-  `tests/` dir or directly under `features/`.
+  `tests/` dir or directly under `features/`. Shared too: any part path
+  outside `csi-spl-orc/` (the orc map's `--ext-paths`, orc-features'
+  `csi-spl-api/src/bash/use-go-toolchain.sh`); for orc-features, another
+  file of a `features/<f>/` the entry changes; and the other way round, a
+  non-`.md` file of the entry that names a file the other changes touch
+  (anywhere in the repo) or a function such a file defines;
+- every git call of that check succeeds: a failed one runs the part, it is
+  never read as "disjoint".
 
 Anything else runs the part as before. `PRE_PUSH_CARRY_PARTS=` turns it off.
 CI workflow 10 still runs the mapped orc tests and the feature tests on the

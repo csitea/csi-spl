@@ -20,9 +20,10 @@
 #     8. a docs-only line (no test in ran:), a test not in the log -> rc 8
 #     9. GREEN a valid PASS -> rc 0, GO <sha> to the author on the row's
 #        task from the holder, the PASS line in automation.log; a failed send
-#        (rc 1) logs nothing and is retried. RED CONTROL (b20-01) the sender's
-#        exit 14 (author retired on this machine): 3 cron ticks -> one GO try,
-#        one hold note, one `action=refused rc=9` line, no retry
+#        (rc 1) logs nothing, queues no lander and is retried. RED CONTROL
+#        (SPL-9069) the sender's exit 14 (author retired on this machine) and
+#        exit 8 (author not live on its box): 3 cron ticks -> one GO try, the
+#        PASS recorded, one lander carrying the GO, one WARN, no hold, no retry
 #    10. the cron scan: the holder's spool, once per message, only from the
 #        reviewer the line names, only within REVIEW_GO_MAX_AGE (a wider
 #        window reads the older copy, deduplicated as in case 33)
@@ -636,19 +637,42 @@ reset
 f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 09000000-0000-4000-8000-00000000000a)
 run REVIEW_GO_MSG="$f" SEND_RC=1; rc=$?
 (( rc == 9 )) && [[ ! -s "$LOG" ]] && pass "9. a failed GO send logs nothing (the next run tries again)" || fail "9. send fail rc=$rc log=$(cat "$LOG")"
-reset
-f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" b2000000-0000-4000-8000-000000000001)
-for _ in 1 2 3; do run SEND_RC=14; done
-n=$(gos)
-if [[ $n == 1 && $(holds) == 1 && $(count "$LOG") == 1 ]] &&
-  grep -qE "review-go b2000000-0000-4000-8000-000000000001 action=refused rc=9 .*why=author c-222@boxa is retired on this machine" "$LOG"; then
-  pass "9. b20-01: a retired author (send rc 14) gets one GO try, held once (one note, one refused line), no retry"
-else fail "9. b20-01: retired author -> $n GO send(s) in 3 ticks, $(holds) hold note(s); automation.log: $(count "$LOG") line(s): $(cat "$LOG" 2>/dev/null)"; fi
-reset
+# SPL-9069: the author exited after its READY (owner 67117faf): spool-send
+# exits 14 (retired on this machine) or 8 (the box guard: the id is not live on
+# its box). The PASS is recorded and the lander queued as on a delivered GO
+# (the lander stubbed: it records the sha and the rc it carries), one WARN
+# names the rc; never tried again (was: rc 9, no PASS, no lander, b20-01).
+lander9() { count "$T/lander9" "^LANDER $SHA gone=$1\$"; }
+for src in 8 14; do
+  reset; : >"$T/lander9"
+  id="b2000000-0000-4000-8000-$(printf %012d "$src")"
+  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" "$id")
+  run REVIEW_GO_MSG="$f" SEND_RC=$src REVIEW_GO_LANDER=1 RUN_PRE="spl_review_go_lander() { echo \"LANDER \$7 gone=\${_spl_review_go_gone:-}\" >>'$T/lander9'; }"; rc=$?
+  for _ in 1 2; do run SEND_RC=$src REVIEW_GO_LANDER=1 RUN_PRE="spl_review_go_lander() { echo \"LANDER \$7 gone=\${_spl_review_go_gone:-}\" >>'$T/lander9'; }"; done
+  if (( rc == 0 )) && [[ $(gos) == 1 && $(holds) == 0 && $(lander9 "$src") == 1 && $(count "$LOG") == 1 ]] &&
+    grep -qE "^PASS 20[0-9-]+T[0-9:]+Z $id $TASK c-222 g-111 $SHA$" "$LOG"; then
+    pass "9. SPL-9069: an exited author (send rc $src) -> rc 0, the PASS recorded, one lander carrying the GO, no hold, no retry in 3 ticks"
+  else fail "9. SPL-9069: send rc $src -> rc=$rc gos=$(gos) holds=$(holds) landers=$(count "$T/lander9") log=$(cat "$LOG" 2>/dev/null) out=$(tail -3 "$T/out")"; fi
+  reset; : >"$T/lander9"
+  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" "$id")
+  run REVIEW_GO_MSG="$f" SEND_RC=$src
+  [[ $(count "$T/out" "^WARN msg $id: GO to c-222@boxa not delivered (spool-send rc $src): author exited: GO carried by the lander$") == 1 ]] &&
+    pass "9. SPL-9069: send rc $src logs one WARN naming the rc and 'author exited: GO carried by the lander'" ||
+    fail "9. SPL-9069: rc $src WARN out=$(tail -3 "$T/out")"
+done
+reset; : >"$T/lander9"
 f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" b2000000-0000-4000-8000-000000000002)
-for _ in 1 2; do run SEND_RC=1; done
-[[ $(gos) == 2 && $(holds) == 0 && ! -s "$LOG" ]] && pass "9. b20-01 control: a transient send failure (rc 1) is retried, nothing logged" ||
-  fail "9. b20-01 control: rc 1 -> $(gos) sends, $(holds) hold note(s), log $(count "$LOG")"
+run REVIEW_GO_MSG="$f" SEND_RC=1 REVIEW_GO_LANDER=1 RUN_PRE="spl_review_go_lander() { echo \"LANDER \$7\" >>'$T/lander9'; }"; rc=$?
+run SEND_RC=1 REVIEW_GO_LANDER=1 RUN_PRE="spl_review_go_lander() { echo \"LANDER \$7\" >>'$T/lander9'; }"
+(( rc == 9 )) && [[ $(gos) == 2 && $(holds) == 0 && ! -s "$LOG" && ! -s "$T/lander9" ]] &&
+  pass "9. control: a transient send failure (rc 1) -> rc 9, retried, no PASS, no lander" ||
+  fail "9. control: rc 1 -> rc=$rc $(gos) sends, $(holds) hold note(s), log $(count "$LOG"), landers $(count "$T/lander9")"
+reset; : >"$T/lander9"
+f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" b2000000-0000-4000-8000-000000000003)
+run REVIEW_GO_MSG="$f" REVIEW_GO_LANDER=1 RUN_PRE="spl_review_go_lander() { echo \"LANDER \$7 gone=\${_spl_review_go_gone:-}\" >>'$T/lander9'; }"; rc=$?
+(( rc == 0 )) && [[ $(gos) == 1 && $(lander9 '') == 1 ]] && ! grep -q 'author exited' "$T/out" &&
+  pass "9. control: a delivered GO (rc 0) -> one lander, no gone rc, no 'author exited' WARN" ||
+  fail "9. control: rc 0 -> rc=$rc gos=$(gos) landers=$(cat "$T/lander9") out=$(tail -3 "$T/out")"
 # b21-01: spool-send.sh exits 5, 6 and 7 AFTER it delivered the message (no
 # live window, the pane holds typed text, the agent exited: its header). The
 # GO is recorded once with a WARN naming the rc, never sent again.

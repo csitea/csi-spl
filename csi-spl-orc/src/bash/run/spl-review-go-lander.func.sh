@@ -184,7 +184,11 @@ _spl_lander_brief() {
   printf 'Placement slug `%s`, queued by do_spl_review_go on the GO (no hand step, SPL-8655). Author brief: %s. Review msg: %s.\n\n' "$slug" "$abn" "$7"
   printf '## What exists\n'
   printf -- '- Branch `%s`, head `%s`: %s commit(s) on merge-base %s. Patch-id (stable) %s. Files: %s.\n' "$branch" "$sha" "$k" "${base:0:10}" "$pid" "${files:-?}"
-  printf -- '- R7: %s PASS on %s, review msg %s; do_spl_review_go logged its PASS row and sent `GO %s` to %s, who has exited.\n' "$6" "${sha:0:12}" "$7" "$sha" "$4"
+  if [[ -n "${_spl_review_go_gone:-}" ]]; then
+    printf -- '- R7: %s PASS on %s, review msg %s; do_spl_review_go logged its PASS row; `GO %s` was not delivered to %s (spool-send rc %s: the author exited), so THIS brief carries the GO (SPL-9069).\n' "$6" "${sha:0:12}" "$7" "$sha" "$4" "$_spl_review_go_gone"
+  else
+    printf -- '- R7: %s PASS on %s, review msg %s; do_spl_review_go logged its PASS row and sent `GO %s` to %s, who has exited.\n' "$6" "${sha:0:12}" "$7" "$sha" "$4"
+  fi
   printf -- '- CONDITION (the GO for this lander, from %s): land exactly %s or a pure rebase (patch-id %s unchanged, range-diff no change); anything else comes back to the holder.\n' "$holder" "${sha:0:10}" "${pid:0:16}"
   printf -- '- If the land gate refuses on a test OUTSIDE these files that is red on origin/master too: send the holder `BLOCKED BY <test> IN %s, BECAUSE red on origin/master <sha> too` and WAIT; never SPL_PREPUSH_OVERRIDE.\n\n' "$lt"
   printf '## Do\n'

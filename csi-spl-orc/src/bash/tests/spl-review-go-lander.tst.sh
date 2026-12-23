@@ -31,6 +31,9 @@
 #        refuse it; no reviewer brief -> the task uuid; control: an author
 #        brief WITH Discussion: keeps it; none anywhere -> one WARN hold
 #        naming the `Discussion: <uuid>` line to add, nothing queued
+#    11. the author exited (do_spl_review_go's send rc 8 or 14, SPL-9069):
+#        the brief says the GO was not delivered and carries it; control: a
+#        delivered GO keeps the "sent GO" line
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -254,6 +257,20 @@ if [[ $(rows) == 0 && $(enq) == 0 && $(briefs) == 0 && $(count "$T/out" '^WARN '
   grep -q 'action=lander-failed why=no discussion' "$T/s/dispatch/automation.log"; then
   pass "10. no discussion anywhere -> one WARN naming the author brief and the Discussion: line, nothing queued"
 else fail "10. none rows=$(rows) enq=$(enq) briefs=$(briefs) out=$(cat "$T/out")"; fi
+
+# --- 11. the GO carried by the lander (SPL-9069): the author exited -------------
+reset
+run "$S6" review/c-222-dry _spl_review_go_gone=8; rc=$?
+BF="$T/s/dispatch/briefs/c003-spl77-land-${S6:0:8}.md"
+if (( rc == 0 )) && [[ $(rows) == 1 && $(enq) == 1 ]] &&
+  grep -qF "\`GO $S6\` was not delivered to c-222 (spool-send rc 8: the author exited), so THIS brief carries the GO" "$BF" &&
+  ! grep -q 'and sent `GO' "$BF"; then
+  pass "11. an exited author (send rc 8) -> one lander whose brief carries the GO"
+else fail "11. gone rc=$rc rows=$(rows) enq=$(enq) brief=$(grep '^- R7:' "$BF" 2>/dev/null) out=$(cat "$T/out")"; fi
+reset
+run "$S6" review/c-222-dry; rc=$?
+grep -qF "and sent \`GO $S6\` to c-222, who has exited." "$BF" && ! grep -q 'THIS brief carries the GO' "$BF" &&
+  pass "11. control: a delivered GO keeps the 'sent GO' line" || fail "11. control brief=$(grep '^- R7:' "$BF" 2>/dev/null)"
 
 echo "spl-review-go-lander: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

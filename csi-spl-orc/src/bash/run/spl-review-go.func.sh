@@ -251,9 +251,10 @@
 # @description run prints `PLAN SKIP` and writes nothing. The dedup reads this
 # @description box's automation.log only: a lease handoff to another box can
 # @description still send a second GO. Any other failed GO send is not logged, so the next run
-# @description tries again, except to an author retired on this machine (spool-send exit
-# @description 14, its quarantine): that send can never succeed, so it is held
-# @description once (one note, `action=refused rc=9`) and not tried again.
+# @description tries again, except to an author who exited: retired on this machine
+# @description (spool-send exit 14) or not live on its box (exit 8): the PASS
+# @description is recorded and the lander queued as on a delivered GO, its
+# @description brief carrying the GO, with one WARN naming the rc (SPL-9069).
 # @description Nothing happens (rc 0) when the dispatch lease (LEASE_CMD=show
 # @description do_spl_dispatch_lease, read only) is none, stale or held on
 # @description another box. Lease files (spl-dispatch-lease*) are never
@@ -2709,24 +2710,27 @@ _spl_review_go_elsewhere() {
 # recorded as sent with a WARN naming the rc, never sent again (b21-01). Any
 # other failed send logs nothing (the next run tries again) and returns 9;
 # exit 14 (the author retired on this machine, in its quarantine:
-# never deliverable) is held once instead, so the next run skips it (b20-01:
-# 52 GO tries in an hour to one retired author). A relayed send to another
-# box exits 11 for a retired author and a hub error alike: still retried.
+# never deliverable) and exit 8 (the box guard: the author id is not live on
+# its box) mean the author exited (READY, then /exit-clean, owner order
+# 67117faf): the PASS is recorded as on a delivered GO, one WARN names the rc,
+# and the caller queues the lander, whose brief carries the GO
+# (_spl_review_go_gone holds the rc for it; SPL-9069, was: rc 9 and no PASS,
+# so no lander and a hand GO). A relayed send to another box exits 11 for a
+# retired author and a hub error alike: still retried.
 _spl_review_go_send() {
   local to="$4${5:+@$5}" send="${REVIEW_GO_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}" src=0
+  _spl_review_go_gone=""
   if [[ "$9" == 1 ]]; then
     echo "PLAN GO ${7} to $to on task ${10} from $1 (review msg $2 by $6)${11:+; the sha ${11}}, then PASS in automation.log"
     return 0
   fi
   SPOOL_ROOT="$SPOOL_ROOT" bash "$send" --from "$1" --to "$to" --kind task --task "${10}" --body "GO $7${11:+ (the reviewed sha ${11})}" \
     >/dev/null 2>&1 7>&- 8>&- 9>&- || src=$?
-  if (( src == 14 )); then
-    do_log "WARN msg $2: GO to $to failed (rc 14, the author is retired on this machine): held once, not tried again"
-    _spl_review_go_hold "$1" "$2" "$3" "" "$8" "$9" 9 "author $to is retired on this machine (spool-send rc 14, its quarantine): the GO was not delivered"
-    return 9
-  fi
   case "$src" in
     5 | 6 | 7) do_log "WARN msg $2: GO to $to delivered but its pane was not rung (spool-send rc $src): recorded as sent, not sent again" ;;
+    8 | 14)
+      _spl_review_go_gone="$src"
+      do_log "WARN msg $2: GO to $to not delivered (spool-send rc $src): author exited: GO carried by the lander" ;;
     0) ;;
     *) do_log "WARN msg $2: GO to $to failed (rc $src); the next run tries again"; return 9 ;;
   esac

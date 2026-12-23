@@ -84,6 +84,8 @@ const issueTopicsSQL = `WITH c AS (
 	WHERE $3::timestamptz IS NULL OR (act, task_id) < ($3::timestamptz, $4::text)
 	ORDER BY act DESC, task_id DESC LIMIT $5`
 
+// IssueTopics is IssueTopicLister on Postgres: issueTopicsSQL in one batch with the
+// tenant's key prefix, one round trip.
 func (s *Postgres) IssueTopics(ctx context.Context, tenant string, q IssueTopicQuery) ([]IssueTopicRow, error) {
 	var before any
 	if !q.BeforeAt.IsZero() {
@@ -112,6 +114,7 @@ func (s *Postgres) IssueTopics(ctx context.Context, tenant string, q IssueTopicQ
 	return out, err
 }
 
+// IssueTopics is IssueTopicLister in memory, the same rows and order as Postgres.
 func (s *Memory) IssueTopics(_ context.Context, tenant string, q IssueTopicQuery) ([]IssueTopicRow, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -175,6 +178,8 @@ func issueTopicBefore(row IssueTopicRow, at time.Time, task string) bool {
 	return row.TaskID < task
 }
 
+// IssueTopic is IssueTopicLister.IssueTopic on Postgres: the issue row by task_id
+// and the prefix in one batch.
 func (s *Postgres) IssueTopic(ctx context.Context, tenant, task string) (IssueTopicRow, error) {
 	if !canonUUIDRe.MatchString(task) {
 		return IssueTopicRow{}, ErrNotFound
@@ -201,6 +206,7 @@ func (s *Postgres) IssueTopic(ctx context.Context, tenant, task string) (IssueTo
 	return out, nil
 }
 
+// IssueTopic is IssueTopicLister.IssueTopic in memory: live then archived rows.
 func (s *Memory) IssueTopic(_ context.Context, tenant, task string) (IssueTopicRow, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

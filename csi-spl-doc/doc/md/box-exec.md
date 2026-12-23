@@ -39,7 +39,8 @@ One row per action the sender may ask for:
             args:                  # the only env vars a request may set
               <VAR>: '<regex>'     # the value must match it in full
 
-The rows on master (SPL-7994, form b63dcc24): `disk-headroom`,
+The rows on master (SPL-7994, form b63dcc24): `box-paths` (SPL-9202, spec 058
+section 11.7), `disk-headroom`,
 `disk-inventory`, `os-daily-check`, `tmux-health` and `restart-check`, each
 a report with no args, so DRY_RUN stays at the action's default 1, and the
 three tmux rows of section 2.1, whose args are their own switches.

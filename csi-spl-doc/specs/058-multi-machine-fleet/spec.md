@@ -690,3 +690,66 @@ A box with no box.env yet names its dir once with `SPL_BOX_OVERLAY_BOX`.
 `check-all` runs anywhere. `do_install_box_crons` now honours
 `BOX_CRONS_SKIP` on install as its check did: a row the box opted out of is
 not added, one already there is kept.
+
+### 11.7 One path per root (SPL-9202)
+
+Owner HUM-10, t1 db3b180a, msg 66c3de08: "and aim to unify the paths used as
+much as possible and keep them as simple as possi ble". Each root has one key
+and one path, the same on every box. The key is a line of box.env, written from
+the box's `spool.env` (section 11.6); a box on the default needs no line.
+
+| root | key | the one path | who reads it |
+|---|---|---|---|
+| code: the one shared clone, and `<clone>-desk-cron` next to it | `SPL_CODE_ROOT` | `/opt/<org>/<app>` | `spl_code_root`, through `spl_run_paths` (`SPL_ORG_DIR`, `SPL_DESK_DIR`) |
+| lane worktrees | `SPL_WT_ROOT` | `/opt/<org>/<app>-wt` | `spl_wt_root_cnf`: the spawn, the lane map, the sweeps |
+| state and logs | `SPL_VAR_APP_DIR` | `/var/<org>/<app>` | `spl_state_dir` (section 11.1) |
+| spool binary | `SPOOL_SHARED_BIN` | `/var/<org>/<app>/spool/bin/spool` | `spl_spool_bin` (dispatch note, sweep note, laptop tick), `spool_env_resolve`, `do_spl_spool_refresh`, which builds it |
+
+The helpers are in `csi-spl-orc/lib/bash/funcs/spl-run-paths.func.sh`. The
+message root `/var/spool-hub` stays as it is (`env.box.spool_root`, an owner
+decision). A user's home comes from `getent passwd`.
+
+- **No key: nothing moves.** The code keeps the path it used before: the clone
+  the running tree belongs to, the cnf row `env.box.lane_wt_root_by_box`, the
+  per-env spool copy. So this lands without a rollout.
+- A value that is not an absolute path, or a `SPL_CODE_ROOT` that is no git
+  checkout, is a FATAL. A `SPOOL_SHARED_BIN` that is not executable is a WARN
+  and the previous binary is used.
+- `SPL_WT_ROOT` is the root of NEW lanes. The cnf row's root and `<clone>-wt`
+  stay in `SPL_WT_ROOTS`, so the lanes already there are still found and swept.
+- `SPOOL_BIN` in the environment still wins for one command.
+
+**The check.** `cd csi-spl-orc && ./run -a do_spl_box_paths_check` prints one
+line per path of this box: `OK`, `OTHER <what> <path> (want <path>)` or
+`UNREAD`. It reads the four roots, the checkouts in each user's `~/.spool`, the
+spool copies in each user's `~/.local`, and the code trees the crontabs run
+from. It is a report: rc 0 whatever it finds, nothing is changed. A box moved
+to another disk on purpose reads `OTHER worktrees`. From another machine:
+`box-exec.sh --box <box> box-paths`.
+
+**Rolling a box out** (the dispatch holder, after the land):
+
+1. Run the check; keep its output.
+2. Spool binary: put `SPOOL_SHARED_BIN` in the box's `spool.env`, apply it, then
+   run `do_spl_spool_refresh` (`DRY_RUN=0`) at once. Until that run the key may
+   name an older build.
+3. Code root: bring `/opt/<org>/<app>` and its `-desk-cron` worktree to trunk
+   first, then set `SPL_CODE_ROOT` and install the box's cron rows from there.
+4. Run the check again. Extra checkouts go only when no crontab line names them.
+
+The admin's shell setup (the box engine and its overlay) names only
+`/opt/<org>/<app>` of this app, so step 3 keeps it working; removing that clone
+would break it.
+
+**Left for a later removal**, each still read today:
+
+| spelling | where | waits for |
+|---|---|---|
+| `<clone>-desk-cron` built from the running tree's clone, not from `SPL_CODE_ROOT` | `spl_desk_cron_src`, `do_box_disk_guard_install`, `do_install_weekly_full_scan_cron` | SPL-8957, which holds these files |
+| `~/.local/share/<app>/cloud/<env>/bin/spool` | `SPL_SPOOL` (`spl-cloud-cnf.func.sh`), the desk deploy and check, the lease, the lane map, the file streams, `spool-live-ack.sh`, `spool-fleet-relay.sh`, `spool-topic-kind.sh`, `topic-text.sh` | the desk deploy building the one copy |
+| the build in the source checkout | `spl_wd_go_bin` | the watchdog's own lane |
+| `~/.local/bin/spool` | seeds, `do_spl_t1_sidecar_refresh` | nothing: a link to the one copy after `do_spl_spool_refresh` |
+| cnf `env.box.lane_wt_root_by_box` | `spl_wt_root_row` | the box's `SPL_WT_ROOT` line |
+| `~/.spool/src`, `~/.spool/src-desk-cron` | crontabs and seeds of a box installed in a home | step 3 on that box |
+
+Test: `csi-spl-orc/src/bash/tests/spl-box-paths.tst.sh`.

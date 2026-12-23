@@ -153,8 +153,9 @@ spl_laptop_ask_spool() {
   fq="$(spl_laptop_cnf_get "${PROJ_PATH:?PROJ_PATH unset}/.." "$env" env.dns.api_fqdn)"
   [[ -n "$fq" ]] || { echo "no env.dns.api_fqdn in the rendered cnf of $env: no hub" >&2; return 1; }
   d="$(ENV="$env" spl_desk_dir "$ten" "$box" "$env")" && [[ -d "$d/spool" ]] || { echo "no desk $box of $ten seated on this box (do_spl_desk_up)" >&2; return 1; }
+  declare -F spl_spool_bin >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/bash/funcs/spl-run-paths.func.sh"
   # shellcheck disable=SC2034  # read by spl_desk_spool (bash dynamic scope)
-  SPL_SPOOL="$(command -v spool || echo "$HOME/.local/share/spool-agent/tools/bin/spool")"
+  SPL_SPOOL="$(SPOOL_BIN='' spl_spool_bin)"
   spl_desk_spool "$d" "$box" "$ten" "https://$fq" -- "$@"
 }
 

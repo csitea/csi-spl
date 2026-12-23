@@ -283,8 +283,8 @@ spl_sweep_send() {
   local send="${SWEEP_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}" bin="${SPOOL_BIN:-}"
   if [[ -z "$bin" ]]; then
     local org_app; org_app="$(basename "$PROJ_PATH")"; org_app="${org_app%-orc}"
-    bin="$HOME/.local/share/$org_app/cloud/$ENV/bin/spool"
-    [[ -x "$bin" ]] || bin=spool
+    declare -F spl_spool_bin >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/bash/funcs/spl-run-paths.func.sh"
+    bin="$(spl_spool_bin "$HOME/.local/share/$org_app/cloud/$ENV/bin/spool")"
   fi
   SPOOL_BIN="$bin" SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" bash "$send" --from "$SWEEP_FROM" --to "$1" \
     --kind note --task "${3:-unanswered-sweep}" --body-file "$2" >/dev/null 2>&1 8>&- 9>&- ||

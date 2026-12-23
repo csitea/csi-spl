@@ -546,7 +546,8 @@ func TestChannelsCreateAndList(t *testing.T) {
 		return out
 	}
 	all := list("")
-	if len(all) != 7 || all["tasks"] != nil || all["feedback"]["default"] != true || all["alerts"]["retention_days"] != float64(7) || all["feedback"]["retention_days"] != float64(30) ||
+	// SPL-9231: #issues is listed as a default; #tasks stays hidden
+	if len(all) != 8 || all["tasks"] != nil || all["issues"]["default"] != true || all["issues"]["unread"] != float64(0) || all["feedback"]["default"] != true || all["alerts"]["retention_days"] != float64(7) || all["feedback"]["retention_days"] != float64(30) ||
 		all["releases"]["name"] != "Releases" || all["feedback"]["last_ts"] != nil {
 		t.Fatalf("channels: %+v", all)
 	}

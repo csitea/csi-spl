@@ -676,11 +676,11 @@ channel id `issues` (`store.ChannelIssues`), which is NOT a channel:
 
 | rule | how |
 |---|---|
-| never listed | no `channels` row; `GET /v1/view/channels` drops it; no sidebar, picker or channel page shows it |
+| listed since SPL-9231 | still no `channels` row; `GET /v1/view/channels` shows it as the default #issues (section "The default #issues channel" below); every other list (search, settings, hours) still drops it |
 | never created | `CreateChannel` refuses it (`ChannelReserved`), and rdb 0050 adds `CHECK (channel_id NOT IN ('issues', 'tasks'))`, like `general` |
 | readable | by every member of the tenant, exactly as the issue list is (topics.read): the read doors treat it as public (`store.PublicChannels`), so who may read the issue may read its thread |
 | writable | a browser `send` with the issue's `task_id` and `channel` `issues` (the hub knows the id without a row); an agent comments through the `issue` frame, never by posting a box envelope into it (no agent is a member) |
-| out of lists | `TopicQuery.NoIssues` still hides the topic from every list (§7 of issues-v1) |
+| out of the other lists | `TopicQuery.NoIssues` still hides the topic from every list but `GET /v1/view/topics?channel=issues` (§7 of issues-v1; SPL-9231) |
 
 The retired id `tasks` stays public, hidden and reserved in the hub so a hub
 could roll before the data moved. rdb `0050_issue_channel_replaces_tasks.sql`
@@ -727,7 +727,7 @@ under `issues`. No copy, no sync job, no second table.
 
 | surface | answer |
 |---|---|
-| `GET /v1/view/channels` | one more row, after the other defaults: `channel` `issues`, `name` `issues`, `default` true, `count` = the workspace's live (not archived, not deleted) issues, `last_ts` / `last_cursor` = its newest issue activity, `unread` always 0, `members` all 0 (no agent, box or poster is a member) |
+| `GET /v1/view/channels` | one more row, ordered as every row (newest activity first): `channel` `issues`, `name` `issues`, `default` true, `created_by` `hub`, `count` / `last_ts` / `last_cursor` = the comments stored under `issues`, exactly as every channel counts its messages, `unread` always 0, `members.agents` and `members.boxes` 0, `members.posters` = the distinct comment authors. Counted from comments, not issues, on purpose: the channel list's change stamp moves on a message under `issues` and never on an issues row (rdb 0196), so a count of issues would read stale behind a 304 |
 | `GET /v1/view/topics?channel=issues` | one row per live issue, an issue with no comment included, newest activity first; activity = the later of the issue's `updated_at` and its newest comment. Paged in SQL by `before=<next>` and `limit=` as every topic list. `since=` answers the full page (`delta` false); `per_topic=`, `dm=`, `peer=`, `tag=`, `roots=false` are refused with 400 `bad_query` on this channel |
 | that row | `task_id` = `issues.task_id`; `channel` `issues`; `subject` = `<KEY> <title>`; `first_ts` = the issue's `created_at`; `last_ts` = the activity above; `count` = its comments + 1 (the opening); `participants` = the creator first, then the comment authors; NEW `issue_key` (e.g. `SPL-12`) and `issue_title` |
 | `GET /v1/view/topics/{task_id}` of an issue's topic | the messages are the comments, as today. NEW on a read that is not an `after=` poll: `issue` = `{key, title, status, created_by, created_at}` and `opening` = `{text, from, ts}`, where `text` = `<KEY> <title>`, `from` = the creator, `ts` = `created_at`. The WUI shows `opening` as the topic's first message. It is DERIVED from the issue row at each read and never stored: a rename shows at the next read. It has no msg_id: it takes no edit, reaction, file or move |
@@ -739,6 +739,32 @@ under `issues`. No copy, no sync job, no second table.
 | delivery | unchanged: listing the channel sends nothing to any agent seat or dispatcher, rings nobody and counts as unread for nobody (`unread` 0); the flow, the box archive, the tail counts and the file door keep skipping `issues` |
 | archive / delete of an issue | its topic leaves the #issues list with it (only live issues are listed), as the issue leaves the issue list; the comments are kept or removed exactly as today |
 | one to one | `issues.task_id` NOT NULL and UNIQUE (tenant_id, task_id) (rdb 0047) stay. A link (`issue_discussions`, rdb 0194) never makes a second generated topic and never changes the first |
+
+### Each place that skipped `issues`, decided one by one
+
+| place (csi-spl-api/src/go/spool-hub-api) | decision |
+|---|---|
+| `store.ChannelHidden` / `hiddenChannels` | stays: `issues` is still no `channels` row; only `ViewChannelStatsIssues` (the channel list of `GET /v1/view/channels`) adds its row |
+| `store/channels_postgres.go` `result`, `channels_memory.go` `visibleChannelStatsLocked` | changed: keep the #issues row when asked, `unread` 0 |
+| `store/channels_postgres.go` `hiddenUnreadRead` (`um` skips `$8`) | stays: the row's unread is 0 anyway |
+| `store.ChannelReserved`, `CreateChannel`, rdb 0050's CHECK, archive, delete, members, agents, box pins | stay: #issues cannot be created, renamed, archived, deleted, joined or given agents |
+| `store.ChannelPublic`, `PublicChannels` (read doors) | stay: every member who passes the view door reads every issue's topic, as the issue list |
+| `TopicQuery.NoIssues` (`handleViewTopics`, `topic_select.go`) | stays for the unfiltered list and the select phase; `channel=issues` takes its own path (`listIssueTopics`) |
+| `store/flow.go`, `flow_postgres.go` (the flow) | stays: a comment is never a card in any feed |
+| `hub/tail_count_door.go`, `box_archive.go`, `notes_agent.go`, `join_token_channels.go` | stay: agents are not members of #issues and comment through the `issue` frame; nothing is delivered to an agent seat or a dispatcher |
+| `store/file_door.go`, `channels_postgres.go` file carriers | stay: the file door is a read door and starts no topic; a file rides on a send, which passes `checkTags` |
+| `hub/message_move.go` `targetChannel` (both movers) | changed: a move into `issues` answers 409 `issue_topic_needs_issue` (it was a 404 `unknown_channel`, which read wrong once #issues is listed) |
+| `hub/channels.go` `checkTags` (browser send and box send) | changed: a post tagged `issues` whose `task_id` no issue ever had answers 409 `issue_topic_needs_issue`; a box post on an issue's topic is still refused as before (no agent is a member) |
+
+### Tests
+
+`internal/hub/issue_channel_test.go`, one per point of the lane brief
+(memory and Postgres): `TestIssuesChannelListedAsDefault`,
+`TestIssuesChannelTopicPerIssuePaged`, `TestIssuesChannelOpeningDerived`,
+`TestIssuesChannelPostIsComment`, `TestIssuesChannelGuestGainsNothing`,
+`TestIssuesChannelNeverUnread`, `TestIssuesChannelArchiveDelete`,
+`TestIssuesChannelNoTopicWithoutIssue`, `TestIssuesChannelLinksBothWays`.
+Code: `internal/hub/issue_channel.go`, `internal/store/issue_channel.go`.
 
 ## Reviewer (SPL-7177)
 

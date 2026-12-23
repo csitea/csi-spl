@@ -408,6 +408,15 @@ func (s *Memory) ChannelMembers(_ context.Context, tenant, channel string) (map[
 }
 
 func (s *Memory) ViewChannelStats(_ context.Context, tenant string, now time.Time, reads map[string]ReadMark, reader, lobby string) ([]ChannelStat, error) {
+	return s.viewChannelStats(tenant, now, reads, reader, lobby, false), nil
+}
+
+// ViewChannelStatsIssues is ViewChannelStats plus the #issues row (SPL-9231).
+func (s *Memory) ViewChannelStatsIssues(_ context.Context, tenant string, now time.Time, reads map[string]ReadMark, reader, lobby string) ([]ChannelStat, error) {
+	return s.viewChannelStats(tenant, now, reads, reader, lobby, true), nil
+}
+
+func (s *Memory) viewChannelStats(tenant string, now time.Time, reads map[string]ReadMark, reader, lobby string, issues bool) []ChannelStat {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ch.init()
@@ -415,7 +424,7 @@ func (s *Memory) ViewChannelStats(_ context.Context, tenant string, now time.Tim
 	by := s.seedChannelStatsLocked(tenant)
 	posters := s.tallyChannelStatsLocked(by, tenant, now, reads, reader, lobby)
 	s.channelStatMembersLocked(by, tenant, posters)
-	return s.visibleChannelStatsLocked(by, tenant), nil
+	return s.visibleChannelStatsLocked(by, tenant, issues)
 }
 
 // channelStatSet is ViewChannelStats' working set: one stat per channel id.
@@ -505,10 +514,14 @@ func (s *Memory) channelStatMembersLocked(by *channelStatSet, tenant string, pos
 }
 
 // visibleChannelStatsLocked drops hidden and archived channels and sorts the rest.
-func (s *Memory) visibleChannelStatsLocked(by *channelStatSet, tenant string) []ChannelStat {
-	out := make([]ChannelStat, 0, len(by.by))
+// issues keeps the #issues row (SPL-9231, issueChannelRow).
+func (s *Memory) visibleChannelStatsLocked(by *channelStatSet, tenant string, issues bool) []ChannelStat {
+	out := make([]ChannelStat, 0, len(by.by)+1)
+	if issues {
+		issueChannelRow(by.get(ChannelIssues))
+	}
 	for id, st := range by.by {
-		if !ChannelHidden(id) && !s.ch.archivedCh(tenant, id) { // issue discussions are not a channel; rdb 0052
+		if (!ChannelHidden(id) || (issues && id == ChannelIssues)) && !s.ch.archivedCh(tenant, id) { // issue discussions are not a channel; rdb 0052
 			out = append(out, *st)
 		}
 	}

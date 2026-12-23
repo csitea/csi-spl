@@ -92,7 +92,7 @@ func TestMoveTopicPermissionsAndRefusals(t *testing.T) {
 		{"a reply is not a card", g.r3, "HUM-1", to("ops"), http.StatusConflict, "not_a_card"},
 		{"a members-only channel the mover is not in", g.card, "HUM-1", to("secret"), http.StatusNotFound, "unknown_channel"},
 		{"a channel that does not exist", g.card, "HUM-1", to("nope"), http.StatusNotFound, "unknown_channel"},
-		{"the reserved issues channel", g.card, "HUM-1", to("issues"), http.StatusNotFound, "unknown_channel"},
+		{"the #issues channel (SPL-9231)", g.card, "HUM-1", to("issues"), http.StatusConflict, "issue_topic_needs_issue"},
 		{"the lobby", g.card, "HUM-1", to("lobby"), http.StatusConflict, "lobby"},
 		{"the same channel", g.card, "HUM-1", to("#Devel"), http.StatusConflict, "same_place"},
 		{"no target", g.card, "HUM-1", map[string]string{}, http.StatusBadRequest, "bad_json"},

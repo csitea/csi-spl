@@ -54,7 +54,7 @@ func TestViewChannelsNewestActivityFirst(t *testing.T) {
 	// Before any post: the five default channels were all seeded with the
 	// tenant, so they tie and keep the stable a-z tail (CONTROL for the order
 	// asserted below - nothing here is sorted by name).
-	if got := channelOrder(channelRows(t, e, tid)); strings.Join(got, ",") != "alerts,feedback,lobby,public,scheduled-runs" {
+	if got := channelOrder(channelRows(t, e, tid)); strings.Join(got, ",") != "alerts,feedback,lobby,public,scheduled-runs,issues" { // SPL-9231: #issues has no created_at
 		t.Fatalf("idle defaults: %v", got)
 	}
 
@@ -80,7 +80,7 @@ func TestViewChannelsNewestActivityFirst(t *testing.T) {
 
 	// #lobby posted LAST, so it leads; #releases next; the four idle defaults a-z.
 	rows := channelRows(t, e, tid)
-	if got := channelOrder(rows); strings.Join(got, ",") != "lobby,releases,alerts,feedback,public,scheduled-runs" {
+	if got := channelOrder(rows); strings.Join(got, ",") != "lobby,releases,alerts,feedback,public,scheduled-runs,issues" {
 		t.Fatalf("newest activity first: %v", got)
 	}
 
@@ -106,8 +106,8 @@ func TestViewChannelsNewestActivityFirst(t *testing.T) {
 	// CONTROL: an idle channel never outranks one with a message, however it
 	// was created - the four idle defaults seeded with the tenant stay at the tail.
 	got := channelOrder(rows)
-	tail := strings.Join(got[len(got)-4:], ",")
-	if tail != "alerts,feedback,public,scheduled-runs" {
+	tail := strings.Join(got[len(got)-5:], ",")
+	if tail != "alerts,feedback,public,scheduled-runs,issues" { // SPL-9231: idle #issues, no created_at
 		t.Fatalf("idle channels must stay at the tail: %v", got)
 	}
 }

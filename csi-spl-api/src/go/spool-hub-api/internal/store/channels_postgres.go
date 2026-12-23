@@ -332,6 +332,16 @@ func (s *Postgres) ChannelMembers(ctx context.Context, tenant, channel string) (
 }
 
 func (s *Postgres) ViewChannelStats(ctx context.Context, tenant string, now time.Time, reads map[string]ReadMark, reader, lobby string) ([]ChannelStat, error) {
+	return s.viewChannelStats(ctx, tenant, now, reads, reader, lobby, false)
+}
+
+// ViewChannelStatsIssues is ViewChannelStats plus the #issues row (SPL-9231,
+// IssueChannelStats): only the channel list of GET /v1/view/channels shows it.
+func (s *Postgres) ViewChannelStatsIssues(ctx context.Context, tenant string, now time.Time, reads map[string]ReadMark, reader, lobby string) ([]ChannelStat, error) {
+	return s.viewChannelStats(ctx, tenant, now, reads, reader, lobby, true)
+}
+
+func (s *Postgres) viewChannelStats(ctx context.Context, tenant string, now time.Time, reads map[string]ReadMark, reader, lobby string, issues bool) ([]ChannelStat, error) {
 	cs := newChannelStats(tenant)
 	// One batch, one round trip (it was a BEGIN .. COMMIT
 	// transaction of 5 + len(reads) round trips). Results come back in queue
@@ -342,7 +352,7 @@ func (s *Postgres) ViewChannelStats(ctx context.Context, tenant string, now time
 	if err := s.queryTenantBatch(ctx, tenant, reqs...); err != nil {
 		return nil, err
 	}
-	return cs.result(), nil
+	return cs.result(issues), nil
 }
 
 // channelStats collects one tenant's channel list across the batch's reads:
@@ -620,10 +630,14 @@ func (cs *channelStats) membersRead() tenantRead {
 
 // result is the list, newest activity first, without issue discussions
 // (not a channel) and archived channels (rdb 0092).
-func (cs *channelStats) result() []ChannelStat {
-	out := make([]ChannelStat, 0, len(cs.by))
+// issues keeps the #issues row (SPL-9231, issueChannelRow).
+func (cs *channelStats) result(issues bool) []ChannelStat {
+	out := make([]ChannelStat, 0, len(cs.by)+1)
+	if issues {
+		issueChannelRow(cs.get(ChannelIssues))
+	}
 	for id, st := range cs.by {
-		if !ChannelHidden(id) && !cs.archived[id] {
+		if (!ChannelHidden(id) || (issues && id == ChannelIssues)) && !cs.archived[id] {
 			out = append(out, *st)
 		}
 	}

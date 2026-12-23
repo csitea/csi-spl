@@ -468,7 +468,7 @@ func (s *Server) handleViewChannels(w http.ResponseWriter, r *http.Request, t st
 	var rows []store.ChannelStat
 	err := errChannelsDoor
 	if member {
-		rows, err = s.o.Store.ViewChannelStats(r.Context(), t.ID, s.o.Now(), reads, hum, s.o.LobbyTaskID)
+		rows, err = s.viewChannelStats(r.Context(), t.ID, reads, hum) // SPL-9231: with the #issues row
 	}
 	if err == nil {
 		rows, err = s.visibleChannels(r.Context(), t.ID, hum, rows)
@@ -591,6 +591,10 @@ type viewTopic struct {
 	// dm_counts=true only: the reader's per-peer DM unread and total
 	// (view_dm_counts.go), so the DM seed needs no per_topic page.
 	DM *viewDMCounts `json:"dm,omitempty"`
+	// channel=issues only (SPL-9231): the topic's issue, so the WUI links to
+	// it with no second request.
+	IssueKey   string `json:"issue_key,omitempty"`
+	IssueTitle string `json:"issue_title,omitempty"`
 }
 
 // Typed envelopes for the hottest view reads (channels, topics, one topic
@@ -638,6 +642,10 @@ type topicBody struct {
 	// The topic's tag slugs, sorted (spec 196 2.4), on a read that is not
 	// an after= poll; absent when untagged.
 	Tags []string `json:"tags,omitempty"`
+	// An issue's topic (SPL-9231), on a read that is not an after= poll: the
+	// issue and the opening line derived from it (issue_channel.go).
+	Issue   *topicIssue   `json:"issue,omitempty"`
+	Opening *topicOpening `json:"opening,omitempty"`
 }
 
 // topicPauseFields are a topic list row's pause (spec 179 6.1): paused
@@ -663,6 +671,10 @@ const perTopicMax = 50
 
 func (s *Server) handleViewTopics(w http.ResponseWriter, r *http.Request, t store.Tenant) {
 	q := r.URL.Query()
+	if store.NormalizeChannel(q.Get("channel")) == store.ChannelIssues { // SPL-9231: one topic per issue
+		s.listIssueTopics(w, r, t)
+		return
+	}
 	sq := store.TopicQuery{Channel: store.NormalizeChannel(q.Get("channel")), Agent: q.Get("agent"),
 		Roots: true, NoIssues: true, Limit: viewLimit(r) + 1, Now: s.o.Now()} // specs/039: issue talk stays in its issue
 	// No map[string]*bool literal per request: parse the two tri-state flags directly.
@@ -1240,6 +1252,12 @@ func (s *Server) handleViewTopic(w http.ResponseWriter, r *http.Request, t store
 		!s.topicTagsStamp(w, r, t.ID, door != nil, a.Tags, &body)) {
 		return
 	}
+	if sq.AfterAt.IsZero() && rowsInIssues(rows) {
+		if _, err := s.issueStamp(r.Context(), t.ID, task, &body); err != nil { // SPL-9231
+			writeErr(w, http.StatusInternalServerError, "internal", "topic unavailable")
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, body)
 }
 
@@ -1302,8 +1320,9 @@ func (s *Server) topicPage(w http.ResponseWriter, r *http.Request, tenant, task,
 		return nil, nil, a, false
 	}
 	if len(rows) == 0 && sq.AfterAt.IsZero() && sq.BeforeAt.IsZero() && task != s.o.LobbyTaskID {
-		// the lobby exists before its first post (wui-live-ws.md §1)
-		if !s.topicMovedAnswer(w, r, tenant, task, hum) { // spec 169 W5, channel_move.go
+		// the lobby exists before its first post (wui-live-ws.md §1); an
+		// issue's topic exists from the issue's creation (SPL-9231)
+		if !s.issueTopicEmpty(w, r, tenant, task) && !s.topicMovedAnswer(w, r, tenant, task, hum) { // spec 169 W5, channel_move.go
 			writeErr(w, http.StatusNotFound, "not_found", "no such topic")
 		}
 		return nil, nil, a, false

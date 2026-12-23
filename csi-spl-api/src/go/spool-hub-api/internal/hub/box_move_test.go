@@ -213,10 +213,11 @@ func TestBoxMoveRefusals(t *testing.T) {
 	refused("into the lobby", "lobby", action.MoveArgs{TaskID: g.own, Channel: "lobby", As: "CLE-08"}, g.b)
 	refused("same place", "same_place", action.MoveArgs{TaskID: g.own, Channel: "devel", As: "CLE-08"}, g.b)
 	// The target door: a channel the agent is not in, one that does not
-	// exist, a reserved one - all answer like a missing channel.
+	// exist - answer like a missing channel; #issues says why (SPL-9231: it
+	// is listed, and its topics are issues).
 	refused("not a member of the target", "unknown_channel", action.MoveArgs{TaskID: g.own, Channel: "secret", As: "CLE-08"}, g.b)
 	refused("no such channel", "unknown_channel", action.MoveArgs{TaskID: g.own, Channel: "nowhere", As: "CLE-08"}, g.b)
-	refused("reserved channel", "unknown_channel", action.MoveArgs{TaskID: g.own, Channel: store.ChannelIssues, As: "CLE-08"}, g.b)
+	refused("the #issues channel", "issue_topic_needs_issue", action.MoveArgs{TaskID: g.own, Channel: store.ChannelIssues, As: "CLE-08"}, g.b)
 	// Acting for an admin does not open a channel the admin cannot read.
 	refused("admin not in target", "unknown_channel", action.MoveArgs{TaskID: g.hum, Channel: "secret", As: "CLE-10", ActingFor: g.admin}, g.b)
 }

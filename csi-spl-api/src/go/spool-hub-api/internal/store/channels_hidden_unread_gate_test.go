@@ -182,7 +182,7 @@ func hiddenGateCompare(t *testing.T, pg *Postgres, tid string, now time.Time, re
 			cs.markedUnreadRead(reads, now, reader, lobby), h, cs.membersRead()); err != nil {
 			t.Fatal(err)
 		}
-		out := cs.result()
+		out := cs.result(false)
 		sort.Slice(out, func(i, j int) bool { return out[i].ChannelID < out[j].ChannelID })
 		raw, err := json.Marshal(out)
 		if err != nil {

@@ -204,6 +204,9 @@ func (s *Server) checkTags(ctx context.Context, tenant, channel, parent, taskID 
 		if !store.ValidChannelID(c) || !ok {
 			return "unknown_channel", http.StatusNotFound, "no channel " + channel + " in this tenant"
 		}
+		if tok, status, detail := s.issueTopicRefusal(ctx, tenant, c, taskID); tok != "" { // SPL-9231: one issue, one topic
+			return tok, status, detail
+		}
 	}
 	if parent != "" && (!uuidRe.MatchString(parent) || parent == taskID) {
 		return "bad_json", http.StatusBadRequest, "parent_task_id must be a UUID other than task_id"

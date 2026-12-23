@@ -176,7 +176,10 @@ func (s *Server) postableChannel(w http.ResponseWriter, ctx context.Context, ten
 // read door, or an agent's channel membership). Every no is unknown_channel.
 func (s *Server) targetChannel(ctx context.Context, tenant, channel string, may func() (bool, error)) *issueErr {
 	missing := &issueErr{http.StatusNotFound, "unknown_channel", "no channel " + channel + " in this tenant"}
-	if !store.ValidChannelID(channel) || channel == store.ChannelIssues || channel == store.ChannelTasks {
+	if channel == store.ChannelIssues { // SPL-9231: #issues is listed now, so say why
+		return &issueErr{http.StatusConflict, tokenIssueTopicNeedsIssue, detailIssueTopicNeedsIssue}
+	}
+	if !store.ValidChannelID(channel) || channel == store.ChannelTasks {
 		return missing
 	}
 	known, err := s.o.Store.ChannelKnown(ctx, tenant, channel)

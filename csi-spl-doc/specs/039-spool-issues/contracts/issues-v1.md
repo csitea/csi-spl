@@ -58,9 +58,10 @@ from then on. The discussion topic and the number stay.
   live row
 - `task_id` + `channel`: the discussion topic. Post a comment as an ordinary
   browser `send` with this `task_id`, `channel` `issues`, `is_parent` 0.
-  `issues` is a reserved channel id, not a channel (spec §Discussion space,
-  SPL-68): never listed or creatable, readable by every member of the
-  tenant. Send the `channel` the object carries; do not hard-code it.
+  `issues` is a reserved channel id with no `channels` row (spec §Discussion
+  space, SPL-68): never creatable, readable by every member of the tenant,
+  and since SPL-9231 listed as the default #issues, one topic per issue
+  (spec §"The default #issues channel"). Send the `channel` the object carries; do not hard-code it.
   It is the issue's OWN comment thread, not the discussion it came from
   (§2.2).
 - `discussions` (SPL-1593, rdb 0194): the topics the issue links to, at least
@@ -294,11 +295,14 @@ mints):
   `create --discussions <id>,…`, `link|unlink --ref SPL-3 --discussion <id>`,
   `move-open --from <old topic> --to <new topic>`.
 
-## 7. Lists never show an issue's discussion
+## 7. Only #issues lists an issue's discussion
 
-`GET /v1/view/topics` (every list: a channel's cards, the Topics tab, DMs)
-leaves out the topic of every issue (`TopicQuery.NoIssues`): the talk about an
-issue lives in its right pane. `GET /v1/view/topics/{task_id}` still reads it.
+`GET /v1/view/topics` (a channel's cards, the Topics tab, DMs) leaves out the
+topic of every issue (`TopicQuery.NoIssues`), with one exception since
+SPL-9231: `GET /v1/view/topics?channel=issues` lists exactly those topics,
+one row per live issue, with `issue_key` and `issue_title` (spec §"The
+default #issues channel"). `GET /v1/view/topics/{task_id}` still reads it,
+and carries `issue` and the derived `opening`.
 
 
 ## 8. Epics, features, issues, subtasks (SPL-18, rdb 0049 + 0053)

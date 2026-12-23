@@ -125,11 +125,13 @@ func TestAgentIssues(t *testing.T) {
 	if m, err := env.Inner(); err != nil || m.From != "CLE-07" || m.Body != "key rotated on dev, prd next" || env.Channel != store.ChannelIssues || env.FromBox != "box-a" {
 		t.Fatalf("comment envelope: %+v %+v %v", env, m, err)
 	}
-	// Not a topic of any list the WUI draws (channel cards, the Topics tab)...
-	for _, q := range []string{"?channel=issues", ""} {
-		if code, out := call(t, e, tid, "GET", "/v1/view/topics"+q, "HUM-1", nil); code != 200 || len(out["topics"].([]any)) != 0 {
-			t.Fatalf("topics%s lists the issue's discussion: %d %v", q, code, out)
-		}
+	// Not a topic of the unfiltered list (the Topics tab)...
+	if code, out := call(t, e, tid, "GET", "/v1/view/topics", "HUM-1", nil); code != 200 || len(out["topics"].([]any)) != 0 {
+		t.Fatalf("topics lists the issue's discussion: %d %v", code, out)
+	}
+	// ...but the topic of SPL-2 in #issues (SPL-9231), the comment counted.
+	if code, out := call(t, e, tid, "GET", "/v1/view/topics?channel=issues", "HUM-1", nil); code != 200 || !issueTopicListed(out, iss["task_id"].(string), 2) {
+		t.Fatalf("topics?channel=issues: %d %v (want SPL-2's topic, count 2)", code, out)
 	}
 	// ...CONTROL: the store holds it as an issue-channel topic; only the filter hides it.
 	if rows, _ := e.st.ViewTopics(ctx, tid, store.TopicQuery{Now: time.Now(), Channel: store.ChannelIssues}); len(rows) != 1 {
@@ -220,4 +222,15 @@ func TestAgentIssues(t *testing.T) {
 	if _, err := do(action.IssueArgs{Op: "drop", As: "CLE-07"}); err == nil {
 		t.Fatal("unknown op accepted")
 	}
+}
+
+// issueTopicListed reports whether a topics body lists task with count n.
+func issueTopicListed(out map[string]any, task string, n int) bool {
+	list, _ := out["topics"].([]any)
+	for _, x := range list {
+		if r := x.(map[string]any); r["task_id"] == task {
+			return r["count"] == float64(n)
+		}
+	}
+	return false
 }

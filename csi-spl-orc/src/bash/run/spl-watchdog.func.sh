@@ -1281,12 +1281,23 @@ spl_wd_confirmed() {
 # read off 939 end_turn texts of one box's lane transcripts (147 match): its last
 # 600 chars hold a wait word (wait, idle, on hold, holding on, until, once,
 # when, only after, "no ACCEPTED") AND an order word (ACCEPTED, GO / Go,
-# "your/the/a/'s go", go-ahead, order, send-back). Any other last turn, or a
-# turn the model is still in, keeps S9.
+# "your/the/a/'s go", go-ahead, order, send-back). Or one sentence of them in
+# the first person (I, me, my) waits on the holder's word (a wait word but
+# once / when, and "the holder / orchestrator / owner asked / told / paused" or
+# "asked / told / paused by" one) or on a landing (until, once, when, only
+# after, wait for, hold for, then "SPL-<n> lands / to land / has landed / is on
+# master"): SPL-9318, deb 2026-12-23, 56 "would takeover" on c-110. Somebody
+# else's wait ("the page is empty until SPL-1 lands") is no order wait. Any
+# other last turn, or a turn the model is still in, keeps S9.
 spl_wd_order_wait() {
   [[ -s "$1/transcript" ]] || return 1
   local out
   out="$(jq -Rrn '
+    def role: "(dispatch holder|holder|orchestrator|owner)";
+    def asked: test("\\b(until|wait(s|ing)?|idle|on hold|hold(s|ing)? on|only after)\\b"; "i")
+      and test("\\b" + role + " (has |had )?(asked|told|paused)\\b|\\b(asked|told|paused) by the " + role + "\\b"; "i");
+    def landing: test("\\b(until|once|when|only after|(wait|hold)(s|ing)? (for|on))\\b[^,;:]{0,40}\\bSPL-[0-9]+\\b[^,;:]{0,30}\\b(lands|to land|has landed|is on (origin/)?master)\\b"; "i");
+    def own_wait: any(splits("(?<=[.!?])\\s+|\\n+"); test("\\b(I|[Mm]e|[Mm]y)\\b") and (asked or landing));
     [inputs | fromjson? // empty | select(type == "object")
       | select((.type == "assistant" and .grok == null and .agy == null and .isApiErrorMessage != true)
         or (.type == "user" and .isMeta != true and (((.message.content | type) == "string"
@@ -1294,8 +1305,8 @@ spl_wd_order_wait() {
           or any(.message.content[]?; type == "object" and .type == "text"))))] | last // empty
     | select(.type == "assistant" and .message.stop_reason == "end_turn")
     | [.message.content[]? | select(type == "object") | .text // empty] | join(" ") | .[-600:]
-    | select(test("(?i:\\b(wait(s|ed|ing)?|idle|on hold|hold(s|ing)? on|until|once|when|only after)\\b)|\\b[Nn]o (ACCEPTED|GO)\\b")
-      and test("\\bACCEPTED\\b|\\bG[Oo]\\b|(?i:(your|the|a|'\''s) go\\b|\\bgo-ahead\\b|\\border\\b|\\bsend-back\\b)"))
+    | select(own_wait or (test("(?i:\\b(wait(s|ed|ing)?|idle|on hold|hold(s|ing)? on|until|once|when|only after)\\b)|\\b[Nn]o (ACCEPTED|GO)\\b")
+      and test("\\bACCEPTED\\b|\\bG[Oo]\\b|(?i:(your|the|a|'\''s) go\\b|\\bgo-ahead\\b|\\border\\b|\\bsend-back\\b)")))
     | "waits on an order: " + (gsub("\\s+"; " ") | .[-80:])' "$1/transcript" 2>/dev/null)" || return 1
   [[ -n "$out" ]] && printf '%s' "$out"
 }

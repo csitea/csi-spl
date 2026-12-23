@@ -372,12 +372,12 @@ grep -q 'c-954 HIT S2 kind=limit .*no restart' <<<"$out" && [[ ! -s "$T/takeover
 # S9 held while the last turn ends waiting on an order (SPL-9180; deb
 # 2026-12-22, 147 "would takeover" on c-040, holding on c-001's order for a
 # release GO). The same ticks as c-951; the control's last turn ends done.
-s9turn() {  # s9turn <pid> <epoch> <text>: the transcript's last turn, ended
-  jq -nc --arg t "$(iso "$2")" --arg x "$3" \
-    '{type: "assistant", timestamp: $t, message: {stop_reason: "end_turn", content: [{type: "text", text: $x}]}}' > "$T/tr.$1"
+s9turn() {  # s9turn <pid> <epoch> <text> [stop reason]: the transcript's last turn, ended by default
+  jq -nc --arg t "$(iso "$2")" --arg x "$3" --arg r "${4:-end_turn}" \
+    '{type: "assistant", timestamp: $t, message: {stop_reason: $r, content: [{type: "text", text: $x}]}}' > "$T/tr.$1"
 }
-s9wait() {  # s9wait <id> <pid> <last turn text>: the c-951 ticks; prints the last tick
-  reset_box; s9agent "$1" "$2" "$P"; s9turn "$2" $((P - 120)) "$3"
+s9wait() {  # s9wait <id> <pid> <last turn text> [stop reason]: the c-951 ticks; prints the last tick
+  reset_box; s9agent "$1" "$2" "$P"; s9turn "$2" $((P - 120)) "$3" "${4:-}"
   s9screen %1 08:00:00
   NOW=$((P + 30)) TICK=400 wd >/dev/null
   s9screen %1 08:05:00 ": 'SPOOL $1: note from c-002 (task 9b3e7d10)'"
@@ -392,6 +392,27 @@ grep -q "c-955 OK (S9 held: last turn waits on an order: .*release GO; I'm idle 
 out="$(s9wait c-956 4056 "Pushed review/c-956. The tests are green and the result went to c-001.")"
 grep -q 'c-956 HIT S9 input=630s .*-> snapshot;takeover$' <<<"$out" && grep -qx 'takeover c-956 S9' "$T/takeovers" &&
   pass "8 S9 control: a last turn that ends done, not waiting: S9, takeover" || fail "8 S9 order-wait control: $out / $(cat "$T/takeovers" 2>/dev/null)"
+# a wait on the holder's word or on an issue's landing is an ordered wait too
+# (SPL-9318; deb 2026-12-23, 56 "would takeover" on c-110 in 27 min)
+s9held() {  # s9held <desc> <id> <pid> <last turn text>: S9 is held, no takeover
+  out="$(s9wait "$2" "$3" "$4")"
+  grep -q "$2 OK (S9 held: last turn waits on an order: " <<<"$out" && [[ ! -s "$T/takeovers" ]] &&
+    pass "8 S9 $1: held, no takeover" || fail "8 S9 $1: $out / $(cat "$T/takeovers" 2>/dev/null)"
+}
+s9kept() {  # s9kept <desc> <id> <pid> <last turn text> [stop reason]: S9, takeover
+  out="$(s9wait "$2" "$3" "$4" "${5:-}")"
+  grep -q "$2 HIT S9 input=630s .*-> snapshot;takeover$" <<<"$out" && grep -qx "takeover $2 S9" "$T/takeovers" &&
+    pass "8 S9 control: $1: S9, takeover" || fail "8 S9 control $1: $out / $(cat "$T/takeovers" 2>/dev/null)"
+}
+s9held "c-110's holder sentence" c-964 4264 "I'm holding READY, as the dispatch holder asked, until SPL-9229 is on master."
+s9held "c-110's landing sentence" c-965 4265 "Next: when SPL-9229 lands, I rebase, push and send READY."
+s9held "the holder asked, no issue named" c-966 4266 "I'm holding READY, as the dispatch holder asked, until the trunk is quiet."
+s9held "paused by the owner" c-967 4267 "I stay idle: the lane was paused by the owner."
+s9kept "an issue landed, no wait" c-968 4268 "SPL-9229 landed, next I rebase."
+s9kept "the seat asked the holder, no wait" c-969 4269 "I asked the holder which head to use."
+s9kept "the issue is already on master" c-970 4270 "SPL-9229 is on master and I am idle."
+s9kept "somebody else waits on the landing" c-971 4271 "I pushed the fix. The page shows no issues until SPL-9232 lands."
+s9kept "a turn the model is still in" c-972 4272 "Next: when SPL-9229 lands, I rebase, push and send READY." tool_use
 
 # control 5: an unread file nobody poked is poked ONCE, then the window runs
 reset_box; agent c-952 %1 4052

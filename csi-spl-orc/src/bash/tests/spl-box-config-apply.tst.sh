@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+#------------------------------------------------------------------------------
+# Purpose: do_spl_box_config_apply (SPL-9201, spec 058 section 11.6): one file
+# per box, <overlay>/boxes/<box>/spool.env, writes its box.env and cron rows.
+# A synthetic overlay, box.env and crontab file; nothing reads this machine's.
+#   1. dry run: the differences and the cron plan of the NEW roles, nothing
+#      written; the box dir found by its tag, not by its name
+#   2. DRY_RUN=0: the keys written, a key the file does not hold kept and
+#      named, a backup, the box's cron rows installed; a second run is a no-op
+#   3. check: green after 2; red on a changed key, an extra key, a missing row
+#   4. a new box with no box.env: SPL_BOX_OVERLAY_BOX names its dir
+#   5. refusals, nothing written: no overlay, no such box, two dirs with its
+#      tag, and each schema fault (unknown key, bad value, twice, missing), the
+#      value never printed
+#   6. check-all: every box's file, a dir without one, one tag twice
+#   7. the schema has every key box-config.sh knows and spl_box_key reads
+#------------------------------------------------------------------------------
+set -uo pipefail
+TEST_DIR=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=test-lib.inc.sh
+source "$TEST_DIR/test-lib.inc.sh"
+fails=0
+unset BOX_CRONS_ROLES BOX_CRONS_SKIP SPL_BOX_OVERLAY SPL_BOX_OVERLAY_BOX SPOOL_BOX_TAG SPOOL_DESK_BOX SPOOL_AGENT_USER SPOOL_DESK_USER
+O="$T/ov"; BE="$T/box.env"; CT="$T/crontab"; me="$(id -un)"
+must() { printf 'SPOOL_BOX_TAG=%s\nSPOOL_DESK_BOX=%s\nSPOOL_AGENT_USER=%s\nSPOOL_FLEET_ENV=prd\nSPOOL_FLEET_TENANT=t9\n' "$1" "$1" "$me"; }
+printf '#!/bin/sh\nif [ "$1" = -l ]; then cat "%s"; else cat "$1" >"%s"; fi\n' "$CT" "$CT" >"$T/ct"; chmod +x "$T/ct"
+printf 'plain | 1 * * * * | src/bash/scripts/uplink-probe-cron.sh | plain/cron.log | | |\nfar | 2 * * * * | src/bash/scripts/uplink-probe-cron.sh | far/cron.log | | | tunnel\n' >"$T/man"
+echo '{"env":{"box":{}}}' >"$T/cnf.json"
+act() { # [env...]
+  SNIPPET=do_spl_box_config_apply in_orc SPL_BOX_OVERLAY="$O" SPOOL_BOX_ENV="$BE" SPL_BOX_CNF_JSON="$T/cnf.json" \
+    BOX_CRONS_MANIFEST="$T/man" BOX_CRONS_CRONTAB="$T/ct" BOX_CRONS_DESK_USER="$me" BOX_CRONS_STATE_DIR="$T/state" BOX_CRONS_ALLOW_WORKTREE=1 "$@" 2>&1
+}
+fresh() {
+  rm -rf "$O" "$T"/box.env*; mkdir -p "$O/boxes/first" "$O/boxes/second"; : >"$CT"
+  { echo '# first box'; must box-a; echo BOX_CRONS_ROLES=tunnel; } >"$O/boxes/first/spool.env"; must box-b >"$O/boxes/second/spool.env"
+  { echo '# local'; must box-a | sed 's/=t9/=t1/'; echo EXTRA_KEY=x; } >"$BE"
+}
+
+fresh; cp "$BE" "$T/orig"
+out="$(act)"; rc=$?
+[[ $rc -eq 0 ]] && grep -q "DIFF SPOOL_FLEET_TENANT: box.env 't1', the file 't9'" <<<"$out" && grep -q "EXTRA EXTRA_KEY" <<<"$out" \
+  && grep -q '^  +.*box-cron:far$' <<<"$out" && cmp -s "$BE" "$T/orig" && [[ ! -s "$CT" ]] \
+  && pass "1. dry run: the differences and the new role's row planned, nothing written" || fail "1. dry (rc $rc: $out)"
+
+out="$(act DRY_RUN=0)"; rc=$?
+[[ $rc -eq 0 ]] && grep -qx SPOOL_FLEET_TENANT=t9 "$BE" && grep -qx BOX_CRONS_ROLES=tunnel "$BE" && grep -qx EXTRA_KEY=x "$BE" && grep -qx '# local' "$BE" \
+  && [[ "$(grep -c 'box-cron:' "$CT")" == 2 && "$(ls "$T"/box.env.bak-* | wc -l)" == 1 ]] \
+  && pass "2. DRY_RUN=0: the keys and both cron rows written, the extra key kept, a backup" || fail "2. write (rc $rc: $out | $(cat "$BE" "$CT"))"
+cp "$BE" "$T/be2"; cp "$CT" "$T/ct2"; out="$(act DRY_RUN=0)"; rc=$?
+[[ $rc -eq 0 ]] && cmp -s "$BE" "$T/be2" && cmp -s "$CT" "$T/ct2" && [[ "$(ls "$T"/box.env.bak-* | wc -l)" == 1 ]] \
+  && pass "2. a second run changes nothing" || fail "2. again (rc $rc: $out)"
+
+sed -i '/EXTRA_KEY/d' "$BE"; out="$(act BOX_CONFIG_CMD=check)"; rc=$?
+[[ $rc -eq 0 ]] && grep -q 'OK this box is as' <<<"$out" && pass "3. check: green when box.env and crontab match the file" || fail "3. green (rc $rc: $out)"
+echo HAND=1 >>"$BE"; out="$(act BOX_CONFIG_CMD=check)"; rc=$?
+[[ $rc -eq 1 ]] && grep -q 'EXTRA HAND' <<<"$out" && pass "3. a hand-set key: FAIL" || fail "3. extra (rc $rc: $out)"
+sed -i '/HAND/d; s/=tunnel/=home/' "$BE"; out="$(act BOX_CONFIG_CMD=check)"; rc=$?
+[[ $rc -eq 1 ]] && grep -q "DIFF BOX_CRONS_ROLES: box.env 'home', the file 'tunnel'" <<<"$out" && pass "3. a changed key: FAIL" || fail "3. diff (rc $rc: $out)"
+cp "$T/be2" "$BE"; sed -i '/EXTRA_KEY/d' "$BE"; sed -i '/box-cron:far/d' "$CT"; out="$(act BOX_CONFIG_CMD=check)"; rc=$?
+[[ $rc -eq 1 ]] && grep -qx 'MISSING box-cron:far' <<<"$out" && pass "3. a cron row its role needs is gone: FAIL" || fail "3. row (rc $rc: $out)"
+
+fresh; rm "$BE"
+out="$(act DRY_RUN=0)"; rc=$?
+[[ $rc -eq 2 && ! -e "$BE" ]] && grep -q 'has no SPOOL_BOX_TAG yet' <<<"$out" && pass "4. a new box, no dir named: refused" || fail "4. new (rc $rc: $out)"
+out="$(act DRY_RUN=0 SPL_BOX_OVERLAY_BOX=second)"; rc=$?
+[[ $rc -eq 0 ]] && grep -qx SPOOL_BOX_TAG=box-b "$BE" && pass "4. SPL_BOX_OVERLAY_BOX names it: box.env made" || fail "4. named (rc $rc: $out)"
+
+no() { # <label> <grep> [env...]
+  local l="$1" g="$2"; shift 2; cp "$BE" "$T/orig"; out="$(act DRY_RUN=0 "$@")"; rc=$?
+  [[ $rc -eq 2 && ! -s "$CT" ]] && grep -q -- "$g" <<<"$out" && cmp -s "$BE" "$T/orig" && ! grep -q s3cret <<<"$out" && pass "5. $l: refused" || fail "5. $l (rc $rc: $out)"
+}
+F="$O/boxes/first/spool.env"
+fresh; no "no overlay" 'SPL_BOX_OVERLAY must name' SPL_BOX_OVERLAY=
+no "a relative overlay" 'SPL_BOX_OVERLAY must name' SPL_BOX_OVERLAY=ov
+no "a dir that is not there" 'found 1' SPL_BOX_OVERLAY_BOX=third
+cp "$F" "$O/boxes/second/spool.env"; no "two dirs with this tag" 'found 2'
+fresh; rm "$F"; no "no file with this tag" 'found 0'
+fresh; echo HUB_TOKEN=s3cret >>"$F"; no "a key the schema does not have" "not a key of the schema: 'HUB_TOKEN'"
+fresh; echo SPOOL_LOGIN_RENEW=s3cret >>"$F"; no "a value of the wrong shape" 'value of SPOOL_LOGIN_RENEW does not match'
+fresh; echo SPOOL_FLEET_ENV=dev >>"$F"; no "a key twice" 'SPOOL_FLEET_ENV is there twice'
+fresh; sed -i '/AGENT_USER/d' "$F"; no "a key that must be there is missing" 'SPOOL_AGENT_USER is missing'
+fresh; echo 'just words' >>"$F"; no "a line that is no KEY=VALUE" 'not a key of the schema'
+
+fresh; out="$(act BOX_CONFIG_CMD=check-all)"; rc=$?
+[[ $rc -eq 0 ]] && grep -q 'OK 2 box file(s)' <<<"$out" && pass "6. check-all: green" || fail "6. green (rc $rc: $out)"
+mkdir "$O/boxes/third"; out="$(act BOX_CONFIG_CMD=check-all)"; rc=$?
+[[ $rc -eq 1 ]] && grep -q 'boxes/third: no spool.env' <<<"$out" && pass "6. a box dir with no file: FAIL" || fail "6. none (rc $rc: $out)"
+must box-a >"$O/boxes/third/spool.env"; out="$(act BOX_CONFIG_CMD=check-all)"; rc=$?
+[[ $rc -eq 1 ]] && grep -q 'the tag of .*first again' <<<"$out" && pass "6. one tag in two files: FAIL" || fail "6. twice (rc $rc: $out)"
+
+SC="$PROJ_ROOT/cnf/box-config/box-config.schema"; miss=""
+for k in $(sed -n 's/^SPOOL_BOX_ENV_KEYS="\(.*\)"$/\1/p' "$PROJ_ROOT/src/bash/features/spawn-agents/lib/spool-env.inc.sh") \
+  $(grep -rhoE 'spl_box_key [A-Z][A-Z0-9_]+' "$PROJ_ROOT/src/bash/run" "$PROJ_ROOT/lib" | awk '{ print $2 }' | sort -u); do
+  grep -qE "^$k +(must|may) +[^ ]+ +[^ ]" "$SC" || miss+=" $k"
+done
+[[ -z "$miss" ]] && pass "7. the schema has every box.env key the code names" || fail "7. not in the schema:$miss"
+(( fails == 0 )) && { echo "ALL PASS"; exit 0; }
+echo "$fails FAILED"; exit 1

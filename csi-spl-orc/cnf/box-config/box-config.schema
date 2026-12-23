@@ -1,0 +1,48 @@
+# The keys a box's own config file (<overlay>/boxes/<box>/spool.env) may hold,
+# read by do_spl_box_config_apply (SPL-9201, spec 058 section 11.6). One key per
+# line: KEY, `must` or `may`, the regex its whole value matches (no spaces),
+# then what it is. A key missing here is refused: add its row with the code that
+# reads it. No secret is ever a key of this file.
+SPOOL_BOX_TAG            must  [a-z0-9][a-z0-9-]{0,31}                   the box's tag, unique in the fleet
+SPOOL_DESK_BOX           must  [a-z0-9][a-z0-9-]{0,31}                   the box's desk id on the hub
+SPOOL_AGENT_USER         must  [a-z_][a-z0-9_-]*                         the OS user the agents run as
+SPOOL_FLEET_ENV          must  (dev|prd|self)                            the hub env of the fleet
+SPOOL_FLEET_TENANT       must  [a-z0-9][a-z0-9-]{0,31}                   the workspace of the fleet
+SPOOL_DESK_USER          may   [a-z_][a-z0-9_-]*                         the OS user that holds the desk pins
+SPOOL_GIT_USER           may   [a-z_][a-z0-9_-]*                         the OS user that holds the push credential
+SPOOL_BOX_USER           may   [a-z_][a-z0-9_-]*                         the human's OS user, owner of the terminals
+SPOOL_UI_USER            may   [a-z_][a-z0-9_-]*                         the OS user of the desktop session
+SPOOL_RUN_AS_AGENT       may   [01]                                      start the agents through sudo
+SPOOL_AGENT_ID_RANGE     may   [0-9]{1,9}-[0-9]{1,9}                     ignored since spec 061
+SPOOL_DIR_LAYOUT         may   [a-z0-9-]+                                the spool dir layout
+SPOOL_TMUX_SOCKET        may   /[A-Za-z0-9._/-]+                         the fleet's tmux socket
+SPOOL_FLEET_ROOT         may   /[A-Za-z0-9._/-]+                         the fleet's checkout root
+SPOOL_RSP_BOX            may   [a-z0-9][a-z0-9-]{0,31}                   the box that answers for this one
+SPL_WS_BASE              may   /[A-Za-z0-9._/-]+                         the base dir of the workspaces
+SPL_VAR_APP_DIR          may   /[A-Za-z0-9._/-]+                         the state dir (section 11.1)
+SPL_GO_BIN               may   /[A-Za-z0-9._/-]+                         the go binary
+CLAUDE_BIN               may   /[A-Za-z0-9._/-]+                         a CLI outside its user's ~/.local/bin
+GROK_BIN                 may   /[A-Za-z0-9._/-]+                         the same
+AGY_BIN                  may   /[A-Za-z0-9._/-]+                         the same
+QWEN_BIN                 may   /[A-Za-z0-9._/-]+                         the same
+MISTRAL_BIN              may   /[A-Za-z0-9._/-]+                         the same
+CODEX_BIN                may   /[A-Za-z0-9._/-]+                         the same
+BOX_CRONS_ROLES          may   [a-z0-9-]+(,[a-z0-9-]+)*                  the box's cron roles; login-replica is derived (section 11.2)
+BOX_CRONS_SKIP           may   [a-z0-9-]+(,[a-z0-9-]+)*                  cron rows this box does not run
+BOX_EXEC_FROM_BOXES      may   [a-z0-9-]+(,[a-z0-9-]+)*                  the boxes that may run actions here
+SPOOL_LOGIN_PEERS        may   (none|[a-z0-9-]+=[A-Za-z0-9@._-]+(,[a-z0-9-]+=[A-Za-z0-9@._-]+)*)  overrides the cnf's login peers (section 11.3)
+SPOOL_LOGIN2_PEER        may   [a-z0-9-]+=[A-Za-z0-9@._-]+               the peer with an account of its own
+SPOOL_LOGIN2_SRC         may   /[A-Za-z0-9._/-]+                         the folder the second login is read from
+SPOOL_LOGIN_RENEW        may   [01]                                      0: this box never renews the login
+SPOOL_BOX_GATE_SLOTS     may   [1-9][0-9]?                               pre-push gates at a time
+SPOOL_BOX_CPU_HIGH_PCT   may   [1-9][0-9]                                the CPU guard's high mark, % of all CPUs
+SPOOL_BOX_CPU_HYSTERESIS_PCT may [0-9]{1,2}                              the CPU guard's hysteresis
+SPOOL_BOX_CPU_UNDO_AFTER may   [0-9]{1,5}                                the CPU guard's undo delay
+SPOOL_BOX_LANE_SHARES    may   (on|off)                                 a cgroup share per lane in the pre-push gate
+SPOOL_LANE_MEM           may   (on|off)                                 off: no memory limit per lane
+AGENT_STEPS_LOG_AGENTS   may   [A-Za-z0-9,@._-]+                         the agents of the steps log
+DOCS_BOX_PREFER          may   [a-z0-9][a-z0-9-]{0,31}                   the box a docs lane goes to first (section 11.4)
+SPL_BOX_OVERLAY          may   /[A-Za-z0-9._/-]+                         the checkout this file comes from
+BOX_CLASS                may   (pc|satellite)                           the package and OS file set of the box
+SPOOL_FLEET_PROXY        may   [A-Za-z0-9@-]+                            the agent that relays the fleet's messages
+ISSUE_LANE_ORPHANS       may   [01]                                      1: the issue closer sweeps lane orphans here

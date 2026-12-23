@@ -35,8 +35,9 @@
 # @description Dry run unless DRY_RUN=0 (prints the crontab diff).
 # @param BOX_CRONS_ACTION (optional) - install (default) | check (fails 1 when any manifest row has no crontab line) | remove (drops the
 # @param   tagged lines only; it never puts an engine line back)
-# @param BOX_CRONS_SKIP (optional) - space/comma-separated row names skipped by
-# @param   check on this box (default BOX_CRONS_SKIP in ${SPOOL_LIVE_ROOT:-$SPOOL_ROOT}/box.env)
+# @param BOX_CRONS_SKIP (optional) - space/comma-separated row names this box opts
+# @param   out of: install adds none of them (BOX_CRONS_ONLY still does), check
+# @param   does not miss them (default BOX_CRONS_SKIP in ${SPOOL_LIVE_ROOT:-$SPOOL_ROOT}/box.env)
 # @param BOX_CRONS_ONLY (optional) - space/comma-separated row names; default
 # @param   every row (and any stale `csi-spl:box-cron:` line is dropped)
 # @param BOX_CRONS_STATE_DIR (optional) - the logs' root, default SPL_VAR_APP_DIR
@@ -108,21 +109,26 @@ box_crons_box_roles() {
   spl_box_roles
 }
 
+# box_crons_skips - the rows this box opted out of (BOX_CRONS_SKIP of the
+# environment, else of box.env), one per line
+box_crons_skips() {
+  local raw="${BOX_CRONS_SKIP:-}"
+  if [[ -z "${BOX_CRONS_SKIP+x}" ]]; then
+    declare -F spl_box_key >/dev/null ||
+      source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-cloud-cnf.func.sh"
+    raw="$(SPOOL_LIVE_ROOT="${SPOOL_LIVE_ROOT:-${SPOOL_ROOT:-/var/spool-hub}}" spl_box_key BOX_CRONS_SKIP)"
+  fi
+  printf '%s\n' ${raw//,/ }
+}
+
 # box_crons_check <crontab cmd> - read-only parity check (SPL-7068): fails
 # (rc 1) when any selected manifest row has no active `# csi-spl:box-cron:<name>`
 # line in either the running user's or the desk user's crontab.
 box_crons_check() {
-  local c="$1" du dct tab="" dtab="" line i miss="" n_miss=0 n_skip=0 raw_skip="" skip_note="" t
+  local c="$1" du dct tab="" dtab="" line i miss="" n_miss=0 n_skip=0 skip_note="" t
   local tag_re=' # csi-spl:box-cron:([a-z0-9-]+)$'
   local -A have=() skip=()
-  if [[ -n "${BOX_CRONS_SKIP+x}" ]]; then
-    raw_skip="$BOX_CRONS_SKIP"
-  else
-    declare -F spl_box_key >/dev/null ||
-      source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-cloud-cnf.func.sh"
-    raw_skip="$(SPOOL_LIVE_ROOT="${SPOOL_LIVE_ROOT:-${SPOOL_ROOT:-/var/spool-hub}}" spl_box_key BOX_CRONS_SKIP)"
-  fi
-  for t in ${raw_skip//,/ }; do [[ -n "$t" ]] && skip[$t]=1; done
+  for t in $(box_crons_skips); do skip[$t]=1; done
   du="$(box_crons_desk_user)" || return 1
   tab="$($c -l 2>/dev/null || true)"
   if [[ -n "$du" ]]; then
@@ -306,11 +312,15 @@ box_crons_trim() { local s="$1"; s="${s#"${s%%[![:space:]]*}"}"; printf '%s' "${
 # only: install and check take the rows of this box's roles (box_crons_box_roles)
 # and list the others in oos, one SKIP line each (SPL-7525); remove takes all
 box_crons_select() {
-  local w i hit r have
+  local w i hit r have skips=""
   if [[ -z "$1" ]]; then
     [[ "$act" == remove ]] && { sel=("${!names[@]}"); return 0; }
     have=" $(box_crons_box_roles | tr '\n' ' ')"
+    [[ "$act" == install ]] && skips=" $(box_crons_skips | tr '\n' ' ')"
     for i in "${!names[@]}"; do
+      if [[ "$skips" == *" ${names[$i]} "* ]]; then
+        oos+=("$i"); echo "SKIP box-cron:${names[$i]} (BOX_CRONS_SKIP): not installed, a line of it already there is kept"; continue
+      fi
       hit="${roles[$i]:-}"
       [[ -z "$hit" ]] && { sel+=("$i"); continue; }
       for r in ${hit//,/ }; do [[ "$have" == *" $r "* ]] && { sel+=("$i"); continue 2; }; done

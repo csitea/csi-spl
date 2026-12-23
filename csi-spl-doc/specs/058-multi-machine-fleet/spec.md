@@ -667,3 +667,26 @@ type) says `box-name-ok: <why>`. The names are the `names` row of
 `.box-name-baseline.txt` plus the private overlay's `boxes:` section, so a
 hidden box is refused only where that file exists. The other rows are the 12
 parameter defaults of before the gate, one per file; the list only shrinks.
+
+### 11.6 One config file per box
+
+Owner HUM-10, msg 36eabf20: "Use the ysg-box-csi overlay's boxes/<box>/ for
+each box's config file". The file is `<overlay>/boxes/<box>/spool.env` in the
+private overlay repo, KEY=VALUE lines; its keys and their shapes are
+`csi-spl-orc/cnf/box-config/box-config.schema`. A key the schema lacks, a value
+of another shape, a key twice and a missing `must` key are refused, and the
+value is not printed. `do_spl_box_config_apply` (csi-spl-orc) finds the box's
+dir by its `SPOOL_BOX_TAG`; the overlay checkout is `SPL_BOX_OVERLAY`, of the
+environment or box.env, with no default.
+
+| `BOX_CONFIG_CMD` | does |
+|---|---|
+| `apply` (default, a dry run unless `DRY_RUN=0`) | writes the file's keys into box.env, then `do_install_box_crons`; a key only box.env holds is kept and named `EXTRA` |
+| `check` | this box: fails when box.env differs from the file or a cron row the box needs is missing |
+| `check-all` | every box's file: the schema, a dir with no file, one tag in two files |
+
+A box with no box.env yet names its dir once with `SPL_BOX_OVERLAY_BOX`.
+`check` reads the crontab of the box it runs on, so it runs on each box;
+`check-all` runs anywhere. `do_install_box_crons` now honours
+`BOX_CRONS_SKIP` on install as its check did: a row the box opted out of is
+not added, one already there is kept.

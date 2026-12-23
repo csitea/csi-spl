@@ -34,6 +34,7 @@
 #      <var>/<org>/<app>/reverse-tunnel (no conf there: rc 0, silent)
 #  15. SPL-9201: a desk the cnf trusts in the Auth Replicator needs its two
 #      rows with no role named by hand; check fails when one is missing
+#  16. install adds no row BOX_CRONS_SKIP names; one already there is kept
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -580,6 +581,21 @@ out="$(inst15 desk-a BOX_CRONS_ACTION=check)"; rc=$?
 out="$(inst15 desk-x BOX_CRONS_ACTION=check)"; rc=$?
 [ "$rc" -eq 0 ] && grep -q '^SKIP box-cron:auth-replica-pub' <<<"$out" \
   && pass "15c. control: a box the cnf does not trust needs neither row" || fail "15c. untrusted (rc $rc: $out)"
+
+# 16. SPL-9201: install honours BOX_CRONS_SKIP as check does (an install on a
+# box that opted out of a row put the row in)
+cp "$T/crontab.kept" "$CT"
+printf 'BOX_CRONS_SKIP=owner-digest,gc\n' >"$T/box16.env"
+i16() { (unset BOX_CRONS_SKIP; inst SPOOL_BOX_ENV="$T/box16.env" "$@"); }
+out="$(i16)"
+grep -q '^SKIP box-cron:owner-digest (BOX_CRONS_SKIP)' <<<"$out" && ! grep -qE '^  \+.*box-cron:(owner-digest|gc)$' <<<"$out" \
+  && grep -q '^  +.*box-cron:uplink-probe$' <<<"$out" \
+  && pass "16a. install adds no row of BOX_CRONS_SKIP, the others stay planned" || fail "16a. skip: $out"
+i16 BOX_CRONS_ONLY=owner-digest DRY_RUN=0 >/dev/null
+grep -q 'box-cron:owner-digest$' "$CT" && pass "16b. BOX_CRONS_ONLY names it: installed" || fail "16b. only: $(cat "$CT")"
+i16 DRY_RUN=0 >/dev/null
+grep -q 'box-cron:owner-digest$' "$CT" && ! grep -q 'box-cron:gc$' "$CT" \
+  && pass "16c. a skipped row already there is kept, the other one is not added" || fail "16c. kept: $(cat "$CT")"
 
 echo "install-box-crons: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

@@ -3,9 +3,11 @@ package store
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"math/rand" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- a seeded, replayable op sequence for a test (SPOOL_TEST_WSDOC_SEED), never a secret
 	"os"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -18,18 +20,22 @@ import (
 // whole tree compared with the model. A failure prints its seed; replay it
 // with SPOOL_TEST_WSDOC_SEED=<seed> (SPOOL_TEST_WSDOC_OPS sets the length).
 //
-// The run is bounded by wall clock, not only by ops: each seed stops at
+// The run is bounded by wall clock, not only by ops: the whole test stops at
 // wsPropEnd (SPOOL_TEST_WSDOC_BUDGET, default 6m, never past the go test
-// deadline less 2m) and goes red under SPOOL_TEST_WSDOC_MIN_OPS (default 500)
-// ops. Locally (docker pg16, -race, n = 3, load 10..30) 5 x 5,000 ops took
-// 97..184 s; on a loaded CI runner (run 38133432048) they passed 645 s
-// unfinished and took the package to the 20m panic, beside a store run that
-// timed out too: runner load, not a hang (goroutines runnable on Scan).
+// deadline less 2m). Seeds run -parallel at a time, so that time is split over
+// the waves they need (wsPropShare) and each seed's share counts from its own
+// start: a seed that waited for a slot gets as long as the first ones. A seed
+// goes red under SPOOL_TEST_WSDOC_MIN_OPS (default 500) ops. Locally (docker
+// pg16, -race, n = 3, load 10..30) 5 x 5,000 ops took 97..184 s; on a
+// loaded CI runner (run 38133432048) they passed 645 s unfinished and took the
+// package to the 20m panic, beside a store run that timed out too: runner
+// load, not a hang (goroutines runnable on Scan).
 func TestWorkspaceDocProperty(t *testing.T) {
 	pg, tid := wsDocPG(t)
 	other := newTenant(t, pg)
 	ops, seeds := wsEnvInt("SPOOL_TEST_WSDOC_OPS", 5000), wsSeeds([]int64{1, 2, 3, 4, 5})
 	minOps, end := min(wsEnvInt("SPOOL_TEST_WSDOC_MIN_OPS", 500), ops), wsPropEnd(t)
+	share := wsPropShare(time.Until(end), len(seeds), wsPropSlots())
 	var mu sync.Mutex
 	var counts [4]int
 	done := 0
@@ -37,8 +43,13 @@ func TestWorkspaceDocProperty(t *testing.T) {
 		for _, seed := range seeds {
 			t.Run(fmt.Sprint(seed), func(t *testing.T) {
 				t.Parallel() // one doc per seed: independent, and the run is DB-latency bound
+
+				own := time.Now().Add(share) // counted after the wait for a slot
+				if own.After(end) {
+					own = end
+				}
 				p := &wsProp{t: t, pg: pg, tenant: tid, other: other, seed: seed, rng: rand.New(rand.NewSource(seed))}
-				n := p.run(ops, end)
+				n := p.run(ops, own)
 				t.Logf("seed %d: %d of %d ops, %d items at the end, doc rev %d", seed, n, ops, len(p.m.parent), p.rev)
 				if n < minOps {
 					t.Errorf("seed %d: %d ops before the budget ran out, want >= %d (SPOOL_TEST_WSDOC_MIN_OPS): the runner is too slow for the property test",
@@ -86,6 +97,33 @@ func wsPropEnd(t *testing.T) time.Time {
 		end = dl.Add(-2 * time.Minute)
 	}
 	return end
+}
+
+// wsPropSlots is how many seeds run at once: go test's -parallel.
+func wsPropSlots() int {
+	if f := flag.Lookup("test.parallel"); f != nil {
+		if n, err := strconv.Atoi(f.Value.String()); err == nil && n > 0 {
+			return n
+		}
+	}
+	return 1
+}
+
+// wsPropShare is one seed's part of total when seeds run slots at a time: the
+// waves run one after another, so all of them together still fit in total.
+func wsPropShare(total time.Duration, seeds, slots int) time.Duration {
+	return total / time.Duration(max(1, (seeds+slots-1)/slots))
+}
+
+func TestWorkspaceDocPropertyShare(t *testing.T) {
+	for _, c := range []struct {
+		seeds, slots int
+		want         time.Duration
+	}{{5, 1, 72 * time.Second}, {5, 2, 2 * time.Minute}, {5, 4, 3 * time.Minute}, {5, 5, 6 * time.Minute}, {5, 25, 6 * time.Minute}, {1, 4, 6 * time.Minute}} {
+		if got := wsPropShare(6*time.Minute, c.seeds, c.slots); got != c.want {
+			t.Errorf("%d seeds, %d at a time: share %s of 6m, want %s", c.seeds, c.slots, got, c.want)
+		}
+	}
 }
 
 // run starts the doc and runs up to ops steps, stopping at end; it returns

@@ -314,8 +314,8 @@ spl_wd_beat_log() { spl_wd_kept_log "$WD_DIR/beat.log" "${WD_BEAT_LOG_MAX:-2000}
 # spl_wd_kept_log FILE MAX LINE: LINE appended, FILE kept to its last MAX lines.
 spl_wd_kept_log() {
   local f="$1" max="$2" n tmp
-  echo "$3" >> "$f" 2>/dev/null || return 0
-  n="$(wc -l < "$f" 2>/dev/null)" || return 0
+  { echo "$3" >> "$f"; } 2>/dev/null || return 0
+  n="$({ wc -l < "$f"; } 2>/dev/null)" || return 0
   (( n > max )) || return 0
   # named here: a $BASHPID in tail's redirection expands in tail's own fork
   tmp="$f.$BASHPID"
@@ -1056,7 +1056,7 @@ spl_wd_gather_live() {
     # S4's grok permission prompt (SPL-8612): "<epoch> <tool>" of an open
     # one; S1's error-ended turn (SPL-8850): the epoch its run began. One
     # read; the comm read above, no extra fork for any other harness
-    read -r comm < "$ctx/proc_comm" 2>/dev/null || true
+    { read -r comm < "$ctx/proc_comm"; } 2>/dev/null || true
     if [[ "$comm" == grok ]]; then
       declare -F spl_wd_grok_read >/dev/null || source "${BASH_SOURCE[0]%/*}/spl-wd-grok-perm.func.sh"
       comm="$(spl_wd_grok_read "$pid")"
@@ -1478,7 +1478,7 @@ spl_wd_login_human() {
   declare -F spl_claude_login_state_dir >/dev/null ||
     source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/bash/funcs/spl-claude-login.func.sh"
   dir="$(spl_claude_login_state_dir)" || { echo "the login-check state dir cannot be derived (set LOGIN_STATE_DIR)"; return 0; }
-  read -r at verdict _ < "$dir/probe" 2>/dev/null || true
+  { read -r at verdict _ < "$dir/probe"; } 2>/dev/null || true
   [[ "$at" =~ ^[0-9]+$ ]] || { echo "login-check has not run on this box"; return 0; }
   (( now - at <= grace )) || { echo "login-check last ran $(( now - at ))s ago"; return 0; }
   [[ "$verdict" == ok ]] || { echo "this box's login is ${verdict:-unknown}: login-check leaves the seat as it is"; return 0; }
@@ -1841,7 +1841,7 @@ spl_wd_send() {
 # (<LEASE_DIR>/lease "<ID>[@<box>] <epoch>"), else the orchestrator.
 spl_wd_dispatcher() {
   local h=""
-  read -r h _ < "$LEASE_DIR/lease" 2>/dev/null || true
+  { read -r h _ < "$LEASE_DIR/lease"; } 2>/dev/null || true
   if [[ "$h" =~ ^[A-Za-z0-9][A-Za-z0-9-]*(@[a-z0-9][a-z0-9-]*)?$ && "${h%@*}" != none ]]; then echo "$h"; else echo orchestrator; fi
 }
 

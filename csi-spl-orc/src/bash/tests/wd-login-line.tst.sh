@@ -18,6 +18,9 @@
 #   4. a seat login-check restored a minute ago, its old banner still up ->
 #      on it; the last age that still counts as on it, for the probe (900 s)
 #      and for a restore that did not hold (3600 s is past the relapse window)
+#   5. SPL-9175: no probe file leaves no "No such file" on stderr (the tick's
+#      err, which the self-update self-check greps), nor a missing lease or
+#      beat-log dir
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -104,6 +107,12 @@ reset_box; probe "$T0" 'expired 401'; two_ticks >/dev/null
 calls_human "3. control: the probe says expired -> the human" "login is expired"
 reset_box; two_ticks >/dev/null
 calls_human "3. control: no probe file (login-check never ran) -> the human" "login-check has not run"
+# SPL-9175: the seat's stderr goes to <WD_DIR>/tick/err, which the self-check
+# tick greps with SPL_WD_UPD_ERR_RE; one line there quarantines the sha
+ERR_RE=': line [0-9]+: |syntax error|command not found|unbound variable|bad substitution'
+if [[ -f "$D/wd/tick/err" ]] && ! grep -qE "$ERR_RE" "$D/wd/tick/err"; then
+  pass "3. no probe file, a seat on the login screen: no script error in the tick's err"
+else fail "3. no probe file: tick/err: $(grep -m1 -E "$ERR_RE" "$D/wd/tick/err" 2>&1)"; fi
 reset_box; probe "$((T0 - 901))" ok; two_ticks >/dev/null
 calls_human "3. control: a stale probe (login-check stopped) -> the human" "login-check last ran"
 reset_box; probe "$T0" ok; printf '%s\tagy\n' "$ID" > "$S/registry.tsv"; two_ticks >/dev/null
@@ -139,6 +148,27 @@ reset_box; probe "$((T0 - 870))" ok; two_ticks >/dev/null
 on_it_at_edge "4. a probe exactly 900 s old is still fresh"
 reset_box; probe "$T0" ok; echo "$((T0 + 30 - 3600))" > "$LC/restored.$ID"; two_ticks >/dev/null
 on_it_at_edge "4. a restore exactly 3600 s old is past the relapse window"
+
+# 5. SPL-9175: no probe file, the function alone, stdout and stderr apart.
+# A `read < f 2>/dev/null` applies `<` first, so "No such file" reached
+# stderr and the watchdog self-check counted it as a script error.
+rm -rf "$LC"; mkdir -p "$LC" "$S"; : > "$S/registry.tsv"
+env PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$S" LOGIN_STATE_DIR="$LC" WD_DIR="$T/wd5" bash -c '
+  mkdir -p "$WD_DIR"; do_log() { :; }
+  source "$PROJ_PATH/src/bash/run/spl-watchdog.func.sh"
+  declare -F _lc_foot_re >/dev/null || source "$PROJ_PATH/src/bash/run/spl-agent-login-check.func.sh"
+  spl_wd_login_human c-952 "Login expired · Please run /login" 1800000000' > "$T/lh5.out" 2> "$T/lh5.err"
+if [[ ! -s "$T/lh5.err" ]] && grep -qx "login-check has not run on this box" "$T/lh5.out"; then
+  pass "5. no probe file: the human line on stdout, stderr empty"
+else fail "5. no probe file: stdout=[$(cat "$T/lh5.out")] stderr=[$(cat "$T/lh5.err")]"; fi
+# the sibling reads: the dead-key blocker's lease and the kept log's count
+: > "$T/lh5.err"
+env PROJ_PATH="$PROJ_ROOT" LEASE_DIR="$T/no-lease" bash -c '
+  do_log() { :; }; source "$PROJ_PATH/src/bash/run/spl-watchdog.func.sh"
+  spl_wd_dispatcher; spl_wd_kept_log "$PROJ_PATH/../no-such-dir-wd5/beat.log" 5 x' > "$T/lh5.out" 2> "$T/lh5.err"
+if [[ ! -s "$T/lh5.err" ]] && grep -qx orchestrator "$T/lh5.out"; then
+  pass "5. no lease file, no log dir: orchestrator, stderr empty"
+else fail "5. siblings: stdout=[$(cat "$T/lh5.out")] stderr=[$(cat "$T/lh5.err")]"; fi
 
 grep -q ERR-TRAP "$T/all.out" && fail "no tick may fire ./run's ERR trap: $(grep -m3 ERR-TRAP "$T/all.out")"
 

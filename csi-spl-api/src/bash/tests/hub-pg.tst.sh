@@ -46,10 +46,14 @@ WORK="$(mktemp -d)"
 PGDATA="$WORK/pgdata"
 PG_CTR=""
 HUB_PID=""
+# A stopped gate (do_stop_pre_push, or its timeout) signals the whole process
+# group again while this runs, and killed the docker rm half way: 3 of 6 stops
+# left the container up (SPL-9248). So: ignore the repeat, rm in its own session.
 cleanup() {
+  trap '' TERM INT HUP
   [ -n "$HUB_PID" ] && kill "$HUB_PID" 2>/dev/null || true
   [ -x "${PG_BIN:-/nonexistent}/pg_ctl" ] && "$PG_BIN/pg_ctl" -D "$PGDATA" -m immediate stop >/dev/null 2>&1 || true
-  [ -n "$PG_CTR" ] && docker rm -fv "$PG_CTR" >/dev/null 2>&1 || true
+  [ -n "$PG_CTR" ] && setsid docker rm -fv "$PG_CTR" >/dev/null 2>&1 || true
   rm -rf "$WORK"
 }
 trap cleanup EXIT

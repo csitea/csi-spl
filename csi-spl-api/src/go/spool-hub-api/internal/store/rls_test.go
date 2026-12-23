@@ -114,6 +114,8 @@ var rlsTables = []string{
 	"workspace_doc_version", "workspace_doc_item_snap",
 	// rdb 0407, spec 209 R2 (SPL-8626): saved views, owner only (saved_views_rls_test.go)
 	"saved_views",
+	// rdb 0419, spec 212 M1 (SPL-9334): a message's tag lock row
+	"message_tag_stamps",
 }
 
 // TestRLSCoversEveryTenantTable: a table that gains a tenant_id column must

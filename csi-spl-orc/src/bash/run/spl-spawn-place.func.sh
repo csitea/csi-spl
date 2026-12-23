@@ -3402,8 +3402,7 @@ spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN] [TRIED]
   if (( rc == 0 )) && [[ -n "$agent" ]]; then
     [[ "$agent" == *@* ]] || agent="$agent@$ASKS_BOX"
     printf '%s\n' "$agent" >"$(spool_asks_dir)/.place.agent"
-    spl_spawn_place_gap_arm
-    spl_spawn_place_wait "$id" ""; spl_spawn_place_dark_clear "${6:-}"
+    spl_spawn_place_gap_arm; spl_spawn_place_wait "$id" ""; spl_spawn_place_dark_clear "${6:-}"
     spl_spawn_placed_close "$id" "$holder" "$agent"
     declare -F spl_review_notify_placed >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-review-notify.func.sh"
     spl_review_notify_placed "$holder" "$agent" "$4" "$5"

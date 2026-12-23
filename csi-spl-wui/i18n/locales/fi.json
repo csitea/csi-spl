@@ -4316,6 +4316,7 @@
       "prio_set_label_ask": "Pyynnön prioriteetti: {summary}",
       "prio_source_own": "Pyynnön oma prioriteetti",
       "prio_source_discussion": "Sen keskustelun prioriteetti",
+      "prio_source_brief": "Sen toimeksiannon prioriteetti, ei koskaan sen keskustelun prioriteettia korkeampi",
       "prio_source_default": "Prioriteettia ei ole asetettu: oletus 3",
       "prio_lock_no_discussion": "Vain luku: tämä pyyntö ei nimeä keskustelua",
       "prio_lock_other_workspace": "Vain luku: sen keskustelu on toisen työtilan aihe; aseta se siellä",

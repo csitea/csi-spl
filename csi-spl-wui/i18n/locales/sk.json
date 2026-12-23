@@ -4316,6 +4316,7 @@
       "prio_set_label_ask": "Priorita požiadavky: {summary}",
       "prio_source_own": "Vlastná priorita požiadavky",
       "prio_source_discussion": "Priorita jej diskusie",
+      "prio_source_brief": "Priorita jej zadania, nikdy nie vyššia ako priorita jej diskusie",
       "prio_source_default": "Priorita nie je nastavená: predvolená 3",
       "prio_lock_no_discussion": "Len na čítanie: táto požiadavka neuvádza diskusiu",
       "prio_lock_other_workspace": "Len na čítanie: jej diskusia je témou iného pracovného priestoru; nastavte ju tam",

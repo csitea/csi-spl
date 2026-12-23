@@ -4316,6 +4316,7 @@
       "prio_set_label_ask": "Prioritatea cererii: {summary}",
       "prio_source_own": "Prioritatea proprie a cererii",
       "prio_source_discussion": "Prioritatea discuției sale",
+      "prio_source_brief": "Prioritatea sarcinii sale, niciodată peste cea a discuției sale",
       "prio_source_default": "Nicio prioritate setată: implicit 3",
       "prio_lock_no_discussion": "Doar citire: această cerere nu indică nicio discuție",
       "prio_lock_other_workspace": "Doar citire: discuția sa este un subiect al altui spațiu de lucru; setați-o acolo",

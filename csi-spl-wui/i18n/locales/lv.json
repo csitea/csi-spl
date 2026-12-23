@@ -4316,6 +4316,7 @@
       "prio_set_label_ask": "Pieprasījuma prioritāte: {summary}",
       "prio_source_own": "Pieprasījuma paša prioritāte",
       "prio_source_discussion": "Tā diskusijas prioritāte",
+      "prio_source_brief": "Tā uzdevuma apraksta prioritāte, nekad augstāka par tā diskusijas prioritāti",
       "prio_source_default": "Prioritāte nav iestatīta: noklusējuma 3",
       "prio_lock_no_discussion": "Tikai lasāms: šis pieprasījums nenorāda diskusiju",
       "prio_lock_other_workspace": "Tikai lasāms: tā diskusija ir citas darbvietas tēma; iestatiet to tur",

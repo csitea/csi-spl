@@ -135,8 +135,8 @@ export function laneIdText(lane) {
 
 /** Why a row's prio is read only (hub lanes_queue_prio.go); role_seat: a live role seat (3.34). */
 const QUEUE_PRIO_LOCKS = Object.freeze(['no_discussion', 'other_workspace', 'not_allowed', 'operator_queue', 'role_seat'])
-/** Where a queued row's prio comes from (store AskPrioOwn, AskPrioDiscussion, AskPrioDefault). */
-const QUEUE_PRIO_SOURCES = Object.freeze(['own', 'discussion', 'default'])
+/** Where a queued row's prio comes from (store AskPrioOwn, AskPrioDiscussion, AskPrioBrief, AskPrioDefault). */
+const QUEUE_PRIO_SOURCES = Object.freeze(['own', 'discussion', 'brief', 'default'])
 
 /** A row's key in the table: a queued row's ask, a lane's id@box. */
 export function laneRowKey(lane) {

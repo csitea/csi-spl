@@ -1669,10 +1669,12 @@ before a row that depends on it starts.
   default is 0). The hub side changed, the enqueue script only in its
   `@description`. Tests: `TestFleetAskBriefPriority` (Memory and Postgres),
   `TestCheckAskBriefPriority`, `TestBriefPriority`,
-  `TestAskBriefUploadPriority`, `TestBoxFleetAskQueueBriefPriority`. Open: the
-  WUI's queue title has no text for `priority_source` `brief` yet
-  (`QUEUE_PRIO_SOURCES` in `csi-spl-wui/src/utils/monitoring-lanes.mjs`), so
-  such a row shows its priority with no source tooltip.
+  `TestAskBriefUploadPriority`, `TestBoxFleetAskQueueBriefPriority`. The WUI
+  (SPL-9072): `QUEUE_PRIO_SOURCES` in
+  `csi-spl-wui/src/utils/monitoring-lanes.mjs` lists `brief`, so the Lanes
+  view's prio tooltip on such a row reads `monitoring.lanes.prio_source_brief`
+  ("The priority of its brief, never above its discussion's", every locale);
+  case C161b in `csi-spl-wui/tests/unit/monitoring-lanes-queue.test.mjs`.
 - B10b as built (SPL-4654): `ASK_DISCUSSION` on `do_spl_ask_put` goes into the
   journal record and, through the sync, to `spool ask put --discussion`; no
   discussion sends no flag, so a box with an older spool binary keeps syncing.

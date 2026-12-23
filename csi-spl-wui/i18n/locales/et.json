@@ -4316,6 +4316,7 @@
       "prio_set_label_ask": "Taotluse prioriteet: {summary}",
       "prio_source_own": "Taotluse enda prioriteet",
       "prio_source_discussion": "Selle arutelu prioriteet",
+      "prio_source_brief": "Selle lähteülesande prioriteet, mitte kunagi kõrgem kui selle arutelu oma",
       "prio_source_default": "Prioriteeti pole määratud: vaikimisi 3",
       "prio_lock_no_discussion": "Ainult lugemiseks: see taotlus ei nimeta arutelu",
       "prio_lock_other_workspace": "Ainult lugemiseks: selle arutelu on teise tööruumi teema; määrake see seal",

@@ -4316,6 +4316,7 @@
       "prio_set_label_ask": "Prašymo prioritetas: {summary}",
       "prio_source_own": "Paties prašymo prioritetas",
       "prio_source_discussion": "Jo diskusijos prioritetas",
+      "prio_source_brief": "Jo užduoties aprašo prioritetas, niekada ne aukštesnis už jo diskusijos",
       "prio_source_default": "Prioritetas nenustatytas: numatytasis 3",
       "prio_lock_no_discussion": "Tik skaityti: šis prašymas nenurodo diskusijos",
       "prio_lock_other_workspace": "Tik skaityti: jo diskusija yra kitos darbo srities tema; nustatykite ten",

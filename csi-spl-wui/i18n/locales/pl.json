@@ -4316,6 +4316,7 @@
       "prio_set_label_ask": "Priorytet zgłoszenia: {summary}",
       "prio_source_own": "Własny priorytet zgłoszenia",
       "prio_source_discussion": "Priorytet jego dyskusji",
+      "prio_source_brief": "Priorytet jego zlecenia, nigdy wyższy niż priorytet jego dyskusji",
       "prio_source_default": "Nie ustawiono priorytetu: domyślnie 3",
       "prio_lock_no_discussion": "Tylko do odczytu: to zgłoszenie nie wskazuje dyskusji",
       "prio_lock_other_workspace": "Tylko do odczytu: jego dyskusja jest tematem innego obszaru roboczego; ustaw go tam",

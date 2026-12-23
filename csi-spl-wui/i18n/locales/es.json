@@ -4316,6 +4316,7 @@
       "prio_set_label_ask": "Prioridad de la solicitud: {summary}",
       "prio_source_own": "La prioridad propia de la solicitud",
       "prio_source_discussion": "La prioridad de su discusión",
+      "prio_source_brief": "La prioridad de su encargo, nunca por encima de la de su discusión",
       "prio_source_default": "Sin prioridad fijada: el valor por defecto 3",
       "prio_lock_no_discussion": "Solo lectura: esta solicitud no indica ninguna discusión",
       "prio_lock_other_workspace": "Solo lectura: su discusión es un tema de otro espacio de trabajo; fíjela allí",

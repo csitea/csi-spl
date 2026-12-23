@@ -4316,6 +4316,7 @@
       "prio_set_label_ask": "Prioriteit van het verzoek: {summary}",
       "prio_source_own": "De eigen prioriteit van het verzoek",
       "prio_source_discussion": "De prioriteit van de discussie",
+      "prio_source_brief": "De prioriteit van de opdracht, nooit boven die van de discussie",
       "prio_source_default": "Geen prioriteit ingesteld: de standaard 3",
       "prio_lock_no_discussion": "Alleen lezen: dit verzoek noemt geen discussie",
       "prio_lock_other_workspace": "Alleen lezen: de discussie is een onderwerp van een andere werkruimte; stel het daar in",

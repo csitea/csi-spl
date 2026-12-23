@@ -4316,6 +4316,7 @@
       "prio_set_label_ask": "Begärans prioritet: {summary}",
       "prio_source_own": "Begärans egen prioritet",
       "prio_source_discussion": "Prioriteten för dess diskussion",
+      "prio_source_brief": "Prioriteten för dess uppdrag, aldrig över dess diskussions",
       "prio_source_default": "Ingen prioritet satt: standard 3",
       "prio_lock_no_discussion": "Skrivskyddad: denna begäran anger ingen diskussion",
       "prio_lock_other_workspace": "Skrivskyddad: dess diskussion är ett ämne i en annan arbetsyta; ställ in den där",

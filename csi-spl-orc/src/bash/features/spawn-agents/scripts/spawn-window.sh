@@ -207,6 +207,20 @@
 # replaces the action (it gets ASK_ID, CLAIM_SLUG, ASK_BY, CLAIM_RELEASE).
 # An ask placed to a seat that closed since claims nothing and launches, one
 # line saying so (do_spl_spawn_claim, SPL-7619).
+#
+# LANE LINKS (SPL-9316, spec 153 3.43; owner HUM-10, t1 3830d600): a new lane
+# starts only with a live discussion and an issue. do_spl_spawn_links reads
+# them from the spawn request, SPAWN_LANE_TOPIC / SPAWN_ISSUE, the brief and
+# the issue, before the ask claim, the remote request and the id claim, and
+# what it answers is exported as SPAWN_LANE_TOPIC / SPAWN_ISSUE: a hand
+# placement carries the request's discussion and issue into its lane row. None:
+# one REFUSED line naming what is missing, exit 20, nothing claimed or spawned.
+# The lane's put then runs in the foreground (SPAWN_LANE_PUT_WAIT=1): a row the
+# hub did not write is a refused start (exit 19), not a lane nobody sees. Only
+# in a fleet, on a real launch of a new id: a dry run, a respawn, a role seat
+# (001-003) and an od pool seat (SPAWN_LANE_LINKS=od with an od-* slug: it
+# takes locked jobs, it is no lane of a discussion) skip it. A hub that does not answer refuses nothing here (a WARN): the put
+# decides. Seam: SPAWN_LINKS_CMD replaces the action.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -297,6 +311,35 @@ sw_ask_claim() {
       return 16 ;;
     *) echo "spawn-window: WARN the ask claim did not judge (exit ${rc}: $(tail -1 <<<"$out" | cut -c1-200)): launching unclaimed" >&2 ;;
   esac
+  return 0
+}
+# The links check applies: a fleet, a real launch, a new id that is no role seat.
+sw_links_on() {
+  case "${SPAWN_LANE_LINKS:-1}:${SW_SLUG}:${SPOOL_TEST:-0}" in od:od-*:*|0:*:1) return 1 ;; esac
+  [ "${SPAWN_DRY_RUN:-0}" != 1 ] && [ "${SPAWN_REUSE_ID:-0}" != 1 ] || return 1
+  [ -n "${LANE_FLEET:-$(_spool_fleet_conf LEASE_FLEET)}" ] || return 1
+  ! spl_is_role_seat "$TITLE"
+}
+# LANE LINKS (header): 0 linked, or not judged; 20 refused (one REFUSED line).
+sw_links() {  # BRIEF
+  local out rc=0 line args=()
+  sw_links_on || return 0
+  if [ -n "${SPAWN_ASK_ID:-}" ]; then args=("ASK_ID=$SPAWN_ASK_ID"); elif [ -n "$SW_SLUG" ]; then args=("CLAIM_SLUG=$SW_SLUG"); fi
+  out="$(sw_desk_run do_spl_spawn_links "${SPAWN_LINKS_CMD:-}" "${args[@]}" "LINKS_BRIEF=${1:-}" \
+    "LINKS_TOPIC=${SPAWN_LANE_TOPIC:-}" "LINKS_ISSUE=${SPAWN_ISSUE:-}")" || rc=$?
+  line="$(grep -E '^links (ok|refused) ' <<<"$out" | tail -1)"
+  case "$rc:$line" in
+    0:"links ok "*)
+      if [[ "$line" =~ \ discussion=([0-9a-f-]{36})\ issue=([A-Z][A-Z0-9]{1,9}-[0-9]{1,9}|file)$ ]]; then
+        export SPAWN_LANE_TOPIC="${BASH_REMATCH[1]}"
+        [ "${BASH_REMATCH[2]}" = file ] || export SPAWN_ISSUE="${BASH_REMATCH[2]}"
+        return 0
+      fi ;;
+    3:"links refused "*)
+      echo "spawn-window: REFUSED ${SW_SLUG:-$TITLE}: ${line#links refused } (a lane needs a live discussion and an issue, SPL-9316); nothing was spawned" >&2
+      return 20 ;;
+  esac
+  echo "spawn-window: WARN the lane links were not judged (exit ${rc}: $(tail -1 <<<"$out" | cut -c1-200)): the lane row's put decides" >&2
   return 0
 }
 # The ask this process claimed out of the queue, back in line (exit != 0).
@@ -735,6 +778,7 @@ if [ -n "$TARGET" ]; then
     rargs[1]="$(sw_fixed_carry "${4:-}")" || exit 2
     SW_FIXED_CARRY="${rargs[1]}"
   fi
+  sw_links "${4:-}" || exit $?
   sw_ask_claim || exit $?
   if [ -n "${SPAWN_REMOTE_CMD:-}" ]; then
     # shellcheck disable=SC2086 # a command line, split on purpose
@@ -834,6 +878,7 @@ sw_hub_dns() {
   return 0
 }
 sw_hub_dns || exit $?
+sw_links "${4:-}" || exit $?
 sw_ask_claim || exit $?
 
 DRY=0; [ "${SPAWN_DRY_RUN:-0}" = 1 ] && DRY=1
@@ -1126,7 +1171,7 @@ sw_pane_cmd() {  # ARGS... -> cmd
   local v envs=()
 for v in SPOOL_ROOT SPOOL_BOX_USER SPOOL_DESK_USER SPOOL_AGENT_USER SPOOL_RUN_AS_AGENT SPOOL_TMUX_SOCKET \
          SPOOL_BOX_TAG SPOOL_ORCHESTRATOR_ID SPOOL_BIN CLAUDE_BIN SPAWN_CLAUDE_CONFIG_DIR SPAWN_CLAUDE_EXTRA_FLAGS GROK_BIN AGY_BIN QWEN_BIN MISTRAL_BIN CODEX_BIN SPOOL_MISTRAL_MAX_PRICE SPAWN_GIT_IDENTITY \
-         SPAWN_TASK_KIND SPAWN_MODEL SPAWN_MODEL_MAP SPOOL_AGENT_MODEL_CNF SPAWN_REUSE_ID SPAWN_REQUESTER SPAWN_LANE_SCOPE SPAWN_LANE_FILES SPAWN_LANE_TOPIC SPAWN_PROMPT_HEAD_FILE SPAWN_START_FILE LANE_FLEET LANE_ENV LANE_TENANT LANE_DESK_BOX; do
+         SPAWN_TASK_KIND SPAWN_MODEL SPAWN_MODEL_MAP SPOOL_AGENT_MODEL_CNF SPAWN_REUSE_ID SPAWN_REQUESTER SPAWN_LANE_SCOPE SPAWN_LANE_FILES SPAWN_LANE_TOPIC SPAWN_ISSUE SPAWN_LANE_PUT_WAIT SPAWN_PROMPT_HEAD_FILE SPAWN_START_FILE LANE_FLEET LANE_ENV LANE_TENANT LANE_DESK_BOX; do
     [ -n "${!v:-}" ] && envs+=("$v=${!v}")
 done
   printf -v cmd '%q ' env "${envs[@]}" bash "$LAUNCHER" "$TITLE" "$@"
@@ -1136,6 +1181,8 @@ done
 SPAWN_START_FILE="${SPOOL_ROOT}/${TITLE}/lifetime/start.txt"
 rm -f "$SPAWN_START_FILE" 2>/dev/null || true
 export SPAWN_START_FILE
+# LANE LINKS (header): the launcher waits for its lane row and refuses without it
+if sw_links_on; then export SPAWN_LANE_PUT_WAIT=1; else unset SPAWN_LANE_PUT_WAIT; fi
 sw_pane_cmd "$@"
 
 # The pane id is the first line that IS one: an after-new-window hook that
@@ -1236,6 +1283,8 @@ sw_start_wait() {  # PANE WAIT
 # the od pool, the claude handover and the peer restart grep it without
 # reading the exit code, so a pane that ended must never print it (SPL-2627).
 rc=0
+# the put's own time (spool lane's tries) is not the CLI's start time
+[ "${SPAWN_LANE_PUT_WAIT:-0}" != 1 ] || [ "${SPAWN_START_CHECK:-1}" = 0 ] || sw_start_wait "$pane" "${SPAWN_LANE_ROW_WAIT:-240}"
 if { [ "$KIND" = claude ] || [ "$KIND" = codex ]; } && [ "${SPAWN_START_CHECK:-1}" != 0 ]; then
   # codex 0.166.0 idle (o-629, 2026-11-11, n=1): "› Ask Codex to do anything"
   # over "? for shortcuts"; its trust dialog is named before this is read.

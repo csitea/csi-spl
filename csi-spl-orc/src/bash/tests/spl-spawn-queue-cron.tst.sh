@@ -173,7 +173,8 @@ echo "${LAUNCH_ID:-c-281} %42"
 STUB
 chmod +x "$T/bin/launch"
 # the archive read (SPL-4955, SPL-5671) and the pause read (spec 179): every topic live unless a case says otherwise
-printf '#!/usr/bin/env bash\necho "{\\"lanes\\":[]}"\n' >"$T/bin/archived-live"; chmod +x "$T/bin/archived-live"
+# shellcheck disable=SC2016 # expanded by the stub, not here
+printf '#!/usr/bin/env bash\ncase "$1" in ????????) echo "{\\"lanes\\":[],\\"topic\\":\\"$1-0000-4000-8000-000000000000\\"}";; *) echo "{\\"lanes\\":[]}";; esac\n' >"$T/bin/archived-live"; chmod +x "$T/bin/archived-live"
 # shellcheck disable=SC2016 # expanded by the stub, not here
 printf '#!/usr/bin/env bash\necho "${WINDOWS:-12}"\n' >"$T/bin/windows"; chmod +x "$T/bin/windows"
 # shellcheck disable=SC2016 # expanded by the stub, not here
@@ -201,7 +202,7 @@ menv() {
     "SPAWN_SHARE_BANDS={\"refactor\": [20, 30], \"bug\": [20, 30], \"feature\": [40, 100]}" "RHYTHM_NOW=2026-01-15T12:00Z" \
     "TOKEN_BURN_STATE_DIR=$T/burn" "SPAWN_PLACE_BURN_CMD=$T/bin/burn" "BURN_JSON=$T/burn.json" \
     "SPAWN_PLACE_ARCHIVED_CMD=$T/bin/archived-live" "SPAWN_PLACE_PAUSED_CMD=$T/bin/archived-live" \
-    "SPOOL_AGENT_HOME=$T/agent-home" \
+    "SPOOL_AGENT_HOME=$T/agent-home" "SPAWN_ISSUE=SPL-1" \
     "SPAWN_PLACE_BOXES=sat,box-b,lab-deb-box,bx1,bx2,bx3,bx4,bx5"  # the boxes a hand pin may name (SPL-7944): lease.conf here lists none
 }
 on() {  # <machine> <action> [env...]
@@ -547,7 +548,7 @@ cron DRY_RUN=0 SPAWN_PLACE_CRON_ACTION=remove >/dev/null 2>&1
 # row is placed in the same tick. RED CONTROL: without spl_spawn_place_drop_archived
 # H1 launches and the first check fails.
 H1=71111111-0000-4000-8000-000000000001 H2=72222222-0000-4000-8000-000000000002 H3=73333333-0000-4000-8000-000000000003 H4=74444444-0000-4000-8000-000000000004
-printf '#!/usr/bin/env bash\nif [ "$1" = aaaaaaaa ]; then echo "{\\"lanes\\":[],\\"topic_archived_at\\":\\"2026-11-01T08:59:43Z\\"}"; else echo "{\\"lanes\\":[]}"; fi\n' >"$T/bin/archived"; chmod +x "$T/bin/archived"
+printf '#!/usr/bin/env bash\nif [ "${1%%%%-*}" = aaaaaaaa ]; then echo "{\\"lanes\\":[],\\"topic_archived_at\\":\\"2026-11-01T08:59:43Z\\"}"; elif [ "${#1}" = 8 ]; then echo "{\\"lanes\\":[],\\"topic\\":\\"$1-0000-4000-8000-000000000000\\"}"; else echo "{\\"lanes\\":[]}"; fi\n' >"$T/bin/archived"; chmod +x "$T/bin/archived"
 printf 'Kind: simple_coding\nEpic: SPL-8\nSpec: csi-spl-doc/specs/135-work-process\nbrief\n' | tee "$T/briefs/arch-a.md" "$T/briefs/arch-b.md" "$T/briefs/arch-c.md" "$T/briefs/arch-d.md" >/dev/null
 archq() {  # ASK_ID TOPIC SLUG
   put "$1" c-002@box-desk "$2" "SPAWN REQUEST $3"
@@ -560,19 +561,19 @@ archq "$H2" dispatch-bbbbbbbb arch-b
 rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"; : >"$T/send.log"
 out="$(on pc do_spl_spawn_place "${EH2[@]}" SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived" LAUNCH_ID=c-731 2>&1)"
 r="$(hubrow "$H1")"
-[[ "$(jq -r .state <<<"$r")" == declined && "$(jq -r .reason <<<"$r")" == "discussion archived: topic aaaaaaaa was archived at 2026-11-01T08:59:43Z"* ]] && ! grep -q arch-a "$T/launch.log" &&
+[[ "$(jq -r .state <<<"$r")" == declined && "$(jq -r .reason <<<"$r")" == "discussion archived: topic aaaaaaaa-0000-4000-8000-000000000000 was archived at 2026-11-01T08:59:43Z"* ]] && ! grep -q arch-a "$T/launch.log" &&
   pass "SPL-4955 a row of an archived topic is declined with the reason, not launched" || fail "SPL-4955 archived row: $(tail -3 "$T/enq.log") | $out | $r | $(cat "$T/launch.log")"
 grep -q "arch-b" "$T/launch.log" && [[ "$(jq -r .reason <<<"$(hubrow "$H2")")" == "placed: c-731@box-desk" ]] &&
   pass "SPL-4955 CONTROL: the live row behind it is placed in the same tick" || fail "SPL-4955 live row: $out | $(hubrow "$H2") | $(cat "$T/launch.log")"
 grep -q "c-001 c-002 note .*not placed: discussion archived" "$T/send.log" && grep -q "c-001 c-001 note spawn-queue .*ask ${H1:0:8} not placed" "$T/send.log" &&
   pass "SPL-4955 its sender and the holder are told" || fail "SPL-4955 told: $(sends)"
-grep -qx 'Ask-Topic: bbbbbbbb' "$T/briefs/arch-b.md" && pass "SPL-4955 a launch writes the row's topic as the brief's Ask-Topic line" || fail "SPL-4955 Ask-Topic: $(cat "$T/briefs/arch-b.md")"
+grep -qxE 'Ask-Topic: bbbbbbbb(-0000-4000-8000-000000000000)?' "$T/briefs/arch-b.md" && pass "SPL-4955 a launch writes the row's topic as the brief's Ask-Topic line" || fail "SPL-4955 Ask-Topic: $(cat "$T/briefs/arch-b.md")"
 # a failed read places as before, one WARN
 printf '#!/usr/bin/env bash\necho "flag provided but not defined: -topic"; exit 2\n' >"$T/bin/archived-old"; chmod +x "$T/bin/archived-old"
 archq "$H3" dispatch-aaaaaaaa arch-c
 rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
 out="$(on pc do_spl_spawn_place "${EH2[@]}" SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-old" LAUNCH_ID=c-732 2>&1)"
-grep -q arch-c "$T/launch.log" && grep -q "the archive state of topic aaaaaaaa could not be read" <<<"$out" &&
+grep -q arch-c "$T/launch.log" && grep -q "the archive state of topic aaaaaaaa-0000-4000-8000-000000000000 could not be read" <<<"$out" &&
   pass "SPL-4955 a failed read places as before, one WARN" || fail "SPL-4955 failed read: $out | $(cat "$T/launch.log")"
 # N1: an older binary or hub ignores --topic and answers the fleet's lanes, no stamp
 printf '#!/usr/bin/env bash\necho "{\\"lanes\\":[{\\"agent\\":\\"c-9\\"}]}"\n' >"$T/bin/archived-older"; chmod +x "$T/bin/archived-older"
@@ -588,7 +589,7 @@ grep -q arch-d "$T/launch.log" && grep -q "too old to read the archive state of 
 # RED CONTROL: on origin/master's func files (no spl_spawn_q_enqueue_archived,
 # no spl_spawn_q_archived) J1 and J3 queue and the queue view marks nothing.
 jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
-printf '#!/usr/bin/env bash\ncase "$1" in aaaaaaaa*) echo "{\\"lanes\\":[],\\"topic_archived_at\\":\\"2026-11-15T16:22:00Z\\"}";; *) echo "{\\"lanes\\":[]}";; esac\n' >"$T/bin/archived-j"; chmod +x "$T/bin/archived-j"
+printf '#!/usr/bin/env bash\ncase "$1" in aaaaaaaa*) echo "{\\"lanes\\":[],\\"topic_archived_at\\":\\"2026-11-15T16:22:00Z\\"}";; ????????) echo "{\\"lanes\\":[],\\"topic\\":\\"$1-0000-4000-8000-000000000000\\"}";; *) echo "{\\"lanes\\":[]}";; esac\n' >"$T/bin/archived-j"; chmod +x "$T/bin/archived-j"
 J1=56710001-0000-4000-8000-000000000001 J2=56710002-0000-4000-8000-000000000002 J3=56710003-0000-4000-8000-000000000003
 J4=56710004-0000-4000-8000-000000000004 J5=56710005-0000-4000-8000-000000000005 JD=aaaaaaaa-0000-4000-8000-000000005671
 put "$J1" c-002@box-desk dispatch-aaaaaaaa "SPAWN REQUEST on an archived topic"
@@ -611,18 +612,20 @@ r="$(hubrow "$J3")"
   grep -q "^FATAL ask ${J3:0:8} not queued: its topic $JD was archived at" <<<"$out" &&
   pass "SPL-5671 an archived ASK_DISCUSSION on a live task is refused before the discussion is written" || fail "SPL-5671 ASK_DISCUSSION: rc $rc | $out | $r"
 out="$(on pc do_spl_spawn_enqueue ASK_ID="$J4" SPAWN_CLASS=bug SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-old" 2>&1)"; rc=$?
-(( rc == 0 )) && [[ "$(jq -r .state <<<"$(hubrow "$J4")")" == queued ]] &&
+(( rc != 0 )) && [[ "$(jq -r .state <<<"$(hubrow "$J4")")" == open ]] && grep -q "not queued: the hub did not answer whether aaaaaaaa is a discussion: nothing was queued, run it again (SPL-9316)" <<<"$out" &&
   [[ "$(grep -c "^WARN ask ${J4:0:8}: the archive state of topic aaaaaaaa could not be read: queued as before. flag provided but not defined: -topic$" <<<"$out")" == 1 ]] &&
-  pass "SPL-5671 a failed read queues as before, one WARN with the read's last line" || fail "SPL-5671 failed read: rc $rc | $out | $(hubrow "$J4")"
+  pass "SPL-5671 a failed read: one WARN, and no discussion is known, so the ask is refused, run it again (SPL-9316)" || fail "SPL-5671 failed read: rc $rc | $out | $(hubrow "$J4")"
 out="$(on pc do_spl_spawn_enqueue ASK_ID="$J5" SPAWN_CLASS=bug SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-older" 2>&1)"; rc=$?
-(( rc == 0 )) && [[ "$(jq -r .state <<<"$(hubrow "$J5")")" == queued ]] &&
+(( rc != 0 )) && [[ "$(jq -r .state <<<"$(hubrow "$J5")")" == open ]] && grep -q "not queued: the hub did not answer whether aaaaaaaa is a discussion: nothing was queued, run it again (SPL-9316)" <<<"$out" &&
   [[ "$(grep -c "^WARN ask ${J5:0:8}: the spool binary or hub is too old to read the archive state of topic aaaaaaaa: queued as before$" <<<"$out")" == 1 ]] &&
-  pass "SPL-5671 a binary or hub too old for the read queues as before, one WARN" || fail "SPL-5671 too old: rc $rc | $out | $(hubrow "$J5")"
+  pass "SPL-5671 a binary or hub too old for the read: one WARN, and no discussion is known, so the ask is refused, run it again (SPL-9316)" || fail "SPL-5671 too old: rc $rc | $out | $(hubrow "$J5")"
+# run again while the topic is live: both queue
+for j in "$J4" "$J5"; do on pc do_spl_spawn_enqueue ASK_ID="$j" SPAWN_CLASS=bug >/dev/null 2>&1; done
 # the queue view: J4 and J5 (aaaaaaaa, archived since) are marked, J2 (bbbbbbbb) is not; one read per topic
 printf '#!/usr/bin/env bash\necho "$1" >>"%s"\nexec "%s" "$1"\n' "$T/archived-j.calls" "$T/bin/archived-j" >"$T/bin/archived-jc"; chmod +x "$T/bin/archived-jc"
 out="$(on pc do_spl_spawn_queue SPAWN_QUEUE_SHARE=0 SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-jc" 2>&1)"
-if grep -q "^WARN ask ${J4:0:8} (position [0-9]*/3): its topic aaaaaaaa was archived at 2026-11-15T16:22:00Z, the placer will decline it: re-raise it on a live task" <<<"$out" &&
-   grep -q "^WARN ask ${J5:0:8} (position [0-9]*/3): its topic aaaaaaaa was archived" <<<"$out" &&
+if grep -q "^WARN ask ${J4:0:8} (position [0-9]*/3): its topic aaaaaaaa-0000-4000-8000-000000000000 was archived at 2026-11-15T16:22:00Z, the placer will decline it: re-raise it on a live task" <<<"$out" &&
+   grep -q "^WARN ask ${J5:0:8} (position [0-9]*/3): its topic aaaaaaaa-0000-4000-8000-000000000000 was archived" <<<"$out" &&
    ! grep -q "WARN ask ${J2:0:8}" <<<"$out" && [[ "$(sort -u "$T/archived-j.calls" | wc -l)" == "$(wc -l <"$T/archived-j.calls")" ]]; then
   pass "SPL-5671 the queue view marks each queued row of an archived topic, not the live one; one read per topic"
 else fail "SPL-5671 queue marks: $out | calls $(tr '\n' ' ' <"$T/archived-j.calls" 2>/dev/null)"; fi
@@ -692,9 +695,9 @@ out="$(on pc do_spl_spawn_enqueue ASK_ID="$D4" SPAWN_CLASS=bug SPAWN_PLACE=claud
   fail "SPL-9039 D4: rc $rc | $out | $(cat "$T/briefs/d-v4.md")"
 dbrief d-unread "Topic: $DV5"; dput "$D5" "v5 topic, the hub does not answer"
 out="$(on pc do_spl_spawn_enqueue ASK_ID="$D5" SPAWN_CLASS=bug SPAWN_PLACE=claude:d-unread SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-old" 2>&1)"; rc=$?
-(( rc == 0 )) && [[ "$(jq -r .state <<<"$(hubrow "$D5")")" == queued ]] &&
+(( rc != 0 )) && [[ "$(jq -r .state <<<"$(hubrow "$D5")")" == open ]] && grep -q "not queued: the hub did not answer whether $DV5 is a discussion: nothing was queued, run it again (SPL-9316)" <<<"$out" &&
   [[ "$(grep -c "^WARN ask ${D5:0:8}: the hub did not answer whether $DV5 is a discussion: queued as before (SPL-9039)$" <<<"$out")" == 1 ]] &&
-  pass "SPL-9039 a read the hub did not answer queues as before, one WARN" || fail "SPL-9039 D5: rc $rc | $out"
+  pass "SPL-9039 a read the hub did not answer: one WARN, and with no other discussion named the ask is refused, run it again (SPL-9316)" || fail "SPL-9039 D5: rc $rc | $out"
 dbrief d-dry "Topic: $DV5"; cp "$T/briefs/d-dry.md" "$T/d-dry.before"; dput "$D6" "v5 topic, dry run"
 out="$(on pc do_spl_spawn_enqueue ASK_ID="$D6" SPAWN_CLASS=bug SPAWN_PLACE=claude:d-dry ASK_DISCUSSION="$DOK" DRY_RUN=1 SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-d" 2>&1)"; rc=$?
 (( rc == 0 )) && cmp -s "$T/briefs/d-dry.md" "$T/d-dry.before" && grep -q "^DRY_RUN would write 'Discussion: $DOK' into $T/briefs/d-dry.md" <<<"$out" &&

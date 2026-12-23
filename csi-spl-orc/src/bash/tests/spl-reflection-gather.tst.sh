@@ -252,8 +252,12 @@ spl_reflection_share_line() { [[ "${SHARE_FAIL:-0}" == 1 ]] && { echo "spool: no
 spl_reflection_wip_read() { cat "$T/wip.json"; }
 spl_reflection_lanes_read() { cat "${LANES_JSON:-$T/lanes.json}"; }
 spl_reflection_asks_read() { cat "$T/asks.json"; }
-spl_spawn_q_init() { LANE_FLEET=main ASKS_BOX=box-a; }
-spl_asks_hub() { echo "hub $*" >>"$STUB_LOG"; [[ "$1" != list ]] || echo "{\"asks\": []}"; }
+spl_spawn_q_init() { LANE_FLEET=main LANE_MODE=hub ASKS_BOX=box-a; }
+spl_asks_hub() { echo "hub $*" >>"$STUB_LOG"; local d="" i="" v=""
+  if [[ "$1" == list ]]; then cat "$T/ask.json" 2>/dev/null || echo "{\"asks\": []}"; return 0; fi
+  [[ "$1" == put ]] || return 0
+  for v in "$@"; do case "$i" in --id) d="$v|$d";; --discussion) d="${d%%|*}|$v";; esac; i="$v"; done
+  jq -nc --arg i "${d%%|*}" --arg d "${d#*|}" "{asks: [{ask_id: \$i, discussion: \$d, state: \"open\"}]}" | tee "$T/ask.json"; }
 spl_asks_discussion_ok() { :; }
 spl_asks_by() { echo c-001@box-a; }
 spl_asks_holder() { echo c-001@box-a; }
@@ -577,8 +581,8 @@ EOF2
 chmod +x "$T/bin/archived"
 # gather_reads: the archive reads of the gather alone. The enqueue that follows
 # it reads the brief's `Discussion: {DISCUSSION}` (SPL-7234, the placer's
-# spl_spawn_place_archive_topics), the log's last line: left out.
-gather_reads() { sed "\${/^$DISC\$/d}" "$T/archived.log" 2>/dev/null; }
+# spl_spawn_place_archive_topics; SPL-9316), the log's last lines: left out.
+gather_reads() { awk -v d="$DISC" '{l[NR] = $0} END {n = NR; while (n && l[n] == d) n--; for (i = 1; i <= n; i++) print l[i]}' "$T/archived.log" 2>/dev/null; }
 # origin_of BRIEF: the uuids of its "## Origin topics" section other than the
 # backlog topic, the discussions a lane's issue may link besides the fallback.
 origin_of() { sed -n '/^## Origin topics$/,/^## /p' "$1" | grep -oE '^- [0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' | cut -c3- | grep -vx "$DISC" | tr '\n' ' '; }

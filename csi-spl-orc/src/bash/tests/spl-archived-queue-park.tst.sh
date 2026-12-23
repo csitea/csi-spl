@@ -101,7 +101,9 @@ if op == "list":
     answer([r for r in rows if kv.get("all") or r["state"] in OPEN])
 if op == "put":
     for r in rows:
-        if r["ask_id"] == kv["id"]: answer([r])
+        if r["ask_id"] == kv["id"]:
+            if kv.get("discussion") and not r.get("discussion"): r["discussion"] = kv["discussion"]; save()  # fills NULL, never overwrites (spec 150 B10b)
+            answer([r])
     r = {"ask_id": kv["id"], "role": kv.get("role") or "orch", "kind": kv["kind"], "from": kv["from"], "topic": kv.get("topic", ""),
          "summary": kv.get("summary", ""), "discussion": kv.get("discussion", ""), "state": "open", "closed_by": "", "reason": "",
          "placement": "", "c": now, "seq": len(rows)}
@@ -135,7 +137,8 @@ full="$1"; [[ "$1" =~ ^[0-9a-f]{8}$ ]] && full="$1-0000-4000-8000-000000009080"
 if grep -qx "$1" "$ARCH_DIR/archived.txt" 2>/dev/null; then echo '{"lanes":[],"topic":"'"$full"'","topic_archived_at":"2026-12-02T17:10:00Z"}'; else echo '{"lanes":[],"topic":"'"$full"'"}'; fi
 STUB
 chmod +x "$T/bin/archived"
-printf '#!/usr/bin/env bash\necho "{\\"lanes\\":[]}"\n' >"$T/bin/live"; chmod +x "$T/bin/live"
+# shellcheck disable=SC2016 # expanded by the stub, not here
+printf '#!/usr/bin/env bash\ncase "$1" in ????????) echo "{\\"lanes\\":[],\\"topic\\":\\"$1-0000-4000-8000-000000000000\\"}";; *) echo "{\\"lanes\\":[]}";; esac\n' >"$T/bin/live"; chmod +x "$T/bin/live"
 # do_spl_issue_status: $T/issues.tsv rows "<key>\t<status>[\tarchived]"; none = not_found.
 # Asked in a workspace (TENANT_ID, li_hub_read's map row), $T/issues.<tenant>.tsv;
 # TENANT_ID is logged to $T/ws.log.

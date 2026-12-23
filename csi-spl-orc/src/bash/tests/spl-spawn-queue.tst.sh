@@ -396,7 +396,8 @@ echo "${LAUNCH_ID:-c-281} %42"
 STUB
 chmod +x "$T/bin/launch"
 # the archive read (SPL-4955, SPL-5671) and the pause read (spec 179): every topic live unless a case says otherwise
-printf '#!/usr/bin/env bash\necho "{\\"lanes\\":[]}"\n' >"$T/bin/archived-live"; chmod +x "$T/bin/archived-live"
+# shellcheck disable=SC2016 # expanded by the stub, not here
+printf '#!/usr/bin/env bash\ncase "$1" in ????????) echo "{\\"lanes\\":[],\\"topic\\":\\"$1-0000-4000-8000-000000000000\\"}";; *) echo "{\\"lanes\\":[]}";; esac\n' >"$T/bin/archived-live"; chmod +x "$T/bin/archived-live"
 # shellcheck disable=SC2016 # expanded by the stub, not here
 printf '#!/usr/bin/env bash\necho "${WINDOWS:-12}"\n' >"$T/bin/windows"; chmod +x "$T/bin/windows"
 # shellcheck disable=SC2016 # expanded by the stub, not here
@@ -424,7 +425,7 @@ menv() {
     "SPAWN_SHARE_BANDS={\"refactor\": [20, 30], \"bug\": [20, 30], \"feature\": [40, 100]}" "RHYTHM_NOW=2026-01-15T12:00Z" \
     "TOKEN_BURN_STATE_DIR=$T/burn" "SPAWN_PLACE_BURN_CMD=$T/bin/burn" "BURN_JSON=$T/burn.json" \
     "SPAWN_PLACE_ARCHIVED_CMD=$T/bin/archived-live" "SPAWN_PLACE_PAUSED_CMD=$T/bin/archived-live" \
-    "SPOOL_AGENT_HOME=$T/agent-home" \
+    "SPOOL_AGENT_HOME=$T/agent-home" "SPAWN_ISSUE=SPL-1" \
     "SPAWN_PLACE_BOXES=sat,box-b,lab-deb-box,bx1,bx2,bx3,bx4,bx5"  # the boxes a hand pin may name (SPL-7944): lease.conf here lists none
 }
 on() {  # <machine> <action> [env...]
@@ -468,7 +469,7 @@ if [[ "$(jq -r .state <<<"$(hubrow "$A2")")" == open ]] &&
    grep -q "FATAL ask not queued: no issue without an epic and a git spec (owner HUM-10, t1 7a98c2d1 msg 5863d0d6): no spec folder named" <<<"$out"; then
   pass "enqueue: a placed brief with no spec and no epic is not queued, one FATAL line says what to add (control: hub-pg-split's brief names both and queued above)"
 else fail "no-spec enqueue: $out | $(hubrow "$A2")"; fi
-on pc do_spl_spawn_enqueue ASK_ID="$A2" SPAWN_CLASS=bug >/dev/null 2>&1
+on pc do_spl_spawn_enqueue ASK_DISCUSSION=7c0de153-0000-4000-8000-000000003170 ASK_ID="$A2" SPAWN_CLASS=bug >/dev/null 2>&1
 if grep -q "^c-001 c-002@sat note dispatch-c9beaa77-x queued, position 2 of 2," "$T/send.log"; then
   pass "enqueue: the second request is position 2 of 2, told on its own task, another box's sender as <ID>@<box>"
 else fail "second enqueue: $(sends)"; fi
@@ -531,7 +532,7 @@ put "$S2" c-002@box-desk dispatch-c9beaa77-cr "SPAWN REQUEST cron enqueue"
 : >"$T/send.log"
 for c in "$S1 4102 c-003 seat-3 s3" "$S2 302 c-001 cron cr"; do
   read -r n pid want what tk <<<"$c"
-  out="$(on pc do_spl_spawn_enqueue ASK_ID="$n" SPAWN_CLASS=bug SPOOL_FROM_GUARD_PROC="$P8" SPOOL_FROM_GUARD_PID="$pid" \
+  out="$(on pc do_spl_spawn_enqueue ASK_DISCUSSION=7c0de153-0000-4000-8000-000000003170 ASK_ID="$n" SPAWN_CLASS=bug SPOOL_FROM_GUARD_PROC="$P8" SPOOL_FROM_GUARD_PID="$pid" \
     PATH="$T/tmux8125:$PATH" 2>&1)"; rc=$?
   if (( rc == 0 )) && grep -q "^$want c-002 note dispatch-c9beaa77-$tk queued, position" "$T/send.log"; then
     pass "SPL-8125: a $what caller with no ASK_BY and no SPOOL_AGENT_ID sends its 'queued, position' note as $want"
@@ -646,19 +647,19 @@ F1=f1f1f1f1-0000-4000-8000-000000000001; R1=f2f2f2f2-0000-4000-8000-000000000002
 put "$F1" c-002@box-desk dispatch-3209f8b8-f "SPAWN REQUEST a feature"
 put "$R1" c-002@box-desk dispatch-3209f8b8-r "SPAWN REQUEST a refactor"
 put "$B1" c-002@box-desk dispatch-3209f8b8-b "SPAWN REQUEST a bug"
-out="$(on pc do_spl_spawn_enqueue ASK_ID="$F1" 2>&1)"
+out="$(on pc do_spl_spawn_enqueue ASK_DISCUSSION=7c0de153-0000-4000-8000-000000003170 ASK_ID="$F1" 2>&1)"
 [[ "$(jq -r .state <<<"$(hubrow "$F1")")" == open ]] && grep -q "FATAL SPAWN_CLASS must be ci, refactor, bug or feature" <<<"$out" &&
   pass "enqueue with no SPAWN_CLASS: refused with the four values, the ask stays open" || fail "no class: $out | $(hubrow "$F1")"
-on pc do_spl_spawn_enqueue ASK_ID="$F1" SPAWN_CLASS=chore >/dev/null 2>&1 && fail "class chore taken" || pass "enqueue: SPAWN_CLASS=chore refused"
-on pc do_spl_spawn_enqueue ASK_ID="$B1" SPAWN_CLASS=bug SPAWN_BYPASS=$BYPASS_MSG >/dev/null 2>&1 && fail "a bypass on a bug was taken" ||
+on pc do_spl_spawn_enqueue ASK_DISCUSSION=7c0de153-0000-4000-8000-000000003170 ASK_ID="$F1" SPAWN_CLASS=chore >/dev/null 2>&1 && fail "class chore taken" || pass "enqueue: SPAWN_CLASS=chore refused"
+on pc do_spl_spawn_enqueue ASK_DISCUSSION=7c0de153-0000-4000-8000-000000003170 ASK_ID="$B1" SPAWN_CLASS=bug SPAWN_BYPASS=$BYPASS_MSG >/dev/null 2>&1 && fail "a bypass on a bug was taken" ||
   pass "enqueue: SPAWN_BYPASS on a bug refused"
-on pc do_spl_spawn_enqueue ASK_ID="$F1" SPAWN_CLASS=feature SPAWN_BYPASS=8cb6cc7d >/dev/null 2>&1 && fail "a short bypass id was taken" ||
+on pc do_spl_spawn_enqueue ASK_DISCUSSION=7c0de153-0000-4000-8000-000000003170 ASK_ID="$F1" SPAWN_CLASS=feature SPAWN_BYPASS=8cb6cc7d >/dev/null 2>&1 && fail "a short bypass id was taken" ||
   pass "enqueue: SPAWN_BYPASS must be a full owner msg id"
-on pc do_spl_spawn_enqueue ASK_ID="$F1" SPAWN_CLASS=feature SPAWN_URGENT=1 >/dev/null 2>&1 && fail "an urgent feature was taken" ||
+on pc do_spl_spawn_enqueue ASK_DISCUSSION=7c0de153-0000-4000-8000-000000003170 ASK_ID="$F1" SPAWN_CLASS=feature SPAWN_URGENT=1 >/dev/null 2>&1 && fail "an urgent feature was taken" ||
   pass "enqueue: SPAWN_URGENT on a feature refused"
-on pc do_spl_spawn_enqueue ASK_ID="$F1" SPAWN_CLASS=feature >/dev/null 2>&1
-on pc do_spl_spawn_enqueue ASK_ID="$R1" SPAWN_CLASS=refactor >/dev/null 2>&1
-on pc do_spl_spawn_enqueue ASK_ID="$B1" SPAWN_CLASS=bug >/dev/null 2>&1
+on pc do_spl_spawn_enqueue ASK_DISCUSSION=7c0de153-0000-4000-8000-000000003170 ASK_ID="$F1" SPAWN_CLASS=feature >/dev/null 2>&1
+on pc do_spl_spawn_enqueue ASK_DISCUSSION=7c0de153-0000-4000-8000-000000003170 ASK_ID="$R1" SPAWN_CLASS=refactor >/dev/null 2>&1
+on pc do_spl_spawn_enqueue ASK_DISCUSSION=7c0de153-0000-4000-8000-000000003170 ASK_ID="$B1" SPAWN_CLASS=bug >/dev/null 2>&1
 [[ "$(jq -r .position <<<"$(listrow "$R1")") $(jq -r .position <<<"$(listrow "$B1")") $(jq -r .position <<<"$(listrow "$F1")")" == "1 2 3" ]] &&
   pass "the queue orders by class: refactor 1, bug 2, the older feature 3" || fail "class order: $(listrow "$R1") $(listrow "$B1") $(listrow "$F1")"
 : >"$T/send.log"
@@ -698,11 +699,11 @@ done
 C1=f4f4f4f4-0000-4000-8000-000000000004; X1=f5f5f5f5-0000-4000-8000-000000000005
 put "$C1" c-002@box-desk dispatch-3209f8b8-c "SPAWN REQUEST trunk is red"
 put "$X1" c-002@box-desk dispatch-3209f8b8-x "SPAWN REQUEST the owner's fast feature"
-out="$(on pc do_spl_spawn_enqueue ASK_ID="$X1" SPAWN_CLASS=feature SPAWN_BYPASS=$BYPASS_MSG 2>&1)"
+out="$(on pc do_spl_spawn_enqueue ASK_DISCUSSION=7c0de153-0000-4000-8000-000000003170 ASK_ID="$X1" SPAWN_CLASS=feature SPAWN_BYPASS=$BYPASS_MSG 2>&1)"
 grep -q "BYPASS on owner msg 8cb6cc7d: recorded" <<<"$out" && [[ "$(jq -r .flag_msg <<<"$(hubrow "$X1")")" == "$BYPASS_MSG" ]] &&
   grep -q "$X1"$'\t'"$BYPASS_MSG"$'\t'"c-001@box-desk" "$T/pc/spool/asks/bypass.tsv" &&
   pass "bypass: on the hub row and in the local bypass log (ask, owner msg, who)" || fail "bypass record: $out | $(hubrow "$X1")"
-on pc do_spl_spawn_enqueue ASK_ID="$C1" SPAWN_CLASS=ci >/dev/null 2>&1
+on pc do_spl_spawn_enqueue ASK_DISCUSSION=7c0de153-0000-4000-8000-000000003170 ASK_ID="$C1" SPAWN_CLASS=ci >/dev/null 2>&1
 out="$(on pc do_spl_spawn_place 2>&1)"
 [[ "$(jq -r .state <<<"$(hubrow "$C1")")" == acked && "$(jq -r .state <<<"$(hubrow "$R1")")" == queued ]] && ! grep -q "band pick" <<<"$out" &&
   pass "a ci head is taken as it is, before the bands" || fail "ci: $out"
@@ -745,7 +746,7 @@ H1=e1e1e1e1-0000-4000-8000-000000000001; L1=e2e2e2e2-0000-4000-8000-000000000002
 L2=e3e3e3e3-0000-4000-8000-000000000003; K1=e4e4e4e4-0000-4000-8000-000000000004; L3=e5e5e5e5-0000-4000-8000-000000000005
 put "$H1" c-002@box-desk dispatch-88982c94-h "SPAWN REQUEST needs judgement"
 put "$L1" c-002@box-desk dispatch-88982c94-l "SPAWN REQUEST has a brief"
-on pc do_spl_spawn_enqueue ASK_ID="$H1" SPAWN_CLASS=bug >/dev/null 2>&1
+on pc do_spl_spawn_enqueue ASK_DISCUSSION=7c0de153-0000-4000-8000-000000003170 ASK_ID="$H1" SPAWN_CLASS=bug >/dev/null 2>&1
 on pc do_spl_spawn_enqueue ASK_ID="$L1" SPAWN_CLASS=bug SPAWN_PLACE=claude:hub-pg-split >/dev/null 2>&1
 : >"$T/send.log"; : >"$T/launch.log"
 on pc do_spl_spawn_place >/dev/null 2>&1
@@ -1045,7 +1046,7 @@ rm -f "$T/pc/spool/asks/.place.handed"
 H1=c1c1c1c1-0000-4000-8000-000000000001; H2=c2c2c2c2-0000-4000-8000-000000000002; H3=c3c3c3c3-0000-4000-8000-000000000003
 put "$H1" HUM-10@sat "$OWNER_TOPIC" "SPAWN REQUEST from the owner"
 : >"$T/send.log"
-out="$(on pc do_spl_spawn_enqueue ASK_ID="$H1" SPAWN_CLASS=bug 2>&1)"
+out="$(on pc do_spl_spawn_enqueue ASK_DISCUSSION=7c0de153-0000-4000-8000-000000003170 ASK_ID="$H1" SPAWN_CLASS=bug 2>&1)"
 if grep -qE "^c-001 c-002 note dispatch-c9beaa77 \*\*SPAWN QUEUE, for a human sender:\*\* the request of HUM-10@sat in topic $OWNER_TOPIC is queued, position [0-9]+ of [0-9]+," "$T/send.log" &&
    ! grep -q "WARN" <<<"$out"; then
   pass "human sender: 'queued' goes to the dispatch holder on dispatch-<topic8>, naming HUM-10@sat and the full owner topic"
@@ -1057,13 +1058,13 @@ grep -qE "^c-001 c-002 note dispatch-c9beaa77 \*\*SPAWN QUEUE, for a human sende
   pass "human sender: nothing was sent to a HUM id" || fail "a note went to a HUM id: $(sends)"
 put "$H2" HUM-10 dispatch-5ea2e615-h "SPAWN REQUEST, bare human id"
 : >"$T/send.log"
-out="$(on pc do_spl_spawn_enqueue ASK_ID="$H2" SPAWN_CLASS=bug SPAWN_SHARE_DISPATCH= 2>&1)"
+out="$(on pc do_spl_spawn_enqueue ASK_DISCUSSION=7c0de153-0000-4000-8000-000000003170 ASK_ID="$H2" SPAWN_CLASS=bug SPAWN_SHARE_DISPATCH= 2>&1)"
 [[ "$(jq -r .state <<<"$(hubrow "$H2")")" == queued && ! -s "$T/send.log" ]] &&
   grep -q "WARN the note to human sender HUM-10@box-desk (topic dispatch-5ea2e615-h) was NOT delivered: nobody holds the dispatch lease" <<<"$out" &&
   pass "human sender, no dispatch lease: queued, nothing sent, one WARN" || fail "human no lease: $out | $(sends)"
 put "$H3" c-002@sat "$OWNER_TOPIC" "SPAWN REQUEST from an agent"
 : >"$T/send.log"
-on pc do_spl_spawn_enqueue ASK_ID="$H3" SPAWN_CLASS=bug >/dev/null 2>&1
+on pc do_spl_spawn_enqueue ASK_DISCUSSION=7c0de153-0000-4000-8000-000000003170 ASK_ID="$H3" SPAWN_CLASS=bug >/dev/null 2>&1
 grep -qE "^c-001 c-002@sat note dispatch-c9beaa77 queued, position [0-9]+ of [0-9]+," "$T/send.log" &&
   pass "control: an agent sender is still told itself, unchanged" || fail "agent sender: $(sends)"
 # 15. the coding rule (owner HUM-10, t1 b61851fb, msg 91bf8278) ----------------
@@ -1174,6 +1175,9 @@ q16c() {  # ASK_ID ASK_TOPIC SLUG [ENV...]: the only queued row
 }
 printf 'Topic: 7c0de153-0000-4000-8000-000000004797\n' >>"$T/briefs/no-disc.md"
 q16c "$E10" dispatch-s169-rows no-disc
+# a row queued before SPL-9316 put its discussion on it
+undisc() { local f="$1" t; t="$(mktemp)"; jq --arg i "$E10" 'if type == "array" then map(if .ask_id == $i then .discussion = "" else . end) else .discussion = "" end' "$f" >"$t" && cat "$t" >"$f"; rm -f "$t"; }
+undisc "$T/hub/main.json"; undisc "$T/pc/spool/asks/$E10.json"
 printf 'Kind: complex_coding\nReport on task dispatch-s169-rows.\nSpec: csi-spl-doc/specs/135-work-process\nEpic: SPL-8\n' >"$T/briefs/no-disc.md"
 out="$(on pc do_spl_spawn_place "${EH[@]}" LAUNCH_ID=c-517 2>&1)"
 [[ ! -s "$T/launch.log" && "$(jq -r .state <<<"$(hubrow "$E10")")" == acked ]] &&
@@ -1351,7 +1355,7 @@ r="$(hubrow "$S1")"
 out="$(on pc do_spl_spawn_enqueue ASK_ID="$N1" SPAWN_CLASS=bug SPAWN_BYPASS=$SEAT_GO SPAWN_PLACE=claude:bug-fix-x 2>&1)"; rc=$?
 [[ $rc -ne 0 && "$(jq -r .state <<<"$(hubrow "$N1")")" == open ]] && grep -q "FATAL SPAWN_BYPASS goes with SPAWN_CLASS=feature only" <<<"$out" &&
   pass "19b. the review-seat GO on a bug that is no review seat: still refused, the ask stays open" || fail "19b. non-seat: rc=$rc $out"
-out="$(on pc do_spl_spawn_enqueue ASK_ID="$N1" SPAWN_CLASS=bug SPAWN_BYPASS=$SEAT_GO 2>&1)"; rc=$?
+out="$(on pc do_spl_spawn_enqueue ASK_DISCUSSION=7c0de153-0000-4000-8000-000000003170 ASK_ID="$N1" SPAWN_CLASS=bug SPAWN_BYPASS=$SEAT_GO 2>&1)"; rc=$?
 [[ $rc -ne 0 && "$(jq -r .state <<<"$(hubrow "$N1")")" == open ]] && grep -q "FATAL SPAWN_BYPASS goes with SPAWN_CLASS=feature only" <<<"$out" &&
   pass "19b. the review-seat GO with no placement: refused" || fail "19b. no place: rc=$rc $out"
 out="$(on pc do_spl_spawn_enqueue ASK_ID="$O1" SPAWN_CLASS=bug SPAWN_BYPASS=$BYPASS_MSG SPAWN_PLACE=claude:seat2-reviewer 2>&1)"; rc=$?
@@ -1461,9 +1465,9 @@ jq --arg a "$P1" --arg b "$P5" --arg d1 "$D1" --arg d5 "$D5" \
   mv "$T/hub/main.json.new" "$T/hub/main.json"
 # Priority 1 is a feature, 3 and 5 are bugs: a class-first order would list
 # the feature last (RED CONTROL: the hub sorting by class before priority).
-on pc do_spl_spawn_enqueue ASK_ID="$P5" SPAWN_CLASS=bug >/dev/null 2>&1
-on pc do_spl_spawn_enqueue ASK_ID="$P3" SPAWN_CLASS=bug >/dev/null 2>&1
-on pc do_spl_spawn_enqueue ASK_ID="$P1" SPAWN_CLASS=feature >/dev/null 2>&1
+on pc do_spl_spawn_enqueue ASK_DISCUSSION=7c0de153-0000-4000-8000-000000003170 ASK_ID="$P5" SPAWN_CLASS=bug >/dev/null 2>&1
+on pc do_spl_spawn_enqueue ASK_DISCUSSION=7c0de153-0000-4000-8000-000000003170 ASK_ID="$P3" SPAWN_CLASS=bug >/dev/null 2>&1
+on pc do_spl_spawn_enqueue ASK_DISCUSSION=7c0de153-0000-4000-8000-000000003170 ASK_ID="$P1" SPAWN_CLASS=feature >/dev/null 2>&1
 out="$(on pc do_spl_spawn_queue SPAWN_QUEUE_SHARE=0 HUB_PRIOS="{\"$D1\": 1, \"$D5\": 5}" 2>&1)"
 qpos() { grep -E "^[0-9]+/[0-9]+ +$2 +$3 +${1:0:8} " <<<"$out" | cut -d/ -f1; }
 [[ "$(head -1 <<<"$out")" =~ ^POS\ +PRIO\ +CLASS\ +ASK ]] && [[ -n "$(qpos "$P1" 1 feature)" && -n "$(qpos "$P3" 3 bug)" && -n "$(qpos "$P5" 5 bug)" ]] &&
@@ -1494,14 +1498,14 @@ out="$(on pc do_spl_spawn_enqueue ASK_ID="${K1:0:8}" SPAWN_CLASS=bug ASK_DISCUSS
 out="$(on pc do_spl_spawn_enqueue ASK_ID="$K1" SPAWN_CLASS=bug ASK_DISCUSSION="$DB" 2>&1)"
 [[ "$(kdisc "$K1")" == "$DA/queued" && "$out" == *"keeps its discussion ${DA:0:8}"* ]] &&
   pass "21. B10b: a second discussion never overwrites, and says so (the ask stays queued)" || fail "21. B10b overwrite: $(kdisc "$K1"): $out"
-on pc do_spl_spawn_enqueue ASK_ID="$K2" SPAWN_CLASS=bug >/dev/null 2>&1
+HUB_DIR="$T/hub" "$T/bin/hub" ask queue --fleet main --id "$K2" --by c-001@box-desk --class bug >/dev/null  # queued before SPL-9316, no discussion
 on pc do_spl_spawn_enqueue ASK_ID="$K2" SPAWN_CLASS=bug ASK_DISCUSSION="$DA" >/dev/null 2>&1
 [[ "$(kdisc "$K2")" == "$DA/queued" ]] && pass "21. B10b: an ask already queued gets it too, still queued" || fail "21. B10b queued ask: $(kdisc "$K2")"
 rc=0; out="$(on pc do_spl_spawn_enqueue ASK_ID="$K3" SPAWN_CLASS=bug ASK_DISCUSSION=59f725e4 2>&1)" || rc=$?
 [[ $rc != 0 && "$out" == *"ASK_DISCUSSION must be"* && "$(kdisc "$K3")" == /open ]] &&
   pass "21. B10b: a bad ASK_DISCUSSION is refused, the ask not queued" || fail "21. B10b bad id: rc $rc $(kdisc "$K3"): $out"
-on pc do_spl_spawn_enqueue ASK_ID="$K3" SPAWN_CLASS=bug >/dev/null 2>&1
-[[ "$(kdisc "$K3")" == /queued ]] && pass "21. B10b CONTROL: no ASK_DISCUSSION leaves the row's empty" || fail "21. B10b control: $(kdisc "$K3")"
+out="$(on pc do_spl_spawn_enqueue ASK_ID="$K3" SPAWN_CLASS=bug 2>&1)"
+[[ "$(kdisc "$K3")" == /open && "$out" == *"not queued: no live discussion"* ]] && pass "21. B10b: no ASK_DISCUSSION and none named: refused, the row not queued (SPL-9316)" || fail "21. B10b control: $(kdisc "$K3")"
 for id in "$K1" "$K2" "$K3"; do HUB_DIR="$T/hub" "$T/bin/hub" ask dead --fleet main --id "$id" --by c-001@box-desk --reason b10b >/dev/null; done
 
 # 22. spec 153 3.22.9 (row Q9, C125): helpers by priority ---------------------------
@@ -1560,11 +1564,11 @@ for c in "PARENT_PRIO=|the priority of its issue SPL-9125 could not be read" "LA
     pass "22. C125: refused, nothing queued, when ${c%%=*} is ${c#*=} ($(grep -o 'helper of [^:]*: [^(]*' <<<"$out" | sed -n 1p | cut -c1-80))" ||
     fail "22. C125 refusal $c: rc $rc $(qst 5): $out"
 done
-rc=0; out="$(on pc do_spl_spawn_enqueue ASK_ID=c1250005 SPAWN_CLASS=feature SPAWN_PARENT_LANE=c-125 2>&1)" || rc=$?
+rc=0; out="$(on pc do_spl_spawn_enqueue ASK_DISCUSSION=7c0de153-0000-4000-8000-000000003170 ASK_ID=c1250005 SPAWN_CLASS=feature SPAWN_PARENT_LANE=c-125 2>&1)" || rc=$?
 [[ $rc != 0 && "$out" == *"a helper needs SPAWN_PLACE"* && "$(qst 5)" == open/ ]] &&
   pass "22. C125: a helper with no SPAWN_PLACE is refused" || fail "22. C125 no place: rc $rc: $out"
 out="$(on pc do_spl_spawn_enqueue ASK_ID=c1250005 SPAWN_CLASS=feature SPAWN_PLACE=claude:q9-help-5 2>&1)"
-[[ "$(qst 5)" == queued/ && "$(plines 5)" == 0 ]] &&
+[[ "$(qst 5)" == queued/7c0de153-0000-4000-8000-000000003170 && "$(plines 5)" == 0 ]] &&
   pass "22. C125 CONTROL: with no SPAWN_PARENT_LANE the same ask queues as before, unchecked, no Parent-Lane: line" || fail "22. C125 control: $(qst 5): $out"
 for n in 1 2 3 4 5; do HUB_DIR="$T/hub" "$T/bin/hub" ask dead --fleet main --id "c125000$n-0000-4000-8000-00000000000$n" --by c-001@box-desk --reason c125 >/dev/null 2>&1; done
 
@@ -1591,7 +1595,7 @@ for c in "SPAWN_TAKEOVER_OF=c-59|2|must be an agent id" "SPAWN_TAKEOVER_OF=c-595
   [[ $rc != 0 && "$out" == *"FATAL ask c595000$n not queued: takeover of"*"$why"* && "$(tst "$n")" == open ]] &&
     pass "22b. SPL-8307: refused, nothing queued: $c ($why)" || fail "22b. refusal $c: rc $rc $(tst "$n"): $out"
 done
-rc=0; out="$(on pc do_spl_spawn_enqueue ASK_ID=c5950003 SPAWN_CLASS=bug SPAWN_TAKEOVER_OF=c-595 2>&1)" || rc=$?
+rc=0; out="$(on pc do_spl_spawn_enqueue ASK_DISCUSSION=7c0de153-0000-4000-8000-000000003170 ASK_ID=c5950003 SPAWN_CLASS=bug SPAWN_TAKEOVER_OF=c-595 2>&1)" || rc=$?
 [[ $rc != 0 && "$out" == *"a takeover needs SPAWN_PLACE"* && "$(tst 3)" == open ]] &&
   pass "22b. SPL-8307: a takeover with no SPAWN_PLACE is refused" || fail "22b. no place: rc $rc: $out"
 out="$(tko 4)"
@@ -1617,14 +1621,14 @@ cron() {
     do_spl_spawn_place_install_cron'
 }
 H1=71111111-0000-4000-8000-000000000001 H2=72222222-0000-4000-8000-000000000002 H3=73333333-0000-4000-8000-000000000003
-printf '#!/usr/bin/env bash\nif [ "$1" = aaaaaaaa ]; then echo "{\\"lanes\\":[],\\"topic_archived_at\\":\\"2026-11-01T08:59:43Z\\"}"; else echo "{\\"lanes\\":[]}"; fi\n' >"$T/bin/archived"; chmod +x "$T/bin/archived"
+printf '#!/usr/bin/env bash\nif [ "$1" = aaaaaaaa ]; then echo "{\\"lanes\\":[],\\"topic_archived_at\\":\\"2026-11-01T08:59:43Z\\"}"; elif [ "${#1}" = 8 ]; then echo "{\\"lanes\\":[],\\"topic\\":\\"$1-0000-4000-8000-000000000000\\"}"; else echo "{\\"lanes\\":[]}"; fi\n' >"$T/bin/archived"; chmod +x "$T/bin/archived"
 archq() {  # ASK_ID TOPIC SLUG
   put "$1" c-002@box-desk "$2" "SPAWN REQUEST $3"
   on pc do_spl_spawn_enqueue "${EH2[@]}" ASK_ID="$1" SPAWN_CLASS=feature SPAWN_PLACE="claude:$3" >>"$T/enq.log" 2>&1
 }
 printf '#!/usr/bin/env bash\necho "flag provided but not defined: -topic"; exit 2\n' >"$T/bin/archived-old"; chmod +x "$T/bin/archived-old"
 printf '#!/usr/bin/env bash\necho "{\\"lanes\\":[{\\"agent\\":\\"c-9\\"}]}"\n' >"$T/bin/archived-older"; chmod +x "$T/bin/archived-older"
-printf '#!/usr/bin/env bash\ncase "$1" in aaaaaaaa*) echo "{\\"lanes\\":[],\\"topic_archived_at\\":\\"2026-11-15T16:22:00Z\\"}";; *) echo "{\\"lanes\\":[]}";; esac\n' >"$T/bin/archived-j"; chmod +x "$T/bin/archived-j"
+printf '#!/usr/bin/env bash\ncase "$1" in aaaaaaaa*) echo "{\\"lanes\\":[],\\"topic_archived_at\\":\\"2026-11-15T16:22:00Z\\"}";; ????????) echo "{\\"lanes\\":[],\\"topic\\":\\"$1-0000-4000-8000-000000000000\\"}";; *) echo "{\\"lanes\\":[]}";; esac\n' >"$T/bin/archived-j"; chmod +x "$T/bin/archived-j"
 printf '#!/usr/bin/env bash\necho "$1" >>"%s"\nexec "%s" "$1"\n' "$T/archived-j.calls" "$T/bin/archived-j" >"$T/bin/archived-jc"; chmod +x "$T/bin/archived-jc"
 D1=90390001-0000-4000-8000-000000000001 D2=90390002-0000-4000-8000-000000000002 D3=90390003-0000-4000-8000-000000000003
 D5=90390005-0000-4000-8000-000000000005

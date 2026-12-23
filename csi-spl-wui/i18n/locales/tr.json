@@ -1473,6 +1473,8 @@
     "pure_agent": "Saf ajan",
     "biz_customer": "İş müşterisi",
     "regular_user": "Normal kullanıcı",
+    "architect": "Mimar",
+    "visitor": "Ziyaretçi",
     "internal_accountant": "İç muhasebeci",
     "external_accountant": "Dış muhasebeci"
   },

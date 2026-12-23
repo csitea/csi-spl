@@ -1473,6 +1473,8 @@
     "pure_agent": "Čistý agent",
     "biz_customer": "Obchodný zákazník",
     "regular_user": "Bežný používateľ",
+    "architect": "Architekt",
+    "visitor": "Návštevník",
     "internal_accountant": "Interný účtovník",
     "external_accountant": "Externý účtovník"
   },

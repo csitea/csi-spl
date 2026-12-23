@@ -1473,6 +1473,8 @@
     "pure_agent": "Grynas agentas",
     "biz_customer": "Verslo klientas",
     "regular_user": "Įprastas naudotojas",
+    "architect": "Architektas",
+    "visitor": "Lankytojas",
     "internal_accountant": "Vidinis buhalteris",
     "external_accountant": "Išorinis buhalteris"
   },

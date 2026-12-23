@@ -234,7 +234,11 @@ do_spl_box_pick() {
   health="$(spl_box_health_verdicts "$(spl_lane_spool box-beat list --since "$(spl_box_health_since)" 2>&1)")" || {
     do_log "WARN the hub did not answer the box beats read: no box is judged unhealthy" >&2; health='{}'; }
   cicnf="$(spl_box_ci_cnf "$cnf")"
-  rows="$(spl_lane_hub --fleet "$LANE_FLEET" 2>/dev/null)"
+  # live rows only (SPL-9286): every row of a fleet (2005 done on prd) is over
+  # the CLI's 1 MiB frame, and the read failed whole. Every reader below
+  # selects state live; the lane cap's now count then cannot subtract a lane
+  # that closed since its box's last BOX-0 row (<= 5 min): it counts it.
+  rows="$(spl_lane_hub --fleet "$LANE_FLEET" --state live 2>/dev/null)"
   ci="$(spl_box_ci_from_rows "$rows" "$LANE_BOX_ROW_ID" \
     "$(jq -r .max_age_s <<<"$cicnf")" "$LANE_BOX" "$(spl_box_ci_jobs)")"
   own="$(spl_box_limits "$cnf")" || return 1

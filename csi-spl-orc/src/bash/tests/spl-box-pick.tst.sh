@@ -88,7 +88,9 @@ case "$1" in
   box-beat) [ -n "${BEATS:-}" ] || exit 0
     jq -c --argjson now "$HUB_NOW" --argjson s "$(( ${4%m} * 60 ))" \
       '{rows: [.[] | select(.e <= $now and .e > $now - $s) | {box, beat_at: (.e | todate)}]}' "$BEATS" ;;
-  lane) if [ -n "${LANES:-}" ]; then cat "$LANES"; else echo '{"fleet":"main","lanes":[]}'; fi ;;
+  lane) [[ "${LANE_CUT:-0}" == 1 && " $* " != *" --state live "* ]] &&
+      { echo "spool: hub unreachable: socket closed" >&2; exit 1; }
+    if [ -n "${LANES:-}" ]; then cat "$LANES"; else echo '{"fleet":"main","lanes":[]}'; fi ;;
 esac
 STUB
 chmod +x "$T/bin/hub"
@@ -193,7 +195,7 @@ out="$(run STATS_DOWN=1 2>&1)"; rc=$?
 
 # 8. the hub calls: the target, then the window.
 : >"$T/calls"; run >/dev/null 2>&1
-[[ "$(cat "$T/calls")" == $'fleet-load get\nbox-stats list --since 15m\nbox-beat list --since 41m\nlane --fleet main' ]] &&
+[[ "$(cat "$T/calls")" == $'fleet-load get\nbox-stats list --since 15m\nbox-beat list --since 41m\nlane --fleet main --state live' ]] &&
   pass "8. one fleet-load get, one box-stats list --since 15m, one box-beat list --since 41m, one lane read (the CI jobs)" || fail "8. calls: $(cat "$T/calls")"
 out="$(run BOX_PICK_SINCE=yesterday 2>&1)"; rc=$?
 [[ $rc -ne 0 && "$out" == *"FATAL BOX_PICK_SINCE"* ]] && pass "8. a bad BOX_PICK_SINCE is refused" || fail "8. since: $out"
@@ -1686,6 +1688,20 @@ out_plain="$(run LANE_HUB_CMD="$T/bin/hub-clock" REAL_HUB="$T/bin/hub" HUB_CLOCK
 [[ "$(pick "$out_plain")" == box-b ]] && ! grep -q 'time slot' <<<"$out_plain" &&
   pass "24. RED CONTROL: 21:00 with no slot in the answer (the single band) picks box-b and names no slot" ||
   fail "24. control: $out_plain"
+
+# 25. (SPL-9286) a lane list of every row of prd fleet main (2005 done rows,
+# ~1.18 MB) is over the CLI's 1 MiB frame: the stub cuts every list without
+# --state live as prd did (LANE_CUT=1). The pick reads the live rows only, so
+# another box's BOX-0 row (cli= without agy) still keeps it out.
+# RED CONTROL (origin/master 4d3a36dc38, the read with no filter): box-a reads
+# unknown and is picked.
+clis "box-a:claude:60" "box-b:$ALL:60"
+: >"$T/calls"
+out="$(run LANE_CUT=1 LANES="$T/lanes.json" LANE_BOX=box-desk SPOOL_VENDOR_CLIS_CMD="echo $ALL" BOX_PICK_KIND=agy)"
+[[ "$(pick "$out")" == box-b ]] && /usr/bin/grep -q '^lane .*--state live' "$T/calls" &&
+  ! /usr/bin/grep '^lane ' "$T/calls" | /usr/bin/grep -qv -- '--state live' &&
+  pass "25. an unfiltered list is cut (over 1 MiB): the pick reads --state live, box-a's cli= keeps it out (box-b)" ||
+  fail "25. cut read: $out / $(/usr/bin/grep '^lane' "$T/calls")"
 
 echo "spl-box-pick: $fails failure(s)"
 [ "$fails" -eq 0 ]

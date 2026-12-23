@@ -53,6 +53,9 @@ if [ "$1" = lane ]; then
   echo "$*" >>"$HUB_DIR/lane.calls"
   [ "${HUB_DOWN:-0}" = 1 ] && { echo "dial: connection refused" >&2; exit 1; }
   [ "${LANE_DOWN:-0}" = 1 ] && { echo "dial: lane refused" >&2; exit 1; }
+  # LANE_CUT=1 (SPL-9286): a list of every row is over the CLI's 1 MiB frame on prd
+  [[ "${LANE_CUT:-0}" == 1 && " $* " != *" --agent "* && " $* " != *" --state live "* ]] &&
+    { echo "spool: hub unreachable: socket closed" >&2; exit 1; }
   shift; agent="" box="" scope="" state=live fleet=""
   while [ $# -gt 0 ]; do case "$1" in --fleet) fleet="$2";; --agent) agent="$2";; --box) box="$2";;
     --scope) scope="$2";; --state) state="$2";; esac; shift 2; done
@@ -254,7 +257,7 @@ row() { jq -r '.lanes[] | select(.agent_id == "BOX-0" and .agent_box == "sat") |
 [[ "$(row)" == "live 0 mem_kb=6000000 live=c-001,c-150" && "$(grep -c -- '--agent BOX-0' "$T/hub/lane.calls")" == 1 ]] &&
   pass "the tick writes BOX-0@sat: free kB and the agents with a live pane, as the lane map writes it" || fail "BOX-0 row: $(row) / $(cat "$T/hub/lane.calls")"
 : >"$T/hub/lane.calls"; post >/dev/null
-[[ "$(cat "$T/hub/lane.calls")" == "lane --fleet main" ]] &&
+[[ "$(cat "$T/hub/lane.calls")" == "lane --fleet main --state live" ]] &&
   pass "a row younger than LANE_BOX_ROW_S (300 s): one read, no write" || fail "rate limit: $(cat "$T/hub/lane.calls")"
 # CI busy (owner HUM-10, t1 f67e3656): a runner job starting or ending
 # rewrites the young row at once; the same count waits for the rate limit
@@ -322,6 +325,14 @@ post >/dev/null
 out="$(pcmap)"
 [[ "$out" == "BOX sat  busy 1  seats 1  mem 5.7G" && "$(row)" == "live 0 "* ]] &&
   pass "one tick later, no spawn: pc reads sat live (busy 1, seats 1, mem 5.7G)" || fail "after tick: $out / $(row)"
+# SPL-9286: every row of prd fleet main is over the CLI's 1 MiB frame, so a
+# list without --state live is cut (LANE_CUT=1); the refresh reads live rows.
+# RED CONTROL (origin/master 4d3a36dc38, the read with no filter): the read
+# fails and the row stays 4000 s old.
+age_row 4000
+post LANE_CUT=1 >/dev/null
+[[ "$(row)" == "live 0 "* ]] &&
+  pass "an unfiltered list is cut (over 1 MiB): the refresh reads --state live and rewrites the aged row" || fail "cut read: $(row)"
 age_row 4000; : >"$T/hub/calls"
 out="$(post LANE_DOWN=1)"; rc=$?
 [[ $rc -eq 0 && "$(wc -l <"$T/hub/calls")" -eq 1 && "$(row)" == "live 4000 "* ]] &&

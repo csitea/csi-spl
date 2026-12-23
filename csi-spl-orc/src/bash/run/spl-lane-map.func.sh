@@ -807,7 +807,8 @@ spl_lane_box_report() {  # ROWS LIVE_HERE LOAD
 spl_lane_box_refresh() {  # LIVE_HERE (JSON array or null)
   [[ "$LANE_MODE" == hub && "${1:-null}" != null ]] || return 0
   local hub_json rows
-  hub_json="$(spl_lane_hub --fleet "$LANE_FLEET" 2>/dev/null)" && jq -e '.lanes | type == "array"' >/dev/null 2>&1 <<<"$hub_json" ||
+  # live rows only, as the map reads them (SPL-9286: every row is over 1 MiB)
+  hub_json="$(spl_lane_hub --fleet "$LANE_FLEET" --state live 2>/dev/null)" && jq -e '.lanes | type == "array"' >/dev/null 2>&1 <<<"$hub_json" ||
     { do_log "INFO the hub did not answer: the BOX-0 row of $LANE_BOX was not refreshed" >&2; return 0; }
   LANE_HUB_STATE=ok
   rows="$(spl_lane_merge "$hub_json" '[]')" || return 0

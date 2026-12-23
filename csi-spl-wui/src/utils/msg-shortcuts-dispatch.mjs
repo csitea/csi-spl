@@ -68,3 +68,22 @@ export function shortcutAction(hit, s) {
   const id = shortcutItem(hit.key, s.offered())
   return id ? { do: 'run', id } : null
 }
+
+/**
+ * SPL-9128 (owner HUM-10, t1 b03670ea, msg 134238fe): "Free-up resources
+ * Shift + F , should work also when the right panel is selected for the whole
+ * discussion which is on the right panel". Shift + F pressed in the topic pane
+ * (the 3rd panel: a reply selected, the focus elsewhere in the pane, or the
+ * pane itself selected) frees the pane's whole discussion: the listener runs
+ * the pane's opening card's Free up resources, under that card's own gate
+ * (offeredItems: a live topic the viewer may archive). True when the key goes
+ * to that card: the target card does not offer the item itself (a card that
+ * does keeps it, as in the middle pane).
+ * @param {{ type: string, key?: string } | null} hit shortcutFor's answer
+ * `offersFree` may be a function, read only for a Shift + F in the pane.
+ * @param {{ inTopicPane: boolean, offersFree: boolean | (() => boolean) }} s
+ */
+export function wantsPaneFree(hit, s) {
+  if (hit?.type !== 'action' || hit.key !== 'F' || !s?.inTopicPane) return false
+  return !(typeof s.offersFree === 'function' ? s.offersFree() : s.offersFree)
+}

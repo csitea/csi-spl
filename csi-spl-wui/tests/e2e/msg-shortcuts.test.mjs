@@ -12,6 +12,8 @@
 //   - Shift + H on the selected reply hides it (the hidden-cards line stands in)
 //   - Shift + A on a selected middle card archives it (it leaves, Archived · Undo)
 //   - Shift + E in the composer types a capital E and edits nothing
+//   - Shift + F on a reply in the right panel frees that panel's whole
+//     discussion (SPL-9128), as on its topic card in the middle
 //   - Shift + B on a reply in the topic pane (3rd panel) selects its topic's
 //     first message in the centre list (2nd panel), in view; Shift + U goes
 //     back to that same reply - in the channel view and a direct message
@@ -325,13 +327,22 @@ try {
   await p.keyboard.press('Escape')
   ok('Esc closes it', await until(p, () => !document.querySelector('[data-testid=topic-loops]') && !document.querySelector('[role=dialog][aria-modal=true]'), null, 4000))
 
-  /* ---- SPL-7655: Shift + F runs Free up resources on a live topic card, nothing on a reply ---- */
-  ok('the reply is selected before Shift + F', await select(p, card(R1)))
+  /* ---- SPL-7655: Shift + F runs Free up resources on a live topic card ----
+     SPL-9128 (owner t1 b03670ea, msg 134238fe): a reply selected in the right
+     panel frees that panel's whole discussion (its opening card's item; the
+     mock posts the hub's "Resources of this discussion freed" in that topic) */
+  ok('the reply in the right panel is selected before Shift + F', await select(p, card(R1)))
   await sleep(120)
   ok('focus stays on the reply before Shift + F', await until(p, (s) => document.activeElement === document.querySelector(s), card(R1), 2000), await activeId(p))
   await shiftKey(p, 'F')
-  await sleep(400)
-  ok('Shift + F on a reply card does nothing', !(await has(p, '[data-testid=topic-bulk-toast-text]')))
+  ok('Shift + F on a reply in the right panel frees its discussion (snackbar reads "Resources freed")',
+    await until(p, () => /^Resources freed/.test(document.querySelector('[data-testid=topic-bulk-toast-text]')?.textContent?.trim() || ''), null, 6000),
+    await p.evaluate(() => document.querySelector('[data-testid=topic-bulk-toast-text]')?.textContent?.trim() || ''))
+  ok('... the free-up went to the right panel\'s topic (the hub notice lands in that topic)',
+    await until(p, (task) => [...document.querySelectorAll('.topic article.msg')].some((e) => e.getAttribute('data-task-id') === task && /Resources of this discussion freed/.test(e.textContent || '')), TASK, 6000))
+  ok('the focus stays on the reply after Shift + F', await until(p, (s) => document.activeElement === document.querySelector(s), card(R1), 2000), await activeId(p))
+  await p.click('[data-testid=topic-bulk-toast-close]').catch(() => {})
+  ok('that toast is dismissed', await until(p, (s) => !document.querySelector(s), '[data-testid=topic-bulk-toast]', 5000))
   /* free TASK (not T2, which Shift + A archives next) and dismiss its toast before archiving */
   ok('the live topic card is selected before Shift + F', await select(p, midCard(TASK)))
   await shiftKey(p, 'F')

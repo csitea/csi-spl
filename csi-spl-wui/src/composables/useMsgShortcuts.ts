@@ -21,7 +21,7 @@ import { useTopicStore } from '~/stores/topic'
 import { usePhone } from '~/composables/useTouchUi'
 import { useMsgShortcutsHelp } from '~/composables/useMsgShortcutsHelp'
 import { offeredItems, shortcutFor, shortcutsOn } from '~/utils/msg-shortcuts.mjs'
-import { cardEnterAction, shortcutAction, wantsPanelCard } from '~/utils/msg-shortcuts-dispatch.mjs'
+import { cardEnterAction, shortcutAction, wantsPanelCard, wantsPaneFree } from '~/utils/msg-shortcuts-dispatch.mjs'
 import { OVERLAY_OPEN, PANEL, TOPIC_PANE, backToPane, holdPanelFocus, intoPane, jumpInTopic, stepFeedSelection } from '~/utils/msg-shortcuts-dom.mjs'
 import { COMPOSER_FOCUS_EVENT } from '~/utils/touch-ui'
 import type { Ref } from 'vue'
@@ -76,6 +76,24 @@ function kindCardInPanel(): HTMLElement | null {
   const selected = panel.querySelector<HTMLElement>('article.msg[data-selected="true"]')
   if (selected && visible(selected)) return selected
   return [...panel.querySelectorAll<HTMLElement>('article.msg')].find(visible) || null
+}
+
+/* SPL-9128 (owner t1 b03670ea, msg 134238fe): Shift + F in the topic pane
+   frees the pane's whole discussion. `from` is the target card, else the
+   focused element, else (focus on <body>) the selected pane. When it is in
+   the pane and its card does not offer Free up resources, the key goes to
+   the pane's card that does: its opening card (LiveFeed gives only that one
+   the topic menu), under that card's own gate. null = the key stays put. */
+function paneFreeCard(hit: Parameters<typeof wantsPaneFree>[0], card: HTMLElement | null, active: HTMLElement | null): HTMLElement | null {
+  const entry = card ? cards.get(card) : undefined
+  const from = card || (active && active !== document.body ? active : document.querySelector<HTMLElement>(`${TOPIC_PANE}[data-selected="true"]`))
+  const pane = from?.closest<HTMLElement>(TOPIC_PANE) || null
+  const offersFree = () => Boolean(entry && offeredItems(entry.flags()).has('topic-free'))
+  if (!pane || !wantsPaneFree(hit, { inTopicPane: true, offersFree })) return null
+  return [...pane.querySelectorAll<HTMLElement>('article.msg')].find((el) => {
+    const e = cards.get(el)
+    return Boolean(e && !e.busy() && offeredItems(e.flags()).has('topic-free'))
+  }) || null
 }
 
 /** The topic's first message when the feed does not hold it: the open topic's root, else the task id. */
@@ -135,6 +153,9 @@ function onKeydown(ev: KeyboardEvent) {
      kind menu of the selected card there, even when the focus is the
      heading rather than the card. */
   if (wantsPanelCard(hit, Boolean(card))) card = kindCardInPanel()
+  const origin = card || active
+  const opener = paneFreeCard(hit, card, active)
+  if (opener) card = opener
   const entry = card ? cards.get(card) : undefined
   const topicRow = entry ? null : active?.closest?.<HTMLElement>('a.topic-row') || null
   const act = shortcutAction(hit, {
@@ -157,7 +178,7 @@ function onKeydown(ev: KeyboardEvent) {
   } else if (act.do === 'menu') entry!.openMenu()
   else if (act.do === 'row-menu') openRowMenu(topicRow!)
   else {
-    holdPanelFocus(card)
+    holdPanelFocus(opener ? origin : card)
     void entry!.run(act.id)
   }
 }

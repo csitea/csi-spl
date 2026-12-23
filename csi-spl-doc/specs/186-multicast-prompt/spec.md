@@ -1104,7 +1104,11 @@ answer to form `2aa904ee` (msg `be784a9c`).
 - **Menu**: a topic card, desktop, after Pause agents: **Free up
   resources** (shortcut `Shift + F` on a focused/selected live topic card,
   `⇧F` hint in the menu and listed in the keyboard shortcuts help,
-  SPL-7655) and **Close lanes**, disabled with the pause's reason for a
+  SPL-7655; in the right panel, with a reply selected, the focus elsewhere
+  in the panel or the panel itself selected, `Shift + F` frees that panel's
+  whole discussion: it runs the panel's opening card's item under that
+  card's gate, `msg-shortcuts-dispatch.mjs` `wantsPaneFree`, SPL-9128,
+  owner t1 `b03670ea` msg `134238fe`) and **Close lanes**, disabled with the pause's reason for a
   viewer the archive setting does not allow, absent while the topic is
   paused (the pause already frees it); then **Close** and **Discard**,
   offered while paused too (`topic-free.mjs` `freeMenuItems`,
@@ -1201,6 +1205,7 @@ the shared part; the priority action, its route and its tests are 153's.
 | v0.11 | SPL-7064 | 7.1.9: Discard declines the operator workspace's asks only for its own topic or its owner (R7 W1, a-144) |
 | v0.12 | SPL-7064 | 7.1.9: Discard declines a paused ask too (the queued ask its topic's pause or archive parks since rdb 0346, SPL-7075) |
 | v0.13 | SPL-7655 | 7.1.9: `Shift + F` runs Free up resources on the focused/selected live topic card (owner t1 `1d86cdd8` msg `0e42a9f1`), with `⇧F` menu hint and help list entry; `topic-free.mjs` stays off the first download |
+| v0.14 | SPL-9128 | 7.1.9: `Shift + F` in the right panel frees that panel's whole discussion, from a reply or with the panel selected (owner t1 `b03670ea` msg `134238fe`); the middle pane and every guard unchanged |
 
 ### 10.1 Changes in v0.6
 

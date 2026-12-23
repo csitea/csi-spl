@@ -3,7 +3,7 @@
 // Run: node tests/unit/msg-shortcuts-dispatch.test.mjs
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { cardEnterAction, shortcutAction, wantsPanelCard } from '../../src/utils/msg-shortcuts-dispatch.mjs'
+import { cardEnterAction, shortcutAction, wantsPanelCard, wantsPaneFree } from '../../src/utils/msg-shortcuts-dispatch.mjs'
 
 const enter = (over = {}) => ({ key: 'Enter', defaultPrevented: false, ...over })
 const cardIn = (over = {}) => ({ on: true, overlayOpen: false, isCard: true, inTopicPane: false, inMain: true, busy: false, ...over })
@@ -111,6 +111,30 @@ describe('shortcutAction: a matched shortcut -> what the listener does', () => {
   it('a busy card runs no item, and its menu is never read', () => {
     let read = 0
     assert.equal(shortcutAction(act('A'), state({ busy: true, offered: () => { read++; return ['archive'] } })), null)
+    assert.equal(read, 0)
+  })
+})
+
+/* SPL-9128 (owner t1 b03670ea, msg 134238fe): Shift + F in the right panel frees its whole discussion */
+describe('wantsPaneFree: Shift + F in the topic pane goes to its opening card', () => {
+  const F = { type: 'action', key: 'F' }
+  it('a reply (or no card) in the pane: the key goes to the opening card', () => {
+    assert.equal(wantsPaneFree(F, { inTopicPane: true, offersFree: false }), true)
+    assert.equal(wantsPaneFree(F, { inTopicPane: true, offersFree: () => false }), true)
+  })
+  it('a card that offers Free up itself keeps the key (the opening card, the middle pane)', () => {
+    assert.equal(wantsPaneFree(F, { inTopicPane: true, offersFree: true }), false)
+    assert.equal(wantsPaneFree(F, { inTopicPane: true, offersFree: () => true }), false)
+  })
+  it('outside the pane the middle pane rule is unchanged', () => {
+    assert.equal(wantsPaneFree(F, { inTopicPane: false, offersFree: false }), false)
+  })
+  it('only Shift + F, and the card menu is read only for it', () => {
+    let read = 0
+    const offersFree = () => { read++; return false }
+    for (const hit of [{ type: 'action', key: 'A' }, { type: 'step', step: 1 }, { type: 'help' }, null]) {
+      assert.equal(wantsPaneFree(hit, { inTopicPane: true, offersFree }), false)
+    }
     assert.equal(read, 0)
   })
 })

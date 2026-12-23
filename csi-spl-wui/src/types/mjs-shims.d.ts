@@ -2326,6 +2326,7 @@ declare module '~/utils/msg-shortcuts-dispatch.mjs' {
     s: { on: boolean, overlayOpen: boolean, isCard: boolean, inTopicPane: boolean, inMain: boolean, busy: boolean },
   ): 'composer' | 'into-pane' | null
   export function wantsPanelCard(hit: { type: string, key?: string } | null, hasCard: boolean): boolean
+  export function wantsPaneFree(hit: { type: string, key?: string } | null, s: { inTopicPane: boolean, offersFree: boolean | (() => boolean) }): boolean
   export type KeyAction = { do: 'help' } | { do: 'step', step: number } | { do: 'menu' }
     | { do: 'row-menu' } | { do: 'row-back' } | { do: 'jump', key: 'U' | 'B' } | { do: 'run', id: string }
   export function shortcutAction(

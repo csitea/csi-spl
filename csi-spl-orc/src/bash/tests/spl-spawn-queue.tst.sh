@@ -622,7 +622,6 @@ cordon() {  # BOX MIN AT: written AT seconds after "now" (the launch at minute 0
   printf 'until=%s at=%s by=c-001 min=%s\n' "$(( $(date +%s) + $2 * 60 ))" "$(date -u -d "@$(( $(date +%s) + $3 ))" +%FT%TZ)" "$2" >"$CD/$1"
 }
 W7096="$T/pc/spool/asks/.place.wait"; cp "$W7096" "$W7096.keep"
-AT7096=$(( $(date +%s) - 12000 ))
 # the moved cases placed or closed the rows they queued; so do the rows still queued here
 jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
 # 10. SPL-1817: classes, bands, supply, the share report ---------------------------
@@ -786,20 +785,18 @@ grep -q "^${F1}$" "$T/pc/spool/asks/.place.handed" && ! grep -q "^${H1}$" "$T/pc
 
 # lines moved to spl-spawn-queue-pin.tst.sh (SPL-9086); their helper definitions stay:
 qids() { HUB_DIR="$T/hub" "$T/bin/hub" ask list --fleet main --role orch | jq -r '.asks[] | select(.state == "queued" or .state == "acked") | .ask_id'; }
-P1=d1d1d1d1-0000-4000-8000-000000000001; P2=d2d2d2d2-0000-4000-8000-000000000002; P3=d3d3d3d3-0000-4000-8000-000000000003
-SAT_FULL="BOX sat  load5 28.8  cpus 16  180%  full  band 50..85 (box)"
-SAT_BUSY="BOX sat  load5 17.99  cpus 16  112%  full  band 50..85 (box)"
-P4=d4d4d4d4-0000-4000-8000-000000007944; P5=d5d5d5d5-0000-4000-8000-000000007944
+P1=d1d1d1d1-0000-4000-8000-000000000001; P3=d3d3d3d3-0000-4000-8000-000000000003
+P5=d5d5d5d5-0000-4000-8000-000000007944
 W1=d4d4d4d4-0000-4000-8000-000000000004; W2=d5d5d5d5-0000-4000-8000-000000000005
-W3=d6d6d6d6-0000-4000-8000-000000000006; W4=d7d7d7d7-0000-4000-8000-000000000007
+W3=d6d6d6d6-0000-4000-8000-000000000006
 pinwait() { grep "^$1"$'\t' "$T/pc/spool/asks/.place.wait" 2>/dev/null | cut -f3; }
 G1=9a9a9a9a-0000-4000-8000-000000000001; G2=9b9b9b9b-0000-4000-8000-000000000002
 # the moved cases placed or closed the rows they queued; so do the rows still queued here
 jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
 # lines moved to spl-spawn-queue-dark.tst.sh (SPL-9086); their helper definitions stay:
 D1=9c9c9c9c-0000-4000-8000-000000000001; D2=9d9d9d9d-0000-4000-8000-000000000002
-D3=9e9e9e9e-0000-4000-8000-000000000003; D4=9f9f9f9f-0000-4000-8000-000000000004
-D5=90909090-0000-4000-8000-000000000005; D6=91919191-0000-4000-8000-000000000006
+D3=9e9e9e9e-0000-4000-8000-000000000003
+D5=90909090-0000-4000-8000-000000000005
 dark_row() {  # ID SLUG
   put "$1" c-002@box-desk "dispatch-5143-${1:0:4}" "SPAWN REQUEST $2"
   on pc do_spl_spawn_enqueue ASK_ID="$1" SPAWN_CLASS=bug SPAWN_PLACE="claude:$2" >/dev/null 2>&1
@@ -809,30 +806,23 @@ dark_tick() {  # [env...]: a tick once the 10 min gap has passed
   on pc do_spl_spawn_place SPAWN_PLACE_GAP_MIN=10 SPAWN_PLACE_DARK_RETRY_MIN=0 LAUNCH_DARK_SLUG=dark-pin "$@" 2>&1
 }
 dark_placed() { local i n=0; for i in "$@"; do [[ "$(jq -r .reason <<<"$(hubrow "$i")")" == placed:* ]] && n=$((n + 1)); done; echo "$n"; }
-E0=e0e0e0e0-0000-4000-8000-00000000000; E1=e8e8e8e8-0000-4000-8000-00000000000; E7=e7e7e7e7-0000-4000-8000-00000000000
+E1=e8e8e8e8-0000-4000-8000-00000000000; E7=e7e7e7e7-0000-4000-8000-00000000000
 DF="$T/pc/spool/asks/.place.dark"
 dk_tick() { dark_tick SPAWN_PLACE_DARK_RETRY_MIN=30 "LAUNCH_DARK_SLUG=dk1 dk2 dk3 dk4 dk5" "$@"; }
 dk_clean() { for i in $(qids); do HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$i" --by c-001@box-desk --reason "placed: c-499@box-desk" >/dev/null; done; rm -f "$DF" "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"; : >"$T/send.log"; }
 N1=5f5f5f5f-0000-4000-8000-000000000001; N2=5e5e5e5e-0000-4000-8000-000000000002; N3=5d5d5d5d-0000-4000-8000-000000000003
-O1=5c5c5c5c-0000-4000-8000-000000000001; O2=5b5b5b5b-0000-4000-8000-000000000002; O3=5a5a5a5a-0000-4000-8000-000000000003; O4=59595959-0000-4000-8000-000000000004
-O16=58585858-0000-4000-8000-000000000016
+O1=5c5c5c5c-0000-4000-8000-000000000001
 # the moved cases placed or closed the rows they queued; so do the rows still queued here
 jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
 # lines moved to spl-spawn-queue-ui-swap.tst.sh (SPL-9086); their helper definitions stay:
-U1=b7b7b7b7-0000-4000-8000-000000000001; U2=b8b8b8b8-0000-4000-8000-000000000002
-U3=b9b9b9b9-0000-4000-8000-000000000003; U4=babababa-0000-4000-8000-000000000004
+U1=b7b7b7b7-0000-4000-8000-000000000001
 printf 'env:\n  box:\n    agent_split:\n      mistral_review_allowed: true\n' >"$T/review-on.yaml"
 D1=bcbcbcbc-0000-4000-8000-000000000001; D2=bdbdbdbd-0000-4000-8000-000000000002
 R1=c3c3c3c3-0000-4000-8000-000000000001; R2=c4c4c4c4-0000-4000-8000-000000000002
-R3=c5c5c5c5-0000-4000-8000-000000000003; R4=c6c6c6c6-0000-4000-8000-000000000004
-R5=c7c7c7c7-0000-4000-8000-000000000005
-R6=c8c8c8c8-0000-4000-8000-000000000006; R7=c9c9c9c9-0000-4000-8000-000000000007
-R8=cacacaca-0000-4000-8000-000000000008; R9=cbcbcbcb-0000-4000-8000-000000000009; R10=cccccccc-0000-4000-8000-000000000010
-R11=cdcdcdcd-0000-4000-8000-000000000011; R12=cececece-0000-4000-8000-000000000012; R13=cfcfcfcf-0000-4000-8000-000000000013
+R3=c5c5c5c5-0000-4000-8000-000000000003
 # the moved cases placed or closed the rows they queued; so do the rows still queued here
 jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
 # lines moved to spl-spawn-queue-agy-out.tst.sh (SPL-9086); their helper definitions stay:
-Q1=bbbb0001-0000-4000-8000-000000000001; Q2=bbbb0002-0000-4000-8000-000000000002
 WD13="$T/pc/spool/dispatch/wd"
 AR="$T/pc/spool/dispatch/agent-run.tsv"
 agyout() { on pc 'spl_spawn_place_agy_out' 2>&1; }
@@ -842,7 +832,6 @@ AGH="$T/agyhome13b2b"; mkdir -p "$AGH/.gemini/antigravity-cli/log"
 AGA="$(printf '%s' fixture@example.com | sha256sum | cut -c1-8)"
 agyq() { on pc 'spl_spawn_place_agy_out' SPOOL_AGY_FALLBACK_CNF="${1:-$T/agyfb.yaml}" SPOOL_AGENT_HOME="$AGH" SPOOL_AGY_QUOTA_CMD=false SPOOL_AGY_MODELS_CMD=false 2>&1; }
 quota() { printf 'gemini-weekly\t%s\t%s\ngemini-5h\t0.900000\t-\n3p-weekly\t%s\t2026-12-06T09:30:19Z\n3p-5h\t1.000000\t-\n' "$1" "$2" "${3:-0.000000}" >"$VP/agy-quota.tsv"; echo "$AGA" >"$VP/agy-quota.tsv.account"; }
-RS="$(date -u -d '+3 hours' +%FT%TZ)"
 VP="$T/pc/spool/dispatch/vendor-probe"; mkdir -p "$VP" "$WD13/ctx.3/a-679"
 VP="$T/pc/spool/dispatch/vendor-probe"; mkdir -p "$VP" "$WD13/ctx.1/a-665"
 printf '#!/usr/bin/env bash\ncat -- "$AGYQ_OUT"\n' >"$T/bin/agyq"; chmod +x "$T/bin/agyq"
@@ -866,9 +855,7 @@ load() { printf '{"hub":"ok","load":[{"box":"sat","here":false,"live":true,"busy
 agyr() { on pc 'spl_asks_init; spl_spawn_place_agy_all_out' SPAWN_PLACE_LOAD_CMD="$T/bin/load" LOAD_JSON="$1" 2>&1; }
 NOW=$(date +%s)
 WDB="$T/pc/spool/dispatch/wd/ctx.3/a-860"; mkdir -p "$WDB"
-B1=bbbb0041-0000-4000-8000-000000000041; B2=bbbb0042-0000-4000-8000-000000000042
-RESET13=$(date -u -d "@$(( NOW + 155 * 3600 ))" +%FT%TZ)
-DESK_FULL="BOX box-desk  load5 28.8  cpus 16  180%  full  band 50..85 (box)"
+B1=bbbb0041-0000-4000-8000-000000000041
 agyp() { on pc do_spl_spawn_place SPAWN_PLACE_LOAD_CMD="$T/bin/load" LOAD_JSON="$(load '["a-958","c-394"]')" "$@" 2>&1; }
 B1=bbbb0043-0000-4000-8000-000000000043
 agyc() { on pc do_spl_spawn_place SPAWN_PLACE_LOAD_CMD="$T/bin/load" LOAD_JSON="$(load '["c-394"]')" "$@" 2>&1; }
@@ -1629,7 +1616,7 @@ cron() {
     source "$PROJ_PATH/src/bash/run/spl-spawn-place-install-cron.func.sh"
     do_spl_spawn_place_install_cron'
 }
-H1=71111111-0000-4000-8000-000000000001 H2=72222222-0000-4000-8000-000000000002 H3=73333333-0000-4000-8000-000000000003 H4=74444444-0000-4000-8000-000000000004
+H1=71111111-0000-4000-8000-000000000001 H2=72222222-0000-4000-8000-000000000002 H3=73333333-0000-4000-8000-000000000003
 printf '#!/usr/bin/env bash\nif [ "$1" = aaaaaaaa ]; then echo "{\\"lanes\\":[],\\"topic_archived_at\\":\\"2026-11-01T08:59:43Z\\"}"; else echo "{\\"lanes\\":[]}"; fi\n' >"$T/bin/archived"; chmod +x "$T/bin/archived"
 archq() {  # ASK_ID TOPIC SLUG
   put "$1" c-002@box-desk "$2" "SPAWN REQUEST $3"
@@ -1638,13 +1625,10 @@ archq() {  # ASK_ID TOPIC SLUG
 printf '#!/usr/bin/env bash\necho "flag provided but not defined: -topic"; exit 2\n' >"$T/bin/archived-old"; chmod +x "$T/bin/archived-old"
 printf '#!/usr/bin/env bash\necho "{\\"lanes\\":[{\\"agent\\":\\"c-9\\"}]}"\n' >"$T/bin/archived-older"; chmod +x "$T/bin/archived-older"
 printf '#!/usr/bin/env bash\ncase "$1" in aaaaaaaa*) echo "{\\"lanes\\":[],\\"topic_archived_at\\":\\"2026-11-15T16:22:00Z\\"}";; *) echo "{\\"lanes\\":[]}";; esac\n' >"$T/bin/archived-j"; chmod +x "$T/bin/archived-j"
-J1=56710001-0000-4000-8000-000000000001 J2=56710002-0000-4000-8000-000000000002 J3=56710003-0000-4000-8000-000000000003
-J4=56710004-0000-4000-8000-000000000004 J5=56710005-0000-4000-8000-000000000005 JD=aaaaaaaa-0000-4000-8000-000000005671
 printf '#!/usr/bin/env bash\necho "$1" >>"%s"\nexec "%s" "$1"\n' "$T/archived-j.calls" "$T/bin/archived-j" >"$T/bin/archived-jc"; chmod +x "$T/bin/archived-jc"
-J6=56710006-0000-4000-8000-000000000006 J7=56710007-0000-4000-8000-000000000007
 D1=90390001-0000-4000-8000-000000000001 D2=90390002-0000-4000-8000-000000000002 D3=90390003-0000-4000-8000-000000000003
-D4=90390004-0000-4000-8000-000000000004 D5=90390005-0000-4000-8000-000000000005 D6=90390006-0000-4000-8000-000000000006
-DV5=3c40ab10-1135-5e7b-bb89-a925a9cd25f4 DOK=7c0de153-9039-4000-8000-000000009039 DR5=5d5d5d5d-1135-5e7b-bb89-a925a9cd9039
+D5=90390005-0000-4000-8000-000000000005
+DV5=3c40ab10-1135-5e7b-bb89-a925a9cd25f4
 DH=$'Spec: csi-spl-doc/specs/135-work-process\nEpic: SPL-1\n'"$RL"
 dbrief() { printf '# Lane brief: %s\n\n%s\n%s\n' "$1" "$DH" "$2" >"$T/briefs/$1.md"; }
 dput() { put "$1" c-002@box-desk "$DV5" "SPAWN REQUEST $2"; }  # the ask on the spool task, as c-370's and c-372's
@@ -1668,7 +1652,6 @@ tick40() { on pc do_spl_spawn_place ASKS_ALERT_CMD="$T/bin/alert" LANES='[]' "$@
 alarms() { grep -c 'review seat(s) held' "$T/send.log" 2>/dev/null; }
 posts() { cat "$AS" 2>/dev/null | grep -c 'review seat(s) held'; }
 N40=0
-HOLD_CLASSES='silent box|vendor CLI missing|brief on another box|agy quota|weekly quota|window ceiling|box cordoned|disk|box health|CPU overflow|CI cap|other'
 L1="- ask ${K1:0:8}, N min in line, held by: window ceiling; reviews: SPL-6213 \"R7 reviewer for SPL-6213 (a signalled pre-push run ends INTERRUPTED), grok, code review only\"; seat: claude; author: c-982@box-b"
 L3="- ask ${K3:0:8}, N min in line, held by: window ceiling; reviews: SPL-6214 \"R7 reviewer, no author line\"; seat: claude"
 seatlines() { sed -E 's/^(- ask [0-9a-f]{8}), 3[0-9] min in line/\1, N min in line/' "$AS" 2>/dev/null; }

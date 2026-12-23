@@ -11,50 +11,38 @@ agy_review: a-930
 tags: [spool-hub, agents, queue, automation, open-source]
 draft: true
 ---
-Spool-Hub spúšťa AI agentov 24/7, aby hardvér zostal vyťažený—pod plnou kontrolou koncového používateľa.
+## Najprv zmerajte
 
-**Slučky diskusie** (prompty do 8000 znakov, 11 spúšťačov, hodinové/denné plány, 12 spustení/hod.) a rozptýlená životnosť WebSocket (4–5 min) s oneskorením pripojenia vyrovnávajú záťaž; **Plánované úlohy** majú úložisko a pevné akcie (AI, cron, UI v pláne). Dopyt prevyšuje stroje a kvóty, takže práca čaká—zatiaľ.
+Cieľ: 110 commitov kmeňa/deň (7-dňový priemer).
 
-## 1. 📬 Od príspevku k rozdelenej práci
+| deň UTC | potvrdenia |
+|---|---|
+| 12 – 13 | 35 |
+| 12 – 14 | 53 |
+| 12 – 15 | 84 |
+| 12 – 16 | 74 |
+| 12 – 17 | **145** |
+| 12 – 18 (do 11:16) | 39 |
+| 7 dní / 24 hodín | 555 (**79,3/deň**) / 159 |
 
-**Držiteľ dispečerského prenájmu** preberá príspevky (cieľ 3 min, odložené po 5 min), odpovedá alebo zaradí linku a vedie vlákno. **Orchestrátor** rozhoduje, umiestňuje/rotuje linky, uzatvára prácu a vykonáva obmedzené produkčné kroky. Práca sa krája na **epik**, **git špecifikáciu** a **úlohu na linku** (žiadna bez epiku/špecifikácie; jedna malá úloha/worktree).
+Počítané pomocou `git rev-list --count --since=<start> --until=<end> origin/master` (bez zlúčení): 141/deň (13. – 27. novembra), 63/deň (4. – 16. decembra).
 
-## 2. 🚦 Front, záťaž, kvóty a pracovné priestory
+## Kto dodáva
 
-Požiadavky sa radia podľa **(1) priority diskusie (`1`–`5`, predvolene `3`)**, **(2) triedy** (`ci`, `urgent`/`bypass`, `refactor`, `bug`, `feature`) a **(3) času v rade**.
+**Dráha** (jedna úloha: zostaviť, otestovať, pristátie, výjazd), **Dispečer** (odpovede/rady), **Orchestrátor** (umiestňuje/uzatvára), **Recenzent** (iný dodávateľ; ak NEUSPEŠÍ, nie je možné pristáť).
 
-Linky štartujú na zdravých strojoch pod **cieľovou záťažou jadier** (CI-vyťažené berú menej), **40 okien agentov**, **dynamickým denným rozdelením záťaže na pracovný priestor** a **týždennými kvótami** (90% predvolene; 95% grok/kontrola; záložný po **2 neúspešných pokusoch**). Pomocníci dedia prioritu rodiča (`3,2,1,0,0`); prednosť P1 je špecifikovaná, nezapojená.
+## Spomalenie, zamrznutie, návrat
 
-## 3. 🌙 Nočný refaktoring, rýchle denné funkcie
+Paralelné moduly bojovali o sloty brán a zahodili staré šeky; serializácia to opravila a potom zaradila schránky do frontu. 17. decembra funkcia „PRIO-01 first“ zablokovala nižšie priority a zmrazila 50 z 53 položiek v fronte.
 
-Refaktoring a opravy chýb bežia nepretržite, pričom refaktoring prebieha v noci, aby denný hardvér rýchlo staval, overoval a nasadzoval funkcie. 24h pásma: **20–30% refaktoring, 20–30% chyby, 40–100% funkcie**; cez deň (07:00–20:00 `Europe/Berlin`): **10–20%/15–20%/60%+** plus pracovnodňová pauza (08:00–20:00); v noci (20:00–07:00): **40–60% refaktoring, 30–40% chyby**.
+Jedna transakcia zvýšila otvorené priority o +1 (5 zostala na 5), čím uvoľnila prioritu 1; `do_spl_unstuck_the_queue` (SPL-8403) to automatizuje. Boxy teraz pristávajú postupne, vyžadujú voľné CPU/RAM a rebase každých 5 minút – 17. decembra dosiahne 145 commitov. Veľké zmeny (> 300 riadkov alebo P1) rozdelia kontrolu kódu a testy ( `SPL-8408` ). **Monitorovanie → Dráhy** zobrazuje front.
 
-## 4. 🎛️ Pozastaviť, diss a archivovať
+## Rekurzívne sebazdokonaľovanie
 
-**Pozastaviť** zastaví odpovede, podrží čakajúce požiadavky, uloží rozpracovanú prácu, nastaví úlohy `onhold` a uvoľní linky do **Pokračovať**; `diss` ruší úlohy; **Archivovať** označí otvorené `diss`, uvoľňujúc linky. Produkcia čaká na ľudské GO.
+Rekurzívne sebazdokonaľovanie znamená, že systém vylepšuje proces, ktorý ho vylepšuje: agenti menia kód flotily, výzvy, pravidlá, brány a postup kontroly, takže neskoršie zmeny sa prejavia rýchlejšie a bezpečnejšie.
 
-## 5. 👀 Riadenie z Liniek
+Merané na `origin/master` o `2026-12-23T08:33Z` počas 7 dní ( `2026-12-16` až `2026-12-23` , `git rev-list --no-merges --count` ): **499 zo 782** commitov (**63,8 %**) zmenilo strojový park ( `csi-spl-orc/` , `.github/workflows/` , `csi-spl-iac/src/bash/run/check-pre-push*` ), oproti **151** (**19,3 %**) pre kód produktu ( `csi-spl-api/` , `csi-spl-wui/` , `csi-spl-rdb/` ). Uzavreté slučky: `db0386e3fb` preskočí opätovné načítanie, keď medziľahlé commity nezdieľajú žiadnu cestu; `1f30f2044a` drží jeden slot hradla naprieč súčiastkami; `76124c21a7` preskočí e2e prehliadača, keď sú vstupy WUI nedotknuté. Výstup sa obnovil zo 63/deň (4. – 16. decembra) na 145 17. decembra a na 111,7/deň v období od 16. do 23. decembra.
 
-**Monitorovanie → Linky** (`Stav = V poradí`) zobrazuje **Diskusia**, **Úlohy**, **`poz.`** (`n/total`) a **prioritu `1`–`5`** (podľa priority, `poz.`). Uloženie okamžite znova načíta front (`"Priorita 2 uložená; front sa číta znova"`). Bez priority rozhoduje AI—zapĺňa kontextové okná orchestrátora/dispečera a spaľuje tokeny bez výsledku.
+Limit: systém si nevyberá svoje ciele; vlastník určuje smer a schvaľuje ich.
 
-## 6. ⏳ Dobre zorganizovaný stroj času
-
-Spool-Hub sa mení na dobre zorganizovaný stroj času: zapíšte všetko, čo chcete, potom sledujte a triedte diskusie a úlohy na riadenie doručenia—podľa osobného motta:
-
-01. snívať
-02. vedieť, čo chceš
-03. naozaj to chcieť
-04. zaviazať sa, investovať čas a peniaze
-05. vedieť, ako na to
-06. dokázať to urobiť
-07. naozaj to urobiť
-08. neľutovať, že si to urobil
-09. ísť ďalej
-
-## 🎯 Záver
-
-Vy máte kontrolu—AI sa postará o detaily.
-
-Spool Hub je open source (GNU AGPL v3): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl).
-
-operated by [Csitea Oy AB](https://csitea.net)
+Spool Hub je open source (GNU AGPL v3): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl ](https://github.com/csitea/csi-spl) , prevádzkovaný spoločnosťou [Csitea Oy AB ](https://csitea.net) .

@@ -11,50 +11,38 @@ agy_review: a-930
 tags: [spool-hub, agents, queue, automation, open-source]
 draft: true
 ---
-Spool-Hub käitab tehisaru agente 24/7, et riistvara püsiks töös — lõppkasutaja täieliku kontrolli all.
+## Mõõda kõigepealt
 
-Aktiivsed **Arutelu tsüklid** (8000 tähemärgi päringud, 11 päästikut, tunni-/päevagraafikud, 12 käivitust/tunnis) ja hajutatud WebSocket-ühenduste kestused (4–5 min) koos taasühendamise ooteaegadega tasakaalustavad koormust; **Ajastatud ülesannetel** on salvestus ja fikseeritud toimingud valmis (tehisaru käivitused, cron ja kasutajaliides plaanis). Nõudlus ületab masinad ja kvoodid, seega läheb töö järjekorda — praegu.
+Eesmärk: 110 trunk commit'i päevas (7-päevane keskmine).
 
-## 1. 📬 Postitusest tükeldatud tööni
+| UTC päev | teeb muudatusi |
+|---|---|
+| 12–13 | 35 |
+| 12–14 | 53 |
+| 12–15 | 84 |
+| 12–16 | 74 |
+| 12–17 | **145** |
+| 12–18 (kuni 11:16) | 39 |
+| 7p / 24h | 555 (**79,3 päevas**) / 159 |
 
-**Jaotusrendi hoidja** võtab postitused vastu (3 min siht, viivitusega 5 min järel), vastab või paneb raja järjekorda ning juhib lõime. **Orkestreerija** otsustab, paigutab/roteerib radu, sulgeb töö ja teeb piiratud tootmissammud. Töö jagatakse **eeposeks**, **git-spetsifikatsiooniks** ja **üheks probleemiks raja kohta** (mitte ühtegi ilma eepose ja spetsifikatsioonita; üks väike ülesanne/worktree).
+Loendatud käsuga `git rev-list --count --since=<start> --until=<end> origin/master` (ilma liitmisteta): 141/päevas (13.-27. november), 63/päevas (4.-16. detsember).
 
-## 2. 🚦 Järjekord, koormus, kvoodid ja tööruumid
+## Kes toimetab kohale
 
-Päringud järjestatakse **(1) arutelu prioriteedi (`1`–`5`, vaikeväärtus `3`)**, **(2) klassi** (`ci`, `urgent`/`bypass`, `refactor`, `bug`, `feature`) ja **(3) ooteaja** järgi.
+**Rajal** (üks ülesanne: ehitamine, testimine, maandumine, väljumine), **Dispetšer** (vastab/järjekorrad), **Orkestreerija** (paigutab/sulgeb), **Retsensent** (teine tarnija; kui pole LÄBI, siis pole ka maandumist).
 
-Rajad käivituvad tervetel masinatel **tuumakoormuse sihi** (CI-koormatud masinad võtavad vähem), **40 agendiakna**, **tööruumipõhise dünaamilise igapäevase koormusjaotuse** ja **nädalaste pakkujakvootide** piires (90% vaikeväärtus; 95% grok/ülevaatus; varuvariant pärast **2 ebaõnnestunud katset**). Abilised järgivad vanema prioriteeti (`3,2,1,0,0`); P1 eeliskäik on kirjeldatud, kuid veel ühendamata.
+## Aeglustumine, tardumine, tagasitulek
 
-## 3. 🌙 Öine refaktoreerimine, kiired päevased funktsioonid
+Paralleelmaandurid võitlesid väravapesade pärast ja tühistasid aegunud kontrolle; serialiseerimine parandas selle ja pani seejärel kastid järjekorda. 17. detsembril blokeeris "PRIO-01 first" madalama prioriteediga üksused, külmutades 50 järjekorras olnud üksusest.
 
-Refaktoreerimine ja veaparandus käivad pidevalt, kusjuures refaktoreerimine toimub öösel, et päevane riistvara ehitaks, kontrolliks ja avaldaks funktsioone kiiresti. Ööpäevased vahemikud: **20–30% refaktoreerimine, 20–30% vead, 40–100% funktsioonid**; päeval (07:00–20:00 `Europe/Berlin`): **10–20% / 15–20% / 60%+** pluss tööpäevane refaktoreerimispaus (08:00–20:00); öösel (20:00–07:00): **40–60% refaktoreerimine, 30–40% vead**.
+Üks tehing tõstis avatud prioriteedid +1 võrra (hoides 5 5-l), vabastades prioriteedi 1; `do_spl_unstuck_the_queue` (SPL-8403) automatiseerib selle. Kastid maanduvad nüüd kordamööda, vajavad vaba protsessori/mälu ja muudavad järjekorda iga 5 minuti järel – 17. detsembril saavutati 145 commit. Suured muudatused (>300 rida või P1) jagavad koodi ülevaatuse ja testid ( `SPL-8408` ). **Jälgimine → Read** näitab järjekorda.
 
-## 4. 🎛️ Peata, diss ja arhiveerimine
+## Rekursiivne enesetäiendamine
 
-**Peata** peatab vastused, hoiab järjekorras päringuid, salvestab poolelioleva töö, märgib probleemid `onhold` ja vabastab rajad kuni **Jätka** käskluseni; `diss` loobub probleemidest; **Arhiveeri** märgib avatud probleemid `diss`, vabastades rajad. Tootmisjuurutused ootavad inimese GO-d.
+Rekursiivne enesetäiendamine tähendab, et süsteem täiustab seda täiustavat protsessi: agendid muudavad laevastiku koodi, juhiseid, reegleid, väravaid ja ülevaatusvoogu, et hilisemad muudatused maanduksid kiiremini ja turvalisemalt.
 
-## 5. 👀 Juhtimine vaatest Rajad
+Mõõdetud `origin/master` peal kell `2026-12-23T08:33Z` 7 päeva jooksul ( `2026-12-16` kuni `2026-12-23` , `git rev-list --no-merges --count` ): **499 782-st** commit'ist (**63,8%**) muutis masinaparki ( `csi-spl-orc/` , `.github/workflows/` , `csi-spl-iac/src/bash/run/check-pre-push*` ), vs **151** (**19,3%**) tootekoodi ( `csi-spl-api/` , `csi-spl-wui/` , `csi-spl-rdb/` ) puhul. Suletud tsüklid: `db0386e3fb` jätab taasaktiveerimise vahele, kui sekkuvad commit'id ei jaga teed; `1f30f2044a` omab ühte väravapesa osade vahel; `76124c21a7` jätab brauseri e2e vahele, kui WUI sisendeid ei puudutata. Väljund taastus 63-lt päevas (4.–16. detsember) 145-ni 17. detsembril ja 111,7-ni päevas ajavahemikus 16.–23. detsember.
 
-**Seire → Rajad** (`Olek = Järjekorras`) näitab veerge **Arutelu**, **Probleemid**, **`koht`** (`n/total`) ja **prioriteet `1`–`5`** (järjestatud prioriteedi, `koht` järgi). Salvestamine loeb järjekorra kohe uuesti (`"Prioriteet 2 salvestatud; järjekord loetakse uuesti"`). Ilma prioriteedita otsustab tehisaru — täites orkestreerija/jaotaja kontekstiaknad ja põletades tokeneid tühja.
+Piirang: süsteem ei vali oma eesmärke; omanik määrab suuna ja kiidab need heaks.
 
-## 6. ⏳ Hästi korraldatud ajamasin
-
-Spool-Hub muutub hästi korraldatud ajamasinaks: pane kirja kõik, mida soovid, jälgi ja sorteeri arutelusid ning probleeme oma soovide elluviimiseks — juhindudes isiklikust motost:
-
-01. unista
-02. tea, mida tahad
-03. taha seda päriselt
-04. pühendu, investeeri aega ja raha
-05. tea, kuidas seda teha
-06. oska seda teha
-07. tee see päriselt ära
-08. ära kahetse tehtut
-09. liigu edasi
-
-## 🎯 Kokkuvõte
-
-Kontroll jääb sinule — tehisaru hoolitseb detailide eest.
-
-Spool Hub on avatud lähtekoodiga (GNU AGPL v3): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl).
-
-operated by [Csitea Oy AB](https://csitea.net)
+Spool Hub on avatud lähtekoodiga (GNU AGPL v3): [github.com/csitea/csi-spl ](https://github.com/csitea/csi-spl) , mida haldab [Csitea Oy AB ](https://csitea.net) .

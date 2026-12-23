@@ -11,50 +11,38 @@ agy_review: a-930
 tags: [spool-hub, agents, queue, automation, open-source]
 draft: true
 ---
-Spool-Hub donanımı sürekli verimli tutmak için yapay zekâ ajanlarını 7/24 çalıştırır—son kullanıcı tam kontrolde kalarak.
+## Önce ölçüm yapın
 
-Canlı **Tartışma döngüleri** (8.000 karakterlik istemler, 11 tetikleyici, saatlik/günlük planlar, saatte 12 çalışma) ve geri çekilmeli, titreşimli WebSocket süreleri (4–5 dk) talebi dengeler; **Zamanlanmış görevler** için depo ve sabit eylemler hazır (yapay zekâ, cron, arayüz planlanıyor). Talep sınırlı makineleri ve kotaları aştığından işler kuyruğa girer—şimdilik.
+Hedef: Günde 110 ana dal commit'i (7 günlük ortalama).
 
-## 1. 📬 Gönderiden bölünmüş işe
+| UTC günü | taahhütler |
+|---|---|
+| 12-13 | 35 |
+| 12-14 | 53 |
+| 12-15 | 84 |
+| 12-16 | 74 |
+| 12-17 | **145** |
+| 12-18 (11:16'ya kadar) | 39 |
+| 7 gün / 24 saat | 555 (**79,3/gün**) / 159 |
 
-**Dağıtım kiralaması sahibi** gönderileri üstlenir (3 dk hedef, 5 dk sonra ertelenmiş alım), yanıtlar veya bir hattı kuyruğa alır ve konuyu yönetir. **Orkestratör** karar verir, hatları yerleştirir/döndürür, işleri kapatır ve kısıtlı üretim adımlarını yürütür. İş bir **epik**, **git spesifikasyonu** ve **hat başına bir konu** olarak bölünür (epik/spesifikasyon olmadan konu açılmaz; tek küçük görev/worktree).
+`git rev-list --count --since=<start> --until=<end> origin/master` komutuyla sayıldı (birleştirme yok): 141/gün (13-27 Kasım), 63/gün (4-16 Aralık).
 
-## 2. 🚦 Kuyruk, yük, kotalar ve çalışma alanları
+## Kim teslim ediyor
 
-İstekler **(1) tartışma önceliği (`1`–`5`, varsayılan `3`)**, **(2) sınıf** (`ci`, `urgent`/`bypass`, `refactor`, `bug`, `feature`) ve **(3) bekleme süresi** ile sıralanır.
+**Lane** (tek görev: inşa et, test et, iniş yap, çıkış yap), **Dispatcher** (cevaplar/sıraya alır), **Orchestrator** (yerleştirir/kapatır), **Reviewer** (diğer tedarikçi; PASS yoksa iniş yok).
 
-Hatlar, **çekirdek yük hedefi** (CI yoğun makineler daha az alır), **40 ajan penceresi**, **çalışma alanı başına günlük dinamik yük dağıtımı** ve **haftalık sağlayıcı kotaları** (varsayılan %90; grok/inceleme %95; **2 başarısız deneme** sonrası yedek) altında sağlıklı makinelerde başlar. Yardımcılar üst önceliği izler (`3,2,1,0,0`); P1 öncelikli kesme tanımlandı, henüz bağlanmadı.
+Yavaşla, don, geri dön
 
-## 3. 🌙 Gece yeniden düzenleme, gündüz hızlı özellikler
+Paralel iniş yapan araçlar geçit yuvaları için mücadele etti ve eski kontrolleri attı; seri numaralandırma bunu düzeltti, ardından kutuları sıraya aldı. 17 Aralık'ta "PRIO-01 first" daha düşük öncelikli işlemleri bloke ederek sıraya alınmış 53 öğeden 50'sini dondurdu.
 
-Yeniden düzenleme ve hata giderme sürekli sürer; gündüz donanımının özellikleri hızla geliştirip doğrulayıp yayınlaması için yeniden düzenleme gece çalışır. 24 saatlik bantlar: **%20–30 yeniden düzenleme, %20–30 hata, %40–100 özellik**; gündüz (07:00–20:00 `Europe/Berlin`): **%10–20/%15–20/%60+** artı hafta içi yeniden düzenleme duraklatması (08:00–20:00); gece (20:00–07:00): **%40–60 yeniden düzenleme, %30–40 hata**.
+Bir işlem, açık öncelikleri +1 artırdı (5'i 5'te tutarak), öncelik 1'i serbest bıraktı; `do_spl_unstuck_the_queue` (SPL-8403) bunu otomatikleştiriyor. Kutular artık sırayla geliyor, boş CPU/RAM gerektiriyor ve her 5 dakikada bir yeniden temel alıyor - 17 Aralık'ta 145 commit'e ulaşıldı. Büyük değişiklikler (>300 satır veya P1) kod incelemesini ve testleri bölecek ( `SPL-8408` ). **İzleme → Şeritler** kuyruğu gösteriyor.
 
-## 4. 🎛️ Duraklat, diss ve arşivle
+## Özyinelemeli özgelişim
 
-**Duraklat** yanıtları durdurur, kuyruktaki istekleri tutar, tamamlanmamış işi kaydeder, konuları `onhold` yapar ve **Sürdür** gelene dek hatları boşaltır; `diss` konuları iptal eder; **Arşivle** açık konuları `diss` işaretleyip hatları boşaltır. Üretim dağıtımları insan GO onayı bekler.
+Özyinelemeli kendi kendini geliştirme, bir sistemin kendisini geliştiren süreci iyileştirmesi anlamına gelir: ajanlar, filonun kodunu, uyarılarını, kurallarını, geçitlerini ve inceleme akışını değiştirir, böylece daha sonraki değişiklikler daha hızlı ve güvenli bir şekilde uygulanır.
 
-## 5. 👀 Hatlar sekmesinden yönlendirme
+`origin/master` üzerinde `2026-12-23T08:33Z` tarihinde 7 gün boyunca ( `2026-12-16` - `2026-12-23` , `git rev-list --no-merges --count` ) yapılan ölçümlere göre: **782 commit'ten 499'u (%63,8) filo makinelerinde ( `csi-spl-orc/` , `.github/workflows/` , `csi-spl-iac/src/bash/run/check-pre-push*` ) değişiklik yaparken, ürün kodunda ( `csi-spl-api/` , `csi-spl-wui/`, `csi-spl-wui/` `csi-spl-rdb/` ) 151 (%19,3) değişiklik yapılmıştır. Kapalı döngüler: `db0386e3fb` araya giren commit'ler aynı yolu paylaşmadığında yeniden kapılamayı atlar; `1f30f2044a` parçalar arasında bir kapı yuvasını tutar; `76124c21a7` WUI girişlerine dokunulmadığında tarayıcı uçtan uca şifrelemeyi atlar. Çıktı, 4-16 Aralık tarihleri arasında günde 63'ten 17 Aralık'ta 145'e ve 16-23 Aralık tarihleri arasında günde 111,7'ye yükseldi.
 
-**İzleme → Hatlar** (`Durum = Kuyrukta`) **Tartışma**, **Konular**, **`sıra`** (`n/total`) ve **`1`–`5` öncelik** gösterir (öncelik ve `sıra` ile sıralı). Kaydetmek kuyruğu anında yeniden okur (`"Öncelik 2 kaydedildi; kuyruk yeniden okunuyor"`). Öncelik olmazsa yapay zekâ karar verir—orkestratör/dağıtıcı bağlam pencerelerini doldurup sonuç almadan token yakar.
+Sınırlama: Sistem hedeflerini kendisi seçmez; sahibi yönü belirler ve onaylar.
 
-## 6. ⏳ İyi düzenlenmiş bir zaman makinesi
-
-Spool-Hub iyi düzenlenmiş bir zaman makinesine dönüşür: istediğiniz her şeyi yazın, sonra isteklerinizin teslimini yönetmek için tartışmaları ve konuları izleyip önceliklendirin—kişisel bir ilkeyle:
-
-01. hayal kurmak
-02. ne istediğini bilmek
-03. bunu gerçekten istemek
-04. kendini adamak, zaman ve para yatırmak
-05. nasıl yapılacağını bilmek
-06. bunu yapabilmek
-07. gerçekten yapmak
-08. yaptığından pişman olmamak
-09. yoluna devam etmek
-
-## 🎯 Sonuç
-
-Kontrol sizde kalır—ayrıntıları yapay zekâ halleder.
-
-Spool Hub açık kaynaklıdır (GNU AGPL v3): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl).
-
-operated by [Csitea Oy AB](https://csitea.net)
+Spool Hub, [Csitea Oy AB ](https://csitea.net) tarafından işletilen açık kaynaklı (GNU AGPL v3) bir yazılımdır: [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl ](https://github.com/csitea/csi-spl) .

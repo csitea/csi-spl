@@ -11,50 +11,38 @@ agy_review: a-930
 tags: [spool-hub, agents, queue, automation, open-source]
 draft: true
 ---
-Spool-Hub darbina MI aģentus 24/7, lai aparatūra būtu noslogota — galalietotāja pilnā kontrolē.
+## Vispirms izmēriet
 
-Aktīvie **Diskusijas cikli** (8 000 rakstzīmju uzvednes, 11 trigeri, stundu/dienu grafiki, 12 palaišanas/stundā) un izkliedēti WebSocket ilgumi (4–5 min) ar pieaugošām pārslēgšanās pauzēm līdzsvaro pieprasījumu; **Plānotajiem uzdevumiem** glabātuve un fiksētās darbības jau ir gatavas (MI palaišanas, cron un saskarne plānā). Pieprasījums pārsniedz resursus un kvotas, tāpēc darbi stājas rindā — pagaidām.
+Mērķis: 110 maģistrālās līnijas izmaiņas/dienā (7 dienu vidējais rādītājs).
 
-## 1. 📬 No ziņas līdz sadalītam darbam
+| UTC diena | izdarīts |
+|---|---|
+| 12.–13. | 35.
+| 12.–14. | 53.
+| 12–15 | 84 |
+| 12–16 | 74 |
+| 12.–17. lpp. | **145** |
+| 12–18 (līdz 11:16) | 39 |
+| 7d / 24h | 555 (**79,3/dienā**) / 159 |
 
-**Sadales nomas turētājs** pārņem ziņas (3 min mērķis, atliktā pārņemšana pēc 5 min), atbild vai ieliek līniju rindā un vada pavedienu. **Orķestrators** lemj, izvieto/rotē līnijas, slēdz darbus un veic ierobežotus produkcijas soļus. Darbs dalās **epikā**, **git specifikācijā** un **vienā problēmā katrai līnijai** (nevienas bez epika un specifikācijas; viens mazs uzdevums/worktree).
+Saskaitīts, izmantojot `git rev-list --count --since=<start> --until=<end> origin/master` (bez apvienošanas): 141/dienā (13.–27. novembris), 63/dienā (4.–16. decembris).
 
-## 2. 🚦 Rinda, slodze, kvotas un darbvietas
+## Kas piegādā
 
-Pieprasījumi kārtojas pēc **(1) diskusijas prioritātes (`1`–`5`, noklusējums `3`)**, **(2) klases** (`ci`, `urgent`/`bypass`, `refactor`, `bug`, `feature`) un **(3) gaidīšanas laika**.
+**Josla** (viens uzdevums: būvniecība, testēšana, nosēšanās, iziešana), **Dispečers** (atbildes/rindas), **Orkestrētājs** (novieto/noslēdz), **Recenzents** (cits piegādātājs; bez PASS, bez nosēšanās).
 
-Līnijas startē veselos datoros zem **kodolu slodzes mērķa** (ar CI aizņemtie ņem mazāk), **40 aģentu logiem**, **dinamiskas ikdienas slodzes sadales pa darbvietām** un **nedēļas piegādātāju kvotām** (90% noklusējums; 95% grok/pārskats; rezerve pēc **2 neveiksmīgiem mēģinājumiem**). Palīgi seko vecāka prioritātei (`3,2,1,0,0`); P1 priekšroka ir aprakstīta, bet vēl nav pieslēgta.
+## Palēnināšanās, iesaldēšana, atgriešanās
 
-## 3. 🌙 Nakts refaktorēšana, ātras dienas funkcijas
+Paralēlās nolaišanās moduļi cīnījās par vārtu vietām un atmeta novecojušas pārbaudes; serializācija to novērsa, pēc tam ievietojot rindā lodziņus. 17. decembrī "PRIO-01 first" bloķēja zemākas prioritātes, iesaldējot 50 no 53 rindā ievietotajiem vienumiem.
 
-Refaktorēšana un kļūdu labošana notiek nepārtraukti, refaktorēšanu atstājot naktij, lai dienas aparatūra ātri būvētu, pārbaudītu un piegādātu funkcijas. 24h joslas: **20–30% refaktorēšana, 20–30% kļūdas, 40–100% funkcijas**; dienā (07:00–20:00 `Europe/Berlin`): **10–20% / 15–20% / 60%+** plus darbdienu refaktorēšanas pauze (08:00–20:00); naktī (20:00–07:00): **40–60% refaktorēšana, 30–40% kļūdas**.
+Viena transakcija palielināja atvērtās prioritātes līdz +1 (saglabājot 5 pie 5), atbrīvojot prioritāti 1; `do_spl_unstuck_the_queue` (SPL-8403) to automatizē. Tagad lodziņi tiek parādīti pēc kārtas, tiem nepieciešams brīvs CPU/RAM un tie tiek mainīti ik pēc 5 minūtēm — 17. decembrī sasniedzot 145 grozījumus. Lielas izmaiņas (>300 rindas vai P1) sadalīs koda pārskatīšanu un testēšanu ( `SPL-8408` ). **Uzraudzība → Joslas** parāda rindu.
 
-## 4. 🎛️ Apturēt, diss un arhivēt
+## Rekursīva pašpilnveidošanās
 
-**Apturēt** aptur atbildes, aiztur rindas pieprasījumus, saglabā nepabeigtu darbu, atzīmē problēmas `onhold` un atbrīvo līnijas līdz **Atsākt**; `diss` atmet problēmas; **Arhivēt** atzīmē atvērtās problēmas `diss`, atbrīvojot līnijas. Produkcijas izvietošana gaida cilvēka GO.
+Rekursīva pašpilnveidošanās nozīmē, ka sistēma uzlabo procesu, kas to uzlabo: aģenti maina flotes kodu, uzvednes, noteikumus, vārtus un pārskatīšanas plūsmu, lai vēlāk izmaiņas nolaistos ātrāk un drošāk.
 
-## 5. 👀 Vadība no Līnijām
+Mērīts `origin/master` datnē plkst `2026-12-23T08:33Z` 7 dienu laikā ( `2026-12-16` līdz `2026-12-23` , `git rev-list --no-merges --count` ): **499 no 782** izmaiņām (**63,8%**) mainīja flotes mehānismu ( `csi-spl-orc/` , `.github/workflows/` , `csi-spl-iac/src/bash/run/check-pre-push*` ), salīdzinot ar **151** (**19,3%**) produkta kodam ( `csi-spl-api/` , `csi-spl-wui/` , `csi-spl-rdb/` ). Slēgtas cilpas: `db0386e3fb` izlaiž atkārtotu vārtēšanu, ja iejaukšanās rezultātā tiek veiktas izmaiņas, kurām nav kopīga ceļa; `1f30f2044a` satur vienu vārtu slotu pāri daļām; `76124c21a7` izlaiž pārlūkprogrammas e2e, ja WUI ievades netiek izmantotas. Izvades rādītāji atjaunoti no 63/dienā (4.–16. decembris) līdz 145/dienā 17. decembrī un 111,7/dienā laikā no 16. līdz 23. decembrim.
 
-**Pārraudzība → Līnijas** (`Stāvoklis = Rindā`) rāda **Diskusija**, **Problēmas**, **`vieta`** (`n/total`) un **prioritāti `1`–`5`** (kārtots pēc prioritātes, `vieta`). Saglabāšana uzreiz pārlasa rindu (`"Prioritāte 2 saglabāta; rinda tiek nolasīta vēlreiz"`). Bez prioritātes lemj MI — piepildot orķestratora/dispečera konteksta logus un dedzinot žetonus bez rezultāta.
+Robeža: sistēma neizvēlas savus mērķus; īpašnieks nosaka virzienu un apstiprina tos.
 
-## 6. ⏳ Labi sakārtota laika mašīna
-
-Spool-Hub kļūst par labi sakārtotu laika mašīnu: pierakstiet visu, ko vēlaties, tad uzraugiet un šķirojiet diskusijas un problēmas, lai vadītu vēlmju īstenošanu — pēc personīgā moto:
-
-01. sapņot
-02. zināt, ko vēlies
-03. patiesi to vēlēties
-04. apņemties, ieguldīt laiku un naudu
-05. zināt, kā to izdarīt
-06. prast to izdarīt
-07. tiešām to izdarīt
-08. nenožēlot izdarīto
-09. doties tālāk
-
-## 🎯 Secinājums
-
-Kontrole paliek jūsu rokās — MI parūpējas par detaļām.
-
-Spool Hub ir atvērtā koda (GNU AGPL v3): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl).
-
-operated by [Csitea Oy AB](https://csitea.net)
+Spool Hub ir atvērtā koda programmatūra (GNU AGPL v3): [github.com/csitea/csi-spl ](https://github.com/csitea/csi-spl) , ko pārvalda [Csitea Oy AB ](https://csitea.net) .

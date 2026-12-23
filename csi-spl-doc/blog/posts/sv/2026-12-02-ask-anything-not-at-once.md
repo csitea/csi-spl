@@ -11,50 +11,38 @@ agy_review: a-930
 tags: [spool-hub, agents, queue, automation, open-source]
 draft: true
 ---
-Spool-Hub kör AI-agenter 24/7 så hårdvaran hålls igång — med slutanvändaren i full kontroll.
+## Mät först
 
-Aktiva **Diskussionsslingor** (prompter på 8 000 tecken, 11 utlösare, tim-/dagscheman, 12 körningar/timme) och slumpade WebSocket-livstider (4–5 min) med återanslutningsfördröjning jämnar ut trycket; **Schemalagda uppgifter** har lagring och fasta åtgärder klara (AI-körningar, cron och gränssnitt planeras). Efterfrågan överstiger maskiner och kvoter, så arbete köar — än så länge.
+Mål: 110 trunk-commits/dag (7-dagarssnitt).
 
-## 1. 📬 Från inlägg till uppdelat arbete
+| UTC-dag | åtaganden |
+|---|---|
+| 12-13 | 35 |
+| 12-14 | 53 |
+| 12-15 | 84 |
+| 12-16 | 74 |
+| 12-17 | **145** |
+| 12-18 (till 11:16) | 39 |
+| 7d / 24h | 555 (**79,3/dag**) / 159 |
 
-**Innehavaren av fördelningshyran** tar inlägg (3-min mål, fördröjt efter 5 min), svarar eller köar en bana och äger tråden. **Orkestreraren** beslutar, placerar/roterar banor, stänger arbete och kör begränsade produktionssteg. Arbetet delas i en **epik**, **git-spec** och **ett ärende per bana** (inget utan epik och spec; en liten uppgift/worktree).
+Räknat via `git rev-list --count --since=<start> --until=<end> origin/master` (inga sammanslagningar): 141/dag (13-27 nov), 63/dag (4-16 dec).
 
-## 2. 🚦 Kö, belastning, kvoter och arbetsytor
+## Vem levererar
 
-Förfrågningar köar efter **(1) diskussionsprioritet (`1`–`5`, standard `3`)**, **(2) klass** (`ci`, `urgent`/`bypass`, `refactor`, `bug`, `feature`) och **(3) kötid**.
+**Körfält** (en uppgift: bygga, testa, markera, avsluta), **Dispatcher** (svar/köer), **Orkestrator** (platser/stänger), **Granskare** (annan leverantör; inget GODKÄNT, ingen mark).
 
-Banor startar på friska maskiner under **kärnbelastningsmålet** (CI-belastade tar färre), **40 agentfönster**, **dynamisk daglig lastfördelning per arbetsyta** och **veckovisa leverantörskvoter** (90% standard; 95% grok/granskning; reserv efter **2 misslyckade försök**). Hjälpare följer förälderns prioritet (`3,2,1,0,0`); P1-företräde är specificerat, ännu ej inkopplat.
+## Avmattning, frysning, comeback
 
-## 3. 🌙 Nattlig refaktorering, snabba funktioner på dagen
+Parallella landare kämpade om grindplatser och kasserade inaktuella kontroller; serialisering fixade det och köade sedan lådor. Den 17 december blockerade "PRIO-01 först" lägre prioriteter och fryste 50 av 53 objekt i kö.
 
-Refaktorering och buggfixar rullar ständigt, men refaktorering körs nattetid så dagtidens hårdvara bygger, verifierar och skeppar funktioner snabbt. Dygnsband: **20–30% refaktorering, 20–30% buggar, 40–100% funktioner**; dagtid (07:00–20:00 `Europe/Berlin`): **10–20% / 15–20% / 60%+** plus vardagspaus för refaktorering (08:00–20:00); natt (20:00–07:00): **40–60% refaktorering, 30–40% buggar**.
+En transaktion höjde öppna prioriteter till +1 (5 behölls vid 5), vilket frigjorde prioritet 1; `do_spl_unstuck_the_queue` (SPL-8403) automatiserar detta. Boxar landar nu i tur och ordning, kräver ledig CPU/RAM och rebaserar var 5:e minut — och når 145 commits den 17 december. Stora förändringar (>300 rader eller P1) kommer att dela upp kodgranskning och tester ( `SPL-8408` ). **Övervakning → Banor** visar kön.
 
-## 4. 🎛️ Pausa, diss och arkivera
+## Rekursiv självförbättring
 
-**Pausa** stoppar svar, håller köade förfrågningar, sparar pågående ändringar, sätter ärenden till `onhold` och frigör banor till **Återuppta**; `diss` avfärdar ärenden; **Arkivera** märker öppna ärenden `diss` och frigör banor. Produktionssläpp väntar på mänskligt GO.
+Rekursiv självförbättring innebär att ett system förbättrar processen som förbättrar det: agenter ändrar flottans kod, uppmaningar, regler, grindar och granskningsflöde så att senare ändringar sker snabbare och säkrare.
 
-## 5. 👀 Styrning från Banor
+Mätt på `origin/master` kl. `2026-12-23T08:33Z` över 7 dagar ( `2026-12-16` till `2026-12-23` , `git rev-list --no-merges --count` ): **499 av 782** commits (**63,8%**) ändrade maskinparkens maskineri ( `csi-spl-orc/` , `.github/workflows/` , `csi-spl-iac/src/bash/run/check-pre-push*` ), jämfört med **151** (**19,3%**) för produktkod ( `csi-spl-api/` , `csi-spl-wui/` , `csi-spl-rdb/` ). Slutna loopar: `db0386e3fb` hoppar över omregistrering när mellanliggande commits inte delar någon sökväg; `1f30f2044a` har en grindplats över olika delar; `76124c21a7` hoppar över webbläsarens e2e när WUI-indata inte påverkas. Utdata återhämtade sig från 63/dag (4-16 december) till 145 den 17 december och 111,7/dag under 16-23 december.
 
-**Övervakning → Banor** (`Status = I kö`) visar **Diskussion**, **Ärenden**, **`plats`** (`n/total`) och **prioritet `1`–`5`** (sorterat på prioritet, `plats`). Sparande läser om kön direkt (`"Prioritet 2 sparad; kön läses igen"`). Utan prioritet väljer AI — fyller orkestrerarens/fördelarens kontextfönster och bränner tokens utan resultat.
+Gräns: systemet väljer inte sina mål; ägaren sätter riktningen och godkänner.
 
-## 6. ⏳ En välorganiserad tidsmaskin
-
-Spool-Hub blir en välorganiserad tidsmaskin: skriv ner allt du vill ha, följ och triagera sedan diskussioner och ärenden för att styra leveransen av dina önskemål — vägledd av ett personligt motto:
-
-01. dagdrömma
-02. veta vad du vill
-03. verkligen vilja det
-04. förbinda dig, investera tid och pengar
-05. veta hur man gör det
-06. kunna göra det
-07. faktiskt göra det
-08. ingen ånger över att ha gjort det
-09. gå vidare
-
-## 🎯 Slutsats
-
-Du behåller kontrollen — AI tar hand om detaljerna.
-
-Spool Hub är öppen källkod (GNU AGPL v3): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl).
-
-operated by [Csitea Oy AB](https://csitea.net)
+Spool Hub är öppen källkod (GNU AGPL v3): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl ](https://github.com/csitea/csi-spl) , drivs av [Csitea Oy AB ](https://csitea.net) .

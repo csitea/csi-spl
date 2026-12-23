@@ -11,50 +11,38 @@ agy_review: a-930
 tags: [spool-hub, agents, queue, automation, open-source]
 draft: true
 ---
-Spool-Hub rulează agenți AI 24/7 pentru a folosi hardware-ul—cu utilizatorul final în control deplin.
+## Măsurați mai întâi
 
-**Bucle ale discuției** active (prompturi 8.000 caractere, 11 declanșatoare, programări orare/zilnice, 12/oră) și WebSocket cu jitter (4–5 min) și reconectări progresive temperează cererea; **Sarcini programate** au stocare/acțiuni fixe (AI, cron, UI planificate). Cererea depășește serverele și cotele, deci munca stă la coadă—deocamdată.
+Țintă: 110 intrări în trunk/zi (medie pe 7 zile).
 
-## 1. 📬 De la postare la muncă împărțită
+| Ziua UTC | commit-uri |
+|---|---|
+| 12-13 | 35 |
+| 12-14 | 53 |
+| 12-15 | 84 |
+| 12-16 | 74 |
+| 12-17 | **145** |
+| 12-18 (până la 11:16) | 39 |
+| 7d / 24h | 555 (**79,3/zi**) / 159 |
 
-**Deținătorul delegării de dispecerat** preia postări (țintă 3 min, amânat la 5 min), răspunde sau pune linie în coadă și conduce firul. **Orchestratorul** decide, alocă/rotește linii, închide munca și execută pași restricționați de producție. Munca se împarte în **epic**, **specificație git** și **problemă/linie** (niciuna fără epic/specificație; sarcină/worktree).
+Numărate prin `git rev-list --count --since=<start> --until=<end> origin/master` (fără îmbinări): 141/zi (13-27 noiembrie), 63/zi (4-16 decembrie).
 
-## 2. 🚦 Coadă, încărcare, cote și spații
+## Cine livrează
 
-Cererile intră după **(1) prioritatea discuției (`1`–`5`, implicit `3`)**, **(2) clasă** (`ci`, `urgent`/`bypass`, `refactor`, `bug`, `feature`) și **(3) așteptare**.
+**Linie** (o sarcină: construire, testare, aterizare, ieșire), **Dispecer** (răspunde/pune la coadă), **Orchestrator** (plasează/închide), **Recenzent** (alt furnizor; fără PASS, fără aterizare).
 
-Liniile pornesc pe servere sănătoase sub **ținta de încărcare** (cele cu CI preiau mai puțin), **40 ferestre de agenți**, **alocare zilnică dinamică a sarcinii pe spațiu de lucru** și **cote săptămânale** (90% implicit; 95% grok/revizie; rezervă după **2 eșecuri**). Ajutoarele urmează părintele (`3,2,1,0,0`); preempțiunea P1 e specificată, neconectată.
+## Încetinire, înghețare, revenire
 
-## 3. 🌙 Refactorizare nocturnă, funcții rapide ziua
+Modulele de aterizare paralele s-au luptat pentru sloturi de poartă și au eliminat cecurile învechite; serializarea a rezolvat acest lucru, apoi a pus cutiile în coadă. Pe 17 decembrie, „PRIO-01 first” a blocat prioritățile mai mici, înghețând 50 din cele 53 de elemente din coadă.
 
-Refactorizarea și remedierea rulează continuu, cu refactorizare noaptea ca hardware-ul diurn să construiască, verifice și livreze funcții rapid. Benzi 24h: **20–30% refactor, 20–30% erori, 40–100% funcții**; ziua (07:00–20:00 `Europe/Berlin`): **10–20%/15–20%/60%+** plus oprire lucrătoare (08:00–20:00); noaptea (20:00–07:00): **40–60% refactor, 30–40% erori**.
+O tranzacție a mărit prioritățile deschise la +1 (păstrând 5 la 5), eliberând prioritatea 1; `do_spl_unstuck_the_queue` (SPL-8403) automatizează acest lucru. Acum, casetele aterizează pe rând, necesită CPU/RAM liber și se rebazează la fiecare 5 minute — ajungând la 145 de commit-uri pe 17 decembrie. Modificările mari (>300 de linii sau P1) vor împărți revizuirea codului și testele ( `SPL-8408` ). **Monitorizare → Benzi** afișează coada.
 
-## 4. 🎛️ Întrerupe, diss și arhivare
+## Auto-îmbunătățire recursivă
 
-**Întrerupe** oprește răspunsuri, reține cereri, salvează munca nesalvată, pune probleme `onhold` și eliberează linii până la **Reia**; `diss` renunță la probleme; **Arhivează** marchează deschise `diss`, eliberând linii. Producția așteaptă GO uman.
+Auto-îmbunătățirea recursivă înseamnă că un sistem îmbunătățește procesul care îl îmbunătățește: agenții modifică codul, prompturile, regulile, porțile și fluxul de revizuire al flotei, astfel încât modificările ulterioare să aterizeze mai rapid și mai sigur.
 
-## 5. 👀 Control din Linii
+Măsurat pe `origin/master` la `2026-12-23T08:33Z` pe parcursul a 7 zile ( `2026-12-16` până la `2026-12-23` , `git rev-list --no-merges --count` ): **499 din 782** de commit-uri (**63.8%**) au modificat utilajele flotei ( `csi-spl-orc/` , `.github/workflows/` , `csi-spl-iac/src/bash/run/check-pre-push*` ), față de **151** (**19.3%**) pentru codul produsului ( `csi-spl-api/` , `csi-spl-wui/` , `csi-spl-rdb/` ). Bucle închise: `db0386e3fb` omite re-gate-ul atunci când commit-urile intermediare nu partajează nicio cale; `1f30f2044a` deține un slot de poartă în mai multe părți; `76124c21a7` omite e2e-ul browserului atunci când intrările WUI sunt neatinse. Ieșirea a revenit de la 63/zi (4-16 decembrie) la 145 pe 17 decembrie și 111,7/zi în perioada 16-23 decembrie.
 
-**Monitorizare → Linii** (`Stare = În coadă`) listează **Discuție**, **Probleme**, **`poz.`** (`n/total`) și **prioritate `1`–`5`** (sortat: prioritate, `poz.`). Salvarea recitește coada imediat (`"Prioritatea 2 a fost salvată; coada este citită din nou"`). Fără prioritate decide AI—umplând ferestrele de context și arzând tokeni fără progres.
+Limită: sistemul nu își alege obiectivele; proprietarul stabilește direcția și o aprobă.
 
-## 6. ⏳ Mașină a timpului bine organizată
-
-Spool-Hub devine o mașină a timpului bine organizată: notează tot ce dorești, apoi urmărește și triază discuții și probleme pentru livrarea dorințelor—ghidat de un motto personal:
-
-01. visează cu ochii deschiși
-02. știi ce vrei
-03. dorește-ți asta cu adevărat
-04. asumă-ți, investește timp și bani
-05. știi cum să o faci
-06. poți să o faci
-07. fă-o cu adevărat
-08. fără regrete că ai făcut-o
-09. mergi mai departe
-
-## 🎯 Concluzie
-
-Tu păstrezi controlul—AI gestionează detaliile.
-
-Spool Hub e open source (GNU AGPL v3): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl).
-
-operated by [Csitea Oy AB](https://csitea.net)
+Spool Hub este open source (GNU AGPL v3): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl ](https://github.com/csitea/csi-spl) , operat de [Csitea Oy AB ](https://csitea.net) .

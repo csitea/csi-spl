@@ -11,50 +11,38 @@ agy_review: a-930
 tags: [spool-hub, agents, queue, automation, open-source]
 draft: true
 ---
-Spool-Hub ejecuta agentes IA 24/7 para aprovechar el hardware—con el usuario final al mando total.
+## Medir primero
 
-**Bucles de la conversación** activos (prompts 8.000 caracteres, 11 disparadores, horarios hora/día, 12/hora) y WebSocket con jitter (4–5 min) y retroceso exponencial regulan la demanda; **Tareas programadas** tienen almacén y acciones fijas (IA, cron, UI planeados). La demanda supera equipos y cuotas, así que el trabajo hace cola—por ahora.
+Objetivo: 110 commits de trunk/día (promedio de 7 días).
 
-## 1. 📬 Del mensaje al trabajo dividido
+| Día UTC | Confirmaciones |
+|---|---|
+| 12-13 | 35 |
+| 12-14 | 53 |
+| 12-15 | 84 |
+| 12-16 | 74 |
+| 12-17 | **145** |
+| 12-18 (hasta las 11:16) | 39 |
+| 7 días / 24 horas | 555 (**79,3/día**) / 159 |
 
-El **titular del despacho** toma mensajes (objetivo 3 min, diferido a 5 min), responde o encola una línea y dirige el hilo. El **orquestador** decide, asigna/rota líneas, cierra entregas y ejecuta pasos restringidos de producción. El trabajo se divide en **épica**, **especificación git** y **una incidencia por línea** (ninguna sin épica/especificación; tarea/worktree).
+Contado mediante `git rev-list --count --since=<start> --until=<end> origin/master` (sin fusiones): 141/día (13-27 de noviembre), 63/día (4-16 de diciembre).
 
-## 2. 🚦 Cola, carga, cuotas y espacios
+## ¿Quién realiza las entregas?
 
-Las peticiones se ordenan por **(1) prioridad de discusión (`1`–`5`, defecto `3`)**, **(2) clase** (`ci`, `urgent`/`bypass`, `refactor`, `bug`, `feature`) y **(3) espera**.
+**Carril** (una tarea: construir, probar, aterrizar, salir), **Despachador** (respuestas/colas), **Orquestador** (coloca/cierra), **Revisor** (otro proveedor; sin PASS, sin aterrizaje).
 
-Las líneas arrancan en equipos sanos bajo **objetivo de carga** (los ocupados en CI toman menos), **40 ventanas**, **asignación dinámica diaria de carga por espacio de trabajo** y **cuotas semanales** (90% defecto; 95% grok/revisión; respaldo tras **2 fallos**). Ayudantes siguen la prioridad padre (`3,2,1,0,0`); preferencia P1 especificada, sin cablear.
+## Ralentizar, congelar, volver
 
-## 3. 🌙 Refactorización nocturna, funciones rápidas de día
+Las naves de aterrizaje paralelas competían por los espacios en las puertas y descartaban comprobaciones obsoletas; la serialización solucionó el problema y luego puso las cajas en cola. El 17 de diciembre, "PRIO-01 primero" bloqueó las prioridades más bajas, congelando 50 de los 53 elementos en cola.
 
-Refactorización y correcciones corren siempre, con refactorización nocturna para que el hardware diurno construya, verifique y publique funciones rápido. Bandas 24h: **20–30% refactor, 20–30% fallos, 40–100% funciones**; día (07:00–20:00 `Europe/Berlin`): **10–20%/15–20%/60%+** más pausa laboral (08:00–20:00); noche (20:00–07:00): **40–60% refactor, 30–40% fallos**.
+Una transacción aumentó las prioridades abiertas en +1 (manteniendo 5 en 5), liberando la prioridad 1; `do_spl_unstuck_the_queue` (SPL-8403) automatiza esto. Las cajas ahora llegan por turno, requieren CPU/RAM libres y se rebasean cada 5 min, alcanzando 145 commits el 17 de diciembre. Los cambios grandes (>300 líneas o P1) dividirán la revisión de código y las pruebas ( `SPL-8408` ). **Monitoring → Lanes** muestra la cola.
 
-## 4. 🎛️ Pausar, diss y archivar
+## Automejora recursiva
 
-**Pausar** frena respuestas, retiene peticiones, guarda instantáneas, pone incidencias `onhold` y libera líneas hasta **Reanudar**; `diss` descarta incidencias; **Archivar** marca abiertas `diss`, liberando líneas. Producción espera GO humano.
+La auto-mejora recursiva significa que un sistema mejora el proceso que lo mejora a él: los agentes modifican el código, las indicaciones, las reglas, las puertas y el flujo de revisión de la flota para que los cambios posteriores se implementen de forma más rápida y segura.
 
-## 5. 👀 Control desde Líneas
+Medido en `origin/master` en `2026-12-23T08:33Z` durante 7 días ( `2026-12-16` a `2026-12-23` , `git rev-list --no-merges --count` ): **499 de 782** commits (**63,8%**) cambiaron la maquinaria de la flota ( `csi-spl-orc/` , `.github/workflows/` , `csi-spl-iac/src/bash/run/check-pre-push*` ), frente a **151** (**19,3%**) para el código del producto ( `csi-spl-api/` , `csi-spl-wui/` , `csi-spl-rdb/` ). Bucles cerrados: `db0386e3fb` omite la re-gateación cuando los commits intermedios no comparten ruta; `1f30f2044a` mantiene una ranura de puerta en todas las partes; `76124c21a7` omite la verificación e2e del navegador cuando las entradas de la interfaz web no se modifican. La producción se recuperó de 63/día (del 4 al 16 de diciembre) a 145 el 17 de diciembre y a 111,7/día entre el 16 y el 23 de diciembre.
 
-**Monitorización → Líneas** (`Estado = En cola`) muestra **Discusión**, **Incidencias**, **`pos.`** (`n/total`) y **prioridad `1`–`5`** (ordenado por prioridad, `pos.`). Guardar relee la cola al instante (`"Prioridad 2 guardada; la cola se vuelve a leer"`). Sin prioridad decide la IA—llenando ventanas de contexto del orquestador/despachador y quemando tokens sin avanzar.
+Límite: el sistema no elige sus objetivos; el propietario establece la dirección y la aprueba.
 
-## 6. ⏳ Una máquina del tiempo bien organizada
-
-Spool-Hub se vuelve una máquina del tiempo bien organizada: anota todo lo que quieres, luego vigila y clasifica discusiones e incidencias para dirigir su entrega—guiado por un lema personal:
-
-01. soñar despierto
-02. saber qué quieres
-03. quererlo de verdad
-04. comprometerte, invertir tiempo y dinero
-05. saber cómo hacerlo
-06. poder hacerlo
-07. hacerlo de verdad
-08. sin arrepentimientos por haberlo hecho
-09. seguir adelante
-
-## 🎯 Conclusión
-
-Tú mantienes el control—la IA gestiona los detalles.
-
-Spool Hub es código abierto (GNU AGPL v3): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl).
-
-operated by [Csitea Oy AB](https://csitea.net)
+Spool Hub es de código abierto (GNU AGPL v3): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl ](https://github.com/csitea/csi-spl) , operado por [Csitea Oy AB ](https://csitea.net) .

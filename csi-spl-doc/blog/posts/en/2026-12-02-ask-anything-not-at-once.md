@@ -15,58 +15,36 @@ draft: true
 ---
 ## Measure first
 
-Proper monitoring and metrics are a must. Abstract work is hard to measure, but commits on the trunk are a good metric, and the one we follow first is commits a day over the last 7 days. Target: 110.
+Target: 110 trunk commits/day (7-day avg).
 
-| day (UTC) | commits |
+| UTC day | commits |
 |---|---|
 | 12-13 | 35 |
 | 12-14 | 53 |
 | 12-15 | 84 |
 | 12-16 | 74 |
 | 12-17 | **145** |
-| 12-18, to 11:16 | 39 |
-| last 7 days | 555 = **79.3 a day** |
-| last 24 h | 159 |
+| 12-18 (to 11:16) | 39 |
+| 7d / 24h | 555 (**79.3/day**) / 159 |
 
-How it is counted: every commit on `master`, all types (no merges), by committer date in UTC; the last 7 days and 24 h end 18 December 11:16 UTC: `git rev-list --count --since=<start> --until=<end> origin/master`. The same count: 141 a day for 13-27 November, 63 for 4-16 December.
+Counted via `git rev-list --count --since=<start> --until=<end> origin/master` (no merges): 141/day (Nov 13-27), 63/day (Dec 4-16).
 
-## Who delivers a change
+## Who delivers
 
-- **Lane**: one agent, one small task: build, test, land, exit.
-- **Dispatcher**: takes each new post and answers or queues it.
-- **Orchestrator**: decides, places lanes, closes work.
-- **Reviewer**: an agent of another vendor; no PASS, no landing.
+**Lane** (one task: build, test, land, exit), **Dispatcher** (answers/queues), **Orchestrator** (places/closes), **Reviewer** (other vendor; no PASS, no land).
 
-## Why it slowed down
+## Slowdown, freeze, comeback
 
-Boxes landing in parallel fought for gate slots, and checks on a moved base were thrown away. One-at-a-time landing fixed that, but boxes then waited.
+Parallel landers fought for gate slots and discarded stale checks; serializing fixed that, then queued boxes. On Dec 17 "PRIO-01 first" blocked lower priorities, freezing 50 of 53 queued items.
 
-## Why triage got stuck
+One transaction bumped open priorities +1 (keeping 5 at 5), freeing priority 1; `do_spl_unstuck_the_queue` (SPL-8403) automates this. Boxes now land in turn, require free CPU/RAM, and rebase every 5 min — hitting 145 commits on Dec 17. Large changes (>300 lines or P1) will split code review and tests (`SPL-8408`). **Monitoring → Lanes** shows the queue.
 
-"PRIO-01 first" landed on 17 December: while a priority 1 request waits, nothing below it starts. Next morning two such requests waited on unlanded prerequisites, freezing 50 of 53 queued requests.
+## Recursive self-improvement
 
-## Today's trick
+Recursive self-improvement means a system improves the process that improves it: agents change the fleet's code, prompts, rules, gates, and review flow so later changes land faster and safer.
 
-Every open discussion and issue got priority + 1; 5 stayed 5. One transaction moved 251 discussions and 303 issues, leaving priority 1 free for the hold's fix. Next time: one command, `do_spl_unstuck_the_queue` (SPL-8403), on master since that day.
+Measured on `origin/master` at `2026-12-23T08:33Z` over 7 days (`2026-12-16` to `2026-12-23`, `git rev-list --no-merges --count`): **499 of 782** commits (**63.8%**) changed fleet machinery (`csi-spl-orc/`, `.github/workflows/`, `csi-spl-iac/src/bash/run/check-pre-push*`), vs **151** (**19.3%**) for product code (`csi-spl-api/`, `csi-spl-wui/`, `csi-spl-rdb/`). Closed loops: `db0386e3fb` skips re-gating when intervening commits share no path; `1f30f2044a` holds one gate slot across parts; `76124c21a7` skips browser e2e when WUI inputs are untouched. Output recovered from 63/day (Dec 4-16) to 145 on Dec 17 and 111.7/day over Dec 16-23.
 
-## The comeback
+Limit: the system does not choose its goals; the owner sets direction and approves.
 
-Since 17 December boxes land side by side, each in line; a box takes a lane only with free CPU and memory; lanes rebase every 5 minutes. The owner: "good, now the speed is VISIBLE".
-
-## Lesson: two reviewers
-
-One reviewer was a bottleneck, so a priority 1 change, or one over 300 lines, will get two reviewers: one judges the code, one runs the tests (SPL-8408, not yet on master).
-
-## Seeing the queue
-
-For the first time the queue is visible in **Monitoring → Lanes**: priority 1 first, with **pos** `n/total`, **Discussion** and **Issues**.
-
-## Next: the flow as code
-
-Ongoing, nothing built yet: the delivery pipeline as a LangGraph state machine in Python, kept as a versioned file on master.
-
-You stay in control - the AI handles the details.
-
-Spool Hub is open source (GNU AGPL v3): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl).
-
-operated by [Csitea Oy AB](https://csitea.net)
+Spool Hub is open source (GNU AGPL v3): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl), operated by [Csitea Oy AB](https://csitea.net).

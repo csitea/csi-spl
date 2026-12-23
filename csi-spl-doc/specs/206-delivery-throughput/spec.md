@@ -2157,7 +2157,9 @@ without waiting the floor or the ceiling when
 - **the burst guard**: that idle was read after the last launch ended, so rows
   that wait together never start on one stale reading. The placing box reads
   itself live (the box-stats collector, the busy share since that launch or
-  the last tick, over at least 20 s). Another box is read from its latest
+  the last tick, over at least 20 s). A state file that is unreadable or
+  corrupt, or a collector that says it measured a 250 ms window instead, is no
+  reading: the gap holds. Another box is read from its latest
   `box_stats` sample on the hub, one per 5 min: there the skip helps only when
   a sample came in since the launch, else the gap of sections 4c and 4d holds;
 - the last launch named its lane (a failed launch is not retried every tick).

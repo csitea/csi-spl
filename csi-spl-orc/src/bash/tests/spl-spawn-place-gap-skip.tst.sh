@@ -15,7 +15,9 @@
 #      a pin read on its own box, a launcher HOLD tries no second row
 #   4. THE BURST GUARD: a reading from before the last start is not used, on
 #      another box and on this one; 5 waiting rows, one tick after another on
-#      one sample -> 1 start, a new sample -> 1 more
+#      one sample -> 1 start, a new sample -> 1 more; this box's state file
+#      unreadable or corrupt, or a collector that says it measured 250 ms
+#      only -> no reading, the gap holds
 #   5. the mark: env, cnf, default 50, 0 = off, a bad value = no skip + WARN
 #   6. the launch arms this box's next reading (spl_spawn_place_launch)
 # RED control: PLACE_FUNC=<origin/master's spl-spawn-place.func.sh, copied into
@@ -33,10 +35,16 @@ T=$(mktemp -d)
 trap 'rm -rf "${T:?}"' EXIT
 export SPOOL_TEST=1
 A="$T/asks"; mkdir -p "$A" "$T/spool" "$T/briefs"
-# this box's collector: keeps the read's time as the real one does, prints CPU
+# this box's collector: keeps the read's time as the real one does, prints CPU.
+# With a previous read it cannot use (no file, unreadable, not JSON) it measures
+# 250 ms, says so on stderr, saves a new read and exits 0 (box_cpu_state.go);
+# CPU_SAID = its stderr line for any other case
 cat >"$T/collector" <<'STUB'
 #!/usr/bin/env bash
 [ "$1 $2" = "box-stats sample" ] || exit 2
+jq -e . "$SPL_BOX_CPU_STATE" >/dev/null 2>&1 || CPU_SAID="over a 250 ms window (unreadable previous sample)"
+[ -z "${CPU_SAID:-}" ] || echo "box sample: cpu_pct ${CPU_HERE:-null} $CPU_SAID, over all 8 cores" >&2
+rm -f "$SPL_BOX_CPU_STATE"
 mkdir -p "$(dirname "$SPL_BOX_CPU_STATE")"; echo '{}' >"$SPL_BOX_CPU_STATE"
 echo "{\"box\": \"box-a\", \"cpu_pct\": ${CPU_HERE:-null}}"
 STUB
@@ -151,6 +159,22 @@ takes r2 && pass "4 a new sample after that start -> the next row" || fail "4 fr
 launched 60; here 50; n=0
 for i in 1 2 3; do PICK="box-a reason=idle" tick "$(q "${many[@]:$n}")" CPU_HERE=5; [[ -z "$(took)" ]] || n=$((n + 1)); done
 [[ $n == 1 ]] && pass "4 this box: three ticks at once -> 1 start" || fail "4 burst here: $n starts $(why)"
+launched 60; here 50; chmod 000 "$A/.place.cpu/cpu-state.json"
+if [[ -r "$A/.place.cpu/cpu-state.json" ]]; then echo "SKIP: 4 unreadable state file (this user reads mode 000)"
+else
+  PICK="box-a reason=idle" tick "$P1Q" CPU_HERE=5
+  waits && pass "4 this box: the state file is unreadable (mode 000) -> waits" || fail "4 unreadable: took '$(took)' $(why)"
+fi
+rm -f "$A/.place.cpu/cpu-state.json"
+launched 60; here 50; echo '{not json' >"$A/.place.cpu/cpu-state.json"; ago 50 "$A/.place.cpu/cpu-state.json"
+PICK="box-a reason=idle" tick "$P1Q" CPU_HERE=5
+waits && pass "4 this box: the state file is corrupt -> waits" || fail "4 corrupt: took '$(took)' $(why)"
+ago 30 "$A/.place.cpu/cpu-state.json"; PICK="box-a reason=idle" tick "$P1Q" CPU_HERE=5
+takes p1b && pass "4 this box: the read that replaced the corrupt one, 30 s on -> taken" || fail "4 after corrupt: took '$(took)' $(why)"
+launched 60; here 50; PICK="box-a reason=idle" tick "$P1Q" CPU_HERE=5 CPU_SAID="over a 250 ms window (previous sample from another boot)"
+waits && pass "4 this box: the collector says it measured a 250 ms window -> waits" || fail "4 window: took '$(took)' $(why)"
+launched 60; here 50; PICK="box-a reason=idle" tick "$P1Q" CPU_HERE=5 CPU_SAID="since the previous sample (50s)"
+takes p1b && pass "4 this box: the collector says since the previous sample -> taken" || fail "4 since: took '$(took)' $(why)"
 
 # 5. the mark ----------------------------------------------------------------------
 launched 60; sample 40 20; tick "$P1Q" SPAWN_PLACE_GAP_SKIP_IDLE_PCT=40

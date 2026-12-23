@@ -82,13 +82,14 @@ spl_spawn_place_gap_box() {  # ROW
 # wait together never start on one stale reading. This box is read live: the
 # busy share since the read spl_spawn_place_gap_arm took after the launch, or
 # since the last tick's (under SPAWN_PLACE_GAP_READ_S, 20 s: too short, the
-# next tick reads). Another box: its latest box_stats sample on the hub, one
-# per 5 min, so there the skip comes at most once per sample.
+# next tick reads); a state file that cannot be read is no reading. Another
+# box: its latest box_stats sample on the hub, one per 5 min, so there the skip
+# comes at most once per sample.
 spl_spawn_place_gap_idle() {  # BOX SINCE
   local cpu at f
   if [[ "$1" == "${ASKS_BOX:-}" ]]; then
     f="$(spool_asks_dir)/.place.cpu/cpu-state.json"
-    at="$(stat -c %Y "$f" 2>/dev/null)" && (( at >= $2 && $(date +%s) - at >= ${SPAWN_PLACE_GAP_READ_S:-20} )) || return 1
+    [[ -r "$f" ]] && at="$(stat -c %Y "$f" 2>/dev/null)" && (( at >= $2 && $(date +%s) - at >= ${SPAWN_PLACE_GAP_READ_S:-20} )) || return 1
     cpu="$(spl_spawn_place_gap_sample | jq -r '.cpu_pct // empty' 2>/dev/null)"
   else
     IFS=$'\t' read -r at cpu < <(spl_lane_spool box-stats list --since 15m 2>/dev/null |
@@ -101,10 +102,16 @@ spl_spawn_place_gap_idle() {  # BOX SINCE
 
 # This box's sample by the collector the box-stats cron runs, with the placer's
 # own previous read (<asks dir>/.place.cpu), so neither shortens the other's
-# window.
+# window. 1, no sample, when the collector says on stderr that it could not use
+# that read (corrupt, stale, another boot) and measured 250 ms instead: that is
+# no reading since the last start.
 spl_spawn_place_gap_sample() {
+  local out json
   declare -F spl_box_stats_sample >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/post-box-stats.func.sh"
-  spl_box_stats_sample 0 "$(spool_asks_dir)/.place.cpu" 2>/dev/null
+  out="$(spl_box_stats_sample 0 "$(spool_asks_dir)/.place.cpu" 2>&1)" || return 1
+  json="${out##*$'\n'}"  # stdout is the one last line, the log lines stand before it
+  [[ "${out%"$json"}" != *"over a 250 ms window"* ]] || return 1
+  printf '%s\n' "$json"
 }
 
 # After a launch: the start of this box's next reading. Best effort: with no

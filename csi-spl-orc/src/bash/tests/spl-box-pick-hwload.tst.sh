@@ -164,7 +164,8 @@ rm -f "$T/hw.log"; cnf '{enabled: true, n: 4, every_s: 5, psi_mem_max: 7.5, psi_
 [[ "$(cat "$T/hw.log")" == "-n 4 -every 5s -psi-mem-max 7.5 -psi-cpu-max 20" ]] && pass "10. the cnf's n, every_s and PSI marks reach hwload" ||
   fail "10. argv: $(cat "$T/hw.log")"
 
-# 11. the cache
+# 11. the cache; its ages count from here: on a loaded box cases 1..10 took over 50 s
+NOW=$(date +%s)
 cnf "$ON"
 pick_cached() {  # CACHE_LINE -> the pick, hwload's calls in $T/hw.log
   rm -f "$T/hw.log"; printf '%s\n' "$1" >"$T/hwload.json"

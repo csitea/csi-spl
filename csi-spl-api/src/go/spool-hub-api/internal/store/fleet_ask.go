@@ -66,7 +66,7 @@ type FleetAsk struct {
 	// or inherited:<ask> from a waiter (askInheritPriorities, SPL-8996).
 	PrioritySource string
 	// Blocks is how many queued rows of its role wait on this land, rebase
-	// or takeover row through their After: line (filled with Priority).
+	// or takeover row or review seat through their After: line (filled with Priority).
 	Blocks int
 	// The ask's own priority and its dragged place (rdb 0323, spec 153
 	// 3.22.6-3.22.7): OwnPriority 0 = never set; QueueRank 0 = unranked (a

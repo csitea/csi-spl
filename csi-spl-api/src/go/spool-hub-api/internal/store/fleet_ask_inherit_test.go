@@ -1,6 +1,9 @@
 package store
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -72,12 +75,43 @@ func TestAskInheritPriorities(t *testing.T) {
 			q("b", "claude:c003-spl9-land", 3, "")}, 3, 0},
 		{"a chain passes it on", []FleetAsk{q("w", "claude:x", 2, "held: waiting on SPL-2: not landed"),
 			q("m", "claude:c003-spl2-rebase", 4, "held: waiting on SPL-1: not landed"), q("b", "claude:c003-spl1-land", 5, "")}, 2, 1},
+		// SPL-9148: a review seat inherits too
+		{"a -reviewer seat by key", []FleetAsk{q("w", "claude:triage-spl-8206-build", 2, "held: waiting on SPL-8205: not landed on origin/master"),
+			q("b", "agy:c003-spl8205-reviewer", 3, "")}, 2, 1},
+		{"a -tests-r7 seat by key", []FleetAsk{q("w", "claude:x", 2, "held: waiting on SPL-8205: not landed"), q("b", "grok:c003-spl8205-tests-r7", 3, "")}, 2, 1},
+		{"a -delta-r7 seat by key", []FleetAsk{q("w", "claude:x", 2, "held: waiting on SPL-8205: not landed"), q("b", "agy:c003-spl8205-delta-r7", 3, "")}, 2, 1},
+		{"a panel seat by slug", []FleetAsk{q("w", "claude:x", 2, "held: waiting on c003-z-panel-seat-agy-2: not done"), q("b", "agy:c003-z-panel-seat-agy-2", 4, "")}, 2, 1},
+		{"a review seat never above 2", []FleetAsk{q("w", "claude:x", 1, "held: waiting on SPL-8205: not landed"), q("b", "agy:c003-spl8205-reviewer", 3, "")}, 2, 1},
+		{"an author row of the key inherits nothing", []FleetAsk{q("w", "claude:x", 2, "held: waiting on SPL-8205: not landed"), q("b", "claude:c003-spl8205-build", 3, "")}, 3, 0},
+		{"an author row that names a reviewer inherits nothing", []FleetAsk{q("w", "claude:x", 2, "held: waiting on SPL-8205: not landed"), q("b", "claude:c003-spl8205-reviewer-human", 3, "")}, 3, 0},
+		{"a panel-seat coding row inherits nothing", []FleetAsk{q("w", "claude:x", 2, "held: waiting on SPL-8205: not landed"), q("b", "claude:c003-spl8205-panel-seat-no-ui-swap", 3, "")}, 3, 0},
 	}
 	for _, c := range cases {
 		askInheritPriorities(c.rows)
 		b := c.rows[len(c.rows)-1]
 		if b.Priority != c.want || b.Blocks != c.blocks {
 			t.Errorf("%s: priority %d blocks %d (source %s), want %d %d", c.name, b.Priority, b.Blocks, b.PrioritySource, c.want, c.blocks)
+		}
+	}
+}
+
+// SPL-9148: the hub's review-seat slugs are the placer's (SPL-8926): the
+// seatrow rule up to -panel-seat, then the panel seat's tail.
+func TestAskReviewSlugMatchesPlacer(t *testing.T) {
+	head, tail, ok := strings.Cut(askReviewSlugRe.String(), "-panel-seat")
+	if !ok {
+		t.Fatalf("askReviewSlugRe names no -panel-seat: %s", askReviewSlugRe)
+	}
+	for file, want := range map[string]string{
+		"spl-spawn-place.func.sh": `def seatrow: rslug | test("` + head + `-panel-seat");`,
+		"spl-lane-mix.func.sh":    `rx='-panel(-seat)?` + tail + `'`,
+	} {
+		raw, err := os.ReadFile(filepath.Join(repoRoot(t), "csi-spl-orc", "src", "bash", "run", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("%s has no %s: its review-seat slugs and askReviewSlugRe differ, change both", file, want)
 		}
 	}
 }

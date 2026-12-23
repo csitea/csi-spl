@@ -2063,7 +2063,7 @@ The rule (`askInheritPriorities`,
 reason is `held: waiting on <target>` (an issue key, a row slug, or
 `<slug> (<key>)`) waits on each queued row of its role that is a land,
 rebase or takeover row (a slug word `land`, `reland`, `re-land`, `rebase` or
-`takeover`) and matches by slug, by issue key, or by the `spl<n>` word of its
+`takeover`) or a review seat (SPL-9148, below) and matches by slug, by issue key, or by the `spl<n>` word of its
 slug. Such a row takes the best effective priority of its waiters, never
 better than 2 (a priority-1 waiter's prerequisite is already exempt from the
 PRIO-01 hold, section 2.13, and the set of priority-1 rows stays the
@@ -2073,6 +2073,16 @@ prints it in the PRIO cell, `2 blocks: 1`. Unchanged: the PRIO-01 barrier,
 the work-window hold, box room and the pick rules, and the launch gap. A
 row held by another reason that tick (PRIO-01 first overwrites its hold
 reason) lends nothing until its `After:` hold is written again.
+
+Review seats (SPL-9148): the slugs are the placer's `seatrow` rule (spec 157
+section 4.5), so `-reviewer` (also `-tests-reviewer`), `-r7` (also
+`-tests-r7`, `-delta-r7`), `hand-<box>-review-standing` and `-panel-seat`,
+alone, numbered or with a vendor; `-panel-seat-no-ui-swap` and a plain author
+row of the key inherit nothing. Before, on 2026-12-22 22:41Z (c-146, n = 1
+snapshot, 69 rows), `agy:c003-spl8205-reviewer` sat at P3, position 55, while
+the P2 row that waits on SPL-8205 had waited 24.4 h.
+`TestAskReviewSlugMatchesPlacer` fails when the hub's list and the placer's
+differ.
 
 Tests: `TestAskInheritCountingRebaseBeforeUnrelated` (a P3 rebase that blocks
 a P2 row is placed before an older unrelated P3 row; RED without the call:

@@ -102,7 +102,7 @@ type AskRow struct {
 	// the ask's own priority; its dragged rank (absent = none) and who dragged it
 	PrioritySource string `json:"priority_source,omitempty"`
 	PriorityBy     string `json:"priority_by,omitempty"`
-	Blocks         int    `json:"blocks,omitempty"` // queued rows waiting on this land / rebase / takeover row (SPL-8996)
+	Blocks         int    `json:"blocks,omitempty"` // queued rows waiting on this land / rebase / takeover row or review seat (SPL-8996, SPL-9148)
 	QueueRank      int64  `json:"queue_rank,omitempty"`
 	RankBy         string `json:"rank_by,omitempty"`
 	// spec 153 3.22.8 (rdb 0323): why the placer passed it over on its last

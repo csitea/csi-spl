@@ -14,7 +14,7 @@
 # @description One row per waiting request: POS (1 = placed next; "placing" =
 # @description the placer took it), PRIO (the priority 1..5 of the discussion
 # @description it works for, 3 without one; spec 150 B9, "-" from a hub that
-# @description sends none; "<p> blocks: <n>" on a land, rebase or takeover row
+# @description sends none; "<p> blocks: <n>" on a land, rebase, takeover or review-seat row
 # @description that n queued After: rows wait on, p their best priority it
 # @description inherits, never 1, SPL-8996), its CLASS (rdb 0195, SPL-1817; "+urgent" /
 # @description "+bypass" when flagged, "+blocker" when its brief says

@@ -144,8 +144,9 @@ type Issue struct {
 	Priority    int
 	Level       int
 	Assignee    string
-	// Reviewer (rdb 0347, SPL-7177): the R7 seat that reviews the issue, one
-	// agent id or <ID>@<box>; "" = none (NULL in the row). Only the current
+	// Reviewer (rdb 0347, SPL-7177): who reviews the issue: the R7 seat, one
+	// agent id or <ID>@<box>, or a member HUM-<n> (rdb 0417, SPL-9229);
+	// "" = none (NULL in the row). Only the current
 	// one: earlier rounds are in the issue history. Its setters are the
 	// actions that queue an R7 seat: do_spl_spawn_enqueue with a -reviewer or
 	// -panel-seat placement, and its review-seat GO path
@@ -399,12 +400,13 @@ func (p IssuePatch) Empty() bool {
 		p.Assignee == nil && p.Reviewer == nil && p.Labels == nil && !p.DeadlineSet && p.Parent == nil && p.Kind == nil
 }
 
-// ValidIssueReviewer reports "" or one agent id in the new grammar, bare or
-// <ID>@<box> (rdb 0347). A member HUM-* is not a reviewer; the roster is not
-// asked (a queued R7 seat is set before it announces, SPL-7177).
+// ValidIssueReviewer reports "" or one member id HUM-<n> (rdb 0417, SPL-9229;
+// the hub asks whether they are a member of the tenant) or one agent id in
+// the new grammar, bare or <ID>@<box> (rdb 0347). The roster is not asked (a
+// queued R7 seat is set before it announces, SPL-7177).
 func ValidIssueReviewer(r string) bool {
 	id, _ := agentid.SplitAtBox(r)
-	return r == "" || (agentid.IsNew(id) && (id == r || agentid.IsAtBox(r)))
+	return r == "" || humanIDRe.MatchString(r) || (agentid.IsNew(id) && (id == r || agentid.IsAtBox(r)))
 }
 
 // IssueLabel is one row of issue_labels.
@@ -531,7 +533,7 @@ func checkIssue(i *Issue) error {
 	case i.Assignee != "" && !agentid.IsParticipant(i.Assignee) && !agentid.IsAtBox(i.Assignee): // spec 061 3.3.1: c-004@<box>
 		return invalidIssue("assignee must be a member or agent id")
 	case !ValidIssueReviewer(i.Reviewer):
-		return invalidIssue("reviewer must be an agent id, e.g. a-123 or a-123@<box>")
+		return invalidIssue("reviewer must be a member id, e.g. HUM-1, or an agent id, e.g. a-123 or a-123@<box>")
 	case i.Parent < 0 || (i.Parent != 0 && i.Parent == i.Number):
 		return invalidIssue("parent must be another issue")
 	case !canonUUIDRe.MatchString(i.TaskID):
@@ -814,7 +816,7 @@ func (s *Memory) CreateIssue(_ context.Context, in Issue, now time.Time) (Issue,
 	}
 	s.iss.setLinks(in.TenantID, in.Number, links)
 	s.iss.recordLocked(in.TenantID, in.Number, IssueEvent{At: now, Actor: in.CreatedBy, Event: IssueEventCreated})
-	s.flowWatchAssigneeLocked(in.TenantID, in.TaskID, in.Assignee, now)
+	s.flowWatchPeopleLocked(in, now)
 	return copyIssue(in), nil
 }
 
@@ -829,16 +831,19 @@ func assigneeFromCreatedBy(in *Issue) {
 	}
 }
 
-// flowWatchAssigneeLocked is the memory twin of flowWatchAssigneeSQL.
-func (s *Memory) flowWatchAssigneeLocked(tenant, task, assignee string, now time.Time) {
-	if !IsFlowMember(assignee) {
-		return
-	}
-	if s.flowWatches == nil {
-		s.flowWatches, s.flowEvents = map[[3]string]time.Time{}, map[[3]string]memFlowEvent{}
-	}
-	if k := [3]string{tenant, task, assignee}; s.flowWatches[k].IsZero() {
-		s.flowWatches[k] = now
+// flowWatchPeopleLocked is the memory twin of flowWatchPeopleSQL: the Flow
+// watch of i's assignee and reviewer.
+func (s *Memory) flowWatchPeopleLocked(i Issue, now time.Time) {
+	for _, who := range []string{i.Assignee, i.Reviewer} {
+		if !IsFlowMember(who) {
+			continue
+		}
+		if s.flowWatches == nil {
+			s.flowWatches, s.flowEvents = map[[3]string]time.Time{}, map[[3]string]memFlowEvent{}
+		}
+		if k := [3]string{i.TenantID, i.TaskID, who}; s.flowWatches[k].IsZero() {
+			s.flowWatches[k] = now
+		}
 	}
 }
 
@@ -872,7 +877,7 @@ func (s *Memory) UpdateIssue(_ context.Context, tenant string, number int, p Iss
 	if p.PriorityOwn && old.Priority != row.Priority {
 		s.iss.stampPriorityLocked(tenant, number, now)
 	}
-	s.flowWatchAssigneeLocked(tenant, row.TaskID, row.Assignee, now)
+	s.flowWatchPeopleLocked(row, now)
 	if row.Level != was { // an issue made an epic: its subtasks are issues now
 		for n, c := range s.iss.rows[tenant] {
 			if c.Parent == number {

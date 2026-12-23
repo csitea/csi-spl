@@ -225,8 +225,8 @@ func createIssueOn(ctx context.Context, conn *pgx.Conn, in Issue, now time.Time)
 }
 
 // insertIssueOn is createIssueOn's second round trip: it takes the number,
-// inserts the row, writes the assignee's Flow watch (spec 130 section 3) and
-// commits.
+// inserts the row, writes the assignee's and the reviewer's Flow watch (spec
+// 130 section 3) and commits.
 func insertIssueOn(ctx context.Context, conn *pgx.Conn, in Issue, now time.Time) (Issue, error) {
 	// The counter row is the lock: two creates in one tenant serialize on it
 	// and never share a number. The INSERT reads the number the upsert just
@@ -243,7 +243,7 @@ func insertIssueOn(ctx context.Context, conn *pgx.Conn, in Issue, now time.Time)
 		RETURNING `+issueCols,
 		in.TenantID, in.Title, in.Description, in.Status, in.Priority, in.Level, in.Assignee, in.Labels,
 		in.Deadline, nullParent(in.Parent), in.TaskID, in.CreatedBy, now, in.CompletedAt, in.CanceledAt, in.Kind, in.Reviewer)
-	b.Queue(flowWatchAssigneeSQL, in.TenantID, in.TaskID, now)
+	b.Queue(flowWatchPeopleSQL, in.TenantID, in.TaskID, now)
 	// rdb 0194: the links, before the COMMIT that checks there is one
 	b.Queue(issueDiscussionsInsertSQL, in.TenantID, in.Discussions, in.CreatedBy, now)
 	b.Queue(`COMMIT`)
@@ -257,7 +257,7 @@ func insertIssueOn(ctx context.Context, conn *pgx.Conn, in Issue, now time.Time)
 	if err != nil {
 		return Issue{}, err
 	}
-	for range 3 { // the assignee's watch, the links, COMMIT
+	for range 3 { // the watches, the links, COMMIT
 		if _, err := br.Exec(); err != nil {
 			return Issue{}, err
 		}
@@ -265,22 +265,24 @@ func insertIssueOn(ctx context.Context, conn *pgx.Conn, in Issue, now time.Time)
 	return out, br.Close()
 }
 
-// flowWatchAssigneeUpsert writes the Flow watch of an issue's assignee on its
-// topic (spec 130 section 3): setting an assignee makes them part of the
-// discussion. Human seats only (an agent's inbox already carries its
-// lines); never a second row. Its arguments are SQL expressions.
-func flowWatchAssigneeUpsert(tenant, task, assignee, at string) string {
+// flowWatchPeopleUpsert writes the Flow watch of an issue's assignee and of
+// its reviewer (SPL-9229) on its topic (spec 130 section 3): naming a person
+// makes them part of the discussion. Human seats only (an agent's inbox
+// already carries its lines); never a second row. Its arguments are SQL
+// expressions, people a text array.
+func flowWatchPeopleUpsert(tenant, task, people, at string) string {
 	return `INSERT INTO flow_watches (tenant_id, task_id, member_id, since)
-		SELECT ` + tenant + `, ` + task + `, ` + assignee + `, ` + at + ` WHERE ` + assignee + ` ~ '^(HUM|GST)-[0-9]+$'
+		SELECT ` + tenant + `, ` + task + `, p.who, ` + at + `
+		FROM (SELECT DISTINCT unnest(` + people + `) AS who) p WHERE p.who ~ '^(HUM|GST)-[0-9]+$'
 		ON CONFLICT DO NOTHING`
 }
 
-// flowWatchAssigneeSQL is that write alone, in CreateIssue's batch (no extra
+// flowWatchPeopleSQL is that write alone, in CreateIssue's batch (no extra
 // round trip): $1 tenant, $2 task, $3 now. It watches the assignee the row
 // was stored with, so a reporter rdb 0395's trigger made the assignee
 // (SPL-7967) watches it too.
-var flowWatchAssigneeSQL = flowWatchAssigneeUpsert("$1", "$2::uuid",
-	"(SELECT assignee FROM issues WHERE tenant_id = $1 AND task_id = $2::uuid)", "$3::timestamptz")
+var flowWatchPeopleSQL = flowWatchPeopleUpsert("$1", "$2::uuid",
+	"(SELECT ARRAY[assignee, reviewer] FROM issues WHERE tenant_id = $1 AND task_id = $2::uuid)", "$3::timestamptz")
 
 func (s *Postgres) UpdateIssue(ctx context.Context, tenant string, number int, p IssuePatch, by string, now time.Time) (Issue, error) {
 	want, err := patchLevel(p)
@@ -318,7 +320,7 @@ func (s *Postgres) UpdateIssue(ctx context.Context, tenant string, number int, p
 				return err
 			}
 		}
-		out, err = scanIssue(tx.QueryRow(ctx, `WITH w AS (`+flowWatchAssigneeUpsert("$1", "$17::uuid", "$8", "$13")+`)
+		out, err = scanIssue(tx.QueryRow(ctx, `WITH w AS (`+flowWatchPeopleUpsert("$1", "$17::uuid", "ARRAY[$8::text, $19::text]", "$13")+`)
 			UPDATE issues SET title = $3, description = $4, status = $5,
 				priority = $6, level = $7, assignee = $8, labels = $9, deadline = $10, parent_number = $11,
 				updated_by = $12, updated_at = $13, completed_at = $14, canceled_at = $15, kind = $16,

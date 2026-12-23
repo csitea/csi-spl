@@ -9,7 +9,7 @@ import (
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 )
 
-// An issue its assignee has not opened yet is marked in the Issues list the
+// An issue its assignee or its reviewer (a member, SPL-9229) has not opened yet is marked in the Issues list the
 // way an unread line is (SPL-1559, rdb 0184). The owner (HUM-10, t1
 // 7edebc75, msg 7d76ce22): "A new issue should be marked as a new issue,
 // which has not been opened yet, so it will be distinguishable from the rest
@@ -18,9 +18,10 @@ import (
 // POST /v1/issues/{ref}/opened, which clears the mark for that member only.
 
 // issueUnopened: i is still to do (not done, not discarded, not a level-1
-// row), assigned to viewer, not created by viewer, and viewer never opened it.
+// row), assigned to viewer or reviewed by viewer, not created by viewer, and
+// viewer never opened it.
 func issueUnopened(i store.Issue, viewer string, opened map[int]bool) bool {
-	if viewer == "" || i.Assignee != viewer || i.CreatedBy == viewer || i.IsEpic() || i.ArchivedAt != nil || i.Archived {
+	if viewer == "" || (i.Assignee != viewer && i.Reviewer != viewer) || i.CreatedBy == viewer || i.IsEpic() || i.ArchivedAt != nil || i.Archived {
 		return false
 	}
 	if i.Status == store.IssueDone || i.Status == store.IssueDiss {

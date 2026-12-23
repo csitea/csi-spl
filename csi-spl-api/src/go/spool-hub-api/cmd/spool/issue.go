@@ -86,7 +86,7 @@ func newIssueFlagSet(op string, f *issueFlags) *flag.FlagSet {
 		{&f.priority, "priority", "prio 1 (highest) .. 5 (lowest) (list: comma list)"},
 		{&f.level, "level", "1 epic or feature, 2 issue, 3 subtask: derived from the tree, only checked (list: comma list)"},
 		{&f.assignee, "assignee", "member HUM-* or agent id; list also takes me and none"},
-		{&f.reviewer, "reviewer", "the R7 seat: agent id or <ID>@<box> (\"\" clears); list: comma list, none = no reviewer"},
+		{&f.reviewer, "reviewer", "who reviews it: a member HUM-n, or the R7 seat, an agent id or <ID>@<box> (\"\" clears); list: comma list, none = no reviewer"},
 		{&f.labels, "labels", "label ids, comma separated"},
 		{&f.label, "label", "list: label ids, comma separated"},
 		{&f.deadline, "deadline", "RFC 3339 with a zone; none on create = created + 7 days, empty is refused on update"},

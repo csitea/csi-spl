@@ -62,6 +62,7 @@ func TestParseIssueArgs(t *testing.T) {
 		// SPL-7177: --reviewer sets, clears ("") and filters (none = no reviewer)
 		{"create", []string{"--as", "c-001", "--title", "T", "--epic", "SPL-1", "--reviewer", "a-336@box-a"},
 			`{"op":"create","as":"c-001","issue":{"epic":"SPL-1","reviewer":"a-336@box-a","title":"T"}}`},
+		{"update", []string{"--as", "c-001", "--ref", "SPL-3", "--reviewer", "HUM-10"}, `{"op":"update","as":"c-001","ref":"SPL-3","issue":{"reviewer":"HUM-10"}}`}, // SPL-9229
 		{"update", []string{"--as", "c-001", "--ref", "SPL-3", "--reviewer", ""}, `{"op":"update","as":"c-001","ref":"SPL-3","issue":{"reviewer":""}}`},
 		{"list", []string{"--as", "c-001", "--reviewer", "a-336,none"}, `{"op":"list","as":"c-001","query":"reviewer=a-336%2Cnone"}`},
 		// SPL-8233: list --discussion is the hub's ?discussion= filter (the issues one topic links)

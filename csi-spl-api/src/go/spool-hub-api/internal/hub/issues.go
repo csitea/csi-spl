@@ -48,7 +48,7 @@ type issueJSON struct {
 	Priority    int      `json:"priority"`
 	Level       int      `json:"level"`
 	Assignee    string   `json:"assignee"`
-	Reviewer    string   `json:"reviewer"` // SPL-7177, rdb 0347: the R7 seat; "" = none
+	Reviewer    string   `json:"reviewer"` // SPL-7177, rdb 0347: the R7 seat, or a member (SPL-9229); "" = none
 	Labels      []string `json:"labels"`
 	Deadline    string   `json:"deadline"`
 	Parent      string   `json:"parent"`
@@ -168,7 +168,7 @@ type issueRequest struct {
 	Priority    *int      `json:"priority"`
 	Level       *int      `json:"level"`
 	Assignee    *string   `json:"assignee"`
-	Reviewer    *string   `json:"reviewer"` // SPL-7177: agent id or <ID>@<box>, "" clears; no roster check
+	Reviewer    *string   `json:"reviewer"` // SPL-7177: agent id or <ID>@<box> (no roster check), or a member of the tenant (SPL-9229); "" clears
 	Labels      *[]string `json:"labels"`
 	Deadline    *string   `json:"deadline"`
 	Parent      *string   `json:"parent"`
@@ -212,7 +212,7 @@ func (q issueRequest) patch() (store.IssuePatch, *issueErr) {
 	if q.Reviewer != nil {
 		r := strings.TrimSpace(*q.Reviewer)
 		if !store.ValidIssueReviewer(r) {
-			return p, &issueErr{http.StatusBadRequest, "bad_reviewer", "reviewer must be an agent id, e.g. a-123 or a-123@<box>"}
+			return p, &issueErr{http.StatusBadRequest, "bad_reviewer", "reviewer must be a member id, e.g. HUM-1, or an agent id, e.g. a-123 or a-123@<box>"}
 		}
 		p.Reviewer = &r
 	}
@@ -302,10 +302,7 @@ func (s *Server) checkAssignee(ctx context.Context, tenant, a string) *issueErr 
 		return nil
 	}
 	if humanIDRe.MatchString(a) {
-		if s.o.Authorizer == nil {
-			return nil // the door-off rig has no member table to ask
-		}
-		if _, err := s.access(ctx, a, tenant); err == nil {
+		if s.issueMember(ctx, tenant, a) {
 			return nil
 		}
 		return &issueErr{http.StatusBadRequest, "bad_assignee", "assignee is not a member of this tenant"}
@@ -327,6 +324,26 @@ func (s *Server) checkAssignee(ctx context.Context, tenant, a string) *issueErr 
 		return &issueErr{http.StatusBadRequest, "bad_assignee", re.detail}
 	}
 	return &issueErr{http.StatusBadRequest, "bad_assignee", "assignee is not an agent of this tenant"}
+}
+
+// issueMember reports whether the member id hum is a member of the tenant:
+// the one check of an issue's assignee and of its reviewer.
+func (s *Server) issueMember(ctx context.Context, tenant, hum string) bool {
+	if s.o.Authorizer == nil {
+		return true // the door-off rig has no member table to ask
+	}
+	_, err := s.access(ctx, hum, tenant)
+	return err == nil
+}
+
+// checkReviewer (SPL-9229): a member reviewer HUM-* is a member of the tenant.
+// An agent is taken as given, never asked of the roster (SPL-7177); patch()
+// checked the shape.
+func (s *Server) checkReviewer(ctx context.Context, tenant string, r *string) *issueErr {
+	if r == nil || !humanIDRe.MatchString(*r) || s.issueMember(ctx, tenant, *r) {
+		return nil
+	}
+	return &issueErr{http.StatusBadRequest, "bad_reviewer", "reviewer is not a member of this tenant"}
 }
 
 // checkAssigneeBy is checkAssignee for an assignment actor makes on the
@@ -397,6 +414,9 @@ func (s *Server) createIssueOn(ctx context.Context, tenant, actor, task string, 
 	if ie := s.checkAssigneeBy(ctx, tenant, actor, in.Assignee); ie != nil {
 		return store.Issue{}, ie
 	}
+	if ie := s.checkReviewer(ctx, tenant, p.Reviewer); ie != nil {
+		return store.Issue{}, ie
+	}
 	if ie := s.checkEpicField(ctx, tenant, q); ie != nil {
 		return store.Issue{}, ie
 	}
@@ -459,6 +479,9 @@ func (s *Server) updateIssue(ctx context.Context, tenant, actor string, number i
 		if ie := s.checkAssigneeBy(ctx, tenant, actor, *p.Assignee); ie != nil {
 			return store.Issue{}, ie
 		}
+	}
+	if ie := s.checkReviewer(ctx, tenant, p.Reviewer); ie != nil {
+		return store.Issue{}, ie
 	}
 	if p.Labels != nil {
 		if ie := s.ensureEpicLabel(ctx, tenant, actor, *p.Labels); ie != nil {
@@ -559,6 +582,7 @@ func (s *Server) fanoutIssue(ctx context.Context, tenant string, frame map[strin
 type issueFilter struct {
 	status, assignee, label map[string]bool
 	reviewer                map[string]bool // SPL-7177; "none" reads as ""
+	mine                    string          // SPL-9229: ?mine=1, the caller is the assignee or the reviewer; "" = off
 	labelAll                bool            // spec 097 T17: ?label_match=all needs every label; default any
 	priority, level         map[int]bool
 	before, after           *time.Time
@@ -672,7 +696,8 @@ func (f *issueFilter) normalizeStatus() *issueErr {
 
 // parseIssueFilter reads ?status=&priority=&level=&assignee=&reviewer=&label=&label_match=
 // &deadline_before=&deadline_after=&sort=&dir=&limit=&cursor=. assignee "me" is the caller,
-// "none" is unassigned; reviewer "none" is no reviewer.
+// "none" is unassigned; reviewer "none" is no reviewer; ?mine=1 keeps the
+// caller's issues, as assignee or as reviewer (SPL-9229).
 func parseIssueFilter(v map[string][]string, me string) (issueFilter, *issueErr) {
 	get := func(k string) string {
 		if len(v[k]) == 0 {
@@ -685,6 +710,11 @@ func parseIssueFilter(v map[string][]string, me string) (issueFilter, *issueErr)
 		includeArchived: cascadeValue(get("include_archived"))}
 	if lm := get("label_match"); lm != "" && lm != "any" && lm != "all" {
 		return f, badIssue("label_match must be any or all")
+	}
+	if cascadeValue(get("mine")) {
+		if f.mine = me; me == "" {
+			return f, badIssue("mine needs a signed-in member or agent")
+		}
 	}
 	if ie := f.normalizeStatus(); ie != nil {
 		return f, ie
@@ -754,7 +784,7 @@ func (f issueFilter) match(i store.Issue, get issueGetter) bool {
 	}
 	if !allows(f.parent, i.Parent) || !f.matchStatus(i) || !allows(f.priority, i.Priority) ||
 		!allows(f.level, i.Level) || !allows(f.assignee, i.Assignee) || !allows(f.reviewer, i.Reviewer) ||
-		!f.labelsMatch(i.Labels) {
+		!f.labelsMatch(i.Labels) || (f.mine != "" && i.Assignee != f.mine && i.Reviewer != f.mine) {
 		return false
 	}
 	if f.before != nil && (i.Deadline == nil || !i.Deadline.Before(*f.before)) {

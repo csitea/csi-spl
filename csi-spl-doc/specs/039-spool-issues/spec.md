@@ -85,7 +85,7 @@ Refined the same morning (binding where it differs from the first request):
 | prio | the number 1..5 | the owner's scale, 2026-09-26 (rdb 0054 + 0055); old 0 became 5. A new issue's prio when its create names none: [lane issue and docs](../../doc/md/lane-issue-and-docs.md) section 1.1b (SPL-4725) |
 | level | 1 epic / feature, 2 issue, 3 subtask | the row's place in the tree, derived by the hub (owner 2026-09-26, SPL-949, rdb 0056); was a 0..5 t-shirt estimate |
 | assignee | a member `HUM-*` or a roster agent, or nobody | an id nobody in the tenant can act on is refused. A bare agent id that two boxes announce is refused as ambiguous, so the WUI picker lists such an agent once per box as `<id>@<box>` and saves the box picked; an agent on one box stays its bare id, the form lanes store and the exact list filter matches (SPL-7244). A lane's issue is assigned to the lane; a lane the roster does not announce (only an agent seated on its box's desk is on it) is filed with no assignee, never the placing desk, and is assigned when `do_spl_desk_up` seats it (`lifetime/issue-assignee-pending`, `LANE_ISSUE_OP=assign`, SPL-7172) |
-| reviewer | one agent id, bare or `<ID>@<box>`, or nobody | the R7 seat that reviews the issue's lane (SPL-7177, rdb 0347): [Reviewer](#reviewer-spl-7177) |
+| reviewer | one agent id, bare or `<ID>@<box>`, or one member `HUM-<n>`, or nobody | the R7 seat that reviews the issue's lane (SPL-7177, rdb 0347), or the member who reviews it (SPL-9229, rdb 0417): [Reviewer](#reviewer-spl-7177) |
 | labels | the tenant's label catalogue (name + colour), <= 20 per issue | |
 | deadline | date AND time; stored UTC, shown in local time | a calendar + time control. Every issue has one (owner HUM-10, t1 202e6ac5, msg 53a21d8e, 2026-12-20: "each issue when created MUST get a deadline , if no deadline is provided - the deadline should be 7 days after the creation of the issue"): a create with none (or `""`) gets its creation time + 7 days (UTC, same time of day), set in the store's `CreateIssue` (`defaultDeadline`, both drivers), so every create door gets it; every kind alike, epics and features included. A given deadline is kept. A PATCH `deadline ""` is refused (`bad_issue` 400) and changes nothing. The new-issue form shows the default as the empty field's hint. Issues created before it keep no deadline; nothing is backfilled (SPL-8737) |
 | parent | another issue of the tenant | sub-issues; no cycles. UI next |
@@ -785,14 +785,35 @@ Code: `internal/hub/issue_channel.go`, `internal/store/issue_channel.go`.
 Owner HUM-10, csitea owner topic 283e1d2c, msg 42d8973b (answer A to poll
 673e4400): "Yes: add a reviewer field to every issue, set when the review is
 queued". The assignee is the lane that builds; the reviewer is the R7 seat
-that reviews it.
+that reviews it, or a member.
+
+**A member can be the reviewer** (SPL-9229). Owner HUM-10, csitea topic
+8ad139df, 2026-12-23: "Change the reviewer to be me in this issue the assignee
+to be that agent" (msg cba032c8), "HUMANS MUST be able to be the reviewers of
+issues" (msg 25d38f55). It replaces the first rule of this section, that the
+reviewer is a seat and never a person:
+
+- **Who**: a member `HUM-<n>` of the issue's own workspace, by the same check
+  as the assignee (`issueMember`, `internal/hub/issues.go`). A member of
+  another workspace, an unknown id, a guest `GST-*` or a member at a box is
+  `bad_reviewer` 400.
+- **What they get** is what a member assignee gets, by the same code: the Flow
+  watch on the issue's topic (`flowWatchPeopleSQL`), the `unopened` mark until
+  they open the issue, and its place in the Issues tab's count and the
+  **Unread** list (both read `?mine=1`: the caller is the assignee or the
+  reviewer).
+- **An R7 seat never replaces a member**: the seat's write (below) reads the
+  issue first and leaves a member reviewer in place, one INFO line; an issue
+  it cannot read is not written. A set by hand (the WUI, `spool issue update
+  --reviewer`, `do_spl_issue_reviewer_set`) replaces anyone.
+- **WUI**: the Reviewer picker and filter list the members beside the agents.
 
 - **Stored**: `issues.reviewer` (rdb 0347), NULL = none, read as `""`. One
   agent id in the new grammar, bare (`a-336`) or `<ID>@<box>`
-  (`a-336@<box>`). A member `HUM-*`, a legacy id or a malformed box is
-  refused: `bad_reviewer` 400 at the hub, `issues_reviewer_check` in the
-  database.
-- **Never a roster check, never a fallback**: the id is stored as given. A
+  (`a-336@<box>`), or one member id (`HUM-10`, rdb 0417). A legacy id or a
+  malformed box is refused: `bad_reviewer` 400 at the hub,
+  `issues_reviewer_check` in the database.
+- **Never a roster check, never a fallback**: an agent id is stored as given. A
   queued R7 seat is set before its agent announces, so an id no roster knows
   yet is accepted; the hub never substitutes the caller or a desk for it (the
   assignee's `bad_assignee` fallback to the placing desk is not repeated).
@@ -805,10 +826,12 @@ that reviews it.
   line, through `spool issue update --ref <KEY> --reviewer <value>` from the
   lease's desk (`spl_spawn_reviewer_set`, `csi-spl-orc/src/bash/run/spl-spawn-placed.func.sh`):
   - `do_spl_spawn_enqueue` writes the seat's slug as a placeholder. The hub
-    takes agent ids only, so today it answers `bad_reviewer`: one INFO line,
+    takes no slug, so it answers `bad_reviewer`: one INFO line,
     the reviewer left as it is, the ask queued anyway.
   - the placement (the placer's launch and `do_spl_spawn_placed`) writes the
-    placed agent `<ID>@<box>`.
+    placed agent `<ID>@<box>`. Both keep a member reviewer (SPL-9229): the
+    write passes `ISSUE_REVIEWER_KEEP_MEMBER=1` when it re-runs as the desk's
+    owner.
   - It never writes the desk and never clears: a refused or failed write is
     one line, the reviewer stays, and the queue and the placement go on. The
     live write is killed after `LI_HUB_TIMEOUT` (default 20) seconds (rc 124,

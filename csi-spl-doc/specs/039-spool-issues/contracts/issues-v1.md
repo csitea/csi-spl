@@ -95,7 +95,7 @@ the rest of the issues."
   `unopened`; a client keeps the row's mark and asks the single read when a
   frame makes the row the member's to do.
 - `true` when the issue is still to do (not `done`, not `diss`), not a level-1
-  row, assigned to the member, not created by the member, and the member has
+  row, assigned to the member or theirs to review (SPL-9229), not created by the member, and the member has
   no `issue_opens` row for it.
 - `POST /v1/issues/{ref}/opened` records the open (the first one is kept, a
   repeat is a no-op); it is per member, so it is read state, not an issue
@@ -188,7 +188,8 @@ next assignee instead), on an empty one it changes nothing. `deadline` is RFC 33
 zone and is stored UTC. Refusals: `bad_issue` (shape / range, the detail names
 the field), `unknown_label`, `unknown_parent` (absent or a cycle),
 `bad_assignee` (not a member, not a roster agent), `bad_reviewer` (not one
-agent id or `<ID>@<box>`; the roster is not asked, SPL-7177), and the epic rule (§8):
+agent id or `<ID>@<box>`, the roster is not asked, SPL-7177; nor a member
+`HUM-<n>` of this tenant, SPL-9229), and the epic rule (§8):
 `bad_epic` 400, `epic_has_issues` 409 (`epic_required` is no longer sent since
 W16).
 A PATCH also takes `cascade: true`, the confirmation of an epic close (§9);
@@ -197,7 +198,8 @@ A PATCH also takes `cascade: true`, the confirmation of an epic close (§9);
 ## 4. List filters
 
 `status`, `priority`, `level`, `assignee`, `reviewer`, `label` take comma lists (any-of);
-`assignee` also takes `me` and `none`, `reviewer` takes `none` (no reviewer, SPL-7177). `deadline_before` / `deadline_after`
+`assignee` also takes `me` and `none`, `reviewer` takes `none` (no reviewer, SPL-7177). `mine=1`
+keeps the issues the caller is the assignee or the reviewer of (SPL-9229). `deadline_before` / `deadline_after`
 (RFC 3339; an issue without a deadline never matches). `sort`: `priority`
 (default), `level`, `deadline`, `updated`, `created`, `number` (spec FR-003).
 `epic` takes epic keys (any-of: their issues), `kind` is `epic` or `issue`.

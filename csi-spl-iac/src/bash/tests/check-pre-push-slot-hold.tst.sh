@@ -15,7 +15,9 @@
 #   4. the run frees it after its last slot part: tail runs with no slot of
 #      the run, and W gets the slot
 #   5. a killed run frees its slot: kill -9 of a run in its part (its part's
-#      child still holds the fd), a new waiter gets the slot at once
+#      child still holds the fd), a new waiter gets the slot by the reclaim,
+#      with that child still alive, well below the wait cap (whole $SECONDS:
+#      waited may read 1 across a second boundary, SPL-9339)
 #   6. orc-features with its box lock busy: the run keeps its slot while it
 #      waits for the lock (SPL-8972: slot first, then the lock; the lock
 #      holder never waits for a slot, so no deadlock), a waiter gets no slot
@@ -157,10 +159,27 @@ _p_k1() { sleep 30 & echo "$!" >"$T/k.child"; touch "$T/k.in"; wait; }
 ) >"$T/k.log" 2>&1 &
 kpid=$!; pids+=("$kpid")
 wait_event 20 has k.in || fail "5: setup: the run never reached its part"
+kchild="$(cat "$T/k.child" 2>/dev/null)" kst=""
+[[ "$kchild" =~ ^[1-9][0-9]*$ ]] && kst="$(_gs_starttime "$kchild")"
+[[ -n "$kst" ]] || fail "5: setup: the part's child is gone before the kill (pid ${kchild:-none})"
 kill -9 "$kpid" 2>/dev/null
 wait "$kpid" 2>/dev/null
-out="$(LIB="$LIB" SPL_GATE_SLOT_WAIT_MAX=5 SPL_GATE_SLOT_ON_MAX=refuse bash -c '. "$LIB"; gate_slot_acquire after; echo "RC=$? waited=$GATE_SLOT_WAITED"; gate_slot_release' 2>&1)"
-check "5: a new waiter gets the slot of the killed run" "RC=0 waited=0" "$out"
+# the waiter notes whether the part's child (same pid, same start time) still
+# runs the moment it has the slot. GATE_SLOT_WAITED counts whole $SECONDS, so
+# a take of a few ms reads 1 when it crosses a second boundary (SPL-9339, wf 10
+# run 51434534785): the bound is W5_MAX, well below the 5 s cap and the 30 s
+# child, never an exact 0
+W5_MAX=2
+out="$(LIB="$LIB" KC="$kchild" KST="$kst" SPL_GATE_SLOT_WAIT_MAX=5 SPL_GATE_SLOT_ON_MAX=refuse bash -c '
+  . "$LIB"; gate_slot_acquire after; rc=$?; c=gone; (( rc == 0 )) && [[ "$(_gs_starttime "$KC")" == "$KST" ]] && c=alive
+  echo "RC=$rc waited=$GATE_SLOT_WAITED child=$c"; gate_slot_release' 2>&1)"
+w5="$(sed -n 's/.*RC=0 waited=\([0-9]*\) .*/\1/p' <<<"$out")"
+[[ -n "$w5" ]] && (( w5 <= W5_MAX )) && pass "5: a new waiter gets the slot of the killed run (RC=0, waited ${w5}s <= ${W5_MAX}s)" || fail "5: want RC=0 and waited <= ${W5_MAX}s in: $out"
+check "5: the slot is reclaimed from the dead holder, not freed" "reclaimed slot 1 from a dead or released holder" "$out"
+check "5: the killed run's child still holds the fd at the handover" "child=alive" "$out"
+# a missed poll is an event, not a time: gate_slot_acquire prints its "waits
+# (..s so far" line at the first poll that takes no slot
+[[ "$out" != *" waits ("* ]] && pass "5: the waiter takes the slot at its first poll" || fail "5: the waiter missed a poll: $out"
 kill "$(cat "$T/k.child")" 2>/dev/null
 touch "$T/h.go"
 

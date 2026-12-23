@@ -516,7 +516,7 @@ func (s *Postgres) insertMessage(ctx context.Context, m Message, sentExpires tim
 	var inserted bool
 	var old []byte
 	var notified int64
-	if err := s.queryRowTenant(ctx, m.TenantID, sql, args, &inserted, &old, &notified); err != nil {
+	if err := s.insertMessageRow(ctx, m, sql, args, &inserted, &old, &notified); err != nil {
 		return false, mapFK(err)
 	}
 	if inserted {
@@ -540,6 +540,24 @@ func (s *Postgres) insertMessage(ctx context.Context, m Message, sentExpires tim
 		return false, nil
 	}
 	return false, ErrConflict
+}
+
+// insertMessageRow runs the insert statement. A body that may name an issue
+// takes a transaction, so its issue tags are written with the row (spec 212
+// row M2); every other body keeps the one-batch round trip.
+func (s *Postgres) insertMessageRow(ctx context.Context, m Message, sql string, args []any, dest ...any) error {
+	if !issueKeyHint.MatchString(m.Body) {
+		return s.queryRowTenant(ctx, m.TenantID, sql, args, dest...)
+	}
+	return s.inTenant(ctx, m.TenantID, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, sql, args...).Scan(dest...); err != nil {
+			return err
+		}
+		if !*dest[0].(*bool) {
+			return nil
+		}
+		return syncIssueTagsTx(ctx, tx, m.TenantID, m.MsgID, m.Body, m.FromID, m.ReceivedAt)
+	})
 }
 
 // insertMessageArgs is insertMessage's statement and parameters: the plain

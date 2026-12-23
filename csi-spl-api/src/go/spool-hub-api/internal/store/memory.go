@@ -413,6 +413,7 @@ func (s *Memory) insertMessageLocked(m Message) (bool, error) {
 	c := m
 	claimDefaults(&c, s.seatedLocked(m.TenantID))
 	s.messages[k] = &c
+	s.syncMessageIssueTagsLocked(m.TenantID, m.MsgID, m.Body, m.ReceivedAt) // spec 212 M2
 	s.flowWriteLocked(m)
 	if hoursPostOfMessage(m) && (m.MirrorOf == "" || m.MirrorOf == m.MsgID) { // spec 107 T005; a DM's channel copy writes none
 		s.hoursPostLocked(m.TenantID, m.FromID, m.TaskID, m.ReceivedAt)

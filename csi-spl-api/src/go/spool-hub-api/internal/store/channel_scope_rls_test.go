@@ -53,6 +53,8 @@ var channelScopeExempt = map[string]string{
 	"marketing_channel_tokens": "a connected account's sealed token (rdb 0187): the hub's share sweep only, no route",
 	"marketing_posts":          "a blog share (rdb 0187): the hub's share sweep, no visitor route",
 	"marketing_post_events":    "the share audit trail (rdb 0187): no visitor route",
+	// rdb 0416 (spec 194 B3): channel_id records where the uploaded file was posted
+	"drive_uploads": "a workspace's Drive upload queue (rdb 0416, spec 194 B3): the desk worker and the hub's Drive routes behind mayReadFile, no visitor route",
 }
 
 // seedEmbedVisitor writes one embed and one visitor (a channel_guest HUM)

@@ -912,17 +912,20 @@ html.pane-dragging * {
    control"): the title and +T share one grid. The title's column is as wide
    as its text (a long title wraps inside it, it never pushes +T off the
    line), +T sits right after it, and the title's end border is the one line
-   between them. The open tags bar takes a full-width row under both. */
+   between them. The open tags bar takes a full-width row under both.
+   SPL-9295: +T is lazy and mounts after the title on a cold open; its column
+   holds the pill's box from the first frame (27 px: its margin, padding, icon
+   and gap; 0.5rem: its "T"), so the title never gets narrower when it lands. */
 .topic-head__title-group {
   flex: 1 1 0;
   min-width: 0;
   display: grid;
-  grid-template-columns: minmax(0, max-content) auto;
+  grid-template-columns: minmax(0, max-content) minmax(calc(27px + 0.5rem), auto);
   justify-content: start;
   align-items: center;
   gap: 4px 0;
 }
-.topic-head__title-group .tag-add { margin-inline-start: 6px; }
+.topic-head__title-group .tag-add { margin-inline-start: 6px; justify-self: start; }
 .topic-head__title-group .tag-bar { grid-column: 1 / -1; }
 /* Spec 109 T011: the right pane's header keeps its tight 7 px padding.
    Global, not in LiveTopicPane.vue: SPL-2363 loads that pane on demand, and
@@ -1511,7 +1514,9 @@ form.composer.omnibox--called .omnibox-field { animation: omnibox-called-field 1
     padding: 2px 4px;
   }
   /* SPL-9150: on a phone the title has no box, so the one line before +T is
-     its end border alone */
+     its end border alone; SPL-9295: clear until +T is in, so the title's
+     width holds */
+  .topic-head__title-group > .topic-heading__title { border-inline-end: 1px solid transparent; }
   .topic-head__title-group > .topic-heading__title:not(:last-child) {
     border-inline-end: 1px solid var(--color-border);
   }

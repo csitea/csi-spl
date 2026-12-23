@@ -166,7 +166,7 @@ describe('the thread pane header: X, the full title, X; row 2 = priority, then t
 
   it('the title group: the title as wide as its text, +T after it, the title end border the one line', () => {
     const css = read('src/assets/css/main.css')
-    assert.match(css, /\.topic-head__title-group \{[^}]*display: grid;[^}]*grid-template-columns: minmax\(0, max-content\) auto;[^}]*justify-content: start;/)
+    assert.match(css, /\.topic-head__title-group \{[^}]*display: grid;[^}]*grid-template-columns: minmax\(0, max-content\) minmax\(calc\(27px \+ 0\.5rem\), auto\);[^}]*justify-content: start;/)
     assert.match(css, /\.topic-head__title-group \.tag-bar \{ grid-column: 1 \/ -1; \}/)
     assert.match(css, /\.topic-head__title-group > \.topic-heading__title:not\(:last-child\) \{\s*border-inline-end: 1px solid var\(--color-border\);/)
     assert.match(css, /\.topic-heading__title \{[^}]*color: var\(--color-btn-select-fg\);/)

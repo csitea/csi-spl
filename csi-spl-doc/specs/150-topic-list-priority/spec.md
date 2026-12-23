@@ -519,7 +519,10 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
   title's column is as wide as its text (a long title wraps inside it and
   never pushes `+T` off the line), `+T` follows it, and the title's end border
   (`--color-border`, 1 px) is the one vertical line between them; on a phone,
-  where the title has no box, that end border alone. The open tags bar takes a
+  where the title has no box, that end border alone. `+T` mounts late on a
+  cold open; its column is reserved from the first frame, so the
+  title keeps its width when `+T` lands (SPL-9295,
+  `tests/e2e/phone-topic-header-width.test.mjs`). The open tags bar takes a
   full-width row under both. Row 2 is now the `prio:` dropdown and, at the far
   right, the arrangement controls and the rows-per-view control. "the title of
   a discussion should be with bright font colors and a darker background

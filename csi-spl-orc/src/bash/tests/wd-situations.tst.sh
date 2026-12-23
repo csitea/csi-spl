@@ -1247,6 +1247,29 @@ grep -q 'c-954 OK (pending S2 1/2: kind=limit heartbeat' <<<"$out" && [[ ! -s "$
 out="$(NOW=$((P + 660)) TICK=400 wd)"; settle
 grep -q 'c-954 HIT S2 kind=limit .*no restart' <<<"$out" && [[ ! -s "$T/takeovers" ]] &&
   pass "8 S9 the next tick: S2 confirmed wins, no restart" || fail "8 S9 then S2: $out / $(cat "$T/takeovers" 2>/dev/null)"
+# S9 held while the last turn ends waiting on an order (SPL-9180; deb
+# 2026-12-22, 147 "would takeover" on c-040, holding on c-001's order for a
+# release GO). The same ticks as c-951; the control's last turn ends done.
+s9turn() {  # s9turn <pid> <epoch> <text>: the transcript's last turn, ended
+  jq -nc --arg t "$(iso "$2")" --arg x "$3" \
+    '{type: "assistant", timestamp: $t, message: {stop_reason: "end_turn", content: [{type: "text", text: $x}]}}' > "$T/tr.$1"
+}
+s9wait() {  # s9wait <id> <pid> <last turn text>: the c-951 ticks; prints the last tick
+  reset_box; s9agent "$1" "$2" "$P"; s9turn "$2" $((P - 120)) "$3"
+  s9screen %1 08:00:00
+  NOW=$((P + 30)) TICK=400 wd >/dev/null
+  s9screen %1 08:05:00 ": 'SPOOL $1: note from c-002 (task 9b3e7d10)'"
+  NOW=$((P + 300)) TICK=400 wd >/dev/null
+  s9screen %1 08:10:30
+  echo "$(iso $((P + 300))) note" >> "$S/$1/lifetime/input.log"
+  NOW=$((P + 630)) TICK=400 wd; settle
+}
+out="$(s9wait c-955 4055 "Pushed review/c-955. Holding on c-001's order for a release GO; I'm idle until it arrives.")"
+grep -q "c-955 OK (S9 held: last turn waits on an order: .*release GO; I'm idle until it arrives.)" <<<"$out" && [[ ! -s "$T/takeovers" ]] &&
+  pass "8 S9 a last turn that ends waiting on an order holds S9: no takeover" || fail "8 S9 over an order wait: $out / $(cat "$T/takeovers" 2>/dev/null)"
+out="$(s9wait c-956 4056 "Pushed review/c-956. The tests are green and the result went to c-001.")"
+grep -q 'c-956 HIT S9 input=630s .*-> snapshot;takeover$' <<<"$out" && grep -qx 'takeover c-956 S9' "$T/takeovers" &&
+  pass "8 S9 control: a last turn that ends done, not waiting: S9, takeover" || fail "8 S9 order-wait control: $out / $(cat "$T/takeovers" 2>/dev/null)"
 
 # control 5: an unread file nobody poked is poked ONCE, then the window runs
 reset_box; agent c-952 %1 4052

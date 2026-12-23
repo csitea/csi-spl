@@ -1272,10 +1272,38 @@ spl_wd_confirmed() {
   return 0
 }
 
+# spl_wd_order_wait CTX: 0, printing "waits on an order: <its last 80
+# chars>", when the transcript's last completed claude turn (no prompt after
+# it) ENDS waiting on an order, a GO or an ACCEPTED: an idle seat that said it
+# waits is not stuck (SPL-9180; deb 2026-12-22, 147 S9 "would takeover"
+# verdicts on c-040, holding on c-001's order for a release GO). The signal,
+# read off 939 end_turn texts of one box's lane transcripts (147 match): its last
+# 600 chars hold a wait word (wait, idle, on hold, holding on, until, once,
+# when, only after, "no ACCEPTED") AND an order word (ACCEPTED, GO / Go,
+# "your/the/a/'s go", go-ahead, order, send-back). Any other last turn, or a
+# turn the model is still in, keeps S9.
+spl_wd_order_wait() {
+  [[ -s "$1/transcript" ]] || return 1
+  local out
+  out="$(jq -Rrn '
+    [inputs | fromjson? // empty | select(type == "object")
+      | select((.type == "assistant" and .grok == null and .agy == null and .isApiErrorMessage != true)
+        or (.type == "user" and .isMeta != true and (((.message.content | type) == "string"
+          and (.message.content | test("^<(command-name|local-command-)") | not))
+          or any(.message.content[]?; type == "object" and .type == "text"))))] | last // empty
+    | select(.type == "assistant" and .message.stop_reason == "end_turn")
+    | [.message.content[]? | select(type == "object") | .text // empty] | join(" ") | .[-600:]
+    | select(test("(?i:\\b(wait(s|ed|ing)?|idle|on hold|hold(s|ing)? on|until|once|when|only after)\\b)|\\b[Nn]o (ACCEPTED|GO)\\b")
+      and test("\\bACCEPTED\\b|\\bG[Oo]\\b|(?i:(your|the|a|'\''s) go\\b|\\bgo-ahead\\b|\\border\\b|\\bsend-back\\b)"))
+    | "waits on an order: " + (gsub("\\s+"; " ") | .[-80:])' "$1/transcript" 2>/dev/null)" || return 1
+  [[ -n "$out" ]] && printf '%s' "$out"
+}
+
 # Debounce, verdict file, act; prints the rest of the agent's verdict line.
 # A pending S2 holds S9 for its tick: S2 never restarts (093 8.1), but it
 # confirms in 2 ticks and S9 in 1, so the restart came first (c-205
-# 2026-10-24, 15 ticks of "pending S2 1/2: kind=limit", SPL-3278).
+# 2026-10-24, 15 ticks of "pending S2 1/2: kind=limit", SPL-3278). A last
+# turn that ends waiting on an order holds a confirmed S9 (spl_wd_order_wait).
 spl_wd_judge() {
   local id="$1" pid="$2" pane="$3" now="$4" ctx="$5" code ev cnt need main="" mainev="" pend="" extra="" act s2pend=""
   # The order a verdict is picked in when several situations hit. S8 is never
@@ -1296,6 +1324,9 @@ spl_wd_judge() {
   spl_wd_episodes_end "$id" "$ctx/hits"
   spl_wd_limit_dead "$id" "$now" "$ctx"
   spl_wd_confirmed "$ctx/confirmed"
+  if [[ -n "${WD_CONF[S9]+x}" ]] && ev="$(spl_wd_order_wait "$ctx")"; then
+    unset 'WD_CONF[S9]'; pend+=" (S9 held: last turn $ev)"
+  fi
   for code in $WD_ORDER; do
     [[ "$code" == S9 && -n "$s2pend" ]] && continue
     if [[ -n "${WD_CONF[$code]+x}" ]]; then

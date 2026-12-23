@@ -107,7 +107,10 @@
 # @description (`SYNTAX FAIL` with REVIEW_LINE_SYNTAX=1 for a log elsewhere); the
 # @description path is a whole word (SPL-7010: not `.test.mjs.bak`, `.mjsx`,
 # @description `my.tests/e2e/`), and the log must hold that path, not only its
-# @description basename (a bare-basename ran: entry keeps the basename rule). The
+# @description basename (a bare-basename ran: entry keeps the basename rule). A
+# @description bare `<file>.test.mjs` operand of `run-e2e-tests.mjs` names it too
+# @description (the runner filters tests/e2e/ by it, SPL-9067), when the log
+# @description runs it as an operand of that runner. The
 # @description CODE seat of a two-seat review (SPL-8794, spec 206
 # @description two-reviewer-split.md section 5) leaves them to the TESTS seat: a
 # @description selected file its read: names as `NOT RUN tests/e2e/<file>: TESTS
@@ -230,7 +233,7 @@ _spl_review_line_e2e() {
   [[ -n "$want" ]] || return 0
   echo "E2E ${sha:0:12} selects: $(paste -sd' ' <<<"$want")"
   ran="${1#* ran: }" ran="${ran%% | read: *}" ran="${ran%% | log: *}"
-  ranE2e="$(_spl_review_line_e2e_paths "$ran" | sed 's#.*/##')"
+  ranE2e="$(_spl_review_line_e2e_paths "$ran" | sed 's#.*/##'; _spl_review_line_e2e_bare "$ran")"
   half="$(_spl_review_line_half "$1")"
   if [[ -n "$half" ]]; then _spl_review_line_half_ok "$half" "$sha" "${2:-}" || half=''; fi
   while IFS= read -r f; do
@@ -303,6 +306,21 @@ _spl_review_line_tests_half() {
 # `tests/e2e/<file>.test.mjs` or ends in `/tests/e2e/<file>.test.mjs`.
 _spl_review_line_e2e_paths() {
   tr -c 'A-Za-z0-9._/-' '\n' <<<"$1" | sed -nE 's#^(.*/)?(tests/e2e/[A-Za-z0-9._-]+\.test\.mjs)$#\2#p'
+}
+
+# _spl_review_line_e2e_bare <text> - one bare `<file>.test.mjs` (no folder)
+# per operand of a `run-e2e-tests.mjs` call in it, up to the end of that call
+# (`;`, `|`, `&`, `(`, `)`). The runner takes a name with no `/` as a filter
+# on tests/e2e/ alone, so it runs tests/e2e/<file> (SPL-9067: SPL-8976 and
+# SPL-9005 held a PASS whose log ran `run-e2e-tests.mjs ... doc-path-links.test.mjs`).
+# A bare name anywhere else (`node --test <file>`) is none: tests/unit/<file>
+# would stand in for it (SPL-6978). The log must show it as an operand of
+# that runner too (`e2eop`, _spl_review_line_names).
+_spl_review_line_e2e_bare() {
+  tr ';|&()' '\n\n\n\n\n' <<<"$1" | awk '{ on = 0
+    for (i = 1; i <= NF; i++) { b = $i; sub(/.*\//, "", b)
+      if (on && $i ~ /^[A-Za-z0-9._-]+\.test\.mjs$/) print $i
+      if (b == "run-e2e-tests.mjs") on = 1 } }' | awk '!seen[$0]++'
 }
 
 # _spl_review_line_e2e_files <sha> - the basenames of the e2e files the
@@ -589,17 +607,22 @@ _spl_review_line_mocha_names() {
 # `file <basename>` (`*.tst.sh`, `*.test.mjs`, `*_test.go`, `test-*.sh`, a
 # `run-all-tests.sh` suite), `e2e tests/e2e/<file>` per e2e path (SPL-7010
 # N2: the log must hold that path, not only its basename; it prints as the
-# basename), `go <pkg>`, `pnpm <script>`. Commands checked
+# basename), `e2eop <file>` per bare e2e runner operand (SPL-9067,
+# _spl_review_line_e2e_bare: the log must run it as an operand of
+# run-e2e-tests.mjs, not only name its basename), `go <pkg>`, `pnpm <script>`. Commands checked
 # like a test but no test (SPL-6852: a docs-only line with an invented ran:
 # printed OK 0 of 0): `cmd <do_x>` per `./run -a do_x` / `--actions do_x`
 # action and `cmd <basename>` per other `*.py` / `*.sh` script. Plain reads
 # (git, gh, ls, grep ...) stay unchecked.
 _spl_review_line_names() {
-  local e2e; e2e="$(_spl_review_line_e2e_paths "$1")"
+  local e2e bare; e2e="$(_spl_review_line_e2e_paths "$1")" bare="$(_spl_review_line_e2e_bare "$1")"
   {
     sed '/^$/d; s/^/e2e /' <<<"$e2e"
+    sed '/^$/d; s/^/e2eop /' <<<"$bare"
     grep -oE '[A-Za-z0-9._/-]+(\.tst\.sh|\.test\.mjs|_test\.go)' <<<"$1" |
-      awk -v e="$e2e" 'BEGIN { n = split(e, a, "\n"); for (i = 1; i <= n; i++) k[a[i]] }
+      awk -v e="$e2e" -v b="$bare" 'BEGIN { n = split(e, a, "\n"); for (i = 1; i <= n; i++) k[a[i]]
+          n = split(b, a, "\n"); for (i = 1; i <= n; i++) bk[a[i]] }
+        $0 in bk { next }
         match($0, /(^|\/)tests\/e2e\/[^\/]+$/) && (substr($0, RSTART + (substr($0, RSTART, 1) == "/")) in k) { next }
         { sub(/.*\//, ""); print "file " $0 }'
     grep -oE '[A-Za-z0-9._/-]+\.sh' <<<"$1" | sed -nE '/\.inc\.sh$/!s#^(.*/)?(test-[^/]*|run-all-tests\.sh)$#file \2#p'
@@ -841,6 +864,8 @@ runs = [no_log_reads(re.sub(REVIEW_VAR, "\0", re.sub(REVIEW_TEXT, "\0", c))) for
 def found(kind, name):
     if kind == "mocha":
         return mocha_found(name)
+    if kind == "e2eop":
+        return e2eop_found(name)
     n = re.escape(name)
     if kind in ("file", "cmd", "e2e"):
         rx = r"(?<![\w.-])" + n + r"(?![\w.-])"
@@ -849,6 +874,19 @@ def found(kind, name):
     else:
         rx = r"\bpnpm\b.*\brun\s+" + n + r"(?![\w:.-])"
     return any(re.search(rx, c, re.S) for c in runs)
+def e2eop_found(name):
+    # an operand of a run-e2e-tests.mjs call: the bare name or a tests/e2e/ path of it
+    for c in runs:
+        for part in re.split(r"[;&|()\n]+", c):
+            try:
+                ws = shlex.split(part)
+            except ValueError:
+                ws = part.split()
+            for i, w in enumerate(ws):
+                if os.path.basename(w) == "run-e2e-tests.mjs" and any(
+                        x == name or re.search(r"(^|/)tests/e2e/" + re.escape(name) + "$", x) for x in ws[i + 1:]):
+                    return True
+    return False
 MOCHA_LEAD = {"npx", "pnpm", "yarn", "exec", "node"}
 def mocha_found(name):
     # a mocha call (npx / pnpm exec / node <path>/mocha) whose operand is the

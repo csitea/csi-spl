@@ -69,7 +69,13 @@
 #      starts mid-word (`my.tests/e2e/`) is no e2e path -> MISSING e2e, also
 #      SYNTAX FAIL from box-b (was OK). N2: ran: names tests/e2e/foo-pane.test.mjs,
 #      the log ran only tests/unit/foo-pane.test.mjs -> MISSING, exit 3 (was
-#      OK 1 of 1); control: a bare-basename entry still matches that log
+#      OK 1 of 1); control: a bare-basename entry still matches that log.
+#      SPL-9067 (SPL-8976 a-540, SPL-9005 a-963): ran: names the e2e file bare
+#      as an operand of run-e2e-tests.mjs after a tests/e2e/ list, the log ran
+#      it so -> OK 2 of 2, exit 0, SYNTAX OK from box-b (was MISSING e2e,
+#      exit 3); controls, each MISSING exit 3: the log never ran the bare
+#      name, the log ran it only as tests/unit/, the bare name sits outside the
+#      runner call (`node --test foo-pane.test.mjs`)
 #  13. a FAIL verdict (spec 157 Rule 1, SPL-4251; g-161 had to write `grok
 #      PASS ... read: JUDGMENT FAIL W1`, msg 95d5ed90): red control: a FAIL
 #      header naming W1 -> OK on this box and SYNTAX OK from box-b (was
@@ -498,6 +504,20 @@ done
 out="$(chk REVIEW_LINE_REPO="$R" REVIEW_LINE="review: m-159@box-a mistral PASS $D12 ran: node --test foo-pane.test.mjs | read: 9 PASS | log: m-159@box-a:$J12U")"; rc=$?
 [[ $rc -eq 0 && "$out" == *"OK 1 of 1"* ]] \
   && pass "12. control (SPL-7010 N2): a bare-basename entry keeps the basename rule -> OK 1 of 1" || fail "12. N2 basename (rc $rc: $out)"
+J12B="$T/j12b.jsonl" B12="node run-e2e-tests.mjs tests/e2e/other.test.mjs foo-pane.test.mjs"
+b12() { printf '{"input":{"command":"%s"}}\n' "$1" >"$J12B"; chk REVIEW_LINE_REPO="$R" REVIEW_LINE="review: m-159@${3:-box-a} mistral PASS $W12 ran: $2 | read: 9 PASS | log: m-159@${3:-box-a}:$J12B" "${@:4}"; }
+out="$(b12 "node src/node/test/run-e2e-tests.mjs tests/e2e/other.test.mjs foo-pane.test.mjs" "$B12")"; rc=$?
+[[ $rc -eq 0 && "$out" == *"OK 2 of 2"* && "$out" != *"MISSING"* ]] \
+  && pass "12. RED CONTROL (SPL-9067): ran: names foo-pane.test.mjs bare after a tests/e2e/ list of run-e2e-tests.mjs, the log ran it so -> OK 2 of 2, exit 0 (was MISSING e2e, exit 3)" || fail "12. bare runner operand (rc $rc: $out)"
+out="$(b12 "node src/node/test/run-e2e-tests.mjs tests/e2e/other.test.mjs foo-pane.test.mjs" "$B12" box-b REVIEW_LINE_SYNTAX=1)"; rc=$?
+[[ $rc -eq 0 && "$out" == *"SYNTAX OK"* ]] && pass "12. the same from box-b, REVIEW_LINE_SYNTAX=1 -> SYNTAX OK (was SYNTAX FAIL)" || fail "12. bare syntax (rc $rc: $out)"
+for c12 in "the log never ran it|node src/node/test/run-e2e-tests.mjs tests/e2e/other.test.mjs|$B12|MISSING foo-pane.test.mjs" \
+           "the log ran it only as tests/unit/|node src/node/test/run-e2e-tests.mjs tests/e2e/other.test.mjs ; node --test tests/unit/foo-pane.test.mjs|$B12|MISSING foo-pane.test.mjs" \
+           "the bare name is outside the runner call|node src/node/test/run-e2e-tests.mjs tests/e2e/other.test.mjs ; node --test foo-pane.test.mjs|node run-e2e-tests.mjs tests/e2e/other.test.mjs ; node --test foo-pane.test.mjs|MISSING e2e foo-pane.test.mjs"; do
+  IFS='|' read -r w12 j12 r12 m12 <<<"$c12"
+  out="$(b12 "$j12" "$r12")"; rc=$?
+  [[ $rc -eq 3 && "$out" == *"$m12"* ]] && pass "12. control (SPL-9067): a bare e2e name, $w12 -> $m12, exit 3" || fail "12. bare $w12 (rc $rc: $out)"
+done
 out="$(chk REVIEW_LINE_REPO="$R" REVIEW_LINE="$(l12 "$D12" "node run-e2e-tests.mjs tests/e2e/other.test.mjs")")"; rc=$?
 [[ $rc -eq 0 && "$out" != *"MISSING"* ]] && pass "12. a commit that touches no WUI file asks for no e2e file" || fail "12. no wui (rc $rc: $out)"
 

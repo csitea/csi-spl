@@ -59,6 +59,20 @@ Refined the same morning (binding where it differs from the first request):
   `tests/unit/issue-detail-layout.test.mjs`, and
   `tests/e2e/issue-detail-layout.test.mjs` at 412x915 and 1280x800, light
   and dark.
+- **The dialog's parts collapse (SPL-9230)**, owner HUM-10 (csitea CSI-193,
+  msg 7dfc72d0): "make the descrption collapsable and the right pane fo the
+  form and the buttons also , and wehn it collapses the discussion should get
+  the full width and height of the modal dialog". Above 820 px the dialog's
+  header holds one spec 050 triangle per part (`IssueFoldToggle.vue`,
+  `useIssueFolds.ts`): the description (with the title field and the
+  subtasks; the header then shows the title), the fields, the buttons. With
+  the first two collapsed the discussion is the dialog's whole body and its
+  only scroller, the comment box in view. The state is kept in this browser
+  (`spool.issue-dialog-collapsed`), all open by default. A part is hidden,
+  not removed, so an edit stays; a part with a refused value does not
+  collapse, a description save that fails opens it again, and any other error
+  shows above the discussion. A phone and a new issue have no control. Test:
+  `tests/e2e/issue-dialog-collapse.test.mjs`.
 
 ## Attributes (FR-001)
 

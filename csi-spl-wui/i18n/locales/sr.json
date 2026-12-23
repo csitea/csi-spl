@@ -1902,6 +1902,12 @@
     "weekdays": "По Ут Ср Че Пе Су Не"
   },
   "issues_view": {
+    "collapse_desc": "Скупи опис и подзадатке",
+    "expand_desc": "Прошири опис и подзадатке",
+    "collapse_fields": "Скупи поља",
+    "expand_fields": "Прошири поља",
+    "collapse_actions": "Скупи дугмад",
+    "expand_actions": "Прошири дугмад",
     "group": "Групиши по",
     "col_key": "Кључ",
     "col_title": "Наслов",

@@ -1902,6 +1902,12 @@
     "weekdays": "Pr An Tr Ke Pn Še Se"
   },
   "issues_view": {
+    "collapse_desc": "Suskleisti aprašą ir použduotis",
+    "expand_desc": "Išskleisti aprašą ir použduotis",
+    "collapse_fields": "Suskleisti laukus",
+    "expand_fields": "Išskleisti laukus",
+    "collapse_actions": "Suskleisti mygtukus",
+    "expand_actions": "Išskleisti mygtukus",
     "group": "Grupuoti pagal",
     "col_key": "Raktas",
     "col_title": "Pavadinimas",

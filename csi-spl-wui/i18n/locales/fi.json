@@ -1902,6 +1902,12 @@
     "weekdays": "Ma Ti Ke To Pe La Su"
   },
   "issues_view": {
+    "collapse_desc": "Pienennä kuvaus ja alitehtävät",
+    "expand_desc": "Laajenna kuvaus ja alitehtävät",
+    "collapse_fields": "Pienennä kentät",
+    "expand_fields": "Laajenna kentät",
+    "collapse_actions": "Pienennä painikkeet",
+    "expand_actions": "Laajenna painikkeet",
     "group": "Ryhmittely",
     "col_key": "Tunnus",
     "col_title": "Otsikko",

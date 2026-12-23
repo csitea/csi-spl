@@ -1902,6 +1902,12 @@
     "weekdays": "Пон Вто Сре Чет Пет Саб Нед"
   },
   "issues_view": {
+    "collapse_desc": "Склопи го описот и подзадачите",
+    "expand_desc": "Прошири го описот и подзадачите",
+    "collapse_fields": "Склопи ги полињата",
+    "expand_fields": "Прошири ги полињата",
+    "collapse_actions": "Склопи ги копчињата",
+    "expand_actions": "Прошири ги копчињата",
     "group": "Групирај по",
     "col_key": "Клуч",
     "col_title": "Наслов",

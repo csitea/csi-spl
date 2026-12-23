@@ -72,8 +72,10 @@ const KEY_ANCHOR: Record<string, [string, string]> = {
 }
 function keyAnchor(o: IssueKeysOpts, kind: string, issue: Issue): Event | undefined {
   const [field, col] = KEY_ANCHOR[kind] || ['', '']
+  /* SPL-9230: with the right pane collapsed, under its control in the header */
+  const inModal = document.querySelector<HTMLElement>(`[data-test=issues-detail] [data-test=${field}]`)
   const el = o.modalOpen.value
-    ? document.querySelector(`[data-test=issues-detail] [data-test=${field}]`)
+    ? (inModal?.offsetParent ? inModal : document.querySelector('[data-test=issues-fold-fields]') || inModal)
     : (!o.phone.value && issue.key && issue.key !== 'draft' ? o.cellEl(issue.key, col) : null)
   return el ? { currentTarget: el } as unknown as Event : undefined
 }

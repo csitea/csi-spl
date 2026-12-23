@@ -1902,6 +1902,12 @@
     "weekdays": "Må Ti On To Fr Lö Sö"
   },
   "issues_view": {
+    "collapse_desc": "Fäll ihop beskrivningen och delaktiviteterna",
+    "expand_desc": "Fäll ut beskrivningen och delaktiviteterna",
+    "collapse_fields": "Fäll ihop fälten",
+    "expand_fields": "Fäll ut fälten",
+    "collapse_actions": "Fäll ihop knapparna",
+    "expand_actions": "Fäll ut knapparna",
     "group": "Gruppera efter",
     "col_key": "Nyckel",
     "col_title": "Titel",

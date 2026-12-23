@@ -1902,6 +1902,12 @@
     "weekdays": "Lu Ma Mi Jo Vi Sâ Du"
   },
   "issues_view": {
+    "collapse_desc": "Restrânge descrierea și subsarcinile",
+    "expand_desc": "Extinde descrierea și subsarcinile",
+    "collapse_fields": "Restrânge câmpurile",
+    "expand_fields": "Extinde câmpurile",
+    "collapse_actions": "Restrânge butoanele",
+    "expand_actions": "Extinde butoanele",
     "group": "Grupare după",
     "col_key": "Cheie",
     "col_title": "Titlu",

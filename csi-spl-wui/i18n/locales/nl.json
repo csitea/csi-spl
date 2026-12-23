@@ -1902,6 +1902,12 @@
     "weekdays": "Ma Di Wo Do Vr Za Zo"
   },
   "issues_view": {
+    "collapse_desc": "Beschrijving en subtaken inklappen",
+    "expand_desc": "Beschrijving en subtaken uitklappen",
+    "collapse_fields": "Velden inklappen",
+    "expand_fields": "Velden uitklappen",
+    "collapse_actions": "Knoppen inklappen",
+    "expand_actions": "Knoppen uitklappen",
     "group": "Groeperen op",
     "col_key": "Sleutel",
     "col_title": "Titel",

@@ -1902,6 +1902,12 @@
     "weekdays": "Пн Вт Ср Чт Пт Сб Вс"
   },
   "issues_view": {
+    "collapse_desc": "Свернуть описание и подзадачи",
+    "expand_desc": "Развернуть описание и подзадачи",
+    "collapse_fields": "Свернуть поля",
+    "expand_fields": "Развернуть поля",
+    "collapse_actions": "Свернуть кнопки",
+    "expand_actions": "Развернуть кнопки",
     "group": "Группировка",
     "col_key": "Ключ",
     "col_title": "Название",

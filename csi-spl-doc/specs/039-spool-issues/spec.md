@@ -708,6 +708,38 @@ keeps the channel it was signed with, so a comment from before the move still
 reads `tasks` in the topic read's `env`; the stored channel, which the read
 door uses, is `issues`, and the WUI treats both as the issue channel.
 
+## The default #issues channel (SPL-9231)
+
+Owner HUM-10, t1 d32137c3, 2026-12-23: "we need to have the default #issues
+channel, which will contain the discussions of all of the issues - so that
+whenever an issue is opened the <<issue-id>> <<issue-title>> will become the
+opening msg of a new topic in that channel" (9b835e0a), "they will be using
+the same data" (a86d39f1), each title links to the other side (d649bfbd),
+"each generated issue discussion must have 1..1 issue and each issue must
+have 1..1 generated issue" (191868d8).
+
+It changes the "never listed" and "out of lists" rows of the Discussion
+space above; every other row of it stands. The data does not move: a topic
+of #issues IS the issue's `task_id` topic, its comments the messages stored
+under `issues`. No copy, no sync job, no second table.
+
+### Contract (hub; the WUI lane builds from it)
+
+| surface | answer |
+|---|---|
+| `GET /v1/view/channels` | one more row, after the other defaults: `channel` `issues`, `name` `issues`, `default` true, `count` = the workspace's live (not archived, not deleted) issues, `last_ts` / `last_cursor` = its newest issue activity, `unread` always 0, `members` all 0 (no agent, box or poster is a member) |
+| `GET /v1/view/topics?channel=issues` | one row per live issue, an issue with no comment included, newest activity first; activity = the later of the issue's `updated_at` and its newest comment. Paged in SQL by `before=<next>` and `limit=` as every topic list. `since=` answers the full page (`delta` false); `per_topic=`, `dm=`, `peer=`, `tag=`, `roots=false` are refused with 400 `bad_query` on this channel |
+| that row | `task_id` = `issues.task_id`; `channel` `issues`; `subject` = `<KEY> <title>`; `first_ts` = the issue's `created_at`; `last_ts` = the activity above; `count` = its comments + 1 (the opening); `participants` = the creator first, then the comment authors; NEW `issue_key` (e.g. `SPL-12`) and `issue_title` |
+| `GET /v1/view/topics/{task_id}` of an issue's topic | the messages are the comments, as today. NEW on a read that is not an `after=` poll: `issue` = `{key, title, status, created_by, created_at}` and `opening` = `{text, from, ts}`, where `text` = `<KEY> <title>`, `from` = the creator, `ts` = `created_at`. The WUI shows `opening` as the topic's first message. It is DERIVED from the issue row at each read and never stored: a rename shows at the next read. It has no msg_id: it takes no edit, reaction, file or move |
+| issue rows (`GET /v1/view/issues`, `/v1/view/issues/{ref}`, every issue object) | unchanged: `task_id` and `channel` (`issues`) are already on every issue object, so the issue links to its topic with no second request |
+| a post in an issue's topic | a browser `send` with `channel` `issues` and the issue's `task_id` is a comment, unchanged: same row, same live frames, edits, files and reactions, same write right |
+| a post that would START a topic in #issues | refused, 409 `issue_topic_needs_issue`, "a topic in #issues is an issue's discussion: open an issue instead": a browser send whose `task_id` is no issue's `task_id` (a new topic included), a message move into `issues` (already refused), the file door, an agent or box envelope tagged `issues`. An agent still comments through the `issue` frame |
+| channel doors | `issues` still cannot be created, renamed, archived, deleted, joined or given agents (the reserved-id checks stand). `tasks` stays hidden |
+| reading | unchanged: who may read an issue reads its topic (topics.read on the tenant). A `channel_guest`, a demo user and #public gain nothing |
+| delivery | unchanged: listing the channel sends nothing to any agent seat or dispatcher, rings nobody and counts as unread for nobody (`unread` 0); the flow, the box archive, the tail counts and the file door keep skipping `issues` |
+| archive / delete of an issue | its topic leaves the #issues list with it (only live issues are listed), as the issue leaves the issue list; the comments are kept or removed exactly as today |
+| one to one | `issues.task_id` NOT NULL and UNIQUE (tenant_id, task_id) (rdb 0047) stay. A link (`issue_discussions`, rdb 0194) never makes a second generated topic and never changes the first |
+
 ## Reviewer (SPL-7177)
 
 Owner HUM-10, csitea owner topic 283e1d2c, msg 42d8973b (answer A to poll

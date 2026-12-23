@@ -32,6 +32,8 @@
 #        (W2a); master changes an orc --ext-paths path -> runs
 #    16. orc-features: master changes another file of the entry's
 #        features/<f>/, or use-go-toolchain.sh -> runs (W2b)
+#    17. the entry's lib (not a test) sources a file master changed, or
+#        calls a function master's changed file defines -> runs (TESTS W1)
 #------------------------------------------------------------------------------
 set -uo pipefail
 unset PRE_PUSH_NO_CACHE PRE_PUSH_MODE PRE_PUSH_SKIP_PASSED PRE_PUSH_ONLY PRE_PUSH_LINT PRE_PUSH_LINT_ONLY PRE_PUSH_CROSS PRE_PUSH_E2E PRE_PUSH_FEATURES 2>/dev/null || true
@@ -248,6 +250,19 @@ fresh feat; review; trunk "csi-spl-api/src/bash/use-go-toolchain.sh" "# go"
 : >"$RUNS"; land; eq "16. master changes use-go-toolchain.sh -> orc-features runs" 1 "$(runs orc-features)"
 fresh feat; review; trunk "$O/features/f2/scripts/f2.sh" "echo f2"
 : >"$RUNS"; land; eq "16. CONTROL: master changes another feature (f2) -> orc-features still carried" yes "$(carried orc-features)"
+
+# 17. a NON-test file of the entry reads what master changed (TESTS half W1,
+#     c-091's probe PA): the lane's lib sources carry-other.sh, or calls a
+#     function carry-other.sh defines; master changes only carry-other.sh
+lane_lib() {  # <line the lane's lib gains>
+  fresh; printf '%s\n' "$1" >>"$R/$O/run/carry-lib.func.sh"
+  git -C "$R" commit -qam "lane: lib"; review
+}
+lane_lib '. "$(dirname "${BASH_SOURCE[0]}")/carry-other.sh"'; trunk "$O/run/carry-other.sh" "echo other2"
+: >"$RUNS"; land; eq "17. the entry's lib sources a file master changed -> orc runs" 1 "$(runs)"
+eq "17. ... not carried" no "$(carried)"
+lane_lib 'spl_carry_lib_three() { spl_carry_other_fn; }'; trunk "$O/run/carry-other.sh" "spl_carry_other_fn() { :; }"
+: >"$RUNS"; land; eq "17. the entry's lib calls a function master's changed file defines -> orc runs" 1 "$(runs)"
 
 echo "-- check-pre-push-carry.tst.sh: $fails failed"
 [ "$fails" -eq 0 ]

@@ -13,7 +13,12 @@
     @keydown.stop
   >
     <fieldset v-for="(q, qi) in form.questions" :key="qi" class="poll-q" :disabled="!canAnswer" data-testid="poll-question">
-      <legend v-if="q.text" class="poll-q__text">{{ q.text }}</legend>
+      <legend v-if="q.text" class="poll-q__text">
+        <template v-for="(part, pi) in pollTextParts(q.text)" :key="pi">
+          <a v-if="part.href" class="poll-link" data-testid="poll-link" :href="part.href" target="_blank" :rel="NEW_TAB_REL">{{ part.text }}</a>
+          <template v-else>{{ part.text }}</template>
+        </template>
+      </legend>
       <!-- SPL-1654 (owner d16ba428, 28af126d): a one-option radio question is
            a Go button, the omnibox Go a bit smaller, green with a black play
            icon; one click posts the answer as a radio click does -->
@@ -45,7 +50,16 @@
             @change="onPick(qi, o.key, ($event.target as HTMLInputElement).checked)"
           >
           <span class="poll-opt__key">{{ o.key }}</span>
-          <span class="poll-opt__text">{{ o.text }}</span>
+          <!-- SPL-9212 (owner fe3f61d8, b97d8aff): a link in the option is
+               clickable on the option's own line; a click on it opens the page
+               and never toggles the input (the anchor is the click's
+               activation target, not the label) -->
+          <span class="poll-opt__text">
+            <template v-for="(part, pi) in pollTextParts(o.text)" :key="pi">
+              <a v-if="part.href" class="poll-link" data-testid="poll-link" :href="part.href" target="_blank" :rel="NEW_TAB_REL">{{ part.text }}</a>
+              <template v-else>{{ part.text }}</template>
+            </template>
+          </span>
         </label>
         <!-- owner 6cd5873a: every question ALWAYS ends with "Chat about this";
              picking it is not an answer, it opens the reply box. SPL-1851:
@@ -91,6 +105,8 @@ import { COMPOSER_FOCUS_EVENT } from '~/utils/touch-ui'
 import { POLL_HOST, POLL_ROWS } from '~/utils/poll-fence.mjs'
 import { answerBody, answerMode, chatBody, formState, lockSeconds, locksWhenComplete, pollAnswers } from '~/utils/poll.mjs'
 import { scrollerOf } from '~/utils/scroll-anchor.mjs'
+import { pollTextParts } from '~/utils/poll-links.mjs'
+import { NEW_TAB_REL } from '~/utils/link-target.mjs'
 import type { PollShape } from '~/components/PollBody.vue'
 import type { SpoolMessage } from '~/types/spool'
 
@@ -365,6 +381,11 @@ function picksText(p: Record<number, string[]>) {
   min-width: 1.2em;
 }
 .poll-opt__text { min-width: 0; }
+.poll-link {
+  color: var(--color-accent);
+  text-decoration: underline;
+  cursor: pointer;
+}
 .poll-opt--chat { color: var(--color-muted); font-style: italic; }
 .poll-foot {
   display: flex;

@@ -472,6 +472,13 @@ Which deploy path?
    first; the rest fades out and the grip under the card shows all of it,
    the same as a card with link previews. Put the question the owner must
    answer first.
+8. **A form's option that points to a page carries the link as
+   `[label](url)`; it renders clickable** (SPL-9212, owner csitea
+   fe3f61d8): the checkbox and its link on the same line, `[N1] [Software
+   Engineers, Agentic AI](https://example.com/1)`, never the links in a
+   separate list. A bare `https://` URL is clickable too; a question's link
+   as well. A click on the link opens the page in a new tab and does not
+   pick the option. Only http(s) links; any other scheme stays text.
 
 **A question that waits on the owner's go is a poll with one option
 `(GO) Go`; never "Reply go"** (SPL-1654, owner t1 d16ba428). A radio

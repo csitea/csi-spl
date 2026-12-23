@@ -445,9 +445,9 @@ scanner jobs.
 #### 2.8.2 The slow scanners
 
 `lint-checkov` (terraform) and `lint-gosec` are too slow for the hook: they
-run in CI and in `PRE_PUSH_TIER=full`.
+run in CI.
 
-Enforced by: their CI jobs; `PRE_PUSH_TIER=full ./run -a do_check_pre_push`.
+Enforced by: their CI jobs.
 
 <a id="ws-doc-2db333fb-83df-4d90-a646-102a443af71d"></a>
 #### 2.8.3 Migrations are forward-only
@@ -455,7 +455,7 @@ Enforced by: their CI jobs; `PRE_PUSH_TIER=full ./run -a do_check_pre_push`.
 A migration already on master is never edited, renamed or deleted; a new
 one continues the head (`<head+1>_<name>.sql` in
 `csi-spl-rdb/src/sql/postgres/spool-hub/`) and parses with the PostgreSQL 16
-grammar. A store or migration change runs `PRE_PUSH_TIER=full`.
+grammar. The gate adds the Postgres tests itself ([2.12.4](#ws-doc-7e212f26-5e19-4cb6-9db8-4731435fa313)).
 
 Take the number with `cd csi-spl-orc && DRY_RUN=0 ./run -a do_rdb_migration_next`
 before you write the file: it claims the next free number on the remote
@@ -597,9 +597,11 @@ Enforced by: the guard in `spool-env.inc.sh`,
 #### 2.12.4 Store tests run on PostgreSQL
 
 A store, hub or auth change is tested on real PostgreSQL, not only on the
-mock store: `PRE_PUSH_TIER=full ./run -a do_check_pre_push`.
+mock store. The pre-push gate does it by itself: a diff that touches the
+store, the auth package or `csi-spl-rdb/` adds the part `api-pg` to the quick
+tests; you set nothing (`csi-spl-doc/doc/md/pre-push-gate.md`, section 1.5).
 
-Enforced by: `PRE_PUSH_TIER=full`; the `hub-pg` CI job.
+Enforced by: the gate part `api-pg`; the `hub-pg` CI job.
 
 <a id="ws-doc-80530761-5964-430c-9821-2af15cb6c545"></a>
 #### 2.12.5 Go coverage floors hold
@@ -710,6 +712,6 @@ date, and a re-run of `/speckit-analyze` on every in-flight spec. Complexity
 that deviates from a principle must be justified inline (`# WHY:`) and
 acknowledged in the spec's Clarifications section.
 
-**Version**: 0.3.9 | **Ratified**: 2026-09-18 | **Last Amended**: 2026-12-10 (Coding Standards exported from developer-guide.md)
+**Version**: 0.3.10 | **Ratified**: 2026-09-18 | **Last Amended**: 2026-12-23 (Coding Standards exported from developer-guide.md)
 
-<!-- version: 0.3.9 · updated: 2026-12-10 · last-edit: 2026-12-10T19:02:58Z -->
+<!-- version: 0.3.10 · updated: 2026-12-23 · last-edit: 2026-12-23T20:44:36Z -->

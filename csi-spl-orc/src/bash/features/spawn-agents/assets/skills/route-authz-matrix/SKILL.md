@@ -37,7 +37,7 @@ a total, an unread badge or a page count must not reveal them.
 ## 2. Make it one table-driven test
 
 - Go: one `[]struct{caller, action, want}` table over the real handler and
-  store; a tenant read runs on PostgreSQL under RLS (`PRE_PUSH_TIER=full`).
+  store; a tenant read runs on PostgreSQL under RLS (gate part `api-pg`).
 - Send the credential each caller really has, and assert its type: a view
   token on an upload route is refused, not only "the mock answered 200".
 - WUI: the e2e test signs in as the second caller and asserts the view

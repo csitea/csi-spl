@@ -15,8 +15,8 @@
 #   wf 10 then SKIPS job hub-pg (a skipped job is no success: wf 20's pg leg
 #   runs its own suite, and ci-doc-only.sh --reuse passes over that run).
 #
-# THE RULE is local PRE_PUSH_TIER=auto's, reused, never copied:
-# _PP_AUTO_FULL_PATHS and _pp_tier_auto in
+# THE RULE is the local gate's own (its api-pg part), reused, never copied:
+# _PP_PG_PATHS and _pp_pg_need in
 # csi-spl-iac/src/bash/run/check-pre-push.func.sh. Plus the gate's own inputs
 # (HPG_OWN_PATHS): this workflow, go.mod / go.sum (the pgx driver) and the
 # hub's bash suites (hub-pg.tst.sh, run-all-tests.sh, the coverage floors).
@@ -36,14 +36,14 @@ hpg_base() {  # <jobs.tsv> -> the PG base sha, or nothing
 }
 
 hpg_select() {  # <jobs.tsv>
-  local base tier ch p
+  local base need ch p
   base="$(hpg_base "$1")"
   if [[ -z "$base" ]]; then
     echo "run_hub_pg=true"; echo "ci-hub-pg-need: no green '$HPG_JOB' run listed: run it" >&2; return 0
   fi
-  tier="$(_pp_tier_auto . "$base")"
-  if [[ "$tier" == full\ * ]]; then
-    echo "run_hub_pg=true"; echo "ci-hub-pg-need: base ${base:0:12}: ${tier#full }: run it" >&2; return 0
+  need="$(_pp_pg_need . "$base")"
+  if [[ "$need" == run\ * ]]; then
+    echo "run_hub_pg=true"; echo "ci-hub-pg-need: base ${base:0:12}: ${need#run }: run it" >&2; return 0
   fi
   ch="$(_pp_changed . "$base")" || { echo "run_hub_pg=true"; echo "ci-hub-pg-need: cannot diff against ${base:0:12}: run it" >&2; return 0; }
   for p in $HPG_OWN_PATHS; do
@@ -51,7 +51,7 @@ hpg_select() {  # <jobs.tsv>
       echo "run_hub_pg=true"; echo "ci-hub-pg-need: base ${base:0:12}: touches $p (the gate's own input): run it" >&2; return 0
     fi
   done
-  echo "run_hub_pg=false"; echo "ci-hub-pg-need: base ${base:0:12}: ${tier#fast }, nor the gate's own inputs: not needed" >&2
+  echo "run_hub_pg=false"; echo "ci-hub-pg-need: base ${base:0:12}: ${need#none }, nor the gate's own inputs: not needed" >&2
 }
 
 case "${1:-}" in

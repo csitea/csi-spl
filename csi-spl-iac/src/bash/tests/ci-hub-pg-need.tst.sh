@@ -9,7 +9,7 @@
 #   2. the PG base is the newest run whose hub-pg job concluded success: a
 #      skipped or failed one is no base; none listed or an unknown sha -> true
 #   3. the rule is reused, not copied: the script names no store/auth/rdb
-#      path, and a _PP_AUTO_FULL_PATHS that adds internal/hub flips (1)
+#      path, and a _PP_PG_PATHS that adds internal/hub flips (1)
 #   4. wf 10: classify outputs run_hub_pg from `--select "$tsv"` on a push,
 #      hub-pg's if: skips on run_hub_pg == 'false', and the script's job name
 #      is hub-pg's name
@@ -66,19 +66,19 @@ tsv "$(row 13 0123456789abcdef0123456789abcdef01234567 "$J" success)"
 
 # 3
 grep -qE 'internal/(store|auth)|csi-spl-rdb' <(grep -v '^#' "$SCRIPT") \
-  && fail "3. the script spells a store/auth/rdb path itself (copy of _PP_AUTO_FULL_PATHS)" \
+  && fail "3. the script spells a store/auth/rdb path itself (copy of _PP_PG_PATHS)" \
   || pass "3. the script names no store, auth or rdb path: the rule is check-pre-push.func.sh's"
 C="$T/copy/src/bash"; mkdir -p "$C/scripts" "$C/run"
 cp "$SCRIPT" "$C/scripts/"; cp "$PROJ_ROOT/src/bash/run/"check-pre-push*.func.sh "$C/run/"
 python3 - "$C/run/check-pre-push.func.sh" <<'PY'
 import sys; p = sys.argv[1]; s = open(p).read()
-old = '_PP_AUTO_FULL_PATHS="csi-spl-rdb '
+old = '_PP_PG_PATHS="csi-spl-rdb '
 assert old in s; open(p, "w").write(s.replace(old, old + 'csi-spl-api/src/go/spool-hub-api/internal/hub ', 1))
 PY
 git -C "$R" checkout -q -B three "$B0"; put "$api/internal/hub/h.go"
 tsv "$(row 9 "$B0" "$J" success)"
 [[ "$(sel x "$C/scripts/ci-hub-pg-need.sh")" == run_hub_pg=true ]] \
-  && pass "3. CONTROL: _PP_AUTO_FULL_PATHS + internal/hub flips internal/hub to run" || fail "3. the local rule did not drive it: $(cat "$T/err")"
+  && pass "3. CONTROL: _PP_PG_PATHS + internal/hub flips internal/hub to run" || fail "3. the local rule did not drive it: $(cat "$T/err")"
 
 # 4
 python3 - "$W10" "$J" <<'PY' >"$T/w10" 2>&1

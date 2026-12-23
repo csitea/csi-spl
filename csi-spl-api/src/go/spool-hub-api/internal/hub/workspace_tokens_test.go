@@ -152,9 +152,17 @@ func TestWorkspaceTokenCosts(t *testing.T) {
 		t.Fatalf("CONTROL: c-611's minute costs %v micros, want 4500 (1000 in at 3, 100 out at 15 per million)", cost)
 	}
 
-	// W2: every member role of w1, admin and owner included.
+	// W2: every member role of w1, admin and owner included; the visitor holds
+	// no costs.read (025 §14) and reads none of it.
 	for _, role := range rbac.RoleIDs {
-		b := costsOf(t, r, r.w1, seat(t, r.e, r.w1, role))
+		hum := seat(t, r.e, r.w1, role)
+		if role == rbac.Visitor {
+			if code, body := call(t, r.e, r.w1, http.MethodGet, "/v1/tenant/costs", hum, nil); code != http.StatusForbidden || body["permission"] != rbac.CostsRead {
+				t.Errorf("W2 visitor of w1: %d %v, want 403 naming costs.read", code, body)
+			}
+			continue
+		}
+		b := costsOf(t, r, r.w1, hum)
 		got := tokenParts(b)
 		if b.Scope != "workspace" || len(got) != 1 || got["claude"] != [2]int64{1100, int64(math.Round(cost["c-611"]))} {
 			t.Errorf("W2 %s of w1: scope %s, token parts %v, want claude 1100 tokens at %v", role, b.Scope, got, cost["c-611"])

@@ -808,6 +808,12 @@ func seedTenantAll(t *testing.T, pg *Postgres) crossSeed {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// drive_uploads, drive_upload_events (rdb 0416, spec 194 B3, SPL-9141):
+	// one queued upload of an invented file, through the store API (it
+	// writes the queue event too).
+	if _, _, err := pg.QueueDriveUpload(ctx, s.tenant, driveQueueReq(driveFile(s.marker), ""), now); err != nil {
+		t.Fatal(err)
+	}
 	// tenant_agent_model and agent_model_reading (rdb 0309, spec 184 row H1):
 	// one default-model cell and one box reading per tenant.
 	if err := pg.SetAgentModels(ctx, s.tenant, AgentModelPatch{By: "HUM-1",
@@ -1070,7 +1076,7 @@ var systemReadTables = map[string]bool{"workspace_doc": true, "workspace_doc_ite
 var appendOnlyTables = map[string]bool{"demo_post_audit": true, "usage_events": true, "workspace_vendor_key_audit": true,
 	"marketing_post_events": true, "sql_query_audit": true, "hours_changes": true,
 	"marketing_metric_samples": true, "marketing_metric_definitions": true, "workspace_vendor_login_audit": true,
-	"auth_replica_audit": true, "message_revocations": true}
+	"auth_replica_audit": true, "message_revocations": true, "drive_upload_events": true}
 
 // tenantReadOnlyTables are read in a tenant's scope and written only in the
 // operator scope: their tenant_scope policy is FOR SELECT (rdb 0212

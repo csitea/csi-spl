@@ -346,7 +346,7 @@ lc_probe() {
   else
     if [ "$LC_KIND" = claude ]; then
       bin="${LOGIN_CLAUDE_BIN:-$LC_HOME/.local/bin/claude}"
-      cmd="$LC_SU env HOME=$LC_HOME${LC_DIR2:+ CLAUDE_CONFIG_DIR=$LC_DIR2} timeout ${LOGIN_PROBE_TIMEOUT:-120} $bin -p 'Reply with the single word ok.' --model haiku"
+      cmd="$LC_SU env HOME=$LC_HOME${LC_DIR2:+ CLAUDE_CONFIG_DIR=$LC_DIR2} timeout ${LOGIN_RENEW_DIR:+-k 10} ${LOGIN_PROBE_TIMEOUT:-120} $bin -p 'Reply with the single word ok.' --model haiku"
     else
       bin="$LC_KIND"; lc_as test -x "$LC_HOME/.local/bin/$LC_KIND" && bin="$LC_HOME/.local/bin/$LC_KIND"
       cmd="$LC_SU env HOME=$LC_HOME timeout ${LOGIN_PROBE_TIMEOUT:-120} $bin -p 'Reply with the single word ok.'"
@@ -390,8 +390,9 @@ lc_renew() {
   # A TERM (cron-no-stack.sh sends it to the whole job group) must not end the
   # renewal: ignored, not trapped, for a trap is back to its default in the
   # children (the waiter). PIPE too: the reader of our output dies of that TERM.
-  # `timeout` in the probe sends TERM to a claude that does not ignore it, so a
-  # hung one is still ended. A KILL is a known limit (spec 058 section 9.4).
+  # A hung claude is still ended: `timeout` in the probe sends it a TERM, and a
+  # KILL 10 s later, for uutils' `timeout` hands the ignored TERM on to it (GNU's
+  # does not). A KILL of this job is a known limit (spec 058 section 9.4).
   trap '' TERM INT HUP PIPE
   lc_renew_lock "$lock" || { echo "renew: a claude holds the refresh lock: not started" >&2; return 3; }
   read -r sha1 _ <<<"$(lc_stat)"

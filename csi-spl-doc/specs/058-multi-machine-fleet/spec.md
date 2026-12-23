@@ -565,7 +565,10 @@ login's expiry back, which sends every live claude to refresh at once.
   the reader of its output dies of the same TERM. The probe runs in a session
   of its own, for `sudo` passes a TERM of the group on to `timeout`, which
   would end the claude in the copy. A hung claude is still ended by the
-  probe's timeout (120 s). A TERM before `renew` starts stops the job as before.
+  probe's timeout: a TERM after 120 s, a KILL 10 s later. The KILL is needed
+  where `timeout` is the uutils one (Ubuntu 26.04): the claude it starts
+  inherits the ignored TERM, with GNU's it does not. A TERM before `renew`
+  starts stops the job as before.
 - A renewed login is never thrown away. It is written whatever the probe said
   and also when the live file changed meanwhile, for the old login is dead by
   then. Only a live login with a later expiry than the one copied (a person

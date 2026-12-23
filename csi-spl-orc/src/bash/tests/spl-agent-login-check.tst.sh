@@ -555,8 +555,9 @@ done
 [ "\$got" = 1 ] || { echo "Failed to authenticate. API Error: 401 OAuth token revoked"; exit 1; }
 if [ "\$(at)" = "\$a0" ]; then
   r="\$(jq -r .claudeAiOauth.refreshToken "\$f")"; echo use >>"\$V/uses"
-  # slow: used, the answer comes once \$V/go is there; hang: it never comes
-  case "\$(cat "\$V/mode")" in hang) exec sleep 300 ;; slow) for i in \$(seq 300); do [ ! -e "\$V/go" ] || break; sleep 0.1; done ;; esac
+  # slow: used, the answer comes once \$V/go is there; hang: it never comes;
+  # deaf: hang, and TERM is ignored, as under uutils' timeout on any box
+  case "\$(cat "\$V/mode")" in hang) exec sleep 300 ;; deaf) trap '' TERM; exec sleep 300 ;; slow) for i in \$(seq 300); do [ ! -e "\$V/go" ] || break; sleep 0.1; done ;; esac
   if [ ! -e "\$V/dead" ] && [ "\$r" = "\$(cat "\$V/rt")" ]; then
     n=\$((\$(cat "\$V/n") + 1)); echo \$n >"\$V/n"; echo "at-V\$n" >"\$V/at"; echo "rt-V\$n-secret" >"\$V/rt"
     if [ "\$(cat "\$V/mode")" = lost ]; then [ -n "\${CLI_NOLOCK:-}" ] || rmdir "\$d.lock"; echo "API Error: Connection error"; exit 1; fi
@@ -695,10 +696,12 @@ wait_event 60 pid_gone "$rpid" && lock_held && pass "26. TERM to cron-no-stack.s
 touch "$T/vendor/go"
 renewed_live && pass "26. ...then the renewed login is live, the lock released" || fail "26. TERM wrapper ($(sig_state))"
 
-sig_reset hang; PT=3 renew_bg bash "$CRED" renew
-wait_event 60 used; kill -TERM -- "-$rpid"
-wait_event 60 renew_idle && [ ! -e "$T/here.lock" ] && grep -q rt-V0-secret "$T/here/cred.json" && [ "$(copies)" = 0 ] \
-  && pass "26. a hung claude after a group TERM: the probe's timeout ends it, the lock released" || fail "26. hung ($(sig_state))"
+for m in hang deaf; do
+  sig_reset "$m"; PT=3 renew_bg bash "$CRED" renew
+  wait_event 60 used; kill -TERM -- "-$rpid"
+  wait_event 60 renew_idle && [ ! -e "$T/here.lock" ] && grep -q rt-V0-secret "$T/here/cred.json" && [ "$(copies)" = 0 ] \
+    && pass "26. a hung claude ($m) after a group TERM: the probe's timeout ends it, the lock released" || fail "26. hung, $m ($(sig_state))"
+done
 
 # 25. SPL-9185: the tick publishes its state dir in the watchdog dir
 reset; mkdir -p "$T/spool/dispatch/wd"

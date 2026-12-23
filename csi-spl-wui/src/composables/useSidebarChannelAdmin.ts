@@ -12,7 +12,7 @@ import type { useSpoolApi } from '~/composables/useSpoolApi'
 import type { useLive } from '~/composables/useLive'
 import { isSignedOutVisitor } from '~/utils/shell-bootstrap.mjs'
 import { MUTED_CHANNELS_KEY, loadMutedChannels, normalizeChannel, saveMutedChannels, toggleMutedChannel } from '~/utils/notify.mjs'
-import { canDeleteChannel, viewerHumanId } from '~/utils/channel-members'
+import { canDeleteChannel, isVisitorStaff, viewerHumanId } from '~/utils/channel-members'
 
 /* a channel's mute, kept in this browser (notify.mjs) */
 function useChannelMute() {
@@ -63,10 +63,15 @@ export function useSidebarChannelAdmin(api: ReturnType<typeof useSpoolApi>, live
   const selfId = computed(() => viewerHumanId(access.me, live.identity.value, { mock: api.mock, rosterMe: roster.me?.id || '' }))
   const deleteOpen = ref(false)
   const deleteTarget = ref({ channel_id: '', name: '' })
-  function deletableChannel(id: string) {
+  /* SPL-9129: the staff also delete a website-chat visitor channel; Archive
+     stays the creator's alone (the hub's door) */
+  const visitorStaff = computed(() => isVisitorStaff(access.me))
+  function mayRetire(id: string, staff: boolean) {
     const row = shownChannels.value.find((c) => c.channel_id === id)
-    return !!row && canDeleteChannel({ selfId: selfId.value, row })
+    return !!row && canDeleteChannel({ selfId: selfId.value, row, staff })
   }
+  const deletableChannel = (id: string) => mayRetire(id, visitorStaff.value)
+  const archivableChannel = (id: string) => mayRetire(id, false)
   /* the confirm is LazyChannelConfirmDialog: off the initial script (027 §6) */
   function askDeleteChannel(id: string) {
     const row = shownChannels.value.find((c) => c.channel_id === id)
@@ -102,5 +107,5 @@ export function useSidebarChannelAdmin(api: ReturnType<typeof useSpoolApi>, live
     })
   })
   onBeforeUnmount(() => { offChannel?.() })
-  return { propertiesOpen, propertiesChannel, isChannelMuted, toggleChannelMute, showProperties, openProperties, deleteOpen, deleteTarget, deletableChannel, askDeleteChannel, archiveOpen, archiveTarget, askArchiveChannel, onChannelArchived, onChannelDeleted }
+  return { propertiesOpen, propertiesChannel, isChannelMuted, toggleChannelMute, showProperties, openProperties, deleteOpen, deleteTarget, deletableChannel, archivableChannel, askDeleteChannel, archiveOpen, archiveTarget, askArchiveChannel, onChannelArchived, onChannelDeleted }
 }

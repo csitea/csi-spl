@@ -657,7 +657,8 @@ func (s *Server) handleRemoveChannelMember(w http.ResponseWriter, r *http.Reques
 }
 
 // retireChannel is what delete and archive share: the creator-only door
-// (channelOwner; a default channel is refused first), the members read
+// (channelOwner; a default channel is refused first; a visitor channel's
+// delete is also the staff's, embedStaffDelete), the members read
 // BEFORE the change, the store call, then a channel_deleted frame to every
 // member's socket so each open sidebar drops the row. verb / past name the
 // operation in the refusals and the log.
@@ -676,8 +677,12 @@ func (s *Server) retireChannel(w http.ResponseWriter, r *http.Request, verb, pas
 		return
 	}
 	if !channelOwner(row.CreatedBy, hum) {
-		writeErr(w, http.StatusForbidden, "forbidden", "only the member who created #"+ch+" may "+verb+" it")
-		return
+		erase, staff := s.embedStaffDelete(r.Context(), t.ID, ch, hum, verb)
+		if !staff {
+			writeErr(w, http.StatusForbidden, "forbidden", "only the member who created #"+ch+" may "+verb+" it")
+			return
+		}
+		retire = erase
 	}
 	members := s.channelMemberSet(r.Context(), t.ID, ch)
 	followed, err := retire(r.Context(), t.ID, ch, hum, s.o.Now().UTC())
@@ -700,4 +705,28 @@ func (s *Server) retireChannel(w http.ResponseWriter, r *http.Request, verb, pas
 			OriginKind: store.LogOriginComponent, OriginRef: "channels/" + ch})
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// embedStaffDelete is the staff's delete of a visitor channel (SPL-9129, spec
+// 121 4.4): its creator is the visitor's guest id, so the creator-only door
+// refused the workspace owner and every admin. For a delete by the tenant
+// owner or an admin of a channel that is a visitor channel of the tenant
+// (embed_visitors, not the "v-" shape), it returns the visitor's erasure as
+// the retire step and true; anything else (an archive, another role, a
+// member's channel, a store without visitor channels) is false.
+func (s *Server) embedStaffDelete(ctx context.Context, tenant, ch, hum, verb string) (func(context.Context, string, string, string, time.Time) ([]store.IssueFollow, error), bool) {
+	es, ok := s.o.Store.(store.EmbedStaff)
+	if verb != "delete" || !ok {
+		return nil, false
+	}
+	if a, err := s.access(ctx, hum, tenant); err != nil || !(a.TenantOwner || a.Has(rbac.Admin)) {
+		return nil, false
+	}
+	v, err := es.EmbedChannelVisitor(ctx, tenant, ch)
+	if err != nil {
+		return nil, false
+	}
+	return func(ctx context.Context, _, _, _ string, _ time.Time) ([]store.IssueFollow, error) {
+		return nil, es.EraseEmbedChannel(ctx, v)
+	}, true
 }

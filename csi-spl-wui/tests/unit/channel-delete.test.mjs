@@ -12,7 +12,7 @@ import { createSpoolClient } from '../../src/utils/spool-client.mjs'
 import { rowMenuItems } from '../../src/utils/sidebar-row-menu.mjs'
 import { FRAMES } from '../../src/utils/live-ws.mjs'
 import { importTs } from './lib/load-ts.mjs'
-const { canDeleteChannel } = await importTs('src/utils/channel-members.ts')
+const { canDeleteChannel, isVisitorStaff } = await importTs('src/utils/channel-members.ts')
 
 const WUI = join(dirname(fileURLToPath(import.meta.url)), '../..')
 const src = (rel) => readFileSync(join(WUI, rel), 'utf8')
@@ -38,6 +38,38 @@ describe('canDeleteChannel: its creator, nobody else', () => {
   it('an unknown viewer is never offered it', () => {
     assert.equal(canDeleteChannel({ selfId: '', row: mine }), false)
     assert.equal(canDeleteChannel({}), false)
+  })
+})
+
+// SPL-9129 (owner, csitea 9d6d1ea2): a website-chat visitor channel is the
+// visitor's own (created_by its guest id); the staff delete it too.
+describe('canDeleteChannel: a website-chat visitor channel, for the staff', () => {
+  const visitor = { channel_id: 'v-0123456789abcdef', created_by: 'HUM-900', default: false }
+  it('the tenant owner and an admin are offered it', () => {
+    assert.equal(canDeleteChannel({ selfId: 'HUM-4', row: visitor, staff: true }), true)
+  })
+  it('a member who is not staff is not; nor is staff on a member channel they did not create', () => {
+    assert.equal(canDeleteChannel({ selfId: 'HUM-4', row: visitor }), false)
+    assert.equal(canDeleteChannel({ selfId: 'HUM-4', row: visitor, staff: false }), false)
+    assert.equal(canDeleteChannel({ selfId: 'HUM-4', row: { channel_id: 'release-notes', created_by: 'HUM-5' }, staff: true }), false)
+  })
+  it('only the visitor shape: v- and 16 hex digits', () => {
+    for (const id of ['v-0123', 'v-0123456789abcdeg', 'x-0123456789abcdef', 'v-0123456789abcdef0']) {
+      assert.equal(canDeleteChannel({ selfId: 'HUM-4', row: { channel_id: id, created_by: 'HUM-900' }, staff: true }), false, id)
+    }
+  })
+  it('isVisitorStaff: tenant owner or admin; no answer is not staff', () => {
+    assert.equal(isVisitorStaff({ tenantOwner: true, role: 'biz_owner', roles: ['biz_owner'] }), true)
+    assert.equal(isVisitorStaff({ tenantOwner: false, role: 'admin', roles: ['admin'] }), true)
+    assert.equal(isVisitorStaff({ tenantOwner: false, role: 'developer', roles: ['developer', 'admin'] }), true)
+    assert.equal(isVisitorStaff({ tenantOwner: false, role: 'developer', roles: ['developer'] }), false)
+    assert.equal(isVisitorStaff(null), false)
+  })
+  it('the sidebar: Delete reads the staff flag, Archive stays the creator\'s', () => {
+    const admin = src('src/composables/useSidebarChannelAdmin.ts')
+    assert.match(admin, /deletableChannel = \(id: string\) => mayRetire\(id, visitorStaff\.value\)/)
+    assert.match(admin, /archivableChannel = \(id: string\) => mayRetire\(id, false\)/)
+    assert.match(src('src/components/ChannelSidebar.vue'), /:archivable="archivableChannel\(c\.channel_id\)"/)
   })
 })
 

@@ -87,7 +87,7 @@ describe('ChannelSidebar wiring', () => {
   const vue = channelSidebarSrc()
   it('the channel row menu passes archivable and handles archive-channel', () => {
     /* topic 635f8072: Flow lists messages now, so Channels is the one channel list */
-    assert.equal((vue.match(/:archivable="deletableChannel\(/g) || []).length, 1)
+    assert.equal((vue.match(/:archivable="archivableChannel\(/g) || []).length, 1) // SPL-9129: Archive keeps the creator-only door
     assert.equal((vue.match(/@archive-channel="askArchiveChannel\(/g) || []).length, 1)
   })
   it('Archive opens the lazy confirm; nothing is archived from the menu itself', () => {

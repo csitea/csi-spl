@@ -33,6 +33,8 @@ type EmbedStaff interface {
 	EmbedQuiet(ctx context.Context, tenant, channel, msgID string, since time.Time) (bool, error)
 	EmbedRetentionDue(ctx context.Context, before time.Time, limit int) ([]EmbedVisitor, error)
 	RetireEmbedVisitor(ctx context.Context, v EmbedVisitor, before time.Time) (bool, error)
+	EmbedChannelVisitor(ctx context.Context, tenant, channel string) (EmbedVisitor, error)
+	EraseEmbedChannel(ctx context.Context, v EmbedVisitor) error
 }
 
 var _ EmbedStaff = (*Postgres)(nil)
@@ -199,6 +201,33 @@ func (s *Postgres) EmbedRetentionDue(ctx context.Context, before time.Time, limi
 		return err
 	})
 	return out, err
+}
+
+// EmbedChannelVisitor is the visitor whose channel is channel, read under
+// the tenant scope (a staff call, SPL-9129); ErrNotFound when channel is no
+// visitor channel of tenant (a member's channel, even one named "v-...").
+func (s *Postgres) EmbedChannelVisitor(ctx context.Context, tenant, channel string) (EmbedVisitor, error) {
+	var v EmbedVisitor
+	err := s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
+		var err error
+		v, err = scanEmbedVisitor(tx.QueryRow(ctx, `SELECT `+pgEmbedVisitorCols+` FROM embed_visitors
+			WHERE tenant_id = $1 AND channel_id = $2`, tenant, channel))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	})
+	return v, err
+}
+
+// EraseEmbedChannel is a staff member's delete of v's visitor channel
+// (SPL-9129, spec 121 4.4): the visitor's erasure (EraseEmbedVisitor), so the
+// token, the guest membership and the guest HUM go with the channel. Staff
+// are seated in a visitor channel (EmbedTriageSeats), so the door cache
+// forgets their channel_humans rows.
+func (s *Postgres) EraseEmbedChannel(ctx context.Context, v EmbedVisitor) error {
+	defer s.hot.forget()
+	return s.EraseEmbedVisitor(ctx, v)
 }
 
 // RetireEmbedVisitor removes v's channel as the erasure does, under v's

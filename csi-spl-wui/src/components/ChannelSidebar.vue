@@ -398,7 +398,7 @@
       :channel="true"
       :properties="showProperties(c.channel_id)"
       :deletable="deletableChannel(c.channel_id)"
-      :archivable="deletableChannel(c.channel_id)"
+      :archivable="archivableChannel(c.channel_id)"
       :muted="isChannelMuted(c.channel_id)"
       :move-up="channelIndex > 0"
       :move-down="channelIndex < channelRows.length - 1"
@@ -1105,7 +1105,7 @@ const vsWrapEl = ref<HTMLElement | null>(null)
 const { buildWatch, newerLive, versionText, versionLabel, buildCommit, vsOpen, releaseNotesOpen, closeVsPop, toggleVsPop, placeVsPop, clockHost, vsPlace, vsCopied, copyCommit, buildMeta } = useSidebarVersion(phone, mobileStack, vsWrapEl)
 
 /* a channel row's mute, Properties, Delete and Archive (useSidebarChannelAdmin) */
-const { propertiesOpen, propertiesChannel, isChannelMuted, toggleChannelMute, showProperties, openProperties, deleteOpen, deleteTarget, deletableChannel, askDeleteChannel, archiveOpen, archiveTarget, askArchiveChannel, onChannelArchived, onChannelDeleted } = useSidebarChannelAdmin(api, live, shownChannels, channelOrder)
+const { propertiesOpen, propertiesChannel, isChannelMuted, toggleChannelMute, showProperties, openProperties, deleteOpen, deleteTarget, deletableChannel, archivableChannel, askDeleteChannel, archiveOpen, archiveTarget, askArchiveChannel, onChannelArchived, onChannelDeleted } = useSidebarChannelAdmin(api, live, shownChannels, channelOrder)
 
 /* spec 169 8.5.1 (row T18): Move to workspace, with the targets its probe
    answered; T19's lazy dialog mounts on workspaceMoveTarget. */

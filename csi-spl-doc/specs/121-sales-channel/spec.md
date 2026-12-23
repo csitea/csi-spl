@@ -256,6 +256,15 @@ same parts.
 - Retention: a visitor channel is removed 30 days after its last message,
   unless the owner marks it a lead. The visitor can delete their own channel
   from the pop-up (erasure on request).
+- Staff delete a visitor channel (SPL-9129, owner csitea 9d6d1ea2): its
+  creator is the visitor's guest id, so the creator-only channel delete
+  refused the workspace owner. `DELETE /v1/channels/{channel}` on a visitor
+  channel (an `embed_visitors` row, not the `v-` shape alone) is allowed to
+  the tenant owner and admins, and runs the visitor's erasure (messages,
+  channel, token, guest membership and HUM row). The sidebar row menu offers
+  Delete to them on a `v-<16 hex>` channel. Archive stays the creator's
+  alone; a topic in a visitor channel is deleted as any other topic (its
+  author, the tenant owner or an admin).
 
 ## 5. The embed
 

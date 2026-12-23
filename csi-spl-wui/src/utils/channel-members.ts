@@ -161,14 +161,32 @@ export function canEditOpenInvite({ selfId, createdBy }: { selfId?: string, crea
   return HUMAN_ID_RE.test(self) && self === String(createdBy || '')
 }
 
+/** SPL-9129: a website-chat visitor channel's id (hub store newVisitorChannelID: "v-" and 16 hex digits). */
+const VISITOR_CHANNEL_RE = /^v-[0-9a-f]{16}$/
+
+/**
+ * SPL-9129: whether the viewer is the workspace's staff for visitor channels
+ * (spec 121 4.4): the tenant owner or an admin, from normalizeMe(). No answer
+ * yet is false: this only hides an action, and the hub re-checks it.
+ */
+export function isVisitorStaff(me?: { tenantOwner?: boolean, role?: string | null, roles?: string[] } | null): boolean {
+  if (!me) return false
+  return me.tenantOwner === true || me.role === 'admin' || (Array.isArray(me.roles) && me.roles.includes('admin'))
+}
+
 /**
  * SPL-72: Delete is offered on a created channel to the member who created
  * it, and to nobody else - no role widens it (channels-v1 §5.4). A default
- * channel never. The hub refuses anyone else anyway; this only hides it.
+ * channel never. SPL-9129: a website-chat visitor channel (created by the
+ * visitor's guest id) is offered to the staff too (`staff`, isVisitorStaff),
+ * as the hub allows its delete to the tenant owner and admins. The hub
+ * refuses anyone else anyway; this only hides it.
  */
-export function canDeleteChannel({ selfId, row }: { selfId?: string, row?: { channel_id?: string, default?: boolean, created_by?: string } } = {}): boolean {
+export function canDeleteChannel({ selfId, row, staff }: { selfId?: string, row?: { channel_id?: string, default?: boolean, created_by?: string }, staff?: boolean } = {}): boolean {
   const r: { channel_id?: string, default?: boolean, created_by?: string } = row || {}
-  if (r.default === true || isPublicChannel(normalizeChannelId(String(r.channel_id || '')))) return false
+  const id = normalizeChannelId(String(r.channel_id || ''))
+  if (r.default === true || isPublicChannel(id)) return false
+  if (staff === true && VISITOR_CHANNEL_RE.test(id)) return true
   return canEditOpenInvite({ selfId, createdBy: r.created_by })
 }
 

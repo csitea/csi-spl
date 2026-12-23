@@ -13,9 +13,9 @@ draft: true
 ---
 ## Önce ölçüm yapın
 
-Hedef: Günde 110 ana dal commit'i (7 günlük ortalama).
+Hedef: Günde 110 commits (7 günlük ortalama).
 
-| UTC günü | taahhütler |
+| UTC günü | commits |
 |---|---|
 | 12-13 | 35 |
 | 12-14 | 53 |
@@ -29,20 +29,27 @@ Hedef: Günde 110 ana dal commit'i (7 günlük ortalama).
 
 ## Kim teslim ediyor
 
-**Lane** (tek görev: inşa et, test et, iniş yap, çıkış yap), **Dispatcher** (cevaplar/sıraya alır), **Orchestrator** (yerleştirir/kapatır), **Reviewer** (diğer tedarikçi; PASS yoksa iniş yok).
+**Lane**(tek görev: inşa et, test et, indir, çık),**Dispatcher**(cevaplar/sıraya alır),**Orchestrator**(yerleştirir/kapatır),**Reviewer** (diğer tedarikçi; PASS yoksa, indirme yok).
 
-Yavaşla, don, geri dön
+## Yavaşla, don, geri dön
 
-Paralel iniş yapan araçlar geçit yuvaları için mücadele etti ve eski kontrolleri attı; seri numaralandırma bunu düzeltti, ardından kutuları sıraya aldı. 17 Aralık'ta "PRIO-01 first" daha düşük öncelikli işlemleri bloke ederek sıraya alınmış 53 öğeden 50'sini dondurdu.
+Paralel iniş yapan araçlar kapı yuvaları için mücadele etti ve eski kontrolleri bıraktı; seri numaralandırma bunu düzeltti, ardından kutular sıraya alındı. " PRIO-01 ilk olarak" 17 Aralık'ta indi; ertesi sabah iki bloke edilmiş öncelik-1 öğesi 50/53 sırada dondu.
 
-Bir işlem, açık öncelikleri +1 artırdı (5'i 5'te tutarak), öncelik 1'i serbest bıraktı; `do_spl_unstuck_the_queue` (SPL-8403) bunu otomatikleştiriyor. Kutular artık sırayla geliyor, boş CPU/RAM gerektiriyor ve her 5 dakikada bir yeniden temel alıyor - 17 Aralık'ta 145 commit'e ulaşıldı. Büyük değişiklikler (>300 satır veya P1) kod incelemesini ve testleri bölecek ( `SPL-8408` ). **İzleme → Şeritler** kuyruğu gösteriyor.
+18 Aralık'ta, bir işlem öncelikleri +1 artırdı (5, 5 olarak kaldı), öncelik 1'i serbest bıraktı; `do_spl_unstuck_the_queue` ( SPL-8403 ) bunu otomatikleştiriyor. 17 Aralık'tan beri, kutular sırayla boş CPU/RAM ve 5 dakikalık yeniden temel alma süreleriyle çalışıyor (17 Aralık'ta 145 commits ). Büyük değişiklikler (>300 satır veya P1 ) inceleme ve testleri bölüyor (`SPL-8408`). **İzleme → Şeritler** bunu gösteriyor.
 
 ## Özyinelemeli özgelişim
 
-Özyinelemeli kendi kendini geliştirme, bir sistemin kendisini geliştiren süreci iyileştirmesi anlamına gelir: ajanlar, filonun kodunu, uyarılarını, kurallarını, geçitlerini ve inceleme akışını değiştirir, böylece daha sonraki değişiklikler daha hızlı ve güvenli bir şekilde uygulanır.
+Özyinelemeli kendi kendini geliştirme, kendini geliştiren süreci iyileştirmek anlamına gelir: ajanlar filo kodunu, uyarıları, kuralları, geçitleri ve incelemeleri günceller, böylece gelecekteki değişiklikler daha hızlı ve güvenli bir şekilde uygulanır.
 
-`origin/master` üzerinde `2026-12-23T08:33Z` tarihinde 7 gün boyunca ( `2026-12-16` - `2026-12-23` , `git rev-list --no-merges --count` ) yapılan ölçümlere göre: **782 commit'ten 499'u (%63,8) filo makinelerinde ( `csi-spl-orc/` , `.github/workflows/` , `csi-spl-iac/src/bash/run/check-pre-push*` ) değişiklik yaparken, ürün kodunda ( `csi-spl-api/` , `csi-spl-wui/`, `csi-spl-wui/` `csi-spl-rdb/` ) 151 (%19,3) değişiklik yapılmıştır. Kapalı döngüler: `db0386e3fb` araya giren commit'ler aynı yolu paylaşmadığında yeniden kapılamayı atlar; `1f30f2044a` parçalar arasında bir kapı yuvasını tutar; `76124c21a7` WUI girişlerine dokunulmadığında tarayıcı uçtan uca şifrelemeyi atlar. Çıktı, 4-16 Aralık tarihleri arasında günde 63'ten 17 Aralık'ta 145'e ve 16-23 Aralık tarihleri arasında günde 111,7'ye yükseldi.
+`origin/master` üzerinde ölçüldü (`2026-12-23T08:33Z`, 7 gün `12-16` – `12-23`, `git rev-list --no-merges --count`): **499/782** commits (%63,8) filo makinelerinde (`csi-spl-orc/`, `.github/workflows/`, `csi-spl-iac/src/bash/run/check-pre-push*`) değişiklik yaptı, buna karşılık **151** (%19,3) ürün kodunda (`csi-spl-api/`, `csi-spl-wui/`, `csi-spl-rdb/`) değişiklik yapıldı.
 
-Sınırlama: Sistem hedeflerini kendisi seçmez; sahibi yönü belirler ve onaylar.
+Kapalı döngüler:
+- `db0386e3fb` ayrık ana hareketlerde yeniden kapılamayı atlıyor (6 ret, her biri ~45 dakika, n=1 ; sonrasında: henüz ölçülmedi).
+- `1f30f2044a` parçalar arasında tek bir kapı yuvasını tutar (37/141 çalıştırma beklendi, 11,3 saat/24 saat; sonrasında: henüz ölçülmedi).
+- `76124c21a7` WUI değişiklikleri olmadan tarayıcı e2e atlıyor (60 itmede 8 parçalı çalıştırmanın 4/12'si, 678,2 çalıştırıcı-dakika; sonrasında: 4 tekrar oynatılan aralık planı 1 parça).
 
-Spool Hub, [Csitea Oy AB ](https://csitea.net) tarafından işletilen açık kaynaklı (GNU AGPL v3) bir yazılımdır: [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl ](https://github.com/csitea/csi-spl) .
+Üretim günlük 63 adetten (4-16 Aralık) 145 adede (17 Aralık) ve 111,7 adede (16-23 Aralık) yükseldi.
+
+Sınır: Sahip hedefleri belirler ve onaylar.
+
+Spool Hub [Csitea Oy AB](https://csitea.net) tarafından işletilen açık kaynaklı ( GNU AGPL v3 ) bir projedir: [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl).

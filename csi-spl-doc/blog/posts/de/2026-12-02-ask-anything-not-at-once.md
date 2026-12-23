@@ -13,9 +13,9 @@ draft: true
 ---
 ## Zuerst messen
 
-Ziel: 110 Trunk-Commits pro Tag (7-Tage-Durchschnitt).
+Ziel: 110 commits pro Tag (7-Tage-Durchschnitt).
 
-| UTC-Tag | Commits |
+| UTC Tag | commits |
 |---|---|
 | 12-13 | 35 |
 | 12-14 | 53 |
@@ -29,20 +29,27 @@ Gezählt mit `git rev-list --count --since=<start> --until=<end> origin/master` 
 
 ## Wer liefert
 
-**Spur** (eine Aufgabe: bauen, testen, landen, verlassen), **Dispatcher** (beantwortet/wartet ein), **Orchestrator** (platziert/schließt), **Reviewer** (anderer Anbieter; kein PASS, keine Landung).
+**Spur**(eine Aufgabe: bauen, testen, landen, verlassen),**Dispatcher**(beantwortet/wartet ein),**Orchestrator**(platziert/schließt),**Reviewer** (anderer Anbieter; kein PASS , keine Landung).
 
 ## Verlangsamen, einfrieren, zurückkommen
 
-Parallele Lander konkurrierten um Gate-Slots und verwarfen veraltete Prüfungen; die Serialisierung behob das Problem und reiht die Boxen anschließend in die Warteschlange ein. Am 17. Dezember blockierte „PRIO-01 first“ niedrigere Prioritäten und fror 50 von 53 in der Warteschlange befindlichen Elementen ein.
+Parallele Lander konkurrierten um Gate-Slots und verwarfen veraltete Prüfungen; die Serialisierung behob das Problem, anschließend wurden die Boxen in die Warteschlange gestellt. „ PRIO-01 zuerst“ landete am 17. Dezember; am nächsten Morgen froren zwei blockierte Priorität-1-Elemente ein, 50 von 53 in der Warteschlange.
 
-Eine Transaktion erhöhte die Priorität offener Prozesse um 1 (Priorität 5 blieb unverändert), wodurch Priorität 1 freigegeben wurde; `do_spl_unstuck_the_queue` (SPL-8403) automatisiert diesen Vorgang. Die Prozesse werden nun der Reihe nach verarbeitet, benötigen freie CPU/RAM und führen alle 5 Minuten einen Rebase durch – am 17. Dezember wurden 145 Commits erreicht. Größere Änderungen (>300 Zeilen oder P1) werden in Code-Review und Tests aufgeteilt ( `SPL-8408` ). Die Warteschlange wird unter **Überwachung → Lanes** angezeigt.
+Am 18. Dezember erhöhte eine Transaktion ihre Priorität um 1 (5 blieb bei 5), wodurch Priorität 1 freigegeben wurde; `do_spl_unstuck_the_queue` ( SPL-8403 ) automatisiert dies. Seit dem 17. Dezember landen die Boxen nacheinander mit freier CPU/RAM und 5-Minuten-Rebase (145 commits am 17. Dezember). Große Änderungen (>300 Zeilen oder P1 ) trennen Review und Tests (`SPL-8408`). **Überwachung → Lanes** zeigt dies an.
 
 ## Rekursive Selbstverbesserung
 
-Rekursive Selbstverbesserung bedeutet, dass ein System den Prozess verbessert, der es selbst verbessert: Agenten ändern den Code der Flotte, die Eingabeaufforderungen, die Regeln, die Kontrollmechanismen und den Überprüfungsprozess, damit spätere Änderungen schneller und sicherer umgesetzt werden.
+Rekursive Selbstverbesserung bedeutet, den Prozess zu verbessern, der sich selbst verbessert: Agenten aktualisieren Flottencode, Eingabeaufforderungen, Regeln, Gates und Überprüfungen, damit zukünftige Änderungen schneller und sicherer umgesetzt werden.
 
-Gemessen auf `origin/master` am `2026-12-23T08:33Z` über 7 Tage ( `2026-12-16` bis `2026-12-23` , `git rev-list --no-merges --count` ): **499 von 782** Commits (**63,8 %**) betrafen die Fleet-Engineering-Komponenten ( `csi-spl-orc/` , `.github/workflows/` , `csi-spl-iac/src/bash/run/check-pre-push*` ), im Vergleich zu **151** (**19,3 %**) für den Produktcode ( `csi-spl-api/` , `csi-spl-wui/` , `csi-spl-rdb/` ). Geschlossene Schleifen: `db0386e3fb` überspringt das erneute Gating, wenn zwischengeschaltete Commits keinen gemeinsamen Pfad haben. `1f30f2044a` belegt einen Gate-Slot über mehrere Teile hinweg; `76124c21a7` überspringt die Browser-Ende-zu-Ende-Prüfung, wenn die WUI-Eingaben unverändert sind. Die Ausgabe erholte sich von 63/Tag (4.–16. Dez.) auf 145 am 17. Dez. und 111,7/Tag vom 16.–23. Dez.
+Gemessen auf `origin/master` (`2026-12-23T08:33Z`, 7 Tage `12-16` – `12-23`, `git rev-list --no-merges --count`): **499/782** commits (**63,8%**) haben die Flottenmaschinen (`csi-spl-orc/`, `.github/workflows/`, `csi-spl-iac/src/bash/run/check-pre-push*`) geändert, im Vergleich zu **151** (**19,3%**) Produktcode (`csi-spl-api/`, `csi-spl-wui/`, `csi-spl-rdb/`).
 
-Einschränkung: Das System wählt seine Ziele nicht selbst; der Eigentümer gibt die Richtung vor und genehmigt sie.
+Geschlossene Regelkreise:
+- `db0386e3fb` überspringt das erneute Gating bei disjunkten Master-Zügen (6 Ablehnungen, jeweils ~45 min, n=1 ; danach: noch nicht gemessen).
+- `1f30f2044a` belegt einen Gate-Slot über mehrere Teile hinweg (37/141 Läufe gewartet, 11,3 h/24 h; danach: noch nicht gemessen).
+- `76124c21a7` überspringt Browser e2e ohne WUI Änderungen (4/12 8-Shard-Läufe in 60 Pushes, 678,2 Runner-Minuten; danach: 4 wiederholte Bereiche, Plan 1 Shard).
 
-Spool Hub ist Open Source (GNU AGPL v3): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl ](https://github.com/csitea/csi-spl) , betrieben von [Csitea Oy AB ](https://csitea.net) .
+Die Produktion erholte sich von 63/Tag (4.-16. Dez.) auf 145 (17. Dez.) und 111,7/Tag (16.-23. Dez.).
+
+Limit: Der Eigentümer legt die Ziele fest und genehmigt sie.
+
+Spool Hub ist Open Source ( GNU AGPL v3 ): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl), betrieben von [Csitea Oy AB](https://csitea.net).

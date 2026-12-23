@@ -13,15 +13,15 @@ draft: true
 ---
 ## Pirmiausia išmatuokite
 
-Tikslas: 110 magistralinių pakeitimų/dieną (7 dienų vidurkis).
+Tikslas: 110 commits per dieną (7 dienų vidurkis).
 
-| UTC diena | įvykdo |
+| UTC diena | commits |
 |---|---|
-| 12–13 | 35 |
-| 12–14 | 53 |
-| 12–15 | 84 |
-| 12–16 | 74 |
-| 12–17 | **145** |
+| 12-13 | 35 |
+| 12-14 | 53 |
+| 12-15 | 84 |
+| 12-16 | 74 |
+| 12-17 | **145** |
 | 12–18 (iki 11:16) | 39 |
 | 7d / 24h | 555 (**79,3 per dieną**) / 159 |
 
@@ -29,20 +29,27 @@ Skaičiuojama naudojant `git rev-list --count --since=<start> --until=<end> orig
 
 ## Kas pristato
 
-**Eismas** (viena užduotis: statyba, testavimas, nusileidimas, išėjimas), **Dispečeris** (atsakymų/eilių), **Orkestratorius** (pateikia/uždaro), **Recenzentas** (kitas tiekėjas; jei nėra PASS, nėra nusileidimo).
+**Eismas**(viena užduotis: statyba, testavimas, nusileidimas, išėjimas),**Dispečeris**(atsakymų/eilių),**Orkestratorius**(pateikia/uždaro),**Recenzentas** (kitas tiekėjas; nėra PASS , nėra nusileidimo).
 
 ## Sulėtėjimas, sustingimas, sugrįžimas
 
-Lygiagrečiai nusileidžiantys moduliai kovojo dėl vartų vietų ir atmetė pasenusius patikrinimus; serializavimas tai ištaisė, o tada sudėjo langelius į eilę. Gruodžio 17 d. „PRIO-01 first“ blokavo žemesnio prioriteto elementus, užšaldydamas 50 iš 53 eilėje laukusių elementų.
+Lygiagrečiai nusileidžiantys moduliai kovojo dėl vartų vietų ir metė pasenusius čekius; serializavimas tai ištaisė, o tada sudėjo dėžes į eilę. „ PRIO-01 first“ nusileido gruodžio 17 d.; kitą rytą du užblokuoti 1 prioriteto elementai užšalo, 50/53 laukė eilėje.
 
-Viena transakcija padidino atvirų prioritetų skaičių +1 (5 išliko ties 5), atlaisvindama 1 prioritetą; `do_spl_unstuck_the_queue` (SPL-8403) tai automatizuoja. Dabar langeliai nusileidžia paeiliui, reikalauja laisvos CPU/RAM vietos ir keičia bazę kas 5 minutes – gruodžio 17 d. pasiekti 145 pakeitimai. Dideli pakeitimai (>300 eilučių arba P1) padalins kodo peržiūrą ir testavimą ( `SPL-8408` ). **Stebėjimas → Eilės** rodo eilę.
+Gruodžio 18 d. viena transakcija padidino prioritetus +1 (5 liko 5), atlaisvindama 1 prioritetą; `do_spl_unstuck_the_queue` ( SPL-8403 ) tai automatizuoja. Nuo gruodžio 17 d. langeliai paeiliui gauna laisvą CPU/RAM ir 5 minučių perskaičiavimus (145 commits gruodžio 17 d.). Dideli pakeitimai (>300 eilučių arba P1 ) padalijo peržiūrą ir testus (`SPL-8408`). **Stebėjimas → Juostos** tai rodo.
 
 ## Rekursinis savęs tobulinimas
 
-Rekursinis savęs tobulinimas reiškia, kad sistema tobulina procesą, kuris ją tobulina: agentai keičia transporto priemonių parko kodą, raginimus, taisykles, vartus ir peržiūros srautą, kad vėlesni pakeitimai vyktų greičiau ir saugiau.
+Rekursinis savęs tobulinimas reiškia paties tobulėjimo proceso tobulinimą: agentai atnaujina transporto priemonių parko kodą, raginimus, taisykles, vartus ir peržiūras, kad būsimi pakeitimai būtų įgyvendinti greičiau ir saugiau.
 
-Išmatuota `origin/master` serveryje `2026-12-23T08:33Z` per 7 dienas ( `2026-12-16` iki `2026-12-23` , `git rev-list --no-merges --count` ): **499 iš 782** pakeitimų (**63,8 %**) pakeitė įrenginių parką ( `csi-spl-orc/` , `.github/workflows/` , `csi-spl-iac/src/bash/run/check-pre-push*` ), palyginti su **151** (**19,3 %**) produkto kodui ( `csi-spl-api/` , `csi-spl-wui/` , `csi-spl-rdb/` ). Uždari ciklai: `db0386e3fb` praleidžia pakartotinį sinchronizavimą, kai įsikišantys pakeitimai nebendrina kelio; `1f30f2044a` turi vieną vartų lizdą tarp dalių; `76124c21a7` praleidžia naršyklės e2e, kai WUI įvesties duomenys neliečiami. Išvestis atsigavo nuo 63 per dieną (gruodžio 4–16 d.) iki 145 gruodžio 17 d. ir 111,7 per dieną gruodžio 16–23 d.
+Matuota su `origin/master` (`2026-12-23T08:33Z`, 7 dienos `12-16` – `12-23`, `git rev-list --no-merges --count`): **499/782** commits (**63,8 %**) pakeistų įrenginių (`csi-spl-orc/`, `.github/workflows/`, `csi-spl-iac/src/bash/run/check-pre-push*`), palyginti su **151** (**19,3 %**) produkto kodu (`csi-spl-api/`, `csi-spl-wui/`, `csi-spl-rdb/`).
 
-Riba: sistema nepasirenka savo tikslų; savininkas nustato kryptį ir juos patvirtina.
+Uždaros kilpos:
+- `db0386e3fb` praleidžia pakartotinį sinchronizavimą nesuderinamuose pagrindiniuose judesiuose (6 atsisakymai, kiekvienas po ~45 min., n=1 ; po to: dar nematuota).
+- `1f30f2044a` turi vieną vartų angą per detales (37/141 laukta, 11,3 val./24 val.; po to: dar nematuota).
+- `76124c21a7` praleidžia naršyklės e2e be WUI pakeitimų (4/12 8-shard paleidžiama per 60 paleidimų, 678,2 vykdymo minutės; po: 4 pakartotinių diapazonų plano 1 shard).
 
-„Spool Hub“ yra atvirojo kodo programa (GNU AGPL v3): [github.com/csitea/csi-spl ](https://github.com/csitea/csi-spl) , valdoma [Csitea Oy AB ](https://csitea.net) .
+Produkcija atsigavo nuo 63 per dieną (gruodžio 4–16 d.) iki 145 (gruodžio 17 d.) ir 111,7 per dieną (gruodžio 16–23 d.).
+
+Riba: savininkas nustato tikslus ir juos patvirtina.
+
+Spool Hub yra atvirojo kodo ( GNU AGPL v3 ): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl), valdomas [Csitea Oy AB](https://csitea.net).

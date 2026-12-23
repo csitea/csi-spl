@@ -15,7 +15,7 @@ draft: true
 ---
 ## Measure first
 
-Target: 110 trunk commits/day (7-day avg).
+Target: 110 commits/day (7-day avg).
 
 | UTC day | commits |
 |---|---|
@@ -35,16 +35,23 @@ Counted via `git rev-list --count --since=<start> --until=<end> origin/master` (
 
 ## Slowdown, freeze, comeback
 
-Parallel landers fought for gate slots and discarded stale checks; serializing fixed that, then queued boxes. On Dec 17 "PRIO-01 first" blocked lower priorities, freezing 50 of 53 queued items.
+Parallel landers fought for gate slots and dropped stale checks; serializing fixed that, then queued boxes. "PRIO-01 first" landed Dec 17; next morning two blocked priority-1 items froze 50/53 queued.
 
-One transaction bumped open priorities +1 (keeping 5 at 5), freeing priority 1; `do_spl_unstuck_the_queue` (SPL-8403) automates this. Boxes now land in turn, require free CPU/RAM, and rebase every 5 min — hitting 145 commits on Dec 17. Large changes (>300 lines or P1) will split code review and tests (`SPL-8408`). **Monitoring → Lanes** shows the queue.
+On Dec 18, one transaction bumped priorities +1 (5 stayed 5), freeing priority 1; `do_spl_unstuck_the_queue` (SPL-8403) automates it. Since Dec 17, boxes land in turn with free CPU/RAM and 5-min rebases (145 commits Dec 17). Large changes (>300 lines or P1) split review and tests (`SPL-8408`). **Monitoring → Lanes** shows it.
 
 ## Recursive self-improvement
 
-Recursive self-improvement means a system improves the process that improves it: agents change the fleet's code, prompts, rules, gates, and review flow so later changes land faster and safer.
+Recursive self-improvement means improving the process that improves itself: agents update fleet code, prompts, rules, gates, and reviews so future changes land faster and safer.
 
-Measured on `origin/master` at `2026-12-23T08:33Z` over 7 days (`2026-12-16` to `2026-12-23`, `git rev-list --no-merges --count`): **499 of 782** commits (**63.8%**) changed fleet machinery (`csi-spl-orc/`, `.github/workflows/`, `csi-spl-iac/src/bash/run/check-pre-push*`), vs **151** (**19.3%**) for product code (`csi-spl-api/`, `csi-spl-wui/`, `csi-spl-rdb/`). Closed loops: `db0386e3fb` skips re-gating when intervening commits share no path; `1f30f2044a` holds one gate slot across parts; `76124c21a7` skips browser e2e when WUI inputs are untouched. Output recovered from 63/day (Dec 4-16) to 145 on Dec 17 and 111.7/day over Dec 16-23.
+Measured on `origin/master` (`2026-12-23T08:33Z`, 7 days `12-16`–`12-23`, `git rev-list --no-merges --count`): **499/782** commits (**63.8%**) changed fleet machinery (`csi-spl-orc/`, `.github/workflows/`, `csi-spl-iac/src/bash/run/check-pre-push*`), vs **151** (**19.3%**) product code (`csi-spl-api/`, `csi-spl-wui/`, `csi-spl-rdb/`).
 
-Limit: the system does not choose its goals; the owner sets direction and approves.
+Closed loops:
+- `db0386e3fb` skips re-gating on disjoint master moves (6 refusals, ~45 min each, n=1; after: not measured yet).
+- `1f30f2044a` holds one gate slot across parts (37/141 runs waited, 11.3 h/24 h; after: not measured yet).
+- `76124c21a7` skips browser e2e without WUI changes (4/12 8-shard runs in 60 pushes, 678.2 runner-min; after: 4 replayed ranges plan 1 shard).
+
+Output recovered from 63/day (Dec 4-16) to 145 (Dec 17) and 111.7/day (Dec 16-23).
+
+Limit: the owner sets goals and approves.
 
 Spool Hub is open source (GNU AGPL v3): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl), operated by [Csitea Oy AB](https://csitea.net).

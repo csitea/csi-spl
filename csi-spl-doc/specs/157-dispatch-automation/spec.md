@@ -9,6 +9,7 @@
 - [rounds-rulebook.md](../../doc/md/rounds-rulebook.md) (R7 review line verification, cross-vendor requirements § 2.7.2, red controls)  
 - [how-to-post.md](../../doc/help/how-to-post.md) (Post rules, poll forms, Rule 14 served ancestor, Rule 15 in-progress, Rule 16 Live proof, Section 4 clock times)  
 - [lane-integration-rules.md](../../doc/md/lane-integration-rules.md) (Exit-clean ACCEPTED gate, git workflow)  
+- SPL-7644 orchestration reports: [Panel A top-7](reports/panel-a-top7-orchestration-2026-12-10.md), [Panel B top-7](reports/panel-b-top7-orchestration-2026-12-10.md), [Evaluator A top-3](reports/top3-evaluator-a-c207-2026-12-05.md), [Evaluator B top-3](reports/top3-evaluator-b-c302-2026-12-06.md).
 
 **Authority**: This document defines the architectural specifications, deterministic safety predicates, refusal invariants, execution topologies, red-control test suites, and build task decomposition for automating the mechanical dispatching actions identified by the owner and the dispatch team on 2026-10-25. Docs only; this specification introduces no immediate code, cron, or infrastructure mutations.
 

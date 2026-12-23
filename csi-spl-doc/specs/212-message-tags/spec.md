@@ -124,6 +124,13 @@ Note the `[1-9][0-9]{0,8}` rule: leading-zero numbers like `SPL-012` do not matc
 | Code fence / URL | ```` ```\nSPL-12\n``` https://x/SPL-12 ```` | `[]` |
 | Standalone inline code | `` `SPL-12` `` vs `` `fix SPL-12 now` `` | `["spl-12"]` vs `[]` |
 
+### 4.3 As built (row M2, SPL-8921)
+
+- The extractor is `issueKeysIn` (`csi-spl-api/src/go/spool-hub-api/internal/store/message_issue_tags.go`), the table above as `TestIssueKeysInBoundaryTable`. Go's regexp has no look-around, so the 4.2 boundaries are checked on the bytes next to each match (`issueKeyBounded`); the protected ranges are the WUI linker's `PROTECT_RE`, plus an unclosed fence to the end of the body.
+- Write: `InsertMessage` / `InsertMessageSent` reconcile in the insert's own transaction, but only for a body that has a letter or digit, a dash and a digit; every other body keeps the one-batch round trip. Edit: `applyEditTx` (so `ApplyEdit` and a merge) reconciles in its transaction, always, so a key that left the body loses its `auto_issue` or `auto_issue_backfill` link. Manual links stay, a manual link of a wanted key included.
+- Soft delete: `DeleteIssue`, `DeleteIssueCascade` and the topic delete's follow (`followDeleteTx`) drop the issues' automatic links in their transaction and prune the tags nothing links. An undeleted issue gets its tags back only on the message's next edit or by the `M2b` back-fill.
+- A channel copy (`mirror_of`) is a message of its own: it is tagged on its own write, and the edit that follows to it (`editMirrorsTx`, `editMirrorsLocked`, both through the edit function above) reconciles it too.
+
 ---
 
 ## 5. Hub API, search, and WUI behaviour

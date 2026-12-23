@@ -112,7 +112,21 @@ func followArchiveTx(ctx context.Context, tx pgx.Tx, tenant string, tasks []stri
 }
 
 // followDeleteTx soft-deletes the open issues of tasks (delete).
+// Their automatic message tags go with them (spec 212 M2).
 func followDeleteTx(ctx context.Context, tx pgx.Tx, tenant string, tasks []string, by string, at time.Time) ([]IssueFollow, error) {
+	out, err := followDeleteRowsTx(ctx, tx, tenant, tasks, by, at)
+	if err != nil {
+		return nil, err
+	}
+	nums := make([]int, 0, len(out))
+	for _, f := range out {
+		nums = append(nums, f.Number)
+	}
+	return out, dropIssueTagsTx(ctx, tx, tenant, nums)
+}
+
+// followDeleteRowsTx is followDeleteTx's soft delete.
+func followDeleteRowsTx(ctx context.Context, tx pgx.Tx, tenant string, tasks []string, by string, at time.Time) ([]IssueFollow, error) {
 	return followQuery(ctx, tx, IssueFollowDelete, `WITH hit AS (`+issueFollowHit+`), rec AS (`+issueFollowRecord+`)
 		UPDATE issues i SET deleted_at = $5, deleted_by = left($6, 64)
 		FROM hit WHERE i.tenant_id = $1 AND i.number = hit.number
@@ -267,6 +281,7 @@ func (s *Memory) followLocked(tenant string, tasks []string, op, by string, at t
 			}
 			s.iss.gone[tenant][n] = i
 			delete(s.iss.rows[tenant], n)
+			s.dropIssueTagsLocked(tenant, []int{n}) // spec 212 M2
 		} else {
 			stamp := at
 			i.Status, i.CanceledAt, i.UpdatedAt, i.UpdatedBy = IssueDiss, &stamp, at, by

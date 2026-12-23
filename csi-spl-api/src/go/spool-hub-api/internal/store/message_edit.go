@@ -182,6 +182,8 @@ func (s *Memory) applyEditLocked(tenant, msgID string, e Edit) int {
 		m.EnvSig = e.EnvSig
 	}
 	m.EditedAt, m.EditedBy = e.EditedAt, e.EditedBy
+	// spec 212 M2: the body's issue tags follow the edit
+	s.syncMessageIssueTagsLocked(tenant, msgID, e.Body, e.EditedAt)
 	s.editMirrorsLocked(tenant, msgID, e) // spec 067 edge 3: the channel copy follows
 	return rev
 }

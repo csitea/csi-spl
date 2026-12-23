@@ -1077,6 +1077,7 @@ func (s *Memory) DeleteIssue(_ context.Context, tenant string, number int, by st
 		s.iss.gone[tenant] = map[int]Issue{}
 	}
 	s.iss.gone[tenant][number] = row
+	s.dropIssueTagsLocked(tenant, []int{number}) // spec 212 M2
 	s.iss.recordLocked(tenant, number, IssueEvent{At: now, Actor: by, Event: IssueEventDeleted})
 	row.Prefix = s.iss.prefixOf(tenant)
 	return copyIssue(row), nil
@@ -1118,6 +1119,7 @@ func (s *Memory) DeleteIssueCascade(_ context.Context, tenant string, number int
 		delete(s.iss.rows[tenant], n)
 		s.iss.recordLocked(tenant, n, IssueEvent{At: now, Actor: by, Event: IssueEventDeleted})
 	}
+	s.dropIssueTagsLocked(tenant, append([]int{number}, kids...)) // spec 212 M2
 	row.Prefix = s.iss.prefixOf(tenant)
 	return copyIssue(row), kids, nil
 }

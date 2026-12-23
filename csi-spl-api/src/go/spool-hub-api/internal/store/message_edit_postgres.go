@@ -142,6 +142,9 @@ func applyEditTx(ctx context.Context, tx pgx.Tx, tenant, msgID string, e Edit) (
 	if err != nil {
 		return 0, err
 	}
+	if err := syncIssueTagsTx(ctx, tx, tenant, msgID, e.Body, e.EditedBy, e.EditedAt); err != nil { // spec 212 M2
+		return 0, err
+	}
 	return rev, editMirrorsTx(ctx, tx, tenant, msgID, e) // spec 067 edge 3: the channel copy follows
 }
 

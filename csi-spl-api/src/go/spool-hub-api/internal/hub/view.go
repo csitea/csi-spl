@@ -669,6 +669,20 @@ func pauseFields(p store.TopicPause) topicPauseFields {
 // messages each is the most one read returns.
 const perTopicMax = 50
 
+// perTopicWanted reads per_topic= (0 = not asked). false = it answered 400.
+func perTopicWanted(w http.ResponseWriter, r *http.Request) (int, bool) {
+	v := r.URL.Query().Get("per_topic")
+	if v == "" {
+		return 0, true
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 || n > perTopicMax {
+		writeErr(w, http.StatusBadRequest, "bad_json", "per_topic must be 1.."+strconv.Itoa(perTopicMax))
+		return 0, false
+	}
+	return n, true
+}
+
 func (s *Server) handleViewTopics(w http.ResponseWriter, r *http.Request, t store.Tenant) {
 	q := r.URL.Query()
 	if store.NormalizeChannel(q.Get("channel")) == store.ChannelIssues { // SPL-9231: one topic per issue
@@ -783,14 +797,9 @@ func (s *Server) readerScope(w http.ResponseWriter, r *http.Request, tenant, hum
 // cloneGate, when set, is the reader the walk's batch refuses if it is a live
 // act-as clone (topicsCloneGate); the caller sets it only without since=.
 func (s *Server) listTopics(w http.ResponseWriter, r *http.Request, t store.Tenant, sq store.TopicQuery, cloneGate string) {
-	per := 0
-	if v := r.URL.Query().Get("per_topic"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 || n > perTopicMax {
-			writeErr(w, http.StatusBadRequest, "bad_json", "per_topic must be 1.."+strconv.Itoa(perTopicMax))
-			return
-		}
-		per = n
+	per, ok := perTopicWanted(w, r)
+	if !ok {
+		return
 	}
 	counts, reads, ok := dmCountsWanted(w, r)
 	if !ok {

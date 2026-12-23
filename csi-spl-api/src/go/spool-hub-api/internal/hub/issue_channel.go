@@ -53,10 +53,11 @@ func (s *Server) viewChannelStats(ctx context.Context, tenant string, reads map[
 }
 
 // issueTopicsRefused names the first topic-list filter #issues does not take
-// ("" = none): its rows are issues, not message walks.
+// ("" = none): its rows are issues, not message walks. per_topic is taken and
+// ignored (SPL-9307): the web page sends it on every channel read.
 func issueTopicsRefused(r *http.Request) string {
 	q := r.URL.Query()
-	for _, k := range []string{"per_topic", "dm", "peer", "tag", "agent", "dm_counts"} {
+	for _, k := range []string{"dm", "peer", "tag", "agent", "dm_counts"} {
 		if q.Has(k) {
 			return k
 		}
@@ -73,6 +74,9 @@ func issueTopicsRefused(r *http.Request) string {
 func (s *Server) listIssueTopics(w http.ResponseWriter, r *http.Request, t store.Tenant) {
 	if k := issueTopicsRefused(r); k != "" {
 		writeErr(w, http.StatusBadRequest, "bad_query", k+" is not taken on channel issues")
+		return
+	}
+	if _, ok := perTopicWanted(w, r); !ok { // valid = ignored: no inline messages
 		return
 	}
 	if _, ok := s.readerID(r, t.ID); !ok {

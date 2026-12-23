@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"reflect"
 	"testing"
 
 	"github.com/coder/websocket"
@@ -139,8 +140,40 @@ func TestIssuesChannelTopicPerIssuePaged(t *testing.T) {
 	if !seen[k1] || !seen[k2] || !seen[k3] {
 		t.Fatalf("keys %v (want %s %s %s)", seen, k1, k2, k3)
 	}
-	if code, _ := ic.get(t, "/v1/view/topics?channel=issues&per_topic=3", ic.dev); code != http.StatusBadRequest {
-		t.Fatalf("per_topic on #issues: %d (want 400)", code)
+}
+
+// SPL-9307: the web page sends per_topic on every channel read. #issues takes
+// a valid one and ignores it (the same rows, no inline messages), refuses a
+// bad one as every other channel does, and still refuses the other filters.
+func TestIssuesChannelPerTopicIgnored(t *testing.T) {
+	ic := newIssueChan(t)
+	_, task := ic.file(t, "talked about")
+	ic.file(t, "silent")
+	c := dialMember(t, ic.e, ic.tid, ic.dev, ic.dev)
+	if ack := ic.comment(t, c, task, store.ChannelIssues, "a comment"); ack["type"] != "ack" {
+		t.Fatalf("comment: %v", ack)
+	}
+	_, plain := ic.issueTopics(t, "&limit=20")
+	if rows, _ := plain["topics"].([]any); len(rows) != 2 {
+		t.Fatalf("rows without per_topic: %v (want 2)", plain)
+	}
+	for _, v := range []string{"1", "30", "50", ""} {
+		if _, out := ic.issueTopics(t, "&limit=20&per_topic="+v); !reflect.DeepEqual(out, plain) {
+			t.Fatalf("per_topic=%q: %v\nwant the answer without it: %v", v, out, plain)
+		}
+	}
+	for _, v := range []string{"0", "51", "-1", "x"} {
+		code, out := ic.get(t, "/v1/view/topics?channel=issues&per_topic="+v, ic.dev)
+		wantCode, want := ic.get(t, "/v1/view/topics?channel=feedback&per_topic="+v, ic.dev)
+		if code != http.StatusBadRequest || wantCode != code || !reflect.DeepEqual(out, want) {
+			t.Fatalf("per_topic=%s: %d %v (want 400 as on #feedback: %d %v)", v, code, out, wantCode, want)
+		}
+	}
+	for _, f := range []string{"dm=true", "peer=a-001", "tag=x", "agent=a-001", "dm_counts=true", "roots=false"} {
+		code, out := ic.get(t, "/v1/view/topics?channel=issues&per_topic=30&"+f, ic.dev)
+		if code != http.StatusBadRequest || out["error"] != "bad_query" {
+			t.Fatalf("%s on #issues: %d %v (want 400 bad_query)", f, code, out)
+		}
 	}
 }
 

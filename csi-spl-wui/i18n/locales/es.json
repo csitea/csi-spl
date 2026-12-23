@@ -1900,6 +1900,12 @@
     "weekdays": "Lu Ma Mi Ju Vi Sá Do"
   },
   "issues_view": {
+    "collapse_desc": "Plegar la descripción y las subtareas",
+    "expand_desc": "Desplegar la descripción y las subtareas",
+    "collapse_fields": "Plegar los campos",
+    "expand_fields": "Desplegar los campos",
+    "collapse_actions": "Plegar los botones",
+    "expand_actions": "Desplegar los botones",
     "group": "Agrupar por",
     "col_key": "Clave",
     "col_title": "Título",

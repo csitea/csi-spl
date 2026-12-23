@@ -1900,6 +1900,12 @@
     "weekdays": "Mo Tu We Th Fr Sa Su"
   },
   "issues_view": {
+    "collapse_desc": "Collapse the description and subtasks",
+    "expand_desc": "Expand the description and subtasks",
+    "collapse_fields": "Collapse the fields",
+    "expand_fields": "Expand the fields",
+    "collapse_actions": "Collapse the buttons",
+    "expand_actions": "Expand the buttons",
     "group": "Group by",
     "col_key": "Key",
     "col_title": "Title",

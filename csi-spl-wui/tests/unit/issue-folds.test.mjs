@@ -1,0 +1,85 @@
+// SPL-9230 (owner HUM-10, csitea CSI-193, msg 7dfc72d0): the issue dialog's
+// collapsible parts, composables/useIssueFolds.ts: what is stored, when the
+// parts may collapse, and that a refused value or a failed save is never
+// collapsed out of sight. The layout in Chrome: tests/e2e/issue-dialog-collapse.test.mjs.
+// Run: node tests/unit/issue-folds.test.mjs
+import { beforeEach, describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join, dirname } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import ts from 'typescript'
+import * as vue from 'vue'
+
+const WUI = join(dirname(fileURLToPath(import.meta.url)), '../..')
+const KEY = 'spool.issue-dialog-collapsed'
+const store = new Map()
+let invalid = {}
+Object.assign(globalThis, {
+  ref: vue.ref, computed: vue.computed, nextTick: vue.nextTick, onMounted: (f) => f(),
+  localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => { store.set(k, v) }, removeItem: (k) => { store.delete(k) } },
+  document: { getElementById: (id) => ({ querySelector: (sel) => { assert.equal(sel, '[aria-invalid="true"]'); return invalid[id] ?? null } }) },
+})
+const src = readFileSync(join(WUI, 'src/composables/useIssueFolds.ts'), 'utf8')
+  .replace("'~/utils/prefs.mjs'", `'${pathToFileURL(join(WUI, 'src/utils/prefs.mjs')).href}'`)
+const js = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
+const { useIssueFolds } = await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`)
+
+const stored = () => JSON.parse(store.get(KEY) || 'null')
+const NONE = { desc: false, fields: false, actions: false }
+beforeEach(() => { store.clear(); invalid = {} })
+
+describe('useIssueFolds', () => {
+  it('starts open, stores each choice, and a new page reads it', () => {
+    const f = useIssueFolds(() => true)
+    assert.deepEqual(f.folded.value, NONE)
+    f.toggle('desc')
+    f.toggle('fields')
+    assert.deepEqual(stored(), { desc: true, fields: true, actions: false })
+    assert.equal(f.full.value, true)
+    assert.deepEqual(useIssueFolds(() => true).folded.value, stored())
+  })
+  it('a broken stored value is the default layout', () => {
+    for (const bad of ['{', '7', '"x"', '{"desc":"yes"}', '[true]']) {
+      store.set(KEY, bad)
+      assert.deepEqual(useIssueFolds(() => true).folded.value, NONE, bad)
+    }
+  })
+  it('nothing is collapsed where the controls are not (a phone, a new issue), whatever is stored', () => {
+    store.set(KEY, JSON.stringify({ desc: true, fields: true, actions: true }))
+    const on = vue.ref(false)
+    const f = useIssueFolds(() => on.value)
+    assert.deepEqual(f.folded.value, NONE)
+    assert.equal(f.full.value, false)
+    on.value = true
+    assert.equal(f.full.value, true)
+  })
+  it('a part with a refused value stays open and its field gets the focus', () => {
+    let focused = 0
+    invalid = { 'issues-part-fields': { focus: () => { focused += 1 } } }
+    const f = useIssueFolds(() => true)
+    f.toggle('fields')
+    assert.equal(f.folded.value.fields, false)
+    assert.equal(focused, 1)
+    assert.equal(stored(), null)
+    f.toggle('desc')
+    assert.equal(f.folded.value.desc, true, 'the other parts still collapse')
+  })
+  it('a description save that fails or throws opens the part again; the stored choice stays', async () => {
+    for (const save of [async () => false, async () => { throw new Error('down') }]) {
+      const f = useIssueFolds(() => true)
+      if (!f.folded.value.desc) f.toggle('desc')
+      assert.equal(await f.showOnFail(save)('text'), false)
+      assert.equal(f.folded.value.desc, false)
+      assert.equal(stored().desc, true)
+    }
+  })
+  it('a save that works leaves it collapsed', async () => {
+    const f = useIssueFolds(() => true)
+    f.toggle('desc')
+    let got = ''
+    assert.equal(await f.showOnFail(async (v) => { got = v; return true })('text'), true)
+    assert.equal(got, 'text')
+    assert.equal(f.folded.value.desc, true)
+  })
+})

@@ -1900,6 +1900,12 @@
     "weekdays": "Pn Wt Śr Cz Pt So Nd"
   },
   "issues_view": {
+    "collapse_desc": "Zwiń opis i podzadania",
+    "expand_desc": "Rozwiń opis i podzadania",
+    "collapse_fields": "Zwiń pola",
+    "expand_fields": "Rozwiń pola",
+    "collapse_actions": "Zwiń przyciski",
+    "expand_actions": "Rozwiń przyciski",
     "group": "Grupuj według",
     "col_key": "Klucz",
     "col_title": "Tytuł",

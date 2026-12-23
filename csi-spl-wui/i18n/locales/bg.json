@@ -1900,6 +1900,12 @@
     "weekdays": "Пн Вт Ср Чт Пт Сб Нд"
   },
   "issues_view": {
+    "collapse_desc": "Свий описанието и подзадачите",
+    "expand_desc": "Разгъни описанието и подзадачите",
+    "collapse_fields": "Свий полетата",
+    "expand_fields": "Разгъни полетата",
+    "collapse_actions": "Свий бутоните",
+    "expand_actions": "Разгъни бутоните",
     "group": "Групиране",
     "col_key": "Ключ",
     "col_title": "Заглавие",

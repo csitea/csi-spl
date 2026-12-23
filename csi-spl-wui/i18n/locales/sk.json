@@ -1900,6 +1900,12 @@
     "weekdays": "Po Ut St Št Pi So Ne"
   },
   "issues_view": {
+    "collapse_desc": "Zbaliť opis a podúlohy",
+    "expand_desc": "Rozbaliť opis a podúlohy",
+    "collapse_fields": "Zbaliť polia",
+    "expand_fields": "Rozbaliť polia",
+    "collapse_actions": "Zbaliť tlačidlá",
+    "expand_actions": "Rozbaliť tlačidlá",
     "group": "Zoskupiť podľa",
     "col_key": "Kľúč",
     "col_title": "Názov",

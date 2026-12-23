@@ -1900,6 +1900,12 @@
     "weekdays": "Δε Τρ Τε Πε Πα Σα Κυ"
   },
   "issues_view": {
+    "collapse_desc": "Σύμπτυξη περιγραφής και υποεργασιών",
+    "expand_desc": "Ανάπτυξη περιγραφής και υποεργασιών",
+    "collapse_fields": "Σύμπτυξη πεδίων",
+    "expand_fields": "Ανάπτυξη πεδίων",
+    "collapse_actions": "Σύμπτυξη κουμπιών",
+    "expand_actions": "Ανάπτυξη κουμπιών",
     "group": "Ομαδοποίηση",
     "col_key": "Κλειδί",
     "col_title": "Τίτλος",

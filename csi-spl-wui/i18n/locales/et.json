@@ -1900,6 +1900,12 @@
     "weekdays": "E T K N R L P"
   },
   "issues_view": {
+    "collapse_desc": "Ahenda kirjeldus ja alamülesanded",
+    "expand_desc": "Laienda kirjeldus ja alamülesanded",
+    "collapse_fields": "Ahenda väljad",
+    "expand_fields": "Laienda väljad",
+    "collapse_actions": "Ahenda nupud",
+    "expand_actions": "Laienda nupud",
     "group": "Rühmita",
     "col_key": "Võti",
     "col_title": "Pealkiri",

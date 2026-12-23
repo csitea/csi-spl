@@ -81,6 +81,17 @@ ok('a code span named as an ask is not a commit', links(linkifyCommitBlocks([{ t
 ok('control: a word that only ends like ask still links (task is its own rule)', t('flask 0afbe165').join() === '0afbe165')
 ok('control: a sha after "landed" / "fix" / "sha" in the same alert still links', t('ask 0afbe165 landed in 785470e9c, fix 785470e9d, sha 785470e9e').join() === '785470e9c,785470e9d,785470e9e')
 
+/* SPL-9087 (t1 e788e0b0 msgs 01729846, a30cbe10): SPL-9022's description says
+   "Owner answers: poll 700bc664 A"; the WUI linked the poll's id as a commit
+   (a 404). A poll or a form is a message: its id is never a commit. */
+ok('SPL-9087: "poll 700bc664 A" is not a commit link', t('Owner answers: poll 700bc664 A (keep it)').length === 0)
+ok('SPL-9087: "form c847d21b" is not a commit link', t('see form c847d21b').length === 0)
+ok('polls / forms / poll id: / Form #<hex> are ids', t('polls 700bc664, forms c847d21b, poll id: 700bc664, Form #c847d21b').length === 0)
+ok('a code span named as a poll is not a commit', links(linkifyCommitBlocks([{ type: 'para', parts: [{ type: 'text', text: 'poll ' }, { type: 'inline', text: '700bc664' }] }], P)[0].parts).length === 0)
+ok('control: a bare sha 368450c92 still links', t('landed in 368450c92').join() === '368450c92')
+ok('control: "topic bea3a4e6" stays text', t('topic bea3a4e6').length === 0)
+ok('control: a word that only ends like poll / form still links', t('platform 700bc664, uniform c847d21b').join() === '700bc664,c847d21b')
+
 /* the seam: nothing registered (a unit test, the cnf unset, chunk not loaded) = the old tree */
 setCommitLinkProvider(null)
 ok('hook: no provider is null', activeCommitLinker() === null)

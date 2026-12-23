@@ -182,7 +182,10 @@ An id has the same shape, so it never links as a commit when:
 - the word right before it names an id: `topic`, `discussion`, `thread`,
   `msg`, `message`, `reply`, `task` / `task_id`, `msg_id`, and `ask` /
   `asks` / `ask_id` (SPL-6073: the SPAWN QUEUE alert's "- ask 0afbe165, 30
-  min in line" opened a forge 404, t1 15c359fd msg cf05b3ef), optionally
+  min in line" opened a forge 404, t1 15c359fd msg cf05b3ef), and `poll` /
+  `polls` / `form` / `forms` (SPL-9087: a poll or a form is a message, and
+  "poll 700bc664 A" in SPL-9022's description opened a forge 404, t1
+  e788e0b0; the id linker keeps a bare 8-hex as plain text), optionally
   followed by `id` and `:`, `#` or `=`, so `ASK_ID=0afbe165` and
   `ask id: 0afbe165` stay text too.
 

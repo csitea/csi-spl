@@ -15,7 +15,8 @@
 //   4 (1440, windows) the X stays at the header's end, the toggle starts at
 //     the row's own padding (<= 16 px in): the rule is Mac-side only
 //   5 (390) no X (Back instead, SPL-989), the toggle on screen, no
-//     horizontal scroll in the pane
+//     horizontal scroll: neither the page nor the pane scrolls sideways (the
+//     pane is overflow-x: clip, so its scrollWidth alone is no scroll)
 //   6 no page error
 // CONTROL: on origin/master before SPL-9147 the X is on the title row under
 // the issues row, so 1 fails (centres ~40 px apart) and 2 fails (the toggle
@@ -94,7 +95,7 @@ const geometry = (p) => p.evaluate((x, row, fold) => {
     inHeader: Boolean(xe && xe.parentElement?.tagName === 'HEADER'),
     onTop: Boolean(at && xe.contains(at)),
     row: box(pane?.querySelector(row)), fold: box(pane?.querySelector(fold)),
-    pane: box(pane), hScroll: pane ? pane.scrollWidth > pane.clientWidth + 1 || document.documentElement.scrollWidth > innerWidth + 1 : true,
+    pane: box(pane), hScroll: pane ? (/^(auto|scroll)$/.test(getComputedStyle(pane).overflowX) && pane.scrollWidth > pane.clientWidth + 1) || document.documentElement.scrollWidth > innerWidth + 1 : true,
   }
 }, X, ROW, FOLD)
 

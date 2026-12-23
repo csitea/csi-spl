@@ -122,6 +122,9 @@ them is not done.
    train, F3), on the exact tree that is pushed. The tier is chosen by the
    change, not by hand: `PRE_PUSH_TIER=auto` picks `full` when the change
    touches `csi-spl-rdb/`, the hub store or auth packages, else `fast`.
+   Amended by SPL-9248 (owner HUM-10, 2026-12-23, msg 9f6eec1e): `auto` is
+   always `fast`, and such a change adds only the Postgres tests (gate part
+   `api-pg`), chosen from the diff; the full set stays in CI.
 3. "Never again on a passed change": the lane never re-runs the gate by hand
    after a rebase; the push worker's retry after a moved master re-uses every
    part whose paths the new master commits did not touch (the part cache
@@ -164,7 +167,8 @@ issues). The analysis section 2: 32 of 196 keys needed 2+ review seats
    in the part cache under the same key the land gate reads (F1 3). Since
    SPL-8239 (owner, t1 feb11733) review-ready runs the fast tier only, the
    changed area of each touched module; the full tier runs in CI after the
-   land (SPL-7958), or here when the brief names `PRE_PUSH_TIER=full`;
+   land (SPL-7958), and the Postgres tests here on a store, auth or rdb
+   change (`api-pg`, SPL-9248);
 3. every test the lane's brief names (the C4 list, by the same parser
    review-go uses, read-only reuse of `_spl_review_go_c4_missing`);
 4. prints one `self-check: <sha> PASS|FAIL ran: ... | log: ...` line the lane

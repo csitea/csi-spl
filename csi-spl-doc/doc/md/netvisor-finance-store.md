@@ -104,7 +104,7 @@ for a reader that is not the owner.
 ## 4. Tests
 
 In `csi-spl-api/src/go/spool-hub-api/internal/store`, on Postgres
-(`PRE_PUSH_TIER=full ./run -a do_check_pre_push`, `hub-pg.tst.sh`):
+(gate part `api-pg`, `hub-pg.tst.sh`):
 
 - `TestNetvisorStoreRLS`: the owner reads its snapshot. The tenant alone,
   another human, an empty human, the operator, the ingest scope (data

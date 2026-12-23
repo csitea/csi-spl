@@ -18,7 +18,9 @@
 #      SPL-8239: never a second, full-tier orc call) and FAILs, rc 1
 #   4. the brief's C4 list: a named test that passes is run (ran: bash <path>);
 #      a named test that fails, or that is not in the tree, FAILs rc 1
-#   5. a brief naming PRE_PUSH_TIER=full: one gate call, tier full, parts all
+#   5. a brief naming PRE_PUSH_TIER=full: still one FAST gate call (SPL-9248;
+#      RED on master: tier full, parts all), api-pg among its parts, and
+#      ran: carries the gate's PRE_PUSH_PG answer as pg-tests=run
 #   6. refusals, rc 2, no gate call: a dirty tree, no change against the
 #      base, a tree whose gate has no PRE_PUSH_REF=review (spec 206 R01)
 #   7. REVIEW_READY_PLAN=1 prints the plan and calls no gate; an orc change
@@ -56,6 +58,7 @@ echo "ref=$PRE_PUSH_REF tier=$PRE_PUSH_TIER parts=$p" >>"$GATE_CALLS"
 git -C "$tree" diff --name-only "$PRE_PUSH_BASE...HEAD" | grep -q '^csi-spl-orc/' \
   && [[ "$p" == all || " $p " == *" orc "* ]] && kept+=" orc"
 echo "PRE_PUSH_PLAN mode=fast tier=$PRE_PUSH_TIER parts=${kept# }"
+[[ -z "${PG_SAYS:-}" ]] || echo "PRE_PUSH_PG $PG_SAYS (why)"
 if [[ " $kept " == *" hygiene "* ]]; then
   if ( cd "$REAL_IAC" && HYGIENE_TREE="$tree" HYGIENE_WORKFLOW="$REAL_WF" ./run -a do_check_dist_hygiene ) >/dev/null 2>&1
   then echo "  PASS     1s  distribution-hygiene"; else echo "  FAIL     1s  distribution-hygiene"; rc=1; fi
@@ -149,12 +152,12 @@ run "$GATE" REVIEW_READY_BRIEF="$T/b-ok.md"
 [[ $rc == 1 && "$out" == *"FAIL named.tst.sh rc 1"* ]] \
   && pass "4. a brief-named test that fails FAILs, rc 1" || fail "4. red: rc=$rc out=$out"
 
-# 5. the brief asks for the full tier
+# 5. an older brief asks for the full tier
 g checkout -q c4; printf '# Lane brief\n\n## Do\n1. Run `PRE_PUSH_TIER=full ./run -a do_check_pre_push`.\n' >"$T/b-full.md"
-run "$GATE" REVIEW_READY_BRIEF="$T/b-full.md"
+run "$GATE" REVIEW_READY_BRIEF="$T/b-full.md" PG_SAYS=run
 calls="$(cat "$T/calls")"
-[[ $rc == 0 && "$calls" == "ref=review tier=full parts=all" && "$out" == *"PASS ran: do_check_pre_push PRE_PUSH_TIER=full parts=hygiene |"* ]] \
-  && pass "5. a brief naming PRE_PUSH_TIER=full: one full-tier gate call over every touched part" \
+[[ $rc == 0 && "$(wc -l <<<"$calls")" == 1 && "$calls" == "ref=review tier=fast parts="*" api api-pg "* && "$out" == *"PASS ran: do_check_pre_push PRE_PUSH_TIER=fast parts=hygiene pg-tests=run |"* ]] \
+  && pass "5. a brief naming PRE_PUSH_TIER=full: one fast gate call with api-pg, ran: says pg-tests=run" \
   || fail "5. rc=$rc calls=$calls out=$out"
 
 # 6. refusals

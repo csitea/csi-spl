@@ -50,6 +50,17 @@ describe('spec 153 3.31: the queue in the Lanes table', () => {
     assert.equal(ml.laneRowKey(live), 'c-001@b')
   })
 
+  it('C161b: a queued row ranked by its brief (SPL-8975, priority_source brief) names its source; an unknown source has none', () => {
+    const v = fleetLanesOf({ lanes: [
+      { ask_id: 'a1', state: 'queued', discussion: LANES_MOCK_TOPIC, priority: 2, priority_source: 'brief', prio_set: true },
+      { ask_id: 'a2', state: 'queued', discussion: LANES_MOCK_TOPIC, priority: 3, priority_source: 'whatever', prio_set: true },
+    ] })
+    const [brief, other] = v.lanes
+    assert.equal(brief.prioritySource, 'brief')
+    assert.equal(ml.lanePrioTitleKey(brief), 'monitoring.lanes.prio_source_brief')
+    assert.equal(ml.lanePrioTitleKey(other), null)
+  })
+
   it('C162: Position sorts (empty last) and filters as text', () => {
     const v = fleetLanesOf(mockFleetLanes(store(QUEUE), AT))
     const asc = sortLanes(v.lanes, { col: 'position', dir: 'asc' }).map((l) => ml.lanePositionText(l))

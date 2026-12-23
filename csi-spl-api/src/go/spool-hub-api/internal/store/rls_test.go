@@ -116,6 +116,8 @@ var rlsTables = []string{
 	"saved_views",
 	// rdb 0423, spec 212 M1 (SPL-9334): a message's tag lock row
 	"message_tag_stamps",
+	// rdb 0416, spec 194 B3 (SPL-9141): uploads of posted files to the workspace's Drive and their audit
+	"drive_uploads", "drive_upload_events",
 }
 
 // TestRLSCoversEveryTenantTable: a table that gains a tenant_id column must

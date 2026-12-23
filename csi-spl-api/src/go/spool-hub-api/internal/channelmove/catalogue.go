@@ -268,6 +268,8 @@ var notChannelTables = concat(
 		"saved_views"),
 	notChannel("the workspace delete's journal (rdb 0414, spec 203 3.5), counts only, operator scope only, outlives its workspace; names no channel",
 		"workspace_deletion_journal"),
+	notChannel("spec 194 B3 (rdb 0416): a workspace's uploads of posted files to its Google Drive and their append-only audit; channel_id, task_id and msg_id record where the file was posted, Drive is the archive, and the record stays in <SRC> (carrying it is a spec 169 follow-up)",
+		"drive_uploads", "drive_upload_events"),
 )
 
 // notChannel returns NotChannel entries that share one reason.

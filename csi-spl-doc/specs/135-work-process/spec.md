@@ -532,4 +532,74 @@ no filer needs its own default:
 Tests: `api/internal/hub/issue_attr_defaults_internal_test.go`
 (`TestIssueAttrsFill`, `TestIssueAttrsOf`, `TestIssueAttrDefaultsCreate`).
 
-<!-- version: 1.4.0 · updated: 2026-12-23 · last-edit: 2026-12-23T08:40:00Z -->
+## 13. Issue arbitrage: splitting discussions with more than 9 open issues
+
+Owner HUM-10, t1 `d51bae23-c049-408c-b22f-eb2b656670f3` (msgs `085c88fa`,
+`23ced551`, `8edfc5e4`, `b4d71a19`, 2026-12-23 ~09:37Z), verbatim:
+
+> "we MUST implement one really important rule , for the isssues arbitrage ... whenever - there are more than 9 issues per issue , pop-ing up , you MUST RE-ORGANISE THE ISSUES in the following way : - either split the discussion's scope into 2 or more discussions , as much as posible logically grouped - introduce hierarchy in the split - if something is depending on something else , that add the discussion into 'level 1' discussion - and than maek the one which has to execute firtst as 'level-2' , you can make-up to 'level-03' sdiscussoins"
+
+Reading: "more than 9 issues per issue" is read as **more than 9 open issues
+bound to one discussion** (flagged as owner question Q9 below).
+
+### 13.1 Today, measured
+
+| fact | evidence |
+|---|---|
+| Issue-to-discussion binding: many-to-many table `issue_discussions(tenant_id, number, task_id, linked_by, linked_at)` with `issue_discussions_keep_one` enforcing at least one link per issue | `rdb/0194_issue_discussions.sql:11-16,35-43`; `origin_tenant` in `rdb/0271_issue_discussions_origin_tenant.sql:14` |
+| `issues.task_id` is the issue's own comment thread in reserved channel `store.ChannelIssues`, not its source discussion; `issues.level` (0..5) is t-shirt size and `issues.parent_number` is issue-to-issue (epic/feature) | `api/internal/hub/issues.go:27-31`; `rdb/0047_issues.sql:55` |
+| Single-issue link/unlink exists (`LinkIssueDiscussion`, `UnlinkIssueDiscussion`, refusing unlink of last link); `do_spl_issue_link` wraps it | `api/internal/store/issue_discussions.go:351-475`; `orc/run/spl-issue-link.func.sh:21-38` |
+| Bulk move of ALL open issues from one topic to another exists (`MoveOpenIssueDiscussions`, for topic re-incarnation); no selective split of subsets into multiple discussions exists | `api/internal/store/issue_discussion_move.go:22-24,82-89` |
+| Discussion issue creation (`LANE_ISSUE_OP=discussion`) creates an `eval` issue with `## Source` + `## Restart` card and links the discussion | `orc/run/spl-lane-issue.func.sh:46-56` |
+| Topic tags (`topic_tags` / `topic_tag_links`, max 10 lowercase slugs per topic, spec 196) exist and can hold `level-1`/`level-2`/`level-3`; no `parent_task_id` or `level` column exists on `topic_heads` (`messages.parent_task_id` is message-level loop/reply threading) | `rdb/0328_topic_tags.sql:36-54`; `rdb/0301_topic_loops.sql:205,209` |
+
+### 13.2 The rule
+
+- **Trigger:** Any open discussion (topic) with **more than 9 open issues**
+  (`eval`, `todo`, `wip`, `blocked`, `onhold`, `qas`; excluding `done` and
+  `diss`, and excluding the tenant's default backlog topic
+  `issue_discussion_default`) bound to it in `issue_discussions`.
+- **Who runs the split:** The current dispatch lease holder (`c-002`/`c-003`)
+  or the discussion's owning seat (including the 4-hourly steering loop tick
+  under the holder's authority).
+- **Logical grouping and hierarchy (up to 3 levels):**
+  - Split the discussion's scope into 2 or more logically grouped discussions,
+    each holding `<= 9` open issues.
+  - Name and order the levels by execution dependency:
+    - **`level-1`** (dependent umbrella): a discussion whose work depends on
+      other split discussions finishing first.
+    - **`level-2`** (runs first): independent or prerequisite discussions that
+      must execute first so `level-1` can proceed.
+    - **`level-3`** (deepest prerequisite, **at most `level-3`**): when a
+      `level-2` discussion itself depends on a smaller prerequisite group,
+      split that prerequisite into `level-3`. Never create `level-4` or deeper.
+  - Execution order: `level-3` -> `level-2` -> `level-1`.
+- **How levels are linked:**
+  - Each split discussion carries its level tag (`level-1`, `level-2`,
+    `level-3` via `topic_tags` once wired, and `[level-N]` in its opening
+    post) plus explicit `Parent: /t/<parent-uuid>` and
+    `Prerequisites: /t/<child-uuid>` links in its opening post.
+  - The original discussion receives a summary post linking every new
+    discussion, which issues moved where, and the execution order.
+- **How issues move:**
+  - Until row B2 lands, move each grouped issue with `do_spl_issue_link`:
+    first `MODE=link ISSUE_REF=<SPL-n> ISSUE_DISCUSSION=<new-uuid> DRY_RUN=0`,
+    then `MODE=unlink ISSUE_REF=<SPL-n> ISSUE_DISCUSSION=<old-uuid> DRY_RUN=0`
+    (link first, because `issue_discussions_keep_one` refuses unlinking an
+    issue's last discussion).
+
+### 13.3 Build rows (all planned; none built yet)
+
+| row | status | builds | tests | red control |
+|---|---|---|---|---|
+| **B1** | **planned** | `do_spl_issue_arbitrage_check` (orc) + read helper: scans open discussions (excluding `issue_discussion_default`) and flags any with `> 9` open issues (`eval,todo,wip,blocked,onhold,qas`), reporting count and keys; emits one note/blocker per episode to the dispatch holder | `orc/tests/spl-issue-arbitrage-check.tst.sh` (9 open -> clean; 10 open -> flagged; 9 open + 2 `done`/`diss` -> clean) | plant a discussion with 10 open issues before the check lands (seen RED/unflagged), then GREEN with the check |
+| **B2** | **planned** | `do_spl_discussion_split` (orc) + selective hub endpoint `POST /v1/operator/discussions/split` (`MoveSelectedIssueDiscussions` in `api/internal/store/issue_discussion_move.go`): atomically links/unlinks issue subsets into target `level-1`/`level-2`/`level-3` discussions, tags levels, and posts the split summary | `api/internal/store/issue_discussion_split_test.go`, `orc/tests/spl-discussion-split.tst.sh` (atomic subset move, enforces `<= 9` per target and `<= level-3`, preserves `issue_discussions_keep_one`) | attempt a split leaving a target with 10 issues, `level-4`, or 0 links -> refused (RED), valid split GREEN |
+| **B3** | **planned** | WUI topic header & list (`csi-spl-wui/`): displays `level-1` / `level-2` / `level-3` badge and parent/prerequisite links, with i18n keys in `en.json` and all locales | `csi-spl-wui/tests/e2e/topic-level-badge.test.mjs`, `i18n-parity.test.mjs`, `i18n-no-raw-text.test.mjs` | render a `level-2` tagged topic without the badge component (RED), then GREEN in Chrome |
+
+### 13.4 Open owner question
+
+| Q | question | A | B |
+|---|---|---|---|
+| **Q9** | Does "more than 9 issues per issue" mean `> 9` open issues bound to one **discussion**? | Yes: `> 9` open issues per discussion (excluding `done`/`diss` and the default backlog) | No: something else (clarify) |
+
+<!-- version: 1.5.0 · updated: 2026-12-23 · last-edit: 2026-12-23T18:45:00Z -->

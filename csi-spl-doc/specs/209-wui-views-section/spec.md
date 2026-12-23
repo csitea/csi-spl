@@ -1,6 +1,6 @@
 # Spec 209: The Views section (Favorites = saved searches, Tags = global tags)
 
-Status: **Draft v0.9** (2026-12-20; v0.2 folds R7 `c-400` FAIL, v0.3 folds R7 round 2 `c-405` FAIL, v0.4 folds the owner's answers to Q1..Q6, v0.5 his answer to Q7, v0.6 his answer to the Q5 follow-up, section 11, v0.7 adds the default first Favorites view **Unanswered polls** and its `has:poll is:unanswered` search terms, sections 4.9–4.10, SPL-8654, v0.8 folds the owner's answers Q8 = B and Q9 = A, poll `a66ea28f`, msg `fae0b258`, v0.9 adds WUI build row **W5** for the built-in **Unanswered polls** view and wires **E2** to it, SPL-8674). Editor seat `c-852` (claude, doc only;
+Status: **Draft v0.10** (2026-12-23; v0.2 folds R7 `c-400` FAIL, v0.3 folds R7 round 2 `c-405` FAIL, v0.4 folds the owner's answers to Q1..Q6, v0.5 his answer to Q7, v0.6 his answer to the Q5 follow-up, section 11, v0.7 adds the default first Favorites view **Unanswered polls** and its `has:poll is:unanswered` search terms, sections 4.9–4.10, SPL-8654, v0.8 folds the owner's answers Q8 = B and Q9 = A, poll `a66ea28f`, msg `fae0b258`, v0.9 adds WUI build row **W5** for the built-in **Unanswered polls** view and wires **E2** to it, SPL-8674, v0.10 makes R3's `has_poll` a trigger-kept column, SPL-8765). Editor seat `c-852` (claude, doc only;
 the owner's go for claude, HUM-10 poll `58e78fe3`, answer `b4396cc1`: agy,
 the main vendor for specs, is out until 2026-12-20T03:01Z); v0.7 amendment seat `a-579` (agy, SPL-8654); v0.8 fold seat `a-619` (agy, SPL-8654); v0.9 amendment seat `a-651` (agy, SPL-8674).
 Epic: **SPL-23** (the issue row of SPL-8447: `epic` and `parent` are SPL-23). Issue: **SPL-8447**. Class: `feature`. Kind: `specs_and_docs`.
@@ -533,11 +533,22 @@ when all of the following hold:
 
 **Index and query cost:**
 
-- Following `rdb/0075_messages_has_files.sql`, row **R3** adds a stored
-  generated boolean column on `messages`:
-  `has_poll boolean NOT NULL GENERATED ALWAYS AS (left(body, 7) = '```poll' OR strpos(body, E'\n```poll') > 0) STORED`
-  and a partial B-tree index
+- Row **R3** adds a trigger-kept boolean column on `messages`,
+  `has_poll boolean NOT NULL DEFAULT false`. The BEFORE trigger
+  `messages_has_poll` (`INSERT OR UPDATE OF body, has_poll`) sets it to
+  `left(body, 7) = '```poll' OR strpos(body, E'\n```poll') > 0`, so a direct
+  write cannot make it disagree with the body. A second file fills the poll
+  rows that are older than the trigger. The partial B-tree index is
   `CREATE INDEX IF NOT EXISTS messages_with_polls ON messages (tenant_id, received_at DESC) WHERE has_poll;`.
+- Why not the stored generated column of `rdb/0075_messages_has_files.sql`:
+  adding one rewrites `messages` and rebuilds its 25 indexes while every read
+  and write waits. Measured on a scratch PostgreSQL 16 with 220,916 synthetic
+  rows (prd 2026-12-23: 220,915), 885 MB, 1 CPU: 37.8 s locked, a concurrent
+  insert waited 36.8 s (n=1). The trigger-kept column
+  on a like copy: file `0420` ran 220-280 ms and the hub's own insert,
+  triggers on, waited at most 292 ms; the backfill `0421` ran 3.3-5.3 s under
+  row locks and an insert took at most 112 ms (n=3 each; at most 27 ms with
+  no migration running).
 - Because polls are a small fraction of messages, `has:poll` scans only
   the partial index `messages_with_polls`, and `is:unanswered` probes the
   existing `(tenant_id, task_id, received_at)` index via `NOT EXISTS` only
@@ -746,7 +757,7 @@ socket). Row C1 adds:
 | **W4** | wui | phone (7.1): the stack levels, 44 px, Move up / down (the built-in **Unanswered polls** row keeps the 44 px tap target with no Move up / down controls) | W2, W3 | the Views components' phone CSS and stack calls |
 | **W5** | wui | the built-in **Unanswered polls** view in `stores/views.ts` and `SidebarViewsFavorites.vue`: the virtual `builtin: true` item from `GET /v1/views` (not stored, not a `saved_views` row, and the client never `POST`s it), pinned first with no rename / edit / move / delete controls or drag; the client omits its `view_id` from `PUT /v1/views/order` (including it is `400 bad_order`), never calls `PATCH` or `DELETE` on it (that is `409 built_in_view`), and column 2 header omits **Edit**; its label (`views.builtin_unanswered_polls`) and no-hit empty state (`views.unanswered_polls_empty` instead of `views.zero_hits`, with **Open in search** kept) in `csi-spl-wui/i18n/locales/en.json` and every other locale file (7.2; running `do_spl_lang_review_gct` on the new keys is the builder's job, landing `Lang-review: gct <run id>` with the row); poll hits in column 2 (`ViewHitList.vue`, `SideHitList.vue`) with the `messages` icon (section 6) opening the topic in column 3 (`TopicPane`), Refresh after a reply, and phone 44 px tap target (W4) | A5, W2, W3 | `stores/views.ts`, `SidebarViewsFavorites.vue`, `ViewHitList.vue`, `pages/views/**`, `csi-spl-wui/i18n/locales/*.json`, unit tests |
 | **C1** | api | the CLI verbs `spool view ...` and the MCP tool `spool_view` (section 8) | A2 | the spool CLI and MCP server sources in `api/` |
-| **R3** | rdb | `messages.has_poll` generated column + `messages_with_polls` partial index (0075 pattern) (4.10) | none | `rdb/<NNNN>_messages_has_poll.sql` |
+| **R3** | rdb | `messages.has_poll` trigger-kept column + `messages_with_polls` partial index, and the backfill of older poll rows (4.10) | none | `rdb/0420_messages_has_poll.sql`, `rdb/0421_messages_has_poll_backfill.sql` |
 | **A4** | api | `has:poll` and `is:unanswered` in `internal/search` (`grammar.go`, `values.go`) and `internal/store/search*.go` (Memory + Postgres), with viewer door & RLS (Q9 = A: DM, `@mention`, or channel poll); update `search-v1.md` | R3 | `api/internal/search/*`, `api/internal/store/search*.go`, `search-v1.md` |
 | **A5** | api | Built-in virtual first Favorites view **Unanswered polls** (`q = "has:poll is:unanswered"`, pinned at position 1, not stored, not renamable/movable/deletable, outside 100-view cap) on `GET /v1/views`, plus `409 built_in_view` on `PATCH`/`DELETE` and `400 bad_order` in `PUT /v1/views/order` (4.9, Q8 = B) | A2, A4 | `api/internal/store/saved_views*.go`, `api/internal/hub/views*.go`, `contracts/views-v1.md` |
 | **E1** | e2e | browser tests at 1440 and 390 | W1..W4 | `tests/e2e/views-*.test.mjs` |
@@ -958,4 +969,9 @@ this v0.7–v0.8 amendment. Each build row gets its own issue (epic SPL-23, spec
   `be565c44-0daf-4182-91de-073d982ef756`, 2026-12-20 12:37Z): *"also make
   sure the ui implementation is included in this one"*.
 
-<!-- version: 0.9.0 · updated: 2026-12-20 · last-edit: 2026-12-20T13:45:00Z -->
+- v0.10 (2026-12-23, `c-167`, SPL-8765): section 4.10 and row R3 make
+  `messages.has_poll` a trigger-kept column instead of a stored generated
+  one, whose table rewrite would lock `messages` for about 38 s at prd's row
+  count (decided by the dispatch holder `c-002@sat`, msg `73ce3ce2`).
+
+<!-- version: 0.10.0 · updated: 2026-12-23 · last-edit: 2026-12-23T21:25:21Z -->

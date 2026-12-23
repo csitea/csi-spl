@@ -2561,7 +2561,10 @@ print("\n".join(src[:1] + [TEST.sub(cut, l) for l in src[1:]] + ["Scope as narro
 # step, never a reviewer's (owner SPL-8240): it is required only of a
 # `self-check:` line (do_spl_review_ready reads its C4 list and its gate tier
 # that way), never of a `review:` line; a test file named beside it is still
-# required (SPL-8797).
+# required (SPL-8797). A brief's PRE_PUSH_TIER=full reads as the item
+# `pg-tests` (SPL-9248: no lane is asked for the full tier; the gate adds the
+# Postgres tests from the diff): a line with pg-tests=run|none has it, and so
+# has an older one with PRE_PUSH_TIER=full.
 # A fenced block is dropped only with the section it stands in; elsewhere its
 # lines are read like prose (b55-02, as b54-02 made it for owner-go: a test
 # the brief names only in a fenced block under `## Do` is required).
@@ -2627,13 +2630,13 @@ for m in re.findall(r"(?<![\w/.-])(?:[A-Za-z0-9._-]+/)*([A-Za-z0-9._-]+\.(?:tst\
 if line.startswith("self-check:") and re.search(r"(?<!\w)do_check_pre_push(?!\w)", txt):
     req.append("do_check_pre_push")
 if line.startswith("self-check:") and any("PRE_PUSH_TIER=full" in l and not re.search(IFW + r".*PRE_PUSH_TIER=full", l) for l in out):
-    req.append("PRE_PUSH_TIER=full")
+    req.append("pg-tests")
 if re.search(r"(?<![\w.-])shellcheck(?![\w.-])", txt):
     req.append("shellcheck")
 miss = []
 for item in req:
     rx = r"(?<!\w)do_check_pre_push(?!\w)" if item == "do_check_pre_push" else r"(?<![\w.-])" + re.escape(item) + END
-    if not (item in covered if item == "PRE_PUSH_TIER=full" else re.search(rx, covered)):
+    if not (re.search(r"pg-tests=(?:run|none)\b|PRE_PUSH_TIER=full", covered) if item == "pg-tests" else re.search(rx, covered)):
         miss.append(item)
 if miss:
     print(", ".join(miss))

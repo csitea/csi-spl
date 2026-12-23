@@ -6,8 +6,10 @@
 # with the real binary: serve, two boxes, cross-box send/recv, queued delivery,
 # hub-down pending + flush. spec 072 A45: serve refuses a schema behind its image.
 # Postgres comes from local server binaries (initdb) when installed, else from
-# a locally CACHED docker image (never pulled); with neither it skips (exit 0).
-# Usage: bash csi-spl-api/src/bash/tests/hub-pg.tst.sh
+# a locally CACHED docker image (never pulled); with neither it skips (exit 0),
+# or with HUB_PG_REQUIRED=1 fails, rc 127 (the pre-push gate's api-pg part).
+# Usage: bash csi-spl-api/src/bash/tests/hub-pg.tst.sh [--have-postgres]
+#   --have-postgres: run nothing, rc 0 when one of the two is there, else 1
 # SPL-3107: run it, never source it. Sourced, it would run the whole suite in
 # the caller's shell (~16 min) and its exit would end that shell. A lane that
 # wants a throwaway Postgres DSN runs its command under hub-live-stack.sh,
@@ -32,10 +34,16 @@ spl_export_go_path
 MOD="$HERE/../../go/spool-hub-api"
 SQL_DIR="$(cd "$HERE/../../../../csi-spl-rdb/src/sql/postgres/spool-hub" && pwd)"
 PG_IMAGE="${SPOOL_TEST_PG_IMAGE:-postgres:16-alpine}"
+PG_BIN="${PG_BIN:-$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1 || true)}"
+have_pg_bin() { [ -n "$PG_BIN" ] && [ -x "$PG_BIN/initdb" ]; }
+have_pg_image() { command -v docker >/dev/null && docker image inspect "$PG_IMAGE" >/dev/null 2>&1; }
+if [ "${1:-}" = --have-postgres ]; then
+  if have_pg_bin || have_pg_image; then exit 0; fi
+  exit 1
+fi
 
 WORK="$(mktemp -d)"
 PGDATA="$WORK/pgdata"
-PG_BIN="${PG_BIN:-$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1 || true)}"
 PG_CTR=""
 HUB_PID=""
 cleanup() {
@@ -46,7 +54,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if [ -n "$PG_BIN" ] && [ -x "$PG_BIN/initdb" ]; then
+if have_pg_bin; then
   PGPORT="$(( 20000 + RANDOM % 20000 ))"
   "$PG_BIN/initdb" -D "$PGDATA" -U spool -A trust >/dev/null
   "$PG_BIN/pg_ctl" -D "$PGDATA" -l "$WORK/pg.log" -w \
@@ -54,7 +62,7 @@ if [ -n "$PG_BIN" ] && [ -x "$PG_BIN/initdb" ]; then
   "$PG_BIN/createdb" -h "$WORK" -p "$PGPORT" -U spool spool_hub
   DSN="postgres://spool@/spool_hub?host=$WORK&port=$PGPORT&sslmode=disable"
   echo "ok   - temp Postgres up (local $("$PG_BIN/initdb" --version))"
-elif command -v docker >/dev/null && docker image inspect "$PG_IMAGE" >/dev/null 2>&1; then
+elif have_pg_image; then
   PG_CTR="spool-hub-pg-test-$$"
   docker run -d --rm --label "csi-spl.lane=${AGENT_ID:-${SPOOL_AGENT_ID:-}}" --pull never --name "$PG_CTR" -e POSTGRES_USER=spool \
     -e POSTGRES_PASSWORD=spool -e POSTGRES_DB=spool_hub -p 127.0.0.1::5432 "$PG_IMAGE" >/dev/null
@@ -65,6 +73,9 @@ elif command -v docker >/dev/null && docker image inspect "$PG_IMAGE" >/dev/null
   done
   DSN="postgres://spool:spool@127.0.0.1:$PGPORT/spool_hub?sslmode=disable"
   echo "ok   - temp Postgres up (docker $PG_IMAGE)"
+elif [ "${HUB_PG_REQUIRED:-0}" = 1 ]; then
+  echo "FAIL - no Postgres server binaries and no cached $PG_IMAGE image: the hub Postgres tests cannot run, and this change needs them (HUB_PG_REQUIRED=1)" >&2
+  exit 127
 else
   echo "skip - no Postgres server binaries and no cached $PG_IMAGE image; hub Postgres gate not run"
   exit 0

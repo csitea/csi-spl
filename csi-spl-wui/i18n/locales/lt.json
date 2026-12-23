@@ -1794,7 +1794,7 @@
     "filter_me": "Aš",
     "filter_unassigned": "Be atsakingo",
     "filter_unread": "Neperskaitytos",
-    "filter_unread_hint": "Tik jums priskirtos problemos, kurių dar neatidarėte",
+    "filter_unread_hint": "Tik jums priskirtos arba jūsų peržiūros laukiančios problemos, kurių dar neatidarėte",
     "filter_clear": "Išvalyti filtrus",
     "count": "{n}",
     "no_assignee": "Be atsakingo",

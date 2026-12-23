@@ -1794,7 +1794,7 @@
     "filter_me": "Eu",
     "filter_unassigned": "Fără responsabil",
     "filter_unread": "Necitite",
-    "filter_unread_hint": "Doar problemele atribuite ție pe care nu le-ai deschis încă",
+    "filter_unread_hint": "Doar problemele atribuite ție sau pe care trebuie să le revizuiești și pe care nu le-ai deschis încă",
     "filter_clear": "Șterge filtrele",
     "count": "{n}",
     "no_assignee": "Fără responsabil",

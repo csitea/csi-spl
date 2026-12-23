@@ -13,6 +13,13 @@
 # newest SessionStart (wd_last_turn "resumed") is no hit at all (SPL-5617):
 # the heartbeat's api_error (the resume prompt's UserPromptSubmit re-reads
 # that old entry) and the pane's old banner are that same old error.
+# A kind=login read from the transcript or the heartbeat is the truth only
+# while it is THIS process's and recent (SPL-9182; g-002 on a standby box: a 'Login
+# expired' entry ~9215 s old kept S2 kind=login and the rotate's FAIL SPAWN
+# every minute): an error older than the harness process (ctx proc_age), or
+# more than WD_S2_LOGIN_STALE s (1800) old, or a heartbeat of another pid,
+# is no verdict by itself: the pane now decides. A seat still on its login
+# shows the banner there, and each new prompt writes a fresh error entry.
 # Usage: s2.sh ID PID PANE (WD_CTX set; see lib.inc.sh)
 # the scripts dir with no dirname fork (SPL-7550); "." for a bare name, as dirname
 if [[ "$0" == */* ]]; then WD_SDIR="${0%/*}"; else WD_SDIR=.; fi
@@ -23,6 +30,26 @@ kind() {
   elif grep -qiE 'limit|quota' <<<"$1"; then echo limit
   else echo login; fi
 }
+# login_stale EPOCH: 0 when an error of that time says nothing of this seat
+# now (older than the harness process, or than WD_S2_LOGIN_STALE); 1 when it
+# is fresh or its time is unknown (an unproven staleness keeps the verdict)
+login_stale() {
+  local t="$1" pa max="${WD_S2_LOGIN_STALE:-1800}"
+  [[ "$t" =~ ^[0-9]+$ ]] || return 1
+  [[ "$max" =~ ^[0-9]+$ ]] || max=1800
+  (( WD_NOW - t > max )) && return 0
+  pa="$(wd_f proc_age)"
+  [[ "$pa" =~ ^[0-9]+$ ]] && (( t < WD_NOW - pa )) && return 0
+  return 1
+}
+# the epoch of the transcript's last claude assistant entry (wd_last_turn's)
+last_turn_ts() {
+  jq -Rrn '
+    def ts: (.timestamp // "") | sub("\\.[0-9]+"; "") | (try fromdateiso8601 catch null);
+    [inputs | fromjson? // empty | select(type == "object" and .type == "assistant" and .grok == null and .agy == null)]
+    | last // empty | ts // empty | floor' "$WD_CTX/transcript" 2>/dev/null
+  return 0
+}
 stall_re="$WD_STALL_RE"
 if [[ "$WD_ID" == a-* || "$WD_ID" == AGY-* || "$(wd_f proc_comm)" == agy || "$(wd_hb harness)" == agy ]]; then
   stall_re="$WD_AGY_STALL_RE"
@@ -32,14 +59,21 @@ last="$(wd_last_turn)"
 if [[ "$last" == error$'\t'* ]]; then
   txt="${last#error$'\t'}"
   if grep -qiE -- "$stall_re" <<<"$txt"; then
-    echo "HIT S2 kind=$(kind "$txt") transcript: $(wd_short <<<"$txt")"
-    exit 0
+    k="$(kind "$txt")"
+    if [[ "$k" != login ]] || ! login_stale "$(last_turn_ts)"; then
+      echo "HIT S2 kind=$k transcript: $(wd_short <<<"$txt")"
+      exit 0
+    fi
   fi
 fi
 api="$(wd_hb api_error)"
 if [[ -n "$api" ]] && grep -qiE -- "$stall_re" <<<"$api"; then
-  echo "HIT S2 kind=$(kind "$api") heartbeat: $(wd_short <<<"$api")"
-  exit 0
+  k="$(kind "$api")" hp="$(wd_hb pid)"
+  if [[ "$k" != login ]] || { ! login_stale "$(wd_epoch "$(wd_hb ts)")" &&
+       [[ -z "$hp" || -z "$WD_PID" || "$hp" == "$WD_PID" ]]; }; then
+    echo "HIT S2 kind=$k heartbeat: $(wd_short <<<"$api")"
+    exit 0
+  fi
 fi
 wd_has pane || exit 0
 foot="$(wd_foot)"

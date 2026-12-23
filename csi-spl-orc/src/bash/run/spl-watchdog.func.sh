@@ -73,6 +73,7 @@
 # @param WD_ONLY (optional) - space-separated ids: check only these (a drill on scratch ids next to the live loop)
 # @param WD_STATE_DIR (optional) - the state dir (lock, debounces, ctx), default <spool root>/dispatch/wd; another one runs beside the live loop
 # @param WD_LOGIN_HEAL_GRACE (optional) - s login-check gets to restore a seat on a login screen, default 900
+# @param WD_S2_LOGIN_STALE (optional) - s a transcript or heartbeat login error stays an S2 kind=login verdict by itself, default 1800; older (or older than the harness process), the pane now decides (SPL-9182)
 # @param WD_LOGIN_RELAPSE (optional) - s after a restore in which the same screen means the restore did not hold, default 3600
 # @param LOGIN_STATE_DIR (optional) - login-check's state dir, default spl_claude_login_state_dir (<SPL_VAR_APP_DIR>/agent-login-check)
 # @param WD_PS_CMD / WD_SEND / WD_TAKEOVER_CMD / ROTATE_TMUX (optional) - seams for the tests: ps, spool-send.sh, the restart, tmux

@@ -117,7 +117,10 @@ reset_box; probe "$((T0 - 901))" ok; two_ticks >/dev/null
 calls_human "3. control: a stale probe (login-check stopped) -> the human" "login-check last ran"
 reset_box; probe "$T0" ok; printf '%s\tagy\n' "$ID" > "$S/registry.tsv"; two_ticks >/dev/null
 calls_human "3. control: a harness login-check does not cover -> the human" "covers claude seats only"
+# the transcript AND the pane (SPL-9182: a login error 100 days old is no
+# verdict by itself, the pane now decides): the whole screen is the org's
 reset_box; probe "$T0" ok; sed 's/Login expired · Please run \/login/Your organization has disabled this account/' "$FL/login-expired.jsonl" > "$T/tr.$PID"
+sed -i 's/Login expired · Please run \/login/Your organization has disabled this account/' "$T/tmux/screen.$PANE"
 two_ticks >/dev/null
 calls_human "3. control: a screen login-check does not read -> the human" "does not act on this screen"
 reset_box; probe "$T0" ok; echo "$((T0 - 1200))" > "$LC/restored.$ID"; two_ticks >/dev/null

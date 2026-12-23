@@ -42,8 +42,9 @@
 # @param BOX_CRONS_STATE_DIR (optional) - the logs' root, default SPL_VAR_APP_DIR
 # @param   (<var>/<org>/<app>, spl_run_paths); refused when neither is known
 # @param BOX_CRONS_ROLES (optional) - space/comma-separated roles of this box
-# @param   (default BOX_CRONS_ROLES in ${SPOOL_LIVE_ROOT:-$SPOOL_ROOT}/box.env; none:
-# @param   only the rows with no roles are this box's)
+# @param   (default BOX_CRONS_ROLES in ${SPOOL_LIVE_ROOT:-$SPOOL_ROOT}/box.env, plus
+# @param   login-replica on a desk the cnf trusts in the Auth Replicator
+# @param   (spl_box_roles); none: only the rows with no roles are this box's)
 # @param BOX_CRONS_MANIFEST (optional) - default cnf/box-crons/box-crons.manifest
 # @param BOX_CRONS_DESK_USER (optional) - the desk user, default spl_desk_user
 # @param BOX_CRONS_DESK_CRONTAB (optional) - default `sudo -n crontab -u <desk user>`
@@ -100,18 +101,11 @@ do_install_box_crons() {
   do_log "OK the box crons are $([[ "$act" == install ]] && echo "installed (${#sel[@]} row(s)${du:+, ${#dsel[@]} as $du})" || echo removed)"
 }
 
-# box_crons_box_roles - this box's roles, one per line: BOX_CRONS_ROLES when
-# set (even empty), else BOX_CRONS_ROLES of box.env (spl_box_key)
+# box_crons_box_roles - this box's roles, one per line (spl_box_roles)
 box_crons_box_roles() {
-  local raw r
-  if [[ -n "${BOX_CRONS_ROLES+x}" ]]; then
-    raw="$BOX_CRONS_ROLES"
-  else
-    declare -F spl_box_key >/dev/null ||
-      source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-cloud-cnf.func.sh"
-    raw="$(SPOOL_LIVE_ROOT="${SPOOL_LIVE_ROOT:-${SPOOL_ROOT:-/var/spool-hub}}" spl_box_key BOX_CRONS_ROLES)"
-  fi
-  for r in ${raw//,/ }; do [[ -n "$r" ]] && printf '%s\n' "$r"; done
+  declare -F spl_box_roles >/dev/null ||
+    source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-box-config.func.sh"
+  spl_box_roles
 }
 
 # box_crons_check <crontab cmd> - read-only parity check (SPL-7068): fails

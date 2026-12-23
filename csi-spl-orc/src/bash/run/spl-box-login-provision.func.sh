@@ -12,7 +12,8 @@
 # @description   SPOOL_AGENT_USER  - the fleet's agent user, cnf
 # @description                       env.steps.060-gcp-vm-satellite.box_agent_user
 # @description                       (never the running user)
-# @description   BOX_CRONS_ROLES   - the box's roles plus BOX_PROV_ROLES_ADD
+# @description   BOX_CRONS_ROLES   - the box's roles, the ones the cnf gives
+# @description                       it (spl_box_roles), plus BOX_PROV_ROLES_ADD
 # @description                       (a role is only added, never dropped)
 # @description   SPOOL_LOGIN_PEERS - on the refresher only (its roles name cnf
 # @description                       env.box.login_check.refresher_role): cnf
@@ -45,10 +46,12 @@ do_spl_box_login_provision() {
   [[ "$user" =~ ^[a-z_][a-z0-9_-]*$ ]] || { _blp_say "REFUSED cnf has no agent user (env.steps.060-gcp-vm-satellite.box_agent_user, got '${user}')"; return 2; }
   rrole="$(_blp_cnf env.box.login_check.refresher_role)"
   [[ "$rrole" =~ ^[a-z0-9-]+$ ]] || { _blp_say "REFUSED cnf has no env.box.login_check.refresher_role"; return 2; }
-  roles="$(_blp_roles "$(_blp_key "$f" BOX_CRONS_ROLES)" "${BOX_PROV_ROLES_ADD:-}")" || return 2
+  roles="$(_blp_roles "$(_blp_key "$f" BOX_CRONS_ROLES)" "$(_blp_cnf_roles "$f" | paste -sd' ' -) ${BOX_PROV_ROLES_ADD:-}")" || return 2
   declare -A want=([SPOOL_AGENT_USER]="$user" [BOX_CRONS_ROLES]="$roles")
   cur="$(_blp_key "$f" SPOOL_LOGIN_PEERS)"
-  if [[ ",$roles," == *",$rrole,"* ]]; then
+  if [[ "$cur" == none ]]; then
+    _blp_say "OK SPOOL_LOGIN_PEERS=none is kept: this box pushes to no peer on purpose"
+  elif [[ ",$roles," == *",$rrole,"* ]]; then
     peers="$(_blp_peers "$(_blp_cnf env.box.login_check.peers)" "$tag")" || return 2
     [[ -n "$peers" ]] && want[SPOOL_LOGIN_PEERS]="$peers" || _blp_say "WARN $tag is the refresher but cnf env.box.login_check.peers names no other box"
   elif [[ -n "$cur" ]]; then
@@ -87,6 +90,14 @@ try:
 except Exception:
     print("")
 PY
+}
+
+# _blp_cnf_roles <box.env>: its roles with the ones the cnf gives this box
+# (spl_box_roles), one per line.
+_blp_cnf_roles() {
+  declare -F spl_box_roles >/dev/null || source "$PROJ_PATH/lib/bash/funcs/spl-box-config.func.sh" || return 1
+  (unset BOX_CRONS_ROLES
+    SPOOL_BOX_ENV="$1" SPL_BOX_CNF_JSON="${BOX_PROV_CHECKOUT:-$APP_PATH}/csi-spl-cnf/csi-spl/${BOX_PROV_ENV:-prd}.env.json" spl_box_roles)
 }
 
 # _blp_roles <current> <add>: the union, in order, comma-separated.

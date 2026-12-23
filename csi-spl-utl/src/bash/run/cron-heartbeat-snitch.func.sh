@@ -513,21 +513,27 @@ _chs_manifest_skip() {
   fi
 }
 
-# _chs_box_roles: this box's roles for the manifest's `roles` field
-# (CRON_HB_BOX_ROLES, else BOX_CRONS_ROLES env, else BOX_CRONS_ROLES in
-# box.env via spl_box_key), the same lookup as _chs_manifest_skip.
+# _chs_box_roles: this box's roles for the manifest's `roles` field:
+# CRON_HB_BOX_ROLES, else spl_box_roles (csi-spl-orc spl-box-config.func.sh:
+# BOX_CRONS_ROLES, plus the roles the cnf gives this box), so the snitch and
+# the install cannot disagree on which rows a box needs.
 _chs_box_roles() {
   if [[ -n "${CRON_HB_BOX_ROLES+x}" ]]; then
     printf '%s' "$CRON_HB_BOX_ROLES"
   elif [[ -n "${BOX_CRONS_ROLES+x}" ]]; then
     printf '%s' "$BOX_CRONS_ROLES"
   elif [[ -n "${SPOOL_BOX_ENV:-}" || -z "${CRON_HB_CRONTAB_FILE:-}" ]]; then
-    local cnf_lib
-    cnf_lib="$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-orc/lib/bash/funcs/spl-cloud-cnf.func.sh"
-    # shellcheck disable=SC1090
-    declare -F spl_box_key >/dev/null || { [[ -r "$cnf_lib" ]] && source "$cnf_lib"; } || return 0
-    SPOOL_LIVE_ROOT="${SPOOL_LIVE_ROOT:-${SPOOL_ROOT:-/var/spool-hub}}" spl_box_key BOX_CRONS_ROLES
+    _chs_box_config || return 0
+    spl_box_roles | paste -sd, -
   fi
+}
+
+# _chs_box_config: load the box config readers; false when they are not there
+_chs_box_config() {
+  local lib
+  lib="$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-orc/lib/bash/funcs/spl-box-config.func.sh"
+  # shellcheck disable=SC1090
+  declare -F spl_box_roles >/dev/null || { [[ -r "$lib" ]] && source "$lib"; }
 }
 
 # _chs_not_this_box <roles field> <" box roles ">: true when the row names
@@ -537,20 +543,6 @@ _chs_not_this_box() {
   [[ -n "$rl" ]] || return 1
   for r in ${rl//,/ }; do [[ "$2" == *" $r "* ]] && return 1; done
   return 0
-}
-
-# _chs_box_key <KEY>: KEY from the env, else from box.env via spl_box_key; the
-# same lookup and the same test isolation as _chs_box_roles.
-_chs_box_key() {
-  if [[ -n "${!1+x}" ]]; then
-    printf '%s' "${!1}"
-  elif [[ -n "${SPOOL_BOX_ENV:-}" || -z "${CRON_HB_CRONTAB_FILE:-}" ]]; then
-    local cnf_lib
-    cnf_lib="$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-orc/lib/bash/funcs/spl-cloud-cnf.func.sh"
-    # shellcheck disable=SC1090
-    declare -F spl_box_key >/dev/null || { [[ -r "$cnf_lib" ]] && source "$cnf_lib"; } || return 0
-    SPOOL_LIVE_ROOT="${SPOOL_LIVE_ROOT:-${SPOOL_ROOT:-/var/spool-hub}}" spl_box_key "$1"
-  fi
 }
 
 # _chs_lease_here: true when this box holds the fresh dispatch lease, the land
@@ -575,6 +567,15 @@ _chs_lease_here() {
   return 1
 }
 
+# _chs_login_peers: this box's login peers (spl_login_peers), the same
+# lookup and the same test isolation as _chs_box_roles.
+_chs_login_peers() {
+  if [[ -n "${SPOOL_LOGIN_PEERS+x}" ]]; then printf '%s' "$SPOOL_LOGIN_PEERS"
+  elif [[ -n "${SPOOL_BOX_ENV:-}" || -z "${CRON_HB_CRONTAB_FILE:-}" ]]; then
+    _chs_box_config && spl_login_peers
+  fi
+}
+
 # _chs_acts_here <row name>: false, the reason in _CHS_ACTS, when the row's job
 # cannot act on this box by a rule the job itself reads at run time (SPL-8474);
 # such a row, missing, is SKIPPED (reason=acts:...), never MISSING. Not a
@@ -582,7 +583,7 @@ _chs_lease_here() {
 # holder moves; a box may gain login peers), only the check reads the rule.
 #   land-train    - acts only on the fresh dispatch lease holder's box
 #                   (land-train-cron.sh -> do_spl_land_train)
-#   agy-cred-sync - acts only where box.env names SPOOL_LOGIN_PEERS, the
+#   agy-cred-sync - acts only on a box with login peers (spl_login_peers), the
 #                   refresher box (agy-cred-sync-cron.sh)
 #   grok-cred-sync - the same peer rule (grok-cred-sync-cron.sh)
 # A row not named here acts on every box its roles allow.
@@ -590,10 +591,8 @@ _chs_acts_here() {
   _CHS_ACTS=""
   case "$1" in
     land-train) _chs_lease_here ;;
-    agy-cred-sync)
-      [[ -n "$(_chs_box_key SPOOL_LOGIN_PEERS)" ]] || { _CHS_ACTS="login-peers:none"; return 1; } ;;
-    grok-cred-sync)
-      [[ -n "$(_chs_box_key SPOOL_LOGIN_PEERS)" ]] || { _CHS_ACTS="login-peers:none"; return 1; } ;;
+    agy-cred-sync | grok-cred-sync)
+      [[ -n "$(_chs_login_peers)" ]] || { _CHS_ACTS="login-peers:none"; return 1; } ;;
     *) return 0 ;;
   esac
 }

@@ -38,7 +38,9 @@
 #                cpu-guard - a CPU band is set for the box (SPL-7524)
 #                login-replica - the box takes the fleet's Claude login from
 #                          the hub's Auth Replicator (SPL-7854): sat and the
-#                          third box, per the owner (msg 2ab64983)
+#                          third box, per the owner (msg 2ab64983). Derived,
+#                          not set by hand: every desk of cnf
+#                          env.box.auth_replicator.trust has it (SPL-9201)
 #                orch-watch - the box runs the orchestrator watch (SPL-8046)
 #
 # name              | schedule        | script                                                  | log                   | replaces | as | roles

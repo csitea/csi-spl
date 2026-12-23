@@ -32,6 +32,8 @@
 #      literal box path): with no tree and no override each logs one FATAL
 #      line and exits 2; from a tree the reverse-tunnel gate reads
 #      <var>/<org>/<app>/reverse-tunnel (no conf there: rc 0, silent)
+#  15. SPL-9201: a desk the cnf trusts in the Auth Replicator needs its two
+#      rows with no role named by hand; check fails when one is missing
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -554,6 +556,30 @@ out="$(SEND_RC=6 poke 2026-12-28T05:00Z)"; rc=$?
 out="$(BOXENV14="$SB/nobox.env" poke 2026-12-28T05:00Z)"; rc=$?
 [ "$rc" = 2 ] && [ "$(pcalls)" = 3 ] && grep -q 'FATAL no SPOOL_BOX_TAG' <<<"$out" \
   && pass "14h. no SPOOL_BOX_TAG in box.env: refused (rc 2), nothing sent" || fail "14h. no tag (rc $rc: $out)"
+
+# 15. SPL-9201: a desk the cnf trusts in the Auth Replicator needs both its
+# rows, though nobody named login-replica in its box.env (a box ran the fetch
+# row without the publish row for a week and the check said nothing).
+printf '%s\n' '{"env":{"box":{"auth_replicator":{"trust":{"source":"desk-src","replicas":["desk-a","box-hidden-07"]}}}}}' >"$T/cnf15.json"
+printf 'boxes:\n  box-hidden-07: desk-h\n' >"$T/priv15.yaml"
+inst15() { # <desk id> [env...]
+  printf 'SPOOL_DESK_BOX=%s\nBOX_CRONS_ROLES=tunnel\n' "$1" >"$T/box15.env"; shift
+  (unset BOX_CRONS_ROLES; inst SPOOL_BOX_ENV="$T/box15.env" SPL_BOX_CNF_JSON="$T/cnf15.json" SPL_PRIVATE_CNF="$T/priv15.yaml" "$@")
+}
+cp "$T/crontab.kept" "$CT"
+for d in desk-a desk-h desk-src; do
+  out="$(inst15 "$d")"
+  grep -q '^  +.*box-cron:auth-replica-pub$' <<<"$out" && grep -q '^  +.*box-cron:auth-replicator$' <<<"$out" \
+    && grep -q '^  +.*box-cron:reverse-tunnel$' <<<"$out" && ! grep -q '^  +.*box-cron:tax-sync$' <<<"$out" \
+    && pass "15a. $d is trusted: the publish and the fetch row are planned, beside its own roles' rows" || fail "15a. $d: $out"
+done
+inst15 desk-a DRY_RUN=0 >/dev/null; sed -i '/box-cron:auth-replica-pub$/d' "$CT"
+out="$(inst15 desk-a BOX_CRONS_ACTION=check)"; rc=$?
+[ "$rc" -eq 1 ] && grep -qx 'MISSING box-cron:auth-replica-pub' <<<"$out" && ! grep -q 'MISSING box-cron:auth-replicator' <<<"$out" \
+  && pass "15b. check: a trusted box with the fetch row alone FAILS on the publish row" || fail "15b. check (rc $rc: $out)"
+out="$(inst15 desk-x BOX_CRONS_ACTION=check)"; rc=$?
+[ "$rc" -eq 0 ] && grep -q '^SKIP box-cron:auth-replica-pub' <<<"$out" \
+  && pass "15c. control: a box the cnf does not trust needs neither row" || fail "15c. untrusted (rc $rc: $out)"
 
 echo "install-box-crons: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

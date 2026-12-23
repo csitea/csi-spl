@@ -567,8 +567,8 @@ With the owner's go:
    the stored copy, never its ciphertext; `AUTH_REPLICA_OP=revoke
    AUTH_REPLICA_BOX=<desk>` revokes one;
 2. the one per-box step: box.env names `SPOOL_AGENT_USER` (the fleet agent
-   user) and `BOX_CRONS_ROLES` (`home` on the source, `login-replica` on
-   each replica); then `do_install_box_crons` there: both rows run on each.
+   user) and `BOX_CRONS_ROLES` (`home` on the source; `login-replica` is
+   derived from the cnf trust, spec.md section 11.2); then `do_install_box_crons` there: both rows run on each.
    `BOX_PROV_ROLES_ADD=<role> ./run -a do_spl_box_login_provision` writes both
    keys; `BOX_CRONS_ONLY=<row>` installs one row without the role.
 

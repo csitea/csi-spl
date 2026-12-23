@@ -173,7 +173,7 @@ copies no login and needs no other box.
 | box.env key | from cnf | on which box |
 |---|---|---|
 | `SPOOL_AGENT_USER` | `env.steps.060-gcp-vm-satellite.box_agent_user` | every box |
-| `BOX_CRONS_ROLES` | its present roles plus `BOX_PROV_ROLES_ADD` | every box; a role is added, never removed |
+| `BOX_CRONS_ROLES` | its present roles, `login-replica` when the cnf trusts the box, plus `BOX_PROV_ROLES_ADD` | every box; a role is added, never removed |
 | `SPOOL_LOGIN_PEERS` | `env.box.login_check.peers` (`prd.env.yaml`) without the box itself | only a box whose roles name `env.box.login_check.refresher_role` (`home`) |
 
 ```bash
@@ -197,7 +197,9 @@ to the other trusted boxes' keys and cannot read it.
 
 - **box.env:** `SPOOL_AGENT_USER`, `SPOOL_BOX_TAG`, `SPOOL_FLEET_ENV`,
   `SPOOL_FLEET_TENANT`, and `BOX_CRONS_ROLES` with `home` (the source) or
-  `login-replica` (a replica). A box with neither role does not get the rows.
+  `login-replica` (a replica). A box the cnf
+  trusts (`env.box.auth_replicator.trust`) has `login-replica` without naming
+  it; a box with neither role does not get the rows.
 - **Both ways:** every trusted box publishes and fetches. A replica may only
   send back a renewal of the stored account. Only the source may change the
   account.

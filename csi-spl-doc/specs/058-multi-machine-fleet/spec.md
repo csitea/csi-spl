@@ -618,3 +618,16 @@ Before, rule 3 was the only one: a checkout at `<home>/.spool/src` read
 `<parent of home>/var/.spool/src`, a dir that does not exist, and the auth
 replicator failed on that box (n=1). A user's home comes from
 `getent passwd`, never from `/home/<user>`.
+
+### 11.2 Roles and cron rows
+
+`spl_box_roles` (`csi-spl-orc/lib/bash/funcs/spl-box-config.func.sh`) names a
+box's cron roles: `BOX_CRONS_ROLES` of box.env, plus `login-replica` on a desk
+the cnf trusts in the Auth Replicator (`env.box.auth_replicator.trust`; a
+`box-hidden-NN` desk is looked up in the private overlay). Trusting a box is
+what makes it need both rows, publish and fetch, so nobody names that role by
+hand. `do_install_box_crons`, its `BOX_CRONS_ACTION=check`, the cron heartbeat
+check and `do_spl_box_login_provision` all ask this one function, so a trusted
+box that lacks a row fails the check (`MISSING box-cron:auth-replica-pub`)
+instead of being skipped. When the answer is not known (no cnf, or a
+placeholder that is not mapped) one WARN says so and the role is not derived.

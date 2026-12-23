@@ -585,6 +585,23 @@ if [[ $rc -eq 1 && "$out" == *"MISSING   box-cron:land-train "* && "$out" == *"M
 else
   fail "23b. acts red control (rc=$rc, out=$out)"
 fi
+# SPL-9201: the peers and the roles come from the cnf, box.env names neither
+printf '%s\n' '{"env":{"box":{"login_check":{"refresher_role":"tunnel","peers":["peer-b=u@b"]},"auth_replicator":{"trust":{"source":"desk-s","replicas":["desk-r"]}}}}}' > "$T/cnf23.json"
+out=$(SPL_BOX_CNF_JSON="$T/cnf23.json" run23 "$T/box23.env")
+if [[ "$out" == *"MISSING   box-cron:agy-cred-sync "* && "$out" == *"MISSING   box-cron:grok-cred-sync "* ]]; then
+  pass "23d. the refresher with no SPOOL_LOGIN_PEERS in box.env: the cnf's peers make the two rows MISSING"
+else
+  fail "23d. cnf peers (out=$out)"
+fi
+printf 'pub-row | * * * * * | src/bash/scripts/pub-row-cron.sh | pub-row/cron.log | | | login-replica\n' > "$T/man23r"
+printf 'SPOOL_DESK_BOX=desk-r\n' > "$T/box23r.env"; printf 'SPOOL_DESK_BOX=desk-x\n' > "$T/box23x.env"
+out=$(MAN23="$T/man23r" SPL_BOX_CNF_JSON="$T/cnf23.json" run23 "$T/box23r.env")
+out2=$(MAN23="$T/man23r" SPL_BOX_CNF_JSON="$T/cnf23.json" run23 "$T/box23x.env")
+if [[ "$out" == *"MISSING   box-cron:pub-row "* && "$out2" == *"SKIPPED   box-cron:pub-row"*"reason=roles:login-replica"* ]]; then
+  pass "23e. a desk the cnf trusts lacks a login-replica row: MISSING; an untrusted one: SKIPPED"
+else
+  fail "23e. cnf roles (trusted=$out, untrusted=$out2)"
+fi
 printf 'c-001 %s\n' "$((NOW - 30))" > "$L23/lease"
 out=$(run23 "$T/box23.env")
 printf 'c-001@deb %s\n' "$((NOW - 1000))" > "$L23/lease"

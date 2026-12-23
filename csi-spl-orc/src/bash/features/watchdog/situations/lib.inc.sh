@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 #------------------------------------------------------------------------------
 # The shared reads of the situation scripts (spec 093 section 6). Not a
-# situation itself: do_spl_watchdog runs s[1-8].sh only.
+# situation itself: do_spl_watchdog runs every s<N>.sh (s1..s10).
 #
 # A situation script is called as `sN.sh ID PID PANE` ("-" for no pid / no
 # pane) with WD_CTX naming the agent's context dir, which the watchdog fills
@@ -28,6 +28,8 @@
 #   registry_open  the pane of its open registry.tsv row ("-": none named)
 #   proc_age     s since the harness process started; user: its OS user
 #   proc_comm    the comm of that pid; proc_pane: the pane it runs under (empty: none)
+#   tmux_down    present when the tick's `tmux list-panes` failed (S10 judges no
+#                missing pane then; SPL-9090)
 #   gate         "<pid> <command line>" of a gate run under that pid (spl_wd_gate_run:
 #                the pre-push gate, a module suite, review-ready, a push; SPL-7950)
 #   (the ps dump names mistral's vibe `vibe`: it renames itself "Vibe CLI")

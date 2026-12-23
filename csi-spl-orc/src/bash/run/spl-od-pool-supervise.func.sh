@@ -301,7 +301,7 @@ spl_od_sup_spawn() {
   spawn="${OD_SPAWN:-$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/scripts/spawn-window.sh}"
   wd="${OD_WORKDIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)}"
   spl_od_sup_seed "$v" "$slot" > "$seed"
-  out="$(bash "$spawn" "$v" auto "$wd" "$seed" "od-$slot" 2>&1 6>&- 7>&- 8>&- 9>&-)" || true
+  out="$(SPAWN_LANE_LINKS='od' bash "$spawn" "$v" auto "$wd" "$seed" "od-$slot" 2>&1 6>&- 7>&- 8>&- 9>&-)" || true
   id="$(grep -oE '^[cg]-[0-9]{3} ' <<<"$out" | tail -1 | tr -d ' ')"
   [[ -n "$id" ]] || { spl_od_log "$OD_BY" "SPAWN-FAIL $slot: $(tr '\n' ' ' <<<"$out" | cut -c1-200)"; return 1; }
   mkdir -p "$OD_DIR/$id"

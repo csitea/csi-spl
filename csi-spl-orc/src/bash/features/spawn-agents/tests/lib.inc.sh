@@ -76,6 +76,9 @@ t_sandbox() {
   # SPL-9013: a restore checks and puts each lane's hub row; a restore test's
   # fixture lanes have no brief, issue or hub. test-agent-identity-restore-lane-row.sh sets its own.
   export IDENTITY_RESTORE_LANE_ROW=0
+  # SPL-9316: a new lane of a fleet needs a live discussion and an issue at the
+  # hub; a fixture lane has neither. test-spawn-lane-links.sh sets its own.
+  export SPAWN_LANE_LINKS=0
   unset SPOOL_FIXED_AGENT_IDS SPAWN_ID_FIXED SPAWN_ID_REUSE
   mkdir -p "$SPOOL_ROOT"
   # t_cleanup on EXIT, after an EXIT trap this same shell set before the call.

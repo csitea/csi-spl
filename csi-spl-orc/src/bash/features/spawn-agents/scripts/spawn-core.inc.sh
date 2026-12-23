@@ -447,6 +447,7 @@ _spawn_lane_fields() {
     [ -n "$issue" ] || issue="${SPAWN_ISSUE:-$(li_key_from_brief "$BRIEF")}"
     origin="$(li_origin_of_agent "$SPOOL_ROOT" "$TITLE")"
   fi
+  [ -n "$issue" ] || issue="${SPAWN_ISSUE:-}"  # a lane with no brief (SPL-9316)
   [[ "$issue" =~ ^[A-Z][A-Z0-9]{1,9}-[0-9]{1,9}$ ]] || issue=""
   [[ "$origin" =~ ^[A-Z][A-Z0-9]{1,9}-[0-9]{1,9}$ ]] || origin=""
   _SL_TOPIC="$topic" _SL_ISSUE="$issue" _SL_ORIGIN="$origin"
@@ -1038,7 +1039,10 @@ spawn_init_dirs() {
   fi
 
   _spawn_worktree
-  _spawn_lane_put
+  # SPL-9316: a lane the hub has no row for does not start (spawn-window sets
+  # the wait for a new lane of a fleet; else the put is in the background)
+  _spawn_lane_put || [ "${SPAWN_REUSE_ID:-0}" = 1 ] ||
+    _sp_fail "the hub did not write the lane row of ${TITLE}: $(tail -1 "${SPOOL_ROOT}/${TITLE}/lane.log" 2>/dev/null | cut -c1-200)"
   _spawn_seed_blocks
   _spawn_seed_git_user || exit 2
   _spawn_channel_rules

@@ -167,7 +167,9 @@ if op == "list":
     answer(sel)
 if op == "put":
     for r in rows:
-        if r["ask_id"] == kv["id"]: answer([r])
+        if r["ask_id"] == kv["id"]:
+            if kv.get("discussion") and not r.get("discussion"): r["discussion"] = kv["discussion"]; save()  # fills NULL, never overwrites (spec 150 B10b)
+            answer([r])
     r = {"ask_id": kv["id"], "role": kv.get("role") or "orch", "kind": kv["kind"], "from": kv["from"], "topic": kv.get("topic", ""),
          "summary": kv.get("summary", ""), "discussion": kv.get("discussion", ""), "state": "open", "acked_by": "", "closed_by": "", "reason": "",
          "raised_n": 0, "placement": "", "writer_box": os.environ.get("SPOOL_DESK_BOX", "box-desk"), "c": now, "u": now}
@@ -224,7 +226,8 @@ echo "$SPOOL_DESK_BOX $*" >>"$LAUNCH_LOG"
 echo "${LAUNCH_ID:-c-281} %42"
 STUB
 chmod +x "$T/bin/launch"
-printf '#!/usr/bin/env bash\necho "{\\"lanes\\":[]}"\n' >"$T/bin/live"; chmod +x "$T/bin/live"
+# shellcheck disable=SC2016 # expanded by the stub, not here
+printf '#!/usr/bin/env bash\ncase "$1" in ????????) echo "{\\"lanes\\":[],\\"topic\\":\\"$1-0000-4000-8000-000000000000\\"}";; *) echo "{\\"lanes\\":[]}";; esac\n' >"$T/bin/live"; chmod +x "$T/bin/live"
 # MID_TICK: a command line run once the tick has read the queue (case 6)
 # shellcheck disable=SC2016 # expanded by the stub, not here
 printf '#!/usr/bin/env bash\n[ -z "${MID_TICK:-}" ] || eval "$MID_TICK" >/dev/null\necho 12\n' >"$T/bin/windows"; chmod +x "$T/bin/windows"

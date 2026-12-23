@@ -34,6 +34,9 @@
 #        features/<f>/, or use-go-toolchain.sh -> runs (W2b)
 #    17. the entry's lib (not a test) sources a file master changed, or
 #        calls a function master's changed file defines -> runs (TESTS W1)
+#    18. master changes ONLY a file outside the part's paths that the entry
+#        sources or calls a function of -> runs (round 3 W1); CONTROL: an
+#        outside file the entry does not name -> still carried
 #------------------------------------------------------------------------------
 set -uo pipefail
 unset PRE_PUSH_NO_CACHE PRE_PUSH_MODE PRE_PUSH_SKIP_PASSED PRE_PUSH_ONLY PRE_PUSH_LINT PRE_PUSH_LINT_ONLY PRE_PUSH_CROSS PRE_PUSH_E2E PRE_PUSH_FEATURES 2>/dev/null || true
@@ -263,6 +266,25 @@ lane_lib '. "$(dirname "${BASH_SOURCE[0]}")/carry-other.sh"'; trunk "$O/run/carr
 eq "17. ... not carried" no "$(carried)"
 lane_lib 'spl_carry_lib_three() { spl_carry_other_fn; }'; trunk "$O/run/carry-other.sh" "spl_carry_other_fn() { :; }"
 : >"$RUNS"; land; eq "17. the entry's lib calls a function master's changed file defines -> orc runs" 1 "$(runs)"
+
+# 18. the reverse check runs also when master changes nothing under the
+#     part's paths (round 3 W1): carry-shared.sh lives outside csi-spl-orc/.
+#     The orc inputs are then byte-equal, so the plain part cache (keyed on
+#     them) would answer first: drop it, the carry record alone decides.
+X=csi-spl-iac/lib/bash/funcs/carry-shared.sh
+lane_ext() {  # <line the lane's lib gains>
+  fresh; trunk "$X" "spl_carry_shared_fn() { :; }"
+  printf '%s\n' "$1" >>"$R/$O/run/carry-lib.func.sh"
+  git -C "$R" commit -qam "lane: lib"; review
+}
+lane_ext '. "$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-iac/lib/bash/funcs/carry-shared.sh"'; trunk "$X" "# x"
+rm -f "$CACHE"; : >"$RUNS"; land; eq "18. master changes only an outside file the entry's lib sources -> orc runs" 1 "$(runs)"
+eq "18. ... not carried" no "$(carried)"
+lane_ext 'spl_carry_lib_three() { spl_carry_shared_fn; }'; trunk "$X" "# x"
+rm -f "$CACHE"; : >"$RUNS"; land; eq "18. master changes only an outside file whose function the entry's lib calls -> orc runs" 1 "$(runs)"
+lane_ext 'spl_carry_lib_three() { :; }'; trunk "csi-spl-iac/lib/bash/funcs/carry-unnamed.sh" "# y"
+rm -f "$CACHE"; : >"$RUNS"; land; eq "18. CONTROL: master changes only an outside file the entry does not name -> orc carried" 0 "$(runs)"
+eq "18. CONTROL: ... logged carry=" yes "$(carried)"
 
 echo "-- check-pre-push-carry.tst.sh: $fails failed"
 [ "$fails" -eq 0 ]

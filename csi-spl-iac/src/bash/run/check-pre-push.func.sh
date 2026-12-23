@@ -842,20 +842,36 @@ _pp_carry_match() {
 #     runners, maps: every test reads them);
 #   - the other way round (SPL-9086 W2a): a non-.md file of the entry under
 #     the part's paths that names a file the other changes touch, anywhere
-#     in the repo, or a function such a file defines.
+#     in the repo, or a function such a file defines. It runs also when none
+#     of the other changes is under the part's paths (round 3 W1): only "the
+#     other changes touch nothing at all" returns disjoint before it.
 _pp_carry_shared() {
-  local tree="$1" mine all theirs ef f keys feat=csi-spl-orc/src/bash/features/
+  local tree="$1" mine all theirs ef f keys
   local -a paths; read -r -a paths <<<"$(_pp_paths "$2")"
   (( ${#paths[@]} )) || return 0
   ef="$(git -C "$tree" diff --name-only --no-renames "$5" "$6")" || { echo "git-error: diff $5 $6"; return 1; }
   mine="$(_pp_carry_under "$ef" "${paths[@]}")"
   all="$(_pp_carry_theirs "$tree" "$3" "$4" "$5" "$6")" || { echo "git-error: the other changes"; return 1; }
+  [[ -n "$all" ]] || return 0
   theirs="$(_pp_carry_under "$all" "${paths[@]}")"
-  [[ -n "$theirs" ]] || return 0
+  [[ -z "$theirs" ]] || _pp_carry_shared_theirs "$tree" "$2" "$mine" "$theirs" "$ef"
+  [[ -n "$mine" ]] || return 0
+  keys="$(_pp_carry_keys "$tree" "$all")"
+  [[ -n "$keys" ]] || return 0
+  while IFS= read -r f; do
+    [[ -n "$f" && "$f" != *.md && -f "$tree/$f" ]] || continue
+    grep -qwFf <(printf '%s\n' "$keys") "$tree/$f" 2>/dev/null && echo "$f"
+  done <<<"$mine"
+  return 0
+}
+# <tree> <part> <mine> <theirs> <entry files> -> _pp_carry_shared's checks of
+# the other changes under the part's paths (<theirs>, not empty)
+_pp_carry_shared_theirs() {
+  local tree="$1" mine="$3" theirs="$4" f keys feat=csi-spl-orc/src/bash/features/
   [[ -z "$mine" ]] || comm -12 <(sort -u <<<"$mine") <(printf '%s\n' "$theirs")
   grep -v '^csi-spl-orc/' <<<"$theirs"
   [[ "$2" == orc-features ]] && _pp_carry_feat_dirs "$mine" "$theirs"
-  keys="$(_pp_carry_keys "$tree" "$ef")"
+  keys="$(_pp_carry_keys "$tree" "$5")"
   while IFS= read -r f; do
     case "${f##*/}" in
       *.tst.sh|test-*.sh)
@@ -863,12 +879,6 @@ _pp_carry_shared() {
       *) [[ "$f" == */tests/* || ( "$f" == "$feat"* && "${f#"$feat"}" != */* ) ]] && echo "$f" ;;
     esac
   done <<<"$theirs"
-  keys="$(_pp_carry_keys "$tree" "$all")"
-  [[ -n "$keys" ]] || return 0
-  while IFS= read -r f; do
-    [[ -n "$f" && "$f" != *.md && -f "$tree/$f" ]] || continue
-    grep -qwFf <(printf '%s\n' "$keys") "$tree/$f" 2>/dev/null && echo "$f"
-  done <<<"$mine"
   return 0
 }
 # <files> <path...> -> the files (newline list) under one of the paths

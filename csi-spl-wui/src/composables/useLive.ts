@@ -173,6 +173,12 @@ function signedOutTab(sessionState: string): boolean {
   return true
 }
 
+/* SPL-9232: the mock's frames from the browser's other tabs reach the same
+   listeners, on every page: /issues opens no socket, so ensure() may never run there */
+function listenMockFan(api: ReturnType<typeof useSpoolApi>) {
+  if (!mockFan) mockFan = api.onMockLive({ message: listeners, edited: editedListeners, deleted: deletedListeners, reaction: reactionListeners, issue: issueListeners })
+}
+
 /**
  * One hub WUI socket per tab (003 wui-live-ws.md) on the TENANT host.
  * Mock mode has no socket: sends are applied locally by the live store.
@@ -183,6 +189,7 @@ export function useLive() {
   const config = useRuntimeConfig()
   const lobbyTaskId = computed(() => lobbyFromHub.value || String(config.public.lobbyTaskId || '')
     || (api.mock ? MOCK_LOBBY_TASK_ID : ''))
+  if (api.mock && import.meta.client) listenMockFan(api)
 
   function ensure() {
     if (!import.meta.client) return null
@@ -190,8 +197,6 @@ export function useLive() {
     if (api.mock) {
       if (!identity.value) identity.value = 'HUM-1'
       state.value = 'mock'
-      /* SPL-9232: the mock's frames from the browser's other tabs reach the same listeners */
-      if (!mockFan) mockFan = api.onMockLive({ message: listeners, edited: editedListeners, deleted: deletedListeners, reaction: reactionListeners, issue: issueListeners })
       return null
     }
     if (signedOutTab(session.state)) return live

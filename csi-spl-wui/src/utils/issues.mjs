@@ -634,16 +634,16 @@ function mockListAnswer(ctx, query) {
     total: matched.length, next_cursor: next, default_discussion: MOCK_DEFAULT_TOPIC, last_number: ctx.last }
 }
 
-/**
- * The mock hub's issues (mock mode, no hub): the same answers as issues-v1,
- * held in memory for the tab. `now` is injectable for tests.
- */
 /** SPL-9232: an issue another tab wrote, replacing ours by key (its discussions kept) or appended. */
 function mockAdopt(issues, i) {
   if (!issues.some((x) => x.key === i.key)) return [...issues, i]
   return issues.map((x) => (x.key === i.key ? { ...x, ...i, discussions: x.discussions } : x))
 }
 
+/**
+ * The mock hub's issues (mock mode, no hub): the same answers as issues-v1,
+ * held in memory for the tab. `now` is injectable for tests.
+ */
 export function createMockIssues({ me = 'HUM-1', now = () => new Date().toISOString() } = {}) {
   /* the tab starts with the "random" epic rdb 0049 gave every tenant, SPL-1;
      since W16 (spec 047) an issue may also stand alone at level 2 */

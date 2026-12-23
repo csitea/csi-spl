@@ -77,3 +77,11 @@ SC2034|csi-spl-orc/src/bash/run/spl-spec-import-issues.func.sh|4
 SC2120|csi-spl-orc/src/bash/tests/fleet-lease.tst.sh|1
 SC2120|csi-spl-orc/src/bash/tests/report-unheard.tst.sh|1
 SC2120|csi-spl-orc/src/bash/tests/responder-run.tst.sh|1
+# SPL-9086: spl-spawn-queue.tst.sh split in seven; each part copies the helper
+# assignments of the sections before it (ids, briefs, stubs) and uses only some
+SC2034|csi-spl-orc/src/bash/tests/spl-spawn-queue-agy-out.tst.sh|64
+SC2034|csi-spl-orc/src/bash/tests/spl-spawn-queue-cron.tst.sh|82
+SC2034|csi-spl-orc/src/bash/tests/spl-spawn-queue-dark.tst.sh|33
+SC2034|csi-spl-orc/src/bash/tests/spl-spawn-queue-pin.tst.sh|23
+SC2034|csi-spl-orc/src/bash/tests/spl-spawn-queue-ui-swap.tst.sh|46
+SC2034|csi-spl-orc/src/bash/tests/spl-spawn-queue.tst.sh|44

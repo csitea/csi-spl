@@ -27,7 +27,8 @@
 # @param SPOOL_INSTALL_PREFIX (optional) - default $HOME/.local
 # @param SPOOL_REFRESH_TRUNK (optional) - the trunk ref, default origin/master
 # @param SPOOL_REFRESH_INSTALLER (optional, tests) - default the checkout's install.sh
-# @param SPOOL_SHARED_BIN (optional) - the one copy. Unset: where this user's
+# @param SPOOL_SHARED_BIN (optional) - the one copy. Unset: the box.env key of
+# @param   the same name (spec 058 section 11.7), else where this user's
 # @param   tools/bin/spool already links (adopted), else this user's own copy
 # @param   only, and the adopt line is printed (the path to use is
 # @param   <var app dir>/spool/bin/spool, spl_run_paths). Empty: own copy only.
@@ -48,11 +49,8 @@ do_spl_spool_refresh() {
   [[ -f "$inst" ]] || { do_log "FATAL the installer is missing: $inst"; return 1; }
   # adopting the shared copy is an explicit act (SPOOL_SHARED_BIN); after it
   # the tools path is a link, and every later run (the cron) follows it
-  shared="${SPOOL_SHARED_BIN-}"
-  if [[ -z "${SPOOL_SHARED_BIN+x}" ]]; then
-    if [[ -L "$bin" ]]; then shared="$(readlink -f "$bin")"
-    else spool_refresh_adopt_note; fi
-  fi
+  shared="$(spool_refresh_shared "$bin")" || return 1
+  [[ -n "$shared" || -n "${SPOOL_SHARED_BIN+x}" ]] || spool_refresh_adopt_note
   if [[ -n "$shared" ]]; then
     u="$(spool_refresh_other_users)" || return 1
     read -r -a others <<<"$u"
@@ -112,6 +110,18 @@ do_spl_spool_refresh() {
     do_log "OK one installed copy: $shared at $want, run by $USER${others[*]:+ ${others[*]}}"; return 0
   fi
   do_log "OK the spool binary is at $want"
+}
+
+# spool_refresh_shared <tools bin>: the one copy, SPOOL_SHARED_BIN of the
+# environment (even empty), else of box.env (SPL-9202), else where <tools bin>
+# already links; nothing = this user's own copy
+spool_refresh_shared() {
+  local v
+  [[ -n "${SPOOL_SHARED_BIN+x}" ]] && { printf '%s' "$SPOOL_SHARED_BIN"; return 0; }
+  declare -F spl_path_key >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/bash/funcs/spl-run-paths.func.sh"
+  v="$(spl_path_key SPOOL_SHARED_BIN)" || return 1
+  if [[ -n "$v" ]]; then printf '%s' "$v"
+  elif [[ -L "$1" ]]; then readlink -f "$1"; fi
 }
 
 # the adopt hint: where the one installed copy lives (spl_run_paths)

@@ -20,8 +20,9 @@
 #   SPOOL_BOX_TAG       display tag on window names ("<tag>: CLE-07") default none
 #   SPOOL_ORCHESTRATOR_ID  who spawned agents report to   default role seat 001
 #                       in its live letter (spl_role_seat 1, SPL-1695)
-#   SPOOL_BIN           the spool binary            default: this repo's build
-#                       output, else `spool` on PATH. The seed names the
+#   SPOOL_BIN           the spool binary            default: SPOOL_SHARED_BIN of
+#                       the box config (the box's one copy), else this repo's
+#                       build output, else `spool` on PATH. The seed names the
 #                       agent user's one instead: spool_agent_spool_bin
 #   SPOOL_NOTIFY_CMD    the terminal leg (specs/028): the command the spool
 #                       binary runs after a message lands in a local agent's
@@ -386,7 +387,7 @@ spool_valid_id() {  # ID
 # spl_box_env_apply (lib/bash/funcs/spl-box-env-apply.func.sh).
 # SPOOL_GIT_USER (SPL-8469): the OS user that holds the box's push credential
 # and so runs every git and push command of a seed; unset = SPOOL_BOX_USER.
-SPOOL_BOX_ENV_KEYS="SPOOL_GIT_USER SPOOL_AGENT_USER SPOOL_RUN_AS_AGENT CLAUDE_BIN GROK_BIN AGY_BIN QWEN_BIN MISTRAL_BIN CODEX_BIN SPOOL_AGENT_ID_RANGE SPOOL_DESK_BOX SPOOL_FLEET_ENV SPOOL_FLEET_TENANT SPOOL_DIR_LAYOUT SPOOL_BOX_TAG SPOOL_LOGIN_PEERS SPOOL_DESK_USER SPL_WS_BASE SPOOL_TMUX_SOCKET SPOOL_FLEET_ROOT SPL_GO_BIN"
+SPOOL_BOX_ENV_KEYS="SPOOL_GIT_USER SPOOL_AGENT_USER SPOOL_RUN_AS_AGENT CLAUDE_BIN GROK_BIN AGY_BIN QWEN_BIN MISTRAL_BIN CODEX_BIN SPOOL_AGENT_ID_RANGE SPOOL_DESK_BOX SPOOL_FLEET_ENV SPOOL_FLEET_TENANT SPOOL_DIR_LAYOUT SPOOL_BOX_TAG SPOOL_LOGIN_PEERS SPOOL_DESK_USER SPL_WS_BASE SPOOL_TMUX_SOCKET SPOOL_FLEET_ROOT SPL_GO_BIN SPOOL_SHARED_BIN"
 
 # Fill each unset SPOOL_BOX_ENV_KEYS variable from the box config.
 _spool_box_env_load() {
@@ -605,6 +606,11 @@ spool_env_resolve() {
   SPOOL_BOX_TAG="${SPOOL_BOX_TAG:-}"
   SPOOL_ORCHESTRATOR_ID="${SPOOL_ORCHESTRATOR_ID:-$(spl_role_seat 1)}"
   SPOOL_FEATURE_DIR="$(_spool_feature_dir)"
+  # the box's one spool binary (SPL-9202, spec 058 section 11.7)
+  if [ -z "${SPOOL_BIN:-}" ] && [ -n "${SPOOL_SHARED_BIN:-}" ]; then
+    if [ -x "$SPOOL_SHARED_BIN" ]; then SPOOL_BIN="$SPOOL_SHARED_BIN"
+    else echo "spool-env: WARN SPOOL_SHARED_BIN of the box config is not executable: $SPOOL_SHARED_BIN" >&2; fi
+  fi
   if [ -z "${SPOOL_BIN:-}" ]; then
     # <repo>/csi-spl-orc/src/bash/features/spawn-agents -> <repo>
     local repo built

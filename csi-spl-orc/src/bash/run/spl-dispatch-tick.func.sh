@@ -122,8 +122,8 @@ _spl_dispatch_tick_note() {
   local to="$1" why="$2" items="$3" tmp="$4" org_app send bin
   org_app="$(basename "$PROJ_PATH")"; org_app="${org_app%-orc}"
   send="${DISPATCH_TICK_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}"
-  bin="${SPOOL_BIN:-$HOME/.local/share/$org_app/cloud/$ENV/bin/spool}"
-  [[ -x "$bin" ]] || bin=spool
+  declare -F spl_spool_bin >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/bash/funcs/spl-run-paths.func.sh"
+  bin="$(spl_spool_bin "$HOME/.local/share/$org_app/cloud/$ENV/bin/spool")"
   {
     echo "**dispatch gaps ($ENV)**: $why"
     echo

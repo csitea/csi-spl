@@ -20,6 +20,9 @@ SPOOL_FLEET_ROOT         may   /[A-Za-z0-9._/-]+                         the fle
 SPOOL_RSP_BOX            may   [a-z0-9][a-z0-9-]{0,31}                   the box that answers for this one
 SPL_WS_BASE              may   /[A-Za-z0-9._/-]+                         the base dir of the workspaces
 SPL_VAR_APP_DIR          may   /[A-Za-z0-9._/-]+                         the state dir (section 11.1)
+SPL_CODE_ROOT            may   /[A-Za-z0-9._/-]+                         the box's one shared clone (section 11.7)
+SPL_WT_ROOT              may   /[A-Za-z0-9._/-]+                         the lane worktrees' root (section 11.7)
+SPOOL_SHARED_BIN         may   /[A-Za-z0-9._/-]+                         the box's one spool binary (section 11.7)
 SPL_GO_BIN               may   /[A-Za-z0-9._/-]+                         the go binary
 CLAUDE_BIN               may   /[A-Za-z0-9._/-]+                         a CLI outside its user's ~/.local/bin
 GROK_BIN                 may   /[A-Za-z0-9._/-]+                         the same

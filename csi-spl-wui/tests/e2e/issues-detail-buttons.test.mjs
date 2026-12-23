@@ -22,7 +22,9 @@ import { startServer } from './lib/server.mjs'
 import { CHROME_LAUNCH_ARGS, setPageViewport, applyViewport } from './lib/viewport.mjs'
 
 const NAV_TIMEOUT = Number(process.env.NAV_TIMEOUT ?? 60000)
-const WIDTHS = [1440, 390]
+const WIDTHS = [1440, 390, 360]
+/* a tenant past 9,000 issues: its next keys have 4 digits, as on prd (a 1-digit key hid a bar too wide for them) */
+const LAST_KEY = 'SPL-9230'
 /* spec 187 S8 (SPL-7559): Scheduled tasks sits after Copy link; Add to note stays right before Archive */
 const BUTTONS = ['issues-detail-copy', 'issues-detail-tasks', 'issues-detail-note', 'issues-detail-archive', 'issues-detail-delete']
 const results = []
@@ -73,6 +75,16 @@ async function newIssue(p, W, title) {
     const row = [...document.querySelectorAll('[data-test=issues-row]')].find((r) => r.querySelector('.issues-title')?.textContent.trim() === want)
     return !document.querySelector('[data-test=issues-newrow]') && row ? row.getAttribute('data-key') : false
   }, { timeout: 5000 }, title).then((h) => h.jsonValue())
+}
+/* the mock takes an issue another tab wrote (spool-client-mock.mjs mockOnLive), so the next new key follows it */
+async function adoptLastIssue(p) {
+  await p.evaluate((key) => {
+    const now = new Date().toISOString()
+    const bc = new BroadcastChannel('spool.mock.live')
+    bc.postMessage({ type: 'issue', op: 'created', tab: 'e2e', issue: { key, number: Number(key.split('-')[1]), title: 'the last one', kind: 'issue', status: 'todo', priority: 3, task_id: '00000000-0000-4000-8000-000000009230', created_by: 'HUM-1', updated_by: 'HUM-1', created_at: now, updated_at: now } })
+    bc.close()
+  }, LAST_KEY)
+  await p.waitForSelector(row(LAST_KEY), { timeout: 5000 })
 }
 /* the issue's row (> 820 px) or card (a phone) */
 const row = (key) => `[data-test=issues-row][data-key="${key}"], [data-test=issues-card][data-key="${key}"]`
@@ -208,7 +220,9 @@ try {
     await p.goto(server.base + '/issues', { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
     await applyViewport(p, vp)
     await p.waitForSelector('[data-test=issues-page]', { visible: true, timeout: NAV_TIMEOUT })
+    await adoptLastIssue(p)
     const a = await newIssue(p, W, `buttons A ${W}`)
+    ok(`0 ${W}: the open issue's key has 4 digits`, /^SPL-\d{4}$/.test(a), a)
     const b = await newIssue(p, W, `buttons B ${W}`)
 
     // 1) the three buttons, in order, labelled, at the end of the header; no ☰

@@ -9,6 +9,7 @@ import {
 } from '../../src/utils/issue-channel.mjs'
 import { createSpoolClient } from '../../src/utils/spool-client.mjs'
 import { createMockIssues } from '../../src/utils/issues.mjs'
+import { lazySpoolMethods } from '../../src/utils/spool-client-lazy.mjs'
 
 const TASK = '00000000-0000-4000-8000-000000000001'
 
@@ -103,6 +104,25 @@ describe('issue-channel: the mock tenant (spool-client-mock.mjs)', () => {
   it('refuses to start a topic in #issues that is no issue\'s (409)', async () => {
     const c = client()
     await assert.rejects(c.sendMessage({ channel: 'issues', text: 'new topic' }), (e) => e.status === 409 && e.token === 'issue_topic_needs_issue')
+  })
+})
+
+describe('the mock\'s frames to the browser\'s other tabs', () => {
+  it('never hold back the writer\'s answer: create, update, edit, reaction and delete settle while the fan-out chunk is still loading', async () => {
+    const book = createMockIssues({ me: 'HUM-1' })
+    const row = { msg_id: 'm1', task_id: TASK, from: 'HUM-1', from_box: 'box-wui', body: 'a', reactions: [] }
+    const state = { me: { id: 'HUM-1', box: 'box-wui' }, messages: [row] }
+    let asked = 0
+    const ctx = { mock: true, state, issuesMock: () => book, answers: () => { asked += 1; return new Promise(() => {}) } }
+    const late = Symbol('late')
+    const now = (p) => Promise.race([p, new Promise((res) => { setImmediate(() => res(late)) })])
+    const made = await now(lazySpoolMethods.createIssue(ctx, { title: 'one', discussions: [book.list().default_discussion] }))
+    assert.notEqual(made, late, 'create waited for the fan-out')
+    assert.notEqual(await now(lazySpoolMethods.updateIssue(ctx, made.issue.key, { status: 'wip' })), late, 'update waited')
+    assert.notEqual(await now(lazySpoolMethods.editMessage(ctx, 'm1', 'b')), late, 'edit waited')
+    assert.notEqual(await now(lazySpoolMethods.setReaction(ctx, 'm1', '👍', 'add')), late, 'reaction waited')
+    assert.notEqual(await now(lazySpoolMethods.deleteMessage(ctx, 'm1')), late, 'delete waited')
+    assert.equal(asked, 5, 'each write still sends its frame')
   })
 })
 

@@ -762,10 +762,11 @@
       <header v-if="phone" class="issues-detail__h">
         <!-- SPL-992: level 3 on a phone - Back goes to the list, like browser Back and a swipe right -->
         <MobileBack class="issues-mback" data-test="issues-detail-back" />
-        <span class="issues-key" data-test="issues-detail-key">{{ creating ? t('issues.new') : form.key }}</span>
+        <span class="issues-key" :class="{ 'issues-key--bar': !creating }" data-test="issues-detail-key">{{ creating ? t('issues.new') : form.key }}</span>
         <span class="issues-detail__hgap" />
         <IssueDetailActions v-if="detail && !creating" tap :copied="copiedKey === detail.key" :note="detail" @copy="detailCopy" @archive="detailArchive" @delete="detailDelete" />
       </header>
+      <IssueTopicLink v-if="phone && detail && !creating" variant="line" :task-id="detail.task_id" :issue-key="detail.key" />
       <!-- CLE-77806 (owner, topic 260d2cbb): two columns above 820 px - the
            left ~70% holds title + description + subtasks + discussion, the right
            ~30% is the property panel (one control per row, label|value aligned).
@@ -2695,7 +2696,9 @@ select.issues-pctl { appearance: auto; }
   /* SPL-3785: the section strip stays on top at level 3 too - the issue
      fills the page under it (main.css: .spool-main is its box there) */
   .spool-shell[data-mobile-section="1"] .issues-detail { position: absolute; top: 0; }
-  .issues-detail__h { justify-content: flex-start; }
+  /* back, the key and five 44 px buttons: a 4-digit key fits one row at 360 px; a longer one puts the buttons on a second row, never off the screen */
+  .issues-detail__h { justify-content: flex-start; flex-wrap: wrap; gap: 0; }
+  .issues-key--bar { font-size: 0.8125rem; }
   .issues-detail__title { min-height: var(--tap, 44px); }
   .issues-prop, .issues-pctl, .issues-pval, .issues-sub, .issues-sub-add { min-height: var(--tap, 44px); }
   .issues-sub-add { min-width: var(--tap, 44px); }

@@ -11,9 +11,10 @@
      dialog through useScheduledTasksDialog, so the page wires nothing; an
      epic or feature (level 1) binds epic:<KEY>, an issue key:<KEY>. -->
 <template>
-  <div class="issue-actions" data-test="issues-detail-actions" role="group" :aria-label="t('issues_menu.label')">
-    <!-- SPL-9232 (spec 039): the open issue's ONE link to its own topic in #issues -->
-    <IssueTopicLink v-if="topicTask" variant="tool" :task-id="topicTask" :issue-key="props.note?.key" />
+  <div class="issue-actions" :class="{ 'issue-actions--tap': tap }" data-test="issues-detail-actions" role="group" :aria-label="t('issues_menu.label')">
+    <!-- SPL-9232 (spec 039): the open issue's ONE link to its own topic in #issues;
+         a phone's top bar has no room for it, issues.vue shows it under the bar -->
+    <IssueTopicLink v-if="topicTask && !tap" variant="tool" :task-id="topicTask" :issue-key="props.note?.key" />
     <button
       v-for="b in buttons"
       :key="b.id"
@@ -88,6 +89,8 @@ watch(() => props.copied, (on) => {
 
 <style scoped>
 .issue-actions { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+/* a phone's bar: five 44 px targets side by side, at its end, also on a row of their own */
+.issue-actions--tap { gap: 0; margin-inline-start: auto; }
 .issue-actions__btn {
   display: inline-flex;
   align-items: center;

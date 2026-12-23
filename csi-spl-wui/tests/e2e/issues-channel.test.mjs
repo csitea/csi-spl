@@ -188,6 +188,16 @@ async function p2(p, base, tag) {
   const inIssue = `[data-testid=ui-dialog] ${TOPIC_LINK}, aside.issues-detail ${TOPIC_LINK}`
   const hasD = issueOpen && await until(p, (sel) => !!document.querySelector(sel), inIssue)
   await shot(p, `issue-open-topic-link-${tag}`)
+  if (tag === '390') {
+    /* the link has its own line: beside the five 44 px buttons it pushed Archive and Delete off the screen */
+    const bar = await p.evaluate((sel) => {
+      const link = document.querySelector(sel)?.getBoundingClientRect()
+      const head = document.querySelector('aside.issues-detail header')?.getBoundingClientRect()
+      const rights = [...document.querySelectorAll('[data-test=issues-detail-actions] button')].map((b) => Math.round(b.getBoundingClientRect().right))
+      return { width: innerWidth, rights, tap: Math.round(link?.height || 0), under: Boolean(link && head && link.top >= head.bottom - 1) }
+    }, inIssue)
+    ok('390 P2d every header button is on the screen, the link under them is a 44 px target', bar.rights.length >= 4 && bar.rights.every((r) => r <= bar.width) && bar.under && bar.tap >= 44, bar)
+  }
   if (hasD) await p.$eval(inIssue, (a) => a.click())
   const landedD = await until(p, (t) => location.search.includes(`topic=${t}`), TASK)
   ok(`${tag} P2d the open issue links to its topic`, Boolean(hasD && landedD), { issueOpen, hasD, at: await path(p) })

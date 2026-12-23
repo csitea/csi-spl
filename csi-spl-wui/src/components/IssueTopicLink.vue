@@ -29,8 +29,8 @@ defineProps<{
   taskId?: string
   /** the issue's key, for the link's name */
   issueKey?: string
-  /** inline (a list row), card (a phone card's corner), tool (the open issue's header) */
-  variant?: 'inline' | 'card' | 'tool'
+  /** inline (a list row), card (a phone card's corner), tool (the open issue's header), line (a phone's open issue, under its top bar) */
+  variant?: 'inline' | 'card' | 'tool' | 'line'
 }>()
 const { t } = useI18n({ useScope: 'global' })
 const localePath = useLocalePath()
@@ -61,6 +61,12 @@ const localePath = useLocalePath()
   justify-content: center;
   min-height: 32px;
   padding-inline: 4px;
+  font-size: 0.8125rem;
+}
+.issue-topic-link--line {
+  align-self: flex-start;
+  min-height: var(--tap, 44px);
+  padding-inline-end: 8px;
   font-size: 0.8125rem;
 }
 .issue-topic-link--card {

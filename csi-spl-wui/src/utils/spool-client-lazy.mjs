@@ -1093,7 +1093,7 @@ async function editMessage(ctx, msgId, body) {
     row.edited_by = state.me.id
     row.revision = (Number(row.revision) || 1) + 1
     /* SPL-9232: the browser's other tabs get the edit, as the hub's frame */
-    ;(await ctx.answers()).mockFanout({ type: 'message_edited', row: { ...row } })
+    mockTell(ctx, { type: 'message_edited', row: { ...row } })
     return { ...row }
   }
   const data = await live(`/v1/messages/${encodeURIComponent(id)}`, {
@@ -1120,7 +1120,7 @@ async function deleteMessage(ctx, msgId) {
     if (row.from !== state.me.id) throw Object.assign(new Error('only the author may delete this message'), { status: 403, token: 'not_author' })
     if (row.from_box !== state.me.box) throw Object.assign(new Error('box-signed envelope'), { status: 409, token: 'not_editable' })
     state.messages.splice(at, 1)
-    ;(await ctx.answers()).mockFanout({ type: 'message_deleted', msg_id: id, task_id: row.task_id })
+    mockTell(ctx, { type: 'message_deleted', msg_id: id, task_id: row.task_id })
     return null
   }
   await live(`/v1/messages/${encodeURIComponent(id)}`, { method: 'DELETE' })
@@ -1703,7 +1703,7 @@ async function setReaction(ctx, msgId, emoji, op, current) {
     }
     row.reactions = list.map((r) => ({ emoji: r.emoji, actors: r.actors.slice() }))
     const out = { msg_id: id, task_id: row.task_id, reactions: row.reactions.map((r) => ({ emoji: r.emoji, actors: r.actors.slice() })) }
-    ;(await ctx.answers()).mockFanout({ type: 'message_reaction', ...out })
+    mockTell(ctx, { type: 'message_reaction', ...out })
     return out
   }
   return live(`/v1/messages/${encodeURIComponent(id)}/reactions`, {
@@ -1999,9 +1999,16 @@ async function createIssue(ctx, body = {}) {
 
 /* SPL-9232: the mock's issues-v1 §5 frame to the browser's other tabs (a new
    issue is a new #issues topic there, a rename its new opening line) */
-async function mockIssueFrame(ctx, op, answer) {
-  if (answer && answer.issue) (await ctx.answers()).mockFanout({ type: 'issue', op, issue: answer.issue })
+function mockIssueFrame(ctx, op, answer) {
+  if (answer && answer.issue) mockTell(ctx, { type: 'issue', op, issue: answer.issue })
   return answer
+}
+
+/* the frame to the other tabs goes out on its own: the writer's answer never
+   waits for the chunk that sends it, as the hub's answer never waits for a
+   socket (a create that waited left the form on "New issue") */
+function mockTell(ctx, frame) {
+  ctx.answers().then((m) => m.mockFanout(frame)).catch((e) => console.warn('mock fan-out to the other tabs failed', e))
 }
 
 /**

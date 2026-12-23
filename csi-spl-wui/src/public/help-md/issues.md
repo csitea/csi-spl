@@ -140,8 +140,8 @@ in one shows in the other at once, with no reload:
   emoji.
 - In the Issues list every row (and every card on a phone) carries a
   **# Discussion** link, and the opened issue carries the same link in its
-  header: it opens the issue's topic in `#issues`. The topic's title in the
-  right pane links back to the issue. Both are ordinary links: open them in
+  header (on a phone, just below it): it opens the issue's topic in
+  `#issues`. The topic's title in the right pane links back to the issue. Both are ordinary links: open them in
   a new tab, and **Back** returns to where you were.
 - A discussion an issue only links (its **Discussions** list) stays in that
   list; it is never the issue's own topic.

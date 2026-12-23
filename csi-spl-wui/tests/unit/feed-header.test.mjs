@@ -146,4 +146,30 @@ describe('the thread pane header: X, the full title, X; row 2 = priority, then t
     assert.doesNotMatch(css, /line-clamp: 4/)
     assert.match(css, /\.topic-head__row2 \{[^}]*flex: 0 0 100%;/)
   })
+
+  /* SPL-9150 (owner HUM-10, t1 dfe330c5 msg f1813fe0): +T follows the title on
+     its line, one vertical line between them, never in row 2; the title is
+     the theme's dark band with its bright text (t1 96cccb6b msg e2ce2da4) */
+  for (const p of ['src/components/TopicPane.vue', 'src/components/LiveTopicPane.vue']) {
+    it(`${p}: +T right after the title, in one group, not in row 2`, () => {
+      const t = template(p)
+      const head = t.slice(t.indexOf('<header>'), t.indexOf('</header>'))
+      const g = head.indexOf('<div class="topic-head__title-group"')
+      const gEnd = head.indexOf('</div>', head.indexOf('class="tags-slot"') + 1)
+      const title = head.indexOf('class="topic-heading__title"')
+      const tags = head.indexOf('<LazyTopicTagsBar')
+      assert.ok(g > 0 && title > g && tags > title && gEnd > tags, `group ${g} < title ${title} < +T ${tags}`)
+      assert.equal(head.slice(head.indexOf('</strong>', title), tags).match(/<[a-zA-Z]/g)?.length, 1, 'only the tags slot between the title and +T')
+      assert.ok(tags < head.indexOf('class="topic-head__row2"'), '+T is above row 2')
+    })
+  }
+
+  it('the title group: the title as wide as its text, +T after it, the title end border the one line', () => {
+    const css = read('src/assets/css/main.css')
+    assert.match(css, /\.topic-head__title-group \{[^}]*display: grid;[^}]*grid-template-columns: minmax\(0, max-content\) auto;[^}]*justify-content: start;/)
+    assert.match(css, /\.topic-head__title-group \.tag-bar \{ grid-column: 1 \/ -1; \}/)
+    assert.match(css, /\.topic-head__title-group > \.topic-heading__title:not\(:last-child\) \{\s*border-inline-end: 1px solid var\(--color-border\);/)
+    assert.match(css, /\.topic-heading__title \{[^}]*color: var\(--color-btn-select-fg\);/)
+    assert.doesNotMatch(css, /\.topic-heading__title \{[^}]*color: var\(--color-muted\)/)
+  })
 })

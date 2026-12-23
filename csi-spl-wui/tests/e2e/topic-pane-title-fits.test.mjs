@@ -16,6 +16,12 @@
 //      18 px control row under it, no taller than that plus its 7 px
 //      padding, and every control in it has an accessible name (aria-label
 //      or text, read from the DOM, so any locale passes)
+//   6  SPL-9150 (owner HUM-10, t1 dfe330c5 msg f1813fe0): at 1440 and at
+//      390 x 844 the +T button is on the title's line, right after it (0..12
+//      px), the title's 1 px end border the one line between them, no
+//      sideways scroll and the close X on screen; and (t1 96cccb6b msg
+//      e2ce2da4) in every theme the title's text on its band clears 4.5:1,
+//      measured from the computed colours, one screenshot per theme
 //
 // Run:
 //   pnpm test:e2e topic-pane-title-fits
@@ -154,6 +160,41 @@ async function load(p, base, w, h, stored) {
 
 const near = (a, b, tol = 3) => Math.abs(a - b) <= tol
 
+/* the picker's themes (src/utils/theme.mjs THEMES) */
+const THEMES = ['dark', 'light', 'light-violet', 'light-green', 'light-yellow', 'light-orange', 'light-red']
+
+/** SPL-9150: where +T sits against the open topic's title. */
+const plusT = (p) => p.evaluate(() => {
+  const head = document.querySelector('aside.topic header')
+  const t = head && head.querySelector('[data-test=topic-heading]')
+  const b = head && head.querySelector('[data-testid=topic-tag-add-btn]')
+  if (!t || !b) return { found: false }
+  const tr = t.getBoundingClientRect()
+  const br = b.getBoundingClientRect()
+  const close = [...document.querySelectorAll('aside.topic [data-test=topic-pane-close], aside.topic [data-testid=mobile-back]')].find((el) => el.getClientRects().length > 0)
+  const cr = close ? close.getBoundingClientRect() : null
+  return {
+    found: true,
+    sameLine: br.top < tr.bottom && br.bottom > tr.top,
+    after: Math.round(br.left - tr.right),
+    border: getComputedStyle(t).borderInlineEndWidth,
+    inGroup: Boolean(t.closest('.topic-head__title-group')?.contains(b)),
+    noHScroll: document.documentElement.scrollWidth <= window.innerWidth,
+    closeOn: Boolean(cr && cr.left >= 0 && cr.right <= window.innerWidth && cr.width > 0),
+  }
+})
+
+/** SPL-9150: the title's computed text and band colours in one theme, and their WCAG ratio. */
+const titleContrast = (p, theme) => p.evaluate((theme) => {
+  document.documentElement.setAttribute('data-theme', theme)
+  const t = document.querySelector('aside.topic [data-test=topic-heading]')
+  const cs = getComputedStyle(t)
+  const rgb = (v) => (v.match(/[\d.]+/g) || []).slice(0, 3).map(Number)
+  const lum = ([r, g, b]) => [r, g, b].map((c) => c / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((a, c, i) => a + c * [0.2126, 0.7152, 0.0722][i], 0)
+  const [hi, lo] = [lum(rgb(cs.color)), lum(rgb(cs.backgroundColor))].sort((a, b) => b - a)
+  return { theme, color: cs.color, background: cs.backgroundColor, ratio: Math.round(((hi + 0.05) / (lo + 0.05)) * 100) / 100 }
+}, theme)
+
 const srv = await startServer()
 const browser = await launch()
 try {
@@ -200,6 +241,24 @@ try {
     ok(`5 1440: ${id.slice(0, 8)} every header control has an accessible name (T011)`, hd.controls >= 2 && hd.unnamed.length === 0 && hd.radios > 0 && hd.unnamedRadios === 0, hd)
   }
   await shot(p, '5-header')
+
+  /* ---- 6. SPL-9150: +T right after the title; the title band per theme -- */
+  for (const [w, h] of [[1440, 900], [390, 844]]) {
+    await load(p, srv.base, w, h, null)
+    await openTopic(p, ROOTS[0])
+    await until(p, () => Boolean(document.querySelector('aside.topic [data-testid=topic-tag-add-btn]')))
+    const g = await plusT(p)
+    ok(`6 ${w}: +T is on the title's line, right after it, the title's 1 px end border between them`,
+      g.found && g.sameLine && g.after >= 0 && g.after <= 12 && g.border === '1px' && g.inGroup, g)
+    ok(`6 ${w}: no sideways scroll, the close X (Back on a phone) on screen`, g.noHScroll && g.closeOn, g)
+    if (w === 1440) {
+      for (const theme of THEMES) {
+        const c = await titleContrast(p, theme)
+        ok(`6 1440 ${theme}: the title's text on its band >= 4.5:1`, c.ratio >= 4.5, c)
+        await shot(p, `6-title-${theme}`)
+      }
+    } else await shot(p, '6-phone')
+  }
 
   const benign = (e) => /Failed to fetch dynamically imported module/.test(e)
   ok('no unexpected page errors', errors.filter((e) => !benign(e)).length === 0, errors)

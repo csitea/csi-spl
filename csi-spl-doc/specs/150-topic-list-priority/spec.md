@@ -510,6 +510,24 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
   Tags stay hidden until `+T` is clicked. On mobile (`<= 820 px`), the Pause
   agents button and its surrounding header gap/padding use half the previous
   horizontal white space so the title runs closer to it (SPL-7386).
+- **`+T` right after the title; the title band (SPL-9150, owner HUM-10, t1
+  `dfe330c5` msg `f1813fe0`, t1 `96cccb6b` msg `e2ce2da4`).** "the +T button
+  should start horizontally after straight after the title - aka one vertical
+  line should work as the border between the title of the discussin and the
+  +T control". `+T` left row 2: the title and `+T` share one grid on row 1
+  (`.topic-head__title-group`, `data-test="topic-head-title-group"`). The
+  title's column is as wide as its text (a long title wraps inside it and
+  never pushes `+T` off the line), `+T` follows it, and the title's end border
+  (`--color-border`, 1 px) is the one vertical line between them; on a phone,
+  where the title has no box, that end border alone. The open tags bar takes a
+  full-width row under both. Row 2 is now the `prio:` dropdown and, at the far
+  right, the arrangement controls and the rows-per-view control. "the title of
+  a discussion should be with bright font colors and a darker background
+  color which is in synchron withth theme": the title is the theme's
+  `--color-btn-select` band with its `--color-btn-select-fg` text (was the
+  muted grey of t1 `b58ce5fe`); every theme clears 4.5:1
+  (`tests/unit/theme-contrast.test.mjs`, 9.72:1 or more). Tests:
+  `tests/unit/feed-header.test.mjs`, `tests/e2e/topic-pane-title-fits.test.mjs`.
 - **The phone's compact header (SPL-7320, owner HUM-10, t1 `2c9c1224`
   "mobile view", msgs `e2a819c3`, `bb5adf55`, `24f7aff9`).** "The title
   should be on top. The pause agent should be just the pause button, no

@@ -899,8 +899,31 @@ html.pane-dragging * {
      1rem, normal weight, and the muted grey on every theme. */
   font-size: 0.9375rem;
   font-weight: normal;
-  color: var(--color-muted);
+  /* SPL-9150 (owner HUM-10, t1 96cccb6b msg e2ce2da4: "bright font colors
+     and a darker background color which is in synchron withth theme"): the
+     title is the theme's own dark band and its bright text, the
+     --color-btn-select pair every theme defines (contrast >= 4.5:1 in each,
+     tests/unit/theme-contrast.test.mjs); was the muted grey (t1 b58ce5fe) */
+  color: var(--color-btn-select-fg);
 }
+/* SPL-9150 (owner HUM-10, t1 dfe330c5 msg f1813fe0: "the +T button should
+   start horizontally after straight after the title - aka one vertical line
+   should work as the border between the title of the discussin and the +T
+   control"): the title and +T share one grid. The title's column is as wide
+   as its text (a long title wraps inside it, it never pushes +T off the
+   line), +T sits right after it, and the title's end border is the one line
+   between them. The open tags bar takes a full-width row under both. */
+.topic-head__title-group {
+  flex: 1 1 0;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, max-content) auto;
+  justify-content: start;
+  align-items: center;
+  gap: 4px 0;
+}
+.topic-head__title-group .tag-add { margin-inline-start: 6px; }
+.topic-head__title-group .tag-bar { grid-column: 1 / -1; }
 /* Spec 109 T011: the right pane's header keeps its tight 7 px padding.
    Global, not in LiveTopicPane.vue: SPL-2363 loads that pane on demand, and
    its CSS then no longer reached TopicPane. SPL-5349 replaced its one-line
@@ -1477,7 +1500,7 @@ form.composer.omnibox--called .omnibox-field { animation: omnibox-called-field 1
    label does not look like an input. */
 .topic-heading__label { display: none; }
 .topic-heading__title {
-  background: transparent;
+  background: var(--color-btn-select);
   box-shadow: none;
   border: 1px solid var(--color-border);
 }
@@ -1486,6 +1509,11 @@ form.composer.omnibox--called .omnibox-field { animation: omnibox-called-field 1
   .topic-heading__title {
     border: none;
     padding: 2px 4px;
+  }
+  /* SPL-9150: on a phone the title has no box, so the one line before +T is
+     its end border alone */
+  .topic-head__title-group > .topic-heading__title:not(:last-child) {
+    border-inline-end: 1px solid var(--color-border);
   }
   /* SPL-7320 (owner HUM-10, t1 2c9c1224: "the title and the text should not
      take more than 25% of the screen"): the title is cut at 3 lines on a

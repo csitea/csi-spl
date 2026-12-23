@@ -22,7 +22,11 @@
       <!-- SPL-1133: the X at the chosen corner (Mac = here, the default) -->
       <!-- SPL-7320: on a phone the title is cut at 3 lines; a tap (or Enter / Space when focused) shows it whole, a second cuts it again (main.css) -->
       <UiCloseButton side="start" class="icon-btn topic-close" data-test="topic-pane-close" @click="topic.close()" />
-      <strong class="topic-heading__title" :class="{ 'is-archived': archivedAt, 'is-whole': titleWhole }" data-test="topic-heading" data-selected="true" aria-current="true" :title="heading" :tabindex="phone ? 0 : undefined" :role="phone ? 'button' : undefined" :aria-expanded="phone ? titleWhole : undefined" @click="titleWhole = !titleWhole" @keydown.enter.space.prevent="phone && (titleWhole = !titleWhole)"><span v-if="titleText" class="topic-heading__label">{{ t('topic.list_title', { text: '' }) }}</span><span class="topic-heading__text">{{ titleText || t('topic.title') }}</span></strong>
+      <!-- SPL-9150 (owner HUM-10, t1 dfe330c5 msg f1813fe0): +T follows the title on its line, one vertical line between them; the open tags still wrap under (main.css .topic-head__title-group) -->
+      <div class="topic-head__title-group" data-test="topic-head-title-group">
+        <strong class="topic-heading__title" :class="{ 'is-archived': archivedAt, 'is-whole': titleWhole }" data-test="topic-heading" data-selected="true" aria-current="true" :title="heading" :tabindex="phone ? 0 : undefined" :role="phone ? 'button' : undefined" :aria-expanded="phone ? titleWhole : undefined" @click="titleWhole = !titleWhole" @keydown.enter.space.prevent="phone && (titleWhole = !titleWhole)"><span v-if="titleText" class="topic-heading__label">{{ t('topic.list_title', { text: '' }) }}</span><span class="topic-heading__text">{{ titleText || t('topic.title') }}</span></strong>
+        <div v-if="tagRow && te('topic_tags.placeholder')" class="tags-slot" data-test="topic-head-tags"><LazyTopicTagsBar :task-id="String(topic.parentTaskId || '')" :editable="tagsEditable" /></div>
+      </div>
       <ArchivedBadge v-if="archivedAt" :at="archivedAt" :show-when="true" :task-id="topic.parentTaskId || ''" @unarchived="archivedAt = ''" />
       <!-- spec 179 B6: "Agents paused by <who>"; a one-tap Resume for a viewer who may -->
       <LazyPausedBadge v-if="topic.parentTaskId && paused" header :task-id="topic.parentTaskId" :card="openingCard" />
@@ -30,11 +34,9 @@
       <TopicArchiveButton v-if="topic.parentTaskId" :task-id="String(topic.parentTaskId)" :card="headCard" :archived-at="archivedAt" />
       <UiCloseButton side="end" class="icon-btn topic-close" data-test="topic-pane-close" @click="topic.close()" />
       <!-- SPL-5349 / SPL-7386: ONE control row under the title: left to right,
-           the +T tags toggle/save button, the prio label + dropdown, and the
-           replies' rows-per-view control at the far right. Tags stay hidden
-           until +T is clicked (then wrap onto a line inside row 2). -->
+           the prio label + dropdown and the replies' rows-per-view control at
+           the far right. SPL-9150: +T moved up, right after the title. -->
       <div class="topic-head__row2" data-test="topic-head-row2">
-        <div v-if="tagRow && te('topic_tags.placeholder')" class="tags-slot" data-test="topic-head-tags"><LazyTopicTagsBar :task-id="String(topic.parentTaskId || '')" :editable="tagsEditable" /></div>
         <div v-if="topic.parentTaskId" class="prio-slot"><LazyTopicPriorityChooser :task-id="topic.parentTaskId" /></div>
         <!-- SPL-7707: on a phone Pause agents sits here, the slot Discussion loops left (SPL-7643) -->
         <TopicPauseControl v-if="phone && topic.parentTaskId && !paused" :task-id="topic.parentTaskId" :card="openingCard" :archived-at="archivedAt" />

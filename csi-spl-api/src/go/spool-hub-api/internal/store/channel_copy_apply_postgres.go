@@ -59,7 +59,7 @@ type ChannelCopyResult struct {
 var cpCarried = map[string]bool{
 	"channels": true, "messages": true, "message_revisions": true, "message_reactions": true,
 	"message_kind_changes": true, "message_moderation": true, "message_answers": true, "channel_humans": true,
-	"topic_heads": true, "topic_head_parts": true, "topic_priorities": true, "topic_tag_stamps": true,
+	"topic_heads": true, "topic_head_parts": true, "topic_priorities": true, "topic_tag_stamps": true, "message_tag_stamps": true,
 	"topic_labels": true, "message_labels": true, // spec 187 4.3.1: a snapshot keeps its labels
 	"calendar_events": true, "calendar_guests": true, "hours_jobs": true,
 	"issues": true, "issue_events": true, "issue_discussions": true,
@@ -364,7 +364,7 @@ func (c *pgCopy) copyMessageChildren() error {
 	}
 	for _, t := range []struct{ table, col string }{
 		{"message_revisions", "msg_id"}, {"message_reactions", "msg_id"}, {"message_kind_changes", "msg_id"},
-		{"message_moderation", "msg_id"}, {"topic_priorities", "task_id"}, {"topic_tag_stamps", "task_id"},
+		{"message_moderation", "msg_id"}, {"topic_priorities", "task_id"}, {"topic_tag_stamps", "task_id"}, {"message_tag_stamps", "msg_id"},
 		{"topic_labels", "task_id"}, {"message_labels", "msg_id"},
 	} {
 		if err := c.cpInsert(t.table, map[string]string{t.col: "a.new"}, `JOIN cp_ids a ON a.old = x.`+t.col, `true`); err != nil {
@@ -381,7 +381,7 @@ func (c *pgCopy) copyMessageChildren() error {
 // copyTopicTags: a copied topic's tags, by slug under <DST>'s tag_ids (spec
 // 196 2.2, remapTopicTagsTx); <SRC> keeps its own.
 func (c *pgCopy) copyTopicTags() error {
-	olds := mpNonNil(c.b.Tasks)
+	olds := tagObjectIDs(c.b.Tasks, c.b.Msgs) // spec 212 3.3: the messages' tags too
 	news := make([]string, len(olds))
 	for i, o := range olds {
 		news[i] = c.out.IDs[o]

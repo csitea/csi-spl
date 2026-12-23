@@ -582,6 +582,7 @@ func (s *Memory) Sweep(_ context.Context, now time.Time) (SweepResult, error) {
 	for k, m := range s.messages {
 		if !now.Before(m.ExpiresAt) {
 			delete(s.messages, k)
+			s.dropMessageTagsLocked(k[0], []string{k[1]}) // rdb 0419's message_tags_drop
 			for dk := range s.deliveries {
 				if dk[0] == k[0] && dk[1] == k[1] {
 					delete(s.deliveries, dk)

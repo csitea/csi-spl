@@ -32,8 +32,11 @@
 -- depth 2). Store: internal/store/drive_uploads.go and
 -- drive_uploads_postgres.go; tests drive_uploads_rls_test.go,
 -- drive_uploads_test.go, crosstenant_test.go, rls_failclosed_test.go (from
--- the catalogue). Grants: none here; the runtime login gets DML from the
--- default privileges of spool-hub-roles/runtime-grants.sql.
+-- the catalogue). Grants: SELECT on both to spool_workspace_counter, the
+-- workspace-delete counter: 0414 granted it once, in a loop over the tables
+-- that existed then, so a later tenant table grants it itself. The runtime
+-- login gets DML from the default privileges of
+-- spool-hub-roles/runtime-grants.sql.
 --
 -- Live-data safety: two new empty tables, no row copied. The FKs take a
 -- SHARE ROW EXCLUSIVE lock on tenants until COMMIT, hence lock_timeout. No
@@ -110,6 +113,9 @@ BEGIN
     END LOOP;
 END
 $$;
+
+-- The 0414 counter reads every tenant table; operator_scope lets it see the rows.
+GRANT SELECT ON drive_uploads, drive_upload_events TO spool_workspace_counter;
 
 -- Append-only audit: no UPDATE ever; a DELETE only as a tenant delete's cascade.
 CREATE FUNCTION drive_upload_events_append_only() RETURNS trigger

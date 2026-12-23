@@ -46,6 +46,11 @@ export function useTopicRoute(opts: {
        here would cancel the Back (the channel reached from a search result
        came back as the channel, and the search entry was lost). */
     if (import.meta.client && !samePath(window.location.pathname, route.path)) return
+    /* SPL-9203: the same Back on one path: the entry popped to already names
+       what the pane shows, and a write of this page's older query over it
+       lost its other parameters (a phone's Back to a search lost ?q=) */
+    const entry = router.resolve(router.options.history.location)
+    if (entry.fullPath !== router.currentRoute.value.fullPath && sameTarget(targetFromQuery(entry.query), t)) return
     const query = queryWithTopic(route.query, t)
     if (sameQuery(query, route.query)) return
     void router.replace({ query })

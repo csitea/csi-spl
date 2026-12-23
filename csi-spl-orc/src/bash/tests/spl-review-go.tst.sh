@@ -3390,7 +3390,14 @@ for g in './run -a do_check_pre_push' 'PRE_PUSH_TIER=full ./run -a do_check_pre_
 done
 c50 ctrl_gate_and_test_in_column 1 'bash own.tst.sh' "${B50/red control C/\`PRE_PUSH_TIER=full ./run -a do_check_pre_push\`, \`bash real.tst.sh\`}" real.tst.sh
 L37="self-check: - ran: none | log: -"
-r37 c4 ctrl_self_check_probe_lists_gate 1 "$B61" "foo.tst.sh, do_check_pre_push, PRE_PUSH_TIER=full"
+r37 c4 ctrl_self_check_probe_lists_gate 1 "$B61" "foo.tst.sh, do_check_pre_push, pg-tests"
+# SPL-9248: the new form and an older READY line with full both hold it; a fast line that says neither does not
+for g in 'PRE_PUSH_TIER=fast parts=api,api-pg pg-tests=run' 'PRE_PUSH_TIER=fast parts=api pg-tests=none' 'PRE_PUSH_TIER=full parts=api'; do
+  L37="self-check: - ran: $F61 ; do_check_pre_push $g | log: -"
+  r37 c4 "pg_tests_${g//[^A-Za-z_=]/_}" 0 "$B61"
+done
+L37="self-check: - ran: $F61 ; do_check_pre_push PRE_PUSH_TIER=fast parts=api | log: -"
+r37 c4 ctrl_pg_tests_not_said 1 "$B61" "pg-tests"
 L37="$L60_SAVED"
 unset R37_CASE
 

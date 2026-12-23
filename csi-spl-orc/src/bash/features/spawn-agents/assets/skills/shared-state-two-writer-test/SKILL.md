@@ -42,7 +42,7 @@ log trimmed to N lines. Each one goes in the commit body: `RMW <file:line>
   there (or the counter moved by 2). Wait on the event, never `sleep N`
   (developer guide 2.12.6).
 - Go: two goroutines released by one channel close, `sync.WaitGroup`; run
-  with `-race`; a store test runs on PostgreSQL (`PRE_PUSH_TIER=full`).
+  with `-race`; a store test runs on PostgreSQL (gate part `api-pg`).
 
 Red control: remove the lock (or the transaction) in a throwaway copy, show
 the test red, then green with it; both lines go in the commit body.

@@ -501,9 +501,9 @@ scanner jobs.
 #### 2.8.2 The slow scanners
 
 `lint-checkov` (terraform) and `lint-gosec` are too slow for the hook: they
-run in CI and in `PRE_PUSH_TIER=full`.
+run in CI.
 
-Enforced by: their CI jobs; `PRE_PUSH_TIER=full ./run -a do_check_pre_push`.
+Enforced by: their CI jobs.
 
 <a id="ws-doc-2db333fb-83df-4d90-a646-102a443af71d"></a>
 #### 2.8.3 Migrations are forward-only
@@ -511,7 +511,7 @@ Enforced by: their CI jobs; `PRE_PUSH_TIER=full ./run -a do_check_pre_push`.
 A migration already on master is never edited, renamed or deleted; a new
 one continues the head (`<head+1>_<name>.sql` in
 `csi-spl-rdb/src/sql/postgres/spool-hub/`) and parses with the PostgreSQL 16
-grammar. A store or migration change runs `PRE_PUSH_TIER=full`.
+grammar. The gate adds the Postgres tests itself ([2.12.4](#ws-doc-7e212f26-5e19-4cb6-9db8-4731435fa313)).
 
 Take the number with `cd csi-spl-orc && DRY_RUN=0 ./run -a do_rdb_migration_next`
 before you write the file: it claims the next free number on the remote
@@ -653,9 +653,11 @@ Enforced by: the guard in `spool-env.inc.sh`,
 #### 2.12.4 Store tests run on PostgreSQL
 
 A store, hub or auth change is tested on real PostgreSQL, not only on the
-mock store: `PRE_PUSH_TIER=full ./run -a do_check_pre_push`.
+mock store. The pre-push gate does it by itself: a diff that touches the
+store, the auth package or `csi-spl-rdb/` adds the part `api-pg` to the quick
+tests; you set nothing (`csi-spl-doc/doc/md/pre-push-gate.md`, section 1.5).
 
-Enforced by: `PRE_PUSH_TIER=full`; the `hub-pg` CI job.
+Enforced by: the gate part `api-pg`; the `hub-pg` CI job.
 
 <a id="ws-doc-80530761-5964-430c-9821-2af15cb6c545"></a>
 #### 2.12.5 Go coverage floors hold
@@ -722,8 +724,7 @@ fresh fetch, not when the push printed `HEAD -> master`
 
 `cd csi-spl-iac && ./run -a do_check_pre_push` runs before every push; the
 installed pre-push hook runs it for you. Its tiers and parts:
-[pre-push gate](pre-push-gate.md). Touching the store or a migration:
-`PRE_PUSH_TIER=full`.
+[pre-push gate](pre-push-gate.md).
 
 <a id="ws-doc-e52c5c39-28e6-4013-bcec-45a2d85de037"></a>
 ### 3.4 UI text is a translation key, never a literal

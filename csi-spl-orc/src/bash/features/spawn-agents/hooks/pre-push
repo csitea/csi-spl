@@ -19,7 +19,8 @@
 #
 # The gate runs its FAST tier on the parts the push touches (CLE-77824): the
 # slow checks (go test -race, hub-pg, hub-gcs, terraform validate, tpl-gen
-# renders) are CI's (workflow 10/20). It writes one verdict line per part into
+# renders) are CI's (workflow 10/20), but a store, auth or rdb change also
+# runs the Postgres tests here (part api-pg, SPL-9248). It writes one verdict line per part into
 # the same log; this hook adds the overall verdict and its wall time.
 # SPL_PREPUSH_TIER=full runs the slow tier too.
 #
@@ -199,8 +200,8 @@ fi
 # and an inherited GIT_DIR made those land on the pushing branch and the shared
 # config (junk "head/pinned/tip" commits, core.bare=true), 2026-09-30.
 # The ref the gate gates (spec 206 F1 R02, SPL-7831), from git's ref lines:
-# any master/main ref -> PRE_PUSH_REF=master and tier auto (full only on an
-# rdb, store or auth change); every gated ref review/* -> PRE_PUSH_REF=review
+# any master/main ref -> PRE_PUSH_REF=master and tier auto (fast; the
+# diff itself adds the Postgres tests, SPL-9248); every gated ref review/* -> PRE_PUSH_REF=review
 # (only the cheap parts, no gate slot; wip/*, rdb-claims and land-slot refs
 # are never gated, so they do not count); else other and tier fast, as
 # before. SPL_PREPUSH_TIER set by hand wins, except that a master ref is never

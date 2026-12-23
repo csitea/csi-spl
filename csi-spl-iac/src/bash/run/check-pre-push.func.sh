@@ -64,10 +64,16 @@
 # @description   logged SKIP-untouched), so a doc-only push runs hygiene.
 # @description TIERS (CLE-77824, owner 2026-10-01): the hook runs the FAST tier,
 # @description which leaves the slow checks to CI -- api: go test -race,
-# @description build-stripped, hub-pg (Postgres, ~384 s), hub-gcs; iac: every
+# @description build-stripped, hub-pg (the api-pg part below), hub-gcs; iac: every
 # @description test marked '# pre-push-tier: slow' (terraform validate, tpl-gen
 # @description renders). Workflow 10 (and the workflow 20 deploy gate) runs the
 # @description FULL suites on every push and fails on any skip.
+# @description THE POSTGRES TESTS (SPL-9248, owner HUM-10 2026-12-23): when the
+# @description push touches csi-spl-rdb/, the hub store or the auth package
+# @description (_PP_PG_PATHS), the fast tier ALSO runs the api-pg part, the
+# @description hub Postgres gate as CI's hub-pg job runs it. The diff picks it,
+# @description no variable does; nothing else of the full tier is added. With
+# @description no Postgres on the box the part FAILs as a missing tool.
 # @description VERDICT CACHE: a part's green verdict is keyed by the git tree of
 # @description the paths that part reads (plus the tier), so a rebase over
 # @description commits that only touch OTHER parts re-uses it instead of
@@ -85,9 +91,8 @@
 # @description with its duration.
 # @param PRE_PUSH_MODE (optional) - fast (default: parts the push touches) | full (every part)
 # @param PRE_PUSH_TIER (optional) - fast (default: the hook tier) | full (also the CI-only slow checks) |
-# @param        auto = full when the change touches csi-spl-rdb/, the hub store or auth package
-# @param        (_PP_AUTO_FULL_PATHS) or its base is unknown, else fast (spec 206 F1, SPL-7810);
-# @param        with PRE_PUSH_REF=master auto is always fast: CI runs the full tier (SPL-7958)
+# @param        auto = fast (what the push worker and the hook pass for master): the diff adds the
+# @param        Postgres tests by itself, CI runs the full tier (SPL-7958, SPL-9248); full is only by hand
 # @param PRE_PUSH_REF (optional) - review | master | other (default): the ref this run gates. Written on every
 # @param        PART line as ref=, with lane=<AGENT_ID or SPOOL_AGENT_ID>; review = only PRE_PUSH_REVIEW_PARTS run
 # @param PRE_PUSH_REVIEW_PARTS (optional) - the parts a PRE_PUSH_REF=review run keeps, default
@@ -132,7 +137,7 @@
 # @param        gate slot FAILs as SLOT-BUSY, never runs without one (SPL-7428); run = the old unslotted run
 # @param PRE_PUSH_RUN_BUDGET (optional) - seconds of part time a whole run may spend (queue waits not counted); every
 # @param        part's timeout is cut to what is left; default cnf env.prepush.run_budget_s.<tier>; 0 = none
-# @param PRE_PUSH_SLOT_PARTS (optional) - the parts that take a gate slot, default api iac iac-cross orc orc-features wui wui-e2e lint-gosec
+# @param PRE_PUSH_SLOT_PARTS (optional) - the parts that take a gate slot, default api api-pg iac iac-cross orc orc-features wui wui-e2e lint-gosec
 # @param PRE_PUSH_SLOT_SKIP_P50 (optional) - seconds: a slot part whose p50 run time in this box's gate log is under it
 # @param        takes no slot (SPL-7705); default cnf env.prepush.slot_skip.p50_s (30); 0 = every slot part queues
 # @example ./run -a do_check_pre_push
@@ -167,7 +172,7 @@ declare -F _pp_part_wui_lang_review >/dev/null 2>&1 \
 
 # Bumped whenever what a part RUNS changes, so an old green cannot vouch for a
 # new gate.
-_PP_CACHE_V=7
+_PP_CACHE_V=8
 # Where this gate's own code lives: its content is part of the tree-pass key.
 _PP_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -516,7 +521,7 @@ _pp_paths() {  # <part>
     wui)        echo "csi-spl-wui${_PP_TOP:+ $(_pp_wui_external "$_PP_TOP")}" ;;
     wui-vendor) echo "csi-spl-wui csi-spl-api/src/bash/tests/no-payment-vendor-wui.tst.sh" ;;
     wui-e2e)    echo "csi-spl-wui csi-spl-orc/src/bash/scripts/wui-e2e-mock-serve.sh csi-spl-orc/src/bash/scripts/wui-e2e-mock-api.py" ;;
-    api)        echo "csi-spl-api csi-spl-rdb .version" ;;
+    api|api-pg) echo "csi-spl-api csi-spl-rdb .version" ;;
     # orc: plus the paths outside it that an orc test reads by a name no key
     # of the orc map carries (a terraform step dir): the map's own list,
     # changed-tests.sh --ext-paths (SPL-6198: a step-030-only push ran no orc
@@ -544,6 +549,7 @@ _pp_label() {  # <part>
     wui)        echo "csi-spl-wui unit + typecheck" ;;
     wui-e2e)    echo "csi-spl-wui browser e2e the change maps to (capped)" ;;
     api)        echo "csi-spl-api suite" ;;
+    api-pg)     echo "csi-spl-api Postgres tests (store, auth or rdb change)" ;;
     orc)        echo "csi-spl-orc suite (tests naming a touched file) + bash-cleancode" ;;
     orc-features) echo "csi-spl-orc feature tests of the touched features" ;;
     cnf)        echo "csi-spl-cnf tpl-gen render + tenant-host entry check (dev, prd)" ;;
@@ -938,37 +944,40 @@ _pp_verdict() {  # <part> <VERDICT> <secs> [detail]
   printf '%s\n' "$now $who PART $1 $2 ${3}s tree=$_PP_TOP HEAD=$_PP_HEAD tier=${_PP_TIER:-fast}${_PP_REF:+ ref=$_PP_REF lane=${_PP_LANE:--}}${4:+ $4}$sw" >>"$_PP_LOG" 2>/dev/null || true
 }
 
-# spec 206 F1 (SPL-7810): gate a change once. PRE_PUSH_TIER=auto picks the
-# full tier (hub-pg on Postgres, go test -race, the slow iac tests) only for
-# a change these paths hold; the seed rule (b) chose it by hand before.
-_PP_AUTO_FULL_PATHS="csi-spl-rdb csi-spl-api/src/go/spool-hub-api/internal/store csi-spl-api/src/go/spool-hub-api/internal/auth"
+# The Postgres rule (spec 206 F1, SPL-7810; SPL-9248): a change these paths
+# hold runs the hub Postgres tests, here as the fast tier's api-pg part and in
+# CI as the hub-pg job (ci-hub-pg-need.sh reads this same rule). Before
+# SPL-9248 they ran before a land only under PRE_PUSH_TIER=full set by hand,
+# which ran the whole orc suite too: 57 min and not done (SPL-9242, n=1).
+_PP_PG_PATHS="csi-spl-rdb csi-spl-api/src/go/spool-hub-api/internal/store csi-spl-api/src/go/spool-hub-api/internal/auth"
 _PP_REVIEW_PARTS_DEFAULT="hygiene stale-tree owner-orders commit-links arch lint-*"
-_pp_tier_auto() {  # <tree> <base> -> "full <why>" | "fast <why>"
+_pp_pg_need() {  # <tree> <base> -> "run <why>" | "none <why>"
   local ch p
-  ch="$(_pp_changed "$1" "$2")" || { echo "full cannot diff against '$2' (unknown ref, no merge base or a failed git listing)"; return 0; }
-  for p in $_PP_AUTO_FULL_PATHS; do
-    _pp_touches "$ch" "$p" && { echo "full touches $p"; return 0; }
+  ch="$(_pp_changed "$1" "$2")" || { echo "run cannot diff against '$2' (unknown ref, no merge base or a failed git listing)"; return 0; }
+  for p in $_PP_PG_PATHS; do
+    _pp_touches "$ch" "$p" && { echo "run touches $p"; return 0; }
   done
-  echo "fast touches no store, auth or rdb path"
+  echo "none touches no store, auth or rdb path"
+}
+# After the plan: one line on the Postgres tests, read by do_spl_review_ready.
+_pp_pg_line() {
+  [[ "$_PP_TIER" != full && -n "$_PP_PG" ]] || return 0
+  if [[ " $_PP_REVIEW_CUT " == *" api-pg "* ]]; then echo "PRE_PUSH_PG cut (${_PP_PG#* }; the land gate runs them)"
+  else echo "PRE_PUSH_PG ${_PP_PG%% *} (${_PP_PG#* })"; fi
 }
 # Sets the caller's _PP_TIER (auto resolved), _PP_REF and _PP_LANE; rc 2 on a bad value.
-_pp_ref_tier_setup() {  # <tree> <base>
-  local t
+_pp_ref_tier_setup() {
   _PP_REF="${PRE_PUSH_REF:-other}"
   case "$_PP_REF" in review|master|other) ;; *) do_log "FATAL pre-push: PRE_PUSH_REF must be review, master or other (got '$_PP_REF')"; return 2 ;; esac
   _PP_LANE="${AGENT_ID:-${SPOOL_AGENT_ID:--}}"
   [[ "$_PP_LANE" =~ ^[A-Za-z0-9@._-]+$ ]] || _PP_LANE=-
   case "$_PP_TIER" in fast|full) return 0 ;; auto) ;; *) do_log "FATAL pre-push: PRE_PUSH_TIER must be fast, full or auto (got '$_PP_TIER')"; return 2 ;; esac
-  # A land on master (the push worker's gate and the hook's) runs the quick
-  # tests of the changed area only; CI runs the full tier (owner HUM-10
-  # 2026-12-14, SPL-7958). PRE_PUSH_TIER=full by hand still runs it here.
-  if [[ "$_PP_REF" == master ]]; then
-    t="fast a land on master: quick tests of the changed area, CI runs the full tier (SPL-7958)"
-  else
-    t="$(_pp_tier_auto "$1" "$2")"
-  fi
-  _PP_TIER="${t%% *}"
-  do_log "INFO pre-push: PRE_PUSH_TIER=auto -> $_PP_TIER (${t#* })"
+  # The quick tests of the changed area, plus the Postgres tests when the diff
+  # asks for them (_pp_pg_need); CI runs the full tier (owner HUM-10
+  # 2026-12-14, SPL-7958; 2026-12-23, SPL-9248). PRE_PUSH_TIER=full by hand
+  # still runs it here.
+  _PP_TIER=fast
+  do_log "INFO pre-push: PRE_PUSH_TIER=auto -> fast (quick tests of the changed area, the Postgres tests on a store, auth or rdb change; CI runs the full tier, SPL-7958, SPL-9248)"
 }
 # A review push keeps only the cheap correctness parts (PRE_PUSH_REVIEW_PARTS);
 # the land gate runs the rest on the tree that is pushed. Sets the caller's
@@ -1009,7 +1018,7 @@ _pp_review_cut() {
 # slot without one, or after it under the run's slot. The held slot's .who
 # names the part it runs (gate_slot_relabel). _pp_run alone (the part tests)
 # frees its slot after its part, as before.
-_PP_SLOT_PARTS="api iac iac-cross orc orc-features wui wui-e2e lint-gosec"
+_PP_SLOT_PARTS="api api-pg iac iac-cross orc orc-features wui wui-e2e lint-gosec"
 # orc-features takes its gate slot FIRST, then the box's orc-features lock
 # (SPL-8572, check-pre-push-features.func.sh: one orc-features run per box at
 # a time). The other order inverted the priorities (SPL-8972, n=1): a plain
@@ -1180,14 +1189,20 @@ _pp_missing_tools() {  # <part> <tree>
       _pp_need curl "apt-get install curl"
       [[ -n "${CHROME_PATH:-}" ]] || command -v google-chrome >/dev/null 2>&1 || command -v chromium >/dev/null 2>&1 \
         || echo "google-chrome -- install Chrome (the CI runners use /usr/bin/google-chrome), or set CHROME_PATH" ;;
-    api)
+    api|api-pg)
       _pp_need yq "install mikefarah yq v4 (https://github.com/mikefarah/yq) into /usr/local/bin"
       ( export GOTOOLCHAIN=local
         # shellcheck source=/dev/null
         source "$tree/csi-spl-api/src/bash/use-go-toolchain.sh" 2>/dev/null && spl_export_go_path 2>/dev/null
         command -v go >/dev/null 2>&1 ) \
         || echo "go -- install the Go in csi-spl-api/src/go/spool-hub-api/go.mod under /usr/local/go<ver>"
-      [[ "${_PP_TIER:-fast}" == full ]] && { _pp_need gcc "apt-get install gcc (go test -race needs cgo)"; }
+      [[ "${_PP_TIER:-fast}" == full || "$part" == api-pg ]] && { _pp_need gcc "apt-get install gcc (go test -race needs cgo)"; }
+      # never a silent skip (SPL-9248): hub-pg.tst.sh itself says whether it has a Postgres
+      if [[ "$part" == api-pg ]]; then
+        bash "$tree/csi-spl-api/src/bash/tests/hub-pg.tst.sh" --have-postgres >/dev/null 2>&1 \
+          || echo "postgres -- this change needs the Postgres tests: install the server binaries (apt-get install postgresql), or docker pull ${SPOOL_TEST_PG_IMAGE:-postgres:16-alpine}"
+        return 0
+      fi
       [[ "${_PP_TIER:-fast}" == full ]] && { _pp_need docker "install docker and pull postgres:16-alpine (hub-pg)"; } ;;
     lint-*) _ppl_missing "$part" ;;
   esac
@@ -1400,6 +1415,14 @@ _pp_budget_why() {  # <part-fn> -> where its budget came from, and the variable 
 _pp_part_api() {
   _pp_load_read
   SPL_API_TEST_TIER="${_PP_TIER:-fast}" timeout -k 10 "$(_pp_budget _pp_part_api)" bash "$1/csi-spl-api/src/bash/tests/run-all-tests.sh"
+}
+# The hub Postgres gate and its coverage floors, the command of CI's hub-pg
+# job. HUB_PG_REQUIRED=1: a Postgres that went away after the tool check ends
+# rc 127 (FAIL, never "pre-existing on trunk"), not the suite's own skip.
+_pp_part_api_pg() {
+  _pp_load_read
+  HUB_PG_REQUIRED=1 HUB_SUITE_PART=pg SPL_API_TEST_TIER=full timeout -k 10 "$(_pp_budget _pp_part_api_pg)" \
+    bash "$1/csi-spl-api/src/bash/tests/run-all-tests.sh"
 }
 # On the base-ref tree it runs only the files that failed on the tree
 # (_PP_BASE_ONLY, from _pp_run) through the runner's IAC_TEST_ONLY: the verdict
@@ -1667,7 +1690,7 @@ _pp_part_commit_links() {  # <tree>
 # after hygiene, and never cached.
 _pp_fn() {  # <part>
   case "$1" in
-    hygiene) echo _pp_part_hygiene ;; iac) echo _pp_part_iac ;; api) echo _pp_part_api ;; cnf) echo _pp_part_cnf ;;
+    hygiene) echo _pp_part_hygiene ;; iac) echo _pp_part_iac ;; api) echo _pp_part_api ;; api-pg) echo _pp_part_api_pg ;; cnf) echo _pp_part_cnf ;;
     orc) echo _pp_part_orc ;; stale-tree) echo _pp_part_stale_tree ;; owner-orders) echo _pp_part_owner_orders ;;
     commit-links) echo _pp_part_commit_links ;; arch) echo _pp_part_arch ;; wui-lang-review) echo _pp_part_wui_lang_review ;;
     wui) echo _pp_part_wui ;; wui-vendor) echo _pp_part_wui_vendor ;; blog) echo _pp_part_blog ;;
@@ -2290,7 +2313,7 @@ _pp_compare() {  # <label> <part> <secs> <note> <base> <bsha> <tree-sig> <base-s
 _pp_plan_parts() {  # <tree> <base> <only>
   local tree="$1" base="$2" only="$3" p sel lint_all
   all="hygiene blog iac orc orc-features wui-vendor wui-lang-review wui wui-e2e api" parts="hygiene" changed=""
-  _PP_WUI_SCOPE="" _PP_ORC_SCOPE=""
+  _PP_WUI_SCOPE="" _PP_ORC_SCOPE="" _PP_PG="$(_pp_pg_need "$tree" "$base")"
   if [[ "$mode" == full ]]; then
     parts="$all"
     # full mode still diffs for lint-migration: say so, never a silent SKIP-untouched (SPL-5409)
@@ -2323,6 +2346,8 @@ _pp_plan_parts() {  # <tree> <base> <only>
     # from outside lists both paths, SPL-5409); it no longer selects iac
     _pp_touches "$changed" csi-spl-cnf/csi-spl && parts+=" cnf"
   fi; _ppe_parts "$changed" "$tree"; _ppf_parts "$changed" "$tree"; _ppx_parts "$changed" "$tree"
+  # the full tier's api part runs the Postgres tests itself
+  [[ "$_PP_TIER" != full && "$_PP_PG" == run\ * ]] && parts+=" api-pg"
   if [[ "$only" == override ]]; then
     # The override skips the slow parts, never these: c-226's override landed
     # a duplicate migration 0119 that lint-migration refuses in a second.
@@ -2332,7 +2357,7 @@ _pp_plan_parts() {  # <tree> <base> <only>
   else
     _ppl_plan "$changed" "$mode" "$_PP_TIER" "$tree"; lint="$_PPL_SELECTED"
     lint_all="$_PPL_FAST"; [[ "$_PP_TIER" == full ]] && lint_all+=" $_PPL_SLOW"
-    all="hygiene stale-tree owner-orders commit-links arch $lint_all blog cnf iac iac-cross orc orc-features wui-vendor wui-lang-review wui wui-e2e api"
+    all="hygiene stale-tree owner-orders commit-links arch $lint_all blog cnf iac iac-cross orc orc-features wui-vendor wui-lang-review wui wui-e2e api"; [[ "$_PP_TIER" == full ]] || all+=" api-pg"
     parts="${parts/hygiene/hygiene stale-tree owner-orders commit-links arch${lint:+ $lint}}"
     [[ "$only" == lint ]] && { parts="$lint"; all="$lint_all"; _PP_WUI_SCOPE=""; }
   fi
@@ -2464,7 +2489,7 @@ do_check_pre_push() {
   case "$mode" in fast|full) ;; *) do_log "FATAL pre-push: PRE_PUSH_MODE must be fast or full (got '$mode')"; return 2 ;; esac
   git -C "$tree" rev-parse --git-dir >/dev/null 2>&1 \
     || { do_log "FATAL pre-push: $tree is not a git checkout"; return 2; }
-  _pp_ref_tier_setup "$tree" "$base" || return 2
+  _pp_ref_tier_setup || return 2
   _pp_budgets_load  # once, so every part's $(_pp_budget) subshell reads it, not the cnf
   # A git hook can inherit a stripped PATH (measured 2026-10-01: a lane's push
   # FAILed missing-tool=yq with yq in /usr/local/bin). APPEND the usual install
@@ -2485,13 +2510,14 @@ do_check_pre_push() {
   case "$only" in ''|lint|override) ;; *) do_log "FATAL pre-push: PRE_PUSH_ONLY must be empty, lint or override (got '$only')"; return 2 ;; esac
   local all parts changed lint
   local -A _PPL_FILES=()
-  local _PPL_SELECTED="" _PPE_FILES="" _PPE_CUT="" _PPF_FEATS="" _PPX_TESTS="" _PP_IAC_ONLY="" _PP_ORC_SCOPE=""
+  local _PPL_SELECTED="" _PPE_FILES="" _PPE_CUT="" _PPF_FEATS="" _PPX_TESTS="" _PP_IAC_ONLY="" _PP_ORC_SCOPE="" _PP_PG=""
   _pp_plan_parts "$tree" "$base" "$only"
   [[ -n "$only" ]] || _pp_review_cut
 
   # A machine-readable plan line (also the whole of PLAN mode's output).
   echo "PRE_PUSH_PLAN mode=$mode tier=$_PP_TIER parts=$parts${_PP_WUI_SCOPE:+ wui-scope=$_PP_WUI_SCOPE}${_PP_ORC_SCOPE:+ orc-scope=$_PP_ORC_SCOPE}"
   [[ -n "$_PP_IAC_ONLY" ]] && echo "PRE_PUSH_IAC_ONLY $_PP_IAC_ONLY"
+  [[ -n "$only" ]] || _pp_pg_line
   if [[ "${PRE_PUSH_PLAN:-0}" == 1 ]]; then
     do_log "INFO pre-push PLAN only (mode=$mode tier=$_PP_TIER): $parts"
     return 0
@@ -2507,7 +2533,7 @@ do_check_pre_push() {
   fi
 
   do_log "INFO pre-push: mode=$mode tier=$_PP_TIER base=$base parts: $parts"
-  [[ "$_PP_TIER" == fast ]] && do_log "INFO pre-push: fast tier -- go test -race, hub-pg, hub-gcs, build-stripped and the slow iac tests (terraform validate, tpl-gen renders) run in CI workflow 10/20, not here"
+  [[ "$_PP_TIER" == fast ]] && do_log "INFO pre-push: fast tier -- go test -race, hub-pg (api-pg here on a store, auth or rdb change), hub-gcs, build-stripped and the slow iac tests (terraform validate, tpl-gen renders) run in CI workflow 10/20, not here"
 
   local -a _PP_NAMES=() _PP_STAT=() _PP_SECS=()
   local _PP_FAILED=0 _PP_PREEXIST=0

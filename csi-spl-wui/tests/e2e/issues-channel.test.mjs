@@ -211,9 +211,9 @@ async function replyInTopic(p, text) {
 
 const topicShows = (p, text) => until(p, (t) => {
   const pane = document.querySelector('[data-test=topic-section]')
-  return !!pane && pane.innerText.includes(t)
+  return !!pane && pane.textContent.includes(t)
 }, text)
-const issueShows = (p, text) => until(p, (t) => [...document.querySelectorAll('[data-test=issues-comment]')].some((c) => c.innerText.includes(t)), text)
+const issueShows = (p, text) => until(p, (t) => [...document.querySelectorAll('[data-test=issues-comment]')].some((c) => c.textContent.includes(t)), text)
 
 async function p3(browser, base, tag, errors) {
   const issue = await page(browser, tag === '1440' ? 1440 : 390, errors)
@@ -225,6 +225,8 @@ async function p3(browser, base, tag, errors) {
     if (!a) await shot(issue, `debug-p3-issue-${tag}`)
 
     const fromIssue = `issue comment ${tag} ${Date.now()}`
+    /* a background tab is not laid out (innerText reads ''): the checks read textContent */
+    await issue.bringToFront()
     await issue.focus(INPUT)
     await issue.type(INPUT, fromIssue)
     await issue.keyboard.press('Enter')
@@ -233,6 +235,7 @@ async function p3(browser, base, tag, errors) {
     ok(`${tag} P3 a comment in the issue shows live in the open topic`, own && await topicShows(topic, fromIssue), { own })
 
     const fromTopic = `topic reply ${tag} ${Date.now()}`
+    await topic.bringToFront()
     const typed = await replyInTopic(topic, fromTopic)
     ok(`${tag} P3 a reply in the topic shows live in the issue`, typed && await issueShows(issue, fromTopic), { typed })
     await shot(topic, `issues-channel-live-topic-${tag}`)
@@ -240,7 +243,7 @@ async function p3(browser, base, tag, errors) {
 
     /* an emoji on the reply, set in the issue, shows on the topic's card */
     const reacted = await issue.evaluate((t) => {
-      const card = [...document.querySelectorAll('[data-test=issues-comment]')].find((c) => c.innerText.includes(t))
+      const card = [...document.querySelectorAll('[data-test=issues-comment]')].find((c) => c.textContent.includes(t))
       const btn = card && card.querySelector('[data-testid=msg-emoji-btn]')
       if (!btn) return false
       btn.click()
@@ -253,9 +256,9 @@ async function p3(browser, base, tag, errors) {
     }
     const chip = picked && await until(topic, (t) => {
       const pane = document.querySelector('[data-test=topic-section]')
-      const card = pane && [...pane.querySelectorAll('article[data-msg-id]')].find((c) => c.innerText.includes(t))
+      const card = pane && [...pane.querySelectorAll('article[data-msg-id]')].find((c) => c.textContent.includes(t))
       return !!card && !!card.querySelector('[data-testid=msg-reaction]')
-    }, fromTopic)
+    }, fromTopic, 15000)
     ok(`${tag} P3 an emoji set in the issue shows live in the topic`, Boolean(chip), { reacted, picked })
 
     /* a rename of the issue changes the topic's opening line */

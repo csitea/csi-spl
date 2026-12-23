@@ -103,7 +103,8 @@ function useCommentRows(o: IssueCommentsOpts, comments: Ref<Note[]>) {
   onMounted(() => {
     offs.push(o.live.onMessage((m) => {
       const issue = o.detail.value
-      if (!issue || String(m.task_id || '') !== issue.task_id) return
+      /* SPL-9232: a reply written in the issue's #issues topic names the topic as its parent */
+      if (!issue || (String(m.task_id || '') !== issue.task_id && String(m.parent_task_id || '') !== issue.task_id)) return
       const note = asNotes([m])[0]
       if (note && !comments.value.some((c) => c.msg_id === note.msg_id)) comments.value = [...comments.value, note]
     }))

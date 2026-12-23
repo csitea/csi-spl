@@ -906,8 +906,19 @@ func (h *Hub) checkLimits() error {
 	return nil
 }
 
-// checkViews validates the view door, the lobby task, the apex tenant and the CORS origins.
+// checkViews runs the checks of the viewer side in order; the first bad
+// setting is the answer.
 func (h *Hub) checkViews() error {
+	for _, check := range []func() error{h.checkViewDoor, h.checkTopicHeads, h.checkViewIDs, h.checkDemo, h.checkEmbed, h.checkFileStreams, h.checkCORSOrigins} {
+		if err := check(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkViewDoor validates who may read: token, session, or off in lde and dev.
+func (h *Hub) checkViewDoor() error {
 	switch h.ViewDoor {
 	case "token", "session":
 	case "off":
@@ -919,6 +930,11 @@ func (h *Hub) checkViews() error {
 	default:
 		return fmt.Errorf("SPOOL_HUB_VIEW_DOOR %q must be token, session or off", h.ViewDoor)
 	}
+	return nil
+}
+
+// checkTopicHeads validates the topic-list read mode and its sample (spec 099 5.1).
+func (h *Hub) checkTopicHeads() error {
 	switch h.TopicHeads {
 	case "off", "shadow", "on":
 	default:
@@ -927,21 +943,31 @@ func (h *Hub) checkViews() error {
 	if h.TopicHeadsSample < 1 {
 		return fmt.Errorf("SPOOL_HUB_TOPIC_HEADS_SAMPLE must be 1 or more (1 = every request), got %d", h.TopicHeadsSample)
 	}
+	return nil
+}
+
+// checkViewIDs validates the lobby task, the apex tenant and the workspaces
+// with a role of their own; an empty one is off.
+func (h *Hub) checkViewIDs() error {
 	if h.LobbyTaskID != "" && !uuidRe.MatchString(h.LobbyTaskID) {
 		return fmt.Errorf("SPOOL_HUB_LOBBY_TASK_ID %q must be a lowercase UUID", h.LobbyTaskID)
 	}
 	if h.WUIApexTenant != "" && (!h.WUITenantHosts || !tenantIDRe.MatchString(h.WUIApexTenant)) {
 		return fmt.Errorf("SPOOL_HUB_WUI_APEX_TENANT %q needs SPOOL_HUB_WUI_TENANT_HOSTS=true and a tenant id", h.WUIApexTenant)
 	}
-	if h.OperatorTenant != "" && !tenantIDRe.MatchString(h.OperatorTenant) {
-		return fmt.Errorf("SPOOL_HUB_OPERATOR_TENANT %q must be a tenant id", h.OperatorTenant)
+	for _, w := range []struct{ name, id string }{
+		{"OPERATOR_TENANT", h.OperatorTenant}, {"NETVISOR_WORKSPACE", h.NetvisorWorkspace}, {"TAX_WORKSPACE", h.TaxWorkspace},
+	} {
+		if w.id != "" && !tenantIDRe.MatchString(w.id) {
+			return fmt.Errorf("SPOOL_HUB_%s %q must be a tenant id", w.name, w.id)
+		}
 	}
-	if h.NetvisorWorkspace != "" && !tenantIDRe.MatchString(h.NetvisorWorkspace) {
-		return fmt.Errorf("SPOOL_HUB_NETVISOR_WORKSPACE %q must be a tenant id", h.NetvisorWorkspace)
-	}
-	if h.TaxWorkspace != "" && !tenantIDRe.MatchString(h.TaxWorkspace) {
-		return fmt.Errorf("SPOOL_HUB_TAX_WORKSPACE %q must be a tenant id", h.TaxWorkspace)
-	}
+	return nil
+}
+
+// checkDemo validates the demo workspace, its limits (also while the demo is
+// off) and its providers.
+func (h *Hub) checkDemo() error {
 	if h.DemoEnabled && !tenantIDRe.MatchString(h.DemoWorkspace) {
 		return fmt.Errorf("SPOOL_HUB_DEMO_WORKSPACE %q must be a tenant id", h.DemoWorkspace)
 	}
@@ -967,12 +993,11 @@ func (h *Hub) checkViews() error {
 			return fmt.Errorf("SPOOL_HUB_DEMO_PROVIDERS %q: only %s may open the demo", p, strings.Join(demoProviderAllow, ", "))
 		}
 	}
-	if err := h.checkEmbed(); err != nil {
-		return err
-	}
-	if err := h.checkFileStreams(); err != nil {
-		return err
-	}
+	return nil
+}
+
+// checkCORSOrigins refuses a viewer origin that is not a bare origin.
+func (h *Hub) checkCORSOrigins() error {
 	for _, o := range h.ViewCORSOrigins {
 		if err := checkOrigin(o); err != nil {
 			return err

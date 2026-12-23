@@ -24,7 +24,7 @@
       <UiCloseButton side="start" class="icon-btn topic-close" data-test="topic-pane-close" @click="topic.close()" />
       <!-- SPL-9150 (owner HUM-10, t1 dfe330c5 msg f1813fe0): +T follows the title on its line, one vertical line between them; the open tags still wrap under (main.css .topic-head__title-group) -->
       <div class="topic-head__title-group" data-test="topic-head-title-group">
-        <strong class="topic-heading__title" :class="{ 'is-archived': archivedAt, 'is-whole': titleWhole }" data-test="topic-heading" data-selected="true" aria-current="true" :title="heading" :tabindex="phone ? 0 : undefined" :role="phone ? 'button' : undefined" :aria-expanded="phone ? titleWhole : undefined" @click="titleWhole = !titleWhole" @keydown.enter.space.prevent="phone && (titleWhole = !titleWhole)"><span v-if="titleText" class="topic-heading__label">{{ t('topic.list_title', { text: '' }) }}</span><span class="topic-heading__text">{{ titleText || t('topic.title') }}</span></strong>
+        <strong class="topic-heading__title" :class="{ 'is-archived': archivedAt, 'is-whole': titleWhole }" data-test="topic-heading" data-selected="true" aria-current="true" :title="heading" :tabindex="phone ? 0 : undefined" :role="phone ? 'button' : undefined" :aria-expanded="phone ? titleWhole : undefined" @click="titleWhole = !titleWhole" @keydown.enter.space.prevent="phone && (titleWhole = !titleWhole)"><span v-if="titleText" class="topic-heading__label">{{ t('topic.list_title', { text: '' }) }}</span><NuxtLink v-if="issueKey && titleText" class="topic-heading__text topic-heading__issue" data-test="topic-heading-issue-link" :data-issue-key="issueKey" :to="localePath({ path: '/issues', query: { issue: issueKey } })" :aria-label="t('issues_channel.open_issue', { key: issueKey })" @click.stop>{{ titleText }}</NuxtLink><span v-else class="topic-heading__text">{{ titleText || t('topic.title') }}</span></strong>
         <div v-if="tagRow && te('topic_tags.placeholder')" class="tags-slot" data-test="topic-head-tags"><LazyTopicTagsBar :task-id="String(topic.parentTaskId || '')" :editable="tagsEditable" /></div>
       </div>
       <ArchivedBadge v-if="archivedAt" :at="archivedAt" :show-when="true" :task-id="topic.parentTaskId || ''" @unarchived="archivedAt = ''" />
@@ -172,6 +172,13 @@ provide(POLL_ROWS, () => paneRows.value)
 /* HUM-10: the topic's latest message offers Archive topic, a search or not */
 const latestId = computed(() => latestMessageId(paneRows.value))
 /* The open topic's own title, selected at the top of this pane. */
+/* SPL-9232 (owner d649bfbd): an #issues topic's title, its opening "<KEY> <title>", links to the issue */
+const localePath = useLocalePath()
+const issueKey = computed(() => {
+  const rows = [openingCard.value, ...messages.value]
+  const op = rows.find((m) => m && m.opening && m.task_id === topic.parentTaskId || '')
+  return op ? String(op.issue_key || '') : ''
+})
 const titleText = computed(() => {
   const rows = (api.mock ? topic.messages : liveRows.value) as SpoolMessage[]
   const subject = topicTitleFromRows(oldestRow.value ? [oldestRow.value, ...rows] : rows, topic.rootMsg)

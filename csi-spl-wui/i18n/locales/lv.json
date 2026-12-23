@@ -5680,5 +5680,11 @@
     "success": "Kad tas darbojās, terminālis ziņo, ka lodziņš ir ievietots un ka {app} ieguva {tool} rīkus. Ja tas neizdodas, vēlreiz ielīmējiet to pašu rindu; pēc tam izveidojiet jaunu rindu.",
     "disconnect": "Atvienot",
     "failed": "Līniju nevarēja izveidot. Mēģiniet vēlreiz."
+  },
+  "issues_channel": {
+    "open_issue": "Atvērt problēmu {key}",
+    "topic_link": "Diskusija",
+    "topic_link_aria": "Atvērt {key} diskusiju kanālā #issues",
+    "composer_new": "Ierakstiet virsrakstu, lai atvērtu jaunu problēmu"
   }
 }

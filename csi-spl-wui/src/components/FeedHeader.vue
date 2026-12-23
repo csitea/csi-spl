@@ -59,8 +59,8 @@
         v-if="newTopicOn"
         class="feed-header__new-topic"
         data-test="feed-header-new-topic"
-        :label="t('new_topic.button', { channel: title })"
-        @click="newTopicOpen = true"
+        :label="issuesChannel ? t('issues.new') : t('new_topic.button', { channel: title })"
+        @click="onNewTopic"
       />
       <span v-if="statusText && statusShown" class="feed-header__status" data-test="feed-header-status-text">{{ statusText }}</span>
       <span v-else-if="statusText" class="sr-only">{{ statusText }}</span>
@@ -98,6 +98,7 @@ import { useTopicSelectStore } from '~/stores/topicSelect'
 import { useMobileStack } from '~/composables/useMobileStack'
 import { useTopicListChoice } from '~/composables/useTopicListChoice'
 import { useTopicSelect } from '~/composables/useTopicSelect'
+import { holdIssueDraft } from '~/utils/issue-draft-handoff'
 
 defineProps<{
   title: string
@@ -129,6 +130,14 @@ const selectOn = computed(() => /\/(?:channel\/[^/]+|lobby|tag\/[^/]+)\/?$/.test
    small plus that opens the new-topic dialog (NewTopicDialog.vue, lazy) */
 const newTopicOn = computed(() => /\/channel\/[^/]+\/?$/.test(route.path))
 const newTopicOpen = ref(false)
+/* SPL-9232 (spec 039): a topic in #issues is an issue's discussion, so its plus opens the new-issue form */
+const issuesChannel = computed(() => /\/channel\/issues\/?$/.test(route.path))
+const localePath = useLocalePath()
+function onNewTopic() {
+  if (!issuesChannel.value) { newTopicOpen.value = true; return }
+  holdIssueDraft({ title: '', description: '', discussions: [] })
+  void navigateTo(localePath('/issues'))
+}
 const topicSelect = useTopicSelectStore()
 const phone = useMobileStack().isMobile
 /* SPL-6815: on a phone the selection bar is this header's row 2 */

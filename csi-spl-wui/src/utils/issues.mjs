@@ -634,6 +634,12 @@ function mockListAnswer(ctx, query) {
     total: matched.length, next_cursor: next, default_discussion: MOCK_DEFAULT_TOPIC, last_number: ctx.last }
 }
 
+/** SPL-9232: an issue another tab wrote, replacing ours by key (its discussions kept) or appended. */
+function mockAdopt(issues, i) {
+  if (!issues.some((x) => x.key === i.key)) return [...issues, i]
+  return issues.map((x) => (x.key === i.key ? { ...x, ...i, discussions: x.discussions } : x))
+}
+
 /**
  * The mock hub's issues (mock mode, no hub): the same answers as issues-v1,
  * held in memory for the tab. `now` is injectable for tests.
@@ -662,6 +668,13 @@ export function createMockIssues({ me = 'HUM-1', now = () => new Date().toISOStr
   const findAny = (ref, inc) => find(ref) || (inc ? archStore.findArchived(ref) : undefined)
   return {
     list(query = '') { return mockListAnswer({ issues, archived: archStore.listArchived, mine, me, labels, last }, query) },
+    all() { return issues.slice() }, /* SPL-9232: the #issues topics; adopt = another tab's write */
+    adopt(row) {
+      const i = normalizeIssue(row)
+      if (!i.key) return
+      issues = mockAdopt(issues, i)
+      last = Math.max(last, i.number)
+    },
     get(ref, { includeArchived = false } = {}) {
       const i = findAny(ref, includeArchived)
       if (!i) throw mockErr(404, 'not_found')

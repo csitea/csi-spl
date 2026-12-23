@@ -5680,5 +5680,11 @@
     "success": "Cuando funciona, la terminal indica que la caja está instalada y que {app} obtuvo las herramientas {tool}. Si falla, vuelva a pegar la misma línea; después, escriba una nueva línea.",
     "disconnect": "Desconectar",
     "failed": "No se pudo crear la línea. Inténtalo de nuevo."
+  },
+  "issues_channel": {
+    "open_issue": "Abrir la incidencia {key}",
+    "topic_link": "Conversación",
+    "topic_link_aria": "Abrir la conversación de {key} en #issues",
+    "composer_new": "Escribe un título para abrir una nueva incidencia"
   }
 }

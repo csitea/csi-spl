@@ -29,6 +29,7 @@ import { useTopicFeedClose } from '~/composables/useTopicRoute'
 import type { SpoolMessage } from '~/types/spool'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
 import { readsKeptCopy } from '~/utils/offline-queue.mjs'
+import { holdIssueDraft } from '~/utils/issue-draft-handoff'
 
 const route = useRoute()
 const channel = useChannelStore()
@@ -163,6 +164,12 @@ async function onSend(text: string, files?: File[], topicId?: string, channelId?
     newTopic: fresh,
   })
   if (reply) topicId = reply
+  /* SPL-9232 (spec 039): a new topic in #issues is a new issue - the line opens the new-issue form as its title */
+  if (name.value === 'issues' && !topicId) {
+    holdIssueDraft({ title: text.trim(), description: '', discussions: [] })
+    await navigateTo(localePath('/issues'))
+    return
+  }
   const sent = await channel.send(text, topicId || undefined, files, channelId, isParentFlag({ paneVisible: paneOpen() && !fresh, replyTaskId: topicId || '' }))
   if (sent && sent.is_parent === 0 && livePane.taskId && (sent.task_id === livePane.taskId || sent.parent_task_id === livePane.taskId)) {
     livePane.admit([sent as SpoolMessage])
@@ -184,7 +191,7 @@ function replyTarget() {
 
 /* 022: the Omnibox lives in the top bar and sends here while this page is on screen */
 useOmniboxTarget({
-  placeholder: () => (stack.isMobile.value ? t(replyTarget() ? 'composer.phone_placeholder_reply' : 'composer.phone_placeholder_channel', { name: name.value }) : replyTarget() ? t(sk('topic.reply_placeholder')) : t(sk('search.placeholder_new_topic'), { channel: '#' + name.value })),
+  placeholder: () => (name.value === 'issues' && !replyTarget() ? t('issues_channel.composer_new') : stack.isMobile.value ? t(replyTarget() ? 'composer.phone_placeholder_reply' : 'composer.phone_placeholder_channel', { name: name.value }) : replyTarget() ? t(sk('topic.reply_placeholder')) : t(sk('search.placeholder_new_topic'), { channel: '#' + name.value })),
   dock: () => ({ reply: Boolean(replyTarget()), target: '#' + titleName.value }),
   place: () => (replyTarget() ? `t:${replyTarget()}` : `ch:${name.value}`),
   send: onSend,

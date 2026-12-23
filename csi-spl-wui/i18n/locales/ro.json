@@ -5680,5 +5680,11 @@
     "success": "Când a funcționat, terminalul spunea că box-ul este instalat și că {app} a primit instrumentele {tool}. Dacă eșuează, lipiți din nou aceeași linie; după acest timp, creați o linie nouă.",
     "disconnect": "Deconecta",
     "failed": "Linia nu a putut fi creată. Încercați din nou."
+  },
+  "issues_channel": {
+    "open_issue": "Deschide problema {key}",
+    "topic_link": "Discuție",
+    "topic_link_aria": "Deschide discuția pentru {key} în #issues",
+    "composer_new": "Scrie un titlu pentru a deschide o problemă nouă"
   }
 }

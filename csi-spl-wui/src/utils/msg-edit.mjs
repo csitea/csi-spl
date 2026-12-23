@@ -109,7 +109,8 @@ export function isOwnMessage(msg, viewer) {
 export function canEditMessage(msg, viewer) {
   const m = msg || {}
   if (!m.msg_id) return false
-  if (m.pending) return false
+  /* SPL-9232: an #issues topic's derived opening line is no stored message */
+  if (m.pending || m.opening) return false
   return isOwnMessage(m, viewer)
 }
 

@@ -5680,5 +5680,11 @@
     "success": "Gdy to zadziałało, terminal informuje, że urządzenie jest zainstalowane i że {app} otrzymała narzędzia {tool}. Jeśli to nie zadziała, wklej ten sam wiersz jeszcze raz; po tym czasie wpisz nowy.",
     "disconnect": "Odłączyć",
     "failed": "Nie udało się utworzyć linii. Spróbuj ponownie."
+  },
+  "issues_channel": {
+    "open_issue": "Otwórz zgłoszenie {key}",
+    "topic_link": "Dyskusja",
+    "topic_link_aria": "Otwórz dyskusję zgłoszenia {key} w #issues",
+    "composer_new": "Wpisz tytuł, aby otworzyć nowe zgłoszenie"
   }
 }

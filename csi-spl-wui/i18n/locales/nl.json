@@ -5680,5 +5680,11 @@
     "success": "Als het werkt, geeft de terminal aan dat de box is geplaatst en dat {app} de {tool} tools heeft gekregen. Als het mislukt, plak dan dezelfde regel opnieuw; maak daarna een nieuwe regel.",
     "disconnect": "Verbinding verbreken",
     "failed": "De verbinding kon niet tot stand worden gebracht. Probeer het opnieuw."
+  },
+  "issues_channel": {
+    "open_issue": "Kwestie {key} openen",
+    "topic_link": "Bespreking",
+    "topic_link_aria": "De bespreking van {key} in #issues openen",
+    "composer_new": "Typ een titel om een nieuwe kwestie te openen"
   }
 }

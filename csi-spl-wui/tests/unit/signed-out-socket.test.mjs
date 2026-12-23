@@ -125,10 +125,13 @@ describe('useSpoolEvents.start gates the socket (W5)', () => {
     assert.match(t, /if \(shouldOpenHubSocket\(st\)\) attach\(\)/)
     assert.match(t, /else detach\(\)/)
     assert.match(t, /immediate:\s*true/)
-    /* CONTROL: the mock branch never ensure()s — it polls */
+    /* CONTROL: the mock branch never opens a hub socket — it polls. SPL-9232:
+       it may ensure(), which in mock opens no socket (useLive returns null)
+       and only binds the frames of the browser's other tabs (mockOnLive). */
     const mock = t.match(/if \(api\.mock\) \{[\s\S]*?return\n    \}/)
     assert.ok(mock, 'mock branch')
-    assert.equal(mock[0].includes('live.ensure('), false)
+    assert.equal(mock[0].includes('startHubSocket('), false)
+    assert.match(src('src/composables/useLive.ts'), /if \(api\.mock\) \{[\s\S]*?return null\n    \}/)
   })
 
   it('sign-out detaches and closes; reconnect catch-up still uses onSession', () => {

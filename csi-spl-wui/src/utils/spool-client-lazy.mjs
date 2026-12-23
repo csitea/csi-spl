@@ -1092,6 +1092,8 @@ async function editMessage(ctx, msgId, body) {
     row.edited_at = new Date().toISOString().replace(/\.\d+Z$/, 'Z')
     row.edited_by = state.me.id
     row.revision = (Number(row.revision) || 1) + 1
+    /* SPL-9232: the browser's other tabs get the edit, as the hub's frame */
+    ;(await ctx.answers()).mockFanout({ type: 'message_edited', row: { ...row } })
     return { ...row }
   }
   const data = await live(`/v1/messages/${encodeURIComponent(id)}`, {
@@ -1118,6 +1120,7 @@ async function deleteMessage(ctx, msgId) {
     if (row.from !== state.me.id) throw Object.assign(new Error('only the author may delete this message'), { status: 403, token: 'not_author' })
     if (row.from_box !== state.me.box) throw Object.assign(new Error('box-signed envelope'), { status: 409, token: 'not_editable' })
     state.messages.splice(at, 1)
+    ;(await ctx.answers()).mockFanout({ type: 'message_deleted', msg_id: id, task_id: row.task_id })
     return null
   }
   await live(`/v1/messages/${encodeURIComponent(id)}`, { method: 'DELETE' })
@@ -1699,7 +1702,9 @@ async function setReaction(ctx, msgId, emoji, op, current) {
       list[at].actors.push(me)
     }
     row.reactions = list.map((r) => ({ emoji: r.emoji, actors: r.actors.slice() }))
-    return { msg_id: id, task_id: row.task_id, reactions: row.reactions.map((r) => ({ emoji: r.emoji, actors: r.actors.slice() })) }
+    const out = { msg_id: id, task_id: row.task_id, reactions: row.reactions.map((r) => ({ emoji: r.emoji, actors: r.actors.slice() })) }
+    ;(await ctx.answers()).mockFanout({ type: 'message_reaction', ...out })
+    return out
   }
   return live(`/v1/messages/${encodeURIComponent(id)}/reactions`, {
     method: op === 'remove' ? 'DELETE' : 'PUT',
@@ -1984,7 +1989,7 @@ async function getIssueHistory(ctx, ref, { includeArchived = false } = {}) {
 /** issues-v1 §3: create → `{ issue }`. Refusals keep their token (bad_issue, unknown_label, bad_assignee, unknown_parent). */
 async function createIssue(ctx, body = {}) {
   const { live, mock, issuesMock } = ctx
-  if (mock) return issuesMock().create(body)
+  if (mock) return mockIssueFrame(ctx, 'created', issuesMock().create(body))
   return live('/v1/issues', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -1992,10 +1997,26 @@ async function createIssue(ctx, body = {}) {
   })
 }
 
+/* SPL-9232: the mock's issues-v1 §5 frame to the browser's other tabs (a new
+   issue is a new #issues topic there, a rename its new opening line) */
+async function mockIssueFrame(ctx, op, answer) {
+  if (answer && answer.issue) (await ctx.answers()).mockFanout({ type: 'issue', op, issue: answer.issue })
+  return answer
+}
+
+/**
+ * SPL-9232: the mock's frames from the browser's other tabs, each applied to
+ * this tab's store and handed to useLive's listener set of its kind. Live
+ * has the socket; nothing to do.
+ */
+async function onMockLive(ctx, sets) {
+  if (ctx.mock) (await ctx.answers()).mockOnLive(ctx.state, sets)
+}
+
 /** issues-v1 §3: a partial update; only the fields given change, '' clears → `{ issue }`. */
 async function updateIssue(ctx, ref, patch = {}) {
   const { live, mock, issuesMock } = ctx
-  if (mock) return issuesMock().update(ref, patch)
+  if (mock) return mockIssueFrame(ctx, 'updated', issuesMock().update(ref, patch))
   return live(`/v1/issues/${encodeURIComponent(String(ref || ''))}`, {
     method: 'PATCH',
     headers: { 'content-type': 'application/json' },
@@ -3262,6 +3283,7 @@ export const lazySpoolMethods = {
   setMessageKind,
   makeBlockerIssue,
   setReaction,
+  onMockLive,
   createChannel,
   listChannelMembers,
   addChannelMember,

@@ -5680,5 +5680,11 @@
     "success": "When it worked, the terminal says that the box is seated and that {app} got the {tool} tools. If it fails, paste the same line again; after that time, make a new line.",
     "disconnect": "Disconnect",
     "failed": "The line could not be made. Try again."
+  },
+  "issues_channel": {
+    "open_issue": "Open issue {key}",
+    "topic_link": "Discussion",
+    "topic_link_aria": "Open the discussion of {key} in #issues",
+    "composer_new": "Type a title to open a new issue"
   }
 }

@@ -5680,5 +5680,11 @@
     "success": "Keď to fungovalo, terminál hlási, že zariadenie je nainštalované a že {app} má k dispozícii nástroje {tool}. Ak to zlyhá, vložte ten istý riadok znova; po uplynutí tejto doby vytvorte nový riadok.",
     "disconnect": "Odpojiť sa",
     "failed": "Linku sa nepodarilo vytvoriť. Skúste to znova."
+  },
+  "issues_channel": {
+    "open_issue": "Otvoriť úlohu {key}",
+    "topic_link": "Diskusia",
+    "topic_link_aria": "Otvoriť diskusiu k úlohe {key} v #issues",
+    "composer_new": "Napíšte názov a otvorte novú úlohu"
   }
 }

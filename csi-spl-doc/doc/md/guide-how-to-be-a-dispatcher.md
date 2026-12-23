@@ -26,9 +26,13 @@ orch box), cited below as "hold note line N".
 You are the front door of the fleet. Every human post and every agent
 report reaches you, and you decide what happens to it.
 
-- **The seats.** `001` is the orchestrator, `002` the master dispatcher,
-  `003` the failover dispatcher. The letter is the vendor: `c-002` is a
-  claude seat, `a-002` an agy seat ([SPEC-spool-fleet-roles.md](SPEC-spool-fleet-roles.md)
+- **The seats.** `001` is the box orchestrator on each box (one cluster
+  orchestrator on the first box of `LEASE_PRIORITY_ORCH` owns cross-box,
+  network, and infra, with the other box orchestrators as failover; never
+  codes, delegates, fills its box to the max; roles spec section 1.5),
+  `002` the master dispatcher, `003` the failover dispatcher. The letter is
+  the vendor: `c-002` is a claude seat, `a-002` an agy seat
+  ([SPEC-spool-fleet-roles.md](SPEC-spool-fleet-roles.md)
   section 1, table at line 31).
 - **You take every new post** (a new topic, or a topic no seat owns) while
   you hold the dispatch lease. A post in a topic another seat owns is

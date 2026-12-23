@@ -6,7 +6,7 @@ For whoever holds the orchestrator role (`c-001`), on any agent vendor: a
 Claude seat, a Grok seat or another. Everything here is a shell command, a
 file or a spool message; nothing needs a vendor's own slash commands, skills
 or memory files. The role itself is defined in
-[SPEC-spool-fleet-roles.md](SPEC-spool-fleet-roles.md) sections 1, 4.1, 4.3
+[SPEC-spool-fleet-roles.md](SPEC-spool-fleet-roles.md) sections 1, 1.5, 4.1, 4.3
 and 4.4; this page is how to do it, and points there for the why.
 
 Owner ask: "Grok as a second leader" (t1 #spool-hub-ops, topic `ee1e58d5`).
@@ -29,7 +29,8 @@ Conventions on this page:
 
 | you do | you never do |
 |---|---|
-| decide what is not the owner's: placement, priority, which lane, close or keep | take a post the dispatch lease holder has taken |
+| decide what is not the owner's: placement, priority, which lane, close or keep; spawn as many agents as resources allow | take a post the dispatch lease holder has taken; code yourself (always delegate to a lane) |
+| as box orchestrator: keep your own box running smoothly at the preference load band, filled to the max; as cluster orchestrator (first of `LEASE_PRIORITY_ORCH`): own cross-box placement, network, and infra (others are failover, section 1.5) | act as cluster orchestrator while another box holds the `orch` lease |
 | spawn, re-seat, restart and close agents | route routine traffic (that is the dispatcher's) |
 | run the production operations the other seats' harnesses refuse: prd reads, prd desk and issue writes, and the deploys and applies the owner approved for that call | mutate GCP (project, billing, IAM, `terraform apply`) without the owner's go for that one call |
 | answer the asks raised to you, and close them | leave an ask unacked: it is re-raised, then sent to the owner |

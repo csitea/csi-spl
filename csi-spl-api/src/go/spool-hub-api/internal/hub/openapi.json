@@ -13895,6 +13895,315 @@
         ]
       }
     },
+    "/v1/messages/{msg_id}/tags": {
+      "get": {
+        "description": "A member session, the read door of the message's topic and of the message; 404 as for a missing id otherwise. Contract: csi-spl-doc/specs/212-message-tags/spec.md §5.1 (row M1).",
+        "operationId": "getMessagesByMsgIdTags",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "msg_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "tags": {
+                      "description": "the message's tags, sorted by slug; [] for none",
+                      "items": {
+                        "properties": {
+                          "slug": {
+                            "type": "string"
+                          },
+                          "source": {
+                            "enum": [
+                              "manual",
+                              "auto_issue",
+                              "auto_issue_backfill"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "slug",
+                          "source"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "tags"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "summary": "The tags a message carries",
+        "tags": [
+          "messages"
+        ]
+      },
+      "post": {
+        "description": "A member session with notes.send, a paid workspace, not a demo visitor, then the message's read door (404 otherwise); the tag is stored with source manual. 400 bad_json, bad_tag, too_many_tags (10 per message). Contract: csi-spl-doc/specs/212-message-tags/spec.md §5.1 (row M1).",
+        "operationId": "postMessagesByMsgIdTags",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "msg_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "One tag, typed freely: normalised to its slug as a topic tag (spec 196 §2.3).",
+                "properties": {
+                  "tag": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "tag"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "The message's tags after the write; every open view that may read the message's topic also gets the live frame message_tags {tenant_id, task_id, msg_id, tags} (only when the tags changed). Contract: csi-spl-doc/specs/212-message-tags/spec.md §5.1 (row M1).",
+                  "properties": {
+                    "added": {
+                      "description": "the normalised slug",
+                      "type": "string"
+                    },
+                    "msg_id": {
+                      "format": "uuid",
+                      "type": "string"
+                    },
+                    "set_at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "set_by": {
+                      "type": "string"
+                    },
+                    "tags": {
+                      "description": "the message's tags, sorted by slug; [] for none",
+                      "items": {
+                        "properties": {
+                          "slug": {
+                            "type": "string"
+                          },
+                          "source": {
+                            "enum": [
+                              "manual",
+                              "auto_issue",
+                              "auto_issue_backfill"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "slug",
+                          "source"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "task_id": {
+                      "format": "uuid",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "msg_id",
+                    "task_id",
+                    "tags",
+                    "added",
+                    "set_at",
+                    "set_by"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK: the message's tags"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "description": "Payment required: unpaid"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "summary": "Add a tag to a message",
+        "tags": [
+          "messages"
+        ]
+      }
+    },
+    "/v1/messages/{msg_id}/tags/{slug}": {
+      "delete": {
+        "description": "The doors of the add; only a manual tag is removed by hand, and a tag nothing links any more leaves the workspace's list. Contract: csi-spl-doc/specs/212-message-tags/spec.md §5.1 (row M1).",
+        "operationId": "deleteMessagesByMsgIdTagsBySlug",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "msg_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "The message's tags after the write; every open view that may read the message's topic also gets the live frame message_tags {tenant_id, task_id, msg_id, tags} (only when the tags changed). Contract: csi-spl-doc/specs/212-message-tags/spec.md §5.1 (row M1).",
+                  "properties": {
+                    "msg_id": {
+                      "format": "uuid",
+                      "type": "string"
+                    },
+                    "removed": {
+                      "description": "the normalised slug",
+                      "type": "string"
+                    },
+                    "set_at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "set_by": {
+                      "type": "string"
+                    },
+                    "tags": {
+                      "description": "the message's tags, sorted by slug; [] for none",
+                      "items": {
+                        "properties": {
+                          "slug": {
+                            "type": "string"
+                          },
+                          "source": {
+                            "enum": [
+                              "manual",
+                              "auto_issue",
+                              "auto_issue_backfill"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "slug",
+                          "source"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "task_id": {
+                      "format": "uuid",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "msg_id",
+                    "task_id",
+                    "tags",
+                    "removed",
+                    "set_at",
+                    "set_by"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK: the message's tags"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "description": "Payment required: unpaid"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Conflict: auto_tag (an automatic tag goes only when its issue key leaves the message)"
+          }
+        },
+        "summary": "Remove a manual tag from a message",
+        "tags": [
+          "messages"
+        ]
+      }
+    },
     "/v1/messages/{msg_id}/topic": {
       "delete": {
         "operationId": "deleteMessagesByMsgIdTopic",

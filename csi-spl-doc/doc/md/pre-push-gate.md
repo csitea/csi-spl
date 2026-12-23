@@ -945,6 +945,14 @@ correctness parts. Three switches of `do_check_pre_push`:
   Before it, a lander set `PRE_PUSH_TIER=full` for such a change, which also
   ran the whole orc suite (894 files): 57 min in and not done, with every
   landing behind it waiting (SPL-9242, n=1).
+  **Time of the Postgres tests, in CI only**: the whole job `hub: Postgres
+  gate, pg coverage floor` on GitHub-hosted runners, `master`, 2026-12-23:
+  median 859 s, 794..1102 s, n=7 green runs. That is not the time of a
+  landing gate on a box, which is not measured yet, so it shows no speed-up
+  of the landing. The part's limits (`env.prepush` `api_pg` 2700 s,
+  `api_pg_cap` 4050 s) are estimates. The first landing that runs `api-pg`
+  reports its real gate time on its issue; that number then replaces this
+  paragraph and sets the two limits.
 - `PRE_PUSH_TIER=auto`, what the push worker, the hook and the land train pass
   for `master`, is `fast`. `PRE_PUSH_TIER=full` is only a person's own choice,
   by hand: no rule, seed or review check asks a lane for it.

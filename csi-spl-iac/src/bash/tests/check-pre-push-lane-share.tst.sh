@@ -161,7 +161,7 @@ cat >"$T/awk/bin/awk" <<EOF_AWK
 #!/usr/bin/env bash
 [[ -e '$T/awk.slow' && "\$*" == *avg10=* ]] && sleep 1.1
 '$REAL_AWK' "\$@" | while IFS= read -r l; do
-  if [[ "\$l" =~ ^[0-9]{10,}\$ ]] && (( \${#l} > 10 || l > 2147483647 )); then printf '%.6g\n' "\$l"; else printf '%s\n' "\$l"; fi
+  if [[ "\$l" =~ ^[0-9]+\$ ]] && (( \${#l} > 10 || l > 2147483647 )); then printf '%.6g\n' "\$l"; else printf '%s\n' "\$l"; fi
 done
 EOF_AWK
 chmod +x "$T/awk/bin/awk"

@@ -649,3 +649,9 @@ removes the line, which now means "take the cnf's". **Before this lands on the
 refresher box**: when its line was removed on purpose (a running login proof,
 boxes with accounts of their own), run `box-config.sh SPOOL_LOGIN_PEERS=none`
 there first. `do_spl_agent_login_proof_start` writes `none` itself.
+
+### 11.4 The box a docs lane goes to
+
+`do_spl_docs_box` prefers the box that `DOCS_BOX_PREFER` (box.env) names, when
+it has the agy CLI. With no such key no box is preferred: the fallback or the
+only other box with the CLI is taken.

@@ -39,7 +39,8 @@
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 source "$TEST_DIR/test-lib.inc.sh"
-unset BOX_CRONS_SKIP
+# an agent pane exports its own box's tag, and the environment beats a fixture's box.env
+unset BOX_CRONS_SKIP SPOOL_BOX_TAG SPOOL_DESK_BOX
 # cases 1..11 run on a box that holds every role of the manifest (SPL-7525; case 12 drops them)
 export BOX_CRONS_ROLES=home,finance,tunnel,cpu-guard,orch-watch
 fails=0

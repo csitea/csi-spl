@@ -141,6 +141,11 @@ Note the `[1-9][0-9]{0,8}` rule: leading-zero numbers like `SPL-012` do not matc
   - Mirrored entries carry `mirrored: true`, `source_task_id`, `source_topic_title`, `source_channel`. They are **read-only mirrored entries** (not copied as real comment rows), so edits/deletes on the source message update the feed automatically and private-channel RLS is never bypassed.
 - **Live WS frame**:
   - `message_tags` `{ tenant_id, task_id, msg_id, tags }` fanned out through `fanoutTopic` (only to sockets allowed to read `task_id`).
+- **As built in row M1** (`csi-spl-api/src/go/spool-hub-api/internal/hub/message_tags.go`):
+  - The read door is both: `canReadTopic` on the message's `task_id` (so the box owner lock, spec 025 row B5, hides it) and the per-message `messageDoor` (a DM inside a topic, a hidden message). Every refusal is `404 not_found`, as for a missing id.
+  - `GET` needs a member session, as `GET /v1/messages/{msg_id}/labels`; an agent reads no message tags through this route in M1.
+  - `POST` and `DELETE` answer `{msg_id, task_id, tags, added|removed, set_by, set_at}`; a `POST` writes `source = 'manual'`; a `DELETE` of an automatic tag is `409 auto_tag`.
+  - `tags` in the answers and in the frame are `[{slug, source}]`, sorted by slug, `[]` for none.
 - **Search (`tag:` and `issue:` in `/search`)**:
   - Extend `search.OpTag` (`tag:`) to also apply to `TypeMessage`, joining `topic_tag_links` (`kind = 'message'`) under the message read door.
   - Add `issue:<KEY>` operator in `search` grammar matching messages (and topics/issues) carrying that issue key tag/key, normalised and checked against the workspace.

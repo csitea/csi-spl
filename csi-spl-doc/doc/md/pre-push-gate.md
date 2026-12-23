@@ -933,6 +933,22 @@ correctness parts. Three switches of `do_check_pre_push`:
   2026-12-14 (owner order, SPL-7958): the land runs the quick tests of the
   changed area and CI runs the full tier; `PRE_PUSH_TIER=full` by hand still
   runs it.
+  **CI uses the same rule for its Postgres gate** (SPL-9085): on a push, wf
+  10's `classify` runs `csi-spl-iac/src/bash/scripts/ci-hub-pg-need.sh
+  --select`, which sources this file's `_pp_tier_auto` (the rule is not
+  copied) over the files since the last run whose `hub: Postgres gate, pg
+  coverage floor` job was green, plus that gate's own inputs (wf 10,
+  `go.mod`/`go.sum`, `csi-spl-api/src/bash`). None touched ->
+  `run_hub_pg=false` and the `hub-pg` job is skipped. A skipped job is no
+  success, so wf 20's pg leg runs its own suite on a hub deploy, the 3-hourly
+  run (`ci-doc-only.sh --reuse` passes over a run with a skipped part job)
+  runs the gate, and a store change stays in the range until the gate is
+  green on it. A schedule, a dispatch and a pull request always run it.
+  Accepted risk: a test-only change outside store / auth / rdb that only
+  fails on Postgres (an `internal/hub` `_test.go`, which wf 20 does not
+  build) is found by the 3-hourly run, up to 3 h later. The cost:
+  `classify`'s hub base stays on the last run where `hub-pg` was green.
+  Test: `ci-hub-pg-need.tst.sh`.
 - `PRE_PUSH_REF=review|master|other` (default `other`) names the ref the run
   gates. Every PART line carries it with the lane, after `tier=`:
   `... tier=fast ref=review lane=c-338 <detail>`; the lane is `AGENT_ID`,

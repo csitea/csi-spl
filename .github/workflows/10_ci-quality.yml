@@ -223,6 +223,10 @@ jobs:
       # A3: the orc hermetic plan, {"n":..,"shards":[..],"files":".."} for a
       # mapped push run (ci-orc-test-plan.sh); empty = the full suite, 4 shards
       orc_plan: ${{ steps.cls.outputs.orc_plan }}
+      # SPL-9085: 'false' only when a push changed no store, auth or rdb path
+      # (nor the gate's own inputs) since the last green hub Postgres gate
+      # (ci-hub-pg-need.sh); empty or 'true' = the gate runs
+      run_hub_pg: ${{ steps.cls.outputs.run_hub_pg }}
     steps:
       # the commit graph and trees, no blobs: enough for rev-list and a
       # name-only diff between a base and sha (the checked-out tree is whole,
@@ -287,6 +291,9 @@ jobs:
             echo "wui_base=$wui_base" >>"$GITHUB_OUTPUT"
             # A3: the orc part's base, by the rule --select applies
             orc_base=$(bash "$plan" --base "$tsv") || orc_base=""
+            # SPL-9085: the hub Postgres gate only for a store, auth or rdb change
+            hpg=$(bash csi-spl-iac/src/bash/scripts/ci-hub-pg-need.sh --select "$tsv") || hpg=""
+            [[ "$hpg" == run_hub_pg=false ]] && echo "run_hub_pg=false" >>"$GITHUB_OUTPUT"
           elif [[ "$EVENT" == schedule && "$WORKFLOW_REF" == */.github/workflows/10_ci-quality.yml@* ]]; then
             # this file's own timer only (wf 13 calls it on its schedule to
             # test a new image: that run must run every part); the finished
@@ -497,10 +504,21 @@ jobs:
   # Postgres, the binary e2e) and the coverage floor of its pg packages, in
   # its own job beside hub-suite (spec 133 r28). Same runner, temp dir, Go
   # and fail-fast as hub-suite; a skipped gate still fails the job.
+  # STORE, AUTH OR RDB ONLY (SPL-9085): on a push whose files since the last
+  # green run of this job touch no store, auth or rdb path (the rule of local
+  # PRE_PUSH_TIER=auto, _PP_AUTO_FULL_PATHS in check-pre-push.func.sh, reused
+  # by csi-spl-iac/src/bash/scripts/ci-hub-pg-need.sh) nor its own inputs
+  # (this file, go.mod / go.sum, csi-spl-api/src/bash), classify says
+  # run_hub_pg=false and this job is SKIPPED, honestly: wf 20's pg leg then
+  # runs its own suite (it reuses only a success), the 3-hourly run reuses
+  # no run that skipped a hub job (ci-doc-only.sh --reuse) and runs it, and a
+  # store change stays in the range until this job is green on it. The cost:
+  # classify's hub base stays on the last run where this job was green.
+  # A schedule, dispatch or pull request always runs it.
   hub-pg:
     name: "hub: Postgres gate, pg coverage floor"
     needs: classify
-    if: ${{ !cancelled() && needs.classify.outputs.run_hub != 'false' }}
+    if: ${{ !cancelled() && needs.classify.outputs.run_hub != 'false' && needs.classify.outputs.run_hub_pg != 'false' }}
     runs-on: ${{ inputs.runner && fromJSON(inputs.runner) || vars.SPOOL_CI_RUNNER && fromJSON(vars.SPOOL_CI_RUNNER) || github.repository == 'csitea/csi-spl' && fromJSON('["self-hosted","spool-ci"]') || 'ubuntu-latest' }}
     # Above hub-pg.tst.sh's go test -timeout 20m plus its migrate and e2e.
     timeout-minutes: 30

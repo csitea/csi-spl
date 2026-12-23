@@ -50,8 +50,8 @@ export function normalizeIssue(raw) {
     priority: Number(r.priority) || PRIO_DEFAULT,
     level: Number(r.level) || 0,
     assignee: String(r.assignee || ''),
-    /* SPL-7177 (rdb 0347): the R7 seat that reviews it, an agent id bare or
-       <id>@<box>; '' = none (an older hub sends no field) */
+    /* SPL-7177 (rdb 0347): who reviews it: the R7 seat, an agent id bare or
+       <id>@<box>, or a member HUM-<n> (SPL-9229); '' = none (an older hub sends no field) */
     reviewer: String(r.reviewer || ''),
     labels,
     deadline: String(r.deadline || ''),
@@ -77,11 +77,12 @@ export function normalizeIssue(raw) {
 /**
  * SPL-1559: the hub's rule for an issue that can be new to `me` (hub
  * issue_opens.go issueUnopened, less the opened set): still to do, not a
- * level-1 row, assigned to me and created by someone else.
+ * level-1 row, assigned to me or mine to review (SPL-9229), and created by
+ * someone else.
  */
 export function unopenedCandidate(issue, me) {
   const i = issue || {}
-  return !!me && !i.archived_at && i.assignee === me && i.created_by !== me && !isTopKind(i.kind) && i.status !== 'done' && i.status !== 'diss'
+  return !!me && !i.archived_at && (i.assignee === me || i.reviewer === me) && i.created_by !== me && !isTopKind(i.kind) && i.status !== 'done' && i.status !== 'diss'
 }
 
 export function normalizeLabel(raw) {
@@ -194,12 +195,12 @@ function matchStatus(issue, f) {
 /**
  * Filters on every attribute (issues-v1 §4). Each set is any-of; an empty
  * set matches everything. assignee accepts 'me' (with `me`) and 'none';
- * reviewer accepts 'none'.
+ * reviewer accepts 'none'; mine keeps the issues `me` is assigned or reviews.
  * deadlineBefore / deadlineAfter are ISO strings; an issue with no deadline
  * never matches either.
  * @param {ReturnType<typeof normalizeIssue>} issue
  * kind is 'epic' | 'issue'; epic keeps the issues of those epics.
-  * @param {{ kind?: string, epic?: string[], status?: string[], priority?: number[], level?: number[], assignee?: string[], reviewer?: string[], label?: string[], deadlineBefore?: string, deadlineAfter?: string, includeArchived?: boolean }} f
+  * @param {{ kind?: string, epic?: string[], status?: string[], priority?: number[], level?: number[], assignee?: string[], reviewer?: string[], mine?: boolean, label?: string[], deadlineBefore?: string, deadlineAfter?: string, includeArchived?: boolean }} f
  * @param {string} [me]
  */
 export function matchIssue(issue, f = {}, me = '') {
@@ -215,6 +216,7 @@ export function matchIssue(issue, f = {}, me = '') {
     if (!want.includes(issue.assignee)) return false
   }
   if (has(f.reviewer) && !f.reviewer.map((a) => (a === 'none' ? '' : a)).includes(issue.reviewer || '')) return false
+  if (f.mine && !(me && (issue.assignee === me || issue.reviewer === me))) return false
   if (has(f.label) && !issue.labels.some((l) => f.label.includes(l))) return false
   /* spec 153 B5a: ?discussion=<topic uuid> keeps the issues linked to that topic */
   if (f.discussion && !(issue.discussions || []).some((d) => d && d.task_id === f.discussion)) return false
@@ -235,6 +237,7 @@ export function issueQuery(filter = {}, sort = '', page = {}) {
     const v = filter[k]
     if (Array.isArray(v) && v.length) q.set(k, (k === 'status' ? v.map(queryStatus) : v).join(','))
   }
+  if (filter.mine) q.set('mine', '1')
   if (filter.includeArchived) q.set('include_archived', '1')
   if (filter.discussion) q.set('discussion', filter.discussion)
   if (filter.deadlineBefore) q.set('deadline_before', filter.deadlineBefore)
@@ -352,7 +355,7 @@ function mockFilterOf(q) {
   const csv = (k) => (q.get(k) ? q.get(k).split(',') : [])
   const inc = q.get('include_archived')
   return { kind: q.get('kind') || '', epic: csv('epic'), parent: csv('parent'), status: csv('status'), priority: csv('priority').map(Number), level: csv('level').map(Number),
-    assignee: csv('assignee'), reviewer: csv('reviewer'), label: csv('label'), deadlineBefore: q.get('deadline_before') || '', deadlineAfter: q.get('deadline_after') || '', discussion: q.get('discussion') || '',
+    assignee: csv('assignee'), reviewer: csv('reviewer'), mine: q.get('mine') === '1', label: csv('label'), deadlineBefore: q.get('deadline_before') || '', deadlineAfter: q.get('deadline_after') || '', discussion: q.get('discussion') || '',
     includeArchived: inc === '1' || inc === 'true' || inc === 'yes' }
 }
 

@@ -33,12 +33,14 @@ export function useIssueUnopened(o: IssueUnopenedOpts) {
     }
   }
   /* SPL-1559: a frame carries no viewer's mark. A row that just became mine to
-     do (new, reassigned to me, reopened) asks the hub whether I opened it. */
+     do or to review (new, reassigned to me, reopened) asks the hub whether I
+     opened it; one that is no longer mine loses its mark. */
   async function checkUnopened(before: Issue[], frame: unknown) {
     const key = String((frame as { issue?: { key?: string } })?.issue?.key || '')
     const me = o.meId()
     const row = o.issues.value.find((i) => i.key === key)
     const was = before.find((i) => i.key === key)
+    if (row?.unopened && !unopenedCandidate(row, me)) setUnopened(key, false)
     if (!row || !unopenedCandidate(row, me) || (was && unopenedCandidate(was, me))) return
     try {
       const data = await withSessionRetry(o.api, () => o.api.getIssue(key))

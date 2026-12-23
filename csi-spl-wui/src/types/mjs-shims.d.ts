@@ -1916,6 +1916,8 @@ declare module '~/utils/issues.mjs' {
     assignee?: string[]
     /** SPL-7177: any-of; 'none' = no reviewer */
     reviewer?: string[]
+    /** SPL-9229: the issues the viewer is assigned or reviews */
+    mine?: boolean
     label?: string[]
     deadlineBefore?: string
     deadlineAfter?: string
@@ -1931,7 +1933,7 @@ declare module '~/utils/issues.mjs' {
     priority?: number
     level?: number
     assignee?: string
-    /** SPL-7177: an agent id, bare or `<id>@<box>`; '' clears */
+    /** SPL-7177: an agent id, bare or `<id>@<box>`, or a member (SPL-9229); '' clears */
     reviewer?: string
     labels?: string[]
     deadline?: string

@@ -869,7 +869,7 @@
                 <span v-else class="issues-pctl__v">{{ t('issues.no_assignee') }}</span>
               </button>
             </div>
-            <!-- Reviewer (SPL-7177): the R7 seat, set when the review is queued -->
+            <!-- Reviewer (SPL-7177): the R7 seat, set when the review is queued, or a member (SPL-9229) -->
             <div class="issues-prow">
               <span class="issues-prow__k">{{ t('issues.field_reviewer') }}</span>
               <button type="button" class="issues-pctl" data-test="issues-reviewer" :data-reviewer="activeReviewer" @click="openMenu('review', detailOrDraft(), $event)">

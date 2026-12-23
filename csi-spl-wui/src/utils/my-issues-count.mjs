@@ -1,5 +1,6 @@
 /**
- * The Issues rail count: how many open issues are assigned to the viewer
+ * The Issues rail count: how many open issues are assigned to the viewer, or
+ * theirs to review (SPL-9229),
  * (owner HUM-10, t1 de3c2cf5 msg 26c89f60: an unanswered blocker "should
  * increase the counter on the issues. Whenever the person goes on the issue,
  * he will see how many things he will have to do"). Loaded by ChannelSidebar
@@ -51,7 +52,7 @@ export const NEW_ISSUE_KINDS = 'issue,subtask'
 export const ISSUE_OPENED_EVENT = 'spool:issue-opened'
 
 /**
- * Keeps count.value at the viewer's new (unopened) assigned issues: one read
+ * Keeps count.value at the viewer's new (unopened) issues, to do or to review: one read
  * now, and one after any issue frame, a reconnect or an issue opened in this
  * tab (frames come in bursts, so a re-read waits `delay` ms for the last of
  * them). `loaded` runs once, after the first read settles (the sidebar's
@@ -62,7 +63,7 @@ export function startMyIssuesCount({ api, live, count, delay = 1000, loaded = un
   let stopped = false
   const load = async () => {
     try {
-      const data = await api.listIssues({ filter: { assignee: ['me'] } })
+      const data = await api.listIssues({ filter: { mine: true } })
       if (!stopped) count.value = newIssueCount(data && data.issues)
     } catch { /* the count keeps its last value */ }
   }

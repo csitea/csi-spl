@@ -36,6 +36,7 @@ function issueQuery(filter = {}, sort = '', page = {}) {
     const v = filter[k]
     if (Array.isArray(v) && v.length) q.set(k, (k === 'status' ? v.map(normSt) : v).join(','))
   }
+  if (filter.mine) q.set('mine', '1')
   if (filter.includeArchived) q.set('include_archived', '1')
   if (filter.discussion) q.set('discussion', filter.discussion)
   if (filter.deadlineBefore) q.set('deadline_before', filter.deadlineBefore)

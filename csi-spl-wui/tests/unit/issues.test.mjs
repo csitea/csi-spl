@@ -244,6 +244,12 @@ describe('reviewer', async () => {
     assert.deepEqual(keep({ reviewer: ['none'] }), ['SPL-3'])
     assert.deepEqual(keep({ reviewer: [] }), ['SPL-1', 'SPL-2', 'SPL-3'])
   })
+  it('SPL-9229: mine keeps the issues I am assigned or review, and is ?mine=1', () => {
+    const rows = [mk(1, { assignee: 'HUM-1' }), mk(2, { assignee: 'c-001', reviewer: 'HUM-1' }), mk(3, { assignee: 'HUM-2', reviewer: 'a-336' })]
+    assert.deepEqual(rows.filter((i) => matchIssue(i, { mine: true }, 'HUM-1')).map((i) => i.key), ['SPL-1', 'SPL-2'])
+    assert.deepEqual(rows.filter((i) => matchIssue(i, { mine: true }, '')), [])
+    assert.equal(issueQuery({ mine: true }), 'mine=1')
+  })
   it('is the hub query ?reviewer=', () => {
     assert.equal(issueQuery({ reviewer: ['a-336', 'none'] }), 'reviewer=a-336%2Cnone')
   })
@@ -268,7 +274,7 @@ describe('the spool-client query copy agrees with issues.mjs (issues-v1 §4)', a
       return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({ issues: [] }), text: async () => '{}' }
     }
     const c = createSpoolClient({ mock: false, base: 'https://h', fetchFn, token: 'tok' })
-    const filter = { kind: 'issue', epic: ['SPL-1'], parent: ['SPL-3'], status: ['todo'], priority: [1], level: [2], assignee: ['me'], reviewer: ['a-336@box-z'], label: ['bug'],
+    const filter = { kind: 'issue', epic: ['SPL-1'], parent: ['SPL-3'], status: ['todo'], priority: [1], level: [2], assignee: ['me'], reviewer: ['a-336@box-z'], mine: true, label: ['bug'],
       deadlineBefore: '2026-10-01T00:00:00Z', deadlineAfter: '2026-09-01T00:00:00Z', discussion: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' }
     await c.listIssues({ filter, sort: 'level' })
     assert.equal(urls.length, 1)
@@ -514,6 +520,23 @@ describe('t1 d5d00918: the list is paged (limit, cursor, dir)', async () => {
     const rows = [{ key: 'A-1', number: 1, priority: 2 }, { key: 'A-2', number: 2, priority: 0 }, { key: 'A-3', number: 3, priority: 2 }, { key: 'A-4', number: 4, priority: 1 }]
     assert.deepEqual(orderIssues(rows, 'priority', 'asc').map((i) => i.key), ['A-4', 'A-3', 'A-1', 'A-2'])
     assert.deepEqual(orderIssues(rows, 'priority', 'desc').map((i) => i.key), ['A-3', 'A-1', 'A-4', 'A-2'])
+  })
+})
+
+/* SPL-9229 (owner HUM-10, csitea 8ad139df, msg 25d38f55: "HUMANS MUST be able
+   to be the reviewers of issues"): members beside the agents, once each */
+describe('reviewer choices', async () => {
+  const { isReviewerId, reviewerChoices } = await import('../../src/utils/issue-assignees.mjs')
+  it('lists the members, the agents at their box, and the reviewers the rows name', () => {
+    const people = [{ id: 'c-002', box: 'box-a' }, { id: 'HUM-10', box: 'box-wui' }, { id: 'c-002', box: 'box-b' }, { id: 'c-009' }, { id: 'CLE-07', box: 'box-b' }, { id: 'GST-3' }, { id: 'HUM-2' }]
+    const rows = [mk(1, { reviewer: 'HUM-10' }), mk(2, { reviewer: 'a-336@box-z' }), mk(3)]
+    const got = reviewerChoices(people, (id) => `name:${id}`, rows)
+    assert.deepEqual(got.map((c) => c.id), ['HUM-10', 'HUM-2', 'c-002@box-a', 'c-002@box-b', 'c-009', 'a-336@box-z'])
+    assert.equal(got[0].label, 'name:HUM-10')
+    assert.deepEqual(reviewerChoices(undefined, (id) => id, undefined), [])
+  })
+  it('CONTROL: takes only what the hub takes', () => {
+    for (const bad of ['', 'HUM-', 'HUM-1@box-a', 'GST-1', 'CLE-07', 'a-336@', 'a-336@x@y']) assert.equal(isReviewerId(bad), false, bad)
   })
 })
 

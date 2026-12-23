@@ -26,12 +26,19 @@ ok('CONTROL: not mine, my own, done, discarded, an epic, no viewer', !unopenedCa
   && !unopenedCandidate({ ...mineNew, status: 'diss' }, 'HUM-1') && !unopenedCandidate({ ...mineNew, kind: 'epic' }, 'HUM-1')
   && !unopenedCandidate(mineNew, ''))
 
+const review = { ...mineNew, assignee: 'c-512', reviewer: 'HUM-1' }
+ok('SPL-9229: an issue for me to review can be new', unopenedCandidate(review, 'HUM-1'))
+ok('SPL-9229 CONTROL: not for its assignee, nor when I filed it', !unopenedCandidate(review, 'HUM-3') && !unopenedCandidate({ ...review, created_by: 'HUM-1' }, 'HUM-1'))
+
 console.log('issue-unopened: live frames')
 const row = normalizeIssue({ ...mineNew, unopened: true, updated_at: '2026-10-12T10:00:00Z' })
 const frame = (patch) => ({ type: 'issue', op: 'update', issue: { ...mineNew, updated_at: '2026-10-12T11:00:00Z', ...patch } })
 ok('a title change keeps the mark', applyIssueFrame([row], frame({ title: 'renamed' }))[0].unopened === true)
 ok('done clears it', applyIssueFrame([row], frame({ status: 'done' }))[0].unopened === false)
 ok('a reassignment clears it (the page asks the hub)', applyIssueFrame([row], frame({ assignee: 'HUM-3' }))[0].unopened === false)
+const rrow = normalizeIssue({ ...review, unopened: true, updated_at: '2026-10-12T10:00:00Z' })
+ok('SPL-9229: a reassignment keeps the reviewer\'s mark', applyIssueFrame([rrow], frame({ assignee: 'c-600', reviewer: 'HUM-1' }))[0].unopened === true)
+ok('SPL-9229 CONTROL: a new assignee and a new reviewer clear it', applyIssueFrame([rrow], frame({ assignee: 'c-600', reviewer: 'c-601' }))[0].unopened === false)
 ok('CONTROL: a new row from a frame has no mark of its own', applyIssueFrame([], frame({}))[0].unopened === false)
 ok('CONTROL: an opened row stays opened', applyIssueFrame([{ ...row, unopened: false }], frame({ title: 'x' }))[0].unopened === false)
 

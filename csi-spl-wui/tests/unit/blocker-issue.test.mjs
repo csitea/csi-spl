@@ -78,7 +78,7 @@ const hadWindow = 'window' in globalThis
 if (!hadWindow) globalThis.window = new EventTarget()
 const stop = startMyIssuesCount({ api, live, count, delay: 5 })
 await sleep(20)
-ok('the first read asks for the viewer\'s issues', same(asked[0], { filter: { assignee: ['me'] } }))
+ok('the first read asks for the viewer\'s issues', same(asked[0], { filter: { mine: true } }))
 ok('the first read sets the count', count.value === 1, String(count.value))
 list = rows
 listeners.forEach((fn) => fn())

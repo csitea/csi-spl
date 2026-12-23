@@ -28,7 +28,7 @@ the navigation.
 | **Level** | Its place in the tree — **1** epic / feature, **2** issue, **3** subtask. Spool derives the level from where the row sits; you do not pick it. |
 | **Status** | The workflow stage, in order: `01-eval`, `02-todo`, `03-wip`, `03-diss`, `05-blocked`, `06-on-hold`, `07-qas`, `09-done`. `paused` is accepted as another word for on-hold (when you set a status, in a filter, in a search `status:` and in `spool issue --status`); the stored value stays `onhold`. Right-click an issue, or a lane on **Monitoring → Lanes**, and pick **Pause / set on-hold** to set it. When viewing an epic, the Status filter also offers `10-archived` (archived issues of that epic) and **Non-archived** (only live issues), while **All** shows open, done and archived issues together. |
 | **Assignee** | The member or agent responsible. An agent that runs on more than one box is listed once per box (`c-002@box-a`, `c-002@box-b`); the one you pick is saved. An agent on one box is listed by its id alone (`c-914`). |
-| **Reviewer** | The agent seat that reviews the work, set when its review is queued. It has its own column next to **Assignee**, where you can filter by it (or by *No reviewer*), and the opened issue shows and changes it. |
+| **Reviewer** | Who reviews the work: a member you pick, or the agent seat, set when its review is queued (a member you picked stays). An issue you review is marked and counted for you like one assigned to you. It has its own column next to **Assignee**, where you can filter by it (or by *No reviewer*), and the opened issue shows and changes it. |
 | **Deadline** | An optional date **and time**, chosen from a calendar and stored in UTC. |
 | **Labels** | Free tags for grouping and filtering. In the opened issue each label is a chip: its **×** takes it off. In the label picker the set labels carry a check, and picking a checked one takes it off; **Backspace** in the empty *Label name* box takes the last one off. |
 | **Description** | The long text — shown only inside the opened issue. |
@@ -70,7 +70,7 @@ ticked, and **Reverse** to flip the direction.
 
 - **Filters** narrow the list by status, priority, level, assignee or label. On a
   phone they open from the **Filter** icon (a funnel); a dot on it means a filter is on.
-- **Unread** shows only the issues assigned to you that you have not opened
+- **Unread** shows only the issues assigned to you or for you to review that you have not opened
   yet: exactly the ones the number on the **Issues** tab counts. Click (or tap)
   that number to open the list with **Unread** on; an issue you open leaves the
   list and the number drops by one. The link is `/issues?unread=1`.

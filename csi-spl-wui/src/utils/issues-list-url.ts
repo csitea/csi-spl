@@ -5,7 +5,7 @@
 import { ISSUE_STATUSES, ISSUE_STATUS_ARCHIVED, ISSUE_STATUS_NON_ARCHIVED, normalizeFilterStatus } from '~/utils/issues.mjs'
 import { ISSUE_LEVELS, ISSUE_PRIORITIES, sortFromQuery } from '~/utils/issues-view.mjs'
 import { ISSUES_VIEWS, type IssuesView } from '~/utils/view-prefs.mjs'
-import { isNewAgentId } from '~/utils/agent-id.mjs'
+import { isReviewerId } from '~/utils/issue-assignees.mjs'
 
 export type IssueListQueryState = {
   view: IssuesView | ''
@@ -40,11 +40,9 @@ function validDeadline(v: string): string {
   return at.getUTCMonth() === mo - 1 && at.getUTCDate() === d && at.getUTCHours() === h && at.getUTCMinutes() === mi ? v : ''
 }
 
-/** SPL-7177: a reviewer is 'none' or an agent id, bare or <id>@<box> (hub ValidIssueReviewer). */
+/** SPL-7177: a reviewer is 'none', a member (SPL-9229) or an agent id, bare or <id>@<box>. */
 function validReviewer(v: string): string {
-  if (v === 'none') return v
-  const [id, box, more] = v.split('@')
-  return isNewAgentId(id) && more === undefined && (box === undefined || /^[a-z0-9][a-z0-9-]{0,31}$/.test(box)) ? v : ''
+  return v === 'none' || isReviewerId(v) ? v : ''
 }
 
 /**

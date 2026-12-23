@@ -8,8 +8,7 @@ import type { IssueMenuTarget } from '~/composables/useIssueMenu'
 import { useViewPrefs } from '~/composables/useViewPrefs'
 import { useIssueUnreadOrder } from '~/composables/useIssueUnreadOrder'
 import { useIssueListUrl } from '~/composables/useIssueListUrl'
-import { isNewAgentId } from '~/utils/agent-id.mjs'
-import { assigneeChoices } from '~/utils/issue-assignees.mjs'
+import { assigneeChoices, reviewerChoices } from '~/utils/issue-assignees.mjs'
 
 /**
  * The Issues page's filter and sort state: the filter row, the phone's
@@ -133,23 +132,7 @@ function useAssigneeChoices(o: IssueFiltersOpts, assigneeF: Ref<string>) {
     const who = !v ? t('issues.filter_all') : v === 'me' ? t('issues.filter_me') : v === 'none' ? t('issues.filter_unassigned') : (assigneeOptions.value.find((p) => p.id === v)?.label || v)
     return controlLabel(t('issues.filter_assignee'), who)
   })
-  /* SPL-7177: a reviewer is an R7 seat, an agent id (the hub refuses a
-     member): the roster's agents as <id>@<box> where the box is known, and
-     every reviewer the loaded rows name (a queued seat may not be announced) */
-  const reviewerOptions = computed(() => {
-    const seen = new Set<string>()
-    const out: { id: string, label: string }[] = []
-    const add = (id: string) => {
-      if (!id || seen.has(id)) return
-      seen.add(id)
-      out.push({ id, label: o.person(id) })
-    }
-    for (const p of o.people() as { id: string, box?: string }[]) {
-      if (isNewAgentId(p.id)) add(p.box ? `${p.id}@${p.box}` : p.id)
-    }
-    for (const i of o.issues.value) add(i.reviewer)
-    return out
-  })
+  const reviewerOptions = computed(() => reviewerChoices(o.people(), o.person, o.issues.value))
   return { assigneeOptions, assigneeTitle, reviewerOptions }
 }
 
@@ -249,8 +232,8 @@ function buildServerFilter(r: RawFilters): IssueFilter {
   if (r.priority !== '') f.priority = [Number(r.priority)]
   if (r.level !== '') f.level = [Number(r.level)]
   if (r.assignee) f.assignee = [r.assignee]
-  /* an unread row is always the viewer's: the badge reads the same list */
-  else if (r.unread) f.assignee = ['me']
+  /* an unread row is always the viewer's, to do or to review: the badge reads the same list */
+  else if (r.unread) f.mine = true
   if (r.reviewer) f.reviewer = [r.reviewer]
   if (r.label) f.label = [r.label]
   /* one day: issues due on or before its last minute */

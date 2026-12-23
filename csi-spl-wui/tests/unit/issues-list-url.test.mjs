@@ -18,13 +18,13 @@ describe('the Issues list URL', () => {
     assert.deepEqual([...LIST_PARAMS].sort(), Object.keys(FULL).sort())
   })
   it('CONTROL: a bad value reads as not named, and nothing throws', () => {
-    const s = listStateFromQuery({ view: 'grid', sort: 'nope', dir: 'up', unread: 'yes', status: 'nope', priority: '9', level: 'x', reviewer: 'HUM-1', deadline: '2026-13-45T99:99' })
+    const s = listStateFromQuery({ view: 'grid', sort: 'nope', dir: 'up', unread: 'yes', status: 'nope', priority: '9', level: 'x', reviewer: 'GST-1', deadline: '2026-13-45T99:99' })
     assert.deepEqual(s, { view: '', sort: { col: '', dir: '' }, unread: false, status: '', priority: '', level: '', assignee: '', reviewer: '', label: '', deadline: '', fold: null })
     assert.deepEqual(listStateQuery(s), {})
   })
-  it('SPL-7177: a reviewer is none or an agent id, bare or at a box; anything else is not named', () => {
-    for (const ok of ['none', 'a-336', 'c-001@sat', 'a-336@box-z']) assert.equal(listStateFromQuery({ reviewer: ok }).reviewer, ok)
-    for (const bad of ['HUM-1', 'CLE-07', 'bob', 'a-336@', 'a-336@Box', 'a-336@x@y', 'me']) assert.equal(listStateFromQuery({ reviewer: bad }).reviewer, '', bad)
+  it('SPL-7177: a reviewer is none, a member (SPL-9229) or an agent id, bare or at a box; anything else is not named', () => {
+    for (const ok of ['none', 'HUM-1', 'a-336', 'c-001@sat', 'a-336@box-z']) assert.equal(listStateFromQuery({ reviewer: ok }).reviewer, ok)
+    for (const bad of ['HUM-', 'HUM-1@box-z', 'GST-1', 'CLE-07', 'bob', 'a-336@', 'a-336@Box', 'a-336@x@y', 'me']) assert.equal(listStateFromQuery({ reviewer: bad }).reviewer, '', bad)
     assert.equal(listStateQuery({ reviewer: 'none' }).reviewer, 'none')
   })
   it('a date that does not exist is not a deadline', () => {

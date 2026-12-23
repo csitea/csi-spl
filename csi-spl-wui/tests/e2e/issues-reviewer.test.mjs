@@ -14,6 +14,9 @@
 //   4  No reviewer in the picker clears it again
 //   5  ?reviewer=a-336@box-z keeps only SPL-2, and the filter shows it
 //   6  ?reviewer=none keeps the rows with no reviewer
+//   8  (SPL-9229) the picker offers the members too: picking HUM-1 sets it, the
+//      row, the open issue and the History tab show the member's name the way
+//      the assignee is shown, and ?reviewer=HUM-1 keeps the row
 // Phone, 390x844:
 //   7  SPL-2's card carries the reviewer chip; SPL-3's has none
 //
@@ -53,7 +56,7 @@ async function launch() {
 
 const until = (p, fn, arg, ms) => p.waitForFunction(fn, { timeout: ms }, arg).then(() => true, () => false)
 
-async function open(browser, vp, path) {
+async function open(browser, vp, path, reviewer = REV) {
   const ctx = await browser.createBrowserContext()
   const p = await ctx.newPage()
   const errors = []
@@ -64,7 +67,7 @@ async function open(browser, vp, path) {
       localStorage.setItem('spool.mock.issues-seed', '3')
       localStorage.setItem('spool.mock.issues-reviewer', JSON.stringify({ 'SPL-2': rev }))
     } catch { /* about:blank */ }
-  }, REV)
+  }, reviewer)
   await setPageViewport(p, vp)
   await p.goto(server.base + path, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
   await applyViewport(p, vp)
@@ -117,8 +120,30 @@ try {
   await pick(p, '')
   const cleared = await until(p, () => document.querySelector('[data-test=issues-row][data-key="SPL-3"] [data-test=issues-row-reviewer]')?.getAttribute('data-reviewer') === '', null, 5000)
   ok('4 No reviewer clears it', cleared, { cleared })
+
+  /* SPL-9229: a member as the reviewer */
+  await p.click('[data-test=issues-detail] [data-test=issues-reviewer]')
+  const people = await pick(p, 'HUM-1')
+  const DET = '[data-test=issues-detail] [data-test=issues-reviewer]'
+  const memberSet = await until(p, (s) => document.querySelector(s)?.getAttribute('data-reviewer') === 'HUM-1', DET, 5000)
+  const memberRow = await until(p, () => document.querySelector('[data-test=issues-row][data-key="SPL-3"] [data-test=issues-row-reviewer]')?.getAttribute('data-reviewer') === 'HUM-1', null, 5000)
+  const named = await p.evaluate((s) => {
+    const name = (el) => (el?.querySelector('.human-name') || el)?.textContent.trim() || ''
+    return { detail: name(document.querySelector(s)), row: name(document.querySelector('[data-test=issues-row][data-key="SPL-3"] [data-test=issues-row-reviewer]')) }
+  }, DET)
+  ok('8a the picker offers the members beside the agents; a pick sets HUM-1 and the row follows',
+    people.includes('HUM-1') && people.some((v) => /^[acgmoqu]-/.test(v || '')) && memberSet && memberRow, { people, memberSet, memberRow })
+  ok('8b the open issue and the row show the same member name', named.detail !== '' && named.detail !== 'No reviewer' && named.detail === named.row, named)
+  await p.click('[data-test=issues-talk-tab][aria-controls=issues-talk-panel-history], #issues-talk-tab-history')
+  const inHistory = await until(p, (n) => (document.querySelector('[data-test=issues-detail]')?.textContent || '').includes(n) && Boolean(document.querySelector('[data-test=issues-history]')?.textContent.includes(n)), named.detail, 8000)
+  ok('8c the History tab names the member', inHistory, { inHistory })
   ok('desktop: no unexpected page errors', d.errors.length === 0, d.errors)
   await d.ctx.close()
+
+  const h = await open(browser, { width: 1280, height: 800 }, '/issues?reviewer=HUM-1', 'HUM-1')
+  const mineOnly = await until(h.p, () => [...document.querySelectorAll('[data-test=issues-row]')].map((e) => e.getAttribute('data-key')).join() === 'SPL-2', null, 8000)
+  ok('8d ?reviewer=HUM-1 keeps only the row the member reviews', mineOnly, { keys: await rowKeys(h.p) })
+  await h.ctx.close()
 
   const f = await open(browser, { width: 1280, height: 800 }, '/issues?reviewer=' + encodeURIComponent(REV))
   await f.p.waitForSelector(`${ROW}[data-key="SPL-2"]`, { visible: true, timeout: NAV_TIMEOUT }).catch(() => null)

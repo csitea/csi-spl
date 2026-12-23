@@ -145,8 +145,8 @@ PGPASSWORD=spool psql -X -q -v ON_ERROR_STOP=1 -1 "$OWNER_DSN" -c "SET LOCAL app
 [[ "$(q "SELECT string_agg(relname || '=' || relrowsecurity::int || relforcerowsecurity::int, ',' ORDER BY relname) FROM pg_class WHERE relname IN ('workspace_doc_version', 'workspace_doc_item_snap')")" == workspace_doc_item_snap=11,workspace_doc_version=11 ]] &&
   pass "ENABLE + FORCE row level security on both tables" || fail "rls flags"
 pols="$(q "SELECT string_agg(tablename || ':' || policyname || ':' || permissive, ',' ORDER BY tablename, policyname) FROM pg_policies WHERE tablename IN ('workspace_doc_version', 'workspace_doc_item_snap')")"
-[[ "$pols" == "workspace_doc_item_snap:doc_item_snap_select_repo:PERMISSIVE,workspace_doc_item_snap:human_lock:RESTRICTIVE,workspace_doc_item_snap:operator_scope:PERMISSIVE,workspace_doc_item_snap:tenant_scope:PERMISSIVE,workspace_doc_version:doc_version_select_repo:PERMISSIVE,workspace_doc_version:human_lock:RESTRICTIVE,workspace_doc_version:operator_scope:PERMISSIVE,workspace_doc_version:tenant_scope:PERMISSIVE" ]] &&
-  pass "policies: tenant_scope, operator_scope, *_select_repo, human_lock RESTRICTIVE" || fail "policies: $pols"
+[[ "$pols" == "workspace_doc_item_snap:doc_item_snap_select_repo:PERMISSIVE,workspace_doc_item_snap:human_lock:RESTRICTIVE,workspace_doc_item_snap:operator_scope:PERMISSIVE,workspace_doc_item_snap:tenant_scope:PERMISSIVE,workspace_doc_version:doc_version_select_repo:PERMISSIVE,workspace_doc_version:human_lock:RESTRICTIVE,workspace_doc_version:operator_scope:PERMISSIVE,workspace_doc_version:read_only_member:RESTRICTIVE,workspace_doc_version:tenant_scope:PERMISSIVE" ]] &&
+  pass "policies: tenant_scope, operator_scope, *_select_repo, human_lock and read_only_member (rdb 0418) RESTRICTIVE" || fail "policies: $pols"
 
 echo "--- 1. workspace_doc_content_sha"
 a1='{"z": {"y": [1, {"b": "ä", "a": "日本"}], "x": null}, "a": "öé"}'

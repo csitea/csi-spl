@@ -252,6 +252,7 @@ message feeds (the lobby, a channel, a DM, a topic and its replies),
 then press **Enter** or leave the field; a number outside 1-999 is not saved.
 Issues reads at most 500 rows at a time. Kept for this workspace.
 
+<a id="ws-doc-c25df99c-d0f8-4b12-8681-a56e4d3b4ab3"></a>
 ### 5.12 Topic pane position
 Where an open topic sits on a tablet or computer: **Beside the messages**
 (the default, the topic pane on the right) or **Below the messages** (the

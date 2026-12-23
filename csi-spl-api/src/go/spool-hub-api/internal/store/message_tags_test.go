@@ -5,7 +5,9 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 )
@@ -130,6 +132,41 @@ func TestMessageTagCap(t *testing.T) {
 				t.Fatalf("11th: %v, want ErrTooManyTopicTags", err)
 			}
 		})
+	}
+}
+
+// TestMessageTagCapConcurrent: 20 parallel adds of distinct tags on one
+// message end with exactly 10 links, 10 refusals and no stray workspace tag
+// (the message_tag_stamps row lock, messageTagLock; spec 212 scope 4).
+// RED CONTROL: AddMessageTag without its messageTagLock upsert lets the
+// parallel counts all read under 10, so more than 10 links land.
+func TestMessageTagCapConcurrent(t *testing.T) {
+	pg := rlsStore(t)
+	ctx, at := context.Background(), time.Now().UTC().Truncate(time.Microsecond)
+	tid := newTenant(t, pg)
+	msg := putMsgCard(t, pg, tid, uuid4(), "", at)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	errs := map[string]int{}
+	for i := range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := pg.AddMessageTag(ctx, MessageTagWrite{Tenant: tid, MsgID: msg, Raw: fmt.Sprintf("m-%02d", i), By: "HUM-1", At: at})
+			mu.Lock()
+			defer mu.Unlock()
+			errs[fmt.Sprint(err)]++
+		}()
+	}
+	wg.Wait()
+	if errs["<nil>"] != TopicTagsMax || errs[ErrTooManyTopicTags.Error()] != 20-TopicTagsMax {
+		t.Errorf("outcomes %v, want %d ok and %d refused", errs, TopicTagsMax, 20-TopicTagsMax)
+	}
+	if n := mvCount(t, pg, `SELECT count(*) FROM topic_tag_links WHERE tenant_id = $1 AND task_id = $2 AND kind = 'message'`, tid, msg); n != TopicTagsMax {
+		t.Errorf("%d message links, want %d", n, TopicTagsMax)
+	}
+	if n := mvCount(t, pg, `SELECT count(*) FROM topic_tags WHERE tenant_id = $1`, tid); n != TopicTagsMax {
+		t.Errorf("%d workspace tags, want %d (a refused add left one)", n, TopicTagsMax)
 	}
 }
 
@@ -275,6 +312,52 @@ func TestMessageTagChannelMove(t *testing.T) {
 	}
 	if res.Copied["topic_tag_links"] < 2 || res.Deleted["topic_tag_links"] < 2 {
 		t.Errorf("result counts: copied %d, deleted %d; want >= 2 each", res.Copied["topic_tag_links"], res.Deleted["topic_tag_links"])
+	}
+}
+
+// TestMessageTagChannelCopy: a copied reply's tags arrive in <DST> under
+// the copy's new msg_id, by slug, kind 'message', each keeping its source,
+// with the message's lock row; <SRC> keeps its own links, tags and lock row
+// (spec 212 scope 6, copy mode).
+// RED CONTROL: remapTopicTagsTx skipping kind 'message' links leaves the
+// copy with no tag; writing 'manual' for l.source makes spl-3 manual; the
+// copy's stamp list without message_tag_stamps leaves <DST> no lock row.
+func TestMessageTagChannelCopy(t *testing.T) {
+	f := seedCopy(t)
+	ctx, at := context.Background(), time.Now().UTC()
+	for _, w := range []MessageTagWrite{
+		{Tenant: f.src, MsgID: f.reply, Raw: "SPL-3", Source: TagSourceAutoIssue, By: f.both, At: at},
+		{Tenant: f.src, MsgID: f.reply, Raw: "copied-only", By: f.both, At: at},
+	} {
+		if _, err := f.pg.AddMessageTag(ctx, w); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res := f.apply(t, f.req())
+	newID := res.IDs[f.reply]
+	if newID == "" || newID == f.reply {
+		t.Fatalf("the reply's copy id %q (old %s)", newID, f.reply)
+	}
+	want := []MessageTag{{Slug: "copied-only", Source: TagSourceManual}, {Slug: "spl-3", Source: TagSourceAutoIssue}}
+	if got := msgTagsOf(t, f.pg, f.dst, newID); !reflect.DeepEqual(got, want) {
+		t.Errorf("the copied reply in <DST>: %v, want %v", got, want)
+	}
+	if got := msgTagsOf(t, f.pg, f.src, f.reply); !reflect.DeepEqual(got, want) {
+		t.Errorf("<SRC> lost the reply's tags: %v", got)
+	}
+	if !topicTagExists(t, f.pg, f.src, "copied-only") || !topicTagExists(t, f.pg, f.dst, "copied-only") {
+		t.Error("copied-only must be a tag of both workspaces")
+	}
+	for _, x := range []struct{ tenant, msg string }{{f.dst, newID}, {f.src, f.reply}} {
+		if n := mvCount(t, f.pg, `SELECT count(*) FROM message_tag_stamps WHERE tenant_id = $1 AND msg_id = $2`, x.tenant, x.msg); n != 1 {
+			t.Errorf("lock rows of %s in %s: %d, want 1", x.msg, x.tenant, n)
+		}
+	}
+	if n := mvCount(t, f.pg, `SELECT count(*) FROM topic_tag_links WHERE tenant_id = $1 AND task_id = $2 AND kind = 'message'`, f.dst, newID); n != 2 {
+		t.Errorf("message links of the copy: %d, want 2", n)
+	}
+	if res.Copied["topic_tag_links"] < 2 {
+		t.Errorf("result counts: copied %d topic_tag_links, want >= 2", res.Copied["topic_tag_links"])
 	}
 }
 

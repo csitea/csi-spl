@@ -18,6 +18,10 @@
 # @param   separated by spaces or newlines (e.g. ./internal/wire); default ./...
 # @param   (the weekly scan, CI wf 62). Given a list, the gate compares only the
 # @param   baseline lines of the files in those packages (the pre-push part).
+# @param SEC_GOSEC_CONTROL_CACHE (optional) - file of the gosec binaries whose control
+# @param   passed (sha256 of the binary + go version), default
+# @param   ~/.cache/csi-spl/gosec-control.ok; '-' = run the control every time.
+# @param   A listed binary skips the control: same binary, same verdict (SPL-9085)
 # @example ./run -a do_sec_gosec
 # @example SEC_GOSEC_PKGS='./internal/store ./internal/hub' ./run -a do_sec_gosec
 #------------------------------------------------------------------------------
@@ -89,6 +93,17 @@ EOF
   printf '%s\n' "$d"
 }
 
+# The control's verdict, cached per installed gosec binary (SPL-9085): every
+# pre-push run used to compile the control module again. The id is the
+# binary's sha256 plus the go version, so a new gosec (or go) runs it again.
+_sec_gosec_control_cache() { printf '%s' "${SEC_GOSEC_CONTROL_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/csi-spl/gosec-control.ok}"; }
+_sec_gosec_control_id() {  # <bin> -> the id, or nothing when the binary cannot be read
+  local p sum
+  p=$(command -v "$1" 2>/dev/null) || return 0
+  sum=$(sha256sum "$p" 2>/dev/null | cut -d' ' -f1) || return 0
+  [[ -n "$sum" ]] && printf 'gosec-sha256=%s go=%s\n' "$sum" "$(go env GOVERSION 2>/dev/null || echo -)"
+}
+
 # The baseline rows whose file sits in one of <pkgs> (module-relative dirs such
 # as ./internal/wire or .): gosec scans a package, not its subpackages.
 _sec_gosec_baseline_of() {  # <baseline> <pkgs...>
@@ -102,24 +117,12 @@ for line in open(sys.argv[1]):
 PY
 }
 
-do_sec_gosec() {
-  _sec_gosec_go || return 1
-  local bin
-  bin=$(_sec_gosec_bin "${SEC_GOSEC_BIN:-gosec}")
-  _sec_gosec_need "$bin" || return 1
-  local root mod baseline ctl rc
-  root=$(_sec_gosec_root) || return 1
-  mod="$root/csi-spl-api/src/go/spool-hub-api"
-  [[ -f "$mod/go.mod" ]] || { do_log "FATAL no go.mod at $mod"; return 1; }
-  baseline="${SEC_GOSEC_BASELINE:-$root/.gosec-baseline.txt}"
-  [[ -f "$baseline" ]] || { do_log "FATAL no $baseline -- gosec without a baseline is not this gate"; return 1; }
-
-  # --- control: gosec must report a finding on a planted G404 module ---------
+# The negative control: rc 1 when gosec reports nothing on the G404 module.
+_sec_gosec_control() {  # <bin>
+  local ctl n
   ctl=$(_sec_gosec_control_dir) || return 1
   do_log "INFO gosec $_SEC_GOSEC_VER control (want a G404 finding)"
-  rc=0
-  SEC_GOSEC_PHASE=control "$bin" -fmt=json -quiet -severity high "$ctl/..." >"$ctl/out.json" 2>/dev/null || rc=$?
-  local n
+  SEC_GOSEC_PHASE=control "$1" -fmt=json -quiet -severity high "$ctl/..." >"$ctl/out.json" 2>/dev/null
   n=$(python3 -c 'import json,sys
 try: print(len(json.load(open(sys.argv[1])).get("Issues",[])))
 except Exception: print(-1)' "$ctl/out.json" 2>/dev/null)
@@ -127,6 +130,29 @@ except Exception: print(-1)' "$ctl/out.json" 2>/dev/null)
   if [[ "$n" -lt 1 ]]; then
     do_log "FATAL control: gosec reported no finding on a planted G404 module (issues=$n) -- the check proved nothing"
     return 1
+  fi
+}
+
+do_sec_gosec() {
+  _sec_gosec_go || return 1
+  local bin
+  bin=$(_sec_gosec_bin "${SEC_GOSEC_BIN:-gosec}")
+  _sec_gosec_need "$bin" || return 1
+  local root mod baseline rc
+  root=$(_sec_gosec_root) || return 1
+  mod="$root/csi-spl-api/src/go/spool-hub-api"
+  [[ -f "$mod/go.mod" ]] || { do_log "FATAL no go.mod at $mod"; return 1; }
+  baseline="${SEC_GOSEC_BASELINE:-$root/.gosec-baseline.txt}"
+  [[ -f "$baseline" ]] || { do_log "FATAL no $baseline -- gosec without a baseline is not this gate"; return 1; }
+
+  # --- control: gosec must report a finding on a planted G404 module ---------
+  local cc cid
+  cc=$(_sec_gosec_control_cache); cid=$(_sec_gosec_control_id "$bin")
+  if [[ "$cc" != - && -n "$cid" ]] && grep -qxF "$cid" "$cc" 2>/dev/null; then
+    do_log "INFO gosec control: passed before for this binary ($cid, $cc) -- not run again"
+  else
+    _sec_gosec_control "$bin" || return 1
+    [[ "$cc" == - || -z "$cid" ]] || { mkdir -p "$(dirname "$cc")" 2>/dev/null && printf '%s\n' "$cid" >>"$cc"; } 2>/dev/null || true
   fi
 
   # --- scan: gosec on the hub (or SEC_GOSEC_PKGS), HIGH severity, JSON -------

@@ -146,3 +146,26 @@ accounting for **`17.34h` (69.3%)**.
   and skip the G404 control-module compile once verified for the installed
   `gosec` binary; scope `hub: Postgres gate` in CI to pushes touching `store`,
   `auth`, or `csi-spl-rdb` (matching local `PRE_PUSH_TIER=auto`).
+- **Outcome (SPL-9085, lane c-185)**, re-measured on `origin/master`
+  `76124c21a7`:
+  - **CI hub Postgres gate**: of the 200 newest completed master runs of wf 10
+    (2026-12-20T12:45Z..12-23, the 140 not cancelled, each run's jobs via
+    `gh api`), `hub-pg` ran on `n=106` push runs with an older green `hub-pg`
+    run listed (1428 job-min). Replayed through the new rule
+    (`ci-hub-pg-need.sh`, which reuses `_pp_tier_auto`), 77 of the 106 touch
+    no store, auth or rdb path nor the gate's own inputs since that green
+    run: 1009 job-min not run. The cost: 3 of the 120 finished push runs that
+    skipped the hub part would now run it (~50 runner-min), because a run
+    that skips `hub-pg` no longer moves `classify`'s hub base. 6 of the 13
+    `hub-pg` reds fell in the skipped ranges: 4 fail-fast stops for orc/iac
+    reds, 2 store timing tests on ranges with no store change.
+  - **`lint-gosec`**: on the local box since 2026-12-16 it ran `n=25` times
+    (2.41 h, median 292 s, `PASS-cached` 3). The new per-package cache,
+    replayed over those 25 heads, scans 396 of 1675 package scans (24 %);
+    the usual rescan is a store change, which re-scans store and its 10
+    importers. Measured (nice 19, load ~10, `n=1` each): the whole module
+    464 s, its 67-package list 434 s (the same 0 findings), the 11 packages
+    of a store change 381 s, one leaf package 1 s, a full cache hit no scan.
+    So the time saving is small on a store change (~15 %) and nearly all of
+    it on a run that touches only leaf packages (3 of the 25). The G404
+    control costs 0.12 s a run: caching it saves nothing measurable.

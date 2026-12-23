@@ -355,6 +355,97 @@ _ppl_gosec_present() {  # <tree>
   return 0
 }
 
+# lint-gosec VERDICT CACHE (SPL-9085): one line per package gosec passed,
+# keyed by the package's own .go files AND those of every module package it
+# imports (gosec type-checks across them), go.mod + go.sum, the baseline,
+# sec-gosec.func.sh and the gosec binary + go version. A run scans only the
+# packages with no green line; a full run (ALL) becomes the module's package
+# list, the same counts as ./... (spec 206 note, rank 3). ./... stays when
+# the baseline names a file no package holds any more (its LOWER line needs
+# the whole run), when the keys cannot be made (no go list, no gosec), and
+# with PRE_PUSH_NO_CACHE=1.
+_ppl_gosec_cache() { printf '%s' "${PRE_PUSH_GOSEC_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/csi-spl/pre-push.gosec.green}"; }
+
+# "<./pkg> <hash of its files and its module deps' files>" per package of the
+# module on <tree>; nothing when go list fails.
+_ppl_gosec_pkg_ids() {  # <tree>
+  local mod="$1/$_PPL_GO_MOD" list
+  list="$(cd "$mod" && GOFLAGS=-mod=mod GOPROXY=off GOTOOLCHAIN=local \
+    go list -e -f '{{.ImportPath}}|{{.Dir}}|{{join .Deps " "}}' ./... 2>/dev/null)" || return 0
+  python3 -c '
+import hashlib, os, sys
+mod, rows = sys.argv[1], [r.split("|", 2) for r in sys.stdin.read().splitlines() if r.count("|") == 2]
+own, rel = {}, {}
+for ip, d, _ in rows:
+    h = hashlib.sha1()
+    for f in sorted(os.listdir(d)):
+        if f.endswith(".go"):
+            h.update(f.encode() + b"\0" + open(os.path.join(d, f), "rb").read() + b"\0")
+    r = os.path.relpath(os.path.realpath(d), mod)
+    own[ip], rel[ip] = h.hexdigest(), "." if r == "." else "./" + r
+for ip, d, deps in rows:
+    h = hashlib.sha1(own[ip].encode())
+    for dep in sorted(x for x in deps.split() if x in own):
+        h.update((dep + own[dep]).encode())
+    print(rel[ip], h.hexdigest())
+' "$(realpath "$mod")" <<<"$list"
+}
+
+# The key parts every package shares; nothing when the tool cannot be read.
+_ppl_gosec_ctx() {  # <tree>
+  local tree="$1" bin p v
+  bin="$(_sec_gosec_bin "${SEC_GOSEC_BIN:-gosec}")"; p="$(command -v "$bin" 2>/dev/null)" || return 0
+  v="$("$p" -version 2>/dev/null | sed -n 's/^Version: *//p')"
+  printf 'gosec=%s bin=%s go=%s mod=%s bl=%s act=%s' "${v:--}" \
+    "$(sha256sum "$p" | cut -c1-64)" "$(go env GOVERSION 2>/dev/null || echo -)" \
+    "$(cat "$tree/$_PPL_GO_MOD/go.mod" "$tree/$_PPL_GO_MOD/go.sum" 2>/dev/null | sha1sum | cut -c1-40)" \
+    "$(sha1sum <"${SEC_GOSEC_BASELINE:-$tree/.gosec-baseline.txt}" 2>/dev/null | cut -c1-40)" \
+    "$(sha1sum <"$(dirname "${BASH_SOURCE[0]}")/sec-gosec.func.sh" | cut -c1-40)"
+}
+
+# Every baseline row's file still exists on <tree> (else ./... must report it).
+_ppl_gosec_bl_live() {  # <tree>
+  local row f
+  while IFS= read -r row; do
+    row="${row%%#*}"; [[ "$row" == *"|"*"|"* ]] || continue
+    f="${row#*|}"; f="${f%%|*}"
+    [[ -f "$1/$_PPL_GO_MOD/$f" ]] || return 1
+  done <"${SEC_GOSEC_BASELINE:-$1/.gosec-baseline.txt}"
+}
+
+# lint-gosec on <tree>: <pkgs> module-relative, empty = the whole module.
+_ppl_gosec() {  # <tree> <pkgs>
+  local tree="$1" pkgs="$2" cache ctx ids p h k n=0 rc=0
+  local -a todo=() keys=()
+  cache="$(_ppl_gosec_cache)"
+  _sec_gosec_go >/dev/null 2>&1 || true
+  [[ "${PRE_PUSH_NO_CACHE:-0}" != 1 ]] && ctx="$(_ppl_gosec_ctx "$tree")" && [[ -n "$ctx" ]] \
+    && ids="$(_ppl_gosec_pkg_ids "$tree")" && [[ -n "$ids" ]] \
+    && { [[ -n "$pkgs" ]] || _ppl_gosec_bl_live "$tree"; } || ids=""
+  if [[ -z "$ids" ]]; then
+    SEC_GOSEC_ROOT="$tree" SEC_GOSEC_PKGS="$pkgs" do_sec_gosec; return $?
+  fi
+  [[ -n "$pkgs" ]] || pkgs="$(cut -d' ' -f1 <<<"$ids")"
+  while IFS= read -r p; do
+    [[ -n "$p" ]] || continue
+    n=$((n + 1))
+    h="$(awk -v p="$p" '$1 == p { print $2; exit }' <<<"$ids")"
+    k="$(printf 'gosec-v1 %s %s %s' "$p" "${h:--}" "$ctx" | sha1sum | cut -c1-40)"
+    if [[ -n "$h" ]] && grep -qxF "$k" "$cache" 2>/dev/null; then continue; fi
+    todo+=("$p"); [[ -n "$h" ]] && keys+=("$k")
+  done <<<"$pkgs"
+  echo "lint-gosec: $((n - ${#todo[@]})) of $n package(s) green in $cache, scanning ${#todo[@]}"
+  [[ "${#todo[@]}" -eq 0 ]] && return 0
+  SEC_GOSEC_ROOT="$tree" SEC_GOSEC_PKGS="$(printf '%s\n' "${todo[@]}")" do_sec_gosec || rc=$?
+  if [[ "$rc" -eq 0 && "${#keys[@]}" -gt 0 ]]; then
+    mkdir -p "$(dirname "$cache")" 2>/dev/null && printf '%s\n' "${keys[@]}" >>"$cache" 2>/dev/null
+    if [[ "$(wc -l <"$cache" 2>/dev/null || echo 0)" -gt 4000 ]]; then
+      tail -n 2000 "$cache" >"$cache.tmp.$$" 2>/dev/null && mv -f "$cache.tmp.$$" "$cache"
+    fi
+  fi
+  return "$rc"
+}
+
 # The test files lint-tmp-path scans. ALL is every tracked in-scope file.
 _ppl_tmp_files() {  # <tree>
   local tree="$1" f src
@@ -513,7 +604,7 @@ _ppl_run_one() {  # <scanner> <tree>
         # shellcheck source=/dev/null
         source ../../bash/use-go-toolchain.sh && spl_export_go_path || exit 127
         go mod tidy -diff ) || { echo "GO MOD: go.mod/go.sum are not tidy -- run 'go mod tidy' in csi-spl-api/src/go/spool-hub-api"; rc=1; } ;;
-    lint-gosec)      SEC_GOSEC_ROOT="$tree" SEC_GOSEC_PKGS="$files" do_sec_gosec || rc=$? ;;
+    lint-gosec)      _ppl_gosec "$tree" "$files" || rc=$? ;;
   esac
   [[ "$rc" -eq 0 ]] && return 0
   # rc 127 stays 127 so the gate reports an environment gap, never "pre-existing".

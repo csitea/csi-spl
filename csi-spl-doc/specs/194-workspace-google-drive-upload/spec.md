@@ -1,8 +1,8 @@
 # 194 Workspace Google Drive upload
 
 Version v0.2 (2026-12-20), owner decisions recorded from poll `b9a1142c` (msg
-`327915c1-fe4b-44ba-9287-2c3baabfa553`). Doc only: nothing is built, no GCP
-resource or key was made, no Google API was called.
+`327915c1-fe4b-44ba-9287-2c3baabfa553`). Built so far: row B3 only (section
+8). No GCP resource or key was made, no Google API was called.
 
 Source: the owner's topic in the csitea workspace, channel `#csi-legal`,
 `topic:32f85fd8-ed3f-4cc2-95f6-431b2bfbcd0d`. Issue: SPL-6398 (v0.1), SPL-8695
@@ -310,6 +310,28 @@ defect, then green).
 | B8 | **acceptance**: PDF of msg `9fca2272` (file_id `e5a0537e...3889`) lands in confirmed Shared Drive folder renamed per Q5 = A, re-post is a no-op, changed-bytes re-upload creates a new revision (Q3 = A), reply names path and link | prd, the owner's go | dry-run listing before real run (red: unconfirmed map or dry-run mismatch blocks; green: file lands in Shared Drive, re-post no-op, reply has path and link) | secret | claude |
 | B9 | docs: help page "Save files to Google Drive", operations page (key, rotation, leak) | `csi-spl-doc/` | `do_check_dist_hygiene`, `do_check_fleet_rules_drift`, `do_spl_claim_reruns_check` (red: dist hygiene or claim diff fails; green: all 3 exit 0) | specs_and_docs | agy |
 
+Built rows:
+
+- **B3** (SPL-9141): rdb `0416_drive_uploads.sql` makes `drive_uploads`
+  (unique `NULLS NOT DISTINCT (tenant_id, file_id, folder_id)`: a row is
+  queued unrouted, `folder_id` NULL, and a second queue of the same file
+  answers the first; done / noop / failed each name what they need in a
+  CHECK; `claimed_by` + `claimed_at` hold a queued row for one worker) and
+  the append-only `drive_upload_events` (the 0174 audit shape), both RLS
+  `tenant_scope` + `operator_scope`. Store `DriveUploadStore`
+  (`api/internal/store/drive_uploads.go`, `drive_uploads_postgres.go`):
+  `QueueDriveUpload` (idempotent), `GetDriveUpload`, `ListDriveUploads`,
+  `ClaimDriveUpload` (oldest queued row, a claim lease of 10 min, `SKIP
+  LOCKED`), `ReportDriveUpload` (done | noop | failed | asked, only by the
+  claiming worker; routing a row onto a folder another row of the same file
+  holds is `ErrDriveUploadExists`, which the worker reports as `noop`),
+  `RequeueDriveUpload` (asked or failed back to queued, optionally on the
+  owner's folder, Q4 = A) and `DriveUploadEvents`. Each write appends its
+  event in the same transaction. Tests: `drive_uploads_test.go` (Memory and
+  Postgres), `drive_uploads_rls_test.go` (Postgres: catalogue, cross-tenant,
+  duplicate key, append-only, each with its red control). The channel move
+  (spec 169) leaves both tables in the source workspace.
+
 Owner steps, never a lane: S1 the go for the 072 apply; S2 the go for the
 key mint; S3 add `<SA_EMAIL>` to the Shared Drive as Content manager
 (section 3); S4 confirm the map (poll); S5 the go on the first dry-run
@@ -343,3 +365,4 @@ the same poll had Q6 = A; this final answer holds; no seventh item):
 |---|---|---|---|
 | v0.1 | 2026-11-24 | SPL-6398 | First draft for owner and cross-vendor review; 6 open questions in section 9. |
 | v0.2 | 2026-12-20 | SPL-8695 | Recorded owner's 6 answers from poll `b9a1142c` (msg `327915c1-fe4b-44ba-9287-2c3baabfa553`) as decisions in section 9; updated sections 2, 3, 4, 5, 6, 7, 8 to match; added red/green test column to build rows. |
+| v0.2 | 2026-12-23 | SPL-9141 | Section 8: row B3 built (rdb 0416 `drive_uploads` + `drive_upload_events`, store `DriveUploadStore`). |

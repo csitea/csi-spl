@@ -264,6 +264,8 @@ var notChannelTables = concat(
 		"message_revocations", "box_revokes"),
 	notChannel("a person's or a box's saved searches (rdb 0407, spec 209 4.6), keyed by owner, name no channel; a view stays with its owner in <SRC>",
 		"saved_views"),
+	notChannel("spec 194 B3 (rdb 0416): a workspace's uploads of posted files to its Google Drive and their append-only audit; channel_id, task_id and msg_id record where the file was posted, Drive is the archive, and the record stays in <SRC> (carrying it is a spec 169 follow-up)",
+		"drive_uploads", "drive_upload_events"),
 )
 
 // notChannel returns NotChannel entries that share one reason.

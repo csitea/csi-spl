@@ -43,15 +43,15 @@ function toError(e: unknown, ms = 0): SearchError {
    2026-09-21: "This tenant's topics need a member sign-in or a view
    token"), the same 401 view_door 2dfefe7 fixed for /channel, /dm and the
    roster. */
-function searchFirstPage(query: string) {
+function searchFirstPage(query: string, sort: string) {
   const api = useSpoolApi()
-  return withSessionRetry(api, () => api.search({ q: query }))
+  return withSessionRetry(api, () => api.search({ q: query, sort }))
 }
 
-/** `q` is the store's query ref, read when the call (or its retry) goes out. */
-function searchNextPage(q: Ref<string>, cursor: string) {
+/** `q` and `sort` are the store's refs, read when the call (or its retry) goes out. */
+function searchNextPage(q: Ref<string>, sort: Ref<string>, cursor: string) {
   const api = useSpoolApi()
-  return withSessionRetry(api, () => api.search({ q: q.value, cursor }))
+  return withSessionRetry(api, () => api.search({ q: q.value, sort: sort.value, cursor }))
 }
 
 /** search-v1 §6: the hub's operator catalogue, completed by ensureSearchOperators. */
@@ -75,10 +75,10 @@ function operatorsLoader(operators: Ref<SearchOperator[]>) {
 }
 
 /** SPL-6675: the calendars section read whole, real entries only, nearest upcoming first (utils/search-calendar.ts) */
-async function withCalendarWhole(r: SearchResult, q: Ref<string>): Promise<SearchResult> {
+async function withCalendarWhole(r: SearchResult, q: Ref<string>, sort: Ref<string>): Promise<SearchResult> {
   if (!r.groups.some((g) => g.type === 'calendars')) return r
   const { completeCalendarSection } = await import('~/utils/search-calendar') // off the first paint (027 budget)
-  return completeCalendarSection(r, (cursor) => searchNextPage(q, cursor), Date.now())
+  return completeCalendarSection(r, (cursor) => searchNextPage(q, sort, cursor), Date.now())
 }
 
 /**
@@ -88,19 +88,22 @@ async function withCalendarWhole(r: SearchResult, q: Ref<string>): Promise<Searc
  * `previewing` = the panel moved the route for a preview already, so the next
  * preview replaces that history entry.
  */
-function searchPanel(s: { q: Ref<string>, result: Ref<SearchResult | null>, loading: Ref<boolean>, run: (query: string) => Promise<void> }) {
+function searchPanel(s: { q: Ref<string>, sort: Ref<string>, result: Ref<SearchResult | null>, loading: Ref<boolean>, run: (query: string) => Promise<void> }) {
   const panelOpen = ref(false)
   const previewing = ref(false)
   /* a phone tap steps the panel aside (still open, hidden): the page it was
      tapped on, coming back by Back, shows it again as it was */
   const asideFrom = ref('')
-  /** an Omnibox search: the panel opens with its answer (the same query again keeps the answer and the chosen hit) */
-  function openPanel(query: string) {
-    panelOpen.value = true
+  /** an Omnibox search: the panel opens with its answer (the same query again keeps the answer and the chosen hit).
+      `sort` comes with an address (SPL-9203); '' = the hub's default. panelOpen last: the address is written on it (useSearchUrl) */
+  function openPanel(query: string, sort = '') {
     previewing.value = false
     asideFrom.value = ''
-    if (query === s.q.value && (s.result.value || s.loading.value)) return
-    void s.run(query)
+    if (query !== s.q.value || sort !== s.sort.value || !(s.result.value || s.loading.value)) {
+      s.sort.value = sort
+      void s.run(query)
+    }
+    panelOpen.value = true
   }
   /** the panel's X, Esc, or a hit actually opened: the section's own left pane comes back */
   function closePanel() {
@@ -121,6 +124,7 @@ function searchPanel(s: { q: Ref<string>, result: Ref<SearchResult | null>, load
  */
 export const useSearchStore = defineStore('search', () => {
   const q = ref('')
+  const sort = ref('')
   /* SPL-1216: the whole result (groups x rows x bodies) is READ-ONLY to the UI
      and is only ever replaced wholesale (run() and more() reassign result.value,
      never mutate it in place), so shallowRef skips the deep reactive proxy over
@@ -148,7 +152,7 @@ export const useSearchStore = defineStore('search', () => {
     loading.value = true
     const t0 = Date.now()
     try {
-      const r = await withCalendarWhole(await searchFirstPage(query), q)
+      const r = await withCalendarWhole(await searchFirstPage(query, sort.value), q, sort)
       if (mine === seq) result.value = r
     } catch (e) {
       if (mine === seq) {
@@ -168,7 +172,7 @@ export const useSearchStore = defineStore('search', () => {
     loadingMore.value = type
     const t0 = Date.now()
     try {
-      const page = await searchNextPage(q, String(g.next || ''))
+      const page = await searchNextPage(q, sort, String(g.next || ''))
       if (mine !== seq || !result.value) return
       const { mergeSearchPage } = await import('~/utils/search-results.mjs') // off the first paint (027 budget)
       result.value = mergeSearchPage(result.value, page)
@@ -181,7 +185,7 @@ export const useSearchStore = defineStore('search', () => {
 
   const loadOperators = operatorsLoader(operators)
 
-  const { panelOpen, previewing, asideFrom, openPanel, closePanel, stepAside, routeAt } = searchPanel({ q, result, loading, run })
+  const { panelOpen, previewing, asideFrom, openPanel, closePanel, stepAside, routeAt } = searchPanel({ q, sort, result, loading, run })
 
-  return { q, result, activeKey, scrollTop, panelOpen, previewing, asideFrom, loading, loadingMore, error, operators, run, more, loadOperators, openPanel, closePanel, stepAside, routeAt }
+  return { q, sort, result, activeKey, scrollTop, panelOpen, previewing, asideFrom, loading, loadingMore, error, operators, run, more, loadOperators, openPanel, closePanel, stepAside, routeAt }
 })

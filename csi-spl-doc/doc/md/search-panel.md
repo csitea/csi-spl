@@ -10,9 +10,8 @@ topic ea3ea4a3, msgs 6b9a0898 and 03ddd1e7, poll c3e059ea.
 
 1. A search typed in the Omnibox (`/search <q>`, `/search:<q>`, `/s <q>`)
    opens the **search panel**: its own column that slides open beside the
-   icon rail. The page stays where it was. There is no results page: an old
-   `/search?q=<q>` link opens the panel on the home page and leaves that
-   address at once.
+   icon rail. The page stays where it was. There is no results page: a
+   `/search?q=<q>` link opens the panel on the home page (`/?q=<q>`).
 2. While the panel is open, the section's own left list (the channels, the
    people, an issue's epics) is hidden; it keeps its width and comes back as
    it was when the search closes.
@@ -43,6 +42,15 @@ topic ea3ea4a3, msgs 6b9a0898 and 03ddd1e7, poll c3e059ea.
    size after the panel opened. A tap shows the
    hit over it (there is no room beside the list for a preview) and Back
    brings the list back, its scroll and chosen hit kept.
+8. **The address carries the search** (SPL-9203, owner HUM-10, t1 ea77bd23,
+   msgs 4e61c524 and 2eb5b432): while the panel is open the page's address
+   has `?q=<q>` (and `&sort=relevance` when a link asked for it), so the
+   copied address opens the same search in another browser, run under that
+   reader's own rights. Refining replaces it, no history entry; closing the
+   panel takes it out. A phone's tapped hit has an address without the
+   search; Back has it again. A link's `&type=<kinds>` joins `q` as its
+   `type:` term. The docs grid (`/workspace/docs?view=grid`) keeps `?q=` for
+   its own row filter: there a search is not in the address.
 
 ## 2. Calendar hits
 
@@ -65,9 +73,11 @@ orders it (`csi-spl-wui/src/utils/search-calendar.ts`).
 | open / closed state | `csi-spl-wui/src/stores/search.ts` (`panelOpen`, `openPanel`, `closePanel`) |
 | the left list hidden meanwhile | `csi-spl-wui/src/components/ChannelSidebar.vue` (`searchShut`) |
 | the calendar alone, the entry marked | `csi-spl-wui/src/pages/calendar.vue`, `CalendarMainView.vue`, `src/composables/useCalendarDeepLinks.ts` |
-| the old address | `csi-spl-wui/src/pages/search.vue` (opens the panel, then `/`) |
+| the search in the address | `csi-spl-wui/src/utils/search-url.ts` (the rules), `src/composables/useSearchUrl.ts` (the router) |
+| the `/search` address | `csi-spl-wui/src/pages/search.vue` (opens the panel, then `/?q=`) |
 
-Tests: `csi-spl-wui/tests/e2e/search-panel.test.mjs`,
+Tests: `csi-spl-wui/tests/e2e/search-panel.test.mjs`, `search-url.test.mjs`,
+`csi-spl-wui/tests/unit/search-url.test.mjs`,
 `csi-spl-wui/tests/unit/search-calendar.test.mjs`.
 
 ## 4. Not yet

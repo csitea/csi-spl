@@ -386,6 +386,20 @@ onUnmounted(() => { offDeleted(); offTopic(); window.removeEventListener('spool:
    third column or a second copy of that pane. route is declared here,
    before topicPaneOpen: stack.install reads it during setup. */
 const route = useRoute()
+/* SPL-9203: the address carries the open search; its code loads with the
+   first search, opened or named by the address (composables/useSearchUrl.ts) */
+const router = useRouter()
+const searchMock = useSpoolApi().mock
+let offSearchUrl: (() => void) | null = null
+let searchUrlAsked = false
+let shellGone = false
+watch(() => searchStore.panelOpen || Boolean(route.query.q), async (on) => {
+  if (!on || searchUrlAsked || !import.meta.client) return
+  searchUrlAsked = true
+  const m = await import('~/composables/useSearchUrl').catch(() => null) /* a chunk gone after a deploy: the address stays as it is */
+  if (m && !shellGone) offSearchUrl = m.installSearchUrl({ router, mock: searchMock })
+}, { immediate: true })
+onUnmounted(() => { shellGone = true; offSearchUrl?.() })
 const topicPage = computed(() => /^\/t\/[^/]+$/.test(productPath(route.path)))
 const section = computed(() => topicPage.value ? NONE : topicSection({ paneTaskId: livePane.taskId, topicOpen: topic.open, operatorOpen: operatorPane.open }))
 const topicPaneOpen = computed(() => section.value !== NONE)

@@ -107,6 +107,7 @@ import { useLiveFeed } from '~/stores/live'
 import { useLive } from '~/composables/useLive'
 import { useOmniboxStore } from '~/stores/omnibox'
 import { useSearchStore } from '~/stores/search'
+import { searchUrlWritten } from '~/composables/useSearchUrl'
 import { useTopicStore } from '~/stores/topic'
 import type { SearchRow } from '~/utils/search.mjs'
 import { isPlacedRow, originalHref, searchRowMenuItems, searchTarget, topicPageOf } from '~/utils/search-results.mjs'
@@ -318,6 +319,7 @@ async function tapOpen(row: SearchRow) {
 async function commit(row: SearchRow) {
   search.activeKey = row.key
   search.closePanel()
+  await searchUrlWritten() /* else the open below cancels it, and Back lands on the search again */
   if ((row.type === 'messages' || row.type === 'files') && row.msg_id) {
     const [m, p] = await Promise.all([import('~/utils/open-message.mjs'), import('~/utils/parent-section-open.mjs')])
     const out = await m.openMessage(row, {

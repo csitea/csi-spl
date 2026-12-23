@@ -20,7 +20,7 @@ describe('the search store reads through the session-door retry', () => {
     assert.match(store, /import \{ withSessionRetry \} from '~\/utils\/live-follow\.mjs'/)
     const reads = store.match(/api\.(search|searchOperators)\(/g) || []
     assert.equal(reads.length, 3, 'query, load-more and the operator catalogue')
-    for (const call of ['api.search({ q: query })', 'api.search({ q: q.value, cursor })', 'api.searchOperators()']) {
+    for (const call of ['api.search({ q: query, sort })', 'api.search({ q: q.value, sort: sort.value, cursor })', 'api.searchOperators()']) {
       const at = store.indexOf(call)
       assert.ok(at > 0, call)
       assert.match(store.slice(Math.max(0, at - 60), at), /withSessionRetry\(api, \(\) => $/, call)

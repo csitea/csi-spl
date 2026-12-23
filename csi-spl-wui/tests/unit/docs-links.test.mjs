@@ -17,9 +17,9 @@ const HELP = '/blob/master/csi-spl-doc/doc/help/'
 const DOC = 'csi-spl-doc/doc/help/how-to-post.md'
 
 describe('docsLinkHref', () => {
-  it('a blob link to a .md of the repository becomes /docs/<path>, any ref', () => {
+  it('a blob link to a .md of the repository on the trunk becomes /docs/<path>', () => {
     assert.equal(docsLinkHref(`${REPO}/blob/master/${DOC}`, REPO), '/docs/' + DOC)
-    assert.equal(docsLinkHref(`${REPO}/blob/0c6c9e0f/README.md`, REPO), '/docs/README.md')
+    assert.equal(docsLinkHref(`${REPO}/blob/master/README.md`, REPO), '/docs/README.md')
     assert.equal(docsLinkHref(`${REPO}/-/blob/main/${DOC}`, REPO), '/docs/' + DOC)
     assert.equal(docsLinkHref(`http://www.git.example.org/acme/spool/blob/master/${DOC}`, REPO), '/docs/' + DOC)
   })
@@ -38,6 +38,19 @@ describe('docsLinkHref', () => {
       `${REPO}/commit/0c6c9e0f`, `${REPO}/pull/12`, `${REPO}/tree/master/csi-spl-doc`,
       `${REPO}/raw/master/${DOC}`, `${REPO}/compare/a...b`, `${REPO}/issues/3`, `${REPO}/blob/master/csi-spl-doc`,
     ]) assert.equal(docsLinkHref(u, REPO), null, u)
+  })
+  it('SPL-9152 a blob link on a ref that is not the trunk stays as written (a sha, a branch with a /)', () => {
+    for (const u of [
+      `${REPO}/blob/wip/a-450-x/${DOC}`, `${REPO}/blob/wip/a-450-spl7644-a/README.md`,
+      `${REPO}/blob/0c6c9e0f/README.md`, `${REPO}/blob/0c6c9e0f/${DOC}#a`, `${REPO}/-/blob/feature/x/${DOC}`,
+      `${REPO}/blob/c-803-fix/${DOC}`,
+    ]) assert.equal(docsLinkHref(u, REPO), null, u)
+  })
+  it('SPL-9152 the renderer leaves a wip/<lane> blob link pointing at the repository, ref intact', () => {
+    const u = `${REPO}/blob/wip/a-450-x/${DOC}`
+    const out = markdownToHtml(`[f](${u})`, 'https://site.example.com', { breaks: true, html: true, docsRepo: REPO })
+    assert.ok(out.includes(`href="${u}"`), out)
+    assert.equal(out.includes('href="/docs/'), false)
   })
   it('CONTROL a non-.md file, a ?query and a climb stay as written', () => {
     for (const u of [`${REPO}/blob/master/csi-spl-iac/run`, `${REPO}/blob/master/${DOC}?plain=1#L3`,

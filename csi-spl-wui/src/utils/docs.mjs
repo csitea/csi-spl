@@ -69,8 +69,13 @@ export function docsHref(raw, from, route = docsRoute) {
  * env.wui.repo_web_url (/config.json repoWebUrl), never a literal host;
  * unset = only the relative form rewrites. Commit, PR, tree, raw, a non-.md
  * file, a ?query (?plain=1 line links) and any other host stay as written.
+ * SPL-9152 (owner, t1 6c21bb90): only a blob link on the trunk (master or
+ * main) maps to /docs. A link on any other ref - a sha, or a branch whose
+ * name has a '/' such as wip/<lane>/<path> - stays as written: the URL
+ * cannot tell where such a ref ends and the path begins, and the doc on
+ * that ref is not the published one.
  */
-const BLOB_RE = /^(?:\/-)?\/blob\/[^/]+\/([^?#]+)$/
+const BLOB_RE = /^(?:\/-)?\/blob\/(?:master|main)\/([^?#]+)$/
 
 /**
  * The /docs route for a link to a doc of the repository at `webUrl`, or null

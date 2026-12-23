@@ -230,7 +230,7 @@ the variable the refusal is unchanged (exit 2).
 | cnf `env.box.claude_login_pool.enabled` | `false` | the mode action plans only (it logs what it would do) until the owner turns it on |
 | cnf `env.box.claude_login_pool.back_below_pct` | `85` | back to own under this %, a 5-point hysteresis under the mark |
 | box.env `SPOOL_LOGIN2_PEER` (box 1 only) | none | `<tag>=<ssh dest>`, the peer whose account is the backup. Set with `box-config.sh` |
-| box.env `SPOOL_LOGIN_PEERS` (box 1) | `sat=satellite` | **emptied** in the owner's step 0: the main-to-main push would overwrite sat's own account |
+| box.env `SPOOL_LOGIN_PEERS` (box 1) | `sat=satellite` | **emptied** (now `none`, spec 058 section 11.3) in the owner's step 0: the main-to-main push would overwrite sat's own account |
 
 The mark itself stays task 8's key. This design adds no cutoff.
 

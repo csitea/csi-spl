@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# grok-cred-sync-cron.sh - push this box's grok login to each peer of box.env
-# SPOOL_LOGIN_PEERS ("<tag>=<ssh dest>,...") with do_spl_agent_cred_sync,
+# grok-cred-sync-cron.sh - push this box's grok login to each of its login peers
+# (spl_login_peers: box.env SPOOL_LOGIN_PEERS, else the cnf's) with do_spl_agent_cred_sync,
 # every minute (SPL-8611).
 # Installed by do_install_box_crons as the row grok-cred-sync of
 # cnf/box-crons/box-crons.manifest (`# csi-spl:box-cron:grok-cred-sync`). The
@@ -30,7 +30,9 @@ SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}"
 BOX_ENV="${SPOOL_BOX_ENV:-$SPOOL_ROOT/box.env}"
 # fail-open: a missing box.env is no peers (exit 0 below) or no tag (FATAL below)
 here="$(sed -n 's/^SPOOL_BOX_TAG=//p' "$BOX_ENV" 2>/dev/null | tail -1 | tr -d "\"' ")"
-peers="$(sed -n 's/^SPOOL_LOGIN_PEERS=//p' "$BOX_ENV" 2>/dev/null | tail -1 | tr -d "\"'")"
+# shellcheck source=../../../lib/bash/funcs/spl-box-config.func.sh
+. "$ORC/lib/bash/funcs/spl-box-config.func.sh" || { say "FATAL no box config reader in $ORC"; exit 2; }
+peers="$(unset LOGIN_PEERS; SPOOL_BOX_ENV="$BOX_ENV" spl_login_peers)"
 [ -n "$peers" ] || exit 0
 [ -n "$here" ] || { say "FATAL no SPOOL_BOX_TAG in $BOX_ENV"; exit 2; }
 

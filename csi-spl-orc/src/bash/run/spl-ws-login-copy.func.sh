@@ -146,7 +146,8 @@ _wlc_lines() {
   if [[ -n "${WS_LOGIN_PEERS+x}" ]]; then p="${WS_LOGIN_PEERS//,/ }"
   else
     f="$(_wlc_box_env)"
-    [[ -n "$f" ]] && p="$(sed -n 's/^SPOOL_LOGIN_PEERS=//p' "$f" 2>/dev/null | tail -n 1 | tr -d "\"'" | tr ',' ' ')"
+    declare -F spl_login_peers >/dev/null || source "$PROJ_PATH/lib/bash/funcs/spl-box-config.func.sh" || return 1
+    [[ -n "$f" ]] && p="$(unset LOGIN_PEERS; SPOOL_BOX_ENV="$f" spl_login_peers)"
   fi
   for p in ${p:-}; do
     [[ "${p%%=*}" =~ ^[a-z0-9][a-z0-9-]{0,31}$ && "$p" == *=?* ]] && printf '%s\n' "$p"

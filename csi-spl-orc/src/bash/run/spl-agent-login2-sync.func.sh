@@ -193,10 +193,8 @@ _l2_peer_sync() {
 
 # The tags of SPOOL_LOGIN_PEERS (LOGIN_PEERS overrides), one per line.
 _l2_main_peers() {
-  local p
-  if [[ -n "${LOGIN_PEERS+x}" ]]; then p="$LOGIN_PEERS"
-  else p="$(sed -n 's/^SPOOL_LOGIN_PEERS=//p' "$(_l2_box_env)" 2>/dev/null | tail -1 | tr -d "\"'")"; fi
-  tr ', ' '\n\n' <<<"$p" | sed -n 's/^\([a-z0-9][a-z0-9-]*\)=.*/\1/p'
+  declare -F spl_login_peers >/dev/null || source "$PROJ_PATH/lib/bash/funcs/spl-box-config.func.sh" || return 1
+  SPOOL_BOX_ENV="$(_l2_box_env)" spl_login_peers | sed -n 's/^\([a-z0-9][a-z0-9-]*\)=.*/\1/p'
 }
 
 # One credential op: _l2_at here|peer OP SLOT. Here runs the helper with the

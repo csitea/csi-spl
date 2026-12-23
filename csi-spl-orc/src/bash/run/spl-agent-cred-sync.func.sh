@@ -143,14 +143,18 @@ _cs_boxes() {
   here="${SPOOL_BOX_TAG:-$(sed -n 's/^SPOOL_BOX_TAG=//p' "$(_l2_box_env)" 2>/dev/null | tail -1 | tr -d "\"' ")}"
   [[ "$s" == "$here" || "$d" == "$here" ]] || { _cs_say "REFUSED neither box is this one (${here:-no SPOOL_BOX_TAG}): the copy runs from one of them"; return 1; }
   CS_SRC="$(_cs_dest "$s" "$here")"; CS_DST="$(_cs_dest "$d" "$here")"
-  [[ -n "$CS_SRC" && -n "$CS_DST" ]] || { _cs_say "REFUSED no ssh destination for the peer (SPOOL_LOGIN_PEERS=<tag>=<dest> in box.env)"; return 1; }
+  [[ -n "$CS_SRC" && -n "$CS_DST" ]] || { _cs_say "REFUSED no ssh destination for the peer (cnf env.box.login_check.peers, or SPOOL_LOGIN_PEERS=<tag>=<dest> in box.env)"; return 1; }
 }
 
 _cs_dest() {
   local p
   [[ "$1" == "$2" ]] && { echo here; return; }
   if [[ -n "${CRED_PEERS+x}" ]]; then p="$CRED_PEERS"
-  else p="$(sed -n 's/^SPOOL_LOGIN_PEERS=//p; s/^SPOOL_LOGIN2_PEER=//p' "$(_l2_box_env)" 2>/dev/null | tr -d "\"'")"; fi
+  else
+    declare -F spl_login_peers >/dev/null || source "$PROJ_PATH/lib/bash/funcs/spl-box-config.func.sh" || return 1
+    p="$(unset LOGIN_PEERS; SPOOL_BOX_ENV="$(_l2_box_env)" spl_login_peers
+      sed -n 's/^SPOOL_LOGIN2_PEER=//p' "$(_l2_box_env)" 2>/dev/null | tr -d "\"'")"
+  fi
   awk -F= -v t="$1" '$1 == t { v = substr($0, length(t) + 2) } END { if (v != "") print v }' <<<"${p//[, ]/$'\n'}"
 }
 

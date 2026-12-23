@@ -3,7 +3,8 @@
 # @description Start the login proof of spec 132 (sections 3 and 4) on the
 # @description refresher box, in ONE step: after a person ran /login on every
 # @description peer box (each peer then holds its own credential), empty
-# @description SPOOL_LOGIN_PEERS here and record the proof start, under the
+# @description SPOOL_LOGIN_PEERS here (`none`: an absent key takes the cnf's
+# @description peers, spl_login_peers) and record the proof start, under the
 # @description login check's tick lock, so no tick of this box can push its
 # @description credential over a peer's between the two. It writes
 # @description <state>/proof.start ("<UTC> peers-before=<list>") and a
@@ -47,13 +48,13 @@ do_spl_agent_login_proof_start() {
   (( bad == 0 )) || { echo "login-proof-start: REFUSED a person runs /login on each peer box first (spec 132 section 4)"; return 2; }
   utc="$(date -u -d "@$now" +%Y-%m-%dT%H:%M:%SZ)"
   if [[ "$dry" == 1 ]]; then
-    echo "PLAN under $state/tick.lock: SPOOL_LOGIN_PEERS= in box.env, then $state/proof.start = $utc (DRY_RUN)"
+    echo "PLAN under $state/tick.lock: SPOOL_LOGIN_PEERS=none in box.env, then $state/proof.start = $utc (DRY_RUN)"
     _lps_commands "<the start time>" "$peers"; return 0
   fi
   mkdir -p "$state" || return 1
   exec 8>>"$state/tick.lock" || return 1
   flock -w "${LOGIN_PROOF_LOCK_WAIT:-120}" 8 || { echo "login-proof-start: FAILED the login check holds $state/tick.lock"; exec 8>&-; return 1; }
-  if ! SPOOL_ROOT="$SPOOL_ROOT" bash "$PROJ_PATH/src/bash/features/spawn-agents/scripts/box-config.sh" SPOOL_LOGIN_PEERS= >/dev/null ||
+  if ! SPOOL_ROOT="$SPOOL_ROOT" bash "$PROJ_PATH/src/bash/features/spawn-agents/scripts/box-config.sh" SPOOL_LOGIN_PEERS=none >/dev/null ||
      [[ -n "$(unset LOGIN_PEERS; _lc_peer_list | xargs)" ]]; then
     echo "login-proof-start: FAILED SPOOL_LOGIN_PEERS is not empty after the edit"; exec 8>&-; return 1
   fi

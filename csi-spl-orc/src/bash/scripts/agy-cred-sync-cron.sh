@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# agy-cred-sync-cron.sh - push this box's agy login to each peer of box.env
-# SPOOL_LOGIN_PEERS ("<tag>=<ssh dest>,...") with do_spl_agent_cred_sync,
+# agy-cred-sync-cron.sh - push this box's agy login to each of its login peers
+# (spl_login_peers: box.env SPOOL_LOGIN_PEERS, else the cnf's) with do_spl_agent_cred_sync,
 # every minute (SPL-7877, owner HUM-10 2026-12-13: "make sure you have the
 # script which automatically updates the same auth to the sat box").
 # Installed by do_install_box_crons as the row agy-cred-sync of
@@ -28,7 +28,9 @@ esac
 SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}"
 BOX_ENV="${SPOOL_BOX_ENV:-$SPOOL_ROOT/box.env}"
 here="$(sed -n 's/^SPOOL_BOX_TAG=//p' "$BOX_ENV" 2>/dev/null | tail -1 | tr -d "\"' ")"
-peers="$(sed -n 's/^SPOOL_LOGIN_PEERS=//p' "$BOX_ENV" 2>/dev/null | tail -1 | tr -d "\"'")"
+# shellcheck source=../../../lib/bash/funcs/spl-box-config.func.sh
+. "$ORC/lib/bash/funcs/spl-box-config.func.sh" || { say "FATAL no box config reader in $ORC"; exit 2; }
+peers="$(unset LOGIN_PEERS; SPOOL_BOX_ENV="$BOX_ENV" spl_login_peers)"
 [ -n "$peers" ] || exit 0
 [ -n "$here" ] || { say "FATAL no SPOOL_BOX_TAG in $BOX_ENV"; exit 2; }
 

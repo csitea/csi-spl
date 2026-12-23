@@ -27,7 +27,7 @@ Before fully dropping the single-refresher fallback, we must prove that multiple
 - **Renewal interval**: The access token lives ~8 h (479 min, n=1). The proof will measure it (delta between successive `expiresAt` with a sha prefix change, via `agent-login-cred.sh stat`).
 - **Test**: Two boxes are signed in separately to the same Claude account. The `/login` on box-2 and removing `SPOOL_LOGIN_PEERS` on box-1 must be ONE step before the 48h start, to prevent box-1 from pushing over box-2.
 - **Criteria**: 
-  - 48h wall clock with `SPOOL_LOGIN_PEERS` empty on both.
+  - 48h wall clock with no login peers on both (`SPOOL_LOGIN_PEERS=none` on the refresher: an absent key takes the cnf's peers, spec 058 section 11.3).
   - >=5 renewals seen per box (sha prefix differs every sample, proving independence).
   - 0 ticks with `probe=expired` (`LOGIN_PROBE_EVERY` 300 s -> 576 probes per box in 48 h).
   - 0 ticks with `stuck_login > 0` (2880 ticks per box).

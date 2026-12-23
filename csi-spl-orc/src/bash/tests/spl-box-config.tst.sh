@@ -9,6 +9,8 @@
 #   2. spl_login_peers: LOGIN_PEERS, else box.env (`none` = no peer), else the
 #      cnf's less this box on the refresher only
 #   3. under SPOOL_TEST=1 with no box.env named: no role, no peer
+#   4. every reader of the login peers takes the cnf's when box.env names none:
+#      login check, login2 sync, cred sync, workspace copy, both cron scripts
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -68,5 +70,19 @@ for f in spl_box_roles spl_login_peers; do
   is "3. $f in a test with no box.env named: empty" "" "$(lib "$f" SPOOL_BOX_ENV=)"
 done
 
+# 4. the readers, on the refresher whose box.env names no peers
+printf 'SPOOL_BOX_TAG=box-a\nBOX_CRONS_ROLES=src-role\n' >"$BE"
+rd() { SNIPPET="$1" in_orc SPOOL_BOX_ENV="$BE" SPL_BOX_CNF_JSON="$T/cnf.json" "${@:2}" 2>"$T/err"; }
+is "4. login check" "box-b=dest-b box-c=dest-c" "$(rd _lc_peer_list)"
+is "4. login2 sync" "box-b box-c" "$(rd '_l2_main_peers | paste -sd" " -')"
+is "4. cred sync" "dest-c" "$(rd '_cs_dest box-c box-a')"
+is "4. workspace copy" "box-b=dest-b box-c=dest-c" "$(rd '_wlc_box_env() { echo "$SPOOL_BOX_ENV"; }; _wlc_lines | paste -sd" " -')"
+printf '#!/bin/sh\necho "cred-sync $CRED_VENDOR $CRED_SRC_BOX->$CRED_DST_BOX"\n' >"$T/run"; chmod +x "$T/run"
+for v in agy grok; do
+  V="${v^^}_SYNC"
+  out="$(env SPOOL_BOX_ENV="$BE" SPL_BOX_CNF_JSON="$T/cnf.json" "${V}_ALLOW_WORKTREE=1" "${V}_RUN_CMD=$T/run" \
+    bash "$PROJ_ROOT/src/bash/scripts/$v-cred-sync-cron.sh" 2>"$T/err" | sed 's/^[^ ]* //' | paste -sd'|' -)"
+  is "4. $v cred sync cron" "cred-sync $v box-a->box-b|cred-sync $v box-a->box-c" "$out"
+done
 (( fails == 0 )) && { echo "ALL PASS"; exit 0; }
 echo "$fails FAILED"; exit 1

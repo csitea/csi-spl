@@ -53,9 +53,10 @@ form and removes the legacy token.
 | box 1 -> sat | box 1, the box user's crontab, row `agy-cred-sync` of `csi-spl-orc/cnf/box-crons/box-crons.manifest`, every minute | `csi-spl-orc/src/bash/scripts/agy-cred-sync-cron.sh` runs `do_spl_agent_cred_sync` with `CRED_VENDOR=agy`, this box -> each tag of box.env `SPOOL_LOGIN_PEERS`, `DRY_RUN=0` |
 | sat -> the third box | the third box, its own cron (the owner's plan; that box's, not this repo's row) | `do_spl_agent_cred_sync` with `CRED_VENDOR=agy CRED_SRC_BOX=sat CRED_DST_BOX=<its tag> DRY_RUN=0`, run there (the copy runs from either end, the other one over ssh) |
 
-The row is installed on every box, but it runs only where box.env names
-peers. Only the box whose box.env sets `SPOOL_LOGIN_PEERS` names them, so on
-every other box a tick runs nothing and logs nothing.
+The row is installed on every box, but it runs only on a box with login
+peers: the one refresher (cnf `env.box.login_check`, or `SPOOL_LOGIN_PEERS` of
+box.env; spec 058 section 11.3). On every other box a tick runs nothing and
+logs nothing.
 While the box's CPU guard sheds (cnf `env.box.cpu_guard.shed_jobs`,
 `csi-spl-doc/doc/md/cron-no-stack.md` section 4) the tick is skipped too;
 the next tick after it copies whatever is newer.

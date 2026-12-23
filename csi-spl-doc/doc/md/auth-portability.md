@@ -73,7 +73,7 @@ section 4).
 |---|---|
 | action | `do_spl_agent_login_check` |
 | cron row | `agent-login-check`, every minute, on every box |
-| box.env | `SPOOL_LOGIN_PEERS=<tag>=<ssh dest>,...`, on the one refresher only |
+| peers | on the one refresher only: cnf `env.box.login_check.peers`; box.env `SPOOL_LOGIN_PEERS=<tag>=<ssh dest>,...` overrides it and `none` means no peer ([spec 058 section 11.3](../../specs/058-multi-machine-fleet/spec.md)) |
 | direction | home box -> satellite. A pull back in two cases, below |
 | source | the box that names peers: the home box |
 | file | `~/.claude/.credentials.json` |

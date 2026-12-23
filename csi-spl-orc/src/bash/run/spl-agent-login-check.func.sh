@@ -332,10 +332,11 @@ _lc_cred_at() {
 }
 
 # The peers, "<tag>=<ssh dest>" separated by commas or blanks: LOGIN_PEERS,
-# else box.env's SPOOL_LOGIN_PEERS (box-config.sh SPOOL_LOGIN_PEERS=sat=satellite).
+# else box.env's SPOOL_LOGIN_PEERS, else the cnf's on the refresher box
+# (spl_login_peers).
 _lc_peer_list() {
-  if [[ -n "${LOGIN_PEERS+x}" ]]; then echo "${LOGIN_PEERS//,/ }"; return 0; fi
-  sed -n 's/^SPOOL_LOGIN_PEERS=//p' "${SPOOL_BOX_ENV:-$SPOOL_ROOT/box.env}" 2>/dev/null | tail -1 | tr -d "\"'" | tr ',' ' '
+  declare -F spl_login_peers >/dev/null || source "$PROJ_PATH/lib/bash/funcs/spl-box-config.func.sh" || return 1
+  spl_login_peers | paste -sd' ' -
 }
 
 # Bring every peer's credential in line with the newest one that works.

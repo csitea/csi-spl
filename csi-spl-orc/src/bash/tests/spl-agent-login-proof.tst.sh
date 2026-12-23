@@ -122,11 +122,11 @@ out="$(start)"; rc=$?
 [ "$rc" = 0 ] && grep -q '^PLAN ' <<<"$out" && grep -q 'SPOOL_LOGIN_PEERS=sat=satellite' "$T/spool/box.env" && [ ! -e "$T/st" ] \
   && pass "4. the start's dry run changes nothing" || fail "4. dry (rc $rc: $out)"
 out="$(DRY=0 start)"; rc=$?
-[ "$rc" = 0 ] && ! grep -q 'SPOOL_LOGIN_PEERS=.' "$T/spool/box.env" && grep -q "^SPOOL_AGENT_USER=" "$T/spool/box.env" \
+[ "$rc" = 0 ] && grep -qx 'SPOOL_LOGIN_PEERS=none' "$T/spool/box.env" && grep -q "^SPOOL_AGENT_USER=" "$T/spool/box.env" \
   && grep -qx "$(utc $S) peers-before=sat=satellite" "$T/st/proof.start" \
   && grep -qE "^$(utc $S) [0-9a-f]{12} 1791828000000 peers=0$" "$T/st/cred.log" \
   && grep -q "proof on sat: cd csi-spl-orc && LOGIN_PROOF_START=$(utc $S) ./run -a do_spl_agent_login_proof" <<<"$out" \
-  && pass "4. DRY_RUN=0: peers emptied, the start and a sample recorded, the proof commands printed" || fail "4. start (rc $rc: $out; $(cat "$T/spool/box.env"))"
+  && pass "4. DRY_RUN=0: peers set to none (an absent key would take the cnf's), the start and a sample recorded, the proof commands printed" || fail "4. start (rc $rc: $out; $(cat "$T/spool/box.env"))"
 ! grep -qE 'peer [^ ]+ (get|put)' "$T/calls" && ! grep -rqE 'rt-[A-Z]+-secret|at-[A-Z]+' "$T/st" && ! grep -qE 'rt-[A-Z]+-secret|at-[A-Z]+' <<<"$out" \
   && pass "4. no credential got, put or printed" || fail "4. copied ($(cat "$T/calls"))"
 out="$(DRY=0 start)"; rc=$?

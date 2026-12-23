@@ -631,3 +631,21 @@ check and `do_spl_box_login_provision` all ask this one function, so a trusted
 box that lacks a row fails the check (`MISSING box-cron:auth-replica-pub`)
 instead of being skipped. When the answer is not known (no cnf, or a
 placeholder that is not mapped) one WARN says so and the role is not derived.
+
+### 11.3 Login peers
+
+`spl_login_peers` (same file) is the one reader of the boxes a login is pushed
+to, for the login check, the cred syncs, the workspace copy and the heartbeat:
+
+| box.env | peers |
+|---|---|
+| `SPOOL_LOGIN_PEERS=<tag>=<dest>,...` | these |
+| `SPOOL_LOGIN_PEERS=none`, or a line with no value | none |
+| no such line, the box is the refresher (`env.box.login_check.refresher_role`) | `env.box.login_check.peers` less this box and less the box of `SPOOL_LOGIN2_PEER` (that one has an account of its own) |
+| no such line, any other box | none: a second refresher would race the first |
+
+`LOGIN_PEERS` in the environment still wins. `box-config.sh SPOOL_LOGIN_PEERS=`
+removes the line, which now means "take the cnf's". **Before this lands on the
+refresher box**: when its line was removed on purpose (a running login proof,
+boxes with accounts of their own), run `box-config.sh SPOOL_LOGIN_PEERS=none`
+there first. `do_spl_agent_login_proof_start` writes `none` itself.

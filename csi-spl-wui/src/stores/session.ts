@@ -271,6 +271,9 @@ function signOutActions(state: Ref<SessionState>, claims: Ref<SessionClaims | nu
          the next member in this tab reads its own */
       const { clearPollTopics } = await import('~/utils/poll-topic.mjs')
       clearPollTopics()
+      /* SPL-9247: nor what this member clicked on a form and did not send */
+      const { clearPollDrafts } = await import('~/utils/poll-draft.mjs')
+      clearPollDrafts(hum)
       /* SPL-6821 R7 W1: the pane widths were this member's; the next member
          on this browser starts from its account's set, else the defaults */
       const { clearPaneWidths } = await import('~/utils/pane-widths.mjs')

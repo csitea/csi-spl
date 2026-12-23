@@ -148,7 +148,7 @@ After all 10 actions are served:
 <a id="ws-doc-44530a78-281a-48ce-920b-659ac18cc5ba"></a>
 ### 2.9 R9: Gate lanes
 
-Rows that modify gates, test runners, or CI checks must run their tests under `PRE_PUSH_TIER=full` and once with all `PRE_PUSH_*` environment variables unset before making their first push.
+Rows that modify gates, test runners, or CI checks must run the tests that name the changed files, once more with all `PRE_PUSH_*` environment variables unset, before making their first push; CI runs the full suites.
 
 <a id="ws-doc-c0329da7-5d1c-4a9e-9231-e2a45133318c"></a>
 ### 2.10 R10: Hourly placement and progress checks

@@ -145,3 +145,40 @@ watch(() => props.taskId, (id) => { void load(id) }, { immediate: true })
   color: var(--color-muted);
 }
 </style>
+
+<!-- SPL-9147 (owner HUM-10, t1 2bee88ce msgs 607c60bd, 22210afa; t1 0d1b3830
+     msg 67a3f197): "the x button for closing the topic's msg card pane should
+     be on the upper row of the open / close issues ... but the open close
+     issues should start 1,5 x the size of this control to the right on the
+     same line with it". While this row is drawn and the pane's X is at the
+     start (Mac style, the default), the X is drawn at this row's left end and
+     the "<n> issues" toggle starts 1.5 x the X's width to its right. The X
+     stays in the header's DOM (Tab order, aria-label, data-test unchanged),
+     as the newest-last rule of TopicPane.vue does (SPL-7534). Unscoped: the X
+     is TopicPane's; this file is lazy, so the rule loads with the row it
+     needs. A phone (<= 820 px) hides the X (Back instead) and keeps its row. -->
+<style>
+@media (min-width: 821px) {
+  .topic.live-pane[data-pane="topic"]:has(> .topic-issue-chips) > header > .topic-close[data-close-side="start"] {
+    position: absolute;
+    inset-block-start: 4px;
+    inset-inline-start: 12px;
+    z-index: 5;
+    background: var(--color-surface);
+  }
+  .topic.live-pane[data-pane="topic"]:has(> .topic-issue-chips) > header > .topic-close[data-close-side="start"]:is(:hover, :focus-visible) {
+    background: var(--color-surface-hover);
+  }
+  /* the X (32 px, .icon-btn) at 12 px, then 1.5 x 32 px of space: the toggle starts 12 + 2.5 x 32 px in */
+  .topic.live-pane[data-pane="topic"]:has(> header > .topic-close[data-close-side="start"]) > .topic-issue-chips {
+    padding-inline-start: calc(12px + 32px * 2.5);
+  }
+  .topic.live-pane[data-pane="topic"]:has(> header > .topic-close[data-close-side="start"]) > .topic-issue-chips > .topic-issue-chips__toggle {
+    min-height: 32px;
+  }
+  /* newest last: the X now sits on this row, so the replies need no band of their own for it */
+  .topic.live-pane[data-pane="topic"][data-order="newest-last"]:has(> .topic-issue-chips):has(> header > .topic-close[data-close-side="start"]) > .feed-body {
+    padding-block-start: 0;
+  }
+}
+</style>

@@ -626,6 +626,18 @@ The view is empty of links while 207 of 212 rows carry no topic. So:
   them. The choice is kept on the device per signed-in person
   (`spool.issue-chips-open.<hum>`, `wui/utils/issue-chips-fold.mjs`, every
   read and write try/catch); which issues show and their order do not change.
+- The pane's close X sits on the chip row (SPL-9147, owner HUM-10, t1
+  2bee88ce msgs 607c60bd, 22210afa; t1 0d1b3830 msg 67a3f197: "the x button
+  for closing the topic's msg card pane should be on the upper row of the
+  open / close issues ... but the open close issues should start 1,5 x the
+  size of this control to the right on the same line with it"). While the row
+  is drawn and the X is at the start (Mac style, the default), the X is drawn
+  at the row's left end and the `<n> issues` button starts 1.5 x the X's
+  width (32 px, so 48 px) to its right, on the same line. The X stays in the
+  header's DOM (Tab order, label, `data-test` unchanged); with the X at the
+  end (Windows style), with no linked issue, or on a phone (no X, Back
+  instead) nothing moves. CSS only, in `wui/components/TopicIssueChips.vue`;
+  proof `tests/e2e/topic-issue-row-close-x.test.mjs`.
 - The lane row ALSO shows the issue keys (3.2), so the issue is one click
   away even before the topic chips land (decision P3).
 

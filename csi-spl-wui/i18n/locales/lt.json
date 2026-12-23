@@ -1098,6 +1098,8 @@
       "sort_count": "Žinučių skaičius",
       "sort_prio": "Prioritetas",
       "sort_created": "Sukūrimo data",
+      "sort_dir_asc": "{key}: didėjančiai. Spustelėkite, kad būtų mažėjančiai",
+      "sort_dir_desc": "{key}: mažėjančiai. Spustelėkite, kad būtų didėjančiai",
       "window": "Surikiuotos įkeltos temos: {n}",
       "window_new": "Naujos tarp įkeltų temų: {n}",
       "empty_new": "Naujų temų nėra.",

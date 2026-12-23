@@ -1098,6 +1098,8 @@
       "sort_count": "Sõnumite arv",
       "sort_prio": "Prioriteet",
       "sort_created": "Loomise aeg",
+      "sort_dir_asc": "{key}: kasvav. Klõpsake kahaneva jaoks",
+      "sort_dir_desc": "{key}: kahanev. Klõpsake kasvava jaoks",
       "window": "Laaditud teemad sorditud: {n}",
       "window_new": "Uued laaditud teemade seas: {n}",
       "empty_new": "Uusi teemasid pole.",

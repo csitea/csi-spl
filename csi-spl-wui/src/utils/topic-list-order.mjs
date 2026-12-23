@@ -17,6 +17,13 @@
  *   sorter drop down", SPL-6456), `created` (newest topic first, by its
  *   first message's time). Ties go by last update, then `task_id`, so the
  *   order is stable (C206).
+ * - Direction (SPL-9144, owner HUM-10, t1 3228bb21, msgs 523551f5 and
+ *   2766b832): each key has its own `asc` / `desc`, flipped by the triangle
+ *   beside its radio. The default of each key is today's order, so a list
+ *   nobody flipped is unchanged: `last`, `messages`, `created` are `desc`
+ *   (newest / most first), `priority` is `asc` (1 first). The other
+ *   direction reverses the whole order inside each unread group, tie-breaks
+ *   included; the unread group stays at the edge.
  * - Unread stays at the edge after any sort (panel D9, owner rule SPL-2506):
  *   the unread group comes first, the read group after it, each in the
  *   chosen sort (C208). Rows are newest first, as every store hands a feed
@@ -31,6 +38,9 @@ export const TOPIC_LIST_FILTERS = Object.freeze(['all', 'new'])
 export const TOPIC_LIST_SORTS = Object.freeze(['last', 'messages', 'priority', 'created'])
 export const TOPIC_LIST_FILTER_DEFAULT = 'all'
 export const TOPIC_LIST_SORT_DEFAULT = 'last'
+export const TOPIC_LIST_DIRS = Object.freeze(['asc', 'desc'])
+/** each key's default direction: today's order (SPL-9144) */
+export const TOPIC_LIST_DIR_DEFAULTS = Object.freeze({ last: 'desc', messages: 'desc', priority: 'asc', created: 'desc' })
 /** a discussion nobody set: the owner's "default 3" (msg f5ed1396, spec 150 v1.1 D7, SPL-4367); issues keep 5 */
 export const TOPIC_PRIORITY_DEFAULT = 3
 
@@ -44,6 +54,29 @@ export function parseTopicListFilter(raw) {
 export function parseTopicListSort(raw) {
   const v = String(raw || '')
   return /** @type {'last' | 'messages' | 'priority' | 'created'} */ (TOPIC_LIST_SORTS.includes(v) ? v : TOPIC_LIST_SORT_DEFAULT)
+}
+
+/**
+ * A key's direction; anything but `asc` / `desc` is that key's default.
+ * @param {unknown} sort @param {unknown} raw @returns {'asc' | 'desc'}
+ */
+export function parseTopicListDir(sort, raw) {
+  const v = String(raw || '')
+  return /** @type {'asc' | 'desc'} */ (TOPIC_LIST_DIRS.includes(v) ? v : TOPIC_LIST_DIR_DEFAULTS[parseTopicListSort(sort)])
+}
+
+/**
+ * The stored directions, one per key, each parsed (a bad or missing one is its default).
+ * @param {unknown} raw @returns {Record<'last' | 'messages' | 'priority' | 'created', 'asc' | 'desc'>}
+ */
+export function parseTopicListDirs(raw) {
+  const o = raw && typeof raw === 'object' ? /** @type {Record<string, unknown>} */ (raw) : {}
+  return /** @type {any} */ (Object.fromEntries(TOPIC_LIST_SORTS.map((k) => [k, parseTopicListDir(k, o[k])])))
+}
+
+/** the other direction @param {unknown} dir @returns {'asc' | 'desc'} */
+export function flipTopicListDir(dir) {
+  return dir === 'asc' ? 'desc' : 'asc'
 }
 
 /**
@@ -92,6 +125,7 @@ function keyOf(sort, row, { countOf, priorityOf, createdOf }) {
  * @param {{
  *   filter?: unknown,
  *   sort?: unknown,
+ *   dir?: unknown,
  *   unreadOf?: (row: T) => number,
  *   countOf?: (row: T) => number,
  *   priorityOf?: (row: T) => number | null | undefined,
@@ -101,13 +135,15 @@ function keyOf(sort, row, { countOf, priorityOf, createdOf }) {
  *   only?: ReadonlySet<string> | null,
  * }} [opts] keep: spec 189 D3, task ids New keeps although read (the fresh cards);
  *   only: SPL-6613, the task ids the hub matched for the filter's title field
- *   (null = no title filter): every other row goes, `keep` included
+ *   (null = no title filter): every other row goes, `keep` included;
+ *   dir: SPL-9144, `asc` / `desc` of the sort key (missing = its default)
  * @returns {T[]} a new array, unread group first, each group in the chosen sort
  */
 export function topicListView(rows, opts = {}) {
   const list = Array.isArray(rows) ? rows : []
   const filter = parseTopicListFilter(opts.filter)
   const sort = parseTopicListSort(opts.sort)
+  const flip = parseTopicListDir(sort, opts.dir) === TOPIC_LIST_DIR_DEFAULTS[sort] ? 1 : -1
   const unreadOf = typeof opts.unreadOf === 'function' ? opts.unreadOf : () => 0
   const countOf = typeof opts.countOf === 'function' ? opts.countOf : (r) => r && r.count
   const priorityOf = typeof opts.priorityOf === 'function' ? opts.priorityOf : (r) => r && r.priority
@@ -124,8 +160,8 @@ export function topicListView(rows, opts = {}) {
   const only = opts.only instanceof Set ? opts.only : null
   const titled = only ? items.filter((d) => only.has(d.id)) : items
   const kept = filter === 'new' ? titled.filter((d) => d.unread || keep.has(d.id)) : titled
-  /* unread group first (the edge), then the chosen key, then last update, then task_id */
-  kept.sort((a, b) => Number(b.unread) - Number(a.unread) || b.k - a.k || b.last.localeCompare(a.last) || b.id.localeCompare(a.id))
+  /* unread group first (the edge), then the chosen key, then last update, then task_id; the other direction reverses all but the edge */
+  kept.sort((a, b) => Number(b.unread) - Number(a.unread) || flip * (b.k - a.k || b.last.localeCompare(a.last) || b.id.localeCompare(a.id)))
   return kept.map((d) => d.row)
 }
 

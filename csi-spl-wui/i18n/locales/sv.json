@@ -1098,6 +1098,8 @@
       "sort_count": "Antal meddelanden",
       "sort_prio": "Prioritet",
       "sort_created": "Skapad",
+      "sort_dir_asc": "{key}: stigande. Klicka för fallande",
+      "sort_dir_desc": "{key}: fallande. Klicka för stigande",
       "window": "Sorterat: de {n} inlästa ämnena",
       "window_new": "Nya bland de {n} inlästa ämnena",
       "empty_new": "Inga nya ämnen.",

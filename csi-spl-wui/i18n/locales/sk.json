@@ -1098,6 +1098,8 @@
       "sort_count": "Počet správ",
       "sort_prio": "Priorita",
       "sort_created": "Dátum vytvorenia",
+      "sort_dir_asc": "{key}: vzostupne. Kliknite pre zostupne",
+      "sort_dir_desc": "{key}: zostupne. Kliknite pre vzostupne",
       "window": "Zoradené načítané témy: {n}",
       "window_new": "Nové medzi načítanými témami: {n}",
       "empty_new": "Žiadne nové témy.",

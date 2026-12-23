@@ -1098,6 +1098,8 @@
       "sort_count": "Număr de mesaje",
       "sort_prio": "Prioritate",
       "sort_created": "Data creării",
+      "sort_dir_asc": "{key}: crescător. Faceți clic pentru descrescător",
+      "sort_dir_desc": "{key}: descrescător. Faceți clic pentru crescător",
       "window": "Sortate: subiectele încărcate ({n})",
       "window_new": "Noi dintre subiectele încărcate ({n})",
       "empty_new": "Nu există subiecte noi.",

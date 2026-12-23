@@ -17,7 +17,14 @@
      also holds a Title field. Its text goes as typed in one topic_select
      frame (spec 186 4.2, the hub resolves it, 300 ms after the last key);
      the hub's matches narrow the list, a bad pattern or no match is named
-     under the field, and the filter icon's dot shows while it narrows. -->
+     under the field, and the filter icon's dot shows while it narrows.
+     SPL-9144 (owner HUM-10, t1 3228bb21, msgs 523551f5 and 2766b832: "use
+     simple filled triangle controls for that", "once clicked it will change
+     to the triangle to the other direction , but the radiobutton will
+     stay"): each sort option has a filled triangle beside its radio, up for
+     ascending, down for descending. A click (or Enter / Space) flips that
+     key's direction and leaves the radio as it was; each key starts in
+     today's order. The sort icon's dot also shows a flipped direction. -->
 <template>
   <div
     ref="root"
@@ -54,17 +61,33 @@
         @keydown.esc.stop.prevent="close(true)"
       >
         <div class="tl-ctl__radios" role="radiogroup" :aria-label="t(g.label)" :data-testid="`topic-list-${g.id}-group`">
-          <label v-for="o in g.options" :key="o.value" class="tl-ctl__opt" :class="{ 'tl-ctl__opt--on': current(g.id) === o.value }">
-            <input
-              type="radio"
-              :name="`${uid}-${g.id}`"
-              :value="o.value"
-              :checked="current(g.id) === o.value"
-              :data-testid="`topic-list-${g.id}-${o.value}`"
-              @change="choose(g.id, o.value)"
-            />
-            <span>{{ t(o.label) }}</span>
-          </label>
+          <div v-for="o in g.options" :key="o.value" class="tl-ctl__row" :class="{ 'tl-ctl__opt--on': current(g.id) === o.value }">
+            <label class="tl-ctl__opt">
+              <input
+                type="radio"
+                :name="`${uid}-${g.id}`"
+                :value="o.value"
+                :checked="current(g.id) === o.value"
+                :data-testid="`topic-list-${g.id}-${o.value}`"
+                @change="choose(g.id, o.value)"
+              />
+              <span>{{ t(o.label) }}</span>
+            </label>
+            <button
+              v-if="g.id === 'sort'"
+              type="button"
+              class="tl-ctl__dir"
+              :data-dir="dirs[o.value as TopicListSort]"
+              :data-testid="`topic-list-sort-dir-${o.value}`"
+              :aria-label="t(dirs[o.value as TopicListSort] === 'asc' ? 'feed.topic_list.sort_dir_asc' : 'feed.topic_list.sort_dir_desc', { key: t(o.label) })"
+              :title="t(dirs[o.value as TopicListSort] === 'asc' ? 'feed.topic_list.sort_dir_asc' : 'feed.topic_list.sort_dir_desc', { key: t(o.label) })"
+              @click.stop="flipDir(o.value)"
+            >
+              <svg viewBox="0 0 10 10" width="0.625em" height="0.625em" aria-hidden="true" focusable="false">
+                <polygon :points="dirs[o.value as TopicListSort] === 'asc' ? '5,1 9.5,9 0.5,9' : '0.5,1 9.5,1 5,9'" fill="currentColor" />
+              </svg>
+            </button>
+          </div>
         </div>
         <div v-if="g.id === 'filter' && titleOn" class="tl-ctl__title">
           <label :for="`${uid}-title`" class="tl-ctl__title-label">{{ t('feed.topic_list.filter_title') }}</label>
@@ -87,7 +110,7 @@
 </template>
 
 <script setup lang="ts">
-import { useTopicListChoice } from '~/composables/useTopicListChoice'
+import { useTopicListChoice, type TopicListSort } from '~/composables/useTopicListChoice'
 import { useTopicSelect, type PatternOutcome } from '~/composables/useTopicSelect'
 import type { UiIconName } from '~/utils/uiIcons'
 
@@ -116,7 +139,7 @@ const GROUPS: { id: GroupId, icon: UiIconName, label: string, options: { value: 
 ]
 
 const { t } = useI18n({ useScope: 'global' })
-const { filter, sort, setFilter, setSort, filtered, sorted, title, setTitle, titled, titleOn } = useTopicListChoice()
+const { filter, sort, dirs, flipDir, setFilter, setSort, filtered, sorted, title, setTitle, titled, titleOn } = useTopicListChoice()
 /* one pair of radio groups per control on the page */
 const uid = `topic-list-${useId()}`
 const root = ref<HTMLElement | null>(null)
@@ -254,6 +277,29 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocDown))
   white-space: nowrap;
 }
 .tl-ctl__opt--on { background: var(--color-selected); font-weight: 600; }
+/* SPL-9144: an option row, its radio label and (on sort) its direction triangle */
+.tl-ctl__row { display: flex; align-items: center; border-radius: var(--radius-sm, 4px); }
+.tl-ctl__row > .tl-ctl__opt { flex: 1; }
+.tl-ctl__dir {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-inline-end: 2px;
+  padding: 0;
+  font-size: 0.875rem;
+  color: var(--color-muted);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm, 4px);
+  cursor: pointer;
+}
+.tl-ctl__dir:hover { color: var(--color-fg); }
+.tl-ctl__dir:focus-visible {
+  outline: var(--focus-ring-w) solid var(--focus-ring);
+  outline-offset: calc(-1 * var(--focus-ring-w));
+}
 .tl-ctl__opt:has(input:focus-visible) {
   outline: var(--focus-ring-w) solid var(--focus-ring);
   outline-offset: calc(-1 * var(--focus-ring-w));
@@ -272,6 +318,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocDown))
   .tl-ctl__btn { width: 35px; height: 32px; font-size: 0.875rem; }
   .tl-ctl__btn::after { content: ''; position: absolute; inset: 50% 0 auto; height: var(--tap); transform: translateY(-50%); }
   .tl-ctl__opt { min-height: var(--tap); }
+  .tl-ctl__dir { width: var(--tap); height: var(--tap); }
   .tl-ctl__title-field { min-height: var(--tap); font-size: 1rem; }
 }
 </style>

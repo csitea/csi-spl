@@ -1098,6 +1098,8 @@
       "sort_count": "Liczba wiadomości",
       "sort_prio": "Priorytet",
       "sort_created": "Data utworzenia",
+      "sort_dir_asc": "{key}: rosnąco. Kliknij, aby sortować malejąco",
+      "sort_dir_desc": "{key}: malejąco. Kliknij, aby sortować rosnąco",
       "window": "Posortowano wczytane tematy: {n}",
       "window_new": "Nowe spośród wczytanych tematów: {n}",
       "empty_new": "Brak nowych tematów.",

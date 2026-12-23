@@ -1098,6 +1098,8 @@
       "sort_count": "Number of messages",
       "sort_prio": "Priority",
       "sort_created": "Created",
+      "sort_dir_asc": "{key}: ascending. Click for descending",
+      "sort_dir_desc": "{key}: descending. Click for ascending",
       "window": "Sorted: the {n} topics loaded",
       "window_new": "Showing new among the {n} topics loaded",
       "empty_new": "No new topics.",

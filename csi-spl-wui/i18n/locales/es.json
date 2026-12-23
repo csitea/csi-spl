@@ -1098,6 +1098,8 @@
       "sort_count": "Número de mensajes",
       "sort_prio": "Prioridad",
       "sort_created": "Fecha de creación",
+      "sort_dir_asc": "{key}: ascendente. Haga clic para descendente",
+      "sort_dir_desc": "{key}: descendente. Haga clic para ascendente",
       "window": "Ordenados: los {n} temas cargados",
       "window_new": "Nuevos entre los {n} temas cargados",
       "empty_new": "No hay temas nuevos.",

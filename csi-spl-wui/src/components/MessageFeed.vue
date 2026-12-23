@@ -133,6 +133,7 @@ const listRows = computed(() => {
     only: choice.titleIds.value,
     filter: choice.filter.value,
     sort: choice.sort.value,
+    dir: choice.dir.value,
     unreadOf: (m: SpoolMessage) => cardNew.unseen(m),
     countOf: (m: SpoolMessage) => channel.repliesFor(String(m.task_id || '')),
     priorityOf: (m: SpoolMessage) => channel.priorityFor(String(m.task_id || '')),
@@ -148,7 +149,7 @@ const windowLine = computed(() => {
    the filter or the loaded count while it applies; gone at once under the defaults */
 const windowFlash = ref<{ id: number, text: string } | null>(null)
 let windowFlashSeq = 0
-watch(() => windowFlashKey({ line: windowLine.value, filter: choice.filter.value, sort: choice.sort.value, n: channel.newestFirst.length }), (key) => {
+watch(() => windowFlashKey({ line: windowLine.value, filter: choice.filter.value, sort: `${choice.sort.value} ${choice.dir.value}`, n: channel.newestFirst.length }), (key) => {
   windowFlash.value = key ? { id: ++windowFlashSeq, text: windowLine.value } : null
 })
 const newEmpty = computed(() => choice.filtered.value && channel.newestFirst.length > 0)

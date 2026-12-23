@@ -18,6 +18,12 @@
 //   SPL-6456 the sort menu holds 4 options, Created last (owner HUM-10,
 //        t1 a81e029c, msg 011b15dd: "add also the "created" attribute to the
 //        sorter drop down"), and Created is kept over a reload
+//   SPL-9144 each sort option has a filled triangle (owner HUM-10, t1
+//        3228bb21, msgs 523551f5 + 2766b832: "use simple filled triangle
+//        controls for that", "once clicked it will change to the triangle to
+//        the other direction , but the radiobutton will stay"): a click flips
+//        it and the drawn order, the radio stays checked, the popover stays
+//        open, Enter flips it back, the direction survives a reload
 // (C104, the initial chunk budget, is `python3 perf-budget.py` /
 // `do_spl_perf_budget`, not a browser case.)
 //
@@ -253,6 +259,50 @@ async function createdCase(p) {
   await choose(p, 'sort', 'last')
 }
 
+/* SPL-9144: the triangles, the checked radio and the drawn topic order */
+function dirNow() {
+  const g = document.querySelector('[data-testid=topic-list-sort-group]')
+  const tri = (k) => document.querySelector(`[data-testid=topic-list-sort-dir-${k}]`)
+  const last = tri('last')
+  return {
+    open: Boolean(g),
+    triangles: g ? g.querySelectorAll('button[data-testid^=topic-list-sort-dir-] svg polygon').length : 0,
+    lastDir: last?.getAttribute('data-dir') || '',
+    lastPoints: last?.querySelector('polygon')?.getAttribute('points') || '',
+    lastLabel: last?.getAttribute('aria-label') || '',
+    prioDir: tri('priority')?.getAttribute('data-dir') || '',
+    checked: g?.querySelector('input:checked')?.getAttribute('value') || '',
+    dots: document.querySelectorAll('[data-testid=topic-list-sort-dot]').length,
+    order: [...document.querySelectorAll('.feed-body [data-msg-id]')].map((el) => el.getAttribute('data-msg-id')),
+  }
+}
+
+async function directionCase(p) {
+  await goto(p, CHANNEL)
+  await p.click('[data-testid=topic-list-sort]')
+  await p.waitForSelector('[data-testid=topic-list-sort-dir-last]', { timeout: 5000 })
+  const before = await p.evaluate(dirNow)
+  ok('SPL-9144: one filled triangle per sort option, defaults last desc / priority asc, no dot', before.triangles === 4 && before.lastDir === 'desc' && before.prioDir === 'asc' && before.dots === 0 && before.lastLabel && !before.lastLabel.includes('feed.topic_list') && before.order.length > 2, before)
+  if (process.env.DIR_SHOT) await p.screenshot({ path: `${process.env.DIR_SHOT}-desc.png` })
+  await p.click('[data-testid=topic-list-sort-dir-last]')
+  await sleep(200)
+  const flipped = await p.evaluate(dirNow)
+  ok('SPL-9144: a click flips the triangle and the order, the radio stays on Last update, the popover stays open', flipped.open && flipped.lastDir === 'asc' && flipped.lastPoints !== before.lastPoints && flipped.checked === 'last' && flipped.dots === 1 && flipped.order.join() === before.order.slice().reverse().join(), { flipped, before: before.order })
+  if (process.env.DIR_SHOT) await p.screenshot({ path: `${process.env.DIR_SHOT}-asc.png` })
+  await goto(p, CHANNEL)
+  await sleep(300)
+  await p.click('[data-testid=topic-list-sort]')
+  await p.waitForSelector('[data-testid=topic-list-sort-dir-last]', { timeout: 5000 })
+  const kept = await p.evaluate(dirNow)
+  ok('SPL-9144: the direction survives a reload', kept.lastDir === 'asc' && kept.checked === 'last' && kept.order.join() === flipped.order.join(), kept)
+  await p.focus('[data-testid=topic-list-sort-dir-last]')
+  await p.keyboard.press('Enter')
+  await sleep(200)
+  const back = await p.evaluate(dirNow)
+  ok('SPL-9144: Enter on the focused triangle flips it back, today\'s order again', back.lastDir === 'desc' && back.checked === 'last' && back.dots === 0 && back.order.join() === before.order.join(), back)
+  await p.keyboard.press('Escape')
+}
+
 const server = await startServer()
 const browser = await launch()
 try {
@@ -267,6 +317,7 @@ try {
   await windowCase(p)
   await reloadCase(p)
   await createdCase(p)
+  await directionCase(p)
   ok('no page error', errors.length === 0, errors)
 } finally {
   await browser.close()

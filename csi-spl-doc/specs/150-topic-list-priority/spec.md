@@ -424,6 +424,26 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
   - Priority: 1 first, 5 last; a topic nobody set is 3, between a 2 and a
     4 (D7).
   - No third sort: poll Q2 was answered A (D12).
+- **Direction, ascending or descending, per sort key** (SPL-9144, owner
+  HUM-10, t1 3228bb21, msgs 523551f5 and 2766b832: "use simple filled
+  triangle controls for that", "once clicked it will change to the triangle
+  to the other direction , but the radiobutton will stay"). In the sort
+  popover each option has one filled triangle beside its radio, up for
+  ascending, down for descending. A click, or Enter / Space on the focused
+  triangle, flips that key's direction and the drawn order; the checked
+  radio does not move and the popover stays open. Each key's default is
+  today's order, so a user who never touches a triangle sees no change:
+  Last update, Messages and Created descending (newest or most first),
+  Priority ascending (1 first). The other direction reverses the whole
+  order inside the unread group and inside the read group, tie-breaks
+  included; the unread edge stays. The directions are kept per browser,
+  like the sort key: one JSON object of the four keys in localStorage
+  `spool-topic-list-sort-dir` (`useTopicListChoice`); a missing or bad
+  value reads as the key's default. A flipped direction of the chosen key
+  lights the sort icon's dot and flashes the loaded-topics snackbar, as a
+  key change does. `topicListView` takes it as `dir`; cases in
+  `csi-spl-wui/tests/unit/topic-list-sort-dir.test.mjs` and
+  `csi-spl-wui/tests/e2e/topic-list-control.test.mjs` (SPL-9144).
 - **Unread stays at the edge after any sort** (panel D9): owner rule
   SPL-2506, "every listing puts the items with unread at the edge"
   (`useUnreadOrder.ts:2-5`). The chosen sort orders the unread group and the

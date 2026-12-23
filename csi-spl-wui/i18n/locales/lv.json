@@ -1098,6 +1098,8 @@
       "sort_count": "Ziņojumu skaits",
       "sort_prio": "Prioritāte",
       "sort_created": "Izveides datums",
+      "sort_dir_asc": "{key}: augošā secībā. Noklikšķiniet, lai kārtotu dilstošā",
+      "sort_dir_desc": "{key}: dilstošā secībā. Noklikšķiniet, lai kārtotu augošā",
       "window": "Sakārtotas ielādētās tēmas: {n}",
       "window_new": "Jaunās starp ielādētajām tēmām: {n}",
       "empty_new": "Nav jaunu tēmu.",

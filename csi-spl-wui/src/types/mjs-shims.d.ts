@@ -2441,9 +2441,15 @@ declare module '~/utils/topic-list-order.mjs' {
   export const TOPIC_LIST_SORTS: readonly TopicListSort[]
   export const TOPIC_LIST_FILTER_DEFAULT: TopicListFilter
   export const TOPIC_LIST_SORT_DEFAULT: TopicListSort
+  export type TopicListDir = 'asc' | 'desc'
+  export const TOPIC_LIST_DIRS: readonly TopicListDir[]
+  export const TOPIC_LIST_DIR_DEFAULTS: Readonly<Record<TopicListSort, TopicListDir>>
   export const TOPIC_PRIORITY_DEFAULT: number
   export function parseTopicListFilter(raw: unknown): TopicListFilter
   export function parseTopicListSort(raw: unknown): TopicListSort
+  export function parseTopicListDir(sort: unknown, raw: unknown): TopicListDir
+  export function parseTopicListDirs(raw: unknown): Record<TopicListSort, TopicListDir>
+  export function flipTopicListDir(dir: unknown): TopicListDir
   export function topicUnreadCount(n: unknown): number
   export function topicPriority(p: unknown): number
   export function topicListView<T>(
@@ -2451,6 +2457,7 @@ declare module '~/utils/topic-list-order.mjs' {
     opts?: {
       filter?: unknown
       sort?: unknown
+      dir?: unknown
       unreadOf?: (row: T) => number
       countOf?: (row: T) => number | null | undefined
       priorityOf?: (row: T) => number | null | undefined

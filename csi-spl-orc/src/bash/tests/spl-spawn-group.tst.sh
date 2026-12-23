@@ -88,7 +88,9 @@ if op == "list":
     answer(sel)
 if op == "put":
     for r in rows:
-        if r["ask_id"] == kv["id"]: answer([r])
+        if r["ask_id"] == kv["id"]:
+            if kv.get("discussion") and not r.get("discussion"): r["discussion"] = kv["discussion"]; save()  # fills NULL, never overwrites (spec 150 B10b)
+            answer([r])
     r = {"ask_id": kv["id"], "role": kv.get("role") or "orch", "kind": kv["kind"], "from": kv["from"], "topic": kv.get("topic", ""),
          "summary": kv.get("summary", ""), "state": "open", "acked_by": "", "closed_by": "", "reason": "", "raised_n": 0,
          "placement": "", "writer_box": os.environ.get("SPOOL_DESK_BOX", "box-desk"), "c": now, "u": now}

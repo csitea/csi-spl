@@ -22,6 +22,8 @@
 #   5. a role seat: started, no put
 #   6. a put the hub refuses for every topic: a FAILED line, the orchestrator
 #      told, exit non-zero; the lane's pane is up
+#   8. SPL-9316: a lane whose discussion is archived is refused the same way;
+#      CONTROL: an archive state the hub did not answer refuses nothing
 #   7. li_issue_topic reads the issue-topic line of do_spl_issue_status
 #      ISSUE_STATUS_TOPIC=1 (a stub LI_HUB_STATUS_CMD)
 set -uo pipefail
@@ -53,6 +55,10 @@ cat > "$F/scripts/lane-map.sh" <<'EOF'
 #!/usr/bin/env bash
 verb="$1"; shift
 [ "$verb" = list ] && { echo '{"fleet":"main","hub":"ok","lanes":[]}'; exit 0; }
+if [ "$verb" = archived ]; then
+  case " ${FAKE_ARCHIVED:-} " in *" $2 "*) printf '%s\t0\t2026-12-20T22:00:00Z\n' "$2" ;; *) printf '%s\t%s\t\n' "$2" "${FAKE_ARCHIVED_RC:-1}" ;; esac
+  exit 0
+fi
 [ "$verb" = put ] || exit 0
 a="" t="" i="" b="" r=""
 while [ $# -gt 0 ]; do
@@ -110,6 +116,12 @@ has "4. dry run: a lane with no issue is refused, named" "REFUSE  c-504: a lane 
 has "4. dry run: a lane with no topic and an issue with none is refused, named" "REFUSE  c-505: a lane with no discussion and issue is not resumed (SPL-9013): it names no discussion" "$out"
 hasnt "5. dry run: no row for the role seat" "LANE    q-003" "$out"
 eq "dry run: no put, no start, nothing sent" "0 0 0" "$(wc -l < "$FAKE_CALLS") $(wc -l < "$T_TMP/started") $(wc -l < "$T_TMP/sent")"
+
+out="$(act FAKE_ARCHIVED="$GOOD")"
+has "8. an archived discussion: c-501 is refused, named with its archived-at" "REFUSE  c-501: a lane with no discussion and issue is not resumed (SPL-9013): it works for discussion $GOOD, archived at 2026-12-20T22:00:00Z" "$out"
+hasnt "8. ... no row is planned for it" "LANE    c-501" "$out"
+has "8. CONTROL: a lane on a live discussion keeps its row" "LANE    c-503" "$out"
+has "8. CONTROL: an unread archive state refuses nothing" "LANE    c-501" "$(act FAKE_ARCHIVED_RC=2)"
 
 # --- real run -----------------------------------------------------------------------
 out="$(act DRY_RUN=0)"; rc=$?

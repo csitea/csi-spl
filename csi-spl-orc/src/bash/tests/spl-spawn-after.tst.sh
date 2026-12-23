@@ -211,7 +211,8 @@ echo "spawn-window: ${LAUNCH_ID:-c-281} carries issue ${LAUNCH_KEY:-SPL-77} (wip
 echo "${LAUNCH_ID:-c-281} %42"
 STUB
 chmod +x "$T/bin/launch"
-printf '#!/usr/bin/env bash\necho "{\\"lanes\\":[]}"\n' >"$T/bin/archived-live"; chmod +x "$T/bin/archived-live"
+# shellcheck disable=SC2016 # expanded by the stub, not here
+printf '#!/usr/bin/env bash\ncase "$1" in ????????) echo "{\\"lanes\\":[],\\"topic\\":\\"$1-0000-4000-8000-000000000000\\"}";; *) echo "{\\"lanes\\":[]}";; esac\n' >"$T/bin/archived-live"; chmod +x "$T/bin/archived-live"
 printf '#!/usr/bin/env bash\necho "{\\"lanes\\": []}"\n' >"$T/bin/lanes"; chmod +x "$T/bin/lanes"
 printf '#!/usr/bin/env bash\necho 12\n' >"$T/bin/windows"; chmod +x "$T/bin/windows"
 printf '#!/usr/bin/env bash\necho "pick=box-desk reason=below its low mark"\n' >"$T/bin/pick"; chmod +x "$T/bin/pick"

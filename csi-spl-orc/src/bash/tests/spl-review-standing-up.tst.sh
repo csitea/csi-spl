@@ -69,7 +69,9 @@ if op == "list":
     answer([r for r in rows if kv.get("all") or r["state"] in OPEN])
 if op == "put":
     for r in rows:
-        if r["ask_id"] == kv["id"]: answer([r])
+        if r["ask_id"] == kv["id"]:
+            if kv.get("discussion") and not r.get("discussion"): r["discussion"] = kv["discussion"]; json.dump(rows, open(path, "w"))  # fills NULL, never overwrites (spec 150 B10b)
+            answer([r])
     r = {"ask_id": kv["id"], "role": kv.get("role") or "orch", "kind": kv["kind"], "from": kv["from"], "topic": kv.get("topic", ""),
          "discussion": kv.get("discussion", ""),
          "summary": kv.get("summary", ""), "state": "open", "raised_n": 0, "created_at": now, "updated_at": now}

@@ -180,7 +180,8 @@ echo "${LAUNCH_ID:-c-281} %42"
 STUB
 chmod +x "$T/bin/launch"
 # the archive read (SPL-4955, SPL-5671) and the pause read (spec 179): every topic live unless a case says otherwise
-printf '#!/usr/bin/env bash\necho "{\\"lanes\\":[]}"\n' >"$T/bin/archived-live"; chmod +x "$T/bin/archived-live"
+# shellcheck disable=SC2016 # expanded by the stub, not here
+printf '#!/usr/bin/env bash\ncase "$1" in ????????) echo "{\\"lanes\\":[],\\"topic\\":\\"$1-0000-4000-8000-000000000000\\"}";; *) echo "{\\"lanes\\":[]}";; esac\n' >"$T/bin/archived-live"; chmod +x "$T/bin/archived-live"
 # shellcheck disable=SC2016 # expanded by the stub, not here
 printf '#!/usr/bin/env bash\necho "${WINDOWS:-12}"\n' >"$T/bin/windows"; chmod +x "$T/bin/windows"
 # shellcheck disable=SC2016 # expanded by the stub, not here
@@ -208,7 +209,7 @@ menv() {
     "SPAWN_SHARE_BANDS={\"refactor\": [20, 30], \"bug\": [20, 30], \"feature\": [40, 100]}" "RHYTHM_NOW=2026-01-15T12:00Z" \
     "TOKEN_BURN_STATE_DIR=$T/burn" "SPAWN_PLACE_BURN_CMD=$T/bin/burn" "BURN_JSON=$T/burn.json" \
     "SPAWN_PLACE_ARCHIVED_CMD=$T/bin/archived-live" "SPAWN_PLACE_PAUSED_CMD=$T/bin/archived-live" \
-    "SPOOL_AGENT_HOME=$T/agent-home" \
+    "SPOOL_AGENT_HOME=$T/agent-home" "SPAWN_ISSUE=SPL-1" \
     "SPAWN_PLACE_BOXES=sat,box-b,lab-deb-box,bx1,bx2,bx3,bx4,bx5"  # the boxes a hand pin may name (SPL-7944): lease.conf here lists none
 }
 on() {  # <machine> <action> [env...]
@@ -312,8 +313,8 @@ out="$(on pc do_spl_spawn_place "PICK_BOXES=$SAT_BUSY" LAUNCH_ID=c-501 2>&1)"
   grep -q "^claude auto $T $T/briefs/qto-gap.md qto-gap SPAWN_BOX=sat$" "$T/launch.log" &&
   pass "hand-sat-qto-gap: the brief of qto-gap is found and launched with SPAWN_BOX=sat (control: sat under its overflow mark)" ||
   fail "pin launch: $out | $(hubrow "$P1") | $(cat "$T/launch.log")"
-grep -qx "qto-gap SPAWN_LANE_TOPIC=<unset>" "$T/launch.log.env" &&
-  pass "C6c twin: an ask topic dispatch-88982c94-p (an alias) sets no SPAWN_LANE_TOPIC" || fail "C6c twin: $(cat "$T/launch.log.env" 2>&1)"
+grep -qx "qto-gap SPAWN_LANE_TOPIC=7c0de153-0000-4000-8000-000000003170" "$T/launch.log.env" &&
+  pass "C6c twin: an ask topic dispatch-88982c94-p (an alias) is no topic: SPAWN_LANE_TOPIC is the discussion the enqueue put on the row (SPL-9316)" || fail "C6c twin: $(cat "$T/launch.log.env" 2>&1)"
 put "$P2" c-002@box-desk dispatch-88982c94 "SPAWN REQUEST sathand"
 on pc do_spl_spawn_enqueue ASK_ID="$P2" SPAWN_CLASS=bug SPAWN_PLACE=claude:sathand-qto-gap >/dev/null 2>&1
 : >"$T/launch.log"
@@ -324,7 +325,7 @@ out="$(on pc do_spl_spawn_place LAUNCH_ID=c-502 2>&1)"
 grep -qx "qto-gap SPAWN_LANE_TOPIC=88982c94" "$T/launch.log.env" &&
   pass "spec 153 3.12: an ask topic dispatch-88982c94 launches with its 8 hex for the hub to resolve" || fail "3.12 ask topic: $(cat "$T/launch.log.env" 2>&1)"
 put "$P3" c-002@box-desk dispatch-88982c94-r "SPAWN REQUEST needs judgement"
-on pc do_spl_spawn_enqueue ASK_ID="$P3" SPAWN_CLASS=bug >/dev/null 2>&1
+on pc do_spl_spawn_enqueue ASK_DISCUSSION=7c0de153-0000-4000-8000-000000003170 ASK_ID="$P3" SPAWN_CLASS=bug >/dev/null 2>&1
 rm -f "$T/pc/spool/asks/.place.last"; : >"$T/send.log"
 out="$(on pc do_spl_spawn_place 2>&1)"
 [[ "$(jq -r .state <<<"$(hubrow "$P3")")" == acked && ! -e "$T/pc/spool/asks/.place.last" ]] && grep -q "place ask ${P3:0:8} now" "$T/send.log" &&

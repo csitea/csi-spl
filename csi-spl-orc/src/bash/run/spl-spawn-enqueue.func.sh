@@ -102,6 +102,12 @@
 # @description discussion now) as DRY_RUN lines: nothing is written to the hub
 # @description (no queue op, discussion, epic reopen or reviewer), no line into
 # @description the brief, the sender is not told. Unset or 0: as before.
+# @description No row without a live discussion and an issue (SPL-9316, owner
+# @description HUM-10, t1 3830d600 msg 21135251): the discussion
+# @description spl_spawn_links_discussion finds is put on the hub row before
+# @description anything is filed or queued; none, only archived ones, a hub that
+# @description answered for none of them, or an ask with neither SPAWN_PLACE nor
+# @description an issue key is refused (one FATAL line).
 # @description The queued priority is the discussion's (ASK_DISCUSSION, a
 # @description helper's parent's, else the hub's resolve of a dispatch-<topic8>
 # @description topic), else 3; the operator workspace's own priority of the
@@ -121,6 +127,7 @@
 # @param SPAWN_KIND (optional) - the lane's task kind (spec 115); unset reads the "Kind:" of the brief <slug>.md. A mistral placement of any kind but specs_and_docs or i18n is refused (owner HUM-10, t1 b61851fb, msg 91bf8278: mistral does docs and reviews only) while cnf env.box.agent_split.mistral_coding_allowed is not true; a mistral placement of a review seat (Kind: review, reviews or code_review, or a -reviewer, -review or panel-seat slug) is refused while env.box.agent_split.mistral_review_allowed is not true (owner HUM-10, t1 91992830, msgs 65a45673 and 591ca574)
 # @param ASK_DISCUSSION (optional) - the owner topic the ask works for, a lowercase UUID (spec 150 row B10b): the queue ranks by its priority. The hub fills it while the ask has none, never overwrites; unset, the hub's resolve of a topic dispatch-<topic8> stands
 # @param SPAWN_PARENT_LANE (optional) - the agent id (<ID> or <ID>@<box>) of the live lane this is a helper of (spec 153 3.22.9, row Q9): needs SPAWN_PLACE; the parent's priority (its issue's, 1..5) allows cnf env.box.prio_helpers helpers at once (queued or live, counted by the `Parent-Lane:` line of their briefs); at the allowance the ask is refused (one FATAL line, nothing queued), under it the brief gets `Parent-Lane: <ID>` and the ask the parent's discussion
+# @param SPAWN_ISSUE (optional) - the issue key of an ask queued with no SPAWN_PLACE (it has no brief to name one); a placed row's key is its brief's
 # @param SPAWN_TAKEOVER_OF (optional) - the agent id (<ID> or <ID>@<box>) of the lane this one takes over (a -takeover or -takeover-r<N> lane, SPL-8307): needs SPAWN_PLACE; the brief gets `Takeover-Of: <ID>[@<box>]`, which travels to the lane's lifetime/brief.md, so do_spl_accepted_close also sends the original lane its ACCEPTED when the takeover lands. A brief that already names another lane is refused (one FATAL line, nothing queued)
 # @param SPAWN_PARENT_PRIO_CMD (optional) - test seam: <cmd> <issue key> prints that issue's priority; unset reads it from the hub through the desk
 # @param SPAWN_AFTER (optional) - an issue key (SPL-123) or a row slug the row waits on: placed only once it has landed on origin/master (an issue key: a commit closing it by the close rule; a slug: its lane's issue so); needs SPAWN_PLACE and its brief here
@@ -372,7 +379,7 @@ spl_spawn_q_parent_open() {  # PARENT OWN LANES
 spl_spawn_q_enqueue_op() {  # ID BY PLACE CLASS FLAG BYPASS_MSG [BRIEF]
   local key="" rc=0
   [[ -z "${7:-}" ]] || key="$(li_key_from_brief "$7" 2>/dev/null)" || key=""
-  [[ -n "${7:-}" ]] || { spl_spawn_q_op queue "$1" "$2" "" "$3" "$4" "$5" "$6"; return; }
+  [[ -n "${7:-}" ]] || { spl_spawn_q_op queue "$1" "$2" "" "$3" "$4" "$5" "$6" "${SPAWN_Q_ROW_KEY:-}"; return; }
   spl_spawn_q_op queue "$1" "$2" "" "$3" "$4" "$5" "$6" "$key" "$7" || rc=$?
   (( rc == 1 )) || return "$rc"
   if [[ -n "$key" ]]; then  # SPL-8780: a refused blob must not cost the row its issue
@@ -396,6 +403,9 @@ spl_spawn_q_enqueue() {  # ID BY PLACE CLASS URGENT(0|1) BYPASS_MSG
   declare -F spl_spawn_after_enqueue >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-after.func.sh"
   [[ -n "$place" ]] || spl_spawn_after_enqueue "$id" "" "" || return 1
   [[ "$5" == 1 ]] && flag=urgent
+  declare -F spl_spawn_links_row >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-links.func.sh"
+  local ASK_DISCUSSION="${ASK_DISCUSSION:-}" SPAWN_Q_ROW_KEY="${SPAWN_Q_ROW_KEY:-}"  # this row's only (SPL-9316)
+  [[ -n "$place" ]] || spl_spawn_links_row "$id" "" "" || return 1
   local ciseat=""; spl_spawn_q_ci_seat "$id" "$place" "$class" "$bymsg" && { ciseat=1; bymsg=""; }  # SPL-8893
   if [[ -z "$ciseat" && -z "$bymsg" && "$5" != 1 ]] && spl_spawn_q_review_seat_go "$place" "$SPL_SPAWN_REVIEW_SEAT_GO" "${SPAWN_KIND:-}"; then
     bymsg="$SPL_SPAWN_REVIEW_SEAT_GO"  # SPL-3762: the standing GO, as SPAWN_BYPASS=<GO> would record it
@@ -429,6 +439,7 @@ spl_spawn_q_enqueue() {  # ID BY PLACE CLASS URGENT(0|1) BYPASS_MSG
     [[ -z "$closed" ]] || { do_log "FATAL ask not queued: $closed" >&2; return 1; }
     [[ -z "$brief" ]] || spl_spawn_q_enqueue_links "$id" "$brief" || return 1
     [[ -z "$brief" ]] || spl_spawn_q_enqueue_discussion "$id" "$brief" || return 1  # SPL-9039
+    spl_spawn_links_row "$id" "$brief" "$place" || return 1  # SPL-9316: a live discussion, on the hub row
     # After:, Issue-Role: and the row's issue (SPL-8780), under one lock, all or nothing
     declare -F spl_spawn_q_enqueue_brief >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-queue-issue.func.sh"
     spl_spawn_q_issue_load && spl_spawn_q_issue_locked spl_spawn_q_enqueue_brief "$id" "$by" "$place" "$brief" || return 1

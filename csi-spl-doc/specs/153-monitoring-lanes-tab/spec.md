@@ -1,5 +1,13 @@
 # 153 Monitoring: the tab row beside the heading, and a live Lanes tab
 
+Addendum (2026-12-23, SPL-9316): section 3.43 "No queue row and no lane
+without a live discussion": the enqueue, every spawn path and the restore
+refuse, before anything is created, a row or a lane with no live discussion
+or no issue; a hand placement carries the request's links into its lane row.
+The hub's own refusal, its database constraint and what an archived or moved
+discussion does to its queued rows are not built yet. Owner HUM-10, t1
+`3830d600`, msg `21135251`. Cases C217-C223.
+
 Addendum (2026-12-22, SPL-9013): section 3.42 "A restored lane writes its
 row": `do_spl_agent_identity_restore` refuses a lane with no issue or no
 discussion, and puts the hub lane row of each lane it resumes, falling back
@@ -1795,8 +1803,8 @@ What changes:
   the brief's first `Discussion:` line, where the spawn's lane write reads
   it (`li_discussion_named_in_brief`). None: ONE `FATAL` line naming the
   brief and the line, nothing queued; a read the hub did not answer: one
-  `WARN`, queued as before. A brief that names none keeps the links check
-  of 3.20. Tests: `csi-spl-orc/src/bash/tests/spl-spawn-queue.tst.sh`, the
+  `WARN`, then refused unless another discussion is named (3.43). A brief
+  that names none keeps the links check of 3.20, then 3.43's. Tests: `csi-spl-orc/src/bash/tests/spl-spawn-queue.tst.sh`, the
   SPL-9039 cases.
 - **`unknown` is a value**, not a gap: an old row's done write carries it,
   and the issue-discussion fill of 3.12 (`laneTopicsFromIssues`) treats it
@@ -3894,6 +3902,56 @@ their issue's own discussion.
 |---|---|---|---|---|
 | C215 | restore of a lane with `Issue:` and `Topic:`; one whose `Discussion:` is a task id the hub refuses; one whose `Topic:` is only a task id; a role seat | one put with topic, issue, branch, repo; refused, then put with the issue's own discussion; put with the issue's own discussion; no put | `csi-spl-orc/src/bash/features/spawn-agents/tests/test-agent-identity-restore-lane-row.sh` | master `1f30f2044`: 14 of 19 checks fail |
 | C216 | a lane with no issue; a lane with no topic whose issue has none; a put refused for every topic | REFUSE, not started, one blocker each; FAILED, the orchestrator told, exit non-zero | same | same run |
+
+### 3.43 No queue row and no lane without a live discussion (SPL-9316)
+
+Owner HUM-10, t1 `3830d600`, 2026-12-23, msg `21135251`. On that day's queue
+30 of 108 rows showed a dash for their discussion: the enqueue read the
+brief's discussion (3.21) and wrote it into the brief, never onto the hub
+row. An archived discussion, and the workspace's issue backlog, count as none.
+
+- **One resolver** (`spl_spawn_links_discussion`, `spl-spawn-links.func.sh`):
+  the first LIVE one of the row's own discussion, `ASK_DISCUSSION` /
+  `SPAWN_LANE_TOPIC`, the brief's `Discussion:` and `Topic:` lines and `/t/`
+  link, the ask's topic (a uuid or `dispatch-<topic8>`), the issue's
+  discussions, a `dispatch-<topic8>` in the brief. Each id is resolved as the
+  lane put does. A full uuid whose archive state the hub did not answer is
+  taken, one `WARN`.
+- **The enqueue** (`spl_spawn_links_row`, also for a work group's rows) puts
+  that discussion on the hub row before an issue is filed or the row queued.
+  One `FATAL` line, nothing queued: none is live; the hub answered for none
+  of them ("run it again"); the hub did not store it, or the row keeps
+  another one; an ask with no `SPAWN_PLACE` and no `SPAWN_ISSUE`.
+- **Every spawn** (`spawn-window.sh`: the placer, a hand placement, a remote
+  request, a handover) asks `do_spl_spawn_links` before it claims the ask, an
+  id or a window, or sends a remote request. Refused: exit 20, one `REFUSED`
+  line. Linked: the request's discussion and issue go into the lane row. The
+  placer hands an exit 20 to the holder; a retry would change nothing.
+- **The lane row first.** The launcher waits for the hub's answer to its lane
+  put and refuses the start without it (exit 19), so no CLI runs in a lane
+  nobody sees.
+- **Not judged:** a role seat (001-003), a respawn, a dry run, a box with no
+  fleet, an od pool seat. When the action cannot judge, one `WARN` and the
+  lane put decides.
+- **The restore** (3.42) also refuses a lane whose discussion is archived; an
+  archive state the hub did not answer refuses nothing.
+- **The back-fill** (3.11, `do_spl_lane_backfill_links`) also takes a lane
+  with a window here and no live hub row, when its files name both links, and
+  reads a stored `unknown` as missing.
+
+**Not built yet**: the hub refusing such a row or lane itself, the database
+constraint with its back-fill, and queued rows leaving the queue when their
+discussion is archived, or following it when it is moved.
+
+| # | case | expected | where | red control |
+|---|---|---|---|---|
+| C217 | links of an ask by id and by slug; of a brief; of an epic + spec brief; an archived first candidate with a live later one | the live discussion and the issue (`file` for the epic + spec one) | `csi-spl-orc/src/bash/tests/spl-spawn-links.tst.sh` | master: no such action |
+| C218 | only an archived discussion; only the issue backlog; no issue; neither | refused, one line naming each missing link | same | the archive read answering live: linked |
+| C219 | enqueue of a row with no discussion; the hub not storing it; the row keeping an archived one; no hub row; no placement and no issue | the discussion is on the hub row; the others refused, nothing queued | same | without `spl_spawn_links_row` the row stays empty |
+| C220 | a spawn whose links are refused, here and for another box | exit 20, no id, no window, nothing sent | `csi-spl-orc/src/bash/features/spawn-agents/tests/test-spawn-lane-links.sh` | without `sw_links` the lane starts |
+| C221 | a hand placement whose brief names no links; a lane put the hub does not write | the row carries the request's discussion and issue; exit 19, the CLI never started | same | `SPAWN_LANE_LINKS=0` (tests only): the lane starts with no row |
+| C222 | restore of a lane whose discussion is archived; one whose archive state is unread | REFUSE, no row; restored | `csi-spl-orc/src/bash/features/spawn-agents/tests/test-agent-identity-restore-lane-row.sh` | the unread twin |
+| C223 | back-fill: a window with no row; with an old done row; just closed; naming no issue; a role seat | the first two get a row; the others none | `csi-spl-orc/src/bash/tests/lane-backfill-links.tst.sh` | without `lane_backfill_window_only` none |
 
 ## 4. Cases
 

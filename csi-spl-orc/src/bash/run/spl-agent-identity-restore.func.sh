@@ -206,7 +206,7 @@ _ai_restore_lane() {  # MODE ID WORKTREE
     [[ -n "$_SL_ISSUE" ]] || { echo "names no issue (lifetime/issue, the brief's Issue: line; $BRIEF)"; exit 1; }
     [[ -n "$_SL_TOPIC" ]] || own="$(_spawn_lane_own_topic "$_SL_ISSUE")"
     [[ -n "$_SL_TOPIC" || -n "$own" ]] || { echo "names no discussion (the brief's Topic:/Discussion: line; $BRIEF), and its issue $_SL_ISSUE has none of its own"; exit 1; }
-    [[ "$mode" == check ]] && exit 0
+    if [[ "$mode" == check ]]; then _ai_restore_archived "${_SL_TOPIC:-$own}" && exit 1; exit 0; fi
     BRANCH="$(_ai_wt_git "$wt" rev-parse --abbrev-ref HEAD)" gcd="$(_ai_wt_git "$wt" rev-parse --path-format=absolute --git-common-dir)"
     REPO="${gcd%/.git}" SLUG="${BRANCH#"$id"-}"
     [[ -n "$own" ]] && SPAWN_LANE_TOPIC="$own"
@@ -216,6 +216,15 @@ _ai_restore_lane() {  # MODE ID WORKTREE
     SPAWN_DRY_RUN=0 SPAWN_LANE_PUT_WAIT=1 _spawn_lane_put 2>/dev/null && exit 0
     tail -1 "$root/$id/lane-unlinked.log" 2>/dev/null | cut -c1-300; exit 1
   )
+}
+
+# 0 and the why when TOPIC is archived: such a lane works for no live
+# discussion (SPL-9316). 1 when it is live, or the hub did not say.
+_ai_restore_archived() {  # TOPIC
+  local rc at
+  IFS=$'\t' read -r _ rc at < <(bash "$_SP_DIR/lane-map.sh" archived --topics "$1" 2>/dev/null | tail -1)
+  [[ "$rc" == 0 ]] || return 1
+  echo "works for discussion $1, archived at ${at:-an unknown time}"
 }
 
 # The put after a start: nothing when its row landed, else rc 1, one FAILED

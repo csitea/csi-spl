@@ -14,6 +14,11 @@
 #   4. (R7 c-287 N2) a live row whose agent has no pane on this box is left
 #      out: a write would bump updated_at and bring a dead lane back onto
 #      the page (the 3.2 active rule). RED on 5a5a1b955: c-507 was filled.
+#   5. SPL-9316: a lane with a pane and no live row (c-508 no row, c-509 an old
+#      done row) gets one with its worktree's branch and repo; none for a
+#      just-closed one (c-510), one whose files name no issue (c-511), or a
+#      role seat (c-002). RED CONTROL: without lane_backfill_window_only no
+#      row is written.
 #   RED CONTROL (master 4cd5b29d2): the action did not exist.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -75,7 +80,7 @@ brief c-507 "# Lane brief\ntopic:$U1\nIssue: SPL-8\n"
 run() {
   env PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$T/spool" LANE_FLEET=main LANE_BOX=sat SPOOL_DESK_BOX=sat \
     LANE_HUB_CMD="$T/bin/hub" HUB_DIR="$T/hub" LANE_HUB_BACKOFF=0 \
-    LANE_BACKFILL_LIVE_IDS="c-501 c-502 c-503 c-001 c-504 c-505 c-506" "$@" bash -c '
+    LANE_BACKFILL_LIVE_IDS="c-501 c-502 c-503 c-001 c-505 c-506" "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
     source "'"$PROJ_ROOT"'/src/bash/run/spl-lane-backfill-links.func.sh"
@@ -109,6 +114,21 @@ out="$(run DRY_RUN=0)"; rc=$?
 out="$(run)"
 [[ "$out" == *"1 live lane row(s) lacked a topic or an issue; 0 can be filled"* ]] && pass "a second run finds only the lane that names nothing" ||
   fail "second run: $out"
+
+# 5. window-only lanes
+git init -q "$T/repo-x" && git -C "$T/repo-x" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m x && git -C "$T/repo-x" checkout -q -b c-508-b
+printf 'c-508\tclaude\t%%1\t%s\t-\t-\n' "$T/repo-x" >"$T/spool/registry.tsv"
+brief c-508 "# Brief: window only\nTopic: $U1\nIssue: SPL-8\n"; brief c-509 "# Reused id\nTopic: $U2\nIssue: SPL-9\n"
+brief c-510 "# Closing\nTopic: $U2\nIssue: SPL-10\n"; brief c-511 "# No issue\nTopic: $U2\n"; brief c-002 "# Seat\nTopic: $U2\nIssue: SPL-3\n"
+jq -c --arg now "$(date -u +%Y-%m-%dT%H:%M:%S.123Z)" '.lanes += [
+  {agent_id: "c-509", agent_box: "sat", state: "done", topic: "old", issue_key: "SPL-1", updated_at: "2026-01-01T00:00:00Z"},
+  {agent_id: "c-510", agent_box: "sat", state: "done", topic: "old", issue_key: "SPL-1", updated_at: $now}]' "$T/hub/main.json" >"$T/m" && mv "$T/m" "$T/hub/main.json"
+rm -f "$T/hub/writes"
+out="$(run DRY_RUN=0 LANE_BACKFILL_LIVE_IDS="c-002 c-505 c-508 c-509 c-510 c-511")"; rc=$?
+[[ $rc -eq 0 && "$(sort "$T/hub/writes" 2>/dev/null | paste -sd,)" == "c-508,c-509" ]] &&
+  pass "a lane with a pane and no live row gets one; not a closing one, one naming no issue, a role seat or one with its row" || fail "window only (rc=$rc): $(cat "$T/hub/writes" 2>/dev/null) $out"
+[[ "$(field c-508 topic)|$(field c-508 issue_key)|$(field c-508 branch)|$(field c-508 repo)|$(field c-508 scope)|$(field c-509 state)" == "$U1|SPL-8|c-508-b|repo-x|window only|live" ]] &&
+  pass "its row carries the brief's topic and issue, the worktree's branch and repo" || fail "window-only row: $(cat "$T/hub/main.json")"
 
 echo
 if [ "$fails" -eq 0 ]; then echo "lane-backfill-links: all passed"; exit 0; fi

@@ -1473,6 +1473,8 @@
     "pure_agent": "Czysty agent",
     "biz_customer": "Klient biznesowy",
     "regular_user": "Zwykły użytkownik",
+    "architect": "Architekt",
+    "visitor": "Gość",
     "internal_accountant": "Księgowy wewnętrzny",
     "external_accountant": "Księgowy zewnętrzny"
   },

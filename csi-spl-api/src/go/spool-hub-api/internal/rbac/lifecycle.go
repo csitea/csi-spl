@@ -127,7 +127,8 @@ func CellsOf(roles map[string]Role) Cells {
 // Today is the list as the system grants fill it: the agile preset.
 func Today() Cells { return CellsOf(DefaultRoles()) }
 
-// roleLetters is the spec's one-letter shorthand of the member roles.
+// roleLetters is the spec's one-letter shorthand of the eight member roles of
+// spec 152; architect and visitor have no letter (Preset fills them).
 var roleLetters = map[byte]string{
 	'O': BizOwner, 'A': Admin, 'P': ProductOwner, 'D': Developer,
 	'T': Tester, 'G': PureAgent, 'C': BizCustomer, 'U': RegularUser,
@@ -170,6 +171,10 @@ var presetFills = map[string][3]string{
 	EmbedsManage:       {"O", "O", "O"},
 }
 
+// architectKeeps is what the owner gave the architect by name (025 §14, msg
+// a87d03c6): a preset that takes it from the developer leaves it here.
+var architectKeeps = map[string]bool{IssuesPrioritise: true, ResultsAccept: true}
+
 // presetColumn is each preset's column in presetFills.
 var presetColumn = map[string]int{PresetStrict: 0, PresetCorporate: 1, PresetMoveFast: 2}
 
@@ -191,6 +196,8 @@ func Preset(id string) (Cells, bool) {
 		for j := 0; j < len(fills[col]); j++ {
 			c.set(action, roleLetters[fills[col][j]], true)
 		}
+		// 025 §14: the architect follows the developer; the visitor stays false.
+		c.set(action, Architect, c.Get(action, Developer) || architectKeeps[action])
 	}
 	return c, true
 }

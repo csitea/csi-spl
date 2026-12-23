@@ -1473,6 +1473,8 @@
     "pure_agent": "Puhdas agentti",
     "biz_customer": "Liiketoiminnan asiakas",
     "regular_user": "Tavallinen käyttäjä",
+    "architect": "Arkkitehti",
+    "visitor": "Vierailija",
     "internal_accountant": "Sisäinen kirjanpitäjä",
     "external_accountant": "Ulkoinen kirjanpitäjä"
   },

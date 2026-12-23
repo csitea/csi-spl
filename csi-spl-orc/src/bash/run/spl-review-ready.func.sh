@@ -10,7 +10,7 @@
 # @description   1. the pre-push gate as a review run (PRE_PUSH_REF=review,
 # @description      tier fast): hygiene, stale-tree, owner-orders, commit-links
 # @description      and the lint parts on the touched files, plus the module
-# @description      parts the change touches (api, iac, iac-cross, cnf, wui,
+# @description      parts the change touches (api, api-pg, iac, iac-cross, cnf, wui,
 # @description      wui-vendor, wui-lang-review, wui-e2e, orc, orc-features,
 # @description      blog); every part is a gate part, so its green verdict
 # @description      lands in the part cache the land gate reads (spec 206 F1 3)
@@ -23,8 +23,11 @@
 # @description      _spl_review_go_c4_missing): a *.tst.sh / test-*.sh / rc*.sh
 # @description      found in the tree runs with bash; a tests/unit *.test.mjs
 # @description      with node --test; shellcheck on the touched *.sh;
-# @description      do_check_pre_push is step 1; PRE_PUSH_TIER=full turns
-# @description      step 1 into a full-tier run of every touched part. A named test missing from the tree FAILs;
+# @description      do_check_pre_push is step 1, and so are the Postgres tests:
+# @description      the gate adds them itself on a store, auth or rdb change
+# @description      (api-pg, SPL-9248), so a brief that still names
+# @description      PRE_PUSH_TIER=full gets that, never the full tier. ran: says
+# @description      pg-tests=run|none. A named test missing from the tree FAILs;
 # @description      an e2e file is NOT RUN (the gate's wui-e2e runs the
 # @description      mapped ones), said in read:
 # @description   4. one line for the ready-for-review result:
@@ -73,12 +76,12 @@
 # every module part. An exact name keeps a gate-slot part; the gate still
 # runs only the parts the change touches.
 _spl_review_ready_parts_fast() {
-  echo "hygiene stale-tree owner-orders commit-links lint-* lint-gosec blog cnf iac iac-cross api wui-vendor wui-lang-review wui wui-e2e orc orc-features"
+  echo "hygiene stale-tree owner-orders commit-links lint-* lint-gosec blog cnf iac iac-cross api api-pg wui-vendor wui-lang-review wui wui-e2e orc orc-features"
 }
 
 do_spl_review_ready() {
   local tree="${REVIEW_READY_TREE:-$APP_PATH}" base="${REVIEW_READY_BASE:-origin/master}"
-  local sha changed log brief req="" tier=fast rc=0 gbase fix=""
+  local sha changed log brief req="" rc=0 gbase fix=""
   local -a srr_ran=() srr_read=()
   _spl_review_ready_pre "$tree" "$base" || return 2
   sha="$(git -C "$tree" rev-parse HEAD)"
@@ -87,9 +90,8 @@ do_spl_review_ready() {
   brief="${REVIEW_READY_BRIEF:-}"
   [[ -n "$brief" || -z "${SPOOL_ROOT:-}" || -z "${AGENT_ID:-}" ]] || brief="$SPOOL_ROOT/$AGENT_ID/lifetime/brief.md"
   [[ -n "$brief" && -r "$brief" ]] && req="$(_spl_review_ready_c4_list "$brief")"
-  [[ ",$req," == *",PRE_PUSH_TIER=full,"* ]] && tier=full
   if [[ "${REVIEW_READY_PLAN:-0}" == 1 ]]; then
-    echo "REVIEW_READY_PLAN sha=$sha base=$gbase gate=tier-$tier${fix:+ rereview=fix-only,no-slot} c4=${req:-none} brief=$([[ -r "$brief" ]] && echo "$brief" || echo none)"
+    echo "REVIEW_READY_PLAN sha=$sha base=$gbase gate=tier-fast${fix:+ rereview=fix-only,no-slot} c4=${req:-none} brief=$([[ -r "$brief" ]] && echo "$brief" || echo none)"
     return 0
   fi
   log="${REVIEW_READY_LOG:-${XDG_CACHE_HOME:-$HOME/.cache}/csi-spl/review-ready/${sha:0:12}.log}"
@@ -98,11 +100,7 @@ do_spl_review_ready() {
   # the lane rebase tick skips the tree while this runs (SPL-8458)
   { declare -F tree_busy_mark >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-iac/lib/bash/funcs/tree-busy.func.sh"; } \
     && tree_busy_mark "$tree" "review-ready self-check"
-  if [[ "$tier" == full ]]; then
-    _spl_review_ready_gate "$tree" "$gbase" full all "$log" "$fix" || rc=1
-  else
-    _spl_review_ready_gate "$tree" "$gbase" fast "$(_spl_review_ready_parts_fast)" "$log" "$fix" || rc=1
-  fi
+  _spl_review_ready_gate "$tree" "$gbase" fast "$(_spl_review_ready_parts_fast)" "$log" "$fix" || rc=1
   [[ -n "$brief" && -r "$brief" ]] || srr_read+=("C4: no brief readable at ${brief:-(no REVIEW_READY_BRIEF, SPOOL_ROOT or AGENT_ID)}, no brief-named test run")
   if [[ -n "$req" ]]; then _spl_review_ready_c4_run "$tree" "$req" "$changed" "$log" || rc=1; fi
   declare -F tree_busy_drop >/dev/null && tree_busy_drop "$tree"
@@ -149,7 +147,7 @@ _spl_review_ready_other_repo() {
 # as a review ref. Its whole output goes to <log>; its summary lines to
 # stdout. Adds to the caller's srr_ran / srr_read; rc 1 when the gate failed.
 _spl_review_ready_gate() {
-  local tree="$1" base="$2" tier="$3" parts="$4" log="$5" rc=0 out plan
+  local tree="$1" base="$2" tier="$3" parts="$4" log="$5" rc=0 out plan pg
   local gate="${REVIEW_READY_GATE:-./run -a do_check_pre_push}"
   local -a noslot=() scratch=()
   local sdir=""
@@ -169,7 +167,8 @@ _spl_review_ready_gate() {
   printf '%s\n' "== gate tier=$tier parts=$parts rc=$rc" "$out" >>"$log"
   grep -E '^  (PASS|FAIL|WARN|SKIP|INTR) ' <<<"$out"
   plan="$(sed -n 's/^PRE_PUSH_PLAN .* parts=//p' <<<"$out" | tail -n1)"
-  srr_ran+=("do_check_pre_push PRE_PUSH_TIER=$tier parts=${plan// /,}")
+  pg="$(sed -n 's/^PRE_PUSH_PG \([a-z]*\) .*/\1/p' <<<"$out" | tail -n1)"
+  srr_ran+=("do_check_pre_push PRE_PUSH_TIER=$tier parts=${plan// /,}${pg:+ pg-tests=$pg}")
   if (( rc != 0 )); then
     srr_read+=("FAIL gate tier=$tier rc $rc: $(grep -E '^  FAIL ' <<<"$out" | sed -E 's/^  FAIL +[0-9]+s +//' | paste -sd, -)")
     return 1
@@ -248,7 +247,7 @@ _spl_review_ready_c4_run() {
   IFS=, read -r -a items <<<"$2"
   for item in "${items[@]}"; do
     case "$item" in
-      ''|do_check_pre_push|PRE_PUSH_TIER=full) ;;  # step 1 ran the gate
+      ''|do_check_pre_push|pg-tests) ;;  # step 1 ran the gate
       shellcheck) _spl_review_ready_shellcheck "$tree" "$changed" "$log" || rc=1 ;;
       *) _spl_review_ready_test "$tree" "$item" "$log" || rc=1 ;;
     esac

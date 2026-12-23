@@ -55,7 +55,7 @@ locked document gets `404`. The head (`GET .../doctree/{doc}`) carries
 
 `TestWorkspaceDocRestrictedToHuman`
 (`csi-spl-api/src/go/spool-hub-api/internal/hub/wsdoc_lock_test.go`, Postgres,
-`PRE_PUSH_TIER=full`): the owner reads every path, and another admin, an
+gate part `api-pg`): the owner reads every path, and another admin, an
 act-as clone and an agent token get 404 / 0 rows and cannot write. Red
 controls: drop `human_lock` on `workspace_doc_item` and the doctree search
 leaks; drop it on `workspace_doc` and the reads leak; remove the

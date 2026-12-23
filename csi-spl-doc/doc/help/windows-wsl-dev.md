@@ -566,11 +566,7 @@ cd ~/csi-spl/csi-spl-iac && ./run -a do_install_lint_tools
 cd ~/csi-spl/csi-spl-iac && ./run -a do_check_pre_push
 ```
 
-When you touch the store or a SQL migration, run the full tier (includes real PostgreSQL tests):
-
-```bash
-cd ~/csi-spl/csi-spl-iac && PRE_PUSH_TIER=full ./run -a do_check_pre_push
-```
+When you touch the store, the auth package or a SQL migration, the same command also runs the real PostgreSQL tests. They need the PostgreSQL server binaries or the `postgres:16-alpine` Docker image; with neither, the gate fails and says so.
 
 ## 11. After a Windows reboot or WSL restart
 

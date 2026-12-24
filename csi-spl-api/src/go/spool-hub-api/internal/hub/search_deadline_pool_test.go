@@ -19,11 +19,13 @@ import (
 
 const slowSearch = "/v1/view/search?q=in%3Amessages+example"
 
-// timedAnswer is one GET: its status, body and how long it took.
+// timedAnswer is one GET: its status, body, how long it took and the
+// Access-Control-Allow-Origin it carried (the WUI reads no answer without it).
 type timedAnswer struct {
-	code int
-	body string
-	took time.Duration
+	code  int
+	body  string
+	took  time.Duration
+	allow string
 }
 
 func (r *doorRig) timedGet(tenant, path string) timedAnswer {
@@ -36,7 +38,7 @@ func (r *doorRig) timedGet(tenant, path string) timedAnswer {
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
-	return timedAnswer{resp.StatusCode, string(b), time.Since(start)}
+	return timedAnswer{resp.StatusCode, string(b), time.Since(start), resp.Header.Get("Access-Control-Allow-Origin")}
 }
 
 // together runs n GETs of path at once and returns a wait for their answers.
@@ -115,8 +117,8 @@ func TestSearchHasItsOwnLimit(t *testing.T) {
 	_, release = lockMessages(t, dsn)
 	defer release()
 	a := r.together(tenant, slowSearch, 1)()[0]
-	if a.code != http.StatusServiceUnavailable || errToken([]byte(a.body)) != "search_budget" || a.took < budget {
-		t.Errorf("a search past its budget: %d after %s %s; want 503 search_budget at %s", a.code, a.took, a.body, budget)
+	if a.code != http.StatusServiceUnavailable || errToken([]byte(a.body)) != "search_budget" || a.took < budget || a.allow != wuiOrigin {
+		t.Errorf("a search past its budget: %d after %s %s, allow-origin %q; want 503 search_budget at %s for %s", a.code, a.took, a.body, a.allow, budget, wuiOrigin)
 	}
 }
 
@@ -124,7 +126,8 @@ func TestSearchHasItsOwnLimit(t *testing.T) {
 // with twice as many stuck searches, a fresh sign-in lands while every search
 // is still running or waiting, so it waited for none of them. Without the cap
 // it lands only once the first searches are cut at their budget. The waiting
-// searches answer 503 search_budget like the running ones.
+// searches answer 503 search_budget like the running ones, and both carry the
+// CORS header the WUI needs to read it.
 func TestSearchesLeaveSignInAConnection(t *testing.T) {
 	dsn := os.Getenv("SPOOL_TEST_PG_DSN")
 	if dsn == "" {
@@ -143,8 +146,8 @@ func TestSearchesLeaveSignInAConnection(t *testing.T) {
 		wg.Go(func() {
 			a := r.timedGet(tenant, slowSearch)
 			answered.Add(1)
-			if a.code != http.StatusServiceUnavailable || errToken([]byte(a.body)) != "search_budget" {
-				t.Errorf("a stuck search: %d after %s %s; want 503 search_budget", a.code, a.took, a.body)
+			if a.code != http.StatusServiceUnavailable || errToken([]byte(a.body)) != "search_budget" || a.allow != wuiOrigin {
+				t.Errorf("a stuck search: %d after %s %s, allow-origin %q; want 503 search_budget for %s", a.code, a.took, a.body, a.allow, wuiOrigin)
 			}
 		})
 	}

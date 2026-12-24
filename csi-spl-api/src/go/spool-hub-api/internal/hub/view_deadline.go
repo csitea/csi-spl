@@ -31,6 +31,8 @@ import (
 // owner's 7 s), and past it answers its own token, 503 search_budget
 // (SPL-9387: under the 5 s of the other views the 7 s was never reached).
 //
+// It holds with ViewTimeout 0 too, when the other views have no limit.
+//
 // OPTIONS and an upgrade are not views and pass untouched.
 
 // viewDeadlineGrace is how much longer the request's context lives than its
@@ -52,15 +54,17 @@ func (s *Server) viewLimitFor(path string) (limit time.Duration, token, detail s
 }
 
 func (s *Server) viewDeadline(next http.Handler) http.Handler {
-	if s.o.ViewTimeout <= 0 {
+	if s.o.ViewTimeout <= 0 && s.o.SearchBudget <= 0 {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodOptions || !strings.HasPrefix(r.URL.Path, etagPrefix) || r.Header.Get("Upgrade") != "" {
+		limit, token, detail := s.viewLimitFor(r.URL.Path)
+		// ViewTimeout 0 leaves the other views unwrapped; the search keeps its
+		// budget either way (SPL-9387).
+		if limit <= 0 || r.Method == http.MethodOptions || !strings.HasPrefix(r.URL.Path, etagPrefix) || r.Header.Get("Upgrade") != "" {
 			next.ServeHTTP(w, r)
 			return
 		}
-		limit, token, detail := s.viewLimitFor(r.URL.Path)
 		ctx, cancel := context.WithTimeout(r.Context(), limit+viewDeadlineGrace)
 		defer cancel()
 		ctx = store.WithStatementTimeout(ctx, limit)

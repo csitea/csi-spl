@@ -8,7 +8,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/csitea/csi-spl/spool-hub-api/internal/hub"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 )
 
@@ -23,7 +25,35 @@ import (
 func (s *contactsCloneStore) searcher() store.Searcher { return s.Store.(store.Searcher) }
 
 func (s *contactsCloneStore) SearchMessages(ctx context.Context, tenant string, q store.SearchQuery) ([]store.SearchMsgRow, error) {
+	s.mu.Lock()
+	s.searchCtx = append(s.searchCtx, limitOf(ctx))
+	s.mu.Unlock()
 	return s.searcher().SearchMessages(ctx, tenant, q)
+}
+
+// SPL-9387 W2: the contact check of a search (its act-as clone read) runs
+// under the search's own limit, what is left of SearchBudget after the wait
+// for a place, the one its message read gets; with ViewTimeout 0 (no view
+// limit) too.
+func TestSearchContactsCheckRunsUnderTheSearchBudget(t *testing.T) {
+	for _, view := range []time.Duration{0, 5 * time.Second} {
+		c := newContactsRig(t, onAll, func(o *hub.Options, _, _ string) { o.ViewTimeout = view })
+		c.cs.mu.Lock()
+		c.cs.cloneCtx, c.cs.searchCtx = nil, nil
+		c.cs.mu.Unlock()
+		if code, types, _ := c.searchAs(t, c.b1, ctFirst, ""); code != http.StatusOK || !slices.Contains(types, "contact") {
+			t.Fatalf("ViewTimeout %s: search = %d types %v, want 200 with the contact section", view, code, types)
+		}
+		c.cs.mu.Lock()
+		clones, searches := c.cs.cloneCtx, c.cs.searchCtx
+		c.cs.mu.Unlock()
+		if len(searches) != 1 || !searches[0].deadline || searches[0].budget <= 0 {
+			t.Fatalf("ViewTimeout %s: message reads %v, want one under a deadline and a budget", view, searches)
+		}
+		if !slices.Contains(clones, searches[0]) {
+			t.Errorf("ViewTimeout %s: clone reads ran under %v, none under the search's %v", view, clones, searches[0])
+		}
+	}
 }
 
 func (s *contactsCloneStore) SearchFiles(ctx context.Context, tenant string, q store.SearchQuery) ([]store.SearchFileRow, error) {

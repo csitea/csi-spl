@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -23,27 +24,38 @@ func newSearchPlaces(st store.Store) chan struct{} {
 
 func searchPlacesOf(conns int) int { return max(conns-1, 1) }
 
+// statusClientClosed is what a search whose caller went away while it waited
+// for a place answers (nginx's 499): not a 5xx, so no ERROR line and no
+// sighting for a request nobody reads (SPL-9387).
+const statusClientClosed = 499
+
 // searchPlace waits for a place and returns the context the search runs under
 // and the func that gives the place back. The wait is part of the search's
-// budget: its statements get what is left. false has answered: 503
-// search_budget when no place came in time; a cancelled request stops waiting
-// at once.
+// budget: every statement of the search, the contact check included, gets
+// what is left. false has answered: 503 search_budget when no place came in
+// time; 499 when the caller went away while it waited.
 func (s *Server) searchPlace(w http.ResponseWriter, r *http.Request) (context.Context, func(), bool) {
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(r.Context(), s.o.SearchBudget+viewDeadlineGrace)
+	left := func() context.Context {
+		return store.WithStatementTimeout(ctx, max(s.o.SearchBudget-time.Since(start), time.Millisecond))
+	}
 	if s.searchPlaces == nil {
-		return ctx, cancel, true
+		return left(), cancel, true
 	}
 	late := time.NewTimer(s.o.SearchBudget)
 	defer late.Stop()
 	select {
 	case s.searchPlaces <- struct{}{}:
-		left := max(s.o.SearchBudget-time.Since(start), time.Millisecond)
-		return store.WithStatementTimeout(ctx, left), func() { <-s.searchPlaces; cancel() }, true
+		return left(), func() { <-s.searchPlaces; cancel() }, true
 	case <-late.C:
 		writeErr(w, http.StatusServiceUnavailable, searchBudgetToken, searchBudgetDetail)
 	case <-ctx.Done():
-		writeErr(w, http.StatusInternalServerError, "internal", "search unavailable")
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			writeErr(w, http.StatusServiceUnavailable, searchBudgetToken, searchBudgetDetail)
+		} else {
+			writeErr(w, statusClientClosed, "client_closed", "the request was cancelled")
+		}
 	}
 	cancel()
 	return nil, nil, false

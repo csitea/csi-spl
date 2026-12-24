@@ -52,11 +52,25 @@ type contactsCloneStore struct {
 	mu       sync.Mutex
 	clone    string
 	cloneErr error // a store error from Clone (SPL-5694)
+	// The limits each Clone and SearchMessages read ran under (SPL-9387).
+	cloneCtx, searchCtx []stmtLimit
 }
 
-func (s *contactsCloneStore) Clone(_ context.Context, tenant, clone string) (store.Clone, error) {
+// stmtLimit is what a read's context carried: a deadline, a statement budget.
+type stmtLimit struct {
+	deadline bool
+	budget   time.Duration
+}
+
+func limitOf(ctx context.Context) stmtLimit {
+	_, ok := ctx.Deadline()
+	return stmtLimit{ok, store.StatementTimeout(ctx)}
+}
+
+func (s *contactsCloneStore) Clone(ctx context.Context, tenant, clone string) (store.Clone, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.cloneCtx = append(s.cloneCtx, limitOf(ctx))
 	if s.cloneErr != nil {
 		return store.Clone{}, s.cloneErr
 	}

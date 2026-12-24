@@ -15,8 +15,8 @@ import (
 // ViewTimeout; a 5xx it answers past the limit reads 503 view_timeout, one it
 // answers inside the limit is kept. CONTROLS: OPTIONS, a non-view path and a
 // zero ViewTimeout get neither deadline nor budget. GET /v1/view/search runs
-// under SearchBudget and answers search_budget past it (SPL-9387); its
-// operators list is a view like the others.
+// under SearchBudget and answers search_budget past it, with ViewTimeout 0
+// too (SPL-9387); its operators list is a view like the others.
 func TestViewDeadline(t *testing.T) {
 	const limit = 80 * time.Millisecond
 	type seen struct {
@@ -76,9 +76,22 @@ func TestViewDeadline(t *testing.T) {
 	if got.budget != limit {
 		t.Fatalf("search operators: budget %s, want the view's %s", got.budget, limit)
 	}
+	// SPL-9387 T3, W3: with ViewTimeout 0 the search keeps its deadline and
+	// budget, and its 500 past the budget still reads search_budget.
+	serve(0, http.MethodGet, "/v1/view/search?q=x")
+	if !got.deadline || got.budget != 2*limit || got.left > 2*limit+viewDeadlineGrace {
+		t.Fatalf("search, ViewTimeout 0: deadline %v in %s, budget %s; want its own %s", got.deadline, got.left, got.budget, 2*limit)
+	}
+	wait = 2 * limit
+	if rec = serve(limit, http.MethodGet, "/v1/view/search/operators"); rec.Code != http.StatusServiceUnavailable || token(rec) != viewTimeoutToken {
+		t.Fatalf("search operators past the view limit: %d %s, want 503 %s", rec.Code, rec.Body, viewTimeoutToken)
+	}
 	wait = 3 * limit
 	if rec = serve(limit, http.MethodGet, "/v1/view/search?q=x"); rec.Code != http.StatusServiceUnavailable || token(rec) != searchBudgetToken {
 		t.Fatalf("a search 500 past its budget: %d %s, want 503 %s", rec.Code, rec.Body, searchBudgetToken)
+	}
+	if rec = serve(0, http.MethodGet, "/v1/view/search?q=x"); rec.Code != http.StatusServiceUnavailable || token(rec) != searchBudgetToken {
+		t.Fatalf("ViewTimeout 0: a search 500 past its budget: %d %s, want 503 %s", rec.Code, rec.Body, searchBudgetToken)
 	}
 
 	wait = 0
@@ -90,6 +103,7 @@ func TestViewDeadline(t *testing.T) {
 		{"OPTIONS", limit, http.MethodOptions, "/v1/view/channels"},
 		{"not a view", limit, http.MethodGet, "/v1/me/reads"},
 		{"no limit", 0, http.MethodGet, "/v1/view/channels"},
+		{"no limit, search operators", 0, http.MethodGet, "/v1/view/search/operators"},
 	} {
 		got = seen{}
 		serve(c.timeout, c.method, c.route)

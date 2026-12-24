@@ -166,7 +166,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, t store.Te
 	defer done()
 	// spec 154 2.3, 2.9; a failed act-as clone check is 503, never a silent
 	// missing contact section (SPL-5694).
-	types, person, err := s.searchContactTypes(r, t.ID, reader, types)
+	types, person, err := s.searchContactTypes(r.WithContext(ctx), t.ID, reader, types) // under the budget left (SPL-9387)
 	if err != nil {
 		writeErr(w, http.StatusServiceUnavailable, "search_unavailable", "the contact check is unavailable")
 		return

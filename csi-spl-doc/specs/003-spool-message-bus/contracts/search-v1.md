@@ -452,7 +452,8 @@ The WUI row opens `/calendar?d=<start day, UTC>&event=<id>`.
 | 404 | `unknown_tenant` | no tenant for the Host |
 | 405 | `method_not_allowed` | anything but `GET` / `OPTIONS` |
 | 429 | `rate_limited` | more than **30** searches per minute per (tenant, reader); the reader is the member `HUM-*`, else the client IP (017 FR-SEC-006). `Retry-After` in seconds |
-| 503 | `search_budget` | the query exceeded its time budget (**7 s**, owner in t1 a55d2f57; 5 s from 2026-10-06 until 2026-10-11, owner in t1 6d5bd334; 2 s before; Postgres `statement_timeout` set per transaction; the 5 s limit of the other views does not apply, SPL-9387); narrow the query |
+| 499 | `client_closed` | the caller went away while the search waited for a place (SPL-9387); no one reads it, and it is no server error |
+| 503 | `search_budget` | the query exceeded its time budget (**7 s**, owner in t1 a55d2f57; 5 s from 2026-10-06 until 2026-10-11, owner in t1 6d5bd334; 2 s before; Postgres `statement_timeout` set per transaction; the 5 s limit of the other views does not apply, and the budget holds with that limit off (`SPOOL_HUB_VIEW_TIMEOUT` 0), SPL-9387); the wait for a search place counts in it, and so does the contact check; narrow the query |
 
 Every answer, errors included, carries the view CORS headers (view-v1 §3)
 for an allow-listed `Origin`; the `429` adds

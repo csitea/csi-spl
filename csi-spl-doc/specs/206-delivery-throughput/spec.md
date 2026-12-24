@@ -1299,7 +1299,10 @@ bypassing means".
   rows were set to priority 2 by hand. A row acked off the queue, held on
   another box, pinned, or without a placement still counts as able to
   start and holds every lower row, as before.
-- **Measure**: `do_spl_spawn_queue` shows no live lane started below
+- **One exception, reviews only** (SPL-9429, owner msg b6af3cf9): a review
+  seat may start while every priority 1 row that holds the line waits for a
+  box with room; [spec 157](../157-dispatch-automation/spec.md) section 4.6.
+- **Measure**: `do_spl_spawn_queue` shows no live lane but such a review seat started below
   priority 1 while a priority 1 row that can start waits; each held row's
   Waits on reads "PRIO-01 first: ...".
 - **Undo**: revert the SPL-8310 commits; there is no switch (owner order).

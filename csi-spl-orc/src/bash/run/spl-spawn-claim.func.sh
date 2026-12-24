@@ -71,9 +71,17 @@ do_spl_spawn_claim() {
 # rc 1, the ask left as it is. A hand placement and a far box's serve are held
 # like the placer's line. An ask a placer already acked passed the placer's
 # own gate (spl_spawn_place_p1_hold) and is not judged again.
+# SPL-9429: a review seat passes on the placer's rule
+# (spl_spawn_q_p1_review_pass) and only while no box has room now, read live
+# (at most 20 s, the caller waits 60): with room the priority-1 row goes first.
 spl_spawn_claim_p1() {  # ROWS ROW
   [[ "$(jq -r '.state // ""' <<<"$2")" != acked ]] || return 0
   spl_spawn_q_p1_r "$1" && spl_spawn_q_p1_holds "$2" || return 0
+  if spl_spawn_q_p1_review_pass "$2" &&
+    spl_spawn_place_seat_hold "$(SPAWN_PLACE_GAP_MIN=0 SPAWN_PLACE_TIMEOUT=20 spl_spawn_place_no_room)"; then
+    do_log "INFO PRIO-01 first (SPL-9429): review row $(jq -r '"\(.ask_id[0:8]) (\(.placement))"' <<<"$2") passes priority-1 row(s) $REPLY, no box has room for them" >&2
+    return 0
+  fi
   echo "claim refused ask $(jq -r '"\(.ask_id[0:8]) is priority \(.priority // 3)"' <<<"$2"): PRIO-01 first, priority-1 row(s) not started: $REPLY (SPL-8310)"
   return 1
 }

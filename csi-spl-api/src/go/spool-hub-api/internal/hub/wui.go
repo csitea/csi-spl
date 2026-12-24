@@ -677,8 +677,8 @@ func (s *Server) wuiSendChecks(ctx context.Context, c *wuiConn, m *msg.Message, 
 
 // wuiAfterStore is a stored browser send's after-ack steps: the ordinary
 // fallback (none for a note to self, note_to_self.go) and the hub's notes.
-// isParent is the send's level: only a channel-level post (1) reads the
-// channel default; a thread-only reply (0) never opens a topic (spec 150 3.3.2).
+// isParent is the send's level: a thread-only reply (0) opens no topic but an
+// issue's own (channelDefaultNewTopic, spec 150 3.3.2, 3.3.3).
 func (s *Server) wuiAfterStore(ctx context.Context, c *wuiConn, rt wuiRouted, env *wire.Envelope, m *msg.Message, isParent int) {
 	if !rt.noteToSelf {
 		s.fallback(ctx, c.tenant, rt.channel, env, m)
@@ -691,8 +691,8 @@ func (s *Server) wuiAfterStore(ctx context.Context, c *wuiConn, rt wuiRouted, en
 	}
 	s.topicLoopHuman(ctx, c.tenant, rt, m)      // spec 182 4.2 step 1, topic_loop_fire.go
 	s.taskEventPost(ctx, c.tenant, m, isParent) // spec 187 4.2, scheduled_task_events.go
-	if rt.createPrio == 0 && !rt.noteToSelf && isParent == 1 {
-		s.channelDefaultNewTopic(ctx, c.tenant, rt.channel, m.TaskID, m.MsgID) // spec 150 v1.8 B18: the token wins over the channel default
+	if rt.createPrio == 0 && !rt.noteToSelf {
+		s.channelDefaultNewTopic(ctx, c.tenant, rt.channel, m.TaskID, m.MsgID, isParent) // spec 150 v1.8 B18: the token wins over the channel default
 	}
 }
 

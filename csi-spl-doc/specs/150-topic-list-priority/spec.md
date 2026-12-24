@@ -777,7 +777,8 @@ Owner HUM-10, t1 `d32137c3`, msg `b002184d`: new discussions "MUST
 inherit" the priority of the discussion or issue that spawned them.
 
 **The rule, at the moment the opening post is stored** (the same hook and
-conditions as 3.3.2: `inserted`, `is_parent == 1`, the post is the topic's
+conditions as 3.3.2: `inserted`, `is_parent == 1` or an `#issues` topic (its
+comments are all posted at `is_parent` 0, below), the post is the topic's
 opening card, the topic has no priority yet; browser and box alike;
 `hub/topic_origin_priority.go`, called from `channelDefaultNewTopic`):
 
@@ -799,13 +800,21 @@ names it in one optional frame field, `origin`: a topic uuid or an issue
 key `<PREFIX>-<n>`, outside the signed envelope like `ref_task_id` (browser:
 the `send` frame; box: `wire.Frame.Origin`, `spool send --channel <c>
 --origin <uuid|KEY>`). A topic of `#issues` needs no claim: it is its
-issue's discussion, and takes that issue's priority.
+issue's discussion, and takes that issue's priority when its first message is
+stored. That message is a comment at `is_parent` 0, from the issue pane
+(`useIssueComments.ts`) or `spool issue comment` (`agentComment`), so the
+`is_parent == 1` condition does not hold there; such a post takes the issue's
+priority or nothing (`#issues` holds no channel default). A comment on a discussion that
+already has a message sets and changes nothing.
 
 **Who may name an origin.** Only an origin of the poster's own workspace
-that the poster can read: a browser member by `canReadChannel`, an agent by
+that the poster can read: a browser member by `canReadTopic` (the topic
+read's own door: box owner locks, then the channel), an agent by
 `agentInChannel` (the box's own post door), an issue by any member or agent
-of the workspace, never a guest. Any other claim (another workspace, a
-private channel the poster is not in, an unknown id, a DM) is treated as no
+of the workspace. A guest (`GST-*`, or a browser with no member session) has
+no origin at all: no discussion, no issue, no `#issues` topic. Any other claim
+(another workspace, a private channel the poster is not in, a topic on a box
+locked to someone else, an unknown id, a DM) is treated as no
 claim at all: no priority from it, and the same answer as for an unknown
 origin, so the post learns nothing about it. A dropped claim leaves one
 hub log line, `topic origin dropped`.
@@ -1679,7 +1688,7 @@ language rule, global CLAUDE.md "Spawn an agent"): build row B11.
 | C416 | 3 | channel default priority API & owner-only gate (v1.8) | `PUT /v1/channels/{ch}/default-priority` succeeds for workspace owner (`TenantOwner`); returns 403 `tenant.owner` for admin, member, channel creator (non-owner), and demo visitor; 404 for unknown/archived; `GET /v1/channels/{ch}/members` and `GET /v1/tenant/channels` expose it with constant DB round trips | check `rbac.TenantSettings` instead of `s.workspaceOwner` | `hub/channel_default_priority_test.go`, `hub/n_plus_1_rt_test.go` |
 | C417 | 3 | new topic inherits channel default; existing topics untouched (v1.8) | a new topic (browser or box send) in a channel with `default_priority = 2` starts at 2 and propagates to linked issues; a channel set explicitly to `4` (or `3`) writes a `topic_priorities` row that intentionally overrides SPL-4725's `bug`/`refactor` = 2 class default on issues born from it; a trailing `prio:4` token overrides the channel default; changing the channel's default later to 5 leaves previously created topics at 2; an unset channel (`null`) writes no `topic_priorities` row so SPL-4725 class defaults survive; a non-operator workspace owner's channel default never reorders the operator queue | skip the new-topic hook, backfill existing topics on PUT, or copy non-operator owner's default to op | `hub/channel_default_priority_test.go` |
 | C418 | 3 | channel default priority WUI (v1.8) | workspace owner sets and resets default priority in Channel Properties -> Settings and Workspace Settings -> Channels; known non-owner admin sees read-only with owner-only hint; when `access.me` is not yet loaded (fail-open), a non-owner's PUT receives 403, rolls back, and shows the owner-only error; failed 500 PUT rolls back and shows error | enable the control for a known non-owner or skip rollback on 403/500 | `csi-spl-wui/tests/e2e/channel-default-priority.test.mjs` |
-| C422 | 3 | a new discussion takes its origin's priority (v2.3, SPL-9415) | from a discussion at 1 (browser and box) the new one reads 1; an origin's explicit 3 beats a channel default of 2; an origin with none set leaves the channel default (or unset); from an issue at 1 it reads 1; an `#issues` topic takes its issue's 2 with no claim; a `prio:4` token beats the origin; a later change of the origin does not move it; another workspace's topic, an unknown id and an unknown key read like no claim; an outsider of a private channel gets nothing while its member gets 1; a reply and a resend take nothing (Memory + Postgres) | drop the `originPriority` call (7 cases red, commit body), or the `originReadable` check (the outsider reads 1) | `hub/topic_origin_priority_test.go` |
+| C422 | 3 | a new discussion takes its origin's priority (v2.3, SPL-9415) | from a discussion at 1 (browser and box) the new one reads 1; an origin's explicit 3 beats a channel default of 2; an origin with none set leaves the channel default (or unset); from an issue at 1 it reads 1; an `#issues` topic takes its issue's 2 on its first comment (`is_parent` 0, browser and agent) with no claim, and a comment on an old discussion sets nothing; a `prio:4` token beats the origin; a later change of the origin does not move it; another workspace's topic, an unknown id and an unknown key read like no claim; an outsider of a private channel (a member, a guest, an agent), a guest on an issue or a public topic, and a non-owner on a topic of a locked box get nothing, while the channel's member and agent and the lock's owner get 1; a reply and a resend take nothing (Memory + Postgres) | drop the `originPriority` call (7 cases red, commit body), the `originReadable` check (the outsider reads 1), the `#issues` exception to the level gate (both first comments read 3), or the guest check (a guest reads 1); ask `canReadChannel` in place of `canReadTopic` (the locked box's topic counts for a non-owner) | `hub/topic_origin_priority_test.go` |
 | C419 | 3 | v1.8 i18n parity, raw text & translation (v1.8) | all 19 locales hold all 8 new keys and updated `topic.priority.hint`; raw-text and untranslated ratchets do not rise; `do_spl_lang_review_gct` passes | drop a key from one locale or put a literal label in a `.vue` template | `csi-spl-wui/tests/unit/i18n-parity.test.mjs`, `i18n-no-raw-text.test.mjs`, `i18n-untranslated.test.mjs`, `do_spl_lang_review_gct` |
 
 ## 5. Build rows

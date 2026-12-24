@@ -21,12 +21,14 @@ import (
 // The origin is what the send claims in its optional frame field `origin`
 // (browser: wuiIn, box: wire.Frame, `spool send --origin`), outside the signed
 // envelope like ref_task_id: a topic uuid or an issue key <PREFIX>-<n>. A
-// topic in #issues needs no claim: it IS its issue's discussion. The hub never
-// reads an origin from links in the body. A claim counts only for an origin
-// of the poster's own workspace that the poster can read (a browser member:
-// canReadChannel; an agent: agentInChannel; an issue: any member or agent of
-// the workspace, never a guest); any other claim is treated as no claim at
-// all, so the post learns nothing about it. It is a copy at the start: a
+// topic in #issues needs no claim: it IS its issue's discussion, and its
+// first message takes the issue's priority at reply level too (is_parent 0,
+// how the issue pane and `spool issue comment` post). The hub never reads an
+// origin from links in the body. A claim counts only for an origin of the
+// poster's own workspace that the poster can read (a browser member:
+// canReadTopic, box owner locks included; an agent: agentInChannel; an issue:
+// any member or agent of the workspace; a guest reads none); any other claim
+// is treated as no claim at all, so the post learns nothing about it. It is a copy at the start: a
 // later change of the origin does not move the new topic.
 
 // topicOriginKey carries a send's topicOrigin from wuiSend / onSend to
@@ -39,7 +41,7 @@ type topicOrigin struct {
 	claim   string
 	browser bool
 	from    string // the poster: a HUM-* / GST-* for a browser send, the agent id for a box send
-	member  string // browser: the member session ("" = the door-off rig, which reads everything)
+	member  string // browser: the member session ("" = a guest: no origin counts)
 	box     string // box send: the signing box
 }
 
@@ -67,6 +69,13 @@ type newTopicPrio struct {
 // #issues topic, else the send's claimed origin; prio 0 = none.
 func (s *Server) originPriority(ctx context.Context, tenant, channel, task string) newTopicPrio {
 	o, _ := topicOriginOf(ctx)
+	if o.browser && (!isHumanMember(o.from) || o.member == "") {
+		// first: the read doors below filter nothing for a reader of ""
+		if o.claim != "" {
+			s.logDroppedOrigin(tenant, o.claim)
+		}
+		return newTopicPrio{}
+	}
 	if store.NormalizeChannel(channel) == store.ChannelIssues {
 		return s.issueTaskPriority(ctx, tenant, task, o.from)
 	}
@@ -75,9 +84,6 @@ func (s *Server) originPriority(ctx context.Context, tenant, channel, task strin
 		return newTopicPrio{}
 	case uuidRe.MatchString(strings.ToLower(o.claim)):
 		return s.originTopicPriority(ctx, tenant, o)
-	case o.browser && !isHumanMember(o.from):
-		s.logDroppedOrigin(tenant, o.claim)
-		return newTopicPrio{} // a guest reads no issue
 	}
 	return s.originIssuePriority(ctx, tenant, o)
 }
@@ -91,7 +97,7 @@ func isHumanMember(id string) bool { return strings.HasPrefix(id, "HUM-") }
 func (s *Server) originTopicPriority(ctx context.Context, tenant string, o topicOrigin) newTopicPrio {
 	ps, ok := s.o.Store.(store.TopicPriorityStore)
 	task, ch := s.refTopic(ctx, tenant, o.claim)
-	if !ok || ch == "" || !s.originReadable(ctx, tenant, ch, o) {
+	if !ok || ch == "" || !s.originReadable(ctx, tenant, task, ch, o) {
 		s.logDroppedOrigin(tenant, o.claim)
 		return newTopicPrio{}
 	}
@@ -107,12 +113,13 @@ func (s *Server) originTopicPriority(ctx context.Context, tenant string, o topic
 	return newTopicPrio{prio: row.Priority, by: row.SetBy, fromTopic: task}
 }
 
-// originReadable: the poster may read channel ch, by its own door.
-func (s *Server) originReadable(ctx context.Context, tenant, ch string, o topicOrigin) bool {
+// originReadable: the poster may read topic task of channel ch, by its own
+// door: a member's is the topic read's (box owner locks, then the channel).
+func (s *Server) originReadable(ctx context.Context, tenant, task, ch string, o topicOrigin) bool {
 	var ok bool
 	var err error
 	if o.browser {
-		ok, err = s.canReadChannel(ctx, tenant, ch, o.member)
+		ok, _, err = s.canReadTopic(ctx, tenant, task, o.member)
 	} else {
 		ok, err = s.agentInChannel(ctx, tenant, ch, o.box, o.from)
 	}
@@ -141,7 +148,7 @@ func (s *Server) originIssuePriority(ctx context.Context, tenant string, o topic
 // is (a topic of #issues).
 func (s *Server) issueTaskPriority(ctx context.Context, tenant, task, by string) newTopicPrio {
 	bi, ok := s.o.Store.(store.BlockerIssues)
-	if !ok {
+	if !ok || by == "" { // by "": a line the hub wrote itself
 		return newTopicPrio{}
 	}
 	ref, err := bi.IssueByTask(ctx, tenant, task)

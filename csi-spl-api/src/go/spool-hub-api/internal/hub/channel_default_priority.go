@@ -156,8 +156,11 @@ func browserSendOf(ctx context.Context) bool {
 // just stored, its starting priority when that post opens the topic and the
 // topic has no priority yet (a prio:N token, a resend): the priority of the
 // discussion or issue it was started from (topic_origin_priority.go, spec 150
-// 3.3.3), else the channel's default. Nothing for a DM (channel ""), the
-// legacy lobby task or when neither applies: the topic reads 3 and an issue
+// 3.3.3), else the channel's default. isParent is the post's level: a
+// thread-only reply (0) opens no topic, except the first message of an
+// #issues topic, which is always posted at that level and takes its issue's
+// priority (#issues holds no channel default). Nothing for a DM (channel
+// ""), the legacy lobby task or when neither applies: the topic reads 3 and an issue
 // born from it keeps its class default (SPL-4725). The set follows as the
 // PUT's, by the member who set the value (the poster for an issue's own):
 // issues and lanes, the operator copy (only when that member owns op), the
@@ -167,7 +170,10 @@ func browserSendOf(ctx context.Context) bool {
 // round trip; Postgres.ChannelDefaultPriority): a default changed on another
 // hub instance less than 5 s ago may miss a new topic opened here (accepted,
 // c-001 ruling f23e348d).
-func (s *Server) channelDefaultNewTopic(ctx context.Context, tenant, channel, task, msgID string) {
+func (s *Server) channelDefaultNewTopic(ctx context.Context, tenant, channel, task, msgID string, isParent int) {
+	if isParent != 1 && store.NormalizeChannel(channel) != store.ChannelIssues {
+		return
+	}
 	task = strings.ToLower(task)
 	ps, ok := s.o.Store.(store.TopicPriorityStore)
 	if channel == "" || !ok || !uuidRe.MatchString(task) || strings.EqualFold(task, s.o.LobbyTaskID) {

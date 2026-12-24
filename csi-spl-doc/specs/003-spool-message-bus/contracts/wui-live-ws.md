@@ -182,9 +182,9 @@ Presence example (v0.3):
   uuid) or issue (a key `<PREFIX>-<n>`) the new topic is started from. When
   the send opens its topic, the topic takes the priority set on that origin
   (a `prio:N` token still wins; the channel default comes after it). Kept
-  only when the sending member may read the origin topic's channel
-  (`canReadChannel`), or the key is an issue of the workspace and the sender
-  is a member (never a guest); any other value is ignored like an absent
+  only when the sender is a member (never a guest) who may read the origin
+  topic (`canReadTopic`: box owner locks, then the channel), or the key is an
+  issue of the workspace; any other value is ignored like an absent
   one: no error, nothing told. Never inside the v:1 object.
 
 - `forward_of` (Planned, spec 185 §7.1.1 / §7.1.3, F2; FR-021 of

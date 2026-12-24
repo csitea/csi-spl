@@ -327,6 +327,7 @@ func (s *Server) agentComment(ctx context.Context, x *session, agent, ref, body 
 		return nil, badIssue("comment does not encode")
 	}
 	env := &wire.Envelope{FromBox: x.box, ToBox: WUIBox, Channel: IssueChannel, Msg: inner, Sig: ""}
+	ctx = withTopicOrigin(ctx, topicOrigin{from: agent, box: x.box}) // spec 150 3.3.3: the first comment takes the issue's priority
 	if _, err := s.commitRow(ctx, x.tenant, env, m, 0); err != nil {
 		s.o.Log.Error().Err(err).Str("tenant", x.tenant).Str("issue", i.Key()).Msg("issue comment")
 		return nil, &issueErr{http.StatusInternalServerError, "internal", "comment not stored"}

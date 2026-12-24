@@ -1,0 +1,27 @@
+#!/bin/bash
+# TEMPLATE: a ./run action (spec 208 section 1.3; rules: developer guide 2.4).
+# TEMPLATE: __file__ = <verb>-<noun>, __fn__ = <verb>_<noun>. From the repo root, for csi-spl-orc:
+# TEMPLATE:   T=csi-spl-doc/doc/templates D=csi-spl-orc/src/bash F=trim-log
+# TEMPLATE:   fill() { sed -e '/TEMPLATE:/d' -e "s/__file__/$F/g" -e "s/__fn__/${F//-/_}/g" "$1"; }
+# TEMPLATE:   fill $T/run-action.func.sh.tmpl >$D/run/$F.func.sh; fill $T/run-action.tst.sh.tmpl >$D/tests/$F.tst.sh
+#------------------------------------------------------------------------------
+# @description Write one line of text to a file (say what it does and why, and
+# @description cite the issue). Dry run unless DRY_RUN=0. Exit: 0 ok, 1 refused.
+# @param TARGET_FILE (required) - the file to write; its directory must exist
+# @param TEXT (optional) - the line to write, default hello
+# @param DRY_RUN (optional) - 1 (default) prints the plan only; 0 writes
+# @example TARGET_FILE=out.txt ./run -a do___fn__
+# @example TARGET_FILE=out.txt TEXT=hi DRY_RUN=0 ./run -a do___fn__
+#------------------------------------------------------------------------------
+do___fn__() {
+  local target="${TARGET_FILE:-}" text="${TEXT:-hello}" dry="${DRY_RUN:-1}"
+  [[ -n "$target" ]] || { do_log "FATAL TARGET_FILE must be set"; return 1; }
+  [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got '$dry'"; return 1; }
+  [[ -d "$(dirname "$target")" ]] || { do_log "FATAL no directory for TARGET_FILE '$target'"; return 1; }
+  if [[ "$dry" == 1 ]]; then
+    do_log "INFO DRY_RUN would write '$text' to $target (DRY_RUN=0 writes it)"
+    return 0
+  fi
+  printf '%s\n' "$text" >"$target" || { do_log "FATAL could not write $target"; return 1; }
+  do_log "OK wrote $target"
+}

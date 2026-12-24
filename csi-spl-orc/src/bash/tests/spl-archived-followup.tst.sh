@@ -79,6 +79,7 @@ echo "c-002@box-a $(date +%s)" >"$SP/dispatch/lease"
 cat >"$T/bin/post" <<EOF
 #!/usr/bin/env bash
 echo "post \$TENANT_ID \$DESK_AGENT \$DESK_CHANNEL" >>"$LOG"
+echo "\$DESK_ORIGIN" >>"$T/origin.log"
 cp "\$DESK_BODY_FILE" "$T/last-body"
 [ ! -e "$T/post-fails" ] || { echo "hub said no"; exit 1; }
 echo "{\"send\":{\"task_id\":\"$NEW\"}}"
@@ -131,6 +132,7 @@ out="$(run DRY_RUN=1)"
 # 3. the live run
 out="$(run DRY_RUN=0)"; rc=$?
 [[ $rc -eq 0 && "$(count '^post t1 c-002 dev$')" == 2 ]] && pass "3a one post per topic, as the holder, in the channel" || fail "3a rc $rc: $out // $(cat "$LOG")"
+[[ "$(sort -u "$T/origin.log" | tr '\n' ' ')" == "$OLD $OLD2 " ]] && pass "3a2 each post names its archived topic as the origin (SPL-9433)" || fail "3a2: $(cat "$T/origin.log")"
 if [[ "$(grep -n "^link SPL-1 $NEW$" "$LOG" | cut -d: -f1)" -lt "$(grep -n "^unlink SPL-1 $OLD$" "$LOG" | cut -d: -f1)" ]]; then pass "3b link before unlink, new then old"
 else fail "3b order: $(cat "$LOG")"; fi
 [[ "$(count '^link SPL-2 ')" == 1 && "$(count '^unlink SPL-2 ')" == 1 ]] && pass "3c every issue moves" || fail "3c: $(cat "$LOG")"
@@ -216,7 +218,7 @@ cat >"$T/bin/as" <<EOF
 u="\$1"; shift; [[ "\$1" == "--" ]] && shift
 [[ "\$1" == test ]] && exec "\$@"
 a=" \$* "
-echo "as \$u \${*: -1} \$(grep -oE '(TENANT_ID=|DESK_BOX=|DESK_AGENT=|ISSUE_REF=|MODE=|DRY_RUN=)[^ ]*' <<<"\$a" | tr '\n' ' ')" >>"$LOG"
+echo "as \$u \${*: -1} \$(grep -oE '(TENANT_ID=|DESK_BOX=|DESK_AGENT=|DESK_ORIGIN=|ISSUE_REF=|MODE=|DRY_RUN=)[^ ]*' <<<"\$a" | tr '\n' ' ')" >>"$LOG"
 [[ "\$a" == *" do_spl_desk_post "* ]] && printf '%s\n' "\$*" | grep -q 'the second job' && echo "{\"send\":{\"task_id\":\"$NEW\"}}"
 exit 0
 EOF
@@ -228,6 +230,7 @@ out="$(real_post t3)"; rc=$?
 [[ $rc -ne 0 && "$out" == *"FATAL no desk for c-002 on box-a in t3"* ]] && pass "10g CONTROL: the real post as this user refuses a desk under another user's root" || fail "10g rc $rc: $out"
 out="$(SNIPPET="$ROOTS; spl_test_workspace() { return 1; }; do_spl_archived_followup" in_orc SPOOL_ROOT="$SP" LEASE_MACHINE=box-a ARCHIVED_FOLLOWUP_STATE_DIR="$ST" ARCHIVED_FOLLOWUP_ROWS_FILE="$T/rows10g" ARCHIVED_FOLLOWUP_ISSUES=1 ARCHIVED_FOLLOWUP_SEND="$T/bin/send" SPL_DESK_AS_CMD="$T/bin/as" DRY_RUN=0 2>&1)"; rc=$?
 [[ $rc -eq 0 && "$(count '^as desk-u do_spl_desk_post TENANT_ID=t3 DESK_BOX=box-a DESK_AGENT=c-002\|^as desk-u do_spl_desk_post TENANT_ID=t3 DESK_AGENT=c-002 DESK_BOX=box-a')" == 1 && "$(count '^as desk-u do_spl_issue_link .*ISSUE_REF=SPL-8 MODE=link')" == 1 && "$(count '^as desk-u do_spl_issue_link .*MODE=unlink')" == 1 && "$(count '^send ')" == 0 ]] && pass "10h the post and both links run as the desk's user, no blocker" || fail "10h rc $rc: $out // $(cat "$LOG")"
+[[ "$(count "^as desk-u do_spl_desk_post .*DESK_ORIGIN=$OLD ")" == 1 ]] && pass "10h2 the post names the archived topic as its origin (SPL-9433)" || fail "10h2: $(cat "$LOG")"
 out="$(SNIPPET="$ROOTS; AFU_BOX=box-a AFU_AGENT=c-002; spl_afu_desk_seated t3 && echo \"user=\$AFU_DESK_USER\"; spl_afu_desk_seated t1 && echo \"user=[\$AFU_DESK_USER]\"; spl_afu_desk_seated t2 || echo none" in_orc SPOOL_ROOT="$SP" SPL_DESK_AS_CMD="$T/bin/as" 2>&1)"
 [[ "$out" == *"user=desk-u"* && "$out" == *"user=[]"* && "$out" == *none* ]] && pass "10i the check names the other user, none for its own desk, and refuses where no root has it" || fail "10i: $out"
 out="$(SNIPPET="$ROOTS; AFU_BOX=box-a AFU_AGENT=c-002; spl_afu_desk_seated t4 && echo \"user=\$AFU_DESK_USER\"; spl_afu_desk_seated t5 || echo stub-is-none" in_orc SPOOL_ROOT="$SP" SPL_DESK_AS_CMD="$T/bin/as" 2>&1)"

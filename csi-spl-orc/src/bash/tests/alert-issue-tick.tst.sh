@@ -104,7 +104,7 @@ cat >"$T/run" <<EOF
 #!/bin/bash
 a="\$2"
 [ -e /proc/self/fd/6 ] && echo "\$a" >>"$T/fd6.log"
-echo "\$a ref=\${ISSUE_REF:-} st=\${ISSUE_STATUS:-} prio=\${ISSUE_PRIORITY:-} epic=\${ISSUE_EPIC:-} disc=\${ISSUE_DISCUSSIONS:-} class=\${SPAWN_CLASS:-} place=\${SPAWN_PLACE:-} topic=\${ASK_TOPIC:-} by=\${ASK_BY:-}\${ASK_FROM:-} dry=\${DRY_RUN:-} adisc=\${ASK_DISCUSSION:-} chan=\${DESK_CHANNEL:-} aid=\${ASK_ID:-}" >>"$T/calls.log"
+echo "\$a ref=\${ISSUE_REF:-} st=\${ISSUE_STATUS:-} prio=\${ISSUE_PRIORITY:-} epic=\${ISSUE_EPIC:-} disc=\${ISSUE_DISCUSSIONS:-} class=\${SPAWN_CLASS:-} place=\${SPAWN_PLACE:-} topic=\${ASK_TOPIC:-} by=\${ASK_BY:-}\${ASK_FROM:-} dry=\${DRY_RUN:-} origin=\${DESK_ORIGIN:-} adisc=\${ASK_DISCUSSION:-} chan=\${DESK_CHANNEL:-} aid=\${ASK_ID:-}" >>"$T/calls.log"
 case "\$a" in
   do_spl_issue_status) printf 'issue-status\t%s\t%s\n' "\$ISSUE_REF" "\$(cat "$T/status.\$ISSUE_REF" 2>/dev/null || echo wip)" ;;
   do_spl_issue_list)
@@ -441,6 +441,8 @@ F1=1886f34f-96c8-49e4-ac70-96c850d91131 F2=1886f34f-96c8-49e4-ac70-96c850d91132
   grep -q "^do_spl_ask_put .* topic=$F1 .* adisc=$F1 " "$T/calls.log" && grep -q "^do_spl_spawn_enqueue .* adisc=$F1 " "$T/calls.log" &&
   grep -q "^do_spl_ask_put .* topic=$F2 .* adisc=$F2 " "$T/calls.log" && grep -q "^do_spl_spawn_enqueue .* adisc=$F2 " "$T/calls.log" &&
   pass "13. each refused ask is closed and re-raised (ask + enqueue) on its own fresh #alerts topic" || fail "13. re-raise: $(cat "$T/calls.log")"
+grep -q '^do_spl_desk_post .* origin=SPL-101 ' "$T/calls.log" && grep -q '^do_spl_desk_post .* origin=SPL-102 ' "$T/calls.log" &&
+  pass "13. each fresh topic names its issue as its origin (SPL-9433)" || fail "13. origin: $(grep '^do_spl_desk_post' "$T/calls.log")"
 c1="$(grep "^do_spl_ask_close " "$T/calls.log" | sed -n 1p | sed 's/.* aid=//')"
 grep -q "^do_spl_ask_put .* aid=$c1\$" "$T/calls.log" && grep -q "^do_spl_spawn_enqueue .* adisc=$DISC aid=$c1\$" <<<"$(sed 's/ chan=//' "$T/calls.log")" &&
   pass "13. the closed ask is the refused one" || fail "13. closed ${c1:-none}: $(grep -E 'ask_close|enqueue' "$T/calls.log")"

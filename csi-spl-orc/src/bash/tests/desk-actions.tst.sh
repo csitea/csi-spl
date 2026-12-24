@@ -630,6 +630,77 @@ out=$(SNIPPET="$POST" in_orc FAKE="$T/fakespool" FAKE_LOG="$T/fake.log" TENANT_I
   [[ "$out" == *'"typed_by": "HUM-10"'* ]] &&
   pass "DESK_TYPED_BY rides as spool send --typed-by (specs/036) and is printed" ||
   fail "typed post (rc=$rc): $out / $(cat "$T/fake.log")"
+# SPL-9433: DESK_ORIGIN, the discussion or issue the new topic is started from,
+# rides as spool send --origin (spec 150 3.3.3); unset, no --origin (the exact
+# sends above). A form the CLI would refuse is a FATAL before any spool call.
+ORIGIN=d32137c3-24b0-46b4-abf2-b39123189d92
+origin_post() {  # ORIGIN DRY_RUN -> $out, $rc, $T/fake.log
+  : >"$T/fake.log"
+  out=$(SNIPPET="$POST" in_orc FAKE="$T/fakespool" FAKE_LOG="$T/fake.log" TENANT_ID=t1 DESK_AGENT=CLE-00 \
+    DESK_CHANNEL=ops DESK_BODY=hi DESK_ORIGIN="$1" DRY_RUN="$2" 2>&1); rc=$?
+}
+for o in "$ORIGIN" "${ORIGIN^^}" SPL-9433; do
+  origin_post "$o" 0
+  [[ $rc -eq 0 ]] && grep -qx -- "send --from CLE-00 --channel ops --kind note --body hi --origin $o" "$T/fake.log" &&
+    pass "DESK_ORIGIN=$o rides as spool send --origin" || fail "DESK_ORIGIN=$o (rc=$rc): $out / $(cat "$T/fake.log")"
+done
+origin_post "" 0
+[[ $rc -eq 0 ]] && grep -qx -- "send --from CLE-00 --channel ops --kind note --body hi" "$T/fake.log" &&
+  pass "an empty DESK_ORIGIN passes no --origin" || fail "empty DESK_ORIGIN (rc=$rc): $out / $(cat "$T/fake.log")"
+origin_post "$ORIGIN" 1
+[[ $rc -eq 0 && "$out" == *"DRY_RUN would: post"*", started from $ORIGIN"* && ! -s "$T/fake.log" ]] &&
+  pass "a dry run names the DESK_ORIGIN and sends nothing" || fail "dry run with DESK_ORIGIN (rc=$rc): $out / $(cat "$T/fake.log")"
+for o in "/t/$ORIGIN" "${ORIGIN:0:8}" "$ORIGIN-1" "x$ORIGIN" "$ORIGIN SPL-1" "$ORIGIN"$'\n' " $ORIGIN" "$ORIGIN " ' SPL-1' 'SPL-1 ' SPL-0 SPL- 9433 9SPL-1 SPL-12a 'SPL-1"' ABCDEFGHIJK-1; do
+  for dr in 0 1; do
+    origin_post "$o" "$dr"
+    [[ $rc -ne 0 && "$out" == *"FATAL DESK_ORIGIN must be"* && ! -s "$T/fake.log" ]] &&
+      pass "DESK_ORIGIN=$(printf %q "$o") DRY_RUN=$dr is refused, nothing sent" ||
+      fail "DESK_ORIGIN=$(printf %q "$o") DRY_RUN=$dr (rc=$rc): $out / $(cat "$T/fake.log")"
+  done
+done
+# The same answers in every locale of the caller. In en_US.UTF-8 bash's
+# [A-Za-z] also takes é ("wide"), which the CLI's originRe refuses. Rows: C,
+# C.UTF-8, an installed en_US where there is one, and one built here with
+# localedef (no root) under a name no box has, so only LOCPATH can find it. CI
+# forbids a SKIP: with no wide locale at all this fails. Each row is a fresh
+# bash (in_orc_cold): glibc reads LOCPATH from the environment a process starts
+# with, an export inside a running bash never reaches it. LANG=C in a row: a
+# locale that does not load reads narrow, not as the box's own LANG.
+E_ACUTE=$'\xc3\xa9'
+LOC_POST='spl_host_spool() { SPL_SPOOL="$FAKE"; }
+  loc() { [[ $E_ACUTE =~ ^[A-Za-z]$ ]] && echo "${LC_ALL-unset}/wide" || echo "${LC_ALL-unset}/narrow"; }
+  was="$(loc)"; echo "width ${was##*/}"
+  for DRY_RUN in 0 1; do for DESK_ORIGIN in "$ORIGIN" "${ORIGIN^^}" SPL-9433 "${E_ACUTE}PL-1"; do
+    : >"$FAKE_LOG"; do_spl_desk_post >"$FAKE_LOG.out" 2>&1; rc=$?
+    grep -q "FATAL DESK_ORIGIN must be" "$FAKE_LOG.out" && rc=refused
+    [[ "$(loc)" == "$was" ]] && kept=kept || kept="$was->$(loc)"
+    echo "$DRY_RUN $DESK_ORIGIN rc=$rc sent=$(grep -c "^send .*--origin $DESK_ORIGIN\$" "$FAKE_LOG")/$(grep -c . "$FAKE_LOG") $kept"
+  done; done'
+loc_want=""
+for dr in 0 1; do
+  for o in "$ORIGIN" "${ORIGIN^^}" SPL-9433; do loc_want+="$dr $o rc=0 sent=$((1 - dr))/$((1 - dr)) kept"$'\n'; done
+  loc_want+="$dr ${E_ACUTE}PL-1 rc=refused sent=0/0 kept"$'\n'
+done
+loc_row() {  # NAME VAR=value... -> one pass / fail, and $width (wide, narrow)
+  local name="$1" got; shift
+  got="$(unset LANG LC_ALL LC_COLLATE LC_CTYPE; SNIPPET="$LOC_POST" in_orc_cold "$@" E_ACUTE="$E_ACUTE" ORIGIN="$ORIGIN" \
+    IN_ORC_RUN="spl-desk-post spl-desk-up spl-desk-live-proof spl-desk-poll-check spl-desk-issue-link-check spl-post-time" \
+    FAKE="$T/fakespool" FAKE_LOG="$T/loc.log" TENANT_ID=t1 DESK_AGENT=CLE-00 DESK_CHANNEL=ops DESK_BODY=hi 2>"$T/loc.err")"
+  width="$(sed -n 's/^width //p' <<<"$got")"
+  [[ "$(sed 1d <<<"$got")" == "${loc_want%$'\n'}" ]] &&
+    pass "DESK_ORIGIN under $name ($width): uuids and a key ride, éPL-1 is refused (DRY_RUN 0 and 1), the caller's locale is kept" ||
+    fail "DESK_ORIGIN under $name ($width): $(diff <(echo "${loc_want%$'\n'}") <(sed 1d <<<"$got")) $(tail -2 "$T/loc.err")"
+}
+loc_row C LANG=C LC_ALL=C
+loc_row C.UTF-8 LANG=C LC_ALL=C.UTF-8
+loc_row "en_US.UTF-8 of this box, if it has one" LANG=C LC_ALL=en_US.UTF-8; wide_rows="$width"
+mkdir -p "$T/loc"
+if localedef -i en_US -f UTF-8 "$T/loc/xx_SPL.UTF-8" >"$T/localedef.out" 2>&1; then
+  loc_row "the built en_US, by LC_ALL" LANG=C LOCPATH="$T/loc" LC_ALL=xx_SPL.UTF-8; wide_rows+=" $width"
+  loc_row "the built en_US, by LANG" LOCPATH="$T/loc" LANG=xx_SPL.UTF-8
+fi
+[[ "$wide_rows" == *wide* ]] && pass "at least one of those locales takes é for [A-Za-z], so the case can go red" ||
+  fail "no locale here takes é for [A-Za-z], installed or built (install the locales package): $(cat "$T/localedef.out")"
 out=$(SNIPPET="$POST" in_orc FAKE="$T/fakespool" FAKE_LOG="$T/fake.log" FAKE_REFUSE=1 TENANT_ID=t1 DESK_AGENT=CLE-00 \
   DESK_CHANNEL=ops DESK_BODY='let me in' DRY_RUN=0 2>&1); rc=$?
 [[ $rc -ne 0 && "$out" == *"not a member of #ops"* ]] && pass "a non-member refusal is named as one" ||
@@ -653,6 +724,18 @@ out=$(SNIPPET="$REPLY" in_orc FAKE="$T/fakereply" FAKE_LOG="$T/fake.log" TENANT_
 [[ $rc -eq 0 ]] && grep -qx -- "send --from CLE-00 --to HUM-9 --task 0f8fad5b-d9cb-469f-a165-70867728950e --to-box box-wui --kind note --body here --put-file $T/shot.png --put-file $T/att.txt" "$T/fake.log" &&
   pass "do_spl_desk_reply DESK_FILES: each file rides on the answer as --put-file" ||
   fail "reply with files (rc=$rc): $out / $(cat "$T/fake.log")"
+: >"$T/fake.log"
+out=$(SNIPPET="$REPLY" in_orc FAKE="$T/fakereply" FAKE_LOG="$T/fake.log" TENANT_ID=t1 DESK_AGENT=CLE-00 \
+  DESK_BODY='here' DESK_TO=HUM-9 DESK_TASK=0f8fad5b-d9cb-469f-a165-70867728950e DESK_ORIGIN="$ORIGIN" DRY_RUN=0 2>&1); rc=$?
+[[ $rc -eq 0 ]] && grep -q -- '^send .*--task 0f8fad5b' "$T/fake.log" && ! grep -q -- '--origin' "$T/fake.log" &&
+  pass "do_spl_desk_reply opens no topic: DESK_ORIGIN is not passed on" ||
+  fail "reply with DESK_ORIGIN (rc=$rc): $out / $(cat "$T/fake.log")"
+# SPL-9433: a reply opens no topic, so a DESK_ORIGIN left in the env is not passed
+: >"$T/fake.log"; rm -f "$T/state/dev/desk/t1/box-desk/answered"
+out=$(SNIPPET="$REPLY" in_orc FAKE="$T/fakereply" FAKE_LOG="$T/fake.log" TENANT_ID=t1 DESK_AGENT=CLE-00 \
+  DESK_BODY='here' DESK_ORIGIN="$ORIGIN" DESK_FILES="$T/shot.png $T/att.txt" DRY_RUN=0 2>&1); rc=$?
+[[ $rc -eq 0 ]] && grep -q -- '^send ' "$T/fake.log" && ! grep -q -- '--origin' "$T/fake.log" &&
+  pass "do_spl_desk_reply passes no --origin" || fail "reply with DESK_ORIGIN (rc=$rc): $out / $(cat "$T/fake.log")"
 # SPL-1776 (owner, t1 4f98d07c): a blob attached by --file-id is named by its
 # 64-hex sha, so a .png reached the owner as a nameless download. The answer
 # never attaches by id: no put-file call, no --file-id.

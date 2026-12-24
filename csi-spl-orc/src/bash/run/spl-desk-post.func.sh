@@ -42,6 +42,10 @@
 # @param   agent recorded as the typist (specs/036 `spool send --typed-by`). The hub
 # @param   refuses it (typed_by_not_bound) unless do_spl_box_operator_grant bound
 # @param   that human to the box.
+# @param DESK_ORIGIN (optional) - the discussion (its full topic uuid) or issue
+# @param   (its key, SPL-123) this topic is started from: `spool send --origin`, so
+# @param   the topic starts at that one's priority (spec 150 3.3.3, SPL-9433). Any
+# @param   other form is refused and nothing is sent. do_spl_desk_reply takes none
 # @param DESK_LOBBY_WELCOME (internal) - 1 only from spl_desk_welcome_post: the
 # @param   greeter's welcome topic is the one new topic #lobby takes (SPL-7282).
 # @param DRY_RUN (optional) - 1 (default) or 0
@@ -64,7 +68,7 @@ do_spl_desk_post() {
   spl_desk_validate "$tenant" "$box" "$agent" || return 1
   [[ "$channel" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]] || { do_log "FATAL DESK_CHANNEL must be a channel id (e.g. spool-hub-devel), got: '${DESK_CHANNEL:-}'"; return 1; }
   [[ -n "$body" ]] || { do_log "FATAL DESK_BODY must carry the post text"; return 1; }
-  _spl_desk_post_channel_ok "$channel" && _spl_desk_post_kind_ok "$kind" || return 1
+  _spl_desk_post_channel_ok "$channel" && _spl_desk_post_kind_ok "$kind" && _spl_desk_post_origin_ok "${DESK_ORIGIN:-}" || return 1
   [[ -z "$typed_by" || "$typed_by" =~ ^HUM-[0-9]+$ ]] || { do_log "FATAL DESK_TYPED_BY must be a HUM-<n> id, got: '$typed_by'"; return 1; }
   local f files=()
   read -r -a files <<<"${DESK_FILES:-}"
@@ -84,7 +88,7 @@ do_spl_desk_post() {
   d="$(spl_desk_dir "$tenant" "$box")" || [[ $? -eq 1 ]] || return 1
   spl_desk_undelivered_refuse "$d" "$box" "$tenant" "$agent" && return 1
   if (( dry )); then
-    do_log "INFO DRY_RUN would: post a $kind from $agent on $box into #$channel of $tenant${typed_by:+ typed for $typed_by}${files[*]:+ with ${#files[@]} file(s)}"
+    do_log "INFO DRY_RUN would: post a $kind from $agent on $box into #$channel of $tenant${typed_by:+ typed for $typed_by}${files[*]:+ with ${#files[@]} file(s)}${DESK_ORIGIN:+, started from $DESK_ORIGIN}"
     [[ -d "$d/spool/$agent" ]] || do_log "INFO DRY_RUN there is no desk for $agent on $box in $tenant yet ($d): do_spl_desk_up seats one"
     do_log "OK DRY_RUN nothing was sent. Re-run with DRY_RUN=0 to post."
     return 0
@@ -92,11 +96,11 @@ do_spl_desk_post() {
   [[ -d "$d/spool/$agent" ]] || { do_log "FATAL no desk for $agent on $box in $tenant: run do_spl_desk_up first ($d)"; return 1; }
   spl_host_spool || return 1
 
-  local ids=()
+  local ids=() sent rc=0
   spl_desk_attach_args "${files[@]}"
 
-  local sent rc=0
   [[ -n "$typed_by" ]] && ids+=(--typed-by "$typed_by")
+  [[ -n "${DESK_ORIGIN:-}" ]] && ids+=(--origin "$DESK_ORIGIN")
   sent="$(spl_desk_spool "$d" "$box" "$tenant" "$hub" -- send --from "$agent" --channel "$channel" \
     --kind "$kind" --body "$body" "${ids[@]}" 2>&1)" || rc=$?
   if (( rc != 0 )); then
@@ -120,7 +124,7 @@ if typed_by:
     out["typed_by"] = typed_by
 print(json.dumps(out, sort_keys=True))
 EOF_PY
-  do_log "OK $agent posted a new topic into #$channel ($kind); every other member reads it"
+  do_log "OK $agent posted a new topic into #$channel ($kind${DESK_ORIGIN:+, started from $DESK_ORIGIN}); every other member reads it"
 }
 
 # _spl_desk_post_channel_ok CHANNEL: 1 + FATAL for the lobby (and its alias
@@ -136,6 +140,16 @@ _spl_desk_post_channel_ok() {
       do_log "FATAL #$1 is the lobby, only for people new to the workspace: an agent never opens a topic there. Post in the issue's area channel, or reply in the existing topic: do_spl_desk_reply DESK_TASK=<topic>. Nothing was sent."
       return 1 ;;
   esac
+}
+
+# _spl_desk_post_origin_ok ORIGIN: 0 for none, a full topic uuid or an issue
+# key (the form `spool send --origin` takes: originRe in the api's action.go),
+# else the FATAL: a link or a short id would open the topic with no priority.
+# LC_ALL=C: in a UTF-8 locale [A-Za-z] also takes é, which originRe refuses.
+_spl_desk_post_origin_ok() {
+  local LC_ALL=C h='[0-9a-fA-F]'
+  [[ -z "$1" || "$1" =~ ^$h{8}(-$h{4}){3}-$h{12}$ || "$1" =~ ^[A-Za-z][A-Za-z0-9]{0,9}-[1-9][0-9]{0,8}$ ]] ||
+    { do_log "FATAL DESK_ORIGIN must be the full topic uuid or the issue key (SPL-123) this topic is started from, got: '$1'. Nothing was sent."; return 1; }
 }
 
 # _spl_desk_post_kind_ok KIND: 0 for today's kinds plus the ones that route as

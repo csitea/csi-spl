@@ -47,18 +47,9 @@ class RhythmTest(unittest.TestCase):
         with self.assertRaises(ValidationError):
             Rhythm(night_end=24)
 
-    def test_all_env_yaml_carries_a_live_reflection_discussion(self):
-        r = AllEnv.parse_raw(ALL_ENV.read_text()).env.rhythm
-        self.assertRegex(r.reflection_discussion or "", r"^[0-9a-f]{8}-")
-        self.assertNotEqual(
-            r.reflection_discussion, "c0b0d572-c575-4849-8792-4c3ce4d170f2"
-        )
-
-    def test_reflection_discussion_not_a_uuid_is_refused(self):
-        for bad in ("c0b0d572", "fcf09921-8F21-4518-a117-f8ddb41bfff5", "t1"):
-            with self.assertRaises(ValidationError) as cm:
-                AllEnv.parse_obj(_all_env(reflection_discussion=bad))
-            self.assertIn("reflection_discussion", str(cm.exception))
+    def test_all_env_yaml_fixes_no_reflection_topic(self):
+        # SPL-9395: the gather finds or opens the night's topic itself
+        self.assertNotIn("reflection_discussion:", ALL_ENV.read_text())
 
     def test_all_env_yaml_carries_the_work_windows(self):
         # spec 166 rows B9 and B10: refactor and perf held Mon-Fri 08 to 20,

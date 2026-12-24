@@ -112,9 +112,18 @@ do_spl_push_master() {
   state="$(_spl_push_master_state_dir "$wt")" || return 1
   case "$cmd" in
     start) _spl_push_master_start "$wt" "$state" ;;
-    status) _spl_push_master_status "$state" "$wt" ;;
+    status) local rc=0; _spl_push_master_status "$state" "$wt" || rc=$?; _spl_push_master_cb_send; return "$rc" ;;
     *) echo "FATAL PUSH: PUSH_CMD must be start or status, got '$cmd'"; return 1 ;;
   esac
+}
+
+# _spl_push_master_cb_send - the lane's status call sends the circuit breaker's
+# kept failure summary: the detached worker cannot prove the lane (SPL-9253).
+_spl_push_master_cb_send() {
+  [[ -n "${AGENT_ID:-}" ]] || return 0
+  # shellcheck source=/dev/null
+  declare -F spl_cb_send_kept >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-circuit-breaker.func.sh" 2>/dev/null || return 0
+  spl_cb_send_kept "$AGENT_ID"
 }
 
 # _spl_push_master_state_dir <worktree> - prints (and creates) the state dir.

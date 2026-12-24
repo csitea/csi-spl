@@ -18,7 +18,10 @@
 # @description issue, topic, part, signature, the last 20 output lines, all
 # @description through spool_redact.py); it goes ONCE, kind blocker, to the
 # @description dispatch holder (role seat 3, spl_role_seat), who posts it to the
-# @description owner. Another signature starts at 1 again. State:
+# @description owner. The push worker is detached and proves no lane to
+# @description spool-send.sh (SPL-7850): its summary is kept (sent=0) and the
+# @description lane's next PUSH_CMD=status call, from its window, sends it.
+# @description Another signature starts at 1 again. State:
 # @description $SPOOL_ROOT/<id>/circuit-breaker.tsv (sig count sent ts).
 # @description This action shows or clears that state (after the holder's
 # @description answer, CB_CMD=reset lets the lane retry).
@@ -62,11 +65,28 @@ spl_cb_item() {
   printf '%s:%s:%s' "$1" "$2" "${f:-unnamed}"
 }
 
+# _spl_cb_usable <lane dir>: 0 when the state can be read and written, else a WARN
+_spl_cb_usable() {
+  local st="$1/circuit-breaker.tsv"
+  [[ -r "$1" && -w "$1" ]] && { [[ ! -e "$st" ]] || [[ -f "$st" && -r "$st" ]]; } && return 0
+  do_log "WARN circuit breaker: $st cannot be read or written: this gate run is not counted"
+  return 1
+}
+
 # spl_cb_record <agent> pass|fail [<signature> <tail file>]: rc 0, or 42
-# when <signature> failed twice in a row (the summary is sent once)
+# when <signature> failed twice in a row (the summary is sent once). One
+# writer at a time: a flock on the lane's dir, never held by what it starts.
 spl_cb_record() {
-  local agent="$1" verdict="$2" sig="${3:-}" tail="${4:-}" d st osig="" n=0 sent=0
-  d="$(spl_cb_dir "$agent")" || return 0
+  local d
+  d="$(spl_cb_dir "$1")" || return 0
+  _spl_cb_usable "$d" || return 0
+  {
+    flock -w 60 9 || { do_log "WARN circuit breaker: $d is locked by another run: this gate run is not counted"; return 0; }
+    _spl_cb_record "$d" "$@"
+  } 9<"$d"
+}
+_spl_cb_record() {  # <lane dir> <spl_cb_record's args>
+  local d="$1" agent="$2" verdict="$3" sig="${4:-}" tail="${5:-}" st osig="" n=0 sent=0
   st="$d/circuit-breaker.tsv"
   if [[ "$verdict" == pass ]]; then rm -f "$st"; return 0; fi
   [[ -n "$sig" ]] || return 0
@@ -74,10 +94,32 @@ spl_cb_record() {
   if [[ "$osig" == "$sig" && "$n" =~ ^[0-9]+$ ]]; then n=$((n + 1)); else n=1 sent=0; fi
   (( n >= 2 )) || { _spl_cb_write "$st" "$sig" "$n" 0; return 0; }
   if [[ "$sent" != 1 ]]; then
-    spl_cb_summary "$agent" "$sig" "$tail" >"$d/circuit-breaker.summary.md" && spl_cb_send "$agent" "$d/circuit-breaker.summary.md" && sent=1
+    spl_cb_summary "$agent" "$sig" "$tail" >"$d/circuit-breaker.summary.md" && spl_cb_send "$agent" "$d/circuit-breaker.summary.md" 9<&- && sent=1
   fi
   _spl_cb_write "$st" "$sig" "$n" "$sent"
   return 42
+}
+
+# _spl_cb_unsent <lane dir>: 0 when the lane tripped and its summary is kept, not sent
+_spl_cb_unsent() {
+  local n="" sent=""
+  [[ -s "$1/circuit-breaker.summary.md" && -s "$1/circuit-breaker.tsv" ]] || return 1
+  IFS=$'\t' read -r _ n sent _ 2>/dev/null <"$1/circuit-breaker.tsv"
+  [[ "$n" =~ ^[0-9]+$ && "$sent" == 0 ]] && (( n >= 2 ))
+}
+
+# spl_cb_send_kept <agent>: sends a kept summary, once; called by the lane's own
+# PUSH_CMD=status (do_spl_push_master), which runs in its window. Always rc 0.
+spl_cb_send_kept() {
+  local d sig n
+  d="$(spl_cb_dir "$1")" && _spl_cb_unsent "$d" && _spl_cb_usable "$d" || return 0
+  {
+    flock -w 60 9 && _spl_cb_unsent "$d" || return 0
+    spl_cb_send "$1" "$d/circuit-breaker.summary.md" 9<&- || return 0
+    IFS=$'\t' read -r sig n _ <"$d/circuit-breaker.tsv"
+    _spl_cb_write "$d/circuit-breaker.tsv" "$sig" "$n" 1
+  } 9<"$d"
+  do_log "OK circuit breaker: the failure summary of $1 is sent to the dispatch holder; wait for its answer"
 }
 
 _spl_cb_write() {  # <file> <sig> <count> <sent>
@@ -123,13 +165,18 @@ The lane waits for your answer; \`CB_AGENT=$1 CB_CMD=reset ./run -a do_spl_circu
 # role seat 3 in its vendor's letter (spl_role_seat), which spool-send.sh
 # resolves to the dispatch lease's current holder, any box (SPL-8894)
 spl_cb_send() {
-  local task to h; h="$(_spl_cb_home)"
+  local task to h err rc=0; h="$(_spl_cb_home)"
   task="$(_spl_cb_brief "${SPOOL_ROOT:-/var/spool-hub}/$1/lifetime" Task)"
+  # an owner topic's uuid is refused between agents: its dispatch-<first 8> form
+  [[ "$task" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] && task="dispatch-${task:0:8}"
   to="${SPL_CB_TO:-$( . "$h/../features/spawn-agents/lib/spool-env.inc.sh" >/dev/null 2>&1; spl_role_seat 3 2>/dev/null)}"
   [[ -n "$to" ]] || { do_log "WARN circuit breaker: no dispatch seat id (spl_role_seat 3): the summary of $1 is kept in $2, not sent"; return 1; }
-  bash "${SPL_CB_SEND:-$h/../features/spawn-agents/scripts/spool-send.sh}" --from "$1" --to "$to" \
-    --kind blocker ${task:+--task "$task"} --body "$(cat "$2")" >/dev/null 2>&1 \
-    || { do_log "WARN circuit breaker: the failure summary of $1 was not sent (kept in $2; the next trip sends it)"; return 1; }
+  err="$(bash "${SPL_CB_SEND:-$h/../features/spawn-agents/scripts/spool-send.sh}" --from "$1" --to "$to" \
+    --kind blocker ${task:+--task "$task"} --body "$(cat "$2")" 2>&1 >/dev/null)" || rc=$?
+  # 5, 6, 7: delivered, only the pane was not rung (spool-send.sh exit codes)
+  case "$rc" in 0|5|6|7) return 0 ;; esac
+  do_log "WARN circuit breaker: the failure summary of $1 was not sent (rc $rc: $(tail -n 1 <<<"$err")); it is kept in $2"
+  return 1
 }
 
 # --- the gate's side: called from csi-spl-iac check-pre-push.func.sh -------------------
@@ -155,13 +202,15 @@ _pp_cb_note() {
 # _pp_cb_end <gate rc>: the rc the gate returns (42 when tripped)
 _pp_cb_end() {
   [[ -n "${_PP_CB_LANE:-}" ]] || return "$1"
-  local rc=0
+  local rc=0 d told
   if [[ "$1" == 0 ]]; then spl_cb_record "$_PP_CB_LANE" pass
   elif [[ -n "${_PP_CB_SIGS:-}" ]]; then spl_cb_record "$_PP_CB_LANE" fail "$_PP_CB_SIGS" "$_PP_CB_TAILF" || rc=$?
   fi
   [[ -n "${_PP_CB_TAILF:-}" ]] && rm -f "$_PP_CB_TAILF"
   if [[ "$rc" == 42 ]]; then
-    do_log "FATAL pre-push: CIRCUIT-BREAKER-TRIPPED (rc 42): the same failure twice in a row ($_PP_CB_SIGS) -- STOP retrying: the dispatch holder has your failure summary; wait for its answer (spec 208 part 6)"
+    d="$(spl_cb_dir "$_PP_CB_LANE")" told="the dispatch holder has your failure summary; wait for its answer"
+    _spl_cb_unsent "$d" && told="your failure summary is NOT sent yet, it is kept in $d/circuit-breaker.summary.md: your next PUSH_CMD=status call (do_spl_push_master, from your window) sends it; then wait for the dispatch holder's answer"
+    do_log "FATAL pre-push: CIRCUIT-BREAKER-TRIPPED (rc 42): the same failure twice in a row ($_PP_CB_SIGS) -- STOP retrying: $told (spec 208 part 6)"
     return 42
   fi
   return "$1"

@@ -10,6 +10,9 @@ Task: {{TASK}}
 
 FRESH session, read-only. Review `git log -p origin/master..{{SHA}}`.
 
+## The author's summary
+{{the author's READY Author-Summary: block, all 5 lines as sent (spec 208 part 9)}}
+
 ## Scope
 1. {{what the author lane's issue asks for, one numbered item each}}
 
@@ -32,7 +35,10 @@ Edit, commit or push; file or edit hub issues; post in any topic; start seats or
 <!-- For the dispatch holder, not the seat: fill every {{...}}, save it as
 dispatch/briefs/<slug>.md (a slug ending -r7 or -reviewer), then run
 `cd csi-spl-orc && REVIEW_BRIEF=<that file> ./run -a do_spl_review_split`
-(DRY_RUN=0 to write). A PRIO-01 change or one over 300 changed lines
+(DRY_RUN=0 to write). The enqueue refuses an R7 seat whose brief has
+no valid 5-line Author-Summary: block (spec 208 part 9) and names the
+missing lines: answer the author's READY with them. A READY sent before
+part 9 (its head has no spl-author-summary-check.func.sh) needs none. A PRIO-01 change or one over 300 changed lines
 becomes two briefs, CODE and TESTS, one queue row each (SPL-8408); a
 smaller one stays one seat. rc 3: the head lacks a repair every head needs
 (two-reviewer-split.md section 7). -->

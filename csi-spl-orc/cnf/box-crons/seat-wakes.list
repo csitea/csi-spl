@@ -6,6 +6,11 @@
 #   at   - the UTC instant, YYYY-MM-DDTHH:MMZ, year included: the wake is sent
 #          once, by the first trigger in [at, at + SEAT_WAKE_WINDOW_S) (3 h),
 #          and never again (a later year is far past its window)
+#          OR a daily row (SPL-9397), `daily@<zone> HH:MM [HH:MM ...]`: the
+#          wake is sent every day at each local time in <zone> (a tzdata
+#          name, so summer time does not move it), at most once per day and
+#          slot, by the first trigger in [slot, slot + SEAT_WAKE_DAILY_WINDOW_S)
+#          (60 min); a slot missed by then is skipped, never sent late
 #   to   - the seat's id on the box that runs the row; the script sends to
 #          <id>@<that box's SPOOL_BOX_TAG> (a box name never goes in this repo)
 #   task - the spool task id the wake is sent on
@@ -18,3 +23,6 @@
 2026-12-24T15:53Z   | c-115 | 3a2fc7b5-c6c7-5e41-928a-5b767bf02287 | WAKE CSI-230: deadline passed; check for an answer, move to diss (FAILED) or answered
 2026-12-26T12:15Z   | c-115 | 3a2fc7b5-c6c7-5e41-928a-5b767bf02287 | WAKE CSI-226 CSI-227 CSI-228: deadline passed; check for an answer, move to diss (FAILED) or answered
 2026-12-27T06:37Z   | c-115 | 3a2fc7b5-c6c7-5e41-928a-5b767bf02287 | WAKE CSI-225: deadline passed; check for an answer, move to diss (FAILED) or answered
+# SPL-9397 (owner's gig check, seat c-856, SPL-9207): every 4 hours from 08:00 to 20:00 Helsinki time.
+# A new or rotated seat id: whoever moves the check to the new seat edits `to` here (no lookup).
+daily@Europe/Helsinki 08:00 12:00 16:00 20:00 | c-856 | 4e841f17-78b9-59eb-bdd0-54bdbcc48eb1 | WAKE gig check: run your 4-hourly check now (SPL-9207)

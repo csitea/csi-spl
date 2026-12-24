@@ -59,10 +59,16 @@ async function land(newestLast: boolean, own: boolean) {
   if (flow.isConnected) landCard(flow, scroller, newestLast)
 }
 
-function inView(el: HTMLElement, scroller: HTMLElement) {
-  const r = el.getBoundingClientRect()
+/* newest first: the box may stay in view over the list (.issues-compose), so
+   what is seen of the list starts under it */
+function edgeUnderBox(view: DOMRect) {
+  return Math.max(view.top, byId('issues-compose')?.getBoundingClientRect().bottom ?? view.top)
+}
+
+function inView(newest: HTMLElement, scroller: HTMLElement) {
+  const r = newest.getBoundingClientRect()
   const s = scroller.getBoundingClientRect()
-  return r.top >= s.top && r.bottom <= s.bottom
+  return r.top >= edgeUnderBox(s) && r.bottom <= s.bottom
 }
 
 /* A comment that arrives, goes or comes back leaves what the reader looks at
@@ -108,9 +114,7 @@ function heldPlace(flow: HTMLElement, scroller: HTMLElement, newestLast: boolean
     const y = () => layoutTop(flow) + flow.offsetHeight
     return { scroller, y, before: y() }
   }
-  /* newest first: the box may stay in view over the list (.issues-compose) */
-  const box = byId('issues-compose')?.getBoundingClientRect().bottom ?? view.top
-  const edge = newestLast ? view.top : Math.max(view.top, box)
+  const edge = newestLast ? view.top : edgeUnderBox(view)
   const cards = cardsOf(flow)
   if (!cards[0] || cards[0].getBoundingClientRect().top >= edge) return null
   const row = cards.find((c) => c.getBoundingClientRect().bottom > edge)

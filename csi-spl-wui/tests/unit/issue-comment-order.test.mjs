@@ -23,6 +23,7 @@ Object.assign(globalThis, {
 })
 const src = readFileSync(join(WUI, 'src/composables/useIssueCommentOrder.ts'), 'utf8')
   .replace(/import \{ useViewPrefs \}.*\n/, '')
+  .replace("await import('~/utils/parent-section-open.mjs')", '{ landCard: globalThis.landCard }')
   .replace(/from '~\/utils\/([\w-]+\.mjs)'/g, (_, f) => `from '${pathToFileURL(join(WUI, 'src/utils', f)).href}'`)
 const js = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
 const { useIssueCommentOrder } = await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`)
@@ -58,6 +59,41 @@ describe('useIssueCommentOrder', () => {
   it('a stored value it does not know is no choice', () => {
     store.set(KEY, 'sideways')
     assert.equal(ids(useIssueCommentOrder(comments)), 'cba')
+  })
+})
+
+/* W3 of the review: with the discussion filling the dialog the comment box is
+   sticky at the top of the list, over whatever is scrolled under it */
+describe('the reader\'s own new comment, newest at the top', () => {
+  const box = (top, bottom) => ({ getBoundingClientRect: () => ({ top, bottom }) })
+  /** the scroller shows 0..500; true when landing brought the newest end into view */
+  async function lands({ card, compose }) {
+    let landed = false
+    const flow = { isConnected: true, parentElement: null, querySelectorAll: () => [card] }
+    globalThis.landCard = (el) => { landed = el === flow }
+    globalThis.document = {
+      getElementById: (id) => ({ 'issues-comment-flow': flow, 'issues-compose': compose })[id] ?? null,
+      defaultView: { getComputedStyle: () => ({ overflowY: 'auto' }) },
+    }
+    flow.getBoundingClientRect = box(0, 500).getBoundingClientRect
+    try {
+      await useIssueCommentOrder(vue.ref([])).landNewest(true)
+    } finally {
+      delete globalThis.document
+    }
+    return landed
+  }
+  it('is brought out from behind the sticky comment box', async () => {
+    assert.equal(await lands({ card: box(40, 90), compose: box(0, 120) }), true)
+  })
+  it('also when only its top edge is behind it', async () => {
+    assert.equal(await lands({ card: box(100, 180), compose: box(0, 120) }), true)
+  })
+  it('below the box and in view it moves nothing', async () => {
+    assert.equal(await lands({ card: box(128, 180), compose: box(0, 120) }), false)
+  })
+  it('a box scrolled out above does not count', async () => {
+    assert.equal(await lands({ card: box(8, 60), compose: box(-120, 0) }), false)
   })
 })
 

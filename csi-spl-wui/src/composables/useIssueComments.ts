@@ -68,19 +68,39 @@ export function useIssueComments(o: IssueCommentsOpts) {
   /* SPL-985 (spec 042 §3): whoever a stored description, comment or new issue
      newly mentions gets a DM asking them to act; issues are tenant-wide (K4) */
   const { poke } = useMentionPoke()
-  const rows = useCommentRows(o, comments)
+  const changes = useCommentChanges(comments)
+  const rows = useCommentRows(o, comments, changes.change)
   const { landNewest, ...order } = useIssueCommentOrder(comments)
-  const post = useCommentPost(o, { comments, poke, landNewest })
+  const post = useCommentPost(o, { comments, changes, poke, landNewest })
   const box = useCommentBox(o, post)
   useDockComment(o, post)
   watch(o.creating, (on) => { if (on) comments.value = [] })
   return { comments, poke, ...rows, ...post, ...box, ...order }
 }
 
+type Change = (rows: Note[]) => Note[]
+
+/* What changes the comments while the hub's answer is on its way is newer than
+   that answer: it is kept, and played again onto the answer's rows. */
+function useCommentChanges(comments: Ref<Note[]>) {
+  let during: Change[] | null = null
+  function change(fn: Change) {
+    comments.value = fn(comments.value)
+    during?.push(fn)
+  }
+  const begin = () => { during = [] }
+  const drop = () => { during = null }
+  function land(rows: Note[]) {
+    comments.value = (during || []).reduce((held, fn) => fn(held), rows)
+    drop()
+  }
+  return { change, begin, drop, land }
+}
+
 /* the page's own copy of the comments; the card already told the stores */
-function useCommentRows(o: IssueCommentsOpts, comments: Ref<Note[]>) {
+function useCommentRows(o: IssueCommentsOpts, comments: Ref<Note[]>, change: (fn: Change) => void) {
   function onCommentEdited(row: SpoolMessage) {
-    comments.value = applyEdit(comments.value, row) as Note[]
+    change((rows) => applyEdit(rows, row) as Note[])
   }
   /* CLE-77840: a comment deleted with the Delete key comes back on Undo
      (useDeleteUndo); it goes back where it was. */
@@ -89,20 +109,22 @@ function useCommentRows(o: IssueCommentsOpts, comments: Ref<Note[]>) {
     const id = String(row?.msg_id || '')
     const at = comments.value.findIndex((c) => c.msg_id === id)
     if (at >= 0) commentDeletedAt.set(id, at)
-    comments.value = withoutMsg(comments.value, id) as Note[]
+    change((rows) => withoutMsg(rows, id) as Note[])
   }
   const offCommentRestore = onDeleteRestore((row) => {
     const id = String(row.msg_id || '')
     const at = commentDeletedAt.get(id)
     if (at === undefined) return
     commentDeletedAt.delete(id)
-    if (comments.value.some((c) => c.msg_id === id)) return
-    const next = comments.value.slice()
-    next.splice(Math.min(at, next.length), 0, row as Note)
-    comments.value = next
+    change((rows) => {
+      if (rows.some((c) => c.msg_id === id)) return rows
+      const next = rows.slice()
+      next.splice(Math.min(at, next.length), 0, row as Note)
+      return next
+    })
   })
   function onCommentReacted(update: ReactionUpdate) {
-    comments.value = patchReactions(comments.value, update) as Note[]
+    change((rows) => patchReactions(rows, update) as Note[])
   }
   const offs: (() => void)[] = [offCommentRestore]
   onMounted(() => {
@@ -111,7 +133,7 @@ function useCommentRows(o: IssueCommentsOpts, comments: Ref<Note[]>) {
       /* SPL-9232: a reply written in the issue's #issues topic names the topic as its parent */
       if (!issue || (String(m.task_id || '') !== issue.task_id && String(m.parent_task_id || '') !== issue.task_id)) return
       const note = asNotes([m])[0]
-      if (note && !comments.value.some((c) => c.msg_id === note.msg_id)) comments.value = [...comments.value, note]
+      if (note) change((rows) => (rows.some((c) => c.msg_id === note.msg_id) ? rows : [...rows, note]))
     }))
     offs.push(o.live.onEdited((m) => onCommentEdited(m as unknown as SpoolMessage)))
     offs.push(o.live.onDeleted((m) => onCommentDeleted(m as { msg_id?: string })))
@@ -121,33 +143,55 @@ function useCommentRows(o: IssueCommentsOpts, comments: Ref<Note[]>) {
   return { onCommentEdited, onCommentDeleted, onCommentReacted }
 }
 
-type CommentPostDeps = { comments: Ref<Note[]>, poke: ReturnType<typeof useMentionPoke>['poke'], landNewest: (own?: boolean) => Promise<void> }
+type CommentPostDeps = { comments: Ref<Note[]>, changes: ReturnType<typeof useCommentChanges>, poke: ReturnType<typeof useMentionPoke>['poke'], landNewest: (own?: boolean) => Promise<void> }
 
-function useCommentPost(o: IssueCommentsOpts, d: CommentPostDeps) {
+/* the open issue's comments from the hub, and its live subscription */
+function useCommentLoad(o: IssueCommentsOpts, d: CommentPostDeps) {
   let followed = ''
+  let landed = false
+  let loadSeq = 0
+  const isOpen = (issue: Issue) => o.detail.value?.task_id === issue.task_id
+  function follow(taskId: string) {
+    const sock = o.live.ensure()
+    if (followed && followed !== taskId) sock?.unsubscribe(followed)
+    followed = taskId
+    /* a topic already followed is not asked for twice (live-ws) */
+    if (taskId) sock?.subscribe(taskId)
+  }
   async function loadComments(issue: Issue | null) {
+    /* a comment sent on an issue the reader has left since */
+    if (issue && !isOpen(issue)) return
+    const seq = ++loadSeq
+    const taskId = issue?.task_id || ''
     /* the same issue read again (a comment sent, a field saved) keeps its rows on
        screen: emptied, the list would lose the reader's place */
-    const again = Boolean(issue?.task_id) && issue?.task_id === followed
-    if (!again) d.comments.value = []
-    const sock = o.live.ensure()
-    if (followed && sock) sock.unsubscribe(followed)
-    followed = ''
-    if (!issue || !issue.task_id) return
-    followed = issue.task_id
-    if (sock) sock.subscribe(issue.task_id)
+    if (!taskId || taskId !== followed) {
+      d.comments.value = []
+      landed = false
+    }
+    follow(taskId)
+    d.changes.drop()
+    if (!issue || !taskId) return
+    d.changes.begin()
+    /* the last read wins, and only while its issue is still the open one */
+    const stale = () => seq !== loadSeq || !isOpen(issue)
     try {
       const data = await withSessionRetry(o.api, () => o.api.getTopic(issue.task_id, { order: 'desc', limit: COMMENTS_MAX }))
-      d.comments.value = asNotes(data && data.messages).reverse()
-      if (!again) void d.landNewest()
+      if (stale()) return
+      d.changes.land(asNotes(data && data.messages).reverse())
+      if (!landed) void d.landNewest()
+      landed = true
     } catch {
-      if (!again) d.comments.value = []
+      /* what is on screen, or came live meanwhile, stays */
+      if (!stale()) d.changes.drop()
     }
   }
-  onUnmounted(() => {
-    const sock = o.live.ensure()
-    if (followed && sock) sock.unsubscribe(followed)
-  })
+  onUnmounted(() => { if (followed) o.live.ensure()?.unsubscribe(followed) })
+  return { loadComments, isOpen }
+}
+
+function useCommentPost(o: IssueCommentsOpts, d: CommentPostDeps) {
+  const { loadComments, isOpen } = useCommentLoad(o, d)
   /* the post itself - a comment, or an AI action picked on the issue's menu */
   async function sendToDiscussion(issue: Issue, text: string, files: IssueFileRef[] = []) {
     const sock = o.live.ensure()
@@ -164,7 +208,7 @@ function useCommentPost(o: IssueCommentsOpts, d: CommentPostDeps) {
     await sendToDiscussion(issue, text, files)
     await loadComments(issue)
     /* without this the only sign of a post from the phone's dock was an empty dock */
-    void d.landNewest(true)
+    if (isOpen(issue)) void d.landNewest(true)
   }
   /* each picked file up to the hub (POST /v1/files), as the composer's send does */
   const uploadFiles = (files: File[]) => uploadRefs(files, (f) => uploadWithFreshToken(o.api, o.live, f))

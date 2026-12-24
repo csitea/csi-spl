@@ -89,8 +89,11 @@ Refined the same morning (binding where it differs from the first request):
   view; any other change of the list leaves what is being read where it is.
   The dialog reads the newest 200 comments (`order=desc`, the hub's most rows a
   read); before, it read the oldest 50, so a longer discussion never showed its
-  newest ones. A phone is the same. Tests:
-  `tests/e2e/issue-comment-order.test.mjs`, `tests/unit/issue-comment-order.test.mjs`.
+  newest ones. A phone is the same. A read that ends after the reader went to
+  another issue changes nothing there, and a comment, edit, delete or reaction
+  that comes live during a read stays (`useIssueComments.ts`). Tests:
+  `tests/e2e/issue-comment-order.test.mjs`, `tests/unit/issue-comment-order.test.mjs`,
+  `tests/unit/issue-comment-load.test.mjs`.
 
 ## Attributes (FR-001)
 

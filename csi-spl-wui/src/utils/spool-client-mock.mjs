@@ -224,7 +224,15 @@ export function mockGetTopic(state, id, { limit = 200, after, order, before, vie
   if (tags.length) stamp.tags = tags.slice().sort()
   /* SPL-9232: an issue's topic opens with its derived "<KEY> <title>" (not on an after= poll) */
   const opening = after ? null : mockOpeningOf(state, id)
-  if (order !== 'desc') return withOpening({ task_id: id, messages: all, next: null, ...stamp }, opening, order)
+  if (order !== 'desc') {
+    /* SPL-9244 e2e hook: `spool.mock.topic-pages` = 1 cuts this read at `limit`,
+       the oldest page first, as the hub does; without it the whole topic is one page */
+    const cut = storageGetJson('spool.mock.topic-pages', null) === 1
+    const from = cut && after ? all.findIndex((m) => m.msg_id === after) + 1 : 0
+    const rows = cut ? all.slice(from, from + limit) : all
+    const next = rows.length && from + rows.length < all.length ? rows[rows.length - 1].msg_id : null
+    return withOpening({ task_id: id, messages: rows, next, ...stamp }, opening, order)
+  }
   const desc = all.slice().reverse()
   const start = before ? desc.findIndex((m) => m.msg_id === before) + 1 : 0
   const page = desc.slice(start, start + limit)

@@ -2103,6 +2103,16 @@ the train, so landers land through `do_spl_push_master`.
 |---|---|---|---|---|---|---|---|
 | R27 | F3 | the push worker, on a retry after a moved-master refusal of a gated (or carried) sha: rebase, then push with no new gate when the rebase is clean, the range's `git patch-id --verbatim` is unchanged and no commit new on master touches a path of the range, at most `PUSH_CARRY_MAX` (3) per run, each carry logged with the master sha it rebased onto; else the gate as before, the reason (`no-carry:`) in the status file; the hook passes only the worker's marked push of the carried sha | `orc/run/spl-push-master.func.sh` (`_spl_push_master_carry_why`, `_spl_push_master_gate_or_carry`, `_spl_push_master_carried`), `orc/features/spawn-agents/hooks/pre-push` (one check before the main gate), `orc/tests/spl-push-master-carry.tst.sh` (new), `csi-spl-doc/doc/md/pre-push-gate.md` | RED on origin/master: a disjoint master move costs a second gate run (`full=2`); a shared path or a changed patch gives no `no-carry:` reason | `complex_coding` | claude / agy | none |
 
+The gated base is the sha the range was rebased onto, read once per try,
+before the gate (SPL-9319). The worktrees of a box share their refs, so
+another lane's fetch or land moves `origin/master` during a long gate; the
+base read after it gave a range nobody gated, `no-carry: the rebased range is
+another patch`, and a second full gate for nothing (3 lands reported on
+2026-12-23 and 24, gates of 27 to 105 min, n=1 each). The carry record,
+`pushes.log` and the landed range use that sha. What a carry needs is
+unchanged. Test:
+`orc/tests/spl-push-master-carry.tst.sh` cases 8 to 10.
+
 The land train itself (`do_spl_land_train`) is not changed: it already
 rebases its entries (S1) and gates the stack once per tree.
 

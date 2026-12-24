@@ -29,6 +29,15 @@
 #      push (token + held lock) of the carried sha with HEAD on it; false
 #      unmarked, for another sha on the master line, with no carry file
 #   7. the real hook asks _spl_push_master_carried before its main gate run
+#   8. as 1, and another lane's fetch moves this clone's origin/master DURING
+#      the gate (the worktrees of a box share their refs, SPL-9319) -> still
+#      ONE gate run, carried, and pushes.log holds <moved master>..<sha>. RED
+#      when the worker reads its base after the gate: `no carry ... another
+#      patch`, two gate runs
+#   9. as 2 and 3 with that fetch -> still a new gated run, each with its own
+#      true reason
+#  10. the first push of a review/ ref with that fetch -> pushes.log holds the
+#      base the range was rebased onto, not the master that moved meanwhile
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -56,6 +65,7 @@ git -C "$O" pull -q --rebase origin master
 if [ -f "$O/\$f" ]; then sed -i "\${n}s/.*/master-\$n/" "$O/\$f"; else echo "master" >"$O/\$f"; fi
 git -C "$O" add "\$f" && git -C "$O" -c user.name=lane -c user.email=$EM commit -qm "master moves \$f" && git -C "$O" push -q origin HEAD:master
 git -C "$O" rev-parse HEAD >"$T/moved.sha"
+[ ! -e "$T/fetch-too" ] || git -C "$L" fetch -q origin master
 MOVE
 chmod +x "$T/move.sh"
 cat >"$L/csi-spl-iac/run" <<STUB
@@ -185,6 +195,31 @@ gl="$(grep -n -m 1 '^if _pp_gate "" 1; then' "$H" | cut -d: -f1)"
 [ -n "$cl" ] && [ -n "$gl" ] && [ "$cl" -lt "$gl" ] \
   && pass "7. the real hook asks _spl_push_master_carried (line $cl) before its main gate run (line $gl)" \
   || fail "7. the real hook has no carry check before its gate (carry line '${cl:-none}', gate line '${gl:-none}')"
+
+# 8
+: >"$T/fetch-too"
+round "other-8.txt" 1 0
+last="$(tail -n 1 "$S/pushes.log" 2>/dev/null)"
+[ "$VRC" -eq 0 ] && grep -qx "PUSHED $SHA" <<<"$V" && on_master "$SHA" && [ "$FULL" = 1 ] \
+  && grep -qx "carried=1 last onto=$MOVED" <<<"$V" && [ "${last##* }" = "$MOVED..$SHA" ] \
+  && pass "8. origin/master moved in this clone during the gate -> the gate's PASS is still carried: 1 gate run, recorded $MOVED..$SHA" \
+  || fail "8. ref moved during the gate (rc $VRC: $V | full=$FULL moved=$MOVED record=$last)"
+
+# 9
+round shared.txt 24 5; V9a="$V" F9a="$FULL" R9a="$VRC"
+round shared.txt 18 16
+[ "$R9a" -eq 0 ] && [ "$F9a" = 2 ] && grep -q "^no-carry: master's new commits .* touch a path of the range: shared.txt" <<<"$V9a" \
+  && [ "$VRC" -eq 0 ] && [ "$FULL" = 2 ] && grep -q "^no-carry: the rebased range is another patch (patch-id" <<<"$V" \
+  && pass "9. the same fetch, a shared path or another patch -> a new gated run (2), each with its own reason" \
+  || fail "9. ref moved, no carry due (shared path rc $R9a full=$F9a: $V9a | patch rc $VRC full=$FULL: $V)"
+
+# 10
+b10="$(git --git-dir="$B" rev-parse master)"
+round "other-10.txt" 1 0 PUSH_BRANCH=review/x-10
+last="$(tail -n 1 "$S/pushes.log" 2>/dev/null)"
+[ "$VRC" -eq 0 ] && grep -qx "PUSHED $SHA" <<<"$V" && [ -n "$MOVED" ] && [ "${last##* }" = "$b10..$SHA" ] \
+  && pass "10. a new review/ ref, master moved during the gate -> recorded from the base it was rebased onto ($b10)" \
+  || fail "10. review record (rc $VRC: $V | want $b10..$SHA, record=$last, moved=$MOVED)"
 
 echo "spl-push-master-carry: $fails failure(s)"
 [ "$fails" -eq 0 ]

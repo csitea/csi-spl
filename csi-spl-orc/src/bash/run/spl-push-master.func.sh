@@ -34,8 +34,8 @@
 # @description or `NOTHING-TO-PUSH <sha>`: 0 commits ahead of
 # @description origin/<branch> after the rebase, so nothing landed (SPL-2312).
 # @description Each PUSHED also appends `<iso time> <base>..<sha>` to the
-# @description append-only <state>/pushes.log (<base> = origin/<branch> right
-# @description before that push; spec 157 Rule 2, read by do_spl_accepted_close).
+# @description append-only <state>/pushes.log (<base> = the sha that push's
+# @description range was rebased onto; spec 157 Rule 2, read by do_spl_accepted_close).
 # @description A PUSHED to master by a lane (AGENT_ID) whose range closes the lane's issue (<SPOOL_ROOT>/<id>/lifetime/issue;
 # @description a fix|feat|perf|refactor subject with the key in its scope, or Closes: <key>; issue-close-landed.py --keys)
 # @description then writes that lane's phase landed on the fleet lane map (do_spl_lane_phase, rdb 0400, spec 206 F4,
@@ -312,9 +312,9 @@ _spl_push_master_end() {
 }
 
 # _spl_push_master_record <base> <sha> - appends `<iso time> <base>..<sha>`
-# to <state>/pushes.log, append-only, once per landed push: <base> is
-# <remote>/<branch> right before the push, so the range is exactly what this
-# push put on trunk. The status file keeps only the last push, and a lane
+# to <state>/pushes.log, append-only, once per landed push: <base> is the sha
+# the range was rebased onto, read before the gate (SPL-9319), so the range is
+# exactly what this push put on trunk. The status file keeps only the last push, and a lane
 # pushes every commit at once: an unreviewed commit of push 1 hid behind a
 # reviewed push 2 (spec 157 Rule 2 check 3, Z1). do_spl_accepted_close reads
 # every range of the lane's lifetime.
@@ -594,18 +594,17 @@ _spl_push_master_carry_why() {
     { echo "master's new commits ${1:0:12}..${3:0:12} touch a path of the range: $(head -n 3 <<<"$shared" | paste -sd, -)"; return 1; }
 }
 
-# _spl_push_master_gate_or_carry <branch> <sha> <onto> - the gate before the
+# _spl_push_master_gate_or_carry <branch> <sha> <base sha> - the gate before the
 # push (_spl_push_master_pregate), or, after a moved-master refusal of a
 # gated sha (PUSH_CARRY_FROM="<base> <sha>"), that pass carried onto <sha>
 # when _carry_why says nothing and fewer than PUSH_CARRY_MAX carries ran.
 # A carry writes <state>/carry (<sha>) for the hook; the push removes it.
 _spl_push_master_gate_or_carry() {
-  local from_base from_sha new_base why max="${PUSH_CARRY_MAX:-3}"
+  local from_base from_sha new_base="$3" why max="${PUSH_CARRY_MAX:-3}"
   rm -f "$PUSH_STATE/carry"
   read -r from_base from_sha <<<"${PUSH_CARRY_FROM:-}"
   PUSH_CARRY_FROM=""
   if [[ -n "$from_sha" && "${1#refs/heads/}" =~ ^(master|main)$ ]]; then
-    new_base="$(git rev-parse "$3")"
     if (( ${PUSH_CARRIES:-0} >= max )); then why="$max carries this turn already (PUSH_CARRY_MAX)"
     else why="$(_spl_push_master_carry_why "$from_base" "$from_sha" "$new_base" "$2")" && why=""; fi
     if [[ -z "$why" ]]; then
@@ -667,6 +666,11 @@ _spl_push_master_unhold() {
   PUSH_HOLDER="" PUSH_HOLDER_FLOCK=""
 }
 
+# The worker. `base` is the sha of $onto, read once per try before the rebase;
+# the rebase, the checks, the carry and the record all use it, never $onto
+# again: the worktrees of a box share their refs, so another lane's fetch moves
+# $onto during a long gate, and a base read after it named a range nobody gated
+# ("another patch", a second full gate for nothing, SPL-9319).
 _spl_push_master_worker() {
   local remote="${PUSH_REMOTE:-origin}" branch="${PUSH_BRANCH:-master}" max="${PUSH_RETRIES:-4}"
   local try=0 out="$PUSH_STATE/push.out" sha base bad landed_rc moved onto rc lane="${PUSH_PHASE_AGENT:-}" phase_cmd="${PUSH_PHASE_CMD:-_spl_push_master_phase_run}"
@@ -691,30 +695,30 @@ _spl_push_master_worker() {
     (( try > 1 )) && force=(--force)
     echo "$(date -u +%TZ) try $try/$max: fetch"
     _spl_push_master_onto "$remote" "$branch" "${force[@]}" || return 1
-    echo "$(date -u +%TZ) try $try/$max: rebase onto $onto"
-    if ! git "${G[@]}" rebase "$onto" >"$out" 2>&1; then
+    base="$(git rev-parse "$onto")"
+    echo "$(date -u +%TZ) try $try/$max: rebase onto $onto ($base)"
+    if ! git "${G[@]}" rebase "$base" >"$out" 2>&1; then
       git rebase --abort >/dev/null 2>&1
       _spl_push_master_end "REFUSED rebase onto $onto conflicts (aborted; resolve by hand)" "$out"; return 1
     fi
-    bad="$(git log --no-mailmap --format='%h %ae %ce' "$onto..HEAD" | awk -v e="$PUSH_EMAIL" '$2 != e || $3 != e')"
+    bad="$(git log --no-mailmap --format='%h %ae %ce' "$base..HEAD" | awk -v e="$PUSH_EMAIL" '$2 != e || $3 != e')"
     if [[ -n "$bad" ]]; then
       printf '%s\n' "$bad" >"$out"
       _spl_push_master_end "REFUSED WRONG-IDENTITY-DO-NOT-PUSH (want $PUSH_EMAIL as author and committer)" "$out"; return 1
     fi
     # A review/ branch is where the R7 review happens: no line can exist yet (SPL-4570).
-    bad=""; [[ "$branch" == review/* ]] || bad="$(_spl_push_master_unreviewed "$onto..HEAD" "$remote")"
+    bad=""; [[ "$branch" == review/* ]] || bad="$(_spl_push_master_unreviewed "$base..HEAD" "$remote")"
     if [[ -n "$bad" ]]; then
       printf '%s\n' "$bad" >"$out"
       _spl_push_master_end "REFUSED round row $(head -n 1 <<<"$bad")" "$out"; return 1
     fi
     sha="$(git rev-parse HEAD)"
-    if [[ "$(git rev-list --count "$onto..HEAD")" == 0 ]]; then
+    if [[ "$(git rev-list --count "$base..HEAD")" == 0 ]]; then
       _spl_push_master_end "NOTHING-TO-PUSH $sha
 0 commits ahead of $onto after the rebase: nothing landed (SPL-2312). Are your commits on this branch, in this worktree?"; return 0
     fi
-    _spl_push_master_gate_or_carry "$branch" "$sha" "$onto" || return 1
+    _spl_push_master_gate_or_carry "$branch" "$sha" "$base" || return 1
     echo "$(date -u +%TZ) try $try/$max: push $sha -> $remote $branch"
-    base="$(git rev-parse "$onto")"
     rc=0; _spl_push_master_git_push "$remote" "$branch" "$out" "$sha" || rc=$?
     if (( rc == 0 )); then
       _spl_push_master_follow

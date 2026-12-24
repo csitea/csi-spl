@@ -1820,6 +1820,8 @@
     "discussion": "Arutelu",
     "comment_placeholder": "Kommentaar",
     "comment_empty": "Kommentaare veel pole.",
+    "comment_mirror_open": "Mainitud kohas {where}: ava sõnum seal",
+    "comment_mirror_other": "teine teema",
     "shortcuts": "C uus. J ja K liigutavad. Enter avab. S olek. P tähtsus. A vastutaja. L silt. Esc sulgeb.",
     "add_label": "Lisa silt",
     "label_name": "Sildi nimi",

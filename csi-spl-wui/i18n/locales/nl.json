@@ -1820,6 +1820,8 @@
     "discussion": "Bespreking",
     "comment_placeholder": "Opmerking",
     "comment_empty": "Nog geen opmerkingen.",
+    "comment_mirror_open": "Genoemd in {where}: open het bericht daar",
+    "comment_mirror_other": "een ander onderwerp",
     "shortcuts": "C nieuw. J en K verplaatsen. Enter opent. S status. P prioriteit. A toegewezen. L label. Esc sluit.",
     "add_label": "Label toevoegen",
     "label_name": "Labelnaam",

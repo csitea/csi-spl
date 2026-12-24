@@ -1820,6 +1820,8 @@
     "discussion": "Diskusia",
     "comment_placeholder": "Komentár",
     "comment_empty": "Zatiaľ žiadne komentáre.",
+    "comment_mirror_open": "Spomenuté v {where}: otvoriť správu tam",
+    "comment_mirror_other": "iná téma",
     "shortcuts": "C nová. J a K posúvajú. Enter otvorí. S stav. P priorita. A riešiteľ. L štítok. Esc zavrie.",
     "add_label": "Pridať štítok",
     "label_name": "Názov štítku",

@@ -1820,6 +1820,8 @@
     "discussion": "Discussion",
     "comment_placeholder": "Comment",
     "comment_empty": "No comments yet.",
+    "comment_mirror_open": "Mentioned in {where}: open the message there",
+    "comment_mirror_other": "another topic",
     "shortcuts": "C new issue. J and K move. Enter opens. S status. P priority. A assignee. L label. Esc closes.",
     "add_label": "Add label",
     "label_name": "Label name",

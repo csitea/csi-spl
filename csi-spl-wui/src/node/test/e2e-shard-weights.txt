@@ -38,6 +38,8 @@
 # search-panel's weight (the same panel, fewer steps), until a refresh measures CI.
 # ai-vendors (spec 192 row L6, SPL-7060) is new: 13 s, its one runner line on a
 # generated mock bundle (n=1, 2026-12-02), until a refresh measures CI.
+# issue-mirrored-comments (spec 212 row M4, SPL-9441) is new: 6 s, its one runner line on a
+# generated mock bundle (n=1, 2026-12-24), until a refresh measures CI.
 # issues-paused-alias (spec 179 section 10, SPL-6895) is new: 19 s, its one runner line on a
 # generated mock bundle (n=1, 2026-12-01), until a refresh measures CI.
 # phone-topic-head-compact (spec 150, SPL-7320) is new: 17 s, its one runner line on a
@@ -383,6 +385,7 @@ tests/e2e/issue-detail-layout.test.mjs 8
 tests/e2e/issue-dialog-collapse.test.mjs 22
 tests/e2e/issue-discussions.test.mjs 16
 tests/e2e/issue-dock-comment.test.mjs 15
+tests/e2e/issue-mirrored-comments.test.mjs 6
 tests/e2e/issue-my-notes.test.mjs 4
 tests/e2e/issue-parent-search.test.mjs 7
 tests/e2e/issue-path.test.mjs 19

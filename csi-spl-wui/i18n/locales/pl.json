@@ -1820,6 +1820,8 @@
     "discussion": "Dyskusja",
     "comment_placeholder": "Komentarz",
     "comment_empty": "Nie ma jeszcze komentarzy.",
+    "comment_mirror_open": "Wspomniano w {where}: otwórz tam wiadomość",
+    "comment_mirror_other": "inny temat",
     "shortcuts": "C nowe. J i K przesuwają. Enter otwiera. S status. P priorytet. A przypisany. L etykieta. Esc zamyka.",
     "add_label": "Dodaj etykietę",
     "label_name": "Nazwa etykiety",

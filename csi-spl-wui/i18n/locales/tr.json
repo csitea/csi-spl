@@ -1820,6 +1820,8 @@
     "discussion": "Tartışma",
     "comment_placeholder": "Yorum",
     "comment_empty": "Henüz yorum yok.",
+    "comment_mirror_open": "{where} içinde bahsedildi: mesajı orada aç",
+    "comment_mirror_other": "başka bir konu",
     "shortcuts": "C yeni. J ve K gezer. Enter açar. S durum. P öncelik. A atanan. L etiket. Esc kapatır.",
     "add_label": "Etiket ekle",
     "label_name": "Etiket adı",

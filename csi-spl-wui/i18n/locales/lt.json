@@ -1820,6 +1820,8 @@
     "discussion": "Aptarimas",
     "comment_placeholder": "Komentaras",
     "comment_empty": "Komentarų dar nėra.",
+    "comment_mirror_open": "Paminėta {where}: atidaryti žinutę ten",
+    "comment_mirror_other": "kita tema",
     "shortcuts": "C nauja. J ir K juda. Enter atidaro. S būsena. P prioritetas. A atsakingas. L žyma. Esc uždaro.",
     "add_label": "Pridėti žymą",
     "label_name": "Žymos pavadinimas",

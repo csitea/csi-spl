@@ -1820,6 +1820,8 @@
     "discussion": "Keskustelu",
     "comment_placeholder": "Kommentti",
     "comment_empty": "Ei vielä kommentteja.",
+    "comment_mirror_open": "Mainittu kohdassa {where}: avaa viesti siellä",
+    "comment_mirror_other": "toinen aihe",
     "shortcuts": "C uusi. J ja K siirtävät. Enter avaa. S tila. P tärkeys. A vastuuhenkilö. L merkki. Esc sulkee.",
     "add_label": "Lisää merkki",
     "label_name": "Merkin nimi",

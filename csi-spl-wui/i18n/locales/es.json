@@ -1820,6 +1820,8 @@
     "discussion": "Discusión",
     "comment_placeholder": "Comentario",
     "comment_empty": "Todavía no hay comentarios.",
+    "comment_mirror_open": "Mencionado en {where}: abrir el mensaje allí",
+    "comment_mirror_other": "otro tema",
     "shortcuts": "C nueva. J y K mueven. Enter abre. S estado. P prioridad. A responsable. L etiqueta. Esc cierra.",
     "add_label": "Añadir etiqueta",
     "label_name": "Nombre de la etiqueta",

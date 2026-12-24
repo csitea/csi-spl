@@ -22,8 +22,10 @@ import type { IssuesApi, IssuesLive } from '~/composables/issuesPageTypes'
  * pages/issues.vue (r13-06).
  */
 /* an issue comment is the whole message row (MessageCard reads kind, to,
-   reactions, edited_at ...), with the fields the page reads made safe */
-type Note = SpoolMessage
+   reactions, edited_at ...), with the fields the page reads made safe; a
+   mirrored one (spec 212 5.2, SPL-9441) is a message of another topic that
+   names the issue's key, read-only here */
+export type Note = SpoolMessage & { mirrored?: boolean, source_task_id?: string, source_topic_title?: string, source_channel?: string }
 export type IssueCommentsOpts = {
   api: IssuesApi
   live: IssuesLive
@@ -137,7 +139,9 @@ function useCommentPost(o: IssueCommentsOpts, d: CommentPostDeps) {
     followed = issue.task_id
     if (sock) sock.subscribe(issue.task_id)
     try {
-      const data = await withSessionRetry(o.api, () => o.api.getTopic(issue.task_id, { limit: 50 }))
+      /* spec 212 5.2 (SPL-9441): the issue's own comments and the messages
+         elsewhere that name its key, each once (the client dedupes), oldest first */
+      const data = await withSessionRetry(o.api, () => o.api.getIssueComments(issue.key, { limit: 50 }))
       d.comments.value = asNotes(data && data.messages)
       /* the same read, onwards from its cursor: order and cursor kind go together */
       void d.files.fill(ticket, data, (after) => withSessionRetry(o.api, () => o.api.getTopic(issue.task_id, { limit: 200, after })))

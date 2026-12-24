@@ -284,6 +284,8 @@ declare module '~/utils/spool-client.mjs' {
     getIssue(ref: string, opts?: { includeArchived?: boolean }): Promise<{ issue: import('~/utils/issues.mjs').Issue }>
     /** rdb 0181: one issue's History tab, oldest first. */
     getIssueHistory(ref: string, opts?: { includeArchived?: boolean }): Promise<{ key: string, events: import('~/utils/issues.mjs').IssueEvent[] }>
+    /** spec 212 5.1 (SPL-9441): the Discussion tab, the issue's comments and its mirrored messages, oldest first. */
+    getIssueComments(ref: string, opts?: { limit?: number }): Promise<{ key: string, task_id: string, messages: unknown[], next: string | null }>
     createIssue(body: import('~/utils/issues.mjs').IssueBody): Promise<{ issue: import('~/utils/issues.mjs').Issue }>
     updateIssue(ref: string, patch: import('~/utils/issues.mjs').IssueBody): Promise<{ issue: import('~/utils/issues.mjs').Issue }>
     deleteIssue(ref: string, opts?: { cascade?: boolean }): Promise<{ issue: import('~/utils/issues.mjs').Issue, descendants?: string[] }>

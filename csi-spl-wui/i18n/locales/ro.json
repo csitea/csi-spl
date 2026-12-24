@@ -1820,6 +1820,8 @@
     "discussion": "Discuție",
     "comment_placeholder": "Comentariu",
     "comment_empty": "Nu există încă comentarii.",
+    "comment_mirror_open": "Menționat în {where}: deschide mesajul acolo",
+    "comment_mirror_other": "un alt subiect",
     "shortcuts": "C nou. J și K mută. Enter deschide. S stare. P prioritate. A responsabil. L etichetă. Esc închide.",
     "add_label": "Adaugă etichetă",
     "label_name": "Numele etichetei",

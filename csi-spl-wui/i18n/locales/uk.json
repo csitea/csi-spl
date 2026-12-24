@@ -1820,6 +1820,8 @@
     "discussion": "Обговорення",
     "comment_placeholder": "Коментар",
     "comment_empty": "Коментарів ще немає.",
+    "comment_mirror_open": "Згадано в {where}: відкрити повідомлення там",
+    "comment_mirror_other": "інша тема",
     "shortcuts": "C нова. J і K рухають. Enter відкриває. S статус. P пріоритет. A виконавець. L мітка. Esc закриває.",
     "add_label": "Додати мітку",
     "label_name": "Назва мітки",

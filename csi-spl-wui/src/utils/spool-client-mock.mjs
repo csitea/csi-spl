@@ -20,6 +20,7 @@ import { LOOP_KEYS, loopBody, loopFormError } from './topic-loops.mjs'
 import { pauseRefusal } from './topic-pause.mjs'
 import { createMockIssues } from './issues.mjs'
 import { ISSUES_CHANNEL_ID, issueOpeningRow, issueOpeningText, withOpening } from './issue-channel.mjs'
+import { dedupeByMsgId, mentionsIssueKey } from './issue-comments.mjs'
 
 /** The priorities set in this mock, over the e2e hook `spool.mock.priorities`
     = { <task_id>: 1..5 } (spec 189 B5: a channel that holds unread P1 cards). */
@@ -230,6 +231,33 @@ export function mockGetTopic(state, id, { limit = 200, after, order, before, vie
   const page = desc.slice(start, start + limit)
   const more = start + limit < desc.length
   return withOpening({ task_id: id, messages: page, next: more && page.length ? page[page.length - 1].msg_id : null, ...stamp }, opening, order)
+}
+
+/* the source topic's title as the hub names it: the #issues topic's
+   "<KEY> <title>", else the first line of the topic's first message */
+function mockSourceTitle(state, taskId) {
+  const issue = mockIssueRows(state).find((i) => i.task_id === taskId)
+  if (issue) return issueOpeningText(issue.key, issue.title)
+  const first = topicMessages(state.messages, taskId)[0]
+  return first ? String(first.body || '').split('\n')[0].slice(0, 120) : ''
+}
+
+/**
+ * GET /v1/issues/{ref}/comments over the mock (spec 212 5.1, SPL-9441): the
+ * issue topic's messages and every other message naming the issue's key,
+ * each msg_id once (the native comment kept), oldest first. An archived
+ * message is not in state.messages, so it is never mirrored.
+ */
+export function mockIssueCommentFeed(state, issue, { limit = 50 } = {}) {
+  const task = String((issue && issue.task_id) || '')
+  const key = String((issue && issue.key) || '')
+  const own = task ? topicMessages(state.messages, task) : []
+  const tagged = state.messages.filter((m) => mentionsIssueKey(m.body, key)).map((m) => {
+    const src = String(m.parent_task_id || m.task_id || '')
+    return { ...m, mirrored: true, source_task_id: src, source_channel: String(m.channel || ''), source_topic_title: mockSourceTitle(state, src) }
+  })
+  const all = dedupeByMsgId([...own, ...tagged]).sort((a, b) => String(a.ts).localeCompare(String(b.ts)))
+  return { key, task_id: task, messages: all.slice(0, limit), next: null }
 }
 
 /** The flat messages of a channel or a DM peer, oldest first; mock has no server pages. */

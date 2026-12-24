@@ -304,6 +304,9 @@ kept alive by `do_spl_wd_ensure` (a `* * * * *` cron, installed by its
 seats, grok-2). It walks every local agent of `registry.tsv` (seats and lanes)
 and runs each situation script with `ID PID PANE` under `timeout 5` (agy-1): a
 hung `/proc` read or `capture-pane` costs one script one tick, never the tick.
+The scripts of one agent run side by side in ONE bash under that one timeout
+(`features/watchdog/run-situations.sh`, SPL-9424), or one bash each when it
+does not answer or `WD_ONE_PROC=0`; the verdicts are the same.
 A script prints one line `HIT <code> <evidence>` or nothing, exits 0, reads
 only files, `/proc`, the transcript and `tmux capture-pane`, and never acts.
 The watchdog acts on the verdicts after the guards of 6.2, and writes each

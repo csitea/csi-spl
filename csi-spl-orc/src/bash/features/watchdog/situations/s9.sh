@@ -58,33 +58,62 @@ stuck=$(( ${WD_STUCK_MIN:-10} * 60 ))
 # GNU date reads an empty or NUL-cut field as today 00:00:00Z, so a line of 26
 # NULs + "<ts> note" (c-545 / c-528 after an unclean stop, restarted
 # by S9 at 2026-11-11T00:10:18Z, n=2) read as a keystroke at every midnight.
-S9_ISO='^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$'
-# epochs of the ISO times on stdin (first field per line), one per line
-s9_epochs() { awk -v re="$S9_ISO" '$1 ~ re { print $1 }' | date -u -f - +%s 2>/dev/null; return 0; }
-s9_max() { sort -n | tail -1; }
+#
+# s9_read BASE SLACK PROG: the three files in ONE awk (SPL-9424; it was six
+# pipelines, 37 forks an agent), as "<base> <last> <typed> <refused> <newest>":
+#   base     the newest of BASE and hblog's UserPromptSubmit (rule ups only)
+#   last     the newest input_log line, typed or refused
+#   typed    the oldest typed line after base + slack
+#   refused  the oldest refused line after base that was not handled: a
+#            refusal is handled once PROG is newer than it and so is every
+#            unread file from another sender (below)
+#   newest   the newest unread file from another sender
+# "-" for none. ep() is the epoch of such a time, -1 for a day date refuses.
+s9_read() {
+  awk -v base="$1" -v slack="$2" -v prog="$3" -v rule="$rule" -v me="$WD_ID" -v dir="$WD_CTX" '
+    function ep(t,  y, m, d, H, M, S, dm) {
+      if (t !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$/) return -1
+      y = substr(t, 1, 4) + 0; m = substr(t, 6, 2) + 0; d = substr(t, 9, 2) + 0
+      H = substr(t, 12, 2) + 0; M = substr(t, 15, 2) + 0; S = substr(t, 18, 2) + 0
+      dm = m == 2 ? 28 + (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)) : 30 + (m < 8 ? m % 2 : 1 - m % 2)
+      if (m < 1 || m > 12 || d < 1 || d > dm || H > 23 || M > 59 || S > 59) return -1
+      if (m < 3) { y--; m += 12 }
+      return (365 * y + int(y / 4) - int(y / 100) + int(y / 400) + int((153 * (m - 3) + 2) / 5) + d - 719469) * 86400 + H * 3600 + M * 60 + S
+    }
+    function out(v) { return v == "" ? "-" : sprintf("%.0f", v) }
+    BEGIN {
+      base += 0
+      f = dir "/hblog"
+      while (rule == "ups" && (getline < f) > 0) if ($2 == "UserPromptSubmit" && (e = ep($1)) > base) base = e
+      if (rule != "ups" || base <= 0) slack = 0
+      f = dir "/inbox"
+      while ((getline < f) > 0) if ($4 != me && $4 !~ ("^" me "@")) {
+        if (unread == "" || $1 + 0 < unread) unread = $1 + 0
+        if (newest == "" || $1 + 0 > newest) newest = $1 + 0
+      }
+      f = dir "/input_log"
+      while ((getline < f) > 0) {
+        if ((e = ep($1)) < 0) continue
+        if (last == "" || e > last) last = e
+        if ($2 !~ /^refused-/) { if (e > base + slack && (typed == "" || e < typed)) typed = e }
+        else if (e > base && !(prog != "" && prog + 0 > e && (unread == "" || unread > e)) && (refused == "" || e < refused)) refused = e
+      }
+      print out(base), out(last), out(typed), out(refused), out(newest)
+    }' </dev/null 2>/dev/null
+}
 
 rule=ups win="$stuck"
 [[ "$(wd_hb harness)" == claude ]] || { rule=2x; win=$((2 * stuck)); }
 prog="$(wd_progress)"
 base="$(wd_epoch "$(wd_hb turn_since)")"
-if [[ "$rule" == ups ]]; then
-  b2="$( { echo "${base:-0}"; wd_f hblog | awk '$2 == "UserPromptSubmit" { print $1 }' | s9_epochs; } | s9_max)"
-  base="${b2:-0}"
-else
-  base="${prog:-0}"
-fi
+[[ "$rule" == ups ]] || base="${prog:-0}"
 [[ "$base" =~ ^[0-9]+$ ]] || base=0
-inputs="$(wd_f input_log | s9_epochs)"
 # A refused poke stays S9 input only while its message may still wait: once
 # the seat made progress after it AND no unread file from another sender is
 # as old as it (mtime <= its ts: the file it announced), the message was read
 # through spool recv. c-003 2026-10-14 (n=1): a refused-note while mid-turn,
 # read and archived 20 s later, then taken over after 10 idle min. A seat
 # parked on a dialog makes no progress, so its refusals still count (3a60d4ca8).
-unread="$(wd_f inbox | awk -v me="$WD_ID" '$4 != me && $4 !~ ("^" me "@") { print $1 }' | sort -n | head -1)"
-s9_handled() {  # s9_handled EPOCH: a refused poke at EPOCH was taken in
-  [[ -n "$prog" ]] && (( prog > $1 )) && { [[ -z "$unread" ]] || (( unread > $1 )); }
-}
 # 0 when the pane proves a healthy idle seat: one prompt row, no menu row,
 # between its last two rules, nothing typed in it (the input file, where the
 # ghost text is cut), no spinner, and a heartbeat that says idle or none. The
@@ -109,21 +138,15 @@ s9_idle_box() {
 # base was taken (SPL-7531, c-105 2026-12-07T18:09:35Z, n=1: UPS 17:59:01Z,
 # stamp 17:59:02Z, answered and idle, restarted). A refused line typed nothing,
 # so it gets no slack; rule 2x's base is progress, as before.
-slack=0
-if [[ "$rule" == ups && "$base" -gt 0 ]]; then
-  slack="${WD_S9_UPS_SLACK:-5}"; [[ "$slack" =~ ^[0-9]+$ ]] || slack=5
-fi
-counted="$( { wd_f input_log | awk '$2 !~ /^refused-/' | s9_epochs | awk -v b="$((base + slack))" '$1 > b'
-  s9_idle_box || wd_f input_log | awk -v re="$S9_ISO" '$1 ~ re && $2 ~ /^refused-/ { print $1 }' | while read -r ts; do
-    e="$(date -u -d "$ts" +%s 2>/dev/null)" || continue
-    s9_handled "$e" || echo "$e"
-  done | awk -v b="$base" '$1 > b'; } )"
-first="$(sort -n <<<"$counted" | awk 'NF' | head -1)"
+slack="${WD_S9_UPS_SLACK:-5}"; [[ "$slack" =~ ^[0-9]+$ ]] || slack=5
+last_in="" typed="" refused="" newest=""
+read -r base last_in typed refused newest < <(s9_read "$base" "$slack" "$prog") || true
+first="${typed#-}"
+if [[ "$refused" =~ ^[0-9]+$ ]] && { [[ -z "$first" ]] || (( refused < first )); } && ! s9_idle_box; then first="$refused"; fi
 
 if [[ -z "$first" ]]; then
   # nothing typed waits for the model: an unpoked unread file gets ONE poke
-  last_in="$(s9_max <<<"$inputs")"
-  [[ -n "$last_in" ]] || exit 0
+  [[ "$last_in" =~ ^[0-9]+$ && "$newest" =~ ^[0-9]+$ ]] && (( newest > ${prog:-0} && newest > last_in )) || exit 0
   wd_f inbox | awk -v p="${prog:-0}" -v i="${last_in:-0}" -v now="$WD_NOW" -v g="${WD_S9_POKE_GRACE:-60}" -v me="$WD_ID" \
     '$1 > p && $1 > i && now - $1 >= g && $4 != me && $4 !~ ("^" me "@") { print "POKE " $2 }'
   exit 0

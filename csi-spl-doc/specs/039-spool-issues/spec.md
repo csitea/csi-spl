@@ -187,6 +187,9 @@ Tests: `tests/unit/issue-overdue.test.mjs`, `tests/e2e/issues-overdue-row.test.m
   a deep link opens it). In the dialog `S` / `P` / `A` / `L` open the pickers
   and `E` edits the description; `Esc` with a picker open closes the picker
   only.
+  `/issues/<KEY>` (SPL-9283, at every width) forwards to
+  `/issues?view=list&fold=wip,blocked,qas&issue=<KEY>`, the owner's link
+  format; what is no key ends on the list.
 
 - **FR-012** Views (SPL-1028, owner 2026-09-28 topic 89485c7a: "the
   Linear-style grouping of issues in views, i.e. the default is a list, but

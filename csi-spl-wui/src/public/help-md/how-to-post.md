@@ -321,6 +321,15 @@ comments and issue descriptions.
     a lane handover, listed next to blockers (E2), and desk posts may set
     the seven too (E3).
 
+24. **An issue is linked in the owner's format** (owner HUM-10, 2026-12-23,
+    t1 topic 3d25fd24, msg 87fc81b0; SPL-9283):
+    `https://<workspace host>/issues?view=list&fold=wip,blocked,qas&issue=<KEY>`,
+    on the workspace's own host. Never `/issues/<KEY>`: that address had no
+    page (msg df26413c: "all of the links you have sent do not work").
+    `do_spl_desk_reply` and `do_spl_desk_post` refuse it, code aside, and
+    print the right link (`csi-spl-orc/src/bash/run/spl-desk-issue-link-check.func.sh`).
+    The web UI forwards the old address, so old posts work.
+
 ## 2. Example
 
 ```text

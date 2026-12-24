@@ -144,6 +144,27 @@ Already built: `POST /api/v1/auth/logout` (010).
   (`none` | `created` | `replaced`), `email_verified_now`,
   `sessions_revoked`. `spool hub-reset-password` marks the email verified
   too, as the self-service reset does.
+- **FR-006d** A password set on a **test account of ours** can be undone
+  (SPL-9421). `spool hub-native-credential-restore --mode
+  snapshot|rehearse|restore --human HUM-<n> --file <path>`
+  (`do_spl_native_credential_restore`, dry run by default; prd needs
+  `OWNER_GO`). `snapshot`, taken before the password is set, reads only and
+  writes the account's rows to a new 0600 file. `rehearse` puts them back in
+  one transaction, compares row for row and always rolls back; `restore`
+  commits only when every row equals the snapshot, else rolls back and exits
+  non-zero.
+  - Rows: `human_identities`, `password_credentials`, `session_revocations`,
+    and `humans.email` / `display_name`, which a sign-in fills when empty.
+  - Refused in every mode, with no switch: an account with a membership
+    outside `e2e` / `e2e-<x>`, or with none; an address another account
+    carries too. Refused on restore: a snapshot of another account.
+  - Not undone: the sign-in's `member_activity` row (an audit record), a
+    membership the password set added or an invite it accepted (so set the
+    password in a workspace the account is already in), and the test's own
+    session: a cookie is stateless, so it lives to its TTL. Sign out and
+    throw it away.
+  - Output holds table names, row counts and equal or not. The snapshot holds
+    a hash and an email: delete it after the restore.
 - **FR-007** Admission is the Registrar's (HUMANS, OQ-A3): the login hands it
   `Identity{Provider:"password", Subject:<lower-cased email>, Email}` plus the optional
   `tenant` from the body (HUMANS' key for a native account, rdb `0006` header,

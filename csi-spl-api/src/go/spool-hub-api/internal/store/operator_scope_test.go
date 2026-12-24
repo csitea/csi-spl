@@ -206,6 +206,10 @@ var operatorCallers = map[string]string{
 	// spec 181 row B14 (SPL-6645): the month-end invoice issuer.
 	"PrivateWorkspaceMembers": "GET /v1/operator/invoices/private-workspaces and POST /v1/operator/invoices/issue (spec 181 B14, Q-20 A; operatorAuth, the env SA): every workspace on the private_vm plan (rdb 0302, or the ONE named workspace) with its human-member count (CountMembers' rule); ids and counts only",
 
+	// SPL-9421: the undo of a password set on a test account; operator CLI only.
+	"NativeCredentialSnapshot": "spool hub-native-credential-restore (spec 015 FR-006d): counts ONE account's memberships in every workspace, to refuse any but a test account; no route",
+	"NativeCredentialRestore":  "spool hub-native-credential-restore (spec 015 FR-006d): the same count, in the transaction that puts the rows back; no route",
+
 	// SPL-7642: read-only status-check prompt fallback from the operator workspace.
 	"OperatorStatusPromptDoc": "GET /v1/workspace/doctree/status-prompt (SPL-7642): reads only the single unlocked document titled StatusPromptDocTitle from the operator workspace when the caller's workspace has none; title is fixed in code and restricted_to_human IS NULL is enforced",
 }

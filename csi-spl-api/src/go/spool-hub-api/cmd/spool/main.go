@@ -109,6 +109,8 @@
 //	hub-reset-password --email <addr> --password-stdin [--tenant <id>]
 //	          replace a native password from STDIN and revoke the human's sessions (via $SPOOL_HUB_DB_DSN)
 //	hub-clear-lockout --email <addr>   drop the address's counted wrong sign-ins (via $SPOOL_HUB_DB_DSN)
+//	hub-native-credential-restore --mode snapshot|rehearse|restore --human <HUM-n> --file <path>
+//	          undo a password set on a test account (via $SPOOL_HUB_DB_DSN)
 //	hub-invite-mail --tenant <id> --email <addr> [--locale xx] [--min-gap 10m] [--max-sends 5]
 //	          resend the invitation email of an open invite (exit 3 = not sent)
 //	root-keygen --out <path> [--force]   tenant root keypair; prints the public key
@@ -246,6 +248,7 @@ running a hub:
   hub-provision-member  seat a member by email before sign-in (--password-stdin optional)
   hub-reset-password  replace a forgotten password from STDIN, sign the person out everywhere
   hub-clear-lockout   end a native sign-in lockout ("too many attempts") of one email
+  hub-native-credential-restore  put a test account's sign-in rows back from a snapshot
   hub-invite-mail     send (or resend) an invite's mail
   version             print the version
 `
@@ -304,6 +307,8 @@ func run(args []string) int {
 		return cmdHubResetPassword(rest)
 	case "hub-clear-lockout":
 		return cmdHubClearLockout(rest)
+	case "hub-native-credential-restore":
+		return cmdHubNativeCredentialRestore(rest)
 	case "hub-invite-mail":
 		return cmdHubInviteMail(rest)
 	case "root-keygen":

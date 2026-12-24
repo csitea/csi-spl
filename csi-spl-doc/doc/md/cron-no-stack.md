@@ -72,6 +72,7 @@ The shared piece is `spl_cron_no_stack_pre` in
 | `box-cron:<name>`, every scheduled row of `cnf/box-crons/box-crons.manifest` (lane-rotate, gc, token-burn, rel-*, ...) | per row | `do_install_box_crons` | `<state>/<log dir>/<name>.cron.lock` |
 | `unanswered-sweep[-<env>]` (runs the seat alarm) | every `SWEEP_CRON_EVERY` min | `do_spl_unanswered_sweep_install_cron` | `<logdir>/cron[-<env>].lock` |
 | `box-stats` | every 5 min | `do_setup_box_stats_cron` | `<logdir>/cron.lock` |
+| `box-stats-dev` (optional) | every 5 min | `do_setup_box_stats_cron` with `BOX_STATS_CRON_ENV=dev` | `<logdir>/dev/cron.lock` |
 | `go-cache-prune` | every 5 min | `do_setup_go_cache_prune_cron` | `<logdir>/cron.lock` |
 | `ci-overflow` | every 5 min | `do_setup_ci_overflow_cron` | `<logdir>/cron.lock` |
 | `disk-headroom` | every 15 min | `do_check_disk_headroom_install_cron`, and the same line from `do_box_disk_guard_install` (csi-spl-utl) | `<logdir>/cron.lock` |

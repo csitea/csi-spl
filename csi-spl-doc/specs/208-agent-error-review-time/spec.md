@@ -167,8 +167,12 @@ Numbering: `do_spl_numbered_id_check` (`NUMBERED_ID_CMD=next NUMBERED_ID_KIND=sp
 - **Build lane**: `build-s208-p08-diff-cap-push-gate` (`simple_coding`, 1 task: cnf key + `check-pre-push-diff-cap` check + test).
 - **Built** (SPL-9256, lane c-363): the part `diff-cap`, `csi-spl-iac/src/bash/run/check-pre-push-diff-cap.func.sh`, right after `arch` on every tier; alone: `cd csi-spl-iac && ./run -a do_check_pre_push_diff_cap`.
   - The limit is read from the push base's cnf, so a push cannot raise its own; the push that adds the key is not held by it.
-  - A push over the limit passes when every commit is a clean revert or is already on an `origin/review/*` branch as the same patch (a rebase, a lander, a train). The part does not read the review's verdict: that is the GO's job.
-  - The waiver message must be on the prd hub, from an owner (`HUM-<n>`), and say "diff cap" and an issue key of the push. A hub that cannot be read refuses.
+  - A push over the limit passes when every commit is a clean revert or is, as the same patch, on an `origin/review/*` branch that kept the limit itself (a rebase, a lander, a train): its own merge-base..head is within the limit of that merge-base's cnf, or carries a valid waiver. Its size is counted at the pass, so a branch whose own push skipped the part gives none. The part does not read the review's verdict: that is the GO's job.
+  - Two jobs of 150 lines each, on a review branch each, may land in one push of 300: each kept the limit, which is what a land train is. Two jobs stacked on one branch are one job of 300 and do not pass.
+  - A review branch whose merge-base has no limit in its cnf predates the limit and gives the pass: so the changes under way when it landed get through. Left open: a branch started on purpose from such an old commit, pushed with the part skipped.
+  - Tests, docs outside `csi-spl-doc/specs/` and the rendered `<env>.env.json` count toward the 200.
+  - Only the human in `env.prepush.diff_cap_waiver_from` may waive, read from the push base's cnf like the limit, so a push cannot name its own; no or a malformed value = nobody can. The message must be on the prd hub and say "diff cap" and an issue key of the push. A hub that cannot be read refuses.
+  - The pass over 994 `origin/review/*` branches takes 2 to 10 s, fetch included (2026-12-25, a 650-line and a 3100-line push, n=3 each); a push within the limit does not run it.
   - Measured again on `fd0c2c8aa` (2026-12-24, last 200 non-merge commits, same exclusions, per commit): median 92, p90 587, p95 952, max 5218, over 200: 66 / 200 (33.0%).
 
 ### 3.2 Part 9: Fixed 5-line author summary incl. blast radius, checked before the R7 seat

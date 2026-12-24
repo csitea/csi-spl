@@ -6,7 +6,7 @@ refuse, before anything is created, a row or a lane with no live discussion
 or no issue; a hand placement carries the request's links into its lane row.
 The hub's own refusal, its database constraint and what an archived or moved
 discussion does to its queued rows are not built yet. Owner HUM-10, t1
-`3830d600`, msg `21135251`. Cases C217-C223.
+`3830d600`, msg `21135251`. Cases C217-C225.
 
 Addendum (2026-12-22, SPL-9013): section 3.42 "A restored lane writes its
 row": `do_spl_agent_identity_restore` refuses a lane with no issue or no
@@ -3916,7 +3916,10 @@ row. An archived discussion, and the workspace's issue backlog, count as none.
   link, the ask's topic (a uuid or `dispatch-<topic8>`), the issue's
   discussions, a `dispatch-<topic8>` in the brief. Each id is resolved as the
   lane put does. A full uuid whose archive state the hub did not answer is
-  taken, one `WARN`.
+  taken, one `WARN`. A full uuid the hub holds no message of is no discussion:
+  the hub's archive read answers any full uuid back with no stamp, which reads
+  as live, so its first 8 hex are looked up too and must answer the same uuid
+  (`spl_spawn_links_unknown`).
 - **The enqueue** (`spl_spawn_links_row`, also for a work group's rows) puts
   that discussion on the hub row before an issue is filed or the row queued.
   One `FATAL` line, nothing queued: none is live; the hub answered for none
@@ -3930,6 +3933,14 @@ row. An archived discussion, and the workspace's issue backlog, count as none.
 - **The lane row first.** The launcher waits for the hub's answer to its lane
   put and refuses the start without it (exit 19), so no CLI runs in a lane
   nobody sees.
+- **A refused start leaves nothing** (exit 19, whatever step refused): the
+  launcher removes the worktree and the branch that start made
+  (`_spawn_undo_worktree`), `spawn-window.sh` the id dir it claimed
+  (`sw_release_start`), so a retry can take the same id. A hand spawn's window
+  stays, for a human to read. Kept, and named in the `REFUSED` line: a
+  worktree or branch that was there before, one that holds a commit or any
+  file git did not check out (its id stays too), a respawn's or a fixed id's,
+  an id dir with a message in it.
 - **Not judged:** a role seat (001-003), a respawn, a dry run, a box with no
   fleet, an od pool seat. When the action cannot judge, one `WARN` and the
   lane put decides.
@@ -3952,6 +3963,8 @@ discussion is archived, or following it when it is moved.
 | C221 | a hand placement whose brief names no links; a lane put the hub does not write | the row carries the request's discussion and issue; exit 19, the CLI never started | same | `SPAWN_LANE_LINKS=0` (tests only): the lane starts with no row |
 | C222 | restore of a lane whose discussion is archived; one whose archive state is unread | REFUSE, no row; restored | `csi-spl-orc/src/bash/features/spawn-agents/tests/test-agent-identity-restore-lane-row.sh` | the unread twin |
 | C223 | back-fill: a window with no row; with an old done row; just closed; naming no issue; a role seat | the first two get a row; the others none | `csi-spl-orc/src/bash/tests/lane-backfill-links.tst.sh` | without `lane_backfill_window_only` none |
+| C224 | a start refused at the lane put, and at a later step, in both spool layouts, by a request and by hand; one whose worktree holds a file or a commit; an earlier worktree or branch; a respawn; a fixed id; a message in the id dir | no worktree, branch or id dir of that start, and a retry starts with the same id; the others kept, the line naming what and why | `csi-spl-orc/src/bash/features/spawn-agents/tests/test-spawn-refused-start-leaves-nothing.sh` | `b87d6600d9` leaves all three |
+| C225 | a full uuid the hub holds no message of, alone and with a live later candidate; its 8-hex read unanswered; the hub rows of a reflection and of a work group | refused by name; the live one; taken with one `WARN`; each row carries its discussion | `csi-spl-orc/src/bash/tests/spl-spawn-links.tst.sh`, `spl-reflection-gather.tst.sh`, `spl-spawn-group.tst.sh` | a hub that names no topic: linked; master: the rows carry none |
 
 ## 4. Cases
 

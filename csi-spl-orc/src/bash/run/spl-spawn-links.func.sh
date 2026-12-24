@@ -71,7 +71,8 @@ spl_spawn_links_issue() {  # ROW BRIEF NAMED
 # The live discussion a queue row or a lane works for, a full uuid on stdout.
 # Each candidate is resolved as the hub's lane put does
 # (spl_spawn_q_discussion_of) and its archive state read
-# (spl_spawn_topic_archived). rc 0 found: one the hub names live, else one
+# (spl_spawn_topic_archived); a full uuid the hub holds no message of is none
+# (spl_spawn_links_unknown). rc 0 found: one the hub names live, else one
 # whose archive state it did not answer (one WARN line, as SPL-5671). rc 1:
 # none, the reason on stdout. rc 2: none, and the hub left a candidate
 # unread, so a "none" is not proven; the reason on stdout.
@@ -90,7 +91,12 @@ spl_spawn_links_discussion() {  # ROW BRIEF KEY
     seen["$full"]=1; rc=0
     at="$(spl_spawn_topic_archived "$full")" || rc=$?
     case "$rc" in
-      1) printf '%s\n' "$full"; return 0 ;;
+      1) rc=1; [[ "$t" != "$full" ]] || { rc=0; spl_spawn_links_unknown "$full" || rc=$?; }
+         case "$rc" in
+           0) no+="${no:+, }$t ($from)" ;;
+           2) maybe="${maybe:-$full}" ;;
+           *) printf '%s\n' "$full"; return 0 ;;
+         esac ;;
       0) dead+="${dead:+, }$full ($from, archived at $at)" ;;
       *) maybe="${maybe:-$full}" ;;
     esac
@@ -102,6 +108,30 @@ spl_spawn_links_discussion() {  # ROW BRIEF KEY
   if [[ -n "$unread" ]]; then echo "the hub did not answer whether $unread is a discussion"; return 2; fi
   echo "no live discussion:${dead:+ $dead;}${no:+ no hub discussion: $no;} name one on a 'Discussion: <uuid>' line of the brief"
   return 1
+}
+
+# 0 when the hub holds no message of the full uuid ID, so it is no discussion
+# (SPL-9316). The hub answers a full uuid back unread and stampless, which
+# reads as live; its 8 hex are looked up (TopicsByPrefix), so they must answer
+# ID. 1: it does, or not judged: a version-5 uuid (the hub resolved it), or a
+# hub that names no topic for the full id either. 2: no readable answer. Two
+# discussions with the same 8 hex answer none, so both read as unknown.
+spl_spawn_links_unknown() {  # ID
+  local got
+  [[ "${1:14:1}" != 5 ]] || return 1
+  got="$(spl_spawn_links_named "${1:0:8}")" || return 2
+  [[ "$got" != "$1" ]] || return 1
+  got="$(spl_spawn_links_named "$1")" || return 2
+  [[ "$got" == "$1" ]]
+}
+
+# The full id the hub's archive read names for T, "" for none; rc 1: no
+# readable answer.
+spl_spawn_links_named() {  # T
+  local out
+  if [[ -n "${SPAWN_PLACE_ARCHIVED_CMD:-}" ]]; then out="$($SPAWN_PLACE_ARCHIVED_CMD "$1" 2>&1)"
+  else out="$(spl_lane_hub --fleet "$LANE_FLEET" --archived --topic "$1" 2>&1)"; fi
+  jq -er 'if (.lanes | type) == "array" then .topic // "" else error("no answer") end' 2>/dev/null <<<"$out"
 }
 
 # The candidates in order, one "<where it is named><TAB><id>" per line.

@@ -134,6 +134,7 @@ cat >"$T/bin/archived" <<'STUB'
 #!/usr/bin/env bash
 grep -qx "$1" "$ARCH_DIR/unreadable.txt" 2>/dev/null && { echo "dial tcp: i/o timeout"; exit 1; }
 full="$1"; [[ "$1" =~ ^[0-9a-f]{8}$ ]] && full="$1-0000-4000-8000-000000009080"
+case "$1" in d[0-9]d[0-9]d[0-9]d[0-9]) full="$1-0000-4000-8000-000000007085" ;; esac  # the W5 rows' own discussions, as the hub names them (SPL-9316)
 if grep -qx "$1" "$ARCH_DIR/archived.txt" 2>/dev/null; then echo '{"lanes":[],"topic":"'"$full"'","topic_archived_at":"2026-12-02T17:10:00Z"}'; else echo '{"lanes":[],"topic":"'"$full"'"}'; fi
 STUB
 chmod +x "$T/bin/archived"

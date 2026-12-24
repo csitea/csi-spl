@@ -318,6 +318,8 @@ grep -q "^qop queue .* c-001@box-a  claude:$SLUG refactor" "$T/calls.log" &&
   pass "2. it passes the enqueue gate: the queue op takes refactor, claude:$SLUG" || fail "2. qop: $(cat "$T/calls.log") $(cat "$T/out")"
 [[ "$(grep -c '^hub put .*--topic '"$SLUG" "$T/calls.log")" == 1 ]] && grep -qx 'mix kind=specs_and_docs sensitive=1' "$T/mix.log" &&
   pass "2. one ask put on the hub, topic $SLUG; the vendor asked as specs_and_docs on private data" || fail "2. hub: $(cat "$T/calls.log")"
+[[ "$(jq -r '.asks[0].discussion' "$T/ask.json" 2>/dev/null)" == "$DISC" ]] &&
+  pass "2c. the ask's hub row carries the reflection's discussion (SPL-9316)" || fail "2c. row: $(cat "$T/ask.json" 2>/dev/null)"
 # --- 12. the brief's discussion is its Discussion: line, the cnf topic ------------
 LIB="$PROJ_ROOT/src/bash/features/spawn-agents/lib/lane-issue.inc.sh"
 disc_of() { bash -c 'do_log() { :; }; . "$1"; li_discussion_from_brief "$2"' _ "$LIB" "$1" 2>/dev/null; }
@@ -697,8 +699,8 @@ EOF2
 chmod +x "$T/bin/archived"
 # gather_reads: the archive reads of the gather alone. The enqueue that follows
 # it reads the brief's `Discussion: {DISCUSSION}` (SPL-7234, the placer's
-# spl_spawn_place_archive_topics; SPL-9316), the log's last lines: left out.
-gather_reads() { awk -v d="$DISC" '{l[NR] = $0} END {n = NR; while (n && l[n] == d) n--; for (i = 1; i <= n; i++) print l[i]}' "$T/archived.log" 2>/dev/null; }
+# spl_spawn_place_archive_topics; SPL-9316), its uuid and its 8 hex, the log's last lines: left out.
+gather_reads() { awk -v d="$DISC" '{l[NR] = $0} END {n = NR; while (n && (l[n] == d || l[n] == substr(d, 1, 8))) n--; for (i = 1; i <= n; i++) print l[i]}' "$T/archived.log" 2>/dev/null; }
 # origin_of BRIEF: the uuids of its "## Origin topics" section other than the
 # night's own topic.
 origin_of() { sed -n '/^## Origin topics$/,/^## /p' "$1" | grep -oE '^- [0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' | cut -c3- | grep -vx "$DISC" | tr '\n' ' '; }

@@ -35,7 +35,10 @@
 #                tick stamp and its two hand-backs to bash); no script reads them
 # It prints one line `HIT <code> <evidence>` or nothing, and exits 0.
 #------------------------------------------------------------------------------
+# run-situations.sh (SPL-9424) sourced this once for every script of the agent
+# and answers the shared reads from memory: nothing to read again
 # shellcheck disable=SC2034 # WD_ID is read by the scripts
+declare -F wd_primed >/dev/null && return 0
 WD_ID="${1:-}" WD_PID="${2:-}" WD_PANE="${3:-}"
 [[ "$WD_PID" == - ]] && WD_PID=""
 [[ "$WD_PANE" == - ]] && WD_PANE=""

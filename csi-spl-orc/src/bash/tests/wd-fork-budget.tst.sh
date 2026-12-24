@@ -9,18 +9,24 @@
 # wd-situations.tst.sh does: a ps stub, a fake /proc, a tmux stub, DRY_RUN=1)
 # over 8 agents on the dialog fixtures, with counting shims for the commands
 # the per-agent path used to fork first on PATH:
-#   1. grep + sed at most 20 per agent (was ~126: the modal line matcher)
+#   1. grep + sed at most 15 per agent (was ~126: the modal line matcher; 20
+#      until SPL-9424: 108 for the 8 agents now)
 #   2. no dirname or basename of the situation scripts: at most 2 per agent
 #      (was 19: dirname per script + its lib, basename per script)
-#   3. awk at most 15 per agent (was ~35: two per verdict code in the judge;
+#   3. awk at most 8 per agent (was ~35: two per verdict code in the judge;
 #      25 until the Go gather, SPL-8806: 195 for the 8 agents on the bash
-#      path, 107 with `spool watchdog gather` doing the file reads)
+#      path, 107 with `spool watchdog gather` doing the file reads; 15 until
+#      s9.sh read its three files in one awk, SPL-9424: 51)
 #   4. the same verdict lines as the shapes they replace: the S7 hits
 #      modal=2, modal=1 and modal=0 still read
 #   5. control: the shims count (a grep run under them is seen)
 #   6. no cp and no find in the tick: the agents' file reads are the Go
 #      gather's (SPL-8806; 24 for the 8 agents on the bash path)
 #   7. control: the same tick on the bash path (WD_GO_GATHER=0) breaks 3 and 6
+#   8. bash + jq at most 12 per agent: the situation scripts share one bash and
+#      one read of the heartbeat and transcript (run-situations.sh, SPL-9424:
+#      85 for the 8 agents, 164 with one bash per script)
+#   9. control: the same tick with WD_ONE_PROC=0 breaks 8
 # RED on origin/master 7003380a84: grep+sed 1011, dirname+basename 165,
 # awk 277 for the 8 agents. 3 and 6 RED on f1dea2eff0 (no Go gather): awk
 # 195, cp + find 24.
@@ -69,7 +75,7 @@ for scr in idle working modal-default-mode modal-autocompact modal-mention trust
   echo '{"type":"assistant","timestamp":"2027-01-15T07:59:00Z","message":{"content":[{"type":"text","text":"done"}]}}' > "$T/tr.$pid"
 done
 # the real tools, not a box's own wrappers earlier on PATH
-for b in grep sed awk dirname basename cp find; do
+for b in grep sed awk dirname basename cp find bash jq; do
   real="$(PATH=/usr/bin:/bin command -v "$b")" || { fail "no $b in /usr/bin:/bin"; continue; }
   printf '#!/bin/sh\necho %s >>"$FORK_SHIM_LOG"\nexec %s "$@"\n' "$b" "$real" > "$T/shims/$b"
   chmod +x "$T/shims/$b"
@@ -86,7 +92,7 @@ wd() {
   env PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$S" SPOOL_BOX_ENV="$S/box.env" LEASE_PROC_ROOT="$T/proc" LOGIN_STATE_DIR="$T/no-login-check" \
     WD_PS_CMD="$T/bin/ps" ROTATE_TMUX="$T/bin/tmux" WD_SEND="$T/bin/send" WD_TAKEOVER_CMD="$T/bin/takeover" \
     LEASE_TRANSCRIPT_CMD="$T/bin/tr" LEASE_NOW="$1" WD_TICKS=1 WD_TICK=100 DRY_RUN=1 \
-    SPOOL_BIN="$T/spool-bin" WD_GO_GATHER="${WD_GO_GATHER:-1}" \
+    SPOOL_BIN="$T/spool-bin" WD_GO_GATHER="${WD_GO_GATHER:-1}" WD_ONE_PROC="${WD_ONE_PROC:-1}" \
     FORK_SHIM_LOG="$2" PATH="$T/shims:$PATH" bash -c '
     do_log() { echo "$*"; }
     source "$PROJ_PATH/src/bash/run/spl-watchdog.func.sh"
@@ -96,14 +102,14 @@ wd() {
 : > "$T/l2"; out="$(wd "$((T0 + 30))" "$T/l2")"
 
 gs="$(count "$T/l2" "grep sed")"
-(( gs <= 20 * n )) && pass "1 grep + sed: $gs for $n agents (<= $((20 * n)))" ||
-  fail "1 grep + sed: $gs for $n agents, want <= $((20 * n)) (spl_lease_modal_line forks per screen line?)"
+(( gs <= 15 * n )) && pass "1 grep + sed: $gs for $n agents (<= $((15 * n)))" ||
+  fail "1 grep + sed: $gs for $n agents, want <= $((15 * n)) (spl_lease_modal_line forks per screen line?)"
 db="$(count "$T/l2" "dirname basename")"
 (( db <= 2 * n )) && pass "2 dirname + basename: $db for $n agents (<= $((2 * n)))" ||
   fail "2 dirname + basename: $db for $n agents, want <= $((2 * n)) (the situation scripts' dir and name)"
 aw="$(count "$T/l2" awk)"
-(( aw <= 15 * n )) && pass "3 awk: $aw for $n agents (<= $((15 * n)))" ||
-  fail "3 awk: $aw for $n agents, want <= $((15 * n)) (the judge's two awk per code? the bash gather?)"
+(( aw <= 8 * n )) && pass "3 awk: $aw for $n agents (<= $((8 * n)))" ||
+  fail "3 awk: $aw for $n agents, want <= $((8 * n)) (the judge's two awk per code? the bash gather?)"
 grep -q '^c-903 HIT S7 modal=2 cursor=yes Make auto mode your default permission mode?' <<<"$out" &&
   grep -q '^c-904 HIT S7 modal=1 We recommend compacting earlier' <<<"$out" &&
   grep -q '^c-906 HIT S7 modal=0 Do you trust the files' <<<"$out" &&
@@ -117,8 +123,16 @@ cf="$(count "$T/l2" "cp find")"
 # 7. control: the bash path breaks budgets 3 and 6, so they measure the Go gather
 : > "$T/l3"; WD_GO_GATHER=0 wd "$((T0 + 60))" "$T/l3" > /dev/null
 aw3="$(count "$T/l3" awk)"; cf3="$(count "$T/l3" "cp find")"
-(( aw3 > 15 * n && cf3 > 0 )) && pass "7 control: the bash path breaks them (awk $aw3, cp + find $cf3)" ||
+(( aw3 > 8 * n && cf3 > 0 )) && pass "7 control: the bash path breaks them (awk $aw3, cp + find $cf3)" ||
   fail "7 control: the bash path passes the budgets (awk $aw3, cp + find $cf3): they do not see the Go gather"
+
+bj="$(count "$T/l2" "bash jq")"
+(( bj <= 12 * n )) && pass "8 bash + jq: $bj for $n agents (<= $((12 * n)))" ||
+  fail "8 bash + jq: $bj for $n agents, want <= $((12 * n)) (one bash per situation script? run-situations.sh not used?)"
+: > "$T/l4"; WD_ONE_PROC=0 wd "$((T0 + 90))" "$T/l4" > /dev/null
+bj4="$(count "$T/l4" "bash jq")"
+(( bj4 > 12 * n )) && pass "9 control: one bash per script breaks it ($bj4)" ||
+  fail "9 control: one bash per script passes budget 8 ($bj4): it does not see the scripts' processes"
 
 [[ $fails -eq 0 ]] && echo "PASS: all wd-fork-budget.tst.sh assertions" || echo "FAIL: $fails wd-fork-budget.tst.sh assertion(s)"
 exit $((fails > 0))

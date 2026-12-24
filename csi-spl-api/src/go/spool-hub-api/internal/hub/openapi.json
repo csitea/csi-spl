@@ -27636,6 +27636,68 @@
         ]
       }
     },
+    "/v1/view/host/{tenant}": {
+      "get": {
+        "description": "Whether the web address of a workspace the signed-in human belongs to is up. The apex page asks this before it moves the reader to that address: its Content-Security-Policy does not name a hidden workspace, so the browser cannot probe the address itself. The workspace is any one of the caller's, not only the one the session is bound to.",
+        "operationId": "getViewHostByTenant",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "host": {
+                      "description": "ready: the address answers. waiting: it is still being prepared; ask again later.",
+                      "enum": [
+                        "ready",
+                        "waiting"
+                      ],
+                      "type": "string"
+                    },
+                    "tenant": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "tenant",
+                    "host"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The state of the workspace's web address"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "not_found: not one of the caller's workspaces. A workspace the caller does not belong to and one that does not exist get this same answer."
+          },
+          "503": {
+            "description": "unavailable: the hub could not read the state"
+          }
+        },
+        "summary": "Is my workspace's web address up",
+        "tags": [
+          "view"
+        ]
+      }
+    },
     "/v1/view/ids": {
       "post": {
         "operationId": "postViewIds",

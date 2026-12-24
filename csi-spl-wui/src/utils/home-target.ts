@@ -20,10 +20,18 @@ export function lobbyHomeTarget(
 /* the address as the document loaded it (plugins/0.loaded-url.client.ts);
    undefined until noted, null once taken */
 let loaded: { path: string, search: string } | null | undefined
+let loadedAs = ''
 
-/** Note the first load's path and query (once per document). */
-export function noteLoadedUrl(path: string, search: string): void {
-  if (loaded === undefined) loaded = { path: String(path || '/'), search: String(search || '') }
+/** Note the first load's path, query and hash (once per document). */
+export function noteLoadedUrl(path: string, search: string, hash = ''): void {
+  if (loaded !== undefined) return
+  loaded = { path: String(path || '/'), search: String(search || '') }
+  loadedAs = loaded.path + loaded.search + hash
+}
+
+/** The first load's path, query and hash, for any caller, any number of times; '' until noted. */
+export function loadedPath(): string {
+  return loadedAs
 }
 
 /**

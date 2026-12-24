@@ -228,6 +228,8 @@
 # bundle (n=1, 2026-12-23, local), until a refresh measures CI.
 # search-url (spec 197 HC2, SPL-9203) is new: 16 s, its one runner line on a generated mock
 # bundle (n=1, 2026-12-23, the pre-push e2e part), until a refresh measures CI.
+# tenant-host-hop-csp (SPL-9407) is new: 4 s, its one runner line on a generated mock
+# bundle (n=1, 2026-12-24), until a refresh measures CI.
 tests/e2e/about-page.test.mjs 7
 tests/e2e/act-as.test.mjs 13
 tests/e2e/add-to-note.test.mjs 138
@@ -650,6 +652,7 @@ tests/e2e/swipe-hide.test.mjs 10
 tests/e2e/tenant-channel-box-pins.test.mjs 7
 tests/e2e/tenant-combobox.test.mjs 5
 tests/e2e/tenant-cycle-phone.test.mjs 18
+tests/e2e/tenant-host-hop-csp.test.mjs 4
 tests/e2e/tenant-keyboard.test.mjs 10
 tests/e2e/tenant-list-inset.test.mjs 8
 tests/e2e/tenant-measure-no-forced-layout.test.mjs 6

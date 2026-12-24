@@ -55,6 +55,7 @@ func (s *Server) routeView(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/view/topics/{task_id}", s.stampedView(s.handleViewTopic))
 	mux.HandleFunc("GET /v1/view/topics/{task_id}/children", s.stampedView(s.handleViewChildren))
 	mux.HandleFunc("GET /v1/view/locate/{id}", s.handleViewLocate)      // SPL-959 old links
+	mux.HandleFunc("GET /v1/view/host/{tenant}", s.handleViewHost)      // SPL-9407 is my workspace's host up
 	mux.HandleFunc("POST /v1/view/ids", s.viewHandler(s.handleViewIDs)) // HUM-10 id links
 	mux.HandleFunc("OPTIONS /v1/view/ids", s.viewIDsPreflight)
 	mux.HandleFunc("POST /v1/view/previews", s.viewHandler(s.handleViewPreviews)) // topic e1f8f797 link previews

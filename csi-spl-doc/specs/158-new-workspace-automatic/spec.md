@@ -1,7 +1,7 @@
 # Spec 158: a new workspace works automatically
 
 **Feature ID**: `158-new-workspace-automatic` · **Status**: Draft v0.7 (for R7) ·
-**Epic**: SPL-2398 · **Issue**: SPL-3504, v0.6 SPL-4990, v0.7 SPL-6411 · **Created**: 2026-10-26 · **Lead**: c-456 ·
+**Epic**: SPL-2398 · **Issue**: SPL-3504, v0.6 SPL-4990, v0.7 SPL-6411, 10.12 SPL-9407 · **Created**: 2026-10-26 · **Lead**: c-456 ·
 **Placement slug**: `c002-s158-new-workspace-automatic`
 
 v0.6 adds section 10: a workspace created in the UI reaches usable with no
@@ -660,3 +660,44 @@ pull every 2 minutes (was 5), the hold 5 minutes and configurable (was 10), the
 reservation's time in the overlay line (wf 40 reads only the secret's copy), the
 dispatch of wf 40 past the hold, and a lock in `spl_private_add` (N1).
 
+### 10.12 The apex asks the hub whether the address is up (SPL-9407)
+
+Owner HUM-10, t1 topic 4c494412, 2026-12-24, priority one: a member of a hidden
+workspace never got past "the address is not ready yet" on the apex, although
+the workspace's host was up.
+
+**The cause.** Before it moves a reader from the apex to a workspace's host, the
+page read `<host>/build.json`. The served `connect-src` lists the hosts of cnf
+`env.dns.mapped_tenants`, where a hidden workspace is only its placeholder
+`ws-hidden-NN`. The browser refused the read, the page took that for "not up",
+and asked again for ever. It held for every hidden workspace.
+
+**What it does now.** `GET /v1/view/host/{tenant}`, on the api host the CSP
+already names:
+
+| caller | answer |
+|---|---|
+| a member of the workspace, any page | 200 `{"tenant": "<id>", "host": "ready"}` when `tenant_hosts.status` is `ready`, else `"waiting"` (no reason is given: that stays on the operator page) |
+| signed in, not a member (a demo seat outside the demo workspace is none) | 404 `not_found` |
+| signed in, no such workspace, or not a name | the same 404, byte for byte |
+| signed out | 401 `view_door`, whatever the name |
+
+- The page goes when the hub says `ready`. When it does not, the page still reads
+  `<host>/build.json`: that gets through for a mapped host, so a signed-out
+  visitor's link to one works as before.
+- Neither: the waiting page, asked again every 30 s.
+- A sign-in return (`?tenant=`) to a host the page cannot see stays on the apex,
+  the sign-in form usable. Once signed in, the hub is asked again and the page
+  goes to the workspace, to the page asked for (`?redirect=` on `/login`).
+- The CSP is unchanged: no hidden name and no wildcard in it.
+- Found by the Chrome test: the page called the browser's `fetch` as a method of
+  its own object, which Chrome refuses ("Illegal invocation"), and read the throw
+  as "no answer". So `GET /v1/view/locate/{id}` was never sent either, and an old
+  apex link of another workspace's topic stayed on the apex. Both are sent now.
+- Found by the same test: on a cold load of a prerendered page (`/login`, `/`)
+  the hydration drops the query from the address for a moment, and the page read
+  `?tenant=` in that moment. It now reads the address as the document loaded it.
+
+Tests: `internal/hub/host_state_test.go`, `tests/unit/tenant-host-boot.test.mjs`,
+and in Chrome under a CSP that omits the host,
+`tests/e2e/tenant-host-hop-csp.test.mjs`.

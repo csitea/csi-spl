@@ -2066,6 +2066,7 @@ declare module '~/utils/tenant-host-boot.mjs' {
     page: string
     session: { state: string, claims: unknown }
     notMember: { value: { tenant: string, home: string } }
+    href?: string
   }): void
 }
 

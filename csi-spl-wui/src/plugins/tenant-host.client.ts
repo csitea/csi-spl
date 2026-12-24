@@ -5,6 +5,7 @@
 // initial chunk is at its 027 budget.
 import { useSessionStore } from '~/stores/session'
 import { hostTenant } from '~/composables/useSpoolApi'
+import { loadedPath } from '~/utils/home-target'
 
 export default defineNuxtPlugin(() => {
   if (!import.meta.client) return
@@ -13,5 +14,8 @@ export default defineNuxtPlugin(() => {
   const notMember = useState<{ tenant: string, home: string, pending?: string }>('tenant-host-not-member', () => ({ tenant: '', home: '', pending: '' }))
   const session = useSessionStore()
   const page = hostTenant()
-  void import('~/utils/tenant-host-boot.mjs').then((m) => m.bootTenantHost({ pub, page, session, notMember }))
+  /* the address as loaded: on a prerendered page (/login, /) the hydration has
+     dropped ?tenant= from window.location by now, and restores it later */
+  const href = window.location.origin + (loadedPath() || window.location.pathname + window.location.search + window.location.hash)
+  void import('~/utils/tenant-host-boot.mjs').then((m) => m.bootTenantHost({ pub, page, session, notMember, href }))
 })

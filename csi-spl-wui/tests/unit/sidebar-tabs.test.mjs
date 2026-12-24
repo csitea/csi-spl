@@ -13,7 +13,7 @@ const { RAIL_IDS } = await importTs('src/utils/rail-order.ts')
 import { isMobileFrontDoor } from '../../src/utils/mobile-stack.mjs'
 import { importTs } from './lib/load-ts.mjs'
 
-const { lobbyHomeTarget, noteLoadedUrl, takeLoadedQuery } = await importTs('src/utils/home-target.ts')
+const { loadedPath, lobbyHomeTarget, noteLoadedUrl, takeLoadedQuery } = await importTs('src/utils/home-target.ts')
 
 const WUI = join(dirname(fileURLToPath(import.meta.url)), '../..')
 const src = (rel) => readFileSync(join(WUI, rel), 'utf8')
@@ -249,18 +249,20 @@ describe('lobbyHomeTarget: where `/` sends the reader', () => {
    restores it later, so `/` reads the address as loaded, once (t1 e4bfddb1) */
 describe('takeLoadedQuery: the address `/` was loaded with', () => {
   it('gives a front-door load\'s query once, then null (a later visit reads the router)', () => {
-    noteLoadedUrl('/fi', '?topic=abc&x=1')
+    assert.equal(loadedPath(), '', 'nothing noted yet')
+    noteLoadedUrl('/fi', '?topic=abc&x=1', '#h')
     noteLoadedUrl('/lobby', '?topic=zzz')
     assert.deepEqual(takeLoadedQuery(isMobileFrontDoor), { topic: 'abc', x: '1' }, 'the first note wins')
     assert.equal(takeLoadedQuery(isMobileFrontDoor), null, 'taken once')
     noteLoadedUrl('/', '?topic=again')
     assert.equal(takeLoadedQuery(isMobileFrontDoor), null, 'one note per document')
+    assert.equal(loadedPath(), '/fi?topic=abc&x=1#h', 'SPL-9407: still there for the tenant host hop after it was taken')
     assert.equal(isMobileFrontDoor('/lobby'), false, 'CONTROL a load of another page is not the front door')
   })
   it('the plugin notes it before the page mounts', () => {
     const plugin = readFileSync(join(WUI, 'src/plugins/0.loaded-url.client.ts'), 'utf8')
     assert.match(plugin, /enforce: 'pre'/)
-    assert.match(plugin, /noteLoadedUrl\(window\.location\.pathname, window\.location\.search\)/)
+    assert.match(plugin, /noteLoadedUrl\(window\.location\.pathname, window\.location\.search, window\.location\.hash\)/)
     assert.match(readFileSync(join(WUI, 'src/pages/index.vue'), 'utf8'), /takeLoadedQuery\(isMobileFrontDoor\)/)
   })
 })

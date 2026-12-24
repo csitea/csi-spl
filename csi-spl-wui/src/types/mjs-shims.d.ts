@@ -100,6 +100,8 @@ declare module '~/utils/spool-client.mjs' {
     addTopicTag(taskId: string, tag: string): Promise<import('./spool').TopicTagsChange>
     /** spec 196 T4: DELETE /v1/topics/{task_id}/tags/{slug} */
     removeTopicTag(taskId: string, slug: string): Promise<import('./spool').TopicTagsChange>
+    /** spec 212 M3: GET /v1/view/messages?tag=a,b (OR, oldest first) */
+    listTaggedMessages(tags: string[], opts?: { after?: string, limit?: number }): Promise<{ messages: import('./spool').SpoolMessage[], next: string | null }>
     /** spec 150 B7: PUT /v1/topics/{task_id}/priority */
     setTopicPriority(taskId: string, priority: number): Promise<{ task_id: string, priority: number, set_by: string, set_at: string }>
     /** spec 153 3.31 (SPL-8677): PUT /v1/operator/fleet-asks/{ask_id}/priority */

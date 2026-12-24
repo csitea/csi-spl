@@ -59,10 +59,13 @@
       <div v-if="loadError" class="plain-err-slot">
         <LazyPlainErrorNotice :message="loadError" :error="loadErr" retry source="topic" test-id="topic-error" @retry="retryTick++" />
       </div>
+      <!-- spec 212 M3: a picked message tag shows only its cards, from every topic -->
+      <LazyMessageTagFilter v-if="msgTagFilter.active.length" />
       <LiveFeed
         clip
         clip-pane="thread"
         hold-scroll
+        v-show="!msgTagFilter.active.length"
         topic-card-menu
         :label="t('topic.replies_label')"
         :rows="messages"
@@ -117,6 +120,7 @@ import { useMove } from '~/composables/useMove'
 import { useTopicPaneRead } from '~/composables/useTopicPaneRead'
 import { useTopicPause } from '~/composables/useTopicPause'
 import { useTopicTagsStore } from '~/stores/topic-tags'
+import { useMessageTagsStore } from '~/stores/message-tags'
 import { isDemoVisitor, mayEditTopicTags } from '~/utils/topic-tags'
 import { useAccessStore } from '~/stores/access'
 import { POLL_ROWS } from '~/utils/poll-fence.mjs'
@@ -198,6 +202,10 @@ const titleWhole = ref(false)
 /* SPL-7320 R7 W1: a keyboard reaches the toggle on a phone (a focusable button there) */
 const phone = usePhone()
 watch(() => topic.parentTaskId, () => { titleWhole.value = false })
+/* spec 212 M3: the message-tag filter belongs to the discussion it was picked in */
+const msgTagFilter = useMessageTagsStore()
+watch(() => topic.parentTaskId, () => msgTagFilter.clear())
+onUnmounted(() => msgTagFilter.clear())
 
 /*
  * SPL-1024: a reply of a channel topic may be moved to another topic (drag

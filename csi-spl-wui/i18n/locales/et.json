@@ -673,6 +673,20 @@
     "error_archived": "See teema on arhiveeritud: selle silte ei saa muuta",
     "error_generic": "Silti ei salvestatud. Proovi uuesti."
   },
+  "message_tags": {
+    "chip_aria": "Näita ainult sildiga #{tag} sõnumeid",
+    "filter_label": "Sildiga sõnumid",
+    "remove_aria": "Eemalda #{tag} filtrist",
+    "open_issue": "Ava ülesanne",
+    "clear": "Tühjenda filter",
+    "clear_hint": "Näita uuesti kogu arutelu (Esc)",
+    "failed": "Sildiga sõnumeid ei õnnestunud laadida. Proovige uuesti.",
+    "loading": "Sildiga sõnumite laadimine…",
+    "empty": "Ühelgi sõnumil, mida saate lugeda, pole seda silti.",
+    "more": "Näita rohkem",
+    "dm": "Otsesõnum",
+    "source": "{where} · {title}"
+  },
   "composer": {
     "biz_owner": "ettevõtte omanik",
     "mention_suggestions": "Mainimissoovitused",

@@ -673,6 +673,20 @@
     "error_archived": "This topic is archived: its tags cannot change",
     "error_generic": "The tag was not saved. Try again."
   },
+  "message_tags": {
+    "chip_aria": "Show only the messages tagged #{tag}",
+    "filter_label": "Messages tagged",
+    "remove_aria": "Remove #{tag} from the filter",
+    "open_issue": "Open issue",
+    "clear": "Clear filter",
+    "clear_hint": "Show the whole discussion again (Esc)",
+    "failed": "The tagged messages could not be loaded. Try again.",
+    "loading": "Loading the tagged messages…",
+    "empty": "No message you can read carries this tag.",
+    "more": "Show more",
+    "dm": "Direct message",
+    "source": "{where} · {title}"
+  },
   "composer": {
     "biz_owner": "business owner",
     "mention_suggestions": "Mention suggestions",

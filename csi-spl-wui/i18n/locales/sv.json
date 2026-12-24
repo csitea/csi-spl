@@ -673,6 +673,20 @@
     "error_archived": "Det här ämnet är arkiverat: dess taggar kan inte ändras",
     "error_generic": "Taggen sparades inte. Försök igen."
   },
+  "message_tags": {
+    "chip_aria": "Visa bara meddelanden med taggen #{tag}",
+    "filter_label": "Meddelanden med taggen",
+    "remove_aria": "Ta bort #{tag} från filtret",
+    "open_issue": "Öppna ärendet",
+    "clear": "Rensa filter",
+    "clear_hint": "Visa hela diskussionen igen (Esc)",
+    "failed": "Meddelandena med taggen kunde inte läsas in. Försök igen.",
+    "loading": "Läser in meddelandena med taggen…",
+    "empty": "Inget meddelande som du kan läsa har den här taggen.",
+    "more": "Visa fler",
+    "dm": "Direktmeddelande",
+    "source": "{where} · {title}"
+  },
   "composer": {
     "biz_owner": "företagsägare",
     "mention_suggestions": "Förslag på omnämnanden",

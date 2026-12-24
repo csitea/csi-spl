@@ -31,7 +31,7 @@ fails=0
 
 orc_stub 1 gcloud curl docker cloud-sql-proxy spool tmux
 # only the files do_spl_desk_reply reaches (perf p15-01): 47 posts
-export IN_ORC_RUN="spl-desk-reply spl-desk-up spl-desk-waits-zero spl-desk-live-proof spl-take spl-post-time spl-fleet-notice spl-desk-running-ask spl-desk-post spl-desk-poll-check spl-desk-planned-ask spl-desk-placed-check"
+export IN_ORC_RUN="spl-desk-reply spl-desk-up spl-desk-waits-zero spl-desk-live-proof spl-take spl-post-time spl-fleet-notice spl-desk-running-ask spl-desk-post spl-desk-poll-check spl-desk-issue-link-check spl-desk-planned-ask spl-desk-placed-check"
 TOPIC=8ed88c16-1111-4222-8333-444455556666
 mkdir -p "$T/state/dev/desk/t1/box-desk/spool/CLE-00" "$T/state/dev/desk/csitea/box-desk/spool/CLE-00"
 echo pub >"$T/state/dev/desk/t1/box-desk/pinned"

@@ -211,6 +211,7 @@ do_spl_desk_reply() {
   _spl_desk_reply_check_args "$body" "$kind" "$to" "$task" "${files[@]}" || return 1
   spl_desk_live_proof "$body" || return 1
   spl_desk_poll_check "$body" || return 1
+  spl_desk_issue_link_check "$body" "$tenant" || return 1
   spl_desk_placed_check "$body" || return 1
   spl_desk_planned_ask "$body" || return 1
   spl_desk_running_ask "$body" || return 1

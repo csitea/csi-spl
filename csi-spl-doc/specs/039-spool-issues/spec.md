@@ -73,6 +73,24 @@ Refined the same morning (binding where it differs from the first request):
   collapse, a description save that fails opens it again, and any other error
   shows above the discussion. A phone and a new issue have no control. Test:
   `tests/e2e/issue-dialog-collapse.test.mjs`.
+- **The order of the comments (SPL-9244)**, owner HUM-10 (t1 cf354a6b, msg
+  f9e16425): "the flow of the comments should be set to flow according to the
+  pre-pending or appending setting in the ui for topics and discussions . And
+  there should be control to rerverse the direction of the flow in the modal
+  dialog of the issue". The comments follow `message_order` (Settings ->
+  Behaviour), a change of it at once; the comment box sits beside the newest
+  comment, above the list with the newest at the top and below it with the
+  newest at the bottom. A control at the head of the comments
+  (`issues-comment-order`, the setting's own words) reverses them. The choice
+  is kept in this browser for every issue (`spool.issue-comment-order`), never
+  on the account; reversing back drops it, so the setting rules again
+  (`useIssueCommentOrder.ts`). With the newest at the bottom an issue opens at
+  its newest comment, as a topic does. The reader's own new comment comes into
+  view; any other change of the list leaves what is being read where it is.
+  The dialog reads the newest 200 comments (`order=desc`, the hub's most rows a
+  read); before, it read the oldest 50, so a longer discussion never showed its
+  newest ones. A phone is the same. Tests:
+  `tests/e2e/issue-comment-order.test.mjs`, `tests/unit/issue-comment-order.test.mjs`.
 
 ## Attributes (FR-001)
 

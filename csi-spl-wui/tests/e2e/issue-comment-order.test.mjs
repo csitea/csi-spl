@@ -1,0 +1,253 @@
+// SPL-9244 (owner HUM-10, t1 cf354a6b, msg f9e16425): "the flow of the comments
+// should be set to flow according to the pre-pending or appending setting in the
+// ui for topics and discussions . And there should be control to rerverse the
+// direction of the flow in the modal dialog of the issue".
+//
+// One seeded mock issue with 14 comments, at 1440 and 390 px, for both values of
+// Settings -> Behaviour -> "Message order":
+//   O1 the order, and the comment box beside the newest comment
+//   O2 newest last: the issue opens at its newest comment
+//   O3 a comment that arrives live, and one deleted above, leave the comment
+//      being read where it is; the new one is at the newest end
+//   O4 the reader's own comment lands at the newest end, in view
+//   O5 the control says what is shown, reverses on the keyboard, keeps the
+//      account's setting, and a reload keeps the choice; a half-typed comment
+//      stays unsent; reversing back lets the setting rule again, at once
+//   O6 (1440) with the discussion filling the dialog the box and the control stay in view
+//
+// CONTROL: on origin/master there is no control and the order is always oldest
+// first, so O1 (newest first) and O5 fail.
+//
+//   BASE_URL=<generated bundle> pnpm run test:e2e issue-comment-order
+//   SHOTS=<dir> ... keeps screenshots of both orders, light and dark
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import puppeteer from 'puppeteer-core'
+import { startServer } from './lib/server.mjs'
+import { CHROME_LAUNCH_ARGS, setPageViewport, applyViewport } from './lib/viewport.mjs'
+
+const NAV = Number(process.env.NAV_TIMEOUT ?? 60000)
+const SHOTS = process.env.SHOTS || ''
+/* createMockIssues: `spool.mock.issues-seed` = 1 seeds SPL-2 with this task */
+const KEY = 'SPL-2'
+const TASK = '00000000-0000-4000-8000-000000000002'
+const N = 14
+const INPUT = '[data-test=issues-comment-input]'
+const CONTROL = '[data-test=issues-comment-order]'
+const CHOICE = 'spool.issue-comment-order'
+const LABEL = { 'newest-first': 'Newest at the top', 'newest-last': 'Newest at the bottom' }
+
+const results = []
+const ok = (name, pass, ev) => {
+  results.push({ name, ok: Boolean(pass) })
+  console.log(`  ${pass ? 'OK  ' : 'FAIL'} ${name}${ev === undefined ? '' : ' ' + JSON.stringify(ev)}`)
+}
+const until = (p, fn, ...args) => p.waitForFunction(fn, { timeout: 8000, polling: 100 }, ...args).then(() => true, () => false)
+const row = (id, body, at) => ({
+  v: 1, msg_id: id, task_id: TASK, ts: at, received_at: at, from: 'HUM-7', from_box: 'box-wui', to: 'ALL-0', to_box: 'box-wui',
+  kind: 'note', body, files: [], channel: 'issues', parent_task_id: null, is_parent: 0,
+})
+const T0 = Date.now() - 3600e3
+const SEED = Array.from({ length: N }, (_, i) => row(`seed-${i}`, `seed ${i}\n\nsecond line\n\nthird line`, new Date(T0 + i * 1000).toISOString()))
+
+async function openIssue(browser, base, width, order, folds = null) {
+  const vp = width > 820 ? { width, height: 900 } : { width, height: 844, isMobile: true, hasTouch: true }
+  const ctx = await browser.createBrowserContext()
+  const p = await ctx.newPage()
+  p.errors = []
+  p.on('pageerror', (e) => p.errors.push(String(e).slice(0, 200)))
+  await setPageViewport(p, vp)
+  await p.evaluateOnNewDocument((order, seed, folds) => {
+    localStorage.setItem('spool.mock.session', JSON.stringify({ hum: 'HUM-1', email: 'dev@example.com', name: 'FirstName LastName', t: 't1', message_order: order }))
+    localStorage.setItem('spool.mock.issues-seed', '1')
+    localStorage.setItem('spool.mock.extra-messages', JSON.stringify(seed))
+    if (folds) localStorage.setItem('spool.issue-dialog-collapsed', JSON.stringify(folds))
+  }, order, SEED, folds)
+  await load(p, base, vp)
+  return { p, ctx, vp }
+}
+async function load(p, base, vp) {
+  await p.goto(`${base}/issues?issue=${KEY}`, { waitUntil: 'load', timeout: NAV })
+  await applyViewport(p, vp)
+  await p.waitForSelector(INPUT, { timeout: NAV })
+  await until(p, (n) => document.querySelectorAll('[data-test=issues-comment]').length >= n, N)
+  await settled(p)
+}
+
+/** the discussion's place on screen has not moved for 15 frames */
+const settled = (p) => p.evaluate(() => new Promise((done) => {
+  let last = NaN, still = 0, n = 0
+  const tick = () => {
+    const y = document.querySelector('[data-test=issues-comment-input]')?.getBoundingClientRect().top
+    still = Math.abs(y - last) < 1 ? still + 1 : 0
+    last = y
+    if (still >= 15 || ++n > 300) done()
+    else requestAnimationFrame(tick)
+  }
+  tick()
+}))
+
+/** a frame of the mock hub, as another tab sends it (mockFanout) */
+const frame = (p, f) => p.evaluate((f) => {
+  const bc = new BroadcastChannel('spool.mock.live')
+  bc.postMessage({ ...f, tab: 'e2e' })
+  bc.close()
+}, f)
+
+const look = (p) => p.evaluate((control, input) => {
+  const cards = [...document.querySelectorAll('[data-test=issues-comment]')]
+  const box = document.querySelector(input)
+  let s = box
+  while (s && !/auto|scroll/.test(getComputedStyle(s).overflowY)) s = s.parentElement
+  /* a textarea scrolls by itself: its own parents hold the page's scroller */
+  if (s === box) for (s = box.parentElement; s && !/auto|scroll/.test(getComputedStyle(s).overflowY);) s = s.parentElement
+  const v = s.getBoundingClientRect()
+  const dock = document.querySelector('form.composer--dock')?.getBoundingClientRect().top ?? innerHeight
+  const inView = (el) => { const r = el.getBoundingClientRect(); return r.height > 0 && r.top >= v.top - 1 && r.bottom <= Math.min(v.bottom, dock) + 1 }
+  const btn = document.querySelector(control)
+  const session = document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$pinia._s.get('session')
+  return {
+    ids: cards.map((c) => c.getAttribute('data-msg-id')),
+    text: cards.map((c) => c.textContent),
+    seen: cards.filter(inView).map((c) => c.getAttribute('data-msg-id')),
+    boxAbove: Boolean(cards[0] && box.compareDocumentPosition(cards[0]) & Node.DOCUMENT_POSITION_FOLLOWING),
+    boxSeen: inView(box),
+    label: btn?.textContent.trim() ?? null,
+    controlH: btn ? Math.round(btn.getBoundingClientRect().height) : 0,
+    controlSeen: Boolean(btn && btn.getBoundingClientRect().top >= 0 && btn.getBoundingClientRect().bottom <= innerHeight),
+    setting: session.claims?.message_order,
+    typed: box.value,
+    top: Math.round(s.scrollTop),
+    xScroll: s.scrollWidth > s.clientWidth + 1,
+  }
+}, CONTROL, INPUT)
+
+const seeds = (l) => l.ids.filter((id) => id.startsWith('seed-')).map((id) => Number(id.slice(5)))
+const ordered = (l, order) => {
+  const s = seeds(l)
+  const up = s.every((n, i) => i === 0 || s[i - 1] < n)
+  const down = s.every((n, i) => i === 0 || s[i - 1] > n)
+  return s.length >= N - 1 && (order === 'newest-last' ? up && !l.boxAbove : down && l.boxAbove)
+}
+const newestOf = (l, order) => (order === 'newest-last' ? l.ids[l.ids.length - 1] : l.ids[0])
+const cardTop = (p, id) => p.evaluate((id) => document.querySelector(`[data-msg-id="${id}"]`)?.getBoundingClientRect().top ?? null, id)
+
+async function shot(p, name) {
+  if (!SHOTS) return
+  mkdirSync(SHOTS, { recursive: true })
+  for (const scheme of ['light', 'dark']) {
+    await p.evaluate((s) => { document.documentElement.dataset.theme = s }, scheme)
+    await p.screenshot({ path: join(SHOTS, `issue-comment-order-${name}-${scheme}.png`) })
+  }
+}
+
+/* O3: reading seed-7 in the middle of the list */
+async function reading(p, tag, order) {
+  await p.evaluate(() => document.querySelector('[data-msg-id="seed-7"]').scrollIntoView({ block: 'center' }))
+  await settled(p)
+  const before = await cardTop(p, 'seed-7')
+  await frame(p, { type: 'message', row: row('live-1', 'arrived live\n\nsecond line', new Date().toISOString()) })
+  const came = await until(p, () => Boolean(document.querySelector('[data-msg-id="live-1"]')))
+  await settled(p)
+  const after = await cardTop(p, 'seed-7')
+  const l = await look(p)
+  ok(`${tag} O3 a live comment lands at the newest end`, came && newestOf(l, order) === 'live-1', { newest: newestOf(l, order) })
+  ok(`${tag} O3 the comment being read does not move`, Math.abs(after - before) <= 1, { before, after })
+  const above = order === 'newest-last' ? 'seed-2' : 'seed-12'
+  await frame(p, { type: 'message_deleted', msg_id: above, task_id: TASK })
+  const gone = await until(p, (id) => !document.querySelector(`[data-msg-id="${id}"]`), above)
+  await settled(p)
+  const then = await cardTop(p, 'seed-7')
+  ok(`${tag} O3 nor when a comment above it is deleted`, gone && Math.abs(then - before) <= 1, { gone, before, then })
+}
+
+/* O4 */
+async function sending(p, tag, order) {
+  const text = `my own comment ${tag}`
+  await p.focus(INPUT)
+  await p.type(INPUT, text)
+  await p.keyboard.press('Enter')
+  await until(p, (t) => [...document.querySelectorAll('[data-test=issues-comment]')].some((c) => c.textContent.includes(t)), text)
+  await settled(p)
+  const l = await look(p)
+  const id = newestOf(l, order)
+  ok(`${tag} O4 my comment is at the newest end and in view`, l.text[l.ids.indexOf(id)].includes(text) && l.seen.includes(id), { id, seen: l.seen })
+}
+
+/* O5 */
+async function reversing(p, tag, order, reload) {
+  const other = order === 'newest-last' ? 'newest-first' : 'newest-last'
+  const first = await look(p)
+  ok(`${tag} O5 the control says what is shown`, first.label === LABEL[order], { label: first.label })
+  if (first.label === null) return
+  await p.type(INPUT, 'half typed')
+  await p.click(CONTROL)
+  await settled(p)
+  const l = await look(p)
+  ok(`${tag} O5 the control reverses the order and its words`, ordered(l, other) && l.label === LABEL[other], { seeds: seeds(l), label: l.label })
+  ok(`${tag} O5 the account's setting is unchanged`, l.setting === order, { setting: l.setting })
+  ok(`${tag} O5 a half-typed comment stays, unsent`, l.typed === 'half typed' && l.ids.length === first.ids.length, { typed: l.typed })
+  ok(`${tag} O5 the control stays on screen`, l.controlSeen)
+  await p.$eval(INPUT, (el) => { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })) })
+  await reload()
+  const r = await look(p)
+  ok(`${tag} O5 a reload keeps it`, ordered(r, other) && r.label === LABEL[other], { label: r.label })
+  /* the person's choice here beats a change of the setting */
+  const set = (v) => p.evaluate((v) => document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$pinia._s.get('session').setViewPref('message_order', v), v)
+  await p.focus(CONTROL)
+  await p.keyboard.press('Enter')
+  await settled(p)
+  const back = await look(p)
+  const kept = await p.evaluate((k) => localStorage.getItem(k), CHOICE)
+  ok(`${tag} O5 Enter on the control reverses back, and no choice is kept`, ordered(back, order) && !kept, { label: back.label, kept })
+  await set(other)
+  await settled(p)
+  const now = await look(p)
+  ok(`${tag} O5 then a change of the setting shows at once`, ordered(now, other), { label: now.label })
+}
+
+async function run(browser, base, width, order) {
+  const tag = `${width} ${order}`
+  const { p, ctx, vp } = await openIssue(browser, base, width, order)
+  const l = await look(p)
+  ok(`${tag} O1 the comments and the box follow the setting`, ordered(l, order), { seeds: seeds(l), boxAbove: l.boxAbove })
+  ok(`${tag} O1 no sideways scroll`, !l.xScroll)
+  if (width <= 820) ok(`${tag} O1 the control is a full tap target`, l.controlH >= 44, { h: l.controlH })
+  if (order === 'newest-last') ok(`${tag} O2 it opens at the newest comment, the box in view`, l.seen.includes(`seed-${N - 1}`) && l.boxSeen, { seen: l.seen, box: l.boxSeen })
+  else await p.evaluate((s) => document.querySelector(s)?.scrollIntoView({ block: 'start' }), CONTROL)
+  await shot(p, `${width}-${order}`)
+  await reading(p, tag, order)
+  await sending(p, tag, order)
+  await reversing(p, tag, order, () => load(p, base, vp))
+  ok(`${tag} no page error`, p.errors.length === 0, p.errors)
+  await ctx.close()
+}
+
+/* O6: SPL-9230's collapsed parts, the discussion is the dialog's body */
+async function full(browser, base, order) {
+  const tag = `1440 full ${order}`
+  const { p, ctx } = await openIssue(browser, base, 1440, order, { desc: true, fields: true, actions: true })
+  const open = await look(p)
+  ok(`${tag} O6 opens at the newest comment, box and control in view`, open.seen.includes(`seed-${N - 1}`) && open.boxSeen && open.controlSeen, { seen: open.seen, box: open.boxSeen, control: open.controlSeen })
+  await shot(p, `full-${order}`)
+  await reading(p, tag, order)
+  const mid = await look(p)
+  ok(`${tag} O6 the box stays in view in the middle of the list`, mid.boxSeen, { box: mid.boxSeen })
+  await sending(p, tag, order)
+  await ctx.close()
+}
+
+const server = await startServer()
+const browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome', headless: true, defaultViewport: null, args: CHROME_LAUNCH_ARGS })
+try {
+  for (const order of ['newest-first', 'newest-last']) {
+    for (const width of [1440, 390]) await run(browser, server.base, width, order)
+    await full(browser, server.base, order)
+  }
+} finally {
+  await browser.close()
+  await server.stop()
+}
+const failed = results.filter((r) => !r.ok)
+console.log(failed.length ? `FAIL: ${failed.length}/${results.length}` : `${results.length}/${results.length} checks passed`)
+process.exit(failed.length ? 1 : 0)

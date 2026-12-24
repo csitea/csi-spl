@@ -1031,31 +1031,34 @@
               <LazyCardClipControl pane="thread" />
             </div>
           </div>
+          <!-- SPL-9244 (owner, msg f9e16425): reverses the comments, in this dialog only.
+               mousedown.prevent: the comment box keeps the focus, so a half-typed
+               comment is not posted by its blur. keydown.enter.stop: on a phone the
+               page's own Enter (open the selected issue) would take the key -->
+          <button
+            v-if="talkTab !== 'history' && comments.length"
+            id="issues-comment-order"
+            type="button"
+            class="btn ghost issues-comment-order"
+            data-test="issues-comment-order"
+            :data-value="commentsNewestLast ? 'newest-last' : 'newest-first'"
+            :title="t('issues_mobile.sort_reverse')"
+            @mousedown.prevent
+            @keydown.enter.stop
+            @click="reverseComments"
+          ><UiIcon name="sort" :size="14" /> {{ t(commentsNewestLast ? 'settings.message_order.newest_last' : 'settings.message_order.newest_first') }}</button>
           <div v-if="talkTab === 'history'" id="issues-talk-panel-history" role="tabpanel" aria-labelledby="issues-talk-tab-history">
             <LazyIssueHistory :issue-key="form.key" :stamp="historyStamp" :name="person" :label="labelText" :archived="Boolean(detail?.archived_at)" />
           </div>
           <div v-else id="issues-talk-panel-discussion" class="issues-talk__panel" role="tabpanel" aria-labelledby="issues-talk-tab-discussion">
-          <p v-if="!comments.length" class="muted" data-test="issues-comment-empty">{{ t('issues.comment_empty') }}</p>
-          <!-- SPL-982 (owner, topic 8296eeec): a comment is a message card like every
-               other one: the same header, the emoji 5px after the time, reactions,
-               the row menu, and the thread's titles / 5 rows / full clip -->
-          <MessageCard
-            v-for="c in comments"
-            :key="c.msg_id"
-            class="issues-comment"
-            data-test="issues-comment"
-            :data-clip-mode="clipMode"
-            :msg="c"
-            :clip-mode="clipMode"
-            :editable="canEdit(c)"
-            @edited="onCommentEdited"
-            @deleted="onCommentDeleted"
-            @reacted="onCommentReacted"
-          />
+          <div id="issues-comment-flow" class="issues-comment-flow" :data-order="commentsNewestLast ? 'newest-last' : 'newest-first'">
+          <IssueCommentList :drawn="commentsNewestLast" v-bind="commentList" @edited="onCommentEdited" @deleted="onCommentDeleted" @reacted="onCommentReacted" />
           <!-- SPL-5710 (HUM-24, topic bc7c22e1): the comment box sits right
-               under the comments, with a visible "Comment" label; an
-               unlabelled box below the discussions read as "no comment field" -->
-          <div class="issues-compose">
+               beside the newest comment (SPL-9244: under the comments with the
+               newest at the bottom, above them with it at the top), with a
+               visible "Comment" label; an unlabelled box below the discussions
+               read as "no comment field" -->
+          <div id="issues-compose" class="issues-compose">
           <label class="issues-field issues-comment-field" data-test="issues-comment-field">
             <span class="issues-comment-field__label" data-test="issues-comment-label">{{ t('issues.comment_placeholder') }}</span>
             <!-- owner, topic 593a804a (SPL-973): no Comment button. Which key
@@ -1076,7 +1079,7 @@
                 @blur="commentMp.close(); onCommentBlur()"
                 @keydown="commentMp.onKeydown($event) || onSubmitKey($event, sendComment)"
               />
-              <MentionList :picker="commentMp" placement="above" />
+              <MentionList :picker="commentMp" :placement="commentsNewestLast ? 'above' : 'below'" />
             </span>
           </label>
           <!-- HUM-10 (t1 43ebdf0b): a comment takes files like a message - Ctrl+V
@@ -1118,6 +1121,8 @@
               @cancel="commentFiles.onPickCancel"
             >
           </div>
+          </div>
+          <IssueCommentList :drawn="!commentsNewestLast" v-bind="commentList" @edited="onCommentEdited" @deleted="onCommentDeleted" @reacted="onCommentReacted" />
           </div>
           <!-- spec 155 2.12 (SPL-5769): the person's own notes that link this
                issue, under the comment box; nobody else's -->
@@ -1667,7 +1672,9 @@ const { actConfirm, actBusy, actError, askAction, onActConfirmOpen, runAction, a
 const {
   comments, poke, onCommentEdited, onCommentDeleted, onCommentReacted, loadComments, sendToDiscussion, attachToDescription,
   commentText, commentMp, commentFiles, commentPicked, commentPickLost, sendComment, onCommentBlur,
+  newestLast: commentsNewestLast, shownComments, reverseComments,
 } = useIssueComments({ api, live, t, detail, creating, phone, busy, saveError, failKey, commentEl, commentFileEl })
+const commentList = computed(() => ({ rows: shownComments.value, clipMode: clipMode.value, canEdit }))
 /* the right-click / long-press menu: composables/useIssueCtxMenu */
 const { ctxTarget, ctxPoint, ctxItems, keysOn, openCtxMenu, openEpicMenu, onCtxClose, onCtxChoose, runIssueShortcut, detailCopy, detailArchive, detailDelete } = useIssueCtxMenu({
   api, route, router, issues, subtasks, detail, cursorKey, flat, saveError, selectedEpic, menuPos, copyText,
@@ -2264,8 +2271,11 @@ select.issues-cell-select.issues-prio { display: inline-block; min-width: 3.25re
 .issues-detail-in[data-fold-full] .issues-talk__error { padding: 8px 20px 0; }
 .issues-detail-in[data-fold-full] .issues-talk > [role="tabpanel"] { flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 8px 20px 0; }
 .issues-detail-in[data-fold-full] .issues-talk__panel > * { flex-shrink: 0; }
-.issues-compose { display: contents; }
-.issues-detail-in[data-fold-full] .issues-compose { display: flex; flex-direction: column; gap: 4px; position: sticky; bottom: 0; z-index: 2; padding-block: 8px; background: var(--color-surface); }
+.issues-comment-flow, .issues-compose { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.issues-detail-in[data-fold-full] .issues-compose { gap: 4px; position: sticky; bottom: 0; z-index: 2; padding-block: 8px; background: var(--color-surface); }
+.issues-detail-in[data-fold-full] .issues-comment-flow[data-order="newest-first"] .issues-compose { top: 0; bottom: auto; }
+.issues-comment-order { align-self: flex-end; display: inline-flex; align-items: center; gap: 6px; min-height: 2rem; padding: 4px 10px; font-size: 0.8125rem; font-weight: 500; }
+.issues-detail-in[data-fold-full] .issues-comment-order { flex: 0 0 auto; margin: 8px 20px 0; }
 .issues-fold-title { max-width: 30vw; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.875rem; color: var(--color-fg); }
 /* the phone stacks one column, in DOM order: description, panel, subtasks, discussion */
 .issues-detail-cols { display: flex; flex-direction: column; gap: 12px; }
@@ -2465,8 +2475,6 @@ select.issues-pctl { appearance: auto; }
 .issues-talk__actions { flex: 1 1 auto; display: flex; align-items: flex-end; justify-content: flex-end; min-width: 0; padding-inline-start: 8px; border-bottom: 1px solid var(--color-border); }
 .issues-talk__actions[data-tab='history'] > * { visibility: hidden; }
 .issues-talk__panel { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-/* SPL-963: titles = one line, 5 rows = at most 5 lines, full = all of it */
-.issues-comment { min-width: 0; }
 .mention-anchor { position: relative; display: flex; flex-direction: column; min-width: 0; }
 .issues-error { color: var(--color-danger); margin: 0; }
 .issues-menu {
@@ -2733,7 +2741,7 @@ select.issues-pctl { appearance: auto; }
   .issues-detail__h { justify-content: flex-start; flex-wrap: wrap; gap: 0; }
   .issues-key--bar { font-size: 0.8125rem; }
   .issues-detail__title { min-height: var(--tap, 44px); }
-  .issues-prop, .issues-pctl, .issues-pval, .issues-sub, .issues-sub-add { min-height: var(--tap, 44px); }
+  .issues-prop, .issues-pctl, .issues-pval, .issues-sub, .issues-sub-add, .issues-comment-order { min-height: var(--tap, 44px); }
   .issues-sub-add { min-width: var(--tap, 44px); }
   .issues-label-chip__x, .issues-labels-add { min-width: var(--tap, 44px); min-height: var(--tap, 44px); }
   /* the sheets: filters, sort and every picker */

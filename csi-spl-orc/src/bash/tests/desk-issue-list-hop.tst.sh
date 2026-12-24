@@ -79,7 +79,7 @@ has "1. moved: the hop runs do_spl_issue_list" "$PROJ_ROOT/run -a do_spl_issue_l
 for v in ENV=dev TENANT_ID=t1 DESK_BOX=box-x DESK_AGENT=c-003 DRY_RUN=0 "SPL_DESK_HOPPED=$ME"; do
   has "1. moved: the hop carries $v" " $v " "$log"
 done
-has "1. moved: the hop carries the flags, one per line" "SPL_ISSUE_RAW_ARGS=--status"$'\n'"diss"$'\n'"--sort"$'\n'"updated"$'\n'"--limit"$'\n'"200 " "$log"
+has "1. moved: the hop carries the flags, one per line (--limit capped to 100)" "SPL_ISSUE_RAW_ARGS=--status"$'\n'"diss"$'\n'"--sort"$'\n'"updated"$'\n'"--limit"$'\n'"100 " "$log"
 has "1. moved: the output is the hopped JSON line" "$P2" "$out"
 hasnt "1. moved: the hopped run's log line is not the output" "a log line of the hopped" "$(grep -v '^INFO' <<<"$out")"
 has "1. moved: rc 0" "rc=0" "$out"

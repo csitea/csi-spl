@@ -451,19 +451,70 @@ cat >"$T/diss-arc.json" <<'EOF'
  {"key": "SPL-911", "title": "a live diss", "status": "diss", "canceled_at": "2026-01-15T13:30:00Z", "updated_at": "2026-01-15T13:30:00Z", "updated_by": "c-002"},
  {"key": "SPL-910", "title": "archived done", "status": "done", "completed_at": "2026-01-15T13:00:00Z", "updated_at": "2026-01-15T13:00:00Z", "archived_at": "2026-01-15T13:00:00Z"}]}}
 EOF
-got="$(bash -c 'do_log() { :; }; source "$1"; do_spl_desk_cnf() { :; }; spl_desk_issue_run() { echo "$*"; }; spl_reflection_ended_read' _ "$FUNC")"
-[[ "$got" == "list --status diss,archived --sort updated --limit 500" ]] &&
-  pass "15b. the read lists the diss and the archived issues" || fail "15b. read: $got"
 got="$(fn spl_reflection_ended 2026-01-14T19:30:00Z 2026-01-15T19:30:00Z <"$T/diss-arc.json")"
 grep -qxF -- '- SPL-912 ended diss 2026-01-15T14:00:00Z (archived): archived after its diss' <<<"$got" &&
   grep -qxF -- '- SPL-911 ended diss 2026-01-15T13:30:00Z by c-002: a live diss' <<<"$got" &&
-  [[ "$(grep -c '(archived)' <<<"$got")" == 1 ]] && ! grep -q 'SPL-910\|page full' <<<"$got" &&
+  [[ "$(grep -c '(archived)' <<<"$got")" == 1 ]] && ! grep -q 'SPL-910' <<<"$got" &&
   pass "15b. an archived and a live diss both listed, only the archived one marked; an archived done one not" || fail "15b. lines: $got"
-got="$(sed 's/"next_cursor": ""/"next_cursor": "c2"/' "$T/diss-arc.json" | fn spl_reflection_ended 2026-01-14T19:30:00Z 2026-01-15T19:30:00Z)"
-grep -qxF -- '(page full: the list holds more issues updated since 2026-01-15T13:00:00Z; diss issues past the page are not listed)' <<<"$got" &&
-  pass "15b. a full page still in the window says so" || fail "15b. page full: $got"
-got="$(sed 's/"next_cursor": ""/"next_cursor": "c2"/' "$T/diss-arc.json" | fn spl_reflection_ended 2026-01-15T13:10:00Z 2026-01-15T19:30:00Z)"
-! grep -q 'page full' <<<"$got" && pass "15b. a full page that reaches past the window says nothing" || fail "15b. page past window: $got"
+
+# --- 15c. section 3 reads every page that reaches into the window (SPL-9290) -------
+# fakehub LIST-FLAGS: the hub's list over 224 archived diss rows and 40 archived
+# done rows of the window, 900 archived diss rows older than it, and 2 live diss
+# rows, one 30 days old. Every live row sorts before every archived one, whatever
+# the sort (issueLess, SPL-8992), so page 1 holds a row older than the window.
+# HUB_BAD breaks page 2: fail | cut (half a JSON document) | text (no JSON list).
+cat >"$T/fakehub" <<'FAKE'
+#!/usr/bin/env python3
+import datetime, json, os, sys
+a = sys.argv[1:]
+with open(os.environ["HUB_LOG"], "a", encoding="utf-8") as log:
+    log.write(" ".join(a) + "\n")
+opt = {a[i]: a[i + 1] for i in range(len(a) - 1) if a[i].startswith("--")}
+top = datetime.datetime(2026, 1, 15, 19, 0, 0)
+def row(key, status="diss", arc=True, **ago):
+    t = (top - datetime.timedelta(**ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    r = {"key": "SPL-%d" % key, "title": "t", "status": status, "canceled_at": t, "updated_at": t}
+    return dict(r, archived_at=t) if arc else r
+rows = [row(1, arc=False, minutes=1), row(2, arc=False, days=30)]
+rows += [row(1000 + n, "done" if n < 40 else "diss", minutes=2 * n) for n in range(264)]
+rows += [row(5000 + n, days=2, minutes=n) for n in range(900)]
+start = int(opt.get("--cursor", "0"))
+bad = os.environ.get("HUB_BAD") if start else ""
+if bad == "fail":
+    sys.exit("FATAL spool issue list: page 2 was refused")
+if bad == "cut":
+    print('{"op": "list", "result": {"issues": [')
+elif bad == "text":
+    print(json.dumps({"op": "list", "result": "a line of text"}))
+if bad:
+    raise SystemExit(0)
+end = min(len(rows), start + int(opt["--limit"]))
+print(json.dumps({"op": "list", "result": {"issues": rows[start:end], "next_cursor": str(end) if end < len(rows) else ""}}))
+FAKE
+chmod +x "$T/fakehub"
+# ended_read [HUB_BAD]: the read over fakehub -> $T/ended.json, $T/hub.log, rc
+ended_read() {
+  : >"$T/hub.log"
+  HUB="$T/fakehub" HUB_LOG="$T/hub.log" HUB_BAD="${1:-}" bash -c 'do_log() { echo "$*"; }; source "$1"
+    do_spl_desk_cnf() { :; }; spl_desk_issue_run() { "$HUB" "$@"; }
+    spl_reflection_ended_read 2026-01-14T19:30:00Z' _ "$FUNC" >"$T/ended.json" 2>"$T/ended.err"
+}
+ended_read; rc=$?
+got="$(fn spl_reflection_ended 2026-01-14T19:30:00Z 2026-01-15T19:30:00Z <"$T/ended.json")"
+[[ $rc == 0 && "$(grep -c '^- SPL-1[0-9]\{3\} ended diss .* (archived): t$' <<<"$got")" == 224 ]] &&
+  [[ "$(grep -c '^- ' <<<"$got")" == 225 ]] && grep -q '^- SPL-1 ended diss' <<<"$got" &&
+  pass "15c. 224 archived diss issues and 1 live one in the window: all 225 listed, none older" ||
+  fail "15c. ended (rc=$rc): $(grep -c '^- ' <<<"$got") lines, last: $(tail -1 <<<"$got")"
+L="list --status diss,archived --sort updated --limit 100"
+[[ "$(cat "$T/hub.log")" == "$L"$'\n'"$L --cursor 100"$'\n'"$L --cursor 200" ]] &&
+  pass "15c. 3 of 12 pages: the old live row does not end the read, the first archived row older than the window does" ||
+  fail "15c. $(wc -l <"$T/hub.log") page(s): $(head -5 "$T/hub.log")"
+for bad in fail cut text; do
+  ended_read "$bad"; rc=$?
+  [[ $rc != 0 && ! -s "$T/ended.json" && -s "$T/ended.err" ]] &&
+    pass "15c. page 2 is bad ($bad): the read fails and says why, no short list" ||
+    fail "15c. page 2 is bad ($bad): rc=$rc, $(wc -c <"$T/ended.json") B out, $(tail -1 "$T/ended.err")"
+done
 
 # --- 16. section 7: the stalled wip issues (SPL-5825) ------------------------------
 s7() { sed -n '/^## 7\. Stalled wip issues/,/^## 8\. /p' "$GF" 2>/dev/null | grep -v '^#\|^$'; }

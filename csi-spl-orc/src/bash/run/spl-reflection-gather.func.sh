@@ -212,7 +212,7 @@ spl_reflection_gather_md() {
   printf '\n## 2. Reverts on master\n\n'
   spl_reflection_reverts "$si" "$ui"
   printf '\n## 3. Lanes ended without landing (issues ended diss)\n\n'
-  if out="$(spl_reflection_ended_read 2>"$err")"; then spl_reflection_ended "$si" "$ui" <<<"$out"; else echo "(not read: the diss issues were not listed: $(spl_reflection_why "$err" "$out"))"; fi
+  if out="$(spl_reflection_ended_read "$si" 2>"$err")"; then spl_reflection_ended "$si" "$ui" <<<"$out"; else echo "(not read: the diss issues were not listed: $(spl_reflection_why "$err" "$out"))"; fi
   printf '\n## 4. The owner'"'"'s messages in %s (ids only)\n\n' "${TENANT_ID:-?}"
   if out="$(spl_reflection_owner_msgs "$s" "$u" 2>"$err")"; then
     spl_reflection_owner_md <<<"$out"
@@ -520,15 +520,19 @@ spl_reflection_reverts() {
   echo "${out:-(none)}"
 }
 
-# spl_reflection_ended_read: one page of the diss and the archived issues,
-# newest update first. The list leaves an archived row out unless its status
-# filter names the pseudo status archived (SPL-7077), which matches archived
-# rows of every status, so spl_reflection_ended keeps the diss ones.
+# spl_reflection_ended_read <since iso>: the diss and the archived issues,
+# newest update first, 100 a page up to the first page with an archived issue
+# updated before <since> (never the whole archive); a page that fails fails the
+# read (SPL-9290: one page of 100 listed 100 of 224). The list leaves an
+# archived row out unless its status filter names the pseudo status archived
+# (SPL-7077), which matches archived rows of every status, so
+# spl_reflection_ended keeps the diss ones.
 # SPL-8476: on 2026-12-17 --status diss alone listed 1 of the 29 issues set
 # diss in the window; the other 28 were archived.
 spl_reflection_ended_read() {
   do_spl_desk_cnf >/dev/null 2>&1 || return 1
-  spl_desk_issue_run list --status diss,archived --sort updated --limit 500
+  declare -F spl_issue_list_fetch >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-issue-list.func.sh"
+  ISSUE_LIST_SINCE="$1" spl_issue_list_fetch --status diss,archived --sort updated --limit 100
 }
 
 # spl_reflection_ended <since iso> <until iso> < issues JSON: the ones ended
@@ -538,13 +542,10 @@ spl_reflection_ended_read() {
 # canceled_at makes updated_by the actor. A later write hides it: the agent
 # issue ops have no history read (issue_events is the members' History tab),
 # so that line has no "by" and the section says why once. An archived
-# issue's line says " (archived)" after its time and actor. A page with a
-# next_cursor whose oldest update is still in the window may hold back more
-# of the window's issues: one line says so.
+# issue's line says " (archived)" after its time and actor.
 spl_reflection_ended() {
   jq -r --arg s "${1:0:19}" --arg u "${2:0:19}" '
     (.result // .) as $r
-    | ([($r.issues // [])[] | (.updated_at // "") | .[0:19]] | min // "") as $oldest
     | [($r.issues // [])[] | select((.status // "diss") == "diss")
      | ((if (.canceled_at // "") != "" then .canceled_at else (.updated_at // "") end) | .[0:19]) as $at
      | select($at >= $s and $at < $u)
@@ -556,9 +557,7 @@ spl_reflection_ended() {
         (.[].line),
         ([.[] | select(.by == "")] | length | select(. > 0)
          | "(no actor on \(.) line(s): the issue changed after its diss; the issue list names only its last writer, and agents have no issue history read)")
-      end),
-      (if ($r.next_cursor // "") != "" and $oldest >= $s then
-         "(page full: the list holds more issues updated since \($oldest)Z; diss issues past the page are not listed)" else empty end)'
+      end)'
 }
 
 # spl_reflection_owner_msgs <since epoch> <until epoch>: msg_id, task_id,

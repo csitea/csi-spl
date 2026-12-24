@@ -709,7 +709,8 @@ spl_lane_issue_guard() {
     do_log "INFO DRY_RUN would: look up the epic titled 'Spec $n - ...' on the hub for $SLI_SPEC" >&2
     return 0
   fi
-  out="$(RUN_STDOUT_IS_DATA=1 spl_desk_issue_run list --kind epic --status eval,todo,wip,diss,blocked,onhold,qas,done --limit 500 2>&1)" ||
+  declare -F spl_issue_list_fetch >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-issue-list.func.sh"
+  out="$(RUN_STDOUT_IS_DATA=1 spl_issue_list_fetch --kind epic --status eval,todo,wip,diss,blocked,onhold,qas,done --limit 100 2>&1)" ||
     { do_log "FATAL refused, nothing filed: $LI_EPIC_SPEC_RULE: the epic of $SLI_SPEC could not be read from the hub: $(printf '%s' "$out" | tail -1)" >&2; return 1; }
   keys="$(printf '%s' "$out" | python3 -c 'import json, re, sys
 n = sys.argv[1]

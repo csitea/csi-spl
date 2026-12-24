@@ -125,7 +125,9 @@ function flattenViewMessage(el) {
     if (e.note_to_self === true) out.note_to_self = true
     if (e.is_parent === 0 || e.is_parent === 1) out.is_parent = e.is_parent
     if (Array.isArray(e.reactions)) out.reactions = normalizeReactions(e.reactions)
-    copyTagFields(e, out)
+    /* spec 212 M3: a message's own tags (slugs, sorted; omitted when none); the cross-topic
+       read's topic_title, channel and task: copyTopicFields in spool-client-lazy.mjs */
+    if (Array.isArray(e.tags) && e.tags.length) out.tags = e.tags.map(String)
     delete out.sig
     return out
   }
@@ -133,19 +135,6 @@ function flattenViewMessage(el) {
   delete out.sig
   if (Array.isArray(out.reactions)) out.reactions = normalizeReactions(out.reactions)
   return out
-}
-
-/**
- * Spec 212 M3: a message's own tags (slugs, sorted; omitted when none) and,
- * on the cross-topic read GET /v1/view/messages?tag=, its topic's title and
- * channel id beside the envelope.
- */
-function copyTagFields(e, out) {
-  if (Array.isArray(e.tags) && e.tags.length) out.tags = e.tags.map(String)
-  if (typeof e.topic_title !== 'string') return
-  out.topic_title = e.topic_title
-  if (typeof e.channel === 'string' && !out.channel) out.channel = e.channel
-  if (typeof e.task_id === 'string' && e.task_id && !out.task_id) out.task_id = e.task_id
 }
 
 /**

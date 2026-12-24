@@ -1370,7 +1370,20 @@ async function listTaggedMessages(ctx, tags, { after, limit } = {}) {
   if (limit) q.set('limit', String(limit))
   const data = ctx.mock ? (await ctx.answers()).mockListTaggedMessages(ctx.state, tags) : await ctx.live(`/v1/view/messages?${q}`)
   const rows = (data && Array.isArray(data.messages) && data.messages) || []
-  return { messages: rows.map((m) => normalizeViewMessage(m, '')), next: (data && data.next) || null }
+  return { messages: rows.map((m) => copyTopicFields(m, normalizeViewMessage(m, ''))), next: (data && data.next) || null }
+}
+
+/**
+ * Spec 212 M3: the cross-topic read's topic title and channel id beside the
+ * envelope (and its task when the envelope has none). Here, not in
+ * view-api-core.mjs, so the first screen's entry chunk does not carry it.
+ */
+function copyTopicFields(e, out) {
+  if (typeof e.topic_title !== 'string') return out
+  out.topic_title = e.topic_title
+  if (typeof e.channel === 'string' && !out.channel) out.channel = e.channel
+  if (typeof e.task_id === 'string' && e.task_id && !out.task_id) out.task_id = e.task_id
+  return out
 }
 
 /** GET: { task_id, may_edit, loops } */

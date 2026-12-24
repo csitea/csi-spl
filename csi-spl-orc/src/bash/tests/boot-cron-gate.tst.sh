@@ -27,7 +27,9 @@ PROJ_ROOT=$(cd "$TEST_DIR/../../.." && pwd)
 fails=0
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
-T=$(mktemp -d)
+# a short fixed root: a CI runner's TMPDIR pushes the fixture's @reboot line over
+# cron's 1000 chars, and the guard (spl_cron_lines_fit) refuses it (SPL-8957)
+T=$(mktemp -d /tmp/tmp.XXXXXXXXXX)
 trap 'rm -rf "$T"' EXIT
 
 OA="$(basename "$PROJ_ROOT" | sed 's/-orc$//')"
@@ -52,11 +54,14 @@ printf '#!/bin/sh\n[ -e "%s/net" ]\n' "$T" > "$B/systemctl"
 chmod +x "$B/logger" "$B/git" "$B/systemctl"
 printf '#!/bin/sh\nif [ "${1:-}" = -l ]; then cat "$FAKE_CRONTAB" 2>/dev/null; exit 0; fi\ncp "$1" "$FAKE_CRONTAB"\n' > "$B/crontab"
 chmod +x "$B/crontab"
+# sudo: logged and refused, so no line here can reach a real crontab (SPL-8957)
+printf '#!/bin/sh\necho "sudo $*" >>"%s/sudo.log"\nexit 97\n' "$T" >"$B/sudo"; chmod +x "$B/sudo"
+: >"$T/no-box.env"
 
 # lines: the four @reboot lines, one per line of $T/lines, from the builders
 env PATH="$B:$PATH" FAKE_CRONTAB="$T/crontab" PROJ_PATH="$PROJ_ROOT" APP_PATH="$SRC" SPL_ORG_APP="$OA" \
   DESK_CRON_SRC="$SRC" DESK_CRON_SELF_UPDATE=1 BOOT_CRON_LOG_DIR="$L/agent-boot-restore" WD_CRON_LOG_DIR="$L/wd" \
-  BOOT_CRON_WAIT="${GATE_WAIT:-20}" SPOOL_TEST=1 bash -c '
+  BOOT_CRON_WAIT="${GATE_WAIT:-20}" SPOOL_TEST=1 SPOOL_BOX_ENV="$T/no-box.env" SPOOL_DESK_USER= bash -c '
   do_log() { echo "$*" >&2; }
   do_require_bin() { return 0; }
   source "$PROJ_PATH/src/bash/run/spl-desk-install-service.func.sh"
@@ -150,5 +155,6 @@ ungated="$(grep '^@reboot ' "$T/crontab.after" | grep -vc ' BOOT start ')"
   pass "5. the wd starter install drops wd-inst-start(-boot): every @reboot line is gated" ||
   fail "5. $ungated ungated: $(cat "$T/crontab.after") $(cat "$T/wd.err")"
 
+[[ ! -e "$T/sudo.log" ]] && pass "isolation: nothing called sudo" || fail "isolation: $(cat "$T/sudo.log")"
 echo "boot-cron-gate: $fails failure(s)"
 (( fails == 0 ))

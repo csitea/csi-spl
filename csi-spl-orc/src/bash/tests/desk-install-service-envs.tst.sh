@@ -22,6 +22,9 @@
 #   9. DESK_FLEET_SEAT (spec 158 S3): set, the line and its @reboot twin carry
 #      it after DESK_MUTE; unset, both are byte-identical to the case 1 lines;
 #      a value other than 0 or 1 is FATAL and writes nothing
+#  10. isolation: with SPOOL_DESK_USER in the box config the lines go through the
+#      sudo stub, and no case above called sudo at all (2026-12-24: this test read
+#      the box's own box.env and wrote its desk user's real crontab, SPL-8957)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -29,7 +32,9 @@ PROJ_ROOT=$(cd "$TEST_DIR/../../.." && pwd)
 fails=0
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
-T=$(mktemp -d)
+# a short fixed root: a CI runner's TMPDIR pushes the fixture's @reboot line over
+# cron's 1000 chars, and the guard (spl_cron_lines_fit) refuses it (SPL-8957)
+T=$(mktemp -d /tmp/tmp.XXXXXXXXXX)
 trap 'rm -rf "$T"' EXIT
 
 OA="$(basename "$PROJ_ROOT" | sed 's/-orc$//')"
@@ -44,13 +49,26 @@ F="${STUB_CRONTAB:?}"
 case "${1:-}" in
   -l) [ -s "$F" ] && cat "$F"; exit 0 ;;
   "") exit 2 ;;
+  -)  cat >"$F"; exit 0 ;;
   *)  cat "$1" >"$F"; exit 0 ;;
 esac
 EOF
-chmod +x "$T/stub/crontab"
+# sudo -n -u <user> crontab ...: logged, and run on that user's own stub file
+cat >"$T/stub/sudo" <<'EOF'
+#!/bin/sh
+echo "sudo $*" >>"${STUB_SUDO_LOG:?}"
+[ "$1 $2 $4" = "-n -u crontab" ] || exit 97
+u="$3"; shift 4
+STUB_CRONTAB="$STUB_CRONTAB.$u" exec "$(dirname "$0")/crontab" "$@"
+EOF
+chmod +x "$T/stub/crontab" "$T/stub/sudo"
+: >"$T/no-box.env"
 
+# SPOOL_BOX_ENV: never the box's own config. With its SPOOL_DESK_USER the action
+# runs the real `sudo -u <user> crontab`, past the stub (SPL-8957)
 svc() {
-  env PROJ_PATH="$PROJ_ROOT" APP_PATH="$R" SPL_ORG_APP="$OA" STUB_CRONTAB="$CT" PATH="$T/stub:$PATH" \
+  env SPOOL_TEST=1 SPOOL_BOX_ENV="$T/no-box.env" SPOOL_DESK_USER= STUB_SUDO_LOG="$T/sudo.log" \
+    PROJ_PATH="$PROJ_ROOT" APP_PATH="$R" SPL_ORG_APP="$OA" STUB_CRONTAB="$CT" PATH="$T/stub:$PATH" \
     TENANT_ID=t1 DESK_CRON_LOG_DIR="$L" "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
@@ -144,6 +162,15 @@ cp "$CT" "$T/before"
 out="$(svc ENV=dev DESK_CRON_EVERY=3 DESK_MUTE=c-010 DESK_FLEET_SEAT=yes DRY_RUN=0)"; rc=$?
 [[ $rc -ne 0 && "$out" == *"FATAL DESK_FLEET_SEAT must be 0 or 1, got: 'yes'"* ]] && cmp -s "$CT" "$T/before" &&
   pass "9. DESK_FLEET_SEAT=yes is FATAL and leaves the crontab alone" || fail "9. bad value: rc=$rc $out"
+
+# --- 10. isolation: a desk user in the box config reaches only the stubs ---------------------
+[[ ! -e "$T/sudo.log" ]] && pass "10. no case above called sudo" || fail "10. sudo: $(cat "$T/sudo.log")"
+printf 'SPOOL_DESK_USER=desk-b\n' >"$T/desk-box.env"; printf '%s\n' "$OTHER" >"$CT"
+svc ENV=dev DESK_CRON_EVERY=3 DESK_MUTE=c-010 SPOOL_BOX_ENV="$T/desk-box.env" DRY_RUN=0 >"$T/o"
+grep -q '^sudo -n -u desk-b crontab ' "$T/sudo.log" 2>/dev/null && grep -qxF "$DEV3" "$CT.desk-b" 2>/dev/null &&
+  [[ "$(cat "$CT")" == "$OTHER" ]] &&
+  pass "10. SPOOL_DESK_USER in the box config: the sudo stub gets the lines, the caller's crontab none" ||
+  fail "10. desk user: $(cat "$T/sudo.log" 2>/dev/null) $(cat "$T/o")"
 
 echo "desk-install-service-envs: $fails failure(s)"
 [[ $fails -eq 0 ]]

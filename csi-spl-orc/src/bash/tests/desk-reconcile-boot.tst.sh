@@ -24,7 +24,9 @@ PROJ_ROOT=$(cd "$TEST_DIR/../../.." && pwd)
 fails=0
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
-T=$(mktemp -d)
+# a short fixed root: a CI runner's TMPDIR pushes the fixture's @reboot line over
+# cron's 1000 chars, and the guard (spl_cron_lines_fit) refuses it (SPL-8957)
+T=$(mktemp -d /tmp/tmp.XXXXXXXXXX)
 trap 'rm -rf "$T"' EXIT
 
 OA="$(basename "$PROJ_ROOT" | sed 's/-orc$//')"
@@ -43,9 +45,12 @@ case "${1:-}" in
 esac
 EOF
 chmod +x "$T/stub/crontab"
+# sudo: logged and refused, so no line here can reach a real crontab (SPL-8957)
+printf '#!/bin/sh\necho "sudo $*" >>"%s/sudo.log"\nexit 97\n' "$T" >"$T/stub/sudo"; chmod +x "$T/stub/sudo"
+: >"$T/no-box.env"
 
 svc() {
-  env SPOOL_TEST=1 SPOOL_BOX_ENV="$T/no-box.env" \
+  env SPOOL_TEST=1 SPOOL_BOX_ENV="$T/no-box.env" SPOOL_DESK_USER= \
     PROJ_PATH="$PROJ_ROOT" APP_PATH="$R" SPL_ORG_APP="$OA" STUB_CRONTAB="$CT" PATH="$T/stub:$PATH" \
     TENANT_ID=t1 DESK_CRON_LOG_DIR="$L" DESK_BOOT_HOST=hub.example.com DESK_MUTE=c-010 "$@" bash -c '
     set -uo pipefail
@@ -126,5 +131,6 @@ e=$(( $(date +%s) - s ))
 [[ $rc -eq 7 && $e -le 5 && "$out" == *"net=timeout"* && -s "$T/runs" ]] &&
   pass "7. no network: the wait ends at DESK_BOOT_WAIT (${e}s) and the reconcile still runs" || fail "7. rc=$rc e=${e}s out=$out"
 
+[[ ! -e "$T/sudo.log" ]] && pass "isolation: nothing called sudo" || fail "isolation: $(cat "$T/sudo.log")"
 echo "desk-reconcile-boot: $fails failure(s)"
 [[ $fails -eq 0 ]]

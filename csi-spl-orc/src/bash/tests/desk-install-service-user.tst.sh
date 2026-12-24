@@ -26,7 +26,9 @@ PROJ_ROOT=$(cd "$TEST_DIR/../../.." && pwd)
 fails=0
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
-T=$(mktemp -d)
+# a short fixed root: a CI runner's TMPDIR pushes the fixture's @reboot line over
+# cron's 1000 chars, and the guard (spl_cron_lines_fit) refuses it (SPL-8957)
+T=$(mktemp -d /tmp/tmp.XXXXXXXXXX)
 trap 'rm -rf "$T"' EXIT
 
 OA="$(basename "$PROJ_ROOT" | sed 's/-orc$//')"

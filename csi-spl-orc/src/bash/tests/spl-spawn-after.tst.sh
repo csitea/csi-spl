@@ -78,6 +78,19 @@
 #      .place.slugs row) on another box: held, naming the box, until its own
 #      review/<slug> lands on trunk (free); on this box: its own pushes.log
 #      decides. CONTROL the hub silent: held
+#  18. SPL-9342: a queue list over 128 KiB (MAX_ARG_STRLEN). RED before the
+#      fix: "jq: Argument list too long", no After: line judged, the row
+#      placed; now held, then placed once its key lands. A jq that fails on
+#      the list: nothing placed, one WARN (RED: a short list, the row
+#      on an unlanded key placed). CONTROL a working jq holds that row on its key
+#  19. SPL-9342: a brief here that cannot be read, priority 1: that row is
+#      held, its WAIT line names the file, and the priority 3 row behind it
+#      is placed (RED: the unread row was taken and handed off); readable again with no
+#      After: line: placed. Not run as root, who reads every file
+#  20. SPL-9342: the brief is not on this box and comes from the hub blob in
+#      the same tick: with an After: line held, with none placed; a blob that
+#      does not come: held, the WAIT line names the missing brief. These held
+#      before the fix too; CONTROL: the fetched After: key lands -> placed
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -797,6 +810,86 @@ out="$(on do_spl_spawn_enqueue ASK_ID="$F3" SPAWN_CLASS=feature SPAWN_PLACE=clau
 out="$(on "spl_asks_init; spl_spawn_after_check slug-nowhere 0 row-x" ASKS_HUB_CMD=false 2>&1)"
 [[ "$out" == *"WARN SPAWN_AFTER slug-nowhere: no brief and no .place.slugs row on this box, and the hub's queue did not answer: queued, held by the placer"* &&
    "$out" != *"no known row slug"* ]] && pass "17. the hub's queue silent: no refusal, a WARN (the placer holds it)" || fail "17. hub silent: $out"
+
+# 18. SPL-9342: a queue list over the one-argument limit -------------------------
+HUB_KEEP="$(cat "$T/hub/main.json")"
+# rows18 ID SLUG [PAD]: the hub queue = the row, and PAD rows of 40 KB queued on another box
+rows18() {
+  jq -n -c --arg i "$1" --arg s "$2" --argjson n "${3:-0}" 'def row: {role: "orch", kind: "task", from: "c-002@box-desk", topic: "", summary: "", discussion: "",
+      state: "queued", class: "bug", acked_by: "", closed_by: "", reason: "", raised_n: 0, writer_box: "box-desk", c: now, u: now, q: now};
+    [row + {ask_id: $i, placement: "claude:\($s)"}] + [range($n) | row + {ask_id: "d\(. + 1000000)-0000-4000-8000-000000009999",
+      placement: "claude:pad-\(.)", writer_box: "box-far", summary: ("y" * 40000)}]' >"$T/hub/main.json"
+}
+brief18() { printf '# Lane brief: %s\n%s\n%s' "$1" "$ES" "${2:+$2$'\n'}"; }  # SLUG [LINE]
+wait18() { grep "^$1"$'\t' "$T/spool/asks/.place.wait" 2>/dev/null | cut -f3-; }
+R18=c8c8c8c8-0000-4000-8000-000000009801
+export HUB_ISSUES="$HUB_ISSUES SPL-9801=wip SPL-9802=wip"
+brief18 row-big "After: SPL-9801" >"$T/briefs/row-big.md"
+rows18 "$R18" row-big 5
+(( $(stat -c %s "$T/hub/main.json") > 131072 )) || fail "18. setup: the queue list is under 128 KiB"
+out="$(tick)"
+[[ "$(launched row-big)" == 0 && "$(state "$R18")" == queued && "$(wait18 "$R18")" == "held: waiting on SPL-9801: not landed on origin/master" ]] &&
+  ! grep -q 'Argument list too long' <<<"$out" && pass "18. a queue list over 128 KiB: the row is held on its After: line" ||
+  fail "18. big list: launched $(launched row-big) | $(grep -E 'too long|c8c8c8c8' <<<"$out" | cut -c1-300)"
+land "fix(orc, SPL-9801): the prerequisite of the big list"
+tick >/dev/null
+[[ "$(launched row-big)" == 1 ]] && pass "18. CONTROL SPL-9801 landed: placed" || fail "18. landed: launched $(launched row-big)"
+J18=c8c8c8c8-0000-4000-8000-000000009802
+brief18 row-jqf "After: SPL-9802" >"$T/briefs/row-jqf.md"
+rows18 "$J18" row-jqf
+mkdir -p "$T/jqfail"
+{ echo '#!/usr/bin/env bash'; echo "JQ=$(printf %q "$(command -v jq)")"; cat <<'STUB'; } >"$T/jqfail/jq"
+[[ "$*" != *'_e: 1'* ]] || exit 126
+exec "$JQ" "$@"
+STUB
+chmod +x "$T/jqfail/jq"
+out="$(tick PATH="$T/jqfail:$PATH")"
+[[ "$(launched row-jqf)" == 0 && "$(state "$J18")" == queued ]] && grep -q 'WARN hold: jq could not list the rows' <<<"$out" &&
+  pass "18. jq fails on the list: nothing placed, one WARN" || fail "18. jq fails: launched $(launched row-jqf) | $(tail -5 <<<"$out" | cut -c1-300)"
+tick >/dev/null
+[[ "$(launched row-jqf)" == 0 && "$(wait18 "$J18")" == "held: waiting on SPL-9802"* ]] && pass "18. CONTROL jq works: held on SPL-9802" || fail "18. jq works: '$(wait18 "$J18")'"
+
+# 19. SPL-9342: a brief here that cannot be read ---------------------------------
+if (( $(id -u) == 0 )); then echo "SKIP: 19. root reads every file"; else
+  P19=c9c9c9c9-0000-4000-8000-000000009901; L19=c9c9c9c9-0000-4000-8000-000000009902
+  D19=c9c9c9c9-0000-4000-8000-00000000d199
+  brief18 row-unread >"$T/briefs/row-unread.md"; brief18 row-low >"$T/briefs/row-low.md"
+  rows18 "$P19" row-unread
+  jq -c --arg l "$L19" --arg d "$D19" '[.[0] + {discussion: $d}, .[0] + {ask_id: $l, placement: "claude:row-low"}]' "$T/hub/main.json" >"$T/h" && mv "$T/h" "$T/hub/main.json"
+  chmod 000 "$T/briefs/row-unread.md"
+  out="$(tick HUB_PRIOS="{\"$D19\": 1}")"
+  [[ "$(launched row-unread)" == 0 && "$(state "$P19")" == queued && "$(wait18 "$P19")" == "held: its brief $T/briefs/row-unread.md cannot be read on box-desk"* ]] &&
+    pass "19. a brief that cannot be read: held, the WAIT line names it" || fail "19. unread: launched $(launched row-unread), wait '$(wait18 "$P19")' | $(tail -5 <<<"$out" | cut -c1-300)"
+  [[ "$(launched row-low)" == 1 ]] && pass "19. that priority 1 row holds no lower row: the priority 3 row is placed" || fail "19. low: $(tail -5 <<<"$out" | cut -c1-300)"
+  chmod 644 "$T/briefs/row-unread.md"
+  tick HUB_PRIOS="{\"$D19\": 1}" >/dev/null
+  [[ "$(launched row-unread)" == 1 ]] && pass "19. CONTROL readable, no After: line: placed" || fail "19. readable: launched $(launched row-unread)"
+fi
+
+# 20. SPL-9342: the brief is not on this box -------------------------------------
+mkdir -p "$T/blobs"
+printf '#!/usr/bin/env bash\ncat "%s/blobs/$1"\n' "$T" >"$T/bin/blob"; chmod +x "$T/bin/blob"
+far20() {  # ID SLUG [LINE]: a row queued on box-far, its brief only a hub blob
+  local sha
+  brief18 "$2" "${3:-}" >"$T/b20"; sha="$(sha256sum "$T/b20" | cut -d' ' -f1)"; cp "$T/b20" "$T/blobs/$sha"
+  rows18 "$1" "$2"
+  jq -c --arg s "$sha" '.[0] += {writer_box: "box-far", brief_sha: $s}' "$T/hub/main.json" >"$T/h" && mv "$T/h" "$T/hub/main.json"
+}
+R20=cacacaca-0000-4000-8000-000000009802
+far20 "$R20" row-far-after "After: SPL-9802"
+tick SPAWN_BRIEF_FETCH_CMD=false >/dev/null
+[[ "$(launched row-far-after)" == 0 && "$(wait18 "$R20")" == "its brief row-far-after.md is not under "* ]] &&
+  pass "20. the brief is not here and does not come: held, the WAIT line names it" || fail "20. missing: '$(wait18 "$R20")'"
+tick SPAWN_BRIEF_FETCH_CMD="$T/bin/blob" >/dev/null
+[[ "$(launched row-far-after)" == 0 && "$(wait18 "$R20")" == "held: waiting on SPL-9802"* ]] &&
+  pass "20. the brief comes from the hub with an After: line: held on it in the same tick" || fail "20. fetched: '$(wait18 "$R20")'"
+land "fix(orc, SPL-9802): the far row's prerequisite"
+tick >/dev/null
+[[ "$(launched row-far-after)" == 1 ]] && pass "20. CONTROL SPL-9802 landed: placed" || fail "20. landed: launched $(launched row-far-after)"
+far20 cacacaca-0000-4000-8000-000000009803 row-far-plain
+tick SPAWN_BRIEF_FETCH_CMD="$T/bin/blob" >/dev/null
+[[ "$(launched row-far-plain)" == 1 ]] && pass "20. the brief comes with no After: line: placed" || fail "20. plain: launched $(launched row-far-plain)"
+printf '%s' "$HUB_KEEP" >"$T/hub/main.json"
 
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }

@@ -120,7 +120,7 @@ tick() {
     spl_spawn_place_mark() { jq -c "[.[] | . + {_l: true, _h: false, _k: false}]" <<<"$1"; }
     spl_spawn_place_seat_alarm() { :; }; spl_spawn_after_alarm() { :; }; spl_spawn_place_dark_alarm() { :; }
     for f in paused_hold work_window_hold agy_hold away_hold agy_box_hold dark_hold; do eval "spl_spawn_place_$f() { printf %s \"\$1\"; }"; done
-    spl_spawn_after_hold() { printf %s "$1"; }
+    spl_spawn_place_after_hold() { printf %s "$1"; }
     spl_spawn_place_pin_hold() { local i; for i in $HELD; do spl_spawn_place_wait "$i" "pinned to boxa: box boxa is CORDONED"; done
       jq -c --arg h " $HELD " "[.[] | select(.ask_id as \$i | \$h | contains(\" \" + \$i + \" \") | not)]" <<<"$1"; }
     spl_spawn_place_band_sample() { :; }

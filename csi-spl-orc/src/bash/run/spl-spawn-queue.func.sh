@@ -285,7 +285,10 @@ spl_spawn_q_p1_stuck() {  # ROW
   declare -F spl_spawn_after_state >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-after.func.sh"
   spl_spawn_place_brief_r "$slug"
   if [[ -n "$REPLY" ]]; then
-    out="$REPLY"; spl_spawn_after_of_r "$out"; hr=""
+    out="$REPLY"
+    # here but not readable: its own row is held, so it holds no other (SPL-9342)
+    [[ -r "$out" ]] || { REPLY="its brief ${out##*/} cannot be read on this box"; return 0; }
+    spl_spawn_after_of_r "$out"; hr=""
     if [[ -n "$REPLY" ]]; then
       spl_spawn_after_li
       hr="$(spl_spawn_after_state "$out" 2>/dev/null)"

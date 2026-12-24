@@ -366,39 +366,58 @@ spl_spawn_after_fetch() {
 # reached this hold and the hub got no "held: waiting on" reason, so the
 # PRIO-01 gate did not exempt a far priority-1 row's prerequisite
 # (spl_spawn_q_p1_pre) nor see that row could not start (spl_spawn_q_p1_stuck).
+# SPL-9342, a row that cannot be judged is held, never released:
+#   - MARKED goes to jq through a file: as one argument it passed the 128 KiB
+#     limit (MAX_ARG_STRLEN) at about 110 rows, jq never ran, and rows were
+#     placed past their After: line. A jq that fails holds every row this tick.
+#   - a brief that is here but cannot be read holds its own row only ("held:
+#     its brief ..."), and so does a state that came back empty.
 # Prints ROWS minus the held ones.
 spl_spawn_place_after_hold() {  # ROWS [MARKED]
-  local id slug prio brief st why early held=() fetched=0
+  local id slug prio brief st why early list held=() fetched=0
+  if ! list="$(jq -r --slurpfile m <(printf '%s' "${2:-[]}") '([.[].ask_id]) as $in
+    | ([.[] | select(.state == "queued" and ._l) | . + {_e: 0}] + [$m[0][] | select(.state == "queued" and ._l and (.ask_id as $i | $in | index($i) | not)) | . + {_e: 1}])[]
+    | "\(.ask_id)\t\(.placement | sub("^[^:]*:"; ""))\t\(.priority // 3)\t\(._e)"' <<<"$1")"; then
+    do_log "WARN hold: jq could not list the rows to judge on their After: line: every row stays queued this tick (SPL-9342)" >&2
+    printf '[]'; return 0
+  fi
   while IFS=$'\t' read -r id slug prio early; do
+    [[ -n "$id" ]] || continue
     spl_spawn_place_brief_r "$slug"; brief="$REPLY"
-    spl_spawn_after_of_r "$brief"; [[ -n "$REPLY" ]] || continue
-    (( fetched )) || { spl_spawn_after_fetch; fetched=1; }
-    spl_spawn_after_li  # here, not once per $(...) below (SPL-7555)
-    st="$(spl_spawn_after_state "$brief")"
+    if [[ ! -r "$brief" ]]; then
+      st=$'held\t'"its brief ${brief:-$slug.md} cannot be read on ${ASKS_BOX:-this box}, so its After: line is unknown"
+    else
+      spl_spawn_after_of_r "$brief"; [[ -n "$REPLY" ]] || continue
+      (( fetched )) || { spl_spawn_after_fetch; fetched=1; }
+      spl_spawn_after_li  # here, not once per $(...) below (SPL-7555)
+      st="$(spl_spawn_after_state "$brief")"
+      [[ -n "$st" ]] || st=$'held\t'"its brief's After: line could not be judged"
+    fi
     if [[ "$st" == held$'\t'* ]]; then
       why="held: ${st#held$'\t'}$(spl_spawn_place_p1_note "$prio")"
       if [[ "$early" == 1 ]]; then
         early="$(spl_spawn_place_wait_why "$id")"
-        [[ -z "$early" || "$early" == "held: waiting on "* ]] || why+="; $early"
+        [[ -z "$early" || "$early" == "held: waiting on "* || "$early" == "held: its brief"* ]] || why+="; $early"
       fi
       spl_spawn_place_wait "$id" "$why"
-      do_log "INFO hold: ask ${id:0:8} ($slug) is ${st#held$'\t'}; it stays queued" >&2
+      [[ "$st" == held$'\t'its* ]] && why="held: " || why="is "
+      do_log "INFO hold: ask ${id:0:8} ($slug) $why${st#held$'\t'}; it stays queued" >&2
       held+=("$id")
     elif [[ "$early" != 1 ]]; then
       do_log "INFO ask ${id:0:8} ($slug): ${st#free$'\t'}: released to the line" >&2
     fi
-  done < <(jq -r --argjson m "${2:-[]}" '([.[].ask_id]) as $in
-    | ([.[] | select(.state == "queued" and ._l) | . + {_e: 0}] + [$m[] | select(.state == "queued" and ._l and (.ask_id as $i | $in | index($i) | not)) | . + {_e: 1}])[]
-    | "\(.ask_id)\t\(.placement | sub("^[^:]*:"; ""))\t\(.priority // 3)\t\(._e)"' <<<"$1")
-  spl_spawn_place_wait_keep held "$(printf '%s\n' "${held[@]}")" "^held: waiting on "
+  done <<<"$list"
+  spl_spawn_place_wait_keep held "$(printf '%s\n' "${held[@]}")" "^held: (waiting on |its brief)"
   jq -c --argjson h "$(spl_spawn_place_json_ids "${held[@]}")" '[.[] | select(.ask_id as $i | $h | index($i) | not)]' <<<"$1"
 }
 
 # 0 = the row PLACEMENT (<vendor>:<slug>) is held by its brief's After: line
-# right now: an intended hold, judged on the last fetched trunk.
+# right now: an intended hold, judged on the last fetched trunk. A brief that
+# is here but cannot be read is held too (SPL-9342).
 spl_spawn_after_held() {  # PLACEMENT
   local brief
   spl_spawn_place_brief_r "${1#*:}"; brief="$REPLY"
+  [[ -z "$brief" || -r "$brief" ]] || return 0
   spl_spawn_after_of_r "$brief"; [[ -n "$REPLY" ]] || return 1
   spl_spawn_after_li
   [[ "$(spl_spawn_after_state "$brief")" == held$'\t'* ]]

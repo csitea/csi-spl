@@ -2,6 +2,9 @@
 # box-stats-cron.sh - post one hardware sample of this box to the hub
 # (do_post_box_stats, rdb 0117) from the box user's crontab, every 5 min.
 # Installed by do_setup_box_stats_cron as ONE line tagged `# csi-spl:box-stats`.
+# Its second line, tagged `# csi-spl:box-stats-dev` (BOX_STATS_CRON_ENV=dev),
+# runs it with LANE_ENV=dev: do_post_box_stats then posts to the dev hub.
+# LANE_ENV unset: the env is lease.conf's.
 # The lane map runs only on spawns and checks, so it is no clock for a
 # history; this line is.
 #
@@ -35,6 +38,11 @@ case "${1:-}" in
   --check-tools) CHECK_TOOLS=1 ;;
   "") ;;
   *) echo "box-stats-cron: unknown argument: $1" >&2; exit 2 ;;
+esac
+
+case "${LANE_ENV:-}" in
+  ""|dev|prd) ;;
+  *) say "FATAL LANE_ENV must be dev or prd (or unset), got: '$LANE_ENV'"; exit 2 ;;
 esac
 
 SELF="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"

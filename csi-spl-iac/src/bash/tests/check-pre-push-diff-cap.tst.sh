@@ -5,8 +5,9 @@
 #   1. planned on every tier, kept by a review run   2. 199, 200 -> PASS, 201
 #   -> FAIL   3. deletions count, a pure rename and the skipped files do not
 #   4. a push cannot raise its own limit; no key or 0 = off   5. a revert
-#   passes, a fake one fails   6. a rebased or stacked reviewed head passes,
-#   one more commit on it fails   7. the waiver, checked against the hub
+#   passes, a fake one fails   6. a rebased head or a train of review branches
+#   that kept the limit (or predate it) passes, one that did not fails
+#   7. the waiver, checked against the hub and the base's diff_cap_waiver_from
 #------------------------------------------------------------------------------
 set -uo pipefail
 unset "${!GIT_@}" "${!PRE_PUSH_@}" 2>/dev/null || true
@@ -26,7 +27,7 @@ want() {  # <case> <PASS|FAIL> <text in the line>
   else echo "FAIL: $1 -- rc=$rc $out"; fails=$((fails + 1)); fi
 }
 git init -q --bare "$ROOT/o"; git init -q -b master "$R"; g remote add origin "$ROOT/o"
-mkdir -p "$R/csi-spl-cnf/csi-spl" "$R/csi-spl-orc"; echo 'env: {prepush: {diff_cap_lines: 200}}' >"$R/$CNF"
+mkdir -p "$R/csi-spl-cnf/csi-spl" "$R/csi-spl-orc"
 put old.sh 300 old; put ctx.sh 9 # below, the stub hub: $HUB/<uuid> = "<from>|<body>"; DOWN=1 = no answer
 cat >"$R/csi-spl-orc/run" <<'SH'
 #!/usr/bin/env bash
@@ -35,7 +36,8 @@ id="$(grep -oE '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' <<<"$SQL")"
 [[ ! -e "$HUB/$id" ]] || echo " DCW|$(cut -d'|' -f1 "$HUB/$id")|$(cut -d'|' -f2- "$HUB/$id" | base64 -w0)"
 SH
 chmod +x "$R/csi-spl-orc/run"; export HUB="$ROOT/hub"; mkdir "$HUB"
-commit seed; g push -q origin master
+commit seed; g branch precap
+printf 'env:\n  prepush:\n    diff_cap_lines: 200\n    diff_cap_waiver_from: HUM-10\n' >"$R/$CNF"; commit cap; g push -q origin master
 
 for t in fast full; do
   p="$(PRE_PUSH_PLAN=1 PRE_PUSH_TIER=$t PRE_PUSH_TREE="$R" do_check_pre_push 2>/dev/null)"
@@ -59,24 +61,45 @@ done
 fresh; put big.sh 400; commit big; g push -q origin work:master; big="$(g rev-parse HEAD)"
 g revert --no-edit HEAD >/dev/null; want "5 a revert" PASS "400 changed"
 fresh; g rm -q old.sh; g commit -qm 'Revert "big"' -m "This reverts commit $big."; want "5 a fake revert" FAIL "300 changed"
+fresh; { seq -f 'l %g' 250; seq -f 'other %g' 150; } >"$R/big.sh"; g commit -qam 'Revert "big"' -m "This reverts commit $big."; want "5 a rewrite named a revert" FAIL "300 changed"
 
-fresh; put one.sh 250; sed -i 's/l 5/mine/' "$R/ctx.sh"; commit one; want "6 not on a review branch" FAIL "252 changed"
+g checkout -q -B work precap; put one.sh 250; sed -i 's/l 5/mine/' "$R/ctx.sh"; commit one; want "6 not on a review branch" FAIL "252 changed"
 g push -q origin work:review/one; one="$(g rev-parse HEAD)"
 fresh; put two.sh 150; commit two; g push -q origin work:review/two; two="$(g rev-parse HEAD)"
 fresh; sed -i 's/l 7/theirs/' "$R/ctx.sh"; commit trunk; g push -q origin work:master
-g cherry-pick "$one" >/dev/null; want "6 a rebased reviewed head" PASS "252 changed"
+g cherry-pick "$one" >/dev/null; want "6 a rebased reviewed head from before the cap" PASS "252 changed"
 g cherry-pick "$two" >/dev/null; want "6 a train of two" PASS "402 changed"
 put more.sh 1; commit more; want "6 one more commit" FAIL "403 changed"
+
+# each branch below is pushed with no gate, as one that skipped the part
+fresh; put three.sh 250; commit three; g push -q origin work:review/three
+want "6 a branch over the limit that skipped the part" FAIL "250 changed"
+g commit -q --amend -m "feat(iac, SPL-77): three"; want "6 its lander" FAIL "250 changed"
+fresh; put four.sh 150; commit four; g push -q origin work:review/four; put five.sh 150; commit five; g push -q origin work:review/five
+want "6 a second job stacked on the first" FAIL "300 changed"
+fresh; put six.sh 150; commit six; g push -q origin work:review/six; six="$(g rev-parse HEAD)"
+fresh; g cherry-pick "$two" "$six" >/dev/null; want "6 two jobs, each within the limit" PASS "300 changed"
 
 fresh; put w.sh 201; commit "feat(iac, SPL-77): w"
 id=11111111-2222-4333-8444-55555555555
 hub() { echo "$2" >"$HUB/$id$1"; }
 hub 1 "HUM-10|Yes, no split: diff cap waived for SPL-77"; hub 2 "c-001|diff cap waived for SPL-77"
 hub 3 "HUM-10|diff cap waived for SPL-778"; hub 4 "HUM-10|do not lift the diff cap for SPL-77"
+hub 5 "HUM-24|diff cap waived for SPL-77"; hub 6 "HUM-101|diff cap waived for SPL-77"
 w() { PRE_PUSH_DIFF_CAP_WAIVER="$id$1" want "7 $2" "$3" "$4"; }
 w 1 "the owner's waiver" PASS "owner waiver 11111111"; w 9 "an unknown message" FAIL "not on the prd hub"
-w 2 "an agent's message" FAIL "not from an owner"; w 3 "another issue's waiver" FAIL "does not say"; w 4 "an owner's no" FAIL "does not say"
+w 2 "an agent's message" FAIL "not from the owner"; w 5 "another human" FAIL "not from the owner"; w 6 "a longer id" FAIL "not from the owner"
+w 3 "another issue's waiver" FAIL "does not say"; w 4 "an owner's no" FAIL "does not say"
 w "" "no full uuid" FAIL "not a full message uuid"; DOWN=1 w 1 "the hub is down" FAIL "hub read failed"
 g commit -q --amend -m "feat(iac, SPL-77): w" -m "Diff-cap-waiver: ${id}1"; want "7 the trailer" PASS "owner waiver"
+g push -q origin work:review/w; w="$(g rev-parse HEAD)"
+fresh; g cherry-pick "$w" "$two" >/dev/null; want "7 a train with a waived branch" PASS "351 changed"
+fresh; sed -i 's/HUM-10/HUM-24/' "$R/$CNF"; put w.sh 201; commit "feat(iac, SPL-77): own waiver"
+w 5 "its own waiver_from" FAIL "not from the owner (HUM-10)"; w 1 "the base's waiver_from" PASS "owner waiver"
+for v in "" null x HUM-; do
+  g checkout -q -B off origin/master; sed -i "s/_from: .*/_from: $v/" "$R/$CNF"; [[ -n "$v" ]] || sed -i /_from:/d "$R/$CNF"
+  g commit -qam "from $v"; g branch -f offb; put w.sh 201; commit "feat(iac, SPL-77): w"
+  PRE_PUSH_BASE=offb w 1 "waiver_from '$v'" FAIL "no valid env.prepush.diff_cap_waiver_from"
+done
 
 echo "check-pre-push-diff-cap: $fails failure(s)"; ((fails == 0))

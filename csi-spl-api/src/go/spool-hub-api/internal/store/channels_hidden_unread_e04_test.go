@@ -180,12 +180,27 @@ func leftPad(n int) string {
 // probes (n=12). The planted primary-key rejoin (perf E04, fc89bc720): 34 000
 // probes, 155 216..159 214 buffers (n=2). The budget is ~1.7x the loaded
 // maximum and under 0.4x the plant.
+//
+// The probe ceiling is one per archived card plus one per channel
+// (hiddenUnreadProbeCeiling). The extra per channel is the um gate, not a
+// line: its "has a hidden line" check reads the channel's first line off
+// messages_channel_stats and, when that line is not itself archived, runs
+// hiddenLineSQL's EXISTS, whose z.msg_id = u.task_id arm probes
+// messages_pkey once (SPL-9406: 2 001 probes on CI run 51549358953, a
+// messages_pkey node with 1 loop under InitPlan um). Which line comes first
+// among equal (tenant_id, channel) keys follows heap order, so it depends
+// on where the seed's rows landed next to other tests' freed pages: the
+// card first, 0 loops; a reply first, 1. Every line of this fixture is
+// hidden, so the gate stops at the first line of the first channel; its
+// probes are bounded by channels, never by lines. A rejoin of the hidden
+// lines costs one probe per line, 32 000 here: 4 000 times that margin.
 const (
 	hiddenUnreadTopics        = 2000
 	hiddenUnreadLinesPerTopic = 16
 	hiddenUnreadChannels      = 8
 	hiddenUnreadOtherShare    = 2
 	hiddenUnreadBufferBudget  = 60000
+	hiddenUnreadProbeCeiling  = hiddenUnreadTopics + hiddenUnreadChannels
 )
 
 // TestHiddenUnreadBufferBudget (Postgres): building the archived set and
@@ -233,10 +248,12 @@ func TestHiddenUnreadBufferBudget(t *testing.T) {
 		}
 	}
 	t.Logf("PERF hidden unread: topics=%d lines=%d shared buffers=%d pkey probes=%d exec=%.2f ms indexes=%v", hiddenUnreadTopics, n, buffers, probes, ms, indexes)
-	// One probe per archived card is the card itself (the msg_id branch); one
-	// per hidden line is the rejoin E04 removed.
-	if probes > hiddenUnreadTopics {
-		t.Fatalf("plan probes messages_pkey %d times for %d archived cards; the archived pass must carry the line", probes, hiddenUnreadTopics)
+	// One probe per archived card is the card itself (the msg_id branch), at
+	// most one per channel is the um gate; one per hidden line is the rejoin
+	// E04 removed.
+	if probes > hiddenUnreadProbeCeiling {
+		t.Fatalf("plan probes messages_pkey %d times for %d archived cards in %d channels (ceiling %d); the archived pass must carry the line",
+			probes, hiddenUnreadTopics, hiddenUnreadChannels, hiddenUnreadProbeCeiling)
 	}
 	if buffers > hiddenUnreadBufferBudget {
 		t.Fatalf("hidden unread touched %d shared buffers, budget %d", buffers, hiddenUnreadBufferBudget)

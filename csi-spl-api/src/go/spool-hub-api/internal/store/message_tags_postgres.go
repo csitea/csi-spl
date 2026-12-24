@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -12,16 +13,29 @@ import (
 // Postgres side of message_tags.go (rdb 0423, spec 212 3.2). A write is one
 // transaction in the workspace's scope, in spec 196 2.3's order: the
 // message's message_tag_stamps row first (the upsert holds it until the
-// commit, so two writes on one message queue and the cap of 10 holds; its
-// foreign key makes a missing message ErrNotFound), then the tag row
+// commit, so two writes on one message queue and the cap of 10 holds; a
+// missing message is ErrNotFound), then the tag row
 // (topicTagHoldTx, FOR KEY SHARE), then the link. A remove prunes the tag
 // FOR UPDATE (pruneTopicTagsTx). The lock row is never a topic's
 // (topic_tag_stamps), so a card whose msg_id is its task_id locks the two
 // sets apart.
 
-// messageTagLock upserts the message's stamp row: the per-message lock.
-const messageTagLock = `INSERT INTO message_tag_stamps (tenant_id, msg_id, updated_at) VALUES ($1, $2::uuid, $3)
+// messageTagLock upserts the message's stamp row: the per-message lock. It
+// takes the message FOR KEY SHARE before the stamp. The foreign key takes the
+// same lock only after the insert, and an edit, which holds its message FOR
+// UPDATE and then asks for the stamp, would wait for it in a circle.
+const messageTagLock = `INSERT INTO message_tag_stamps (tenant_id, msg_id, updated_at)
+	SELECT tenant_id, msg_id, $3 FROM messages WHERE tenant_id = $1 AND msg_id = $2::uuid FOR KEY SHARE
 	ON CONFLICT (tenant_id, msg_id) DO UPDATE SET updated_at = EXCLUDED.updated_at`
+
+// messageTagLockTx takes the message's lock; ErrNotFound when it is gone.
+func messageTagLockTx(ctx context.Context, tx pgx.Tx, tenant, msgID string, at time.Time) error {
+	tag, err := tx.Exec(ctx, messageTagLock, tenant, msgID, at.UTC())
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return err
+}
 
 // messageTagsSQL reads the messages' tags ($2), kind message, by msg_id
 // then slug ("C" order, Go's byte order, so both drivers list them alike).
@@ -38,7 +52,7 @@ func (s *Postgres) AddMessageTag(ctx context.Context, w MessageTagWrite) (Messag
 	}
 	ch := MessageTagChange{MsgID: w.MsgID, Slug: slug}
 	err = s.inTenant(ctx, w.Tenant, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, messageTagLock, w.Tenant, w.MsgID, w.At.UTC()); err != nil {
+		if err := messageTagLockTx(ctx, tx, w.Tenant, w.MsgID, w.At); err != nil {
 			return err
 		}
 		tagID, err := topicTagHoldTx(ctx, tx, w.Tenant, slug, w.By, w.At)
@@ -85,7 +99,7 @@ func (s *Postgres) RemoveMessageTag(ctx context.Context, w MessageTagWrite) (Mes
 	}
 	ch := MessageTagChange{MsgID: w.MsgID, Slug: slug}
 	err = s.inTenant(ctx, w.Tenant, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, messageTagLock, w.Tenant, w.MsgID, w.At.UTC()); err != nil {
+		if err := messageTagLockTx(ctx, tx, w.Tenant, w.MsgID, w.At); err != nil {
 			return err
 		}
 		if ch.Changed, err = messageTagUnlinkTx(ctx, tx, w, slug); err != nil {

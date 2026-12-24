@@ -17,7 +17,8 @@ import (
 // neither waits for the other in a circle:
 //
 //  1. the messages (a delete also the month's counter, lockDoomedMessagesTx;
-//     an edit its channel copies too, before any issue);
+//     an edit its channel copies too, before any issue; a manual tag its
+//     message FOR KEY SHARE, messageTagLock);
 //  2. the issues, by number: FOR KEY SHARE here, FOR UPDATE in a delete
 //     (lockIssueTreeTx, issueFollowLock). A plain UPDATE of deleted_at takes
 //     FOR NO KEY UPDATE, which does not wait for KEY SHARE, so every delete
@@ -128,7 +129,7 @@ func syncIssueTagsTx(ctx context.Context, tx pgx.Tx, tenant, msgID, body, by str
 	if err != nil || len(cur)+len(wanted) == 0 {
 		return err
 	}
-	if _, err := tx.Exec(ctx, messageTagLock, tenant, msgID, at.UTC()); err != nil {
+	if err := messageTagLockTx(ctx, tx, tenant, msgID, at); err != nil {
 		return err
 	}
 	if cur, err = messageTagsTx(ctx, tx, tenant, msgID); err != nil { // read again under the lock

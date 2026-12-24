@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -509,6 +510,65 @@ func TestMessageIssueTagRaceCap(t *testing.T) {
 	ends(t, "edit", done)
 	if got := msgTagsOf(t, pg, f.a, msg); len(got) != TopicTagsMax || got[len(got)-1] != manual("m-last") {
 		t.Errorf("tags %v, want the %d manual ones", got, TopicTagsMax)
+	}
+}
+
+// TestMessageIssueTagRaceFirstManual: a manual add on a message with no stamp
+// row yet starts while an edit that names an issue holds the message: the add
+// waits with nothing in hand, and both tags land.
+// RED CONTROL: messageTagLock with a plain VALUES insert: the add holds the
+// new stamp row and its foreign key waits for the message; the edit waits for
+// the stamp (40P01).
+func TestMessageIssueTagRaceFirstManual(t *testing.T) {
+	pg, ctx := rlsStore(t), context.Background()
+	f := newIssueTagFixture(t, pg)
+	msg, tx := f.post(t, f.a, "none"), f.hold(t)
+	tx.exec(t, `SELECT 1 FROM messages WHERE tenant_id = $1 AND msg_id = $2 FOR UPDATE`, f.a, msg)
+	done := call(func() error {
+		_, err := pg.AddMessageTag(ctx, MessageTagWrite{Tenant: f.a, MsgID: msg, Raw: "by-hand", By: "HUM-1", At: f.at})
+		return err
+	})
+	if !f.waitBlocked(t, blockedBy, tx, done) {
+		t.Error("the add did not wait for the edit")
+	}
+	if _, err := applyEditTx(ctx, tx, f.a, msg, testEdit(f, "SPL-1")); err != nil {
+		t.Fatalf("edit: %v", err)
+	}
+	tx.commit(t)
+	ends(t, "manual add", done)
+	tagsAre(t, "both", msgTagsOf(t, pg, f.a, msg), manual("by-hand"), auto("spl-1"))
+}
+
+// TestMessageIssueTagRaceEditAndManual: edits that swap the automatic tags of
+// a message race manual adds on it: no call fails but on the cap, and the cap
+// of 10 holds.
+// RED CONTROL: planIssueTags without n < TopicTagsMax: the edits fail on the
+// cap.
+func TestMessageIssueTagRaceEditAndManual(t *testing.T) {
+	pg, ctx := rlsStore(t), context.Background()
+	f := newIssueTagFixture(t, pg)
+	msg := f.post(t, f.a, "none")
+	var wg sync.WaitGroup
+	for i := range 12 {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			body := []string{"SPL-1 SPL-2", "SPL-3 SPL-1", "SPL-2"}[i%3]
+			if _, err := pg.ApplyEdit(ctx, f.a, msg, testEdit(f, body)); err != nil {
+				t.Errorf("edit %d: %v", i, err)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			w := MessageTagWrite{Tenant: f.a, MsgID: msg, Raw: fmt.Sprintf("m-%02d", i), By: "HUM-1", At: f.at}
+			if _, err := pg.AddMessageTag(ctx, w); err != nil && err != ErrTooManyTopicTags { //nolint:errorlint
+				t.Errorf("manual %d: %v", i, err)
+			}
+		}()
+	}
+	wg.Wait()
+	if n := len(msgTagsOf(t, pg, f.a, msg)); n > TopicTagsMax {
+		t.Errorf("%d tags, over the cap of %d", n, TopicTagsMax)
 	}
 }
 

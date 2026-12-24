@@ -4,8 +4,11 @@
 # @description once (spec 157 Rule 1, row B4, SPL-4101; owner HUM-10, t1
 # @description 99ffa592 msg a99676b7: "What could be automated to be done
 # @description without any intelligence?"). On the machine that holds the
-# @description dispatch lease it reads the holder's spool ($SPOOL_ROOT/<holder>
-# @description /{inbox,archive}, newer than REVIEW_GO_MAX_AGE minutes) for
+# @description dispatch lease it reads the spool of every dispatch seat of the
+# @description box ($SPOOL_ROOT/<seat>/{inbox,archive}, newer than
+# @description REVIEW_GO_MAX_AGE minutes; the holder, LEASE_MASTER,
+# @description LEASE_FAILOVER and role seats 2 and 3, _spl_review_go_vseats:
+# @description the lease moves between them, SPL-9349; only the holder sends) for
 # @description result / note messages holding an R7 line (`review: <id>@<box>
 # @description <vendor> PASS|FAIL <sha> ran: ... | read: ... | log: ...`) sent
 # @description by that reviewer, and checks each one, in this order (exit code
@@ -75,7 +78,7 @@
 # @description       not a `cmd` -> result measurement in a section whose
 # @description       heading says `verbatim`, SPL-5696),
 # @description       or it carries `Owner-go: <msg id>` and a message with
-# @description       that id from HUM-<n> is in the holder's spool or desk
+# @description       that id from HUM-<n> is in a dispatch seat's spool or desk
 # @description       spools
 # @description   [6] the reviewer's log is on this box (do_spl_review_line_check
 # @description       exit 2: never fetched), [8] and that check passes: every
@@ -117,7 +120,7 @@
 # @description       (the holder told once) and the GO waits for the last
 # @description       seat's PASS; a seat retired (every identity record
 # @description       titled <slug> is in agents/retired/, none live) that
-# @description       sent the holder no review line for the sha waits for
+# @description       sent no dispatch seat a review line for the sha waits for
 # @description       nothing (it was re-placed, SPL-4316); a seat with no
 # @description       identity record and no lane branch whose spawn asks on
 # @description       the hub (placement <vendor>:[hand-<box>-]<slug>, every
@@ -127,7 +130,7 @@
 # @description       two-seat review (the reviewer's brief has a
 # @description       `Review-Half: CODE|TESTS` line, do_spl_review_split,
 # @description       SPL-8408) no other reviewer's newest R7 line for the
-# @description       sha in the holder's spool is a FAIL: a FAIL from either
+# @description       sha in a dispatch seat's spool is a FAIL: a FAIL from either
 # @description       seat sends it back, so this PASS is logged as a WAIT
 # @description       naming that FAIL (its seat's later PASS on the sha
 # @description       still sends the GO), and while no verified PASS of the
@@ -290,6 +293,7 @@
 do_spl_review_go() {
   do_require_bin python3 || return 1
   local max="${REVIEW_GO_MAX_AGE:-60}" dry="${DRY_RUN:-1}" holder log rows n=0 mid task from mts line rc
+  local -a dirs
   [[ "$max" =~ ^[1-9][0-9]*$ ]] || { do_log "FATAL REVIEW_GO_MAX_AGE must be minutes (a positive integer), got: '$max'"; return 1; }
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1"; return 1; }
   [[ "${REVIEW_GO_REMOTE_VERIFY:-1}" =~ ^[01]$ ]] || { do_log "FATAL REVIEW_GO_REMOTE_VERIFY must be 0 or 1"; return 1; }
@@ -322,7 +326,9 @@ do_spl_review_go() {
     (( rc == 11 )) && return 0
     return "$rc"
   fi
-  rows="$(_spl_review_go_scan "$max" "$SPOOL_ROOT/$holder")" || { do_log "WARN could not read $SPOOL_ROOT/$holder"; return 1; }
+  mapfile -t dirs < <(_spl_review_go_vseats "$holder")
+  dirs=("${dirs[@]/#/$SPOOL_ROOT/}")
+  rows="$(_spl_review_go_scan "$max" "${dirs[@]}")" || { do_log "WARN could not read ${dirs[*]}"; return 1; }
   VN_FILE="$(mktemp)" || return 1
   while IFS=$'\t' read -r mid task from mts line; do
     [[ -n "$mid" ]] || continue
@@ -397,6 +403,13 @@ _spl_review_go_landed_tip() {
 # for the author and the sha, whatever its msg_id (b48-01).
 _spl_review_go_seen_pass() {
   grep -qE "^PASS [^ ]+ [^ ]+ [^ ]+ $1 [^ ]+ $2$" "$3" 2>/dev/null
+}
+
+# _spl_review_go_pass_author <reviewer> <sha> <log>: the author of the PASS row
+# of this reviewer and sha, else rc 1: another copy of that verdict (one to
+# each dispatch seat, SPL-9349) has its GO, whatever its msg_id.
+_spl_review_go_pass_author() {
+  awk -v r="$1" -v s="$2" '$1 == "PASS" && $6 == r && $7 == s { print $5; f = 1; exit } END { exit !f }' "$3" 2>/dev/null
 }
 
 # _spl_review_go_dedup <msg> <log> <dry> <author> <sha>: a duplicate PASS, no
@@ -476,25 +489,25 @@ _spl_review_go_read_fail() {
   grep -qiE '\b(judgment|judgement|verdict|overall|review)\b[^a-z0-9]{0,3}fail(ed)?\b|\bfail(ed)?\b[^a-z0-9]{0,3}w[0-9]+\b' <<<"$r"
 }
 
-# _spl_review_go_scan <max minutes> <spool dir | message file>: one TSV row per
+# _spl_review_go_scan <max minutes> <message file | spool dir...>: one TSV row per
 # result message, or one of a kind that routes as a note (SPOOL_NOTE_KINDS,
 # spec 033 K.3), whose body holds a `review: ` line sent by the
 # reviewer it names, or a `docs-only: ` (SPL-6924) or `revert: ` (SPL-8186)
 # line sent by the author it names: msg_id task_id from ts line (ts: the message's own, `-` when
-# it is no UTC stamp; the review-verified wait reads it), oldest first. A spool dir is
-# read in inbox/ and archive/, by the delivery time its file names open with;
-# REVIEW_GO_NOW pins the clock (tests).
+# it is no UTC stamp; the review-verified wait reads it), oldest first, a
+# message that lies in two spool dirs once. A spool dir is read in inbox/ and
+# archive/, by the delivery time its file names open with; REVIEW_GO_NOW pins
+# the clock (tests).
 _spl_review_go_scan() {
   { [[ -n "${SPOOL_NOTE_KINDS:-}" ]] && declare -F spool_kind_in >/dev/null; } || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh"
-  python3 - "$1" "$2" "${REVIEW_GO_NOW:-}" "result|$SPOOL_NOTE_KINDS" <<'EOF_PY'
+  python3 - "$1" "${REVIEW_GO_NOW:-}" "result|$SPOOL_NOTE_KINDS" "${@:2}" <<'EOF_PY'
 import datetime as dt, json, os, re, sys
-mins, src, now = int(sys.argv[1]), sys.argv[2], sys.argv[3]
-kinds = set(sys.argv[4].split("|"))
+mins, now, srcs = int(sys.argv[1]), sys.argv[2], sys.argv[4:]
+kinds = set(sys.argv[3].split("|"))
 now = dt.datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ") if now else dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
 cut = (now - dt.timedelta(minutes=mins)).strftime("%Y%m%dT%H%M%SZ")
-files = [src] if os.path.isfile(src) else []
-for sub in ("inbox", "archive") if not files else ():
-    d = os.path.join(src, sub)
+files = [f for f in srcs if os.path.isfile(f)]
+for d in [os.path.join(src, sub) for src in srcs for sub in ("inbox", "archive")] if not files else ():
     try:
         files += [os.path.join(d, n) for n in os.listdir(d) if n.endswith(".json") and n[:16] >= cut]
     except OSError:
@@ -1014,13 +1027,15 @@ _spl_review_go_is_seat() {
 
 # _spl_review_go_pair_fail <holder> <reviewer> <its brief> <sha>: in a
 # two-seat review (SPL-8408: the brief has a `Review-Half: CODE|TESTS` line)
-# the OTHER reviewers whose newest R7 line for <sha> in the holder's spool
-# (inbox/, archive/; sent by the reviewer it names, as _spl_review_go_scan
-# reads it) is a FAIL, as <id>@<box>, space-separated. Nothing for a one-seat
+# the OTHER reviewers whose newest R7 line for <sha> in any dispatch seat's
+# spool (_spl_review_go_vseats; inbox/, archive/, any age; sent by the
+# reviewer it names, as _spl_review_go_scan reads it) is a FAIL, as <id>@<box>, space-separated. Nothing for a one-seat
 # review, an unreadable brief (a seat of another box) or no such FAIL.
 _spl_review_go_pair_fail() {
+  local s; local -a dirs=()
   [[ -n "$3" && -r "$3" ]] && grep -qE '^Review-Half: *(CODE|TESTS)\b' "$3" || return 0
-  find "$SPOOL_ROOT/$1/inbox" "$SPOOL_ROOT/$1/archive" -maxdepth 1 -name '*.json' -print0 2>/dev/null |
+  while IFS= read -r s; do dirs+=("$SPOOL_ROOT/$s/inbox" "$SPOOL_ROOT/$s/archive"); done < <(_spl_review_go_vseats "$1")
+  find "${dirs[@]}" -maxdepth 1 -name '*.json' -print0 2>/dev/null |
     xargs -0 -r grep -lF -- "$4" 2>/dev/null |
     python3 -c '
 import json, re, sys
@@ -1127,7 +1142,8 @@ _spl_review_go_pin_lib() {
 # when the seat placed under <slug> is gone: every identity record titled
 # <slug> is a retired one (agents/retired/<id>.<spawned>.json, written by
 # agent-id-retire.sh), none is live (agents/<id>.json), and none of those ids
-# sent the holder (inbox/, archive/) a review line for <sha>. A seat not yet
+# sent a dispatch seat (_spl_review_go_vseats; inbox/, archive/) a review line
+# for <sha>. A seat not yet
 # spawned (no record), live, or whose PASS or FAIL is in the spool: rc 1;
 # a seat with no record and no lane branch is gone only when it was never
 # placed (_spl_review_go_never_placed, `unplaced: ...` on stdout, SPL-8024).
@@ -1141,9 +1157,9 @@ _spl_review_go_gone() {
   local gd rc
   gd="$(git -C "$(_spl_review_go_repo)" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
   _spl_review_go_pin_lib && spl_spawn_place_boxes_load
-  python3 - "$SPOOL_ROOT" "$1" "$2" "$3" "$gd" "${SPL_SPAWN_PLACE_BOXES[*]}" <<'EOF_PY'
+  python3 - "$SPOOL_ROOT" "$1" "$2" "$(_spl_review_go_vseats "$3")" "$gd" "${SPL_SPAWN_PLACE_BOXES[*]}" <<'EOF_PY'
 import calendar, glob, json, os, re, sys, time
-root, slug, sha, holder, gd = sys.argv[1:6]
+root, slug, sha, seats, gd = sys.argv[1:6]
 boxes = sys.argv[6].split()
 ID = r"[acgmq]-[0-9]{3,}"
 def recs(pat):
@@ -1197,8 +1213,8 @@ gone = ids(os.path.join("retired", "*.json")) | {r["id"] for f, r in recs(os.pat
 if not gone:
     sys.exit(1 if br else 2)
 line = re.compile(r"review: (?:%s)@\S+ [a-z]+ [A-Z]+ %s" % ("|".join(map(re.escape, sorted(gone))), sha))
-for sub in ("inbox", "archive"):
-    for f in glob.glob(os.path.join(root, holder, sub, "*.json")):
+for d in [os.path.join(root, s, sub) for s in seats.split() for sub in ("inbox", "archive")]:
+    for f in glob.glob(os.path.join(d, "*.json")):
         try:
             with open(f) as fh:
                 txt = fh.read()
@@ -1647,8 +1663,9 @@ for l in sys.stdin.read().split("\n"):
 
 # _spl_review_go_owner_go <author brief> <holder>: 0 when the brief's
 # instruction text (_spl_review_go_instr) names no owner-go keyword, or its
-# `Owner-go: <msg id>` names a message from HUM-<n> found in the holder's
-# spool or its desk spools; 1 (the why on stdout) otherwise. A bare `apply`,
+# `Owner-go: <msg id>` names a message from HUM-<n> found in a dispatch
+# seat's spool (_spl_review_go_vseats) or its desk spools; 1 (the why on
+# stdout) otherwise. A bare `apply`,
 # `IAM` or `billing` counts only when it is no part of a longer name
 # (SPL-5798): no letter, digit or `_` next to it, and no `-`, `.` or `/` that
 # joins it to one (`apply-gh-runner-cpu-budget`, `IAM_ROLE`, `` `x/billing` ``);
@@ -1670,10 +1687,10 @@ _spl_review_go_owner_go() {
   id="$(sed -n 's/^Owner-go:[[:space:]]*\([0-9a-f-]\{8,36\}\)[[:space:]]*$/\1/p' "$1")"
   id="${id%%$'\n'*}"
   [[ -n "$id" ]] || { echo "the author brief names owner-go keyword '$kw' and has no Owner-go: line"; return 1; }
-  python3 - "$id" "$SPOOL_ROOT/$2" "${SPL_STATE_DIR:-/nonexistent}/desk" "$2" <<'EOF_PY' && return 0
+  python3 - "$id" "$SPOOL_ROOT" "${SPL_STATE_DIR:-/nonexistent}/desk" "$(_spl_review_go_vseats "$2")" <<'EOF_PY' && return 0
 import glob, json, os, re, sys
-mid, spool, desk, holder = sys.argv[1:5]
-dirs = [spool] + glob.glob(os.path.join(desk, "*", "*", "spool", holder))
+mid, root, desk, seats = sys.argv[1:5]
+dirs = [d for s in seats.split() for d in [os.path.join(root, s)] + glob.glob(os.path.join(desk, "*", "*", "spool", s))]
 for d in dirs:
     for f in glob.glob(os.path.join(d, "*", "*%s*.json" % mid[:8])):
         try:
@@ -1887,8 +1904,9 @@ EOF_PY
   IFS=$'\037' read -r VN_FROM VN_LINE VN_HASH VN_AUTHOR VN_BRANCH VN_BRIEF <<<"$out"
 }
 
-# _spl_review_go_vseats <holder>: the spool ids whose inbox / archive may hold
-# a review-verified note (SPL-8919): the holder, LEASE_MASTER and
+# _spl_review_go_vseats <holder>: the dispatch seats of this box, the spool ids
+# whose inbox / archive may hold a review line (SPL-9349), a review-verified
+# note (SPL-8919) or an owner go: the holder, LEASE_MASTER and
 # LEASE_FAILOVER (env or lease.conf), and every role seat 2 or 3 of any vendor
 # with a spool dir here (a seat switched vendor in place, SPL-2544); one per
 # line, each once, the holder first. Never another agent's spool.
@@ -1924,6 +1942,7 @@ _spl_review_go_one() {
   why="$(_spl_review_go_open_w "$line")" &&
     { _spl_review_go_hold "$@" 13 "PASS from $rid@$rbox for ${sha:0:12} names open blocking finding(s) in read: ($why), not marked closed or folded"; return 13; }
   _spl_review_go_placed "$rid" "$mbox" "$sha" "$task" "$here" || {
+    author="$(_spl_review_go_pass_author "$rid" "$sha" "$log")" && { _spl_review_go_dedup "$mid" "$log" "$dry" "$author" "$sha"; return 11; }
     _spl_review_go_xbox 3 "$mbox" "$why" "$@" || return $?
     author="${VN_AUTHOR%@*}" abox="${VN_AUTHOR#*@}" branch="$VN_BRANCH" rtask="" brief=""
   }

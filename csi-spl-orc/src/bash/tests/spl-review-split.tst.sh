@@ -45,6 +45,11 @@
 #    12. RED CONTROL (SPL-8942 R7 W1) REVIEW_SPLIT_ASK an ambiguous prefix:
 #        two hub rows match it -> neither one's discussion; the brief's
 #        Discussion: line instead (on e9b01dfe36 the first row's won)
+#    13. RED CONTROL (SPL-9277 R7 W1, W2, N1; red on 765b3c30f3) the texts on
+#        whole test sets: the template looks a run up by head_sha, never with
+#        `gh run list --commit` (gh 2.23 has no such flag); every text keeps
+#        the selected tests/e2e files on the box; the template and the spec
+#        start a run on a hosted runner
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -245,6 +250,27 @@ mapfile -t discs <"$T/calls.disc"
 (( rc == 0 )) && [[ "${discs[*]}" == "enqueue disc= put disc=$D3 enqueue disc=$D3" ]] &&
   pass "12. RED CONTROL: an ask prefix two hub rows match -> neither's discussion, the brief's Discussion: line" ||
   fail "12. ambiguous rc=$rc discs=${discs[*]} out=$(tail -3 "$T/out")"
+
+# --- 13. the texts on whole test sets (SPL-9277 R7 W1, W2, N1) ---------------------------------------
+A13="$PROJ_ROOT/src/bash/run/assets/spl-review-split" SPEC13="$APP_ROOT/csi-spl-doc/specs/206-delivery-throughput/two-reviewer-split.md"
+TPL13="$A13/r7-brief-template.md"
+flat13() { tr -s ' \n' ' ' <"$1"; }
+# shellcheck disable=SC2016 # literal text of the template
+grep -qF "gh api 'repos/{owner}/{repo}/actions/workflows/10_ci-quality.yml/runs?head_sha={{SHA}}'" "$TPL13" &&
+  ! flat13 "$TPL13" | grep -E 'gh run list [^`]*--commit' >/dev/null &&
+  pass "13. RED CONTROL W1: the template finds the run by head_sha, no gh run list --commit" || fail "13. W1: the template's run lookup"
+BOX13="$(flat13 "$TPL13" | sed -n 's/.*Run on the box only\(.*\)A whole module suite.*/\1/p')"
+[[ "$BOX13" == *'`tests/e2e/` file the line check selects'* ]] &&
+  pass "13. RED CONTROL W2: the template keeps the selected e2e files on the box" || fail "13. W2: the template's box part: $BOX13"
+for f13 in "$FEAT/assets/seed-review-split.txt" "$A13/two-seat.md" "$SPEC13"; do
+  flat13 "$f13" | grep -E '[Oo]n the box.*(e2e files? the line check selects|tests/e2e/ file the line check selects)' >/dev/null &&
+    pass "13. W2: ${f13##*/} says the same" || fail "13. W2: ${f13##*/} does not keep the e2e files on the box"
+done
+for f13 in "$TPL13" "$SPEC13"; do
+  n13="$(flat13 "$f13" | grep -oE 'gh workflow run 10_ci-quality\.yml[^`]*`' | grep -cvF -- "-f runner='\"ubuntu-latest\"'")"
+  flat13 "$f13" | grep -F 'gh workflow run 10_ci-quality.yml' >/dev/null && [[ "$n13" == 0 ]] &&
+    pass "13. RED CONTROL N1: ${f13##*/} starts the run on a hosted runner" || fail "13. N1: ${f13##*/}: $n13 start(s) with no runner"
+done
 
 echo "spl-review-split: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

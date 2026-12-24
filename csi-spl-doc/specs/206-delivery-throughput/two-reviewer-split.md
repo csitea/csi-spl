@@ -122,7 +122,10 @@ one-seat review and for the TESTS half.
 2. **From CI**: every whole module suite and the database suite, from a
    finished, green run of `10_ci-quality.yml` on exactly the reviewed sha.
 3. **Who starts it**: the seat, as its first step, when the sha has no run
-   yet: `gh workflow run 10_ci-quality.yml --ref review/<branch>`, with
+   yet (`gh api` with `head_sha=<sha>`: `gh run list` of gh 2.23 has no commit
+   filter): `gh workflow run 10_ci-quality.yml --ref review/<branch>
+   -f runner='"ubuntu-latest"'` (the self-hosted runners take this workflow at
+   master only, so a branch run needs a hosted one), with
    `-f express_base=<merge-base>` unless the change touches `csi-spl-orc`.
    The seat waits for it (`do_ci_wait_sha` with
    `CI_WAIT_EVENTS=workflow_dispatch`) while it runs the change's own tests.
@@ -140,4 +143,5 @@ one-seat review and for the TESTS half.
    a change that touches no test file. A line that cites nothing is checked as
    before.
 
-Tests: `spl-review-line-check.tst.sh` case 27.
+Tests: `spl-review-line-check.tst.sh` case 27; `spl-review-split.tst.sh` case 13
+(the texts).

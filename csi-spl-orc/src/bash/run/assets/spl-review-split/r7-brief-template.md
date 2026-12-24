@@ -15,10 +15,11 @@ FRESH session, read-only. Review `git log -p origin/master..{{SHA}}`.
 
 ## Whole test sets: from CI on the head, not on the box (SPL-9277)
 Run on the box only the tests the change adds or touches, with their red
-control on origin/master. A whole module suite or the database suite is a
-finished, green CI run on exactly {{SHA}} (a CODE half leaves this to its
-TESTS half):
-1. First: `gh run list --workflow 10_ci-quality.yml --commit {{SHA}}`; use a run that is there. None: `git ls-remote origin review/{{BRANCH}}` must still print {{SHA}}; then start one, `gh workflow run 10_ci-quality.yml --ref review/{{BRANCH}} -f express_base=$(git merge-base origin/master {{SHA}})`. When the change touches csi-spl-orc, leave `-f express_base=...` out: with it the orc suite is only a mapped part, which is refused.
+control on origin/master, and on a web UI change every `tests/e2e/` file the
+line check selects (a green e2e job in CI does not stand for them). A whole
+module suite or the database suite is a finished, green CI run on exactly
+{{SHA}}. A CODE half leaves the e2e files and this run to its TESTS half:
+1. First: `gh api 'repos/{owner}/{repo}/actions/workflows/10_ci-quality.yml/runs?head_sha={{SHA}}' --jq '.workflow_runs[] | "\(.id) \(.status) \(.conclusion)"'` (not `gh run list`: in gh 2.23 it has no commit filter); use a run that is there. None: `git ls-remote origin review/{{BRANCH}}` must still print {{SHA}}; then start one, `gh workflow run 10_ci-quality.yml --ref review/{{BRANCH}} -f runner='"ubuntu-latest"' -f express_base=$(git merge-base origin/master {{SHA}})`. When the change touches csi-spl-orc, leave `-f express_base=...` out: with it the orc suite is only a mapped part, which is refused.
 2. Run the change's own tests meanwhile. Wait in the background: `cd csi-spl-orc && SHA={{SHA}} CI_WAIT_EVENTS=workflow_dispatch ./run -a do_ci_wait_sha`.
 3. Cite each set in `ran:` as `CI <run id> job <job id>` (ids: `gh run view <run id> --json jobs`; one shard stands for all). The line check reads the run and refuses another sha and a red, cancelled or unfinished one. A red job is read like a red test: the change's own red is a FAIL.
 

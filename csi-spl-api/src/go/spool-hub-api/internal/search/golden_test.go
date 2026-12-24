@@ -51,6 +51,8 @@ var goldenQueries = []string{
 	"in:archive", "-in:archive x", "x OR in:archive", "(in:archive x)", "in:archive type:user", "in:archive in:contacts",
 	// is:archived / is:archive are in:archive (SPL-7592); an unknown is: value names the closest filter
 	"wf-14 is:archived type:message", "is:archive x", "-is:archived x", "x OR is:archived", "is:archve x", "is:tas",
+	// issue: (1.13, spec 212 5.1)
+	"issue:SPL-7", "-issue:spl-7", "issue:SPL-7 type:msg", "issue:SPL-07", "issue:SPL-7 type:doc",
 	// empty values
 	"from:", `title:""`, "in: x",
 }

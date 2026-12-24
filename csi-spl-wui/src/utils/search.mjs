@@ -52,10 +52,13 @@ function issueOperators() {
   ]
 }
 
-/** tag: (grammar 1.12, spec 196 sections 8 and 9): one workspace tag on any
-    kind: topics, discussions, issues, Qto documents and calendar entries. Its values are the workspace's tags,
-    which the caller passes to completeOperators (the tag store). */
-const TAG_OPERATOR = { op: 'tag:', example: 'tag:billing' }
+/** The operators over the one tag table. tag: (grammar 1.13, spec 196 sections
+    8 and 9, spec 212 5.1): one workspace tag on any kind: messages, topics,
+    discussions, issues, Qto documents and calendar entries. Its values are the
+    workspace's tags, which the caller passes to completeOperators (the tag
+    store). issue: (1.13): one issue's key: the messages that name it, the
+    topics tagged with it and the issue itself. */
+const TAG_OPERATORS = [{ op: 'tag:', example: 'tag:billing' }, { op: 'issue:', example: 'issue:SPL-7' }]
 
 /** The reserved in: / channel: words (#name is a channel): dm, archive (archived topics only, SPL-7280), file-streams, contacts. */
 const IN_VALUES = ['dm', 'archive', 'file-streams', 'contacts']
@@ -78,7 +81,7 @@ export const SEARCH_OPERATORS = [
   { op: 'subject:', example: 'subject:migration' },
   { op: 'name:', example: 'name:ops' },
   ...issueOperators(),
-  TAG_OPERATOR,
+  ...TAG_OPERATORS,
   { op: 'filename:', example: 'filename:"q3 report"' },
   { op: 'ext:', example: 'ext:pdf' },
   { op: 'larger:', example: 'larger:1M' },
@@ -90,7 +93,7 @@ export const SEARCH_OPERATORS = [
  * not list yet: tenant, event and issue (and their aliases) on type: and
  * kind:, kind: and channel: when the document has type: / in:, the reserved
  * in: / channel: words when the document gives them no values, the issue
- * operators status:, priority:, assignee: and label:, and tag:. A catalogue
+ * operators status:, priority:, assignee: and label:, tag: and issue:. A catalogue
  * that already has them is returned unchanged.
  */
 export function ensureSearchOperators(catalogue = SEARCH_OPERATORS) {
@@ -123,7 +126,7 @@ export function ensureSearchOperators(catalogue = SEARCH_OPERATORS) {
     out.push({ op: 'channel:', example: 'channel:#lobby', values: Array.isArray(inn.values) ? inn.values.slice() : IN_VALUES.slice() })
     changed = true
   }
-  for (const extra of [...issueOperators(), TAG_OPERATOR]) {
+  for (const extra of [...issueOperators(), ...TAG_OPERATORS]) {
     if (!has(extra.op)) { out.push({ ...extra }); changed = true }
   }
   return changed ? out : src

@@ -26,8 +26,10 @@ import (
 // and the on-hold issues. 1.11 (spec 196 section 8, SPL-7387): tag:, a
 // workspace tag on any object kind (topics, discussions, issues). 1.12
 // (spec 196 section 9, SPL-7830): tag: on Qto documents and calendar
-// entries too; a tag: query also searches the calendar.
-const Version = "1.12"
+// entries too; a tag: query also searches the calendar. 1.13 (spec 212
+// 5.1, SPL-9441): tag: on messages too; issue:, the messages and topics that
+// carry an issue's key as their tag, and the issue itself.
+const Version = "1.13"
 
 // Limits (search-v1 §1, §2.1).
 const (
@@ -164,6 +166,8 @@ const (
 	OpEpic    = "epic"
 	// 1.9 (spec 196 section 8): tag: is global, one tag list for every kind.
 	OpTag = "tag"
+	// 1.13 (spec 212 5.1): issue: one issue's key, as a tag or as the issue.
+	OpIssue = "issue"
 )
 
 // IssueStatuses and IssuePriorityMax are the issue workflow's closed sets.
@@ -238,7 +242,8 @@ var Operators = []Operator{
 	{Name: OpChanged, Values: "age", Applies: []Type{TypeTopic, TypeIssue}, Example: "changed:7d", Doc: "changed within this long (24h, 7d, 2w): a topic with a message since, an issue changed since; the inverse of idle:"},
 	{Name: OpKey, Values: "issue", Applies: []Type{TypeIssue}, Example: "key:SPL-7", Doc: "exactly this issue, by its key (key:SPL-7 is not SPL-70)"},
 	{Name: OpEpic, Values: "issue", Applies: []Type{TypeIssue}, Example: "epic:SPL-17", Doc: "the issues and subtasks under this level-1 row (an epic or feature), not the row itself (key: finds it)"},
-	{Name: OpTag, Values: "tag", Applies: []Type{TypeTopic, TypeIssue, TypeDoc, TypeCalendar}, Example: "tag:billing", Doc: "a workspace tag (#billing or billing), on any kind: the topics and discussions, the issues, the Qto documents and the calendar entries that carry it"},
+	{Name: OpTag, Values: "tag", Applies: []Type{TypeMessage, TypeTopic, TypeIssue, TypeDoc, TypeCalendar}, Example: "tag:billing", Doc: "a workspace tag (#billing or billing), on any kind: the messages, the topics and discussions, the issues, the Qto documents and the calendar entries that carry it"},
+	{Name: OpIssue, Values: "issue", Applies: []Type{TypeMessage, TypeTopic, TypeIssue}, Example: "issue:SPL-7", Doc: "one issue of this workspace, by its key: the messages that name it, the topics tagged with its key, and the issue itself (issue:SPL-7 is not SPL-70)"},
 }
 
 var opByName = func() map[string]*Operator {
@@ -824,10 +829,11 @@ func typeSet(ts []Type) map[Type]bool {
 // SPL-7188: issue is a default section only for a query with a free-text
 // word, so an operator-only query ("idle:30d") keeps its sections; a tag:
 // term searches issues too (spec 196 section 8: tags are global), and the
-// calendar entries, an opt-in section otherwise (section 9).
+// calendar entries, an opt-in section otherwise (section 9); issue: names
+// one, so it searches issues too (spec 212 5.1).
 func defaultTypes(root *Node) map[Type]bool {
 	cand := typeSet(DefaultTypes)
-	if !hasText(root) && !hasLabelTerm(root) && !hasIsPaused(root) && !hasTag(root) {
+	if !hasText(root) && !hasLabelTerm(root) && !hasIsPaused(root) && !hasTag(root) && !hasOp(root, OpIssue) {
 		delete(cand, TypeIssue)
 	}
 	if hasTag(root) {
@@ -863,10 +869,13 @@ func (q *Query) HasTag() bool { return hasTag(q.Root) }
 
 // hasTag reports a tag: term anywhere (negated too: -tag:wip still asks
 // every kind a tag can be on).
-func hasTag(root *Node) bool {
+func hasTag(root *Node) bool { return hasOp(root, OpTag) }
+
+// hasOp reports a term of the operator op anywhere, negated too.
+func hasOp(root *Node, op string) bool {
 	found := false
 	walk(root, func(n *Node) {
-		found = found || (n.Kind == Leaf && n.Term.Op == OpTag)
+		found = found || (n.Kind == Leaf && n.Term.Op == op)
 	})
 	return found
 }
@@ -874,13 +883,7 @@ func hasTag(root *Node) bool {
 // hasLabelTerm reports a label: term anywhere (negated too): label: reaches
 // issues, topics and messages alike (1.9, spec 187 D19), so a label-only
 // query keeps the issue section it searched before 1.9.
-func hasLabelTerm(root *Node) bool {
-	found := false
-	walk(root, func(n *Node) {
-		found = found || (n.Kind == Leaf && n.Term.Op == OpLabel)
-	})
-	return found
-}
+func hasLabelTerm(root *Node) bool { return hasOp(root, OpLabel) }
 
 // hasText reports a free-text word not under a Not.
 func hasText(root *Node) bool {

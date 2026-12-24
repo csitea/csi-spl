@@ -22,6 +22,9 @@ var (
 	// an issue key, lower-cased: the tenant's prefix (store's issuePrefixRe),
 	// '-', a number
 	issueKeyRe = regexp.MustCompile(`^[a-z][a-z0-9]{0,9}-[0-9]{1,9}$`)
+	// issue: compares the key with a tag, so it takes only the spelling a
+	// message is tagged by (spec 212 4.2): no leading zero.
+	issueTagRe = regexp.MustCompile(`^[a-z][a-z0-9]{0,9}-[1-9][0-9]{0,8}$`)
 )
 
 // Channel aliases, as store.NormalizeChannel (channels-v1 C3).
@@ -93,6 +96,11 @@ func (p *parser) value(term *Term, o *Operator, v string, neg bool) string {
 	case OpKey, OpEpic:
 		if !issueKeyRe.MatchString(lv) {
 			return o.Name + ": must be an issue key like SPL-7"
+		}
+		term.Value = strings.ToUpper(lv)
+	case OpIssue:
+		if !issueTagRe.MatchString(lv) {
+			return "issue: must be an issue key like SPL-7"
 		}
 		term.Value = strings.ToUpper(lv)
 	}

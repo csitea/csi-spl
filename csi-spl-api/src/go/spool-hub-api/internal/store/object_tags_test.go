@@ -295,7 +295,7 @@ func TestTopicReadsNameKindTopic(t *testing.T) {
 	c := &sqlc{tn: "$1"}
 	c.args = []any{tid}
 	if err := pg.asOperator(ctx, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT count(*) FROM (`+c.taggedTasks("planted")+`) x`, c.args...).Scan(&walked)
+		return tx.QueryRow(ctx, `SELECT count(*) FROM (`+c.taggedObjects("planted", TagKindTopic)+`) x`, c.args...).Scan(&walked)
 	}); err != nil {
 		t.Fatal(err)
 	}

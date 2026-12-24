@@ -10,6 +10,9 @@
 //   values   "/search tag:" lists tag:billing and tag:q4-plan
 //   filter   "/search tag:q4" lists tag:q4-plan only
 //   pick     Tab inserts "/search tag:q4-plan "
+//   issue    "/search issue" lists the issue: operator with its example, a pick
+//            inserts it and a key typed after it is offered nothing (spec 212
+//            5.1, SPL-9441)
 //   control  "/search is:" still lists its closed values, no tag slug
 //
 //   BASE_URL=<generated mock bundle> node tests/e2e/omnibox-tag-values.test.mjs
@@ -58,6 +61,12 @@ async function until(read, want, ms = STEP) {
 }
 
 const options = (p) => p.$$eval('[data-test=search-operators] [role=option] code', (els) => els.map((e) => e.textContent.trim()))
+/* the example the issue: row shows, null without one; pick presses that row */
+const issueRow = (p, pick = false) => p.$$eval('[data-test=search-operators] [role=option]', (els, press) => {
+  const row = els.find((e) => e.querySelector('code')?.textContent.trim() === 'issue:')
+  if (row && press) row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+  return row ? (row.querySelector('.op-example')?.textContent.trim() ?? '') : null
+}, pick)
 const value = (p) => p.evaluate((sel) => [...document.querySelectorAll(sel)].find((el) => el.getClientRects().length > 0)?.value ?? null, TA)
 /* empty the shown omnibox, then type `text` into it */
 async function typeIn(p, text) {
@@ -100,6 +109,16 @@ async function run(browser, tag, viewport) {
   await p.keyboard.press('Tab')
   const picked = await until(() => value(p), (v) => v === '/search tag:q4-plan ')
   check(`${tag} pick: Tab inserts the tag`, picked === '/search tag:q4-plan ', { value: picked })
+
+  await typeIn(p, '/search issue')
+  const ops = await until(() => issueRow(p), (o) => o !== null)
+  check(`${tag} issue: "/search issue" lists issue: with its example`, ops === 'issue:SPL-7', { example: ops })
+  await issueRow(p, true)
+  const op = await until(() => value(p), (v) => v === '/search issue:')
+  check(`${tag} issue: a pick inserts the operator`, op === '/search issue:', { value: op })
+  await p.keyboard.type('SPL-7')
+  const key = await until(async () => ({ value: await value(p), offered: await options(p) }), (v) => v.value === '/search issue:SPL-7' && v.offered.length === 0)
+  check(`${tag} issue: a typed key is offered nothing`, key.value === '/search issue:SPL-7' && key.offered.length === 0, key)
 
   await typeIn(p, '/search is:')
   const closed = await until(() => options(p), (o) => o.length > 0)

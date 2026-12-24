@@ -211,7 +211,8 @@ attachment without `bytes`, or a directory) matches neither.
 | `key:` | an issue key, `<PREFIX>-<n>` | issue | exactly that issue, case-insensitive (`key:SPL-7` is not `SPL-70`) (grammar 1.8, spec 187 D23) |
 | `epic:` | an issue key, `<PREFIX>-<n>` | issue | the issues and subtasks whose level-1 row (epic or feature) is that key; never the row itself, which `key:` reaches (grammar 1.8, spec 187 D23) |
 | `label:` | a label id of the workspace's label catalogue (the issue labels) | message, thread, issue | the object carries that label, case-insensitive: an issue its `labels`, a thread or a message a row of `topic_labels` / `message_labels` (rdb 0361). A query whose only operator is `label:` searches issues too (grammar 1.9, spec 187 D19, row S11) |
-| `tag:` | a workspace tag (`#Billing` = `billing`, spec 196 2.3) | thread, issue, doc, calendar | the topics and discussions, the issues, the Qto documents and the calendar entries that carry the tag in the one tag table (rdb 0371, 0383); with no `type:` it searches topics, issues, docs AND the calendar (grammar 1.11, spec 196 section 8; docs and calendar 1.12, section 9). A doc hit is the document itself (its root section), only for a reader who may open it; a calendar hit only for a reader who sees the entry |
+| `tag:` | a workspace tag (`#Billing` = `billing`, spec 196 2.3) | message, thread, issue, doc, calendar | the messages (grammar 1.13, spec 212 5.1: a message's own tags, automatic and manual), the topics and discussions, the issues, the Qto documents and the calendar entries that carry the tag in the one tag table (rdb 0371, 0383); with no `type:` it searches messages, topics, issues, docs AND the calendar (grammar 1.11, spec 196 section 8; docs and calendar 1.12, section 9). A doc hit is the document itself (its root section), only for a reader who may open it; a calendar hit only for a reader who sees the entry |
+| `issue:` | an issue key, `<PREFIX>-<n>`, no leading zero | message, thread, issue | the messages and threads that carry the key as their tag (`spl-7` for `SPL-7`) and the issue with that key, case-insensitive (`issue:SPL-7` is not `SPL-70`). The prefix must be the workspace's own: any other key is a valid term that finds nothing, even when a tag of that spelling was typed by hand. A value that is no key is `400 bad_query`. With no `type:` it searches all three (grammar 1.13, spec 212 5.1) |
 
 Agent-to-agent mail (`is:relay`, mostly the fleet's cross-box relay) is left
 out of the message, thread and file sections unless the query asks for it: a
@@ -241,6 +242,7 @@ ids), which are compared as given. An operator value may be a phrase:
 /search is:relay SPAWN REQUEST                   agent-to-agent mail, which a plain search leaves out
 /search type:topic idle:30d                      threads with no message for 30 days
 /search epic:SPL-17 changed:7d                   the issues under SPL-17 changed this week
+/search issue:SPL-7 deploy                       the messages that name SPL-7 and hold "deploy"
 ```
 
 ## 4. Response `200`

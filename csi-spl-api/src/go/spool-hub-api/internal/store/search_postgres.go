@@ -259,6 +259,8 @@ func (c *sqlc) messageLeaf(t *search.Term) string {
 		return "jsonb_array_length(m.files) > 0"
 	case search.OpLabel:
 		return c.labelled("message_labels", "msg_id", "m.msg_id", t)
+	case search.OpTag, search.OpIssue:
+		return "m.msg_id IN (" + c.tagged(t, TagKindMessage) + ")"
 	}
 	return "false"
 }
@@ -326,8 +328,8 @@ func (c *sqlc) topicLeaf(t *search.Term) string {
 		return c.timeRange("t.last_at", t)
 	case search.OpLabel:
 		return c.labelled("topic_labels", "task_id", "t.task_id::uuid", t)
-	case search.OpTag:
-		return "t.task_id::uuid IN (" + c.taggedTasks(t.Value) + ")"
+	case search.OpTag, search.OpIssue:
+		return "t.task_id::uuid IN (" + c.tagged(t, TagKindTopic) + ")"
 	}
 	return "false"
 }
@@ -338,10 +340,16 @@ func topicPausedOn(tenant string) string {
 	return "tp.tenant_id = " + tenant + " AND tp.task_id = t.task_id::uuid"
 }
 
-// taggedTasks is the topic task ids linked to the tag slug (spec 196
-// section 8), kind 'topic' (rdb 0383).
-func (c *sqlc) taggedTasks(slug string) string {
-	return c.taggedObjects(slug, TagKindTopic)
+// tagged is the ids of kind a tag: or issue: term asks for (spec 196 section
+// 8, spec 212 5.1). issue: is the tag of its key, and only when the key's
+// prefix is the workspace's own: any other key finds nothing.
+func (c *sqlc) tagged(t *search.Term, kind string) string {
+	if t.Op != search.OpIssue {
+		return c.taggedObjects(t.Value, kind)
+	}
+	prefix, _, _ := strings.Cut(t.Value, "-")
+	return c.taggedObjects(strings.ToLower(t.Value), kind) + " AND upper(COALESCE((SELECT ic.prefix FROM issue_counters ic WHERE ic.tenant_id = " +
+		c.tn + "), '" + IssuePrefixDefault + "')) = " + c.arg(prefix)
 }
 
 // taggedObjects is the ids of kind (rdb 0383) linked to the tag slug: one
@@ -351,19 +359,20 @@ func (c *sqlc) taggedObjects(slug, kind string) string {
 		" WHERE ttl.tenant_id = " + c.tn + " AND tt.slug = " + c.arg(slug) + " AND ttl.kind = " + c.arg(kind)
 }
 
-// topicTagScope narrows the live rows to the tagged topics when a top-level
-// conjunct is tag: (spec 196 section 8), so a tag: search aggregates only
-// those topics, not every live message of the workspace. The final WHERE
-// still decides.
-func (c *sqlc) topicTagScope(root *search.Node) string {
+// tagScope narrows the rows to the ids of kind that carry the tag when a
+// top-level conjunct is tag: or issue: (spec 196 section 8, spec 212 5.1), so
+// such a search reads only those messages, or aggregates only those topics,
+// not every live message of the workspace. in is the condition on the ids,
+// their statement at %s. The final WHERE still decides.
+func (c *sqlc) tagScope(root *search.Node, in, kind string) string {
 	kids := []*search.Node{root}
 	if root != nil && root.Kind == search.And {
 		kids = root.Kids
 	}
 	out := ""
 	for _, k := range kids {
-		if k != nil && k.Kind == search.Leaf && k.Term.Op == search.OpTag {
-			out += " AND task_id IN (" + c.taggedTasks(k.Term.Value) + ")"
+		if k != nil && k.Kind == search.Leaf && (k.Term.Op == search.OpTag || k.Term.Op == search.OpIssue) {
+			out += " AND " + fmt.Sprintf(in, c.tagged(k.Term, kind))
 		}
 	}
 	return out
@@ -522,7 +531,9 @@ func searchMessagesSQL(tenant string, q SearchQuery, sig bool, ids []string) (st
 			OR m.channel = ANY(` + pub + `::text[]) OR m.channel = ANY(` + mine + `::text[]))`
 	}
 	where := "(" + c.sigAll("m", q.Q.Root, c.cond(q.Q.Root, c.messageLeaf), search.OpText) + ")" + archivedScopeSQL("m", t, c.arg(q.Lobby), q.Archived) +
-		relayHideSQL(q, "m.")
+		relayHideSQL(q, "m.") +
+		// an array, not IN: with IN the planner still walks every message (measured, SPL-9441)
+		c.tagScope(q.Q.Root, "m.msg_id = ANY(ARRAY(%s))", TagKindMessage)
 	if ids != nil {
 		where += " AND m.msg_id = ANY(" + c.arg(ids) + "::uuid[])"
 	}
@@ -646,7 +657,7 @@ func searchTopicsSQL(tenant string, q SearchQuery, sig bool, ids []string) (stri
 	door += archivedScopeSQL("messages", t, c.arg(q.Lobby), q.Archived) // specs/041
 	door += relayHideSQL(q, "")
 	door += c.topicCandidates(q.Q.Root, t, now, ids)
-	door += c.topicTagScope(q.Q.Root)
+	door += c.tagScope(q.Q.Root, "task_id IN (%s)", TagKindTopic)
 	where := c.cond(q.Q.Root, c.topicLeaf)
 	page := ""
 	if !q.AfterAt.IsZero() {

@@ -290,3 +290,32 @@ func TestScheduledTaskEventsNoProbeWithoutTasks(t *testing.T) {
 		t.Fatalf("after a task write: %d reads, want 4 (one fresh read)", c.n.Load())
 	}
 }
+
+// A new message's tags decide a task's tag: and issue: conditions (spec 212
+// 5.1, SPL-9441): the message that names the issue runs issue:SPL-1 and
+// tag:spl-1, and not -tag:spl-1; another message the other way round.
+// RED CONTROL: taskEventPost without taskEventMsgTags: only -tag:spl-1 runs,
+// for both messages.
+func TestScheduledTaskEventsMessageTags(t *testing.T) {
+	r := newTaskRig(t)
+	note := store.TaskActionSpec{Mention: []string{"HUM-2"}}
+	key := r.fileIssue(t, "fix the build").Key()
+	byIssue := r.eventTask(t, "HUM-1", "message", "message_new", "in:#ops issue:"+key, "notify", note)
+	byTag := r.eventTask(t, "HUM-1", "message", "message_new", "in:#ops tag:"+key, "notify", note)
+	without := r.eventTask(t, "HUM-1", "message", "message_new", "in:#ops -tag:"+key, "notify", note)
+	foreign := r.eventTask(t, "HUM-1", "message", "message_new", "in:#ops issue:CSI-1", "notify", note)
+	r.hookPost(t, "ops", "", "HUM-1", "red again, see "+key)
+	for _, step := range []struct{ named, other int }{{1, 0}, {1, 1}} {
+		if step.other == 1 {
+			r.hookPost(t, "ops", "", "HUM-1", "lunch plans")
+		}
+		for name, c := range map[string]struct {
+			tk   store.ScheduledTask
+			want int
+		}{"issue:": {byIssue, step.named}, "tag:": {byTag, step.named}, "-tag:": {without, step.other}, "foreign": {foreign, 0}} {
+			if runs := r.runsOf(t, c.tk); len(runs) != c.want {
+				t.Errorf("%s: %d runs %v, want %d", name, len(runs), outcomes(runs), c.want)
+			}
+		}
+	}
+}

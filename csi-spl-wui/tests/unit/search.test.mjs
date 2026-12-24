@@ -999,3 +999,21 @@ describe('tag: in the omnibox', () => {
     assert.ok(ensureSearchOperators(older).some((o) => o.op === 'tag:'))
   })
 })
+
+// Spec 212 5.1 (SPL-9441, grammar 1.13): issue:<KEY>. CONTROLS: a typed key
+// is offered nothing (no invented key); an older hub catalogue without issue:
+// gets it added once.
+describe('issue: in the omnibox', () => {
+  it('is offered while its name is typed, with its example', () => {
+    assert.deepEqual(completeOperators('issue').filter((c) => c.insert === 'issue:'), [{ insert: 'issue:', label: 'issue:SPL-7' }])
+    assert.ok(completeOperators('iss').slice(0, OP_PICKER_CAP).some((c) => c.insert === 'issue:'))
+    assert.deepEqual(completeOperators('issue:'), [])
+    assert.deepEqual(completeOperators('issue:SPL-7', SEARCH_OPERATORS, [], ['spl-7']), [])
+  })
+  it('has a help row, and is added to an older catalogue once', () => {
+    assert.equal(operatorHelpRows().find((r) => r.op === 'issue:').example, 'issue:SPL-7')
+    const added = ensureSearchOperators([{ op: 'from:', example: 'from:CLE-07' }])
+    assert.equal(added.filter((o) => o.op === 'issue:').length, 1)
+    assert.equal(ensureSearchOperators(added).filter((o) => o.op === 'issue:').length, 1)
+  })
+})

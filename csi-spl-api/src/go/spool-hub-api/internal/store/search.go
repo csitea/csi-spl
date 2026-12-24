@@ -183,6 +183,7 @@ func (s *Memory) SearchMessages(_ context.Context, tenant string, q SearchQuery)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	live := s.liveLocked(tenant, q.Now)
+	tt, prefix := s.topicTagsLocked(), s.iss.prefixOf(tenant)
 	var out []SearchMsgRow
 	for i := len(live) - 1; i >= 0; i-- { // newest first
 		m := live[i]
@@ -191,6 +192,8 @@ func (s *Memory) SearchMessages(_ context.Context, tenant string, q SearchQuery)
 		}
 		sm := searchMsg(m)
 		sm.Labels = s.objLabelsOfLocked(messageLabelKind, tenant, m.MsgID)
+		sm.Tags = messageTagSlugs(tt.msg.msgTags([2]string{tenant, strings.ToLower(m.MsgID)}))
+		sm.IssueTags = search.OwnIssueTags(sm.Tags, prefix)
 		if !search.MatchMsg(q.Q.Root, sm) {
 			continue
 		}
@@ -273,13 +276,14 @@ func (s *Memory) SearchTopics(_ context.Context, tenant string, q SearchQuery) (
 		msgs[m.TaskID] = append(msgs[m.TaskID], searchMsg(m))
 	}
 	var out []SearchTopicRow
-	tt := s.topicTagsLocked()
+	tt, prefix := s.topicTagsLocked(), s.iss.prefixOf(tenant)
 	for _, id := range order {
 		r := byTask[id]
 		r.Pause = s.topicPauseLocked(tenant, id) // is:paused and the hit's mark (SPL-7627)
 		th := search.Topic{TaskID: id, Parent: r.Parent, Channel: r.Channel, Title: r.Title, LastAt: r.LastAt, Msgs: msgs[id],
 			Labels: s.objLabelsOfLocked(topicLabelKind, tenant, id), Paused: r.Pause.Paused(),
 			Tags: tt.slugs(tenant, id)}
+		th.IssueTags = search.OwnIssueTags(th.Tags, prefix)
 		if !search.MatchTopic(q.Q.Root, th) || !q.older(r.LastAt, r.TaskID) {
 			continue
 		}

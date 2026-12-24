@@ -22,6 +22,8 @@ type Msg struct {
 	ReceivedAt            time.Time
 	Files                 int      // attachments carried
 	Labels                []string // its label_ids (label:, spec 187 D19)
+	Tags                  []string // its tags (tag:, spec 212 5.1)
+	IssueTags             []string // those of Tags with the workspace's own issue prefix (issue:)
 }
 
 // File is one attachment of a stored message.
@@ -41,6 +43,7 @@ type Topic struct {
 	Labels                         []string // its label_ids (label:, spec 187 D19)
 	Paused                         bool     // a topic_pauses row holds it (is:paused, SPL-7627)
 	Tags                           []string // its workspace tags (tag:, spec 196 section 8)
+	IssueTags                      []string // as Msg.IssueTags
 }
 
 // Entity is a robot, user, channel, box, tenant or event.
@@ -124,6 +127,10 @@ func MatchMsg(n *Node, m Msg) bool {
 			return inRange(m.ReceivedAt, t)
 		case OpLabel:
 			return hasLabel(m.Labels, t.Value)
+		case OpTag:
+			return hasSlug(m.Tags, t.Value)
+		case OpIssue:
+			return hasLabel(m.IssueTags, t.Value)
 		}
 		return false
 	})
@@ -213,9 +220,25 @@ func MatchTopic(n *Node, th Topic) bool {
 			return hasLabel(th.Labels, t.Value)
 		case OpTag:
 			return hasSlug(th.Tags, t.Value)
+		case OpIssue:
+			return hasLabel(th.IssueTags, t.Value)
 		}
 		return false
 	})
+}
+
+// OwnIssueTags is the slugs of tags whose prefix is prefix, the workspace's
+// own issue prefix, in any case: what issue: matches. A tag typed by hand
+// with another workspace's prefix (csi-35 where the keys are SPL-<n>) is no
+// issue of this workspace.
+func OwnIssueTags(tags []string, prefix string) []string {
+	var out []string
+	for _, x := range tags {
+		if p, _, ok := strings.Cut(x, "-"); ok && strings.EqualFold(p, prefix) {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 // hasSlug: tag: values and stored tags are both normalised slugs.
@@ -249,7 +272,7 @@ func MatchEntity(n *Node, e Entity) bool {
 			return !e.At.IsZero() && inRange(e.At, t)
 		case OpIdle, OpChanged:
 			return !e.Changed.IsZero() && inRange(e.Changed, t)
-		case OpKey:
+		case OpKey, OpIssue:
 			return e.Key != "" && strings.EqualFold(e.Key, t.Value)
 		case OpEpic:
 			return e.Epic != "" && strings.EqualFold(e.Epic, t.Value)

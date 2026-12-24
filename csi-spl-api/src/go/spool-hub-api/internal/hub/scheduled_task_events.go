@@ -241,12 +241,40 @@ func (s *Server) taskEventPost(ctx context.Context, tenant string, m *msg.Messag
 		sm := search.Msg{MsgID: row.MsgID, TaskID: row.TaskID, Parent: row.ParentTaskID, Channel: row.Channel,
 			Kind: row.Kind, Body: row.Body, FromID: row.FromID, FromBox: row.FromBox, ToID: row.ToID, ToBox: row.ToBox,
 			ReceivedAt: row.ReceivedAt, Files: files}
+		if err := s.taskEventMsgTags(ctx, tenant, &sm); err != nil {
+			s.o.Log.Error().Err(err).Str("tenant", tenant).Str("msg_id", row.MsgID).Msg("scheduled task: message tags")
+			return
+		}
 		s.taskEventFire(ctx, s.taskEventTasks(ctx, ts, tenant, "message"), tenant, "message_new", row.MsgID,
 			taskObject{Kind: "message", ID: row.MsgID, Channel: row.Channel, Title: row.Body, Owner: row.FromID, Msg: &sm}, chain)
 		if isParent == 1 {
 			s.taskEventTopic(ctx, ts, tenant, row, sm, chain)
 		}
 	})
+}
+
+// taskEventMsgTags fills m's tags (tag: and issue: in a task's conditions,
+// spec 212 5.1): the write that stored the message has tagged it.
+func (s *Server) taskEventMsgTags(ctx context.Context, tenant string, m *search.Msg) error {
+	mt, ok := s.o.Store.(store.MessageTagStore)
+	is, iok := s.o.Store.(store.Issues)
+	if !ok || !iok {
+		return nil
+	}
+	id := strings.ToLower(m.MsgID)
+	tags, err := mt.MessageTags(ctx, tenant, []string{id})
+	if err != nil || len(tags[id]) == 0 {
+		return err
+	}
+	prefix, err := is.IssuePrefix(ctx, tenant)
+	if err != nil {
+		return err
+	}
+	for _, t := range tags[id] {
+		m.Tags = append(m.Tags, t.Slug)
+	}
+	m.IssueTags = search.OwnIssueTags(m.Tags, prefix)
+	return nil
 }
 
 // taskEventTopic fires topic_new when row is the opening card of its task.

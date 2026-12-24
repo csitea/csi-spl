@@ -82,6 +82,15 @@ type MessageTagStore interface {
 	MessageTags(ctx context.Context, tenant string, msgIDs []string) (map[string][]MessageTag, error)
 }
 
+// messageTagSlugs is the slugs of tags, in their order.
+func messageTagSlugs(tags []MessageTag) []string {
+	out := make([]string, 0, len(tags))
+	for _, t := range tags {
+		out = append(out, t.Slug)
+	}
+	return out
+}
+
 var (
 	_ MessageTagStore = (*Memory)(nil)
 	_ MessageTagStore = (*Postgres)(nil)

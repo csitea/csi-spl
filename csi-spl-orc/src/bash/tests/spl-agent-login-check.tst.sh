@@ -87,6 +87,10 @@
 #      held and fresh, the renewed login ends in the live file; a hung claude
 #      is still ended by the probe's timeout. A login replaced while the renew
 #      waits for the lock: not started
+#  27. SPL-9303 the kick's real start line, with a stub ./run in a stub tree:
+#      once the tick has closed its lock the started probe gets it at once, and
+#      the tick's output pipe is closed while the probe still runs; red
+#      control: the old start (a background and-list, whose subshell kept both)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -710,6 +714,32 @@ out="$(tick)"; rc=$?
   && pass "25. the tick writes its state dir to <wd>/login-state.dir" || fail "25. note (rc $rc: $out; note '$(cat "$T/spool/dispatch/wd/login-state.dir" 2>/dev/null)')"
 reset; out="$(tick)"
 [ ! -e "$T/spool/dispatch/wd" ] && pass "25. no watchdog dir: none made" || fail "25. a wd dir was made ($(ls "$T/spool/dispatch"))"
+
+# 27. SPL-9303: no process the kick starts holds the tick's lock or its output
+mkdir -p "$T/proj"
+cat >"$T/proj/run" <<EOF
+#!/bin/bash
+flock -w "\$KICK_WAIT" "$T/state/tick.lock" true && l=free || l=held
+i=0; while [ ! -f "$T/tick-over" ] && [ \$i -lt \$((KICK_WAIT * 10)) ]; do sleep 0.1; i=\$((i + 1)); done
+[ -f "$T/tick-over" ] && o=free || o=held
+echo "lock=\$l pipe=\$o via=\$PROBE_VIA dry=\$DRY_RUN args=\$*" >"$T/kick.tmp"; mv "$T/kick.tmp" "$T/kicked"
+EOF
+chmod +x "$T/proj/run"
+# kick_real WAIT [REDEFINITION]: one tick's lock, kick and unlock; its output
+# is read through a pipe, as cron does, so a held pipe holds this call.
+kick_real() {
+  reset; rm -f "$T/tick-over" "$T/kicked"; mkdir -p "$T/state"; echo aaaaaaaaaaaa >"$T/state/probe.sha"
+  SNIPPET="${2:-}"' LC_DRY=0; LC_STATE="$T_LC"; LC_CRED="echo bbbbbbbbbbbb 1"; PROJ_PATH="$T_PROJ"
+    exec 8>>"$LC_STATE/tick.lock"; flock -n 8 || exit 1; SPOOL_TEST="" _lc_probe_kick ok; exec 8>&-' \
+    in_orc IN_ORC_RUN=spl-agent-login-check T_LC="$T/state" T_PROJ="$T/proj" KICK_WAIT="$1" LOGIN_PROBE_KICK_CMD= \
+    AUTH_REPLICA_STATE_DIR="$T/state/ar" 2>&1 | cat >"$T/kick.out"
+  touch "$T/tick-over"; wait_event 60 test -f "$T/kicked"; cat "$T/kicked" 2>/dev/null
+}
+got="$(kick_real 10)"
+[ "$got" = "lock=free pipe=free via=claude dry=0 args=-a do_spl_post_renewal_probe" ] \
+  && pass "27. the started probe gets the tick's lock at once, the tick's output is closed" || fail "27. kick ($got; $(cat "$T/kick.out"))"
+got="$(kick_real 2 '_lc_probe_start() { ( cd "$PROJ_PATH" && PROBE_VIA="$1" DRY_RUN=0 setsid nohup ./run -a do_spl_post_renewal_probe >>"$LC_STATE/o" 2>&1 </dev/null 8>&- & ) || true; };')"
+[[ "$got" == "lock=held pipe=held "* ]] && pass "27. red control: the old start held both" || fail "27. red control ($got; $(cat "$T/kick.out"))"
 
 echo "spl-agent-login-check: $fails failed"
 exit $(( fails > 0 ))

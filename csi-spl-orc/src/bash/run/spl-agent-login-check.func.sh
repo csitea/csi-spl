@@ -171,8 +171,16 @@ _lc_probe_kick() {
   if [[ -n "${LOGIN_PROBE_KICK_CMD:-}" ]]; then bash -c "$LOGIN_PROBE_KICK_CMD \"\$1\"" _ "$via" 8>&-; return 0; fi
   # a test never starts a real probe: it would run claude -p against live tmux
   [[ "${SPOOL_TEST:-}" == 1 ]] && { echo "  post-renewal probe NOT started: SPOOL_TEST=1 and no LOGIN_PROBE_KICK_CMD stub"; return 0; }
-  ( cd "$PROJ_PATH" && PROBE_VIA="$via" DRY_RUN=0 setsid nohup ./run -a do_spl_post_renewal_probe \
-      >>"$(dirname "$LC_STATE")/post-renewal-probe.out" 2>&1 </dev/null 8>&- & ) || true
+  _lc_probe_start "$via"
+}
+
+# Start the probe detached. The redirections are on the whole background
+# subshell, and exec leaves no shell behind it: on ./run alone, that subshell
+# kept the tick's lock (8) and output while the probe waited 300 s for the
+# lock (SPL-9303).
+_lc_probe_start() {
+  ( cd "$PROJ_PATH" && PROBE_VIA="$1" DRY_RUN=0 exec setsid nohup ./run -a do_spl_post_renewal_probe ) \
+    >>"$(dirname "$LC_STATE")/post-renewal-probe.out" 2>&1 </dev/null 8>&- &
 }
 
 # The cross-box Claude login failover (SPL-5695, spec 060 add-on

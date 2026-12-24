@@ -88,8 +88,8 @@ do_spl_post_renewal_probe() {
   flock -n 6 || { echo "post-renewal-probe: another probe holds $PRP_STATE/probe.lock - skipped, nothing restarted"; exec 6>&-; return 0; }
   exec 8>>"$LC_STATE/tick.lock" || { exec 6>&-; return 1; }
   if ! flock -w "${PROBE_LOCK_WAIT:-300}" 8; then
-    echo "post-renewal-probe: login-check's tick.lock still held after ${PROBE_LOCK_WAIT:-300}s - skipped, nothing restarted"
-    exec 8>&- 6>&-; return 0
+    echo "post-renewal-probe: login-check's tick.lock still held after ${PROBE_LOCK_WAIT:-300}s - NOT done, no seat checked or restarted"
+    exec 8>&- 6>&-; return 75
   fi
   _prp_run; rc=$?
   exec 8>&- 6>&-
@@ -401,7 +401,7 @@ _prp_report() {
 # PROBE_VIA=claude: ONE plain claude runs the shell probe and answers
 # PROBE-DONE <rc>; it did not start, failed or never answered = the shell runs it.
 _prp_claude() {
-  local out rc t="${PROBE_CLAUDE_TIMEOUT:-900}" user="${SPOOL_AGENT_USER:-$(id -un)}"
+  local out rc ans t="${PROBE_CLAUDE_TIMEOUT:-900}" user="${SPOOL_AGENT_USER:-$(id -un)}"
   exec 7>>"$PRP_STATE/claude.lock" || return 1
   flock -n 7 || { echo "post-renewal-probe: another probe claude runs - skipped"; exec 7>&-; return 0; }
   if [[ -n "${PROBE_CLAUDE_CMD:-}" ]]; then out="$(bash -c "$PROBE_CLAUDE_CMD \"\$1\"" _ "$(_prp_prompt)" 2>&1)"; rc=$?
@@ -412,7 +412,9 @@ _prp_claude() {
   fi
   exec 7>&-
   if ((rc == 0)) && grep -qE '^PROBE-DONE [0-9]+$' <<<"$out"; then
-    echo "post-renewal-probe: the probe claude ran it, $(grep -E '^PROBE-DONE [0-9]+$' <<<"$out" | tail -n 1)"; return 0
+    ans="$(grep -E '^PROBE-DONE [0-9]+$' <<<"$out" | tail -n 1)"
+    [[ "$ans" != "PROBE-DONE 75" ]] || { echo "post-renewal-probe: NOT done, login-check's tick.lock was held: no seat checked or restarted"; return 75; }
+    echo "post-renewal-probe: the probe claude ran it, $ans"; return 0
   fi
   echo "post-renewal-probe: WARN the probe claude did not finish (exit $rc: $(tail -n 1 <<<"$out" | cut -c1-160)); the shell probe runs instead"
   PROBE_VIA=shell do_spl_post_renewal_probe

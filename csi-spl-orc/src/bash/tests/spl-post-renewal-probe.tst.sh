@@ -22,6 +22,8 @@
 #   6. two probes: one runs (probe.lock held = skipped, nothing restarted)
 #   7. PROBE_VIA=claude: the claude cannot start = the shell probe runs;
 #      the claude answers PROBE-DONE = no second run
+#  16. SPL-9303: login-check's tick.lock held through the wait: exit 75 and
+#      NOT done, by the shell and as the claude's PROBE-DONE 75
 #   8. a second run inside the cool-down: nothing restarted (no storm)
 #   9. a held-out seat and the caller's own seat: never restarted
 #  10. a seat whose session cannot resume: do_spl_agent_restart, said so,
@@ -236,6 +238,15 @@ out="$(SNIPPET='_lc_deps; LC_DRY=0; LC_STATE="$T_LC"; LC_CRED="cat $T_SHA"; _lc_
   AUTH_REPLICA_STATE_DIR="$T/state/ar" LOGIN_PROBE_KICK_CMD= 2>&1)"
 [[ "$out" == *"NOT started: SPOOL_TEST=1"* && ! -s "$T/calls" ]] \
   && pass "15 under SPOOL_TEST with no stub the kick starts no real probe" || { fail "15 kick guard"; echo "$out"; }
+
+# 16
+reset; seat c-701 'dead - -'; mkdir -p "$T/state/lc"
+out="$(exec 9>>"$T/state/lc/tick.lock"; flock 9; run DRY_RUN=0 PROBE_LOCK_WAIT=1 9>&-)"; rc=$?
+[[ $rc == 75 && ! -s "$T/calls" && "$out" == *"tick.lock still held after 1s - NOT done"* ]] \
+  && pass "16 the tick lock held: exit 75, NOT done, nothing restarted" || { fail "16 tick lock rc=$rc"; echo "$out"; cat "$T/calls"; }
+out="$(run DRY_RUN=0 PROBE_VIA=claude PROBE_CLAUDE_CMD="echo PROBE-DONE 75; :")"; rc=$?
+[[ $rc == 75 && ! -s "$T/calls" && "$out" == *"NOT done"* && "$out" != *"ran it"* ]] \
+  && pass "16 the claude's PROBE-DONE 75: NOT done, never said as run" || { fail "16 claude 75 rc=$rc"; echo "$out"; }
 
 echo "=== spl-post-renewal-probe${PROBE_RED:+ (RED control $PROBE_RED)}: $fails failure(s) ==="
 ((fails == 0))

@@ -30,7 +30,10 @@ Every login-check tick (box cron, every minute) compares this box's agent
 login sha12 with `<login-check state>/probe.sha`. A different sha, while the
 login probes ok, is a renewal, whichever path made it: the Auth Replicator,
 login-check's own early renew or peer pull, the login2 sync, or a hand
-`/login`. The tick then starts the probe detached, outside its own lock.
+`/login`. The tick then starts the probe detached, outside its own lock: no
+process it starts keeps the tick's lock or its output open (SPL-9303). A probe
+that still finds `tick.lock` held after its wait ends with exit 75 and `NOT
+done`, never `PROBE-DONE 0`.
 
 - The first sha ever seen is recorded only, so the rollout restarts nothing.
 - A login that does not probe ok starts nothing and keeps the sha unseen: a

@@ -69,6 +69,7 @@ func (s *Server) routeView(mux *http.ServeMux) {
 	s.routeTopicFree(mux)                                                   // spec 186 7.1.9, topic_free.go
 	s.routeTopicClose(mux)                                                  // spec 186 7.1.9, topic_close.go
 	s.routeTopicLoops(mux)                                                  // spec 182 L2, topic_loop.go
+	s.routeMessageTagReads(mux)                                             // spec 212 M3, message_tag_reads.go
 	s.routeTopicTags(mux)                                                   // spec 196 T3, topic_tags.go
 	s.routeAgentAliases(mux)                                                // spec 061
 	mux.HandleFunc("GET /v1/me/reads", s.handleReadMarks)                   // CLE-77930, rdb 0098
@@ -1214,6 +1215,12 @@ type viewMsg struct {
 	// specs/077 T016 (rdb 0128): a moderator's read of a hidden message.
 	// Everyone else's read leaves the message out. Omitted while not hidden.
 	Hidden bool `json:"hidden,omitempty"`
+	// Spec 212 5.1 (rdb 0423): the message's own tag slugs, sorted. Omitted
+	// while untagged.
+	Tags []string `json:"tags,omitempty"`
+	// GET /v1/view/messages only (message_tag_reads.go): the title of the
+	// message's topic, "" when it has none (the lobby).
+	TopicTitle *string `json:"topic_title,omitempty"`
 }
 
 // topicDoorReader reads the topic door's aggregate and the page in one batch
@@ -1330,11 +1337,7 @@ func (s *Server) topicPage(w http.ResponseWriter, r *http.Request, tenant, task,
 		return nil, nil, a, false
 	}
 	if len(rows) == 0 && sq.AfterAt.IsZero() && sq.BeforeAt.IsZero() && task != s.o.LobbyTaskID {
-		// the lobby exists before its first post (wui-live-ws.md §1); an
-		// issue's topic exists from the issue's creation (SPL-9231)
-		if !s.issueTopicEmpty(w, r, tenant, task) && !s.topicMovedAnswer(w, r, tenant, task, hum) { // spec 169 W5, channel_move.go
-			writeErr(w, http.StatusNotFound, "not_found", "no such topic")
-		}
+		s.emptyTopicAnswer(w, r, tenant, task, hum) // the lobby exists before its first post (wui-live-ws.md §1)
 		return nil, nil, a, false
 	}
 	if len(rows) == sq.Limit {
@@ -1343,6 +1346,15 @@ func (s *Server) topicPage(w http.ResponseWriter, r *http.Request, tenant, task,
 		next = &c
 	}
 	return rows, next, a, true
+}
+
+// emptyTopicAnswer answers the first page of a task with no readable message:
+// an issue's topic exists from the issue's creation (SPL-9231), a moved one
+// says where it went (spec 169 W5, channel_move.go), anything else is 404.
+func (s *Server) emptyTopicAnswer(w http.ResponseWriter, r *http.Request, tenant, task, hum string) {
+	if !s.issueTopicEmpty(w, r, tenant, task) && !s.topicMovedAnswer(w, r, tenant, task, hum) {
+		writeErr(w, http.StatusNotFound, "not_found", "no such topic")
+	}
 }
 
 // lockedRows is a topic page without the messages a box owner lock hides
@@ -1491,7 +1503,7 @@ func viewMsgsIn(rows []store.ViewMsg, react map[string][]store.StoredReaction, t
 		}
 		v := viewMsg{Cursor: encCursor(m.ReceivedAt, m.MsgID), ReceivedAt: rfc(m.ReceivedAt),
 			Env: trimEnv(m.Env, home), Deliveries: viewDeliveries(m.Deliveries), IsParent: m.IsParent,
-			TypedBy: m.TypedBy, Responsible: m.Responsible, RefTaskID: m.RefTaskID, MirrorOf: m.MirrorOf, NoteToSelf: m.NoteToSelf}
+			TypedBy: m.TypedBy, Responsible: m.Responsible, RefTaskID: m.RefTaskID, MirrorOf: m.MirrorOf, NoteToSelf: m.NoteToSelf, Tags: m.Tags}
 		if rs := groupReactions(react[m.MsgID]); len(rs) > 0 {
 			v.Reactions = rs
 		}

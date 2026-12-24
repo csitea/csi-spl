@@ -370,9 +370,12 @@ func (b *topicsSQL) walkTags() string {
 // as one array column (spec 196 2.4): a probe of topic_tag_links' primary
 // key in the read's own statement, no round trip. "C" order, Go's byte order,
 // so Postgres and Memory list them alike.
-func topicTagsColSQL(tn, task string) string {
+func topicTagsColSQL(tn, task string) string { return tagSlugsSQL(tn, task, "topic") }
+
+// tagSlugsSQL is the sorted slugs linked to id (a uuid expression) as kind.
+func tagSlugsSQL(tn, id, kind string) string {
 	return `ARRAY(SELECT tt.slug FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id
-				WHERE ttl.tenant_id = ` + tn + ` AND ttl.task_id = ` + task + ` AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C")`
+				WHERE ttl.tenant_id = ` + tn + ` AND ttl.task_id = ` + id + ` AND ttl.kind = '` + kind + `' ORDER BY tt.slug COLLATE "C")`
 }
 
 // statement is the recursive walk over topics newest first, lim of them,
@@ -572,29 +575,43 @@ func newTopicPage(tenant string, q TopicMsgQuery) *topicPage {
 			if err != nil {
 				return err
 			}
-			p.idx[v.MsgID] = len(p.out)
-			p.ids = append(p.ids, v.MsgID)
-			p.out = append(p.out, v)
+			p.add(v)
 			return nil
 		}}
 	return p
 }
 
-// finish reads the page's deliveries (and, with a memo, its reactions).
-func (p *topicPage) finish(ctx context.Context, s *Postgres, tenant string) ([]ViewMsg, error) {
+// add appends one row to the page.
+func (p *topicPage) add(v ViewMsg) {
+	p.idx[v.MsgID] = len(p.out)
+	p.ids = append(p.ids, v.MsgID)
+	p.out = append(p.out, v)
+}
+
+// finish reads the page's deliveries and tags (and, with a memo, its
+// reactions) in one batch, more riding it.
+func (p *topicPage) finish(ctx context.Context, s *Postgres, tenant string, more ...tenantRead) ([]ViewMsg, error) {
 	if len(p.ids) == 0 {
 		return p.out, nil
 	}
-	if err := s.viewTopicDeliveries(ctx, tenant, p.ids, p.idx, p.out); err != nil {
+	if err := s.viewTopicDeliveries(ctx, tenant, p, more); err != nil {
 		return nil, err
 	}
 	return p.out, nil
 }
 
-// viewTopicDeliveries fills out's delivery lists (idx: msg_id -> row). A view
+// viewTopicDeliveries fills p's delivery lists and tags (spec 212 5.1: one
+// statement in the batch, whatever the page's size). A view
 // request (it carries the memo) reads the same messages' reactions in the
 // same batch (SPL-1121), and ReactionsFor then answers from the memo.
-func (s *Postgres) viewTopicDeliveries(ctx context.Context, tenant string, ids []string, idx map[string]int, out []ViewMsg) error {
+func (s *Postgres) viewTopicDeliveries(ctx context.Context, tenant string, p *topicPage, more []tenantRead) error {
+	ids := p.ids
+	row := func(id string) *ViewMsg {
+		if i, ok := p.idx[id]; ok {
+			return &p.out[i]
+		}
+		return nil
+	}
 	deliveries := tenantRead{sql: `SELECT msg_id::text, to_box, state FROM deliveries
 		WHERE tenant_id = $1 AND msg_id = ANY($2::uuid[]) ORDER BY msg_id, to_box`, args: []any{tenant, ids},
 		each: func(rows pgx.Rows) error {
@@ -603,16 +620,17 @@ func (s *Postgres) viewTopicDeliveries(ctx context.Context, tenant string, ids [
 			if err := rows.Scan(&id, &d.ToBox, &d.State); err != nil {
 				return err
 			}
-			if i, ok := idx[id]; ok {
-				out[i].Deliveries = append(out[i].Deliveries, d)
+			if v := row(id); v != nil {
+				v.Deliveries = append(v.Deliveries, d)
 			}
 			return nil
 		}}
+	reads := append([]tenantRead{deliveries, messageTagSlugsRead(tenant, ids, row)}, more...)
 	if memoFrom(ctx) == nil {
-		return s.queryTenant(ctx, tenant, deliveries.sql, deliveries.args, deliveries.each)
+		return s.queryTenantBatch(ctx, tenant, reads...)
 	}
 	reacts := map[string][]StoredReaction{}
-	if err := s.queryTenantBatch(ctx, tenant, deliveries, reactionsRead(tenant, ids, reacts)); err != nil {
+	if err := s.queryTenantBatch(ctx, tenant, append(reads, reactionsRead(tenant, ids, reacts))...); err != nil {
 		return err
 	}
 	memoPutReactions(ctx, tenant, ids, reacts)

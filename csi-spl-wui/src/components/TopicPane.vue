@@ -67,6 +67,7 @@
         hold-scroll
         v-show="!msgTagFilter.active.length"
         topic-card-menu
+        msg-tag-chips
         :label="t('topic.replies_label')"
         :rows="messages"
         :has-older="hasOlder"
@@ -204,7 +205,8 @@ const phone = usePhone()
 watch(() => topic.parentTaskId, () => { titleWhole.value = false })
 /* spec 212 M3: the message-tag filter belongs to the discussion it was picked in */
 const msgTagFilter = useMessageTagsStore()
-watch(() => topic.parentTaskId, () => msgTagFilter.clear())
+/* R7 W1: immediate, so a pane mounted after its topic is set never opens in a filter left on elsewhere */
+watch(() => topic.parentTaskId, () => msgTagFilter.clear(), { immediate: true })
 onUnmounted(() => msgTagFilter.clear())
 
 /*

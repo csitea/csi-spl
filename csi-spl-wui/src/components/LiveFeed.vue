@@ -106,6 +106,7 @@
           :awaiting="awaitingOf(it.msg)"
           :pinned-new="isPinned(it.msg)"
           :topic-select="selectableOf(it.msg)"
+          :msg-tag-chips="msgTagChips"
           :class="{ pending: it.msg.pending, 'msg--new': isNew(it.msg) }"
           :data-key="it.msg.msg_id"
           :data-pending="it.msg.pending ? 'true' : undefined"
@@ -237,6 +238,8 @@ const props = defineProps<{
       the menu on the opener while the discussion is open is a message menu,
       so the topic options never appear (t1 cd9b0f47). */
   topicCardMenu?: boolean
+  /** spec 212 M3 (R7 W1): the cards show their message tags as filter chips (a topic pane only). */
+  msgTagChips?: boolean
   /** a middle-pane feed of level-1 cards takes the pane's height
       mode (titles / 5 rows / full). SPL-945: a thread (the right pane, the
       /t page) passes it too, with clipPane="thread" - its own mode. SPL-963:

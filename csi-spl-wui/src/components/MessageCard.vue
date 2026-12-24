@@ -717,6 +717,9 @@ const props = defineProps<{
       window; it offers reading, copying and opening its source, nothing that
       changes it (kind, task, issue, reactions, AI actions; editable is off) */
   mirrored?: boolean
+  /** spec 212 M3 (R7 W1): show the message's own tags as filter chips. Only a host with a
+      MessageTagFilter passes it (TopicPane / LiveTopicPane via LiveFeed, the filter itself). */
+  msgTagChips?: boolean
 }>()
 const emit = defineEmits<{ 'open-topic': [msg: SpoolMessage], edited: [msg: SpoolMessage], deleted: [msg: SpoolMessage], reacted: [update: ReactionUpdate] }>()
 
@@ -807,9 +810,10 @@ const issueTo = computed(() => localePath({ path: '/issues', query: { issue: Str
 const tagStore = useTopicTagsStore()
 const tagCard = computed(() => Boolean(props.topicLink) && props.msg.is_parent !== 0 && Boolean(props.msg.task_id))
 const cardTags = computed(() => (tagCard.value ? tagStore.tagsByTask[String(props.msg.task_id)] || [] : []))
-/* spec 212 M3: the message's own tags, on the cards of an open topic (never a middle-pane topic card) */
+/* spec 212 M3: the message's own tags, only where a tag filter can show them (R7 W1: the host
+   opts in; never a middle-pane topic card, the Issues page or BornTopics) */
 const msgTagStore = useMessageTagsStore()
-const msgTags = computed(() => (props.topicLink || !Array.isArray(props.msg.tags) ? [] : props.msg.tags))
+const msgTags = computed(() => (!props.msgTagChips || props.topicLink || !Array.isArray(props.msg.tags) ? [] : props.msg.tags))
 const cardRoute = useRoute()
 const channelPill = computed(() => tagCard.value && Boolean(props.msg.channel) && /^\/tag\/[^/]+$/.test(productPath(cardRoute.path)))
 

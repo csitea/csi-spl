@@ -27,6 +27,10 @@ import (
 //   - a 5xx the handler answers once the limit has passed becomes
 //     503 view_timeout, which says what happened, in place of a bare 500.
 //
+// GET /v1/view/search alone has its own limit, Options.SearchBudget (the
+// owner's 7 s), and past it answers its own token, 503 search_budget
+// (SPL-9387: under the 5 s of the other views the 7 s was never reached).
+//
 // OPTIONS and an upgrade are not views and pass untouched.
 
 // viewDeadlineGrace is how much longer the request's context lives than its
@@ -38,9 +42,17 @@ const viewDeadlineGrace = time.Second
 // viewTimeoutToken is the error token of a view cut at its limit.
 const viewTimeoutToken = "view_timeout"
 
+// viewLimitFor is the limit of a view path, and the error a view cut at it
+// answers.
+func (s *Server) viewLimitFor(path string) (limit time.Duration, token, detail string) {
+	if path == searchPath && s.o.SearchBudget > 0 {
+		return s.o.SearchBudget, searchBudgetToken, searchBudgetDetail
+	}
+	return s.o.ViewTimeout, viewTimeoutToken, fmt.Sprintf("the view ran past its %s limit; try again", s.o.ViewTimeout)
+}
+
 func (s *Server) viewDeadline(next http.Handler) http.Handler {
-	limit := s.o.ViewTimeout
-	if limit <= 0 {
+	if s.o.ViewTimeout <= 0 {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -48,22 +60,26 @@ func (s *Server) viewDeadline(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		limit, token, detail := s.viewLimitFor(r.URL.Path)
 		ctx, cancel := context.WithTimeout(r.Context(), limit+viewDeadlineGrace)
 		defer cancel()
 		ctx = store.WithStatementTimeout(ctx, limit)
-		vw := &viewDeadlineWriter{ResponseWriter: w, ctx: ctx, start: time.Now(), limit: limit}
+		vw := &viewDeadlineWriter{ResponseWriter: w, ctx: ctx, start: time.Now(), limit: limit, token: token, detail: detail}
 		next.ServeHTTP(vw, r.WithContext(ctx))
 	})
 }
 
-// viewDeadlineWriter turns a 5xx answered past the limit into 503
-// view_timeout. The handler's own cause is still the one the ERROR line
-// logs: writeErr notes it (noteCause, through Unwrap) before its header.
+// viewDeadlineWriter turns a 5xx answered past the limit into a 503 with the
+// path's token (viewLimitFor). The handler's own cause is still the one the
+// ERROR line logs: writeErr notes it (noteCause, through Unwrap) before its
+// header.
 type viewDeadlineWriter struct {
 	http.ResponseWriter
 	ctx      context.Context
 	start    time.Time
 	limit    time.Duration
+	token    string
+	detail   string
 	wrote    bool
 	timedOut bool
 }
@@ -76,8 +92,7 @@ func (v *viewDeadlineWriter) WriteHeader(code int) {
 	if code >= 500 && v.pastLimit() {
 		v.timedOut = true
 		v.Header().Del("Content-Length")
-		wire.WriteError(v.ResponseWriter, http.StatusServiceUnavailable, viewTimeoutToken,
-			fmt.Sprintf("the view ran past its %s limit; try again", v.limit))
+		wire.WriteError(v.ResponseWriter, http.StatusServiceUnavailable, v.token, v.detail)
 		return
 	}
 	v.ResponseWriter.WriteHeader(code)
@@ -94,7 +109,7 @@ func (v *viewDeadlineWriter) Write(b []byte) (int, error) {
 		v.WriteHeader(http.StatusOK)
 	}
 	if v.timedOut {
-		return len(b), nil // the handler's error body; view_timeout is sent
+		return len(b), nil // the handler's error body; the 503 is sent
 	}
 	return v.ResponseWriter.Write(b)
 }

@@ -46,6 +46,11 @@ case "$grace_raw" in
 esac
 [[ -n "$grace" ]] && pass "viewDeadlineGrace is ${grace}s" || fail "viewDeadlineGrace '$grace_raw' unreadable in view_deadline.go"
 
+# SPL-9387: a search runs under its own budget, not the view limit; same bound
+search="$(sed -nE 's/^[[:space:]]*searchBudgetDefault[[:space:]]*= ([0-9]+) \* time\.Second.*/\1/p' "$HUB_GO/hub/search.go")"
+fits "${search:-0}" "${grace:-1}" "${signin:-0}" && pass "search budget ${search}s + ${grace}s grace < ${signin}s sign-in" \
+  || fail "searchBudgetDefault '${search}' in search.go: needs > 0 and + ${grace}s grace < the ${signin}s sign-in budget"
+
 for env in dev prd; do
   raw="$(yq -r '.env.hub.env.SPOOL_HUB_VIEW_TIMEOUT // ""' "$CNF/all.env.yaml")"
   o="$(yq -r '.env.hub.env.SPOOL_HUB_VIEW_TIMEOUT // ""' "$CNF/$env.env.yaml")"

@@ -35,6 +35,14 @@ const (
 	searchPageDefault    = 30 // one section, or its Load more: owner HUM-10, t1 659e3927 msg 834e098b ("the first 30 ... the next 30")
 )
 
+// searchPath runs under SearchBudget, not ViewTimeout (view_deadline.go); a
+// search past it answers 503 searchBudgetToken.
+const (
+	searchPath         = "/v1/view/search"
+	searchBudgetToken  = "search_budget"
+	searchBudgetDetail = "the search ran past its time budget; narrow the query"
+)
+
 // SearchIndexEnv is the search index kill switch (spec 100 T006): on (the
 // default) or off. off is the 0135 path: the store never calls
 // spool_search_candidates. Read per request, so a revision's env flips it.
@@ -48,7 +56,7 @@ func searchIndexOff() bool {
 func (s *Server) routeSearch(mux interface {
 	HandleFunc(string, func(http.ResponseWriter, *http.Request))
 }) {
-	mux.HandleFunc("GET /v1/view/search", s.viewHandler(s.handleSearch))
+	mux.HandleFunc("GET "+searchPath, s.viewHandler(s.handleSearch))
 	mux.HandleFunc("GET /v1/view/search/operators", s.viewHandler(s.handleSearchOperators))
 }
 
@@ -173,7 +181,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, t store.Te
 		Archived:  q.Archive} // in:archive: archived topics only (SPL-7280)
 	groups, names, notices, err := s.searchSections(ctx, t, q, base, searchPaging{types: types, cur: cur, hash: hash, limit: limit})
 	if errors.Is(err, store.ErrSearchBudget) {
-		writeErr(w, http.StatusServiceUnavailable, "search_budget", "the search ran past its time budget; narrow the query")
+		writeErr(w, http.StatusServiceUnavailable, searchBudgetToken, searchBudgetDetail)
 		return
 	}
 	if err != nil {

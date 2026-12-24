@@ -14,7 +14,9 @@ import (
 // deadline of ViewTimeout + viewDeadlineGrace and a statement budget of
 // ViewTimeout; a 5xx it answers past the limit reads 503 view_timeout, one it
 // answers inside the limit is kept. CONTROLS: OPTIONS, a non-view path and a
-// zero ViewTimeout get neither deadline nor budget.
+// zero ViewTimeout get neither deadline nor budget. GET /v1/view/search runs
+// under SearchBudget and answers search_budget past it (SPL-9387); its
+// operators list is a view like the others.
 func TestViewDeadline(t *testing.T) {
 	const limit = 80 * time.Millisecond
 	type seen struct {
@@ -36,7 +38,7 @@ func TestViewDeadline(t *testing.T) {
 		writeErr(w, http.StatusInternalServerError, "internal", "channels unavailable")
 	})
 	serve := func(timeout time.Duration, method, path string) *httptest.ResponseRecorder {
-		s := &Server{o: Options{ViewTimeout: timeout}}
+		s := &Server{o: Options{ViewTimeout: timeout, SearchBudget: 2 * limit}}
 		rec := httptest.NewRecorder()
 		s.viewDeadline(h).ServeHTTP(rec, httptest.NewRequest(method, path, nil))
 		return rec
@@ -63,6 +65,20 @@ func TestViewDeadline(t *testing.T) {
 	}
 	if took := time.Since(start); took > limit+viewDeadlineGrace {
 		t.Fatalf("answered after %s", took)
+	}
+
+	wait = 0
+	serve(limit, http.MethodGet, "/v1/view/search?q=x")
+	if got.budget != 2*limit || got.left > 2*limit+viewDeadlineGrace || got.left < viewDeadlineGrace {
+		t.Fatalf("search: deadline in %s, budget %s; want its own %s", got.left, got.budget, 2*limit)
+	}
+	serve(limit, http.MethodGet, "/v1/view/search/operators")
+	if got.budget != limit {
+		t.Fatalf("search operators: budget %s, want the view's %s", got.budget, limit)
+	}
+	wait = 3 * limit
+	if rec = serve(limit, http.MethodGet, "/v1/view/search?q=x"); rec.Code != http.StatusServiceUnavailable || token(rec) != searchBudgetToken {
+		t.Fatalf("a search 500 past its budget: %d %s, want 503 %s", rec.Code, rec.Body, searchBudgetToken)
 	}
 
 	wait = 0

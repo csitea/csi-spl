@@ -238,6 +238,7 @@ running a hub:
   serve               run the hub (configured by SPOOL_HUB_* env vars)
   migrate             apply the schema migrations (--dry-run: check, apply nothing)
   fleet-tokens-reprice  price, once, the fleet token minutes stored before their model had a price
+  message-tags-backfill  tag, once, the existing messages of a workspace with the issues they name (--undo takes it back)
   root-keygen         make a tenant root key pair (private key 0600, never printed)
   hub-tenant          create a tenant with its root public key
   hub-tenant-billing  set a tenant's billing status
@@ -287,6 +288,8 @@ func run(args []string) int {
 		return cmdMigrate(rest)
 	case "fleet-tokens-reprice": // SPL-2405
 		return cmdFleetTokensReprice(rest)
+	case "message-tags-backfill": // spec 212 row M2b
+		return cmdMessageTagsBackfill(rest)
 	case "serve":
 		return cmdServe()
 	case "hub-tenant":

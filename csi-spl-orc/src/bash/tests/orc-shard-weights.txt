@@ -641,6 +641,7 @@ spl-local-hub-unlock.tst.sh 27
 spl-local-replay.tst.sh 12
 spl-marketing-publish.tst.sh 9
 spl-merged-cnf-json-write.tst.sh 44
+spl-message-tags-backfill.tst.sh 36
 spl-model-prices-sync.tst.sh 13
 spl-msg-move.tst.sh 30
 spl-native-lockout-clear.tst.sh 0

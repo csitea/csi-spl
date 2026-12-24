@@ -351,10 +351,13 @@ nonce: $$-$RANDOM$RANDOM")" || { echo "FATAL LAND-QUEUE: cannot make the entry c
   return 1
 }
 
-# _spl_land_queue_release <dir> <remote> <seq> <why> - writes <seq>-done once.
+# _spl_land_queue_release <dir> <remote> <seq> <why> [<base>..<top>] - writes
+# <seq>-done once; the train names the landed range of the entry in it, for a
+# lane on another box (its PUSH_CMD=status reads it, SPL-9450).
 _spl_land_queue_release() {
   local obj
-  obj="$(_spl_land_slot_commit "$1" "land-queue $3 done" "why: $4
+  obj="$(_spl_land_slot_commit "$1" "land-queue $3 done" "why: $4${5:+
+range: $5}
 at: $(_spl_land_queue_now)
 nonce: $$-$RANDOM$RANDOM")" || { echo "FATAL LAND-QUEUE: cannot make the release of $3"; return 1; }
   git -C "$1" push -q "$2" "$obj:refs/land-queue/$3-done" >/dev/null 2>&1 ||

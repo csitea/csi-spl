@@ -290,7 +290,11 @@ never pushes itself.
   the queued sha as rebased (same author, author date and message). When
   `<top>` cannot be confirmed (a failed fetch, a stale `origin/master`, no
   `pushes.log` line yet) the status stays `QUEUED`, exit 3; only another
-  `why:` (`sent-back`, `hand`) reads `REFUSED`.
+  `why:` (`sent-back`, `hand`) reads `REFUSED`. A lane of another box reads
+  its range from the release's `range:` line (the train cannot write its
+  `pushes.log`) and records it there once (SPL-9450). A send-back reaches a
+  lane or lander of another box as `<id>@<box>`: the box of its GO, else
+  the fleet box of `lease.conf` whose name hashes to the entry's tag.
 - **The train runs on a schedule:** the box-crons row `land-train` calls
   `do_spl_land_train` every minute on the dispatch lease holder's box
   (SPL-7813; off: `LAND_TRAIN_CRON=0` in the dispatch `lease.conf`). The

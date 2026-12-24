@@ -426,7 +426,7 @@ _spl_land_train_push() {
     { echo "GAVE-UP LAND-TRAIN: the push exited 0 but ${top:0:12} is not on $remote/master after a fetch"; return 1; }
   for ((i = 1; i <= n; i++)); do
     _spl_land_train_record "${LT_ENTRY[$i]}" "${LT_TOP[$((i - 1))]}" "${LT_TOP[$i]}"
-    _spl_land_queue_release "$LT_WT" "$remote" "${LT_SEQ[$i]}" "landed-${top:0:12}" | sed "s/^/$(date -u +%TZ) /"
+    _spl_land_queue_release "$LT_WT" "$remote" "${LT_SEQ[$i]}" "landed-${top:0:12}" "${LT_TOP[$((i - 1))]}..${LT_TOP[$i]}" | sed "s/^/$(date -u +%TZ) /"
   done
   rm -f "$LT_STATE/landing"
   echo "LANDED LAND-TRAIN: $top on $remote/master, $n lanes: ${LT_SEQ[*]}"
@@ -450,7 +450,7 @@ _spl_land_train_replay() {
       [[ "$seq" =~ ^[0-9]{6}$ ]] || continue
       git -C "$dir" rev-parse -q --verify "refs/land-queue/$seq-done^{commit}" >/dev/null && continue
       _spl_land_train_record "$seq $lane $sha $go" "$base" "$new"
-      _spl_land_queue_release "$dir" "$remote" "$seq" "landed-${top:0:12}" | sed "s/^/$(date -u +%TZ) /"
+      _spl_land_queue_release "$dir" "$remote" "$seq" "landed-${top:0:12}" "$base..$new" | sed "s/^/$(date -u +%TZ) /"
     done <"$j"
   else
     _spl_land_train_log "a killed run's push ${top:0:12} is not on $remote/master: its entries stay queued"
@@ -461,12 +461,13 @@ _spl_land_train_replay() {
 # _spl_land_train_record <entry> <base> <top> - `<iso> <base>..<top>` in the
 # lane's pushes.log (spec 157 Rule 2 reads every range of a lane, as one the
 # lane's own push worker wrote). Only for a lane of this box: the same id on
-# another box is another agent, its spool is not here (SPL-8524).
+# another box is another agent, its spool is not here (SPL-8524): it reads
+# its range from its entry's release (_spl_push_master_train_range).
 _spl_land_train_record() {
   local seq lane sha go d
   read -r seq lane sha go <<<"$1"
   [[ "$lane" == "$(_spl_land_slot_owner "${lane%@*}@$(spl_box_name)")" ]] ||
-    { _spl_land_train_log "WARN ${lane%@*} is a lane of another box: ${2:0:12}..${3:0:12} not recorded here"; return 0; }
+    { _spl_land_train_log "${lane%@*} is a lane of another box: ${2:0:12}..${3:0:12} is in its entry's release, not recorded here"; return 0; }
   d="${SPOOL_ROOT:-/var/spool-hub}/${lane%@*}/lifetime"
   [[ -d "$d" ]] || { _spl_land_train_log "WARN no $d: ${2:0:12}..${3:0:12} of ${lane%@*} not recorded"; return 0; }
   grep -qF " $2..$3" "$d/push-master/pushes.log" 2>/dev/null && return 0
@@ -485,7 +486,7 @@ _spl_land_train_sendback() {
   _spl_land_train_log "send back $seq to ${to:-${lane%@*}}: $2"
   [[ -n "$to" ]] && spl_lane_phase_set "${lane%@*}" build "$(_spl_land_train_lane_box "$lane" "$go")"
   if [[ -z "$to" ]]; then
-    _spl_land_train_log "WARN ${lane%@*} is a lane of another box its GO does not name: not sent back (the same id here is another agent)"
+    _spl_land_train_log "WARN ${lane%@*} is a lane of a box neither its GO nor lease.conf names: not sent back (the same id here is another agent)"
   elif [[ -n "${LAND_TRAIN_SEND_CMD:-}" ]]; then
     # shellcheck disable=SC2086 # a command line, split on purpose
     $LAND_TRAIN_SEND_CMD --from "$LT_HOLDER" --to "$to" --kind reject --task "$task" --body "$body" >/dev/null 2>&1 || rc=$?
@@ -498,20 +499,35 @@ _spl_land_train_sendback() {
 }
 
 # _spl_land_train_lane_box <lane id@box-tag> <go> - the lane's box name for
-# its phase row: the @box of its GO's `to` (a bare `to` is the holder's box,
-# as the queue's check (a) reads it), only when it hashes to the entry's tag;
-# else nothing, and the writer takes the lane's one open row.
+# its phase row and its send-back: the @box of its GO's `to` (the GO in a
+# dispatch seat's outbox, _spl_land_queue_go_file; a bare `to` is the
+# holder's box), only when it hashes to the entry's tag. No GO here (a
+# lander: <go> is its review msg; a forged entry): the box of the fleet
+# (_spl_land_train_fleet_boxes) whose name hashes to the entry's tag
+# (SPL-9450, review r1 W4). Else nothing, and the writer takes the lane's one
+# open row.
 _spl_land_train_lane_box() {
-  local c to=""
-  for c in "${SPOOL_ROOT:-/var/spool-hub}/$LT_HOLDER/outbox/"*"-${2:0:8}.json"; do
-    [[ -f "$c" ]] || continue
-    to="$(jq -r --arg g "$2" 'select(.msg_id == $g) | .to // ""' "$c" 2>/dev/null)"
-    [[ -n "$to" ]] && break
-  done
-  [[ -n "$to" ]] || return 0
-  [[ "$to" == *@* ]] || to="$to@$(_spl_land_queue_holder_box)"
-  [[ "${to##*@}" =~ ^[a-z0-9][a-z0-9-]{0,31}$ && "$(_spl_land_slot_owner "$to")" == "$1" ]] && echo "${to##*@}"
+  local f to="" b
+  f="$(_spl_land_queue_go_file "$LT_HOLDER" "$2")"
+  [[ -n "$f" ]] && to="$(_spl_land_queue_field_of "$f" to)"
+  if [[ -n "$to" ]]; then
+    [[ "$to" == *@* ]] || to="$to@$(_spl_land_queue_holder_box)"
+    [[ "${to##*@}" =~ ^[a-z0-9][a-z0-9-]{0,31}$ && "$(_spl_land_slot_owner "$to")" == "$1" ]] && echo "${to##*@}"
+    return 0
+  fi
+  while read -r b; do
+    [[ "$(_spl_land_slot_owner "${1%@*}@$b")" == "$1" ]] && { echo "$b"; return 0; }
+  done < <(_spl_land_train_fleet_boxes)
   return 0
+}
+
+# _spl_land_train_fleet_boxes - this box and every box the dispatch
+# lease.conf names (LEASE_MACHINE, LEASE_DESK_BOX, the LEASE_PRIORITY*
+# rankings, LEASE_FALLBACK_BOXES, LEASE_INTERMITTENT), one per line.
+_spl_land_train_fleet_boxes() {
+  { spl_box_name
+    tr ', ' '\n\n' <<<"${LEASE_MACHINE:-},${LEASE_DESK_BOX:-},${LEASE_PRIORITY:-},${LEASE_PRIORITY_ORCH:-},${LEASE_PRIORITY_DISPATCH:-},${LEASE_FALLBACK_BOXES:-},${LEASE_INTERMITTENT:-}"
+  } | awk '/^[a-z0-9][a-z0-9-]*$/ && !seen[$0]++'
 }
 
 # _spl_land_train_lane_to <lane id@box-tag> <go> - where a lane is sent to:
@@ -526,17 +542,15 @@ _spl_land_train_lane_to() {
   fi
 }
 
-# _spl_land_train_go_task <go> - the task_id of the GO message in the
-# holder's outbox, else land-train.
+# _spl_land_train_go_task <go> - the task_id of the GO message in a dispatch
+# seat's outbox; else a lander's own task (the review's task in the LANDER
+# row of <go>, plus `-land`, as review-go's lander brief names it); else
+# land-train.
 _spl_land_train_go_task() {
-  local c t=""
-  for c in "${SPOOL_ROOT:-/var/spool-hub}/$LT_HOLDER/outbox/"*"-${1:0:8}.json"; do
-    [[ -f "$c" ]] || continue
-    t="$(python3 -c 'import json,sys
-m = json.load(open(sys.argv[1]))
-print(m.get("task_id", "") if m.get("msg_id") == sys.argv[2] else "")' "$c" "$1" 2>/dev/null)"
-    [[ -n "$t" ]] && break
-  done
-  [[ "$t" =~ ^[A-Za-z0-9._:-]+$ ]] || t=land-train
+  local f t=""
+  f="$(_spl_land_queue_go_file "$LT_HOLDER" "$1")"
+  [[ -n "$f" ]] && t="$(_spl_land_queue_field_of "$f" task_id)"
+  [[ -n "$t" ]] || t="$(_spl_land_queue_lander_row "$1" | awk '{ print $4 "-land" }')"
+  [[ "$t" =~ ^[A-Za-z0-9._:-]+$ && "$t" != -land ]] || t=land-train
   echo "$t"
 }

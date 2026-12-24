@@ -1125,7 +1125,21 @@ $out"
   echo "$out"; return 1
 }
 
-# _spl_push_master_train_own <worktree> <state> <sha> <train top> - prints
+# _spl_push_master_train_range <worktree> <state> <seq> <sha> <train top> -
+# prints the landed range of this entry: from the lane's pushes.log, else
+# (the train ran on another box and could not write it, SPL-9450) from the
+# `range:` of the entry's release, checked the same way, and recorded in
+# pushes.log for its other readers. 1 when neither has it.
+_spl_push_master_train_range() {
+  local r
+  _spl_push_master_train_own "$1" "$2/pushes.log" "$4" "$5" && return 0
+  r="$(cd "$1" && _spl_land_queue_field "$1" "refs/land-queue/$3-done" range)"
+  r="$(_spl_push_master_train_own "$1" <(echo "- $r") "$4" "$5")" || return 1
+  echo "$(date -u +%FT%TZ) $r" >>"$2/pushes.log" || return 1
+  echo "$r"
+}
+
+# _spl_push_master_train_own <worktree> <pushes.log> <sha> <train top> - prints
 # `<base>..<top>`, the range the train landed for the queued <sha>: the newest
 # line of the lane's pushes.log whose top is on <train top> and is <sha> as
 # the train's rebase leaves it (the same author, author date and message; a
@@ -1133,9 +1147,9 @@ $out"
 # twice in one train, so the train's top is never this entry's (R7 r2 W1).
 # 1 when no line is this entry's.
 _spl_push_master_train_own() {
-  local wt="$1" log="$2/pushes.log" sha="$3" ttop="$4" want r t
+  local wt="$1" log="$2" sha="$3" ttop="$4" want r t
   want="$(git -C "$wt" log -1 --no-mailmap --format='%an%x1f%ae%x1f%ad%x1f%B' "$sha" 2>/dev/null)" && [[ -n "$want" ]] || return 1
-  [[ -s "$log" ]] || return 1
+  [[ -r "$log" ]] || return 1
   while read -r _ r; do
     [[ "$r" =~ ^[0-9a-f]{40}[.][.]([0-9a-f]{40})$ ]] || continue
     t="${BASH_REMATCH[1]}"
@@ -1149,8 +1163,8 @@ _spl_push_master_train_own() {
 # the land queue: queued -> 3 and its place in line. Released: its own
 # <seq>-done's `why:` is the verdict. `landed-<top12>` with that train top on
 # <remote>/master -> PUSHED <this entry's own top>, range= its own range from
-# the lane's pushes.log, 0. `landed-*` with the top not confirmed (a failed
-# fetch, a stale <remote>/master, no pushes.log line yet) -> stays QUEUED, 3:
+# the lane's pushes.log or the release, 0. `landed-*` with the top not confirmed (a failed
+# fetch, a stale <remote>/master, no range yet) -> stays QUEUED, 3:
 # never REFUSED for a land it could not see (R7 r2 W2). Any other `why:`
 # (sent-back, hand) -> REFUSED, 1.
 _spl_push_master_train_status() {
@@ -1178,9 +1192,9 @@ _spl_push_master_train_status() {
           echo "land queue: entry $seq released ($why), but $t12 is not on $remote/master here yet (a failed fetch?): still QUEUED, poll again"
           return 3
         fi
-        if ! own="$(_spl_push_master_train_own "$wt" "$state" "$sha" "$top")"; then
+        if ! own="$(_spl_push_master_train_range "$wt" "$state" "$seq" "$sha" "$top")"; then
           cat "$state/status"
-          echo "land queue: entry $seq released ($why), but no line of $state/pushes.log is the landed range of ${sha:0:12} yet: still QUEUED, poll again"
+          echo "land queue: entry $seq released ($why), but neither $state/pushes.log nor its release has the landed range of ${sha:0:12} yet: still QUEUED, poll again"
           return 3
         fi
         printf 'PUSHED %s\nby=land-train entry %s\nqueued=%s\ntrain=%s\nrange=%s\nfinished=%s\n' "${own#*..}" "$seq" "$sha" "$top" "$own" "$(date -u +%FT%TZ)" >"$state/status.tmp"

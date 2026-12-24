@@ -85,7 +85,14 @@ A pass, in order:
    `<SPOOL_ROOT>/<lane>/lifetime/push-master/pushes.log`, the range exactly that
    lane's rebased commits, so Rule 2 (`do_spl_accepted_close`) reads it as one
    the lane's own push worker wrote. Then its entry is released
-   (`refs/land-queue/<NNNNNN>-done`).
+   (`refs/land-queue/<NNNNNN>-done`), and the release names that range
+   (`range: <base>..<top>`). A lane of another box has no spool here: the
+   train writes no `pushes.log` line for it, and its own `PUSH_CMD=status`
+   on its box reads the range from the release, checks it as it checks a
+   `pushes.log` line (its top on the train's top, the queued sha as rebased),
+   then appends it to its own `pushes.log` once, where Rule 2, the lane end
+   post and the lane issue's landed check read it (SPL-9450, review r1 T2;
+   test case 16).
 9. **A killed run** (SPL-9450): before the push the train writes the journal
    `<state>/landing` (`top <sha>`, then `<seq> <lane> <sha> <go> <base>
    <top>` per entry) and removes it after the last release, or after a
@@ -109,6 +116,15 @@ SPL-8401): the lane works again, so the box pick counts it; the enqueue
 wrote `wait-land` (`do_spl_land_queue`). The box of that row is the `@box`
 of the GO's `to` (a bare `to` is the holder's), used only when it hashes to
 the entry's box tag; test `csi-spl-orc/src/bash/tests/spl-land-train-phase.tst.sh`.
+The GO is read from the outbox of a dispatch seat of this machine. With no
+GO there (a lander, whose go is its review msg), the box is the fleet box
+whose name hashes to the entry's tag: this box and the boxes the dispatch
+`lease.conf` names (`LEASE_MACHINE`, `LEASE_DESK_BOX`, the `LEASE_PRIORITY*`
+rankings, `LEASE_FALLBACK_BOXES`, `LEASE_INTERMITTENT`); a lander's task is
+the review's task of its `LANDER` row plus `-land`. So the `reject` reaches
+`<id>@<its box>` on its own task, and its status there reads `REFUSED`
+(SPL-9450, review r1 W4; test case 17). A box none of them names gets no
+`reject` (a WARN); its status still reads `REFUSED`.
 
 ### 1.2 Where the proof is (SPL-9450)
 

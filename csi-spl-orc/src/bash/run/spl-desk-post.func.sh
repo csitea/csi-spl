@@ -80,8 +80,7 @@ do_spl_desk_post() {
   local ask
   ask="$(spl_go_ask_check "$body")" || { do_log "FATAL $(spl_go_ask_refusal "$ask")"; return 1; }
 
-  local hub d
-  hub="$SPL_HUB_URL"
+  local hub="$SPL_HUB_URL" d
   d="$(spl_desk_dir "$tenant" "$box")" || [[ $? -eq 1 ]] || return 1
   spl_desk_undelivered_refuse "$d" "$box" "$tenant" "$agent" && return 1
   if (( dry )); then

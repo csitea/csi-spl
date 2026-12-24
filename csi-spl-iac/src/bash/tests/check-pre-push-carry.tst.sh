@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# test-timeout: 300 -- 65 s and 87 s solo (n=1 each; the second: 90 s of CPU at load 16 on 16 cores); the 120 s default killed it once at load5 33
 #------------------------------------------------------------------------------
 # Purpose: the carried review verdict (SPL-9086): a land run (PRE_PUSH_REF=
 #          master) re-uses the green orc / orc-features verdict of the review

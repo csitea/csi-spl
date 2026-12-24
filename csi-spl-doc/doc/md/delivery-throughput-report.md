@@ -117,6 +117,37 @@ Code: `csi-spl-orc/src/bash/run/spl-report-w-categories.func.sh` and
 `spl-report-w-categories.py` beside it; test:
 `csi-spl-orc/src/bash/tests/spl-report-w-categories.tst.sh`.
 
+## 7. Wrong W findings per reviewer vendor
+
+Spec 208 section 3.4 (owner: "Count wrong W findings per reviewer vendor;
+above 15% the prompt is tightened"). Two actions, not part of the weekly
+report:
+
+- **Record a ruling**, when the dispatch holder, the second reviewer of a pair
+  or the owner says that a `W<n>` was wrong. A finding the author fixed was
+  right: never record it. The author does not rule on their own change.
+
+  `cd csi-spl-orc && FALSE_W_MSG=<msg_id> FALSE_W_REF=W2 FALSE_W_VENDOR=grok FALSE_W_BY=<id> FALSE_W_REASON="<why>" ./run -a do_spl_review_false_w`
+
+  It adds one row to `$SPOOL_ROOT/dispatch/false-w.tsv`, once per message and
+  number, and refuses a finding that the message does not hold open. Run it on
+  a box that holds the review message.
+- **Print the rate**, default the last 14 days, in about 2 s, read only:
+
+  `cd csi-spl-orc && ./run -a do_spl_report_reviewer_false_w`
+
+  Verdicts and findings are counted as in section 6. A vendor with fewer than
+  10 findings is `too few to judge`; above 15% it is `ALERT tighten-prompt`,
+  and one `TASK` .. `END TASK` text to queue as a brief is printed. The report
+  changes no prompt and queues nothing.
+- **A rate of 0** means that nobody ruled as much as that all were right; with
+  no ruling at all a `NOTE` says so. Rulings live on the box that recorded
+  them, and `rulings_outside` counts those not in the window or not on this box.
+
+Code: `csi-spl-orc/src/bash/run/spl-review-false-w.func.sh`,
+`spl-report-reviewer-false-w.func.sh` and `spl-review-false-w.py` beside them;
+test: `csi-spl-orc/src/bash/tests/spl-review-false-w.tst.sh`.
+
 Code: `csi-spl-orc/src/bash/run/report-delivery-throughput.func.sh`; test:
 `csi-spl-orc/src/bash/tests/report-delivery-throughput.tst.sh`.
 

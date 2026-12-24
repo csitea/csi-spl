@@ -303,7 +303,9 @@
            + here: tags are edited in the open topic's header. Row T6
            (poll bdbd5ee3 #4 B): a tag reads #name, its name "Tag name". On /tag/ the
            card also names its channel, since the list spans channels. -->
-      <p v-if="channelPill || cardTags.length" class="msg-tags" data-testid="topic-tag-chips">
+      <!-- spec 212 M3 (5.2): a message's own tags in the same slot, on every card of an open
+           topic (no is_parent gate), keyed by msg_id; a click filters the discussion by it -->
+      <p v-if="channelPill || cardTags.length || msgTags.length" class="msg-tags" data-testid="topic-tag-chips">
         <NuxtLink
           v-if="channelPill"
           class="msg-tag msg-tag--channel"
@@ -324,6 +326,18 @@
           :aria-label="t('topic_tags.chip_aria', { tag })"
           @click.stop
         >#{{ tag }}</NuxtLink>
+        <button
+          v-for="tag in msgTags"
+          :key="'m:' + msg.msg_id + ':' + tag"
+          type="button"
+          class="msg-tag msg-tag--msg"
+          data-testid="msg-tag-chip"
+          :data-tag="tag"
+          :aria-pressed="msgTagStore.active.includes(tag)"
+          :aria-label="t('message_tags.chip_aria', { tag })"
+          :title="t('message_tags.chip_aria', { tag })"
+          @click.stop="msgTagStore.add(tag)"
+        >#{{ tag }}</button>
       </p>
       <!-- SPL-1024: a card moved to this channel names its home channel, a
            moved reply the topic it came from. Its own line under the author
@@ -644,6 +658,7 @@ import { useChannelStore } from '~/stores/channel'
 import { TOPIC_PRIORITY_DEFAULT, topicPriority } from '~/utils/topic-list-order.mjs'
 import { useCardTopicSelect } from '~/composables/useTopicSelect'
 import { useTopicTagsStore } from '~/stores/topic-tags'
+import { useMessageTagsStore } from '~/stores/message-tags'
 import { afterSheetBack, requestTagEdit } from '~/composables/useTopicTagEdit'
 import { productPath } from '~/utils/signed-out-redirect.mjs'
 
@@ -787,6 +802,9 @@ const issueTo = computed(() => localePath({ path: '/issues', query: { issue: Str
 const tagStore = useTopicTagsStore()
 const tagCard = computed(() => Boolean(props.topicLink) && props.msg.is_parent !== 0 && Boolean(props.msg.task_id))
 const cardTags = computed(() => (tagCard.value ? tagStore.tagsByTask[String(props.msg.task_id)] || [] : []))
+/* spec 212 M3: the message's own tags, on the cards of an open topic (never a middle-pane topic card) */
+const msgTagStore = useMessageTagsStore()
+const msgTags = computed(() => (props.topicLink || !Array.isArray(props.msg.tags) ? [] : props.msg.tags))
 const cardRoute = useRoute()
 const channelPill = computed(() => tagCard.value && Boolean(props.msg.channel) && /^\/tag\/[^/]+$/.test(productPath(cardRoute.path)))
 
@@ -1146,6 +1164,9 @@ onMounted(() => {
 .msg-tag:hover { color: var(--color-fg); background: var(--color-selected); }
 .msg-tag:focus-visible { outline: var(--focus-ring-w) solid var(--focus-ring); outline-offset: var(--focus-offset); }
 .msg-tag--channel { color: var(--color-fg); border: 1px solid var(--color-border); }
+/* spec 212 M3: a message's own tag is a button (it filters); no button chrome */
+.msg-tag--msg { border: 0; font: inherit; font-size: 0.75rem; cursor: pointer; }
+.msg-tag--msg[aria-pressed="true"] { color: var(--color-fg); background: var(--color-selected); }
 .msg-moved {
   margin: 0;
   min-width: 0;

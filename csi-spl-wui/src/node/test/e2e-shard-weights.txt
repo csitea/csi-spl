@@ -234,6 +234,8 @@
 # bundle (n=1, 2026-12-23), until a refresh measures CI.
 # issue-path (SPL-9283) is new: 19 s, its one runner line on a generated mock bundle
 # (n=1, 2026-12-24, local), until a refresh measures CI.
+# message-tags-filter (spec 212 M3, SPL-9440) is new: 4 s, its one runner line on a generated mock
+# bundle (n=1, 2026-12-24), until a refresh measures CI.
 tests/e2e/about-page.test.mjs 7
 tests/e2e/act-as.test.mjs 13
 tests/e2e/add-to-note.test.mjs 138
@@ -439,6 +441,7 @@ tests/e2e/mention-direct.test.mjs 5
 tests/e2e/merge-by-drag.test.mjs 8
 tests/e2e/merge-by-touch-drag.test.mjs 13
 tests/e2e/message-measure.test.mjs 4
+tests/e2e/message-tags-filter.test.mjs 4
 tests/e2e/message-order.test.mjs 15
 tests/e2e/mobile-back-stuck.test.mjs 32
 tests/e2e/mobile-back-wait.test.mjs 36

@@ -673,6 +673,20 @@
     "error_archived": "Šī tēma ir arhivēta: tās birkas nevar mainīt",
     "error_generic": "Birka netika saglabāta. Mēģiniet vēlreiz."
   },
+  "message_tags": {
+    "chip_aria": "Rādīt tikai ziņojumus ar birku #{tag}",
+    "filter_label": "Ziņojumi ar birku",
+    "remove_aria": "Noņemt #{tag} no filtra",
+    "open_issue": "Atvērt uzdevumu",
+    "clear": "Notīrīt filtru",
+    "clear_hint": "Atkal rādīt visu diskusiju (Esc)",
+    "failed": "Ziņojumus ar birku neizdevās ielādēt. Mēģiniet vēlreiz.",
+    "loading": "Ielādē ziņojumus ar birku…",
+    "empty": "Nevienam ziņojumam, ko varat lasīt, nav šīs birkas.",
+    "more": "Rādīt vairāk",
+    "dm": "Tiešais ziņojums",
+    "source": "{where} · {title}"
+  },
   "composer": {
     "biz_owner": "uzņēmuma īpašnieks",
     "mention_suggestions": "Pieminēšanas ieteikumi",

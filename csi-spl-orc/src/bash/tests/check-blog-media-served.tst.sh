@@ -171,6 +171,27 @@ if cmp -s "$ACTION" "$T/m-type.sh"; then fail "CONTROL type: the sed changed not
   ((rc == 0)) && pass "CONTROL: without the image/* check the HTML picture passes (red)" || fail "CONTROL type: still rc=$rc"
 fi
 
+# --- 5. decks (SPL-9279) ------------------------------------------------------
+# dsite <code> <type>: a good post whose fi copy names a deck answering so
+dsite() {
+  site "$OG" 200 image/webp 200 image/webp
+  echo "{\"locales\":{\"en\":[{\"id\":\"$ID\",\"image\":\"$ID.webp\"}],\"fi\":[{\"id\":\"$ID\",\"image\":\"$ID.webp\",\"deck\":\"$ID-deck-fi.pdf\"}]}}" >"$T/body/index"
+  echo "$DECK_URL $1 $2" >>"$MAP"
+}
+DECK_URL="$SITE/blog/files/$ID-deck-fi.pdf"
+dsite 200 application/pdf; cs
+((rc == 0)) && grep -q "OK 3 blog picture URL" "$T/o" && [[ "$(asks "$DECK_URL")" == 1 && "$(page_asks)" == 1 ]] && pass "a deck answering 200 application/pdf: rc 0, asked once" || fail "deck: rc=$rc $(cat "$T/o")"
+dsite 200 'text/html;charset=utf-8'; cs
+((rc == 1)) && grep -q "FATAL blog picture not served: $ID: $DECK_URL answers 200 text/html.*not a PDF" "$T/o" && [[ "$(asks "$DECK_URL")" == 6 ]] &&
+  pass "the site's HTML in place of a deck: rc 1, named, asked 6 times" || fail "deck html: rc=$rc asks $(asks "$DECK_URL") $(cat "$T/o")"
+dsite 404 application/pdf; cs
+((rc == 1)) && grep -q "$DECK_URL answers 404" "$T/o" && pass "a 404 deck: rc 1" || fail "deck 404: rc=$rc $(cat "$T/o")"
+sed 's/\^200\\ application\/pdf/^200/' "$ACTION" >"$T/m-deck.sh"
+if cmp -s "$ACTION" "$T/m-deck.sh"; then fail "CONTROL deck: the sed changed nothing"; else
+  dsite 200 'text/html;charset=utf-8'; cs "$T/m-deck.sh"
+  ((rc == 0)) && pass "CONTROL: without the application/pdf check the HTML passes as a deck (red)" || fail "CONTROL deck: rc=$rc $(cat "$T/o")"
+fi
+
 # --- 6. a wrong answer is retried; only a still-wrong one fails (SPL-7737) ---
 site "$OG" 200 image/webp 200 image/webp; cs
 [[ "$(asks "$OG")" == 1 && -z "$(sleeps)" ]] && pass "a good site: one ask per URL, no retry, no wait" ||

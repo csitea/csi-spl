@@ -474,7 +474,7 @@ spl_spawn_place_home_hold() {  # MARKED ROWS
 # gate (spl_spawn_place_p1_hold): a priority-1 row on any box holds this
 # box's lower rows too.
 spl_spawn_place_tick() {  # HOLDER [home]
-  local holder="$1" home="${2:-}" all rows marked head why
+  local holder="$1" home="${2:-}" all rows lead marked head why
   SPAWN_PLACE_ONLY_BOX="${home:+$ASKS_BOX}"  # SPL-8809
   spl_ww_state
   [[ -n "$home" ]] || spl_spawn_group_feed "$holder"
@@ -517,25 +517,30 @@ spl_spawn_place_tick() {  # HOLDER [home]
   rows="$(spl_spawn_place_after_hold "$rows" "$marked")"
   rows="$(spl_spawn_place_line "$rows")"
   rows="$(spl_spawn_place_tier_line "$holder" "$rows" "$all" "$home")"
+  rows="$(spl_spawn_place_p1_pass_line "$all" "$rows")"
+  lead="$rows"  # SPL-9429: the rows that may take a free place
+  [[ "$rows" != *'"_pp"'* ]] || lead="$(jq -c '[.[] | select(._pp | not)]' <<<"$rows")"
   [[ -n "$home" ]] || spl_spawn_place_band_sample
   head="$(jq -c '.[0] // empty' <<<"$rows")"
   [[ -n "$head" ]] || { do_log "INFO the spawn queue is empty, or holds only asks for the holder while one is with it, or only asks the priority barrier holds"; return 0; }
   if why="$(spl_spawn_place_no_room)"; then
-    if spl_spawn_place_gap_skip "$head" "$rows" "$why"; then  # SPL-9093: this row only, the others wait the gap
+    if spl_spawn_place_gap_skip "$head" "$lead" "$why"; then  # SPL-9093: this row only, the others wait the gap
       spl_spawn_place_room_wait "" ""
       spl_spawn_place_take_next "$holder" "$SPAWN_PLACE_GAP_PICK" "[$SPAWN_PLACE_GAP_PICK]"
       return 0
     fi
     spl_spawn_place_room_wait "$(jq -r '.ask_id' <<<"$head")" "$why"
-    spl_spawn_place_seat_take "$holder" "$rows" "$why" && return 0
-    [[ -z "$home" ]] && spl_spawn_place_preempt_take "$holder" "$head" "$rows" "$why" && return 0
+    spl_spawn_place_seat_take "$holder" "$lead" "$why" && return 0
+    [[ -z "$home" ]] && spl_spawn_place_preempt_take "$holder" "$head" "$lead" "$why" && return 0
+    [[ "$lead" == "$rows" ]] || { spl_spawn_place_seat_take "$holder" "$(jq -c '[.[] | select(._pp)]' <<<"$rows")" "$why" && return 0; }
     # SPL-8608: the UTC time of each hold, for do_spl_spawn_place_gap_report
     do_log "INFO hold: $why; ask $(jq -r '.ask_id[0:8]' <<<"$head") stays position $(jq -r '"\(.position) of \(.queue_len)"' <<<"$head"); at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
     return 0
   fi
   spl_spawn_place_room_wait "" ""
-  head="$(spl_spawn_place_band "$head" "$rows" "$holder")"
-  spl_spawn_place_take_next "$holder" "$head" "$rows"
+  [[ "$lead" != "[]" ]] || { do_log "INFO PRIO-01 first (SPL-9429): there is room, so the priority-1 row goes first and the review row(s) wait"; return 0; }
+  head="$(spl_spawn_place_band "$head" "$lead" "$holder")"
+  spl_spawn_place_take_next "$holder" "$head" "$lead"
 }
 
 # 3. SPL-8402 gap 4: the room hold (spl_spawn_place_no_room: windows, the
@@ -584,7 +589,7 @@ spl_spawn_place_mark() {  # ROWS
     launchable+=("$id")
     grep -qE '^[*]*Resume-Lane[*]*: *[a-z]-[0-9]{3}' "$REPLY" 2>/dev/null && resumes+=("$id")
     spl_ww_blocker "$REPLY" && blockers+=("$id")
-    grep -qE '^# +(Lane brief: +LAND([[:space:]]|$)|LAND SPL-)' <<<"$(grep -m1 '^# ' "$REPLY" 2>/dev/null)" && landers+=("$id")
+    spl_spawn_place_land_brief "$REPLY" && landers+=("$id")
   done < <(jq -r '.[] | select((.placement // "") != "") | "\(.ask_id)\t\(.placement | sub("^[^:]*:"; ""))"' <<<"$1")
   [[ -r "$f" ]] && mapfile -t handed < <(grep -xF -f <(jq -r '.[].ask_id' <<<"$1") "$f" | sort -u)
   if { (( ${#handed[@]} == 0 )) || printf '%s\n' "${handed[@]}"; } >"$f.$$"; then mv -f "$f.$$" "$f"; else rm -f "$f.$$"; fi
@@ -592,6 +597,11 @@ spl_spawn_place_mark() {  # ROWS
     --argjson k "$(spl_spawn_place_json_ids "${blockers[@]}")" --argjson r "$(spl_spawn_place_json_ids "${resumes[@]}")" \
     --argjson d "$(spl_spawn_place_json_ids "${landers[@]}")" \
     '[.[] | .ask_id as $i | . + {_l: ($l | index($i) != null), _h: ($h | index($i) != null), _k: ($k | index($i) != null), _r: ($r | index($i) != null), _d: ($d | index($i) != null)}]' <<<"$1"
+}
+
+# 0 = the first heading of BRIEF says LAND (_d, SPL-8653).
+spl_spawn_place_land_brief() {  # BRIEF
+  grep -qE '^# +(Lane brief: +LAND([[:space:]]|$)|LAND SPL-)' <<<"$(grep -m1 '^# ' "$1" 2>/dev/null)"
 }
 
 # PRIO-01 FIRST, AND ALONE (SPL-8310; owner HUM-10, 2026-12-17: "DO NOT
@@ -608,8 +618,11 @@ spl_spawn_place_mark() {  # ROWS
 # A priority-1 row that cannot start (held on its After:, paused) holds no
 # row (spl_spawn_q_p1_stuck, SPL-8402): one INFO line a tick names it, and
 # its own WAIT line says so (spl_spawn_place_p1_note).
+# SPL-9429: a review seat that may pass (spl_spawn_q_p1_review_pass) stays,
+# marked _pp = the priority-1 rows it passes; the tick starts it only on a
+# room hold, past it (spl_spawn_place_seat_take), never on a free place.
 spl_spawn_place_p1_hold() {  # ALL MARKED_ROWS
-  local id row ahead held=() rc=0
+  local id row ahead held=() pass=() rc=0
   spl_spawn_q_p1_r "$1" || rc=$?
   [[ -z "$SPL_SPAWN_P1_STUCK" ]] ||
     do_log "INFO PRIO-01 first (SPL-8402): priority-1 row(s) that cannot start hold no row: ${SPL_SPAWN_P1_STUCK//$'\n'/; }" >&2
@@ -620,13 +633,32 @@ spl_spawn_place_p1_hold() {  # ALL MARKED_ROWS
   ahead="$REPLY"
   while IFS=$'\t' read -r id row; do
     spl_spawn_q_p1_holds "$row" || continue
+    if spl_spawn_q_p1_review_pass "$row"; then pass+=("$id"); continue; fi
     held+=("$id")
     spl_spawn_place_wait "$id" "PRIO-01 first: priority-1 row(s) not started: $ahead (SPL-8310)"
   done < <(jq -r "$(spl_spawn_place_prio_jq)"' .[] | select(.state == "queued" and eprio != 1) | "\(.ask_id)\t\(tojson)"' <<<"$2")
   spl_spawn_place_wait_keep held "$(printf '%s\n' "${held[@]}")" "^PRIO-01 first: "
   (( ${#held[@]} == 0 )) ||
     do_log "INFO PRIO-01 first (SPL-8310): ${#held[@]} row(s) below priority 1 hold ($(printf '%s\n' "${held[@]}" | cut -c1-8 | paste -sd' ')): priority-1 row(s) not started: $ahead" >&2
-  jq -c --argjson h "$(spl_spawn_place_json_ids "${held[@]}")" '[.[] | select(.ask_id as $i | $h | index($i) | not)]' <<<"$2"
+  jq -c --argjson h "$(spl_spawn_place_json_ids "${held[@]}")" --argjson p "$(spl_spawn_place_json_ids "${pass[@]}")" --arg a "$ahead" \
+    '[.[] | .ask_id as $i | select($h | index($i) | not) | if ($p | index($i)) != null then ._pp = $a else . end]' <<<"$2"
+}
+
+# SPL-9429: LINE after every hold of this tick, the passing review rows (_pp)
+# last, so a priority-1 row in line is the head. The rule is read again: a
+# hold of this tick replaced a priority-1 row's room line, so that row holds
+# the review rows again, each with its PRIO-01 wait line.
+spl_spawn_place_p1_pass_line() {  # ALL LINE
+  local id
+  [[ "$2" == *'"_pp"'* ]] || { printf '%s' "$2"; return 0; }
+  if spl_spawn_q_p1_r "$1" && ! spl_spawn_q_p1_room; then
+    while IFS= read -r id; do
+      spl_spawn_place_wait "$id" "PRIO-01 first: priority-1 row(s) not started: $REPLY (SPL-8310)"
+    done < <(jq -r '.[] | select(._pp) | .ask_id' <<<"$2")
+    jq -c '[.[] | select(._pp | not)]' <<<"$2"
+    return 0
+  fi
+  jq -c 'sort_by(has("_pp"))' <<<"$2"
 }
 
 # The WAIT line's tail for a held row of priority PRIO (SPL-8402): "; priority
@@ -672,12 +704,13 @@ spl_spawn_place_prio_jq() { printf '%s' 'def eprio: if (.class // "") == "ci" th
 # of priority 4 or 5 is not held while $b is 2..5 (SPL-9120; owner HUM-10,
 # t1 26fb2390, poll cb971404 = B, msg 4209eb5f: "the placer takes a review,
 # takeover or land row of any priority 2..5 before any author row of 2..5";
-# it replaces Q13 = A for those rows); while $b is 1 it waits like any row.
+# it replaces Q13 = A for those rows); while $b is 1 it waits like any row,
+# but for a review seat PRIO-01 let pass (_pp, SPL-9429).
 spl_spawn_place_held_jq() {
   spl_spawn_place_prio_jq
   spl_spawn_place_review_row_jq
   # shellcheck disable=SC2086 # one ask id per word
-  printf ' def p1pre: %s; def held($b): eprio as $p | (.ask_id as $i | p1pre | index($i) | not) and (($p > 3 and $p > $b and ($b == 1 or (revrow | not))) or ($p == 3 and $b == 1));' \
+  printf ' def p1pre: %s; def held($b): eprio as $p | (._pp | not) and (.ask_id as $i | p1pre | index($i) | not) and (($p > 3 and $p > $b and ($b == 1 or (revrow | not))) or ($p == 3 and $b == 1));' \
     "$(spl_spawn_place_json_ids ${SPAWN_PLACE_P1_EXEMPT:-})"
 }
 
@@ -1287,8 +1320,7 @@ spl_spawn_place_seat_overflow() {
 # agy out).
 spl_spawn_place_seat_past() {  # PLACEMENT WHY [BOX]
   local brief ovf pick why box="${3:-}" vendor=""
-  [[ "$2" == "the fleet load target says hold"*"overflow mark"* || "$2" == "the fleet load target says hold"*"per-core lane cap"* \
-    || "$2" == "the fleet load target says hold"*"has free capacity"* ]] || return 1
+  spl_spawn_place_seat_hold "$2" || return 1
   spl_spawn_place_brief_r "${1#*:}"; brief="$REPLY"
   [[ -n "$brief" ]] && spl_spawn_place_seat_pass "$brief" || return 1
   ovf="$(spl_spawn_place_seat_overflow)" || return 1
@@ -1305,6 +1337,13 @@ spl_spawn_place_seat_past() {  # PLACEMENT WHY [BOX]
   why="$(spl_spawn_place_agy_not_in "${1%%:*}" "${pick%% *}" "${1#*:}")"
   [[ -z "$why" ]] || { do_log "INFO no review-seat pass on ${pick%% *} for an agy seat: $why" >&2; return 1; }
   printf '%s' "$pick"
+}
+
+# 0 = the hold WHY is one a review seat may pass: the load pick's overflow,
+# lane-cap or free-capacity hold; not the gap, the window ceiling, a cordon.
+spl_spawn_place_seat_hold() {  # WHY
+  [[ "$1" == "the fleet load target says hold"*"overflow mark"* || "$1" == "the fleet load target says hold"*"per-core lane cap"* \
+    || "$1" == "the fleet load target says hold"*"has free capacity"* ]]
 }
 
 # 2e. Prints why BOX takes no logged review seat of VENDOR now, at the seats'
@@ -1388,8 +1427,8 @@ spl_spawn_place_seat_take() {  # HOLDER ROWS WHY
   local what="CPU overflow"
   [[ "$3" == *"per-core lane cap"* && "$3" != *"overflow mark"* ]] && what="per-core lane cap"
   [[ "$3" == *"has free capacity"* ]] && what="no free capacity"
-  do_log "INFO review seat past the $what hold: ask $(jq -r '.ask_id[0:8]' <<<"$seat") launches on the review seats' overflow mark $(spl_spawn_place_seat_overflow)% (pick $pick); every other row holds: $3"
-  spl_spawn_place_take "$1" "$(jq -c 'del(._l, ._h, ._k, ._r, ._d)' <<<"$seat")" || :
+  do_log "INFO review seat past the $what hold: ask $(jq -r '.ask_id[0:8]' <<<"$seat") launches on the review seats' overflow mark $(spl_spawn_place_seat_overflow)% (pick $pick); every other row holds: $3$(jq -r 'if ._pp then "; it passes priority-1 row(s) \(._pp), no box has room for them (SPL-9429)" else "" end' <<<"$seat")"
+  spl_spawn_place_take "$1" "$(jq -c 'del(._l, ._h, ._k, ._r, ._d, ._pp)' <<<"$seat")" || :
   return 0
 }
 

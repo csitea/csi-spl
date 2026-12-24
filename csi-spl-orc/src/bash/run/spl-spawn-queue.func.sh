@@ -242,6 +242,7 @@ spl_spawn_q_rows() {
 spl_spawn_q_p1_r() {  # ROWS
   local lines id slug row ahead="" stuck="" sids=""
   REPLY="" SPL_SPAWN_P1_EXEMPT="" SPL_SPAWN_P1_STUCK="" SPL_SPAWN_P1_STUCK_IDS=""
+  SPL_SPAWN_P1_AHEAD="" SPL_SPAWN_P1_ROOM=""  # the rows of REPLY, one JSON a line, for spl_spawn_q_p1_room (SPL-9429)
   spl_spawn_q_place_load
   jq -e 'type == "array"' >/dev/null 2>&1 <<<"$1" ||
     { do_log "WARN PRIO-01 first (SPL-8310): the queue rows could not be read: every row below priority 1 holds" >&2; REPLY="the queue rows could not be read"; return 0; }
@@ -252,7 +253,7 @@ spl_spawn_q_p1_r() {  # ROWS
   while IFS=$'\x1f' read -r id slug row; do  # not a tab: IFS whitespace folds an empty placement
     if spl_spawn_q_p1_stuck "$row"; then
       stuck+="${stuck:+$'\n'}${id:0:8} (${slug:-no placement}): $REPLY"; sids+="${sids:+$'\n'}$id"
-    else ahead+="${ahead:+, }${id:0:8} (${slug:-no placement})"; fi
+    else ahead+="${ahead:+, }${id:0:8} (${slug:-no placement})"; SPL_SPAWN_P1_AHEAD+="$row"$'\n'; fi
   done <<<"$lines"
   # shellcheck disable=SC2034 # read by spl_spawn_place_p1_hold, spl_spawn_place_p1_stuck_ids
   SPL_SPAWN_P1_STUCK="$stuck" SPL_SPAWN_P1_STUCK_IDS="$sids"
@@ -326,15 +327,55 @@ spl_spawn_q_place_load() {
 # before its holds, so it reads the last tick's: a hold that just ended
 # counts one tick more, then the row holds again.
 spl_spawn_q_p1_hold_r() {  # ROW
-  local id why="" d cls
+  local why cls
+  spl_spawn_q_p1_why_r "$1"; why="$REPLY" REPLY=""
+  cls="$(spl_spawn_q_p1_hold_class "$why")"
+  [[ -z "$cls" ]] || REPLY="$cls: ${why:0:120}"
+}
+
+# REPLY = ROW's last hold line (this box's, else the hub's), "" when none.
+spl_spawn_q_p1_why_r() {  # ROW
+  local id why="" d
   REPLY=""
   id="$(jq -r '.ask_id // ""' <<<"$1" 2>/dev/null)"
   d="$(spool_asks_dir 2>/dev/null)"
   [[ -z "$id" || -z "$d" || ! -r "$d/.place.wait" ]] ||
     why="$(awk -F'\t' -v a="$id" '$1 == a { sub(/^[^\t]*\t[^\t]*\t/, ""); print; exit }' "$d/.place.wait" 2>/dev/null)"
   [[ -n "$why" ]] || why="$(jq -r '.hold_reason // ""' <<<"$1" 2>/dev/null)"
-  cls="$(spl_spawn_q_p1_hold_class "$why")"
-  [[ -z "$cls" ]] || REPLY="$cls: ${why:0:120}"
+  REPLY="$why"
+}
+
+# SPL-9429: 0 = every priority-1 row that holds the line (the last
+# spl_spawn_q_p1_r's) is queued on a room hold ("no room: ..."). One that is
+# acked, has no hold line or is on any other hold: 1. Read once per
+# spl_spawn_q_p1_r; rows it could not read: 1.
+spl_spawn_q_p1_room() {
+  local row REPLY
+  if [[ -z "$SPL_SPAWN_P1_ROOM" ]]; then
+    [[ -n "$SPL_SPAWN_P1_AHEAD" ]] && SPL_SPAWN_P1_ROOM=1 || SPL_SPAWN_P1_ROOM=0
+    while IFS= read -r row; do
+      [[ -n "$row" ]] || continue
+      spl_spawn_q_p1_why_r "$row"
+      [[ "$REPLY" == "no room: "* ]] && jq -e '.state == "queued"' >/dev/null 2>&1 <<<"$row" || { SPL_SPAWN_P1_ROOM=0; break; }
+    done <<<"$SPL_SPAWN_P1_AHEAD"
+  fi
+  [[ "$SPL_SPAWN_P1_ROOM" == 1 ]]
+}
+
+# SPL-9429 (owner HUM-10, t1 66e16d99, form 25b9c79a, answer b6af3cf9: "A -
+# Yes, reviews only"): 0 = ROW, which PRIO-01 holds, is a review seat and may
+# pass, as every priority-1 row waits for a box with room. Never a takeover,
+# a LAND row or new work. The one rule of the placer (spl_spawn_place_p1_hold)
+# and the claim (spl_spawn_claim_p1). The hold lines are one tick old, so each
+# caller also asks for room NOW: when there is some, the priority-1 row has
+# the first claim. After spl_spawn_q_p1_r; keeps its REPLY.
+spl_spawn_q_p1_review_pass() {  # ROW
+  local REPLY
+  spl_spawn_q_p1_room || return 1
+  jq -e "$(spl_spawn_place_review_row_jq)"' seatrow and ((landrow or takerow) | not)' >/dev/null 2>&1 <<<"$1" || return 1
+  spl_spawn_place_brief_r "$(jq -r '.placement // "" | sub("^[^:]*:"; "")' <<<"$1")"
+  [[ -z "$REPLY" ]] || ! spl_spawn_place_land_brief "$REPLY" || return 1
+  spl_spawn_place_review_row_ok "$1"
 }
 
 # SPL-8402 gap 3: the class of the hold line WHY that makes a priority-1 row

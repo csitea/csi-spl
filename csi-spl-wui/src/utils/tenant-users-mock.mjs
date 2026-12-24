@@ -33,7 +33,7 @@ function mockMailStep(prev, at, noMail) {
 /** The hub's SPOOL_HUB_AUTH_NATIVE_MAIL_MIN_INTERVAL default: least time between two reset links. */
 export const MOCK_RESET_GAP_MS = 60 * 1000
 
-const MOCK_ROLES = ['biz_owner', 'product_owner', 'admin', 'developer', 'tester', 'pure_agent', 'biz_customer', 'regular_user']
+const MOCK_ROLES = ['biz_owner', 'product_owner', 'admin', 'developer', 'tester', 'pure_agent', 'biz_customer', 'regular_user', 'architect', 'visitor']
 
 /** The mock directory's seed members (a fresh copy per directory: remove() splices it). */
 function mockMembers() {

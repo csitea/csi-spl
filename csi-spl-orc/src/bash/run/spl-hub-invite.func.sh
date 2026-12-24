@@ -18,7 +18,7 @@
 # @param INVITE_EMAIL (required) - the human's email
 # @param INVITE_ROLE (optional) - a role id (specs/025): biz_owner (the tenant
 # @param   owner), product_owner, admin, developer (default), tester,
-# @param   pure_agent, biz_customer, regular_user; legacy owner|member map to biz_owner|developer.
+# @param   pure_agent, biz_customer, regular_user, architect, visitor; legacy owner|member map to biz_owner|developer.
 # @param INVITED_BY (optional) - who is recorded as the inviter: a HUM-* id or
 # @param   'operator' (default). The owner wants a real HUM-* here, not
 # @param   'operator', when a human ordered the seat.

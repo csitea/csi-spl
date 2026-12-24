@@ -84,6 +84,10 @@ func (s *Server) viewsCaller(w http.ResponseWriter, r *http.Request, write bool)
 		writeErr(w, http.StatusForbidden, "not_allowed", "views need a signed-in member session or an agent token")
 		return viewsReq{}, false
 	}
+	if write && s.readOnlySeat(r.Context(), t.ID, hum) {
+		writeReadOnlySeat(w)
+		return viewsReq{}, false
+	}
 	q := viewsReq{tenant: t.ID, owner: hum, vs: vs, demo: s.isDemoVisitor(r.Context(), t.ID, hum)}
 	if write && q.demo {
 		writeErr(w, http.StatusForbidden, "demo_read_only", "a demo visit reads views but does not save them")

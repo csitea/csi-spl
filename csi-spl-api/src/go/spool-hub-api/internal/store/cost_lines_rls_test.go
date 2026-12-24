@@ -171,8 +171,12 @@ func TestCostsReadGate(t *testing.T) {
 	}
 	for _, role := range rbac.RoleIDs {
 		hum := admitAs(t, pg, a, role)
-		if got := read(hum, a, true); got != 1 {
-			t.Errorf("%s of A reads %d cost rows, want 1", role, got)
+		want := 1
+		if role == rbac.Visitor { // no costs.read (025 §14)
+			want = 0
+		}
+		if got := read(hum, a, true); got != want {
+			t.Errorf("%s of A reads %d cost rows, want %d", role, got, want)
 		}
 		if got := read(hum, b, true); got != 0 {
 			t.Errorf("%s of A reads %d of B's cost rows, want 0", role, got)

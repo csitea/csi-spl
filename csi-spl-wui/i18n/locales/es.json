@@ -1475,6 +1475,8 @@
     "pure_agent": "Agente puro",
     "biz_customer": "Cliente de negocio",
     "regular_user": "Usuario habitual",
+    "architect": "Arquitecto",
+    "visitor": "Visitante",
     "internal_accountant": "Contable interno",
     "external_accountant": "Contable externo"
   },

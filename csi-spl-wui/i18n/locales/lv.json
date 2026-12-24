@@ -1475,6 +1475,8 @@
     "pure_agent": "Tīrs aģents",
     "biz_customer": "Biznesa klients",
     "regular_user": "Parasts lietotājs",
+    "architect": "Arhitekts",
+    "visitor": "Apmeklētājs",
     "internal_accountant": "Iekšējais grāmatvedis",
     "external_accountant": "Ārējais grāmatvedis"
   },

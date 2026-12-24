@@ -1475,6 +1475,8 @@
     "pure_agent": "Αμιγής πράκτορας",
     "biz_customer": "Επιχειρηματικός πελάτης",
     "regular_user": "Απλός χρήστης",
+    "architect": "Αρχιτέκτονας",
+    "visitor": "Επισκέπτης",
     "internal_accountant": "Εσωτερικός λογιστής",
     "external_accountant": "Εξωτερικός λογιστής"
   },

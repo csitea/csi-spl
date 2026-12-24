@@ -1475,6 +1475,8 @@
     "pure_agent": "Puhas agent",
     "biz_customer": "Ärikliient",
     "regular_user": "Tavakasutaja",
+    "architect": "Arhitekt",
+    "visitor": "Külastaja",
     "internal_accountant": "Sisemine raamatupidaja",
     "external_accountant": "Väline raamatupidaja"
   },

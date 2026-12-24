@@ -186,6 +186,11 @@
 #      test AuthReplica, exit 3) -> OK 1 of 1; controls: a script named outside
 #      the aside and never run, another -run pattern, a package not run ->
 #      MISSING, exit 3
+#      The e2e names are read after the asides are cut too (a-243's FAIL W1 on
+#      3bac055d4b). Red controls: a *.tst.sh run with a tests/e2e/ path only in
+#      an aside (old: MISSING foo-pane.test.mjs, exit 3) -> OK 1 of 1; a WUI
+#      commit whose selected e2e file, by path or as a bare runner operand, is
+#      only in an aside (old: OK, exit 0) -> MISSING e2e, exit 3
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -1046,6 +1051,17 @@ out="$(chk REVIEW_LINE="$(cline "go test -run AuthReplicaX ./internal/store/; go
 [[ $rc -eq 3 && "$out" == *"MISSING go test -run AuthReplicaX ./internal/store/"* && "$out" == *"MISSING go test -run AuthReplica ./internal/nope/"* \
   && "$out" == *"MISSING go test -run TestWire ./internal/store/"* && "$out" == *"0 of 3"* ]] \
   && pass "25. control: another -run pattern, a package not run, a pattern run on another package -> MISSING each, exit 3" || fail "25. missing go test (rc $rc: $out)"
+A25="$T/j25a.jsonl" B25="$T/j25b.jsonl" E25=tests/e2e/foo-pane.test.mjs
+printf '%s\n' '{"input":{"command":"bash csi-spl-orc/src/bash/tests/spl-review-line-check.tst.sh"}}' >"$A25"
+out="$(chk REVIEW_LINE="$(cline "bash spl-review-line-check.tst.sh (not $E25, docs only)" "$A25")")"; rc=$?
+[[ $rc -eq 0 && "$out" == *"OK 1 of 1"* && "$out" != *foo-pane* ]] \
+  && pass "25. RED CONTROL (W1): an e2e path only in an aside is no claim -> OK 1 of 1 (was MISSING foo-pane.test.mjs, exit 3)" || fail "25. e2e aside (rc $rc: $out)"
+printf '%s\n' '{"input":{"command":"pnpm run typecheck"}}' '{"input":{"command":"sed -n 1,40p '"$E25"'; cat run-e2e-tests.mjs foo-pane.test.mjs"}}' >"$B25"
+for r25 in "only read $E25, did not run" "not run-e2e-tests.mjs foo-pane.test.mjs"; do
+  out="$(chk REVIEW_LINE_REPO="$R" REVIEW_LINE="review: m-159@box-a mistral PASS $W12 ran: pnpm run typecheck ($r25) | read: 9 PASS | log: m-159@box-a:$B25")"; rc=$?
+  [[ $rc -eq 3 && "$out" == *"MISSING e2e foo-pane.test.mjs"* ]] \
+    && pass "25. RED CONTROL (W1): a WUI commit's e2e file only in the aside ($r25) -> MISSING e2e, exit 3 (was OK, exit 0)" || fail "25. e2e map aside ($r25) (rc $rc: $out)"
+done
 
 echo "spl-review-line-check: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

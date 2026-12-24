@@ -64,9 +64,7 @@ func (s *Postgres) ViewDMPointers(ctx context.Context, tenant string, q DMPointe
 		if err != nil {
 			return err
 		}
-		p.idx[v.MsgID] = len(p.out)
-		p.ids = append(p.ids, v.MsgID)
-		p.out = append(p.out, v)
+		p.add(v)
 		return nil
 	})
 	if err != nil {

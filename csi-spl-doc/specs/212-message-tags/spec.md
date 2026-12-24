@@ -165,6 +165,15 @@ Note the `[1-9][0-9]{0,8}` rule: leading-zero numbers like `SPL-012` do not matc
   - `GET` needs a member session, as `GET /v1/messages/{msg_id}/labels`; an agent reads no message tags through this route in M1.
   - `POST` and `DELETE` answer `{msg_id, task_id, tags, added|removed, set_by, set_at}`; a `POST` writes `source = 'manual'`; a `DELETE` of an automatic tag is `409 auto_tag`.
   - `tags` in the answers and in the frame are `[{slug, source}]`, sorted by slug, `[]` for none.
+- **As built in row M3, the hub half** (SPL-9440, `csi-spl-api/src/go/spool-hub-api/internal/hub/message_tag_reads.go`, store `internal/store/message_tag_reads.go`):
+  - `tags` (slugs, sorted) is on each message of every stored-message read of the view: a topic, the inline `per_topic=` messages, the DM pointers, the archive. An untagged message omits the key, as `reactions` does. They ride the batch that already reads the deliveries: one more statement per page, no round trip, none per message (`TestMessageTagReadsQueryCount`).
+  - `GET /v1/topics/{task_id}/messages` without `tag=` answers as `GET /v1/view/topics/{task_id}`, with the same parameters.
+  - Both filtered reads are oldest first by `received_at, msg_id` (the order and the `after=` cursor of a topic read, in place of `ts`), `limit=` 50, at most 200. No tag on `/v1/view/messages`, an empty or a bad one: `400 bad_tag`, on both routes also a `tag=` that is not valid URL encoding (`%ZZ`, a bare `;`), which would else read as no filter; more than 10 distinct: `400 too_many_tags`; `order=desc`: `400 bad_json`.
+  - Across topics each message also names `topic_title`, `channel` (`""` = a DM) and `task_id`. The title is the issue's key and title in an issue's topic, else the first line of the first message of the topic that this reader may read, `""` in the lobby.
+  - Both doors are in the store's statement: the message's (a DM's ends, the channel's members, no message a moderator hid) and the topic's (none that touches a box locked to someone else; in the lobby only the message itself). So a page is never short and `next` never names a message left out.
+  - The page probes each message that carries the tag by key, then its topic once for the lock and the archive, with full scans off for the statement: its cost follows the tag, not the workspace, whatever the planner's statistics say (`TestTaggedMessagesPlan`).
+  - Across topics archived messages and topics are left out; one topic still answers while archived, as its plain read does.
+  - A readable topic with no match is `200` with `[]`; a topic the reader sees no line of is `404`, whatever the tag.
 - **Search (`tag:` and `issue:` in `/search`)**:
   - Extend `search.OpTag` (`tag:`) to also apply to `TypeMessage`, joining `topic_tag_links` (`kind = 'message'`) under the message read door.
   - Add `issue:<KEY>` operator in `search` grammar matching messages (and topics/issues) carrying that issue key tag/key, normalised and checked against the workspace.

@@ -41,6 +41,8 @@ GET  /v1/view/topics                     root threads (or DMs), newest activity 
                                           (+ per_topic=N: each topic's newest N messages inline, §4.3)
 GET  /v1/view/topics/{task_id}           one thread's envelopes, oldest first, paged        FR-019
 GET  /v1/view/topics/{task_id}/children  child threads of a task (parent_task_id), paged    FR-026
+GET  /v1/view/messages?tag=a,b            messages carrying any of the tags, across topics    spec 212 §5.1
+GET  /v1/topics/{task_id}/messages        the topic (as above), or with tag=a,b its matches    spec 212 §5.1
 GET  /v1/files/{file_id}                  ./http-v1.md §3: upload token or member session     FR-007
 GET  /v1/view/search                      ./search-v1.md: one Gmail-style grammar, grouped     FR-029
 GET  /v1/view/search/operators            ./search-v1.md §6: the grammar as data              FR-031
@@ -396,6 +398,11 @@ otherwise it falls back to the full first page with `delta: false`.
   discussions (`DiscussionStates`), and embed visitors
   (`EmbedVisitorMessages`). See [http-v1.md](./http-v1.md) §1b for the revoke
   endpoints and errors.
+
+Each message also carries `tags`, its own tag slugs, sorted; the key is
+omitted while the message has none. The reads filtered by tag
+(`GET /v1/view/messages?tag=`, `GET /v1/topics/{task_id}/messages?tag=`) and
+what they add per message are in `../../212-message-tags/spec.md` §5.1.
 
 ### 4.5 `GET /v1/view/topics/{task_id}/children?limit=&before=`
 

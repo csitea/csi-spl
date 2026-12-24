@@ -149,6 +149,20 @@ kind and let the per-kind main and backup vendors decide:
 
 The backup vendor takes over after 2 failed tries of the main on the same task.
 
+**Vendor-out fallback chain** (owner HUM-10, 2026-12-17, t1 `45c362c9`, msgs
+`27448ba2` and `257dda42`: "IF an agent kind is out of quota than the other
+agent kind takes its place. the ordre of presedence is as follows:
+agy-grok-claude", "do not ask me what to do if the fucking quota of an agent
+has ended - USE THE NEXT ONE !!!"): never place, re-place or let a spawn go
+to a vendor that is out of quota or switched off. Before placing any seat,
+check the vendor is live (its quota line in a pane, the settings' kinds-off /
+paused lists); a vendor that is out is replaced by the next vendor of **agy
+-> grok -> claude** that is in (`agy` out -> `grok`, or `claude` if `grok`
+is out; `grok` out -> `claude`). The data rule still holds: a `secret`-class
+seat never goes to agy, so its order is `grok -> claude`. For review and
+panel seats, follow **Review vendor precedence** below (`agy -> grok ->
+claude`, cross-vendor, `secret`-class `grok -> claude`, mistral in no step).
+
 **PRIO-01 means first, and alone** (owner order, 2026-12-17: "DO NOT ENTER
 INTO THE QUEUE live anything which is not 1 IF THERE ARE PRIO-01 Not
 started"). While ANY prio-01 row is not started (queued on any box, held
@@ -265,11 +279,23 @@ THE FLOW: one fresh seat per round, nobody waits idle.
      shows it and what "fixed" means. It sends the brief to the dispatch holder
      as a new lane request, then exits. It never fixes the code it reviewed.
 3. TAKEOVER WORKER: a fresh seat on the same branch, fixes exactly the findings,
-   pushes, sends READY, exits. Then a fresh reviewer again, as many rounds as it
-   takes.
+   pushes, sends READY, exits. Then a fresh reviewer again. This is the round
+   after the 1st FAIL only.
+   REWRITE after 2 FAILs (owner HUM-10, 2026-12-23, t1 d51bae23, msgs
+   `17bb6faa`, `d6065f33`: "if an implementation cannot pass 2 times its review
+   it has to be rewritten with those"): that branch is not patched again. The
+   dispatch holder queues a fresh lane that writes the change anew from
+   origin/master on a new branch; the old branch and findings are input only.
+   Its brief carries rules A to G (spec 208; by hand until each is built): at
+   most ~200 changed lines, else split into jobs that land alone; the author's
+   5-line summary with what can break; the risk level; wrong findings counted
+   per vendor; inputs, outputs, edge cases, touched modules and red test; the
+   example to copy; only the rules the job needs. The owner's sign-off by risk
+   level starts only once he has seen its count (SPL-9257).
 4. STUCK LOOP: when an issue has more than 3 FAILs ("if an issue is stuck in a
    loop of fails - more than 3 times it is brought to my attention and I have to
-   do something about it"), no further takeover is placed. The dispatch holder
+   do something about it"), counted over the issue, the rewrite's own FAILs
+   included, no further takeover or rewrite is placed. The dispatch holder
    brings it to the owner (a poll form in his hub DM + an `#alerts` line):
    issue, the verdicts in one line each, and options (A) narrow the scope,
    (B) another vendor or a bigger model, (C) park it, (D) the owner decides
@@ -284,8 +310,9 @@ PER PARTY
   a sent verdict as accepted; send ACCEPTED at once while any older exit gate
   still asks for it; place review seats and takeover lanes AHEAD of every new
   author lane, on any box with room, never pinned; count FAIL rounds per issue
-  and run step 4 when there are more than 3 FAILs; hand a PASS to the land
-  train.
+  (the CODE and TESTS seats of one round count as one), queue the rewrite of
+  step 3 at 2 FAILs and run step 4 when there are more than 3 FAILs; hand a
+  PASS to the land train.
 - Orchestrator (c-001): enforce the flow fleet-wide; in every queue review,
   check that no finished seat sits idle, that takeover and review rows are at
   the head, and that every issue with more than 3 FAILs reached the owner; give
@@ -456,7 +483,7 @@ absence**. Any confident claim that something is NOT happening has to come from
 somewhere other than such a control.
 
 <!-- /fragment -->
-<!-- spool-install: end claude-md sha256=4d37e37e21efb4eea42e7ed7a027c9bd5c495681d51970ce3b719f590b2b4601 -->
+<!-- spool-install: end claude-md sha256=0163a5ffd7ba1c298d722797b9be3edacc476a449f29dbd5e0cb83345b474790 -->
 <!-- fragment org/55-personal -->
 ## Personal rule
 

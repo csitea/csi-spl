@@ -1013,6 +1013,8 @@ All collected directly from `/proc` in Go (zero subprocesses, zero
   SPL-8682). No state, one older than 15 min, one from another boot
   (`btime`), one younger than 250 ms or an unreadable one: the 250 ms
   window, and the log line says which (`internal/hubclient/box_cpu_state.go`).
+  The dev line (9.1 row 2) keeps its own state file, `box-stats/dev/cpu-state.json`
+  (`BOX_STATS_CPU_STATE`), so it never shortens the default line's delta.
   The aggregate counts only the cores in the sampler's `Cpus_allowed_list`
   (`/proc/self/status`), the cores its `cpus` counts; the aggregate line
   when that list names every core, none, or cannot be read. The Refresh-now
@@ -1670,7 +1672,11 @@ poll `74d5cfa5`, answers 1-4 = A). Rows 1-4 are the poll's rows.
    already read "not built yet" and skip it.
 2. **T17 / T8 live measurement**: **follow-up SPL-7314** (status todo). It
    waits until a dev box reports box stats to dev, then runs the 10 timed
-   Refresh clicks and the `df` / `htop` / `du` parity.
+   Refresh clicks and the `df` / `htop` / `du` parity. A box is set to report
+   to dev, beside its default line, with
+   `BOX_STATS_CRON_ENV=dev DRY_RUN=0 ./run -a do_setup_box_stats_cron` (the
+   line tagged `# csi-spl:box-stats-dev`, SPL-9250); its ticks need a pinned
+   dev desk on that box and end in FATAL without one.
 3. **5.3 live run**: **recorded in [9.2](#92-53-live-run-2026-12-21)** (SPL-7315, 2026-12-21, `n=3` boxes): 1 pass (no dev desks on the box) and 2 fail (pinned dev desks `stopped`).
 4. **4.3 prd go**: **dropped as code; a rule reviews enforce**. The rule is
    written in 4.3 (its `prd` bullet) and in every agent seed; no guard is

@@ -29,6 +29,7 @@
 # @description sample again without them first.
 # @param LANE_FLEET / LANE_ENV / LANE_TENANT / LANE_DESK_BOX (optional) - as do_spl_lane_map
 # @param LANE_BOX_ROW_S (optional) - as do_spl_lane_map: the BOX-0 row is rewritten when it is this old, default 300 s
+# @param BOX_STATS_CPU_STATE (optional) - the previous tick's CPU read, default $SPL_VAR_APP_DIR/box-stats/cpu-state.json; the dev cron line sets its own
 # @param BOX_DU_EVERY_S (optional) - a top-dirs.json younger than this many seconds is not walked again, default 900
 # @param LANE_LOADAVG / LANE_MEMINFO / LANE_NPROC / LANE_DF_CMD / LANE_PANES_CMD / LANE_HUB_CMD (optional, tests) - replace the reads and the hub call
 # @param LANE_BOX_SPOOL_CMD (optional, tests) - replaces the local spool binary of `sample` and `du-cache`
@@ -79,7 +80,8 @@ spl_box_spool_argv() {  # TIMEOUT
 # top dirs of DIR when there is one, and DIR/cpu-state.json as
 # $SPL_BOX_CPU_STATE: the previous tick's /proc/stat read, so cpu_pct is the
 # CPU busy share since that tick, not a 250 ms window (SPL-8700; a binary
-# from before it ignores the variable). The collector's stderr (the line
+# from before it ignores the variable). BOX_STATS_CPU_STATE replaces the path:
+# a second line on the box (box-stats-dev) must not cut this window short. The collector's stderr (the line
 # saying where cpu_pct came from, or why the window) goes to the log, on
 # stderr: stdout is the sample. Fails when `sample` fails or prints no JSON
 # object (a binary from before row T12a).
@@ -88,7 +90,7 @@ spl_box_stats_sample() {  # AGENTS_LIVE DIR
   local -a BOX_SPOOL
   spl_box_spool_argv 20
   err="$(mktemp 2>/dev/null)" || err=/dev/null
-  out="$(SPL_BOX_CPU_STATE="${2:+$2/cpu-state.json}" "${BOX_SPOOL[@]}" box-stats sample --box "$LANE_BOX" --agents-live "${1:-0}" \
+  out="$(SPL_BOX_CPU_STATE="${BOX_STATS_CPU_STATE:-${2:+$2/cpu-state.json}}" "${BOX_SPOOL[@]}" box-stats sample --box "$LANE_BOX" --agents-live "${1:-0}" \
     ${2:+--top-dirs "$2/top-dirs.json"} 2>"$err")"; rc=$?
   if [[ "$err" != /dev/null ]]; then
     while IFS= read -r line; do [[ -n "$line" ]] && do_log "INFO $line" >&2; done < <(head -5 "$err")

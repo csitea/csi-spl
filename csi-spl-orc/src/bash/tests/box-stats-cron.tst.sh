@@ -31,6 +31,12 @@
 #      `*/5` line tagged `# csi-spl:box-stats`, keeps every other line byte for
 #      byte and a re-install changes no byte; check says OK / FAIL; remove
 #      takes only its line; a worktree source and bad settings are refused
+#   3b. BOX_STATS_CRON_ENV=dev (SPL-9250): a second line tagged
+#      `# csi-spl:box-stats-dev` beside the default one; neither run touches
+#      the other's line; a bad value writes nothing; the installed dev line's
+#      own command reaches the real do_post_box_stats with LANE_ENV=dev over
+#      a lease.conf that says prd, on its own CPU state.
+#      RED CONTROL: each case fails on a copy without its part of the change.
 # No real crontab, hub or tmux is touched.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -404,6 +410,72 @@ for bad in BOX_STATS_CRON_EVERY=0 BOX_STATS_CRON_EVERY=60 BOX_STATS_CRON_OFFSET=
   [[ $rc -eq 1 && "$out" == FATAL* ]] || fail "$bad accepted (rc=$rc): $out"
 done
 cmp -s "$T/crontab" "$T/crontab.orig" && pass "bad EVERY / OFFSET / ACTION / DRY_RUN are refused, nothing written" || fail "bad settings wrote"
+
+# 3b. the dev line (SPL-9250) --------------------------------------------------
+B="$SH/csi-spl-orc/src/bash/scripts"
+wantd="*/5 * * * * LANE_ENV=dev BOX_STATS_CPU_STATE=$T/log/dev/cpu-state.json $B/cron-no-stack.sh $T/log/dev/cron.lock $B/box-stats-cron.sh >> $T/log/dev/cron.out 2>&1 # csi-spl:box-stats-dev"
+setup DRY_RUN=0 >/dev/null
+setup DRY_RUN=0 BOX_STATS_CRON_ENV=prd >/dev/null
+[[ "$(tail -n +3 "$T/crontab")" == "$want" ]] && pass "BOX_STATS_CRON_ENV unset or prd: the default line, byte for byte" || fail "default line: $(cat "$T/crontab")"
+cp "$T/crontab" "$T/crontab.prd"
+out="$(setup BOX_STATS_CRON_ENV=dev BOX_STATS_CRON_ACTION=check)"; rc=$?
+[[ $rc -eq 1 && "$out" == *"no line tagged csi-spl:box-stats-dev"* ]] && pass "check dev: the default line does not count as the dev one" || fail "check dev none (rc=$rc): $out"
+out="$(setup DRY_RUN=0 BOX_STATS_CRON_ENV=dev)"; rc=$?
+setup DRY_RUN=0 BOX_STATS_CRON_ENV=dev >/dev/null
+[[ $rc -eq 0 && "$(cat "$T/crontab")" == "$(cat "$T/crontab.prd"; echo "$wantd")" && -d "$T/log/dev" ]] &&
+  pass "dev installed twice: one box-stats-dev line, every other line kept" || fail "dev install (rc=$rc): $out / $(cat "$T/crontab")"
+cp "$T/crontab" "$T/crontab.both"
+setup DRY_RUN=0 BOX_STATS_CRON_ACTION=remove >/dev/null
+[[ "$(cat "$T/crontab")" == "$(cat "$T/crontab.orig"; echo "$wantd")" ]] && pass "remove of the default line keeps the dev line" || fail "remove default: $(cat "$T/crontab")"
+cp "$T/crontab.both" "$T/crontab"
+setup DRY_RUN=0 BOX_STATS_CRON_ENV=dev BOX_STATS_CRON_ACTION=remove >/dev/null
+cmp -s "$T/crontab" "$T/crontab.prd" && pass "remove dev keeps the default line" || fail "remove dev: $(cat "$T/crontab")"
+bad=0
+for v in self DEV 'dev x' 'dev|prd'; do
+  out="$(setup DRY_RUN=0 BOX_STATS_CRON_ENV="$v")"; rc=$?
+  [[ $rc -eq 1 && "$out" == "FATAL BOX_STATS_CRON_ENV"* ]] || { bad=1; fail "BOX_STATS_CRON_ENV='$v' accepted (rc=$rc): $out"; }
+done
+cmp -s "$T/crontab" "$T/crontab.prd" && [[ $bad -eq 0 ]] && pass "a bad BOX_STATS_CRON_ENV: FATAL, no crontab write" || fail "bad env wrote: $(cat "$T/crontab")"
+: >"$T/run.calls"
+out="$(LANE_ENV=self bash "$B/box-stats-cron.sh" 2>&1)"; rc=$?
+[[ $rc -eq 2 && "$out" == *"FATAL LANE_ENV"* && ! -s "$T/run.calls" ]] && pass "the cron script refuses a LANE_ENV other than dev or prd" || fail "script LANE_ENV (rc=$rc): $out"
+# the installed line's own command, through the real wrapper and script, into
+# the real do_post_box_stats: ./run sources it, the hub stub records LANE_ENV
+E2E="$T/e2e"; mkdir -p "$E2E/spool/dispatch"
+cp "$PROJ_ROOT/src/bash/scripts/cron-no-stack.sh" "$B/"
+printf 'LEASE_FLEET=main\nLEASE_ENV=prd\n' >"$E2E/spool/dispatch/lease.conf"
+printf '#!/usr/bin/env bash\n[ "$1" = box-stats ] && echo "$LANE_ENV" >>"%s/env"\nexec "%s/bin/hub" "$@"\n' "$E2E" "$T" >"$E2E/hub"
+cat >"$E2E/run" <<STUB
+#!/usr/bin/env bash
+[ "\$*" = "-a do_post_box_stats" ] || exit 9
+set -uo pipefail
+do_log() { echo "\$*"; }
+source "$PROJ_ROOT/src/bash/run/post-box-stats.func.sh"
+do_post_box_stats; rc=\$?
+echo "\$LANE_ENV" >>"$E2E/lane_env"
+exit \$rc
+STUB
+chmod +x "$E2E/hub" "$E2E/run"
+cp "$SH/csi-spl-orc/run" "$E2E/run.orig"; cp "$E2E/run" "$SH/csi-spl-orc/run"
+tick() {  # TAG: run that line's command as cron would
+  local cmd; cmd="$(grep "# csi-spl:$1\$" "$T/crontab" | cut -d' ' -f6-)"
+  [[ -n "$cmd" ]] || return 9
+  rm -f "$E2E/env" "$E2E/lane_env" "$T/hub/sample.cpu-state"
+  env -u PROJ_PATH -u LANE_ENV -u BOX_STATS_CPU_STATE SPOOL_ROOT="$E2E/spool" SPOOL_DESK_BOX=sat LANE_CI_CMD="echo 0" LANE_HUB_CMD="$E2E/hub" HUB_DIR="$T/hub" \
+    LANE_BOX_SPOOL_CMD="$T/bin/boxspool" SPL_VAR_APP_DIR="$T/avar" CRON_NO_STACK_ALERT_SEND_BIN=none \
+    LANE_LOADAVG="$T/loadavg" LANE_MEMINFO="$T/meminfo" LANE_NPROC=8 LANE_PANES_CMD="cat $T/panes" LANE_DF_CMD="cat $T/df" \
+    SPOOL_VENDOR_CLIS_CMD=false LANE_VENDOR_FACTS_CMD="echo []" /bin/sh -c "$cmd"
+}
+mkdir -p "$T/log"
+setup DRY_RUN=0 BOX_STATS_CRON_ENV=dev >/dev/null
+tick box-stats-dev; rc=$?
+[[ $rc -eq 0 && "$(cat "$E2E/env" 2>&1)" == dev && "$(cat "$E2E/lane_env" 2>&1)" == dev && "$(cat "$T/hub/sample.cpu-state")" == "$T/log/dev/cpu-state.json" ]] &&
+  pass "the dev line's run posts with LANE_ENV=dev over a prd lease.conf, on its own CPU state" || fail "dev tick (rc=$rc): $(cat "$E2E/env" "$E2E/lane_env" "$T/hub/sample.cpu-state" "$T/log/dev/cron.out" 2>&1)"
+tick box-stats; rc=$?
+[[ $rc -eq 0 && "$(cat "$E2E/lane_env" 2>&1)" == prd && "$(cat "$T/hub/sample.cpu-state")" == "$T/avar/box-stats/cpu-state.json" ]] &&
+  pass "the default line's run still takes lease.conf's env and the usual CPU state" || fail "default tick (rc=$rc): $(cat "$E2E/lane_env" "$T/hub/sample.cpu-state" "$T/log/cron.out" 2>&1)"
+cp "$E2E/run.orig" "$SH/csi-spl-orc/run"; rm "$B/cron-no-stack.sh"
+cp "$T/crontab.orig" "$T/crontab"
 
 # 4. _spl_simple_cron_apply (r02-02 one copy) ----------------------------------
 out="$(setup BOX_STATS_CRON_ACTION=check)"; rc=$?

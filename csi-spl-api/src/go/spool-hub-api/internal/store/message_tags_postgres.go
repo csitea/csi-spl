@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Postgres side of message_tags.go (rdb 0419, spec 212 3.2). A write is one
+// Postgres side of message_tags.go (rdb 0423, spec 212 3.2). A write is one
 // transaction in the workspace's scope, in spec 196 2.3's order: the
 // message's message_tag_stamps row first (the upsert holds it until the
 // commit, so two writes on one message queue and the cap of 10 holds; its

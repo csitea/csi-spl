@@ -193,7 +193,7 @@ func (s *Memory) DeleteChannel(_ context.Context, tenant, id, by string, now tim
 	for mk, m := range s.messages {                                                                  // its messages and the rows that reference them
 		if mk[0] == tenant && m.Channel == id {
 			delete(s.messages, mk)
-			s.dropMessageTagsLocked(tenant, []string{mk[1]}) // rdb 0419's message_tags_drop
+			s.dropMessageTagsLocked(tenant, []string{mk[1]}) // rdb 0423's message_tags_drop
 			delete(s.revisions, mk)
 			delete(s.kindChanges, mk)
 			delete(s.reactions, mk)

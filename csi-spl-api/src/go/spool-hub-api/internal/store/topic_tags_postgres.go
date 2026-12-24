@@ -336,7 +336,7 @@ func tagObjectIDs(tasks, msgs []string) []string {
 // remapTopicTagsTx writes the links of the <SRC> objects olds (topics and
 // their messages) under <DST> as the objects news (parallel; a move passes
 // the same ids), by slug, each link keeping its kind and source (a move's
-// docs too, rdb 0383; a message's, rdb 0419). Each slug
+// docs too, rdb 0383; a message's, rdb 0423). Each slug
 // <DST> lacks gets a new tag_id (internal/uid, spec 196 2.1). It answers the
 // links written. Runs asOperator (both workspaces).
 func remapTopicTagsTx(ctx context.Context, tx pgx.Tx, src, dst string, olds, news []string) (int, error) {

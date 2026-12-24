@@ -10,7 +10,7 @@ import (
 )
 
 // Tags on a single message (spec 212 section 5.1, row M1, SPL-9334; the
-// store is store/message_tags.go, rdb 0419).
+// store is store/message_tags.go, rdb 0423).
 //
 //	GET    /v1/messages/{msg_id}/tags         {"tags": [{"slug", "source"}]}
 //	POST   /v1/messages/{msg_id}/tags         {"tag": "..."} (source manual)

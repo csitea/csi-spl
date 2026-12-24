@@ -1,4 +1,4 @@
--- 0419_message_tags.sql - tags on a single message (spec 212 sections 3.1 and
+-- 0423_message_tags.sql - tags on a single message (spec 212 sections 3.1 and
 -- 3.3, build row M1, SPL-9334). Forward-only, idempotent (a second apply
 -- changes nothing).
 --

@@ -28,6 +28,10 @@ Definition of Done:
   `tbd`, `todo`, `none` and a bare `n/a` are not evidence, and neither is a
   value whose first word is `pending`, `tbd`, `todo` or `none`
   (`pending prd`, `none yet`).
+- `to be defined`, the value of a field nobody has filled, is no evidence
+  either, in any case, alone or with text after it
+  (`to be defined after the review`). Evidence that has these words only later
+  in the line stays evidence.
 - A line that does not apply says why, in brackets:
   `n/a (docs-only push, no deploy)`. An `n/a` with no brackets is no evidence.
 - The line names are matched case-insensitively. A `- [ ]` / `- [x]`
@@ -76,7 +80,7 @@ holder, t1 457d4cd2).
 - `csi-spl-api/src/go/spool-hub-api/internal/hub/issue_dod_parse_internal_test.go`
   (`TestDoDBlockParseEdges`): the parse edges, as a table (name neighbours,
   checkbox and bold, a colon in the evidence, empty, `n/a` with and without
-  its why, a placeholder word, CRLF, a heading, a head with text after it, a
+  its why, a placeholder word, `to be defined`, CRLF, a heading, a head with text after it, a
   line after the block ends).
 - `csi-spl-orc/src/bash/tests/spl-issue-dod.tst.sh`: append, set, close only
   with full evidence (rc 3 otherwise), a bare `n/a` is no evidence, a dry run

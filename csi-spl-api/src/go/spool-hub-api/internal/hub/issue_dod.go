@@ -32,7 +32,9 @@ var (
 // dodNoEvidence are the values that hold a line's place but prove nothing; a
 // line that does not apply says why: `n/a (docs-only push, no deploy)`.
 // A value that starts with a placeholder word (`pending review`, `none yet`)
-// is no evidence either, and an `n/a` must carry its why in brackets.
+// is no evidence either, and an `n/a` must carry its why in brackets. The
+// unset value IssueAttrDefault (`to be defined`) is such a placeholder too,
+// alone or first in the value (SPL-9355, spec 135 section 14.4).
 var dodNoEvidence = map[string]bool{"": true, "pending": true, "-": true, "—": true, "tbd": true, "todo": true, "none": true, "n/a": true}
 
 var dodPlaceholder = map[string]bool{"pending": true, "tbd": true, "todo": true, "none": true}
@@ -43,7 +45,11 @@ func dodNoEvidenceValue(v string) bool {
 	if dodNoEvidence[v] {
 		return true
 	}
-	if f := strings.Fields(v); len(f) > 0 && dodPlaceholder[strings.Trim(f[0], ".,:;!?()")] {
+	f := strings.Fields(v)
+	if len(f) > 0 && dodPlaceholder[strings.Trim(f[0], ".,:;!?()")] {
+		return true
+	}
+	if len(f) > 2 && strings.Trim(strings.Join(f[:3], " "), ".,:;!?()") == IssueAttrDefault {
 		return true
 	}
 	return strings.HasPrefix(v, "n/a") && !strings.Contains(v, "(")

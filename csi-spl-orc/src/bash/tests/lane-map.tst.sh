@@ -94,6 +94,14 @@
 #      hub" in each try's line, the LOCAL-ONLY line and the alert, which sends
 #      no one to check the hub; 4 failed maps with gap 0 are ONE alert. RED on
 #      the action before it: "failed, rc 1", "check the hub", 4 alerts
+#  18c. the alert is cleared by the read that raised it (SPL-9379): a failed
+#      every-row read (LANE_ALL=1), a live-only read that works and a second
+#      failed every-row read are ONE alert, not cleared in between; the
+#      complete every-row read clears it. The other way round too, and a
+#      record with no scope line (from before) is cleared by any read. A read
+#      cut by the CLI's frame limit posts nothing (the hub answered), is
+#      logged on each try and stays LOCAL-ONLY, exit 5. RED on the action
+#      before it: 2 alerts for the one outage, 1 for the cut frame
 #  19. the read asks the live rows only (SPL-4630): the map's hub call carries
 #      `--state live`, LANE_ALL=1's does not; a closed lane's worktree with a
 #      dead pane, whose done row the live read no longer returns, is not in
@@ -874,6 +882,47 @@ for i in 1 2 3; do on pc do_spl_lane_map "${F[@]}" "${DNS_A[@]}" LANE_ALERT_GAP_
 out="$(on pc do_spl_lane_map "${F[@]}" "${E[@]}" LANE_HUB_CMD="$T/bin/hub-124" 2>&1)"
 [[ "$out" != *"offline, not the hub"* ]] && pass "control: a timeout stderr is not called offline" || fail "timeout called offline: $out"
 rm -rf "$T/alert-dir-err" "$T/alert-dir-dns"
+# 18c. only a complete read of the same scope clears the alert (SPL-9379).
+# The stub fails the every-row read (no --state) while $HUB_DIR/all-bad is
+# there and the live read while live-bad is, with the stderr in that file.
+cat >"$T/bin/hub-scope" <<'STUB'
+#!/usr/bin/env bash
+case " $* " in *" --agent "*) ;; *" --state live "*) bad="$HUB_DIR/live-bad" ;; *) bad="$HUB_DIR/all-bad" ;; esac
+[[ -n "${bad:-}" && -e "$bad" ]] && { cat "$bad" >&2; exit 1; }
+exec "$(dirname "$0")/hub" "$@"
+STUB
+chmod +x "$T/bin/hub-scope"
+SC=(LANE_ALERT_CMD="tee -a $T/alerts-sc" LANE_ALERT_DIR="$T/alert-dir-sc" LANE_HUB_CMD="$T/bin/hub-scope")
+sc_rec="$T/alert-dir-sc/lane-map.hub-down.box-desk"
+sc_map() { on pc do_spl_lane_map "${F[@]}" "${SC[@]}" "$@" 2>&1; }
+sc_n() { echo "$(grep -c '^\*\*ALERT' "$T/alerts-sc" 2>/dev/null) $(grep -c '^Cleared' "$T/alerts-sc" 2>/dev/null)"; }
+closed='spool: hub unreachable: socket closed'
+: >"$T/alerts-sc"
+echo "$closed" >"$T/hub/all-bad"
+sc_map LANE_ALL=1 >/dev/null; out="$(sc_map)"; sc_map LANE_ALL=1 >/dev/null
+[[ "$(sc_n)" == "1 0" && -s "$sc_rec" && "$out" == *c-101@sat* && "$out" != *LOCAL-ONLY* && "$out" == *"stays open"* ]] &&
+  pass "every-row read fails, live read works, every-row read fails: ONE alert, not cleared in between" || fail "scope all (alerts, clears: $(sc_n)): $out"
+rm -f "$T/hub/all-bad"
+sc_map LANE_ALL=1 >/dev/null
+[[ "$(sc_n)" == "1 1" && ! -e "$sc_rec" ]] && pass "the complete every-row read clears it, its record goes" || fail "scope all clear: $(sc_n)"
+: >"$T/alerts-sc"
+echo "$closed" >"$T/hub/live-bad"
+sc_map >/dev/null; sc_map LANE_ALL=1 >/dev/null; s1="$(sc_n)"
+rm -f "$T/hub/live-bad"
+sc_map >/dev/null
+[[ "$s1" == "1 0" && "$(sc_n)" == "1 1" ]] && pass "the other way round: a live read's alert stays through an every-row read, the live read clears it" || fail "scope live: $s1, then $(sc_n)"
+: >"$T/alerts-sc"
+printf '%s\n%s\n%s\n%s\n' "$(date +%s)" 010be633-26c9-418b-b1bd-dd25f69b15e6 c-001 "**ALERT** x" >"$sc_rec"
+sc_map >/dev/null
+[[ "$(sc_n)" == "0 1" && ! -e "$sc_rec" ]] && pass "control: a record with no scope line (from before) is cleared by any complete read" || fail "scope old record: $(sc_n)"
+: >"$T/alerts-sc"
+echo 'spool: lane: hub answer over the frame limit (1048576 bytes): ask for less, or in pages' | tee "$T/hub/all-bad" >"$T/hub/live-bad"
+out="$(on pc 'LANE_CHECK=z/nobody-owns-this do_spl_lane_map' "${F[@]}" "${SC[@]}" LANE_AGENT=c-921 2>&1)"; rc=$?
+[[ $rc -eq 5 && "$(sc_n)" == "0 0" && ! -e "$sc_rec" && "$(grep -cx free <<<"$out")" -eq 0 &&
+  "$(grep -c '^WARN the hub read try [123]/3: failed, rc 1: spool: lane: hub answer over the frame limit \[1048576 bytes\]' <<<"$out")" -eq 3 &&
+  "$out" == *"LOCAL-ONLY: the hub's answer was over the frame limit"* ]] &&
+  pass "a read cut by the frame limit: no alert, 3 tries logged, LOCAL-ONLY, exit 5" || fail "frame limit (rc=$rc, alerts, clears: $(sc_n)): $out"
+rm -rf "$T/hub/all-bad" "$T/hub/live-bad" "$T/alert-dir-sc" "$T/alerts-sc"
 out="$(on pc do_spl_lane_map "${F[@]}" "${E[@]}" LANE_HUB_CMD="$T/bin/hub-nolist" 2>&1)"
 [[ "$(grep -c '^WARN the hub read try [123]/3: rc 0 but no lane list in the answer$' <<<"$out")" -eq 3 ]] &&
   pass "a hub answer with no lane list: rc 0 but no lane list, each try" || fail "no lane list: $out"

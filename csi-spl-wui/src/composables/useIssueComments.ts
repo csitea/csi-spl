@@ -11,6 +11,7 @@ import type { ReactionUpdate, SpoolMessage } from '~/types/spool'
 import { useMentionPicker } from '~/composables/useMentionPicker'
 import { useMentionPoke } from '~/composables/useMentionPoke'
 import { useFileAttach } from '~/composables/useFileAttach'
+import { useIssueCommentOrder } from '~/composables/useIssueCommentOrder'
 import { onDeleteRestore } from '~/composables/useDeleteUndo'
 import { useOmniboxStore } from '~/stores/omnibox'
 import type { IssuesApi, IssuesLive } from '~/composables/issuesPageTypes'
@@ -23,6 +24,9 @@ import type { IssuesApi, IssuesLive } from '~/composables/issuesPageTypes'
 /* an issue comment is the whole message row (MessageCard reads kind, to,
    reactions, edited_at ...), with the fields the page reads made safe */
 type Note = SpoolMessage
+/* the hub's most rows a read (viewLimitMax), its newest: a plain read is the
+   OLDEST rows, so a long discussion never showed its newest comments */
+const COMMENTS_MAX = 200
 export type IssueCommentsOpts = {
   api: IssuesApi
   live: IssuesLive
@@ -65,11 +69,12 @@ export function useIssueComments(o: IssueCommentsOpts) {
      newly mentions gets a DM asking them to act; issues are tenant-wide (K4) */
   const { poke } = useMentionPoke()
   const rows = useCommentRows(o, comments)
-  const post = useCommentPost(o, { comments, poke })
+  const { landNewest, ...order } = useIssueCommentOrder(comments)
+  const post = useCommentPost(o, { comments, poke, landNewest })
   const box = useCommentBox(o, post)
   useDockComment(o, post)
   watch(o.creating, (on) => { if (on) comments.value = [] })
-  return { comments, poke, ...rows, ...post, ...box }
+  return { comments, poke, ...rows, ...post, ...box, ...order }
 }
 
 /* the page's own copy of the comments; the card already told the stores */
@@ -116,12 +121,15 @@ function useCommentRows(o: IssueCommentsOpts, comments: Ref<Note[]>) {
   return { onCommentEdited, onCommentDeleted, onCommentReacted }
 }
 
-type CommentPostDeps = { comments: Ref<Note[]>, poke: ReturnType<typeof useMentionPoke>['poke'] }
+type CommentPostDeps = { comments: Ref<Note[]>, poke: ReturnType<typeof useMentionPoke>['poke'], landNewest: (own?: boolean) => Promise<void> }
 
 function useCommentPost(o: IssueCommentsOpts, d: CommentPostDeps) {
   let followed = ''
   async function loadComments(issue: Issue | null) {
-    d.comments.value = []
+    /* the same issue read again (a comment sent, a field saved) keeps its rows on
+       screen: emptied, the list would lose the reader's place */
+    const again = Boolean(issue?.task_id) && issue?.task_id === followed
+    if (!again) d.comments.value = []
     const sock = o.live.ensure()
     if (followed && sock) sock.unsubscribe(followed)
     followed = ''
@@ -129,10 +137,11 @@ function useCommentPost(o: IssueCommentsOpts, d: CommentPostDeps) {
     followed = issue.task_id
     if (sock) sock.subscribe(issue.task_id)
     try {
-      const data = await withSessionRetry(o.api, () => o.api.getTopic(issue.task_id, { limit: 50 }))
-      d.comments.value = asNotes(data && data.messages)
+      const data = await withSessionRetry(o.api, () => o.api.getTopic(issue.task_id, { order: 'desc', limit: COMMENTS_MAX }))
+      d.comments.value = asNotes(data && data.messages).reverse()
+      if (!again) void d.landNewest()
     } catch {
-      d.comments.value = []
+      if (!again) d.comments.value = []
     }
   }
   onUnmounted(() => {
@@ -154,6 +163,8 @@ function useCommentPost(o: IssueCommentsOpts, d: CommentPostDeps) {
   async function postComment(issue: Issue, text: string, files: IssueFileRef[] = []) {
     await sendToDiscussion(issue, text, files)
     await loadComments(issue)
+    /* without this the only sign of a post from the phone's dock was an empty dock */
+    void d.landNewest(true)
   }
   /* each picked file up to the hub (POST /v1/files), as the composer's send does */
   const uploadFiles = (files: File[]) => uploadRefs(files, (f) => uploadWithFreshToken(o.api, o.live, f))
@@ -233,12 +244,6 @@ function useDockComment(o: IssueCommentsOpts, p: CommentPost) {
     } finally {
       o.busy.value = false
     }
-    /* the discussion is below the fold on a phone: without this the only sign
-       of the post was an empty dock - the owner's "does not create a comment"
-       again. Comments are oldest first, so the new one is the last card. */
-    await nextTick()
-    const cards = document.querySelectorAll('[data-test=issues-comment]')
-    cards[cards.length - 1]?.scrollIntoView({ block: 'center' })
   }
   const dockComment = computed(() => Boolean(o.phone.value && o.detail.value && o.detail.value.task_id && !o.creating.value))
   watch(dockComment, (on) => {

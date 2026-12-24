@@ -90,6 +90,13 @@ ticked, and **Reverse** to flip the direction.
   With the description and the fields collapsed the discussion fills the whole
   window. Press a control again to bring its part back; this browser remembers
   your choice.
+- **The order of the comments**: they follow your **Message order** setting
+  (**Settings**, **Behaviour**), as a topic does: the newest at the top, or at
+  the bottom. The comment box sits next to the newest comment. The control at
+  the head of the comments says which order you see, **Newest at the top** or
+  **Newest at the bottom**; press it to reverse them. That changes the opened
+  issues only, never the setting, and this browser remembers it for every issue
+  until you press it again.
 - **Delete**: remove a row you own from its row menu.
 
 > [!NOTE]

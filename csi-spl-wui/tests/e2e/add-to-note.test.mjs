@@ -13,7 +13,7 @@
 //       issue's button), a calendar entry and a channel row: pick a note, the
 //       note gains a link of that kind and workspace, labelled by the
 //       object's title; twin: New note makes an untitled note holding that one link (D4)
-//   SPL-5710 the open issue's comment box is labelled, under the comments
+//   SPL-5710 the open issue's comment box is labelled, beside the comments
 //       and above the discussions; text typed in the picker is a New note's
 //       body (Enter with no match). SHOTS_DIR=<dir> saves the dialog PNGs.
 //   SPL-5727 Enter while the list loads or with the notes off makes no note;
@@ -300,7 +300,7 @@ async function notesOff(browser, base) {
   await p.close()
 }
 
-/* SPL-5710: the open issue's comment box is labelled and right under the
+/* SPL-5710: the open issue's comment box is labelled and right beside the
    comments, above the linked discussions; text typed in the note picker is
    the body of a New note (Enter with no match). SHOTS_DIR=<dir> saves the
    issue dialog at 1440 and 390 px. */
@@ -326,10 +326,10 @@ async function typedNote(browser, base) {
       const disc = document.querySelector('[data-test=issue-discussions]')
       const before = (a, b) => Boolean(a && b && (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING))
       const r = label?.getBoundingClientRect()
-      return { text: label?.textContent.trim() || '', shown: Boolean(r && r.width > 1 && r.height > 1 && getComputedStyle(label).visibility !== 'hidden'), order: before(list, field) && before(field, disc), inField: Boolean(field?.contains(document.querySelector('[data-test=issues-comment-input]'))) }
+      return { text: label?.textContent.trim() || '', shown: Boolean(r && r.width > 1 && r.height > 1 && getComputedStyle(label).visibility !== 'hidden'), order: before(field, list) && before(list, disc), inField: Boolean(field?.contains(document.querySelector('[data-test=issues-comment-input]'))) }
     })
     check(`${tag}: the comment box has a visible "Comment" label`, box.text === 'Comment' && box.shown && box.inField, box)
-    check(`${tag}: comments, then the comment box, then the discussions`, box.order, box)
+    check(`${tag}: the comment box, then the comments (SPL-9244: newest at the top, the default), then the discussions`, box.order, box)
     if (process.env.SHOTS_DIR) {
       /* the box in view, the last pass's toast gone */
       await gone(p, '[data-testid=note-added-text]', 10000)

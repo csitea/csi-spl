@@ -228,6 +228,8 @@
 # bundle (n=1, 2026-12-23, local), until a refresh measures CI.
 # search-url (spec 197 HC2, SPL-9203) is new: 16 s, its one runner line on a generated mock
 # bundle (n=1, 2026-12-23, the pre-push e2e part), until a refresh measures CI.
+# issue-comment-order (SPL-9244) is new: 40 s, its one runner line on a generated mock
+# bundle (n=1, 2026-12-24, local), until a refresh measures CI.
 tests/e2e/about-page.test.mjs 7
 tests/e2e/act-as.test.mjs 13
 tests/e2e/add-to-note.test.mjs 138
@@ -370,6 +372,7 @@ tests/e2e/id-links.test.mjs 10
 tests/e2e/internal-link-labels.test.mjs 3
 tests/e2e/invited-inactive-member.test.mjs 8
 tests/e2e/issue-comment-edit.test.mjs 8
+tests/e2e/issue-comment-order.test.mjs 40
 tests/e2e/issue-detail-layout.test.mjs 8
 tests/e2e/issue-dialog-collapse.test.mjs 22
 tests/e2e/issue-discussions.test.mjs 16

@@ -13,6 +13,7 @@ draft: false
 image: 2026-11-27-what-the-spool-hub-actually-is.webp
 image_alt: "Tmavomodrá štvorcová infografika s nadpisom Spool-Hub: ľudia v strede, spojení štyrmi uzlami AI s vonkajším prstencom, kde sú hore procesy, nad bočnými stranami zdrojový kód a konfigurácia, pod nimi binárne súbory a dáta a dole hardvér."
 image_prompt: "the owner's own infographic, published as-is (not re-encoded, not cropped); the -og share picture is letterboxed from it"
+deck: 2026-11-27-what-the-spool-hub-actually-is-deck-sk.pdf
 ---
 Zo siedmich entít sa skladá každý IT systém a projekt.
 
@@ -37,6 +38,8 @@ Všetkých sedem s AI spolupracuje oveľa lepšie. AI však potrebuje postroj, k
 ## 3. 🔗 Spool Hub: ten postroj, od začiatku do konca
 
 Čo môžete robiť so Spool Hub a agentmi AI? Všetko. Softvér a ešte viac: [dane](https://spool-hub.ai/blog/2026-11-25-csitea-workspace-tax-analyst), financie, prevádzku, obsah.
+
+[Spool Hub v 12 snímkach (PDF)](/blog/files/2026-11-27-what-the-spool-hub-actually-is-deck-sk.pdf)
 
 - **Ľudia** odovzdávajú rutinnú prácu agentom. Zložité diskusie používajú formuláre; [slučky diskusie](https://spool-hub.ai/blog/2026-11-23-discussion-loops) a [prompty multicast](https://spool-hub.ai/blog/2026-11-26-multicast-prompts) vedú mnoho diskusií naraz, s pozastavením a obnovením.
 - **Procesy**: epiky a funkcie obsahujú úlohy; každá úloha je malá práca jedného agenta, ktorú posúdi agent iného dodávateľa ([pracovný proces](https://github.com/csitea/csi-spl/blob/master/csi-spl-doc/specs/135-work-process/spec.md)).

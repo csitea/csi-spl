@@ -50,6 +50,20 @@
 #      sha placed as this lane -> OK (the rows: the train, on the holder's
 #      box); RED 8g a lane that is no lander; 8h no lander ask (the GO
 #      path's refusal stands)
+#      8i the orchestrator on a third box closed the ask (writer_box is the
+#      LAST writer's, the hub's applyAskOp) -> OK, on and off the holder's
+#      machine; RED 8j closed by a lane; 8k a role seat's id closed from
+#      another box than its own; 8l off-box: an ask put by a role seat id of
+#      the lane's own box, not the holder's
+#   9. RED (review r1 W3): a FAIL review-go logged for the sha below its PASS
+#      row -> refused (b), for a GO'd lane (9a) and a lander (9d); a PASS
+#      after the FAIL (9b) or a FAIL of another sha (9c) -> OK
+#  10. RED (review r1 W1): outside SPOOL_TEST=1 the test seams do not count
+#      (LAND_QUEUE_HUB_CMD 10a, LAND_QUEUE_ASKS_CMD 10b, ASKS_HUB_CMD and
+#      LANE_HUB_CMD 10d), and env, tenant, fleet and desk box come from
+#      lease.conf, not from the caller, by name to both hub readers (10c,
+#      10d: a stub ./run logs what it is given); each reader is bounded: the
+#      message read runs under timeout (10c)
 # Every case runs on an awk without {n} regex intervals (make_trad_awk), as on
 # Debian 12's mawk: with one in the claim's pick, case 4 is RED (SPL-8323).
 #------------------------------------------------------------------------------
@@ -298,10 +312,10 @@ AK="$(python3 -c 'import sys, uuid; print(uuid.uuid5(uuid.NAMESPACE_URL, "spl-re
 SL="c003-spl1-land-${Dd:0:8}"
 echo "LANDER 2026-12-24T07:07:09Z $RM dispatch-x c-201 $Dd SPL-1 pid0 $SL $AK" >>"$SR/dispatch/automation.log"
 echo "PASS 2026-12-24T07:07:08Z $RM dispatch-x c-201 g-525 $Dd" >>"$SR/dispatch/automation.log"
-# askrow [src] [reason] [from] [writer box] [placement]: the hub's lander ask
+# askrow [src] [reason] [from] [writer box] [closed by]: the hub's lander ask
 askrow() {
-  printf '[{"ask_id":"%s","src":"%s","state":"done","reason":"%s","placement":"%s","from":"%s","writer_box":"%s"}]\n' \
-    "$AK" "${1:-hub}" "${2:-placed: c-301@$BX}" "${5:-claude:$SL}" "${3:-c-003@$BX}" "${4:-$BX}" >"$T/asks.json"
+  printf '[{"ask_id":"%s","src":"%s","state":"done","reason":"%s","placement":"%s","from":"%s","writer_box":"%s","closed_by":"%s"}]\n' \
+    "$AK" "${1:-hub}" "${2:-placed: c-301@$BX}" "claude:$SL" "${3:-c-003@$BX}" "${4:-$BX}" "${5:-c-001@${4:-$BX}}" >"$T/asks.json"
 }
 askrow
 export LAND_QUEUE_ASKS_CMD="cat $T/asks.json"
@@ -322,9 +336,16 @@ lrefused "8c. a lander of another sha" "(c) the LANDER row of review $RM is for 
 askrow journal
 lrefused "8d. its own close in this box's ask journal" "(a) ask $AK reads from this box's journal, not from the hub" c-301
 askrow hub "placed: c-301@$BX" "c-301@$BX"
-lrefused "8d. an ask it put itself" "(a) ask $AK was put by c-301@$BX from $BX, not by a role seat from its own box" c-301
+lrefused "8d. an ask it put itself" "(a) ask $AK was put by c-301@$BX, not by a role seat of the lease holder's box $BX" c-301
 askrow hub "placed: c-301@$BX" "c-003@far-box" "$BX"
-lrefused "8d. an ask from a role seat of another box, put from this one" "(a) ask $AK was put by c-003@far-box from $BX" c-301
+lrefused "8d. an ask from a role seat of another box, put from this one" "(a) ask $AK was put by c-003@far-box, not by a role seat of the lease holder's box $BX" c-301
+askrow hub "placed: c-301@$BX" "c-003@$BX" orch-box
+out="$(q lane-d LAND_QUEUE_CMD=check AGENT_ID=c-301 LAND_QUEUE_GO="$RM" LAND_QUEUE_SHA="$Dd")"
+has "8i. the orchestrator closed the ask on another box -> OK" "OK LAND-QUEUE: LANDER of review $RM" "$out"
+askrow hub "placed: c-301@$BX" "c-003@$BX" "$BX" "c-301@$BX"
+lrefused "8j. an ask a lane closed" "(a) ask $AK was closed by c-301@$BX from $BX, not by a role seat from its own box" c-301
+askrow hub "placed: c-301@$BX" "c-003@$BX" "$BX" c-001@orch-box
+lrefused "8k. a role seat id closed from another box" "(a) ask $AK was closed by c-001@orch-box from $BX, not by a role seat from its own box" c-301
 askrow
 sed -i "/^PASS .* $RM dispatch-x c-201 /d" "$SR/dispatch/automation.log"
 lrefused "8e. a LANDER row but no PASS row" "(b) automation.log has no PASS row of review $RM for c-201 ${Dd:0:12}" c-301
@@ -337,7 +358,66 @@ has "8f. off-box: a lander placed on the hub -> OK" "OK LAND-QUEUE: LANDER of ${
 has "8f. it says the train checks the rows on the holder's box" "(b) its LANDER and PASS rows: the train checks them on far-box" "$out"
 lrefused "8g. off-box: a lane that is no lander" "(a) ask $AK was placed as c-301@$BX, not as the lane c-302@$BX" c-302
 lrefused "8h. off-box: no lander ask for the sha (the GO path refuses)" "(a) GO $RM cannot be read on the hub" c-301 "$D2"
-unset LAND_QUEUE_HUB_CMD LAND_QUEUE_ASKS_CMD
+askrow hub "placed: c-301@$BX" "c-003@far-box" orch-box
+out="$(q lane-d LAND_QUEUE_CMD=check AGENT_ID=c-301 LAND_QUEUE_GO="$RM" LAND_QUEUE_SHA="$Dd")"
+has "8i. off-box: the orchestrator closed the ask on a third box -> OK" "OK LAND-QUEUE: LANDER of ${Dd:0:12}: c-301@$BX" "$out"
+askrow hub "placed: c-301@$BX" "c-003@$BX" "$BX"
+lrefused "8l. off-box: an ask put and closed as role seats of the lane's own box" "(a) ask $AK was put by c-003@$BX, not by a role seat of the lease holder's box far-box" c-301
+unset LAND_QUEUE_HUB_CMD
+lease c-003
+
+# 9. a FAIL below the PASS row
+failrow() { echo "2026-12-24T08:00:00Z review-go $(uuid "$1") action=refused rc=1 task=dispatch-x holder=c-003 note_rc=0 why=REVIEW FAIL from g-525@$BX for ${2:0:12}" >>"$SR/dispatch/automation.log"; }
+failrow 61 "$A"
+out="$(q lane-b LAND_QUEUE_CMD=check AGENT_ID=c-102 LAND_QUEUE_GO="$G8")"
+has "9c. a FAIL of another sha -> OK" "OK LAND-QUEUE: GO $G8" "$out"
+failrow 62 "$Bs"
+refused "9a. a FAIL newer than the PASS" "(b) review msg $(uuid 62) is a FAIL for ${Bs:0:12}, newer than its PASS row" "$G8"
+passrow 63 c-102 "$Bs"
+out="$(q lane-b LAND_QUEUE_CMD=check AGENT_ID=c-102 LAND_QUEUE_GO="$G8")"
+has "9b. a PASS newer than the FAIL -> OK" "OK LAND-QUEUE: GO $G8" "$out"
+askrow
+out="$(q lane-d LAND_QUEUE_CMD=check AGENT_ID=c-301 LAND_QUEUE_GO="$RM" LAND_QUEUE_SHA="$Dd")"
+has "9d. control: the lander with no FAIL -> OK" "OK LAND-QUEUE: LANDER of review $RM" "$out"
+failrow 64 "$Dd"
+lrefused "9d. a lander, a FAIL newer than its PASS" "(b) review msg $(uuid 64) is a FAIL for ${Dd:0:12}, newer than its PASS row" c-301
+
+# 10. the caller's environment does not divert the check. No case here can
+# reach the hub: 10a, 10b have no lease.conf (no env, no fleet: no read), and
+# 10c, 10d run a copy of the tree's layout whose ./run is a stub.
+lease c-003@far-box
+askrow hub "placed: c-301@$BX" "c-003@far-box" far-box
+out="$(q lane-a LAND_QUEUE_CMD=check LAND_QUEUE_GO="$H1" AGENT_ID=c-101 SPOOL_TEST=0 SPOOL_DESK_BOX="$BX" LAND_QUEUE_HUB_CMD="$T/hubrow")"
+has "10a. LAND_QUEUE_HUB_CMD outside SPOOL_TEST=1 is not read" "REFUSED LAND-QUEUE: (a) GO $H1 cannot be read on the hub" "$out"
+out="$(q lane-d LAND_QUEUE_CMD=check AGENT_ID=c-301 LAND_QUEUE_GO="$RM" LAND_QUEUE_SHA="$Dd" SPOOL_TEST=0 SPOOL_DESK_BOX="$BX")"
+has "10b. LAND_QUEUE_ASKS_CMD outside SPOOL_TEST=1 is not read" "the hub's asks cannot be read" "$out"
+unset LAND_QUEUE_ASKS_CMD
+mkdir -p "$T/orc/src/bash"
+ln -s "$PROJ_ROOT/lib" "$T/orc/lib"; ln -s "$PROJ_ROOT/src/bash/run" "$PROJ_ROOT/src/bash/features" "$T/orc/src/bash/"
+cat >"$T/orc/run" <<EOF
+#!/bin/bash
+echo "\$2 ENV=\$ENV TENANT_ID=\${TENANT_ID:-} env=\${ASKS_ENV:-} tenant=\${ASKS_TENANT:-} fleet=\${ASKS_FLEET:-} desk=\${ASKS_DESK_BOX:-} lane=\${LANE_ENV:-}\${LANE_TENANT:-}\${LANE_FLEET:-}\${LANE_DESK_BOX:-} seam=\${ASKS_HUB_CMD:-}\${LANE_HUB_CMD:-} parent=\$(ps -o comm= -p "\$PPID")" >>"$T/run.log"
+case "\$2" in
+  do_spl_db_message_show) cat "$T/hub/\$MSG_ID.json" 2>/dev/null ;;
+  do_spl_asks_open) printf '{"hub":"ok","asks":%s}\n' "\$(cat "$T/asks.json")" ;;
+esac
+EOF
+chmod +x "$T/orc/run"
+printf 'LEASE_ENV=prd\nLEASE_TENANT=t9\nLEASE_FLEET=main\nLEASE_DESK_BOX=desk-x\n' >"$SR/dispatch/lease.conf"
+DIVERT=(SPOOL_TEST=0 SPOOL_DESK_BOX="$BX" PROJ_PATH="$T/orc" LEASE_ENV=dev LEASE_TENANT=e2e LEASE_FLEET=mine LEASE_DESK_BOX=my-desk
+  LEASE_MACHINE=far-box ASKS_ENV=dev ASKS_TENANT=e2e ASKS_FLEET=mine ASKS_DESK_BOX=my-desk ASKS_HUB_CMD=/bin/true LANE_ENV=dev
+  LANE_TENANT=e2e LANE_FLEET=mine LANE_DESK_BOX=my-desk LANE_HUB_CMD=/bin/true)
+: >"$T/run.log"
+out="$(q lane-a LAND_QUEUE_CMD=check LAND_QUEUE_GO="$H1" AGENT_ID=c-101 "${DIVERT[@]}")"
+has "10c. the GO is read with lease.conf's env and tenant -> OK" "OK LAND-QUEUE: GO $H1 from c-003@far-box" "$out"
+has "10c. the message read: lease.conf's env and tenant" "do_spl_db_message_show ENV=prd TENANT_ID=t9 " "$(cat "$T/run.log")"
+has "10c. the message read is under timeout" "parent=timeout" "$(grep '^do_spl_db_message_show' "$T/run.log")"
+: >"$T/run.log"
+out="$(q lane-d LAND_QUEUE_CMD=check AGENT_ID=c-301 LAND_QUEUE_GO="$RM" LAND_QUEUE_SHA="$Dd" "${DIVERT[@]}")"
+has "10d. the lander's ask is read in lease.conf's fleet -> OK" "OK LAND-QUEUE: LANDER of ${Dd:0:12}" "$out"
+has "10d. the asks read: lease.conf's values by name, no caller setting, no seam" \
+  " env=prd tenant=t9 fleet=main desk=desk-x lane= seam= " "$(grep '^do_spl_asks_open' "$T/run.log")"
+rm -f "$SR/dispatch/lease.conf"
 lease c-003
 
 echo "spl-land-queue: $fails failure(s)"

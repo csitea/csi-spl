@@ -33,6 +33,20 @@
 #      recorded; the next pass reads the journal's top on master as landed:
 #      both entries released as landed-<top>, each lane's range recorded
 #      once, nobody sent back, master not pushed again
+#  10. RED (review r1 T1): a run killed BEFORE its push left a journal whose
+#      top is not on master -> no entry is released for it, the entry stays
+#      queued, lands for real in that pass, nobody is sent back
+#  11. RED (review r1 T2), two spool roots: a lane of another box (lb) pushes
+#      its GO'd sha (LAND_TRAIN=1), the train here (tb) lands it -> the lane's
+#      PUSH_CMD=status on lb exits 0 with `PUSHED <its own top>` and its own
+#      range=, from its entry's release; the range is in its pushes.log once,
+#      where the other readers find it (Rule 2's ranges, the lane end post,
+#      the lane issue's landed check)
+#  12. a forged off-box entry (asks the lane wrote itself pass the check on
+#      its box) is sent back by the train, and nothing lands
+#  13. RED (review r1 W4): an off-box lander sent back (a conflict; a FAIL
+#      newer than its PASS) gets the reject as <id>@<its box> on its own task,
+#      and its phase row on that box reads build
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -278,11 +292,117 @@ has "9. the next pass reads the killed push as landed" "a killed run pushed ${M9
 git -C "$T/train" fetch -q --prune origin '+refs/land-queue/*:refs/land-queue/*'
 for e in $sq; do
   has "9. entry $e is released as landed" "why: landed-${M9:0:12}" "$(git -C "$T/train" log -1 --format=%B "refs/land-queue/$e-done" 2>&1)"
+  has "9. its release names its landed range" "range: $(awk '{ print $2 }' "$SR/c-$([[ "$e" == "${sq% *}" ]] && echo 119 || echo 120)/lifetime/push-master/pushes.log")" "$(git -C "$T/train" log -1 --format=%B "refs/land-queue/$e-done" 2>&1)"
 done
 [[ "$(grep -c "\.\.$M9\$" "$SR/c-120/lifetime/push-master/pushes.log" 2>/dev/null)" == 1 ]] && pass "9. the last lane's range is recorded once" || fail "9. c-120's pushes.log: $(cat "$SR/c-120/lifetime/push-master/pushes.log" 2>&1)"
 [[ "$(grep -c . "$SR/c-119/lifetime/push-master/pushes.log" 2>/dev/null)" == 1 ]] && pass "9. the first lane's range is recorded once" || fail "9. c-119's pushes.log: $(cat "$SR/c-119/lifetime/push-master/pushes.log" 2>&1)"
 [[ "$(master)" == "$M9" ]] && pass "9. master is not pushed again" || fail "9. master moved: $(git -C "$T/train" log --oneline "$M9..$(master)" | paste -sd';')"
 [[ ! -e "$T/lt/landing" ]] && pass "9. the journal is gone" || fail "9. the journal stays"
+
+# 10. a run killed before its push: its journal's top is not on master
+late() { echo "LAND_TRAIN_NOW=$(( $(date +%s) + 301 ))"; }
+lastseq() { git -C "$T/train" ls-remote "$B" 'refs/land-queue/*' | awk -F/ '$3 ~ /^[0-9]+$/ { print $3 }' | sort | tail -n 1; }
+donemsg() { git -C "$T/train" fetch -q --prune origin '+refs/land-queue/*:refs/land-queue/*'; git -C "$T/train" log -1 --format=%B "refs/land-queue/$1-done" 2>&1; }
+: >"$T/send.log"
+WS="$(lanewt c-121)"; S1="$(commit "$WS" s1.txt s1)"; enqueue "$WS" c-121 "$S1"; q10="$(lastseq)"
+dead="$(git -C "$WS" commit-tree "$S1^{tree}" -p "$S1^" -m "the top the killed run never pushed")"
+printf 'top %s\n%s %s %s %s %s %s\n' "$dead" "$q10" "$(SNIPPET="_spl_land_slot_owner c-121@$BX" in_orc 2>/dev/null)" "$S1" "$GO_ID" "$(master)" "$dead" >"$T/lt/landing"
+out="$(train LAND_TRAIN_CMD=run DRY_RUN=0 "$(late)")"
+has "10. the journal's top is not on master: its entries stay queued" "a killed run's push ${dead:0:12} is not on origin/master: its entries stay queued" "$out"
+lacks "10. no release for the push that never landed" "landed-${dead:0:12}" "$(donemsg "$q10")"
+on_master "$S1" && pass "10. the entry lands for real" || { fail "10. the change is lost: not on master"; printf '%s\n' "$out" | tail -n 8; }
+has "10. it is released for the real land" "why: landed-$(master | cut -c1-12)" "$(donemsg "$q10")"
+[[ ! -s "$T/send.log" ]] && pass "10. nobody is sent back" || { fail "10. sent back"; cat "$T/send.log"; }
+
+# 11. an off-box lane, end to end: its own spool root and box
+LB="$T/lbspool"
+mkdir -p "$LB/dispatch" "$T/hub"; printf 'c-003@%s %s\n' "$BX" "$(date +%s)" >"$LB/dispatch/lease"
+printf '#!/bin/bash\ncat "%s/hub/$1.json"\n' "$T" >"$T/hubrow"; chmod +x "$T/hubrow"
+echo '[]' >"$T/asks.json"
+ASKS=(LAND_QUEUE_ASKS_CMD="cat $T/asks.json")
+onlb() { in_orc SPOOL_ROOT="$LB" SPOOL_BOX_TAG=lb SPOOL_DESK_BOX=lb LAND_QUEUE_HUB_CMD="$T/hubrow" "${ASKS[@]}" TMPDIR="$T/tmp" "$@" 2>&1; }
+lbpush() { local d="$1"; shift; SNIPPET='do_spl_push_master' onlb PUSH_WORKTREE="$d" FETCH_FRESH_MAX_AGE=0 LAND_TRAIN=1 "$@"; }
+: >"$T/send.log"
+# another lane's change in the same train, above it: the train's top is not c-150's
+LM="$(lanewt c-150)"; WT="$T/lbwt/c-150"; mkdir -p "$LB/c-150/lifetime" "$LB/c-150/inbox"
+git -C "$LM" worktree add -q -b c-150-x "$WT" origin/master 2>/dev/null
+T0="$(commit "$WT" t0.txt t0)"; git -C "$WT" push -q origin "$T0:refs/heads/review/c-150"
+go c-150@lb "$T0"; passrow c-150 "$T0"
+cp "$SR/c-003/outbox/"*"-${GO_ID:0:8}.json" "$LB/c-150/inbox/"; sed -i 's/"from":"c-003"/"from":"c-003@tb"/' "$LB/c-150/inbox/"*.json
+printf '{"msg_id":"%s","from_box":"%s","from_id":"c-003","to_box":"lb","to_id":"c-150","copied_from":null,"body_sha256_16":"%s"}\n' \
+  "$GO_ID" "$BX" "$(printf 'from_agent: c-003@%s\nGO %s' "$BX" "$T0" | sha256sum | cut -c1-16)" >"$T/hub/$GO_ID.json"
+out="$(lbpush "$WT" AGENT_ID=c-150)"
+has "11. setup: the off-box lane's push is queued" "queued as land queue entry" "$out"
+WU="$(lanewt c-122)"; U1="$(commit "$WU" u1.txt u1)"; enqueue "$WU" c-122 "$U1"
+out="$(lbpush "$WT" AGENT_ID=c-150 PUSH_CMD=status)"; rc=$?
+[[ "$rc" == 3 ]] && pass "11. status exits 3 while queued" || fail "11. status rc $rc while queued"
+M11="$(master)"
+out="$(train LAND_TRAIN_CMD=run DRY_RUN=0 "${ASKS[@]}")"
+has "11. the train lands both" "2 lanes" "$(grep '^LANDED' <<<"$out")"
+own="$(git -C "$T/train" rev-parse "$(master)^")"
+[[ "$(pid "$own")" == "$(pid "$T0")" ]] || fail "11. setup: c-150's own top is not below the train's top"
+out="$(lbpush "$WT" AGENT_ID=c-150 PUSH_CMD=status)"; rc=$?
+[[ "$rc" == 0 ]] && pass "11. status on the lane's own box exits 0" || { fail "11. status rc $rc"; printf '%s\n' "$out" | tail -n 5; }
+has "11. PUSHED <its own top>, not the train's" "PUSHED $own" "$out"
+has "11. its own range" "range=$M11..$own" "$out"
+lbpush "$WT" AGENT_ID=c-150 PUSH_CMD=status >/dev/null
+[[ "$(awk '{ print $2 }' "$LB/c-150/lifetime/push-master/pushes.log" 2>/dev/null)" == "$M11..$own" ]] && pass "11. its pushes.log holds the range once" || fail "11. pushes.log: $(cat "$LB/c-150/lifetime/push-master/pushes.log" 2>&1)"
+[[ ! -e "$SR/c-150/lifetime/push-master/pushes.log" ]] && pass "11. nothing is recorded for the same id on the train's box" || fail "11. the train's box recorded c-150"
+got="$(SNIPPET="_spl_accepted_close_ranges c-150 $WT" onlb)"
+has "11. reader: Rule 2 (do_spl_accepted_close) finds the range" "$M11..$own" "$got"
+got="$(SNIPPET="_spl_lane_end_hand $LB c-150" onlb IN_ORC_RUN="$IN_ORC_RUN spl-lane-issue spl-lane-end-post")"
+has "11. reader: the lane end post finds the range" "$M11..$own" "$got"
+got="$(SNIPPET="source $PROJ_ROOT/src/bash/features/spawn-agents/lib/lane-issue.inc.sh; li_own_cites $LB c-150 $WT SPL-1" onlb)"
+has "11. reader: the lane issue's own landed commits (also do_spl_spawn_after) hold it" "$own" "$got"
+
+# 12. a forged off-box entry
+lbask() {  # <lander> <sha> <closed by>: the hub's lander ask
+  jq -nc --arg a "$(python3 -c 'import sys, uuid; print(uuid.uuid5(uuid.NAMESPACE_URL, "spl-review-go-lander:" + sys.argv[1]))' "$2")" --arg w "placed: $1@lb" \
+    --arg p "claude:c003-spl1-land-${2:0:8}" --arg f "c-003@$BX" --arg c "$3" \
+    '[{ask_id: $a, src: "hub", state: "done", reason: $w, placement: $p, from: $f, writer_box: "lb", closed_by: $c}]' >"$T/asks.json"
+}
+lbland() {  # <dir> <lander> <sha> <review msg>: the enqueue on lb
+  git -C "$1" push -q -f origin "$3:refs/heads/review/$2"
+  SNIPPET='cd "$WT" && do_spl_land_queue' onlb WT="$1" LAND_QUEUE_CMD=enqueue LAND_QUEUE_GO="$4" LAND_QUEUE_SHA="$3" AGENT_ID="$2" DRY_RUN=0
+}
+ptrain() {  # as train, each phase write logged
+  SNIPPET='spl_lane_phase_set() { echo "PHASE $*" >>"$PLOG"; }; cd "$WT" && do_spl_land_train' in_orc WT="$T/train" PLOG="$T/send.log" LAND_TRAIN_GATE_CMD="bash $T/gate.sh" \
+    LAND_TRAIN_SEND_CMD="bash $T/send.sh" LAND_TRAIN_STATE="$T/lt" TMPDIR="$T/tmp" LAND_SLOT_POLL_S=1 LAND_TRAIN_CMD=run DRY_RUN=0 "$(late)" "${ASKS[@]}" 2>&1
+}
+: >"$T/send.log"
+WV="$(lanewt c-151)"; V1="$(commit "$WV" v1.txt v1)"; lbask c-151 "$V1" c-001@lb
+out="$(lbland "$WV" c-151 "$V1" "$(uuid 7001)")"
+has "12. setup: the forged entry passes the check on its own box" "as land queue entry" "$out"
+q12="$(lastseq)"; M12="$(master)"
+out="$(ptrain)"
+[[ "$(master)" == "$M12" ]] && ! on_master "$V1" && pass "12. the forged entry does not land" || fail "12. a forged entry is on master"
+grep -q -- '--to c-151@lb --kind reject .*the land queue check refused it again: (a) no message' "$T/send.log" && pass "12. the train sends it back" || { fail "12. not sent back"; cat "$T/send.log"; printf '%s\n' "$out" | tail -n 5; }
+has "12. its entry is released sent-back" "why: sent-back" "$(donemsg "$q12")"
+
+# 13. an off-box lander the train sends back
+lander() {  # <review msg> <author> <sha>: review-go's PASS and LANDER rows
+  echo "PASS 2026-12-24T07:07:08Z $1 dispatch-w4 $2 g-525 $3" >>"$SR/dispatch/automation.log"
+  echo "LANDER 2026-12-24T07:07:09Z $1 dispatch-w4 $2 $3 SPL-1 pid0 c003-spl1-land-${3:0:8} $(jq -r '.[0].ask_id' "$T/asks.json")" >>"$SR/dispatch/automation.log"
+}
+sentback() {  # <label> <reason>
+  grep -q -- "--to c-152@lb --kind reject --task dispatch-w4-land .*$2" "$T/send.log" && pass "$1: the reject goes to the lander on its box, on its task" ||
+    { fail "$1: no reject to c-152@lb"; cat "$T/send.log"; printf '%s\n' "$out" | tail -n 5; }
+  grep -qx "PHASE c-152 build lb" "$T/send.log" && pass "$1: its phase row on its box reads build" || fail "$1: phase: $(grep PHASE "$T/send.log")"
+}
+: >"$T/send.log"
+WW="$(lanewt c-152)"; git -C "$WW" checkout -q --detach "$(git -C "$WW" rev-list --max-parents=0 HEAD)"
+W1="$(commit "$WW" base.txt "$(printf 'one\nTWO-w\nthree')")"; lbask c-152 "$W1" c-001@lb; lander "$(uuid 7002)" c-202 "$W1"
+has "13. setup: the lander's entry is queued" "as land queue entry" "$(lbland "$WW" c-152 "$W1" "$(uuid 7002)")"
+out="$(ptrain)"
+sentback "13. a conflict" "CONFLICT, your lane stops"
+: >"$T/send.log"
+git -C "$WW" checkout -q --detach origin/master
+W2="$(commit "$WW" w2.txt w2)"; lbask c-152 "$W2" c-001@lb; lander "$(uuid 7003)" c-202 "$W2"
+has "13. setup: the second entry is queued" "as land queue entry" "$(lbland "$WW" c-152 "$W2" "$(uuid 7003)")"
+echo "2026-12-24T08:00:00Z review-go $(uuid 7004) action=refused rc=1 task=dispatch-w4 holder=c-003 note_rc=0 why=REVIEW FAIL from g-526@$BX for ${W2:0:12}" >>"$SR/dispatch/automation.log"
+out="$(ptrain)"
+sentback "13. a FAIL newer than its PASS" "is a FAIL for ${W2:0:12}, newer than its PASS row"
+on_master "$W2" && fail "13. the FAILed sha landed" || pass "13. the FAILed sha did not land"
 
 echo "spl-land-train: $fails failure(s)"
 [[ "$fails" == 0 ]]

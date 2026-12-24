@@ -164,6 +164,9 @@ _spl_land_queue_show() {
 # only-a-GO check, (a) to (d). Prints what it found; 1 with the first refusal.
 _spl_land_queue_verify() {
   local dir="$1" remote="$2" lane="$3" sha="$4" go="$5" holder gosha why rc=0
+  # from lease.conf only (spl_lease_conf keeps a value the caller set)
+  # shellcheck disable=SC2034 # LEASE_MACHINE: read by spl_lease_remote
+  local LEASE_ENV="" LEASE_TENANT="" LEASE_FLEET="" LEASE_DESK_BOX="" LEASE_MACHINE=""
   spl_lease_init ro >/dev/null 2>&1 || { echo "(a) the dispatch lease cannot be read"; return 1; }
   spl_lease_conf; spl_lease_read
   holder="$(_spl_land_queue_holder any)" || rc=$?
@@ -177,6 +180,7 @@ _spl_land_queue_verify() {
   [[ "$gosha" == "$sha" ]] || { echo "(c) GO $go is for ${gosha:0:12}, not the entry's ${sha:0:12}"; return 1; }
   _spl_land_queue_pass_row "${lane%@*}" "$sha" ||
     { echo "(b) automation.log has no PASS row for ${lane%@*} ${sha:0:12} (a WAIT row or an owner-go hold sends no GO)"; return 1; }
+  why="$(_spl_land_queue_failed "${lane%@*}" "$sha")" && { echo "$why"; return 1; }
   why="$(_spl_land_queue_unlanded "$dir" "$remote" "$sha")" || { echo "$why"; return 1; }
   echo "GO $go from $holder to $(_spl_land_slot_shown "$lane") for ${sha:0:12}, its PASS row, not on $remote/master"
 }
@@ -238,17 +242,24 @@ _spl_land_queue_verify_hub_go() {
   echo "GO $go from $LH (its hub row and body hash) to $(_spl_land_slot_shown "$lane") for ${sha:0:12}, not on $2/master; (b) its PASS row: the train checks it on ${LH##*@}"
 }
 
+# _spl_land_queue_test - 0 when the test seams (LAND_QUEUE_HUB_CMD,
+# LAND_QUEUE_ASKS_CMD, ASKS_HUB_CMD, LANE_HUB_CMD) count: under SPOOL_TEST=1,
+# never on the live spool root.
+_spl_land_queue_test() {
+  [[ "${SPOOL_TEST:-}" == 1 && "$(readlink -m -- "${SPOOL_ROOT:-/var/spool-hub}")" != "$(readlink -m -- /var/spool-hub)" ]]
+}
+
 # _spl_land_queue_hub_row <msg> - the hub's messages row of <msg>, one JSON
 # line, read only, no body: LAND_QUEUE_HUB_CMD <msg> (tests), else
 # do_spl_db_message_show in lease.conf's LEASE_ENV / LEASE_TENANT.
 _spl_land_queue_hub_row() {
   local out
-  if [[ -n "${LAND_QUEUE_HUB_CMD:-}" ]]; then
+  if [[ -n "${LAND_QUEUE_HUB_CMD:-}" ]] && _spl_land_queue_test; then
     out="$($LAND_QUEUE_HUB_CMD "$1" 2>/dev/null)" || return 1
   else
     [[ -n "${LEASE_ENV:-}" && -n "${LEASE_TENANT:-}" ]] || return 1
     out="$(cd "${BASH_SOURCE[0]%/*}/../../.." && ENV="$LEASE_ENV" TENANT_ID="$LEASE_TENANT" MSG_ID="$1" RUN_STDOUT_IS_DATA=1 \
-      ./run -a do_spl_db_message_show 2>/dev/null)" || return 1
+      timeout 60 ./run -a do_spl_db_message_show 2>/dev/null)" || return 1
   fi
   grep -m1 '^{' <<<"$out"
 }
@@ -316,6 +327,19 @@ _spl_land_queue_pass_row() {
     "$LEASE_DIR/automation.log" 2>/dev/null
 }
 
+# _spl_land_queue_failed <lane> <sha> [msg] - 0 (prints why) when review-go
+# logged a FAIL for <sha> (`<ts> review-go <msg> action=refused rc=1 ...
+# why=REVIEW FAIL from <reviewer> for <sha 12>`) below the newest PASS row of
+# that lane, sha (and msg): the log is append-only, a later line is newer.
+_spl_land_queue_failed() {
+  awk -v a="$1" -v s="$2" -v m="${3:-}" '
+    $1 == "PASS" && NF == 7 && $5 == a && $7 == s && (m == "" || $3 == m) { f = "" }
+    $2 == "review-go" && $4 == "action=refused" && $5 == "rc=1" && match($0, / why=REVIEW FAIL from [^ ]+ for /) &&
+      substr($0, RSTART + RLENGTH, 12) == substr(s, 1, 12) { f = $3 }
+    END { if (f != "") print "(b) review msg " f " is a FAIL for " substr(s, 1, 12) ", newer than its PASS row"; exit f == "" }' \
+    "$LEASE_DIR/automation.log" 2>/dev/null
+}
+
 # _spl_land_queue_lander_row <review msg> - the newest LANDER row of it
 # (spl-review-go-lander.func.sh: `LANDER <ts> <msg> <task> <author> <sha>
 # <issue> <patch-id> <slug> <ask>`), empty when none.
@@ -334,6 +358,7 @@ _spl_land_queue_lander() {
   read -r _ _ _ _ author lsha _ _ slug ask <<<"$(_spl_land_queue_lander_row "$go")"
   [[ "$lsha" == "$sha" ]] || { echo "(c) the LANDER row of review $go is for ${lsha:0:12}, not the entry's ${sha:0:12}"; return 1; }
   _spl_land_queue_pass_row "$author" "$sha" "$go" || { echo "(b) automation.log has no PASS row of review $go for $author ${sha:0:12}"; return 1; }
+  why="$(_spl_land_queue_failed "$author" "$sha" "$go")" && { echo "$why"; return 1; }
   pw="$(_spl_land_queue_placed "$lane" "$ask" "$slug" "$sha")" || { echo "${pw:-(a) ask $ask: no placement}"; return 1; }
   why="$(_spl_land_queue_unlanded "$1" "$2" "$sha")" || { echo "$why"; return 1; }
   echo "LANDER of review $go for ${sha:0:12} (author $author, its PASS row): $(_spl_land_slot_shown "$lane") $pw, not on $2/master"
@@ -346,19 +371,26 @@ _spl_land_queue_lander_ask() {
 
 # _spl_land_queue_placed <lane> <ask> <slug|-> <sha> - 0 (prints how) when the
 # hub's row of <ask> (src hub: a close journaled on this box is no proof) was
-# put by a role seat from its own box (writer_box is the box the hub
-# authenticated), is done `placed: <lane>`, and its placement is <slug> (- :
-# a lander slug of <sha>, *-land-<sha 8>). 2 when the hub has no such ask, 3
-# when the hub cannot be read; 1 with the reason otherwise.
+# put by a role seat of the lease holder's box (review-go runs there) and
+# closed by a role seat from its own box, `placed: <lane>`, and its placement
+# is <slug> (- : a lander slug of <sha>, *-land-<sha 8>). writer_box is the
+# box of the ask's LAST writer, authenticated by the hub (applyAskOp,
+# fleet_ask.go): the closer's, often another box than the holder's. The hub
+# does not check the ids in from and closed_by, so off the holder's box this
+# only filters: the train reads the LANDER and PASS rows itself. 2 when the
+# hub has no such ask, 3 when the hub cannot be read; 1 with the reason
+# otherwise.
 _spl_land_queue_placed() {
-  local r src st why pl from wb
+  local r src st why pl from by wb hb
   r="$(_spl_land_queue_asks)" || { echo "(a) the hub's asks cannot be read: the lander's placement is unproven"; return 3; }
   r="$(jq -c --arg a "$2" '[(if type == "object" then .asks else . end)[] | select(.ask_id == $a)][0] // empty' <<<"$r" 2>/dev/null)"
   [[ -n "$r" ]] || { echo "(a) no ask $2 on the hub: no lander was placed for ${4:0:12}"; return 2; }
-  IFS=$'\t' read -r src st why pl from wb < <(jq -r '[.src, .state, .reason, .placement, .from, .writer_box] | map(. // "-" | tostring) | join("\t")' <<<"$r")
+  IFS=$'\t' read -r src st why pl from by wb < <(jq -r '[.src, .state, .reason, .placement, .from, .closed_by, .writer_box] | map(. // "-" | tostring) | join("\t")' <<<"$r")
   [[ "$src" == hub ]] || { echo "(a) ask $2 reads from this box's journal, not from the hub"; return 1; }
-  [[ "$from" =~ ^[a-z]-00[1-3]@(.+)$ && "${BASH_REMATCH[1]}" == "$wb" ]] || { echo "(a) ask $2 was put by $from from $wb, not by a role seat from its own box"; return 1; }
+  hb="$(_spl_land_queue_holder_box)"
+  [[ "$from" =~ ^[a-z]-00[1-3]@(.+)$ && "${BASH_REMATCH[1]}" == "$hb" ]] || { echo "(a) ask $2 was put by $from, not by a role seat of the lease holder's box $hb"; return 1; }
   [[ "$st" == "done" && "$why" == "placed: "* ]] || { echo "(a) ask $2 is $st ($why), not placed"; return 1; }
+  [[ "$by" =~ ^[a-z]-00[1-3]@(.+)$ && "${BASH_REMATCH[1]}" == "$wb" ]] || { echo "(a) ask $2 was closed by $by from $wb, not by a role seat from its own box"; return 1; }
   [[ "$(_spl_land_slot_owner "${why#placed: }")" == "$1" ]] || { echo "(a) ask $2 was placed as ${why#placed: }, not as the lane $(_spl_land_slot_shown "$1")"; return 1; }
   if [[ "$3" == - ]]; then [[ "$pl" == *"-land-${4:0:8}" ]]; else [[ "$pl" == *":$3" ]]; fi ||
     { echo "(a) ask $2 places $pl, no lander of ${4:0:12}"; return 1; }
@@ -367,11 +399,17 @@ _spl_land_queue_placed() {
 
 # _spl_land_queue_asks - the fleet's asks as the hub lists them (src per row):
 # LAND_QUEUE_ASKS_CMD (tests), else do_spl_asks_open ASKS_ALL=1 (the closed
-# week too) in the lease.conf fleet.
+# week too) in lease.conf's fleet, env and tenant, passed by name; the
+# caller's own ASKS_* / LANE_* hub settings are dropped.
 _spl_land_queue_asks() {
-  if [[ -n "${LAND_QUEUE_ASKS_CMD:-}" ]]; then $LAND_QUEUE_ASKS_CMD; return; fi
-  [[ -n "${LEASE_FLEET:-}" ]] || return 1
-  (cd "${BASH_SOURCE[0]%/*}/../../.." && ASKS_ALL=1 ASKS_FORMAT=json RUN_STDOUT_IS_DATA=1 ./run -a do_spl_asks_open 2>/dev/null) |
+  local -a drop=(-u LANE_ENV -u LANE_TENANT -u LANE_FLEET -u LANE_DESK_BOX -u LANE_BOX -u ASKS_ROLE)
+  if _spl_land_queue_test; then
+    [[ -z "${LAND_QUEUE_ASKS_CMD:-}" ]] || { $LAND_QUEUE_ASKS_CMD; return; }
+  else drop+=(-u ASKS_HUB_CMD -u LANE_HUB_CMD)
+  fi
+  [[ -n "${LEASE_FLEET:-}" && -n "${LEASE_ENV:-}" && -n "${LEASE_TENANT:-}" ]] || return 1
+  (cd "${BASH_SOURCE[0]%/*}/../../.." && env "${drop[@]}" ASKS_ENV="$LEASE_ENV" ASKS_TENANT="$LEASE_TENANT" \
+    ASKS_FLEET="$LEASE_FLEET" ASKS_DESK_BOX="${LEASE_DESK_BOX:-}" ASKS_ALL=1 ASKS_FORMAT=json RUN_STDOUT_IS_DATA=1 ./run -a do_spl_asks_open 2>/dev/null) |
     jq -ce 'select(.hub == "ok") | .asks' 2>/dev/null
 }
 
@@ -420,10 +458,13 @@ nonce: $$-$RANDOM$RANDOM")" || { echo "FATAL LAND-QUEUE: cannot make the entry c
   return 1
 }
 
-# _spl_land_queue_release <dir> <remote> <seq> <why> - writes <seq>-done once.
+# _spl_land_queue_release <dir> <remote> <seq> <why> [<base>..<top>] - writes
+# <seq>-done once; the train names the landed range of the entry in it, for a
+# lane on another box (its PUSH_CMD=status reads it).
 _spl_land_queue_release() {
   local obj
-  obj="$(_spl_land_slot_commit "$1" "land-queue $3 done" "why: $4
+  obj="$(_spl_land_slot_commit "$1" "land-queue $3 done" "why: $4${5:+
+range: $5}
 at: $(_spl_land_queue_now)
 nonce: $$-$RANDOM$RANDOM")" || { echo "FATAL LAND-QUEUE: cannot make the release of $3"; return 1; }
   git -C "$1" push -q "$2" "$obj:refs/land-queue/$3-done" >/dev/null 2>&1 ||

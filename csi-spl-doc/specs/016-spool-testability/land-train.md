@@ -137,18 +137,53 @@ only what review-go and the hub wrote, never the lander's brief or inbox:
 - on the hub (read with `do_spl_asks_open`, the closed week included, only
   rows with `src: hub`: a close journaled on this box is no proof), the
   lander's ask (`uuid5` of the sha, as review-go names it) was put by a
-  role seat from its own box (`writer_box`, which the hub takes from the
-  box that signed in), is done `placed: <this lane>`, and places the
-  `LANDER` row's slug (off the holder's machine: a `*-land-<sha 8>` slug);
+  role seat of the lease holder's box (`from`), is done `placed: <this
+  lane>`, was closed by a role seat (`closed_by`) from its own box, and
+  places the `LANDER` row's slug (off the holder's machine: a
+  `*-land-<sha 8>` slug). `writer_box` is the box of the ask's last writer
+  (`applyAskOp`, `fleet_ask.go`), so of the closer: with the orchestrator on
+  another box than the dispatcher it is not the box of `from`;
 - off the holder's machine only that ask is read; the train checks the
-  `LANDER` and `PASS` rows on the holder's box before the entry rides.
+  `LANDER` and `PASS` rows on the holder's box before the entry rides. The
+  hub takes `from` and `closed_by` as the caller writes them and proves only
+  `writer_box`, so a lane on another box can forge such an ask into the
+  queue; the train sends that entry back (case 12 of
+  `spl-land-train.tst.sh`).
 
 A lane that is no lander of that sha, a lander of another sha, a close in
-the lane's own ask journal and an ask put by a non-role seat are refused.
-Test: case 8 of `spl-land-queue.tst.sh`. On the holder's machine a lane
+the lane's own ask journal and an ask put or closed by a non-role seat are
+refused. Test: case 8 of `spl-land-queue.tst.sh`. On the holder's machine a lane
 that appends rows to `automation.log` itself is not caught (spec 157 Rule
 2's threat model: the files are group-writable); the hub's placement must
 still name it.
+
+**A FAIL after the PASS refuses** (check (b), on the holder's machine, so in
+the train too): a line review-go logged for that sha, `action=refused rc=1 ...
+why=REVIEW FAIL from <reviewer> for <sha 12>`, below the newest `PASS` row of
+that lane and sha. A newer `PASS` row clears it. Test: case 9.
+
+**The caller's environment does not move the check:** env, tenant, fleet,
+machine and desk box come from `lease.conf` and go by name to both hub
+readers; the stubs (`LAND_QUEUE_HUB_CMD`, `LAND_QUEUE_ASKS_CMD`,
+`ASKS_HUB_CMD`, `LANE_HUB_CMD`) count only under `SPOOL_TEST=1` off the live
+spool root. A check can still be fooled on its own box (`SPOOL_ROOT` is a
+parameter): the train's own run of it, in the train's environment, decides.
+Test: case 10.
+
+**How the landed range reaches the lane:** the train cannot write the
+`pushes.log` of a lane on another box. The entry's release on the remote
+carries `range: <base>..<top>` beside `why: landed-<top 12>`; the lane's
+`PUSH_CMD=status` reads it there, checks that its top is on that train's top
+and is the queued sha as a rebase leaves it, prints `PUSHED <its own top>`,
+exit 0, and appends the range to its own `pushes.log` for the other readers
+on that box. Until the lane reads its status once, that file has no line.
+Test: case 11 of `spl-land-train.tst.sh`.
+
+**A send-back to a lander on another box** goes to `<id>@<box>` of the hub
+ask that says `placed: <id>@<box>` and hashes to the entry's lane, on the
+lander's own task (the `LANDER` row's task plus `-land`). When the hub does
+not answer, the train logs `WARN ... not sent back` and releases the entry;
+the lane's status then reads `REFUSED`. Test: case 13.
 
 ### 1.1 A conflict stops the lane
 

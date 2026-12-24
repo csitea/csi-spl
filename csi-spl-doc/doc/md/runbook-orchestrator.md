@@ -305,12 +305,19 @@ never pushes itself.
   the box that signed its hello, so a lane cannot write that row, and a copy
   it writes itself does not match the hash. The `PASS` row exists only on the
   holder's machine: the train checks it there before the entry rides, and a
-  miss sends the lane back. Any failed read is `REFUSED`.
+  miss sends the lane back. Any failed read is `REFUSED`. Once landed, the
+  lane's `PUSH_CMD=status` on its own box reads its range from the entry's
+  release and exits 0 with `PUSHED <its own top>`.
+- **A FAIL logged after the PASS** for the same sha refuses the entry, at the
+  enqueue on the holder's machine and again in the train.
 - **A lander enqueues the GO'd sha** with `LAND_QUEUE_GO=<the review msg>`:
   the check reads the `LANDER` and `PASS` rows of that review msg in
   `automation.log` and the hub's ask of the lander, which must say
-  `placed: <that lander>`. Off the holder's machine only the ask is read
-  and the train checks the rows. Detail: `land-train.md` section 1.0.
+  `placed: <that lander>`, put by a role seat of the holder's box and closed
+  by a role seat from its own box (the orchestrator may sit on another one).
+  Off the holder's machine only the ask is read and the train checks the
+  rows. A send-back reaches the lander as `<id>@<box>` on its `-land` task.
+  Detail: `land-train.md` section 1.0.
 - **A killed train sends nothing back** (SPL-9450): the train journals each
   push first; a run killed after its push and before its releases is
   finished by the next pass, which reads the journal's top on master as

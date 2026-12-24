@@ -477,6 +477,15 @@
 #        wait); copy A's rc1 -> rc 8, also a rc1 note of this very msg under
 #        a newer ok of copy A; controls: a review line of another sha,
 #        verdict, reviewer or test, a sender that is not role seat 1 -> waits
+#    67. the review lies with the other dispatch seat (SPL-9349): RED
+#        CONTROLS the PASS with one seat, its note with the other, the lease
+#        moved -> one GO, from the holder; one GO also when both mailboxes
+#        hold the PASS (one id, two ids, cross-box) or the lease moves
+#        between ticks; a FAIL in either mailbox (the pair's, a retired
+#        sibling's) -> no GO; the two halves in two mailboxes -> one GO; the
+#        note wait counts from the PASS over a move; controls: 61 min old, a
+#        non-dispatch agent's mailbox, the lease on another box, an
+#        Owner-go id sent by an agent
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -3754,6 +3763,97 @@ done
 reset69; cnote 20261028T120100Z $A ok "$(xline)"
 p=$(grep -l 'review-line-sha256' "$S/c-002/inbox/"*.json) && sed -i 's/c-001@boxb/c-513@boxb/' "$p"
 run50 REVIEW_GO_MSG="$f"; waited "69. control: copy A's note from an agent that is not role seat 1 of boxb" $?
+
+# --- 67. the review lies with the other dispatch seat (SPL-9349) ------------------------------------------
+# The lease moves between c-003 and c-002; the tick read only the holder's mailbox, so a PASS that waited
+# for its review-verified note when the lease moved was never read again (sat, n=2: SPL-9339 PASS cc0366ca,
+# SPL-8944 lost 33 h). Now each tick reads every dispatch seat's mailbox; only the holder sends.
+C3=../c-003/inbox
+reset67b() { reset "$@"; seats; mkdir -p "$S/c-003/inbox" "$S/c-003/archive"; }
+# lease_to <seat[@box]>: the dispatch lease moves
+lease_to() { printf '%s %s\n' "$1" "$(( $(date +%s) - 5 ))" >"$S/dispatch/lease"; }
+# notes: every hold / wait note, whoever the holder is (holds() counts c-002's only)
+notes() { count "$T/s/sent.log" ' --kind note --task review-go '; }
+# went <case> <rc> <gos> <notes> [extra test]
+went() {
+  if (( $2 == 0 )) && [[ $(gos) == "$3" && $(notes) == "$4" ]] && eval "${5:-true}"; then pass "$1"
+  else fail "$1: rc=$2 gos=$(gos) (want $3) notes=$(notes) (want $4) log=$(cat "$LOG" 2>/dev/null) out=$(tail -4 "$T/out")"; fi
+}
+ONE='[[ $(count "$LOG" "^PASS ") == 1 ]]'
+M=67000000-0000-4000-8000-0000000000
+# (a) SPL-9339: the PASS with c-003, a tick waits for the note, the lease moves, the note reaches c-002
+reset67b c-003@boxa; rm -rf "$T/s/logs"
+msg 20261028T115900Z g-111@boxa "$(xline)" ${M}01 result $C3 >/dev/null
+run50; went "67. the PASS with holder c-003, no note yet: waits, nothing sent or logged" $? 0 0 '[[ ! -s "$LOG" ]]'
+lease_to c-002@boxa; vnote 20261028T120100Z c-001@boxb ${M}01 ok
+run50; went "67. RED CONTROL the lease moved to c-002, the PASS in c-003's mailbox, its note in c-002's -> one GO, from the holder c-002" $? 1 0 \
+  "$ONE"' && grep -qxF "SEND --from c-002 --to c-222@boxa --kind task --task $TASK --body GO $SHA" "$T/s/sent.log"'
+lease_to c-003@boxa; run50; lease_to c-002@boxa; run50
+went "67. the lease moves back and again: no second GO" $? 1 0 "$ONE"
+# (b) SPL-8944: the PASS (and its note) with c-002, the lease with c-003
+reset67b c-003@boxa; rm -rf "$T/s/logs"
+msg 20261028T115900Z g-111@boxa "$(xline)" ${M}02 result archive >/dev/null; vnote_at c-003 20261028T120100Z c-001@boxb ${M}02 ok
+run50; went "67. RED CONTROL the PASS in c-002's archive, its note in c-003's, holder c-003 -> one GO from c-003" $? 1 0 \
+  "$ONE"' && grep -q "^SEND --from c-003 --to c-222@boxa " "$T/s/sent.log"'
+# (c) one GO per sha: the same message in both mailboxes; two copies under two ids
+reset67b; for d in inbox $C3; do msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" ${M}03 result $d >/dev/null; done
+run DRY_RUN=1; went "67. the same message in both mailboxes, dry run: one PLAN GO" $? 0 0 '[[ $(count "$T/out" "^PLAN GO ") == 1 ]]'
+run; lease_to c-003@boxa; run
+went "67. the same message in both mailboxes, the lease moved between two ticks -> one GO" $? 1 0 "$ONE"
+reset67b; msg 20261028T115800Z g-111@boxa "$(line g-111 grok PASS)" ${M}04 result $C3 >/dev/null
+msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" ${M}05 >/dev/null
+run; lease_to c-003@boxa; run
+went "67. one PASS sent to both seats under two ids -> one GO, one dedup, no hold" $? 1 0 "$ONE"' && [[ $(count "$LOG" "action=dedup") == 1 ]]'
+# the reviewer on boxb (no brief here): only the copy the note names GOes, the other is a duplicate, no hold
+reset67b; rm -rf "${S:?}/g-111" "$T/s/logs"
+msg 20261028T115800Z g-111@boxb "$(xline)" ${M}06 result $C3 >/dev/null; msg 20261028T115900Z g-111@boxb "$(xline)" ${M}07 >/dev/null
+vnote 20261028T120100Z c-001@boxb ${M}07 ok "" "author=c-222@boxa branch=review/c002-x task=$TASK"
+run50; run50 REVIEW_GO_NOW=$LATE
+went "67. a cross-box PASS sent to both seats, the note names one copy -> one GO, the other copy a dedup, never a hold" $? 1 0 \
+  "$ONE"' && [[ $(count "$LOG" "review-go ${M}06 action=dedup author=c-222 ") == 1 ]]'
+# (d) a FAIL in either mailbox stops the GO
+for d in "$C3|inbox" "inbox|$C3"; do
+  reset67b; half g-111 TESTS c002-x-code-r7; paired ${M}08
+  msg 20261028T115000Z a-333@boxb "$(line a-333 agy FAIL | sed 's/^review: a-333@boxa/review: a-333@boxb/')" ${M}08 result "${d%|*}" >/dev/null
+  msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" ${M}09 result "${d#*|}" >/dev/null
+  run; run; went "67. RED CONTROL two seats, the FAIL in ${d%|*}, the PASS in ${d#*|} -> no GO, the WAIT names the FAIL" $? 0 2 \
+    '! grep -q "^PASS " "$LOG" && grep -q "FAIL from a-333@boxb on this sha" "$T/s/sent.log"'
+done
+reset17; seats; mkdir -p "$S/c-003/archive"
+msg 20261028T100000Z m-874@boxa "$(line m-874 mistral FAIL)" ${M}10 result ../c-003/archive >/dev/null
+msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" ${M}11 >/dev/null
+run; went "67. RED CONTROL a retired sibling seat's FAIL (2 h old) in the other mailbox still holds the GO" $? 0 1 '[[ $(waits) == 1 ]]'
+# (e) the two-seat rule over two mailboxes, the lease moving between the halves
+reset67b c-003@boxa; seat63 g-111 CODE c003-x-tests-r7; seat63 a-333 TESTS c003-x-r7
+msg 20261028T115800Z g-111@boxa "$(line g-111 grok PASS)" ${M}12 result $C3 >/dev/null
+run; went "67. the CODE half's PASS with c-003: WAIT, no GO" $? 0 1 '[[ $(waits) == 1 ]]'
+lease_to c-002@boxa; msg 20261028T115900Z a-333@boxa "$(line a-333 agy PASS)" ${M}13 >/dev/null
+run; run; went "67. the TESTS half's PASS with c-002 after the move -> the one GO" $? 1 1 "$ONE"
+reset67b; seat63 g-111 CODE c003-x-tests-r7; seat63 a-333 TESTS c003-x-r7
+msg 20261028T115800Z g-111@boxa "$(line g-111 grok PASS)" ${M}14 result $C3 >/dev/null; msg 20261028T115900Z a-333@boxa "$(line a-333 agy PASS)" ${M}15 >/dev/null
+run; run; went "67. RED CONTROL both halves in one tick, one in each mailbox -> one GO" $? 1 1 "$ONE"
+# (f) the wait for a note counts from the PASS (11:59, 20 min): the move at 12:10 does not restart it
+reset67b c-003@boxa; rm -rf "$T/s/logs"; msg 20261028T115900Z g-111@boxa "$(xline)" ${M}16 result $C3 >/dev/null
+run50 REVIEW_GO_NOW=2026-10-28T12:10:00Z; lease_to c-002@boxa; run50 REVIEW_GO_NOW=2026-10-28T12:18:00Z
+went "67. 19 min after the PASS, the lease moved at 11 min: still waits" $? 0 0 '[[ ! -s "$LOG" ]] && grep -q "(19 of 20 min)" "$T/out"'
+run50 REVIEW_GO_NOW=2026-10-28T12:19:00Z; run50 REVIEW_GO_NOW=2026-10-28T12:20:00Z
+went "67. RED CONTROL 20 min after the PASS: held rc 6, the holder c-002 told once" $? 0 1 \
+  '[[ $(holds) == 1 && $(count "$LOG" "review-go ${M}16 action=refused rc=6 ") == 1 ]]'
+# (g) controls: the age limit, a non-dispatch agent's mailbox, the lease on another box
+reset67b; msg 20261028T105900Z g-111@boxa "$(line g-111 grok PASS)" ${M}17 result $C3 >/dev/null
+run; went "67. control: a PASS 61 min old in the other mailbox is not read" $? 0 0 '[[ ! -s "$LOG" ]]'
+reset67b; mkdir -p "$S/c-513/inbox"; msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" ${M}18 result ../c-513/inbox >/dev/null
+run; went "67. control: a PASS in a non-dispatch agent's mailbox (c-513) is not read" $? 0 0 '[[ ! -s "$LOG" ]]'
+reset67b c-002@boxb; msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" ${M}19 result $C3 >/dev/null
+run; went "67. control: the lease held on another box: nothing sent here" $? 0 0 '[[ ! -s "$LOG" ]]'
+# (h) the owner's go with the other seat; the same words from an agent are none
+for w in "HUM-10|1|0|RED CONTROL an Owner-go message in the other mailbox lets the GO through" "c-513|0|1|control: an Owner-go id sent by an agent (c-513) is no owner go"; do
+  IFS='|' read -r who g h what <<<"$w"
+  reset67b; abrief c-222 $'Rotate the IAM binding.\nOwner-go: 4b8ef139-0000-4000-8000-000000000000'
+  msg 20261028T110000Z "$who" "go for the IAM change" 4b8ef139-0000-4000-8000-000000000000 note $C3 >/dev/null
+  msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" ${M}20 >/dev/null
+  run; went "67. $what" $? "$g" "$h"
+done
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

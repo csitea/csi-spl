@@ -29,6 +29,16 @@
 # @description      mapped ones), said in read:
 # @description   4. one line for the ready-for-review result:
 # @description      self-check: <sha> PASS|FAIL ran: <a ; b> | read: <...> | log: <path>
+# @description   5. after it, the fixed 5-line Author-Summary: block (spec 208
+# @description      part 9, SPL-9262), which goes into READY as it is printed.
+# @description      The author writes lines 2 (Why), 3 (Blast radius) and 5
+# @description      (Risk tier) into REVIEW_READY_SUMMARY; this run fills
+# @description      line 1 (the touched files) and line 4 (this self-check
+# @description      and its verdict) when the author left them out. Checked
+# @description      by do_spl_author_summary_check BEFORE step 1, the tier
+# @description      cross-checked by the part 10 classifier when this tree
+# @description      has it: a missing, empty or bad line is refused, rc 2,
+# @description      nothing run, and the block to fill is printed.
 # @description A RE-review (spec 206 F12 (b), SPL-8329; owner HUM-10 msg
 # @description 0ef12839): when this lane's last PASS checked a commit that is
 # @description still in its change (that sha, or its rebased copy found by
@@ -51,7 +61,8 @@
 # @description gate to run there instead (`<app>-utl`'s `./run -a
 # @description do_check_pre_push_lint`); its READY carries that gate's result.
 # @description Exit: 0 PASS, 1 FAIL, 2 not run (another repo's tree, dirty
-# @description tree, unknown base, no change, a gate with no review ref).
+# @description tree, unknown base, no change, a gate with no review ref, no
+# @description valid author summary).
 # @param REVIEW_READY_TREE (optional) - the lane checkout, default $APP_PATH
 # @param REVIEW_READY_BASE (optional) - the diff base, default origin/master
 # @param REVIEW_READY_BRIEF (optional) - the lane brief for the C4 list, default $SPOOL_ROOT/$AGENT_ID/lifetime/brief.md
@@ -59,6 +70,7 @@
 # @param REVIEW_READY_GATE (optional) - the gate command, run in <tree>/csi-spl-iac, default "./run -a do_check_pre_push"
 # @param REVIEW_READY_LOG (optional) - the run's full log, default ~/.cache/csi-spl/review-ready/<sha12>.log
 # @param REVIEW_READY_PLAN (optional) - 1 = print the steps it would run and exit 0
+# @param REVIEW_READY_SUMMARY (optional) - the author's Author-Summary: file, default $SPOOL_ROOT/$AGENT_ID/lifetime/author-summary.md
 # @param REVIEW_READY_FIX_ONLY (optional) - on|off: the re-review scope; default cnf env.box.review_standing.rereview_fix_only (off when absent)
 # @example AGENT_ID=c-364 ./run -a do_spl_review_ready
 # @example REVIEW_READY_PLAN=1 ./run -a do_spl_review_ready
@@ -78,7 +90,7 @@ _spl_review_ready_parts_fast() {
 
 do_spl_review_ready() {
   local tree="${REVIEW_READY_TREE:-$APP_PATH}" base="${REVIEW_READY_BASE:-origin/master}"
-  local sha changed log brief req="" tier=fast rc=0 gbase fix=""
+  local sha changed log brief req="" tier=fast rc=0 gbase fix="" srr_summary=""
   local -a srr_ran=() srr_read=()
   _spl_review_ready_pre "$tree" "$base" || return 2
   sha="$(git -C "$tree" rev-parse HEAD)"
@@ -89,9 +101,11 @@ do_spl_review_ready() {
   [[ -n "$brief" && -r "$brief" ]] && req="$(_spl_review_ready_c4_list "$brief")"
   [[ ",$req," == *",PRE_PUSH_TIER=full,"* ]] && tier=full
   if [[ "${REVIEW_READY_PLAN:-0}" == 1 ]]; then
-    echo "REVIEW_READY_PLAN sha=$sha base=$gbase gate=tier-$tier${fix:+ rereview=fix-only,no-slot} c4=${req:-none} brief=$([[ -r "$brief" ]] && echo "$brief" || echo none)"
+    echo "REVIEW_READY_PLAN sha=$sha base=$gbase gate=tier-$tier${fix:+ rereview=fix-only,no-slot} c4=${req:-none} brief=$([[ -r "$brief" ]] && echo "$brief" || echo none) summary=$(_spl_review_ready_summary_file)"
     return 0
   fi
+  # spec 208 part 9: no valid author summary, no run and no READY (rc 2)
+  _spl_review_ready_summary "$tree" "$gbase" "$changed" || return 2
   log="${REVIEW_READY_LOG:-${XDG_CACHE_HOME:-$HOME/.cache}/csi-spl/review-ready/${sha:0:12}.log}"
   { mkdir -p "$(dirname "$log")" && : >"$log"; } 2>/dev/null || { do_log "FATAL review-ready: cannot write $log"; return 2; }
   [[ -z "$fix" ]] || srr_read+=("re-review: the fix only, ${fix:0:12}..${sha:0:12}, no gate slot (spec 206 F12 b; the full check runs at the land)")
@@ -107,6 +121,7 @@ do_spl_review_ready() {
   if [[ -n "$req" ]]; then _spl_review_ready_c4_run "$tree" "$req" "$changed" "$log" || rc=1; fi
   declare -F tree_busy_drop >/dev/null && tree_busy_drop "$tree"
   _spl_review_ready_line "$sha" "$rc" "$log"
+  _spl_review_ready_summary_print "$rc"
   # the last PASS is the next re-review's base: kept only with the switch on (R7 N5)
   (( rc != 0 )) || [[ "$(_spl_review_ready_fix_switch)" != on ]] || _spl_review_ready_last_put "$sha" "$tree"
   (( rc == 0 )) && [[ -n "${AGENT_ID:-}" ]] && { declare -F spl_lane_phase_set >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-lane-phase.func.sh"; } && spl_lane_phase_set "$AGENT_ID" wait-review
@@ -308,4 +323,68 @@ _spl_review_ready_line() {
   r="${srr_ran[0]:-none}"; for i in "${srr_ran[@]:1}"; do r+=" ; $i"; done
   rd="${srr_read[0]:--}"; for i in "${srr_read[@]:1}"; do rd+="; $i"; done
   echo "self-check: $1 $v ran: $r | read: $rd | log: $lp"
+}
+
+# The author's summary file (spec 208 part 9): REVIEW_READY_SUMMARY, else the
+# lane's lifetime/author-summary.md; "none" when neither can be named.
+_spl_review_ready_summary_file() {
+  if [[ -n "${REVIEW_READY_SUMMARY:-}" ]]; then printf '%s' "$REVIEW_READY_SUMMARY"
+  elif [[ -n "${SPOOL_ROOT:-}" && -n "${AGENT_ID:-}" ]]; then printf '%s' "$SPOOL_ROOT/$AGENT_ID/lifetime/author-summary.md"
+  else printf none; fi
+}
+
+# _spl_review_ready_files <changed>: line 1's value, the touched files (the
+# first 6, then "+<n> more").
+_spl_review_ready_files() {
+  local n
+  n="$(grep -c . <<<"$1")"
+  if (( n > 6 )); then printf '%s, +%s more' "$(head -n 6 <<<"$1" | paste -sd, - | sed 's/,/, /g')" "$((n - 6))"
+  else paste -sd, - <<<"$1" | sed 's/,/, /g'; fi
+}
+
+# _spl_review_ready_summary <tree> <base> <changed>: rc 0 and the author's
+# block, lines 1 and 4 filled where left out, in the caller's srr_summary;
+# rc 1 with the FAIL line, the block to fill and where to write it.
+_spl_review_ready_summary() {
+  local f text v files out
+  declare -F spl_author_summary_check >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-author-summary-check.func.sh"
+  f="$(_spl_review_ready_summary_file)"
+  files="$(_spl_review_ready_files "$3")"
+  text=""; [[ "$f" != none && -r "$f" ]] && text="$(spl_author_summary_block "$(cat "$f")")"
+  [[ -n "$text" ]] || text="Author-Summary:"
+  v="$(spl_author_summary_value "$text" 1)"
+  [[ -n "$v" && ! "$v" =~ ^\<.*\>$ ]] || text="$(_spl_review_ready_summary_set "$text" 1 "$files")"
+  v="$(spl_author_summary_value "$text" 4)"
+  [[ -n "$v" && ! "$v" =~ ^\<.*\>$ ]] || text="$(_spl_review_ready_summary_set "$text" 4 "@PROOF@")"
+  if out="$(spl_author_summary_check "$text" "$1" HEAD "$2")"; then
+    srr_summary="$text"; echo "review-ready: $out"; return 0
+  fi
+  do_log "FATAL review-ready: no valid 5-line author summary (spec 208 part 9, SPL-9262), nothing run, no READY: $out"
+  echo "Write lines 2, 3 and 5 into ${f/#none/REVIEW_READY_SUMMARY=<file>} (lines 1 and 4 are filled in by this run when left out), then run again:"
+  spl_author_summary_template "$files"
+  return 1
+}
+
+# _spl_review_ready_summary_set <text> <n> <value>: line <n> of the block
+# set to <value>, the block's lines kept in the order 1..5.
+_spl_review_ready_summary_set() {
+  local label
+  label="$(_spl_author_summary_labels | sed -n "${2}p")"
+  awk -v l="$label" -v v="$3" '
+    NR == 1 { print; next }
+    { s = $0; sub(/^[[:space:]>*_-]+/, "", s); k = substr(s, 1, 1) }
+    index(s, l) == 1 { next }
+    { line[k] = $0 }
+    END { line[substr(l, 1, 1)] = l " " v; for (i = 1; i <= 5; i++) if (i in line) print line[i] }
+  ' <<<"$1"
+}
+
+# _spl_review_ready_summary_print <rc>: the block after the self-check line,
+# line 4 the self-check this run made when the author left it out.
+_spl_review_ready_summary_print() {
+  local v=PASS r i
+  [[ -n "$srr_summary" ]] || return 0
+  (( $1 == 0 )) || v=FAIL
+  r="${srr_ran[0]:-none}"; for i in "${srr_ran[@]:1}"; do r+=" ; $i"; done
+  printf '%s\n' "${srr_summary//@PROOF@/do_spl_review_ready self-check $v: $r}"
 }

@@ -40,6 +40,10 @@ fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
 command -v jq >/dev/null || { echo "FAIL: jq is required"; exit 1; }
 T=$(mktemp -d)
 export REVIEW_READY_LAST="$T/review-ready-last"  # never the live per-agent record
+# a valid author summary for do_spl_review_ready (spec 208 part 9, its own
+# cases: spl-author-summary-check.tst.sh); no part 10 classifier is read
+printf 'Author-Summary:\n2. Why: SPL-1 fixture\n3. Blast radius: docs-only\n5. Risk tier: low\n' >"$T/author-summary.md"
+export REVIEW_READY_SUMMARY="$T/author-summary.md" AUTHOR_SUMMARY_CLASSIFIER="$T/no-classifier"
 export LOGIN_STATE_DIR="$T/login-state"
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/hub" "$T/spool"

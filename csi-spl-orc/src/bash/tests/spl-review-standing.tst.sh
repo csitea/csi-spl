@@ -26,6 +26,9 @@
 #      review-go's real sibling lookup waits for the other seat (R7 W1);
 #      a CODE or TESTS half of the SPL-8408 split (Review-Half:) on a
 #      high-risk sha gets no pair: the split is the two seats (SPL-8830)
+#  7b. SPL-9380: a row pinned to a box (hand-<box>-<slug>, <box>hand-<slug>)
+#      queues its second seat pinned to that box; a standing seat elsewhere
+#      never takes it; the second slug stays within the queue's 64 characters
 #   8. the merged send-back: one FAIL of two sends each author one message
 #      with both lines, once; two PASS send nothing
 #  8b. SPL-8896: an author the send-back cannot reach (retired, exit 14; gone,
@@ -215,6 +218,55 @@ for h in "CODE c003-hr-tests-reviewer" "TESTS c003-hr-reviewer"; do
     pass "7 SPL-8830: the ${h%% *} half of a split on a high-risk sha gets one seat, no -p2 brief, no pair row, nothing queued (the split is the pair)" ||
     fail "7 SPL-8830 ${h%% *} half: rc=$rc p2=$(ls "$B" | paste -sd,) sends=$(grep -c -- '--to' "$SEND_LOG") enq=$(cat "$T/enq.log")"
 done
+
+# --- 7b. a pinned row's pair keeps the pin (SPL-9380) ---------------------------
+# The placer hands take the slug WITHOUT the row's hand pin; the pin is only in
+# the row's .placement. ptake calls it as the placer does.
+ptake() { spl_review_standing_take c-002@boxa "$(jq -c --arg p "claude:$1" '.placement = $p' <<<"$ROW")" claude "$2" "$3"; }
+export SPAWN_PLACE_BOXES=boxa,boxb,box-with-dash REVIEW_PAIR_ENQUEUE_CMD="$T/enq.sh"
+for c in "hand-boxb-c003-hr-reviewer boxb" "boxbhand-c003-hr-reviewer boxb" "hand-box-with-dash-c003-hr-reviewer box-with-dash"; do
+  read -r row box <<<"$c"; want="hand-$box-c003-hr-p2-reviewer"
+  fresh; : >"$T/enq.log"; f="$(brief "$row" a-300 a-300-hr)"
+  ptake "$row" c003-hr-reviewer "$f"; rc=$?
+  ptake "$row" c003-hr-reviewer "$f"  # a HOLD's second try: the same ask, no second section
+  if (( rc == 1 )) && [[ "$(cut -d' ' -f4 "$T/enq.log" | sort -u)" == "claude:$want" && "$(cut -d' ' -f2 "$T/enq.log" | sort -u | wc -l)" == 1 ]] &&
+     [[ -s "$B/$want.md" && ! -e "$B/c003-hr-p2-reviewer.md" ]] && grep -qF "This brief: $want, the second seat of the pair (the first: $row)." "$B/$want.md" &&
+     [[ "$(grep -cFx "Pair: $row + $want on $HR" "$f")" == 1 && "$(cut -f4,5 "$D/review-pairs.tsv")" == "$row"$'\t'"$want" ]]; then
+    pass "7b $row: the second seat is queued as $want; its brief, the Pair: line and the pair row carry the pin"
+  else fail "7b $row: rc=$rc enq=$(paste -sd'|' "$T/enq.log") briefs=$(ls "$B" | paste -sd,) $(grep '^Pair:' "$f")"; fi
+done
+fresh; : >"$T/enq.log"; f="$(brief c003-hr-reviewer a-300 a-300-hr)"
+SPAWN_PLACE_ONLY_BOX=boxb ptake c003-hr-reviewer c003-hr-reviewer "$f"
+grep -q ' claude:c003-hr-p2-reviewer ' "$T/enq.log" && pass "7b an unpinned row's second seat stays unpinned, in a home placer's tick too" || fail "7b unpinned: $(cat "$T/enq.log")"
+# a standing seat takes the second round only on the pinned box
+fresh; : >"$T/enq.log"; seats 'c-900@boxa claude' 'c-902@boxb claude'; f="$(brief hand-boxa-c003-hr-reviewer a-300 a-300-hr)"
+ptake hand-boxa-c003-hr-reviewer c003-hr-reviewer "$f"; rc=$?
+(( rc == 0 )) && ! grep -q 'to c-902@boxb' "$SEND_LOG" && grep -q ' claude:hand-boxa-c003-hr-p2-reviewer ' "$T/enq.log" &&
+  pass "7b pinned to boxa, the second free standing seat on boxb: never handed there, queued pinned to boxa" || fail "7b far seat: rc=$rc $(cut -c1-120 "$SEND_LOG") enq=$(cat "$T/enq.log")"
+fresh; : >"$T/enq.log"; seats 'c-900@boxa claude' 'c-902@boxa claude'; f="$(brief hand-boxa-c003-hr-reviewer a-300 a-300-hr)"
+ptake hand-boxa-c003-hr-reviewer c003-hr-reviewer "$f"; rc=$?
+(( rc == 0 )) && [[ ! -s "$T/enq.log" ]] && grep -q 'to c-902@boxa .*--task review-hand-boxa-c003-hr-p2-reviewer ' "$SEND_LOG" &&
+  pass "7b pinned to boxa, two standing seats there: the second takes the second round" || fail "7b near seat: rc=$rc enq=$(cat "$T/enq.log")"
+sib="$(_spl_review_go_siblings c-900@boxa "$f" a-300 "$HR" "$T/go.log" c-002@boxa 2>/dev/null)"
+[[ "$sib" == hand-boxa-c003-hr-p2-reviewer ]] && pass "7b review-go waits for the pinned second seat" || fail "7b sibling: '$sib'"
+# that round lost: its re-queued row (the pinned slug) launches a fresh seat
+sed -i 's/\tbusy\t/\tlost\t/' "$D/review-standing.tsv"; seats 'c-904@boxa claude'; : >"$SEND_LOG"
+ptake hand-boxa-c003-hr-p2-reviewer c003-hr-p2-reviewer "$B/hand-boxa-c003-hr-p2-reviewer.md"; rc=$?
+(( rc == 1 )) && [[ ! -s "$SEND_LOG" ]] && pass "7b a lost pinned second round launches a fresh seat, never a standing one" || fail "7b lost: rc=$rc $(cut -c1-120 "$SEND_LOG")"
+# the second slug fits the queue's 64 characters (rdb 0180's CHECK), pin and end kept
+x="$(printf 'x%.0s' {1..60})"
+for c in "61 " "62 " "64 " "61 hand-boxb-" "64 hand-boxb-" "64 hand-box-with-dash-"; do
+  got_a="" got_b=""; n="${c%% *}" pre="${c#* }"; k=$(( n - ${#pre} - 9 ))
+  for t in a b; do
+    s="${x:0:k-1}$t-reviewer"; fresh; : >"$T/enq.log"; f="$(brief "$pre$s" a-300 a-300-hr)"
+    ptake "$pre$s" "$s" "$f" 2>/dev/null; got="$(cut -d' ' -f4 "$T/enq.log")"; printf -v "got_$t" '%s' "${got#claude:}"
+  done
+  ok=1; [[ "$got_a" =~ ^[a-z0-9][a-z0-9._-]{0,63}$ && "$got_a" == "$pre"*-p2-reviewer && "$got_a" != "$got_b" && -s "$B/$got_b.md" ]] || ok=0
+  (( n > 61 )) || [[ "$got_a" == "$pre${x:0:k-1}a-p2-reviewer" ]] || ok=0
+  (( ok )) && pass "7b a $n-character row slug (pin '$pre'): the second is ${#got_a} characters, keeps pin and -p2-reviewer, two rows never share it" ||
+    fail "7b length $n '$pre': ${#got_a} '$got_a' vs '$got_b'"
+done
+unset REVIEW_PAIR_ENQUEUE_CMD SPAWN_PLACE_BOXES
 
 # --- 8. merged send-back -----------------------------------------------------
 fresh

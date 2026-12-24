@@ -223,7 +223,8 @@ _spl_review_line_read() {
 # _spl_review_line_e2e <line> - for a sha that touches csi-spl-wui/, print the
 # map's e2e selection and `MISSING e2e <file>` per file the ran: part does not
 # name by a `tests/e2e/<file>` path (SPL-6978: a bare basename let
-# tests/unit/<file> stand in for the e2e file); rc 1 when one is missing, rc 2
+# tests/unit/<file> stand in for the e2e file) outside a `( ... )` aside
+# (SPL-8944); rc 1 when one is missing, rc 2
 # with a FATAL when the sha is no commit in the repo (or the map is gone),
 # else 0 (no WUI change, no sha in the line: nothing asked). A file left to the
 # TESTS seat (_spl_review_line_half_ok, given the [reviewer's brief]) is
@@ -236,6 +237,7 @@ _spl_review_line_e2e() {
   [[ -n "$want" ]] || return 0
   echo "E2E ${sha:0:12} selects: $(paste -sd' ' <<<"$want")"
   ran="${1#* ran: }" ran="${ran%% | read: *}" ran="${ran%% | log: *}"
+  ran="$(_spl_review_line_unparen "$ran")"
   ranE2e="$(_spl_review_line_e2e_paths "$ran" | sed 's#.*/##'; _spl_review_line_e2e_bare "$ran")"
   half="$(_spl_review_line_half "$1")"
   if [[ -n "$half" ]]; then _spl_review_line_half_ok "$half" "$sha" "${2:-}" || half=''; fi
@@ -615,16 +617,15 @@ _spl_review_line_mocha_names() {
 # run-e2e-tests.mjs, not only name its basename), `go <flags and pkgs>` (the
 # text after `go test`, matched by its -run pattern and packages, SPL-8944),
 # `pnpm <script>`. A name only inside a `( ... )` aside is no claim (SPL-8944:
-# c-486 named hub-pg.tst.sh as the source of a GRANT, never as a run; the two
-# e2e kinds read the whole text). Commands checked
+# c-486 named hub-pg.tst.sh as the source of a GRANT, never as a run).
+# Commands checked
 # like a test but no test (SPL-6852: a docs-only line with an invented ran:
 # printed OK 0 of 0): `cmd <do_x>` per `./run -a do_x` / `--actions do_x`
 # action and `cmd <basename>` per other `*.py` / `*.sh` script. Plain reads
 # (git, gh, ls, grep ...) stay unchecked.
 _spl_review_line_names() {
-  local e2e bare r; e2e="$(_spl_review_line_e2e_paths "$1")" bare="$(_spl_review_line_e2e_bare "$1")"
-  r="$(_spl_review_line_unparen "$1")"
-  set -- "$r"
+  local e2e bare; set -- "$(_spl_review_line_unparen "$1")"
+  e2e="$(_spl_review_line_e2e_paths "$1")" bare="$(_spl_review_line_e2e_bare "$1")"
   {
     sed '/^$/d; s/^/e2e /' <<<"$e2e"
     sed '/^$/d; s/^/e2eop /' <<<"$bare"

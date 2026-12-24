@@ -467,7 +467,7 @@ spl_ai_relane() {  # ALERT KEY ASK_ID SLUG BRIEF REFUSAL
   do_log "ERROR the lane for $key was refused: its discussion ${arch:-?} is archived (ALERT_ISSUE_DISCUSSION=$ALERT_ISSUE_DISCUSSION); re-raising it on a live topic"
   topic="$(jq -r '.topic' <<<"$a")"
   if [[ ! "$topic" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ || "$topic" == "$arch" || "$topic" == "$ALERT_ISSUE_DISCUSSION" ]]; then
-    out="$(spl_ai_run ENV="$ENV" TENANT_ID="$TENANT_ID" DESK_AGENT="$DESK_AGENT" DESK_CHANNEL=alerts DESK_KIND=note \
+    out="$(spl_ai_run ENV="$ENV" TENANT_ID="$TENANT_ID" DESK_AGENT="$DESK_AGENT" DESK_CHANNEL=alerts DESK_KIND=note DESK_ORIGIN="$key" \
       DESK_BODY="$(jq -r --arg k "$key" '"Alert investigation \($k): the lane of this alert runs on this topic, the alert discussion is archived (SPL-6720). Alert: \(.text[0:300])"' <<<"$a")" \
       -- do_spl_desk_post)"
     topic="$(grep '^{' <<<"$out" | tail -1 | jq -r '.send.task_id // .task_id // empty' 2>/dev/null)"

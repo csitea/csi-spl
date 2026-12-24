@@ -95,7 +95,7 @@
 # @param ARCHIVED_FOLLOWUP_ISSUES (optional) - 0 (default): declined rows only; 1: the issues move too (before SPL-5284)
 # @param ARCHIVED_FOLLOWUP_STATE_DIR (optional) - since, journal.tsv, rows.seen, failed.keys, inherit.pending, blocker.pending; default <spool root>/dispatch/archived-followup
 # @param ARCHIVED_FOLLOWUP_ROWS_FILE (optional, tests) - read the rows from this file, not the hub DB
-# @param ARCHIVED_FOLLOWUP_POST_CMD (optional, tests) - replaces do_spl_desk_post: TENANT_ID, DESK_AGENT, DESK_CHANNEL, DESK_BODY_FILE in its env, prints its JSON line
+# @param ARCHIVED_FOLLOWUP_POST_CMD (optional, tests) - replaces do_spl_desk_post: TENANT_ID, DESK_AGENT, DESK_CHANNEL, DESK_ORIGIN, DESK_BODY_FILE in its env, prints its JSON line
 # @param ARCHIVED_FOLLOWUP_REPLY_CMD (optional, tests) - replaces do_spl_desk_reply: TENANT_ID, DESK_AGENT, DESK_TASK, DESK_TO, DESK_BODY_FILE in its env
 # @param ARCHIVED_FOLLOWUP_LINK_CMD (optional, tests) - replaces do_spl_issue_link: TENANT_ID, DESK_AGENT, ISSUE_REF, ISSUE_DISCUSSION, MODE in its env
 # @param ARCHIVED_FOLLOWUP_SEND (optional, tests) - the sender script, default spool-send.sh
@@ -417,16 +417,17 @@ spl_afu_late_rows() {
 }
 
 # spl_afu_post TMP TENANT TOPIC -> the new discussion's id. Posts in the
-# archived topic's channel; prints why on failure.
+# archived topic's channel, that topic its DESK_ORIGIN (SPL-9433), so it starts at
+# its priority; spl_afu_inherit still copies it when it did not. Prints why on failure.
 spl_afu_post() {
   local tmp="$1" tenant="$2" topic="$3" channel out new
   channel="$(cut -f4 "$tmp/keep" | sed -n 1p)"
   [[ -n "$channel" ]] || { echo "the topic has no channel"; return 1; }
   spl_afu_body "$tmp/keep" "$topic" >"$tmp/body.md"
   if [[ -n "${ARCHIVED_FOLLOWUP_POST_CMD:-}" ]]; then
-    out="$(TENANT_ID="$tenant" DESK_AGENT="$AFU_AGENT" DESK_CHANNEL="$channel" DESK_BODY_FILE="$tmp/body.md" $ARCHIVED_FOLLOWUP_POST_CMD 2>&1)"
+    out="$(TENANT_ID="$tenant" DESK_AGENT="$AFU_AGENT" DESK_CHANNEL="$channel" DESK_ORIGIN="$topic" DESK_BODY_FILE="$tmp/body.md" $ARCHIVED_FOLLOWUP_POST_CMD 2>&1)"
   else
-    out="$(spl_afu_run do_spl_desk_post TENANT_ID="$tenant" DESK_AGENT="$AFU_AGENT" DESK_BOX="$AFU_BOX" DESK_CHANNEL="$channel" DESK_BODY="$(cat "$tmp/body.md")" DESK_KIND=note 2>&1)"
+    out="$(spl_afu_run do_spl_desk_post TENANT_ID="$tenant" DESK_AGENT="$AFU_AGENT" DESK_BOX="$AFU_BOX" DESK_CHANNEL="$channel" DESK_ORIGIN="$topic" DESK_BODY="$(cat "$tmp/body.md")" DESK_KIND=note 2>&1)"
   fi
   new="$(grep -E '^\{' <<<"$out" | tail -1 | jq -r '.send.task_id // empty' 2>/dev/null)"
   [[ "$new" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || { tail -1 <<<"$out" | cut -c1-200; return 1; }

@@ -476,30 +476,8 @@ func (s *Server) handlePin(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var req wire.PinRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, maxJSONBody)).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, "bad_json", "pin body does not parse")
-		return
-	}
-	if req.BoxID == WUIBox {
-		// Pinnable only with this hub's own key (specs/014 §2.2); the tenant
-		// root signature below is still what makes the pin.
-		if pub := s.wuiPub(); pub == nil {
-			writeErr(w, http.StatusBadRequest, "bad_json", WUIBox+" is the reserved browser box and this hub has no box-wui key")
-			return
-		} else if req.PubKey != base64.StdEncoding.EncodeToString(pub) {
-			writeErr(w, http.StatusBadRequest, "wui_key_mismatch", WUIBox+" may only be pinned to this hub's key (GET /v1/wui/pubkey)")
-			return
-		}
-	}
-	pub, err := base64.StdEncoding.DecodeString(req.PubKey)
-	if err != nil || len(pub) != ed25519.PublicKeySize || !msg.ValidBoxID(req.BoxID) {
-		writeErr(w, http.StatusBadRequest, "bad_json", "box_id or pubkey is malformed")
-		return
-	}
-	payload, _ := wire.PinPayload(req.BoxID, req.PubKey, req.TS, req.Force)
-	if !s.skewOK(req.TS) || verify(t.RootPubKey, payload, req.Sig) != nil {
-		writeErr(w, http.StatusBadRequest, "bad_sig", "tenant root signature does not verify")
+	req, pub, ok := s.pinRequest(w, r, t)
+	if !ok {
 		return
 	}
 	if !billing.AllowsWrite(t.BillingStatus) {
@@ -512,39 +490,94 @@ func (s *Server) handlePin(w http.ResponseWriter, r *http.Request) {
 		writeLockRefusal(w, rf)
 		return
 	}
-	_, pinErr := s.o.Store.GetPin(r.Context(), t.ID, req.BoxID)
-	if errors.Is(pinErr, store.ErrNotFound) {
-		pins, err := s.o.Store.ListPins(r.Context(), t.ID)
-		if err != nil {
-			writeErr(w, http.StatusInternalServerError, "internal", "pins unavailable")
-			return
-		}
-		if s.quota().Over(billing.Usage{Pins: len(pins)}, 0, 1, 0) != "" {
-			writeQuota(w, "pin count exceeds the tenant quota")
-			return
-		}
+	if !s.pinFitsQuota(r.Context(), w, t.ID, req.BoxID) {
+		return
 	}
 	opTS, _ := time.Parse(time.RFC3339, req.TS) // skewOK parsed it already
-	err = s.o.Store.PutPin(r.Context(), t.ID, req.BoxID, ed25519.PublicKey(pub), req.Force, opTS, s.o.Now())
-	if errors.Is(err, store.ErrKeyLive) {
-		// Never says whether, or where, the key is seated (spec 108 3.5).
-		writeErr(w, http.StatusConflict, "pin_conflict", "this key is live on another box; revoke it there first, or pin a new key")
-		return
-	}
-	if errors.Is(err, store.ErrConflict) {
-		writeErr(w, http.StatusConflict, "pin_conflict", "box_id is pinned to a different key or revoked (use force)")
-		return
-	}
-	if errors.Is(err, store.ErrStale) {
-		writeErr(w, http.StatusConflict, "stale_pin_op", "ts is not later than the last op on this pin (replay?)")
-		return
-	}
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal", "pin not stored")
+	if err := s.o.Store.PutPin(r.Context(), t.ID, req.BoxID, pub, req.Force, opTS, s.o.Now()); err != nil {
+		writePinStoreErr(w, err)
 		return
 	}
 	// Spec 136 8.1: the seat learns the workspace's spool_enc flag at pin time.
 	writeJSON(w, http.StatusOK, wire.PinEntry{BoxID: req.BoxID, PubKey: req.PubKey, SpoolEnc: t.SpoolEnc()})
+}
+
+// pinRequest reads a pin body and proves it, answering the refusal itself:
+// it parses, a box-wui pin names this hub's key, the box id and key are
+// well formed, and the tenant root signed it inside the skew window.
+func (s *Server) pinRequest(w http.ResponseWriter, r *http.Request, t store.Tenant) (wire.PinRequest, ed25519.PublicKey, bool) {
+	var req wire.PinRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, maxJSONBody)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_json", "pin body does not parse")
+		return req, nil, false
+	}
+	if token, detail := s.wuiPinRefusal(req); token != "" {
+		writeErr(w, http.StatusBadRequest, token, detail)
+		return req, nil, false
+	}
+	pub, err := base64.StdEncoding.DecodeString(req.PubKey)
+	if err != nil || len(pub) != ed25519.PublicKeySize || !msg.ValidBoxID(req.BoxID) {
+		writeErr(w, http.StatusBadRequest, "bad_json", "box_id or pubkey is malformed")
+		return req, nil, false
+	}
+	payload, err := wire.PinPayload(req.BoxID, req.PubKey, req.TS, req.Force)
+	if err != nil || !s.skewOK(req.TS) || verify(t.RootPubKey, payload, req.Sig) != nil {
+		writeErr(w, http.StatusBadRequest, "bad_sig", "tenant root signature does not verify")
+		return req, nil, false
+	}
+	return req, ed25519.PublicKey(pub), true
+}
+
+// wuiPinRefusal is the error token and detail for a box-wui pin this hub
+// refuses, "" for any other request: box-wui is pinnable only with this
+// hub's own key (specs/014 §2.2); the tenant root signature is still what
+// makes the pin.
+func (s *Server) wuiPinRefusal(req wire.PinRequest) (token, detail string) {
+	if req.BoxID != WUIBox {
+		return "", ""
+	}
+	pub := s.wuiPub()
+	if pub == nil {
+		return "bad_json", WUIBox + " is the reserved browser box and this hub has no box-wui key"
+	}
+	if req.PubKey != base64.StdEncoding.EncodeToString(pub) {
+		return "wui_key_mismatch", WUIBox + " may only be pinned to this hub's key (GET /v1/wui/pubkey)"
+	}
+	return "", ""
+}
+
+// pinFitsQuota reports whether a pin of box keeps the tenant within its pin
+// quota, answering the refusal itself. Only a new box counts: a re-pin of a
+// box the tenant already holds is never refused for the quota.
+func (s *Server) pinFitsQuota(ctx context.Context, w http.ResponseWriter, tenant, box string) bool {
+	if _, err := s.o.Store.GetPin(ctx, tenant, box); !errors.Is(err, store.ErrNotFound) {
+		return true
+	}
+	pins, err := s.o.Store.ListPins(ctx, tenant)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "pins unavailable")
+		return false
+	}
+	if s.quota().Over(billing.Usage{Pins: len(pins)}, 0, 1, 0) != "" {
+		writeQuota(w, "pin count exceeds the tenant quota")
+		return false
+	}
+	return true
+}
+
+// writePinStoreErr answers a PutPin error.
+func writePinStoreErr(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, store.ErrKeyLive):
+		// Never says whether, or where, the key is seated (spec 108 3.5).
+		writeErr(w, http.StatusConflict, "pin_conflict", "this key is live on another box; revoke it there first, or pin a new key")
+	case errors.Is(err, store.ErrConflict):
+		writeErr(w, http.StatusConflict, "pin_conflict", "box_id is pinned to a different key or revoked (use force)")
+	case errors.Is(err, store.ErrStale):
+		writeErr(w, http.StatusConflict, "stale_pin_op", "ts is not later than the last op on this pin (replay?)")
+	default:
+		writeErr(w, http.StatusInternalServerError, "internal", "pin not stored")
+	}
 }
 
 // DELETE /v1/pins/{box_id}: revoke, signed by the tenant root key. A live

@@ -88,6 +88,11 @@ Numbering: `do_spl_numbered_id_check` (`NUMBERED_ID_CMD=next NUMBERED_ID_KIND=sp
   - `test-claude-md-budget.sh` counts lines of `assets/claude/claude-md/*.md` against `CLAUDE_MD_MAX_LINES=250` and fails if exceeded; when `CLAUDE_MEMORY_FILE` is set (or present), checks line count (`<= 120`) and that every linked `csi-spl-doc/` path exists on the tree.
 - **Test**: `csi-spl-orc/src/bash/features/spool-install/tests/test-claude-md-budget.sh` (red control: exceeding 250 lines fails).
 - **Build lane**: `build-s208-p04-prune-claude-md-memory` (`specs_and_docs`, 1 task: prune fragments + add budget test).
+- **Built** (SPL-9260, Refs: SPL-8347, lane a-378):
+  - Pruned the 11 `csi-spl-orc/src/bash/features/spool-install/assets/claude/claude-md/*.md` fragments from 435 lines to 108 lines (and re-pinned `claude-md-today.fixture.md` from 459 to 137 lines), keeping every owner order and `do_check_fleet_rules_drift` green.
+  - Added `env.box.prompt_budgets.claude_md_max_lines: 250` and `env.box.prompt_budgets.memory_index_max_lines: 120` in `csi-spl-cnf/csi-spl/all.env.yaml` (rendered into `dev.env.json` and `prd.env.json` via `do_tpl_gen`).
+  - Added `csi-spl-orc/src/bash/features/spool-install/tests/test-claude-md-budget.sh` (and `csi-spl-orc/src/bash/tests/spool-install-claude-md-budget.tst.sh`) enforcing both budgets and `csi-spl-doc/` link validity (with red controls).
+  - Wrote the memory-index pruning proposal for the dispatch holder (`MEMORY.md` is a private file outside git, measured at 644 lines on `sat`).
 
 ---
 

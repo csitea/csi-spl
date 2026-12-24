@@ -539,6 +539,8 @@ _spl_push_master_pregate_run() {
       esac ;;
     review/?*) ref=review ;;
   esac
+  # SPL_CB_AGENT: the worker's lane id (AGENT_ID is unset, SPL-1583) for the
+  # gate's circuit breaker only (spec 208 part 6, SPL-9253)
   echo "$(date -u +%TZ) pre-push gate on $(git rev-parse --short HEAD) before the push (SPL-7697)"
   mkdir -p "$dir" 2>/dev/null
   # The land turn (SPL-7731): this gate's slot tickets go ahead of every other
@@ -546,7 +548,7 @@ _spl_push_master_pregate_run() {
   local tok rc=0
   tok="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
   printf '%s\n' "$tok" >"$PUSH_STATE/push.token"
-  ( cd "$PUSH_WT/csi-spl-iac" && SPL_GATE_SLOT_PRIO="$prio" SPL_PUSH_MASTER_TOKEN="$tok" SPL_PUSH_MASTER_STATE="$PUSH_STATE" env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE -u GIT_OBJECT_DIRECTORY \
+  ( cd "$PUSH_WT/csi-spl-iac" && SPL_CB_AGENT="${lane:-}" SPL_GATE_SLOT_PRIO="$prio" SPL_PUSH_MASTER_TOKEN="$tok" SPL_PUSH_MASTER_STATE="$PUSH_STATE" env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE -u GIT_OBJECT_DIRECTORY \
       -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_QUARANTINE_PATH -u GIT_COMMON_DIR -u GIT_PREFIX \
       PRE_PUSH_ONLY="" PRE_PUSH_MODE="${SPL_PREPUSH_MODE:-fast}" PRE_PUSH_TIER="$tier" PRE_PUSH_REF="$ref" \
       PRE_PUSH_LOG="$dir/pre-push.log" PRE_PUSH_CACHE="$dir/pre-push.parts.green" \

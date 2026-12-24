@@ -15,7 +15,7 @@ import (
 )
 
 // Spec 212 row M2b (SPL-9439), Postgres only: the one pass over the messages
-// older than row M2.
+// older than row M2, and its undo.
 //
 //	bash csi-spl-api/src/bash/hub-live-stack.sh go test ./internal/store -run IssueTagBackfill -v
 
@@ -85,6 +85,7 @@ func (f issueTagFixture) count(t *testing.T, sql string) int {
 
 const (
 	countLinks  = `SELECT count(*) FROM topic_tag_links WHERE tenant_id = $1 AND kind = 'message'`
+	countStamps = `SELECT count(*) FROM message_tag_stamps WHERE tenant_id = $1`
 	newestStamp = `SELECT coalesce(extract(epoch FROM max(updated_at)), 0)::int FROM message_tag_stamps WHERE tenant_id = $1`
 )
 
@@ -194,6 +195,47 @@ func TestIssueTagBackfillResume(t *testing.T) {
 	}
 }
 
+// TestIssueTagBackfillUndo: the undo takes back the back-filled links only,
+// more than one batch of them, then the tags and lock rows nothing uses.
+// RED CONTROL: undoIssueTagsTx and its pick without source =
+// 'auto_issue_backfill': the manual spl-1 and the live spl-2 go.
+func TestIssueTagBackfillUndo(t *testing.T) {
+	pg, ctx := rlsStore(t), context.Background()
+	f := newIssueTagFixture(t, pg)
+	hand := f.old(t, uuid4(), 1, "SPL-1 and SPL-3")
+	var only []string
+	for n := range 3 {
+		only = append(only, f.old(t, uuid4(), n+2, "SPL-3"))
+	}
+	f.forget(t)
+	f.manual(t, f.a, hand, "SPL-1", "")
+	live := f.post(t, f.a, "SPL-2, sent after row M2")
+	f.counts(t, "run", f.backfill(t, f.pass(2, true)), 3, 5, 4, 4)
+
+	if res, err := pg.UndoIssueTagBackfill(ctx, f.a, 3, false, f.at, nil); err != nil || res.Links != 4 || f.count(t, countLinks) != 6 {
+		t.Errorf("dry undo: %+v %v, %d links left", res, err, f.count(t, countLinks))
+	}
+	told := 0
+	res, err := pg.UndoIssueTagBackfill(ctx, f.a, 3, true, f.at, func(IssueTagUndoResult) { told++ })
+	if err != nil || res != (IssueTagUndoResult{Batches: 2, Links: 4}) || told != 2 {
+		t.Errorf("undo: %+v %v, told %d", res, err, told)
+	}
+	tagsAre(t, "manual", msgTagsOf(t, pg, f.a, hand), manual("spl-1"))
+	tagsAre(t, "live", msgTagsOf(t, pg, f.a, live), auto("spl-2"))
+	for _, id := range only {
+		tagsAre(t, "back-filled", msgTagsOf(t, pg, f.a, id))
+	}
+	if topicTagExists(t, pg, f.a, "spl-3") {
+		t.Error("spl-3 is linked by nothing and must be pruned")
+	}
+	if n := f.count(t, countStamps); n != 2 {
+		t.Errorf("%d lock rows, want the 2 of the tagged messages", n)
+	}
+	if res, err := pg.UndoIssueTagBackfill(ctx, f.a, 3, true, f.at, nil); err != nil || res != (IssueTagUndoResult{}) {
+		t.Errorf("second undo: %+v %v", res, err)
+	}
+}
+
 // TestIssueTagBackfillRaceEdit: an edit that takes the key out and is not
 // committed yet when the pass reaches its message: the pass waits and tags by
 // the new body. The other way round: an edit that comes while the pass holds
@@ -279,4 +321,7 @@ func TestIssueTagBackfillLoad(t *testing.T) {
 		res := f.backfill(t, q)
 		t.Logf("write=%v: %+v in %v, worst batch %v", write, res, time.Since(start), worst)
 	}
+	start := time.Now()
+	res, err := pg.UndoIssueTagBackfill(ctx, f.a, IssueTagBatch, true, f.at, nil)
+	t.Logf("undo: %+v %v in %v", res, err, time.Since(start))
 }

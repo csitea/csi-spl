@@ -2,8 +2,8 @@
 
 - **Issue:** `SPL-9465` (Epic `SPL-2402`), spec [011](spec.md); discussion `/t/7446aeca-b518-4cd4-9858-91c4b54ba53f`
 - **Owner order:** HUM-10 msg `4eca56f5` (2026-12-24 17:58Z): move the three most CPU- and memory-intensive parts to Rust, "without over-engineering the parts that are fine in Bash". This is his task 1 (audit), 2 (boundary) and the design of 3 to 5; each part is built later by its own lane.
-- **Tree:** `origin/master` `c43eeecb4485` on both boxes for desk w1 and sat w1; both checkouts fast-forwarded to `0a8b1d797430` at 20:25:03Z (desk) and 20:25:05Z (sat), the first seconds of the 20:25 windows, so desk w2 and sat w2 ran on it in practice and desk w3 ran on it fully (reflog of `/opt/csi/csi-spl`). The one commit between them (SPL-9429) changes only the spawn queue and placer (`git diff --stat c43eeecb44 0a8b1d7974`: 8 files); long-running daemons keep the code they started with. Read and measure only: no script, crate, hook, cron or mode was changed.
-- **Status:** windows n = 3 full on desk; on sat 1 full + 1 cut short (load guard): sat's load5 stayed above the guard (24) at 20:47Z, 20:57Z and 20:59Z (40.2, 29.8, 28.0), so its third window was not started (section 1). **Review result so far: none.**
+- **Tree:** `origin/master` `c43eeecb4485` on both boxes for desk w1 and sat w1; both checkouts fast-forwarded to `0a8b1d797430` at 20:25:03Z (desk) and 20:25:05Z (sat), the first seconds of the 20:25 windows, so desk w2 and sat w2 ran on it in practice and desk w3 ran on it fully (reflog of `/opt/csi/csi-spl`). The one commit between them (SPL-9429) changes only the spawn queue and placer (`git diff --stat c43eeecb44 0a8b1d7974`: 8 files); long-running daemons keep the code they started with. Read and measure only: no script, crate, hook, cron or mode was changed. **Line citations** (`file:line`) are read on `origin/master` `74855eedc415`.
+- **Status:** windows n = 3 full on desk; on sat 1 full + 1 cut short (load guard): sat's load5 stayed above the guard (24) at 20:47Z, 20:57Z and 20:59Z (40.2, 29.8, 28.0), so its third window was not started (section 1). **Review result so far:** round 1 FAIL on `1740db3125` (three statements, corrected in this version); none on this version.
 
 **Bottom line.** Rust is clearly the best tool for one part only: the per-tool-call guard (`spl-cmd-guard`), where a native start (3.6-7 ms) beats Python (65-106 ms) and the Go `spool` init (20-30 ms), measured over 1,146,311 shadow calls. The agent hook is the same shape and second. The third, the watchdog's situation judge, saves the same in Go as in Rust (marked). The callers that cost the most today (desk reconcile, the placer, the watchdog loop, the lease, `gcloud`, `agent-top`, the issue-status card) are heavy for reasons a new language does not fix: git history walks, `chmod -R`, per-window `ps`, `./run` per item, `gcloud` starts. Their Bash fixes (section 3) come first and are larger.
 
@@ -66,13 +66,13 @@ Probes on desk (load5 10-14, children's `getrusage`, n = 20 unless said). "est."
 | # | Caller | Cause (file:line) | Bash-only fix | Go in `spool` | Rust |
 |---|---|---|---|---|---|
 | 1 | `do_spl_watchdog` (3 daemons) | In-process bash per agent per tick (`spl-watchdog.func.sh:925` `spl_wd_one`, `:1051` `spl_wd_gather_live`, `:1201` `spl_wd_skip`, `:1333` `spl_wd_judge`); 9 situation scripts per agent, each a subshell + `timeout` + `bash` (`:960-972`); `s7.sh:16-18` sources all 3,340 lines of `spl-dispatch-lease.func.sh` for two functions; `jq` per agent in `spl_wd_inbox` (`:1134-1149`) and in `s1/s2/s8/s9` | `s7` sourcing: 16.0 -> 1.4 ms per call (measured), but that is only ~14% of `s7`'s 108 ms per call (n = 334 calls, desk w2); the rest is its own bash over the pane text: a Bash fix saves little | the situation judge as one `spool watchdog judge` per tick (slice 1 pattern: 30 ms CPU, ~15 MB per exec, 60 execs / 10 min = 1.8 CPU-s) | the same judge as one native exec (0.1-3.4 ms, 1.7 MB per exec = ~0.1 CPU-s / 10 min); est. |
-| 2 | `do_spl_spawn_place` | `spl-spawn-after.func.sh:232-241`: per dependent row per tick, `git log -p base..trunk \| git patch-id` (measured 336 ms CPU for 50 commits, 929 ms for 200) plus `git show \| patch-id` per own commit; `li_landed`/`li_cites` (`lane-issue.inc.sh:244-269`) runs `git log --grep` over all 14,264 trunk commits per key (557 ms each); `$(basename)`/`$(dirname)` forks per brief (`spl-spawn-place.func.sh:1252, 2706, 2794, 2844`) | cache patch-id per sha (a commit's patch-id never changes) + one `git log` pass for all keys per tick (247 ms for all, measured) + `${x##*/}` (2.7 -> 0.9 ms per pair, measured): est. 70-85% | hub reads (asks, issues) already go through `spool`; git stays a child either way | no gain over the Bash fix: the cost is git's own work; a pure-Rust git reader is out (no C crates) |
+| 2 | `do_spl_spawn_place` | `spl-spawn-after.func.sh:232-241`: per dependent row per tick, `git log -p base..trunk \| git patch-id` (measured 336 ms CPU for 50 commits, 929 ms for 200) plus `git show \| patch-id` per own commit; `li_landed`/`li_cites` (`lane-issue.inc.sh:244-269`) runs `git log --grep` over all 14,264 trunk commits per key (557 ms each); `$(basename)`/`$(dirname)` forks per brief (`spl-spawn-place.func.sh:1285, 2745, 2833, 2883`) | cache patch-id per sha (a commit's patch-id never changes) + one `git log` pass for all keys per tick (247 ms for all, measured) + `${x##*/}` (2.7 -> 0.9 ms per pair, measured): est. 70-85% | hub reads (asks, issues) already go through `spool`; git stays a child either way | no gain over the Bash fix: the cost is git's own work; a pure-Rust git reader is out (no C crates) |
 | 3 | desk-reconcile tree (`do_spl_desk_up_tenants`, `do_spl_dispatch_tick`, `do_spl_desk_up_all`) | `spl-desk-up.func.sh:119` `chmod -R go-rwx` over a whole desk on every pass (the `t1` desk has 248,895 entries, `csitea` 65,585): the 39.7 CPU-s of `chmod`; `spl-dispatch-tick.func.sh:47` runs `do_spl_dispatch_subscribe` (grep/awk/yq per workspace) every tick; `gcloud` starts (`gcloud.py` 32-61 CPU-s) | chmod only what it just made, or `find -perm /077` (est. 39 -> <1 CPU-s); SPL-9452 (idle tick) lands next | hub calls are Go already | no gain: the work is `chmod` syscalls, git, `gcloud` |
 | 4 | `gcloud.py` (under `do_spl_tenant_host_reserve` and desk-reconcile; sat 350 CPU-s) | the `gcloud` CLI (Python) started per cron pass: `spl-tenant-host-reserve.func.sh:124, 250` (`do_gcp_pin_account` + calls) | read the cached token / answer once per pass, not per item (control group of the 11-11 analysis: an external tool) | - | none: the cost is inside `gcloud` |
-| 5 | `do_spl_dispatch_lease` (`LEASE_CMD=fleet` loop) | in-process bash role ticks (`spl-dispatch-lease.func.sh:3288-3295`) around `spool` hub reads, plus detached `./run -a do_spl_asks_tick` / `do_spl_bench_page` children (`:3316-3323`, `:3300-3313`) | fewer `$(...)` per tick | **hub-speaking (signing, lease gen): Go** | poor fit: hub client and signing live in Go |
-| 6 | `agent-top.sh --badge-loop` (desk) | `agent-top.sh:164-172`: per agent window every 15 s, `ps -o sid= -p` and `ps -o args= -g <sid>` (each walks `/proc`: 71 ms CPU per window with 1,351 processes), 2 `printf \| grep` pipes | one `ps -eo pid,sid,args` per tick (42 ms for all windows, measured): est. 171 -> ~15 CPU-s | - | no gain over the Bash fix |
+| 5 | `do_spl_dispatch_lease` (`LEASE_CMD=fleet` loop) | in-process bash role ticks (`spl-dispatch-lease.func.sh:3288-3295`) around `spool` hub reads, plus detached `./run -a do_spl_asks_tick` / `do_spl_bench_page` children (`:3322-3330`, `:3303-3315`) | fewer `$(...)` per tick | **hub-speaking (signing, lease gen): Go** | poor fit: hub client and signing live in Go |
+| 6 | `agent-top.sh --badge-loop` (desk) | `agent-top.sh:164-172`: per agent window every 15 s, `ps -o sid= -p` and `ps -o args= -g <sid>` (each walks `/proc`: 71 ms CPU per window with 1,351 processes), 2 `printf \| grep` pipes | one `ps -eo pid,sid,args` per tick (42 ms for all windows, measured): est. 149-172 -> ~15 CPU-s | - | no gain over the Bash fix |
 | 7 | `topic-status-card.sh` / `do_spl_issue_status` | `topic-status-card.sh:291` -> `li_landed` per unlanded key -> `git log --grep` over the whole trunk (557 ms each, `lane-issue.inc.sh:269`) + `python3` per cited commit (`:265`); `lane-issue.inc.sh:452` starts a whole `./run -a do_spl_issue_status` (163 ms CPU start, measured) per key from loops (`spl-archived-queue-park.func.sh:210`, `spl-paused-seats-free.func.sh:601`) | one history pass per tick for all keys (247 ms) + call the function in-process | one `spool issue status --keys a,b,c` (hub-speaking): Go | no gain |
-| 8 | per-tool-call hooks (`force-push-guard-hook.sh`, `spool-agent-hook.sh`) | `force-push-guard-hook.sh:93` `$(cat)`, `:51` `$(cd $(dirname))`, then 1-3 `python3` starts (`:213-216` kill-target, `:60` heredoc); `spool-agent-hook.sh:133` `exec python3 -S` with ~850 lines inline, on every hook event | the header forks only (3 of 8 processes) | **no: 20-30 ms Go init on every tool call** (11-11 analysis 4.1) | **yes**: measured in shadow, 7.0 ms vs 106 ms median (sat), 3.6 vs 65.5 (desk) |
+| 8 | per-tool-call hooks (`force-push-guard-hook.sh`, `spool-agent-hook.sh`) | `force-push-guard-hook.sh:93` `$(cat)`, `:51` `$(cd $(dirname))`, then 1-3 `python3` starts (`:218` kill-target, `:229` heredoc); `spool-agent-hook.sh:133` `exec python3 -S` with ~850 lines inline, on every hook event | the header forks only (3 of 8 processes) | **no: 20-30 ms Go init on every tool call** (11-11 analysis 4.1) | **yes**: measured in shadow, 7.0 ms vs 106 ms median (sat), 3.6 vs 65.5 (desk) |
 
 ## 4. The three parts for Rust
 
@@ -80,13 +80,25 @@ Probes on desk (load5 10-14, children's `getrusage`, n = 20 unless said). "est."
 |---|---|---|---|
 | Moves | kill-target and heredoc matchers, the deny JSON, the payload read | the ~850 inline Python lines of `spool-agent-hook.sh:133-981` (heartbeat, inject, ledger, S5, Stop block) | `s1.sh`..`s9.sh` + `spl_wd_inbox`'s jq: one exec per tick for every agent's `ctx.<inst>/<id>/` |
 | Stays in Bash | the hook's mode switch, the Python fallback (and parity oracle) | the 130-line header (no `SPOOL_AGENT_ID` = exit 0), the fallback | the tick loop, locks, peers, every tmux key and poke, `spl_wd_judge`'s actions |
-| Call | `spl-cmd-guard hook <harness>`; stdin the harness JSON (<= 1 MiB); stdout `NONE` / `CMD:allow` rc 0, deny JSON rc 2, rc 3 unreadable | `spl-agent-hook <event>`; stdin payload; stdout the harness JSON or nothing; always rc 0, errors to `<id>/hook.err` | `<bin> judge --tick <dir> --inst <n>`; writes the same `out.s<N>` files; rc 0, rc 3 = bash path |
+| Call | `spl-cmd-guard hook <harness>`; stdin the harness JSON (<= 1 MiB); stdout `NONE` / `CMD:allow` rc 0, deny JSON rc 2, rc 3 unreadable = the hook refuses (fail closed, no Python), rc 4 payload over 1 MiB = Python judges (new, see below) | `spl-agent-hook <event>`; stdin payload; stdout the harness JSON or nothing; always rc 0, errors to `<id>/hook.err` | `<bin> judge --tick <dir> --inst <n>`; writes the same `out.s<N>` files; rc 0, rc 3 = bash path |
 | Env | `SPL_CMD_GUARD_IMPL`, `_TIMEOUT`, `_SHADOW_LOG` (as today) | `SPOOL_AGENT_ID`, `SPOOL_ROOT`, the harness vars | `WD_CTX` root, `WD_GO_GATHER`-style off switch |
-| Fallback | missing, timeout (`timeout -k 1`), rc not 0/2/3: Python, never allow | missing or version mismatch: today's `exec python3 -S` | the probe of slice 1: no binary or a failed call = the bash scripts |
-| Saving (median of windows) | tree 9 CPU-s / 10 min, 51 ms CPU per call (n = 157, desk w2) -> est. ~16 ms (rust mode measured 15.3-16.5 ms, spec section 5); wall 65-106 -> 3.6-7 ms per Bash call (shadow, measured) | 21 CPU-s / 10 min, 66 ms CPU per event (n = 298, desk w2) -> est. 5-10 ms: est. -15..-18 CPU-s / 10 min per box and ~55 ms less wait per event | 93-127 CPU-s / 10 min (n = 4 full windows; 3,183 script starts, desk w2) -> est. 5-10: est. -85..-120 CPU-s / 10 min per box (0.15-0.19 cores) |
+| Fallback | missing binary, timeout (`timeout -k 1`), crash, any rc but 0/2/3 (so rc 4 too): Python, never allow. rc 3 is no fallback: the hook refuses | missing or version mismatch: today's `exec python3 -S` | the probe of slice 1: no binary or a failed call = the bash scripts |
+| Saving (median of windows) | tree 9 CPU-s / 10 min, 51 ms CPU per call (n = 157, desk w2) -> est. ~16 ms (rust mode measured 15.3-16.5 ms, spec section 5); wall 65-106 -> 3.6-7 ms per Bash call (shadow, measured) | 21 CPU-s / 10 min, 66 ms CPU per event (n = 298, desk w2) -> est. 5-10 ms: est. -15..-18 CPU-s / 10 min per box and ~55 ms less wait per event | 93-127 CPU-s / 10 min (n = 4 full windows; 3,183 script starts, desk w2) -> est. 5-10: est. -85..-120 CPU-s / 10 min per box (0.14-0.20 cores) |
 | Files | `src/kill.rs`, `src/heredoc.rs`, `src/deny.rs` (new), `main.rs`, `lexer.rs`; `force-push-guard-hook.sh`; `parity/parity.sh` | new crate `csi-spl-orc/src/rust/spl-agent-hook`; `spool-agent-hook.sh`; its 10 tests | new crate (or `internal/wdjudge` in Go); `spl-watchdog.func.sh:960-972` |
 | Size | est. ~700 lines Rust + ~30 Bash | est. ~1,100 lines Rust + ~20 Bash | est. ~900 lines + ~40 Bash |
 | Red control | `parity.sh` with one kill verdict flipped -> caught; a planted Rust allow of `kill -9 1` in shadow -> `match=0` | fixture parity: one dropped `.hook-seen` move -> a message injected twice, caught | `wd-go-gather.tst.sh` pattern: one planted wrong verdict -> the diff names it |
+
+**Part 1, the choice for an oversized payload:** refuse it with rc 3, or give it a code of its own (rc 4) that goes to Python. **Recommended: rc 4**, because the 1 MiB cap is new (today neither the binary nor Python has one), so rc 3 would refuse calls that pass today, while Python still reads the whole payload and refuses what it cannot read.
+
+- What the hook does today, `force-push-guard-hook.sh`: `rust_run` returns 0 on `3:*` (`:143`) and `:177` refuses, "cannot read the $harness hook payload (fail closed)"; any rc but 0/2/3 returns 1 (`:144`) and takes the Python path (`:181-211`). So rc 4 needs no new branch in the hook.
+- Check (`74855eedc415`, desk, `SPL_CMD_GUARD_IMPL=rust` with a stub binary that only exits 3 or 4, n = 1 per cell; the hook's exit code, 0 = allow, 2 = refuse):
+
+| payload | stub exits 3 | stub exits 4 |
+|---|---:|---:|
+| `git status` | 2 | 0 (Python judged it) |
+| `git status` in a payload over 1 MiB | 2 | 0 (Python judged it) |
+| a command that is itself over 1 MiB | 2 | 2 (too long for the matcher's `python3` argument: refused) |
+| not JSON | 2 | 2 (Python cannot read it: refused) |
 
 Left in Bash on purpose, with their fixes: the desk reconcile (`chmod` scope), the placer (patch-id cache, one history pass), `agent-top.sh` (one `ps` per tick), the status card and issue status (one history pass, in-process call), `gcloud` (cached answer). Hub-speaking parts (lease, `spool-send`, `spool-topic-kind`, asks, lane map) go to Go `spool` if anywhere.
 
@@ -122,7 +134,7 @@ use std::process::ExitCode;
 mod guard; mod lexer; mod json; mod payload; mod pytext;   // exist
 mod kill; mod heredoc; mod deny;   // NEW: kill-target-guard.inc.sh, heredoc-collision-guard.inc.sh, refuse()'s deny JSON
 
-const MAX_PAYLOAD: usize = 1 << 20;   // a bigger payload is "unreadable": the hook falls back to Python
+const MAX_PAYLOAD: usize = 1 << 20;   // a bigger payload is rc 4: the hook falls back to Python
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -139,11 +151,18 @@ fn main() -> ExitCode {
 // One read of stdin into one buffer; the command is a &str slice of it, never a copy.
 fn hook(harness: &str) -> ExitCode {
     let mut buf = Vec::with_capacity(8 << 10);
-    if io::stdin().take(MAX_PAYLOAD as u64 + 1).read_to_end(&mut buf).is_err() || buf.len() > MAX_PAYLOAD {
-        return ExitCode::from(3);                  // unreadable: Python decides
+    if io::stdin().take(MAX_PAYLOAD as u64 + 1).read_to_end(&mut buf).is_err() {
+        return ExitCode::from(3);                  // unreadable: the hook refuses (fail closed)
     }
-    // payload::command: from_utf8 on buf, then payload::extract(&str); None = not a shell call
-    let Some(cmd) = payload::command(&buf) else { println!("NONE"); return ExitCode::SUCCESS };
+    if buf.len() > MAX_PAYLOAD {
+        return ExitCode::from(4);                  // NEW, too big: not 0/2/3, so Python decides
+    }
+    // payload::command: from_utf8 on buf, then payload::extract(&str)
+    let cmd = match payload::command(&buf) {
+        Err(_) => return ExitCode::from(3),        // not UTF-8, not JSON, a shell call with no command: refused
+        Ok(None) => { println!("NONE"); return ExitCode::SUCCESS }   // not a shell call
+        Ok(Some(cmd)) => cmd,
+    };
     let verdict = guard::check_command(cmd).refusal()
         .or_else(|| cmd.contains("kill").then(|| kill::judge(cmd)).flatten())
         .or_else(|| cmd.contains("send").then(|| kill::judge_send(cmd)).flatten())
@@ -157,7 +176,7 @@ fn hook(harness: &str) -> ExitCode {
 ```
 
 - **Borrow over allocate:** the payload is read once and `payload::extract` works on a `&str` into it. Today `lexer::tokens` returns `Vec<String>` (`lexer.rs:50`), one allocation per token; phase 1 makes it `Vec<Cow<'_, str>>`: borrowed when a token has no quote or escape (most), owned only when unquoting changed it. Only a refusal reason is a `String`.
-- **Stream over buffer:** `batch` reads line by line (as today); `hook` caps the payload at 1 MiB.
+- **Stream over buffer:** `batch` reads line by line (as today); `hook` caps the payload at 1 MiB (over it: rc 4, Python judges).
 - **Children:** the binary starts none, so there is nothing to reap. The timeout and reap are the hook's: `timeout -k 1 "${SPL_CMD_GUARD_TIMEOUT:-2}"` (today `-k` is missing at `force-push-guard-hook.sh:139`; phase 1 adds it, so a hung binary is killed, not orphaned).
 
 ## 6. The pilots as they run today
@@ -196,20 +215,20 @@ So shadow mode has proven parity; turning `rust` on is held by rows 2 (processes
 | Process creation, not Bash syntax, is the tax (`90-112k` starts/min on sat) | box forks per minute (`/proc/stat`): sat 81,451, desk 137,428-159,938; the top causes are still forks (`ps`, `git`, `basename`, `jq`, `bash` per item) | yes |
 | `./run` eager load, `1,002 ms` CPU per start: fix in Bash first (rank 3) | landed: 163 ms per start (n = 5) | yes, done |
 | Per-file `awk` loops: Bash fix first (rank 5) | not among the top callers in these windows (gates are outside the control-flow ranking) | not re-measured |
-| Hub-speaking parts (`spool-send`, `lane-map`, `asks`, `desk-reply`, `gc`) belong in Go `spool` | still true: `spool-send.sh` 79-116 CPU-s, `lane-map` 45-92, `asks_tick` 28-56, `gc` 22-33 per window; each is hub I/O or Go-shaped | yes |
+| Hub-speaking parts (`spool-send`, `lane-map`, `asks`, `desk-reply`, `gc`) belong in Go `spool` | still true: `spool-send.sh` 56-116 CPU-s, `lane-map` 45-92, `asks_tick` 28-64, `gc` 22-33 per window; each is hub I/O or Go-shaped | yes |
 | Rust for stateless per-call guards and hooks (ranks 1, 9) | measured in shadow, 14.6x per call; still the only place Rust beats both Bash and Go | yes |
-| Watchdog (rank 11): "measure one tick first" | measured (SPL-8806) and slice 1 in Go is live (`spool watchdog probe` -> `wd-gather 1` on desk); it is 0.47-0.72 cores here, the #1 control-flow caller | yes; the Go path is taken |
-| Lease (rank 23): "do not port" | 157-208 CPU-s per window, the #5 caller, bash role ticks around hub calls | **partly no**: the owner now asks Go (msg `2dba7cf6`); a port of the tick, not of the 141 failover functions, is the bounded part |
+| Watchdog (rank 11): "measure one tick first" | measured (SPL-8806) and slice 1 in Go is live (`spool watchdog probe` -> `wd-gather 1` on desk); it is 0.47-0.72 cores here, third by median CPU in section 2.1 | yes; the Go path is taken |
+| Lease (rank 23): "do not port" | 132-208 CPU-s per window, row 5 of section 3, bash role ticks around hub calls | **partly no**: the owner now asks Go (msg `2dba7cf6`); a port of the tick, not of the 141 failover functions, is the bounded part |
 | Rank 22: keep the spawn orchestrators in Bash, move leaves | the placer's cost is git history walks and `basename` forks: leaves, as said | yes |
-| `spl-token-burn`, `done-claim-check` as Rust phase 3 | `do_spl_done_claim_check` 21-34 CPU-s per window; `token_burn_collect` did not run in any window | **no longer worth it** at these numbers |
+| `spl-token-burn`, `done-claim-check` as Rust phase 3 | `do_spl_done_claim_check` 21-35 CPU-s per window; `token_burn_collect` did not run in any window | **no longer worth it** at these numbers |
 | The 11-11 table had no `agent-top.sh`, `chmod -R`, `topic-status-card.sh`, `gcloud` rows | they are now in the top 8 | new |
 
 ## 8. Watchdog, placer, lease: Go or Rust (HUM-10 msg `2dba7cf6` asked Go)
 
 | Loop | CPU-s / 10 min (median) | What a port saves | Go (`spool`) | Rust |
 |---|---:|---|---|---|
-| watchdog | 283 | the situation judge (~100-115) and, later, the rest of the per-agent bash | one exec per tick: 30 ms CPU, ~15 MB, 60 execs = ~1.8 CPU-s / 10 min; reuses `internal/wdgather` and its parity test | ~0.1 CPU-s / 10 min, ~2 MB per exec; a second reader of the same ctx files |
-| placer (`do_spl_spawn_place`) | 297 | git walks and forks, by a Bash fix (section 3 row 2) | its hub reads already go through `spool` | no gain: git is the work |
+| watchdog | 285 | the situation judge (93-127, section 4) and, later, the rest of the per-agent bash | one exec per tick: 30 ms CPU, ~15 MB, 60 execs = ~1.8 CPU-s / 10 min; reuses `internal/wdgather` and its parity test | ~0.1 CPU-s / 10 min, ~2 MB per exec; a second reader of the same ctx files |
+| placer (`do_spl_spawn_place`) | 293 | git walks and forks, by a Bash fix (section 3 row 2) | its hub reads already go through `spool` | no gain: git is the work |
 | lease (`LEASE_CMD=fleet`) | 149 | the bash role tick around hub calls | hub signing and lease generations are Go code | poor fit: would need a second hub client |
 
 Read: for the watchdog the two languages differ by under 2 CPU-s per 10 min per box; the difference is toolchain (Go exists, slice 1 is live) against the owner's Rust goal. Placer and lease are fixed in Bash first, and what is left speaks to the hub (Go).

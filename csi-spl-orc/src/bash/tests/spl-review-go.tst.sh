@@ -452,6 +452,13 @@
 #        brief of another slug, of a slug whose dispatch brief names another
 #        author, of a slug that is not the seat's title -> rc 3; a live dir
 #        with a slug title -> GO as before
+#    70. the owner's sign-off on a high change (spec 208 section 3.3,
+#        SPL-9257): medium -> GO; RED CONTROLS high with no sign-off id, and a
+#        tier that cannot be read -> held rc 19, no GO, the holder told once,
+#        a second run adds nothing; REVIEW_GO_SIGNOFF = a HUM-10 message -> the
+#        held one GOes; an id that is no human's message -> held; the author
+#        brief's Owner-go: id -> GO; REVIEW_GO_SIGNOFF with no REVIEW_GO_MSG
+#        -> FATAL
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -3593,6 +3600,37 @@ reset66 c002-z-grok-reviewer; f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 
 run REVIEW_GO_MSG="$f"; refused "66. control: a retired brief whose slug is not the seat's title" $? 3 "author not assigned in $S/dispatch/briefs/c002-z-grok-reviewer.md"
 reset66 c002-x-grok-reviewer; live66 c002-x-grok-reviewer; f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" ${M}07)
 run REVIEW_GO_MSG="$f"; go66 "66. control: a live dir with a slug title -> GO as before" $? ${M}07
+
+# --- 70. the owner's sign-off on a high change (SPL-9257) -------------------------------------------------------
+HI="RISK_TIERS_CNF=$T/tiers.yaml" M=70000000-0000-4000-8000-0000000000 OK70=4b8ef139-0000-4000-8000-000000000070
+printf 'high:\n  - "a.txt"\nlow:\n  - "**/*.md"\npair:\n  - "b/**"\n' >"$T/tiers.yaml"
+reset; f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" ${M}01)
+run REVIEW_GO_MSG="$f"; rc=$?
+if (( rc == 0 )) && [[ $(gos) == 1 ]] && grep -q "${SHA:0:12} is risk tier medium$" "$T/out"; then pass "70. medium: one GO, no sign-off asked"
+else fail "70. medium: rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"; fi
+reset; f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" ${M}02)
+run REVIEW_GO_MSG="$f" RISK_TIERS_CNF="$T/none.yaml"; refused "70. RED CONTROL: a tier that cannot be read" $? 19 "is risk tier unread and has no sign-off of the owner"
+reset; f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" ${M}03)
+run REVIEW_GO_MSG="$f" "$HI"; refused "70. RED CONTROL: high with no sign-off id" $? 19 "is risk tier high and has no sign-off of the owner"
+run "$HI"
+[[ $(gos) == 0 && $(holds) == 1 && $(count "$LOG" 'rc=19') == 1 ]] && pass "70. the next run: still held, no second note" ||
+  fail "70. next run: gos=$(gos) holds=$(holds) log=$(cat "$LOG")"
+run REVIEW_GO_MSG="$f" "$HI" REVIEW_GO_SIGNOFF=$OK70; rc=$?
+(( rc == 19 )) && [[ $(gos) == 0 ]] && grep -q "its sign-off $OK70 is no HUM-<n> message" "$LOG" &&
+  pass "70. RED CONTROL: a sign-off id that is no message here: held" || fail "70. unknown id: rc=$rc gos=$(gos)"
+msg 20261028T110000Z c-001 "go" $OK70 note archive >/dev/null
+run REVIEW_GO_MSG="$f" "$HI" REVIEW_GO_SIGNOFF=$OK70; rc=$?
+(( rc == 19 )) && [[ $(gos) == 0 ]] && pass "70. RED CONTROL: an agent's message is no sign-off: held" || fail "70. agent's id: rc=$rc gos=$(gos)"
+rm -f "$S/c-002/archive/"*4b8ef139*; msg 20261028T110000Z HUM-10 "go" $OK70 note archive >/dev/null
+run REVIEW_GO_MSG="$f" "$HI" REVIEW_GO_SIGNOFF=$OK70; rc=$?
+(( rc == 0 )) && [[ $(gos) == 1 ]] && grep -qE "^PASS [^ ]+ ${M}03 " "$LOG" && pass "70. the owner's message id: the held review GOes, once" ||
+  fail "70. sign-off: rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"
+reset; abrief c-222 $'A small fix.\nOwner-go: '$OK70; msg 20261028T110000Z HUM-10 "go" $OK70 note archive >/dev/null
+f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" ${M}04)
+run REVIEW_GO_MSG="$f" "$HI"; rc=$?
+(( rc == 0 )) && [[ $(gos) == 1 ]] && pass "70. the author brief's Owner-go: id signs off" || fail "70. Owner-go: rc=$rc gos=$(gos)"
+reset; run REVIEW_GO_SIGNOFF=$OK70; rc=$?
+(( rc == 1 )) && grep -q "FATAL REVIEW_GO_SIGNOFF" "$T/out" && pass "70. REVIEW_GO_SIGNOFF with no REVIEW_GO_MSG: FATAL" || fail "70. no msg: rc=$rc"
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

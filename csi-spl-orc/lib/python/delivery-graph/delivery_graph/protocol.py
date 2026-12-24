@@ -53,12 +53,12 @@ NODE_PROTOCOL: dict[str, NodeProtocol] = {
         exit="a PASS or FAIL line: `W<n>` blockers, `N<n>` nitpicks",
     ),
     "security_contract_agent": NodeProtocol(
-        who="the second R7 reviewer on `REVIEW_HIGH_RISK_RX` paths",
+        who="the second R7 reviewer on `high` and `pair` paths (`risk-tiers.yaml`)",
         entry="a review branch; its runner decides by path whether to review",
         exit="`W<n>` blockers and `N<n>` nitpicks on RLS, auth and contracts",
     ),
     "classify_risk": NodeProtocol(
-        who="the path classifier (`REVIEW_HIGH_RISK_RX`, `ci-doc-only.sh`)",
+        who="the path classifier (`do_spl_risk_tier`, `risk-tiers.yaml`)",
         entry="`touched_files` set",
         exit="`risk_tier` set: `high`, `medium` or `low`",
     ),

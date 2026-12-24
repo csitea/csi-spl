@@ -23,7 +23,8 @@ import (
 //     FOR NO KEY UPDATE, which does not wait for KEY SHARE, so every delete
 //     locks its rows FOR UPDATE first;
 //  3. the message's message_tag_stamps row, the tags, the links (spec 196
-//     2.3); a drop prunes FOR UPDATE.
+//     2.3): the existing tags by tag_id, then the new ones by slug
+//     (lockIssueTagsTx); a drop prunes FOR UPDATE.
 
 // liveIssueNumbersSQL keeps the asked numbers whose issue exists in the
 // workspace and is not deleted (spec 212 4.1 rule 2), and holds them so until
@@ -134,12 +135,16 @@ func syncIssueTagsTx(ctx context.Context, tx pgx.Tx, tenant, msgID, body, by str
 		return err
 	}
 	drop, add := planIssueTags(cur, wanted)
+	if err := lockIssueTagsTx(ctx, tx, tenant, drop, add); err != nil {
+		return err
+	}
 	if len(drop) > 0 {
 		if err := dropAutoTagsTx(ctx, tx, tenant, dropAutoTagsSQL, msgID, drop); err != nil {
 			return err
 		}
 	}
 	w := MessageTagWrite{Tenant: tenant, MsgID: msgID, Source: TagSourceAutoIssue, By: by, At: at}
+	slices.Sort(add) // the new tag rows in one order: a second creator waits for the first
 	for _, slug := range add {
 		tagID, err := topicTagHoldTx(ctx, tx, tenant, slug, by, at)
 		if err != nil {
@@ -150,6 +155,24 @@ func syncIssueTagsTx(ctx context.Context, tx pgx.Tx, tenant, msgID, body, by str
 		}
 	}
 	return nil
+}
+
+// lockIssueTagsTx locks the tag rows a reconciliation touches in the prune's
+// order (pruneTopicTagsTx, tag_prune_unlinked: by tag_id), so that two writes,
+// or a write and a delete, never wait for each other's tags. With a drop all
+// are locked as the prune locks them: no lock is raised later. A tag that
+// does not exist yet is created after these, in slug order.
+func lockIssueTagsTx(ctx context.Context, tx pgx.Tx, tenant string, drop, add []string) error {
+	how := "FOR KEY SHARE"
+	switch {
+	case len(drop) > 0:
+		how = "FOR UPDATE"
+	case len(add) == 0:
+		return nil
+	}
+	_, err := tx.Exec(ctx, `SELECT 1 FROM topic_tags WHERE tenant_id = $1 AND slug = ANY($2::text[]) ORDER BY tag_id `+how,
+		tenant, slices.Concat(drop, add))
+	return err
 }
 
 // dropAutoTagsTx runs one of the two drop statements and prunes the tags

@@ -359,6 +359,130 @@ func TestMessageIssueTagRaceLockOrder(t *testing.T) {
 	})
 }
 
+// TestMessageIssueTagRaceTagOrder: two writes that name the same issues in
+// the opposite order, none of whose tags exists: both create the same two
+// rows. The second waits for the first and then shares its rows, or creates
+// them when the first rolls back.
+// RED CONTROL: syncIssueTagsTx adding in the body's order: the insert creates
+// spl-2 and waits for spl-1, whose holder waits for spl-2 (40P01).
+func TestMessageIssueTagRaceTagOrder(t *testing.T) {
+	pg, ctx := rlsStore(t), context.Background()
+	for _, commit := range []bool{true, false} {
+		t.Run(fmt.Sprintf("commit=%v", commit), func(t *testing.T) {
+			f := newIssueTagFixture(t, pg)
+			first, second := f.msgIn(uuid4(), "SPL-1 then SPL-2"), f.msgIn(uuid4(), "SPL-2 then SPL-1")
+			tx := f.hold(t)
+			sql, args := insertMessageArgs(first, time.Time{})
+			tx.exec(t, sql, args...)
+			if _, err := topicTagHoldTx(ctx, tx, f.a, "spl-1", "HUM-1", f.at); err != nil {
+				t.Fatal(err)
+			}
+			done := call(func() error { _, err := pg.InsertMessage(ctx, second); return err })
+			f.waitBlocked(t, blockedBy, tx, done)
+			if err := syncIssueTagsTx(ctx, tx, f.a, first.MsgID, first.Body, "HUM-1", f.at); err != nil {
+				t.Errorf("the first write: %v", err)
+			}
+			if commit {
+				tx.commit(t)
+			} else {
+				tx.Rollback(ctx) //nolint:errcheck
+			}
+			ends(t, "the second write", done)
+			if commit {
+				tagsAre(t, "first", msgTagsOf(t, pg, f.a, first.MsgID), auto("spl-1"), auto("spl-2"))
+			}
+			tagsAre(t, "second", msgTagsOf(t, pg, f.a, second.MsgID), auto("spl-1"), auto("spl-2"))
+			if n := mvCount(t, pg, `SELECT count(*) FROM topic_tags WHERE tenant_id = $1`, f.a); n != 2 {
+				t.Errorf("%d tag rows, want 2", n)
+			}
+		})
+	}
+}
+
+// TestMessageIssueTagRacePruneOrder: a prune (a delete's, another edit's)
+// holds the lower tag_id and goes on to the higher; the slugs are in the
+// other order. A write and an edit that drops one and adds the other wait
+// for it with neither row in hand.
+// RED CONTROL: syncIssueTagsTx without lockIssueTagsTx: the write holds spl-1
+// (the higher tag_id) and waits for spl-2 (40P01).
+func TestMessageIssueTagRacePruneOrder(t *testing.T) {
+	pg, ctx := rlsStore(t), context.Background()
+	for _, edit := range []bool{false, true} {
+		t.Run(fmt.Sprintf("edit=%v", edit), func(t *testing.T) {
+			f := newIssueTagFixture(t, pg)
+			tx, ids := f.hold(t), map[string]string{"spl-1": "f" + uuid4()[1:], "spl-2": "0" + uuid4()[1:]}
+			for slug, id := range ids {
+				tx.exec(t, `INSERT INTO topic_tags (tenant_id, tag_id, slug, created_by, created_at) VALUES ($1, $2, $3, 'HUM-1', $4)`, f.a, id, slug, f.at)
+			}
+			tx.commit(t)
+			m, body := f.msgIn(uuid4(), "SPL-1 and SPL-2"), "SPL-2"
+			if edit {
+				m.Body = "SPL-1"
+				f.insert(t, m)
+			}
+			f.insert(t, f.msgIn(uuid4(), "SPL-1 and SPL-2")) // the rows stay linked
+			tx = f.hold(t)
+			lock := func(slug string) error {
+				_, err := tx.Exec(ctx, `SELECT 1 FROM topic_tags WHERE tenant_id = $1 AND tag_id = $2 FOR UPDATE`, f.a, ids[slug])
+				return err
+			}
+			if err := lock("spl-2"); err != nil {
+				t.Fatal(err)
+			}
+			done := call(func() error {
+				if edit {
+					_, err := pg.ApplyEdit(ctx, f.a, m.MsgID, testEdit(f, body))
+					return err
+				}
+				_, err := pg.InsertMessage(ctx, m)
+				return err
+			})
+			f.waitBlocked(t, blockedBy, tx, done)
+			if err := lock("spl-1"); err != nil {
+				t.Errorf("the prune: %v", err)
+			}
+			tx.Rollback(ctx) //nolint:errcheck
+			ends(t, "the write", done)
+			want := []MessageTag{auto("spl-1"), auto("spl-2")}
+			if edit {
+				want = want[1:]
+			}
+			tagsAre(t, "write", msgTagsOf(t, pg, f.a, m.MsgID), want...)
+		})
+	}
+}
+
+// TestMessageIssueTagRaceManualAdd: a manual add of a tag that does not exist
+// yet and a write that creates the same row: the write waits for the add, and
+// ends with its own link on the one row.
+// It holds AddMessageTag's order (its stamp, then one tag, no lock after it)
+// against the write's.
+// RED CONTROL: insertMessageRow without its syncIssueTagsTx: the write does
+// not wait and has no tag.
+func TestMessageIssueTagRaceManualAdd(t *testing.T) {
+	pg, ctx := rlsStore(t), context.Background()
+	f := newIssueTagFixture(t, pg)
+	other, m := f.post(t, f.a, "by hand"), f.msgIn(uuid4(), "SPL-2 and SPL-1")
+	tx := f.hold(t)
+	tx.exec(t, messageTagLock, f.a, other, f.at)
+	id, err := topicTagHoldTx(ctx, tx, f.a, "spl-1", "HUM-1", f.at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := call(func() error { _, err := pg.InsertMessage(ctx, m); return err })
+	if !f.waitBlocked(t, blockedBy, tx, done) {
+		t.Error("the write did not wait for the row the add creates")
+	}
+	w := MessageTagWrite{Tenant: f.a, MsgID: other, Source: TagSourceManual, By: "HUM-1", At: f.at}
+	if _, err := messageTagLinkTx(ctx, tx, w, id); err != nil {
+		t.Fatal(err)
+	}
+	tx.commit(t)
+	ends(t, "write", done)
+	tagsAre(t, "by hand", msgTagsOf(t, pg, f.a, other), manual("spl-1"))
+	tagsAre(t, "write", msgTagsOf(t, pg, f.a, m.MsgID), auto("spl-1"), auto("spl-2"))
+}
+
 // TestMessageIssueTagRaceCap: a manual add takes the 10th place and is not
 // committed when an edit names an issue: the edit waits and adds nothing.
 // RED CONTROL: syncIssueTagsTx without messageTagLock: the edit counts 9 and

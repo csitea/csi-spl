@@ -27,7 +27,11 @@
 # @description the gated sha to master (a fast-forward, never forced; a moved
 # @description master rebuilds the train, LAND_TRAIN_RETRIES times), then per
 # @description lane `<iso> <base>..<top>` in its pushes.log (spec 157 Rule 2)
-# @description and its entry released. Every send-back writes the lane's
+# @description and its entry released. The push is journaled first
+# @description (<state>/landing): a run killed between the push and the
+# @description releases leaves it, and the next pass, under the lock, reads
+# @description its top on master as landed: each range recorded, each entry
+# @description released, none sent back (SPL-9450). Every send-back writes the lane's
 # @description phase build again (spl_lane_phase_set, spec 206 F4 row R14b):
 # @description it works again, so the box pick counts it. The why: csi-spl-doc/specs/016-spool-testability/land-train.md.
 # @description LAND_TRAIN_CMD=show (default) prints the queue and what a train
@@ -154,7 +158,7 @@ _spl_land_train_run() {
     { echo "GAVE-UP LAND-TRAIN: cannot claim the land slot on $remote"; return 1; }
   _spl_land_train_log "claimed the land slot $seq as the train's lock"
   if _spl_land_slot_wait "$dir" "$remote" "$me"; then
-    _spl_land_train_go "$dir" "$remote" "$state" || rc=$?
+    _spl_land_train_replay "$dir" "$remote" "$state" && _spl_land_train_go "$dir" "$remote" "$state" || rc=$?
   else
     echo "GAVE-UP LAND-TRAIN: refs/land-slot/* unreadable; nothing pushed"; rc=1
   fi
@@ -410,8 +414,10 @@ _spl_land_train_push() {
   [[ "${LT_GATED[$(git -C "$LT_WT" rev-parse "$top^{tree}")]:-1}" == 0 ]] ||
     { echo "GAVE-UP LAND-TRAIN: ${top:0:12} has no passed gate on its tree: not pushed"; return 1; }
   _spl_land_train_log "push $top -> $remote master ($n lanes)"
+  { echo "top $top"; for ((i = 1; i <= n; i++)); do echo "${LT_ENTRY[$i]} ${LT_TOP[$((i - 1))]} ${LT_TOP[$i]}"; done; } >"$LT_STATE/landing" ||
+    { echo "GAVE-UP LAND-TRAIN: cannot write $LT_STATE/landing: not pushed"; return 1; }
   if ! git -C "$LT_WT" push "$remote" "$top:refs/heads/master" >"$out" 2>&1; then
-    cat "$out"
+    cat "$out"; rm -f "$LT_STATE/landing"
     _spl_push_master_moved "$out" && return 9
     echo "GAVE-UP LAND-TRAIN: the push of ${top:0:12} was refused; the entries stay queued"; return 1
   fi
@@ -422,7 +428,34 @@ _spl_land_train_push() {
     _spl_land_train_record "${LT_ENTRY[$i]}" "${LT_TOP[$((i - 1))]}" "${LT_TOP[$i]}"
     _spl_land_queue_release "$LT_WT" "$remote" "${LT_SEQ[$i]}" "landed-${top:0:12}" | sed "s/^/$(date -u +%TZ) /"
   done
+  rm -f "$LT_STATE/landing"
   echo "LANDED LAND-TRAIN: $top on $remote/master, $n lanes: ${LT_SEQ[*]}"
+}
+
+# _spl_land_train_replay <dir> <remote> <state> - the journal a run killed
+# between its push and its releases left (<state>/landing: `top <sha>`, then
+# `<seq> <lane> <sha> <go> <base> <top>` per entry). Its top on master: the
+# push landed, so each entry not yet released gets its range recorded and is
+# released as landed-<top>, as the push step does; never sent back. Not on
+# master: the entries stay queued. 1 only when master cannot be fetched.
+_spl_land_train_replay() {
+  local dir="$1" remote="$2" j="$3/landing" top seq lane sha go base new
+  [[ -s "$j" ]] || return 0
+  top="$(awk '$1 == "top" { print $2; exit }' "$j")"
+  git -C "$dir" fetch -q "$remote" "+refs/heads/master:$LT_MASTER_REF" || { echo "GAVE-UP LAND-TRAIN: cannot fetch $remote master to read $j"; return 1; }
+  if [[ "$top" =~ ^[0-9a-f]{40}$ ]] && git -C "$dir" merge-base --is-ancestor "$top" "$LT_MASTER_REF" 2>/dev/null; then
+    _spl_land_train_log "a killed run pushed ${top:0:12}, on $remote/master: its entries are landed"
+    _spl_land_queue_fetch "$dir" "$remote"
+    while read -r seq lane sha go base new; do
+      [[ "$seq" =~ ^[0-9]{6}$ ]] || continue
+      git -C "$dir" rev-parse -q --verify "refs/land-queue/$seq-done^{commit}" >/dev/null && continue
+      _spl_land_train_record "$seq $lane $sha $go" "$base" "$new"
+      _spl_land_queue_release "$dir" "$remote" "$seq" "landed-${top:0:12}" | sed "s/^/$(date -u +%TZ) /"
+    done <"$j"
+  else
+    _spl_land_train_log "a killed run's push ${top:0:12} is not on $remote/master: its entries stay queued"
+  fi
+  rm -f "$j"
 }
 
 # _spl_land_train_record <entry> <base> <top> - `<iso> <base>..<top>` in the
@@ -436,6 +469,7 @@ _spl_land_train_record() {
     { _spl_land_train_log "WARN ${lane%@*} is a lane of another box: ${2:0:12}..${3:0:12} not recorded here"; return 0; }
   d="${SPOOL_ROOT:-/var/spool-hub}/${lane%@*}/lifetime"
   [[ -d "$d" ]] || { _spl_land_train_log "WARN no $d: ${2:0:12}..${3:0:12} of ${lane%@*} not recorded"; return 0; }
+  grep -qF " $2..$3" "$d/push-master/pushes.log" 2>/dev/null && return 0
   mkdir -p "$d/push-master" && echo "$(date -u +%FT%TZ) $2..$3" >>"$d/push-master/pushes.log" ||
     _spl_land_train_log "WARN could not append $2..$3 to $d/push-master/pushes.log"
 }

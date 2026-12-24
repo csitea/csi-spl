@@ -300,6 +300,10 @@ never pushes itself.
   exist only on that machine, so a lane on another box is `REFUSED` (check
   (a)). It fails closed; until that is solved, turn the cnf switch on only
   with this known, and a lane off the holder's box pushes with `LAND_TRAIN=0`.
+- **A killed train sends nothing back** (SPL-9450): the train journals each
+  push first; a run killed after its push and before its releases is
+  finished by the next pass, which reads the journal's top on master as
+  landed, records each range and releases each entry `landed-<top>`.
 - **One start per GO:** after the train lands it, read `PUSH_CMD=status`
   and rebase onto origin/master; never start the push again on the old
   head. A second start queues the landed patch again and reads `REFUSED ...

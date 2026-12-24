@@ -615,7 +615,8 @@ spl_lane_rotate_slot_cap_cnf() {
 # still runs with that start time (gate-slot.func.sh's own liveness test).
 # A gate run via 'sudo -u <user>' has no SPOOL_AGENT_ID: its agent field is '-'
 # and the id is only the label's last word, the worktree's basename
-# ("pre-push api c-583", check-pre-push.func.sh). Both match exactly.
+# ("pre-push api c-583", check-pre-push.func.sh), before the " [land turn]" a
+# land gate's label ends with (gate-slot.func.sh, SPL-9328). Both match exactly.
 spl_lane_rotate_slot_rows() {
   local f pid st a b c rest who
   for f in "$ROTATE_LANE_GATE_SLOT_DIR"/q-[0-9]* "$ROTATE_LANE_GATE_SLOT_DIR"/slot-*.who; do
@@ -623,7 +624,7 @@ spl_lane_rotate_slot_rows() {
     read -r pid st a b c rest < "$f" 2>/dev/null || true
     [[ "$pid" =~ ^[1-9][0-9]*$ ]] || continue
     if [[ "${f##*/}" == q-* ]]; then who="$a" rest="$b${c:+ $c}${rest:+ $rest}"; else who="$b"; fi
-    [[ "$who" == "-" ]] && who="${rest##* }"
+    [[ "$who" == "-" ]] && who="${rest% \[land turn\]}" who="${who##* }"
     [[ "$who" == "$1" ]] || continue
     [[ -n "$st" && "$(spl_rotate_start "$pid")" == "$st" ]] || continue
     echo "$f $pid $st $rest"

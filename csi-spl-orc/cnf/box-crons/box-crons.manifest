@@ -166,6 +166,9 @@ seat-wake-3a2fc7b5-csi229     | 55 18-20 22 12 * | src/bash/scripts/seat-wake-cr
 seat-wake-3a2fc7b5-csi230     | 53 15-17 24 12 * | src/bash/scripts/seat-wake-cron.sh | seat-wake/cron.log | | | home
 seat-wake-3a2fc7b5-csi226-228 | 15 12-14 26 12 * | src/bash/scripts/seat-wake-cron.sh | seat-wake/cron.log | | | home
 seat-wake-3a2fc7b5-csi225     | 37 6-8 27 12 *   | src/bash/scripts/seat-wake-cron.sh | seat-wake/cron.log | | | home
+# SPL-9397: the daily row of seat-wakes.list (seat c-856's gig check, 08/12/16/20 Helsinki). Every 10 min in box hours 5-20:
+# each slot's 60 min window holds a trigger at a box clock of UTC+0..+2, winter and summer; the script decides what is due.
+seat-wake-daily-4e841f17-gig  | */10 5-20 * * *  | src/bash/scripts/seat-wake-cron.sh | seat-wake/cron.log | | | home
 # SPL-8833 (owner HUM-10, csitea #laskut 76bdacd9, answer 4a9dbf8a): every Monday 05:00Z wake seat c-077 to run the weekly
 # cost check C1 (doc fc2f4260). Cron reads the box clock: the hours span 05:00Z at a box offset of UTC+0..+2 and the
 # script sends only in the UTC hour 05. Role finance: the box whose seat keeps the owner's books.

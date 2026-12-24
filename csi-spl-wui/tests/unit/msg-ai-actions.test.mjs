@@ -490,6 +490,8 @@ describe('Re-incarnate discussion (SPL-8900)', () => {
     assert.match(text, /^\*\*AI action: Re-incarnate discussion\*\* \(ai-action=reincarnate\): /)
     assert.match(text, /titled \*\*Ship the export 2026-12-21\*\*/)
     assert.match(text, /Create a NEW topic in #general/)
+    /* SPL-9433: the new topic names the old one as its origin, so it takes its priority */
+    assert.match(text, new RegExp(`^2\\. .*\`DESK_ORIGIN=${TASK}\` .*\`spool send --channel <channel> --origin ${TASK}\``, 'm'))
     assert.match(text, new RegExp(`/t/${TASK}`))
     assert.match(text, new RegExp(`spool issue move-open --as <you> --from ${TASK} --to <new topic id>`))
     assert.match(text, /Copy no secret .* and no line of a direct message/)

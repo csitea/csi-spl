@@ -72,6 +72,7 @@ Numbering: `do_spl_numbered_id_check` (`NUMBERED_ID_CMD=next NUMBERED_ID_KIND=sp
 - **Checked by code**:
   - A new test `csi-spl-iac/src/bash/tests/golden-templates.tst.sh` instantiates the `./run` template in a `mktemp -d` and runs `bash-cleancode`, `action-header-tags`, and `param-required` against it; and `csi-spl-wui/tests/unit/golden-templates.test.mjs` validates the WUI template against `cleancode` and `i18n-no-raw-text` rules so templates can never rot.
 - **Test**: `golden-templates.tst.sh` and `golden-templates.test.mjs` (both with red control: introduce a raw string or missing `@description` in a temp copy -> FAIL).
+- **Built** (SPL-9261): the four templates in `csi-spl-doc/doc/templates/`, `csi-spl-iac/src/bash/tests/golden-templates.tst.sh` and `csi-spl-wui/tests/unit/golden-templates.test.mjs`. Both tests fill the templates in with the commands in the template's own header, in a temp copy of the tree, and run the real gate files there (also `font-size` and `focus-tokens`); developer guide 2.4.5 points to the templates.
 - **Build lane**: `build-s208-p03-golden-path-templates` (`simple_coding`, 1 task: add templates + both self-validating tests).
 
 ### 1.4 Part 4: Prune global `CLAUDE.md` and the memory index

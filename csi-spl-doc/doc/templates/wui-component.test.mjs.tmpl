@@ -1,0 +1,68 @@
+// TEMPLATE: the test of wui-component.vue.tmpl; how to fill both in: its header.
+// __Name__.vue (cite the issue), compiled here from the shipped file:
+//   1. count 0 shows nothing; above 0 it shows the text with the count
+//   2. a click on the button emits dismiss, once
+//   3. every locale file holds its keys, the text with {n}
+//   4. RED CONTROL: the same component without its @click emits nothing
+//
+// Run: node tests/unit/__css__.test.mjs
+import { describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync, readdirSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parse, compileScript } from 'vue/compiler-sfc'
+import ts from 'typescript'
+
+const WUI = join(dirname(fileURLToPath(import.meta.url)), '../..')
+const SFC = readFileSync(join(WUI, 'src/components/__Name__.vue'), 'utf8')
+const LOCALES = join(WUI, 'i18n/locales')
+
+// the component of an SFC text; Nuxt's auto-imported useI18n is a stub that
+// prints the key and its values
+async function load(sfc) {
+  const { descriptor, errors } = parse(sfc)
+  assert.deepEqual(errors, [])
+  const { content } = compileScript(descriptor, { id: '__css__', inlineTemplate: true, isProd: true })
+  const { outputText } = ts.transpileModule(content, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } })
+  const js = 'const useI18n = () => ({ t: (k, v) => k + (v ? JSON.stringify(v) : "") });\n'
+    + outputText.replace(/from ['"]vue['"]/g, `from '${import.meta.resolve('vue')}'`)
+  return (await import('data:text/javascript,' + encodeURIComponent(js))).default
+}
+
+// one render: its text, its first button, and the events it emitted
+function render(component, props) {
+  const events = []
+  const root = component.setup(props, { emit: (...e) => events.push(e), expose() {} })({}, [])
+  const nodes = []
+  const walk = (n) => { nodes.push(n); if (Array.isArray(n.children)) n.children.forEach(walk) }
+  walk(root)
+  const text = nodes.map((n) => (typeof n.children === 'string' ? n.children : '')).join(' ').trim()
+  return { text, button: nodes.find((n) => n.type === 'button'), events }
+}
+
+const component = await load(SFC)
+
+describe('__Name__', () => {
+  it('shows nothing at 0, the text with the count above 0', () => {
+    assert.equal(render(component, { count: 0 }).button, undefined)
+    assert.equal(render(component, { count: 3 }).text, '__key__.text{"n":3} __key__.dismiss')
+  })
+  it('a click emits dismiss, once', () => {
+    const { button, events } = render(component, { count: 1 })
+    button.props.onClick()
+    assert.deepEqual(events, [['dismiss']])
+  })
+  it('every locale holds the keys', () => {
+    for (const f of readdirSync(LOCALES).filter((x) => x.endsWith('.json'))) {
+      const keys = JSON.parse(readFileSync(join(LOCALES, f), 'utf8')).__key__
+      assert.ok(keys?.dismiss, `${f}: __key__.dismiss`)
+      assert.match(keys?.text ?? '', /\{n\}/, `${f}: __key__.text`)
+    }
+  })
+  it('RED CONTROL: without its @click the button emits nothing', async () => {
+    const planted = SFC.replace(/ @click="[^"]*"/, '')
+    assert.notEqual(planted, SFC)
+    assert.equal(render(await load(planted), { count: 1 }).button.props.onClick, undefined)
+  })
+})

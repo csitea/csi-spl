@@ -67,6 +67,10 @@ command -v jq >/dev/null || { echo "FAIL: jq is required"; exit 1; }
 FUNC="${REVIEW_STANDING_FUNC:-$PROJ_ROOT/src/bash/run/spl-review-standing.func.sh}"
 RUN="$PROJ_ROOT/src/bash/run"
 export PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$T/spool" APP_PATH="$T/nocnf" ASKS_BOX=boxa
+# a valid author summary for do_spl_review_ready (spec 208 part 9, its own
+# cases: spl-author-summary-check.tst.sh); no part 10 classifier is read
+printf 'Author-Summary:\n2. Why: SPL-1 fixture\n3. Blast radius: docs-only\n5. Risk tier: low\n' >"$T/author-summary.md"
+export REVIEW_READY_SUMMARY="$T/author-summary.md" AUTHOR_SUMMARY_CLASSIFIER="$T/no-classifier"
 export REVIEW_STANDING_REPO="$T/repo" REVIEW_STANDING_CNF="$T/none.yaml" SPAWN_QUEUE_SEND="$T/send.sh" SEND_LOG="$T/sends.log"
 do_log() { echo "$*" >&2; }
 # shellcheck source=../features/spawn-agents/lib/spool-env.inc.sh

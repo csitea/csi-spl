@@ -4,8 +4,11 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"os"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -115,4 +118,49 @@ func TestSearchHasItsOwnLimit(t *testing.T) {
 	if a.code != http.StatusServiceUnavailable || errToken([]byte(a.body)) != "search_budget" || a.took < budget {
 		t.Errorf("a search past its budget: %d after %s %s; want 503 search_budget at %s", a.code, a.took, a.body, budget)
 	}
+}
+
+// TestSearchesLeaveSignInAConnection (Postgres, SPL-9387): on a pool of 3
+// with twice as many stuck searches, a fresh sign-in lands while every search
+// is still running or waiting, so it waited for none of them. Without the cap
+// it lands only once the first searches are cut at their budget. The waiting
+// searches answer 503 search_budget like the running ones.
+func TestSearchesLeaveSignInAConnection(t *testing.T) {
+	dsn := os.Getenv("SPOOL_TEST_PG_DSN")
+	if dsn == "" {
+		t.Skip("SPOOL_TEST_PG_DSN unset (run hub-pg.tst.sh)")
+	}
+	t.Setenv("SPOOL_TEST_PG_DSN", dsn+"&pool_max_conns=3")
+	r := newDoorRig(t, func(o *hub.Options) { o.ViewTimeout, o.SearchBudget = time.Second, 5*time.Second })
+	tenant, _ := r.e.tenant()
+	r.signIn(t, tenant)
+	r.together(tenant, slowSearch, 6)() // warm (see viewsHoldPool)
+	tx, release := lockMessages(t, dsn)
+	defer release()
+	var answered atomic.Int32
+	var wg sync.WaitGroup
+	for range 6 {
+		wg.Go(func() {
+			a := r.timedGet(tenant, slowSearch)
+			answered.Add(1)
+			if a.code != http.StatusServiceUnavailable || errToken([]byte(a.body)) != "search_budget" {
+				t.Errorf("a stuck search: %d after %s %s; want 503 search_budget", a.code, a.took, a.body)
+			}
+		})
+	}
+	waitLockWaiters(t, tx, 2)
+	jar, _ := cookiejar.New(nil)
+	fresh := &http.Client{Jar: jar, Transport: r.browser.Transport}
+	start := time.Now()
+	resp, err := fresh.Get("http://" + loginHost + "/api/v1/auth/google/start?redirect=/t&tenant=" + tenant)
+	n, took := answered.Load(), time.Since(start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	t.Logf("sign-in took %s, %d searches answered before it", took.Round(time.Millisecond), n)
+	if n != 0 || strings.Contains(resp.Request.URL.String(), "auth_error") {
+		t.Errorf("the sign-in waited for a search: %d answered first, %s, landed on %s", n, took, resp.Request.URL)
+	}
+	wg.Wait()
 }

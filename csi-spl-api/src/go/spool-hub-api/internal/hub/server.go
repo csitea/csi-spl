@@ -412,8 +412,9 @@ type Server struct {
 	redeemLim    *edge.Window // join_tokens.go, per-address redeems
 	calWebLim    *edge.Window // calendar_web.go, per-address signed-out reads
 
-	searchRate *edge.Window // search.go, per (tenant, reader)
-	fileUsage  *fileUsage   // fileusage.go, per-tenant stored file bytes
+	searchRate   *edge.Window  // search.go, per (tenant, reader)
+	searchPlaces chan struct{} // search_place.go, the searches running now
+	fileUsage    *fileUsage    // fileusage.go, per-tenant stored file bytes
 
 	backfilling sync.Map // backfill.go: [4]string seat -> in flight
 
@@ -496,7 +497,7 @@ func New(o Options) (*Server, error) {
 		o: o, suffix: strings.ToLower(strings.TrimPrefix(o.TenantHostPattern, "{tenant}")),
 		boxes: map[[2]string]*session{}, left: map[[2]string]time.Time{}, sessions: map[*session]struct{}{},
 		tokens: map[string]uploadToken{}, wui: map[*wuiConn]struct{}{}, online: map[[2]string]int{},
-		edge: edge.NewGuard(o.Edge, o.Log, o.Now), searchRate: edge.NewWindow(time.Minute, o.Now),
+		edge: edge.NewGuard(o.Edge, o.Log, o.Now), searchRate: edge.NewWindow(time.Minute, o.Now), searchPlaces: newSearchPlaces(o.Store),
 		fileUsage: newFileUsage(o.FileUsageTTL), heads: newHeadShadow(o.TopicHeads, o.TopicHeadsSample),
 	}
 	s.routedAt.Store(o.Now().UnixNano()) // ws_unrouted.go: the watch counts from the start

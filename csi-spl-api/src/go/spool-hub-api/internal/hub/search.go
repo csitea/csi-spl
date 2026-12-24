@@ -159,6 +159,11 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, t store.Te
 		writeErr(w, http.StatusBadRequest, "bad_cursor", "cursor is not from this API for this q and sort")
 		return
 	}
+	ctx, done, ok := s.searchPlace(w, r)
+	if !ok {
+		return
+	}
+	defer done()
 	// spec 154 2.3, 2.9; a failed act-as clone check is 503, never a silent
 	// missing contact section (SPL-5694).
 	types, person, err := s.searchContactTypes(r, t.ID, reader, types)
@@ -167,8 +172,6 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, t store.Te
 		return
 	}
 	limit := searchLimit(r, len(types))
-	ctx, cancel := context.WithTimeout(r.Context(), s.o.SearchBudget+time.Second)
-	defer cancel()
 	ctx = context.WithValue(withSearchBoxes(ctx), searchContactsKey{}, person)
 	mine, err := s.readerChannels(ctx, t.ID, reader) // rdb 0028, the read door
 	if err != nil {

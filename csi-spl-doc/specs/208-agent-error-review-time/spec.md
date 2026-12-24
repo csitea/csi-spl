@@ -165,6 +165,11 @@ Numbering: `do_spl_numbered_id_check` (`NUMBERED_ID_CMD=next NUMBERED_ID_KIND=sp
   - `git -C "$tree" diff --numstat "$base...HEAD"` filtered by the exclusion globs; sum `added + deleted` (binary `-` lines skipped or counted as 0); compare against `diff_cap_lines` (`200`).
 - **Test**: `csi-spl-iac/src/bash/tests/check-pre-push-diff-cap.tst.sh` (red control: 210-line `.sh`/`.go` diff without waiver -> FAIL; 260-line `csi-spl-doc/specs/` or `i18n/locales/*.json` diff -> PASS; 180-line code diff -> PASS).
 - **Build lane**: `build-s208-p08-diff-cap-push-gate` (`simple_coding`, 1 task: cnf key + `check-pre-push-diff-cap` check + test).
+- **Built** (SPL-9256, lane c-363): the part `diff-cap`, `csi-spl-iac/src/bash/run/check-pre-push-diff-cap.func.sh`, right after `arch` on every tier; alone: `cd csi-spl-iac && ./run -a do_check_pre_push_diff_cap`.
+  - The limit is read from the push base's cnf, so a push cannot raise its own; the push that adds the key is not held by it.
+  - A push over the limit passes when every commit is a clean revert or is already on an `origin/review/*` branch as the same patch (a rebase, a lander, a train). The part does not read the review's verdict: that is the GO's job.
+  - The waiver message must be on the prd hub, from an owner (`HUM-<n>`), and say "diff cap" and an issue key of the push. A hub that cannot be read refuses.
+  - Measured again on `fd0c2c8aa` (2026-12-24, last 200 non-merge commits, same exclusions, per commit): median 92, p90 587, p95 952, max 5218, over 200: 66 / 200 (33.0%).
 
 ### 3.2 Part 9: Fixed 5-line author summary incl. blast radius, checked before the R7 seat
 

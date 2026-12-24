@@ -34,6 +34,9 @@
 #    11. the author exited (do_spl_review_go's send rc 8 or 14, SPL-9069):
 #        the brief says the GO was not delivered and carries it; control: a
 #        delivered GO keeps the "sent GO" line
+#    12. the RELEASE (SPL-9461): the LAND FREEZE line is the first text under
+#        the brief's title; one step sends PREPARED and WAITs, and the only
+#        push to master is in a later step that starts on the RELEASE
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -271,6 +274,18 @@ reset
 run "$S6" review/c-222-dry; rc=$?
 grep -qF "and sent \`GO $S6\` to c-222, who has exited." "$BF" && ! grep -q 'THIS brief carries the GO' "$BF" &&
   pass "11. control: a delivered GO keeps the 'sent GO' line" || fail "11. control brief=$(grep '^- R7:' "$BF" 2>/dev/null)"
+
+# --- 12. the lander waits for the holder's RELEASE (SPL-9461) --------------------
+FREEZE='LAND FREEZE (dispatch holder): prepare and test only. NO push to master before a RELEASE message from the current dispatch lease holder: changes land one at a time, in the holder'"'"'s order. This brief and the GO are NOT a RELEASE.'
+if [[ "$(sed -n 1p "$BF")" == '# Lane brief: LAND SPL-77 '* && "$(awk 'NR > 1 && NF {print; exit}' "$BF")" == "$FREEZE" ]]; then
+  pass "12. the LAND FREEZE line is the first text under the brief's title"
+else fail "12. under the title: $(awk 'NR > 1 && NF {print; exit}' "$BF")"; fi
+PREP=$(grep -nE '^[0-9]+\. .*`PREPARED SPL-77 <new head>.*WAIT' "$BF" | cut -d: -f1)
+PUSH=$(grep -n 'PUSH_BRANCH=master' "$BF" | cut -d: -f1)
+if [[ "$PREP" =~ ^[0-9]+$ && "$PUSH" =~ ^[0-9]+$ ]] && (( PREP < PUSH )) &&
+  grep -qE '^[0-9]+\. Only on the RELEASE message.*FETCH.*rebase again.*patch-id.*PUSH_BRANCH=master' "$BF"; then
+  pass "12. PREPARED and WAIT come first; the one push to master is in the step that starts on the RELEASE"
+else fail "12. prepared line=[$PREP] push line=[$PUSH]: $(sed -n "${PUSH:-1}p" "$BF" | cut -c1-120)"; fi
 
 echo "spl-review-go-lander: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

@@ -162,12 +162,15 @@ _spl_lander_queue() {
 # or `git cherry`: a commit of base..sha whose patch-id master already has),
 # never the issue key: an issue with earlier commits on master is no
 # duplicate (SPL-8899, c-003 msg 079ee973).
+# The LAND FREEZE line and steps 5 and 6: the lander prepares, sends PREPARED
+# and pushes master only on the holder's RELEASE (SPL-9461).
 _spl_lander_brief() {
   local ab="$1" issue="$2" task="$3" sha="$8" branch="$9" base="${10}" k="${11}" pid="${12}" slug="${13}" holder="${14}" disc="${15}"
   local f v n="${issue#SPL-}" lt="${3}-land" files abn="$1"
   [[ "$ab" == "${VN_FILE:-}" ]] && abn="the review-verified note of review msg $7 (author on another box)"
   files="$(git -C "$(_spl_review_go_repo)" diff --name-only "$base" "$sha" 2>/dev/null | sed -n 1,20p | paste -sd' ')"
   printf '# Lane brief: LAND %s (auto lander, SPL-8655), R7 PASS by %s, GO given; author %s%s exited\n\n' "$issue" "$6" "$4" "${5:+@$5}"
+  printf "LAND FREEZE (dispatch holder): prepare and test only. NO push to master before a RELEASE message from the current dispatch lease holder: changes land one at a time, in the holder's order. This brief and the GO are NOT a RELEASE.\n\n"
   printf 'Issue: %s\nIssue-Role: shared\n' "$issue"
   for f in Epic Spec Class; do
     v="$(sed -nE "s/^$f:[[:space:]]*(.*)\$/\\1/p" "$ab" | sed -n 1p)"
@@ -196,7 +199,8 @@ _spl_lander_brief() {
   printf '2. Make `review/<your-id>-spl%s-land` from that head and rebase it onto origin/master with the seed identity. A conflict: `git rebase --abort`, STOP, send the holder `BLOCKED BY rebase conflict with <sha> IN %s, BECAUSE <files>`.\n' "$n" "$lt"
   printf '3. Rebase delta: `git diff $(git merge-base origin/master HEAD) HEAD | git patch-id --stable` must give %s, and `git range-diff %s..%s origin/master..HEAD` shows no change. Anything else: push your branch, send the holder the range-diff and WAIT.\n' "$pid" "${base:0:10}" "${sha:0:10}"
   printf '4. Before landing, on your head: `cd csi-spl-iac && ./run -a do_check_dist_hygiene`, `cd csi-spl-iac && ./run -a do_check_pre_push_lint`, and the tests the author brief names.\n'
-  printf '5. Land: `cd csi-spl-orc && env AGENT_ID=<you> PUSH_BRANCH=master ./run -a do_spl_push_master`, poll PUSH_CMD=status; landed only when FETCH --landed exits 0. Then `SHA=<sha> ./run -a do_ci_wait_sha`, and send LANDED (landed sha, patch-id equal yes/no, CI result per job, release-note links per seed (7)).\n\n'
+  printf '5. Send the holder one line `PREPARED %s <new head>, base <origin/master sha>, patch-id equal yes/no, tests <result>` and WAIT for the RELEASE.\n' "$issue"
+  printf '6. Only on the RELEASE message from the lease holder: FETCH, rebase again if master moved, re-check the patch-id (step 3), then land: `cd csi-spl-orc && env AGENT_ID=<you> PUSH_BRANCH=master ./run -a do_spl_push_master`, poll PUSH_CMD=status; landed only when FETCH --landed exits 0. Then `SHA=<sha> ./run -a do_ci_wait_sha`, and send LANDED (landed sha, patch-id equal yes/no, CI result per job, release-note links per seed (7)).\n\n'
   printf '## Do NOT\n'
   printf 'Change any patch beyond a mechanical rebase; force-push; touch spl-land-queue files, a live push worker run or any other review ref; post in any topic; edit any Qto doc; change any box config or the live spawn queue.\n\n'
   printf 'Source-Msg: %s\n' "$7"

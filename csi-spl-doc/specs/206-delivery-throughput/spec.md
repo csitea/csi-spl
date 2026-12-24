@@ -1766,6 +1766,15 @@ dispatcher wrote a `*-land.md` brief and queued it by hand.
   <slug> <ask>` row goes into `automation.log`, with one note to the holder.
   The placer then applies PRIO-01 first and alone, cordon, STOP, `After:`
   and its bands as for any row. This path never sets or skips them.
+- **The lander waits for a RELEASE (SPL-9461).** Right under its title the
+  brief says LAND FREEZE: no push to master before a RELEASE message from the
+  current dispatch lease holder; the brief and the GO are not a RELEASE. The
+  lander rebases and tests, sends the holder one `PREPARED` line (new head,
+  base, patch-id equal yes/no, tests) and waits. On the RELEASE it fetches,
+  rebases again if master moved, re-checks the patch-id and lands. Before,
+  the brief went straight to the push (2026-12-24, n = 1: a lander started a
+  master push out of turn, stopped before the git push). The brief says it;
+  no code blocks the push.
 - **The lander's discussion (SPL-8939).** The brief's `Discussion:` line
   and the ask's `ASK_DISCUSSION` are the first of: the author brief's
   `Discussion:`, the reviewer brief's `Discussion:` or `Ask-Topic:`, the

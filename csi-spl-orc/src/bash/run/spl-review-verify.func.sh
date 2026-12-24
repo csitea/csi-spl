@@ -28,8 +28,10 @@
 # @description task review-verify, sent ONLY as this box's role seat 1
 # @description (spl_role_seat 1): first line `review-verified: <msg_id> <sha>
 # @description line=ok|rc<n> author-brief=<sha256|none> [author=<id>@<box>]
-# @description [branch=<branch>] [task=<task>]`, then the brief's
-# @description text, so review-go can check the hash and run its owner-go
+# @description [branch=<branch>] [task=<task>]`, second line
+# @description `review-line-sha256: <sha256 of the review line>` (review-go
+# @description takes the note for every copy of the verdict with that same
+# @description line, SPL-9193), then the brief's text, so review-go can check the hash and run its owner-go
 # @description check [4] on it. Review-go accepts the note (spec 206 row R06)
 # @description only from <role seat 1 of B>@B, B the box the line names.
 # @description A sent note is logged `VERIFIED <ts> <msg_id> <sha> line=..
@@ -84,7 +86,7 @@ do_spl_review_verify() {
     [[ -n "$mid" ]] || continue
     grep -qE "^(VERIFIED|SKIP) [^ ]+ $mid " "$log" 2>/dev/null && continue
     _spl_review_verify_dup "$mid" "$hold" "$key" "$log" "$dry" && continue
-    rc=0; RV_KEY="$key" RV_COPY="$hold" _spl_review_verify_one "$mid" "$task" "$from" "$line" "$log" "$dry" "$gen" || rc=$?
+    rc=0; RV_KEY="$key" RV_COPY="$hold" RV_LINE="$line" _spl_review_verify_one "$mid" "$task" "$from" "$line" "$log" "$dry" "$gen" || rc=$?
     (( rc == 0 )) && n=$((n + 1))
     if (( rc == 0 )); then RV_DONE[$key]="$hold $mid"; elif (( rc != 1 )); then RV_DONE[$key]=fail; fi
   done <<<"$rows"
@@ -107,8 +109,9 @@ _spl_review_verify_holder() {
 # of a verdict sends no note (SPL-8831: a reviewer copies its verdict to the
 # holder, the author and c-001, one msg_id each). <key> is
 # <reviewer>@<box>:<sha>:<verdict>; <hold> is holder when the copy's `to` is
-# the lease holder, else other. A copy to the holder is never a dup:
-# review-go matches the msg_id it received, a resend to it included. Any
+# the lease holder, else other. A copy to the holder is never a dup, a resend
+# to it included: its line may differ, and review-go takes another copy's note
+# only for the same review line (review-line-sha256:, SPL-9193). Any
 # other copy is a dup once a note for its key was sent, read from this run
 # (RV_DONE) and the log's `key=` / `copy=` fields (the holder's copy first);
 # a dup is logged `VERIFIED <ts> <msg> <sha> dup-of=<msg> key=<key>`, no
@@ -268,7 +271,7 @@ _spl_review_verify_abrief() {
 
 # _spl_review_verify_send <msg> <sha> <line state> <hash> <brief|""> <log>
 # <dry> [author=<id>@<box>] [branch] [task]: the review-verified note to the
-# lease holder, from this box's role seat 1 only; the VERIFIED record after a
+# lease holder (its second line the sha256 of the caller's RV_LINE), from this box's role seat 1 only; the VERIFIED record after a
 # send that delivered (exit 0, or 5 / 6 / 7: delivered, the pane not rung, as
 # review-go counts them).
 _spl_review_verify_send() {
@@ -277,6 +280,8 @@ _spl_review_verify_send() {
   seat="$(spl_role_seat 1)" || { do_log "WARN msg $1: no role seat 1 on this box: no note"; return 9; }
   head="review-verified: $1 $2 line=$3 author-brief=$4${author:+ author=$author}${branch:+ branch=$branch}${task:+ task=$task}"
   body="$head"
+  # a line of its own: a review-go without SPL-9193 refuses an unknown field in the first line
+  [[ -n "${RV_LINE:-}" ]] && body+=$'\n'"review-line-sha256: $(printf '%s' "$RV_LINE" | sha256sum | cut -d' ' -f1)"
   [[ -n "$5" ]] && body+=$'\n\n'"--- author brief (sha256 $4) ---"$'\n'"$(cat "$5")"
   if [[ "$7" == 1 ]]; then
     echo "PLAN NOTE to $LH from $seat: $head"

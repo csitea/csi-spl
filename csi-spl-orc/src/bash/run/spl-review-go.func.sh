@@ -147,11 +147,13 @@
 # @description B, [6] when the line's reviewer box is B. The verifier of B
 # @description (do_spl_review_verify) sends the holder `review-verified:
 # @description <msg_id> <sha> line=ok|rc<n> author-brief=<sha256|none>
-# @description [author=<id>@<box>] [branch=<b>] [task=<task>]`, then the author brief's
+# @description [author=<id>@<box>] [branch=<b>] [task=<task>]`, a
+# @description `review-line-sha256: <sha256>` line, then the author brief's
 # @description text. It is read only when its spool from is role seat 1 of
 # @description B (`[acgmq]-001@B`; another agent of B, or a sender of another
-# @description box naming B in its text, is ignored), for the same msg_id and
-# @description sha: [3] takes its author= and branch= (none: rc 3), [7] its
+# @description box naming B in its text, is ignored), for the same msg_id (or
+# @description another copy of the verdict with the same review line, by that
+# @description sha256, SPL-9193) and sha: [3] takes its author= and branch= (none: rc 3), [7] its
 # @description brief text when its sha256 is author-brief= (else rc 7), and
 # @description [4] and [12] then read that text; [6] takes line=ok (line=rc<n>:
 # @description rc 8). No such note yet: the message waits, nothing logged, and
@@ -1732,7 +1734,7 @@ _spl_review_go_xbox() {
   local rc="$1" b="$2" why="$3" age wait="${REVIEW_GO_VERIFY_WAIT:-20}"
   shift 3
   if [[ "${REVIEW_GO_REMOTE_VERIFY:-1}" == 0 || -z "$b" || "$b" == "$here" ]]; then _spl_review_go_hold "$@" "$rc" "$why"; return "$rc"; fi
-  if ! _spl_review_go_vnote "$1" "$mid" "$sha" "$b" "$3"; then
+  if ! _spl_review_go_vnote "$1" "$mid" "$sha" "$b" "$3" "$4"; then
     age="$(_spl_review_go_age "$mts")"
     if (( age < wait )); then
       [[ "$6" == 1 ]] && echo "PLAN VERIFY-WAIT msg $mid (rc $rc): no review-verified note from role seat 1 of $b yet (${age} of ${wait} min)"
@@ -1760,7 +1762,7 @@ _spl_review_go_age() {
   echo $(( (now - t) / 60 ))
 }
 
-# _spl_review_go_vnote <holder> <msg> <sha> <box B> <task>: the newest
+# _spl_review_go_vnote <holder> <msg> <sha> <box B> <task> [line]: the newest
 # `review-verified: <msg> <sha> line=ok|rc<n> author-brief=<sha256|none>
 # [author=<id>@<box>] [branch=<branch>] [task=<task>]` note (result or note
 # kind) in the inbox / archive of any dispatch seat (_spl_review_go_vseats:
@@ -1771,7 +1773,13 @@ _spl_review_go_age() {
 # message's own task: its task= field (or, without one, its spool task_id)
 # matches the review task across spool-fleet-relay.sh's uuid5("spool-task:" +
 # name) mapping on either side (or, without task=, literal review-verify or
-# its relayed uuid5 c0214d07-fc22-5ff7-bf61-571ddd64586a). Sets VN_FROM,
+# its relayed uuid5 c0214d07-fc22-5ff7-bf61-571ddd64586a). A note that names
+# another msg counts too when its second line, `review-line-sha256: <sha256>`,
+# is the hash of this message's own review line [line] (SPL-9193: a reviewer
+# sends one verdict to several seats, one msg_id each, and the verifier notes
+# one copy): the same bytes, so the same reviewer, sha, verdict, ran: and log:,
+# and the note's line= result stands as it is. A copy whose line differs is
+# not covered; a note for this very msg goes before any copy's. Sets VN_FROM,
 # VN_LINE, VN_HASH, VN_AUTHOR, VN_BRANCH and VN_BRIEF: ok (the text after the
 # note's `--- author brief (sha256 ...) ---` line hashes to author-brief=, with
 # up to 3 newlines that the sender's $(cat) cut: written to VN_FILE), none, or
@@ -1781,10 +1789,11 @@ _spl_review_go_vnote() {
   VN_FROM="" VN_LINE="" VN_HASH="" VN_AUTHOR="" VN_BRANCH="" VN_BRIEF=""
   kinds="$( { [[ -n "${SPOOL_NOTE_KINDS:-}" ]] && declare -F spool_kind_in >/dev/null; } ||
     source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh" >/dev/null 2>&1; echo "${SPOOL_NOTE_KINDS:-note}")"
-  out="$(python3 - "$SPOOL_ROOT" "$2" "$3" "$4" "${VN_FILE:-/dev/null}" "${REVIEW_GO_MAX_AGE:-60}" "${REVIEW_GO_NOW:-}" "result|$kinds" "${5:-}" "$(_spl_review_go_vseats "$1")" <<'EOF_PY'
+  out="$(python3 - "$SPOOL_ROOT" "$2" "$3" "$4" "${VN_FILE:-/dev/null}" "${REVIEW_GO_MAX_AGE:-60}" "${REVIEW_GO_NOW:-}" "result|$kinds" "${5:-}" "$(_spl_review_go_vseats "$1")" "${6:-}" <<'EOF_PY'
 import datetime as dt, hashlib, json, os, re, sys, uuid
 root, mid, sha, box, outf, mins, now = sys.argv[1:8]
 kinds, task, seats = set(sys.argv[8].split("|")), sys.argv[9], sys.argv[10].split()
+same_line = "review-line-sha256: " + hashlib.sha256(os.fsencode(sys.argv[11])).hexdigest() if sys.argv[11] else None
 UUID_RE = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", re.I)
 def relay_uuid(t):
     return t.lower() if UUID_RE.fullmatch(t) else str(uuid.uuid5(uuid.NAMESPACE_URL, "spool-task:" + t))
@@ -1815,8 +1824,11 @@ for sub in [os.path.join(seat, x) for seat in seats for x in ("inbox", "archive"
         mt = str(m.get("task_id", ""))
         if not h or not task or (relay_uuid(ft) != task_u if ft is not None else mt not in ("review-verify", rv_uuid) and relay_uuid(mt) != task_u):
             continue
-        if h.group(1) == mid and h.group(2) == sha and (best is None or str(m.get("ts", "")) > best[0]):
-            best = (str(m.get("ts", "")), str(m.get("from")), h, body)
+        own = h.group(1) == mid
+        copy = same_line is not None and body.split("\n", 2)[1:2] == [same_line]
+        rank = (own, str(m.get("ts", "")))
+        if (own or copy) and h.group(2) == sha and (best is None or rank > best[0]):
+            best = (rank, str(m.get("from")), h, body)
 if best is None:
     sys.exit(1)
 _, frm, h, body = best

@@ -81,7 +81,7 @@ func (s *Postgres) ApplyEdit(ctx context.Context, tenant, msgID string, e Edit) 
 	// connection of its own, and taking one while this one is held hangs a
 	// small pool (pgx's default is max(4, NumCPU)).
 	hours := hoursPostMember(e.EditedBy) && s.hasHoursMinutes(ctx)
-	err := s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
+	err := s.inTenantRetry(ctx, tenant, func(tx pgx.Tx) error {
 		var err error
 		rev, err = applyEditTx(ctx, tx, tenant, msgID, e)
 		if err != nil || !hours {
@@ -142,7 +142,10 @@ func applyEditTx(ctx context.Context, tx pgx.Tx, tenant, msgID string, e Edit) (
 	if err != nil {
 		return 0, err
 	}
-	return rev, editMirrorsTx(ctx, tx, tenant, msgID, e) // spec 067 edge 3: the channel copy follows
+	if err := editMirrorsTx(ctx, tx, tenant, msgID, e); err != nil { // spec 067 edge 3: the channel copy follows
+		return 0, err
+	}
+	return rev, syncIssueTagsTx(ctx, tx, tenant, msgID, e.Body, e.EditedBy, e.EditedAt) // spec 212 M2
 }
 
 func (s *Postgres) MessageRevisions(ctx context.Context, tenant, msgID string) ([]MessageRevision, error) {

@@ -481,9 +481,11 @@ func (s *Postgres) DeleteIssue(ctx context.Context, tenant string, number int, b
 		if kids {
 			return ErrIssueHasChildren
 		}
-		_, err = tx.Exec(ctx, `UPDATE issues SET deleted_at = $3, deleted_by = $4 WHERE tenant_id = $1 AND number = $2`,
-			tenant, number, now, by)
-		return err
+		if _, err = tx.Exec(ctx, `UPDATE issues SET deleted_at = $3, deleted_by = $4 WHERE tenant_id = $1 AND number = $2`,
+			tenant, number, now, by); err != nil {
+			return err
+		}
+		return dropIssueTagsTx(ctx, tx, tenant, []int{number}) // spec 212 M2
 	})
 	return out, pgIssueErr(err)
 }
@@ -506,6 +508,9 @@ type cascadeOp struct {
 	// epicTree: a level-1 target takes its subtree whatever cascade says
 	// (SPL-1643: unarchiving an epic brings its issues back).
 	epicTree bool
+	// dropTags: a delete, so the subtree's automatic message tags go with it
+	// (spec 212 M2).
+	dropTags bool
 }
 
 // cascadeStamp walks the subtree rooted at op.number (parent_number, at most
@@ -543,8 +548,10 @@ func (s *Postgres) cascadeStamp(ctx context.Context, op cascadeOp, out *Issue) (
 			_, err := tx.Exec(ctx, `UPDATE issues SET `+op.set+` WHERE tenant_id = $1 AND number = $2`, op.tenant, op.number, op.now, op.by)
 			return err
 		}
-		kids, err = txStampTree(ctx, tx, op)
-		return err
+		if kids, err = txStampTree(ctx, tx, op); err != nil || !op.dropTags {
+			return err
+		}
+		return dropIssueTagsTx(ctx, tx, op.tenant, append([]int{op.number}, kids...)) // spec 212 M2
 	})
 	if err != nil {
 		return nil, pgIssueErr(err)
@@ -597,7 +604,7 @@ func (s *Postgres) DeleteIssueCascade(ctx context.Context, tenant string, number
 	var out Issue
 	kids, err := s.cascadeStamp(ctx, cascadeOp{
 		tenant: tenant, number: number, by: by, now: now.UTC().Truncate(time.Microsecond),
-		live: "deleted_at IS NULL AND archived_at IS NULL", set: "deleted_at = $3, deleted_by = $4", cascade: true,
+		live: "deleted_at IS NULL AND archived_at IS NULL", set: "deleted_at = $3, deleted_by = $4", cascade: true, dropTags: true,
 	}, &out)
 	return out, kids, err
 }

@@ -36,7 +36,7 @@ func (s *Postgres) InsertMirrored(ctx context.Context, dm Message, dmSent time.T
 	// The DM is the post; its copy writes no minute. Built before the
 	// transaction: the hours probe must not wait on the pool inside it.
 	dmSQL, dmArgs := s.insertMessageStmt(ctx, dm, dmSent)
-	err := s.inTenant(ctx, dm.TenantID, func(tx pgx.Tx) error {
+	err := s.inTenantRetry(ctx, dm.TenantID, func(tx pgx.Tx) error {
 		var inserted bool
 		var old []byte
 		var notified int64
@@ -53,6 +53,14 @@ func (s *Postgres) InsertMirrored(ctx context.Context, dm Message, dmSent time.T
 		}
 		if !inserted {
 			return fmt.Errorf("mirror %s of %s: %w", cp.MsgID, dm.MsgID, ErrConflict)
+		}
+		for _, m := range []Message{dm, cp} { // spec 212 4.3: each is tagged on its own write
+			if !issueKeyHint.MatchString(m.Body) {
+				continue
+			}
+			if err := syncIssueTagsTx(ctx, tx, m.TenantID, m.MsgID, m.Body, m.FromID, m.ReceivedAt); err != nil {
+				return err
+			}
 		}
 		return nil
 	})

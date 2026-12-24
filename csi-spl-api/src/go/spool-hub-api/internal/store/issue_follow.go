@@ -111,13 +111,22 @@ func followArchiveTx(ctx context.Context, tx pgx.Tx, tenant string, tasks []stri
 		tenant, followTasks(tasks), IssueFollowOpen, IssueFollowArchive, followAt(at), by)
 }
 
-// followDeleteTx soft-deletes the open issues of tasks (delete).
+// followDeleteTx soft-deletes the open issues of tasks (delete), and their
+// automatic message tags with them (spec 212 M2).
 func followDeleteTx(ctx context.Context, tx pgx.Tx, tenant string, tasks []string, by string, at time.Time) ([]IssueFollow, error) {
-	return followQuery(ctx, tx, IssueFollowDelete, `WITH hit AS (`+issueFollowHit+`), rec AS (`+issueFollowRecord+`)
+	out, err := followQuery(ctx, tx, IssueFollowDelete, `WITH hit AS (`+issueFollowHit+`), rec AS (`+issueFollowRecord+`)
 		UPDATE issues i SET deleted_at = $5, deleted_by = left($6, 64)
 		FROM hit WHERE i.tenant_id = $1 AND i.number = hit.number
 		RETURNING i.number, hit.task, hit.status, ''`,
 		tenant, followTasks(tasks), IssueFollowOpen, IssueFollowDelete, followAt(at), by)
+	if err != nil {
+		return nil, err
+	}
+	nums := make([]int, 0, len(out))
+	for _, f := range out {
+		nums = append(nums, f.Number)
+	}
+	return out, dropIssueTagsTx(ctx, tx, tenant, nums)
 }
 
 // followUnarchiveTx reopens what the archive of tasks closed: back to the
@@ -267,6 +276,7 @@ func (s *Memory) followLocked(tenant string, tasks []string, op, by string, at t
 			}
 			s.iss.gone[tenant][n] = i
 			delete(s.iss.rows[tenant], n)
+			s.dropIssueTagsLocked(tenant, []int{n}) // spec 212 M2
 		} else {
 			stamp := at
 			i.Status, i.CanceledAt, i.UpdatedAt, i.UpdatedBy = IssueDiss, &stamp, at, by

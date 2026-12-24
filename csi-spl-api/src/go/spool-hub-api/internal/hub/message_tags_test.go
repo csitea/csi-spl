@@ -342,3 +342,45 @@ func TestMessageTagsHidden(t *testing.T) {
 		t.Errorf("visitor POST: %d %v, want 403 demo_read_only", code, out)
 	}
 }
+
+// TestMessageTagsAutoIssue (spec 212 M2, SPL-8921): a message sent through
+// the hub, by a person (its DM and the DM's channel copy, spec 067) and by an
+// agent, carries the live issue it names as an auto_issue tag on GET
+// /v1/messages/{msg_id}/tags; an edit reconciles it; a member who cannot read
+// the private channel gets 404, no tag.
+// RED CONTROL: Postgres.InsertMirrored without syncIssueTagsTx: the person's
+// DM and its copy read [].
+func TestMessageTagsAutoIssue(t *testing.T) {
+	r := newDMRefRig(t)
+	task, now := uuidV4(), time.Now().UTC()
+	is, err := r.e.st.(store.Issues).CreateIssue(context.Background(), store.Issue{TenantID: r.tid, Title: "i",
+		TaskID: task, Discussions: []string{task}, CreatedBy: "HUM-1"}, now)
+	if err != nil || is.Number != 1 {
+		t.Fatalf("issue %d: %v", is.Number, err)
+	}
+	read := func(what, id, as string, code int, want ...any) {
+		t.Helper()
+		got, out := call(t, r.e, r.tid, http.MethodGet, msgTagsPath(id), as, nil)
+		if want == nil {
+			want = []any{}
+		}
+		if got != code || (code == http.StatusOK && !reflect.DeepEqual(out["tags"], want)) {
+			t.Errorf("%s as %s: %d %v, want %d %v", what, as, got, out, code, want)
+		}
+	}
+	auto := map[string]any{"slug": "spl-1", "source": "auto_issue"}
+	dm := r.dm(r.w1, uuidV4(), uuidV4(), r.topic, "see SPL-1, not SPL-99")
+	cp, ok := r.copies()[dm]
+	if !ok {
+		t.Fatal("the DM has no channel copy")
+	}
+	read("dm", dm, "HUM-1", http.StatusOK, auto)
+	read("copy", cp.MsgID, "HUM-1", http.StatusOK, auto)
+	read("copy", cp.MsgID, "HUM-2", http.StatusNotFound)
+	read("agent", r.agentDM(uuidV4(), "", "done with SPL-1"), "HUM-1", http.StatusOK, auto)
+	if code, out := patchEdit(t, r.e, r.tid, dm, "HUM-1", map[string]string{"body": "none now"}); code != http.StatusOK {
+		t.Fatalf("edit: %d %v", code, out)
+	}
+	read("dm edited", dm, "HUM-1", http.StatusOK)
+	read("copy edited", cp.MsgID, "HUM-1", http.StatusOK)
+}

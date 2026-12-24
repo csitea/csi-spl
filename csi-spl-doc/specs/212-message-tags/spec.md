@@ -124,6 +124,25 @@ Note the `[1-9][0-9]{0,8}` rule: leading-zero numbers like `SPL-012` do not matc
 | Code fence / URL | ```` ```\nSPL-12\n``` https://x/SPL-12 ```` | `[]` |
 | Standalone inline code | `` `SPL-12` `` vs `` `fix SPL-12 now` `` | `["spl-12"]` vs `[]` |
 
+### 4.3 As built (row M2, SPL-8921)
+
+**What is tagged, and when**
+
+- The extractor is `issueKeysIn` (`csi-spl-api/src/go/spool-hub-api/internal/store/message_issue_tags.go`), the table above as `TestIssueKeysInBoundaryTable`. Go's regexp has no look-around, so the 4.2 boundaries are checked on the bytes next to each match (`issueKeyBounded`); the protected ranges are the WUI linker's `PROTECT_RE`, plus an unclosed fence to the end of the body.
+- Write: `InsertMessage` / `InsertMessageSent` reconcile in the insert's own transaction, but only for a body that has a letter or digit, a dash and a digit from 1 to 9; every other body keeps the one-batch round trip and takes no new lock. Edit: `applyEditTx` (so `ApplyEdit` and a merge) reconciles in its transaction, always, so a key that left the body loses its `auto_issue` or `auto_issue_backfill` link. Manual links stay, a manual link of a wanted key included.
+- A channel copy (`mirror_of`) is a message of its own: it is tagged on its own write (`InsertMirrored`), and the edit that follows to it reconciles it too.
+- Soft delete: `DeleteIssue`, `DeleteIssueCascade` and the topic and channel deletes' follow (`followDeleteTx`) drop the issues' automatic links in their transaction and prune the tags nothing links. An undeleted issue gets its tags back only on the message's next edit or by the `M2b` back-fill.
+
+**No tag of a deleted issue stays, whichever commits first** (Postgres). The write or edit reads the live issues `FOR SHARE` and holds them to its commit. A delete is an `UPDATE` of `deleted_at`, which waits for `FOR SHARE` (not for `FOR KEY SHARE`), and drops the links after that stamp, so it sees every write it waited for. A write that comes second waits for the delete and reads the issue as deleted.
+
+**Deadlocks: one mechanism, a bounded retry** (`deadlock_retry.go`). A message write holds the message, the month's counter, the issues, the tag stamp and the tags; a delete holds the same rows from the other end, some of them through triggers and foreign keys. Two rounds of a lock order kept by hand on each path each missed a path. So no order is kept: Postgres ends one transaction of a circle (`40P01`), and that one, rolled back whole, runs again from its start, at most 5 runs in all. A second run first takes one advisory lock of the workspace, with nothing in hand, so the calls that ended each other go one at a time and do not meet again. Two forms run again without that lock: a send whose body can hold no key, and a statement or issue creation that opens its own scope (`queryRowTenantRetry`, `CreateIssue`).
+
+- Why not that advisory lock on the first run too: every send that names an issue would wait for every other one until its commit, and for a whole channel's delete, each holding a pool connection; and the lock breaks circles only between those who take it, so issue updates, manual and topic tags and the retention sweep (many workspaces at once) would each have to remember it. The retry costs nothing without a deadlock, and with one the `deadlock_timeout` (1 s by default) once.
+- One circle is prevented, because it closed every time the two met: the stamp's lock (`messageTagLock`) takes the message `FOR KEY SHARE` before it inserts the first stamp row. Its foreign key took that lock after the insert, against an edit, which holds the message and then asks for the stamp.
+- Covered: every function of the store that opens a transaction and writes a tag, locks or stamps an issue, or deletes messages. `TestDeadlockRetryCoversEveryPath` reads the source and fails on one that is neither retried nor listed with a reason.
+- Safe to run twice: a run's writes are rolled back with it, and each closure sets its answer afresh. The issue cascade, the topic pause and the visitor retention reset theirs first; the epic's close passes a deadlock on in place of answering it as a failed cascade. `STORE_TX_TWICE=1` makes every retried transaction of the store's tests run twice.
+- Not covered, and as before: the operator-run channel move and copy (their counters add up over a run; a failed batch is applied again from the journal), and the writes of calendar entries, calendar tags and documents, whose triggers write and prune tags (rdb 0383). One of those may be the transaction Postgres ends, and then answers the error.
+
 ---
 
 ## 5. Hub API, search, and WUI behaviour

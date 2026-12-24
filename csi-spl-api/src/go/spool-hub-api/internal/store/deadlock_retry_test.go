@@ -9,9 +9,11 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -19,6 +21,15 @@ import (
 // The retry of deadlock_retry.go (spec 212 4.3, SPL-8921).
 
 var errTestDeadlock = &pgconn.PgError{Code: "40P01", Message: "planted"}
+
+// With STORE_TX_TWICE=1 every retryTx transaction of the package does its
+// work, is rolled back as on a deadlock at the commit, and runs again: a
+// closure that is not safe to run twice then fails the tests it already has.
+func init() {
+	if os.Getenv("STORE_TX_TWICE") == "1" {
+		rerunFault = errTestDeadlock
+	}
+}
 
 // TestDeadlockRetryRuns: a deadlock is run again, deadlockRuns times at most;
 // another error and a cancelled context are not.
@@ -186,10 +197,67 @@ func TestDeadlockRetryCoversEveryPath(t *testing.T) {
 			t.Errorf("noDeadlockRetry names %s, which is gone or covered: delete its line", name)
 		}
 	}
-	for _, want := range []string{"MergeMessages", "DeleteMessage", "DeleteTopic", "DeleteChannel",
+	for _, want := range []string{"insertMessageRow", "InsertMirrored", "ApplyEdit", "MergeMessages", "DeleteMessage", "DeleteTopic", "DeleteChannel",
 		"DeleteIssue", "cascadeStamp", "UpdateIssue", "CreateIssue", "AddMessageTag", "RemoveMessageTag", "Sweep"} {
 		if !covered[want] {
 			t.Errorf("CONTROL: the walk does not see %s as a covered path", want)
+		}
+	}
+}
+
+// TestDeadlockRetryAnswersAfresh: each covered call whose answer is filled in
+// field by field answers after a rolled back run what a single run answers.
+// RED CONTROL: SetArchived appending to c.Followed: "archive: [.. 2] after a
+// rolled back run, [.. 1] in one".
+func TestDeadlockRetryAnswersAfresh(t *testing.T) {
+	pg, ctx := rlsStore(t), context.Background()
+	type step struct {
+		name string
+		run  func(f issueTagFixture, card string) (any, error)
+	}
+	pause := func(on bool) func(issueTagFixture, string) (any, error) {
+		return func(f issueTagFixture, _ string) (any, error) {
+			st, err := pg.SetTopicPaused(ctx, f.a, f.disc[0], "HUM-1", "why", f.at, on)
+			return []any{st.Changed, len(st.Followed)}, err
+		}
+	}
+	archive := func(on bool) func(issueTagFixture, string) (any, error) {
+		return func(f issueTagFixture, card string) (any, error) {
+			c, err := pg.SetArchived(ctx, f.a, card, "HUM-1", f.at, on)
+			return []any{c.ArchivedAt, c.ArchivedBy, len(c.Followed)}, err
+		}
+	}
+	steps := []step{{"pause", pause(true)}, {"pause again", pause(true)}, {"resume", pause(false)},
+		{"archive", archive(true)}, {"unarchive", archive(false)}, {"archive again", archive(true)},
+		{"unarchive the topic", func(f issueTagFixture, card string) (any, error) {
+			c, err := pg.SetTopicArchived(ctx, f.a, f.disc[0], card, "HUM-1", f.at, false)
+			return []any{c.ArchivedAt, c.ArchivedBy, len(c.Followed)}, err
+		}},
+		{"delete", func(f issueTagFixture, card string) (any, error) {
+			set, err := pg.DeleteTopic(ctx, f.a, card, f.disc[0], "HUM-1", f.at)
+			return []any{len(set.MsgIDs), len(set.Followed)}, err
+		}}}
+	answers := func(fault error) []any {
+		f := newIssueTagFixture(t, pg)
+		f.at = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+		card := f.insert(t, f.msgIn(f.disc[0], "SPL-1"))
+		old := rerunFault
+		rerunFault = fault
+		defer func() { rerunFault = old }()
+		var out []any
+		for _, s := range steps {
+			got, err := s.run(f, card)
+			if err != nil {
+				t.Fatalf("%s: %v", s.name, err)
+			}
+			out = append(out, got)
+		}
+		return out
+	}
+	once, twice := answers(nil), answers(errTestDeadlock)
+	for i, s := range steps {
+		if !reflect.DeepEqual(once[i], twice[i]) {
+			t.Errorf("%s: %v after a rolled back run, %v in one", s.name, twice[i], once[i])
 		}
 	}
 }

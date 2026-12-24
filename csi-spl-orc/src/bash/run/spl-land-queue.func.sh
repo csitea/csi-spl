@@ -13,7 +13,10 @@
 # @description lease holder to that lane, in the holder's outbox on this
 # @description machine, (b) automation.log has the PASS row review-go writes
 # @description after that GO for that lane, (c) the GO's sha equals the entry's
-# @description and the row's, and (d) the sha is not on <remote>/master yet. A
+# @description and the row's, and (d) the sha is not on <remote>/master yet.
+# @description Off the holder's machine (SPL-9450) (a) is the GO's row on the
+# @description hub, from the holder's box, whose body hash the lane's own copy
+# @description matches, and (b) is left to the train, on the holder's machine. A
 # @description WAIT row, an owner-go hold (no GO, no PASS row) and a post-land
 # @description PASS of a landed docs-only sha are therefore refused. The
 # @description pre-push hook runs the same check on every refs/land-queue/*
@@ -160,10 +163,12 @@ _spl_land_queue_show() {
 # _spl_land_queue_verify <dir> <remote> <lane id@box-tag> <sha> <go> - the
 # only-a-GO check, (a) to (d). Prints what it found; 1 with the first refusal.
 _spl_land_queue_verify() {
-  local dir="$1" remote="$2" lane="$3" sha="$4" go="$5" holder gosha why
+  local dir="$1" remote="$2" lane="$3" sha="$4" go="$5" holder gosha why rc=0
   spl_lease_init ro >/dev/null 2>&1 || { echo "(a) the dispatch lease cannot be read"; return 1; }
   spl_lease_conf; spl_lease_read
-  holder="$(_spl_land_queue_holder)" || { echo "$holder"; return 1; }
+  holder="$(_spl_land_queue_holder any)" || rc=$?
+  if (( rc == 3 )); then _spl_land_queue_verify_hub "$dir" "$remote" "$lane" "$sha" "$go"; return; fi
+  (( rc == 0 )) || { echo "$holder"; return 1; }
   gosha="$(_spl_land_queue_go "$holder" "$go" "$lane")" || { echo "$gosha"; return 1; }
   [[ "$gosha" == "$sha" ]] || { echo "(c) GO $go is for ${gosha:0:12}, not the entry's ${sha:0:12}"; return 1; }
   _spl_land_queue_pass_row "${lane%@*}" "$sha" ||
@@ -172,18 +177,85 @@ _spl_land_queue_verify() {
   echo "GO $go from $holder to $(_spl_land_slot_shown "$lane") for ${sha:0:12}, its PASS row, not on $remote/master"
 }
 
-# _spl_land_queue_holder - after spl_lease_read (LH, LT): the bare id of the
-# live dispatch lease holder of this machine; 1 with the reason when there is
-# none, it is stale or it is held on another machine (its outbox and
-# automation.log are not here).
+# _spl_land_queue_holder [any] - after spl_lease_read (LH, LT): the bare id of
+# the live dispatch lease holder of this machine; 1 with the reason when there
+# is none, it is stale or it is held on another machine (its outbox and
+# automation.log are not here). With `any`, a live holder on another machine
+# is rc 3 (the hub check, _spl_land_queue_verify_hub); the train never asks.
 _spl_land_queue_holder() {
   local age
   age=$(( $(spl_lease_now) - LT ))
   if [[ "$LH" == none || "$LT" == 0 ]] || (( age > LEASE_STALE )); then
     echo "(a) no live dispatch lease holder (${LH:-none}, ${age} s): no GO can be checked"; return 1
   fi
-  spl_lease_remote && { echo "(a) the dispatch lease is held by $LH on another machine: enqueue where its GO and PASS row are"; return 1; }
+  if spl_lease_remote; then
+    [[ "${1:-}" == any ]] && { echo "$LH"; return 3; }
+    echo "(a) the dispatch lease is held by $LH on another machine: enqueue where its GO and PASS row are"; return 1
+  fi
   spl_lease_holder_id
+}
+
+# _spl_land_queue_verify_hub <dir> <remote> <lane id@box-tag> <sha> <go> - the
+# check off the holder's machine (SPL-9450), after spl_lease_read (LH =
+# <holder>@<its box>). (a) the hub's row of <go>: from the holder on the
+# holder's box (the hub stores a box's send only when
+# its from_box is the box whose signed hello opened the socket: a lane here
+# cannot write it), to this lane, no copy; its body is the lane's own spool
+# copy only when its hub form, sha256("from_agent: <from>\n" + body), starts
+# with the row's body_sha256_16: a copy a lane wrote itself does not match.
+# (c) and (d) as on the holder's machine. (b), the PASS row, is only in the
+# holder's automation.log: the train checks it there again before the entry
+# rides, and a miss sends the lane back.
+_spl_land_queue_verify_hub() {
+  local lane="$3" sha="$4" go="$5" row fb fid tb ti cf hash body why
+  row="$(_spl_land_queue_hub_row "$go")" || { echo "(a) GO $go cannot be read on the hub (holder $LH on another machine)"; return 1; }
+  IFS=$'\t' read -r fb fid tb ti cf hash < <(jq -r '[.from_box, .from_id, .to_box, .to_id, (.copied_from // "-"), .body_sha256_16] | map(tostring) | join("\t")' <<<"$row" 2>/dev/null)
+  [[ "$cf" == - ]] || { echo "(a) message $go on the hub is a copy of $cf, nobody's GO"; return 1; }
+  [[ "$fid@$fb" == "$LH" ]] || { echo "(a) message $go on the hub is from $fid@$fb, not the lease holder $LH"; return 1; }
+  [[ "$(_spl_land_slot_owner "$ti@$tb")" == "$lane" ]] || { echo "(a) message $go is to $ti@$tb, not the lane $(_spl_land_slot_shown "$lane") of this entry"; return 1; }
+  body="$(_spl_land_queue_spool_body "$ti" "$go" "$fid@$fb" "$hash")" ||
+    { echo "(a) no copy of $go in the spool of $ti here matches the hub's body (sha256 $hash): not the holder's GO"; return 1; }
+  [[ "$body" =~ ^GO\ ([0-9a-f]{40})($|[^0-9a-f]) ]] || { echo "(a) message $go is no GO <sha>"; return 1; }
+  [[ "${BASH_REMATCH[1]}" == "$sha" ]] || { echo "(c) GO $go is for ${BASH_REMATCH[1]:0:12}, not the entry's ${sha:0:12}"; return 1; }
+  why="$(_spl_land_queue_unlanded "$1" "$2" "$sha")" || { echo "$why"; return 1; }
+  echo "GO $go from $LH (its hub row and body hash) to $(_spl_land_slot_shown "$lane") for ${sha:0:12}, not on $2/master; (b) its PASS row: the train checks it on ${LH##*@}"
+}
+
+# _spl_land_queue_hub_row <msg> - the hub's messages row of <msg>, one JSON
+# line, read only, no body: LAND_QUEUE_HUB_CMD <msg> (tests), else
+# do_spl_db_message_show in lease.conf's LEASE_ENV / LEASE_TENANT.
+_spl_land_queue_hub_row() {
+  local out
+  if [[ -n "${LAND_QUEUE_HUB_CMD:-}" ]]; then
+    out="$($LAND_QUEUE_HUB_CMD "$1" 2>/dev/null)" || return 1
+  else
+    [[ -n "${LEASE_ENV:-}" && -n "${LEASE_TENANT:-}" ]] || return 1
+    out="$(cd "${BASH_SOURCE[0]%/*}/../../.." && ENV="$LEASE_ENV" TENANT_ID="$LEASE_TENANT" MSG_ID="$1" RUN_STDOUT_IS_DATA=1 \
+      ./run -a do_spl_db_message_show 2>/dev/null)" || return 1
+  fi
+  grep -m1 '^{' <<<"$out"
+}
+
+# _spl_land_queue_spool_body <lane id> <msg> <from> <hash16> - the first line
+# of the body of the copy of <msg> in that lane's inbox or archive on this
+# box whose hub form hashes to <hash16>; 1 when none does.
+_spl_land_queue_spool_body() {
+  python3 -c 'import glob, hashlib, json, os, sys
+root, lane, mid, frm, want = sys.argv[1:]
+for d in ("inbox", "archive"):
+    for f in glob.glob(os.path.join(root, lane, d, "*-" + mid[:8] + ".json")):
+        try:
+            m = json.load(open(f, encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        b = m.get("body") if isinstance(m, dict) and m.get("msg_id") == mid else None
+        if not isinstance(b, str) or len(want) != 16:
+            continue
+        for form in ("from_agent: " + frm + "\n" + b, b):
+            if hashlib.sha256(form.encode("utf-8")).hexdigest()[:16] == want:
+                sys.stdout.write(b.splitlines()[0] if b else "")
+                sys.exit(0)
+sys.exit(1)' "${SPOOL_ROOT:-/var/spool-hub}" "$1" "$2" "$3" "$4"
 }
 
 # _spl_land_queue_go <holder> <go> <lane id@box-tag> - prints the sha of the

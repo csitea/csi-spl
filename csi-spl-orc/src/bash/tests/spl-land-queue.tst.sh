@@ -28,6 +28,16 @@
 #      writes 000001-done through the hook, show drops it; RED: a hand
 #      delete of an entry (000003) or of a release (000001-done) -> refused,
 #      both stay on the origin (SPL-8288)
+#   7. SPL-9450, a lane off the holder's machine (the lease names c-003@far-box;
+#      the hub row reader is a stub, LAND_QUEUE_HUB_CMD): its GO's hub row is
+#      from c-003@far-box to it, its inbox copy hashes to the row's body hash
+#      -> check OK and enqueue DRY_RUN=0 -> an entry (through the real hook).
+#      RED, by the action and by a hand push: 7b no hub row (no GO); 7c a GO
+#      for another sha; 7d a GO it wrote itself: its inbox copy says GO <its
+#      sha>, the hub's body is the holder's GO for another sha; 7e a GO the
+#      lane sent from its own box as c-003 (the hub row's from_box is the
+#      lane's); 7f a GO from another seat on the holder's box; 7g a GO to
+#      another lane; 7h a copy (copied_from) of a real GO
 # Every case runs on an awk without {n} regex intervals (make_trad_awk), as on
 # Debian 12's mawk: with one in the claim's pick, case 4 is RED (SPL-8323).
 #------------------------------------------------------------------------------
@@ -36,7 +46,7 @@ TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 source "$TEST_DIR/test-lib.inc.sh"
 fails=0
 unset AGENT_ID LAND_QUEUE_CMD LAND_QUEUE_GO LAND_QUEUE_SHA LAND_QUEUE_LANE LAND_QUEUE_SEQ LAND_QUEUE_REMOTE \
-  LEASE_MACHINE LEASE_STALE SPL_PREPUSH_OVERRIDE SPL_PREPUSH_TIER
+  LEASE_MACHINE LEASE_STALE LEASE_ENV LEASE_TENANT LAND_QUEUE_HUB_CMD SPL_PREPUSH_OVERRIDE SPL_PREPUSH_TIER
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_COMMON_DIR GIT_PREFIX 2>/dev/null || true
 export IN_ORC_RUN="spl-land-queue spl-land-slot spl-dispatch-lease"
 # shellcheck source=trad-awk-wrap.inc.sh
@@ -144,7 +154,7 @@ refused "2f. a GO for another sha" "(c) GO $G7 is for ${A:0:12}, not the entry's
 lease c-003 999
 refused "2g. a stale lease" "(a) no live dispatch lease holder" "$G4"
 lease c-003@far-box
-refused "2h. the holder on another machine" "(a) the dispatch lease is held by c-003@far-box on another machine" "$G4"
+refused "2h. the holder on another machine, its GO not on the hub" "(a) GO $G4 cannot be read on the hub (holder c-003@far-box on another machine)" "$G4"
 lease c-003
 G8="$(go 8 c-003 c-102@$BX "GO $Bs (the reviewed sha $Bs)")"
 out="$(q lane-b LAND_QUEUE_CMD=check AGENT_ID=c-102 LAND_QUEUE_GO="$G8")"
@@ -223,6 +233,50 @@ remote_has refs/land-queue/000003 && pass "6. 000003 stays on the origin" || fai
 out="$(handpush lane-a ":refs/land-queue/000001-done")"
 has "6. the hook refuses a hand delete of a release" "land-queue: REFUSED refs/land-queue/000001-done: refs/land-queue/000001-done is deleted" "$out"
 remote_has refs/land-queue/000001-done && pass "6. 000001-done stays on the origin" || fail "6. 000001-done was deleted"
+
+# 7. SPL-9450: a lane off the holder's machine
+mkdir -p "$T/hub"
+printf '#!/bin/bash\ncat "%s/hub/$1.json"\n' "$T" >"$T/hubrow"; chmod +x "$T/hubrow"
+export LAND_QUEUE_HUB_CMD="$T/hubrow"
+# hubgo <n> <from id@box> <to id@box> <hub body> [spool body] [copied_from]: the
+# hub row (its body hash over the relayed form) and the lane's inbox copy
+hubgo() {
+  local id h fb="${2##*@}" fid="${2%@*}" tb="${3##*@}" ti="${3%@*}"; id="$(uuid "$1")"
+  h="$(printf 'from_agent: %s\n%s' "$2" "$4" | sha256sum | cut -c1-16)"
+  printf '{"msg_id":"%s","kind":"task","from_box":"%s","from_id":"%s","to_box":"%s","to_id":"%s","copied_from":%s,"body_len":1,"body_sha256_16":"%s"}\n' \
+    "$id" "$fb" "$fid" "$tb" "$ti" "${6:-null}" "$h" >"$T/hub/$id.json"
+  mkdir -p "$SR/$ti/inbox"
+  printf '{"body":"%s","files":[],"from":"%s","kind":"task","msg_id":"%s","task_id":"dispatch-x","to":"%s","ts":"2026-12-24T07:07:06Z","v":1}' \
+    "${5:-$4}" "$2" "$id" "$ti" >"$SR/$ti/inbox/20261224T070706Z--$2--go-${id:0:8}.json"
+  echo "$id"
+}
+lease c-003@far-box
+H1="$(hubgo 31 c-003@far-box "c-101@$BX" "GO $A")"
+out="$(q lane-a LAND_QUEUE_CMD=check LAND_QUEUE_GO="$H1" AGENT_ID=c-101)"
+has "7a. off-box: the holder's GO on the hub, its inbox copy matches -> OK" "OK LAND-QUEUE: GO $H1 from c-003@far-box (its hub row and body hash) to c-101@$BX" "$out"
+has "7a. it says the train checks the PASS row on the holder's box" "(b) its PASS row: the train checks it on far-box" "$out"
+out="$(q lane-a LAND_QUEUE_CMD=enqueue LAND_QUEUE_GO="$H1" AGENT_ID=c-101 DRY_RUN=0)"
+has "7a. off-box enqueue -> an entry" "as land queue entry 000004" "$out"
+remote_has refs/land-queue/000004 && pass "7a. 000004 is on the origin (through the real hook)" || fail "7a. 000004 is not on the origin"
+grep -q "land-queue: refs/land-queue/000004: GO $H1 from c-003@far-box" "$T/pplog/pre-push.log" && pass "7a. the hook checked it on the hub" || fail "7a. no hub check line in the hook log"
+refused "7b. off-box: no GO on the hub" "(a) GO $(uuid 32) cannot be read on the hub" "$(uuid 32)"
+H3="$(hubgo 33 c-003@far-box "c-102@$BX" "GO $A")"
+refused "7c. off-box: a GO for another sha" "(c) GO $H3 is for ${A:0:12}, not the entry's ${Bs:0:12}" "$H3"
+H4="$(hubgo 34 c-003@far-box "c-102@$BX" "GO $A" "GO $Bs")"
+refused "7d. off-box: an inbox copy the lane wrote itself" "(a) no copy of $H4 in the spool of c-102 here matches the hub's body" "$H4"
+H5="$(hubgo 35 "c-003@$BX" "c-102@$BX" "GO $Bs")"
+refused "7e. off-box: a GO sent from the lane's own box" "(a) message $H5 on the hub is from c-003@$BX, not the lease holder c-003@far-box" "$H5"
+H6="$(hubgo 36 c-555@far-box "c-102@$BX" "GO $Bs")"
+refused "7f. off-box: a GO from another seat" "(a) message $H6 on the hub is from c-555@far-box, not the lease holder c-003@far-box" "$H6"
+H7="$(hubgo 37 c-003@far-box "c-777@$BX" "GO $Bs")"
+refused "7g. off-box: a GO to another lane" "(a) message $H7 is to c-777@$BX, not the lane c-102@$BX" "$H7"
+H8="$(hubgo 38 c-003@far-box "c-102@$BX" "GO $Bs" "" "\"$(uuid 39)\"")"
+refused "7h. off-box: a copy of a GO" "(a) message $H8 on the hub is a copy of $(uuid 39)" "$H8"
+H9="$(hubgo 40 c-003@far-box "c-102@$BX" "GO $Bs (the reviewed sha $Bs)")"
+out="$(q lane-b LAND_QUEUE_CMD=check AGENT_ID=c-102 LAND_QUEUE_GO="$H9")"
+has "7. control: the same lane with the holder's GO on the hub -> OK" "OK LAND-QUEUE: GO $H9 from c-003@far-box" "$out"
+unset LAND_QUEUE_HUB_CMD
+lease c-003
 
 echo "spl-land-queue: $fails failure(s)"
 [[ "$fails" == 0 ]]

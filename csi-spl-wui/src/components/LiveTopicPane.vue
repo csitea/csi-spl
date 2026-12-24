@@ -57,10 +57,13 @@
       <div v-if="pane.error" class="plain-err-slot">
         <LazyPlainErrorNotice :message="pane.error" :error="pane.errorCause" retry source="live-pane" test-id="live-pane-error" @retry="pane.taskId && pane.open(pane.taskId)" />
       </div>
+      <!-- spec 212 M3: a picked message tag shows only its cards, from every topic -->
+      <LazyMessageTagFilter v-if="msgTagFilter.active.length" />
       <LiveFeed
         clip
         clip-pane="thread"
         hold-scroll
+        v-show="!msgTagFilter.active.length"
         topic-card-menu
         :label="t('topic.replies_label')"
         :rows="messages"
@@ -104,6 +107,7 @@ import { useTopicPause } from '~/composables/useTopicPause'
 import { useLive } from '~/composables/useLive'
 import { usePhone } from '~/composables/useTouchUi'
 import { useTopicTagsStore } from '~/stores/topic-tags'
+import { useMessageTagsStore } from '~/stores/message-tags'
 import { isDemoVisitor, mayEditTopicTags } from '~/utils/topic-tags'
 import { useAccessStore } from '~/stores/access'
 import type { SpoolMessage } from '~/types/spool'
@@ -196,6 +200,10 @@ const titleWhole = ref(false)
 /* SPL-7320 R7 W1: a keyboard reaches the toggle on a phone (a focusable button there) */
 const phone = usePhone()
 watch(() => pane.taskId, () => { titleWhole.value = false })
+/* spec 212 M3: the message-tag filter belongs to the discussion it was picked in */
+const msgTagFilter = useMessageTagsStore()
+watch(() => pane.taskId, () => msgTagFilter.clear())
+onUnmounted(() => msgTagFilter.clear())
 
 /*
  * an edit landed. Which stores hold this row depends on the

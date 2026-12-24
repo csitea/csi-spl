@@ -673,6 +673,20 @@
     "error_archived": "Ten temat jest zarchiwizowany: jego tagów nie można zmienić",
     "error_generic": "Tag nie został zapisany. Spróbuj ponownie."
   },
+  "message_tags": {
+    "chip_aria": "Pokaż tylko wiadomości z tagiem #{tag}",
+    "filter_label": "Wiadomości z tagiem",
+    "remove_aria": "Usuń #{tag} z filtra",
+    "open_issue": "Otwórz zgłoszenie",
+    "clear": "Wyczyść filtr",
+    "clear_hint": "Pokaż ponownie całą dyskusję (Esc)",
+    "failed": "Nie udało się wczytać wiadomości z tagiem. Spróbuj ponownie.",
+    "loading": "Wczytywanie wiadomości z tagiem…",
+    "empty": "Żadna wiadomość, którą możesz przeczytać, nie ma tego tagu.",
+    "more": "Pokaż więcej",
+    "dm": "Wiadomość bezpośrednia",
+    "source": "{where} · {title}"
+  },
   "composer": {
     "biz_owner": "właściciel firmy",
     "mention_suggestions": "Sugestie wzmianek",

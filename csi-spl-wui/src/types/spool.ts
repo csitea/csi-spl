@@ -78,6 +78,10 @@ export interface SpoolMessage {
    */
   opening?: boolean
   issue_key?: string
+  /** spec 212 M3: the message's own tags (slugs, sorted; absent = none) */
+  tags?: string[]
+  /** spec 212 M3: the cross-topic tag read names the message's topic */
+  topic_title?: string
   issue_title?: string
   /**
    * Emoji added to this message (rdb 0037). Present on an opening message

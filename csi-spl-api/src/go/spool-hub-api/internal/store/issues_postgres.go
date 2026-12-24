@@ -520,6 +520,11 @@ func (s *Postgres) cascadeStamp(ctx context.Context, op cascadeOp, out *Issue) (
 		if err != nil {
 			return err
 		}
+		if op.dropTags {
+			if err := lockIssueTreeTx(ctx, tx, op.tenant, op.number); err != nil {
+				return err
+			}
+		}
 		row, err := scanIssue(tx.QueryRow(ctx, `SELECT `+issueCols+` FROM issues
 			WHERE tenant_id = $1 AND number = $2 AND `+op.live+` FOR UPDATE`, op.tenant, op.number), op.tenant, prefix)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -652,8 +657,10 @@ func txAutoCloseEpic(ctx context.Context, tx pgx.Tx, tenant, prefix string, pare
 	if err != nil {
 		return nil, err
 	}
+	// NO KEY: the child is held already, so this must not wait for a message
+	// that names the epic (FOR KEY SHARE) and then the child.
 	cur, err := scanIssue(tx.QueryRow(ctx, `SELECT `+issueCols+` FROM issues
-		WHERE tenant_id = $1 AND number = $2 AND deleted_at IS NULL AND archived_at IS NULL FOR UPDATE`, tenant, epic), tenant, prefix)
+		WHERE tenant_id = $1 AND number = $2 AND deleted_at IS NULL AND archived_at IS NULL FOR NO KEY UPDATE`, tenant, epic), tenant, prefix)
 	if err != nil || IssueClosed(cur.Status) {
 		return nil, err
 	}

@@ -172,6 +172,9 @@ func (s *Postgres) DeleteTopic(ctx context.Context, tenant, msgID, ownTask, by s
 		if set, err = topicTx(ctx, tx, tenant, msgID, ownTask); err != nil {
 			return err
 		}
+		if err = lockDoomedMessagesTx(ctx, tx, tenant, `msg_id = ANY($2::uuid[])`, set.MsgIDs); err != nil {
+			return err
+		}
 		// SPL-5284: the topic's open issues are deleted with it (soft), before
 		// the rows go and 0194's prune relinks what is left to the default.
 		if set.Followed, err = followDeleteTx(ctx, tx, tenant, set.TaskIDs, by, at); err != nil {

@@ -125,13 +125,20 @@ func followDeleteTx(ctx context.Context, tx pgx.Tx, tenant string, tasks []strin
 	return out, dropIssueTagsTx(ctx, tx, tenant, nums)
 }
 
-// followDeleteRowsTx is followDeleteTx's soft delete.
+// followDeleteRowsTx is followDeleteTx's soft delete, its issues locked by
+// number first (message_issue_tags_postgres.go names the order).
 func followDeleteRowsTx(ctx context.Context, tx pgx.Tx, tenant string, tasks []string, by string, at time.Time) ([]IssueFollow, error) {
+	if tasks = followTasks(tasks); len(tasks) == 0 {
+		return nil, nil
+	}
+	if _, err := tx.Exec(ctx, issueFollowLock, tenant, tasks, IssueFollowOpen); err != nil {
+		return nil, err
+	}
 	return followQuery(ctx, tx, IssueFollowDelete, `WITH hit AS (`+issueFollowHit+`), rec AS (`+issueFollowRecord+`)
 		UPDATE issues i SET deleted_at = $5, deleted_by = left($6, 64)
 		FROM hit WHERE i.tenant_id = $1 AND i.number = hit.number
 		RETURNING i.number, hit.task, hit.status, ''`,
-		tenant, followTasks(tasks), IssueFollowOpen, IssueFollowDelete, followAt(at), by)
+		tenant, tasks, IssueFollowOpen, IssueFollowDelete, followAt(at), by)
 }
 
 // followUnarchiveTx reopens what the archive of tasks closed: back to the
@@ -163,6 +170,9 @@ func followBy(by string) string {
 // followChannelTx soft-deletes the open issues of every topic of channel id
 // (a channel delete) and answers them.
 func followChannelTx(ctx context.Context, tx pgx.Tx, tenant, id, by string, at time.Time) ([]IssueFollow, error) {
+	if err := lockDoomedMessagesTx(ctx, tx, tenant, `channel = $2`, id); err != nil {
+		return nil, err
+	}
 	tasks, err := taskList(tx.Query(ctx, `SELECT DISTINCT task_id::text FROM messages WHERE tenant_id = $1 AND channel = $2`, tenant, id))
 	if err != nil {
 		return nil, err

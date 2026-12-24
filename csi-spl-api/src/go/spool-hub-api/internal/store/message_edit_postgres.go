@@ -142,10 +142,11 @@ func applyEditTx(ctx context.Context, tx pgx.Tx, tenant, msgID string, e Edit) (
 	if err != nil {
 		return 0, err
 	}
-	if err := syncIssueTagsTx(ctx, tx, tenant, msgID, e.Body, e.EditedBy, e.EditedAt); err != nil { // spec 212 M2
+	if err := editMirrorsTx(ctx, tx, tenant, msgID, e); err != nil { // spec 067 edge 3: the channel copy follows
 		return 0, err
 	}
-	return rev, editMirrorsTx(ctx, tx, tenant, msgID, e) // spec 067 edge 3: the channel copy follows
+	// spec 212 M2; last: the messages are locked before the issues
+	return rev, syncIssueTagsTx(ctx, tx, tenant, msgID, e.Body, e.EditedBy, e.EditedAt)
 }
 
 func (s *Postgres) MessageRevisions(ctx context.Context, tenant, msgID string) ([]MessageRevision, error) {

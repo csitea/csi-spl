@@ -54,6 +54,14 @@ func (s *Postgres) InsertMirrored(ctx context.Context, dm Message, dmSent time.T
 		if !inserted {
 			return fmt.Errorf("mirror %s of %s: %w", cp.MsgID, dm.MsgID, ErrConflict)
 		}
+		for _, m := range []Message{dm, cp} { // spec 212 4.3: each is tagged on its own write
+			if !issueKeyHint.MatchString(m.Body) {
+				continue
+			}
+			if err := syncIssueTagsTx(ctx, tx, m.TenantID, m.MsgID, m.Body, m.FromID, m.ReceivedAt); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	if errors.Is(err, errDMNotNew) {

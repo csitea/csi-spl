@@ -501,6 +501,24 @@ func (c *Client) dialAs(ctx context.Context, role string, retries int, rotating 
 // maxFrameBytes caps one frame read from the hub socket.
 const maxFrameBytes = 1 << 20
 
+// ErrFrameTooLarge is a hub answer larger than maxFrameBytes: the client
+// cut the read and closed the socket. The hub answered, so it is no outage
+// and not ErrUnreachable (SPL-9286: a lane list of every row, ~1.18 MB, read
+// "hub unreachable: socket closed" and raised the hub-down alert).
+var ErrFrameTooLarge = errors.New("hub answer over the frame limit")
+
+// closedErr is why a request ended on a closed socket: ErrFrameTooLarge
+// when the read loop cut a frame over the limit, else ErrUnreachable.
+func (s *Session) closedErr() error {
+	s.mu.Lock()
+	err := s.closeErr
+	s.mu.Unlock()
+	if errors.Is(err, websocket.ErrMessageTooBig) {
+		return fmt.Errorf("%w (%d bytes): ask for less, or in pages", ErrFrameTooLarge, maxFrameBytes)
+	}
+	return fmt.Errorf("%w: socket closed", ErrUnreachable)
+}
+
 // handshake reads the challenge, answers it with a signed hello and answers
 // the welcome frame. A hub refusal (close code >= 4000) is a *HubError.
 func (c *Client) handshake(ctx context.Context, conn *websocket.Conn, role, box string, priv ed25519.PrivateKey, host *wire.BoxHost) (wire.Frame, error) {
@@ -832,7 +850,7 @@ func (s *Session) request(ctx context.Context, f wire.Frame, want string, match 
 				return r, nil
 			}
 		case <-s.done:
-			return wire.Frame{}, fmt.Errorf("%w: socket closed", ErrUnreachable)
+			return wire.Frame{}, s.closedErr()
 		case <-wctx.Done():
 			return wire.Frame{}, fmt.Errorf("%w: no %s reply", ErrUnreachable, want)
 		}
@@ -978,7 +996,7 @@ func (s *Session) tailCount(ctx context.Context, f wire.Frame, name string, echo
 			if err := ctx.Err(); err != nil {
 				return 0, err
 			}
-			return 0, fmt.Errorf("%w: socket closed", ErrUnreachable)
+			return 0, s.closedErr()
 		case <-ctx.Done():
 			return 0, ctx.Err()
 		case <-timeout:
@@ -1020,7 +1038,7 @@ func (s *Session) Tail(ctx context.Context, taskID string, follow bool, fn func(
 				return n, &HubError{Token: r.Error, Status: r.Status, Detail: r.Detail}
 			}
 		case <-s.done:
-			return n, fmt.Errorf("%w: socket closed", ErrUnreachable)
+			return n, s.closedErr()
 		case <-ctx.Done():
 			if follow && ended {
 				return n, nil

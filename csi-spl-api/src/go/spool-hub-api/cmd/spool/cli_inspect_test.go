@@ -141,8 +141,8 @@ func TestTopicsFlowRefusals(t *testing.T) {
 	}
 }
 
-// TestLaneVerb: no --agent lists the fleet; --agent writes the row with the
-// files split and trimmed, state live by default.
+// TestLaneVerb: no --agent lists the fleet (in pages, SPL-9286); --agent
+// writes the row with the files split and trimmed, state live by default.
 func TestLaneVerb(t *testing.T) {
 	list := `{"fleet":"csi","lanes":[]}`
 	put := `{"fleet":"csi","lanes":[{"agent_id":"c-104"}]}`
@@ -160,7 +160,7 @@ func TestLaneVerb(t *testing.T) {
 		t.Errorf("put: rc %d %q err %q", rc, out, errOut)
 	}
 	fr := h.Frames()
-	if len(fr) != 2 || fr[0].LaneOp != "list" || fr[0].Fleet != "csi" || len(fr[0].Lane) != 0 || fr[1].LaneOp != "put" {
+	if len(fr) != 2 || fr[0].LaneOp != "list" || fr[0].Fleet != "csi" || string(fr[0].Lane) != `{"page":true}` || fr[1].LaneOp != "put" {
 		t.Fatalf("frames = %+v", fr)
 	}
 	var row struct {

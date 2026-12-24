@@ -93,8 +93,8 @@ func TestLaneOps(t *testing.T) {
 		in       LaneArgs
 		row      map[string]any // nil = no row on the frame
 	}{
-		{"list", "list", LaneArgs{Fleet: "csi"}, nil},
-		{"list live", "list", LaneArgs{Fleet: "csi", ListState: "live"}, map[string]any{"state": "live"}}, // SPL-4630
+		{"list", "list", LaneArgs{Fleet: "csi"}, map[string]any{"page": true}},                                          // SPL-9286: every list pages
+		{"list live", "list", LaneArgs{Fleet: "csi", ListState: "live"}, map[string]any{"state": "live", "page": true}}, // SPL-4630
 		{"archived", "archived", LaneArgs{Fleet: "csi", Box: "box-b", Archived: true}, map[string]any{"agent_box": "box-b"}},
 		{"paused", "paused", LaneArgs{Fleet: "csi", Box: "box-b", Paused: true}, map[string]any{"agent_box": "box-b"}},
 		{"put", "put", LaneArgs{Fleet: "csi", Agent: "CLE-07", Box: "box-a", Repo: "csi-spl", Branch: "b", Topic: "t1", Issue: "SPL-1"},

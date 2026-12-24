@@ -21,6 +21,8 @@ number is a spec edit.
 | view token lifetime | ≤ `hub.view_token_max_ttl` (cnf, default 12 h) | hub |
 | channel catch-up window | last 50 messages default (or since last-acked `ts`) | hub |
 | unacked inbox files on box | no hard fail on send | recv may batch |
+| one frame the box CLI reads from `/v1/ws` | 1 MiB (`internal/hubclient`, `maxFrameBytes`); a larger answer is cut and named `hub answer over the frame limit`, not `hub unreachable` (SPL-9286) | CLI |
+| one page of a paged list (`ask list`, `lane list` with `page`) | 256 KiB of rows and a `next` cursor; the CLI follows every page (SPL-4018, SPL-9286: a lane list of every row of prd fleet main was ~1.18 MB) | hub |
 
 ## Retention (hub)
 
@@ -45,4 +47,6 @@ partial file.
 
 Model-token SSE (not spool).
 
-<!-- version: 0.4.0 · updated: 2026-12-14 · last-edit: 2026-12-14T05:04:44Z -->
+History: 0.5.0 (2026-12-24, SPL-9286) the CLI frame limit and the paged lists.
+
+<!-- version: 0.5.0 · updated: 2026-12-24 · last-edit: 2026-12-24T00:20:00Z -->

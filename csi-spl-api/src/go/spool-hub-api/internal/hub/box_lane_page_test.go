@@ -1,0 +1,97 @@
+package hub_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/csitea/csi-spl/spool-hub-api/internal/action"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/hub"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/hubclient"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
+)
+
+// TestBoxFleetLaneListPages (SPL-9286): a list of every lane row of prd
+// fleet main (2005 done rows, ~1.18 MB) crossed the CLI's 1 MiB frame
+// limit, and every LANE_ALL=1 read failed as "hub unreachable: socket
+// closed". 90 rows of ~15 KB (~1.4 MB): `spool lane` (action.Lane) reads
+// every row in pages, in the store's order, and a state list too; a lane
+// is closed as do_spl_lane_put closes it (read every row, then put done); one
+// unpaged frame still crosses the limit and is named ErrFrameTooLarge, not
+// ErrUnreachable; a bad cursor is refused. Memory, and Postgres under
+// SPOOL_TEST_PG_DSN (PRE_PUSH_TIER=full).
+// RED CONTROL (origin/master 4d3a36dc38): "lane {Fleet:main ...}: hub
+// unreachable: socket closed".
+func TestBoxFleetLaneListPages(t *testing.T) {
+	e, tid, _, _, home, _ := boxArchiveRig(t)
+	ctx := context.Background()
+	files := make([]string, store.LaneFilesMax)
+	for i := range files {
+		files[i] = fmt.Sprintf("csi-spl-orc/src/%02d/%s", i, strings.Repeat("x", store.LaneFileMax-20))
+	}
+	t0 := time.Now().Add(-time.Hour)
+	for i := range 90 {
+		state := "done"
+		if i%10 == 0 {
+			state = "live"
+		}
+		l := store.FleetLane{Fleet: "main", AgentID: fmt.Sprintf("c-%03d", 100+i), AgentBox: "box-b", Repo: "csi-spl",
+			Branch: "b", Files: files, Topic: fmt.Sprintf("t-%d", i), IssueKey: "SPL-1", State: state}
+		if _, err := e.st.PutFleetLane(ctx, tid, l, "box-b", t0.Add(time.Duration(i*7%90)*time.Second)); err != nil {
+			t.Fatalf("seed %d: %v", i, err)
+		}
+	}
+	stored, err := e.st.ListFleetLanes(ctx, tid, "main", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{}
+	for _, l := range stored {
+		want = append(want, l.AgentID)
+	}
+	ids := func(m laneOut) []string {
+		got := []string{}
+		for _, l := range m.Lanes {
+			got = append(got, l.AgentID)
+		}
+		return got
+	}
+	if got := ids(laneCall(t, home, action.LaneArgs{Fleet: "main"})); !slices.Equal(got, want) {
+		t.Fatalf("every row, in store order:\n got %v\nwant %v", got, want)
+	}
+	if got := laneCall(t, home, action.LaneArgs{Fleet: "main", ListState: "done"}); len(got.Lanes) != 81 {
+		t.Fatalf("done rows: %d, want 81", len(got.Lanes))
+	}
+	// do_spl_lane_put LANE_STATE=done (spl-lane-put.func.sh) reads every row,
+	// takes its own row's topic and issue, and writes it done: on origin/master
+	// the read came back empty and the put was refused ("topic is required").
+	var row hub.LaneRow
+	for _, l := range laneCall(t, home, action.LaneArgs{Fleet: "main"}).Lanes {
+		if l.AgentID == "c-150" && l.AgentBox == "box-b" {
+			row = l
+		}
+	}
+	if row.Topic == "" || row.State != "live" {
+		t.Fatalf("the close found no live row of c-150@box-b with a topic: %+v", row)
+	}
+	if got := laneCall(t, home, action.LaneArgs{Fleet: "main", Agent: row.AgentID, Box: row.AgentBox, Repo: row.Repo,
+		Branch: row.Branch, Topic: row.Topic, Issue: row.IssueKey, State: "done"}); len(got.Lanes) != 1 || got.Lanes[0].State != "done" {
+		t.Fatalf("close c-150@box-b: %+v", got.Lanes)
+	}
+	_, err = home.c.Lane(ctx, "list", "main", nil)
+	if !errors.Is(err, hubclient.ErrFrameTooLarge) || errors.Is(err, hubclient.ErrUnreachable) ||
+		!strings.Contains(err.Error(), "over the frame limit") {
+		t.Fatalf("one unpaged frame over the limit: %v, want ErrFrameTooLarge", err)
+	}
+	for _, after := range []string{"no-box", "a@b@c"} {
+		row, _ := json.Marshal(map[string]any{"page": true, "after": after})
+		if out, err := home.c.Lane(ctx, "list", "main", row); err == nil {
+			t.Errorf("hub took cursor %q: %.200s", after, out)
+		}
+	}
+}

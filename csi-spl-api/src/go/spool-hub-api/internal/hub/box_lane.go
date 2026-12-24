@@ -97,6 +97,9 @@ type laneAnswer struct {
 	// Topics answers a lane_op archived or paused that names topics (perf
 	// round 24 row 01): one state per asked id, in the asked order.
 	Topics []laneTopicState `json:"topics,omitempty"`
+	// Next names the page after this one of a paged list (SPL-9286,
+	// box_lane_page.go); none on the last page or an unpaged answer.
+	Next string `json:"next,omitempty"`
 }
 
 // laneRow is l on the wire. Its state stays live|done for a paused lane:
@@ -222,7 +225,7 @@ func (s *Server) boxLane(ctx context.Context, x *session, f wire.Frame) (laneAns
 			Str("agent_box", got.AgentBox).Str("state", got.State).Str("phase", got.Phase).Msg("fleet lane put")
 		out.Lanes = append(out.Lanes, laneRow(got))
 	case "list":
-		state, ae := laneListState(f.Lane)
+		q, ae := laneListQuery(f.Lane)
 		if ae != nil {
 			return laneAnswer{}, ae
 		}
@@ -232,10 +235,14 @@ func (s *Server) boxLane(ctx context.Context, x *session, f wire.Frame) (laneAns
 			return laneAnswer{}, &issueErr{http.StatusInternalServerError, "internal", "lane map unavailable"}
 		}
 		for _, l := range ls {
-			if laneListKeeps(state, l.State) {
+			if laneListKeeps(q.State, l.State) {
 				out.Lanes = append(out.Lanes, laneRow(l))
 			}
 		}
+		if q.Page {
+			out.Lanes, out.Next, ae = lanePage(out.Lanes, q.After)
+		}
+		return out, ae
 	case "archived":
 		return s.laneArchived(ctx, x, f, now)
 	case "paused": // spec 179 row B2, box_lane_paused.go
@@ -246,23 +253,23 @@ func (s *Server) boxLane(ctx context.Context, x *session, f wire.Frame) (laneAns
 	return out, nil
 }
 
-// laneListState is the state a list keeps, "" for every row: the list
-// frame's lane {"state": "live"|"paused"|"done"}, none for all. Done rows were 88 % of
-// a fleet's read (SPL-4630, 603 KB on a slow link), so the map asks live.
-func laneListState(raw json.RawMessage) (string, *issueErr) {
-	var in struct {
-		State string `json:"state"`
-	}
+// laneListQuery is a list frame's lane object {state, page, after}; none
+// lists every row in one answer. state is the state a list keeps, "" for
+// every row. Done rows were 88 % of a fleet's read (SPL-4630, 603 KB on a
+// slow link), so the map asks live; page answers at most lanePageBytes of
+// rows and names the next (SPL-9286, box_lane_page.go).
+func laneListQuery(raw json.RawMessage) (laneListReq, *issueErr) {
+	var in laneListReq
 	if len(raw) == 0 || string(raw) == "null" {
-		return "", nil
+		return in, nil
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
-		return "", &issueErr{http.StatusBadRequest, "bad_frame", "a list's lane must be an object {state}"}
+		return in, &issueErr{http.StatusBadRequest, "bad_frame", "a list's lane must be an object {state, page, after}"}
 	}
 	if in.State != "" && in.State != store.LaneLive && in.State != store.LanePaused && in.State != store.LaneDone {
-		return "", &issueErr{http.StatusBadRequest, "bad_frame", "a list's state must be live, paused or done"}
+		return in, &issueErr{http.StatusBadRequest, "bad_frame", "a list's state must be live, paused or done"}
 	}
-	return in.State, nil
+	return in, nil
 }
 
 // laneAgent is the agent id a put stores: the edge rule (resolveAgent), except

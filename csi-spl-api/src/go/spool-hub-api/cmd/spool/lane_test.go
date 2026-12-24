@@ -77,8 +77,9 @@ func TestLaneRetiredIDDoneOnly(t *testing.T) {
 
 // TestLaneListState (SPL-4630): `spool lane --fleet main --state live` lists
 // with the lane {"state":"live"}, which the hub filters on; a list with no
-// --state sends no lane object, so it reads every row (CONTROL: the write's
-// default state live does not leak into the list).
+// --state sends no state, so it reads every row (CONTROL: the write's
+// default state live does not leak into the list). Every list asks for
+// pages (SPL-9286: every row of a fleet was over the CLI's 1 MiB frame).
 func TestLaneListState(t *testing.T) {
 	h := newScriptHub(t, laneAnswer(map[string]string{"list": `{"fleet":"main","lanes":[]}`}), nil)
 	cfg := hubCfg(t, h.URL)
@@ -87,9 +88,9 @@ func TestLaneListState(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"--state live", []string{"--fleet", "main", "--state", "live"}, `{"state":"live"}`},
-		{"--state done", []string{"--fleet", "main", "--state", "done"}, `{"state":"done"}`},
-		{"control: no --state", []string{"--fleet", "main"}, ""},
+		{"--state live", []string{"--fleet", "main", "--state", "live"}, `{"page":true,"state":"live"}`},
+		{"--state done", []string{"--fleet", "main", "--state", "done"}, `{"page":true,"state":"done"}`},
+		{"control: no --state", []string{"--fleet", "main"}, `{"page":true}`},
 	} {
 		rc, _, errOut := capture(t, "", func() int { return cmdLane(cfg, c.args) })
 		if rc != 0 {

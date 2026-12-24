@@ -111,17 +111,15 @@ func Lane(ctx context.Context, cfg *config.Config, in LaneArgs) (json.RawMessage
 
 // laneList lists the map, ListState's rows only when it is set: the filter
 // rides the frame's lane object, which a hub before SPL-4630 ignores (it then
-// answers every row, as before).
+// answers every row, as before). It reads the map page by page (SPL-9286,
+// lane_page.go): every row in one frame crossed the CLI's 1 MiB limit.
 func laneList(ctx context.Context, hc *hubclient.Client, in LaneArgs) (json.RawMessage, error) {
-	if in.ListState == "" {
-		return hc.Lane(ctx, "list", in.Fleet, nil)
-	}
-	if in.ListState != store.LaneLive && in.ListState != store.LanePaused && in.ListState != store.LaneDone {
+	if in.ListState != "" && in.ListState != store.LaneLive && in.ListState != store.LanePaused && in.ListState != store.LaneDone {
 		return nil, fmt.Errorf("lane: --state must be live, paused or done")
 	}
-	row, err := json.Marshal(map[string]string{"state": in.ListState})
-	if err != nil {
-		return nil, err
+	req := map[string]any{"page": true}
+	if in.ListState != "" {
+		req["state"] = in.ListState
 	}
-	return hc.Lane(ctx, "list", in.Fleet, row)
+	return laneListAll(ctx, hc, in.Fleet, req)
 }

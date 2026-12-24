@@ -673,6 +673,20 @@
     "error_archived": "Acest subiect este arhivat: etichetele lui nu se pot schimba",
     "error_generic": "Eticheta nu a fost salvată. Încearcă din nou."
   },
+  "message_tags": {
+    "chip_aria": "Afișează doar mesajele cu eticheta #{tag}",
+    "filter_label": "Mesaje cu eticheta",
+    "remove_aria": "Elimină #{tag} din filtru",
+    "open_issue": "Deschide sarcina",
+    "clear": "Șterge filtrul",
+    "clear_hint": "Afișează din nou toată discuția (Esc)",
+    "failed": "Mesajele cu eticheta nu au putut fi încărcate. Încercați din nou.",
+    "loading": "Se încarcă mesajele cu eticheta…",
+    "empty": "Niciun mesaj pe care îl puteți citi nu are această etichetă.",
+    "more": "Afișează mai multe",
+    "dm": "Mesaj direct",
+    "source": "{where} · {title}"
+  },
   "composer": {
     "biz_owner": "proprietarul afacerii",
     "mention_suggestions": "Sugestii de mențiuni",

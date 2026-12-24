@@ -673,6 +673,20 @@
     "error_archived": "Dit onderwerp is gearchiveerd: de labels kunnen niet meer worden gewijzigd",
     "error_generic": "Het label is niet opgeslagen. Probeer het opnieuw."
   },
+  "message_tags": {
+    "chip_aria": "Alleen de berichten met het label #{tag} tonen",
+    "filter_label": "Berichten met het label",
+    "remove_aria": "#{tag} uit het filter verwijderen",
+    "open_issue": "Issue openen",
+    "clear": "Filter wissen",
+    "clear_hint": "De hele discussie weer tonen (Esc)",
+    "failed": "De berichten met het label konden niet worden geladen. Probeer het opnieuw.",
+    "loading": "De berichten met het label worden geladen…",
+    "empty": "Geen bericht dat u kunt lezen heeft dit label.",
+    "more": "Meer tonen",
+    "dm": "Direct bericht",
+    "source": "{where} · {title}"
+  },
   "composer": {
     "biz_owner": "bedrijfseigenaar",
     "mention_suggestions": "Suggesties voor vermeldingen",

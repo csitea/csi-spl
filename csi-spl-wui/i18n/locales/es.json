@@ -673,6 +673,20 @@
     "error_archived": "Este tema está archivado: sus etiquetas no pueden cambiar",
     "error_generic": "La etiqueta no se guardó. Inténtalo de nuevo."
   },
+  "message_tags": {
+    "chip_aria": "Mostrar solo los mensajes con la etiqueta #{tag}",
+    "filter_label": "Mensajes con la etiqueta",
+    "remove_aria": "Quitar #{tag} del filtro",
+    "open_issue": "Abrir la incidencia",
+    "clear": "Borrar filtro",
+    "clear_hint": "Volver a mostrar toda la conversación (Esc)",
+    "failed": "No se pudieron cargar los mensajes con la etiqueta. Inténtelo de nuevo.",
+    "loading": "Cargando los mensajes con la etiqueta…",
+    "empty": "Ningún mensaje que usted pueda leer lleva esta etiqueta.",
+    "more": "Mostrar más",
+    "dm": "Mensaje directo",
+    "source": "{where} · {title}"
+  },
   "composer": {
     "biz_owner": "propietario del negocio",
     "mention_suggestions": "Sugerencias de menciones",

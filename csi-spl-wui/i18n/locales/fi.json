@@ -673,6 +673,20 @@
     "error_archived": "Tämä aihe on arkistoitu: sen tunnisteita ei voi muuttaa",
     "error_generic": "Tunnistetta ei tallennettu. Yritä uudelleen."
   },
+  "message_tags": {
+    "chip_aria": "Näytä vain viestit, joilla on tunniste #{tag}",
+    "filter_label": "Viestit, joilla on tunniste",
+    "remove_aria": "Poista #{tag} suodattimesta",
+    "open_issue": "Avaa tehtävä",
+    "clear": "Tyhjennä suodatin",
+    "clear_hint": "Näytä koko keskustelu taas (Esc)",
+    "failed": "Tunnisteen viestejä ei voitu ladata. Yritä uudelleen.",
+    "loading": "Ladataan tunnisteen viestejä…",
+    "empty": "Millään viestillä, jonka voit lukea, ei ole tätä tunnistetta.",
+    "more": "Näytä lisää",
+    "dm": "Yksityisviesti",
+    "source": "{where} · {title}"
+  },
   "composer": {
     "biz_owner": "yrityksen omistaja",
     "mention_suggestions": "Mainintaehdotukset",

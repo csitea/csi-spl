@@ -2380,6 +2380,12 @@ for that run to end or give its slot back (SPL-9449), as for any held slot.
 `csi-spl-iac/lib/bash/funcs/gate-slot.func.sh`; test
 `iac/tests/gate-slot-land-prio.tst.sh` case 10.
 
+The lane rotation leaves a lane alone while its gate waits for or holds a
+slot, a land gate included: `spl_lane_rotate_slot_rows`
+(`csi-spl-orc/src/bash/run/spl-lane-rotate.func.sh`) reads the lane id before
+the ` [land turn]` mark that ends a land gate's label (SPL-9328; test: case
+40e of `orc/tests/lane-rotate.tst.sh`).
+
 ## 4h. Priority 1, review, land and takeover rows skip the gap on an idle box (SPL-9093)
 
 Owner HUM-10, t1 159bec58: poll 3f3c2b53 answer B (msg d05420ec), priority 1

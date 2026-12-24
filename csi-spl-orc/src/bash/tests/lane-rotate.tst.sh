@@ -138,6 +138,8 @@
 #      orc suite ran on as an orphan (ppid 1) after its rotation (2026-12-12
 #      20:53Z). Never another lane's run or ticket. Red control
 #      (origin/master + this case): 40a/40b rotated, 40d orphan left.
+#      40e (SPL-9328): the same for a land gate, whose label ends
+#      " [land turn]" after the id. Red control: both 40e lanes rotated.
 #------------------------------------------------------------------------------
 # shellcheck disable=SC2034 # rc and M are read inside the check strings (eval)
 set -uo pipefail
@@ -1074,6 +1076,12 @@ gq q-000000000009 4404 60 c-404
 lane c-406 70; "$T/bin/proc" 4406 900 c-406 bash 1 "bash ./run -a do_check_pre_push"; gsd 3 4406 900 "pre-push api c-406"
 "$T/bin/proc" 4497 60 c-4030 bash 1 "bash ./run -a do_check_pre_push"; gqd q-000000000011 4497 60 "pre-push orc c-4030"
 gsd 4 4497 60 "pre-push c-403 csi-spl"
+# 40e (SPL-9328): a land gate's label ends " [land turn]" (gate-slot.func.sh): a
+# waiter and a holder; control: c-4090's land gate is not c-409's
+lane c-407 70; "$T/bin/proc" 4407 30 c-407 bash 1 "bash ./run -a do_check_pre_push"; gqd q-000000000012 4407 30 "pre-push orc c-407 [land turn]"
+lane c-408 70; "$T/bin/proc" 4408 900 c-408 bash 1 "bash ./run -a do_check_pre_push"; gsd 5 4408 900 "pre-push orc c-408 [land turn]"
+lane c-409 70; "$T/bin/proc" 4496 60 c-4090 bash 1 "bash ./run -a do_check_pre_push"; gqd q-000000000013 4496 60 "pre-push orc c-4090 [land turn]"
+gsd 6 4496 60 "pre-push orc c-4090 [land turn]"
 tick; tick
 check "40a. a just-started backgrounded gate with a ticket: DEFER gate, 0 spawns for it" '! grep -q "^spawn claude c-401" "$T/spawn.log" && [ "$(n "$T/tick.out" "c-401 DEFER gate: .*waits for a gate slot .*q-000000000007")" = 1 ]'
 check "40b. a lane holding a slot: DEFER gate, 0 spawns for it" '! grep -q "^spawn claude c-402" "$T/spawn.log" && [ "$(n "$T/tick.out" "c-402 DEFER gate: .*holds gate slot-1")" = 1 ]'
@@ -1081,6 +1089,9 @@ check "40b. agent field '-', the id the label's last word: DEFER gate, 0 spawns"
 check "40c. CONTROL: another lane's ticket and a dead waiter's ticket defer nothing" 'grep -q "lane-c-403 DONE OK" "$D/rotate.log" && grep -q "lane-c-404 DONE OK" "$D/rotate.log"'
 check "40c. never another lane's run or ticket" '[ -d "$T/proc/4499" ] && [ -e "$T/slots/q-000000000008" ] && [ -d "$T/proc/4401" ] && [ -d "$T/proc/4402" ]'
 check "40c. CONTROL: '-' labels ending c-4030 or naming c-403 mid-label defer nothing, touch nothing" '! grep -q "c-403 DEFER" "$T/tick.out" && [ -d "$T/proc/4497" ] && [ -e "$T/slots/q-000000000011" ] && [ -e "$T/slots/slot-4.who" ]'
+check "40e. a land gate's ticket ('-', label ends [land turn]): DEFER gate, 0 spawns" '! grep -q "^spawn claude c-407" "$T/spawn.log" && [ "$(n "$T/tick.out" "c-407 DEFER gate: .*waits for a gate slot .*q-000000000012")" = 1 ]'
+check "40e. a land gate's slot ('-', label ends [land turn]): DEFER gate, 0 spawns" '! grep -q "^spawn claude c-408" "$T/spawn.log" && [ "$(n "$T/tick.out" "c-408 DEFER gate: .*holds gate slot-5 .*c-408 .land turn.")" = 1 ]'
+check "40e. CONTROL: c-4090's land gate defers no c-409, its run and ticket untouched" 'grep -q "lane-c-409 DONE OK" "$D/rotate.log" && [ -d "$T/proc/4496" ] && [ -e "$T/slots/q-000000000013" ] && [ -e "$T/slots/slot-6.who" ]'
 rm -rf "$T/proc/4401"
 tick
 check "40a. the gate gone: rotated on the next tick" 'grep -q "lane-c-401 DONE OK" "$D/rotate.log" && ! grep -q "lane-c-402 " "$D/rotate.log"'

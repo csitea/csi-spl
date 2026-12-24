@@ -251,6 +251,8 @@ on pc do_spl_spawn_place >/dev/null
 st="$(gstate pc SPL-2151)"
 [[ "$(launched pc)" == "g-one g-two g-three g-four " && "$(jq -r '.groups[0].rows[1] | "\(.state) \(.agent)"' <<<"$st")" == "closed c-302@box-desk" ]] &&
   pass "row 2's lane closes unlanded (gone from the lane map): its slot frees, row 4 is placed" || fail "after close: $(launched pc) | $st"
+[[ "$(jq -c '[.[].discussion] | [length, (unique | .[])]' <<<"$(hubrows pc)")" == '[4,"7c0de153-0000-4000-8000-000000002370"]' ]] &&
+  pass "each of the 4 rows carries its brief's discussion on the hub (SPL-9316)" || fail "row discussions: $(jq -c '[.[].discussion]' <<<"$(hubrows pc)")"
 issue pc SPL-2154 SPL-2151 "done"; issue pc SPL-2155 SPL-2151 "done"
 on pc do_spl_spawn_place >/dev/null; on pc do_spl_spawn_place >/dev/null
 st="$(gstate pc SPL-2151)"

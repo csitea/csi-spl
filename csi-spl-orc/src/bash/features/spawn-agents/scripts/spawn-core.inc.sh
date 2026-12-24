@@ -106,11 +106,43 @@ _sp_start_mark() {
   { mkdir -p "${SPAWN_START_FILE%/*}" && printf '%s\n' "${1//$'\n'/ }" >"$SPAWN_START_FILE"; } 2>/dev/null || true
 }
 
+# The worktree and the branch THIS start made (_SP_MADE_*, set by
+# _spawn_worktree right after its `git worktree add`), removed when the start
+# is refused (SPL-9316): each retry of a refused ask left one more of both.
+# Never those of a respawn or a fixed id (SPAWN_KEEP_START=1), never a branch
+# that moved, never a tree with any file git did not check out, ignored ones
+# too; no --force, and the branch goes only while it is at the commit it was
+# made on. _SP_UNDO says what was removed, or what was kept and why.
+_spawn_undo_worktree() {
+  local wt="${_SP_MADE_WT:-}" b="${_SP_MADE_BRANCH:-}" sha="${_SP_MADE_SHA:-}" why="" st
+  _SP_UNDO=""
+  [ -n "$b" ] && _sp_live || return 0
+  _SP_MADE_BRANCH=""
+  if [ "${SPAWN_REUSE_ID:-0}" = 1 ] || [ "${SPAWN_KEEP_START:-0}" = 1 ]; then why="a reused or fixed id"
+  elif [ "$(git -C "$REPO" rev-parse -q --verify "refs/heads/$b" 2>/dev/null)" != "$sha" ]; then why="the branch moved"
+  elif [ -n "$wt" ]; then
+    if [ "$(git -C "$wt" symbolic-ref -q HEAD 2>/dev/null)" != "refs/heads/$b" ]; then why="it is on another branch"
+    elif ! st="$(git -C "$wt" status --porcelain --ignored --untracked-files=all 2>/dev/null)"; then why="git cannot read it"
+    elif [ -n "$st" ]; then why="it holds files of its own"
+    elif ! { cd "$REPO" && git worktree remove "$wt"; } >/dev/null 2>&1; then why="git would not remove it"
+    fi
+  fi
+  if [ -n "$why" ]; then _SP_UNDO="KEPT ${wt:+worktree ${wt}, }branch ${b}: ${why}"; return 0; fi
+  _SP_UNDO="${wt:+worktree ${wt} and }branch ${b} removed"
+  if git -C "$REPO" update-ref -d "refs/heads/$b" "$sha" 2>/dev/null; then
+    git -C "$REPO" config --remove-section "branch.$b" 2>/dev/null || true
+  else
+    _SP_UNDO="${wt:+worktree ${wt} removed; }KEPT branch ${b}: git would not remove it"
+  fi
+}
+
 # A live window stays open on its error so a human can read it; a dry run
 # fails like any other command.
 _sp_fail() {
   echo "ERROR: $*" >&2
-  _sp_start_mark "refused: $*"
+  _spawn_undo_worktree
+  [ -z "$_SP_UNDO" ] || echo "INFO: refused start: ${_SP_UNDO}" >&2
+  _sp_start_mark "refused: $*${_SP_UNDO:+; ${_SP_UNDO}}"
   if _sp_live; then exec env HISTSIZE=-1 HISTFILESIZE=-1 BASHOPTS=histappend bash --norc; fi
   exit 1
 }
@@ -342,6 +374,9 @@ _spawn_worktree() {
     fi
     mkdir -p "$(dirname "$WORKTREE_DIR")" || _sp_fail "mkdir -p $(dirname "$WORKTREE_DIR") FAILED"
     git -C "$REPO" worktree add -b "$BRANCH" "$WORKTREE_DIR" "origin/${DEFBRANCH}"; rv=$?
+    # what a refused start removes; a failed add can leave its branch alone
+    _SP_MADE_WT=""; [ $rv -ne 0 ] || _SP_MADE_WT="$WORKTREE_DIR"
+    _SP_MADE_SHA="$(git -C "$REPO" rev-parse -q --verify "refs/heads/${BRANCH}" 2>/dev/null)" && _SP_MADE_BRANCH="$BRANCH"
     [ $rv -eq 0 ] || _sp_fail "git worktree add FAILED (rv=$rv)"
     echo "INFO: created worktree ${WORKTREE_DIR} on branch ${BRANCH} off origin/${DEFBRANCH}"
     # SPL-1252: install the deploy-gate pre-push hook for THIS worktree only

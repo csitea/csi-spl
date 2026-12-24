@@ -47,8 +47,11 @@
 # which keeps the pane open on a shell. That line ends the start check at
 # once; a kind with no input-box check waits for it when it is a spawn request
 # (SPAWN_ASK_ID), up to SPAWN_START_CHECK_WAIT. A refusal exits 19 with no
-# "<ID> <PANE>" line: a spawn request's window is killed and its claim
-# released (the placer puts the ask back in line), a hand spawn's window stays.
+# "<ID> <PANE>" line: a spawn request's window is killed (the placer puts the
+# ask back in line), a hand spawn's window stays. Nothing of that start is
+# left (SPL-9316): the launcher removes the worktree and the branch it made,
+# this script the id dir it claimed. What it did not make, or what holds work
+# or mail, is kept and the REFUSED line says so.
 #
 # NO WINDOW (SPL-8341; the fleet rule "an agent runs only in a tmux window",
 # fleet-rules-index.md section 2): before "<ID> <PANE>" is printed, tmux must
@@ -620,7 +623,7 @@ place_box() {
 # (next-agent-id.sh rule 7, cnf env.box.fixed_agent_ids).
 # shellcheck source=../lib/fixed-agent-id.inc.sh
 . "$HERE/../lib/fixed-agent-id.inc.sh"
-SW_FIXED="" SW_FIXED_REUSE=0 SW_FIXED_KEPT=0
+SW_FIXED="" SW_FIXED_REUSE=0 SW_FIXED_KEPT=0 SW_CLAIMED=0
 # 0 when a window here belongs to ID: its OWN id (spool_id_of_window_var), not
 # a mention in another window's title ("c-049 > fix-c-333-bug", R7 W1).
 sw_fixed_window_here() {  # ID
@@ -887,6 +890,7 @@ if [ "$TITLE" = auto ]; then
     TITLE="$(bash "$HERE/next-agent-id.sh" --kind "$KIND" --no-reserve)" || exit $?
   else
     TITLE="$(bash "$HERE/next-agent-id.sh" --kind "$KIND")" || exit $?
+    SW_CLAIMED=1
   fi
 else
   spool_valid_id "$TITLE" || exit 2
@@ -911,6 +915,7 @@ else
       [ ! -e "${SPOOL_ROOT}/${TITLE}" ] || { echo "spawn-window: ${TITLE} is taken (${SPOOL_ROOT}/${TITLE})" >&2; exit 3; }
     else
       bash "$HERE/next-agent-id.sh" --claim "$TITLE" >/dev/null || exit $?
+      SW_CLAIMED=1
     fi
   fi
 fi
@@ -971,7 +976,35 @@ sw_release_claim() {
   rm -f "${SPOOL_ROOT}/${TITLE}/lifetime/issue" "${SPOOL_ROOT}/${TITLE}/lifetime/start.txt" 2>/dev/null
   rm -rf "${SPOOL_ROOT:?}/${TITLE:?}/.pokes" 2>/dev/null
   rmdir "${SPOOL_ROOT}/${TITLE}/inbox" "${SPOOL_ROOT}/${TITLE}/outbox" "${SPOOL_ROOT}/${TITLE}/archive" \
-    "${SPOOL_ROOT}/${TITLE}/lifetime" "${SPOOL_ROOT}/${TITLE}" 2>/dev/null || true
+    "${SPOOL_ROOT}/${TITLE}/lifetime" 2>/dev/null || true
+  sw_rmdir_id
+}
+# The emptied id dir. SPOOL_DIR_LAYOUT=qualified: <ID> is a link to <ID>@<box>
+# and rmdir takes no link, so the dir goes first, then the link (SPL-9316).
+sw_rmdir_id() {
+  local d="${SPOOL_ROOT}/${TITLE}" real
+  [ -L "$d" ] || { rmdir "$d" 2>/dev/null || true; return 0; }
+  real="$(readlink "$d")"
+  [[ "$real" == "${TITLE}@"* && "$real" != */* ]] || return 0
+  rmdir "${SPOOL_ROOT}/${real}" 2>/dev/null && rm -f "$d" 2>/dev/null
+  return 0
+}
+# The id dir of a refused start (SPL-9316), with what the start wrote in it:
+# its logs and lifetime/. Only a dir this run claimed, no CLI ran in it, so
+# nothing in it is an agent's; one with a message in it is kept. The launcher
+# wrote as the box user: what this user may not remove is removed as that one.
+# SW_RELEASED says what happened.
+sw_release_start() {
+  local d="${SPOOL_ROOT:?}/${TITLE:?}" m
+  if [ "$SW_CLAIMED" != 1 ] || [ -n "$SW_FIXED" ]; then SW_RELEASED="KEPT ${d}: not claimed by this start, or its worktree or branch is kept"; return 0; fi
+  m="$(find "$d/inbox" "$d/outbox" "$d/archive" -mindepth 1 -print -quit 2>/dev/null)"
+  if [ -n "$m" ]; then SW_RELEASED="KEPT ${d}: it holds a message (${m#"$d"/})"; return 0; fi
+  rm -rf "$d/lifetime" "$d/.pokes" "$d/lane.log" "$d/lane-unlinked.log" 2>/dev/null ||
+    { [ "$(id -un)" != "$SPOOL_BOX_USER" ] &&
+      sudo -n -u "$SPOOL_BOX_USER" rm -rf "$d/lifetime" "$d/.pokes" "$d/lane.log" "$d/lane-unlinked.log" 2>/dev/null; }
+  sw_release_claim
+  SW_RELEASED="the claim on ${TITLE} released"
+  [ ! -e "$d" ] && [ ! -L "$d" ] || SW_RELEASED="KEPT ${d}: not empty ($(find "$d/" -mindepth 1 -printf '%P ' 2>/dev/null | cut -c1-120))"
 }
 sw_issue "$@" || { rc=$?; sw_release_claim; exit "$rc"; }
 
@@ -1171,7 +1204,7 @@ sw_pane_cmd() {  # ARGS... -> cmd
   local v envs=()
 for v in SPOOL_ROOT SPOOL_BOX_USER SPOOL_DESK_USER SPOOL_AGENT_USER SPOOL_RUN_AS_AGENT SPOOL_TMUX_SOCKET \
          SPOOL_BOX_TAG SPOOL_ORCHESTRATOR_ID SPOOL_BIN CLAUDE_BIN SPAWN_CLAUDE_CONFIG_DIR SPAWN_CLAUDE_EXTRA_FLAGS GROK_BIN AGY_BIN QWEN_BIN MISTRAL_BIN CODEX_BIN SPOOL_MISTRAL_MAX_PRICE SPAWN_GIT_IDENTITY \
-         SPAWN_TASK_KIND SPAWN_MODEL SPAWN_MODEL_MAP SPOOL_AGENT_MODEL_CNF SPAWN_REUSE_ID SPAWN_REQUESTER SPAWN_LANE_SCOPE SPAWN_LANE_FILES SPAWN_LANE_TOPIC SPAWN_ISSUE SPAWN_LANE_PUT_WAIT SPAWN_PROMPT_HEAD_FILE SPAWN_START_FILE LANE_FLEET LANE_ENV LANE_TENANT LANE_DESK_BOX; do
+         SPAWN_TASK_KIND SPAWN_MODEL SPAWN_MODEL_MAP SPOOL_AGENT_MODEL_CNF SPAWN_REUSE_ID SPAWN_REQUESTER SPAWN_LANE_SCOPE SPAWN_LANE_FILES SPAWN_LANE_TOPIC SPAWN_ISSUE SPAWN_LANE_PUT_WAIT SPAWN_KEEP_START SPAWN_PROMPT_HEAD_FILE SPAWN_START_FILE LANE_FLEET LANE_ENV LANE_TENANT LANE_DESK_BOX; do
     [ -n "${!v:-}" ] && envs+=("$v=${!v}")
 done
   printf -v cmd '%q ' env "${envs[@]}" bash "$LAUNCHER" "$TITLE" "$@"
@@ -1183,6 +1216,8 @@ rm -f "$SPAWN_START_FILE" 2>/dev/null || true
 export SPAWN_START_FILE
 # LANE LINKS (header): the launcher waits for its lane row and refuses without it
 if sw_links_on; then export SPAWN_LANE_PUT_WAIT=1; else unset SPAWN_LANE_PUT_WAIT; fi
+# a fixed id's refused start removes nothing (SPL-9316)
+if [ -n "$SW_FIXED" ]; then export SPAWN_KEEP_START=1; else unset SPAWN_KEEP_START; fi
 sw_pane_cmd "$@"
 
 # The pane id is the first line that IS one: an after-new-window hook that
@@ -1250,18 +1285,22 @@ sw_start_refused() {
   printf '%s\n' "${l#refused: }"
 }
 # A refused start exits 19 with no "<ID> <PANE>" line. A spawn request
-# (SPAWN_ASK_ID) has its window killed and the claim released, so the placer
-# puts the ask back in line with the why in its log, instead of closing it as
-# placed. A hand spawn keeps its window, the ERROR on it, for a human.
+# (SPAWN_ASK_ID) has its window killed, so the placer puts the ask back in
+# line with the why in its log, instead of closing it as placed. A hand spawn
+# keeps its window, the ERROR on it, for a human. Both release the id
+# (sw_release_start); the launcher's why names its worktree and branch.
 sw_start_refuse() {
   local why tail
   why="$(sw_start_refused)" || return 0
+  # a kept worktree keeps its id: the next lane of that id would take it over
+  case "$why" in *"; KEPT "*) SW_CLAIMED=0 ;; esac
   if [ -n "${SPAWN_ASK_ID:-}" ]; then
     seat_kill_window "$TITLE" "$pane"
-    sw_release_claim
-    tail="its window is stopped and the claim on ${TITLE} released; ask ${SPAWN_ASK_ID:0:8} goes back in line (SPL-8103)"
+    sw_release_start
+    tail="its window is stopped, ${SW_RELEASED}; ask ${SPAWN_ASK_ID:0:8} goes back in line (SPL-8103)"
   else
-    tail="its window is kept for a human (SPL-8103)"
+    sw_release_start
+    tail="its window is kept for a human, ${SW_RELEASED} (SPL-8103)"
   fi
   echo "spawn-window: REFUSED ${TITLE} ${pane}: the launcher refused the start: ${why}; ${tail}" >&2
   exit 19

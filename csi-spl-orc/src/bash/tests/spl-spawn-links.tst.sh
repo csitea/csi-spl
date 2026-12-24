@@ -15,6 +15,10 @@
 #      the row is not on the hub, and for an unplaced ask with no issue
 #   7. the placer: spawn-window's exit 20 hands the row to the holder with the
 #      reason, 16 leaves it, any other code is not its case
+#   8. a full uuid the hub holds no message of (its 8 hex answer no topic) is
+#      no discussion: refused by name, or passed over for a live one; its 8-hex
+#      read unanswered: taken, one WARN. RED CONTROL: a hub that names no
+#      topic at all is not judged, and the same uuid is linked
 #   6. RED CONTROL: with the archive read answering "live" case 2 is linked,
 #      so the refusal is that read's
 #------------------------------------------------------------------------------
@@ -27,14 +31,18 @@ T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/spool/asks"
 LIVE=11111111-0000-4000-8000-000000000001 LIVE2=22222222-0000-4000-8000-000000000002
 DEAD=dddddddd-0000-4000-8000-00000000000d BACKLOG=bbbbbbbb-0000-4000-8000-00000000000b UNREAD=eeeeeeee-0000-4000-8000-00000000000e
+NONE=99999999-0000-4000-8000-000000000099 HALF=77777777-0000-4000-8000-000000000077
 cat >"$T/bin/archived" <<STUB
 #!/usr/bin/env bash
 [ -z "\${ALL_LIVE:-}" ] || { echo '{"lanes":[]}'; exit 0; }
 case "\$1" in
   $DEAD) echo '{"lanes":[],"topic_archived_at":"2026-12-01T00:00:00Z"}' ;;
   $UNREAD|eeeeeeee) echo 'hub: 503'; exit 2 ;;
-  11111111) echo '{"lanes":[],"topic":"$LIVE"}' ;;
-  *) echo '{"lanes":[]}' ;;
+  77777777) echo 'hub: 503'; exit 2 ;;
+  *) # as the hub: a full uuid comes back as asked, 8 hex only as a topic it holds
+    [ -z "\${OLD_HUB:-}" ] || { echo '{"lanes":[]}'; exit 0; }
+    for t in $LIVE $LIVE2 $BACKLOG; do [ "\${t%%-*}" != "\$1" ] || { echo '{"lanes":[],"topic":"'"\$t"'"}'; exit 0; }; done
+    case "\$1" in *-*) echo '{"lanes":[],"topic":"'"\$1"'"}' ;; *) echo '{"lanes":[]}' ;; esac ;;
 esac
 STUB
 cat >"$T/bin/issue" <<STUB
@@ -98,6 +106,13 @@ gate RID="$A2" ASK_DISCUSSION="$LIVE"; is "5. an unplaced ask with no issue: ref
 gate RID="$A2" ASK_DISCUSSION="$LIVE" SPAWN_ISSUE=SPL-4; is "5. ... with SPAWN_ISSUE it passes" 0 "disc=$LIVE key=SPL-4"
 
 links ASK_ID="$A3" ALL_LIVE=1; is "6. RED CONTROL: the archive read answers live: the same ask is linked" 0 "links ok discussion=$DEAD issue=SPL-1"
+
+links LINKS_TOPIC="$NONE" LINKS_ISSUE=SPL-1; is "8. a uuid the hub holds no message of: refused, by name" 3 "links refused no live discussion: no hub discussion: $NONE (the caller);*"
+links LINKS_TOPIC="$NONE" LINKS_BRIEF="$(b later "Issue: SPL-2")"; is "8. ... passed over for the issue's live one" 0 "links ok discussion=$LIVE2 issue=SPL-2"
+gate RID="$A2" RB="$(b unknown "Issue: SPL-1"$'\n'"Topic: $NONE")" RP=claude:two; is "8. ... and the enqueue refuses it too" 1 "FATAL ask a2a2a2a2 not queued: no live discussion: no hub discussion: $NONE*"
+links LINKS_TOPIC="$HALF" LINKS_ISSUE=SPL-1; is "8. its 8-hex read unanswered: taken" 0 "links ok discussion=$HALF issue=SPL-1"
+grep -q "^WARN the archive state of discussion $HALF could not be read" <<<"$out" && pass "8. ... with one WARN" || fail "8. WARN: $out"
+links LINKS_TOPIC="$NONE" LINKS_ISSUE=SPL-1 OLD_HUB=1; is "8. RED CONTROL: a hub that names no topic does not judge it: linked" 0 "links ok discussion=$NONE issue=SPL-1"
 
 nl() { out="$(on 'spl_spawn_place_hand() { echo "HAND $1 $3"; }; spl_spawn_place_not_launched h@b "{\"ask_id\":\"a1a1a1a1-x\"}" "$RC" "spawn-window: REFUSED one: no issue: x; nothing was spawned"' "$@")"; rc=$?; line="$out"; }
 nl RC=20; is "7. exit 20: the holder gets the row and the reason, no retry" 0 "HAND h@b lane refused, no issue: x"

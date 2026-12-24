@@ -7090,6 +7090,146 @@
         ]
       }
     },
+    "/v1/issues/{ref}/comments": {
+      "get": {
+        "operationId": "getIssuesByRefComments",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "messages in one page, 1..200 (default 50)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "asc (default, oldest first) or desc",
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "a cursor: the messages after it, with order=asc",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "a cursor: the messages before it, with order=desc",
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "The messages of the issue's own topic merged with every other message tagged with the issue's key that the caller may read, each msg_id once, oldest first. Contract: csi-spl-doc/specs/212-message-tags/spec.md §5.1.",
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "messages": {
+                      "items": {
+                        "allOf": [
+                          {
+                            "$ref": "#/components/schemas/ViewMessage"
+                          },
+                          {
+                            "properties": {
+                              "mirrored": {
+                                "description": "true on a message of another topic; omitted on the issue's own",
+                                "type": "boolean"
+                              },
+                              "source_channel": {
+                                "description": "mirrored only: the message's channel, \"\" = a DM",
+                                "type": "string"
+                              },
+                              "source_task_id": {
+                                "description": "mirrored only: the message's topic",
+                                "format": "uuid",
+                                "type": "string"
+                              },
+                              "source_topic_title": {
+                                "description": "mirrored only: that topic's title, \"\" when it has none",
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "type": "array"
+                    },
+                    "next": {
+                      "description": "the cursor of the next page; null on the last",
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "task_id": {
+                      "description": "the issue's own topic",
+                      "format": "uuid",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "messages",
+                    "next",
+                    "task_id"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK: the comments"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "summary": "Read issues comments",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
     "/v1/issues/{ref}/discussions": {
       "post": {
         "operationId": "postIssuesByRefDiscussions",

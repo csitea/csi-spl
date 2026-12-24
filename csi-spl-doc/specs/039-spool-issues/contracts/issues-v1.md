@@ -9,6 +9,7 @@ agents use their own socket (§6). Errors are `{error, detail}`.
 |---|---|---|---|
 | GET | `/v1/view/issues?<filters>` | topics.read | 200 `{prefix, statuses, counts, issues, labels, channel, default_discussion}` |
 | GET | `/v1/view/issues/{ref}` | topics.read | 200 `{issue}`; 404 `not_found`; `?include_archived=1` also answers an archived issue (§4.1) |
+| GET | `/v1/issues/{ref}/comments?<limit, after, order, before>` | topics.read | 200 `{key, task_id, messages, next}`: the issue's comments and the messages that name it ([spec 212](../../212-message-tags/spec.md) §5.1); 404 `not_found` |
 | POST | `/v1/issues` | notes.send | 201 `{issue}` |
 | PATCH | `/v1/issues/{ref}` | notes.send | 200 `{issue}`; 404 `not_found` |
 | DELETE | `/v1/issues/{ref}` | notes.send + (creator, or `tenant.settings`) | 200 `{issue}` (the row as deleted); 404 `not_found`; 403 `forbidden`; 409 `issue_has_children` |

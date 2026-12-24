@@ -1026,6 +1026,7 @@ func (s *Server) routeIssues(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/view/issues", s.viewHandler(s.handleViewIssues))
 	mux.HandleFunc("GET /v1/view/issues/{ref}", s.viewHandler(s.handleViewIssue))
 	mux.HandleFunc("GET /v1/view/issues/{ref}/history", s.viewHandler(s.handleViewIssueHistory))
+	mux.HandleFunc("GET /v1/issues/{ref}/comments", s.viewHandler(s.handleIssueComments)) // spec 212 M4, issue_comments.go
 	mux.HandleFunc("POST /v1/issues", s.handleCreateIssue)
 	mux.HandleFunc("PATCH /v1/issues/{ref}", s.handlePatchIssue)
 	mux.HandleFunc("DELETE /v1/issues/{ref}", s.handleDeleteIssue)
@@ -1038,6 +1039,7 @@ func (s *Server) routeIssues(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/issue-labels", s.handleCreateIssueLabel)
 	mux.HandleFunc("OPTIONS /v1/issues", s.issuesPreflight)
 	mux.HandleFunc("OPTIONS /v1/issues/{ref}", s.issuesPreflight)
+	mux.HandleFunc("OPTIONS /v1/issues/{ref}/comments", s.preflight)
 	mux.HandleFunc("OPTIONS /v1/issues/{ref}/archive", s.issuesPreflight)
 	mux.HandleFunc("OPTIONS /v1/issues/{ref}/unarchive", s.issuesPreflight)
 	mux.HandleFunc("OPTIONS /v1/issues/{ref}/opened", s.issuesPreflight)

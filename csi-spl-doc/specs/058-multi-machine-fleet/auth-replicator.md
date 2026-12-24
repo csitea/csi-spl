@@ -323,11 +323,13 @@ sync exit 0):
   exit 75 too, and so is a bad parameter.
 - **the box user's tmux** (SPL-9302): the action runs as the agent user,
   whose own default socket has no server. It takes `SPOOL_TMUX_SOCKET` from
-  the environment or the box config, else the box user's
-  `/tmp/tmux-<uid>/default`, as the restore does, also when the
-  replicator's cron starts it. No server on that socket, or 0 panes: exit 75
+  the environment, else from the box config (a leading `~/` is expanded),
+  else the box user's `/tmp/tmux-<uid>/default`, as the restore does, also
+  when the replicator's cron starts it. No server on that socket, or 0 panes: exit 75
   with the socket named, never `seats=0` as done, so a pending resume is
-  tried again. A server with panes and no claude seat is still done.
+  tried again. A server with panes and no claude seat is still done. One
+  exception: a seat marked `stopped.<id>` that was the only pane is restored
+  first, which starts the server; that run did its work and is no 75.
 - each resumed seat must reach its input box (start-check.inc.sh over the
   pane the restore names, `AUTH_REPLICA_READY_WAIT`, 60 s). Claude's
   "This session belongs to another account" dialog (a seat started as one
@@ -349,6 +351,20 @@ sync exit 0):
   account that cannot be read, a text that contradicts the title, an unknown
   row or footer: no keys, reported. A seat still on either screen afterwards
   counts as failed.
+- **one block, one screen**. The accounts, the rows, the cursor and the
+  footer of either screen count only when they stand in one block: the title,
+  its text, the option rows with no other line between them (the second
+  screen: exactly one "Continue" and one "Go Back"), the footer, then nothing.
+  The accounts of the second screen come from the last sentence of that text,
+  and only when it names them once. So a trusted screen quoted in the pane
+  above another live one never lends it its accounts: no keys, reported. An
+  unreadable screen is read a few times more before it is reported, because it
+  can be half drawn. A seat gets at most 3 answers in all.
+- a parked seat that was answered is ready when its input box is drawn and no
+  dialog stands below it: an old "Please run /login" or "usage limit reached"
+  line in the redrawn history above the box does not fail it, a "Not logged
+  in" footer below the box does. A seat this run resumed is still read over
+  its whole screen.
 
 **The trusted accounts** (owner, t1 45c362c9 msg 62147140: "the replicator
 answers only switches inside it and reports any other account"; msg a3bbcfae:

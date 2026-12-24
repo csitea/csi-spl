@@ -65,6 +65,15 @@
 #      read, a text that contradicts the title, an unknown footer or option
 #      row: no keys on it, failed, one blocker; an Enter that leaves it:
 #      failed; quoted above an input box: nothing
+#  18. the review of case 16 and 17's first form (SPL-9302): a socket in the
+#      environment wins over the box config's, a ~/ value is expanded; the
+#      accounts, rows and footer of the second screen come from one block, so
+#      a trusted screen quoted above another one or above another dialog sends
+#      no Enter; a parked seat that was answered and draws its input box is
+#      ready whatever old login or limit line stands above the box, not when
+#      the footer below the box says "Not logged in"; a half drawn screen is
+#      read again; at most 3 answers; a seat stopped by a cut-off run that was
+#      the only pane is brought back with no tmux server
 #   RED control: RESUME_RED=nosince replays a retry that starts over (case 13
 #   fails), RESUME_RED=all replays "restart every seat whatever"
 #   (case 2 fails, 1 and 3 with it), RESUME_RED=nolock replays "no box lock"
@@ -111,6 +120,7 @@ if [ "\$2" = Enter ]; then
   if [ -f "$T/second" ] && grep -q "belongs to another account" "\$f"; then
     [ -f "$T/late" ] && { printf 'loading\n' >"\$f"; (sleep 1; cp "$T/second" "\$f") >/dev/null 2>&1 & exit 0; }
     cp "$T/second" "\$f"
+  elif [ -f "$T/loop" ]; then cp "$T/loop" "\$f"
   elif [ ! -f "$T/stuck2" ]; then cp "$T/box" "\$f"; fi
   exit 0
 fi
@@ -147,7 +157,7 @@ rec() {
   printf '{\n "id": "%s",\n "kind": "claude",\n "session_id": "s-%s",\n "worktree": "%s"\n}\n' "$1" "$1" "$wt" >"$T/spool/agents/$1.json"
 }
 reset() {
-  rm -rf "$T/spool" "$T/state" "$T/calls" "$T/after" "$T/nopane" "$T/frozen" "$T/enterstuck" "$T/second" "$T/late" "$T/stuck2" "$T/sent" "$T/panes/"* "$T/turn/"* "${T:?}/wt" "${T:?}/home"
+  rm -rf "$T/spool" "$T/state" "$T/calls" "$T/after" "$T/nopane" "$T/frozen" "$T/enterstuck" "$T/second" "$T/late" "$T/stuck2" "$T/loop" "$T/sent" "$T/panes/"* "$T/turn/"* "${T:?}/wt" "${T:?}/home"
   mkdir -p "$T/spool" "$T/state" "$T/after"; touch "$T/calls" "$T/sent"
   rec c-701; rec c-702; rec c-703
   printf 'c-701 999999701 %%11\nc-702 999999702 %%12\nc-703 999999703 %%13\n' >"$T/agents"
@@ -423,7 +433,7 @@ tm kill-server
 u1=user1@example.com u2=user2@example.com D3="Down|%12 Down|%12 Down|%12 Enter|"
 ok17() { # <label> <parked=n> [keys before]: the second screen answered, the input box drawn
   [[ $rc == 0 && "$(keys)" == "${3-%12 $D3}%12 Up|%12 Enter|" && ! -s "$T/sent" && "$out" == *"failed=0 parked=$2"* && "$out" != *@example* ]] \
-    && cmp -s "$T/box" "$T/panes/%12" && pass "17 $1: answered Continue, the input box reached" || { fail "17 $1 rc=$rc"; echo "$out"; cat "$T/calls" "$T/sent"; }
+    && cmp -s "$T/box" "$T/panes/%12" && pass "${N17:-17} $1: answered Continue, the input box reached" || { fail "${N17:-17} $1 rc=$rc"; echo "$out"; cat "$T/calls" "$T/sent"; }
 }
 two() { reset; dialog $u1 $u2 >"$1"; second "${2:-$u1}" "${3:-$u2}" >"$T/second"; }
 two "$T/after/c-702"; out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0)"; rc=$?; ok17 "a resumed seat, the second screen after the first" 0
@@ -432,7 +442,7 @@ two "$T/panes/%12"; touch "$T/late"; out="$(run DRY_RUN=0)"; rc=$?; ok17 "the se
 reset; second $u1 $u2 >"$T/panes/%12"; out="$(run DRY_RUN=0)"; rc=$?; ok17 "a seat parked on the second screen alone" 1 ""
 bad17() { # <label> <keys>: failed, one blocker, no account in any output
   [[ $rc == 1 && "$(keys)" == "$2" && "$out" == *"failed=1 parked=1"* && "$(grep -c . "$T/sent")" == 1 && "${out,,}" != *@example* ]] && ! grep -qi '@example' "$T/sent" \
-    && pass "17 $1: failed, one blocker, no account in any output" || { fail "17 $1 rc=$rc"; echo "$out"; cat "$T/calls" "$T/sent"; }
+    && pass "${N17:-17} $1: failed, one blocker, no account in any output" || { fail "${N17:-17} $1 rc=$rc"; echo "$out"; cat "$T/calls" "$T/sent"; }
 }
 alone17() { out="$(run DRY_RUN=0)"; rc=$?; bad17 "$1" "${2:-}"; } # its screen is in panes/%12
 two "$T/panes/%12" $u1 other@example.com; out="$(run DRY_RUN=0)"; rc=$?; bad17 "after a trusted first screen it names another account" "%12 $D3"
@@ -445,6 +455,71 @@ reset; touch "$T/stuck2"; second $u1 $u2 >"$T/panes/%12"; alone17 "an Enter that
 reset; { second $u1 $u2; cat "$T/box"; } >"$T/panes/%12"; out="$(run DRY_RUN=0)"; rc=$?
 [[ $rc == 0 && -z "$(keys)" && ! -s "$T/sent" && "$out" == *"parked=0"* ]] \
   && pass "17 quoted above a drawn input box: not parked, no keys" || { fail "17 quoted rc=$rc"; echo "$out"; }
+
+N17=18 # the number the helpers of case 17 print from here on
+# 18: the env's socket has the live server, the box config names another one
+ev="$T/tm/env.sock"; tmE() { env -u TMUX tmux -f /dev/null -S "$ev" "$@"; }
+trap 'tm kill-server 2>/dev/null; tmE kill-server 2>/dev/null; rm -rf "$T"' EXIT
+sock18() { # <label>: $out, $rc of a dry run that must find the one seat
+  [[ $rc == 0 && "$out" == *"PLAN stop c-701 (pane %0"* && "$out" == *"seats=1 "* ]] && pass "18 $1" || { fail "18 $1 rc=$rc"; echo "$out"; }
+}
+tmE new-session -d -s e18 'exec sleep 600'; printf 'SPOOL_TMUX_SOCKET=%s\n' "$T/tm/dead.sock" >"$T/box-dead.env"
+reset; rec16; out="$(r16 DRY_RUN=1 SPOOL_TMUX_SOCKET="$ev" SPOOL_BOX_ENV="$T/box-dead.env")"; rc=$?; sock18 "the environment's socket wins over the box config's"
+reset; rec16; out="$(r16 DRY_RUN=1 SPOOL_TMUX_SOCKET="$ev" SPOOL_BOX_ENV="$T/box16-none.env")"; rc=$?; sock18 "the environment's socket is used when the box config names none"
+mkdir -p "$T/home1"; ln -s "$ev" "$T/home1/s.sock"; printf 'SPOOL_TMUX_SOCKET=~/s.sock\n' >"$T/box-tilde.env"
+reset; rec16; out="$(r16 HOME="$T/home1" DRY_RUN=1 SPOOL_BOX_ENV="$T/box-tilde.env")"; rc=$?; sock18 "a ~/ socket of the box config is expanded"
+reset; rec16; out="$(SN16='spl_box_env_apply; do_spl_auth_replica_resume' r16 HOME="$T/home1" DRY_RUN=1 SPOOL_BOX_ENV="$T/box-tilde.env")"; rc=$?; sock18 "a ~/ socket expanded by spl_box_env_apply is kept"
+tmE kill-server
+reset; date +%s >"$T/state/stopped.c-701"; out="$(r16 DRY_RUN=0)"; rc=$?
+[[ $rc == 0 && "$(n '^restore c-701')" == 1 && "$out" == *"restored=1 failed=0"* && ! -e "$T/state/stopped.c-701" ]] \
+  && pass "18 a stopped seat was the only pane, no server: it is brought back" || { fail "18 stopped, no server rc=$rc"; echo "$out"; cat "$T/calls"; }
+reset; date +%s >"$T/state/stopped.c-701"; rm -rf "$T/wt/c-701"; out="$(r16 DRY_RUN=0)"; rc=$?
+[[ $rc == 75 && ! -s "$T/calls" && "$out" == *"c-701 was stopped by an earlier run and cannot be restored"*"did NOT run, nothing restarted (exit 75)"* ]] \
+  && pass "18 a stopped seat that cannot be restored, no server: named, exit 75" || { fail "18 stopped, not restorable rc=$rc"; echo "$out"; }
+
+# the second screen on a narrow pane, its title wrapped after "as"
+o=other@example.com
+wrapped() {
+  printf '  Continue this session as\n  %s?\n  shares its history. You will not\n  be asked again about sessions started as %s while you'"'"'re logged in as %s.\n' "$2" "$1" "$2"
+  printf '    Continue\n  ❯ Go Back\n  enter to confirm · esc to cancel\n'
+}
+other18() { printf '  Delete everything?\n    No\n  > Yes\n  enter to confirm · esc to cancel\n'; }
+oncont() { sed 's/^    Continue$/  ❯ Continue/; s/^  ❯ Go Back/    Go Back/'; }
+reset; { second $u1 $u2; wrapped $u1 $o; } >"$T/panes/%12"; alone17 "a trusted screen quoted above a wrapped one of another account"
+reset; { second $u1 $u2 | sed '/^    Continue$/,$d'; wrapped $u1 $o; } >"$T/panes/%12"; alone17 "the same, the quote cut before its rows"
+reset; { second $u1 $u2 | sed '/enter to confirm/,$d'; wrapped $u1 $o; } >"$T/panes/%12"; alone17 "the same, the quote cut before its footer"
+reset; { second $u1 $u2 | sed '/^    Continue$/,$d'; printf '  Delete everything?\n  ❯ Continue\n    Go Back\n  enter to confirm · esc to cancel\n'; } >"$T/panes/%12"
+alone17 "a quote cut before its rows above another question with the same rows"
+reset; { second $u1 $u2 | oncont; other18; } >"$T/panes/%12"; alone17 "a quote with its cursor on Continue above another dialog with that footer"
+reset; { dialog $u1 $u2 | sed 's/^  ❯ Exit/    Exit/; s/^    Continue, and/  ❯ Continue, and/'; other18 | sed 's/cancel/exit/'; } >"$T/panes/%12"; alone17 "the first screen quoted above another dialog with its footer"
+reset; { dialog $u1 $u2; second $u1 $o; } >"$T/panes/%12"; alone17 "a trusted first screen above an untrusted second one"
+reset; { second $u1 $u2; dialog $o $u2; } >"$T/panes/%12"; alone17 "a trusted second screen above an untrusted first one"
+
+# the old lines of a parked seat's history, redrawn above its input box
+cp "$T/box" "$T/box.o"
+for h in 'API Error: 401 Please run /login' 'Claude usage limit reached'; do
+  reset; dialog $u1 $u2 >"$T/panes/%12"; { echo "  $h"; cat "$T/box.o"; } >"$T/box"; out="$(run DRY_RUN=0)"; rc=$?
+  [[ $rc == 0 && "$(keys)" == "%12 $D3" && ! -s "$T/sent" && "$out" == *"failed=0 parked=1"* ]] \
+    && pass "18 parked, answered, '$h' above its input box: ready" || { fail "18 history '$h' rc=$rc"; echo "$out"; }
+done
+reset; dialog $u1 $u2 >"$T/panes/%12"; { cat "$T/box.o"; echo '  Not logged in · Run /login'; } >"$T/box"; out="$(run DRY_RUN=0)"; rc=$?
+[[ $rc == 1 && "$out" == *"c-702 NOT ready"*"auth/login"* && "$out" == *"failed=1 parked=1"* ]] \
+  && pass "18 parked, answered, the footer below its box says not logged in: failed" || { fail "18 not logged in rc=$rc"; echo "$out"; }
+cp "$T/box.o" "$T/box"
+
+# the first $CUT reads of pane %12 show the screen half drawn
+cat >"$T/bin/capslow" <<EOF_SLOW
+#!/bin/sh
+[ "\$1" = %12 ] || exec cat "$T/panes/\$1"
+n=\$(cat "$T/capn" 2>/dev/null || echo 0); n=\$((n + 1)); echo \$n >"$T/capn"
+if [ \$n -le \$CUT ]; then head -n 5 "$T/panes/%12"; else cat "$T/panes/%12"; fi
+EOF_SLOW
+chmod +x "$T/bin/capslow"
+reset; rm -f "$T/capn"; second $u1 $u2 >"$T/after/c-702"; printf 'c-702 999999702 %%12\n' >"$T/agents"
+out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0 LOGIN_CAPTURE_CMD="env CUT=4 $T/bin/capslow")"; rc=$?; ok17 "a resumed seat, the screen half drawn on the first reads" 0 ""
+reset; dialog $u1 $u2 | tee "$T/loop" >"$T/panes/%12"; second $u1 $u2 >"$T/second"; out="$(run DRY_RUN=0)"; rc=$?
+[[ $rc == 1 && "$(keys | tr '|' '\n' | grep -c Enter)" == 3 && "$out" == *"failed=1 parked=1"* ]] \
+  && pass "18 two screens that follow each other without end: 3 answers in all, failed" || { fail "18 loop rc=$rc"; echo "$out"; cat "$T/calls"; }
 
 echo "=== spl-auth-replica-resume${RESUME_RED:+ (RED control $RESUME_RED)}: $fails failure(s) ==="
 ((fails == 0))

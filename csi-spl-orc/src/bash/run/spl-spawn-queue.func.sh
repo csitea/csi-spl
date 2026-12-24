@@ -231,9 +231,9 @@ spl_spawn_q_rows() {
 # placement, a far box's serve). Rows jq cannot read hold everything, with
 # one WARN line (a gate that fails closed). In the caller's shell.
 # SPL-8402: a queued priority-1 row that cannot start (spl_spawn_q_p1_stuck:
-# held on its After: line, or its discussion paused) holds no row: it is not
-# in REPLY, but in SPL_SPAWN_P1_STUCK ("<ask8> (<placement>): <why>", one per
-# line; its full ask id in SPL_SPAWN_P1_STUCK_IDS), and its prerequisites
+# held on its After: line, by its work window, or its discussion paused)
+# holds no row: it is not in REPLY, but in SPL_SPAWN_P1_STUCK
+# ("<ask8> (<placement>): <why>", one per line; its full ask id in SPL_SPAWN_P1_STUCK_IDS), and its prerequisites
 # keep their exemption, also when every priority-1 row is stuck and the
 # return is 1 (R7 c-839 W1: the caller reads SPL_SPAWN_P1_EXEMPT whatever
 # the return). Before, 2 priority-1
@@ -264,10 +264,15 @@ spl_spawn_q_p1_r() {  # ROWS
 }
 
 # 0 = ROW, a queued priority-1 ask, cannot start, so it holds no other row
-# (SPL-8402); REPLY = why ("held on <KEY|slug>", "topic <t8> paused by ...").
+# (SPL-8402); REPLY = why ("held on <KEY|slug>", "work window <class> (...):
+# placed from ...", "topic <t8> paused by ...").
 # The same tests the placer holds the row itself on: its brief here, the
 # After: state on the last fetched trunk (spl_spawn_after_state, the delay
-# included); its brief not here, the "held: waiting on <slug>[ (<KEY>)]:"
+# included); its class held by its work window now (SPL-9271; the placer's
+# own verdict, spl_ww_ask_held_r: from the window, not from last tick's WAIT
+# line, so it is right on the first tick, and it holds again the tick the
+# window opens; a `Blocker:` brief is not held); its brief not here, the
+# "held: waiting on <slug>[ (<KEY>)]:"
 # reason its own box sent the hub (spl_spawn_place_home_p1_send); its
 # discussion or a topic its brief names paused (spl_spawn_paused_why; a read
 # that fails counts as live); SPL-8402 gap 3 (owner HUM-10, poll cc00cd61 =
@@ -297,6 +302,8 @@ spl_spawn_q_p1_stuck() {  # ROW
     fi
   fi
   if [[ "$hr" =~ $rx ]]; then REPLY="held on ${BASH_REMATCH[3]:-${BASH_REMATCH[1]}}"; return 0; fi
+  declare -F spl_ww_ask_held_r >/dev/null || source "$PROJ_PATH/src/bash/run/spl-work-windows.func.sh"
+  spl_ww_ask_held_r "$1" && return 0
   spl_spawn_q_p1_hold_r "$1"
   [[ -z "$REPLY" ]] || return 0
   spl_spawn_place_topics_r pause "$1"

@@ -78,6 +78,16 @@
 #      position 3) first, Sat and Tue 08:00, one bypass log line (WHY
 #      blocker); without the line the band takes the bug row (control); a
 #      blocker lane's new session gets no held note
+#   8. PRIO-01 first and the work windows (SPL-9271; measured 2026-12-23
+#      15:53Z: a priority 1 refactor row held by its window held 91 lower
+#      rows): at Tue 08:00, with no WAIT line yet (the first tick), such a
+#      row holds no lower row, its WAIT line says so, and at 20:00 it holds
+#      them again and is taken first; its brief's Class: and an R7 seat's
+#      count as in 2; CONTROLS that still hold the lower rows: a priority 1
+#      bug row, the refactor row outside the window, a refactor row with a
+#      Blocker: line (it stays in line, alone); the claim path
+#      (spl_spawn_claim_p1) answers as the placer in each; RED CONTROL: the
+#      window not read in spl_spawn_q_p1_stuck
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -106,6 +116,7 @@ VARIANTS='
       noboot) eval "$(declare -f spl_wwl_restart | sed "s/ WD_BOOT_ID=\"\$1\"//")" ;;
       norc3) eval "$(declare -f spl_wwl_restore | sed "s/rc == 3/rc == 99/")" ;;
       nopause) spl_wwl_paused() { return 1; } ;;
+      nop1) spl_ww_ask_held_r() { REPLY=""; return 1; } ;;
       nodedupe) spl_wwl_records() { local f; for f in "$SPOOL_ROOT"/*/lifetime/work-window-held; do [[ -f "$f" ]] || continue
                   f="${f%/lifetime/work-window-held}"; printf "%s\n" "${f##*/}"; done; } ;;
     esac'
@@ -605,6 +616,37 @@ a="$(band 2026-12-05T11:00Z ROWS="$T/rows-k.json")"; b="$(band 2026-12-01T07:00Z
 if [[ "$a $b $c" == "k1 k1 r1" ]] && [[ "$(awk -F'\t' '$2 == "k1" && $3 == "blocker"' "$T/asks/bypass.tsv" | wc -l)" == 1 ]]; then
   pass "7 the band pick takes the Blocker: refactor row (position 3) first on Sat and at Tue 08:00, one bypass log line (blocker); without the line the band takes the bug row (control)"
 else fail "7 band: Sat '$a', Tue 08:00 '$b', control '$c', bypass $(cat "$T/asks/bypass.tsv" 2>/dev/null)"; fi
+
+# 8. PRIO-01 first and the work windows (SPL-9271) ---------------------------------------------
+# p1line: the ask ids left after the PRIO-01 hold, then the work window hold,
+# as the tick runs them, then the band's pick, then the claim of b1 (ok | refused).
+p1line() {  # NOW ROWS_JSON [ENV...]
+  rm -f "$T/asks/.place.wait"; printf '%s' "$2" >"$T/rows-1.json"
+  run "$1" 'for f in queue claim; do source "$PROJ_PATH/src/bash/run/spl-spawn-$f.func.sh"; done; eval "$VARIANTS"; all="$(cat "$ROWS")"; spl_ww_state
+    r="$(spl_spawn_place_p1_hold "$all" "$all" 2>"$SPOOL_ASKS_DIR/log")"; r="$(spl_spawn_place_work_window_hold "$r" 2>>"$SPOOL_ASKS_DIR/log")"
+    h="$(spl_spawn_place_band "$(jq -c ".[0]" <<<"$r")" "$r" c-002@sat 2>/dev/null | jq -r .ask_id)"
+    SPL_WW_HELD=""; c=ok; spl_spawn_claim_p1 "$all" "$(jq -c ".[] | select(.ask_id == \"b1\")" <<<"$all")" >/dev/null 2>&1 || c=refused
+    printf "%s|%s|%s\n" "$(jq -r "[.[].ask_id] | join(\" \")" <<<"$r")" "$h" "$c"' ROWS="$T/rows-1.json" "${@:3}" | tail -n 1
+}
+p1rows() {  # CLASS SLUG [FLAG FLAG_MSG]: a priority 1 row p1 and a priority 2 bug row b1 ahead of it in time
+  jq -n -c --arg c "$1" --arg s "$2" --arg f "${3:-}" --arg m "${4:-}" '[
+    {ask_id: "p1", state: "queued", priority: 1, class: $c, flag: $f, flag_msg: $m, placement: ("claude:" + $s), enqueued_at: "2026-12-01T06:00:00Z", position: 1, queue_len: 2, _l: true},
+    {ask_id: "b1", state: "queued", priority: 2, class: "bug", placement: "claude:c002-bug-perf-round-counters", enqueued_at: "2026-12-01T05:00:00Z", position: 2, queue_len: 2, _l: true}]'
+}
+eq8() { [[ "$2" == "$3" ]] && pass "8 $1" || fail "8 $1: got '$2', want '$3', log $(cat "$T/asks/log")"; }
+R1="$(p1rows refactor c002-plain-refactor)"
+eq8 "Tue 08:00, first tick: a priority 1 refactor row held by its window holds no lower row; the claim agrees" "$(p1line 2026-12-01T07:00Z "$R1")" "b1|b1|ok"
+[[ "$(waitline p1)" == "$LR: placed from Tue 2026-12-01 20:00 CET (19:00Z); priority 1: does not hold the queue (SPL-8402)" && -z "$(waitline b1)" ]] &&
+  grep -q "INFO PRIO-01 first (SPL-8402): priority-1 row(s) that cannot start hold no row: p1 (claude:c002-plain-refactor): $LR: placed from Tue 2026-12-01 20:00 CET (19:00Z)" "$T/asks/log" &&
+  pass "8 ... its WAIT line and the INFO line say it does not hold the queue" || fail "8 WAIT: p1 '$(waitline p1)' b1 '$(waitline b1)', log $(cat "$T/asks/log")"
+eq8 "Tue 20:00: the window opens: the row holds the lower row again and is taken first" "$(p1line 2026-12-01T19:00Z "$R1")" "p1|p1|refused"
+eq8 "CONTROL Tue 07:59 (outside the window): a priority 1 refactor row holds the lower row" "$(p1line 2026-12-01T06:59Z "$R1")" "p1|p1|refused"
+eq8 "CONTROL Tue 08:00: a priority 1 bug row holds the lower row" "$(p1line 2026-12-01T07:00Z "$(p1rows bug c002-bug-perf-round-counters)")" "p1|p1|refused"
+eq8 "CONTROL Tue 08:00: a priority 1 refactor row with a Blocker: line stays in line and holds the lower row" "$(p1line 2026-12-01T07:00Z "$(p1rows refactor c002-blk-refactor)")" "p1|p1|refused"
+eq8 "Tue 08:00: a priority 1 refactor row whose brief is a perf round is held by the perf window" "$(p1line 2026-12-01T07:00Z "$(p1rows refactor c002-perf-round-24-p24-02)" RHYTHM_CNF="$T/perfonly.yaml")" "b1|b1|ok"
+eq8 "Tue 08:00: a priority 1 R7 seat row (feature + bypass) of a refactor lane holds no lower row" "$(p1line 2026-12-01T07:00Z "$(p1rows feature c002-x-refactor-reviewer bypass "$GO")")" "b1|b1|ok"
+VARIANT=nop1; got="$(p1line 2026-12-01T07:00Z "$R1")"; VARIANT=none
+eq8 "RED CONTROL: the window not read in spl_spawn_q_p1_stuck: nothing is placed and the claim is refused" "$got" "|null|refused"
 
 echo
 ((fails == 0)) && { echo "spl-work-windows: all passed"; exit 0; }

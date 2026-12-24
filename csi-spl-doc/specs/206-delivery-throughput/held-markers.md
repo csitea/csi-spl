@@ -54,7 +54,8 @@ an earlier hold dropped; held on `After:`, the line is `held: <state>; <earlier 
 P1 = `eprio` 1: priority 1 or a `ci` row, as for the barrier and the preempt (gap 1); the band 
 still takes the oldest priority-1 row before a `ci` row. While a fleet P1 row is `queued` (or 
 `placing` < 30 min) and can start, every non-exempt row below P1 holds (`p1_hold` `p:518`, claims 
-`c:74`). One that cannot start (`q_p1_stuck`: `After:` held, topic paused, or its last hold agy, 
+`c:74`). One that cannot start (`q_p1_stuck`: `After:` held, its work window 
+(SPL-9271, `spl_ww_ask_held_r`: from the window itself), topic paused, or its last hold agy, 
 vendor quota, cordon or silent box, `q_p1_hold_r`: this box's `.place.wait`, else the hub reason; 
 gap 3) holds nothing; its prerequisites stay exempt. A hub `paused` P1 row is outside the set 
 (`q_p1_r` `q:242` selects `queued`/`acked`). A P1 head may preempt.

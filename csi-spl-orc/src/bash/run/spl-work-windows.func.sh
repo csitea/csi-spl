@@ -253,6 +253,38 @@ spl_ww_wait_text() {  # CLASS
   printf '%s: placed from %s' "$(spl_ww_label "$1")" "$([[ -n "$e" ]] && spl_ww_when "$e" || echo "the window's end")"
 }
 
+# The one verdict of a queued ask row against the work windows: 0 = held now,
+# REPLY = its class; 1 = its class is open (REPLY = the class); 2 = its class
+# is held but its brief marks a blocker (REPLY = why, SPL_WW_ROW_CLASS = the
+# class). SEAT 1 = an R7 review or panel seat: its brief's Class: line comes
+# first. The placer's hold (spl_spawn_place_work_window_hold) and the PRIO-01
+# rule (spl_spawn_q_p1_stuck, SPL-9271) both ask it, so they never disagree.
+# A row with no brief here is judged on its own class, by both.
+spl_ww_row_held_r() {  # CLASS SLUG [SEAT]
+  local f=""
+  [[ -n "$2" && "$2" != */* && "$2" != *..* ]] && { spl_spawn_place_brief_r "$2"; f="$REPLY"; }
+  if [[ "${3:-0}" == 1 ]]; then spl_ww_class_r "$f" "" "$1"; else spl_ww_class_r "$f" "$1" ""; fi
+  SPL_WW_ROW_CLASS="$REPLY"
+  spl_ww_held "$SPL_WW_ROW_CLASS" || return 1
+  spl_ww_blocker "$f" && return 2
+  REPLY="$SPL_WW_ROW_CLASS"
+  return 0
+}
+
+# 0 = ROW (an ask), queued, is held by its work window now; REPLY = its label
+# and open edge (spl_ww_wait_text). Read from the window itself, so the first
+# tick of a hold and the first tick after it are right (SPL-9271).
+spl_ww_ask_held_r() {  # ROW
+  local cls slug seat=0
+  REPLY=""
+  [[ -n "${SPL_WW_HELD:-}" ]] || spl_ww_state
+  [[ -n "${SPL_WW_HELD// /}" ]] || return 1
+  IFS=$'\x1f' read -r cls slug < <(jq -r '[(.class // ""), (.placement // "" | sub("^[^:]*:"; ""))] | join("\u001f")' <<<"$1" 2>/dev/null)
+  [[ -z "$(spl_ww_seat_ids "[$1]")" ]] || seat=1
+  spl_ww_row_held_r "$cls" "$slug" "$seat" || { REPLY=""; return 1; }
+  REPLY="$(spl_ww_wait_text "$REPLY")"
+}
+
 # 2g. Spec 166 rows B9 and B10: every queued row whose class is held now
 # HOLDS: it stays queued at its place, out of this tick's line, never
 # declined or dead-lettered, so the rows behind it are placed; its
@@ -263,27 +295,28 @@ spl_ww_wait_text() {  # CLASS
 # Class: line first, as the share counts it (SPL-6221); perf from the brief's
 # heading (spl_ww_class). A row whose brief says `Blocker: <why>`
 # (spl_ww_blocker, SPL-7709) is never held: one "OPEN blocker" line. Outside
-# the window the lines go and the rows are placed in queue order. Prints
-# ROWS minus the held ones.
+# the window the lines go and the rows are placed in queue order. A held
+# priority-1 row's line ends "does not hold the queue" (spl_spawn_place_p1_note,
+# SPL-9271). Prints ROWS minus the held ones.
 spl_spawn_place_work_window_hold() {  # MARKED ROWS
-  local id cls slug f c seats held=()
+  local id cls slug prio c seat rc seats held=()
   local -A cnt=() ids=()
   [[ -n "${SPL_WW_HELD:-}" ]] || spl_ww_state
   if [[ -n "${SPL_WW_HELD// /}" ]]; then
     seats=" $(spl_ww_seat_ids "$1" | tr '\n' ' ') "
-    while IFS=$'\t' read -r id cls slug; do
+    while IFS=$'\x1f' read -r id cls slug prio; do  # not a tab: IFS whitespace folds an empty class
       [[ -n "$id" ]] || continue
-      f=""; [[ -n "$slug" && "$slug" != */* && "$slug" != *..* ]] && { spl_spawn_place_brief_r "$slug"; f="$REPLY"; }
-      if [[ "$seats" == *" $id "* ]]; then spl_ww_class_r "$f" "" "$cls"; else spl_ww_class_r "$f" "$cls" ""; fi
-      c="$REPLY"
-      spl_ww_held "$c" || continue
-      if spl_ww_blocker "$f"; then
+      seat=0; [[ "$seats" == *" $id "* ]] && seat=1
+      rc=0; spl_ww_row_held_r "$cls" "$slug" "$seat" || rc=$?
+      (( rc != 1 )) || continue
+      c="$SPL_WW_ROW_CLASS"
+      if (( rc == 2 )); then
         do_log "INFO OPEN blocker: ask ${id:0:8} ($c) is not held by the $(spl_ww_label "$c"): its brief says Blocker: ${REPLY:0:120} (SPL-7709)" >&2
         continue
       fi
       held+=("$id"); cnt[$c]=$(( ${cnt[$c]:-0} + 1 )); ids[$c]+="${ids[$c]:+ }${id:0:8}"
-      spl_spawn_place_wait "$id" "$(spl_ww_wait_text "$c")"
-    done < <(jq -r '.[] | select(.state == "queued") | [.ask_id, (.class // ""), (.placement // "" | sub("^[^:]*:"; ""))] | @tsv' <<<"$1")
+      spl_spawn_place_wait "$id" "$(spl_ww_wait_text "$c")$(spl_spawn_place_p1_note "$prio")"
+    done < <(jq -r '.[] | select(.state == "queued") | [.ask_id, (.class // ""), (.placement // "" | sub("^[^:]*:"; "")), (.priority // 3 | tostring)] | join("\u001f")' <<<"$1")
     for c in "${!cnt[@]}"; do
       do_log "INFO hold reason=$(spl_ww_label "$c"): ${cnt[$c]} $c row(s) stay queued in place; the rows behind them are placed (spec 166 row B10; held: ${ids[$c]})" >&2
     done

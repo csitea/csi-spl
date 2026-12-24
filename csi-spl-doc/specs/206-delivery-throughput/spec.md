@@ -58,7 +58,7 @@ Numbering: `ls csi-spl-doc/specs` on that tree ends at `205-qto-doc-versions`;
 | F11 | SPL-8330 | R18, R19 | Keep pre-push hooks sub-second (fast formatting and secret scanning only; heavier static analysis to parallel CI jobs) and use remote build/test caching across CI runners and agent sandboxes (owner HUM-10, t1 e0b0eb5c, msg 13c20a0f; poll cdf9f3a8 answer 0904e8be). |
 | F14 | SPL-8403 | section 2.14 | Unstuck the queue: one named operation demotes the priority-1 rows that cannot start, shifts every open priority n+1, pins the one fleet blocker to 1 and tells every live and paused lane (owner HUM-10, 2026-12-18 ~10:0xZ). |
 | F12 | SPL-8329 | section 2.12 | Standing reviewer seats (one per box) keep their lanes' re-reviews, and a change on the high-risk paths gets two parallel reviewers; two cnf switches (owner HUM-10, poll 66cf1766 answer A). |
-| F13 | SPL-8310, SPL-8402 | section 2.13 | PRIO-01 first, and alone: while a priority 1 row of the fleet is not started, no row below priority 1 is placed or claimed by hand; its `After:` prerequisites stay in line (owner HUM-10, 2026-12-17 ~11:5xZ); a priority 1 row that cannot start (held on an unlanded `After:`, paused) holds no row (2026-12-18). |
+| F13 | SPL-8310, SPL-8402 | section 2.13 | PRIO-01 first, and alone: while a priority 1 row of the fleet is not started, no row below priority 1 is placed or claimed by hand; its `After:` prerequisites stay in line (owner HUM-10, 2026-12-17 ~11:5xZ); a priority 1 row that cannot start (held on an unlanded `After:`, by its work window, paused) holds no row (2026-12-18). |
 | F15 | SPL-8404 | section 2.15, R20, R21, R22 | Smaller, faster lanes: a diff-size cap per lane (~200 lines, split above it), docs and tests land on the deterministic gates alone with no R7, and stacked lanes (a dependent lane starts on its parent's unlanded branch) (owner HUM-10, topic 83a983d9, poll b329b9dc answer A,B,C, msg 9743150a). |
 | F16 | SPL-8404 | section 2.16, R23, R24, R25 | Verify by progressive delivery: API contract tests between the WUI and the hub with the browser e2e cut to a smoke set in the critical path, a WUI canary (a Firebase Hosting preview channel, then promote), and a rollback trigger on latency and error SLOs after the canary window (owner HUM-10, topic d3ad74f8, poll 505a1752 answer A,B,C, msg d8d8194c). |
 
@@ -1279,8 +1279,11 @@ bypassing means".
   queued and held on an `After:` prerequisite that has not landed on
   origin/master (the placer's own test, `spl_spawn_after_state`, its
   delay included; for a brief on another box the "held: waiting on ..."
-  reason its box sent the hub), or its discussion paused
-  (`spl_spawn_q_p1_stuck`). It stays queued at priority 1 and is taken
+  reason its box sent the hub), its class held by its work window now
+  (SPL-9271: `spl_ww_ask_held_r`, the verdict of the placer's own window
+  hold, read from the window and not from the last tick's wait line; a brief
+  with a `Blocker:` line is not held, so it still holds the lower rows), or
+  its discussion paused (`spl_spawn_q_p1_stuck`). It stays queued at priority 1 and is taken
   first the moment it can start; its prerequisites keep their exemption,
   also when every priority 1 row is such a row (R7 c-839 W1);
   one INFO line a tick names it, and its own Waits on ends "priority 1:

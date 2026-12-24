@@ -15,7 +15,7 @@
 # @param ISSUE_PRIORITY ISSUE_LEVEL ISSUE_LABEL ISSUE_EPIC (optional) - comma lists
 # @param ISSUE_KIND (optional) - epic | issue
 # @param ISSUE_SORT (optional) - priority (default) | level | deadline | updated | created
-# @param ISSUE_LIMIT (optional) - page size 1..500, default 100
+# @param ISSUE_LIMIT (optional) - page size 1..500, default 100 (spl_issue_list_fetch pages at most 100)
 # @param DESK_BOX (optional) - default box-desk
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @example ENV=dev TENANT_ID=t1 DESK_AGENT=CLE-00 DRY_RUN=0 ./run -a do_spl_issue_list
@@ -104,14 +104,46 @@ sys.stdout.write("\n")
 PY
 }
 
+# spl_issue_list_cap_args ARRAY ARGS...: copy ARGS, capping any --limit N or
+# --limit=N above 100 to 100 and adding --limit 100 when absent, so no page
+# crosses the hub CLI's 1 MiB frame limit (SPL-9290).
+spl_issue_list_cap_args() {
+  local -n _sil_capped="$1"; shift
+  local has_limit=0 v
+  _sil_capped=()
+  while (( $# )); do
+    case "$1" in
+      --limit)
+        has_limit=1
+        if (( $# >= 2 )); then
+          v="$2"
+          [[ "$v" =~ ^[1-9][0-9]*$ ]] && (( v > 100 )) && v=100
+          _sil_capped+=(--limit "$v")
+          shift 2; continue
+        fi
+        _sil_capped+=("$1") ;;
+      --limit=*)
+        has_limit=1
+        v="${1#--limit=}"
+        [[ "$v" =~ ^[1-9][0-9]*$ ]] && (( v > 100 )) && v=100
+        _sil_capped+=(--limit "$v") ;;
+      *) _sil_capped+=("$1") ;;
+    esac
+    shift
+  done
+  (( has_limit )) || _sil_capped+=(--limit 100)
+}
+
 # spl_issue_list_fetch <list flags>: every page, as the one JSON document
 # spl_desk_issue prints. This reads even during a dry run, so a bulk archive
-# can count keys without archiving any. It stops on an empty next_cursor.
+# can count keys without archiving any. It caps each page at 100 and stops on
+# an empty next_cursor.
 spl_issue_list_fetch() {
   local cursor="" n=0 page
-  local -a pages=()
+  local -a base=() pages=()
+  spl_issue_list_cap_args base "$@"
   while true; do
-    local -a a=("$@")
+    local -a a=("${base[@]}")
     [[ -n "$cursor" ]] && a+=(--cursor "$cursor")
     page="$(mktemp)"
     if ! spl_desk_issue_run list "${a[@]}" >"$page"; then

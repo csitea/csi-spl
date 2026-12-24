@@ -452,7 +452,7 @@ cat >"$T/diss-arc.json" <<'EOF'
  {"key": "SPL-910", "title": "archived done", "status": "done", "completed_at": "2026-01-15T13:00:00Z", "updated_at": "2026-01-15T13:00:00Z", "archived_at": "2026-01-15T13:00:00Z"}]}}
 EOF
 got="$(bash -c 'do_log() { :; }; source "$1"; do_spl_desk_cnf() { :; }; spl_desk_issue_run() { echo "$*"; }; spl_reflection_ended_read' _ "$FUNC")"
-[[ "$got" == "list --status diss,archived --sort updated --limit 500" ]] &&
+[[ "$got" == "list --status diss,archived --sort updated --limit 100" ]] &&
   pass "15b. the read lists the diss and the archived issues" || fail "15b. read: $got"
 got="$(fn spl_reflection_ended 2026-01-14T19:30:00Z 2026-01-15T19:30:00Z <"$T/diss-arc.json")"
 grep -qxF -- '- SPL-912 ended diss 2026-01-15T14:00:00Z (archived): archived after its diss' <<<"$got" &&

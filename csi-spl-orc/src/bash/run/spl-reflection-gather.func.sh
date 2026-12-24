@@ -528,7 +528,7 @@ spl_reflection_reverts() {
 # diss in the window; the other 28 were archived.
 spl_reflection_ended_read() {
   do_spl_desk_cnf >/dev/null 2>&1 || return 1
-  spl_desk_issue_run list --status diss,archived --sort updated --limit 500
+  spl_desk_issue_run list --status diss,archived --sort updated --limit 100
 }
 
 # spl_reflection_ended <since iso> <until iso> < issues JSON: the ones ended

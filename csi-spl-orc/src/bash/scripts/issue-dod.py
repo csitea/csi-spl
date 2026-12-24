@@ -40,16 +40,19 @@ LINES = [
 SHORT = {"ac": 0, "review": 1, "go": 2, "checks": 3, "trace": 4, "deploy": 5}
 NO_EVIDENCE = {"", "pending", "-", "—", "tbd", "todo", "none", "n/a"}
 PLACEHOLDER = {"pending", "tbd", "todo", "none"}
+UNSET = "to be defined"  # the hub's IssueAttrDefault
 
 
 def no_evidence(value):
     """The hub's dodNoEvidenceValue: a placeholder, a value that starts with a
-    placeholder word, or an n/a with no (why)."""
+    placeholder word or with UNSET, or an n/a with no (why)."""
     v = value.strip().lower()
     if v in NO_EVIDENCE:
         return True
     words = v.split()
     if words and words[0].strip(".,:;!?()") in PLACEHOLDER:
+        return True
+    if " ".join(words[:3]).strip(".,:;!?()") == UNSET:
         return True
     return v.startswith("n/a") and "(" not in v
 

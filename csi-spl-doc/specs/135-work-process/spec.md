@@ -654,237 +654,301 @@ bound to one discussion** (flagged as owner question Q9 below).
 
 ## 14. Required issue attributes in their own database fields (phase 2, SPL-9355)
 
-Owner HUM-10, t1 `457d4cd2` (msgs `835e06b1`, `07546ba0`) and t1 `3bd6710e`
-(msgs `ba32ca1c`, `6b5d6f36-2094-4bb1-9634-810dfe19dd16`,
-`1b3a8f12-602a-4893-a25f-7de3b03b10e0`, 2026-12-24): every required
-attribute of an issue — Context / Why, Scope & Non-Goals, Acceptance
-Criteria, Traceability anchor, Type, and the six Definition of Done lines —
-gets its own `NOT NULL` `text` column with default `'to be defined'` in
-`issues`, and its own field in the web app's issue form. `description` stays
-as its own field.
+Decided by the owner (HUM-10, t1 `3bd6710e`, 2026-12-24):
 
-Code references below were verified on `origin/master` commit
-`5f73701724af185ed25b4e70f6af739a36f94cad`.
+- Every attribute gets its own non-null text field, in the database and in
+  the web app's issue form, the Definition of Done included (msg
+  `6b5d6f36-2094-4bb1-9634-810dfe19dd16`; NOT NULL first in t1 `457d4cd2` msg
+  `07546ba0`, the default in t1 `3bd6710e` msg `ba32ca1c`).
+- "The description should still be there anyway" (msg
+  `1b3a8f12-602a-4893-a25f-7de3b03b10e0`).
+- The hub starts to refuse a create without the fields only once the web app,
+  the command line and our own scripts all send them (Q10, 14.7).
 
-### 14.1 Today's hub behaviour and the new columns
+This section is a plan: a row is built only when 14.6 says so. Every
+statement about today's code was read on `origin/master` `e1ba65f8b`. Short
+paths: `hub/` and `store/` are in
+`csi-spl-api/src/go/spool-hub-api/internal/`, `cmd/` and `mcp/` beside them
+(`mcp/` in `internal/`), `rdb/` is `csi-spl-rdb/src/sql/postgres/spool-hub/`,
+`run/`, `scripts/` and `tests/` are in `csi-spl-orc/src/bash/`, `wui/` is
+`csi-spl-wui/src/`.
 
-**What the hub does today (`origin/master` `5f737017`):**
+Words used below:
 
-- **Parser:** `IssueAttrLines` (`csi-spl-api/src/go/spool-hub-api/internal/hub/issue_required_attrs.go:36-42`)
-  lists the five phase-1 line names (`Context / Why`, `Scope & Non-Goals`,
-  `Acceptance Criteria`, `Traceability anchor`, `Type & Priority`).
-  `issueAttrLineRe` (`issue_required_attrs.go:114-122`) and `IssueAttrValue`
-  (`issue_required_attrs.go:189-196`) parse `Name: value` lines from
-  `description`. `checkIssueAttrs` (`issue_required_attrs.go:253-264`)
-  exists and is tested in `issue_required_attrs_internal_test.go`, but is
-  not yet called by `handleCreateIssue` or `agentCreateIssue`.
-- **Default at create:** `createIssueOn`
-  (`csi-spl-api/src/go/spool-hub-api/internal/hub/issues.go:393-456`, at
-  `411-413`) calls `issueAttrsFill(in.Description, IssueAttrLines)`
-  (`issue_required_attrs.go:148-167`), which fills any missing or empty line
-  in `description` with `IssueAttrDefault` (`"to be defined"`,
-  `issue_required_attrs.go:131`) when `issueAttrsOn` is true and the create
-  is not an epic or feature.
-- **Default at read and `attrs` field:** `issueJSON.Attrs`
-  (`issues.go:81`, `map[string]string` with `json:"attrs,omitempty"`) is
-  populated by `toIssueJSON` (`issues.go:140-155`, at `154`) via
-  `issueAttrsOf(i, IssueAttrLines)` (`issue_required_attrs.go:172-184`),
-  returning `"to be defined"` for any missing line on non-epic/non-feature
-  issues (`nil` on epics/features). `ListIssueSheet`
-  (`csi-spl-api/src/go/spool-hub-api/internal/store/issues_postgres.go:22-24,422-424`)
-  selects `issueSheetCols` without `description` (P5-06, up to 0.9 MB of
-  `description` detoasted per list read on prd); **`issueSheetCols` does not
-  change**. List rows (browser and agent) carry neither the 11 fields nor
-  `attrs` (the agent list already hits the 1 MiB frame limit, SPL-9290, and
-  sending each value in its field, in `attrs`, and in the old line would
-  bloat list reads); `issue get` and the browser's single-issue read carry
-  both.
-- **Definition of Done today:** `dodLines` (`issue_dod.go:25`) defines six
-  lines (`AC verified`, `Review passed`, `GO given`, `Checks green`,
-  `Traceability complete`, `Deployed`). `dodBlock` (`issue_dod.go:54-75`)
-  parses them from `description`, `dodNoEvidenceValue` (`issue_dod.go:40-49`)
-  rejects placeholders (`pending`, `tbd`, `todo`, `none`, `""`, `-`, `—`,
-  bare `n/a`), and `dodGate` (`issue_dod.go:95-123`, called from
-  `updateIssue` at `issues.go:495`) refuses moves to `done` (`409
-  dod_incomplete`) or block removal (`409 dod_removed`).
+- **field**: one of the 11 new columns, and the JSON field of the same name.
+- **line**: the `Name: value` line of a field in `description` (for the
+  Definition of Done, its item in the block).
+- **unset**: the value `to be defined` (`IssueAttrDefault`).
+- **served**: `cd csi-spl-orc && ENV=<dev|prd> ./run -a do_check_deploy_lag`
+  reads `current` for that commit, on dev AND prd.
+- **on every desk box**: `do_spl_box_update` has run there after the land
+  (cron, twice a day): it brings the checkout and the `spool` binary to trunk.
 
-**New columns on `issues` (11 `text` columns, all `NOT NULL DEFAULT 'to be defined'`):**
+### 14.1 Today, and the 11 fields
 
-| attribute | column | type / constraint | notes |
-|---|---|---|---|
-| Context / Why | `attr_context` | `text NOT NULL DEFAULT 'to be defined'` | replaces `Context / Why:` line |
-| Scope & Non-Goals | `attr_scope` | `text NOT NULL DEFAULT 'to be defined'` | replaces `Scope & Non-Goals:` line |
-| Acceptance Criteria | `attr_acceptance` | `text NOT NULL DEFAULT 'to be defined'` | replaces `Acceptance Criteria:` line |
-| Traceability anchor | `attr_anchor` | `text NOT NULL DEFAULT 'to be defined'` | replaces `Traceability anchor:` line |
-| Type | `attr_type` | `text NOT NULL DEFAULT 'to be defined'` | leading word `Feature`, `Bug`, or `Chore` in that exact spelling (`to be defined` for anything else, and the line stays in `description`); `attrs["Type & Priority"]` is built as `<attr_type>, prio <priority>`, or `'to be defined'`; `priority` stays in `issues.priority` (`0047_issues.sql:53`, `0055_issue_prio_status.sql:25`) |
-| DoD: AC verified | `dod_ac` | `text NOT NULL DEFAULT 'to be defined'` | `dodNoEvidenceValue` treats `'to be defined'` as no evidence |
-| DoD: Review passed | `dod_review` | `text NOT NULL DEFAULT 'to be defined'` | same |
-| DoD: GO given | `dod_go` | `text NOT NULL DEFAULT 'to be defined'` | same |
-| DoD: Checks green | `dod_checks` | `text NOT NULL DEFAULT 'to be defined'` | same |
-| DoD: Traceability complete | `dod_trace` | `text NOT NULL DEFAULT 'to be defined'` | same |
-| DoD: Deployed | `dod_deploy` | `text NOT NULL DEFAULT 'to be defined'` | same |
+| what | today | where |
+|---|---|---|
+| the five attribute lines | `IssueAttrLines`, read by `IssueAttrValue`: the first line with a value wins | `hub/issue_required_attrs.go:36`, `:114`, `:189` |
+| create | `issueAttrsFill` adds or fills each missing line with `to be defined` | `hub/issues.go:411-413`, `hub/issue_required_attrs.go:148` |
+| read | `attrs`, name to value, built from the lines; none on an epic or a feature | `hub/issues.go:81`, `:154`, `hub/issue_required_attrs.go:172` |
+| the refusal | `checkIssueAttrs` exists and is tested; no door calls it | `hub/issue_required_attrs.go:253` |
+| Definition of Done | six items of the first `Definition of Done:` block, the last item of a name wins | `hub/issue_dod.go:25`, `:54` |
+| the done gate | `dodGate`: `409 dod_incomplete` on a move to done, `409 dod_removed` when an edit drops the block; no block = not gated | `hub/issue_dod.go:95-123`, called at `hub/issues.go:495` |
+| lists | the browser's sheet reads no `description` (`issueSheetCols`); the agent list carries it | `store/issues_postgres.go:21`, `hub/issues.go:856` |
 
-### 14.2 Migration (`csi-spl-rdb/src/sql/postgres/spool-hub/`)
+The fields, each `text NOT NULL DEFAULT 'to be defined'` on `issues`:
 
-- **Number:** Forward-only SQL. The latest migration on `origin/master`
-  (`5f737017`) is `0422_issue_reviewer_member.sql`; `0423`–`0426` are already
-  claimed (`git ls-remote origin 'refs/rdb-claims/*'`). The builder MUST
-  claim the actual next free number at land via
-  `cd csi-spl-orc && DRY_RUN=0 ./run -a do_rdb_migration_next`
-  (`developer-guide.md` section 2.8.3).
-- **RLS:** `issues` already has `ENABLE ROW LEVEL SECURITY`, `FORCE ROW LEVEL
-  SECURITY`, `tenant_scope` and `operator_scope` (`0047_issues.sql:99-106`),
-  which cover all new columns automatically. No new policy is needed and
-  `TestRLSCoversEveryTenantTable` (`store/rls_test.go:121-151`) continues to
-  pass.
-- **Locks (P2-01 has no backfill):** In PostgreSQL 16, `ALTER TABLE issues
-  ADD COLUMN ... text NOT NULL DEFAULT 'to be defined'` is a metadata-only
-  catalog update (no table rewrite) because `'to be defined'` is a constant.
-  However, one migration file runs in one transaction (`applyMigration`,
-  `store/migrate.go`), so combining `ADD COLUMN` and a backfill `UPDATE` in
-  one file holds `ACCESS EXCLUSIVE` for the entire `UPDATE` (`0420` / `0421`
-  were split for this reason). Therefore **P2-01 only adds the 11 columns,
-  with `SET LOCAL lock_timeout = '5s'`. It does not backfill.** The backfill
-  runs later in its own migration (**P2-08**), after P2-03 is served on dev
-  AND prd.
-- **History (`issue_events`, P2-01b):** `issue_events_record` lists its
-  fields one by one (`0347_issue_reviewer.sql:31-32,64-74`). Without
-  updating it, edits to the 11 new fields leave no history. **P2-01b** (a
-  separate migration runnable beside P2-02, landing before P2-03) adds the
-  11 names to the `issue_events` `field` CHECK constraint and trigger with
-  `NULL` old/new values (as for `description`); the `IssueHistory` UI
-  labels go with P2-06.
-- **Zero-downtime deploy (old and new hub code side by side):**
-  1. Old hub `INSERT INTO issues (...)` (`issues_postgres.go:240-245`) omits
-     the new columns; Postgres fills `'to be defined'` via `DEFAULT`.
-  2. Old hub `SELECT` queries use explicit column lists (`issueCols` and
-     `issueSheetCols`, `issues_postgres.go:15-24`, never `SELECT *`), so
-     extra columns do not break old `row.Scan(...)`.
-  3. Old hub `UPDATE issues SET ...` (`issues_postgres.go:322-331`) leaves
-     the new columns untouched.
-  4. Therefore P2-01 (`ADD COLUMN`) and P2-01b (`issue_events`) deploy safely
-     before or alongside new hub code; P2-03 (new hub code selecting the
-     columns) deploys after P2-01 and P2-01b have applied; P2-08 (backfill)
-     runs only after P2-03 is served on dev AND prd.
+| field | its line | note |
+|---|---|---|
+| `attr_context` | `Context / Why` | |
+| `attr_scope` | `Scope & Non-Goals` | |
+| `attr_acceptance` | `Acceptance Criteria` | |
+| `attr_anchor` | `Traceability anchor` | |
+| `attr_type` | `Type & Priority` | `Feature`, `Bug` or `Chore`, in that spelling, the first word of the line. Any other line leaves the field unset and stays in `description`. The priority keeps its own column, `issues.priority` |
+| `dod_ac` | `AC verified` | |
+| `dod_review` | `Review passed` | |
+| `dod_go` | `GO given` | |
+| `dod_checks` | `Checks green` | |
+| `dod_trace` | `Traceability complete` | |
+| `dod_deploy` | `Deployed` | |
 
-### 14.3 Backfill of existing issues (P2-08)
+An epic, a feature and a subtask have the columns too. An epic or a feature
+answers no `attrs` and is never gated, as today.
 
-- **Timing and scope:** P2-08 depends on P2-03 served on dev AND prd (and
-  on the P2-05/P2-06/P2-04 writers writing the columns), and runs as a
-  separate push in its own migration file. It sets a column **only where it
-  is still `'to be defined'`**, and **never touches `description`**. The
-  temporary `description` fallback in P2-03 is removed after P2-08.
-- **Issue count:** `not measured` (`do_spl_issue_list` on `prd/t1` failed
-  with `spool: hub answer over the frame limit (1048576 bytes): ask for less,
-  or in pages`, SPL-9290).
-- **SQL implementation:** Written in one migration as a `plpgsql` function
-  or `DO` block that walks the lines (one regex cannot express "first block,
-  last item per key, stop at the first other line").
-- **Absent lines:** Column keeps `'to be defined'` (never NULL).
-- **Doubled lines:** For the 5 attribute lines, the first matching non-empty
-  line wins (matching `IssueAttrValue` / `FindStringSubmatch` in
-  `issue_required_attrs.go:189-196`). For `Definition of Done:`, the first
-  block wins and within it the last matching item per key wins (matching
-  `dodBlock` in `issue_dod.go:54-75`).
-- **Type:** `attr_type` is the leading word `Feature`, `Bug`, or `Chore` in
-  that exact spelling; anything else leaves `'to be defined'`, and the line
-  stays in `description`.
-- **Malformed or empty lines:** An empty line (`Acceptance Criteria: `) or a
-  line missing its colon is not matched and leaves the column `'to be
-  defined'`. Placeholder DoD values (`pending`, `tbd`, `todo`, `none`, bare
-  `n/a`) are copied if present or normalized, and `dodNoEvidenceValue`
-  continues to treat them (plus `'to be defined'`) as no evidence.
-- **Proof and test:** `store/issue_attr_columns_migrate_test.go`, in the
-  style of `messages_has_poll_migrate_test.go`: a table of descriptions
-  (doubled, empty, CRLF, bold, checkbox, two blocks, text after the block)
-  asserting the SQL result equals `IssueAttrValue` / `dodBlock`,
-  `description` is unchanged, and a second run changes nothing (idempotent).
+### 14.2 The migrations
+
+Three files, each in its own push. Each takes its number with
+`cd csi-spl-orc && DRY_RUN=0 ./run -a do_rdb_migration_next`. All are forward
+only, and start with `SET LOCAL lock_timeout = '5s'`: a busy table then fails
+the file, not the readers behind it.
+
+1. **The columns (P2-01), built apart, not landed.** `0426_issue_attr_columns.sql`
+   on `origin/review/c-376-c003-spl9355-p2-01-columns` (`63ede8b91b`) adds the
+   11 columns and nothing else. With a constant default this is a catalogue
+   change, no table rewrite. It holds no backfill, because one file is one
+   transaction (`applyMigration`, `store/migrate.go:156`) and an `UPDATE` in it
+   would keep the `ACCESS EXCLUSIVE` lock until it ended.
+2. **The history (P2-01b).** The trigger function `issue_events_record` lists
+   its fields one by one, and so does the CHECK `issue_events_field_check`
+   (`rdb/0347_issue_reviewer.sql:29-76`). The file adds the 11 names to both,
+   with NULL old and new values, as `description` has: the history says that a
+   field changed and who changed it, not the text. The trigger records no
+   change of the 11 fields while
+   `current_setting('app.issue_attr_backfill', true) = 'on'`.
+3. **The backfill (P2-08).** Section 14.3.
+
+- **Row-level security:** `issues` has it on, forced, with its tenant and
+  operator policies (`rdb/0047_issues.sql:99-106`). Policies are per row, so
+  the new columns need none.
+- **Old and new hub side by side:** the old hub's INSERT names no new column,
+  so the default fills it; its SELECTs name their columns
+  (`store/issues_postgres.go:15`, `:21`); its UPDATE leaves the new columns
+  alone (`:324`). So P2-01 and P2-01b can be applied under the old hub.
+- **Copying or moving a channel** takes the columns along with no change: both
+  build the column list from the database (`cpInsert`,
+  `store/channel_copy_apply_postgres.go:223`; `issueCols`,
+  `store/channel_move_issues_postgres.go:79`).
+
+### 14.3 The backfill of existing issues (P2-08)
+
+- **When:** after P2-01b, P2-03c and P2-03d are served. It need not wait for
+  the writers: until they change they write lines, and from P2-03c on the hub
+  copies a written line into its field itself (14.4).
+- **How many issues:** not measured.
+- **What it writes:** a field that is still unset takes the value of its line.
+  A field with a value is never touched, and `description` is never touched.
+  Archived and deleted issues are included: both can be restored.
+- **How:** SQL functions that walk the lines, called from ONE `UPDATE issues`
+  whose SET reads only the row's own columns. PostgreSQL then works on the
+  newest version of a row that somebody edits meanwhile. A loop that reads
+  first and writes later could put back a value that was just cleared.
+- **No false history:** `SET LOCAL app.issue_attr_backfill = 'on'` follows the
+  `lock_timeout` line. Without it the trigger adds up to 11 "changed" rows per
+  issue, in the name of its last editor. The file sets neither `updated_at`
+  nor `updated_by`.
+
+| the line is | the field gets |
+|---|---|
+| absent, empty, or has no colon | nothing: it stays unset |
+| there twice (attribute) | the first line with a value, as `IssueAttrValue` |
+| there twice (Definition of Done) | the last item of that name in the first block, as `dodBlock` |
+| a placeholder item (`pending`, `tbd`, a bare `n/a`) | that text, copied as it is; the gate counts it as no evidence |
+| `Type & Priority` with another first word or spelling | nothing: it stays unset |
+
+**Proof that no text is lost:** `store/issue_attr_backfill_migrate_test.go`, in
+the style of `messages_has_poll_migrate_test.go`, on PostgreSQL. A table of
+descriptions (double, empty, CRLF, bold, checkbox, a no-break space, two
+blocks, text after a block) shows for each row that the SQL gives what
+`IssueAttrValue` and `dodBlock` give, that `description`, `updated_at` and
+`updated_by` are as before, that no `issue_events` row was added, and that a
+second run changes nothing.
 
 ### 14.4 One source of truth
 
-- The dedicated database columns (`attr_*`, `dod_*`) are the **one source of
-  truth**.
-- **Lines in `description`:** New writes through the updated WUI form, CLI,
-  MCP tool, and `orc` actions write the structured fields directly and stop
-  appending `Name: value` lines to `description`. In P2-03, `createIssueOn`
-  stops calling `issueAttrsFill` (`hub/issues.go:411-413`) so the hub itself
-  stops adding lines. Existing `description` values remain intact as
-  historical prose (no destructive strip).
-- **Reads:**
-  1. `issueSheetCols` does not change. List rows (browser and agent) carry
-     neither the 11 fields nor `attrs`; `issue get` and the browser's
-     single-issue read carry both (`attrs["Type & Priority"]` is built as
-     `<attr_type>, prio <priority>`, or `'to be defined'`).
-  2. Until P2-08 has run on dev and prd, a single-issue read and `dodGate`
-     use the column, or the `description`'s line while the column is
-     `'to be defined'`. After P2-08, that fallback is removed.
-- **Store blank mapping (P2-02):** Once `INSERT` names the 11 columns,
-  Postgres `DEFAULT` no longer applies. `insertIssueOn`, `UpdateIssue`, and
-  `Memory` store a blank value as `'to be defined'`.
-- **Writes and legacy callers (P2-03):**
-  1. A structured field always wins. A blank value is stored as `'to be
-     defined'`. Each value is at most `IssueDescriptionMax` (`20000`)
-     characters.
-  2. On an update without the structured field, the hub compares the line in
-     the stored `description` with the one in the new `description`:
-     - Changed or added: the new value goes into the column.
-     - Unchanged: the column stays.
-     - Removed: the column stays.
-- **DoD gate (P2-03):**
-  1. An issue is gated when any of its six effective `dod_*` values is not
-     `'to be defined'`, or its `description` has the block. All six at the
-     default (`'to be defined'`) and no block: **not gated**, as today
-     (`hub/issue_dod.go:114`, section 12.4,
-     `csi-spl-doc/doc/md/issue-definition-of-done.md` sections 2–3).
-  2. `dodGate` judges the values the patch leaves (structured fields, then
-     parsed lines, then stored).
-  3. `409 dod_removed` becomes: a patch may not set all six back to the
-     default on a gated issue; dropping the old block from `description` is
-     allowed once the columns hold its values.
+**The field is the truth.** `description` stays, with whatever lines it has;
+nothing strips them. New writers send fields and add no lines. The hub keeps
+the two in step while old writers exist:
 
-### 14.5 Readers and writers to change
+**Read.** Every single-issue answer and live frame carries the 11 fields and
+`attrs`. `attrs["Type & Priority"]` is `<attr_type>, prio <priority>`, or
+`to be defined` when `attr_type` is unset. A list row carries neither, in the
+browser or for an agent: the agent list already met the 1 MiB answer limit
+(SPL-9290). **The fallback:** a field that is unset reads as its line, until
+P2-08b.
 
-Located by `git grep` on `origin/master` (`5f737017`):
+**Write.** Each rule works on the row `UpdateIssue` has locked, not on an
+earlier read, so two edits at once cannot mix.
 
-| area | grep command | files & symbols |
+1. **A field in the request wins** over its line. A blank value is stored as
+   `to be defined`. `attr_type` takes `Feature`, `Bug`, `Chore` or
+   `to be defined`; anything else is `400 bad_issue`. A value has at most
+   20000 characters (`IssueDescriptionMax`); the request as a whole keeps
+   today's 64 KiB limit (`issueMaxBody`, `hub/issues.go:37`).
+2. **A field that is not in the request follows its line:**
+
+   | request | the line | the field |
+   |---|---|---|
+   | create | has a value | takes it |
+   | update | changed or added | takes the new value; but a placeholder never replaces a value |
+   | update | unchanged | stays |
+   | update | removed | stays; if it is still unset it first takes the value of the removed line (until P2-08b) |
+
+   A placeholder may still fill a field that has no value yet. It is
+   `to be defined`, or for the Definition of Done a value that
+   `dodNoEvidenceValue` rejects, or for the type a line whose first word is
+   not one of the three. So an old script that appends a block full of
+   `pending` cannot wipe evidence.
+3. **Clearing a field clears its line** (until P2-08b). When a request sets a
+   field to blank or `to be defined` and the description it leaves has a value
+   for that line, the same update writes `to be defined` as the value of every
+   matching line. The rest of `description` is not touched. So neither the
+   fallback nor the backfill brings a withdrawn value back.
+
+Rules 1 and 2 stay for good: people and agents may go on writing lines by
+hand. P2-08b removes the fallback, rule 3 and the "first takes" half of the
+last row together, because each exists only for fields the backfill has not
+filled yet.
+
+**The Definition of Done gate.**
+
+- An issue is gated when one of its six `dod_*` values is set, or its
+  `description` has the block. With neither it is not gated, as today
+  (12.4). The block counts for good, also after P2-08b.
+- The gate judges the values the request leaves, after the rules above.
+- `to be defined` is no evidence. The hub and its twin `no_evidence`
+  (`scripts/issue-dod.py`) learn this first, in P2-03a: today both take it for
+  evidence, so rule 3 would open the gate.
+- `409 dod_removed` now means: the request sets fields so that a gated issue
+  would end with all six unset and no block. To withdraw the only evidence,
+  write `pending`. Dropping the block from `description` is allowed: rule 2
+  has its values in the fields.
+
+### 14.5 Who reads and who writes
+
+Found with `git grep -nE '\.Description\b'` in `hub/` and `store/`,
+`git grep -nE "description"` in `run/`, `scripts/` and `wui/`, and
+`git grep -n do_spl_issue_create` in `run/`.
+
+**Readers.** Each must see the fields before any writer stops adding lines.
+
+| reader | what is lost if it is late | row |
 |---|---|---|
-| Store (`csi-spl-api`) | `git grep -n "type Issue struct\|func.*CreateIssue\|func.*GetIssue\|func.*ListIssues\|func.*UpdateIssue\|rewriteText.*issues" origin/master -- csi-spl-api/src/go/spool-hub-api/internal/store/` | `store/issues.go:136` (`Issue`, `IssuePatch`, `Memory` CRUD); `store/issues_postgres.go:15-41,240-247,322-335` (`issueCols`, `scanIssue`, `insertIssueOn`, `UpdateIssue`; `issueSheetCols` unchanged); `store/channel_copy_apply_postgres.go:501` (link rewrite on channel copy) |
-| Hub API (`csi-spl-api`) | `git grep -n "handleCreateIssue\|handleUpdateIssue\|handleListIssues\|handleGetIssue\|createIssue(\|updateIssue(\|issueStateDigest\|deadlineJSON\|topicLinkRe" origin/master -- csi-spl-api/` | `hub/issues.go:42-81,140-188,205-263,393-520` (`issueJSON`, `toIssueJSON`, `issueRequest`, `patch`, `decodeIssueRequest`, `createIssueOn`, `updateIssue`); `hub/issue_required_attrs.go` (`missingIssueAttrs`, `issueTypePriority`); `hub/issue_dod.go`; `hub/issues_agent.go:122,140`; `hub/search.go:851` (`type:issue` search); `hub/scheduled_task_events.go:285,296` (scope match and change digest); `hub/calendar.go:195` (`deadlineJSON`); `hub/issue_discussions.go:201-204` (`/t/` links on create) |
-| WUI (`csi-spl-wui`) | `git grep -n "issue_attrs\|issueAttrsTemplate\|ISSUE_ATTR_LINES\|IssueSheet\|IssueNewRow\|IssueDetail\|useIssueDraftEntry" origin/master -- csi-spl-wui/src/` | `utils/issues.mjs:39` (`normalizeIssue`); `utils/issue-attrs.ts:8,21`; `composables/useIssueDetailForm.ts:5,40`; `composables/useIssueDraftEntry.ts`; `pages/issues.vue:344,793`; `utils/msg-ai-actions.mjs:331`; `utils/msg-ai-run.ts:88`; `utils/issue-draft-handoff.ts`; `types/mjs-shims.d.ts`; `i18n/locales/*.json` (19 locales); `tests/unit/issue-attrs-template.test.mjs` |
-| `spool issue` CLI | `git grep -n "fs.String" origin/master -- csi-spl-api/src/go/spool-hub-api/cmd/spool/issue*.go` | `cmd/spool/issue.go:80-140` (`newIssueFlagSet`, `issueObject`) |
-| MCP tool | `git grep -n "spool_issue\|IssueIn" origin/master -- csi-spl-api/src/go/spool-hub-api/internal/mcp/` | `internal/mcp/mcp.go:72-80,184` (`IssueIn` schema & pass-through); `internal/mcp/testdata/tools.golden` |
-| `csi-spl-orc` filers, readers & DoD | `git grep -n "do_spl_issue_create\|spl_lane_issue_attrs\|spl_issue_attrs_append\|_spl_spec_attrs_env\|dodBlock\|issue-dod\|spl_spawn_q_issue_card\|secret)" origin/master -- csi-spl-orc/src/bash/` | `spl-issue-create.func.sh:71`; `spl-issue-update.func.sh`; `spl-lane-issue.func.sh:625`; `spl-spec-import-issues.func.sh:417`; `spl-alert-issue-tick.func.sh:389`; `spl-vendor-terms-check.func.sh:143`; `spl-lane-end-post.func.sh:563,579`; `scripts/issue-epic-close-probe.py`; `spl-issue-dod.func.sh`; `scripts/issue-dod.py`; `spl-issue-close-landed.func.sh:480-492`; readers: `spl-spawn-fill.func.sh:266-267,405`, `spl-spawn-supply-enqueue.func.sh:96-100,145`, `spl-spawn-enqueue.func.sh:563` |
-| Docs (`csi-spl-doc`) | — | `csi-spl-doc/doc/md/issue-definition-of-done.md` (pointer to section 14 in P2-03) |
+| search `type:issue` `hub/search.go:851`; scheduled task scope and digest `hub/scheduled_task_events.go:285`, `:296`; calendar deadline `hub/calendar.go:195`; `/t/` links at create `hub/issue_discussions.go:201-204`; link rewrite on a channel copy `store/channel_copy_apply_postgres.go:501` | no hit, no task run, no text, no discussion link, old keys in a copy | P2-03b |
+| the open issue `wui/pages/issues.vue:797`; the AI actions' subject `wui/utils/msg-ai-actions.mjs:118-133`; the history's names `wui/components/IssueHistory.vue:75` | people do not see the text | P2-06d |
+| the idle filler `run/spl-spawn-fill.func.sh:252-268`, `:405`; the refactor supply `run/spl-spawn-supply-enqueue.func.sh:86-101`, `:145`; the card `run/spl-spawn-enqueue.func.sh:558-568` | the lane's brief lacks the text, and a secret word does not mark the issue as sensitive | P2-05c |
+| `do_spl_issue_dod` (its missing list) and the closer `run/spl-issue-close-landed.func.sh:478-500` | an issue gated only by its fields gets no trace and stays open | P2-05d |
+| the key rename `run/spl-issue-ref-scan.func.sh:88`, `run/spl-issue-ref-rewrite.func.sh:79`, `:110`; the epic backfill `scripts/issue-epic-backfill.py:147`, `:222` | old keys stay in the fields; an issue whose spec is only in the anchor goes under an area epic | P2-05e |
 
-### 14.6 Build rows (<= ~200 changed lines each)
+These read `description` too and need no change, because what they look for is
+never a field's line: the blocker and needs-owner marks
+(`hub/blocker_issue.go`, `hub/blocker_issue_hold.go`,
+`run/spl-owner-digest-post.func.sh`), `Source:` links
+(`run/spl-zombie-topics.func.sh`, `run/spl-lane-issue.func.sh:1222`), the alert
+tick's `alert-lane-at`, the vendor terms fingerprints, `ci-proof:`
+(`scripts/qas-ci-accept.py`) and the stale sweep's card marks. The discard
+picker reads shas (`scripts/issue-discard-select.py:55`); a trace sha is also
+found there by the commit that cites the key.
 
-Rows that depend on nothing are listed first so they can be queued
-immediately after review passes. Note: **P2-03b** (hub readers) and
-**P2-05c** (`orc` readers) MUST land BEFORE any writer stops adding lines
-(`P2-05b`, `P2-06b`).
+**Writers.**
 
-| row | depends on | parallel with | files & scope | test & red control |
-|---|---|---|---|---|
-| **P2-01** | **none (start immediately)** | **P2-06a** | `csi-spl-rdb/src/sql/postgres/spool-hub/<next>_issue_attr_columns.sql` + `store/` test: ONLY add the 11 `text NOT NULL DEFAULT 'to be defined'` columns with `SET LOCAL lock_timeout = '5s'` (no backfill). | `PRE_PUSH_TIER=full ./run -a do_check_pre_push` + store test reading `information_schema` for the 11 columns (`NOT NULL` and default `'to be defined'`). Red: drop one `NOT NULL` -> store test fails (RED), then GREEN. |
-| **P2-01b** | P2-01 | P2-02 | `csi-spl-rdb/src/sql/postgres/spool-hub/<next>_issue_events_attr_fields.sql`, `store/` test: add the 11 column names to the `issue_events` `field` CHECK constraint and `issue_events_record` trigger (`NULL` old/new values, as for `description`). | `PRE_PUSH_TIER=full ./run -a do_check_pre_push` + trigger test recording an update to an `attr_*`/`dod_*` column. Red: update `attr_context` without trigger entry -> no `issue_events` row (RED), then GREEN. |
-| **P2-02** | P2-01 | P2-01b | `store/issues.go`, `store/issues_postgres.go`, `store/issues_test.go`: add 11 fields to `Issue`/`IssuePatch`, update `issueCols`/`scanIssue`/`insertIssueOn`/`UpdateIssue` and `Memory` (`issueSheetCols` unchanged); store blank values as `'to be defined'`. | `go test ./internal/store/...` on PostgreSQL (`PRE_PUSH_TIER=full`): `CreateIssue` with none of the fields reads back 11 times `'to be defined'`. Red: without that mapping it reads empty (RED), then GREEN. |
-| **P2-03** | P2-01b, P2-02 | — | `hub/issues.go`, `hub/issue_required_attrs.go`, `hub/issue_dod.go`, `hub/issues_agent.go`, `csi-spl-doc/doc/md/issue-definition-of-done.md` (pointer to section 14), tests: expose 11 fields on `issueRequest`/`issueJSON` (single-issue read only; `attrs["Type & Priority"]` built as `<attr_type>, prio <priority>`, or `'to be defined'`); stop calling `issueAttrsFill` in `createIssueOn`; legacy update diff rule (14.4); fallback to `description` line while column is `'to be defined'` (until P2-08); updated `dodGate` (14.4). | `bash csi-spl-api/src/bash/tests/run-all-tests.sh` + `PRE_PUSH_TIER=full` + one test per update case. Red: `dod_review` has evidence and `dod_ac` is `'to be defined'` -> 409 (RED if accepted); all six default and no block -> `done` allowed; legacy patch with full block and status `done` -> allowed. |
-| **P2-03b** | P2-03 | P2-04 | `hub/search.go:851`, `hub/scheduled_task_events.go:285,296`, `hub/calendar.go:195`, `hub/issue_discussions.go:201-204`, `store/channel_copy_apply_postgres.go:501`, tests: include the 11 fields wherever `description` is read (lands BEFORE any writer stops adding lines). | `go test ./internal/hub/... ./internal/store/...`. Red: `type:issue` search or `/t/` link extraction with value only in `attr_context` misses before change (RED), passes after (GREEN). |
-| **P2-04** | P2-03 served on dev AND prd | P2-03b, P2-06a | `cmd/spool/issue.go`, `issue_test.go`, `internal/mcp/mcp.go`, `mcp_test.go`, `tools.golden`: add `--context`, `--scope`, `--acceptance`, `--anchor`, `--type` and DoD flags to `spool issue` and document in `IssueIn`. | `go test ./cmd/spool/... ./internal/mcp/...`. Red: `spool issue create --context x` without flag -> `issue_test.go` fails (RED), then GREEN. |
-| **P2-05a** | P2-04 `spool` binary on every desk box | P2-05b, P2-05c, P2-05d, P2-06b | `csi-spl-orc/src/bash/run/spl-issue-create.func.sh`, `spl-issue-update.func.sh`, `csi-spl-orc/src/bash/tests/desk-actions.tst.sh`: pass structured flags instead of appending lines to `description`. | `bash csi-spl-orc/src/bash/tests/desk-actions.tst.sh`. Red: `do_spl_issue_create` without structured flag emission -> test fails (RED), then GREEN. |
-| **P2-05c** | P2-03 | P2-05a, P2-06b | `csi-spl-orc/src/bash/run/spl-spawn-fill.func.sh:266-267,405`, `spl-spawn-supply-enqueue.func.sh:96-100,145`, `spl-spawn-enqueue.func.sh:563`, `.tst.sh` tests: include the 11 fields wherever `description` is read (brief text, spec, secret-word check, card); lands BEFORE writers stop adding lines. | Affected spawn `.tst.sh` tests. Red: secret word in `attr_context` only does not mark `sensitive` before change (RED), marks `sensitive=true` after (GREEN). |
-| **P2-05b** | P2-04 `spool` binary on every desk box, P2-03b, P2-05c | P2-05a, P2-05d, P2-06b | `spl-lane-issue.func.sh`, `spl-spec-import-issues.func.sh`, `spl-alert-issue-tick.func.sh`, `spl-vendor-terms-check.func.sh`, `spl-lane-end-post.func.sh`, `scripts/issue-epic-close-probe.py`, `.tst.sh` tests (split further if > 200 lines): pass structured flags instead of appending lines to `description`. | Affected `orc/src/bash/tests/*.tst.sh`. Red: `spl-lane-issue.tst.sh` without structured flag emission -> fails (RED), then GREEN. |
-| **P2-05d** | P2-04 `spool` binary on every desk box | P2-05a, P2-05b, P2-06b | `spl-issue-dod.func.sh`, `scripts/issue-dod.py`, `spl-issue-close-landed.func.sh`, `.tst.sh` tests: `do_spl_issue_dod` reads `dod_*` fields for its missing list and writes structured `dod_*`; `do_spl_issue_close_landed` writes `dod_trace` **only on a gated issue**. | `issue-dod` and `issue-close-landed` `.tst.sh` tests. Red: `do_spl_issue_close_landed` on ungated issue writes `dod_trace` -> fails (RED), leaves ungated untouched (GREEN). |
-| **P2-06a** | **none (start immediately)** | P2-01..P2-05 | `csi-spl-wui/i18n/locales/*.json` (19 locales): add i18n keys for the 11 fields and `IssueHistory` labels. | `pnpm run test:unit` (`i18n-parity`, `i18n-no-raw-text`) + `cd csi-spl-orc && ENV=dev ./run -a do_spl_lang_review_gct`, its report and `Lang-review: gct <run id>` in the commit. Red: missing key in one locale -> `i18n-parity` fails (RED), then GREEN. |
-| **P2-06b** | P2-03 served on dev AND prd, P2-03b, P2-05c, P2-06a | P2-05 | `csi-spl-wui/src/utils/issues.mjs`, `utils/issue-attrs.ts`, `utils/msg-ai-actions.mjs`, `utils/msg-ai-run.ts`, `utils/issue-draft-handoff.ts`, `composables/useIssueDraftEntry.ts`, `types/mjs-shims.d.ts`, `pages/issues.vue`, `tests/unit/issue-attrs-template.test.mjs`, e2e test: separate form inputs for the 5 attribute fields (`description` stays separate). | `pnpm run typecheck`, `pnpm run test:unit`, `BASE_URL=<bundle> pnpm run test:e2e`. Red: submit form with `attr_context` -> payload lacks structured field before change (RED), sends it after (GREEN). |
-| **P2-06c** | P2-06b | P2-05 | `csi-spl-wui/src/composables/useIssueDetailForm.ts`, `pages/issues.vue`, e2e test: separate form inputs for the 6 DoD fields (`IssueHistory` labels wired). | `pnpm run typecheck`, `pnpm run test:unit`, `BASE_URL=<bundle> pnpm run test:e2e`. Red: edit `dod_ac` in detail form -> payload lacks `dod_ac` before change (RED), sends it after (GREEN). |
-| **P2-07** | P2-05b, P2-06b, owner Q10 | — | `hub/issues.go`, `hub/issues_agent.go`, `hub/issue_required_attrs.go` (`missingIssueAttrs`, `issueTypePriority`), `hub/issue_required_attrs_test.go`: wire `checkIssueAttrs` into `handleCreateIssue` and `agentCreateIssue` per owner's Q10; a structured field satisfies the check, `'to be defined'` does not. | `go test ./internal/hub/...` (`TestIssueRequiredAttrs*`). Red: `POST /v1/issues` with `attr_context: "to be defined"` returns 201 before wiring (RED), 400 `issue_attrs_required` after (GREEN). |
-| **P2-08** | P2-03 served on dev AND prd, P2-05, P2-06c | — | `csi-spl-rdb/src/sql/postgres/spool-hub/<next>_issue_attr_backfill.sql`, `store/issue_attr_columns_migrate_test.go`, and follow-up removal of the `description` fallback in `hub/`: backfill existing issues where column is still `'to be defined'`, never touching `description`; remove fallback after. | `store/issue_attr_columns_migrate_test.go` (table of doubled, empty, CRLF, bold, checkbox, two blocks, text after block; SQL result == `IssueAttrValue` / `dodBlock`; `description` unchanged; second run idempotent). Red: take first DoD item instead of last -> test fails (RED), then GREEN. |
-
-### 14.7 Open owner question
-
-| Q | question | options |
+| writer | how it writes the lines today | row |
 |---|---|---|
-| **Q10** | When should the hub start refusing a create that omits a required attribute (`400 issue_attrs_required`), instead of filling `'to be defined'`? | **A (Recommended):** After P2-04, P2-05, and P2-06 (CLI, `orc` filers, WUI form) are all deployed on `dev` and `prd`, so no caller is broken mid-rollout (same pattern as phase 1, section 12). **B:** Immediately in P2-03 (accepting temporary refusals for un-updated callers). **C:** Never refuse at create; keep `'to be defined'` as the default and enforce at `dodGate`. |
+| `spool issue create` / `update`, the MCP tool `spool_issue` | only what the caller puts in `--description` / `description` | P2-04 |
+| `do_spl_issue_create` | `spl_issue_attrs_append` turns `ISSUE_CONTEXT` .. `ISSUE_TYPE_PRIO` into lines (`run/spl-issue-create.func.sh:71`) | P2-05a |
+| the alert tick (`run/spl-alert-issue-tick.func.sh:389`), the spec import (`run/spl-spec-import-issues.func.sh:421`, `:438`) | through those variables: they change with P2-05a | P2-05a |
+| `do_spl_lane_issue` | its own lines (`run/spl-lane-issue.func.sh:535`, `:625`, `:792`) | P2-05b |
+| the lane-end follow-up (`run/spl-lane-end-post.func.sh:566-579`), the vendor terms check (`run/spl-vendor-terms-check.func.sh:111-117`), the epic close probe (`scripts/issue-epic-close-probe.py:132`) | lines written into the description text. The first two file through `do_spl_issue_create` but set no `ISSUE_CONTEXT` .. `ISSUE_TYPE_PRIO`, so P2-05a does not change them | P2-05g |
+| `do_spl_issue_dod` and the closer | the block in `description` | P2-05f |
+| the new-issue form, "Turn into an issue" | the template of `wui/utils/issue-attrs.ts:21` (`wui/composables/useIssueDetailForm.ts:40`, `wui/utils/msg-ai-actions.mjs:331`) | P2-06b |
 
-<!-- version: 1.8.0 · updated: 2026-12-24 · last-edit: 2026-12-24T10:15:00Z -->
+The issues the hub files itself need no row: from P2-03c an unset field simply
+stays `to be defined`.
+
+### 14.6 Build rows
+
+**The rule of the order:** no writer of 14.5 stops adding lines before every
+reader of 14.5 is changed: hub and web app rows served, `csi-spl-orc` rows on
+every desk box. P2-04 only makes the flags available, because P2-05d and
+P2-05e need them; nothing of ours sends an attribute by flag before step 9.
+
+The order. Everything a row waits for is in an earlier step. Rows in one step
+can run side by side.
+
+| step | rows | waits for | after this step |
+|---|---|---|---|
+| 1 | P2-01, P2-03a, P2-06a | nothing: start now | the columns exist; `to be defined` is no evidence |
+| 2 | P2-01b, P2-02 | P2-01 | the store reads and writes the fields |
+| 3 | P2-03 | P2-01b, P2-02 | the hub takes and answers the fields |
+| 4 | P2-03b, P2-03c | P2-03 (P2-03c also P2-03a) | hub readers done; lines and fields in step |
+| 5 | P2-03d | P2-03c | the gate reads the fields |
+| 6 | P2-05c, P2-06d, P2-08 | 05c, 06d: P2-03 served (06d also P2-06a); 08: P2-01b, P2-03c, P2-03d served | filler, supply, card and web app read the fields; old issues are filled |
+| 7 | P2-04 | P2-03b, P2-03d, P2-06d served; P2-05c on every desk box | the command line can send the fields |
+| 8 | P2-05d, P2-05e | P2-04 on every desk box | **the last readers are done** |
+| 9 | P2-05a, P2-05b, P2-05f, P2-06b | P2-05d and P2-05e on every desk box | the writers send fields and stop adding lines |
+| 10 | P2-05g, P2-06c, P2-08b | 05g: P2-05a; 06c: P2-06b; 08b: P2-08 applied on dev AND prd | no writer adds lines; the fallback is gone |
+| 11 | P2-07 | P2-04, P2-05a, P2-05b, P2-05f, P2-05g on every desk box; P2-06b, P2-06c served | a create without the fields is refused |
+
+P2-08b may land as soon as P2-08 is applied; it does not wait for the writers.
+The rows of steps 9 and 10 also rely on P2-03b, P2-04, P2-05c and P2-06d, which
+steps 7 and 8 already wait for. P2-01 to P2-03c each need a deploy before the
+next step only where the table says "served".
+
+The rows. Each is about 200 changed lines at most, tests included (an
+estimate; a row that grows past it is split before it is pushed). A row that
+touches the store or a migration runs
+`PRE_PUSH_TIER=full ./run -a do_check_pre_push`. "Red" is the control that
+must fail before the change.
+
+| row | depends on | files and change | test, and its red control |
+|---|---|---|---|
+| **P2-01** | none | Built apart (14.2): `rdb/0426_issue_attr_columns.sql`, `store/issue_attr_columns_0426_test.go`. Needs its own code review. | `TestIssueAttrColumns0426`: 11 columns, text, NOT NULL, the default. Red: one column without NOT NULL. |
+| **P2-03a** | none | `hub/issue_dod.go`, `scripts/issue-dod.py`: `to be defined` is no evidence, in `dodNoEvidenceValue` and `no_evidence`. Docs: `issue-definition-of-done.md` section 1. | `TestDoDBlockParseEdges` and `tests/spl-issue-dod.tst.sh` case 10 (the same table on the script). Red: `Review passed: to be defined` passes the gate. |
+| **P2-06a** | none | `csi-spl-wui/i18n/locales/*.json` (19 files): the 11 field names, and the text shown for an unset field. | `i18n-parity`, `i18n-untranslated`; `do_spl_lang_review_gct` with its report and `Lang-review:` line. Red: a key missing in one locale. |
+| **P2-01b** | P2-01 | `rdb/<next>_issue_events_attr_fields.sql`, a store test: the 11 names in the CHECK and the trigger, and the backfill switch (14.2). | An update of `attr_context` adds one row with NULL values; with the switch on it adds none. Red: without the new trigger no row; without the switch a row. |
+| **P2-02** | P2-01 | `store/issues.go`, `store/issues_postgres.go`, `store/issue_history.go`: the fields in `Issue`, `IssuePatch` (`Empty`, `ApplyIssuePatch`), `issueCols`, `scanIssue`, the INSERT and the UPDATE, `Memory`; `issueChanges`, the trigger's memory twin; blank is stored as `to be defined`. `issueSheetCols` stays. | A create with none of the fields reads `to be defined` 11 times, on PostgreSQL and in `Memory`; both histories agree. Red: without the blank rule it reads empty. |
+| **P2-03** | P2-01b, P2-02 | `hub/issues.go`, `hub/issue_required_attrs.go`: the fields in `issueRequest`, `patch()` and `issueJSON`; rule 1; the fallback; `attrs` from the fields; no fields and no `attrs` on list rows. Docs: `hub/openapi.json`, `specs/039-spool-issues/contracts/issues-v1.md`. | One test per case, both doors: set, blank, bad type, fallback, a list row without them. Red: an old issue's `attr_context` reads unset although its line has a value. |
+| **P2-03b** | P2-03 | The five hub readers of 14.5: each reads `description` and every set field. The channel copy rewrites the 11 columns too. | A word, a `/t/` link and an issue key only in `attr_context`: found by search, linked, rewritten in the copy. Red: each is missed. |
+| **P2-03c** | P2-03, P2-03a | `store/issues.go`, `store/issues_postgres.go`, `hub/issues.go`, `hub/issue_required_attrs.go`: rules 2 and 3, as a function in the patch that both `UpdateIssue` run on the locked row; `createIssueOn` applies the create row and stops calling `issueAttrsFill`. Docs: `doc/help/issues.md` section 7, 12.4 here. | One case per row of rule 2: a create with lines only; a removed line whose field was unset; an added `pending` block over evidence. Rule 3: `dod_review` has evidence as a line, the patch clears it, the read shows `to be defined`. Two updates at once keep both values. Red, each: without its rule the value is lost or comes back. |
+| **P2-03d** | P2-03c | `hub/issue_dod.go`: the gate of 14.4. Docs: `issue-definition-of-done.md` sections 1 and 2. | `dod_review` set, `dod_ac` unset, move to done: 409. `dod_review` cleared, then done: 409. All unset and no block: done passes. Old patch with a full block and done: passes. Dropping the block: allowed, values kept. Red: today's gate lets the first one pass. |
+| **P2-05c** | P2-03 served | `run/spl-spawn-fill.func.sh`, `run/spl-spawn-supply-enqueue.func.sh`, `run/spl-spawn-enqueue.func.sh`: the filler and the supply read each issue they are about to queue with `issue get`, best first, until they have N. They take the brief text, the spec and the secret-word check from that answer: `description` plus the 11 fields. The supply's spec filter runs after that read. An issue whose get fails is not queued. The card already reads by get; it gains the fields. | `spl-spawn-fill`, `spl-spawn-supply-enqueue` and the enqueue tests. The list stub carries NO field, only the get stub does: a secret word only in `attr_context` gives `sensitive=true`; a spec only in `attr_anchor` is found; a failed get queues nothing. Red: without the get it is false. |
+| **P2-06d** | P2-03 served, P2-06a | `wui/utils/issues.mjs` (`normalizeIssue`, the mock's `HISTORY_FIELDS`), `wui/pages/issues.vue`, `wui/components/IssueHistory.vue`, `wui/utils/msg-ai-actions.mjs`, one new component: the open issue SHOWS the 11 fields, read only, apart from the description; the AI subject carries the set ones; the history names them. None on an epic or a feature. | Unit tests, and an e2e at 360 px and desktop width: an issue with text only in `attr_context` and `dod_ac` shows both. Red: neither is on the page. |
+| **P2-08** | P2-01b, P2-03c, P2-03d served | `rdb/<next>_issue_attr_backfill.sql`, `store/issue_attr_backfill_migrate_test.go` (14.3). | The proof of 14.3. Red: the first item instead of the last; without the switch history rows appear. |
+| **P2-04** | P2-03b, P2-03d, P2-06d served; P2-05c on every desk box | `cmd/spool/issue.go`, `mcp/mcp.go`, `mcp/testdata/tools.golden`: `--context`, `--scope`, `--acceptance`, `--anchor`, `--type`, `--dod-ac`, `--dod-review`, `--dod-go`, `--dod-checks`, `--dod-trace`, `--dod-deploy`; the fields in `IssueIn`'s text. The help of the `--dod-*` flags names `do_spl_issue_dod` as the way to write them. | `issue_test.go`, `mcp_test.go`: each flag gives its field, an empty one gives `""`. Red: an unknown flag. |
+| **P2-05d** | P2-04 on every desk box | `run/spl-issue-dod.func.sh`, `run/spl-issue-close-landed.func.sh`: both take the values and "is it gated" from the `dod_*` fields of the get. The closer writes `dod_trace` with the flag on a gated issue only, and still writes the line where there is a block. `do_spl_issue_dod` still writes the block. | `spl-issue-dod.tst.sh`, `spl-issue-close-landed.tst.sh`: gated only by fields, the issue gets its trace and closes; an ungated one gets no write. Red: today the first ends as `dod-wait`. |
+| **P2-05e** | P2-04 on every desk box | `run/spl-issue-ref-scan.func.sh`, `run/spl-issue-ref-rewrite.func.sh`, `scripts/issue-epic-backfill.py`: the scan reads and the rewrite writes the 11 columns; the backfill gets an issue whose `description` names no spec and looks in `attr_anchor`. | Their three `.tst.sh`. Red: an old key only in `attr_scope` is not in the plan. |
+| **P2-05a** | P2-05d, P2-05e on every desk box | `run/spl-issue-create.func.sh`, `run/spl-issue-update.func.sh`: the `ISSUE_*` variables go out as flags, `ISSUE_TYPE_PRIO` as its first word; `spl_issue_attrs_append` goes. The alert tick and the spec import change with it, tests only. | `desk-actions`, `alert-issue-tick`, `spec-import-issues` `.tst.sh`: the flags are sent, the description has no line. Red: today it has. |
+| **P2-05b** | P2-05d, P2-05e on every desk box | `run/spl-lane-issue.func.sh`: `spl_lane_issue_attrs` gives flags, not lines, at both call sites. | `spl-lane-issue.tst.sh`: place and discussion. Red: the lines are in the description. |
+| **P2-05f** | P2-05d, P2-05e on every desk box | `run/spl-issue-dod.func.sh`, `run/spl-issue-close-landed.func.sh`: write the fields only, append no block, write no trace line. Docs: `issue-definition-of-done.md` sections 1 to 3. | The same two tests: `DOD_AC` sets `dod_ac`, `description` is not sent; `DOD_CLOSE=1` closes. Red: today a block is appended. |
+| **P2-06b** | P2-05d, P2-05e on every desk box; P2-06d served | `wui/composables/useIssueDetailForm.ts`, `useIssuePicker.ts`, `useIssueDraftEntry.ts`, `wui/utils/issue-attrs.ts`, `msg-ai-actions.mjs`, `msg-ai-run.ts`, `issue-draft-handoff.ts`, `wui/pages/issues.vue`: the new-issue form has one input per attribute (five) beside the description; the template goes; "Turn into an issue" puts the link in `attr_anchor`; a mention in a field notifies as one in the description does. | `issue-attrs-template` (rewritten), `msg-ai-actions` unit; e2e `issues-newrow-desc`, `msg-ai-issue-draft`: the create body carries the fields, the description has no line. Red: today it has. |
+| **P2-06c** | P2-05d on every desk box, P2-05e on every desk box, P2-06b | The component of P2-06d, `wui/composables/useIssueDetailForm.ts`, `wui/pages/issues.vue`: each of the 11 fields can be edited on the open issue and is saved alone; clearing it saves `""`. | e2e: edit `dod_ac`, the PATCH carries only `dod_ac`; clear `attr_scope`, the unset text shows. Red: no input. |
+| **P2-05g** | P2-05a | `run/spl-lane-end-post.func.sh`, `run/spl-vendor-terms-check.func.sh`, `scripts/issue-epic-close-probe.py`: send the five attributes through the `ISSUE_*` variables or, for the probe, as JSON fields. | Their `.tst.sh`: the five are sent, the description has no line. Red: today the lines are in the text. |
+| **P2-08b** | P2-08 applied on dev AND prd | `hub/issues.go`, `hub/issue_required_attrs.go`, `hub/issue_dod.go`: remove the fallback, rule 3 and the "first takes" half of rule 2. Docs: 14.4. | An issue with a line and an unset field reads `to be defined`; an issue with a block is still gated. Red: the line's value shows. |
+| **P2-07** | the last row: P2-04, P2-05a, P2-05b, P2-05f, P2-05g on every desk box; P2-06b, P2-06c served | `hub/issues.go`, `hub/issues_agent.go`, `hub/issue_required_attrs.go`: `POST /v1/issues` and `agentCreateIssue` call `checkIssueAttrs`, which judges the five `attr_*` values after rules 1 and 2. A line still counts, because rule 2 has copied it; `to be defined` does not. `issueAnchorDiscussion` also reads a link in `attr_anchor`. The exceptions of section 12 stay (epics, features, subtasks, issues the hub files). A missing Definition of Done does not refuse a create: 12.4. Docs: `doc/help/issues.md` section 7. | `TestIssueRequiredAttrs*`, both doors: a create with one attribute unset is `400 issue_attrs_required` and names it (for the type with its three spellings); fields only passes; lines only passes. Red: today it is 201. |
+
+### 14.7 Decided owner question
+
+| Q | question | decision |
+|---|---|---|
+| **Q10** | When does the hub start to refuse a create that lacks a required attribute (`400 issue_attrs_required`), instead of storing `to be defined`? | **A**, HUM-10, t1 `3bd6710e`, 2026-12-24, msg `b455f184-0896-433c-8cdf-dd17caffefc0` (answer to form msg `c7dcd3a0-834b-427c-ac6f-62df9f60d99a`): "A - Once the web app, the command line and our own scripts all send the fields (recommended: nothing breaks on the way)". Built as P2-07, the last row. |
+
+<!-- version: 1.8.0 · updated: 2026-12-24 · last-edit: 2026-12-24T12:40:00Z -->

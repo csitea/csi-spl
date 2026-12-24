@@ -1942,9 +1942,9 @@ _spl_review_go_one() {
 _spl_review_go_verdict() {
   local form=pass v=PASS
   [[ "$4" == 1 ]] && return 0
-  if [[ "$2" != PASS ]]; then form=header
-  elif _spl_review_go_read_fail "$1"; then form=read
-  elif _spl_review_go_open_w "$1" >/dev/null; then form=open-w
+  if [[ "$2" != PASS ]]; then form='header'
+  elif _spl_review_go_read_fail "$1"; then form='read'
+  elif _spl_review_go_open_w "$1" >/dev/null; then form='open-w'
   fi
   [[ "$form" == pass ]] || v=FAIL
   declare -F spl_review_verdict_write >/dev/null || source "$PROJ_PATH/src/bash/run/spl-review-verdict.func.sh"

@@ -470,6 +470,13 @@ Which deploy path?
    separate list. A bare `https://` URL is clickable too; a question's link
    as well. A click on the link opens the page in a new tab and does not
    pick the option. Only http(s) links; any other scheme stays text.
+9. **A list of pages becomes such a form with `do_spl_poll_form`**
+   (SPL-9224): `cd csi-spl-orc && POLL_ROWS_FILE=<rows.tsv>
+   POLL_QUESTION='<question>' ./run -a do_spl_poll_form` reads one
+   `key<TAB>title<TAB>url` row per line and prints the checkbox form,
+   `[KEY] [title](url)` per line, read back by the WUI's own parser; it posts
+   nothing, and it refuses a row with no title or url, a url that is not
+   http(s), a doubled or invalid key, or a form past the message limit.
 
 **A question that waits on the owner's go is a poll with one option
 `(GO) Go`; never "Reply go"** (SPL-1654, owner t1 d16ba428). A radio

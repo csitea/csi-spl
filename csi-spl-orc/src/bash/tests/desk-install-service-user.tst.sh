@@ -67,7 +67,7 @@ chmod +x "$T/stub/crontab" "$T/stub/sudo"
 svc() {
   env PROJ_PATH="$PROJ_ROOT" APP_PATH="$R" SPL_ORG_APP="$OA" STUB_CRONTABS="$CTD" STUB_ME="$ME" \
     STUB_SUDO_LOG="$T/sudo.log" PATH="$T/stub:$PATH" SPOOL_TEST=1 SPOOL_BOX_ENV="$T/no-box.env" \
-    TENANT_ID=t1 DESK_CRON_LOG_DIR="$L" DESK_CRON_EVERY=3 "$@" bash -c '
+    SPOOL_DESK_USER= TENANT_ID=t1 DESK_CRON_LOG_DIR="$L" DESK_CRON_EVERY=3 "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
     do_require_bin() { return 0; }
@@ -149,7 +149,7 @@ mkdir -p "$CO/src/bash/scripts" "$CO/lib/bash/funcs"
 cp "$PROJ_ROOT/src/bash/scripts/desk-reconcile-cron.sh" "$CO/src/bash/scripts/"
 cp "$PROJ_ROOT/lib/bash/funcs/spl-cloud-cnf.func.sh" "$PROJ_ROOT/lib/bash/funcs/spl-run-paths.func.sh" "$CO/lib/bash/funcs/"
 printf '#!/bin/sh\n' >"$CO/run"; chmod +x "$CO/run"
-pc() { env SPOOL_TEST=1 SPOOL_BOX_ENV="$T/no-box.env" DESK_TRUNK_CHECK=0 "$@" bash "$CO/src/bash/scripts/desk-reconcile-cron.sh" --print-crontab 2>"$T/err"; }
+pc() { env SPOOL_TEST=1 SPOOL_BOX_ENV="$T/no-box.env" SPOOL_DESK_USER= DESK_TRUNK_CHECK=0 "$@" bash "$CO/src/bash/scripts/desk-reconcile-cron.sh" --print-crontab 2>"$T/err"; }
 out="$(pc)"; rc=$?
 [[ $rc -eq 0 && "$(wc -l <<<"$out")" == 1 && "$out" == *"# $OA:desk-reconcile" && ! -s "$T/err" ]] &&
   pass "9. unset: --print-crontab prints the one line, nothing on stderr" || fail "9. rc=$rc $out / $(cat "$T/err")"

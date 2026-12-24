@@ -198,9 +198,13 @@ cleared. By design, "human" means an attached client: a paste typed by a process
   A dim suggestion is not typed text. Claude draws an empty composer as
   `❯`, a no-break space, then an `ESC[2m` ghost (`hello from HUM-9` on the
   dev desk, 2026-09-23). The dim run is dropped before the check. The
-  no-break space is not input: in the C locale it is not `[:space:]`, and
-  counting it refused every note until the retry dropped the doorbell at
-  300s. Characters after that gap are still unsent text.
+  no-break space is not input: counting it refused every note until the
+  retry dropped the doorbell at 300s. Characters after that gap are still
+  unsent text.
+
+  The check gives the same answer in every locale (SPL-9409): it drops the
+  no-break space, its kin and the box characters as literal bytes. A sender
+  under `LC_ALL=C` (`lane-rebase-tick.sh`) rings an idle pane like any other.
 
   **The bound, measured rather than assumed.** The detector reads the last line
   carrying a TUI input marker (`❯`, or `> ` at the start of a line). A pane

@@ -686,24 +686,35 @@ spool_notify_is_shell() {  # CMD
 # human message was refused while that box was on screen. Measured on the
 # dev desk 2026-09-23: three notes from a human sat in the inbox and the
 # retry log said the pane held unsent text; the remnant was the one character │.
+#
+# The answer is the same in every locale (SPL-9409): each character is dropped
+# as its own literal bytes, never through $'\uXXXX', a [..] list of box
+# characters or [:space:]. In the C locale bash leaves $'\u00a0' as text, takes
+# a [..] list byte by byte and knows only the ASCII spaces: an idle Claude box
+# read as unsent text, and a typed "‐" (its bytes are all in the box list) as
+# an empty one.
+SPOOL_NOTIFY_BLANKS=(
+  │ ╭ ╰ ╮ ╯ ─ ┌ ┐ └ ┘ ├ ┤ ┬ ┴ ┼
+  # U+00A0, U+1680, U+2000..U+200B, U+2028, U+2029, U+202F, U+205F, U+3000, U+FEFF
+  $'\xc2\xa0' $'\xe1\x9a\x80'
+  $'\xe2\x80\x80' $'\xe2\x80\x81' $'\xe2\x80\x82' $'\xe2\x80\x83'
+  $'\xe2\x80\x84' $'\xe2\x80\x85' $'\xe2\x80\x86' $'\xe2\x80\x87'
+  $'\xe2\x80\x88' $'\xe2\x80\x89' $'\xe2\x80\x8a' $'\xe2\x80\x8b'
+  $'\xe2\x80\xa8' $'\xe2\x80\xa9' $'\xe2\x80\xaf' $'\xe2\x81\x9f'
+  $'\xe3\x80\x80' $'\xef\xbb\xbf'
+)
 spool_notify_has_unsent() {  # LINE
-  local last="${1:-}" typed
+  local last="${1:-}" typed c sp=$' \t\n\v\f\r'
   typed="${last##*❯}"
   [ "$typed" = "$last" ] && typed="${last##*> }"
-  typed="${typed//[│╭╰╮╯─┌┐└┘├┤┬┴┼]/}"
   # Claude draws an empty composer as ❯, a NBSP, then DIM ghost text.
-  # The dim run is removed before this runs. NBSP is not [:space:] in the
-  # C locale, so the gap alone counted as typed text and every note was
-  # refused. Measured on the dev desk 2026-09-23: capture-pane -e of an
-  # idle Claude pane was ❯, C2 A0, ESC[2m, "hello from HUM-9", ESC[0m.
-  # Two notes sat in the inbox until the retry dropped them at 300s.
-  typed="${typed//$'\u00a0'/}"
-  typed="${typed//$'\u200b'/}"
-  typed="${typed//$'\u2009'/}"
-  typed="${typed//$'\u202f'/}"
-  typed="${typed//$'\ufeff'/}"
-  typed="${typed#"${typed%%[![:space:]]*}"}"
-  typed="${typed%"${typed##*[![:space:]]}"}"
+  # The dim run is removed before this runs; the NBSP is not typed text.
+  # Measured on the dev desk 2026-09-23: capture-pane -e of an idle Claude
+  # pane was ❯, C2 A0, ESC[2m, "hello from HUM-9", ESC[0m. Two notes sat in
+  # the inbox until the retry dropped them at 300s.
+  for c in "${SPOOL_NOTIFY_BLANKS[@]}"; do typed="${typed//"$c"/}"; done
+  typed="${typed#"${typed%%[!$sp]*}"}"
+  typed="${typed%"${typed##*[!$sp]}"}"
   [ -n "$typed" ] && [ "${typed#: \'SPOOL }" = "$typed" ]
 }
 

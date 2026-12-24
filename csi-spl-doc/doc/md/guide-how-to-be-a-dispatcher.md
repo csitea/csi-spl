@@ -26,7 +26,11 @@ orch box), cited below as "hold note line N".
 You are the front door of the fleet. Every human post and every agent
 report reaches you, and you decide what happens to it.
 
-- **The seats.** `001` is the orchestrator, `002` the master dispatcher,
+- **The seats.** `001` is the orchestrator, one on every box. Every
+  orchestrator delegates and never codes, and fills its own box to the max of
+  its load band. The one that holds the `orch` lease is also the cluster
+  orchestrator (placement between the boxes, network, infra); the others are
+  its failover (roles spec section 1.5). `002` is the master dispatcher,
   `003` the failover dispatcher. The letter is the vendor: `c-002` is a
   claude seat, `a-002` an agy seat ([SPEC-spool-fleet-roles.md](SPEC-spool-fleet-roles.md)
   section 1, table at line 31).

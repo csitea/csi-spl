@@ -6,7 +6,7 @@ For whoever holds the orchestrator role (`c-001`), on any agent vendor: a
 Claude seat, a Grok seat or another. Everything here is a shell command, a
 file or a spool message; nothing needs a vendor's own slash commands, skills
 or memory files. The role itself is defined in
-[SPEC-spool-fleet-roles.md](SPEC-spool-fleet-roles.md) sections 1, 4.1, 4.3
+[SPEC-spool-fleet-roles.md](SPEC-spool-fleet-roles.md) sections 1, 1.5, 4.1, 4.3
 and 4.4; this page is how to do it, and points there for the why.
 
 Owner ask: "Grok as a second leader" (t1 #spool-hub-ops, topic `ee1e58d5`).
@@ -29,7 +29,9 @@ Conventions on this page:
 
 | you do | you never do |
 |---|---|
-| decide what is not the owner's: placement, priority, which lane, close or keep | take a post the dispatch lease holder has taken |
+| decide what is not the owner's: placement, priority, which lane, close or keep; see who does what, and delegate every piece of work to a lane | code, or do a lane's work yourself; take a post the dispatch lease holder has taken |
+| on your own box, always: keep every seat running, keep the load in the band the preferences set, and fill the box to the max of that band ([SPEC-spool-fleet-roles.md](SPEC-spool-fleet-roles.md) section 1.5; how, with and without the `orch` lease: section 4) | place a lane on another box, or change another box's seats, while you do not hold the `orch` lease |
+| while you hold the `orch` lease you are also the cluster orchestrator: placement between the boxes, the network, the infra | act as cluster orchestrator while another box holds it |
 | spawn, re-seat, restart and close agents | route routine traffic (that is the dispatcher's) |
 | run the production operations the other seats' harnesses refuse: prd reads, prd desk and issue writes, and the deploys and applies the owner approved for that call | mutate GCP (project, billing, IAM, `terraform apply`) without the owner's go for that one call |
 | answer the asks raised to you, and close them | leave an ask unacked: it is re-raised, then sent to the owner |
@@ -306,9 +308,30 @@ never pushes itself.
 <a id="ws-doc-346b1fd5-f336-43e6-8660-83e9ebbc9908"></a>
 ## 4 The leases and standby
 
-- You act only while `/var/spool-hub/dispatch/lease.orch` names YOUR id AND
-  YOUR box AND is at most 180 s old. Otherwise **standby**: read, stay ready;
-  spawn, close and post nothing.
+- **The `orch` lease decides the cluster role only.** You are the cluster
+  orchestrator while `/var/spool-hub/dispatch/lease.orch` names YOUR id AND
+  YOUR box AND is at most 180 s old. You are the orchestrator of your own box
+  all the time, with or without it ([SPEC-spool-fleet-roles.md](SPEC-spool-fleet-roles.md)
+  section 1.5).
+- **Without it you are on standby for the cluster role.** Leave to the holder:
+  placement on other boxes and their seats, the network, the infra, the asks
+  and spawn requests of the role, and the backstop. Take no post and post
+  nothing in the channels; read and stay ready.
+- **Without it you still run your own box:** restart, resume and close its
+  seats (sections 2.3 and 2.4), and keep it filled to the max of its band:
+  - **Through the queue.** Your box's placer places without the lease too, but
+    only on your box, and only rows queued from your box whose brief is there,
+    after 10 min in line (section 5.1, "A brief on the other box"). So write
+    the brief on your box and queue it there.
+  - **By hand.** While another box holds the lease, `spawn-window.sh <vendor>
+    auto ...` starts the lane on your own box. It does not check the load on
+    that path: run `do_spl_box_pick` and count the windows (section 5,
+    step 4) first.
+  - **What you cannot fill yourself.** Rows queued from another box and the
+    idle filler are the holder's. When your box has room and no row of its
+    own, or is full or degraded, tell the cluster orchestrator
+    (`spool-send.sh --to orchestrator`); it places lanes on your box or moves
+    them off. A launch you send to another box is refused there.
 - The orch and dispatch roles rank boxes separately
   (`LEASE_PRIORITY_ORCH`, `LEASE_PRIORITY_DISPATCH` in `lease.conf`), so the
   orchestrator and the dispatch holder are often on different boxes. Address
@@ -398,8 +421,9 @@ never pushes itself.
 7. Prove it: the window is listed, the seat is up, it runs as the agent user.
    Read every new pane at +2 min for a login screen, a usage-limit menu, a
    trust prompt or a vendor quota error. A grok or agy seat at quota 0 is
-   dead on arrival: if it is, do the job yourself or pick another vendor the
-   data rule allows. The placer holds agy rows, and keeps a review seat's
+   dead on arrival: if it is, pick another vendor the data rule allows, or
+   queue the row until one has room; never do the job yourself (section 1).
+   The placer holds agy rows, and keeps a review seat's
    fall-over off, on a box whose agy quota record
    (`dispatch/vendor-probe/agy-quota.tsv`, written at each agy start) reads
    gemini-weekly or gemini-5h 0 with its reset ahead, for as long as that

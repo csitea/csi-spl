@@ -132,6 +132,20 @@ side w2; scw=$sc
 mkdir -p "$st/prd/desk/w3/box-x"   # a workspace with no live sidecar: skipped
 eq "kind: a HUM post in another workspace's desk -> owner" owner "$(env "${kenv[@]}" bash "$K" "$W")"
 eq "kind: agent rows in every desk -> agent" agent "$(env "${kenv[@]}" bash "$K" "$A")"
+# --workspaces (SPL-9384): the workspace that holds the owner posts, not the
+# one whose desk only saw agent relays on the same uuid
+eq "workspaces: a w2 owner topic with agent relays in t9 -> w2 only" w2 "$(env "${kenv[@]}" bash "$K" --workspaces "$W")"
+eq "workspaces: an owner topic of the fleet desk -> t9" t9 "$(env "${kenv[@]}" bash "$K" --workspaces "$H")"
+out="$(env "${kenv[@]}" bash "$K" --workspaces "$A")"; rc=$?
+eq "workspaces: agent rows only name none: exit 3, no output" "3 " "$rc $out"
+out="$(env "${kenv[@]}" bash "$K" --workspaces "$E")"; rc=$?
+eq "workspaces: 0 rows on every desk: exit 3, no output" "3 " "$rc $out"
+# the lib call every placer makes, with no stub (a stub hid an empty desk user)
+LIM="$T_SCRIPTS/../../../../../lib/bash/funcs/spl-box-limits.func.sh"
+eq "workspaces: spl_topic_workspaces reads it through the real script" w2 \
+  "$(env -u SPL_TOPIC_WS_CMD "${kenv[@]}" bash -c '. "$1"; spl_topic_workspaces "$2"' _ "$LIM" "$W")"
+env "${kenv[@]}" bash -c '. "$1"; spl_topic_workspaces "$2"' _ "$LIM" "${W:0:8}" >/dev/null; rc=$?
+eq "workspaces: 8 hex is no full id: exit 3" 3 "$rc"
 s=$SECONDS; env "${kenv[@]}" SPOOL_TOPIC_KIND_TIMEOUT=1 bash "$K" "$S" >/dev/null; rc=$?
 eq "kind: another desk gives no hub answer -> exit 3" 3 "$rc"
 check "…the desks are asked in parallel, within the timeout" test $((SECONDS - s)) -le 3

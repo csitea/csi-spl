@@ -2,7 +2,11 @@
 # spool-topic-kind.sh — is a topic uuid an OWNER topic? spool-send.sh asks it,
 # as the box user, before an agent message goes out on a --task uuid.
 #
-#   spool-topic-kind.sh [--spool-root <dir>] <task uuid>
+#   spool-topic-kind.sh [--spool-root <dir>] [--workspaces] <task uuid>
+#
+# --workspaces (SPL-9384): stdout is each workspace whose desk said "owner",
+# one slug per line, exit 0; none: no output, exit 3 (unknown). An agent-only
+# answer names no workspace: relays go out on another workspace's topic uuid.
 #
 # stdout: "owner" when the hub holds a message of the topic with a human seat
 # (from or to HUM-*) or posted to the channel (to ALL-0) in ANY workspace this
@@ -47,10 +51,11 @@
 # every live desk returned 0 rows (stdout: "unknown").
 set -uo pipefail
 
-ROOT="${SPOOL_ROOT:-/var/spool-hub}" TASK=""
+ROOT="${SPOOL_ROOT:-/var/spool-hub}" TASK="" WSLIST=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --spool-root) [ "$#" -ge 2 ] || exit 2; ROOT="$2"; shift 2 ;;
+    --workspaces) WSLIST=1; shift ;;
     *) [ -z "$TASK" ] || exit 2; TASK="$1"; shift ;;
   esac
 done
@@ -135,6 +140,13 @@ for t in "${TENANTS[@]}"; do
 done
 for p in "${pids[@]}"; do wait "$p"; done
 
+if [ "$WSLIST" = 1 ]; then
+  rc=3
+  for t in "${TENANTS[@]}"; do
+    [ "$(cat "$tmp/$t.out" 2>/dev/null)" != owner ] || { echo "$t"; rc=0; }
+  done
+  exit "$rc"
+fi
 grep -qx owner "$tmp"/*.out 2>/dev/null && { echo owner; exit 0; }
 for f in "$tmp"/*.rc; do
   [ "$(cat "$f")" = 0 ] || exit 3

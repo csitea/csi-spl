@@ -160,10 +160,11 @@ spl_brief_header_queue() {  # CNF
   printf 'TOTAL\trows=%d\twould_refuse=%d\tno_brief=%d\tok=%d\tno_contract=%d\n' "$n" "$bad" "$none" "$((n - bad - none))" "$nc"
 }
 
-# Spec 208 1.2 (SPL-9259): the coding contract of a brief, in the order the
-# template and the verdict line name the fields.
-SPL_BRIEF_CONTRACT_FIELDS=("Inputs" "Outputs" "Edge cases" "Touched modules" "Red test")
-SPL_BRIEF_CONTRACT_TEMPLATE=csi-spl-orc/src/bash/run/assets/spl-brief-header-check/coding-brief-template.md
+# Spec 208 1.2 (SPL-9259): the coding contract of a brief. No top-level
+# assignment here: the ./run loader would read this file eagerly
+# (run-eager-files.tst.sh), so the fields and the template are in functions.
+spl_brief_contract_fields() { printf '%s\n' "Inputs" "Outputs" "Edge cases" "Touched modules" "Red test"; }
+spl_brief_contract_template() { echo csi-spl-orc/src/bash/run/assets/spl-brief-header-check/coding-brief-template.md; }
 
 # The contract mode: BRIEF_CONTRACT_CHECK, else cnf env.box.brief_contract.mode
 # (default warn); off when the cnf has no brief_contract to check by.
@@ -236,11 +237,11 @@ spl_brief_contract_missing() {  # BRIEF CNF
   mode="$(spl_brief_contract_mode "$2")"
   [[ "$mode" != off && -r "$1" ]] || return 0
   spl_brief_contract_exempt "$1" "$2" >/dev/null && return 0
-  for f in "${SPL_BRIEF_CONTRACT_FIELDS[@]}"; do
+  while IFS= read -r f; do
     spl_brief_contract_blank "$(spl_brief_contract_value "$1" "$f")" && miss+="${miss:+, }$f"
-  done
+  done < <(spl_brief_contract_fields)
   [[ -n "$miss" ]] || return 0
-  echo "Contract: missing $miss (spec 208 1.2, template $SPL_BRIEF_CONTRACT_TEMPLATE)"
+  echo "Contract: missing $miss (spec 208 1.2, template $(spl_brief_contract_template))"
   return 1
 }
 

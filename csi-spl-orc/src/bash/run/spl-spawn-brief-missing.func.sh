@@ -21,12 +21,15 @@
 # The rows of ROWS (asks JSON) that are queued, or acked off the queue, with a
 # placement whose brief this box cannot read (spl_spawn_place_brief_r), one
 # per line: "<ask_id>\t<writer_box>\t<slug>\t<priority>". Nothing when every
-# brief is here or ROWS cannot be read.
+# brief is here or ROWS cannot be read. A row whose brief this box refuses
+# (its never_workspaces, SPL-9386) is absent on purpose: not listed.
 spl_spawn_brief_missing() {  # ROWS
-  local id box slug prio
+  local id box slug prio skipped
   declare -F spl_spawn_place_brief_r >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-place.func.sh"
+  declare -F spl_spawn_brief_skipped >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-brief-fetch.func.sh"
+  skipped=$'\n'"$(spl_spawn_brief_skipped)"
   while IFS=$'\x1f' read -r id box slug prio; do
-    [[ -n "$id" && -n "$slug" ]] || continue
+    [[ -n "$id" && -n "$slug" && "$skipped" != *$'\n'"$id"$'\t'* ]] || continue
     spl_spawn_place_brief_r "$slug"
     [[ -z "$REPLY" ]] || continue
     printf '%s\t%s\t%s\t%s\n' "$id" "${box:--}" "$slug" "$prio"

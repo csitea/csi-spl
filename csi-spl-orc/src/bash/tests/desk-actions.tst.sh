@@ -655,6 +655,26 @@ for o in "/t/$ORIGIN" "${ORIGIN:0:8}" "$ORIGIN-1" "x$ORIGIN" "$ORIGIN SPL-1" "$O
       fail "DESK_ORIGIN=$(printf %q "$o") DRY_RUN=$dr (rc=$rc): $out / $(cat "$T/fake.log")"
   done
 done
+# SPL-9433 W1: under a UTF-8 en_US locale bash's [A-Za-z] also takes é; the
+# CLI's originRe is ASCII only, so the check must refuse it in every locale.
+# The locale is chosen by how bash behaves in it: without one in which é
+# matches [A-Za-z] this case cannot go red, so it says SKIP.
+utf8_loc=""
+for l in en_US.UTF-8 en_US.utf8; do
+  [[ "$(LC_ALL=$l bash -c '[[ $1 =~ ^[A-Za-z]$ ]] && echo y' _ $'\xc3\xa9' 2>/dev/null)" == y ]] && { utf8_loc=$l; break; }
+done
+if [[ -z "$utf8_loc" ]]; then
+  echo "SKIP: DESK_ORIGIN=éPL-1 refusal: no en_US UTF-8 locale on this box in which bash's [A-Za-z] takes é"
+else
+  for dr in 0 1; do
+    : >"$T/fake.log"
+    out=$(SNIPPET="$POST" in_orc LC_ALL="$utf8_loc" FAKE="$T/fakespool" FAKE_LOG="$T/fake.log" TENANT_ID=t1 DESK_AGENT=CLE-00 \
+      DESK_CHANNEL=ops DESK_BODY=hi DESK_ORIGIN=$'\xc3\xa9PL-1' DRY_RUN="$dr" 2>&1); rc=$?
+    [[ $rc -ne 0 && "$out" == *"FATAL DESK_ORIGIN must be"* && ! -s "$T/fake.log" ]] &&
+      pass "DESK_ORIGIN=éPL-1 DRY_RUN=$dr under LC_ALL=$utf8_loc is refused, nothing sent" ||
+      fail "DESK_ORIGIN=éPL-1 DRY_RUN=$dr under LC_ALL=$utf8_loc (rc=$rc): $out / $(cat "$T/fake.log")"
+  done
+fi
 out=$(SNIPPET="$POST" in_orc FAKE="$T/fakespool" FAKE_LOG="$T/fake.log" FAKE_REFUSE=1 TENANT_ID=t1 DESK_AGENT=CLE-00 \
   DESK_CHANNEL=ops DESK_BODY='let me in' DRY_RUN=0 2>&1); rc=$?
 [[ $rc -ne 0 && "$out" == *"not a member of #ops"* ]] && pass "a non-member refusal is named as one" ||

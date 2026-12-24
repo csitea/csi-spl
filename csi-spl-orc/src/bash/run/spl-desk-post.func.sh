@@ -145,8 +145,9 @@ _spl_desk_post_channel_ok() {
 # _spl_desk_post_origin_ok ORIGIN: 0 for none, a full topic uuid or an issue
 # key (the form `spool send --origin` takes: originRe in the api's action.go),
 # else the FATAL: a link or a short id would open the topic with no priority.
+# LC_ALL=C: in a UTF-8 locale [A-Za-z] also takes é, which originRe refuses.
 _spl_desk_post_origin_ok() {
-  local h='[0-9a-fA-F]'
+  local LC_ALL=C h='[0-9a-fA-F]'
   [[ -z "$1" || "$1" =~ ^$h{8}(-$h{4}){3}-$h{12}$ || "$1" =~ ^[A-Za-z][A-Za-z0-9]{0,9}-[1-9][0-9]{0,8}$ ]] ||
     { do_log "FATAL DESK_ORIGIN must be the full topic uuid or the issue key (SPL-123) this topic is started from, got: '$1'. Nothing was sent."; return 1; }
 }

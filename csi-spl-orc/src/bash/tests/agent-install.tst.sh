@@ -57,7 +57,12 @@ trap cleanup EXIT
 
 OS=linux; [ "$(uname -s)" = Darwin ] && OS=darwin
 ARCH=amd64; case "$(uname -m)" in aarch64|arm64) ARCH=arm64 ;; esac
-export STUB_LOG="$T/stub.log"; : >"$STUB_LOG"
+# newlog <case>: the stubs of the runs that follow write to that case's own log
+# (SPL-9451). A case leaves its nohup'd `spool hub-run` stub running, and on a
+# loaded box that stub wrote its line after the next case had emptied the one
+# shared log: case 11 then read case 10's hub-run as its own.
+newlog() { export STUB_LOG="$T/stub.$1.log"; : >"$STUB_LOG"; }
+newlog 0
 
 # --- the tool box: every command the installer runs, but no go -------------
 TOOLS="$T/tools"; mkdir -p "$TOOLS"
@@ -225,7 +230,7 @@ has "$out" "refused, nothing installed" "5 says refused"
 [ ! -e "$T/h5/.local/share/spool/go" ] && pass "5 no Go installed" || fail "5 Go installed"
 
 echo "--- 6. --join seats once, hub-run and the claude MCP server once"
-: >"$STUB_LOG"
+newlog 6
 out=$(run "$T/h3" --cli claude --hub https://hub.example.com/ --join spj1.acme.fixture); rc=$?
 [ "$rc" = 0 ] && pass "6 rc 0" || fail "6 rc $rc: $out"
 PID=$(cat "$T/h3/.spool/hub-run.pid" 2>/dev/null); [ -n "$PID" ] && PIDS+=("$PID")
@@ -285,18 +290,18 @@ out=$(run "$T/h9" --cli none --dry-run --hub http://localhost:8080 --join spj1.a
 [ "$rc" = 0 ] && pass "9 CONTROL: http://localhost is allowed" || fail "9 CONTROL http://localhost rc $rc: $out"
 
 echo "--- 10. the join seats the box dedicated to its workspace (SPL-7851)"
-: >"$STUB_LOG"
+newlog 10
 out=$(run "$T/h10" --cli none --box box-ten --hub https://hub.example.com --join spj1.acme.fixture); rc=$?
 [ "$rc" = 0 ] && pass "10 rc 0" || fail "10 rc $rc: $out"
 PID=$(cat "$T/h10/.spool/hub-run.pid" 2>/dev/null); [ -n "$PID" ] && PIDS+=("$PID")
 grep -qx "claim base=$T/h10/.spool/ws names=acme" "$STUB_LOG" && pass "10 the join reads a claim naming the token's workspace" ||
   fail "10 claim: $(grep '^claim' "$STUB_LOG")"
-: >"$STUB_LOG"
+newlog 10b
 out=$(SPL_WS_BASE_FIX="$T/own-ws" run "$T/h10b" --cli none --box box-tenb --hub https://hub.example.com --join spj1.acme.fixture); rc=$?
 PID=$(cat "$T/h10b/.spool/hub-run.pid" 2>/dev/null); [ -n "$PID" ] && PIDS+=("$PID")
 grep -qx "claim base=$T/own-ws names=none" "$STUB_LOG" && [ ! -e "$T/h10b/.spool/ws" ] &&
   pass "10 a machine with its own claim base keeps it, no claim written" || fail "10 own base: $(grep '^claim' "$STUB_LOG") rc $rc"
-: >"$STUB_LOG"; mkdir -p "$T/sysws"; echo other >"$T/sysws/claim"
+newlog 10c; mkdir -p "$T/sysws"; echo other >"$T/sysws/claim"
 out=$(WS_CLAIM_FIX="$T/sysws/claim" run "$T/h10c" --cli none --box box-tenc --hub https://hub.example.com --join spj1.acme.fixture); rc=$?
 PID=$(cat "$T/h10c/.spool/hub-run.pid" 2>/dev/null); [ -n "$PID" ] && PIDS+=("$PID")
 grep -qx "claim base=unset names=none" "$STUB_LOG" && [ ! -e "$T/h10c/.spool/ws" ] &&
@@ -316,7 +321,7 @@ case "$1" in
 esac
 EOF
 chmod +x "$SYSD/systemctl"
-: >"$STUB_LOG"
+newlog 11
 out=$(env -i HOME="$T/h11" PATH="$SYSD:$STUBS:$TOOLS" STUB_LOG="$STUB_LOG" LC_ALL=C \
   SPOOL_AGENT_INSTALL_REPO="file://$REPO" SPOOL_AGENT_INSTALL_GO_URL="file://$GOFX" \
   SPOOL_AGENT_INSTALL_GO_JSON="file://$GOFX/list.json" SPOOL_AGENT_INSTALL_SUDO="$STUBS/sudo" \
@@ -329,7 +334,7 @@ grep -qx "ExecStart=$T/h11/.local/bin/spool hub-run" "$U" 2>/dev/null && grep -q
   pass "11 the user unit runs spool hub-run for this box" || fail "11 unit: $(cat "$U" 2>&1)"
 grep -qx "systemctl --user enable --now spool-hub-run.service" "$STUB_LOG" && pass "11 the unit is enabled and started" || fail "11 enable: $(grep systemctl "$STUB_LOG")"
 [ ! -e "$T/h11/.spool/hub-run.pid" ] && ! grep -q '^spool hub-run' "$STUB_LOG" && pass "11 no nohup copy beside the unit" || fail "11 a nohup hub-run ran too"
-: >"$STUB_LOG"
+newlog 11b
 out=$(env -i HOME="$T/h11" PATH="$SYSD:$STUBS:$TOOLS" STUB_LOG="$STUB_LOG" LC_ALL=C \
   SPOOL_AGENT_INSTALL_REPO="file://$REPO" SPOOL_AGENT_INSTALL_GO_URL="file://$GOFX" \
   SPOOL_AGENT_INSTALL_GO_JSON="file://$GOFX/list.json" SPOOL_AGENT_INSTALL_SUDO="$STUBS/sudo" \

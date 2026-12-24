@@ -15,7 +15,10 @@
 #   3. no tool input or output in the files (control: the planted text is in
 #      the payload the hook read)
 #   4. inject: 3 messages / 12 KB per injection, oldest first, body cut at
-#      4 KB, stubs, never archives, never accepts, SessionStart re-injects
+#      4 KB, stubs, never archives, never accepts
+#  4b. SPL-9480: .hook-seen never moves back (SessionStart over 1000 old files:
+#      one line, not the messages); no marker: a message of the last hour is
+#      shown, an older backlog gets the one line, once
 #   5. S5: the 5th identical call warns (control: 4 do not, 5 differing do not)
 #   6. Stop block once per turn: a stub / an untouched held job
 #   7. a broken spool root -> exit 0 + hook.err (control: a sound one, none)
@@ -197,10 +200,10 @@ eq "never archives: archive empty" 0 "$(ls "$D/archive" | wc -l)"
 outp="$(hook PreToolUse $((T0 + 203)) '{"tool_name":"Read"}')"
 eq "PreToolUse: nothing new, nothing injected (each message once)" "" "$outp"
 out4="$(hook SessionStart $((T0 + 204)) '{}' | ctx)"
-has "SessionStart re-injects every unread file (oldest first)" "msg_id: id-1" "$out4"
+eq "SessionStart: the 5 shown before are one line, not messages (SPL-9480)" "(5 older messages in your inbox are not shown; \`spool recv\` lists them)" "$out4"
 msg m6 $((T0 + 6)) id-6 "late body"
 out5="$(hook UserPromptSubmit $((T0 + 205)) '{}' | ctx)"
-has "UserPromptSubmit injects what is new" "msg_id: id-4" "$out5"
+eq "UserPromptSubmit injects only what is new" "id-6" "$(grep -o 'id-[0-9]*' <<<"$out5")"
 SPOOL_HARNESS=qwen hook PostToolUse $((T0 + 206)) '{"tool_name":"Read"}' >"$T_TMP/og"
 eq "a harness with no passed ping (qwen) gets no injection (7.3)" "" "$(cat "$T_TMP/og")"
 rm -f "$D/inbox"/*.json "$D/.hook-seen"
@@ -226,6 +229,38 @@ has "an image-only post names its image (owner msg 9ef7aac9)" "[image attached: 
 msg txt $((T0 + 2)) txt-1 "see the log" "" '[{"mode":"blob","kind":"file","name":"run.log","bytes":2048,"file_id":"ab12"}]'
 outt="$(hook UserPromptSubmit $((T0 + 304)) '{}' | ctx)"
 has "a file with text: the note, then the text" "[file attached: run.log, 2 KB, file_id ab12]"$'\n'"  see the log" "$outt"
+
+echo "# 4b. an old inbox is not shown as new (SPL-9480)"
+rm -f "$D/inbox"/*.json "$D/.hook-seen"
+old_line() { echo "($1 older messages in your inbox are not shown; \`spool recv\` lists them)"; }
+python3 - "$D/inbox" "$T0" <<'EOF_OLD'
+import json, os, sys
+for i in range(1000):
+    p, t = "%s/old%04d.json" % (sys.argv[1], i), int(sys.argv[2]) - 9000000 + i
+    json.dump({"v": 1, "msg_id": "old-%d" % i, "from": "c-902", "to": "c-901", "kind": "note", "body": "old"}, open(p, "w"))
+    os.utime(p, (t, t))
+EOF_OLD
+seen="$(printf '%020d %s' "$(((T0 - 9000000 + 999) * 1000000000))" old0999.json)"
+echo "$seen" > "$D/.hook-seen"
+eq "4b. marker at the newest: SessionStart gives one line" "$(old_line 1000)" "$(hook SessionStart $((T0 + 310)) '{}' | ctx)"
+eq "4b. ... the marker did not move back" "$seen" "$(cat "$D/.hook-seen")"
+eq "4b. ... the next PreToolUse shows nothing" "" "$(hook PreToolUse $((T0 + 311)) '{"tool_name":"Read"}')"
+for i in 1 2 3 4; do msg "n$i" $((T0 + 311 + i)) "new-$i" "fresh"; done
+o4b="$(hook SessionStart $((T0 + 320)) '{}' | ctx)"
+eq "4b. CONTROL: SessionStart shows what is newer than the marker, 3 at most" "new-1 new-2 new-3" "$(grep -o 'new-[0-9]' <<<"$o4b" | xargs)"
+has "4b. ... and the old ones as the one line" "$(old_line 1000)" "$o4b"
+rm -f "$D/inbox"/n*.json "$D/.hook-seen"
+eq "4b. no marker, an old backlog: PreToolUse gives one line" "$(old_line 1000)" "$(hook PreToolUse $((T0 + 330)) '{"tool_name":"Read"}' | ctx)"
+eq "4b. ... once" "" "$(hook PreToolUse $((T0 + 331)) '{"tool_name":"Read"}')"
+rm -f "$D/.hook-seen"
+msg n1 $((T0 + 330 - 3500)) new-1 "first task"
+o4b="$(hook SessionStart $((T0 + 330)) '{}' | ctx)"
+has "4b. no marker: a message of the last hour is shown (a new lane's first)" "msg_id: new-1" "$o4b"
+hasnt "4b. ... and no old one" "msg_id: old-" "$o4b"
+rm -f "$D/inbox"/*.json "$D/.hook-seen"
+msg n1 $((T0 + 330 - 3700)) new-1 "late"
+eq "4b. no marker: one over an hour old is not" "$(old_line 1)" "$(hook SessionStart $((T0 + 330)) '{}' | ctx)"
+rm -f "$D/inbox"/*.json "$D/.hook-seen"
 
 echo "# 5. S5 loop warning"
 rm -f "$D/inbox"/*.json
@@ -323,6 +358,7 @@ open(sys.argv[1], "a").write("\n")
 EOF
 cp "$SET" "$T_TMP/set.orig"
 n_ours() { grep -c 'spool-agent-hook.sh' "$SET"; }
+chmod 600 "$SET"
 out="$(act)"
 has "dry run: PLAN" "PLAN hooks" "$out"
 has "dry run: shows the PostToolUse entry" "PostToolUse" "$out"
@@ -335,6 +371,7 @@ eq "install: one entry per event (6)" 6 "$(n_ours)"
 eq "install: the mirror entries are kept" 2 "$(grep -c 'spool-mirror.py hook' "$SET")"
 eq "install: other keys kept" opus "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["model"])' "$SET")"
 eq "install: events" "PostToolUse PreToolUse SessionStart Stop StopFailure UserPromptSubmit" "$(python3 -c 'import json,sys; print(" ".join(sorted(json.load(open(sys.argv[1]))["hooks"])))' "$SET")"
+eq "install: the file keeps its mode 600 (SPL-9480)" 600 "$(stat -c %a "$SET")"
 check "install: a backup was kept" compgen -G "$SET.bak.*" >/dev/null
 out="$(act DRY_RUN=0 HOOKS_ALLOW_WORKTREE=1)"
 has "second run: nothing to change (idempotent)" "OK hooks: nothing to change" "$out"
@@ -346,6 +383,9 @@ out="$(act DRY_RUN=0 HOOKS_ALLOW_WORKTREE=1 PROJ_PATH="$T_TMP/elsewhere/csi-spl-
 has "CONTROL: a hook that is not readable is refused" "not readable" "$out"
 out="$(act DRY_RUN=0 HOOKS_ALLOW_WORKTREE=1 HOOKS_UNINSTALL=1)"
 eq "uninstall: our entries gone" 0 "$(n_ours)"
+eq "uninstall: the mode is still 600" 600 "$(stat -c %a "$SET")"
+chmod 640 "$SET"; act DRY_RUN=0 HOOKS_ALLOW_WORKTREE=1 >/dev/null
+eq "CONTROL: a file at 640 stays 640" 640 "$(stat -c %a "$SET")"
 eq "uninstall: the mirror entries stay" 2 "$(grep -c 'spool-mirror.py hook' "$SET")"
 echo 'not json' > "$T_TMP/bad.json"
 out="$(act DRY_RUN=0 HOOKS_ALLOW_WORKTREE=1 HOOKS_SETTINGS="$T_TMP/bad.json")"
@@ -354,6 +394,7 @@ eq "  and left as it was" "not json" "$(cat "$T_TMP/bad.json")"
 rm -rf "${SET%/*}"
 act DRY_RUN=0 HOOKS_ALLOW_WORKTREE=1 >/dev/null
 eq "no settings file yet: created with the 6 entries" 6 "$(n_ours)"
+eq "  and mode 600" 600 "$(stat -c %a "$SET")"
 gd="$(git -C "$T_REPO" rev-parse --path-format=absolute --git-dir 2>/dev/null)"
 cd_="$(git -C "$T_REPO" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
 if [ -n "$gd" ] && [ "$gd" != "$cd_" ]; then

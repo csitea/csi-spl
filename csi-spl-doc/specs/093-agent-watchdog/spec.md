@@ -545,7 +545,7 @@ The self-update now has its own dry switch, `WD_UPD_DRY`, independent of
 
 | event | heartbeat | inbox | other |
 |---|---|---|---|
-| `SessionStart` | `state=starting` (no progress) | inject every unread inbox file and every open stub | - |
+| `SessionStart` | `state=starting` (no progress) | inject what is new since the last injection, then one line with the count of the older inbox files (7.2) | - |
 | `UserPromptSubmit` | `turn_since=now` (no progress) | inject what is new since the last injection | the existing `spool-mirror.py hook` entry stays beside it |
 | `PreToolUse` | progress; `state=in-tool`, `tool`, `tool_since` | inject what is new (the tool-start path, SPL-6515) | beside a deny, never in place of it |
 | `PostToolUse` | progress; `state=working`; push to `calls` | inject what is new (the mid-turn path) | S5's first warning |
@@ -564,13 +564,23 @@ The self-update now has its own dry switch, `WD_UPD_DRY`, independent of
 4. Updates `.hook-seen`. It never archives and never accepts: archiving stays
    `spool recv --ack` (and 4.5 for stubs), accepting stays the agent's tool call
    (T2), so an accept still proves a live model.
+   The marker never moves back (SPL-9480): at `SessionStart` the inbox files at
+   or older than it are one line, "(N older messages in your inbox are not
+   shown; `spool recv` lists them)", never their text. With no marker (a new
+   seat, or the hook installed on a seat that has run for months) a file more
+   than 1 hour old at the first hook call counts as old: that call, whatever
+   its event, gives the one line once and sets the marker past them. A younger
+   file, such as a new lane's first message, is shown. The age is counted from
+   the call, not from the seat's start: a long-running seat's whole backlog can
+   be newer than its start.
 5. Writes the heartbeat (5.2). Budget 50 ms; any error goes to
    `<id>/hook.err` and the hook exits 0, so a broken hook never blocks an agent.
 
 Registration: one entry per event in the agent user's
 `~/.claude/settings.json`, pointing at one script in the repo checkout (as
 today's `spool-mirror.py` entries do), installed by an action
-(`do_spl_agent_hooks_install`), never by hand.
+(`do_spl_agent_hooks_install`), never by hand. The action keeps the settings
+file's mode, also with `HOOKS_UNINSTALL=1`; a file it creates is 600.
 
 ### 7.2.1 A busy agent: tool start and turn end (SPL-6515, latency action 5)
 

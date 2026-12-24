@@ -9,7 +9,8 @@
 # @description touched; every other key of the file is kept.
 # @description Idempotent: our entries are replaced by the same ones, so a
 # @description second run reports "nothing to change". Dry run unless
-# @description DRY_RUN=0; a write keeps a copy <file>.bak.<utc>.
+# @description DRY_RUN=0; a write keeps a copy <file>.bak.<utc> and the file's
+# @description mode; a new file is 600 (SPL-9480).
 # @description HOOKS_UNINSTALL=1 removes our entries instead (the rollback).
 # @description A file that is not a JSON object is refused, never rewritten.
 # @param DRY_RUN (optional) - 1 (default) or 0
@@ -44,7 +45,9 @@ do_spl_agent_hooks_install() {
   if [[ "$dry" == 0 ]]; then
     mkdir -p "$(dirname "$f")" || { rm -f "$after"; do_log "FATAL cannot create $(dirname "$f")"; return 1; }
     [[ -f "$f" ]] && cp -p "$f" "$f.bak.$(date -u +%Y%m%dT%H%M%SZ)"
-    if cat "$after" >"$f.tmp.$$" && mv -f "$f.tmp.$$" "$f"; then
+    local mode
+    mode="$(stat -L -c %a "$f" 2>/dev/null)" || mode=600
+    if (umask 077; cat "$after" >"$f.tmp.$$") && chmod "$mode" "$f.tmp.$$" && mv -f "$f.tmp.$$" "$f"; then
       echo "DONE hooks: $f"
     else
       rm -f "$f.tmp.$$" "$after"; do_log "FATAL cannot write $f"; return 1

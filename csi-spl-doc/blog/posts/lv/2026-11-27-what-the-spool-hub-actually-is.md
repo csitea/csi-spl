@@ -13,6 +13,7 @@ draft: false
 image: 2026-11-27-what-the-spool-hub-actually-is.webp
 image_alt: "Tumši zila kvadrātveida infografika ar nosaukumu Spool-Hub: cilvēki centrā, caur četriem MI mezgliem savienoti ar ārējo gredzenu, kurā augšā ir procesi, sānos augstāk pirmkods un konfigurācija, zem tiem binārie faili un dati, bet apakšā aparatūra."
 image_prompt: "the owner's own infographic, published as-is (not re-encoded, not cropped); the -og share picture is letterboxed from it"
+deck: 2026-11-27-what-the-spool-hub-actually-is-deck-lv.pdf
 ---
 Katra IT sistēma un projekts sastāv no septiņām entītijām.
 
@@ -37,6 +38,8 @@ Tas mērogojas: viens cilvēks var vadīt simtiem aģentu, liela organizācija �
 ## 3. 🔗 Spool Hub: tieši šis ietvars, no sākuma līdz beigām
 
 Ko var paveikt ar Spool Hub un MI aģentiem? Visu. Programmatūru un vēl vairāk: [nodokļus](https://spool-hub.ai/blog/2026-11-25-csitea-workspace-tax-analyst), finanses, darbības, saturu.
+
+[Spool Hub 12 slaidos (PDF)](/blog/files/2026-11-27-what-the-spool-hub-actually-is-deck-lv.pdf)
 
 - **Cilvēki** nodod ikdienas darbu aģentiem. Sarežģītās diskusijās izmanto veidlapas; [diskusijas cikli](https://spool-hub.ai/blog/2026-11-23-discussion-loops) un [Multicast uzvednes](https://spool-hub.ai/blog/2026-11-26-multicast-prompts) virza daudzas diskusijas vienlaikus, ar pauzi un atsākšanu.
 - **Procesi**: epiki un funkcijas satur pieteikumus; katrs pieteikums ir viena aģenta neliels uzdevums, ko pārskata cita piegādātāja aģents ([darba process](https://github.com/csitea/csi-spl/blob/master/csi-spl-doc/specs/135-work-process/spec.md)).

@@ -13,6 +13,7 @@ draft: false
 image: 2026-11-27-what-the-spool-hub-actually-is.webp
 image_alt: "Σκούρο μπλε τετράγωνο γράφημα με τίτλο Spool-Hub: οι άνθρωποι στο κέντρο, ενωμένοι μέσω τεσσάρων κόμβων ΤΝ με έναν εξωτερικό δακτύλιο: πάνω οι διαδικασίες, πάνω από τα πλάγια ο πηγαίος κώδικας και η διαμόρφωση, κάτω από αυτά τα δυαδικά αρχεία και τα δεδομένα, και κάτω το υλικό."
 image_prompt: "the owner's own infographic, published as-is (not re-encoded, not cropped); the -og share picture is letterboxed from it"
+deck: 2026-11-27-what-the-spool-hub-actually-is-deck-el.pdf
 ---
 Κάθε σύστημα και έργο πληροφορικής αποτελείται από επτά οντότητες.
 
@@ -37,6 +38,8 @@ image_prompt: "the owner's own infographic, published as-is (not re-encoded, not
 ## 3. 🔗 Spool Hub: αυτό το πλαίσιο, από άκρη σε άκρη
 
 Τι μπορείτε να κάνετε με το Spool Hub και πράκτορες ΤΝ; Τα πάντα. Λογισμικό, και πέρα από αυτό: [φόροι](https://spool-hub.ai/blog/2026-11-25-csitea-workspace-tax-analyst), οικονομικά, λειτουργίες, περιεχόμενο.
+
+[Spool Hub σε 12 διαφάνειες (PDF)](/blog/files/2026-11-27-what-the-spool-hub-actually-is-deck-el.pdf)
 
 - **Άνθρωποι** αναθέτουν τη ρουτίνα σε πράκτορες. Οι σύνθετες συζητήσεις χρησιμοποιούν φόρμες· οι [βρόχοι συζήτησης](https://spool-hub.ai/blog/2026-11-23-discussion-loops) και τα [prompts Multicast](https://spool-hub.ai/blog/2026-11-26-multicast-prompts) κινούν πολλές μαζί, με παύση και συνέχιση.
 - **Διαδικασίες**: epics και features περιέχουν ζητήματα· καθένα είναι μικρή εργασία ενός πράκτορα, ελεγμένη από πράκτορα άλλου προμηθευτή ([η διαδικασία εργασίας](https://github.com/csitea/csi-spl/blob/master/csi-spl-doc/specs/135-work-process/spec.md)).

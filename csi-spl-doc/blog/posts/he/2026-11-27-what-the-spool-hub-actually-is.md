@@ -13,6 +13,7 @@ draft: false
 image: 2026-11-27-what-the-spool-hub-actually-is.webp
 image_alt: "אינפוגרפיקה ריבועית בכחול כהה בשם Spool-Hub: אנשים במרכז, מחוברים דרך ארבעה צמתי בינה מלאכותית לטבעת חיצונית עם תהליכים למעלה, קוד מקור ותצורה מעל הצדדים, קבצים בינאריים ונתונים מתחתיהם, וחומרה למטה."
 image_prompt: "the owner's own infographic, published as-is (not re-encoded, not cropped); the -og share picture is letterboxed from it"
+deck: 2026-11-27-what-the-spool-hub-actually-is-deck-he.pdf
 ---
 כל מערכת ופרויקט IT בנויים משבע ישויות.
 
@@ -37,6 +38,8 @@ image_prompt: "the owner's own infographic, published as-is (not re-encoded, not
 ## 3. 🔗 Spool Hub: הרתמה הזו, מקצה לקצה
 
 מה אפשר לעשות עם Spool Hub וסוכני AI? הכול. תוכנה, ומעבר לה: [מסים](https://spool-hub.ai/blog/2026-11-25-csitea-workspace-tax-analyst), כספים, תפעול, תוכן.
+
+[Spool Hub ב-12 שקפים (PDF)](/blog/files/2026-11-27-what-the-spool-hub-actually-is-deck-he.pdf)
 
 - **אנשים** מעבירים עבודה שגרתית לסוכנים. דיונים מורכבים משתמשים בטפסים; [לולאות דיון](https://spool-hub.ai/blog/2026-11-23-discussion-loops) ו[פרומפטים של Multicast](https://spool-hub.ai/blog/2026-11-26-multicast-prompts) מניעים דיונים רבים בבת אחת, עם השהיה והמשך.
 - **תהליכים**: אפיקים ופיצ'רים מכילים משימות; כל משימה היא עבודה קטנה של סוכן אחד, שסוכן של ספק אחר בודק ([תהליך העבודה](https://github.com/csitea/csi-spl/blob/master/csi-spl-doc/specs/135-work-process/spec.md)).

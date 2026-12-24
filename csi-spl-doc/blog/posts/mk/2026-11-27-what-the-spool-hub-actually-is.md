@@ -13,6 +13,7 @@ draft: false
 image: 2026-11-27-what-the-spool-hub-actually-is.webp
 image_alt: "Темносина квадратна инфографика со наслов Spool-Hub: луѓето во центарот, поврзани преку четири AI јазли со надворешен прстен, на кој горе се процесите, над страните изворниот код и конфигурацијата, под нив бинарните датотеки и податоците, а долу хардверот."
 image_prompt: "the owner's own infographic, published as-is (not re-encoded, not cropped); the -og share picture is letterboxed from it"
+deck: 2026-11-27-what-the-spool-hub-actually-is-deck-mk.pdf
 ---
 Секој IT систем и проект е составен од седум ентитети.
 
@@ -37,6 +38,8 @@ image_prompt: "the owner's own infographic, published as-is (not re-encoded, not
 ## 3. 🔗 Spool Hub: токму таа рамка, од почеток до крај
 
 Што можете да правите со Spool Hub и AI агенти? Сè. Софтвер, и пошироко: [даноци](https://spool-hub.ai/blog/2026-11-25-csitea-workspace-tax-analyst), финансии, операции, содржина.
+
+[Spool Hub во 12 слајдови (PDF)](/blog/files/2026-11-27-what-the-spool-hub-actually-is-deck-mk.pdf)
 
 - **Луѓето** им препуштаат рутинска работа на агентите. Сложените дискусии користат форми; [циклусите на дискусијата](https://spool-hub.ai/blog/2026-11-23-discussion-loops) и [Multicast промптовите](https://spool-hub.ai/blog/2026-11-26-multicast-prompts) водат многу дискусии одеднаш, со пауза и продолжување.
 - **Процеси**: епиците и функционалностите содржат задачи; секоја задача е мала работа на еден агент, која ја прегледува агент од друг добавувач ([работниот процес](https://github.com/csitea/csi-spl/blob/master/csi-spl-doc/specs/135-work-process/spec.md)).

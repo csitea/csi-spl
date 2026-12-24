@@ -13,6 +13,7 @@ draft: false
 image: 2026-11-27-what-the-spool-hub-actually-is.webp
 image_alt: "O infografică pătrată albastru închis, cu titlul Spool-Hub: oamenii în centru, legați prin patru noduri AI de un inel exterior cu procesele sus, codul sursă și configurația deasupra laturilor, binarele și datele sub ele și hardware-ul jos."
 image_prompt: "the owner's own infographic, published as-is (not re-encoded, not cropped); the -og share picture is letterboxed from it"
+deck: 2026-11-27-what-the-spool-hub-actually-is-deck-ro.pdf
 ---
 Orice sistem și proiect IT este alcătuit din șapte entități.
 
@@ -37,6 +38,8 @@ Scalează: o persoană poate conduce sute de agenți, o organizație mare mii. *
 ## 3. 🔗 Spool Hub: acel ham, cap-coadă
 
 Ce poți face cu Spool Hub și agenți AI? Totul. Software și dincolo de el: [taxe](https://spool-hub.ai/blog/2026-11-25-csitea-workspace-tax-analyst), finanțe, operațiuni, conținut.
+
+[Spool Hub în 12 slide-uri (PDF)](/blog/files/2026-11-27-what-the-spool-hub-actually-is-deck-ro.pdf)
 
 - **Oamenii** predau munca de rutină agenților. Discuțiile complexe folosesc formulare; [buclele discuției](https://spool-hub.ai/blog/2026-11-23-discussion-loops) și [prompturile multicast](https://spool-hub.ai/blog/2026-11-26-multicast-prompts) conduc multe discuții deodată, cu pauză și reluare.
 - **Procese**: epicurile și funcționalitățile cuprind tichete; fiecare tichet e o sarcină mică a unui agent, revizuită de agentul altui furnizor ([procesul de lucru](https://github.com/csitea/csi-spl/blob/master/csi-spl-doc/specs/135-work-process/spec.md)).

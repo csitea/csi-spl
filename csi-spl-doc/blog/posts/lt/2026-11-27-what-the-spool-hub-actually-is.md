@@ -13,6 +13,7 @@ draft: false
 image: 2026-11-27-what-the-spool-hub-actually-is.webp
 image_alt: "Tamsiai mėlyna kvadratinė infografika pavadinimu Spool-Hub: žmonės centre, per keturis DI mazgus sujungti su išoriniu žiedu, kuriame viršuje yra procesai, šonuose aukščiau išeities kodas ir konfigūracija, žemiau jų dvejetainiai failai ir duomenys, o apačioje aparatinė įranga."
 image_prompt: "the owner's own infographic, published as-is (not re-encoded, not cropped); the -og share picture is letterboxed from it"
+deck: 2026-11-27-what-the-spool-hub-actually-is-deck-lt.pdf
 ---
 Kiekviena IT sistema ir projektas susideda iš septynių esybių.
 
@@ -37,6 +38,8 @@ Tai plečiasi: vienas žmogus gali valdyti šimtus agentų, didelė organizacija
 ## 3. 🔗 Spool Hub: tas karkasas nuo pradžios iki galo
 
 Ką galima nuveikti su Spool Hub ir DI agentais? Viską. Programinę įrangą ir daugiau: [mokesčius](https://spool-hub.ai/blog/2026-11-25-csitea-workspace-tax-analyst), finansus, operacijas, turinį.
+
+[Spool Hub 12 skaidrių (PDF)](/blog/files/2026-11-27-what-the-spool-hub-actually-is-deck-lt.pdf)
 
 - **Žmonės** perduoda rutininį darbą agentams. Sudėtingose diskusijose naudojamos formos; [diskusijos ciklai](https://spool-hub.ai/blog/2026-11-23-discussion-loops) ir [Multicast raginimai](https://spool-hub.ai/blog/2026-11-26-multicast-prompts) valdo daug diskusijų iškart, su pristabdymu ir tęsimu.
 - **Procesai**: epikai ir funkcijos apima užduotis; kiekviena užduotis yra mažas vieno agento darbas, kurį peržiūri kito tiekėjo agentas ([darbo procesas](https://github.com/csitea/csi-spl/blob/master/csi-spl-doc/specs/135-work-process/spec.md)).

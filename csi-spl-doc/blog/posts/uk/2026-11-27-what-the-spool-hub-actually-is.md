@@ -13,6 +13,7 @@ draft: false
 image: 2026-11-27-what-the-spool-hub-actually-is.webp
 image_alt: "Темно-синя квадратна інфографіка із заголовком Spool-Hub: люди в центрі, поєднані чотирма вузлами ШІ із зовнішнім кільцем, де вгорі процеси, над боками вихідний код і конфігурація, під ними бінарні файли й дані, а внизу апаратне забезпечення."
 image_prompt: "the owner's own infographic, published as-is (not re-encoded, not cropped); the -og share picture is letterboxed from it"
+deck: 2026-11-27-what-the-spool-hub-actually-is-deck-uk.pdf
 ---
 Із семи сутностей складається кожна ІТ-система і кожен проєкт.
 
@@ -37,6 +38,8 @@ image_prompt: "the owner's own infographic, published as-is (not re-encoded, not
 ## 3. 🔗 Spool Hub: та сама обв'язка, від початку до кінця
 
 Що можна робити зі Spool Hub і ШІ-агентами? Усе. Програмне забезпечення, і не лише: [податки](https://spool-hub.ai/blog/2026-11-25-csitea-workspace-tax-analyst), фінанси, операції, контент.
+
+[Spool Hub у 12 слайдах (PDF)](/blog/files/2026-11-27-what-the-spool-hub-actually-is-deck-uk.pdf)
 
 - **Люди** передають рутинну роботу агентам. Складні обговорення використовують форми; [цикли обговорення](https://spool-hub.ai/blog/2026-11-23-discussion-loops) і [Multicast-промпти](https://spool-hub.ai/blog/2026-11-26-multicast-prompts) ведуть багато обговорень одразу, з паузою та відновленням.
 - **Процеси**: епіки та функції містять задачі; кожна задача — невелике завдання одного агента, яке перевіряє агент іншого постачальника ([робочий процес](https://github.com/csitea/csi-spl/blob/master/csi-spl-doc/specs/135-work-process/spec.md)).

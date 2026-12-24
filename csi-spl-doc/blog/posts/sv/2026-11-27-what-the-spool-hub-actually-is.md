@@ -13,6 +13,7 @@ draft: false
 image: 2026-11-27-what-the-spool-hub-actually-is.webp
 image_alt: "En mörkblå kvadratisk infografik med rubriken Spool-Hub: människor i centrum, förenade av fyra AI-noder med en yttre ring med processer överst, källkod och konfiguration ovanför sidorna, binärer och data under dem, och hårdvara längst ner."
 image_prompt: "the owner's own infographic, published as-is (not re-encoded, not cropped); the -og share picture is letterboxed from it"
+deck: 2026-11-27-what-the-spool-hub-actually-is-deck-sv.pdf
 ---
 Sju entiteter bygger upp varje IT-system och IT-projekt.
 
@@ -37,6 +38,8 @@ Det skalar: en person kan driva hundratals agenter, en stor organisation tusenta
 ## 3. 🔗 Spool Hub: det ramverket, från början till slut
 
 Vad kan du göra med Spool Hub och AI-agenter? Allt. Mjukvara, och mer än så: [skatter](https://spool-hub.ai/blog/2026-11-25-csitea-workspace-tax-analyst), ekonomi, drift, innehåll.
+
+[Spool Hub på 12 bilder (PDF)](/blog/files/2026-11-27-what-the-spool-hub-actually-is-deck-sv.pdf)
 
 - **Människor** lämnar rutinarbete till agenter. Komplexa diskussioner använder formulär; [diskussionsslingor](https://spool-hub.ai/blog/2026-11-23-discussion-loops) och [Multicast-prompter](https://spool-hub.ai/blog/2026-11-26-multicast-prompts) driver många diskussioner på en gång, med paus och återupptagning.
 - **Processer**: epics och features rymmer ärenden; varje ärende är en liten uppgift för en agent, granskad av en agent från en annan leverantör ([arbetsprocessen](https://github.com/csitea/csi-spl/blob/master/csi-spl-doc/specs/135-work-process/spec.md)).

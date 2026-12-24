@@ -13,6 +13,7 @@ draft: false
 image: 2026-11-27-what-the-spool-hub-actually-is.webp
 image_alt: "Spool-Hub başlıklı koyu mavi kare bir infografik: merkezde insanlar, dört yapay zekâ düğümüyle bir dış halkaya bağlı; üstte süreçler, yanların üstünde kaynak kod ve yapılandırma, onların altında ikili dosyalar ve veri, en altta donanım."
 image_prompt: "the owner's own infographic, published as-is (not re-encoded, not cropped); the -og share picture is letterboxed from it"
+deck: 2026-11-27-what-the-spool-hub-actually-is-deck-tr.pdf
 ---
 Yedi varlık, her BT sistemini ve projesini oluşturur.
 
@@ -37,6 +38,8 @@ Yapay zekâ ile yedisi de çok daha iyi birlikte çalışır. Ancak yapay zekân
 ## 3. 🔗 Spool Hub: uçtan uca o çerçeve
 
 Spool Hub ve yapay zekâ ajanlarıyla neler yapabilirsiniz? Her şeyi. Yazılım ve ötesi: [vergiler](https://spool-hub.ai/blog/2026-11-25-csitea-workspace-tax-analyst), finans, operasyon, içerik.
+
+[12 slaytta Spool Hub (PDF)](/blog/files/2026-11-27-what-the-spool-hub-actually-is-deck-tr.pdf)
 
 - **İnsanlar** sıradan işleri ajanlara devreder. Karmaşık tartışmalar formlar kullanır; [tartışma döngüleri](https://spool-hub.ai/blog/2026-11-23-discussion-loops) ve [Multicast istemleri](https://spool-hub.ai/blog/2026-11-26-multicast-prompts) duraklatma ve sürdürme ile birçok tartışmayı aynı anda yürütür.
 - **Süreçler**: epic'ler ve özellikler iş kayıtlarını barındırır; her iş kaydı tek bir ajanın küçük görevidir ve başka bir sağlayıcının ajanı tarafından incelenir ([iş süreci](https://github.com/csitea/csi-spl/blob/master/csi-spl-doc/specs/135-work-process/spec.md)).

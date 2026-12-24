@@ -15,6 +15,7 @@ draft: false
 image: 2026-11-27-what-the-spool-hub-actually-is.webp
 image_alt: "A dark blue square infographic titled Spool-Hub: People at the centre, joined by four AI nodes to an outer ring of Processes at the top, Source code and Configuration above the sides, Binaries and Data below them, and Hardware at the bottom."
 image_prompt: "the owner's own infographic, published as-is (not re-encoded, not cropped); the -og share picture is letterboxed from it"
+deck: 2026-11-27-what-the-spool-hub-actually-is-deck-en.pdf
 ---
 Every IT system and project is made of seven entities.
 
@@ -39,6 +40,8 @@ It scales: one person can run hundreds of agents, a large organisation thousands
 ## 3. 🔗 Spool Hub: that harness, end to end
 
 What can you do with Spool Hub and AI agents? Everything. Software, and beyond it: [taxes](https://spool-hub.ai/blog/2026-11-25-csitea-workspace-tax-analyst), finance, operations, content.
+
+[Spool Hub in 12 slides (PDF)](/blog/files/2026-11-27-what-the-spool-hub-actually-is-deck-en.pdf)
 
 - **People** hand mundane work to agents. Complex discussions use forms; [discussion loops](https://spool-hub.ai/blog/2026-11-23-discussion-loops) and [multicast prompts](https://spool-hub.ai/blog/2026-11-26-multicast-prompts) drive many discussions at once, with pause and resume.
 - **Processes**: epics and features hold issues; each issue is one agent's small task, reviewed by another vendor's agent ([the work process](https://github.com/csitea/csi-spl/blob/master/csi-spl-doc/specs/135-work-process/spec.md)).

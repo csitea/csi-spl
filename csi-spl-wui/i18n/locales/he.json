@@ -1820,6 +1820,8 @@
     "discussion": "דיון",
     "comment_placeholder": "תגובה",
     "comment_empty": "אין עדיין תגובות.",
+    "comment_mirror_open": "הוזכר ב-{where}: פתח את ההודעה שם",
+    "comment_mirror_other": "נושא אחר",
     "shortcuts": "C חדש. J ו-K מזיזים. Enter פותח. S מצב. P עדיפות. A אחראי. L תווית. Esc סוגר.",
     "add_label": "הוסף תווית",
     "label_name": "שם התווית",

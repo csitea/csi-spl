@@ -160,6 +160,7 @@ const LAZY_METHODS = [
   'listIssues',
   'getIssue',
   'getIssueHistory',
+  'getIssueComments',
   'createIssue',
   'updateIssue',
   'deleteIssue',

@@ -1820,6 +1820,8 @@
     "discussion": "Обсъждане",
     "comment_placeholder": "Коментар",
     "comment_empty": "Все още няма коментари.",
+    "comment_mirror_open": "Споменато в {where}: отвори съобщението там",
+    "comment_mirror_other": "друга тема",
     "shortcuts": "C ново дело. J и K местят. Enter отваря. S статус. P приоритет. A отговорник. L етикет. Esc затваря.",
     "add_label": "Нов етикет",
     "label_name": "Име на етикета",

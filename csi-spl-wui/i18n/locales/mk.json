@@ -1820,6 +1820,8 @@
     "discussion": "Дискусија",
     "comment_placeholder": "Коментар",
     "comment_empty": "Сè уште нема коментари.",
+    "comment_mirror_open": "Споменено во {where}: отвори ја пораката таму",
+    "comment_mirror_other": "друга тема",
     "shortcuts": "C нов. J и K движат. Enter отвора. S статус. P приоритет. A одговорен. L ознака. Esc затвора.",
     "add_label": "Нова ознака",
     "label_name": "Име на ознаката",

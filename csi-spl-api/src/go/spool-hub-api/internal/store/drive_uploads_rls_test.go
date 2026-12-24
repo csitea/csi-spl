@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// Spec 194 row B3 (SPL-9141, rdb 0416), section 7: drive_uploads and
+// Spec 194 row B3 (SPL-9141, rdb 0425), section 7: drive_uploads and
 // drive_upload_events under row level security (tenant_scope +
 // operator_scope), the idempotence key UNIQUE NULLS NOT DISTINCT
 // (tenant_id, file_id, folder_id) and the append-only audit. Postgres only

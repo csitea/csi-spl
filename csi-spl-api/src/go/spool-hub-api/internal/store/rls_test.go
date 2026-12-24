@@ -114,7 +114,7 @@ var rlsTables = []string{
 	"workspace_doc_version", "workspace_doc_item_snap",
 	// rdb 0407, spec 209 R2 (SPL-8626): saved views, owner only (saved_views_rls_test.go)
 	"saved_views",
-	// rdb 0416, spec 194 B3 (SPL-9141): uploads of posted files to the workspace's Drive and their audit
+	// rdb 0425, spec 194 B3 (SPL-9141): uploads of posted files to the workspace's Drive and their audit
 	"drive_uploads", "drive_upload_events",
 }
 

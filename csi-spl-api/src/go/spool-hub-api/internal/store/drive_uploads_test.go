@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// Spec 194 row B3 (SPL-9141, rdb 0416): the drive upload store on Memory
+// Spec 194 row B3 (SPL-9141, rdb 0425): the drive upload store on Memory
 // always and, with SPOOL_TEST_PG_DSN, on Postgres with the same assertions:
 // queue idempotence on (workspace, file, folder), claim, report, requeue,
 // the audit trail and the workspace isolation of every read and write.
@@ -210,7 +210,7 @@ func TestDriveUploadTenantIsolation(t *testing.T) {
 	}
 }
 
-// TestDriveUploadQueueRefusesBadFields: the store refuses what rdb 0416's
+// TestDriveUploadQueueRefusesBadFields: the store refuses what rdb 0425's
 // CHECKs would, before Postgres.
 func TestDriveUploadQueueRefusesBadFields(t *testing.T) {
 	ctx := context.Background()

@@ -321,7 +321,7 @@ waits for S1.
 
 Built rows:
 
-- **B3** (SPL-9141): rdb `0416_drive_uploads.sql` makes `drive_uploads`
+- **B3** (SPL-9141): rdb `0425_drive_uploads.sql` makes `drive_uploads`
   (unique `NULLS NOT DISTINCT (tenant_id, file_id, folder_id)`: a row is
   queued unrouted, `folder_id` NULL, and a second queue of the same file
   answers the first; done / noop / failed each name what they need in a
@@ -375,4 +375,4 @@ the same poll had Q6 = A; this final answer holds; no seventh item):
 | v0.1 | 2026-11-24 | SPL-6398 | First draft for owner and cross-vendor review; 6 open questions in section 9. |
 | v0.2 | 2026-12-20 | SPL-8695 | Recorded owner's 6 answers from poll `b9a1142c` (msg `327915c1-fe4b-44ba-9287-2c3baabfa553`) as decisions in section 9; updated sections 2, 3, 4, 5, 6, 7, 8 to match; added red/green test column to build rows. |
 | v0.2.1 | 2026-12-23 | SPL-9140 | Section 8: row B1 built (step 072, cnf, renders, test); no apply, no key. |
-| v0.2.2 | 2026-12-23 | SPL-9141 | Section 8: row B3 built (rdb 0416 `drive_uploads` + `drive_upload_events`, store `DriveUploadStore`). |
+| v0.2.2 | 2026-12-23 | SPL-9141 | Section 8: row B3 built (rdb 0425 `drive_uploads` + `drive_upload_events`, store `DriveUploadStore`). |

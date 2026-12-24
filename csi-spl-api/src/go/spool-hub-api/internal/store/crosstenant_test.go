@@ -808,7 +808,7 @@ func seedTenantAll(t *testing.T, pg *Postgres) crossSeed {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// drive_uploads, drive_upload_events (rdb 0416, spec 194 B3, SPL-9141):
+	// drive_uploads, drive_upload_events (rdb 0425, spec 194 B3, SPL-9141):
 	// one queued upload of an invented file, through the store API (it
 	// writes the queue event too).
 	if _, _, err := pg.QueueDriveUpload(ctx, s.tenant, driveQueueReq(driveFile(s.marker), ""), now); err != nil {

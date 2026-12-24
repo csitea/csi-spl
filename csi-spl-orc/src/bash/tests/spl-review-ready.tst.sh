@@ -92,10 +92,14 @@ g add -A; g commit -qm base
 # lane <name>: a branch off master; the caller then adds its commit
 lane() { g checkout -q master; g checkout -q -B "$1"; }
 commit() { g add -A; g commit -qm "$1"; }
+# a valid author summary (spec 208 part 9; its own cases: spl-author-summary-check.tst.sh),
+# the tier not cross-checked: no part 10 classifier is read here
+printf 'Author-Summary:\n2. Why: SPL-1 fixture\n3. Blast radius: docs-only\n5. Risk tier: low\n' >"$T/summary.md"
 run() {  # <gate cmd> [env...]: rc in $rc, output in $out
   local gate="$1"; shift
   : >"$T/calls"
   out="$(env PROJ_PATH="$PROJ_ROOT" REVIEW_READY_TREE="$R" REVIEW_READY_BASE=master \
+    REVIEW_READY_SUMMARY="$T/summary.md" AUTHOR_SUMMARY_CLASSIFIER="$T/no-classifier" \
     REVIEW_READY_GATE="$gate" REVIEW_READY_LOG="$T/rr.log" REVIEW_READY_BRIEF="$T/none.md" \
     GATE_CALLS="$T/calls" REAL_IAC="$REPO_ROOT/csi-spl-iac" \
     REAL_WF="$REPO_ROOT/.github/workflows/10_ci-quality.yml" "$@" "$T/act" 2>&1)"; rc=$?

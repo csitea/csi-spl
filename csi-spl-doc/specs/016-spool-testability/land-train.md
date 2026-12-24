@@ -78,6 +78,18 @@ A pass, in order:
    lane's rebased commits, so Rule 2 (`do_spl_accepted_close`) reads it as one
    the lane's own push worker wrote. Then its entry is released
    (`refs/land-queue/<NNNNNN>-done`).
+9. **A killed run** (SPL-9450): before the push the train writes the journal
+   `<state>/landing` (`top <sha>`, then `<seq> <lane> <sha> <go> <base>
+   <top>` per entry) and removes it after the last release, or after a
+   refused push. A run killed between the push and the releases leaves it;
+   the next pass reads it under the lock before it builds a train. Its top on
+   master: the push landed, so each entry not yet released gets its range
+   in `pushes.log` (a line already there is not written twice) and is
+   released `landed-<top>`, as in item 8, and nobody is sent back. Its top
+   not on master: the entries stay queued for this train. Before this, the
+   next pass found the landed patch empty on the new stack and sent the lane
+   back. Test: case 9 of `spl-land-train.tst.sh` (the origin's post-receive
+   hook kills the train's shell once master moved).
 
 A send-back is a `reject` from the lease holder to the lane on the task of its
 GO message (`spool-send.sh`, `LAND_TRAIN_SEND_CMD` in tests), and releases the

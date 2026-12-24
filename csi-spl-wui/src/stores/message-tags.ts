@@ -18,21 +18,25 @@ export const useMessageTagsStore = defineStore('message-tags', () => {
   const loading = ref(false)
   const failed = ref(false)
 
+  /* R7 W2: every read and every clear takes a new number; only the newest read may write.
+     Comparing the tag lists is not enough: Clear and the same pick again give the same list. */
+  let seq = 0
   async function load(after?: string) {
     const want = active.value.slice()
     if (!want.length) return
+    const req = ++seq
     loading.value = true
     failed.value = false
     try {
       const page = await api.listTaggedMessages(want, { after })
-      if (active.value.join(',') !== want.join(',')) return // a newer pick won
+      if (req !== seq) return // a newer read or a clear won
       const held = after ? rows.value : []
       rows.value = [...held, ...page.messages.filter((m) => !held.some((o) => o.msg_id === m.msg_id))]
       next.value = page.next
     } catch {
-      if (active.value.join(',') === want.join(',')) failed.value = true
+      if (req === seq) failed.value = true
     } finally {
-      if (active.value.join(',') === want.join(',')) loading.value = false
+      if (req === seq) loading.value = false
     }
   }
   function add(slug: string) {
@@ -46,6 +50,7 @@ export const useMessageTagsStore = defineStore('message-tags', () => {
     else clear()
   }
   function clear() {
+    seq++
     active.value = []
     rows.value = []
     next.value = null

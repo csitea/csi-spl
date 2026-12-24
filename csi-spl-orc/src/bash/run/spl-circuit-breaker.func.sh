@@ -17,7 +17,7 @@
 # @description writes $SPOOL_ROOT/<id>/circuit-breaker.summary.md (agent, task,
 # @description issue, topic, part, signature, the last 20 output lines, all
 # @description through spool_redact.py); it goes ONCE, kind blocker, to the
-# @description dispatch holder (the bare role id c-003), who posts it to the
+# @description dispatch holder (role seat 3, spl_role_seat), who posts it to the
 # @description owner. Another signature starts at 1 again. State:
 # @description $SPOOL_ROOT/<id>/circuit-breaker.tsv (sig count sent ts).
 # @description This action shows or clears that state (after the holder's
@@ -38,8 +38,9 @@ do_spl_circuit_breaker() {
   esac
 }
 
-_SPL_CB_HOME="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SPL_CB_RC=42
+# _spl_cb_home: this file's dir (no top-level code: the orc loader keeps the
+# file lazy, run-eager-files.tst.sh)
+_spl_cb_home() { cd "$(dirname "${BASH_SOURCE[0]}")" && pwd; }
 
 # spl_cb_dir <agent>: the lane's spool dir; 1 for no id or no such lane (a person)
 spl_cb_dir() {
@@ -76,7 +77,7 @@ spl_cb_record() {
     spl_cb_summary "$agent" "$sig" "$tail" >"$d/circuit-breaker.summary.md" && spl_cb_send "$agent" "$d/circuit-breaker.summary.md" && sent=1
   fi
   _spl_cb_write "$st" "$sig" "$n" "$sent"
-  return "$SPL_CB_RC"
+  return 42
 }
 
 _spl_cb_write() {  # <file> <sig> <count> <sent>
@@ -111,18 +112,22 @@ Last 20 output lines of the failing part:
 $(tail -n 20 "${3:-/dev/null}" 2>/dev/null | sed 's/^/    /')
 
 The lane waits for your answer; \`CB_AGENT=$1 CB_CMD=reset ./run -a do_spl_circuit_breaker\` (csi-spl-orc) lets it retry."
-  if red="$(python3 "${SPL_CB_REDACT:-$_SPL_CB_HOME/../features/spawn-agents/lib/spool_redact.py}" <<<"$body" 2>/dev/null)" && [[ -n "$red" ]]; then
+  if red="$(python3 "${SPL_CB_REDACT:-$(_spl_cb_home)/../features/spawn-agents/lib/spool_redact.py}" <<<"$body" 2>/dev/null)" && [[ -n "$red" ]]; then
     printf '%s\n' "$red"
   else
     printf '%s\n' "${body%%Last 20 output lines*}(the log lines are withheld: the redaction pass could not run)"
   fi
 }
 
-# spl_cb_send <agent> <summary file>: one blocker to the dispatch holder
+# spl_cb_send <agent> <summary file>: one blocker to the dispatch holder:
+# role seat 3 in its vendor's letter (spl_role_seat), which spool-send.sh
+# resolves to the dispatch lease's current holder, any box (SPL-8894)
 spl_cb_send() {
-  local task
+  local task to h; h="$(_spl_cb_home)"
   task="$(_spl_cb_brief "${SPOOL_ROOT:-/var/spool-hub}/$1/lifetime" Task)"
-  bash "${SPL_CB_SEND:-$_SPL_CB_HOME/../features/spawn-agents/scripts/spool-send.sh}" --from "$1" --to "${SPL_CB_TO:-c-003}" \
+  to="${SPL_CB_TO:-$( . "$h/../features/spawn-agents/lib/spool-env.inc.sh" >/dev/null 2>&1; spl_role_seat 3 2>/dev/null)}"
+  [[ -n "$to" ]] || { do_log "WARN circuit breaker: no dispatch seat id (spl_role_seat 3): the summary of $1 is kept in $2, not sent"; return 1; }
+  bash "${SPL_CB_SEND:-$h/../features/spawn-agents/scripts/spool-send.sh}" --from "$1" --to "$to" \
     --kind blocker ${task:+--task "$task"} --body "$(cat "$2")" >/dev/null 2>&1 \
     || { do_log "WARN circuit breaker: the failure summary of $1 was not sent (kept in $2; the next trip sends it)"; return 1; }
 }
@@ -155,9 +160,9 @@ _pp_cb_end() {
   elif [[ -n "${_PP_CB_SIGS:-}" ]]; then spl_cb_record "$_PP_CB_LANE" fail "$_PP_CB_SIGS" "$_PP_CB_TAILF" || rc=$?
   fi
   [[ -n "${_PP_CB_TAILF:-}" ]] && rm -f "$_PP_CB_TAILF"
-  if [[ "$rc" == "$SPL_CB_RC" ]]; then
+  if [[ "$rc" == 42 ]]; then
     do_log "FATAL pre-push: CIRCUIT-BREAKER-TRIPPED (rc 42): the same failure twice in a row ($_PP_CB_SIGS) -- STOP retrying: the dispatch holder has your failure summary; wait for its answer (spec 208 part 6)"
-    return "$SPL_CB_RC"
+    return 42
   fi
   return "$1"
 }

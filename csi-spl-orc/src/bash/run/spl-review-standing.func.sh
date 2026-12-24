@@ -22,11 +22,12 @@
 # @description      the brief's authors keeps it, busy or not (a delta
 # @description      review); else a free one; none: the row launches a
 # @description      fresh single-use seat as before (SPL-8240 holds for it)
-# @description   3. a high-risk change (REVIEW_HIGH_RISK_RX on the diff of
-# @description      the brief's review/ branch head from master) needs two
-# @description      seats: both briefs get a `Pair:` section naming the sha,
-# @description      the second is dispatch/briefs/<slug>-p2[-reviewer].md,
-# @description      read by a second standing seat or a queued overflow row.
+# @description   3. a high-risk change (tier high or a `pair` path of
+# @description      csi-spl-cnf/csi-spl/risk-tiers.yaml, on the diff of the
+# @description      brief's review/ branch head from master) needs two seats:
+# @description      both briefs get a `Pair:` section naming the sha, the
+# @description      second is dispatch/briefs/<slug>-p2[-reviewer].md, read by
+# @description      a second standing seat or a queued overflow row.
 # @description      A half of the SPL-8408 split (a `Review-Half:` line) gets
 # @description      no pair: the split already is its two seats (SPL-8830).
 # @description      review-go's sibling WAIT (rc 10) then needs both PASS.
@@ -240,15 +241,16 @@ spl_review_standing_sha() {  # BRIEF
   printf '%s' "$sha"
 }
 
-# 0 when the change at SHA touches the high-risk class: the paths the full
-# gate tier already treats as risky (rdb, the hub store, auth) and the land,
-# push, rebase and train code. The diff is from the merge base with master.
+# 0 when the change at SHA gets two reviewers: its tier is high, or it touches
+# a `pair` path (the hub store; the land, push, rebase and train code) of the
+# one path list, csi-spl-cnf/csi-spl/risk-tiers.yaml (spl-risk-tier.func.sh,
+# spec 208 section 3.3). The diff is from the merge base with master.
 spl_review_high_risk() {  # SHA
-  local repo="${REVIEW_STANDING_REPO:-$APP_PATH}" files
-  local rx="${REVIEW_HIGH_RISK_RX:-^csi-spl-rdb/|^csi-spl-api/src/go/spool-hub-api/internal/(store|auth)/|spl-push-master|spl-land-|lane-rebase-tick|land-train}"
+  local files
   [[ -n "$1" ]] || return 1
-  files="$(git -C "$repo" diff --name-only --no-renames "origin/master...$1" 2>/dev/null)" || return 1
-  grep -qE "$rx" <<<"$files"
+  declare -F spl_risk_pair >/dev/null || source "$PROJ_PATH/src/bash/run/spl-risk-tier.func.sh"
+  files="$(spl_risk_files "${REVIEW_STANDING_REPO:-$APP_PATH}" "$1")" || return 1
+  spl_risk_pair <<<"$files"
 }
 
 # 0 when BRIEF is one half of the SPL-8408 two-seat split (a `Review-Half:

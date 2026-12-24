@@ -38,6 +38,7 @@ export function installSearchUrl({ router, mock }: { router: Router, mock: boole
     if (router.resolve(router.options.history.location).fullPath !== cur.fullPath) return
     const query = queryWithSearch(cur.query, search.panelOpen ? now() : null)
     if (sameQuery(query, cur.query)) return
+    /* safe: a navigation that throws leaves the address as it was, and the next change of the search writes again */
     writing = router.replace({ query, hash: cur.hash }).catch(() => {})
   }
 

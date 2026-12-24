@@ -226,6 +226,8 @@
 # (n=1, 2026-12-23), until a refresh measures CI.
 # issue-dialog-collapse (SPL-9230) is new: 22 s, its one runner line on a generated mock
 # bundle (n=1, 2026-12-23, local), until a refresh measures CI.
+# search-url (spec 197 HC2, SPL-9203) is new: 16 s, its one runner line on a generated mock
+# bundle (n=1, 2026-12-23, the pre-push e2e part), until a refresh measures CI.
 tests/e2e/about-page.test.mjs 7
 tests/e2e/act-as.test.mjs 13
 tests/e2e/add-to-note.test.mjs 138
@@ -617,6 +619,7 @@ tests/e2e/search-left.test.mjs 6
 tests/e2e/search-original.test.mjs 7
 tests/e2e/search-panel.test.mjs 15
 tests/e2e/search-type-calendar.test.mjs 9
+tests/e2e/search-url.test.mjs 16
 tests/e2e/section-closes-pane.test.mjs 15
 tests/e2e/section-exit.test.mjs 21
 tests/e2e/section-search.test.mjs 17

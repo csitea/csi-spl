@@ -2,12 +2,13 @@
      useIssueFolds.ts): the spec 050 triangle (.pane-collapse, main.css) with
      the glyph of the part it folds, in the dialog's header. The triangle
      points the way the part moves, as the panes' do: the description up, the
-     fields and the buttons to the end; back again while collapsed. -->
+     fields and the buttons to the end; back again while collapsed. The
+     Attachments section (SPL-9233) has it in its own heading and folds up. -->
 <template>
   <button
     type="button"
     class="pane-collapse issue-fold"
-    :class="[collapsed === toEnd ? 'pane-collapse--point-start' : 'pane-collapse--point-end', { 'issue-fold--collapsed': collapsed, 'issue-fold--up': part === 'desc' }]"
+    :class="[collapsed === toEnd ? 'pane-collapse--point-start' : 'pane-collapse--point-end', { 'issue-fold--collapsed': collapsed, 'issue-fold--up': !toEnd }]"
     :data-test="'issues-fold-' + part"
     :aria-expanded="collapsed ? 'false' : 'true'"
     :aria-controls="'issues-part-' + part"
@@ -28,8 +29,8 @@ const props = defineProps<{ part: IssueFold, collapsed: boolean }>()
 const emit = defineEmits<{ toggle: [part: IssueFold] }>()
 const { t } = useI18n({ useScope: 'global' })
 
-const ICON: Record<IssueFold, UiIconName> = { desc: 'file-text', fields: 'list', actions: 'more' }
-const toEnd = computed(() => props.part !== 'desc')
+const ICON: Record<IssueFold, UiIconName> = { desc: 'file-text', fields: 'list', actions: 'more', files: 'folder' }
+const toEnd = computed(() => props.part === 'fields' || props.part === 'actions')
 const label = computed(() => t(`issues_view.${props.collapsed ? 'expand' : 'collapse'}_${props.part}`))
 </script>
 

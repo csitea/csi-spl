@@ -800,6 +800,7 @@
             :attach="creating ? undefined : attachToDescription"
             @draft="onDescriptionDraft"
             @submit="onDescriptionSubmit"
+            @detached="onFilesDetached"
           />
           <LazyIssueDiscussions v-if="creating && phone" v-model="draft.discussions" :default-discussion="defaultDiscussion" />
           <p v-if="saveError" class="issues-error" role="alert" data-test="issues-save-error">{{ t(saveError, { reason: saveReason }) }}</p>
@@ -998,6 +999,17 @@
                already open, so UiDialog's open watch never runs (no focus, no trap) -->
           <IssueSubtaskDialog v-model:open="subtaskOpen" :parent-key="form.key" :assignees="assigneeOptions" :discussions="parentDiscussions" @created="onSubtaskCreated" />
         </section>
+        <!-- SPL-9233: every file of the issue, from its description and its comments -->
+        <LazyIssueAttachments
+          v-if="!creating && form.task_id"
+          class="issues-detail-files"
+          v-bind="filesSection"
+          :collapsed="filesFolded"
+          :name="person"
+          :attach="attachToDescription"
+          @toggle="togglePart('files')"
+          @retry="loadComments(detail)"
+        />
         <section v-if="!creating && form.task_id" class="issues-talk issues-detail-talk" data-test="issues-talk">
           <!-- SPL-9230: the error line sits in the description's part; collapsed, it shows here -->
           <p v-if="partFolded.desc && saveError" class="issues-error issues-talk__error" role="alert" data-test="issues-fold-error">{{ t(saveError, { reason: saveReason }) }}</p>
@@ -1317,6 +1329,7 @@ import { useIssueCtxMenu } from '~/composables/useIssueCtxMenu'
 import { useIssueSwipe } from '~/composables/useIssueSwipe'
 import { useIssueBulk } from '~/composables/useIssueBulk'
 import { useIssueComments } from '~/composables/useIssueComments'
+import { useIssueFileList } from '~/composables/useIssueFileList'
 import { useIssueKeys } from '~/composables/useIssueKeys'
 import { useIssueFilters } from '~/composables/useIssueFilters'
 import { useIssueDetailForm } from '~/composables/useIssueDetailForm'
@@ -1401,7 +1414,7 @@ const newTitleEl = ref<HTMLInputElement | null>(null)
 /* SPL-8734: both sit in a cell of the column loop, where a plain ref is an array */
 const setPageBox = (el: unknown) => { pageBoxEl.value = (el as HTMLInputElement | null) || null }
 const setNewTitle = (el: unknown) => { newTitleEl.value = (el as HTMLInputElement | null) || null }
-const descEl = ref<{ edit: () => Promise<void> } | null>(null)
+const descEl = ref<{ edit: () => Promise<void>, removeFile: (fileId: string) => Promise<void> } | null>(null)
 const scrollerEl = ref<HTMLElement | null>(null)
 const theadEl = ref<HTMLElement | null>(null)
 const pageEl = ref<HTMLElement | null>(null)
@@ -1665,9 +1678,10 @@ const { actConfirm, actBusy, actError, askAction, onActConfirmOpen, runAction, a
 })
 /* the open issue's discussion: composables/useIssueComments */
 const {
-  comments, poke, onCommentEdited, onCommentDeleted, onCommentReacted, loadComments, sendToDiscussion, attachToDescription,
+  comments, poke, issueFiles, onCommentEdited, onCommentDeleted, onCommentReacted, loadComments, sendToDiscussion, attachToDescription,
   commentText, commentMp, commentFiles, commentPicked, commentPickLost, sendComment, onCommentBlur,
 } = useIssueComments({ api, live, t, detail, creating, phone, busy, saveError, failKey, commentEl, commentFileEl })
+const { section: filesSection, onDetached: onFilesDetached } = useIssueFileList({ text: () => form.value?.description || '', files: issueFiles, descEl, talkTab, onEdited: onCommentEdited })
 /* the right-click / long-press menu: composables/useIssueCtxMenu */
 const { ctxTarget, ctxPoint, ctxItems, keysOn, openCtxMenu, openEpicMenu, onCtxClose, onCtxChoose, runIssueShortcut, detailCopy, detailArchive, detailDelete } = useIssueCtxMenu({
   api, route, router, issues, subtasks, detail, cursorKey, flat, saveError, selectedEpic, menuPos, copyText,
@@ -1717,7 +1731,7 @@ function onCardActivate(issue: Issue) {
 watch(bulkOn, (on) => { if (on) restSwipe() })
 /* SPL-9230: the dialog's three collapsible parts; `e` and a save that fails
    open the description's again */
-const { on: foldsOn, folded: partFolded, full: foldFull, toggle: togglePart, show: showPart, showOnFail } = useIssueFolds(() => !phone.value && Boolean(detail.value) && !creating.value && Boolean(form.value?.task_id))
+const { on: foldsOn, folded: partFolded, filesFolded, full: foldFull, toggle: togglePart, show: showPart, showOnFail } = useIssueFolds(() => !phone.value && Boolean(detail.value) && !creating.value && Boolean(form.value?.task_id), () => phone.value)
 const saveDescriptionShown = showOnFail(saveDescription)
 const shownDescEl = computed(() => descEl.value && { edit: async () => { await showPart('desc'); await descEl.value?.edit() } })
 /* the page's keyboard and the click outside a pop-up: composables/useIssueKeys */
@@ -2240,13 +2254,14 @@ select.issues-cell-select.issues-prio { display: inline-block; min-width: 3.25re
 .issues-detail-in[data-modal="true"] .issues-detail-cols {
   display: grid;
   grid-template-columns: minmax(0, 1fr) clamp(240px, 30%, 320px);
-  grid-template-areas: "main side" "subs side" "talk side";
+  grid-template-areas: "main side" "subs side" "files side" "talk side";
   align-items: start;
   column-gap: 24px;
   row-gap: 12px;
 }
 .issues-detail-in[data-modal="true"] .issues-detail-main { grid-area: main; min-width: 0; }
 .issues-detail-in[data-modal="true"] .issues-detail-subs { grid-area: subs; min-width: 0; }
+.issues-detail-in[data-modal="true"] .issues-detail-files { grid-area: files; min-width: 0; }
 .issues-detail-in[data-modal="true"] .issues-detail-talk { grid-area: talk; min-width: 0; }
 .issues-detail-in[data-modal="true"] .issues-detail-side { grid-area: side; min-width: 0; border-inline-start: 1px solid var(--color-border); padding-inline-start: 20px; }
 /* SPL-9230 (owner, msg 7dfc72d0): a collapsed part gives its room to the
@@ -2255,8 +2270,10 @@ select.issues-cell-select.issues-prio { display: inline-block; min-width: 3.25re
    whole body: its panel is the one scroller, the comment box stays in view. */
 .issues-detail-in[data-fold-desc] :is(.issues-detail-main, .issues-detail-subs),
 .issues-detail-in[data-fold-fields] .issues-detail-side { display: none; }
-.issues-detail-in[data-modal="true"][data-fold-desc] .issues-detail-cols { grid-template-areas: "talk side"; }
-.issues-detail-in[data-modal="true"][data-fold-fields] .issues-detail-cols { grid-template-columns: minmax(0, 1fr); grid-template-areas: "main" "subs" "talk"; }
+.issues-detail-in[data-modal="true"][data-fold-desc] .issues-detail-cols { grid-template-areas: "files side" "talk side"; }
+.issues-detail-in[data-modal="true"][data-fold-fields] .issues-detail-cols { grid-template-columns: minmax(0, 1fr); grid-template-areas: "main" "subs" "files" "talk"; }
+/* SPL-9233: the discussion is the whole body here, so the attachments wait with the description */
+.issues-detail-in[data-fold-full] .issues-detail-files { display: none; }
 .issues-detail-in[data-modal="true"][data-fold-full] { height: 100%; max-width: none; padding: 0; }
 .issues-detail-in[data-modal="true"][data-fold-full] .issues-detail-cols { flex: 1 1 0; min-height: 0; grid-template-areas: "talk"; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
 .issues-detail-in[data-fold-full] .issues-talk { min-height: 0; gap: 0; }
@@ -2267,7 +2284,7 @@ select.issues-cell-select.issues-prio { display: inline-block; min-width: 3.25re
 .issues-compose { display: contents; }
 .issues-detail-in[data-fold-full] .issues-compose { display: flex; flex-direction: column; gap: 4px; position: sticky; bottom: 0; z-index: 2; padding-block: 8px; background: var(--color-surface); }
 .issues-fold-title { max-width: 30vw; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.875rem; color: var(--color-fg); }
-/* the phone stacks one column, in DOM order: description, panel, subtasks, discussion */
+/* the phone stacks one column, in DOM order: description, panel, subtasks, attachments, discussion */
 .issues-detail-cols { display: flex; flex-direction: column; gap: 12px; }
 .issues-detail-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .issues-detail-desc { min-height: 6.5rem; }

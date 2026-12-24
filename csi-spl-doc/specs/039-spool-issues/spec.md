@@ -73,6 +73,21 @@ Refined the same morning (binding where it differs from the first request):
   collapse, a description save that fails opens it again, and any other error
   shows above the discussion. A phone and a new issue have no control. Test:
   `tests/e2e/issue-dialog-collapse.test.mjs`.
+- **The dialog's Attachments section (SPL-9233)**, owner HUM-10 (t1 c7702f57,
+  msg 6a2e8d6c): "we need to add a collapsable section for new section for
+  issues the attachments". Between the subtasks and the discussion
+  (`IssueAttachments.vue`): the count in the heading, an attach button and
+  SPL-9230's control and stored state (part `files`; open by default,
+  collapsed at first on a phone; away while the discussion fills the dialog).
+  It lists every file the description names or a comment carries, once
+  (by content), newest first, with who and when; a comment's file links to the
+  comment. The button takes the description's upload path: the file rides on a
+  note in the discussion, and the description's text is not changed. The X is
+  there for the author of a comment that carries the file, as on the comment.
+  The dialog reads 50 comments; when there are more, the same topic read goes
+  on to its end (200 rows a read, `useIssueComments.ts`), and until then, or when
+  it fails, the section says so and shows no count and no list. Tests:
+  `tests/e2e/issue-attachments.test.mjs`, `tests/unit/issue-files-read.test.mjs`.
 
 ## Attributes (FR-001)
 

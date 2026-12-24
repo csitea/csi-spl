@@ -11,6 +11,7 @@ import type { ReactionUpdate, SpoolMessage } from '~/types/spool'
 import { useMentionPicker } from '~/composables/useMentionPicker'
 import { useMentionPoke } from '~/composables/useMentionPoke'
 import { useFileAttach } from '~/composables/useFileAttach'
+import { useIssueFiles, type IssueFiles } from '~/composables/useIssueFiles'
 import { onDeleteRestore } from '~/composables/useDeleteUndo'
 import { useOmniboxStore } from '~/stores/omnibox'
 import type { IssuesApi, IssuesLive } from '~/composables/issuesPageTypes'
@@ -64,17 +65,20 @@ export function useIssueComments(o: IssueCommentsOpts) {
   /* SPL-985 (spec 042 §3): whoever a stored description, comment or new issue
      newly mentions gets a DM asking them to act; issues are tenant-wide (K4) */
   const { poke } = useMentionPoke()
-  const rows = useCommentRows(o, comments)
-  const post = useCommentPost(o, { comments, poke })
+  /* SPL-9233: every comment with a file, also past the page read above */
+  const issueFiles = useIssueFiles()
+  const rows = useCommentRows(o, comments, issueFiles)
+  const post = useCommentPost(o, { comments, poke, files: issueFiles })
   const box = useCommentBox(o, post)
   useDockComment(o, post)
   watch(o.creating, (on) => { if (on) comments.value = [] })
-  return { comments, poke, ...rows, ...post, ...box }
+  return { comments, poke, issueFiles, ...rows, ...post, ...box }
 }
 
 /* the page's own copy of the comments; the card already told the stores */
-function useCommentRows(o: IssueCommentsOpts, comments: Ref<Note[]>) {
+function useCommentRows(o: IssueCommentsOpts, comments: Ref<Note[]>, files: IssueFiles) {
   function onCommentEdited(row: SpoolMessage) {
+    files.edited(row)
     comments.value = applyEdit(comments.value, row) as Note[]
   }
   /* CLE-77840: a comment deleted with the Delete key comes back on Undo
@@ -82,12 +86,14 @@ function useCommentRows(o: IssueCommentsOpts, comments: Ref<Note[]>) {
   const commentDeletedAt = new Map<string, number>()
   function onCommentDeleted(row: { msg_id?: string }) {
     const id = String(row?.msg_id || '')
+    files.removed(id)
     const at = comments.value.findIndex((c) => c.msg_id === id)
     if (at >= 0) commentDeletedAt.set(id, at)
     comments.value = withoutMsg(comments.value, id) as Note[]
   }
   const offCommentRestore = onDeleteRestore((row) => {
     const id = String(row.msg_id || '')
+    files.restored(id)
     const at = commentDeletedAt.get(id)
     if (at === undefined) return
     commentDeletedAt.delete(id)
@@ -106,6 +112,7 @@ function useCommentRows(o: IssueCommentsOpts, comments: Ref<Note[]>) {
       /* SPL-9232: a reply written in the issue's #issues topic names the topic as its parent */
       if (!issue || (String(m.task_id || '') !== issue.task_id && String(m.parent_task_id || '') !== issue.task_id)) return
       const note = asNotes([m])[0]
+      if (note) files.arrived(note)
       if (note && !comments.value.some((c) => c.msg_id === note.msg_id)) comments.value = [...comments.value, note]
     }))
     offs.push(o.live.onEdited((m) => onCommentEdited(m as unknown as SpoolMessage)))
@@ -116,7 +123,7 @@ function useCommentRows(o: IssueCommentsOpts, comments: Ref<Note[]>) {
   return { onCommentEdited, onCommentDeleted, onCommentReacted }
 }
 
-type CommentPostDeps = { comments: Ref<Note[]>, poke: ReturnType<typeof useMentionPoke>['poke'] }
+type CommentPostDeps = { comments: Ref<Note[]>, poke: ReturnType<typeof useMentionPoke>['poke'], files: IssueFiles }
 
 function useCommentPost(o: IssueCommentsOpts, d: CommentPostDeps) {
   let followed = ''
@@ -125,14 +132,18 @@ function useCommentPost(o: IssueCommentsOpts, d: CommentPostDeps) {
     const sock = o.live.ensure()
     if (followed && sock) sock.unsubscribe(followed)
     followed = ''
+    const ticket = d.files.start(issue)
     if (!issue || !issue.task_id) return
     followed = issue.task_id
     if (sock) sock.subscribe(issue.task_id)
     try {
       const data = await withSessionRetry(o.api, () => o.api.getTopic(issue.task_id, { limit: 50 }))
       d.comments.value = asNotes(data && data.messages)
+      /* the same read, onwards from its cursor: order and cursor kind go together */
+      void d.files.fill(ticket, data, (after) => withSessionRetry(o.api, () => o.api.getTopic(issue.task_id, { limit: 200, after })))
     } catch {
       d.comments.value = []
+      d.files.fail(ticket)
     }
   }
   onUnmounted(() => {

@@ -90,6 +90,10 @@ ticked, and **Reverse** to flip the direction.
   With the description and the fields collapsed the discussion fills the whole
   window. Press a control again to bring its part back; this browser remembers
   your choice.
+- **Attachments**: an opened issue lists every file from its description and its
+  comments in one place, newest first, with who added it and when; a comment's
+  file links to that comment. Attach a file there with the paperclip; the control
+  beside the heading collapses the list, and on a phone it starts collapsed.
 - **Delete**: remove a row you own from its row menu.
 
 > [!NOTE]

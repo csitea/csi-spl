@@ -2,8 +2,8 @@
 
 - **Issue:** `SPL-9465` (Epic `SPL-2402`), spec [011](spec.md); discussion `/t/7446aeca-b518-4cd4-9858-91c4b54ba53f`
 - **Owner order:** HUM-10 msg `4eca56f5` (2026-12-24 17:58Z): move the three most CPU- and memory-intensive parts to Rust, "without over-engineering the parts that are fine in Bash". This is his task 1 (audit), 2 (boundary) and the design of 3 to 5; each part is built later by its own lane.
-- **Tree:** `origin/master` `c43eeecb4485` on both boxes (`/opt/csi/csi-spl` HEAD and the watchdog's code dir). Read and measure only: no script, crate, hook, cron or mode was changed.
-- **Status:** windows n = 2 full on desk, 1 full + 1 cut short (load guard) on sat; a third window per box is still to run (section 1). **Review result so far: none.**
+- **Tree:** `origin/master` `c43eeecb4485` on both boxes for desk w1 and sat w1; both checkouts fast-forwarded to `0a8b1d797430` at 20:25:03Z (desk) and 20:25:05Z (sat), the first seconds of the 20:25 windows, so desk w2 and sat w2 ran on it in practice and desk w3 ran on it fully (reflog of `/opt/csi/csi-spl`). The one commit between them (SPL-9429) changes only the spawn queue and placer (`git diff --stat c43eeecb44 0a8b1d7974`: 8 files); long-running daemons keep the code they started with. Read and measure only: no script, crate, hook, cron or mode was changed.
+- **Status:** windows n = 3 full on desk; on sat 1 full + 1 cut short (load guard): sat's load5 stayed above the guard (24) at 20:47Z, 20:57Z and 20:59Z (40.2, 29.8, 28.0), so its third window was not started (section 1). **Review result so far: none.**
 
 **Bottom line.** Rust is clearly the best tool for one part only: the per-tool-call guard (`spl-cmd-guard`), where a native start (3.6-7 ms) beats Python (65-106 ms) and the Go `spool` init (20-30 ms), measured over 1,146,311 shadow calls. The agent hook is the same shape and second. The third, the watchdog's situation judge, saves the same in Go as in Rust (marked). The callers that cost the most today (desk reconcile, the placer, the watchdog loop, the lease, `gcloud`, `agent-top`, the issue-status card) are heavy for reasons a new language does not fix: git history walks, `chmod -R`, per-window `ps`, `./run` per item, `gcloud` starts. Their Bash fixes (section 3) come first and are larger.
 
@@ -14,47 +14,50 @@ The method of [ctlflow-load-measure-2026-12-21.md](../206-delivery-throughput/ct
 - **Caller** = nearest labelled ancestor (`./run -a <action>`, a `*.sh`, a `*.py`, an agent CLI); **inclusive** = the caller and every process below it. Group precedence as 12-21: `gates_tests` > `agents` > `control_flow` > `other`. The sampler's own CPU is its own row.
 - Boxes: the desk box ("desk" below, 16 cores) and sat (16 cores). `deb` does not resolve from here (`ssh: Could not resolve hostname deb`).
 - **SPL-9452** (cheaper idle desk-reconcile tick) was not on `origin/master` in any window (`git log origin/master --grep SPL-9452` -> empty): every number is before it.
-- **Still to do:** a third 10 min window per box (planned 21:00Z, after the lane rotation). sat's second window stopped itself after 161 s at load5 24.0.
+- sat's second window stopped itself after 161 s at load5 24.0; its third was not started, load5 28-40 at every try (20:47Z, 20:57Z, 20:59Z). sat's ranking is therefore n = 1 full window: read its column as suggested, not demonstrated. Window 3 on desk (20:47Z) moved no caller in or out of the top 8.
 
 | box | start (UTC) | end | load5 start -> end | box CPU-s | sampler CPU-s | forks seen / /proc/stat | lost buffers |
 |---|---|---|---|---:|---:|---|---:|
 | desk | 12-24T19:56 | 20:06 | 11.4 -> 14.7 | 5,741 | 238 | 1,583,858 / 1,599,382 | 125 |
 | desk | 12-24T20:25 | 20:35 | 9.9 -> 11.8 | 4,816 | 181 | 1,366,495 / 1,374,275 | 60 |
+| desk | 12-24T20:47 | 20:57 | 9.3 -> 13.5 | 6,702 | 229 | 1,482,054 / 1,498,202 | 129 |
 | sat | 12-24T19:59 | 20:09 | 18.7 -> 17.7 | 6,717 | 617 | 807,618 / 814,511 | 37 |
 | sat | 12-24T20:25 | 20:27 | 17.6 -> 24.0 | 2,049 | 65 | 177,109 / 179,546 | 15 |
 
-Errors in the measurement, mine: in sat window 1, three copies of the sampler ran for the first ~8 min (sat mounts `/proc` with `hidepid=invisible`, so my unprivileged `ps` missed the first two; stopped by pid at 20:08Z): the 617 sampler CPU-s. On desk a memory probe of mine (`systemd-run` without `--collect`, a word-split `python3 -c`) left 3 failed units and fired the systemd-unit-health alert at 20:15:02Z; c-001 reset them; that number was re-measured. Control-flow share of box CPU: desk 42-44%, sat 49-53% (sampler included, 3-9%); gates and tests 22-31%; agent CLIs 7-11%. On deb on 12-21 control flow was 18.8%: on these two boxes it is the largest group.
+Errors in the measurement, mine: in sat window 1, three copies of the sampler ran for the first ~8 min (sat mounts `/proc` with `hidepid=invisible`, so my unprivileged `ps` missed the first two; stopped by pid at 20:08Z): the 617 sampler CPU-s. On desk a memory probe of mine (`systemd-run` without `--collect`, a word-split `python3 -c`) left 3 failed units and fired the systemd-unit-health alert at 20:15:02Z; c-001 reset them; that number was re-measured. Control-flow share of box CPU: desk 41-44%, sat 49-53% (sampler included, 3-9%); gates and tests 22-31%; agent CLIs 7-11%. On deb on 12-21 control flow was 18.8%: on these two boxes it is the largest group.
 
 ## 2. Ranking
 
 ### 2.1 By CPU (inclusive tree, CPU-s per window; the 161 s window shown, not in the median)
 
-| caller (inclusive tree) | desk 19:56 | desk 20:25 | sat 19:59 | sat 20:25 (161s) | median CPU-s (full windows) | peak tree RSS MB (max) | starts per window (where counted) |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| `desk-reconcile-cron.sh` | 429 | 396 | 396 | 95 | 396 | 514 | 9, 2 |
-| `do_spl_spawn_place` | 297 | 277 | 317 | 77 | 297 | 615 | 5, 2 |
-| `do_spl_watchdog` | 281 | 283 | 431 | 147 | 283 | 1715 | - |
-| `do_spl_issue_status` | 172 | 176 | 28 | 17 | 172 | 189 | 288, 10 |
-| `do_spl_dispatch_lease` | 157 | 142 | 208 | 69 | 157 | 482 | 33, 11 |
-| `agent-top.sh` | 172 | 149 | 0 | 0 | 149 | 53 | 342 |
-| `spool-notice-pane.sh` | 93 | 101 | 5 | 2 | 93 | 173 | 286, 11 |
-| `gcloud.py` | 81 | 74 | 350 | 127 | 81 | 1528 | 128, 87 |
-| `spool-send.sh` | 79 | 56 | 116 | 18 | 79 | 815 | 38, 9 |
-| `do_spl_lane_map` | 45 | 79 | 92 | 30 | 79 | 801 | 210, 11 |
-| `do_spl_lane_rotate` | 64 | 24 | 178 | 21 | 64 | 417 | 17, 8 |
-| `do_spl_asks_tick` | 56 | 59 | 28 | 8 | 56 | 325 | 11, 4 |
-| `spool-topic-kind.sh` | 75 | 49 | 54 | 24 | 54 | 792 | 69, 15 |
-| `do_spl_agent_login_check` | 60 | 35 | 38 | 14 | 38 | 857 | 25, 8 |
-| `do_spl_done_claim_check` | 34 | 34 | 21 | 16 | 34 | 204 | 4, 2 |
-| `spool-agent-hook.sh` | 23 | 20 | 66 | 18 | 23 | 218 | 298, 44 |
-| `do_spl_spawn_queue` | 2 | 18 | 134 | 2 | 18 | 722 | 3, 2 |
-| `do_spl_review_go` | 3 | 13 | 167 | 31 | 13 | 896 | 24, 7 |
-| `force-push-guard-hook.sh` | 10 | 8 | 9 | 3 | 9 | 19 | 157, 17 |
-| `topic-status-card.sh` | 1 | 1 | 201 | 118 | 1 | 575 | 4, 2 |
+| caller (inclusive tree) | desk 19:56 | desk 20:25 | desk 20:47 | sat 19:59 | sat 20:25 (161s) | median CPU-s (full windows) | peak tree RSS MB (max) | starts per window (where counted) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `desk-reconcile-cron.sh` | 429 | 396 | 435 | 396 | 95 | 413 | 514 | 9, 9, 2 |
+| `do_spl_spawn_place` | 297 | 277 | 289 | 317 | 77 | 293 | 639 | 5, 7, 2 |
+| `do_spl_watchdog` | 281 | 283 | 287 | 431 | 147 | 285 | 1715 | - |
+| `do_spl_issue_status` | 172 | 176 | 200 | 28 | 17 | 174 | 189 | 288, 287, 10 |
+| `agent-top.sh` | 172 | 149 | 170 | 0 | 0 | 159 | 57 | 342, 262 |
+| `do_spl_dispatch_lease` | 157 | 142 | 132 | 208 | 69 | 149 | 503 | 33, 33, 11 |
+| `gcloud.py` | 81 | 74 | 134 | 350 | 127 | 108 | 1528 | 128, 223, 87 |
+| `spool-notice-pane.sh` | 93 | 101 | 91 | 5 | 2 | 92 | 173 | 286, 273, 11 |
+| `spool-send.sh` | 79 | 56 | 103 | 116 | 18 | 91 | 958 | 38, 39, 9 |
+| `do_spl_lane_map` | 45 | 79 | 52 | 92 | 30 | 65 | 801 | 210, 73, 11 |
+| `spool-topic-kind.sh` | 75 | 49 | 76 | 54 | 24 | 65 | 795 | 69, 93, 15 |
+| `do_spl_asks_tick` | 56 | 59 | 64 | 28 | 8 | 57 | 395 | 11, 11, 4 |
+| `do_spl_lane_rotate` | 64 | 24 | 45 | 178 | 21 | 55 | 417 | 17, 28, 8 |
+| `do_spl_agent_login_check` | 60 | 35 | 56 | 38 | 14 | 47 | 860 | 25, 25, 8 |
+| `do_spl_done_claim_check` | 34 | 34 | 35 | 21 | 16 | 34 | 204 | 4, 3, 2 |
+| `spool-agent-hook.sh` | 23 | 20 | 19 | 66 | 18 | 21 | 218 | 298, 266, 44 |
+| `do_spl_review_go` | 3 | 13 | 11 | 167 | 31 | 12 | 896 | 24, 23, 7 |
+| `do_spl_spawn_queue` | 2 | 18 | 1 | 134 | 2 | 10 | 722 | 3, 2, 2 |
+| `force-push-guard-hook.sh` | 10 | 8 | 9 | 9 | 3 | 9 | 19 | 157, 163, 17 |
+| `topic-status-card.sh` | 1 | 1 | 0 | 201 | 118 | 1 | 575 | 4, 4, 2 |
+
+Not in the table, because it runs once an hour at :47 and only desk window 3 holds it: `git-prune-merged-cron.sh` (`do_git_prune_round_branches`), 568 CPU-s per run (555 of them in `git`), from one `git cherry` per remote head (1,349 heads, `git-prune-round-branches.func.sh:141` via `:360`), about 95 CPU-s per 10 min averaged. Bash fix: keep each head's verdict by tip sha and trunk sha, and re-check only the heads whose tip changed (est.). No gain from Rust: the work is git's.
 
 ### 2.2 By memory (peak tree RSS, MB, max over windows)
 
-`do_spl_watchdog` 1,715 · `gcloud.py` 1,528 · `do_spl_review_go` 896 · `do_spl_agent_login_check` 857 · `spool-send.sh` 815 · `do_spl_lane_map` 801 · `spool-topic-kind.sh` 792 · `do_spl_spawn_queue` 722 · `do_spl_spawn_place` 615 · `topic-status-card.sh` 575. Per start (cgroup `memory.peak`, `systemd-run --collect`, n = 3): bash, jq and `spl-cmd-guard` 1.6-1.8 MB, `python3 -S` 2.2-2.4 MB, `python3` with `json`+`shlex` 4.0-4.3 MB, `spool version` 13.7-17.3 MB (73.8 MB Go binary). The big trees are many processes at once: `spool` per item (`spool-topic-kind.sh` per tenant, 709 ms CPU per call, n = 69; `spool-send.sh`), or many bash per-agent jobs (watchdog). Not one fat process, so the memory fix is fewer concurrent starts, not a leaner language per start.
+`do_spl_watchdog` 1,715 · `gcloud.py` 1,528 · `spool-send.sh` 958 · `do_spl_review_go` 896 · `do_spl_agent_login_check` 860 · `do_spl_lane_map` 801 · `spool-topic-kind.sh` 795 · `do_spl_spawn_queue` 722 · `do_spl_spawn_place` 639 · `topic-status-card.sh` 575. Per start (cgroup `memory.peak`, `systemd-run --collect`, n = 3): bash, jq and `spl-cmd-guard` 1.6-1.8 MB, `python3 -S` 2.2-2.4 MB, `python3` with `json`+`shlex` 4.0-4.3 MB, `spool version` 13.7-17.3 MB (73.8 MB Go binary). The big trees are many processes at once: `spool` per item (`spool-topic-kind.sh` per tenant, 709 ms CPU per call, n = 69; `spool-send.sh`), or many bash per-agent jobs (watchdog). Not one fat process, so the memory fix is fewer concurrent starts, not a leaner language per start.
 
 ## 3. The top 8: cause, and the same work three ways
 
@@ -80,7 +83,7 @@ Probes on desk (load5 10-14, children's `getrusage`, n = 20 unless said). "est."
 | Call | `spl-cmd-guard hook <harness>`; stdin the harness JSON (<= 1 MiB); stdout `NONE` / `CMD:allow` rc 0, deny JSON rc 2, rc 3 unreadable | `spl-agent-hook <event>`; stdin payload; stdout the harness JSON or nothing; always rc 0, errors to `<id>/hook.err` | `<bin> judge --tick <dir> --inst <n>`; writes the same `out.s<N>` files; rc 0, rc 3 = bash path |
 | Env | `SPL_CMD_GUARD_IMPL`, `_TIMEOUT`, `_SHADOW_LOG` (as today) | `SPOOL_AGENT_ID`, `SPOOL_ROOT`, the harness vars | `WD_CTX` root, `WD_GO_GATHER`-style off switch |
 | Fallback | missing, timeout (`timeout -k 1`), rc not 0/2/3: Python, never allow | missing or version mismatch: today's `exec python3 -S` | the probe of slice 1: no binary or a failed call = the bash scripts |
-| Saving (median of windows) | tree 9 CPU-s / 10 min, 51 ms CPU per call (n = 157, desk w2) -> est. ~16 ms (rust mode measured 15.3-16.5 ms, spec section 5); wall 65-106 -> 3.6-7 ms per Bash call (shadow, measured) | 21 CPU-s / 10 min, 66 ms CPU per event (n = 298, desk w2) -> est. 5-10 ms: est. -15..-18 CPU-s / 10 min per box and ~55 ms less wait per event | 99-127 CPU-s / 10 min (3,183 script starts, desk w2) -> est. 5-10: est. -90..-115 CPU-s / 10 min per box (0.15-0.19 cores) |
+| Saving (median of windows) | tree 9 CPU-s / 10 min, 51 ms CPU per call (n = 157, desk w2) -> est. ~16 ms (rust mode measured 15.3-16.5 ms, spec section 5); wall 65-106 -> 3.6-7 ms per Bash call (shadow, measured) | 21 CPU-s / 10 min, 66 ms CPU per event (n = 298, desk w2) -> est. 5-10 ms: est. -15..-18 CPU-s / 10 min per box and ~55 ms less wait per event | 93-127 CPU-s / 10 min (n = 4 full windows; 3,183 script starts, desk w2) -> est. 5-10: est. -85..-120 CPU-s / 10 min per box (0.15-0.19 cores) |
 | Files | `src/kill.rs`, `src/heredoc.rs`, `src/deny.rs` (new), `main.rs`, `lexer.rs`; `force-push-guard-hook.sh`; `parity/parity.sh` | new crate `csi-spl-orc/src/rust/spl-agent-hook`; `spool-agent-hook.sh`; its 10 tests | new crate (or `internal/wdjudge` in Go); `spl-watchdog.func.sh:960-972` |
 | Size | est. ~700 lines Rust + ~30 Bash | est. ~1,100 lines Rust + ~20 Bash | est. ~900 lines + ~40 Bash |
 | Red control | `parity.sh` with one kill verdict flipped -> caught; a planted Rust allow of `kill -9 1` in shadow -> `match=0` | fixture parity: one dropped `.hook-seen` move -> a message injected twice, caught | `wd-go-gather.tst.sh` pattern: one planted wrong verdict -> the diff names it |

@@ -70,6 +70,7 @@
 # @param WD_TURN_ERR_WAIT (optional) - seconds with no progress after a grok turn that ended on an error (events.jsonl turn_ended outcome error) before S1 hits; it rings, and takes over at 2 x WD_JOB_WAIT, default WD_JOB_WAIT
 # @param WD_GROK_PERM_MAX (optional) - seconds a grok permission prompt may stay open before S4 hits, default cnf env.box.grok_cli.permission_prompt_max_sec, else 180
 # @param WD_SITUATIONS (optional) - the situation scripts dir (tests)
+# @param WD_ONE_PROC (optional) - 1 (default): an agent's situation scripts run in one bash (features/watchdog/run-situations.sh); 0: one bash each
 # @param WD_ONLY (optional) - space-separated ids: check only these (a drill on scratch ids next to the live loop)
 # @param WD_STATE_DIR (optional) - the state dir (lock, debounces, ctx), default <spool root>/dispatch/wd; another one runs beside the live loop
 # @param WD_LOGIN_HEAL_GRACE (optional) - s login-check gets to restore a seat on a login screen, default 900
@@ -238,6 +239,7 @@ spl_wd_tick() {
   spl_wd_orch_outcome "$now"; spl_wd_step orch
   # SPL-8806: the agents' file reads, one Go call for the tick (spl-wd-go-gather.func.sh)
   spl_wd_go_gather "$now" "$tick"; spl_wd_step gather
+  spl_wd_one_probe
   spl_wd_heartbeat agents
   # named pids only: a bare `wait` also waits for ./run's tee process substitutions
   local -a jp=()
@@ -960,6 +962,7 @@ spl_wd_judged() { printf '%s %s\n' "$2" "${WD_INST:-0}" > "$WD_DIR/$1.judged"; }
 spl_wd_run_scripts() {
   local id="$1" pid="$2" pane="$3" ctx="$4" s n
   local -a sp=()
+  spl_wd_one_run "$@" && return 0
   for s in "$WD_SITUATIONS"/s[0-9]*.sh; do
     [[ -f "$s" ]] || continue
     [[ -z "$pid$pane" && "${s##*/}" != s3.sh ]] && continue
@@ -970,6 +973,46 @@ spl_wd_run_scripts() {
   done
   if (( ${#sp[@]} )); then wait "${sp[@]}" 2>/dev/null || true; fi
   return 0
+}
+
+# spl_wd_one_run ID PID PANE CTX: every script of spl_wd_run_scripts in one
+# bash (features/watchdog/run-situations.sh, SPL-9424), under the same one
+# timeout. 1, and the scripts run one bash each as before: WD_ONE_PROC=0, a
+# runner that did not answer the tick's probe, or one that failed (wd.log
+# names it). A timeout is no failure: only the hung script has no verdict.
+spl_wd_one_run() {
+  local id="$1" pid="$2" pane="$3" ctx="$4" s rc=0
+  local -a sn=()
+  [[ "${WD_ONE:-}" == 1 ]] || return 1
+  for s in "$WD_SITUATIONS"/s[0-9]*.sh; do
+    [[ -f "$s" ]] || continue
+    [[ -z "$pid$pane" && "${s##*/}" != s3.sh ]] && continue
+    s="${s##*/}"; sn+=("${s%.sh}")
+  done
+  (( ${#sn[@]} )) || return 0
+  WD_CTX="$ctx" WD_S7_WORDS="${WD_S7_WORDS:-}" timeout -k 1 "$WD_SCRIPT_TIMEOUT" bash "$WD_ONE_RUN" \
+    "$WD_SITUATIONS" "$id" "${pid:--}" "${pane:--}" "${sn[@]}" </dev/null >/dev/null 2>&1 6>&- 7>&- 9>&- || rc=$?
+  (( rc == 0 || rc == 124 || rc == 137 )) && return 0
+  spl_wd_log "ONE${WD_INST:+ instance $WD_INST} $id: run-situations.sh rc=$rc, one bash per script this tick"
+  return 1
+}
+
+# spl_wd_one_probe: WD_ONE=1 when the runner answers, asked once a tick (a
+# self-update may bring another one), and WD_S7_WORDS for s7.sh: every title
+# of the lease's own modal list and its blocking screens, as one ERE. Empty,
+# and s7 reads every screen in full, when a caller replaced either list or
+# the lib, or an entry is anchored (the words are matched on the whole screen).
+spl_wd_one_probe() {
+  local w l
+  WD_ONE=0 WD_S7_WORDS=""
+  WD_ONE_RUN="${WD_ONE_RUN:-$SPL_WD_RUN_DIR/../features/watchdog/run-situations.sh}"
+  [[ "${WD_ONE_PROC:-1}" != 0 ]] || return 0
+  [[ "$(timeout -k 1 5 bash "$WD_ONE_RUN" --probe 2>/dev/null </dev/null 6>&- 7>&- 9>&-)" == "wd-situations 1" ]] || return 0
+  WD_ONE=1
+  [[ -z "${LEASE_MODAL_RES+x}${LEASE_BLOCK_RE:-}${WD_LEASE_LIB:-}" ]] || return 0
+  w="$LEASE_BLOCK_RE_DEFAULT"
+  while IFS= read -r l; do w+="|${l%%$'\t'*}"; done < <(spl_lease_modal_res)
+  [[ "$w" == *[\^\$]* ]] || WD_S7_WORDS="$w"
 }
 
 # spl_wd_tmux_lists TICK: <tick>/panes, one line per pane "<pane>\t<pane pid>\t

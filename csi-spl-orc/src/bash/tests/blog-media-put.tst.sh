@@ -12,6 +12,10 @@
 #      puts it
 #   6. CONTROL: a read-back whose sha256 differs is exit 4, never OK
 #   7. a gcloud refusal on the existence check is not read as "absent"
+#   8. a PDF deck (SPL-9279), <post-id>-deck-<lang>.pdf: put as application/pdf
+#      and read back, exactly 8 MB passes; refused before any gcloud call: a
+#      non-PDF named .pdf, 8 MB + 1 byte, an empty file, bad names, a PDF
+#      under a picture name. CONTROLS: without its check each bad file is put
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -131,6 +135,38 @@ reset
 o=$(run_put BLOG_IMG_SRC="$T/good.webp" BLOG_IMG_NAME="$NAME" DRY_RUN=0 LS_DENIED=1); rc=$?
 (( rc == 1 )) && grep -q 'cannot list' <<<"$o" && [[ ! -s "$T/puts.log" ]] \
   && pass "denied existence check: exit 1, no put" || fail "denied rc=$rc: $o"
+
+# --- 8. a PDF deck ------------------------------------------------------------
+DECK=2026-10-09-hello-world-deck-fi.pdf
+printf '%%PDF-1.4\nbody\n%%%%EOF\n' >"$T/good.pdf"
+cp "$T/good.pdf" "$T/max.pdf"; truncate -s 8388608 "$T/max.pdf"
+cp "$T/good.pdf" "$T/big.pdf"; truncate -s 8388609 "$T/big.pdf"
+printf '<html>not a deck</html>' >"$T/fake.pdf"
+: >"$T/empty.pdf"
+for f in good max; do
+  reset
+  o=$(run_put BLOG_IMG_SRC="$T/$f.pdf" BLOG_IMG_NAME="$DECK" DRY_RUN=0); rc=$?
+  (( rc == 0 )) && cmp -s "$T/$f.pdf" "$T/gcs/csi-spl-dev-blog-media/$DECK" && grep -q "OK dev gs://csi-spl-dev-blog-media/$DECK sha256=" <<<"$o" &&
+    grep -q -- '--content-type=application/pdf' "$T/calls.log" && pass "deck $f.pdf ($(stat -c %s "$T/$f.pdf") bytes): put as application/pdf and verified" || fail "deck $f rc=$rc: $o"
+done
+refused "a non-PDF named .pdf" "not a pdf" BLOG_IMG_SRC="$T/fake.pdf" BLOG_IMG_NAME="$DECK"
+refused "a deck of 8 MB + 1 byte" "over the 8 MB" BLOG_IMG_SRC="$T/big.pdf" BLOG_IMG_NAME="$DECK"
+refused "an empty deck" "is empty" BLOG_IMG_SRC="$T/empty.pdf" BLOG_IMG_NAME="$DECK"
+for n in overview-deck.pdf 2026-10-09-hello-world.pdf 2026-10-09-hello-world-deck-FI.pdf 2026-10-09-hello-world-deck-.pdf 2026-10-09-../x-deck-fi.pdf; do
+  refused "deck name $n" "must be <post-id>-deck-<lang>.pdf" BLOG_IMG_SRC="$T/good.pdf" BLOG_IMG_NAME="$n"
+done
+refused "a PDF under a .webp name" "not a webp" BLOG_IMG_SRC="$T/good.pdf" BLOG_IMG_NAME="$NAME"
+PUT_ACTION="$PROJ_ROOT/src/bash/run/spl-blog-media-put.func.sh"
+control() {  # <label> <sed-expr> <src> <name>: without the check the bad deck is put
+  sed "$2" "$PUT_ACTION" >"$T/mutant.sh"
+  cmp -s "$PUT_ACTION" "$T/mutant.sh" && { fail "CONTROL $1: the sed changed nothing"; return; }
+  reset
+  SNIPPET="source '$T/mutant.sh'; $PIN do_spl_blog_media_put" in_orc T="$T" HOME="$T/home" BLOG_IMG_SRC="$3" BLOG_IMG_NAME="$4" DRY_RUN=0 >"$T/o" 2>&1
+  [[ -s "$T/puts.log" ]] && pass "CONTROL: without the $1 check the bad deck is put (red)" || fail "CONTROL $1: $(cat "$T/o")"
+}
+control magic 's/== %PDF- /!= x /' "$T/fake.pdf" "$DECK"
+control size 's/size <= 8388608/size > 0/' "$T/big.pdf" "$DECK"
+control name 's/-deck-\[a-z\]{2,3}//' "$T/good.pdf" 2026-10-09-hello-world.pdf
 
 echo "blog-media-put: $fails failure(s)"
 (( fails == 0 ))

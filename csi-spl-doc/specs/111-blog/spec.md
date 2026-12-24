@@ -256,6 +256,7 @@ image_alt: "..."              # required when image is set
 image_prompt: "..."           # required when image is set, the prompt that made it (provenance)
 gallery: [<id>-g1.webp, <id>-g2.webp]  # optional, at most 6 body pictures, keys in the media store like image
 gallery_alt: ["...", "..."]   # one alt text per gallery picture, same order
+deck: <id>-deck-<lang>.pdf    # optional, a PDF the body links as /blog/files/<deck>, in this copy's own language
 draft: false
 ---
 <body, <= 450 words>
@@ -534,6 +535,23 @@ page with a `<script` in a post body, an `on*=` attribute or a
   server `serve-generated.mjs` has no pictures, so it answers a placeholder for
   a picture the blog index names and a 404 for any other: a page asking for a
   picture that does not exist stays red in `console-errors`.
+- **A PDF deck a post links** (SPL-9279, 2026-12-25; owner HUM-10, csitea
+  9f73e7c9, msgs 575a6e24 and 30333fe4). A copy may name `deck:
+  <post-id>-deck-<lang>.pdf` and link it in its body as
+  `/blog/files/<deck>`, a relative link, so each env serves its own file.
+  - `sync-blog.mjs` (`deckBad`) refuses a deck of another language, a deck
+    the body does not link and a `/blog/files/` link that is not the deck.
+  - `do_spl_blog_media_put` puts it into the same private bucket
+    (`BLOG_IMG_NAME=<post-id>-deck-<lang>.pdf`, stored as `application/pdf`):
+    the `%PDF-` magic bytes, at most 8 MB, the name form. The pictures keep
+    their own limits.
+  - `do_copy_blog_media` copies every named deck to `blog/files/` with the
+    same three checks; a missing or bad one fails the deploy and nothing is
+    copied. All decks come down in one gcloud call.
+  - `do_check_blog_media_served` asks for each deck after the deploy: it must
+    answer 200 `application/pdf` (a missing file answers the site's HTML).
+  - A PDF is never in git. First used for the overview deck of
+    `2026-11-27-what-the-spool-hub-actually-is`.
 - **Rejected:** a public bucket or a CDN host. It would add an `img-src`
   host to both CSP lists.
 

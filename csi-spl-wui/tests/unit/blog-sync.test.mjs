@@ -20,7 +20,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { SHARE_LONG_MAX, SHARE_LONG_MIN, SHARE_TEXT_MAX, applyCap, blogCnf, blogDrift, blogExtraLocales, blogFiles, blogLocales, hostile, parseFrontmatter, validateMeta, writeBlog } from '../../src/node/blog/sync-blog.mjs'
+import { SHARE_LONG_MAX, SHARE_LONG_MIN, SHARE_TEXT_MAX, applyCap, blogCnf, blogDrift, blogExtraLocales, blogFiles, blogLocales, deckBad, hostile, parseFrontmatter, validateMeta, writeBlog } from '../../src/node/blog/sync-blog.mjs'
 import { runsInUnitSuite } from './lib/in-suite.mjs'
 
 let failed = 0
@@ -138,6 +138,26 @@ try {
   ok('a de copy validates against the blog locales', validateMeta({ ...fm.meta, lang: 'de' }, { id: '2026-10-05-a', lang: 'de', locales: blogLocales() }).length === 0)
   ok('index.json names the blog-only locales (blog_only)', JSON.parse(blogFiles({ src: tmp('blog-sync-empty-'), cnf: CNF, locales: LOCALES, blogOnly: ['de'] }).files.get('index.json')).blog_only.join() === 'de')
 
+  /* ── the deck: the PDF a copy links, in its own language (SPL-9279) ── */
+  {
+    const at9 = { id: '2026-10-05-a', lang: 'fi' }
+    const name = '2026-10-05-a-deck-fi.pdf'
+    const link = (n) => `See [the deck](/blog/files/${n}).`
+    ok('a deck named and linked passes', deckBad({ deck: name }, link(name), at9).length === 0)
+    ok('a post without a deck passes', deckBad({}, 'A plain body.', at9).length === 0)
+    ok('CONTROL a deck of another language is refused', deckBad({ deck: '2026-10-05-a-deck-en.pdf' }, link('2026-10-05-a-deck-en.pdf'), at9).some((b) => /is not 2026-10-05-a-deck-fi\.pdf/.test(b)))
+    ok('CONTROL a link to another language\'s deck is refused', deckBad({ deck: name }, link('2026-10-05-a-deck-en.pdf'), at9).some((b) => /links \/blog\/files\/2026-10-05-a-deck-en\.pdf/.test(b)))
+    ok('CONTROL a deck with no link in the body is refused', deckBad({ deck: name }, 'A plain body.', at9).includes('deck without a /blog/files/ link in the body'))
+    ok('CONTROL a link with no deck named is refused', deckBad({}, link(name), at9).some((b) => /none named/.test(b)))
+    const r = repo()
+    const en = (id, deck) => post(id, { body: link(`${id}-deck-en.pdf`) }).replace('draft: false', `deck: ${deck}\ndraft: false`)
+    r.commit({ 'en/2026-10-05-a.md': en('2026-10-05-a', '2026-10-05-a-deck-en.pdf'), 'en/2026-10-05-b.md': en('2026-10-05-b', '../x.pdf') }, at('2026-10-05', '07:00'))
+    const s = blogFiles({ src: r.src, root: r.root, cnf: CNF, locales: LOCALES, blogOnly: [] })
+    const e = JSON.parse(s.files.get('index.json')).locales.en.find((x) => x.id === '2026-10-05-a')
+    ok('index.json names the deck, for the deploy copy', e?.deck === '2026-10-05-a-deck-en.pdf', JSON.stringify(e))
+    ok('the fragment links the deck in the same tab', /<a href="\/blog\/files\/2026-10-05-a-deck-en\.pdf"[^>]*>the deck<\/a>/.test(s.files.get('en/2026-10-05-a.html')) && !/target=/.test(s.files.get('en/2026-10-05-a.html')), s.files.get('en/2026-10-05-a.html'))
+    ok('CONTROL the sync refuses a bad deck key', s.errors.some((x) => /2026-10-05-b\.md: deck \.\.\/x\.pdf is not/.test(x)), s.errors.join(' | '))
+  }
   /* ── the gallery: body pictures shown after the post body (SPL-3787) ── */
   {
     const v = (extra) => validateMeta({ ...fm.meta, ...extra }, { id: '2026-10-05-a', lang: 'en', locales: LOCALES })

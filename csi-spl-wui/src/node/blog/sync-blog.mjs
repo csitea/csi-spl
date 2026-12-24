@@ -94,7 +94,7 @@ export function blogLocales(dir = BLOG_LOCALES, cnf = blogCnf()) {
 }
 
 const KEYS = new Set(['id', 'lang', 'type', 'title', 'summary', 'share_text', 'share_long', 'date', 'published', 'author', 'agy_review',
-  'tags', 'image', 'image_alt', 'image_prompt', 'image_override', 'gallery', 'gallery_alt', 'draft', 'event_start', 'event_end'])
+  'tags', 'image', 'image_alt', 'image_prompt', 'image_override', 'gallery', 'gallery_alt', 'deck', 'draft', 'event_start', 'event_end'])
 const LISTS = new Set(['tags', 'gallery', 'gallery_alt'])
 /* a gallery holds at most this many body pictures, <id>-g1 .. <id>-g<GALLERY_MAX> */
 export const GALLERY_MAX = 6
@@ -231,6 +231,26 @@ function galleryBad(meta, id) {
   for (const n of g) if (!re.test(n)) bad.push(`gallery picture ${n} is not ${id}-g<n>.webp or ${id}-g<n>.jpg`)
   if (new Set(g).size !== g.length) bad.push('gallery names a picture twice')
   if (!Array.isArray(alt) || alt.length !== g.length || alt.some((a) => !a.trim())) bad.push('gallery without one gallery_alt text per picture')
+  return bad
+}
+
+/* where the deploy puts the decks (do_copy_blog_media) */
+const DECK_LINK_RE = /\/blog\/files\/([^\s)"'<>]*)/g
+
+/**
+ * The PDF deck a copy links (SPL-9279): `deck: <id>-deck-<lang>.pdf`, linked
+ * in the body as /blog/files/<deck>. The deploy copies only named decks, and
+ * a missing one is served as the site's HTML, so the key and the links must
+ * name the same file, the copy's own language.
+ */
+export function deckBad(meta, body, { id, lang }) {
+  const bad = []
+  const linked = [...String(body).matchAll(DECK_LINK_RE)].map((m) => m[1])
+  if (meta.deck !== undefined) {
+    if (meta.deck !== `${id}-deck-${lang}.pdf`) bad.push(`deck ${meta.deck} is not ${id}-deck-${lang}.pdf`)
+    if (!linked.length) bad.push('deck without a /blog/files/ link in the body')
+  }
+  for (const n of linked) if (n !== meta.deck) bad.push(`the body links /blog/files/${n}, not its deck ${meta.deck ?? '(none named)'}`)
   return bad
 }
 
@@ -384,7 +404,7 @@ export function applyCap(posts, cnf = BLOG_DEFAULTS) {
   return { keep, dropped }
 }
 
-const ENTRY_KEYS = ['id', 'type', 'title', 'summary', 'share_text', 'share_long', 'date', 'published', 'author', 'tags', 'image', 'image_alt', 'event_start', 'event_end']
+const ENTRY_KEYS = ['id', 'type', 'title', 'summary', 'share_text', 'share_long', 'date', 'published', 'author', 'tags', 'image', 'image_alt', 'deck', 'event_start', 'event_end']
 
 /**
  * Every file the copy must hold (name -> content), what is refused
@@ -406,7 +426,7 @@ export function blogFiles({ src = BLOG_SRC, root = BLOG_REPO, cnf = blogCnf(), l
       let parsed
       try { parsed = parseFrontmatter(text) } catch (e) { errors.push(`${file}: ${e.message}`); continue }
       if (!live(parsed.meta)) continue
-      const bad = validateMeta(parsed.meta, { id, lang, locales })
+      const bad = [...validateMeta(parsed.meta, { id, lang, locales }), ...deckBad(parsed.meta, parsed.body, { id, lang })]
       if (bad.length) { errors.push(`${file}: ${bad.join('; ')}`); continue }
       m.set(id, { ...parsed, file, text })
     }

@@ -126,6 +126,9 @@ const paneGone = (p) => p.waitForFunction(() => {
 
 /** 7: the title's frames with the row late, then a topic without the row. */
 async function titleStays(p, label) {
+  // SPL-9460: the toggle can be visible before the rAF recorder has run since the
+  // row came; wait for its first `row` frame (the timeout is a cap, not a sleep).
+  await p.waitForFunction(() => window.__titleFrames.some((f) => f.startsWith('row')), { timeout: 5000 }).catch(() => {})
   const frames = await p.evaluate(() => window.__titleFrames)
   const geo = new Set(frames.map((f) => f.split(' ')[1]))
   ok(`7a ${label}: the title keeps one left edge and width when the row comes late`,

@@ -15,6 +15,8 @@
 # times in <zone> (so summer time does not move them): a slot is due only in
 # [slot, slot + SEAT_WAKE_DAILY_WINDOW_S), once per local day (the mark carries
 # the date and the slot); a missed slot is never sent late and logs nothing.
+# A slot inside the hour that summer time skips does not exist that day: not
+# sent, a SKIP line on each run of that day and the next.
 # Each wake goes out as
 #   spool-send.sh --from <role seat 1> --to <to>@<this box's SPOOL_BOX_TAG>
 #     --kind task --task <task> --body <body>
@@ -118,13 +120,15 @@ send_wake() {
 }
 
 # daily_wake <i>: each slot of row i whose [slot, slot + DWINDOW) holds NOW, on
-# the local day of NOW or the day before (a window past midnight), unmarked
+# the local day of NOW or the calendar day before (a window past midnight; not
+# NOW - 24 h: a summer time change makes a day of 23 or 25 hours), unmarked
 daily_wake() {
-  local i="$1" zone slots day slot slot_s mark
+  local i="$1" zone slots today day slot slot_s mark
   zone="${ats[$i]%% *}" zone="${zone#daily@}" slots="${ats[$i]#* }"
-  for day in "$(TZ="$zone" date -d "@$NOW" +%F)" "$(TZ="$zone" date -d "@$((NOW - 86400))" +%F)"; do
+  today="$(TZ="$zone" date -d "@$NOW" +%F)"
+  for day in "$today" "$(date -u -d "$today -1 day" +%F)"; do
     for slot in $slots; do
-      slot_s="$(TZ="$zone" date -d "$day $slot" +%s)" || continue
+      slot_s="$(TZ="$zone" date -d "$day $slot" +%s 2>/dev/null)" || { say "SKIP daily $day $slot $zone: no such local time (summer time starts), not sent"; continue; }
       (( NOW >= slot_s && NOW < slot_s + DWINDOW )) || continue
       mark="$STATE/daily-${day}T${slot/:/}-${tos[$i]}-${tasks[$i]:0:8}.sent"
       [ -f "$mark" ] || send_wake "$i" "daily $day $slot $zone" "$mark"

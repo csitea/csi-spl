@@ -452,7 +452,7 @@
 #        brief of another slug, of a slug whose dispatch brief names another
 #        author, of a slug that is not the seat's title -> rc 3; a live dir
 #        with a slug title -> GO as before
-#    67. the note names another copy of the verdict (SPL-9193; SPL-9085,
+#    69. the note names another copy of the verdict (SPL-9193; SPL-9085,
 #        SPL-9319): RED CONTROLS the note of copy A with the sha256 of the
 #        same review line, the message copy B -> GO (was the rc 6 / rc 3
 #        wait); copy A's rc1 -> rc 8, also a rc1 note of this very msg under
@@ -3600,31 +3600,31 @@ run REVIEW_GO_MSG="$f"; refused "66. control: a retired brief whose slug is not 
 reset66 c002-x-grok-reviewer; live66 c002-x-grok-reviewer; f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" ${M}07)
 run REVIEW_GO_MSG="$f"; go66 "66. control: a live dir with a slug title -> GO as before" $? ${M}07
 
-# --- 67. the note names another copy of the verdict (SPL-9193) -------------------------------------------
+# --- 69. the note names another copy of the verdict (SPL-9193) -------------------------------------------
 # A reviewer sends one verdict to several seats, one msg_id each; the verifier notes one copy (A) and
 # logs the rest dup-of, while review-go here received copy B (SPL-9085 01cffce3, SPL-9319 6d42e5eb).
 # cnote <file-ts> <msg id> <line state> <review line>: the note of copy <msg id>, with its second line
 cnote() {
   msg "$1" c-001@boxb "review-verified: $2 $SHA line=$3 author-brief=none author=c-222@boxa branch=review/c002-x task=$TASK
-review-line-sha256: $(printf '%s' "$4" | sha256sum | cut -d' ' -f1)" "6$(printf '%07d' "$RANDOM")-0000-4000-8000-000000000067" note >/dev/null
+review-line-sha256: $(printf '%s' "$4" | sha256sum | cut -d' ' -f1)" "6$(printf '%07d' "$RANDOM")-0000-4000-8000-000000000069" note >/dev/null
 }
-A=67000000-0000-4000-8000-00000000000a M=67000000-0000-4000-8000-00000000000b
-reset67() { reset; rm -rf "$T/s/logs"; f=$(msg 20261028T115900Z g-111@boxa "$(xline)" $M); }
-reset67; cnote 20261028T120100Z $A ok "$(xline)"
-run50 REVIEW_GO_MSG="$f"; goed "67. RED CONTROL rc 6: the note names copy A, the message is copy B, one review line" $? $M
+A=69000000-0000-4000-8000-00000000000a M=69000000-0000-4000-8000-00000000000b
+reset69() { reset; rm -rf "$T/s/logs"; f=$(msg 20261028T115900Z g-111@boxa "$(xline)" $M); }
+reset69; cnote 20261028T120100Z $A ok "$(xline)"
+run50 REVIEW_GO_MSG="$f"; goed "69. RED CONTROL rc 6: the note names copy A, the message is copy B, one review line" $? $M
 reset3; cnote 20261028T120100Z $A ok "$(xline)"
-run50 REVIEW_GO_MSG="$f"; goed "67. cross-box rc 3 (and rc 6): copy A's note carries author= and line=ok to copy B" $? $M
-reset67; cnote 20261028T120100Z $A rc1 "$(xline)"
-run50 REVIEW_GO_MSG="$f"; refused "67. copy A's line=rc1 is carried over, never upgraded -> rc 8" $? 8 "review line check failed on box boxb (line=rc1"
-reset67; cnote 20261028T120100Z $M rc1 "$(xline)"; cnote 20261028T120130Z $A ok "$(xline)"
-run50 REVIEW_GO_MSG="$f"; refused "67. a note for this very msg (rc1) goes before a newer ok of copy A -> rc 8" $? 8 "review line check failed on box boxb (line=rc1"
+run50 REVIEW_GO_MSG="$f"; goed "69. cross-box rc 3 (and rc 6): copy A's note carries author= and line=ok to copy B" $? $M
+reset69; cnote 20261028T120100Z $A rc1 "$(xline)"
+run50 REVIEW_GO_MSG="$f"; refused "69. copy A's line=rc1 is carried over, never upgraded -> rc 8" $? 8 "review line check failed on box boxb (line=rc1"
+reset69; cnote 20261028T120100Z $M rc1 "$(xline)"; cnote 20261028T120130Z $A ok "$(xline)"
+run50 REVIEW_GO_MSG="$f"; refused "69. a note for this very msg (rc1) goes before a newer ok of copy A -> rc 8" $? 8 "review line check failed on box boxb (line=rc1"
 for c in "another sha:s/ $SHA / 0123456789abcdef0123456789abcdef01234567 /" "another verdict:s/ PASS / FAIL /" "another reviewer:s/g-111/g-112/g" "another test in ran:s/foo.tst.sh/bar.tst.sh/"; do
-  reset67; cnote 20261028T120100Z $A ok "$(xline | sed "${c##*:}")"
-  run50 REVIEW_GO_MSG="$f"; waited "67. control: copy A's review line has ${c%%:*}" $?
+  reset69; cnote 20261028T120100Z $A ok "$(xline | sed "${c##*:}")"
+  run50 REVIEW_GO_MSG="$f"; waited "69. control: copy A's review line has ${c%%:*}" $?
 done
-reset67; cnote 20261028T120100Z $A ok "$(xline)"
+reset69; cnote 20261028T120100Z $A ok "$(xline)"
 p=$(grep -l 'review-line-sha256' "$S/c-002/inbox/"*.json) && sed -i 's/c-001@boxb/c-513@boxb/' "$p"
-run50 REVIEW_GO_MSG="$f"; waited "67. control: copy A's note from an agent that is not role seat 1 of boxb" $?
+run50 REVIEW_GO_MSG="$f"; waited "69. control: copy A's note from an agent that is not role seat 1 of boxb" $?
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

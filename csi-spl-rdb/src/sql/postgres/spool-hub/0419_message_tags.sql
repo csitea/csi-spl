@@ -106,6 +106,13 @@ CREATE POLICY channel_scope ON message_tag_stamps AS RESTRICTIVE
                       WHERE m.tenant_id = message_tag_stamps.tenant_id AND m.msg_id = message_tag_stamps.msg_id
                         AND m.channel = current_setting('app.channel_scope', true)));
 
+-- The workspace delete's counting door (rdb 0414) counts every tenant
+-- table as spool_workspace_counter: the operator_scope policy above lets
+-- that role read, and it needs SELECT. 0414 granted only the tables that
+-- existed then, so a later tenant table grants it itself; without it
+-- spool_workspace_table_counts fails 42501 on this table.
+GRANT SELECT ON message_tag_stamps TO spool_workspace_counter;
+
 -- 6. A message's links go with it.
 CREATE OR REPLACE FUNCTION message_tags_drop() RETURNS trigger
     LANGUAGE plpgsql AS $$

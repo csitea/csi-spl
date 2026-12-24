@@ -88,6 +88,7 @@ import { useMentionPicker } from '~/composables/useMentionPicker'
 import { useFileAttach } from '~/composables/useFileAttach'
 import { descFileRefs } from '~/utils/issue-files'
 import { useMessageEdit } from '~/composables/useMessageEdit'
+import type { SpoolMessage } from '~/types/spool'
 const props = defineProps<{
   text: string
   /* resolves true when the text is stored; false keeps the editor open */
@@ -97,7 +98,8 @@ const props = defineProps<{
      issue, which has no discussion to carry them yet) = no attach, a plain paste */
   attach?: (files: File[]) => Promise<string[]>
 }>()
-const emit = defineEmits<{ draft: [value: string], submit: [] }>()
+/* detached: the comments a removed file was taken off, as they are now */
+const emit = defineEmits<{ draft: [value: string], submit: [], detached: [rows: SpoolMessage[]] }>()
 const { t } = useI18n({ useScope: 'global' })
 /* SPL-976: the "Text fields" submit key saves (and, on a new issue, creates) */
 const { onKeydown: onSubmitKey } = useSubmitKey()
@@ -125,11 +127,13 @@ const files = computed(() => descFileRefs(props.text))
 const { removeAttachment } = useMessageEdit()
 async function removeFile(fileId: string) {
   try {
-    await removeAttachment(fileId)
+    emit('detached', await removeAttachment(fileId))
   } catch (e) {
     if ((e as { token?: string })?.token !== 'not_found') throw e
   }
   const link = new RegExp(`\\[[^\\]\\n]*\\]\\([^()\\s]*/v1/files/${fileId}(?:#bytes=\\d+)?\\)\\n?`, 'g')
+  /* an edit under way would bring the link back when it is saved */
+  if (editing.value) draft.value = draft.value.replace(link, '')
   if (!(await props.save(props.text.replace(link, '').trimEnd()))) throw new Error('description not saved')
 }
 
@@ -238,7 +242,7 @@ watch(() => props.text, () => {
   if (!editing.value) error.value = false
 })
 
-defineExpose({ edit, commit, editing })
+defineExpose({ edit, commit, editing, removeFile })
 </script>
 
 <style scoped>

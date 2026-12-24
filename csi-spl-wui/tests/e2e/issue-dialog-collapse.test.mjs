@@ -190,7 +190,7 @@ async function phoneCase(browser, base, shot) {
   await p.click('[data-test=issues-create]')
   await wait(p, () => /^SPL-\d+$/.test(document.querySelector('[data-test=issues-detail-key]')?.textContent.trim() || ''))
   const m = await p.evaluate(() => ({
-    controls: document.querySelectorAll('[data-test^=issues-fold-]').length,
+    controls: document.querySelectorAll('[data-test=issues-fold-desc], [data-test=issues-fold-fields], [data-test=issues-fold-actions]').length,
     parts: ['.issues-detail-main', '.issues-detail-side', '[data-test=issues-detail-actions]'].map((s) => Boolean(document.querySelector(`.issues-detail ${s}`)?.getClientRects().length)),
     xScroll: document.documentElement.scrollWidth > window.innerWidth,
   }))

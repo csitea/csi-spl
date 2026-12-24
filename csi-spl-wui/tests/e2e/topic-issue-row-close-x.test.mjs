@@ -18,6 +18,9 @@
 //     horizontal scroll: neither the page nor the pane scrolls sideways (the
 //     pane is overflow-x: clip, so its scrollWidth alone is no scroll)
 //   6 no page error
+//   7 (1440, both orders, mac; SPL-9364) from the first painted title until
+//     the late row is in, the title keeps one left edge and one width, and a
+//     topic with no linked issue has its title at that same left edge
 // CONTROL: on origin/master before SPL-9147 the X is on the title row under
 // the issues row, so 1 fails (centres ~40 px apart) and 2 fails (the toggle
 // starts left of the X's right edge).
@@ -33,6 +36,7 @@ const NAV_TIMEOUT = Number(process.env.NAV_TIMEOUT ?? 60000)
 const TASK = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const DESKTOP = { width: 1440, height: 900 }
 const PHONE = { width: 390, height: 844 }
+const TASK_NO_ISSUE = 'abababab-abab-4bab-8bab-abababababab'
 const X = '[data-test=topic-pane-close]'
 const ROW = '[data-test=topic-issue-chips]'
 const FOLD = '[data-test=topic-issue-chips-toggle]'
@@ -59,6 +63,8 @@ async function launch() {
   throw new Error('puppeteer-core not resolvable: set PUPPETEER_CORE')
 }
 
+const openInPane = (p, task) => p.evaluate((id) => document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$pinia._s.get('topic').openTopic(id), task)
+
 /** A page signed in to the mock with this order and close side, the topic open and its issues row drawn. */
 async function openTopic(browser, server, vp, order, closeButtons) {
   const p = await browser.newPage()
@@ -76,7 +82,21 @@ async function openTopic(browser, server, vp, order, closeButtons) {
   await p.goto(server.base + '/channel/lobby', { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
   await applyViewport(p, vp)
   await p.waitForFunction(() => Boolean(document.querySelector('#__nuxt')?.__vue_app__?.config?.globalProperties?.$pinia?._s.get('topic')), { timeout: NAV_TIMEOUT })
-  await p.evaluate((id) => document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$pinia._s.get('topic').openTopic(id), TASK)
+  await p.evaluate(() => {
+    window.__titleFrames = []
+    const tick = () => {
+      const pane = document.querySelector('[data-test=topic-section]')
+      const t = pane?.querySelector('[data-test=topic-heading]')
+      if (t && t.textContent.trim()) {
+        const r = t.getBoundingClientRect()
+        const f = `${pane.querySelector('[data-test=topic-issue-chips]') ? 'row' : 'none'} ${Math.round(r.left - pane.getBoundingClientRect().left)},${Math.round(r.width)}`
+        if (window.__titleFrames.at(-1) !== f) window.__titleFrames.push(f)
+      }
+      requestAnimationFrame(tick)
+    }
+    requestAnimationFrame(tick)
+  })
+  await openInPane(p, TASK)
   await p.waitForSelector(`[data-test=topic-section] ${FOLD}`, { visible: true, timeout: 15000 })
   await p.waitForFunction((order) => document.querySelector('[data-test=topic-section]')?.getAttribute('data-order') === order, { timeout: 15000 }, order).catch(() => {})
   return { p, errors }
@@ -104,6 +124,22 @@ const paneGone = (p) => p.waitForFunction(() => {
   return !pane || pane.getBoundingClientRect().width === 0 || getComputedStyle(pane).display === 'none'
 }, { timeout: 5000 }).then(() => true, () => false)
 
+/** 7: the title's frames with the row late, then a topic without the row. */
+async function titleStays(p, label) {
+  const frames = await p.evaluate(() => window.__titleFrames)
+  const geo = new Set(frames.map((f) => f.split(' ')[1]))
+  ok(`7a ${label}: the title keeps one left edge and width when the row comes late`,
+    frames[0]?.startsWith('none') && frames.at(-1).startsWith('row') && geo.size === 1, frames)
+  await openInPane(p, TASK_NO_ISSUE)
+  await p.waitForFunction((row) => !document.querySelector(row), { timeout: 5000 }, ROW)
+  await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+  const last = await p.evaluate(() => window.__titleFrames.at(-1))
+  ok(`7b ${label}: no linked issue, the title at the same left edge`,
+    last.startsWith('none') && last.split(/[ ,]/)[1] === frames[0].split(/[ ,]/)[1], { last, first: frames[0] })
+  await openInPane(p, TASK)
+  await p.waitForSelector(`[data-test=topic-section] ${FOLD}`, { visible: true, timeout: 15000 })
+}
+
 async function macCase(browser, server, order) {
   const label = `1440 ${order} mac`
   const { p, errors } = await openTopic(browser, server, DESKTOP, order, 'mac')
@@ -115,6 +151,7 @@ async function macCase(browser, server, order) {
     const want = g.x ? 1.5 * g.x.w : -1
     ok(`2 ${label}: the toggle starts 1.5 x the X's width (${want} px) right of the X`, g.x && Math.abs(gap - want) <= 2, { gap, want })
     ok(`3a ${label}: the X stays in the header's DOM, start side, and is the top element at its centre`, g.inHeader && g.side === 'start' && g.onTop, g)
+    await titleStays(p, label)
     await p.click(`[data-test=topic-section] ${X}[data-close-side=start]`).catch(() => {})
     ok(`3b ${label}: a click on the X closes the pane`, await paneGone(p))
     ok(`6 ${label}: no page error`, errors.length === 0, errors)

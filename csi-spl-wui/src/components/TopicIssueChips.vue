@@ -169,6 +169,16 @@ watch(() => props.taskId, (id) => { void load(id) }, { immediate: true })
   .topic.live-pane[data-pane="topic"]:has(> .topic-issue-chips) > header > .topic-close[data-close-side="start"]:is(:hover, :focus-visible) {
     background: var(--color-surface-hover);
   }
+  /* SPL-9364: this row is lazy, so the X leaves the title's line after the
+     title was painted. An empty box of the X's size (.icon-btn) keeps its
+     place there: the title has one left edge and width, row or no row. Newest
+     last draws the X out of that line from the first frame: no box. */
+  .topic.live-pane[data-pane="topic"]:not([data-order="newest-last"]):has(> .topic-issue-chips):has(> header > .topic-close[data-close-side="start"]) > header::before {
+    content: "";
+    flex: none;
+    width: 32px;
+    height: 32px;
+  }
   /* the X (32 px, .icon-btn) at 12 px, then 1.5 x 32 px of space: the toggle starts 12 + 2.5 x 32 px in */
   .topic.live-pane[data-pane="topic"]:has(> header > .topic-close[data-close-side="start"]) > .topic-issue-chips {
     padding-inline-start: calc(12px + 32px * 2.5);

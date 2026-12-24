@@ -636,7 +636,9 @@ The view is empty of links while 207 of 212 rows carry no topic. So:
   width (32 px, so 48 px) to its right, on the same line. The X stays in the
   header's DOM (Tab order, label, `data-test` unchanged); with the X at the
   end (Windows style), with no linked issue, or on a phone (no X, Back
-  instead) nothing moves. CSS only, in `wui/components/TopicIssueChips.vue`;
+  instead) nothing moves. The row is lazy and comes after the title, so an
+  empty box of the X's size keeps the X's place on the title's line: the
+  title has one left edge and width, row or no row (SPL-9364). CSS only, in `wui/components/TopicIssueChips.vue`;
   proof `tests/e2e/topic-issue-row-close-x.test.mjs`.
 - The lane row ALSO shows the issue keys (3.2), so the issue is one click
   away even before the topic chips land (decision P3).

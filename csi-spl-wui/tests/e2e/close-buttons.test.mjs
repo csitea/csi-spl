@@ -4,7 +4,9 @@
 // browser, mock tenant; the hub's GET /session and PUT preferences are
 // answered here from one stored value, so a reload proves the pref survives:
 //   D   control, never picked: <html data-close-buttons="mac">, the dialog X
-//       and the thread pane X sit before their titles (top left), 1440
+//       and the thread pane X sit before their titles (top left), 1440. A
+//       thread pane with an issues row has its X on that row, above the title
+//       (SPL-9147); without linked issues it is left of the title on its row
 //   S   Settings -> Behaviour "Windows style" sends {"close_buttons":"windows"}
 //   W   after a reload the claim is still windows: every X after its title
 //       (top right) at 1440, the phone sheet's X right of its heading at 390
@@ -52,6 +54,8 @@ async function launch() {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const TASK = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+/* a mock topic no issue links: its pane has no issues row */
+const TASK_NO_ISSUE = 'abababab-abab-4bab-8bab-abababababab'
 const DESKTOP = { name: '1440', width: 1440, height: 900 }
 const PHONE = { name: '390', width: 390, height: 844 }
 
@@ -129,6 +133,8 @@ try {
       left: xr.left + xr.width / 2 < hr.left + hr.width / 2,
       beforeTitle: xr.right <= tr.left + 1,
       afterTitle: xr.left >= tr.right - 1,
+      aboveTitle: xr.bottom <= tr.top + 1,
+      sameRow: xr.top < tr.bottom && tr.top < xr.bottom,
       /* document order = Tab order */
       domFirst: Boolean(xs[0].compareDocumentPosition(tEl) & Node.DOCUMENT_POSITION_FOLLOWING),
     }
@@ -154,13 +160,13 @@ try {
     const head = [...panel.querySelector('.ui-dialog__head').querySelectorAll(sel)].filter((el) => el.offsetParent !== null)
     return { first: all[0]?.getAttribute('data-testid'), headLast: head[head.length - 1]?.getAttribute('data-testid') }
   })
-  const openThread = async () => {
+  const openThread = async (task = TASK) => {
     const r = await p.evaluate((id) => {
       const topic = document.querySelector('#__nuxt')?.__vue_app__?.config?.globalProperties?.$pinia?._s.get('topic')
       if (!topic) return 'no-store'
       topic.openTopic(id)
       return 'ok'
-    }, TASK)
+    }, task)
     await p.waitForSelector('[data-test=topic-section] header', { visible: true, timeout: 5000 }).catch(() => {})
     await sleep(500)
     return r
@@ -179,9 +185,21 @@ try {
   await shot('1440-mac-dialog')
   ok('K2 Mac: closing by the X gives focus back to the opener', (await closeDialogByX()) === 'top-bar-logo')
   ok('D2 open thread pane', (await openThread()) === 'ok')
+  await p.waitForSelector('[data-test=topic-section] [data-test=topic-issue-chips]', { visible: true, timeout: 5000 }).catch(() => {})
   g = await geometry(...THREAD)
-  ok('D3 1440 thread pane: the X is top left, before the title', g.found && g.visible && g.left && g.beforeTitle, g)
+  const onRow = await p.evaluate((x) => {
+    const pane = document.querySelector('[data-test=topic-section]')
+    const [pr, rr, xr] = [pane, pane.querySelector('[data-test=topic-issue-chips]'), pane.querySelector(x)].map((e) => e?.getBoundingClientRect())
+    return Boolean(rr && xr) && xr.top >= rr.top - 1 && xr.bottom <= rr.bottom + 1 && xr.left - pr.left <= 16 && xr.top - pr.top <= 16
+  }, THREAD[2])
+  ok('D3 1440 thread pane with an issues row: the X is top left on that row, above the title, first in the DOM', g.found && g.visible && g.left && g.aboveTitle && g.domFirst && onRow, { ...g, onRow })
   await shot('1440-mac-thread')
+  await load(DESKTOP, '/channel/lobby')
+  await openThread(TASK_NO_ISSUE)
+  g = await geometry(...THREAD)
+  const noRow = await p.evaluate(() => !document.querySelector('[data-test=topic-section] [data-test=topic-issue-chips]'))
+  ok('D3 1440 thread pane without linked issues: the X is top left, before the title on its row', noRow && g.found && g.visible && g.left && g.beforeTitle && g.sameRow, { ...g, noRow })
+  await shot('1440-mac-thread-no-issue')
 
   /* R: close timing. The issue delete confirm stays mounted and closes by
      `open` going false - the Transition leave path. Click Cancel in the page

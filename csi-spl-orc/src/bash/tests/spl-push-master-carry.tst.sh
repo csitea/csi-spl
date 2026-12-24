@@ -38,6 +38,17 @@
 #      true reason
 #  10. the first push of a review/ ref with that fetch -> pushes.log holds the
 #      base the range was rebased onto, not the master that moved meanwhile
+#  11. the REAL hook's non-fast-forward guard (cut from hooks/pre-push) runs
+#      first in the stub hook; master moves during the gate and the new sha
+#      is NOT in this clone: git hands the ref to the hook, the hook refuses
+#      in its own words and git prints no [rejected] (SPL-9399) -> the worker
+#      retries, carries the PASS (1 gate run) and pushes. RED on origin/master:
+#      `REFUSED push of <sha> (the hook or a rule said no)`, no retry
+#  12. controls: the hook refuses for another reason (an R7 review line, a
+#      red deploy-gate) -> still REFUSED, one push, no retry
+#  13. _spl_push_master_moved on its own: the hook's would-drop line is a
+#      move; its delete and cannot-be-resolved lines are not; a would-drop
+#      line followed by a later hook refusal (a test's text) is not
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -87,6 +98,8 @@ git -C "$L" switch -q -c lane-branch
 cat >"$T/hooks/pre-push" <<HOOK
 #!/bin/bash
 refs="\$(cat)"
+if [ -e "$T/real-guard" ]; then printf '%s\n' "\$refs" | bash "$T/nff-guard.sh" "\$1" || exit 1; fi
+if [ -s "$T/hook-refuse" ]; then cat "$T/hook-refuse" >&2; exit 1; fi
 . "$F"
 if declare -F _spl_push_master_carried >/dev/null && _spl_push_master_carried "\$refs"; then echo "hook carried" >>"$T/hook.calls"; exit 0; fi
 echo "hook gate" >>"$T/hook.calls"
@@ -114,7 +127,7 @@ on_master() { git --git-dir="$B" merge-base --is-ancestor "$1" master 2>/dev/nul
 round() {
   local mv="$1 $2" ll="$3"; shift 3
   rm -f "$T/gate.calls" "$T/hook.calls" "$T/moved.sha" "$S/status" "$S/log"
-  echo "$mv" >"$T/move"
+  rm -f "$T/move"; [ "${mv%% *}" = - ] || echo "$mv" >"$T/move"
   git -C "$L" pull -q --rebase origin master 2>/dev/null
   if [ "$ll" = 0 ]; then R=$((R + 1)); echo "lane $R" >"$L/lane-$R.txt"; git -C "$L" add "lane-$R.txt"
   else sed -i "${ll}s/.*/lane-$ll-$RANDOM/" "$L/shared.txt"; git -C "$L" add shared.txt; fi
@@ -220,6 +233,46 @@ last="$(tail -n 1 "$S/pushes.log" 2>/dev/null)"
 [ "$VRC" -eq 0 ] && grep -qx "PUSHED $SHA" <<<"$V" && [ -n "$MOVED" ] && [ "${last##* }" = "$b10..$SHA" ] \
   && pass "10. a new review/ ref, master moved during the gate -> recorded from the base it was rebased onto ($b10)" \
   || fail "10. review record (rc $VRC: $V | want $b10..$SHA, record=$last, moved=$MOVED)"
+
+# 11
+rm -f "$T/fetch-too"
+{ echo '_pp_logline() { :; }; _pp_remote="${1:-?}"; _pp_override=0; _pp_refs="$(cat)"'
+  sed -n '/^_pp_zero() {/,/^done <<<"\$_pp_refs"$/p' "$H"; } >"$T/nff-guard.sh"
+: >"$T/real-guard"
+round "other-11.txt" 1 0
+pushes="$(grep -c 'try [0-9]*/[0-9]*: push ' "$S/log" 2>/dev/null)"
+[ "$VRC" -eq 0 ] && grep -qx "PUSHED $SHA" <<<"$V" && on_master "$SHA" && [ "$FULL" = 1 ] \
+  && grep -q '^tries=2$' <<<"$V" && grep -qx "carried=1 last onto=$MOVED" <<<"$V" \
+  && grep -q '^pre-push: REFUSED -- non-fast-forward push to master (would drop 1 commit' "$S/log" \
+  && grep -q 'moved during the push; rebase and retry' "$S/log" \
+  && pass "11. the real hook's non-ff guard refused a move whose sha this clone lacked -> retried, carried (1 gate run), PUSHED on try 2" \
+  || fail "11. hook-worded move (rc $VRC: $V | full=$FULL pushes=$pushes moved=$MOVED | log: $(grep -E 'pre-push: REFUSED|try|carry' "$S/log" | tail -n 6 | tr '\n' ';'))"
+
+# 12
+c12() {  # <name> <refusal line>
+  printf '%s\n' "$2" >"$T/hook-refuse"
+  round - 0 0; local pushes
+  pushes="$(grep -c 'try [0-9]*/[0-9]*: push ' "$S/log" 2>/dev/null)"
+  [ "$VRC" -ne 0 ] && grep -qx "REFUSED push of $SHA (the hook or a rule said no)" <<<"$V" && [ "$pushes" = 1 ] && ! on_master "$SHA" \
+    && pass "12. the hook refuses for another reason ($1) -> REFUSED, 1 push, no retry" \
+    || fail "12. $1 (rc $VRC: $V | pushes=$pushes)"
+  rm -f "$T/hook-refuse"; git -C "$L" reset -q --hard origin/master
+}
+c12 "an R7 review line" "pre-push: REFUSED -- a round row commit has no valid R7 review line (rounds-rulebook.md 2.7.4); SPL_PREPUSH_OVERRIDE=1 does not skip this:"
+c12 "a red deploy-gate" "pre-push: REFUSED -- the deploy-gate failed above. Fix it, fetch, rebase onto origin/master, re-test and push again."
+rm -f "$T/real-guard"
+
+# 13
+mv13() { printf '%s\n' "$@" >"$T/out13"; bash -c '. "$1"; _spl_push_master_moved "$2"' _ "$F" "$T/out13"; }
+nff="pre-push: REFUSED -- non-fast-forward push to master"
+mv13 "$nff (would drop 2 commit(s): abc def). Fetch, rebase onto origin/master, push again; never --force." "error: failed to push some refs to 'x'"; m_drop=$?
+mv13 "$nff (a delete of master). Fetch, rebase onto origin/master, push again; never --force." "error: failed to push some refs to 'x'"; m_del=$?
+mv13 "$nff (remote master 0123abcde cannot be resolved here). Fetch, rebase onto origin/master, push again; never --force."; m_unres=$?
+mv13 "$nff (would drop 1 commit(s): abc). Fetch, rebase" "FAIL 3. a test's text" "pre-push: REFUSED -- the deploy-gate failed above. Fix it"; m_later=$?
+mv13 " ! [rejected]        HEAD -> master (fetch first)"; m_git=$?
+[ "$m_drop" -eq 0 ] && [ "$m_del" -ne 0 ] && [ "$m_unres" -ne 0 ] && [ "$m_later" -ne 0 ] && [ "$m_git" -eq 0 ] \
+  && pass "13. _spl_push_master_moved: the hook's would-drop line and git's [rejected] are a move; delete, unresolved and a later refusal are not" \
+  || fail "13. _spl_push_master_moved (drop $m_drop, delete $m_del, unresolved $m_unres, later refusal $m_later, git $m_git)"
 
 echo "spl-push-master-carry: $fails failure(s)"
 [ "$fails" -eq 0 ]

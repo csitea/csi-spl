@@ -2113,6 +2113,18 @@ another patch`, and a second full gate for nothing (3 lands reported on
 unchanged. Test:
 `orc/tests/spl-push-master-carry.tst.sh` cases 8 to 10.
 
+A move is also read from the pre-push hook's own refusal (SPL-9399). When
+the moved remote sha is not in the lane's clone, git hands the ref to the
+hook, the hook fetches it and refuses `non-fast-forward push to <branch>
+(would drop N commit(s): ...)`, and git prints no `[rejected]`: the worker
+ended `REFUSED push of <sha>` with no retry and no carry (a-252, real hook on
+fixture repos, n=1). `_spl_push_master_moved` now reads that line as a move,
+only when it is the output's last `pre-push:` line; the hook's delete and
+cannot-be-resolved refusals, and any other refusal, still end REFUSED. A
+fetch right before the push was not chosen: master can move after it too,
+and the hook already fetches. Retry limits and carry conditions unchanged.
+Test: `orc/tests/spl-push-master-carry.tst.sh` cases 11 to 13.
+
 The land train itself (`do_spl_land_train`) is not changed: it already
 rebases its entries (S1) and gates the stack once per tree.
 

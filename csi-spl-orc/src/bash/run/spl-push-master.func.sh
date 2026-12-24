@@ -325,8 +325,18 @@ _spl_push_master_record() {
 
 # _spl_push_master_moved <push output file> - 0 when the push was refused only
 # because the branch moved (retry), 1 otherwise (_spl_push_master_failed says why).
+# Git's own [rejected] lines, and the pre-push hook's own non-fast-forward
+# refusal: when the moved remote sha is not in this clone git hands the ref
+# to the hook, the hook fetches it, refuses ("would drop N commit(s)") and git
+# prints no [rejected] (SPL-9399). Only that cause, and only when it is the
+# last pre-push line (a test's text in a red gate is followed by the gate's
+# own refusal); the hook's delete and cannot-be-resolved refusals, and every
+# other refusal, stay REFUSED.
 _spl_push_master_moved() {
-  grep -qE '\[rejected\].*\((fetch first|non-fast-forward)\)|\[remote rejected\].*(cannot lock ref|incorrect old value|failed to update ref|but expected)' "$1"
+  grep -qE '\[rejected\].*\((fetch first|non-fast-forward)\)|\[remote rejected\].*(cannot lock ref|incorrect old value|failed to update ref|but expected)' "$1" && return 0
+  local last re='^pre-push: REFUSED -- non-fast-forward push to [^ ]+ \(would drop [0-9]+ commit'
+  last="$(grep -E '^pre-push: ' "$1" | tail -n 1)"
+  [[ "$last" =~ $re ]]
 }
 
 # _spl_push_master_last_line <ERE> <push output file> - prints the number of the

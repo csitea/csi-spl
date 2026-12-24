@@ -154,8 +154,12 @@ func TestCostReadRoles(t *testing.T) {
 		hum map[string]string
 	}{{op, who}, {other, whoOther}} {
 		for _, role := range rbac.RoleIDs {
-			if code, body := call(t, e, ws.tid, http.MethodGet, costPath, ws.hum[role], nil); code != http.StatusOK {
-				t.Errorf("%s in %s: %d %v, want 200", role, ws.tid, code, body)
+			want := http.StatusOK
+			if role == rbac.Visitor { // no costs.read (025 §14)
+				want = http.StatusForbidden
+			}
+			if code, body := call(t, e, ws.tid, http.MethodGet, costPath, ws.hum[role], nil); code != want {
+				t.Errorf("%s in %s: %d %v, want %d", role, ws.tid, code, body, want)
 			}
 		}
 	}

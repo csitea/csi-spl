@@ -89,7 +89,9 @@
 #------------------------------------------------------------------------------
 do_spl_desk_up_all() {
   do_require_bin python3 yq flock || return 1
-  do_spl_cloud_cnf || return 1
+  # the pass's memory (spl_desk_once); do_spl_desk_up_tenants hands its own on
+  declare -p SPL_DESK_ONCE >/dev/null 2>&1 || local -A SPL_DESK_ONCE=()
+  spl_desk_once do_spl_cloud_cnf || return 1
   local dry=1
   if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi
   local tenant="${TENANT_ID:-}" box="${DESK_BOX:-$(spl_desk_box_default)}"

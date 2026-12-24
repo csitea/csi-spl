@@ -33,7 +33,9 @@ do_spl_desk_up_tenants() {
   # spec 108 3.5 / owner Q2: the multi-workspace desk is operator-only
   local claim; claim="$(spl_box_ws_claim)"
   [[ -z "$claim" ]] || { do_log "FATAL this box belongs to workspace '$claim' alone: the multi-workspace desk runs on operator boxes only"; return 1; }
-  do_spl_cloud_cnf || return 1
+  # shellcheck disable=SC2034 # read by spl_desk_once, here and in each desk below
+  local -A SPL_DESK_ONCE=()
+  spl_desk_once do_spl_cloud_cnf || return 1
   local dry=1
   if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi
   local box="${DESK_BOX:-$(spl_desk_box_default)}" skip=" ${DESK_SKIP_TENANTS:-} " t dir rc=0 n=0 mv
@@ -49,6 +51,10 @@ do_spl_desk_up_tenants() {
       spl_desk_moved_note "$t" "$box" "${mv%%$'\t'*}" "${mv#*$'\t'}"; continue
     fi
     n=$((n + 1))
+    # Each desk below runs in a subshell: what its seats need is resolved here
+    # once (spl_desk_once), when it has a seat at all. A failure is not
+    # remembered: each desk tries it again.
+    (( dry )) || ! compgen -G "$dir$box/spool/*-[0-9]*" >/dev/null || { TENANT_ID="$t" spl_desk_once do_spl_desk_cnf && spl_desk_once spl_host_spool; } >/dev/null || true
     if ( TENANT_ID="$t" DESK_BOX="$box" DESK_SEATED_ONLY=1 DESK_RETIRE=0 DESK_HUB_CHECK=0 \
          DRY_RUN="$( ((dry)) && echo 1 || echo 0)" do_spl_desk_up_all ); then
       do_log "INFO desk of $t: reconciled"

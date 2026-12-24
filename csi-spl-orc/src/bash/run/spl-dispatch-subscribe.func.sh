@@ -76,6 +76,9 @@ do_spl_dispatch_subscribe() {
   SPL_DISPATCH_DRY="${DRY_RUN:-1}"
   SPL_DISPATCH_LIVE_IDS=" $(spl_lease_live_ids | tr '\n' ' ') "
   SPL_DISPATCH_SUB_FAILS=0
+  local -A SPL_DISPATCH_LEGACY=()
+  local od
+  for od in $(spl_dispatch_od_ids); do SPL_DISPATCH_LEGACY[$od]="$(spl_dispatch_legacy_of "$od")"; done
   spl_dispatch_with_subs spl_dispatch_subscribe_tenant || return 1
   (( SPL_DISPATCH_SUB_FAILS == 0 )) || { do_log "FATAL $SPL_DISPATCH_SUB_FAILS subscription change(s) failed"; return 1; }
   (( SPL_DISPATCH_DRY )) && do_log "OK DRY_RUN nothing was changed - re-run with DRY_RUN=0 to apply the PLAN lines"
@@ -223,13 +226,33 @@ COMMIT;
 SQL
 }
 
+# _spl_dispatch_index <data> <box>: the roster and the subscriptions of one
+# workspace as the caller's maps, read once with no process: ros[<box>|<agent>],
+# subs[<channel>|<box>|<agent>], and onbox[<channel>] = the agents subscribed
+# on <box>. A grep per channel, box and seat was ~12,000 processes and 60 CPU-s
+# of every prd desk tick (SPL-9452).
+_spl_dispatch_index() {
+  local kind x y z _
+  while IFS='|' read -r kind x y z _; do
+    case "$kind" in
+      ros) ros["$x|$y"]=1 ;;
+      sub) subs["$x|$y|$z"]=1
+           [[ "$y" == "$2" ]] && onbox["$x"]+=" $z" ;;
+    esac
+  done <<<"$1"
+  return 0
+}
+
 # The plan for one workspace; applied when SPL_DISPATCH_DRY=0.
 spl_dispatch_subscribe_tenant() {
   local t="$1" data="$2" ch missing a old fb n_ok=0 n_add=0 n_leg=0 n_dead=0 box="$DISPATCH_DESK_BOX" dead unseated=""
-  local -a chans=()
+  local -a chans=() ods=()
+  local -A ros=() subs=() onbox=()
   grep -q '^chan|' <<<"$data" || { do_log "FATAL $t: no channel at all - is that the right workspace?"; return 1; }
   mapfile -t chans < <(spl_dispatch_chans "$data")
-  local hon
+  read -r -a ods <<<"$(spl_dispatch_od_ids)"
+  _spl_dispatch_index "$data" "$box"
+  local hon odset=" ${ods[*]} ${SPL_DISPATCH_LEGACY[*]} "
   hon="$(sed -n 's/^hon|/#/p' <<<"$data" | tr '\n' ' ')"
   [[ -n "$hon" ]] && echo "HUMANS-ONLY $t ${hon% } (its people removed every agent: no OD seat is added; report only)"
   local boxes absent
@@ -250,9 +273,9 @@ spl_dispatch_subscribe_tenant() {
     local right=1
     for fb in $boxes; do
       missing=""
-      for a in $(spl_dispatch_od_ids); do
-        spl_dispatch_rostered "$data" "$fb" "$a" || { right=0; continue; }
-        spl_dispatch_subbed "$data" "$ch" "$fb" "$a" || missing+="${missing:+ }$a"
+      for a in "${ods[@]}"; do
+        [[ -n "${ros["$fb|$a"]:-}" ]] || { right=0; continue; }
+        [[ -n "${subs["$ch|$fb|$a"]:-}" ]] || missing+="${missing:+ }$a"
       done
       [[ -n "$missing" ]] || continue
       right=0 n_add=$((n_add + 1))
@@ -261,9 +284,9 @@ spl_dispatch_subscribe_tenant() {
         SPL_DISPATCH_SUB_FAILS=$((SPL_DISPATCH_SUB_FAILS + 1))
     done
     for fb in $boxes; do
-      for a in $(spl_dispatch_od_ids); do
-        old="$(spl_dispatch_legacy_of "$a")"
-        [[ -n "$old" ]] && spl_dispatch_subbed "$data" "$ch" "$fb" "$a" && spl_dispatch_subbed "$data" "$ch" "$fb" "$old" || continue
+      for a in "${ods[@]}"; do
+        old="${SPL_DISPATCH_LEGACY[$a]:-}"
+        [[ -n "$old" && -n "${subs["$ch|$fb|$a"]:-}" && -n "${subs["$ch|$fb|$old"]:-}" ]] || continue
         n_leg=$((n_leg + 1))
         echo "PLAN remove $t #$ch $old ($fb; legacy id of $a, which is subscribed)"
         (( SPL_DISPATCH_DRY )) || _spl_channel_agent_remove_op_run "$t" "$ch" "$fb" "$old" ||
@@ -272,8 +295,8 @@ spl_dispatch_subscribe_tenant() {
     done
     (( right )) && n_ok=$((n_ok + 1))
     dead=""
-    for a in $(sed -n "s/^sub|$ch|$box|\([^|]*\)|.*/\1/p" <<<"$data"); do
-      spl_dispatch_is_od "$a" && continue
+    for a in ${onbox[$ch]:-}; do
+      [[ "$odset" == *" $a "* ]] && continue
       [[ "$SPL_DISPATCH_LIVE_IDS" == *" $a "* ]] || dead+="${dead:+ }$a"
     done
     [[ -n "$dead" ]] && { n_dead=$((n_dead + 1)); echo "DEAD $t #$ch $dead (no live process on this box; report only)"; }
@@ -307,16 +330,6 @@ spl_dispatch_role_rx() {
 # The OD seats: the orchestrator, the master and the failover dispatcher.
 spl_dispatch_od_ids() {
   echo "$DISPATCH_ORCH $DISPATCH_MASTER $DISPATCH_FAILOVER"
-}
-
-# 0 when <agent> is an OD seat, or the legacy id of one.
-spl_dispatch_is_od() {
-  local o
-  for o in $(spl_dispatch_od_ids); do
-    [[ "$1" == "$o" ]] && return 0
-    [[ "$1" == "$(spl_dispatch_legacy_of "$o")" ]] && return 0
-  done
-  return 1
 }
 
 # The fleet's boxes, one per line: DISPATCH_FLEET_BOXES, else this machine's

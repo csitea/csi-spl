@@ -77,7 +77,7 @@ do_spl_desk_up() {
   do_require_bin python3 yq flock || return 1
   spl_box_env_apply || return 1
   spl_box_ws_guard "${TENANT_ID:-}" || return 1
-  do_spl_desk_cnf || return 1
+  spl_desk_once do_spl_desk_cnf || return 1
   local dry=1
   if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi
   local tenant="${TENANT_ID:-}" box="${DESK_BOX:-$(spl_desk_box_default)}" agent="${DESK_AGENT:-}"
@@ -108,7 +108,7 @@ do_spl_desk_up() {
   fi
   spl_desk_up_caller_ok "$agent" || return 1
   do_require_bin curl setsid || return 1
-  spl_host_spool || return 1
+  spl_desk_once spl_host_spool || return 1
   # spec 147 5.2: a vendor at its workspace cap is refused before any dir or
   # process (spl-agent-caps.func.sh); the hub's SetRoster gate is the authority.
   spl_desk_cap_check "$d" "$box" "$tenant" "$hub" "$agent" || return 1
@@ -116,7 +116,7 @@ do_spl_desk_up() {
   spl_desk_seat_real "$d/spool" "$agent" || seat_new=$?; (( seat_new < 2 )) || return 1
   mkdir -p "$d/spool/$agent/inbox" "$d/spool/$agent/outbox" "$d/spool/$agent/archive" "$d/spool/.hub" "$d/keys" ||
     { do_log "FATAL cannot create the desk state under $d"; return 1; }
-  chmod -R go-rwx "$d" || return 1
+  chmod go-rwx "$d/spool/$agent" "$d/spool/$agent"/{inbox,outbox,archive} && spl_desk_once chmod -R go-rwx "$d" || return 1
 
   local pub rkj_tmp="" prc=0
   if [[ "$rkj" == - && ! -s "$d/pinned" ]]; then rkj_tmp="$(spl_desk_key_stdin)" || return 1; rkj="$rkj_tmp"; fi
@@ -147,6 +147,23 @@ EOF_PY
     do_log "FAIL $agent is not announced on $box within ${wait}s: see $d/spool/.hub/hub-run.log"; return 1; }
   spl_desk_up_seated "$tenant" "$box" "$agent" "$wui"
   do_log "OK the terminal leg is $notify (prompt poke for $agent: $poke, box-wide: $boxpoke); the agent answers with: $reply"
+}
+
+# spl_desk_once <cmd> [args]: run <cmd>, at most once per reconcile pass
+# (SPL-9452). do_spl_desk_up_all seats every agent of a desk through
+# do_spl_desk_up, and each seat read the same cnf, judged the same spool binary
+# and walked the whole desk tree with chmod -R again: ~1.6 CPU-s a seat, 3 more
+# on a big desk, on a tick that changed nothing. The pass owns the memory, a
+# map SPL_DESK_ONCE local to do_spl_desk_up_all / do_spl_desk_up_tenants, so it
+# ends with the pass: every tick does each step in full once. Only a success is
+# remembered. With no pass around it (a hand do_spl_desk_up) it always runs.
+# The key holds what the steps read: env, state dir, tree, hub.
+spl_desk_once() {
+  declare -p SPL_DESK_ONCE >/dev/null 2>&1 || { "$@"; return; }
+  [[ -n "${SPL_DESK_ONCE["$*|${ENV:-}|${SPL_STATE_DIR:-}|${APP_PATH:-}|${SPOOL_HUB_URL:-}"]:-}" ]] && return 0
+  "$@" || return
+  # keyed after the run: do_spl_cloud_cnf is what sets SPL_STATE_DIR
+  SPL_DESK_ONCE["$*|${ENV:-}|${SPL_STATE_DIR:-}|${APP_PATH:-}|${SPOOL_HUB_URL:-}"]=1
 }
 
 # spl_desk_up_seated <tenant> <box> <agent> <wui>: the OK line of a seat, then

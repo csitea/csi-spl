@@ -264,6 +264,28 @@ A `stop` still holds for at most `DESK_PAUSE_MAX_SECS`, by design: a box
 that was forgotten in the stopped state comes back by itself. A longer stop
 removes the crons (`BOX_DEPLOY_CMD=remove`, section 5).
 
+### 4.6 An idle desk tick is cheap (SPL-9452)
+
+Measured on a 16-core box, 2026-12-24 16:25Z..16:58Z, tick code of
+`origin/master`, every exited process counted with its CPU time (kernel
+taskstats and the process connector, no event lost): a full prd tick used
+156 CPU-s and ~23,700 processes (n = 5), a dev tick 37 CPU-s and ~2,900
+(n = 11). At `*/5` and `*/3` that is 0.73 of a core together. Two causes took
+most of a prd tick, and each is now done once:
+
+- `do_spl_dispatch_subscribe` ran a `grep` or `awk` per channel, box and seat.
+  It now reads a workspace's roster and subscriptions once into shell maps;
+  the plan it prints and applies is the same.
+- `do_spl_desk_up` read the cnf, judged the spool binary and ran `chmod -R`
+  over the desk tree again for every seat. `spl_desk_once` runs each once per
+  pass of `do_spl_desk_up_all` / `do_spl_desk_up_tenants` (`chmod -R` once per
+  desk). The memory ends with the pass and holds successes only.
+
+No step is skipped from one tick to the next, so EVERY tick is still a full
+pass: a dead sidecar, a new agent, a retired agent and a changed workspace are
+handled on the same tick as before, and a failed step runs again at once.
+Gate: `desk-tick-process-count.tst.sh`.
+
 ## 5. `do_spl_box_deploy` (lane B)
 
 `csi-spl-orc/src/bash/run/spl-box-deploy.func.sh`. It brings any Linux box

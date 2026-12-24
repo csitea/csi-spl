@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# TEMPLATE: the test of run-action.func.sh.tmpl; how to fill both in: its header.
+#------------------------------------------------------------------------------
+# Purpose: do___fn__ (cite the issue)
+#   1. the dry run is the default: it names the file and writes nothing
+#   2. DRY_RUN=0 writes the text
+#   3. refused, nothing written: no TARGET_FILE, a missing directory, a bad DRY_RUN
+#   4. RED CONTROL: a copy of the action whose dry run does not stop fails case 1
+#------------------------------------------------------------------------------
+set -uo pipefail
+TEST_DIR=$(cd "$(dirname "$0")" && pwd)
+ACTION="$TEST_DIR/../run/__file__.func.sh"
+export SPOOL_TEST=1 # the live spool root is refused
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+fails=0
+pass() { echo "PASS: $1"; }
+fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
+
+# act <action file> [VAR=value]... - run the action in a fresh shell with only
+# these vars; sets rc, the output is in $T/log
+act() {
+  local file="$1"; shift
+  rm -f "$T/out.txt"
+  env -u TARGET_FILE -u TEXT -u DRY_RUN "$@" bash -c '
+    set -uo pipefail
+    do_log() { echo "$*"; }
+    source "$1" && do___fn__' _ "$file" >"$T/log" 2>&1
+  rc=$?
+}
+dry_run_ok() { (( rc == 0 )) && grep -qF "would write 'hello' to $T/out.txt" "$T/log" && [[ ! -e "$T/out.txt" ]]; }
+refused() { # <label> <text the FATAL holds>
+  if (( rc == 1 )) && grep -qF "FATAL $2" "$T/log" && [[ ! -e "$T/out.txt" ]]; then pass "$1"
+  else fail "$1 (rc $rc): $(cat "$T/log")"; fi
+}
+
+act "$ACTION" TARGET_FILE="$T/out.txt"
+if dry_run_ok; then pass "1. the default is a dry run"; else fail "1. dry run (rc $rc): $(cat "$T/log")"; fi
+
+act "$ACTION" TARGET_FILE="$T/out.txt" TEXT=hi DRY_RUN=0
+if (( rc == 0 )) && [[ "$(cat "$T/out.txt")" == hi ]]; then pass "2. DRY_RUN=0 writes the text"
+else fail "2. write (rc $rc): $(cat "$T/log")"; fi
+
+act "$ACTION" DRY_RUN=0; refused "3. no TARGET_FILE" "TARGET_FILE must be set"
+act "$ACTION" TARGET_FILE="$T/none/out.txt" DRY_RUN=0; refused "3. a missing directory" "no directory for TARGET_FILE"
+act "$ACTION" TARGET_FILE="$T/out.txt" DRY_RUN=yes; refused "3. a bad DRY_RUN" "DRY_RUN must be 0 or 1"
+
+sed 's/"$dry" == 1 \]\]; then/"$dry" == never ]]; then/' "$ACTION" >"$T/planted.func.sh"
+act "$T/planted.func.sh" TARGET_FILE="$T/out.txt"
+if cmp -s "$ACTION" "$T/planted.func.sh"; then fail "4. RED CONTROL: nothing was planted"
+elif dry_run_ok; then fail "4. RED CONTROL: a dry run that writes was not seen"
+else pass "4. RED CONTROL: a dry run that writes fails case 1"; fi
+
+echo "__file__: $fails failure(s)"
+((fails == 0))

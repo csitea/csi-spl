@@ -11,7 +11,7 @@
 #     a MAPPED run: those files only, packed on n shards (ORC_TEST_ONLY and
 #     ORC_TEST_SHARD=<k>/<n> of run-all-tests.sh), or
 #       orc_plan=
-#     the FULL suite on 4 shards. Reasons go to stderr, one line each.
+#     the FULL suite on 5 shards. Reasons go to stderr, one line each.
 #   ci-orc-test-plan.sh --base <jobs.tsv>
 #     The orc part's base: the head sha of the newest run whose every `orc:`
 #     job concluded success, on classify's rows (`<run> TAB <sha> TAB <job>
@@ -59,15 +59,16 @@
 # this file; any *.tfvars, Dockerfile, docker-compose file or
 # csi-spl-orc/src/docker file (the C4 shape: a pin an orc test of another
 # file reads); too many dependents; an empty selection; a selection that
-# needs all 4 shards anyway; any error (the workflow reads a failed or
-# partial plan as the full suite).
+# needs more than 3 shards (MAPPED_MAX); any error (the workflow reads a
+# failed or partial plan as the full suite).
 # Gate: csi-spl-orc/src/bash/tests/ci-orc-test-plan.tst.sh.
 #------------------------------------------------------------------------------
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 orc=$(cd "$here/../../.." && pwd)
 tests="$orc/src/bash/tests"
-SHARDS=4
+SHARDS=5
+MAPPED_MAX=3
 max_deps="${ORC_PLAN_MAX_DEPS:-30}"
 # the pre-push always-run list (changed-tests.sh --always, its one home: the
 # cheap whole-tree guards of SPL-7369 ride it), plus the slow tree guards
@@ -222,6 +223,6 @@ done
 cap=$(( (total + SHARDS - 1) / SHARDS ))
 n=$(( (sum + cap - 1) / cap ))
 (( n >= 1 )) || n=1
-(( n < SHARDS )) || full "${#sel[@]} files of $sum s need all $SHARDS shards anyway"
+(( n <= MAPPED_MAX )) || full "${#sel[@]} files of $sum s need $n shards, a mapped run has at most $MAPPED_MAX"
 echo "ci-orc-test-plan: mapped: ${#sel[@]} file(s), $sum s of $total s, on $n shard(s), base ${base:0:12}" >&2
 printf 'orc_plan={"n":%d,"shards":[%s],"files":"%s"}\n' "$n" "$(seq -s, 1 "$n")" "${sel[*]}"

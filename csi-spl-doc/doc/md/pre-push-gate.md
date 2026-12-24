@@ -292,8 +292,8 @@ header says `# pre-push-tier: slow` (terraform validate, tpl-gen renders).
   (`qto-private-index`, `check-fleet-rules-drift`, `check-qto-doc-drift`).
   A guard missing from both runs on the full run only. n is the planned
   seconds (`orc-shard-weights.txt`) over one full-run shard's, rounded up,
-  1..3. The full suite on 4 shards runs on the scheduled run, a dispatch
-  without a 40-hex `express_base`, a pull request and wf 13, and on a push
+  1..3. The full suite on 5 shards (4 until SPL-9413) runs on the
+  scheduled run, a dispatch without a 40-hex `express_base`, a pull request and wf 13, and on a push
   whose range the classifier gates in full (`.github`, a dispatcher or
   `csi-spl-*/lib`, the cnf, `.version`, the runners and the test lib), or
   that touches any `lib/` dir under `csi-spl-orc` (a feature's too), a
@@ -301,8 +301,8 @@ header says `# pre-push-tier: slow` (terraform validate, tpl-gen renders).
   Dockerfile, compose file or `csi-spl-orc/src/docker` file (the C4 shape:
   a pin another file's test reads), or the plan itself; also when a changed
   orc file is named by no test, there are more than 30 dependents, the
-  selection needs 4 shards, or the plan errs, times out (120 s) or prints a
-  line of any other shape. A test that reaches a changed file by a name no
+  selection needs more than 3 shards, or the plan errs, times out (120 s) or
+  prints a line of any other shape. A test that reaches a changed file by a name no
   rule keys runs on the next full run, up to about 3 h later (cron
   `43 */3`). The scheduled run never reuses a mapped run as its head's full
   gate (`ci-doc-only.sh --reuse` needs the `orc: hermetic action tests`

@@ -136,8 +136,9 @@ eq "4. the request side refuses a bad title before sending: exit 2" 2 "$rc"
 
 # ---- 5. a local request from the holder on its own box ---------------------------------
 printf 'c-001@home 1790995313\n' >"$A/dispatch/lease.orch"
-( on "$A" home bash "$SR" --box home --from c-001 --wait 20 qwen auto "$WORK" >"$T_TMP/r5" 2>"$T_TMP/r5.err"; echo $? >"$T_TMP/r5.rc" ) &
-for _ in $(seq 1 20); do serve_a; [ -f "$T_TMP/r5.rc" ] && break; sleep 1; done; wait
+( on "$A" home bash "$SR" --box home --from c-001 --wait "$REQ_WAIT" qwen auto "$WORK" >"$T_TMP/r5" 2>"$T_TMP/r5.err"; echo $? >"$T_TMP/r5.rc" ) &
+for _ in $(seq 1 "$REQ_WAIT"); do serve_a; [ -f "$T_TMP/r5.rc" ] && break; sleep 1; done; wait
+req_diag "$T_TMP/r5"
 eq "5. home -> home from the holder (bare local from): exit 0" 0 "$(cat "$T_TMP/r5.rc")"
 eq "5. ... spawned" 2 "$(calls)"
 has "5. ... with no brief" "qwen auto $WORK" "$(tail -1 "$T_TMP/spawn.calls")"
@@ -708,9 +709,8 @@ eq "19. CONTROL ... its lifetime/brief.md is left as the launcher wrote it" "rec
 # wait, exited 5, and spawn-window started the row a second time here. The
 # topic probe below answers "unknown", as a box that relayed only its own rows.
 printf '#!/usr/bin/env bash\necho unknown\n' >"$T_TMP/kind-unknown"; chmod +x "$T_TMP/kind-unknown"
-before="$(calls)" REQ_WAIT_KEEP="$REQ_WAIT" REQ_WAIT="${T_REQ_WAIT20:-30}"
+before="$(calls)"
 SPOOL_OWNER_TOPIC_CMD="$T_TMP/kind-unknown" SPOOL_TOPIC_KIND_INDEX=0 req_b "$T_TMP/r20" claude auto "$WORK" "$T_TMP/brief.md" moved-slug
-REQ_WAIT="$REQ_WAIT_KEEP"
 eq "20. a request over a hub that cannot tell the topic: exit 0" 0 "$(cat "$T_TMP/r20.rc")"
 eq "20. ... stdout is the far seat" "c-009@home %42" "$(cat "$T_TMP/r20")"
 eq "20. ... spawned there once" "$((before + 1))" "$(calls)"

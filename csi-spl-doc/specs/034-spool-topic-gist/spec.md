@@ -147,7 +147,8 @@ old topic is archived at the end (OQ-R4 B).
    that post. The seat:
    1. reads the old topic as an agent of the workspace;
    2. creates a NEW topic in the same channel, its opening line the new
-      title;
+      title, and names the old topic as its origin, so it takes its
+      priority (`DESK_ORIGIN` or `--origin`, spec 150 section 3.3.3);
    3. posts there the gist: what was asked, decided, done and is still
       open, each point linking its message in the old topic (`/t/<old>`
       links), and a link to the old topic itself;

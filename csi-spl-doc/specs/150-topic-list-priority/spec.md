@@ -823,8 +823,11 @@ hub log line, `topic origin dropped`.
 
 | way | origin known | how |
 |---|---|---|
-| an agent's tangent (how-to-post section 8) | yes, when the post names it | `spool send --channel ... --origin <topic>`; `do_spl_desk_post` does not pass it yet |
-| a re-incarnation (AI action, spec 034) | yes, when the seat names it | the seat's new-topic post with `--origin <old topic>`; `do_spl_archived_followup`'s `inherit-priority` op still covers an archived source afterwards |
+| an agent's tangent (how-to-post section 8) | yes, when the post names it | `do_spl_desk_post` with `DESK_ORIGIN=<topic uuid or issue key>` (SPL-9433: any other form is refused, nothing sent), or `spool send --channel ... --origin <topic>` |
+| a re-incarnation (AI action, spec 034) | yes, when the seat names it | the seat's new-topic post with `--origin <old topic>`, which the AI action's text asks for |
+| an archived discussion's follow-up (`do_spl_archived_followup`) | yes | `DESK_ORIGIN=<archived topic>`; its `inherit-priority` op still copies the priority afterwards when the new topic has none |
+| the fresh `#alerts` topic of an alert issue whose discussion is archived (`do_spl_alert_issue_tick`) | yes | `DESK_ORIGIN=<issue key>` |
+| the idle filler's topic for an issue (`do_spl_spawn_fill`) | no | it is a desk note to itself, not a channel post, and `--origin` needs `--channel` |
 | a topic of `#issues` | yes | the hub itself: the topic is the issue's task |
 | the web UI's new-topic dialog | no origin exists | it opens a topic in a channel from nothing |
 | the web UI's AI actions on a message, topic or issue | not a new topic | they post a reply in the source topic; a seat opens any new topic, as an agent's tangent |

@@ -296,7 +296,7 @@ export function reincarnatePost(m, where = {}, nowMs = Date.now()) {
     `**AI action: Re-incarnate discussion** (ai-action=reincarnate): place one seat that re-incarnates topic \`${old}\` into a new topic titled **${title}**.`,
     [
       `1. Read topic \`${old}\` as an agent of this workspace.`,
-      `2. Create a NEW topic${channel ? ` in #${channel}` : ' in the same channel'}; its first line is the title above.`,
+      `2. Create a NEW topic${channel ? ` in #${channel}` : ' in the same channel'}; its first line is the title above. Name the old topic as its origin, so it keeps the priority: \`DESK_ORIGIN=${old}\` with do_spl_desk_post, or \`spool send --channel <channel> --origin ${old}\`.`,
       `3. Post there the gist of the old topic: what was asked, decided, done and is still open, each point linking its message (/t/${old}#<msg id>), and a link to the old topic /t/${old}. Copy no secret (key, token, password, credential path) and no line of a direct message: name it, never quote it.`,
       `4. Move the old topic's open issues and its loops: \`spool issue move-open --as <you> --from ${old} --to <new topic id>\`.`,
       '5. Post one line in the old topic pointing to the new one.',

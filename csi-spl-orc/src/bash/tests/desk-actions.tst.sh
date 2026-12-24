@@ -630,6 +630,31 @@ out=$(SNIPPET="$POST" in_orc FAKE="$T/fakespool" FAKE_LOG="$T/fake.log" TENANT_I
   [[ "$out" == *'"typed_by": "HUM-10"'* ]] &&
   pass "DESK_TYPED_BY rides as spool send --typed-by (specs/036) and is printed" ||
   fail "typed post (rc=$rc): $out / $(cat "$T/fake.log")"
+# SPL-9433: DESK_ORIGIN, the discussion or issue the new topic is started from,
+# rides as spool send --origin (spec 150 3.3.3); unset, no --origin (the exact
+# sends above). A form the CLI would refuse is a FATAL before any spool call.
+ORIGIN=d32137c3-24b0-46b4-abf2-b39123189d92
+origin_post() {  # ORIGIN DRY_RUN -> $out, $rc, $T/fake.log
+  : >"$T/fake.log"
+  out=$(SNIPPET="$POST" in_orc FAKE="$T/fakespool" FAKE_LOG="$T/fake.log" TENANT_ID=t1 DESK_AGENT=CLE-00 \
+    DESK_CHANNEL=ops DESK_BODY=hi DESK_ORIGIN="$1" DRY_RUN="$2" 2>&1); rc=$?
+}
+for o in "$ORIGIN" "${ORIGIN^^}" SPL-9433; do
+  origin_post "$o" 0
+  [[ $rc -eq 0 ]] && grep -qx -- "send --from CLE-00 --channel ops --kind note --body hi --origin $o" "$T/fake.log" &&
+    pass "DESK_ORIGIN=$o rides as spool send --origin" || fail "DESK_ORIGIN=$o (rc=$rc): $out / $(cat "$T/fake.log")"
+done
+origin_post "" 0
+[[ $rc -eq 0 ]] && grep -qx -- "send --from CLE-00 --channel ops --kind note --body hi" "$T/fake.log" &&
+  pass "an empty DESK_ORIGIN passes no --origin" || fail "empty DESK_ORIGIN (rc=$rc): $out / $(cat "$T/fake.log")"
+for o in "/t/$ORIGIN" "${ORIGIN:0:8}" "$ORIGIN-1" "x$ORIGIN" "$ORIGIN SPL-1" "$ORIGIN"$'\n' " $ORIGIN" SPL-0 SPL- 9433 9SPL-1 SPL-12a 'SPL-1"' ABCDEFGHIJK-1; do
+  for dr in 0 1; do
+    origin_post "$o" "$dr"
+    [[ $rc -ne 0 && "$out" == *"FATAL DESK_ORIGIN must be"* && ! -s "$T/fake.log" ]] &&
+      pass "DESK_ORIGIN=$(printf %q "$o") DRY_RUN=$dr is refused, nothing sent" ||
+      fail "DESK_ORIGIN=$(printf %q "$o") DRY_RUN=$dr (rc=$rc): $out / $(cat "$T/fake.log")"
+  done
+done
 out=$(SNIPPET="$POST" in_orc FAKE="$T/fakespool" FAKE_LOG="$T/fake.log" FAKE_REFUSE=1 TENANT_ID=t1 DESK_AGENT=CLE-00 \
   DESK_CHANNEL=ops DESK_BODY='let me in' DRY_RUN=0 2>&1); rc=$?
 [[ $rc -ne 0 && "$out" == *"not a member of #ops"* ]] && pass "a non-member refusal is named as one" ||
@@ -653,6 +678,12 @@ out=$(SNIPPET="$REPLY" in_orc FAKE="$T/fakereply" FAKE_LOG="$T/fake.log" TENANT_
 [[ $rc -eq 0 ]] && grep -qx -- "send --from CLE-00 --to HUM-9 --task 0f8fad5b-d9cb-469f-a165-70867728950e --to-box box-wui --kind note --body here --put-file $T/shot.png --put-file $T/att.txt" "$T/fake.log" &&
   pass "do_spl_desk_reply DESK_FILES: each file rides on the answer as --put-file" ||
   fail "reply with files (rc=$rc): $out / $(cat "$T/fake.log")"
+# SPL-9433: a reply opens no topic, so a DESK_ORIGIN left in the env is not passed
+: >"$T/fake.log"; rm -f "$T/state/dev/desk/t1/box-desk/answered"
+out=$(SNIPPET="$REPLY" in_orc FAKE="$T/fakereply" FAKE_LOG="$T/fake.log" TENANT_ID=t1 DESK_AGENT=CLE-00 \
+  DESK_BODY='here' DESK_ORIGIN="$ORIGIN" DESK_FILES="$T/shot.png $T/att.txt" DRY_RUN=0 2>&1); rc=$?
+[[ $rc -eq 0 ]] && grep -q -- '^send ' "$T/fake.log" && ! grep -q -- '--origin' "$T/fake.log" &&
+  pass "do_spl_desk_reply passes no --origin" || fail "reply with DESK_ORIGIN (rc=$rc): $out / $(cat "$T/fake.log")"
 # SPL-1776 (owner, t1 4f98d07c): a blob attached by --file-id is named by its
 # 64-hex sha, so a .png reached the owner as a nameless download. The answer
 # never attaches by id: no put-file call, no --file-id.

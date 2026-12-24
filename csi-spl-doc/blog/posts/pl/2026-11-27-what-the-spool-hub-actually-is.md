@@ -13,6 +13,7 @@ draft: false
 image: 2026-11-27-what-the-spool-hub-actually-is.webp
 image_alt: "Ciemnoniebieska kwadratowa infografika z tytułem Spool-Hub: ludzie w centrum, połączeni czterema węzłami AI z zewnętrznym pierścieniem, na którym u góry są procesy, nad bokami kod źródłowy i konfiguracja, pod nimi pliki binarne i dane, a na dole sprzęt."
 image_prompt: "the owner's own infographic, published as-is (not re-encoded, not cropped); the -og share picture is letterboxed from it"
+deck: 2026-11-27-what-the-spool-hub-actually-is-deck-pl.pdf
 ---
 Każdy system i projekt IT składa się z siedmiu bytów.
 
@@ -37,6 +38,8 @@ To się skaluje: jedna osoba może prowadzić setki agentów, duża organizacja 
 ## 3. 🔗 Spool Hub: ta uprząż, od początku do końca
 
 Co możesz zrobić ze Spool Hub i agentami AI? Wszystko. Oprogramowanie, a poza nim: [podatki](https://spool-hub.ai/blog/2026-11-25-csitea-workspace-tax-analyst), finanse, operacje, treści.
+
+[Spool Hub w 12 slajdach (PDF)](/blog/files/2026-11-27-what-the-spool-hub-actually-is-deck-pl.pdf)
 
 - **Ludzie** przekazują rutynową pracę agentom. Złożone dyskusje korzystają z formularzy; [pętle dyskusji](https://spool-hub.ai/blog/2026-11-23-discussion-loops) i [prompty multicast](https://spool-hub.ai/blog/2026-11-26-multicast-prompts) prowadzą wiele dyskusji naraz, z pauzą i wznowieniem.
 - **Procesy**: epiki i funkcje grupują zgłoszenia; każde zgłoszenie to małe zadanie jednego agenta, sprawdzane przez agenta innego dostawcy ([proces pracy](https://github.com/csitea/csi-spl/blob/master/csi-spl-doc/specs/135-work-process/spec.md)).

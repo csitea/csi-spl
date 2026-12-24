@@ -539,6 +539,34 @@ func TestMessageIssueTagRaceFirstManual(t *testing.T) {
 	tagsAre(t, "both", msgTagsOf(t, pg, f.a, msg), manual("by-hand"), auto("spl-1"))
 }
 
+// TestMessageIssueTagRaceManualAndTopicDelete: a manual add of the topic's own
+// tag to a message of it, against the topic's delete, which prunes that tag:
+// the delete waits at the message, before it holds the tag.
+// RED CONTROL: DeleteTopic without lockDoomedMessagesTx and messageTagLock
+// with a plain VALUES insert (M1 as built): the delete holds the tag and waits
+// for the stamp, the add holds the stamp and waits for the tag (40P01).
+func TestMessageIssueTagRaceManualAndTopicDelete(t *testing.T) {
+	pg, ctx := rlsStore(t), context.Background()
+	f, task := newIssueTagFixture(t, pg), uuid4()
+	card := f.insert(t, f.msgIn(task, "card"))
+	f.manual(t, f.a, card, "other", "") // the stamp row exists
+	if _, err := pg.AddTopicTag(ctx, f.a, task, "x", "HUM-1", f.at); err != nil {
+		t.Fatal(err)
+	}
+	tx := f.hold(t)
+	tx.exec(t, messageTagLock, f.a, card, f.at)
+	done := call(func() error {
+		_, err := pg.DeleteTopic(ctx, f.a, card, task, "HUM-1", f.at)
+		return err
+	})
+	f.waitBlocked(t, blockedBy, tx, done)
+	if _, err := topicTagHoldTx(ctx, tx, f.a, "x", "HUM-1", f.at); err != nil {
+		t.Errorf("add: %v", err)
+	}
+	tx.commit(t)
+	ends(t, "topic delete", done)
+}
+
 // TestMessageIssueTagRaceEditAndManual: edits that swap the automatic tags of
 // a message race manual adds on it: no call fails but on the cap, and the cap
 // of 10 holds.

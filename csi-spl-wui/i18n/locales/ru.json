@@ -1475,6 +1475,8 @@
     "pure_agent": "Чистый агент",
     "biz_customer": "Бизнес-клиент",
     "regular_user": "Обычный пользователь",
+    "architect": "Архитектор",
+    "visitor": "Посетитель",
     "internal_accountant": "Внутренний бухгалтер",
     "external_accountant": "Внешний бухгалтер"
   },

@@ -1475,6 +1475,8 @@
     "pure_agent": "Puur agent",
     "biz_customer": "Zakelijke klant",
     "regular_user": "Gewone gebruiker",
+    "architect": "Architect",
+    "visitor": "Bezoeker",
     "internal_accountant": "Interne boekhouder",
     "external_accountant": "Externe boekhouder"
   },

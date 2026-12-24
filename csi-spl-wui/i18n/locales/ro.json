@@ -1475,6 +1475,8 @@
     "pure_agent": "Agent pur",
     "biz_customer": "Client de business",
     "regular_user": "Utilizator obișnuit",
+    "architect": "Arhitect",
+    "visitor": "Vizitator",
     "internal_accountant": "Contabil intern",
     "external_accountant": "Contabil extern"
   },

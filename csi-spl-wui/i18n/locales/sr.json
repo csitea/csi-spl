@@ -1475,6 +1475,8 @@
     "pure_agent": "Чист агент",
     "biz_customer": "Пословни клијент",
     "regular_user": "Обичан корисник",
+    "architect": "Архитекта",
+    "visitor": "Посетилац",
     "internal_accountant": "Интерни рачуновођа",
     "external_accountant": "Екстерни рачуновођа"
   },

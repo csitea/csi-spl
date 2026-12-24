@@ -13,6 +13,7 @@ draft: false
 image: 2026-11-27-what-the-spool-hub-actually-is.webp
 image_alt: "Tummansininen neliön muotoinen infografiikka otsikolla Spool-Hub: ihmiset keskellä, neljän tekoälysolmun kautta yhdistettyinä ulkokehään, jossa ylhäällä ovat prosessit, sivujen yläosassa lähdekoodi ja konfiguraatio, niiden alla binäärit ja data sekä alhaalla laitteisto."
 image_prompt: "the owner's own infographic, published as-is (not re-encoded, not cropped); the -og share picture is letterboxed from it"
+deck: 2026-11-27-what-the-spool-hub-actually-is-deck-fi.pdf
 ---
 Jokainen IT-järjestelmä ja -projekti koostuu seitsemästä entiteetistä.
 
@@ -37,6 +38,8 @@ Se skaalautuu: yksi ihminen voi ajaa satoja agentteja, suuri organisaatio tuhans
 ## 3. 🔗 Spool Hub: juuri nämä valjaat, alusta loppuun
 
 Mitä voit tehdä Spool-Hubin ja tekoälyagenttien avulla? Kaiken. Ohjelmistoja ja paljon muuta: [verot](https://spool-hub.ai/blog/2026-11-25-csitea-workspace-tax-analyst), talous, operaatiot, sisältö.
+
+[Spool Hub 12 diassa (PDF)](/blog/files/2026-11-27-what-the-spool-hub-actually-is-deck-fi.pdf)
 
 - **Ihmiset** antavat rutiinityön agenteille. Monimutkaisissa keskusteluissa käytetään lomakkeita; [keskustelusilmukat](https://spool-hub.ai/blog/2026-11-23-discussion-loops) ja [Multicast-kehotteet](https://spool-hub.ai/blog/2026-11-26-multicast-prompts) vievät monta keskustelua eteenpäin kerralla, ja ne voi keskeyttää ja jatkaa.
 - **Prosessit**: epicit ja ominaisuudet sisältävät tikettejä; jokainen tiketti on yhden agentin pieni tehtävä, jonka toisen toimittajan agentti katselmoi ([työprosessi](https://github.com/csitea/csi-spl/blob/master/csi-spl-doc/specs/135-work-process/spec.md)).

@@ -13,8 +13,8 @@
 # @description A line still holding a <...> placeholder of the template is
 # @description not filled in. The tier must be one of the three. With a tree
 # @description and a head (AUTHOR_SUMMARY_TREE, AUTHOR_SUMMARY_HEAD) and the
-# @description part 10 classifier in this checkout (spl-risk-tier.func.sh,
-# @description spl_risk_tier) the tier must also equal the classifier's for
+# @description part 10 classifier in this checkout (its function
+# @description spl_risk_tier, SPL-9257) the tier must also equal the classifier's for
 # @description merge-base(base, head)..head; a classifier that cannot read
 # @description the change FAILs (never read as low). No classifier here: the
 # @description tier is not cross-checked, and the OK line says so.
@@ -26,7 +26,7 @@
 # @param AUTHOR_SUMMARY_TREE (optional) - a git tree to classify the change in; with AUTHOR_SUMMARY_HEAD
 # @param AUTHOR_SUMMARY_HEAD (optional) - the change's head sha
 # @param AUTHOR_SUMMARY_BASE (optional) - the base, default origin/master
-# @param AUTHOR_SUMMARY_CLASSIFIER (optional) - the file that defines spl_risk_tier, default $PROJ_PATH/src/bash/run/spl-risk-tier.func.sh
+# @param AUTHOR_SUMMARY_CLASSIFIER (optional) - the file that defines spl_risk_tier, default part 10's run file (SPL-9257)
 # @example AUTHOR_SUMMARY_FILE=/tmp/ready.md ./run -a do_spl_author_summary_check
 # @example AUTHOR_SUMMARY_FILE=b.md AUTHOR_SUMMARY_TREE=$PWD/.. AUTHOR_SUMMARY_HEAD=HEAD ./run -a do_spl_author_summary_check
 #------------------------------------------------------------------------------

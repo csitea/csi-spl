@@ -87,7 +87,7 @@ out="$(AUTHOR_SUMMARY_CLASSIFIER="$T/absent.sh" spl_author_summary_check "$good"
 printf '#!/usr/bin/env bash\necho call >>"$GATE_CALLS"\necho "PRE_PUSH_PLAN mode=fast tier=$PRE_PUSH_TIER parts=hygiene"\n' >"$T/gate.sh"
 rr() {  # <summary file>: rc in $rc, output in $out
   : >"$T/calls"
-  out="$(env PROJ_PATH="$PROJ_ROOT" REVIEW_READY_TREE="$R" REVIEW_READY_BASE=master REVIEW_READY_GATE="bash $T/gate.sh" \
+  out="$(env -u AGENT_ID -u SPOOL_ROOT REVIEW_READY_LAST="$T/last" PROJ_PATH="$PROJ_ROOT" REVIEW_READY_TREE="$R" REVIEW_READY_BASE=master REVIEW_READY_GATE="bash $T/gate.sh" \
     REVIEW_READY_LOG="$T/rr.log" REVIEW_READY_BRIEF="$T/none.md" REVIEW_READY_SUMMARY="$1" GATE_CALLS="$T/calls" \
     AUTHOR_SUMMARY_CLASSIFIER="$T/absent.sh" bash -c 'do_log() { echo "$*"; }
       source "$PROJ_PATH/src/bash/run/spl-review-go.func.sh"; source "$PROJ_PATH/src/bash/run/spl-review-ready.func.sh"

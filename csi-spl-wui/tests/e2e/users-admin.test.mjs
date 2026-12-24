@@ -57,6 +57,7 @@ async function launch() {
 
 const rowKeys = (p) => p.$$eval('[data-test=users-row]', (els) => els.map((e) => e.getAttribute('data-key')))
 const rowRole = (p, key) => p.$eval(`[data-test=users-row][data-key="${key}"] [data-test=users-row-role]`, (e) => e.textContent.trim()).catch(() => '')
+const roleText = (p, id) => p.$eval(`[data-test=users-pane-role-${id}]`, (e) => e.closest('label').textContent.trim()).catch(() => '')
 const text = (p, sel) => p.$eval(sel, (e) => e.textContent.trim()).catch(() => '')
 const row = (key) => `[data-test=users-row][data-key="${key}"]`
 // SPL-1232: an invite row's status column - its value, words, and whether it
@@ -168,6 +169,7 @@ try {
   ok('7 two roles land in the list, the primary first (SPL-5056)', /^Tester, Developer$/.test(both) && /Roles changed/.test(await text(p, '[data-test=users-pane-notice]')), { both, notice: await text(p, '[data-test=users-pane-notice]') })
   // CONTROLS: what is not grantable is not offered; a set is never empty
   ok('7a CONTROL a role the admin cannot grant is not offered', !(await p.$('[data-test=users-pane-role-biz_owner]')) && Boolean(await p.$('[data-test=users-pane-role-product_owner]')))
+  ok('7a2 architect and visitor are offered by name (025 14)', /Architect/.test(await roleText(p, 'architect')) && /Visitor/.test(await roleText(p, 'visitor')))
   await checkRole(p, 'developer')
   await checkRole(p, 'tester')
   const empty = await p.$eval('[data-test=users-pane-save-role]', (b) => b.disabled)
@@ -286,10 +288,10 @@ try {
   await p.click('[data-test=users-invite-open]')
   await p.waitForSelector('[data-test=users-invite-form]', { visible: true, timeout: 5000 })
   await p.type('[data-test=users-invite-email]', 'E2E-Invitee@example.com')
-  await p.select('[data-test=users-invite-role]', 'regular_user')
+  await p.select('[data-test=users-invite-role]', 'visitor')
   await p.click('[data-test=users-invite-send]')
   await p.waitForSelector(row('i:e2e-invitee@example.com'), { visible: true, timeout: 5000 }).catch(() => null)
-  ok('10 invite adds a pending row with its role', /regular/i.test(await rowRole(p, 'i:e2e-invitee@example.com')), await rowKeys(p))
+  ok('10 invite adds a pending row with its role', /visitor/i.test(await rowRole(p, 'i:e2e-invitee@example.com')), await rowKeys(p))
   const newStatus = await statusOf(p, 'i:e2e-invitee@example.com')
   ok('10a SPL-1232 the new, unmailed invite reads not sent', newStatus?.status === 'not_sent' && newStatus.text === 'not sent', newStatus)
   const notice = await text(p, '[data-test=users-pane-notice]')

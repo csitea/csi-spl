@@ -337,7 +337,11 @@ func (s *Server) handleViewRoster(w http.ResponseWriter, r *http.Request, t stor
 		}
 		out = append(out, v)
 	}
-	writeJSON(w, http.StatusOK, rosterBody{Boxes: out, Humans: viewHumans(rs, now)})
+	humans := viewHumans(rs, now)
+	if s.readOnlySeat(r.Context(), t.ID, hum) {
+		namesOnly(humans, hum)
+	}
+	writeJSON(w, http.StatusOK, rosterBody{Boxes: out, Humans: humans})
 }
 
 // readRoster is the roster's three reads: in ONE store call when the store
@@ -390,6 +394,17 @@ type viewHuman struct {
 	// note, until}; omitted when available or expired. Like last_seen it is
 	// presence, not a role, so it is not covered by the role guard.
 	Status *viewStatus `json:"status,omitempty"`
+}
+
+// namesOnly leaves every member but self its id, name, picture and presence
+// status (025 §14: a visitor's member list is names; presence is the live
+// socket's too).
+func namesOnly(humans []viewHuman, self string) {
+	for i := range humans {
+		if h := &humans[i]; h.HumanID != self {
+			h.Owner, h.Interests, h.LastSeen = false, nil, nil
+		}
+	}
 }
 
 // viewHumans lists the tenant's member HUM-* with the stored IdP picture

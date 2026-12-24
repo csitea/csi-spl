@@ -19,7 +19,7 @@
 # @param HUMAN_ID (required) - e.g. HUM-4 (a member: an invite turns into one
 # @param   when it is accepted)
 # @param MEMBER_ROLE (required) - the role id to add (biz_owner|product_owner|
-# @param   admin|developer|tester|pure_agent|biz_customer|regular_user; legacy
+# @param   admin|developer|tester|pure_agent|biz_customer|regular_user|architect|visitor; legacy
 # @param   owner|member map); an unknown id fails on the rbac_roles FK
 # @description This is the OPERATOR path: it is outside the hub's RBAC checks.
 # @param DRY_RUN (optional) - 1 (default) or 0

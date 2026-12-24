@@ -1475,6 +1475,8 @@
     "pure_agent": "סוכן טהור",
     "biz_customer": "לקוח עסקי",
     "regular_user": "משתמש רגיל",
+    "architect": "ארכיטקט",
+    "visitor": "אורח",
     "internal_accountant": "רואה חשבון פנימי",
     "external_accountant": "רואה חשבון חיצוני"
   },

@@ -153,6 +153,32 @@ async function listCase(browser, base) {
   await p.close()
 }
 
+/* review W2: what the section says of one issue is not said of the next one
+   opened. A subtask's row opens it in place of its parent, the dialog stays. */
+async function switchCase(browser, base) {
+  console.log('-- 1440x900: from one open issue to another')
+  const { p, errors } = await openPage(browser, base, DESKTOP, 'light')
+  await openNewIssue(p, 'The parent')
+  if (!(await counts(p, 0))) { ok('16 the section is there', false); await p.close(); return }
+  await p.click('[data-test=issues-subtask-open]')
+  await p.waitForSelector('[data-test=issues-subtask-input]', { visible: true, timeout: 5000 })
+  await p.type('[data-test=issues-subtask-input]', 'The child')
+  await p.click('[data-test=issues-subtask-add]')
+  const row = await p.waitForSelector('[data-test=issues-subtask]', { visible: true, timeout: 5000 })
+  await wait(p, () => !document.querySelector('[data-test=issues-subtask-form]')?.getClientRects().length)
+  /* the file dialog closed with nothing: the section says so */
+  await p.$eval('[data-test=issues-files-attach-input]', (el) => el.dispatchEvent(new Event('cancel')))
+  const NOTICE = '[data-test=issues-files] [data-testid=attach-nothing]'
+  const said = await wait(p, (sel) => Boolean(document.querySelector(sel)), NOTICE)
+  await row.click()
+  const moved = await wait(p, () => document.querySelector('[data-test=issues-detail-title]')?.value === 'The child')
+  await counts(p, 0)
+  const still = await p.evaluate((sel) => Boolean(document.querySelector(sel)), NOTICE)
+  ok('16 a notice of one issue is gone when its subtask is opened from it', said && moved && !still, { said, moved, still })
+  ok('17 no page errors', errors.length === 0, errors)
+  await p.close()
+}
+
 async function foldCase(browser, base, theme) {
   console.log(`-- 1440x900 ${theme}: collapse`)
   const { p, errors } = await openPage(browser, base, DESKTOP, theme)
@@ -214,6 +240,7 @@ const server = await startServer()
 const browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome', headless: true, args: CHROME_LAUNCH_ARGS })
 try {
   await listCase(browser, server.base)
+  await switchCase(browser, server.base)
   for (const theme of ['light', 'dark']) await foldCase(browser, server.base, theme)
   await phoneCase(browser, server.base)
 } finally {

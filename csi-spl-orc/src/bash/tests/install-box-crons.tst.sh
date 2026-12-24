@@ -579,6 +579,27 @@ done
 [ -z "$bad" ] && [ "$(calls)" = 5 ] && pass "13v. a malformed daily row (8:00, 24:00, an unknown zone, no slot, no zone) refuses the list (rc 2), nothing sent" \
   || fail "13v. bad daily:$bad (calls $(calls))"
 
+# 13w..13y. SPL-9397 round 1, W1: the day before is a calendar day, not NOW
+# minus 24 h (the spring night has 23 hours, the autumn day 25). $1 a list slot,
+# the rest one trigger each; a fresh state and call count per case.
+slotwake() {
+  local slot="$1" at; shift
+  rm -rf "$SB/state" "$SB/calls"
+  printf 'daily@Europe/Helsinki %s | c-856 | %s | WAKE midnight\n' "$slot" "$GIG_TASK" >"$SB/slot.list"
+  for at in "$@"; do LIST13="$SB/slot.list" wake "$(hel "$at")"; done
+}
+out="$(slotwake 23:30 '2027-03-29 00:15' '2027-03-29 00:25')"
+[ "$(calls)" = 1 ] && grep -q 'SENT daily 2027-03-28 23:30 Europe/Helsinki' <<<"$out" \
+  && pass "13w. spring forward (a 23-hour day): 00:15 the next day sends the 23:30 slot of 03-28, once" || fail "13w. spring (calls $(calls): $out)"
+out="$(slotwake 23:30 '2027-11-01 00:15' '2027-11-01 00:25')"; n="$(calls)"
+o="$(SEND_RC=13 slotwake 23:30 '2027-10-31 23:35')"
+[ "$n" = 1 ] && grep -q 'SENT daily 2027-10-31 23:30 Europe/Helsinki' <<<"$out" && [ "$(calls)" = 1 ] && [ "$(grep -c 'FAIL daily 2027-10-31 23:30' <<<"$o")" = 1 ] \
+  && pass "13x. autumn back (a 25-hour day): 00:15 the next day sends the 23:30 slot of 10-31, once; a failed send at 23:35 is tried once per trigger, not twice" \
+  || fail "13x. autumn (calls $n then $(calls): $out; $o)"
+out="$(slotwake 03:30 '2027-03-28 04:05')"
+[ "$(calls)" = 0 ] && grep -q 'SKIP daily 2027-03-28 03:30 Europe/Helsinki: no such local time' <<<"$out" && ! grep -q 'invalid date' <<<"$out" \
+  && pass "13y. a slot inside the missing spring hour (03:30 on 03-28): not sent, one SKIP line says why" || fail "13y. missing hour (calls $(calls): $out)"
+
 
 # 14. SPL-8833: the cost-check-poke row (role finance: the box that keeps the
 # owner's books, 12e) wakes seat c-077 every Monday 05:00Z to run the weekly

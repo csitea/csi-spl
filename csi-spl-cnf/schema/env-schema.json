@@ -153,7 +153,6 @@
           "default": {
             "night_end": 7,
             "night_start": 20,
-            "reflection_discussion": null,
             "timezone": "Europe/Berlin",
             "work_windows": {
               "bug": {
@@ -460,7 +459,6 @@
           "default": {
             "night_end": 7,
             "night_start": 20,
-            "reflection_discussion": null,
             "timezone": "Europe/Berlin",
             "work_windows": {
               "bug": {
@@ -633,7 +631,7 @@
       "type": "object"
     },
     "Rhythm": {
-      "description": "spec 166 row B1: day and night for do_spl_rhythm_phase (night is\nnight_start:00 up to night_end:00 in timezone), and the zombie sweep's\nlimits (section 3.2), and the live topic the nightly reflection lane's\nbrief names (row B8, SPL-5646): a uuid, or absent (the action then stops\nwith one FATAL line).",
+      "description": "spec 166 row B1: day and night for do_spl_rhythm_phase (night is\nnight_start:00 up to night_end:00 in timezone), and the zombie sweep's\nlimits (section 3.2).",
       "properties": {
         "night_end": {
           "default": 7,
@@ -648,18 +646,6 @@
           "minimum": 0,
           "title": "Night Start",
           "type": "integer"
-        },
-        "reflection_discussion": {
-          "anyOf": [
-            {
-              "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "Reflection Discussion"
         },
         "timezone": {
           "default": "Europe/Berlin",

@@ -33,17 +33,16 @@
 # @description into one file under the spool root (REFLECTION_DIR), and queues
 # @description ONE lane (class refactor, kind specs_and_docs) whose brief,
 # @description rendered from features/dispatch/brief-reflection.tpl.md, carries
-# @description that file, its Epic: and Spec: lines, its Discussion: line (cnf
-# @description env.rhythm.reflection_discussion, a live topic: the placer refuses
-# @description a lane with no discussion, an archived one raises the archived-seat
-# @description blocker, SPL-5646; not a uuid = FATAL, nothing gathered or
-# @description queued; it is the backlog topic, the placer's fallback only),
+# @description that file, its Epic: and Spec: lines, its Discussion: line (the
+# @description night's own reflection topic in #spool-hub-ops, found by its title
+# @description or opened as DESK_AGENT when the row is made, never a fixed id,
+# @description SPL-9395; none = one FATAL line, nothing gathered or queued),
 # @description its origin topics (the live topics of section 4 other than the
 # @description backlog, which the page names as links and each proposed row
 # @description names on its own Topic: and Discussion: lines: the commit-links
 # @description gate refuses an issue linking only the backlog, SPL-5829; the
 # @description lane's own issue never links them, it links only the night's
-# @description own reflection topic the lane opens, SPL-7694), and asks for the
+# @description own reflection topic, SPL-7694), and asks for the
 # @description day's Qto page plus at most 3 proposed rows. The ask goes through
 # @description do_spl_spawn_enqueue and its gates. A source that cannot be read
 # @description is one "(not read: <its last stderr line>)" line, never a stop. Nothing is written
@@ -63,7 +62,7 @@
 # @description holder, and once a night (a stamp holding the night's date, as
 # @description row B6 names it: spl_zombie_night). REFLECTION_FORCE=1 skips
 # @description those three. DRY_RUN=1 (default) writes the gathered file,
-# @description prints the brief and queues nothing; switching it off on a box is
+# @description prints the brief, opens no topic and queues nothing; switching it off on a box is
 # @description the orchestrator holder's call (REFLECTION_DRY_RUN=0 in the
 # @description dispatch lease.conf, read by reflection-cron.sh).
 # @param ENV (optional) - dev or prd; default the lease's LEASE_ENV, else prd
@@ -77,7 +76,6 @@
 # @param REFLECTION_ZOMBIE_LOG (optional) - default <SPL_VAR_APP_DIR>/zombie-topics/cron.log (spl_run_paths, as the cron that writes it)
 # @param REFLECTION_TPL (optional) - the brief template, default features/dispatch/brief-reflection.tpl.md
 # @param REFLECTION_BRIEF_GATHER_BYTES (optional) - the most of the gathered file the brief pastes whole, default 24000 B; over it the paste is bounded (spl_reflection_paste, SPL-6633)
-# @param REFLECTION_CNF (optional) - the cnf holding env.rhythm.reflection_discussion, default <checkout>/<org>-<app>-cnf/<org>-<app>/all.env.yaml
 # @param REFLECTION_STALE_LOCK_WAIT (optional) - seconds section 8 waits for its flock, default 300
 # @param REFLECTION_MIX_CMD (optional, tests) - prints the lane mix (gets LANE_MIX_KIND, LANE_MIX_SENSITIVE)
 # @param SPAWN_PLACE_BRIEF_DIR (optional) - where the brief goes, default <spool root>/dispatch/briefs
@@ -108,7 +106,7 @@ do_spl_reflection_gather() {
   export ENV="${ENV:-$(spl_owner_digest_lease_conf "$root" LEASE_ENV prd)}"
   export TENANT_ID="${TENANT_ID:-$(spl_owner_digest_lease_conf "$root" LEASE_TENANT "")}"
   export DESK_AGENT="${DESK_AGENT:-${holder%@*}}"
-  disc="$(spl_reflection_discussion)" || return 1
+  disc="$(spl_reflection_discussion "$night" "$dry")" || return 1
   until="$(date -u -d "${RHYTHM_NOW:-now}" +%s)" || { do_log "FATAL reflection: RHYTHM_NOW is not a date"; return 1; }
   since=$((until - 86400))
   dir="${REFLECTION_DIR:-$root/dispatch/reflection}"
@@ -137,28 +135,45 @@ spl_reflection_state() {
   echo "${REFLECTION_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/csi-spl/reflection.last}"
 }
 
-# spl_reflection_discussion: the brief's discussion, cnf
-# env.rhythm.reflection_discussion (SPL-5646: the template named an owner topic
-# that was archived on 2026-11-04, so every night's lane sat on an archived
-# discussion). A full uuid on stdout, else one FATAL line, rc 1.
+# spl_reflection_discussion <night> <dry>: the brief's discussion, the night's
+# own reflection topic in #spool-hub-ops (SPL-9395). A topic id fixed in the
+# cnf went dead twice: archived (SPL-5646), then its messages moved away; and
+# the workspace's backlog topic is archived too. So it is made with the row:
+# the newest topic titled "Reflection <night>" the hub lists as live (a retry
+# opens no second one), else a new one. Its full uuid on stdout, else one FATAL
+# line, rc 1. dry 1 reads and posts nothing: a placeholder.
 spl_reflection_discussion() {
-  local oa="${SPL_ORG_APP:-$(basename "${PROJ_PATH:-csi-spl-orc}")}" cnf v
-  oa="${oa%-orc}"; cnf="${REFLECTION_CNF:-${APP_PATH:-.}/$oa-cnf/$oa/all.env.yaml}"
-  v="$(yq -r '.env.rhythm.reflection_discussion // ""' "$cnf" 2>/dev/null)"
-  [[ "$v" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] ||
-    { do_log "FATAL reflection: cnf env.rhythm.reflection_discussion in $cnf must be a live topic's uuid, got: '${v:0:80}'" >&2; return 1; }
-  echo "$v"
+  local night="$1" out t rc
+  (($2 == 0)) || { echo "<the reflection topic of $night, opened with DRY_RUN=0>"; return 0; }
+  [[ -n "${LANE_FLEET:-}" ]] || spl_spawn_q_init >/dev/null 2>&1 || true
+  out="$(CHANNEL=spool-hub-ops TOPIC_LIMIT=100 TOPIC_ALL=0 TOPIC_BEFORE="" DRY_RUN=0 do_spl_topic_list 2>&1)" &&
+    out="$(grep '^{' <<<"$out" | tail -1)" && jq -e '.topics | type == "array"' >/dev/null 2>&1 <<<"$out" ||
+    { do_log "FATAL reflection: the topics of #spool-hub-ops were not read as ${DESK_AGENT:-?}, no discussion for the night of $night: $(grep -m1 FATAL <<<"$out" | cut -c1-200)" >&2; return 1; }
+  while read -r t; do
+    rc=0; spl_spawn_topic_archived "$t" >/dev/null 2>&1 || rc=$?
+    case "$rc" in
+      1) echo "$t"; return 0 ;;
+      0) ;;
+      *) do_log "FATAL reflection: the archive state of the night's topic $t was not read, no discussion for the night of $night" >&2; return 1 ;;
+    esac
+  done < <(jq -r --arg n "$night" '.topics[] | select((.subject // "") | test("^[#* ]*Reflection " + $n + "([^0-9]|$)")) | .task_id' <<<"$out")
+  out="$(DESK_CHANNEL=spool-hub-ops DESK_KIND=note DESK_BODY="**Reflection $night**: the review page of the night, linked here once written." \
+    DESK_BODY_FILE="" DESK_FILES="" DESK_TYPED_BY="" DRY_RUN=0 do_spl_desk_post 2>&1)"
+  t="$(grep '^{' <<<"$out" | tail -1 | jq -r '.send.task_id? // empty' 2>/dev/null)"
+  [[ "$t" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] ||
+    { do_log "FATAL reflection: no topic was opened in #spool-hub-ops as ${DESK_AGENT:-?}, no discussion for the night of $night: $(grep -m1 FATAL <<<"$out" | cut -c1-200)" >&2; return 1; }
+  echo "$t"
 }
 
-# spl_reflection_origin_topics <gather file> <backlog topic>: the topics of the
+# spl_reflection_origin_topics <gather file> <own topic>: the topics of the
 # night's owner messages (section 4), newest first, that a proposed row names
 # as the discussion it came from (SPL-5829; the reflection lane's own issue
 # never links them, owner msg 8eb8b0e9, SPL-7694): the commit-links gate passes
 # a commit only when its issue links a discussion other than the workspace's
-# backlog topic (owner HUM-10, t1 ef94396b msg 61bf7791), and cnf
-# reflection_discussion IS that topic, so a row lane filed on it alone failed
-# its push (SPL-5826). Left out: the backlog topic (cnf and the tenant's
-# default), a version-5 uuid (a relay task's hash, not a discussion) and a
+# backlog topic (owner HUM-10, t1 ef94396b msg 61bf7791), so a row lane filed
+# on it alone failed its push (SPL-5826). Left out: the night's own topic, the
+# backlog topic (the tenant's default), a version-5 uuid (a relay task's hash,
+# not a discussion) and a
 # topic that is archived or whose archive state could not be read (SPL-5646:
 # never an archived one). One "- <uuid>" line each, else one "(none: ...)";
 # then one "(not read: ...)" line when an archive read gave no answer or was

@@ -14,7 +14,7 @@ slug `reflection-{NIGHT}`. Window: {SINCE} .. {UNTIL}, the last 24 h. Report
 to the CURRENT dispatch lease holder (`cd csi-spl-orc && LEASE_CMD=show ./run
 -a do_spl_dispatch_lease`) on task `dispatch-reflection-{NIGHT}`, kind result.
 Never post in an owner topic or a channel, except your own reflection topic
-(step 0): its one opening note and the reply naming the page.
+(step 0): the one reply naming the page.
 
 <a id="ws-doc-ba8e3f78-6d5e-4e23-af77-5282b5dbd573"></a>
 ## Why
@@ -33,28 +33,22 @@ topics. They are for the page and the rows only: name them on the page as
 links, and on a proposed row's `Topic:` and `Discussion:` lines. Your own
 issue never links them (owner HUM-10, t1 8bdf63d0 msg 8eb8b0e9, SPL-7694:
 "the reflection links only its own page, never the topics it read").
-`Topic:` and `Discussion: {DISCUSSION}` above are only the placer's
-fallback: the workspace's backlog topic. The placer files your issue on the
-brief's first `topic <uuid>`, so the `Topic:` line keeps it off the topics of
-section 4 below (SPL-7826). The commit-links gate refuses a commit whose issue
-links nothing else (owner HUM-10, t1 ef94396b msg 61bf7791; SPL-5829).
+`Topic:` and `Discussion: {DISCUSSION}` above are the night's own reflection
+topic (step 0). The placer files your issue on the brief's first
+`topic <uuid>`, so the `Topic:` line keeps it off the topics of section 4
+below (SPL-7826). The commit-links gate refuses a commit whose issue links
+only the backlog topic (owner HUM-10, t1 ef94396b msg 61bf7791; SPL-5829).
 
 {ORIGIN_TOPICS}
 
 <a id="ws-doc-44037f87-1cf8-4db4-b807-55e25b144998"></a>
 ## Do
 
-0. Open the night's own reflection topic and link your issue to it, and to
-   nothing else: ONE note in `#spool-hub-ops`,
-   `ENV=prd TENANT_ID=t1 DESK_AGENT=<you> DESK_CHANNEL=spool-hub-ops
-   DESK_BODY='**Reflection {NIGHT}**: the review page of the night, linked
-   here once written.' DRY_RUN=0 ./run -a do_spl_desk_post` (its printed send
-   result's `task_id` is the topic), then
-   `spool issue link --ref <your key> --discussion <that topic>`. Never link
-   an origin topic: an issue linked there shows on that topic's issue list
-   and status card as unrelated work. No seat of your own: both commands go
-   first in the command list for the dispatch holder (step 2). Nothing of
-   yours lands, so the commit-links gate never reads your issue.
+0. The night's own reflection topic is open: `{DISCUSSION}`, a
+   `**Reflection {NIGHT}**` note in `#spool-hub-ops`, posted when this row was
+   made. Your issue is filed on it and links nothing else. Open no second
+   topic, and never link an origin topic: an issue linked there shows on that
+   topic's issue list and status card as unrelated work.
 1. Read the gathered file below (also on the queuing box at `{GATHER_FILE}`).
    For each owner message id in its section 4, read the message
    (`spool tail --task <topic>` on the hub) and mark the **corrections**: the
@@ -77,7 +71,7 @@ links nothing else (owner HUM-10, t1 ef94396b msg 61bf7791; SPL-5829).
    carries them, so the owner should not have to ask for their status), and
    at most 3 proposed rows. An origin topic is named on the page as a link
    (`/t/<uuid>`) only. Once written, reply in your reflection topic (step 0)
-   with the page's doc id (`do_spl_desk_reply DESK_TASK=<that topic> DESK_TO=HUM-10`: the topic
+   with the page's doc id (`do_spl_desk_reply DESK_TASK={DISCUSSION} DESK_TO=HUM-10`: the topic
    holds no human post, so name the human; with no seat, it joins the
    command list).
 3. Each proposed row is refactor or bug, one small task, with its own
@@ -91,9 +85,9 @@ links nothing else (owner HUM-10, t1 ef94396b msg 61bf7791; SPL-5829).
 
    The placer files the lane's issue on the brief's first `Topic: <uuid>`
    (`spl_lane_issue_topic`; it never reads `Discussion:`), and the lane map
-   reads the first `Discussion:` line. Never `{DISCUSSION}` alone: the issue
-   would link only the backlog topic and its push would fail commit-links. A
-   row with no such topic is not sent as a spawn request: name it on the page
+   reads the first `Discussion:` line. Never `{DISCUSSION}`: it is this
+   night's page topic, not where a row came from; nor the backlog topic, whose
+   push would fail commit-links. A row with no such topic is not sent as a spawn request: name it on the page
    as a question for the holder.
    Send each to the dispatch holder as a spawn request (kind task); it goes
    through the normal enqueue gates (`do_spl_spawn_enqueue`,

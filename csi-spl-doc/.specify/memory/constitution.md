@@ -296,8 +296,9 @@ Enforced by: `do_box_pkg_install` (its record,
 A new infra action ships with its test in the same commit; a one-off
 command you would type once becomes a named action plus its test, then runs
 through that action.
+Start a new action or a web UI component, with its test, from the templates in `csi-spl-doc/doc/templates/`; each one's header has the commands that fill it in.
 
-Enforced by: review only.
+Enforced by: review only; the templates pass the gates (`golden-templates.tst.sh`, `golden-templates.test.mjs`).
 
 <a id="ws-doc-548688a5-69de-49b0-ace4-27ffc4c44728"></a>
 ### 2.5 Public distribution hygiene
@@ -712,6 +713,6 @@ date, and a re-run of `/speckit-analyze` on every in-flight spec. Complexity
 that deviates from a principle must be justified inline (`# WHY:`) and
 acknowledged in the spec's Clarifications section.
 
-**Version**: 0.3.10 | **Ratified**: 2026-09-18 | **Last Amended**: 2026-12-23 (Coding Standards exported from developer-guide.md)
+**Version**: 0.3.11 | **Ratified**: 2026-09-18 | **Last Amended**: 2026-12-25 (Coding Standards exported from developer-guide.md)
 
-<!-- version: 0.3.10 · updated: 2026-12-23 · last-edit: 2026-12-23T20:44:36Z -->
+<!-- version: 0.3.11 · updated: 2026-12-25 · last-edit: 2026-12-25T18:28:14Z -->

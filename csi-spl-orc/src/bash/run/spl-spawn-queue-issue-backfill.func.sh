@@ -60,6 +60,7 @@ spl_spawn_q_backfill_row() {  # ROW BY DRY D
   brief="$(spl_spawn_place_brief "$slug")"
   if [[ -z "$brief" ]]; then
     [[ -n "$sha" ]] || { echo "CANNOT ${id:0:8} $place: its brief is not on this box and the hub has no copy; run this on $(jq -r '.writer_box // "the box that queued it"' <<<"$1")"; return 1; }
+    ! spl_spawn_brief_refused "$1" || { echo "CANNOT ${id:0:8}: its brief is kept off $ASKS_BOX: $REPLY; run this on another box"; return 1; }  # SPL-9386
     why="$(spl_spawn_brief_fetch_one "$sha" "$4/$slug.md")" || { echo "CANNOT ${id:0:8} $place: its brief is not here and did not come from the hub: $why"; return 1; }
     brief="$4/$slug.md"
   fi

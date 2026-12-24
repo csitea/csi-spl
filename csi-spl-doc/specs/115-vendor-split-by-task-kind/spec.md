@@ -705,6 +705,11 @@ and stay so as the safety net: the dispatch holder sends that GO after
 ls-remote shows the reviewed head, with the reason in the GO line (decision
 of the dispatch holder, 2026-12-17, msg e8202a49).
 
+**A box refuses the brief too, not only the lane** (SPL-9386): on a box with a
+`never_workspaces` list the placer fetches no queued row's brief of a listed
+or unknown workspace, so the row holds on that box only and another box's
+placer places it: [the brief blob, section 2.1](../157-dispatch-automation/queued-row-brief-blob.md).
+
 Tests: `spl-spawn-queue.tst.sh` 42c (RED on origin/master 7d19071cb: the
 seat holds), 42d (pinned seats and the box of a seat moved to agy), 42 (the heir of an agy author and of a secret review is grok); `test-y14-agy-exit-rule.sh`
 1c (the agy rule part).

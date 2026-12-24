@@ -22,6 +22,27 @@
 #      no issue gains the row's key (SPL-8780)
 #   6. a hub or desk binary without --issue/--brief: the enqueue WARNs and
 #      queues the row without them (never a lost row)
+# SPL-9386: a box whose never_workspaces lists a row's workspace fetches none
+# of its brief (box-a refuses ws-x; the hub's answer per discussion is a stub):
+#   7. RED CONTROL (on 64395faef8 the brief lands on box-a): two ticks read no
+#      byte of the blob, leave no file, launch nothing, log one line with no
+#      slug and no BRIEF-MISSING, ask the workspace once; the row behind it
+#      launches in the same tick; box-b's home placer places the refused row
+#   8. workspace unknown (the hub is silent, or the row has no topic id):
+#      refused too, asked again only after SPAWN_BRIEF_WS_RETRY_MIN, fetched
+#      once the hub names an allowed one
+#   9. a box with no list: fetched as before, the workspace read 0 times;
+#      limits that do not read: refused, also with 0 reads
+#  10. at most SPAWN_BRIEF_WS_MAX workspace reads a tick, none past
+#      SPAWN_BRIEF_WS_BUDGET seconds
+#  11. PRIO-01: a refused priority 1 row that waits on SPL-77 keeps that hold
+#      on the hub, its prerequisite launches, the unrelated row holds; a
+#      refused prerequisite is still exempt by its issue_key
+#  12. a refused row box-a itself queued holds, it is not handed off (a
+#      declined ask cannot be queued again)
+#  13. the other readers of the blob (spl_spawn_q_issue_reuse, _drop, the
+#      back-fill) read no byte of a refused row's brief (CONTROL: with no list
+#      each one reads it)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -154,7 +175,7 @@ printf '#!/usr/bin/env bash\necho "pick=box-a reason=below its low mark"\n' >"$T
 printf '#!/usr/bin/env bash\nprintf "issue-status\\t%%s\\twip\\n" "$1"\n' >"$T/bin/istatus"; chmod +x "$T/bin/istatus"
 # the hub's file read door: any box reads a blob an ask names (SPL-8520)
 # shellcheck disable=SC2016 # expanded by the stub, not here
-printf '#!/usr/bin/env bash\ncat "$HUB_DIR/blobs/$1"\n' >"$T/bin/fetch"; chmod +x "$T/bin/fetch"
+printf '#!/usr/bin/env bash\necho "$1" >>"$HUB_DIR/fetch.log"\ncat "$HUB_DIR/blobs/$1"\n' >"$T/bin/fetch"; chmod +x "$T/bin/fetch"
 for b in box-a box-b; do
   mkdir -p "$T/$b/spool/c-001/inbox" "$T/$b/spool/dispatch"
   printf 'LEASE_ORCH=c-001\nLEASE_FLEET=main\n' >"$T/$b/spool/dispatch/lease.conf"
@@ -182,6 +203,9 @@ on() {  # BOX ACTION [env...]
       source "'"$PROJ_ROOT"'/src/bash/run/$f.func.sh"
     done
     [[ -z "${SHARE_JSON:-}" ]] || spl_spawn_share() { printf "%s" "$SHARE_JSON"; }
+    # the workspaces of a discussion on the hub (SPL-9386): "<uuid> <workspace>" lines
+    [[ -z "${WS_MAP:-}" ]] || { declare -F spl_box_limits >/dev/null || source "$PROJ_PATH/lib/bash/funcs/spl-box-limits.func.sh"
+      spl_topic_workspaces() { echo "$1" >>"$WS_MAP.calls"; local w; w="$(sed -n "s/^$1 //p" "$WS_MAP")"; [[ -n "$w" ]] && echo "$w"; }; }
     '"$a"
 }
 hubrow() { jq -c --arg i "$1" '.[] | select(.ask_id == $i)' "$T/hub/main.json" 2>/dev/null; }
@@ -189,13 +213,13 @@ field() { jq -r ".$2 // \"\"" <<<"$(hubrow "$1")"; }
 brief() {  # BOX SLUG
   # an R7 seat brief (claim-seat-reviewer) asks for the review: first line, or the enqueue refuses it (SPL-8443)
   # shellcheck disable=SC2016 # the backticks are the brief's literal text
-  printf 'Issue: SPL-8520\nKind: simple_coding\nEpic: SPL-8\nSpec: csi-spl-doc/specs/135-work-process\nTopic: 7c0de153-0000-4000-8000-000000007310\nbrief\n%s\n' \
-    'ONE first line `review: <you>@<box> claude PASS|FAIL <40-hex sha> ran: <each command> | read: <real outputs> | log: <you>@<box>:<session log>`' >"$T/$1/briefs/$2.md"
+  printf 'Issue: SPL-8520\nKind: simple_coding\nEpic: SPL-8\nSpec: csi-spl-doc/specs/135-work-process\nTopic: 7c0de153-0000-4000-8000-000000007310\nbrief %s\n%s\n' \
+    "$2" 'ONE first line `review: <you>@<box> claude PASS|FAIL <40-hex sha> ran: <each command> | read: <real outputs> | log: <you>@<box>:<session log>`' >"$T/$1/briefs/$2.md"
 }
 # queue ID with SLUG from BOX, AGO seconds ago (the hub's enqueued_at)
 queue() {  # BOX ID SLUG AGO
   HUB_DIR="$T/hub" SPOOL_DESK_BOX="$1" HUB_SKEW="-$4" "$T/bin/hub" ask put --fleet main --id "$2" --kind task --role orch \
-    --from "c-002@$1" --topic dispatch-7c0de153 --summary "SPAWN REQUEST $3" >/dev/null
+    --from "c-002@$1" --topic dispatch-7c0de153 ${DISC:+--discussion "$DISC"} --summary "SPAWN REQUEST $3" >/dev/null
   on "$1" do_spl_spawn_enqueue ASK_ID="$2" SPAWN_CLASS=bug SPAWN_PLACE="claude:$3" HUB_SKEW="-$4" "${@:5}" >"$T/enq.out" 2>&1
 }
 tick() {  # BOX [env...]
@@ -263,6 +287,112 @@ queue box-b "$B4" old-row 3600 HUB_OLD=1
   grep -q "WARN ask ${B4:0:8}: the hub did not take its issue key and brief blob: queued without them" "$T/enq.out" &&
   pass "6. a hub without --issue/--brief: one WARN, the row is queued without them" ||
   fail "6. old hub: $(hubrow "$B4") $(cat "$T/enq.out")"
+
+# SPL-9386 --------------------------------------------------------------------
+echo '[]' >"$T/hub/main.json"
+export WS_MAP="$T/ws.map" SPL_PRIVATE_CNF="$T/no-overlay.yaml"
+DX=0a000000-0000-4000-8000-00000000000a DA=0b000000-0000-4000-8000-00000000000b DQ=0c000000-0000-4000-8000-00000000000c
+printf '%s\n' "$DX ws-x" "$DA ws-a" >"$WS_MAP"
+lim() { printf 'env:\n  box:\n    pick:\n      per_box: %s\n' "$1" >"$T/$2"; }
+lim '{box-a: {never_workspaces: [ws-x]}}' list.yaml; lim '{box-b: {never_workspaces: [ws-x]}}' other.yaml
+lim '{box-a: {never_workspaces: 7}}' bad.yaml
+export BOX_PICK_CNF="$T/list.yaml"
+n() { if [[ -e "$1" ]]; then wc -l <"$1" | tr -d ' '; else echo 0; fi; }
+reset() { rm -f "$WS_MAP.calls" "$T/hub/fetch.log" "$T/launch.log" "$T/box-a/spool/asks/.place."*; echo '[]' >"$T/hub/main.json"; rm -f "$T"/box-?/briefs/*; }
+row() { brief "$1" "$3"; DISC="$4" queue "$1" "$2" "$3" 3600; }  # BOX ID SLUG DISCUSSION
+setf() { jq -c --arg i "$1" --argjson v "$2" 'map(if .ask_id == $i then . + $v else . end)' "$T/hub/main.json" >"$T/m" && mv "$T/m" "$T/hub/main.json"; }
+id() { printf '9386%04d-0000-4000-8000-000000000000' "$1"; }
+
+# 7.
+reset; row box-b "$(id 1)" secret-row "$DX"; row box-b "$(id 2)" open-row "$DA"
+o1="$(tick box-a 2>&1)"; o2="$(tick box-a 2>&1)"
+sha="$(field "$(id 1)" brief_sha)"
+[[ -z "$(find "$T/box-a/briefs" -name '*secret-row*')" ]] && ! grep -q "$sha" "$T/hub/fetch.log" &&
+  pass "7. a row of a refused workspace: no file, no temp file, no byte read from the hub" ||
+  fail "7. $(ls "$T/box-a/briefs") fetch.log: $(cat "$T/hub/fetch.log")"
+[[ "$(grep -c "INFO ask 93860001: its brief is not fetched to box-a: its workspace never runs on box-a" <<<"$o1"$'\n'"$o2")" == 1 ]] &&
+  pass "7. one log line with the ask id and the reason, once over two ticks" || fail "7. log: $o1 -- $o2"
+! grep -q "secret-row" <<<"$o1$o2" && ! grep -q "secret-row" "$T/box-a/spool/asks/.place.wait" &&
+  pass "7. no line of the ticks names the slug, no WARN of a missing brief" || fail "7. slug: $(grep secret-row <<<"$o1$o2")"
+q="$(on box-a do_spl_spawn_queue SPAWN_QUEUE_SHARE=0 SPAWN_QUEUE_ARCHIVED=0 SPAWN_QUEUE_PAUSED=0 2>&1)"
+[[ "$q" != *BRIEF-MISSING* ]] && grep -q "^WAIT 93860001 its brief is kept off box-a: " <<<"$q" &&
+  pass "7. the queue view: a WAIT line with the reason, no BRIEF-MISSING" || fail "7. view: $q"
+[[ "$(launches secret-row)" == 0 && "$(launches open-row)" == 1 ]] && pass "7. the row behind it launches: the queue does not stall" ||
+  fail "7. launches: $(cat "$T/launch.log")"
+[[ "$(grep -c "$DX" "$WS_MAP.calls")" == 1 ]] && pass "7. its workspace is read once, not once a tick" || fail "7. calls: $(cat "$WS_MAP.calls")"
+tick box-b LAUNCH_ID=c-905 >/dev/null 2>&1
+grep -q "^box-b .*secret-row" "$T/launch.log" && pass "7. box-b's placer places it" || fail "7. box-b: $(cat "$T/launch.log")"
+
+# 8.
+reset; row box-b "$(id 3)" quiet-row "$DQ"; row box-b "$(id 4)" topicless-row ""
+o1="$(tick box-a 2>&1)"; o2="$(tick box-a 2>&1)"
+[[ -z "$(ls "$T/box-a/briefs")" && "$(n "$T/hub/fetch.log")" == 0 && "$(grep -c "a lane whose workspace is unknown never runs on box-a" <<<"$o1$o2")" == 2 ]] &&
+  pass "8. workspace unknown, or no topic id: refused, one line per row" || fail "8. $(ls "$T/box-a/briefs") $o1 -- $o2"
+echo "$DQ ws-a" >>"$WS_MAP"
+[[ "$(n "$WS_MAP.calls")" == 1 ]] && pass "8. an unknown one is not asked again within the retry time" || fail "8. calls $(cat "$WS_MAP.calls")"
+tick box-a SPAWN_BRIEF_WS_RETRY_MIN=0 >/dev/null 2>&1
+[[ -s "$T/box-a/briefs/quiet-row.md" && ! -e "$T/box-a/briefs/topicless-row.md" ]] &&
+  pass "8. the hub names an allowed workspace later: fetched then" || fail "8. retry: $(ls "$T/box-a/briefs")"
+
+# 9.
+reset; row box-b "$(id 5)" plain-row "$DX"
+tick box-a BOX_PICK_CNF="$T/other.yaml" >/dev/null 2>&1
+[[ -s "$T/box-a/briefs/plain-row.md" && "$(n "$WS_MAP.calls")" == 0 && ! -e "$T/box-a/spool/asks/.place.brief-skip" ]] &&
+  pass "9. box-a has no list (box-b has): fetched as before, 0 workspace reads" || fail "9. $(ls "$T/box-a/briefs") calls=$(n "$WS_MAP.calls")"
+reset; row box-b "$(id 6)" bad-row "$DA"
+o1="$(tick box-a BOX_PICK_CNF="$T/bad.yaml" 2>&1)"
+[[ -z "$(ls "$T/box-a/briefs")" && "$(n "$WS_MAP.calls")" == 0 ]] && grep -q "the limits of box-a do not read" <<<"$o1" &&
+  pass "9. limits that do not read are no permission: refused, 0 workspace reads" || fail "9. bad: $(ls "$T/box-a/briefs") $o1"
+
+# 10.
+reset
+for i in 11 12 13; do printf '0d%06d-0000-4000-8000-000000000000 ws-x\n' "$i" >>"$WS_MAP"; row box-b "$(id "$i")" "cap-$i" "$(printf '0d%06d-0000-4000-8000-000000000000' "$i")"; done
+tick box-a SPAWN_BRIEF_WS_MAX=2 >/dev/null 2>&1; c1="$(n "$WS_MAP.calls")"
+tick box-a SPAWN_BRIEF_WS_MAX=2 >/dev/null 2>&1; c2="$(n "$WS_MAP.calls")"
+[[ "$c1 $c2" == "2 3" && -z "$(ls "$T/box-a/briefs")" ]] && pass "10. 3 rows, 2 reads a tick: 2 then 1, none fetched meanwhile" || fail "10. calls $c1 then $c2"
+reset; row box-b "$(id 14)" cap-0 "$DX"
+tick box-a SPAWN_BRIEF_WS_BUDGET=0 >/dev/null 2>&1
+[[ "$(n "$WS_MAP.calls")" == 0 && -z "$(ls "$T/box-a/briefs")" ]] && pass "10. the time budget spent: no read begun, the row stays refused" || fail "10. budget: $(n "$WS_MAP.calls")"
+
+# 11.
+reset; row box-b "$(id 21)" p1-row "$DX"; row box-a "$(id 22)" pre-row "$DA"; row box-a "$(id 23)" low-row "$DA"
+sed -i 's/SPL-8520/SPL-77/' "$T/box-a/briefs/pre-row.md"
+setf "$(id 21)" '{"priority": 1, "hold_reason": "held: waiting on SPL-77 (SPL-77): not landed"}'; setf "$(id 22)" '{"issue_key": "SPL-77"}'
+row box-b "$(id 24)" p1-anchor "$DX"; setf "$(id 24)" '{"priority": 1}'  # one that can start, so the gate holds low-row
+o1="$(tick box-a 2>&1)"
+[[ "$(launches pre-row)" == 1 && "$(launches low-row)" == 0 && "$(launches p1-row)" == 0 ]] &&
+  pass "11. PRIO-01: the refused row's prerequisite launches, the unrelated row holds" || fail "11. $(cat "$T/launch.log") $o1"
+[[ "$(field "$(id 21)" hold_reason)" == "on box-b: held: waiting on SPL-77 (SPL-77): not landed"*"its brief is kept off box-a: "* ]] &&
+  pass "11. the refused row's After: hold stays on the hub" || fail "11. hold: $(field "$(id 21)" hold_reason)"
+reset; row box-a "$(id 25)" p1-here "$DA"; echo "After: SPL-78" >>"$T/box-a/briefs/p1-here.md"; setf "$(id 25)" '{"priority": 1}'
+row box-b "$(id 26)" pre-far "$DX"; setf "$(id 26)" '{"issue_key": "SPL-78"}'
+# shellcheck disable=SC2016 # expanded in the child shell
+o1="$(on box-a 'spl_asks_init >/dev/null; r="$(spl_spawn_q_rows)"; spl_spawn_brief_fetch "$r" 2>/dev/null; spl_spawn_q_p1_r "$r"; echo "ex=$SPL_SPAWN_P1_EXEMPT"' 2>&1)"
+[[ "$o1" == *"ex=$(id 26)"* && ! -e "$T/box-a/briefs/pre-far.md" ]] && pass "11. a refused prerequisite is exempt by its issue_key" || fail "11. exempt: $o1"
+
+# 12.
+reset; row box-a "$(id 31)" own-row "$DX"; rm -f "$T/box-a/briefs/own-row.md"
+: >"$T/send.log"; o1="$(tick box-a 2>&1)"
+[[ "$(field "$(id 31)" state)" == queued && ! -s "$T/box-a/spool/asks/.place.handed" && -z "$(ls "$T/box-a/briefs")" ]] && ! grep -q own-row "$T/send.log" &&
+  pass "12. a refused row box-a queued itself stays queued, handed to nobody" || fail "12. $(hubrow "$(id 31)") $(cat "$T/send.log") $o1"
+
+# 13.
+reset; row box-b "$(id 41)" drop-row "$DX"; r="$(hubrow "$(id 41)")"
+echo "no key" >"$T/keyless.md"
+readers() {  # CNF -> the blob reads of each caller
+  local a out=""
+  # shellcheck disable=SC2016 # expanded in the child shell
+  for a in 'spl_spawn_q_issue_reuse "$ROW" "$KEYLESS"' 'spl_spawn_q_issue_drop "$ROW" c-001@box-a test' 'spl_spawn_q_backfill_row "$ROW" c-001@box-a 1 "$BF"'; do
+    rm -f "$T/hub/fetch.log"; echo "no key" >"$T/keyless.md"; mkdir -p "$T/bf"
+    on box-a 'spl_asks_init >/dev/null; source "$PROJ_PATH/src/bash/run/spl-spawn-queue-issue.func.sh"; source "$PROJ_PATH/src/bash/run/spl-spawn-queue-issue-backfill.func.sh"; spl_spawn_q_issue_load; '"$a" \
+      ROW="$r" KEYLESS="$T/keyless.md" BF="$T/bf" BOX_PICK_CNF="$T/$1" >"$T/readers.out" 2>&1
+    out+="$(n "$T/hub/fetch.log") "
+  done
+  echo "${out% }"
+}
+c1="$(readers other.yaml)"; c2="$(readers list.yaml)"
+[[ "$c1" == "1 1 1" ]] && pass "13. CONTROL: with no list each other reader reads the blob" || fail "13. control: $c1 $(cat "$T/readers.out")"
+[[ "$c2" == "0 0 0" ]] && pass "13. refused: none of them reads it" || fail "13. refused: $c2 $(cat "$T/readers.out")"
 
 echo "spl-spawn-brief-fetch: $fails failure(s)"
 (( fails == 0 ))

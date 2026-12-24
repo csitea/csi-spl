@@ -35,6 +35,35 @@ A brief that is already in the briefs dir is never overwritten. The fetch
 runs before SPL-8503's missing-brief WARN, so that WARN names only the rows
 whose brief still did not come.
 
+### 2.1 A box kept out of a workspace fetches none of its briefs (SPL-9386)
+
+A box whose limits list `never_workspaces` (spec 164 section 5.5) takes no
+lane of those workspaces, but the fetch copied their briefs to it, and a copy
+deleted there came back while the row was queued.
+
+- **When**: before any byte of the blob is read (`spl_spawn_brief_skip`). The
+  workspace is that of the row's discussion, else its topic, on the hub
+  (`spl_topic_workspaces`), never read from the brief. Unknown counts as
+  refused, and so do box limits that do not read.
+- **Cost**: a box with no list makes no hub call. On a box with one the
+  workspace is read once per row and kept in `<asks dir>/.place.brief-skip`;
+  an unknown one is read again after `SPAWN_BRIEF_WS_RETRY_MIN` (10). A tick
+  makes at most `SPAWN_BRIEF_WS_MAX` (5) reads and begins none after
+  `SPAWN_BRIEF_WS_BUDGET` (20) seconds; the rows not read yet wait.
+- **What is seen**: one INFO line per row with its ask id and the reason, no
+  slug; the queue view's WAIT line `its brief is kept off <box>: ...` (hold
+  class `workspace box rule`), and no BRIEF-MISSING.
+- **The row**: it holds on this box only (`spl_spawn_place_away_hold`) and
+  blocks no row behind it. The box that queued it places it (its home
+  placer), or the next orch holder that may have the brief. A row this box
+  queued itself, its brief gone, waits for such a holder and is not handed
+  off to be declined. PRIO-01 still reads its After: hold and its issue key.
+- **The other readers of the blob** (`spl_spawn_q_issue_reuse`,
+  `spl_spawn_q_issue_drop`, the issue back-fill) ask the same question first
+  (`spl_spawn_brief_refused`). A row declined on a box that refuses its brief
+  keeps its enqueue-filed issue open, with one WARN line.
+- It deletes nothing: a brief already on the box stays.
+
 ## 3. Tests
 
 - `csi-spl-api/src/go/spool-hub-api/internal/hub/fleet_ask_brief_test.go`:
@@ -46,3 +75,4 @@ whose brief still did not come.
   box-b is placed by the holder on box-a once its brief came from the hub
   (RED CONTROL: `SPAWN_BRIEF_FETCH=0` holds it); a mismatched blob is refused;
   a local brief is kept; an old hub queues the row without the two fields.
+  Cases 7 to 13 are section 2.1, with a count of the workspace reads.

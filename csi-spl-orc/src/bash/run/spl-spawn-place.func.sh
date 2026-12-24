@@ -3129,19 +3129,31 @@ spl_spawn_place_agy_hold() {  # MARKED ROWS
 # "held: waiting on ...") is kept at the head of the reason, "on <box>:
 # held: ...; ", so the holder's holds map does not wipe it and the PRIO-01
 # gate still reads the prerequisite (spl_spawn_q_p1_pre, SPL-8310 R7 c-239
-# W1). Prints ROWS minus the held ones.
+# W1). A row whose brief this box refuses (its never_workspaces, SPL-9386)
+# HOLDS the same way, whatever box queued it, with a reason that names no
+# slug; its one log line is the fetch's (spl_spawn_brief_skip).
+# Prints ROWS minus the held ones.
 spl_spawn_place_away_hold() {  # MARKED ROWS
   local id slug wb prio hr why held=() rx='(held: waiting on [^;]*)'
+  local -A skip=()
+  declare -F spl_spawn_brief_skipped >/dev/null || source "${BASH_SOURCE[0]%/*}/spl-spawn-brief-fetch.func.sh"
+  while IFS=$'\t' read -r id why; do skip[$id]="$why"; done < <(spl_spawn_brief_skipped)
   while IFS=$'\x1f' read -r id slug wb prio hr; do
+    if [[ -n "${skip[$id]-}" ]]; then
+      why="its brief is kept off $ASKS_BOX: ${skip[$id]}; it is placed by another box's placer"
+      [[ ! "$hr" =~ $rx ]] || why="on ${wb:-another box}: ${BASH_REMATCH[1]}$(spl_spawn_place_p1_note "$prio"); $why"
+      spl_spawn_place_wait "$id" "$why"
+      held+=("$id"); continue
+    fi
+    [[ -n "$wb" && "$wb" != "$ASKS_BOX" ]] || continue
     why="its brief $slug.md is not under ${SPAWN_PLACE_BRIEF_DIR:-$SPOOL_ROOT/dispatch/briefs} on $ASKS_BOX: it was queued on $wb, so the file is there; it is placed from $wb, or here once the file is copied here"
     [[ ! "$hr" =~ $rx ]] || why="on $wb: ${BASH_REMATCH[1]}$(spl_spawn_place_p1_note "$prio"); $why"
     spl_spawn_place_wait "$id" "$why"
     do_log "INFO hold: ask ${id:0:8}: $why; it stays queued" >&2
     held+=("$id")
-  done < <(jq -r --arg box "$ASKS_BOX" '.[] | select(.state == "queued" and (._l | not) and (.placement // "") != ""
-      and (.writer_box // "") != "" and .writer_box != $box)
-    | [.ask_id, (.placement | sub("^[^:]*:"; "")), .writer_box, (.priority // 3 | tostring), (.hold_reason // "" | gsub("[\u001f\n]"; " "))] | join("\u001f")' <<<"$1")
-  spl_spawn_place_wait_keep held "$(printf '%s\n' "${held[@]}")" "is not under .* on [^:]*: it was queued on "
+  done < <(jq -r '.[] | select(.state == "queued" and (._l | not) and (.placement // "") != "")
+    | [.ask_id, (.placement | sub("^[^:]*:"; "")), (.writer_box // ""), (.priority // 3 | tostring), (.hold_reason // "" | gsub("[\u001f\n]"; " "))] | join("\u001f")' <<<"$1")
+  spl_spawn_place_wait_keep held "$(printf '%s\n' "${held[@]}")" "(is not under .* on [^:]*: it was queued on |its brief is kept off [^:]*: )"
   jq -c --argjson h "$(spl_spawn_place_json_ids "${held[@]}")" '[.[] | select(.ask_id as $i | $h | index($i) | not)]' <<<"$1"
 }
 

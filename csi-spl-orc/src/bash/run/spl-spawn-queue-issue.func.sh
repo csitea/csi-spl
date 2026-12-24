@@ -100,7 +100,7 @@ spl_spawn_q_issue_reuse() {  # ROW BRIEF
   [[ -n "$2" ]] && ! li_key_from_brief "$2" >/dev/null || return 0
   key="$(spl_spawn_q_issue_row_key "$1")"; [[ -n "$key" ]] || return 0
   sha="$(jq -r '.brief_sha // ""' <<<"$1" 2>/dev/null)"
-  if [[ "$sha" =~ ^[0-9a-f]{64}$ ]] && tmp="$(mktemp -d)"; then
+  if [[ "$sha" =~ ^[0-9a-f]{64}$ ]] && ! spl_spawn_brief_refused "$1" && tmp="$(mktemp -d)"; then  # SPL-9386
     ! spl_spawn_brief_fetch_one "$sha" "$tmp/b" >/dev/null || mark="$(grep -m1 '^Issue-Filed: at the enqueue' "$tmp/b")"
     rm -rf "$tmp"
   fi
@@ -173,7 +173,12 @@ spl_spawn_q_issue_drop() {  # ROW BY REASON
   brief="$(spl_spawn_place_brief "${place#*:}")"
   if [[ -z "$brief" ]]; then
     sha="$(jq -r '.brief_sha // ""' <<<"$1")"
-    [[ "$sha" =~ ^[0-9a-f]{64}$ ]] && tmp="$(mktemp -d)" || return 0
+    [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || return 0
+    if spl_spawn_brief_refused "$1"; then  # SPL-9386
+      do_log "WARN ask $(jq -r '.ask_id[0:8]' <<<"$1"): the issue filed for it at the enqueue, if any, is not ended here: its brief is kept off $ASKS_BOX: $REPLY" >&2
+      return 0
+    fi
+    tmp="$(mktemp -d)" || return 0
     chmod 755 "$tmp"; brief="$tmp/${place#*:}.md"
     spl_spawn_brief_fetch_one "$sha" "$brief" >/dev/null && chmod 644 "$brief" || brief=""
   fi

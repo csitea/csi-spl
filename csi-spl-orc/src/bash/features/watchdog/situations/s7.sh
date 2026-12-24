@@ -13,6 +13,16 @@ if [[ "$0" == */* ]]; then WD_SDIR="${0%/*}"; else WD_SDIR=.; fi
 # shellcheck source=lib.inc.sh
 . "${WD_SDIR:-/}/lib.inc.sh"
 [[ -n "$WD_PID" ]] && wd_has pane || exit 0
+# Under run-situations.sh the watchdog passes the words any S7 screen has
+# (spl_wd_one_probe: the lease's modal titles and blocking screens): none of
+# them, nor the offer's own title, anywhere on the screen = no dialog, and
+# the lease lib (3,300 lines) is not loaded (SPL-9424).
+if [[ -n "${WD_S7_WORDS:-}" ]] && declare -F wd_primed >/dev/null; then
+  shopt -s nocasematch
+  [[ "$(wd_f pane)" =~ make\ auto\ mode\ your\ default|$WD_S7_WORDS ]]; words=$?
+  shopt -u nocasematch
+  (( words == 1 )) && exit 0
+fi
 lib="${WD_LEASE_LIB:-${WD_SDIR:-/}/../../../run/spl-dispatch-lease.func.sh}"
 # shellcheck source=../../../run/spl-dispatch-lease.func.sh
 . "$lib" >/dev/null 2>&1 || exit 0

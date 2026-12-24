@@ -91,6 +91,7 @@ Probes on desk (load5 10-14, children's `getrusage`, n = 20 unless said). "est."
 **Part 1, the choice for an oversized payload:** refuse it with rc 3, or give it a code of its own (rc 4) that goes to Python. **Recommended: rc 4**, because the 1 MiB cap is new (today neither the binary nor Python has one), so rc 3 would refuse calls that pass today, while Python still reads the whole payload and refuses what it cannot read.
 
 - What the hook does today, `force-push-guard-hook.sh`: `rust_run` returns 0 on `3:*` (`:143`) and `:177` refuses, "cannot read the $harness hook payload (fail closed)"; any rc but 0/2/3 returns 1 (`:144`) and takes the Python path (`:181-211`). So rc 4 needs no new branch in the hook.
+- In shadow mode an rc 4 is logged as `rust=error` with `match=0`, because `rust_run` returns 1 (read in the hook, `:144` and `:193`, not run). So part 1 leaves the oversized payloads out of the mismatch count of criterion 1 (section 6), or gives them a verdict of their own.
 - Check (`74855eedc415`, desk, `SPL_CMD_GUARD_IMPL=rust` with a stub binary that only exits 3 or 4, n = 1 per cell; the hook's exit code, 0 = allow, 2 = refuse):
 
 | payload | stub exits 3 | stub exits 4 |
@@ -141,7 +142,7 @@ fn main() -> ExitCode {
     let argv: Vec<&str> = args.iter().map(String::as_str).collect();
     match argv.as_slice() {
         ["hook", harness] => hook(harness),        // NEW arg: claude|grok|qwen|agy, picks the deny shape
-        ["batch"] => batch(),                      // parity corpus: line in, verdict out (streams, as today)
+        ["batch"] => batch(),                      // parity corpus: commands separated by NUL in, one verdict line each out
         ["--version"] => { println!("spl-cmd-guard {}", env!("CARGO_PKG_VERSION")); ExitCode::SUCCESS }
         ["--self-test"] => self_test(),
         _ => ExitCode::from(64),
@@ -176,7 +177,7 @@ fn hook(harness: &str) -> ExitCode {
 ```
 
 - **Borrow over allocate:** the payload is read once and `payload::extract` works on a `&str` into it. Today `lexer::tokens` returns `Vec<String>` (`lexer.rs:50`), one allocation per token; phase 1 makes it `Vec<Cow<'_, str>>`: borrowed when a token has no quote or escape (most), owned only when unquoting changed it. Only a refusal reason is a `String`.
-- **Stream over buffer:** `batch` reads line by line (as today); `hook` caps the payload at 1 MiB (over it: rc 4, Python judges).
+- **Stream over buffer:** today `batch` reads all of stdin before it judges (`main.rs:64-81`: `read_to_end`, then a split on NUL); part 1 changes that to `BufRead::read_until(0)`, with the same input and output. `hook` caps the payload at 1 MiB (over it: rc 4, Python judges).
 - **Children:** the binary starts none, so there is nothing to reap. The timeout and reap are the hook's: `timeout -k 1 "${SPL_CMD_GUARD_TIMEOUT:-2}"` (today `-k` is missing at `force-push-guard-hook.sh:139`; phase 1 adds it, so a hung binary is killed, not orphaned).
 
 ## 6. The pilots as they run today
@@ -215,7 +216,7 @@ So shadow mode has proven parity; turning `rust` on is held by rows 2 (processes
 | Process creation, not Bash syntax, is the tax (`90-112k` starts/min on sat) | box forks per minute (`/proc/stat`): sat 81,451, desk 137,428-159,938; the top causes are still forks (`ps`, `git`, `basename`, `jq`, `bash` per item) | yes |
 | `./run` eager load, `1,002 ms` CPU per start: fix in Bash first (rank 3) | landed: 163 ms per start (n = 5) | yes, done |
 | Per-file `awk` loops: Bash fix first (rank 5) | not among the top callers in these windows (gates are outside the control-flow ranking) | not re-measured |
-| Hub-speaking parts (`spool-send`, `lane-map`, `asks`, `desk-reply`, `gc`) belong in Go `spool` | still true: `spool-send.sh` 56-116 CPU-s, `lane-map` 45-92, `asks_tick` 28-64, `gc` 22-33 per window; each is hub I/O or Go-shaped | yes |
+| Hub-speaking parts (`spool-send`, `lane-map`, `asks`, `desk-reply`, `gc`) belong in Go `spool` | still true: `spool-send.sh` 56-116 CPU-s, `lane-map` 45-92, `asks_tick` 28-64, `gc` 22-33 per window (`gc` has no row in section 2.1); each is hub I/O or Go-shaped | yes |
 | Rust for stateless per-call guards and hooks (ranks 1, 9) | measured in shadow, 14.6x per call; still the only place Rust beats both Bash and Go | yes |
 | Watchdog (rank 11): "measure one tick first" | measured (SPL-8806) and slice 1 in Go is live (`spool watchdog probe` -> `wd-gather 1` on desk); it is 0.47-0.72 cores here, third by median CPU in section 2.1 | yes; the Go path is taken |
 | Lease (rank 23): "do not port" | 132-208 CPU-s per window, row 5 of section 3, bash role ticks around hub calls | **partly no**: the owner now asks Go (msg `2dba7cf6`); a port of the tick, not of the 141 failover functions, is the bounded part |
@@ -227,7 +228,7 @@ So shadow mode has proven parity; turning `rust` on is held by rows 2 (processes
 
 | Loop | CPU-s / 10 min (median) | What a port saves | Go (`spool`) | Rust |
 |---|---:|---|---|---|
-| watchdog | 285 | the situation judge (93-127, section 4) and, later, the rest of the per-agent bash | one exec per tick: 30 ms CPU, ~15 MB, 60 execs = ~1.8 CPU-s / 10 min; reuses `internal/wdgather` and its parity test | ~0.1 CPU-s / 10 min, ~2 MB per exec; a second reader of the same ctx files |
+| watchdog | 285 | the situation judge (93-127, section 4; no row of its own in section 2.1, it is part of the 285) and, later, the rest of the per-agent bash | one exec per tick: 30 ms CPU, ~15 MB, 60 execs = ~1.8 CPU-s / 10 min; reuses `internal/wdgather` and its parity test | ~0.1 CPU-s / 10 min, ~2 MB per exec; a second reader of the same ctx files |
 | placer (`do_spl_spawn_place`) | 293 | git walks and forks, by a Bash fix (section 3 row 2) | its hub reads already go through `spool` | no gain: git is the work |
 | lease (`LEASE_CMD=fleet`) | 149 | the bash role tick around hub calls | hub signing and lease generations are Go code | poor fit: would need a second hub client |
 

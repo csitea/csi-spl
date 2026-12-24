@@ -135,6 +135,9 @@ type wuiIn struct {
 	IsParent *int `json:"is_parent,omitempty"`
 	// Spec 067 3.3: the channel topic a DM is about (dm_ref.go). Untrusted.
 	RefTaskID string `json:"ref_task_id,omitempty"`
+	// Spec 150 3.3.3: the discussion (uuid) or issue (key) a new topic is
+	// started from (topic_origin_priority.go). Untrusted.
+	Origin string `json:"origin,omitempty"`
 	// Subscription targets beyond task_id / channel (wui-live-ws.md v0.5).
 	Peer string `json:"peer,omitempty"`
 	All  bool   `json:"all,omitempty"`
@@ -623,6 +626,8 @@ func (s *Server) wuiSend(ctx context.Context, c *wuiConn, f wuiIn) {
 	}
 	s.topicLoopBeforeAgent(ctx, c.tenant, rt, m)            // spec 182 4.2 step 3: after the last refusal, before the store
 	ref := withBrowserSend(s.wuiDMRef(ctx, c, f.RefTaskID)) // spec 067 3.3, dm_ref.go; spec 150 B18: browser mark
+	// spec 150 3.3.3: the discussion or issue a new topic starts from
+	ref = withTopicOrigin(ref, topicOrigin{claim: f.Origin, browser: true, from: c.from, member: c.member})
 	s.shareMembersMemo(ctx, ref)
 	ctx = withMcID(withNoteToSelf(ref, rt.noteToSelf), f.McID) // spec 186 7.1.3: the copy stores mc_id
 	r, err := s.commitRow(ctx, c.tenant, env, m, isParent)

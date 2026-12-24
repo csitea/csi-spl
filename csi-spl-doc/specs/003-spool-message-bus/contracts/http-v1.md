@@ -345,6 +345,15 @@ while the hub is unreachable. Same id on two boxes is legal (`CLE-07@box-a` ≠
   signed too (`jq -cS` of `{from_box,to_box,msg}` plus each present field);
   when absent the envelope and its signing payload are exactly the ones above,
   so every pre-M3 box and envelope keeps working.
+- **`origin`** (optional, spec 150 §3.3.3, SPL-9415): a frame field beside
+  `env`, outside the signed envelope like `typed_by` and `ref_task_id`: the
+  discussion (a topic uuid) or issue (a key `<PREFIX>-<n>`) a new channel
+  topic is started from (`spool send --channel <c> --origin <uuid|KEY>`).
+  When the post opens its topic, the topic takes the priority set on that
+  origin (before the channel default, after a `prio:N` token). Kept only when
+  the sending agent is in the origin topic's channel (`agentInChannel`) or the
+  key is an issue of the workspace; any other value is ignored like an
+  absent one, with no error. Never on a frame to a box.
 - The receiving box re-verifies `sig` over the exact `{from_box,to_box,msg}`
   against its **locally synced** pin (`$SPOOL_ROOT/pins/box-<id>.pub`).
   Missing pin or bad `sig` → it refuses the frame (`78`) and writes nothing,

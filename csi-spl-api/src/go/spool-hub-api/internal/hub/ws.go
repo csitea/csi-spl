@@ -717,6 +717,8 @@ func (s *Server) onSend(ctx context.Context, x *session, f wire.Frame) {
 	if rf == nil {
 		ctx = s.boxDMRef(ctx, x, m.From, f.RefTaskID) // spec 067 3.3, dm_ref.go
 		rf = s.humanPostRefusal(ctx, x, env, m)       // SPL-2584, human_post_guard.go
+		// spec 150 3.3.3: the discussion or issue a new topic starts from
+		ctx = withTopicOrigin(ctx, topicOrigin{claim: f.Origin, from: m.From, box: x.box})
 	}
 	level := 1
 	if rf == nil {

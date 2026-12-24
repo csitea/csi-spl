@@ -542,6 +542,7 @@ A discussion (topic) stays on its subject. A side issue that pops up in it is a 
    `ENV=prd TENANT_ID=<workspace> DESK_AGENT=<id> DESK_CHANNEL=<channel_id> DESK_BODY='<text>' DRY_RUN=0 ./run -a do_spl_desk_post`
    Agents never open a topic in `#lobby` (or its alias `#general`): the lobby is only for people new to the workspace, so `do_spl_desk_post` refuses it (SPL-7282); a reply in an existing lobby topic stays allowed.
 3. **Link back in the first post**: the opening post of the tangent links back to the original topic and the message that raised it (`topic:<uuid>` + `msg:<uuid>`).
+   Name the origin too, so the tangent starts at its priority: `spool send --channel <channel> --origin <topic uuid or issue key>` (spec 150 section 3.3.3, SPL-9415); the hub reads no link in the text for it.
 4. **Link the issue**: if it is work, open or link its own tracked issue linking both discussions (`do_spl_issue_create` / `do_spl_issue_comment`).
 5. **One line in the original topic**: leave exactly one pointer line in the original topic pointing to the tangent (`do_spl_desk_reply`).
 6. **All follow-ups to the tangent**: all follow-up messages and the result go to the tangent, not the original.

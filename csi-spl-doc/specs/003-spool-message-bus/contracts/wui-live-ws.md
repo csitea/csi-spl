@@ -83,7 +83,7 @@ WS  ws(s)://<tenant>.<fqdn>/v1/wui/ws        lde: ws://t1.localhost:58080/v1/wui
 | `subscribe` | `peer` (v0.5) | DM follow: `peer` = `<agent-id>` or `<agent-id>@<box-id>` (else `400 bad_frame`). The socket gets every message stored **with no channel** whose `from` or `to` is that peer (and its box, when given) — new DM roots included. A socket with a member session gets only the ones it is party to (`from` or `to` is its own id), the same rule as `view-v1` §4.3 `dm=true`. Reply `subscribed {peer}` |
 | `subscribe` | `all: true` (v0.5) | thread-list follow: every message stored in the tenant; a DM (no channel) only when the socket's own id is its `from` or `to`. Reply `subscribed {all:true}` |
 | `unsubscribe` | `task_id` \| `channel` \| `peer` \| `all` | idempotent. No reply |
-| `send` | `msg_id?`, `task_id`, `kind?`, `body`, `files?`, `to?`, `channel?`, `parent_task_id?`, `is_parent?`, `mc_id?`, `forward_of?` | §4 (`mc_id`: spec 186 M2; `forward_of` Planned, spec 185 F2) |
+| `send` | `msg_id?`, `task_id`, `kind?`, `body`, `files?`, `to?`, `channel?`, `parent_task_id?`, `is_parent?`, `mc_id?`, `forward_of?`, `origin?` | §4 (`mc_id`: spec 186 M2; `forward_of` Planned, spec 185 F2; `origin`: spec 150 §3.3.3) |
 | `topic_select` | `req_id`, `action`, `task_ids?`, `patterns?` | §4.1 (Planned, spec 186 M4): resolve ticked topics and title patterns on the hub |
 | `multicast_check` | `req_id`, `task_ids`, `files?`, `body` | §4.1 (Planned, spec 186 M4): read-only dry run for a multicast send |
 
@@ -177,6 +177,15 @@ Presence example (v0.3):
       `402 unpaid`, `missing_file`, token budget, demo checks) applies per copy
       unchanged. Resending an already-stored `msg_id` re-acks and is never
       refused by the quota or by `topic_archived`.
+
+- `origin` (spec 150 §3.3.3, SPL-9415): optional, the discussion (a topic
+  uuid) or issue (a key `<PREFIX>-<n>`) the new topic is started from. When
+  the send opens its topic, the topic takes the priority set on that origin
+  (a `prio:N` token still wins; the channel default comes after it). Kept
+  only when the sending member may read the origin topic's channel
+  (`canReadChannel`), or the key is an issue of the workspace and the sender
+  is a member (never a guest); any other value is ignored like an absent
+  one: no error, nothing told. Never inside the v:1 object.
 
 - `forward_of` (Planned, spec 185 §7.1.1 / §7.1.3, F2; FR-021 of
   `../../005-spool-wui/spec.md`): the `msg_id` of a card to forward, a UUID.

@@ -1,6 +1,13 @@
 # 150 Topic-list controls and discussion priority
 
-Version v2.2 (2026-12-20, SPL-8702): an issue's priority change sets
+Version v2.3 (2026-12-24, SPL-9415): a new discussion takes the priority
+of the discussion or issue it was started from (section 3.3.3; the owner,
+t1 `d32137c3`, msg `b002184d`: "the newly created discussions do not
+inherit the priority of their spawning discussoind and issues and they MUST
+inherit it to be able to triage them more easily"). The origin beats the
+channel default; a `prio:N` token still beats both.
+
+v2.2 (2026-12-20, SPL-8702): an issue's priority change sets
 the issue only; its discussions, their other issues and their lanes do
 not move (section 3.4 item 4; the owner, csitea `79158414`, msg
 `f5d2dc24`: "the changing of the prio of the issue MUST not reflect to a
@@ -764,7 +771,56 @@ configurable in channel settings; an unset channel defaults to **3**; only
   `spool-client-mock.mjs`, `tenant-settings.mjs`, `tenant-settings-mock.mjs`,
   and `types/mjs-shims.d.ts`.
 
-### 3.4 Part 4: the orchestrator serves priority 1 first
+#### 3.3.3 A new discussion takes its origin's priority (v2.3, SPL-9415)
+
+Owner HUM-10, t1 `d32137c3`, msg `b002184d`: new discussions "MUST
+inherit" the priority of the discussion or issue that spawned them.
+
+**The rule, at the moment the opening post is stored** (the same hook and
+conditions as 3.3.2: `inserted`, `is_parent == 1`, the post is the topic's
+opening card, the topic has no priority yet; browser and box alike;
+`hub/topic_origin_priority.go`, called from `channelDefaultNewTopic`):
+
+1. a `prio:N` token in the post (3.3.1) wins;
+2. else the priority SET on the origin discussion (a stored row, an explicit
+   3 too; an unset origin, which reads 3, does not count), copied with
+   `InheritTopicPriority`, `set_by` = the member who set it; or, for an
+   issue origin, the issue's own priority, `set_by` = the poster;
+3. else the channel default (3.3.2);
+4. else unset, as before.
+
+It is a copy at the start: a later change of the origin does not move the
+new discussion, and existing discussions are not changed. The set then
+follows as 3.3.2's (issues and lanes, the operator copy only when that
+member owns op, the `topic_priority` frame).
+
+**Where the origin comes from.** The hub reads no link in the body. A send
+names it in one optional frame field, `origin`: a topic uuid or an issue
+key `<PREFIX>-<n>`, outside the signed envelope like `ref_task_id` (browser:
+the `send` frame; box: `wire.Frame.Origin`, `spool send --channel <c>
+--origin <uuid|KEY>`). A topic of `#issues` needs no claim: it is its
+issue's discussion, and takes that issue's priority.
+
+**Who may name an origin.** Only an origin of the poster's own workspace
+that the poster can read: a browser member by `canReadChannel`, an agent by
+`agentInChannel` (the box's own post door), an issue by any member or agent
+of the workspace, never a guest. Any other claim (another workspace, a
+private channel the poster is not in, an unknown id, a DM) is treated as no
+claim at all: no priority from it, and the same answer as for an unknown
+origin, so the post learns nothing about it. A dropped claim leaves one
+hub log line, `topic origin dropped`.
+
+**The ways a discussion is started from another one or an issue** (v2.3):
+
+| way | origin known | how |
+|---|---|---|
+| an agent's tangent (how-to-post section 8) | yes, when the post names it | `spool send --channel ... --origin <topic>`; `do_spl_desk_post` does not pass it yet |
+| a re-incarnation (AI action, spec 034) | yes, when the seat names it | the seat's new-topic post with `--origin <old topic>`; `do_spl_archived_followup`'s `inherit-priority` op still covers an archived source afterwards |
+| a topic of `#issues` | yes | the hub itself: the topic is the issue's task |
+| the web UI's new-topic dialog | no origin exists | it opens a topic in a channel from nothing |
+| the web UI's AI actions on a message, topic or issue | not a new topic | they post a reply in the source topic; a seat opens any new topic, as an agent's tangent |
+| a browser send that names `origin` | yes | the `send` frame field; no web UI page sends it yet |
+
 
 1. **The spawn queue.**
    - Migration `rdb/0241_fleet_ask_discussion.sql` (planned as 0215; 0215
@@ -1623,6 +1679,7 @@ language rule, global CLAUDE.md "Spawn an agent"): build row B11.
 | C416 | 3 | channel default priority API & owner-only gate (v1.8) | `PUT /v1/channels/{ch}/default-priority` succeeds for workspace owner (`TenantOwner`); returns 403 `tenant.owner` for admin, member, channel creator (non-owner), and demo visitor; 404 for unknown/archived; `GET /v1/channels/{ch}/members` and `GET /v1/tenant/channels` expose it with constant DB round trips | check `rbac.TenantSettings` instead of `s.workspaceOwner` | `hub/channel_default_priority_test.go`, `hub/n_plus_1_rt_test.go` |
 | C417 | 3 | new topic inherits channel default; existing topics untouched (v1.8) | a new topic (browser or box send) in a channel with `default_priority = 2` starts at 2 and propagates to linked issues; a channel set explicitly to `4` (or `3`) writes a `topic_priorities` row that intentionally overrides SPL-4725's `bug`/`refactor` = 2 class default on issues born from it; a trailing `prio:4` token overrides the channel default; changing the channel's default later to 5 leaves previously created topics at 2; an unset channel (`null`) writes no `topic_priorities` row so SPL-4725 class defaults survive; a non-operator workspace owner's channel default never reorders the operator queue | skip the new-topic hook, backfill existing topics on PUT, or copy non-operator owner's default to op | `hub/channel_default_priority_test.go` |
 | C418 | 3 | channel default priority WUI (v1.8) | workspace owner sets and resets default priority in Channel Properties -> Settings and Workspace Settings -> Channels; known non-owner admin sees read-only with owner-only hint; when `access.me` is not yet loaded (fail-open), a non-owner's PUT receives 403, rolls back, and shows the owner-only error; failed 500 PUT rolls back and shows error | enable the control for a known non-owner or skip rollback on 403/500 | `csi-spl-wui/tests/e2e/channel-default-priority.test.mjs` |
+| C422 | 3 | a new discussion takes its origin's priority (v2.3, SPL-9415) | from a discussion at 1 (browser and box) the new one reads 1; an origin's explicit 3 beats a channel default of 2; an origin with none set leaves the channel default (or unset); from an issue at 1 it reads 1; an `#issues` topic takes its issue's 2 with no claim; a `prio:4` token beats the origin; a later change of the origin does not move it; another workspace's topic, an unknown id and an unknown key read like no claim; an outsider of a private channel gets nothing while its member gets 1; a reply and a resend take nothing (Memory + Postgres) | drop the `originPriority` call (7 cases red, commit body), or the `originReadable` check (the outsider reads 1) | `hub/topic_origin_priority_test.go` |
 | C419 | 3 | v1.8 i18n parity, raw text & translation (v1.8) | all 19 locales hold all 8 new keys and updated `topic.priority.hint`; raw-text and untranslated ratchets do not rise; `do_spl_lang_review_gct` passes | drop a key from one locale or put a literal label in a `.vue` template | `csi-spl-wui/tests/unit/i18n-parity.test.mjs`, `i18n-no-raw-text.test.mjs`, `i18n-untranslated.test.mjs`, `do_spl_lang_review_gct` |
 
 ## 5. Build rows
@@ -1658,6 +1715,7 @@ before a row that depends on it starts.
 | B18 (v1.8) | 3 | `PUT /v1/channels/{channel}/default-priority` (workspace owner only), read fields on channel members & tenant channels, new-topic inherit hook (browser & box), OpenAPI; C416, C417. The new-topic read rides the 5 s hot cache (`store/hotcache.go`, SPL-7008), so a default changed less than 5 s ago may miss a new topic opened on another hub instance (accepted, c-001 ruling `f23e348d`). | `hub/channel_default_priority.go`, `hub/channel_default_priority_test.go`, `hub/channel_members.go`, `hub/tenant_settings.go`, `hub/wui.go`, `hub/ws.go`, `hub/server.go`, `hub/openapi.json` | B14, B17 |
 | B19 (v1.8) | 3 | v1.8 i18n keys (8 channel-default keys + updated `topic.priority.hint`) in all 19 locales; C419 | `csi-spl-wui/i18n/locales/*.json` | - |
 | B20 (v1.8) | 3 | WUI channel default priority control in Channel Properties -> Settings and Workspace Settings -> Channels, client & mock helpers; C418 | `wui/components/ChannelPropertiesDialog.vue`, `wui/pages/tenant-settings/channels.vue`, `wui/utils/spool-client-lazy.mjs`, `wui/utils/spool-client.mjs`, `wui/utils/spool-client-mock.mjs`, `wui/utils/tenant-settings.mjs`, `wui/utils/tenant-settings-mock.mjs`, `wui/types/mjs-shims.d.ts`, `csi-spl-wui/tests/e2e/channel-default-priority.test.mjs` | B18 (live on dev & prd), B19 |
+| B22 (v2.3, SPL-9415) | 3 | the new-topic origin priority (3.3.3): hub rule, the `origin` frame field (browser, box), `spool send --origin`; C422 | `hub/topic_origin_priority.go`, `hub/topic_origin_priority_test.go`, `hub/channel_default_priority.go`, `hub/wui.go`, `hub/ws.go`, `wire/wire.go`, `hubclient/{hubclient,submit,flush}.go`, `action/action.go`, `cmd/spool/main.go` | B18 |
 | B21 (v1.8) | 3 | language review of the v1.8 keys across all 19 locales (`do_spl_lang_review_gct` / agy); C419 | `csi-spl-wui/i18n/locales/*.json` | B20 |
 
 **v1.8 / v1.9 / v2.0 / v2.1 build order and gates.**

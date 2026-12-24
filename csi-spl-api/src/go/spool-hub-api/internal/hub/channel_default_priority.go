@@ -153,13 +153,15 @@ func browserSendOf(ctx context.Context) bool {
 }
 
 // channelDefaultNewTopic gives task, a topic of channel whose post msgID was
-// just stored, the channel's default priority when that post opens the
-// topic, the channel has a default and the topic has no priority yet (a
-// prio:N token, a resend). Nothing for a DM (channel ""), the legacy lobby
-// task or an unset channel: the topic reads 3 and an issue born from it
-// keeps its class default (SPL-4725). The set follows as the PUT's, by the
-// member who set the default: issues and lanes, the operator copy (only
-// when that member owns op), the topic_priority frame.
+// just stored, its starting priority when that post opens the topic and the
+// topic has no priority yet (a prio:N token, a resend): the priority of the
+// discussion or issue it was started from (topic_origin_priority.go, spec 150
+// 3.3.3), else the channel's default. Nothing for a DM (channel ""), the
+// legacy lobby task or when neither applies: the topic reads 3 and an issue
+// born from it keeps its class default (SPL-4725). The set follows as the
+// PUT's, by the member who set the value (the poster for an issue's own):
+// issues and lanes, the operator copy (only when that member owns op), the
+// topic_priority frame.
 //
 // The default is read from the store's 5 s hot cache when it is warm (no DB
 // round trip; Postgres.ChannelDefaultPriority): a default changed on another
@@ -167,13 +169,15 @@ func browserSendOf(ctx context.Context) bool {
 // c-001 ruling f23e348d).
 func (s *Server) channelDefaultNewTopic(ctx context.Context, tenant, channel, task, msgID string) {
 	task = strings.ToLower(task)
-	dp, ok := s.o.Store.(store.ChannelDefaultPriority)
-	ps, ok2 := s.o.Store.(store.TopicPriorityStore)
-	if channel == "" || !ok || !ok2 || !uuidRe.MatchString(task) || strings.EqualFold(task, s.o.LobbyTaskID) {
+	ps, ok := s.o.Store.(store.TopicPriorityStore)
+	if channel == "" || !ok || !uuidRe.MatchString(task) || strings.EqualFold(task, s.o.LobbyTaskID) {
 		return
 	}
-	def, err := dp.ChannelDefaultPriority(ctx, tenant, channel)
-	if err != nil || def.Priority == nil {
+	p := s.originPriority(ctx, tenant, channel, task)
+	if p.prio == 0 {
+		p = s.channelDefaultPrio(ctx, tenant, channel)
+	}
+	if p.prio == 0 {
 		return
 	}
 	card, found, err := s.openingCard(ctx, tenant, task)
@@ -183,15 +187,32 @@ func (s *Server) channelDefaultNewTopic(ctx context.Context, tenant, channel, ta
 	if set, err := ps.SetTopicPriorities(ctx, tenant, []string{task}); err != nil || len(set) > 0 {
 		return
 	}
-	row, err := ps.SetTopicPriority(ctx, tenant, task, *def.Priority, def.SetBy, s.o.Now().UTC())
+	row, wrote, err := s.storeNewTopicPrio(ctx, ps, tenant, task, p)
 	if err != nil {
-		s.o.Log.Error().Err(err).Str("tenant", tenant).Str("task", task).Msg("channel default priority: not stored")
+		s.o.Log.Error().Err(err).Str("tenant", tenant).Str("task", task).Msg("new topic priority: not stored")
 		return
 	}
-	s.o.Log.Info().Str("tenant", tenant).Str("task", task).Str("channel", channel).Str("by", def.SetBy).Int("priority", row.Priority).Msg("topic priority from channel default")
-	s.followTopicPriority(ctx, tenant, task, def.SetBy)
-	q := topicPriorityReq{t: store.Tenant{ID: tenant}, hum: def.SetBy, from: def.SetBy, task: task}
+	if !wrote {
+		return
+	}
+	s.o.Log.Info().Str("tenant", tenant).Str("task", task).Str("channel", channel).Str("origin", p.fromTopic).Str("by", p.by).Int("priority", row.Priority).Msg("new topic priority")
+	s.followTopicPriority(ctx, tenant, task, p.by)
+	q := topicPriorityReq{t: store.Tenant{ID: tenant}, hum: p.by, from: p.by, task: task}
 	s.priorityToOperator(ctx, ps, q, row.Priority)
 	out := map[string]any{"task_id": task, "priority": row.Priority, "set_by": row.SetBy, "set_at": rfc(row.SetAt)}
 	s.fanoutTopic(ctx, tenant, card, withType(topicPriorityFrame, card, out))
+}
+
+// channelDefaultPrio is channel's default as a newTopicPrio, set by the
+// member who set it; prio 0 = unset, or this store keeps none.
+func (s *Server) channelDefaultPrio(ctx context.Context, tenant, channel string) newTopicPrio {
+	dp, ok := s.o.Store.(store.ChannelDefaultPriority)
+	if !ok {
+		return newTopicPrio{}
+	}
+	def, err := dp.ChannelDefaultPriority(ctx, tenant, channel)
+	if err != nil || def.Priority == nil {
+		return newTopicPrio{}
+	}
+	return newTopicPrio{prio: *def.Priority, by: def.SetBy}
 }

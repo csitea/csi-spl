@@ -142,7 +142,8 @@ else fail "4. control: the planted copy did not run: $(cat "$T/out" "$T/err")"; 
 # --- 6. messages from the spool root's outboxes ------------------------------------
 # shellcheck disable=SC2086
 report $W ${SRC//DT_MSGS=$F\/msgs.jsonl/} SPOOL_ROOT="$F/root"
-diff <(grep -v '^DELIVERY' "$T/out.file") <(grep -v '^DELIVERY' "$T/out") >/dev/null \
+# (the measures; the W_CATEGORIES part reads SPOOL_ROOT only, never DT_MSGS)
+diff <(sed '/^DELIVERY/d; /^W_CATEGORIES/,$d' "$T/out.file") <(sed '/^DELIVERY/d; /^W_CATEGORIES/,$d' "$T/out") >/dev/null \
   && pass "6. */outbox read gives the same report" || fail "6. outbox read differs: $(diff "$T/out.file" "$T/out")"
 
 # --- 7. missing sources ----------------------------------------------------------

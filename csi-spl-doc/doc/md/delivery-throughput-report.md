@@ -34,6 +34,7 @@ user's cache). A run over this box's sources takes about 40 s.
 | `F6 seats` | F6 | keys with 2 or more distinct reviewers, and the extra seats | `DT_MSGS` |
 | `F7 issue_lines` | F7 | state-changing instructions (first word GO, SLOT, ACCEPTED, HOLD, SEND-BACK, DECLINE, STOP) with an issue line on the same key within 15 min | `DT_MSGS`, `DT_ISSUE_LINES` |
 | `F5 red` | F5 | wf 10 on master: red from a failed run's end to the next green run's end; episodes, episodes over 1 h, red hours inside the window | `DT_CI_RUNS` |
+| `W_CATEGORIES` and `W1`..`W5` | W | the top 5 categories of the W findings of the R7 verdicts, what enforces each, and a task text for each that nothing enforces (section 6) | `$SPOOL_ROOT` |
 
 A stage line reads `n=<n> median_h= p90_h= mean_h= out_of_order=<n>`
 (p90 by nearest rank).
@@ -84,7 +85,39 @@ export from another box. A source that is missing prints
 - A key that went through two rounds is measured from its first start to its
   first end; a later round does not add a second duration.
 
+## 6. The top 5 W categories
+
+Spec 208 section 2.3 (owner: "Weekly top 5 W categories, each turned into a
+check or a brief rule"). The report ends with them; alone, in about 3 s:
+
+`cd csi-spl-orc && ./run -a do_spl_report_w_categories`
+
+- **A verdict** is a message that opens with a
+  `review: <id> <vendor> PASS|FAIL <sha>` line. A brief or a relay that quotes
+  one is none. It reads the inboxes, outboxes and archives of this box's spool
+  root, retired agents included, once per `msg_id`; the same verdict sent
+  again under another `msg_id` (same reviewer, sha and result) counts once.
+- **A finding** is a line of a FAIL that starts with `W<n>`, else a `W<n>`
+  clause of the `read:` part. One marked closed, folded, fixed or resolved is
+  out. On a PASS only a `W<n>` called open, blocking or not closed counts. A
+  finding still open in the next round's FAIL counts again.
+- **Its category** is the one of `csi-spl-cnf/csi-spl/w-categories.yaml` whose
+  pattern matches earliest in the finding's first 350 characters. What matches
+  none is listed under `uncategorized`: read that list, and add a category
+  when a kind of finding repeats there.
+- **`enforced=`** is `gate`, `brief-rule` or `none`, with the file in `by=`.
+  Each top-5 category with `none` prints a `TASK` .. `END TASK` text to queue
+  as a brief. The report queues and files nothing. The change that builds the
+  check or the rule sets `enforced:` and `by:` in the table.
+- **`files_skipped`** counts the files and folders it could not read (no
+  access, not JSON, not UTF-8). `boxes read` names this box: a verdict that
+  only another box holds is missing, so run it there too.
+
+Code: `csi-spl-orc/src/bash/run/spl-report-w-categories.func.sh` and
+`spl-report-w-categories.py` beside it; test:
+`csi-spl-orc/src/bash/tests/spl-report-w-categories.tst.sh`.
+
 Code: `csi-spl-orc/src/bash/run/report-delivery-throughput.func.sh`; test:
 `csi-spl-orc/src/bash/tests/report-delivery-throughput.tst.sh`.
 
-<!-- version: 1.0 · updated: 2026-12-12 · last-edit: 2026-12-12T18:30:00Z -->
+<!-- version: 1.1 · updated: 2026-12-24 · last-edit: 2026-12-24T20:30:00Z -->

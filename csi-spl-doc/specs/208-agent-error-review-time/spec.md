@@ -151,6 +151,7 @@ Numbering: `do_spl_numbered_id_check` (`NUMBERED_ID_CMD=next NUMBERED_ID_KIND=sp
   - `csi-spl-orc/src/bash/run/spl-report-w-categories.func.sh` parses `review: ... FAIL|PASS` messages, extracts `W<n>` clauses, matches against `w-categories.yaml`, and outputs the ranked top-5 table (never inventing categories; unmatched items go to `uncategorized` for review).
 - **Test**: `csi-spl-orc/src/bash/tests/spl-report-w-categories.tst.sh` using fixture outbox JSON messages with known `W1..W5` findings -> asserts exact top-5 counts and ranking.
 - **Build lane**: `build-s208-p07-weekly-w-categories` (`simple_coding`, 1 task: `w-categories.yaml` + `spl-report-w-categories.func.sh` + test).
+- **Built** (SPL-9254, lane c-369): `cd csi-spl-orc && ./run -a do_spl_report_w_categories` (`csi-spl-orc/src/bash/run/spl-report-w-categories.func.sh`, parser `spl-report-w-categories.py`, table `csi-spl-cnf/csi-spl/w-categories.yaml`); `do_report_delivery_throughput` ends with it. It queues nothing: each top-5 category with `none` prints one ready-to-queue task text. How it counts: [delivery-throughput-report.md](../../doc/md/delivery-throughput-report.md) section 6.
 
 ---
 

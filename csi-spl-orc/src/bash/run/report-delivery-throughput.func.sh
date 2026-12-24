@@ -19,6 +19,9 @@
 # @description   F7 state-changing instructions (first word GO, SLOT, ACCEPTED,
 # @description      HOLD, SEND-BACK, DECLINE, STOP) with an issue line on the
 # @description      same key within 15 min
+# @description   W  the top 5 categories of the W findings of the R7 verdicts, with a
+# @description      ready-to-queue task text for each that nothing enforces
+# @description      (do_spl_report_w_categories, spec 208 section 2.3)
 # @description A message naming more than two keys is left out; one with no key
 # @description takes it from its task id (dispatch-spl7780 -> SPL-7780). A
 # @description missing source prints `n/a (no source: <VAR>)`, never a zero.
@@ -55,8 +58,18 @@ do_report_delivery_throughput() {
   _dt_events "$root" "$lo_ep" "$u_ep" "$tmp" || rc=1
   _dt_stages "$tmp" "$s_ep" "$u_ep" || rc=1
   _dt_red "$tmp" "$s_ep" "$u_ep" || rc=1
+  _dt_w_categories "$root" "$since" "$until" || rc=1
   rm -rf "$tmp"
   return "$rc"
+}
+
+# _dt_w_categories <root> <since> <until> - the top 5 W categories of the R7
+# verdicts, with a task text for each that nothing enforces (spec 208 2.3).
+_dt_w_categories() {
+  [[ -d "$1" ]] || { _dt_na "W_CATEGORIES" SPOOL_ROOT; return 0; }
+  declare -F do_spl_report_w_categories >/dev/null ||
+    source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/spl-report-w-categories.func.sh"
+  SPOOL_ROOT="$1" SINCE="$2" UNTIL="$3" do_spl_report_w_categories
 }
 
 # _dt_na <label> <var> - the line for a measure whose source is missing.

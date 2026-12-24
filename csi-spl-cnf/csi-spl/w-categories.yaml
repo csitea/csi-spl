@@ -1,0 +1,188 @@
+# The categories of the W findings of the R7 review verdicts, and what enforces
+# each today (spec 208 section 2.3, SPL-9254). Read by do_spl_report_w_categories
+# (csi-spl-orc/src/bash/run/spl-report-w-categories.func.sh).
+#
+# One finding goes to one category: the one whose pattern matches EARLIEST in
+# the finding's text (its headline comes first); on a tie, the one listed first.
+# A finding no pattern matches is counted as uncategorized and shown; add a
+# category or a pattern here when one repeats, never a catch-all.
+#   id:       lower-case slug, the name in the report
+#   title:    what goes wrong, in one line
+#   enforced: gate       (code refuses it before the review; by: = that code)
+#             brief-rule (a written rule every lane gets; by: = that rule)
+#             none       (nothing yet: the report prints a ready-to-queue task)
+#   by:       the repo path of the gate or the rule; required unless none
+#   patterns: Python regular expressions, case-insensitive
+# When a check or a rule for a category lands, set enforced: and by: in the
+# same change.
+task:  # the header lines of the ready-to-queue task text
+  epic: SPL-2398
+  spec: csi-spl-doc/specs/208-agent-error-review-time
+  topic: 5749eb85-a69f-4306-a643-49fed15a2273
+categories:
+  - id: swallowed-wait
+    title: an e2e test swallows a wait or skips the repeat runs
+    enforced: brief-rule
+    by: csi-spl-orc/src/bash/features/spawn-agents/assets/skills/e2e-no-swallowed-waits/SKILL.md
+    patterns: ['\bswallow(?:s|ed)?\b', 'e2e-no-swallowed-waits']
+  - id: weak-test
+    title: a test stays green when the code it covers is broken
+    enforced: brief-rule
+    by: csi-spl-orc/src/bash/features/spawn-agents/assets/skills/red-control-in-commit/SKILL.md
+    patterns:
+      - '\bred control\b'
+      - '\b(?:goes|go|turns?|went) red\b'
+      - '\bstays? green\b'
+      - '\bstill (?:prints?|pass(?:es)?)\b'
+      - '\bnot (?:held|proven|caught|guarded) by (?:a|any) test\b'
+      - '\b(?:checks|compares|tests|asserts|counts|hashes) only\b'
+      - '\bonly checks\b'
+      - '\bnever (?:reads|asserts|checks)\b'
+      - '\bdoes not (?:guard|assert)\b'
+      - '\bis not proven\b'
+  - id: missing-test
+    title: the change has a case that no test covers
+    enforced: none
+    patterns:
+      - '\bno (?:[a-z0-9-]+ )?(?:test|case|assertion)s?\b'
+      - '\b(?:missing|lacks?) (?:[a-z0-9&/-]+ ){0,6}tests?\b'
+      - '\bhas no (?:test|case)\b'
+      - '\bdoes not test\b'
+      - '\b(?:not|never) (?:tested|executed|covered)\b'
+      - '\buncovered\b'
+      - '\bdo(?:es)? not cover\b'
+      - '\bevery (?:test|case) (?:runs|sets)\b'
+  - id: qto-drift
+    title: a doc differs from the Qto doc it is exported from
+    enforced: gate
+    by: csi-spl-orc/src/bash/run/check-qto-doc-drift.func.sh
+    patterns: ['\bdiffers? from (?:the )?(?:live )?qto\b', '\bqto doc lacks\b']
+  - id: stale-doc
+    title: a doc or a Docs line no longer matches the code after the change
+    enforced: brief-rule
+    by: csi-spl-orc/src/bash/features/spawn-agents/assets/skills/docs-none-proof/SKILL.md
+    patterns:
+      - '\bdocs: none\b'
+      - '\b(?:goes|is|are) stale\b'
+      - '\bundocumented\b'
+      - '\bstill (?:says|points to|names)\b'
+      - '\bdescribes? .{0,40}\bmaster does not have\b'
+  - id: wrong-claim
+    title: a doc cites a line, a name, a count or a status that is not so on the tree
+    enforced: brief-rule
+    by: csi-spl-orc/src/bash/features/spawn-agents/assets/skills/claim-reruns-before-push/SKILL.md
+    patterns:
+      - '\bwrong citation\b'
+      - '\b(?:does|do) not exist\b'
+      - '\bit is not on the tree\b'
+      - '\bthe spec says :\d+'
+      - '\bis (?:written|listed) as\b'
+      - '\binstead of utils/'
+      - '\bfalse (?:statements?|history)\b'
+      - '\bis (?:false|not true)\b'
+      - '\bcites? \S+ at \d+'
+      - '\bnot yet landed\b'
+  - id: contradiction
+    title: two places of the rules, the spec or the docs say opposite things
+    enforced: none
+    patterns: ['\bcontradicts?\b', '\bagainst (?:\S+)?:\d+', '\bunchanged (?:spec|section)\b']
+  - id: off-brief
+    title: the change leaves out or changes what the owner, the brief or the spec asked
+    enforced: none
+    patterns:
+      - '\bthe owner (?:asked|chose|named|did not choose)\b'
+      - "\\bthe owner's number\\b"
+      - '\bowner rule is dropped\b'
+      - '\bthe brief requires\b'
+      - '\bneither cites an owner\b'
+      - '\bopen questions?\b'
+      - '\bopen owner question\b'
+      - '\bdoes not name\b'
+      - '\bholder [0-9a-f]{8}\b'
+  - id: race
+    title: two writers or a change between the check and the act break it
+    enforced: brief-rule
+    by: csi-spl-orc/src/bash/features/spawn-agents/assets/skills/shared-state-two-writer-test/SKILL.md
+    patterns:
+      - '\brace\b'
+      - '\block order\b'
+      - '\bread-modify-write\b'
+      - '\bmade (?:between|while)\b'
+      - '\bread once\b'
+      - '\bconcurren(?:t|cy)\b'
+      - '\binterleav'
+      - '\breleases the lock\b'
+      - '\bholds the table lock\b'
+  - id: access-leak
+    title: a read or a write reaches someone who may not have it
+    enforced: brief-rule
+    by: csi-spl-orc/src/bash/features/spawn-agents/assets/skills/route-authz-matrix/SKILL.md
+    patterns: ['\bleaks?\b', '\brls\b', '\banother (?:workspace|tenant)\b', '\bguest\b', '\bper-person rule\b']
+  - id: fail-open
+    title: a failed or cut-off step passes as success, or nothing handles it
+    enforced: brief-rule
+    by: csi-spl-orc/src/bash/features/spawn-agents/assets/skills/failure-path-cases/SKILL.md
+    patterns:
+      - '\bfails? open\b'
+      - '\bcut off\b'
+      - '\bcron kills\b'
+      - '\bcounts? as (?:an? )?(?:ack|dead|saved|failed)\b'
+      - '\bcounted failed\b'
+      - '\bfailed re-seal\b'
+  - id: dry-run-writes
+    title: an action changes something under the default dry run
+    enforced: none
+    patterns: ['\bdry[- ]run\b', '\bDRY_RUN\b']
+  - id: work-lost
+    title: the change can drop work, a message or stored data
+    enforced: none
+    patterns:
+      - '\b(?:is|are|be) (?:lost|missed)\b'
+      - '\bloses?\b'
+      - '\boverwrites?\b'
+      - '\bbreaks another lane\b'
+      - '\bunpushed\b'
+  - id: unbounded-cost
+    title: the work has no bound, or passes a size or time budget
+    enforced: none
+    patterns: ['\bno (?:cap|bound)\b', '\bhas no bound\b', '\blonger than the tick\b', '\b(?:KB|MB) ceiling\b', '\bperf-budget']
+  - id: loose-match
+    title: a pattern or a parser matches too much or too little
+    enforced: brief-rule
+    by: csi-spl-orc/src/bash/features/spawn-agents/assets/skills/parse-boundary-cases/SKILL.md
+    patterns:
+      - '\bregex\b'
+      - '\bthe pattern\b'
+      - '\bmatches (?:every|any|`)'
+      - '\bmarks any line\b'
+      - '\bstrips any\b'
+      - '\bLC_ALL\b'
+      - '\bfenced code\b'
+      - '\bon the whole screen\b'
+      - '\bnon-ascii\b'
+      - '\bnot validated\b'
+  - id: box-env
+    title: the result depends on the box's own environment or OS user
+    enforced: none
+    patterns:
+      - '\bfrom the environment\b'
+      - '\bexported in\b'
+      - '\bwithout clearing\b'
+      - '\banother os user\b'
+      - '\bonly from an agent worktree\b'
+      - '\bfails on node\b'
+  - id: merge-conflict
+    title: the head no longer applies to master
+    enforced: gate
+    by: csi-spl-orc/src/bash/run/spl-push-master.func.sh
+    patterns: ['\bcannot land on\b', '\bCONFLICT \(']
+  - id: fixture-not-updated
+    title: a fixture or a baseline was not updated with the change
+    enforced: gate
+    by: csi-spl-iac/src/bash/run/check-pre-push-features.func.sh
+    patterns: ['\bwas not (?:updated|re-pinned)\b', '\bdiffers from the assets\b', '\bfixture\.md\b', '\bnot moved lines but\b']
+  - id: translation
+    title: a translation is wrong, missing or ambiguous
+    enforced: gate
+    by: csi-spl-iac/src/bash/run/check-pre-push-lang-review.func.sh
+    patterns: ['\b\d+ (?:locales|mirrors)\b', '\bin the mirrors\b', '\bthe same (?:word|noun)\b', '\bbroken text\b']

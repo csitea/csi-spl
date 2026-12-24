@@ -70,7 +70,7 @@
 # @param REVIEW_READY_GATE (optional) - the gate command, run in <tree>/csi-spl-iac, default "./run -a do_check_pre_push"
 # @param REVIEW_READY_LOG (optional) - the run's full log, default ~/.cache/csi-spl/review-ready/<sha12>.log
 # @param REVIEW_READY_PLAN (optional) - 1 = print the steps it would run and exit 0
-# @param REVIEW_READY_SUMMARY (optional) - the author's Author-Summary: file, default $SPOOL_ROOT/$AGENT_ID/lifetime/author-summary.md
+# @param REVIEW_READY_SUMMARY (optional) - the author's Author-Summary: file, default ${SPOOL_ROOT:-/var/spool-hub}/$AGENT_ID/lifetime/author-summary.md
 # @param REVIEW_READY_FIX_ONLY (optional) - on|off: the re-review scope; default cnf env.box.review_standing.rereview_fix_only (off when absent)
 # @example AGENT_ID=c-364 ./run -a do_spl_review_ready
 # @example REVIEW_READY_PLAN=1 ./run -a do_spl_review_ready
@@ -326,10 +326,12 @@ _spl_review_ready_line() {
 }
 
 # The author's summary file (spec 208 part 9): REVIEW_READY_SUMMARY, else the
-# lane's lifetime/author-summary.md; "none" when neither can be named.
+# lane's lifetime/author-summary.md under SPOOL_ROOT (default /var/spool-hub,
+# as the seed's own `env AGENT_ID=<id> ./run -a do_spl_review_ready` sets no
+# SPOOL_ROOT); "none" when no AGENT_ID names the lane.
 _spl_review_ready_summary_file() {
   if [[ -n "${REVIEW_READY_SUMMARY:-}" ]]; then printf '%s' "$REVIEW_READY_SUMMARY"
-  elif [[ -n "${SPOOL_ROOT:-}" && -n "${AGENT_ID:-}" ]]; then printf '%s' "$SPOOL_ROOT/$AGENT_ID/lifetime/author-summary.md"
+  elif [[ -n "${AGENT_ID:-}" ]]; then printf '%s' "${SPOOL_ROOT:-/var/spool-hub}/$AGENT_ID/lifetime/author-summary.md"
   else printf none; fi
 }
 

@@ -110,6 +110,14 @@ blk="$(sed -n '/^self-check:/,$p' <<<"$out")"
   && pass "B. a valid summary: the run, then the 5-line block after the self-check line, lines 1 and 4 filled" \
   || fail "B valid: rc=$rc out=$out"
 
+# B: the default summary file, with the seed's own command (AGENT_ID, no SPOOL_ROOT)
+f="$(env -u SPOOL_ROOT -u REVIEW_READY_SUMMARY AGENT_ID=c-1 bash -c 'source "$0"; _spl_review_ready_summary_file' "$PROJ_ROOT/src/bash/run/spl-review-ready.func.sh")"
+[[ "$f" == /var/spool-hub/c-1/lifetime/author-summary.md ]] \
+  && pass "B. RED CONTROL: AGENT_ID without SPOOL_ROOT names the lane's lifetime/author-summary.md under /var/spool-hub" \
+  || fail "B default file: '$f'"
+f="$(env -u REVIEW_READY_SUMMARY SPOOL_ROOT="$T/root" AGENT_ID=c-1 bash -c 'source "$0"; _spl_review_ready_summary_file' "$PROJ_ROOT/src/bash/run/spl-review-ready.func.sh")"
+[[ "$f" == "$T/root/c-1/lifetime/author-summary.md" ]] && pass "B. SPOOL_ROOT set: the file is under it" || fail "B root file: '$f'"
+
 # C: the R7 enqueue check
 # shellcheck source=/dev/null
 source "$PROJ_ROOT/src/bash/run/spl-spawn-enqueue.func.sh"

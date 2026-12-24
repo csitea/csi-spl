@@ -25,9 +25,10 @@
 # @description answer ...`, the check says exit 5 where it would have said
 # @description `free` (other machines unread: not free), json says
 # @description `hub: unreachable`, and ONE #alerts note is raised per box per
-# @description outage, edited to Cleared by the next complete hub read
-# @description (spl_lane_hub_down_alert, SPL-5685). A try whose stderr says this
-# @description machine has no DNS or no route reads `<box> offline, not the hub`.
+# @description outage, edited to Cleared by the next complete hub read of the
+# @description same rows, live or every (spl_lane_hub_down_alert, SPL-5685,
+# @description SPL-9379); an answer over the CLI's frame limit posts none.
+# @description A try whose stderr says this machine has no DNS or no route reads `<box> offline, not the hub`.
 # @description The default table hides the rows 2 h old or older, and those with
 # @description no age while the hub answered, behind a footer
 # @description `N older rows hidden (--all)`; LANE_ALL=1 shows every row.
@@ -83,7 +84,7 @@ do_spl_lane_map() {
     if spl_lane_hub_read; then
       LANE_HUB_STATE=ok hub_json="$LANE_HUB_JSON"
       (( LANE_HUB_TRY > 1 )) && do_log "INFO the hub answered on try $LANE_HUB_TRY"
-      spl_lane_hub_up_clear
+      spl_lane_alert_same_scope && spl_lane_hub_up_clear
     else
       LANE_HUB_STATE=unreachable hub_json=""
       do_log "WARN no complete answer from the hub in $LANE_HUB_SECS s ($LANE_HUB_TRIED tries, last: $LANE_HUB_WHY): this map shows only this machine's lanes (local worktrees)"
@@ -290,11 +291,20 @@ spl_lane_box_offline() {
 # 0 when the last failed try said this machine is offline (spl_lane_hub_why).
 spl_lane_hub_offline() { [[ "${LANE_HUB_WHY:-}" == "$LANE_BOX offline, not the hub"* ]]; }
 
+# 0 when the last failed try was a hub answer over the CLI's frame limit
+# (hubclient ErrFrameTooLarge, SPL-9286): the hub answered, it is not down.
+spl_lane_hub_cut() { [[ "${LANE_HUB_WHY:-}" == *"hub answer over the frame limit"* ]]; }
+
+# The rows this run's hub read asks for: `all` (LANE_ALL=1) or `live`.
+spl_lane_read_scope() { [[ "${LANE_ALL:-0}" == 1 ]] && echo all || echo live; }
+
 # The marker of a one-box map: the first line of the table, and of the
 # check's verdict. A caller must never read "free" or "every lane" from it.
 spl_lane_local_only_line() {
   if spl_lane_hub_offline; then
     echo "LOCAL-ONLY: $LANE_BOX is offline (no DNS or no route), not the hub, after $LANE_HUB_TRIED tries; this map is $LANE_BOX's own lanes, not the fleet's"
+  elif spl_lane_hub_cut; then
+    echo "LOCAL-ONLY: the hub's answer was over the frame limit, $LANE_HUB_TRIED tries; this map is $LANE_BOX's own lanes, not the fleet's"
   else
     echo "LOCAL-ONLY: the hub did not answer after $LANE_HUB_TRIED tries; this map is $LANE_BOX's own lanes, not the fleet's"
   fi
@@ -308,9 +318,14 @@ spl_lane_local_only_line() {
 # overrides). The record <LANE_ALERT_DIR, default <spool root>/dispatch>/
 # lane-map.hub-down.<box> holds, one per line: the epoch it was posted, the
 # post id (empty until the post answers, "unposted" when it could not), its
-# author and its text. While it is open no second note is posted; the first
-# complete hub read edits that post in place to "Cleared"
-# (spl_lane_hub_up_clear), as the asks alert does. A record with no post id
+# author, its text and the scope of the read that failed (`live` or `all`,
+# spl_lane_read_scope). While it is open no second note is posted; the first
+# complete hub read of that scope edits that post in place to "Cleared"
+# (spl_lane_alert_same_scope, spl_lane_hub_up_clear), as the asks alert does.
+# A small live read that works says nothing about the every-row read that
+# failed: it cleared that alert, and the next failed one was a new post, 4 for
+# one box in 15 min of one outage (SPL-9379). An answer over the frame limit
+# (spl_lane_hub_cut) raises nothing: the hub answered. A record with no post id
 # older than LANE_ALERT_GAP_S (default 900 s: the post failed, or an
 # epoch-only stamp from before) is posted again. A record that cannot be
 # written posts nothing. The post runs in the background: the hub just
@@ -319,6 +334,10 @@ spl_lane_local_only_line() {
 # text on stdin; a post prints the post id as its last line.
 spl_lane_hub_down_alert() {
   local dir="${LANE_ALERT_DIR:-${SPOOL_ROOT:-/var/spool-hub}/dispatch}" gap="${LANE_ALERT_GAP_S:-900}" f last=0 msg="" now text who
+  if spl_lane_hub_cut; then
+    do_log "WARN no hub-down alert: the hub answered, over the frame limit ($(spl_lane_read_scope) rows)"
+    return 0
+  fi
   f="$dir/lane-map.hub-down.$LANE_BOX"
   now="$(date +%s)"
   [[ -r "$f" ]] && { IFS= read -r last; IFS= read -r msg; } <"$f"
@@ -329,7 +348,7 @@ spl_lane_hub_down_alert() {
   fi
   who="${LANE_ALERT_AGENT:-${LEASE_ORCH:-}}"
   text="$(spl_lane_hub_down_text)"
-  if ! { mkdir -p "$dir" && printf '%s\n\n%s\n%s\n' "$now" "$who" "$text" >"$f.tmp.$$" && mv -f "$f.tmp.$$" "$f"; } 2>/dev/null; then
+  if ! { mkdir -p "$dir" && printf '%s\n\n%s\n%s\n%s\n' "$now" "$who" "$text" "$(spl_lane_read_scope)" >"$f.tmp.$$" && mv -f "$f.tmp.$$" "$f"; } 2>/dev/null; then
     rm -f "$f.tmp.$$" 2>/dev/null
     do_log "WARN cannot write $f: the lane-map alert is not raised"
     return 0
@@ -345,7 +364,7 @@ spl_lane_hub_down_alert() {
   else
     ( spl_lane_alert_post_bg "$f" "$now" "$who" "$text" 7>&- 8>&- & ) 2>/dev/null
   fi
-  do_log "ALERT the lane-map alert of $LANE_BOX is raised; it stays open, no second one, until a hub read clears it"
+  do_log "ALERT the lane-map alert of $LANE_BOX is raised; it stays open, no second one, until a complete $(spl_lane_read_scope)-rows read clears it"
 }
 
 # spl_lane_alert_post_bg <record> <epoch> <author> <text>: the #alerts post,
@@ -363,7 +382,8 @@ spl_lane_alert_post_bg() {
 # machine has no DNS or no route (spl_lane_box_offline), else the hub's.
 spl_lane_hub_down_text() {
   local tail="(last try ${LANE_HUB_WHY:-unknown}; fleet $LANE_FLEET), so the lane map and \`lane-map.sh --check\` there see that machine only and say LOCAL-ONLY (exit 5, not free)."
-  local end="One alert per outage, edited to Cleared when the hub answers again."
+  local end
+  end="One alert per outage, edited to Cleared when the hub answers again (the next complete read of the $(spl_lane_read_scope) rows)."
   if spl_lane_hub_offline; then
     echo "**ALERT** lane map on $LANE_BOX: $LANE_BOX offline, not the hub: no DNS or no route for ${LANE_HUB_SECS:-?} s, $LANE_HUB_TRIED tries $tail Do: check the network of $LANE_BOX (link, resolv.conf, sleep). $end"
   else
@@ -375,12 +395,25 @@ spl_lane_hub_down_text() {
 # line 2 of the record, only while the record is still that post's (a clear
 # in between removed it: then nothing is written back).
 spl_lane_alert_msg_put() {
-  local f="$1" at="" skip by text
+  local f="$1" at="" skip by text scope=""
   [[ -r "$f" ]] || return 0
-  { IFS= read -r at; IFS= read -r skip; IFS= read -r by; IFS= read -r text; } <"$f"
+  { IFS= read -r at; IFS= read -r skip; IFS= read -r by; IFS= read -r text; IFS= read -r scope; } <"$f" || true # an older record has no scope line
   [[ "$at" == "$2" ]] || return 0
-  printf '%s\n%s\n%s\n%s\n' "$at" "$3" "$by" "$text" >"$f.msg.$$" && mv -f "$f.msg.$$" "$f"
+  printf '%s\n%s\n%s\n%s\n%s\n' "$at" "$3" "$by" "$text" "$scope" >"$f.msg.$$" && mv -f "$f.msg.$$" "$f"
   : "$skip"
+}
+
+# spl_lane_alert_same_scope: 0 when the read that just answered may clear this
+# box's open alert: the alert was raised by a read of the same scope, or its
+# record names none (written before SPL-9379). 1, logged, when it was raised
+# by the other read, which is still unproven.
+spl_lane_alert_same_scope() {
+  local f="${LANE_ALERT_DIR:-${SPOOL_ROOT:-/var/spool-hub}/dispatch}/lane-map.hub-down.$LANE_BOX" was
+  [[ -r "$f" ]] || return 0
+  was="$(sed -n 5p "$f" 2>/dev/null)" || return 0
+  [[ -z "$was" || "$was" == "$(spl_lane_read_scope)" ]] && return 0
+  do_log "INFO the lane-map alert of $LANE_BOX stays open: a read of the $was rows raised it, this one read the $(spl_lane_read_scope) rows"
+  return 1
 }
 
 # The hub answered: an open lane-map alert of this box is edited in place to

@@ -13,6 +13,7 @@ draft: false
 image: 2026-11-27-what-the-spool-hub-actually-is.webp
 image_alt: "Een donkerblauwe vierkante infographic met de titel Spool-Hub: mensen in het midden, via vier AI-knooppunten verbonden met een buitenring met processen bovenaan, broncode en configuratie boven de zijkanten, binaries en data daaronder en hardware onderaan."
 image_prompt: "the owner's own infographic, published as-is (not re-encoded, not cropped); the -og share picture is letterboxed from it"
+deck: 2026-11-27-what-the-spool-hub-actually-is-deck-nl.pdf
 ---
 Zeven entiteiten vormen elk IT-systeem en elk IT-project.
 
@@ -37,6 +38,8 @@ Het schaalt: één persoon kan honderden agents aansturen, een grote organisatie
 ## 3. 🔗 Spool Hub: dat harness, van begin tot eind
 
 Wat kun je doen met de Spool Hub en AI-agents? Alles. Software, en meer: [belastingen](https://spool-hub.ai/blog/2026-11-25-csitea-workspace-tax-analyst), financiën, operations, content.
+
+[Spool Hub in 12 slides (PDF)](/blog/files/2026-11-27-what-the-spool-hub-actually-is-deck-nl.pdf)
 
 - **Mensen** geven routinewerk aan agents. Complexe discussies gebruiken formulieren; [discussielussen](https://spool-hub.ai/blog/2026-11-23-discussion-loops) en [multicastprompts](https://spool-hub.ai/blog/2026-11-26-multicast-prompts) sturen veel discussies tegelijk aan, met pauzeren en hervatten.
 - **Processen**: epics en features bevatten issues; elk issue is een kleine taak van één agent, beoordeeld door een agent van een andere leverancier ([het werkproces](https://github.com/csitea/csi-spl/blob/master/csi-spl-doc/specs/135-work-process/spec.md)).

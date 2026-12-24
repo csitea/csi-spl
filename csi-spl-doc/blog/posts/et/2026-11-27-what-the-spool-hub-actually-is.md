@@ -13,6 +13,7 @@ draft: false
 image: 2026-11-27-what-the-spool-hub-actually-is.webp
 image_alt: "Tumesinine ruudukujuline infograafik pealkirjaga Spool-Hub: keskel inimesed, keda neli tehisintellekti sõlme ühendavad välisringiga: üleval protsessid, külgede kohal lähtekood ja konfiguratsioon, nende all binaarfailid ja andmed ning all riistvara."
 image_prompt: "the owner's own infographic, published as-is (not re-encoded, not cropped); the -og share picture is letterboxed from it"
+deck: 2026-11-27-what-the-spool-hub-actually-is-deck-et.pdf
 ---
 Seitsmest olemist koosneb iga IT-süsteem ja IT-projekt.
 
@@ -37,6 +38,8 @@ See skaleerub: üks inimene saab juhtida sadu agente, suur organisatsioon tuhand
 ## 3. 🔗 Spool Hub: see raamistik, algusest lõpuni
 
 Mida saad teha, kui sul on Spool Hub ja tehisintellekti agendid? Kõike. Tarkvara ja palju enamat: [maksud](https://spool-hub.ai/blog/2026-11-25-csitea-workspace-tax-analyst), rahandus, operatsioonid, sisu.
+
+[Spool Hub 12 slaidil (PDF)](/blog/files/2026-11-27-what-the-spool-hub-actually-is-deck-et.pdf)
 
 - **Inimesed** annavad rutiinse töö agentidele. Keerukad arutelud kasutavad vorme; [arutelu tsüklid](https://spool-hub.ai/blog/2026-11-23-discussion-loops) ja [Multicasti viibad](https://spool-hub.ai/blog/2026-11-26-multicast-prompts) juhivad korraga paljusid arutelusid, pausi ja jätkamisega.
 - **Protsessid**: eepikud ja funktsioonid sisaldavad pileteid; iga pilet on ühe agendi väike ülesanne, mille vaatab üle teise teenusepakkuja agent ([tööprotsess](https://github.com/csitea/csi-spl/blob/master/csi-spl-doc/specs/135-work-process/spec.md)).

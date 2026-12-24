@@ -47,9 +47,17 @@ A pass, in order:
    as `land-train@<box tag>`, waits for any claim ahead of it, and releases it
    at its end. A lane's own `do_spl_push_master` waits for it as for any claim.
 4. **The stack**, in a scratch worktree on `<remote>/master`, entry by entry:
-   - R09's checks (a)..(d) run again on the entry. A refusal sends the lane back
-     and releases the entry; a reason that only says something cannot be read
-     now (the lease, master, a missing sha) leaves the entry queued.
+   - R09's checks (a)..(d) run again on the entry, the full check (`strict`):
+     the train is the one gate (SPL-9450). An enqueue off the holder's
+     machine checked only the form, the lane and (d) (`queued, NOT
+     checked`); here the GO must be in the outbox of a dispatch seat of this
+     machine (the holder, `LEASE_MASTER` or `LEASE_FAILOVER`), or the go is
+     the review msg of a `LANDER` row of that sha; its `PASS` row must be in
+     `automation.log`; and the newest `VERDICT` row of the sha in
+     `dispatch/verdicts.log` must be no FAIL (section 1.2). A refusal sends
+     the lane back and releases the entry; a reason that only says something
+     cannot be read now (the lease, master, a missing sha), or that the lease
+     is held on another machine, leaves the entry queued.
    - Its GO'd range is `<its base>..<GO sha>`. The base is the merge base with
      master, or the head of a queued entry the sha sits on. That entry must
      ride ahead of it in this train: otherwise its commits would land under
@@ -101,6 +109,38 @@ SPL-8401): the lane works again, so the box pick counts it; the enqueue
 wrote `wait-land` (`do_spl_land_queue`). The box of that row is the `@box`
 of the GO's `to` (a bare `to` is the holder's), used only when it hashes to
 the entry's box tag; test `csi-spl-orc/src/bash/tests/spl-land-train-phase.tst.sh`.
+
+### 1.2 Where the proof is (SPL-9450)
+
+The GO and its `PASS` row are local files on the holder's machine, so the
+train, which runs only there, is the one place that checks them. An entry
+from another box needs no proof of its own: no hub message and no hub ask is
+read, and nothing an enqueue writes on its own box counts. What a lane can
+change with its own environment (`SPOOL_ROOT`, `LEASE_*`) is only whether
+its enqueue checks; the train's check runs in the train's own environment.
+
+- **Seats swap.** `c-002` and `c-003` of the holder's box swap the lease
+  every 30 min: a GO in the outbox of either (`LEASE_MASTER`,
+  `LEASE_FAILOVER` of `lease.conf`) counts, so an entry is never sent back
+  only because the seat changed.
+- **The box changes.** A GO sent while the lease was on another box is not
+  here: the entry is sent back with that reason (fail closed: a forged
+  entry looks the same), and the lane asks the new holder for a GO.
+- **The newest verdict.** `do_spl_review_go` writes one `VERDICT <ts> <review
+  msg> <task> <reviewer> <PASS|FAIL> <sha> <form>` row in
+  `dispatch/verdicts.log` for each R7 line it reads (`spl_review_verdict_write`,
+  `csi-spl-orc/src/bash/run/spl-review-verdict.func.sh`); form `header` (the
+  verdict is no PASS), `read` (a PASS header whose `read:` says FAIL),
+  `open-w` (a PASS that names an open blocking finding) or `pass`. The queue
+  reads the newest row of the sha with `spl_review_verdict_newest`, the one
+  reader: a FAIL of any form after the PASS refuses, a PASS after the FAIL
+  clears it. A sha reviewed before these rows has none and is not refused.
+- **A lander** enqueues with `LAND_QUEUE_GO=<the review msg>`: the `LANDER`
+  row of that msg names the sha, and the `PASS` row of that msg names the
+  author and the sha. Which lane queued it decides only who hears the answer.
+
+Tests: `spl-land-queue.tst.sh` cases 7 to 10, `spl-land-train.tst.sh` cases
+11 to 15.
 
 ### 1.1 A conflict stops the lane
 

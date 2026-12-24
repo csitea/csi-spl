@@ -12,7 +12,8 @@
 #      2a a WAIT row only (rc 10, no GO sent); 2b an owner-go hold (rc 4, no
 #      GO, no PASS row); 2c a GO but no PASS row; 2d a GO from another seat;
 #      2e a GO to another lane; 2f a GO for another sha; 2g no live lease
-#      holder; 2h the holder on another machine; 2i a GO to <id>@<another
+#      holder; 2h the holder on another machine: the check says `queued, NOT
+#      checked` (SPL-9450, case 7 enqueues it); 2i a GO to <id>@<another
 #      box> for the lane <id>@<that box> -> OK (SPL-8524); 2j a GO to another
 #      id on another box; 2k a GO to <id>@<another box> for the lane <id> of
 #      this box (bare, or <id>@<this box>) -> refused: the same agent is the
@@ -28,6 +29,22 @@
 #      writes 000001-done through the hook, show drops it; RED: a hand
 #      delete of an entry (000003) or of a release (000001-done) -> refused,
 #      both stay on the origin (SPL-8288)
+#   7. SPL-9450, off the holder's machine (a live lease held on another one):
+#      7a an entry with no GO here at all -> `queued, NOT checked`, by the
+#      action (enqueued through the real hook) and by a hand push; RED 7b a
+#      sha on master already (d) and 7c a stale lease -> refused, both ways
+#   8. SPL-9450, the dispatch seats swap the lease (LEASE_MASTER /
+#      LEASE_FAILOVER): a GO the former holder sent -> OK; RED a GO in the
+#      outbox of a seat that is no dispatch seat -> refused
+#   9. SPL-9450 (review r1 W3, r2 W1, r2 N1): the newest VERDICT row (verdicts.log) of the
+#      sha decides: RED a FAIL after the PASS, in each form (header: REVIEW
+#      FAIL; read: a PASS header whose read: says FAIL; open-w) -> refused;
+#      a PASS after the FAIL -> OK; review-go's old refusal text alone is no
+#      verdict (the one reader reads VERDICT rows only)
+#  10. SPL-9450, a lander (its go is the review msg, a LANDER row names it):
+#      LANDER + PASS row of that msg -> OK and enqueued; RED the LANDER row of
+#      another sha, no PASS row of that msg, a FAIL newer than the PASS, and
+#      no LANDER row (and no GO) -> refused, by the action and the hook
 # Every case runs on an awk without {n} regex intervals (make_trad_awk), as on
 # Debian 12's mawk: with one in the claim's pick, case 4 is RED (SPL-8323).
 #------------------------------------------------------------------------------
@@ -136,7 +153,7 @@ G4="$(go 4 c-003 c-102 "GO $Bs")"
 refused "2c. a GO but no PASS row" "(b) automation.log has no PASS row for c-102" "$G4"
 passrow 2 c-102 "$Bs"
 G5="$(go 5 c-555 c-102 "GO $Bs")"
-refused "2d. a GO from another seat" "(a) message $G5 is from c-555, not the lease holder c-003" "$G5"
+refused "2d. a GO from another seat" "(a) message $G5 is from c-555, not the dispatch seat c-003 whose outbox holds it" "$G5"
 G6="$(go 6 c-003 c-777 "GO $Bs")"
 refused "2e. a GO to another lane" "(a) message $G6 is to c-777@$BX, not the lane c-102" "$G6"
 G7="$(go 7 c-003 c-102 "GO $A")"
@@ -144,7 +161,8 @@ refused "2f. a GO for another sha" "(c) GO $G7 is for ${A:0:12}, not the entry's
 lease c-003 999
 refused "2g. a stale lease" "(a) no live dispatch lease holder" "$G4"
 lease c-003@far-box
-refused "2h. the holder on another machine" "(a) the dispatch lease is held by c-003@far-box on another machine" "$G4"
+out="$(q lane-b LAND_QUEUE_CMD=check AGENT_ID=c-102 LAND_QUEUE_GO="$G4")"
+has "2h. the holder on another machine: the check is left to the train" "OK LAND-QUEUE: queued, NOT checked: the dispatch lease is held by c-003@far-box on another machine" "$out"
 lease c-003
 G8="$(go 8 c-003 c-102@$BX "GO $Bs (the reviewed sha $Bs)")"
 out="$(q lane-b LAND_QUEUE_CMD=check AGENT_ID=c-102 LAND_QUEUE_GO="$G8")"
@@ -223,6 +241,79 @@ remote_has refs/land-queue/000003 && pass "6. 000003 stays on the origin" || fai
 out="$(handpush lane-a ":refs/land-queue/000001-done")"
 has "6. the hook refuses a hand delete of a release" "land-queue: REFUSED refs/land-queue/000001-done: refs/land-queue/000001-done is deleted" "$out"
 remote_has refs/land-queue/000001-done && pass "6. 000001-done stays on the origin" || fail "6. 000001-done was deleted"
+
+# 7. off the holder's machine
+D="$(clone lane-d)"
+lease c-003@far-box
+out="$(q lane-d LAND_QUEUE_CMD=enqueue DRY_RUN=0 AGENT_ID=c-104 LAND_QUEUE_GO="$(uuid 70)")"
+has "7a. no GO here -> queued, NOT checked" "OK LAND-QUEUE: queued, NOT checked" "$out"
+has "7a. it is enqueued" "of $(own c-104) as land queue entry" "$out"
+grep -q "land-queue: refs/land-queue/[0-9]*: queued, NOT checked" "$T/pplog/pre-push.log" && pass "7a. the real hook let it in unchecked" || fail "7a. no unchecked line in the hook log"
+out="$(handpush lane-d "$(entry lane-d 000030 "$(own c-104)" "$D" "$(uuid 71)"):refs/land-queue/000030")"
+has "7a. a hand push is let in the same way" "land-queue: refs/land-queue/000030: queued, NOT checked" "$(cat "$T/pplog/pre-push.log")"
+remote_has refs/land-queue/000030 && pass "7a. 000030 is on the origin" || fail "7a. 000030 is not on the origin"
+lease c-003@far-box
+out="$(q lane-d LAND_QUEUE_CMD=check AGENT_ID=c-104 LAND_QUEUE_GO="$(uuid 72)" LAND_QUEUE_SHA="$DOCS")"
+has "7b. RED off the holder's machine a sha on master -> refused" "REFUSED LAND-QUEUE: (d) ${DOCS:0:12} is on origin/master already" "$out"
+out="$(handpush lane-d "$(entry lane-d 000031 "$(own c-104)" "$DOCS" "$(uuid 72)"):refs/land-queue/000031")"
+has "7b. the hook refuses it too" "land-queue: REFUSED refs/land-queue/000031: (d)" "$out"
+lease c-003@far-box 999
+out="$(q lane-d LAND_QUEUE_CMD=check AGENT_ID=c-104 LAND_QUEUE_GO="$(uuid 73)")"
+has "7c. RED a stale lease held elsewhere -> refused" "REFUSED LAND-QUEUE: (a) no live dispatch lease holder" "$out"
+out="$(handpush lane-d "$(entry lane-d 000032 "$(own c-104)" "$D" "$(uuid 73)"):refs/land-queue/000032")"
+has "7c. the hook refuses it too" "land-queue: REFUSED refs/land-queue/000032: (a) no live dispatch lease holder" "$out"
+lease c-003
+
+# 8. the dispatch seats swap the lease
+printf 'LEASE_MASTER=c-002\nLEASE_FAILOVER=c-003\n' >"$SR/dispatch/lease.conf"
+lease c-002
+GS="$(go 80 c-003 c-104 "GO $D")"; passrow 80 c-104 "$D"
+out="$(q lane-d LAND_QUEUE_CMD=check AGENT_ID=c-104 LAND_QUEUE_GO="$GS")"
+has "8. a GO the former holder c-003 sent counts while c-002 holds" "OK LAND-QUEUE: GO $GS from c-003 to c-104" "$out"
+mkdir -p "$SR/c-555/outbox"
+G81="$(go 81 c-555 c-104 "GO $D")"; mv "$SR/c-003/outbox/"*"-${G81:0:8}.json" "$SR/c-555/outbox/"
+out="$(q lane-d LAND_QUEUE_CMD=check AGENT_ID=c-104 LAND_QUEUE_GO="$G81")"
+has "8. RED a GO in the outbox of a seat that is no dispatch seat -> refused" "REFUSED LAND-QUEUE: (a) no message $G81 in the outbox of a dispatch seat of this machine (c-002,c-003)" "$out"
+rm -f "$SR/dispatch/lease.conf"; lease c-003
+
+# 9. the newest verdict of the sha
+verdict() { echo "VERDICT 2026-12-24T0$1:00:00Z $(uuid 9$1$2) dispatch-x g-52$1@$BX $3 $D $4" >>"$SR/dispatch/verdicts.log"; }
+verdict 1 0 PASS pass
+has "9. control: PASS row + a PASS verdict -> OK" "OK LAND-QUEUE: GO $GS" "$(q lane-d LAND_QUEUE_CMD=check AGENT_ID=c-104 LAND_QUEUE_GO="$GS")"
+echo "2026-12-24T01:30:00Z review-go $(uuid 919) action=refused rc=1 task=dispatch-x holder=c-003 note_rc=0 why=PASS header but its read: says FAIL from g-529@$BX for ${D:0:12}" >>"$SR/dispatch/automation.log"
+has "9. review-go's refusal text alone is no verdict row" "OK LAND-QUEUE: GO $GS" "$(q lane-d LAND_QUEUE_CMD=check AGENT_ID=c-104 LAND_QUEUE_GO="$GS")"
+for f in header read open-w; do
+  n=$((n9 = ${n9:-1} + 1)); verdict "$n" 0 FAIL "$f"
+  out="$(q lane-d LAND_QUEUE_CMD=enqueue DRY_RUN=0 AGENT_ID=c-104 LAND_QUEUE_GO="$GS")"
+  has "9. RED a FAIL ($f) after the PASS -> refused by the action" "REFUSED LAND-QUEUE: (b) the newest review verdict of ${D:0:12} is a FAIL ($f) from g-52$n@$BX" "$out"
+  out="$(handpush lane-d "$(entry lane-d 000040 "$(own c-104)" "$D" "$GS"):refs/land-queue/000040")"
+  has "9. RED a FAIL ($f) after the PASS -> refused by the hook" "land-queue: REFUSED refs/land-queue/000040: (b) the newest review verdict" "$out"
+  verdict 5 "$n" PASS pass
+  has "9. a PASS after that FAIL ($f) -> OK" "OK LAND-QUEUE: GO $GS" "$(q lane-d LAND_QUEUE_CMD=check AGENT_ID=c-104 LAND_QUEUE_GO="$GS")"
+done
+remote_has refs/land-queue/000040 && fail "9. a FAILed sha reached the origin" || pass "9. no FAILed entry reached the origin"
+
+# 10. a lander
+E="$(clone lane-e)"
+lrow() { echo "LANDER 2026-12-24T07:07:09Z $1 dispatch-w $2 $3 SPL-1 pid0 c003-spl1-land-${3:0:8} $(uuid 1999)" >>"$SR/dispatch/automation.log"; }
+R10="$(uuid 100)"; lrow "$R10" c-222 "$E"; echo "PASS 2026-12-24T07:07:08Z $R10 dispatch-w c-222 g-525 $E" >>"$SR/dispatch/automation.log"
+out="$(q lane-e LAND_QUEUE_CMD=enqueue DRY_RUN=0 AGENT_ID=c-301 LAND_QUEUE_GO="$R10")"
+has "10. a lander: LANDER + PASS row of the review msg -> OK" "OK LAND-QUEUE: LANDER of review $R10 for ${E:0:12} (author c-222, its PASS row), queued by c-301@$BX" "$out"
+has "10. the lander's entry is enqueued" "of $(own c-301) as land queue entry" "$out"
+lref() {  # <label> <reason> <go> [sha]: the action on lane-e as c-302, then a hand push
+  out="$(q lane-e LAND_QUEUE_CMD=enqueue DRY_RUN=0 AGENT_ID=c-302 LAND_QUEUE_GO="$3" LAND_QUEUE_SHA="${4:-$E}")"
+  has "$1: the action refuses" "REFUSED LAND-QUEUE: $2" "$out"
+  out="$(handpush lane-e "$(entry lane-e 000050 "$(own c-302)" "${4:-$E}" "$3"):refs/land-queue/000050")"
+  has "$1: the hook refuses a hand push" "land-queue: REFUSED refs/land-queue/000050: $2" "$out"
+}
+git -C "$T/lane-e" commit -q --allow-empty -m "feat(x, SPL-1): e2"; E2="$(git -C "$T/lane-e" rev-parse HEAD)"
+lref "10. RED the LANDER row of another sha" "(c) the LANDER row of review $R10 is for ${E:0:12}, not the entry's ${E2:0:12}" "$R10" "$E2"
+R11="$(uuid 101)"; lrow "$R11" c-222 "$E"
+lref "10. RED no PASS row of that review msg" "(b) automation.log has no PASS row of review $R11 for c-222" "$R11"
+lref "10. RED no LANDER row and no GO" "(a) no message $(uuid 102) in the outbox of a dispatch seat of this machine (c-003) and no LANDER row names it" "$(uuid 102)"
+echo "VERDICT 2026-12-24T09:00:00Z $(uuid 103) dispatch-w g-530@$BX FAIL $E header" >>"$SR/dispatch/verdicts.log"
+lref "10. RED a FAIL newer than the lander's PASS" "(b) the newest review verdict of ${E:0:12} is a FAIL (header)" "$R10"
+remote_has refs/land-queue/000050 && fail "10. a refused lander entry reached the origin" || pass "10. no refused lander entry reached the origin"
 
 echo "spl-land-queue: $fails failure(s)"
 [[ "$fails" == 0 ]]

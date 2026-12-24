@@ -1869,6 +1869,7 @@ _spl_review_go_one() {
   rx='^review: ([acgmq]-[0-9]{3,})@([A-Za-z0-9._-]+) ([a-z]+) ([A-Z]+) ([0-9a-f]{40}) '
   [[ "$line" =~ $rx ]] || { _spl_review_go_hold "$@" 1 "not an R7 line with a 40-hex sha"; return 1; }
   rid="${BASH_REMATCH[1]}" rbox="${BASH_REMATCH[2]}" rven="${BASH_REMATCH[3]}" verdict="${BASH_REMATCH[4]}" sha="${BASH_REMATCH[5]}"
+  _spl_review_go_verdict "$line" "$verdict" "$5" "$6" "$mid" "$task" "$rid@$rbox" "$sha"
   [[ "$verdict" == PASS ]] || ! _spl_review_go_placed "$rid" "$mbox" "$sha" "$task" "$here" || spl_lane_phase_set "$author" build "$abox" "$6"
   [[ "$verdict" == PASS ]] || { _spl_review_go_hold "$@" 1 "REVIEW $verdict from $rid@$rbox for ${sha:0:12}$(_spl_review_go_postland '[^ ]+' "$sha" "$log" &&
     echo '; it landed docs-only before its R7 (POSTLAND): revert it and place a fix lane')"; return 1; }
@@ -1930,6 +1931,24 @@ _spl_review_go_one() {
   _spl_review_go_send "$holder" "$mid" "$task" "$author" "$abox" "$rid" "$sha" "$log" "$dry" "${rtask:-$task}" "$where" || return $?
   declare -F spl_review_go_lander >/dev/null || source "$PROJ_PATH/src/bash/run/spl-review-go-lander.func.sh"
   spl_review_go_lander "$holder" "$mid" "${rtask:-$task}" "$author" "$abox" "$rid" "$sha" "$branch" "$abrief" "$log" "$dry" "$p_brief"
+}
+
+# _spl_review_go_verdict <line> <verdict> <log> <dry> <msg> <task> <reviewer@box>
+# <sha>: the VERDICT row of this R7 line (spl-review-verdict.func.sh,
+# SPL-9450), the one record of its verdict the land queue reads: FAIL for a
+# verdict that is no PASS (header), a PASS header whose read: says FAIL (read)
+# and a PASS that names an open blocking finding (open-w); else PASS. A dry
+# run writes none.
+_spl_review_go_verdict() {
+  local form=pass v=PASS
+  [[ "$4" == 1 ]] && return 0
+  if [[ "$2" != PASS ]]; then form=header
+  elif _spl_review_go_read_fail "$1"; then form=read
+  elif _spl_review_go_open_w "$1" >/dev/null; then form=open-w
+  fi
+  [[ "$form" == pass ]] || v=FAIL
+  declare -F spl_review_verdict_write >/dev/null || source "$PROJ_PATH/src/bash/run/spl-review-verdict.func.sh"
+  spl_review_verdict_write "$3" "$5" "$6" "$7" "$v" "$8" "$form" || do_log "WARN msg $5: no VERDICT row written to $3" >&2
 }
 
 # _spl_review_go_docs <holder> <msg> <task> <line> <log> <dry> <from>: a

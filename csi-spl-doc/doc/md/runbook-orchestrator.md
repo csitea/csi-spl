@@ -295,11 +295,20 @@ never pushes itself.
   `do_spl_land_train` every minute on the dispatch lease holder's box
   (SPL-7813; off: `LAND_TRAIN_CRON=0` in the dispatch `lease.conf`). The
   train and its knobs: `csi-spl-doc/specs/016-spool-testability/land-train.md`.
-- **Only lanes on the holder's machine can enqueue:** the queue checks the
-  GO in the holder's outbox and its `PASS` row in `automation.log`, which
-  exist only on that machine, so a lane on another box is `REFUSED` (check
-  (a)). It fails closed; until that is solved, turn the cnf switch on only
-  with this known, and a lane off the holder's box pushes with `LAND_TRAIN=0`.
+- **A lane on any box can enqueue; the train is the one gate** (SPL-9450):
+  on the holder's machine the enqueue checks (a) the GO in the outbox of a
+  dispatch seat there (the holder, `LEASE_MASTER` or `LEASE_FAILOVER`: a GO
+  the former holder sent still counts after the seats swap), or, for a
+  lander, the `LANDER` row of its review msg, (b) its `PASS` row and that the
+  newest `VERDICT` row of the sha (`dispatch/verdicts.log`, written by
+  `do_spl_review_go` for every verdict) is no FAIL, (d) not on master. Off the
+  holder's machine, with a live lease, it checks the form, the lane and (d)
+  only and says `queued, NOT checked`; the pre-push hook lets such an entry
+  in the same way. The train re-checks every entry on the holder's machine
+  before it rides: no GO, no `PASS` row, another sha or a newer FAIL sends
+  the lane back, so a forged entry costs only its place in line. An entry
+  whose GO was sent while the lease was on another box is sent back too:
+  ask the holder for a GO.
 - **A killed train sends nothing back** (SPL-9450): the train journals each
   push first; a run killed after its push and before its releases is
   finished by the next pass, which reads the journal's top on master as

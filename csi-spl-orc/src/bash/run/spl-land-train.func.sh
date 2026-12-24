@@ -262,7 +262,7 @@ _spl_land_train_stack() {
   for e in "$@"; do
     read -r seq lane sha go <<<"$e"
     top="${LT_TOP[$LT_N]}"
-    why="$(_spl_land_queue_verify "$LT_WT" "$LT_REMOTE" "$lane" "$sha" "$go")" ||
+    why="$(_spl_land_queue_verify "$LT_WT" "$LT_REMOTE" "$lane" "$sha" "$go" strict)" ||
       { _spl_land_train_refused "$e" "$why"; continue; }
     m="$(_spl_land_train_migration "$sha")"
     if [[ -n "$m" && -n "$mig" ]]; then

@@ -8,14 +8,23 @@
 # @description sha and go (the GO message id); a release is
 # @description refs/land-queue/<NNNNNN>-done. Both are created once, never moved
 # @description or forced, as the land slot's refs: the remote is the lock and
-# @description every box reads it. Only a GO enqueues: an entry is refused
-# @description unless (a) the go message is a `GO <sha>` from the live dispatch
-# @description lease holder to that lane, in the holder's outbox on this
-# @description machine, (b) automation.log has the PASS row review-go writes
-# @description after that GO for that lane, (c) the GO's sha equals the entry's
-# @description and the row's, and (d) the sha is not on <remote>/master yet. A
-# @description WAIT row, an owner-go hold (no GO, no PASS row) and a post-land
-# @description PASS of a landed docs-only sha are therefore refused. The
+# @description every box reads it. Only a GO lands, and the land train is the
+# @description one gate (SPL-9450): it checks every entry again on the dispatch
+# @description lease holder's machine before it rides. There, an entry is
+# @description refused unless (a) the go message is a `GO <sha>` to that lane
+# @description from a dispatch seat of this machine (the holder, LEASE_MASTER
+# @description or LEASE_FAILOVER: the seats swap the lease) in its outbox, or
+# @description the review msg a LANDER row names (a lander of the sha), (b)
+# @description automation.log has the PASS row review-go writes with that GO
+# @description and the newest VERDICT row of the sha is no FAIL, (c) the GO's
+# @description sha equals the entry's and the row's, and (d) the sha is not on
+# @description <remote>/master yet. A WAIT row, an owner-go hold (no GO, no
+# @description PASS row) and a post-land PASS of a landed docs-only sha are
+# @description therefore refused. Off the holder's machine (a live lease held
+# @description on another one) an enqueue checks the form, the lane and (d)
+# @description and says `queued, NOT checked`: the GO and the rows are not
+# @description there, the train checks them, and a forged entry costs only its
+# @description place in line. The
 # @description pre-push hook runs the same check on every refs/land-queue/*
 # @description push (spl_land_queue_hook) and refuses a moved or deleted entry
 # @description (SPL-8288: a delete would drop another lane's place in line, and
@@ -68,6 +77,8 @@ _spl_land_queue_libs() {
   declare -F spl_lease_read >/dev/null || source "$d/spl-dispatch-lease.func.sh"
   # shellcheck source=/dev/null
   declare -F _spl_land_slot_owner >/dev/null || source "$d/spl-land-slot.func.sh"
+  # shellcheck source=/dev/null
+  declare -F spl_review_verdict_newest >/dev/null || source "$d/spl-review-verdict.func.sh"
 }
 
 # _spl_land_queue_put <dir> <remote> <check|enqueue> <dry> - the enqueue (or
@@ -157,24 +168,52 @@ _spl_land_queue_show() {
   done <<<"$rows"
 }
 
-# _spl_land_queue_verify <dir> <remote> <lane id@box-tag> <sha> <go> - the
-# only-a-GO check, (a) to (d). Prints what it found; 1 with the first refusal.
+# _spl_land_queue_verify <dir> <remote> <lane id@box-tag> <sha> <go> [strict]
+# - the only-a-GO check. On the holder's machine (a) to (d); off it, with a
+# live lease, (d) alone and `queued, NOT checked` (the train checks the rest
+# there); `strict` (the train) refuses that. Prints what it found; 1 with the
+# first refusal.
 _spl_land_queue_verify() {
-  local dir="$1" remote="$2" lane="$3" sha="$4" go="$5" holder gosha why
+  local dir="$1" remote="$2" lane="$3" sha="$4" go="$5" holder why no rc=0
   spl_lease_init ro >/dev/null 2>&1 || { echo "(a) the dispatch lease cannot be read"; return 1; }
   spl_lease_conf; spl_lease_read
-  holder="$(_spl_land_queue_holder)" || { echo "$holder"; return 1; }
-  gosha="$(_spl_land_queue_go "$holder" "$go" "$lane")" || { echo "$gosha"; return 1; }
+  holder="$(_spl_land_queue_holder)" || rc=$?
+  if (( rc == 2 )) && [[ "${6:-}" != strict ]]; then
+    why="$(_spl_land_queue_unlanded "$dir" "$remote" "$sha")" || { echo "$why"; return 1; }
+    echo "queued, NOT checked: the dispatch lease is held by $LH on another machine; the land train checks the GO, the PASS row and the newest verdict of ${sha:0:12} there before it rides (not on $remote/master)"
+    return 0
+  fi
+  (( rc == 0 )) || { echo "$holder"; return 1; }
+  why="$(_spl_land_queue_proof "$holder" "$lane" "$sha" "$go")" || { echo "$why"; return 1; }
+  no="$(_spl_land_queue_failed "$sha")" && { echo "$no"; return 1; }
+  no="$(_spl_land_queue_unlanded "$dir" "$remote" "$sha")" || { echo "$no"; return 1; }
+  echo "$why, not on $remote/master"
+}
+
+# _spl_land_queue_proof <holder> <lane id@box-tag> <sha> <go> - (a) to (c):
+# a GO in the outbox of a dispatch seat of this machine, else the LANDER row
+# of the review msg <go>. Prints what it found; 1 with the reason.
+_spl_land_queue_proof() {
+  local holder="$1" lane="$2" sha="$3" go="$4" f gosha author row
+  f="$(_spl_land_queue_go_file "$holder" "$go")"
+  if [[ -z "$f" ]]; then
+    row="$(_spl_land_queue_lander_row "$go")"
+    [[ -n "$row" ]] || { echo "(a) no message $go in the outbox of a dispatch seat of this machine ($(_spl_land_queue_seats "$holder" | paste -sd, -)) and no LANDER row names it (a GO sent while the lease was on another box is not here: ask the holder for a GO)"; return 1; }
+    read -r _ _ _ _ author gosha _ <<<"$row"
+    [[ "$gosha" == "$sha" ]] || { echo "(c) the LANDER row of review $go is for ${gosha:0:12}, not the entry's ${sha:0:12}"; return 1; }
+    _spl_land_queue_pass_row "$author" "$sha" "$go" || { echo "(b) automation.log has no PASS row of review $go for $author ${sha:0:12}"; return 1; }
+    echo "LANDER of review $go for ${sha:0:12} (author $author, its PASS row), queued by $(_spl_land_slot_shown "$lane")"; return 0
+  fi
+  gosha="$(_spl_land_queue_go "$f" "$holder" "$go" "$lane")" || { echo "$gosha"; return 1; }
   [[ "$gosha" == "$sha" ]] || { echo "(c) GO $go is for ${gosha:0:12}, not the entry's ${sha:0:12}"; return 1; }
   _spl_land_queue_pass_row "${lane%@*}" "$sha" ||
     { echo "(b) automation.log has no PASS row for ${lane%@*} ${sha:0:12} (a WAIT row or an owner-go hold sends no GO)"; return 1; }
-  why="$(_spl_land_queue_unlanded "$dir" "$remote" "$sha")" || { echo "$why"; return 1; }
-  echo "GO $go from $holder to $(_spl_land_slot_shown "$lane") for ${sha:0:12}, its PASS row, not on $remote/master"
+  echo "GO $go from $(_spl_land_queue_field_of "$f" from) to $(_spl_land_slot_shown "$lane") for ${sha:0:12}, its PASS row"
 }
 
 # _spl_land_queue_holder - after spl_lease_read (LH, LT): the bare id of the
 # live dispatch lease holder of this machine; 1 with the reason when there is
-# none, it is stale or it is held on another machine (its outbox and
+# none or it is stale, 2 when it is held on another machine (its outboxes and
 # automation.log are not here).
 _spl_land_queue_holder() {
   local age
@@ -182,33 +221,56 @@ _spl_land_queue_holder() {
   if [[ "$LH" == none || "$LT" == 0 ]] || (( age > LEASE_STALE )); then
     echo "(a) no live dispatch lease holder (${LH:-none}, ${age} s): no GO can be checked"; return 1
   fi
-  spl_lease_remote && { echo "(a) the dispatch lease is held by $LH on another machine: enqueue where its GO and PASS row are"; return 1; }
+  spl_lease_remote && { echo "(a) the dispatch lease is held by $LH on another machine: the GO and the PASS row are checked where the holder is"; return 2; }
   spl_lease_holder_id
 }
 
-# _spl_land_queue_go <holder> <go> <lane id@box-tag> - prints the sha of the
-# GO message <go> in the holder's outbox when it is from the holder to that
-# lane: the same agent id on the same box (a bare `to` is a lane of the
-# holder's box); 1 with the reason otherwise.
+# _spl_land_queue_seats <holder> - the dispatch seats of this machine whose
+# GO counts, one per line: the holder, then LEASE_MASTER and LEASE_FAILOVER
+# (lease.conf). The two swap the lease every 30 min, so a GO the former
+# holder sent stays a GO (SPL-9450).
+_spl_land_queue_seats() {
+  printf '%s\n' "$1" "${LEASE_MASTER:-}" "${LEASE_FAILOVER:-}" | awk '/^[A-Za-z0-9_-]+$/ && !seen[$0]++'
+}
+
+# _spl_land_queue_go_file <holder> <go> - the outbox file of message <go> of
+# a dispatch seat of this machine, the seat's own outbox; empty when none.
+_spl_land_queue_go_file() {
+  local s c
+  while read -r s; do
+    for c in "${SPOOL_ROOT:-/var/spool-hub}/$s/outbox/"*"-${2:0:8}.json"; do
+      [[ -f "$c" ]] && grep -qF "\"$2\"" "$c" && { echo "$c"; return 0; }
+    done
+  done < <(_spl_land_queue_seats "$1")
+}
+
+# _spl_land_queue_field_of <file> <key> - a message's field, first line.
+_spl_land_queue_field_of() {
+  python3 -c 'import json,sys
+v = json.load(open(sys.argv[1])).get(sys.argv[2]) or ""
+print(str(v).splitlines()[0] if v else "")' "$1" "$2" 2>/dev/null
+}
+
+# _spl_land_queue_go <file> <holder> <go> <lane id@box-tag> - prints the sha
+# of the GO message <go> (in <file>, a dispatch seat's outbox) when it is from
+# that seat to that lane: the same agent id on the same box (a bare `to` is a
+# lane of the holder's box); 1 with the reason otherwise.
 _spl_land_queue_go() {
-  local f="" c out from to kind body sha
-  for c in "${SPOOL_ROOT:-/var/spool-hub}/$1/outbox/"*"-${2:0:8}.json"; do
-    [[ -f "$c" ]] && grep -qF "\"$2\"" "$c" && { f="$c"; break; }
-  done
-  [[ -n "$f" ]] || { echo "(a) no message $2 in the outbox of the lease holder $1"; return 1; }
+  local f="$1" out from to kind body sha seat
+  seat="${f%/outbox/*}"; seat="${seat##*/}"
   out="$(python3 -c 'import json,sys
 m = json.load(open(sys.argv[1]))
 if m.get("msg_id") != sys.argv[2]: sys.exit(1)
-print("\t".join(str(m.get(k, "")).replace("\t", " ").splitlines()[0] if m.get(k) else "-" for k in ("from", "to", "kind", "body")))' "$f" "$2" 2>/dev/null)" ||
-    { echo "(a) message $2 in the outbox of $1 cannot be read"; return 1; }
+print("\t".join(str(m.get(k, "")).replace("\t", " ").splitlines()[0] if m.get(k) else "-" for k in ("from", "to", "kind", "body")))' "$f" "$3" 2>/dev/null)" ||
+    { echo "(a) message $3 in the outbox of $seat cannot be read"; return 1; }
   IFS=$'\t' read -r from to kind body <<<"$out"
-  [[ "${from%@*}" == "$1" ]] || { echo "(a) message $2 is from $from, not the lease holder $1"; return 1; }
+  [[ "${from%@*}" == "$seat" ]] || { echo "(a) message $3 is from $from, not the dispatch seat $seat whose outbox holds it (the lease holder $2)"; return 1; }
   [[ "$to" == *@* ]] || to="$to@$(_spl_land_queue_holder_box)"
   # ids repeat across boxes (roles 001-003 everywhere, 004-999 per box): a GO
   # to c-002@<box A> never counts for c-002@<box B> (SPL-8524); the holder enqueues
   # an author on another box as LAND_QUEUE_LANE=<id>@<box>
-  [[ "$(_spl_land_slot_owner "$to")" == "$3" ]] || { echo "(a) message $2 is to $to, not the lane $(_spl_land_slot_shown "$3") of this entry"; return 1; }
-  [[ "$body" =~ ^GO\ ([0-9a-f]{40})($|[^0-9a-f]) ]] || { echo "(a) message $2 is no GO <sha> (kind $kind)"; return 1; }
+  [[ "$(_spl_land_slot_owner "$to")" == "$4" ]] || { echo "(a) message $3 is to $to, not the lane $(_spl_land_slot_shown "$4") of this entry"; return 1; }
+  [[ "$body" =~ ^GO\ ([0-9a-f]{40})($|[^0-9a-f]) ]] || { echo "(a) message $3 is no GO <sha> (kind $kind)"; return 1; }
   sha="${BASH_REMATCH[1]}"
   echo "$sha"
 }
@@ -219,11 +281,29 @@ _spl_land_queue_holder_box() {
   if [[ "$LH" == *@* ]]; then echo "${LH##*@}"; else spl_box_name; fi
 }
 
-# _spl_land_queue_pass_row <lane> <sha> - 0 when automation.log holds the PASS
-# row `PASS <ts> <msg> <task> <lane> <reviewer> <sha>` for that lane and sha.
+# _spl_land_queue_pass_row <lane> <sha> [review msg] - 0 when automation.log
+# holds the PASS row `PASS <ts> <msg> <task> <lane> <reviewer> <sha>` for that
+# lane and sha (and that review msg).
 _spl_land_queue_pass_row() {
-  awk -v a="$1" -v s="$2" '$1 == "PASS" && NF == 7 && $5 == a && $7 == s { f = 1 } END { exit !f }' \
+  awk -v a="$1" -v s="$2" -v m="${3:-}" '$1 == "PASS" && NF == 7 && $5 == a && $7 == s && (m == "" || $3 == m) { f = 1 } END { exit !f }' \
     "$LEASE_DIR/automation.log" 2>/dev/null
+}
+
+# _spl_land_queue_failed <sha> - 0 (prints why) when the newest review verdict
+# of the sha is a FAIL, any form (spl_review_verdict_newest: the one reader of
+# the VERDICT rows review-go writes); 1 when it is a PASS or there is none.
+_spl_land_queue_failed() {
+  local v m r form
+  read -r v m r form <<<"$(spl_review_verdict_newest "$LEASE_DIR/automation.log" "$1")"
+  [[ "$v" == FAIL ]] || return 1
+  echo "(b) the newest review verdict of ${1:0:12} is a FAIL ($form) from $r, review msg $m: it does not land on an older PASS"
+}
+
+# _spl_land_queue_lander_row <review msg> - the newest LANDER row of it
+# (spl-review-go-lander.func.sh: `LANDER <ts> <msg> <task> <author> <sha>
+# <issue> <patch-id> <slug> <ask>`), empty when none.
+_spl_land_queue_lander_row() {
+  awk -v m="$1" '$1 == "LANDER" && NF == 10 && $3 == m { r = $0 } END { if (r != "") print r }' "$LEASE_DIR/automation.log" 2>/dev/null
 }
 
 # _spl_land_queue_unlanded <dir> <remote> <sha> - (d): 0 when the sha is a

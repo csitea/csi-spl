@@ -36,6 +36,17 @@
 #  10. SPL-9450 (review r1 T1): a run killed BEFORE its push left a journal
 #      whose top is not on master -> no entry is released for it, the entry
 #      stays queued, lands for real in that pass, nobody is sent back
+#  11. SPL-9450, a lane of another box (its own spool root lb, the lease held
+#      on tb): its enqueue says `queued, NOT checked`; with its GO on tb the
+#      train lands it; RED a forged one (no GO anywhere) is queued the same
+#      way, and the train sends it back: it does not land
+#  12. SPL-9450 (review r1 W3, r2 W1): RED a FAIL verdict newer than the PASS
+#      (verdicts.log) -> the train sends it back, it does not land
+#  13. SPL-9450, the dispatch seats swap the lease between the enqueue and
+#      the train (c-003 sent the GO, c-002 holds now): the entry lands
+#  14. SPL-9450, the lease moved to this box from another one: the GO is not
+#      here -> sent back with that reason, never stacked
+#  15. SPL-9450, a lander (its go the review msg, a LANDER row) lands
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -301,6 +312,68 @@ lacks "10. no release for the push that never landed" "landed-${dead:0:12}" "$(d
 on_master "$S1" && pass "10. the entry lands for real" || { fail "10. the change is lost: not on master"; printf '%s\n' "$out" | tail -n 8; }
 has "10. it is released for the real land" "why: landed-$(master | cut -c1-12)" "$(donemsg "$q10")"
 [[ ! -s "$T/send.log" ]] && pass "10. nobody is sent back" || { fail "10. sent back"; cat "$T/send.log"; }
+
+# 11. a lane of another box
+LB="$T/lbspool"
+mkdir -p "$LB/dispatch"; printf 'c-003@%s %s\n' "$BX" "$(date +%s)" >"$LB/dispatch/lease"
+onlb() { in_orc SPOOL_ROOT="$LB" SPOOL_BOX_TAG=lb SPOOL_DESK_BOX=lb TMPDIR="$T/tmp" "$@" 2>&1; }
+lbq() {  # <dir> <id> <sha> <go>: the enqueue on lb
+  git -C "$1" push -q -f origin "$3:refs/heads/review/$2"
+  SNIPPET='cd "$WT" && do_spl_land_queue' onlb WT="$1" LAND_QUEUE_CMD=enqueue LAND_QUEUE_GO="$4" LAND_QUEUE_SHA="$3" AGENT_ID="$2" DRY_RUN=0
+}
+: >"$T/send.log"
+WY="$(lanewt c-150)"; Y1="$(commit "$WY" y1.txt y1)"; go c-150@lb "$Y1"; passrow c-150 "$Y1"
+out="$(lbq "$WY" c-150 "$Y1" "$GO_ID")"
+has "11. the off-box enqueue is queued, NOT checked" "OK LAND-QUEUE: queued, NOT checked" "$out"
+has "11. it is an entry" "as land queue entry" "$out"; q11="$(lastseq)"
+WZ="$(lanewt c-151)"; Z1="$(commit "$WZ" z1.txt z1)"
+out="$(lbq "$WZ" c-151 "$Z1" "$(uuid 7001)")"
+has "11. RED a forged off-box entry (no GO anywhere) is queued the same way" "as land queue entry" "$out"; q11f="$(lastseq)"
+out="$(train LAND_TRAIN_CMD=run DRY_RUN=0 "$(late)")"
+on_master "$Y1" && pass "11. the off-box lane with its GO lands" || { fail "11. c-150 did not land"; printf '%s\n' "$out" | tail -n 8; }
+has "11. its entry is released landed" "why: landed-" "$(donemsg "$q11")"
+! on_master "$Z1" && pass "11. the forged entry does not land" || fail "11. a forged entry is on master"
+has "11. the train refuses the forged entry" "the land queue check refused it again: (a) no message $(uuid 7001)" "$out"
+has "11. the forged entry is released sent-back" "why: sent-back" "$(donemsg "$q11f")"
+
+# 12. a FAIL newer than the PASS
+: >"$T/send.log"
+W12="$(lanewt c-153)"; P12="$(commit "$W12" p12.txt p12)"; enqueue "$W12" c-153 "$P12"; q12="$(lastseq)"
+echo "VERDICT 2026-12-24T08:00:00Z $(uuid 7004) dispatch-t g-526@$BX FAIL $P12 read" >>"$SR/dispatch/verdicts.log"
+out="$(train LAND_TRAIN_CMD=run DRY_RUN=0 "$(late)")"
+! on_master "$P12" && pass "12. RED the FAILed sha does not land" || fail "12. a FAILed sha is on master"
+grep -q -- "--to c-153 --kind reject .*the newest review verdict of ${P12:0:12} is a FAIL (read)" "$T/send.log" && pass "12. the lane is sent back with the FAIL" || { fail "12. not sent back"; cat "$T/send.log"; }
+has "12. its entry is released sent-back" "why: sent-back" "$(donemsg "$q12")"
+
+# 13. the dispatch seats swap the lease
+: >"$T/send.log"
+W13="$(lanewt c-154)"; P13="$(commit "$W13" p13.txt p13)"; enqueue "$W13" c-154 "$P13"
+printf 'LEASE_MASTER=c-002\nLEASE_FAILOVER=c-003\n' >"$SR/dispatch/lease.conf"; lease c-002
+out="$(train LAND_TRAIN_CMD=run DRY_RUN=0 "$(late)")"
+on_master "$P13" && pass "13. a GO of the former holder lands under the new one" || { fail "13. c-154 did not land"; printf '%s\n' "$out" | tail -n 8; }
+[[ ! -s "$T/send.log" ]] && pass "13. nobody is sent back for the seat change" || { fail "13. sent back"; cat "$T/send.log"; }
+rm -f "$SR/dispatch/lease.conf"; lease c-003
+
+# 14. the lease moved here from another box: the GO is not here
+: >"$T/send.log"
+W14="$(lanewt c-155)"; P14="$(commit "$W14" p14.txt p14)"; enqueue "$W14" c-155 "$P14"; q14="$(lastseq)"
+rm -f "$SR/c-003/outbox/"*"-${GO_ID:0:8}.json"
+out="$(train LAND_TRAIN_CMD=run DRY_RUN=0 "$(late)")"
+! on_master "$P14" && pass "14. an entry whose GO is not on this box does not land" || fail "14. it landed"
+grep -q -- "--to c-155 --kind reject .*a GO sent while the lease was on another box is not here: ask the holder for a GO" "$T/send.log" && pass "14. it is sent back with that reason" || { fail "14. not sent back"; cat "$T/send.log"; }
+has "14. its entry is released sent-back" "why: sent-back" "$(donemsg "$q14")"
+
+# 15. a lander
+: >"$T/send.log"
+W15="$(lanewt c-156)"; P15="$(commit "$W15" p15.txt p15)"; R15="$(uuid 7015)"
+echo "PASS 2026-12-24T07:07:08Z $R15 dispatch-w c-202 g-525 $P15" >>"$SR/dispatch/automation.log"
+echo "LANDER 2026-12-24T07:07:09Z $R15 dispatch-w c-202 $P15 SPL-1 pid0 c003-spl1-land-${P15:0:8} $(uuid 7016)" >>"$SR/dispatch/automation.log"
+git -C "$W15" push -q -f origin "$P15:refs/heads/review/c-156"
+out="$(SNIPPET='cd "$WT" && do_spl_land_queue' in_orc WT="$W15" LAND_QUEUE_CMD=enqueue LAND_QUEUE_GO="$R15" AGENT_ID=c-156 DRY_RUN=0 2>&1)"
+has "15. setup: the lander's entry is queued" "OK LAND-QUEUE: LANDER of review $R15" "$out"
+out="$(train LAND_TRAIN_CMD=run DRY_RUN=0 "$(late)")"
+on_master "$P15" && pass "15. the lander's sha lands" || { fail "15. the lander did not land"; printf '%s\n' "$out" | tail -n 8; }
+[[ -s "$SR/c-156/lifetime/push-master/pushes.log" ]] && pass "15. the lander's range is recorded" || fail "15. no pushes.log for c-156"
 
 echo "spl-land-train: $fails failure(s)"
 [[ "$fails" == 0 ]]

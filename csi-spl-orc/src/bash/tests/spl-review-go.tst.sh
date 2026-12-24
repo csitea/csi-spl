@@ -46,6 +46,8 @@
 #        a count labelled R<n> or control right before a W<n> label -> GO; bare
 #        and labelled FAIL W<n> and a count with no such label stay held
 #        (SPL-5148)
+#        SPL-9450: cases 1, 9 and 15 check the VERDICT row of each verdict in
+#        dispatch/verdicts.log (FAIL header / read / open-w, PASS pass)
 #        planted red controls' `-> FAIL 3,19` / `-> 0 failed` results and
 #        their `W<n> plants:` labels -> GO; a JUDGMENT FAIL W1, a FAIL W2 or an
 #        open W2 beside them stay held (SPL-8943)
@@ -548,6 +550,7 @@ refused() {
 reset
 f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok FAIL)" 01000000-0000-4000-8000-000000000001)
 run REVIEW_GO_MSG="$f"; refused "1. RED CONTROL: a FAIL verdict escalates" $? 1 "REVIEW FAIL from g-111@boxa"
+grep -qE "^VERDICT [^ ]+ 01000000-0000-4000-8000-000000000001 [^ ]+ g-111@boxa FAIL $SHA header$" "$S/dispatch/verdicts.log" && pass "1. SPL-9450: its VERDICT row says FAIL (header)" || fail "1. SPL-9450: its VERDICT row says FAIL (header): $(cat "$S/dispatch/verdicts.log" 2>&1)"
 grep -q 'REJECT' "$T/s/sent.log" && fail "1. a REJECT was sent" || pass "1. no automated REJECT or send-back"
 
 # --- 2. RED CONTROL: same vendor ------------------------------------------------------
@@ -631,6 +634,7 @@ else fail "9. rc=$rc sent=$(cat "$T/s/sent.log") out=$(tail -4 "$T/out")"; fi
 if [[ $(count "$LOG") == 1 ]] && grep -qE "^PASS 20[0-9-]+T[0-9:]+Z 09000000-0000-4000-8000-000000000009 $TASK c-222 g-111 $SHA$" "$LOG"; then
   pass "9. automation.log: PASS <ts> <msg_id> <task_id> <author_id> <reviewer_id> <sha>"
 else fail "9. log=$(cat "$LOG" 2>/dev/null)"; fi
+grep -qE "^VERDICT [^ ]+ 09000000-0000-4000-8000-000000000009 [^ ]+ g-111@boxa PASS $SHA pass$" "$S/dispatch/verdicts.log" && pass "9. SPL-9450: its VERDICT row says PASS" || fail "9. SPL-9450: its VERDICT row says PASS: $(cat "$S/dispatch/verdicts.log" 2>&1)"
 run REVIEW_GO_MSG="$f"; rc=$?
 (( rc == 0 )) && [[ $(gos) == 1 ]] && pass "9. the same message again sends no second GO" || fail "9. resent rc=$rc gos=$(gos)"
 reset
@@ -867,6 +871,7 @@ run REVIEW_GO_MSG="$f"; refused "14. the owner-go scan reads the Author brief: c
 reset
 f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS | sed 's/read: 1 PASS 0 failures/read: 9 PASS; JUDGMENT FAIL W1 a.sh:3 drops the lock/')" 15000000-0000-4000-8000-000000000001)
 run REVIEW_GO_MSG="$f"; refused "15. RED CONTROL: a PASS header whose read: says JUDGMENT FAIL W1" $? 1 "read: says FAIL"
+grep -qE "^VERDICT [^ ]+ 15000000-0000-4000-8000-000000000001 [^ ]+ g-111@boxa FAIL $SHA read$" "$S/dispatch/verdicts.log" && pass "15. SPL-9450 (review r2 W1): its VERDICT row says FAIL (read)" || fail "15. SPL-9450 (review r2 W1): its VERDICT row says FAIL (read): $(cat "$S/dispatch/verdicts.log" 2>&1)"
 reset
 f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS | sed 's/read: 1 PASS 0 failures/read: 9 PASS, red control 2 FAIL, restored 9 PASS/')" 15000000-0000-4000-8000-000000000002)
 run REVIEW_GO_MSG="$f"; rc=$?
@@ -908,6 +913,7 @@ run REVIEW_GO_MSG="$f"; refused "15. RED CONTROL: plants in read: and a bare FAI
 reset
 f=$(msg 20261028T115900Z g-111@boxa "$(pline "$plants; W2 a.sh:3 drops the lock")" 15000000-0000-4000-8000-000000000024)
 run REVIEW_GO_MSG="$f"; refused "15. RED CONTROL: plants in read: and an open W2 finding is held" $? 13 "open blocking finding(s) in read: (W2)"
+grep -qE "^VERDICT [^ ]+ 15000000-0000-4000-8000-000000000024 [^ ]+ g-111@boxa FAIL $SHA open-w$" "$S/dispatch/verdicts.log" && pass "15. SPL-9450: an open W finding's VERDICT row says FAIL (open-w)" || fail "15. open-w VERDICT: $(cat "$S/dispatch/verdicts.log" 2>&1)"
 
 # --- 16. a second review seat for the same author and sha ----------------------------------------------------------
 waits() { count "$LOG" '^WAIT '; }

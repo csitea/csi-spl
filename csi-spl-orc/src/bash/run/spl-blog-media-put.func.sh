@@ -1,6 +1,7 @@
 #!/bin/bash
 #------------------------------------------------------------------------------
-# @description Put ONE blog picture into the env's private blog-media bucket
+# @description Put ONE blog picture, or one PDF deck a post links (SPL-9279),
+# @description into the env's private blog-media bucket
 # @description (spec 111, iac step 054) and prove it landed byte for byte.
 # @description
 # @description Every local check runs BEFORE any gcloud call, so a bad file or
@@ -11,6 +12,8 @@
 # @description   - it is not empty and not over 300 KB (307200 bytes)
 # @description   - the object name is YYYY-MM-DD-<slug>.webp or .jpg (an -og slug too),
 # @description     so a key like `../x` or `$(...)` is refused here
+# @description   - a deck is <post-id>-deck-<lang>.pdf instead, starts with the
+# @description     %PDF- magic bytes and is at most 8 MB (8388608 bytes)
 # @description The bucket is cnf env.steps."054-gcs-blog-media".media_bucket_name,
 # @description never a literal. The identity is the per-env project SA
 # @description (do_gcp_pin_account: private CLOUDSDK_CONFIG, --account on every
@@ -22,12 +25,13 @@
 # @description its sha256 must equal the source's: the read-back is the
 # @description verdict, not the exit code of the upload.
 # @param ENV (required) - dev or prd
-# @param BLOG_IMG_SRC (required) - the local .webp (or .jpg) file
+# @param BLOG_IMG_SRC (required) - the local .webp (or .jpg, or a deck's .pdf) file
 # @param BLOG_IMG_NAME (required) - the object name, e.g. 2026-10-09-hello-world.webp
 # @param DRY_RUN (optional) - default 1: checks and reads only, writes nothing
 # @param BLOG_IMG_REPLACE (optional) - 1 overwrites an object with another sha256
 # @example ENV=dev BLOG_IMG_SRC=/tmp/x.webp BLOG_IMG_NAME=2026-10-09-hello-world.webp ./run -a do_spl_blog_media_put
 # @example ENV=prd BLOG_IMG_SRC=/tmp/x.webp BLOG_IMG_NAME=2026-10-09-hello-world.webp DRY_RUN=0 ./run -a do_spl_blog_media_put
+# @example ENV=dev BLOG_IMG_SRC=/tmp/x.pdf BLOG_IMG_NAME=2026-10-09-hello-world-deck-fi.pdf ./run -a do_spl_blog_media_put
 #------------------------------------------------------------------------------
 do_spl_blog_media_put() {
   local src="${BLOG_IMG_SRC:-}" name="${BLOG_IMG_NAME:-}" sha bucket uri rc=0
@@ -70,6 +74,7 @@ spl_blog_media_put_verified() {
   fi
   local type=image/webp
   [[ "$uri" == *.jpg ]] && type=image/jpeg
+  [[ "$uri" == *.pdf ]] && type=application/pdf
   gcloud storage cp "$src" "$uri" --content-type="$type" --account="$GCP_ACCOUNT" >/dev/null 2>"$work/put.err" ||
     { do_log "FATAL $ENV: cannot put $uri: $(tail -n 2 "$work/put.err" | tr '\n' ' ')"; return 1; }
   have="$(spl_blog_media_remote_sha "$uri" "$work/readback")" || return 1
@@ -84,6 +89,7 @@ spl_blog_media_put_check() {
   local src="$1" name="$2" size
   [[ -n "$src" ]] || { do_log "FATAL BLOG_IMG_SRC is required (the local .webp file)"; return 1; }
   [[ -f "$src" && -r "$src" ]] || { do_log "FATAL BLOG_IMG_SRC $src is not a readable file"; return 1; }
+  [[ "$name" == *.pdf ]] && { spl_blog_media_put_check_deck "$src" "$name"; return; }
   [[ "$name" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9]+(-[a-z0-9]+)*\.(webp|jpg)$ ]] ||
     { do_log "FATAL BLOG_IMG_NAME '$name' must be YYYY-MM-DD-<slug>.webp or YYYY-MM-DD-<slug>-og.webp, or the same as .jpg (slug: a-z, 0-9, -)"; return 1; }
   size="$(stat -c %s "$src")"
@@ -96,6 +102,19 @@ spl_blog_media_put_check() {
   fi
   [[ "$(head -c 4 "$src")" == RIFF && "$(dd if="$src" bs=1 skip=8 count=4 2>/dev/null)" == WEBP ]] ||
     { do_log "FATAL $src is not a webp: its first bytes are not RIFF....WEBP"; return 1; }
+}
+
+# spl_blog_media_put_check_deck <src> <name>: the refusals of a PDF deck, which
+# has its own name form and size limit; the pictures' limits stay as they are.
+spl_blog_media_put_check_deck() {
+  local src="$1" name="$2" size
+  [[ "$name" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9]+(-[a-z0-9]+)*-deck-[a-z]{2,3}\.pdf$ ]] ||
+    { do_log "FATAL BLOG_IMG_NAME '$name' must be <post-id>-deck-<lang>.pdf (post id: YYYY-MM-DD-<slug>)"; return 1; }
+  size="$(stat -c %s "$src")"
+  (( size > 0 )) || { do_log "FATAL $src is empty"; return 1; }
+  (( size <= 8388608 )) || { do_log "FATAL $src is $size bytes, over the 8 MB (8388608 bytes) limit of a deck"; return 1; }
+  [[ "$(head -c 5 "$src" | tr -d '\0')" == %PDF- ]] ||
+    { do_log "FATAL $src is not a pdf: its first bytes are not %PDF-"; return 1; }
 }
 
 # spl_blog_media_bucket -> the env's 054 bucket from the effective cnf, or a

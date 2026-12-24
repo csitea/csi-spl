@@ -59,6 +59,7 @@ type submitRequest struct {
 	TypedBy   string          `json:"typed_by,omitempty"`
 	RefTaskID string          `json:"ref_task_id,omitempty"`
 	ReplyTo   string          `json:"reply_to,omitempty"`
+	Origin    string          `json:"origin,omitempty"` // spec 150 3.3.3: an older sidecar drops it, the topic starts as before
 	// LiveAck (spec 053 S1, SPL-6517, live_ack.go) is a shown ack instead of
 	// an envelope: the sidecar writes TAck frames and answers {acked}.
 	LiveAck *submitLiveAck `json:"live_ack,omitempty"`
@@ -97,7 +98,7 @@ func (c *Client) submit(ctx context.Context, raw []byte, cl Claims) (string, err
 	}
 	defer conn.Close()
 
-	line, err := json.Marshal(submitRequest{V: 1, Env: raw, TypedBy: cl.TypedBy, RefTaskID: cl.RefTaskID, ReplyTo: cl.ReplyTo})
+	line, err := json.Marshal(submitRequest{V: 1, Env: raw, TypedBy: cl.TypedBy, RefTaskID: cl.RefTaskID, ReplyTo: cl.ReplyTo, Origin: cl.Origin})
 	if err != nil {
 		return "", err
 	}
@@ -315,7 +316,7 @@ func (s *SubmitServer) handle(ctx context.Context, conn net.Conn) {
 		reply(submitResponse{Error: err.Error()})
 		return
 	}
-	f, err := s.send(ctx, env, Claims{TypedBy: req.TypedBy, RefTaskID: req.RefTaskID, ReplyTo: req.ReplyTo})
+	f, err := s.send(ctx, env, Claims{TypedBy: req.TypedBy, RefTaskID: req.RefTaskID, ReplyTo: req.ReplyTo, Origin: req.Origin})
 	var he *HubError
 	switch {
 	case errors.As(err, &he):

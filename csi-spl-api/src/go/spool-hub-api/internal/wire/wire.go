@@ -377,6 +377,13 @@ type Frame struct {
 	// topic, and never puts it on a frame to a box.
 	RefTaskID string `json:"ref_task_id,omitempty"`
 
+	// send (spec 150 section 3.3.3, SPL-9415): the discussion (a topic uuid)
+	// or issue (a key) a new topic is started from; the topic takes its
+	// priority. Outside the signed envelope like RefTaskID; the hub keeps it
+	// only when the sender may read that origin, and never puts it on a
+	// frame to a box.
+	Origin string `json:"origin,omitempty"`
+
 	// send (spec 182 v0.19 section 11): the msg_id this post replies to
 	// (used by silent discussion loops to match a seat's reply to a specific
 	// loop prompt without hiding unrelated posts by the same seat). Outside

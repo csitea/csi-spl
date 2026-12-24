@@ -72,6 +72,10 @@ type SendArgs struct {
 	// ReplyTo is the msg_id this post replies to (spec 182 v0.19 section 11,
 	// `spool send --reply-to`). Hub mode only: rides on the send frame as reply_to.
 	ReplyTo string
+	// Origin is the discussion (topic uuid) or issue (key) a --channel post
+	// starts its new topic from (spec 150 3.3.3, `spool send --origin`): the
+	// topic takes its priority. Hub mode only: rides on the send frame.
+	Origin string
 	// Answers makes the send the answer to that message (spec 068 4.2,
 	// `spool send --answers <msg_id> [--if-gen <n>]`), from the seat that
 	// holds it on responsible_gen IfGen. Hub mode only, never queued: the hub
@@ -171,8 +175,8 @@ func checkRecordOf(cfg *config.Config, in SendArgs) error {
 		return fmt.Errorf("--record-of needs hub mode ($SPOOL_HUB_URL)")
 	case !refRe.MatchString(in.RecordOf):
 		return fmt.Errorf("--record-of must be the msg_id (a uuid) of the delivered message, got %q", in.RecordOf)
-	case in.ToBox != "" || in.Channel != "" || in.Answers != "" || in.TypedBy != "" || in.Ref != "" || in.ReplyTo != "":
-		return fmt.Errorf("--record-of records a message of this box: no --to-box, --channel, --answers, --typed-by, --ref or --reply-to")
+	case in.ToBox != "" || in.Channel != "" || in.Answers != "" || in.TypedBy != "" || in.Ref != "" || in.ReplyTo != "" || in.Origin != "":
+		return fmt.Errorf("--record-of records a message of this box: no --to-box, --channel, --answers, --typed-by, --ref, --reply-to or --origin")
 	case len(in.FileIDs)+len(in.FileRefs)+len(in.DirBlobs)+len(in.DirRefs)+len(in.PutFiles) > 0:
 		return fmt.Errorf("--record-of carries no attachments")
 	}
@@ -232,6 +236,9 @@ func checkSend(cfg *config.Config, in *SendArgs) error {
 	if err := checkReplyTo(cfg, *in); err != nil {
 		return err
 	}
+	if err := checkOrigin(cfg, *in); err != nil {
+		return err
+	}
 	return checkFiller(in)
 }
 
@@ -250,6 +257,25 @@ func checkRef(cfg *config.Config, in SendArgs) error {
 		return fmt.Errorf("--ref names the topic a DM is about: drop --channel and reply in the topic with --task")
 	case in.Answers != "":
 		return fmt.Errorf("--ref names the topic a DM is about: drop --answers")
+	}
+	return nil
+}
+
+// originRe is a --origin: a topic uuid or an issue key <PREFIX>-<n>.
+var originRe = regexp.MustCompile(`^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[A-Za-z][A-Za-z0-9]{0,9}-[1-9][0-9]{0,8})$`)
+
+// checkOrigin refuses a --origin the hub could not use: it names where a new
+// channel topic starts from (spec 150 3.3.3), so it needs hub mode and --channel.
+func checkOrigin(cfg *config.Config, in SendArgs) error {
+	switch {
+	case in.Origin == "":
+		return nil
+	case cfg.HubURL == "":
+		return fmt.Errorf("--origin needs hub mode ($SPOOL_HUB_URL)")
+	case !originRe.MatchString(in.Origin):
+		return fmt.Errorf("--origin must be a topic uuid (task_id) or an issue key (SPL-123), got %q", in.Origin)
+	case in.Channel == "":
+		return fmt.Errorf("--origin names where a new channel topic starts from: it needs --channel")
 	}
 	return nil
 }
@@ -384,7 +410,7 @@ func sendHub(ctx context.Context, cfg *config.Config, in SendArgs, atts []msg.At
 	case in.Answers != "":
 		d, err = hc.SendAnswerMessage(ctx, m, in.ToBox, in.Answers, in.IfGen)
 	case in.Channel != "":
-		d, err = hc.SendChannelTyped(ctx, m, in.Channel, in.TypedBy)
+		d, err = hc.SendChannelClaims(ctx, m, in.Channel, hubclient.Claims{TypedBy: in.TypedBy, Origin: in.Origin})
 	default:
 		d, err = hc.SendMessageClaims(ctx, m, in.ToBox, hubclient.Claims{TypedBy: in.TypedBy, RefTaskID: in.Ref, ReplyTo: in.ReplyTo})
 	}

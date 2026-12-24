@@ -881,6 +881,10 @@ type Claims struct {
 	// ReplyTo is the msg_id this post replies to (spec 182 v0.19 section 11,
 	// `spool send --reply-to`). Rides outside the signed envelope like RefTaskID.
 	ReplyTo string
+	// Origin is the discussion (topic uuid) or issue (key) a new topic is
+	// started from (spec 150 3.3.3, `spool send --origin`): the topic takes
+	// its priority. Rides outside the signed envelope like RefTaskID.
+	Origin string
 	// TurnID is the turn this post closes, the msg_id of the delivered
 	// message it answers, and Usage the model's own usage record of that
 	// turn (specs/121 section 7, internal/spool/usage_report.go). A turn
@@ -894,7 +898,7 @@ type Claims struct {
 
 // SendClaims is Send with cl on the frame.
 func (s *Session) SendClaims(ctx context.Context, env *wire.Envelope, cl Claims) (wire.Frame, error) {
-	return s.sendFrame(ctx, env, wire.Frame{TypedBy: cl.TypedBy, RefTaskID: cl.RefTaskID, ReplyTo: cl.ReplyTo, TurnID: cl.TurnID, Usage: cl.Usage})
+	return s.sendFrame(ctx, env, wire.Frame{TypedBy: cl.TypedBy, RefTaskID: cl.RefTaskID, ReplyTo: cl.ReplyTo, Origin: cl.Origin, TurnID: cl.TurnID, Usage: cl.Usage})
 }
 
 // SendAnswer is Send for a post that answers msg answers (spec 068 4.2),
@@ -916,7 +920,7 @@ func (s *Session) sendFrame(ctx context.Context, env *wire.Envelope, extra wire.
 	}
 	id := m.MsgID
 	send := func() (wire.Frame, error) {
-		return s.request(ctx, wire.Frame{Type: wire.TSend, Env: raw, TypedBy: extra.TypedBy, RefTaskID: extra.RefTaskID, ReplyTo: extra.ReplyTo, Answers: extra.Answers, IfGen: extra.IfGen,
+		return s.request(ctx, wire.Frame{Type: wire.TSend, Env: raw, TypedBy: extra.TypedBy, RefTaskID: extra.RefTaskID, ReplyTo: extra.ReplyTo, Origin: extra.Origin, Answers: extra.Answers, IfGen: extra.IfGen,
 			TurnID: extra.TurnID, Usage: extra.Usage, RecordOnly: extra.RecordOnly}, wire.TSent,
 			func(r wire.Frame) bool { return r.MsgID == id || (r.Type == wire.TError && r.MsgID == "") })
 	}

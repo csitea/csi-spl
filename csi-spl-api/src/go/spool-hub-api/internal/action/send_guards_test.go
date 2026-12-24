@@ -122,3 +122,28 @@ func TestSendGuardCheckReplyTo(t *testing.T) {
 		})
 	}
 }
+
+// Spec 150 3.3.3 (SPL-9415): --origin names a topic uuid or an issue key,
+// in hub mode, on a --channel post.
+func TestSendGuardCheckOrigin(t *testing.T) {
+	cases := []struct {
+		name string
+		hub  string
+		in   SendArgs
+		want string
+	}{
+		{"no origin", "", SendArgs{}, ""},
+		{"local mode", "", SendArgs{Origin: sgUUID, Channel: "ops"}, "--origin needs hub mode ($SPOOL_HUB_URL)"},
+		{"not a topic or key", sgHub, SendArgs{Origin: "/t/" + sgUUID, Channel: "ops"}, `--origin must be a topic uuid (task_id) or an issue key (SPL-123), got "/t/` + sgUUID + `"`},
+		{"no channel", sgHub, SendArgs{Origin: sgUUID}, "--origin names where a new channel topic starts from: it needs --channel"},
+		{"a topic", sgHub, SendArgs{Origin: sgUUID, Channel: "ops"}, ""},
+		{"an issue key", sgHub, SendArgs{Origin: "SPL-9415", Channel: "ops"}, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := sgErr(checkOrigin(sgCfg(c.hub), c.in)); got != c.want {
+				t.Errorf("checkOrigin = %q, want %q", got, c.want)
+			}
+		})
+	}
+}

@@ -115,3 +115,32 @@ func TestFlushRejectsUnreadableWithReason(t *testing.T) {
 		t.Fatalf("reason = %s (%v), want a local reason: status 0, the parse error, a time", raw, err)
 	}
 }
+
+// Spec 150 3.3.3 (SPL-9415): a queued channel post keeps its origin claim
+// beside the envelope, so the flush sends it, and the claim file goes with it.
+func TestPendingKeepsOriginClaim(t *testing.T) {
+	c := testClient(t)
+	priv, err := sign.LoadPrivate(c.Cfg.KeysDir, "box-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := spool.New(c.Cfg).Compose("GRK-03", "CLE-07", "", "task", "a tangent", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := wire.NewEnvelope(priv, "box-a", "box-b", m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := c.writePending(m, env, Claims{Origin: "SPL-9415"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := pendingClaims(p).Origin; got != "SPL-9415" {
+		t.Fatalf("pending origin %q, want SPL-9415", got)
+	}
+	removePending(p)
+	if _, err := os.Stat(p + originSuffix); !os.IsNotExist(err) {
+		t.Fatalf("the origin claim file outlived its envelope: %v", err)
+	}
+}

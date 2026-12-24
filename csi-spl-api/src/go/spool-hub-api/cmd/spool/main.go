@@ -561,6 +561,7 @@ func cmdSend(cfg *config.Config, args []string) int {
 	recordOf := fs.String("record-of", "", "hub mode: send a record-only copy of the message with this msg_id, already delivered on this box (spec 058 section 7); the hub stores it and delivers it to no box")
 	ref := fs.String("ref", "", "hub mode: the channel topic (task_id) this DM is about (spec 067); it rides the send frame as ref_task_id, kept only when --from may read the topic")
 	replyTo := fs.String("reply-to", "", "hub mode: the msg_id this post replies to (spec 182 v0.19, silent discussion loops); it rides the send frame as reply_to")
+	origin := fs.String("origin", "", "hub mode, with --channel: the discussion (topic uuid) or issue (key) this new topic starts from (spec 150 3.3.3); the topic takes its priority, kept only when --from may read it")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
@@ -574,6 +575,7 @@ func cmdSend(cfg *config.Config, args []string) int {
 		FileIDs: fileIDs, FileRefs: fileRefs, DirBlobs: dirBlobs, DirRefs: dirRefs,
 		PutFiles: putFiles, ToBox: *toBox, TypedBy: *typedBy, Channel: *channel,
 		Answers: *answers, IfGen: *ifGen, Ref: *ref, ReplyTo: *replyTo, Accepts: *accept, RecordOf: *recordOf,
+		Origin: *origin,
 	}
 	out, err := action.SendCtx(ctx, cfg, in)
 	if err != nil {

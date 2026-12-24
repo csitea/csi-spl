@@ -1820,6 +1820,8 @@
     "discussion": "Diskusija",
     "comment_placeholder": "Komentārs",
     "comment_empty": "Komentāru vēl nav.",
+    "comment_mirror_open": "Pieminēts {where}: atvērt ziņojumu tur",
+    "comment_mirror_other": "cita tēma",
     "shortcuts": "C jauna. J un K pārvieto. Enter atver. S statuss. P prioritāte. A atbildīgais. L etiķete. Esc aizver.",
     "add_label": "Pievienot etiķeti",
     "label_name": "Etiķetes nosaukums",

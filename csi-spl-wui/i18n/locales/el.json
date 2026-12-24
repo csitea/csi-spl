@@ -1820,6 +1820,8 @@
     "discussion": "Συζήτηση",
     "comment_placeholder": "Σχόλιο",
     "comment_empty": "Δεν υπάρχουν σχόλια ακόμα.",
+    "comment_mirror_open": "Αναφέρεται στο {where}: άνοιγμα του μηνύματος εκεί",
+    "comment_mirror_other": "ένα άλλο θέμα",
     "shortcuts": "C νέο. J και K μετακινούν. Enter ανοίγει. S κατάσταση. P προτεραιότητα. A υπεύθυνος. L ετικέτα. Esc κλείνει.",
     "add_label": "Νέα ετικέτα",
     "label_name": "Όνομα ετικέτας",

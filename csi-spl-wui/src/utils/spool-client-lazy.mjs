@@ -11,6 +11,7 @@
  */
 import { channelSlug, parseMention } from './channel-feed.mjs'
 import { channelsFromView, normalizeViewMessage } from './view-api.mjs'
+import { dedupeByMsgId, mirrorFields } from './issue-comments.mjs'
 import { storageGet, storageGetJson, storageSetJson } from './prefs.mjs'
 import { CHANNEL_ORDER_MAX, MOCK_CHANNEL_ORDER_KEY, normalizeChannelOrder } from './channel-order.mjs'
 import { credentialsFor, isPublicChannel, normalizeChannelId, rosterHumanIds, sha256Hex } from './spool-client.mjs'
@@ -1987,6 +1988,24 @@ async function getIssueHistory(ctx, ref, { includeArchived = false } = {}) {
   return live(`/v1/view/issues/${encodeURIComponent(String(ref || ''))}/history${includeArchived ? '?include_archived=1' : ''}`)
 }
 
+/**
+ * Spec 212 5.1 (SPL-9441): the issue's Discussion tab, GET
+ * /v1/issues/{ref}/comments → `{ key, task_id, messages, next }`, oldest
+ * first, each msg_id once; a mirrored message keeps `mirrored` and its
+ * `source_*` fields.
+ */
+async function getIssueComments(ctx, ref, { limit = 50 } = {}) {
+  const { live, mock, issuesMock } = ctx
+  if (mock) {
+    const { issue } = issuesMock().get(ref, { includeArchived: true })
+    return (await ctx.answers()).mockIssueCommentFeed(ctx.state, issue, { limit })
+  }
+  const data = await live(`/v1/issues/${encodeURIComponent(String(ref || ''))}/comments?limit=${encodeURIComponent(String(limit))}`)
+  const task = String((data && data.task_id) || '')
+  const rows = Array.isArray(data && data.messages) ? data.messages : []
+  return { key: String((data && data.key) || ''), task_id: task, messages: dedupeByMsgId(rows.map((m) => ({ ...normalizeViewMessage(m, task), ...mirrorFields(m) }))), next: (data && data.next) || null }
+}
+
 /** issues-v1 §3: create → `{ issue }`. Refusals keep their token (bad_issue, unknown_label, bad_assignee, unknown_parent). */
 async function createIssue(ctx, body = {}) {
   const { live, mock, issuesMock } = ctx
@@ -3307,6 +3326,7 @@ export const lazySpoolMethods = {
   listIssues,
   getIssue,
   getIssueHistory,
+  getIssueComments,
   createIssue,
   updateIssue,
   deleteIssue,

@@ -1039,19 +1039,23 @@
           <!-- SPL-982 (owner, topic 8296eeec): a comment is a message card like every
                other one: the same header, the emoji 5px after the time, reactions,
                the row menu, and the thread's titles / 5 rows / full clip -->
-          <MessageCard
-            v-for="c in comments"
-            :key="c.msg_id"
-            class="issues-comment"
-            data-test="issues-comment"
-            :data-clip-mode="clipMode"
-            :msg="c"
-            :clip-mode="clipMode"
-            :editable="canEdit(c)"
-            @edited="onCommentEdited"
-            @deleted="onCommentDeleted"
-            @reacted="onCommentReacted"
-          />
+          <!-- spec 212 5.2 (SPL-9441): a message elsewhere that names this
+               issue's key is a read-only comment; its pill opens its topic -->
+          <template v-for="c in comments" :key="c.msg_id">
+            <IssueCommentSource v-if="c.mirrored" :msg="c" />
+            <MessageCard
+              class="issues-comment"
+              data-test="issues-comment"
+              :data-mirrored="c.mirrored ? '1' : undefined"
+              :data-clip-mode="clipMode"
+              :msg="c"
+              :clip-mode="clipMode"
+              :editable="!c.mirrored && canEdit(c)"
+              @edited="onCommentEdited"
+              @deleted="onCommentDeleted"
+              @reacted="onCommentReacted"
+            />
+          </template>
           <!-- SPL-5710 (HUM-24, topic bc7c22e1): the comment box sits right
                under the comments, with a visible "Comment" label; an
                unlabelled box below the discussions read as "no comment field" -->

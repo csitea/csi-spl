@@ -1820,6 +1820,8 @@
     "discussion": "Diskussion",
     "comment_placeholder": "Kommentar",
     "comment_empty": "Inga kommentarer ännu.",
+    "comment_mirror_open": "Nämnt i {where}: öppna meddelandet där",
+    "comment_mirror_other": "ett annat ämne",
     "shortcuts": "C nytt. J och K flyttar. Enter öppnar. S status. P prioritet. A tilldelad. L etikett. Esc stänger.",
     "add_label": "Lägg till etikett",
     "label_name": "Etikettnamn",

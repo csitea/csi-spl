@@ -128,6 +128,55 @@ whose fixture briefs carry no `Kind:` or `Topic:`. The switch goes to
 `refuse` only with the dispatcher's GO, after those briefs and fixtures
 carry the lines.
 
+### 3.2 The coding contract (spec 208 section 1.2, SPL-9259)
+
+A brief whose `Kind:` is in cnf `env.box.brief_contract.kinds`
+(`simple_coding`, `complex_coding`, `tests`) also names its contract before
+code is written. Write it from the template
+`csi-spl-orc/src/bash/run/assets/spl-brief-header-check/coding-brief-template.md`.
+Each of the five fields needs a body:
+
+| field | what it names |
+|---|---|
+| Inputs | what the code reads: env vars and their defaults, files, cnf keys, endpoints, flags |
+| Outputs | what it writes or prints: files, log lines, exit codes, hub rows, messages |
+| Edge cases | each case and what must happen |
+| Touched modules | the paths the lane edits, and the paths it must not touch |
+| Red test | the test and its cases that fail on `origin/master` and pass on the head |
+
+A field is a `## <Field>` section (any heading level, an optional number
+such as `### 3. Red test`, an optional `(note)`) whose first line is its
+body, or a `<Field>: <text>` line, bare, bold or a list item; an empty
+`**Edge cases:**` line takes the list item under it. The case is ignored.
+An empty body, `TBD`, `TODO`, `n/a`, `-`, `?`, a one-line `<placeholder>`
+or a bare `none` is missing; `none (<why>)` is not.
+
+Not checked: a kind outside the list (docs, i18n, orchestration, secret)
+and a brief whose placement slug matches one of
+`env.box.brief_contract.exempt_slugs`. Those are the briefs code writes:
+review, R7 and panel seats, the standing review, landers
+(`<holder>-<issue>-land-<sha8>`), takeovers, resumes, rebases, and the
+alert, supply and fill rows.
+
+The mode is its own cnf switch, `env.box.brief_contract.mode`
+(`BRIEF_CONTRACT_CHECK` overrides it for one run):
+
+| mode | `do_spl_brief_header_check` | the enqueue |
+|---|---|---|
+| `warn` (the cnf value) | one `WARN brief contract (spec 208 1.2, mode warn)` line, rc 0 | one WARN line, the ask is queued |
+| `refuse` | one `FATAL brief contract refused` line, rc 1 | the ask is not queued: one `FATAL ask not queued, brief contract (spec 208 1.2)` line |
+| `off` | skipped | skipped |
+
+`SPAWN_HEADER_CHECK=refuse` does not turn the contract to `refuse`.
+`SPAWN_HEADER_CHECK=off` skips both: `do_spl_archived_queue_park` puts a
+parked row back that way. The check runs at the enqueue of a NEW row only.
+The placer never reads it, so a row queued before the rule is placed as
+before. `BRIEF_HEADER_QUEUE=1` counts the rows without a contract in
+`no_contract=`. On 2026-12-24, over the live queue, it read `rows=109
+would_refuse=0 no_brief=0 ok=109 no_contract=59`. That is why the mode
+starts at `warn`; the dispatch holder sets `refuse` once new briefs carry
+the fields.
+
 ## 4. join.py: the window start for the 14-day re-measure
 
 `join.py` takes an optional third argument, the window start (ISO UTC), for

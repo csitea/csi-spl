@@ -25,6 +25,22 @@
 #  10. Blocker: (SPL-7709): `Blocker: <why>` and bold `**Blocker:** <why>`
 #      pass; an empty `Blocker:` is refused and named; a Blocker: line below
 #      the first "## " heading is not a header line (passes)
+#  11. spec 208 1.2 (SPL-9259), the coding contract: Inputs, Outputs, Edge
+#      cases, Touched modules, Red test as a section, a bold or list line, a
+#      numbered heading; RED CONTROL: refuse names all five on a brief with
+#      none; each one missing alone is named alone; empty, TBD, none, n/a, a
+#      <placeholder> are missing, "none (<why>)" is not; a docs kind and the
+#      exempt slugs are not checked; no cnf brief_contract = no check
+#  12. the template's placeholders count as missing, the filled template
+#      passes; the real cnf starts in warn for the three coding kinds;
+#      the O3 doc and the verdict line point to the template
+#  13. a brief written by the auto lander passes under refuse (control: the
+#      same text under a hand slug is held); every code-written slug form
+#      is exempt in the real cnf
+#  14. the enqueue: warn queues with one WARN, refuse refuses the NEW row,
+#      SPAWN_HEADER_CHECK=refuse does not flip it, off skips it; the placer
+#      never reads it
+#  15. BRIEF_HEADER_QUEUE=1 counts no_contract
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -178,6 +194,124 @@ out="$(run_chk BRIEF_FILE="$T/briefs/blke.md")"; rc=$?
 brief blkd "$FULL"$'\n\n## Notes\nBlocker:'
 out="$(run_chk BRIEF_FILE="$T/briefs/blkd.md")"; rc=$?
 [[ $rc == 0 ]] && has "10. an empty Blocker: below the first ## heading is no header line" "OK brief" "$out" || fail "10. body Blocker rc $rc" "$out"
+
+# 11. the coding contract (spec 208 1.2, SPL-9259) --------------------------
+CC="$T/contract.yaml"
+cat >"$CC" <<'YAML'
+env:
+  box:
+    agent_split_by_kind:
+      alpha:          { claude: 100, backup: agy }
+      beta:           { agy: 100, backup: claude }
+    brief_contract:
+      mode: warn
+      kinds: [alpha]
+      exempt_slugs: ['-review(er)?$', '-land(-[0-9a-f]{8})?$', '-takeover(-r[0-9]+)?$']
+YAML
+CON=$'\n## Inputs\nBRIEF_FILE, the cnf\n\n## Outputs\none line, rc 0 or 1\n\n**Edge cases:**\n- an empty brief\n\n- Touched modules: src/bash/run/x.func.sh\n\n### 3. Red test (fails on master)\nx.tst.sh case 1'
+brief c-full "$FULL$CON"
+brief c-none "$FULL"
+cchk() { run_chk BRIEF_HEADER_CNF="$CC" "$@"; }
+out="$(cchk BRIEF_FILE="$T/briefs/c-full.md")"; rc=$?
+[[ $rc == 0 && "$out" != *"WARN brief contract"* ]] && pass "11. a coding brief with all five contract fields (section, bold + list, list item, numbered heading) passes, no WARN" || fail "11. full contract rc $rc" "$out"
+out="$(cchk BRIEF_FILE="$T/briefs/c-none.md" BRIEF_CONTRACT_CHECK=refuse)"; rc=$?
+[[ $rc == 1 ]] && has "11. RED CONTROL: refuse: no contract is refused, ONE line naming all five" "FATAL brief contract refused: brief $T/briefs/c-none.md: Contract: missing Inputs, Outputs, Edge cases, Touched modules, Red test" "$out" || fail "11. refuse rc $rc" "$out"
+out="$(cchk BRIEF_FILE="$T/briefs/c-none.md")"; rc=$?
+[[ $rc == 0 ]] && has "11. warn (the cnf default): passes with ONE WARN" "WARN brief contract (spec 208 1.2, mode warn)" "$out" || fail "11. warn rc $rc" "$out"
+for f in Inputs Outputs "Edge cases" "Touched modules" "Red test"; do
+  python3 - "$f" "$T/briefs/c-full.md" "$T/briefs/c-drop.md" <<'PY'
+import re, sys
+f, src, dst = sys.argv[1:]
+s = open(src).read()
+s = re.sub(r'(?mi)^(#+ (\d+\. )?%s.*\n.*\n|\*\*%s:\*\*\n- .*\n|- %s:.*\n)' % ((re.escape(f),) * 3), '', s)
+open(dst, 'w').write(s)
+PY
+  out="$(cchk BRIEF_FILE="$T/briefs/c-drop.md" BRIEF_CONTRACT_CHECK=refuse)"; rc=$?
+  [[ $rc == 1 && "$out" == *"Contract: missing $f (spec 208"* ]] && pass "11. no $f: refused, naming $f only" || fail "11. no $f rc $rc" "$out"
+done
+for v in "" "TBD" "none" "n/a" "<the paths>"; do
+  brief c-blank "$FULL$(sed "s|^- Touched modules: .*|- Touched modules: $v|" <<<"$CON")"
+  out="$(cchk BRIEF_FILE="$T/briefs/c-blank.md" BRIEF_CONTRACT_CHECK=refuse)"; rc=$?
+  [[ $rc == 1 && "$out" == *"Contract: missing Touched modules (spec 208"* ]] && pass "11. Touched modules: '$v' counts as missing" || fail "11. blank '$v' rc $rc" "$out"
+done
+brief c-why "$FULL$(sed 's|^- Touched modules: .*|- Touched modules: none (a read-only check, no file changes)|' <<<"$CON")"
+out="$(cchk BRIEF_FILE="$T/briefs/c-why.md" BRIEF_CONTRACT_CHECK=refuse)"; rc=$?
+[[ $rc == 0 ]] && pass "11. 'none (<why>)' names why: passes" || fail "11. none why rc $rc" "$out"
+brief c-beta "$(sed 's/^Kind: alpha$/Kind: beta/' <<<"$FULL")"
+out="$(cchk BRIEF_FILE="$T/briefs/c-beta.md" BRIEF_CONTRACT_CHECK=refuse)"; rc=$?
+[[ $rc == 0 && "$out" != *Contract* ]] && pass "11. a kind outside brief_contract.kinds (docs) is not checked" || fail "11. beta rc $rc" "$out"
+for s in x-reviewer c001-spl12-land-0123abcd c001-x-takeover-r2; do
+  brief "$s" "$FULL"
+  out="$(cchk BRIEF_FILE="$T/briefs/$s.md" BRIEF_CONTRACT_CHECK=refuse)"; rc=$?
+  [[ $rc == 0 && "$out" != *Contract* ]] && pass "11. slug $s is written by code: exempt" || fail "11. exempt $s rc $rc" "$out"
+done
+out="$(run_chk BRIEF_FILE="$T/briefs/c-none.md")"; rc=$?
+[[ $rc == 0 && "$out" != *Contract* ]] && pass "11. a cnf with no brief_contract checks no contract" || fail "11. no brief_contract rc $rc" "$out"
+out="$(cchk BRIEF_FILE="$T/briefs/c-none.md" BRIEF_CONTRACT_CHECK=maybe)"; rc=$?
+[[ $rc == 1 ]] && has "11. a bad mode refuses" "must be warn, refuse or off, got 'maybe'" "$out" || fail "11. bad mode rc $rc" "$out"
+
+# 12. the template and the real cnf -------------------------------------------
+TPL="$PROJ_ROOT/src/bash/run/assets/spl-brief-header-check/coding-brief-template.md"
+RC="$APP_ROOT/csi-spl-cnf/csi-spl/all.env.yaml"
+ctr() { (cd "$PROJ_ROOT" && bash -c 'do_log() { echo "$*"; }; source src/bash/run/spl-brief-header-check.func.sh; spl_brief_contract_missing "$@"' _ "$@" 2>&1); }
+sed 's/^Kind: .*/Kind: simple_coding/' "$TPL" >"$T/briefs/tpl.md"
+out="$(BRIEF_CONTRACT_CHECK=refuse ctr "$T/briefs/tpl.md" "$RC")"; rc=$?; tplout="$out"
+[[ $rc == 1 ]] && has "12. the unfilled template: its five <placeholders> are missing" "Contract: missing Inputs, Outputs, Edge cases, Touched modules, Red test" "$out" || fail "12. template rc $rc" "$out"
+sed -E 's/^<(what|each|the paths|the test)[^>]*>$/filled/' "$T/briefs/tpl.md" >"$T/briefs/tpl-filled.md"
+out="$(BRIEF_CONTRACT_CHECK=refuse ctr "$T/briefs/tpl-filled.md" "$RC")"; rc=$?
+[[ $rc == 0 ]] && pass "12. the template filled in passes the real cnf" || fail "12. filled template rc $rc" "$out"
+[[ "$(yq -r '.env.box.brief_contract.mode' "$RC")" == warn ]] && pass "12. the real cnf starts in warn (refuse is the holder's switch)" || fail "12. real cnf mode" "$(yq -r '.env.box.brief_contract' "$RC")"
+[[ "$(yq -r '.env.box.brief_contract.kinds | join(" ")' "$RC")" == "simple_coding complex_coding tests" ]] && pass "12. the real cnf checks simple_coding, complex_coding and tests" || fail "12. real kinds" "$(yq -r '.env.box.brief_contract.kinds' "$RC")"
+grep -q "csi-spl-orc/src/bash/run/assets/spl-brief-header-check/coding-brief-template.md" \
+  "$APP_ROOT/csi-spl-doc/specs/193-skills-per-agent-kind/orchestration-actions.md" &&
+  pass "12. the O3 doc (how a brief passes the check) points to the template" || fail "12. orchestration-actions.md has no template pointer"
+[[ -f "$APP_ROOT/${TPL#"$APP_ROOT/"}" ]] && grep -qF "${TPL#"$APP_ROOT/"}" <<<"$tplout" &&
+  pass "12. the verdict line names the template, a path that exists" || fail "12. verdict template path" "$tplout"
+
+# 13. briefs written by code pass the real cnf --------------------------------
+printf 'Epic: SPL-2\nSpec: csi-spl-doc/specs/193-skills-per-agent-kind\nClass: feature\nTopic: %s\n' "$U" >"$T/author.md"
+(cd "$PROJ_ROOT" && bash -c 'do_log() { :; }; _spl_review_go_repo() { echo /nonexistent; }; source src/bash/run/spl-review-go-lander.func.sh
+  _spl_lander_brief "$1" SPL-12 dispatch-x c-9 box m-1 r-1 0123abcd99 review/c-9-x base0 1 pid c001-spl12-land-0123abcd c-001 "$2"' _ "$T/author.md" "$U" \
+  >"$T/briefs/c001-spl12-land-0123abcd.md" 2>/dev/null)
+grep -q '^Kind: simple_coding$' "$T/briefs/c001-spl12-land-0123abcd.md" || fail "13. setup: the lander brief" "$(head -5 "$T/briefs/c001-spl12-land-0123abcd.md")"
+out="$(BRIEF_CONTRACT_CHECK=refuse ctr "$T/briefs/c001-spl12-land-0123abcd.md" "$RC")"; rc=$?
+[[ $rc == 0 && -z "$out" ]] && pass "13. an auto lander brief (Kind: simple_coding, slug <h>-<issue>-land-<sha8>) passes under refuse" || fail "13. lander rc $rc" "$out"
+cp "$T/briefs/c001-spl12-land-0123abcd.md" "$T/briefs/c001-spl12-landing.md"
+out="$(BRIEF_CONTRACT_CHECK=refuse ctr "$T/briefs/c001-spl12-landing.md" "$RC")"; rc=$?
+[[ $rc == 1 ]] && pass "13. CONTROL: the same brief under a hand slug is held to the contract" || fail "13. control rc $rc" "$out"
+for s in c003-spl9-reviewer x-panel-seat-agy c001-x-takeover c001-x-takeover-r3 c001-x-resume-202612241200 resume-lane-c-1-20261224 c001-x-rebase alert-ab12-202612241200 supply-spl-9 fill-spl-9 hand-c-1-review-standing c001-x-r7; do
+  cp "$T/briefs/c001-spl12-land-0123abcd.md" "$T/briefs/$s.md"
+  out="$(BRIEF_CONTRACT_CHECK=refuse ctr "$T/briefs/$s.md" "$RC")"; rc=$?
+  [[ $rc == 0 ]] || fail "13. code-written slug $s not exempt in the real cnf" "$out"
+done
+pass "13. review, panel, takeover, resume, rebase, alert, supply, fill, standing and r7 slugs are exempt in the real cnf"
+
+# 14. the enqueue: a NEW row only, its own switch ------------------------------
+chdr() {  # SPAWN_HEADER_CHECK BRIEF_CONTRACT_CHECK BRIEF
+  (cd "$PROJ_ROOT" && PROJ_PATH="$PROJ_ROOT" SPAWN_PLACE_CNF="$CC" SPAWN_HEADER_CHECK="$1" BRIEF_CONTRACT_CHECK="$2" bash -c '
+    [[ -n "$SPAWN_HEADER_CHECK" ]] || unset SPAWN_HEADER_CHECK; [[ -n "$BRIEF_CONTRACT_CHECK" ]] || unset BRIEF_CONTRACT_CHECK
+    do_log() { printf "%s\n" "$*"; }
+    source src/bash/run/spl-spawn-enqueue.func.sh; spl_spawn_q_enqueue_header "$0"' "$3" 2>&1)
+}
+out="$(chdr "" "" "$T/briefs/c-none.md")"; rc=$?
+[[ $rc == 0 ]] && has "14. enqueue, cnf warn: queued with ONE contract WARN" "WARN brief contract (spec 208 1.2, mode warn)" "$out" || fail "14. warn rc $rc" "$out"
+out="$(chdr "" refuse "$T/briefs/c-none.md")"; rc=$?
+[[ $rc == 1 ]] && has "14. enqueue, contract refuse: the NEW row is not queued" "FATAL ask not queued, brief contract (spec 208 1.2)" "$out" || fail "14. refuse rc $rc" "$out"
+out="$(chdr refuse "" "$T/briefs/c-none.md")"; rc=$?
+[[ $rc == 0 && "$out" == *"WARN brief contract"* && "$out" != *FATAL* ]] && pass "14. SPAWN_HEADER_CHECK=refuse does not turn the contract to refuse: its own switch" || fail "14. header refuse rc $rc" "$out"
+out="$(chdr off refuse "$T/briefs/c-none.md")"; rc=$?
+[[ $rc == 0 && -z "$out" ]] && pass "14. SPAWN_HEADER_CHECK=off (a parked row put back) skips the contract too" || fail "14. off rc $rc" "$out"
+out="$(chdr "" refuse "$T/briefs/c-full.md")"; rc=$?
+[[ $rc == 0 && -z "$out" ]] && pass "14. contract refuse: a complete brief queues, silent" || fail "14. refuse full rc $rc" "$out"
+placer="$(cat "$PROJ_ROOT"/src/bash/run/spl-spawn-place*.func.sh)"
+[[ "$placer" != *spl_brief_contract* && "$placer" != *spl_spawn_q_enqueue_header* ]] &&
+  pass "14. the placer never reads the contract: a queued row is placed as before (placed end to end in spl-brief-contract-placed.tst.sh)" || fail "14. the placer reads the contract" "$(grep -n 'spl_brief_contract\|enqueue_header' "$PROJ_ROOT"/src/bash/run/spl-spawn-place*.func.sh)"
+
+# 15. queue mode counts the rows without a contract ------------------------------
+printf '[{"placement":"claude:c-full"},{"placement":"claude:c-none"},{"placement":"claude:x-reviewer"}]\n' >"$T/crows.json"
+out="$(cchk BRIEF_HEADER_QUEUE=1 BRIEF_HEADER_ROWS_FILE="$T/crows.json")"; rc=$?
+[[ $rc == 0 ]] && has "15. queue: TOTAL counts no_contract" $'TOTAL\trows=3\twould_refuse=0\tno_brief=0\tok=3\tno_contract=1' "$out" &&
+  has "15. queue: the row is named with its missing fields" $'OK\tclaude:c-none\tContract: missing Inputs' "$out" || fail "15. queue rc $rc" "$out"
 
 echo
 [ "$fails" -eq 0 ] && { echo "ALL PASS"; exit 0; } || { echo "$fails FAILED"; exit 1; }

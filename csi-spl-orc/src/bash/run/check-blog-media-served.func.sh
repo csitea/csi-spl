@@ -8,7 +8,9 @@
 # @description   1. its picture, <site>/blog/img/<image>
 # @description   2. the og:image its page <site>/blog/<id> names (the picture a
 # @description      link preview such as LinkedIn shows)
-# @description Each must answer 200 with an image/* content type. Fails (rc 1)
+# @description and, for every post that names a `deck` (SPL-9279), for
+# @description <site>/blog/files/<deck>, which must answer 200 application/pdf.
+# @description Each picture must answer 200 with an image/* content type. Fails (rc 1)
 # @description naming each post, URL, status and type otherwise, or when a page
 # @description names no og:image. Why: the site then answered any unknown path
 # @description with its HTML (200 text/html; a missing picture is a 404 since
@@ -53,6 +55,11 @@ do_check_blog_media_served() {
   esac
   [[ -n "$rows" ]] || { do_log "INFO no post names a picture: nothing to check"; return 0; }
   while IFS=$'\t' read -r id img; do
+    if [[ "$img" == *.pdf ]]; then
+      n=$((n + 1)) u="$site/blog/files/$img"
+      why="$(spl_blog_served_deck "$u")" || ask+=("deck"$'\t'"$id"$'\t'"$u"$'\t'"$why")
+      continue
+    fi
     og="$(spl_blog_served_og "$site/blog/$id")" || { ask+=("og"$'\t'"$id"$'\t'"$site/blog/$id"$'\t'"$og"); og=""; }
     # The last separator: a URL holding ", page " stays whole and is asked as named.
     # A header holding it gives a false red, never a false green.
@@ -71,14 +78,16 @@ do_check_blog_media_served() {
       return 1
     fi
   fi
-  do_log "OK $n blog picture URL(s) on $site answer 200 image/* (each post's picture and its page's og:image)${ask[0]:+; ${#ask[@]} right only on a retry}"
+  do_log "OK $n blog picture URL(s) on $site answer 200 image/* (each post's picture and its page's og:image; a deck: 200 application/pdf)${ask[0]:+; ${#ask[@]} right only on a retry}"
 }
 
 # spl_blog_served_why <kind TAB id TAB url TAB answer>: the failure line.
 spl_blog_served_why() {
   local k id u got
   IFS=$'\t' read -r k id u got <<<"$1"
-  if [[ "$k" == og ]]; then echo "$id: $u names no og:image, answers $got"; else echo "$id: $u answers $got, not an image"; fi
+  if [[ "$k" == og ]]; then echo "$id: $u names no og:image, answers $got"
+  elif [[ "$k" == deck ]]; then echo "$id: $u answers $got, not a PDF"
+  else echo "$id: $u answers $got, not an image"; fi
 }
 
 # spl_blog_served_bust <url> [<round>-<epoch>]: the URL, with that cache-busting
@@ -90,7 +99,7 @@ spl_blog_served_bust() {
   echo "$1${sep}spl_cb=$2"
 }
 
-# spl_blog_served_again <index|og|image> <url> <round>: one retry. Asks with a
+# spl_blog_served_again <index|og|image|deck> <url> <round>: one retry. Asks with a
 # cache-busting query, then, when that is right, the URL itself, the one readers
 # and link previews get. Prints the last answer and returns its rc: 0 only when
 # both are right. Logs the spl_cb value asked, to find it in the CDN's log.
@@ -139,8 +148,9 @@ spl_blog_served_index_tries() {
 spl_blog_served_index() {
   local body ans crc rows rc=1
   # The blog index: a JSON object whose .locales is an object; its rows are
-  # "<id> TAB <image>" of every post naming a picture.
-  local q='input | if (.locales | type) == "object" then [.locales[]?[]? | select(.image != null) | [.id, .image]] | unique[] | @tsv else error("not the blog index") end'
+  # "<id> TAB <image>" of every post naming a picture, "<id> TAB <deck>" of
+  # every one naming a deck.
+  local q='input | if (.locales | type) == "object" then [.locales[]?[]? | . as $e | (.image, .deck) | select(. != null) | [$e.id, .]] | unique[] | @tsv else error("not the blog index") end'
   body="$(mktemp)"
   ans="$(spl_blog_served_answer "$(spl_blog_served_bust "$1" "${2:-}")" "$body")"
   crc="${ans%%$'\n'*}" ans="${ans#*$'\n'}"
@@ -198,6 +208,16 @@ spl_blog_served_image() {
   echo "$got"
   [[ "$got" =~ ^200\ image/ ]] && return 0
   return 1
+}
+
+# spl_blog_served_deck <url> [cb]: prints its answer; rc 0 when that is
+# 200 application/pdf (the SPA page answers a missing one with 200 text/html).
+spl_blog_served_deck() {
+  local got
+  got="$(spl_blog_served_answer "$(spl_blog_served_bust "$1" "${2:-}")")"
+  got="${got#*$'\n'}"
+  echo "$got"
+  [[ "$got" =~ ^200\ application/pdf ]]
 }
 
 # spl_blog_served_retry <kind TAB id TAB url TAB answer>...: retries each wrong

@@ -15,6 +15,9 @@
 #      the 300 KB limit, the empty check, the name check, the missing
 #      check) lets its bad file through, so each assertion above goes red
 #      without its check
+#   7. decks (SPL-9279): copied to blog/files in ONE gcloud call; a missing,
+#      fake, oversize or wrongly named deck fails and nothing is copied;
+#      CONTROLS: without its check each bad deck is copied
 #   6. wf 30 runs the action in the deploy job after the last nuxt generate
 #      and before firebase deploy, as the project key
 #------------------------------------------------------------------------------
@@ -36,7 +39,7 @@ cat >"$T/stub/gcloud" <<'SH'
 echo "gcloud $*" >>"$STUB_LOG"
 case "$1 $2" in
   "storage ls") [[ -z "${FAKE_LS_FAIL:-}" ]] || exit 1; b="${3#gs://}"; b="${b%/}"; for f in "$FAKE_BUCKET"/*; do [[ -e "$f" ]] && echo "gs://$b/${f##*/}"; done; exit 0 ;;
-  "storage cp") cp "$FAKE_BUCKET/${3##*/}" "$4" ;;
+  "storage cp") shift 2; src=(); while [[ "$1" == gs://* ]]; do src+=("$FAKE_BUCKET/${1##*/}"); shift; done; cp "${src[@]}" "$1" ;;
   *) exit 0 ;;
 esac
 SH
@@ -194,6 +197,41 @@ if m=$(mutant missing '/spl_blog_media_missing "$bucket"/d'); then
   ((rc == 0)) && copied "$ID.webp" && pass "CONTROL: without the missing check the post ships with no og:image, rc 0 (red: the 2026-10-25 bug)" ||
     fail "CONTROL missing: still rc=$rc without the missing check"
 fi
+
+# --- 7. decks (SPL-9279) ----------------------------------------------------
+pdf() { printf '%%PDF-1.4\nx\n' >"$1"; [[ -z "${2:-}" ]] || truncate -s "$2" "$1"; }
+deck() { [[ -f "$T/out/blog/files/$1" ]]; }
+no_deck() { [[ -z "$(ls -A "$T/out/blog/files" 2>/dev/null)" ]]; }
+dindex() {  # dindex <fi-deck-name>: an en and a fi entry with a picture and a deck each
+  mkdir -p "$T/out/blog-md"
+  jq -nc --arg i "$ID" --arg d "$1" '{id: $i, title: "t", image: ($i + ".webp"), image_alt: "a"} as $e
+    | {locales: {en: [$e + {deck: ($i + "-deck-en.pdf")}], fi: [$e + {deck: $d}]}}' >"$T/out/blog-md/index.json"
+}
+case_decks() { reset; webp "$B/$ID.webp"; webp "$B/$ID-og.webp"; pdf "$B/$ID-deck-en.pdf"; pdf "$B/$ID-deck-fi.pdf"; dindex "${1:-$ID-deck-fi.pdf}"; }
+case_decks; truncate -s 8388608 "$B/$ID-deck-fi.pdf"; cb
+((rc == 0)) && deck "$ID-deck-en.pdf" && cmp -s "$B/$ID-deck-fi.pdf" "$T/out/blog/files/$ID-deck-fi.pdf" && copied "$ID.webp" && ! copied "$ID-deck-en.pdf" &&
+  pass "each locale's deck is copied to blog/files byte for byte (exactly 8 MB passes), the picture to blog/img" || fail "decks: rc=$rc $(cat "$T/o")"
+[[ "$(grep -c 'storage cp.*deck' "$T/calls.log")" == 1 ]] && pass "all decks come down in one gcloud call" || fail "deck calls: $(cat "$T/calls.log")"
+reset; pdf "$B/$ID-deck-en.pdf"; mkdir -p "$T/out/blog-md"; echo '{"locales":{"en":[{"id":"'"$ID"'","deck":"'"$ID"'-deck-en.pdf"}]}}' >"$T/out/blog-md/index.json"; cb
+((rc == 0)) && deck "$ID-deck-en.pdf" && pass "a post with a deck and no picture: the deck is copied" || fail "deck only: rc=$rc $(cat "$T/o")"
+case_decks; rm "$B/$ID-deck-fi.pdf"; cb
+((rc == 1)) && grep -q "FATAL .*holds no $ID-deck-fi.pdf" "$T/o" && none_copied && no_deck && pass "a missing deck fails, named, nothing copied" || fail "missing deck: rc=$rc $(cat "$T/o")"
+bad_deck() {  # <label> <reason> [action]
+  cb "${3:-}"; ((rc == 1)) && grep -q "refused: $ID-deck-fi.pdf: $2" "$T/o" && none_copied && no_deck
+}
+fake() { case_decks; echo '<html>' >"$B/$ID-deck-fi.pdf"; }
+big() { case_decks; truncate -s 8388609 "$B/$ID-deck-fi.pdf"; }
+fake; bad_deck fake 'not a pdf' && pass "an HTML file named .pdf is refused, nothing copied" || fail "fake deck: rc=$rc $(cat "$T/o")"
+big; bad_deck big '8388609 bytes, over the 8 MB' && pass "a deck of 8 MB + 1 byte is refused, nothing copied" || fail "big deck: rc=$rc $(cat "$T/o")"
+case_decks; : >"$B/$ID-deck-fi.pdf"; bad_deck empty 'empty' && pass "an empty deck is refused, nothing copied" || fail "empty deck: rc=$rc $(cat "$T/o")"
+for bad in "$ID-deck-en.pdf" "../$ID-deck-fi.pdf" '$(touch pwn)-deck-fi.pdf' "2026-10-08-other-deck-fi.pdf" "$ID-deck-fi.webp"; do
+  case_decks "$bad"; cb
+  ((rc == 1)) && grep -qF "refused: $bad" "$T/o" && ! grep -q gcloud "$T/calls.log" && no_deck &&
+    pass "fi deck name '$bad' refused before any gcloud call" || fail "deck name '$bad': rc=$rc $(cat "$T/o")"
+done
+if m=$(mutant deck-magic 's/== %PDF- /!= x /'); then fake; cb "$m"; ((rc == 0)) && deck "$ID-deck-fi.pdf" && pass "CONTROL: without the %PDF- check the HTML file is copied (red)" || fail "CONTROL deck magic: rc=$rc $(cat "$T/o")"; fi
+if m=$(mutant deck-size 's/size <= 8388608/size > 0/'); then big; cb "$m"; ((rc == 0)) && deck "$ID-deck-fi.pdf" && pass "CONTROL: without the 8 MB limit the oversize deck is copied (red)" || fail "CONTROL deck size: rc=$rc $(cat "$T/o")"; fi
+if m=$(mutant deck-name 's/ && "$3" == "$1-deck-$2.pdf"//'); then case_decks "$ID-deck-en.pdf"; cb "$m"; ((rc == 0)) && pass "CONTROL: without the name check the fi post gets the English deck (red)" || fail "CONTROL deck name: rc=$rc $(cat "$T/o")"; fi
 
 # --- 6. wf 30 wiring --------------------------------------------------------
 if command -v yq >/dev/null; then

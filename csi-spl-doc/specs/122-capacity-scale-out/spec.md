@@ -705,7 +705,7 @@ action as a hold, the way it takes a box's own limits
 
 | action | the box |
 |---|---|
-| `THROTTLE` | not picked, review seats too: "HW THROTTLE (hw_load N%, psi mem M cpu C): not picked" |
+| `THROTTLE` | not picked, review seats too: "HW THROTTLE ([cpu pressure 15.4 > 15, ]hw_load N%, psi mem M cpu C): not picked"; a PSI stall names its mark |
 | `HOLD` | not picked for a new lane (no lane beyond the running count); a logged review seat passes, as it passes the lane caps; a rotation or restore with its own id never asks the pick |
 | `SCALE_UP` | admitted: the other rules of the pick decide, unchanged |
 
@@ -718,7 +718,10 @@ Every box held -> `pick=hold`, naming each box and its reason.
 - **Another box**: the `hw=<ACTION>:<pct>@<epoch>` of its BOX-0 row, used
   while younger than `remote_max_age_s`. The box-stats cron
   (`do_post_box_stats`, every 5 min) takes a fresh reading before it writes
-  the row; the row is republished at once when the action changes.
+  the row; the row is republished at once when the action changes. A
+  `THROTTLE` by the cpu PSI mark alone (memory PSI under its mark, smoothed
+  load under 70) is read again 30 s later and the second reading is published
+  (SPL-9377); `hwby=cpu:15.4>15` beside `hw=` names the PSI mark.
 - **No reading** (no binary, a failing one, an unknown action, no or an old
   `hw=`): one `WARN hwload: <reason>` line and that box is judged by the rule
   before this slice. Never a silent fallback, never a blind admit.

@@ -300,6 +300,41 @@ post PROJ_PATH=/x/csi-spl-orc APP_PATH=/x BOX_PICK_CNF="$T/hwcnf.yaml" HWLOAD_BI
   fail "hwload refresh: calls '$(cat "$T/hub/hwload.calls" 2>&1)' cache '$(cat "$HWC" 2>&1)'"
 [[ "$(row)" =~ ^live\ 0\ mem_kb=6000000\ hw=HOLD:81@[0-9]+\ live=c-001,c-150$ && "$(grep -c -- '--agent BOX-0' "$T/hub/lane.calls")" == 1 ]] &&
   pass "hwload on: the posted BOX-0 row carries the fresh hw=HOLD:81 (THROTTLE before: rewritten at once)" || fail "hwload row: $(row) / $(cat "$T/hub/lane.calls")"
+# SPL-9377: a THROTTLE by the cpu PSI mark alone is read again 30 s later and
+# the second reading is published. The stub prints line N of $HUB_DIR/hwload.seq
+# (";" = the lines of one run) on run N; the sleep is a stub that logs.
+cat >"$T/bin/hwseq" <<'STUB'
+#!/usr/bin/env bash
+echo run >>"$HUB_DIR/hwload.calls"
+l="$(sed -n "$(wc -l <"$HUB_DIR/hwload.calls")p" "$HUB_DIR/hwload.seq")"
+[[ -n "$l" ]] || { echo "hwload: no reading" >&2; exit 1; }
+tr ';' '\n' <<<"$l"
+STUB
+cat >"$T/bin/nap" <<'STUB'
+#!/usr/bin/env bash
+echo "nap $1 cache=$([[ -e "$HWC" ]] && echo yes || echo no)" >>"$HUB_DIR/hwload.naps"
+STUB
+chmod +x "$T/bin/hwseq" "$T/bin/nap"
+psi() { printf '{"hw_load_pct":%s,"cpu_pct":%s,"ram_pct":18.5,"psi_cpu_avg10":%s,"psi_mem_avg10":%s,"action":"%s"}' "$2" "$3" "$4" "$5" "$1"; }
+SPIKE="$(psi THROTTLE 86 9.9 15.4 0)"; CALM="$(psi SCALE_UP 18.5 9.9 0.4 0)"
+recheck() {  # NAME WANT_HW_SCOPE WANT_RUNS WANT_NAPS READING...
+  local name="$1" want="$2" runs="$3" naps="$4" got; shift 4
+  rm -f "$HWC" "$T/hub/hwload.calls" "$T/hub/hwload.naps"; printf '%s\n' "$@" >"$T/hub/hwload.seq"
+  post LANE_BOX_ROW_S=0 HWC="$HWC" PROJ_PATH=/x/csi-spl-orc APP_PATH=/x BOX_PICK_CNF="$T/hwcnf.yaml" HWLOAD_BIN="$T/bin/hwseq" HWLOAD_SLEEP_CMD="$T/bin/nap" >/dev/null 2>&1
+  got="$(row | sed -E 's/^.*mem_kb=6000000 ?//; s/@[0-9]+//; s/ ?live=.*//') runs=$(wc -l <"$T/hub/hwload.calls") naps=$(paste -sd, "$T/hub/hwload.naps" 2>/dev/null)"
+  [[ "$got" == "$want runs=$runs naps=$naps" ]] && pass "recheck: $name" || fail "recheck: $name: got '$got'"
+}
+NAP="nap 30 cache=no"
+recheck "one cpu spike, then calm: the calm reading is published, the spike never cached" "hw=SCALE_UP:18.5" 2 "$NAP" "$SPIKE" "$CALM"
+recheck "two readings over the cpu mark: THROTTLE, naming the mark" "hw=THROTTLE:86 hwby=cpu:16.2>15" 2 "$NAP" "$SPIKE" "$(psi THROTTLE 86 9.9 16.2 0)"
+recheck "a memory stall is published at once" "hw=THROTTLE:86 hwby=mem:9.1>5" 1 "" "$(psi THROTTLE 86 9.9 0.4 9.1)" "$CALM"
+recheck "memory and cpu over their marks: at once" "hw=THROTTLE:86 hwby=mem:9.1>5,cpu:15.4>15" 1 "" "$(psi THROTTLE 86 9.9 15.4 9.1)" "$CALM"
+recheck "a load over 85: at once" "hw=THROTTLE:92" 1 "" "$(psi THROTTLE 92 92 0.4 0)" "$CALM"
+recheck "a cpu stall over a smoothed load of 72 (80, 80, 53.3), hidden by the 86: at once" "hw=THROTTLE:86 hwby=cpu:15.4>15" 1 "" \
+  "$(psi HOLD 80 80 1 0);$(psi HOLD 80 80 1 0);$(psi THROTTLE 86 53.3 15.4 0)" "$CALM"
+recheck "a smoothed load of 59 (50, 80, 60) with one reading over 70: read again" "hw=SCALE_UP:18.5" 2 "$NAP" \
+  "$(psi SCALE_UP 50 50 1 0);$(psi SCALE_UP 59 80 1 0);$(psi THROTTLE 86 60 15.4 0)" "$CALM"
+recheck "the second reading fails: the first is published" "hw=THROTTLE:86 hwby=cpu:15.4>15" 2 "$NAP" "$SPIKE"
 # back to no reading: hw= leaves the row at once (the cases below read it)
 rm -f "$HWC"; post >/dev/null
 [[ "$(row)" == "live 0 mem_kb=6000000 live=c-001,c-150" ]] && pass "no reading: hw= leaves the row" || fail "hw= gone: $(row)"

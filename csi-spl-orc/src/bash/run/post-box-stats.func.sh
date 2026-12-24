@@ -21,7 +21,8 @@
 # @description history. The hub, fleet, env and tenant are the lane map's
 # @description (spl_lane_init: env, then lease.conf). Before the BOX-0 row, with
 # @description cnf env.box.hwload on, a fresh `hwload` reading goes to the cache
-# @description the row's hw= carries (spl_box_hwload_refresh, SPL-9075). The
+# @description the row's hw= carries (spl_box_hwload_refresh, SPL-9075); a
+# @description THROTTLE by cpu pressure alone waits 30 s for a second one (SPL-9377). The
 # @description sample's snapshot carries this box's agent logins per kind and OS
 # @description user (snapshot.vendors, SPL-9190: token expiry, weekly % and reset,
 # @description limited, read time; spl_box_vendor_facts), which the hub answers on
@@ -33,6 +34,7 @@
 # @param LANE_LOADAVG / LANE_MEMINFO / LANE_NPROC / LANE_DF_CMD / LANE_PANES_CMD / LANE_HUB_CMD (optional, tests) - replace the reads and the hub call
 # @param LANE_BOX_SPOOL_CMD (optional, tests) - replaces the local spool binary of `sample` and `du-cache`
 # @param LANE_VENDOR_FACTS_CMD (optional, tests) - replaces spl_box_vendor_facts: prints the JSON array of login rows
+# @param HWLOAD_SLEEP_CMD (optional, tests) - replaces `sleep` before that second hwload reading
 # @example ./run -a do_post_box_stats
 #------------------------------------------------------------------------------
 

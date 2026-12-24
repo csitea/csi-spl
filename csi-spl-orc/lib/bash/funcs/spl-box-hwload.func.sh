@@ -79,43 +79,69 @@ spl_box_hwload_cache() {
   printf '%s\n' "${HWLOAD_CACHE:-${SPOOL_ROOT:-/var/spool-hub}/.hwload/hwload.json}"
 }
 
-# spl_box_hwload_read HW -> this box's reading, {action, hw_load_pct, ..., at}:
-# the cache when younger than max_age_s, else `hwload -n N -every Ss` with the
-# cnf's PSI marks, its LAST line (the governor across the readings), kept in
-# the cache. Fails with one WARN line naming the reason (stderr).
-spl_box_hwload_read() {
-  local hw="$1" cache line out rc now age
+# spl_box_hwload_measure HW -> a fresh reading: `hwload -n N -every Ss` with
+# the cnf's PSI marks, its LAST line (the governor across the readings) plus
+#   at        when it was taken
+#   by        the PSI marks a THROTTLE is over, "cpu:15.4>15" (none: left out)
+#   cpu_only  true when the cpu PSI mark is the only reason of a THROTTLE: the
+#             memory PSI is under its mark and the smoothed load under 70. The
+#             last line hides that load (a stall lifts hw_load_pct to 86), so
+#             it is folded again from every line (alpha 0.3, spec 122 15.2).
+# Not cached. Fails with one WARN line naming the reason (stderr).
+spl_box_hwload_measure() {
+  local hw="$1" line out rc now
   now="$(date +%s)"
-  cache="$(spl_box_hwload_cache)" || cache=""
-  if [[ -n "$cache" && -s "$cache" ]] && line="$(jq -ec 'select(.at | type == "number")' "$cache" 2>/dev/null)"; then
-    age=$(( now - $(jq -r '.at | floor' <<<"$line") ))
-    (( age >= 0 && age < $(jq -r '.max_age_s | floor' <<<"$hw") )) && { printf '%s\n' "$line"; return 0; }
-  fi
   spl_host_hwload || { do_log "WARN hwload: $SPL_HWLOAD_WHY: box ${LANE_BOX:-?} is judged by today's rule" >&2; return 1; }
   out="$(timeout -k 1 "$(jq -r '.n * .every_s + 30' <<<"$hw")" "$SPL_HWLOAD" -n "$(jq -r .n <<<"$hw")" -every "$(jq -r .every_s <<<"$hw")s" \
     -psi-mem-max "$(jq -r .psi_mem_max <<<"$hw")" -psi-cpu-max "$(jq -r .psi_cpu_max <<<"$hw")" 2>&1)"; rc=$?
-  line="$(tail -1 <<<"$out")"
-  if (( rc != 0 )) || ! line="$(jq -ec --argjson at "$now" 'select(.action | IN("SCALE_UP", "HOLD", "THROTTLE")) + {at: $at}' <<<"$line" 2>/dev/null)"; then
+  if (( rc != 0 )) || ! line="$(jq -Rsec --argjson at "$now" --argjson hw "$hw" '
+      split("\n") | map(select(. != "")) | (.[-1] | fromjson) as $s
+      | [.[] | fromjson? | objects | [.cpu_pct // 0, .ram_pct // 0] | max] as $raw
+      | (reduce $raw[1:][] as $v ($raw[0]; 0.3 * $v + 0.7 * .)) as $ema
+      | ($s.psi_mem_avg10 // 0) as $m | ($s.psi_cpu_avg10 // 0) as $c
+      | ([if $m > $hw.psi_mem_max then "mem:\($m)>\($hw.psi_mem_max)" else empty end,
+          if $c > $hw.psi_cpu_max then "cpu:\($c)>\($hw.psi_cpu_max)" else empty end] | join(",")) as $by
+      | $s | select(.action | IN("SCALE_UP", "HOLD", "THROTTLE")) + {at: $at}
+      | if .action == "THROTTLE" and $by != "" then .by = $by else . end
+      | if .action == "THROTTLE" and $m < $hw.psi_mem_max and $ema < 70 then .cpu_only = true else . end' <<<"$out" 2>/dev/null)"; then
     out="$(tail -1 <<<"$out")"
     do_log "WARN hwload: $SPL_HWLOAD failed (rc $rc): ${out:0:200}: box ${LANE_BOX:-?} is judged by today's rule" >&2
     return 1
   fi
-  if [[ -n "$cache" ]] && mkdir -p "${cache%/*}" 2>/dev/null; then
-    printf '%s\n' "$line" >"$cache.$$" 2>/dev/null && mv -f "$cache.$$" "$cache" 2>/dev/null || rm -f "$cache.$$" 2>/dev/null
-  fi
   printf '%s\n' "$line"
 }
 
-# spl_box_hwload_scope -> " hw=<ACTION>:<pct>@<at>" from the cache (no run),
-# for this box's BOX-0 row; "" with no reading.
+# spl_box_hwload_keep LINE -> LINE into the cache. Best effort.
+spl_box_hwload_keep() {
+  local cache
+  cache="$(spl_box_hwload_cache)" && [[ -n "$cache" ]] && mkdir -p "${cache%/*}" 2>/dev/null || return 0
+  printf '%s\n' "$1" >"$cache.$$" 2>/dev/null && mv -f "$cache.$$" "$cache" 2>/dev/null || rm -f "$cache.$$" 2>/dev/null
+}
+
+# spl_box_hwload_read HW -> this box's reading, {action, hw_load_pct, ..., at}:
+# the cache when younger than max_age_s, else a fresh one, kept in the cache.
+spl_box_hwload_read() {
+  local hw="$1" cache line age
+  cache="$(spl_box_hwload_cache)" || cache=""
+  if [[ -n "$cache" && -s "$cache" ]] && line="$(jq -ec 'select(.at | type == "number")' "$cache" 2>/dev/null)"; then
+    age=$(( $(date +%s) - $(jq -r '.at | floor' <<<"$line") ))
+    (( age >= 0 && age < $(jq -r '.max_age_s | floor' <<<"$hw") )) && { printf '%s\n' "$line"; return 0; }
+  fi
+  line="$(spl_box_hwload_measure "$hw")" || return 1
+  spl_box_hwload_keep "$line"
+  printf '%s\n' "$line"
+}
+
+# spl_box_hwload_scope -> " hw=<ACTION>:<pct>@<at>[ hwby=<mark>:<n>><max>,...]"
+# from the cache (no run), for this box's BOX-0 row; "" with no reading.
 spl_box_hwload_scope() {
   local cache
   cache="$(spl_box_hwload_cache)" && [[ -s "$cache" ]] || return 0
   jq -r 'select((.action | IN("SCALE_UP", "HOLD", "THROTTLE")) and (.at | type == "number"))
-    | " hw=\(.action):\(.hw_load_pct // 0)@\(.at | floor)"' "$cache" 2>/dev/null || true
+    | " hw=\(.action):\(.hw_load_pct // 0)@\(.at | floor)\(if .by then " hwby=\(.by)" else "" end)"' "$cache" 2>/dev/null || true
 }
 
-# spl_box_hwload_fleet ROWS HERE HW -> {"<box>": {action, pct, at}}: this box
+# spl_box_hwload_fleet ROWS HERE HW -> {"<box>": {action, pct, at, by}}: this box
 # its reading HERE (null = none), another box the hw= of its latest BOX-0 row,
 # when that reading is younger than remote_max_age_s.
 spl_box_hwload_fleet() {
@@ -123,14 +149,16 @@ spl_box_hwload_fleet() {
     [(.lanes // [])[] | select(.agent_id == $id and .state == "live" and (.age_s // -1) >= 0 and .agent_box != $here)]
     | group_by(.agent_box) | map(min_by(.age_s))
     | map(((.scope // "") | capture("(^| )hw=(?<a>SCALE_UP|HOLD|THROTTLE):(?<p>[0-9.]+)@(?<t>[0-9]{1,12})")) as $m
-          | select($m != null) | {key: .agent_box, value: {action: $m.a, pct: ($m.p | tonumber), at: ($m.t | tonumber)}})
+          | ((.scope // "") | [capture("(^| )hwby=(?<b>[a-z0-9.:>,]+)")][0].b) as $by
+          | select($m != null) | {key: .agent_box, value: {action: $m.a, pct: ($m.p | tonumber), at: ($m.t | tonumber), by: $by}})
     | from_entries | with_entries(select($now - .value.at < $hw.remote_max_age_s))
-    | if $me == null then . else .[$here] = {action: $me.action, pct: $me.hw_load_pct, at: $me.at,
+    | if $me == null then . else .[$here] = {action: $me.action, pct: $me.hw_load_pct, at: $me.at, by: $me.by,
         psi_mem: $me.psi_mem_avg10, psi_cpu: $me.psi_cpu_avg10} end' <<<"${1:-{\}}" 2>/dev/null || echo '{}'
 }
 
 # spl_box_hwload_held FLEET STATS -> {"<box>": why} for the boxes the governor
-# keeps out: THROTTLE always, HOLD unless BOX_PICK_REVIEW_SEAT=1. A box with a
+# keeps out: THROTTLE always, with the PSI mark it is over ("cpu pressure 15.4 >
+# 15"), HOLD unless BOX_PICK_REVIEW_SEAT=1. A box with a
 # sample and no reading in FLEET gets one WARN line (stderr) and no entry.
 spl_box_hwload_held() {
   local seat=false b
@@ -141,8 +169,9 @@ spl_box_hwload_held() {
   done
   jq -c --argjson seat "$seat" '
     def psi: if .psi_mem != null then ", psi mem \(.psi_mem) cpu \(.psi_cpu)" else "" end;
+    def by: if .by != null then (.by | gsub("mem:"; "memory pressure ") | gsub("cpu:"; "cpu pressure ") | gsub(">"; " > ") | gsub(","; ", ")) + ", " else "" end;
     with_entries(select(.value.action == "THROTTLE" or (.value.action == "HOLD" and ($seat | not)))
-      | .value |= "HW \(.action) (hw_load \(.pct)%\(psi))\(if .action == "HOLD" then ", no lane beyond the running count" else "" end)")' <<<"$1"
+      | .value |= "HW \(.action) (\(by)hw_load \(.pct)%\(psi))\(if .action == "HOLD" then ", no lane beyond the running count" else "" end)")' <<<"$1"
 }
 
 # spl_box_hwload_pick_held CNF STATS ROWS HELD -> HELD with the governor's
@@ -156,10 +185,20 @@ spl_box_hwload_pick_held() {
 }
 
 # spl_box_hwload_refresh -> the box-stats cron's read: a fresh reading into
-# the cache (max_age_s 0), so this box's BOX-0 row carries it. Best effort.
+# the cache, so this box's BOX-0 row carries it. The other boxes believe that
+# row for minutes, and a cpu PSI avg10 spike lasts seconds, so a THROTTLE by
+# the cpu PSI mark alone is read again 30 s later and that second reading is
+# the one kept (SPL-9377); the first never reaches the cache, unless the
+# second fails. A memory stall or a high load is kept at once. Best effort.
 spl_box_hwload_refresh() {
-  local cnf hw
+  local cnf hw line again
   cnf="$(spl_box_hwload_cnf_file)" && [[ -r "$cnf" ]] || return 0
   hw="$(spl_box_hwload_cnf "$cnf")" && [[ "$hw" != null ]] || return 0
-  spl_box_hwload_read "$(jq -c '.max_age_s = 0' <<<"$hw")" >/dev/null || return 0
+  line="$(spl_box_hwload_measure "$hw")" || return 0
+  if jq -e '.cpu_only == true' >/dev/null 2>&1 <<<"$line"; then
+    do_log "INFO hwload: THROTTLE by cpu pressure alone ($(jq -r '.by // "at the mark"' <<<"$line")): a second reading in 30 s decides"
+    "${HWLOAD_SLEEP_CMD:-sleep}" 30
+    again="$(spl_box_hwload_measure "$hw")" && line="$again"
+  fi
+  spl_box_hwload_keep "$line"
 }

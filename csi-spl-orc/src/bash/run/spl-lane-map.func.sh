@@ -611,7 +611,7 @@ spl_lane_seat_gone() {  # ROWS LOAD (spl_lane_load)
 }
 
 # The reserved id of a box's LOAD row in the lane map: one row per box,
-# BOX-0@<box>, scope `mem_kb=<MemAvailable> [ci=<n>] [cli=<kind>,...] [wk=<kind>:<pct>[@<reset epoch>],...] [wkr=...] [wka=claude:<account key>] [cordon=<box>:<until>,...] [hw=<ACTION>:<pct>@<at>] live=<id>,...`: the agents
+# BOX-0@<box>, scope `mem_kb=<MemAvailable> [ci=<n>] [cli=<kind>,...] [wk=<kind>:<pct>[@<reset epoch>],...] [wkr=...] [wka=claude:<account key>] [cordon=<box>:<until>,...] [hw=<ACTION>:<pct>@<at> [hwby=<mark>:<n>><max>,...]] live=<id>,...`: the agents
 # with a live tmux pane on that box and its free memory, as that box itself
 # read them. The hub stores it like any lane (no field of its own, no hub
 # change); this action writes it (spl_lane_box_report) and the map never

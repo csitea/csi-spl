@@ -109,7 +109,7 @@ rm -f "$T/hw.log"; cnf; run HW_LINES="$(line THROTTLE 90)" >/dev/null
 lanes "hw=SCALE_UP:40@$NOW"
 cnf; out="$(run HW_LINES="$(line THROTTLE 90 19.2)")"; want "2. RED CONTROL off: box-a, first in order, takes the lane" box-a
 cnf "$ON"; out="$(run HW_LINES="$(line THROTTLE 90 19.2)")"
-want "2. on: box-a THROTTLE is not picked, box-b takes it" box-b '^BOX box-a .*  HW THROTTLE \(hw_load 90%, psi mem 19\.2 cpu 0\.5\): not picked'
+want "2. on: box-a THROTTLE is not picked, box-b takes it" box-b '^BOX box-a .*  HW THROTTLE \(memory pressure 19\.2 > 5, hw_load 90%, psi mem 19\.2 cpu 0\.5\): not picked'
 
 # 3. HOLD: a new lane no, a logged review seat yes
 out="$(run HW_LINES="$(line HOLD 77)")"
@@ -132,6 +132,8 @@ $out"
 # 6. another box by its BOX-0 hw=
 lanes "hw=THROTTLE:91@$NOW"; out="$(run HW_LINES="$(line THROTTLE 90)")"
 want "6. on: both THROTTLE (box-b by its BOX-0 row) -> hold" hold 'box-b HW THROTTLE \(hw_load 91%\)'
+lanes "hw=THROTTLE:86@$NOW hwby=cpu:15.4>15"; out="$(run HW_LINES="$(line THROTTLE 90)")"
+want "6. on: box-b's hwby= names the mark that holds it (SPL-9377)" hold 'box-b HW THROTTLE \(cpu pressure 15\.4 > 15, hw_load 86%\)'
 lanes "hw=THROTTLE:91@$((NOW - 901))"; out="$(run HW_LINES="$(line THROTTLE 90)")"
 want "6. on: box-b's hw= 901 s old is no reading: today's rule, it takes the lane" box-b \
   '^WARN hwload: box box-b has no hw= reading in its BOX-0 row younger than the cnf.s remote_max_age_s: judged by today.s rule$'
@@ -174,9 +176,9 @@ pick_cached() {  # CACHE_LINE -> the pick, hwload's calls in $T/hw.log
     do_log() { echo "$*"; }; do_require_bin() { command -v "$1" >/dev/null; }
     source "'"$PROJ_ROOT"'/src/bash/run/spl-box-pick.func.sh"; do_spl_box_pick' 2>&1
 }
-out="$(pick_cached "$(line THROTTLE 90 | jq -c --argjson at "$((NOW - 10))" '. + {at: $at}')")"
+out="$(pick_cached "$(line THROTTLE 90 | jq -c --argjson at "$(($(date +%s) - 10))" '. + {at: $at}')")"
 [[ ! -e "$T/hw.log" ]] && grep -q '^pick=box-b ' <<<"$out" && pass "11. a 10 s old cached THROTTLE is used, hwload not run" || fail "11. fresh cache: $out"
-out="$(pick_cached "$(line THROTTLE 90 | jq -c --argjson at "$((NOW - 61))" '. + {at: $at}')")"
+out="$(pick_cached "$(line THROTTLE 90 | jq -c --argjson at "$(($(date +%s) - 61))" '. + {at: $at}')")"
 [[ -s "$T/hw.log" ]] && grep -q '^pick=box-a ' <<<"$out" && jq -e '.action == "SCALE_UP" and (.at | type == "number")' "$T/hwload.json" >/dev/null &&
   pass "11. a 61 s old cache is read again and the new reading cached" || fail "11. stale cache: $out"
 

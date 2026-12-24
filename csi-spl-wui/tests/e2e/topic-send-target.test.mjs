@@ -297,12 +297,14 @@ async function pollRadioCase(browser, vp, tag) {
     box: document.querySelector('form.composer.omnibox--global textarea')?.value || '',
     focused: document.activeElement?.matches?.('form.composer.omnibox--global textarea') || false,
     checkedA: document.querySelector(`${form} input[value=A]`)?.checked,
+    checkedChat: document.querySelector(`${form} [data-testid=poll-chat] input`)?.checked,
     forms: document.querySelectorAll('[data-testid=poll-form]').length,
     level: document.querySelector('.spool-shell')?.getAttribute('data-mobile-level'),
   }), form)
   const posted = await pollReplies(p, seeded.msg_id)
-  ok(`${tag} poll: "Chat about this" posts no answer, opens the reply box focused with the marker and the question`,
-    posted.length === 2 && chat.focused && chat.box.startsWith(`Chat: wants to discuss\nPoll: ${seeded.msg_id}\n> Which deploy path?`) && chat.checkedA === true, chat)
+  /* SPL-9247: the chat click shows selected at once, in place of the answer */
+  ok(`${tag} poll: "Chat about this" shows selected, posts no answer, opens the reply box focused with the marker and the question`,
+    posted.length === 2 && chat.focused && chat.box.startsWith(`Chat: wants to discuss\nPoll: ${seeded.msg_id}\n> Which deploy path?`) && chat.checkedChat === true && chat.checkedA === false, chat)
   if (SHOTS) await p.screenshot({ path: join(SHOTS, `poll-radio-${tag}.png`) })
   ok(`${tag} poll radio: no page error`, errors.length === 0, errors)
   await p.close()

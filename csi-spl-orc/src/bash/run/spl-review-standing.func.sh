@@ -26,7 +26,8 @@
 # @description      csi-spl-cnf/csi-spl/risk-tiers.yaml, on the diff of the
 # @description      brief's review/ branch head from master) needs two seats:
 # @description      both briefs get a `Pair:` section naming the sha, the
-# @description      second is dispatch/briefs/<slug>-p2[-reviewer].md, read by
+# @description      second is dispatch/briefs/<slug>-p2[-reviewer].md (behind
+# @description      the first row's hand-<box>- pin, SPL-9380), read by
 # @description      a second standing seat or a queued overflow row.
 # @description      A half of the SPL-8408 split (a `Review-Half:` line) gets
 # @description      no pair: the split already is its two seats (SPL-8830).
@@ -266,9 +267,32 @@ spl_review_split_half() {  # BRIEF
   grep -qE '^Review-Half:[[:space:]]*(CODE|TESTS)([^A-Za-z]|$)' "$1" 2>/dev/null
 }
 
-# The pair's second slug: <base>-p2-reviewer for a -reviewer slug, else <slug>-p2.
-spl_review_pair_slug() {  # SLUG
-  if [[ "$1" == *-reviewer ]]; then printf '%s-p2-reviewer' "${1%-reviewer}"; else printf '%s-p2' "$1"; fi
+# The pair's second slug: <base>-p2-reviewer for a -reviewer slug, else
+# <slug>-p2; with BOX (the first row's pin) behind hand-<box>-, so the second
+# seat starts there too (SPL-9380). The queue takes 64 characters (rdb 0180):
+# a longer one has its base cut and 6 hex of the whole slug's sha1 put in, so
+# the pin and the -p2 end stay and two rows never share a second slug.
+spl_review_pair_slug() {  # SLUG [BOX]
+  local pre="${2:+hand-$2-}" base="$1" end=-p2 h
+  [[ "$1" != *-reviewer ]] || base="${1%-reviewer}" end=-p2-reviewer
+  if (( ${#pre} + ${#base} + ${#end} > 64 )); then
+    h="$(printf '%s' "$1" | sha1sum | cut -c1-6)"
+    base="${base:0:64 - ${#pre} - ${#end} - 7}-$h"
+  fi
+  printf '%s' "$pre$base$end"
+}
+
+# The hand pin of ROW, which the placer cut from SLUG before the launch
+# (spl_spawn_place_slug): PAIR_BOX = the pinned box, PAIR_FIRST = the row's
+# own slug, pin included. No pin: "" and SLUG, in a home placer's tick too
+# (SPAWN_PLACE_ONLY_BOX is that placer's box, not the row's pin).
+spl_review_pair_pin() {  # ROW SLUG
+  local place
+  PAIR_BOX="" PAIR_FIRST="$2"
+  place="$(jq -r '.placement // "" | sub("^[^:]*:"; "")' <<<"$1")"
+  declare -F spl_spawn_place_pin_r >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-place.func.sh"
+  SPAWN_PLACE_ONLY_BOX="" spl_spawn_place_pin_r "$place"
+  [[ -z "$REPLY" || "$PIN_SLUG" != "$2" ]] || PAIR_BOX="$REPLY" PAIR_FIRST="$place"
 }
 
 # The Pair: section both briefs of a pair carry: the sha (review-go's sibling
@@ -296,9 +320,9 @@ spl_review_pair_section() {  # SLUG P2SLUG SHA
 
 # Add the Pair section to BRIEF once, write the -p2 brief (its copy) and
 # record the pair. Prints the -p2 brief's path.
-spl_review_pair_briefs() {  # SLUG BRIEF SHA AUTHORS
-  local p2 out pf
-  p2="$(spl_review_pair_slug "$1")"; out="$(dirname "$2")/$p2.md"; pf="$(spl_review_pairs_tsv)"
+spl_review_pair_briefs() {  # SLUG BRIEF SHA AUTHORS P2SLUG
+  local p2="$5" out pf
+  out="$(dirname "$2")/$p2.md"; pf="$(spl_review_pairs_tsv)"
   grep -qF "Pair: $1 + $p2 on $3" "$2" 2>/dev/null || spl_review_pair_section "$1" "$p2" "$3" >>"$2" || return 1
   # the -p2 brief names its own seat: a byte copy is the first brief to
   # review-go, which then waits for no sibling (R7 W1 on 0b76412ead)
@@ -432,26 +456,28 @@ spl_review_standing_up() {  # HOLDER BOX VENDOR TOPIC
 # nothing. 1: launch as before (both switches off returns here at once; a
 # pair's second seat may have been queued).
 spl_review_standing_take() {  # HOLDER ROW VENDOR SLUG BRIEF
-  local std pair need=1 sha="" authors p2="" p2b="" seats=() id
+  local std pair need=1 sha="" authors p2="" p2b="" seats=() id PAIR_BOX PAIR_FIRST
   std="$(spl_review_standing_switch)"; pair="$(spl_review_pair_switch)"
   [[ "$std" == on || "$pair" == on ]] || return 1
   [[ "$4" != *review-standing ]] || return 1  # the standing seat's own row launches
   REVIEW_STANDING_HOLDER="$1"; spl_review_standing_sweep "$1"
+  spl_review_pair_pin "$2" "$4"
   # a round a standing seat dropped or refused (re-queued by the sweep) launches fresh
-  ! awk -F'\t' -v g="$4" '$5 == g && ($7 == "lost" || $7 == "refused") { f = 1 } END { exit !f }' "$(spl_review_standing_tsv)" 2>/dev/null || return 1
+  ! awk -F'\t' -v g="$4" -v first="$PAIR_FIRST" '($5 == g || $5 == first) && ($7 == "lost" || $7 == "refused") { f = 1 } END { exit !f }' "$(spl_review_standing_tsv)" 2>/dev/null || return 1
   authors="$(spl_review_standing_authors "$5")"
   sha="$(spl_review_standing_sha "$5")"
   [[ -n "$sha" || "$pair" != on ]] || do_log "WARN review $4: no head sha (no review/ branch to fetch, no 40-hex sha in $5): the high-risk check cannot run, one seat (R7 N2)"
   if [[ "$pair" == on ]] && spl_review_split_half "$5"; then
     do_log "INFO review $4 is one half of the SPL-8408 split: the split is its pair, no F12 -p2 seat"
   elif [[ "$pair" == on && "$4" != *-p2-reviewer && "$4" != *-p2 ]] && spl_review_high_risk "$sha"; then
-    need=2; p2="$(spl_review_pair_slug "$4")"
-    p2b="$(spl_review_pair_briefs "$4" "$5" "$sha" "$authors")" || { do_log "WARN ask of $4: the pair brief was not written: one seat"; need=1; }
-    do_log "INFO review $4 touches the high-risk paths at ${sha:0:12}: two parallel reviewers ($4 + $p2)"
+    need=2; p2="$(spl_review_pair_slug "$4" "$PAIR_BOX")"
+    p2b="$(spl_review_pair_briefs "$PAIR_FIRST" "$5" "$sha" "$authors" "$p2")" || { do_log "WARN ask of $4: the pair brief was not written: one seat"; need=1; }
+    do_log "INFO review $4 touches the high-risk paths at ${sha:0:12}: two parallel reviewers ($PAIR_FIRST + $p2)"
   fi
   [[ "$std" == on ]] && mapfile -t seats < <(spl_review_standing_pick "$3" "$authors" "$need")
   if (( need == 2 )); then
-    if (( ${#seats[@]} >= 2 )); then spl_review_standing_hand "$1" "${seats[1]}" "$p2" "$p2b" "$authors" "$sha" || spl_review_pair_enqueue "$1" "$2" "$3" "$p2" "$sha"
+    # a pinned pair's second round goes to a standing seat of that box only (SPL-9380)
+    if (( ${#seats[@]} >= 2 )) && [[ -z "$PAIR_BOX" || "${seats[1]#*@}" == "$PAIR_BOX" ]]; then spl_review_standing_hand "$1" "${seats[1]}" "$p2" "$p2b" "$authors" "$sha" || spl_review_pair_enqueue "$1" "$2" "$3" "$p2" "$sha"
     else spl_review_pair_enqueue "$1" "$2" "$3" "$p2" "$sha"; fi
   fi
   (( ${#seats[@]} >= 1 )) || return 1

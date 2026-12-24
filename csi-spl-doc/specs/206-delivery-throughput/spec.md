@@ -1157,6 +1157,13 @@ seat row.
    (the first plus a `This brief: <slug>-p2...` line: review-go skips a
    byte-equal brief as the reviewer's own), for a second standing seat or a
    queued overflow row. A head that cannot be read is one seat, with a WARN.
+   A first row pinned to a box (`hand-<box>-<slug>` or `<box>hand-<slug>`)
+   pins the second too (SPL-9380): its slug, its brief's file name, the
+   `Pair:` line and the pair row are `hand-<box>-<slug>-p2[-reviewer]`, and a
+   standing seat on another box never takes it, it is queued pinned instead;
+   an unpinned row's second seat stays unpinned. A second slug over the
+   queue's 64 characters has its base cut and 6 hex of the slug's sha1 put
+   in: the pin and the `-p2[-reviewer]` end stay.
    A brief that is one half of the SPL-8408 two-seat split (a `Review-Half:
    CODE|TESTS` line, `do_spl_review_split`) gets no pair: the split already
    is the change's two seats, so a high-risk change over the split's

@@ -264,6 +264,37 @@ hb in-tool 960 "| .harness = \"claude\" | .tool = \"Bash\" | .tool_since = \"$(i
 hit "8 S9 past the tool cap counts as not in a tool" s9
 s9ctx s9n
 nohit "8 S9 control: no harness process (S3's case)" s9 c-900 -
+# SPL-9403 (c-238 on one box, 2026-12-24, n=1, 43 "would takeover" lines in
+# 21 min): idle at an EMPTY box, no heartbeat (rule 2x), three notes refused
+# with their files unread. The input file of an empty claude box is empty, as a
+# dialog's is; the pane tells them apart.
+s9idle() {  # s9idle <name> <input.log kind> [pane]: c-238's context at its first S9 line
+  ctx "$1"; cp "${3:-$FX/idle.pane}" "$C/pane"; : > "$C/input"; echo 1411 > "$C/pane_age"
+  jq -nc --arg t "$(iso $((T0 - 1412)))" '{type: "assistant", timestamp: $t, message: {stop_reason: "end_turn", content: [{type: "text", text: "Done."}]}}' > "$C/transcript"
+  { echo "$(iso $((T0 - 1419))) note"; echo "$(iso $((T0 - 1219))) $2"; echo "$(iso $((T0 - 920))) $2"; } > "$C/input_log"
+  { echo "$((T0 - 1219)) m1.json note c-001"; echo "$((T0 - 920)) m2.json note c-001"; } > "$C/inbox"
+}
+s9idle s9rf refused-note
+nohit "8 S9 SPL-9403 c-238: idle at an empty box, no heartbeat, refused notes unread: no S9" s9
+s9idle s9rfu refused-note; hb idle 1412 "| .harness = \"claude\" | .turn_since = \"$(iso $((T0 - 1418)))\""
+nohit "8 S9 SPL-9403 the same seat with a claude heartbeat (rule ups): no S9" s9
+hb working 1412 "| .harness = \"claude\" | .turn_since = \"$(iso $((T0 - 1418)))\""
+hit "8 S9 SPL-9403 control: the same refusals while the heartbeat says working: a hit" s9
+s9idle s9rft note
+hit "8 S9 SPL-9403 control: a TYPED poke with no answer on the same empty box: a hit" s9
+s9idle s9rfd refused-note "$FX/s9-unknown-dialog.pane"
+hit "8 S9 SPL-9403 control: refused on a dialog (one rule, no box): a hit" s9
+{ cat "$FX/s9-unknown-dialog.pane"; printf '%s\n' ────────────────; } > "$T/ruled-dialog.pane"
+s9idle s9rfr refused-note "$T/ruled-dialog.pane"
+hit "8 S9 SPL-9403 control: refused on a dialog drawn between two rules: a hit" s9
+printf '%s\n' ──────── ' ❯ 1. Yes, go on' ──────── > "$T/one-row-menu.pane"
+s9idle s9rfm refused-note "$T/one-row-menu.pane"
+hit "8 S9 SPL-9403 control: refused on a one-row menu between two rules: a hit" s9
+sed 's/^❯.*/❯ half a sentence/' "$FX/idle.pane" > "$T/typed.pane"
+s9idle s9rfh refused-note "$T/typed.pane"; echo "half a sentence" > "$C/input"
+hit "8 S9 SPL-9403 control: refused over unsent text in the box: a hit" s9
+s9idle s9rfs refused-note; echo 1400 > "$C/spin_age"
+hit "8 S9 SPL-9403 control: a spinner is drawn over the empty box: a hit" s9
 # a harness with no UserPromptSubmit (grok): conditions 1-4 at 2 x stuck_min
 s9ctx s9g; hb idle 660 '| .harness = "grok"'
 nohit "8 S9 grok: 10 min is not enough (2 x stuck_min)" s9
@@ -413,6 +444,22 @@ s9kept "the seat asked the holder, no wait" c-969 4269 "I asked the holder which
 s9kept "the issue is already on master" c-970 4270 "SPL-9229 is on master and I am idle."
 s9kept "somebody else waits on the landing" c-971 4271 "I pushed the fix. The page shows no issues until SPL-9232 lands."
 s9kept "a turn the model is still in" c-972 4272 "Next: when SPL-9229 lands, I rebase, push and send READY." tool_use
+# a wait for another agent's message, or for the spool, is an ordered wait
+# (SPL-9403: c-238's two sentences, c-266's third, 2026-12-24)
+s9held "c-238 asked an agent to message it" c-973 4273 "I asked c-001 to message me when c-225 starts its land, instead of c-235."
+s9held "c-238 idles until a spool message" c-974 4274 "I'm idle until a spool message arrives."
+s9held "waiting for an agent's RELEASE" c-975 4275 "I'm waiting for c-002's RELEASE before I push again."
+s9held "a message from an agent on a box" c-976 4276 "I'll wait for the next message from c-001@box1."
+s9held "an agent's answer comes first" c-977 4277 "When c-003@box1 answers, I'll rebase."
+s9held "c-266 holds for the RELEASE GO" c-978 4278 "I'm still holding for the RELEASE GO."
+s9held "standing by for an order" c-979 4279 "Pushed. Standing by for the land order."
+s9kept "a message sent, no wait" c-980 4280 "I messaged c-001."
+s9kept "another agent's wait" c-981 4281 "c-225 is idle until c-001 messages it."
+s9kept "another agent's wait, told by this seat" c-982 4282 "I told c-225 to hold the land until c-001 answers."
+s9kept "an agent answered already" c-983 4283 "When c-001 answered, I pushed the fix."
+s9kept "at once is no wait" c-984 4284 "I asked c-001 to tell me at once if the load passes 25."
+s9kept "something else holds for every GO" c-985 4285 "I pushed the docs. The rule holds for every GO."
+s9kept "a peer wait in a turn the model is still in" c-986 4286 "I'm idle until a spool message arrives." tool_use
 
 # control 5: an unread file nobody poked is poked ONCE, then the window runs
 reset_box; agent c-952 %1 4052

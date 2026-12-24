@@ -1286,9 +1286,13 @@ spl_wd_confirmed() {
 # once / when, and "the holder / orchestrator / owner asked / told / paused" or
 # "asked / told / paused by" one) or on a landing (until, once, when, only
 # after, wait for, hold for, then "SPL-<n> lands / to land / has landed / is on
-# master"): SPL-9318, deb 2026-12-23, 56 "would takeover" on c-110. Somebody
-# else's wait ("the page is empty until SPL-1 lands") is no order wait. Any
-# other last turn, or a turn the model is still in, keeps S9.
+# master"): SPL-9318, deb 2026-12-23, 56 "would takeover" on c-110. Or, SPL-9403
+# (deb 2026-12-24, c-238 and c-266), one sentence of them in which I wait for a
+# message, ping, reply, answer, GO or RELEASE of an agent id (peer), for a spool
+# message or poke (peer), or hold / stand by / am paused "for" an order word
+# (holding; "Holding for the GO" with no I counts). Somebody else's wait ("the
+# page is empty until SPL-1 lands", "I told c-1 to hold until c-2 answers") is
+# no order wait. Any other last turn, or a turn the model is still in, keeps S9.
 spl_wd_order_wait() {
   [[ -s "$1/transcript" ]] || return 1
   local out
@@ -1297,7 +1301,17 @@ spl_wd_order_wait() {
     def asked: test("\\b(until|wait(s|ing)?|idle|on hold|hold(s|ing)? on|only after)\\b"; "i")
       and test("\\b" + role + " (has |had )?(asked|told|paused)\\b|\\b(asked|told|paused) by the " + role + "\\b"; "i");
     def landing: test("\\b(until|once|when|only after|(wait|hold)(s|ing)? (for|on))\\b[^,;:]{0,40}\\bSPL-[0-9]+\\b[^,;:]{0,30}\\b(lands|to land|has landed|is on (origin/)?master)\\b"; "i");
-    def own_wait: any(splits("(?<=[.!?])\\s+|\\n+"); test("\\b(I|[Mm]e|[Mm]y)\\b") and (asked or landing));
+    def id: "[acgmqou]-[0-9]{3}(@[A-Za-z0-9-]+)?";
+    def mine: "\\bI\\b((?!\\b([acgmqou]-[0-9]{3}|told|asked)\\b)[^,;:]){0,80}\\b(until|only after|wait(ing)? (for|on)|hold(ing)? (for|on))\\b[^,;:]{0,40}\\b";
+    def word: "(message|ring|poke|ping|note|reply|answer|word|go|release)";
+    def does: "(messages|rings|pokes|pings|writes|replies|answers|releases|tells)";
+    def poke: "spool (message|poke)";
+    def peer: test(mine + "(" + poke + "|" + id + "(\u0027s [^,;:]{0,20}\\b" + word + "| " + does + "| to (message|ring|poke|ping|write|reply|answer|release|tell))|" + word + "\\b[^,;:]{0,20}\\bfrom " + id + ")\\b"; "i")
+      or test("\\b(once|when) ((a|the next) " + poke + " (arrives|comes)|" + id + " " + does + ")\\b[^;:]{0,30}\\bI\\b|\\bI\\b[^,;:]{0,60}\\b(once|when) (a|the next) " + poke + " (arrives|comes)\\b"; "i")
+      or test("\\bI\\b(\u0027ve| have)?( also)? asked " + id + " to (message|ring|poke|ping|tell|notify|wake) me\\b[^,;:]{0,20}(?<!at )\\b(when|once|as soon as|after)\\b"; "i");
+    def order: test("\\b(ACCEPTED|RELEASE)\\b|\\bG[Oo]\\b|(?i:(your|the|a|\u0027s) go\\b|\\bgo-ahead\\b|\\border\\b|\\bsend-back\\b)");
+    def holding: order and test("(\\bI\\b((?!\\b([acgmqou]-[0-9]{3}|told|asked)\\b)[^,;:]){0,40}|^\\W*(still )?)\\b(hold(ing)?|stand(ing)? by|on standby|paused|parked) for\\b"; "i");
+    def own_wait: any(splits("(?<=[.!?])\\s+|\\n+"); holding or peer or (test("\\b(I|[Mm]e|[Mm]y)\\b") and (asked or landing)));
     [inputs | fromjson? // empty | select(type == "object")
       | select((.type == "assistant" and .grok == null and .agy == null and .isApiErrorMessage != true)
         or (.type == "user" and .isMeta != true and (((.message.content | type) == "string"

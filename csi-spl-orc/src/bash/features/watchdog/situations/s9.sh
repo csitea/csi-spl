@@ -15,7 +15,8 @@
 #      UserPromptSubmit (heartbeat turn_since + heartbeat.log), give or take
 #      WD_S9_UPS_SLACK s (5) for a typed line, stamped after its keystroke. A refused line
 #      stops counting once progress followed it and no unread file as old
-#      as it is left (its message was read; a dialog makes no progress)
+#      as it is left (its message was read; a dialog makes no progress), or
+#      while the pane proves an idle seat at an EMPTY box (s9_idle_box, SPL-9403)
 # A harness whose hook emits no UserPromptSubmit (heartbeat harness is not
 # claude, or no heartbeat) reads 5 as "an input after the last progress" and
 # waits 2 x WD_STUCK_MIN. A dialog of any wording swallows the keystroke; an
@@ -84,6 +85,24 @@ unread="$(wd_f inbox | awk -v me="$WD_ID" '$4 != me && $4 !~ ("^" me "@") { prin
 s9_handled() {  # s9_handled EPOCH: a refused poke at EPOCH was taken in
   [[ -n "$prog" ]] && (( prog > $1 )) && { [[ -z "$unread" ]] || (( unread > $1 )); }
 }
+# 0 when the pane proves a healthy idle seat: one prompt row, no menu row,
+# between its last two rules, nothing typed in it (the input file, where the
+# ghost text is cut), no spinner, and a heartbeat that says idle or none. The
+# input file alone cannot say it: it is empty for an empty claude box and for
+# a dialog. A refused poke typed nothing there, so it waits in the inbox and
+# not in the pane (SPL-9403, c-238 2026-12-24, n=1: 43 "would takeover" lines
+# on an idle seat; its notes were refused by a sender in the C locale, which
+# reads the NBSP of an empty claude box as unsent text). A typed poke counts.
+s9_idle_box() {
+  local st
+  st="$(wd_hb state)"
+  [[ -z "$st" || "$st" == idle ]] && ! wd_has spin_age || return 1
+  if wd_has input; then wd_box_empty || return 1; fi
+  wd_f pane | awk '/^─/ { r[++n] = NR } { l[NR] = $0 }
+    END { if (n < 2) exit 1
+      for (i = r[n - 1] + 1; i < r[n]; i++) if (l[i] ~ /[^[:space:]]/) { k++; t = l[i] }
+      exit !(k == 1 && t ~ /^[[:space:]]*(❯|›|>)/ && t !~ /^[[:space:]]*(❯|›|>)[^0-9A-Za-z]*[0-9]+[.)]/) }'
+}
 # A typed poke's line is written AFTER its keystroke and Enter (spool-send.sh),
 # so a model that takes the prompt at once logs its UserPromptSubmit up to a
 # few s BEFORE the stamp: a typed input within WD_S9_UPS_SLACK s (5) after the
@@ -95,7 +114,7 @@ if [[ "$rule" == ups && "$base" -gt 0 ]]; then
   slack="${WD_S9_UPS_SLACK:-5}"; [[ "$slack" =~ ^[0-9]+$ ]] || slack=5
 fi
 counted="$( { wd_f input_log | awk '$2 !~ /^refused-/' | s9_epochs | awk -v b="$((base + slack))" '$1 > b'
-  wd_f input_log | awk -v re="$S9_ISO" '$1 ~ re && $2 ~ /^refused-/ { print $1 }' | while read -r ts; do
+  s9_idle_box || wd_f input_log | awk -v re="$S9_ISO" '$1 ~ re && $2 ~ /^refused-/ { print $1 }' | while read -r ts; do
     e="$(date -u -d "$ts" +%s 2>/dev/null)" || continue
     s9_handled "$e" || echo "$e"
   done | awk -v b="$base" '$1 > b'; } )"

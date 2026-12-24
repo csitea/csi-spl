@@ -458,8 +458,17 @@ sw_place_by_busy() {  # HERE
 # starts here when the remote spawn did not start), is checked once more:
 # listed -> exit 10, HOLD,
 # nothing claimed, the placer keeps the ask queued with the reason. Limits
-# that do not read hold too (fail closed); a brief with no workspace, or a
-# respawn (SPAWN_REUSE_ID=1, it keeps its box): as before.
+# that do not read hold too (fail closed); a respawn (SPAWN_REUSE_ID=1, it
+# keeps its box): as before.
+# THE DISCUSSION TOO (SPL-9384): two review briefs named no workspace while
+# their discussion was in the refused one, and seats started there. So the
+# lane's discussion is looked up on the hub (spl_lane_workspaces), once, and
+# only when a box that has a list can get the lane: any box when the pick
+# chooses, else the one box to be checked. No workspace found: "?", refused by
+# every box with a list, one line says why. A role seat and an od pool seat
+# work for no discussion and are not looked up. SPAWN_LANE_WORKSPACES carries
+# a found answer to the far box (spawn-remote.sh "workspaces:"), which may
+# hold no desk that sees the discussion; with it set, nothing is looked up.
 sw_ws_load() {  # BRIEF
   local d
   [ -z "${SW_WS_LIB:-}" ] || return 0
@@ -471,21 +480,61 @@ sw_ws_load() {  # BRIEF
   . "$d" || return 1
   SW_WS_LIB=1
   BOX_PICK_WORKSPACES="${BOX_PICK_WORKSPACES:-$(spl_brief_workspaces "${1:-}" | paste -sd, -)}"
+  if [ -n "${SPAWN_LANE_WORKSPACES:-}" ]; then
+    SW_WS_READ=1 BOX_PICK_WORKSPACES="${BOX_PICK_WORKSPACES:+$BOX_PICK_WORKSPACES,}$SPAWN_LANE_WORKSPACES"
+  fi
   [ -z "$BOX_PICK_WORKSPACES" ] || export BOX_PICK_WORKSPACES
 }
-sw_ws_check() {  # BOX
-  local cnf own w orc
-  [ -n "${BOX_PICK_WORKSPACES:-}" ] && [ "${SPAWN_REUSE_ID:-0}" != 1 ] || return 0
-  orc="$SW_WS_ORC"
+# The per-box limits (spl_box_limits), or rc 1 and its FATAL line.
+sw_ws_limits() {
+  local orc="$SW_WS_ORC" cnf
   cnf="${BOX_PICK_CNF:-$orc/../$(basename "$orc" | sed 's/-orc$//')-cnf/$(basename "$orc" | sed 's/-orc$//')/all.env.yaml}"
   declare -F do_log >/dev/null || do_log() { echo "$*"; }
-  if ! own="$(SPL_PRIVATE_WARN=0 spl_box_limits "$cnf" 2>&1)"; then
+  SPL_PRIVATE_WARN=0 spl_box_limits "$cnf" 2>&1
+}
+# The discussion's workspace into BOX_PICK_WORKSPACES, once, when BOX (none:
+# any box) has a never_workspaces list. Limits that do not read: sw_ws_check.
+sw_ws_hub() {  # BRIEF [BOX]
+  local own why
+  [ -z "${SW_WS_READ:-}" ] && [ "${SPAWN_REUSE_ID:-0}" != 1 ] && ! spl_is_role_seat "$TITLE" || return 0
+  [[ "$SW_SLUG" != od-* ]] || return 0
+  own="$(sw_ws_limits)" && spl_box_ws_listed "$own" "${2:-}" || return 0
+  SW_WS_READ=1
+  # its one stderr line, the reason, comes out named for this lane
+  why="$( { BOX_PICK_WORKSPACES="$(spl_lane_workspaces "${1:-}" "${SPAWN_LANE_TOPIC:-}" "${BOX_PICK_WORKSPACES:-}")"; } 2>&1; printf '\n%s' "${BOX_PICK_WORKSPACES:-?}")"
+  BOX_PICK_WORKSPACES="${why##*$'\n'}"
+  export BOX_PICK_WORKSPACES
+  if [[ ",$BOX_PICK_WORKSPACES," == *",?,"* ]]; then
+    echo "spawn-window: ${TITLE}: $(grep -m1 '^workspace unknown' <<<"$why")" >&2
+  else
+    export SPAWN_LANE_WORKSPACES="$BOX_PICK_WORKSPACES"
+  fi
+}
+sw_ws_check() {  # BOX BRIEF
+  local own w
+  sw_ws_hub "${2:-}" "$1"
+  [ -n "${BOX_PICK_WORKSPACES:-}" ] && [ "${SPAWN_REUSE_ID:-0}" != 1 ] || return 0
+  if ! own="$(sw_ws_limits)"; then
     echo "spawn-window: HOLD ${TITLE}: the per-box limits do not read ($(tail -1 <<<"$own" | cut -c1-160)), so box $1 cannot be cleared for workspace ${BOX_PICK_WORKSPACES}. Queue it; nothing was spawned." >&2
     return 10
   fi
   w="$(spl_box_ws_never "$own" "$1" "$BOX_PICK_WORKSPACES")" || return 0
+  if [ "$w" = "?" ]; then
+    echo "spawn-window: HOLD ${TITLE}: a lane whose workspace is unknown never runs on $1 (its never_workspaces; SPL-9384). Queue it; nothing was spawned." >&2
+    return 10
+  fi
   echo "spawn-window: HOLD ${TITLE}: workspace $w never runs on $1 (its never_workspaces; SPL-8884). Queue it; nothing was spawned." >&2
   return 10
+}
+# 0 when place_box asks the load pick for a box: a new lane with no pin, in a
+# fleet whose orch lease is held here (or by nobody).
+sw_picks_box() {
+  local holder=""
+  [ -z "${SPAWN_BOX:-}" ] && [ "$TITLE" = auto ] && [ "${SPAWN_BOX_PICK:-1}" != 0 ] || return 1
+  [ -n "${LANE_FLEET:-$(_spool_fleet_conf LEASE_FLEET)}" ] || return 1
+  [ -r "$SPOOL_ROOT/dispatch/lease.orch" ] && read -r holder _ <"$SPOOL_ROOT/dispatch/lease.orch"
+  case "$holder" in ""|*@"$(spool_fleet_box)") return 0 ;; esac
+  return 1
 }
 # The box this lane starts on; "" = here.
 place_box() {
@@ -714,8 +763,9 @@ sw_resume_lane "${4:-}"
 SW_FIXED_CARRY=""
 sw_fixed_resolve "${4:-}" || exit $?
 sw_ws_load "${4:-}" || { echo "spawn-window: REFUSED ${TITLE}: spl-box-limits.func.sh does not load" >&2; exit 2; }
+if sw_picks_box; then sw_ws_hub "${4:-}"; fi
 TARGET="$(place_box)" || exit $?
-sw_ws_check "${TARGET:-$(spool_fleet_box)}" || exit $?
+sw_ws_check "${TARGET:-$(spool_fleet_box)}" "${4:-}" || exit $?
 # codex: its own check below (CODEX OFF) names it, login included.
 if [ -z "$TARGET" ] && [ "$KIND" != codex ] && sw_lacks_kind "$(spool_fleet_box)"; then
   sw_refuse_kind "$(spool_fleet_box)" "the lane would start here and this box has no ${KIND} CLI for the agent user"; exit 13
@@ -766,7 +816,7 @@ if [ -n "$TARGET" ]; then
   ! sw_cordoned "$(spool_fleet_box)" || { sw_hold_cordon "$(spool_fleet_box)" "the spawn on ${TARGET} did not start (spawn-remote exit ${rc})"; exit 10; }
   # NEVER A WORKSPACE on the fallback too (SPL-8884 R7 W1): the check above
   # cleared TARGET, not this box, which the pick may have left out for it.
-  sw_ws_check "$(spool_fleet_box)" || exit $?
+  sw_ws_check "$(spool_fleet_box)" "${4:-}" || exit $?
   echo "spawn-window: WARN the spawn on ${TARGET} did not start (spawn-remote exit ${rc}: 3 not sent, 4 refused, 5 no answer within ${SPAWN_REMOTE_WAIT:-300}s): starting here instead" >&2
 fi
 # CODEX OFF (spec 161, owner HUM-10 msg 9c70e4f7): a codex lane starts here

@@ -22,7 +22,10 @@
 #                             this box (SPL-8884): a pick for a lane whose
 #                             brief names one (BOX_PICK_WORKSPACES,
 #                             spl_brief_workspaces) leaves the box out, and
-#                             spawn-window holds a launch on it
+#                             spawn-window holds a launch on it. The lane's
+#                             discussion on the hub counts too, and "?", a
+#                             workspace nobody can name, is refused like a
+#                             listed one (spl_lane_workspaces, SPL-9384)
 # TWO SOURCES, the second wins per key:
 #   - the cnf, env.box.pick.per_box.<box>.<key> (disk_mounts: a list);
 #   - the private overlay's list section box_pick, for a box id the public repo
@@ -72,16 +75,34 @@ spl_box_limits() {
 
 # spl_box_ws_never OWN BOX WORKSPACES -> the first of WORKSPACES (comma or
 # space separated) that BOX's never_workspaces lists (OWN: spl_box_limits'
-# object), rc 0; rc 1 when none does or WORKSPACES is empty (SPL-8884). A box
-# whose limits do not read ({bad}) is not judged here: the pick holds it.
+# object), rc 0; rc 1 when none does or WORKSPACES is empty (SPL-8884). "?" in
+# WORKSPACES (unknown, SPL-9384) is refused by a box with any list, printed as
+# "?" when no named one is listed. A box whose limits do not read ({bad}) is
+# not judged here: the pick holds it.
 spl_box_ws_never() {  # OWN BOX WORKSPACES
   local w
   [[ -n "${3//[ ,]/}" ]] || return 1
   w="$(jq -r --arg b "$2" --arg ws "$3" '
     (.[$b].never_workspaces // []) as $n
-    | first($ws | splits("[ ,]+") | select(length > 0) | select(. as $w | $n | index([$w]))) // empty' <<<"$1" 2>/dev/null)"
+    | [$ws | splits("[ ,]+") | select(length > 0)] as $lw
+    | first($lw[] | select(. as $w | $n | index([$w]))) // (if ($n | length) > 0 and ($lw | index(["?"])) then "?" else empty end)' <<<"$1" 2>/dev/null)"
   [[ -n "$w" ]] || return 1
   printf '%s\n' "$w"
+}
+
+# spl_box_ws_listed OWN [BOX] -> rc 0 when BOX, or with no BOX any box, has a
+# never_workspaces list: only then is a lane's discussion looked up (SPL-9384).
+spl_box_ws_listed() {  # OWN [BOX]
+  jq -e --arg b "${2:-}" 'to_entries | any(.[]; ($b == "" or .key == $b) and ((.value.never_workspaces // []) | length) > 0)' >/dev/null 2>&1 <<<"$1"
+}
+
+# spl_box_ws_refused OWN WORKSPACES -> rc 0 when any box refuses WORKSPACES.
+spl_box_ws_refused() {  # OWN WORKSPACES
+  local b
+  while IFS= read -r b; do
+    ! spl_box_ws_never "$1" "$b" "$2" >/dev/null || return 0
+  done < <(jq -r 'keys[]' <<<"$1" 2>/dev/null)
+  return 1
 }
 
 # spl_brief_workspaces BRIEF -> the workspace slugs BRIEF names, one per line,
@@ -114,4 +135,67 @@ spl_brief_workspaces() {  # BRIEF
       [[ "$l" =~ ${hd}${id}\`?[[:space:]]+\((owner[[:space:]]+[A-Za-z0-9-]+,[[:space:]]+)?((prd|dev)[[:space:]]+)?(${w})([[:space:],;#\)]|$) ]] && printf '%s\n' "${BASH_REMATCH[8]}"
     done < <(grep -E "$hd" "$1" 2>/dev/null)
   } | awk 'NF && !seen[$0]++'
+}
+
+# spl_brief_discussions BRIEF -> the discussion ids BRIEF names, one full uuid
+# per line, each once: the first on each Discussion: line, then on each Topic:
+# line, then on each Ask-Topic: line. No file: none.
+spl_brief_discussions() {  # BRIEF
+  local k
+  [[ -n "${1:-}" && -r "$1" ]] || return 0
+  for k in Discussion Topic Ask-Topic; do
+    grep -E "^[*]{0,2}$k([*]{0,2}:|:[*]{0,2})" "$1" 2>/dev/null |
+      sed -nE 's/^[^:]*:(.*[^0-9a-f-])?([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})([^0-9a-f-].*)?$/\2/p'
+  done | awk '!seen[$0]++'
+}
+
+# spl_topic_workspaces ID -> the workspaces the hub holds discussion ID in, one
+# slug per line; any other rc than 0: unknown, nothing printed (no full uuid,
+# no desk on this box sees a person's or a channel post of it, no hub answer).
+# One hub read per seated desk (spool-topic-kind.sh --workspaces), as the desk
+# user, who alone may read the sidecars. Seam: SPL_TOPIC_WS_CMD <uuid>.
+spl_topic_workspaces() {  # ID
+  local d out k du home hop=()
+  [[ "${1:-}" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || return 3
+  if [[ -n "${SPL_TOPIC_WS_CMD:-}" ]]; then
+    # shellcheck disable=SC2086 # a command line, split on purpose
+    out="$($SPL_TOPIC_WS_CMD "$1" 2>/dev/null)" || return 3
+  else
+    d="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../../../src/bash/features/spawn-agents" 2>/dev/null && pwd)" || return 3
+    # in a subshell: SPOOL_DESK_USER is set only once spool_env_resolve ran
+    IFS=$'\t' read -r du home < <(source "$d/lib/spool-env.inc.sh" && spool_env_resolve && du="$(spool_desk_user)" &&
+      printf '%s\t%s\n' "$du" "$(_spool_home_of "$du")") && [[ -n "$du" ]] || return 3
+    if [[ "$(id -un)" != "$du" ]]; then
+      # shellcheck disable=SC2206 # a command prefix, split on purpose
+      hop=(${SPAWN_PICK_HOP_CMD:-sudo -n -u} "$du" env HOME="$home")
+      for k in SPOOL_BOX_ENV SPOOL_DESK_BOX SPOOL_FLEET_ENV SPOOL_FLEET_TENANT SPOOL_TOPIC_KIND_TIMEOUT; do
+        [[ -z "${!k:-}" ]] || hop+=("$k=${!k}")
+      done
+    fi
+    out="$(timeout "${SPL_TOPIC_WS_TIMEOUT:-30}" "${hop[@]}" env "SPOOL_ROOT=${SPOOL_ROOT:-/var/spool-hub}" \
+      bash "$d/scripts/spool-topic-kind.sh" --workspaces "$1" 2>/dev/null </dev/null)" || return 3
+  fi
+  out="$(grep -xE '[a-z0-9][a-z0-9-]{0,31}' <<<"$out")" || return 3
+  printf '%s\n' "$out"
+}
+
+# spl_lane_workspaces BRIEF TOPIC WORDS -> the workspaces a lane works for,
+# comma separated (SPL-9384): WORDS (what the brief says,
+# spl_brief_workspaces) plus the ones the hub holds its discussions in: those
+# of BRIEF, then TOPIC, the spawn request's own. The FIRST of them is the
+# lane's discussion: when there is none or the hub names no workspace for it,
+# "?" is added and one line on stderr says why; the others only add names.
+spl_lane_workspaces() {  # BRIEF TOPIC WORDS
+  local id got all="${3:-}" first="" why="no discussion"
+  while IFS= read -r id; do
+    [[ -n "$id" ]] || continue
+    if got="$(spl_topic_workspaces "$id")"; then
+      all+=",$got"; [[ -n "$first" ]] || why=""
+    elif [[ -z "$first" ]]; then
+      why="the hub names none for discussion $id"
+    fi
+    first="${first:-$id}"
+  done < <({ spl_brief_discussions "${1:-}"; printf '%s\n' "${2:-}"; } | awk 'NF && !seen[$0]++')
+  [[ -z "$why" ]] || { all+=",?"; echo "workspace unknown: $why: not on a box with a never_workspaces list (SPL-9384)" >&2; }
+  tr ' ,' '\n\n' <<<"$all" | awk 'NF && !seen[$0]++' | paste -sd, -
 }

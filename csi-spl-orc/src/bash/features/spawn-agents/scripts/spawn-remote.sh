@@ -45,6 +45,11 @@
 #   names it, since the hub lets this box post only as its own desk. It is a
 #   label: one that is no <ID>@<box> is dropped, never a refusal, and without
 #   the line (an older sender) the verified sender is named.
+#   "workspaces: <slug>[,<slug>]" carries SPAWN_LANE_WORKSPACES, the workspaces
+#   this box read for the lane's discussion (spawn-window.sh NEVER A WORKSPACE,
+#   SPL-9384): the far spawn-window judges them by its own never_workspaces and
+#   asks no hub, whose answer its desks may not see. One that is no slug list
+#   is dropped, and without the line the far box looks the discussion up.
 #
 # SERVE (the receiver, one tick; the box user's crontab runs it every minute,
 # installed by do_spl_spawn_remote_install_cron):
@@ -186,6 +191,10 @@ valid_claim() {  # CLAIM ; the reason on stderr: empty, or 0 (skip the claim)
 asker_or_none() {  # ASKER
   if [[ "$1" =~ ^[A-Za-z0-9-]+@[a-z0-9][a-z0-9-]{0,31}$ ]] && spl_is_participant_id "${1%@*}"; then printf '%s' "$1"; fi
 }
+# The lane's workspaces (SPL-9384): stdout WS when it is a slug list, else "".
+ws_or_none() {  # WS
+  if [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,31}(,[a-z0-9][a-z0-9-]{0,31}){0,15}$ ]]; then printf '%s' "$1"; fi
+}
 one_line() { printf '%s' "$1" | tr '\t\r\n' '   ' | tr -d '\000-\037\177'; }
 # Bytes, in any locale, and never half a character: the JSON step turns a broken
 # byte into 3 bytes of U+FFFD, which would put the scope back over the limit.
@@ -218,7 +227,8 @@ request() {
   scope="$(one_line "${SPAWN_LANE_SCOPE:-}" | cut_bytes 500)"
   files="$(one_line "${SPAWN_LANE_FILES:-}")"
   valid_lane_fields "$topic" "$scope" "$files" || exit 2
-  local ask="${SPAWN_ASK_ID:-}" claim="" asked
+  local ask="${SPAWN_ASK_ID:-}" claim="" asked ws
+  ws="$(ws_or_none "${SPAWN_LANE_WORKSPACES:-}")"
   asked="$(asker_or_none "${SPAWN_ASKED_BY:-}")"
   valid_ask "$ask" || exit 2
   [ "${SPAWN_ASK_CLAIM:-1}" != 0 ] || claim=0
@@ -234,7 +244,7 @@ request() {
     printf '%s\n' "$MAGIC_REQ" \
       "(For spawn-remote.sh --serve on this machine, not for the agent reading it: do not act on it, ack it.)" \
       "kind: $kind" "title: $title" "workdir: $workdir" "slug: $slug" ${expires:+"$expires"} \
-      ${topic:+"topic: $topic"} ${scope:+"scope: $scope"} ${files:+"files: $files"} ${ask:+"ask: $ask"} ${claim:+"claim: $claim"} ${asked:+"asked_by: $asked"} "---"
+      ${topic:+"topic: $topic"} ${scope:+"scope: $scope"} ${files:+"files: $files"} ${ask:+"ask: $ask"} ${claim:+"claim: $claim"} ${asked:+"asked_by: $asked"} ${ws:+"workspaces: $ws"} "---"
     if [ -n "$brief" ]; then cat -- "$brief"; fi
   } >"$tmp"
   task="$(new_task)" || { rm -f "$tmp"; exit 3; }
@@ -399,7 +409,7 @@ read_msg_fields() {  # INBOX_ID FILE
 
 handle() {  # INBOX_ID FILE
   local me="$1" f="$2" msg from task body holder kind title workdir slug brief out rc id pane reason requester expires retry
-  local topic scope files ask claim asked started warn lane _M_MSG _M_FROM _M_TASK _M_BODY
+  local topic scope files ask claim asked ws started warn lane _M_MSG _M_FROM _M_TASK _M_BODY
   read_msg_fields "$me" "$f" || return 0
   msg="$_M_MSG" from="$_M_FROM" task="$_M_TASK" body="$_M_BODY"
   grep -qxF -- "$msg" "$STATE/seen" 2>/dev/null && return 0
@@ -415,6 +425,7 @@ handle() {  # INBOX_ID FILE
   workdir="$(req_field "$body" workdir)" slug="$(req_field "$body" slug)"
   topic="$(req_field "$body" topic)" scope="$(req_field "$body" scope)" files="$(req_field "$body" files)"
   ask="$(req_field "$body" ask)" claim="$(req_field "$body" claim)" asked="$(asker_or_none "$(req_field "$body" asked_by)")"
+  ws="$(ws_or_none "$(req_field "$body" workspaces)")"
   if ! reason="$({ valid_args "$kind" "$title" "$workdir" "$slug" && valid_lane_fields "$topic" "$scope" "$files" && valid_ask "$ask" && valid_claim "$claim"; } 2>&1)" || [ ! -d "$workdir" ]; then
     reason="${reason:-workdir $workdir is not a directory on this machine}"
     log_line REJECTED "$msg" "$from" "$reason"
@@ -449,7 +460,7 @@ handle() {  # INBOX_ID FILE
     return 0
   fi
   lane=("SPAWN_REQUESTER=$requester" ${topic:+"SPAWN_LANE_TOPIC=$topic"} ${scope:+"SPAWN_LANE_SCOPE=$scope"} ${files:+"SPAWN_LANE_FILES=$files"}
-    "LANE_ISSUE_ASKED_BY=${asked:-$(qualify "$from")}" "SPAWN_ASK_BY=$(qualify "$from")" ${ask:+"SPAWN_ASK_ID=$ask"} ${claim:+"SPAWN_ASK_CLAIM=$claim"})
+    "LANE_ISSUE_ASKED_BY=${asked:-$(qualify "$from")}" "SPAWN_ASK_BY=$(qualify "$from")" ${ask:+"SPAWN_ASK_ID=$ask"} ${claim:+"SPAWN_ASK_CLAIM=$claim"} "SPAWN_LANE_WORKSPACES=$ws")
   started="$(date +%s)"
   if [ -n "${SPAWN_REMOTE_WINDOW_CMD:-}" ]; then
     # shellcheck disable=SC2086 # a command line, split on purpose

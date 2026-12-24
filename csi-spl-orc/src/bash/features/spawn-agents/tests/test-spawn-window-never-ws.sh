@@ -17,10 +17,20 @@
 #      never_workspaces, or a t1 brief, still falls back here
 #   8. a respawn (SPAWN_REUSE_ID=1) keeps its box, even one that refuses
 #      ws-x: not held (the bypass in sw_ws_check)
+# SPL-9384: the workspace is read from the row's discussion on the hub as
+# well (SPL_TOPIC_WS_CMD stands in for spool-topic-kind.sh --workspaces).
+#   9. RED control: a brief with a Discussion: line and no workspace word,
+#      whose discussion is ws-x on the hub, went to OTHER on the old code
+#  10. unknown (hub silent, no discussion): not on OTHER, the pick is told
+#      "?", one line says why; on a box with no list it starts as before
+#  11. no box has a list, or the pinned box has none: no hub call
+#  12. the answer travels to the far box (SPAWN_LANE_WORKSPACES), which then
+#      asks no hub; the far box judges it by its own list
+#  13. a role seat and an od pool seat work for no discussion: not asked
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
-unset LEASE_MACHINE LANE_FLEET SPAWN_BOX SPAWN_REMOTE_CMD SPAWN_PLACE_MAP_CMD SPAWN_DRY_RUN SPAWN_BOX_PICK SPAWN_BOX_PICK_CMD SPAWN_ORC_RUN SPAWN_PICK_HOP_CMD BOX_PICK_WORKSPACES BOX_PICK_CNF SPAWN_REUSE_ID
+unset LEASE_MACHINE LANE_FLEET SPAWN_BOX SPAWN_REMOTE_CMD SPAWN_PLACE_MAP_CMD SPAWN_DRY_RUN SPAWN_BOX_PICK SPAWN_BOX_PICK_CMD SPAWN_ORC_RUN SPAWN_PICK_HOP_CMD BOX_PICK_WORKSPACES BOX_PICK_CNF SPAWN_REUSE_ID SPAWN_LANE_TOPIC SPAWN_LANE_WORKSPACES
 SW="$T_SCRIPTS/spawn-window.sh"
 HERE_BOX=box-a OTHER=box-b
 export SPOOL_DESK_BOX="$HERE_BOX" SPL_PRIVATE_CNF="$T_TMP/no-overlay.yaml" SPL_PRIVATE_WARN=0
@@ -36,25 +46,38 @@ STUB
 cat > "$T_TMP/bin/remote" <<STUB
 #!/usr/bin/env bash
 echo "\$*" >> "$T_TMP/remote.calls"
+echo "\${SPAWN_LANE_WORKSPACES-<unset>}" > "$T_TMP/remote.ws"
 [ "\${REMOTE_RC:-0}" = 0 ] || { echo "spawn-remote: no reply" >&2; exit "\$REMOTE_RC"; }
 echo "c-200@\$2 %9"
 STUB
+# the hub's answer per discussion: "<uuid> <workspace>" lines in topics.map
+cat > "$T_TMP/bin/topicws" <<STUB
+#!/usr/bin/env bash
+echo "\$1" >> "$T_TMP/hub.calls"
+w="\$(sed -n "s/^\$1 //p" "$T_TMP/topics.map")"
+[ -n "\$w" ] || exit 3
+printf '%s\n' "\$w"
+STUB
 chmod +x "$T_TMP/bin/"*
+export SPL_TOPIC_WS_CMD="$T_TMP/bin/topicws"
 export SPAWN_BOX_PICK_CMD="$T_TMP/bin/pick" SPAWN_REMOTE_CMD="$T_TMP/bin/remote" BOX_PICK_CNF="$T_TMP/cnf.yaml"
 export PICK_OUT="pick=$OTHER reason=$OTHER is the first box in order below its low mark (3% < 50%)"
 cnf() {  # [per_box flow map]
   printf 'env:\n  box:\n    fleet_load:\n      box_order: [%s, %s]\n' "$HERE_BOX" "$OTHER" > "$T_TMP/cnf.yaml"
   [ -z "${1:-}" ] || printf '    pick:\n      per_box: %s\n' "$1" >> "$T_TMP/cnf.yaml"
 }
-U=2405a5ac-0f15-457a-85ae-afc6b969cd64
+U=2405a5ac-0f15-457a-85ae-afc6b969cd64 UT=11111111-0f15-457a-85ae-afc6b969cd64 UQ=22222222-0f15-457a-85ae-afc6b969cd64
+printf '%s\n' "$U ws-x" "$UT t1" > "$T_TMP/topics.map"
 brief() {  # FILE WORKSPACE-WORD
+  local U="$U"; [ "$2" = ws-x ] || U="$UT"
   printf '%s\n' "# Lane brief: fix one thing" "Topic: $U ($2, the owner's; context only, you post in NO topic)" \
     "Discussion: $U" "Issue: SPL-1" > "$1"
 }
 brief "$T_TMP/ws.md" ws-x; brief "$T_TMP/t1.md" t1
 printf '%s\n' "# Lane brief" "Issue: SPL-1" > "$T_TMP/none.md"
+for i in "x $U" "t $UT" "q $UQ"; do printf '%s\n' "# Lane brief" "Issue: SPL-1" "Discussion: ${i#* }" > "$T_TMP/d-${i%% *}.md"; done
 spawn() {  # BRIEF -> OUT, RC
-  rm -f "$T_TMP/remote.calls" "$T_TMP/pick.ws"
+  rm -f "$T_TMP/remote.calls" "$T_TMP/pick.ws" "$T_TMP/hub.calls" "$T_TMP/remote.ws"
   OUT="$(bash "$SW" claude auto "$T_TMP/wd" "$1" 2>&1)"; RC=$?
 }
 went_there() { [ "$RC" = 0 ] && grep -q -- "--box $OTHER claude auto" "$T_TMP/remote.calls" 2>/dev/null; }
@@ -81,7 +104,7 @@ cnf "{$OTHER: {never_workspaces: [ws-x]}}"
 # 4.
 spawn "$T_TMP/t1.md"; went_there && ok "4a. CONTROL a t1 brief still goes to $OTHER" || nok "4a. rc=$RC out=$OUT"
 [ -z "$(cat "$T_TMP/pick.ws" 2>/dev/null)" ] || [ "$(cat "$T_TMP/pick.ws")" = t1 ] && ok "4b. its pick got t1 only" || nok "4b. $(cat "$T_TMP/pick.ws")"
-spawn "$T_TMP/none.md"; went_there && ok "4c. CONTROL a brief naming no workspace goes to $OTHER" || nok "4c. rc=$RC out=$OUT"
+cnf; spawn "$T_TMP/none.md"; went_there && ok "4c. CONTROL a brief naming no workspace goes to $OTHER, which has no list" || nok "4c. rc=$RC out=$OUT"
 OUT="$(SPAWN_REUSE_ID=1 bash -c '. "'"$T_SCRIPTS"'/../../../../../lib/bash/funcs/spl-box-limits.func.sh"; spl_brief_workspaces "'"$T_TMP/ws.md"'"')"
 [ "$OUT" = ws-x ] && ok "4d. the brief reads ws-x (the lib alone)" || nok "4d. $OUT"
 # 5.
@@ -119,4 +142,54 @@ rm -f "$T_TMP/remote.calls"; OUT="$(SPAWN_REUSE_ID=1 bash "$SW" claude c-200 "$T
 [ "$RC" != 10 ] && [[ "$OUT" != *"never runs on"* ]] && [[ "$OUT" == *"no tmux session"* ]] && [ ! -e "$T_TMP/remote.calls" ] &&
   ok "8. a respawn (SPAWN_REUSE_ID=1) of a ws-x brief keeps this box, which refuses ws-x: not held, goes on to the local start" ||
   nok "8. rc=$RC out=$OUT"
+# 9.
+hub_calls() { [ -e "$T_TMP/hub.calls" ] && wc -l < "$T_TMP/hub.calls" | tr -d ' ' || echo 0; }
+cnf "{$OTHER: {never_workspaces: [ws-x]}}"
+spawn "$T_TMP/d-x.md"
+held "$OTHER" && ok "9a. a brief with no workspace word, its discussion in ws-x on the hub: HOLD, no remote call" ||
+  nok "9a. rc=$RC remote=$(cat "$T_TMP/remote.calls" 2>/dev/null) out=$OUT"
+eq "9b. the pick was told ws-x" ws-x "$(cat "$T_TMP/pick.ws" 2>/dev/null)"
+spawn "$T_TMP/d-t.md"
+went_there && ok "9c. CONTROL a discussion in t1 goes to $OTHER" || nok "9c. rc=$RC out=$OUT"
+OUT="$(SPAWN_LANE_TOPIC="$U" bash "$SW" claude auto "$T_TMP/wd" "$T_TMP/none.md" 2>&1)"; RC=$?
+[ "$RC" = 10 ] && [[ "$OUT" == *"workspace ws-x never runs on $OTHER"* ]] && ok "9d. the row's own discussion (SPAWN_LANE_TOPIC) counts when the brief names none" || nok "9d. rc=$RC out=$OUT"
+spawn "$T_TMP/d-x.md"; OUT="$(SPAWN_BOX="$OTHER" bash "$SW" claude auto "$T_TMP/wd" "$T_TMP/d-x.md" 2>&1)"; RC=$?
+held "$OTHER" && ok "9e. a SPAWN_BOX pin (a second reviewer seat, a fall-over's box) on $OTHER holds too" || nok "9e. rc=$RC out=$OUT"
+# 10.
+held_unknown() {  # BOX
+  [ "$RC" = 10 ] && [[ "$OUT" == *"HOLD auto: a lane whose workspace is unknown never runs on $1 (its never_workspaces; SPL-9384). Queue it; nothing was spawned."* ]] && [ ! -e "$T_TMP/remote.calls" ]
+}
+spawn "$T_TMP/d-q.md"
+held_unknown "$OTHER" && ok "10a. the hub names no workspace for the discussion: not on $OTHER" || nok "10a. rc=$RC out=$OUT"
+eq "10b. the pick was told the workspace is unknown" "?" "$(cat "$T_TMP/pick.ws" 2>/dev/null)"
+eq "10c. one line gives the reason" 1 "$(grep -c "workspace unknown: the hub names none for discussion $UQ" <<<"$OUT")"
+spawn "$T_TMP/none.md"
+held_unknown "$OTHER" && [[ "$OUT" == *"workspace unknown: no discussion"* ]] && ok "10d. no discussion at all: not on $OTHER, the reason says so" || nok "10d. rc=$RC out=$OUT"
+PICK_WAS="$PICK_OUT"; export PICK_OUT="pick=$OTHER reason=x"; cnf "{$HERE_BOX: {never_workspaces: [ws-x]}}"
+spawn "$T_TMP/d-q.md"; went_there && ok "10e. unknown, and $OTHER has no list: it goes there" || nok "10e. rc=$RC out=$OUT"
+export PICK_OUT="$PICK_WAS"
+# 11.
+cnf; spawn "$T_TMP/d-x.md"; went_there && [ "$(hub_calls)" = 0 ] && ok "11a. no box has a list: as before, no hub call" || nok "11a. rc=$RC calls=$(hub_calls) out=$OUT"
+cnf "{$HERE_BOX: {never_workspaces: [ws-x]}}"; rm -f "$T_TMP/hub.calls" "$T_TMP/remote.calls"
+OUT="$(SPAWN_BOX="$OTHER" bash "$SW" claude auto "$T_TMP/wd" "$T_TMP/d-x.md" 2>&1)"; RC=$?
+went_there && [ "$(hub_calls)" = 0 ] && ok "11b. pinned to $OTHER, which has no list: no hub call" || nok "11b. rc=$RC calls=$(hub_calls) out=$OUT"
+# 12.
+cnf "{$OTHER: {never_workspaces: [ws-x]}}"; spawn "$T_TMP/d-t.md"
+eq "12a. the far box is handed the answer" t1 "$(cat "$T_TMP/remote.ws" 2>/dev/null)"
+eq "12b. one hub call, not one per check" 1 "$(hub_calls)"
+far() {  # WORKSPACES: this box serves another box's request (the orch lease is held there)
+  rm -f "$T_TMP/hub.calls" "$T_TMP/remote.calls"; echo "c-001@$OTHER 1" > "$SPOOL_ROOT/dispatch/lease.orch"
+  OUT="$(env ${1:+SPAWN_LANE_WORKSPACES="$1"} bash "$SW" claude auto "$T_TMP/wd" "$T_TMP/d-q.md" 2>&1)"; RC=$?
+  echo "c-001@$HERE_BOX 1" > "$SPOOL_ROOT/dispatch/lease.orch"
+}
+cnf "{$HERE_BOX: {never_workspaces: [ws-x]}}"
+far t1; [ "$RC" != 10 ] && [[ "$OUT" == *"no tmux session"* ]] && [ "$(hub_calls)" = 0 ] && ok "12c. serving a request that says t1: starts here, no hub call" || nok "12c. rc=$RC calls=$(hub_calls) out=$OUT"
+far ws-x; held "$HERE_BOX" && ok "12d. serving one that says ws-x: HOLD" || nok "12d. rc=$RC out=$OUT"
+far ""; held_unknown "$HERE_BOX" && [ "$(hub_calls)" = 1 ] && ok "12e. serving one that says nothing: this box asks the hub itself, unknown holds" || nok "12e. rc=$RC calls=$(hub_calls) out=$OUT"
+# 13.
+rm -f "$T_TMP/hub.calls"
+OUT="$(bash "$SW" claude c-001 "$T_TMP/wd" "$T_TMP/none.md" 2>&1)"; RC=$?
+[ "$RC" != 10 ] && [ "$(hub_calls)" = 0 ] && ok "13a. a role seat is not judged as unknown" || nok "13a. rc=$RC out=$OUT"
+OUT="$(SPAWN_BOX_PICK=0 SPAWN_PLACE_MAP_CMD="echo" bash "$SW" claude auto "$T_TMP/wd" "$T_TMP/none.md" od-c-1 2>&1)"; RC=$?
+[ "$RC" != 10 ] && ok "13b. an od pool seat is not judged as unknown" || nok "13b. rc=$RC out=$OUT"
 t_done

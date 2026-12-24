@@ -690,6 +690,14 @@ Only when every step is out does the seat wait, as before (its 30 min seat
 alarm, section 2a of the placer). One INFO line per switch names the out
 vendor, the evidence and the new vendor; nobody is asked.
 
+**The box rule holds on every one of these paths** (SPL-9384): a box's
+`never_workspaces` is judged against the workspace of the row's discussion on
+the hub, not only the brief's words, for a relaunch as the next vendor, for
+the second reviewer seat and for a spawn on another box; a round is handed to
+no standing reviewer seat when some box refuses its workspace, or when the
+workspace is unknown while a box has such a list. The rule itself:
+[spec 164 section 5.5](../164-channel-box-pin/spec.md).
+
 The workspace's own Code reviews row (section 13.3) and its
 `same_vendor_fallback` are not read by the placer yet: no box code reads
 `env.box.agent_split_review` or the hub's `review_policy` (row R2 is not

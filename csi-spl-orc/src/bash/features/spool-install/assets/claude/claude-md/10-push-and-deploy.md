@@ -3,11 +3,5 @@
 <a id="ws-doc-88aab076-5848-44e2-941f-2f84675fcf19"></a>
 ## Push trunk and deploy both environments
 
-Standing order from the human. When your work is ready to land:
-
-1. `git fetch` + `git pull --rebase origin master` (or `main`), then **push directly to trunk**. No PR. No force-push.
-2. **Deploy both `dev` and `prd`** with the project's deploy action. Do not wait for a second approval. Sequential if they share a build dir.
-3. For csi-web-wui, use `ENV=dev` then `ENV=prd` `./run -a do_gcp_deploy_wui` from `csi-web-utl` with `APP_PATH=/opt/csi/csi-web ORG=csi APP=web CON_WUI=con-csi-web-wui`.
-
-Still forbidden: force-push, hard-reset of trunk, deleting trunk.
-
+Standing order: `git fetch` + `git pull --rebase origin master` (or `main`), then push directly to trunk (no PR, no force-push, no hard-reset or delete of trunk).
+Deploy both `dev` and `prd` sequentially with the project's deploy action without waiting for a second approval (for `csi-web-wui`: `ENV=dev` then `ENV=prd` `./run -a do_gcp_deploy_wui` from `csi-web-utl` with `APP_PATH=/opt/csi/csi-web ORG=csi APP=web CON_WUI=con-csi-web-wui`).

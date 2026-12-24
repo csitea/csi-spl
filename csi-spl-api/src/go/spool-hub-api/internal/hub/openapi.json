@@ -1745,7 +1745,7 @@
         "description": "One stored message as the view serves it; every optional key is omitted while it holds its default. Contract: csi-spl-doc/specs/003-spool-message-bus/contracts/view-v1.md §4.4. Contract: csi-spl-doc/specs/032-spool-message-edit/contracts/message-edit-v1.md §2.1. Contract: csi-spl-doc/specs/045-spool-move-by-drag/contracts/move-v1.md §5.",
         "properties": {
           "channel": {
-            "description": "present on a moved row (\"\" = a DM) or when the row's channel is not in env",
+            "description": "present on a moved row (\"\" = a DM), when the row's channel is not in env, and on every row of GET /v1/view/messages",
             "type": "string"
           },
           "cursor": {
@@ -1830,8 +1830,19 @@
             "minimum": 2,
             "type": "integer"
           },
+          "tags": {
+            "description": "the message's own tag slugs, sorted (never its topic's); omitted when untagged. Contract: csi-spl-doc/specs/212-message-tags/spec.md §5.1 (row M3).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "task_id": {
-            "description": "a moved row's current task",
+            "description": "a moved row's current task; on every row of GET /v1/view/messages",
+            "type": "string"
+          },
+          "topic_title": {
+            "description": "GET /v1/view/messages only: the title of the message's topic, \"\" when it has none (the lobby). Contract: csi-spl-doc/specs/212-message-tags/spec.md §5.1 (row M3).",
             "type": "string"
           },
           "typed_by": {
@@ -25614,6 +25625,131 @@
         ]
       }
     },
+    "/v1/topics/{task_id}/messages": {
+      "get": {
+        "description": "Without tag= the answer and parameters of GET /v1/view/topics/{task_id}. With it only the topic's messages carrying ANY of the tags, oldest first ([] when none does), and no topic fields beside task_id. 404 for a topic the reader may not read. Contract: csi-spl-doc/specs/212-message-tags/spec.md §5.1 (row M3).",
+        "operationId": "getTopicsByTaskIdMessages",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "a comma list and/or repeated tag=, at most 10 distinct tags after normalisation, OR-combined; an empty or bad one is 400 bad_tag, more than 10 400 too_many_tags; with order=desc 400 bad_json",
+            "explode": true,
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "style": "form"
+          },
+          {
+            "description": "a cursor from this API: only messages after it (oldest first)",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "messages per page",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One topic's messages; archived_* only on an archived topic read without after=. Contract: csi-spl-doc/specs/003-spool-message-bus/contracts/view-v1.md §4.4. Contract: csi-spl-doc/specs/041-spool-topic-archive-delete/contracts/topic-archive-v1.md §5.1.",
+                  "properties": {
+                    "archived_at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "archived_by": {
+                      "type": "string"
+                    },
+                    "messages": {
+                      "items": {
+                        "$ref": "#/components/schemas/ViewMessage"
+                      },
+                      "type": "array"
+                    },
+                    "next": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "priority": {
+                      "description": "on a read without after=; 3 when nobody set it. Contract: csi-spl-doc/specs/150-topic-list-priority/spec.md §3.3.",
+                      "maximum": 5,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "tags": {
+                      "description": "on a read without after=; the topic's tag slugs, sorted; absent when untagged. Contract: csi-spl-doc/specs/196-topic-tags/spec.md §2.4.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "task_id": {
+                      "format": "uuid",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "messages",
+                    "next",
+                    "task_id"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK: the messages"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "summary": "Read a topic's messages, all or by tag",
+        "tags": [
+          "view"
+        ]
+      }
+    },
     "/v1/topics/{task_id}/pause": {
       "delete": {
         "operationId": "deleteTopicsByTaskIdPause",
@@ -28457,6 +28593,93 @@
           }
         },
         "summary": "Get a member's card",
+        "tags": [
+          "view"
+        ]
+      }
+    },
+    "/v1/view/messages": {
+      "get": {
+        "description": "The messages carrying ANY of the tags across every topic the reader may read, oldest first, each with its tags, topic_title, channel and task_id. Archived messages and topics are left out, and so is every message the reader's topic read would not show. Contract: csi-spl-doc/specs/212-message-tags/spec.md §5.1 (row M3).",
+        "operationId": "getViewMessages",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "description": "a comma list and/or repeated tag=, 1..10 distinct tags after normalisation, OR-combined; none, an empty or a bad one is 400 bad_tag, more than 10 400 too_many_tags",
+            "explode": true,
+            "in": "query",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "style": "form"
+          },
+          {
+            "description": "a cursor from this API: only messages after it (oldest first)",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "messages per page",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "messages": {
+                      "items": {
+                        "$ref": "#/components/schemas/ViewMessage"
+                      },
+                      "type": "array"
+                    },
+                    "next": {
+                      "nullable": true,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "messages",
+                    "next"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK: a page of messages"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "summary": "Read the messages carrying a tag, across topics",
         "tags": [
           "view"
         ]

@@ -199,7 +199,8 @@ func (s *Postgres) ArchivedCards(ctx context.Context, tenant string, q ArchivedQ
 	}
 	var out []ArchivedCard
 	err := s.queryTenant(ctx, tenant, `SELECT m.msg_id::text, m.task_id::text, COALESCE(m.channel, ''), m.from_id,
-			m.received_at, m.env, m.edited_at, m.edited_by, m.is_parent, m.typed_by, m.archived_at, m.archived_by
+			m.received_at, m.env, m.edited_at, m.edited_by, m.is_parent, m.typed_by, m.archived_at, m.archived_by,
+			`+tagSlugsSQL("$1", "m.msg_id", TagKindMessage)+`
 		FROM messages m
 		WHERE m.tenant_id = $1 AND m.archived_at IS NOT NULL AND m.expires_at > $2 AND m.loop_id IS NULL
 			AND ($3::timestamptz IS NULL OR (m.archived_at, m.msg_id::text) < ($3::timestamptz, $4::text))
@@ -210,7 +211,7 @@ func (s *Postgres) ArchivedCards(ctx context.Context, tenant string, q ArchivedQ
 		var editedAt *time.Time
 		var editedBy, typedBy, archivedBy *string
 		if err := rows.Scan(&c.MsgID, &c.TaskID, &c.Channel, &c.FromID, &c.ReceivedAt, &c.Env, &editedAt, &editedBy,
-			&c.IsParent, &typedBy, &c.ArchivedAt, &archivedBy); err != nil {
+			&c.IsParent, &typedBy, &c.ArchivedAt, &archivedBy, &c.Tags); err != nil {
 			return err
 		}
 		if editedAt != nil {
@@ -218,6 +219,9 @@ func (s *Postgres) ArchivedCards(ctx context.Context, tenant string, q ArchivedQ
 		}
 		c.EditedBy, c.TypedBy, c.ArchivedBy = deref(editedBy), deref(typedBy), deref(archivedBy)
 		c.RowChannel = c.Channel
+		if len(c.Tags) == 0 {
+			c.Tags = nil // as every ViewMsg: nil when untagged
+		}
 		out = append(out, c)
 		return nil
 	})

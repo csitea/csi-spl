@@ -176,27 +176,35 @@ func (s *Server) hiddenTagCounts(ctx context.Context, tenant string, sq store.To
 // on ',', every token normalised (NormalizeTopicTag), deduplicated and
 // sorted, at most store.TopicTagsMax. An empty or bad token is 400 bad_tag,
 // more than the cap 400 too_many_tags. false has answered.
-func topicTagsQuery(w http.ResponseWriter, q url.Values, sq *store.TopicQuery) bool {
+func topicTagsQuery(w http.ResponseWriter, q url.Values, sq *store.TopicQuery) (ok bool) {
+	sq.Tags, ok = tagFilter(w, q)
+	return ok
+}
+
+// tagFilter is the tag= filter of a topic or a message read: the distinct
+// normalised slugs, sorted. false has answered.
+func tagFilter(w http.ResponseWriter, q url.Values) ([]string, bool) {
 	seen := map[string]bool{}
 	for _, v := range q["tag"] {
 		for _, raw := range strings.Split(v, ",") {
 			slug, err := store.NormalizeTopicTag(raw)
 			if err != nil {
 				writeErr(w, http.StatusBadRequest, "bad_tag", "tag must be one or more topic tags, comma separated")
-				return false
+				return nil, false
 			}
 			seen[slug] = true
 		}
 	}
 	if len(seen) > store.TopicTagsMax {
 		writeErr(w, http.StatusBadRequest, "too_many_tags", "at most 10 tags in one filter")
-		return false
+		return nil, false
 	}
+	var tags []string
 	for slug := range seen {
-		sq.Tags = append(sq.Tags, slug)
+		tags = append(tags, slug)
 	}
-	sort.Strings(sq.Tags)
-	return true
+	sort.Strings(tags)
+	return tags, true
 }
 
 // topicTagReq is one resolved tag write: the topic write's caller and card,

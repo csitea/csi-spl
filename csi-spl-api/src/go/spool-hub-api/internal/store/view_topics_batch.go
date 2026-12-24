@@ -109,7 +109,7 @@ func topicsDoor(q TopicsMsgQuery, args []any) (string, []any) {
 	return door, args
 }
 
-// attachDeliveriesAndReactions reads the deliveries and reactions of ids in
+// attachDeliveriesAndReactions reads the deliveries, reactions and tags of ids in
 // one batch (one round trip) into msgs and react.
 func (s *Postgres) attachDeliveriesAndReactions(ctx context.Context, tenant string, ids []string,
 	msgs map[string][]ViewMsg, react map[string][]StoredReaction) error {
@@ -120,6 +120,7 @@ func (s *Postgres) attachDeliveriesAndReactions(ctx context.Context, tenant stri
 		}
 	}
 	return s.queryTenantBatch(ctx, tenant,
+		messageTagSlugsRead(tenant, ids, func(id string) *ViewMsg { return where[id] }),
 		tenantRead{`SELECT msg_id::text, to_box, state FROM deliveries
 			WHERE tenant_id = $1 AND msg_id = ANY($2::uuid[]) ORDER BY msg_id, to_box`, []any{tenant, ids},
 			func(rows pgx.Rows) error {

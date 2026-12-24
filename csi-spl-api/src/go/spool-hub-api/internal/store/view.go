@@ -201,6 +201,9 @@ type ViewMsg struct {
 	// signed envelope names none, so the view emits it beside the envelope
 	// (CLE-77845: the WUI read such a channel reply as a DM).
 	RowChannel string
+	// Tags are the message's own tag slugs, sorted (spec 212 5.1, rdb 0423);
+	// nil when untagged. Never its topic's.
+	Tags []string
 }
 
 // ViewDelivery is a deliveries row as the viewer sees it (never changed).
@@ -411,7 +414,8 @@ func (s *Memory) ViewTopic(_ context.Context, tenant string, q TopicMsgQuery) ([
 func (s *Memory) viewMsgLocked(tenant string, m *Message) ViewMsg {
 	v := ViewMsg{MsgID: m.MsgID, ReceivedAt: m.ReceivedAt, Env: m.Env, Deliveries: []ViewDelivery{},
 		EditedAt: m.EditedAt, EditedBy: m.EditedBy, IsParent: parentBit(m.IsParent), TypedBy: m.TypedBy, Responsible: m.Responsible,
-		RefTaskID: m.RefTaskID, MirrorOf: m.MirrorOf, Move: viewMove(m), RowChannel: m.Channel, NoteToSelf: m.NoteToSelf}
+		RefTaskID: m.RefTaskID, MirrorOf: m.MirrorOf, Move: viewMove(m), RowChannel: m.Channel, NoteToSelf: m.NoteToSelf,
+		Tags: s.topicTagsLocked().msg.slugs(tenant, m.MsgID)}
 	if !m.KindSetAt.IsZero() {
 		v.Kind, v.KindSetAt, v.KindSetBy = m.Kind, m.KindSetAt, m.KindSetBy
 	}

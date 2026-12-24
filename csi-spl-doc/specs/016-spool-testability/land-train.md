@@ -125,6 +125,31 @@ proven off that machine: the train checks it there again (item 4), and a
 missing `PASS` row sends the lane back. Tests: cases 2h and 7 of
 `csi-spl-orc/src/bash/tests/spl-land-queue.tst.sh`.
 
+**A lander** (the auto lander of SPL-8655, SPL-9069) has no GO of its own:
+the author exited, so the GO went to nobody and review-go wrote the `PASS`
+row with the author's id. It enqueues the GO'd sha with
+`LAND_QUEUE_GO=<the review msg>` (its brief names it), and the proof is
+only what review-go and the hub wrote, never the lander's brief or inbox:
+
+- on the holder's machine, when the outbox has no message of that id: the
+  `LANDER` row of that review msg names the entry's sha (c); the `PASS` row
+  of that msg names the row's author and that sha (b);
+- on the hub (read with `do_spl_asks_open`, the closed week included, only
+  rows with `src: hub`: a close journaled on this box is no proof), the
+  lander's ask (`uuid5` of the sha, as review-go names it) was put by a
+  role seat from its own box (`writer_box`, which the hub takes from the
+  box that signed in), is done `placed: <this lane>`, and places the
+  `LANDER` row's slug (off the holder's machine: a `*-land-<sha 8>` slug);
+- off the holder's machine only that ask is read; the train checks the
+  `LANDER` and `PASS` rows on the holder's box before the entry rides.
+
+A lane that is no lander of that sha, a lander of another sha, a close in
+the lane's own ask journal and an ask put by a non-role seat are refused.
+Test: case 8 of `spl-land-queue.tst.sh`. On the holder's machine a lane
+that appends rows to `automation.log` itself is not caught (spec 157 Rule
+2's threat model: the files are group-writable); the hub's placement must
+still name it.
+
 ### 1.1 A conflict stops the lane
 
 Owner rule, t1 feb11733 msg `c97fc3b0`, relayed by the dispatch holder (msg

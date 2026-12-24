@@ -38,6 +38,18 @@
 #      lane sent from its own box as c-003 (the hub row's from_box is the
 #      lane's); 7f a GO from another seat on the holder's box; 7g a GO to
 #      another lane; 7h a copy (copied_from) of a real GO
+#   8. SPL-9450, a LANDER lane (its author exited: the GO reached nobody, the
+#      PASS row names the author; the hub asks reader is a stub,
+#      LAND_QUEUE_ASKS_CMD). On the holder's machine: the LANDER row of the
+#      review msg for the sha + the PASS row of that msg, author and sha + the
+#      row's ask placed on the hub as this lane -> OK, enqueued through the
+#      real hook. RED: 8b a lane that is no lander of that sha; 8c a lander of
+#      another sha; 8d a lane that wrote its own proof: a close in this box's
+#      ask journal (src journal), an ask put from its own box by a non-role
+#      seat; 8e a LANDER row but no PASS row. Off it (8f): the hub ask of the
+#      sha placed as this lane -> OK (the rows: the train, on the holder's
+#      box); RED 8g a lane that is no lander; 8h no lander ask (the GO
+#      path's refusal stands)
 # Every case runs on an awk without {n} regex intervals (make_trad_awk), as on
 # Debian 12's mawk: with one in the claim's pick, case 4 is RED (SPL-8323).
 #------------------------------------------------------------------------------
@@ -276,6 +288,56 @@ H9="$(hubgo 40 c-003@far-box "c-102@$BX" "GO $Bs (the reviewed sha $Bs)")"
 out="$(q lane-b LAND_QUEUE_CMD=check AGENT_ID=c-102 LAND_QUEUE_GO="$H9")"
 has "7. control: the same lane with the holder's GO on the hub -> OK" "OK LAND-QUEUE: GO $H9 from c-003@far-box" "$out"
 unset LAND_QUEUE_HUB_CMD
+lease c-003
+
+# 8. SPL-9450: a LANDER lane
+Dd="$(clone lane-d)"
+echo d2 >"$T/lane-d/d2.txt"; git -C "$T/lane-d" add d2.txt; git -C "$T/lane-d" commit -qm "feat(x, SPL-1): d2"; D2="$(git -C "$T/lane-d" rev-parse HEAD)"
+RM="$(uuid 51)"
+AK="$(python3 -c 'import sys, uuid; print(uuid.uuid5(uuid.NAMESPACE_URL, "spl-review-go-lander:" + sys.argv[1]))' "$Dd")"
+SL="c003-spl1-land-${Dd:0:8}"
+echo "LANDER 2026-12-24T07:07:09Z $RM dispatch-x c-201 $Dd SPL-1 pid0 $SL $AK" >>"$SR/dispatch/automation.log"
+echo "PASS 2026-12-24T07:07:08Z $RM dispatch-x c-201 g-525 $Dd" >>"$SR/dispatch/automation.log"
+# askrow [src] [reason] [from] [writer box] [placement]: the hub's lander ask
+askrow() {
+  printf '[{"ask_id":"%s","src":"%s","state":"done","reason":"%s","placement":"%s","from":"%s","writer_box":"%s"}]\n' \
+    "$AK" "${1:-hub}" "${2:-placed: c-301@$BX}" "${5:-claude:$SL}" "${3:-c-003@$BX}" "${4:-$BX}" >"$T/asks.json"
+}
+askrow
+export LAND_QUEUE_ASKS_CMD="cat $T/asks.json"
+lrefused() {  # <label> <expected reason> <lane id> [sha]: the action on lane-d, then a hand push
+  out="$(q lane-d LAND_QUEUE_CMD=enqueue DRY_RUN=0 AGENT_ID="$3" LAND_QUEUE_GO="$RM" LAND_QUEUE_SHA="${4:-$Dd}")"
+  has "$1: the action refuses" "REFUSED LAND-QUEUE: $2" "$out"
+  out="$(handpush lane-d "$(entry lane-d 000019 "$(own "$3")" "${4:-$Dd}" "$RM"):refs/land-queue/000019")"
+  has "$1: the hook refuses a hand push" "land-queue: REFUSED refs/land-queue/000019: $2" "$out"
+  remote_has refs/land-queue/000019 && fail "$1: 000019 reached the origin" || pass "$1: nothing reached the origin"
+}
+out="$(q lane-d LAND_QUEUE_CMD=check AGENT_ID=c-301 LAND_QUEUE_GO="$RM" LAND_QUEUE_SHA="$Dd")"
+has "8a. a lander: LANDER row + PASS row + placed on the hub -> OK" "OK LAND-QUEUE: LANDER of review $RM for ${Dd:0:12} (author c-201, its PASS row): c-301@$BX was placed for claude:$SL" "$out"
+out="$(q lane-d LAND_QUEUE_CMD=enqueue AGENT_ID=c-301 LAND_QUEUE_GO="$RM" LAND_QUEUE_SHA="$Dd" DRY_RUN=0)"
+has "8a. the lander's entry is enqueued" "as land queue entry 000005" "$out"
+remote_has refs/land-queue/000005 && pass "8a. 000005 is on the origin (through the real hook)" || fail "8a. 000005 is not on the origin"
+lrefused "8b. a lane that is no lander of that sha" "(a) ask $AK was placed as c-301@$BX, not as the lane c-302@$BX" c-302
+lrefused "8c. a lander of another sha" "(c) the LANDER row of review $RM is for ${Dd:0:12}, not the entry's ${D2:0:12}" c-301 "$D2"
+askrow journal
+lrefused "8d. its own close in this box's ask journal" "(a) ask $AK reads from this box's journal, not from the hub" c-301
+askrow hub "placed: c-301@$BX" "c-301@$BX"
+lrefused "8d. an ask it put itself" "(a) ask $AK was put by c-301@$BX from $BX, not by a role seat from its own box" c-301
+askrow hub "placed: c-301@$BX" "c-003@far-box" "$BX"
+lrefused "8d. an ask from a role seat of another box, put from this one" "(a) ask $AK was put by c-003@far-box from $BX" c-301
+askrow
+sed -i "/^PASS .* $RM dispatch-x c-201 /d" "$SR/dispatch/automation.log"
+lrefused "8e. a LANDER row but no PASS row" "(b) automation.log has no PASS row of review $RM for c-201 ${Dd:0:12}" c-301
+echo "PASS 2026-12-24T07:07:08Z $RM dispatch-x c-201 g-525 $Dd" >>"$SR/dispatch/automation.log"
+lease c-003@far-box
+export LAND_QUEUE_HUB_CMD="$T/hubrow"
+askrow hub "placed: c-301@$BX" "c-003@far-box" far-box
+out="$(q lane-d LAND_QUEUE_CMD=check AGENT_ID=c-301 LAND_QUEUE_GO="$RM" LAND_QUEUE_SHA="$Dd")"
+has "8f. off-box: a lander placed on the hub -> OK" "OK LAND-QUEUE: LANDER of ${Dd:0:12}: c-301@$BX was placed for claude:$SL" "$out"
+has "8f. it says the train checks the rows on the holder's box" "(b) its LANDER and PASS rows: the train checks them on far-box" "$out"
+lrefused "8g. off-box: a lane that is no lander" "(a) ask $AK was placed as c-301@$BX, not as the lane c-302@$BX" c-302
+lrefused "8h. off-box: no lander ask for the sha (the GO path refuses)" "(a) GO $RM cannot be read on the hub" c-301 "$D2"
+unset LAND_QUEUE_HUB_CMD LAND_QUEUE_ASKS_CMD
 lease c-003
 
 echo "spl-land-queue: $fails failure(s)"

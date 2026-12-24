@@ -306,6 +306,11 @@ never pushes itself.
   it writes itself does not match the hash. The `PASS` row exists only on the
   holder's machine: the train checks it there before the entry rides, and a
   miss sends the lane back. Any failed read is `REFUSED`.
+- **A lander enqueues the GO'd sha** with `LAND_QUEUE_GO=<the review msg>`:
+  the check reads the `LANDER` and `PASS` rows of that review msg in
+  `automation.log` and the hub's ask of the lander, which must say
+  `placed: <that lander>`. Off the holder's machine only the ask is read
+  and the train checks the rows. Detail: `land-train.md` section 1.0.
 - **A killed train sends nothing back** (SPL-9450): the train journals each
   push first; a run killed after its push and before its releases is
   finished by the next pass, which reads the journal's top on master as

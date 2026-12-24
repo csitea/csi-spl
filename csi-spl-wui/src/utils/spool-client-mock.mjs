@@ -145,6 +145,16 @@ export function mockListTopicTags(state) {
   return { tags }
 }
 
+/** Spec 212 M3: GET /v1/view/messages?tag= over the mock: the messages carrying any of `tags`, oldest first. */
+export function mockListTaggedMessages(state, tags) {
+  holdExtraMessages(state, true)
+  const want = new Set((tags || []).map(String))
+  const rows = state.messages.filter((m) => (m.tags || []).some((g) => want.has(g)))
+  rows.sort((a, b) => String(a.ts).localeCompare(String(b.ts)) || String(a.msg_id).localeCompare(String(b.msg_id)))
+  const titles = new Map(topicsFromMessages(state.messages).map((t) => [t.task_id, String(t.subject || '')]))
+  return { messages: rows.map((m) => ({ ...m, topic_title: titles.get(m.task_id) || '', channel: m.channel || '' })), next: null }
+}
+
 /* the mock takes the slug the caller normalized (utils/topic-tags.ts); the
    hub's own rule is store.NormalizeTopicTag. 400 bad_tag on '' or a ',' */
 function mockTagWrite(state, taskId, slug, change) {

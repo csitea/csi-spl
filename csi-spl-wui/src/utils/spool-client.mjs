@@ -131,6 +131,7 @@ const LAZY_METHODS = [
   'listTopicTags',
   'addTopicTag',
   'removeTopicTag',
+  'listTaggedMessages',
   'topicSize',
   'deleteTopic',
   'moveTopic',

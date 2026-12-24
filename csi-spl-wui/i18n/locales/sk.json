@@ -674,6 +674,20 @@
     "error_archived": "Táto téma je archivovaná: jej štítky sa nedajú zmeniť",
     "error_generic": "Štítok sa neuložil. Skúste to znova."
   },
+  "message_tags": {
+    "chip_aria": "Zobraziť iba správy so značkou #{tag}",
+    "filter_label": "Správy označené značkou",
+    "remove_aria": "Odstrániť #{tag} z filtra",
+    "open_issue": "Otvoriť úlohu",
+    "clear": "Vymazať filter",
+    "clear_hint": "Znova zobraziť celú diskusiu (Esc)",
+    "failed": "Správy so značkou sa nepodarilo načítať. Skúste to znova.",
+    "loading": "Načítavajú sa označené správy…",
+    "empty": "Žiadna správa, ktorú môžete čítať, nemá túto značku.",
+    "more": "Zobraziť viac",
+    "dm": "Priama správa",
+    "source": "{where} · {title}"
+  },
   "composer": {
     "biz_owner": "majiteľ firmy",
     "mention_suggestions": "Návrhy zmienok",

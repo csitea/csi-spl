@@ -674,6 +674,20 @@
     "error_archived": "Bu konu arşivlendi: etiketleri değiştirilemez",
     "error_generic": "Etiket kaydedilmedi. Yeniden deneyin."
   },
+  "message_tags": {
+    "chip_aria": "Yalnızca #{tag} etiketli mesajları göster",
+    "filter_label": "Etiketli mesajlar",
+    "remove_aria": "#{tag} etiketini filtreden kaldır",
+    "open_issue": "Görevi aç",
+    "clear": "Filtreyi temizle",
+    "clear_hint": "Tüm tartışmayı yeniden göster (Esc)",
+    "failed": "Etiketli mesajlar yüklenemedi. Yeniden deneyin.",
+    "loading": "Etiketli mesajlar yükleniyor…",
+    "empty": "Okuyabildiğiniz hiçbir mesaj bu etiketi taşımıyor.",
+    "more": "Daha fazla göster",
+    "dm": "Doğrudan mesaj",
+    "source": "{where} · {title}"
+  },
   "composer": {
     "biz_owner": "işletme sahibi",
     "mention_suggestions": "Bahsetme önerileri",

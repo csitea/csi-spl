@@ -1359,6 +1359,20 @@ async function removeTopicTag(ctx, taskId, slug) {
   return ctx.live(path, { method: 'DELETE' })
 }
 
+/**
+ * Spec 212 M3: GET /v1/view/messages?tag=a,b, the readable messages carrying
+ * ANY of the tags (OR, D3) from every topic, oldest first; `after` = the
+ * answer's `next`. Each row has its topic_title and channel.
+ */
+async function listTaggedMessages(ctx, tags, { after, limit } = {}) {
+  const q = new URLSearchParams({ tag: (tags || []).map(String).join(',') })
+  if (after) q.set('after', String(after))
+  if (limit) q.set('limit', String(limit))
+  const data = ctx.mock ? (await ctx.answers()).mockListTaggedMessages(ctx.state, tags) : await ctx.live(`/v1/view/messages?${q}`)
+  const rows = (data && Array.isArray(data.messages) && data.messages) || []
+  return { messages: rows.map((m) => normalizeViewMessage(m, '')), next: (data && data.next) || null }
+}
+
 /** GET: { task_id, may_edit, loops } */
 async function listTopicLoops(ctx, taskId) {
   const path = loopsPath(taskId)
@@ -3297,6 +3311,7 @@ export const lazySpoolMethods = {
   listTopicTags,
   addTopicTag,
   removeTopicTag,
+  listTaggedMessages,
   topicSize,
   deleteTopic,
   moveTopic,

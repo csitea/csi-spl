@@ -674,6 +674,20 @@
     "error_archived": "Ši tema archyvuota: jos žymų keisti negalima",
     "error_generic": "Žyma neišsaugota. Bandykite dar kartą."
   },
+  "message_tags": {
+    "chip_aria": "Rodyti tik pranešimus su žyma #{tag}",
+    "filter_label": "Pranešimai su žyma",
+    "remove_aria": "Pašalinti #{tag} iš filtro",
+    "open_issue": "Atverti užduotį",
+    "clear": "Išvalyti filtrą",
+    "clear_hint": "Vėl rodyti visą diskusiją (Esc)",
+    "failed": "Nepavyko įkelti pranešimų su žyma. Bandykite dar kartą.",
+    "loading": "Įkeliami pranešimai su žyma…",
+    "empty": "Nė vienas pranešimas, kurį galite skaityti, neturi šios žymos.",
+    "more": "Rodyti daugiau",
+    "dm": "Tiesioginė žinutė",
+    "source": "{where} · {title}"
+  },
   "composer": {
     "biz_owner": "verslo savininkas",
     "mention_suggestions": "Paminėjimų pasiūlymai",

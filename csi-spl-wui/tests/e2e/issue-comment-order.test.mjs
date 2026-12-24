@@ -14,6 +14,8 @@
 //      account's setting, and a reload keeps the choice; a half-typed comment
 //      stays unsent; reversing back lets the setting rule again, at once
 //   O6 (1440) with the discussion filling the dialog the box and the control stay in view
+//   O7 an issue with 60 comments, on a mock that pages as the hub does, shows its
+//      newest one (the dialog read limit 50, oldest first, and dropped the rest)
 //
 // CONTROL: on origin/master there is no control and the order is always oldest
 // first, so O1 (newest first) and O5 fail.
@@ -48,9 +50,12 @@ const row = (id, body, at) => ({
   kind: 'note', body, files: [], channel: 'issues', parent_task_id: null, is_parent: 0,
 })
 const T0 = Date.now() - 3600e3
-const SEED = Array.from({ length: N }, (_, i) => row(`seed-${i}`, `seed ${i}\n\nsecond line\n\nthird line`, new Date(T0 + i * 1000).toISOString()))
+const seedRows = (n) => Array.from({ length: n }, (_, i) => row(`seed-${i}`, `seed ${i}\n\nsecond line\n\nthird line`, new Date(T0 + i * 1000).toISOString()))
+const SEED = seedRows(N)
+/* more than the 50 rows one read of the dialog used to take */
+const LONG = 60
 
-async function openIssue(browser, base, width, order, folds = null) {
+async function openIssue(browser, base, width, order, folds = null, seed = SEED) {
   const vp = width > 820 ? { width, height: 900 } : { width, height: 844, isMobile: true, hasTouch: true }
   const ctx = await browser.createBrowserContext()
   const p = await ctx.newPage()
@@ -61,8 +66,9 @@ async function openIssue(browser, base, width, order, folds = null) {
     localStorage.setItem('spool.mock.session', JSON.stringify({ hum: 'HUM-1', email: 'dev@example.com', name: 'FirstName LastName', t: 't1', message_order: order }))
     localStorage.setItem('spool.mock.issues-seed', '1')
     localStorage.setItem('spool.mock.extra-messages', JSON.stringify(seed))
+    localStorage.setItem('spool.mock.topic-pages', '1')
     if (folds) localStorage.setItem('spool.issue-dialog-collapsed', JSON.stringify(folds))
-  }, order, SEED, folds)
+  }, order, seed, folds)
   await load(p, base, vp)
   return { p, ctx, vp }
 }
@@ -237,12 +243,26 @@ async function full(browser, base, order) {
   await ctx.close()
 }
 
+/* O7 */
+async function long(browser, base, width, order) {
+  const tag = `${width} ${order}`
+  const { p, ctx } = await openIssue(browser, base, width, order, null, seedRows(LONG))
+  const l = await look(p)
+  const got = seeds(l)
+  const newest = `seed-${LONG - 1}`
+  ok(`${tag} O7 ${LONG} comments: the newest one is shown, at the newest end`, newestOf(l, order) === newest, { newest: newestOf(l, order) })
+  ok(`${tag} O7 ${LONG} comments: every one is shown, in order`, got.length === LONG && ordered(l, order), { shown: got.length })
+  if (order === 'newest-last') ok(`${tag} O7 it opens at the newest comment`, l.seen.includes(newest), { seen: l.seen })
+  await ctx.close()
+}
+
 const server = await startServer()
 const browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome', headless: true, defaultViewport: null, args: CHROME_LAUNCH_ARGS })
 try {
   for (const order of ['newest-first', 'newest-last']) {
     for (const width of [1440, 390]) await run(browser, server.base, width, order)
     await full(browser, server.base, order)
+    for (const width of [1440, 390]) await long(browser, server.base, width, order)
   }
 } finally {
   await browser.close()

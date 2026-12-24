@@ -321,6 +321,13 @@ sync exit 0):
   the pid and action that have the lock open when this user can read them. A
   lock file, state directory, library or cnf value that cannot be used is
   exit 75 too, and so is a bad parameter.
+- **the box user's tmux** (SPL-9302): the action runs as the agent user,
+  whose own default socket has no server. It takes `SPOOL_TMUX_SOCKET` from
+  the environment or the box config, else the box user's
+  `/tmp/tmux-<uid>/default`, as the restore does, also when the
+  replicator's cron starts it. No server on that socket, or 0 panes: exit 75
+  with the socket named, never `seats=0` as done, so a pending resume is
+  tried again. A server with panes and no claude seat is still done.
 - each resumed seat must reach its input box (start-check.inc.sh over the
   pane the restore names, `AUTH_REPLICA_READY_WAIT`, 60 s). Claude's
   "This session belongs to another account" dialog (a seat started as one
@@ -332,6 +339,16 @@ sync exit 0):
   cursor is moved, read again on the wanted row, and only then Enter is sent.
   Any other known dialog is never answered, and neither is no input box: the
   seat counts as failed and is named (exit 1).
+- **the second screen** (SPL-9302). After that answer Claude can ask
+  "Continue this session as B?", with the rows "Continue" and "Go Back" and
+  the cursor on "Go Back" (captured on a box 2026-12-23, 2 panes). It is
+  answered with "Continue" under the same rule: B from the title and A from
+  its text ("sessions started as A while you're logged in as B"), both on
+  the trusted list, the cursor read again before Enter. It is live only with
+  its own footer ("enter to confirm · esc to cancel") as the last text. An
+  account that cannot be read, a text that contradicts the title, an unknown
+  row or footer: no keys, reported. A seat still on either screen afterwards
+  counts as failed.
 
 **The trusted accounts** (owner, t1 45c362c9 msg 62147140: "the replicator
 answers only switches inside it and reports any other account"; msg a3bbcfae:
@@ -393,15 +410,16 @@ does not run the pass either. The list:
   resume stays pending for the next tick.
 
 A run of `do_spl_auth_replica_resume` that stops with exit 75 ("did NOT
-run", `spl-auth-replica-resume.func.sh:69-87`) ends before `_arr_parked`
-(`:93`), so it does not run the pass either.
+run", `_arr_norun` in `spl-auth-replica-resume.func.sh`) ends before
+`_arr_parked`, so it does not run the pass either.
 
 Running it on every tick is SPL-8508 (it changes `spl-auth-replicator.func.sh`,
 which c-356's SPL-8158 branch touches too).
 
 Each running claude seat of the identity map
-whose screen shows the dialog live (the same footer rule) gets the same rule:
-both accounts trusted = the same keys, nothing stopped or restored; anything
+whose screen shows either screen live (the same footer rule) gets the same rule:
+both accounts trusted = the same keys, nothing stopped or restored, and the
+seat must then reach its input box like a resumed one; anything
 else = no keys, the seat counts as failed, and the blocker is sent once per
 seat and claude pid (the mark `<login-check state>/parked.<id>.<pid>`),
 not at every run; the mark goes when the dialog is gone. An Enter after which
@@ -415,8 +433,9 @@ freed within it or not openable, the cool-down, a retry killed midway, a
 dry run, a seat that could not resume, the account dialog of two trusted
 accounts answered, of any other account reported with no keys, quoted in a
 ready seat left alone, another dialog failed, a parked seat this run did
-not resume answered or reported once (case 14);
-`RESUME_RED=all|nolock|nosince|noanswer|loose|notrust|noparked` replays the gaps red) and case 11 of `spl-auth-replica.tst.sh` (the table of 2.6
+not resume answered or reported once (case 14), the box user's tmux socket
+and no server or 0 panes on it (case 16), the second screen (case 17);
+`RESUME_RED=all|nolock|nosince|noanswer|loose|notrust|noparked|nosocket|noscreen2` replays the gaps red) and case 11 of `spl-auth-replica.tst.sh` (the table of 2.6
 and both resume paths) and case 12 (a resume that did not run is retried by
 the next tick, a real `RESUME-DONE 0` is not); `AR_RED=noalways` replays the
 sync without `CRED_ALWAYS`: 4 FAIL.

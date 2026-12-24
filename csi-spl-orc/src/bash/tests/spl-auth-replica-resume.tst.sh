@@ -53,6 +53,18 @@
 #      process group) between a seat's stop and its restore (SPL-8361 N3):
 #      the stopped seat, gone from the box's list, is brought back by the
 #      shell resume that follows; no seat stopped or restored twice
+#  16. the box user's tmux socket (SPL-9302), a real scratch tmux server and
+#      no SPOOL_TMUX_SOCKET in the environment: the socket of the box config is
+#      read and its seat found, also from the replicator's retry; no server on
+#      the socket, no socket named (the default has none), 0 panes: exit 75,
+#      "did NOT run", and the pending resume stays pending
+#  17. Claude's second screen, "Continue this session as ...?", the cursor on
+#      "Go Back" (SPL-9302, as captured on a box 2026-12-23): after the first
+#      one (resumed, parked, drawn late) or alone, both accounts trusted: Up,
+#      Enter, the input box; an account outside the list, one that cannot be
+#      read, a text that contradicts the title, an unknown footer or option
+#      row: no keys on it, failed, one blocker; an Enter that leaves it:
+#      failed; quoted above an input box: nothing
 #   RED control: RESUME_RED=nosince replays a retry that starts over (case 13
 #   fails), RESUME_RED=all replays "restart every seat whatever"
 #   (case 2 fails, 1 and 3 with it), RESUME_RED=nolock replays "no box lock"
@@ -62,7 +74,9 @@
 #   RESUME_RED=noparked replays "only the seats this run resumed" (14 fails;
 #   origin/master before SPL-8461 is the same), RESUME_RED=nostopped replays
 #   "a seat stopped by a cut-off run is forgotten" (15 fails; origin/master
-#   before SPL-8361 N3 is the same).
+#   before SPL-8361 N3 is the same), RESUME_RED=nosocket replays "tmux at the
+#   caller's own socket, its error dropped" (16 fails), RESUME_RED=noscreen2
+#   replays "only the first screen is known" (17 fails).
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -92,7 +106,14 @@ EOF_RESTORE
 cat >"$T/bin/keys" <<EOF_KEYS
 #!/bin/sh
 echo "keys \$1 \$2" >>"$T/calls"; f="$T/panes/\$1"
-[ "\$2" = Enter ] && { [ -f "$T/enterstuck" ] || cp "$T/box" "\$f"; exit 0; }
+if [ "\$2" = Enter ]; then
+  [ -f "$T/enterstuck" ] && exit 0
+  if [ -f "$T/second" ] && grep -q "belongs to another account" "\$f"; then
+    [ -f "$T/late" ] && { printf 'loading\n' >"\$f"; (sleep 1; cp "$T/second" "\$f") >/dev/null 2>&1 & exit 0; }
+    cp "$T/second" "\$f"
+  elif [ ! -f "$T/stuck2" ]; then cp "$T/box" "\$f"; fi
+  exit 0
+fi
 [ -f "$T/frozen" ] && exit 0
 d=1; [ "\$2" = Up ] && d=-1
 awk -v d="\$d" '{ l[NR] = \$0 } /^  ❯ /{ c = NR } END { sub(/❯/, " ", l[c]); sub(/^   /, "  ❯", l[c + d]); for (i = 1; i <= NR; i++) print l[i] }' "\$f" >"\$f.n" && mv "\$f.n" "\$f"
@@ -108,6 +129,13 @@ dialog() {
   printf '  ❯ Exit Claude Code\n    Change login\n    Copy to %s and continue\n' "$2"
   printf "    Continue, and don't ask again for %s → %s\n  enter to confirm · esc to exit\n\n" "$1" "$2"
 }
+# second <started as> <logged in as>: the second screen as captured on a box
+# 2026-12-23, its text wrapped inside the sentence that names both accounts
+second() {
+  printf 'old text\n Background update waiting while this panel is open\n▔▔▔▔▔▔▔▔▔▔▔▔\n  Continue this session as %s?\n' "$2"
+  printf "  Continuing this conversation in a new account shares its history, including the files that Claude read, with that account. You won't\n"
+  printf "  be asked again about sessions started as %s while you're\n  logged in as %s.\n    Continue\n  ❯ Go Back\n  enter to confirm · esc to cancel\n\n" "$1" "$2"
+}
 printf 'resumed history\n────────────────\n❯ \n────────────────\n  ? for shortcuts\n' >"$T/box"
 chmod +x "$T/bin/"*
 
@@ -119,7 +147,7 @@ rec() {
   printf '{\n "id": "%s",\n "kind": "claude",\n "session_id": "s-%s",\n "worktree": "%s"\n}\n' "$1" "$1" "$wt" >"$T/spool/agents/$1.json"
 }
 reset() {
-  rm -rf "$T/spool" "$T/state" "$T/calls" "$T/after" "$T/nopane" "$T/frozen" "$T/enterstuck" "$T/sent" "$T/panes/"* "$T/turn/"* "${T:?}/wt" "${T:?}/home"
+  rm -rf "$T/spool" "$T/state" "$T/calls" "$T/after" "$T/nopane" "$T/frozen" "$T/enterstuck" "$T/second" "$T/late" "$T/stuck2" "$T/sent" "$T/panes/"* "$T/turn/"* "${T:?}/wt" "${T:?}/home"
   mkdir -p "$T/spool" "$T/state" "$T/after"; touch "$T/calls" "$T/sent"
   rec c-701; rec c-702; rec c-703
   printf 'c-701 999999701 %%11\nc-702 999999702 %%12\nc-703 999999703 %%13\n' >"$T/agents"
@@ -137,6 +165,8 @@ run() {
     loose) sn='_arr_capture() { if _lc_capture "$1" | grep -q "belongs to another account"; then echo ARR-ACCOUNT-DIALOG; else _lc_capture "$1"; fi; }; do_spl_auth_replica_resume' ;;
     notrust) sn='_arr_trusted() { return 0; }; do_spl_auth_replica_resume' ;;
     noparked) sn="_arr_parked() { :; }; $sn" ;;
+    nosocket) sn="_arr_socket() { :; }; _arr_no_panes() { return 1; }; $sn" ;;
+    noscreen2) sn="eval \"\$(declare -f _arr_dialog | sed 's/Continue this session as/NO SUCH TITLE/g')\"; $sn" ;;
     nostopped) sn="_arr_stopped() { :; }; $sn" ;;
   esac
   SNIPPET="$sn" in_orc SPOOL_ROOT="$T/spool" SPOOL_BOX_ENV="$T/spool/box.env" SPOOL_BOX_TAG=box1 SPOOL_AGENT_USER="$(id -un)" \
@@ -356,6 +386,65 @@ k15="$(for i in 1 2 3; do grep -c "^kill TERM 99999970$i$" "$T/calls"; done | pa
   && [[ ! -e "$T/arst/resume.pending" && ! -e "$T/state/stopped.c-702" && "$(cut -d' ' -f1-2 "$T/agents" | tr '\n' '|')" == "c-701 88888701|c-702 88888702|c-703 88888703|" ]] \
   && pass "15 the checker cut off at its time limit between a stop and its restore: the stopped seat brought back, no seat restarted twice" \
   || { fail "15 checker cut hung=$([[ -e "$T/hung15" ]] && echo y) restores=$r15 kills=$k15"; echo "$out"; cat "$T/calls"; }
+
+# 16: a scratch tmux server on a socket of this test's own; the seat's record
+# names its pane, its claude is a process of a fixture /proc
+sk="$T/tm/s.sock"; mkdir -p "$T/tm"
+tm() { env -u TMUX tmux -f /dev/null -S "$sk" "$@"; }
+trap 'tm kill-server 2>/dev/null; rm -rf "$T"' EXIT
+r16() { RUN_SN="${SN16:-do_spl_auth_replica_resume}" run AI_PROC_ROOT="$T/proc" LOGIN_AGENTS_CMD= TMUX= SPOOL_TMUX_SOCKET= SPOOL_BOX_ENV="$T/box16.env" AUTH_REPLICA_CHANGED=1 "$@"; }
+rec16() { # c-701 alive in pane %0, as the identity map writes it
+  local pr="$T/proc/999999701"; mkdir -p "$pr"
+  printf '999999701 (claude) S%s 4242 0\n' "$(printf ' 0%.0s' {1..18})" >"$pr/stat"
+  printf 'claude\0' >"$pr/cmdline"; echo claude >"$pr/comm"; printf 'SPOOL_AGENT_ID=c-701\0' >"$pr/environ"
+  sed -i 's/^ "kind"/ "alive": true,\n "pid": 999999701,\n "proc_start": 4242,\n "pane_id": "%0",\n "kind"/' "$T/spool/agents/c-701.json"
+}
+printf 'SPOOL_TMUX_SOCKET=%s\n' "$sk" >"$T/box16.env"; : >"$T/box16-none.env"
+reset; rec16; tm new-session -d -s s16 'exec sleep 600'; out="$(r16 DRY_RUN=1)"; rc=$?
+[[ $rc == 0 && "$out" == *"PLAN stop c-701 (pane %0"* && "$out" == *"seats=1 "* ]] \
+  && pass "16 the box config's tmux socket is used: its seat is found" || { fail "16 socket rc=$rc"; echo "$out"; }
+reset; rec16; mkdir -p "$T/arst"; date +%s >"$T/arst/resume.pending"
+out="$(SN16=_ar_retry r16 DRY_RUN=0 LOGIN_COOLDOWN_MIN=0 AUTH_REPLICA_STATE_DIR="$T/arst")"
+[[ "$out" == *"seats=1 "*"stopped=1 restored=1"* && "$(n '^restore c-701')" == 1 && ! -e "$T/arst/resume.pending" ]] \
+  && pass "16 the replicator's retry finds the seat too, the pending resume is done" || { fail "16 retry"; echo "$out"; cat "$T/calls"; }
+norun() { # <label> <why>: $out, $rc of a run that could list no pane
+  [[ $rc == 75 && ! -s "$T/calls" && "$out" == *"did NOT run, nothing restarted (exit 75): $2"* && "$out" != *"seats="* ]] \
+    && pass "16 $1: exit 75, not done" || { fail "16 $1 rc=$rc"; echo "$out"; }
+}
+reset; out="$(r16 DRY_RUN=0 SPOOL_BOX_ENV="$T/box16-none.env")"; rc=$?; norun "no socket named, no server on the default" "no tmux pane to read on socket "
+tm kill-server; reset; out="$(r16 DRY_RUN=0)"; rc=$?; norun "no server on the box's socket" "no tmux pane to read on socket $sk"
+reset; date +%s >"$T/arst/resume.pending"; out="$(SN16=_ar_retry r16 DRY_RUN=0 AUTH_REPLICA_STATE_DIR="$T/arst")"
+[[ -s "$T/arst/resume.pending" && "$out" == *"the next tick tries it again"* ]] && pass "16 no server: the pending resume stays pending" || { fail "16 pending"; echo "$out"; }
+tm new-session -d -s s16 'exec sleep 600' \; set -s exit-empty off \; kill-session -t s16; reset; out="$(r16 DRY_RUN=0)"; rc=$?
+norun "a server with 0 panes" "no tmux pane to read on socket $sk"
+tm kill-server
+
+# 17
+u1=user1@example.com u2=user2@example.com D3="Down|%12 Down|%12 Down|%12 Enter|"
+ok17() { # <label> <parked=n> [keys before]: the second screen answered, the input box drawn
+  [[ $rc == 0 && "$(keys)" == "${3-%12 $D3}%12 Up|%12 Enter|" && ! -s "$T/sent" && "$out" == *"failed=0 parked=$2"* && "$out" != *@example* ]] \
+    && cmp -s "$T/box" "$T/panes/%12" && pass "17 $1: answered Continue, the input box reached" || { fail "17 $1 rc=$rc"; echo "$out"; cat "$T/calls" "$T/sent"; }
+}
+two() { reset; dialog $u1 $u2 >"$1"; second "${2:-$u1}" "${3:-$u2}" >"$T/second"; }
+two "$T/after/c-702"; out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0)"; rc=$?; ok17 "a resumed seat, the second screen after the first" 0
+two "$T/panes/%12"; out="$(run DRY_RUN=0)"; rc=$?; ok17 "a parked seat, the second screen after the first" 1
+two "$T/panes/%12"; touch "$T/late"; out="$(run DRY_RUN=0)"; rc=$?; ok17 "the second screen drawn late" 1
+reset; second $u1 $u2 >"$T/panes/%12"; out="$(run DRY_RUN=0)"; rc=$?; ok17 "a seat parked on the second screen alone" 1 ""
+bad17() { # <label> <keys>: failed, one blocker, no account in any output
+  [[ $rc == 1 && "$(keys)" == "$2" && "$out" == *"failed=1 parked=1"* && "$(grep -c . "$T/sent")" == 1 && "${out,,}" != *@example* ]] && ! grep -qi '@example' "$T/sent" \
+    && pass "17 $1: failed, one blocker, no account in any output" || { fail "17 $1 rc=$rc"; echo "$out"; cat "$T/calls" "$T/sent"; }
+}
+alone17() { out="$(run DRY_RUN=0)"; rc=$?; bad17 "$1" "${2:-}"; } # its screen is in panes/%12
+two "$T/panes/%12" $u1 other@example.com; out="$(run DRY_RUN=0)"; rc=$?; bad17 "after a trusted first screen it names another account" "%12 $D3"
+reset; second other@example.com $u2 >"$T/panes/%12"; alone17 "started as an account outside the list"
+reset; second $u1 $u2 | grep -v 'started as' >"$T/panes/%12"; alone17 "the account started as cannot be read"
+reset; second $u1 $u2 | sed "s/logged in as $u2/logged in as $u1/" >"$T/panes/%12"; alone17 "its text and its title name two different accounts"
+reset; second $u1 $u2 | sed 's/esc to cancel/esc to leave/' >"$T/panes/%12"; alone17 "an unknown footer"
+reset; second $u1 $u2 | sed 's/^    Continue$/    Continue for now/' >"$T/panes/%12"; alone17 "an unknown option row"
+reset; touch "$T/stuck2"; second $u1 $u2 >"$T/panes/%12"; alone17 "an Enter that leaves it on the screen" "%12 Up|%12 Enter|"
+reset; { second $u1 $u2; cat "$T/box"; } >"$T/panes/%12"; out="$(run DRY_RUN=0)"; rc=$?
+[[ $rc == 0 && -z "$(keys)" && ! -s "$T/sent" && "$out" == *"parked=0"* ]] \
+  && pass "17 quoted above a drawn input box: not parked, no keys" || { fail "17 quoted rc=$rc"; echo "$out"; }
 
 echo "=== spl-auth-replica-resume${RESUME_RED:+ (RED control $RESUME_RED)}: $fails failure(s) ==="
 ((fails == 0))

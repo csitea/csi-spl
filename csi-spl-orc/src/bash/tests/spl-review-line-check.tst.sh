@@ -169,6 +169,16 @@
 #      or hand-<box>-<slug>.md) is a TESTS half naming the sha (the half
 #      re-placed) -> E2E-HALF, exit 0; that brief a CODE half or of another
 #      sha -> MISSING, exit 3
+#  27. a whole test set cited from CI (SPL-9277): `CI <run> job <id>` in ran:
+#      is read with `gh run view` (a stub here). Red control (old: the cite is
+#      not looked at): a run of another sha, a red job, a red sibling shard,
+#      a missing shard, a cancelled run, a run in progress, a red run whose
+#      cited job is green, a mapped job, an unknown job, no job id -> MISSING
+#      CI naming the job, exit 3, SYNTAX FAIL from box-b; gh silent -> FATAL.
+#      A green one -> CI-OK. A cite alone: OK for a change with no test file,
+#      exit 3 when it touches one. Controls: a box test the log lacks stays
+#      MISSING beside a good cite; a line that cites nothing never calls gh;
+#      each suite name the check knows is a job name of wf 10
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -952,6 +962,64 @@ L24="$(l24 "NOT RUN tests/e2e/other.test.mjs: TESTS half, x-tests-r7")"; c24 REV
 [[ $rc -eq 3 && "$out" == *"E2E-HALF other.test.mjs"* && "$out" == *"MISSING e2e foo-pane.test.mjs"* ]] \
   && pass "24. control: two files selected, one entry -> the other is MISSING e2e, exit 3" || fail "24. per file (rc $rc: $out)"
 rm -rf "${T:?}/m-159"
+
+# 27. whole test sets cited from CI (SPL-9277) ----------------------------------
+mkdir -p "$T/stub"; J27="$T/j27.jsonl"; printf '%s\n' '{"input":{"command":"bash '"$TST"'"}}' >"$J27"
+printf '#!/bin/bash\necho "$*" >>"%s/gh27.log"\n[ -s "%s/run27.json" ] && cat "%s/run27.json"\n' "$T" "$T" "$T" >"$T/stub/gh"; chmod +x "$T/stub/gh"
+PG27='hub: Postgres gate, pg coverage floor' ORC27='orc: hermetic action tests (stubbed gcloud/curl/docker)'
+# run27 <sha> <status> <conclusion> [<job id>|<name>|<status>|<conclusion>]...: the run gh answers with
+run27() { local s="$1" st="$2" c="$3"; shift 3
+  printf '%s\n' "$@" | jq -Rn --arg s "$s" --arg st "$st" --arg c "$c" '{headSha: $s, status: $st, conclusion: $c,
+    jobs: [inputs | split("|") | {databaseId: (.[0] | tonumber), name: .[1], status: .[2], conclusion: .[3]}]}' >"$T/run27.json"; }
+GOOD27=("71|$PG27|completed|success" "81|$ORC27 1/2|completed|success" "82|$ORC27 2/2|completed|success" "91|wui: unit tests + typecheck|completed|skipped")
+c27() { out="$(chk REVIEW_LINE="$(cline "$1" "$J27" "${2:-box-a}")" REVIEW_LINE_SYNTAX="${3:-0}")"; rc=$?; }
+run27 "$CSHA" completed success "${GOOD27[@]}"
+c27 "bash $TST; CI 1000001 job 71; CI run 1000001 job 82"
+[[ $rc -eq 0 && "$out" == *"CI-OK 1000001 $PG27"* && "$out" == *"CI-OK 1000001 $ORC27"* && "$out" == *"OK 1 of 1"* ]] \
+  && pass "27. a box test and two whole sets of a green run on the sha -> CI-OK each, exit 0" || fail "27. good (rc $rc: $out)"
+c27 "bash other.tst.sh; CI 1000001 job 71"
+[[ $rc -eq 3 && "$out" == *"MISSING other.tst.sh"* ]] && pass "27. control: a good cite excuses no box test the log lacks -> MISSING, exit 3" || fail "27. box test (rc $rc: $out)"
+c27 "CI 1000001 job 71"
+[[ $rc -eq 0 && "$out" == *"CI-OK"* ]] && pass "27. a cite alone, the change touches no test file -> exit 0" || fail "27. alone (rc $rc: $out)"
+c27 "CI 1000001 job 71" box-b 1
+[[ $rc -eq 0 && "$out" == *"SYNTAX OK"* ]] && pass "27. the same from box-b -> SYNTAX OK" || fail "27. alone syntax (rc $rc: $out)"
+# bad27 <label> <text the refusal holds> <cite> : exit 3 here, SYNTAX FAIL from box-b
+bad27() {
+  c27 "bash $TST; $3"
+  [[ $rc -eq 3 && "$out" == *"MISSING CI 1000001"*"$2"* ]] && pass "27. RED CONTROL: $1 -> MISSING CI naming it, exit 3" || fail "27. $1 (rc $rc: $out)"
+  c27 "bash $TST; $3" box-b 1
+  [[ $rc -eq 1 && "$out" == "SYNTAX FAIL"*"$2"* ]] && pass "27. RED CONTROL: $1, from box-b -> SYNTAX FAIL" || fail "27. $1 syntax (rc $rc: $out)"
+}
+bad27 "no job id" "name the job" "CI 1000001"
+bad27 "a job that is not in the run" "no such job" "CI 1000001 job 5"
+bad27 "a skipped job" "wui: unit tests + typecheck: skipped" "CI 1000001 job 91"
+run27 "$SHA" completed success "${GOOD27[@]}"; bad27 "a run of another sha" "$PG27: the run is of ${SHA:0:12}" "CI 1000001 job 71"
+run27 "$CSHA" completed failure "71|$PG27|completed|failure"; bad27 "a red job" "$PG27: failure" "CI 1000001 job 71"
+run27 "$CSHA" completed failure "${GOOD27[@]:0:2}" "82|$ORC27 2/2|completed|failure"; bad27 "a red sibling shard" "$ORC27 2/2: failure" "CI 1000001 job 81"
+bad27 "a green job of a red run" "$ORC27 2/2: failure" "CI 1000001 job 71"
+run27 "$CSHA" completed success "${GOOD27[@]:0:2}"; bad27 "a missing shard" "$ORC27 1/2: 1 of 2 shards" "CI 1000001 job 81"
+run27 "$CSHA" completed cancelled "${GOOD27[@]}"; bad27 "a cancelled run" "$PG27: the run is cancelled" "CI 1000001 job 71"
+run27 "$CSHA" in_progress "" "71|$PG27|in_progress|"; bad27 "an unfinished job" "$PG27: in_progress" "CI 1000001 job 71"
+run27 "$CSHA" in_progress "" "${GOOD27[@]}"; bad27 "an unfinished run" "$PG27: the run is in_progress" "CI 1000001 job 71"
+run27 "$CSHA" completed success "81|orc: hermetic (mapped) action tests (stubbed gcloud/curl/docker) 1/1|completed|success"
+bad27 "a mapped job" "(mapped) action tests (stubbed gcloud/curl/docker) 1/1: this job runs no whole test set" "CI 1000001 job 81"
+: >"$T/run27.json"; c27 "bash $TST; CI 1000001 job 71"
+[[ $rc -eq 1 && "$out" == *"FATAL CI 1000001 job 71"* ]] && pass "27. RED CONTROL: gh gives no run -> FATAL, exit 1" || fail "27. gh silent (rc $rc: $out)"
+rm -f "$T/gh27.log"; c27 "bash $TST"
+[[ $rc -eq 0 && "$out" == *"OK 1 of 1"* && ! -e "$T/gh27.log" ]] && pass "27. control: a line that cites no run never calls gh" || fail "27. no cite (rc $rc: $out)"
+R27="$T/repo27"; cp -r "$R0" "$R27"; echo 'echo t' >"$R27/z.tst.sh"; git -C "$R27" add z.tst.sh
+git -C "$R27" -c user.name=t -c user.email=t@example.com commit -qm z; S27="$(git -C "$R27" rev-parse HEAD)"
+run27 "$S27" completed success "${GOOD27[@]}"; l27="$(cline "CI 1000001 job 71" "$J27")"
+out="$(chk REVIEW_LINE_REPO="$R27" REVIEW_LINE="${l27/ $CSHA / $S27 }")"; rc=$?
+[[ $rc -eq 3 && "$out" == *"NOTE"*"z.tst.sh"* && "$out" == *"names no test"* ]] \
+  && pass "27. RED CONTROL: a cite alone on a change that touches z.tst.sh -> exit 3, naming it" || fail "27. touched test (rc $rc: $out)"
+suites27="$(sed -n "s/^_SPL_RLC_CI_SUITES='\(.*\)'$/\1/p" "$PROJ_ROOT/src/bash/run/spl-review-line-check.func.sh")"
+# the names of wf 10 as an unmapped run shows them: each ${{ }} with quoted words gives its last word, else nothing
+wf27="$(sed -nE 's/^    name: "(.*)"$/\1/p' "$APP_ROOT/.github/workflows/10_ci-quality.yml" |
+  sed -E "s/\\$\{\{[^}]*'(wui: browser e2e)' *\}\}/\1/; s/\\$\{\{[^}]*\}\}//g")"
+for w27 in "hub: gofmt" "hub: Postgres gate" "hub: live tests" "wui: unit tests" "wui: browser e2e" "iac: tfvars" "orc: hermetic action" "orc: feature" "orc: delivery-graph" "rust: " "cnf: "; do
+  grep -qF "$w27" <<<"$(grep -E "$suites27" <<<"$wf27")" && pass "27. '$w27' is a job of wf 10 the check knows" || fail "27. '$w27' names no job of wf 10, or not a known suite"
+done
 
 echo "spl-review-line-check: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

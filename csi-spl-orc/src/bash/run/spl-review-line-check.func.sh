@@ -95,6 +95,15 @@
 # @description Exit 1: no line, no `log:`, or the log cannot be read, not even
 # @description through `sudo -n -u <owner>` (the FATAL names the command to run
 # @description as the owner).
+# @description A whole test set may come from CI (SPL-9277, owner msg
+# @description a1fe6f51): `CI <run id> job <job id>` in ran: is read with `gh run
+# @description view` and holds only when the run is of the line's sha and green,
+# @description and that job (every k/n shard of it) finished with success and
+# @description runs a whole set (_SPL_RLC_CI_SUITES; a mapped job does not).
+# @description Anything else is `MISSING CI ...` naming the job, exit 3 (SYNTAX
+# @description FAIL with REVIEW_LINE_SYNTAX=1); gh not answering is FATAL, exit
+# @description 1. A ran: of such runs alone names no box test: it holds only for
+# @description a change that adds or touches no test file.
 # @description A WUI commit (SPL-3438, CI failures panel I11): when the line's
 # @description sha is a commit in REVIEW_LINE_REPO touching csi-spl-wui/, the
 # @description e2e files the pre-push map selects for it (csi-spl-iac's
@@ -163,8 +172,9 @@ do_spl_review_line_check() {
   [[ "$ran" != "$line" ]] || { echo "FATAL the line has no ' ran: '"; return 1; }
   ran="${ran%% | read: *}" ran="${ran%% | log: *}"
   names="$(_spl_review_line_names "$ran")"
+  _spl_review_line_ci "$line" "$ran" || return $?
   local e2e=0
-  if [[ -n "$(_spl_review_line_tests "$names")" ]]; then
+  if [[ -n "$(_spl_review_line_tests "$names")" ]] || _spl_review_line_ci_only "$line" "$ran"; then
     _spl_review_line_e2e "$line" "${SPOOL_ROOT:-/var/spool-hub}/$rid/lifetime/brief.md"
     case $? in 0) ;; 1) e2e=3 ;; *) return 1 ;; esac
   else
@@ -244,6 +254,60 @@ _spl_review_line_e2e() {
     miss=1
   done <<<"$want"
   return "$miss"
+}
+
+# The wf 10 jobs that run a whole test set, by the start of their name; a
+# mapped job (`orc: hermetic (mapped) ...`, `wui: mapped browser e2e`) runs
+# only the files a base selects, and the run does not say which base.
+_SPL_RLC_CI_SUITES='^(hub: (gofmt|Postgres gate|live tests)|wui: (unit tests|browser e2e)|iac: tfvars|orc: (hermetic action|feature|delivery-graph)|rust: |cnf: )'
+
+# _spl_review_line_ci <line> <ran> - reads each `CI <run id> job <job id>` of
+# the ran: part from GitHub: `CI-OK <run> <job name>` per one that holds, else
+# `MISSING CI <run> job <id>: <job name>: <why>` and rc 3; rc 1 when gh does
+# not answer; rc 0 with no output when ran: cites none. A run id with no job
+# id is refused too: it says nothing about which set ran.
+_spl_review_line_ci() {
+  local sha run job json out rc=0
+  [[ "$1" =~ \ (PASS|FAIL)\ ([0-9a-f]{7,40})\  ]] && sha="${BASH_REMATCH[2]}" || return 0
+  while read -r _ run _ job; do
+    [[ -n "$job" ]] || { echo "MISSING CI $run: name the job, 'CI $run job <job id>'"; rc=3; continue; }
+    json="$(cd "$(_spl_review_line_repo)" && timeout 60 gh run view "$run" --json headSha,status,conclusion,jobs 2>&1)" &&
+      out="$(jq -r --arg sha "$sha" --argjson job "$job" --arg suites "$_SPL_RLC_CI_SUITES" "$_SPL_RLC_CI_JQ" <<<"$json" 2>/dev/null)" && [[ -n "$out" ]] ||
+      { echo "FATAL CI $run job $job: gh run view does not answer here: ${json:0:200}"; return 1; }
+    if [[ "$out" == "OK "* ]]; then echo "CI-OK $run ${out#OK }"; else echo "MISSING CI $run job $job: $out"; rc=3; fi
+  done < <(grep -oE '\bCI (run )?[0-9]{6,}( job [0-9]+)?' <<<"$2" | sed 's/^CI run /CI /' | sort -u)
+  return "$rc"
+}
+
+# shellcheck disable=SC2016
+_SPL_RLC_CI_JQ='
+def st: if .status != "completed" then .status else .conclusion end;
+def base: sub(" [0-9]+/[0-9]+$"; "");
+. as $r | [.jobs[] | select(.databaseId == $job)][0] as $c
+| if $c == null then "no such job in the run"
+  elif ($r.headSha | startswith($sha) | not) then "\($c.name): the run is of \($r.headSha[0:12]), not \($sha[0:12])"
+  elif ($c.name | test($suites) | not) then "\($c.name): this job runs no whole test set"
+  else [$r.jobs[] | select((.name | base) == ($c.name | base))] as $set
+  | ([$c.name | capture(" [0-9]+/(?<n>[0-9]+)$").n | tonumber][0] // 1) as $n
+  | ([$set[] | select(st != "success")] + [$r.jobs[] | select(st | IN("success", "skipped", "neutral") | not)])[0] as $bad
+  | if $bad != null then "\($bad.name): \($bad | st)"
+    elif ($set | length) != $n then "\($c.name): \($set | length) of \($n) shards in the run"
+    elif ($r | st) != "success" then "\($c.name): the run is \($r | st)"
+    else "OK \($c.name | base)" end
+  end'
+
+# _spl_review_line_ci_only <line> <ran> - rc 0 when ran: cites a CI run (each
+# one checked by _spl_review_line_ci before) and the change adds or touches no
+# test file, so there is nothing to run on the box; else rc 1, with a NOTE
+# naming the touched test files.
+_spl_review_line_ci_only() {
+  local repo sha new
+  [[ "$2" =~ (^|[^A-Za-z0-9_])CI\ (run\ )?[0-9]{6,}\ job\ [0-9] && "$1" =~ \ (PASS|FAIL)\ ([0-9a-f]{7,40})\  ]] || return 1
+  sha="${BASH_REMATCH[2]}" repo="$(_spl_review_line_repo)"
+  new="$(git -C "$repo" diff --name-only --diff-filter=d "$(_spl_review_line_base "$repo" "$sha")" "$sha" 2>/dev/null)" || return 1
+  new="$(grep -E '(\.tst\.sh|\.test\.mjs|_test\.go|\.spec\.js|(^|/)test[-_][^/]*\.(sh|py))$' <<<"$new")" || return 0
+  echo "NOTE a cited CI run alone is not enough: run the test files this change touches on the box: $(paste -sd' ' <<<"$new")"
+  return 1
 }
 
 # _spl_review_line_half <line> - one `<file>\t<pair slug>` per e2e path the
@@ -499,9 +563,12 @@ _spl_review_line_syntax() {
   [[ "$1" =~ $rx ]] ||
     { echo "SYNTAX FAIL not 'review: <id>[@<box>] <vendor> PASS|FAIL <40-hex sha> ran: ... | read: ... | log: <id>[@<box>]:/<path> or ~/<path>'"; return 1; }
   _spl_review_line_reviewer "$1" || return 1
-  local names out
-  names="$(_spl_review_line_names "${1#* ran: }")"
-  if [[ -z "$(_spl_review_line_tests "$names")" ]]; then
+  local names out ran="${1#* ran: }"
+  names="$(_spl_review_line_names "$ran")"
+  ran="${ran%% | read: *}"
+  out="$(_spl_review_line_ci "$1" "$ran")" || { echo "SYNTAX FAIL ${out#FATAL }"; return 1; }
+  [[ -z "$out" ]] || echo "$out"
+  if [[ -z "$(_spl_review_line_tests "$names")" ]] && ! _spl_review_line_ci_only "$1" "$ran"; then
     _spl_review_line_docs_only "$1" && return 0
     echo "SYNTAX FAIL ran: names no test (*.tst.sh, test-*.sh, *.test.mjs, *_test.go, go test, pnpm run)"; return 1
   fi

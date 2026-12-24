@@ -15,11 +15,13 @@ two cross-vendor R7 seats at once, and the work is split. This change:
   goes in `read:` as `NOT RUN <test>: TESTS half, {{OTHER_SLUG}}`. On a web
   UI change do the same for each e2e file the line check selects, by its path
   (`NOT RUN tests/e2e/<file>: TESTS half, {{OTHER_SLUG}}`).
-- TESTS: run every test the author brief names and the module suites of the
-  touched files on head, every e2e file the line check selects (the GO waits
-  for that run), and each red control twice: red on origin/master,
-  green on head. Judge whether the tests cover the change. `read:` gives
-  each run's counts.
+- TESTS: run on the box the tests the change adds or touches, each red
+  control twice (red on origin/master, green on head), and every e2e file the
+  line check selects (the GO waits for that run). The module suites of the
+  touched files and the database suite come from CI on {{SHA}}, per
+  "Whole test sets" above; a brief-named test you did not run goes in `read:`
+  as `NOT RUN <test>: CI <run id> job <job id>`. Judge whether the tests
+  cover the change. `read:` gives each run's counts.
 - The GO: each seat sends its own R7 line. GO when one seat's PASS stands
   and the other seat's line is in and is no FAIL; a FAIL from either seat
   sends the change back; one PASS while the other seat has not reported

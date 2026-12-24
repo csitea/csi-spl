@@ -107,3 +107,37 @@ was refused (rc 3) and `do_spl_review_go` held it (rc 8): a-658 on SPL-8658
    <sha>`, so two CODE halves never prove each other. The TESTS PASS that
    comes second sends the GO. The FAIL rule and the wait for a second seat
    (section 2) are unchanged.
+
+## 6. Whole test sets come from CI (SPL-9277)
+
+Owner HUM-10, t1 159bec58, msg a1fe6f51 (2026-12-23), asked where whole test
+sets of a review should run: "A - In CI, on the reviewed commit. The reviewer
+cites that run, and runs only the new tests on the box". It holds for a
+one-seat review and for the TESTS half.
+
+1. **On the box**: the tests the change adds or touches, each red control red
+   on origin/master and green on head, and the e2e files the line check
+   selects (`tests/e2e/ci-skip.txt` leaves files out of CI, so a green e2e job
+   is not yet taken for them).
+2. **From CI**: every whole module suite and the database suite, from a
+   finished, green run of `10_ci-quality.yml` on exactly the reviewed sha.
+3. **Who starts it**: the seat, as its first step, when the sha has no run
+   yet: `gh workflow run 10_ci-quality.yml --ref review/<branch>`, with
+   `-f express_base=<merge-base>` unless the change touches `csi-spl-orc`.
+   The seat waits for it (`do_ci_wait_sha` with
+   `CI_WAIT_EVENTS=workflow_dispatch`) while it runs the change's own tests.
+4. **Cost**, one run each, 2026-12-23: with `express_base` 22 min of wall time
+   and about 56 job-minutes (run 51440380437); every part, 28 min and about
+   311 job-minutes (run 51359781157).
+5. **The cite** is `CI <run id> job <job id>` in `ran:`.
+   `do_spl_review_line_check` reads the run with `gh run view`: same sha, the
+   run and the job (all its k/n shards) finished with success, and a job that
+   runs a whole set. A mapped job (`orc: hermetic (mapped) ...`) is refused:
+   it runs only the files its base selects, and the run does not show the
+   base. Else `MISSING CI ...` naming the job, exit 3.
+6. **What a cite does not do**: it excuses no test named in `ran:` that the
+   log lacks and no selected e2e file. A `ran:` of cites alone passes only for
+   a change that touches no test file. A line that cites nothing is checked as
+   before.
+
+Tests: `spl-review-line-check.tst.sh` case 27.

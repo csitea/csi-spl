@@ -1147,9 +1147,11 @@ seat row.
    ACCEPTED: its exit gate, ask and issue are untouched; the author's rows
    are released and stop being sticky. A single-use seat still gets ACCEPTED.
 5. High-risk: the diff of the brief's review branch head from master
-   matching `REVIEW_HIGH_RISK_RX` (`csi-spl-rdb/`, hub `internal/store/` and
-   `internal/auth/`, `spl-push-master`, `spl-land-*`, `lane-rebase-tick`,
-   `land-train`) gets two reviewers on that sha: both briefs carry a `Pair:`
+   whose risk tier is `high` (spec 208 section 3.3), or that touches a `pair`
+   path (hub `internal/store/`, `spl-push-master`, `spl-land-*`,
+   `lane-rebase-tick`, `land-train`), both lists in
+   `csi-spl-cnf/csi-spl/risk-tiers.yaml` (SPL-9257; before it one regex in
+   the code), gets two reviewers on that sha: both briefs carry a `Pair:`
    section with the sha, the second is `dispatch/briefs/<slug>-p2[-reviewer].md`
    (the first plus a `This brief: <slug>-p2...` line: review-go skips a
    byte-equal brief as the reviewer's own), for a second standing seat or a
@@ -1494,9 +1496,8 @@ first; the "today" lines below are what the tree and the log show, read
   2. **"Tests"** is, by path: `*_test.go`, `*.tst.sh`, `test-*.sh`,
      `*.test.mjs`, `*.test.ts`, `*.spec.ts`, `*.proof.mjs`, and files under
      a `tests/` or `testdata/` segment. Never a test of a high-risk path
-     (F12 `REVIEW_HIGH_RISK_RX`: `csi-spl-rdb/`, hub `internal/store/` and
-     `internal/auth/`, `spl-push-master`, `spl-land-*`, `lane-rebase-tick`,
-     `land-train`): its tests are the guard of that path and keep the R7
+     (F12, the `high` and `pair` lists of `risk-tiers.yaml`, spec 208
+     section 3.3): its tests are the guard of that path and keep the R7
      (one reviewer, not F12's pair). Never a baseline or ratchet file
      (`*-baseline*`, `*-keep*.json`, `go-coverage-floor.txt`, the
      clean-code lists): raising one loosens a gate.

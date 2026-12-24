@@ -234,6 +234,14 @@
 # @description days its verdict and class, then `POSTLAND-WEEK ... lands=<n>
 # @description in_time=<n> late=<n> none=<n> open=<n> fail=<n>` (open: no
 # @description verdict, not due yet; fail: a verdict other than PASS).
+# @description  [19] the change's risk tier (spec 208 section 3.3,
+# @description       do_spl_risk_tier; logged) is medium or low, or the owner
+# @description       signed it off: REVIEW_GO_SIGNOFF, else the author brief's
+# @description       `Owner-go:` id, is a HUM-<n> message here. High (sign-in,
+# @description       billing, schema, infrastructure) or unread without it:
+# @description       held, one line to the holder, who asks the owner. A held
+# @description       one is checked again only with REVIEW_GO_SIGNOFF set. The
+# @description       docs-only and revert paths are not asked
 # @description All pass: `GO <sha>` goes to the author (spool-send, kind task,
 # @description the row's task, from the holder), then the line (bare ids; the
 # @description task_id is the review message's, the author the brief row's)
@@ -280,6 +288,7 @@
 # @param REVIEW_GO_MAX_AGE (optional) - minutes; older messages are not read, default 60
 # @param REVIEW_GO_REPORT (optional) - postland: print the weekly post-land verdict count and return, nothing sent
 # @param REVIEW_GO_MSG (optional) - one message file: check it alone, return its exit code (0 when already logged)
+# @param REVIEW_GO_SIGNOFF (optional) - the owner's sign-off message id for the one message of REVIEW_GO_MSG (needed with it), when its risk tier is high
 # @param REVIEW_GO_REPO (optional) - the repo whose origin holds the branch, default this checkout
 # @param REVIEW_GO_FROM (optional) - the hold note's sender, default lease.conf LEASE_ORCH, else role seat 1
 # @param REVIEW_GO_REMOTE_VERIFY (optional) - 1 (default) reads the review-verified notes of the other box; 0 holds rc 3 / 6 / 7 at once, as before spec 206 R06
@@ -307,6 +316,7 @@ do_spl_review_go() {
   [[ "${REVIEW_GO_REMOTE_VERIFY:-1}" =~ ^[01]$ ]] || { do_log "FATAL REVIEW_GO_REMOTE_VERIFY must be 0 or 1"; return 1; }
   [[ "${REVIEW_GO_VERIFY_WAIT:-20}" =~ ^[1-9][0-9]*$ ]] && (( ${REVIEW_GO_VERIFY_WAIT:-20} < max )) ||
     { do_log "FATAL REVIEW_GO_VERIFY_WAIT must be minutes below REVIEW_GO_MAX_AGE ($max), got: '${REVIEW_GO_VERIFY_WAIT:-20}'"; return 1; }
+  [[ -z "${REVIEW_GO_SIGNOFF:-}" || -n "${REVIEW_GO_MSG:-}" ]] || { do_log "FATAL REVIEW_GO_SIGNOFF signs off one review: set REVIEW_GO_MSG too"; return 1; }
   # The cron line exports no SPOOL_ROOT: spl_lease_init's default, set before
   # its first use (SPL-4316; under set -u both cron ticks died on line 96).
   SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}"
@@ -380,11 +390,12 @@ _spl_review_go_holder() {
 # REVIEW_GO_MAX_AGE window (SPL-8755; SPL-8655's GO went by hand): a WAIT
 # row (rc 10, the other seat) and an `action=refused` line whose why says
 # no review-verified note came within REVIEW_GO_VERIFY_WAIT (rc 3, 6 or 7,
-# the check of another box, _spl_review_go_xbox).
+# the check of another box, _spl_review_go_xbox). A hold for the owner's
+# sign-off (rc 19) is final until a run brings one (REVIEW_GO_SIGNOFF).
 _spl_review_go_seen() {
-  awk -v m="$1" -v w="$(_spl_review_go_note_wait)" '
+  awk -v m="$1" -v w="$(_spl_review_go_note_wait)" -v o="${REVIEW_GO_SIGNOFF:-}" '
     ($1 == "PASS" || $1 == "POSTLAND") && $3 == m { f = 1 }
-    $2 == "review-go" && $3 == m && !($4 == "action=refused" && index($0, w)) { f = 1 }
+    $2 == "review-go" && $3 == m && !($4 == "action=refused" && (index($0, w) || (o != "" && $5 == "rc=19"))) { f = 1 }
     END { exit !f }' "$2" 2>/dev/null
 }
 # _spl_review_go_note_wait: the why of a hold that waits for the other
@@ -1730,7 +1741,17 @@ _spl_review_go_owner_go() {
   id="$(sed -n 's/^Owner-go:[[:space:]]*\([0-9a-f-]\{8,36\}\)[[:space:]]*$/\1/p' "$1")"
   id="${id%%$'\n'*}"
   [[ -n "$id" ]] || { echo "the author brief names owner-go keyword '$kw' and has no Owner-go: line"; return 1; }
-  python3 - "$id" "$SPOOL_ROOT" "${SPL_STATE_DIR:-/nonexistent}/desk" "$(_spl_review_go_vseats "$2")" <<'EOF_PY' && return 0
+  _spl_review_go_human_msg "$id" "$2" && return 0
+  echo "the author brief names owner-go keyword '$kw'; its Owner-go: $id is no HUM-<n> message on this box"
+  return 1
+}
+
+# _spl_review_go_human_msg <msg id | its first 8+> <holder>: 0 when a message
+# with that id from a human (HUM-<n>) is in a dispatch seat's spool
+# (_spl_review_go_vseats) or its desk spools.
+_spl_review_go_human_msg() {
+  [[ "$1" =~ ^[0-9a-f-]{8,36}$ ]] || return 1
+  python3 - "$1" "$SPOOL_ROOT" "${SPL_STATE_DIR:-/nonexistent}/desk" "$(_spl_review_go_vseats "$2")" <<'EOF_PY'
 import glob, json, os, re, sys
 mid, root, desk, seats = sys.argv[1:5]
 dirs = [d for s in seats.split() for d in [os.path.join(root, s)] + glob.glob(os.path.join(desk, "*", "*", "spool", s))]
@@ -1744,8 +1765,6 @@ for d in dirs:
             sys.exit(0)
 sys.exit(1)
 EOF_PY
-  echo "the author brief names owner-go keyword '$kw'; its Owner-go: $id is no HUM-<n> message on this box"
-  return 1
 }
 
 # _spl_review_go_open_w <line>: 0, the open W<n> refs on stdout, when the
@@ -2047,9 +2066,45 @@ _spl_review_go_one() {
   [[ -z "$fails" ]] || why="${why:+$why; }$fails"
   [[ -z "$why" ]] || { _spl_review_go_wait "$@" "$author" "$rid" "$sha" "$own_slug" "$why"; return 10; }
   _spl_review_go_postland "$author" "$sha" "$log" && { _spl_review_go_postland_pass "$mid" "$task" "$author" "$rid" "$sha" "$log" "$dry"; return 0; }
+  _spl_review_go_owner_ok "$sha" "$branch" "$abrief" "$@" || return 19
   _spl_review_go_send "$holder" "$mid" "$task" "$author" "$abox" "$rid" "$sha" "$log" "$dry" "${rtask:-$task}" "$where" || return $?
   declare -F spl_review_go_lander >/dev/null || source "$PROJ_PATH/src/bash/run/spl-review-go-lander.func.sh"
   spl_review_go_lander "$holder" "$mid" "${rtask:-$task}" "$author" "$abox" "$rid" "$sha" "$branch" "$abrief" "$log" "$dry" "$p_brief"
+}
+
+# _spl_review_go_tier <sha> <branch>: the risk tier of the reviewed change
+# (high, medium or low; spec 208 section 3.3, spl-risk-tier.func.sh), else
+# `unread`: the sha (fetched once from the branch when it is not here) or the
+# path table cannot be read, which is no tier.
+_spl_review_go_tier() {
+  local repo files tier
+  repo="$(_spl_review_go_repo)"
+  declare -F spl_risk_tier >/dev/null || source "$PROJ_PATH/src/bash/run/spl-risk-tier.func.sh"
+  git -C "$repo" cat-file -e "$1^{commit}" 2>/dev/null || timeout 120 git -C "$repo" fetch --quiet origin "$2" >/dev/null 2>&1
+  if files="$(spl_risk_files "$repo" "$1")" && tier="$(spl_risk_tier <<<"$files" 2>/dev/null)"; then echo "$tier"
+  else echo unread; fi
+}
+
+# _spl_review_go_owner_ok <sha> <branch> <author brief> <holder> <msg> <task>
+# <line> <log> <dry>: 0 when the GO needs no sign-off of the owner (tier
+# medium or low) or has it: REVIEW_GO_SIGNOFF, else the author brief's
+# `Owner-go:` line, is the id of a HUM-<n> message on this box (owner HUM-10,
+# poll 42aec5b5 answer C, t1 5749eb85 msg a163211e). Else the hold (rc 19),
+# one line that tells the holder to ask him; nobody else is asked. A tier
+# that cannot be read holds too: it may be high.
+_spl_review_go_owner_ok() {
+  local sha="$1" tier id why="has no sign-off of the owner"
+  tier="$(_spl_review_go_tier "$1" "$2")"
+  do_log "INFO msg $5: ${sha:0:12} is risk tier $tier" >&2
+  [[ "$tier" != medium && "$tier" != low ]] || return 0
+  id="${REVIEW_GO_SIGNOFF:-$(sed -n 's/^Owner-go:[[:space:]]*\([0-9a-f-]\{8,36\}\)[[:space:]]*$/\1/p' "$3" | sed -n 1p)}"
+  if [[ -n "$id" ]] && _spl_review_go_human_msg "$id" "$4"; then
+    do_log "INFO msg $5: the owner signed off ${sha:0:12}, msg $id" >&2; return 0
+  fi
+  [[ -z "$id" ]] || why="its sign-off $id is no HUM-<n> message on this box"
+  shift 3
+  _spl_review_go_hold "$@" 19 "${sha:0:12} is risk tier $tier and $why: ask the owner, then run DRY_RUN=0 REVIEW_GO_MSG=<the file of msg $2> REVIEW_GO_SIGNOFF=<his msg id> ./run -a do_spl_review_go (paths: RISK_SHA=$sha ./run -a do_spl_risk_tier)"
+  return 1
 }
 
 # _spl_review_go_docs <holder> <msg> <task> <line> <log> <dry> <from>: a

@@ -211,6 +211,7 @@ cat >"$AS6" <<'EOF2'
 [ "$3" = env ] || { shift 2; [ -z "${AS_HIDDEN:-}" ] || set -- "${@//$AS_HIDDEN/$AS_SEEN}"; exec "$@"; }
 shift 2
 printf 'HOP %s\n' "$*" >>"$AS_LOG"
+[ -z "${AS_OUT:-}" ] || printf '%s\n' "$AS_OUT"
 exit "${AS_RC:-0}"
 EOF2
 chmod +x "$AS6"
@@ -309,7 +310,7 @@ eq "6. do_spl_take: its reply hops once" "1" "$(hop6)"
 has "6. do_spl_take: the hop carries the take line" "DESK_BODY=Taken by c-002@box-x: I read the logs" "$(cat "$T/as.log")"
 has "6. do_spl_take: recorded as taken, rc 0" "rc=0" "$out"
 
-# 7. do_spl_desk_post and do_spl_topic_archive follow a moved desk, half-moved
+# 7. do_spl_desk_post, do_spl_topic_archive and do_spl_topic_list follow a moved desk, half-moved
 # box or switched (SPL-4985). RED on 48dc6c573: FATAL no desk, no hop.
 # act7 <action snippet> <workspace> [VAR=value]...
 act7() {
@@ -351,6 +352,27 @@ has "7. archive: the hop carries the topic" " TOPIC=$TOPIC6" "$log"
 has "7. archive: the hop carries the mode" " MODE=archive" "$log"
 has "7. archive: the hop runs the archive" "$PROJ_ROOT/run -a do_spl_topic_archive" "$log"
 hasnt "7. archive: no FATAL in the caller" "no desk for" "$out"
+# do_spl_topic_list (SPL-9395 W1). RED on 282f396924: no hop, FATAL no desk
+out="$(act7 do_spl_topic_list hop-g CHANNEL='#alerts' TOPIC_LIMIT=7 TOPIC_BEFORE=CUR1 TOPIC_ALL=1)"; log="$(cat "$T/as.log")"
+eq "7. topic list: one hop" "1" "$(hop6)"
+for v in CHANNEL=#alerts TOPIC_LIMIT=7 TOPIC_BEFORE=CUR1 TOPIC_ALL=1 TENANT_ID=hop-g DESK_AGENT=c-002 DRY_RUN=0; do
+  has "7. topic list: the hop carries $v" " $v " "$log"
+done
+has "7. topic list: the hop runs the list" "$PROJ_ROOT/run -a do_spl_topic_list" "$log"
+hasnt "7. topic list: no FATAL in the caller" "no desk for" "$out"
+has "7. topic list: the hopped run's rc" "rc=7" "$(act7 do_spl_topic_list hop-g CHANNEL=alerts AS_RC=7)"
+out="$(act7 do_spl_topic_list hop-g CHANNEL=alerts SPL_DESK_HOPPED="$BU")"
+eq "7. topic list: one hop, never a loop" "0" "$(hop6)"
+act7 do_spl_topic_list hop-h CHANNEL=alerts DRY_RUN=1 >/dev/null
+eq "7. topic list: the caller's own pinned desk: no hop" "0" "$(hop6)"
+# the nightly reflection as the box user, the agent user's root 0700 to it: its
+# read of the night's topic hops. RED: FATAL ... the topics were not read
+chmod 000 "$T/hidden6"
+out="$(act7 'spl_spawn_q_init() { :; }; spl_reflection_topic_find 2026-01-15' hop-g AS_OUT='{"topics": []}' \
+  PATH="$T/stub6:$T/stub:$PATH" AS_HIDDEN="$T/hidden6" AS_SEEN="$DH")"
+chmod 755 "$T/hidden6"
+has "7. reflection: its topic list hops to the desk's user" "$PROJ_ROOT/run -a do_spl_topic_list" "$(cat "$T/as.log")"
+eq "7. reflection: the hopped list is read: no topic yet, no FATAL" "rc=0" "$out"
 
 # 8. do_spl_desk_poll_ack scans as the owner once the fleet desk moved (SPL-4985).
 # RED on 48dc6c573: no hop, the box user sees no moved workspace.

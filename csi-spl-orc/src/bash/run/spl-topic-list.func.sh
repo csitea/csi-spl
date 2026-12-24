@@ -8,7 +8,9 @@
 # @description first, no bodies. The hub lists only a channel the agent is
 # @description seated in on that box; any other channel lists 0 topics.
 # @description Read-only, but like every desk action it calls the hub only
-# @description with DRY_RUN=0.
+# @description with DRY_RUN=0. A desk that lives under another user's state
+# @description root (spec 069 8.3.1): this action once as that user
+# @description (spl_desk_action_hop), as do_spl_desk_post does (SPL-9395).
 # @param ENV (required) - dev or prd, or self (a self-hosted hub: do_spl_desk_cnf)
 # @param TENANT_ID (required) - the tenant the desk is seated in
 # @param CHANNEL (required) - the channel, with or without its #
@@ -34,6 +36,10 @@ do_spl_topic_list() {
   do_spl_desk_cnf || return 1
   local tenant="${TENANT_ID:-}" box="${DESK_BOX:-$(spl_desk_box_default)}" agent="${DESK_AGENT:-}"
   spl_desk_validate "$tenant" "$box" "$agent" || return 1
+  local hop_to
+  if hop_to="$(spl_desk_action_hop_to "$tenant" "$box")"; then
+    spl_desk_action_hop do_spl_topic_list "$hop_to" "$tenant" "$box" "$agent" CHANNEL TOPIC_LIMIT TOPIC_BEFORE TOPIC_ALL; return $?
+  fi
   local d
   d="$(spl_desk_dir "$tenant" "$box")" || [[ $? -eq 1 ]] || return 1
   if (( dry )); then

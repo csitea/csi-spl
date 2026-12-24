@@ -30,7 +30,11 @@
 #      coloured, no stderr) gives its last stdout line. Red control: master's 2>/dev/null readers print
 #      the fixed "(not read: ...)" text, so the three cases fail there
 #  10. the lane mix gives no vendor fit for private data: nothing queued, rc 1,
-#      no stamp
+#      no stamp, and no topic opened (SPL-9395 W2)
+#  10b. nor is one opened when the night's date, the gathered file, the stale
+#      check, the brief template or the queue's hub fails: rc 1, no post, no
+#      queue op. Control: the same run with nothing broken posts once. Red
+#      control: 282f396924 opened the topic before all of them
 #  11. the cron row: manifest row reflection every 15 min after zombie-topics,
 #      its script is executable, refuses a worktree, passes REFLECTION_DRY_RUN
 #      from lease.conf
@@ -43,7 +47,7 @@
 #      check names the uuid
 #  12c. no topic for the night (the topic list fails, the post fails or names
 #      no topic, the archive state of the night's topic is unread): one FATAL
-#      line, rc 1, no gathered file, no queue op, no stamp
+#      line, rc 1, no queue op, no stamp; a failed read gathers nothing either
 #  12d. neither all.env.yaml nor the gather names a fixed reflection topic
 #  12e. each night's row names a discussion the hub holds and lists as live
 #      (SPL-9395), on a fake hub: a topic fixed in the cnf that is gone, or
@@ -271,6 +275,7 @@ spl_spawn_q_reply() { :; }
 do_spl_topic_list() { echo "topics $CHANNEL as $DESK_AGENT dry=$DRY_RUN" >>"$STUB_LOG"; [[ "${TOPICS_FAIL:-0}" != 1 ]] || { do_log "FATAL no desk for $DESK_AGENT"; return 1; }; cat "$T/topics.json"; }
 do_spl_desk_post() { echo "post $DESK_CHANNEL as $DESK_AGENT dry=$DRY_RUN $DESK_BODY" >>"$STUB_LOG"
   case "${POST_FAIL:-0}" in 1) do_log "FATAL $DESK_AGENT is not a member of #$DESK_CHANNEL"; return 1 ;; 2) echo "{\"send\": \"sent\"}" ;; *) echo "{\"send\": {\"task_id\": \"$DISC\"}}" ;; esac; }
+eval "${BREAK:-:}"
 do_spl_reflection_gather'
 
 # run NOW [VAR=value]...: the action, output in $T/out, rc in $rc.
@@ -338,9 +343,9 @@ for c in "TOPICS_FAIL=1|the topics of #spool-hub-ops were not read" "POST_FAIL=1
   "POST_FAIL=2|no topic was opened" "SPAWN_PLACE_ARCHIVED_CMD=$T/bin/unread|the archive state of the night's topic $DISC was not read"; do
   bad="${c%%|*}"; reset; [[ "$bad" != SPAWN_PLACE* ]] || titled "$DISC" "**Reflection $NIGHT**: the page"
   run "$NIGHT_NOW" DRY_RUN=0 "$bad"
-  [[ $rc != 0 && ! -e "$GF" && ! -e "$T/stamp" ]] && ! grep -q '^qop\|^hub' "$T/calls.log" &&
-    [[ "$(grep -c 'FATAL' "$T/out")" == 1 ]] && grep -q "FATAL reflection: ${c#*|}" "$T/out" && grep -q "no discussion for the night of $NIGHT" "$T/out" &&
-    pass "12c. ${bad##*/}: one FATAL line, no gathered file, no queue op, no stamp" ||
+  [[ $rc != 0 && ! -e "$T/stamp" && ! -e "$T/briefs/$SLUG.md" ]] && { [[ "$bad" == POST_FAIL* ]] || [[ ! -e "$GF" ]]; } &&
+    ! grep -q '^qop\|^hub' "$T/calls.log" && [[ "$(grep -c 'FATAL' "$T/out")" == 1 ]] && grep -q "FATAL reflection: ${c#*|}" "$T/out" && grep -q "no discussion for the night of $NIGHT" "$T/out" &&
+    pass "12c. ${bad##*/}: one FATAL line, no brief, no queue op, no stamp" ||
     fail "12c. $bad: rc=$rc $(cat "$T/calls.log") $(cat "$T/out")"
 done
 echo '{"topics": [], "next": null}' >"$T/topics.json"
@@ -429,8 +434,25 @@ grep -qxF '(not read: the diss issues were not listed: 💣 [FATAL] no desk for 
 
 # --- 10. no vendor fit for private data ---------------------------------------------
 reset; run "$NIGHT_NOW" DRY_RUN=0 PICK=qwen
-[[ $rc != 0 && ! -e "$T/stamp" ]] && ! grep -q '^qop\|^hub' "$T/calls.log" && grep -q 'no vendor for private data' "$T/out" &&
-  pass "10. the mix picks qwen for private data: not queued, rc $rc, no stamp (agy may take it since SPL-7604)" || fail "10. vendor: rc=$rc $(cat "$T/out")"
+[[ $rc != 0 && ! -e "$T/stamp" ]] && ! grep -q '^qop\|^hub\|^post' "$T/calls.log" && grep -q 'no vendor for private data' "$T/out" &&
+  pass "10. the mix picks qwen for private data: not queued, no topic opened, rc $rc, no stamp (agy may take it since SPL-7604)" || fail "10. vendor: rc=$rc $(grep '^post' "$T/calls.log") $(cat "$T/out")"
+
+# --- 10b. every check runs before a topic is opened (SPL-9395 W2) -------------------
+# no_post NAME WHY [VAR=value]...: the run fails saying WHY, and posts nothing.
+no_post() {
+  local name="$1" why="$2"; shift 2
+  reset; run "$NIGHT_NOW" DRY_RUN=0 "$@"
+  [[ $rc != 0 && ! -e "$T/stamp" ]] && ! grep -q '^qop\|^post' "$T/calls.log" && grep -q "$why" "$T/out" &&
+    pass "10b. $name: rc $rc, no topic opened, nothing queued" || fail "10b. $name: rc=$rc $(grep '^post\|^qop' "$T/calls.log") $(tail -3 "$T/out")"
+}
+no_post "a moment that is no date" 'RHYTHM_NOW is not a date' RHYTHM_NOW=soon BREAK='spl_zombie_night() { echo "$NIGHT"; }' REFLECTION_FORCE=1 NIGHT="$NIGHT"
+no_post "the gather fails" 'was not written' BREAK='spl_reflection_gather_md() { return 1; }'
+no_post "the stale check fails" 'was not written' BREAK='spl_reflection_stale() { return 1; }'
+no_post "no brief template" 'OK reflection: gathered' REFLECTION_TPL="$T/no.tpl.md"
+no_post "no fleet hub for the queue" 'no fleet hub on this machine' BREAK='spl_spawn_q_init() { do_log "FATAL no fleet hub on this machine"; return 1; }'
+reset; run "$NIGHT_NOW" DRY_RUN=0 BREAK=:
+[[ $rc == 0 && "$(grep -c '^post ' "$T/calls.log")" == 1 ]] && grep -q '^qop queue ' "$T/calls.log" && ! grep -q 'opened with DRY_RUN=0' "$T/briefs/$SLUG.md" &&
+  pass "10b. control: nothing broken, one topic opened, the lane queued on it" || fail "10b. control: rc=$rc $(cat "$T/calls.log")"
 
 # --- 11. the cron row ---------------------------------------------------------------
 MF="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"
@@ -677,7 +699,12 @@ gather_reads() { sed "\${/^$DISC\$/d}" "$T/archived.log" 2>/dev/null; }
 # night's own topic.
 origin_of() { sed -n '/^## Origin topics$/,/^## /p' "$1" | grep -oE '^- [0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' | cut -c3- | grep -vx "$DISC" | tr '\n' ' '; }
 cp "$T/owner.tsv" "$T/owner.keep"; cp "$T/owner-origin.tsv" "$T/owner.tsv"
-reset; rm -f "$T/archived.log"; run "$NIGHT_NOW" DRY_RUN=0 SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived"
+# A retry: the night's topic is live and holds an owner message. finds_out takes
+# the two finds of that topic out of the log: its first line, and the queue's,
+# next to the enqueue's own read of it.
+titled "$DISC" "**Reflection $NIGHT**: the review page of the night"
+finds_out() { sed "1{/^$DISC\$/d}" "$T/archived.log" | uniq >"$T/archived.trim" && mv "$T/archived.trim" "$T/archived.log"; }
+reset; rm -f "$T/archived.log"; run "$NIGHT_NOW" DRY_RUN=0 SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived"; finds_out
 B="$T/briefs/$SLUG.md"
 [[ $rc == 0 && "$(origin_of "$B")" == "$LIVE_NEW $LIVE_OLD " ]] && grep -qx "Discussion: $DISC" "$B" &&
   pass "17. the brief lists the live origin topics newest first, once each; the backlog, an archived, an unread and a relay-hash topic are left out" ||
@@ -773,7 +800,7 @@ reset; run "$NIGHT_NOW" DRY_RUN=0 SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived"
   pass "17. no live owner topic: one (none line, the lane still queued on the night's topic" || fail "17. none: rc=$rc $(sed -n '/^## Origin topics$/,/^## Do$/p' "$T/briefs/$SLUG.md" 2>/dev/null)"
 # N1: at most REFLECTION_ORIGIN_MAX archive reads; the rest is counted unread
 cp "$T/owner-origin.tsv" "$T/owner.tsv"
-reset; rm -f "$T/archived.log"; run "$NIGHT_NOW" DRY_RUN=0 SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived" REFLECTION_ORIGIN_MAX=1
+reset; rm -f "$T/archived.log"; run "$NIGHT_NOW" DRY_RUN=0 SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived" REFLECTION_ORIGIN_MAX=1; finds_out
 [[ "$(origin_of "$T/briefs/$SLUG.md")" == "$LIVE_NEW " && "$(gather_reads | wc -l)" == 1 ]] &&
   grep -qx '(not read: 3 topic(s) whose archive state was not read (no answer, or past the cap of 1 reads): left out)' "$T/briefs/$SLUG.md" &&
   pass "17. REFLECTION_ORIGIN_MAX=1: one archive read, the newest live topic listed, the rest counted not read" ||
@@ -797,6 +824,7 @@ got="$(issue_topic_of "$RB")"
   pass "17g. red control: master's template (no Topic: line) files the issue on the section 4 topic $got" ||
   fail "17g. red control did not go red: issue topic '$got'"
 cp "$T/owner.keep" "$T/owner.tsv"
+echo '{"topics": [], "next": null}' >"$T/topics.json"
 
 # --- 18. section 6: the zombie log under SPL_VAR_APP_DIR (r65-01) -------------------
 mkdir -p "$T/v/zombie-topics" "$T/b/csi/csi-spl/.git" "$T/var/csi/csi-spl/zombie-topics"

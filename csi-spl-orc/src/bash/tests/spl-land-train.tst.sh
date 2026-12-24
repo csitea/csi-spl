@@ -27,6 +27,12 @@
 #      ride first; LAND_TRAIN_MAX caps a train; a bad cnf value is FATAL
 #   8. SPL-8365: a train run keeps the entry of a live worktree under a folder
 #      it cannot see (a repo-wide prune dropped it) and removes its own scratch
+#   9. SPL-9450, RED: a run killed between its push and its releases (the
+#      origin's post-receive hook SIGKILLs the train's shell once master
+#      moved): both patches are on master, neither entry is released nor
+#      recorded; the next pass reads the journal's top on master as landed:
+#      both entries released as landed-<top>, each lane's range recorded
+#      once, nobody sent back, master not pushed again
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -243,6 +249,40 @@ has "8. the train lands beside a fenced worktree" "LANDED LAND-TRAIN: " "$out"
 got="$(git -C "$T/fence/live" status --porcelain 2>&1)"
 [[ "$got" == "A  s.txt" ]] && pass "8. the fenced live worktree keeps its entry and its staged file" || fail "8. the fenced worktree: $got"
 [[ "$(git -C "$T/train" worktree list | wc -l)" == 2 ]] && pass "8. the train's own scratch worktree is gone" || fail "8. left: $(git -C "$T/train" worktree list)"
+
+# 9. a run killed between its push and its releases
+: >"$T/send.log"
+WQ="$(lanewt c-119)"; Q9="$(commit "$WQ" q9.txt q9)"; enqueue "$WQ" c-119 "$Q9"
+WR="$(lanewt c-120)"; R9="$(commit "$WR" r9.txt r9)"; enqueue "$WR" c-120 "$R9"
+sq="$(git -C "$T/train" ls-remote "$B" 'refs/land-queue/*' | awk -F/ '$3 ~ /^[0-9]+$/ { print $3 }' | sort | tail -n 2 | paste -sd' ')"
+cat >"$B/hooks/post-receive" <<EOF
+#!/bin/bash
+while read -r _ _ r; do [[ "\$r" == refs/heads/master ]] && hit=1; done
+[[ -n "\${hit:-}" && -e "$T/kill9" ]] || exit 0
+rm -f "$T/kill9"; p=\$PPID
+while [[ "\$p" -gt 1 ]]; do
+  [[ "\$(ps -o comm= -p "\$p")" == bash ]] && { kill -9 "\$p"; exit 0; }
+  p="\$(ps -o ppid= -p "\$p" | tr -d ' ')"
+done
+EOF
+chmod +x "$B/hooks/post-receive"; : >"$T/kill9"
+out="$(train LAND_TRAIN_CMD=run DRY_RUN=0 LAND_TRAIN_NOW=$(( $(date +%s) + 301 )))"
+rm -f "$B/hooks/post-receive"
+M9="$(master)"
+on_master "$Q9" && on_master "$R9" && pass "9. setup: the killed run pushed both patches" || { fail "9. setup: the killed run did not push"; printf '%s\n' "$out" | tail -n 8; }
+lacks "9. setup: the run died before its releases" "LANDED LAND-TRAIN" "$out"
+! released "${sq% *}" && ! released "${sq#* }" && pass "9. setup: neither entry ($sq) is released" || fail "9. setup: an entry was released"
+out="$(train LAND_TRAIN_CMD=run DRY_RUN=0 LAND_TRAIN_NOW=$(( $(date +%s) + 301 )) LAND_SLOT_NOW=$(( $(date +%s) + 30000 )) LAND_SLOT_WAIT_MAX_S=5)"
+has "9. the next pass reads the killed push as landed" "a killed run pushed ${M9:0:12}, on origin/master: its entries are landed" "$out"
+[[ ! -s "$T/send.log" ]] && pass "9. nobody is sent back" || { fail "9. a landed entry was sent back"; cat "$T/send.log"; }
+git -C "$T/train" fetch -q --prune origin '+refs/land-queue/*:refs/land-queue/*'
+for e in $sq; do
+  has "9. entry $e is released as landed" "why: landed-${M9:0:12}" "$(git -C "$T/train" log -1 --format=%B "refs/land-queue/$e-done" 2>&1)"
+done
+[[ "$(grep -c "\.\.$M9\$" "$SR/c-120/lifetime/push-master/pushes.log" 2>/dev/null)" == 1 ]] && pass "9. the last lane's range is recorded once" || fail "9. c-120's pushes.log: $(cat "$SR/c-120/lifetime/push-master/pushes.log" 2>&1)"
+[[ "$(grep -c . "$SR/c-119/lifetime/push-master/pushes.log" 2>/dev/null)" == 1 ]] && pass "9. the first lane's range is recorded once" || fail "9. c-119's pushes.log: $(cat "$SR/c-119/lifetime/push-master/pushes.log" 2>&1)"
+[[ "$(master)" == "$M9" ]] && pass "9. master is not pushed again" || fail "9. master moved: $(git -C "$T/train" log --oneline "$M9..$(master)" | paste -sd';')"
+[[ ! -e "$T/lt/landing" ]] && pass "9. the journal is gone" || fail "9. the journal stays"
 
 echo "spl-land-train: $fails failure(s)"
 [[ "$fails" == 0 ]]

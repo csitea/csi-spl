@@ -85,7 +85,7 @@ Refined the same morning (binding where it differs from the first request):
 | prio | the number 1..5 | the owner's scale, 2026-09-26 (rdb 0054 + 0055); old 0 became 5. A new issue's prio when its create names none: [lane issue and docs](../../doc/md/lane-issue-and-docs.md) section 1.1b (SPL-4725) |
 | level | 1 epic / feature, 2 issue, 3 subtask | the row's place in the tree, derived by the hub (owner 2026-09-26, SPL-949, rdb 0056); was a 0..5 t-shirt estimate |
 | assignee | a member `HUM-*` or a roster agent, or nobody | an id nobody in the tenant can act on is refused. A bare agent id that two boxes announce is refused as ambiguous, so the WUI picker lists such an agent once per box as `<id>@<box>` and saves the box picked; an agent on one box stays its bare id, the form lanes store and the exact list filter matches (SPL-7244). A lane's issue is assigned to the lane; a lane the roster does not announce (only an agent seated on its box's desk is on it) is filed with no assignee, never the placing desk, and is assigned when `do_spl_desk_up` seats it (`lifetime/issue-assignee-pending`, `LANE_ISSUE_OP=assign`, SPL-7172) |
-| reviewer | one agent id, bare or `<ID>@<box>`, or one member `HUM-<n>`, or nobody | the R7 seat that reviews the issue's lane (SPL-7177, rdb 0347), or the member who reviews it (SPL-9229, rdb 0417): [Reviewer](#reviewer-spl-7177) |
+| reviewer | one agent id, bare or `<ID>@<box>`, or one member `HUM-<n>`, or nobody | the R7 seat that reviews the issue's lane (SPL-7177, rdb 0347), or the member who reviews it (SPL-9229, rdb 0422): [Reviewer](#reviewer-spl-7177) |
 | labels | the tenant's label catalogue (name + colour), <= 20 per issue | |
 | deadline | date AND time; stored UTC, shown in local time | a calendar + time control. Every issue has one (owner HUM-10, t1 202e6ac5, msg 53a21d8e, 2026-12-20: "each issue when created MUST get a deadline , if no deadline is provided - the deadline should be 7 days after the creation of the issue"): a create with none (or `""`) gets its creation time + 7 days (UTC, same time of day), set in the store's `CreateIssue` (`defaultDeadline`, both drivers), so every create door gets it; every kind alike, epics and features included. A given deadline is kept. A PATCH `deadline ""` is refused (`bad_issue` 400) and changes nothing. The new-issue form shows the default as the empty field's hint. Issues created before it keep no deadline; nothing is backfilled (SPL-8737) |
 | parent | another issue of the tenant | sub-issues; no cycles. UI next |
@@ -810,7 +810,7 @@ reviewer is a seat and never a person:
 
 - **Stored**: `issues.reviewer` (rdb 0347), NULL = none, read as `""`. One
   agent id in the new grammar, bare (`a-336`) or `<ID>@<box>`
-  (`a-336@<box>`), or one member id (`HUM-10`, rdb 0417). A legacy id or a
+  (`a-336@<box>`), or one member id (`HUM-10`, rdb 0422). A legacy id or a
   malformed box is refused: `bad_reviewer` 400 at the hub,
   `issues_reviewer_check` in the database.
 - **Never a roster check, never a fallback**: an agent id is stored as given. A

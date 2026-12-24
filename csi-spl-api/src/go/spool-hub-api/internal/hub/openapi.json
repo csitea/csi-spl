@@ -423,7 +423,7 @@
             "type": "integer"
           },
           "reviewer": {
-            "description": "SPL-7177 (rdb 0347): who reviews the issue: the R7 seat, an agent id or <ID>@<box>, or a member HUM-<n> of the workspace (rdb 0417, SPL-9229); \"\" = none. Set by the actions that queue an R7 seat; earlier reviewers are in the history.",
+            "description": "SPL-7177 (rdb 0347): who reviews the issue: the R7 seat, an agent id or <ID>@<box>, or a member HUM-<n> of the workspace (rdb 0422, SPL-9229); \"\" = none. Set by the actions that queue an R7 seat; earlier reviewers are in the history.",
             "type": "string"
           },
           "status": {

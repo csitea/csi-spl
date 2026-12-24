@@ -101,7 +101,7 @@ func TestIssueReviewer(t *testing.T) {
 	}
 }
 
-// SPL-9229 (rdb 0417): a member is a reviewer, and gets the Flow watch an
+// SPL-9229 (rdb 0422): a member is a reviewer, and gets the Flow watch an
 // assignee gets, on create and on update, once each; an agent gets none.
 func TestIssueReviewerMemberWatched(t *testing.T) {
 	for name, s := range drivers(t) {
@@ -165,7 +165,7 @@ func TestIssueReviewerMemberWatched(t *testing.T) {
 	}
 }
 
-// The column's own CHECK (rdb 0347, 0417) refuses what the store refuses, for a
+// The column's own CHECK (rdb 0347, 0422) refuses what the store refuses, for a
 // writer that skips the store: a guest, a legacy id, a bad box, a member at a
 // box. NULL, a member and a new-grammar id with or without a box are stored.
 func TestIssueReviewerCheck(t *testing.T) {

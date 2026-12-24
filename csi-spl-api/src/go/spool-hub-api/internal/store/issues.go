@@ -145,7 +145,7 @@ type Issue struct {
 	Level       int
 	Assignee    string
 	// Reviewer (rdb 0347, SPL-7177): who reviews the issue: the R7 seat, one
-	// agent id or <ID>@<box>, or a member HUM-<n> (rdb 0417, SPL-9229);
+	// agent id or <ID>@<box>, or a member HUM-<n> (rdb 0422, SPL-9229);
 	// "" = none (NULL in the row). Only the current
 	// one: earlier rounds are in the issue history. Its setters are the
 	// actions that queue an R7 seat: do_spl_spawn_enqueue with a -reviewer or
@@ -400,7 +400,7 @@ func (p IssuePatch) Empty() bool {
 		p.Assignee == nil && p.Reviewer == nil && p.Labels == nil && !p.DeadlineSet && p.Parent == nil && p.Kind == nil
 }
 
-// ValidIssueReviewer reports "" or one member id HUM-<n> (rdb 0417, SPL-9229;
+// ValidIssueReviewer reports "" or one member id HUM-<n> (rdb 0422, SPL-9229;
 // the hub asks whether they are a member of the tenant) or one agent id in
 // the new grammar, bare or <ID>@<box> (rdb 0347). The roster is not asked (a
 // queued R7 seat is set before it announces, SPL-7177).

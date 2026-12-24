@@ -1,4 +1,4 @@
--- 0417_issue_reviewer_member.sql — a member can review an issue (SPL-9229, spec
+-- 0422_issue_reviewer_member.sql — a member can review an issue (SPL-9229, spec
 -- 039 section Reviewer). Forward-only; 0347 is not edited, this file
 -- supersedes its issues_reviewer_check.
 --

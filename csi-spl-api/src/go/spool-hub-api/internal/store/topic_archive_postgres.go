@@ -73,7 +73,7 @@ func (s *Postgres) SetArchived(ctx context.Context, tenant, msgID, by string, at
 		return CardState{}, ErrNotFound
 	}
 	var c CardState
-	err := s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
+	err := s.inTenantRetry(ctx, tenant, func(tx pgx.Tx) error {
 		var tag interface{ RowsAffected() int64 }
 		var err error
 		if archived { // COALESCE keeps the first stamp of an already archived card
@@ -167,7 +167,7 @@ func (s *Postgres) DeleteTopic(ctx context.Context, tenant, msgID, ownTask, by s
 		return TopicSet{}, ErrNotFound
 	}
 	var set TopicSet
-	err := s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
+	err := s.inTenantRetry(ctx, tenant, func(tx pgx.Tx) error {
 		var err error
 		if set, err = topicTx(ctx, tx, tenant, msgID, ownTask); err != nil {
 			return err

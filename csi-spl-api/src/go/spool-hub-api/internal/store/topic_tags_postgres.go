@@ -38,7 +38,7 @@ func (s *Postgres) AddTopicTag(ctx context.Context, tenant, taskID, raw, by stri
 		return TopicTagChange{}, err
 	}
 	ch := TopicTagChange{TaskID: task, Slug: slug}
-	err = s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
+	err = s.inTenantRetry(ctx, tenant, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, topicTagLock, tenant, task, at.UTC()); err != nil {
 			return err
 		}
@@ -113,7 +113,7 @@ func (s *Postgres) RemoveTopicTag(ctx context.Context, tenant, taskID, raw, _ st
 		return TopicTagChange{}, err
 	}
 	ch := TopicTagChange{TaskID: task, Slug: slug}
-	err = s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
+	err = s.inTenantRetry(ctx, tenant, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, topicTagLock, tenant, task, at.UTC()); err != nil {
 			return err
 		}

@@ -99,7 +99,7 @@ func (s *Postgres) DeleteChannel(ctx context.Context, tenant, id, by string, now
 		return nil, ErrConflict
 	}
 	var followed []IssueFollow
-	err := s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
+	err := s.inTenantRetry(ctx, tenant, func(tx pgx.Tx) error {
 		var createdBy string
 		err := tx.QueryRow(ctx, `SELECT created_by FROM channels WHERE tenant_id = $1 AND channel_id = $2 FOR UPDATE`,
 			tenant, id).Scan(&createdBy)
@@ -144,7 +144,7 @@ func (s *Postgres) ArchiveChannel(ctx context.Context, tenant, id, by string, no
 		return nil, ErrConflict
 	}
 	var followed []IssueFollow
-	err := s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
+	err := s.inTenantRetry(ctx, tenant, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `UPDATE channels SET archived_at = $3, archived_by = $4
 			WHERE tenant_id = $1 AND channel_id = $2 AND archived_at IS NULL`, tenant, id, now, by)
 		var pe interface{ SQLState() string }
@@ -184,7 +184,7 @@ func (s *Postgres) UnarchiveChannel(ctx context.Context, tenant, id, by string) 
 	defer s.hot.forget() // DB payload cut 5: the door cache's channel list skips archived channels
 	id = NormalizeChannel(id)
 	var followed []IssueFollow
-	err := s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
+	err := s.inTenantRetry(ctx, tenant, func(tx pgx.Tx) error {
 		var at time.Time
 		err := tx.QueryRow(ctx, `SELECT archived_at FROM channels
 			WHERE tenant_id = $1 AND channel_id = $2 AND archived_at IS NOT NULL FOR UPDATE`, tenant, id).Scan(&at)

@@ -114,7 +114,7 @@ func (s *Postgres) PostEmbedVisitorMessage(ctx context.Context, v EmbedVisitor, 
 // The door cache needs no forget: it holds members' rows, and no member is
 // in a visitor channel.
 func (s *Postgres) EraseEmbedVisitor(ctx context.Context, v EmbedVisitor) error {
-	return s.inChannel(ctx, v.TenantID, v.ChannelID, func(tx pgx.Tx) error { return eraseEmbedVisitorTx(ctx, tx, v) })
+	return s.inChannelRetry(ctx, v.TenantID, v.ChannelID, func(tx pgx.Tx) error { return eraseEmbedVisitorTx(ctx, tx, v) })
 }
 
 // eraseEmbedVisitorTx is the erasure's statements in tx, which runs under

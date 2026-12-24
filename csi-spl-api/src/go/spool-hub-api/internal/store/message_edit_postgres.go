@@ -171,7 +171,7 @@ func (s *Postgres) DeleteMessage(ctx context.Context, tenant, msgID string) erro
 		return ErrNotFound
 	}
 	n := int64(0)
-	err := s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
+	err := s.inTenantRetry(ctx, tenant, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `DELETE FROM messages WHERE tenant_id = $1 AND msg_id = $2`, tenant, msgID)
 		if err != nil {
 			return err

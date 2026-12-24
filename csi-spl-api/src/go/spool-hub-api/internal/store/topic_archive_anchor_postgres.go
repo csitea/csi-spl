@@ -59,7 +59,7 @@ func (s *Postgres) SetTopicArchived(ctx context.Context, tenant, task, anchor, b
 		return s.SetArchived(ctx, tenant, anchor, by, at, true)
 	}
 	var c CardState
-	err := s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
+	err := s.inTenantRetry(ctx, tenant, func(tx pgx.Tx) error {
 		if err := scanCard(ctx, tx, tenant, anchor, time.Time{}, &c); err != nil {
 			return err
 		}

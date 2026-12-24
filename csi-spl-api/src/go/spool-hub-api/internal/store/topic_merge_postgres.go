@@ -31,7 +31,7 @@ func (s *Postgres) MergeTopic(ctx context.Context, tenant string, r MergeTopicRe
 		return MergeResult{}, ErrNotFound
 	}
 	var res MergeResult
-	err := s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
+	err := s.inTenantRetry(ctx, tenant, func(tx pgx.Tx) error {
 		set, err := topicTx(ctx, tx, tenant, r.SrcMsgID, r.SrcTask) // locks the source card FOR UPDATE
 		if err != nil {
 			return err

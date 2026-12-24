@@ -19,7 +19,7 @@ func (s *Postgres) SetTopicPriority(ctx context.Context, tenant, taskID string, 
 		return TopicPriority{}, err
 	}
 	p := TopicPriority{TenantID: tenant}
-	err = s.queryRowTenant(ctx, tenant, `INSERT INTO topic_priorities (tenant_id, task_id, priority, set_by, set_at)
+	err = s.queryRowTenantRetry(ctx, tenant, `INSERT INTO topic_priorities (tenant_id, task_id, priority, set_by, set_at)
 		VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT (tenant_id, task_id) DO UPDATE SET priority = EXCLUDED.priority,
 			set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at
@@ -44,7 +44,7 @@ func (s *Postgres) InheritTopicPriority(ctx context.Context, tenant, source, tar
 		return TopicPriority{}, false, err
 	}
 	p := TopicPriority{TenantID: tenant}
-	err = s.queryRowTenant(ctx, tenant, `INSERT INTO topic_priorities (tenant_id, task_id, priority, set_by, set_at)
+	err = s.queryRowTenantRetry(ctx, tenant, `INSERT INTO topic_priorities (tenant_id, task_id, priority, set_by, set_at)
 		SELECT tenant_id, $3::uuid, priority, $4, $5 FROM topic_priorities WHERE tenant_id = $1 AND task_id = $2::uuid
 		ON CONFLICT (tenant_id, task_id) DO NOTHING
 		RETURNING task_id::text, priority, set_by, set_at`,

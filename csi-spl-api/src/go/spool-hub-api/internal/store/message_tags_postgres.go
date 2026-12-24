@@ -37,7 +37,7 @@ func (s *Postgres) AddMessageTag(ctx context.Context, w MessageTagWrite) (Messag
 		return MessageTagChange{}, err
 	}
 	ch := MessageTagChange{MsgID: w.MsgID, Slug: slug}
-	err = s.inTenant(ctx, w.Tenant, func(tx pgx.Tx) error {
+	err = s.inTenantRetry(ctx, w.Tenant, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, messageTagLock, w.Tenant, w.MsgID, w.At.UTC()); err != nil {
 			return err
 		}
@@ -84,7 +84,7 @@ func (s *Postgres) RemoveMessageTag(ctx context.Context, w MessageTagWrite) (Mes
 		return MessageTagChange{}, err
 	}
 	ch := MessageTagChange{MsgID: w.MsgID, Slug: slug}
-	err = s.inTenant(ctx, w.Tenant, func(tx pgx.Tx) error {
+	err = s.inTenantRetry(ctx, w.Tenant, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, messageTagLock, w.Tenant, w.MsgID, w.At.UTC()); err != nil {
 			return err
 		}

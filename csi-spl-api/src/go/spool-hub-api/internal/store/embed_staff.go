@@ -235,7 +235,8 @@ func (s *Postgres) EraseEmbedChannel(ctx context.Context, v EmbedVisitor) error 
 // since the read keeps it). False when it was kept or is gone already.
 func (s *Postgres) RetireEmbedVisitor(ctx context.Context, v EmbedVisitor, before time.Time) (bool, error) {
 	var due bool
-	err := s.inChannel(ctx, v.TenantID, v.ChannelID, func(tx pgx.Tx) error {
+	err := s.inChannelRetry(ctx, v.TenantID, v.ChannelID, func(tx pgx.Tx) error {
+		due = false // a run after a deadlock starts afresh
 		err := tx.QueryRow(ctx, `SELECT true FROM embed_visitors v WHERE v.tenant_id = $2 AND v.visitor_id = $3::uuid
 			AND `+pgEmbedRetentionDue+` FOR UPDATE`, before, v.TenantID, v.VisitorID).Scan(&due)
 		if errors.Is(err, pgx.ErrNoRows) {

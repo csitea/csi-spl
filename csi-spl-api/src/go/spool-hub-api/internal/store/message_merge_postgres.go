@@ -14,7 +14,7 @@ func (s *Postgres) MergeMessages(ctx context.Context, tenant, keepID, dropID str
 		return 0, ErrNotFound
 	}
 	rev := 0
-	err := s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
+	err := s.inTenantRetry(ctx, tenant, func(tx pgx.Tx) error {
 		n := 0
 		err := eachRow(ctx, tx, `SELECT msg_id::text FROM messages
 			WHERE tenant_id = $1 AND msg_id IN ($2, $3) ORDER BY msg_id FOR UPDATE`,

@@ -23,7 +23,8 @@ func (s *Postgres) SetTopicPaused(ctx context.Context, tenant, taskID, by, reaso
 	}
 	at = followAt(at)
 	var st TopicPauseState
-	err = s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
+	err = s.inTenantRetry(ctx, tenant, func(tx pgx.Tx) error {
+		st = TopicPauseState{} // a run after a deadlock starts afresh
 		var err error
 		if !paused {
 			st, err = topicResumeTx(ctx, tx, tenant, key, by, at)

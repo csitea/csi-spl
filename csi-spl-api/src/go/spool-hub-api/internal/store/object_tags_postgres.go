@@ -38,7 +38,7 @@ func (s *Postgres) AddObjectTag(ctx context.Context, w ObjectTagWrite) (TopicTag
 		return TopicTagChange{}, err
 	}
 	ch := TopicTagChange{TaskID: w.ID, Slug: slug}
-	err = s.inTenant(ctx, w.Tenant, func(tx pgx.Tx) error {
+	err = s.inTenantRetry(ctx, w.Tenant, func(tx pgx.Tx) error {
 		if err := objectTagDocLock(ctx, tx, w); err != nil {
 			return err
 		}
@@ -85,7 +85,7 @@ func (s *Postgres) RemoveObjectTag(ctx context.Context, w ObjectTagWrite) (Topic
 		return TopicTagChange{}, err
 	}
 	ch := TopicTagChange{TaskID: w.ID, Slug: slug}
-	err = s.inTenant(ctx, w.Tenant, func(tx pgx.Tx) error {
+	err = s.inTenantRetry(ctx, w.Tenant, func(tx pgx.Tx) error {
 		if err := objectTagDocLock(ctx, tx, w); err != nil {
 			return err
 		}

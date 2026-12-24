@@ -731,7 +731,8 @@ func (s *Postgres) Sweep(ctx context.Context, now time.Time) (SweepResult, error
 		total := 0
 		for {
 			var n int64
-			if err := s.asOperator(ctx, func(tx pgx.Tx) error {
+			operator := func(run func(pgx.Tx) error) error { return s.asOperator(ctx, run) }
+			if err := retryTx(ctx, "", operator, func(tx pgx.Tx) error {
 				tag, err := tx.Exec(ctx, sql, now, sweepChunk)
 				n = tag.RowsAffected()
 				return err

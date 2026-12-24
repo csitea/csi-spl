@@ -159,10 +159,14 @@ func (s *Postgres) CreateIssue(ctx context.Context, in Issue, now time.Time) (Is
 		return Issue{}, err
 	}
 	defer c.Release() // a conn still inside a transaction is destroyed, never reused
-	out, err := createIssueOn(ctx, c.Conn(), in, now)
-	if err != nil && c.Conn().PgConn().TxStatus() != 'I' {
-		c.Exec(ctx, `ROLLBACK`) //nolint:errcheck
-	}
+	var out Issue
+	err = onDeadlock(ctx, func() (err error) {
+		out, err = createIssueOn(ctx, c.Conn(), in, now)
+		if err != nil && c.Conn().PgConn().TxStatus() != 'I' {
+			c.Exec(ctx, `ROLLBACK`) //nolint:errcheck
+		}
+		return err
+	})
 	return out, pgIssueErr(err)
 }
 
@@ -291,7 +295,7 @@ func (s *Postgres) UpdateIssue(ctx context.Context, tenant string, number int, p
 	}
 	now = now.UTC().Truncate(time.Microsecond)
 	var out Issue
-	err = s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
+	err = s.inTenantRetry(ctx, tenant, func(tx pgx.Tx) error {
 		prefix, err := txPrefix(ctx, tx, tenant)
 		if err != nil {
 			return err
@@ -456,7 +460,7 @@ func (s *Postgres) listIssueRows(ctx context.Context, tenant, cols string, scan 
 func (s *Postgres) DeleteIssue(ctx context.Context, tenant string, number int, by string, now time.Time) (Issue, error) {
 	now = now.UTC().Truncate(time.Microsecond)
 	var out Issue
-	err := s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
+	err := s.inTenantRetry(ctx, tenant, func(tx pgx.Tx) error {
 		prefix, err := txPrefix(ctx, tx, tenant)
 		if err != nil {
 			return err
@@ -512,7 +516,8 @@ type cascadeOp struct {
 // excluded), sorted. ErrNotFound when the target is not eligible.
 func (s *Postgres) cascadeStamp(ctx context.Context, op cascadeOp, out *Issue) ([]int, error) {
 	var kids []int
-	err := s.inTenant(ctx, op.tenant, func(tx pgx.Tx) error {
+	err := s.inTenantRetry(ctx, op.tenant, func(tx pgx.Tx) error {
+		kids = nil // a run after a deadlock starts afresh
 		prefix, err := txPrefix(ctx, tx, op.tenant)
 		if err != nil {
 			return err
@@ -619,6 +624,9 @@ func txCloseEpic(ctx context.Context, tx pgx.Tx, out *Issue, by string, now time
 	}
 	if rbErr := sp.Rollback(ctx); rbErr != nil {
 		return rbErr
+	}
+	if isDeadlock(err) { // not the cascade's own failure: UpdateIssue runs again
+		return err
 	}
 	out.ClosedWith, out.ArchivedWith, out.CascadeErr = nil, nil, err.Error()
 	open, oerr := txOpenTree(ctx, tx, out.TenantID, out.Number)

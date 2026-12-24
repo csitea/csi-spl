@@ -295,11 +295,17 @@ never pushes itself.
   `do_spl_land_train` every minute on the dispatch lease holder's box
   (SPL-7813; off: `LAND_TRAIN_CRON=0` in the dispatch `lease.conf`). The
   train and its knobs: `csi-spl-doc/specs/016-spool-testability/land-train.md`.
-- **Only lanes on the holder's machine can enqueue:** the queue checks the
-  GO in the holder's outbox and its `PASS` row in `automation.log`, which
-  exist only on that machine, so a lane on another box is `REFUSED` (check
-  (a)). It fails closed; until that is solved, turn the cnf switch on only
-  with this known, and a lane off the holder's box pushes with `LAND_TRAIN=0`.
+- **A lane on any box can enqueue** (SPL-9450): on the holder's machine
+  the queue checks the GO in the holder's outbox and its `PASS` row in
+  `automation.log`. Off it, check (a) reads the GO's row on the hub
+  (`do_spl_db_message_show`, read only, `LEASE_ENV` / `LEASE_TENANT` of the
+  dispatch `lease.conf`): it must be from the lease holder on the holder's
+  box, to that lane, not a copy, and the lane's own inbox or archive copy
+  must hash to the row's body hash. The hub stores a box's send only under
+  the box that signed its hello, so a lane cannot write that row, and a copy
+  it writes itself does not match the hash. The `PASS` row exists only on the
+  holder's machine: the train checks it there before the entry rides, and a
+  miss sends the lane back. Any failed read is `REFUSED`.
 - **One start per GO:** after the train lands it, read `PUSH_CMD=status`
   and rebase onto origin/master; never start the push again on the old
   head. A second start queues the landed patch again and reads `REFUSED ...

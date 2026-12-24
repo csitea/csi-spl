@@ -88,6 +88,31 @@ wrote `wait-land` (`do_spl_land_queue`). The box of that row is the `@box`
 of the GO's `to` (a bare `to` is the holder's), used only when it hashes to
 the entry's box tag; test `csi-spl-orc/src/bash/tests/spl-land-train-phase.tst.sh`.
 
+### 1.0 A lane on another box (SPL-9450)
+
+The queue's check (a) reads the holder's outbox, and (b) reads its
+`automation.log`, both only on the holder's machine. When the lease names a
+holder on another machine (`<id>@<box>`), `do_spl_land_queue` and the
+pre-push hook check the GO on the hub instead (`_spl_land_queue_verify_hub`):
+
+- the hub's `messages` row of the GO (`do_spl_db_message_show`, read only,
+  no body; `LEASE_ENV` / `LEASE_TENANT` of the dispatch `lease.conf`) is from
+  the holder's id on the holder's box, to the entry's lane, and no copy
+  (`copied_from` empty);
+- the lane's copy of that message in its inbox or archive on this box is the
+  body only when its hub form, `from_agent: <from>` + newline + body, hashes
+  to the row's `body_sha256_16`;
+- that body is `GO <the entry's sha>` (c), and the sha is not on master (d).
+
+Why a lane cannot make this proof: the hub stores a box's send only when its
+`from_box` is the box whose signed hello opened the socket
+(`csi-spl-api/src/go/spool-hub-api/internal/hub/ws.go`, "from_box is not the
+hello box"), so a row from the holder's box comes from that box's desk; a
+copy the lane writes into its own inbox has another hash. `(b)` cannot be
+proven off that machine: the train checks it there again (item 4), and a
+missing `PASS` row sends the lane back. Tests: cases 2h and 7 of
+`csi-spl-orc/src/bash/tests/spl-land-queue.tst.sh`.
+
 ### 1.1 A conflict stops the lane
 
 Owner rule, t1 feb11733 msg `c97fc3b0`, relayed by the dispatch holder (msg

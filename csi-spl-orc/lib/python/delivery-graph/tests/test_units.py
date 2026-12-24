@@ -30,7 +30,11 @@ def test_new_state_starts_clean() -> None:
     [
         (["csi-spl-rdb/src/sql/postgres/spool-hub/0999_x.sql"], "high"),
         (["csi-spl-api/src/go/spool-hub-api/internal/auth/x.go"], "high"),
-        (["csi-spl-orc/src/bash/run/spl-push-master.func.sh"], "high"),
+        (["csi-spl-api/src/go/spool-hub-api/internal/keyd/x.go"], "high"),
+        (["csi-spl-api/src/go/spool-hub-api/internal/billing/x.go"], "high"),
+        (["csi-spl-iac/src/terraform/030-cloud-run-hub/main.tf"], "high"),
+        ([".github/workflows/10_ci-quality.yml"], "high"),
+        (["csi-spl-orc/src/bash/run/spl-push-master.func.sh"], "medium"),
         (["csi-spl-doc/doc/md/x.md", "csi-spl-rdb/x.sql"], "high"),
         (["csi-spl-doc/doc/md/x.md"], "low"),
         (["README.md", "csi-spl-orc/src/bash/tests/x.tst.sh"], "low"),
@@ -53,14 +57,14 @@ def test_docs_tests_only_needs_at_least_one_file() -> None:
     assert risk.is_docs_tests_only(iter(["csi-spl-doc/x.md"]))
 
 
-def test_high_risk_rx_matches_the_bash_default() -> None:
-    from pathlib import Path
-
-    standing = (
-        Path(__file__).resolve().parents[4] / "src/bash/run/spl-review-standing.func.sh"
-    )
-    text = standing.read_text(encoding="utf-8")
-    assert "REVIEW_HIGH_RISK_RX:-" + risk.HIGH_RISK_RX.pattern + "}" in text
+def test_read_tiers_reads_the_lists_and_refuses_any_other_line() -> None:
+    assert risk.read_tiers('# c\n\nhigh:\n  # d\n  - "a/**"\nlow:\n') == {
+        "high": ["a/**"],
+        "low": [],
+    }
+    for bad in ('  - "a/**"', "high:\n  - a/**", 'high:\n  - "a|b"', "high: []"):
+        with pytest.raises(ValueError, match="cannot read the line"):
+            risk.read_tiers(bad)
 
 
 @pytest.mark.parametrize(

@@ -1,0 +1,74 @@
+# Risk tiers: which review a change gets (spec 208 section 3.3, SPL-9257).
+# The one path list. Read by spl_risk_tier
+# (csi-spl-orc/src/bash/run/spl-risk-tier.func.sh: do_spl_review_go,
+# do_spl_review_standing) and by the delivery graph's classify_risk
+# (csi-spl-orc/lib/python/delivery-graph/delivery_graph/risk.py).
+#
+# The tier of a change is the highest tier of any file it touches:
+#   high    a file matches `high`
+#   low     every file matches `low`
+#   medium  the rest: a path no line names is medium
+# pair: paths that get two parallel reviewers without being high (a high
+# change always does), while env.box.review_standing.pair_high_risk is on.
+#
+# One glob per line, in double quotes, repo-relative, matched on the whole path:
+#   `**/` any directories or none, `**` anything, `*` anything but a slash.
+# Only letters, digits and . _ / * - : a line of any other form is refused.
+high:
+  # schema
+  - "csi-spl-rdb/**"
+  # sign-in, roles, keys, secrets
+  - "csi-spl-api/src/go/spool-hub-api/internal/auth/**"
+  - "csi-spl-api/src/go/spool-hub-api/internal/rbac/**"
+  - "csi-spl-api/src/go/spool-hub-api/internal/enc/**"
+  - "csi-spl-api/src/go/spool-hub-api/internal/sign/**"
+  - "csi-spl-api/src/go/spool-hub-api/internal/key*/**"
+  - "csi-spl-api/src/go/spool-hub-api/internal/lockkey/**"
+  - "csi-spl-api/src/go/spool-hub-api/internal/vendorkey/**"
+  - "csi-spl-api/src/go/spool-hub-api/internal/secretfile/**"
+  # sign-in and roles code in the other packages (the hub, the store, the CLI),
+  # by file name: a name part `auth`, never `author` or `oauth`
+  - "csi-spl-api/src/go/spool-hub-api/**/auth_*.go"
+  - "csi-spl-api/src/go/spool-hub-api/**/*_auth.go"
+  - "csi-spl-api/src/go/spool-hub-api/**/rbac*.go"
+  - "csi-spl-api/src/go/spool-hub-api/**/*_rbac*.go"
+  - "csi-spl-api/src/go/spool-hub-api/**/signin_*.go"
+  - "csi-spl-api/src/go/spool-hub-api/**/*_signin.go"
+  - "csi-spl-api/src/go/spool-hub-api/**/vendor_logins*.go"
+  - "csi-spl-api/src/go/spool-hub-api/**/role_grants*.go"
+  - "csi-spl-api/src/go/spool-hub-api/**/session_revocations*.go"
+  # billing
+  - "csi-spl-api/src/go/spool-hub-api/internal/billing/**"
+  - "csi-spl-api/src/go/spool-hub-api/internal/payments/**"
+  - "csi-spl-api/src/go/spool-hub-api/**/payments*.go"
+  - "csi-spl-api/src/go/spool-hub-api/**/invoices*.go"
+  - "csi-spl-api/src/go/spool-hub-api/**/*_invoices*.go"
+  - "csi-spl-api/src/go/spool-hub-api/**/invoice_reminder*.go"
+  # infrastructure, CI, deploy. A settings (cnf) file is high only when its
+  # terraform values change with it (owner HUM-10, t1 5749eb85 msg a163211e):
+  # those are the rendered <env>/tf/ files, which CI keeps equal to the yaml
+  - "csi-spl-iac/src/terraform/**"
+  - ".github/workflows/**"
+  - "csi-spl-cnf/csi-spl/*/tf/**"
+low:
+  # docs
+  - "csi-spl-doc/**"
+  - "**/*.md"
+  # tests and fixtures
+  - "**/test/**"
+  - "**/tests/**"
+  - "**/testdata/**"
+  - "**/fixtures/**"
+  - "**/*_test.go"
+  - "**/*.tst.sh"
+  - "**/test-*.sh"
+  - "**/*.test.*"
+  - "**/*.spec.*"
+  - "**/test_*.py"
+pair:
+  # the hub store, and the code that pushes, lands and rebases
+  - "csi-spl-api/src/go/spool-hub-api/internal/store/**"
+  - "**spl-push-master**"
+  - "**spl-land-**"
+  - "**lane-rebase-tick**"
+  - "**land-train**"

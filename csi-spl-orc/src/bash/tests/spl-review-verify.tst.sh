@@ -54,7 +54,8 @@
 #        own note, a later copy -> none; a failed send of the holder's copy
 #        sends no other copy that run; the dry run plans the dups; review-go's
 #        note reader (_spl_review_go_vnote) takes the note for the holder's
-#        msg_id
+#        msg_id, and for another copy of the verdict only when it is given
+#        that copy's review line and the bytes are the same (SPL-9193)
 #    15. the id used again (R7 W1): the note carries the author brief of the
 #        generation that sent the PASS, not of a newer retired one, nor of
 #        the live seat that has the id now
@@ -423,7 +424,7 @@ run
   pass "14. across runs: the author copy noted first, the holder's copy later gets its own note, a later copy none" ||
   fail "14. across runs n1=$n1 n2=$n2 log=$(cat "$VLOG" 2>/dev/null)"
 
-# review-go's reader takes the note of the holder's copy (no review-go code changed)
+# review-go's reader takes the note of the holder's copy, and of a copy with the same review line (SPL-9193)
 reset; copies
 run
 mkdir -p "$S/c-002/inbox"
@@ -434,11 +435,21 @@ python3 -c 'import json,sys; print(json.dumps({"body":open(sys.argv[1]).read(),"
 vn() { env PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$S" REVIEW_GO_NOW="$NOW" bash -c '
   do_log() { :; }
   for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
-  _spl_review_go_vnote c-002 "$1" "$2" boxb "$3" && echo "VN $VN_FROM $VN_LINE $VN_BRIEF $VN_AUTHOR"' _ "$@" 2>/dev/null; }
+  _spl_review_go_vnote c-002 "$1" "$2" boxb "$3" "${4:-}" && echo "VN $VN_FROM $VN_LINE $VN_BRIEF $VN_AUTHOR"' _ "$@" 2>/dev/null; }
 out_h=$(vn "$CH" "$SHA" "$TASK"); out_a=$(vn "$CA" "$SHA" "$TASK")
 [[ "$out_h" == "VN c-001@boxb ok ok c-222@boxb" && -z "$out_a" ]] &&
   pass "14. review-go's note reader takes the note for the holder's copy (line=ok, brief ok, author), none for a copy it never received" ||
   fail "14. vnote holder='$out_h' author-copy='$out_a'"
+
+out_a=$(vn "$CA" "$SHA" "$TASK" "$(line g-111)")
+out_d=$(vn "$CA" "$SHA" "$TASK" "$(line g-111 | sed 's/1 PASS 0 failures/2 PASS 0 failures/')")
+[[ "$out_a" == "$out_h" && -n "$out_a" && -z "$out_d" ]] &&
+  pass "14. RED CONTROL SPL-9193: the note as sent covers the author's copy by its review line; a copy whose line differs is not covered" ||
+  fail "14. copy by line same='$out_a' differing='$out_d'"
+reset; rlog g-111 "git status"; copies
+run
+grep -q '^review-verified: .* line=rc[1-9]' "$T/s/sent.log.body" && [[ "$(sed -n 2p "$T/s/sent.log.body")" == "review-line-sha256: $(line g-111 | sha256sum | cut -d' ' -f1)" ]] &&
+  pass "14. a failed line check: line=rc<n> on the first line, the review line's sha256 on the second" || fail "14. rc body=$(head -3 "$T/s/sent.log.body")"
 
 # --- 15. the id used again ----------------------------------------------------
 for c in retired live; do

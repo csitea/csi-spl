@@ -12,7 +12,7 @@ import (
 	uuid "github.com/csitea/csi-spl/spool-hub-api/internal/uid"
 )
 
-// Tags on a single message (spec 212 sections 3.1-3.3, row M1, rdb 0419,
+// Tags on a single message (spec 212 sections 3.1-3.3, row M1, rdb 0423,
 // SPL-9334). A message's tags are links in the one tag table, kind message,
 // the link's task_id holding the msg_id, so the same slug may sit on a card
 // both as a topic tag and as a message tag (msg_id = task_id). Each link
@@ -24,10 +24,10 @@ import (
 // (its topic's read door); the store keeps every read and write in the
 // workspace's own scope.
 
-// TagKindMessage is topic_tag_links.kind of a message's link (rdb 0419).
+// TagKindMessage is topic_tag_links.kind of a message's link (rdb 0423).
 const TagKindMessage = "message"
 
-// The sources of a message tag (topic_tag_links.source, rdb 0419).
+// The sources of a message tag (topic_tag_links.source, rdb 0423).
 const (
 	TagSourceManual            = "manual"
 	TagSourceAutoIssue         = "auto_issue"
@@ -197,7 +197,7 @@ func (s *Memory) MessageTags(_ context.Context, tenant string, msgIDs []string) 
 	return out, nil
 }
 
-// dropMessageTagsLocked is the memory twin of rdb 0419's message_tags_drop:
+// dropMessageTagsLocked is the memory twin of rdb 0423's message_tags_drop:
 // the deleted messages' links and lock rows go, then the tags nothing links.
 // The caller holds s.mu.
 func (s *Memory) dropMessageTagsLocked(tenant string, msgIDs []string) {

@@ -284,7 +284,7 @@ func (s *Memory) DeleteTopic(_ context.Context, tenant, msgID, ownTask, by strin
 	for _, id := range set.MsgIDs {
 		k := [2]string{tenant, id}
 		delete(s.messages, k)
-		s.dropMessageTagsLocked(tenant, []string{id}) // rdb 0419's message_tags_drop
+		s.dropMessageTagsLocked(tenant, []string{id}) // rdb 0423's message_tags_drop
 		delete(s.revisions, k)
 		delete(s.kindChanges, k)
 		delete(s.reactions, k)

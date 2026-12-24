@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// Spec 212 row M1 (rdb 0419, SPL-9334): tags on a single message. Memory
+// Spec 212 row M1 (rdb 0423, SPL-9334): tags on a single message. Memory
 // always; Postgres with a DSN (hub-pg.tst.sh, PRE_PUSH_TIER=full).
 //
 //	go test ./internal/store -run 'MessageTag|OldTopicStampUpsert' -v
@@ -174,7 +174,7 @@ func TestMessageTagCapConcurrent(t *testing.T) {
 // spl-7 as a topic tag and as a message tag, in either order; each read sees
 // its own kind, removing one leaves the other and the tag, and the two lock
 // rows are apart (topic_tag_stamps, message_tag_stamps).
-// RED CONTROL: rdb 0419 without the kind in topic_tag_links' primary key:
+// RED CONTROL: rdb 0423 without the kind in topic_tag_links' primary key:
 // the second add of each order fails 23505 on Postgres.
 func TestMessageTagBesideTopicTag(t *testing.T) {
 	at := time.Now().UTC().Truncate(time.Microsecond)
@@ -235,7 +235,7 @@ func checkBothKinds(t *testing.T, s Store, tid, task string) {
 // TestMessageTagDeleteMessage: DeleteMessage and DeleteTopic take the
 // messages' links and lock rows and prune the tags nothing links; a tag
 // another message carries stays.
-// RED CONTROL: rdb 0419 without message_tags_drop (Postgres), or Memory's
+// RED CONTROL: rdb 0423 without message_tags_drop (Postgres), or Memory's
 // deleteMessageLocked without dropMessageTagsLocked: "gone" is still a tag.
 func TestMessageTagDeleteMessage(t *testing.T) {
 	at := time.Now().UTC().Truncate(time.Microsecond)
@@ -361,19 +361,19 @@ func TestMessageTagChannelCopy(t *testing.T) {
 	}
 }
 
-// TestOldTopicStampUpsertAfter0419: the topic lock upsert of the hub that
-// runs while wf 20 applies rdb 0419, word for word, still finds its arbiter
-// (dispatch holder, msg 02eeae16): rdb 0419 leaves topic_tag_stamps' key.
-// RED CONTROL: rdb 0419 widening topic_tag_stamps' primary key to (tenant_id,
+// TestOldTopicStampUpsertAfter0423: the topic lock upsert of the hub that
+// runs while wf 20 applies rdb 0423, word for word, still finds its arbiter
+// (dispatch holder, msg 02eeae16): rdb 0423 leaves topic_tag_stamps' key.
+// RED CONTROL: rdb 0423 widening topic_tag_stamps' primary key to (tenant_id,
 // task_id, kind) fails it 42P10 (no unique constraint matching ON CONFLICT).
-func TestOldTopicStampUpsertAfter0419(t *testing.T) {
+func TestOldTopicStampUpsertAfter0423(t *testing.T) {
 	pg := rlsStore(t)
 	tid := newTenant(t, pg)
-	const before0419 = `INSERT INTO topic_tag_stamps (tenant_id, task_id, updated_at) VALUES ($1, $2::uuid, $3)
+	const before0423 = `INSERT INTO topic_tag_stamps (tenant_id, task_id, updated_at) VALUES ($1, $2::uuid, $3)
 	ON CONFLICT (tenant_id, task_id) DO UPDATE SET updated_at = EXCLUDED.updated_at`
 	task := uuid4()
 	for range 2 { // the insert, then the conflict
-		mvExec(t, pg, before0419, tid, task, time.Now().UTC())
+		mvExec(t, pg, before0423, tid, task, time.Now().UTC())
 	}
 	if n := mvCount(t, pg, `SELECT count(*) FROM topic_tag_stamps WHERE tenant_id = $1 AND task_id = $2`, tid, task); n != 1 {
 		t.Errorf("stamp rows: %d, want 1", n)

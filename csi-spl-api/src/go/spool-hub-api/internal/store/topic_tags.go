@@ -228,7 +228,7 @@ func (tt *memTopicTags) slugs(tenant, task string) []string {
 }
 
 // prune drops each slug's workspace tag that no object links any more (a
-// message's links included, rdb 0419).
+// message's links included, rdb 0423).
 func (tt *memTopicTags) prune(tenant string, slugs []string) {
 	for _, slug := range slugs {
 		if !tt.linked(tenant, slug) {

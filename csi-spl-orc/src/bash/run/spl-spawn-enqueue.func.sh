@@ -425,6 +425,7 @@ spl_spawn_q_enqueue() {  # ID BY PLACE CLASS URGENT(0|1) BYPASS_MSG
     [[ -z "$brief" ]] || LI_REFUSED="ask not queued" li_brief_epic_spec "$brief" >/dev/null || return 1
     [[ -z "$brief" ]] || spl_spawn_q_enqueue_header "$brief" || return 1  # spec 193 O3
     [[ -z "$brief" ]] || spl_spawn_q_enqueue_review_line "$place" "$brief" || return 1  # SPL-8443
+    [[ -z "$brief" ]] || spl_spawn_q_enqueue_author_summary "$place" "$brief" || return 1  # spec 208 part 9
     local closed; closed="$([[ -z "$brief" ]] || li_brief_epic_closed "$brief")"
     [[ "$closed" != *$'\t'auto-closed ]] || { spl_spawn_q_enqueue_reopen "$brief" "${place#*:}" "${closed%$'\t'auto-closed}"; closed=""; }
     [[ -z "$closed" ]] || { do_log "FATAL ask not queued: $closed" >&2; return 1; }
@@ -516,6 +517,38 @@ spl_spawn_q_enqueue_review_line() {  # PLACE BRIEF
   [[ "${1#*:}" == *-reviewer && "${SPAWN_HEADER_CHECK:-warn}" != off ]] || return 0
   grep -qE 'review: <you>@<box>.*ran:.*\|[[:space:]]*log:' "$2" && return 0
   do_log "FATAL ask not queued: R7 seat $1: brief $2 asks for no \`review: <you>@<box> <vendor> PASS|FAIL <40-hex sha> ran: <each command> | read: <real outputs> | log: <you>@<box>:<session log>\` first line, so do_spl_review_line_check could not verify its verdict (SPL-8443): add that line to the brief" >&2
+  return 1
+}
+
+# Spec 208 part 9 (SPL-9262; owner HUM-10: "Fixed 5-line author summary
+# incl. blast radius, checked before the R7 seat"): an R7 seat (a slug ending
+# in -reviewer or -r7) is queued only with the author's 5-line
+# `Author-Summary:` block in its brief (the READY's block, pasted by the
+# brief's writer; the template r7-brief-template.md has its place), checked
+# by spl_author_summary_check, the tier against the part 10 classifier when
+# the brief's `Head:` sha is in this checkout. A bad or partial block is
+# refused with the missing lines: the writer answers the author's READY with
+# them. A brief with no block is refused only when its head was made on a
+# tree that has this check (spl-author-summary-check.func.sh): a READY sent
+# before part 9, or from another repo, still gets its review (INFO line).
+# SPAWN_HEADER_CHECK=off (a restore of a row checked at its first enqueue)
+# reads nothing.
+spl_spawn_q_enqueue_author_summary() {  # PLACE BRIEF
+  [[ "${1#*:}" =~ (-reviewer|-r7)$ && "${SPAWN_HEADER_CHECK:-warn}" != off ]] || return 0
+  declare -F spl_author_summary_check >/dev/null || source "$PROJ_PATH/src/bash/run/spl-author-summary-check.func.sh"
+  local text repo sha out head=""
+  text="$(cat "$2")" || { do_log "FATAL ask not queued: R7 seat $1: brief $2 cannot be read" >&2; return 1; }
+  repo="${SPAWN_SUMMARY_REPO:-$(git -C "$PROJ_PATH" rev-parse --show-toplevel 2>/dev/null)}"
+  sha="$(grep -m1 -E '^Head:' "$2")"; [[ "$sha" =~ (^|[^0-9a-f])([0-9a-f]{40})([^0-9a-f]|$) ]] && sha="${BASH_REMATCH[2]}" || sha=""
+  [[ -n "$sha" && -n "$repo" ]] && git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null && head="$sha"
+  if ! spl_author_summary_has_block "$text"; then
+    if [[ -z "$head" ]] || ! git -C "$repo" cat-file -e "$head:csi-spl-orc/src/bash/run/spl-author-summary-check.func.sh" 2>/dev/null; then
+      do_log "INFO R7 seat $1: brief $2 has no Author-Summary: block; its head ${sha:-(none)} predates spec 208 part 9 or is not in this checkout: queued as a READY sent before the check" >&2
+      return 0
+    fi
+  fi
+  out="$(spl_author_summary_check "$text" "${head:+$repo}" "$head" origin/master)" && return 0
+  do_log "FATAL ask not queued: R7 seat $1: brief $2: missing 5-line author summary (spec 208 part 9): ${out#FAIL author-summary: }. Answer the author's READY with these lines, then paste its full Author-Summary: block into the brief" >&2
   return 1
 }
 

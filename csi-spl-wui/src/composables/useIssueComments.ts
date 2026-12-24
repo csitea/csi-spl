@@ -177,7 +177,8 @@ function useCommentPost(o: IssueCommentsOpts, d: CommentPostDeps) {
     if (!issue || !issue.task_id) throw new Error('issue has no discussion')
     const refs = await uploadFiles(files)
     await sendToDiscussion(issue, '', refs)
-    void loadComments(issue)
+    /* another issue may have been opened during the upload: its comments stay */
+    if (o.detail.value?.key === issue.key) void loadComments(issue)
     return refs.map((r) => descFileLink(r, o.api.fileUrl(r.file_id)))
   }
   return { loadComments, sendToDiscussion, postComment, uploadFiles, attachToDescription }

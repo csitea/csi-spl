@@ -1002,6 +1002,7 @@
         <!-- SPL-9233: every file of the issue, from its description and its comments -->
         <LazyIssueAttachments
           v-if="!creating && form.task_id"
+          :key="form.key"
           class="issues-detail-files"
           v-bind="filesSection"
           :collapsed="filesFolded"

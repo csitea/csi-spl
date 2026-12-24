@@ -9,6 +9,14 @@ import type { SpoolMessage } from '~/types/spool'
 export type IssueFilesState = 'loading' | 'ok' | 'failed'
 type TopicPage = { messages?: SpoolMessage[], next?: string | null }
 
+/** The rows with files: those read, those that came live meanwhile, and the edits made meanwhile. */
+function rowsRead(all: SpoolMessage[], during: SpoolMessage[], edits: SpoolMessage[] | null): SpoolMessage[] {
+  const read = new Set(all.map((m) => m.msg_id))
+  let out = [...all, ...during.filter((m) => !read.has(m.msg_id))]
+  for (const row of edits || []) out = applyEdit(out, row) as SpoolMessage[]
+  return out.filter((m) => m.files?.length)
+}
+
 /**
  * SPL-9233: the open issue's comments that carry files, ALL of them. The
  * dialog reads the first 50 comments only; when the hub says there are more
@@ -23,7 +31,11 @@ export function useIssueFiles() {
   let seq = 0
   /* what came live while a read was under way: the read may not hold it */
   let during: SpoolMessage[] = []
-  const deleted = new Map<string, SpoolMessage>()
+  /* the edits that came during it; null = no read under way */
+  let edits: SpoolMessage[] | null = null
+  /* the comments deleted since the issue was opened; the row is for the undo,
+     absent while the read that holds it is under way */
+  const deleted = new Map<string, SpoolMessage | undefined>()
 
   /** A read of the issue's comments starts; the ticket goes to fill / fail. */
   function start(issue: Issue | null): number {
@@ -31,15 +43,17 @@ export function useIssueFiles() {
     if (task !== open || state.value !== 'ok') {
       rows.value = []
       state.value = 'loading'
-      deleted.clear()
     }
+    if (task !== open) deleted.clear()
     open = task
     during = []
+    edits = task ? [] : null
     return ++seq
   }
 
   function fail(ticket: number) {
     if (ticket !== seq) return
+    edits = null
     rows.value = []
     state.value = 'failed'
   }
@@ -49,10 +63,10 @@ export function useIssueFiles() {
     try {
       const rest = await restOfTopic<SpoolMessage>(more, ticket === seq ? first.next : null)
       if (ticket !== seq) return
-      const all = [...(first.messages || []), ...rest]
-      const read = new Set(all.map((m) => m.msg_id))
-      rows.value = [...all, ...during.filter((m) => !read.has(m.msg_id))]
-        .filter((m) => m.files?.length && !deleted.has(m.msg_id))
+      const all = rowsRead([...(first.messages || []), ...rest], during, edits)
+      for (const m of all) if (deleted.has(m.msg_id)) deleted.set(m.msg_id, m)
+      rows.value = all.filter((m) => !deleted.has(m.msg_id))
+      edits = null
       state.value = 'ok'
     } catch {
       fail(ticket)
@@ -65,21 +79,20 @@ export function useIssueFiles() {
     if (!rows.value.some((m) => m.msg_id === row.msg_id)) rows.value = [...rows.value, row]
   }
   function edited(row: SpoolMessage) {
-    during = applyEdit(during, row) as SpoolMessage[]
+    edits?.push(row)
     rows.value = applyEdit(rows.value, row) as SpoolMessage[]
   }
   function removed(id: string) {
     const row = rows.value.find((m) => m.msg_id === id)
-    if (!row) return
-    deleted.set(id, row)
+    /* not listed: still being read, or this is the hub's frame of a delete made here */
+    if (row || !deleted.has(id)) deleted.set(id, row)
     rows.value = withoutMsg(rows.value, id) as SpoolMessage[]
   }
   /** Undo of a delete. */
   function restored(id: string) {
     const row = deleted.get(id)
-    if (!row) return
     deleted.delete(id)
-    rows.value = [...rows.value, row]
+    if (row) rows.value = [...rows.value, row]
   }
 
   return { rows, state, start, fill, fail, arrived, edited, removed, restored }

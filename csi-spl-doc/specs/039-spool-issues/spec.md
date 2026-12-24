@@ -86,8 +86,13 @@ Refined the same morning (binding where it differs from the first request):
   there for the author of a comment that carries the file, as on the comment.
   The dialog reads 50 comments; when there are more, the same topic read goes
   on to its end (200 rows a read, `useIssueComments.ts`), and until then, or when
-  it fails, the section says so and shows no count and no list. Tests:
-  `tests/e2e/issue-attachments.test.mjs`, `tests/unit/issue-files-read.test.mjs`.
+  it fails, the section says so and shows no count and no list. A comment
+  deleted or edited during that read is deleted or edited in the list too. The
+  section is one instance per issue: its notice, error and disabled button do
+  not follow to the next issue opened, and an upload that ends after the switch
+  leaves the open issue's comments alone. Tests:
+  `tests/e2e/issue-attachments.test.mjs`, `tests/unit/issue-files-read.test.mjs`,
+  `tests/unit/issue-attach-switch.test.mjs`.
 
 ## Attributes (FR-001)
 

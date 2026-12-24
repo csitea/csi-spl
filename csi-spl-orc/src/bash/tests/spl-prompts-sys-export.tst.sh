@@ -42,6 +42,12 @@
 #      scan with, pushes nothing: no branch, no claim, no note, no stamp. A
 #      caller's PRE_PUSH_*, HYGIENE_* and SEC_* never reach the scan.
 #      RED CONTROL: without the scan the planted file is pushed.
+#  13. SPL-9462: the claims are read from the remote, never from local refs. A
+#      plain "git fetch --prune" of the clone during the run (it deletes the
+#      local claim refs) does not stop the push: claim n+1. A failed read, at
+#      the start or before the push, is FATAL, never "claim 1". A claim lost
+#      at the push names its sha and date; a push refused for another reason
+#      never says "a concurrent run".
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -296,6 +302,32 @@ out="$(SNIP='_spl_pse_worktree "$PROMPTS_SYS_REPO" "$W12"' run W12="$W12")"; rc=
 chmod 700 "$T/fence"
 [ "$rc" = 0 ] && [ -e "$W12/.git" ] && pass "12. a stale entry of its own is replaced" || fail "12. stale (rc=$rc): $out"
 git -C "$T/fence/live" rev-parse HEAD >/dev/null 2>&1 && pass "12. a live worktree behind a closed folder keeps its entry" || fail "12. the fenced worktree lost its entry"
+
+# 13. SPL-9462: the claims come from the remote
+top13() { git -C "$T/origin.git" for-each-ref --format='%(refname:lstrip=2)' refs/prompts-sys-claims/ | sort -n | tail -1; }
+fresh13() { reset_origin; clean; C13="$(top13)"; printf '# riname\n\nRename it, %s.\n' "$1" >"$T/docs/$CMD"; }
+run13() { SNIP="${2:-} do_spl_prompts_sys_export" run DRY_RUN=0 PROMPTS_SYS_NOW=$N8 PROMPTS_SYS_STATE_DIR="$T/state13-$1" PROMPTS_SYS_EXPORT_CMD="${EX13:-$T/export}"; }
+nothing13() { [ "$(nb)" = 0 ] && [ "$(sends)" = 0 ] && [ ! -f "$T/state13-$1/last-run" ]; }
+printf '#!/bin/bash\n"%s" "$@" && git -C "%s" fetch -q --prune origin\n' "$T/export" "$T/repo" >"$T/export-prune"; chmod +x "$T/export-prune"
+fresh13 pruned; out="$(EX13="$T/export-prune" run13 prune)"; rc=$?
+[ "$C13" -gt 1 ] && [ -z "$(git -C "$T/repo" for-each-ref refs/remotes/origin/prompts-sys-claims/)" ] && [ "$rc" = 0 ] && [ "$(nb)" = 1 ] && [ "$(sends)" = 1 ] \
+  && [ "$(git -C "$T/origin.git" rev-parse "refs/prompts-sys-claims/$((C13 + 1))" 2>/dev/null)" = "$(git -C "$T/origin.git" rev-parse "$(branches)")" ] \
+  && pass "13. claims up to $C13 on the remote, the local refs pruned during the run: pushed with claim $((C13 + 1))" || fail "13. prune (rc=$rc nb=$(nb) claims=$C13): $out"
+for c in 1 2; do
+  fresh13 "read $c"; rm -f "$T/reads"
+  out="$(run13 "read$c" "git() { case \" \$* \" in *' ls-remote '*) echo x >>'$T/reads'; [ \$(wc -l <'$T/reads') -lt $c ] || return 128 ;; esac; command git \"\$@\"; };")"; rc=$?
+  [ "$rc" = 1 ] && nothing13 "read$c" && [ "$(top13)" = "$C13" ] && grep -q "FATAL prompts-sys-export: cannot read the claims" <<<"$out" \
+    && pass "13. read $c of the claims fails: FATAL, nothing pushed" || fail "13. read $c (rc=$rc nb=$(nb)): $out"
+done
+fresh13 lost; M13="$(git -C "$T/origin.git" rev-parse refs/prompts-sys-claims/1)" # not an ancestor of the run's commit
+D13="$(TZ=UTC0 git -C "$T/origin.git" log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd "$M13")"
+out="$(run13 lost "git() { case \" \$* \" in *' push '*) command git -C '$T/origin.git' update-ref refs/prompts-sys-claims/$((C13 + 1)) $M13 ;; esac; command git \"\$@\"; };")"; rc=$?
+[ "$rc" = 0 ] && nothing13 lost && grep -q "claim refs/prompts-sys-claims/$((C13 + 1)) (commit $M13 of $D13) was taken by a concurrent run" <<<"$out" \
+  && pass "13. a claim lost at the push: nothing pushed, its sha and date named" || fail "13. lost (rc=$rc nb=$(nb)): $out"
+fresh13 refused; printf '#!/bin/sh\nexit 1\n' >"$T/origin.git/hooks/pre-receive"; chmod +x "$T/origin.git/hooks/pre-receive"
+out="$(run13 refused)"; rc=$?; rm -f "$T/origin.git/hooks/pre-receive"
+[ "$rc" = 1 ] && nothing13 refused && grep -q "FATAL prompts-sys-export: the push of prompts-sys/.* failed" <<<"$out" && ! grep -q "concurrent" <<<"$out" \
+  && pass "13. a push the remote refuses: FATAL, no word of a concurrent run" || fail "13. refused (rc=$rc nb=$(nb)): $out"
 
 # 7. the wiring
 MF="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"

@@ -15,7 +15,8 @@
 # @description files equal there), it logs that branch and does nothing; the
 # @description remote enforces it across boxes: the branch goes out in one
 # @description atomic push with the claim refs/prompts-sys-claims/<n>, and a
-# @description run that lost that claim pushes nothing. One run per box: flock
+# @description run that lost that claim pushes nothing; the claims are read from
+# @description the remote (SPL-9462), a failed read is FATAL. One run per box: flock
 # @description -n on <state dir>/run.lock. A changed file that is deleted,
 # @description empty or only the export's title and stamp refuses the run.
 # @description Else, in its own worktree on origin/master, it exports the map
@@ -73,13 +74,14 @@ do_spl_prompts_sys_export() {
 
 # The run under the lock: due, fetch, open-branch check, export, guard, push.
 _spl_pse_main() {
-  local dry="$1" now="$2" hours="$3" id="$4" st="$5" wt repo open files map stamp branch head rc=0
+  local dry="$1" now="$2" hours="$3" id="$4" st="$5" wt repo open files map stamp branch head next rc=0
   _spl_pse_due "$st" "$now" "$hours" || return 0
   repo="${PROMPTS_SYS_REPO:-$APP_PATH}" wt="$st/wt"
-  # One fetch = one snapshot of the branches and the claims (R7 W2).
+  # The claims BEFORE the branches (R7 W2): a run that pushes in between has
+  # its branch in this fetch; one that pushes later took a claim >= next.
+  next="$(_spl_pse_next_claim "$repo")" || return 1
   git -C "$repo" fetch -q --prune origin '+refs/heads/master:refs/remotes/origin/master' \
-    '+refs/heads/prompts-sys/*:refs/remotes/origin/prompts-sys/*' \
-    '+refs/prompts-sys-claims/*:refs/remotes/origin/prompts-sys-claims/*' ||
+    '+refs/heads/prompts-sys/*:refs/remotes/origin/prompts-sys/*' ||
     { do_log "FATAL prompts-sys-export: git fetch failed in $repo"; return 1; }
   if open="$(_spl_pse_open_branch "$repo")"; then
     do_log "INFO prompts-sys-export: branch ${open% *} (head ${open#* }) is not landed yet; one open branch at a time, nothing done"
@@ -105,7 +107,7 @@ _spl_pse_main() {
     do_log "OK prompts-sys-export: DRY_RUN would push $branch with $(wc -l <<<"$files") file(s): $(paste -sd ' ' <<<"$files")"
     return 0
   fi
-  head="$(_spl_pse_commit_push "$wt" "$branch" "$files" "$repo")" || rc=$?
+  head="$(_spl_pse_commit_push "$wt" "$branch" "$files" "$next")" || rc=$?
   if (( rc == 2 )); then
     do_log "INFO prompts-sys-export: a concurrent run claimed the next prompts-sys branch first; $branch not pushed, nothing done"
     return 0
@@ -310,17 +312,18 @@ M
 }
 
 # One commit on a detached HEAD, pushed as refs/heads/<branch> (never master)
-# together with the claim refs/prompts-sys-claims/<n>, n = 1 + the highest
-# claim of the run's fetch, in ONE atomic push (R7 W2): two runs that both
-# saw no open branch both name the same n, and the remote takes only the
-# first; a run that fetched after it sees its branch open. Prints the head
-# sha; rc 2 = the claim was taken (a lost race), nothing pushed.
+# together with the claim refs/prompts-sys-claims/<n> in ONE atomic push (R7
+# W2). n = 1 + the highest claim, read from the remote right before the push;
+# when it is above <next>, the same read at the run's start, a run that saw no
+# open branch either pushed since, so this one lost. Two runs that read the
+# same n both name it, and the remote takes only the first. Prints the head
+# sha; rc 2 = a lost race, nothing pushed.
 # --no-verify (SPL-8292): this push is only the hand-off to the holder, so it
 # takes no box gate slot; the holder's land of the branch to master is a
 # normal push and runs the land gate. The repo is public, so _spl_pse_scan
 # runs the gate's scans on the commit first; a failure pushes nothing.
 _spl_pse_commit_push() {
-  local wt="$1" branch="$2" files="$3" repo="$4" name email n err
+  local wt="$1" branch="$2" files="$3" next="$4" name email n err
   local -a paths
   [[ "$branch" =~ ^prompts-sys/[0-9]{8}T[0-9]{6}Z$ ]] || { do_log "FATAL prompts-sys-export: refuses branch '$branch'" >&2; return 1; }
   name="${PROMPTS_SYS_GIT_NAME:-$(git -C "$wt" config user.name)}" email="${PROMPTS_SYS_GIT_EMAIL:-$(git -C "$wt" config user.email)}"
@@ -330,13 +333,11 @@ _spl_pse_commit_push() {
     git -C "$wt" -c "user.name=$name" -c "user.email=$email" commit -q -m "$(_spl_pse_msg "$branch" "$files")" ||
     { do_log "FATAL prompts-sys-export: the commit failed in $wt" >&2; return 1; }
   _spl_pse_scan "$wt" "$branch" >&2 || return 1
-  n="$(_spl_pse_next_claim "$repo")"
+  n="$(_spl_pse_next_claim "$wt")" || return 1
+  if (( n > next )); then _spl_pse_lost "$wt" "$((n - 1))" "$branch"; return 2; fi
   if ! err="$(git -C "$wt" push -q --no-verify --atomic origin "HEAD:refs/heads/$branch" "HEAD:refs/prompts-sys-claims/$n" 2>&1)"; then
     printf '%s\n' "$err" >&2
-    if git -C "$wt" ls-remote --exit-code origin "refs/prompts-sys-claims/$n" >/dev/null 2>&1; then
-      do_log "INFO prompts-sys-export: claim refs/prompts-sys-claims/$n is taken (a concurrent run), $branch not pushed" >&2
-      return 2
-    fi
+    _spl_pse_lost "$wt" "$n" "$branch" && return 2
     do_log "FATAL prompts-sys-export: the push of $branch failed (the remote); the next run retries" >&2
     return 1
   fi
@@ -360,12 +361,26 @@ _spl_pse_scan() {
   return 1
 }
 
-# 1 + the highest claim number the run's fetch saw (1 when there is none).
+# 1 + the highest claim number on the remote (1 when it has none). Never from
+# local refs: any plain "git fetch --prune" in the clone deletes those
+# (SPL-9462). A failed read is rc 1, never "claim 1".
 _spl_pse_next_claim() {
-  local max
-  max="$(git -C "$1" for-each-ref --format='%(refname:lstrip=4)' 'refs/remotes/origin/prompts-sys-claims/' |
-    grep -E '^[0-9]+$' | sort -n | tail -1)"
+  local out max
+  out="$(git -C "$1" ls-remote origin 'refs/prompts-sys-claims/*')" ||
+    { do_log "FATAL prompts-sys-export: cannot read the claims refs/prompts-sys-claims/* from the remote, nothing pushed" >&2; return 1; }
+  max="$(sed -nE 's#^[0-9a-f]+[[:space:]]refs/prompts-sys-claims/([1-9][0-9]*)$#\1#p' <<<"$out" | sort -n | tail -1)"
   printf '%s' "$(( ${max:-0} + 1 ))"
+}
+
+# _spl_pse_lost <wt> <n> <branch>: names claim <n>, which was not on the remote
+# at an earlier read of this run, by its commit and date. rc 1 = no such claim.
+_spl_pse_lost() {
+  local ref="refs/prompts-sys-claims/$2" sha at
+  sha="$(git -C "$1" ls-remote origin "$ref" | cut -f1)"
+  [[ -n "$sha" ]] || return 1
+  git -C "$1" fetch -q --no-tags origin "$ref" 2>/dev/null
+  at="$(TZ=UTC0 git -C "$1" log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd "$sha" 2>/dev/null)"
+  do_log "INFO prompts-sys-export: claim $ref (commit $sha of ${at:-an unknown date}) was taken by a concurrent run, $3 not pushed" >&2
 }
 
 # ONE note to the dispatch holder: the branch, its head, the files.

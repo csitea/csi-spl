@@ -49,6 +49,7 @@ printf 'topic=%s|scope=%s|files=%s\n' "\${SPAWN_LANE_TOPIC-<unset>}" "\${SPAWN_L
 printf 'ask=%s|by=%s\n' "\${SPAWN_ASK_ID-<unset>}" "\${SPAWN_ASK_BY-<unset>}" >"$T_TMP/spawn.ask"
 printf 'claim=%s\n' "\${SPAWN_ASK_CLAIM-<unset>}" >"$T_TMP/spawn.claim"
 printf 'asked=%s\n' "\${LANE_ISSUE_ASKED_BY-<unset>}" >"$T_TMP/spawn.asked"
+printf 'ws=%s\n' "\${SPAWN_LANE_WORKSPACES-}" >"$T_TMP/spawn.ws"
 [ -z "\${FAKE_REFUSE16:-}" ] || { echo "spawn-window: REFUSED ask-slug: ask 9123e196 is already being placed by c-001@home: not starting a second seat (hub claim, SPL-7233); nothing was spawned" >&2; exit 16; }
 [ -z "\${FAKE_RECORD:-}" ] || { mkdir -p "\$SPOOL_ROOT/c-009/lifetime"; echo "recorded by the launcher" >"\$SPOOL_ROOT/c-009/lifetime/brief.md"; }
 [ -z "\${FAKE_UNLINKED:-}" ] || { mkdir -p "\$SPOOL_ROOT/c-009"; echo "WARN: LANE ROW REFUSED: c-009 has no discussion (topic): fake" >>"\$SPOOL_ROOT/c-009/lane-unlinked.log"; }
@@ -65,8 +66,9 @@ on() {  # ROOT BOX CMD...
 }
 # The receiver is another machine: a lane variable set for the sender's side of
 # a test must not reach it through this shell, or a dropped field reads as carried.
-far_box() { ( unset SPAWN_LANE_TOPIC SPAWN_LANE_SCOPE SPAWN_LANE_FILES LANE_ISSUE_TOPIC SPAWN_ASK_CLAIM SPAWN_ASKED_BY LANE_ISSUE_ASKED_BY; on "$A" home "$@" 2>>"$T_TMP/serve.err" ); }
-serve_a() { far_box bash "$SR" --serve; }
+far_box() { ( unset SPAWN_LANE_WORKSPACES SPAWN_LANE_TOPIC SPAWN_LANE_SCOPE SPAWN_LANE_FILES LANE_ISSUE_TOPIC SPAWN_ASK_CLAIM SPAWN_ASKED_BY LANE_ISSUE_ASKED_BY; on "$A" home "$@" 2>>"$T_TMP/serve.err" ); }
+SERVE_ENV=()  # VAR=value of the receiver, for one case (18d)
+serve_a() { far_box env "${SERVE_ENV[@]}" bash "$SR" --serve; }
 calls() { [ -f "$T_TMP/spawn.calls" ] && wc -l <"$T_TMP/spawn.calls" || echo 0; }
 # A request from B in the background; A's receiver ticks until it is answered.
 # The wait is only an upper bound: a request answered at once returns at once.
@@ -311,6 +313,21 @@ on "$B" sat bash "$T_SCRIPTS/spool-send.sh" --from c-001 --to c-001@home --kind 
 serve_a
 has "18c. a hand-made bad asked_by line is served" " asked-raw" "$(tail -1 "$T_TMP/spawn.calls")"
 eq "18c. ... as the verified sender's" "asked=c-001@sat" "$(cat "$T_TMP/spawn.asked")"
+
+# ---- 18d. the lane's workspaces cross the boxes (SPL-9384) --------------------
+SPAWN_LANE_WORKSPACES=t1,ws-x req_b "$T_TMP/r18j" claude auto "$WORK" "$T_TMP/nolink.md" ws-slug
+eq "18d. the far launcher gets the workspaces this box read" "0 ws=t1,ws-x" "$(cat "$T_TMP/r18j.rc") $(cat "$T_TMP/spawn.ws")"
+SPAWN_LANE_WORKSPACES=$'t1\nkind: grok' req_b "$T_TMP/r18k" claude auto "$WORK" "$T_TMP/nolink.md" ws-bad
+eq "18d. one that is no slug list is dropped, the spawn goes on" "0 ws=" "$(cat "$T_TMP/r18k.rc") $(cat "$T_TMP/spawn.ws")"
+# the far box runs the REAL spawn-window: its own never_workspaces refuses it
+printf 'env:\n  box:\n    pick:\n      per_box: {home: {never_workspaces: [ws-x]}}\n' >"$T_TMP/ws-cnf.yaml"
+SERVE_ENV=(SPAWN_REMOTE_WINDOW_CMD="bash $T_SCRIPTS/spawn-window.sh" BOX_PICK_CNF="$T_TMP/ws-cnf.yaml" SPL_PRIVATE_CNF=/nonexistent SPL_TOPIC_WS_CMD=false)
+SPAWN_LANE_WORKSPACES=ws-x req_b "$T_TMP/r18l" claude auto "$WORK" "$T_TMP/nolink.md" ws-far 2>/dev/null
+eq "18d. a request for a workspace the far box refuses: exit 4" 4 "$(cat "$T_TMP/r18l.rc")"
+has "18d. ... by the far spawn-window's check" "workspace ws-x never runs on home" "$(cat "$T_TMP/r18l.err")"
+req_b "$T_TMP/r18m" claude auto "$WORK" "$T_TMP/nolink.md" ws-far2 2>/dev/null
+has "18d. ... and one with no workspaces line and no discussion there: unknown" "whose workspace is unknown never runs on home" "$(cat "$T_TMP/r18m.err")"
+SERVE_ENV=()
 
 SPAWN_LANE_SCOPE=$'one\nslug: evil\n---\nkind: grok' SPAWN_LANE_FILES=$'a/b.sh\nkind: grok' req_b "$T_TMP/r10e" claude auto "$WORK" "$T_TMP/nolink.md" row-flat
 eq "10. a scope with newlines stays on its one header line" "topic=<unset>|scope=one slug: evil --- kind: grok|files=a/b.sh kind: grok" "$(cat "$T_TMP/spawn.env")"

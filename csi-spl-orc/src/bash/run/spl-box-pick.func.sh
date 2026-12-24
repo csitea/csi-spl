@@ -173,7 +173,7 @@
 # @param BOX_QUOTA_REVIEW_SEAT_MAX_PCT (optional) - overrides cnf env.box.quota.review_seat_max_pct; unset everywhere = weekly_max_pct, no pass
 # @param LANE_QUOTA_LAPSE_S (optional) - s a kept reading with a reset stands with no re-read, default 36000 (0 = until its reset)
 # @param LANE_QUOTA_REREAD_S (optional) - no reading for this box: its one re-read asks claude's usage endpoint if not asked this many s, default 60
-# @param BOX_PICK_WORKSPACES (optional) - the workspace slugs the lane works for, comma or space separated (spawn-window reads them from the brief, spl_brief_workspaces); a box whose own never_workspaces lists one is not picked
+# @param BOX_PICK_WORKSPACES (optional) - the workspace slugs the lane works for, comma or space separated (spawn-window reads them from the brief, spl_brief_workspaces); "?" = unknown, refused by every box with such a list (SPL-9384); a box whose own never_workspaces lists one is not picked
 # @param BOX_PICK_CNF (optional) - default <checkout>/csi-spl-cnf/csi-spl/all.env.yaml
 # @param BOX_PICK_DISK_MOUNTS (optional) - the agent data mount candidates, first listed wins, default "/mnt/data /"
 # @param DISK_HEADROOM_BLOCK_PCT (optional) - the disk mark, as the headroom guard reads it, default 85
@@ -316,12 +316,13 @@ spl_box_pick_lane_cap() {
 # spl_box_pick_held STATS OWN -> {"<box>": why} for the boxes their own limits
 # (spl_box_limits) keep out: a limit that does not read, the latest sample's
 # mem_avail_kb under min_free_gb or missing (SPL-7875), or a never_workspaces
-# entry the lane's BOX_PICK_WORKSPACES names (SPL-8884).
+# entry the lane's BOX_PICK_WORKSPACES names (SPL-8884); "?" there, a workspace
+# nobody can name, is refused by every box with a list (SPL-9384).
 spl_box_pick_held() {
   jq -c --argjson own "$2" --arg ws "${BOX_PICK_WORKSPACES:-}" '
     [$ws | splits("[ ,]+") | select(length > 0)] as $lw
     | [.rows | group_by(.box)[] | max_by(.at) | .box as $b | .mem_avail_kb as $m | ($own[$b] // {}) as $o
-      | (first(($o.never_workspaces // [])[] | select(. as $n | $lw | index([$n]))) // null) as $nw
+      | (first(($o.never_workspaces // [])[] | select(. as $n | $lw | index([$n]))) // (if (($o.never_workspaces // []) | length) > 0 and ($lw | index(["?"])) then "unknown" else null end)) as $nw
       | {key: $b, value: (if $o.bad != null then "LIMITS \($o.bad)" elif $nw != null then "WORKSPACE \($nw) never runs here"
           elif ($o.min_free_gb // 0) == 0 then null
           elif $m == null then "MEM unknown, floor \($o.min_free_gb) GB"

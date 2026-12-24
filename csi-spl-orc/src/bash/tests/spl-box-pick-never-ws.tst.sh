@@ -100,6 +100,11 @@ for v in '[WS_X]' '[]' 'ws-x' '[ws x]'; do
 done
 [[ $n == 4 ]] && pass "2e. 4 of 4 bad never_workspaces values are LIMITS, never ignored" || fail "2e. $n of 4"
 
+place() { env PROJ_PATH="$PROJ_ROOT" APP_PATH="$REPO_ROOT" SPOOL_ROOT="$T/spool" L="$1" bash -c '
+    do_log() { echo "$*" >&2; }
+    source "'"$PROJ_ROOT"'/src/bash/run/spl-spawn-place.func.sh"
+    spl_spawn_place_pin_full box-a "$L" || echo FREE'; }
+
 # 3. the pick: box-a idle, box-b past every mark
 stats 100; cnf '{box-a: {never_workspaces: [ws-x]}}'
 out="$(run BOX_PICK_WORKSPACES=ws-x)"
@@ -113,6 +118,13 @@ out="$(run BOX_PICK_WORKSPACES=t1)"; want "3c. CONTROL another workspace's lane 
 out="$(run)"; want "3d. CONTROL no workspace -> box-a, as before" box-a
 ! grep -q WORKSPACE <<<"$out" && pass "3e. no workspace: no WORKSPACE text" || fail "3e. $out"
 stats 1; out="$(run BOX_PICK_WORKSPACES=ws-x)"; want "3f. with room on box-b the ws-x lane goes there" box-b
+# SPL-9384: "?" = the workspace is unknown
+stats 100; out="$(run BOX_PICK_WORKSPACES='t1,?')"
+want "3g. an unknown workspace -> box-a, which has a list, is held" hold '^BOX box-a .*  WORKSPACE unknown never runs here: not picked'
+got="$(place "$out")"; [[ "$got" == "box box-a WORKSPACE unknown never runs here: not picked" ]] && pass "3h. a row pinned to it waits with that reason" || fail "3h. $got"
+stats 1; out="$(run BOX_PICK_WORKSPACES='?')"; want "3i. ... with room on box-b, which has none, it goes there" box-b
+cnf; stats 100; out="$(run BOX_PICK_WORKSPACES='?')"; want "3j. CONTROL no box has a list -> box-a, as before" box-a
+cnf '{box-a: {never_workspaces: [ws-x]}}'
 
 # 4. review seats and the degraded fallback
 stats 100; out="$(run BOX_PICK_WORKSPACES=ws-x BOX_PICK_REVIEW_SEAT=1 BOX_PICK_OVERFLOW=300)"
@@ -123,10 +135,6 @@ stats 1; out="$(run BOX_PICK_WORKSPACES=ws-x)"; want "4b. every box degraded: th
 echo '{"rows":[]}' >"$T/beats.json"
 
 # 5. the placer
-place() { env PROJ_PATH="$PROJ_ROOT" APP_PATH="$REPO_ROOT" SPOOL_ROOT="$T/spool" L="$1" bash -c '
-    do_log() { echo "$*" >&2; }
-    source "'"$PROJ_ROOT"'/src/bash/run/spl-spawn-place.func.sh"
-    spl_spawn_place_pin_full box-a "$L" || echo FREE'; }
 cls() { env PROJ_PATH="$PROJ_ROOT" APP_PATH="$REPO_ROOT" SPOOL_ROOT="$T/spool" W="$1" bash -c 'do_log() { :; }; source "'"$PROJ_ROOT"'/src/bash/run/spl-spawn-place.func.sh"; spl_spawn_place_hold_class "$W"'; }
 stats 1; out="$(run BOX_PICK_WORKSPACES=ws-x)"; got="$(place "$out")"
 [[ "$got" == "box box-a WORKSPACE ws-x never runs here: not picked" ]] && pass "5a. a row pinned to the box waits with the reason" || fail "5a. $got"

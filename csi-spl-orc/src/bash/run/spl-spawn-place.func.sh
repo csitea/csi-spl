@@ -3343,9 +3343,29 @@ spl_spawn_place_brief_r() {  # SLUG
 # nothing; 1 = launch as before (both cnf switches off: at once). A seat
 # launched from a review-standing slug joins the standing seats
 # (spl_spawn_after_launched).
+# A standing seat takes its round without the launcher, so without its check of
+# a box's never_workspaces. A round of a workspace some box refuses, or of an
+# unknown one while a box has such a list, is handed to none (SPL-9384): it
+# launches, and the launcher keeps it off that box. Its second reviewer (the
+# pair) is still made, as a queue row, and launches the same way.
 spl_spawn_place_standing() {  # HOLDER ROW VENDOR SLUG BRIEF
+  ! spl_spawn_place_ws_refused "$5" "$2" || local -x REVIEW_STANDING=off
   declare -F spl_review_standing_take >/dev/null || source "$PROJ_PATH/src/bash/run/spl-review-standing.func.sh"
   spl_review_standing_take "$@"
+}
+
+# 0 when some box refuses the workspace of BRIEF's or ROW's discussion, or it
+# is unknown while a box has a never_workspaces list. No list: 1, no hub call.
+# Limits that do not read: 0, the launcher judges the row.
+spl_spawn_place_ws_refused() {  # BRIEF ROW
+  local own cnf app ws
+  declare -F spl_lane_workspaces >/dev/null || source "$PROJ_PATH/lib/bash/funcs/spl-box-limits.func.sh"
+  app="$(basename "$PROJ_PATH")"; app="${app%-orc}"
+  cnf="${BOX_PICK_CNF:-$APP_PATH/$app-cnf/$app/all.env.yaml}"
+  own="$(SPL_PRIVATE_WARN=0 spl_box_limits "$cnf" 2>/dev/null)" || return 0
+  spl_box_ws_listed "$own" || return 1
+  ws="$(spl_lane_workspaces "$1" "$(jq -r '.discussion // ""' <<<"$2")" "$(spl_brief_workspaces "$1" | paste -sd, -)" 2>/dev/null)"
+  spl_box_ws_refused "$own" "$ws"
 }
 
 # 4a. The existing launcher. The new id closes the ask; HOLD (returns 10) or

@@ -56,7 +56,7 @@ func searchIndexOff() bool {
 func (s *Server) routeSearch(mux interface {
 	HandleFunc(string, func(http.ResponseWriter, *http.Request))
 }) {
-	mux.HandleFunc("GET "+searchPath, s.viewHandler(s.handleSearch))
+	mux.HandleFunc("GET /v1/view/search", s.viewHandler(s.handleSearch)) // a literal: demo_exfil_test.go reads the routes from the source
 	mux.HandleFunc("GET /v1/view/search/operators", s.viewHandler(s.handleSearchOperators))
 }
 

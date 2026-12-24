@@ -7,6 +7,9 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/csitea/csi-spl/spool-hub-api/internal/msg"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/wire"
 )
 
 // Spec 212 row M2 (SPL-8921): a message that names an issue id gets that id
@@ -58,6 +61,8 @@ type issueTagFixture struct {
 	s    Store
 	a, b string
 	at   time.Time
+	// disc is the discussion of a's issue n at disc[n-1].
+	disc []string
 }
 
 func newIssueTagFixture(t *testing.T, s Store) issueTagFixture {
@@ -68,8 +73,26 @@ func newIssueTagFixture(t *testing.T, s Store) issueTagFixture {
 		if _, err := s.(Issues).CreateIssue(context.Background(), Issue{TenantID: tid, Title: "i", TaskID: task, Discussions: []string{task}, CreatedBy: "HUM-1"}, f.at); err != nil {
 			t.Fatal(err)
 		}
+		if tid == f.a {
+			f.disc = append(f.disc, task)
+		}
 	}
 	return f
+}
+
+// msgIn is a card of topic task in the workspace a, not stored.
+func (f issueTagFixture) msgIn(task, body string) Message {
+	m := msgFor(f.a, task, "box-b", f.at, f.at, `{"n":"`+uuid4()+`"}`)
+	m.Channel, m.Body = "devel", body
+	return m
+}
+
+func (f issueTagFixture) insert(t *testing.T, m Message) string {
+	t.Helper()
+	if ok, err := f.s.InsertMessage(context.Background(), m); err != nil || !ok {
+		t.Fatalf("insert: %v %v", ok, err)
+	}
+	return m.MsgID
 }
 
 // post stores a card of a new topic in tid, sent by an agent, with body.
@@ -183,6 +206,154 @@ func TestMessageIssueTagGoesWithDeletedIssue(t *testing.T) {
 				t.Fatal(err)
 			}
 			tagsAre(t, "cascade", msgTagsOf(t, s, f.a, msg))
+		})
+	}
+}
+
+// TestMessageIssueTagInsertSent (SPL-8921): a member's send (InsertMessageSent)
+// is tagged as a plain insert; its resend changes nothing.
+// RED CONTROL: insertMessageRow without its syncIssueTagsTx tags nothing.
+func TestMessageIssueTagInsertSent(t *testing.T) {
+	for name, s := range drivers(t) {
+		t.Run(name, func(t *testing.T) {
+			f, ctx := newIssueTagFixture(t, s), context.Background()
+			m := f.msgIn(uuid4(), "SPL-2 then SPL-1")
+			for i, want := range []bool{true, false} {
+				if ok, err := s.(SentInserter).InsertMessageSent(ctx, m, f.at.Add(time.Hour)); err != nil || ok != want {
+					t.Fatalf("send %d: %v %v, want %v", i, ok, err, want)
+				}
+				tagsAre(t, "sent", msgTagsOf(t, s, f.a, m.MsgID), auto("spl-1"), auto("spl-2"))
+			}
+		})
+	}
+}
+
+// TestMessageIssueTagMirrored (SPL-8921, spec 212 4.3): InsertMirrored tags
+// the DM and its channel copy, each on its own write; a resend changes
+// nothing; an edit of the DM reconciles both; a body with no key tags none.
+// RED CONTROL: Postgres.InsertMirrored without syncIssueTagsTx: both read [].
+func TestMessageIssueTagMirrored(t *testing.T) {
+	for name, s := range drivers(t) {
+		t.Run(name, func(t *testing.T) {
+			f := newIssueTagFixture(t, s)
+			dm, cp := f.mirror(t, "SPL-1 and SPL-99")
+			again := cp // the hub mints the copy's id per send
+			again.MsgID = uuid4()
+			for i, c := range []Message{cp, again} {
+				if ok, err := s.(DMMirror).InsertMirrored(context.Background(), dm, time.Time{}, c, time.Time{}); err != nil || ok != (i == 0) {
+					t.Fatalf("send %d: %v %v", i, ok, err)
+				}
+				tagsAre(t, "dm", msgTagsOf(t, s, f.a, dm.MsgID), auto("spl-1"))
+				tagsAre(t, "copy", msgTagsOf(t, s, f.a, cp.MsgID), auto("spl-1"))
+			}
+			f.edit(t, f.a, dm.MsgID, "SPL-2 now")
+			tagsAre(t, "dm edit", msgTagsOf(t, s, f.a, dm.MsgID), auto("spl-2"))
+			tagsAre(t, "copy edit", msgTagsOf(t, s, f.a, cp.MsgID), auto("spl-2"))
+			if topicTagExists(t, s, f.a, "spl-1") {
+				t.Error("spl-1 is linked by nothing and must be pruned")
+			}
+			dm, cp = f.mirror(t, "no key")
+			if ok, err := s.(DMMirror).InsertMirrored(context.Background(), dm, time.Time{}, cp, time.Time{}); err != nil || !ok {
+				t.Fatalf("no key: %v %v", ok, err)
+			}
+			tagsAre(t, "dm no key", msgTagsOf(t, s, f.a, dm.MsgID))
+			tagsAre(t, "copy no key", msgTagsOf(t, s, f.a, cp.MsgID))
+		})
+	}
+}
+
+// mirror is a DM and its channel copy (a real envelope: an edit re-encodes it).
+func (f issueTagFixture) mirror(t *testing.T, body string) (Message, Message) {
+	t.Helper()
+	dm, cp := f.msgIn(uuid4(), body), f.msgIn(uuid4(), body)
+	dm.Channel, cp.MirrorOf = "", dm.MsgID
+	inner, err := msg.Canonical(&msg.Message{V: 1, MsgID: cp.MsgID, TaskID: cp.TaskID, TS: f.at.Format(time.RFC3339),
+		From: "GRK-03", To: "CLE-07", Kind: "note", Body: body})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cp.Env, err = (&wire.Envelope{FromBox: "box-a", ToBox: "box-b", Channel: cp.Channel, Msg: inner}).Marshal(); err != nil {
+		t.Fatal(err)
+	}
+	return dm, cp
+}
+
+// TestMessageIssueTagMerge (SPL-8921): a merge is an edit of the kept
+// message; the dropped one's links go and its tag is pruned.
+// RED CONTROL: drop syncIssueTagsTx from applyEditTx: keep reads [].
+func TestMessageIssueTagMerge(t *testing.T) {
+	for name, s := range drivers(t) {
+		t.Run(name, func(t *testing.T) {
+			f, task := newIssueTagFixture(t, s), uuid4()
+			keep, drop := f.insert(t, f.msgIn(task, "no key")), f.insert(t, f.msgIn(task, "SPL-1 and SPL-2"))
+			e := Edit{Body: "merged, SPL-2", Msg: []byte(`{"v":1}`), Env: []byte(`{"e":1}`), EditedBy: "HUM-1", EditedAt: f.at}
+			if _, err := s.MergeMessages(context.Background(), f.a, keep, drop, e); err != nil {
+				t.Fatal(err)
+			}
+			tagsAre(t, "keep", msgTagsOf(t, s, f.a, keep), auto("spl-2"))
+			tagsAre(t, "drop", msgTagsOf(t, s, f.a, drop))
+			if topicTagExists(t, s, f.a, "spl-1") || !topicTagExists(t, s, f.a, "spl-2") {
+				t.Error("want spl-1 pruned and spl-2 kept")
+			}
+		})
+	}
+}
+
+// TestMessageIssueTagCap (SPL-8921): with 9 manual tags only the body's first
+// key fits under the cap of 10; an edit that drops it frees its place.
+// RED CONTROL: planIssueTags without n < TopicTagsMax: the edit fails with
+// ErrTooManyTopicTags on Postgres, Memory holds 11.
+func TestMessageIssueTagCap(t *testing.T) {
+	for name, s := range drivers(t) {
+		t.Run(name, func(t *testing.T) {
+			f := newIssueTagFixture(t, s)
+			msg := f.post(t, f.a, "none yet")
+			var hand []MessageTag
+			for i := range TopicTagsMax - 1 {
+				slug := "m-" + string(rune('a'+i))
+				f.manual(t, f.a, msg, slug, "")
+				hand = append(hand, manual(slug))
+			}
+			f.edit(t, f.a, msg, "SPL-3 before SPL-1")
+			tagsAre(t, "one place", msgTagsOf(t, s, f.a, msg), append(hand[:len(hand):len(hand)], auto("spl-3"))...)
+			f.edit(t, f.a, msg, "SPL-1 and SPL-2")
+			tagsAre(t, "freed", msgTagsOf(t, s, f.a, msg), append(hand[:len(hand):len(hand)], auto("spl-1"))...)
+		})
+	}
+}
+
+// TestMessageIssueTagGoesWithDiscussion (SPL-8921): a topic delete
+// soft-deletes its open issue, whose automatic tags go from every other
+// topic's messages. A tag stays while any link holds it (spl-1 by hand,
+// spl-3 on a second message) and is pruned with its last link.
+// RED CONTROL: drop dropIssueTagsTx from followDeleteTx and spl-1 stays.
+func TestMessageIssueTagGoesWithDiscussion(t *testing.T) {
+	for name, s := range drivers(t) {
+		t.Run(name, func(t *testing.T) {
+			f, ctx := newIssueTagFixture(t, s), context.Background()
+			card := []string{f.insert(t, f.msgIn(f.disc[0], "one")), f.insert(t, f.msgIn(f.disc[1], "two"))}
+			msg := f.post(t, f.a, "SPL-1, SPL-2 and SPL-3")
+			hand, second := f.post(t, f.a, "by hand"), f.post(t, f.a, "SPL-3 too")
+			f.manual(t, f.a, hand, "SPL-1", "")
+			for i, want := range [][]MessageTag{{auto("spl-2"), auto("spl-3")}, {auto("spl-3")}} {
+				set, err := s.DeleteTopic(ctx, f.a, card[i], f.disc[i], "HUM-1", f.at)
+				if err != nil || len(set.Followed) != 1 || set.Followed[0].Number != i+1 {
+					t.Fatalf("delete %d: followed %+v, %v", i+1, set.Followed, err)
+				}
+				tagsAre(t, "msg", msgTagsOf(t, s, f.a, msg), want...)
+			}
+			tagsAre(t, "hand", msgTagsOf(t, s, f.a, hand), manual("spl-1"))
+			if !topicTagExists(t, s, f.a, "spl-1") || topicTagExists(t, s, f.a, "spl-2") {
+				t.Error("want spl-1 kept by its manual link and spl-2 pruned")
+			}
+			f.edit(t, f.a, msg, "none")
+			if !topicTagExists(t, s, f.a, "spl-3") {
+				t.Error("spl-3 is still on the second message")
+			}
+			f.edit(t, f.a, second, "none")
+			if topicTagExists(t, s, f.a, "spl-3") {
+				t.Error("spl-3 lost its last link and must be pruned")
+			}
 		})
 	}
 }

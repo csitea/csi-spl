@@ -81,7 +81,7 @@ inst() { SNIPPET="PROJ_PATH=$O; do_install_box_crons" in_orc BOX_CRONS_CRONTAB="
 V="$(SNIPPET='spl_run_paths && printf %s "$SPL_VAR_APP_DIR"' in_orc 2>/dev/null)"
 [ -n "$V" ] || fail "1. cannot derive SPL_VAR_APP_DIR for the real-manifest case"
 out="$(SNIPPET='do_install_box_crons' in_orc BOX_CRONS_CRONTAB="$T/fake-crontab" BOX_CRONS_ALLOW_WORKTREE=1 2>&1)"; rc=$?
-[ "$rc" -eq 0 ] && [ "$(grep -c '^  +.* # csi-spl:box-cron:[a-z0-9-]*$' <<<"$out")" = 72 ] \
+[ "$rc" -eq 0 ] && [ "$(grep -c '^  +.* # csi-spl:box-cron:[a-z0-9-]*$' <<<"$out")" = 73 ] \
   && grep -q "^  +2-59/5 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/claude-account-moves/claude-account-moves.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/claude-account-moves-cron.sh' >> '$V/claude-account-moves/cron.log' 2>&1 # csi-spl:box-cron:claude-account-moves$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/claude-account-moves-cron.sh" ] \
   && grep -q "^  +\* \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/agy-cred-sync/agy-cred-sync.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/agy-cred-sync-cron.sh' >> '$V/agy-cred-sync/cron.log' 2>&1 # csi-spl:box-cron:agy-cred-sync$" <<<"$out" \
@@ -166,12 +166,12 @@ out="$(SNIPPET='do_install_box_crons' in_orc BOX_CRONS_CRONTAB="$T/fake-crontab"
   && pass "1. the real manifest plans C1..C4, the daily msg-unreadable run, the nightly box state backup, the CI red note, the login self-heal, the every-agent rotation, the uplink probe, the hourly qas CI accept, the hourly owner digest, the hourly landed-fix close, the weekly issue key rate, the GC agent start, the reverse tunnel, the token burn collector, the 5-min topic status card, the daily exchange rates fetch and the weekly tax index sync (spec 143 S5, SPL-6899) and the every-minute push orphan check, the half-hourly restore drill red note and the 5-min second login sync and the every-minute box file follower (spec 160 B1) and the 5-min weekly limit alert (SPL-3849) and the 5-min archived-discussion seat free (SPL-3983) and the every-minute paused-discussion seat free (spec 179 B5) and the 2-min lane self-check (spec 179 11, SPL-7331) and the 15-min night zombie-topic sweep (spec 166 B6) and the 15-min night reflection (spec 166 B8) and the every-minute agent steps log (SPL-4693) and the every-minute box link 7-min watcher (SPL-4816) and the half-hourly Outlook sync tick (SPL-5784) and the 5-min discussion priority sync (SPL-4813) and the hourly event-log reader (spec 162 T7, SPL-5882) and the hourly prompts-sys export tick (SPL-7088) and the daily box OS check (SPL-7330) and the every-minute CPU guard (SPL-7426) and the daily agent model audit (SPL-7759) and the 5-min review-line verifier (spec 206 R05, SPL-7812) and the every-minute agy login push (SPL-7877) and the every-minute grok login push (SPL-8611) and the two 5-min Auth Replicator rows (SPL-7854) and the 5-min Claude account moves (SPL-8389) and the 5-min main checkout fast-forward (SPL-8010) and the every-minute lane rebase tick (SPL-8237) and the Monday cost check poke (SPL-8833) from this checkout (the reliability round rows: reliability-checks-cron.tst.sh)" || fail "1. real manifest (rc $rc: $out)"
 
 out="$(inst)"; rc=$?
-[ "$rc" -eq 0 ] && [ "$(grep -c '^  +' <<<"$out")" = 73 ] && [ "$(grep -c "^  -.*$E" <<<"$out")" = 6 ] \
-  && pass "2. the dry run prints the diff: +72 tagged, -6 engine lines" || fail "2. dry-run diff (rc $rc: $out)"
+[ "$rc" -eq 0 ] && [ "$(grep -c '^  +' <<<"$out")" = 74 ] && [ "$(grep -c "^  -.*$E" <<<"$out")" = 6 ] \
+  && pass "2. the dry run prints the diff: +73 tagged, -6 engine lines" || fail "2. dry-run diff (rc $rc: $out)"
 cmp -s "$CT" "$T/crontab.orig" && pass "2. ...and changes nothing" || fail "2. the dry run wrote the crontab"
 
 out="$(inst DRY_RUN=0)"; rc=$?
-[ "$rc" -eq 0 ] && [ "$(grep -c ' # csi-spl:box-cron:[a-z0-9-]*$' "$CT")" = 72 ] && pass "3. DRY_RUN=0 adds seventy-two tagged lines" || fail "3. tagged ($out; $(cat "$CT"))"
+[ "$rc" -eq 0 ] && [ "$(grep -c ' # csi-spl:box-cron:[a-z0-9-]*$' "$CT")" = 73 ] && pass "3. DRY_RUN=0 adds seventy-three tagged lines" || fail "3. tagged ($out; $(cat "$CT"))"
 [ "$(grep -v ' # csi-spl:box-cron:[a-z0-9-]*$' "$CT" | grep -c "$E/" )" = 1 ] && grep -q 'dotfiles/scripts/wifi-up.sh' "$CT" \
   && pass "3. ...no engine job left but the unlisted one" || fail "3. engine lines left: $(grep "$E/" "$CT")"
 cmp -s <(grep -v ' # csi-spl:box-cron:[a-z0-9-]*$' "$CT") "$T/crontab.kept" && pass "3. ...every other line kept, in order" || fail "3. other lines changed"
@@ -392,7 +392,7 @@ want_11h=$'desk#1|a # b|tag#1|desk#1|a # b|desk#1|paused-seats-free|\ndesk#1|a #
 # none of the role rows and says SKIP for each, keeps a line of one already
 # there, and check does not call them missing; BOX_CRONS_ONLY still installs
 # cpu-guard (SPL-7524); box.env BOX_CRONS_ROLES=finance takes tax-sync only.
-ROLE_ROWS="graft-index-refresh graft-index-final box-state-backup topic-prio-sync issue-key-rate reverse-tunnel tax-sync outlook-import cpu-guard agent-steps-log evlog-read orch-watch seat-wake-3a2fc7b5-csi229 seat-wake-3a2fc7b5-csi230 seat-wake-3a2fc7b5-csi226-228 seat-wake-3a2fc7b5-csi225 cost-check-poke"
+ROLE_ROWS="graft-index-refresh graft-index-final box-state-backup topic-prio-sync issue-key-rate reverse-tunnel tax-sync outlook-import cpu-guard agent-steps-log evlog-read orch-watch seat-wake-3a2fc7b5-csi229 seat-wake-3a2fc7b5-csi230 seat-wake-3a2fc7b5-csi226-228 seat-wake-3a2fc7b5-csi225 seat-wake-daily-4e841f17-gig cost-check-poke"
 cp "$T/crontab.orig" "$CT"
 out="$(inst BOX_CRONS_ROLES=)"; rc=$?
 bad=""; for r in $ROLE_ROWS; do
@@ -400,7 +400,7 @@ bad=""; for r in $ROLE_ROWS; do
   grep -q "^SKIP box-cron:$r (roles [a-z-]*; this box's BOX_CRONS_ROLES: none): not this box's row" <<<"$out" || bad+=" noskip:$r"
 done
 [ "$rc" -eq 0 ] && [ -z "$bad" ] && grep -q '^  +.* # csi-spl:box-cron:ci-red-note$' <<<"$out" \
-  && pass "12a. a box with no roles: a plain install plans none of the 17 role rows (one SKIP each), the plain rows still" \
+  && pass "12a. a box with no roles: a plain install plans none of the 18 role rows (one SKIP each), the plain rows still" \
   || fail "12a. roles install (rc $rc:$bad)"
 cp "$T/crontab.orig" "$CT"; echo "43 5 * * 3 /bin/bash '/x/tax-sync-cron.sh' >> '/x/cron.log' 2>&1 # csi-spl:box-cron:tax-sync" >>"$CT"
 out="$(inst BOX_CRONS_ROLES= DRY_RUN=0)"; rc=$?
@@ -439,14 +439,14 @@ out="$(inst BOX_CRONS_MANIFEST="$T/bad12.manifest")"; rc=$?
 WAKE_TASK=3a2fc7b5-c6c7-5e41-928a-5b767bf02287
 WAKE_TAIL="deadline passed; check for an answer, move to diss (FAILED) or answered"
 MAN="$PROJ_ROOT/cnf/box-crons/box-crons.manifest" WL="$PROJ_ROOT/cnf/box-crons/seat-wakes.list"
-rows13="$(awk -F'|' '!/^[[:space:]]*(#|$)/ {for (i = 1; i <= NF; i++) gsub(/^[[:space:]]+|[[:space:]]+$/, "", $i); if ($1 ~ /^seat-wake-/) print $1 "|" $2 "|" $3 "|" $4 "|" $7}' "$MAN")"
+rows13="$(awk -F'|' '!/^[[:space:]]*(#|$)/ {for (i = 1; i <= NF; i++) gsub(/^[[:space:]]+|[[:space:]]+$/, "", $i); if ($1 ~ /^seat-wake-/ && $1 !~ /^seat-wake-daily-/) print $1 "|" $2 "|" $3 "|" $4 "|" $7}' "$MAN")"
 want13="seat-wake-3a2fc7b5-csi229|55 18-20 22 12 *|src/bash/scripts/seat-wake-cron.sh|seat-wake/cron.log|home
 seat-wake-3a2fc7b5-csi230|53 15-17 24 12 *|src/bash/scripts/seat-wake-cron.sh|seat-wake/cron.log|home
 seat-wake-3a2fc7b5-csi226-228|15 12-14 26 12 *|src/bash/scripts/seat-wake-cron.sh|seat-wake/cron.log|home
 seat-wake-3a2fc7b5-csi225|37 6-8 27 12 *|src/bash/scripts/seat-wake-cron.sh|seat-wake/cron.log|home"
 [ "$rows13" = "$want13" ] && [ -x "$PROJ_ROOT/src/bash/scripts/seat-wake-cron.sh" ] \
   && pass "13a. the four seat-wake rows: the schedules, the script, role home only" || fail "13a. rows (got: $rows13)"
-ats13="$(awk -F'|' '!/^[[:space:]]*(#|$)/ {gsub(/[[:space:]]/, "", $1); print $1}' "$WL")"
+ats13="$(awk -F'|' '!/^[[:space:]]*(#|$)/ && $1 !~ /^[[:space:]]*daily/ {gsub(/[[:space:]]/, "", $1); print $1}' "$WL")"
 bad=""; n=0
 while IFS='|' read -r _ sched _; do
   n=$((n + 1)); at="$(sed -n "${n}p" <<<"$ats13")"
@@ -461,11 +461,13 @@ done <<<"$rows13"
   && pass "13c. the list holds the four wakes to c-115 on task 3a2fc7b5" || fail "13c. list ($(cat "$WL"))"
 
 SB="$T/wake13"; mkdir -p "$SB/spool/dispatch"
+# the one-shot cases run on the list's one-shot rows only (the daily row: 13n..)
+grep -v '^[[:space:]]*daily' "$WL" >"$SB/oneshot.list"
 printf 'LEASE_ORCH=c-001\n' >"$SB/spool/dispatch/lease.conf"
 printf 'SPOOL_BOX_TAG=box-a # box-local\n' >"$SB/box.env"
 printf '#!/bin/bash\necho call >>%q\nprintf "%%s\\n" "$@" >>%q\nexit "${SEND_RC:-0}"\n' "$SB/calls" "$SB/args" >"$SB/send"
 wake() { env -u SPOOL_BOX_TAG -u SEAT_WAKE_FROM SEAT_WAKE_NOW="$1" SEAT_WAKE_ALLOW_WORKTREE=1 SEAT_WAKE_STATE_DIR="$SB/state" SEAT_WAKE_SEND_BIN="$SB/send" \
-  SPOOL_ROOT="$SB/spool" SPOOL_BOX_ENV="${BOXENV13:-$SB/box.env}" SEAT_WAKE_LIST="${LIST13:-$WL}" bash "$PROJ_ROOT/src/bash/scripts/seat-wake-cron.sh" 2>&1; }
+  SPOOL_ROOT="$SB/spool" SPOOL_BOX_ENV="${BOXENV13:-$SB/box.env}" SEAT_WAKE_LIST="${LIST13:-$SB/oneshot.list}" bash "$PROJ_ROOT/src/bash/scripts/seat-wake-cron.sh" 2>&1; }
 calls() { grep -c call "$SB/calls" 2>/dev/null || echo 0; }
 T229="$(date -u -d 2026-12-22T18:55Z +%s)"
 out="$(wake $((T229 - 3600)))"; rc=$?
@@ -506,6 +508,76 @@ out="$(SEND_RC=6 wake "$T229")"; rc=$?
 [ "$rc" = 0 ] && grep -q 'SENT 2026-12-22T18:55Z .*(send rc 6)' <<<"$out" && [ -e "$SB/state/2026-12-22T18:55Z-c-115-3a2fc7b5.sent" ] \
   && out="$(SEND_RC=6 wake $((T229 + 3600)))" && [ "$(calls)" = 3 ] \
   && pass "13m. spool-send.sh rc 6 (delivered, poke refused) marks it (rc 0); the next hour sends no duplicate" || fail "13m. rc 6 (rc $rc: calls $(calls): $out)"
+
+# 13n..13v. SPL-9397: the daily form. One list row `daily@<zone> HH:MM ...`
+# wakes a seat every day at those local times (zone Europe/Helsinki, so summer
+# time does not move them): each slot is sent at most once per day (the mark
+# carries the local date and the slot), only in [slot, slot + 60 min), never a
+# backlog. The row: c-856, task 4e841f17-..., 08:00 12:00 16:00 20:00
+# Helsinki; its manifest trigger (role home) fires inside every slot's window
+# at a box clock of UTC+0..+2, winter and summer.
+GIG_TASK=4e841f17-78b9-59eb-bdd0-54bdbcc48eb1
+GIG_BODY="WAKE gig check: run your 4-hourly check now (SPL-9207)"
+grep -qxF "daily@Europe/Helsinki 08:00 12:00 16:00 20:00 | c-856 | $GIG_TASK | $GIG_BODY" "$WL" \
+  && [ "$(grep -c '^[[:space:]]*daily' "$WL")" = 1 ] \
+  && pass "13n. the list holds ONE daily row: c-856, task 4e841f17-..., 08/12/16/20 Helsinki, the brief's body" || fail "13n. daily row ($(grep daily "$WL"))"
+row13o="$(awk -F'|' '!/^[[:space:]]*(#|$)/ {for (i = 1; i <= NF; i++) gsub(/^[[:space:]]+|[[:space:]]+$/, "", $i); if ($1 ~ /^seat-wake-daily-/) print $1 "|" $2 "|" $3 "|" $4 "|" $5 "|" $6 "|" $7}' "$MAN")"
+bad=""
+read -r dm dh _ <<<"$(cut -d'|' -f2 <<<"$row13o")"
+[[ "$dm" == */* && "$dh" == *-* ]] || bad+=" schedule-shape:$dm.$dh"
+for day in 2026-12-24 2027-06-24; do
+  for slot in 08:00 12:00 16:00 20:00; do
+    [ -z "$bad" ] || break 2
+    s="$(TZ=Europe/Helsinki date -d "$day $slot" +%s)"
+    for off in 0 1 2; do
+      hit=0
+      for ((t = s; t < s + 3600; t += 60)); do
+        read -r lm lh < <(TZ="Etc/GMT-$off" date -d "@$t" '+%-M %-H')
+        ((lm % ${dm#*/} == 0 && lh >= ${dh%-*} && lh <= ${dh#*-})) && { hit=1; break; }
+      done
+      ((hit)) || bad+=" $day.$slot@UTC+$off"
+    done
+  done
+done
+[ "$row13o" = "seat-wake-daily-4e841f17-gig|*/10 5-20 * * *|src/bash/scripts/seat-wake-cron.sh|seat-wake/cron.log|||home" ] && [ -z "$bad" ] \
+  && pass "13o. the daily trigger row (role home) fires inside each slot's 60 min at a box clock of UTC+0/+1/+2, winter and summer" \
+  || fail "13o. daily trigger (row: $row13o; misses:$bad)"
+SB="$T/daily13"; mkdir -p "$SB/spool/dispatch"
+printf 'LEASE_ORCH=c-001\n' >"$SB/spool/dispatch/lease.conf"
+printf 'SPOOL_BOX_TAG=box-a # box-local\n' >"$SB/box.env"
+printf '#!/bin/bash\necho call >>%q\nprintf "%%s\\n" "$@" >>%q\nexit "${SEND_RC:-0}"\n' "$SB/calls" "$SB/args" >"$SB/send"
+grep '^[[:space:]]*daily' "$WL" >"$SB/daily.list"
+hel() { TZ=Europe/Helsinki date -d "$1" +%s; }
+dwake() { LIST13="$SB/daily.list" wake "$(hel "$1")"; }
+out="$(dwake '2026-12-24 12:05')"; rc=$?
+printf '%s\n' --from c-001 --to c-856@box-a --kind task --task "$GIG_TASK" --body "$GIG_BODY" >"$SB/want"
+[ "$rc" = 0 ] && [ "$(calls)" = 1 ] && cmp -s "$SB/args" "$SB/want" && grep -q 'SENT daily 2026-12-24 12:00 Europe/Helsinki --from c-001 --to c-856@box-a' <<<"$out" \
+  && pass "13p. a due slot (12:05 Helsinki, winter): ONE send, --from role seat 1 --to c-856@<this box> --task 4e841f17-... --body WAKE gig check ..." \
+  || fail "13p. daily send (rc $rc: $out; args: $(cat "$SB/args" 2>/dev/null))"
+out="$(dwake '2026-12-24 12:55')"; rc=$?
+[ "$rc" = 0 ] && [ "$(calls)" = 1 ] && grep -q 'OK no wake due' <<<"$out" \
+  && pass "13q. a second trigger in the same slot's window: nothing sent (the dated mark)" || fail "13q. resend (rc $rc: calls $(calls): $out)"
+out="$(dwake '2026-12-25 12:00')"; rc=$?
+[ "$rc" = 0 ] && [ "$(calls)" = 2 ] && [ -e "$SB/state/daily-2026-12-25T1200-c-856-4e841f17.sent" ] \
+  && pass "13r. the next day's same slot: sent again (mark daily-2026-12-25T1200-...)" || fail "13r. next day (rc $rc: calls $(calls): $out)"
+out=""
+for at in '2026-12-25 13:00' '2026-12-25 11:59' '2026-12-25 07:00' '2026-12-25 21:30'; do out+="$(dwake "$at")"$'\n'; done
+[ "$(calls)" = 2 ] && ! grep -q 'SKIP' <<<"$out" \
+  && pass "13s. outside every slot's window (13:00, 11:59, 07:00, 21:30 Helsinki): nothing sent, no SKIP line (no backlog)" || fail "13s. outside (calls $(calls): $out)"
+out="$(dwake '2027-06-24 08:30')"; rc=$?
+[ "$rc" = 0 ] && [ "$(calls)" = 3 ] && [ "$(date -u -d "@$(hel '2027-06-24 08:00')" +%H)" = 05 ] \
+  && pass "13t. summer time: 08:30 Helsinki (05:30Z) sends the 08:00 slot, local time kept" || fail "13t. summer (rc $rc: calls $(calls): $out)"
+rm -rf "$SB/state"; out="$(SEND_RC=13 dwake '2026-12-24 16:10')"; rc=$?
+[ "$rc" = 1 ] && grep -q 'FAIL daily 2026-12-24 16:00' <<<"$out" && out="$(dwake '2026-12-24 16:20')" && [ "$(calls)" = 5 ] \
+  && pass "13u. a failed daily send leaves no mark (rc 1); the next trigger in the window sends it" || fail "13u. retry (rc $rc: calls $(calls): $out)"
+bad=""
+for at in 'daily@Europe/Helsinki 8:00' 'daily@Europe/Helsinki 24:00' 'daily@Mars/Base 08:00' 'daily@Europe/Helsinki' 'daily 08:00'; do
+  printf '%s | c-856 | %s | WAKE x\n' "$at" "$GIG_TASK" >"$SB/bad.list"
+  o="$(LIST13="$SB/bad.list" wake "$(hel '2026-12-24 08:00')")"; r=$?
+  [ "$r" = 2 ] && grep -q 'FATAL .*line 1: at must be YYYY-MM-DDTHH:MMZ or daily@<zone> HH:MM' <<<"$o" || bad+=" [$at] rc $r"
+done
+[ -z "$bad" ] && [ "$(calls)" = 5 ] && pass "13v. a malformed daily row (8:00, 24:00, an unknown zone, no slot, no zone) refuses the list (rc 2), nothing sent" \
+  || fail "13v. bad daily:$bad (calls $(calls))"
 
 
 # 14. SPL-8833: the cost-check-poke row (role finance: the box that keeps the

@@ -7,7 +7,7 @@
       <span v-for="tag in store.active" :key="tag" class="mtf__chip" data-testid="msg-tag-filter-chip" :data-tag="tag">
         #{{ tag }}
         <button type="button" class="mtf__x" data-testid="msg-tag-filter-remove" :aria-label="t('message_tags.remove_aria', { tag })" :title="t('message_tags.remove_aria', { tag })" @click="store.remove(tag)">×</button>
-        <NuxtLink v-if="issueHrefOf(tag)" class="mtf__issue" data-testid="msg-tag-open-issue" :data-tag="tag" :to="issueHrefOf(tag)">{{ t('message_tags.open_issue') }}</NuxtLink>
+        <NuxtLink v-if="issueHrefOf(tag)" class="mtf__issue" data-testid="msg-tag-open-issue" :data-tag="tag" :to="issueHrefOf(tag)" :aria-label="openIssueName(tag)">{{ t('message_tags.open_issue') }}</NuxtLink>
       </span>
       <button type="button" class="mtf__clear" data-testid="msg-tag-filter-clear" :title="t('message_tags.clear_hint')" @click="store.clear()">{{ t('message_tags.clear') }}</button>
     </div>
@@ -17,7 +17,7 @@
     <ol class="mtf__rows" data-testid="msg-tag-filter-rows">
       <li v-for="m in store.rows" :key="m.msg_id" class="mtf__row" data-testid="msg-tag-filter-row" :data-msg-id="m.msg_id" :data-task-id="m.task_id">
         <NuxtLink class="mtf__source" data-testid="msg-tag-source" :to="sourceTo(m)" @click="store.clear()">{{ sourceText(m) }}</NuxtLink>
-        <MessageCard :msg="m" />
+        <MessageCard :msg="m" msg-tag-chips />
       </li>
     </ol>
     <button v-if="store.next" type="button" class="mtf__more" data-testid="msg-tag-filter-more" :disabled="store.loading" @click="store.more()">{{ t('message_tags.more') }}</button>
@@ -37,6 +37,10 @@ const store = useMessageTagsStore()
 function issueHrefOf(slug: string): string {
   return activeIssueLinker()?.inline(slug.toUpperCase()) || ''
 }
+/* R7 W4: each link names its issue ("Open issue SPL-12"), so two active issue tags read apart */
+function openIssueName(slug: string): string {
+  return t('message_tags.open_issue') + ' ' + slug.toUpperCase()
+}
 function sourceText(m: SpoolMessage): string {
   const where = m.channel ? '#' + m.channel : t('message_tags.dm')
   return t('message_tags.source', { where, title: m.topic_title || t('topic.title') })
@@ -48,11 +52,15 @@ function sourceTo(m: SpoolMessage) {
   return m.channel ? localePath({ path: '/channel/' + m.channel, query: { topic: task }, hash }) : localePath('/t/' + encodeURIComponent(task)) + hash
 }
 
-/* Escape leaves the filter, unless a field or a dialog has it */
+/* Escape leaves the filter, unless a field, a menu or a dialog has it. R7 W3: an open
+   dialog, menu, picker or status card above the filter owns Escape even when focus is on
+   the body or outside it; this listener may run before theirs, so ask the page. */
+const ESC_OWNERS = '.point-menu, .kind-picker, .emoji-picker, .status-strip__card, [role="dialog"][aria-modal="true"], dialog[open]'
 function onKey(e: KeyboardEvent) {
   if (e.key !== 'Escape' || e.defaultPrevented) return
   const el = e.target as HTMLElement | null
-  if (el && (el.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]'))) return
+  if (el?.closest?.('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"]')) return
+  if (document.querySelector(ESC_OWNERS)) return
   store.clear()
 }
 onMounted(() => window.addEventListener('keydown', onKey))
@@ -97,7 +105,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
 .mtf__note { margin: 0; padding: 0 8px; color: var(--color-muted); }
 .mtf__rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .mtf__row { min-width: 0; }
-.mtf__source { display: inline-block; margin-inline-start: 8px; color: var(--color-muted); font-size: 0.75rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mtf__source { display: inline-block; margin-inline-start: 8px; color: var(--color-muted); font-size: 0.75rem; max-width: calc(100% - 8px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (pointer: coarse) {
   .mtf__x, .mtf__clear { min-width: 44px; min-height: 44px; }
 }

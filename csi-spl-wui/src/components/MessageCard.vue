@@ -712,6 +712,9 @@ const props = defineProps<{
   pinnedNew?: boolean
   /** spec 186 7.1.6 (row M3): a channel's topic card the select phase may tick (LiveFeed decides). */
   topicSelect?: boolean
+  /** spec 212 M3 (R7 W1): show the message's own tags as filter chips. Only a host with a
+      MessageTagFilter passes it (TopicPane / LiveTopicPane via LiveFeed, the filter itself). */
+  msgTagChips?: boolean
 }>()
 const emit = defineEmits<{ 'open-topic': [msg: SpoolMessage], edited: [msg: SpoolMessage], deleted: [msg: SpoolMessage], reacted: [update: ReactionUpdate] }>()
 
@@ -802,9 +805,10 @@ const issueTo = computed(() => localePath({ path: '/issues', query: { issue: Str
 const tagStore = useTopicTagsStore()
 const tagCard = computed(() => Boolean(props.topicLink) && props.msg.is_parent !== 0 && Boolean(props.msg.task_id))
 const cardTags = computed(() => (tagCard.value ? tagStore.tagsByTask[String(props.msg.task_id)] || [] : []))
-/* spec 212 M3: the message's own tags, on the cards of an open topic (never a middle-pane topic card) */
+/* spec 212 M3: the message's own tags, only where a tag filter can show them (R7 W1: the host
+   opts in; never a middle-pane topic card, the Issues page or BornTopics) */
 const msgTagStore = useMessageTagsStore()
-const msgTags = computed(() => (props.topicLink || !Array.isArray(props.msg.tags) ? [] : props.msg.tags))
+const msgTags = computed(() => (!props.msgTagChips || props.topicLink || !Array.isArray(props.msg.tags) ? [] : props.msg.tags))
 const cardRoute = useRoute()
 const channelPill = computed(() => tagCard.value && Boolean(props.msg.channel) && /^\/tag\/[^/]+$/.test(productPath(cardRoute.path)))
 

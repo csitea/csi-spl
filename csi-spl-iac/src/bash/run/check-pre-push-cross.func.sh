@@ -59,6 +59,7 @@ _PPX_MAP=(
   "gate10-fail-fast.tst.sh csi-spl-orc/src/bash/scripts/gate-fail-fast.sh"
   "ci-doc-only.tst.sh csi-spl-orc/src/bash/scripts/ci-doc-only.sh"
   "deploy-overlap-gate.tst.sh csi-spl-orc/src/bash/scripts/wui-catchup-target.sh csi-spl-orc/src/bash/scripts/hub-deploy-guard.sh"
+  "golden-templates.tst.sh csi-spl-doc/doc/templates"
   "help-connect-agent.tst.sh csi-spl-doc/doc/help README.md"
   "owner-acceptance-register.tst.sh csi-spl-doc/specs/031-spool-owner-acceptance csi-spl-orc/src/bash csi-spl-wui/tests csi-spl-api/src/go"
   "compose-healthchecks.tst.sh docker-compose.yml csi-spl-api/src/docker/hub-entrypoint.sh"

@@ -157,12 +157,19 @@ Already built: `POST /api/v1/auth/logout` (010).
     and `humans.email` / `display_name`, which a sign-in fills when empty.
   - Refused in every mode, with no switch: an account with a membership
     outside `e2e` / `e2e-<x>`, or with none; an address another account
-    carries too. Refused on restore: a snapshot of another account.
+    carries too. Refused on rehearse and restore, before any write: a
+    snapshot of another account, and one that names a credential, an identity
+    or an address that is not already this account's own in the database.
   - Not undone: the sign-in's `member_activity` row (an audit record), a
     membership the password set added or an invite it accepted (so set the
     password in a workspace the account is already in), and the test's own
     session: a cookie is stateless, so it lives to its TTL. Sign out and
     throw it away.
+  - Old sessions can come back: taking back the `session_revocations` row
+    removes the cut-off the password set made, so a cookie of this account
+    issued before it and still inside its TTL is valid again on every hub
+    instance that starts after the restore (a running one keeps the cut-off
+    in memory until the TTL or its restart).
   - Output holds table names, row counts and equal or not. The snapshot holds
     a hash and an email: delete it after the restore.
 - **FR-007** Admission is the Registrar's (HUMANS, OQ-A3): the login hands it

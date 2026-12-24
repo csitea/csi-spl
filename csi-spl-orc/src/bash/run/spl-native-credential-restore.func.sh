@@ -11,7 +11,13 @@
 # @description hub-native-credential-restore` against the env's hub DB through
 # @description a Cloud SQL proxy, as the env's project SA. An account with a
 # @description membership outside e2e / e2e-<x>, or with none, is refused in
-# @description every mode; nothing switches that off. The log holds table
+# @description every mode; nothing switches that off. So is, on rehearse and
+# @description restore, a snapshot that names a row or an address that is not
+# @description this account's own in the database. NOT undone (the list: spec
+# @description 015 FR-006d): the test's own session, its activity row, an added
+# @description membership. And an OLD session of the account, ended by the
+# @description password set, can be valid again after the restore, until its TTL.
+# @description The log holds table
 # @description names, row counts and equal or not, never a hash or an email.
 # @description The snapshot holds both: keep it outside the repo and delete it
 # @description after the restore. Dry run (a plan, no call) unless DRY_RUN=0;

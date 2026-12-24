@@ -39,6 +39,8 @@ var (
 	ErrNotTestAccount = errors.New("not a test account: every membership must be in a test workspace (e2e or e2e-<x>), and it needs at least one; nothing changed")
 	// ErrNativeSharedAddress: the credential could be another account's.
 	ErrNativeSharedAddress = errors.New("an address of this account also belongs to another account; nothing changed")
+	// ErrNativeForeignRow: a crafted snapshot; an honest one never is.
+	ErrNativeForeignRow = errors.New("the snapshot names a sign-in row or an address that is not this account's in the database; nothing changed")
 	// ErrNativeSnapshot: the snapshot is of another account, or incomplete.
 	ErrNativeSnapshot = errors.New("the snapshot is not a complete one of this account; nothing changed")
 	// ErrNativeNotEqual: the restore was rolled back.
@@ -99,11 +101,27 @@ var nativeWrites = []struct{ table, sql string }{
 		FROM jsonb_populate_recordset(NULL::session_revocations, $1::jsonb) WHERE $3::text[] IS NOT NULL`},
 }
 
+// nativeForeign asks whether the snapshot rows $2 (humans), $3
+// (human_identities) and $4 (password_credentials) name anything that is not
+// account $1's own in the database now. A password set and a sign-in only add
+// rows, fill an empty address and verify one, so an honest snapshot never
+// does. It parses the rows the way nativeWrites does, so both see one text.
+const nativeForeign = `SELECT EXISTS (SELECT 1 FROM jsonb_to_recordset($2::jsonb) AS r(email text)
+		WHERE r.email IS NOT NULL AND NOT EXISTS (SELECT 1 FROM humans h WHERE h.human_id = $1 AND h.email = r.email))
+	OR EXISTS (SELECT 1 FROM jsonb_to_recordset($3::jsonb) AS r(provider text, subject text, email text, email_verified boolean)
+		WHERE NOT EXISTS (SELECT 1 FROM human_identities i WHERE i.human_id = $1
+			AND i.provider = r.provider AND i.subject = r.subject AND (r.email IS NULL OR i.email = r.email)
+			AND (i.email_verified OR r.email_verified IS NOT TRUE)))
+	OR EXISTS (SELECT 1 FROM jsonb_to_recordset($4::jsonb) AS r(provider text, subject text)
+		WHERE NOT EXISTS (SELECT 1 FROM password_credentials c JOIN human_identities i ON i.email = c.subject
+			WHERE i.human_id = $1 AND (i.email_verified OR i.provider = 'password')
+			AND c.provider = 'password' AND c.provider = r.provider AND c.subject = r.subject))`
+
 // NativeCredentialSnapshot reads the rows of one test account.
 func (s *Postgres) NativeCredentialSnapshot(ctx context.Context, humanID string) (NativeSnapshot, error) {
 	snap := NativeSnapshot{V: 1, HumanID: humanID}
 	err := s.asOperatorSnapshot(ctx, func(tx pgx.Tx) (err error) {
-		if err = nativeGuardTx(ctx, tx, humanID, []string{}); err == nil {
+		if err = nativeGuardTx(ctx, tx, humanID); err == nil {
 			snap.Rows, err = nativeRowsTx(ctx, tx, humanID, []string{})
 		}
 		return err
@@ -115,7 +133,7 @@ func (s *Postgres) NativeCredentialSnapshot(ctx context.Context, humanID string)
 // compares them with it, row for row. It commits only with commit and every
 // row equal; else it rolls back, with ErrNativeNotEqual when a row differs.
 func (s *Postgres) NativeCredentialRestore(ctx context.Context, humanID string, snap NativeSnapshot, commit bool) ([]NativeTableReport, error) {
-	subjects, err := nativeSubjects(snap.Rows)
+	_, err := nativeSubjects(snap.Rows)
 	if err != nil || snap.V != 1 || snap.HumanID != humanID || len(snap.Rows["humans"]) != 1 {
 		return nil, ErrNativeSnapshot
 	}
@@ -125,10 +143,13 @@ func (s *Postgres) NativeCredentialRestore(ctx context.Context, humanID string, 
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM humans WHERE human_id = $1 FOR UPDATE`, humanID); err != nil {
 			return err
 		}
-		if err := nativeGuardTx(ctx, tx, humanID, subjects); err != nil {
+		if err := nativeGuardTx(ctx, tx, humanID); err != nil {
 			return err
 		}
-		report, err = nativeRestoreTx(ctx, tx, snap, subjects)
+		if err := nativeOwnRowsTx(ctx, tx, snap); err != nil {
+			return err
+		}
+		report, err = nativeRestoreTx(ctx, tx, snap)
 		switch {
 		case err != nil:
 			return err
@@ -145,16 +166,19 @@ func (s *Postgres) NativeCredentialRestore(ctx context.Context, humanID string, 
 	return report, nativeErr("restore", err)
 }
 
-func nativeRestoreTx(ctx context.Context, tx pgx.Tx, snap NativeSnapshot, subjects []string) ([]NativeTableReport, error) {
-	now, err := nativeRowsTx(ctx, tx, snap.HumanID, subjects)
+// nativeRestoreTx writes and compares. The credential subjects it touches are
+// the account's in the database, never the file's; nativeOwnRowsTx ran before.
+func nativeRestoreTx(ctx context.Context, tx pgx.Tx, snap NativeSnapshot) ([]NativeTableReport, error) {
+	now, err := nativeRowsTx(ctx, tx, snap.HumanID, []string{})
 	if err != nil {
 		return nil, err
 	}
-	if subjects, err = nativeSubjects(now, subjects...); err != nil {
+	subjects, err := nativeSubjects(now)
+	if err != nil {
 		return nil, err
 	}
 	for _, w := range nativeWrites {
-		if _, err := tx.Exec(ctx, w.sql, "["+strings.Join(snap.Rows[w.table], ",")+"]", snap.HumanID, subjects); err != nil {
+		if _, err := tx.Exec(ctx, w.sql, snap.array(w.table), snap.HumanID, subjects); err != nil {
 			return nil, nativeErr(w.table, err)
 		}
 	}
@@ -171,7 +195,7 @@ func nativeRestoreTx(ctx context.Context, tx pgx.Tx, snap NativeSnapshot, subjec
 
 // nativeGuardTx refuses, in the caller's transaction, an account that is not
 // a test account of ours, and one whose address another account carries too.
-func nativeGuardTx(ctx context.Context, tx pgx.Tx, humanID string, subjects []string) error {
+func nativeGuardTx(ctx context.Context, tx pgx.Tx, humanID string) error {
 	var seats, ordinary int
 	if err := tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE tenant_id !~ '^e2e(-[a-z0-9-]+)?$')
 		FROM tenant_memberships WHERE human_id = $1`, humanID).Scan(&seats, &ordinary); err != nil {
@@ -182,14 +206,30 @@ func nativeGuardTx(ctx context.Context, tx pgx.Tx, humanID string, subjects []st
 	}
 	var shared bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM human_identities o WHERE o.human_id <> $1
-		AND (o.email = ANY($2::text[]) OR o.email IN (SELECT i.email FROM human_identities i WHERE i.human_id = $1)))`,
-		humanID, subjects).Scan(&shared); err != nil {
+		AND o.email IN (SELECT i.email FROM human_identities i WHERE i.human_id = $1))`, humanID).Scan(&shared); err != nil {
 		return err
 	}
 	if shared {
 		return ErrNativeSharedAddress
 	}
 	return nil
+}
+
+// nativeOwnRowsTx refuses, before any write and in the same transaction, a
+// snapshot that names anybody else's rows.
+func nativeOwnRowsTx(ctx context.Context, tx pgx.Tx, snap NativeSnapshot) error {
+	var foreign bool
+	err := tx.QueryRow(ctx, nativeForeign, snap.HumanID, snap.array("humans"), snap.array("human_identities"),
+		snap.array("password_credentials")).Scan(&foreign)
+	if err == nil && foreign {
+		return ErrNativeForeignRow
+	}
+	return err
+}
+
+// array is one table's rows as a JSON array.
+func (s NativeSnapshot) array(table string) string {
+	return "[" + strings.Join(s.Rows[table], ",") + "]"
 }
 
 // nativeRowsTx reads every table's rows; UTC, so equal times are equal text.
@@ -210,10 +250,10 @@ func nativeRowsTx(ctx context.Context, tx pgx.Tx, humanID string, subjects []str
 	return out, nil
 }
 
-// nativeSubjects is more plus the credential subjects in rows, which must
-// name every table: a missing one would read as "delete these rows".
-func nativeSubjects(rows map[string][]string, more ...string) ([]string, error) {
-	out := append([]string{}, more...)
+// nativeSubjects is the credential subjects in rows, which must name every
+// table: a missing one would read as "delete these rows".
+func nativeSubjects(rows map[string][]string) ([]string, error) {
+	out := []string{}
 	for _, r := range nativeReads {
 		if _, ok := rows[r.table]; !ok {
 			return nil, ErrNativeSnapshot

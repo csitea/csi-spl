@@ -766,14 +766,18 @@ of another shape, a key twice and a missing `must` key are refused, and the
 value is not printed. A value that holds a space (`FILE_STREAMS_HUBS`,
 `FILE_STREAMS_FOLDERS`) is written without quotes; its regex says
 `<sp>`, one plain space, so a TAB between two values is refused.
+Each key is `must`, `may` or `hand` in the schema. `hand` is a key changed by
+hand on the box (`SPOOL_BOX_GATE_SLOTS`, with the load): it lives in box.env
+only, and a box file that holds it is refused, since an apply would undo the
+hand change.
 `do_spl_box_config_apply` (csi-spl-orc) finds the box's
 dir by its `SPOOL_BOX_TAG`; the overlay checkout is `SPL_BOX_OVERLAY`, of the
 environment or box.env, with no default.
 
 | `BOX_CONFIG_CMD` | does |
 |---|---|
-| `apply` (default, a dry run unless `DRY_RUN=0`) | writes the file's keys into box.env, then `do_install_box_crons`; a key only box.env holds is kept and named `EXTRA` |
-| `check` | this box: fails when box.env differs from the file or a cron row the box needs is missing |
+| `apply` (default, a dry run unless `DRY_RUN=0`) | writes the file's keys into box.env, then `do_install_box_crons`; a key only box.env holds is kept and named `EXTRA`, a `hand` key is left as it is and named `HAND` |
+| `check` | this box: fails when box.env differs from the file or a cron row the box needs is missing; a `hand` key prints `HAND <key>`, without its value, and does not fail it |
 | `check-all` | every box's file: the schema, a dir with no file, one tag in two files |
 
 A box with no box.env yet names its dir once with `SPL_BOX_OVERLAY_BOX`.

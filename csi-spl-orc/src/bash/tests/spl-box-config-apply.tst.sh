@@ -18,6 +18,11 @@
 #   8. a key whose value holds a space (FILE_STREAMS_HUBS): written, read back
 #      whole by its own reader, check green; without it in the file: EXTRA; a TAB
 #      in place of the space: refused
+#   9. a `hand` key (SPOOL_BOX_GATE_SLOTS): in box.env check is green and names it
+#      without its value, an apply leaves it as it is, a box file with it is
+#      refused; an unknown key next to it is still EXTRA, FAIL
+#  10. the keys of the directive and box-os features: good values taken, bad ones
+#      refused, the value never printed
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -95,9 +100,11 @@ must box-a >"$O/boxes/third/spool.env"; out="$(act BOX_CONFIG_CMD=check-all)"; r
 SC="$PROJ_ROOT/cnf/box-config/box-config.schema"; miss=""
 for k in $(sed -n 's/^SPOOL_BOX_ENV_KEYS="\(.*\)"$/\1/p' "$PROJ_ROOT/src/bash/features/spawn-agents/lib/spool-env.inc.sh") \
   $(grep -rhoE '(spl_box_key|spl_file_stream_boxenv) [A-Z][A-Z0-9_]+' "$PROJ_ROOT/src/bash/run" "$PROJ_ROOT/lib" | awk '{ print $2 }' | sort -u); do
-  grep -qE "^$k +(must|may) +[^ ]+ +[^ ]" "$SC" || miss+=" $k"
+  grep -qE "^$k +(must|may|hand) +[^ ]+ +[^ ]" "$SC" || miss+=" $k"
 done
 [[ -z "$miss" ]] && pass "7. the schema has every box.env key the code names" || fail "7. not in the schema:$miss"
+out="$(grep -vE '^(#|$)' "$SC" | grep -vE '^[A-Z][A-Z0-9_]* +(must|may|hand) ')"
+[[ -z "$out" ]] && pass "7. every row's second word is must, may or hand" || fail "7. rows: $out"
 
 fresh; sed -i '/EXTRA_KEY/d' "$BE"; echo 'FILE_STREAMS_HUBS=dev prd' >>"$F"; out="$(act DRY_RUN=0)"; rc=$?
 got="$(SNIPPET='source "$PROJ_PATH/src/bash/run/spl-file-stream-follow.func.sh"; spl_file_stream_boxenv FILE_STREAMS_HUBS' in_orc SPOOL_BOX_ENV="$BE" 2>&1)"
@@ -123,6 +130,71 @@ for kv in $'FILE_STREAMS_HUBS=dev\tprd' $'FILE_STREAMS_FOLDERS=/var/log\t/srv/s3
   k="${kv%%=*}"; v="${kv#*=}"; fresh; echo "$kv" >>"$F"; out="$(act BOX_CONFIG_CMD=check-all)"; rc=$?
   [[ $rc -eq 1 ]] && grep -q "the value of $k does not match" <<<"$out" && ! grep -qF -e "$v" -e s3cret <<<"$out" \
     && pass "8. $k, a TAB between two values: check-all refuses it, value not printed" || fail "8. $k TAB (rc $rc: $out)"
+done
+
+fresh; sed -i '/EXTRA_KEY/d' "$BE"; echo SPOOL_BOX_GATE_SLOTS=73 >>"$BE"; cp "$BE" "$T/orig"; out="$(act)"; rc=$?
+[[ $rc -eq 0 ]] && grep -qx 'box-config: HAND SPOOL_BOX_GATE_SLOTS' <<<"$out" && cmp -s "$BE" "$T/orig" \
+  && pass "9. dry run: the hand key named, nothing written" || fail "9. dry (rc $rc: $out)"
+out="$(act DRY_RUN=0)"; rc=$?
+[[ $rc -eq 0 ]] && grep -qx SPOOL_FLEET_TENANT=t9 "$BE" && [[ "$(grep SPOOL_BOX_GATE_SLOTS "$BE")" == SPOOL_BOX_GATE_SLOTS=73 ]] \
+  && pass "9. apply: the file's keys written, the hand key as it was" || fail "9. apply (rc $rc: $out | $(cat "$BE"))"
+out="$(act BOX_CONFIG_CMD=check)"; rc=$?
+[[ $rc -eq 0 ]] && grep -qx 'box-config: HAND SPOOL_BOX_GATE_SLOTS' <<<"$out" && ! grep -qE 'EXTRA|73' <<<"$out" \
+  && pass "9. check: green, the hand key named without its value" || fail "9. check (rc $rc: $out)"
+echo SPOOL_BOX_GATE_SLOTS_X=1 >>"$BE"; out="$(act BOX_CONFIG_CMD=check)"; rc=$?
+[[ $rc -eq 1 ]] && grep -q 'EXTRA SPOOL_BOX_GATE_SLOTS_X is' <<<"$out" && ! grep -q 'EXTRA SPOOL_BOX_GATE_SLOTS is' <<<"$out" \
+  && pass "9. an unknown key next to it: still EXTRA, FAIL" || fail "9. unknown (rc $rc: $out)"
+fresh; echo SPOOL_BOX_GATE_SLOTS=73 >>"$F"; no "a hand key (9)" 'SPOOL_BOX_GATE_SLOTS is set by hand on the box'
+grep -q 73 <<<"$out" && fail "9. the refusal prints the value: $out" || pass "9. the refusal does not print the value"
+
+f40="$(printf 'A1%.0s' {1..20})"; f64="$(printf 'B2%.0s' {1..32})"
+# One box dir per value and one check-all: a start of the action per value is slow.
+rows() { # <prefix>, the KEY|value rows on stdin
+  local i=0 k v; rm -rf "$O"; mkdir -p "$O/boxes"; KS=(); VS=()
+  while IFS='|' read -r k v; do
+    KS+=("$k"); VS+=("$v"); mkdir "$O/boxes/$1$i"; { must "$1$i"; echo "$k=$v"; } >"$O/boxes/$1$i/spool.env"; i=$((i + 1))
+  done
+  out="$(act BOX_CONFIG_CMD=check-all)"; rc=$?
+}
+rows good <<K
+DIRECTIVE_FPR|$f40
+DIRECTIVE_FPR|$f64
+DIRECTIVE_FPR|$f40,$f64
+DIRECTIVE_FPR|$f40 $f40
+DIRECTIVE_LEDGER|/srv/hub/directives/used-nonces
+DIRECTIVE_SESSION_STATE|/srv/lib/directive-session.state
+BOX_OS_DESK_USER|desk_user-1
+BOX_OS_DESK_HOME|/srv/home/desk_user-1
+BOX_OS_BOX_USER|boxuser
+BOX_OS_AGENT_USER|agent-usr
+K
+[[ $rc -eq 0 ]] && grep -qx "box-config: OK ${#KS[@]} box file(s)" <<<"$out" && pass "10. ${#KS[@]} good values of the 7 keys: taken" || fail "10. good (rc $rc: $out)"
+rows bad <<K
+DIRECTIVE_FPR|
+DIRECTIVE_FPR|s3cret
+DIRECTIVE_FPR|${f40:2}
+DIRECTIVE_FPR|${f40}A
+DIRECTIVE_FPR|${f40,,}
+DIRECTIVE_FPR|0x$f40
+DIRECTIVE_FPR|$f40,
+DIRECTIVE_FPR|$f40, $f40
+DIRECTIVE_FPR|"$f40"
+DIRECTIVE_LEDGER|s3cret/used-nonces
+DIRECTIVE_LEDGER|/srv/s3cret nonces
+DIRECTIVE_SESSION_STATE|s3cret.state
+DIRECTIVE_SESSION_STATE|/srv/\$(s3cret)
+BOX_OS_DESK_USER|1s3cret
+BOX_OS_DESK_USER|s3cret user
+BOX_OS_DESK_HOME|~/s3cret
+BOX_OS_DESK_HOME|
+BOX_OS_BOX_USER|S3cret,s3cret
+BOX_OS_AGENT_USER|s3cret:root
+K
+[[ $rc -eq 1 ]] && grep -qx "box-config: FAIL ${#KS[@]} box file(s) read" <<<"$out" && ! grep -qE 's3cret|A1A1|a1a1' <<<"$out" \
+  && pass "10. check-all FAILs on the bad values and prints none" || fail "10. bad (rc $rc: $out)"
+for i in "${!KS[@]}"; do
+  grep -qE "/bad$i/+spool.env: the value of ${KS[$i]} does not match" <<<"$out" \
+    && pass "10. ${KS[$i]} '${VS[$i]}': refused" || fail "10. ${KS[$i]} '${VS[$i]}' taken: $(grep "/bad$i/" <<<"$out")"
 done
 (( fails == 0 )) && { echo "ALL PASS"; exit 0; }
 echo "$fails FAILED"; exit 1

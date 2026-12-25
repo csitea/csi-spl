@@ -10,6 +10,8 @@
 # @description   apply      write the file's keys into box.env (backed up first,
 # @description              a key the file does not hold is kept and named), then
 # @description              do_install_box_crons
+# @description              A `hand` key of the schema is set by hand on the box: no
+# @description              file may hold it, check names it and does not fail on it
 # @description   check      this box: box.env equals the file, and every cron row
 # @description              the box needs is in its crontab; rc 1 when not
 # @description   check-all  every box's file against the schema, and no tag twice
@@ -60,22 +62,23 @@ _bca_file() {
   printf '%s' "${hits[0]}"
 }
 
-# _bca_valid <spool.env>: each line is KEY=VALUE of the schema, once, and every
-# `must` key is there. Every fault is printed, never a value.
+# _bca_valid <spool.env>: each line is KEY=VALUE of the schema, once, no `hand`
+# key, and every `must` key is there. Every fault is printed, never a value.
 # <sp> in a regex is one plain space: read splits the row on blanks, and
 # [[:blank:]] would take the TAB that a reader splitting on " " does not.
 _bca_valid() {
   local s="${BOX_CONFIG_SCHEMA:-$PROJ_PATH/cnf/box-config/box-config.schema}" k must re _ line v bad=0
-  local -A rx=() need=() seen=()
+  local -A rx=() need=() seen=() hand=()
   [[ -r "$s" ]] || { _bca_say "FATAL cannot read the schema $s"; return 1; }
   while read -r k must re _; do
     [[ -z "$k" || "$k" == \#* ]] && continue
-    rx[$k]="${re//<sp>/ }"; [[ "$must" == must ]] && need[$k]=1
+    rx[$k]="${re//<sp>/ }"; [[ "$must" == must ]] && need[$k]=1; [[ "$must" == hand ]] && hand[$k]=1
   done <"$s"
   ((${#rx[@]})) || { _bca_say "FATAL the schema $s has no key"; return 1; }
   while IFS= read -r line; do
     k="${line%%=*}"; v="${line#*=}"
     if [[ "$line" != *=* || -z "${rx[$k]:-}" ]]; then _bca_say "BAD $1: not a key of the schema: '$k'"; bad=1; continue; fi
+    [[ -n "${hand[$k]:-}" ]] && { _bca_say "BAD $1: $k is set by hand on the box, in its box.env: take it out of the file"; bad=1; continue; }
     [[ -n "${seen[$k]:-}" ]] && { _bca_say "BAD $1: $k is there twice"; bad=1; }
     seen[$k]=1
     re="^${rx[$k]}\$"; [[ "$v" =~ $re ]] || { _bca_say "BAD $1: the value of $k does not match ${rx[$k]}"; bad=1; }
@@ -84,14 +87,19 @@ _bca_valid() {
   return "$bad"
 }
 
+# _bca_hand: the `hand` keys of the schema, one per line.
+_bca_hand() { awk '$1 !~ /^#/ && $2 == "hand" { print $1 }' "${BOX_CONFIG_SCHEMA:-$PROJ_PATH/cnf/box-config/box-config.schema}"; }
+
 # _bca_diff <spool.env> <box.env>: one line per key that differs; rc 1 on any.
+# A `hand` key is named, without its value, and is no difference.
 _bca_diff() {
-  local line k rc=0
+  local line k rc=0 hand; hand="$(_bca_hand)" || return 1
   while IFS= read -r line; do
     k="${line%%=*}"
     [[ "$(_blp_key "$2" "$k")" == "${line#*=}" ]] || { _bca_say "DIFF $k: box.env '$(_blp_key "$2" "$k")', the file '${line#*=}'"; rc=1; }
   done < <(_bca_lines "$1")
   while IFS= read -r k; do
+    if grep -qxF -- "$k" <<<"$hand"; then _bca_say "HAND $k"; continue; fi
     grep -qE "^$k=" "$1" || { _bca_say "EXTRA $k is in box.env and not in the file"; rc=1; }
   done < <(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\2/p' "$2" 2>/dev/null | sort -u)
   return "$rc"
@@ -116,7 +124,7 @@ _bca_check_all() {
 # cron rows from it, so the plan is the one the real run follows.
 _bca_apply() {
   local src="$1" f="$2" dry="$3" tmp="" rc=0 diff; local -a kvs=()
-  diff="$(_bca_diff "$src" "$f")" || printf '%s\n' "$diff"
+  diff="$(_bca_diff "$src" "$f")"; [[ -z "$diff" ]] || printf '%s\n' "$diff"
   mapfile -t kvs < <(_bca_lines "$src")
   if [[ "$dry" == 1 ]]; then
     tmp="$(mktemp -d)" || return 1

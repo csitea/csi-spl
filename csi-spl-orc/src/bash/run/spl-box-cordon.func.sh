@@ -20,15 +20,17 @@
 # @param CORDON_CMD (optional) - show (default) | on | off
 # @param BOX (on/off: needed; show: optional) - the box id, e.g. <pc box>
 # @param CORDON_MIN (optional) - on: minutes until it expires, 1..10080, default 240
+# @param CORDON_REASON (optional) - on: why, a slug written as the marker's last field reason=<slug>. spawn-wait = only the wait between two spawns: the placer lifts it while the box is under its load band (SPL-9542), and it never replaces a live cordon of another reason. Any other reason, or none, is obeyed
 # @param DRY_RUN (optional) - on/off: 1 (default) prints what it would do, 0 writes
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
 # @example ./run -a do_spl_box_cordon
 # @example BOX=<pc box> CORDON_CMD=on CORDON_MIN=240 DRY_RUN=0 ./run -a do_spl_box_cordon
+# @example BOX=<pc box> CORDON_CMD=on CORDON_MIN=2 CORDON_REASON=spawn-wait DRY_RUN=0 ./run -a do_spl_box_cordon
 # @example BOX=<pc box> CORDON_CMD=off DRY_RUN=0 ./run -a do_spl_box_cordon
 #------------------------------------------------------------------------------
 
 do_spl_box_cordon() {
-  local cmd="${CORDON_CMD:-show}" box="${BOX:-}" min="${CORDON_MIN:-240}" dry="${DRY_RUN:-1}"
+  local cmd="${CORDON_CMD:-show}" box="${BOX:-}" min="${CORDON_MIN:-240}" dry="${DRY_RUN:-1}" reason="${CORDON_REASON:-}"
   local dir f until w="WOULD "
   dir="$(spl_box_cordon_dir)"
   [[ "$cmd" =~ ^(show|on|off)$ ]] || { do_log "FATAL CORDON_CMD must be show, on or off, got '$cmd'"; return 1; }
@@ -46,11 +48,15 @@ do_spl_box_cordon() {
   fi
   [[ "$min" =~ ^[0-9]+$ ]] && ((min >= 1 && min <= 10080)) ||
     { do_log "FATAL CORDON_MIN must be whole minutes 1..10080, got '$min'"; return 1; }
+  [[ -z "$reason" || "$reason" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { do_log "FATAL CORDON_REASON must be a slug, got '$reason'"; return 1; }
+  if [[ "$reason" == spawn-wait && "$(head -1 "$f" 2>/dev/null)" != *" reason=spawn-wait" ]] && spl_box_cordon_active | jq -e --arg b "$box" 'has($b)' >/dev/null; then
+    echo "box-cordon: $box has a cordon of another reason ($(head -1 "$f")): kept, no spawn-wait"; return 0
+  fi
   until=$(( $(date +%s) + min * 60 ))
   echo "box-cordon: ${w}cordon $box for $min min, until $(date -u -d "@$until" +%FT%TZ) ($f)"
   [[ "$dry" == 1 ]] && return 0
   mkdir -p "$dir" || { do_log "FATAL cannot create $dir"; return 1; }
-  printf 'until=%s at=%s by=%s min=%s\n' "$until" "$(date -u +%FT%TZ)" "${SPOOL_AGENT_ID:-${AGENT_ID:-$USER}}" "$min" >"$f.tmp" &&
+  printf 'until=%s at=%s by=%s min=%s%s\n' "$until" "$(date -u +%FT%TZ)" "${SPOOL_AGENT_ID:-${AGENT_ID:-$USER}}" "$min" "${reason:+ reason=$reason}" >"$f.tmp" &&
     mv -f "$f.tmp" "$f" || { do_log "FATAL cannot write $f"; return 1; }
   spl_box_cordon_publish
 }

@@ -160,7 +160,8 @@ note() {
 }
 
 # cordon_on: the box's cordon file, by=cpu-guard, until now + C_MIN min;
-# a live cordon someone else set is left as it is. One past its until= (or
+# a live cordon someone else set is left as it is, but for a spawn-wait one
+# (the placer lifts that, SPL-9542): the guard's replaces it. One past its until= (or
 # with no until=<epoch>) is none, as the cordon readers count it
 # (spl_box_cordon_active), so it is replaced (SPL-8340: an expired one kept
 # the guard's own cordon off for good).
@@ -168,7 +169,7 @@ cordon_on() {
   local f="$CORDON_DIR/$BOX" l="" u
   [ -f "$f" ] && { IFS= read -r l <"$f" || true; }
   case "$l" in
-    "" | *" by=cpu-guard "*) ;;
+    "" | *" by=cpu-guard "* | *" reason=spawn-wait") ;;
     *)
       u="${l#until=}"; u="${u%% *}"
       if [[ "$l" == until=* && "$u" =~ ^[0-9]{1,12}$ ]] && ((10#$u > EPOCHSECONDS)); then

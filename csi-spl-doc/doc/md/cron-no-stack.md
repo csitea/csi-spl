@@ -175,6 +175,8 @@ lock) and a job it names, by the basename of its script (also for
 its CPU band` to the line's own log, exit 0. The log stays fresh, so the
 heartbeat snitch does not read a shed job as silent. No file: one test, no
 fork. The cordon is the marker `do_spl_box_cordon` writes, on this box only.
+It takes the place of a live `reason=spawn-wait` marker, which the placer may
+lift (SPL-9542), and of no other live cordon somebody else set.
 A placer on another box sees it through the hub: this box's `BOX-0` row
 carries it as `cordon=<box>:<until>`, and `do_spl_box_pick` there skips the
 box until that `until` is past (SPL-8136). The row is written by the 5 min

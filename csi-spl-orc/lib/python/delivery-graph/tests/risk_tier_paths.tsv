@@ -1,0 +1,84 @@
+# <tier><tab><path>: one path per glob of csi-spl-cnf/csi-spl/risk-tiers.yaml, then edge cases.
+# Read by tests/test_units.py (risk.py) and by csi-spl-orc/src/bash/tests/spl-risk-tier.tst.sh
+# (spl-risk-tier.func.sh), so both readers give each path this tier. A new glob needs a row.
+# high
+high	csi-spl-rdb/x.go
+high	csi-spl-api/src/go/spool-hub-api/internal/auth/x.go
+high	csi-spl-api/src/go/spool-hub-api/internal/rbac/x.go
+high	csi-spl-api/src/go/spool-hub-api/internal/enc/x.go
+high	csi-spl-api/src/go/spool-hub-api/internal/sign/x.go
+high	csi-spl-api/src/go/spool-hub-api/internal/keyd/x.go
+high	csi-spl-api/src/go/spool-hub-api/internal/lockkey/x.go
+high	csi-spl-api/src/go/spool-hub-api/internal/vendorkey/x.go
+high	csi-spl-api/src/go/spool-hub-api/internal/secretfile/x.go
+high	csi-spl-api/src/go/spool-hub-api/internal/x/auth_x.go
+high	csi-spl-api/src/go/spool-hub-api/internal/x/x_auth.go
+high	csi-spl-api/src/go/spool-hub-api/internal/x/rbacx.go
+high	csi-spl-api/src/go/spool-hub-api/internal/x/x_rbacx.go
+high	csi-spl-api/src/go/spool-hub-api/internal/x/signin_x.go
+high	csi-spl-api/src/go/spool-hub-api/internal/x/x_signin.go
+high	csi-spl-api/src/go/spool-hub-api/internal/x/vendor_loginsx.go
+high	csi-spl-api/src/go/spool-hub-api/internal/x/role_grantsx.go
+high	csi-spl-api/src/go/spool-hub-api/internal/x/session_revocationsx.go
+high	csi-spl-api/src/go/spool-hub-api/internal/hub/join_tokensx.go
+high	csi-spl-api/src/go/spool-hub-api/internal/store/join_tokensx.go
+high	csi-spl-api/src/go/spool-hub-api/internal/hub/fleet_enrolx.go
+high	csi-spl-api/src/go/spool-hub-api/internal/store/fleet_enrolx.go
+high	csi-spl-api/src/go/spool-hub-api/internal/hub/ws.go
+high	csi-spl-api/src/go/spool-hub-api/internal/hub/box_lock_routesx.go
+high	csi-spl-api/src/go/spool-hub-api/internal/hub/keys.go
+high	csi-spl-api/src/go/spool-hub-api/internal/store/human_keysx.go
+high	csi-spl-api/src/go/spool-hub-api/internal/hub/vendor_keysx.go
+high	csi-spl-api/src/go/spool-hub-api/internal/hub/vendor_key_leasex.go
+high	csi-spl-api/src/go/spool-hub-api/internal/hub/embed_jwtx.go
+high	csi-spl-api/src/go/spool-hub-api/internal/hub/sign_in_emailsx.go
+high	csi-spl-api/src/go/spool-hub-api/internal/store/sign_in_emailsx.go
+high	csi-spl-api/src/go/spool-hub-api/internal/hub/member_password_resetx.go
+high	csi-spl-api/src/go/spool-hub-api/internal/hub/upload_tokenx.go
+high	csi-spl-api/src/go/spool-hub-api/internal/hub/resolve.go
+high	csi-spl-api/src/go/spool-hub-api/internal/hub/privacyx.go
+high	csi-spl-api/src/go/spool-hub-api/internal/hub/operator.go
+high	csi-spl-api/src/go/spool-hub-api/internal/hub/operator_workspacesx.go
+high	csi-spl-api/src/go/spool-hub-api/internal/billing/x.go
+high	csi-spl-api/src/go/spool-hub-api/internal/payments/x.go
+high	csi-spl-api/src/go/spool-hub-api/internal/x/paymentsx.go
+high	csi-spl-api/src/go/spool-hub-api/internal/x/invoicesx.go
+high	csi-spl-api/src/go/spool-hub-api/internal/x/x_invoicesx.go
+high	csi-spl-api/src/go/spool-hub-api/internal/x/invoice_reminderx.go
+high	csi-spl-iac/src/terraform/x.go
+high	.github/workflows/x.go
+high	csi-spl-cnf/csi-spl/prd/tf/x.go
+# low
+low	csi-spl-doc/x.go
+low	some/dir/x.md
+low	some/dir/test/x.go
+low	some/dir/tests/x.go
+low	some/dir/testdata/x.go
+low	some/dir/fixtures/x.go
+low	some/dir/x_test.go
+low	some/dir/x.tst.sh
+low	some/dir/test-x.sh
+low	some/dir/x.test.x
+low	some/dir/x.spec.x
+low	some/dir/test_x.py
+# pair
+medium	csi-spl-api/src/go/spool-hub-api/internal/store/x.go
+medium	csi-spl-orc/src/bash/run/spl-push-masterx.func.sh
+medium	csi-spl-orc/src/bash/run/spl-land-x.func.sh
+medium	csi-spl-orc/src/bash/run/lane-rebase-tickx.func.sh
+medium	csi-spl-orc/src/bash/run/land-trainx.func.sh
+# edge cases: a file that is on no tree (a deleted one), a space, a glob's neighbours
+high	csi-spl-rdb/src/sql/postgres/spool-hub/0001_deleted_long_ago.sql
+high	csi-spl-api/src/go/spool-hub-api/internal/auth/a file with spaces.go
+low	csi-spl-doc/a note with spaces.md
+medium	csi-spl-wui/src/a page with spaces.vue
+medium	csi-spl-api/src/go/spool-hub-api/internal/authx/x.go
+medium	csi-spl-api/src/go/spool-hub-api/internal/hub/author_only.go
+medium	csi-spl-api/src/go/spool-hub-api/internal/hub/workspace_tokens.go
+medium	csi-spl-api/src/go/spool-hub-api/internal/hub/vendor_token.go
+medium	csi-spl-api/src/go/spool-hub-api/internal/hub/ws_maxlife.go
+medium	csi-spl-api/src/go/spool-hub-api/internal/hub/operator_deploys.go
+medium	csi-spl-cnf/csi-spl/prd.env.yaml
+medium	xcsi-spl-rdb/x.sql
+medium	README.mdx
+low	README.md

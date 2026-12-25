@@ -37,6 +37,32 @@ high:
   - "csi-spl-api/src/go/spool-hub-api/**/vendor_logins*.go"
   - "csi-spl-api/src/go/spool-hub-api/**/role_grants*.go"
   - "csi-spl-api/src/go/spool-hub-api/**/session_revocations*.go"
+  # the gates that sit in the hub and the store under another name, each read
+  # and named one by one: the rest of both folders stays medium
+  # who gets a box in: join tokens, seats, fleet enrolment, the box hello
+  - "csi-spl-api/src/go/spool-hub-api/internal/hub/join_tokens*.go"
+  - "csi-spl-api/src/go/spool-hub-api/internal/store/join_tokens*.go"
+  - "csi-spl-api/src/go/spool-hub-api/internal/hub/fleet_enrol*.go"
+  - "csi-spl-api/src/go/spool-hub-api/internal/store/fleet_enrol*.go"
+  - "csi-spl-api/src/go/spool-hub-api/internal/hub/ws.go"
+  - "csi-spl-api/src/go/spool-hub-api/internal/hub/box_lock_routes*.go"
+  # human signing keys, workspace vendor keys and their leases
+  - "csi-spl-api/src/go/spool-hub-api/internal/hub/keys.go"
+  - "csi-spl-api/src/go/spool-hub-api/internal/store/human_keys*.go"
+  - "csi-spl-api/src/go/spool-hub-api/internal/hub/vendor_keys*.go"
+  - "csi-spl-api/src/go/spool-hub-api/internal/hub/vendor_key_lease*.go"
+  # who a person is: embed sign-in tokens, sign-in addresses, password reset
+  - "csi-spl-api/src/go/spool-hub-api/internal/hub/embed_jwt*.go"
+  - "csi-spl-api/src/go/spool-hub-api/internal/hub/sign_in_emails*.go"
+  - "csi-spl-api/src/go/spool-hub-api/internal/store/sign_in_emails*.go"
+  - "csi-spl-api/src/go/spool-hub-api/internal/hub/member_password_reset*.go"
+  # what a caller may do: sessions, bearers, reader rules, the operator routes
+  # (operator_workspaces also sets billing status, suspension and box joining)
+  - "csi-spl-api/src/go/spool-hub-api/internal/hub/upload_token*.go"
+  - "csi-spl-api/src/go/spool-hub-api/internal/hub/resolve.go"
+  - "csi-spl-api/src/go/spool-hub-api/internal/hub/privacy*.go"
+  - "csi-spl-api/src/go/spool-hub-api/internal/hub/operator.go"
+  - "csi-spl-api/src/go/spool-hub-api/internal/hub/operator_workspaces*.go"
   # billing
   - "csi-spl-api/src/go/spool-hub-api/internal/billing/**"
   - "csi-spl-api/src/go/spool-hub-api/internal/payments/**"

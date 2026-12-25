@@ -93,6 +93,16 @@ Refined the same morning (binding where it differs from the first request):
   leaves the open issue's comments alone. Tests:
   `tests/e2e/issue-attachments.test.mjs`, `tests/unit/issue-files-read.test.mjs`,
   `tests/unit/issue-attach-switch.test.mjs`.
+- **Attaching on a phone (SPL-9505)**, owner HUM-10 (t1 3217abc3, msgs
+  8a59abde, f049e90e): "Attaching files on mobile does not work", "for issues"
+  only. An open issue has four paperclips on a phone, and a file from each is on
+  the issue and seen: the dock's goes up with the dock's comment, with or
+  without text; the comment box takes the focus after a pick, so its own rule
+  (Enter, or a tap elsewhere) sends the file; the description's link is saved
+  also when the file or its upload comes after the editor was left; the
+  collapsed Attachments section opens when its own button stored a file (the
+  stored choice stays). Tests: `tests/e2e/issue-attach-phone.test.mjs`,
+  `tests/unit/issue-dock-files.test.mjs`, `tests/unit/issue-folds.test.mjs`.
 
 ## Attributes (FR-001)
 

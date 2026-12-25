@@ -5285,6 +5285,7 @@
       "resume": "Wznów",
       "paused": "Wstrzymano: {done} z {total}",
       "resumed": "Wznowiono: {done} z {total}",
+      "marked_read": "Oznaczono jako przeczytane: {done} z {total}",
       "skipped": "(Pominięto: {count})"
     }
   },

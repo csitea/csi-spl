@@ -5285,6 +5285,7 @@
       "resume": "Atsākt",
       "paused": "Apturētas: {done} no {total}",
       "resumed": "Atsāktas: {done} no {total}",
+      "marked_read": "Atzīmētas kā lasītas: {done} no {total}",
       "skipped": "(Izlaistas: {count})"
     }
   },

@@ -1003,6 +1003,20 @@ list of all of the links whhich were selected into the clipboard" (msg
   labels so the first screen's core catalogue leaves it to the second one:
   ci_home_gzip_kb stays at 352.1). The bar reads the doc once per run;
   a failed read posts in no topic and keeps the selection.
+- **Mark as read** (SPL-9447; owner HUM-10, t1 `5d3f3e22` msg `68d36b37`:
+  "both the single action for a discussion and the multiple set action for
+  marking the discussion as read - the same way the emails are marked as
+  read in gmail"). After Pause (`composables/useTopicBulkRead.ts`), also
+  `local`; on a phone the bar's strip scrolls sideways to it. It makes no call per topic: it writes the mark opening a topic
+  writes (`t:<task_id>`, its reply total; `utils/topic-mark-read.ts`) for all
+  ticked topics at once and sends them with `PUT /v1/me/reads`, at most 200
+  marks a write, one write after another (`utils/read-sync.mjs` `pushAll`).
+  A topic with nothing new is skipped and counted. The reply total of a topic
+  the page has not loaded ("Select all N matching" under a title filter) is
+  read from the topic list, `GET /v1/view/topics?channel=<id>&limit=200`, its
+  rows' `count` less the opening message; a topic whose total cannot be read
+  stays ticked and is named. The card menu has the same action for one topic,
+  while its card shows something new (`utils/msg-menu.mjs` `unread`).
 - **Local.** These four run in the WUI on the single action's own calls,
   so each registers with `local: true` and a `topic_select` frame never
   names it (the hub knows only `multicast`, 7.1.2).
@@ -1206,6 +1220,7 @@ the shared part; the priority action, its route and its tests are 153's.
 | v0.12 | SPL-7064 | 7.1.9: Discard declines a paused ask too (the queued ask its topic's pause or archive parks since rdb 0346, SPL-7075) |
 | v0.13 | SPL-7655 | 7.1.9: `Shift + F` runs Free up resources on the focused/selected live topic card (owner t1 `1d86cdd8` msg `0e42a9f1`), with `⇧F` menu hint and help list entry; `topic-free.mjs` stays off the first download |
 | v0.14 | SPL-9128 | 7.1.9: `Shift + F` in the right panel frees that panel's whole discussion, from a reply or with the panel selected (owner t1 `b03670ea` msg `134238fe`); the middle pane and every guard unchanged |
+| v0.15 | SPL-9447 | 7.1.8: Mark as read, on the bar and in the card menu (owner t1 `5d3f3e22` msg `68d36b37`) |
 
 ### 10.1 Changes in v0.6
 

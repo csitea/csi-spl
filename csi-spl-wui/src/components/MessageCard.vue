@@ -515,6 +515,7 @@
       :edit-tags="tagsEditable && !opening"
       :pause="menuPause"
       :topic-select="topicSelect"
+      :unread="topicMenu && !inPane && unreadCount > 0"
       :locks="menuLocks"
       :readonly="mirrored"
       :ai-msg="msg"
@@ -522,6 +523,7 @@
       @close="closeMenu()"
       @escape="rowEl?.focus({ preventScroll: true })"
       @open="onMenuOpen"
+      @mark-read="onMarkRead"
       @parent="onMenuParent"
       @edit="onMenuEdit"
       @copy="copyMessageLink"
@@ -641,6 +643,7 @@ import { useCardTouchLift } from '~/composables/useCardTouchLift'
 import { useCardClick, useCardRowPointer } from '~/composables/useCardPointer'
 import { useCardKeys } from '~/composables/useCardKeys'
 import { useSpoolApi } from '~/composables/useSpoolApi'
+import { noteError } from '~/composables/errorJournal.mjs'
 import { useChannelStore } from '~/stores/channel'
 import { TOPIC_PRIORITY_DEFAULT, topicPriority } from '~/utils/topic-list-order.mjs'
 import { useCardTopicSelect } from '~/composables/useTopicSelect'
@@ -957,6 +960,11 @@ const { onKey } = useCardKeys({
     canMoveTopic, canMoveMsg, canPromoteMsg, menuHide, menuLocks, canMakeTask, showTopicLoops, menuPause,
   },
 })
+
+/** SPL-9447: this card's topic is read, unopened (its code loads on the click) */
+function onMarkRead() {
+  void import('~/utils/topic-mark-read').then((m) => m.markCardRead(prioApi, props.msg, count.value)).catch((e) => { noteError({ source: 'mark-read', message: String(e), error: e }) })
+}
 
 function onCardClick(ev: MouseEvent) {
   if (!sel.onTap(ev)) onClick(ev)

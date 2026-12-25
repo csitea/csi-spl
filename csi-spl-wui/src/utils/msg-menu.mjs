@@ -118,8 +118,13 @@ import { moveBlocked } from './move.mjs'
  * on the phone sheet). `locks.forward` (forwardLockKey) shows it disabled
  * with the reason when the viewer has no topic to post in (plan H1 A).
  *
- * @param {{ editable?: boolean, mergePrev?: boolean, mergeNext?: boolean, parent?: boolean, parentKind?: 'dm' | 'channel' | 'issue' | '', topic?: boolean, topicArchive?: boolean, topicDelete?: boolean, touch?: boolean, kind?: boolean, moveChannel?: boolean, moveTopic?: boolean, mergeTopic?: boolean, promoteTopic?: boolean, makeIssue?: boolean, toTask?: boolean, paneArchive?: boolean, hide?: boolean, note?: boolean, pdf?: boolean, topicPdf?: boolean, loops?: boolean, tasks?: boolean, editTags?: boolean, forward?: boolean, pause?: { paused: boolean, allowed: boolean }, locks?: { forward?: string, edit?: string, move?: string, merge?: string, archive?: string, delete?: string, loops?: string, tags?: string } }} [opts]
- * @returns {{ id: 'reply' | 'react' | 'open' | 'parent' | 'edit' | 'copy' | 'forward' | 'copy-text' | 'kind' | 'merge-prev' | 'merge-next' | 'move-channel' | 'move-topic' | 'merge-topic' | 'promote-topic' | 'edit-tags' | 'make-task' | 'make-issue' | 'hide-flow' | 'add-to-note' | 'export-pdf' | 'export-topic-pdf' | 'topic-pause' | 'topic-resume' | 'topic-loops' | 'topic-tasks' | 'delete' | 'archive' | 'delete-topic', icon: 'reply' | 'smile' | 'open' | 'parent' | 'pencil' | 'copy' | 'forward' | 'tag' | 'issues' | 'merge' | 'move' | 'trash' | 'archive' | 'delete' | 'eye-off' | 'notes' | 'file-text' | 'refresh' | 'pause' | 'play' | 'calendar', labelKey: string, disabled?: boolean, hintKey?: string }[]}
+ * SPL-9447 (owner HUM-10, t1 5d3f3e22 msg 68d36b37: "the same way the emails
+ * are marked as read in gmail"): `unread` (a topic card that shows new
+ * messages) adds Mark as read, desktop and phone, right after Open. It opens
+ * nothing. A card with nothing new does not list it.
+ *
+ * @param {{ unread?: boolean, editable?: boolean, mergePrev?: boolean, mergeNext?: boolean, parent?: boolean, parentKind?: 'dm' | 'channel' | 'issue' | '', topic?: boolean, topicArchive?: boolean, topicDelete?: boolean, touch?: boolean, kind?: boolean, moveChannel?: boolean, moveTopic?: boolean, mergeTopic?: boolean, promoteTopic?: boolean, makeIssue?: boolean, toTask?: boolean, paneArchive?: boolean, hide?: boolean, note?: boolean, pdf?: boolean, topicPdf?: boolean, loops?: boolean, tasks?: boolean, editTags?: boolean, forward?: boolean, pause?: { paused: boolean, allowed: boolean }, locks?: { forward?: string, edit?: string, move?: string, merge?: string, archive?: string, delete?: string, loops?: string, tags?: string } }} [opts]
+ * @returns {{ id: 'mark-read' | 'reply' | 'react' | 'open' | 'parent' | 'edit' | 'copy' | 'forward' | 'copy-text' | 'kind' | 'merge-prev' | 'merge-next' | 'move-channel' | 'move-topic' | 'merge-topic' | 'promote-topic' | 'edit-tags' | 'make-task' | 'make-issue' | 'hide-flow' | 'add-to-note' | 'export-pdf' | 'export-topic-pdf' | 'topic-pause' | 'topic-resume' | 'topic-loops' | 'topic-tasks' | 'delete' | 'archive' | 'delete-topic', icon: 'check' | 'reply' | 'smile' | 'open' | 'parent' | 'pencil' | 'copy' | 'forward' | 'tag' | 'issues' | 'merge' | 'move' | 'trash' | 'archive' | 'delete' | 'eye-off' | 'notes' | 'file-text' | 'refresh' | 'pause' | 'play' | 'calendar', labelKey: string, disabled?: boolean, hintKey?: string }[]}
  */
 /** HUM-10 (topic c15b557e): the parent item's words per place */
 const PARENT_LABEL = { dm: 'feed.msg_menu.open_in_dm', channel: 'feed.msg_menu.open_in_channels' }
@@ -163,6 +168,7 @@ export function msgMenuItems(opts = {}) {
   const tagsForOpen = touch && Boolean(o.editTags || locks.tags)
   if (tagsForOpen) gated(o.editTags, tags, locks.tags)
   else items.push({ id: 'open', icon: 'open', labelKey: 'feed.msg_menu.open' })
+  if (o.unread) items.push({ id: 'mark-read', icon: 'check', labelKey: 'sidebar.row_menu.mark_read' })
   if (o.parent) items.push({ id: 'parent', icon: 'parent', labelKey: parentLabelKey(o.parentKind) })
   /* SPL-7643: on a phone topic card Discussion loops… takes Copy text's slot (replies keep it) */
   if (touch && !(o.loops || locks.loops)) items.push({ id: 'copy-text', icon: 'copy', labelKey: 'feed.msg_menu.copy_text' })

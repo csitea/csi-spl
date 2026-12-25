@@ -46,6 +46,7 @@ Every message row features a dedicated action menu. You can access it by clickin
 | Action | Description | Shortcut |
 |---|---|---|
 | **Open** | Opens the thread. A topic card opens its topic; a reply is selected in the thread. | Click the card / `Enter` / `Shift + O` |
+| **Mark as read** | On a topic card that shows new messages, right after **Open**, on a desktop and on a phone: the topic is read without opening it, and its count goes from the card, the left pane and the Flow tab, on your other devices too. A later message counts as new again. For several topics, tick them and use **Mark as read** in the [selection bar](message-levels-and-topics.md#71-selecting-topics-and-multicasting). | — |
 | **Open in channels view** / **Open in direct msg view** | On a thread line, opens the channel or the direct message the thread lives in, with the parent card selected and the thread kept open. An issue discussion keeps the words **Open parent section**. | `Shift + P` |
 | **Hide from flow** | On a reply in the topic view, hides that reply on this device only. A thicker line stands where a run of hidden replies was; tap the line to show them again. It is not an archive and not a delete. | `Shift + H` |
 | **Edit Message** | Enters inline editing mode (available on your own messages). | `Double-Click` / `e` / `Shift + E` |

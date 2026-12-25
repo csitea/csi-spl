@@ -61,7 +61,7 @@ Numbering: `ls csi-spl-doc/specs` on that tree ends at `205-qto-doc-versions`;
 | F13 | SPL-8310, SPL-8402 | section 2.13 | PRIO-01 first, and alone: while a priority 1 row of the fleet is not started, no row below priority 1 is placed or claimed by hand; its `After:` prerequisites stay in line (owner HUM-10, 2026-12-17 ~11:5xZ); a priority 1 row that cannot start (held on an unlanded `After:`, by its work window, paused) holds no row (2026-12-18). |
 | F15 | SPL-8404 | section 2.15, R20, R21, R22 | Smaller, faster lanes: a diff-size cap per lane (~200 lines, split above it), docs and tests land on the deterministic gates alone with no R7, and stacked lanes (a dependent lane starts on its parent's unlanded branch) (owner HUM-10, topic 83a983d9, poll b329b9dc answer A,B,C, msg 9743150a). |
 | F16 | SPL-8404 | section 2.16, R23, R24, R25 | Verify by progressive delivery: API contract tests between the WUI and the hub with the browser e2e cut to a smoke set in the critical path, a WUI canary (a Firebase Hosting preview channel, then promote), and a rollback trigger on latency and error SLOs after the canary window (owner HUM-10, topic d3ad74f8, poll 505a1752 answer A,B,C, msg d8d8194c). |
-| F18 | SPL-9514 | section 2.18 | An approved change is never forgotten: every GO, by hand too, queues a lander, and a GO goes only to a live seat (owner HUM-10, topic 587aedf5, msgs 9fd0d036, 33899413). |
+| F18 | SPL-9514 | section 2.18 | An approved change is never forgotten: every GO, by hand too, queues a lander, a GO goes only to a live seat, and a check on the review-go tick finds an approved change that nobody lands (owner HUM-10, topic 587aedf5, msgs 9fd0d036, 33899413). |
 
 The issue keys per F are the dispatch holder's (c-003, prio 1, epic SPL-2398,
 t1 discussion `68a77df1`); a row's commit cites its F's key. R00 (the
@@ -1877,8 +1877,36 @@ lander was queued and no check looked, for 6 days.
   first heading or its slug (`-land[-<sha 8>]`) says LAND, and it names a head;
   never a `-reviewer` brief. SPL-9450's GO got no lander on 2026-12-25 because
   its review brief is named `c003-spl9450-land-train-any-box-reviewer.md`.
-- **Test.** Cases 6 and 7 of `csi-spl-orc/src/bash/tests/spl-review-go-lost.tst.sh`
-  and case 13 of `spl-review-go-lander.tst.sh`.
+- **The check** (`csi-spl-orc/src/bash/run/spl-review-go-lost.func.sh`) runs on
+  the review-go tick, at most once in 15 minutes, no cron of its own. It reads
+  every PASS row, and every `GO <sha>` message in the role seats' outboxes on
+  this machine, 2 hours to 14 days old. A change is lost when it is not on
+  origin/master (an ancestor, or each commit by patch-id or by subject and
+  files), has no later FAIL and no newer GO with the same commits, and its
+  issue has no live lane and no waiting row of the spawn queue or the land
+  queue. A row parked outside the queue, a `LANDER` row and a lander brief
+  cover nothing: their lander may be gone.
+- **What it does.** It queues the lander once (a second one gets the slug
+  suffix `-again`), tells the holder and writes `LOST <ts> <msg> <task>
+  <author> <sha> <issue> <queued|told>`. Still lost 24 hours later: the holder
+  is told again, nothing is queued. Only told: master has the commit subjects
+  with other files, or later commits of the issue (a reworked land?), or no
+  origin branch ends at the sha. GOs whose commit git no longer has cannot be
+  compared: one note names them all, once. At most 3 changes a check, the
+  oldest first, so the first run floods nobody.
+- **Cost.** One read each of the log, the outboxes, master's log and origin's
+  refs per check; the lane map, the spawn queue and the land queue are read
+  once each, and only when something is lost. One of them unread: nothing is
+  queued, one WARN, the next check tries again.
+- **Limits.** An approval that left neither a PASS row nor a `GO <sha>` message
+  on this machine is not seen: give it with `REVIEW_GO_HAND`. The rows of a
+  machine are read while it holds the dispatch lease.
+- **Look at it.** `REVIEW_GO_REPORT=lost ./run -a do_spl_review_go` prints the
+  list (`PLAN LOST`) from this machine's records; it writes, sends and queues
+  nothing and needs no lease.
+- **Test.** `csi-spl-orc/src/bash/tests/spl-review-go-lost.tst.sh` (case 1 is
+  SPL-8528's state of 2026-12-23) and case 13 of `spl-review-go-lander.tst.sh`.
+- **Undo.** `REVIEW_GO_LOST=0` in the review-go cron's env stops the check.
 
 ## 3. Interactions
 

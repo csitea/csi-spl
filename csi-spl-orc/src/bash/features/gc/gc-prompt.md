@@ -36,7 +36,9 @@ another box).
      that box's GC's to judge, never a poke here.
    - **idle by design**: `hint=idle by design` (an owner pane seat: it
      answers the owner in its pane and may not post) or `hint=standing
-     seat`. Questions waiting for the owner in a pane seat are not stuck; a
+     seat`, or `hint=waits for its turn` (a lander in a LAND FREEZE: it may
+     not push before the dispatch holder's RELEASE; never tell it to land,
+     report it as "waits for its turn"). Questions waiting for the owner in a pane seat are not stuck; a
      standing seat is never done. Do nothing.
    - **stuck**: silent for long (`hint=silent`) with nothing in flight: a
      question in its pane nobody answers (never an owner pane seat), the same error repeating, an

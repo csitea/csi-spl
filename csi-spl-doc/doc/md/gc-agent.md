@@ -120,7 +120,7 @@ GC session only decides which one to call:
 
 | `GC_CMD` | does |
 |---|---|
-| `scan` | one block per agent of this box: issue, brief, heartbeat silence, last commit, last post, unread inbox, an earlier GC poke, pane tail, a hint (`working`, `silent`, `accepted`, `standing seat, never done`, `idle by design`); each agent named `<id>@<box>` |
+| `scan` | one block per agent of this box: issue, brief, heartbeat silence, last commit, last post, unread inbox, an earlier GC poke, pane tail, a hint (`working`, `silent`, `accepted`, `standing seat, never done`, `idle by design`, `waits for its turn`); each agent named `<id>@<box>` |
 | `begin` | starts the agent's 3-minute clock, prints its issue and last errors |
 | `poke` | `GC_HINT` as a spool note on task `gc-<id>` (the send rings the pane), addressed to `<id>@<box>` in its body and the log |
 | `restart` | only after a poke from an earlier pass and no heartbeat progress since; progress unknown (`-`, an agy seat) is never "no progress" (the poke records the pane and a hash of its last 30 lines; the restart reads `MOVED`, exit 3, no restart, when the pane changed, the agent is in another pane, or an outbox, archive or `lifetime/session.json` file is newer than the poke): otherwise `do_spl_agent_restart CAUSE=gc`, detached, with its own guards, its evidence saying "progress unknown (-)" when that is the case |
@@ -150,6 +150,17 @@ An id with 2+ panes is judged in the pane whose process carries `SPOOL_AGENT_ID=
   unless the owner says so (it answers the owner in its pane) is hinted
   `idle by design` and scanned only: `poke`, `restart` and `close-ask` refuse.
   Its questions to the owner are not "stuck" (11-11, c-004).
+- **A lander in a LAND FREEZE waits for its turn** (SPL-9426): a lane whose
+  brief has a line that starts with `LAND FREEZE`, and which has had no
+  RELEASE since, is hinted `waits for its turn` and scanned only: `poke`,
+  `restart` and `close-ask` refuse (2026-12-24: a pass told a frozen lander to
+  rebase and land). A RELEASE is a message in the lane's own mailbox, not
+  older than its brief, from a dispatch seat (002 or 003, any box), whose text
+  opens with `RELEASE`, after at most the sender's own `<id>, dispatch holder:`.
+  Its task does not matter: holders also release several landers on one shared
+  task. `HOLD, no RELEASE yet`, a `RELEASE ORDER` note and the orchestrator's
+  `RELEASE GO` are not one. A released lander that sits idle is judged as any
+  lane.
 - **A standing seat is never done**: `lifetime/standing`, a brief title
   marking the seat itself standing ("(standing seat, ...", "# Brief: the
   standing ... seat" or "# Seat brief: ... standing ... seat"), "You are a

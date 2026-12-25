@@ -52,7 +52,9 @@
 # @description and its GC_HINT must write every agent as <id>@<box> (a bare id,
 # @description or the poked id at another box, = refused). An owner pane seat
 # @description (its brief: do not post unless the owner says so) is idle by
-# @description design: scan only, no poke, restart or close-ask. A standing
+# @description design: scan only, no poke, restart or close-ask. So is a lander
+# @description whose brief has a LAND FREEZE line, until a dispatch seat (002,
+# @description 003) sends it a RELEASE (SPL-9426). A standing
 # @description seat (lifetime/standing, or its brief says so) gets no close-ask.
 # @description poke, restart and close-ask are refused
 # @description past the cap of the agent begun last. Log: <dispatch>/gc/gc.log.
@@ -428,6 +430,7 @@ spl_gc_scan_one() {
   hint=working
   (( sil >= GC_SILENT_AGE )) && hint=silent
   [[ -n "$acc" ]] && hint="accepted (done?)"
+  why="$(spl_gc_frozen "$id")" && hint="waits for its turn: frozen, no RELEASE yet, not stuck, scan only ($why)"
   why="$(spl_gc_standing "$id")" && hint="standing seat, never done ($why)"
   why="$(spl_gc_pane_seat "$id")" && hint="idle by design: an owner pane seat, not stuck, scan only ($why)"
   echo "== $id@$GC_BOX pane=$pane $role hint=$hint"
@@ -466,6 +469,9 @@ spl_gc_step() {
   if why="$(spl_gc_pane_seat "$id")"; then
     spl_gc_refuse "$cmd" "$id@$GC_BOX" "an owner pane seat, idle by design: it waits for the owner in its pane and may not post ($why)"; return
   fi
+  if why="$(spl_gc_frozen "$id")"; then
+    spl_gc_refuse "$cmd" "$id@$GC_BOX" "waits for its turn: no RELEASE from the dispatch holder yet ($why)"; return
+  fi
   if [[ "$cmd" == close-ask ]] && why="$(spl_gc_standing "$id")"; then
     spl_gc_refuse "$cmd" "$id@$GC_BOX" "a standing seat is never done: no close proposal ($why)"; return
   fi
@@ -500,6 +506,25 @@ spl_gc_pane_seat() {
   q="$(grep -m1 -oiE "[^.]*\b(do not|don't|never|must not) post\b[^.]*\b(unless|until|without)\b[^.]*\bowner\b[^.]*|[^.]*\bpost\b[^.]*\bonly when the owner\b[^.]*" "$(spl_gc_brief "$1")" 2>/dev/null)" || return 1
   q="$(sed -E 's/^[[:space:]*-]+//' <<<"$q")"
   printf '%s\n' "${q:0:160}"
+}
+
+# The LAND FREEZE line of ID's brief while ID waits for its turn to land, else
+# rc 1 (SPL-9426: on 12-24 a pass told a frozen lander to rebase and land). The
+# wait ends with a RELEASE in ID's mailbox, not older than the brief, from a
+# dispatch seat (002 or 003: the lease moves between them; 001's RELEASE GO is
+# only a check). The body opens with RELEASE, after at most the sender's own
+# "<id>, dispatch holder:"; "HOLD, no RELEASE yet" and "RELEASE ORDER" are none.
+# Any task counts: 5 of 20 real ones came on another task than the lander's.
+spl_gc_frozen() {
+  local b line t0 f d="$SPOOL_ROOT/$1"
+  b="$(spl_gc_brief "$1")"
+  line="$(grep -m1 '^LAND FREEZE' "$b" 2>/dev/null)" || return 1
+  t0="$(stat -c %Y "$b" 2>/dev/null || echo 0)"
+  while IFS= read -r f; do
+    jq -e --argjson t0 "$t0" '(.from | test("^[acgmoq]-00[23](@|$)")) and (.ts | sub("[.][0-9]+"; "") | fromdateiso8601) >= $t0
+      and (.body | test("^([acgmoq]-00[23][@ ,(][^:]*: *)?RELEASE(?! (ORDER|NOTES))([ ,.:(]|$)"))' "$f" >/dev/null 2>&1 && return 1
+  done < <(grep -rlsw --include='*.json' RELEASE "$d/inbox" "$d/archive" || true)
+  printf '%s\n' "${line:0:160}"
 }
 
 # The marker that makes ID a standing seat, else rc 1: spl_seat_standing

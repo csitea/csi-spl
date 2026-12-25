@@ -72,6 +72,12 @@
 #      no reading, or one whose reset
 #      passed = grok as today. The reading is faked through LANE_QUOTA_CMD
 #      (suite default: none), the login mode through LOGIN_STATE_DIR
+#  21. a lander in a LAND FREEZE (SPL-9426): its brief has a line starting
+#      LAND FREEZE and no dispatch seat has sent it a RELEASE since = hinted
+#      "waits for its turn", poke / restart / close-ask refused. A HOLD that
+#      names the RELEASE, c-001's RELEASE GO, a peer's RELEASE, a RELEASE ORDER
+#      note and one older than the brief are no RELEASE. CONTROL: released (the
+#      holders' real wordings, on any task) and no freeze line = as today
 #  15. close-ask with a landed claim (SPL-3270), in a throwaway repo: a sha
 #      on origin/master = sent; a sha on a side branch only = refused, nothing
 #      sent; an 8-hex msg id that is no commit = sent; no sha = sent
@@ -631,6 +637,45 @@ for junk in 'hours=24' 'hours=3' 'hours=03,' 'hours=' 'box=' 'box=Box_B' 'colour
   check "19. junk '$junk' = refused, the line named, nothing planned" '[ "$rc" != 0 ] && grep -qF "FATAL $T/junk.conf line 2 (slot 30 agy $junk): \"" "$T/out" && ! grep -q "^PLAN" "$T/out"'
 done
 check "19. no ERR trap fired" '! grep -q ERRTRAP "$T/all.out"'
+
+# --- 21. a lander that waits for the holder's RELEASE (SPL-9426) ---------------------
+# 12-24 (msg 0a5eb208, n=1): a GC pass told a frozen lander to rebase and land.
+FREEZE21='LAND FREEZE (dispatch holder): prepare and test only. NO push to master before a RELEASE message from the current dispatch lease holder. This brief and the GO are NOT a RELEASE.'
+# land21 <id>: a lander lane, its brief frozen at H0; msg21 <id> <from> <epoch> <body> [box dir]
+land21() { lane "$1"; printf '# Lane brief: LAND SPL-1 (auto lander)\n\n%s\n' "$FREEZE21" >"$S/$1/lifetime/brief.md"; touch -d "@$H0" "$S/$1/lifetime/brief.md"; }
+msg21() { jq -n --arg f "$2" --arg to "$1" --arg ts "$(date -u -d "@$3" +%FT%TZ)" --arg b "$4" '{v: 1, ts: $ts, from: $f, to: $to, kind: "note", task_id: "025068a7", body: $b}' >"$S/$1/${5:-archive}/m$(ls "$S/$1/archive" "$S/$1/inbox" | wc -l).json"; }
+# steps21 <id>: begin, poke, a restart 1300 s later, close-ask; their exits in r21
+steps21() {
+  gc begin $(( H0 + 2000 )) AGENT_ID="$1"; gc poke $(( H0 + 2001 )) AGENT_ID="$1" GC_HINT="rebase and land"; r21=$rc
+  gc begin $(( H0 + 3300 )) AGENT_ID="$1"; gc restart $(( H0 + 3301 )) AGENT_ID="$1"; r21="$r21$rc"
+  gc close-ask $(( H0 + 3302 )) AGENT_ID="$1" GC_WHY="idle since its PREPARED"; r21="$r21$rc"
+}
+reset; gc start "$H0"; lease c-002@sat $(( H0 + 3300 )); lease_orch c-002@sat $(( H0 + 3300 ))
+land21 c-931
+msg21 c-931 c-003@sat $(( H0 + 60 )) 'c-003@sat (dispatch holder), on 5d0407ed: PREPARED received. HOLD, no RELEASE yet.'
+msg21 c-931 c-003@sat $(( H0 + 61 )) 'c-003@sat, dispatch holder: RELEASE ORDER changed in one place.' inbox
+msg21 c-931 c-001 $(( H0 + 62 )) 'RELEASE GO SPL-1: c-001@box-a, valid once the holder releases you.'
+msg21 c-931 c-498 $(( H0 + 63 )) 'RELEASE SPL-1 is what I wait for too.'
+msg21 c-931 c-002@sat $(( H0 - 60 )) 'RELEASE SPL-1 (c-002@sat, dispatch holder): an earlier landing.'
+echo '{"torn' >"$S/c-931/archive/torn-RELEASE.json"
+gc scan $(( H0 + 1000 ))
+check "21. scan: frozen, not released, silent 1000 s = waits for its turn, not silent" 'grep -q "^== c-931@box-a .*hint=waits for its turn: .*(LAND FREEZE (dispatch holder)" "$T/out"'
+steps21 c-931
+check "21. frozen, not released: poke, restart, close-ask refused (exits $r21), nothing sent or restarted" '[ "$r21" = 444 ] && [ "$(sent)" = 0 ] && [ ! -f "$T/restart.log" ] && [ "$(n "$D/gc/gc.log" "REFUSED .* c-931@box-a: waits for its turn")" = 3 ]'
+# released and idle: each real wording of the holders (12-24..25) = today's steps
+i=940
+for b in 'RELEASE SPL-1, by c-003@sat, dispatch holder. Land it now.' 'RELEASE, c-003@sat, dispatch holder: SPL-1 lands now.' \
+  'c-003@sat, dispatch holder: RELEASE SPL-1. You are the only one landing.' 'c-003@sat (dispatch holder): RELEASE. Priority 1 changes land side by side.'; do
+  i=$(( i + 1 )); land21 "c-$i"; msg21 "c-$i" c-003@sat $(( H0 + 100 )) "$b"
+  gc scan $(( H0 + 1000 )); check "21. CONTROL: released (\"${b:0:44}\") and idle = silent" 'grep -q "^== c-$i@box-a .*hint=silent" "$T/out"'
+done
+: >"$T/send.log"; steps21 c-941; for _ in $(seq 50); do [ -s "$T/restart.log" ] && break; sleep 0.1; done
+check "21. CONTROL: released and idle = poked, restarted, close asked, as today (exits $r21)" '[ "$r21" = 000 ] && [ "$(sent "--to c-941 ")" = 1 ] && grep -q "restart ID=c-941 CAUSE=gc" "$T/restart.log" && [ "$(sent "looks done and idle")" = 1 ]'
+lane c-950; printf '# Lane brief: a bug\n\nIts brief says "LAND FREEZE ... WAIT for RELEASE".\n' >"$S/c-950/lifetime/brief.md"
+gc scan $(( H0 + 1000 )); : >"$T/send.log"; cp "$T/out" "$T/scan21"; steps21 c-950
+check "21. CONTROL: no line starting LAND FREEZE (one quoted mid-line) = silent, all three steps as today (exits $r21)" 'grep -q "^== c-950@box-a .*hint=silent" "$T/scan21" && [ "$r21" = 000 ] && [ "$(sent "--to c-950 ")" = 1 ]'
+check "21. the GC prompt says a lander that waits for its turn is not stuck" 'tr "\n" " " <"$PROJ_ROOT/src/bash/features/gc/gc-prompt.md" | grep -q "hint=waits for its turn"'
+check "21. no ERR trap fired" '! grep -q ERRTRAP "$T/all.out"'
 
 echo "---"
 if [ "$fails" -eq 0 ]; then echo "gc-agent: all checks passed"; exit 0; fi

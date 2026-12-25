@@ -40,6 +40,11 @@
 #      hold reason): a priority 5 hand placement starts (RED on e9edcd80e0:
 #      refused, 2026-12-18); CONTROL: a second priority 1 row that can start
 #      still refuses the far box's serve, naming only that row
+#  13. SPL-9543: a claim from the queue whose seat starts closes its ask
+#      "placed: <ID>@<box>" itself (RED before: it stayed acked, and the
+#      placer's "one at a time" held the whole queue, 2026-12-25); CONTROLS:
+#      an ask the placer acked before is left for the placer to close; a
+#      close the hub does not take is one WARN, the seat still started (exit 0)
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
@@ -86,6 +91,8 @@ for r in rows:
 refuse("unknown_ask", 404, "no such ask in this fleet")
 STUB
 chmod +x "$T_TMP/hub.py"
+# SPL-9543: a close "placed:" the hub does not take (the seam of do_spl_spawn_placed)
+printf '#!/usr/bin/env bash\necho "hub refused: ask_closed (stub)"\nexit 1\n' >"$T_TMP/close-refused"; chmod +x "$T_TMP/close-refused"
 A1=11111111-1111-4111-8111-111111111111 A2=22222222-2222-4222-8222-222222222222
 A3=33333333-3333-4333-8333-333333333333 A4=44444444-4444-4444-8444-444444444444
 row() {  # ID PLACEMENT STATE [ACKED_BY]
@@ -103,7 +110,8 @@ no_seat() { ! grep -qE "^$1 %" "$T_TMP/o" && ! test -d "$SPOOL_ROOT/$1"; }
 
 # ---- 1. two placers, one ask, by its slug -----------------------------------------
 hub_reset "$(row "$A1" claude:hand-box-a-dup-seat queued)"
-sw c-301 hand-box-a-dup-seat SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a
+# its close "placed:" not taken (SPL-9543, case 13): the claim still holds, as while a start runs
+sw c-301 hand-box-a-dup-seat SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a SPAWN_ASK_PLACED_CMD="$T_TMP/close-refused"
 eq "1. the first placer: exit 0" 0 "$RC"
 check "1. ... its seat c-301 started" started c-301
 eq "1. ... the ask is held by the first placer" "acked c-001@box-a " "$(hub "$A1")"
@@ -141,7 +149,7 @@ check "4. ... c-311 started" started c-311
 sw c-312 seat-three SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-b
 eq "4. CONTROL ask three, another placer: exit 0" 0 "$RC"
 check "4. ... c-312 started" started c-312
-eq "4. ... each ask held by its own placer" "acked c-001@box-a |acked c-001@box-b " "$(hub "$A2")|$(hub "$A3")"
+eq "4. ... each ask claimed by its own placer, closed placed by it (SPL-9543)" "done c-001@box-a c-001@box-a|done c-001@box-b c-001@box-b" "$(hub "$A2")|$(hub "$A3")"
 
 # ---- 5. CONTROL nothing to claim --------------------------------------------------
 sw c-321 ad-hoc-slug SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a
@@ -287,5 +295,23 @@ hub_reset "$(jq -c --argjson h "$HELD" '. + $h + {enqueued_at: "2026-12-18T07:00
 sw c-378 "" SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-b SPAWN_ASK_ID="$A2"
 eq "12. CONTROL a second priority 1 row that can start: the far box's serve of the priority 5 ask is refused, exit 16" 16 "$RC"
 has "12. ... naming only the row that can start" "PRIO-01 first, priority-1 row(s) not started: 33333333 (claude:seat-p1b) (SPL-8310)" "$(cat "$T_TMP/o")"
+
+
+# ---- 13. SPL-9543: the claim from the queue closes its own ask once its seat starts ----
+hub_reset "$(row "$A1" claude:seat-self-close queued)" "$(row "$A2" claude:seat-placer-held acked c-001@box-a)" \
+  "$(row "$A3" claude:seat-close-refused queued)"
+sw c-391 seat-self-close SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a
+eq "13. a claim from the queue: exit 0" 0 "$RC"
+check "13. ... c-391 started" started c-391
+eq "13. ... its ask is closed placed by its claimer" "done c-001@box-a c-001@box-a" "$(hub "$A1")"
+eq "13. ... as placed: c-391@box-a" "placed: c-391@box-a" "$(jq -r --arg i "$A1" '.[] | select(.ask_id == $i) | .reason' "$HUB_FILE")"
+has "13. ... and says so" "spawn-window: ask 11111111 closed placed: c-391@box-a (SPL-9543)" "$(cat "$T_TMP/o")"
+sw c-392 seat-placer-held SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a
+eq "13. CONTROL an ask the placer acked before the spawn: exit 0" 0 "$RC"
+eq "13. ... left acked: the placer closes it with the seat it reads" "acked c-001@box-a " "$(hub "$A2")"
+sw c-393 seat-close-refused SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a SPAWN_ASK_PLACED_CMD="$T_TMP/close-refused"
+eq "13. CONTROL a close the hub does not take: the seat still started, exit 0" 0 "$RC"
+check "13. ... c-393 started" started c-393
+has "13. ... one WARN, the placer closes it when it sees the lane" "spawn-window: WARN ask 33333333 was not closed placed: c-393@box-a" "$(cat "$T_TMP/o")"
 
 t_done

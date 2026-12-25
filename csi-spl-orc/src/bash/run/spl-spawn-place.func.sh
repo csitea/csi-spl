@@ -13,6 +13,12 @@
 # @description      not closed within SPAWN_PLACE_LOCK_MIN goes back in line at
 # @description      its old place (enqueued_at is set once), before the asks
 # @description      tick's own lock timeout could ever re-raise it
+# @description  1b. ACKED (SPL-9543) - an acked row, by any placer or a seat's
+# @description      claim, whose lane the fleet lane map shows live is closed
+# @description      "placed: <ID>@<box>"; one with no lane, the map read with
+# @description      the hub's answer, goes back in line after
+# @description      SPAWN_PLACE_CLAIM_MIN (10); an unread map keeps it
+# @description      (spl-spawn-place-acked.func.sh). Holder and home placer
 # @description   2. ONE AT A TIME - a request the placer launches itself still
 # @description      placing: nothing else. A request HANDED to the holder (4b)
 # @description      blocks only the asks that need the holder too: the next
@@ -332,6 +338,8 @@
 # @param SPAWN_PLACE_SEAT_OVERFLOW (optional) - the review seats' overflow mark, % of a box's high, overrides cnf env.box.fleet_load.review_seat_overflow_pct; must be above BOX_PICK_OVERFLOW (200)
 # @param SPAWN_PLACE_SEAT_ALARM_GAP_MIN (optional) - minutes between two such alarms at least; a seat due meanwhile goes in the next one, default 30
 # @param SPAWN_PLACE_LOCK_MIN (optional) - minutes a placing request may stay unclosed before it goes back in line, default 30
+# @param SPAWN_PLACE_CLAIM_MIN (optional) - minutes an acked row whose lane the fleet lane map does not show holds the line before it goes back in line (SPL-9543), default 10
+# @param SPAWN_PLACE_MAP_CMD (optional) - replaces `lane-map.sh --json` for the acked-row read (tests)
 # @param SPAWN_PLACE_GAP_MIN (optional) - minutes between two placements at most (the ceiling), default 10
 # @param SPAWN_PREEMPT (optional) - dry (default, until the owner turns it live; the resume, row B16c, re-queues a paused lane): only names the victim; live: a priority 1 head on a window-ceiling or load hold pauses one priority 3..5 lane of this box (spec 150 3.4.1, row B16b); off: neither
 # @param SPAWN_PREEMPT_COOLDOWN_MIN (optional) - minutes a resumed lane (<spool>/<id>/lifetime/resumed, written by the resume, row B16c) cannot be paused again, default 5; one priority 1 ask pauses at most one lane, ever
@@ -385,6 +393,8 @@ declare -F spl_spawn_brief_missing_warn >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-brief-missing.func.sh"
 declare -F spl_spawn_place_gap_skip >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-gap-skip.func.sh"
+declare -F spl_spawn_place_acked_free >/dev/null ||
+  source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-acked.func.sh"
 
 do_spl_spawn_place() {
   spl_asks_init || return 1
@@ -487,6 +497,9 @@ spl_spawn_place_tick() {  # HOLDER [home]
   if spl_spawn_place_replied_close "$holder" "$all"; then
     all="$(spl_spawn_q_rows)" || return 0
   fi
+  if spl_spawn_place_acked_free "$holder" "$all"; then  # SPL-9543: a row whose lane runs, a claim nobody finished
+    all="$(spl_spawn_q_rows)" || return 0
+  fi
   if [[ -z "$home" ]] && spl_spawn_place_stalled "$holder" "$all"; then
     all="$(spl_spawn_q_rows)" || return 0
   fi
@@ -503,7 +516,7 @@ spl_spawn_place_tick() {  # HOLDER [home]
     spl_spawn_place_dark_alarm "$holder" "$rows"
   fi
   if jq -e 'any(.[]; .state == "acked" and ._l and (._h | not))' >/dev/null <<<"$rows"; then
-    do_log "INFO placing $(jq -r '[.[] | select(.state == "acked") | .ask_id[0:8]] | join(" ")' <<<"$rows"): one at a time, $(jq '[.[] | select(.state == "queued")] | length' <<<"$rows") queued"
+    do_log "INFO placing $(jq -r '[.[] | select(.state == "acked") | "\(.ask_id[0:8]) (acked by \(.acked_by // "?") \((.quiet_s // 0) / 60 | floor) min ago)"] | join(", ")' <<<"$rows"): one at a time, $(jq '[.[] | select(.state == "queued")] | length' <<<"$rows") queued"
     return 0
   fi
   marked="$rows"

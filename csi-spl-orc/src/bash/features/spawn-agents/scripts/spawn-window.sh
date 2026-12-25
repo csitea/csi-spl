@@ -254,7 +254,7 @@ sw_desk_run() {  # ACTION SEAM VAR=value...
   if [ -n "$seam" ]; then
     # shellcheck disable=SC2086 # a command line, split on purpose
     env "$@" $seam 2>&1
-    return
+    return $?  # never bare: in the EXIT trap (sw_ask_close) a bare return gives the status before the trap
   fi
   desk_user="$(spool_desk_user)"
   if [ "$(id -un)" != "$desk_user" ]; then
@@ -308,7 +308,25 @@ sw_ask_release() {
     echo "spawn-window: ask ${SW_ASK_HELD:0:8} is back in line (the spawn did not start)" >&2
   return 0
 }
-trap 'rc=$?; [ -z "${SW_FIXED_CARRY:-}" ] || rm -f "$SW_FIXED_CARRY"; sw_ask_release "$rc"; sw_journal "$rc"' EXIT
+# SPL-9543: the ask this process claimed out of the queue, closed "placed:
+# <ID>@<box>" once its lane started (exit 0 and a seat line), so no hand close
+# is needed: before, a claim then a start on this box left it acked, and the
+# placer's "one at a time" held the whole queue behind it (2026-12-25, 20566a29
+# and 3d71b9eb). A claim taken from a placer that holds it (prior acked) is
+# that placer's to close; a row already closed is left as it is.
+sw_ask_close() {
+  [ -n "$SW_ASK_HELD" ] && [ "$1" = 0 ] && [ -n "$SW_PLACED_AS" ] || return 0
+  local as="$SW_PLACED_AS" out
+  [[ "$as" == *@* ]] || as="$as@$(spool_fleet_box)"
+  if out="$(sw_desk_run do_spl_spawn_placed "${SPAWN_ASK_PLACED_CMD:-}" "ASK_ID=${SW_ASK_HELD% *}" "PLACED_AS=$as" "ASK_BY=${SW_ASK_HELD#* }")"; then
+    echo "spawn-window: ask ${SW_ASK_HELD:0:8} closed placed: $as (SPL-9543)" >&2
+  else
+    echo "spawn-window: WARN ask ${SW_ASK_HELD:0:8} was not closed placed: $as: $(tail -1 <<<"$out" | cut -c1-200); the placer closes it when it sees the lane (SPL-9543)" >&2
+  fi
+  return 0
+}
+SW_PLACED_AS=""
+trap 'rc=$?; [ -z "${SW_FIXED_CARRY:-}" ] || rm -f "$SW_FIXED_CARRY"; sw_ask_release "$rc"; sw_ask_close "$rc"; sw_journal "$rc"' EXIT
 # Before a claim, a window, or a remote placement: a lane must not start one.
 SPAWN_REQUESTER="$(spool_spawn_gate)" || exit $?
 export SPAWN_REQUESTER
@@ -744,7 +762,7 @@ if [ -n "$TARGET" ]; then
   fi
   [ -z "$SW_FIXED_CARRY" ] || rm -f "$SW_FIXED_CARRY"
   line="$(printf '%s\n' "$out" | grep -E '^[A-Za-z][A-Za-z0-9-]*@[a-z0-9-]+ (%[0-9]+|-)$' | tail -1)"
-  if [ "$rc" -eq 0 ] && [ -n "$line" ]; then printf '%s\n' "$line"; SW_JOURNAL_ID="${line%% *}"; exit 0; fi
+  if [ "$rc" -eq 0 ] && [ -n "$line" ]; then printf '%s\n' "$line"; SW_JOURNAL_ID="${line%% *}"; SW_PLACED_AS="$SW_JOURNAL_ID"; exit 0; fi
   if [ "$rc" -eq 16 ]; then
     echo "spawn-window: REFUSED ${SW_SLUG:-$TITLE}: the spawn on ${TARGET} was refused there: another placer holds or already placed its ask (hub claim, SPL-7233); nothing was spawned" >&2
     exit 16
@@ -755,12 +773,12 @@ if [ -n "$TARGET" ]; then
   late="$(sw_late_reply "$TARGET" "$out")"
   if [ -n "$late" ]; then
     echo "spawn-window: the spawn on ${TARGET} answered after the wait (spawn-remote exit ${rc}): ${late%% *} runs it there: not starting it again here" >&2
-    printf '%s\n' "$late"; SW_JOURNAL_ID="${late%% *}"; exit 0
+    printf '%s\n' "$late"; SW_JOURNAL_ID="${late%% *}"; SW_PLACED_AS="$SW_JOURNAL_ID"; exit 0
   fi
   dup="$(sw_slug_live "${5:-}")"
   if [ -n "$dup" ]; then
     echo "spawn-window: the spawn on ${TARGET} did not answer in time (spawn-remote exit ${rc}), but ${dup} already runs slug ${5}: not starting it again here" >&2
-    printf '%s -\n' "$dup"; SW_JOURNAL_ID="$dup"; exit 0
+    printf '%s -\n' "$dup"; SW_JOURNAL_ID="$dup"; SW_PLACED_AS="$dup"; exit 0
   fi
   ! sw_lacks_kind "$(spool_fleet_box)" || { sw_refuse_kind "$(spool_fleet_box)" "the spawn on ${TARGET} did not start (spawn-remote exit ${rc}) and this box has no ${KIND} CLI"; exit 13; }
   ! sw_cordoned "$(spool_fleet_box)" || { sw_hold_cordon "$(spool_fleet_box)" "the spawn on ${TARGET} did not start (spawn-remote exit ${rc})"; exit 10; }
@@ -1287,6 +1305,7 @@ if ! seat_window_or_end "$TITLE" "$pane" "$SW_START"; then
 fi
 
 printf '%s %s\n' "$TITLE" "$pane"
+SW_PLACED_AS="$TITLE"
 
 # spec 184 section 11 (SPL-7759): the first model call must run the model this
 # start recorded; model-call-watch.sh stops the seat at the first one that

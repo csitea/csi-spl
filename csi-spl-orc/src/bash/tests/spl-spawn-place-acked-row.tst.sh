@@ -33,7 +33,7 @@ command -v python3 >/dev/null || { echo "FAIL: python3 is required"; exit 1; }
 T=$(mktemp -d)
 trap 'rm -rf "${T:?}"' EXIT
 mkdir -p "$T/bin" "$T/hub" "$T/box-a/briefs" "$T/box-b/briefs"
-export SPOOL_TEST=1
+export SPOOL_TEST=1 SPAWN_PLACE_P1_OPEN='{"discussions":0,"issues":0,"topics":[],"keys":[]}'  # SPL-9515: no priority-1 discussion left
 export WORK_WINDOW_FORCE=open
 git init -q --bare "$T/specs.git" && git init -q -b master "$T/specs"
 mkdir -p "$T/specs/csi-spl-doc/specs/135-work-process" && echo '# Spec 135' >"$T/specs/csi-spl-doc/specs/135-work-process/spec.md"

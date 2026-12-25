@@ -61,6 +61,7 @@ Numbering: `ls csi-spl-doc/specs` on that tree ends at `205-qto-doc-versions`;
 | F13 | SPL-8310, SPL-8402 | section 2.13 | PRIO-01 first, and alone: while a priority 1 row of the fleet is not started, no row below priority 1 is placed or claimed by hand; its `After:` prerequisites stay in line (owner HUM-10, 2026-12-17 ~11:5xZ); a priority 1 row that cannot start (held on an unlanded `After:`, by its work window, paused) holds no row (2026-12-18). |
 | F15 | SPL-8404 | section 2.15, R20, R21, R22 | Smaller, faster lanes: a diff-size cap per lane (~200 lines, split above it), docs and tests land on the deterministic gates alone with no R7, and stacked lanes (a dependent lane starts on its parent's unlanded branch) (owner HUM-10, topic 83a983d9, poll b329b9dc answer A,B,C, msg 9743150a). |
 | F16 | SPL-8404 | section 2.16, R23, R24, R25 | Verify by progressive delivery: API contract tests between the WUI and the hub with the browser e2e cut to a smoke set in the critical path, a WUI canary (a Firebase Hosting preview channel, then promote), and a rollback trigger on latency and error SLOs after the canary window (owner HUM-10, topic d3ad74f8, poll 505a1752 answer A,B,C, msg d8d8194c). |
+| F18 | SPL-9514 | section 2.18 | An approved change is never forgotten: every GO, by hand too, queues a lander, and a GO goes only to a live seat (owner HUM-10, topic 587aedf5, msgs 9fd0d036, 33899413). |
 
 The issue keys per F are the dispatch holder's (c-003, prio 1, epic SPL-2398,
 t1 discussion `68a77df1`); a row's commit cites its F's key. R00 (the
@@ -1833,7 +1834,8 @@ dispatcher wrote a `*-land.md` brief and queued it by hand.
   - a LANDER row of the same issue names a sha not yet on master (a live
     or queued lander);
   - a lander brief of the issue (`*spl<n>-land*.md`, a hand-written one
-    too) names the sha, a sha not on master, or no sha.
+    too; what counts as one: section 2.18) names the sha or a sha not on
+    master.
 - **Holds.** An author brief with no `Issue:` or `Class:` line, no
   discussion (above), a sha that
   is no commit here, or a failed put or enqueue: one `LANDER HOLD` note to
@@ -1851,6 +1853,32 @@ dispatcher wrote a `*-land.md` brief and queued it by hand.
   second branch gives 0. Red on origin/master.
 - **Undo.** `REVIEW_GO_LANDER=0` in the review-go cron's env: GOs are sent
   as before and no lander is queued.
+
+### 2.18 F18: an approved change is never forgotten (SPL-9514)
+
+Owner HUM-10, t1 587aedf5, msgs 9fd0d036 ("What whent wrong how to fix the
+process. And Land it") and 33899413 ("This is prio 1"). The case is SPL-8528:
+its same-vendor PASS was held (rc 2), the owner allowed the landing, and the GO
+went by hand on 2026-12-19 to an author told to exit 1 h 42 min before. No
+lander was queued and no check looked, for 6 days.
+
+- **A GO by hand goes through the same action.** `DRY_RUN=0
+  REVIEW_GO_MSG=<review message file> REVIEW_GO_HAND="<why>" ./run -a
+  do_spl_review_go` writes the PASS row, a `review-go <msg> action=hand
+  sha=<sha> owner_msg=<id|-> why=<why>` row and queues the lander of section
+  2.17. `REVIEW_GO_OWNER_MSG=<uuid>`, a HUM-<n> message on this box, is needed
+  for a same-vendor review and an owner-go task. Never waived: a FAIL, an open
+  W, a standing FAIL of the sha, no origin review branch that ends at the sha.
+- **A GO goes only to a live seat.** When the lane map answers and has no live
+  row of the author on its box, no GO is sent: the PASS row is written and the
+  lander's brief carries the GO and says so. The map unread, or
+  `REVIEW_GO_LANDER=0`: the GO is sent as before.
+- **What counts as a lander brief** (section 2.17, "No duplicate land"): its
+  first heading or its slug (`-land[-<sha 8>]`) says LAND, and it names a head;
+  never a `-reviewer` brief. SPL-9450's GO got no lander on 2026-12-25 because
+  its review brief is named `c003-spl9450-land-train-any-box-reviewer.md`.
+- **Test.** Cases 6 and 7 of `csi-spl-orc/src/bash/tests/spl-review-go-lost.tst.sh`
+  and case 13 of `spl-review-go-lander.tst.sh`.
 
 ## 3. Interactions
 

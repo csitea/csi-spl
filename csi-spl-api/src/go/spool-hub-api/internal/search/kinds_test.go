@@ -9,7 +9,7 @@ import (
 )
 
 // spec 033 K.2 (T022): is: takes every message kind of msg.KindList, plus
-// relay, and nothing else for a message: 14 values. is:bug parses and matches
+// relay and unanswered (spec 209 4.10), and nothing else for a message: 15 values. is:bug parses and matches
 // a bug message only. CONTROL: drop "bug" from the enum and is:bug is refused.
 func TestIsEnumHoldsTheThirteenKinds(t *testing.T) {
 	var got []string
@@ -23,11 +23,11 @@ func TestIsEnumHoldsTheThirteenKinds(t *testing.T) {
 			}
 		}
 	}
-	want := append(strings.Split(msg.KindList, "|"), "relay")
+	want := append(strings.Split(msg.KindList, "|"), "relay", "unanswered")
 	slices.Sort(got)
 	slices.Sort(want)
-	if len(got) != 14 || !slices.Equal(got, want) {
-		t.Fatalf("is: message values %v (%d), want %v (14)", got, len(got), want)
+	if len(got) != 15 || !slices.Equal(got, want) {
+		t.Fatalf("is: message values %v (%d), want %v (15)", got, len(got), want)
 	}
 	q, err := Parse("is:bug", now)
 	if err != nil {

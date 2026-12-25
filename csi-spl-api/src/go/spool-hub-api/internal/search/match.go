@@ -22,6 +22,9 @@ type Msg struct {
 	ReceivedAt            time.Time
 	Files                 int      // attachments carried
 	Labels                []string // its label_ids (label:, spec 187 D19)
+	// Unanswered: is:unanswered for the reader (spec 209 4.10). Only the store
+	// knows the reader and the topic's later posts, so it sets it.
+	Unanswered bool
 }
 
 // File is one attachment of a stored message.
@@ -109,13 +112,19 @@ func MatchMsg(n *Node, m Msg) bool {
 		case OpIn:
 			return inChannel(m.Channel, t)
 		case OpIs:
-			if t.Enum == "relay" {
+			switch t.Enum {
+			case "relay":
 				return Relay(m)
+			case "unanswered":
+				return m.Unanswered
 			}
 			return m.Kind == t.Enum
 		case OpHas:
-			if t.Enum == "code" {
+			switch t.Enum {
+			case "code":
 				return HasCode(m.Body)
+			case "poll":
+				return HasPoll(m.Body)
 			}
 			return m.Files > 0
 		case OpTopic:

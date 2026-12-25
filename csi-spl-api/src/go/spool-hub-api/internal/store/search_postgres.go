@@ -30,6 +30,9 @@ type sqlc struct {
 	args []any
 	sig  bool
 	tn   string // the tenant's $n, for a leaf that reads a side table (label:, tag:)
+	// is:unanswered: the $n of the query time and of the reader, and the
+	// reader's id ("" = none)
+	now, viewer, who string
 }
 
 func (c *sqlc) arg(v any) string {
@@ -248,13 +251,19 @@ func (c *sqlc) messageLeaf(t *search.Term) string {
 	case search.OpText:
 		return c.textMatch("m", t)
 	case search.OpIs:
-		if t.Enum == "relay" {
+		switch t.Enum {
+		case "relay":
 			return relaySQL("m.")
+		case "unanswered":
+			return c.unanswered()
 		}
 		return "m.kind = " + c.arg(t.Enum)
 	case search.OpHas:
-		if t.Enum == "code" {
+		switch t.Enum {
+		case "code":
 			return "left(m.body, 3) = '```' OR strpos(m.body, E'\\n```') > 0"
+		case "poll": // search.HasPoll, kept by a trigger (rdb 0420)
+			return "m.has_poll"
 		}
 		return "jsonb_array_length(m.files) > 0"
 	case search.OpLabel:
@@ -508,10 +517,11 @@ func (s *Postgres) SearchMessages(ctx context.Context, tenant string, q SearchQu
 func searchMessagesSQL(tenant string, q SearchQuery, sig bool, ids []string) (string, []any) {
 	c := &sqlc{sig: sig}
 	t, now := c.arg(tenant), c.arg(q.Now)
-	c.tn = t
+	c.tn, c.now = t, now
 	priv := "true"
 	if q.Viewer != "" {
 		v := c.arg(q.Viewer)
+		c.who, c.viewer = q.Viewer, v
 		// rdb 0028: a channel message is NOT automatically visible any more -
 		// it must be a public default or one this reader belongs to.
 		pub, mine := c.arg(PublicChannels), c.arg(q.ViewerChannels)
@@ -522,7 +532,7 @@ func searchMessagesSQL(tenant string, q SearchQuery, sig bool, ids []string) (st
 			OR m.channel = ANY(` + pub + `::text[]) OR m.channel = ANY(` + mine + `::text[]))`
 	}
 	where := "(" + c.sigAll("m", q.Q.Root, c.cond(q.Q.Root, c.messageLeaf), search.OpText) + ")" + archivedScopeSQL("m", t, c.arg(q.Lobby), q.Archived) +
-		relayHideSQL(q, "m.")
+		relayHideSQL(q, "m.") + pollScope(q.Q.Root)
 	if ids != nil {
 		where += " AND m.msg_id = ANY(" + c.arg(ids) + "::uuid[])"
 	}

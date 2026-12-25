@@ -83,7 +83,7 @@ error: bad query at 0 ("in:#"): in: must be a channel (#name), dm, archive, file
 ## is:revoked
 {"Raw":"is:revoked","Root":{"Kind":0,"Kids":null,"Term":{"Op":"is","Value":"revoked","Phrase":false,"Prefix":false,"Pos":0,"Raw":"is:revoked","Enum":"revoked","ID":"","Box":"","Channel":"","DM":false,"FileStreams":false,"Contacts":false,"From":"0001-01-01T00:00:00Z","Until":"0001-01-01T00:00:00Z","Size":0,"Types":null,"Lexemes":null}},"Types":["robot","box"],"Explicit":false,"Warnings":null,"Positive":null,"Relay":false}
 ## is:nope
-error: bad query at 0 ("is:nope"): is: must be one of alert, blocker, bug, decision, docs, feature, idea, msg, note, offline, online, paused, question, reject, relay, result, revoked, root, task; did you mean is:note?
+error: bad query at 0 ("is:nope"): is: must be one of alert, blocker, bug, decision, docs, feature, idea, msg, note, offline, online, paused, question, reject, relay, result, revoked, root, task, unanswered; did you mean is:note?
 ## has:file
 {"Raw":"has:file","Root":{"Kind":0,"Kids":null,"Term":{"Op":"has","Value":"file","Phrase":false,"Prefix":false,"Pos":0,"Raw":"has:file","Enum":"file","ID":"","Box":"","Channel":"","DM":false,"FileStreams":false,"Contacts":false,"From":"0001-01-01T00:00:00Z","Until":"0001-01-01T00:00:00Z","Size":0,"Types":null,"Lexemes":null}},"Types":["message"],"Explicit":false,"Warnings":null,"Positive":null,"Relay":false}
 ## has:attachment
@@ -91,7 +91,19 @@ error: bad query at 0 ("is:nope"): is: must be one of alert, blocker, bug, decis
 ## has:code
 {"Raw":"has:code","Root":{"Kind":0,"Kids":null,"Term":{"Op":"has","Value":"code","Phrase":false,"Prefix":false,"Pos":0,"Raw":"has:code","Enum":"code","ID":"","Box":"","Channel":"","DM":false,"FileStreams":false,"Contacts":false,"From":"0001-01-01T00:00:00Z","Until":"0001-01-01T00:00:00Z","Size":0,"Types":null,"Lexemes":null}},"Types":["message"],"Explicit":false,"Warnings":null,"Positive":null,"Relay":false}
 ## has:nope
-error: bad query at 0 ("has:nope"): has: must be one of attachment, code, file
+error: bad query at 0 ("has:nope"): has: must be one of attachment, code, file, poll
+## has:poll is:unanswered
+{"Raw":"has:poll is:unanswered","Root":{"Kind":1,"Kids":[{"Kind":0,"Kids":null,"Term":{"Op":"has","Value":"poll","Phrase":false,"Prefix":false,"Pos":0,"Raw":"has:poll","Enum":"poll","ID":"","Box":"","Channel":"","DM":false,"FileStreams":false,"Contacts":false,"From":"0001-01-01T00:00:00Z","Until":"0001-01-01T00:00:00Z","Size":0,"Types":null,"Lexemes":null}},{"Kind":0,"Kids":null,"Term":{"Op":"is","Value":"unanswered","Phrase":false,"Prefix":false,"Pos":9,"Raw":"is:unanswered","Enum":"unanswered","ID":"","Box":"","Channel":"","DM":false,"FileStreams":false,"Contacts":false,"From":"0001-01-01T00:00:00Z","Until":"0001-01-01T00:00:00Z","Size":0,"Types":null,"Lexemes":null}}],"Term":null},"Types":["message"],"Explicit":false,"Warnings":null,"Positive":null,"Relay":false}
+## HAS:Poll
+{"Raw":"HAS:Poll","Root":{"Kind":0,"Kids":null,"Term":{"Op":"has","Value":"Poll","Phrase":false,"Prefix":false,"Pos":0,"Raw":"HAS:Poll","Enum":"poll","ID":"","Box":"","Channel":"","DM":false,"FileStreams":false,"Contacts":false,"From":"0001-01-01T00:00:00Z","Until":"0001-01-01T00:00:00Z","Size":0,"Types":null,"Lexemes":null}},"Types":["message"],"Explicit":false,"Warnings":null,"Positive":null,"Relay":false}
+## -is:unanswered x
+{"Raw":"-is:unanswered x","Root":{"Kind":1,"Kids":[{"Kind":3,"Kids":[{"Kind":0,"Kids":null,"Term":{"Op":"is","Value":"unanswered","Phrase":false,"Prefix":false,"Pos":1,"Raw":"is:unanswered","Enum":"unanswered","ID":"","Box":"","Channel":"","DM":false,"FileStreams":false,"Contacts":false,"From":"0001-01-01T00:00:00Z","Until":"0001-01-01T00:00:00Z","Size":0,"Types":null,"Lexemes":null}}],"Term":null},{"Kind":0,"Kids":null,"Term":{"Op":"","Value":"x","Phrase":false,"Prefix":true,"Pos":15,"Raw":"x","Enum":"","ID":"","Box":"","Channel":"","DM":false,"FileStreams":false,"Contacts":false,"From":"0001-01-01T00:00:00Z","Until":"0001-01-01T00:00:00Z","Size":0,"Types":null,"Lexemes":["x"]}}],"Term":null},"Types":["message"],"Explicit":false,"Warnings":null,"Positive":[{"Op":"","Value":"x","Phrase":false,"Prefix":true,"Pos":15,"Raw":"x","Enum":"","ID":"","Box":"","Channel":"","DM":false,"FileStreams":false,"Contacts":false,"From":"0001-01-01T00:00:00Z","Until":"0001-01-01T00:00:00Z","Size":0,"Types":null,"Lexemes":["x"]}],"Relay":false}
+## has:poll type:topic
+error: bad query at 0 ("has:poll"): has:poll does not apply to type:topic
+## is:unanswerd
+error: bad query at 0 ("is:unanswerd"): is: must be one of alert, blocker, bug, decision, docs, feature, idea, msg, note, offline, online, paused, question, reject, relay, result, revoked, root, task, unanswered; did you mean is:unanswered?
+## has:polls
+error: bad query at 0 ("has:polls"): has: must be one of attachment, code, file, poll; did you mean has:poll?
 ## topic:6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b
 {"Raw":"topic:6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b","Root":{"Kind":0,"Kids":null,"Term":{"Op":"topic","Value":"6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b","Phrase":false,"Prefix":false,"Pos":0,"Raw":"topic:6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b","Enum":"","ID":"","Box":"","Channel":"","DM":false,"FileStreams":false,"Contacts":false,"From":"0001-01-01T00:00:00Z","Until":"0001-01-01T00:00:00Z","Size":0,"Types":null,"Lexemes":null}},"Types":["message","topic","file"],"Explicit":false,"Warnings":null,"Positive":null,"Relay":true}
 ## topic:6F1C2A3B-4D5E-4F60-8A7B-9C0D1E2F3A4B
@@ -271,9 +283,9 @@ error: bad query at 1 ("is:archived"): in:archive cannot be negated
 ## x OR is:archived
 error: bad query at 5 ("is:archived"): in:archive must be a top-level term (not inside OR or parentheses)
 ## is:archve x
-error: bad query at 0 ("is:archve"): is: must be one of alert, blocker, bug, decision, docs, feature, idea, msg, note, offline, online, paused, question, reject, relay, result, revoked, root, task; use in:archive
+error: bad query at 0 ("is:archve"): is: must be one of alert, blocker, bug, decision, docs, feature, idea, msg, note, offline, online, paused, question, reject, relay, result, revoked, root, task, unanswered; use in:archive
 ## is:tas
-error: bad query at 0 ("is:tas"): is: must be one of alert, blocker, bug, decision, docs, feature, idea, msg, note, offline, online, paused, question, reject, relay, result, revoked, root, task; did you mean is:task?
+error: bad query at 0 ("is:tas"): is: must be one of alert, blocker, bug, decision, docs, feature, idea, msg, note, offline, online, paused, question, reject, relay, result, revoked, root, task, unanswered; did you mean is:task?
 ## from:
 error: bad query at 0 ("from:"): from: needs a value
 ## title:""

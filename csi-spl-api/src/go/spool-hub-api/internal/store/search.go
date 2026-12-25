@@ -183,6 +183,7 @@ func (s *Memory) SearchMessages(_ context.Context, tenant string, q SearchQuery)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	live := s.liveLocked(tenant, q.Now)
+	unanswered := q.unanswered(live)
 	var out []SearchMsgRow
 	for i := len(live) - 1; i >= 0; i-- { // newest first
 		m := live[i]
@@ -191,6 +192,7 @@ func (s *Memory) SearchMessages(_ context.Context, tenant string, q SearchQuery)
 		}
 		sm := searchMsg(m)
 		sm.Labels = s.objLabelsOfLocked(messageLabelKind, tenant, m.MsgID)
+		sm.Unanswered = unanswered(m)
 		if !search.MatchMsg(q.Q.Root, sm) {
 			continue
 		}

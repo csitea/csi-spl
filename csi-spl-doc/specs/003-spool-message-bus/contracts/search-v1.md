@@ -197,8 +197,10 @@ attachment without `bytes`, or a directory) matches neither.
 | `is:` | `online`, `offline` | robot, user, box | presence now (a live box socket; a human's open browser socket) |
 | `is:` | `revoked` | robot, box | the box pin is revoked |
 | `is:` | `paused` | thread, issue | a thread a `topic_pauses` row holds (spec 179), an issue whose status is `onhold` (`paused` is its input alias); each hit carries `"paused": true`. A query whose only operator is `is:paused` searches issues too (grammar 1.10, SPL-7627) |
+| `is:` | `unanswered` | message | a message to the reader `V` (a member) after which `V` has not posted in its topic: not from `V`; to `V` (a DM or direct), or `@V` in its body, or a channel post to everyone (`to` empty or `ALL-0`); and no later message of `V` in the same topic that is still in retention. A poll answer (`Poll: <msg_id>`) is such a post. Only what the read door shows `V`; with no reader (door `off`) it matches nothing (grammar 1.14, spec 209 4.10) |
 | `has:` | `file` [`attachment`] | message | `files[]` is not empty |
 | `has:` | `code` | message | the body has a fenced code block (a line starting with ```` ``` ````, CLE-3407) |
+| `has:` | `poll` | message | the body has a poll form (a line starting with ```` ```poll ````, how-to-post section 7); the column `messages.has_poll` and its partial index (rdb 0420) (grammar 1.14, spec 209 4.10) |
 | `thread:` | `<task_id>` (UUID) | message, thread, file | `task_id` = value |
 | `before:` `after:` `on:` | §2.3 | message, thread, file, event, doc, file_line | receive time (thread: last activity; doc: last edit; file_line: the line's time) |
 | `title:` [`subject:`] | text | thread | the thread title (first line of its first message, ≤ 140 chars, view-v1 §4.3), FTS |
@@ -241,6 +243,7 @@ ids), which are compared as given. An operator value may be a phrase:
 /search is:relay SPAWN REQUEST                   agent-to-agent mail, which a plain search leaves out
 /search type:topic idle:30d                      threads with no message for 30 days
 /search epic:SPL-17 changed:7d                   the issues under SPL-17 changed this week
+/search has:poll is:unanswered                   the poll forms that wait for your answer
 ```
 
 ## 4. Response `200`

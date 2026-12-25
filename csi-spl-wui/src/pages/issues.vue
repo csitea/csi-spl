@@ -1064,6 +1064,7 @@
               :msg="c"
               :clip-mode="clipMode"
               :editable="!c.mirrored && canEdit(c)"
+              :mirrored="Boolean(c.mirrored)"
               @edited="onCommentEdited"
               @deleted="onCommentDeleted"
               @reacted="onCommentReacted"

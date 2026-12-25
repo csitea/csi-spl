@@ -31,6 +31,7 @@ const to = computed(() => (props.msg.source_task_id ? localePath({ path: `/t/${p
 <style scoped>
 .issue-comment-source {
   display: inline-flex;
+  align-self: flex-start;
   align-items: center;
   gap: 2px;
   max-width: 100%;
@@ -50,7 +51,7 @@ const to = computed(() => (props.msg.source_task_id ? localePath({ path: `/t/${p
   white-space: nowrap;
 }
 .issue-comment-source:focus-visible {
-  outline: var(--focus-ring);
+  outline: var(--focus-ring-w) solid var(--focus-ring);
   outline-offset: 1px;
 }
 </style>

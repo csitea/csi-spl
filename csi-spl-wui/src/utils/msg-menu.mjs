@@ -155,7 +155,8 @@ export function msgMenuItems(opts = {}) {
   }
   if (touch) {
     items.push({ id: 'reply', icon: 'reply', labelKey: 'feed.msg_menu.reply' })
-    items.push({ id: 'react', icon: 'smile', labelKey: 'feed.emoji.add' })
+    /* spec 212 5.2 (SPL-9441): a mirrored comment takes no reaction */
+    if (!o.readonly) items.push({ id: 'react', icon: 'smile', labelKey: 'feed.emoji.add' })
   }
   const tags = { id: 'edit-tags', icon: 'tag', labelKey: 'feed.msg_menu.edit_tags' }
   /* owner poll 67218e08 (OP): on the phone sheet Edit tags takes Open's slot, so the sheet still fits with its 44 px close strip */

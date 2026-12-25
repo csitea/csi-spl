@@ -94,4 +94,10 @@ describe('useIssueFolds', () => {
     assert.equal(useIssueFolds(() => true, () => false).filesFolded.value, true)
     assert.deepEqual(useIssueFolds(() => true).folded.value, NONE, 'the other parts are as they were')
   })
+  it('SPL-9505: a file attached on a phone opens the collapsed attachments, and that is no stored choice', async () => {
+    const phone = useIssueFolds(() => false, () => true)
+    await phone.show('files')
+    assert.equal(phone.filesFolded.value, false)
+    assert.equal(stored(), null)
+  })
 })

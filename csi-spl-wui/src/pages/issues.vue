@@ -1009,6 +1009,7 @@
           :name="person"
           :attach="attachToDescription"
           @toggle="togglePart('files')"
+          @attached="showPart('files')"
           @retry="loadComments(detail)"
         />
         <section v-if="!creating && form.task_id" class="issues-talk issues-detail-talk" data-test="issues-talk">

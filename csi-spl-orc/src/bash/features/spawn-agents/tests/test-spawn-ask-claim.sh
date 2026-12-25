@@ -46,6 +46,7 @@
 #      an ask the placer acked before is left for the placer to close; a
 #      close the hub does not take is one WARN, the seat still started (exit 0)
 set -uo pipefail
+export SPOOL_TEST=1 SPAWN_PLACE_P1_OPEN='{"discussions":0,"issues":0,"topics":[],"keys":[]}'  # SPL-9515: no priority-1 discussion left
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
 t_tmux

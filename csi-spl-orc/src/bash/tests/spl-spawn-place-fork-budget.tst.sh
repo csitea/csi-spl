@@ -20,6 +20,7 @@
 # ~4 jq, and per held row the lib's dirname.
 #------------------------------------------------------------------------------
 set -uo pipefail
+export SPOOL_TEST=1 SPAWN_PLACE_P1_OPEN='{"discussions":0,"issues":0,"topics":[],"keys":[]}'  # SPL-9515: no priority-1 discussion left
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=test-lib.inc.sh
 source "$TEST_DIR/test-lib.inc.sh"

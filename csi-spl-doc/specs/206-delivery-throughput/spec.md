@@ -1281,6 +1281,9 @@ bypassing means".
   wait on, so the chain is followed across boxes,
   `spl_spawn_place_home_p1_send`), hand pins resolved (`spl_spawn_q_p1_r`,
   `spl_spawn_q_p1_pre`, `spl-spawn-queue.func.sh`).
+- **While a priority-1 discussion has an unfinished issue it holds them too**
+  (SPL-9515; owner HUM-10, 2026-12-25), whatever the queue holds, and the
+  next point's exception lets no row through then: spec 150 section 3.4.1.
 - **A priority 1 row that cannot start holds no row** (SPL-8402; owner
   HUM-10, 2026-12-18 ~10:0xZ, "create a bug fix lane to fix this issue"):
   queued and held on an `After:` prerequisite that has not landed on

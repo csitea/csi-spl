@@ -173,6 +173,14 @@ Numbering: `do_spl_numbered_id_check` (`NUMBERED_ID_CMD=next NUMBERED_ID_KIND=sp
   - `git -C "$tree" diff --numstat "$base...HEAD"` filtered by the exclusion globs; sum `added + deleted` (binary `-` lines skipped or counted as 0); compare against `diff_cap_lines` (`200`).
 - **Test**: `csi-spl-iac/src/bash/tests/check-pre-push-diff-cap.tst.sh` (red control: 210-line `.sh`/`.go` diff without waiver -> FAIL; 260-line `csi-spl-doc/specs/` or `i18n/locales/*.json` diff -> PASS; 180-line code diff -> PASS).
 - **Build lane**: `build-s208-p08-diff-cap-push-gate` (`simple_coding`, 1 task: cnf key + `check-pre-push-diff-cap` check + test).
+- **Built, part a** (SPL-9256, lane c-118; a rewrite after two review FAILs of lanes c-363/c-398): the part `diff-cap`, `csi-spl-iac/src/bash/run/check-pre-push-diff-cap.func.sh`, right after `arch` on every tier, in a review push and in `do_spl_review_ready`; alone: `cd csi-spl-iac && ./run -a do_check_pre_push_diff_cap`. The limit is `env.prepush.diff_cap_lines: 0` (off) until part b (the owner's waiver and the switch to 200).
+  - The limit is read from the push base's cnf, never from the push; no key or 0 = off, PASS with no counting; a value that is not a whole number refuses.
+  - Not counted: exactly the list of rule 1 above. Tests, docs outside `csi-spl-doc/specs/` and the rendered `<env>.env.json` count.
+  - Over the limit, a push passes only when every commit is a clean revert (exactly the inverse patch of a commit it descends from) or is, as the same patch, on an `origin/review/*` branch that gives the pass: its merge-base with the base has no limit in its cnf (it predates the limit), or it holds no merge, its own merge-base..head is within that limit, and the push carries the WHOLE branch (each of its commits is under HEAD or, as the same patch, in the push or on the base). A part of a branch never gets the pass; that was the hole of both FAILs (a +500 and its revert on one branch, then the +500 alone; +150 +150 -200, then the first two alone).
+  - Two branches of 150, each landed whole in one push, pass (a land train); two jobs of 150 stacked on one branch are one branch of 300 and do not.
+  - Left open, by the rule: a branch started on purpose from a commit before the limit gives the pass with no size check; and a job split by its author over several review branches of under 200 each passes as a train. The GO, not this part, reads whether each was reviewed.
+  - The pass over 1159 `origin/review/*` branches takes 1.2 to 3.0 s, fetch included (2026-12-25, c7df99c54a; a 523- and a 626-line push, n=3 each; a rebased 3-commit branch 1.1 to 1.6 s); a push within the limit does not run it.
+  - Measured again on c7df99c54a (2026-12-25, last 200 non-merge commits, same exclusions, per commit): median 115, p90 760, p95 1396, max 5218, over 200: 74 / 200 (37.0%).
 
 ### 3.2 Part 9: Fixed 5-line author summary incl. blast radius, checked before the R7 seat
 

@@ -15,7 +15,10 @@
 #   5. the INSTALLED cron row's env (do_box_disk_sweep_install_cron, fake
 #      crontab) through the REAL sweep and run-log-sweep.sh: an aged planted
 #      log is removed, a log a process holds open is kept; RED CONTROL: the
-#      same row with BOX_SWEEP_RUNLOG_APPLY=0 (the old hold) removes nothing
+#      same row with BOX_SWEEP_RUNLOG_APPLY=0 (the old hold) removes nothing;
+#      the seat scratch root is pinned under $T (absent), so the row does not
+#      depend on the box's default root; with it present the row adds
+#      BOX_SWEEP_SEAT_SCRATCH=1 (SPL-8954, SPL-9347)
 #   6. every agent user (SPL-7110: sat's agent user's 12.3 GB were never
 #      pruned): BOX_SWEEP_RUNLOG_USERS="<me> agenta" sweeps agenta's
 #      <home>/var/log AS agenta (fake sudo, fake getent), removes its aged log,
@@ -95,7 +98,7 @@ printf '#!/bin/sh\nif [ "$1" = -l ]; then cat %q; else cp "$1" %q; fi\n' "$CT" "
 row_env() {
   : >"$CT"
   SNIPPET='do_box_disk_sweep_install_cron' in_orc DRY_RUN=0 BOX_SWEEP_CRONTAB="$T/fake-crontab" BOX_SWEEP_CRON_LOG_DIR="$T/cronlog" \
-    BOX_SWEEP_ALLOW_WORKTREE=1 "$@" >/dev/null 2>&1
+    BOX_SWEEP_ALLOW_WORKTREE=1 BOX_SWEEP_CRON_SEAT_SCRATCH_ROOT="$T/no-seat-scratch" "$@" >/dev/null 2>&1
   grep ' # csi-spl:box-disk-sweep$' "$CT" | sed -E 's/^([^ ]+ ){5}//; s/ bash .*//'
 }
 plant5() {
@@ -107,6 +110,9 @@ sweep5() { env $1 BOX_SWEEP_STEPS=runlogs BOX_SWEEP_MOUNTS="$T" BOX_SWEEP_NOTE=0
 env_on="$(row_env)"
 grep -q '^DRY_RUN=0 BOX_SWEEP_RUNLOG_APPLY=1 BOX_SWEEP_GATE=1 BOX_SWEEP_LOCK=' <<<"$env_on" \
   && pass "5. the installed row carries DRY_RUN=0 BOX_SWEEP_RUNLOG_APPLY=1" || fail "5. row env ($env_on)"
+mkdir -p "$T/seat-scratch"; env_ss="$(row_env BOX_SWEEP_CRON_SEAT_SCRATCH_ROOT="$T/seat-scratch")"
+grep -q '^DRY_RUN=0 BOX_SWEEP_RUNLOG_APPLY=1 BOX_SWEEP_SEAT_SCRATCH=1 BOX_SWEEP_GATE=1 BOX_SWEEP_LOCK=' <<<"$env_ss" \
+  && pass "5. with a seat scratch root present the row adds BOX_SWEEP_SEAT_SCRATCH=1 (SPL-8954)" || fail "5. row env, scratch root present ($env_ss)"
 plant5 on; OPEN5="$R5/run.sh.20261002_000000.err.log"
 sleep 600 3>>"$OPEN5" & hold5=$!
 for _ in $(seq 300); do [ "$(readlink "/proc/$hold5/fd/3")" = "$OPEN5" ] && break; sleep 0.1; done

@@ -413,6 +413,53 @@ _spl_review_go_dedup() {
   return 11
 }
 
+# _spl_review_go_failed <line> <verdict> <log> <dry> <msg> <task> <reviewer@box>
+# <sha> <sent ts>: writes the VERDICT row (spl-review-verdict.func.sh,
+# SPL-9450) of a line that is a FAIL: a verdict that is no PASS (header), a
+# PASS header whose read: says FAIL (read) or a PASS that names an open
+# blocking finding (open-w). Nothing for a PASS (_spl_review_go_verified) and
+# in a dry run. 1 when the row cannot be written: the message is then not held
+# or logged as seen, so the next tick reads it again and the FAIL is not lost.
+_spl_review_go_failed() {
+  local form
+  [[ "$4" == 1 ]] && return 0
+  if [[ "$2" != PASS ]]; then form='header'
+  elif _spl_review_go_read_fail "$1"; then form='read'
+  elif _spl_review_go_open_w "$1" >/dev/null; then form='open-w'
+  else return 0
+  fi
+  _spl_review_go_verdict_lib
+  spl_review_verdict_write "$3" "$5" "$6" "$7" FAIL "$8" "$form" "$9" && return 0
+  do_log "ERROR msg $5: the FAIL of $7 on ${8:0:12} cannot be written to $(spl_review_verdict_file "$3"): not held, read again on the next tick" >&2
+  return 1
+}
+
+# _spl_review_go_verified <log> <dry> <msg> <task> <reviewer@box> <sha> <sent ts>
+# <author>: the VERDICT row of a PASS, once its placement, vendor, owner go,
+# line check, C4 and branch hold (SPL-9450: a PASS that is refused must not
+# clear a FAIL). 11 when the sha had its GO before: this PASS came to clear
+# its reviewer's own FAIL (_spl_review_go_own_fail), it sends no second GO.
+_spl_review_go_verified() {
+  if [[ "$2" != 1 ]]; then
+    _spl_review_go_verdict_lib
+    spl_review_verdict_write "$1" "$3" "$4" "$5" PASS "$6" pass "$7" || do_log "WARN msg $3: no VERDICT row written for the PASS of $5" >&2
+  fi
+  _spl_review_go_seen_pass "$8" "$6" "$1" || return 0
+  _spl_review_go_dedup "$3" "$1" "$2" "$8" "$6"
+}
+
+# _spl_review_go_own_fail <log> <sha> <reviewer@box>: 0 when that reviewer's
+# own FAIL of the sha stands, or the rows cannot be read: its PASS is then
+# checked in full, not dropped as a duplicate.
+_spl_review_go_own_fail() {
+  _spl_review_go_verdict_lib
+  [[ "$(spl_review_verdict_newest "$1" "$2" "$3")" =~ ^(FAIL|cannot)\  ]]
+}
+
+_spl_review_go_verdict_lib() {
+  declare -F spl_review_verdict_write >/dev/null || source "$PROJ_PATH/src/bash/run/spl-review-verdict.func.sh"
+}
+
 # _spl_review_go_read_fail <line>: 0 when the line's read: part says FAIL as
 # a verdict (g-161 had to write `grok PASS ... read: JUDGMENT FAIL W1`, msg
 # 95d5ed90). A red control's count is no verdict: 1 of 242 PASS lines on a box
@@ -1860,7 +1907,7 @@ _spl_review_go_vseats() {
 # `msg`: do_log writes the global msg, which a local msg here would take (b27-01).
 _spl_review_go_one() {
   local holder="$1" mid="$2" task="$3" line="$4" log="$5" dry="$6" from="${7:-}" mts="${8:--}" rx why rc here mbox
-  local rid rbox rven verdict sha author="" abox="" branch="" rtask="" brief="" abrief where="" fails own_slug p_brief
+  local rid rbox rven verdict sha author="" abox="" branch="" rtask="" brief="" abrief where="" fails
   [[ "$line" == "docs-only: "* ]] && { _spl_review_go_docs "$@"; return; }
   [[ "$line" == "revert: "* ]] && { _spl_review_go_revert "$@"; return; }
   set -- "${@:1:6}"
@@ -1913,8 +1960,8 @@ _spl_review_go_one() {
     do_log "INFO msg $mid: the reviewed ${sha:0:12} $where" >&2
   fi
   _spl_review_go_verified "$log" "$dry" "$mid" "$task" "$rid@$rbox" "$sha" "$mts" "$author" || return $?
+  local own_slug p_brief="$brief"
   own_slug="$(_spl_review_go_slug "$rid" "$brief" "$mbox" "$author" "$sha" "$task")"
-  p_brief="$brief"
   if [[ -z "$p_brief" && "$own_slug" != - ]]; then
     p_brief="$(_spl_review_go_slug_brief "$own_slug")"
     [[ -r "$p_brief" ]] || p_brief="$(_spl_review_go_slug_brief "$(_spl_review_go_bare "$own_slug")")"
@@ -1931,53 +1978,6 @@ _spl_review_go_one() {
   _spl_review_go_send "$holder" "$mid" "$task" "$author" "$abox" "$rid" "$sha" "$log" "$dry" "${rtask:-$task}" "$where" || return $?
   declare -F spl_review_go_lander >/dev/null || source "$PROJ_PATH/src/bash/run/spl-review-go-lander.func.sh"
   spl_review_go_lander "$holder" "$mid" "${rtask:-$task}" "$author" "$abox" "$rid" "$sha" "$branch" "$abrief" "$log" "$dry" "$p_brief"
-}
-
-# _spl_review_go_failed <line> <verdict> <log> <dry> <msg> <task> <reviewer@box>
-# <sha> <sent ts>: writes the VERDICT row (spl-review-verdict.func.sh,
-# SPL-9450) of a line that is a FAIL: a verdict that is no PASS (header), a
-# PASS header whose read: says FAIL (read) or a PASS that names an open
-# blocking finding (open-w). Nothing for a PASS (_spl_review_go_verified) and
-# in a dry run. 1 when the row cannot be written: the message is then not held
-# or logged as seen, so the next tick reads it again and the FAIL is not lost.
-_spl_review_go_failed() {
-  local form
-  [[ "$4" == 1 ]] && return 0
-  if [[ "$2" != PASS ]]; then form='header'
-  elif _spl_review_go_read_fail "$1"; then form='read'
-  elif _spl_review_go_open_w "$1" >/dev/null; then form='open-w'
-  else return 0
-  fi
-  _spl_review_go_verdict_lib
-  spl_review_verdict_write "$3" "$5" "$6" "$7" FAIL "$8" "$form" "$9" && return 0
-  do_log "ERROR msg $5: the FAIL of $7 on ${8:0:12} cannot be written to $(spl_review_verdict_file "$3"): not held, read again on the next tick" >&2
-  return 1
-}
-
-# _spl_review_go_verified <log> <dry> <msg> <task> <reviewer@box> <sha> <sent ts>
-# <author>: the VERDICT row of a PASS, once its placement, vendor, owner go,
-# line check, C4 and branch hold (SPL-9450: a PASS that is refused must not
-# clear a FAIL). 11 when the sha had its GO before: this PASS came to clear
-# its reviewer's own FAIL (_spl_review_go_own_fail), it sends no second GO.
-_spl_review_go_verified() {
-  if [[ "$2" != 1 ]]; then
-    _spl_review_go_verdict_lib
-    spl_review_verdict_write "$1" "$3" "$4" "$5" PASS "$6" pass "$7" || do_log "WARN msg $3: no VERDICT row written for the PASS of $5" >&2
-  fi
-  _spl_review_go_seen_pass "$8" "$6" "$1" || return 0
-  _spl_review_go_dedup "$3" "$1" "$2" "$8" "$6"
-}
-
-# _spl_review_go_own_fail <log> <sha> <reviewer@box>: 0 when that reviewer's
-# own FAIL of the sha stands, or the rows cannot be read: its PASS is then
-# checked in full, not dropped as a duplicate.
-_spl_review_go_own_fail() {
-  _spl_review_go_verdict_lib
-  [[ "$(spl_review_verdict_newest "$1" "$2" "$3")" =~ ^(FAIL|cannot)\  ]]
-}
-
-_spl_review_go_verdict_lib() {
-  declare -F spl_review_verdict_write >/dev/null || source "$PROJ_PATH/src/bash/run/spl-review-verdict.func.sh"
 }
 
 # _spl_review_go_docs <holder> <msg> <task> <line> <log> <dry> <from>: a

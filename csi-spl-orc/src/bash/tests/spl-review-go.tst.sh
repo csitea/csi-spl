@@ -434,6 +434,12 @@
 #        the one GO and one lander; one FAIL -> no GO; control: an unsplit
 #        brief GOes on its one PASS as before; SPL-9450: a FAIL of either
 #        seat stands in both orders, only that seat's newer PASS clears it
+#    71. SPL-9450: the VERDICT rows the land queue reads (case 63 has the
+#        two-seat orders). RED CONTROLS a PASS review-go refuses (unplaced,
+#        same vendor, the line check, an owner-go scope) writes no row and the
+#        FAIL before it stands; an older PASS verified late or read again
+#        after a newer FAIL does not clear it; a FAIL whose row cannot be
+#        written is not logged as seen, the next tick writes it
 #    64. an N<n> note never holds a land (spec 208 Part 5, SPL-8345): a PASS
 #        whose read: names open N1, N2 -> rc 0, the one GO, both notes open
 #        in dispatch/n-notes-queue.tsv (task, reviewer, sha, clause); the
@@ -455,12 +461,6 @@
 #        brief of another slug, of a slug whose dispatch brief names another
 #        author, of a slug that is not the seat's title -> rc 3; a live dir
 #        with a slug title -> GO as before
-#    71. SPL-9450: the VERDICT rows the land queue reads (case 63 has the
-#        two-seat orders). RED CONTROLS a PASS review-go refuses (unplaced,
-#        same vendor, the line check, an owner-go scope) writes no row and the
-#        FAIL before it stands; an older PASS verified late or read again
-#        after a newer FAIL does not clear it; a FAIL whose row cannot be
-#        written is not logged as seen, the next tick writes it
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------

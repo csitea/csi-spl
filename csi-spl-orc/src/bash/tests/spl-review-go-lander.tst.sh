@@ -37,6 +37,9 @@
 #    12. the RELEASE (SPL-9461): the LAND FREEZE line is the first text under
 #        the brief's title; one step sends PREPARED and WAITs, and the only
 #        push to master is in a later step that starts on the RELEASE
+#    13. what counts as a lander brief (SPL-9514): its heading or slug says
+#        LAND and it names a head, never a -reviewer brief; a review or author
+#        brief of a land-train change (SPL-9450) does not stop the lander
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -286,6 +289,22 @@ if [[ "$PREP" =~ ^[0-9]+$ && "$PUSH" =~ ^[0-9]+$ ]] && (( PREP < PUSH )) &&
   grep -qE '^[0-9]+\. Only on the RELEASE message.*FETCH.*rebase again.*patch-id.*PUSH_BRANCH=master' "$BF"; then
   pass "12. PREPARED and WAIT come first; the one push to master is in the step that starts on the RELEASE"
 else fail "12. prepared line=[$PREP] push line=[$PUSH]: $(sed -n "${PUSH:-1}p" "$BF" | cut -c1-120)"; fi
+
+# --- 13. what counts as a lander brief (SPL-9514) ---------------------------------
+# SPL-9450, 2026-12-25: a review brief named *-land-train-any-box-reviewer.md kept a GO'd change without its lander
+OTHER=0123456789abcdef0123456789abcdef01234567
+# brief13 <file> <heading> <want landers> <case>: a brief of the issue naming the GO'd sha
+brief13() {
+  reset; printf '%s\n\nhead %s\n' "$2" "${5-$S6}" >"$T/s/dispatch/briefs/$1"
+  run "$S6" review/c-222-dry
+  [[ $(rows) == "$3" && $(enq) == "$3" ]] && pass "13. $4 -> $3" || fail "13. $4: rows=$(rows) enq=$(enq) log=$(cat "$T/s/dispatch/automation.log")"
+}
+brief13 c003-spl77-land-train-any-box-reviewer.md '# Lane brief: R7 of SPL-77 (PRIO-01): the land train' 1 "RED CONTROL: SPL-9450's review brief is no lander brief"
+brief13 c003-spl77-land-train-any-box.md '# Lane brief: the land train takes changes of every box' 1 "RED CONTROL: the author brief of a land-train change is no lander brief"
+brief13 c003-spl77-land-reviewer.md '# Lane brief: LAND SPL-77 review' 1 "a -reviewer brief never is one, whatever its heading"
+brief13 c003-spl77-land.md '# Lane brief: LAND SPL-77' 1 "a LAND brief that names no head is none" ''
+brief13 c003-spl77-land-train.md '# Lane brief: LAND SPL-77 (hand lander)' 0 "control: a heading that says LAND, naming the head"
+brief13 hand-boxa-c003-spl77-land-01234567.md '# Lane brief: bring it to master' 0 "control: a slug that says -land-<sha 8>, another head not on master" "$OTHER"
 
 echo "spl-review-go-lander: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

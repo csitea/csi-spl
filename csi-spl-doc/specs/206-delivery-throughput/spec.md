@@ -704,7 +704,44 @@ the other boxes' in-flight branches.
   rebased, aborted and reset inside a live agent's tree each found another
   change of the agent's lost in the window between the tick's checks and
   its write. A tick that never writes a live agent's tree has no such
-  window; the agent rebases itself every 5 minutes (F9).
+  window; the agent rebases itself every 5 minutes (F9). Superseded by the
+  next point (SPL-9520).
+- **Live lanes too** (SPL-9520, 2026-12-25; owner HUM-10, t1 91e93445 msg
+  63f0fb81: "REBASING MUST HAPPEN EVERY 5 MIN UNTILL THE FEATURE BRANH IS
+  MERGED"). A waiting or paused agent acts only when woken and may not
+  poll, so the rule above left every waiting branch behind: one box's log
+  held 1884 tick summaries, each `rebased=0` (n=1 box, c-361). Now a lane
+  whose agent is alive is replayed in the throwaway worktree too, and its
+  own folder moved only when every check holds right before the replay and
+  again after the tick takes the lane's `index.lock` the way git does (so
+  the agent's own git refuses meanwhile and writes nothing): nothing
+  uncommitted, staged or untracked outside the gitignore; no index.lock,
+  rebase, merge, cherry-pick, revert or bisect; no gate, self-check, push
+  worker, gate slot of its id or tool process in its folder; its agent
+  idle for `env.box.lane_rebase_idle_s` (120 s; its claude transcript,
+  else its pane's text unchanged across ticks). Any check unreadable is a
+  skip. The move is git checkout's own two-tree `read-tree -m -u` on a copy
+  of the index (a file changed meanwhile or an untracked one in the way
+  refuses it before anything is written), then `update-ref <branch> NEW
+  OLD` (refused when the branch moved: the files go back), then the index
+  renamed in as git renames its own, and only when `git cherry NEW OLD`
+  shows every commit kept. The SPL-8296 losses each came from a write of
+  the tick inside the live folder (an abort, a hard reset or a restore over
+  an edit made meanwhile); that code is gone since r8, and the one write
+  left is this checked move under the lock. A conflict: one `BLOCKED BY
+  rebase conflict with <sha> IN <lane>, BECAUSE <files>` note to the lane
+  and the dispatch holder, once per HEAD and files. The lanes also include
+  the worktree rows of `workdirs.tsv` with no registry row:
+  `agent-id-retire.sh` moves a closed lane there, so a READY lander that
+  exited at once was never ticked (one box, 2026-12-25: 94 of the 99
+  worktrees with commits not on master had no registry row); one closed
+  more than `LANE_REBASE_RETIRED_DAYS` (3) days ago is named, not rebased. Each tick ends with one `BEHIND <lane> <branch> behind=<n>
+  why=<unsafe|conflict|perm|gone|retired>` line per branch still behind,
+  and the summary adds `live_rebased=`. The CPU guard no longer sheds the
+  tick (`lane-rebase-tick.sh` out of `cpu_guard.shed_jobs`): shed, it ran
+  at most once per `max_shed_min` (60) on the boxes where branches wait.
+  Tests: `spawn-agents/tests/test-lane-rebase-live.sh`,
+  `csi-spl-orc/src/bash/tests/cpu-guard.tst.sh` case 11b.
 - **The move**: `git reset --keep <rebased commit>`, as the worktree's
   owner, only when, right before it, the folder is fully clean (`git status
   --porcelain --untracked-files=all` empty, the index equal to HEAD), HEAD

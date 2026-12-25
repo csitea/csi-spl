@@ -89,8 +89,15 @@ conflict with <sha / lane> IN <your topic>, BECAUSE <files>` and sends the same
 line to the orchestrator (owner msg 4fd9909e, 2026-12-17 08:55Z); it never
 resolves the conflict by dropping someone else's commit.
 `lane-behind-report.sh` marks a lane 5 min behind DUE (`LANE_BEHIND_MIN`), and
-the box cron row `lane-rebase` (`lane-rebase-tick.sh`, SPL-8237) rebases a
-clean lane itself.
+the box cron row `lane-rebase` (`lane-rebase-tick.sh`, SPL-8237) rebases
+every lane itself every 5 minutes, also while its agent waits or is paused
+(SPL-9520): a lane whose agent is alive only when nothing is uncommitted, no
+git operation, gate, push worker or tool of the seat runs and its agent made
+no tool call for 2 minutes (`env.box.lane_rebase_idle_s`), all read again
+under the lane's `index.lock`; a conflict sends the BLOCKED line above to the
+lane and the dispatch holder. It does not replace the lane's own rebase: it
+skips a lane that is not safe to write, and its log names each branch still
+behind (`BEHIND` lines).
 
 <a id="ws-doc-f5d76ef1-437f-47c3-81f3-13d13194f468"></a>
 ### 2.1 Mode-only churn

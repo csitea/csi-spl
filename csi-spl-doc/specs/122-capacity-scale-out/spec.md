@@ -705,7 +705,7 @@ action as a hold, the way it takes a box's own limits
 
 | action | the box |
 |---|---|
-| `THROTTLE` | not picked, review seats too: "HW THROTTLE ([cpu pressure 15.4 > 15, ]hw_load N%, psi mem M cpu C): not picked"; a PSI stall names its mark |
+| `THROTTLE` | not picked, review seats too: "HW THROTTLE ([cpu pressure 15.4 > 15, ]hw_load N%, psi mem M cpu C): not picked"; a PSI stall names its mark. A row pinned to that box holds too (`spl_spawn_place_pin_full`, SPL-9529) |
 | `HOLD` | not picked for a new lane (no lane beyond the running count); a logged review seat passes, as it passes the lane caps; a rotation or restore with its own id never asks the pick |
 | `SCALE_UP` | admitted: the other rules of the pick decide, unchanged |
 
@@ -722,6 +722,11 @@ Every box held -> `pick=hold`, naming each box and its reason.
   `THROTTLE` by the cpu PSI mark alone (memory PSI under its mark, smoothed
   load under 70) is read again 30 s later and the second reading is published
   (SPL-9377); `hwby=cpu:15.4>15` beside `hw=` names the PSI mark.
+- **A `THROTTLE` ends on two good readings**, not one (SPL-9529,
+  `spl_box_hwload_settle`): the first reading that is no `THROTTLE` is kept
+  and published as `THROTTLE` with `hwby=settling`; one at least 60 s
+  (`HWLOAD_SETTLE_S`) after it that is good too ends the hold, a bad one
+  starts it again. A kept `THROTTLE` older than `remote_max_age_s` holds nothing.
 - **No reading** (no binary, a failing one, an unknown action, no or an old
   `hw=`): one `WARN hwload: <reason>` line and that box is judged by the rule
   before this slice. Never a silent fallback, never a blind admit.

@@ -85,8 +85,9 @@
 #     any counted REJECT, whose sha is on origin/master (or whose review/
 #     branch is gone and the issue landed), with a `Read-only:` or an
 #     ACCEPTED IN ADVANCE brief line;
-#   - ACCEPTED IN ADVANCE (owner order, SPL-8240): its brief has a line that
-#     starts with those words, and its outbox holds its one verdict line,
+#   - ACCEPTED IN ADVANCE (owner order, SPL-8240): its brief has those
+#     words at a line start or after a sentence end (SPL-9102), and its
+#     outbox holds its one verdict line,
 #     `review: <its id>[@<box>] <vendor> PASS|FAIL <40-hex sha>`, sent to
 #     another agent and newer than any counted REJECT.
 set -uo pipefail
@@ -279,14 +280,15 @@ ksr_is_readonly_review() {
 }
 
 # ksr_advance_verdict_ok REJ_TS -> 0 when ID is a review seat whose brief
-# carries a line starting "ACCEPTED IN ADVANCE" (owner order, SPL-8240) and
-# whose outbox holds its own verdict line `review: <ID>[@<box>] <vendor>
-# PASS|FAIL <40-hex sha>` sent to another agent, newer than REJ_TS. Sets
-# REV_SHA and REV_VERDICT. A coding lane (no review heading) never passes.
+# carries "ACCEPTED IN ADVANCE" (owner order, SPL-8240) at a line start or
+# after a sentence end mid-line (SPL-9102; a negation or a quote of the words
+# does not count) and whose outbox holds its own verdict line
+# `review: <ID>[@<box>] <vendor> PASS|FAIL <40-hex sha>` sent to another
+# agent, newer than REJ_TS. Sets REV_SHA and REV_VERDICT. A coding lane (no review heading) never passes.
 ksr_advance_verdict_ok() {
   local rej_ts="$1" life="$SPOOL_ROOT/$ID/lifetime" key self="${ID%@*}" ts verdict sha
   [ -r "$life/brief.md" ] || return 1
-  grep -qiE '^[-*_ >]*accepted in advance([^a-z]|$)' "$life/brief.md" || return 1
+  grep -qiE '(^|[.;:!?] )[-*_ >]*accepted in advance([^a-z]|$)' "$life/brief.md" || return 1
   key="$(li_key_of_agent "$SPOOL_ROOT" "$ID")"
   [ -n "$key" ] && li_review_lane "$SPOOL_ROOT" "$ID" "$key" >/dev/null 2>&1 || return 1
   IFS=$'\t' read -r ts verdict sha < <(find "$SPOOL_ROOT/$ID/outbox" -maxdepth 1 -type f -name '*.json' -print0 2>/dev/null |

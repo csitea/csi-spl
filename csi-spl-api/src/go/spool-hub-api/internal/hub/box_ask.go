@@ -25,6 +25,9 @@ import (
 //	                  else resolved from a topic dispatch-<topic8>
 //	ask_op list     - each ask carries its discussion's priority (1..5)
 //	ask_op list     - the fleet's open asks to a role, oldest first (all: + closed week)
+//	                  a list of role orch (not all) also carries p1_open, the
+//	                  unfinished issues of the priority-1 discussions
+//	                  (SPL-9515, fleet_prio_one_open.go)
 //	ask_op ack      - in progress, by <ID>@<box>
 //	ask_op done     - closed, reason optional
 //	ask_op decline  - closed, reason required
@@ -191,6 +194,9 @@ type askAnswer struct {
 	Category *AskCategoryRow `json:"category,omitempty"`
 	// list with page: the cursor of the next page; "" = this was the last
 	Next string `json:"next,omitempty"`
+	// list of the open orch asks, first page: what is left of the priority-1
+	// discussions (SPL-9515, fleet_prio_one_open.go); absent = not read
+	P1Open *prioOneOpenJSON `json:"p1_open,omitempty"`
 }
 
 func askTime(t time.Time) string {
@@ -377,6 +383,9 @@ func (s *Server) askList(ctx context.Context, x *session, f wire.Frame) (askAnsw
 		return askAnswer{}, &issueErr{http.StatusInternalServerError, "internal", "asks unavailable"}
 	}
 	out := askAnswer{Fleet: f.Fleet, Asks: []AskRow{}}
+	if in.Role == "orch" && !in.All && in.After == "" {
+		out.P1Open = s.prioOneOpen(ctx, x.tenant)
+	}
 	now := s.o.Now()
 	kept := []store.FleetAsk{}
 	for _, a := range as {

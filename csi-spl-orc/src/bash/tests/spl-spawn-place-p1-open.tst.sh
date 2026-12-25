@@ -1,0 +1,182 @@
+#!/usr/bin/env bash
+#------------------------------------------------------------------------------
+# Purpose: SPL-9515 (owner HUM-10, t1 587aedf5, 2026-12-25, msg 682cfe6f: "You
+#          should not start anything prio non 1 unlesd you have finnished ALL
+#          of the prio 1 discussions with all of their topics"): while the hub
+#          says a priority-1 discussion has an unfinished issue (p1_open of
+#          the orch list), nothing below priority 1 starts.
+#   1. no priority-1 row queued, one open issue: the priority-2 row is held,
+#      also past the grace time; one line says how many are left; none left:
+#      it starts; an empty queue is quiet
+#   2. a review seat, takeover, rewrite and LAND row (slug, heading) of such an
+#      issue, by issue key, slug or discussion, starts; an author row of it,
+#      and a review seat of another issue, do not
+#   3. a priority-1 row held on a cordon: the lower row stays held (also a
+#      review seat on the GO, SPL-9429); a second priority-1 row starts
+#   4. the hub does not say (no field, null, a broken one): held, one WARN a
+#      tick, never "none left"; a priority-1 row starts
+#   5. the claim: the same rows, the same verdicts; no answer: refused
+#   6. do_spl_spawn_queue: its first line counts what is left; the JSON too
+#   7. no review-seat alarm for a seat only this order holds; another hold
+#      still raises it
+#   8. the test seam works under SPOOL_TEST=1 only
+# RED control: SRC_ROOT=<csi-spl-orc of an origin/master checkout>.
+# Fixtures only: a stub hub, no launcher, its own spool root.
+#------------------------------------------------------------------------------
+set -uo pipefail
+TEST_DIR=$(cd "$(dirname "$0")" && pwd)
+PROJ_ROOT=$(cd "${SRC_ROOT:-$TEST_DIR/../../..}" && pwd)
+fails=0
+pass() { echo "PASS: $1"; }
+fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
+command -v jq >/dev/null || { echo "FAIL: jq is required"; exit 1; }
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+export SPOOL_TEST=1
+unset SPAWN_PLACE_P1_OPEN
+GO=994f2257-8ad1-4010-88c8-4f0a16230937
+TOPIC=587aedf5-0000-4000-8000-000000000001
+mkdir -p "$T/asks" "$T/spool" "$T/briefs" "$T/bin"
+P1=11110000-0000-4000-8000-000000000001; P1B=11120000-0000-4000-8000-000000000002
+R=33330000-0000-4000-8000-000000000003
+LEFT="1 priority-1 discussion(s) with 2 unfinished issue(s) left (SPL-9515)"
+UNREAD="the open issues of the priority-1 discussions could not be read (SPL-9515)"
+printf '#!/usr/bin/env bash\necho "pick=${PICK:-boxa}"\n' >"$T/bin/pick"
+# the stub hub: the orch list from q.json (rows) and open.json (p1_open)
+cat >"$T/bin/hub" <<'E'
+#!/usr/bin/env bash
+[[ ! -e "$T/down" ]] || exit 1
+echo x >>"$T/reads"
+[[ "$2" == list ]] || { echo '{"fleet":"main","asks":[]}'; exit 0; }
+jq -c --slurpfile o "$T/open.json" '{fleet: "main", asks: .} + ($o[0] // {})' "$T/q.json"
+E
+chmod +x "$T/bin/pick" "$T/bin/hub"
+for s in lane-p1 lane-p1b lane-x a-reviewer spl77-lander-x; do printf '# Lane brief: %s\n' "$s" >"$T/briefs/$s.md"; done
+printf '# Lane brief: LAND SPL-77, R7 review PASS\n' >"$T/briefs/heading.md"
+
+row() {  # ID PRIO PLACEMENT [JQ]
+  jq -n -c --arg i "$1" --argjson p "$2" --arg pl "$3" \
+    '{ask_id: $i, state: "queued", class: "bug", priority: $p, placement: $pl, flag: "", flag_msg: "", enqueued_at: "2026-12-24T10:00:00Z"} | '"${4:-.}"
+}
+q() { printf '%s\n' "$@" | jq -s -c 'to_entries | map(.value + {position: (.key + 1), queue_len: 9})' >"$T/q.json"; }
+open() { printf '%s' "$1" >"$T/open.json"; }
+some() { open "{\"p1_open\":{\"discussions\":1,\"issues\":2,\"topics\":[\"$TOPIC\"],\"keys\":[\"SPL-77\",\"SPL-78\"]}}"; }
+none() { open '{"p1_open":{"discussions":0,"issues":0,"topics":[],"keys":[]}}'; }
+fresh() { rm -f "$T"/asks/.place.*; }
+run() {
+  env SPOOL_ROOT="$T/spool" SPOOL_ASKS_DIR="$T/asks" PROJ_PATH="$PROJ_ROOT" APP_PATH="$T" LANE_FLEET=main ASKS_HUB_CMD="$T/bin/hub" \
+    SPL_SPAWN_REVIEW_SEAT_GO="$GO" SPAWN_PLACE_BRIEF_DIR="$T/briefs" SPAWN_PLACE_PICK_CMD="$T/bin/pick" SPAWN_PLACE_SEAT_OVERFLOW=300 \
+    SPAWN_SHARE_DISPATCH=c-002@sat RHYTHM_NOW=2026-01-15T12:00Z ASKS_BOX=boxa T="$T" bash -c '
+    do_log() { printf "%s\n" "$*"; }
+    for f in "$1"/src/bash/features/spawn-agents/lib/{spool-env,spool-asks}.inc.sh "$1"/src/bash/run/spl-{asks-open,spawn-queue,spawn-share,spawn-place,spawn-claim}.func.sh; do source "$f"; done
+    spl_spawn_place_windows() { echo 3; }
+    shift; "$@"' _ "$PROJ_ROOT" "$@" >"$T/out" 2>"$T/err"
+}
+tick() {
+  : >"$T/took"; : >"$T/reads"
+  run eval '
+    spl_ww_state() { :; }; spl_spawn_group_feed() { :; }
+    spl_spawn_brief_fetch() { :; }; spl_spawn_brief_missing_warn() { :; }; spl_spawn_place_replied_close() { return 1; }
+    spl_spawn_place_stalled() { return 1; }; spl_spawn_place_supply() { :; }; spl_spawn_place_band_sample() { :; }
+    spl_spawn_place_seat_alarm() { :; }; spl_spawn_after_alarm() { :; }; spl_spawn_place_dark_alarm() { :; }
+    for f in paused_hold work_window_hold home_hold review_vendor agy_hold away_hold agy_box_hold dark_hold after_hold; do eval "spl_spawn_place_$f() { printf %s \"\$1\"; }"; done
+    spl_spawn_place_pin_hold() { local i; for i in ${HELD:-}; do spl_spawn_place_wait "$i" "pinned to boxa: box boxa is CORDONED"; done
+      jq -c --arg h " ${HELD:-} " "[.[] | select(.ask_id as \$i | \$h | contains(\" \" + \$i + \" \") | not)]" <<<"$1"; }
+    spl_spawn_place_gap_box() { echo boxa; }; spl_spawn_place_gap_idle() { echo 90; }
+    spl_spawn_place_take() { local i; i="$(jq -r .ask_id <<<"$2")"; echo "${i:0:4}" >>"$T/took"; return 0; }
+    spl_spawn_place_tick c-001@sat'
+}
+expect() {  # NAME WANT
+  [[ "$(paste -sd' ' "$T/took")" == "$2" ]] && pass "$1" || fail "$1: took '$(paste -sd' ' "$T/took")', want '$2' | $(tail -c 500 "$T/out") | $(tail -c 500 "$T/err")"
+}
+says() { [[ "$(cat "$T/out" "$T/err" | grep -cF "$2")" == "$3" ]] && pass "$1" || fail "$1: want $3 x '$2': $(cat "$T/out" "$T/err")"; }
+waits() { grep "^$R" "$T/asks/.place.wait" 2>/dev/null | grep -F "$2" >/dev/null && pass "$1" || fail "$1: $(cat "$T/asks/.place.wait" 2>&1)"; }
+
+# 1
+some; fresh; q "$(row $R 2 claude:lane-x)"; tick
+expect "1 an open issue of a priority-1 discussion, no priority-1 row queued: the priority-2 row is held" ""
+waits "1 ... its wait line says how many are left" "PRIO-01 first: $LEFT"
+says "1 ... one log line a tick" "): $LEFT" 1
+[[ "$(wc -l <"$T/reads")" == 1 ]] && pass "1 ... one hub read" || fail "1 reads: $(wc -l <"$T/reads")"
+touch -d '-9 days' "$T"/asks/.place.* 2>/dev/null; sed -i 's/\t[0-9]\{10\}\t/\t1700000000\t/' "$T/asks/.place.wait"; tick
+expect "1 past the grace time: still held" ""
+for p in 3 5; do fresh; q "$(row $R $p claude:lane-x)"; tick; expect "1 a priority-$p row is held" ""; done
+none; fresh; q "$(row $R 2 claude:lane-x)"; tick; expect "1 CONTROL every such issue finished: the priority-2 row starts" 3333
+some; fresh; printf '[]' >"$T/q.json"; tick; says "1 an empty queue holds nothing" "PRIO-01" 0
+
+# 2
+some
+for c in "claude:a-reviewer|.issue_key = \"SPL-77\"|a review seat by its issue key" "agy:c003-spl9-r7|.discussion = \"$TOPIC\"|an -r7 seat by its discussion" \
+  "claude:c003-spl78-takeover-r2||a takeover by its slug" "claude:c003-spl77-rewrite-a||a rewrite" "claude:c003-spl77-rw-r2||a short rewrite" \
+  "claude:c003-spl77-land-1a2b3c4||a LAND row by its slug" "claude:heading|.issue_key = \"SPL-77\"|a LAND row by its heading"; do
+  IFS='|' read -r pl j n <<<"$c"
+  fresh; q "$(row $R 3 "$pl" "${j:-.}")"; tick; expect "2 $n counts as priority 1: it starts" 3333
+done
+for c in "claude:lane-x|.issue_key = \"SPL-77\"|an author row of the issue" "claude:a-reviewer|.issue_key = \"SPL-770\"|a review seat of another issue" \
+  "claude:c003-spl775-takeover-r2|.|a takeover whose slug only starts with the number" "claude:a-reviewer|.|a review seat of no issue"; do
+  IFS='|' read -r pl j n <<<"$c"
+  fresh; q "$(row $R 3 "$pl" "$j")"; tick; expect "2 $n is held" ""
+done
+
+# 3
+CORD="pinned to boxa: box boxa is CORDONED"
+some; fresh; printf '%s\t1765000000\t%s\n' "$P1" "$CORD" >"$T/asks/.place.wait"
+q "$(row $P1 1 claude:lane-p1)" "$(row $R 2 claude:lane-x)"; HELD=$P1 tick
+expect "3 the only priority-1 row is stuck on a cordon: the priority-2 row stays held" ""
+grep "^$P1" "$T/asks/.place.wait" | grep -F "$CORD" >/dev/null && pass "3 ... the stuck row keeps its own hold reason" || fail "3 wait: $(cat "$T/asks/.place.wait")"
+none; fresh; printf '%s\t1765000000\t%s\n' "$P1" "$CORD" >"$T/asks/.place.wait"; HELD=$P1 tick
+expect "3 CONTROL no such discussion left: SPL-8402 lets the priority-2 row start" 3333
+some; q "$(row $P1 1 claude:lane-p1)" "$(row $P1B 1 claude:lane-p1b)"; fresh; HELD=$P1 tick
+expect "3 a stuck priority-1 row does not hold a second one" 1112
+OVER="hold reason=no box with a sample is below its overflow mark (200% of its high): queue the lane, spawn nothing"
+fresh; printf '%s\t1765000000\tno room: the fleet load target says %s\n' "$P1" "$OVER" >"$T/asks/.place.wait"
+q "$(row $P1 1 claude:lane-p1)" "$(row $R 2 claude:a-reviewer ".flag = \"bypass\" | .flag_msg = \"$GO\"")"; PICK="$OVER" tick
+expect "3 a priority-1 row waits for room: a review seat of no such issue is held too" ""
+
+# 4
+for o in '{}' '{"p1_open":null}' '{"p1_open":{"discussions":0}}' '{"p1_open":{"discussions":"0","issues":0,"topics":[],"keys":[]}}'; do
+  open "$o"; fresh; q "$(row $R 2 claude:lane-x)"; tick; expect "4 the hub answers $o: held" ""
+  says "4 ... one WARN a tick" "WARN PRIO-01 first (SPL-9515)" 1
+  waits "4 ... the wait line says it was not read" "$UNREAD"
+done
+q "$(row $P1 1 claude:lane-p1)" "$(row $R 2 claude:lane-x)"; fresh; tick; expect "4 ... a priority-1 row starts" 1111
+
+# 5
+claim() { run spl_spawn_claim_p1 "$(cat "$T/q.json")" "$(jq -c '.[-1]' "$T/q.json")"; }
+some; q "$(row $R 2 claude:lane-x)"
+claim && fail "5 the claim takes the priority-2 row" || pass "5 the claim refuses the priority-2 row"
+says "5 ... naming what is left" "PRIO-01 first, $LEFT" 1
+q "$(row $R 2 claude:c003-spl77-takeover-r2)"; claim && pass "5 a takeover of the issue is claimed" || fail "5 takeover: $(cat "$T/out" "$T/err")"
+q "$(row $P1 1 claude:lane-p1)"; claim && pass "5 a priority-1 row is claimed" || fail "5 p1: $(cat "$T/out" "$T/err")"
+q "$(row $R 2 claude:lane-x '.state = "acked"')"; claim && pass "5 a row its placer acked is not judged again" || fail "5 acked: $(cat "$T/out" "$T/err")"
+none; q "$(row $R 2 claude:lane-x)"; claim && pass "5 CONTROL none left: claimed" || fail "5 none: $(cat "$T/out" "$T/err")"
+touch "$T/down"; claim && fail "5 the hub is down: claimed" || pass "5 the hub is down: the priority-2 row is refused"
+says "5 ... and says why" "$UNREAD" 1; rm -f "$T/down"
+
+# 6
+queue() { SPAWN_QUEUE_FORMAT="$1" SPAWN_QUEUE_SHARE=0 SPAWN_QUEUE_ARCHIVED=0 SPAWN_QUEUE_PAUSED=0 run do_spl_spawn_queue; }
+export SPAWN_QUEUE_SHARE=0
+some; q "$(row $R 3 claude:c003-spl77-takeover-r2)"; queue table
+[[ "$(sed -n 1p "$T/out")" == "PRIO-01: $LEFT: only priority-1 rows start" ]] && pass "6 the first line counts what is left" || fail "6 table: $(cat "$T/out" "$T/err")"
+grep -q '1 (row: 3)' "$T/out" && pass "6 the takeover shows its priority and its row's own" || fail "6 prio: $(cat "$T/out")"
+queue json; [[ "$(jq -c '[.p1_open.discussions, .p1_open.issues, .queue[0].priority, .queue[0].row_priority]' "$T/out")" == "[1,2,1,3]" ]] && pass "6 the JSON too" || fail "6 json: $(cat "$T/out" "$T/err")"
+none; queue table; grep -q '^PRIO-01: no priority-1 discussion has an unfinished issue$' "$T/out" && pass "6 none left: it says so" || fail "6 none: $(cat "$T/out")"
+
+# 7
+alarm() {  # WAIT_REASON
+  rm -f "$T"/asks/.place.seat-alarm* "$T/sent"; printf '%s\t1765000000\t%s\n' "$R" "$1" >"$T/asks/.place.wait"
+  row $R 3 claude:a-reviewer ".flag = \"bypass\" | .flag_msg = \"$GO\" | .wait_s = 3600" | jq -c '[. + {position: 1, queue_len: 1}]' >"$T/a.json"
+  SPAWN_PLACE_BARRIER=5 run eval '
+    spl_spawn_after_held() { return 1; }; spl_spawn_place_seat_past() { return 1; }; spl_spawn_place_seat_what() { printf "reviews: X"; }
+    spl_spawn_q_send() { echo "$5" >>"$T/sent"; }; spl_asks_alert_post() { echo post >>"$T/sent"; }
+    spl_spawn_place_seat_alarm c-001@sat "$(cat "$T/a.json")"'
+}
+alarm "PRIO-01 first: $LEFT"; [[ ! -s "$T/sent" ]] && pass "7 a seat only this order holds raises no alarm" || fail "7 alarm: $(cat "$T/sent")"
+alarm "pinned to boxa: box boxa DISK / 97%"; grep -q "review seat(s) held" "$T/sent" 2>/dev/null && pass "7 CONTROL another hold raises it" || fail "7 control: $(cat "$T/out" "$T/err")"
+
+# 8
+some; q "$(row $R 2 claude:lane-x)"; Z='{"discussions":0,"issues":0,"topics":[],"keys":[]}'
+fresh; SPAWN_PLACE_P1_OPEN="$Z" tick; expect "8 CONTROL the test seam under SPOOL_TEST=1" 3333
+fresh; SPOOL_TEST="" SPAWN_PLACE_P1_OPEN="$Z" tick; expect "8 outside a test the seam does nothing: held" ""
+
+(( fails == 0 )) && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

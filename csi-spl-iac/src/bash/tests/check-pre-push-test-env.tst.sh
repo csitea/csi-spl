@@ -18,8 +18,18 @@
 #   PPF_FUNC_FROM=<check-pre-push-features.func.sh of bdc72d8c7b>: 1 and 2
 #   FAIL (the runner sees every planted var but SPOOL_*); 3 guards the
 #   helper itself and passes there too (the current file defines it).
+#   Caller env (SPL-9268): the stub runners record every var of the families
+#   above, but the gate drops only the lane-only ones. A box knob the caller
+#   sets (SPL_GATE_SLOT_WAIT_MAX=14400 in front of every gate run on one box)
+#   is not lane-only, so it rightly reaches the runner and reddened 1 and 2.
+#   The test clears those families from its own env first, as
+#   check-pre-push-slot-skip.tst.sh does, so only the vars it plants count.
 #------------------------------------------------------------------------------
 set -uo pipefail
+for _v in $(compgen -e); do
+  [[ "$_v" =~ ^(SPOOL_|REVIEW_READY_|PRE_PUSH_|PUSH_|SPL_PUSH_MASTER_|SPL_GATE_SLOT_|PPT_KEEP) ]] && unset "$_v"
+done
+unset _v
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 PROJ_ROOT=$(cd "$TEST_DIR/../../.." && pwd)
 

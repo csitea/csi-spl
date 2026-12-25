@@ -31,7 +31,8 @@
 # @description A hub that does not answer the lane read proves nothing: refused.
 # @description PRIO-01 FIRST (SPL-8310, owner HUM-10 2026-12-17): an ask below
 # @description priority 1 that no placer holds yet is refused while a priority-1
-# @description row of the fleet waits queued, naming those rows (spl_spawn_claim_p1).
+# @description row of the fleet waits queued, naming those rows (spl_spawn_claim_p1),
+# @description and while a priority-1 discussion has an unfinished issue (SPL-9515).
 # @description Exit: 0 ok, none or released; 3 refused; 1 the hub could not judge.
 # @param ASK_ID (optional) - the ask id, or its first 8 hex digits
 # @param CLAIM_SLUG (optional) - the placement slug to find the ask by, when ASK_ID is unset
@@ -74,15 +75,22 @@ do_spl_spawn_claim() {
 # SPL-9429: a review seat passes on the placer's rule
 # (spl_spawn_q_p1_review_pass) and only while no box has room now, read live
 # (at most 20 s, the caller waits 60): with room the priority-1 row goes first.
+# SPL-9515: judged on a list read now (spl_spawn_q_rows_of: the ask book of
+# ROWS carries no p1_open), so the claim and the placer hold on the same
+# rule; a list that does not answer refuses every ask below priority 1.
 spl_spawn_claim_p1() {  # ROWS ROW
-  [[ "$(jq -r '.state // ""' <<<"$2")" != acked ]] || return 0
-  spl_spawn_q_p1_r "$1" && spl_spawn_q_p1_holds "$2" || return 0
-  if spl_spawn_q_p1_review_pass "$2" &&
+  local raw rows row
+  spl_spawn_q_place_load
+  jq -e "$(spl_spawn_place_prio_jq)"' .state == "acked" or eprio == 1' >/dev/null 2>&1 <<<"$2" && return 0
+  raw="$(spl_spawn_q_raw)" && rows="$(spl_spawn_q_rows_of "$raw" any)" || rows="$1"
+  row="$(jq -c --argjson r "$2" 'map(select(.ask_id == $r.ask_id)) | .[0] // $r' <<<"$rows")"
+  spl_spawn_q_p1_r "$rows" && spl_spawn_q_p1_holds "$row" || return 0
+  if spl_spawn_q_p1_review_pass "$row" &&
     spl_spawn_place_seat_hold "$(SPAWN_PLACE_GAP_MIN=0 SPAWN_PLACE_TIMEOUT=20 spl_spawn_place_no_room)"; then
     do_log "INFO PRIO-01 first (SPL-9429): review row $(jq -r '"\(.ask_id[0:8]) (\(.placement))"' <<<"$2") passes priority-1 row(s) $REPLY, no box has room for them" >&2
     return 0
   fi
-  echo "claim refused ask $(jq -r '"\(.ask_id[0:8]) is priority \(.priority // 3)"' <<<"$2"): PRIO-01 first, priority-1 row(s) not started: $REPLY (SPL-8310)"
+  echo "claim refused ask $(jq -r '"\(.ask_id[0:8]) is priority \(.priority // 3)"' <<<"$row"): PRIO-01 first, $SPL_SPAWN_P1_WHY"
   return 1
 }
 

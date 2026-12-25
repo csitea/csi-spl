@@ -1222,7 +1222,7 @@
       v-if="menu"
       class="issues-menu"
       :class="{ 'issues-menu--status': menu.kind === 'status', 'issues-menu--label': menu.kind === 'label', 'issues-menu--parent': parentMenu, 'issues-sheet': phone, 'issues-menu--modal': menuOverModal }"
-      :role="menu.kind === 'assign' || menu.kind === 'review' || parentMenu ? undefined : 'listbox'"
+      :role="menu.kind === 'assign' || menu.kind === 'review' || menu.kind === 'deadline' || parentMenu ? undefined : 'listbox'"
       data-test="issues-menu"
       :data-kind="menu.kind"
       :style="phone ? undefined : menuStyle"
@@ -1251,11 +1251,13 @@
         :tall="phone"
         :autofocus="!phone"
         :label="t('issues.field_reviewer')"
-        :model-value="issues.find((i) => i.key === menu?.key)?.reviewer ?? activeReviewer"
+        :model-value="menu.bulk ? '' : (issues.find((i) => i.key === menu?.key)?.reviewer ?? activeReviewer)"
         :options="[{ id: '', label: t('issues.no_reviewer') }, ...reviewerOptions]"
         @pick="applyMenu"
         @close="menu = null"
       />
+      <!-- SPL-9423: the bulk bar's Deadline, set or cleared on every checked row -->
+      <IssueBulkDeadline v-if="menu.kind === 'deadline'" @pick="applyMenu" />
       <!-- SPL-4610: the three parent pickers search the same way, focused on a phone too -->
       <PersonPicker
         v-if="parentMenu"

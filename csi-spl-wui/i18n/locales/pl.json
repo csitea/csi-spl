@@ -2046,7 +2046,8 @@
     "delete_title": "Usunąć zaznaczone zgłoszenia ({count})?",
     "delete_body": "Ich podzadania zostaną usunięte razem z nimi.",
     "archive_confirm": "Archiwizuj ({count})",
-    "delete_confirm": "Usuń ({count})"
+    "delete_confirm": "Usuń ({count})",
+    "no_deadline": "Brak terminu"
   },
   "issues_views": {
     "label": "Widok",

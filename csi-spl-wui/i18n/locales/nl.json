@@ -2046,7 +2046,8 @@
     "delete_title": "De geselecteerde issues verwijderen ({count})?",
     "delete_body": "Hun subtaken worden mee verwijderd.",
     "archive_confirm": "{count} archiveren",
-    "delete_confirm": "{count} verwijderen"
+    "delete_confirm": "{count} verwijderen",
+    "no_deadline": "Geen deadline"
   },
   "issues_views": {
     "label": "Weergave",

@@ -2046,7 +2046,8 @@
     "delete_title": "Seçili görevler silinsin mi ({count})?",
     "delete_body": "Alt görevleri de onlarla birlikte silinir.",
     "archive_confirm": "{count} görevi arşivle",
-    "delete_confirm": "{count} görevi sil"
+    "delete_confirm": "{count} görevi sil",
+    "no_deadline": "Son tarih yok"
   },
   "issues_views": {
     "label": "Görünüm",

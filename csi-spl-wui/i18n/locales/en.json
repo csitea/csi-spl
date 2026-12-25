@@ -2046,7 +2046,8 @@
     "delete_title": "Delete the selected issues ({count})?",
     "delete_body": "Their subtasks are deleted with them.",
     "archive_confirm": "Archive {count}",
-    "delete_confirm": "Delete {count}"
+    "delete_confirm": "Delete {count}",
+    "no_deadline": "No deadline"
   },
   "issues_views": {
     "label": "View",

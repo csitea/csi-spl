@@ -2046,7 +2046,8 @@
     "delete_title": "Διαγραφή των επιλεγμένων ζητημάτων ({count});",
     "delete_body": "Οι υποεργασίες τους διαγράφονται μαζί τους.",
     "archive_confirm": "Αρχειοθέτηση {count}",
-    "delete_confirm": "Διαγραφή {count}"
+    "delete_confirm": "Διαγραφή {count}",
+    "no_deadline": "Δεν υπάρχει προθεσμία"
   },
   "issues_views": {
     "label": "Προβολή",

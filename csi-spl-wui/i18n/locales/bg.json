@@ -2046,7 +2046,8 @@
     "delete_title": "Да се изтрият ли избраните дела ({count})?",
     "delete_body": "Подзадачите им се изтриват заедно с тях.",
     "archive_confirm": "Архивирай {count}",
-    "delete_confirm": "Изтрий {count}"
+    "delete_confirm": "Изтрий {count}",
+    "no_deadline": "Няма краен срок"
   },
   "issues_views": {
     "label": "Изглед",

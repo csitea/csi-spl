@@ -2046,7 +2046,8 @@
     "delete_title": "למחוק את המשימות שנבחרו ({count})?",
     "delete_body": "תת-המשימות שלהן נמחקות יחד איתן.",
     "archive_confirm": "העבר לארכיון {count}",
-    "delete_confirm": "מחק {count}"
+    "delete_confirm": "מחק {count}",
+    "no_deadline": "אין מועד אחרון"
   },
   "issues_views": {
     "label": "תצוגה",

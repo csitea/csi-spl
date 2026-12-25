@@ -310,6 +310,38 @@ topics", "they should not be shown be default").
   are the shared `utils/issues-bulk.ts`. Tests: `tests/e2e/issues.test.mjs`
   (17a..18e4), `tests/e2e/issues-frow-density.test.mjs` (5).
 
+### Bulk fields (SPL-9423)
+
+Owner HUM-10, t1 c9da6a6a (2026-12-24, msgs 00a436cb and 86d2312b): "it
+should be possible to multipe-set not only assigned but also the reviewer
+in this view", "as well as deadline as well as all of the single settable
+attribute values which can be set per issue".
+
+- **The fields.** The bulk bar sets, on every checked row, each field one
+  issue takes one value for (the hub's `PATCH /v1/issues/{ref}`, the row
+  and open-issue editors): status, assignee, reviewer, priority, deadline,
+  level and the epic (Move to). Title and description are one issue's free
+  text, labels hold several values: neither is a bulk action.
+- **One path.** Each action opens the page's one picker with `bulk: true`
+  and runs one `PATCH` per issue, 4 at a time (no bulk route); the body of
+  each row is `bulkPatchBody` in `utils/issues-bulk.ts`. "No assignee", "No
+  reviewer" and "No deadline" clear the field on all. The deadline picker is
+  the row's (`DeadlinePicker`), then Set or No deadline
+  (`components/IssueBulkDeadline.vue`).
+- **Level** offers 1 and 2 only, moved as the single-row editor moves them
+  with no parent to pick: to 1 the row becomes a feature; to 2 a subtask
+  goes up under its epic. A row already at the level takes no call. A row
+  that cannot take the value (a move that needs a parent picked, an epic
+  under an epic, a row the hub refuses, such as an archived one) is named in
+  "Not changed (n): <keys>" and never changed another way.
+- **Layout.** Status, Assignee and Reviewer show; Priority, Deadline,
+  Level, Move to, Archive and Delete sit behind one More menu, so the phone
+  bar stays one 44 px row (SPL-3026) and a 1280 px desktop bar one row.
+  More opens on `<body>` under its button, inside the screen; Esc closes it
+  and keeps the selection.
+- Tests: `tests/e2e/issues-bulk-fields.test.mjs` (1..9),
+  `tests/unit/issues-bulk.test.mjs` (`bulkPatchBody`).
+
 ### Column order (SPL-8734)
 
 Owner HUM-10, t1 a2e64d82 (2026-12-20, msg 8b531f7e): "The users should be

@@ -2076,7 +2076,9 @@ the cordon the orch writes on the box after each spawn there
 (`do_spl_box_cordon`, `<spool root>/dispatch/cordon/<box>`, `min=2`). The
 placer's floor (`SPAWN_PLACE_GAP_FLOOR_MIN`, 3) came from SDLC row 06
 (SPL-2495), not from the owner, and it is fleet-wide: every placement held
-the next one at least 3 min, so the 2 min wait never set the pace (the far box: 4 to
+the next one at least 3 min, so the 2 min wait never set the pace (since SPL-9542, spec 157 section 4.11, a
+wait written with `CORDON_REASON=spawn-wait` is lifted while the box is under
+its load band; the far box: 4 to
 8 min between its last 5 spawn-requests, each started within about 1 min of
 arriving; the orchestrator, n = 1).
 

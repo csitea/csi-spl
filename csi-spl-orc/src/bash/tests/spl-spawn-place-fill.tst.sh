@@ -1,0 +1,193 @@
+#!/usr/bin/env bash
+#------------------------------------------------------------------------------
+# Purpose: SPL-9542 (owner HUM-10, t1 159bec58): while a box is under its load
+#          band one run of the placer starts several lanes, with no gap, until
+#          the load that is coming reaches the band (spec 157 section 4.11).
+#          Real do_spl_spawn_place (the holder's run), _tick, _p1_hold, _no_room,
+#          _gap_hold, _band and the fill; the other holds, the launch and the
+#          box pick are stubs, the queue is a file. Sandbox SPOOL_ROOT only.
+#   1. an idle box gets N starts in one run, each row once; the next run waits
+#   2. it stops when the coming load reaches the band; starts by hand count
+#   3. a box in its band, throttled, held, degraded: no fill, one start a run
+#   4. the window ceiling (here and on a far box) and PRIO-01 hold in one run
+#   5. the cordon: spawn-wait is lifted, heat / a person / no reason is obeyed
+#   6. a row the launcher holds is tried once; a failed launch keeps its gap
+#   7. the 10 min line: which rule held the box, once per hour
+#   8. the settings: cnf, 0 = off, a bad value
+# RED control: PLACE_FUNC=<origin/master's spl-spawn-place.func.sh, copied into
+# src/bash/run so its siblings load>.
+#------------------------------------------------------------------------------
+set -uo pipefail
+TEST_DIR=$(cd "$(dirname "$0")" && pwd)
+PROJ_ROOT=$(cd "$TEST_DIR/../../.." && pwd)
+PLACE_FUNC="${PLACE_FUNC:-$PROJ_ROOT/src/bash/run/spl-spawn-place.func.sh}"
+fails=0
+pass() { echo "PASS: $1"; }
+fail() { echo "FAIL: $1: took '$(took)' $(tail -c 700 "$T/out" 2>/dev/null)"; fails=$((fails + 1)); }
+command -v jq >/dev/null || { echo "FAIL: jq is required"; exit 1; }
+T=$(mktemp -d)
+trap 'rm -rf "${T:?}"' EXIT
+export SPOOL_TEST=1
+A="$T/asks"; C="$T/spool/dispatch/cordon"
+reset() { rm -rf "${A:?}" "$T/spool"; mkdir -p "$A" "$C" "$T/briefs"; : >"$T/sent"; LIVE=5; }
+
+row() {  # ID PRIO [PLACEMENT]
+  jq -n -c --arg i "$1" --argjson p "$2" --arg pl "${3:-claude:lane-$1}" \
+    '{ask_id: $i, state: "queued", class: "bug", priority: $p, placement: $pl, enqueued_at: $i}'
+}
+q() { printf '%s\n' "$@" | jq -s -c 'to_entries | map(.value + {position: (.key + 1), queue_len: length})' >"$T/q.json"; }
+five() { q "$(row r1 2)" "$(row r2 2)" "$(row r3 2)" "$(row r4 2)" "$(row r5 2)"; }
+box() { printf 'BOX %s  load5 %s  cpus %s  0%%  x  band %s (box)%s  idle 60%% mem 40 GB\n' "$1" "$2" "$3" "$4" "${5:-}"; }  # NAME LOAD5 CPUS BAND [MARK]
+picks() { printf '%s\n' "$@" "pick=box-a reason=idle" >"$T/pick"; }  # BOX lines
+ago() { touch -d "@$(( $(date +%s) - $1 ))" "$2"; }
+launched() { echo "c-900@box-a" >"$A/.place.agent"; ago "$1" "$A/.place.last"; ago "$1" "$A/.place.agent"; }
+
+run() {  # [env...]: one run of the placer; $T/took = "<ask> <box>" per launch
+  : >"$T/took"
+  env SPOOL_ROOT="$T/spool" SPOOL_ASKS_DIR="$A" PROJ_PATH="$PROJ_ROOT" APP_PATH="$T" SPAWN_SHARE_DISPATCH=c-002@box-a \
+    RHYTHM_NOW=2026-01-15T12:00Z PLACE_FUNC="$PLACE_FUNC" SPAWN_PLACE_BRIEF_DIR="$T/briefs" T="$T" A="$A" ASKS_BOX=box-a LANE_BOX=box-a \
+    LIVE="$LIVE" WIN="${WIN:-12}" "$@" bash -c '
+    do_log() { printf "%s\n" "$*"; }
+    source "$1/src/bash/features/spawn-agents/lib/spool-env.inc.sh"
+    source "$1/src/bash/features/spawn-agents/lib/spool-asks.inc.sh"
+    source "$1/src/bash/run/spl-spawn-queue.func.sh"
+    source "$1/src/bash/run/spl-spawn-share.func.sh"
+    source "$1/src/bash/run/spl-box-cordon.func.sh"
+    source "$PLACE_FUNC"
+    spl_asks_init() { LANE_MODE=hub; }; spl_asks_holder() { echo c-001@box-a; }
+    spl_box_cordon_publish() { :; }
+    spl_spawn_q_send() { printf "%s|%s|%s\n" "$2" "$3" "$5" >>"$T/sent"; }
+    spl_spawn_share() { return 1; }
+    spl_lane_spool() { [[ "$1 $2" != "box-stats list" ]] || jq -n --argjson l "$LIVE" "{rows: [{box: \"box-b\", at: \"2026-01-01T00:00:00Z\", agents_live: \$l}]}"; }
+    spl_spawn_place_windows() { echo $(( WIN + $(wc -l <"$T/took") )); }
+    spl_spawn_place_pick_out() {  # the cordons are read live, as the real pick does
+      local l u; while IFS= read -r l; do
+        set -- $l; u="$(spl_box_cordon_active | jq -r --arg b "${2:-}" ".[\$b] // empty | todate")"
+        [[ "$1" != BOX || -z "$u" ]] || l="${l/ (box)/ (box)  CORDONED (until $u)}"; printf "%s\n" "$l"; done <"$T/pick"; }
+    spl_ww_state() { :; }; spl_spawn_group_feed() { :; }; spl_spawn_q_rows() { cat "$T/q.json"; }
+    spl_spawn_brief_fetch() { :; }; spl_spawn_brief_missing_warn() { :; }; spl_spawn_place_replied_close() { return 1; }
+    spl_spawn_place_acked_free() { return 1; }; spl_spawn_place_holds_send() { :; }
+    spl_spawn_place_stalled() { return 1; }; spl_spawn_place_supply() { :; }
+    spl_spawn_place_mark() { jq -c "[.[] | . + {_l: true, _h: false, _k: false}]" <<<"$1"; }
+    spl_spawn_place_seat_alarm() { :; }; spl_spawn_after_alarm() { :; }; spl_spawn_place_dark_alarm() { :; }
+    for f in paused_hold work_window_hold home_hold review_vendor agy_hold away_hold pin_hold agy_box_hold dark_hold after_hold; do
+      eval "spl_spawn_place_$f() { printf %s \"\$1\"; }"; done
+    spl_spawn_place_band_sample() { :; }; spl_spawn_place_burn_hub() { :; }; spl_spawn_place_gap_sample() { return 1; }
+    spl_spawn_place_seat_take() { return 1; }; spl_spawn_place_preempt_take() { return 1; }
+    spl_spawn_place_take() {  # a launch as spl_spawn_place_launch leaves it
+      local id b n; id="$(jq -r .ask_id <<<"$2")"; b="$(jq -r "._b // \"box-a\"" <<<"$2")"
+      [[ " ${HOLD:-} " != *" $id "* ]] || { echo "$id" >>"$T/held"; return 10; }
+      echo "$id $b" >>"$T/took"; touch "$A/.place.last"
+      [[ " ${BREAK:-} " != *" $id "* ]] || { touch -d "1 hour ago" "$A/.place.agent"; return 0; }
+      jq -c --arg i "$id" "[.[] | select(.ask_id != \$i)]" "$T/q.json" >"$T/q2" && mv "$T/q2" "$T/q.json"
+      n="$(cat "$T/n" 2>/dev/null || echo 100)"; echo $((n + 1)) >"$T/n"
+      echo "c-$n@$b" >"$A/.place.agent"; spl_spawn_place_gap_arm; }
+    do_spl_spawn_place' _ "$PROJ_ROOT" >"$T/out" 2>&1
+}
+took() { paste -sd, "$T/took" 2>/dev/null; }
+is() { if [[ "$(took)" == "$2" ]]; then pass "$1"; else fail "$1 (want '$2')"; fi; }  # NAME WANT
+
+# 1. an idle box ------------------------------------------------------------------
+reset; five; picks "$(box box-a 2 25 70..85)"; run
+is "1 box-a at 8 % of 25 cores, band 70..85: three starts in one run, each row once" "r1 box-a,r2 box-a,r3 box-a"
+run; is "1 the next run, right after: two more, no gap" "r4 box-a,r5 box-a"
+reset; five; picks "$(box box-a 2 25 70..85)"; launched 20; run
+is "1 a launch 20 s ago does not hold it: no gap" "r1 box-a,r2 box-a,r3 box-a"
+reset; five; launched 20; picks "$(box box-a 19 25 70..85)" "$(box box-b 2 16 70..90)"; run
+is "1 the picked box is in its band, another one under it: the starts go there" "r1 box-b,r2 box-b,r3 box-b"
+reset; q "$(row r1 2 claude:hand-box-b-x)" "$(row r2 2)"; launched 20; picks "$(box box-a 2 25 70..85)" "$(box box-b 15 16 70..90)"; run SPAWN_PLACE_BOXES=box-b
+is "1 the first row is pinned to a box in its band: the order does not change, the gap holds" ""
+
+# 2. the coming load --------------------------------------------------------------
+reset; five; picks "$(box box-a 14 25 70..85)"; run
+is "2 56 % + 2 starts of 8 % = 72 %: two starts, not three" "r1 box-a,r2 box-a"
+run; is "2 the next run: the band is reached by what is coming, the gap holds" ""
+ago 700 "$A/.place.last"; ago 700 "$A/.place.agent"; run
+is "2 the gap is over, 72 % is in its band, 80 % too: the ordinary single start" "r3 box-a"
+ago 700 "$A/.place.last"; ago 700 "$A/.place.agent"; run
+is "2 one more would be 88 %, over its high mark: none, though the gap is over" ""
+grep -q "INFO hold: box-a was filled: load5 56.0% of its cores, 88.0% with 3 start(s) coming and one more, over its band 70..85" "$T/out" && pass "2 and the hold line says so" || fail "2 hold line"
+reset; five; launched 20; picks "$(box box-a 10.6 16 70..80)"; run
+is "2 66 % + 12.5 % = 78.7 %: one start" "r1 box-a"
+reset; five; launched 20; picks "$(box box-a 11 16 70..80)"; run
+is "2 68.7 % + 12.5 % = 81 % is over the high mark: none" ""
+reset; five; launched 20; picks "$(box box-a 14 25 70..85)"
+for i in 1 2; do jq -n --arg i "$i" --arg t "$(date -u +%FT%TZ)" '{ask_id: $i, state: "done", updated_at: $t, reason: "placed: c-80\($i)@box-a"}' >"$A/h$i.json"; done; run
+is "2 two starts by hand (the journal's asks closed placed:) count as coming" ""
+sed -i "s/T..:..:..Z/T00:00:00Z/; s/\"20..-/\"2020-/" "$A"/h?.json; run
+is "2 CONTROL the same two from long ago do not" "r1 box-a,r2 box-a"
+
+# 3. boxes the fill leaves alone ---------------------------------------------------
+for m in "  HW THROTTLE (cpu pressure 26.7 > 15, hw_load 86%): not picked" "  HW HOLD (hw_load 72.3%), no lane beyond the running count: not picked" \
+  "  DEGRADED (last beat 300 s)" "  RECOVERING (healthy for 60s < hold 900s)" "  DISK / 91% >= 85%: not picked" "  claude weekly 95% >= 90%: not picked"; do
+  reset; five; launched 20; picks "$(box box-a 2 25 70..85 "$m")"; run
+  is "3 '${m:2:32}': none" ""
+done
+reset; five; picks "$(box box-a 19 25 70..85)"; run
+is "3 a box in its band: one start a run, as before" "r1 box-a"
+reset; five; launched 20; picks "WARN box box-a: no load sample in the last 15m, skipped"; run
+is "3 no load sample: none" ""
+
+# 4. the ceiling and PRIO-01 inside one run -----------------------------------------
+reset; five; picks "$(box box-a 2 25 70..85)"; WIN=38 run
+is "4 38 windows, ceiling 40: two starts" "r1 box-a,r2 box-a"
+reset; five; launched 20; picks "$(box box-a 19 25 70..85)" "$(box box-b 2 25 70..85)"; LIVE=39; run
+is "4 a far box with 39 agents in its sample: one start, the coming one counts" "r1 box-b"
+reset; q "$(row p1 1)" "$(row p2 1)" "$(row r1 2)" "$(row r2 2)"; picks "$(box box-a 2 25 70..85)"; run
+is "4 two priority 1 rows go first, then a lower one" "p1 box-a,p2 box-a,r1 box-a"
+reset; q "$(row p1 1)" "$(row r1 2)" "$(row r2 2)"; picks "$(box box-a 2 25 70..85)"; : >"$T/held"; run HOLD=p1
+is "4 a priority 1 row the launcher holds: no lower row starts past it" ""
+
+# 5. the cordon --------------------------------------------------------------------
+cordon() { SPOOL_ROOT="$T/spool" USER=t AGENT_ID=c-001 BOX=box-a CORDON_CMD=on CORDON_MIN="$1" CORDON_REASON="$2" DRY_RUN=0 bash -c '
+  do_log() { echo "$*"; }; source "$1/src/bash/run/spl-box-cordon.func.sh"; spl_box_cordon_publish() { :; }; do_spl_box_cordon' _ "$PROJ_ROOT"; }
+reset; five; launched 20; picks "$(box box-a 2 25 70..85)"; cordon 2 spawn-wait >/dev/null; run
+is "5 a spawn-wait cordon on a box under its band: lifted, three starts" "r1 box-a,r2 box-a,r3 box-a"
+[[ ! -e "$C/box-a" ]] && pass "5 and its marker is gone" || fail "5 marker"
+for w in heat ""; do
+  reset; five; launched 20; picks "$(box box-a 2 25 70..85)"; cordon 240 "$w" >/dev/null; run
+  [[ -z "$(took)" && -e "$C/box-a" ]] && pass "5 a cordon with reason '$w' is obeyed and stays" || fail "5 reason '$w'"
+done
+grep -q "kept, no spawn-wait" <<<"$(cordon 2 spawn-wait)" && ! grep -q spawn-wait "$C/box-a" && pass "5 a spawn-wait never replaces a live cordon of another reason" || fail "5 replace"
+reset; five; launched 20; picks "$(box box-a 19 25 70..85)"; cordon 2 spawn-wait >/dev/null; run
+[[ -z "$(took)" && -e "$C/box-a" ]] && pass "5 a spawn-wait on a box in its band stays" || fail "5 in band"
+
+# 6. holds and failures -------------------------------------------------------------
+reset; five; launched 20; picks "$(box box-a 2 25 70..85)"; : >"$T/held"; run HOLD=r1
+is "6 the launcher holds the first row: the next three start" "r2 box-a,r3 box-a,r4 box-a"
+[[ "$(cat "$T/held")" == r1 ]] && pass "6 the held row was tried once" || fail "6 held: $(paste -sd, "$T/held")"
+reset; five; launched 20; picks "$(box box-a 2 25 70..85)"; run BREAK=r1
+is "6 a launch that failed ends the run, its row is not launched again" "r1 box-a"
+run; is "6 and keeps its gap in the next run" ""
+
+# 7. the 10 min line ----------------------------------------------------------------
+under() { printf 'box-a\t%s\t%s\n' "$(( $(date +%s) - $1 * 60 ))" "$2" >"$A/.place.under"; }  # MIN TOLD
+M="  HW THROTTLE (cpu pressure 26.7 > 15, hw_load 86%): not picked"
+reset; five; launched 20; picks "$(box box-a 2 25 70..85 "$M")"; run
+[[ ! -s "$T/sent" ]] && grep -q "^box-a	[1-9]" "$A/.place.under" && pass "7 first seen under its band: noted, nothing sent" || fail "7 first"
+under 11 0; run
+grep -q "^c-002@box-a|note|SPAWN QUEUE: box box-a is under its load band for 11 min while a startable row waits; held by: HW THROTTLE (cpu pressure" "$T/sent" &&
+  grep -q "WARN box box-a is under its load band" "$T/out" && pass "7 after 10 min: one line, the rule named, in the log and to the dispatch holder" || fail "7 line: $(cat "$T/sent")"
+run; [[ "$(wc -l <"$T/sent")" == 1 ]] && pass "7 the next run says nothing (once per hour)" || fail "7 repeat"
+under 90 "$(( $(date +%s) - 3700 ))"; run; [[ "$(wc -l <"$T/sent")" == 2 ]] && pass "7 an hour later it says it again" || fail "7 hour"
+under 11 0; q "$(row r1 2)"; echo '[]' >"$T/q.json"; run
+[[ "$(wc -l <"$T/sent")" == 2 ]] && grep -q "^box-a	0" "$A/.place.under" && pass "7 CONTROL no row waits: nothing sent, the clock starts anew" || fail "7 empty"
+under 11 0; five; picks "$(box box-a 19 25 70..85 "$M")"; run
+[[ "$(wc -l <"$T/sent")" == 2 ]] && pass "7 CONTROL the box is in its band: nothing sent" || fail "7 in band"
+
+# 8. the settings --------------------------------------------------------------------
+reset; five; launched 20; picks "$(box box-a 2 25 70..85)"; run SPAWN_PLACE_FILL_STARTS_PER_TICK=0
+is "8 0 = off: the gap holds as before" ""
+run SPAWN_PLACE_FILL_STARTS_PER_TICK=x
+[[ -z "$(took)" ]] && grep -q "WARN the fill's starts_per_tick 'x' is not a number: no fill" "$T/out" && pass "8 a bad value: no fill, one WARN" || fail "8 bad"
+if command -v yq >/dev/null; then
+  printf 'env:\n  box:\n    fleet_load:\n      fill: {starts_per_tick: 2, load_per_start: 2.5}\n' >"$T/cnf.yaml"; run SPAWN_PLACE_CNF="$T/cnf.yaml"
+  is "8 starts_per_tick 2 from the cnf" "r1 box-a,r2 box-a"
+  c="$(yq -o=json -I=0 '.env.box.fleet_load.fill' "$PROJ_ROOT/../csi-spl-cnf/csi-spl/all.env.yaml")"
+  [[ "$c" == '{"starts_per_tick":3,"load_per_start":2,"coming_min":10,"alarm_min":10,"alarm_gap_min":60}' ]] && pass "8 the repo's cnf carries the five settings" || fail "8 cnf $c"
+else echo "SKIP: 8 cnf (no yq)"; fi
+
+echo
+(( fails == 0 )) && { echo "PASS: all"; exit 0; }
+echo "FAIL: $fails"
+exit 1

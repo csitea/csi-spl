@@ -1,0 +1,267 @@
+#!/bin/bash
+#------------------------------------------------------------------------------
+# THE FILL (SPL-9542, spec 157 section 4.11; owner HUM-10, t1 159bec58,
+# 2026-12-25: "Put more load on [two boxes]", "They should be
+# fucking starting"). Before, a box far under its load band got one lane a tick
+# at most, and the gap (3 to 10 min) between two. Now, while do_spl_box_pick
+# reads a box under the low mark of its band, one run of the placer starts up
+# to starts_per_tick (3) lanes, with no gap: after each start the WHOLE tick
+# runs again (spl_spawn_place_fill_ticks), so the claim, After:, the pins, the
+# vendor and data rules, the window ceiling and PRIO-01 are read anew for each.
+# A start takes minutes to show in load5, so every start of the last coming_min
+# (10) minutes counts load_per_start (2) cores on its box: a box gets a start
+# only while its load5 plus that is under its low mark and one more start stays
+# at or under its high mark. Measured 2026-12-24/25 (24 h, box_stats every
+# 5 min against the asks closed "placed:", load5 change over 10 min per start,
+# least squares): 1.10 +- 0.19 (25 cpus, 216 starts), 0.76 +- 0.24 (16 cpus,
+# 154), 2.21 +- 0.56 (16 cpus, 46); 2 is the high side of the three.
+# cnf env.box.fleet_load.fill; SPAWN_PLACE_FILL_<KEY> overrides a key;
+# starts_per_tick 0 = off, the placer as before. Sourced by
+# spl-spawn-place.func.sh.
+#------------------------------------------------------------------------------
+
+# The five settings into SPAWN_PLACE_FILL_CNF[<key>]. A value that is no
+# number: one WARN and the fill is off, never a guess.
+spl_spawn_place_fill_cnf() {
+  local cnf="${SPAWN_PLACE_CNF:-$APP_PATH/csi-spl-cnf/csi-spl/all.env.yaml}" j='{}' kv k v e
+  declare -gA SPAWN_PLACE_FILL_CNF=()
+  [[ ! -r "$cnf" ]] || j="$(yq -o=json -I=0 '.env.box.fleet_load.fill // {}' "$cnf" 2>/dev/null)"
+  for kv in starts_per_tick=3 load_per_start=2 coming_min=10 alarm_min=10 alarm_gap_min=60; do
+    k="${kv%=*}"; e="SPAWN_PLACE_FILL_${k^^}"; v="${!e-}"
+    [[ -n "$v" ]] || v="$(jq -r --arg k "$k" '.[$k] // "" | tostring' <<<"${j:-{\}}" 2>/dev/null)"
+    v="${v:-${kv#*=}}"
+    if ! [[ "$v" =~ ^(0|[1-9][0-9]{0,3})$ || ( "$k" == load_per_start && "$v" =~ ^[0-9]{1,3}\.[0-9]{1,2}$ ) ]]; then
+      do_log "WARN the fill's $k '$v' is not a number: no fill (SPL-9542)"
+      SPAWN_PLACE_FILL_CNF[starts_per_tick]=0; return 0
+    fi
+    SPAWN_PLACE_FILL_CNF[$k]="$v"
+  done
+}
+
+# One run of the placer: the tick, then again after each start, or after a row
+# the launcher held (that row is left out), until starts_per_tick lanes
+# started or no box is left to fill. The first tick is the placer's own; each
+# later one starts a lane only on a box the fill names (SPAWN_PLACE_FILL_MORE).
+spl_spawn_place_fill_ticks() {  # HOLDER [home]
+  local i n max held="${SPAWN_PLACE_HOLD_TRIES:-5}"
+  spl_spawn_place_fill_cnf
+  max="${SPAWN_PLACE_FILL_CNF[starts_per_tick]}"
+  SPAWN_PLACE_FILL_MORE="" SPAWN_PLACE_FILL_SKIP='[]' SPAWN_PLACE_FILL_STARTS=0
+  for ((i = 0; i <= max + held; i++)); do
+    n="$SPAWN_PLACE_FILL_STARTS" SPAWN_PLACE_FILL_NOW="" SPAWN_PLACE_FILL_ROW="" SPAWN_PLACE_FILL_WAITS="" SPAWN_PLACE_FILL_OUT="" SPAWN_PLACE_FILL_WHY=""
+    spl_spawn_place_tick "$@"
+    if (( SPAWN_PLACE_FILL_STARTS == n )); then
+      [[ -n "$SPAWN_PLACE_FILL_ROW" ]] || break
+      SPAWN_PLACE_FILL_SKIP="$(jq -c --arg i "$SPAWN_PLACE_FILL_ROW" '. + [$i]' <<<"$SPAWN_PLACE_FILL_SKIP")"
+    fi
+    (( SPAWN_PLACE_FILL_STARTS < max )) && spl_spawn_place_fill_any || break
+    SPAWN_PLACE_FILL_MORE=1
+  done
+  # a run that started a lane says nothing about a wait: the next one does
+  [[ -n "${2:-}" ]] || (( max == 0 || SPAWN_PLACE_FILL_STARTS > 0 )) || spl_spawn_place_fill_alarm
+}
+
+# 0 when some box would take a start now, so another tick is worth its reads.
+spl_spawn_place_fill_any() {
+  local out b boxes
+  out="$(spl_spawn_place_pick_out)"
+  mapfile -t boxes < <(spl_spawn_place_fill_boxes "$out")
+  for b in "${boxes[@]}"; do
+    [[ -z "${SPAWN_PLACE_ONLY_BOX:-}" || "$b" == "$SPAWN_PLACE_ONLY_BOX" ]] || continue
+    spl_spawn_place_fill_judge "$b" "$out" && return 0
+  done
+  return 1
+}
+
+# The boxes of PICK_OUT, the picked one first.
+spl_spawn_place_fill_boxes() {  # PICK_OUT
+  awk '/^pick=/ { p = substr($1, 6) } $1 == "BOX" { b[++n] = $2; s[$2] = 1 }
+    END { if (p in s) print p; for (i = 1; i <= n; i++) if (b[i] != p) print b[i] }' <<<"$1"
+}
+
+# The tick's hold line: why the row the band takes next does not simply start
+# (0), or 1. The placer's own room rules; in a later tick of a run always; and
+# a box the fill put lanes on that one more would push over its band.
+spl_spawn_place_fill_why() {  # HEAD ROWS
+  local pick box
+  [[ -z "${SPAWN_PLACE_FILL_MORE:-}" ]] || { printf 'only a box under its band takes one more start this tick'; return 0; }
+  spl_spawn_place_no_room && return 0
+  [[ -s "$(spool_asks_dir)/.place.filled" ]] || return 1
+  pick="$(spl_spawn_place_fill_look "$1" "$2")" && box="$(spl_spawn_place_gap_box "$pick")" || return 1
+  spl_spawn_place_fill_over "$box" || return 1
+  printf '%s' "$REPLY"
+}
+
+# The row the band takes now, a look only: no log line, no bypass note.
+spl_spawn_place_fill_look() {  # HEAD ROWS
+  local pick
+  # shellcheck disable=SC2329 # spl_spawn_place_band calls it
+  pick="$(spl_spawn_place_bypass_note() { :; }; spl_spawn_place_band "$1" "$2" 2>/dev/null)"
+  [[ -n "$pick" ]] && printf '%s' "$pick"
+}
+
+# On the tick's hold WHY: 0 with the row to start now in SPAWN_PLACE_GAP_PICK,
+# by the fill, else (the run's first tick) by the gap skip (SPL-9093, SPL-9352).
+spl_spawn_place_fill() {  # HEAD ROWS WHY
+  SPAWN_PLACE_GAP_PICK=""
+  jq -e 'any(.[]; .state == "queued" and ._l)' >/dev/null <<<"$2" && SPAWN_PLACE_FILL_WAITS=1
+  spl_spawn_place_fill_pick "$1" "$2" && return 0
+  [[ -z "${SPAWN_PLACE_FILL_MORE:-}" ]] && spl_spawn_place_gap_skip "$@"
+}
+
+# The band's own pick and the box under its band it starts on (_b): its hold
+# box or its pin, else the load pick's box, else the next one that passes. A
+# last launch that failed or named no lane keeps its gap, as in the gap skip.
+spl_spawn_place_fill_pick() {  # HEAD ROWS
+  local d last n rows head pick place box kind seat=0 boxes
+  [[ "${SPAWN_PLACE_FILL_CNF[starts_per_tick]:-0}" != 0 ]] || return 1
+  n="$(spl_spawn_place_windows)"
+  [[ "$n" =~ ^[0-9]+$ ]] && (( n < ${SPOOL_AGENT_CEILING:-40} )) || { SPAWN_PLACE_FILL_WHY="agent windows ${n:-unknown}, the ceiling is ${SPOOL_AGENT_CEILING:-40}"; return 1; }
+  d="$(spool_asks_dir)"; last="$(stat -c %Y "$d/.place.last" 2>/dev/null || echo 0)"
+  (( $(date +%s) - last >= ${SPAWN_PLACE_GAP_MIN:-10} * 60 || $(stat -c %Y "$d/.place.agent" 2>/dev/null || echo 0) >= last )) ||
+    { SPAWN_PLACE_FILL_WHY="the last launch failed or named no lane: its gap holds"; return 1; }
+  rows="$(jq -c --argjson s "${SPAWN_PLACE_FILL_SKIP:-[]}" '[.[] | select(.ask_id as $i | $s | index($i) | not)]' <<<"$2")"
+  head="$(jq -c --argjson h "$1" 'if any(.[]; .ask_id == $h.ask_id) then $h else .[0] // empty end' <<<"$rows")"
+  [[ -n "$head" ]] && pick="$(spl_spawn_place_fill_look "$head" "$rows")" && jq -e '.state == "queued" and ._l' >/dev/null <<<"$pick" ||
+    { SPAWN_PLACE_FILL_WHY="the launcher held the rows it was asked to start, or the next row is the holder's to place"; return 1; }
+  place="$(jq -r '.placement // ""' <<<"$pick")"
+  box="$(jq -r '._b // ""' <<<"$pick")"
+  [[ -n "$box" ]] || { spl_spawn_place_pin_r "${place#*:}"; box="$REPLY"; }
+  kind="${place%%:*}"; [[ "$kind" != agy ]] || kind=""
+  [[ "$(spl_spawn_place_seats "[$pick]")" == '[]' ]] || seat=1
+  SPAWN_PLACE_FILL_OUT="$(BOX_PICK_KIND="$kind" BOX_PICK_REVIEW_SEAT="$seat" spl_spawn_place_pick_out)"
+  SPAWN_PLACE_FILL_WHY="the next row, ask $(jq -r '.ask_id[0:8]' <<<"$pick"), goes to ${box:-another box}"
+  mapfile -t boxes < <(spl_spawn_place_fill_boxes "$SPAWN_PLACE_FILL_OUT")
+  for n in "${boxes[@]}"; do
+    [[ -z "$box" || "$n" == "$box" ]] || continue
+    spl_spawn_place_fill_judge "$n" "$SPAWN_PLACE_FILL_OUT" && spl_spawn_place_fill_lift "$n" || continue
+    SPAWN_PLACE_FILL_ROW="$(jq -r '.ask_id' <<<"$pick")" SPAWN_PLACE_FILL_NOW="$n"
+    # shellcheck disable=SC2034 # read by spl_spawn_place_tick
+    SPAWN_PLACE_GAP_PICK="$(jq -c --arg b "$n" '._b = $b' <<<"$pick")"
+    do_log "INFO fill: ask ${SPAWN_PLACE_FILL_ROW:0:8} ($place) starts now on $n: $REPLY (SPL-9542)"
+    return 0
+  done
+  return 1
+}
+
+# BOX's load in PICK_OUT with the starts that are coming: "<load5 %> <% with
+# them> <% with one more> <low> <high> <starts>"; 1 when it has no such line.
+spl_spawn_place_fill_load() {  # BOX PICK_OUT
+  local line
+  line="$(grep -E "^BOX $1 " <<<"$2" | tail -1)"
+  [[ "$line" =~ load5\ ([0-9.]+)\ +cpus\ ([1-9][0-9]*)\ .*\ band\ ([0-9]+)\.\.([0-9]+)\  ]] || return 1
+  awk -v l="${BASH_REMATCH[1]}" -v c="${BASH_REMATCH[2]}" -v lo="${BASH_REMATCH[3]}" -v hi="${BASH_REMATCH[4]}" \
+    -v k="$(spl_spawn_place_fill_coming "$1")" -v p="${SPAWN_PLACE_FILL_CNF[load_per_start]:-2}" \
+    'BEGIN { printf "%.1f %.1f %.1f %d %d %d", l * 100 / c, (l + k * p) * 100 / c, (l + (k + 1) * p) * 100 / c, lo, hi, k }'
+}
+
+# May BOX take a start by the fill? 0 yes; 1 no, a rule holds it though it is
+# under its band; 2 it is not under its band, or is once the coming starts
+# show. The words in REPLY.
+spl_spawn_place_fill_judge() {  # BOX PICK_OUT
+  local now came more lo hi k seg live
+  REPLY=""
+  read -r now came more lo hi k < <(spl_spawn_place_fill_load "$1" "$2"; echo)
+  [[ -n "$now" ]] && awk -v a="$now" -v b="$came" -v c="$more" -v lo="$lo" -v hi="$hi" 'BEGIN { exit !(a < lo && b < lo && c <= hi) }' || return 2
+  seg="$(grep -E "^BOX $1 " <<<"$2" | tail -1 | awk -F'  +' '{ for (i = 2; i <= NF; i++) if ($i ~ /not picked|^DEGRADED|^RECOVERING/) { print $i; exit } }')"
+  [[ -z "$seg" ]] || { REPLY="$seg"; return 1; }
+  seg="$(grep -E "^BOX $1 " <<<"$2" | tail -1 | grep -oE 'CORDONED \(until [^)]*\)')"
+  [[ -z "$seg" ]] || spl_spawn_place_fill_wait_cordon "$1" "$seg" || { REPLY="$seg, no spawn-wait cordon"; return 1; }
+  if [[ "$1" != "${ASKS_BOX:-}" ]]; then  # its windows are counted by its own sample only
+    live="$(spl_lane_spool box-stats list --since 15m 2>/dev/null | jq -r --arg b "$1" '[.rows[]? | select(.box == $b)] | max_by(.at) | .agents_live // empty' 2>/dev/null)"
+    [[ "$live" =~ ^[0-9]+$ ]] && (( live + k < ${SPOOL_AGENT_CEILING:-40} )) ||
+      { REPLY="its sample names ${live:-no} agents, $k more are coming, the ceiling is ${SPOOL_AGENT_CEILING:-40}"; return 1; }
+  fi
+  REPLY="load5 $now% of its cores, $came% with $k start(s) coming, under its band $lo..$hi"
+}
+
+# 0 when one more start puts BOX over its band and the fill put lanes there in
+# the last coming_min minutes: the normal path and the gap skip then wait until
+# they show in its load. The words in REPLY.
+spl_spawn_place_fill_over() {  # BOX
+  local now came more lo hi k
+  REPLY=""
+  awk -F'\t' -v b="$1" -v t="$(( $(date +%s) - ${SPAWN_PLACE_FILL_CNF[coming_min]:-10} * 60 ))" '$2 == b && $1 >= t { f = 1 } END { exit !f }' \
+    "$(spool_asks_dir)/.place.filled" 2>/dev/null || return 1
+  read -r now came more lo hi k < <(spl_spawn_place_fill_load "$1" "$(spl_spawn_place_pick_out)"; echo)
+  [[ -n "$now" ]] && awk -v c="$more" -v hi="$hi" 'BEGIN { exit !(c > hi) }' || return 1
+  REPLY="$1 was filled: load5 $now% of its cores, $more% with $k start(s) coming and one more, over its band $lo..$hi (SPL-9542)"
+}
+
+# How many lanes started on BOX in the last coming_min minutes: the placer's
+# own (<asks dir>/.place.starts) and every ask of the journal closed "placed:
+# <ID>@<BOX>" since (a hand start, another box's placer), each lane once.
+spl_spawn_place_fill_coming() {  # BOX
+  local d min="${SPAWN_PLACE_FILL_CNF[coming_min]:-10}" since
+  d="$(spool_asks_dir)"; since=$(( $(date +%s) - min * 60 ))
+  { awk -F'\t' -v b="@$1" -v t="$since" '$1 >= t && substr($2, length($2) - length(b) + 1) == b { print $2 }' "$d/.place.starts" 2>/dev/null
+    find "$d" -maxdepth 1 -name '*.json' -newermt "@$since" -print0 2>/dev/null | xargs -0 -r jq -r --arg b "$1" --argjson t "$since" '
+      select(.state == "done" and ((.updated_at // "" | sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch 0) >= $t))
+      | .reason // "" | capture("^placed: (?<a>[a-z]-[0-9]{3})@(?<b>[a-z0-9-]+)") | select(.b == $b) | "\(.a)@\(.b)"' 2>/dev/null
+  } | sort -u | grep -c .
+  return 0
+}
+
+# After a start (spl_spawn_place_gap_arm): the lane in .place.agent goes to
+# .place.starts, and to .place.filled when the fill named its box.
+spl_spawn_place_fill_note() {
+  local d f now t
+  d="$(spool_asks_dir)"; now="$(date +%s)"; t=$(( now - ${SPAWN_PLACE_FILL_CNF[coming_min]:-10} * 60 ))
+  SPAWN_PLACE_FILL_STARTS=$(( ${SPAWN_PLACE_FILL_STARTS:-0} + 1 ))
+  printf '%s\t%s\n' "$now" "$(head -1 "$d/.place.agent" 2>/dev/null)" >>"$d/.place.starts"
+  [[ -z "${SPAWN_PLACE_FILL_NOW:-}" ]] || printf '%s\t%s\n' "$now" "$SPAWN_PLACE_FILL_NOW" >>"$d/.place.filled"
+  SPAWN_PLACE_FILL_NOW=""
+  for f in "$d/.place.starts" "$d/.place.filled"; do
+    [[ ! -s "$f" ]] || { awk -F'\t' -v t="$t" '$1 >= t' "$f" >"$f.$$" && mv -f "$f.$$" "$f"; }
+  done
+}
+
+# 0 when BOX's cordon SEG ("CORDONED (until <UTC>)", its BOX line) is the wait
+# between two spawns: this box's own marker says reason=spawn-wait and ends at
+# that time. Heat, load, a person's hold, another box's cordon, no reason: 1.
+spl_spawn_place_fill_wait_cordon() {  # BOX SEG
+  local l
+  declare -F spl_box_cordon_dir >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-box-cordon.func.sh"
+  l="$(head -1 "$(spl_box_cordon_dir)/$1" 2>/dev/null)"
+  [[ "$l" =~ ^until=([0-9]{1,12})\ .*\ reason=spawn-wait$ ]] && [[ "$2" == "CORDONED (until $(date -u -d "@${BASH_REMATCH[1]}" +%FT%TZ))" ]]
+}
+
+# Lifts BOX's spawn-wait cordon, read again right before; 0 when none is left.
+spl_spawn_place_fill_lift() {  # BOX
+  local f why="$REPLY"
+  declare -F do_spl_box_cordon >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-box-cordon.func.sh"
+  f="$(spl_box_cordon_dir)/$1"
+  if [[ -e "$f" ]]; then
+    [[ "$(head -1 "$f" 2>/dev/null)" == *" reason=spawn-wait" ]] || { spl_box_cordon_active | jq -e --arg b "$1" 'has($b) | not' >/dev/null; return; }
+    do_log "INFO fill: $(BOX="$1" CORDON_CMD=off DRY_RUN=0 do_spl_box_cordon 2>&1 | sed -n 1p): $1 is under its band, no wait between spawns (SPL-9542)"
+  fi
+  REPLY="$why"
+}
+
+# A box under its band for alarm_min while a startable row waits: one line
+# with the rule that held it, in the log and to the dispatch holder, once per
+# alarm_gap_min. <asks dir>/.place.under: "<box>\t<since, 0 = not now>\t<told>".
+spl_spawn_place_fill_alarm() {
+  local f b now since told rc to line why boxes
+  f="$(spool_asks_dir)/.place.under"; now="$(date +%s)"
+  if [[ -z "$SPAWN_PLACE_FILL_WAITS" ]]; then  # no startable row waits
+    [[ ! -s "$f" ]] || { awk -F'\t' -v OFS='\t' '{ $2 = 0 } 1' "$f" >"$f.$$" && mv -f "$f.$$" "$f"; }
+    return 0
+  fi
+  [[ -n "$SPAWN_PLACE_FILL_OUT" ]] || SPAWN_PLACE_FILL_OUT="$(spl_spawn_place_pick_out)"
+  mapfile -t boxes < <(spl_spawn_place_fill_boxes "$SPAWN_PLACE_FILL_OUT")
+  for b in "${boxes[@]}"; do
+    IFS=$'\t' read -r since told < <(awk -F'\t' -v b="$b" '$1 == b { print $2 "\t" $3 }' "$f" 2>/dev/null; echo)
+    since="${since:-0}" told="${told:-0}" rc=0
+    spl_spawn_place_fill_judge "$b" "$SPAWN_PLACE_FILL_OUT" || rc=$?
+    why="$REPLY"; (( rc != 0 )) || why="$SPAWN_PLACE_FILL_WHY"
+    if (( rc == 2 )); then since=0; elif (( since == 0 )); then since="$now"; fi
+    if (( since > 0 && now - since >= SPAWN_PLACE_FILL_CNF[alarm_min] * 60 && now - told >= SPAWN_PLACE_FILL_CNF[alarm_gap_min] * 60 )); then
+      line="box $b is under its load band for $(( (now - since) / 60 )) min while a startable row waits; held by: ${why:-no rule named} (SPL-9542)"
+      do_log "WARN $line"
+      to="$(spl_spawn_place_dispatch)"
+      [[ -n "$to" ]] && spl_spawn_q_send "$(spl_asks_holder)" "$to" note spawn-queue "SPAWN QUEUE: $line" && told="$now"
+    fi
+    { awk -F'\t' -v b="$b" '$1 != b' "$f" 2>/dev/null; printf '%s\t%s\t%s\n' "$b" "$since" "$told"; } >"$f.$$" && mv -f "$f.$$" "$f"
+  done
+}

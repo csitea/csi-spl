@@ -47,7 +47,12 @@
 # @description      room rules, the pick order and one placement per tick stay
 # @description      (spl-spawn-place-gap-skip.func.sh). Every other row skips it
 # @description      too, on a reading at least SPAWN_PLACE_GAP_OPEN_S (90) s
-# @description      past the end of that start (SPL-9352, spec 157 section 4.8)
+# @description      past the end of that start (SPL-9352, spec 157 section 4.8).
+# @description      THE FILL (SPL-9542, spec 157 section 4.11): while a box is
+# @description      under its load band, up to SPAWN_PLACE_FILL_STARTS_PER_TICK
+# @description      (3) starts in one run, each a whole tick, with no gap and no
+# @description      spawn-wait cordon, until the load that is coming reaches the
+# @description      band (spl-spawn-place-fill.func.sh)
 # @description   0b. WORK GROUPS (SPL-2370) - each group (do_spl_spawn_group_put)
 # @description      with fewer than its width N of rows in flight (queued,
 # @description      placing or running) gets its next waiting rows into this
@@ -354,6 +359,9 @@
 # @param SPAWN_PLACE_GAP_SKIP_IDLE_PCT (optional) - the CPU idle % of the picked box from which a row skips the gap (SPL-9093, SPL-9352), overrides cnf env.box.fleet_load.gap_skip_idle_pct, default 50; 0 = no skip
 # @param SPAWN_PLACE_GAP_READ_S (optional) - seconds this box's idle is measured over at least before a gap skip, default 20
 # @param SPAWN_PLACE_GAP_OPEN_S (optional) - seconds past the end of the last launch the idle reading must reach before a row that is not priority 1, review, land or takeover skips the gap (SPL-9352), default 90
+# @param SPAWN_PLACE_FILL_STARTS_PER_TICK (optional) - lanes one run may start while a box is under its load band (SPL-9542), overrides cnf env.box.fleet_load.fill.starts_per_tick, default 3; 0 = no fill
+# @param SPAWN_PLACE_FILL_LOAD_PER_START SPAWN_PLACE_FILL_COMING_MIN (optional) - the load5 one start adds and the minutes it counts as coming, override the same cnf map, default 2 and 10
+# @param SPAWN_PLACE_FILL_ALARM_MIN SPAWN_PLACE_FILL_ALARM_GAP_MIN (optional) - minutes a box stands under its band with a startable row waiting before the dispatch holder is told, and between two such lines, override the same cnf map, default 10 and 60
 # @param TOKEN_BURN_STATE_DIR (optional) - the token burn collector's state dir, whose buckets.tsv shows a lane's progress on this box, default <SPL_VAR_APP_DIR>/token-burn (spl_token_burn_state_dir)
 # @param SPAWN_PLACE_ARCHIVED_CMD (optional, tests) - gets a topic id, prints the hub's `lane --archived --topic` answer
 # @param SPAWN_PLACE_PAUSED_CMD (optional, tests) - gets a topic id, prints the hub's `lane --paused --topic` answer (spec 179)
@@ -394,6 +402,8 @@ declare -F spl_spawn_brief_missing_warn >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-brief-missing.func.sh"
 declare -F spl_spawn_place_gap_skip >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-gap-skip.func.sh"
+declare -F spl_spawn_place_fill >/dev/null ||
+  source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-fill.func.sh"
 declare -F spl_spawn_place_acked_free >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-acked.func.sh"
 
@@ -410,13 +420,13 @@ do_spl_spawn_place() {
     exec 6>>"$(spool_asks_dir)/.place.lock"
     flock -n 6 || { do_log "INFO another placer tick is running: skipped"; return 0; }
     do_log "INFO the orch role is held on ${holder##*@} ($holder): its machine places; here $me places only the rows queued here whose brief is here"
-    spl_spawn_place_tick "$me" home
+    spl_spawn_place_fill_ticks "$me" home
     spl_spawn_place_home_p1_send "$me"
     return 0
   fi
   exec 6>>"$(spool_asks_dir)/.place.lock"
   flock -n 6 || { do_log "INFO another placer tick is running: skipped"; return 0; }
-  spl_spawn_place_tick "$holder"
+  spl_spawn_place_fill_ticks "$holder"
   spl_spawn_place_holds_send "$holder"
   return 0
 }
@@ -543,13 +553,13 @@ spl_spawn_place_tick() {  # HOLDER [home]
   [[ -n "$home" ]] || spl_spawn_place_band_sample
   head="$(jq -c '.[0] // empty' <<<"$rows")"
   [[ -n "$head" ]] || { do_log "INFO the spawn queue is empty, or holds only asks for the holder while one is with it, or only asks the priority barrier holds"; return 0; }
-  if why="$(spl_spawn_place_no_room)"; then
-    if spl_spawn_place_gap_skip "$head" "$lead" "$why"; then  # SPL-9093: this row only, the others wait the gap
+  if why="$(spl_spawn_place_fill_why "$head" "$lead")"; then
+    if spl_spawn_place_fill "$head" "$lead" "$why"; then  # SPL-9542 a box under its band, SPL-9093 the gap skip: this row only
       spl_spawn_place_room_wait "" ""
       spl_spawn_place_take_next "$holder" "$SPAWN_PLACE_GAP_PICK" "[$SPAWN_PLACE_GAP_PICK]"
       return 0
     fi
-    spl_spawn_place_room_wait "$(jq -r '.ask_id' <<<"$head")" "$why"
+    [[ -z "${SPAWN_PLACE_FILL_MORE:-}" ]] || return 0; spl_spawn_place_room_wait "$(jq -r '.ask_id' <<<"$head")" "$why"
     spl_spawn_place_seat_take "$holder" "$lead" "$why" && return 0
     [[ -z "$home" ]] && spl_spawn_place_preempt_take "$holder" "$head" "$lead" "$why" && return 0
     [[ "$lead" == "$rows" ]] || { spl_spawn_place_seat_take "$holder" "$(jq -c '[.[] | select(._pp)]' <<<"$rows")" "$why" && return 0; }

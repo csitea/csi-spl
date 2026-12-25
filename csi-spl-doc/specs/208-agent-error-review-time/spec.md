@@ -183,6 +183,11 @@ Numbering: `do_spl_numbered_id_check` (`NUMBERED_ID_CMD=next NUMBERED_ID_KIND=sp
   - Left open, by the rule: a branch started on purpose from a commit before the limit gives the pass with no size check; and a job split by its author over several review branches of under 200 each passes as a train. The GO, not this part, reads whether each was reviewed.
   - The pass over 1159 `origin/review/*` branches takes 1.2 to 3.0 s, fetch included (2026-12-25, c7df99c54a; a 523- and a 626-line push, n=3 each; a rebased 3-commit branch 1.1 to 1.6 s); a push within the limit does not run it.
   - Measured again on c7df99c54a (2026-12-25, last 200 non-merge commits, same exclusions, per commit): median 115, p90 760, p95 1396, max 5218, over 200: 74 / 200 (37.0%).
+- **Built, part b** (SPL-9256, lane c-550): the owner's waiver, and the switch `env.prepush.diff_cap_lines: 200`.
+  - Over the limit and with no pass, a push goes through with `Diff-cap-waiver: <full message uuid>` (or `PRE_PUSH_DIFF_CAP_WAIVER`). The message must be on the prd hub (`do_spl_db_query`, read-only), be neither a copy nor revoked, be sent by exactly the human in `env.prepush.diff_cap_waiver_from`, and say "diff cap" and an issue key of the push's commit subjects. The key is read from the push base's cnf, so a push cannot name its own; none or a malformed one = nobody can waive. A denial ("no diff cap", "the diff cap stays") and a hub that cannot be read refuse.
+  - A waiver in a commit of a review branch counts for its lander: a branch over the limit with a valid waiver gives the pass, still only when the push carries the whole branch.
+  - The switch holds no work that was open: a review branch whose merge-base predates the limit gives the pass.
+  - Left open, by the rule: a waiver names an issue, not a size or a sha, so it covers every commit of the push that carries its trailer, and a later push of the same issue may name it again.
 
 ### 3.2 Part 9: Fixed 5-line author summary incl. blast radius, checked before the R7 seat
 

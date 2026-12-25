@@ -245,7 +245,7 @@ do_spl_box_pick() {
     "$(jq -r .max_age_s <<<"$cicnf")" "$LANE_BOX" "$(spl_box_ci_jobs)")"
   own="$(spl_box_limits "$cnf")" || return 1
   room="$(spl_box_room "$cnf")" || return 1
-  lcap="$(spl_box_pick_lane_cap "$cnf" "$rows")" && lcap="$(jq -c --argjson o "$own" --argjson h "$(spl_box_hwload_pick_held "$cnf" "$stats" "$rows" "$(spl_box_pick_held "$stats" "$own")")" '. + {own: $o, held: $h}' <<<"$lcap")" || return 1
+  lcap="$(spl_box_pick_lane_cap "$cnf" "$rows")" && lcap="$(jq -c --argjson o "$own" --argjson h "$(spl_box_hwload_pick_held "$cnf" "$stats" "$rows" "$(spl_box_pick_full "$stats" "$(spl_box_pick_held "$stats" "$own")")")" --argjson u "$(spl_box_pick_agents_unk "$stats")" '. + {own: $o, held: $h, agents_unk: $u}' <<<"$lcap")" || return 1
   spl_box_pick_decide "$target" "$stats" "$seed" "$since" "$overflow" "$health" "$ci" "$cicnf" \
     "$(spl_box_pick_nokind "$rows" "${BOX_PICK_KIND:-}")" "${BOX_PICK_KIND:-}" \
     "$(spl_box_pick_quota "$rows" "${BOX_PICK_KIND:-}")" \
@@ -329,6 +329,32 @@ spl_box_pick_held() {
           elif $m == null then "MEM unknown, floor \($o.min_free_gb) GB"
           elif $m < $o.min_free_gb * 1048576 then "MEM \($m / 104857.6 | floor / 10) GB free < \($o.min_free_gb) GB" else null end)}]
     | from_entries' <<<"$1"
+}
+
+# spl_box_pick_full STATS HELD -> HELD plus the boxes at the agent window
+# ceiling, SPOOL_AGENT_CEILING (40), each held only by its own count (SPL-9352):
+# the boxes BOX_PICK_FULL names (the placer's live window count of its own box)
+# and, for every box but this one (LANE_BOX), its latest sample's agents_live.
+# Held like a full disk: review seats and the degraded fallback included. A
+# reason already in HELD stays.
+spl_box_pick_full() {
+  jq -c --argjson h "${2:-{\}}" --arg full "${BOX_PICK_FULL:-}" --arg here "${LANE_BOX:-}" --argjson ceil "${SPOOL_AGENT_CEILING:-40}" '
+    [$full | splits("[ ,]+") | select(length > 0)] as $f
+    | [.rows | group_by(.box)[] | max_by(.at)
+      | .box as $b | if ($f | index([$b])) then {key: $b, value: "WINDOWS at the ceiling \($ceil) on this box"}
+        elif .box != $here and (.agents_live // 0) >= $ceil then {key: .box, value: "AGENTS \(.agents_live) >= the ceiling \($ceil)"}
+        else empty end]
+    | from_entries + ($h | with_entries(select(.value != null)))' <<<"$1"
+}
+
+# spl_box_pick_agents_unk STATS -> the boxes, but this one (LANE_BOX) and those
+# BOX_PICK_FULL names, whose latest sample has no agents_live (SPL-9352 N1):
+# not proven full, so not held, but their BOX line says the window ceiling was
+# not judged there.
+spl_box_pick_agents_unk() {
+  jq -c --arg full "${BOX_PICK_FULL:-}" --arg here "${LANE_BOX:-}" '
+    [$full | splits("[ ,]+") | select(length > 0)] as $f
+    | [.rows | group_by(.box)[] | max_by(.at) | .box as $b | select($b != $here and ($f | index([$b]) | not) and .agents_live == null) | $b]' <<<"$1"
 }
 
 # spl_box_pick_wkmax CNF [KIND] -> this pick's weekly mark: the review seats' for a
@@ -486,7 +512,7 @@ spl_box_pick_decide() {
     | [$open[] | select(.sick and (.down | not) and (.capped | not) and (.nokind | not) and (.wkover | not) and (.lcapped | not) and (.noroom | not) and (.cpuover | not))] as $benched
     | "fleet load target: \($t.low)..\($t.high) % of cores (source \($t.source // "hub")), \(($t.boxes // {}) | length) per-box band(s), order \($boxes | join(" ")) (\($ord.src)), samples \($since)\(if ($t.slot // "") != "" then ", time slot \($t.slot) (UTC, the hub clock)" else "" end)",
       ($rows[] | if .miss then "WARN box \(.box): no load sample in the last \($since), skipped"
-        else "BOX \(.box)  load5 \(.load5)  cpus \(.cpus)  \(.pct | floor)%  \(.state)  band \(.band.low)..\(.band.high)\(if .band.aim < .band.high then " aim \(.band.aim)" else "" end) (\(.band.src))\(if .cord then "  CORDONED (until \(.until | todate))" else "" end)\(if .dfull then "  DISK \(.disk.mount) \(.disk.pct)% >= \($dmax)%: not picked" else "" end)\(if (.disk.missing // []) != [] then "  DISK \(.disk.missing | join(",")): not in the sample" else "" end)\(if .held != null then "  \(.held): not picked" else "" end)\(if $lc.seat and .ovr != $over then "  review-seat overflow \(.ovr)%" else "" end)\(if .down then "  DEGRADED (\(.why))" elif .sick then "  RECOVERING (\(.why))" else "" end)\(if .jobs > 0 then "  ci busy: \(.jobs) jobs, cap \($cc.max_agents) (agents \(.agents // "?"))\(if .capped then ", AT CAP: not picked" else "" end)" else "" end)\(if .lcapped then "  lanes \(.lanes)/\(.lcap) (cap \(.capsrc)), AT LANE CAP: not picked" else "" end)\(room_seg($rm))\(if .nokind then "  no \($kind) CLI: not picked" else "" end)\(
+        else "BOX \(.box)  load5 \(.load5)  cpus \(.cpus)  \(.pct | floor)%  \(.state)  band \(.band.low)..\(.band.high)\(if .band.aim < .band.high then " aim \(.band.aim)" else "" end) (\(.band.src))\(if .cord then "  CORDONED (until \(.until | todate))" else "" end)\(if .dfull then "  DISK \(.disk.mount) \(.disk.pct)% >= \($dmax)%: not picked" else "" end)\(if (.disk.missing // []) != [] then "  DISK \(.disk.missing | join(",")): not in the sample" else "" end)\(if .held != null then "  \(.held): not picked" elif (.box as $bx | ($lc.agents_unk // []) | index([$bx])) then "  AGENTS unknown (no agents_live in its sample): the window ceiling is not judged" else "" end)\(if $lc.seat and .ovr != $over then "  review-seat overflow \(.ovr)%" else "" end)\(if .down then "  DEGRADED (\(.why))" elif .sick then "  RECOVERING (\(.why))" else "" end)\(if .jobs > 0 then "  ci busy: \(.jobs) jobs, cap \($cc.max_agents) (agents \(.agents // "?"))\(if .capped then ", AT CAP: not picked" else "" end)" else "" end)\(if .lcapped then "  lanes \(.lanes)/\(.lcap) (cap \(.capsrc)), AT LANE CAP: not picked" else "" end)\(room_seg($rm))\(if .nokind then "  no \($kind) CLI: not picked" else "" end)\(
           if $kind == "" or .nokind then "" elif $wmax == null and .wkover then "  \($kind) weekly \(.wk)% >= 100%: not picked (no weekly limit set, but 100% is its limit hit)" elif $wmax == null then "  \($kind) weekly \(if .wk == null then "unknown" else "\(.wk)%" end), no weekly limit" elif .wk == null and $ws then "  \($kind) weekly \(unk(.box)), its own mark \($wmax)%: not picked" elif .wk == null then "  \($kind) weekly \(unk(.box))" elif .wkover then "  \($kind) weekly \(.wk)% >= \($wmax)%: not picked" else "  \($kind) weekly \(.wk)%" end)\(if $pick != null and .box == $pick.box then "  <- pick" else "" end)" end),
       (if ($open | length) > 0 and all($open[]; .sick) then "WARN every box with a load sample is degraded or recovering: the pick ignores the bench" else empty end),
       (if $pick != null and $kind != "" and $wmax != null and $pick.wk == null then "INFO \($pick.box): \($kind) weekly usage unknown (never measured, its reset passed, it lapsed with no re-read, or its BOX-0 row is an hour old): placed anyway" else empty end),

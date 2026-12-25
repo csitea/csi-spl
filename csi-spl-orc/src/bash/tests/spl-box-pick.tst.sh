@@ -104,7 +104,7 @@ stats() {
   for s in "$@"; do
     IFS=: read -r b l c a <<<"$s"
     rows+="{\"box\":\"$b\",\"at\":\"2026-10-04T10:00:00Z\",\"load5\":99,\"cpus\":$c},"
-    rows+="{\"box\":\"$b\",\"at\":\"2026-10-04T10:05:00Z\",\"load5\":$l,\"cpus\":$c${a:+,\"agents_live\":$a}},"
+    rows+="{\"box\":\"$b\",\"at\":\"2026-10-04T10:05:00Z\",\"load5\":$l,\"cpus\":$c,\"agents_live\":${a:-0}},"  # the collector always sends agents_live (SPL-9352 N1: a sample without it is noted on its BOX line)
   done
   printf '{"since":"x","rows":[%s],"hours":[]}\n' "${rows%,}" >"$T/stats.json"
 }
@@ -1263,7 +1263,7 @@ dstats() {
   for s in "$@"; do
     IFS=: read -r b l c d <<<"$s"
     rows+="{\"box\":\"$b\",\"at\":\"2026-10-04T10:00:00Z\",\"load5\":99,\"cpus\":$c,\"disks\":[]},"
-    rows+="{\"box\":\"$b\",\"at\":\"2026-10-04T10:05:00Z\",\"load5\":$l,\"cpus\":$c,\"disks\":$d},"
+    rows+="{\"box\":\"$b\",\"at\":\"2026-10-04T10:05:00Z\",\"load5\":$l,\"cpus\":$c,\"disks\":$d,\"agents_live\":0},"
   done
   printf '{"since":"x","rows":[%s],"hours":[]}\n' "${rows%,}" >"$T/stats.json"
 }

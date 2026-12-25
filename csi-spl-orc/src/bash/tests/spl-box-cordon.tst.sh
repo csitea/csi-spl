@@ -11,6 +11,8 @@
 #          6. the placer's pinned-row check holds a row pinned to a box
 #             whose BOX line says CORDONED (RED CONTROL: the same line
 #             without CORDONED is not held).
+#          7. CORDON_REASON (SPL-9542): written last, none without it, a
+#             spawn-wait never replaces another live cordon.
 #          The pick side (a cordoned box is never picked): spl-box-pick.tst.sh 17.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -67,7 +69,7 @@ out="$(cordon BOX=box-a CORDON_CMD=off DRY_RUN=0)"; rc=$?
 
 # 5. bad input
 for bad in "CORDON_CMD=drain BOX=box-a" "CORDON_CMD=on" "CORDON_CMD=on BOX=Box_A" "CORDON_CMD=on BOX=box-a CORDON_MIN=0" \
-           "CORDON_CMD=on BOX=box-a CORDON_MIN=10081" "CORDON_CMD=on BOX=box-a DRY_RUN=yes"; do
+           "CORDON_CMD=on BOX=box-a CORDON_MIN=10081" "CORDON_CMD=on BOX=box-a DRY_RUN=yes" "CORDON_CMD=on BOX=box-a CORDON_REASON=Spawn_Wait"; do
   # shellcheck disable=SC2086 # the case's VAR=value words, split on purpose
   out="$(cordon $bad)"; rc=$?
   [[ $rc != 0 && "$out" == FATAL* ]] && pass "5. $bad -> FATAL" || fail "5. $bad: rc=$rc $out"
@@ -88,6 +90,19 @@ out="$(pin "$line  CORDONED (until 2026-10-20T04:00:00Z)")"; rc=$?
   pass "6. a row pinned to a CORDONED box is held: $out" || fail "6. pinned cordoned: rc=$rc $out"
 out="$(pin "$line")"; rc=$?
 [[ $rc == 1 && -z "$out" ]] && pass "6. RED CONTROL the same line without CORDONED is not held" || fail "6. control: rc=$rc $out"
+
+# 7. SPL-9542: CORDON_REASON, the marker's last field; a cordon without it has none
+cordon BOX=box-a CORDON_CMD=on CORDON_MIN=2 CORDON_REASON=spawn-wait DRY_RUN=0 >/dev/null
+grep -q '^until=[0-9]* at=[^ ]* by=c-000 min=2 reason=spawn-wait$' "$C/box-a" && jq -e 'has("box-a")' >/dev/null <<<"$(active)" &&
+  pass "7. on with CORDON_REASON writes reason=spawn-wait last, and it is a live cordon" || fail "7. reason: $(cat "$C/box-a")"
+cordon BOX=box-a CORDON_CMD=on CORDON_MIN=240 DRY_RUN=0 >/dev/null
+grep -q ' min=240$' "$C/box-a" && pass "7. a cordon without a reason replaces a spawn-wait and carries no reason field" || fail "7. none: $(cat "$C/box-a")"
+out="$(cordon BOX=box-a CORDON_CMD=on CORDON_MIN=2 CORDON_REASON=spawn-wait DRY_RUN=0)"; rc=$?
+[[ $rc == 0 && "$out" == *"kept, no spawn-wait"* ]] && grep -q ' min=240$' "$C/box-a" &&
+  pass "7. a spawn-wait never replaces a live cordon without that reason" || fail "7. keep: rc=$rc $out / $(cat "$C/box-a")"
+printf 'until=%s at=x by=c-000 min=240\n' $(( $(date +%s) - 5 )) >"$C/box-a"
+cordon BOX=box-a CORDON_CMD=on CORDON_MIN=2 CORDON_REASON=spawn-wait DRY_RUN=0 >/dev/null
+grep -q ' reason=spawn-wait$' "$C/box-a" && pass "7. it does replace an expired one" || fail "7. expired: $(cat "$C/box-a")"
 
 echo "spl-box-cordon: $fails failure(s)"
 [ "$fails" -eq 0 ]

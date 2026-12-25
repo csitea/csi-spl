@@ -1047,7 +1047,7 @@ file says why (`no-carry: <reason> (onto <master sha>)`; a carry:
 `carried=<n> last onto=<master sha>`). Test:
 `csi-spl-orc/src/bash/tests/spl-push-master-carry.tst.sh`.
 
-The land gate re-uses the review run's green orc and orc-features verdicts
+The land gate re-uses the review run's green verdicts
 (SPL-9086, spec 206). Before, a change that `do_spl_review_ready` had gated
 green ran both parts again at its land, on the same patch: on one box over
 7 days, 74 orc and 53 orc-features land runs (37.1 h) repeated a review
@@ -1079,9 +1079,37 @@ slot and no run, only when all of these hold:
 - every git call of that check succeeds: a failed one runs the part, it is
   never read as "disjoint".
 
+A function that a test file (`*.tst.sh`, `test-*.sh`)
+defines is no name of that file: nothing else sees it unless it sources the
+file by name. No other part is carried, whatever the variable says.
+
+A land often runs on another box than the review, so the boxes share their
+records (SPL-9523): 2026-12-23..25 on one box, 38 of 49 orc and orc-features
+land runs had no record there. A review run also appends its record to
+`refs/gate-carry/box-<8 hex of sha256(host)>` on origin, an empty commit whose
+message is the record line, pushed fast-forward only; a land run fetches all
+of them once and checks each record as if it were its own. When origin does
+not answer, only the records already on the box count, and the part runs.
+`PRE_PUSH_CARRY_SHARE=0` turns the sharing off; it is off by itself for a run
+with another `PRE_PUSH_CACHE` (a fix-only re-review, a test).
+Code: `csi-spl-iac/src/bash/run/check-pre-push-carry-share.func.sh`.
+
+A part that could be carried and runs instead writes one more log line,
+`PART <part> no-carry: <reason>`:
+
+| reason | what it means |
+|---|---|
+| `no review record for these commits` | no box recorded a green review run of this exact patch |
+| `gate code differs`, `tier differs`, `orc scope differs` | a record of the patch exists, from another gate, tier or scope |
+| `merge-base <sha> ... not an ancestor` | the record's base is not under this land's base |
+| `input touched by <file>` | another change since the review touched an input |
+| `git call failed`, `tree not clean`, `a merge or an empty commit in the change` | the check could not be made |
+| `PRE_PUSH_NO_CACHE=1` | the caller asked for a real run |
+
 Anything else runs the part as before. `PRE_PUSH_CARRY_PARTS=` turns it off.
 CI workflow 10 still runs the mapped orc tests and the feature tests on the
-landed sha. Test: `csi-spl-iac/src/bash/tests/check-pre-push-carry.tst.sh`.
+landed sha. Tests: `csi-spl-iac/src/bash/tests/check-pre-push-carry.tst.sh`,
+`csi-spl-iac/src/bash/tests/check-pre-push-carry-share.tst.sh`.
 
 <a id="ws-doc-2a614fe9-783d-4d85-bc3f-8d6843822bcf"></a>
 ## 2. Lint parts

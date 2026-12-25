@@ -73,7 +73,7 @@
 # @description commits that only touch OTHER parts re-uses it instead of
 # @description re-running; any change under the part's own paths re-runs it.
 # @description CARRIED REVIEW VERDICT (SPL-9086): a land run re-uses the green
-# @description orc / orc-features verdict of the review run of the same patch
+# @description orc / orc-features verdict of the review run of the same patch, on any box,
 # @description when master's new commits touch none of that part's inputs
 # @description (_pp_carry_has); it is logged PASS-cached carry=<review head>.
 # @description NO SILENT SKIPS: a part's tools are checked up front; a missing
@@ -102,7 +102,7 @@
 # @param PRE_PUSH_CARRY (optional) - review-verdict carry records (SPL-9086), default PRE_PUSH_CACHE.carry
 # @param PRE_PUSH_CARRY_PARTS (optional) - the parts whose green review verdict a land run (PRE_PUSH_REF=master)
 # @param        re-uses on the same patch when master's new commits touch none of its inputs, default "orc orc-features";
-# @param        empty = none (the undo)
+# @param        empty = none (the undo). Why a part ran instead: its "no-carry: <reason>" log line
 # @param PRE_PUSH_SKIP_PASSED (optional) - 1 = return PASS at once when this exact clean tree, parts set,
 # @param        tier, merge-base and gate code already passed whole (the pre-push hook sets it)
 # @param PRE_PUSH_NO_CACHE (optional) - 1 = ignore the green cache and the tree-pass record (always run)
@@ -152,6 +152,10 @@ declare -F _pp_part_stale_tree >/dev/null 2>&1 \
   || . "$(dirname "${BASH_SOURCE[0]}")/check-pre-push-stale-tree.func.sh"
 declare -F _pp_part_arch >/dev/null 2>&1 \
   || . "$(dirname "${BASH_SOURCE[0]}")/check-pre-push-arch.func.sh"
+declare -F _pp_carry_share >/dev/null 2>&1 \
+  || . "$(dirname "${BASH_SOURCE[0]}")/check-pre-push-carry-share.func.sh"
+# a gate copied without that file reads and writes this box's records only
+declare -F _pp_carry_share >/dev/null 2>&1 || _pp_carry_share_on() { return 1; }
 declare -F _ppe_plan >/dev/null 2>&1 \
   || . "$(dirname "${BASH_SOURCE[0]}")/check-pre-push-e2e.func.sh"
 declare -F _pp_ls_take >/dev/null 2>&1 \
@@ -668,7 +672,7 @@ _pp_gate_id() {
     "$_PP_SELF_DIR/check-release-note.func.sh" "$_PP_SELF_DIR/check-pre-push-stale-tree.func.sh" \
     "$_PP_SELF_DIR/check-pre-push-e2e.func.sh" "$_PP_SELF_DIR/check-pre-push-features.func.sh" \
     "$_PP_SELF_DIR/check-pre-push-cross.func.sh" "$_PP_SELF_DIR/check-pre-push-lang-review.func.sh" \
-    "$_PP_SELF_DIR/check-pre-push-arch.func.sh" \
+    "$_PP_SELF_DIR/check-pre-push-arch.func.sh" "$_PP_SELF_DIR/check-pre-push-carry-share.func.sh" \
     2>/dev/null | sha1sum | cut -c1-40
 }
 _pp_tree_key() {  # <tree> <tier> <parts> <base>
@@ -733,7 +737,7 @@ _pp_tree_pass_add() {  # <key>
 # box, 74 orc + 53 orc-features land runs (37.1 h) re-ran a part already green
 # on the same patch. The content key (_pp_key) re-used none of them: the
 # rebase brought in other lanes' orc files. A review PASS of a part of
-# PRE_PUSH_CARRY_PARTS (default orc orc-features) writes one record beside
+# PRE_PUSH_CARRY_PARTS (default: _PP_CARRY_PARTS_DEFAULT) writes one record beside
 # the part cache: part, tier, orc scope, gate code, merge-base, head and the
 # patch-id (git patch-id --verbatim) of each commit of the change. A land run
 # (PRE_PUSH_REF=master) re-uses them, as PASS-cached with carry=<review
@@ -752,9 +756,14 @@ _pp_tree_pass_add() {  # <key>
 #   (e) every git call of (d) succeeds: a failed one runs the part.
 # Anything else runs the part as before. CI workflow 10 still runs the
 # mapped orc and the feature tests on the landed sha.
+# The records of every box count (check-pre-push-carry-share.func.sh,
+# SPL-9523): a review often runs on another one.
 _PP_CARRY_PARTS_DEFAULT="orc orc-features"
+# hygiene, commit-links, arch, iac-cross and lint-* are never carried,
+# whatever PRE_PUSH_CARRY_PARTS says: only a part named here can be
 _pp_carry_on() {  # <part>
-  [[ "${PRE_PUSH_NO_CACHE:-0}" != 1 && " ${PRE_PUSH_CARRY_PARTS-$_PP_CARRY_PARTS_DEFAULT} " == *" $1 "* ]]
+  case "$1" in orc|orc-features) ;; *) return 1 ;; esac
+  [[ " ${PRE_PUSH_CARRY_PARTS-$_PP_CARRY_PARTS_DEFAULT} " == *" $1 "* ]]
 }
 _pp_carry_file() { printf '%s' "${PRE_PUSH_CARRY:-$_PP_CACHE.carry}"; }
 _pp_carry_scope() { if [[ "$1" == orc ]]; then printf '%s' "${_PP_ORC_SCOPE:--}"; else printf -- -; fi; }
@@ -773,30 +782,32 @@ _pp_carry_pids() {
   printf '%s\n%s\n' "$mb" "$out"
 }
 _pp_carry_add() {  # <tree> <base> <part>
-  [[ "${_PP_REF:-}" == review ]] && _pp_carry_on "$3" || return 0
-  local l f csv
+  [[ "${_PP_REF:-}" == review && "${PRE_PUSH_NO_CACHE:-0}" != 1 ]] && _pp_carry_on "$3" || return 0
+  local l f csv rec share=0
   l="$(_pp_carry_pids "$1" "$2")" || return 0
   csv="$(sed 1d <<<"$l" | cut -d' ' -f1 | paste -sd, -)"
   f="$(_pp_carry_file)"
+  rec="v1 $3 ${_PP_TIER:-fast} $(_pp_carry_scope "$3") $(_pp_gate_id) $(head -n1 <<<"$l") $(git -C "$1" rev-parse HEAD) $csv"
+  _pp_carry_share_on && share=1
   local _PP_CACHE="$f"
-  _pp_cache_add "v1 $3 ${_PP_TIER:-fast} $(_pp_carry_scope "$3") $(_pp_gate_id) $(head -n1 <<<"$l") $(git -C "$1" rev-parse HEAD) $csv"
+  _pp_cache_add "$rec"
+  (( share == 0 )) || grep -qxF "$rec" <<<"$(_pp_carry_shared_recs "$1")" || _pp_carry_share "$1" "$rec"
 }
 # <tree> <base> <part> -> "carry=<sha12>[,..] base=<sha12>[,..]", rc 0 when
-# review records carry onto this land run (the rules above)
+# review records carry onto this land run (the rules above); rc 1 with the
+# reason on stdout when they do not (SPL-9523: _pp_run_carried logs it)
 _pp_carry_has() {
-  [[ "${_PP_REF:-}" == master ]] && _pp_carry_on "$3" || return 1
   local f l mb recs e i=0 heads="" bases="" from to k omb osha sh
-  f="$(_pp_carry_file)"; [[ -s "$f" ]] || return 1
-  l="$(_pp_carry_pids "$1" "$2")" || return 1
+  [[ "${PRE_PUSH_NO_CACHE:-0}" != 1 ]] || { echo "PRE_PUSH_NO_CACHE=1"; return 1; }
+  l="$(_pp_carry_pids "$1" "$2")" || { _pp_carry_pids_why "$1" "$2"; return 1; }
   mb="$(head -n1 <<<"$l")"
   local -a lp ls ent
   mapfile -t lp < <(sed 1d <<<"$l" | cut -d' ' -f1)
   mapfile -t ls < <(sed 1d <<<"$l" | cut -d' ' -f2)
-  recs="$(awk -v p="$3" -v t="${_PP_TIER:-fast}" -v s="$(_pp_carry_scope "$3")" -v g="$(_pp_gate_id)" \
-    '$1 == "v1" && $2 == p && ($3 == t || $3 == "full") && $4 == s && $5 == g && NF == 8' "$f" 2>/dev/null | tac)"
-  [[ -n "$recs" ]] || return 1
+  f="$(_pp_carry_file)"
+  recs="$( { _pp_carry_share_on && _pp_carry_shared_recs "$1"; cat "$f" 2>/dev/null; } | awk -v p="$3" '$1 == "v1" && $2 == p && NF == 8' | tac)"
   while (( i < ${#lp[@]} )); do
-    e="$(_pp_carry_match "$1" "$mb" "$i" "$recs")" || return 1
+    e="$(_pp_carry_match "$1" "$mb" "$i" "$recs" "$3")" || { echo "$e (commit ${ls[i]:0:12}, $(( i + 1 )) of ${#lp[@]})"; return 1; }
     ent+=("$e"); i=$(( i + ${e%% *} ))
   done
   i=0
@@ -804,25 +815,43 @@ _pp_carry_has() {
     read -r k omb osha <<<"$e"
     if (( i == 0 )); then from="$mb"; else from="${ls[i-1]}"; fi
     to="${ls[i+k-1]}"
-    sh="$(_pp_carry_shared "$1" "$3" "$omb" "$mb" "$from" "$to")" && [[ -z "$sh" ]] || return 1
+    sh="$(_pp_carry_shared "$1" "$3" "$omb" "$mb" "$from" "$to")" || { echo "git call failed: ${sh##*git-error: }"; return 1; }
+    [[ -z "$sh" ]] || { echo "input touched by $(sort -u <<<"$sh" | awk 'NR == 1 { f = $0 } END { printf "%s", f; if (NR > 1) printf " and %d more", NR - 1 }')"; return 1; }
     heads+="${heads:+,}${osha:0:12}"; bases+="${bases:+,}${omb:0:12}"; i=$(( i + k ))
   done
   printf 'carry=%s base=%s' "$heads" "$bases"
 }
-# <tree> <land base> <index> <records> -> "<k> <record base> <record head>" of
-# the longest record whose commits are the land's lp[index..index+k-1] (the
-# caller's lp array) and whose base is an ancestor of the land's; rc 1 = none
+# <tree> <base> -> why _pp_carry_pids refused this tree
+_pp_carry_pids_why() {
+  local st mb
+  st="$(git -C "$1" status --porcelain 2>/dev/null)" || { echo "git call failed: status"; return 0; }
+  [[ -z "$st" ]] || { echo "tree not clean"; return 0; }
+  mb="$(git -C "$1" merge-base "$2" HEAD 2>/dev/null)" || { echo "git call failed: merge-base"; return 0; }
+  [[ "$(git -C "$1" rev-list --count "$mb..HEAD" 2>/dev/null)" != 0 ]] || { echo "no commit of its own"; return 0; }
+  echo "a merge or an empty commit in the change"
+}
+# <tree> <land base> <index> <records> <part> -> "<k> <record base> <record
+# head>" of the longest record whose commits are the land's lp[index..index+k-1]
+# (the caller's lp array), of this gate code, tier (or full) and scope, whose
+# base is an ancestor of the land's; rc 1 = none, with the reason: what the
+# record that came closest failed on
 _pp_carry_match() {
-  local v p t s g omb osha csv k j best="" bk=0
+  local v p t s g omb osha csv k j best="" bk=0 gate scope tier="${_PP_TIER:-fast}" rank=0
+  local why="no review record for these commits"
   local -a rp
+  gate="$(_pp_gate_id)"; scope="$(_pp_carry_scope "$5")"
   while read -r v p t s g omb osha csv; do
     IFS=, read -r -a rp <<<"$csv"; k=${#rp[@]}
     (( k > bk && $3 + k <= ${#lp[@]} )) || continue
     for (( j = 0; j < k; j++ )); do [[ "${rp[j]}" == "${lp[$3 + j]}" ]] || continue 2; done
-    git -C "$1" merge-base --is-ancestor "$omb" "$2" 2>/dev/null || continue
+    if [[ "$g" != "$gate" ]]; then (( rank >= 1 )) || { rank=1; why="gate code differs from record ${osha:0:12}"; }; continue; fi
+    if [[ "$t" != "$tier" && "$t" != full ]]; then (( rank >= 2 )) || { rank=2; why="tier differs: record ${osha:0:12} is $t, this run $tier"; }; continue; fi
+    if [[ "$s" != "$scope" ]]; then (( rank >= 3 )) || { rank=3; why="orc scope differs: record ${osha:0:12} has $s, this run $scope"; }; continue; fi
+    git -C "$1" merge-base --is-ancestor "$omb" "$2" 2>/dev/null || { rank=4; why="merge-base ${omb:0:12} of record ${osha:0:12} not an ancestor"; continue; }
     best="$k $omb $osha"; bk=$k
   done <<<"$4"
-  [[ -n "$best" ]] && printf '%s' "$best"
+  [[ -n "$best" ]] && { printf '%s' "$best"; return 0; }
+  printf '%s' "$why"; return 1
 }
 # <tree> <part> <record base> <land base> <from> <to> -> the part's inputs of
 # the entry <from>..<to> that the other changes touch, one per line; nothing
@@ -913,12 +942,17 @@ _pp_carry_feat_dirs() {
   return 0
 }
 # <tree> <files> -> the names a test would select those files by, one per line
+# A test file (*.tst.sh, test-*.sh) gives its file name and stem only: no other
+# file sees the functions it defines unless it sources it, by that name. Its
+# local helpers (do_log, check, refused, state) read as a shared input in 9 of
+# 9 land runs that had a review record (SPL-9523).
 _pp_carry_keys() {
   local f b s
   while IFS= read -r f; do
     [[ -n "$f" && "$f" != *.md ]] || continue
     b="${f##*/}"; s="${b%.func.sh}"; s="${s%.inc.sh}"; s="${s%.tst.sh}"; s="${s%.sh}"; s="${s%.*}"
     printf '%s\n' "$b"; (( ${#s} >= 5 )) && printf '%s\n' "$s"
+    [[ "$b" == *.tst.sh || "$b" == test-*.sh ]] && continue
     [[ "$b" == *.sh && -f "$1/$f" ]] && sed -nE 's/^[[:space:]]*(function[[:space:]]+)?([A-Za-z_][A-Za-z0-9_:-]{4,})[[:space:]]*\(\)[[:space:]]*\{?.*$/\2/p' "$1/$f"
   done <<<"$2"
   return 0
@@ -1915,10 +1949,24 @@ _pp_run() {  # <label> <fn> <tree> <base> [<part>]
 # no slot, no run, logged PASS-cached with carry=<review head> base=<its base>.
 _pp_run_carried() {  # <label> <tree> <base> <part>; rc 0 = carried
   local c
-  c="$(_pp_carry_has "$2" "$3" "$4")" || return 1
+  [[ "${_PP_REF:-}" == master ]] && _pp_carry_on "$4" || return 1
+  if [[ -z "${_PP_CARRY_FETCHED:-}" ]] && _pp_carry_share_on; then
+    _PP_CARRY_FETCHED=1  # once per run
+    _pp_carry_fetch "$2" || do_log "WARN pre-push: the other boxes' review verdicts were not fetched; only the ones fetched before count"
+  fi
+  c="$(_pp_carry_has "$2" "$3" "$4")" || { _pp_no_carry "$4" "$c"; return 1; }
   _pp_record "$1 (green review verdict carried: same patch, master's new commits touch none of its inputs)" "PASS" 0
   _pp_verdict "$4" PASS-cached 0 "$c"
   do_log "INFO pre-push: PASS $1 (carried from the review run, $c: same patch, master's new commits touch none of its inputs, SPL-9086)"
+}
+# Why this land run runs a part instead of carrying it (SPL-9523), one line
+# "PART <part> no-carry: <reason>": a count per reason then says what to fix.
+# No secs field, so no reader takes it for a verdict (they want "$6 ~ ^[0-9]+s$").
+_pp_no_carry() {  # <part> <reason>
+  local now who="${SPOOL_AGENT_ID:-${USER:-$(id -un 2>/dev/null)}}"
+  TZ=UTC printf -v now '%(%FT%TZ)T' -1
+  printf '%s\n' "$now $who PART $1 no-carry: ${2//$'\n'/ } tree=$_PP_TOP HEAD=$_PP_HEAD tier=${_PP_TIER:-fast} ref=$_PP_REF lane=${_PP_LANE:--}" >>"$_PP_LOG" 2>/dev/null || true
+  do_log "INFO pre-push: $1 runs, its review verdict is not carried: ${2//$'\n'/ }"
 }
 # A part the run did not start (SPL-7428): FAIL, never cached, never compared
 # with trunk.
@@ -2493,7 +2541,7 @@ do_check_pre_push() {
   # Not inherited by the parts: the iac suite's own tests run this gate on
   # throwaway trees, and must neither skip on nor write to the caller's record.
   export -n PRE_PUSH_SKIP_PASSED PRE_PUSH_PASS 2>/dev/null || true
-  local _PP_TOP="$tree" _PP_HEAD
+  local _PP_TOP="$tree" _PP_HEAD _PP_CARRY_FETCHED=""
   _PP_HEAD="$(git -C "$tree" rev-parse --short HEAD 2>/dev/null || echo '?')"
 
   local only="${PRE_PUSH_ONLY:-}"

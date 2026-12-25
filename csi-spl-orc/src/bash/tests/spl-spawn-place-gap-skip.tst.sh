@@ -20,6 +20,10 @@
 #      only -> no reading, the gap holds
 #   5. the mark: env, cnf, default 50, 0 = off, a bad value = no skip + WARN
 #   6. the launch arms this box's next reading (spl_spawn_place_launch)
+#   7. SPL-9352: an ordinary P2..P5 row skips too, on a reading at least
+#      SPAWN_PLACE_GAP_OPEN_S (90 s) past the last start, on another box and on
+#      this one; under it, under the mark, or on a sample that is old, missing,
+#      0 or dated in the future -> waits; one start per sample
 # RED control: PLACE_FUNC=<origin/master's spl-spawn-place.func.sh, copied into
 # src/bash/run so its siblings load>.
 #------------------------------------------------------------------------------
@@ -121,9 +125,9 @@ waits && grep -q "INFO no gap skip for ask p1b: box-b is 40% idle, under 50%" "$
 launched 60; sample 49.9 20; tick "$P1Q"
 waits && pass "2 CONTROL 49.9 % idle -> waits" || fail "2 49.9: took '$(took)' $(why)"
 launched 60; sample 90 20; tick "$(q "$P2" "$(row a2b 2)")"
-waits && pass "2 CONTROL an ordinary P2 author row on an idle box -> waits" || fail "2 author: took '$(took)' $(why)"
+waits && pass "2 CONTROL an ordinary P2 author row, a sample 40 s past the last start -> waits" || fail "2 author: took '$(took)' $(why)"
 launched 60; sample 90 20; tick "$(q "$P2" "$(row n1 2 bug claude:c003-takeover-redo)" "$(row n2 2 bug claude:c003-landing)" "$(row n3 2 bug claude:c003-panel-seat-no-ui-swap)")"
-waits && pass "2 CONTROL near slugs (-takeover-redo, -landing, -panel-seat-no-ui-swap) -> wait" || fail "2 near: took '$(took)' $(why)"
+waits && pass "2 CONTROL near slugs (-takeover-redo, -landing, -panel-seat-no-ui-swap) are ordinary rows, a sample 40 s past the last start -> wait" || fail "2 near: took '$(took)' $(why)"
 launched 60; sample 90 20; tick "$(q "$(row F 2 feature | jq -c '.flag = "urgent"')" "$(row R 2 bug grok:c003-spl1-reviewer)")"
 waits && pass "2 CONTROL a flagged author row the band takes first -> the gap holds, the order does not change" || fail "2 flag: took '$(took)' $(why)"
 launched 60; echo '{"rows": []}' >"$T/stats.json"; tick "$P1Q"
@@ -192,6 +196,42 @@ else echo "SKIP: 5 cnf (no yq)"; fi
 # 6. the launch path arms the reading ------------------------------------------------
 n="$(sed -n '/^spl_spawn_place_launch()/,/^}/p' "$PLACE_FUNC" | grep -A1 '>"$(spool_asks_dir)/.place.agent"' | grep -c '^ *spl_spawn_place_gap_arm;')"
 [[ "$n" == 1 ]] && pass "6 spl_spawn_place_launch arms this box's reading right after it names the lane" || fail "6 arm: $n"
+
+# 7. SPL-9352: an ordinary row on a reading 90 s or more past the last start --------
+AQ="$(q "$P2")"
+want() {  # take|wait NAME [env...]: one tick of the ordinary row, on box-b or (PICK) this box
+  local w="$1" n="$2"; shift 2; tick "$AQ" "$@"
+  if [[ "$w" == take ]]; then takes a2; else waits; fi && pass "7 $n -> $w" || fail "7 $n -> $w: took '$(took)' $(why)"
+}
+launched 120; sample 60 20; want take "a P2 author row, box-b's sample 100 s past the last start, 60 % idle"
+grep -q "INFO gap skip: ask a2 (claude:lane-a2, priority 2) starts now: box-b is 60% idle >= 50%, read since the last start and at least 90 s past it" "$T/out" &&
+  pass "7 the log line names the 90 s" || fail "7 log: $(why)"
+launched 120; sample 60 20; tick "$(q "$(row a5 5 feature)")"
+takes a5 && pass "7 a P5 author row the same -> take" || fail "7 p5: took '$(took)' $(why)"
+launched 120; sample 60 40; want wait "CONTROL box-b's sample 80 s past the last start"
+launched 120; sample 40 20; want wait "CONTROL box-b 40 % idle"
+grep -q "box-b is 40% idle, under 50%" "$T/out" && pass "7 the 40 % was read, not missing" || fail "7 40 log: $(why)"
+launched 120; sample 90 150; want wait "CONTROL an old sample, from before the last start"
+launched 120; echo '{"rows": []}' >"$T/stats.json"; want wait "CONTROL no sample of box-b"
+launched 120; sample 90 20; jq '.rows |= [.[1] | .at = "0"]' "$T/stats.json" >"$T/s" && mv "$T/s" "$T/stats.json"; want wait "CONTROL a sample dated 0"
+launched 120; sample 100 20; want wait "CONTROL a sample with cpu_pct 0"
+launched 120; sample 90 -300; want wait "CONTROL a sample dated 5 min in the future"
+launched 60; sample 90 -300; tick "$P1Q"
+waits && pass "7 CONTROL the same for a priority 1 row -> wait" || fail "7 p1 future: took '$(took)' $(why)"
+export PICK="box-a reason=idle"
+launched 120; here 100; want take "this box, read over 100 s" CPU_HERE=5
+launched 120; here 80; want wait "CONTROL this box, read over 80 s" CPU_HERE=5
+launched 120; here 130; want wait "CONTROL this box, an old read, from before the last start" CPU_HERE=5
+launched 120; here 100; rm -f "$A/.place.cpu/cpu-state.json"; want wait "CONTROL this box, no read" CPU_HERE=5
+launched 120; here 100; want wait "CONTROL this box, cpu_pct 0" CPU_HERE=0
+launched 120; here -300; want wait "CONTROL this box, a read dated 5 min in the future" CPU_HERE=5
+unset PICK
+launched 60; sample 90 20; want take "SPAWN_PLACE_GAP_OPEN_S=30, a sample 40 s past the last start" SPAWN_PLACE_GAP_OPEN_S=30
+launched 120; sample 90 20; want wait "a bad SPAWN_PLACE_GAP_OPEN_S" SPAWN_PLACE_GAP_OPEN_S=9o
+grep -q "WARN SPAWN_PLACE_GAP_OPEN_S '9o'" "$T/out" && pass "7 and one WARN" || fail "7 bad WARN: $(why)"
+launched 120; sample 90 20; n=0; two=("$P2" "$(row a3 2)")
+for i in 1 2; do tick "$(q "${two[@]:$n}")"; [[ -z "$(took)" ]] || n=$((n + 1)); done
+[[ $n == 1 ]] && pass "7 two ordinary rows, two ticks on one sample -> 1 start" || fail "7 burst: $n starts $(why)"
 
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }

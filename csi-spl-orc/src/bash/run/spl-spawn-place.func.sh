@@ -39,7 +39,9 @@
 # @description      a box whose CPU idle, read again since the last start, is
 # @description      SPAWN_PLACE_GAP_SKIP_IDLE_PCT (50) % or more; the other
 # @description      room rules, the pick order and one placement per tick stay
-# @description      (spl-spawn-place-gap-skip.func.sh)
+# @description      (spl-spawn-place-gap-skip.func.sh). Every other row skips it
+# @description      too, on a reading at least SPAWN_PLACE_GAP_OPEN_S (90) s
+# @description      past the end of that start (SPL-9352, spec 157 section 4.8)
 # @description   0b. WORK GROUPS (SPL-2370) - each group (do_spl_spawn_group_put)
 # @description      with fewer than its width N of rows in flight (queued,
 # @description      placing or running) gets its next waiting rows into this
@@ -340,8 +342,9 @@
 # @param SPAWN_PLACE_HOME_MIN (optional) - minutes a row queued from this box waits in line before this box, not holding the orch role, places it (the holder's first), default 10
 # @param SPAWN_PLACE_P1_RECHECK_MIN (optional) - minutes after which a home placer with no priority-1 hold of its own reads the hub again for a stale "held: waiting on" reason of its rows (SPL-8402), default 15
 # @param SPAWN_PLACE_GAP_FLOOR_MIN (optional) - minutes between two placements at least, when the placed lane shows progress, default 3; a shorter cordon on the placed lane's box written since the launch takes its place (SPL-8828)
-# @param SPAWN_PLACE_GAP_SKIP_IDLE_PCT (optional) - the CPU idle % of the picked box from which a priority 1, review, land or takeover row skips the gap (SPL-9093), overrides cnf env.box.fleet_load.gap_skip_idle_pct, default 50; 0 = no skip
+# @param SPAWN_PLACE_GAP_SKIP_IDLE_PCT (optional) - the CPU idle % of the picked box from which a row skips the gap (SPL-9093, SPL-9352), overrides cnf env.box.fleet_load.gap_skip_idle_pct, default 50; 0 = no skip
 # @param SPAWN_PLACE_GAP_READ_S (optional) - seconds this box's idle is measured over at least before a gap skip, default 20
+# @param SPAWN_PLACE_GAP_OPEN_S (optional) - seconds past the end of the last launch the idle reading must reach before a row that is not priority 1, review, land or takeover skips the gap (SPL-9352), default 90
 # @param TOKEN_BURN_STATE_DIR (optional) - the token burn collector's state dir, whose buckets.tsv shows a lane's progress on this box, default <SPL_VAR_APP_DIR>/token-burn (spl_token_burn_state_dir)
 # @param SPAWN_PLACE_ARCHIVED_CMD (optional, tests) - gets a topic id, prints the hub's `lane --archived --topic` answer
 # @param SPAWN_PLACE_PAUSED_CMD (optional, tests) - gets a topic id, prints the hub's `lane --paused --topic` answer (spec 179)
@@ -1649,8 +1652,8 @@ spl_spawn_place_preempt() {  # HEAD WHY [HOLDER]
 # lane too (SPL-8608), so do_spl_spawn_place_gap_report splits every gap
 # minute by the box the lane went to. The floor follows the placed lane's box
 # cordon when that is shorter (SPL-8828, spl_spawn_place_cordon_floor).
-# A priority 1, review, land or takeover row may pass it on an idle box
-# (SPL-9093, spl_spawn_place_gap_skip).
+# Any row may pass it on a box measured idle (SPL-9093, SPL-9352,
+# spl_spawn_place_gap_skip).
 spl_spawn_place_gap_hold() {
   local d last now agent="" ceil=$(( ${SPAWN_PLACE_GAP_MIN:-10} * 60 )) floor=$(( ${SPAWN_PLACE_GAP_FLOOR_MIN:-3} * 60 ))
   local fmin="${SPAWN_PLACE_GAP_FLOOR_MIN:-3}" fwhy="" cmin

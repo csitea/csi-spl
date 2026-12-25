@@ -41,6 +41,7 @@
 #      refused, 2026-12-18); CONTROL: a second priority 1 row that can start
 #      still refuses the far box's serve, naming only that row
 set -uo pipefail
+export SPOOL_TEST=1 SPAWN_PLACE_P1_OPEN='{"discussions":0,"issues":0,"topics":[],"keys":[]}'  # SPL-9515: no priority-1 discussion left
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
 t_tmux

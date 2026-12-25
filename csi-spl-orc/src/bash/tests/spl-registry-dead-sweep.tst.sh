@@ -5,6 +5,9 @@
 #   2. the controls are kept: a role seat, a live process, a tmux window, a
 #      dirty worktree, an unpushed worktree HEAD, an unpushed <id>-* branch
 #      of a gone workdir, a recent heartbeat
+#      (the cases see only the test's own process, so a process of another
+#      gate with SPOOL_AGENT_ID=c-902 does not change them, SPL-9347)
+#   2b. the real process reader finds the test's live process
 #   3. a gone workdir and a clean, landed, idle worktree are retired
 #   4. the default dry run changes nothing
 #   5. DRY_RUN=0 retires only those two through do_spl_agent_id_retire
@@ -46,10 +49,18 @@ tmux -S "$TM" -f /dev/null new-session -d -s sweep -n 'tag: c-902 lane' 'sleep 1
 trap 'kill "$live" 2>/dev/null; tmux -S "$TM" kill-server 2>/dev/null; rm -rf "$T"' EXIT
 orc_stub 1 sudo
 
+# The action reads every process on the box (spl_reg_sweep_proc_ids). Its
+# cases see only the test's own process, through that function: another
+# gate's process with SPOOL_AGENT_ID=c-902 turned "a tmux window carries"
+# into "a process carries" (SPL-9347). Case 2b runs the real reader.
+OWN_PROC_IDS='spl_reg_sweep_proc_ids() { tr "\0" "\n" <"/proc/$REG_TEST_PID/environ" | sed -n "s/^SPOOL_AGENT_ID=//p" | sed "s/@.*//" | sort -u; }'
 run() {
-  SNIPPET='do_spl_registry_dead_sweep' in_orc SPOOL_ROOT="$R" SPOOL_TMUX_SOCKET="$TM" \
-    REG_SWEEP_REPO="$T/repo" RETIRE_LANE=0 RETIRE_DESKS=0 RETIRE_WORKTREE=0 "$@" 2>&1
+  SNIPPET="$OWN_PROC_IDS; do_spl_registry_dead_sweep" in_orc SPOOL_ROOT="$R" SPOOL_TMUX_SOCKET="$TM" \
+    REG_SWEEP_REPO="$T/repo" RETIRE_LANE=0 RETIRE_DESKS=0 RETIRE_WORKTREE=0 REG_TEST_PID="$live" "$@" 2>&1
 }
+
+procs="$(SNIPPET='spl_reg_sweep_proc_ids' in_orc 2>&1)"
+grep -qx c-901 <<<"$procs" && pass "2b. the real process reader finds the test's live process" || fail "2b. real reader (no c-901 in: $procs)"
 
 out="$(run DRY_RUN=2)"; rc=$?
 [ "$rc" -ne 0 ] && grep -q 'DRY_RUN must be 0 or 1' <<<"$out" && pass "1. a bad DRY_RUN is refused" || fail "1. bad DRY_RUN (rc $rc: $out)"

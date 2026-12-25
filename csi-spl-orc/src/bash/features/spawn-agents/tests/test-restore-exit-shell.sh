@@ -23,12 +23,18 @@ mkdir -p "$T_TMP/bin" "$T_TMP/d"
 # STUB_CHILD=1 leaves a child on the tty, STUB_STAY=1 keeps the CLI running.
 cat >"$CLAUDE_BIN" <<'STUB'
 #!/usr/bin/env bash
-[ "${STUB_CHILD:-0}" = 1 ] && { sleep 600 & }
+[ "${STUB_CHILD:-0}" = 1 ] && { sleep 600 & echo "$!" >>"${STUB_CHILDREN:?}"; }
 [ "${STUB_STAY:-0}" = 1 ] || exit 0
 printf 'stub up\n❯ \n'
 while read -r _; do :; done
 STUB
 chmod +x "$CLAUDE_BIN"
+# Each child is ended by its pid when the test exits: the one of c-902
+# outlives its CLI and the tmux server, carrying SPOOL_AGENT_ID=c-902, and for
+# 10 min turned spl-registry-dead-sweep.tst.sh red on the box (SPL-9347).
+export STUB_CHILDREN="$T_TMP/stub-children"; : >"$STUB_CHILDREN"
+end_children() { local p; while read -r p; do kill "$p" 2>/dev/null; done <"$STUB_CHILDREN"; }
+trap end_children EXIT
 
 screen() { tmux -S "$SPOOL_TMUX_SOCKET" capture-pane -p -J -t "$1"; }
 shows() { grep -qF -- "$2" <<<"$(screen "$1")"; }

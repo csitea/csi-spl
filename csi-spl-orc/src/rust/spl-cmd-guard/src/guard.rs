@@ -30,6 +30,9 @@ const GIT_ARG_OPTS: [&str; 6] = [
 ];
 const PUSH_ARG_OPTS: [&str; 5] = ["-o", "--push-option", "--repo", "--receive-pack", "--exec"];
 const MASTER: [&str; 2] = ["master", "refs/heads/master"];
+// The one force form allowed (owner HUM-10 msg 1e08fba6, SPL-9517).
+const LEASE: &str = "--force-with-lease";
+const OWN_ONLY: &str = "only --force-with-lease=<branch>:<sha> to your own review/<id>-, wip/<id>- or <id>- branch is allowed (owner msg 1e08fba6)";
 const APPROVAL: &str = "forbidden without the owner's explicit approval";
 const NO_AUTH: &str = "a failed push is reported to your spawner, never worked around";
 const CRED_FILE: &str = ".git-credentials";
@@ -541,11 +544,15 @@ fn gitcfg(kv: &str, depth: usize) -> R {
     Ok(())
 }
 
-fn push_long(a: &str, delete: &mut bool) -> Result<usize, Refuse> {
+fn push_long(a: &str, delete: &mut bool, lease: &mut Option<String>) -> Result<usize, Refuse> {
     let name = a.split('=').next().unwrap_or(a);
     let long = name.chars().count() >= 5;
     if long && NO_VERIFY.starts_with(name) {
         return Err(format!("git push {name} skips the pre-push hook; {APPROVAL}"));
+    }
+    if name == LEASE && a.contains('=') && lease.is_none() {
+        *lease = a.split_once('=').map(|(_, v)| v.to_string());
+        return Ok(1);
     }
     if FORCE_LONG.contains(&name) || (long && FORCE_LONG.iter().any(|f| f.starts_with(name))) {
         return Err(format!("git push {name} rewrites remote history; {APPROVAL}"));
@@ -576,8 +583,74 @@ fn push_short(flags: &str, delete: &mut bool) -> Result<usize, Refuse> {
     Ok(1)
 }
 
+/// `[acgmq]-[0-9]{3}`, the whole string.
+fn is_agent_id(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 5 && b"acgmq".contains(&b[0]) && b[1] == b'-' && b[2..].iter().all(u8::is_ascii_digit)
+}
+
+/// `[0-9a-f]{7,40}`, the whole string.
+fn is_lease_sha(s: &str) -> bool {
+    (7..=40).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
+
+/// review/<id>..., wip/<id>... or <id>-...: the own feature branch of the agent.
+fn own_branch(name: &str, agent: &str) -> bool {
+    name.starts_with(&format!("{agent}-"))
+        || [format!("review/{agent}"), format!("wip/{agent}")].iter().any(|p| {
+            name.strip_prefix(p.as_str())
+                .is_some_and(|rest| rest.is_empty() || "-_./".contains(rest.chars().next().unwrap_or(' ')))
+        })
+}
+
+fn strip_heads(r: &str) -> &str {
+    r.strip_prefix("refs/heads/").unwrap_or(r)
+}
+
+/// Refuse a lease that is not <own branch>:<sha> or whose refspecs push elsewhere.
+fn lease_ok(lease: &str, pos: &[&str]) -> R {
+    let ref_ = match lease.split_once(':') {
+        Some((r, s)) if is_lease_sha(s) => r,
+        _ => return Err(format!("git push {LEASE}={lease} names no expected sha; {OWN_ONLY}")),
+    };
+    let name = strip_heads(ref_);
+    let low = name.to_lowercase();
+    if name.is_empty()
+        || ["master", "main", "head"].contains(&low.as_str())
+        || low.starts_with("refs/")
+        || low.starts_with("heads/")
+    {
+        let what = if ref_.is_empty() { "a ref" } else { ref_ };
+        return Err(format!("git push {LEASE}={lease} rewrites {what}; {APPROVAL}"));
+    }
+    let agent = std::env::var("SPOOL_AGENT_ID").unwrap_or_default();
+    if !is_agent_id(&agent) {
+        return Err(format!(
+            "git push {LEASE}: the pushing agent cannot be read (SPOOL_AGENT_ID); {OWN_ONLY}"
+        ));
+    }
+    if !own_branch(name, &agent) {
+        return Err(format!(
+            "git push {LEASE}={lease}: {name} is not {agent}'s own branch; {OWN_ONLY}"
+        ));
+    }
+    let dsts: Vec<&str> = pos.iter().skip(1).map(|r| r.rsplit(':').next().unwrap_or(r)).collect();
+    if dsts.is_empty() {
+        return Err(format!(
+            "git push {LEASE} with no refspec; name <sha|HEAD>:refs/heads/{name}"
+        ));
+    }
+    for d in dsts {
+        if strip_heads(d) != name {
+            return Err(format!("git push {LEASE}={lease} pushes to {d}; {OWN_ONLY}"));
+        }
+    }
+    Ok(())
+}
+
 fn push(args: &[String]) -> R {
     let (mut pos, mut delete, mut i) = (Vec::<&str>::new(), false, 0);
+    let mut lease: Option<String> = None;
     while i < args.len() {
         let a = args[i].as_str();
         if a == "--" {
@@ -585,7 +658,7 @@ fn push(args: &[String]) -> R {
             break;
         }
         if a.starts_with("--") {
-            i += push_long(a, &mut delete)?;
+            i += push_long(a, &mut delete, &mut lease)?;
         } else if a.starts_with('-') && a.chars().count() > 1 {
             i += push_short(&a[1..], &mut delete)?;
         } else {
@@ -593,7 +666,7 @@ fn push(args: &[String]) -> R {
             i += 1;
         }
     }
-    for r in pos {
+    for &r in &pos {
         if r.starts_with('+') {
             return Err(format!("git push {r} is a forced refspec (+); {APPROVAL}"));
         }
@@ -603,6 +676,12 @@ fn push(args: &[String]) -> R {
         if delete && MASTER.contains(&r.rsplit(':').next().unwrap_or(r)) {
             return Err(format!("git push --delete {r} deletes master; {APPROVAL}"));
         }
+    }
+    if let Some(l) = lease {
+        if delete {
+            return Err(format!("git push {LEASE} with a delete; {OWN_ONLY}"));
+        }
+        lease_ok(&l, &pos)?;
     }
     Ok(())
 }

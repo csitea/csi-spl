@@ -138,6 +138,24 @@ rebase, re-test and push again; `SPL_PREPUSH_OVERRIDE` never gets it through.
 No agent force-pushes master without the owner's explicit approval of that one
 push, and even then the owner decides who does it, often by hand: ask and wait.
 
+One exception, the agent's OWN feature branch (owner HUM-10, t1 91e93445,
+2026-12-25, msg 1e08fba6: "But if yhey have to they should be able to do
+that into their own feature branches"; msg 1a521c34: "Whell if they rebase
+often from master they will not have to force push theiei own feature
+branches"). Allowed is ONLY `--force-with-lease=<branch>:<sha>` with the
+expected sha written out, ONLY to `review/<id>...`, `wip/<id>...` or
+`<id>-...` of the pushing agent. Still refused: `--force`, `-f`, `+ref`, a
+lease without a sha, master and main in every spelling, another agent's
+branch, a branch whose owner cannot be read. Where it is held: the agents'
+tool guard (`force-push-guard.inc.sh` and its Rust twin `spl-cmd-guard`,
+the agent read from the hook's `SPOOL_AGENT_ID`), the pre-push hook
+(`ppr_rewrite_check` in `pre-push-rebased.inc.sh`, the lane read from the
+worktree's name) and `do_spl_push_master` (`_spl_push_master_lease`: a
+review/ ref whose tip the rebased head left is leased only when it is the
+lane's own and the head holds every commit of that tip). Since the hook
+refuses a push that does not hold origin/master (SPL-9517), a lane that
+rebases every 5 minutes (rule 3b) seldom needs it.
+
 The owner, HUM-10 2026-10-10: "yes we are using the trunk strategy to push to
 master , BUT there are RULES. Everyone respects the work of the others. We are
 team and not a bunch of selfish cawboys" (msg 097f9de3); "NOBODY PUSH FORCE'S

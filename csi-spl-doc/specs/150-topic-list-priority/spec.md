@@ -537,27 +537,29 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
   Tags stay hidden until `+T` is clicked. On mobile (`<= 820 px`), the Pause
   agents button and its surrounding header gap/padding use half the previous
   horizontal white space so the title runs closer to it (SPL-7386).
-- **`+T` right after the title; the title band (SPL-9150, owner HUM-10, t1
-  `dfe330c5` msg `f1813fe0`, t1 `96cccb6b` msg `e2ce2da4`).** "the +T button
-  should start horizontally after straight after the title - aka one vertical
-  line should work as the border between the title of the discussin and the
-  +T control". `+T` left row 2: the title and `+T` share one grid on row 1
-  (`.topic-head__title-group`, `data-test="topic-head-title-group"`). The
-  title's column is as wide as its text (a long title wraps inside it and
-  never pushes `+T` off the line), `+T` follows it, and the title's end border
-  (`--color-border`, 1 px) is the one vertical line between them; on a phone,
-  where the title has no box, that end border alone. `+T` mounts late on a
-  cold open; its column is reserved from the first frame, so the
-  title keeps its width when `+T` lands (SPL-9295,
-  `tests/e2e/phone-topic-header-width.test.mjs`). The open tags bar takes a
-  full-width row under both. Row 2 is now the `prio:` dropdown and, at the far
-  right, the arrangement controls and the rows-per-view control. "the title of
-  a discussion should be with bright font colors and a darker background
-  color which is in synchron withth theme": the title is the theme's
-  `--color-btn-select` band with its `--color-btn-select-fg` text (was the
-  muted grey of t1 `b58ce5fe`); every theme clears 4.5:1
-  (`tests/unit/theme-contrast.test.mjs`, 9.72:1 or more). Tests:
-  `tests/unit/feed-header.test.mjs`, `tests/e2e/topic-pane-title-fits.test.mjs`.
+- **The title in the selected card's colours, `+T` under it (SPL-9331, owner
+  HUM-10, t1 `96cccb6b`, 2026-12-23).** Msg `539c1caf`, on the dark title
+  band: "this is too much ... it should be no more than the background of the
+  selected in the middle panel topic card". The title's background is
+  `--color-card-selected`, the token of the selected topic card
+  (`MessageCard.vue`, `.msg.selected`), in every theme, without the card's
+  shadow; its text is the card's own, `--color-fg`, also when the title is the
+  link to an issue (`.topic-heading__issue`, underlined). Every theme clears
+  4.5:1 (`tests/unit/theme-contrast.test.mjs`, 7.07:1 or more).
+  Msg `6ba395e8`: "the T+ icon should be bellow the title line and the prio
+  should be 0.5 cmd after it to the right". `+T` is first at the left of
+  `.topic-head__row2`, under the title, and the `prio:` label starts 0.5 cm
+  (CSS `0.5cm`) right of it, on the desktop and on a phone; Pause agents (phone),
+  the arrangement controls and the rows-per-view control keep their places.
+  The room is `+T`'s own margin, so a topic without `+T` (no right to edit and
+  no tags) starts the row with `prio:`. The open tags bar takes a full-width
+  line inside row 2. The title has the width of row 1 that the header's other
+  controls leave, so a late `+T` changes neither its width nor the header's
+  height (`tests/e2e/phone-topic-header-width.test.mjs`, SPL-9295). This
+  replaces SPL-9150: the dark `--color-btn-select` band (msg `e2ce2da4`), and
+  `+T` on the title's line with one vertical line between them (t1 `dfe330c5`
+  msg `f1813fe0`). Tests: `tests/unit/feed-header.test.mjs`,
+  `tests/e2e/topic-pane-title-fits.test.mjs`.
 - **The phone's compact header (SPL-7320, owner HUM-10, t1 `2c9c1224`
   "mobile view", msgs `e2a819c3`, `bb5adf55`, `24f7aff9`).** "The title
   should be on top. The pause agent should be just the pause button, no

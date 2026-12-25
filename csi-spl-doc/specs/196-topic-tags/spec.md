@@ -422,9 +422,9 @@ Who may tag (poll `e659ae15` A, msg `508bf438`, replacing form `dece6b4a` #1B; r
   - Renders compact tag chips (`data-testid="topic-tag-chip"`, `data-tag="<slug>"`).
   - Clicking a chip calls `@click.stop` and navigates to `/tag/<slug>` without opening the topic pane.
   - **No inline `+` tag button on feed cards** (decided by form `115fd5b2` #3A).
-- **Topic tag bar and editor** (`wui/components/TopicTagsBar.vue`, lazy-mounted right after the title in `.topic-head__title-group` of `TopicPane.vue` and `LiveTopicPane.vue`, with one vertical line between them; SPL-9150 moved it there from `.topic-head__row2`, spec 150 section 3.3):
+- **Topic tag bar and editor** (`wui/components/TopicTagsBar.vue`, lazy-mounted first at the left of `.topic-head__row2`, under the title, in `TopicPane.vue` and `LiveTopicPane.vue`; SPL-9331, owner HUM-10, t1 `96cccb6b` msg `6ba395e8`: "the T+ icon should be bellow the title line and the prio should be 0.5 cmd after it to the right"; it replaces SPL-9150's place on the title's line, spec 150 section 3.3):
   - **One-row topic bar & toggle (SPL-7386, owner HUM-10, 2026-12-06, t1 `4192be46`)**:
-    - The topic-level bar is ONE row, left to right: the `+T` button (`data-testid="topic-tag-add-btn"`), the `prio:` label and priority dropdown, and at the far right the rows-per-view control (`CardClipControl`).
+    - The topic-level bar is ONE row, left to right: the `+T` button (`data-testid="topic-tag-add-btn"`), 0.5 cm right of it (SPL-9331) the `prio:` label and priority dropdown, and at the far right the rows-per-view control (`CardClipControl`).
     - Tags are **hidden by default** (`aria-expanded="false"`). Clicking `+T` shows the topic's `#name` tag chips (and, when editable and below 10 tags, focuses the new-tag combobox input); clicking `+T` again with an empty input hides them.
     - When the new-tag input holds text, clicking `+T` saves that tag (same commit rule as `Enter`) and keeps the tags shown.
   - **Visibility**:

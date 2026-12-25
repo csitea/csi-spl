@@ -867,6 +867,14 @@ html.pane-dragging * {
 .topic-head__row2 > .pane-stack-btn > svg { width: 14px; height: 14px; }
 .topic-head__row2 > .pane-stack-btn + .clip-slot { margin-inline-start: 0; }
 .topic-head__row2 > .prio-slot { order: 1; display: flex; align-items: center; min-width: 0; }
+/* SPL-9331 (owner HUM-10, t1 96cccb6b msg 6ba395e8: "the T+ icon should be
+   bellow the title line and the prio should be 0.5 cmd after it to the
+   right"): the margin tops the row's gap (8 px, 10 on a phone) up to 0.5 cm.
+   It is +T's own, so without +T the priority starts at the row's left edge. */
+.topic-head__row2 .tag-add { margin-inline-end: calc(0.5cm - 8px); }
+@media (max-width: 820px) {
+  .topic-head__row2 .tag-add { margin-inline-end: calc(0.5cm - 10px); }
+}
 /* SPL-7707: on a phone Pause agents follows the priority on row 2 */
 .topic-head__row2 > .topic-pause { order: 1; flex-shrink: 0; }
 /* spec 179 B6: the topic pane's inline notice while its agents are paused
@@ -896,37 +904,13 @@ html.pane-dragging * {
   border-radius: var(--radius-sm);
   padding: 2px 8px;
   /* t1 b58ce5fe: the open topic title is one rem step under the inherited
-     1rem, normal weight, and the muted grey on every theme. */
+     1rem, normal weight. */
   font-size: 0.9375rem;
   font-weight: normal;
-  /* SPL-9150 (owner HUM-10, t1 96cccb6b msg e2ce2da4: "bright font colors
-     and a darker background color which is in synchron withth theme"): the
-     title is the theme's own dark band and its bright text, the
-     --color-btn-select pair every theme defines (contrast >= 4.5:1 in each,
-     tests/unit/theme-contrast.test.mjs); was the muted grey (t1 b58ce5fe) */
-  color: var(--color-btn-select-fg);
+  /* SPL-9331: the selected topic card's own text colour, on its background
+     (below, .topic-heading__title) */
+  color: var(--color-fg);
 }
-/* SPL-9150 (owner HUM-10, t1 dfe330c5 msg f1813fe0: "the +T button should
-   start horizontally after straight after the title - aka one vertical line
-   should work as the border between the title of the discussin and the +T
-   control"): the title and +T share one grid. The title's column is as wide
-   as its text (a long title wraps inside it, it never pushes +T off the
-   line), +T sits right after it, and the title's end border is the one line
-   between them. The open tags bar takes a full-width row under both.
-   SPL-9295: +T is lazy and mounts after the title on a cold open; its column
-   holds the pill's box from the first frame (27 px: its margin, padding, icon
-   and gap; 0.5rem: its "T"), so the title never gets narrower when it lands. */
-.topic-head__title-group {
-  flex: 1 1 0;
-  min-width: 0;
-  display: grid;
-  grid-template-columns: minmax(0, max-content) minmax(calc(27px + 0.5rem), auto);
-  justify-content: start;
-  align-items: center;
-  gap: 4px 0;
-}
-.topic-head__title-group .tag-add { margin-inline-start: 6px; justify-self: start; }
-.topic-head__title-group .tag-bar { grid-column: 1 / -1; }
 /* Spec 109 T011: the right pane's header keeps its tight 7 px padding.
    Global, not in LiveTopicPane.vue: SPL-2363 loads that pane on demand, and
    its CSS then no longer reached TopicPane. SPL-5349 replaced its one-line
@@ -1500,10 +1484,13 @@ form.composer.omnibox--called .omnibox-field { animation: omnibox-called-field 1
 /* t1 09b60f6f: the open topic's title is the text alone, inside a complete
    1px border on the desktop. The left selection bar stays on the rows above;
    it is not the title. On mobile (phone width), the border is removed so the
-   label does not look like an input. */
+   label does not look like an input.
+   SPL-9331 (owner HUM-10, t1 96cccb6b msg 539c1caf: "it should be no more
+   than the background of the selected in the middle panel topic card"): the
+   selected card's fill (MessageCard.vue .msg.selected), not its shadow. */
 .topic-heading__label { display: none; }
 .topic-heading__title {
-  background: var(--color-btn-select);
+  background: var(--color-card-selected);
   box-shadow: none;
   border: 1px solid var(--color-border);
 }
@@ -1512,13 +1499,6 @@ form.composer.omnibox--called .omnibox-field { animation: omnibox-called-field 1
   .topic-heading__title {
     border: none;
     padding: 2px 4px;
-  }
-  /* SPL-9150: on a phone the title has no box, so the one line before +T is
-     its end border alone; SPL-9295: clear until +T is in, so the title's
-     width holds */
-  .topic-head__title-group > .topic-heading__title { border-inline-end: 1px solid transparent; }
-  .topic-head__title-group > .topic-heading__title:not(:last-child) {
-    border-inline-end: 1px solid var(--color-border);
   }
   /* SPL-7320 (owner HUM-10, t1 2c9c1224: "the title and the text should not
      take more than 25% of the screen"): the title is cut at 3 lines on a
@@ -2014,5 +1994,6 @@ html.pane-dragging-h * {
   user-select: none !important;
 }
 
-/* SPL-9232: an #issues topic's title is the link to its issue */
-.topic-heading__issue { color: var(--color-accent); text-decoration: underline; text-underline-offset: 2px; }
+/* SPL-9232: an #issues topic's title is the link to its issue; SPL-9331: in the
+   title's text colour (the accent reads 1.7:1 on the light theme's card fill) */
+.topic-heading__issue { color: inherit; text-decoration: underline; text-underline-offset: 2px; }

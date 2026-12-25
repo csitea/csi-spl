@@ -772,6 +772,8 @@ count names the lanes still behind. A lane and the tick
 never rebase one worktree at once: git's index lock refuses the second, and
 the tick skips a rebase in progress.
 
+**Enforced at the push (SPL-9517, 2026-12-25).** The pre-push hook refuses a branch push that does not hold origin/master (owner t1 91e93445 msg eede29f4): part `behind-master`, [pre-push gate](../../doc/md/pre-push-gate.md) section 2.
+
 **Target.**
 
 1. The seed: INTEGRATION (3b), `REBASE_OFTEN` in

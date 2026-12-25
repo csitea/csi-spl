@@ -334,7 +334,7 @@ _spl_push_master_record() {
 # other refusal, stay REFUSED.
 _spl_push_master_moved() {
   grep -qE '\[rejected\].*\((fetch first|non-fast-forward)\)|\[remote rejected\].*(cannot lock ref|incorrect old value|failed to update ref|but expected)' "$1" && return 0
-  local last re='^pre-push: REFUSED -- non-fast-forward push to [^ ]+ \(would drop [0-9]+ commit'
+  local last re='^pre-push: REFUSED -- (non-fast-forward push to [^ ]+ \(would drop [0-9]+ commit|behind origin/master: [^ ]+ \([0-9a-f]+\) is [0-9]+ commit)'
   last="$(grep -E '^pre-push: ' "$1" | tail -n 1)"
   [[ "$last" =~ $re ]]
 }

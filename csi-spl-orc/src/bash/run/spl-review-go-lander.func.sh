@@ -28,7 +28,10 @@
 # same issue names a sha not yet on origin/master (a live or queued lander),
 # or when a lander brief of the issue (`*<issue>-land*.md`, a hand-written one
 # too: _spl_lander_brief_sha; never a `-reviewer` brief) names the sha or a sha
-# not on master. A brief with no Issue:
+# not on master. For a change the lost check found (_spl_lander_lost set, spec
+# 206 section 2.18) only origin/master counts: that lander is gone; a second
+# lander row gets the slug suffix -again, and a missing Issue: or Class: is
+# read from the commit subject. A brief with no Issue:
 # or Class: line, no discussion in any of the three (the hold names the
 # `Discussion: <uuid>` line to add), a branch not on origin, or a failed put
 # or enqueue: one hold
@@ -43,10 +46,11 @@
 spl_review_go_lander() {
   [[ "${REVIEW_GO_LANDER:-1}" == 0 ]] && return 0
   local holder="$1" mid="$2" task="$3" author="$4" abox="$5" rid="$6" sha="$7" branch="$8" abrief="$9" log="${10}" dry="${11}"
-  local repo issue cls base k pid why slug ask dir disc
+  local repo issue cls base k pid why slug again ask dir disc
   repo="$(_spl_review_go_repo)"
   issue="$(_spl_lander_field "$abrief" Issue 'SPL-[0-9]+')"
   cls="$(_spl_lander_field "$abrief" Class '(ci|refactor|bug|feature)')"
+  [[ -z "${_spl_lander_lost:-}" ]] || _spl_lander_subject "$repo" "$sha"
   [[ -n "$issue" && -n "$cls" ]] ||
     { _spl_lander_fail "$holder" "$mid" "$log" "$dry" "the author brief ${abrief##*/} has no Issue: SPL-<n> or no Class: line"; return 0; }
   timeout 120 git -C "$repo" fetch --quiet origin master >/dev/null 2>&1
@@ -57,8 +61,10 @@ spl_review_go_lander() {
   pid="$(git -C "$repo" diff "$base" "$sha" | git patch-id --stable | awk 'NR == 1 {print $1}')"
   why="$(_spl_lander_skip "$repo" "$sha" "$k" "$issue" "${pid:--}" "$log")" &&
     { _spl_lander_skip_row "$mid" "$log" "$dry" "$sha" "$why"; return 0; }
-  slug="${holder//-/}-$(tr '[:upper:]' '[:lower:]' <<<"${issue//-/}")-land-${sha:0:8}"
-  ask="$(python3 -c 'import sys, uuid; print(uuid.uuid5(uuid.NAMESPACE_URL, "spl-review-go-lander:" + sys.argv[1]))' "$sha")" || return 0
+  slug="${holder//-/}-$(tr '[:upper:]' '[:lower:]' <<<"${issue//-/}")-land-${sha:0:8}" again=""
+  grep -qE "^LANDER ([^ ]+ ){4}$sha " "$log" 2>/dev/null && again="-again" # only a lost one comes here with a row
+  slug+="$again"
+  ask="$(python3 -c 'import sys, uuid; print(uuid.uuid5(uuid.NAMESPACE_URL, "spl-review-go-lander:" + sys.argv[1]))' "$sha$again")" || return 0
   dir="${SPAWN_PLACE_BRIEF_DIR:-$SPOOL_ROOT/dispatch/briefs}"
   disc="$(_spl_lander_disc "$abrief" "${12:-}" "$task")" ||
     { _spl_lander_fail "$holder" "$mid" "$log" "$dry" "no discussion for the lander of $issue: add a 'Discussion: <uuid>' line (the hub topic) to the author brief $abrief, then queue it by hand (the reviewer brief ${12:-none} names none, review task $task is no uuid)"; return 0; }
@@ -73,7 +79,7 @@ spl_review_go_lander() {
   _spl_lander_queue "$disc" "$ask" "$slug" "$cls" "$issue" "$sha" "$task" "$holder" ||
     { _spl_lander_fail "$holder" "$mid" "$log" "$dry" "the lander $slug was not queued (ask $ask): queue it by hand"; return 0; }
   printf 'LANDER %s %s %s %s %s %s %s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$mid" "$task" "$author" "$sha" "$issue" "${pid:--}" "$slug" "$ask" >>"$log"
-  _spl_lander_note "$holder" "LANDER queued for $issue ${sha:0:12} (GO by review msg $mid): brief $dir/$slug.md, ask $ask. Nothing to hand-queue."
+  _spl_lander_note "$holder" "LANDER queued for $issue ${sha:0:12} (GO by review msg $mid): brief $dir/$slug.md, ask $ask. Nothing to hand-queue.${_spl_lander_lost:+ Found by the lost GO check (SPL-9514): $_spl_lander_lost.}"
   do_log "OK msg $mid: lander $slug queued for $issue ${sha:0:12} (ask $ask)"
 }
 
@@ -81,6 +87,15 @@ spl_review_go_lander() {
 # line's value, empty when none.
 _spl_lander_field() {
   sed -nE "s/^$2:[[:space:]]*($3)([^A-Za-z0-9_-].*)?\$/\\1/p" "$1" 2>/dev/null | sed -n 1p
+}
+
+# _spl_lander_subject <repo> <sha>: an empty issue or cls (the caller's locals)
+# from the sha's commit subject: its SPL key; fix = bug, feat = feature, any
+# other type = refactor.
+_spl_lander_subject() {
+  local s; s="$(git -C "$1" log -1 --format=%s "$2" 2>/dev/null)"
+  [[ -n "$issue" || ! "$s" =~ SPL-[0-9]+ ]] || issue="${BASH_REMATCH[0]}"
+  [[ -n "$cls" || -z "$s" ]] || case "$s" in fix*) cls=bug ;; feat*) cls=feature ;; *) cls=refactor ;; esac
 }
 
 # _spl_lander_brief_sha <file>: 0 and the head it lands when the file is a
@@ -92,7 +107,7 @@ _spl_lander_brief_sha() {
   local n="${1##*/}" s rx='-land(-([0-9a-f]{8}))?(-again)?\.md$' slug=""
   [[ "$n" != *-reviewer.md ]] || return 1
   if [[ "$n" =~ $rx ]]; then slug="${BASH_REMATCH[2]:--}"; fi
-  [[ -n "$slug" ]] || sed -n '/^#/{p;q;}' "$1" | grep -qE '^#+ (Lane brief: )?LAND\b' || return 1
+  [[ -n "$slug" ]] || [[ "$(sed -n '/^#/{p;q;}' "$1")" =~ ^#+\ (Lane\ brief:\ )?LAND([^A-Za-z0-9_]|$) ]] || return 1
   s="$(grep -oE '\b[0-9a-f]{40}\b' "$1" | sed -n 1p)"
   s="${s:-${slug#-}}"
   [[ -n "$s" ]] && printf '%s\n' "$s"
@@ -123,6 +138,7 @@ _spl_lander_landed() {
 _spl_lander_skip() {
   local repo="$1" sha="$2" k="$3" issue="$4" pid="$5" log="$6" rs f s
   _spl_lander_landed "$repo" "$sha" "$k" && { echo "on-master"; return 0; }
+  [[ -z "${_spl_lander_lost:-}" ]] || return 1
   if grep -qE "^LANDER ([^ ]+ ){4}$sha " "$log" 2>/dev/null; then echo "lander-row-sha"; return 0; fi
   if [[ "$pid" != - ]] && grep -qE "^LANDER ([^ ]+ ){6}$pid " "$log" 2>/dev/null; then echo "lander-row-patch-id"; return 0; fi
   while read -r rs; do
@@ -201,8 +217,8 @@ _spl_lander_brief() {
   printf 'Placement slug `%s`, queued by do_spl_review_go on the GO (no hand step, SPL-8655). Author brief: %s. Review msg: %s.\n\n' "$slug" "$abn" "$7"
   printf '## What exists\n'
   printf -- '- Branch `%s`, head `%s`: %s commit(s) on merge-base %s. Patch-id (stable) %s. Files: %s.\n' "$branch" "$sha" "$k" "${base:0:10}" "$pid" "${files:-?}"
-  if [[ "${_spl_review_go_gone:-}" == map ]]; then
-    printf -- '- R7: %s PASS on %s, review msg %s. %s THIS brief carries `GO %s` (SPL-9514).\n' "$6" "${sha:0:12}" "$7" "$4 is not live in the lane map, so no GO was sent to it." "$sha"
+  if [[ "${_spl_review_go_gone:-}" =~ ^(map|lost)$ ]]; then
+    printf -- '- R7: %s PASS on %s, review msg %s. %s THIS brief carries `GO %s` (SPL-9514).\n' "$6" "${sha:0:12}" "$7" "$([[ "$_spl_review_go_gone" == map ]] && echo "$4 is not live in the lane map, so no GO was sent to it." || echo "Its GO was given before and nobody landed it: $_spl_lander_lost.")" "$sha"
   elif [[ -n "${_spl_review_go_gone:-}" ]]; then
     printf -- '- R7: %s PASS on %s, review msg %s; do_spl_review_go logged its PASS row; `GO %s` was not delivered to %s (spool-send rc %s: the author exited), so THIS brief carries the GO (SPL-9069).\n' "$6" "${sha:0:12}" "$7" "$sha" "$4" "$_spl_review_go_gone"
   else

@@ -99,7 +99,7 @@ command -v jq >/dev/null || { echo "FAIL: jq is required"; exit 1; }
 command -v yq >/dev/null || { echo "FAIL: yq is required"; exit 1; }
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
-export SPOOL_TEST=1
+export SPOOL_TEST=1 SPAWN_PLACE_P1_OPEN='{"discussions":0,"issues":0,"topics":[],"keys":[]}'  # SPL-9515: no priority-1 discussion left
 mkdir -p "$T/asks" "$T/spool" "$T/briefs"
 LR="work window refactor (08-20 Mon-Fri Europe/Berlin)"
 LP="work window perf (08-20 Mon-Fri Europe/Berlin)"

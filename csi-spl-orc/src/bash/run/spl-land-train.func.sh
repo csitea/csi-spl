@@ -145,10 +145,12 @@ _spl_land_train_holder() {
 }
 
 # _spl_land_train_run <dir> <remote> <state> <dry> - one pass, under the lock
-# (the holder check ran before the fetch: LT_HOLDER).
+# (the holder check ran before the fetch: LT_HOLDER). A journal a killed run
+# left is replayed even when no train leaves now: its lanes wait for the word.
 _spl_land_train_run() {
-  local dir="$1" remote="$2" state="$3" dry="$4" me seq rc=0
-  _spl_land_train_plan "$dir" || return 0
+  local dir="$1" remote="$2" state="$3" dry="$4" me seq rc=0 leave=1
+  _spl_land_train_plan "$dir" || leave=0
+  (( leave )) || [[ "$dry" == 0 && -s "$state/landing" ]] || return 0
   if (( dry )); then
     _spl_land_train_order "$dir" | sed 's/^/DRY_RUN would take /'
     echo "DRY_RUN nothing pushed, sent back or released; DRY_RUN=0 to run the train"; return 0
@@ -158,7 +160,8 @@ _spl_land_train_run() {
     { echo "GAVE-UP LAND-TRAIN: cannot claim the land slot on $remote"; return 1; }
   _spl_land_train_log "claimed the land slot $seq as the train's lock"
   if _spl_land_slot_wait "$dir" "$remote" "$me"; then
-    _spl_land_train_replay "$dir" "$remote" "$state" && _spl_land_train_go "$dir" "$remote" "$state" || rc=$?
+    _spl_land_train_replay "$dir" "$remote" "$state" || rc=$?
+    (( rc || ! leave )) || _spl_land_train_go "$dir" "$remote" "$state" || rc=$?
   else
     echo "GAVE-UP LAND-TRAIN: refs/land-slot/* unreadable; nothing pushed"; rc=1
   fi
@@ -409,7 +412,7 @@ _spl_land_train_bisect() {
 # forced. 0 landed (each lane's range recorded, its entry released); 9 master
 # moved; 1 any other refusal (the entries stay queued).
 _spl_land_train_push() {
-  local remote="$1" n=$LT_N top out="$LT_STATE/push.out" i
+  local remote="$1" n=$LT_N top out="$LT_STATE/push.out" i left=0
   top="${LT_TOP[$n]}"
   [[ "${LT_GATED[$(git -C "$LT_WT" rev-parse "$top^{tree}")]:-1}" == 0 ]] ||
     { echo "GAVE-UP LAND-TRAIN: ${top:0:12} has no passed gate on its tree: not pushed"; return 1; }
@@ -417,7 +420,9 @@ _spl_land_train_push() {
   { echo "top $top"; for ((i = 1; i <= n; i++)); do echo "${LT_ENTRY[$i]} ${LT_TOP[$((i - 1))]} ${LT_TOP[$i]}"; done; } >"$LT_STATE/landing" ||
     { echo "GAVE-UP LAND-TRAIN: cannot write $LT_STATE/landing: not pushed"; return 1; }
   if ! git -C "$LT_WT" push "$remote" "$top:refs/heads/master" >"$out" 2>&1; then
-    cat "$out"; rm -f "$LT_STATE/landing"
+    # the journal stays: a push cut off after master moved fails here too, and
+    # the replay tells the two apart
+    cat "$out"
     _spl_push_master_moved "$out" && return 9
     echo "GAVE-UP LAND-TRAIN: the push of ${top:0:12} was refused; the entries stay queued"; return 1
   fi
@@ -426,9 +431,10 @@ _spl_land_train_push() {
     { echo "GAVE-UP LAND-TRAIN: the push exited 0 but ${top:0:12} is not on $remote/master after a fetch"; return 1; }
   for ((i = 1; i <= n; i++)); do
     _spl_land_train_record "${LT_ENTRY[$i]}" "${LT_TOP[$((i - 1))]}" "${LT_TOP[$i]}"
-    _spl_land_queue_release "$LT_WT" "$remote" "${LT_SEQ[$i]}" "landed-${top:0:12}" "${LT_TOP[$((i - 1))]}..${LT_TOP[$i]}" | sed "s/^/$(date -u +%TZ) /"
+    _spl_land_queue_release "$LT_WT" "$remote" "${LT_SEQ[$i]}" "landed-${top:0:12}" "${LT_TOP[$((i - 1))]}..${LT_TOP[$i]}" | sed "s/^/$(date -u +%TZ) /" || left=1
   done
-  rm -f "$LT_STATE/landing"
+  # an entry whose release failed keeps the journal: the next pass finishes it
+  (( left )) || rm -f "$LT_STATE/landing"
   echo "LANDED LAND-TRAIN: $top on $remote/master, $n lanes: ${LT_SEQ[*]}"
 }
 
@@ -437,21 +443,28 @@ _spl_land_train_push() {
 # `<seq> <lane> <sha> <go> <base> <top>` per entry). Its top on master: the
 # push landed, so each entry not yet released gets its range recorded and is
 # released as landed-<top>, as the push step does; never sent back. Not on
-# master: the entries stay queued. 1 only when master cannot be fetched.
+# master: the entries stay queued. 1, the journal kept and no train built,
+# when the journal, master or the queue cannot be read, a line of a landed
+# journal is no whole entry, or a release fails: a train built then would find
+# the landed patch empty and send its lane back.
 _spl_land_train_replay() {
-  local dir="$1" remote="$2" j="$3/landing" top seq lane sha go base new
+  local dir="$1" remote="$2" j="$3/landing" top seq lane sha go base new left=0
   [[ -s "$j" ]] || return 0
+  [[ -r "$j" ]] || { echo "GAVE-UP LAND-TRAIN: cannot read the journal $j of a killed run"; return 1; }
   top="$(awk '$1 == "top" { print $2; exit }' "$j")"
   git -C "$dir" fetch -q "$remote" "+refs/heads/master:$LT_MASTER_REF" || { echo "GAVE-UP LAND-TRAIN: cannot fetch $remote master to read $j"; return 1; }
   if [[ "$top" =~ ^[0-9a-f]{40}$ ]] && git -C "$dir" merge-base --is-ancestor "$top" "$LT_MASTER_REF" 2>/dev/null; then
     _spl_land_train_log "a killed run pushed ${top:0:12}, on $remote/master: its entries are landed"
-    _spl_land_queue_fetch "$dir" "$remote"
+    _spl_land_queue_fetch "$dir" "$remote" || { echo "GAVE-UP LAND-TRAIN: cannot fetch the land queue from $remote to finish $j"; return 1; }
     while read -r seq lane sha go base new; do
-      [[ "$seq" =~ ^[0-9]{6}$ ]] || continue
+      [[ "$seq" != top ]] || continue
+      [[ "$seq" =~ ^[0-9]{6}$ && "$base $new" =~ ^[0-9a-f]{40}\ [0-9a-f]{40}$ ]] ||
+        { _spl_land_train_log "cannot read the line '$seq $lane' of $j"; left=1; continue; }
       git -C "$dir" rev-parse -q --verify "refs/land-queue/$seq-done^{commit}" >/dev/null && continue
       _spl_land_train_record "$seq $lane $sha $go" "$base" "$new"
-      _spl_land_queue_release "$dir" "$remote" "$seq" "landed-${top:0:12}" "$base..$new" | sed "s/^/$(date -u +%TZ) /"
+      _spl_land_queue_release "$dir" "$remote" "$seq" "landed-${top:0:12}" "$base..$new" | sed "s/^/$(date -u +%TZ) /" || left=1
     done <"$j"
+    (( left == 0 )) || { echo "GAVE-UP LAND-TRAIN: an entry of the landed ${top:0:12} is not released; $j stays for the next pass"; return 1; }
   else
     _spl_land_train_log "a killed run's push ${top:0:12} is not on $remote/master: its entries stay queued"
   fi

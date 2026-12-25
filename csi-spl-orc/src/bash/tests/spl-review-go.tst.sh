@@ -432,7 +432,8 @@
 #        PASS + no TESTS line -> rc 10, no GO, no lander, one INFO naming
 #        the TESTS half; TESTS PASS + no CODE line -> rc 10; both PASS ->
 #        the one GO and one lander; one FAIL -> no GO; control: an unsplit
-#        brief GOes on its one PASS as before
+#        brief GOes on its one PASS as before; SPL-9450: a FAIL of either
+#        seat stands in both orders, only that seat's newer PASS clears it
 #    64. an N<n> note never holds a land (spec 208 Part 5, SPL-8345): a PASS
 #        whose read: names open N1, N2 -> rc 0, the one GO, both notes open
 #        in dispatch/n-notes-queue.tsv (task, reviewer, sha, clause); the
@@ -454,6 +455,12 @@
 #        brief of another slug, of a slug whose dispatch brief names another
 #        author, of a slug that is not the seat's title -> rc 3; a live dir
 #        with a slug title -> GO as before
+#    71. SPL-9450: the VERDICT rows the land queue reads (case 63 has the
+#        two-seat orders). RED CONTROLS a PASS review-go refuses (unplaced,
+#        same vendor, the line check, an owner-go scope) writes no row and the
+#        FAIL before it stands; an older PASS verified late or read again
+#        after a newer FAIL does not clear it; a FAIL whose row cannot be
+#        written is not logged as seen, the next tick writes it
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -3491,6 +3498,67 @@ reset63; seat63 g-111 - -; go63 20261028T115800Z g-111 grok PASS 63000000-0000-4
 (( rc == 0 && $(gos) == 1 && $(landers) == 1 )) && ! grep -q 'SPL-8929' "$T/out" &&
   pass "63. control: an unsplit brief GOes on its one PASS, its lander queued, as before" ||
   fail "63. unsplit rc=$rc gos=$(gos) landers=$(landers) out=$(tail -3 "$T/out")"
+
+# SPL-9450: what the land queue reads of it (spl_review_verdict_newest), in both orders
+V63="$S/dispatch/verdicts.log"
+stands() { bash -c 'source "$1"; spl_review_verdict_newest "$2" "$3"' _ "$PROJ_ROOT/src/bash/run/spl-review-verdict.func.sh" "$LOG" "$SHA"; }
+says63() {  # <label> <the reader's answer>
+  local got; got="$(stands)"
+  [[ "$got" == "$2" ]] && pass "$1" || fail "$1: '$got' (want '$2') rows=$(cat "$V63" 2>&1) out=$(tail -3 "$T/out")"
+}
+u63() { echo "63000000-0000-4000-8000-0000000000$1"; }
+reset63; go63 20261028T115800Z a-333 agy FAIL "$(u63 11)"; go63 20261028T115900Z g-111 grok PASS "$(u63 12)"
+says63 "63. SPL-9450 RED CONTROL: TESTS FAIL then CODE PASS -> the FAIL stands" "FAIL $(u63 11) a-333@boxa header"
+grep -q " $(u63 12) .* g-111@boxa PASS $SHA pass$" "$V63" && pass "63. SPL-9450: the verified CODE PASS that waits has its row" || fail "63. no row of the waiting PASS: $(cat "$V63")"
+reset63; go63 20261028T115800Z g-111 grok PASS "$(u63 13)"; go63 20261028T115900Z a-333 agy FAIL "$(u63 14)"
+says63 "63. SPL-9450: CODE PASS then TESTS FAIL -> the FAIL stands" "FAIL $(u63 14) a-333@boxa header"
+go63 20261028T115930Z a-333 agy PASS "$(u63 15)"
+says63 "63. SPL-9450: the TESTS seat's newer PASS clears its own FAIL" "PASS $(u63 15) a-333@boxa pass"
+(( rc == 0 && $(gos) == 1 )) && pass "63. SPL-9450: and the pair GOes" || fail "63. cleared pair rc=$rc gos=$(gos)"
+# the GO is out, then one seat FAILs, then PASSes again: no second GO, its FAIL cleared
+go63 20261028T115940Z a-333 agy FAIL "$(u63 16)"
+says63 "63. SPL-9450: a FAIL after the GO stands" "FAIL $(u63 16) a-333@boxa header"
+go63 20261028T115945Z g-111 grok PASS "$(u63 17)"
+says63 "63. SPL-9450 RED CONTROL: the other seat's new PASS after the GO clears nothing" "FAIL $(u63 16) a-333@boxa header"
+go63 20261028T115950Z a-333 agy PASS "$(u63 18)"
+says63 "63. SPL-9450: the FAILing seat's newer PASS after the GO clears it" "PASS $(u63 18) a-333@boxa pass"
+[[ $(gos) == 1 && $(landers) == 1 && $(count "$LOG" "review-go $(u63 18) action=dedup ") == 1 ]] && pass "63. SPL-9450: still one GO and one lander, that PASS logged as a duplicate" || fail "63. after the GO gos=$(gos) landers=$(landers) log=$(cat "$LOG")"
+
+# --- 71. SPL-9450: a PASS review-go refuses never clears a FAIL ---------------------------------------------
+# after71 <label> <rc> <message file>: that message is refused with rc and the FAIL still stands
+after71() {
+  run REVIEW_GO_MSG="$3"; rc=$?
+  (( rc == $2 )) && ! grep -q ' PASS ' "$V63" && [[ "$(stands)" == "FAIL $(u63 20) "* ]] && pass "71. RED CONTROL: $1 (rc $2) after a FAIL has no row, the FAIL stands" ||
+    fail "71. $1: rc=$rc (want $2) stands='$(stands)' rows=$(cat "$V63") out=$(tail -3 "$T/out")"
+}
+fail71() { reset; run REVIEW_GO_MSG="$(msg 20261028T115800Z g-111@boxa "$(line g-111 grok FAIL)" "$(u63 20)")"; }
+fail71; after71 "an unplaced reviewer's PASS" 3 "$(msg 20261028T115900Z g-999@boxa "$(line g-999 grok PASS)" "$(u63 21)")"
+fail71; rbrief c-333 "c-222@boxa (claude)" "${SHA:0:12}"; rlog c-333 "bash csi-spl-orc/src/bash/tests/foo.tst.sh"
+after71 "a same-vendor PASS" 2 "$(msg 20261028T115900Z c-333@boxa "$(line c-333 claude PASS)" "$(u63 22)")"
+fail71; rlog g-111 "git status"
+after71 "the same reviewer's PASS that fails the line check" 8 "$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" "$(u63 23)")"
+fail71; abrief c-222 "Do: turn on the billing (terraform apply) on prd."
+after71 "the same reviewer's PASS on an owner-go scope" 4 "$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" "$(u63 24)")"
+fail71; run REVIEW_GO_MSG="$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" "$(u63 25)")" DRY_RUN=1
+[[ "$(stands)" == "FAIL $(u63 20) "* ]] && pass "71. a dry run writes no row" || fail "71. the dry run wrote: $(cat "$V63")"
+# an older PASS read (again) after the newer FAIL: first held for another box's check, then verified
+reset; rm -rf "$T/s/logs"; msg 20261028T115900Z g-111@boxa "$(xline)" "$(u63 26)" >/dev/null
+run50 REVIEW_GO_NOW=$LATE
+[[ ! -s "$V63" ]] && pass "71. a PASS that waits for its check has no row" || fail "71. a held PASS has a row: $(cat "$V63")"
+msg 20261028T115930Z g-111@boxa "$(line g-111 grok FAIL | sed 's/^review: g-111@boxa /review: g-111@boxb /')" "$(u63 27)" >/dev/null
+vnote 20261028T122000Z c-001@boxb "$(u63 26)" ok
+run50 REVIEW_GO_NOW=$LATE; run50 REVIEW_GO_NOW=$LATE
+grep -q "^VERDICT 2026-10-28T11:59:00Z $(u63 26) .* PASS " "$V63" && pass "71. setup: the older PASS got its row, with the time it was sent" || fail "71. setup: $(cat "$V63") out=$(tail -3 "$T/out")"
+says63 "71. RED CONTROL: an older PASS verified after a newer FAIL -> the FAIL stands" "FAIL $(u63 27) g-111@boxb header"
+reset; f="$(msg 20261028T115800Z g-111@boxa "$(line g-111 grok PASS)" "$(u63 28)")"; run REVIEW_GO_MSG="$f"
+run REVIEW_GO_MSG="$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok FAIL)" "$(u63 29)")"; run REVIEW_GO_MSG="$f"; run
+says63 "71. an older PASS read again after a newer FAIL -> the FAIL stands" "FAIL $(u63 29) g-111@boxa header"
+# a FAIL whose row cannot be written is not logged as seen: the next tick writes it
+reset; mkdir "$V63"; f="$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok FAIL)" "$(u63 30)")"
+run REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 1 )) && [[ ! -s "$LOG" && $(holds) == 0 ]] && grep -q 'ERROR .*cannot be written' "$T/out" && pass "71. RED CONTROL: a FAIL row that cannot be written: an ERROR, not logged as seen" || fail "71. unwritable rc=$rc log=$(cat "$LOG") out=$(tail -3 "$T/out")"
+rmdir "$V63"; run REVIEW_GO_MSG="$f"; refused "71. the next tick reads that FAIL again" $? 1 "REVIEW FAIL from g-111@boxa"
+says63 "71. and its row is there" "FAIL $(u63 30) g-111@boxa header"
 
 # --- 64. an N<n> note never holds a land; it goes to the cleanup queue (spec 208 Part 5, SPL-8345) ---
 NQ="$S/dispatch/n-notes-queue.tsv"

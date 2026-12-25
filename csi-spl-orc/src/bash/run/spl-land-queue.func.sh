@@ -16,7 +16,7 @@
 # @description or LEASE_FAILOVER: the seats swap the lease) in its outbox, or
 # @description the review msg a LANDER row names (a lander of the sha), (b)
 # @description automation.log has the PASS row review-go writes with that GO
-# @description and the newest VERDICT row of the sha is no FAIL, (c) the GO's
+# @description and no reviewer's newest VERDICT row of the sha is a FAIL, (c) the GO's
 # @description sha equals the entry's and the row's, and (d) the sha is not on
 # @description <remote>/master yet. A WAIT row, an owner-go hold (no GO, no
 # @description PASS row) and a post-land PASS of a landed docs-only sha are
@@ -239,7 +239,7 @@ _spl_land_queue_go_file() {
   local s c
   while read -r s; do
     for c in "${SPOOL_ROOT:-/var/spool-hub}/$s/outbox/"*"-${2:0:8}.json"; do
-      [[ -f "$c" ]] && grep -qF "\"$2\"" "$c" && { echo "$c"; return 0; }
+      [[ -f "$c" ]] && grep -qF "\"$2\"" "$c" 2>/dev/null && { echo "$c"; return 0; }
     done
   done < <(_spl_land_queue_seats "$1")
 }
@@ -289,14 +289,16 @@ _spl_land_queue_pass_row() {
     "$LEASE_DIR/automation.log" 2>/dev/null
 }
 
-# _spl_land_queue_failed <sha> - 0 (prints why) when the newest review verdict
-# of the sha is a FAIL, any form (spl_review_verdict_newest: the one reader of
-# the VERDICT rows review-go writes); 1 when it is a PASS or there is none.
+# _spl_land_queue_failed <sha> - 0 (prints why) when a FAIL of the sha stands,
+# any form (spl_review_verdict_newest: the one reader of the VERDICT rows
+# review-go writes), or when the rows cannot be read (`cannot`: the train
+# leaves the entry queued); 1 when no FAIL stands.
 _spl_land_queue_failed() {
-  local v m r form
-  read -r v m r form <<<"$(spl_review_verdict_newest "$LEASE_DIR/automation.log" "$1")"
+  local out v m r form
+  out="$(spl_review_verdict_newest "$LEASE_DIR/automation.log" "$1")" || { echo "(b) ${out:-cannot read the review verdicts}"; return 0; }
+  read -r v m r form <<<"$out"
   [[ "$v" == FAIL ]] || return 1
-  echo "(b) the newest review verdict of ${1:0:12} is a FAIL ($form) from $r, review msg $m: it does not land on an older PASS"
+  echo "(b) the newest review verdict of ${1:0:12} is a FAIL ($form) from $r, review msg $m: only a newer PASS of $r on this sha clears it"
 }
 
 # _spl_land_queue_lander_row <review msg> - the newest LANDER row of it

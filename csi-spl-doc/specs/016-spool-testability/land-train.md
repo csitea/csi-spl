@@ -53,11 +53,11 @@ A pass, in order:
      checked`); here the GO must be in the outbox of a dispatch seat of this
      machine (the holder, `LEASE_MASTER` or `LEASE_FAILOVER`), or the go is
      the review msg of a `LANDER` row of that sha; its `PASS` row must be in
-     `automation.log`; and the newest `VERDICT` row of the sha in
-     `dispatch/verdicts.log` must be no FAIL (section 1.2). A refusal sends
+     `automation.log`; and no reviewer's newest `VERDICT` row of the sha in
+     `dispatch/verdicts.log` may be a FAIL (section 1.2). A refusal sends
      the lane back and releases the entry; a reason that only says something
-     cannot be read now (the lease, master, a missing sha), or that the lease
-     is held on another machine, leaves the entry queued.
+     cannot be read now (the lease, master, a missing sha, the verdict rows), or
+     that the lease is held on another machine, leaves the entry queued.
    - Its GO'd range is `<its base>..<GO sha>`. The base is the merge base with
      master, or the head of a queued entry the sha sits on. That entry must
      ride ahead of it in this train: otherwise its commits would land under
@@ -95,8 +95,9 @@ A pass, in order:
    test case 16).
 9. **A killed run** (SPL-9450): before the push the train writes the journal
    `<state>/landing` (`top <sha>`, then `<seq> <lane> <sha> <go> <base>
-   <top>` per entry) and removes it after the last release, or after a
-   refused push. A run killed between the push and the releases leaves it;
+   <top>` per entry) and removes it after the last release. A run killed
+   between the push and the releases leaves it, and so does a push that
+   failed (it may have been cut off after master moved, case 22);
    the next pass reads it under the lock before it builds a train. Its top on
    master: the push landed, so each entry not yet released gets its range
    in `pushes.log` (a line already there is not written twice) and is
@@ -107,6 +108,14 @@ A pass, in order:
    hook kills the train's shell once master moved) and case 10 (a run killed
    before its push: the journal's top is not on master, the entry lands for
    real in that pass and is released for that land only).
+   The replay does not wait for the leave rule: a journal is read even when
+   no train leaves, and no young entry rides with it (case 18). The journal is
+   removed only when every entry of it is released: a refused release (in the
+   push step or in the replay), a queue that cannot be fetched, an unreadable
+   journal or a line of it that is no whole entry keeps it, says `GAVE-UP`
+   and builds no train, because a train built then would send a landed lane
+   back (cases 19 and 20). A journal cut before its push names no top on
+   master: its entries stay queued.
 
 A send-back is a `reject` from the lease holder to the lane on the task of its
 GO message (`spool-send.sh`, `LAND_TRAIN_SEND_CMD` in tests), and releases the
@@ -142,21 +151,42 @@ its enqueue checks; the train's check runs in the train's own environment.
 - **The box changes.** A GO sent while the lease was on another box is not
   here: the entry is sent back with that reason (fail closed: a forged
   entry looks the same), and the lane asks the new holder for a GO.
-- **The newest verdict.** `do_spl_review_go` writes one `VERDICT <ts> <review
+- **The verdict rows.** `do_spl_review_go` writes one `VERDICT <ts> <review
   msg> <task> <reviewer> <PASS|FAIL> <sha> <form>` row in
-  `dispatch/verdicts.log` for each R7 line it reads (`spl_review_verdict_write`,
-  `csi-spl-orc/src/bash/run/spl-review-verdict.func.sh`); form `header` (the
+  `dispatch/verdicts.log` (`spl_review_verdict_write`,
+  `csi-spl-orc/src/bash/run/spl-review-verdict.func.sh`): for a FAIL as soon
+  as it reads it; for a PASS only once its placement, vendor, owner go, line
+  check, C4 and branch hold, so a PASS it refuses clears nothing. `<ts>` is
+  when the reviewer sent the message, so a PASS verified late is not newer
+  than the FAIL sent after it. A FAIL whose row cannot be written is not
+  logged as seen: the next tick reads it again. Form `header` (the
   verdict is no PASS), `read` (a PASS header whose `read:` says FAIL),
-  `open-w` (a PASS that names an open blocking finding) or `pass`. The queue
-  reads the newest row of the sha with `spl_review_verdict_newest`, the one
-  reader: a FAIL of any form after the PASS refuses, a PASS after the FAIL
-  clears it. A sha reviewed before these rows has none and is not refused.
+  `open-w` (a PASS that names an open blocking finding) or `pass`.
+- **Who clears a FAIL.** The queue and the train read the rows with one
+  reader, `spl_review_verdict_newest`: each reviewer's newest row of the sha
+  counts, and one FAIL among them refuses, in whichever order two seats
+  report. Only a newer PASS of the same reviewer on that sha clears its FAIL;
+  another reviewer's PASS does not. After a FAIL the usual way on is a new
+  sha, which has no rows. A PASS that clears its own FAIL after the GO went
+  out sends no second GO.
+- **A log that is not there, or not whole.** No `verdicts.log`: no review was
+  read on this machine since these rows exist, so no FAIL is known; the entry
+  still needs its GO and its `PASS` row. The same holds for a sha reviewed
+  before these rows: a FAIL of that time is not seen (the window closes as
+  those shas land or are replaced). A log that is there and cannot be read,
+  is no file, or holds a line that is no whole row (a write cut short): the
+  line may be a FAIL of any sha, so every enqueue on this machine is
+  refused with `cannot read ...` and every queued entry stays queued, none
+  is sent back. A cut row stops counting when the whole row of the same
+  review msg follows (review-go writes it again on its next tick when the
+  message was not finished); else the holder looks the message up and
+  completes or removes that line by hand.
 - **A lander** enqueues with `LAND_QUEUE_GO=<the review msg>`: the `LANDER`
   row of that msg names the sha, and the `PASS` row of that msg names the
   author and the sha. Which lane queued it decides only who hears the answer.
 
 Tests: `spl-land-queue.tst.sh` cases 7 to 10, `spl-land-train.tst.sh` cases
-11 to 15.
+11 to 21, `spl-review-go.tst.sh` cases 63 and 71.
 
 ### 1.1 A conflict stops the lane
 

@@ -36,11 +36,17 @@
 #   8. SPL-9450, the dispatch seats swap the lease (LEASE_MASTER /
 #      LEASE_FAILOVER): a GO the former holder sent -> OK; RED a GO in the
 #      outbox of a seat that is no dispatch seat -> refused
-#   9. SPL-9450 (review r1 W3, r2 W1, r2 N1): the newest VERDICT row (verdicts.log) of the
-#      sha decides: RED a FAIL after the PASS, in each form (header: REVIEW
-#      FAIL; read: a PASS header whose read: says FAIL; open-w) -> refused;
-#      a PASS after the FAIL -> OK; review-go's old refusal text alone is no
-#      verdict (the one reader reads VERDICT rows only)
+#   9. SPL-9450 (review r1 W3, r2 W1, r2 N1; rewrite r1 W1 to W3): each
+#      reviewer's newest VERDICT row (verdicts.log) of the sha decides: 9a no
+#      log at all -> OK (no review was read since the rows exist; the PASS row
+#      is still required); 9b RED a FAIL after the PASS, in each form (header,
+#      read, open-w), and another reviewer's PASS after it -> refused, a newer
+#      PASS of the SAME reviewer -> OK; review-go's old refusal text alone is
+#      no verdict; 9c RED two seats, one FAIL, in either order; one seat's
+#      newer PASS clears only its own FAIL; 9d RED a PASS sent before the FAIL
+#      and written after it; 9e RED a cut row, last or not, cut anywhere; the
+#      whole row of the same msg heals it; 9f RED an unreadable log, a
+#      directory, a dangling link; 9g the writer; 9h an unreadable outbox file
 #  10. SPL-9450, a lander (its go is the review msg, a LANDER row names it):
 #      LANDER + PASS row of that msg -> OK and enqueued; RED the LANDER row of
 #      another sha, no PASS row of that msg, a FAIL newer than the PASS, and
@@ -276,22 +282,83 @@ out="$(q lane-d LAND_QUEUE_CMD=check AGENT_ID=c-104 LAND_QUEUE_GO="$G81")"
 has "8. RED a GO in the outbox of a seat that is no dispatch seat -> refused" "REFUSED LAND-QUEUE: (a) no message $G81 in the outbox of a dispatch seat of this machine (c-002,c-003)" "$out"
 rm -f "$SR/dispatch/lease.conf"; lease c-003
 
-# 9. the newest verdict of the sha
-verdict() { echo "VERDICT 2026-12-24T0$1:00:00Z $(uuid 9$1$2) dispatch-x g-52$1@$BX $3 $D $4" >>"$SR/dispatch/verdicts.log"; }
-verdict 1 0 PASS pass
-has "9. control: PASS row + a PASS verdict -> OK" "OK LAND-QUEUE: GO $GS" "$(q lane-d LAND_QUEUE_CMD=check AGENT_ID=c-104 LAND_QUEUE_GO="$GS")"
-echo "2026-12-24T01:30:00Z review-go $(uuid 919) action=refused rc=1 task=dispatch-x holder=c-003 note_rc=0 why=PASS header but its read: says FAIL from g-529@$BX for ${D:0:12}" >>"$SR/dispatch/automation.log"
-has "9. review-go's refusal text alone is no verdict row" "OK LAND-QUEUE: GO $GS" "$(q lane-d LAND_QUEUE_CMD=check AGENT_ID=c-104 LAND_QUEUE_GO="$GS")"
-for f in header read open-w; do
-  n=$((n9 = ${n9:-1} + 1)); verdict "$n" 0 FAIL "$f"
+# 9. the newest verdict of each reviewer of the sha
+VL="$SR/dispatch/verdicts.log"
+# verdict <minute> <reviewer digit> <PASS|FAIL> <form>: a whole row of g-52<digit>
+verdict() { echo "VERDICT 2026-12-24T01:$1:00Z $(uuid 9$1$2) dispatch-x g-52$2@$BX $3 $D $4" >>"$VL"; }
+c9() { q lane-d LAND_QUEUE_CMD=check AGENT_ID=c-104 LAND_QUEUE_GO="$GS"; }
+ok9() { has "9. $1 -> OK" "OK LAND-QUEUE: GO $GS" "$(c9)"; }
+red9() {  # <label> <reason>: refused by the action and by the hook
   out="$(q lane-d LAND_QUEUE_CMD=enqueue DRY_RUN=0 AGENT_ID=c-104 LAND_QUEUE_GO="$GS")"
-  has "9. RED a FAIL ($f) after the PASS -> refused by the action" "REFUSED LAND-QUEUE: (b) the newest review verdict of ${D:0:12} is a FAIL ($f) from g-52$n@$BX" "$out"
+  has "9. RED $1 -> refused by the action" "REFUSED LAND-QUEUE: (b) $2" "$out"
   out="$(handpush lane-d "$(entry lane-d 000040 "$(own c-104)" "$D" "$GS"):refs/land-queue/000040")"
-  has "9. RED a FAIL ($f) after the PASS -> refused by the hook" "land-queue: REFUSED refs/land-queue/000040: (b) the newest review verdict" "$out"
-  verdict 5 "$n" PASS pass
-  has "9. a PASS after that FAIL ($f) -> OK" "OK LAND-QUEUE: GO $GS" "$(q lane-d LAND_QUEUE_CMD=check AGENT_ID=c-104 LAND_QUEUE_GO="$GS")"
+  has "9. RED $1 -> refused by the hook" "land-queue: REFUSED refs/land-queue/000040: (b) $2" "$out"
+}
+nw="the newest review verdict of ${D:0:12} is a FAIL"
+[[ ! -e "$VL" ]] && pass "9. setup: no verdicts.log yet" || fail "9. setup: a verdicts.log is there"
+ok9 "9a. a missing log (no review was read since the rows exist), the PASS row there"
+verdict 10 1 PASS pass
+ok9 "control: PASS row + a PASS verdict"
+echo "2026-12-24T01:30:00Z review-go $(uuid 919) action=refused rc=1 task=dispatch-x holder=c-003 note_rc=0 why=PASS header but its read: says FAIL from g-529@$BX for ${D:0:12}" >>"$SR/dispatch/automation.log"
+ok9 "review-go's refusal text alone is no verdict row"
+m9=10
+for f in header read open-w; do
+  verdict $((m9 += 1)) 1 FAIL "$f"
+  red9 "9b. a FAIL ($f) after the PASS" "$nw ($f) from g-521@$BX"
+  verdict $((m9 += 1)) 5 PASS pass
+  red9 "9b. another reviewer's PASS after that FAIL ($f)" "$nw ($f) from g-521@$BX"
+  verdict $((m9 += 1)) 1 PASS pass
+  ok9 "9b. a newer PASS of the same reviewer after its FAIL ($f)"
 done
-remote_has refs/land-queue/000040 && fail "9. a FAILed sha reached the origin" || pass "9. no FAILed entry reached the origin"
+: >"$VL"; verdict 20 1 PASS pass; verdict 21 2 FAIL header
+red9 "9c. two seats, CODE PASS then TESTS FAIL" "$nw (header) from g-522@$BX"
+: >"$VL"; verdict 20 2 FAIL header; verdict 21 1 PASS pass
+red9 "9c. two seats, TESTS FAIL then CODE PASS" "$nw (header) from g-522@$BX"
+verdict 22 1 FAIL read; verdict 23 2 PASS pass
+red9 "9c. both FAILed, one seat's newer PASS clears only its own" "$nw (read) from g-521@$BX"
+verdict 24 1 PASS pass
+ok9 "9c. both seats' newer PASS"
+: >"$VL"; verdict 31 1 FAIL header; verdict 30 1 PASS pass
+red9 "9d. the same reviewer's PASS sent before its FAIL, written after it" "$nw (header) from g-521@$BX"
+: >"$VL"; verdict 31 1 FAIL header; sed -i 's/ [0-9a-f]* header$/ '"$A"' header/' "$VL"; verdict 31 1 PASS pass
+ok9 "9d. a FAIL of another sha"
+# a log that cannot be read whole: any line of it may be a FAIL of this sha
+whole="$(: >"$VL"; verdict 41 1 FAIL header; cat "$VL")"
+for cut in "${whole% *}" "${whole%ader}" "${whole% * *}" "${whole:0:60}" VERD; do
+  : >"$VL"; verdict 40 1 PASS pass; printf '%s' "$cut" >>"$VL"
+  red9 "9e. a half-written last row ('..${cut: -9}')" "cannot read line 2 of the review verdicts"
+done
+: >"$VL"; verdict 40 1 PASS pass; printf '%s\n' "${whole% *}" >>"$VL"; verdict 42 1 PASS pass
+red9 "9e. a cut row that is not the last one" "cannot read line 2 of the review verdicts"
+: >"$VL"; verdict 40 1 PASS pass; printf '%s\n%s\n' "${whole% *}" "$whole" >>"$VL"
+red9 "9e. a cut row, then the whole row of the same review msg: that row counts" "$nw (header) from g-521@$BX"
+verdict 42 1 PASS pass
+ok9 "9e. and its reviewer's newer PASS clears it"
+printf '%s' "$whole" >"$VL"
+red9 "9e. a whole row that only misses its newline counts" "$nw (header) from g-521@$BX"
+: >"$VL"; verdict 40 1 PASS pass
+if [[ "$(id -u)" != 0 ]]; then
+  chmod 000 "$VL"; red9 "9f. an unreadable log" "cannot read the review verdicts in $VL"; chmod 600 "$VL"
+fi
+mv "$VL" "$VL.x"; mkdir "$VL"; red9 "9f. a log that is no file" "cannot read the review verdicts in $VL"; rmdir "$VL"
+ln -s "$T/nowhere" "$VL"; red9 "9f. a dangling link" "cannot read the review verdicts in $VL"; rm "$VL"; mv "$VL.x" "$VL"
+ok9 "9f. control: the same log readable again"
+remote_has refs/land-queue/000040 && fail "9. a refused entry reached the origin" || pass "9. no refused entry reached the origin"
+# 9g. the writer: a cut last line never swallows the next row; a PASS of unknown age gets none
+w9() { SNIPPET="spl_review_verdict_write $SR/dispatch/automation.log $*" in_orc IN_ORC_RUN="$IN_ORC_RUN spl-review-verdict" 2>&1; }
+printf '%s' "${whole% *}" >"$VL"; w9 "$(uuid 950)" dispatch-x "g-521@$BX" PASS "$D" pass 2026-12-24T02:00:00Z
+has "9g. the row after a cut line is whole" "VERDICT 2026-12-24T02:00:00Z $(uuid 950) dispatch-x g-521@$BX PASS $D pass" "$(sed -n 2p "$VL")"
+w9 "$(uuid 9411)" dispatch-x "g-521@$BX" FAIL "$D" header 2026-12-24T01:41:00Z
+[[ "$(wc -l <"$VL")" == 3 ]] && pass "9g. a msg whose row was cut is written again" || { fail "9g. not written again"; cat "$VL"; }
+ok9 "9g. so the log reads whole again (the PASS is the newer one)"
+w9 "$(uuid 951)" dispatch-x "g-523@$BX" PASS "$D" pass -; w9 "$(uuid 952)" dispatch-x "g-523@$BX" FAIL "$D" header -
+[[ "$(grep -c "g-523@$BX PASS" "$VL")" == 0 && "$(grep -c "g-523@$BX FAIL" "$VL")" == 1 ]] && pass "9g. no readable ts: a FAIL gets its row, a PASS none" || { fail "9g. no-ts rows"; cat "$VL"; }
+: >"$VL"
+# 9h. an unreadable message beside the GO prints no noise (N2)
+if [[ "$(id -u)" != 0 ]]; then
+  mkdir -p "$SR/c-003/outbox"; bad="$SR/c-003/outbox/20261212T000000Z--c-003--x-${GS:0:8}.json"; : >"$bad"; chmod 000 "$bad"
+  out="$(c9)"; lacks "9h. an unreadable outbox file prints no error" "ermission denied" "$out"; has "9h. the GO beside it is found" "OK LAND-QUEUE: GO $GS" "$out"; rm -f "$bad"
+fi
 
 # 10. a lander
 E="$(clone lane-e)"

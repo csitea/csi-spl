@@ -58,7 +58,21 @@
 #      conflict) gets the reject as <id>@lb on its GO's task, its phase row on
 #      lb reads build, and its status on lb reads REFUSED; an off-box lander
 #      (no GO, its box from lease.conf's boxes) sent back for a newer FAIL
-#      gets it as <id>@lb on its own <task>-land
+#      gets it as <id>@lb on its own <task>-land, its status there REFUSED
+#  18. SPL-9450 (rewrite r1 N1, N4): RED a run killed after its first release:
+#      the next pass finishes the second one at once, though it is one young
+#      entry no train would leave for, and lands no young entry with it
+#  19. SPL-9450 (rewrite r1 N1): RED a release refused after the push keeps
+#      the journal (in the push step and in the replay); nobody is sent back,
+#      a later pass releases the entry as landed
+#  20. SPL-9450 (rewrite r1 N4): RED a journal of a landed push that is
+#      unreadable or has a cut line: GAVE-UP, kept, nothing sent back or
+#      landed; a journal cut before its push (a cut top): the entry lands
+#  21. SPL-9450 (rewrite r1 W2): RED a half-written or unreadable
+#      verdicts.log: the entry stays queued, not landed, not sent back; the
+#      log whole again: it lands
+#  22. SPL-9450: RED a push cut off after master moved (git push fails, the
+#      patch is on master): the next pass releases the entry as landed
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -329,7 +343,7 @@ has "10. it is released for the real land" "why: landed-$(master | cut -c1-12)" 
 # 11. a lane of another box
 LB="$T/lbspool"
 mkdir -p "$LB/dispatch"; printf 'c-003@%s %s\n' "$BX" "$(date +%s)" >"$LB/dispatch/lease"
-onlb() { in_orc SPOOL_ROOT="$LB" SPOOL_BOX_TAG=lb SPOOL_DESK_BOX=lb TMPDIR="$T/tmp" "$@" 2>&1; }
+onlb() { printf 'c-003@%s %s\n' "$BX" "$(date +%s)" >"$LB/dispatch/lease"; in_orc SPOOL_ROOT="$LB" SPOOL_BOX_TAG=lb SPOOL_DESK_BOX=lb TMPDIR="$T/tmp" "$@" 2>&1; }
 lbq() {  # <dir> <id> <sha> <go>: the enqueue on lb
   git -C "$1" push -q -f origin "$3:refs/heads/review/$2"
   SNIPPET='cd "$WT" && do_spl_land_queue' onlb WT="$1" LAND_QUEUE_CMD=enqueue LAND_QUEUE_GO="$4" LAND_QUEUE_SHA="$3" AGENT_ID="$2" DRY_RUN=0
@@ -427,6 +441,7 @@ got="$(SNIPPET="source $PROJ_ROOT/src/bash/features/spawn-agents/lib/lane-issue.
 has "16. reader: the lane issue's own landed commits (also do_spl_spawn_after) hold it" "$own" "$got"
 
 # 17. an off-box lane and an off-box lander sent back reach their own box
+lease c-003
 ptrain() {  # as train, each phase write logged
   SNIPPET='spl_lane_phase_set() { echo "PHASE $*" >>"$PLOG"; }; cd "$WT" && do_spl_land_train' in_orc WT="$T/train" PLOG="$T/send.log" LAND_TRAIN_GATE_CMD="bash $T/gate.sh" \
     LAND_TRAIN_SEND_CMD="bash $T/send.sh" LAND_TRAIN_STATE="$T/lt" TMPDIR="$T/tmp" LAND_SLOT_POLL_S=1 LAND_TRAIN_CMD=run DRY_RUN=0 "$(late)" 2>&1
@@ -444,17 +459,125 @@ out="$(lbpush "$WT" AGENT_ID=c-161 PUSH_CMD=status)"; rc=$?
 [[ "$rc" == 1 ]] && grep -q REFUSED <<<"$out" && pass "17. its status on lb reads REFUSED" || { fail "17. status rc $rc"; printf '%s\n' "$out" | tail -n 4; }
 : >"$T/send.log"
 printf 'LEASE_PRIORITY=%s,lb\n' "$BX" >"$SR/dispatch/lease.conf"
-WW="$(lanewt c-162)"; W7="$(commit "$WW" w7.txt w7)"; R17="$(uuid 7017)"
+WW="$(lbwt c-162)"; W7="$(commit "$WW" w7.txt w7)"; R17="$(uuid 7017)"
 echo "PASS 2026-12-24T07:07:08Z $R17 dispatch-w4 c-202 g-525 $W7" >>"$SR/dispatch/automation.log"
 echo "LANDER 2026-12-24T07:07:09Z $R17 dispatch-w4 c-202 $W7 SPL-1 pid0 c003-spl1-land-${W7:0:8} $(uuid 7018)" >>"$SR/dispatch/automation.log"
-has "17. setup: the off-box lander's entry is queued" "as land queue entry" "$(lbq "$WW" c-162 "$W7" "$R17")"
+has "17. setup: the off-box lander's entry is queued" "queued as land queue entry" "$(git -C "$WW" push -q origin "$W7:refs/heads/review/c-162"; lbpush "$WW" AGENT_ID=c-162 PUSH_GO="$R17")"
 echo "VERDICT 2026-12-24T08:00:00Z $(uuid 7019) dispatch-w4 g-526@$BX FAIL $W7 header" >>"$SR/dispatch/verdicts.log"
 out="$(ptrain)"
 grep -q -- "--to c-162@lb --kind reject --task dispatch-w4-land .*is a FAIL (header)" "$T/send.log" && pass "17. RED the off-box lander's reject goes to c-162@lb on its own task" ||
   { fail "17. no reject to c-162@lb"; cat "$T/send.log"; printf '%s\n' "$out" | tail -n 5; }
 grep -qx "PHASE c-162 build lb" "$T/send.log" && pass "17. the lander's phase row on lb reads build" || fail "17. lander phase: $(grep PHASE "$T/send.log")"
+out="$(lbpush "$WW" AGENT_ID=c-162 PUSH_CMD=status)"; rc=$?
+[[ "$rc" == 1 ]] && grep -q REFUSED <<<"$out" && pass "17. the lander's status on lb reads REFUSED" || { fail "17. lander status rc $rc"; printf '%s\n' "$out" | tail -n 4; }
 ! on_master "$W7" && pass "17. the FAILed lander sha did not land" || fail "17. the FAILed sha landed"
 rm -f "$SR/dispatch/lease.conf"
+
+# 18. a run killed between its first and its second release
+young() { lease c-003; train LAND_TRAIN_CMD=run DRY_RUN=0 LAND_TRAIN_WAIT_S=300 LAND_SLOT_NOW=$(( $(date +%s) + 60000 )) LAND_SLOT_WAIT_MAX_S=5 "$@"; }
+unsent() { [[ ! -s "$T/send.log" ]] && pass "$1" || { fail "$1"; cat "$T/send.log"; }; }
+two() {  # <id> <id> <file>: two fresh entries, their numbers in e1 e2
+  lease c-003; local w; w="$(lanewt "$1")"; enqueue "$w" "$1" "$(commit "$w" "$3-1.txt" "$3-1")"; e1="$(lastseq)"
+  w="$(lanewt "$2")"; enqueue "$w" "$2" "$(commit "$w" "$3-2.txt" "$3-2")"; e2="$(lastseq)"
+}
+: >"$T/send.log"; two c-171 c-172 p18
+cat >"$B/hooks/post-receive" <<EOF
+#!/bin/bash
+while read -r _ _ r; do [[ "\$r" == refs/land-queue/*-done ]] && hit=1; done
+[[ -n "\${hit:-}" ]] || exit 0
+p=\$PPID
+while [[ "\$p" -gt 1 ]]; do
+  # the release runs in a pipeline of the train's shell: kill both
+  [[ "\$(ps -o comm= -p "\$p")" == bash ]] && { kill -9 "\$(ps -o ppid= -p "\$p" | tr -d ' ')" "\$p"; exit 0; }
+  p="\$(ps -o ppid= -p "\$p" | tr -d ' ')"
+done
+EOF
+chmod +x "$B/hooks/post-receive"
+out="$(young)"; rm -f "$B/hooks/post-receive"; M18="$(master)"
+lacks "18. setup: the run died in its releases" "LANDED LAND-TRAIN" "$out"
+released "$e1" && ! released "$e2" && pass "18. setup: $e1 is released, $e2 is not" || fail "18. setup: the releases of $e1 / $e2: $(tail -n 4 <<<"$out")"
+w="$(lanewt c-173)"; Y18="$(commit "$w" y18.txt y18)"
+mv "$T/lt/landing" "$T/lt/landing.x"
+out="$(young)"; has "18. control: one young entry, no journal: no train leaves" "land train: waits, 1 entry" "$out"
+mv "$T/lt/landing.x" "$T/lt/landing"
+out="$(young)"
+released "$e2" && pass "18. RED the next pass releases $e2 at once" || { fail "18. $e2 waits"; printf '%s\n' "$out" | tail -n 6; }
+has "18. $e2 is released as landed" "why: landed-${M18:0:12}" "$(donemsg "$e2")"
+unsent "18. nobody is sent back"
+[[ "$(master)" == "$M18" && ! -e "$T/lt/landing" ]] && pass "18. master did not move, the journal is gone" || fail "18. master $(master), journal $(cat "$T/lt/landing" 2>&1)"
+# a journal and one young entry: the replay runs, the young entry still waits
+enqueue "$w" c-173 "$Y18"; y18="$(lastseq)"
+printf 'top %s\n' "$M18" >"$T/lt/landing"
+out="$(young)"; ! released "$y18" && ! on_master "$Y18" && [[ ! -e "$T/lt/landing" ]] && pass "18. a young entry beside a journal waits its time" || { fail "18. the young entry rode early"; printf '%s\n' "$out" | tail -n 6; }
+out="$(young "$(late)")"; on_master "$Y18" && pass "18. and lands after it" || fail "18. c-173 did not land"
+
+# 19. a refused release
+: >"$T/send.log"; two c-174 c-175 p19
+printf '#!/bin/bash\n[[ "$1" != refs/land-queue/%s-done ]]\n' "$e2" >"$B/hooks/update"; chmod +x "$B/hooks/update"
+out="$(young)"; M19="$(master)"
+has "19. setup: the push landed, a release was refused" "the release of $e2 was refused" "$out"
+[[ -s "$T/lt/landing" ]] && pass "19. RED the journal stays" || fail "19. the journal is gone"
+out="$(young "$(late)")"
+has "19. RED the replay's release is refused too: GAVE-UP" "GAVE-UP LAND-TRAIN: an entry of the landed ${M19:0:12} is not released" "$out"
+[[ -s "$T/lt/landing" ]] && pass "19. the journal still stays" || fail "19. the replay dropped the journal"
+unsent "19. nobody is sent back"
+rm -f "$B/hooks/update"; out="$(young)"
+has "19. a later pass releases it as landed" "why: landed-${M19:0:12}" "$(donemsg "$e2")"
+[[ "$(master)" == "$M19" && ! -e "$T/lt/landing" ]] && pass "19. master did not move, the journal is gone" || fail "19. master or journal"
+
+# 20. a journal that cannot be read whole
+lease c-003
+: >"$T/send.log"; w="$(lanewt c-176)"; J20="$(commit "$w" j20.txt j20)"; enqueue "$w" c-176 "$J20"; e1="$(lastseq)"
+own20="$(SNIPPET="_spl_land_slot_owner c-176@$BX" in_orc 2>/dev/null)"
+stuck() {  # <label> <text>: GAVE-UP with it, the journal kept, nothing moved
+  out="$(young "$(late)")"
+  has "20. RED $1: said" "$2" "$out"
+  [[ -s "$T/lt/landing" && "$(master)" == "$M19" ]] && ! released "$e1" && pass "20. $1: the journal stays, nothing pushed or released" || fail "20. $1: $(tail -n 4 <<<"$out")"
+  unsent "20. $1: nobody is sent back"
+}
+printf 'top %s\n%s %s %s %s %s\n' "$M19" "$e1" "$own20" "$J20" "$GO_ID" "${M19:0:20}" >"$T/lt/landing"
+stuck "a cut line of a landed push" "cannot read the line '$e1 $own20'"
+if [[ "$(id -u)" != 0 ]]; then
+  chmod 000 "$T/lt/landing"; stuck "an unreadable journal" "GAVE-UP LAND-TRAIN: cannot read the journal"; chmod 600 "$T/lt/landing"
+fi
+printf 'top %s' "${M19:0:20}" >"$T/lt/landing"
+out="$(young "$(late)")"; on_master "$J20" && pass "20. a journal cut before its push: the entry lands" || { fail "20. c-176 did not land"; printf '%s\n' "$out" | tail -n 6; }
+unsent "20. nobody is sent back for it"
+
+# 21. a verdicts.log that cannot be read whole
+lease c-003
+: >"$T/send.log"; w="$(lanewt c-177)"; V21="$(commit "$w" v21.txt v21)"; enqueue "$w" c-177 "$V21"; e1="$(lastseq)"
+VL="$SR/dispatch/verdicts.log"; cp "$VL" "$T/vl"
+held21() {  # <label>
+  out="$(young "$(late)")"
+  has "21. RED $1: stays queued" "$e1 stays queued: (b) cannot read" "$out"
+  ! on_master "$V21" && ! released "$e1" && pass "21. $1: not landed, not released" || fail "21. $1: landed or released"
+  unsent "21. $1: not sent back"
+}
+printf 'VERDICT 2026-12-24T09:00:00Z %s dispatch-t g-526@%s FAIL %s' "$(uuid 7021)" "$BX" "$V21" >>"$VL"; held21 "a half-written FAIL row"
+cp "$T/vl" "$VL"
+if [[ "$(id -u)" != 0 ]]; then chmod 000 "$VL"; held21 "an unreadable log"; chmod 600 "$VL"; fi
+out="$(young "$(late)")"; on_master "$V21" && pass "21. the log whole again: it lands" || { fail "21. c-177 did not land"; printf '%s\n' "$out" | tail -n 6; }
+
+# 22. a push that fails although master moved
+lease c-003
+: >"$T/send.log"; w="$(lanewt c-178)"; F22="$(commit "$w" f22.txt f22)"; enqueue "$w" c-178 "$F22"; e1="$(lastseq)"
+cat >"$B/hooks/post-receive" <<EOF
+#!/bin/bash
+while read -r _ _ r; do [[ "\$r" == refs/heads/master ]] && hit=1; done
+[[ -n "\${hit:-}" ]] || exit 0
+p=\$PPID  # receive-pack, below the train's git push
+while [[ "\$p" -gt 1 ]]; do
+  a="\$(ps -o args= -p "\$p")"; [[ "\$a" == git*" push "* ]] && { kill -9 "\$p"; exit 0; }
+  p="\$(ps -o ppid= -p "\$p" | tr -d ' ')"
+done
+EOF
+chmod +x "$B/hooks/post-receive"; out="$(young "$(late)")"; rm -f "$B/hooks/post-receive"; M22="$(master)"
+on_master "$F22" && ! released "$e1" && grep -q "the push of .* was refused" <<<"$out" && pass "22. setup: the push landed and failed" || { fail "22. setup"; printf '%s\n' "$out" | tail -n 6; }
+out="$(young "$(late)")"
+has "22. RED the next pass releases it as landed" "why: landed-${M22:0:12}" "$(donemsg "$e1")"
+unsent "22. nobody is sent back"
+[[ "$(master)" == "$M22" ]] && pass "22. master is not pushed again" || fail "22. master moved"
 
 echo "spl-land-train: $fails failure(s)"
 [[ "$fails" == 0 ]]

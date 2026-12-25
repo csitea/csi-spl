@@ -303,20 +303,25 @@ never pushes itself.
   on the holder's machine the enqueue checks (a) the GO in the outbox of a
   dispatch seat there (the holder, `LEASE_MASTER` or `LEASE_FAILOVER`: a GO
   the former holder sent still counts after the seats swap), or, for a
-  lander, the `LANDER` row of its review msg, (b) its `PASS` row and that the
-  newest `VERDICT` row of the sha (`dispatch/verdicts.log`, written by
-  `do_spl_review_go` for every verdict) is no FAIL, (d) not on master. Off the
-  holder's machine, with a live lease, it checks the form, the lane and (d)
+  lander, the `LANDER` row of its review msg, (b) its `PASS` row and that no
+  reviewer's newest `VERDICT` row of the sha (`dispatch/verdicts.log`, written
+  by `do_spl_review_go`: each FAIL, and each PASS it verified) is a FAIL,
+  (d) not on master. Off the holder's machine, with a live lease, it checks the form, the lane and (d)
   only and says `queued, NOT checked`; the pre-push hook lets such an entry
   in the same way. The train re-checks every entry on the holder's machine
   before it rides: no GO, no `PASS` row, another sha or a newer FAIL sends
-  the lane back, so a forged entry costs only its place in line. An entry
+  the lane back, so a forged entry costs only its place in line. Only a newer
+  PASS of the reviewer that sent a FAIL clears it, not another seat's PASS.
+  `cannot read line <n> of the review verdicts`: a row was cut short, every
+  entry waits; complete or remove that line of `verdicts.log` by hand. An entry
   whose GO was sent while the lease was on another box is sent back too:
   ask the holder for a GO.
 - **A killed train sends nothing back** (SPL-9450): the train journals each
   push first; a run killed after its push and before its releases is
   finished by the next pass, which reads the journal's top on master as
-  landed, records each range and releases each entry `landed-<top>`.
+  landed, records each range and releases each entry `landed-<top>`. A
+  `GAVE-UP` line that names the journal `<state>/landing` means it could not
+  be finished; no train is built until it is.
 - **One start per GO:** after the train lands it, read `PUSH_CMD=status`
   and rebase onto origin/master; never start the push again on the old
   head. A second start queues the landed patch again and reads `REFUSED ...

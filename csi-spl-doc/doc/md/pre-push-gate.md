@@ -1053,7 +1053,7 @@ green ran both parts again at its land, on the same patch: on one box over
 7 days, 74 orc and 53 orc-features land runs (37.1 h) repeated a review
 PASS, and the content cache re-used none of them because the rebase had
 brought in other lanes' orc files. Now a review run's PASS of a part in
-`PRE_PUSH_CARRY_PARTS` (default `orc orc-features`) writes a record to
+`PRE_PUSH_CARRY_PARTS` (default `orc orc-features api wui wui-e2e`) writes a record to
 `PRE_PUSH_CARRY` (default `<PRE_PUSH_CACHE>.carry`): the part, tier, orc
 scope, gate code, merge-base, head, and the `git patch-id --verbatim` of
 each commit. The land run (`PRE_PUSH_REF=master`) logs the part
@@ -1079,9 +1079,25 @@ slot and no run, only when all of these hold:
 - every git call of that check succeeds: a failed one runs the part, it is
   never read as "disjoint".
 
-A function that a test file (`*.tst.sh`, `test-*.sh`)
-defines is no name of that file: nothing else sees it unless it sources the
-file by name. No other part is carried, whatever the variable says.
+A function that a test file (`*.tst.sh`, `test-*.sh`) defines is no name of
+that file: nothing else sees it unless it sources the file by name.
+
+For `api`, `wui` and `wui-e2e` (SPL-9523 step 4, SPL-9538) the last check is
+simpler and wider, with no name map: any file of the other changes under the
+part's paths (`_pp_paths`) or under its outside inputs (`_pp_carry_ext`, what
+its verdict reads but no change selects it by) runs the part. A `wui` record
+also names its scope, node and pnpm.
+
+| part | paths | outside inputs, and who reads them |
+|---|---|---|
+| `api` | `csi-spl-api`, `csi-spl-rdb`, `.version` | `csi-spl-cnf/csi-spl` and `docker-compose.yml` (cookie-secure-cnf, no-baked-host*); `csi-spl-wui` (no-payment-vendor-wui greps it all, Go tests read its utils, locales and dm-counts-parity.json); `csi-spl-orc/lib/bash/funcs` and `csi-spl-orc/src/bash/run` (channel_move_test sources every one); `csi-spl-orc/cnf/public-dataset`; the suite's `suite-hand-run` and `gate-slot` helpers in `csi-spl-iac/lib/bash/funcs` |
+| `wui` | `csi-spl-wui` and the outside files its unit tests read | `csi-spl-cnf/csi-spl` |
+| `wui-e2e` | `csi-spl-wui`, the e2e mock serve and mock api | `csi-spl-cnf/csi-spl`; `render-wui-firebase-json.sh` (csp-violations, docs, qto-dot); the hub's `openapi.json` (docs); what `pnpm run generate` bundles: `csi-spl-doc/blog`, `csi-spl-doc/specs` and `spl-spec-progress.func.sh` (roadmap), and every `*.md` with a `public: true` line in the land tree or at the record's base (sync-public-docs) |
+
+Each row has a case in `check-pre-push-carry-share.tst.sh` (cases 8 and 11).
+`hygiene`, `commit-links`, `arch`, `iac-cross` and every `lint-*` part are
+never carried, whatever the variable says, and no part is carried from a
+dirty tree.
 
 A land often runs on another box than the review, so the boxes share their
 records (SPL-9523): 2026-12-23..25 on one box, 38 of 49 orc and orc-features

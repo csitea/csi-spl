@@ -86,8 +86,9 @@
 #     branch is gone and the issue landed), with a `Read-only:` or an
 #     ACCEPTED IN ADVANCE brief line;
 #   - ACCEPTED IN ADVANCE (owner order, SPL-8240): its brief has those
-#     words at a line start or after a sentence end (SPL-9102), and its
-#     outbox holds its one verdict line,
+#     words at a line start, after a sentence end (SPL-9102) or in brackets
+#     behind an exit instruction (SPL-9267), and its outbox holds its one
+#     verdict line,
 #     `review: <its id>[@<box>] <vendor> PASS|FAIL <40-hex sha>`, sent to
 #     another agent and newer than any counted REJECT.
 set -uo pipefail
@@ -285,11 +286,25 @@ ksr_is_readonly_review() {
 # ("never write: ...", "Rule: ..."), and a sentence end inside an open quote or
 # backtick does not count. An open quote runs on over the next lines, up to a
 # blank line, a heading or a new list item.
+# Also a grant (SPL-9267): the words in brackets or after a colon right behind
+# an exit instruction that opens a clause, "Then /exit-clean at once (ACCEPTED
+# IN ADVANCE).", with nothing after them but the bracket end, ": <text>" or
+# "once the verdict is sent". A negation or a condition earlier in the same
+# sentence (also on the line before) or right behind the words is no grant. A
+# backticked `/exit-clean` is masked by then: a backtick and 12 x.
 ksr_advance_words() {
   LC_ALL=C awk '
+    function exit_grant(out,    s, tail) {
+      if (!match(out, /(^|[.;!?,] )[-*_ >]*((and|then|run) )*(\/?exit(-clean)?|`xxxxxxxxxxxx)( at once| now)?( [*_]*\(|: )[*_]*accepted in advance[*_]*/)) return 0
+      tail = substr(out, RSTART + RLENGTH)
+      if (tail !~ /^([):.]|$| for this seat| once (the|your) (verdict|result) is sent)/ || tail ~ /^: *(no|not|never)([^a-z]|$)/) return 0
+      s = carry " " substr(out, 1, RSTART + 1)
+      while (match(s, /[.;!?] /)) s = substr(s, RSTART + 2)
+      return (" " s " ") !~ /[^a-z](no|not|never|without|if|unless|until|when)[^a-z]|n\047t /
+    }
     { line = tolower($0); gsub(/\342\200[\234\235]/, "\"", line) }
     line ~ /^[-*_ >]*accepted in advance([^a-z]|$)/ { ok = 1; exit }
-    line ~ /^[ \t>]*(#|[-*+] |[0-9]+[.)] |$)/ { q = "" }
+    line ~ /^[ \t>]*(#|[-*+] |[0-9]+[.)] |$)/ { q = ""; carry = "" }
     {
       out = ""; n = length(line)
       for (i = 1; i <= n; i++) {
@@ -303,7 +318,8 @@ ksr_advance_words() {
           out = out "x"
         }
       }
-      if (out ~ /[.;!?] [-*_ >]*accepted in advance([^a-z]|$)/) { ok = 1; exit }
+      if (out ~ /[.;!?] [-*_ >]*accepted in advance([^a-z]|$)/ || exit_grant(out)) { ok = 1; exit }
+      carry = (line ~ /^[ \t>]*#/) ? "" : carry " " out
     }
     END { exit !ok }' "$1"
 }

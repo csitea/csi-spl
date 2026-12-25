@@ -403,4 +403,41 @@ no_grant c-930 'a quote opened on the line before' $'He wrote "All is\nDone. ACC
 # do not hide a real grant
 g="$(mid_lane c-931 $'- a stray " here\n- Don\'t fix it; say what "fixed" means and run `x`. ACCEPTED IN ADVANCE: then /exit-clean.')"
 eq "B(e): a grant after closed quotes and an apostrophe exits 0" 0 "${g%%|*}"
+# (f) SPL-9267: the words in brackets, or after a colon, right behind an exit
+# instruction are a grant: "Then /exit-clean at once (ACCEPTED IN ADVANCE)."
+# (c-117 idled on it, 2026-12-23). Each accepted form is one real briefs use.
+n=940
+grant() {  # WHAT BRIEF_LINE
+  n=$((n + 1)); g="$(mid_lane "c-$n" "$2")"
+  eq "B(f): $1 exits 0" 0 "${g%%|*}"
+}
+no_bracket() {  # WHAT BRIEF_LINE
+  n=$((n + 1)); g="$(mid_lane "c-$n" "$2")"
+  eq "B(f): $1: refused" 3 "${g%%|*}"
+}
+grant 'the bracket form of c-117' 'Send it, kind result. Then /exit-clean at once (ACCEPTED IN ADVANCE).'
+grant 'the bracket form after a comma' "Result with the script's output, then /exit-clean at once (ACCEPTED IN ADVANCE)."
+grant 'the bracket form with a "once sent" tail' 'The author has exited. Then exit (ACCEPTED IN ADVANCE once the verdict is sent).'
+grant 'the bracket form with a colon tail' 'It releases the lander. Then exit (ACCEPTED IN ADVANCE: /exit-clean right after the verdict).'
+grant 'the bracket form at a line start, bold, command in backticks' 'Then run `/exit-clean` (**ACCEPTED IN ADVANCE**).'
+grant 'the words after "exit-clean at once:"' 'Check the line. Then /exit-clean at once: ACCEPTED IN ADVANCE for this seat.'
+no_bracket 'a negated exit' 'Send the verdict. Do not exit (ACCEPTED IN ADVANCE).'
+no_bracket 'a negation earlier in the sentence' 'Never send the verdict, then exit (ACCEPTED IN ADVANCE).'
+no_bracket 'a negation on the line before' $'Send the verdict, but do not\nexit (ACCEPTED IN ADVANCE).'
+no_bracket 'a condition' 'If the holder agrees, then exit (ACCEPTED IN ADVANCE).'
+no_bracket 'the negated words in brackets' 'Send the verdict. Then exit (not ACCEPTED IN ADVANCE).'
+no_bracket 'a negating tail' 'Send the verdict. Then exit (ACCEPTED IN ADVANCE: not for this seat).'
+no_bracket 'a tail with another condition' 'Send the verdict. Then exit (ACCEPTED IN ADVANCE once the holder says so).'
+no_bracket 'brackets behind no exit instruction' 'The gate takes the words (ACCEPTED IN ADVANCE) at a line start.'
+no_bracket 'a discussion of the form' 'Its brief says then exit (ACCEPTED IN ADVANCE) and the gate refuses.'
+no_bracket 'the bracket form in quotes' 'Its brief says "Send it. Then exit (ACCEPTED IN ADVANCE)"; the gate refuses.'
+no_bracket 'the bracket form in backticks' 'Briefs carry `Send it. Then exit (ACCEPTED IN ADVANCE).` at the end.'
+# the same instruction frees neither a coding lane nor a seat with no verdict
+BR='Send it, kind result. Then /exit-clean at once (ACCEPTED IN ADVANCE).'
+ADV="$BR" adv_lane c-938 '# Lane brief: fix the exit gate'
+sed -i '/^Issue-Role:/d; /^Author:/d' "$SPOOL_ROOT/c-938/lifetime/brief.md"
+verdict c-938 2026-12-17T10:00:00Z c-003@sat PASS "$SHA40"
+eq "B(f): a coding lane with the bracket form: refused" 3 "$(gate c-938 | cut -d'|' -f1)"
+ADV="$BR" adv_lane c-939 '# Lane brief: R7 REVIEW r4 (claude seat) of SPL-78'
+eq "B(f): the bracket form with no verdict sent: refused" 3 "$(gate c-939 | cut -d'|' -f1)"
 t_done

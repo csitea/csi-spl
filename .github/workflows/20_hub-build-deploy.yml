@@ -114,8 +114,10 @@ jobs:
         include:
           - part: plain
             wf10_job: "hub: gofmt, go vet, go test, smoke, GCS gate"
+            gocache: go-hub-suite-v1   # the Go build cache hub-suite saves
           - part: pg
             wf10_job: "hub: Postgres gate, pg coverage floor"
+            gocache: go-race-pg-v2     # the Go build cache hub-pg saves
     steps:
       # CI volume A5 (SPL-6385, ci-volume-2026-11-24.md section 3): wf 10
       # already runs run-all-tests.sh on every hub push. When its job for this
@@ -192,27 +194,33 @@ jobs:
           cache: true
           cache-dependency-path: csi-spl-api/src/go/spool-hub-api/go.sum
 
-      # SPL-9344: setup-go's entry above holds no -race -trimpath builds, so the
-      # pg leg compiled its test binaries cold: 374..570 s from the start of the
-      # package suites to the first test (20 legs, 2026-12-22..24), against
-      # 7..95 s in wf 10's hub-pg (11 jobs), which restores the entry below. On
-      # a slow runner that put the leg at 1750..1816 s, on its 30-min cap, and a
-      # cut leg holds prd back. Read only: hub-pg saves the entry; path and keys
-      # are hub-pg's own (wf20-pg-race-cache.tst.sh keeps them in step).
-      - name: Go build cache path (pg leg)
+      # SPL-9344, SPL-9435: setup-go's entry above holds no -race -trimpath
+      # builds and no cross target, so each leg compiled those cold. Measured
+      # on master, 2026-12-22..25:
+      #   pg    374..570 s from the start of the package suites to the first
+      #         test (20 legs), against 7..95 s in wf 10's hub-pg (11 jobs). On
+      #         a slow runner that put the leg on its 30-min cap, and a cut leg
+      #         holds prd back.
+      #   plain toolchain section (4 cross builds) 289..427 s, go vet
+      #         80..120 s, the leg 1028..1431 s (10 legs), against 138..201 s,
+      #         33..49 s and 807..1035 s in wf 10's hub-suite (10 jobs).
+      # Each leg restores the entry of the wf 10 job that runs the same part
+      # (matrix.gocache). Read only: hub-suite and hub-pg save the entries; path
+      # and keys are theirs (wf20-pg-race-cache.tst.sh keeps them in step).
+      - name: Go build cache path
         id: gocache
-        if: steps.verdict.outputs.reuse != 'true' && matrix.part == 'pg'
+        if: steps.verdict.outputs.reuse != 'true'
         run: echo "dir=$(go env GOCACHE)" >>"$GITHUB_OUTPUT"
 
-      - name: Restore wf 10's Go build cache (race + cover builds of the hub)
-        if: steps.verdict.outputs.reuse != 'true' && matrix.part == 'pg'
+      - name: Restore wf 10's Go build cache (the job of this leg's part)
+        if: steps.verdict.outputs.reuse != 'true'
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ steps.gocache.outputs.dir }}
-          key: go-race-pg-v2-${{ runner.os }}-${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('csi-spl-api/src/go/spool-hub-api/go.sum') }}-${{ hashFiles('csi-spl-api/src/go/**/*.go') }}
+          key: ${{ matrix.gocache }}-${{ runner.os }}-${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('csi-spl-api/src/go/spool-hub-api/go.sum') }}-${{ hashFiles('csi-spl-api/src/go/**/*.go') }}
           restore-keys: |
-            go-race-pg-v2-${{ runner.os }}-${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('csi-spl-api/src/go/spool-hub-api/go.sum') }}-
-            go-race-pg-v2-${{ runner.os }}-${{ steps.setup-go.outputs.go-version }}-
+            ${{ matrix.gocache }}-${{ runner.os }}-${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('csi-spl-api/src/go/spool-hub-api/go.sum') }}-
+            ${{ matrix.gocache }}-${{ runner.os }}-${{ steps.setup-go.outputs.go-version }}-
 
       - name: Download Go modules (the suite runs with GOPROXY=off)
         if: steps.verdict.outputs.reuse != 'true'

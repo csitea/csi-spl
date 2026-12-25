@@ -161,8 +161,11 @@ $O/run/b.func.sh $O/run
 $S/b.inc.sh $S
 $O/tests/fixtures/i18n-mask/a.json $O/tests/fixtures/i18n-mask
 csi-spl-orc/cnf/public-dataset/allow-list.v9.yaml csi-spl-orc/cnf/public-dataset
-$I/suite-hand-run.func.sh $I/suite-hand-run.func.sh
-$I/gate-slot.func.sh $I/gate-slot.func.sh
+$I/suite-hand-run.func.sh $I
+$I/gate-slot.func.sh $I
+$I/spl-merged-cnf.func.sh $I
+$I/spl-private-cnf.func.sh $I
+$I/gcp-require-live-account.func.sh $I
 EOF
 f=csi-spl-utl/src/bash/run/b.func.sh
 eq "11. a script that names GOMODCACHE is shared" "$f" "$(shared "$f" "go env GOMODCACHE")"

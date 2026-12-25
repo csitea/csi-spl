@@ -915,11 +915,11 @@ _pp_carry_shared() {
 # test fails check-pre-push-carry-share.tst.sh case 12 until it is here; a file
 # that a sourced script sources in turn is found by hand only.
 _pp_carry_ext() {  # <part>
-  local orc=csi-spl-orc/src/bash iac=csi-spl-iac/lib/bash/funcs
+  local orc=csi-spl-orc/src/bash
   case "$1" in
     api) echo "csi-spl-cnf/csi-spl docker-compose.yml example.env.yaml .github/workflows/10_ci-quality.yml csi-spl-wui" \
       "csi-spl-orc/lib/bash/funcs $orc/run $orc/features/spawn-agents/lib $orc/tests/fixtures/i18n-mask csi-spl-orc/cnf/public-dataset" \
-      "$iac/suite-hand-run.func.sh $iac/gate-slot.func.sh" ;;
+      "csi-spl-iac/lib/bash/funcs" ;;
   esac
 }
 # <tree> <part> <file> -> rc 0 when a test of the part scans whole trees for a

@@ -236,7 +236,7 @@ async function expensesSection(browser, base, size) {
     await p.screenshot({ path: `${process.env.SHOT_DIR}/expenses-ai-${size.width}.png`, fullPage: true })
   }
   for (const id of ['cloud', 'hr']) {
-    await p.click(`[data-test=expenses-tab-${id}]`)
+    await pressExpensesTab(p, id)
     ok(`SPL-4382 ${id}: its own path, its empty list, no Paid card`, await waitWhere(p, `/expenses/${id}`)
       && await waitFor(p, `[data-test=expenses-${id}] [data-test=cost-empty]`) && (await count(p, '[data-test=paid-card]')) === 0, where(p))
     await costEntryRound(p, id, size)
@@ -352,10 +352,12 @@ async function costEntryRound(p, id, size) {
   ok(`SPL-5198 ${id}: Clear filters lists it again`, await waitFor(p, '[data-test=cost-row]'))
   ok(`SPL-4382 ${id}: stored with this tab's type`, await p.evaluate((k, t) => JSON.parse(localStorage.getItem(k)).every((e) => e.type === t), 'spool.mock.cost_entries', id))
   if (process.env.SHOT_DIR) await p.screenshot({ path: `${process.env.SHOT_DIR}/expenses-${id}-${size.width}.png`, fullPage: true })
-  await p.click(`[data-test=expenses-tab-${other}]`)
+  await pressExpensesTab(p, other)
   ok(`SPL-4382 ${id}: the other tab does not list it`, await waitFor(p, `[data-test=expenses-${other}] [data-test=cost-empty]`))
-  await p.click(`[data-test=expenses-tab-${id}]`)
-  await waitFor(p, '[data-test=cost-row]')
+  await pressExpensesTab(p, id)
+  /* SPL-9577: each step under its own name. CONTROL: with the press above left out, both FAIL */
+  ok(`SPL-9577 ${id}: back on its own tab, it is the active one`, await expensesTabActive(p, id), where(p))
+  ok(`SPL-9577 ${id}: back on its own tab, its entry is listed again`, await waitFor(p, `[data-test=expenses-${id}] [data-test=cost-row]`))
   await tap(p, '[data-test=cost-delete]')
   ok(`SPL-4382 ${id}: Delete asks first`, await waitFor(p, '[data-test=cost-delete-yes]') && (await rows()) === 1)
   await tap(p, '[data-test=cost-delete-yes]')
@@ -393,6 +395,24 @@ async function tap(p, sel) {
   }
   throw new Error(`${sel}: no scroll brings it clear, nobody can press it`)
 }
+
+/** SPL-9577: press an Expenses tab where it stays. On a phone a tab change brings the scrolled-away top bars back
+ *  (layouts/default.vue), a 0.2 s slide that carries the tab bar down: a press in it, aimed where the tab was, falls on
+ *  the icon rail above. So first the tab is in one place for two frames with no margin slide running. */
+async function pressExpensesTab(p, id) {
+  const sel = `[data-test=expenses-tab-${id}]`
+  const still = await p.waitForFunction(async (s) => {
+    const at = () => { const r = document.querySelector(s)?.getBoundingClientRect(); return r ? `${r.left},${r.top}` : '' }
+    const frame = () => new Promise((r) => requestAnimationFrame(r))
+    const was = at()
+    await frame()
+    await frame()
+    return was !== '' && was === at() && !document.getAnimations().some((a) => a.transitionProperty === 'margin-top' && a.playState === 'running')
+  }, { timeout: 20000 }, sel).then(() => true, () => false)
+  if (!still) throw new Error(`${sel}: never stands still, nobody can press it`)
+  await p.click(sel)
+}
+const expensesTabActive = (p, id) => waitFor(p, `[data-test=expenses-tab-${id}][aria-current=page]`)
 
 /** SPL-4382: the page's lowest text at the end of its scroll: is it on top, or under the phone's composer dock? */
 async function endOfPageClear(p, body) {

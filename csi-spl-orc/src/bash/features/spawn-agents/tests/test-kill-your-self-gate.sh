@@ -386,4 +386,21 @@ g="$(mid_lane c-922 'Send the verdict. This seat is not ACCEPTED IN ADVANCE: wai
 eq "B(d): a negation mid-line is no advance line: refused" 3 "${g%%|*}"
 g="$(mid_lane c-923 'Stay idle after the verdict. `ACCEPTED IN ADVANCE` is for other seats, this one waits.')"
 eq "B(d): the words in backticks after a full stop are no advance line: refused" 3 "${g%%|*}"
+# (e) SPL-9102 review round 1, W1: text that only talks about the words is no
+# grant: a ":" before them, or a sentence end inside an open quote
+no_grant() {  # ID WHAT BRIEF_LINE
+  g="$(mid_lane "$1" "$3")"
+  eq "B(e): $2 is no advance line: refused" 3 "${g%%|*}"
+}
+no_grant c-924 'a "never write:" rule' 'never write: ACCEPTED IN ADVANCE'
+no_grant c-925 'a "Rule:" line' 'Rule: ACCEPTED IN ADVANCE means x'
+no_grant c-926 'a sentence end inside double quotes' 'He wrote "Done. ACCEPTED IN ADVANCE"'
+no_grant c-927 'a sentence end inside backticks' 'The seats say `Send it. ACCEPTED IN ADVANCE: exit.` in their brief.'
+no_grant c-928 'a sentence end inside single quotes' "He wrote 'Don't wait. ACCEPTED IN ADVANCE' there."
+no_grant c-929 'a sentence end inside curly quotes' 'He wrote “Done. ACCEPTED IN ADVANCE” there.'
+no_grant c-930 'a quote opened on the line before' $'He wrote "All is\nDone. ACCEPTED IN ADVANCE" there.'
+# closed quotes, an apostrophe and an unclosed quote in an earlier list item
+# do not hide a real grant
+g="$(mid_lane c-931 $'- a stray " here\n- Don\'t fix it; say what "fixed" means and run `x`. ACCEPTED IN ADVANCE: then /exit-clean.')"
+eq "B(e): a grant after closed quotes and an apostrophe exits 0" 0 "${g%%|*}"
 t_done

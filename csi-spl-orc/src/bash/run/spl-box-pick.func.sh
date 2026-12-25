@@ -243,7 +243,7 @@ do_spl_box_pick() {
     "$(jq -r .max_age_s <<<"$cicnf")" "$LANE_BOX" "$(spl_box_ci_jobs)")"
   own="$(spl_box_limits "$cnf")" || return 1
   room="$(spl_box_room "$cnf")" || return 1
-  lcap="$(spl_box_pick_lane_cap "$cnf" "$rows")" && lcap="$(jq -c --argjson o "$own" --argjson h "$(spl_box_hwload_pick_held "$cnf" "$stats" "$rows" "$(spl_box_pick_held "$stats" "$own")")" '. + {own: $o, held: $h}' <<<"$lcap")" || return 1
+  lcap="$(spl_box_pick_lane_cap "$cnf" "$rows")" && lcap="$(jq -c --argjson o "$own" --argjson h "$(spl_box_hwload_pick_held "$cnf" "$stats" "$rows" "$(spl_box_pick_full "$stats" "$(spl_box_pick_held "$stats" "$own")")")" '. + {own: $o, held: $h}' <<<"$lcap")" || return 1
   spl_box_pick_decide "$target" "$stats" "$seed" "$since" "$overflow" "$health" "$ci" "$cicnf" \
     "$(spl_box_pick_nokind "$rows" "${BOX_PICK_KIND:-}")" "${BOX_PICK_KIND:-}" \
     "$(spl_box_pick_quota "$rows" "${BOX_PICK_KIND:-}")" \
@@ -327,6 +327,22 @@ spl_box_pick_held() {
           elif $m == null then "MEM unknown, floor \($o.min_free_gb) GB"
           elif $m < $o.min_free_gb * 1048576 then "MEM \($m / 104857.6 | floor / 10) GB free < \($o.min_free_gb) GB" else null end)}]
     | from_entries' <<<"$1"
+}
+
+# spl_box_pick_full STATS HELD -> HELD plus the boxes at the agent window
+# ceiling, SPOOL_AGENT_CEILING (40), each held only by its own count (SPL-9352):
+# the boxes BOX_PICK_FULL names (the placer's live window count of its own box)
+# and, for every box but this one (LANE_BOX), its latest sample's agents_live.
+# Held like a full disk: review seats and the degraded fallback included. A
+# reason already in HELD stays.
+spl_box_pick_full() {
+  jq -c --argjson h "${2:-{\}}" --arg full "${BOX_PICK_FULL:-}" --arg here "${LANE_BOX:-}" --argjson ceil "${SPOOL_AGENT_CEILING:-40}" '
+    [$full | splits("[ ,]+") | select(length > 0)] as $f
+    | [.rows | group_by(.box)[] | max_by(.at)
+      | .box as $b | if ($f | index([$b])) then {key: $b, value: "WINDOWS at the ceiling \($ceil) on this box"}
+        elif .box != $here and (.agents_live // 0) >= $ceil then {key: .box, value: "AGENTS \(.agents_live) >= the ceiling \($ceil)"}
+        else empty end]
+    | from_entries + ($h | with_entries(select(.value != null)))' <<<"$1"
 }
 
 # spl_box_pick_wkmax CNF [KIND] -> this pick's weekly mark: the review seats' for a

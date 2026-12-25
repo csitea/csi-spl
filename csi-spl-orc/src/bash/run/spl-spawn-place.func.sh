@@ -523,6 +523,7 @@ spl_spawn_place_tick() {  # HOLDER [home]
   [[ -n "$home" ]] || spl_spawn_place_band_sample
   head="$(jq -c '.[0] // empty' <<<"$rows")"
   [[ -n "$head" ]] || { do_log "INFO the spawn queue is empty, or holds only asks for the holder while one is with it, or only asks the priority barrier holds"; return 0; }
+  local SPAWN_PLACE_FULL_HERE; SPAWN_PLACE_FULL_HERE="$(spl_spawn_place_full_here)"  # SPL-9352: read by the pick and the launch
   if why="$(spl_spawn_place_no_room)"; then
     if spl_spawn_place_gap_skip "$head" "$lead" "$why"; then  # SPL-9093: this row only, the others wait the gap
       spl_spawn_place_room_wait "" ""
@@ -1573,16 +1574,46 @@ spl_spawn_place_unread_keep() {  # ROWS
 }
 
 # 3. Prints why there is no room and returns 0; returns 1 when there is room.
+# The window ceiling holds only the box it counts (SPL-9352): with this box's
+# agent windows at SPOOL_AGENT_CEILING the load pick is asked with this box
+# left out (BOX_PICK_FULL); another box it names is room, and every launch
+# then goes there (spl_spawn_place_full_box). A home placer places only here.
 spl_spawn_place_no_room() {
-  local n ceil="${SPOOL_AGENT_CEILING:-40}" pick
+  local n ceil="${SPOOL_AGENT_CEILING:-40}" pick="" full=""
   n="$(spl_spawn_place_windows)"
   [[ "$n" =~ ^[0-9]+$ ]] || { printf 'the agent windows could not be counted'; return 0; }
-  (( n < ceil )) || { printf 'agent windows %s >= the ceiling %s' "$n" "$ceil"; return 0; }
+  if (( n >= ceil )); then
+    full=", this box full"
+    [[ -z "${SPAWN_PLACE_ONLY_BOX:-}" ]] && pick="$(SPAWN_PLACE_FULL_HERE="${ASKS_BOX:-}" spl_spawn_place_pick)" &&
+      [[ -n "$pick" && "$pick" != hold* && "$pick" != nokind* && "${pick%% *}" != "${ASKS_BOX:-}" ]] ||
+      { printf 'agent windows %s >= the ceiling %s' "$n" "$ceil"; return 0; }
+  fi
   spl_spawn_place_gap_hold && return 0
-  pick="$(spl_spawn_place_pick)"
+  [[ -n "$pick" ]] || pick="$(spl_spawn_place_pick)"
   [[ "$pick" == hold* ]] && { printf 'the fleet load target says %s' "$pick"; return 0; }
-  SPAWN_PLACE_ROOM="windows $n/$ceil, load pick ${pick:-unknown}"
+  SPAWN_PLACE_ROOM="windows $n/$ceil$full, load pick ${pick:-unknown}"
   return 1
+}
+
+# "<this box>" when its agent windows are at SPOOL_AGENT_CEILING, else "" (also
+# when they cannot be counted: spl_spawn_place_no_room holds on that). The tick
+# sets SPAWN_PLACE_FULL_HERE from it, read by the pick and the launch.
+spl_spawn_place_full_here() {
+  local n
+  n="$(spl_spawn_place_windows)"
+  [[ "$n" =~ ^[0-9]+$ ]] && (( n >= ${SPOOL_AGENT_CEILING:-40} )) && printf '%s' "${ASKS_BOX:-}"
+  return 0
+}
+
+# SPL-9352: with this box full (SPAWN_PLACE_FULL_HERE) ROW launches only on
+# another box: REPLY = the box spl_spawn_place_gap_box names for it (its hold
+# box, its pin, else the pick for its vendor, this box left out); 1 when that
+# is this box or no box: the row is held, the next one goes. Not full: 0, REPLY "".
+spl_spawn_place_full_box() {  # ROW
+  REPLY=""
+  [[ -n "${SPAWN_PLACE_FULL_HERE:-}" ]] || return 0
+  REPLY="$(spl_spawn_place_gap_box "$1")" && [[ "$REPLY" != "$SPAWN_PLACE_FULL_HERE" ]] && return 0
+  REPLY=""; return 1
 }
 
 # 3a. The holder's tick on a hold WHY: when spl_spawn_place_preempt paused a
@@ -1649,8 +1680,8 @@ spl_spawn_place_preempt() {  # HEAD WHY [HOLDER]
 # lane too (SPL-8608), so do_spl_spawn_place_gap_report splits every gap
 # minute by the box the lane went to. The floor follows the placed lane's box
 # cordon when that is shorter (SPL-8828, spl_spawn_place_cordon_floor).
-# A priority 1, review, land or takeover row may pass it on an idle box
-# (SPL-9093, spl_spawn_place_gap_skip).
+# Any row may pass it on an idle box (SPL-9093, SPL-9352, spec 157 4.7;
+# spl_spawn_place_gap_skip).
 spl_spawn_place_gap_hold() {
   local d last now agent="" ceil=$(( ${SPAWN_PLACE_GAP_MIN:-10} * 60 )) floor=$(( ${SPAWN_PLACE_GAP_FLOOR_MIN:-3} * 60 ))
   local fmin="${SPAWN_PLACE_GAP_FLOOR_MIN:-3}" fwhy="" cmin
@@ -1780,9 +1811,9 @@ spl_spawn_place_pick() {
 spl_spawn_place_pick_out() {
   if [[ -n "${SPAWN_PLACE_PICK_CMD:-}" ]]; then
     # shellcheck disable=SC2086 # a command line, split on purpose
-    $SPAWN_PLACE_PICK_CMD 2>&1
+    BOX_PICK_FULL="${SPAWN_PLACE_FULL_HERE:-}" $SPAWN_PLACE_PICK_CMD 2>&1
   else
-    timeout "${SPAWN_PLACE_TIMEOUT:-60}" bash "$PROJ_PATH/run" -a do_spl_box_pick 2>&1
+    BOX_PICK_FULL="${SPAWN_PLACE_FULL_HERE:-}" timeout "${SPAWN_PLACE_TIMEOUT:-60}" bash "$PROJ_PATH/run" -a do_spl_box_pick 2>&1
   fi
 }
 
@@ -1929,6 +1960,9 @@ spl_spawn_place_take() {  # HOLDER HEAD
   # spec 179 5.2 row 5: paused since the tick's hold read -> held, the next row
   [[ "$(spl_spawn_place_paused_hold "[$2]" take)" != "[]" ]] || return 10
   id="$(jq -r '.ask_id' <<<"$2")"
+  spl_spawn_place_full_box "$2" ||
+    { do_log "INFO ask ${id:0:8} waits: $SPAWN_PLACE_FULL_HERE is at its agent window ceiling and no other box takes this row (SPL-9352)"; return 10; }
+  local full_box="$REPLY"
   place="$(jq -r '.placement // ""' <<<"$2")"
   mapfile -t ps < <(spl_spawn_place_slug "${place#*:}")
   spl_spawn_place_brief_r "${place#*:}"; brief="$REPLY"
@@ -1949,6 +1983,7 @@ spl_spawn_place_take() {  # HOLDER HEAD
     touch "$last"
     spl_spawn_place_category "$holder" "$id" "$brief"
     box="$(jq -r '._b // ""' <<<"$2")"
+    [[ -z "$full_box" ]] || box="$full_box"  # SPL-9352: never this full box, never a fallback to it
     spl_spawn_place_launch "$holder" "$2" "$vendor" "${ps[1]}" "$brief" "${box:-${ps[0]}}" || rc=$?
     (( rc == 10 )) || return "$rc"
     if [[ -n "$prev" ]]; then touch -d "@$prev" "$last"; else rm -f "$last"; fi

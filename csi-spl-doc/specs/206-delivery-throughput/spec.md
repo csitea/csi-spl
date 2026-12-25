@@ -2209,6 +2209,9 @@ placer: 19 of 33, "the last placement started under 3 min ago (the floor)";
 controls: 40 % and 49.9 % idle, an ordinary P2 author row, near slugs, a
 stale reading, five waiting rows on one sample -> one start).
 
+Widened by SPL-9352 (spec 157 section 4.7): every row may skip the gap, an
+ordinary one only on a reading of at least 90 s after the launch.
+
 ## 5. Open points for the panel and the owner
 
 1. F2's rc 2 (57 holds a week on one box, a reviewer of the author's vendor)

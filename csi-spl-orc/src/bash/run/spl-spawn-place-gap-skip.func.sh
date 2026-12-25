@@ -7,6 +7,10 @@
 # or takeover row (poll bd638d0e = A, msg 942d1a7f: "Widen SPL-9093 to review,
 # land and takeover rows on a box with 50 % idle or more"), and the CPU idle of
 # the box it goes to, read again since the last start, is at or over the mark.
+# Every other row skips it too (SPL-9352, owner HUM-10 2026-12-18: "each box
+# should be to the max"), on a longer reading: one that holds at least
+# SPAWN_PLACE_GAP_OPEN_S (90 s) of CPU time since the last launch ended, so the
+# new lane's load shows in the box's numbers before the next one starts.
 # Called by spl_spawn_place_tick (spl-spawn-place.func.sh) on a gap hold only;
 # every other rule stays: the window ceiling, the load pick, the cordon and the
 # pins, the pick order, one placement per tick. A refusal here leaves the tick
@@ -20,32 +24,37 @@
 # .place.agent newer than .place.last) is never skipped: its row would be
 # retried every tick.
 spl_spawn_place_gap_skip() {  # HEAD ROWS WHY
-  local d pick box idle min last ended
+  local d pick box idle min last ended open
   SPAWN_PLACE_GAP_PICK=""
   [[ "$3" == "the last placement started under "* ]] || return 1
-  jq -e "$(spl_spawn_place_prio_jq) $(spl_spawn_place_review_row_jq)"'any(.[]; .state == "queued" and (eprio == 1 or revrow))' >/dev/null <<<"$2" || return 1
+  jq -e 'any(.[]; .state == "queued")' >/dev/null <<<"$2" || return 1
   min="$(spl_spawn_place_gap_skip_min)" || return 1
   d="$(spool_asks_dir)"
   last="$(stat -c %Y "$d/.place.last" 2>/dev/null)" && ended="$(stat -c %Y "$d/.place.agent" 2>/dev/null)" && (( ended >= last )) || return 1
   # a look, not a pick: no log line and no bypass note (the subshell's own stub)
   # shellcheck disable=SC2329 # spl_spawn_place_band calls it
   pick="$(spl_spawn_place_bypass_note() { :; }; spl_spawn_place_band "$1" "$2" 2>/dev/null)"
-  spl_spawn_place_gap_row "$pick" || return 1
+  [[ -n "$pick" ]] || return 1
+  open="$(spl_spawn_place_gap_open_s "$pick")" || return 1
   SPAWN_PLACE_GAP_MIN=0 spl_spawn_place_no_room >/dev/null && return 1
   box="$(spl_spawn_place_gap_box "$pick")" || return 1
-  idle="$(spl_spawn_place_gap_idle "$box" "$ended")" || return 1
+  idle="$(spl_spawn_place_gap_idle "$box" "$ended" "$open")" || return 1
   (( idle >= min )) || { do_log "INFO no gap skip for ask $(jq -r '.ask_id[0:8]' <<<"$pick"): $box is $idle% idle, under $min% (SPL-9093)"; return 1; }
-  do_log "INFO gap skip: ask $(jq -r "$(spl_spawn_place_prio_jq)"'"\(.ask_id[0:8]) (\(.placement // ""), priority \(eprio))"' <<<"$pick") starts now: $box is $idle% idle >= $min%, read since the last start (SPL-9093, owner msgs d05420ec, 942d1a7f)"
+  do_log "INFO gap skip: ask $(jq -r "$(spl_spawn_place_prio_jq)"'"\(.ask_id[0:8]) (\(.placement // ""), priority \(eprio))"' <<<"$pick") starts now: $box is $idle% idle >= $min%, read since the last start$( (( open == 0 )) || printf ', over at least %ss of it' "$open") (SPL-9093, owner msgs d05420ec, 942d1a7f; SPL-9352)"
   # shellcheck disable=SC2034 # read by spl_spawn_place_tick
   SPAWN_PLACE_GAP_PICK="$pick"
 }
 
-# 0 when ROW may skip the gap: effective priority 1, or a review, land or
-# takeover row by the band's own rule.
-spl_spawn_place_gap_row() {  # ROW
-  [[ -n "$1" ]] || return 1
-  jq -e "$(spl_spawn_place_prio_jq)"' eprio == 1' >/dev/null <<<"$1" && return 0
-  jq -e "$(spl_spawn_place_review_row_jq)"' revrow' >/dev/null <<<"$1" && spl_spawn_place_review_row_ok "$1"
+# The seconds of CPU time after the last launch ROW's reading must hold: 0 for
+# an effective priority 1 row or a review, land or takeover row by the band's
+# own rule (SPL-9093: the 20 s read), else SPAWN_PLACE_GAP_OPEN_S (90; SPL-9352).
+# 1 when that is not a whole number of seconds (one WARN): no skip.
+spl_spawn_place_gap_open_s() {  # ROW
+  local v="${SPAWN_PLACE_GAP_OPEN_S:-90}"
+  jq -e "$(spl_spawn_place_prio_jq)"' eprio == 1' >/dev/null <<<"$1" && { echo 0; return 0; }
+  jq -e "$(spl_spawn_place_review_row_jq)"' revrow' >/dev/null <<<"$1" && spl_spawn_place_review_row_ok "$1" && { echo 0; return 0; }
+  [[ "$v" =~ ^[0-9]{1,5}$ ]] || { do_log "WARN SPAWN_PLACE_GAP_OPEN_S '$v' is not a whole number of seconds: no gap skip" >&2; return 1; }
+  echo "$v"
 }
 
 # The idle mark, %: SPAWN_PLACE_GAP_SKIP_IDLE_PCT, else cnf
@@ -84,17 +93,22 @@ spl_spawn_place_gap_box() {  # ROW
 # since the last tick's (under SPAWN_PLACE_GAP_READ_S, 20 s: too short, the
 # next tick reads); a state file that cannot be read is no reading. Another
 # box: its latest box_stats sample on the hub, one per 5 min, so there the skip
-# comes at most once per sample.
-spl_spawn_place_gap_idle() {  # BOX SINCE
-  local cpu at f
+# comes at most once per sample. OPEN (s, default 0; SPL-9352): this box's
+# read spans at least that long; another box's sample is at least that long
+# after SINCE (its cpu_pct is the busy share since its previous 5 min sample,
+# so it holds OPEN s of the new lane): there an ordinary row's skip comes at
+# the first sample OPEN s after the launch, 1.5 to 6.5 min later.
+spl_spawn_place_gap_idle() {  # BOX SINCE [OPEN]
+  local cpu at f w="${SPAWN_PLACE_GAP_READ_S:-20}" o="${3:-0}"
+  (( o > w )) && w="$o"
   if [[ "$1" == "${ASKS_BOX:-}" ]]; then
     f="$(spool_asks_dir)/.place.cpu/cpu-state.json"
-    [[ -r "$f" ]] && at="$(stat -c %Y "$f" 2>/dev/null)" && (( at >= $2 && $(date +%s) - at >= ${SPAWN_PLACE_GAP_READ_S:-20} )) || return 1
+    [[ -r "$f" ]] && at="$(stat -c %Y "$f" 2>/dev/null)" && (( at >= $2 && $(date +%s) - at >= w )) || return 1
     cpu="$(spl_spawn_place_gap_sample | jq -r '.cpu_pct // empty' 2>/dev/null)"
   else
     IFS=$'\t' read -r at cpu < <(spl_lane_spool box-stats list --since 15m 2>/dev/null |
       jq -r --arg b "$1" '[.rows[]? | select(.box == $b)] | max_by(.at) // empty | "\(.at)\t\(.cpu_pct // "")"' 2>/dev/null)
-    (( $(spl_spawn_place_epoch "${at:-}") > $2 )) || return 1
+    (( $(spl_spawn_place_epoch "${at:-}") > $2 + o )) || return 1
   fi
   [[ "$cpu" =~ ^[0-9]+([.][0-9]+)?$ ]] || return 1
   awk -v c="$cpu" 'BEGIN { i = 100 - c; print (i < 0 ? 0 : int(i)) }'

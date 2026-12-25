@@ -20,6 +20,11 @@
 #      only -> no reading, the gap holds
 #   5. the mark: env, cnf, default 50, 0 = off, a bad value = no skip + WARN
 #   6. the launch arms this box's next reading (spl_spawn_place_launch)
+#   7. SPL-9352: an ordinary P2..P5 row skips too, on a reading that holds at
+#      least SPAWN_PLACE_GAP_OPEN_S (90 s) since the launch: box-b's sample
+#      100 s after it -> taken, 80 s -> waits; the same on this box; under the
+#      mark -> waits; the env value; a bad value -> no skip + WARN; a full
+#      window count here with another box free -> taken there
 # RED control: PLACE_FUNC=<origin/master's spl-spawn-place.func.sh, copied into
 # src/bash/run so its siblings load>.
 #------------------------------------------------------------------------------
@@ -49,6 +54,9 @@ mkdir -p "$(dirname "$SPL_BOX_CPU_STATE")"; echo '{}' >"$SPL_BOX_CPU_STATE"
 echo "{\"box\": \"box-a\", \"cpu_pct\": ${CPU_HERE:-null}}"
 STUB
 chmod +x "$T/collector"
+# the load pick: PICK, or PICK_FULL when the placer leaves a full box out (BOX_PICK_FULL)
+printf '%s\n' '#!/usr/bin/env bash' 'if [ -n "${BOX_PICK_FULL:-}" ]; then echo "pick=$PICK_FULL"; else echo "pick=$PICK"; fi' >"$T/pick"
+chmod +x "$T/pick"
 
 row() {  # ID PRIO [CLASS] [PLACEMENT]
   jq -n -c --arg i "$1" --argjson p "$2" --arg c "${3:-bug}" --arg pl "${4:-claude:lane-$1}" \
@@ -68,7 +76,7 @@ tick() {
   env SPOOL_ROOT="$T/spool" SPOOL_ASKS_DIR="$A" PROJ_PATH="$PROJ_ROOT" APP_PATH="$T" SPAWN_SHARE_DISPATCH=c-002@box-a \
     RHYTHM_NOW=2026-01-15T12:00Z PLACE_FUNC="$PLACE_FUNC" SPAWN_PLACE_BRIEF_DIR="$T/briefs" T="$T" A="$A" ASKS_BOX=box-a LANE_BOX=box-a \
     LANE_BOX_SPOOL_CMD="$T/collector" SPAWN_PLACE_WINDOWS_CMD="echo ${WINDOWS:-12}" \
-    SPAWN_PLACE_PICK_CMD="echo pick=${PICK:-box-b reason=idle}" "$@" bash -c '
+    PICK="${PICK:-box-b reason=idle}" PICK_FULL="${PICK_FULL:-hold reason=no box but the full one}" SPAWN_PLACE_PICK_CMD="$T/pick" "$@" bash -c '
     do_log() { printf "%s\n" "$*"; }
     source "$1/src/bash/features/spawn-agents/lib/spool-env.inc.sh"
     source "$1/src/bash/features/spawn-agents/lib/spool-asks.inc.sh"
@@ -87,7 +95,7 @@ tick() {
     spl_spawn_place_band_sample() { :; }; spl_spawn_place_burn_hub() { :; }
     spl_spawn_place_seat_take() { return 1; }; spl_spawn_place_preempt_take() { return 1; }
     spl_spawn_place_take() {  # a launch as spl_spawn_place_launch leaves it
-      jq -r .ask_id <<<"$2" >>"$T/took"; [[ -z "${HOLD:-}" ]] || return 10
+      jq -r .ask_id <<<"$2" >>"$T/took"; echo "${SPAWN_PLACE_FULL_HERE:-}" >"$T/full"; [[ -z "${HOLD:-}" ]] || return 10
       touch "$A/.place.last"; echo c-901@box-b >"$A/.place.agent"
       ! declare -F spl_spawn_place_gap_arm >/dev/null || spl_spawn_place_gap_arm; }
     spl_spawn_place_tick c-001@box-a' _ "$PROJ_ROOT" >"$T/out" 2>&1
@@ -121,9 +129,9 @@ waits && grep -q "INFO no gap skip for ask p1b: box-b is 40% idle, under 50%" "$
 launched 60; sample 49.9 20; tick "$P1Q"
 waits && pass "2 CONTROL 49.9 % idle -> waits" || fail "2 49.9: took '$(took)' $(why)"
 launched 60; sample 90 20; tick "$(q "$P2" "$(row a2b 2)")"
-waits && pass "2 CONTROL an ordinary P2 author row on an idle box -> waits" || fail "2 author: took '$(took)' $(why)"
+waits && pass "2 CONTROL an ordinary P2 author row on an idle box, read 40 s after the launch (< 90 s) -> waits" || fail "2 author: took '$(took)' $(why)"
 launched 60; sample 90 20; tick "$(q "$P2" "$(row n1 2 bug claude:c003-takeover-redo)" "$(row n2 2 bug claude:c003-landing)" "$(row n3 2 bug claude:c003-panel-seat-no-ui-swap)")"
-waits && pass "2 CONTROL near slugs (-takeover-redo, -landing, -panel-seat-no-ui-swap) -> wait" || fail "2 near: took '$(took)' $(why)"
+waits && pass "2 CONTROL near slugs (-takeover-redo, -landing, -panel-seat-no-ui-swap) are ordinary rows: read 40 s after the launch -> wait" || fail "2 near: took '$(took)' $(why)"
 launched 60; sample 90 20; tick "$(q "$(row F 2 feature | jq -c '.flag = "urgent"')" "$(row R 2 bug grok:c003-spl1-reviewer)")"
 waits && pass "2 CONTROL a flagged author row the band takes first -> the gap holds, the order does not change" || fail "2 flag: took '$(took)' $(why)"
 launched 60; echo '{"rows": []}' >"$T/stats.json"; tick "$P1Q"
@@ -133,7 +141,7 @@ waits && pass "2 CONTROL a sample with no cpu_pct -> waits" || fail "2 null cpu:
 
 # 3. every other rule stays --------------------------------------------------------
 launched 60; sample 90 20; WINDOWS=40 tick "$P1Q"
-[[ -z "$(took)" ]] && grep -q "hold: agent windows 40 >= the ceiling 40" "$T/out" && pass "3 the window ceiling holds" || fail "3 windows: took '$(took)' $(why)"
+[[ -z "$(took)" ]] && grep -q "hold: agent windows 40 >= the ceiling 40" "$T/out" && pass "3 the window ceiling holds while no other box takes the row" || fail "3 windows: took '$(took)' $(why)"
 launched 60; sample 90 20; PICK="hold reason=every box CORDONED" tick "$P1Q"
 [[ -z "$(took)" ]] && pass "3 the load pick's hold (load, cordon) holds" || fail "3 pick: took '$(took)' $(why)"
 launched 60; ago 300 "$A/.place.agent"; sample 90 20; tick "$P1Q"
@@ -192,6 +200,29 @@ else echo "SKIP: 5 cnf (no yq)"; fi
 # 6. the launch path arms the reading ------------------------------------------------
 n="$(sed -n '/^spl_spawn_place_launch()/,/^}/p' "$PLACE_FUNC" | grep -A1 '>"$(spool_asks_dir)/.place.agent"' | grep -c '^ *spl_spawn_place_gap_arm;')"
 [[ "$n" == 1 ]] && pass "6 spl_spawn_place_launch arms this box's reading right after it names the lane" || fail "6 arm: $n"
+
+# 7. SPL-9352: every row skips on an idle box, on a reading of 90 s or more ---------
+AQ="$(q "$P2")"
+launched 120; sample 90 20; tick "$AQ"
+takes a2 && grep -q "INFO gap skip: ask a2 (claude:lane-a2, priority 2) starts now: box-b is 90% idle >= 50%, read since the last start, over at least 90s of it" "$T/out" &&
+  pass "7 an ordinary P2 row, box-b's sample 100 s after the launch, 90 % idle -> taken" || fail "7 p2: took '$(took)' $(why)"
+launched 120; sample 90 20; tick "$(q "$(row a5 5 feature)")"
+takes a5 && pass "7 an ordinary P5 row the same -> taken" || fail "7 p5: took '$(took)' $(why)"
+launched 120; sample 90 40; tick "$AQ"
+waits && pass "7 CONTROL box-b's sample 80 s after the launch (< 90 s) -> waits" || fail "7 80s: took '$(took)' $(why)"
+launched 120; sample 40 20; tick "$AQ"
+waits && grep -q "box-b is 40% idle, under 50%" "$T/out" && pass "7 CONTROL 40 % idle -> waits" || fail "7 40: took '$(took)' $(why)"
+launched 120; here 100; PICK="box-a reason=idle" tick "$AQ" CPU_HERE=5
+takes a2 && pass "7 this box, read over 100 s since the launch -> taken" || fail "7 here: took '$(took)' $(why)"
+launched 120; here 80; PICK="box-a reason=idle" tick "$AQ" CPU_HERE=5
+waits && pass "7 CONTROL this box, read over 80 s -> waits" || fail "7 here 80: took '$(took)' $(why)"
+launched 60; sample 90 20; tick "$AQ" SPAWN_PLACE_GAP_OPEN_S=30
+takes a2 && pass "7 SPAWN_PLACE_GAP_OPEN_S=30, a sample 40 s after the launch -> taken" || fail "7 env: took '$(took)' $(why)"
+launched 120; sample 90 20; tick "$AQ" SPAWN_PLACE_GAP_OPEN_S=9o
+waits && grep -q "WARN SPAWN_PLACE_GAP_OPEN_S '9o'" "$T/out" && pass "7 a bad SPAWN_PLACE_GAP_OPEN_S -> no skip, one WARN" || fail "7 bad: took '$(took)' $(why)"
+launched 120; sample 90 20; WINDOWS=40 PICK_FULL="box-b reason=idle" tick "$AQ"
+takes a2 && [[ "$(cat "$T/full")" == box-a ]] && pass "7 this box at 40 windows, the pick without it names box-b -> taken, the launch told this box is full" ||
+  fail "7 full here: took '$(took)' full '$(cat "$T/full" 2>/dev/null)' $(why)"
 
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }

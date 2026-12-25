@@ -231,6 +231,14 @@ once (**Multicast**).
   archived topic, one already paused, or one whose archive setting does not
   allow you) is left as it is and counted as skipped, never as a failure;
   each topic you paused shows the **Paused** badge.
+- **Mark as read**: clicking **Mark as read** in the selection bar, after
+  **Pause**, marks every selected topic as read without opening any, also the
+  ones **Select all N matching** added. The counts on the cards, in the left
+  pane and on the Flow tab drop at once, stay so after a reload and follow you
+  to your other devices; a message that comes later counts as new again. A
+  topic with nothing new is left as it is and counted as skipped. For one
+  topic, use **Mark as read** in its card's menu. On a phone, swipe the
+  bar's buttons sideways to reach it.
 - **Free up**: clicking **Free up** in the selection bar opens a menu with
   **Free up resources**, **Close lanes**, **Close** and **Discard**, the topic
   card menu's four actions. **Close** and **Discard** ask once, naming how many

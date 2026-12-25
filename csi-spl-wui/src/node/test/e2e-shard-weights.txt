@@ -240,6 +240,8 @@
 # refresh measures CI.
 # message-tags-filter (spec 212 M3, SPL-9440) is new: 10 s with the R7 W1-W4 checks, its one runner line on a generated mock
 # bundle (n=1, 2026-12-24), until a refresh measures CI.
+# topic-mark-read (SPL-9447) is new: 27 s, its local runs on a generated mock bundle
+# (n=3, 2026-12-25), until a refresh measures CI.
 tests/e2e/about-page.test.mjs 7
 tests/e2e/act-as.test.mjs 13
 tests/e2e/add-to-note.test.mjs 138
@@ -695,6 +697,7 @@ tests/e2e/topic-loops-dialog.test.mjs 10
 tests/e2e/topic-loops-phone.test.mjs 12
 tests/e2e/topic-issue-row-close-x.test.mjs 24
 tests/e2e/topic-loops-silent.test.mjs 10
+tests/e2e/topic-mark-read.test.mjs 27
 tests/e2e/topic-menu-jump-lane.test.mjs 4
 tests/e2e/topic-menu-open-pane.test.mjs 7
 tests/e2e/topic-menu-parity.test.mjs 15

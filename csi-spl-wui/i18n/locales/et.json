@@ -5299,6 +5299,7 @@
       "resume": "Jätka",
       "paused": "Peatatud: {done}/{total}",
       "resumed": "Jätkatud: {done}/{total}",
+      "marked_read": "Loetuks märgitud: {done}/{total}",
       "skipped": "({count} vahele jäetud)"
     }
   },

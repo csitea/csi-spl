@@ -5299,6 +5299,7 @@
       "resume": "Resume",
       "paused": "Paused: {done} of {total}",
       "resumed": "Resumed: {done} of {total}",
+      "marked_read": "Marked as read: {done} of {total}",
       "skipped": "({count} skipped)"
     }
   },

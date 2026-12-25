@@ -5299,6 +5299,7 @@
       "resume": "Hervatten",
       "paused": "Gepauzeerd: {done} van {total}",
       "resumed": "Hervat: {done} van {total}",
+      "marked_read": "Gemarkeerd als gelezen: {done} van {total}",
       "skipped": "({count} overgeslagen)"
     }
   },

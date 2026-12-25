@@ -5299,6 +5299,7 @@
       "resume": "Jatka",
       "paused": "Tauotettu: {done}/{total}",
       "resumed": "Jatkettu: {done}/{total}",
+      "marked_read": "Merkitty luetuksi: {done}/{total}",
       "skipped": "({count} ohitettu)"
     }
   },

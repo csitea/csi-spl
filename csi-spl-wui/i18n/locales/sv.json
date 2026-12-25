@@ -5299,6 +5299,7 @@
       "resume": "Återuppta",
       "paused": "Pausade: {done} av {total}",
       "resumed": "Återupptagna: {done} av {total}",
+      "marked_read": "Markerade som lästa: {done} av {total}",
       "skipped": "({count} hoppades över)"
     }
   },

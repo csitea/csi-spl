@@ -97,6 +97,8 @@ const props = defineProps<{
   aiMsg?: unknown
   /** t1 b6c742f0: told the i18n key when an AI action fails (the menu is closed by then, so no emit) */
   aiFail?: (key: string) => void
+  /** SPL-9447: a topic card with new messages: offer Mark as read */
+  unread?: boolean
   /** spec 212 5.2 (SPL-9441): a mirrored comment: no Add emoji and no AI actions */
   readonly?: boolean
 }>()
@@ -105,6 +107,7 @@ const emit = defineEmits<{
   close: []
   escape: []
   open: []
+  'mark-read': []
   parent: []
   edit: []
   copy: []
@@ -196,6 +199,7 @@ function withSelect<T extends { id: string }>(list: T[]): (T | typeof SELECT_ITE
 const topicItems = computed(() => withFreeItems(msgMenuItems({
   touch: sheet.value,
   readonly: props.readonly,
+  unread: props.unread,
   kind: props.kind,
   editable: props.editable,
   mergePrev: props.mergePrev,
@@ -229,6 +233,7 @@ function withKeys<T extends { id: string }>(list: T[]): (T & { keyHint?: string 
 /* UiPointMenu skips a disabled entry and emits close after this */
 function choose(id: string) {
   if (id === 'open') emit('open')
+  else if (id === 'mark-read') emit('mark-read')
   else if (id === 'jump-lane') { if (lane.link.value) void aiDeps.router.push(aiDeps.localePath(lane.link.value)) }
   else if (id === 'parent') emit('parent')
   else if (id === 'edit') emit('edit')

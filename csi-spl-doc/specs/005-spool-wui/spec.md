@@ -256,7 +256,10 @@ opening it.
   per channel. Check: `tests/unit/notify.test.mjs`. US7, OQ-W4 (a).
 - **FR-015** — Implemented (`7e3f9af`, `6618f03`): read cursors are local per client in
   `localStorage` (`spool.read-cursors`). Hub-synced cursors are OQ-W5 (b) /
-  003 OQ-CH2 (b), later. US7, OQ-W5 (a).
+  003 OQ-CH2 (b), later. US7, OQ-W5 (a). SPL-9447: a discussion is marked read
+  without opening it, from its card's menu or, for every ticked one, from the
+  selection bar (`../186-multicast-prompt/spec.md` 7.1.8), with this same
+  cursor and its hub sync (`src/utils/read-sync.mjs`).
 
 - **FR-016** — Implemented (CLE-34990, `./contracts/events-v1.md`): every error the WUI shows
   also slides in as a **snackbar from the top** (`src/utils/error-snackbar.mjs`,

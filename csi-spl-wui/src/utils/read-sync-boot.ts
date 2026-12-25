@@ -57,10 +57,12 @@ export function seedDms(api: Api, path: string, seed: () => unknown) {
  * A read just moved here (a topic opened): send it now, not on the next
  * tick, so the hub's flow frame drops the counts while the reader looks.
  * The mock has no hub: its Flow counts are read again from the cursors.
+ * `all`: a selection marked read (SPL-9447) may hold more marks than one
+ * write; they all go now, not 200 per tick.
  */
-export function pushReads(api: Api) {
+export function pushReads(api: Api, all = false) {
   startReadSync(api)
-  if (sync) void sync.push()
+  if (sync) void (all ? sync.pushAll() : sync.push())
   if (api.mock) void import('~/stores/flow').then((m) => m.useFlowStore().readCounts())
 }
 

@@ -5299,6 +5299,7 @@
       "resume": "חידוש",
       "paused": "הושהו: {done} מתוך {total}",
       "resumed": "חודשו: {done} מתוך {total}",
+      "marked_read": "סומנו כנקראו: {done} מתוך {total}",
       "skipped": "({count} דולגו)"
     }
   },

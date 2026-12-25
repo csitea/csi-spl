@@ -621,9 +621,14 @@ spl_spawn_place_land_brief() {  # BRIEF
 # SPL-9429: a review seat that may pass (spl_spawn_q_p1_review_pass) stays,
 # marked _pp = the priority-1 rows it passes; the tick starts it only on a
 # room hold, past it (spl_spawn_place_seat_take), never on a free place.
+# SPL-9515: they hold also while a priority-1 discussion has an unfinished
+# issue, whatever the queue holds (spl_spawn_q_p1_r); the same INFO line says
+# how many are left. A hub that did not say holds them too, one WARN a tick.
 spl_spawn_place_p1_hold() {  # ALL MARKED_ROWS
   local id row ahead held=() pass=() rc=0
   spl_spawn_q_p1_r "$1" || rc=$?
+  [[ -z "$SPL_SPAWN_P1_UNREAD" ]] ||
+    do_log "WARN PRIO-01 first (SPL-9515): the hub did not say whether a priority-1 discussion has an unfinished issue: every row below priority 1 holds" >&2
   [[ -z "$SPL_SPAWN_P1_STUCK" ]] ||
     do_log "INFO PRIO-01 first (SPL-8402): priority-1 row(s) that cannot start hold no row: ${SPL_SPAWN_P1_STUCK//$'\n'/; }" >&2
   if (( rc != 0 )); then
@@ -635,11 +640,11 @@ spl_spawn_place_p1_hold() {  # ALL MARKED_ROWS
     spl_spawn_q_p1_holds "$row" || continue
     if spl_spawn_q_p1_review_pass "$row"; then pass+=("$id"); continue; fi
     held+=("$id")
-    spl_spawn_place_wait "$id" "PRIO-01 first: priority-1 row(s) not started: $ahead (SPL-8310)"
+    spl_spawn_place_wait "$id" "PRIO-01 first: $SPL_SPAWN_P1_WHY"
   done < <(jq -r "$(spl_spawn_place_prio_jq)"' .[] | select(.state == "queued" and eprio != 1) | "\(.ask_id)\t\(tojson)"' <<<"$2")
   spl_spawn_place_wait_keep held "$(printf '%s\n' "${held[@]}")" "^PRIO-01 first: "
   (( ${#held[@]} == 0 )) ||
-    do_log "INFO PRIO-01 first (SPL-8310): ${#held[@]} row(s) below priority 1 hold ($(printf '%s\n' "${held[@]}" | cut -c1-8 | paste -sd' ')): priority-1 row(s) not started: $ahead" >&2
+    do_log "INFO PRIO-01 first (SPL-8310): ${#held[@]} row(s) below priority 1 hold ($(printf '%s\n' "${held[@]}" | cut -c1-8 | paste -sd' ')): $SPL_SPAWN_P1_WHY" >&2
   jq -c --argjson h "$(spl_spawn_place_json_ids "${held[@]}")" --argjson p "$(spl_spawn_place_json_ids "${pass[@]}")" --arg a "$ahead" \
     '[.[] | .ask_id as $i | select($h | index($i) | not) | if ($p | index($i)) != null then ._pp = $a else . end]' <<<"$2"
 }
@@ -1508,6 +1513,7 @@ spl_spawn_place_seat_alarm() {  # HOLDER MARKED_ROWS
   while IFS=$'	' read -r id place min; do
     spl_spawn_after_held "$place" && continue
     why="$(awk -F'	' -v i="$id" '$1 == i { print $3; exit }' "$d/.place.wait" 2>/dev/null)"
+    [[ "$why" != "PRIO-01 first: "*"(SPL-9515)" ]] || continue  # the owner's order holds it, not a box
     [[ "$why" != "no room: "* ]] || why=""  # the room hold's own line (gap 4): judged afresh, without the gap
     if [[ -z "$why" ]]; then
       [[ -n "$room" ]] || room="$(SPAWN_PLACE_GAP_MIN=0 spl_spawn_place_no_room)" || room="-"

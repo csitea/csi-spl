@@ -42,6 +42,7 @@ var operatorCallers = map[string]string{
 	"pruneCommitted":             "Sweep's committed-delivery prune (spec 059 S4), global by design; no route",
 	"backfillSearchSig":          "Sweep's search_sig backfill (rdb 0135): signs pre-trigger long rows of every tenant, global by design; no route",
 	"ConsumerLag":                "consumer lag report (spec 059 S4), fleet-wide by design; no route",
+	"PrioOneOpenIssues":          "ask_op list of the orch queue (spec 150 3.4.1, SPL-9515): the unfinished issues of every workspace's priority-1 discussions, READ ONLY, ids and keys, no text; the hub asks for all only for a box of the operator workspace and answers counts, topic ids and that workspace's own keys",
 	"SweepClones":                "act-as clone expiry (hub sweeper goroutine), global by design; no route",
 	"ClaimInvoiceReminders":      "monthly invoice reminder tick (spec 181 B12, hub goroutine): every workspace's unpaid invoice past its due date, claimed once; no route",
 	"OverdueInvoices":            "GET /v1/operator/invoices/overdue (spec 181 B13, gap G14): every workspace's unpaid invoice past its due date, READ ONLY; the operator workspace's admin only (operatorActor)",

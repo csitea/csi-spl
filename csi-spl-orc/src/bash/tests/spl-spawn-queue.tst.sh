@@ -230,6 +230,7 @@
 #      one DRY_RUN line; DRY_RUN=yes is refused; CONTROL: unset queues
 #------------------------------------------------------------------------------
 set -uo pipefail
+export SPOOL_TEST=1 SPAWN_PLACE_P1_OPEN='{"discussions":0,"issues":0,"topics":[],"keys":[]}'  # SPL-9515: no priority-1 discussion left
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 PROJ_ROOT=$(cd "$TEST_DIR/../../.." && pwd)
 fails=0
@@ -1466,7 +1467,7 @@ on pc do_spl_spawn_enqueue ASK_ID="$P3" SPAWN_CLASS=bug >/dev/null 2>&1
 on pc do_spl_spawn_enqueue ASK_ID="$P1" SPAWN_CLASS=feature >/dev/null 2>&1
 out="$(on pc do_spl_spawn_queue SPAWN_QUEUE_SHARE=0 HUB_PRIOS="{\"$D1\": 1, \"$D5\": 5}" 2>&1)"
 qpos() { grep -E "^[0-9]+/[0-9]+ +$2 +$3 +${1:0:8} " <<<"$out" | cut -d/ -f1; }
-[[ "$(head -1 <<<"$out")" =~ ^POS\ +PRIO\ +CLASS\ +ASK ]] && [[ -n "$(qpos "$P1" 1 feature)" && -n "$(qpos "$P3" 3 bug)" && -n "$(qpos "$P5" 5 bug)" ]] &&
+[[ "$(sed -n 1p <<<"$out")" == "PRIO-01: "* && "$(sed -n 2p <<<"$out")" =~ ^POS\ +PRIO\ +CLASS\ +ASK ]] && [[ -n "$(qpos "$P1" 1 feature)" && -n "$(qpos "$P3" 3 bug)" && -n "$(qpos "$P5" 5 bug)" ]] &&
   (( $(qpos "$P1" 1 feature) < $(qpos "$P3" 3 bug) && $(qpos "$P3" 3 bug) < $(qpos "$P5" 5 bug) )) &&
   pass "20. C405: the PRIO column shows 1 (a feature), 3 (no discussion) and 5, priority ahead of class" || fail "20. C405 PRIO column: $out"
 [[ "$(on pc do_spl_spawn_queue SPAWN_QUEUE_FORMAT=json HUB_PRIOS="{\"$D1\": 1}" 2>/dev/null | jq -r --arg a "$P1" '.queue[] | select(.ask_id == $a) | .priority')" == 1 ]] &&

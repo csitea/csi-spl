@@ -993,10 +993,58 @@ on `origin/master` `bf585dc99`):
 | prio | meaning |
 |---|---|
 | 1 | start now, even if lanes at 3, 4 or 5 must be paused or stopped |
-| 2 | start as soon as resources free up, ahead of the rest of the queue |
+| 2 | start as soon as resources free up, ahead of the rest of the queue, and no priority-1 discussion has an unfinished issue (this and every lower row; owner 2026-12-25, below) |
 | 3 | start while there are free resources, in queue order (no jumping), and nothing at 1 is queued (owner 2026-12-17) |
 | 4 | start when there are resources and nothing at 1-3 is queued |
 | 5 | start when there are resources and nothing at 1-4 is queued |
+
+**Every priority-1 discussion first, to its last issue (SPL-9515).** Owner
+HUM-10, t1 `587aedf5`, 2026-12-25: "You should not start anything prio non 1
+unlesd you have finnished ALL of the prio 1 discussions with all of their
+topics" (msg `682cfe6f`), "THIS IS THE DEFINITION OF PRIO 1" (msg `d89c543a`),
+"Now a prio 01 issue cannot pause anoyher prio-01 issue unless the orchestrator
+desides" (msg `7f8959d5`). It is stricter than PRIO-01 first (SPL-8310, spec 206
+section 2.13), which looks only at the queue, and it goes before every rule
+below:
+
+- **The rule.** While a discussion set to priority 1 has a linked issue that is
+  not finished, no queued row of effective priority 2..5 starts, on any box,
+  whether or not a priority-1 row is queued.
+- **Finished** = status `done` or `diss` (`IssueClosed`,
+  `csi-spl-api/src/go/spool-hub-api/internal/store/issues.go`), archived or
+  deleted. `eval`, `todo`, `wip`, `blocked`, `onhold` and `qas` are not
+  finished. An archived discussion, an archived workspace, a workspace's default
+  discussion and a link made to another workspace's topic by the operator route
+  do not count. An epic linked to the discussion counts like any issue.
+- **Whose discussions.** Every workspace's; one set to 1 outside the operator
+  workspace counts only when an owner of the operator workspace set it
+  (SPL-5933, as for the issues' priorities in 3.4 item 4).
+- **The read.** The hub's list of the orch queue carries
+  `p1_open: {discussions, issues, topics, keys}` (`internal/hub/fleet_prio_one_open.go`,
+  one query, `internal/store/prio_one_open.go`), so a tick reads the queue and
+  this in one answer. `spl_spawn_q_rows` puts the counts on every row.
+- **What counts as priority 1** besides a priority-1 row and a `ci` row: a review
+  seat, takeover, rewrite or LAND row of such an issue, by its issue key, the
+  `spl<N>` in its slug or its discussion (`spl_spawn_q_p1_promote`). A row a
+  priority-1 row waits on through `After:` is not held either (SPL-8310). An
+  author row of such an issue needs priority 1 itself.
+- **No way past it.** The gate (`spl_spawn_q_p1_r`, read by the placer's
+  `spl_spawn_place_p1_hold` and the claim's `spl_spawn_claim_p1`) takes the
+  lower rows out before the barrier below, so neither the Q10 = C / Q12 = C grace
+  time, nor a priority-1 row that cannot start (SPL-8402), nor a review seat past
+  a room hold (SPL-9429) lets one through. When no such issue is left, those
+  rules hold as written below.
+- **Priority 1 never holds priority 1**: only the queue order, the box limits and
+  an explicit decision of the orchestrator do. A stuck priority-1 row keeps its
+  own hold reason and the next one is placed.
+- **It fails closed.** An answer without `p1_open` (a failed read, an older hub)
+  is "not known", never "none left": the lower rows hold and the placer logs one
+  `WARN` a tick.
+- **What you see.** Each held row waits on `PRIO-01 first: N priority-1
+  discussion(s) with M unfinished issue(s) left (SPL-9515)`, one `INFO` line a
+  tick says the same, and it is the first line of `do_spl_spawn_queue`.
+- **Tests**: `csi-spl-orc/src/bash/tests/spl-spawn-place-p1-open.tst.sh`,
+  `TestPrioOneOpenIssues` (store), `TestAskListPrioOneOpen` (hub).
 
 **Hard unfiltered priority barrier across the queue and the placer (Q9 = B, with Q10 = C / Q12 = C grace auto-unblock and Q11 = B / Q13 = A review-seat barrier).**
 

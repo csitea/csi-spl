@@ -18,9 +18,16 @@
 #   6. a table that is missing, has an empty list or a line of another form:
 #      no tier, rc 1, and two reviewers, never one by accident
 #   7. do_spl_risk_tier on real commits: a rename out of csi-spl-rdb/ is
-#      high; a path that is no UTF-8 is still read; an unknown sha is rc 1
+#      high, so is a deleted file; a path that is no UTF-8 is still read; an
+#      unknown sha is rc 1
 #   8. spl_review_high_risk (the pair of do_spl_review_standing): 0 for each
-#      area of 3 and for the store, 1 for docs and plain code
+#      area of 3 and for the store, 1 for docs and plain code; a stale
+#      origin/master is fetched first (W2: a high commit landed since is not
+#      this change's); a failed fetch or an unknown sha is two reviewers
+#   9. the Python reader (delivery graph, risk.py) and this one give the same
+#      tier: for every row of the shared table tests/risk_tier_paths.tsv of
+#      the delivery graph (its test_units.py reads the same rows) and for
+#      every tracked path of the repo
 #   RISK_TIER_FUNC / REVIEW_STANDING_FUNC point the test at another copy.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -77,6 +84,26 @@ AREAS=("schema csi-spl-rdb/src/sql/postgres/spool-hub/0999_x.sql csi-spl-rdb/"
   "invoices* $IN/store/invoices_overdue.go **/invoices*.go"
   "*_invoices* $IN/hub/operator_invoices.go **/*_invoices*.go"
   "invoice_reminder* $IN/hub/invoice_reminder.go **/invoice_reminder*.go"
+  # the gates of the hub and the store under another name (W1 of the first review)
+  "join_tokens* $IN/hub/join_tokens_operator.go internal/hub/join_tokens*.go"
+  "store-join_tokens* $IN/store/join_tokens_postgres.go internal/store/join_tokens*.go"
+  "fleet_enrol* $IN/hub/fleet_enrol.go internal/hub/fleet_enrol*.go"
+  "store-fleet_enrol* $IN/store/fleet_enrol.go internal/store/fleet_enrol*.go"
+  "ws $IN/hub/ws.go internal/hub/ws.go"
+  "box_lock_routes* $IN/hub/box_lock_routes.go internal/hub/box_lock_routes*.go"
+  "human-keys $IN/hub/keys.go internal/hub/keys.go"
+  "store-human_keys* $IN/store/human_keys.go internal/store/human_keys*.go"
+  "vendor_keys* $IN/hub/vendor_keys.go internal/hub/vendor_keys*.go"
+  "vendor_key_lease* $IN/hub/vendor_key_lease.go internal/hub/vendor_key_lease*.go"
+  "embed_jwt* $IN/hub/embed_jwt.go internal/hub/embed_jwt*.go"
+  "sign_in_emails* $IN/hub/sign_in_emails.go internal/hub/sign_in_emails*.go"
+  "store-sign_in_emails* $IN/store/sign_in_emails.go internal/store/sign_in_emails*.go"
+  "member_password_reset* $IN/hub/member_password_reset.go internal/hub/member_password_reset*.go"
+  "upload_token* $IN/hub/upload_token.go internal/hub/upload_token*.go"
+  "resolve $IN/hub/resolve.go internal/hub/resolve.go"
+  "privacy* $IN/hub/privacy.go internal/hub/privacy*.go"
+  "operator $IN/hub/operator.go internal/hub/operator.go"
+  "operator_workspaces* $IN/hub/operator_workspaces.go internal/hub/operator_workspaces*.go"
   "terraform csi-spl-iac/src/terraform/030-cloud-run-hub/main.tf src/terraform/"
   "workflows .github/workflows/10_ci-quality.yml .github/workflows/"
   "cnf-terraform csi-spl-cnf/csi-spl/prd/tf/030-cloud-run-hub.vars.tfvars csi-spl-cnf/csi-spl/*/tf/")
@@ -112,6 +139,9 @@ is medium "$IN/hub/doc_author.go"
 is medium "$IN/marketing/linkedin_oauth.go"
 is medium "$IN/hub/signing_x.go"
 is low "$IN/hub/author_only_test.go"
+# a plain hub or store file stays medium, also next to a named gate
+for p in hub/topic_pause.go hub/workspace_tokens.go hub/vendor_token.go hub/ws_maxlife.go hub/wsdoc_tree.go \
+  hub/operator_deploys.go hub/server.go store/topic_pause.go store/workspace_tokens.go; do is medium "$IN/$p"; done
 
 # --- 5. nothing got weaker ----------------------------------------------------
 OLD='^csi-spl-rdb/|^csi-spl-api/src/go/spool-hub-api/internal/(store|auth)/|spl-push-master|spl-land-|lane-rebase-tick|land-train'
@@ -151,6 +181,9 @@ commit_of() {
 out="$(RISK_REPO="$R" RISK_SHA="$("${G[@]}" rev-parse HEAD)" do_spl_risk_tier)"
 if [[ "$out" == "tier=high pair=yes files=2"* && "$out" == *"high csi-spl-rdb/0001_x.sql"* && "$out" == *"low csi-spl-doc/x.md"* ]]; then
   pass "7 a rename out of csi-spl-rdb/ is high"; else fail "7 rename: $out"; fi
+"${G[@]}" switch -q -C del refs/remotes/origin/master --no-track && "${G[@]}" rm -q csi-spl-rdb/0001_x.sql && "${G[@]}" commit -qm del
+out="$(RISK_REPO="$R" RISK_SHA="$("${G[@]}" rev-parse HEAD)" do_spl_risk_tier)"
+if [[ "$out" == "tier=high pair=yes files=1"* ]]; then pass "7 a deleted file counts"; else fail "7 deleted: $out"; fi
 sha="$(commit_of bytes "$IN/auth/"$'\xff.go')"
 out="$(RISK_REPO="$R" RISK_SHA="$sha" do_spl_risk_tier)"
 if [[ "$out" == "tier=high pair=yes files=1"* ]]; then pass "7 a path that is no UTF-8 is read"; else fail "7 bytes: $out"; fi
@@ -159,6 +192,8 @@ if (( rc == 1 )) && [[ "$out" == "FATAL "* ]]; then pass "7 an unknown sha is rc
 
 # --- 8. the pair of do_spl_review_standing ------------------------------------
 export REVIEW_STANDING_REPO="$R"
+git -c init.defaultBranch=master init -q --bare "$T/origin.git" && "${G[@]}" remote add origin "$T/origin.git" &&
+  "${G[@]}" push -q origin refs/remotes/origin/master:refs/heads/master
 for a in "${AREAS[@]}" "store $IN/store/x.go -"; do
   read -r name p _ <<<"$a"
   if spl_review_high_risk "$(commit_of h "$p")"; then pass "8 $name: two reviewers"; else fail "8 $name: one reviewer for $p"; fi
@@ -166,6 +201,52 @@ done
 for p in csi-spl-doc/x.md csi-spl-wui/src/x.vue; do
   if spl_review_high_risk "$(commit_of l "$p")"; then fail "8 two reviewers for $p"; else pass "8 one reviewer: $p"; fi
 done
+
+# W2: master moved on by a high commit, the plain change is on top of it, this clone's origin/master is the old one
+old="$("${G[@]}" rev-parse refs/remotes/origin/master)"
+"${G[@]}" push -q origin "$(commit_of landed csi-spl-rdb/0002_y.sql):refs/heads/master"
+"${G[@]}" switch -q -C plain landed && echo x >"$R/plain.txt" && "${G[@]}" add plain.txt && "${G[@]}" commit -qm plain
+sha="$("${G[@]}" rev-parse HEAD)"; "${G[@]}" update-ref refs/remotes/origin/master "$old"
+if spl_review_high_risk "$sha"; then fail "8 a stale origin/master: two reviewers for a plain change"; else pass "8 a stale origin/master is fetched: one reviewer for a plain change"; fi
+if spl_review_high_risk 1234567890123456789012345678901234567890 >/dev/null 2>&1; then pass "8 an unknown sha: two reviewers"; else fail "8 an unknown sha: one reviewer"; fi
+"${G[@]}" remote set-url origin "$T/gone.git"
+if spl_review_high_risk "$sha" >/dev/null 2>&1; then pass "8 the fetch of origin master fails: two reviewers"; else fail "8 a failed fetch: one reviewer"; fi
+
+# --- 9. the Python and the Bash reading -----------------------------------------
+PYDIR="$PROJ_ROOT/lib/python/delivery-graph"
+# py_tiers: `<tier> <path>` for each NUL-ended path on stdin, by risk.py (its
+# package __init__ needs langgraph, which the box has not: the module alone)
+py_tiers() {
+  python3 -c '
+import sys, types
+d = sys.argv[1]
+pkg = types.ModuleType("delivery_graph"); pkg.__path__ = [d + "/delivery_graph"]
+sys.modules["delivery_graph"] = pkg
+from delivery_graph import risk
+for p in sys.stdin.buffer.read().decode("utf-8", "surrogateescape").split("\0"):
+    if p:
+        sys.stdout.buffer.write((risk.classify([p]) + " " + p + "\n").encode("utf-8", "surrogateescape"))
+' "$PYDIR"
+}
+# sh_tiers: the same by spl_risk_rx, as do_spl_risk_tier prints it
+sh_tiers() {
+  local high low p; local -x LC_ALL=C
+  high="$(spl_risk_rx high)" && low="$(spl_risk_rx low)" || return 1
+  while IFS= read -r -d '' p; do
+    if [[ "$p" =~ $high ]]; then echo "high $p"; elif [[ "$p" =~ $low ]]; then echo "low $p"; else echo "medium $p"; fi
+  done
+}
+n=0
+while IFS=$'\t' read -r want p; do
+  [[ -n "$want" && "$want" != "#"* ]] || continue
+  n=$((n + 1)); got="$(spl_risk_tier <<<"$p")"
+  [[ "$got" == "$want" ]] || fail "9 $p: want $want, got $got"
+done <"$PYDIR/tests/risk_tier_paths.tsv"
+if (( n > 50 )); then pass "9 the $n rows of risk_tier_paths.tsv read"; else fail "9 only $n rows in risk_tier_paths.tsv"; fi
+git -C "$APP_ROOT" ls-files -z | py_tiers >"$T/py.txt"; git -C "$APP_ROOT" ls-files -z | sh_tiers >"$T/sh.txt"
+n="$(grep -c . "$T/sh.txt")"
+if (( n > 5000 )) && cmp -s "$T/py.txt" "$T/sh.txt"; then pass "9 Python and Bash give the same tier for all $n tracked paths"
+else fail "9 $n tracked paths: $(diff "$T/py.txt" "$T/sh.txt" | sed -n 1,5p)"; fi
 
 echo "spl-risk-tier: ${fails} failure(s)"
 exit $((fails > 0))

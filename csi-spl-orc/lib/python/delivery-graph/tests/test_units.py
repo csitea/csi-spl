@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from delivery_graph import risk
@@ -55,6 +57,30 @@ def test_classify(files: list[str], tier: str) -> None:
 def test_docs_tests_only_needs_at_least_one_file() -> None:
     assert not risk.is_docs_tests_only([])
     assert risk.is_docs_tests_only(iter(["csi-spl-doc/x.md"]))
+
+
+def _tier_rows() -> list[tuple[str, str]]:
+    text = (Path(__file__).parent / "risk_tier_paths.tsv").read_text(encoding="utf-8")
+    rows = [ln.split("\t") for ln in text.splitlines() if not ln.startswith("#")]
+    return [(tier, path) for tier, path in rows]
+
+
+def test_python_and_bash_read_the_same_tier() -> None:
+    """spl-risk-tier.tst.sh holds the bash classifier to the same rows."""
+    rows = _tier_rows()
+    assert [(risk.classify([path]), path) for _, path in rows] == rows
+
+
+def test_the_shared_rows_name_every_glob() -> None:
+    paths = [path for _, path in _tier_rows()]
+    tiers = risk.read_tiers(risk.TIERS_FILE.read_text(encoding="utf-8"))
+    unnamed = [
+        glob
+        for globs in tiers.values()
+        for glob in globs
+        if not any(risk._regex([glob]).fullmatch(path) for path in paths)
+    ]
+    assert unnamed == []
 
 
 def test_read_tiers_reads_the_lists_and_refuses_any_other_line() -> None:

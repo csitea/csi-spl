@@ -83,11 +83,16 @@ Numbering: `do_spl_numbered_id_check` (`NUMBERED_ID_CMD=next NUMBERED_ID_KIND=sp
 - **The gap**: Global `CLAUDE.md` and `MEMORY.md` accumulate prose rules and historical incidents, consuming context tokens on every turn across every agent without a size ceiling or stale-entry pruning check.
 - **Proposed rule**:
   1. Prune `spool-install/assets/claude/claude-md/*.md` to concise imperative rules + pointers (target ceiling `<= 250` total lines across all fragments) and prune `MEMORY.md` index to active pointers (`<= 120` lines).
-  2. Enforce a deterministic line-count ceiling in `csi-spl-orc/src/bash/features/spool-install/tests/test-claude-md-budget.sh` (and a memory-index line/broken-link check in `test-y20-agy-memory.sh`). Because `MEMORY.md` is a per-user file under `$HOME/.claude/projects/.../memory/MEMORY.md` (not tracked in git), the test reads `CLAUDE_MEMORY_FILE` (a fixture file in hermetic CI runs, or the active `MEMORY.md` locally).
+  2. Enforce a deterministic line-count ceiling in `csi-spl-orc/src/bash/features/spool-install/tests/test-claude-md-budget.sh`, which also holds the memory-index line and broken-link check. Because `MEMORY.md` is a per-user file under `$HOME/.claude/projects/.../memory/MEMORY.md` (not tracked in git), the test reads `CLAUDE_MEMORY_FILE` (a fixture file in hermetic CI runs, or the active `MEMORY.md` locally).
 - **Checked by code**:
-  - `test-claude-md-budget.sh` counts lines of `assets/claude/claude-md/*.md` against `CLAUDE_MD_MAX_LINES=250` and fails if exceeded; when `CLAUDE_MEMORY_FILE` is set (or present), checks line count (`<= 120`) and that every linked `csi-spl-doc/` path exists on the tree.
+  - `test-claude-md-budget.sh` counts lines of `assets/claude/claude-md/*.md` against cnf `env.box.prompt_budgets.claude_md_max_lines` (250; `CLAUDE_MD_MAX_LINES` in the environment overrides it) and fails if exceeded; when `CLAUDE_MEMORY_FILE` is set, checks that file's line count (`<= 120`) and that every linked `csi-spl-doc/` path exists on the tree.
 - **Test**: `csi-spl-orc/src/bash/features/spool-install/tests/test-claude-md-budget.sh` (red control: exceeding 250 lines fails).
 - **Build lane**: `build-s208-p04-prune-claude-md-memory` (`specs_and_docs`, 1 task: prune fragments + add budget test).
+- **Built** (SPL-9260, Refs: SPL-8347):
+  - The fragments went from 455 lines (31195 bytes, 12 files; `29-rebase-every-5-min.md` came after this spec and is unchanged) to 217 lines (26769 bytes). Only sentences that carry no order went (history, dates, message ids, reasons, code names); each order keeps its old words. The line count fell more than the size because each rule now stands on one line. `claude-md-today.fixture.md` is re-pinned (486 to 248 lines).
+  - The limits are cnf: `env.box.prompt_budgets.claude_md_max_lines` (250) and `memory_index_max_lines` (120) in `csi-spl-cnf/csi-spl/all.env.yaml`, rendered into `dev.env.json` and `prd.env.json`.
+  - `test-claude-md-budget.sh` (run by `csi-spl-orc/src/bash/tests/spool-install-claude-md-budget.tst.sh`) checks both limits and the `csi-spl-doc/` links of the memory index, with red controls: a text over the limit, no fragment, no cnf key, no cnf file, a broken link.
+  - `MEMORY.md` is a private file outside git; this change does not touch it.
 
 ---
 

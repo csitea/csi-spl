@@ -5284,6 +5284,7 @@
       "resume": "Sürdür",
       "paused": "Duraklatıldı: {done}/{total}",
       "resumed": "Sürdürüldü: {done}/{total}",
+      "marked_read": "Okundu olarak işaretlendi: {done}/{total}",
       "skipped": "({count} atlandı)"
     }
   },

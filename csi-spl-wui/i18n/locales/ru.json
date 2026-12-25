@@ -5284,6 +5284,7 @@
       "resume": "Возобновить",
       "paused": "Приостановлено: {done} из {total}",
       "resumed": "Возобновлено: {done} из {total}",
+      "marked_read": "Отмечено как прочитанное: {done} из {total}",
       "skipped": "(Пропущено: {count})"
     }
   },

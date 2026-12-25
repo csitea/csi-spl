@@ -5284,6 +5284,7 @@
       "resume": "Продолжи",
       "paused": "Паузирани: {done} од {total}",
       "resumed": "Продолжени: {done} од {total}",
+      "marked_read": "Означени како прочитани: {done} од {total}",
       "skipped": "({count} прескокнати)"
     }
   },

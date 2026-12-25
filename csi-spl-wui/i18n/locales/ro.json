@@ -5284,6 +5284,7 @@
       "resume": "Reia",
       "paused": "Puse pe pauză: {done} din {total}",
       "resumed": "Reluate: {done} din {total}",
+      "marked_read": "Marcate ca citite: {done} din {total}",
       "skipped": "({count} omise)"
     }
   },

@@ -1,6 +1,8 @@
 package hub
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -25,7 +27,13 @@ const (
 	previewTitleMax     = 100
 	previewLineMax      = 160
 	previewLines        = 3
+
+	// previewsUnavailable is the detail of every 500 the route answers.
+	previewsUnavailable = "previews unavailable"
 )
+
+// errNoPreviewReader is a request whose reader cannot be named.
+var errNoPreviewReader = errors.New("view previews: no reader")
 
 // viewPreview is one card. id is the uuid as asked; task_id / msg_id / channel
 // / peer are where the card opens, as /v1/view/ids answers them.
@@ -58,29 +66,67 @@ func (s *Server) handleViewPreviews(w http.ResponseWriter, r *http.Request, t st
 		writeJSON(w, http.StatusOK, body)
 		return
 	}
-	hum, ok := s.readerID(r, t.ID)
-	if !ok {
-		writeErr(w, http.StatusInternalServerError, "internal", "previews unavailable")
-		return
-	}
-	mine, err := s.readerChannels(r.Context(), t.ID, hum)
+	rd, set, err := s.previewTargets(r, t.ID, lk, ids)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal", "previews unavailable")
+		writeErr(w, http.StatusInternalServerError, "internal", previewsUnavailable)
 		return
 	}
-	facts, err := lk.LookupIDs(r.Context(), t.ID, ids, nil, s.o.Now(), s.o.LobbyTaskID)
+	if len(set.hits) == 0 {
+		writeJSON(w, http.StatusOK, body)
+		return
+	}
+	starters, rows, err := pv.PreviewRows(r.Context(), t.ID, set.tasks, set.msgs, s.o.Now())
+	if err != nil {
+		s.o.Log.Error().Err(err).Msg("view previews rows")
+		writeErr(w, http.StatusInternalServerError, "internal", previewsUnavailable)
+		return
+	}
+	for _, hit := range set.hits {
+		if p, ok := rd.preview(hit, starters, rows); ok {
+			body.Previews = append(body.Previews, p)
+		}
+	}
+	writeJSON(w, http.StatusOK, body)
+}
+
+// previewSet is what the cards of one call are made from: the hits the
+// reader may place, in asked order, and the topics and messages whose rows
+// they print, each topic once.
+type previewSet struct {
+	hits        []viewIDHit
+	tasks, msgs []string
+}
+
+// previewTargets resolves ids through the /v1/view/ids door as the reader:
+// who reads, the reader's channels, the stored facts of the ids, then each
+// id the reader may place. Only a failed lookup is logged here; the caller
+// answers every error the same way.
+func (s *Server) previewTargets(r *http.Request, tenant string, lk store.IDLookups, ids []string) (idReader, previewSet, error) {
+	hum, ok := s.readerID(r, tenant)
+	if !ok {
+		return idReader{}, previewSet{}, errNoPreviewReader
+	}
+	ctx := r.Context()
+	mine, err := s.readerChannels(ctx, tenant, hum)
+	if err != nil {
+		return idReader{}, previewSet{}, fmt.Errorf("reader channels: %w", err)
+	}
+	facts, err := lk.LookupIDs(ctx, tenant, ids, nil, s.o.Now(), s.o.LobbyTaskID)
 	if err != nil {
 		s.o.Log.Error().Err(err).Msg("view previews")
-		writeErr(w, http.StatusInternalServerError, "internal", "previews unavailable")
-		return
+		return idReader{}, previewSet{}, fmt.Errorf("lookup ids: %w", err)
 	}
-	rd, err := s.idReaderFor(r.Context(), t.ID, hum, mine)
+	rd, err := s.idReaderFor(ctx, tenant, hum, mine)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal", "previews unavailable")
-		return
+		return idReader{}, previewSet{}, fmt.Errorf("id reader: %w", err)
 	}
-	var hits []viewIDHit
-	var tasks, msgs []string
+	return rd, collectPreviewSet(rd, facts, ids), nil
+}
+
+// collectPreviewSet is the previewSet of ids: an id with no fact, or one rd
+// may not place, is left out exactly like an unknown one.
+func collectPreviewSet(rd idReader, facts []store.IDFact, ids []string) previewSet {
+	var set previewSet
 	for _, id := range ids {
 		f, found := pickIDFact(facts, id)
 		if !found {
@@ -91,30 +137,15 @@ func (s *Server) handleViewPreviews(w http.ResponseWriter, r *http.Request, t st
 			continue
 		}
 		hit.ID = id
-		hits = append(hits, hit)
-		if !slices.Contains(tasks, f.TaskID) {
-			tasks = append(tasks, f.TaskID)
+		set.hits = append(set.hits, hit)
+		if !slices.Contains(set.tasks, f.TaskID) {
+			set.tasks = append(set.tasks, f.TaskID)
 		}
 		if f.Kind == store.IDMessage {
-			msgs = append(msgs, f.MsgID)
+			set.msgs = append(set.msgs, f.MsgID)
 		}
 	}
-	if len(hits) == 0 {
-		writeJSON(w, http.StatusOK, body)
-		return
-	}
-	starters, rows, err := pv.PreviewRows(r.Context(), t.ID, tasks, msgs, s.o.Now())
-	if err != nil {
-		s.o.Log.Error().Err(err).Msg("view previews rows")
-		writeErr(w, http.StatusInternalServerError, "internal", "previews unavailable")
-		return
-	}
-	for _, hit := range hits {
-		if p, ok := rd.preview(hit, starters, rows); ok {
-			body.Previews = append(body.Previews, p)
-		}
-	}
-	writeJSON(w, http.StatusOK, body)
+	return set
 }
 
 // viewPreviewIDs is the asked ids, canonical lower case, each once, in asked
@@ -131,7 +162,7 @@ func viewPreviewIDs(raw []string) ([]string, *viewRefusal) {
 		}
 	}
 	if len(out) > viewPreviewsMax {
-		return nil, &viewRefusal{http.StatusBadRequest, "too_many", "at most 20 ids per call"}
+		return nil, &viewRefusal{http.StatusBadRequest, "too_many", fmt.Sprintf("at most %d ids per call", viewPreviewsMax)}
 	}
 	return out, nil
 }

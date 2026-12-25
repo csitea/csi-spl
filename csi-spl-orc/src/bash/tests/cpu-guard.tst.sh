@@ -137,6 +137,10 @@ cp "$T/cordon/$B" "$T/other"
 tick $B 10 10 "${H[@]}" >/dev/null; tick $B 80 15 "${H[@]}" >/dev/null; tick $B 10 10 "${H[@]}" >/dev/null
 cmp -s "$T/cordon/$B" "$T/other" && [[ ! -e "$T/g-$B/shed" ]] &&
   pass "6 a cordon set by someone else is kept through shed and undo" || fail "6 the other cordon: $(cat "$T/cordon/$B" 2>&1)"
+B=boxw; printf 'until=%s at=x by=c-001 min=2 reason=spawn-wait\n' "$((EPOCHSECONDS + 9999))" >"$T/cordon/$B"
+tick $B 10 10 "${H[@]}" >/dev/null; tick $B 80 15 "${H[@]}" >/dev/null
+[[ "$(cat "$T/cordon/$B" 2>&1)" == *" by=cpu-guard min="* ]] &&
+  pass "6 a live spawn-wait cordon is replaced by the guard's own (SPL-9542: the placer lifts a spawn-wait)" || fail "6 spawn-wait: $(cat "$T/cordon/$B" 2>&1)"
 
 # --- 7: where the band comes from ---------------------------------------------
 B=boxn

@@ -35,6 +35,8 @@ function dialog() {
   const c = useIssueComments({
     api: {
       getTopic: async (id) => { read.push(id); return { messages: [{ msg_id: `m-${id}`, body: id }], next: null } },
+      /* SPL-9441: the comments come from the issue's comments route; the topic read is the Attachments' */
+      getIssueComments: async (key) => ({ messages: [{ msg_id: `m-task-${key === 'SPL-2' ? 'b' : 'a'}`, body: key }], next: null }),
       sendMessage: async (m) => { sent.push(m.task_id) },
       fileUrl: (id) => `/v1/files/${id}`,
     },

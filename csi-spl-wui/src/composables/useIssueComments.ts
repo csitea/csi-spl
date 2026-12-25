@@ -127,7 +127,8 @@ function useCommentRows(o: IssueCommentsOpts, comments: Ref<Note[]>, files: Issu
 
 type CommentPostDeps = { comments: Ref<Note[]>, poke: ReturnType<typeof useMentionPoke>['poke'], files: IssueFiles }
 
-function useCommentPost(o: IssueCommentsOpts, d: CommentPostDeps) {
+/* the open issue's comments and its files from the hub, and its live subscription */
+function useCommentLoad(o: IssueCommentsOpts, d: CommentPostDeps) {
   let followed = ''
   /* SPL-9441 W1: the reads of the issue window are numbered, as IssueHistory's
      are (SPL-9244 guards it the same way); only the newest, and only while its
@@ -147,23 +148,40 @@ function useCommentPost(o: IssueCommentsOpts, d: CommentPostDeps) {
     followed = issue.task_id
     if (sock) sock.subscribe(issue.task_id)
     const stale = () => seq !== loadSeq || !isOpen(issue)
+    /* SPL-9233 x SPL-9441: the Attachments read is its own read of the issue's
+       topic, so its first page and its cursor are of one kind (getTopic), and a
+       mirrored message of another topic is never an attachment of the issue */
+    void readIssueFiles(issue, ticket, stale)
     try {
       /* spec 212 5.2 (SPL-9441): the issue's own comments and the messages
          elsewhere that name its key, each once (the client dedupes), oldest first */
       const data = await withSessionRetry(o.api, () => o.api.getIssueComments(issue.key, { limit: 50 }))
       if (stale()) return
       d.comments.value = asNotes(data && data.messages)
-      /* the same read, onwards from its cursor: order and cursor kind go together */
-      void d.files.fill(ticket, data, (after) => withSessionRetry(o.api, () => o.api.getTopic(issue.task_id, { limit: 200, after })))
     } catch {
       if (!stale()) d.comments.value = []
-      d.files.fail(ticket)
+    }
+  }
+  /* every file of the issue's own topic, page by page; the same read guard */
+  async function readIssueFiles(issue: Issue, ticket: number, stale: () => boolean) {
+    const more = (after: string) => withSessionRetry(o.api, () => o.api.getTopic(issue.task_id, { limit: 200, after }))
+    try {
+      const first = await withSessionRetry(o.api, () => o.api.getTopic(issue.task_id, { limit: 200 }))
+      if (stale()) return
+      await d.files.fill(ticket, first, more)
+    } catch {
+      if (!stale()) d.files.fail(ticket)
     }
   }
   onUnmounted(() => {
     const sock = o.live.ensure()
     if (followed && sock) sock.unsubscribe(followed)
   })
+  return { loadComments }
+}
+
+function useCommentPost(o: IssueCommentsOpts, d: CommentPostDeps) {
+  const { loadComments } = useCommentLoad(o, d)
   /* the post itself - a comment, or an AI action picked on the issue's menu */
   async function sendToDiscussion(issue: Issue, text: string, files: IssueFileRef[] = []) {
     const sock = o.live.ensure()

@@ -8,11 +8,8 @@
 // out) fails the "read that ends after the reader moved on" cases.
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { join, dirname } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
-import ts from 'typescript'
 import * as vue from 'vue'
+import { importTsStubbed } from './lib/load-ts-stubbed.mjs'
 import { dedupeByMsgId, mentionsIssueKey, mirrorFields } from '../../src/utils/issue-comments.mjs'
 import { createSpoolClient } from '../../src/utils/spool-client.mjs'
 import { createMockIssues } from '../../src/utils/issues.mjs'
@@ -90,24 +87,21 @@ describe('issue-comments: the mock answer', () => {
 })
 
 /* ---- round 1 W1: a late read never writes over the issue now open ---- */
-const WUI = join(dirname(fileURLToPath(import.meta.url)), '../..')
-/* what the composable takes from other composables; the utils it uses are the real ones */
+const noop = () => {}
 Object.assign(globalThis, {
   ref: vue.ref, computed: vue.computed, watch: vue.watch, nextTick: vue.nextTick,
-  onMounted: (f) => f(), onUnmounted: () => {}, onBeforeUnmount: () => {},
-  useMentionPicker: () => ({ encode: (s) => s }),
-  useMentionPoke: () => ({ poke: async () => {} }),
-  useFileAttach: () => ({ picked: vue.ref([]), pickLost: vue.ref(false), picking: () => false }),
-  onDeleteRestore: () => () => {},
-  useOmniboxStore: () => ({ register: () => {}, unregister: () => {} }),
-  uploadRefs: async () => [], descFileLink: () => '', uploadWithFreshToken: async () => ({}),
+  onMounted: (f) => f(), onUnmounted: noop, onBeforeUnmount: noop,
 })
-const loadSrc = readFileSync(join(WUI, 'src/composables/useIssueComments.ts'), 'utf8')
-  .replace(/^import \{[^}]*\} from '~\/(composables|stores)\/.*\n/gm, '')
-  .replace(/^import \{[^}]*\} from '~\/utils\/(issue-files|upload-retry\.mjs)'.*\n/gm, '')
-  .replace(/from '~\/utils\/([\w-]+\.mjs)'/g, (_, f) => `from '${pathToFileURL(join(WUI, 'src/utils', f)).href}'`)
-const loadJs = ts.transpileModule(loadSrc, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
-const { useIssueComments } = await import(`data:text/javascript;base64,${Buffer.from(loadJs).toString('base64')}`)
+/* what the composable takes from other composables; the rest (utils, useIssueFiles) is real */
+const { useIssueComments } = await importTsStubbed('src/composables/useIssueComments.ts', {
+  '~/utils/live-follow.mjs': { withSessionRetry: (_api, fn) => fn() },
+  '~/utils/upload-retry.mjs': { uploadWithFreshToken: async () => ({}) },
+  '~/composables/useMentionPicker': { useMentionPicker: () => ({ encode: (s) => s }) },
+  '~/composables/useMentionPoke': { useMentionPoke: () => ({ poke: async () => {} }) },
+  '~/composables/useFileAttach': { useFileAttach: () => ({ picked: vue.ref([]), pickLost: vue.ref(false), picking: () => false }) },
+  '~/composables/useDeleteUndo': { onDeleteRestore: () => noop },
+  '~/stores/omnibox': { useOmniboxStore: () => ({ register: noop, unregister: noop }) },
+})
 
 const A = { key: 'SPL-1', task_id: 'task-a' }
 const B = { key: 'SPL-2', task_id: 'task-b' }
@@ -116,11 +110,15 @@ const row = (msg_id, task_id = A.task_id) => ({ msg_id, task_id, body: msg_id, f
 /** The composable on a hub whose comment reads the test answers by hand. */
 function openWindow() {
   const reads = []
+  const topicReads = []
   const on = () => () => () => {}
   const sock = { subscribe: () => {}, unsubscribe: () => {}, send: async () => {} }
   const detail = vue.ref(null)
   const c = useIssueComments({
-    api: { getIssueComments: (key) => new Promise((resolve, reject) => reads.push({ key, resolve, reject })) },
+    api: {
+      getIssueComments: (key) => new Promise((resolve, reject) => reads.push({ key, resolve, reject })),
+      getTopic: (id, q) => new Promise((resolve, reject) => topicReads.push({ id, q, resolve, reject })),
+    },
     live: { ensure: () => sock, onMessage: on(), onEdited: on(), onDeleted: on(), onReaction: on() },
     t: (k) => k, detail, creating: vue.ref(false), phone: vue.computed(() => false), busy: vue.ref(false), saveError: vue.ref(''),
     failKey: String, commentEl: vue.ref(null), commentFileEl: vue.ref(null),
@@ -128,7 +126,7 @@ function openWindow() {
   /* as issues.vue's watch(detail) does: the window shows the issue, then reads it */
   const show = (issue) => { detail.value = issue; return c.loadComments(issue) }
   const ids = () => c.comments.value.map((m) => m.msg_id).join(' ')
-  return { c, reads, show, ids }
+  return { c, reads, topicReads, show, ids }
 }
 
 describe('issue-comments: a read that ends after the reader moved on (W1)', () => {
@@ -178,5 +176,42 @@ describe('issue-comments: a read that ends after the reader moved on (W1)', () =
     await w.c.postComment(A, 'on A')
     assert.equal(w.reads.length, 1)
     assert.equal(w.ids(), 'b1')
+  })
+})
+
+/* SPL-9233 x SPL-9441 (holder ruling, msg a996c9dc): the Attachments section's
+   read is its own getTopic read of the issue's topic, so its first page and
+   its cursor are of one kind, and a mirrored message's file is never an
+   attachment of the issue. RED when both sides are only merged: the
+   getIssueComments answer (mirrored rows, its cursor) went to files.fill. */
+describe('issue-comments: the Attachments read beside the mirrored comments', () => {
+  const file = (id) => [{ file_id: id, name: `${id}.txt`, sha256: id, bytes: 1 }]
+  it('an issue with a mirrored file and two pages of own comments lists only its own files, all pages read by topic cursor', async () => {
+    const w = openWindow()
+    const done = w.show(A)
+    const mirror = { ...row('x1', 'task-other'), files: file('fx'), mirrored: true, source_task_id: 'task-other' }
+    w.reads[0].resolve({ key: 'SPL-1', task_id: A.task_id, messages: [row('a1'), mirror], next: 'comments-cursor' })
+    await done
+    for (let i = 0; i < 20 && !w.topicReads.length; i++) await new Promise((r) => setImmediate(r))
+    assert.equal(w.topicReads.length, 1, 'the Attachments read asks the issue topic itself')
+    assert.deepEqual([w.topicReads[0].id, w.topicReads[0].q.after], [A.task_id, undefined])
+    w.topicReads[0].resolve({ messages: [{ ...row('a1'), files: file('f1') }], next: 'topic-cursor' })
+    for (let i = 0; i < 20 && w.topicReads.length < 2; i++) await new Promise((r) => setImmediate(r))
+    assert.deepEqual([w.topicReads[1].id, w.topicReads[1].q.after], [A.task_id, 'topic-cursor'], 'page 2 by the topic cursor')
+    w.topicReads[1].resolve({ messages: [{ ...row('a2'), files: file('f2') }], next: null })
+    for (let i = 0; i < 20 && w.c.issueFiles.state.value !== 'ok'; i++) await new Promise((r) => setImmediate(r))
+    assert.equal(w.c.issueFiles.state.value, 'ok')
+    assert.deepEqual(w.c.issueFiles.rows.value.map((m) => m.msg_id), ['a1', 'a2'])
+    assert.ok(w.c.comments.value.some((m) => m.msg_id === 'x1'), 'the mirror is still a comment')
+  })
+  it('the Attachments read of an issue the reader left changes nothing', async () => {
+    const w = openWindow()
+    void w.show(A)
+    void w.show(B)
+    for (let i = 0; i < 20 && w.topicReads.length < 2; i++) await new Promise((r) => setImmediate(r))
+    w.topicReads[1].resolve({ messages: [{ ...row('b1', B.task_id), files: file('fb') }], next: null })
+    w.topicReads[0].resolve({ messages: [{ ...row('a1'), files: file('fa') }], next: null })
+    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r))
+    assert.deepEqual(w.c.issueFiles.rows.value.map((m) => m.msg_id), ['b1'])
   })
 })

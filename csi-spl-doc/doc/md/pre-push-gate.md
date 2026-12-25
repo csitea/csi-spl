@@ -1090,11 +1090,14 @@ also names its scope, node and pnpm.
 
 | part | paths | outside inputs, and who reads them |
 |---|---|---|
-| `api` | `csi-spl-api`, `csi-spl-rdb`, `.version` | `csi-spl-cnf/csi-spl` and `docker-compose.yml` (cookie-secure-cnf, no-baked-host*); `csi-spl-wui` (no-payment-vendor-wui greps it all, Go tests read its utils, locales and dm-counts-parity.json); `csi-spl-orc/lib/bash/funcs` and `csi-spl-orc/src/bash/run` (channel_move_test sources every one); `csi-spl-orc/cnf/public-dataset`; the suite's `suite-hand-run` and `gate-slot` helpers in `csi-spl-iac/lib/bash/funcs` |
-| `wui` | `csi-spl-wui` and the outside files its unit tests read | `csi-spl-cnf/csi-spl` |
-| `wui-e2e` | `csi-spl-wui`, the e2e mock serve and mock api | `csi-spl-cnf/csi-spl`; `render-wui-firebase-json.sh` (csp-violations, docs, qto-dot); the hub's `openapi.json` (docs); what `pnpm run generate` bundles: `csi-spl-doc/blog`, `csi-spl-doc/specs` and `spl-spec-progress.func.sh` (roadmap), and every `*.md` with a `public: true` line in the land tree or at the record's base (sync-public-docs) |
+| `api` | `csi-spl-api`, `csi-spl-rdb`, `.version` | `csi-spl-cnf/csi-spl` and `docker-compose.yml` (cookie-secure-cnf, no-baked-host*); `csi-spl-wui` (no-payment-vendor-wui greps it all, Go tests read its utils, locales and dm-counts-parity.json); `csi-spl-orc/lib/bash/funcs` and `csi-spl-orc/src/bash/run` (channel_move_test sources every one) and the `csi-spl-orc/src/bash/features/spawn-agents/lib` files those source; `csi-spl-orc/cnf/public-dataset`; `example.env.yaml` (example_env_test); `.github/workflows/10_ci-quality.yml` (repodocs drift_test); `csi-spl-orc/src/bash/tests/fixtures/i18n-mask` (mask_test); any `csi-spl-*/src/bash` script that names `GOMODCACHE` (go-cache-throwaway); the suite's `suite-hand-run` and `gate-slot` helpers in `csi-spl-iac/lib/bash/funcs` |
+| `wui` | `csi-spl-wui` and the outside files its unit tests read | `csi-spl-cnf/csi-spl`; `example.env.yaml` (example-env); a run action of `csi-spl-iac` or `csi-spl-orc` that names `typecheck`, `vue-tsc` or `NODE_OPTIONS` (typecheck-heap); every public `*.md`, as below (public-docs-sync) |
+| `wui-e2e` | `csi-spl-wui`, the e2e mock serve and mock api | `csi-spl-cnf/csi-spl`; `wui-e2e-fonts.conf` (the mock serve) and `perf-budget.py` (the bundle budget) in `csi-spl-orc/src/bash/scripts`; `render-wui-firebase-json.sh` (csp-violations, docs, qto-dot); the hub's `openapi.json` (docs); what `pnpm run generate` bundles: `csi-spl-doc/blog`, `csi-spl-doc/specs` and `spl-spec-progress.func.sh` (roadmap), and every `*.md` with a `public: true` line in the land tree or at the record's base (sync-public-docs) |
 
 Each row has a case in `check-pre-push-carry-share.tst.sh` (cases 8 and 11).
+Case 12 reads the outside paths those tests name in their own text and fails,
+naming the path, when neither list covers it. It cannot see a scan of a whole
+tree or a file that a sourced script reads in turn: those are listed by hand.
 `hygiene`, `commit-links`, `arch`, `iac-cross` and every `lint-*` part are
 never carried, whatever the variable says, and no part is carried from a
 dirty tree.

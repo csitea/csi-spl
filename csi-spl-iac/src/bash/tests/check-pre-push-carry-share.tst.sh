@@ -16,7 +16,9 @@
 #     8. api, wui, wui-e2e: carried; master touches an input (wui*: also
 #        csi-spl-cnf/csi-spl) -> run
 #    11. their inputs outside their paths (_pp_carry_ext, a public doc) -> run;
-#        CONTROL: a private doc -> carried
+#        CONTROL: a private doc, a script without the scanned word -> carried
+#    12. no outside path these parts' tests name is missing from both lists
+#        (_pp_paths, _pp_carry_ext); CONTROL: one taken out is named
 #    10. a function a test file defines is no name of it: master's new test with
 #        its own check_it() leaves a lane file with that word carried;
 #        CONTROL: the lane's test sources that test file -> runs
@@ -101,6 +103,8 @@ boxed b land; eq "7. base" yes "$([[ "$(why)" == "merge-base "*" not an ancestor
 # path; with "seed" the path is public on trunk before the review and master
 # then replaces it with <line> (SPL-9538: a doc that WAS bundled)
 parts8() {  # -> "<part>=<c|r>" per part of the land on box b
+  local ROOT="$ROOT/p8.$BASHPID"; mkdir -p "$ROOT"
+  local R="$ROOT/repo" LOG="$ROOT/pp.log" CACHE="$ROOT/parts.green" RUNS="$ROOT/runs" BARE="$ROOT/origin.git"
   start; local p out=""
   [ "${3:-}" = seed ] && trunk "$1" "<!-- public: true -->"
   for p in csi-spl-api/a.go csi-spl-wui/src/a.vue; do mkdir -p "$(dirname "$R/$p")"; echo x >"$R/$p"; done
@@ -113,28 +117,95 @@ parts8() {  # -> "<part>=<c|r>" per part of the land on box b
   forget; : >"$RUNS"; boxed b land E2E_STUB=1
   for p in api wui wui-e2e; do
     if [ "$(carried $p)" = yes ] && [ "$(runs $p)" = 0 ]; then out+=" $p=c"; elif [ "$(runs $p)" = 1 ] && [ -n "$(why $p)" ]; then out+=" $p=r"; else out+=" $p=?"; fi
-  done; echo "${out# }"
+  done; echo "${out# }"; rm -rf "$ROOT"
 }
-eq "8. master touches none of their inputs: all carried" "api=c wui=c wui-e2e=c" "$(parts8 csi-spl-doc/b.md)"
-eq "8. master touches csi-spl-api: api runs" "api=r wui=c wui-e2e=c" "$(parts8 csi-spl-api/b.go)"
-eq "8. master touches csi-spl-rdb: api runs" "api=r wui=c wui-e2e=c" "$(parts8 csi-spl-rdb/b.sql)"
-eq "8. master touches csi-spl-wui: all run (api greps it)" "api=r wui=r wui-e2e=r" "$(parts8 csi-spl-wui/src/b.vue)"
-eq "8. master touches the cnf: all run" "api=r wui=r wui-e2e=r" "$(parts8 csi-spl-cnf/csi-spl/dev.env.yaml)"
-eq "8. master touches the e2e mock: wui-e2e runs" "api=c wui=c wui-e2e=r" "$(parts8 csi-spl-orc/src/bash/scripts/wui-e2e-mock-serve.sh)"
+# case8 <name> <want> <parts8 args...>: the check, on a repo of its own, at most
+# 4 at once; case8_end waits for all, prints them in order and counts the reds
+n8=0
+case8() {
+  local name="$1" want="$2" out; shift 2; out="$ROOT/case8.$(printf %03d $n8)"; n8=$((n8 + 1))
+  while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n; done
+  ( trap - EXIT; eq "$name" "$want" "$(parts8 "$@")" ) >"$out" 2>&1 &
+}
+case8_end() {
+  wait; local got; cat "$ROOT"/case8.*; got="$(cat "$ROOT"/case8.* | grep -c '^PASS: ')"
+  fails=$((fails + n8 - got))
+}
+case8 "8. master touches none of their inputs: all carried" "api=c wui=c wui-e2e=c" csi-spl-doc/b.md
+case8 "8. master touches csi-spl-api: api runs" "api=r wui=c wui-e2e=c" csi-spl-api/b.go
+case8 "8. master touches csi-spl-rdb: api runs" "api=r wui=c wui-e2e=c" csi-spl-rdb/b.sql
+case8 "8. master touches csi-spl-wui: all run (api greps it)" "api=r wui=r wui-e2e=r" csi-spl-wui/src/b.vue
+case8 "8. master touches the cnf: all run" "api=r wui=r wui-e2e=r" csi-spl-cnf/csi-spl/dev.env.yaml
+case8 "8. master touches the e2e mock: wui-e2e runs" "api=c wui=c wui-e2e=r" csi-spl-orc/src/bash/scripts/wui-e2e-mock-serve.sh
 # 11. the inputs outside the parts' paths (SPL-9538, _pp_carry_ext)
-eq "11. docker-compose.yml: api runs" "api=r wui=c wui-e2e=c" "$(parts8 docker-compose.yml)"
-eq "11. an orc run action: api runs" "api=r wui=c wui-e2e=c" "$(parts8 csi-spl-orc/src/bash/run/b.func.sh)"
-eq "11. an orc lib: api runs" "api=r wui=c wui-e2e=c" "$(parts8 csi-spl-orc/lib/bash/funcs/b.func.sh)"
-eq "11. the public-dataset allow-list: api runs" "api=r wui=c wui-e2e=c" "$(parts8 csi-spl-orc/cnf/public-dataset/allow-list.v9.yaml)"
-eq "11. the suite's gate-slot helper: api runs" "api=r wui=c wui-e2e=c" "$(parts8 csi-spl-iac/lib/bash/funcs/gate-slot.func.sh)"
-eq "11. the firebase render: wui-e2e runs" "api=c wui=c wui-e2e=r" "$(parts8 csi-spl-orc/src/bash/scripts/render-wui-firebase-json.sh)"
-eq "11. the hub openapi.json: api, wui-e2e run" "api=r wui=c wui-e2e=r" "$(parts8 csi-spl-api/src/go/spool-hub-api/internal/hub/openapi.json)"
-eq "11. a blog post: wui-e2e runs" "api=c wui=c wui-e2e=r" "$(parts8 csi-spl-doc/blog/posts/p/en.md)"
-eq "11. a spec: wui-e2e runs" "api=c wui=c wui-e2e=r" "$(parts8 csi-spl-doc/specs/001-x/tasks.md)"
-eq "11. the spec-progress action: api, wui-e2e run" "api=r wui=c wui-e2e=r" "$(parts8 csi-spl-orc/src/bash/run/spl-spec-progress.func.sh)"
-eq "11. a public doc: wui-e2e runs" "api=c wui=c wui-e2e=r" "$(parts8 csi-spl-doc/doc/md/p.md "<!-- public: true -->")"
-eq "11. a doc public at the record's base, private now: wui-e2e runs" "api=c wui=c wui-e2e=r" "$(parts8 csi-spl-doc/doc/md/p.md "now private" seed)"
-eq "11. CONTROL: a private doc: all carried" "api=c wui=c wui-e2e=c" "$(parts8 csi-spl-doc/doc/md/p.md "private")"
+case8 "11. docker-compose.yml: api runs" "api=r wui=c wui-e2e=c" docker-compose.yml
+case8 "11. an orc run action: api runs" "api=r wui=c wui-e2e=c" csi-spl-orc/src/bash/run/b.func.sh
+case8 "11. an orc lib: api runs" "api=r wui=c wui-e2e=c" csi-spl-orc/lib/bash/funcs/b.func.sh
+case8 "11. the public-dataset allow-list: api runs" "api=r wui=c wui-e2e=c" csi-spl-orc/cnf/public-dataset/allow-list.v9.yaml
+case8 "11. the suite's gate-slot helper: api runs" "api=r wui=c wui-e2e=c" csi-spl-iac/lib/bash/funcs/gate-slot.func.sh
+case8 "11. the firebase render: wui-e2e runs" "api=c wui=c wui-e2e=r" csi-spl-orc/src/bash/scripts/render-wui-firebase-json.sh
+case8 "11. the hub openapi.json: api, wui-e2e run" "api=r wui=c wui-e2e=r" csi-spl-api/src/go/spool-hub-api/internal/hub/openapi.json
+case8 "11. a blog post: wui-e2e runs" "api=c wui=c wui-e2e=r" csi-spl-doc/blog/posts/p/en.md
+case8 "11. a spec: wui-e2e runs" "api=c wui=c wui-e2e=r" csi-spl-doc/specs/001-x/tasks.md
+case8 "11. the spec-progress action: api, wui-e2e run" "api=r wui=c wui-e2e=r" csi-spl-orc/src/bash/run/spl-spec-progress.func.sh
+case8 "11. a public doc: wui, wui-e2e run" "api=c wui=r wui-e2e=r" csi-spl-doc/doc/md/p.md "<!-- public: true -->"
+case8 "11. a doc public at the record's base, private now: wui, wui-e2e run" "api=c wui=r wui-e2e=r" csi-spl-doc/doc/md/p.md "now private" seed
+case8 "11. example.env.yaml: api, wui run" "api=r wui=r wui-e2e=c" example.env.yaml
+case8 "11. workflow 10: api runs" "api=r wui=c wui-e2e=c" .github/workflows/10_ci-quality.yml
+case8 "11. the i18n-mask fixture: api runs" "api=r wui=c wui-e2e=c" $O/tests/fixtures/i18n-mask/a.json
+case8 "11. a spawn-agents lib: api runs" "api=r wui=c wui-e2e=c" $O/features/spawn-agents/lib/b.inc.sh
+case8 "11. the e2e font file: wui-e2e runs" "api=c wui=c wui-e2e=r" $O/scripts/wui-e2e-fonts.conf
+case8 "11. the bundle budget script: wui-e2e runs" "api=c wui=c wui-e2e=r" $O/scripts/perf-budget.py
+case8 "11. a script that names GOMODCACHE: api runs" "api=r wui=c wui-e2e=c" csi-spl-utl/src/bash/run/b.func.sh 'export GOMODCACHE="$T/mod"'
+case8 "11. an iac run action that names typecheck: wui runs" "api=c wui=r wui-e2e=c" csi-spl-iac/src/bash/run/b.func.sh "pnpm run typecheck"
+case8 "11. CONTROL: an iac run action without those words: all carried" "api=c wui=c wui-e2e=c" csi-spl-iac/src/bash/run/b.func.sh
+case8 "11. CONTROL: a private doc: all carried" "api=c wui=c wui-e2e=c" csi-spl-doc/doc/md/p.md "private"
+case8_end
+
+# 12. the outside paths the parts' tests name, read from their text
+TOP="$(cd "$TEST_DIR/../../../.." && pwd)"
+# named <part>: repo-relative candidates, one per line. api: "../../../../x" and
+# the Go join of the same (a glob gives its dir), bare csi-spl-orc left out (channel_move_test's dir:
+# what it sources is listed by hand). wui*: '../x', '../../../x' and
+# join(REPO|ROOT, 'x').
+# wui-e2e: also $here/x of the mock serve, $tree/x and $1/x of the part's code,
+# without the gate's own files (the record names the gate code).
+named() {
+  local w="$TOP/csi-spl-wui" js="s#^join[(](REPO|ROOT), *['\`]##; s#^['\`]([.][.]/)+##"
+  local x='[.]?[A-Za-z0-9_][A-Za-z0-9_./-]*'
+  local jre="join[(](REPO|ROOT), *['\`]$x|['\`]([.][.]/|[.][.]/[.][.]/[.][.]/)$x"
+  case "$1" in
+    api) grep -rhE --include='*_test.go' --include='*.sh' '[.][.]|repoRoot' "$TOP/csi-spl-api/src" |
+           sed -E 's#repoRoot[(]t[)], *"#"../../../../#g; s#", *"#/#g; s#/[^/"]*[*][^"]*"#"#g' |
+           grep -oE "([.][.]/){4,}$x" | sed -E 's#^([.][.]/)+##' | grep -vxE 'csi-spl-orc' ;;
+    wui) grep -rhoE "$jre" "$w/tests/unit" | sed -E "$js" ;;
+    wui-e2e) grep -hoE "$jre" "$w"/tests/e2e/*.test.mjs "$w"/src/node/{blog,roadmap,docs}/*.mjs | sed -E "$js"
+      grep -oE '[$]here/[A-Za-z0-9_.-]+' "$TOP/$O/scripts/wui-e2e-mock-serve.sh" | sed "s#^.here#$O/scripts#"
+      grep -oE '[$](tree|1)/csi-spl-[A-Za-z0-9_./-]+' "$RUN_DIR/check-pre-push-e2e.func.sh" | sed -E 's#^[^/]*/##' |
+        grep -v '^csi-spl-iac/src/bash/run/check-pre-push' ;;
+  esac
+}
+# gaps <part> [<path taken out of the lists>] -> the named repo paths no list covers.
+# wui: files only, a dir there is the base of a name _pp_wui_external narrows.
+gaps() {
+  # shellcheck source=/dev/null
+  ( . "$FUNC" >/dev/null 2>&1; _PP_TOP="$TOP"; n=0; all="$(named "$1" | sort -u)"
+    lists=" $(_pp_paths "$1") $(_pp_carry_ext "$1") "; [ -z "${2:-}" ] || lists="${lists// $2 / }"
+    set -f
+    while IFS= read -r p; do
+      p="${p%/}"; [ -n "$p" ] && [ -e "$TOP/$p" ] || continue
+      [ "$1" = wui ] && [ -d "$TOP/$p" ] && continue
+      # shellcheck disable=SC2086 # a list of paths
+      n=$((n + 1)); _pp_touches "$p" $lists || echo "$p"
+    done <<<"$all"
+    [ "$n" -gt 0 ] || echo "no path found: the reader is broken" ) | paste -sd' ' -
+}
+for p in api wui wui-e2e; do eq "12. $p: every outside path its tests name is listed" "" "$(gaps $p)"; done
+for p in "api example.env.yaml" "api .github/workflows/10_ci-quality.yml" "api $O/tests/fixtures/i18n-mask" \
+  "api csi-spl-orc/cnf/public-dataset" "wui example.env.yaml" "wui-e2e $O/scripts/wui-e2e-fonts.conf" "wui-e2e $O/scripts/perf-budget.py"; do
+  # shellcheck disable=SC2086 # "<part> <path>"
+  eq "12. CONTROL: $p taken out is named" yes "$([[ "$(gaps $p)" == "${p#* }"* ]] && echo yes || gaps $p)"
+done
 
 # 9. a part that is never carried
 start; gate PRE_PUSH_CARRY_SHARE=1 PRE_PUSH_REF=review PRE_PUSH_CARRY_PARTS="hygiene orc"

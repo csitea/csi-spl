@@ -886,8 +886,9 @@ _pp_carry_match() {
 #     of the other changes is under the part's paths (round 3 W1): only "the
 #     other changes touch nothing at all" returns disjoint before it.
 # api, wui, wui-e2e: each file of the other changes under the part's paths or
-# its outside inputs (_pp_carry_ext), globs included; for wui-e2e also a public
-# *.md. No name map: these lists are the whole of what they read.
+# its outside inputs (_pp_carry_ext), globs included, or that the part reads for
+# what is in it (_pp_carry_scanned). No name map: these are the whole of what
+# they read.
 _pp_carry_shared() {
   local tree="$1" mine all theirs ef f keys
   local -a paths; read -r -a paths <<<"$(_pp_paths "$2")"
@@ -900,7 +901,7 @@ _pp_carry_shared() {
     local -a xp; read -r -a xp <<<"$(_pp_carry_ext "$2")"; paths+=("${xp[@]}")
     while IFS= read -r f; do
       if _pp_touches "$f" "${paths[@]}"; then echo "$f"
-      elif [[ "$2" == wui-e2e && "$f" == *.md ]] && _pp_carry_md_public "$tree" "$3" "$f"; then echo "$f"; fi
+      elif _pp_carry_scanned "$tree" "$2" "$3" "$f"; then echo "$f"; fi
     done <<<"$all"
     return 0
   fi
@@ -922,19 +923,40 @@ _pp_carry_shared() {
 #     csi-spl-wui (no-payment-vendor-wui greps all of it; Go tests read its
 #     utils, locales and dm-counts-parity.json), the orc libs and run actions
 #     (channel_move_test sources every one; fleet_ask_inherit_test and
-#     cli-cross-build read some), the orc public-dataset allow-list, and the
-#     suite's own iac helpers (suite-hand-run, gate-slot);
-#   wui: the cnf (its _pp_paths already names the outside files its unit
-#     tests read);
-#   wui-e2e: the cnf, the firebase render (csp-violations, docs, qto-dot),
-#     the hub's openapi.json (docs), and what `pnpm run generate` puts in the
-#     bundle: the blog posts, the specs and the spec-progress action
-#     (roadmap), and every public *.md (_pp_carry_md_public).
+#     cli-cross-build read some) and the spawn-agents libs those source, the
+#     orc public-dataset allow-list, example.env.yaml (example_env_test), wf 10
+#     (repodocs drift_test), the i18n-mask fixture (mask_test), and the suite's
+#     own iac helpers (suite-hand-run, gate-slot);
+#   wui: the cnf and example.env.yaml (example-env.test.mjs reads it by a name
+#     _PP_WUI_EXT_RE does not match); its _pp_paths names the other outside
+#     files its unit tests read;
+#   wui-e2e: the cnf, the mock serve's font file, the bundle budget's
+#     perf-budget.py (_ppe_budget; its budgets are in csi-spl-doc/specs), the
+#     firebase render (csp-violations, docs, qto-dot), the hub's openapi.json
+#     (docs), and what `pnpm run generate` puts in the bundle: the blog posts,
+#     the specs and the spec-progress action (roadmap).
+# check-pre-push-carry-share.tst.sh case 12 fails on a path the tests name that
+# neither list covers.
 _pp_carry_ext() {  # <part>
   case "$1" in
-    api) echo "csi-spl-cnf/csi-spl docker-compose.yml csi-spl-wui csi-spl-orc/lib/bash/funcs csi-spl-orc/src/bash/run csi-spl-orc/cnf/public-dataset csi-spl-iac/lib/bash/funcs/suite-hand-run.func.sh csi-spl-iac/lib/bash/funcs/gate-slot.func.sh" ;;
-    wui) echo "csi-spl-cnf/csi-spl" ;;
-    wui-e2e) echo "csi-spl-cnf/csi-spl csi-spl-orc/src/bash/scripts/render-wui-firebase-json.sh csi-spl-api/src/go/spool-hub-api/internal/hub/openapi.json csi-spl-doc/blog csi-spl-doc/specs csi-spl-orc/src/bash/run/spl-spec-progress.func.sh" ;;
+    api) echo "csi-spl-cnf/csi-spl docker-compose.yml csi-spl-wui csi-spl-orc/lib/bash/funcs csi-spl-orc/src/bash/run csi-spl-orc/src/bash/features/spawn-agents/lib csi-spl-orc/cnf/public-dataset example.env.yaml .github/workflows/10_ci-quality.yml csi-spl-orc/src/bash/tests/fixtures/i18n-mask csi-spl-iac/lib/bash/funcs/suite-hand-run.func.sh csi-spl-iac/lib/bash/funcs/gate-slot.func.sh" ;;
+    wui) echo "csi-spl-cnf/csi-spl example.env.yaml" ;;
+    wui-e2e) echo "csi-spl-cnf/csi-spl csi-spl-orc/src/bash/scripts/wui-e2e-fonts.conf csi-spl-orc/src/bash/scripts/perf-budget.py csi-spl-orc/src/bash/scripts/render-wui-firebase-json.sh csi-spl-api/src/go/spool-hub-api/internal/hub/openapi.json csi-spl-doc/blog csi-spl-doc/specs csi-spl-orc/src/bash/run/spl-spec-progress.func.sh" ;;
+  esac
+}
+# <tree> <part> <record base> <file> -> rc 0 when a test of the part scans a
+# whole tree for lines like one in this file. Listing the tree would run the
+# part on nearly every land, so the file's content decides:
+#   wui, wui-e2e: a public *.md (public-docs-sync.test.mjs, the bundle);
+#   api: a script that names GOMODCACHE (go-cache-throwaway.tst.sh);
+#   wui: an iac or orc run action that names typecheck, vue-tsc or
+#     NODE_OPTIONS (typecheck-heap.test.mjs).
+_pp_carry_scanned() {
+  case "$2:$4" in
+    wui:*.md|wui-e2e:*.md) _pp_carry_md_public "$1" "$3" "$4" ;;
+    api:csi-spl-*/src/bash/*.sh) grep -q GOMODCACHE "$1/$4" 2>/dev/null ;;
+    wui:csi-spl-iac/src/bash/run/*.sh|wui:csi-spl-orc/src/bash/run/*.sh) grep -qE 'typecheck|vue-tsc|NODE_OPTIONS' "$1/$4" 2>/dev/null ;;
+    *) return 1 ;;
   esac
 }
 # <tree> <record base> <file.md> -> rc 0 when the doc is (or, at the record's

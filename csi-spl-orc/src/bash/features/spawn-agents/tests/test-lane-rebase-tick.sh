@@ -31,6 +31,10 @@ export LANE_REBASE_SEND="$T_TMP/send.sh" LANE_REBASE_FROM=c-001 LANE_REBASE_EVER
 # the tmux panes alive: only c-058's (the others' agents are gone)
 export LANE_REBASE_PANES="%058" LANE_REBASE_TMPDIR="$T_TMP/rtmp"
 mkdir -p "$LANE_REBASE_TMPDIR"
+# SPL-9520: never the box's gate slots, transcripts or tmux panes; no idle
+# state is readable here, so a live lane is never written (its own test:
+# test-lane-rebase-live.sh)
+export LANE_REBASE_GATE_SLOT_DIR="$T_TMP/slots" LANE_REBASE_TRANSCRIPT_HOMES="$T_TMP/no-home" LANE_REBASE_CAPTURE=false
 # the fleet lane map: c-093 is not live; id[@box][:issue key], a bare id is
 # this box's (SPL-8450): c-094 is live only on box2, c-095's issue is diss
 # on the hub, c-096 now holds SPL-7 (its id is reused) and SPL-96 is held by
@@ -146,7 +150,8 @@ has "the conflict is noted to the lane" "--to c-052 --kind note --no-ask --body 
 has "the note says abort + BLOCKED, never resolve alone (owner msg 4fd9909e)" "Stop, do not resolve it: post BLOCKED BY rebase conflict with origin/master IN <your topic>, BECAUSE <files> and send the same line to the orchestrator" "$(cat "$SENT")"
 has "a running pre-push gate is skipped" "SKIP c-053 its check runs (pre-push pid $$)" "$out"
 eq "the gated lane is untouched" "$h53" "$(git -C "$W/c-053" rev-parse HEAD)"
-has "a lane whose agent is alive is never rebased" "SKIP c-058 its agent is alive (it rebases itself; the tick writes no live lane, SPL-8296)" "$out"
+has "a live lane whose idle state is unreadable is never rebased (SPL-9520)" "SKIP c-058 its agent is alive and its folder may not be written now: its idle state is unreadable (no transcript, no pane text)" "$out"
+has "and it is reported behind, with why" "BEHIND c-058 c-058-work behind=2 why=unsafe: its agent is alive and its folder may not be written now: its idle state is unreadable" "$out"
 eq "the live lane's HEAD is untouched" "$h58" "$(git -C "$W/c-058" rev-parse HEAD)"
 eq "the live lane got no throwaway worktree" 1 "$(git -C "$W/c-058" worktree list | grep -c .)"
 has "a shared file on another lane's branch is an OVERLAP, its owner with its box" "c-058 OVERLAP review/c-090-x c-090@box1 a.txt" "$out"
@@ -174,7 +179,7 @@ hasnt "a shared file that merges clean is not reported" "review/c-092-h" "$out"
 hasnt "a branch of a lane that is not live is not reported" "review/c-093-old" "$out"
 hasnt "a lane's own branch is not reported" "OVERLAP review/c-053-work" "$out"
 has "the overlap is noted to the lane" "--to c-058 --kind note --no-ask --body Other lanes' in-flight branches" "$(cat "$SENT")"
-has "the summary line" "lanes=5 rebased=1 skipped=3 conflicts=1 overlaps=6 median_behind=2 max_behind=2" "$out"
+has "the summary line" "lanes=5 rebased=1 skipped=3 conflicts=1 overlaps=6 median_behind=2 max_behind=2 perms=0 live_rebased=0" "$out"
 hasnt "a lane with no pre-push pidfile prints no shell error" "No such file" "$out"
 
 eq "a minute later the tick does nothing" "" "$(LANE_REBASE_NOW=$((t0 + 60)) bash "$R" 2>&1)"

@@ -33,6 +33,9 @@
 #      has no PRE_PUSH_REF=review ... rebase onto a master that has it");
 #      the same holds with a REVIEW_READY_GATE set (it would cd into a
 #      csi-spl-iac that is not there)
+#  10. a gate that left parts out after its first FAIL (SPL-9449): they are
+#      not in ran:, and read: names each as NOT RUN with the failed part.
+#      RED on origin/master 1e8031883: ran: lists them as run
 #  RED on master: the action does not exist (every case fails).
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -133,6 +136,25 @@ calls="$(cat "$T/calls")"
    && "$out" == *"self-check: $sha FAIL ran: do_check_pre_push PRE_PUSH_TIER=fast parts=hygiene,orc | read: FAIL gate tier=fast rc 1: csi-spl-orc suite"* ]] \
   && pass "3. an orc change runs the orc part on tier fast only (the changed area, no full-suite call): the planted red FAILs, rc 1" \
   || fail "3. rc=$rc calls=$calls out=$out"
+
+# 10. the gate stopped its slot parts after a FAIL
+cat >"$T/stop.sh" <<'G'
+#!/usr/bin/env bash
+echo "PRE_PUSH_PLAN mode=fast tier=$PRE_PUSH_TIER parts=hygiene iac iac-cross orc"
+echo "  PASS     1s  distribution-hygiene"
+echo "  FAIL     2s  csi-spl-iac suite"
+echo "  NRUN     0s  iac cross tests (NOT RUN: stopped after FAIL iac)"
+echo "  NRUN     0s  csi-spl-orc suite (NOT RUN: stopped after FAIL iac)"
+echo "PRE_PUSH_NOT_RUN parts=iac-cross,orc after=iac"
+exit 1
+G
+run "bash $T/stop.sh"
+line="$(grep '^.*self-check: ' <<<"$out")"
+[[ $rc == 1 && "$line" == *" FAIL ran: do_check_pre_push PRE_PUSH_TIER=fast parts=hygiene,iac | read: "* ]] \
+  && pass "10. the left-out parts are not in ran:, rc 1" || fail "10. rc=$rc line=$line"
+[[ "$line" == *"NOT RUN iac-cross: stopped after FAIL iac; NOT RUN orc: stopped after FAIL iac; FAIL gate tier=fast rc 1: csi-spl-iac suite"* ]] \
+  && pass "10. read: names each left-out part and the FAIL" || fail "10. line=$line"
+[[ "$out" == *"  NRUN     0s  csi-spl-orc suite"* ]] && pass "10. the NRUN summary lines are printed" || fail "10. out=$out"
 
 # 4. the brief's C4 list
 lane c4; echo "c4" >"$R/doc/c4.md"; commit c4; sha="$(g rev-parse HEAD)"

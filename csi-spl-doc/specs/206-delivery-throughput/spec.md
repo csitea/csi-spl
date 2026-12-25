@@ -2167,6 +2167,8 @@ slot, orc-features with the lock busy holds no slot, with it free waits no
 second time; RED on origin/master 90355be0b9: "the run took 2 tickets" in
 cases 1 and 7).
 
+Since SPL-9449 (HUM-10, msg 2764b70c) the run also frees its slot at its first part with a new failure and starts no further slot part: [pre-push gate](../../doc/md/pre-push-gate.md).
+
 ## 4h. Priority 1, review, land and takeover rows skip the gap on an idle box (SPL-9093)
 
 Owner HUM-10, t1 159bec58: poll 3f3c2b53 answer B (msg d05420ec), priority 1

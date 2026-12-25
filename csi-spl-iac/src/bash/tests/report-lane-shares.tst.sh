@@ -6,7 +6,7 @@
 #          samples a slot wait overlaps.
 #   1. orc: 4 runs (3 PASS 100/200/300 s, 1 FAIL), 2 waited 1800 s each ->
 #      runs 4, pass 75.0 %, waited 2, 1.00 h, p50 200, p90 300
-#   2. PASS-cached / SKIP-untouched lines are not runs; a line outside the
+#   2. PASS-cached / SKIP-untouched / NOT-RUN (SPL-9449) lines are not runs; a line outside the
 #      window does not count at all
 #   3. TOTAL sums every part's runs and waits
 #   4. sysstat (sadf stubbed): 3 samples, 2 inside the window, one of them
@@ -35,6 +35,7 @@ cat >"$L" <<'EOF'
 2026-12-10T04:00:00Z a PART orc FAIL 50s tree=/x HEAD=1 tier=fast rc=1
 2026-12-10T05:00:00Z a PART orc PASS-cached 0s tree=/x HEAD=1 tier=fast
 2026-12-10T05:00:01Z a PART hygiene SKIP-untouched 0s tree=/x HEAD=1 tier=fast
+2026-12-10T04:00:01Z a PART orc NOT-RUN 0s tree=/x HEAD=1 tier=fast stopped-after-FAIL=iac
 2026-12-10T05:00:02Z a PART hygiene PASS 3s tree=/x HEAD=1 tier=fast
 EOF
 # sadf: one CSV per activity; three 10-min samples, 00:30 overlaps the orc

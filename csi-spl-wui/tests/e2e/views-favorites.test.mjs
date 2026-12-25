@@ -12,6 +12,9 @@
 //         dialog only; the ⋯ button and the dialog's controls are 44 px
 //         targets; Move down from the menu; no sideways scroll; every locale's
 //         Save as view dialog and Favorites text is whole
+//   1440, 390  the button's chunk held back: the tag page shows without it, its
+//         select tick there, and nothing moves when the button comes; the same
+//         in the search panel's header and in the calendar search
 //
 // RED CONTROL: on origin/master there is no search-save-view: the first check
 // fails and the run stops there.
@@ -274,11 +277,99 @@ async function phone(browser, base, width) {
   }
 }
 
+/* the button's own chunk, by its class name in the served text */
+async function buttonChunk(browser, base) {
+  const ctx = await browser.createBrowserContext()
+  const p = await ctx.newPage()
+  await p.evaluateOnNewDocument((s) => localStorage.setItem('spool.mock.session', JSON.stringify(s)), SESSION)
+  const scripts = []
+  p.on('response', (r) => { if (new URL(r.url()).pathname.endsWith('.js')) scripts.push(r) })
+  await p.goto(`${base}/tag/billing`, { waitUntil: 'networkidle2', timeout: NAV })
+  await until(() => shown(p, id('tag-save-view')))
+  const texts = await Promise.all(scripts.map((r) => r.text().catch(() => '')))
+  await ctx.close()
+  return scripts.filter((r, i) => texts[i].includes('view-save__btn')).map((r) => new URL(r.url()).pathname)
+}
+/* every request for the chunk waits until release() */
+async function holdChunk(p, paths) {
+  const waiting = []
+  let held = true
+  await p.setRequestInterception(true)
+  p.on('request', (r) => {
+    if (held && paths.includes(new URL(r.url()).pathname)) waiting.push(r)
+    else void r.continue()
+  })
+  return { asked: () => waiting.length > 0, release: () => { held = false; for (const r of waiting) void r.continue() } }
+}
+const boxes = (p, sels) => p.evaluate((list) => list.map((s) => {
+  const e = [...document.querySelectorAll(s)].find((x) => x.checkVisibility())
+  const b = e?.getBoundingClientRect()
+  return b ? [b.left, b.top, b.width, b.height].map((n) => Math.round(n * 10) / 10).join() : ''
+}), sels)
+
+/** `reach` brings the surface up with the chunk held; `sels` keep their boxes when the button comes. */
+async function still(browser, base, paths, { name, width, path, reach, sels, btn }) {
+  const ctx = await browser.createBrowserContext()
+  const p = await ctx.newPage()
+  const phone = width < 821
+  await p.setViewport({ width, height: phone ? 844 : 900, isMobile: phone, hasTouch: phone })
+  await p.evaluateOnNewDocument((s) => localStorage.setItem('spool.mock.session', JSON.stringify(s)), SESSION)
+  const chunk = await holdChunk(p, paths)
+  await p.goto(base + path, { waitUntil: 'networkidle2', timeout: NAV })
+  await reach(p)
+  /* the page is there and at rest (its cards slide in) while the chunk is held */
+  let before = []
+  const up = await until(async () => {
+    const now = await boxes(p, sels)
+    const rest = now.every(Boolean) && now.join('|') === before.join('|')
+    before = now
+    return rest && chunk.asked()
+  })
+  const early = await shown(p, id(btn))
+  chunk.release()
+  const came = await until(() => shown(p, id(btn)))
+  const after = await boxes(p, sels)
+  check(`${width}: ${name} does not wait for the button, and does not move when it comes`, up && !early && came && before.join('|') === after.join('|'), { up, early, came, before, after })
+  await ctx.close()
+}
+async function held(browser, base) {
+  const paths = await buttonChunk(browser, base)
+  if (!check('the button has its own chunk', paths.length === 1, { paths })) return
+  /* a topic tagged from its channel, then its tag page: the way topic-tag-bulk.test.mjs goes */
+  const tagPage = async (p) => {
+    await until(() => p.evaluate(() => { const s = document.querySelector('#__nuxt')?.__vue_app__?.config.globalProperties.$pinia?._s; return Boolean(s?.get('channel') && s.get('topic-tags')) }), Boolean, NAV)
+    await p.evaluate(async () => {
+      const g = document.querySelector('#__nuxt').__vue_app__.config.globalProperties
+      const row = await g.$pinia._s.get('channel').send('held chunk', undefined, undefined, undefined, 1)
+      await g.$pinia._s.get('topic-tags').addTag(row.task_id, 'held')
+      void g.$router.push('/tag/held')
+    })
+  }
+  const search = async (p) => {
+    await p.waitForSelector(BOX, { visible: true, timeout: NAV })
+    await p.click(BOX)
+    await p.type(BOX, '/s deploy')
+    await p.$eval('[data-test=omnibox-search]', (el) => el.click())
+  }
+  const calendar = async (p) => {
+    await p.waitForSelector('[data-test=calphone-search]', { visible: true, timeout: NAV })
+    await p.click('[data-test=calphone-search]')
+    await p.waitForSelector('[data-test=calphone-search-input]', { visible: true, timeout: 10000 })
+    await p.type('[data-test=calphone-search-input]', 'planning')
+  }
+  for (const width of [1440, 390]) {
+    await still(browser, base, paths, { name: 'the tag page', width, path: '/channel/alerts', reach: tagPage, btn: 'tag-save-view', sels: ['[data-test=feed-header]', '[data-test=feed-header] [data-test=topic-select-listed]', id('tag-filter-bar'), '.spool-main article.msg'] })
+    await still(browser, base, paths, { name: 'the search panel', width, path: '/channel/lobby', reach: search, btn: 'search-save-view', sels: ['.side-search__head', '.side-search__title', id('side-search-close')] })
+  }
+  await still(browser, base, paths, { name: 'the calendar search', width: 390, path: '/calendar', reach: calendar, btn: 'calendar-search-save-view', sels: ['.calsearch__head', '[data-test=calphone-search-input]', '.calsearch__body'] })
+}
+
 const srv = await startServer()
 const browser = await (await loadPuppeteer()).launch({ executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome', headless: true, defaultViewport: null, args: CHROME_LAUNCH_ARGS })
 try {
   await saving(browser, srv.base)
   if (results.every((r) => r.ok)) {
+    await held(browser, srv.base)
     await managing(browser, srv.base)
     await Promise.all([390, 360].map((w) => phone(browser, srv.base, w))) // each page is its own context
   }

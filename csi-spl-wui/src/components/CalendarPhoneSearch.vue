@@ -39,7 +39,7 @@
         :placeholder="t('calendar_phone.search')"
         @keydown.enter.prevent="run(true)"
       >
-      <LazyViewSaveButton v-if="q.trim()" :q="calendarViewQuery(q)" testid="calendar-search-save-view" />
+      <ViewSaveSlot v-if="q.trim()" :q="calendarViewQuery(q)" testid="calendar-search-save-view" />
     </div>
     <div class="calsearch__body" aria-live="polite">
       <p v-if="state === 'loading' && !groups.length" class="calsearch__note">{{ t('search.loading') }}</p>

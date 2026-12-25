@@ -13,7 +13,7 @@
     <div class="sidebar-head side-search__head">
       <h2 class="side-search__title">{{ t('search.title') }}</h2>
       <!-- spec 209 4.3: this search kept as a view; its words wait in the second catalogue -->
-      <LazyViewSaveButton v-if="search.q" ref="saveRef" :q="search.q" :sort="search.sort" testid="search-save-view" />
+      <ViewSaveSlot v-if="search.q" ref="saveRef" :q="search.q" :sort="search.sort" testid="search-save-view" />
       <button
         type="button"
         class="icon-btn"

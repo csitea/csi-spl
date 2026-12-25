@@ -14,6 +14,17 @@
 # env, sudo, command, exec, nohup, timeout, xargs, ... :
 #   - git push -f / --force / --force-with-lease / --force-if-includes /
 #     --mirror (also inside combined short flags such as -fu)
+#     ONE exception (owner HUM-10 msg 1e08fba6, SPL-9517: "But if yhey have
+#     to they should be able to do that into their own feature branches"):
+#     --force-with-lease=<branch>:<sha> (an explicit expected sha, 7-40 hex)
+#     where <branch> is the pushing agent's own (SPOOL_AGENT_ID of the hook's
+#     env, never the command's): review/<id>..., wip/<id>... or <id>-..., and
+#     every refspec pushes to that branch. Still refused: a lease with no sha,
+#     a second lease, master / main / HEAD in any spelling, refs/ other than
+#     refs/heads/, another agent's branch, no readable SPOOL_AGENT_ID, a
+#     delete, and the lease beside -f, +ref, --force or --mirror. A wrong
+#     expected sha is git's to refuse (stale info); the pre-push hook checks
+#     the ownership again (pre-push-rebased.inc.sh ppr_rewrite_check).
 #   - git push with a +refspec (+HEAD:master, +master)
 #   - git push deleting master: :master, :refs/heads/master, or --delete / -d
 #     with master as the refspec
@@ -53,7 +64,7 @@ force_push_guard_check() {
 
 # shellcheck disable=SC2016  # python source, never expanded by bash
 _FORCE_PUSH_GUARD_PY='
-import re, shlex, sys
+import os, re, shlex, sys
 
 OVERRIDE = "SPL_PREPUSH_OVERRIDE"
 # The override as an ASSIGNMENT in raw text: only used when the command cannot
@@ -78,6 +89,12 @@ ARG_OPTS = {"sudo": {"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T"}
 GIT_ARG_OPTS = {"-C", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"}
 PUSH_ARG_OPTS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
 MASTER = {"master", "refs/heads/master"}
+# The one force form allowed (owner HUM-10 msg 1e08fba6, SPL-9517): an
+# explicit lease with its expected sha, to the OWN feature branch of the agent.
+LEASE = "--force-with-lease"
+LEASE_SHA = re.compile(r"[0-9a-f]{7,40}")
+AGENT_ID = re.compile(r"[acgmq]-[0-9]{3}")
+OWN_ONLY = "only --force-with-lease=<branch>:<sha> to your own review/<id>-, wip/<id>- or <id>- branch is allowed (owner msg 1e08fba6)"
 APPROVAL = "forbidden without the owner\x27s explicit approval"
 NO_AUTH = "a failed push is reported to your spawner, never worked around"
 CRED_KEY = re.compile(r"^(credential\.(.*\.)?helper|core\.askpass)$")
@@ -363,8 +380,37 @@ def gitcfg(kv, depth):
         check(v[1:] if v.startswith("!") else "git " + v, depth + 1)
 
 
+def own_branch(name, agent):
+    """review/<id>..., wip/<id>... or <id>-...: the own feature branch of the agent."""
+    return name.startswith(agent + "-") or any(
+        name.startswith(p) and (len(name) == len(p) or name[len(p)] in "-_./")
+        for p in ("review/" + agent, "wip/" + agent))
+
+
+def lease_ok(lease, pos):
+    """Refuse a lease that is not <own branch>:<sha> or whose refspecs push elsewhere."""
+    ref, colon, sha = lease.partition(":")
+    if not colon or not LEASE_SHA.fullmatch(sha):
+        raise Refuse("git push %s=%s names no expected sha; %s" % (LEASE, lease, OWN_ONLY))
+    name = ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else ref
+    low = name.lower()
+    if not name or low in ("master", "main", "head") or low.startswith(("refs/", "heads/")):
+        raise Refuse("git push %s=%s rewrites %s; %s" % (LEASE, lease, ref or "a ref", APPROVAL))
+    agent = os.environ.get("SPOOL_AGENT_ID", "")
+    if not AGENT_ID.fullmatch(agent):
+        raise Refuse("git push %s: the pushing agent cannot be read (SPOOL_AGENT_ID); %s" % (LEASE, OWN_ONLY))
+    if not own_branch(name, agent):
+        raise Refuse("git push %s=%s: %s is not %s\x27s own branch; %s" % (LEASE, lease, name, agent, OWN_ONLY))
+    dsts = [r.split(":")[-1] for r in pos[1:]]
+    if not dsts:
+        raise Refuse("git push %s with no refspec; name <sha|HEAD>:refs/heads/%s" % (LEASE, name))
+    for d in dsts:
+        if (d[len("refs/heads/"):] if d.startswith("refs/heads/") else d) != name:
+            raise Refuse("git push %s=%s pushes to %s; %s" % (LEASE, lease, d, OWN_ONLY))
+
+
 def push(args):
-    pos, delete = [], False
+    pos, delete, lease = [], False, None
     i = 0
     while i < len(args):
         a = args[i]
@@ -375,6 +421,10 @@ def push(args):
             name = a.split("=", 1)[0]
             if len(name) >= 5 and NO_VERIFY.startswith(name):
                 raise Refuse("git push %s skips the pre-push hook; %s" % (name, APPROVAL))
+            if name == LEASE and "=" in a and lease is None:
+                lease = a.split("=", 1)[1]
+                i += 1
+                continue
             if name in FORCE_LONG or (len(name) >= 5 and any(f.startswith(name) for f in FORCE_LONG)):
                 raise Refuse("git push %s rewrites remote history; %s" % (name, APPROVAL))
             if name == "--delete":
@@ -403,6 +453,10 @@ def push(args):
             raise Refuse("git push %s deletes master; %s" % (r, APPROVAL))
         if delete and r.split(":")[-1] in MASTER:
             raise Refuse("git push --delete %s deletes master; %s" % (r, APPROVAL))
+    if lease is not None:
+        if delete:
+            raise Refuse("git push %s with a delete; %s" % (LEASE, OWN_ONLY))
+        lease_ok(lease, pos)
 
 
 def main():

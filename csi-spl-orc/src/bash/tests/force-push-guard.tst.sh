@@ -13,6 +13,11 @@
 #      only mention push, SPL_PREPUSH_OVERRIDE=0
 #   3. the direct CLI form (--check) answers the same, and a bad call is 64
 #   4. fail closed: with no python3 on PATH even a plain push is refused
+#   5. the one force form allowed (owner msg 1e08fba6, SPL-9517):
+#      --force-with-lease=<own branch>:<sha>, SPOOL_AGENT_ID=c-998; every
+#      other lease (no sha, master / main in any spelling, another agent's
+#      branch, an unreadable id, a refspec elsewhere, beside --force or +ref)
+#      is still refused. RED on origin/master: the own-branch lease refused.
 # Control: a matcher that allows everything fails every case in 1.
 # SPL_CMD_GUARD_TEST_BIN=<spl-cmd-guard>: sections 1-3 ask the Rust binary
 # instead (its `check` and usage forms); 4 stays the Python library's.
@@ -25,6 +30,7 @@ G="$(cd "$(dirname "$0")/../features/spawn-agents/lib" && pwd)/force-push-guard.
 # shellcheck source=../features/spawn-agents/lib/force-push-guard.inc.sh
 . "$G"
 RB="${SPL_CMD_GUARD_TEST_BIN:-}"
+unset SPOOL_AGENT_ID  # section 5 sets its own; a lane's id never decides a case
 if [ -n "$RB" ]; then
   force_push_guard_check() { "$RB" check "${1-}"; }
 fi
@@ -272,6 +278,48 @@ refuse 'grep foo x 2>/dev/null > ~/.git-credentials'
 refuse 'cp /a/b "/scratch/.git-credentials"'
 refuse 'git push >/dev/null -f origin master'
 refuse 'if git push -f origin master; then echo x; fi'
+
+# 5. own feature branch, explicit lease (owner msg 1e08fba6, SPL-9517)
+S5=0123456789abcdef0123456789abcdef01234567
+export SPOOL_AGENT_ID=c-998
+allow "git push --force-with-lease=review/c-998-x:$S5 origin HEAD:refs/heads/review/c-998-x"
+allow "git push --force-with-lease=refs/heads/review/c-998-x:${S5:0:9} origin review/c-998-x"
+allow "git push --force-with-lease=wip/c-998-x:$S5 origin HEAD:wip/c-998-x"
+allow "git push --force-with-lease=c-998-c001-x:$S5 origin HEAD:c-998-c001-x"
+allow "git push --force-with-lease=review/c-998:$S5 origin HEAD:review/c-998"
+allow "sudo -u x bash -c 'git push --force-with-lease=review/c-998-x:$S5 origin HEAD:review/c-998-x'"
+refuse 'git push --force-with-lease origin HEAD:review/c-998-x'
+refuse 'git push --force-with-lease=review/c-998-x origin HEAD:review/c-998-x'
+refuse 'git push --force-with-lease=review/c-998-x: origin HEAD:review/c-998-x'
+refuse 'git push --force-with-lease=review/c-998-x:XYZ1234 origin HEAD:review/c-998-x'
+refuse 'git push --force-with-lease=review/c-998-x:abc123 origin HEAD:review/c-998-x'
+refuse 'git push --force origin HEAD:review/c-998-x'
+refuse 'git push -f origin HEAD:review/c-998-x'
+refuse 'git push origin +HEAD:review/c-998-x'
+refuse "git push --force-with-lease=review/c-998-x:$S5 origin +HEAD:review/c-998-x"
+refuse "git push --force-with-lease=review/c-998-x:$S5 --force origin HEAD:review/c-998-x"
+refuse "git push --force-with-lease=review/c-998-x:$S5 --force-with-lease=review/c-998-y:$S5 origin HEAD:review/c-998-x"
+refuse "git push --force-w=review/c-998-x:$S5 origin HEAD:review/c-998-x"
+refuse "git push --force-with-lease=master:$S5 origin HEAD:master"
+refuse "git push --force-with-lease=refs/heads/master:$S5 origin HEAD:refs/heads/master"
+refuse "git push --force-with-lease=MASTER:$S5 origin HEAD:MASTER"
+refuse "git push --force-with-lease=main:$S5 origin HEAD:main"
+refuse "git push --force-with-lease=refs/heads/Main:$S5 origin HEAD:refs/heads/Main"
+refuse "git push --force-with-lease=HEAD:$S5 origin HEAD"
+refuse "git push --force-with-lease=refs/tags/c-998-t:$S5 origin refs/tags/c-998-t"
+refuse "git push --force-with-lease=review/c-998-x:$S5 origin HEAD:refs/heads/master"
+refuse "git push --force-with-lease=review/c-998-x:$S5 origin HEAD:review/c-998-x HEAD:master"
+refuse "git push --force-with-lease=review/c-998-x:$S5 origin"
+refuse "git push --force-with-lease=review/c-998-x:$S5 -d origin review/c-998-x"
+refuse "git push --force-with-lease=review/c-001-x:$S5 origin HEAD:review/c-001-x"
+refuse "git push --force-with-lease=review/c-9981-x:$S5 origin HEAD:review/c-9981-x"
+refuse "git push --force-with-lease=review/x-c-998:$S5 origin HEAD:review/x-c-998"
+refuse "git push --force-with-lease=review/what-broke:$S5 origin HEAD:review/what-broke"
+refuse "SPOOL_AGENT_ID=c-001 git push --force-with-lease=review/c-001-x:$S5 origin HEAD:review/c-001-x"
+SPOOL_AGENT_ID='' refuse "git push --force-with-lease=review/c-998-x:$S5 origin HEAD:review/c-998-x"
+SPOOL_AGENT_ID=CLE-98 refuse "git push --force-with-lease=review/CLE-98-x:$S5 origin HEAD:review/CLE-98-x"
+unset SPOOL_AGENT_ID
+refuse "git push --force-with-lease=review/c-998-x:$S5 origin HEAD:review/c-998-x"
 
 # 3. the CLI form
 cli() { if [ -n "$RB" ]; then "$RB" ${1+check} "$@"; else bash "$G" ${1+--check} "$@"; fi; }

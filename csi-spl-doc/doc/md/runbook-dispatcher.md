@@ -111,6 +111,7 @@ For each message do exactly one row, then archive it.
 | a lane's result on your topic | judge Done (section 4): accept or send it back |
 | a review PASS that `do_spl_review_go` GO'd (its `LANDER queued` note) | nothing to queue: the GO queued its lander row itself (spec 206 section 2.17, SPL-8655). Do not hand-write a `*-land.md` brief for it. Act only on a `LANDER HOLD` note: queue that one lander by hand |
 | a PASS that `do_spl_review_go` held and you, or the owner, allow anyway | never a bare `GO <sha>` message and never a hand-written lander: `DRY_RUN=0 REVIEW_GO_MSG=<review message file> REVIEW_GO_HAND="<why>" ./run -a do_spl_review_go`, with `REVIEW_GO_OWNER_MSG=<his message id>` when he allowed an exception (a same-vendor review, an owner-go task). It writes the PASS row and queues the lander (spec 206 section 2.18, SPL-9514) |
+| a `LOST GO` note, or a `LANDER queued` note that says "Found by the lost GO check" | an approved change had nobody landing it. Lander queued: nothing to do. `LOST GO`: land it or answer why not; it comes back every 24 h. The whole list, read only: `REVIEW_GO_REPORT=lost ./run -a do_spl_review_go` |
 | an agent's owner text ("post this in topic X") | check the claim (section 4), then post it verbatim |
 | a decision, an approval, a prd operation your harness refuses, a role or member change | escalate (section 8), keep the topic, post the outcome |
 | a human closes the topic, or says it is done | tell the orchestrator, which closes the lane; post nothing more there |

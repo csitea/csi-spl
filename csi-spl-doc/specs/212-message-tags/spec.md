@@ -70,7 +70,7 @@ Claim the next migration number with `do_rdb_migration_next`:
    `source text NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'auto_issue', 'auto_issue_backfill'))`.
    Why: when a message is edited and an issue key is removed from its body, only `source IN ('auto_issue', 'auto_issue_backfill')` links for that `msg_id` are reconciled; any `source = 'manual'` link added via the API or future `M5` UI is untouched.
 4. Add a partial/composite index on `topic_tag_links (tenant_id, kind, tag_id, task_id)` so message-tag lookups and issue-comment mirrors do not scan topic/doc/event rows.
-5. Keep existing `topic_tags`, `topic_tag_links`, and `topic_tag_stamps` `FORCE ROW LEVEL SECURITY` policies (`tenant_scope` + `operator_scope`) and `change_stamp` triggers unchanged. Every topic/doc/event query continues to filter `kind = 'topic'` (or its own kind), and every link write passes `kind` explicitly; a message's writes lock `message_tag_stamps`.
+5. Keep existing `topic_tags`, `topic_tag_links`, and `topic_tag_stamps` `FORCE ROW LEVEL SECURITY` policies (`tenant_scope` + `operator_scope`) and `change_stamp` triggers unchanged. Every topic/doc/event query continues to filter `kind = 'topic'` (or its own kind), and every link write passes `kind` explicitly; a message's writes lock `message_tag_stamps`. The `issue_tags_sync` trigger (rdb 0371) follows this rule since rdb 0427 (SPL-9346): removing a label from an issue takes only the `kind = 'topic'` link, so a message whose `msg_id` is the issue's `task_id` keeps its own tag of the same name.
 
 ### 3.2 Normalisation, cap, and lock order
 

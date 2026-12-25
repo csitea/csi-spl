@@ -96,6 +96,49 @@ func TestIssueLabelsAreTagLinks(t *testing.T) {
 	}
 }
 
+// TestIssueLabelSyncLeavesMessageTag: an issue whose task_id is a message's
+// msg_id (a card that roots its topic) shares that id with the message's own
+// tags. Dropping an issue label takes the topic's tag and leaves the
+// message's tag of the same name, and the workspace tag with it (SPL-9346);
+// a tag nothing else links still goes.
+// RED CONTROL: rdb 0371's issue_tags_sync, whose DELETE names no kind, takes
+// the message tag too (Postgres).
+func TestIssueLabelSyncLeavesMessageTag(t *testing.T) {
+	ctx := context.Background()
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	for name, s := range drivers(t) {
+		t.Run(name, func(t *testing.T) {
+			is, tid, card := s.(Issues), newTenant(t, s), uuid4()
+			globalTagLabels(t, is, tid, "bug", "ops")
+			putMsgCard(t, s, tid, card, card, at)
+			if _, err := s.(MessageTagStore).AddMessageTag(ctx, MessageTagWrite{Tenant: tid, MsgID: card, Raw: "bug", By: "HUM-1", At: at}); err != nil {
+				t.Fatal(err)
+			}
+			it, err := is.CreateIssue(ctx, Issue{Discussions: []string{card}, TenantID: tid, Title: "rooted", TaskID: card,
+				CreatedBy: "HUM-1", Labels: []string{"bug", "ops"}}, at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := topicTagSlugsOf(t, s, tid, card); !reflect.DeepEqual(got, []string{"bug", "ops"}) {
+				t.Fatalf("after create: topic tags %v, want [bug ops]", got)
+			}
+			none := []string{}
+			if _, err := is.UpdateIssue(ctx, tid, it.Number, IssuePatch{Labels: &none}, "HUM-1", at.Add(time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			if got := topicTagSlugsOf(t, s, tid, card); len(got) != 0 {
+				t.Errorf("after the labels went: topic tags %v, want none", got)
+			}
+			if got := msgTagsOf(t, s, tid, card); !reflect.DeepEqual(got, []MessageTag{{Slug: "bug", Source: TagSourceManual}}) {
+				t.Errorf("after the labels went: message tags %v, want its own bug", got)
+			}
+			if !topicTagExists(t, s, tid, "bug") || topicTagExists(t, s, tid, "ops") {
+				t.Error("workspace tags: bug (the message's) must stay, ops (nothing links it) go")
+			}
+		})
+	}
+}
+
 // TestSearchTopicsTag: tag: finds the topics carrying the tag, whatever its
 // spelling (#Billing), and -tag: leaves them out.
 // RED CONTROL: topicLeaf without its OpTag case answers false: tag:billing
@@ -135,6 +178,20 @@ func TestSearchTopicsTag(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// reapplyTagSyncKind puts rdb 0427's issue_tags_sync back after a test that
+// applied 0371 again, which brings the function without a kind back into the
+// database the tests share.
+func reapplyTagSyncKind(t *testing.T, pg *Postgres) {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join(sqlDir(t), "0427_issue_tags_sync_kind.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pg.pool.Exec(context.Background(), string(body)); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -178,6 +235,7 @@ func TestGlobalTagsBackfill(t *testing.T) {
 	if _, err := pg.pool.Exec(ctx, `ALTER TABLE issues ENABLE TRIGGER issue_tags_sync`); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { reapplyTagSyncKind(t, pg) })
 	body, err := os.ReadFile(filepath.Join(sqlDir(t), "0371_global_tags.sql"))
 	if err != nil {
 		t.Fatal(err)

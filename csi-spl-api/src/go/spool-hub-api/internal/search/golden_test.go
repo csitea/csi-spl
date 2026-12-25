@@ -25,6 +25,8 @@ var goldenQueries = []string{
 	"in:#lobby", "in:general", "in:#general", "in:dm", "in:DM", "channel:tasks", "in:#Bad_Chan", "in:#",
 	// is: / has:
 	"is:task", "is:TASK", "is:root", "is:online", "is:revoked", "is:nope", "has:file", "has:attachment", "has:code", "has:nope",
+	// has:poll / is:unanswered (1.14, spec 209 4.10)
+	"has:poll is:unanswered", "HAS:Poll", "-is:unanswered x", "has:poll type:topic", "is:unanswerd", "has:polls",
 	// topic:
 	"topic:6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b", "topic:6F1C2A3B-4D5E-4F60-8A7B-9C0D1E2F3A4B", "topic:nope",
 	// before: / after: / on:

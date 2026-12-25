@@ -28,8 +28,10 @@ import (
 // (spec 196 section 9, SPL-7830): tag: on Qto documents and calendar
 // entries too; a tag: query also searches the calendar. 1.13 (spec 212
 // 5.1, SPL-9441): tag: on messages too; issue:, the messages and topics that
-// carry an issue's key as their tag, and the issue itself.
-const Version = "1.13"
+// carry an issue's key as their tag, and the issue itself. 1.14 (spec 209
+// 4.10, SPL-8762): has:poll, the messages with a poll form; is:unanswered,
+// the messages to the reader with no later post of theirs in the topic.
+const Version = "1.14"
 
 // Limits (search-v1 §1, §2.1).
 const (
@@ -219,11 +221,12 @@ var Operators = []Operator{
 		"feature": {TypeMessage}, "bug": {TypeMessage}, "alert": {TypeMessage}, "question": {TypeMessage},
 		"idea": {TypeMessage}, "decision": {TypeMessage}, "docs": {TypeMessage},
 		"root": {TypeTopic}, "online": presence, "offline": presence, "revoked": {TypeRobot, TypeBox},
-		"paused": {TypeTopic, TypeIssue}, // SPL-7627: a paused topic, an on-hold issue
-	}, Applies: []Type{TypeMessage, TypeTopic, TypeRobot, TypeUser, TypeBox, TypeIssue}, Example: "is:task", Doc: "message kind, root topic, presence or revoked pin; is:paused: paused topics and on-hold issues; is:relay: agent-to-agent mail, which a search leaves out unless it asks (is:relay, from:, to: or topic:)"},
+		"paused":     {TypeTopic, TypeIssue}, // SPL-7627: a paused topic, an on-hold issue
+		"unanswered": {TypeMessage},          // SPL-8762: to the reader, who has not posted in the topic since
+	}, Applies: []Type{TypeMessage, TypeTopic, TypeRobot, TypeUser, TypeBox, TypeIssue}, Example: "is:task", Doc: "message kind, root topic, presence or revoked pin; is:paused: paused topics and on-hold issues; is:unanswered: messages to you (a DM, an @mention or a channel post to everyone) with no later post of yours in the topic; is:relay: agent-to-agent mail, which a search leaves out unless it asks (is:relay, from:, to: or topic:)"},
 	{Name: OpHas, Values: "enum", Enum: map[string][]Type{
-		"file": {TypeMessage}, "attachment": {TypeMessage}, "code": {TypeMessage},
-	}, Applies: []Type{TypeMessage}, Example: "has:file", Doc: "messages with attachments or a fenced code block"},
+		"file": {TypeMessage}, "attachment": {TypeMessage}, "code": {TypeMessage}, "poll": {TypeMessage},
+	}, Applies: []Type{TypeMessage}, Example: "has:file", Doc: "messages with attachments, a fenced code block or a poll form"},
 	{Name: OpTopic, Values: "uuid", Applies: msgTopicFile, Example: "topic:<task_id>", Doc: "one topic (task id)"},
 	{Name: OpBefore, Values: "date", Applies: dated, Example: "before:2026-09-01", Doc: "received (a doc section: last edited) before a UTC day, or before an age (24h, 7d, 2w)"},
 	{Name: OpAfter, Values: "date", Applies: dated, Example: "after:7d", Doc: "received (a doc section: last edited) on or after a UTC day, or within an age"},

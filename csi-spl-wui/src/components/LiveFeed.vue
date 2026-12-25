@@ -468,9 +468,10 @@ function selectableOf(m: SpoolMessage) {
   return selectableCard(m, Boolean(props.openButton))
 }
 const cardTitleOf = (m: SpoolMessage) => String(m.body || '').split('\n')[0]!.trim().slice(0, 140)
+let dropShown = () => {}
 watchEffect(() => {
   if (!props.openButton) return
-  topicSelect.setShown(shown.value.filter(selectableOf).map((m) => ({ task_id: String(m.task_id), channel: String(m.channel || ''), title: cardTitleOf(m) })))
+  dropShown = topicSelect.setShown(shown.value.filter(selectableOf).map((m) => ({ task_id: String(m.task_id), channel: String(m.channel || ''), title: cardTitleOf(m) })))
 })
 /** one older page: asked for, then waited on until the feed is no longer loading */
 function loadOlderOnce(): Promise<void> {
@@ -484,7 +485,7 @@ const feedMatcher: TopicSelectMatcher = { more: () => props.hasOlder, load: load
 onMounted(() => { if (props.openButton) topicSelect.matcher = feedMatcher })
 onBeforeUnmount(() => {
   if (topicSelect.matcher === feedMatcher) topicSelect.matcher = null
-  if (props.openButton) topicSelect.setShown([])
+  dropShown() // only its own list: the next page's feed may have set one already
 })
 
 /* The row the open topic is rooted at stays selected. The title in the

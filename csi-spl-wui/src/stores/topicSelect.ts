@@ -13,7 +13,7 @@
  * task_id; nothing here re-implements it.
  */
 import { defineStore } from 'pinia'
-import { computed, ref, shallowRef } from 'vue'
+import { computed, ref, shallowRef, toRaw } from 'vue'
 import { pageState, rangeSelect, toggleAll, toggleKey } from '~/utils/issues-bulk'
 import type { UiIconName } from '~/utils/uiIcons'
 
@@ -158,9 +158,14 @@ export const useTopicSelectStore = defineStore('topicSelect', () => {
     }
     s.ws.value = next
   }
-  /** the page's tickable topics, in reading order (the page box, shift-range) */
-  function setShown(list: TopicPick[]) {
-    s.shown.value = uniquePicks(list)
+  /** the page's tickable topics, in reading order (the page box, shift-range).
+      Returns the caller's way out: it empties the list only while it is still
+      this one. A page that waits for a chunk lists its topics before the old
+      page goes, and the old page must not take them (SPL-8767). */
+  function setShown(list: TopicPick[]): () => void {
+    const own = uniquePicks(list)
+    s.shown.value = own
+    return () => { if (toRaw(s.shown.value) === own) s.shown.value = [] }
   }
   /** a bulk action joins the bar (in registration order); the returned function takes it off */
   function register(a: TopicSelectAction): () => void {

@@ -131,6 +131,18 @@ describe('the selection spans channels and filters (H2)', () => {
     const bar = read('src/components/TopicSelectBar.vue')
     assert.match(bar, /store\.channels > 1\s*\?[\s\S]*?t\('topic_select\.in_channels', \{ n: store\.channels \}\)/)
   })
+  it('the page left empties only its own list, never the next page\'s, set before it went (SPL-8767)', () => {
+    const oldPage = sel.store.setShown(A)
+    const newPage = sel.store.setShown(B) /* mounted while the old page still shows: it waits for a chunk */
+    oldPage()
+    assert.deepEqual(sel.store.shownKeys, ['b1', 'b2'], 'the header\'s tick stays')
+    newPage()
+    assert.deepEqual(sel.store.shownKeys, [])
+    const feed = read('src/components/LiveFeed.vue')
+    assert.match(feed, /dropShown = topicSelect\.setShown\(/)
+    assert.match(feed, /onBeforeUnmount\(\(\) => \{[^}]*dropShown\(\)/)
+    assert.doesNotMatch(feed, /setShown\(\[\]\)/)
+  })
   it('a filter change keeps it (the topics shown change, the ticks stay)', () => {
     sel.store.setShown(A)
     sel.store.toggle(A[1])

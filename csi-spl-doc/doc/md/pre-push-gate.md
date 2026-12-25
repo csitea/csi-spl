@@ -1071,7 +1071,7 @@ green ran both parts again at its land, on the same patch: on one box over
 7 days, 74 orc and 53 orc-features land runs (37.1 h) repeated a review
 PASS, and the content cache re-used none of them because the rebase had
 brought in other lanes' orc files. Now a review run's PASS of a part in
-`PRE_PUSH_CARRY_PARTS` (default `orc orc-features`) writes a record to
+`PRE_PUSH_CARRY_PARTS` (default `orc orc-features api`) writes a record to
 `PRE_PUSH_CARRY` (default `<PRE_PUSH_CACHE>.carry`): the part, tier, orc
 scope, gate code, merge-base, head, and the `git patch-id --verbatim` of
 each commit. The land run (`PRE_PUSH_REF=master`) logs the part
@@ -1099,7 +1099,20 @@ slot and no run, only when all of these hold:
 
 A function that a test file (`*.tst.sh`, `test-*.sh`)
 defines is no name of that file: nothing else sees it unless it sources the
-file by name. No other part is carried, whatever the variable says.
+file by name.
+
+`api` (SPL-9538) has no name map: any file of the other changes under its paths
+(`_pp_paths`) or its outside inputs (`_pp_carry_ext`, `_pp_carry_scanned`: what
+its tests read but no change selects it by) runs the part.
+
+| part | paths | outside inputs, and who reads them |
+|---|---|---|
+| `api` | `csi-spl-api`, `csi-spl-rdb`, `.version` | `csi-spl-cnf/csi-spl` (cookie-secure-cnf, no-baked-host*); `docker-compose.yml` (cookie-secure-cnf); `example.env.yaml` (example_env_test); `.github/workflows/10_ci-quality.yml` (repodocs drift_test); `csi-spl-wui` (no-payment-vendor-wui scans all of it, Go tests read its utils, locales and dm-counts-parity.json); `csi-spl-orc/lib/bash/funcs` and `csi-spl-orc/src/bash/run` (channel_move_test sources every one) and the `spawn-agents/lib` files those source; `csi-spl-orc/src/bash/tests/fixtures/i18n-mask` (mask_test); `csi-spl-orc/cnf/public-dataset` (public_export_grants_test); `suite-hand-run` and `gate-slot` in `csi-spl-iac/lib/bash/funcs` (the suite's runner); any `csi-spl-*/src/bash` script that names `GOMODCACHE` (go-cache-throwaway) |
+
+`check-pre-push-carry-share.tst.sh` has a case per outside input (11), and case
+12 fails with the path when an api test names one that neither list covers. It
+cannot see a file that a sourced script sources in turn: that is listed by hand.
+No other part is carried, whatever the variable says.
 
 A land often runs on another box than the review, so the boxes share their
 records (SPL-9523): 2026-12-23..25 on one box, 38 of 49 orc and orc-features

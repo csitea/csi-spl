@@ -67,6 +67,8 @@ gate() {  # [env...] -> rc; this run's verdict lines in $LOG
         _pp_missing_tools() { :; }; _ppl_plan() { _PPL_SELECTED=""; }; _ppl_typos() { :; }; _pp_release_note() { :; }
         _pp_part_orc() { echo orc >>"$RUNS"; grep -q good "$1/csi-spl-orc/flag"; }
         _pp_part_orc_features() { echo orc-features >>"$RUNS"; grep -q good "$1/csi-spl-orc/flag"; }
+        _pp_part_api() { echo api >>"$RUNS"; }
+        _pp_part_wui() { echo wui >>"$RUNS"; }
         # case 14: CARRY_GIT_FAIL=diff|log|keys makes the carry check'"'"'s git calls fail
         git() {
           local a="$*"

@@ -79,7 +79,7 @@
 # @description commits that only touch OTHER parts re-uses it instead of
 # @description re-running; any change under the part's own paths re-runs it.
 # @description CARRIED REVIEW VERDICT (SPL-9086): a land run re-uses the green
-# @description orc / orc-features verdict of the review run of the same patch, on any box,
+# @description orc / orc-features / api verdict of the review run of the same patch, on any box,
 # @description when master's new commits touch none of that part's inputs
 # @description (_pp_carry_has); it is logged PASS-cached carry=<review head>.
 # @description NO SILENT SKIPS: a part's tools are checked up front; a missing
@@ -106,7 +106,7 @@
 # @param PRE_PUSH_PASS (optional) - whole-tree pass record, default pre-push.tree.pass beside PRE_PUSH_CACHE
 # @param PRE_PUSH_CARRY (optional) - review-verdict carry records (SPL-9086), default PRE_PUSH_CACHE.carry
 # @param PRE_PUSH_CARRY_PARTS (optional) - the parts whose green review verdict a land run (PRE_PUSH_REF=master)
-# @param        re-uses on the same patch when master's new commits touch none of its inputs, default "orc orc-features";
+# @param        re-uses on the same patch when master's new commits touch none of its inputs, default "orc orc-features api";
 # @param        empty = none (the undo). Why a part ran instead: its "no-carry: <reason>" log line
 # @param PRE_PUSH_SKIP_PASSED (optional) - 1 = return PASS at once when this exact clean tree, parts set,
 # @param        tier, merge-base and gate code already passed whole (the pre-push hook sets it)
@@ -764,11 +764,13 @@ _pp_tree_pass_add() {  # <key>
 # mapped orc and the feature tests on the landed sha.
 # The records of every box count (check-pre-push-carry-share.func.sh,
 # SPL-9523): a review often runs on another one.
-_PP_CARRY_PARTS_DEFAULT="orc orc-features"
+# api (SPL-9538): any file of the other changes under its paths or its outside
+# inputs (_pp_carry_ext, _pp_carry_scanned) runs it; there is no name map.
+_PP_CARRY_PARTS_DEFAULT="orc orc-features api"
 # hygiene, commit-links, arch, iac-cross and lint-* are never carried,
 # whatever PRE_PUSH_CARRY_PARTS says: only a part named here can be
 _pp_carry_on() {  # <part>
-  case "$1" in orc|orc-features) ;; *) return 1 ;; esac
+  case "$1" in orc|orc-features|api) ;; *) return 1 ;; esac
   [[ " ${PRE_PUSH_CARRY_PARTS-$_PP_CARRY_PARTS_DEFAULT} " == *" $1 "* ]]
 }
 _pp_carry_file() { printf '%s' "${PRE_PUSH_CARRY:-$_PP_CACHE.carry}"; }
@@ -880,6 +882,8 @@ _pp_carry_match() {
 #     in the repo, or a function such a file defines. It runs also when none
 #     of the other changes is under the part's paths (round 3 W1): only "the
 #     other changes touch nothing at all" returns disjoint before it.
+# api has no name map: each file of the other changes under its paths or its
+# outside inputs is shared, whatever the entry changed.
 _pp_carry_shared() {
   local tree="$1" mine all theirs ef f keys
   local -a paths; read -r -a paths <<<"$(_pp_paths "$2")"
@@ -888,6 +892,12 @@ _pp_carry_shared() {
   mine="$(_pp_carry_under "$ef" "${paths[@]}")"
   all="$(_pp_carry_theirs "$tree" "$3" "$4" "$5" "$6")" || { echo "git-error: the other changes"; return 1; }
   [[ -n "$all" ]] || return 0
+  if [[ "$2" != orc && "$2" != orc-features ]]; then
+    local -a ext; read -r -a ext <<<"$(_pp_carry_ext "$2")"
+    _pp_carry_under "$all" "${paths[@]}" "${ext[@]}"
+    while IFS= read -r f; do _pp_carry_scanned "$tree" "$2" "$f" && echo "$f"; done <<<"$all"
+    return 0
+  fi
   theirs="$(_pp_carry_under "$all" "${paths[@]}")"
   [[ -z "$theirs" ]] || _pp_carry_shared_theirs "$tree" "$2" "$mine" "$theirs" "$ef"
   [[ -n "$mine" ]] || return 0
@@ -898,6 +908,27 @@ _pp_carry_shared() {
     grep -qwFf <(printf '%s\n' "$keys") "$tree/$f" 2>/dev/null && echo "$f"
   done <<<"$mine"
   return 0
+}
+# The files a part's verdict reads outside its _pp_paths (SPL-9538): no change
+# selects the part by them, so only the carry check asks. Who reads what: the
+# table in csi-spl-doc/doc/md/pre-push-gate.md. A new outside path in an api
+# test fails check-pre-push-carry-share.tst.sh case 12 until it is here; a file
+# that a sourced script sources in turn is found by hand only.
+_pp_carry_ext() {  # <part>
+  local orc=csi-spl-orc/src/bash iac=csi-spl-iac/lib/bash/funcs
+  case "$1" in
+    api) echo "csi-spl-cnf/csi-spl docker-compose.yml example.env.yaml .github/workflows/10_ci-quality.yml csi-spl-wui" \
+      "csi-spl-orc/lib/bash/funcs $orc/run $orc/features/spawn-agents/lib $orc/tests/fixtures/i18n-mask csi-spl-orc/cnf/public-dataset" \
+      "$iac/suite-hand-run.func.sh $iac/gate-slot.func.sh" ;;
+  esac
+}
+# <tree> <part> <file> -> rc 0 when a test of the part scans whole trees for a
+# text and this file holds it (listing the trees would run the part at nearly
+# every land). api: go-cache-throwaway.tst.sh reads each script that names
+# GOMODCACHE. A file that is there but cannot be read counts as holding it.
+_pp_carry_scanned() {
+  [[ "$2" == api && "$3" == csi-spl-*/src/bash/*.sh && -e "$1/$3" ]] || return 1
+  grep -q GOMODCACHE "$1/$3" 2>/dev/null; (( $? != 1 ))
 }
 # <tree> <part> <mine> <theirs> <entry files> -> _pp_carry_shared's checks of
 # the other changes under the part's paths (<theirs>, not empty)

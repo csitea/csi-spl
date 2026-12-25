@@ -5285,6 +5285,7 @@
       "resume": "Obnoviť",
       "paused": "Pozastavené: {done} z {total}",
       "resumed": "Obnovené: {done} z {total}",
+      "marked_read": "Označené ako prečítané: {done} z {total}",
       "skipped": "(Preskočené: {count})"
     }
   },

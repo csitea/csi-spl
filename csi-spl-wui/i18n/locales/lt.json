@@ -5285,6 +5285,7 @@
       "resume": "Tęsti",
       "paused": "Pristabdyta: {done} iš {total}",
       "resumed": "Atnaujinta: {done} iš {total}",
+      "marked_read": "Pažymėta kaip skaityta: {done} iš {total}",
       "skipped": "(Praleista: {count})"
     }
   },

@@ -1094,7 +1094,7 @@ green ran both parts again at its land, on the same patch: on one box over
 7 days, 74 orc and 53 orc-features land runs (37.1 h) repeated a review
 PASS, and the content cache re-used none of them because the rebase had
 brought in other lanes' orc files. Now a review run's PASS of a part in
-`PRE_PUSH_CARRY_PARTS` (default `orc orc-features api`) writes a record to
+`PRE_PUSH_CARRY_PARTS` (default `orc orc-features api wui wui-e2e`) writes a record to
 `PRE_PUSH_CARRY` (default `<PRE_PUSH_CACHE>.carry`): the part, tier, orc
 scope, gate code, merge-base, head, and the `git patch-id --verbatim` of
 each commit. The land run (`PRE_PUSH_REF=master`) logs the part
@@ -1124,16 +1124,20 @@ A function that a test file (`*.tst.sh`, `test-*.sh`)
 defines is no name of that file: nothing else sees it unless it sources the
 file by name.
 
-`api` (SPL-9538) has no name map: any file of the other changes under its paths
-(`_pp_paths`) or its outside inputs (`_pp_carry_ext`, `_pp_carry_scanned`: what
-its tests read but no change selects it by) runs the part.
+`api`, `wui` and `wui-e2e` (SPL-9538) have no name map: any file of the other
+changes under the part's paths (`_pp_paths`) or its outside inputs
+(`_pp_carry_ext`, `_pp_carry_scanned`: what its tests read but no change selects
+it by) runs the part. A `wui` or `wui-e2e` record also names node and pnpm, and
+`wui`'s its scope: another one runs the part.
 
 | part | paths | outside inputs, and who reads them |
 |---|---|---|
 | `api` | `csi-spl-api`, `csi-spl-rdb`, `.version` | `csi-spl-cnf/csi-spl` (cookie-secure-cnf, no-baked-host*); `docker-compose.yml` (cookie-secure-cnf); `example.env.yaml` (example_env_test); `.github/workflows/10_ci-quality.yml` (repodocs drift_test); `csi-spl-wui` (no-payment-vendor-wui scans all of it, Go tests read its utils, locales and dm-counts-parity.json); `csi-spl-orc/lib/bash/funcs` and `csi-spl-orc/src/bash/run` (channel_move_test sources every one) and the `spawn-agents/lib` files those source; `csi-spl-orc/src/bash/tests/fixtures/i18n-mask` (mask_test); `csi-spl-orc/cnf/public-dataset` (public_export_grants_test); `csi-spl-iac/lib/bash/funcs` (the suite's runner sources `suite-hand-run` and `gate-slot`; channel_move_test, through `spl-cloud-cnf` of csi-spl-orc, `spl-merged-cnf`, `spl-private-cnf` and `gcp-require-live-account`); any `csi-spl-*/src/bash` script that names `GOMODCACHE` (go-cache-throwaway) |
+| `wui` | `csi-spl-wui` and the outside files its unit tests and build modules name (`_pp_wui_external`) | `csi-spl-cnf/csi-spl`; `example.env.yaml` (example-env); a run action of `csi-spl-iac` or `csi-spl-orc` that names a type check or `NODE_OPTIONS` (typecheck-heap); every public `*.md`, now or at the record's base (public-docs-sync); any file that is gone from the tree (the list of the paths column holds only files that exist) |
+| `wui-e2e` | `csi-spl-wui`, `wui-e2e-mock-serve.sh` and `wui-e2e-mock-api.py` | `csi-spl-cnf/csi-spl`; in `csi-spl-orc/src/bash/scripts`: `wui-e2e-fonts.conf` (the mock serve), `perf-budget.py` (the bundle budget), `render-wui-firebase-json.sh` (csp-violations, docs, qto-dot-diagram); the hub's `openapi.json` (docs); what `pnpm run generate` puts in the bundle: `csi-spl-doc/blog`, `csi-spl-doc/specs` and `spl-spec-progress.func.sh` (the roadmap), every public `*.md` as for `wui` |
 
 `check-pre-push-carry-share.tst.sh` has a case per outside input (11), and case
-12 fails with the path when an api test names one that neither list covers. It
+12 fails with the path when a test of the part names one that neither list covers. It
 cannot see a file that a sourced script sources in turn: that is listed by hand.
 No other part is carried, whatever the variable says.
 
@@ -1154,7 +1158,7 @@ A part that could be carried and runs instead writes one more log line,
 | reason | what it means |
 |---|---|
 | `no review record for these commits` | no box recorded a green review run of this exact patch |
-| `gate code differs`, `tier differs`, `orc scope differs` | a record of the patch exists, from another gate, tier or scope |
+| `gate code differs`, `tier differs`, `<part> scope differs` | a record of the patch exists, from another gate, tier or scope (`wui`, `wui-e2e`: also node or pnpm) |
 | `merge-base <sha> ... not an ancestor` | the record's base is not under this land's base |
 | `input touched by <file>` | another change since the review touched an input |
 | `git call failed`, `tree not clean`, `a merge or an empty commit in the change` | the check could not be made |

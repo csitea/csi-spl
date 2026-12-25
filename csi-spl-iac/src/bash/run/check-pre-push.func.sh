@@ -79,7 +79,7 @@
 # @description commits that only touch OTHER parts re-uses it instead of
 # @description re-running; any change under the part's own paths re-runs it.
 # @description CARRIED REVIEW VERDICT (SPL-9086): a land run re-uses the green
-# @description orc / orc-features / api verdict of the review run of the same patch, on any box,
+# @description orc / orc-features / api / wui / wui-e2e verdict of the review run of the same patch, on any box,
 # @description when master's new commits touch none of that part's inputs
 # @description (_pp_carry_has); it is logged PASS-cached carry=<review head>.
 # @description NO SILENT SKIPS: a part's tools are checked up front; a missing
@@ -106,7 +106,7 @@
 # @param PRE_PUSH_PASS (optional) - whole-tree pass record, default pre-push.tree.pass beside PRE_PUSH_CACHE
 # @param PRE_PUSH_CARRY (optional) - review-verdict carry records (SPL-9086), default PRE_PUSH_CACHE.carry
 # @param PRE_PUSH_CARRY_PARTS (optional) - the parts whose green review verdict a land run (PRE_PUSH_REF=master)
-# @param        re-uses on the same patch when master's new commits touch none of its inputs, default "orc orc-features api";
+# @param        re-uses on the same patch when master's new commits touch none of its inputs, default "orc orc-features api wui wui-e2e";
 # @param        empty = none (the undo). Why a part ran instead: its "no-carry: <reason>" log line
 # @param PRE_PUSH_SKIP_PASSED (optional) - 1 = return PASS at once when this exact clean tree, parts set,
 # @param        tier, merge-base and gate code already passed whole (the pre-push hook sets it)
@@ -764,17 +764,29 @@ _pp_tree_pass_add() {  # <key>
 # mapped orc and the feature tests on the landed sha.
 # The records of every box count (check-pre-push-carry-share.func.sh,
 # SPL-9523): a review often runs on another one.
-# api (SPL-9538): any file of the other changes under its paths or its outside
-# inputs (_pp_carry_ext, _pp_carry_scanned) runs it; there is no name map.
-_PP_CARRY_PARTS_DEFAULT="orc orc-features api"
+# api, wui, wui-e2e (SPL-9538): any file of the other changes under the part's
+# paths or outside inputs (_pp_carry_ext, _pp_carry_scanned) runs it; there is
+# no name map. A wui or wui-e2e record names node and pnpm, wui's its scope too.
+_PP_CARRY_PARTS_DEFAULT="orc orc-features api wui wui-e2e"
 # hygiene, commit-links, arch, iac-cross and lint-* are never carried,
 # whatever PRE_PUSH_CARRY_PARTS says: only a part named here can be
 _pp_carry_on() {  # <part>
-  case "$1" in orc|orc-features|api) ;; *) return 1 ;; esac
+  case "$1" in orc|orc-features|api|wui|wui-e2e) ;; *) return 1 ;; esac
   [[ " ${PRE_PUSH_CARRY_PARTS-$_PP_CARRY_PARTS_DEFAULT} " == *" $1 "* ]]
 }
 _pp_carry_file() { printf '%s' "${PRE_PUSH_CARRY:-$_PP_CACHE.carry}"; }
-_pp_carry_scope() { if [[ "$1" == orc ]]; then printf '%s' "${_PP_ORC_SCOPE:--}"; else printf -- -; fi; }
+_pp_carry_scope() {  # <part> -> one word: the record is split at spaces
+  local pn s=""
+  case "$1" in
+    orc) printf '%s' "${_PP_ORC_SCOPE:--}" ;;
+    wui|wui-e2e)
+      [[ "$1" == wui ]] && s="${_PP_WUI_SCOPE:-full}+"
+      pn="$(_pp_pnpm 2>/dev/null)" || pn=""
+      s+="node=$(node -v 2>/dev/null || echo -)+pnpm=$([[ -n "$pn" ]] && "$pn" -v 2>/dev/null || echo -)"
+      printf '%s' "${s//[[:space:]]/_}" ;;
+    *) printf -- - ;;
+  esac
+}
 # <tree> <base> -> the merge-base, then "<patch-id> <sha>" per commit of a
 # clean tree's change, oldest first; rc 1 = not carryable (dirty, a merge,
 # an empty commit, no change)
@@ -854,7 +866,7 @@ _pp_carry_match() {
     for (( j = 0; j < k; j++ )); do [[ "${rp[j]}" == "${lp[$3 + j]}" ]] || continue 2; done
     if [[ "$g" != "$gate" ]]; then (( rank >= 1 )) || { rank=1; why="gate code differs from record ${osha:0:12}"; }; continue; fi
     if [[ "$t" != "$tier" && "$t" != full ]]; then (( rank >= 2 )) || { rank=2; why="tier differs: record ${osha:0:12} is $t, this run $tier"; }; continue; fi
-    if [[ "$s" != "$scope" ]]; then (( rank >= 3 )) || { rank=3; why="orc scope differs: record ${osha:0:12} has $s, this run $scope"; }; continue; fi
+    if [[ "$s" != "$scope" ]]; then (( rank >= 3 )) || { rank=3; why="$5 scope differs: record ${osha:0:12} has $s, this run $scope"; }; continue; fi
     git -C "$1" merge-base --is-ancestor "$omb" "$2" 2>/dev/null || { rank=4; why="merge-base ${omb:0:12} of record ${osha:0:12} not an ancestor"; continue; }
     best="$k $omb $osha"; bk=$k
   done <<<"$4"
@@ -882,8 +894,9 @@ _pp_carry_match() {
 #     in the repo, or a function such a file defines. It runs also when none
 #     of the other changes is under the part's paths (round 3 W1): only "the
 #     other changes touch nothing at all" returns disjoint before it.
-# api has no name map: each file of the other changes under its paths or its
-# outside inputs is shared, whatever the entry changed.
+# api, wui and wui-e2e have no name map: each file of the other changes under
+# the part's paths (globs too) or its outside inputs is shared, whatever the
+# entry changed.
 _pp_carry_shared() {
   local tree="$1" mine all theirs ef f keys
   local -a paths; read -r -a paths <<<"$(_pp_paths "$2")"
@@ -894,8 +907,9 @@ _pp_carry_shared() {
   [[ -n "$all" ]] || return 0
   if [[ "$2" != orc && "$2" != orc-features ]]; then
     local -a ext; read -r -a ext <<<"$(_pp_carry_ext "$2")"
-    _pp_carry_under "$all" "${paths[@]}" "${ext[@]}"
-    while IFS= read -r f; do _pp_carry_scanned "$tree" "$2" "$f" && echo "$f"; done <<<"$all"
+    while IFS= read -r f; do
+      if _pp_touches "$f" "${paths[@]}" "${ext[@]}" || _pp_carry_scanned "$tree" "$2" "$3" "$f"; then echo "$f"; fi
+    done <<<"$all"
     return 0
   fi
   theirs="$(_pp_carry_under "$all" "${paths[@]}")"
@@ -911,24 +925,52 @@ _pp_carry_shared() {
 }
 # The files a part's verdict reads outside its _pp_paths (SPL-9538): no change
 # selects the part by them, so only the carry check asks. Who reads what: the
-# table in csi-spl-doc/doc/md/pre-push-gate.md. A new outside path in an api
-# test fails check-pre-push-carry-share.tst.sh case 12 until it is here; a file
-# that a sourced script sources in turn is found by hand only.
+# table in csi-spl-doc/doc/md/pre-push-gate.md. A new outside path in a
+# test of the part fails check-pre-push-carry-share.tst.sh case 12 until it is
+# here; a file that a sourced script sources in turn is found by hand only.
 _pp_carry_ext() {  # <part>
   local orc=csi-spl-orc/src/bash
   case "$1" in
     api) echo "csi-spl-cnf/csi-spl docker-compose.yml example.env.yaml .github/workflows/10_ci-quality.yml csi-spl-wui" \
       "csi-spl-orc/lib/bash/funcs $orc/run $orc/features/spawn-agents/lib $orc/tests/fixtures/i18n-mask csi-spl-orc/cnf/public-dataset" \
       "csi-spl-iac/lib/bash/funcs" ;;
+    wui) echo "csi-spl-cnf/csi-spl example.env.yaml" ;;
+    wui-e2e) echo "csi-spl-cnf/csi-spl csi-spl-doc/blog csi-spl-doc/specs $orc/run/spl-spec-progress.func.sh" \
+      "$orc/scripts/wui-e2e-fonts.conf $orc/scripts/perf-budget.py $orc/scripts/render-wui-firebase-json.sh" \
+      "csi-spl-api/src/go/spool-hub-api/internal/hub/openapi.json" ;;
   esac
 }
-# <tree> <part> <file> -> rc 0 when a test of the part scans whole trees for a
-# text and this file holds it (listing the trees would run the part at nearly
-# every land). api: go-cache-throwaway.tst.sh reads each script that names
-# GOMODCACHE. A file that is there but cannot be read counts as holding it.
+# <tree> <part> <record base> <file> -> rc 0 when a test of the part scans
+# whole trees for a text and this file holds it (listing the trees would run
+# the part at nearly every land). A file that is there but cannot be read
+# counts as holding it.
+#   api: go-cache-throwaway.tst.sh reads each script that names GOMODCACHE;
+#   wui: typecheck-heap.test.mjs reads the iac and orc run actions for a direct
+#     type check or a NODE_OPTIONS (the bracket keeps this line out of its scan);
+#   wui: a file that is gone: _pp_wui_external lists only what is in the tree;
+#   wui, wui-e2e: the bundle and public-docs-sync.test.mjs hold every public *.md.
 _pp_carry_scanned() {
-  [[ "$2" == api && "$3" == csi-spl-*/src/bash/*.sh && -e "$1/$3" ]] || return 1
-  grep -q GOMODCACHE "$1/$3" 2>/dev/null; (( $? != 1 ))
+  local re
+  case "$2:$4" in
+    wui:*.md|wui-e2e:*.md) _pp_carry_md_public "$1" "$3" "$4" && return 0 ;;&
+    wui:*) [[ -e "$1/$4" ]] || return 0 ;;&
+    api:csi-spl-*/src/bash/*.sh) re=GOMODCACHE ;;
+    wui:csi-spl-iac/src/bash/run/*.sh|wui:csi-spl-orc/src/bash/run/*.sh) re='typecheck|vue-ts[c]|NODE_OPTIONS' ;;
+    *) return 1 ;;
+  esac
+  [[ -e "$1/$4" ]] || return 1
+  grep -qE "$re" "$1/$4" 2>/dev/null; (( $? != 1 ))
+}
+# <tree> <record base> <file.md> -> rc 0 when the doc is marked public in the
+# tree or was at the record's base (sync-public-docs.mjs; any such line counts,
+# which only runs the part more often), or when either cannot be read.
+_pp_carry_md_public() {
+  local re='^[[:space:]]*(<!--[[:space:]]*)?public:[[:space:]]*true' was
+  if [[ -e "$1/$3" ]]; then grep -qE "$re" "$1/$3" 2>/dev/null; (( $? == 1 )) || return 0; fi
+  was="$(git -C "$1" ls-tree "$2" -- "$3" 2>/dev/null)" || return 0
+  [[ -n "$was" ]] || return 1
+  was="$(git -C "$1" cat-file blob "$2:$3" 2>/dev/null)" || return 0
+  grep -qE "$re" <<<"$was"
 }
 # <tree> <part> <mine> <theirs> <entry files> -> _pp_carry_shared's checks of
 # the other changes under the part's paths (<theirs>, not empty)

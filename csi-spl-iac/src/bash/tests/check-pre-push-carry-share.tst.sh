@@ -18,11 +18,12 @@
 #        CONTROL: the lane's test sources that test file -> runs
 #     9. hygiene named in PRE_PUSH_CARRY_PARTS still runs
 #    10. api (SPL-9538): carried; runs when master touched its paths or an
-#        outside input, on a dirty tree, on a failed git call; wui and wui-e2e
-#        are not carried, even when PRE_PUSH_CARRY_PARTS names them
-#    11. each outside input of api is shared; CONTROL: taken out of the list
-#        it is not. A script naming GOMODCACHE is shared; without it, not
-#    12. no outside path an api test names is missing from both lists
+#        outside input, on a dirty tree, on a failed git call. wui and wui-e2e
+#        too, and they run on another node or pnpm
+#    11. each outside input of api, wui and wui-e2e is shared; CONTROL: taken
+#        out of the list it is not. A file with the text a test scans for (or
+#        a public doc, now or at the record's base) is shared; without it, not
+#    12. no outside path a test of the part names is missing from both lists
 #        (_pp_paths, _pp_carry_ext); CONTROL: one taken out is named
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -112,16 +113,15 @@ own_fn() {  # <line the lane's test gains>
 own_fn "check_it"; eq "8. a function master's new test defines is no shared input" yes "$(carried)"
 own_fn ". ./carry-far.tst.sh"; eq "8. CONTROL: the lane's test sources that file -> orc runs" 1 "$(runs)"
 
-# 10. the server tests
+# 10. the server and the web page tests
 api_new() {  # <trunk path> [review env...]: the lane changes the api and the web page
   local p="$1"; shift; start; mkdir -p "$R/csi-spl-api" "$R/csi-spl-wui/src"
   echo x >"$R/csi-spl-api/a.go"; echo x >"$R/csi-spl-wui/src/a.vue"
   git -C "$R" add -A; git -C "$R" commit -qm "lane: api and wui"
-  boxed a review PRE_PUSH_REVIEW_PARTS="api wui" "$@"; trunk "$p" x; forget; : >"$RUNS"; }
+  boxed a review PRE_PUSH_REVIEW_PARTS="api wui wui-e2e" E2E_STUB=1 "$@"; trunk "$p" x; forget; : >"$RUNS"; }
 api_new csi-spl-doc/b.md; boxed b land
 eq "10. master touches no api input: carried" yes "$(carried api)"
 eq "10. ... api did not run" 0 "$(runs api)"
-eq "10. ... wui is not carried: it ran" 1 "$(runs wui)"
 for f in csi-spl-api/b.go csi-spl-rdb/b.sql .version docker-compose.yml; do
   api_new "$f"; boxed b land; eq "10. master touches $f: api runs" "1 input touched by $f" "$(runs api) $(why api)"
 done
@@ -129,27 +129,47 @@ api_new csi-spl-doc/b.md; echo d >>"$R/csi-spl-doc/a.md"; boxed b land
 eq "10. a dirty tree: api runs" "1 tree not clean" "$(runs api) $(why api)"
 api_new csi-spl-doc/b.md; boxed b land CARRY_GIT_FAIL=log
 eq "10. a failed git call: api runs" "1 git call failed: the other changes" "$(runs api) $(why api)"
-api_new csi-spl-doc/b.md PRE_PUSH_CARRY_PARTS="api wui wui-e2e"
-eq "10. wui named in the variable writes no record" "v1 api" "$(git -C "$BARE" log --glob="$NS/*" --format=%s | cut -d' ' -f1,2)"
-boxed b land PRE_PUSH_CARRY_PARTS="api wui wui-e2e"; eq "10. ... and runs" 1 "$(runs wui)"
+# web: a land; "<runs> <reason>" of wui, then of wui-e2e
+web() { boxed b land E2E_STUB=1 "$@"; echo "$(runs wui) $(why wui) | $(runs wui-e2e) $(why wui-e2e)"; }
+api_new csi-spl-doc/b.md; got="$(web)"
+eq "10. master touches no web page input: wui and wui-e2e did not run" "0  | 0 " "$got"
+eq "10. ... both carried" "yes yes" "$(carried wui) $(carried wui-e2e)"
+f=csi-spl-wui/src/b.vue; api_new $f; eq "10. master touches $f: both run" "1 input touched by $f | 1 input touched by $f" "$(web)"
+f=$O/scripts/wui-e2e-mock-serve.sh; api_new $f; eq "10. master touches the mock serve: wui-e2e runs" "0  | 1 input touched by $f" "$(web)"
+api_new csi-spl-doc/b.md; echo d >>"$R/csi-spl-doc/a.md"
+eq "10. a dirty tree: both run" "1 tree not clean | 1 tree not clean" "$(web)"
+api_new csi-spl-doc/b.md; f="git call failed: the other changes"
+eq "10. a failed git call: both run" "1 $f | 1 $f" "$(web CARRY_GIT_FAIL=log)"
+for t in node pnpm; do
+  mkdir -p "$ROOT/other-$t"; printf '#!/bin/sh\necho v0.0.1-other\n' >"$ROOT/other-$t/$t"; chmod +x "$ROOT/other-$t/$t"
+  api_new csi-spl-doc/b.md; got="$(web PATH="$ROOT/other-$t:$PATH")"
+  eq "10. another $t: both run" yes "$([[ "$got" == "1 wui scope differs: "*"$t=v0.0.1-other"*" | 1 wui-e2e scope differs: "*"$t=v0.0.1-other"* ]] && echo yes || echo "$got")"
+done
 # shellcheck source=/dev/null
-eq "10. wui-e2e neither" no "$( . "$FUNC"; PRE_PUSH_CARRY_PARTS="wui-e2e" _pp_carry_on wui-e2e && echo yes || echo no)"
+eq "10. the scope of a narrow wui run is one word of the record" "tests_a.test.mjs_b.test.mjs" \
+  "$( . "$FUNC"; _PP_WUI_SCOPE="tests a.test.mjs b.test.mjs" _pp_carry_scope wui | cut -d+ -f1)"
 
-# 11. shared <file> <line> [<path taken out>] -> what the carry check says of a
-# master commit that adds the line to the file, under a lane that changes the api
+# 11. shared <part> <file> <line> [<path taken out>] -> what the carry check
+# says of a master commit that adds the line to the file (- = removes it), under
+# a lane that changes the part. WAS=<line>: the file before that commit.
 shared() {
   # shellcheck source=/dev/null
-  ( . "$FUNC"; g() { git -C "$R" "$@"; }
-    if [ -n "${3:-}" ]; then kept=" $(_pp_carry_ext api) "; kept="${kept// $3 / }"; _pp_carry_ext() { echo "$kept"; }; fi
-    g checkout -q --detach trunk; b="$(g rev-parse HEAD)"; mkdir -p "$(dirname "$R/$1")" "$R/csi-spl-api"
-    echo "$2" >"$R/$1"; g add -A; g commit -qm master; m="$(g rev-parse HEAD)"
-    echo x >"$R/csi-spl-api/a.go"; g add -A; g commit -qm lane
-    _pp_carry_shared "$R" api "$b" "$m" "$m" "$(g rev-parse HEAD)" | sort -u | paste -sd' ' - )
+  ( . "$FUNC"; g() { git -C "$R" "$@"; }; _PP_TOP="$R"
+    if [ -n "${4:-}" ]; then kept=" $(_pp_carry_ext "$1") "; kept="${kept// $4 / }"; _pp_carry_ext() { echo "$kept"; }; fi
+    g checkout -q --detach trunk; mkdir -p "$(dirname "$R/$2")" "$R/csi-spl-api" "$R/csi-spl-wui/tests/unit"
+    # shellcheck disable=SC2016 # the literal ${env}
+    printf '%s\n' "join(REPO, 'csi-spl-rdb/a.sql')" 'join(REPO, `csi-spl-dat/${env}.json`)' >"$R/csi-spl-wui/tests/unit/a.test.mjs"
+    [ -z "${WAS:-}" ] || echo "$WAS" >"$R/$2"
+    g add -A; g commit -qm base; b="$(g rev-parse HEAD)"
+    if [ "$3" = - ]; then rm -f "$R/$2"; else echo "$3" >"$R/$2"; fi
+    g add -A; g commit -qm master; m="$(g rev-parse HEAD)"
+    echo x >"$R/csi-spl-api/a.go"; echo x >"$R/csi-spl-wui/a.vue"; g add -A; g commit -qm lane
+    _pp_carry_shared "$R" "$1" "${BASE:-$b}" "$m" "$m" "$(g rev-parse HEAD)" | sort -u | paste -sd' ' - )
 }
-start; S=$O/features/spawn-agents/lib I=csi-spl-iac/lib/bash/funcs
-while read -r f p; do
-  eq "11. $f is shared" "$f" "$(shared "$f" x)"
-  eq "11. CONTROL: $p taken out: not shared" "" "$(shared "$f" x "$p")"
+start; S=$O/features/spawn-agents/lib HUB=csi-spl-api/src/go/spool-hub-api I=csi-spl-iac/lib/bash/funcs
+while read -r f p part; do part="${part:-api}"
+  eq "11. $part: $f is shared" "$f" "$(shared "$part" "$f" x)"
+  eq "11. CONTROL: $part: $p taken out: not shared" "" "$(shared "$part" "$f" x "$p")"
 done <<EOF
 csi-spl-cnf/csi-spl/dev/tf/030.tfvars csi-spl-cnf/csi-spl
 docker-compose.yml docker-compose.yml
@@ -166,31 +186,87 @@ $I/gate-slot.func.sh $I
 $I/spl-merged-cnf.func.sh $I
 $I/spl-private-cnf.func.sh $I
 $I/gcp-require-live-account.func.sh $I
+csi-spl-cnf/csi-spl/all.env.yaml csi-spl-cnf/csi-spl wui
+example.env.yaml example.env.yaml wui
+csi-spl-cnf/csi-spl/dev.env.json csi-spl-cnf/csi-spl wui-e2e
+csi-spl-doc/blog/posts/en/a.md csi-spl-doc/blog wui-e2e
+csi-spl-doc/specs/001-x/tasks.md csi-spl-doc/specs wui-e2e
+$O/run/spl-spec-progress.func.sh $O/run/spl-spec-progress.func.sh wui-e2e
+$O/scripts/wui-e2e-fonts.conf $O/scripts/wui-e2e-fonts.conf wui-e2e
+$O/scripts/perf-budget.py $O/scripts/perf-budget.py wui-e2e
+$O/scripts/render-wui-firebase-json.sh $O/scripts/render-wui-firebase-json.sh wui-e2e
+$HUB/internal/hub/openapi.json $HUB/internal/hub/openapi.json wui-e2e
 EOF
 f=csi-spl-utl/src/bash/run/b.func.sh
-eq "11. a script that names GOMODCACHE is shared" "$f" "$(shared "$f" "go env GOMODCACHE")"
-eq "11. CONTROL: the same script without it is not" "" "$(shared "$f" x)"
-
-# 12. The outside paths the api tests name in their own text: "../../../../x",
-# the Go join of the same (also over two lines; of a glob, its dir), $ROOT/x.
-# Left out: bare csi-spl-orc (channel_move_test; what it sources is listed).
-TOP="$(cd "$TEST_DIR/../../../.." && pwd)"
-named() {
-  find "$TOP/csi-spl-api/src" -name '*_test.go' -o -name '*.sh' | xargs perl -0777 -ne '
-    s{repoRoot\(t\),\s*"}{"../../../../}g; s{"\s*,\s*"}{/}g;
-    while (m{(?:(?:\.\./){4,}|\$(?:APP_)?ROOT"?/)(?!\.\.)([.\w][\w./-]*)(\*?)}g) {
-      my ($p, $g) = ($1, $2); $p =~ s{/[^/]*$}{} if $g; print "$p\n" }' | sed 's#/$##' | sort -u | grep -vx csi-spl-orc
-}
-NAMED="$(named)"
-gaps() {  # [<path taken out>] -> the named repo paths no list covers
-  # shellcheck source=/dev/null
-  ( . "$FUNC"; l=" $(_pp_paths api) $(_pp_carry_ext api) "; read -r -a l <<<"${l// ${1:--} / }"
-    while IFS= read -r p; do [ -e "$TOP/$p" ] && ! _pp_touches "$p" "${l[@]}" && echo "$p"; done <<<"$NAMED" ) | paste -sd' ' -
-}
-eq "12. every outside path an api test names is listed" "" "$(gaps)"
-for p in example.env.yaml docker-compose.yml .github/workflows/10_ci-quality.yml csi-spl-orc/cnf/public-dataset $O/tests/fixtures/i18n-mask csi-spl-rdb; do
-  eq "12. CONTROL: $p taken out is named" yes "$([[ "$(gaps "$p")" == "$p"* ]] && echo yes || gaps "$p")"
+eq "11. a script that names GOMODCACHE is shared" "$f" "$(shared api "$f" "go env GOMODCACHE")"
+eq "11. CONTROL: the same script without it is not" "" "$(shared api "$f" x)"
+for t in "pnpm run typecheck" "vue-ts""c --noEmit" "export NODE_OPTIONS=x"; do for f in $O/run/b.func.sh csi-spl-iac/src/bash/run/b.func.sh; do
+  eq "11. wui: $f with '$t' is shared" "$f" "$(shared wui "$f" "$t")"
+done; done
+eq "11. CONTROL: wui: the same script without them is not" "" "$(shared wui "$f" x)"
+for f in csi-spl-rdb/a.sql csi-spl-dat/dev.json; do eq "11. wui: $f, which a unit test names, is shared" "$f" "$(shared wui "$f" x)"; done
+eq "11. ... also when master removes it" csi-spl-rdb/a.sql "$(WAS=x shared wui csi-spl-rdb/a.sql -)"
+f=csi-spl-doc/doc/md/p.md; P="<!-- public: true -->"
+for part in wui wui-e2e; do
+  eq "11. $part: a public doc is shared" "$f" "$(shared $part $f "$P")"
+  eq "11. $part: a doc public only at the record's base too" "$f" "$(WAS="$P" shared $part $f "now private")"
+  eq "11. CONTROL: $part: a private doc is not" "" "$(WAS=y shared $part $f x)"
 done
+# shellcheck source=/dev/null
+eq "11. a record base that cannot be read counts as public" yes "$( . "$FUNC"; _pp_carry_md_public "$R" 0123456789012345678901234567890123456789 csi-spl-doc/a.md && echo yes || echo no)"
+
+# 12. The outside paths the part's tests name in their own text. api:
+# "../../../../x", the Go join of the same (also over two lines; of a glob, its
+# dir), $ROOT/x. wui, wui-e2e: '../x', join(REPO, 'x'); wui-e2e also $here/x of
+# the mock serve and $tree/x, $1/x of the part's code (not the gate's own files:
+# the record names the gate code). Left out: bare csi-spl-orc (channel_move_test;
+# what it sources is listed) and csi-spl-api (example-env asks if it exists).
+TOP="$(cd "$TEST_DIR/../../../.." && pwd)" W="$TOP/csi-spl-wui"
+js() { perl -0777 -ne 'print "$1\n" while m{(?:join\((?:REPO|ROOT),\s*[\x27"`]|[\x27"`](?:\.\./)+)(?!\.\.)([.\w][\w./-]*)}g' "$@"; }
+named() {
+  case "$1" in
+    api) find "$TOP/csi-spl-api/src" -name '*_test.go' -o -name '*.sh' | xargs perl -0777 -ne '
+      s{repoRoot\(t\),\s*"}{"../../../../}g; s{"\s*,\s*"}{/}g;
+      while (m{(?:(?:\.\./){4,}|\$(?:APP_)?ROOT"?/)(?!\.\.)([.\w][\w./-]*)(\*?)}g) {
+        my ($p, $g) = ($1, $2); $p =~ s{/[^/]*$}{} if $g; print "$p\n" }' ;;
+    wui) js "$W"/tests/unit/*.mjs ;;
+    wui-e2e) js "$W"/tests/e2e/*.test.mjs "$W"/src/node/{blog,docs,roadmap}/*.mjs
+      sed -nE "s#.*[\$]here/([A-Za-z0-9_.-]+).*#$O/scripts/\1#p" "$TOP/$O/scripts/wui-e2e-mock-serve.sh"
+      grep -oE '[$](tree|1)/csi-spl-[A-Za-z0-9_./-]+' "$TOP/csi-spl-iac/src/bash/run/check-pre-push-e2e.func.sh" |
+        sed -E 's#^[^/]*/##' | grep -v '^csi-spl-iac/src/bash/run/check-pre-push' ;;
+  esac | sed 's#/$##' | sort -u | grep -vxE 'csi-spl-(orc|api)|src' | while IFS= read -r p; do [ -e "$TOP/$p" ] && echo "$p"; done
+}
+gaps() {  # <part> [<path taken out>] -> the named repo paths no list covers; a dir is covered by a listed file in it
+  # shellcheck source=/dev/null
+  ( . "$FUNC"; _PP_TOP="$TOP"; l=" ${PATHS[$1]} $(_pp_carry_ext "$1") "; l="${l// ${2:--} / }"; read -r -a a <<<"$l"
+    while IFS= read -r p; do _pp_touches "$p" "${a[@]}" || { [ -d "$TOP/$p" ] && [[ "$l" == *" $p/"* ]]; } || echo "$p"; done <<<"${NAMED[$1]}" ) | paste -sd' ' -
+}
+declare -A NAMED PATHS
+for part in api wui wui-e2e; do
+  NAMED[$part]="$(named $part)"
+  # shellcheck source=/dev/null
+  PATHS[$part]="$( . "$FUNC"; _PP_TOP="$TOP" _pp_paths $part)"
+  eq "12. $part: every outside path its tests name is listed" "" "$(gaps $part)"
+done
+while read -r part p; do
+  eq "12. CONTROL: $part: $p taken out is named" yes "$([[ " $(gaps "$part" "$p") " == *" $p"* ]] && echo yes || gaps "$part" "$p")"
+done <<EOF
+api example.env.yaml
+api docker-compose.yml
+api .github/workflows/10_ci-quality.yml
+api csi-spl-orc/cnf/public-dataset
+api $O/tests/fixtures/i18n-mask
+api csi-spl-rdb
+wui example.env.yaml
+wui-e2e csi-spl-cnf/csi-spl
+wui-e2e csi-spl-doc/blog
+wui-e2e $O/run/spl-spec-progress.func.sh
+wui-e2e $O/scripts/wui-e2e-fonts.conf
+wui-e2e $O/scripts/wui-e2e-mock-api.py
+wui-e2e $O/scripts/perf-budget.py
+wui-e2e $O/scripts/render-wui-firebase-json.sh
+wui-e2e $HUB/internal/hub/openapi.json
+EOF
 
 echo "-- check-pre-push-carry-share.tst.sh: $fails failed"
 [ "$fails" -eq 0 ]

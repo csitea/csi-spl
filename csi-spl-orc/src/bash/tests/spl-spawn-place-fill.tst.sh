@@ -27,7 +27,7 @@ fail() { echo "FAIL: $1: took '$(took)' $(tail -c 700 "$T/out" 2>/dev/null)"; fa
 command -v jq >/dev/null || { echo "FAIL: jq is required"; exit 1; }
 T=$(mktemp -d)
 trap 'rm -rf "${T:?}"' EXIT
-export SPOOL_TEST=1
+export SPOOL_TEST=1 SPAWN_PLACE_P1_OPEN='{"discussions":0,"issues":0,"topics":[],"keys":[]}'  # SPL-9515: no priority-1 discussion left
 A="$T/asks"; C="$T/spool/dispatch/cordon"
 reset() { rm -rf "${A:?}" "$T/spool"; mkdir -p "$A" "$C" "$T/briefs"; : >"$T/sent"; LIVE=5; }
 

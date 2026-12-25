@@ -228,6 +228,11 @@
 #  49. SPL-8525: DRY_RUN=1 of the enqueue lists the hub and writes nothing
 #      (no queue op, no discussion, no After:/Issue-Role: line, no note),
 #      one DRY_RUN line; DRY_RUN=yes is refused; CONTROL: unset queues
+#  51. SPL-9262 (spec 208 part 9): the enqueue itself calls the author-summary
+#      check: an R7 seat (-reviewer, -tests-r7) on a head that carries the
+#      check, its Author: line naming a READY msg and no block, is refused,
+#      nothing queued; CONTROLS: the same brief with a valid block, and one
+#      with no author READY, are queued (RED: the call taken out)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -2986,6 +2991,35 @@ ctl_up="$(grep -cx brief-upload "$T/hub-ops.log")"
   pass "50e. DRY_RUN=1 uploads no brief blob (0 --brief calls); CONTROL: the real enqueue uploads it ($ctl_up)" ||
   fail "50e. brief uploads: dry=$dry_up control=$ctl_up"
 rm -f "$T/briefs/q49-dry.md" "$T/briefs/q49-pre.md"
+jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
+
+# 51. SPL-9262: the enqueue calls the author-summary check -------------------------
+# (its own cases: spl-author-summary-check.tst.sh, which calls the check directly)
+mkdir -p "$T/sumrepo/csi-spl-orc/src/bash/run"; git init -q -b master "$T/sumrepo"
+echo x >"$T/sumrepo/csi-spl-orc/src/bash/run/spl-author-summary-check.func.sh"
+git -C "$T/sumrepo" add -A && git -C "$T/sumrepo" -c user.name='FirstName LastName' -c user.email=dev@example.com commit -q -m part9
+SH="$(git -C "$T/sumrepo" rev-parse HEAD)"
+SB=$'Author-Summary:\n1. What changed: a.sh\n2. Why: SPL-1 goal\n3. Blast radius: orc only\n4. Proof: a.tst.sh rc 0\n5. Risk tier: medium'
+SA='Author: c-845@box-desk (claude), READY msg 207158bc-0000-4000-8000-000000000001'
+sumq() {  # ID SLUG AUTHOR-LINE BLOCK: out, rc, row state in $st
+  printf '# R7 review\n%s\nHead: %s\n%s\n%s\n' "$3" "$SH" "$ES" "$4" >"$T/briefs/$2.md"
+  put "$1" c-002@box-desk dispatch-7c0de153 "SPAWN REQUEST $2"
+  out="$(on pc do_spl_spawn_enqueue ASK_ID="$1" SPAWN_CLASS=bug SPAWN_PLACE="claude:$2" SPAWN_SUMMARY_REPO="$T/sumrepo" AUTHOR_SUMMARY_CLASSIFIER="$T/no-classifier" 2>&1)"; rc=$?
+  st="$(jq -r .state <<<"$(hubrow "$1")")"; rm -f "$T/briefs/$2.md"
+}
+n=0
+for b in sum-none-reviewer sum-none-tests-r7; do
+  n=$((n + 1)); sumq "51515151-0000-4000-8000-00000000000$n" "$b" "$SA" ""
+  (( rc != 0 )) && [[ "$st" == open && "$(grep -c FATAL <<<"$out")" == 1 ]] &&
+    grep -q "FATAL ask not queued: R7 seat claude:$b: .*missing 5-line author summary" <<<"$out" &&
+    pass "51a. $b: a READY named, no Author-Summary: block: refused by the enqueue, nothing queued" || fail "51a. $b: rc=$rc st=$st $out"
+done
+sumq 51515151-0000-4000-8000-000000000003 sum-good-reviewer "$SA" "$SB"
+(( rc == 0 )) && [[ "$st" == queued ]] && ! grep -q FATAL <<<"$out" &&
+  pass "51b. control: the same brief with a valid block is queued" || fail "51b. rc=$rc st=$st $out"
+sumq 51515151-0000-4000-8000-000000000004 sum-postland-reviewer "docs-only: post-land review" ""
+(( rc == 0 )) && [[ "$st" == queued ]] && grep -q "INFO R7 seat claude:sum-postland-reviewer: .*names no READY msg <id>" <<<"$out" &&
+  pass "51c. control: a seat with no author READY and no block is queued, INFO line" || fail "51c. rc=$rc st=$st $out"
 jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
 
 echo

@@ -106,8 +106,9 @@ do_spl_review_ready() {
     echo "REVIEW_READY_PLAN sha=$sha base=$gbase gate=tier-fast${fix:+ rereview=fix-only,no-slot} c4=${req:-none} brief=$([[ -r "$brief" ]] && echo "$brief" || echo none) summary=$(_spl_review_ready_summary_file)"
     return 0
   fi
-  # spec 208 part 9: no valid author summary, no run and no READY (rc 2)
-  _spl_review_ready_summary "$tree" "$gbase" "$changed" || return 2
+  # spec 208 part 9: no valid author summary, no run and no READY (rc 2). Of the
+  # whole change, as the R7 enqueue reads it, never of a re-review's fix alone
+  _spl_review_ready_summary "$tree" "$base" "$(git -C "$tree" diff --name-only "$base...HEAD")" || return 2
   log="${REVIEW_READY_LOG:-${XDG_CACHE_HOME:-$HOME/.cache}/csi-spl/review-ready/${sha:0:12}.log}"
   { mkdir -p "$(dirname "$log")" && : >"$log"; } 2>/dev/null || { do_log "FATAL review-ready: cannot write $log"; return 2; }
   [[ -z "$fix" ]] || srr_read+=("re-review: the fix only, ${fix:0:12}..${sha:0:12}, no gate slot (spec 206 F12 b; the full check runs at the land)")
@@ -344,39 +345,48 @@ _spl_review_ready_files() {
 }
 
 # _spl_review_ready_summary <tree> <base> <changed>: rc 0 and the author's
-# block, lines 1 and 4 filled where left out, in the caller's srr_summary;
+# block, lines 1 and 4 filled where left out (line 4 with @PROOF@ until the
+# self-check has run), in the caller's srr_summary;
 # rc 1 with the FAIL line, the block to fill and where to write it.
 _spl_review_ready_summary() {
-  local f text v files out
+  local f text="" v files out shape="" left='^<[^<>]*>$'
   declare -F spl_author_summary_check >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-author-summary-check.func.sh"
   f="$(_spl_review_ready_summary_file)"
   files="$(_spl_review_ready_files "$3")"
-  text=""; [[ "$f" != none && -r "$f" ]] && text="$(spl_author_summary_block "$(cat "$f")")"
+  if [[ "$f" != none && -r "$f" ]]; then
+    text="$(cat "$f")"
+    # read off the whole file: the block alone has lost a second one, and
+    # _summary_set would put lines out of order back in order
+    shape="$(spl_author_summary_shape "$text" | paste -sd';' - | sed 's/;/; /g')"
+    text="$(spl_author_summary_block "$text")"
+  fi
   [[ -n "$text" ]] || text="Author-Summary:"
   v="$(spl_author_summary_value "$text" 1)"
-  [[ -n "$v" && ! "$v" =~ ^\<.*\>$ ]] || text="$(_spl_review_ready_summary_set "$text" 1 "$files")"
+  [[ -n "$v" && ! "$v" =~ $left ]] || text="$(_spl_review_ready_summary_set "$text" 1 "$files")"
   v="$(spl_author_summary_value "$text" 4)"
-  [[ -n "$v" && ! "$v" =~ ^\<.*\>$ ]] || text="$(_spl_review_ready_summary_set "$text" 4 "@PROOF@")"
-  if out="$(spl_author_summary_check "$text" "$1" HEAD "$2")"; then
+  [[ -n "$v" && ! "$v" =~ $left ]] || text="$(_spl_review_ready_summary_set "$text" 4 "@PROOF@")"
+  if [[ -n "$shape" ]]; then out="FAIL author-summary: $shape"
+  elif out="$(spl_author_summary_check "$text" "$1" HEAD "$2")"; then
     srr_summary="$text"; echo "review-ready: $out"; return 0
   fi
   do_log "FATAL review-ready: no valid 5-line author summary (spec 208 part 9, SPL-9262), nothing run, no READY: $out"
-  echo "Write lines 2, 3 and 5 into ${f/#none/REVIEW_READY_SUMMARY=<file>} (lines 1 and 4 are filled in by this run when left out), then run again:"
+  echo "Write lines 2, 3 and 5 into ${f/#none/REVIEW_READY_SUMMARY=<file>} (lines 1 and 4 are filled in by this run when left out), one block, the lines in order directly under Author-Summary:, then run again:"
   spl_author_summary_template "$files"
   return 1
 }
 
 # _spl_review_ready_summary_set <text> <n> <value>: line <n> of the block
-# set to <value>, the block's lines kept in the order 1..5.
+# set to <value> as it is (ENVIRON: awk -v would read its backslashes), the
+# block's lines kept in the order 1..5.
 _spl_review_ready_summary_set() {
   local label
   label="$(_spl_author_summary_labels | sed -n "${2}p")"
-  awk -v l="$label" -v v="$3" '
+  SRR_VALUE="$3" awk -v l="$label" '
     NR == 1 { print; next }
     { s = $0; sub(/^[[:space:]>*_-]+/, "", s); k = substr(s, 1, 1) }
     index(s, l) == 1 { next }
     { line[k] = $0 }
-    END { line[substr(l, 1, 1)] = l " " v; for (i = 1; i <= 5; i++) if (i in line) print line[i] }
+    END { line[substr(l, 1, 1)] = l " " ENVIRON["SRR_VALUE"]; for (i = 1; i <= 5; i++) if (i in line) print line[i] }
   ' <<<"$1"
 }
 
@@ -387,5 +397,7 @@ _spl_review_ready_summary_print() {
   [[ -n "$srr_summary" ]] || return 0
   (( $1 == 0 )) || v=FAIL
   r="${srr_ran[0]:-none}"; for i in "${srr_ran[@]:1}"; do r+=" ; $i"; done
-  printf '%s\n' "${srr_summary//@PROOF@/do_spl_review_ready self-check $v: $r}"
+  [[ "$(spl_author_summary_value "$srr_summary" 4)" != @PROOF@ ]] ||
+    srr_summary="$(_spl_review_ready_summary_set "$srr_summary" 4 "do_spl_review_ready self-check $v: $r")"
+  printf '%s\n' "$srr_summary"
 }

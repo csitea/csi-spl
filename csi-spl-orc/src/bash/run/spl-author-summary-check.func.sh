@@ -3,15 +3,17 @@
 # @description The fixed 5-line author summary (spec 208 part 9, SPL-9262;
 # @description owner HUM-10: "Fixed 5-line author summary incl. blast radius,
 # @description checked before the R7 seat"). A text holds it when it has an
-# @description `Author-Summary:` line and, after it, these five lines, each
-# @description with a non-empty value:
+# @description `Author-Summary:` line and, directly under it, these five lines in
+# @description this order, no blank or other line between them, each with a
+# @description non-empty value:
 # @description   1. What changed: <files / symbols>
 # @description   2. Why: <issue + root cause or goal>
 # @description   3. Blast radius: <modules, tenants, or docs-only>
 # @description   4. Proof: <test or command + its verdict>
 # @description   5. Risk tier: low|medium|high
-# @description A line still holding a <...> placeholder of the template is
-# @description not filled in. The tier must be one of the three. With a tree
+# @description A value with a <...> placeholder anywhere in it is not filled in.
+# @description The tier is exactly one of the three words. A text holds one
+# @description block: a second one FAILs, a `>`-quoted one is never read. With a tree
 # @description and a head (AUTHOR_SUMMARY_TREE, AUTHOR_SUMMARY_HEAD) and the
 # @description part 10 classifier in this checkout (its function
 # @description spl_risk_tier, SPL-9257) the tier must also equal the classifier's for
@@ -42,37 +44,62 @@ do_spl_author_summary_check() {
   spl_author_summary_check "$(cat "$f")" "${AUTHOR_SUMMARY_TREE:-}" "${AUTHOR_SUMMARY_HEAD:-}" "${AUTHOR_SUMMARY_BASE:-origin/master}"
 }
 
+# _spl_author_summary_parse <text>: the one reader of the block. It opens at the
+# first line that is only `Author-Summary:` and ends at the first line that is
+# not numbered `1.` to `5.` (a blank one too), so nothing further down in the
+# text completes it. A `>`-quoted block is another message's: never read.
+# Out, one record a line: `head`, `line<TAB><text>`, `value<TAB><n><TAB><value>`,
+# `bad<TAB><why>` (a line out of order or twice, a second block).
+_spl_author_summary_parse() {
+  awk -v labels="$(_spl_author_summary_labels)" '
+    BEGIN { split(labels, l, "\n") }
+    { s = $0; sub(/^[[:space:]*_-]+/, "", s) }
+    s ~ /^Author-Summary:[[:space:]*_]*$/ {
+      if (seen++) { if (seen == 2) print "bad\ta second Author-Summary: block (keep one)"; on = 0; next }
+      on = 1; print "head"; print "line\t" $0; next
+    }
+    on && s !~ /^[1-5]\. / { on = 0 }
+    on {
+      n = substr(s, 1, 1) + 0; print "line\t" $0
+      if (n <= last) print "bad\tline " n ". is out of order or there twice (the order is 1. to 5.)"
+      else last = n
+      if (index(s, l[n]) != 1) next
+      v = substr(s, length(l[n]) + 1); gsub(/^[[:space:]]+|[[:space:]]+$/, "", v)
+      print "value\t" n "\t" v
+    }
+  ' <<<"$1"
+}
+
 # spl_author_summary_has_block <text>: rc 0 when the text opens a block.
 spl_author_summary_has_block() {
-  grep -qE '^[[:space:]>*_-]*Author-Summary:' <<<"$1"
+  [[ "$(_spl_author_summary_parse "$1")" == head* ]]
 }
 
 # spl_author_summary_block <text>: the block itself, the Author-Summary: line
-# and the five labelled lines after it (for a READY or a reviewer brief).
+# and its numbered lines (for a READY or a reviewer brief).
 spl_author_summary_block() {
-  awk '
-    /^[[:space:]>*_-]*Author-Summary:/ { on = 1; print; next }
-    on && /^[[:space:]>*_-]*[1-5]\. / { print; if (++n == 5) exit; next }
-    on && NF { exit }
-  ' <<<"$1"
+  _spl_author_summary_parse "$1" | sed -n 's/^line\t//p'
 }
 
-# spl_author_summary_value <text> <n>: the value of line <n> of the block
-# (the first such line after the Author-Summary: line), trimmed; empty if none.
+# spl_author_summary_value <text> <n>: the value of line <n> of the block,
+# trimmed; empty if none.
 spl_author_summary_value() {
-  local label
-  label="$(_spl_author_summary_labels | sed -n "${2}p")"
-  awk -v l="$label" '
-    /^[[:space:]>*_-]*Author-Summary:/ { on = 1; next }
-    on { s = $0; sub(/^[[:space:]>*_-]+/, "", s)
-         if (index(s, l) == 1) { v = substr(s, length(l) + 1); gsub(/^[[:space:]]+|[[:space:]]+$/, "", v); print v; exit } }
-  ' <<<"$1"
+  _spl_author_summary_parse "$1" | awk -v n="$2" -F'\t' '$1 == "value" && $2 == n && !d { sub(/^value\t[1-5]\t/, ""); print; d = 1 }'
+}
+
+# spl_author_summary_shape <text>: one line per fault of the block's shape (a
+# second block, a line out of order or twice); rc 1 when any.
+spl_author_summary_shape() {
+  local bad
+  bad="$(_spl_author_summary_parse "$1" | sed -n 's/^bad\t//p')"
+  [[ -z "$bad" ]] || { printf '%s\n' "$bad"; return 1; }
 }
 
 # spl_author_summary_missing <text>: one line per missing, empty or
-# placeholder (<...>) label; rc 1 when any.
+# placeholder label (a <...> anywhere in the value) and per fault of the
+# block's shape; rc 1 when any.
 spl_author_summary_missing() {
-  local n label v out=""
+  local n label v out="" token='<[^<>]*>'
   if ! spl_author_summary_has_block "$1"; then
     echo "no Author-Summary: block"; _spl_author_summary_labels; return 1
   fi
@@ -80,11 +107,12 @@ spl_author_summary_missing() {
     label="$(_spl_author_summary_labels | sed -n "${n}p")"
     v="$(spl_author_summary_value "$1" "$n")"
     if [[ -z "$v" ]]; then out+="$label (missing or empty)"$'\n'
-    elif [[ "$v" =~ ^\<[^\>]*\>$ ]]; then out+="$label (still the template's $v)"$'\n'
+    elif [[ "$v" =~ $token ]]; then out+="$label (still the template's ${BASH_REMATCH[0]})"$'\n'
     fi
   done
+  out+="$(spl_author_summary_shape "$1")"
   [[ -z "$out" ]] && return 0
-  printf '%s' "$out"; return 1
+  printf '%s\n' "${out%$'\n'}"; return 1
 }
 
 # spl_author_summary_tier_of <tree> <head> <base>: the part 10 classifier's
@@ -109,10 +137,9 @@ spl_author_summary_check() {
   local text="$1" tree="${2:-}" head="${3:-}" base="${4:-origin/master}" miss tier want rc=0 note
   miss="$(spl_author_summary_missing "$text")"
   tier="$(spl_author_summary_value "$text" 5)"
-  if [[ -n "$tier" && ! "$tier" =~ ^\<.*\>$ && ! "$tier" =~ ^(low|medium|high)([[:space:]]|$) ]]; then
-    miss+="${miss:+$'\n'}5. Risk tier: '$tier' is not low, medium or high"
+  if [[ -n "$tier" && ! "$tier" =~ \<[^\<\>]*\> && ! "$tier" =~ ^(low|medium|high)$ ]]; then
+    miss+="${miss:+$'\n'}5. Risk tier: '$tier' is not low, medium or high (that one word, nothing after it)"
   fi
-  tier="${tier%%[[:space:]]*}"
   note="tier $tier not cross-checked (no head given)"
   if [[ -z "$miss" && -n "$tree" && -n "$head" ]]; then
     want="$(spl_author_summary_tier_of "$tree" "$head" "$base")" || rc=$?

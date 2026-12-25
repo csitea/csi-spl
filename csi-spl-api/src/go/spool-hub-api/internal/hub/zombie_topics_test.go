@@ -27,6 +27,13 @@ const zombiePath = "/v1/operator/zombie-topics"
 // the line's msg_id.
 func zombiePut(t *testing.T, r *fleetTokensRig, task, channel string, card bool, at time.Time) string {
 	t.Helper()
+	return zombiePutExp(t, r, task, channel, card, at, at.Add(30*24*time.Hour))
+}
+
+// zombiePutExp is zombiePut with the line's expires_at (a line past
+// retention, SPL-9117).
+func zombiePutExp(t *testing.T, r *fleetTokensRig, task, channel string, card bool, at, expires time.Time) string {
+	t.Helper()
 	id := uuidV4()
 	if card {
 		id = task
@@ -40,7 +47,7 @@ func zombiePut(t *testing.T, r *fleetTokensRig, task, channel string, card bool,
 	m := store.Message{TenantID: r.op, MsgID: id, TaskID: task, Channel: channel, TS: at,
 		FromBox: "box-wui", FromID: from, ToBox: "box-wui", ToID: to, Kind: "note", Body: "zombie",
 		Files: []byte("[]"), Msg: []byte(inner), Env: []byte(`{"msg":` + inner + `,"sig":""}`),
-		ReceivedAt: at, ExpiresAt: at.Add(30 * 24 * time.Hour)}
+		ReceivedAt: at, ExpiresAt: expires}
 	if _, err := r.e.st.InsertMessage(context.Background(), m); err != nil {
 		t.Fatal(err)
 	}
@@ -48,11 +55,13 @@ func zombiePut(t *testing.T, r *fleetTokensRig, task, channel string, card bool,
 }
 
 type zombieList struct {
-	IdleDays int    `json:"idle_days"`
-	Limit    int    `json:"limit"`
-	Order    string `json:"order"`
-	Scope    string `json:"scope"`
-	Topics   []struct {
+	IdleDays   int    `json:"idle_days"`
+	Limit      int    `json:"limit"`
+	Order      string `json:"order"`
+	Scope      string `json:"scope"`
+	Expiring   *int   `json:"expiring"`
+	IssueTopic *int   `json:"issue_topic"`
+	Topics     []struct {
 		TaskID    string `json:"task_id"`
 		LastAt    string `json:"last_at"`
 		LastMsgID string `json:"last_msg_id"`
@@ -218,5 +227,53 @@ func TestZombieTopicsOpenScope(t *testing.T) {
 	}
 	if _, v, got = getZombies(t, r, zombiePath+"?idle_days=1"); v.Scope != "all" || len(got) != len(ids) {
 		t.Fatalf("default scope: %q %v, want all and the %d topics %v", v.Scope, got, len(ids), ids)
+	}
+}
+
+// TestZombieTopicsLeavesOutUnarchivable (SPL-9117): the list holds only a
+// topic an archive can take. An idle topic with its card is a candidate; one
+// whose every line is past retention (no card, no anchor: the archive
+// answers not_found), one in #issues and one an issue rides on in another
+// channel (both issue_topic) are left out and counted, whatever the limit. RED CONTROL (origin/master 13acbb8d3b): all
+// three are listed and the answer carries no expiring / issue_topic count.
+func TestZombieTopicsLeavesOutUnarchivable(t *testing.T) {
+	if os.Getenv("SPOOL_TEST_PG_DSN") == "" {
+		t.Skip("topic heads need Postgres (SPOOL_TEST_PG_DSN)")
+	}
+	r := newFleetTokensRig(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	days := func(d int) time.Time { return now.Add(-time.Duration(d) * 24 * time.Hour) }
+	ctx := context.Background()
+	carded, expired, issue, ridden := uuidV4(), uuidV4(), uuidV4(), uuidV4()
+	zombiePut(t, r, carded, store.ChannelLobby, true, days(8))
+	zombiePut(t, r, ridden, store.ChannelLobby, true, days(8))
+	is := r.e.st.(store.Issues)
+	if _, err := is.CreateIssueLabel(ctx, store.IssueLabel{TenantID: r.op, LabelID: store.IssueEpicLabel, Name: store.IssueEpicLabel, CreatedBy: "HUM-2"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := is.CreateIssue(ctx, store.Issue{Discussions: []string{testDiscussion}, TenantID: r.op, Title: "Epic", Priority: 2,
+		Labels: []string{store.IssueEpicLabel}, TaskID: ridden, CreatedBy: "HUM-2"}, now); err != nil {
+		t.Fatal(err)
+	}
+	zombiePutExp(t, r, expired, store.ChannelLobby, true, days(40), days(10))
+	zombiePutExp(t, r, expired, store.ChannelLobby, false, days(39), days(9))
+	zombiePut(t, r, issue, store.ChannelIssues, true, days(8))
+
+	for _, q := range []string{"?idle_days=7", "?idle_days=7&order=newest", "?idle_days=7&limit=1"} {
+		code, v, ids := getZombies(t, r, zombiePath+q)
+		if code != http.StatusOK || !slices.Equal(ids, []string{carded}) {
+			t.Fatalf("GET %s: %d %v, want 200 [%s] only (no card %s, #issues %s, issue %s)", q, code, ids, carded, expired, issue, ridden)
+		}
+		if v.Expiring == nil || *v.Expiring != 1 || v.IssueTopic == nil || *v.IssueTopic != 2 {
+			t.Fatalf("GET %s: expiring %v issue_topic %v, want 1 and 2", q, v.Expiring, v.IssueTopic)
+		}
+	}
+	// No candidate left: the counts still come back, the list is empty.
+	if _, err := r.e.st.SetArchived(ctx, r.op, carded, "HUM-2", days(1), true); err != nil {
+		t.Fatal(err)
+	}
+	code, v, ids := getZombies(t, r, zombiePath+"?idle_days=7")
+	if code != http.StatusOK || len(ids) != 0 || v.Expiring == nil || *v.Expiring != 1 || v.IssueTopic == nil || *v.IssueTopic != 2 {
+		t.Fatalf("no candidate: %d %v expiring %v issue_topic %v, want 200 [] 1 2", code, ids, v.Expiring, v.IssueTopic)
 	}
 }

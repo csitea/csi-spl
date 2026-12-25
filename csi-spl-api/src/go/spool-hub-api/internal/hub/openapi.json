@@ -20613,7 +20613,7 @@
         ],
         "responses": {
           "200": {
-            "description": "OK: the operator workspace's idle topic heads (spec 166 3.2 conditions 1, 2 and 6): as_of, idle_days, limit, order, scope, idle_before and topics, oldest last_at first (newest first with order=newest, spec 041 section 7), each task_id, last_at and last_msg_id (the topic's latest line). Listed: not card-archived, latest line older than idle_days, no DM thread, no topic priority; scope=open also leaves out a topic in no channel, in #lobby, or in a member-only, humans-only, AI-off or private-scope channel, or with a private-scope line. Read only: it archives nothing"
+            "description": "OK: the operator workspace's idle topic heads (spec 166 3.2 conditions 1, 2 and 6): as_of, idle_days, limit, order, scope, idle_before, expiring, issue_topic and topics, oldest last_at first (newest first with order=newest, spec 041 section 7), each task_id, last_at and last_msg_id (the topic's latest line). Listed: not card-archived, latest line older than idle_days, no DM thread, no topic priority; scope=open also leaves out a topic in no channel, in #lobby, or in a member-only, humans-only, AI-off or private-scope channel, or with a private-scope line. Left out because no archive can take them, and counted instead over every such idle head (SPL-9117): expiring, a topic with no opening card and no anchor left in retention (the archive answers not_found); issue_topic, an issue's discussion or a #issues topic (archived with its issue). Read only: it archives nothing"
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"

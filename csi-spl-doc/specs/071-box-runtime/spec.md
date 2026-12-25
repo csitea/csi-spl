@@ -395,7 +395,7 @@ Approved on the daily box report (owner poll `5a4af031`, msg `1078769b`):
   `csi-spl-cnf/csi-spl/all.env.yaml`, default `1.0`; `BOX_PICK_LANES_PER_CORE=0`
   disables). Every box at cap emits `pick=hold` naming each box's `live/cap`
   count (and any box also past CPU overflow). Logged review seats keep their
-  bypass (`BOX_PICK_REVIEW_SEAT=1` / `env.box.fleet_load.review_seat_overflow_pct`
+  bypass of this cap (`BOX_PICK_REVIEW_SEAT=1`, `spl_spawn_place_seat_past`
   in `spl-spawn-place.func.sh`). Test: `csi-spl-orc/src/bash/tests/spl-box-pick-lanes-per-core.tst.sh`.
 - **Per-box limits (SPL-7875)**: what ONE box may take, on top of the fleet
   rules; every key is optional and a box with none is judged as before. Code
@@ -406,7 +406,7 @@ Approved on the daily box report (owner poll `5a4af031`, msg `1078769b`):
   | `max_lanes` | its RUNNING task lanes reach it, however old they are: the `live=` ids of its BOX-0 row, plus lanes started and minus lanes done since (SPL-8040; a BOX-0 row over 1 h old is not used, then the rows under 2 h count). The per-core cap still counts rows under 2 h only. The cap with the least room left counts; review seats keep their bypass of both |
   | `min_free_gb` | its latest sample's `mem_avail_kb` is under it, or missing; review seats and the every-box-degraded fallback do not pass it |
   | `disk_mounts` | ANY listed mount is at or over the disk headroom mark (85 %), in place of the first of `/mnt/data`, `/` alone; a listed mount the sample lacks is named on the box's line |
-  | `review_seat_overflow_pct` | for a review seat only: its load is at or over this % of its high, in place of the fleet's `review_seat_overflow_pct`; 0 = no review seats |
+  | `review_seat_overflow_pct` | for a review seat only: its load is at or over this % of its high, in place of the fleet's mark (200 % since SPL-9529); 0 = no review seats |
   | `min_idle_pct` | while the free-capacity rule (`env.box.pick.room`, spec 206 section 2.5.1) is on: its CPU idle is under it, in place of the room floors; a value outside 0..100 holds the box (SPL-8333) |
 
   Set them in the cnf, `env.box.pick.per_box.<box>`. A box id this public repo

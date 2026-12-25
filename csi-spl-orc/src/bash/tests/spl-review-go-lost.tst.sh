@@ -5,6 +5,22 @@
 #          to an author who is not live. A sandbox: its own SPOOL_ROOT, a bare
 #          origin, the hub (lane map), the queues, the ask, the enqueue and the
 #          sender stubbed. No network, no hub, no live spool.
+#     1. SPL-8528's state of 2026-12-23: a same-vendor PASS refused (rc 2), a
+#        GO by hand in the holder's outbox 4 days old, the author gone, its
+#        second-review ask parked outside the queue -> one lander, one LOST
+#        row, the holder told; the next check queues nothing more
+#     2. a PASS row + a LANDER row and brief whose lander is gone -> a second
+#        lander, slug -again, another ask id; the check 25 h later only tells
+#     3. controls, 0 landers: younger than 2 h; a live lane of the issue; a
+#        waiting queue row; a land queue entry; landed by ancestor, by
+#        patch-id, by subject and files; a later FAIL; a newer GO with the
+#        same commits
+#     4. told, not queued: the subject on master with other files; later
+#        commits of the issue on master; no branch; commits git no longer has
+#        (one note for all, once). Three changes a check at most
+#     5. the lane map, spawn queue or land queue unread -> nothing queued, no
+#        LOST row, one WARN; a dry run and REVIEW_GO_REPORT=lost write nothing;
+#        the check runs once in REVIEW_GO_LOST_EVERY minutes
 #     6. the GO by hand: same vendor needs the owner's message; with it a PASS
 #        row, a hand row, one lander; a FAIL line is never waived
 #     7. an author with no live lane: no GO is sent, the PASS row and the
@@ -75,7 +91,82 @@ hand_go() {
     >"$S/c-003/outbox/$(ago "$1" %Y%m%dT%H%M%SZ)--c-003--go-${2:0:29}-cfb5cfaf.json"
 }
 
+# --- 1. SPL-8528's state of 2026-12-23 ----------------------------------------------
+reset; hand_go '4 days' "$S1"
+echo "$(ago '4 days') review-go 08000000-0000-4000-8000-000000000001 action=refused rc=2 task=$TASK holder=c-003 note_rc=0 why=reviewer c-111 (claude) shares the vendor of author c-494" >>"$LOG"
+printf '# Lane brief: R7 of SPL-8528, second review %s\n\nIssue: SPL-8528\n' "$S1" >"$S/dispatch/briefs/c003-spl8528-land-second-reviewer.md"
+run; rc=$?
 BF="$S/dispatch/briefs/c003-spl8528-land-${S1:0:8}.md"
+if (( rc == 0 )) && [[ $(enq) == 1 && $(lost queued) == 1 && $(told 'LANDER queued for SPL-8528') == 1 && $(gos) == 0 ]] &&
+  grep -q "^enqueue .* claude:c003-spl8528-land-${S1:0:8} bug$" "$T/s/calls" && grep -q "THIS brief carries \`GO $S1\` (SPL-9514)" "$BF" && grep -q 'review/c-494-c003-spl8528-moves' "$BF"; then
+  pass "1. RED CONTROL: SPL-8528 of 2026-12-23 (a hand GO to an author who left, its ask parked) -> one lander, the holder told"
+else fail "1. rc=$rc $(state)"; fi
+again; run; run
+[[ $(enq) == 1 && $(count "$LOG" '^LOST ') == 1 ]] && pass "1. the next checks queue nothing more" || fail "1. rerun $(state)"
+
+# --- 2. the lander itself is gone -----------------------------------------------------
+reset; passrow '3 days' "$S1"
+printf 'LANDER %s 09000000-0000-4000-8000-000000000009 t c-494 %s SPL-8528 abc c003-spl8528-land-%s x\n' "$(ago '3 days')" "$S1" "${S1:0:8}" >>"$LOG"
+printf '# Lane brief: LAND SPL-8528\n\nhead %s\n' "$S1" >"$BF"
+run
+[[ $(enq) == 1 && $(lost queued) == 1 ]] && grep -q "claude:c003-spl8528-land-${S1:0:8}-again bug$" "$T/s/calls" &&
+  pass "2. a LANDER row whose lander is gone -> a second lander, slug -again" || fail "2. $(state)"
+sed -i -E "s/^LOST [^ ]+/LOST $(ago '25 hours')/" "$LOG"; again; run
+[[ $(enq) == 1 && $(lost told) == 1 && $(told 'LOST GO') == 1 ]] && pass "2. still lost 25 h later -> told, not queued again" || fail "2. later $(state)"
+
+# --- 3. controls: nothing is lost -----------------------------------------------------
+# none <case>: a run that queues, tells and records nothing
+none() { again; run; [[ $(enq) == 0 && $(count "$LOG" '^LOST ') == 0 && ! -s "$T/s/sent.log" ]] && ! grep -q '^WARN' "$T/out" && pass "3. control: $1 -> nothing" || fail "3. $1: $(state)"; }
+reset; passrow '1 hour' "$S1"; none "a GO younger than 2 h"
+reset; passrow '1 day' "$S1"; echo '{"lanes":[{"agent_id":"c-500","agent_box":"boxb","state":"live","issue_key":"SPL-8528","branch":"c-500-x"}]}' >"$T/s/lanes.json"; none "a live lane of the issue"
+echo '{"lanes":[{"agent_id":"c-500","agent_box":"boxb","state":"done","issue_key":"SPL-8528","branch":"c-500-x"},{"agent_id":"c-501","agent_box":"boxb","state":"live","issue_key":"SPL-85281","branch":"c-501-spl85281-x"}]}' >"$T/s/lanes.json"
+again; run; [[ $(enq) == 1 ]] && pass "3. a done lane, and a live lane of SPL-85281, cover nothing" || fail "3. done lane $(state)"
+reset; passrow '1 day' "$S1"; echo '{"queue":[{"state":"queued","placement":"claude:c003-spl8528-land-x"}]}' >"$T/s/queue.json"; none "a waiting spawn queue row"
+reset; passrow '1 day' "$S1"; echo "land queue 000004 waiting c-9@box-1 ${S1:0:12} go 12345678 at x" >"$T/s/landq"; none "a land queue entry of the sha"
+reset; passrow '1 day' "$S1"; echo "$(ago '2 hours') review-go 08000000-0000-4000-8000-000000000002 action=refused rc=1 task=t holder=c-003 note_rc=0 why=REVIEW FAIL from a-9@boxa for ${S1:0:12}" >>"$LOG"; none "a FAIL after the GO"
+S2=$(branch_of c-495-c003-spl8528-moves-r1 b2.txt "$SUBJ")
+reset; passrow '2 days' "$S1"; passrow '1 hour' "$S2" c-495; none "a newer GO that carries the same commits"
+P=$(branch_of c-496-p p.txt "fix(orc, SPL-81): p"); Q=$(branch_of c-496-q q.txt "fix(orc, SPL-82): q")
+A=$(branch_of c-496-a ancestor.txt "fix(orc, SPL-83): ancestor"); land
+"${G[@]}" -C "$R" checkout -q -B l origin/master; "${G[@]}" -C "$R" cherry-pick "$P" >/dev/null; "${G[@]}" -C "$R" commit -q --amend -m "fix(orc, SPL-81): reworded"
+echo other >"$R/q.txt"; "${G[@]}" -C "$R" add q.txt; "${G[@]}" -C "$R" commit -qm "fix(orc, SPL-82): q"; land
+reset; for x in "$A" "$P" "$Q"; do passrow '1 day' "$x" c-496; done; none "landed: an ancestor, the same patch-id, the same subject and files"
+
+# --- 4. told, not queued ----------------------------------------------------------------
+W=$(branch_of c-497-w w.txt "fix(orc, SPL-84): w")
+"${G[@]}" -C "$R" checkout -q -B l origin/master; echo v >"$R/v.txt"; "${G[@]}" -C "$R" add v.txt; "${G[@]}" -C "$R" commit -qm "fix(orc, SPL-84): w"; land
+reset; passrow '1 day' "$W" c-497; run
+[[ $(enq) == 0 && $(lost told) == 1 && $(told 'LOST GO.*other files') == 1 ]] && pass "4. the subject on master with other files -> told, not queued" || fail "4. subject $(state)"
+N=$(branch_of c-498-n n.txt "fix(orc, SPL-85): n"); "${G[@]}" -C "$R" push -q origin :refs/heads/review/c-498-n
+reset; passrow '1 day' "$N" c-498; run
+[[ $(enq) == 0 && $(lost told) == 1 && $(told 'LOST GO.*No origin branch') == 1 ]] && pass "4. no origin branch ends at the sha -> told, not queued" || fail "4. branch $(state)"
+I=$(branch_of c-499-i i.txt "fix(orc, SPL-86): i")
+"${G[@]}" -C "$R" checkout -q -B l origin/master; echo j >"$R/j.txt"; "${G[@]}" -C "$R" add j.txt; "${G[@]}" -C "$R" commit -qm "fix(orc, SPL-86): i, reworked"; land
+reset; passrow '1 day' "$I" c-499; run
+[[ $(enq) == 0 && $(lost told) == 1 && $(told 'LOST GO.*later commits of SPL-86') == 1 ]] && pass "4. later commits of the issue on master -> told, not queued" || fail "4. issue $(state)"
+X1=1111111111111111111111111111111111111111 X2=2222222222222222222222222222222222222222
+reset; passrow '2 days' $X1; passrow '1 day' $X2; run; again; run
+[[ $(enq) == 0 && $(lost told) == 2 && $(told 'LOST GO') == 1 ]] && grep -q "2 approved commit(s).*${X1:0:12}.*${X2:0:12}" "$T/s/sent.log" && pass "4. two GOs whose commit git no longer has -> one note, once" || fail "4. gone $(state)"
+reset; for k in 1 2 3 4; do passrow "$((9 - k)) days" "$(branch_of "c-60$k-m" "m$k.txt" "fix(orc, SPL-9$k): m")" "c-60$k"; done; run; n=$(enq); again; run
+[[ "$n" == 3 && $(enq) == 4 ]] && pass "4. four lost changes -> three landers in one check, the fourth in the next" || fail "4. cap first=$n $(state)"
+K=$(branch_of c-610-k k.txt "fix(orc, SPL-10): the parent's commit"); echo k2 >"$R/k2.txt"; "${G[@]}" -C "$R" checkout -q -B k2 "$K"; "${G[@]}" -C "$R" add k2.txt; "${G[@]}" -C "$R" commit -qm "fix(orc, SPL-98): stacked"; "${G[@]}" -C "$R" push -q origin HEAD:refs/heads/review/c-611-k2
+reset; passrow '1 day' "$("${G[@]}" -C "$R" rev-parse k2)" c-611; run DRY_RUN=1
+grep -q '^PLAN LOST SPL-98 ' "$T/out" && pass "4. a stacked branch: the issue is the head commit's" || fail "4. stacked $(state)"
+
+# --- 5. unread sources, dry runs, the rate ------------------------------------------------
+for src in lanes.json:'the lane map' queue.json:'the spawn queue'; do
+  reset; passrow '1 day' "$S1"; : >"$T/s/${src%%:*}"; run
+  [[ $(enq) == 0 && $(count "$LOG" '^LOST ') == 0 && $(count "$T/out" "^WARN lost GO check: ${src#*:} is unread") == 1 ]] && pass "5. ${src#*:} unread -> nothing queued, one WARN" || fail "5. $src $(state)"
+done
+reset; passrow '1 day' "$S1"; rm "$T/s/landq"; run
+[[ $(enq) == 0 && $(count "$T/out" '^WARN lost GO check: the land queue is unread') == 1 ]] && pass "5. the land queue unread -> nothing queued, one WARN" || fail "5. landq $(state)"
+for v in DRY_RUN=1 REVIEW_GO_REPORT=lost; do
+  reset; passrow '1 day' "$S1"; before=$(cat "$LOG"); run "$v"
+  [[ $(enq) == 0 && "$(cat "$LOG")" == "$before" && ! -s "$T/s/sent.log" && ! -e "$S/dispatch/review-go-lost.stamp" && ! -e "$BF" ]] && grep -q "^PLAN LOST SPL-8528 ${S1:0:12} " "$T/out" && grep -q '^PLAN LANDER SPL-8528 ' "$T/out" &&
+    pass "5. $v -> PLAN LOST, nothing written, sent or queued" || fail "5. $v $(state)"
+done
+reset; run; passrow '1 day' "$S1"; run; n=$(enq); again; run
+[[ "$n" == 0 && $(enq) == 1 ]] && pass "5. one check in REVIEW_GO_LOST_EVERY minutes" || fail "5. rate first=$n $(state)"
 
 # --- 6. the GO by hand --------------------------------------------------------------------
 # review <reviewer> <verdict>: its placed brief and its R7 message; prints the file

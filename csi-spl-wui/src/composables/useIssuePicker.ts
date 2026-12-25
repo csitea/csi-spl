@@ -2,11 +2,12 @@ import type { ComputedRef, Ref } from 'vue'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
 import { ISSUE_STATUSES, type EpicSummary, type Issue, type IssueLabel } from '~/utils/issues.mjs'
 import { ISSUE_LEVELS, ISSUE_PRIORITIES, applyLabelFrame, levelKey, statusHintKey, statusLabel } from '~/utils/issues-view.mjs'
+import { BULK_LEVELS } from '~/utils/issues-bulk'
 import type { IssuePickerMenu, IssueSave, IssuesApi } from '~/composables/issuesPageTypes'
 
 /**
- * The page's one picker (status, priority, assignee, reviewer, label, epic, level and
- * the level moves), for a row, the open issue, the new-issue draft or every
+ * The page's one picker (status, priority, assignee, reviewer, label, epic, level,
+ * the level moves and the bulk deadline), for a row, the open issue, the new-issue draft or every
  * checked row. Moved out of pages/issues.vue (r13-06).
  */
 export type IssueDraft = {
@@ -81,7 +82,8 @@ function pickerOptions(o: IssuePickerOpts, menu: IssuePickerMenu | null) {
   if (kind === 'status') return ISSUE_STATUSES.map((s) => ({ value: s, label: statusLabel(s), hint: o.t(statusHintKey(s)) }))
   if (kind === 'priority') return ISSUE_PRIORITIES.map((n) => ({ value: String(n), label: String(n), hint }))
   if (kind === 'label') return o.labels.value.filter((l) => l.id !== 'epic').map((l) => ({ value: l.id, label: l.name, hint }))
-  if (kind === 'level') return ISSUE_LEVELS.map((n) => ({ value: String(n), label: `${n} ${o.t(levelKey(n))}`, hint }))
+  /* SPL-9423: a bulk Level offers what needs no parent picked per row */
+  if (kind === 'level') return (menu?.bulk ? BULK_LEVELS : ISSUE_LEVELS).map((n) => ({ value: String(n), label: `${n} ${o.t(levelKey(n))}`, hint }))
   return []
 }
 

@@ -21,6 +21,12 @@
 #   8. a FAIL and a reviewer of another vendor are not held to it
 #   9. lines never printed at all (no cut) -> a NOTE, exit 0
 #  10. a log read through `sudo -n -u <owner>` is judged the same
+#  11. RED CONTROL: a failing git diff (a root commit has no parent) or a
+#      failing verdict -> WARN SHOWN, exit 0, never silence or a refusal
+#  12. RED CONTROL: code that looks like a comment is asked for (a CSS `*`
+#      rule, a wrapped `* b`, code after or above a comment); a comment is not,
+#      also one over several lines that began in an unchanged line
+#  13. the cut mark quoted in the code under review is no cut
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -215,5 +221,38 @@ chmod u+r "$L"
 if [[ "$out" == ROOT* ]]; then echo "NOTE 10. run as root: an unreadable log cannot be made"
 elif [[ $rc -eq 3 && "$out" == *"NOTE read as other-user"*"MISSING SHOWN run/a.sh lines 11-21:"* ]]; then pass "10. a log read through sudo -n -u <owner> is judged the same"
 else fail "10. sudo (rc $rc: $out)"; fi
+
+# 11. --------------------------------------------------------------------------
+ROOT="$(g rev-list --max-parents=0 HEAD)"
+mk "$CUT"
+LINE="$(rl "$L")"; LINE="${LINE//$SHA/$ROOT}"
+want 0 "WARN SHOWN not checked: the change set of ${ROOT:0:12}" "11. RED: git diff fails -> WARN, not silence"
+mk "$CUT"
+out="$(SNIPPET='python3() { [[ "${*: -2:1}" != judge ]] || return 1; command python3 "$@"; }
+  do_spl_review_line_check' IN_ORC_RUN=spl-review-line-check in_orc REVIEW_LINE_BOX=box-a SPOOL_ROOT="$T/spool" REVIEW_LINE_REPO="$R" REVIEW_LINE="$(rl "$L")" 2>&1)"; rc=$?
+[[ $rc -eq 0 && "$out" == *"WARN SHOWN not checked: the verdict"* ]] && pass "11. RED: the verdict fails -> WARN, not refused" || fail "11. judge (rc $rc: $out)"
+
+# 12. --------------------------------------------------------------------------
+C="$T/code"; mkdir -p "$C/src" "$C/locales"
+c() { git -C "$C" -c user.name=t -c user.email=t@example.com "$@"; }
+printf '/*\n * kept\n */\nconst k = 1\n' >"$C/src/a.ts"; echo 'const gone = 1' >"$C/src/gone.ts"
+c init -q && c add src && c commit -qm base
+printf '%s\n' '/*' ' * kept' ' * comment 3' ' */' 'const k = 1' '' '/* guard */ return x7;' 'const y = a8' '  * b9;' \
+  '/* comment 10' '   comment 11 */' 'code12()' 'code13() /* tail */' '/* c14 */ // c14' '// comment 15' '/* {} */ }' >"$C/src/a.ts"
+printf '%s\n' '* { margin: 1; }' '* + * { margin: 2; }' '/* comment 3' '* comment 4' '*/ .b5 {}' >"$C/src/app.css"
+printf '%s\n' '<!-- tip --> <div>x1</div>' '<!-- comment 2' 'comment 3' '-->' '<p>x5</p>' | tee "$C/src/p.html" >"$C/src/p.vue"
+printf '%s\n' '/* never closed' 'code2()' >"$C/src/open.go"
+echo '{"k": "v"}' | tee "$C/locales/en.json" >"$C/README.md"
+c rm -q src/gone.ts && c add . && c commit -qm change
+mk "cmd:git show --stat:$T/tb"
+LINE="$(rl "$L")"; LINE="${LINE//$SHA/$(c rev-parse HEAD)}" CR="$R" R="$C"
+want 0 "NOTE SHOWN 14 of 14 changed code lines were never printed in this session (no cut, not refused): src/a.ts 7-9, 12-13; src/app.css 1-2, 5; src/open.go 1-2; src/p.html 1, 5; src/p.vue 1, 5" \
+  "12. RED: the code lines, and only they, are asked for"
+R="$CR"
+
+# 13. --------------------------------------------------------------------------
+{ cat "$T/less"; echo '+CUT="<truncated 5000 of 15000 bytes from the middle of the output>"'; } >"$T/quoted"
+mk "cmd:$SHOW:$T/quoted"
+want 0 "NOTE SHOWN 11 of 40" "13. RED: the cut mark quoted in the code is no cut -> NOTE, no WARN"
 
 (( fails == 0 )) && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

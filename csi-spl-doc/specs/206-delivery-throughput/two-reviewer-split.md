@@ -122,12 +122,15 @@ for an agy PASS of a CODE half or a one-seat review:
    runs the check again in the same session. How it reads them does not
    matter: a slice, the full output file, a `cat` of the file.
 2. Not counted: tests, docs, generated files, locales, comments, lines without
-   a word. The brief, mail and the agent's own words are no tool output here.
+   a word. What is a comment is read from the whole file at that sha, by its
+   language (a CSS `*` rule and code after a `/* */` are code); in doubt a line
+   is code. The brief, mail and the agent's own words are no tool output here.
 3. A changed line that was never printed at all, cut or not, is a `NOTE`: a
    review of a rebase (range-diff), an e2e seat or a review that a rotation
    split has a reason for it. The holder judges it.
-4. It fails open, always with a `WARN SHOWN`: no full log, a log of an unknown
-   form, a cut whose full text is gone, a log on another box.
+4. It fails open, always with a `WARN SHOWN`: a change set git cannot read, no
+   full log, a log of an unknown form, a cut whose full text is gone, a log on
+   another box, a failure of the check itself.
 5. A TESTS half, a FAIL and the other vendors are not held to it.
 
 **Read `transcript_full.jsonl`, never `transcript.jsonl`**: the short log

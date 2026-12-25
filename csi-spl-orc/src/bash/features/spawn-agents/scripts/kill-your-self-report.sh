@@ -85,8 +85,8 @@
 #     any counted REJECT, whose sha is on origin/master (or whose review/
 #     branch is gone and the issue landed), with a `Read-only:` or an
 #     ACCEPTED IN ADVANCE brief line;
-#   - ACCEPTED IN ADVANCE (owner order, SPL-8240): its brief has a line that
-#     starts with those words, and its outbox holds its one verdict line,
+#   - its verdict is sent (owner order 67117faf, SPL-9267; the wording of the
+#     brief decides nothing): its outbox holds its one verdict line,
 #     `review: <its id>[@<box>] <vendor> PASS|FAIL <40-hex sha>`, sent to
 #     another agent and newer than any counted REJECT.
 set -uo pipefail
@@ -278,15 +278,14 @@ ksr_is_readonly_review() {
   [ -n "$key" ] && li_review_lane "$SPOOL_ROOT" "$ID" "$key" >/dev/null 2>&1
 }
 
-# ksr_advance_verdict_ok REJ_TS -> 0 when ID is a review seat whose brief
-# carries a line starting "ACCEPTED IN ADVANCE" (owner order, SPL-8240) and
+# ksr_advance_verdict_ok REJ_TS -> 0 when ID is a review seat (li_review_lane)
 # whose outbox holds its own verdict line `review: <ID>[@<box>] <vendor>
 # PASS|FAIL <40-hex sha>` sent to another agent, newer than REJ_TS. Sets
-# REV_SHA and REV_VERDICT. A coding lane (no review heading) never passes.
+# REV_SHA and REV_VERDICT. The brief needs no "ACCEPTED IN ADVANCE": a reviewer
+# exits right after its verdict (owner order 67117faf, SPL-9267).
 ksr_advance_verdict_ok() {
   local rej_ts="$1" life="$SPOOL_ROOT/$ID/lifetime" key self="${ID%@*}" ts verdict sha
   [ -r "$life/brief.md" ] || return 1
-  grep -qiE '^[-*_ >]*accepted in advance([^a-z]|$)' "$life/brief.md" || return 1
   key="$(li_key_of_agent "$SPOOL_ROOT" "$ID")"
   [ -n "$key" ] && li_review_lane "$SPOOL_ROOT" "$ID" "$key" >/dev/null 2>&1 || return 1
   IFS=$'\t' read -r ts verdict sha < <(find "$SPOOL_ROOT/$ID/outbox" -maxdepth 1 -type f -name '*.json' -print0 2>/dev/null |
@@ -407,7 +406,7 @@ ksr_gate() {
   elif ksr_review_landed_ok "$rej_ts"; then
     echo "exit gate: read-only PASS review ${REV_SHA:0:12} landed on origin/master; no ACCEPTED needed (SPL-8241)" >&2
   elif ksr_advance_verdict_ok "$rej_ts"; then
-    echo "exit gate: ACCEPTED IN ADVANCE review seat sent its $REV_VERDICT ${REV_SHA:0:12} verdict; no ACCEPTED needed (SPL-8241, SPL-8240)" >&2
+    echo "exit gate: review seat sent its $REV_VERDICT ${REV_SHA:0:12} verdict; no ACCEPTED needed (67117faf, SPL-9267)" >&2
   elif [ -n "$rej_ts" ]; then
     echo "exit-clean refused: REJECT $rej_id from $rej_from at $rej_ts is newer than any ACCEPTED; fix it, send your result, wait for an ACCEPTED (nothing retired, closed or reported)" >&2
     return 3

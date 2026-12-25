@@ -289,7 +289,11 @@ has "SPL-8241: discovery skips tasks.md scan for read-only review lane" "(skippe
 
 rev_lane a-902 2026-12-16T10:00:00Z "$SHA_UNLANDED" review/c-975-p2
 g="$(gate_rev a-902)"
-eq "SPL-8241 control: unlanded review sha with open review/ branch is still refused" 3 "${g%%|*}"
+# SPL-9267: it exits on its sent verdict (owner order 67117faf), and the landed
+# rule still does not claim an unlanded sha
+eq "SPL-9267: unlanded review sha with open review/ branch exits on the sent verdict" 0 "${g%%|*}"
+has "SPL-9267: the gate names the verdict" "review seat sent its PASS" "$g"
+hasnt "SPL-8241 control: an unlanded sha is not called landed" "landed on origin/master" "$g"
 
 # Rebased/landed case: review branch deleted on origin and origin/master cites SPL-77
 rev_lane a-903 2026-12-16T10:00:00Z "$SHA_UNLANDED" review/c-975-p2
@@ -306,10 +310,10 @@ msg a-904 2026-12-16T10:00:00Z c-001@sat reject "REJECT: missing test"
 g="$(gate_rev a-904)"
 eq "SPL-8241: outbox PASS newer than earlier REJECT passes once sha landed" 0 "${g%%|*}"
 
-# SPL-8241 part B (bug 083f253b): an R7 seat whose brief says "ACCEPTED IN
-# ADVANCE (owner order, SPL-8240)" exits once its one verdict line is in its
-# outbox, PASS or FAIL, sent to another agent; no hand ACCEPTED (n=6 seats
-# waited for one on 2026-12-17). A coding lane with the same line does not.
+# SPL-8241 part B (bug 083f253b), SPL-9267: a review seat exits once its one
+# verdict line is in its outbox, PASS or FAIL, sent to another agent; no hand
+# ACCEPTED, whatever its brief says about one (owner order 67117faf). A coding
+# lane does not, not even with "ACCEPTED IN ADVANCE" in its brief.
 ADV='ACCEPTED IN ADVANCE (owner order, SPL-8240): this seat is used once. Once you have sent your one verdict line, you are done: run /exit-clean.'
 adv_lane() {  # ID HEADING [EXTRA_BRIEF_LINE]
   mkdir -p "$SPOOL_ROOT/$1/lifetime" "$SPOOL_ROOT/$1/outbox"
@@ -328,7 +332,7 @@ adv_lane c-911 '# Lane brief: R7 REVIEW r3 (claude seat) of SPL-78'
 verdict c-911 2026-12-17T10:00:00Z c-003@sat PASS "$SHA40"
 g="$(gate c-911)"
 eq "B(a): ACCEPTED IN ADVANCE review seat with its PASS sent exits 0" 0 "${g%%|*}"
-has "B(a): the line names the advance rule and the verdict" "ACCEPTED IN ADVANCE review seat sent its PASS 0123456789ab" "$g"
+has "B(a): the line names the verdict and the owner order" "review seat sent its PASS 0123456789ab verdict; no ACCEPTED needed (67117faf" "$g"
 adv_lane c-912 '# Lane brief: R7 REVIEW r3 (claude seat) of SPL-78'
 verdict c-912 2026-12-17T10:00:00Z c-003@sat FAIL "$SHA40"
 g="$(gate c-912)"
@@ -363,10 +367,49 @@ verdict c-918 2026-12-17T10:00:00Z c-003@sat PASS "$SHA40"
 g="$(gate c-918)"
 eq "B(c): a coding lane with the line and a verdict-shaped result but no ACCEPTED: refused" 3 "${g%%|*}"
 has "B(c): the refusal names the missing ACCEPTED" "refused: no ACCEPTED" "$g"
-# a review seat whose brief only quotes the words mid-line has no advance line
+# a review seat whose brief only quotes the words exits too: the brief's words
+# no longer count, the sent verdict does (owner order 67117faf, SPL-9267)
 mkdir -p "$SPOOL_ROOT/c-919/lifetime" "$SPOOL_ROOT/c-919/outbox"
 printf '# Lane brief: R7 REVIEW of SPL-78\n\nIssue: SPL-78\nAuthor: c-975@box2\n\nThe seats say "%s"\n' "$ADV" >"$SPOOL_ROOT/c-919/lifetime/brief.md"
 printf 'SPL-78\n' >"$SPOOL_ROOT/c-919/lifetime/origin-issue"
 verdict c-919 2026-12-17T10:00:00Z c-003@sat PASS "$SHA40"
-eq "B(c): the words quoted mid-line are no advance line: refused" 3 "$(gate c-919 | cut -d'|' -f1)"
+g="$(gate c-919)"
+eq "B(c): a review seat that only quotes the words, verdict sent: exits 0" 0 "${g%%|*}"
+
+# (d) SPL-9267: the wording of the brief decides nothing (c-117 idled on the
+# bracket form on 2026-12-23): no words, mid-line, in brackets
+seat() {  # ID BRIEF_LINE
+  ADV="$2" adv_lane "$1" '# Lane brief: R7 REVIEW r4 (claude seat) of SPL-78'
+}
+seat c-920 'Send your one verdict to the dispatch lease holder.'
+verdict c-920 2026-12-17T10:00:00Z c-003@sat PASS "$SHA40"
+g="$(gate c-920)"
+eq "B(d): no such words in the brief, verdict sent: exits 0" 0 "${g%%|*}"
+seat c-921 'Send the verdict to the holder. ACCEPTED IN ADVANCE: then /exit-clean.'
+verdict c-921 2026-12-17T10:00:00Z c-003@sat FAIL "$SHA40"
+g="$(gate c-921)"
+eq "B(d): the words mid-line, verdict sent: exits 0" 0 "${g%%|*}"
+seat c-922 'Send it, kind result. Then /exit-clean at once (ACCEPTED IN ADVANCE).'
+verdict c-922 2026-12-17T10:00:00Z c-003@sat PASS "$SHA40"
+g="$(gate c-922)"
+eq "B(d): the words in brackets, verdict sent: exits 0" 0 "${g%%|*}"
+# still refused with no such words in the brief
+W0='Send your one verdict to the dispatch lease holder.'
+seat c-923 "$W0"
+g="$(gate c-923)"
+eq "B(d): no verdict sent: refused" 3 "${g%%|*}"
+seat c-924 "$W0"
+verdict c-924 2026-12-17T10:00:00Z c-003@sat PASS "$SHA40"
+msg c-924 2026-12-17T10:30:00Z c-001@sat reject "REJECT: the verdict line has no log"
+g="$(gate c-924)"
+eq "B(d): a verdict older than a REJECT: refused" 3 "${g%%|*}"
+seat c-925 "$W0"
+verdict c-925 2026-12-17T10:00:00Z c-003@sat PASS "$SHA40" c-999
+g="$(gate c-925)"
+eq "B(d): a verdict in another agent's name: refused" 3 "${g%%|*}"
+seat c-926 "$W0"
+sed -i 's/^# .*/# Lane brief: fix the exit gate/; /^Issue-Role:/d; /^Author:/d' "$SPOOL_ROOT/c-926/lifetime/brief.md"
+verdict c-926 2026-12-17T10:00:00Z c-003@sat PASS "$SHA40"
+g="$(gate c-926)"
+eq "B(d): a coding lane that sent a review: line: refused" 3 "${g%%|*}"
 t_done

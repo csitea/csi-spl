@@ -31,6 +31,10 @@
 # @description The default table hides the rows 2 h old or older, and those with
 # @description no age while the hub answered, behind a footer
 # @description `N older rows hidden (--all)`; LANE_ALL=1 shows every row.
+# @description A row whose agent its box's window reading names is never hidden
+# @description (SPL-9519); hidden rows on a box with no window reading are named
+# @description in one line before the footer. The whole list of running agents:
+# @description do_spl_live_agents.
 # @description A hub row of another box, or a done one here, does not hide a lane
 # @description with a live pane on this box (SPL-5003): the local row shows (src local, shown
 # @description by default, --check reads its worktree). With no pane, or tmux
@@ -106,7 +110,7 @@ do_spl_lane_map() {
   elif [[ -z "${LANE_CHECK:-}" ]]; then
     [[ "$LANE_HUB_STATE" == unreachable ]] && spl_lane_local_only_line
     spl_lane_load_header "$load"
-    spl_lane_table_recent "$rows"
+    spl_lane_table_recent "$rows" "$load"
   fi
   if [[ -n "${LANE_CHECK:-}" ]]; then
     spl_lane_check "$rows" "$load" || rc=$?
@@ -552,20 +556,37 @@ spl_lane_table() {
 # c-003, the same three spool_spawn_is_seat tests); the box is agent_box.
 # One select keeps the input order, so two boxes of one id both stay.
 # Done rows never reach this filter.
-spl_lane_table_recent() {
-  local shown hidden
+# A LIVE row is never hidden (SPL-9519, owner t1 587aedf5 msg ef587468: "How
+# they can miss 17 on deb"): a row whose agent the box's own window reading
+# names (LOAD, spl_lane_load: busy_ids of a panes or BOX-0 source) stays
+# whatever its age; on 2026-12-25 the short map hid 24 of 29 deb rows behind
+# the footer, a dispatcher read it as complete and a pause order missed 17.
+# Old rows of agents their box no longer names may still hide; when some of
+# them sit on a box with no window reading, one line before the footer names
+# those boxes: they may be live (do_spl_live_agents reads every source).
+spl_lane_table_recent() {  # ROWS [LOAD (spl_lane_load)]
+  local shown hidden unread
   if [[ "${LANE_ALL:-0}" == 1 ]]; then spl_lane_table "$1"; return; fi
   declare -F spl_is_role_seat >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh"
   shown="$(jq -c --argjson max "${LANE_RECENT_S:-7200}" --arg h "$LANE_HUB_STATE" --arg seat "^${SPL_ROLE_SEAT_RX}$" \
+    --argjson load "${2:-[]}" \
     '[.[] | select(
         (.state == "live" and (.agent_id | test($seat)))
         or .pane_here == true
         or .src == "window"
+        or (. as $r | any($load[]; .box == $r.agent_box and (.src == "panes" or .src == "box")
+                                   and ((.busy_ids // []) | index($r.agent_id)) != null))
         or (.age_s >= 0 and .age_s < $max)
         or (.age_s < 0 and $h != "ok"))]' <<<"$1")"
   spl_lane_table "$shown"
   hidden=$(( $(jq length <<<"$1") - $(jq length <<<"$shown") ))
-  (( hidden == 0 )) || echo "$hidden older rows hidden (--all)"
+  (( hidden == 0 )) && return 0
+  unread="$(jq -r --argjson s "$shown" --argjson load "${2:-[]}" \
+    '([$load[] | select(.src == "panes" or .src == "box") | .box]) as $read
+     | [.[] | select(. as $r | ($s | index($r)) == null) | .agent_box | select(. as $b | $read | index($b) == null)]
+     | if length == 0 then "" else "\(length) of them on \(unique | join(",")), with no window reading: they may be live (do_spl_live_agents)" end' <<<"$1")"
+  [[ -z "$unread" ]] || echo "$unread"
+  echo "$hidden older rows hidden (--all)"
 }
 
 # A live seat the box's window report names keeps a live row (SPL-7785). The
@@ -659,6 +680,58 @@ spl_lane_clis_here() {
   jq -R -c 'split(",") | map(select(length > 0))' <<<"$out"
 }
 
+# The agent ids with a running vendor CLI process on THIS box (SPL-9519), as
+# a JSON array: a process whose argv[0] (argv[1] behind a node, bun, deno or
+# python loader) is one of LANE_VENDOR_CLIS, its id from its `--name <id>@<box>`
+# argument (claude), else from its SPOOL_AGENT_ID (read through its owner,
+# proc-owner.inc.sh: the agents run as the agent user). Fork-free per process
+# but the one environ read. null when the process table cannot be read.
+# LANE_PROC_ROOT replaces /proc (tests); a test's tmux (LANE_PANES_CMD) with
+# no LANE_PROC_ROOT reads no process (null): a stubbed box has no real ones.
+LANE_VENDOR_CLIS='claude agy antigravity grok vibe Vibe-CLI qwen codex cursor-agent gemini'
+spl_lane_procs_here() {
+  local root="${LANE_PROC_ROOT:-/proc}" f pid b i id seen=0
+  local -a argv=() need=()
+  [[ -n "${LANE_PANES_CMD:-}" && -z "${LANE_PROC_ROOT:-}" ]] && { echo null; return 0; }
+  [[ -d "$root" ]] || { echo null; return 0; }
+  declare -F spool_proc_env_get >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/proc-owner.inc.sh"
+  declare -F spl_is_agent_id >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh"
+  {
+    for f in "$root"/[0-9]*/cmdline; do
+      [[ -r "$f" ]] || continue
+      seen=1 pid="${f%/cmdline}"; pid="${pid##*/}"
+      mapfile -d '' -t argv <"$f" 2>/dev/null || continue
+      b="${argv[0]:-}"; b="${b##*/}"
+      case "$b" in node|nodejs|bun|deno|python|python[0-9]*) b="${argv[1]:-}"; b="${b##*/}" ;; esac
+      [[ " $LANE_VENDOR_CLIS " == *" ${b// /-} "* ]] || continue
+      id=""
+      for (( i = 1; i + 1 < ${#argv[@]}; i++ )); do
+        [[ "${argv[i]}" == --name ]] && { id="${argv[i + 1]%%@*}"; break; }
+      done
+      if spl_is_agent_id "$id" 2>/dev/null; then printf '%s\n' "$id"; else need+=("$pid"); fi
+    done
+    (( seen )) || echo '#unreadable'
+    (( ${#need[@]} == 0 )) || spool_proc_env_get "$root" SPOOL_AGENT_ID "${need[@]}" | while read -r _ id; do
+      spl_is_agent_id "$id" 2>/dev/null && printf '%s\n' "$id"
+    done
+  } | sort -u | jq -R -s -c 'split("\n") | map(select(length > 0)) | if index("#unreadable") != null then null else . end'
+}
+
+# The process tokens of a BOX-0 row (SPL-9519), from the window ids WIN and
+# the process ids PROCS (JSON arrays): ` pn=<n>` the agents with a CLI process,
+# ` px=<ids>` those with no window, ` pw=<ids>` the windows with no process
+# (each left out when empty); "" when PROCS is null (not measured). A reader
+# rebuilds the process set as (live - pw) + px, and pn checks that nothing was
+# cut (spl_live_agents_box).
+spl_lane_proc_scope() {  # WIN PROCS
+  jq -r -n --argjson w "${1:-[]}" --argjson p "${2:-null}" '
+    if $p == null then "" else
+      " pn=\($p | length)"
+      + (($p - $w) | if length > 0 then " px=\(join(","))" else "" end)
+      + (($w - $p) | if length > 0 then " pw=\(join(","))" else "" end)
+    end'
+}
+
 # The load per box, as a JSON array of
 # {box, here, live, busy, busy_ids, seats, seat_ids, clean_ids, mem, mem_kb, clis, cordon, src}: the
 # agents live on the box NOW, split into busy (build lanes, their ids in
@@ -749,7 +822,7 @@ _lane_lm_key() { local k; k="$(xargs <<<"$1" | tr ' ' '+')"; echo "${k:--}"; }
 
 spl_lane_box_report() {  # ROWS LIVE_HERE LOAD
   [[ "$LANE_MODE" == hub && "$LANE_HUB_STATE" == ok && "${2:-null}" != null ]] || return 0
-  local age was ci scope out id wk wkr wka="" b cordon wascordon lm waslm hw washw
+  local age was ci scope out id wk wkr wka="" b cordon wascordon lm waslm hw washw pt
   ci="$(spl_box_ci_jobs)"
   declare -F spl_claude_login_wk >/dev/null ||
     source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-claude-login.func.sh"
@@ -782,11 +855,13 @@ spl_lane_box_report() {  # ROWS LIVE_HERE LOAD
   # wk=<kind>:<pct>[@<reset>],... (left out when never measured) and cordon=<box>:<until>,...
   # (left out when none), wkr=<kind>:<source>:<read at>,... with wk=,
   # wka=claude:<account key> with a claude wk= (SPL-7104), before live=: the cut below never drops them
-  scope="$(jq -r --arg b "$LANE_BOX" --argjson ids "$2" --arg ci "$ci" --arg wk "$wk" --arg wkr "$wkr" --arg wka "$wka" --arg cordon "$cordon" --arg lm "$lm" --arg hw "$hw" \
+  # pn= / px= / pw= (SPL-9519): the CLI processes, for do_spl_live_agents on the other boxes
+  pt="$(spl_lane_proc_scope "$2" "$(spl_lane_procs_here)")"
+  scope="$(jq -r --arg b "$LANE_BOX" --argjson ids "$2" --arg ci "$ci" --arg wk "$wk" --arg wkr "$wkr" --arg wka "$wka" --arg cordon "$cordon" --arg lm "$lm" --arg hw "$hw" --arg pt "$pt" \
     '.[] | select(.box == $b) | "mem_kb=\(.mem_kb // "?")\(if $ci == "0" then "" else " ci=\($ci)" end)\(
       if .clis == null then "" elif (.clis | length) == 0 then " cli=-" else " cli=\(.clis | join(","))" end)\(
       if $wk == "" then "" else " wk=\($wk)" end)\(if $wk == "" or $wkr == "" then "" else " wkr=\($wkr)" end)\(
-      if $wka == "" then "" else " wka=\($wka)" end)\(if $cordon == "" then "" else " cordon=\($cordon)" end)\($lm)\($hw) live=\($ids | join(","))"' <<<"$3")"
+      if $wka == "" then "" else " wka=\($wka)" end)\(if $cordon == "" then "" else " cordon=\($cordon)" end)\($lm)\($pt)\($hw) live=\($ids | join(","))"' <<<"$3")"
   scope="${scope:0:500}"
   # whole ids only: a cut one could name a shorter id that is not clean
   for id in $(spl_lane_clean_here "$1" "$2"); do

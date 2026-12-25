@@ -97,7 +97,7 @@ table).
 | a decision, an approval, a refused prd operation, a role or member change | **escalate** to the orchestrator in one message (section 7) |
 | a duplicate, chatter, a poke about something already handled | **archive** it, no reply |
 
-Three tests decide the hard cases:
+Four tests decide the hard cases:
 
 1. **New work never goes to a running lane.** One agent, one small task
    (roles spec section 1.1). A running lane gets only what belongs to its
@@ -107,6 +107,13 @@ Three tests decide the hard cases:
    correct it.
 3. **Never guess who owns a lane.** Read `lane-map.sh`, the registry and the
    topic; when none of them says, ask the orchestrator.
+4. **An order to all agents goes through `do_spl_live_order`, never a list
+   you made.** Its recipients come only from `do_spl_live_agents`, every box,
+   the union of windows, processes and lane rows; it is a dry run first and
+   wakes the seats in waves (cnf `env.box.live_order_wake_max`). When that
+   list ends with `INCOMPLETE:`, a box or a source was not read: say so, never
+   "all agents" (SPL-9519; owner t1 587aedf5, msgs ef587468 and 6769a975).
+   The commands: [runbook-orchestrator.md](runbook-orchestrator.md) section 2.3.
 
 <a id="ws-doc-6c37aa15-249d-43d1-96a0-dfbcb0d35172"></a>
 ## 5. Verify before GO, ACCEPTED or "Live"

@@ -7,8 +7,10 @@
 #
 # Usage:
 #   lane-map.sh [list] [--check <path,...>] [--agent <ID>] [--json] [--all]
-#       print the live lanes younger than 2 h (<ID>@<box>, state, age, repo,
-#       branch, topic, files, scope, src); --all: every row, done and gone ones too;
+#       print the live lanes younger than 2 h, and every older one its box's
+#       windows name (<ID>@<box>, state, age, repo, branch, topic, files, scope,
+#       src); --all: every row, done and gone ones too. NOT the list of all
+#       running agents: that is `./run -a do_spl_live_agents` (SPL-9519);
 #       --check prints ONLY `free` (exit 0), or `<path> owned by <ID>@<box>
 #       <branch>` per overlap (exit 3; an empty row's worktree edits count),
 #       or `unknown: <ID>@<box> <branch> has no files recorded; ask it or read
@@ -43,7 +45,7 @@ _here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 . "$_here/../lib/spool-env.inc.sh"
 SPOOL_ENV_NO_BINS=1 spool_env_resolve
 
-usage() { sed -n '9,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 64; }
+usage() { sed -n '9,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 
 verb=list
 case "${1:-}" in list|put|done|archived) verb="$1"; shift ;; -h|--help) usage ;; esac

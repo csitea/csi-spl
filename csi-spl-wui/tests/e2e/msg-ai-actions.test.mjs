@@ -262,10 +262,13 @@ try {
     && /AI action: Re-incarnate discussion/.test(e.textContent) && e.textContent.includes(`ai-actions topic starter ${day}`)), today, 8000)
   const rePost = await p.evaluate(() => {
     const el = [...document.querySelectorAll('article.msg')].find((e) => /AI action: Re-incarnate discussion/.test(e.textContent))
-    return el ? el.textContent.replace(/\s+/g, ' ').slice(0, 900) : ''
+    return el ? el.textContent.replace(/\s+/g, ' ') : ''
   })
   ok('SPL-8900: the pick posts the desk instruction with the new title and the move step', rePosted
     && rePost.includes(`spool issue move-open --as <you> --from ${TASK} --to <new topic id>`), { today, rePost })
+  /* SPL-9433: the new topic names the old one as its origin, so it keeps the priority */
+  ok('SPL-9433: and the origin step, for do_spl_desk_post and for spool send', rePost.includes(`DESK_ORIGIN=${TASK}`)
+    && rePost.includes(`--origin ${TASK}`), { rePost })
 
   /* control: a still-pending (unsent) row - the card shows it is sending - has none */
   const pendingShown = await until(p, (s) => Boolean(document.querySelector(s)), `${card(PENDING)} [data-test=msg-sending]`, 6000)

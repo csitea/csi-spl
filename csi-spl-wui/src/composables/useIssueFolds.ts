@@ -55,7 +55,7 @@ export function useIssueFolds(foldable: () => boolean, phone: () => boolean = ()
 
   /** Open a part that needs the reader now; the stored choice stays. */
   async function show(part: IssueFold) {
-    if (!folded.value[part]) return
+    if (!(part === 'files' ? filesFolded.value : folded.value[part])) return
     kept.value = { ...kept.value, [part]: false }
     await nextTick()
   }

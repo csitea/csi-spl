@@ -2063,7 +2063,8 @@
     "delete_title": "Ištrinti pasirinktas užduotis ({count})?",
     "delete_body": "Jų použduotys ištrinamos kartu.",
     "archive_confirm": "Archyvuoti {count}",
-    "delete_confirm": "Ištrinti {count}"
+    "delete_confirm": "Ištrinti {count}",
+    "no_deadline": "Nėra termino"
   },
   "issues_views": {
     "label": "Rodinys",

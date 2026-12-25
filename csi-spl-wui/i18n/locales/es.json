@@ -2063,7 +2063,8 @@
     "delete_title": "¿Eliminar las incidencias seleccionadas ({count})?",
     "delete_body": "Sus subtareas se eliminan con ellas.",
     "archive_confirm": "Archivar {count}",
-    "delete_confirm": "Eliminar {count}"
+    "delete_confirm": "Eliminar {count}",
+    "no_deadline": "Sin fecha límite"
   },
   "issues_views": {
     "label": "Vista",

@@ -6,7 +6,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { importTs } from './lib/load-ts.mjs'
 
-const { BULK_PARALLEL, keepShown, pageState, rangeSelect, runBulk, toggleAll, toggleKey } = await importTs('src/utils/issues-bulk.ts')
+const { BULK_FIELDS, BULK_LEVELS, BULK_PARALLEL, bulkPatchBody, keepShown, pageState, rangeSelect, runBulk, toggleAll, toggleKey } = await importTs('src/utils/issues-bulk.ts')
 
 const ROWS = ['SPL-9', 'SPL-8', 'SPL-7', 'SPL-6', 'SPL-5']
 
@@ -98,5 +98,51 @@ describe('runBulk', () => {
     const out = await runBulk([], async () => { calls++ })
     assert.deepEqual(out, { done: [], failed: [] })
     assert.equal(calls, 0)
+  })
+})
+
+/* SPL-9423 (owner HUM-10, t1 c9da6a6a, msgs 00a436cb + 86d2312b): every
+   single-value field of an issue, set on all the checked rows */
+describe('bulkPatchBody', () => {
+  const issue = { key: 'SPL-7', kind: 'issue', level: 2, epic: 'SPL-1' }
+  const sub = { key: 'SPL-8', kind: 'subtask', level: 3, epic: 'SPL-1' }
+  const epic = { key: 'SPL-1', kind: 'epic', level: 1, epic: '' }
+  it('lists the fields one issue takes one value for', () => {
+    assert.deepEqual([...BULK_FIELDS].sort(), ['assign', 'deadline', 'level', 'move-epic', 'priority', 'review', 'status'])
+  })
+  it('status, assignee, reviewer and priority', () => {
+    assert.deepEqual(bulkPatchBody('status', 'onhold', issue), { status: 'onhold' })
+    assert.deepEqual(bulkPatchBody('assign', 'c-001', issue), { assignee: 'c-001' })
+    assert.deepEqual(bulkPatchBody('review', 'a-002', issue), { reviewer: 'a-002' })
+    assert.deepEqual(bulkPatchBody('priority', '2', issue), { priority: 2 })
+  })
+  it('clears the reviewer and the assignee with an empty value', () => {
+    assert.deepEqual(bulkPatchBody('review', '', issue), { reviewer: '' })
+    assert.deepEqual(bulkPatchBody('assign', '', issue), { assignee: '' })
+  })
+  it('sets the deadline as given, and clears it', () => {
+    assert.deepEqual(bulkPatchBody('deadline', '2027-01-04T09:00:00Z', issue), { deadline: '2027-01-04T09:00:00Z' })
+    assert.deepEqual(bulkPatchBody('deadline', '', issue), { deadline: '' })
+  })
+  it('Move to moves an issue under the epic, never an epic, nor a row into itself', () => {
+    assert.deepEqual(bulkPatchBody('move-epic', 'SPL-3', issue), { kind: 'issue', parent: 'SPL-3' })
+    assert.throws(() => bulkPatchBody('move-epic', 'SPL-3', epic), /not movable/)
+    assert.throws(() => bulkPatchBody('move-epic', 'SPL-7', issue), /not movable/)
+    assert.throws(() => bulkPatchBody('move-epic', 'SPL-3', undefined), /not movable/)
+  })
+  it('Level moves only as the single-row editor does with no parent to pick', () => {
+    assert.deepEqual(BULK_LEVELS, [1, 2])
+    assert.deepEqual(bulkPatchBody('level', '1', issue), { kind: 'feature' })
+    assert.deepEqual(bulkPatchBody('level', '2', sub), { parent: 'SPL-1' })
+    assert.equal(bulkPatchBody('level', '2', issue), null)
+    assert.equal(bulkPatchBody('level', '1', epic), null)
+    /* 1 -> 2 needs an epic picked for it; 3 needs a level-2 parent picked */
+    assert.throws(() => bulkPatchBody('level', '2', epic), /not movable/)
+    assert.throws(() => bulkPatchBody('level', '3', issue), /not movable/)
+    assert.throws(() => bulkPatchBody('level', '2', { ...sub, epic: '' }), /not movable/)
+  })
+  it('refuses a field it does not know', () => {
+    assert.throws(() => bulkPatchBody('title', 'x', issue), /unknown field/)
+    assert.throws(() => bulkPatchBody('label', 'x', issue), /unknown field/)
   })
 })

@@ -180,7 +180,8 @@ try {
     const bar = document.querySelector('[data-test=issues-bulk-bar]')
     return { position: getComputedStyle(bar).position, inHost: !!bar.closest('.issues-bulk-host'), mbar: !!document.querySelector('[data-test=issues-mbar]') }
   })
-  ok('7 1280: the desktop bar shows the text labels (6), on one row', !!d && d.labels === 6 && d.rows === 1, d)
+  /* SPL-9423: Status, Assignee, Reviewer, More and Clear */
+  ok('7 1280: the desktop bar shows the text labels (5), on one row', !!d && d.labels === 5 && d.rows === 1, d)
   ok('8 1280: the desktop bar stays in the flow, no phone bar', dpos.position === 'static' && dpos.inHost && !dpos.mbar, dpos)
   ok('9 1280: the desktop bar buttons keep 44 px', !!d && d.smallButtons.length === 0, d?.smallButtons)
 } finally {

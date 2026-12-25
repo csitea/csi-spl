@@ -109,3 +109,41 @@ export async function runBulk(
   })
   return { done, failed }
 }
+
+/** SPL-9423 (owner HUM-10, t1 c9da6a6a, msgs 00a436cb + 86d2312b): every
+ *  field an issue takes one value for, set on every checked row. */
+export const BULK_FIELDS = ['status', 'assign', 'review', 'priority', 'deadline', 'level', 'move-epic']
+/** what a bulk Level offers: 3 needs a level-2 parent picked per row */
+export const BULK_LEVELS = [1, 2]
+
+export type BulkRow = { key: string, kind?: string, level?: number, epic?: string }
+
+/**
+ * The PATCH body of one checked row, the single-row editor's
+ * (useIssuePicker pickBody / moveLevel): null = the row already holds the
+ * value (no call). Throws 'not movable' for a row that cannot take it
+ * (named as not changed, never changed another way): an epic or feature
+ * under an epic, or a level move that needs a parent picked for it.
+ * `value` of a deadline is the hub's RFC 3339 UTC, '' clears it.
+ */
+export function bulkPatchBody(kind: string, value: string, row: BulkRow | undefined): Record<string, unknown> | null {
+  if (kind === 'status') return { status: value }
+  if (kind === 'assign') return { assignee: value }
+  if (kind === 'review') return { reviewer: value }
+  if (kind === 'priority') return { priority: Number(value) }
+  if (kind === 'deadline') return { deadline: value }
+  const top = row?.kind === 'epic' || row?.kind === 'feature'
+  if (kind === 'move-epic') {
+    if (!row || top || row.key === value) throw new Error('not movable')
+    return { kind: 'issue', parent: value }
+  }
+  if (kind === 'level') {
+    const want = Number(value)
+    if (!row || !BULK_LEVELS.includes(want)) throw new Error('not movable')
+    if (want === row.level) return null
+    if (want === 1) return { kind: 'feature' }
+    if (row.level === 3 && row.epic) return { parent: row.epic }
+    throw new Error('not movable')
+  }
+  throw new Error('unknown field')
+}

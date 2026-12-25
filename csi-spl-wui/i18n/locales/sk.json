@@ -2063,7 +2063,8 @@
     "delete_title": "Odstrániť vybrané úlohy ({count})?",
     "delete_body": "Ich podúlohy sa odstránia spolu s nimi.",
     "archive_confirm": "Archivovať ({count})",
-    "delete_confirm": "Odstrániť ({count})"
+    "delete_confirm": "Odstrániť ({count})",
+    "no_deadline": "Žiadny termín"
   },
   "issues_views": {
     "label": "Zobrazenie",

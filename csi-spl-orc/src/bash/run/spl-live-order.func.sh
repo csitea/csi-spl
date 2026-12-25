@@ -45,11 +45,11 @@
 # @example DRY_RUN=0 LIVE_ORDER_TASK=<uuid> LIVE_ORDER_FROM=c-002 LIVE_ORDER_BODY_FILE=/tmp/o.md ./run -a do_spl_live_order
 #------------------------------------------------------------------------------
 
-declare -F do_spl_live_agents >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-live-agents.func.sh"
-declare -F spl_is_agent_id >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh"
-
 do_spl_live_order() {
   local dry="${DRY_RUN:-1}" body doc rc=0 max picked
+  # sourced on the first call, never at load time: no eager file (run-eager-files.tst.sh)
+  declare -F spl_live_agents_doc >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-live-agents.func.sh"
+  declare -F spl_is_agent_id >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh"
   [[ "$dry" =~ ^[01]$ ]] || { do_log "FATAL DRY_RUN must be 0 or 1"; return 1; }
   body="$(spl_live_order_body)" || return 1
   spl_live_order_filters_ok || return 1

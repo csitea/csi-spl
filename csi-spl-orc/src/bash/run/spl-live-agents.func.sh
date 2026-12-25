@@ -34,8 +34,6 @@
 # @example LIVE_AGENTS_PRIO=0 LIVE_AGENTS_FORMAT=json ./run -a do_spl_live_agents
 #------------------------------------------------------------------------------
 
-declare -F do_spl_lane_map >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-lane-map.func.sh"
-
 do_spl_live_agents() {
   local fmt="${LIVE_AGENTS_FORMAT:-table}" out
   [[ " $* " == *" --json "* ]] && fmt=json
@@ -50,6 +48,8 @@ do_spl_live_agents() {
 # jq error); a missing source is in failed, never a failure here.
 spl_live_agents_doc() {
   local rows hub_json="" win proc boxes agents
+  # sourced on the first call, never at load time: no eager file (run-eager-files.tst.sh)
+  declare -F spl_lane_init >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-lane-map.func.sh"
   spl_lane_init || return 1
   if [[ "$LANE_MODE" == hub ]]; then
     if spl_lane_hub_read; then LANE_HUB_STATE=ok hub_json="$LANE_HUB_JSON"; else LANE_HUB_STATE=unreachable; fi

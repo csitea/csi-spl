@@ -313,6 +313,21 @@ must provide ui FORMS when asking for input from any iser".
 - Never prose options ("reply A or B", "(a) ... (b) ... say 1 or 2"), never
   a table of options, never a bare "shall I proceed?". Every choice is an
   option of the form; a go is a form too.
+
+Standing order from the human, 2026-12-25 (HUM-10, t1 topic
+`5749eb85-a69f-4306-a643-49fed15a2273`, 04:14Z-04:16Z):
+- msg `175473b5-8bbc-48c4-a2d5-21bd48926d5f`: "Well I sleep between 11:30 PM and 07:30AM"
+- msg `f5c4058a-b080-4abd-ad25-d5db8ee02bc7`: "In these cases you must not not block the process with questions but ALWAAYS just take the reccomended action"
+- msg `100369ba-b8d5-4b6d-a446-f231cfb665a0`: "And inform for that"
+
+Our reading (msg `ed7f92d4-8b5d-48c9-a523-8337e6222a31`, not the owner's words):
+those hours are Finnish time; a question with a recommended answer does not
+hold work — go on with the recommended option at once and post in the topic
+what was chosen and that the owner can change it later. Never post that a
+form "still has no answer". Each form to the owner therefore marks one option
+as recommended where we have one. What still waits for him: a sign-in only he
+can do, and the steps his own rules hold for his explicit go (cloud and IAM
+changes, `terraform apply`, spending, outgoing mail, a forced push to `master`).
 <!-- /fragment -->
 <!-- fragment spool-install/25-stay-in-your-lane -->
 > Generated from qto doc `01898f21-2562-4a5f-9907-086103c40eac`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.

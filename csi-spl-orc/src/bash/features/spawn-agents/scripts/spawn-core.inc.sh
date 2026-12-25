@@ -656,7 +656,7 @@ SCOPE=""; INTEGRATION=""; DEPLOY_GATE=""; DEV_GUIDE=""
 # as well"), 097f9de3 (the why), 1ca01c83 + 3e095a04 (only with the owner's
 # approval of that one push, often done by hand). Guard:
 # tests/test-seed-no-force-push.sh.
-NO_FORCE="NO FORCE-PUSH. No agent force-pushes master (\`--force\`, \`--force-with-lease\`, \`+ref\`) without the owner's explicit approval of that one push; even then the owner decides who does it, often by hand. Ask and wait; an approval is never permission to go ahead alone. A refused push means someone landed first: fetch, rebase onto origin/${DEFBRANCH:-master}, re-test, push again; never SPL_PREPUSH_OVERRIDE it through. Owner: \"Everyone respects the work of the others. We are team and not a bunch of selfish cawboys\" (2026-10-10)."
+NO_FORCE="NO FORCE-PUSH. No agent force-pushes master (\`--force\`, \`--force-with-lease\`, \`+ref\`) without the owner's explicit approval of that one push; even then the owner decides who does it, often by hand. Ask and wait; an approval is never permission to go ahead alone. A refused push means someone landed first: fetch, rebase onto origin/${DEFBRANCH:-master}, re-test, push again; never SPL_PREPUSH_OVERRIDE it through. Owner: \"Everyone respects the work of the others. We are team and not a bunch of selfish cawboys\" (2026-10-10). Your OWN feature branch only: --force-with-lease=<branch>:<the sha origin has> (owner msg 1e08fba6)."
 # SEED_BOX_PKG: the ONE home of the package-install line (fleet-rules-index.md
 # section 2; spec 142 row B8, owner t1 06871e35: agents keep the right to
 # install, through one named action). Every kind, worktree or not.

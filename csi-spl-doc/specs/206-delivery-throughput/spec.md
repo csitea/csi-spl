@@ -1868,7 +1868,11 @@ lander was queued and no check looked, for 6 days.
   sha=<sha> owner_msg=<id|-> why=<why>` row and queues the lander of section
   2.17. `REVIEW_GO_OWNER_MSG=<uuid>`, a HUM-<n> message on this box, is needed
   for a same-vendor review and an owner-go task. Never waived: a FAIL, an open
-  W, a standing FAIL of the sha, no origin review branch that ends at the sha.
+  W, a standing FAIL of the sha, a reviewed branch that no longer ends at the
+  sha on origin, and another review seat of the sha whose PASS is missing or
+  whose FAIL is in the holder's spool: the same check as on every PASS (rc
+  10), which names the seat and logs this half's `WAIT` row, so the other
+  half's GO counts it.
 - **A GO goes only to a live seat.** When the lane map answers and has no live
   row of the author on its box, no GO is sent: the PASS row is written and the
   lander's brief carries the GO and says so. The map unread, or
@@ -1886,6 +1890,13 @@ lander was queued and no check looked, for 6 days.
   issue has no live lane and no waiting row of the spawn queue or the land
   queue. A row parked outside the queue, a `LANDER` row and a lander brief
   cover nothing: their lander may be gone.
+- **What must not land gets no lander.** The issue is not open on the hub
+  (done, diss or archived) or is `onhold`; the lander's newest ask is paused or
+  waits on the owner, or its topic is paused: one INFO line, no note, looked at
+  again on the next check, so a resumed one is queued then. The lander's newest
+  ask was declined, or another sha of the issue got a FAIL after this GO and no
+  GO of its own since (a commit git no longer has counts by its review task):
+  the holder is told, nothing is queued.
 - **What it does.** It queues the lander once (a second one gets the slug
   suffix `-again`), tells the holder and writes `LOST <ts> <msg> <task>
   <author> <sha> <issue> <queued|told>`. Still lost 24 hours later: the holder
@@ -1895,12 +1906,14 @@ lander was queued and no check looked, for 6 days.
   compared: one note names them all, once. At most 3 changes a check, the
   oldest first, so the first run floods nobody.
 - **Cost.** One read each of the log, the outboxes, master's log and origin's
-  refs per check; the lane map, the spawn queue and the land queue are read
-  once each, and only when something is lost. One of them unread: nothing is
-  queued, one WARN, the next check tries again.
+  refs per check; the lane map, the asks (the spawn queue is part of them),
+  the open issues, the topics' pause and the land queue are read once each, and
+  only when something is lost. One of them, or origin's refs, unread: nothing
+  is queued or recorded, one WARN, the next check tries again.
 - **Limits.** An approval that left neither a PASS row nor a `GO <sha>` message
   on this machine is not seen: give it with `REVIEW_GO_HAND`. The rows of a
-  machine are read while it holds the dispatch lease.
+  machine are read while it holds the dispatch lease. The hub keeps a declined
+  ask for a week: an older decline is not seen, unless its `LOST` row is here.
 - **Look at it.** `REVIEW_GO_REPORT=lost ./run -a do_spl_review_go` prints the
   list (`PLAN LOST`) from this machine's records; it writes, sends and queues
   nothing and needs no lease.

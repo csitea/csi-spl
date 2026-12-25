@@ -2263,6 +2263,12 @@ async function tasks(ctx, op, ...args) {
   return fn(ctx, ...args)
 }
 
+/** Spec 209 W2: the saved views, one name for its five calls (saved-views-client.mjs). */
+async function views(ctx, op, ...args) {
+  const m = await import('./saved-views-client.mjs')
+  return m.savedViewsCall(ctx, op, ...args)
+}
+
 /** The client's lazy half by method name (spool-client.mjs LAZY_METHODS names the same set). */
 /* spec 062 (Flow per user): the mock's marks - f:seen and the entries opened */
 function mockFlowMarks(state) {
@@ -3365,6 +3371,7 @@ export const lazySpoolMethods = {
   unlinkIssueDiscussion,
   createIssueLabel,
   tasks,
+  views,
   listPins,
   getChannelBoxPins,
   setChannelBoxPins,

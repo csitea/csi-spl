@@ -102,6 +102,12 @@ declare module '~/utils/spool-client.mjs' {
     removeTopicTag(taskId: string, slug: string): Promise<import('./spool').TopicTagsChange>
     /** spec 212 M3: GET /v1/view/messages?tag=a,b (OR, oldest first) */
     listTaggedMessages(tags: string[], opts?: { after?: string, limit?: number }): Promise<{ messages: import('./spool').SpoolMessage[], next: string | null }>
+    /** spec 209 W2: the saved views (utils/saved-views-client.mjs) */
+    views(op: 'list'): Promise<import('./spool').SavedView[]>
+    views(op: 'save', f: import('./spool').SavedViewFields): Promise<import('./spool').SavedView>
+    views(op: 'edit', id: string, f: Partial<import('./spool').SavedViewFields>): Promise<import('./spool').SavedView>
+    views(op: 'order', ids: string[]): Promise<import('./spool').SavedView[]>
+    views(op: 'remove', id: string): Promise<unknown>
     /** spec 150 B7: PUT /v1/topics/{task_id}/priority */
     setTopicPriority(taskId: string, priority: number): Promise<{ task_id: string, priority: number, set_by: string, set_at: string }>
     /** spec 153 3.31 (SPL-8677): PUT /v1/operator/fleet-asks/{ask_id}/priority */
@@ -371,6 +377,8 @@ declare module '~/utils/live-ws.mjs' {
     onIssueLabel?: (f: Record<string, unknown>) => void
     /** spec 062 `flow`: the viewer's Flow counts and the new event (or null). */
     onFlow?: (f: Record<string, unknown>) => void
+    /** spec 209 4.7 `views_changed`: this member's saved views changed */
+    onViews?: (f: Record<string, unknown>) => void
     onReconnected?: (welcome: Record<string, unknown>, info: { cursors: Record<string, string> }) => void
     /** bug B: the hub revision serving new requests (GET /v1/wui/revision), '' when unknown */
     fetchRevision?: () => Promise<string>

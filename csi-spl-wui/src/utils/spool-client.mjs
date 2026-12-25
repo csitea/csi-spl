@@ -173,6 +173,7 @@ const LAZY_METHODS = [
   'createIssueLabel',
   /* spec 187 S8: scheduled tasks and the topic / message labels, one name for its eight calls (R7 W1: each name costs the entry chunk) */
   'tasks',
+  'views',
   'listFlow',
   'markFlow',
   'listPins',

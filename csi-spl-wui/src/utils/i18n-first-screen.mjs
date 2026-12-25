@@ -61,6 +61,13 @@ export const ON_DEMAND_COMPONENTS = {
   // on /views (a page the loader awaits) and renders once te() of its own key
   // holds; its text stays off ci_home_gzip_kb
   "components/SidebarViews.vue": "idle",
+  // spec 209 W2 (SPL-8767): Save as view, on the search panel, a tag page and
+  // the calendar search; the button renders once te() of its own key holds.
+  // Its dialog and the Favorites list open only from here or SidebarViews
+  "components/ViewSaveButton.vue": "idle",
+  "components/ViewSaveDialog.vue": "idle",
+  "components/SidebarViewsFavorites.vue": "idle",
+  "utils/saved-views.ts": "idle",
   // SPL-1833: a failed search's plain sentence + Try again; it says the core
   // "Something went wrong" until its own keys are merged
   "components/SearchErrorNotice.vue": "idle",

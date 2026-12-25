@@ -1,7 +1,7 @@
 <!-- Spec 209 section 3 (row W1, SPL-8766; owner HUM-10, t1 3d9033fa: "on the
      first tab ... the favorites - aka saved searches and on the other tab the
-     global tags"): column 1 of the Views section, its two tabs. Both panels
-     are empty here: the saved searches come with row W2, the tag list with W3.
+     global tags"): column 1 of the Views section, its two tabs. Favorites
+     lists the saved searches (row W2); the tag list comes with W3.
      Mounted lazily by ChannelSidebar.vue; its words wait in the second
      catalogue (utils/i18n-first-screen.mjs), so it renders once they are in. -->
 <template>
@@ -31,7 +31,8 @@
       :aria-labelledby="'views-tab-' + item.id"
       :data-testid="'views-panel-' + item.id"
     >
-      <p class="muted views-empty">{{ t(item.emptyKey) }}</p>
+      <LazySidebarViewsFavorites v-if="item.id === 'favorites'" />
+      <p v-else class="muted views-empty">{{ t('views.tags_elsewhere') }}</p>
     </div>
   </div>
 </template>
@@ -40,9 +41,9 @@
 import { productPath } from '~/utils/signed-out-redirect.mjs'
 
 type ViewsTab = 'favorites' | 'tags'
-const TABS: readonly { id: ViewsTab, labelKey: string, emptyKey: string }[] = [
-  { id: 'favorites', labelKey: 'views.tab_favorites', emptyKey: 'views.empty' },
-  { id: 'tags', labelKey: 'views.tab_tags', emptyKey: 'views.tags_elsewhere' },
+const TABS: readonly { id: ViewsTab, labelKey: string }[] = [
+  { id: 'favorites', labelKey: 'views.tab_favorites' },
+  { id: 'tags', labelKey: 'views.tab_tags' },
 ]
 
 const { t, te } = useI18n({ useScope: 'global' })

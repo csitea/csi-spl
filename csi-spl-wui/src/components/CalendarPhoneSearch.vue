@@ -39,6 +39,7 @@
         :placeholder="t('calendar_phone.search')"
         @keydown.enter.prevent="run(true)"
       >
+      <LazyViewSaveButton v-if="q.trim()" :q="calendarViewQuery(q)" testid="calendar-search-save-view" />
     </div>
     <div class="calsearch__body" aria-live="polite">
       <p v-if="state === 'loading' && !groups.length" class="calsearch__note">{{ t('search.loading') }}</p>
@@ -89,6 +90,7 @@ import { hubJsonHeaders } from '~/utils/hub-headers'
 import { CAL_COLORS } from '~/utils/calendar-event-form.mjs'
 import { calPhoneEventDays, calPhoneTitle } from '~/utils/calendar-phone-nav.mjs'
 import { isoClock } from '~/utils/date-iso.mjs'
+import { calendarViewQuery } from '~/utils/saved-views'
 
 const props = defineProps<{ today: string }>()
 const emit = defineEmits<{ open: [day: string, ev: CalendarItem], close: [] }>()
@@ -182,7 +184,8 @@ watch(q, () => {
 /* focus in on open, back to the opener on close (S4-2 e); Escape closes
    wherever focus is (a button disabled under it drops focus to the body) */
 function onKey(e: KeyboardEvent) {
-  if (e.key !== 'Escape') return
+  /* a dialog over this one (Save as view) takes its own Escape */
+  if (e.key !== 'Escape' || document.querySelector('.ui-dialog-backdrop')) return
   e.preventDefault()
   e.stopPropagation()
   emit('close')

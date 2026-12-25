@@ -75,6 +75,8 @@ export const FRAMES = {
   issue_label: 'issue_label',
   /* spec 062 §3.2: the viewer's Flow counts (+ the new event), to that member's sockets only */
   flow: 'flow',
+  /* spec 209 4.7: this member's saved views changed (no fields: read them again), to that member's sockets only */
+  views: 'views_changed',
 }
 
 /**
@@ -223,6 +225,8 @@ function liveOptions(opts) {
     /** issues-v1 §5 `{type:"issue_label", label}`. */
     onIssueLabel: () => {},
     onFlow: () => {},
+    /** spec 209 4.7 `views_changed`. */
+    onViews: () => {},
     onReconnected: () => {},
     /**
      * Resolves true only when the human is signed OUT (auth-v1 §4 session 401).
@@ -531,7 +535,7 @@ function handle(c, f) {
   // typeof null === 'object', so a null frame must return before f.type.
   if (!f || typeof f !== 'object') return
   if (f.type !== FRAMES.error) noteLastData()
-  const { onPresence, onChannel, onEdited, onDeleted, onTopic, onReaction, onIssue, onIssueLabel, onFlow } = c.o
+  const { onPresence, onChannel, onEdited, onDeleted, onTopic, onReaction, onIssue, onIssueLabel, onFlow, onViews } = c.o
   if (TOPIC_FRAMES.has(f.type)) {
     onTopic(f)
     return
@@ -585,6 +589,9 @@ function handle(c, f) {
       return
     case FRAMES.flow:
       onFlow(f)
+      return
+    case FRAMES.views:
+      onViews(f)
       return
     case FRAMES.ack:
       settle(c, f.msg_id, (p) => p.resolve(f))

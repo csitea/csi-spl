@@ -9,9 +9,11 @@
      the scroll live in the search store. Lazy: neither this file nor the
      list is in the first paint (027). -->
 <template>
-  <div class="side-search" data-test="side-search">
+  <div class="side-search" data-test="side-search" @keydown="onSaveKey">
     <div class="sidebar-head side-search__head">
       <h2 class="side-search__title">{{ t('search.title') }}</h2>
+      <!-- spec 209 4.3: this search kept as a view; its words wait in the second catalogue -->
+      <LazyViewSaveButton v-if="search.q" ref="saveRef" :q="search.q" :sort="search.sort" testid="search-save-view" />
       <button
         type="button"
         class="icon-btn"
@@ -385,12 +387,23 @@ function focusMessage(msgId: string, tries = 30) {
   setTimeout(() => el.classList.remove('search-focus'), 2400)
 }
 
+/* spec 209 4.3: Ctrl / Cmd + S in this panel saves the search as a view; the
+   browser's save-page dialog stays away only here */
+const saveRef = ref<{ start: () => void } | null>(null)
+function onSaveKey(ev: KeyboardEvent) {
+  if (!(ev.ctrlKey || ev.metaKey) || ev.shiftKey || ev.altKey || ev.key.toLowerCase() !== 's') return
+  ev.preventDefault()
+  if (!ev.repeat) saveRef.value?.start()
+}
+
 defineExpose({ focus: () => listRef.value?.focus() })
 </script>
 
 <style scoped>
 .side-search { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 0; }
-.side-search__title { margin: 0; }
+/* .sidebar-head is ChannelSidebar's scoped class and does not reach this panel */
+.side-search__head { display: flex; align-items: center; gap: 4px; padding: 10px 10px 6px; }
+.side-search__title { margin: 0; flex: 1 1 auto; min-width: 0; }
 .side-search__q { margin: 0 10px 6px; font-size: 0.75rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-search__q code { font-family: var(--font-mono); }
 .side-search__note { margin: 4px 10px; font-size: 0.8125rem; }

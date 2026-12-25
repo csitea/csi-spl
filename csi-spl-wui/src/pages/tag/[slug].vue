@@ -64,6 +64,7 @@
       <button v-if="slugs.length > 1" type="button" class="btn ghost tag-filter-clear" data-testid="tag-filter-clear" @click="leaveFilter">
         {{ t('topic_tags.filter_clear') }}
       </button>
+      <LazyViewSaveButton v-if="slugs.length" :q="tagViewQuery(slugs)" testid="tag-save-view" />
     </div>
     <div class="feed-body">
       <LiveFeed
@@ -106,6 +107,7 @@ import { useTopicRoute } from '~/composables/useTopicRoute'
 import { useSubmitKey } from '~/composables/useSubmitKey'
 import { formatTagSlugsParam, parseTagSlugsParam, toggleTagSlug } from '~/utils/topic-tags'
 import { tagSuggestions } from '~/utils/tag-match'
+import { tagViewQuery } from '~/utils/saved-views'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
 import type { SpoolMessage, TopicRow } from '~/types/spool'
 

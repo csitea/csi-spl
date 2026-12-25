@@ -5,9 +5,9 @@
 // phone the thread fills the screen; on a desktop the shell sidebar
 // (Channels) is painted beside it and its row menus open. A channel still
 // shows the sidebar. The thread title is the topic text, inside a four-side
-// 1px border on the desktop; on a phone it has no border (t1 83bc77ae) but
-// the one vertical line between it and +T, its end side (SPL-9150, t1
-// dfe330c5), in a channel, on the home link (/?topic=) and on /t/:id.
+// 1px border on the desktop and with no border on a phone (t1 83bc77ae; the
+// line before +T went with +T, SPL-9331), in a channel, on the home link
+// (/?topic=) and on /t/:id.
 // SPL-2807: on a cold topic open the header's lazy clip control and +T
 // (SPL-9295) mount late; each one's room is reserved, so no painted frame
 // moves the title or the header (was phone title 326 -> 184 px, header 53 -> 55 px; desktop 401 -> 294 px).
@@ -126,7 +126,6 @@ function readThread(page) {
       labelText: label ? (label.textContent || '').replace(/\s+/g, ' ').trim() : '',
       labelOn: !!(ls && ls.display !== 'none' && lr && lr.width > 0 && lr.height > 0),
       border: s ? [s.borderTopWidth, s.borderRightWidth, s.borderBottomWidth, s.borderLeftWidth] : [],
-      borderEndColor: s ? s.borderRightColor : '',
       borderStyle: s ? [s.borderTopStyle, s.borderRightStyle, s.borderBottomStyle, s.borderLeftStyle] : [],
       shadow: s ? s.boxShadow : '',
       clips,
@@ -266,8 +265,7 @@ try {
 
   const four = (b) => b.length === 4 && b.every((w) => w === '1px')
   const solid = (st) => st.length === 4 && st.every((w) => w === 'solid')
-  /* SPL-9150: top, right, bottom, left: only the visible line on +T's side */
-  const lineOnly = (h) => h.border.join() === '0px,1px,0px,0px' && h.borderStyle[1] === 'solid' && !/^(transparent|rgba\(.*, 0\))$/.test(h.borderEndColor)
+  const none = (b) => b.length === 4 && b.every((w) => w === '0px')
   for (const width of [360, 390, 430]) {
     await page.setViewport({ width, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 1 })
     for (const [name, path] of THREADS) {
@@ -276,8 +274,8 @@ try {
       const h = await readThread(page)
       console.log(`THREAD ${width} ${name} text=${JSON.stringify(h.text)} label=${h.labelOn} border=${h.border} shadow=${h.shadow} clips=${h.clips}`)
       ok(`${width}px ${name} title has no Topic: prefix`, h.text === TITLE && !h.labelOn && !h.text.startsWith('Topic:'), h)
-      const borderOk = width <= 820 ? lineOnly(h) : (four(h.border) && solid(h.borderStyle) && h.shadow === 'none');
-      ok(`${width}px ${name} title has ${width <= 820 ? 'no border but the one line before +T' : 'a four-side 1px border'}`, borderOk, h)
+      const borderOk = width <= 820 ? none(h.border) : (four(h.border) && solid(h.borderStyle) && h.shadow === 'none');
+      ok(`${width}px ${name} title has ${width <= 820 ? 'no border' : 'a four-side 1px border'}`, borderOk, h)
       ok(`${width}px ${name} the three clip buttons stay`, h.clips === 3, h.clips)
       if (width === 390 && name === 'channel') {
         const shot = join(SHOT_DIR, 'phone-topic-border.png')

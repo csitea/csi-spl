@@ -106,14 +106,19 @@ done <<<"$_pp_refs"
 # fetch is REFUSED with the rebase command. Delete, tag, wip/*, non-branch
 # refs and a sha already on master pass; a failed fetch is refused. Only
 # SPL_PREPUSH_BEHIND_GO=<owner msg id> passes it, printed and logged;
-# SPL_PREPUSH_OVERRIDE=1 does not. The ONE copy is ppr_behind_check in the
-# pushing tree's pre-push-rebased.inc.sh, sourced here; a tree without it is
+# SPL_PREPUSH_OVERRIDE=1 does not. First, a push from a lane worktree that
+# rewrites a branch other than master/main (its remote sha not an ancestor)
+# is let through only to the lane's own branch (owner msg 1e08fba6). The ONE
+# copy of both is in the pushing tree's pre-push-rebased.inc.sh
+# (ppr_rewrite_check, ppr_behind_check), sourced here; a tree without it is
 # not asked.
 _pp_rb="$(git rev-parse --show-toplevel 2>/dev/null)/csi-spl-orc/src/bash/features/spawn-agents/lib/pre-push-rebased.inc.sh"
 if [ -r "$_pp_rb" ]; then
   # shellcheck source=/dev/null
   . "$_pp_rb"
   _pp_rblog() { _pp_logline "$* remote=$_pp_remote override=$_pp_override"; }
+  # A lane tree rewrites only its own feature branch (owner msg 1e08fba6): ppr_rewrite_check.
+  ppr_rewrite_check "${1:-origin}" _pp_rblog "$(git rev-parse --show-toplevel 2>/dev/null)" <<<"$_pp_refs" || exit 1
   # Its refusal line is the hook's last: the push worker reads it as "master moved" and rebases.
   ppr_behind_check "${1:-origin}" _pp_rblog <<<"$_pp_refs" || exit 1
 fi

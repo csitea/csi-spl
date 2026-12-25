@@ -10,8 +10,11 @@
 # @description The worker loops: FETCH (git-fetch-fresh.sh, --force on a retry)
 # @description -> `git -c user.name -c user.email rebase origin/<branch>` (origin/master
 # @description when <branch> is not on origin yet: the push creates it, SPL-4317; a review/* <branch>
-# @description already on origin that is not an ancestor of HEAD is REFUSED, never rebased onto: that
-# @description re-picked every new master commit onto the review ref, SPL-8526) -> the
+# @description already on origin is never rebased onto, that re-picked every new master commit onto
+# @description the review ref, SPL-8526: the rebase goes onto origin/master, so the head holds master as
+# @description the pre-push hook asks, SPL-9517; a review tip HEAD no longer holds is pushed over with
+# @description --force-with-lease=<ref>:<tip> only on the lane's OWN branch and only when HEAD holds every
+# @description commit of that tip by patch, owner msg 1e08fba6; else REFUSED) -> the
 # @description identity check (%ae and %ce, --no-mailmap) -> the R7 review-line
 # @description check (a round row `<type>(rNN-NN-...`, or bNN-NN / pNN-NN for a bug / perf round, needs a `review: ... PASS
 # @description <40-hex sha> ... | log: <id>[@<box>]:<path>` body line (a commit carries the box-free form, SPL-5634) whose sha
@@ -90,7 +93,7 @@
 # @param PUSH_STATE_DIR (optional) - default <SPOOL_ROOT>/<AGENT_ID>/lifetime/push-master when that lifetime dir exists, else <git-dir>/spl-push-master
 # @param AGENT_ID (optional) - the lane id: picks the default state dir; a lane id must push from its own worktree; its lifetime brief.md may allow a review branch only
 # @param PUSH_REMOTE (optional) - default origin
-# @param PUSH_BRANCH (optional) - default master; a review/* branch skips the R7 review-line check, and when it is already on origin it is never rebased onto: the local (rebased) head is pushed on top of it, or, when it is not an ancestor of HEAD, REFUSED (a force-with-lease push the dispatch holder decides, or a new review/ name; SPL-8526); unset or master is refused when the AGENT_ID's brief says "to the branch `review/<x>` only"
+# @param PUSH_BRANCH (optional) - default master; a review/* branch skips the R7 review-line check, and when it is already on origin it is never rebased onto (SPL-8526): the head is rebased onto origin/master (SPL-9517) and pushed on top of it, or, when it no longer holds its tip, with --force-with-lease=<ref>:<tip> on the lane's own branch only (owner msg 1e08fba6), else REFUSED (a new review/ name); unset or master is refused when the AGENT_ID's brief says "to the branch `review/<x>` only"
 # @param PUSH_RETRIES (optional) - pushes refused because the branch moved, retried; default 4
 # @param PUSH_CARRY_MAX (optional) - after a refusal by a moved master, at most this many tries per run push the rebased sha on the earlier gate PASS (same patch, master's new commits share no path with the range, SPL-9020); default 3
 # @param PUSH_GIT_NAME, PUSH_GIT_EMAIL (optional) - the identity for the rebase and the check; default HEAD's author
@@ -444,6 +447,8 @@ _spl_push_master_marked() {
 # long as the push. <sha> defaults to HEAD only for callers that test the hook.
 # The destination is a full refname: git refuses a sha pushed to a short name
 # that is not on the remote yet ("not a full refname", SPL-4317).
+# [<lease>] is <ref>:<expected sha>, set by _spl_push_master_lease only: the
+# one force form, own review/ branch only (owner msg 1e08fba6, SPL-9517).
 # A push to master is the land turn: SPL_GATE_SLOT_PRIO=land puts the hook's
 # gate-slot tickets ahead of every pre-gate waiting on the box (SPL-7731,
 # csi-spl-iac/lib/bash/funcs/gate-slot.func.sh); any other branch clears it.
@@ -457,7 +462,7 @@ _spl_push_master_git_push() {
   # The land-slot knobs stay with the worker: the hook's orc tests never see them (R7 N1).
   env -u LAND_SLOT -u LAND_SLOT_AFTER -u LAND_SLOT_CAP_S -u LAND_SLOT_CAP_MIN -u LAND_SLOT_POLL_S \
     -u LAND_SLOT_WAIT_MAX_S -u LAND_SLOT_FETCH_FAILS -u LAND_SLOT_NOW -u PUSH_LANE -u LAND_CONCURRENCY -u PUSH_LAND_CONC -u LAND_SLOT_BOX_CAPS \
-    SPL_GATE_SLOT_PRIO="$prio" SPL_PUSH_MASTER_TOKEN="$tok" SPL_PUSH_MASTER_STATE="$PUSH_STATE" git push "$1" "${4:-HEAD}:refs/heads/${2#refs/heads/}" >"$3" 2>&1; rc=$?
+    SPL_GATE_SLOT_PRIO="$prio" SPL_PUSH_MASTER_TOKEN="$tok" SPL_PUSH_MASTER_STATE="$PUSH_STATE" git push ${5:+"--force-with-lease=$5"} "$1" "${4:-HEAD}:refs/heads/${2#refs/heads/}" >"$3" 2>&1; rc=$?
   rm -f "$PUSH_STATE/push.token" "$PUSH_STATE/carry"
   return "$rc"
 }
@@ -490,24 +495,56 @@ _spl_push_master_fetch() {
 }
 
 # _spl_push_master_onto <remote> <branch> [--force] - sets the caller's
-# `onto` (the ref the rebase goes onto, _fetch above); 1 = the status file is
-# written, nothing rebased or pushed. A review/<x> ref already on <remote> is
-# only ever built on (SPL-8526): when it is not an ancestor of HEAD (the lane
-# rebased onto a moved master after its last push), a rebase onto it re-picked
-# every new master commit onto the review ref and reset the lane's branch to
-# that (c-452, c-462, c-473, c-486: ~20 foreign commits for R7 to read). It
-# refuses instead: moving that ref back needs a force-with-lease push, which
-# no agent does on its own. Master and a review/ ref not on <remote> yet: as before.
+# `onto` (the ref the rebase goes onto, _fetch above) and `review_tip`; 1 =
+# the status file is written, nothing rebased or pushed. A review/<x> ref
+# already on <remote> is never rebased onto (SPL-8526: that re-picked every
+# new master commit onto the review ref, c-452, c-462, c-473, c-486): its tip
+# goes to `review_tip` and the rebase goes onto <remote>/master, so the pushed
+# head holds master, as the pre-push hook asks (SPL-9517). The worker then
+# pushes on top of that tip, or rewrites it with a lease, own branch only
+# (_spl_push_master_lease). Master and a review/ ref not on <remote> yet: as before.
 _spl_push_master_onto() {
-  local remote="$1" branch="$2"
-  if ! onto="$(_spl_push_master_fetch "$@")"; then
+  local remote="$1" branch="$2"; shift 2
+  review_tip=""
+  if ! onto="$(_spl_push_master_fetch "$remote" "$branch" "$@")"; then
     _spl_push_master_end "GAVE-UP the fetch of ${onto:-$remote/$branch} failed"; return 1
   fi
   [[ "$branch" == review/* && "$onto" == "$remote/$branch" ]] || return 0
-  git merge-base --is-ancestor "$onto" HEAD 2>/dev/null && return 0
-  _spl_push_master_end "REFUSED $onto ($(git rev-parse --short "$onto" 2>/dev/null)) is not an ancestor of HEAD ($(git rev-parse --short HEAD)): never rebased onto, that re-picks master commits onto the review ref (SPL-8526)
-Updating $branch needs a force-with-lease push: an agent never force-pushes on its own, the dispatch holder decides. Or push this head to a new PUSH_BRANCH (e.g. $branch-r2)."
-  return 1
+  review_tip="$(git rev-parse --verify -q "$onto^{commit}")" || { _spl_push_master_end "GAVE-UP $onto does not resolve after its fetch"; return 1; }
+  if ! onto="$(_spl_push_master_fetch "$remote" master "$@")"; then
+    _spl_push_master_end "GAVE-UP the fetch of ${onto:-$remote/master} failed"; return 1
+  fi
+}
+
+# _spl_push_master_lease <branch> <review tip> <base> <lane> - sets the
+# caller's `lease` when the rebased HEAD no longer holds the review/ ref's
+# tip: only the lane's OWN branch (owner HUM-10 msg 1e08fba6, SPL-9517: "But
+# if yhey have to they should be able to do that into their own feature
+# branches"), the lane read from the worktree's name, else the AGENT_ID the
+# push started with; and only when no commit of that tip past <base> is
+# missing from HEAD by patch (git cherry), so the rewrite drops nothing.
+# 1 = REFUSED, the status file written, nothing pushed.
+_spl_push_master_lease() {
+  local branch="$1" tip="$2" base="$3" id lost lib
+  lease=""
+  git merge-base --is-ancestor "$tip" HEAD 2>/dev/null && return 0
+  lib="$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/pre-push-rebased.inc.sh"
+  # shellcheck source=/dev/null
+  [[ -r "$lib" ]] && . "$lib"
+  id="$(declare -F ppr_lane_id >/dev/null && ppr_lane_id "$PUSH_WT")" || id="$4"
+  if ! declare -F ppr_own_branch >/dev/null || ! ppr_own_branch "$branch" "$id"; then
+    _spl_push_master_end "REFUSED origin/$branch (${tip:0:10}) is not an ancestor of HEAD ($(git rev-parse --short HEAD)) and $branch is not ${id:-this lane}'s own branch: a lane rewrites only its own feature branch, with a lease (owner msg 1e08fba6, SPL-9517)
+Push this head to a new PUSH_BRANCH (e.g. $branch-r2), or ask the dispatch holder."
+    return 1
+  fi
+  lost="$(git cherry HEAD "$tip" "$base" 2>/dev/null | awk '$1 == "+" { print substr($2, 1, 10) }')"
+  if [[ -n "$lost" ]]; then
+    _spl_push_master_end "REFUSED a force-with-lease of $branch would drop $(wc -l <<<"$lost") commit(s) of its tip ${tip:0:10} that HEAD does not hold: $(tr '\n' ' ' <<<"$lost")
+Rebase those onto HEAD first, or push this head to a new PUSH_BRANCH (e.g. $branch-r2)."
+    return 1
+  fi
+  lease="refs/heads/$branch:$tip"
+  echo "$(date -u +%TZ) $branch is $id's own branch and HEAD holds every commit of its tip ${tip:0:10}: --force-with-lease=$lease (owner msg 1e08fba6, SPL-9517)"
 }
 
 # _spl_push_master_pregate_run <branch> <out> - runs the deploy-gate on this tree
@@ -683,7 +720,7 @@ _spl_push_master_unhold() {
 # ("another patch", a second full gate for nothing, SPL-9319).
 _spl_push_master_worker() {
   local remote="${PUSH_REMOTE:-origin}" branch="${PUSH_BRANCH:-master}" max="${PUSH_RETRIES:-4}"
-  local try=0 out="$PUSH_STATE/push.out" sha base bad landed_rc moved onto rc lane="${PUSH_PHASE_AGENT:-}" phase_cmd="${PUSH_PHASE_CMD:-_spl_push_master_phase_run}"
+  local try=0 out="$PUSH_STATE/push.out" sha base bad landed_rc moved onto review_tip lease rc lane="${PUSH_PHASE_AGENT:-}" phase_cmd="${PUSH_PHASE_CMD:-_spl_push_master_phase_run}"
   local -a G=(-c "user.name=$PUSH_NAME" -c "user.email=$PUSH_EMAIL") force
   # The hook must see the env of a hand push: no override, and no AGENT_ID
   # (SPL-1583: the lane's id leaked into the orc tests the hook runs). The
@@ -722,6 +759,7 @@ _spl_push_master_worker() {
       printf '%s\n' "$bad" >"$out"
       _spl_push_master_end "REFUSED round row $(head -n 1 <<<"$bad")" "$out"; return 1
     fi
+    lease=""; [[ -z "$review_tip" ]] || _spl_push_master_lease "$branch" "$review_tip" "$base" "$lane" || return 1
     sha="$(git rev-parse HEAD)"
     if [[ "$(git rev-list --count "$base..HEAD")" == 0 ]]; then
       _spl_push_master_end "NOTHING-TO-PUSH $sha
@@ -729,7 +767,7 @@ _spl_push_master_worker() {
     fi
     _spl_push_master_gate_or_carry "$branch" "$sha" "$base" || return 1
     echo "$(date -u +%TZ) try $try/$max: push $sha -> $remote $branch"
-    rc=0; _spl_push_master_git_push "$remote" "$branch" "$out" "$sha" || rc=$?
+    rc=0; _spl_push_master_git_push "$remote" "$branch" "$out" "$sha" "$lease" || rc=$?
     if (( rc == 0 )); then
       _spl_push_master_follow
       cat "$out"

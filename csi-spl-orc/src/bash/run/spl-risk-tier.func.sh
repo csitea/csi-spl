@@ -47,11 +47,13 @@ spl_risk_files() {
 }
 
 # spl_risk_rx <high|low|pair>: the table's globs of that list as one anchored
-# ERE. rc 1, a FATAL line on stderr, when the table is missing, the list is
-# empty or a glob holds a character outside letters, digits and . _ / * -
+# ERE. rc 1, a FATAL line on stderr that says which, when yq is not installed,
+# the table is missing, the list is empty or a glob holds a character outside
+# letters, digits and . _ / * -
 spl_risk_rx() {
-  local cnf="${RISK_TIERS_CNF:-${BASH_SOURCE[0]%/*}/../../../../csi-spl-cnf/csi-spl/risk-tiers.yaml}" globs
-  globs="$(yq -r ".$1[]" "$cnf" 2>/dev/null)"
+  local cnf="${RISK_TIERS_CNF:-${BASH_SOURCE[0]%/*}/../../../../csi-spl-cnf/csi-spl/risk-tiers.yaml}" globs rc=0
+  globs="$(yq -r ".$1[]" "$cnf" 2>/dev/null)" || rc=$?
+  (( rc != 127 )) || { do_log "FATAL risk tiers: yq is not installed here, $cnf cannot be read" >&2; return 1; }
   [[ -n "$globs" ]] && ! grep -qvE '^[A-Za-z0-9._/*-]+$' <<<"$globs" ||
     { do_log "FATAL risk tiers: no readable '$1' list of path globs in $cnf" >&2; return 1; }
   # @ and % are no glob characters: they hold `**/` and `**` while `*` is read

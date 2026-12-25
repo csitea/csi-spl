@@ -225,12 +225,18 @@
 # @description verdict, not due yet; fail: a verdict other than PASS).
 # @description  [19] the change's risk tier (spec 208 section 3.3,
 # @description       do_spl_risk_tier; logged) is medium or low, or the owner
-# @description       signed it off: REVIEW_GO_SIGNOFF, else the author brief's
-# @description       `Owner-go:` id, is a HUM-<n> message here. High (sign-in,
-# @description       billing, schema, infrastructure) or unread without it:
-# @description       held, one line to the holder, who asks the owner. A held
-# @description       one is checked again only with REVIEW_GO_SIGNOFF set. The
-# @description       docs-only and revert paths are not asked
+# @description       signed it off: REVIEW_GO_SIGNOFF, else an `Owner-go:` id
+# @description       of the author brief (outside a code fence), is a HUM-<n>
+# @description       message here, on the change's Discussion: or Task:, or
+# @description       naming its issue key or sha. High (sign-in, billing,
+# @description       schema, infrastructure) without it: held, one note per
+# @description       change (author and sha) to the holder, who asks the owner;
+# @description       checked again only with REVIEW_GO_SIGNOFF set. Unread
+# @description       (no yq, the fetch, the table, the commit): held, the
+# @description       reason said, checked again on every run, no sign-off
+# @description       needed. origin master is fetched once per run before the
+# @description       first tier is read. The docs-only and revert paths are
+# @description       not asked
 # @description All pass: `GO <sha>` goes to the author (spool-send, kind task,
 # @description the row's task, from the holder), then the line (bare ids; the
 # @description task_id is the review message's, the author the brief row's)
@@ -305,6 +311,7 @@ do_spl_review_go() {
   [[ "${REVIEW_GO_VERIFY_WAIT:-20}" =~ ^[1-9][0-9]*$ ]] && (( ${REVIEW_GO_VERIFY_WAIT:-20} < max )) ||
     { do_log "FATAL REVIEW_GO_VERIFY_WAIT must be minutes below REVIEW_GO_MAX_AGE ($max), got: '${REVIEW_GO_VERIFY_WAIT:-20}'"; return 1; }
   [[ -z "${REVIEW_GO_SIGNOFF:-}" || -n "${REVIEW_GO_MSG:-}" ]] || { do_log "FATAL REVIEW_GO_SIGNOFF signs off one review: set REVIEW_GO_MSG too"; return 1; }
+  local RG_MASTER="" # the one fetch of origin master of this run (_spl_review_go_fetch)
   # The cron line exports no SPOOL_ROOT: spl_lease_init's default, set before
   # its first use (SPL-4316; under set -u both cron ticks died on line 96).
   SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}"
@@ -376,17 +383,20 @@ _spl_review_go_holder() {
 # REVIEW_GO_MAX_AGE window (SPL-8755; SPL-8655's GO went by hand): a WAIT
 # row (rc 10, the other seat) and an `action=refused` line whose why says
 # no review-verified note came within REVIEW_GO_VERIFY_WAIT (rc 3, 6 or 7,
-# the check of another box, _spl_review_go_xbox). A hold for the owner's
-# sign-off (rc 19) is final until a run brings one (REVIEW_GO_SIGNOFF).
+# the check of another box, _spl_review_go_xbox), or that the risk tier
+# could not be read (rc 19, _spl_review_go_unread). A tier read as high (rc
+# 19 too) is final until a run brings the sign-off (REVIEW_GO_SIGNOFF).
 _spl_review_go_seen() {
-  awk -v m="$1" -v w="$(_spl_review_go_note_wait)" -v o="${REVIEW_GO_SIGNOFF:-}" '
+  awk -v m="$1" -v w="$(_spl_review_go_note_wait)" -v u="$(_spl_review_go_unread)" -v o="${REVIEW_GO_SIGNOFF:-}" '
     ($1 == "PASS" || $1 == "POSTLAND") && $3 == m { f = 1 }
-    $2 == "review-go" && $3 == m && !($4 == "action=refused" && (index($0, w) || (o != "" && $5 == "rc=19"))) { f = 1 }
+    $2 == "review-go" && $3 == m && !($4 == "action=refused" && (index($0, w) || index($0, u) || (o != "" && $5 == "rc=19"))) { f = 1 }
     END { exit !f }' "$2" 2>/dev/null
 }
 # _spl_review_go_note_wait: the why of a hold that waits for the other
 # box's review-verified note (a function: a top-level value makes the file eager)
 _spl_review_go_note_wait() { printf '%s' "no review-verified note for this msg and sha"; }
+# _spl_review_go_unread: the words of a hold whose risk tier was not read
+_spl_review_go_unread() { printf '%s' "is risk tier unread:"; }
 
 # _spl_review_go_postland <author|regex> <sha> <log>: 0 when automation.log
 # holds a POSTLAND row (`POSTLAND <ts> <msg_id> <task_id> <author_id> <sha>
@@ -1639,13 +1649,26 @@ _spl_review_go_owner_go() {
   return 1
 }
 
-# _spl_review_go_human_msg <msg id | its first 8+> <holder>: 0 when a message
-# with that id from a human (HUM-<n>) is in the holder's spool or desk spools.
+# _spl_review_go_human_msg <msg id | its first 8+> <holder> [<sha> <task>
+# <brief text>]: 0 when a message with that id from a human (HUM-<n>) is in
+# the holder's spool or desk spools; 1 when none is. With a sha the message
+# must be about that change too, else 2: it is on the review's task or the
+# brief's `Discussion:` or `Task:` (a task name also as the uuid5 the relay
+# gives it), or its text names the brief's `Issue:` key or the sha (7+ hex).
 _spl_review_go_human_msg() {
   [[ "$1" =~ ^[0-9a-f-]{8,36}$ ]] || return 1
-  python3 - "$1" "$SPOOL_ROOT/$2" "${SPL_STATE_DIR:-/nonexistent}/desk" "$2" <<'EOF_PY'
-import glob, json, os, re, sys
-mid, spool, desk, holder = sys.argv[1:5]
+  python3 - "$1" "$SPOOL_ROOT/$2" "${SPL_STATE_DIR:-/nonexistent}/desk" "$2" "${3:-}" "${4:-}" "${5:-}" <<'EOF_PY'
+import glob, json, os, re, sys, uuid
+mid, spool, desk, holder, sha, task, brief = sys.argv[1:8]
+tasks = {task} | set(re.findall(r"(?m)^(?:Discussion|Task):[ \t]*(\S+)", brief))
+tasks |= {str(uuid.uuid5(uuid.NAMESPACE_URL, "spool-task:" + t)) for t in tasks}
+keys = re.findall(r"(?m)^Issue:[ \t]*([A-Z][A-Z0-9]*-[0-9]+)\b", brief)
+def about(m):
+    body = str(m.get("body", ""))
+    return (str(m.get("task_id", "")) in tasks - {""}
+            or any(re.search(r"(?i)(?<![A-Z0-9-])" + k + r"(?![0-9])", body) for k in keys)
+            or any(sha.startswith(h) for h in re.findall(r"\b[0-9a-f]{7,40}\b", body)))
+rc = 1
 dirs = [spool] + glob.glob(os.path.join(desk, "*", "*", "spool", holder))
 for d in dirs:
     for f in glob.glob(os.path.join(d, "*", "*%s*.json" % mid[:8])):
@@ -1654,8 +1677,10 @@ for d in dirs:
         except (OSError, ValueError):
             continue
         if str(m.get("msg_id", "")).startswith(mid) and re.fullmatch(r"HUM-[0-9]+", str(m.get("from", ""))):
-            sys.exit(0)
-sys.exit(1)
+            if not sha or about(m):
+                sys.exit(0)
+            rc = 2
+sys.exit(rc)
 EOF_PY
 }
 
@@ -1945,44 +1970,111 @@ _spl_review_go_one() {
   [[ -z "$fails" ]] || why="${why:+$why; }$fails"
   [[ -z "$why" ]] || { _spl_review_go_wait "$@" "$author" "$rid" "$sha" "$own_slug" "$why"; return 10; }
   _spl_review_go_postland "$author" "$sha" "$log" && { _spl_review_go_postland_pass "$mid" "$task" "$author" "$rid" "$sha" "$log" "$dry"; return 0; }
-  _spl_review_go_owner_ok "$sha" "$branch" "$abrief" "$@" || return 19
+  _spl_review_go_owner_ok "$sha" "$branch" "$abrief" "$author" "$@" || return 19
   _spl_review_go_send "$holder" "$mid" "$task" "$author" "$abox" "$rid" "$sha" "$log" "$dry" "${rtask:-$task}" "$where" || return $?
   declare -F spl_review_go_lander >/dev/null || source "$PROJ_PATH/src/bash/run/spl-review-go-lander.func.sh"
   spl_review_go_lander "$holder" "$mid" "${rtask:-$task}" "$author" "$abox" "$rid" "$sha" "$branch" "$abrief" "$log" "$dry" "$p_brief"
 }
 
-# _spl_review_go_tier <sha> <branch>: the risk tier of the reviewed change
-# (high, medium or low; spec 208 section 3.3, spl-risk-tier.func.sh), else
-# `unread`: the sha (fetched once from the branch when it is not here) or the
-# path table cannot be read, which is no tier.
-_spl_review_go_tier() {
-  local repo files tier
-  repo="$(_spl_review_go_repo)"
-  declare -F spl_risk_tier >/dev/null || source "$PROJ_PATH/src/bash/run/spl-risk-tier.func.sh"
-  git -C "$repo" cat-file -e "$1^{commit}" 2>/dev/null || timeout 120 git -C "$repo" fetch --quiet origin "$2" >/dev/null 2>&1
-  if files="$(spl_risk_files "$repo" "$1")" && tier="$(spl_risk_tier <<<"$files" 2>/dev/null)"; then echo "$tier"
-  else echo unread; fi
+# _spl_review_go_fetch <sha> <branch>: origin master as it is now, so the
+# reviewed change is no more than its own commits (a stale origin/master
+# counts what landed since as part of it). Fetched once per run (RG_MASTER,
+# do_spl_review_go), together with the branch when the sha is not here.
+# RG_WHY: empty, else why the tier cannot be read.
+_spl_review_go_fetch() {
+  local repo err rc=0; local -a refs=("+refs/heads/master:refs/remotes/origin/master")
+  repo="$(_spl_review_go_repo)" RG_WHY=""
+  if ! git -C "$repo" cat-file -e "$1^{commit}" 2>/dev/null; then refs+=("$2")
+  elif [[ -n "${RG_MASTER:-}" ]]; then [[ "$RG_MASTER" == ok ]] || RG_WHY="$RG_MASTER"; return 0; fi
+  err="$(timeout 120 git -C "$repo" fetch --quiet origin "${refs[@]}" 2>&1)" || rc=$?
+  if (( rc == 0 )); then RG_MASTER=ok; return 0; fi
+  # the last line git said, less a credential in the remote's url
+  err="$(sed -n '$p' <<<"$err" | sed -E 's,//[^/@ ]*@,//,g')"
+  RG_WHY="the fetch of origin master${refs[1]:+ and $2} failed (rc $rc)${err:+: $err}"
+  (( ${#refs[@]} > 1 )) || RG_MASTER="$RG_WHY"
 }
 
-# _spl_review_go_owner_ok <sha> <branch> <author brief> <holder> <msg> <task>
-# <line> <log> <dry>: 0 when the GO needs no sign-off of the owner (tier
-# medium or low) or has it: REVIEW_GO_SIGNOFF, else the author brief's
-# `Owner-go:` line, is the id of a HUM-<n> message on this box (owner HUM-10,
-# poll 42aec5b5 answer C, t1 5749eb85 msg a163211e). Else the hold (rc 19),
-# one line that tells the holder to ask him; nobody else is asked. A tier
-# that cannot be read holds too: it may be high.
+# _spl_review_go_tier <sha>: after _spl_review_go_fetch, the risk tier of the
+# reviewed change (high, medium or low; spec 208 section 3.3,
+# spl-risk-tier.func.sh), else `unread: <why>`: the fetch failed, or the
+# commit, its diff or the path table (no yq) cannot be read. That is no tier.
+_spl_review_go_tier() {
+  local repo files out
+  [[ -z "${RG_WHY:-}" ]] || { echo "unread: $RG_WHY"; return 0; }
+  repo="$(_spl_review_go_repo)"
+  declare -F spl_risk_tier >/dev/null || source "$PROJ_PATH/src/bash/run/spl-risk-tier.func.sh"
+  files="$(spl_risk_files "$repo" "$1")" || { echo "unread: the commit or its diff from origin/master cannot be read"; return 0; }
+  out="$(spl_risk_tier <<<"$files" 2>&1 | sed -n '$p')"
+  case "$out" in
+    high | medium | low) echo "$out" ;;
+    *) echo "unread: $(sed -E 's/\x1b\[[0-9;]*m//g; s/^.*risk tiers: //' <<<"${out:-the path table gave no tier}")" ;;
+  esac
+}
+
+# _spl_review_go_unfenced <file>: its lines outside code fences (``` or ~~~;
+# a fence ends at one of its own kind, at least as long; an open one runs on)
+_spl_review_go_unfenced() {
+  awk '{ t = $0; sub(/^ */, "", t); c = substr(t, 1, 1); n = 0
+      if (c == "`" || c == "~") while (substr(t, n + 1, 1) == c) n++ }
+    !len && n >= 3 { len = n; ch = c; next }
+    len { if (c == ch && n >= len && substr(t, n + 1) ~ /^[ \t\r]*$/) len = 0; next }
+    { print }' "$1" 2>/dev/null
+}
+
+# _spl_review_go_signed <sha> <author brief> <holder> <task>: 0, the message
+# id on stdout, when the owner signed the change off: REVIEW_GO_SIGNOFF, else
+# an `Owner-go:` line of the author brief outside a fence, is the id of a
+# HUM-<n> message on this box about this change (_spl_review_go_human_msg).
+# Else 1 and why not.
+_spl_review_go_signed() {
+  local text ids id rc why="has no sign-off of the owner"
+  text="$(_spl_review_go_unfenced "$2")"
+  ids="${REVIEW_GO_SIGNOFF:-$(sed -n 's/^Owner-go:[[:space:]]*\([0-9a-f-]\{8,36\}\)[[:space:]]*$/\1/p' <<<"$text")}"
+  while IFS= read -r id; do
+    [[ -n "$id" ]] || continue
+    rc=0; _spl_review_go_human_msg "$id" "$3" "$1" "$4" "$text" || rc=$?
+    case "$rc" in
+      0) echo "$id"; return 0 ;;
+      2) why="its sign-off $id is an owner message of another task that names neither this change's issue key nor its sha" ;;
+      *) why="its sign-off $id is no HUM-<n> message on this box" ;;
+    esac
+  done <<<"$ids"
+  echo "$why"
+  return 1
+}
+
+# _spl_review_go_owner_ok <sha> <branch> <author brief> <author> <holder>
+# <msg> <task> <line> <log> <dry>: 0 when the GO needs no sign-off of the
+# owner (tier medium or low) or has it (_spl_review_go_signed; owner HUM-10,
+# poll 42aec5b5 answer C, t1 5749eb85 msg a163211e). Else the hold (rc 19).
+# High: one line that tells the holder to ask him; nobody else is asked.
+# Unread: it may be high, so it holds, with the reason; each run checks it
+# again (_spl_review_go_seen). The holder is told once per change (author and
+# sha) and state, whatever number of seats passed it.
 _spl_review_go_owner_ok() {
-  local sha="$1" tier id why="has no sign-off of the owner"
-  tier="$(_spl_review_go_tier "$1" "$2")"
-  do_log "INFO msg $5: ${sha:0:12} is risk tier $tier" >&2
+  local sha="$1" author="$4" mid="$6" log="$9" dry="${10}" tier why head
+  _spl_review_go_fetch "$1" "$2"
+  tier="$(_spl_review_go_tier "$1")"
+  do_log "INFO msg $mid: ${sha:0:12} is risk tier $tier" >&2
   [[ "$tier" != medium && "$tier" != low ]] || return 0
-  id="${REVIEW_GO_SIGNOFF:-$(sed -n 's/^Owner-go:[[:space:]]*\([0-9a-f-]\{8,36\}\)[[:space:]]*$/\1/p' "$3" | sed -n 1p)}"
-  if [[ -n "$id" ]] && _spl_review_go_human_msg "$id" "$4"; then
-    do_log "INFO msg $5: the owner signed off ${sha:0:12}, msg $id" >&2; return 0
+  if why="$(_spl_review_go_signed "$sha" "$3" "$5" "$7")"; then
+    do_log "INFO msg $mid: the owner signed off ${sha:0:12}, msg $why" >&2; return 0
   fi
-  [[ -z "$id" ]] || why="its sign-off $id is no HUM-<n> message on this box"
-  shift 3
-  _spl_review_go_hold "$@" 19 "${sha:0:12} is risk tier $tier and $why: ask the owner, then run DRY_RUN=0 REVIEW_GO_MSG=<the file of msg $2> REVIEW_GO_SIGNOFF=<his msg id> ./run -a do_spl_review_go (paths: RISK_SHA=$sha ./run -a do_spl_risk_tier)"
+  shift 4
+  if [[ "$tier" == high ]]; then
+    head="$author ${sha:0:12} is risk tier high"
+    why="$head and $why: ask the owner, then run DRY_RUN=0 REVIEW_GO_MSG=<the file of msg $mid> REVIEW_GO_SIGNOFF=<his msg id> ./run -a do_spl_review_go (paths: RISK_SHA=$sha ./run -a do_spl_risk_tier)"
+  else
+    head="$author ${sha:0:12} $(_spl_review_go_unread)"
+    why="$head${tier#unread:}. No sign-off is asked for this: fix that; each run checks it again for ${REVIEW_GO_MAX_AGE:-60} min after the review, later run DRY_RUN=0 REVIEW_GO_MSG=<the file of msg $mid> ./run -a do_spl_review_go"
+  fi
+  if [[ "$dry" == 0 ]] && grep -qF " why=$head" "$log" 2>/dev/null; then
+    # a message held as high is logged (final), never told a second time
+    [[ "$tier" != high ]] || grep -qF " why=$head" <<<"$(grep -F " review-go $mid action=refused rc=19 " "$log")" ||
+      printf '%s review-go %s action=refused rc=19 task=%s holder=%s note_rc=- why=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$mid" "$3" "$1" "$why" >>"$log"
+    do_log "INFO msg $mid: still held (rc 19), the holder was told before: $why"; return 1
+  fi
+  _spl_review_go_hold "$@" 19 "$why"
   return 1
 }
 

@@ -88,7 +88,7 @@ get there: ack it the moment you start.
 | resume a seat with the current launcher flags | `IDENTITY_RESTORE_IDS=<id> DRY_RUN=0 ./run -a do_spl_agent_identity_restore` |
 | restore a seat on another box | `bash $SA/spawn-remote.sh --restore --box <box> --from <your id> <id>` (prints `<id>@<box> session=<sid> pid=<pid> pane=<pane>`); below |
 | close a finished lane | wait at least 3 minutes after its final report (its own deferred close may still run), then `bash $SA/tmux-close-window.sh --agent <id>` (`--dry-run` first if unsure; exit 3 = no provable owner, exit 4 = wrong window: it closes nothing). A lane's own close (its pane in that window, or its own id) gets exit 5 while its push-master status reads RUNNING or before its ACCEPTED (SPL-2095; the check is `kill-your-self-report.sh --gate`). Your close of another id is never gated |
-| close a lane that has no window | its tmux server died and the agent ran on; `agent-id-reap.sh` prints `WARN <id>: runs with no tmux window`. `bash $SA/tmux-close-window.sh --agent <id> --retire --dry-run` prints the pid and start time it would end, then the same without `--dry-run`: the process tree ended, the issue on hold (`LANE_ISSUE_STATUS` / `LANE_ISSUE_REASON` override), the id retired. Exit 3 = refused (a role or desk id, a window found after all, a process the identity record does not prove, or a second one under the id); exit 6 = a worktree of the lane holds work that is nowhere else (an uncommitted file, a stash, a half-done rebase or merge, a commit that a local branch or tag holds and no branch of the remote has now; a patch-id twin there counts as saved), or it or its remote cannot be read. The lane's worktrees are the recorded one and every worktree of the repository whose path or branch carries the id, or whose HEAD log shows a checkout of such a branch; a detached tree in a folder with no id, never on such a branch, is not found. A commit that only the HEAD log still names (amended, rebased or reset away) is not reported, on purpose: refusing it would refuse every amend that changed content, and the end deletes nothing: the reflog stays as long as the worktree, as after any `--retire`. `--dry-run` fetches nothing: the reason is named, the dispatch holder gets a note, the agent runs on until that work is saved. If the line says `ended, NOT retired`, the agent wrote in its last moment: save that work from its worktree, then run the command again. The rule: [fleet-rules-index.md](fleet-rules-index.md) section 2 |
+| close a lane that has no window | its tmux server died and the agent ran on; `agent-id-reap.sh` prints `WARN <id>: runs with no tmux window`. `bash $SA/tmux-close-window.sh --agent <id> --retire --dry-run` prints the pid and start time it would end, then the same without `--dry-run`: the process tree ended, the issue on hold (`LANE_ISSUE_STATUS` / `LANE_ISSUE_REASON` override), the id retired. Exit 3 = refused (a role or desk id, a window found after all, a process the identity record does not prove, or a second one under the id); exit 6 = a worktree of the lane holds work that is nowhere else (an uncommitted file, a stash, a half-done rebase or merge, a commit that a local branch or tag holds and no branch of the remote has now; a patch-id twin there counts as saved), or it or its remote cannot be read. The lane's worktrees are the recorded one and every worktree of the repository whose path or branch carries the id, or whose HEAD log shows a checkout of such a branch; a tree whose path and branch carry no id (detached or not) and whose HEAD log shows no such branch, and a separate clone of the repository, are not found: save such work before the close. A commit that only the HEAD log still names (amended, rebased or reset away) is not reported, on purpose: refusing it would refuse every amend that changed content, and the end deletes nothing: the reflog stays as long as the worktree, as after any `--retire`. `--dry-run` fetches nothing: the reason is named, the dispatch holder gets a note, the agent runs on until that work is saved. If the line says `ended, NOT retired`, the agent wrote in its last moment: save that work from its worktree, then run the command again. The rule: [fleet-rules-index.md](fleet-rules-index.md) section 2 |
 | close a process that has no window and no agent id | a process no tmux pane shows and no `SPOOL_AGENT_ID` / `MCP_BOT_AGENT_ID` names (an old gc, a test stub, an ad-hoc run). First get the go: an owner or orchestrator message id. Read its start time, `awk '{ sub(/.*\) /, ""); print $20 }' /proc/<pid>/stat`, then `cd csi-spl-orc && PROC_PID=<pid> PROC_START=<start> CLOSE_APPROVAL=<msg id> ./run -a do_spl_idless_process_close` (a dry run: the tree it would end), then the same with `DRY_RUN=0`: the process and what it started are ended (TERM, then KILL), never its parent. Exit 2 = no message id, pid or start; exit 3 = refused: another start time (the pid was reused), a pane shows it, a process of its tree carries an agent id (that is the row above), its environment cannot be read, tmux cannot be asked, pid 1, tmux, systemd, sshd, cron or the caller. Every run, refusals included, is one line with the message id in `<spool root>/.close-idless/close.log`, written before anything is signalled (SPL-8449) |
 | retire its id | check `/var/spool-hub/registry.tsv`; still listed: `AGENT_ID=<id> ./run -a do_spl_agent_id_retire` |
 
@@ -202,7 +202,7 @@ No line means no live hang. `ScheduleWakeup` is a wait the seat asked for, so it
 
 - **Queued asks:** An ask that is queued on purpose still counts toward the 4-raise dead-letter. Nothing parks a queued ask today; it re-raises until closed (`do_spl_ask_close`) - track it in your handoff.
 
-
+<a id="ws-doc-0882f30a-c39f-4c03-bc52-8560fdb4f391"></a>
 ### 3.1 A red master past 45 minutes: the revert branch
 
 Spec 206 F5, row R07 (SPL-7815). The red watcher (`do_report_ci_red_note`,
@@ -248,6 +248,7 @@ the branch until that run ends. `CI_RED_REVERT=0` in the cron's env stops the
 branch, and the notes stay. Both numbers are the spec's proposals (open point
 2); the owner's choice is a cnf change.
 
+<a id="ws-doc-b3362d50-2ca0-491d-95d1-b8469477f7bc"></a>
 ### 3.2 A GO'd lane lands by the train, not by a land turn
 
 Spec 206 F3, row R11 (SPL-8286). With the land train on, a GO no longer
@@ -290,38 +291,16 @@ never pushes itself.
   the queued sha as rebased (same author, author date and message). When
   `<top>` cannot be confirmed (a failed fetch, a stale `origin/master`, no
   `pushes.log` line yet) the status stays `QUEUED`, exit 3; only another
-  `why:` (`sent-back`, `hand`) reads `REFUSED`. A lane of another box reads
-  its range from the release's `range:` line (the train cannot write its
-  `pushes.log`) and records it there once (SPL-9450). A send-back reaches a
-  lane or lander of another box as `<id>@<box>`: the box of its GO, else
-  the fleet box of `lease.conf` whose name hashes to the entry's tag.
+  `why:` (`sent-back`, `hand`) reads `REFUSED`.
 - **The train runs on a schedule:** the box-crons row `land-train` calls
   `do_spl_land_train` every minute on the dispatch lease holder's box
   (SPL-7813; off: `LAND_TRAIN_CRON=0` in the dispatch `lease.conf`). The
   train and its knobs: `csi-spl-doc/specs/016-spool-testability/land-train.md`.
-- **A lane on any box can enqueue; the train is the one gate** (SPL-9450):
-  on the holder's machine the enqueue checks (a) the GO in the outbox of a
-  dispatch seat there (the holder, `LEASE_MASTER` or `LEASE_FAILOVER`: a GO
-  the former holder sent still counts after the seats swap), or, for a
-  lander, the `LANDER` row of its review msg, (b) its `PASS` row and that no
-  reviewer's newest `VERDICT` row of the sha (`dispatch/verdicts.log`, written
-  by `do_spl_review_go`: each FAIL, and each PASS it verified) is a FAIL,
-  (d) not on master. Off the holder's machine, with a live lease, it checks the form, the lane and (d)
-  only and says `queued, NOT checked`; the pre-push hook lets such an entry
-  in the same way. The train re-checks every entry on the holder's machine
-  before it rides: no GO, no `PASS` row, another sha or a newer FAIL sends
-  the lane back, so a forged entry costs only its place in line. Only a newer
-  PASS of the reviewer that sent a FAIL clears it, not another seat's PASS.
-  `cannot read line <n> of the review verdicts`: a row was cut short, every
-  entry waits; complete or remove that line of `verdicts.log` by hand. An entry
-  whose GO was sent while the lease was on another box is sent back too:
-  ask the holder for a GO.
-- **A killed train sends nothing back** (SPL-9450): the train journals each
-  push first; a run killed after its push and before its releases is
-  finished by the next pass, which reads the journal's top on master as
-  landed, records each range and releases each entry `landed-<top>`. A
-  `GAVE-UP` line that names the journal `<state>/landing` means it could not
-  be finished; no train is built until it is.
+- **Only lanes on the holder's machine can enqueue:** the queue checks the
+  GO in the holder's outbox and its `PASS` row in `automation.log`, which
+  exist only on that machine, so a lane on another box is `REFUSED` (check
+  (a)). It fails closed; until that is solved, turn the cnf switch on only
+  with this known, and a lane off the holder's box pushes with `LAND_TRAIN=0`.
 - **One start per GO:** after the train lands it, read `PUSH_CMD=status`
   and rebase onto origin/master; never start the push again on the old
   head. A second start queues the landed patch again and reads `REFUSED ...
@@ -451,12 +430,6 @@ never pushes itself.
    gemini-weekly or gemini-5h 0 with its reset ahead, for as long as that
    reset is ahead, unless the fallback model has room (SPL-7619; before, the
    record counted for 5 min only, and a-202 and a-620 started dead on sat).
-   A record with no gemini-weekly or no gemini-5h bucket is no reading, never
-   "quota ok": while it is the box's record, a closed agy lane's "Individual
-   quota reached ... Resets in" banner still holds to its reset, and the hold
-   line says "a closed lane, and the quota probe reads no <bucket> bucket"
-   (SPL-8126; before, only a live lane's banner counted, and on 2026-12-15
-   a-679 and a-681 stopped on `<box2>` while its record read gemini-weekly only).
 
 **Check load before placement.** Before each spawn, measure the target box
 with `uptime`, `nproc` and `cat /proc/pressure/cpu` (over ssh for another
@@ -466,10 +439,6 @@ makes local timeouts meaningless as evidence: on 2026-10-11 one box ran at
 load 125 on 16 cores with 91% pressure, and a lane saw a fake navigation
 timeout. Pin `SPAWN_BOX=<box>`, with the reason in the report, only when the
 picker would choose the starved box, or when the owner orders a box.
-A queued row's box is its hand pin: the `SPAWN_PLACE` slug
-`hand-<box>-<slug>` (or `<box>hand-<slug>`); the queue stores no `SPAWN_BOX`,
-so `do_spl_spawn_enqueue` refuses a `SPAWN_BOX` that its slug does not pin
-(SPL-9234).
 
 - **Lane map check:** A seat with no recorded files (read-only, not a git repo) makes every `lane-map.sh --check` exit 4. Recording a non-repo path clears this.
 
@@ -482,7 +451,7 @@ Owner HUM-10, t1 3209f8b8 (binding msg 8cb6cc7d; msg ad816f96: "write this down 
 
 - **Queue with the class.** Every spawn request is queued with its class: `ASK_ID=<id8> SPAWN_CLASS=<ci|refactor|bug|feature> ./run -a do_spl_spawn_enqueue`. The class comes with the request (the dispatcher states it); a request without one goes back to the dispatcher, never guessed. The enqueue refuses an empty class.
 - **Let the placer keep the bands.** `do_spl_spawn_place` takes the next row by class, not by age. A lane placed by hand outside the queue carries no class and shows in the report as "no class": place through the queue.
-- **One ask, one seat: the hub claim (SPL-7233).** `spawn-window.sh` claims the spawn request at the hub before any seat starts (`do_spl_spawn_claim`, the hub's ack): on the placer, on a hand placement and on the far box's `spawn-remote --serve`. The ask is `SPAWN_ASK_ID` (the placer passes it, a remote request carries it as `ask:`), else the one open ask whose placement slug is the spawn's slug. A second placer is refused with exit 16 and one line naming the first: `REFUSED <slug>: ask <id8> is already being placed by <ID>@<box>`, or `... was already placed: <ID>@<box>` within `SPAWN_CLAIM_RECENT_MIN` (60) of the close (re-seating a seat that died soon after its start: `SPAWN_ASK_CLAIM=0`, which a remote request carries as `claim: 0`, SPL-7619). A seat that closed releases its claim (SPL-7619): an ask placed to a seat retired since (this box's `registry.retired.tsv`) or whose hub lane row is done since starts its re-seat, by slug or by id, with one line `ask <id8> placed <ID>@<box>, which closed since (...)`; a hub that does not answer still refuses. A refusal on the far box is exit 16 on this box too (`spawn-remote` exit 16): the spawn is neither started here instead nor retried. A `hand-<box>-` slug matches the queued row's bare slug and another box's pin. On 2026-12-03 a hand placement on one box and a request served there from another both started a seat (c-483/c-484, c-517/c-518), while the lane map and the queue still showed the ask unplaced. To place by hand, keep the slug of the queued row (or pass `SPAWN_ASK_ID=<id>`), then record it with `do_spl_spawn_placed`; a claimed ask whose spawn did not start goes back in line. The claim tells placers apart by agent id, and a hand placement by the holder claims as the placer's own id. So the placer reads the ask again right before its own claim (SPL-7908): an ask claimed since its tick read the queue is not placed and the tick ends, one that left the queue is skipped. Not stopped by that: a hand claim made after the placer's claim, under the same id (look for `placing` in `do_spl_spawn_queue` first), and a hand placement never recorded with `do_spl_spawn_placed`, which goes back in line after `SPAWN_PLACE_LOCK_MIN` (30) and is placed again.
+- **One ask, one seat: the hub claim (SPL-7233).** `spawn-window.sh` claims the spawn request at the hub before any seat starts (`do_spl_spawn_claim`, the hub's ack): on the placer, on a hand placement and on the far box's `spawn-remote --serve`. The ask is `SPAWN_ASK_ID` (the placer passes it, a remote request carries it as `ask:`), else the one open ask whose placement slug is the spawn's slug. A second placer is refused with exit 16 and one line naming the first: `REFUSED <slug>: ask <id8> is already being placed by <ID>@<box>`, or `... was already placed: <ID>@<box>` within `SPAWN_CLAIM_RECENT_MIN` (60) of the close (re-seating a seat that died soon after its start: `SPAWN_ASK_CLAIM=0`, which a remote request carries as `claim: 0`, SPL-7619). A seat that closed releases its claim (SPL-7619): an ask placed to a seat retired since (this box's `registry.retired.tsv`) or whose hub lane row is done since starts its re-seat, by slug or by id, with one line `ask <id8> placed <ID>@<box>, which closed since (...)`; a hub that does not answer still refuses. A refusal on the far box is exit 16 on this box too (`spawn-remote` exit 16): the spawn is neither started here instead nor retried. A `hand-<box>-` slug matches the queued row's bare slug and another box's pin. On 2026-12-03 a hand placement on one box and a request served there from another both started a seat (c-483/c-484, c-517/c-518), while the lane map and the queue still showed the ask unplaced. To place by hand, keep the slug of the queued row (or pass `SPAWN_ASK_ID=<id>`): once the seat starts, `spawn-window.sh` closes the ask it claimed from the queue `placed: <ID>@<box>` itself (SPL-9543), so there is nothing to record; run `do_spl_spawn_placed` only when it printed `WARN ask <id8> was not closed placed:` or `the ask claim did not judge`. A claimed ask whose spawn did not start goes back in line. The claim tells placers apart by agent id, and a hand placement by the holder claims as the placer's own id. So the placer reads the ask again right before its own claim (SPL-7908): an ask claimed since its tick read the queue is not placed and the tick ends, one that left the queue is skipped. Not stopped by that: a hand claim made after the placer's claim, under the same id (look for `placing` in `do_spl_spawn_queue` first). A row left acked never holds the queue (SPL-9543, spec 157 section 4.9): each tick the placer closes an acked row whose lane the fleet lane map shows live (`<ID>-<slug>` branch) `placed: <ID>@<box>`, and puts one with no lane back in line after `SPAWN_PLACE_CLAIM_MIN` (10); while the map cannot be read it keeps holding, up to `SPAWN_PLACE_LOCK_MIN` (30). The `one at a time` line names each such row, who acked it and how long ago.
 - **A brief on the other box (SPL-3470).** Briefs are written on the box of the dispatcher that queued the row; the placer runs where the orch role is. A placed row whose brief is not on the placer's box and that was queued from another box (the hub row's `writer_box`) stays queued and out of the line, never handed to you: `do_spl_spawn_queue` shows `its brief <slug>.md is not under ... it was queued on <box>`. It is placed from that box: its placer, which does not hold the orch role, places the rows queued from it whose brief is there and that waited `SPAWN_PLACE_HOME_MIN` (10) in line, under its own lock, room, load and vendor checks, as `<its orchestrator>@<that box>` (SPL-7310; `SPAWN_PLACE_HOME=0` turns it off). It acks first, and the hub refuses an ack of a row another holder acked, so a row whose brief is on both boxes is placed once. Or it is placed here once you copy the file into the briefs dir. A row queued from this box with no brief here is still handed to you.
 - **A row that waits on another (spec 157 4.2, SPL-5874).** When a row may start only after another lands ("queue B3 after B2 lands"), queue it now with the prerequisite, never in a note: `ASK_ID=<id8> SPAWN_CLASS=<class> SPAWN_PLACE=<vendor>:<slug> SPAWN_AFTER=<issue key | row slug> [SPAWN_AFTER_DELAY=<min>] ./run -a do_spl_spawn_enqueue`. The placer holds it until that key (or that slug's lane issue) is closed by a landed commit on origin/master, then the delay, then places it once; `do_spl_spawn_queue` shows it as `HELD` with the reason while it waits, and as `RELEASED` once its prerequisite has landed and it only waits for room (SPL-6701). An unknown or `diss` key, an unknown slug or no brief here is refused at the enqueue.
 - **Record bypasses.** `SPAWN_BYPASS=<owner msg id>` only when the owner explicitly asked for that feature to go first; it is stored on the hub row and in the bypass log, and listed in the report. Never on your own judgement.
@@ -591,16 +560,18 @@ never worked around.
 
 - **Backing up untracked tests:** Read the copy's result before reporting the backup. A mode 711 file owned by another user needs a different copy (`sudo` and a `cmp` check).
 
-- **Exit gate ACCEPTED:** An `ACCEPTED` line must come from a role seat or the spawner. An editor's line is refused, and a seat on the other box needs its own line from the spawner. Exception (SPL-8241): a read-only `PASS` R7 review lane whose reviewed sha has already landed on `origin/master` (or whose `review/` branch was deleted on `origin` and `Issue:` is `done`, with no newer `REJECT` / `SEND-BACK`) passes `--gate` without waiting for `ACCEPTED`. So does a review seat whose brief has a line that starts with `ACCEPTED IN ADVANCE` (owner order, SPL-8240), once its own `review: <id>[@<box>] <vendor> PASS|FAIL <40-hex sha>` line is in its outbox, sent to another agent, with no newer `REJECT` / `SEND-BACK`; the holder sends such a seat no ACCEPTED. A coding lane still needs one.
+- **Exit gate ACCEPTED:** An `ACCEPTED` line must come from a role seat or the spawner. An editor's line is refused, and a seat on the other box needs its own line from the spawner. Exception (SPL-8241): a read-only `PASS` R7 review lane whose reviewed sha has already landed on `origin/master` (or whose `review/` branch was deleted on `origin` and `Issue:` is `done`, with no newer `REJECT` / `SEND-BACK`) passes `--gate` without waiting for `ACCEPTED`.
 
 - **Pre-push override:** Only the owner can set `SPL_PREPUSH_OVERRIDE`. A permission denied on the hook's log is not a failing test.
 
 <a id="ws-doc-da85c12e-cacf-4bcd-a17b-867a92c9223e"></a>
 ## 7 Escalation to the owner
 
-- A question only the owner can answer goes to the topic it belongs to, as a
-  blocker, with ONE recommended action to approve with "go". Keep its
-  permalink and cite it.
+- A question with a recommended answer follows
+  `csi-spl-orc/src/bash/features/spool-install/assets/claude/claude-md/22-ui-forms-for-user-input.md`:
+  take the recommended option at once and inform the owner in the topic; only
+  its named exceptions wait as a blocker with ONE recommended action to
+  approve with "go" (keep its permalink and cite it).
 - A standing order that already decides it: apply it, report it, ask nothing.
 - An agreed spec (panel consensus) goes to build lanes without a go.
   Refactoring rounds need no go either (role spec section 1.2).

@@ -2048,7 +2048,8 @@
     "delete_title": "Да се избришат избраните задачи ({count})?",
     "delete_body": "Нивните потзадачи се бришат заедно со нив.",
     "archive_confirm": "Архивирај {count}",
-    "delete_confirm": "Избриши {count}"
+    "delete_confirm": "Избриши {count}",
+    "no_deadline": "Нема рок"
   },
   "issues_views": {
     "label": "Приказ",

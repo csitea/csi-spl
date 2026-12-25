@@ -2048,7 +2048,8 @@
     "delete_title": "Dzēst atlasītos uzdevumus ({count})?",
     "delete_body": "To apakšuzdevumi tiek dzēsti kopā ar tiem.",
     "archive_confirm": "Arhivēt {count}",
-    "delete_confirm": "Dzēst {count}"
+    "delete_confirm": "Dzēst {count}",
+    "no_deadline": "Nav termiņa"
   },
   "issues_views": {
     "label": "Skats",

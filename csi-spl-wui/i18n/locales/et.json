@@ -2048,7 +2048,8 @@
     "delete_title": "Kas kustutada valitud ülesanded ({count})?",
     "delete_body": "Nende alamülesanded kustutatakse koos nendega.",
     "archive_confirm": "Arhiveeri {count}",
-    "delete_confirm": "Kustuta {count}"
+    "delete_confirm": "Kustuta {count}",
+    "no_deadline": "Tähtaega pole"
   },
   "issues_views": {
     "label": "Vaade",

@@ -2048,7 +2048,8 @@
     "delete_title": "Ta bort de markerade ärendena ({count})?",
     "delete_body": "Deras deluppgifter tas bort med dem.",
     "archive_confirm": "Arkivera {count}",
-    "delete_confirm": "Ta bort {count}"
+    "delete_confirm": "Ta bort {count}",
+    "no_deadline": "Ingen deadline"
   },
   "issues_views": {
     "label": "Vy",

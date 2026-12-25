@@ -2048,7 +2048,8 @@
     "delete_title": "Poistetaanko valitut tehtävät ({count})?",
     "delete_body": "Niiden alitehtävät poistetaan samalla.",
     "archive_confirm": "Arkistoi {count}",
-    "delete_confirm": "Poista {count}"
+    "delete_confirm": "Poista {count}",
+    "no_deadline": "Ei määräaikaa"
   },
   "issues_views": {
     "label": "Näkymä",

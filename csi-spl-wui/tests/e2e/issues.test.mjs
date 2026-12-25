@@ -644,7 +644,10 @@ try {
   await p.click('[data-test=issues-bulk-clear]')
   await p.click(box(bk[2]))
   await p.click(box(bk[3]))
-  await p.click('[data-test=issues-bulk-delete]')
+  /* SPL-9423: Delete is behind More */
+  await p.click('[data-test=issues-bulk-more]')
+  await p.waitForSelector('[data-test=issues-bulk-more-menu] [data-test=issues-bulk-delete]', { visible: true, timeout: 5000 }).catch(() => null)
+  await p.click('[data-test=issues-bulk-more-menu] [data-test=issues-bulk-delete]')
   await p.waitForSelector('[data-testid=issues-bulk-confirm-body]', { visible: true, timeout: 5000 }).catch(() => null)
   const dlg = await p.evaluate(() => ({ count: document.querySelector('[data-testid=issues-bulk-confirm-body]')?.getAttribute('data-count'), title: document.querySelector('[role=dialog] h2, [role=alertdialog] h2')?.textContent.trim() || '', btn: document.querySelector('[data-testid=issues-bulk-confirm-confirm]')?.textContent.trim() }))
   await p.click('[data-testid=issues-bulk-confirm-confirm]').catch(() => null)
@@ -683,8 +686,9 @@ try {
     return { sw: document.documentElement.scrollWidth, vw, inside: btns.every((r) => r.left >= 0 && r.right <= vw + 1), tap: btns.every((r) => r.width >= 43 && r.height >= 43), n: btns.length, opened: Boolean(document.querySelector('[data-test=issues-detail]')) }
   })
   const m1s = await bulkState()
+  /* SPL-9423: Status, Assignee, Reviewer, More and Clear (the rest is behind More) */
   ok('18a 390: checking 2 cards opens no issue; the bar counts 2, fits the width, every button a 44 px target',
-    m1s.bar && m1s.count === 'Selected: 2' && JSON.stringify(m1s.checked) === '[0,1]' && !m1.opened && m1.sw <= m1.vw + 1 && m1.inside && m1.tap && m1.n === 6, { m1, m1s })
+    m1s.bar && m1s.count === 'Selected: 2' && JSON.stringify(m1s.checked) === '[0,1]' && !m1.opened && m1.sw <= m1.vw + 1 && m1.inside && m1.tap && m1.n === 5, { m1, m1s })
   await p.click('[data-test=issues-bulk-assign]')
   await p.waitForSelector('[data-test=issues-menu][data-kind=assign] [data-test=issues-menu-option]', { visible: true, timeout: 5000 }).catch(() => null)
   const assignee = await p.$$eval('[data-test=issues-menu][data-kind=assign] [data-test=issues-menu-option]', (els) => els.map((e) => e.getAttribute('data-value')).find((v) => v))

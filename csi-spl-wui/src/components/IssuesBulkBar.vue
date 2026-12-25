@@ -2,7 +2,8 @@
      have checkboxes to perform multiple actions the same way as in gmail".
      With one row or more checked this bar takes the list header's place: the
      page box (all / some / none), the count, the row menu's actions that make
-     sense for many (Status, Assignee, Move to, Archive, Delete) and Clear.
+     sense for many (Status, Assignee, Move to, Archive, Delete) and Clear;
+     SPL-9423 adds Reviewer, Priority, Deadline and Level, the rest behind More.
      Gmail's notice follows a page-wide check: "All 30 on this page are
      selected. Select all N matching". The page owns the actions and the
      selection; this only draws them. Loaded lazily (the first chunk stays
@@ -22,7 +23,7 @@
     <span class="issues-bulk__n" data-test="issues-bulk-count" aria-live="polite" :title="t('issues_bulk.count', { count })">{{ t('issues_bulk.count', { count }) }}</span>
     <span class="issues-bulk__acts">
       <button
-        v-for="b in buttons"
+        v-for="b in shownButtons"
         :key="b.id"
         type="button"
         class="btn ghost issues-bulk__btn"
@@ -37,6 +38,40 @@
         <UiIcon :name="b.icon" :size="16" />
         <span v-if="!phone" class="issues-bulk__label">{{ t(b.labelKey) }}</span>
       </button>
+      <!-- SPL-9423: what does not fit the one row goes behind More -->
+      <span class="issues-bulk__more">
+        <button
+          type="button"
+          class="btn ghost issues-bulk__btn"
+          data-test="issues-bulk-more"
+          :disabled="busy"
+          :aria-label="t('mobile.more')"
+          :title="t('mobile.more')"
+          aria-haspopup="menu"
+          :aria-expanded="moreOpen ? 'true' : 'false'"
+          @click.stop="toggleMore"
+        >
+          <UiIcon name="more" :size="16" />
+          <span v-if="!phone" class="issues-bulk__label">{{ t('mobile.more') }}</span>
+        </button>
+        <Teleport to="body">
+        <span v-if="moreOpen" class="issues-bulk__menu" role="menu" data-test="issues-bulk-more-menu" :style="moreStyle">
+          <button
+            v-for="b in moreButtons"
+            :key="b.id"
+            type="button"
+            role="menuitem"
+            class="issues-bulk__item"
+            :class="{ 'issues-bulk__btn--danger': b.danger }"
+            :data-test="'issues-bulk-' + b.id"
+            @click="moreOpen = false; emit('act', b.id, $event)"
+          >
+            <UiIcon :name="b.icon" :size="16" />
+            <span>{{ t(b.labelKey) }}</span>
+          </button>
+        </span>
+        </Teleport>
+      </span>
     </span>
     <button type="button" class="btn ghost issues-bulk__btn issues-bulk__clear" data-test="issues-bulk-clear" :aria-label="t('issues_bulk.clear')" :title="t('issues_bulk.clear')" @click="emit('clear')">
       <UiIcon name="x" :size="16" />
@@ -61,7 +96,7 @@
 <script setup lang="ts">
 import type { UiIconName } from '@/utils/uiIcons'
 
-export type BulkAction = 'status' | 'assign' | 'move' | 'archive' | 'delete'
+export type BulkAction = 'status' | 'assign' | 'review' | 'priority' | 'deadline' | 'level' | 'move' | 'archive' | 'delete'
 
 const props = defineProps<{
   count: number
@@ -86,14 +121,47 @@ const emit = defineEmits<{
 const { t } = useI18n({ useScope: 'global' })
 
 type BulkButton = { id: BulkAction, icon: UiIconName, labelKey: string, menu?: boolean, danger?: boolean }
-/* the row menu's order (IssueRowMenu): Status, Assignee, Move, Archive, Delete */
+/* the row menu's order (IssueRowMenu), then the fields one issue takes one
+   value for (SPL-9423, owner HUM-10 t1 c9da6a6a: "multipe-set not only
+   assigned but also the reviewer ... as well as deadline as well as all of
+   the single settable attribute values") */
 const buttons: BulkButton[] = [
   { id: 'status', icon: 'pencil', labelKey: 'issues_bulk.status', menu: true },
   { id: 'assign', icon: 'user', labelKey: 'issues_bulk.assign', menu: true },
+  { id: 'review', icon: 'users', labelKey: 'issues.field_reviewer', menu: true },
+  { id: 'priority', icon: 'sort', labelKey: 'topic.priority.label', menu: true },
+  { id: 'deadline', icon: 'calendar', labelKey: 'issues.field_deadline', menu: true },
+  { id: 'level', icon: 'parent', labelKey: 'issues.field_level', menu: true },
   { id: 'move', icon: 'move', labelKey: 'issues_bulk.move', menu: true },
   { id: 'archive', icon: 'archive', labelKey: 'issues_bulk.archive' },
   { id: 'delete', icon: 'delete', labelKey: 'issues_bulk.delete', danger: true },
 ]
+/* SPL-3026: a phone keeps one 44 px row and a desktop one row at 1280 px:
+   Status, Assignee and Reviewer show, the rest is behind one More */
+const SHOWN: BulkAction[] = ['status', 'assign', 'review']
+const shownButtons = buttons.filter((b) => SHOWN.includes(b.id))
+const moreButtons = buttons.filter((b) => !SHOWN.includes(b.id))
+const moreOpen = ref(false)
+/* SPL-3026: the phone bar is its own stacking layer (z-index 1), so More
+   opens on <body>, under its button, kept inside the screen */
+const moreStyle = ref<Record<string, string>>({})
+const MORE_W = 200
+function toggleMore(ev: MouseEvent) {
+  if (moreOpen.value) { moreOpen.value = false; return }
+  const r = (ev.currentTarget as HTMLElement).getBoundingClientRect()
+  const left = Math.max(8, Math.min(r.left, window.innerWidth - MORE_W - 8))
+  moreStyle.value = { top: `${r.bottom + 4}px`, left: `${left}px`, width: `${MORE_W}px` }
+  moreOpen.value = true
+}
+/* an outside click or Esc closes More; that Esc keeps the selection */
+function closeMore() { moreOpen.value = false }
+function onMoreKey(ev: KeyboardEvent) {
+  if (ev.key !== 'Escape' || !moreOpen.value) return
+  ev.stopPropagation()
+  moreOpen.value = false
+}
+onMounted(() => { document.addEventListener('click', closeMore); window.addEventListener('keydown', onMoreKey, true) })
+onBeforeUnmount(() => { document.removeEventListener('click', closeMore); window.removeEventListener('keydown', onMoreKey, true) })
 
 /* Gmail's line under a page-wide check */
 const notice = computed(() => {
@@ -115,6 +183,10 @@ watchEffect(() => { if (boxEl.value) boxEl.value.indeterminate = props.pageState
 .issues-bulk__btn { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; }
 .issues-bulk__btn--danger:hover, .issues-bulk__btn--danger:focus-visible { color: var(--color-danger); }
 .issues-bulk__clear { margin-inline-start: auto; }
+.issues-bulk__more { display: inline-flex; }
+.issues-bulk__menu { position: fixed; z-index: var(--z-popover); display: flex; flex-direction: column; box-sizing: border-box; padding: 4px; background: var(--color-surface); border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); box-shadow: var(--focus-3d); }
+.issues-bulk__item { display: flex; align-items: center; justify-content: flex-start; gap: 8px; min-height: var(--tap, 44px); padding: 0 12px; border: 0; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; white-space: nowrap; }
+.issues-bulk__item:hover, .issues-bulk__item:focus-visible { background: var(--color-selected); }
 .issues-bulk__notes { flex: 1 0 100%; display: flex; flex-direction: column; gap: 4px; }
 .issues-bulk__note { margin: 0; font-size: 0.875rem; }
 .issues-bulk__link { padding: 0; margin-inline-start: 6px; border: 0; background: transparent; color: var(--color-accent); font: inherit; text-decoration: underline; cursor: pointer; }

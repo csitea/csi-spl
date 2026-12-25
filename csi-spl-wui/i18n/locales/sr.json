@@ -2048,7 +2048,8 @@
     "delete_title": "Обрисати изабране задатке ({count})?",
     "delete_body": "Њихови подзадаци се бришу заједно с њима.",
     "archive_confirm": "Архивирај {count}",
-    "delete_confirm": "Обриши {count}"
+    "delete_confirm": "Обриши {count}",
+    "no_deadline": "Без рока"
   },
   "issues_views": {
     "label": "Приказ",

@@ -1,7 +1,7 @@
 import type { ComputedRef, Ref, WatchSource } from 'vue'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
-import { isTopKind, type Issue } from '~/utils/issues.mjs'
-import { keepShown, pageState, rangeSelect, runBulk, toggleAll, toggleKey } from '~/utils/issues-bulk'
+import type { Issue } from '~/utils/issues.mjs'
+import { BULK_FIELDS, bulkPatchBody, keepShown, pageState, rangeSelect, runBulk, toggleAll, toggleKey } from '~/utils/issues-bulk'
 import type { BulkAction } from '~/components/IssuesBulkBar.vue'
 import type { IssuePickerMenu, IssuesApi } from '~/composables/issuesPageTypes'
 
@@ -194,18 +194,15 @@ function useBulkCalls(o: IssueBulkOpts, s: BulkState, runBulkCalls: (fn: (key: s
     })
     s.bulkConfirm.value = ''
   }
-  /* Status / Assignee / Move to on every checked row. An epic or feature does
-     not move under an epic: it is named as not changed, never demoted. */
+  /* every single-value field on every checked row (SPL-9423): status,
+     assignee, reviewer, priority, deadline, level, Move to. A row that
+     cannot take the value (an epic under an epic, a level move that needs a
+     parent picked) is named as not changed, never changed another way. */
   async function runBulkPatch(kind: string, value: string) {
-    let body: Record<string, unknown> | null = null
-    if (kind === 'status') body = { status: value }
-    else if (kind === 'assign') body = { assignee: value }
-    else if (kind === 'move-epic') body = { kind: 'issue', parent: value }
-    if (!body) return
-    const patch = body
+    if (!BULK_FIELDS.includes(kind)) return
     await runBulkCalls(async (key) => {
-      const row = o.issues.value.find((i) => i.key === key)
-      if (kind === 'move-epic' && (!row || isTopKind(row.kind) || key === value)) throw new Error('not movable')
+      const patch = bulkPatchBody(kind, value, o.issues.value.find((i) => i.key === key))
+      if (!patch) return
       const data = await withSessionRetry(o.api, () => o.api.updateIssue(key, patch))
       o.keepOrDrop(key, data)
     })

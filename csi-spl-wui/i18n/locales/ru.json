@@ -2048,7 +2048,8 @@
     "delete_title": "Удалить выбранные задачи ({count})?",
     "delete_body": "Их подзадачи удаляются вместе с ними.",
     "archive_confirm": "Архивировать ({count})",
-    "delete_confirm": "Удалить ({count})"
+    "delete_confirm": "Удалить ({count})",
+    "no_deadline": "Срок не установлен"
   },
   "issues_views": {
     "label": "Вид",

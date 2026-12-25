@@ -2048,7 +2048,8 @@
     "delete_title": "Ștergi sarcinile selectate ({count})?",
     "delete_body": "Subsarcinile lor se șterg odată cu ele.",
     "archive_confirm": "Arhivează {count}",
-    "delete_confirm": "Șterge {count}"
+    "delete_confirm": "Șterge {count}",
+    "no_deadline": "Fără termen limită"
   },
   "issues_views": {
     "label": "Vizualizare",

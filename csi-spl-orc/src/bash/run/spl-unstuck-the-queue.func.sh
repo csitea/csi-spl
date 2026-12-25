@@ -71,11 +71,11 @@
 do_spl_unstuck_the_queue() {
   _spl_unstuck_banner "${BASH_SOURCE[0]}"
   do_require_bin psql jq flock || return 1
-  local key="${UNSTUCK_ISSUE:-}" msg="${UNSTUCK_OWNER_MSG:-}" dry=1 dir lock rc=0
+  local key="${UNSTUCK_ISSUE:-}" owner_msg="${UNSTUCK_OWNER_MSG:-}" dry=1 dir lock rc=0
   [[ "$key" =~ ^([A-Z][A-Z0-9]{0,9})-([1-9][0-9]{0,8})$ ]] ||
     { do_log "FATAL UNSTUCK_ISSUE must be an issue key like SPL-123, got: '$key'"; return 1; }
-  [[ "$msg" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] ||
-    { do_log "FATAL UNSTUCK_OWNER_MSG must be the owner's msg id (a uuid), got: '$msg'"; return 1; }
+  [[ "$owner_msg" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] ||
+    { do_log "FATAL UNSTUCK_OWNER_MSG must be the owner's msg id (a uuid), got: '$owner_msg'"; return 1; }
   if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi
   (( dry )) || [[ "${AGENT_ID:-}" =~ ^[a-zA-Z]+-[0-9]+$ ]] ||
     { do_log "FATAL DRY_RUN=0 needs AGENT_ID (your id: the sender of the step D notes)"; return 1; }
@@ -84,7 +84,7 @@ do_spl_unstuck_the_queue() {
   lock="$dir/.lock"
   exec {SPL_UNSTUCK_FD}>>"$lock" || return 1
   flock -n "$SPL_UNSTUCK_FD" || { do_log "FATAL another unstuck run holds $lock: refused"; exec {SPL_UNSTUCK_FD}>&-; return 1; }
-  _spl_unstuck_main "$key" "$msg" "$dry" "$dir" || rc=$?
+  _spl_unstuck_main "$key" "$owner_msg" "$dry" "$dir" || rc=$?
   exec {SPL_UNSTUCK_FD}>&-
   return "$rc"
 }
@@ -92,24 +92,24 @@ do_spl_unstuck_the_queue() {
 # The run under the ledger lock: the resume of an applied run's notes, the
 # stack limit, the dry-run-first rule, then the cloud step.
 _spl_unstuck_main() {  # KEY MSG DRY DIR
-  local key="$1" msg="$2" dry="$3" dir="$4" open run plan
+  local key="$1" owner_msg="$2" dry="$3" dir="$4" open run plan
   open="$(_spl_unstuck_open "$dir")"
   do_log "INFO open unstuck runs: $(grep -c . <<<"$open") of 3 ($ENV)${open:+: $(cut -f1,3 <<<"$open" | tr '\t\n' ' ;')}"
-  run="$(awk -F'\t' -v k="$key" -v m="$msg" '$3 == k && $4 == m { print $1 }' <<<"$open" | tail -n 1)"
+  run="$(awk -F'\t' -v k="$key" -v m="$owner_msg" '$3 == k && $4 == m { print $1 }' <<<"$open" | tail -n 1)"
   if [[ -n "$run" ]]; then
-    do_log "INFO $key was applied by run $run on owner msg $msg: nothing is written again; only the notes not yet sent go out"
+    do_log "INFO $key was applied by run $run on owner msg $owner_msg: nothing is written again; only the notes not yet sent go out"
     (( dry )) && { _spl_unstuck_tell_list "$dir/$run"; return 0; }
-    _spl_unstuck_tell "$dir/$run" "$key" "$msg"; return
+    _spl_unstuck_tell "$dir/$run" "$key" "$owner_msg"; return
   fi
-  plan="$dir/plan-$ENV-$(_spl_unstuck_label "$key")-$msg.txt"
+  plan="$dir/plan-$ENV-$(_spl_unstuck_label "$key")-$owner_msg.txt"
   if (( ! dry )); then
     [[ -s "$plan" ]] && (( $(date +%s) - $(stat -c %Y "$plan") <= ${UNSTUCK_PLAN_MAX_MIN:-60} * 60 )) ||
-      { do_log "FATAL DRY_RUN=0 needs a dry run of $(_spl_unstuck_label "$key") on owner msg $msg in the last ${UNSTUCK_PLAN_MAX_MIN:-60} min: run it with DRY_RUN=1 first and read it"; return 1; }
+      { do_log "FATAL DRY_RUN=0 needs a dry run of $(_spl_unstuck_label "$key") on owner msg $owner_msg in the last ${UNSTUCK_PLAN_MAX_MIN:-60} min: run it with DRY_RUN=1 first and read it"; return 1; }
   fi
   do_spl_cloud_cnf || return 1
   do_gcp_pin_account "$SPL_CNF" || return 1
   do_gcp_require_live_account "$GCP_ACCOUNT" || return 1
-  SPL_UNSTUCK_KEY="$key" SPL_UNSTUCK_MSG="$msg" SPL_UNSTUCK_DRY="$dry" SPL_UNSTUCK_LEDGER="$dir" \
+  SPL_UNSTUCK_KEY="$key" SPL_UNSTUCK_MSG="$owner_msg" SPL_UNSTUCK_DRY="$dry" SPL_UNSTUCK_LEDGER="$dir" \
     SPL_UNSTUCK_PLAN="$plan" SPL_UNSTUCK_OPEN_KEYS="$(cut -f3 <<<"$open" | paste -sd,)" \
     spl_via_proxy _spl_unstuck_run
 }
@@ -222,11 +222,11 @@ _spl_unstuck_close() {  # DIR OUT DRY
 # address once per run (<run dir>/told.tsv), so the same inputs again send
 # only what failed. A failed send is listed, never undoes the COMMIT.
 _spl_unstuck_tell() {  # RUN_DIR KEY MSG
-  local rd="$1" key="$2" msg="$3" head step queue addr seen="" sent=0 failed=() agent box issue old new role body
+  local rd="$1" key="$2" owner_msg="$3" head step queue addr seen="" sent=0 failed=() agent box issue old new role body
   queue="Queued rows at priority 2 and lower wait behind $key (PRIO-01 first)"
   step=" Finish or park your current step as your brief says; ${queue/#Q/q}."
-  head="FLEET PRIORITY SHIFT: a new fleet blocker $key \"$(cat "$rd/title" 2>/dev/null)\" was found and is now the only priority 1 (owner msg $msg)."
-  [[ "$key" == +* ]] && { { IFS= read -r head; IFS= read -r step; IFS= read -r queue; } < <(_spl_triage_note "$key" "$msg"); key="$(_spl_unstuck_label "$key")"; }
+  head="FLEET PRIORITY SHIFT: a new fleet blocker $key \"$(cat "$rd/title" 2>/dev/null)\" was found and is now the only priority 1 (owner msg $owner_msg)."
+  [[ "$key" == +* ]] && { { IFS= read -r head; IFS= read -r step; IFS= read -r queue; } < <(_spl_triage_note "$key" "$owner_msg"); key="$(_spl_unstuck_label "$key")"; }
   touch "$rd/told.tsv"
   while IFS=$'\t' read -r _ agent box issue old new role; do
     addr="$agent@$box"

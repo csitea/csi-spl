@@ -26,12 +26,12 @@
 #------------------------------------------------------------------------------
 do_spl_unstuck_the_queue_undo() {
   do_require_bin psql flock || return 1
-  local run="${UNSTUCK_RUN:-}" msg="${UNSTUCK_OWNER_MSG:-}" dry=1 dir row later rc=0
+  local run="${UNSTUCK_RUN:-}" owner_msg="${UNSTUCK_OWNER_MSG:-}" dry=1 dir row later rc=0
   declare -F _spl_unstuck_dir >/dev/null || source "$PROJ_PATH/src/bash/run/spl-unstuck-the-queue.func.sh"
   [[ "$run" =~ ^unstuck-[0-9]{8}T[0-9]{6}Z-([A-Z][A-Z0-9]{0,9}-[1-9][0-9]*|triage-[0-9a-f]{8})$ ]] ||
     { do_log "FATAL UNSTUCK_RUN must be a run id like unstuck-20261218T101500Z-SPL-8402, got: '$run'"; return 1; }
-  [[ "$msg" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] ||
-    { do_log "FATAL UNSTUCK_OWNER_MSG must be the owner's msg id (a uuid), got: '$msg'"; return 1; }
+  [[ "$owner_msg" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] ||
+    { do_log "FATAL UNSTUCK_OWNER_MSG must be the owner's msg id (a uuid), got: '$owner_msg'"; return 1; }
   if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi
   dir="$(_spl_unstuck_dir)"
   row="$(_spl_unstuck_open "$dir" | awk -F'\t' -v r="$run" '$1 == r')"
@@ -49,9 +49,9 @@ do_spl_unstuck_the_queue_undo() {
   SPL_UNSTUCK_BY="$(_spl_unstuck_by "$(cut -f3 <<<"$row")" "$(cut -f4 <<<"$row")")" SPL_UNSTUCK_BK="$bk" SPL_UNSTUCK_DRY="$dry" \
     spl_via_proxy _spl_unstuck_undo_run || rc=$?
   (( rc == 0 && ! dry )) || return "$rc"
-  awk -F'\t' -v OFS='\t' -v r="$run" -v m="$msg" '$1 == r { $7 = "undone"; $8 = m } 1' "$dir/ledger.tsv" >"$dir/ledger.tsv.$$" &&
+  awk -F'\t' -v OFS='\t' -v r="$run" -v m="$owner_msg" '$1 == r { $7 = "undone"; $8 = m } 1' "$dir/ledger.tsv" >"$dir/ledger.tsv.$$" &&
     mv -f "$dir/ledger.tsv.$$" "$dir/ledger.tsv"
-  do_log "OK $ENV: run $run undone on owner msg $msg (ledger: undone); the backup $bk stays"
+  do_log "OK $ENV: run $run undone on owner msg $owner_msg (ledger: undone); the backup $bk stays"
 }
 
 # undo.sql, its loader naming the run's three CSVs. In the proxy's shell.

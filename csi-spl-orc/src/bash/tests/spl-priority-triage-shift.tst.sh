@@ -34,12 +34,17 @@ SH
 act() { # [undo] <env assignments...>
   local action=do_spl_priority_triage_shift
   [[ "${1:-}" == undo ]] && { action=do_spl_unstuck_the_queue_undo; shift; }
-  env -u DRY_RUN -u AGENT_ID -u TRIAGE_KEEP -u TRIAGE_KEEP_FILE -u TRIAGE_OWNER_MSG -u UNSTUCK_RUN -u UNSTUCK_OWNER_MSG \
+  env -u DRY_RUN -u AGENT_ID -u RUN_LOG_COMPACT -u RUN_STDOUT_IS_DATA -u TRIAGE_KEEP -u TRIAGE_KEEP_FILE -u TRIAGE_OWNER_MSG -u UNSTUCK_RUN -u UNSTUCK_OWNER_MSG \
     HOME="$T/home" PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" ENV=dev SPOOL_ROOT="$T/spool" \
     SPL_UNSTUCK_DIR="$T/ledger" SPL_UNSTUCK_BACKUP_ROOT="$T/bk" SPL_UNSTUCK_SEND="$T/send.sh" \
     SEND_LOG="$T/sent.log" SEND_FAIL="$T/send-fail" TEST_DSN="${RT_DSN:-}" ACTION="$action" "$@" bash -c '
     set -uo pipefail
-    do_log() { echo "$*"; }
+    if [[ -n "${REAL_DO_LOG:-}" ]]; then
+      source <(awk '\''/^(do_log|_do_log_[a-z_]+)\(\) \{/ { p = 1 } p { print } p && /^}/ { p = 0 }'\'' "$PROJ_PATH/src/bash/run/run.sh")
+      declare -F do_log _do_log_format_line >/dev/null || { echo "NO-REAL-DO-LOG"; exit 97; }
+    else
+      do_log() { echo "$*"; }
+    fi
     for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/spl-{unstuck-the-queue,priority-triage-shift}*.func.sh; do source "$f"; done
     do_spl_cloud_cnf() { [[ -n "$TEST_DSN" ]] || { echo REACHED-CLOUD; return 1; }; SPL_CNF=x; }
     do_gcp_pin_account() { GCP_ACCOUNT=sa@example.com; }
@@ -215,6 +220,26 @@ eq "undo after a change: the changed row stays, the other rows go back" "$(ranks
 has "the undo names the issue it left" "LEFT issue OP-13: changed since the run, stays at 3 (before the run 4)"
 has "the undo names the row it left" "LEFT queue row $(aid a3): changed since the run, stays at 4 (before the run 1)"
 eq "the undo names nothing else" "$(grep -c '^LEFT' "$T/out")" 2
+
+# --- through the REAL do_log of run.sh (SPL-9556: a caller local named msg took
+# its write, so the plan file and every writer carried a log line) -------------
+RM=0e0e0e0e-1111-4222-8333-444444444444 RU=0f0f0f0f-1111-4222-8333-444444444444 KEEP="OP-1 OP-5"
+real() { REAL_DO_LOG=1 LOG_DIR="$T/log" act "$@"; }
+real TRIAGE_KEEP="$KEEP" TRIAGE_OWNER_MSG=$RM || fail "real do_log trial: $(tail -n 5 "$T/out")"
+has "real do_log: the trial ran through run.sh's do_log" "[INFO]"
+eq "real do_log: the trial's plan file is named by the owner msg" "$(cd "$T/ledger" && ls plan-* 2>&1)" \
+  "plan-dev-triage-$(printf '%s' "+OP-1+OP-5" | sha256sum | cut -c1-8)-$RM.txt"
+real TRIAGE_KEEP="$KEEP" TRIAGE_OWNER_MSG=$RM DRY_RUN=0 AGENT_ID=c-900 && pass "real do_log: DRY_RUN=0 after the trial commits" \
+  || fail "real do_log run: $(tail -n 5 "$T/out")"
+RUN="$(cut -f1 "$T/ledger/ledger.tsv" | tail -n 1)"
+eq "real do_log: the ledger row carries the owner msg" "$(tail -n 1 "$T/ledger/ledger.tsv" | cut -f4)" "$RM"
+eq "real do_log: every issue written carries the owner msg as its writer" \
+  "$(db -c "SELECT string_agg(DISTINCT updated_by, ',') FROM issues WHERE updated_by LIKE '%priority-triage-shift'")" "$RM priority-triage-shift"
+grep -q "^c-003@boxb	FLEET PRIORITY SHIFT: 2 issue(s) stay at priority 1, every other open priority moved down one (owner msg $RM)\." "$T/sent.log" \
+  && pass "real do_log: the notes name the owner msg" || fail "real do_log notes: $(tail -n 2 "$T/sent.log")"
+real undo UNSTUCK_RUN="$RUN" UNSTUCK_OWNER_MSG=$RU DRY_RUN=0 || fail "real do_log undo: $(tail -n 4 "$T/out")"
+eq "real do_log: the undo marks the run undone by its owner msg" "$(awk -F'\t' -v r="$RUN" '$1 == r { print $7 " " $8 }' "$T/ledger/ledger.tsv")" "undone $RU"
+has "real do_log: the undo's last line names its owner msg" "undone on owner msg $RU (ledger: undone)"
 
 echo "---"; (( fails == 0 )) && { echo "PASS: all $(basename "$0") assertions"; exit 0; }
 echo "FAIL: $fails assertion(s) in $(basename "$0")"; exit 1

@@ -37,12 +37,17 @@ SH
 act() {
   local action=do_spl_unstuck_the_queue
   [[ "${1:-}" == undo ]] && { action=do_spl_unstuck_the_queue_undo; shift; }
-  env -u DRY_RUN -u AGENT_ID -u UNSTUCK_ISSUE -u UNSTUCK_OWNER_MSG -u UNSTUCK_RUN \
+  env -u DRY_RUN -u AGENT_ID -u RUN_LOG_COMPACT -u RUN_STDOUT_IS_DATA -u UNSTUCK_ISSUE -u UNSTUCK_OWNER_MSG -u UNSTUCK_RUN \
     HOME="$T/home" PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" ENV=dev SPOOL_ROOT="$T/spool" \
     SPL_UNSTUCK_DIR="$T/ledger" SPL_UNSTUCK_BACKUP_ROOT="$T/bk" SPL_UNSTUCK_SEND="$T/send.sh" \
     SEND_LOG="$T/sent.log" SEND_FAIL="$T/send-fail" TEST_DSN="${RT_DSN:-}" ACTION="$action" "$@" bash -c '
     set -uo pipefail
-    do_log() { echo "$*"; }
+    if [[ -n "${REAL_DO_LOG:-}" ]]; then
+      source <(awk '\''/^(do_log|_do_log_[a-z_]+)\(\) \{/ { p = 1 } p { print } p && /^}/ { p = 0 }'\'' "$PROJ_PATH/src/bash/run/run.sh")
+      declare -F do_log _do_log_format_line >/dev/null || { echo "NO-REAL-DO-LOG"; exit 97; }
+    else
+      do_log() { echo "$*"; }
+    fi
     for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/spl-unstuck-the-queue*.func.sh; do source "$f"; done
     do_spl_cloud_cnf() { [[ -n "$TEST_DSN" ]] || { echo REACHED-CLOUD; return 1; }; SPL_CNF=x; }
     do_gcp_pin_account() { GCP_ACCOUNT=sa@example.com; }
@@ -273,6 +278,29 @@ act undo UNSTUCK_RUN=$R3 UNSTUCK_OWNER_MSG=$M4 DRY_RUN=0; rc=$?
 psql_owner -c "UPDATE issues SET status = 'done', completed_at = now() WHERE tenant_id = 'op1' AND number = 10" >/dev/null
 act UNSTUCK_ISSUE=OP-2 UNSTUCK_OWNER_MSG=$M4; rc=$?
 [[ $rc -eq 0 ]] && grep -q "LEDGER run of OP-10 closes" "$T/out" && pass "a run whose key landed (done) closes and stops counting" || fail "close: $(grep -E 'LEDGER|ERROR' "$T/out")"
+
+# --- through the REAL do_log of run.sh (SPL-9556: a caller local named msg took
+# its write, so the plan file and every writer carried a log line) -------------
+RM=0e0e0e0e-1111-4222-8333-444444444444 RU=0f0f0f0f-1111-4222-8333-444444444444
+real() { REAL_DO_LOG=1 LOG_DIR="$T/log" act "$@"; }
+rm -f "$T/ledger"/plan-*
+real UNSTUCK_ISSUE=OP-2 UNSTUCK_OWNER_MSG=$RM || fail "real do_log trial: $(tail -n 5 "$T/out")"
+grep -qF "[INFO]" "$T/out" && pass "real do_log: the trial ran through run.sh's do_log" || fail "real do_log: no [INFO] line in $(tail -n 3 "$T/out")"
+[[ "$(cd "$T/ledger" && ls plan-* 2>&1)" == "plan-dev-OP-2-$RM.txt" ]] && pass "real do_log: the trial's plan file is named by the owner msg" \
+  || fail "real do_log plan file: $(ls "$T/ledger")"
+real UNSTUCK_ISSUE=OP-2 UNSTUCK_OWNER_MSG=$RM DRY_RUN=0 AGENT_ID=c-900 && pass "real do_log: DRY_RUN=0 after the trial commits" \
+  || fail "real do_log run: $(tail -n 5 "$T/out")"
+RUN="$(cut -f1 "$T/ledger/ledger.tsv" | tail -n 1)"
+[[ "$(tail -n 1 "$T/ledger/ledger.tsv" | cut -f3,4)" == "OP-2	$RM" ]] && pass "real do_log: the ledger row carries the owner msg" \
+  || fail "real do_log ledger: $(tail -n 1 "$T/ledger/ledger.tsv")"
+w="$(psql_owner -c "SELECT string_agg(DISTINCT updated_by, ',') FROM issues WHERE updated_by LIKE '$RM%' OR updated_by LIKE '%] %'")"
+[[ "$w" == "$RM unstuck-the-queue" ]] && pass "real do_log: every issue written carries the owner msg as its writer" || fail "real do_log writer: '$w'"
+grep -q "^c-003@boxb	FLEET PRIORITY SHIFT: a new fleet blocker OP-2 .*(owner msg $RM)\." "$T/sent.log" \
+  && pass "real do_log: the notes name the owner msg" || fail "real do_log notes: $(tail -n 2 "$T/sent.log")"
+real undo UNSTUCK_RUN="$RUN" UNSTUCK_OWNER_MSG=$RU DRY_RUN=0 || fail "real do_log undo: $(tail -n 4 "$T/out")"
+[[ "$(awk -F'\t' -v r="$RUN" '$1 == r { print $7 " " $8 }' "$T/ledger/ledger.tsv")" == "undone $RU" ]] \
+  && grep -qF "undone on owner msg $RU (ledger: undone)" "$T/out" \
+  && pass "real do_log: the undo marks the run undone by its owner msg" || fail "real do_log undo ledger: $(grep "$RUN" "$T/ledger/ledger.tsv")"
 
 echo "---"; (( fails == 0 )) && { echo "PASS: all $(basename "$0") assertions"; exit 0; }
 echo "FAIL: $fails assertion(s) in $(basename "$0")"; exit 1

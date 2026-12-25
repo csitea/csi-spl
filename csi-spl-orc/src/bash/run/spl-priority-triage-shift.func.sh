@@ -48,10 +48,10 @@ do_spl_priority_triage_shift() {
   declare -F _spl_unstuck_main >/dev/null || source "$PROJ_PATH/src/bash/run/spl-unstuck-the-queue.func.sh"
   _spl_unstuck_banner "$PROJ_PATH/src/bash/run/spl-priority-triage-shift.func.sh"
   do_require_bin psql jq flock || return 1
-  local msg="${TRIAGE_OWNER_MSG:-}" dry=1 keep dir rc=0
+  local owner_msg="${TRIAGE_OWNER_MSG:-}" dry=1 keep dir rc=0
   _spl_triage_keep_r || return 1; keep="$REPLY"
-  [[ "$msg" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] ||
-    { do_log "FATAL TRIAGE_OWNER_MSG must be the owner's msg id (a uuid), got: '$msg'"; return 1; }
+  [[ "$owner_msg" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] ||
+    { do_log "FATAL TRIAGE_OWNER_MSG must be the owner's msg id (a uuid), got: '$owner_msg'"; return 1; }
   if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi
   (( dry )) || [[ "${AGENT_ID:-}" =~ ^[a-zA-Z]+-[0-9]+$ ]] ||
     { do_log "FATAL DRY_RUN=0 needs AGENT_ID (your id: the sender of the notes)"; return 1; }
@@ -60,7 +60,7 @@ do_spl_priority_triage_shift() {
   exec {SPL_UNSTUCK_FD}>>"$dir/.lock" || return 1
   flock -n "$SPL_UNSTUCK_FD" || { do_log "FATAL another unstuck or triage run holds $dir/.lock: refused"; exec {SPL_UNSTUCK_FD}>&-; return 1; }
   SPL_UNSTUCK_KEY="$keep" SPL_UNSTUCK_AGAIN="the same command with AGENT_ID=<your id> DRY_RUN=0" \
-    _spl_unstuck_main "$keep" "$msg" "$dry" "$dir" || rc=$?
+    _spl_unstuck_main "$keep" "$owner_msg" "$dry" "$dir" || rc=$?
   exec {SPL_UNSTUCK_FD}>&-
   return "$rc"
 }

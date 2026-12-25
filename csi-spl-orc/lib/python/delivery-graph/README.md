@@ -14,7 +14,7 @@ This is a model: no runner is wired to a real lane.
 | `delivery_graph/delivery_flow.dot` | the generated diagram; never edit it by hand |
 | `delivery_graph/protocol.py` | who runs each node, its entry and exit criteria (the prose columns of AGENTS_WORKFLOW.md) |
 | `delivery_graph/workflow_md.py` | writes the version line, dot block and node table of `csi-spl-doc/doc/md/AGENTS_WORKFLOW.md` |
-| `tests/` | every path with mocked runners, the DOT export and its drift check |
+| `tests/` | every path with mocked runners, the DOT export and its drift check; `risk_tier_paths.tsv`: the paths and tiers that `risk.py` and the bash classifier must both give (a new glob needs a row) |
 
 Everything runs in the `delivery-graph` container (service of
 `csi-spl-orc/src/docker/docker-compose-tf-infra.yaml`), nothing on the host:

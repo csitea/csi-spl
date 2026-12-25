@@ -244,12 +244,17 @@ spl_review_standing_sha() {  # BRIEF
 # 0 when the change at SHA gets two reviewers: its tier is high, or it touches
 # a `pair` path (the hub store; the land, push, rebase and train code) of the
 # one path list, csi-spl-cnf/csi-spl/risk-tiers.yaml (spl-risk-tier.func.sh,
-# spec 208 section 3.3). The diff is from the merge base with master.
+# spec 208 section 3.3). The diff is from the merge base with origin master,
+# fetched now: a stale one counts what landed since as part of the change. A
+# fetch that fails or a change that cannot be read is two reviewers too,
+# never one by accident.
 spl_review_high_risk() {  # SHA
-  local files
+  local files repo="${REVIEW_STANDING_REPO:-$APP_PATH}"
   [[ -n "$1" ]] || return 1
   declare -F spl_risk_pair >/dev/null || source "$PROJ_PATH/src/bash/run/spl-risk-tier.func.sh"
-  files="$(spl_risk_files "${REVIEW_STANDING_REPO:-$APP_PATH}" "$1")" || return 1
+  timeout "${REVIEW_STANDING_FETCH_S:-60}" git -C "$repo" fetch -q origin "+refs/heads/master:refs/remotes/origin/master" 2>/dev/null ||
+    { do_log "WARN the fetch of origin master failed: the risk of ${1:0:12} is not read, two reviewers" >&2; return 0; }
+  files="$(spl_risk_files "$repo" "$1")" || { do_log "WARN the change of ${1:0:12} cannot be read: two reviewers" >&2; return 0; }
   spl_risk_pair <<<"$files"
 }
 

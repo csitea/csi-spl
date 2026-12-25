@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """What an agy review session was shown of the changed code (SPL-9576).
 
-usage: git diff -U0 <base> <sha> | spl-review-line-shown.py lines
+usage: git diff -U<all lines> <base> <sha> | spl-review-line-shown.py lines
        <lines> | spl-review-line-shown.py log <transcript, or the session dir>
        <one log row per session> | spl-review-line-shown.py judge <sha>
-lines  the added code lines as one JSON row: [[file, line number, text], ...]
+lines  the added code lines as one JSON row: [[file, line number, text], ...];
+       the diff carries each changed file whole, so a comment that spans lines
+       is known by where it begins, never guessed from an added line
 log    one JSON row: which of them (by index) a tool output of the session
        holds, which stand only in the part cut from an output, the review half
        its brief names, and a warning when the session cannot be judged
@@ -22,7 +24,7 @@ import re
 import sys
 
 FULL = "transcript_full.jsonl"
-CUT = "bytes from the middle of the output>"
+CUT = re.compile(r"^<truncated \d+ of \d+ bytes from the middle of the output>$", re.M)
 CUT_FILE = re.compile(r"file://\S*/steps/(\d+)/output\.txt")
 TASK = re.compile(r"sender=\S+/task-(\d+) .*finished with result", re.S)
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
@@ -41,38 +43,35 @@ NOT_CODE = re.compile(
 HASH = re.compile(
     r"\.(sh|bash|inc|py|ya?ml|tf|toml|rb|conf|env)$|(^|/)(Makefile|Dockerfile)[^/]*$"
 )
-SLASH = re.compile(r"\.(go|rs|ts|js|mjs|cjs|vue|css|scss|proto)$")
-COMMENT = (
-    (HASH, re.compile(r"#")),
-    (SLASH, re.compile(r"//|/\*|\*(\s|/|$)|<!--")),
-    (re.compile(r"\.sql$"), re.compile(r"--")),
-    (re.compile(r"\.html$"), re.compile(r"<!--")),
+# the line comments and the block comments of a file, by its name
+SYNTAX = (
+    (HASH, "#", ()),
+    (re.compile(r"\.sql$"), "--", ()),
+    (re.compile(r"\.css$"), None, (("/*", "*/"),)),
+    (re.compile(r"\.html$"), None, (("<!--", "-->"),)),
+    (re.compile(r"\.vue$"), "//", (("/*", "*/"), ("<!--", "-->"))),
+    (re.compile(r"\.(go|rs|ts|js|mjs|cjs|scss|proto)$"), "//", (("/*", "*/"),)),
 )
 
 
-def is_code(path, text):
-    if not re.search(r"\w", text):
-        return False
-    return not any(f.search(path) and c.match(text) for f, c in COMMENT)
-
-
-def in_comment(path, hunk):
-    """The lines of a hunk inside a /* */ or <!-- --> that spans lines."""
-    skip, start = set(), None
-    if not SLASH.search(path):
-        return skip
-    for i, text in enumerate(hunk):
-        if start is None and re.match(r"/\*|<!--", text):
-            start = i
-        if text.endswith(("*/", "-->")):
-            if start is None and not re.search(r"/\*|<!--", text):
-                start = 0  # the comment began above the hunk
-            if start is not None:
-                skip.update(range(start, i + 1))
-            start = None
-        elif start is not None and re.search(r"\*/|-->", text):
-            start = None
-    return skip | set(range(start, len(hunk)) if start is not None else ())
+def code_lines(path, lines):
+    """The indexes of the lines that hold code: a word outside a comment. A
+    comment over several lines counts as one only when it begins its line and
+    ends in the file: in doubt a line is code."""
+    line, blocks = next((s[1:] for s in SYNTAX if s[0].search(path)), (None, ()))
+    code, end = set(), None
+    for i, text in enumerate(lines):
+        if end:
+            if end not in text:
+                continue
+            text, end = text.split(end, 1)[1], None
+        for a, b in blocks:
+            text = re.sub(re.escape(a) + ".*?" + re.escape(b), " ", text).strip()
+            if text.startswith(a) and any(b in t for t in lines[i + 1 :]):
+                text, end = "", b
+        if re.search(r"\w", text) and not (line and text.strip().startswith(line)):
+            code.add(i)
+    return code
 
 
 def added(diff):
@@ -80,19 +79,17 @@ def added(diff):
     for raw in diff.split("\n"):
         head = re.match(r"@@ -\S+ \+(\d+)(?:,(\d+))? @@", raw) if not left else None
         if head:
-            num, left = int(head.group(1)), int(head.group(2) or 1)
-        elif left and raw.startswith("+"):
-            hunk.append(raw[1:].strip())
+            num, left, hunk = int(head.group(1)), int(head.group(2) or 1), []
+        elif left and raw[:1] in ("+", " "):
+            hunk.append((raw[0], raw[1:].strip()))
             left -= 1
-            if not left:
-                skip = in_comment(path, hunk)
-                if path and not NOT_CODE.search(path):
-                    rows += [
-                        [path, num + i, t]
-                        for i, t in enumerate(hunk)
-                        if i not in skip and is_code(path, t)
-                    ]
-                hunk = []
+            if not left and path and not NOT_CODE.search(path):
+                code = code_lines(path, [t for _, t in hunk])
+                rows += [
+                    [path, num + i, t]
+                    for i, (sign, t) in enumerate(hunk)
+                    if sign == "+" and i in code
+                ]
         elif not left and raw.startswith("+++ "):
             path = raw[6:].rstrip("\t") if raw.startswith("+++ b/") else ""
     return rows
@@ -174,7 +171,7 @@ def log(path, rows):
                 out["half"] = out["half"] or (half.group(1) if half else "")
                 continue
             shown.append(text)
-            if CUT in text:
+            if CUT.search(text):
                 whole = cut_text(path, text)
                 gone += whole is None
                 cut.append((call, whole or ""))

@@ -11,17 +11,18 @@
 # sha's change set that was cut from the middle of a tool output must stand in
 # another tool output of the session. rc 3 with `MISSING SHOWN <file> lines
 # <n>` when one does not; else rc 0. It fails open, always with a WARN: the
-# full log missing, not readable or of an unknown form. A TESTS half, a FAIL
+# change set not readable, the full log missing, not readable or of an unknown
+# form, the verdict itself failing. A TESTS half, a FAIL
 # and a change with no code line are not held to it.
 _spl_review_line_shown() {
-  local line="$1" rid="$2" sha repo rows py path owner row logs=''
+  local line="$1" rid="$2" sha repo rows py path owner row rc logs=''
   shift 2
   [[ "$rid" == a-* && "$line" =~ ^review:\ [^\ ]+\ [a-z]+\ PASS\ ([0-9a-f]{7,40})\  ]] || return 0
   sha="${BASH_REMATCH[1]}" repo="$(_spl_review_line_repo)"
   [[ "$(_spl_review_line_shown_half "${SPOOL_ROOT:-/var/spool-hub}/$rid/lifetime/brief.md" "$sha")" != TESTS ]] || return 0
   py="$(cat "${BASH_SOURCE[0]%/*}/spl-review-line-shown.py" 2>/dev/null)"
-  rows="$(set -o pipefail; git -C "$repo" -c core.quotePath=false diff --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ -U0 \
-    "$(_spl_review_line_base "$repo" "$sha")" "$sha" 2>/dev/null | python3 -I -c "$py" lines)"
+  rows="$(set -o pipefail; git -C "$repo" -c core.quotePath=false -c diff.suppressBlankEmpty=false diff --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ -U9999999 \
+    "$(_spl_review_line_base "$repo" "$sha")" "$sha" 2>/dev/null | python3 -I -c "$py" lines 2>/dev/null)" || rows=''
   [[ "$rows" == "["* ]] || { echo "WARN SHOWN not checked: the change set of ${sha:0:12} cannot be read here"; return 0; }
   [[ "$rows" != "[]" ]] || return 0
   for path in "$@"; do
@@ -31,7 +32,12 @@ _spl_review_line_shown() {
     [[ "$row" == "{"* ]] || { echo "WARN SHOWN not checked: $path cannot be read for it"; return 0; }
     logs+="$row"$'\n'
   done
-  python3 -I -c "$py" judge "$sha" <<<"$logs"
+  python3 -I -c "$py" judge "$sha" <<<"$logs" 2>/dev/null || {
+    rc=$?
+    (( rc == 3 )) && return 3
+    echo "WARN SHOWN not checked: the verdict on ${sha:0:12} ended with rc $rc"
+  }
+  return 0
 }
 
 # _spl_review_line_shown_half <brief> <sha> - CODE or TESTS as the reviewer's

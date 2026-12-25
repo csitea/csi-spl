@@ -129,6 +129,21 @@ export interface TopicRow {
   tags?: string[]
 }
 
+/** spec 209 4.1: what a saved view keeps of a search */
+export interface SavedViewFields {
+  name: string
+  q: string
+  sort?: 'newest' | 'relevance'
+  /** the share link's `type=`; null = the line's own kinds */
+  types?: string | null
+}
+/** spec 209 4.6: one row of GET /v1/views, in the person's order */
+export interface SavedView extends Required<SavedViewFields> {
+  view_id: string
+  /** shown before the hub answered the save: it has no id of its own yet */
+  pending?: boolean
+}
+
 /** spec 196 2.5: one row of GET /v1/view/topic-tags, visible channel topics only */
 export interface TopicTagRow {
   slug: string

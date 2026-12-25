@@ -237,7 +237,7 @@ async function phone(browser, base, width) {
     for (const id of ['favorites', 'tags']) {
       await p.$eval(`[data-testid=views-tab-${id}]`, (e) => e.click())
       await at(p, (v) => v[id])
-      const f = await fit(p)
+      const f = await until(() => fit(p), (v) => v.inside) // Favorites reads its list first (row W2)
       check(`${tag}: ${id} fits, whole tab names, 44 px targets`, f.lang.startsWith(code) && !f.raw && f.inside && !f.wide && f.tabs.length === 2 && f.tabs.every((x) => x.t && x.h >= 44 && !x.cut), f)
     }
     await ctx.close()

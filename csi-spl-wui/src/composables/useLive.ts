@@ -59,6 +59,8 @@ const issueListeners = new Set<Listener>()
 const issueLabelListeners = new Set<Listener>()
 /** spec 062 `flow` frames: the viewer's Flow counts (+ the new event), this member's sockets only. */
 const flowListeners = new Set<Listener>()
+/** spec 209 4.7 `views_changed` frames: this member's saved views changed. */
+const viewsListeners = new Set<Listener>()
 const state = ref('idle')
 const identity = ref('')
 const uploadToken = ref('')
@@ -137,6 +139,9 @@ function dial(api: ReturnType<typeof useSpoolApi>, authBase: string) {
     },
     onFlow: (f: Record<string, unknown>) => {
       for (const fn of flowListeners) fn(f)
+    },
+    onViews: (f: Record<string, unknown>) => {
+      for (const fn of viewsListeners) fn(f)
     },
   } as LiveOptions, {
     // bug B: off a retired hub revision, and awake after the tab sleeps
@@ -254,6 +259,7 @@ export function useLive() {
   const onIssue = subscriber(issueListeners)
   const onIssueLabel = subscriber(issueLabelListeners)
   const onFlow = subscriber(flowListeners)
+  const onViews = subscriber(viewsListeners)
 
-  return { ensure, onMessage, onEdited, onDeleted, onTopic, onReaction, onIssue, onIssueLabel, onFlow, onReconnected, onPresence, onChannel, freshUploadToken, state, identity, uploadToken, lobbyTaskId, welcomed }
+  return { ensure, onMessage, onEdited, onDeleted, onTopic, onReaction, onIssue, onIssueLabel, onFlow, onViews, onReconnected, onPresence, onChannel, freshUploadToken, state, identity, uploadToken, lobbyTaskId, welcomed }
 }

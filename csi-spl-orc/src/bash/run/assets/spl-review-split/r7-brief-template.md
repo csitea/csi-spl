@@ -4,7 +4,7 @@ Issue: {{KEY}}
 Issue-Role: shared
 Kind: specs_and_docs
 Priority: {{PRIORITY 1..5}}
-Author: {{AUTHOR id@box}} ({{AUTHOR vendor}})
+Author: {{AUTHOR id@box}} ({{AUTHOR vendor}}), READY msg {{READY msg id}}
 Head: {{SHA 40-hex}} (branch origin/review/{{BRANCH}})
 Task: {{TASK}}
 
@@ -38,6 +38,8 @@ dispatch/briefs/<slug>.md (a slug ending -r7 or -reviewer), then run
 (DRY_RUN=0 to write). The enqueue refuses an R7 seat whose brief has
 no valid 5-line Author-Summary: block (spec 208 part 9) and names the
 missing lines: answer the author's READY with them. A READY sent before
-part 9 (its head has no spl-author-summary-check.func.sh) needs none. A PRIO-01 change or one over 300 changed lines
+part 9 (its head has no spl-author-summary-check.func.sh) needs none,
+nor does a seat with no author READY: its Author: line names no
+`READY msg <id>`. A PRIO-01 change or one over 300 changed lines
 becomes two briefs, CODE and TESTS, one queue row each (SPL-8408); a
 smaller one stays one seat. -->

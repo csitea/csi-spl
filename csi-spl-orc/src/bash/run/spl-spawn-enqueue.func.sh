@@ -523,20 +523,26 @@ spl_spawn_q_enqueue_review_line() {  # PLACE BRIEF
 # by spl_author_summary_check, the tier against the part 10 classifier when
 # the brief's `Head:` sha is in this checkout. A bad or partial block is
 # refused with the missing lines: the writer answers the author's READY with
-# them. A brief with no block is refused only when its head was made on a
-# tree that has this check (spl-author-summary-check.func.sh): a READY sent
-# before part 9, or from another repo, still gets its review (INFO line).
+# them. No author READY, no block needed: a brief with no block is refused
+# only when its `Author:` line names a READY msg (`READY [msg] <id>`) and its
+# head was made on a tree that has this check (spl-author-summary-check.func.sh).
+# A docs-only post-land seat, a plan or spec review, a READY sent before part 9
+# or one from another repo still gets its review, one INFO line saying why.
 # SPAWN_HEADER_CHECK=off (a restore of a row checked at its first enqueue)
 # reads nothing.
 spl_spawn_q_enqueue_author_summary() {  # PLACE BRIEF
   [[ "${1#*:}" =~ (-reviewer|-r7)$ && "${SPAWN_HEADER_CHECK:-warn}" != off ]] || return 0
   declare -F spl_author_summary_check >/dev/null || source "$PROJ_PATH/src/bash/run/spl-author-summary-check.func.sh"
-  local text repo sha out head=""
+  local text repo sha out head="" ready='READY([[:space:]]+msg)?[[:space:]]+`?[0-9a-f]{8}'
   text="$(cat "$2")" || { do_log "FATAL ask not queued: R7 seat $1: brief $2 cannot be read" >&2; return 1; }
   repo="${SPAWN_SUMMARY_REPO:-$(git -C "$PROJ_PATH" rev-parse --show-toplevel 2>/dev/null)}"
   sha="$(grep -m1 -E '^Head:' "$2")"; [[ "$sha" =~ (^|[^0-9a-f])([0-9a-f]{40})([^0-9a-f]|$) ]] && sha="${BASH_REMATCH[2]}" || sha=""
   [[ -n "$sha" && -n "$repo" ]] && git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null && head="$sha"
   if ! spl_author_summary_has_block "$text"; then
+    if [[ ! "$(grep -m1 -E '^Author:' "$2")" =~ $ready ]]; then
+      do_log "INFO R7 seat $1: brief $2 has no Author-Summary: block and its Author: line names no READY msg <id>: no author READY to take one from (spec 208 part 9), queued" >&2
+      return 0
+    fi
     if [[ -z "$head" ]] || ! git -C "$repo" cat-file -e "$head:csi-spl-orc/src/bash/run/spl-author-summary-check.func.sh" 2>/dev/null; then
       do_log "INFO R7 seat $1: brief $2 has no Author-Summary: block; its head ${sha:-(none)} predates spec 208 part 9 or is not in this checkout: queued as a READY sent before the check" >&2
       return 0

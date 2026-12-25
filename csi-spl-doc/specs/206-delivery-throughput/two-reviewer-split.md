@@ -108,6 +108,38 @@ was refused (rc 3) and `do_spl_review_go` held it (rc 8): a-658 on SPL-8658
    comes second sends the GO. The FAIL rule and the wait for a second seat
    (section 2) are unchanged.
 
+### 5.1 What the CODE seat was shown (SPL-9576)
+
+The agy harness cuts the middle of a command output over about 10 KB
+(`<truncated N of M bytes from the middle of the output>`) and names the file
+that holds all of it. A reviewer who reads a large diff in one go and never
+opens that file has not seen the middle. So `do_spl_review_line_check` asks it
+for an agy PASS of a CODE half or a one-seat review:
+
+1. The added code lines of the change set are compared with every tool output
+   of the session. A line that stood in a cut and in no other output is
+   `MISSING SHOWN <file> lines <n>`, exit 3. The reviewer reads those lines and
+   runs the check again in the same session. How it reads them does not
+   matter: a slice, the full output file, a `cat` of the file.
+2. Not counted: tests, docs, generated files, locales, comments, lines without
+   a word. The brief, mail and the agent's own words are no tool output here.
+3. A changed line that was never printed at all, cut or not, is a `NOTE`: a
+   review of a rebase (range-diff), an e2e seat or a review that a rotation
+   split has a reason for it. The holder judges it.
+4. It fails open, always with a `WARN SHOWN`: no full log, a log of an unknown
+   form, a cut whose full text is gone, a log on another box.
+5. A TESTS half, a FAIL and the other vendors are not held to it.
+
+**Read `transcript_full.jsonl`, never `transcript.jsonl`**: the short log
+shortens every record over about 4 KB by itself (`<truncated N bytes>`), so it
+shows cuts the reviewer never had. Measured 2026-12-25 on two boxes, the code
+PASSes of 6 days: by the short log 176 of 216 sessions lacked 10 % or more of
+the changed code lines, by the full log 21. The token counts of the sessions
+fit the full log (2.7 characters per token, as for uncut outputs) and not the
+short one (0.55). The rule refuses 18 of 295 of those sessions.
+
+Tests: `spl-review-line-check-shown.tst.sh`.
+
 ## 6. Whole test sets come from CI (SPL-9277)
 
 Owner HUM-10, t1 159bec58, msg a1fe6f51 (2026-12-23), asked where whole test

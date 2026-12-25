@@ -279,16 +279,44 @@ ksr_is_readonly_review() {
   [ -n "$key" ] && li_review_lane "$SPOOL_ROOT" "$ID" "$key" >/dev/null 2>&1
 }
 
+# ksr_advance_words FILE -> 0 when the brief FILE grants "ACCEPTED IN ADVANCE":
+# the words stand at a line start, or mid-line right after a sentence end
+# (". ", "; ", "! " or "? ", SPL-9102). A ":" before them is no sentence end
+# ("never write: ...", "Rule: ..."), and a sentence end inside an open quote or
+# backtick does not count. An open quote runs on over the next lines, up to a
+# blank line, a heading or a new list item.
+ksr_advance_words() {
+  LC_ALL=C awk '
+    { line = tolower($0); gsub(/\342\200[\234\235]/, "\"", line) }
+    line ~ /^[-*_ >]*accepted in advance([^a-z]|$)/ { ok = 1; exit }
+    line ~ /^[ \t>]*(#|[-*+] |[0-9]+[.)] |$)/ { q = "" }
+    {
+      out = ""; n = length(line)
+      for (i = 1; i <= n; i++) {
+        c = substr(line, i, 1); prev = substr(line, i - 1, 1); nxt = substr(line, i + 1, 1)
+        if (i == 1) prev = " "
+        if (q == "") {
+          if (c == "\"" || c == "`" || (c == "\047" && prev !~ /[a-z0-9.,;:!?)\047]/ && nxt ~ /[^ ]/)) q = c
+          out = out c
+        } else {
+          if (c == q && (c != "\047" || nxt !~ /[a-z0-9]/)) q = ""
+          out = out "x"
+        }
+      }
+      if (out ~ /[.;!?] [-*_ >]*accepted in advance([^a-z]|$)/) { ok = 1; exit }
+    }
+    END { exit !ok }' "$1"
+}
+
 # ksr_advance_verdict_ok REJ_TS -> 0 when ID is a review seat whose brief
-# carries "ACCEPTED IN ADVANCE" (owner order, SPL-8240) at a line start or
-# after a sentence end mid-line (SPL-9102; a negation or a quote of the words
-# does not count) and whose outbox holds its own verdict line
-# `review: <ID>[@<box>] <vendor> PASS|FAIL <40-hex sha>` sent to another
-# agent, newer than REJ_TS. Sets REV_SHA and REV_VERDICT. A coding lane (no review heading) never passes.
+# grants "ACCEPTED IN ADVANCE" (owner order, SPL-8240; ksr_advance_words) and
+# whose outbox holds its own verdict line `review: <ID>[@<box>] <vendor>
+# PASS|FAIL <40-hex sha>` sent to another agent, newer than REJ_TS. Sets
+# REV_SHA and REV_VERDICT. A coding lane (no review heading) never passes.
 ksr_advance_verdict_ok() {
   local rej_ts="$1" life="$SPOOL_ROOT/$ID/lifetime" key self="${ID%@*}" ts verdict sha
   [ -r "$life/brief.md" ] || return 1
-  grep -qiE '(^|[.;:!?] )[-*_ >]*accepted in advance([^a-z]|$)' "$life/brief.md" || return 1
+  ksr_advance_words "$life/brief.md" || return 1
   key="$(li_key_of_agent "$SPOOL_ROOT" "$ID")"
   [ -n "$key" ] && li_review_lane "$SPOOL_ROOT" "$ID" "$key" >/dev/null 2>&1 || return 1
   IFS=$'\t' read -r ts verdict sha < <(find "$SPOOL_ROOT/$ID/outbox" -maxdepth 1 -type f -name '*.json' -print0 2>/dev/null |

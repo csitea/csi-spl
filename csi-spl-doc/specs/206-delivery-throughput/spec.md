@@ -405,7 +405,8 @@ The pick counts `phase == build` only, in both caps: the per-core count
 (`counts`) and, since SPL-8319, the box's own `max_lanes` count (`now`, the
 BOX-0 row's running ids, SPL-8040), which subtracts each id whose open row on
 that box has another phase (the busiest box hits its `max_lanes` first). The CPU band and
-its overflow mark (`spl-box-pick.func.sh` header) stay the real ceiling.
+its overflow mark (`spl-box-pick.func.sh` header) stay the real ceiling, for
+review seats too since SPL-9529.
 
 **Keeps.** S7 (state stays live). The 40-window ceiling of the global
 CLAUDE.md is a window count, not this cap: it is unchanged, and a waiting
@@ -483,7 +484,7 @@ same cores `cpus` counts: on a box with 32 cores whose agents are capped to
 load5 counts runnable and D-state tasks, not CPU time: load5 15.93 on 16
 cpus, read idle 0 % on a box whose live idle was 46-56 %. A box with that
 free CPU is not skipped for its load overflow mark either (SPL-9353, [spec
-157](../157-dispatch-automation/spec.md) section 4.7; test 14: cpus 25,
+157](../157-dispatch-automation/spec.md) section 4.7, which also says how HW THROTTLE holds a pinned row; test 14: cpus 25,
 cpu_pct 40, load5 25 has its 60 % idle; tests 15 and 21: the mark).
 
 **Undo.** `enabled: false` (or no key): the pick before SPL-8333, byte for

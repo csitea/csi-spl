@@ -8,7 +8,8 @@
 //         tab; Channels on the rail brings the conversation back; an order
 //         stored before Views draws it right after Channels; the pane width
 //         starts from Channels'; dragging moves it; an address the section
-//         does not have is not found
+//         does not have is not found; Channels picked while the Views page
+//         still loads keeps the reader on the channel (the last pick wins)
 //   390, 360  a tap shows the list at level 1; the tabs are 44 px targets;
 //         no sideways scroll; in every shipped locale the two tab names are
 //         whole and no text leaves the panel
@@ -63,8 +64,9 @@ async function until(read, want, ms = STEP) {
   return v
 }
 
-async function open(browser, base, path, { width, touch = false, order }) {
+async function open(browser, base, path, { width, touch = false, order, before }) {
   const p = await browser.newPage()
+  if (before) await before(p)
   await p.setViewport({ width, height: 844, isMobile: touch, hasTouch: touch })
   await p.evaluateOnNewDocument((s) => localStorage.setItem('spool.mock.session', JSON.stringify(s)), order ? { ...SESSION, rail_order: order } : SESSION)
   await p.goto(`${base}${path}`, { waitUntil: 'networkidle2', timeout: NAV })
@@ -155,6 +157,41 @@ async function desktop(browser, base) {
   await n.close()
 }
 
+/* the page of Views is held on its way while Channels is picked: it may not
+   arrive afterwards. The held requests prove the page was still loading, so
+   nothing may answer its scripts before the hold sees them: a context of its
+   own, no HTTP cache, no service worker, whatever the cases before it loaded.
+   Scripts are told by type, not by name: `nuxi dev` serves the page as a .vue
+   address, and a .js filter held nothing there. */
+async function lastPick(browser, base) {
+  const ctx = await browser.createBrowserContext()
+  const held = []
+  let hold = false
+  const p = await open(ctx, base, '/channel/feedback', { width: 1440, before: async (page) => {
+    await page.setBypassServiceWorker(true)
+    await page.setCacheEnabled(false)
+    await page.setRequestInterception(true)
+    page.on('request', (r) => { if (hold && r.resourceType() === 'script') held.push(r); else void r.continue() })
+  } })
+  /* the channel's own late scripts are in: what is held next is Views' */
+  await p.waitForNetworkIdle({ idleTime: 1000, timeout: STEP })
+  hold = true
+  await p.click(TAB)
+  const loading = await until(() => state(p), (v) => held.length > 0 || v.path === '/views')
+  if (!check('1440: the Views page is held while it loads (nothing held: the next check would test nothing)', held.length > 0 && loading.path === '/channel/feedback' && loading.tab === 'views', { held: held.length, path: loading.path, tab: loading.tab })) return ctx.close()
+  await p.click('[data-testid=sidebar-tab-channels]')
+  hold = false
+  await Promise.all(held.map((r) => r.continue()))
+  await p.waitForNetworkIdle({ idleTime: 1000, timeout: STEP })
+  const s = await state(p)
+  check('1440: Channels picked while the Views page loads stays on the channel', s.path === '/channel/feedback' && s.tab === 'channels' && s.channels && !s.panel, { held: held.length, ...s })
+  /* control: with nothing on its way the same two clicks still open Views */
+  await p.click(TAB)
+  const v = await at(p, (x) => x.page === 'views-index' && x.favorites)
+  check('1440: control: Views picked last opens /views', v.path === '/views' && v.tab === 'views', v)
+  await ctx.close()
+}
+
 /* Channels' stored width is Views' first one; then each keeps its own */
 async function widths(browser, base) {
   const p = await browser.newPage()
@@ -212,6 +249,7 @@ const browser = await launch()
 try {
   await desktop(browser, srv.base)
   if (results.every((r) => r.ok)) {
+    await lastPick(browser, srv.base)
     await widths(browser, srv.base)
     await phone(browser, srv.base, 390)
     await phone(browser, srv.base, 360)

@@ -18,8 +18,10 @@ const UTILS_URL = pathToFileURL(join(WUI, 'src/utils')).href
 const dataUrl = (code) => 'data:text/javascript;base64,' + Buffer.from(code).toString('base64')
 const tsToJs = (src) => ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, verbatimModuleSyntax: false } }).outputText
 
-/* Nuxt auto-imports and the composables and stores this file imports, per test */
+/* Nuxt auto-imports and the composables and stores this file imports, per test;
+   useRoute too, so an older version of the file still runs as a red control */
 const PRELUDE = 'const useRoute = () => globalThis.__rn.route;\n'
+  + 'const useRouter = () => globalThis.__rn.router;\n'
   + 'const useLocalePath = () => (p) => "/xx" + p;\n'
   + 'const navigateTo = (to) => globalThis.__rn.navigateTo(to);\n'
   + 'const useMobileStack = () => globalThis.__rn.mobileStack;\n'
@@ -36,9 +38,10 @@ const { useSidebarRailNav } = await import(dataUrl(PRELUDE + js))
 const val = (value) => ({ value })
 
 function rig({ path = '/t/abc', mobile = false, level = 1, stripOnly = false, tab = 'channels', docsRailOnly = false, target = '/channel/last', navDone = Promise.resolve() } = {}) {
-  const calls = { navigated: [], home: 0 }
+  const calls = { navigated: [], pushed: [], home: 0 }
   globalThis.__rn = {
     route: { path },
+    router: { currentRoute: val({ path, fullPath: path }), push: (to) => { calls.pushed.push(to); return Promise.resolve() } },
     navigateTo: (to) => { calls.navigated.push(to); return navDone },
     mobileStack: { isMobile: val(mobile), level: val(level), home: () => { calls.home += 1 } },
     sectionExit: { target: () => target },
@@ -128,5 +131,48 @@ describe('sectionLeavePath, through selectTab', () => {
     release()
     await done
     assert.equal(resolved, true)
+  })
+})
+
+/* SPL-8766: channel-order.test.mjs 7 went red when Views took the second place:
+   its page was still loading when Channels was picked, and arrived after it */
+describe('the last pick wins over a section page still loading', () => {
+  const slow = () => {
+    let done
+    const navDone = new Promise((r) => { done = r })
+    return { navDone, done }
+  }
+
+  it('Channels picked while /views loads ends that navigation in the same tick', async () => {
+    const { navDone, done } = slow()
+    const { refs, calls, nav } = rig({ path: '/channel/alerts', navDone })
+    const views = nav.selectTab('views')
+    assert.deepEqual(calls.navigated, ['/xx/views'])
+    const channels = nav.railClick('channels')
+    assert.deepEqual(calls.pushed, ['/channel/alerts'], 'the address the router is on, pushed again, drops the pending one')
+    assert.equal(refs.tab.value, 'channels')
+    done()
+    await Promise.all([views, channels])
+    assert.equal(refs.tab.value, 'channels')
+    assert.deepEqual(calls.navigated, ['/xx/views'])
+  })
+
+  it('control: a pick with nothing on its way pushes nothing', async () => {
+    const { calls, nav } = rig({ path: '/channel/alerts' })
+    await nav.selectTab('views')
+    await nav.selectTab('channels')
+    assert.deepEqual(calls.pushed, [])
+  })
+
+  it('an older rail click that was still leaving changes nothing after a newer one', async () => {
+    const { navDone, done } = slow()
+    const { refs, calls, nav } = rig({ path: '/dm/HUM-2', tab: 'dm', navDone })
+    const older = nav.railClick('channels')
+    assert.deepEqual(calls.navigated, ['/channel/last'])
+    const newer = nav.selectTab('issues')
+    done()
+    await Promise.all([older, newer])
+    assert.equal(refs.tab.value, 'issues')
+    assert.deepEqual(calls.navigated, ['/channel/last', '/xx/issues'])
   })
 })

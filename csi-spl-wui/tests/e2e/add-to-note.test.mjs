@@ -32,6 +32,7 @@
 //   BASE_URL=http://127.0.0.1:4321 node tests/e2e/add-to-note.test.mjs
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
+import { pinClock } from './lib/clock.mjs'
 import { startServer } from './lib/server.mjs'
 import { CHROME_LAUNCH_ARGS } from './lib/viewport.mjs'
 
@@ -89,8 +90,10 @@ async function pickNote(p, id) {
   return { up, toast }
 }
 
-async function openPage(browser, base, width, touch) {
+async function openPage(browser, base, width, touch, pin = false) {
   const p = await browser.newPage()
+  /* the calendar draws today: pin its clock before the first goto (tests/e2e/lib/clock.mjs) */
+  if (pin) await pinClock(p)
   await p.setViewport({ width, height: touch ? 844 : 900, isMobile: touch, hasTouch: touch })
   await p.goto(`${base}/`, { waitUntil: 'networkidle2', timeout: NAV })
   await p.waitForSelector('[data-test=top-bar]', { timeout: NAV })
@@ -216,14 +219,16 @@ async function issues(browser, base) {
 /* C27: a calendar entry */
 async function calendar(browser, base, width, touch) {
   const tag = `${width}px calendar`
-  const p = await openPage(browser, base, width, touch)
+  const p = await openPage(browser, base, width, touch, true)
   await go(p, '/calendar')
   await p.waitForFunction(() => document.querySelector('[data-test=calendar-main]')?.getAttribute('data-state') === 'ready', { timeout: NAV }).catch(() => {})
-  /* the week's entry (the phone's week list) */
+  /* the week's stored entry, data-source event (the phone's week rows carry no
+     data-source): never an official day or an issue, which have no Edit
+     (red on 25 December, SPL-9489) */
   const sel = touch ? '[data-test=calweek-event]' : '[data-test=calendar-item]'
   await visible(p, sel)
   const item = await p.evaluate((sel) => {
-    const li = [...document.querySelectorAll(sel)].find((e) => e.getAttribute('data-source') !== 'issue' && e.offsetParent)
+    const li = [...document.querySelectorAll(sel)].find((e) => (e.getAttribute('data-source') ?? 'event') === 'event' && e.offsetParent)
     if (!li) return null
     li.click()
     return { id: li.getAttribute('data-id') || '' }

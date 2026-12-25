@@ -832,12 +832,13 @@ one such run waited 79 min behind a land gate. A test that sets its own
 `SPL_GATE_SLOT_DIR` still queues there; real gates queue as before. Test:
 `csi-spl-iac/src/bash/tests/gate-slot-test-sandbox.tst.sh`.
 
-Waiters are served in arrival order, with one exception: the land turn goes
+Waiters are served in three classes, arrival order inside each: the land
+turn, then priority 1 (SPL-9481, below), then the rest. The land turn goes
 first (SPL-7731). A `do_spl_push_master` push to master runs both its own gate
 before the push (SPL-7697) and the hook with `SPL_GATE_SLOT_PRIO=land`; its tickets (`q-<seq>-land` in the slot dir) go
 ahead of every other waiting ticket and take the next free slot, land tickets
-keep arrival order among themselves, and every other waiter stays FIFO
-behind them. The mark counts only with that push's live token, so a hand
+keep arrival order among themselves, and every other waiter stays behind
+them. The mark counts only with that push's live token, so a hand
 pre-gate that sets the variable still queues in arrival order; a push to any
 other branch clears it. A slot already held is never taken back: the land
 waits for the first part to end. A waiter from a tree that still has the old
@@ -854,6 +855,28 @@ queued its `orc-features` part 11th of 12 behind pre-gates of lanes that
 land later, and nothing landed for 2.5 h (2026-12-11, n=1). The waiting line
 reads `[land turn]` after the part. Test:
 `csi-spl-iac/src/bash/tests/gate-slot-land-prio.tst.sh`.
+
+A priority 1 lane's check goes next, ahead of every ordinary waiter
+(SPL-9481): on one box, 2026-12-24 (n=1 reading), a priority 1 rewrite was
+4th of 9 waiters behind less urgent checks. Its ticket is `q-<seq>-p1` and
+its waiting line reads `[priority 1]`. The priority is the first `Priority:`
+line (`1` or `PRIO-01`) of the brief the spawn recorded,
+`<spool root>/<lane id>/lifetime/brief.md`, for the lane whose worktree the
+gate runs from. No variable sets it: a forged mark or another lane's id queues
+as an ordinary waiter, and so does a tree that is no lane's, a lane with no
+brief and a brief with no such line. The record is the lane's own file, so
+this stops a stray variable, not a lane that edits its brief; a priority
+changed on the issue after the spawn is not read. A priority 1 check never
+takes the reserved land slot (below), and a held slot is never taken back.
+A tree with the lib from before it reads the ticket as an ordinary one.
+
+An ordinary waiter does not starve behind priority 1 work: after A seconds in
+line it renames its own ticket to `q-<seq>-p1` and keeps its arrival number,
+so it goes ahead of every priority 1 ticket that joined after it, never of a
+land turn. A = cnf `env.prepush.gate_slot_age_sec` (1800 s when the row is
+absent; 0 = off; `SPL_GATE_SLOT_AGE_SEC` sets it in a test's own slot dir
+only). The line for the box's one `orc-features` lock keeps two classes, land
+and the rest. Test: `csi-spl-iac/src/bash/tests/gate-slot-p1-prio.tst.sh`.
 
 Land-first orders only the waiting line, and a held slot is never taken
 back, so N slots held by review checks (each a full suite) still blocked

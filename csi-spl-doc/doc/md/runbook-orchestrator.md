@@ -598,9 +598,11 @@ never worked around.
 <a id="ws-doc-da85c12e-cacf-4bcd-a17b-867a92c9223e"></a>
 ## 7 Escalation to the owner
 
-- A question only the owner can answer goes to the topic it belongs to, as a
-  blocker, with ONE recommended action to approve with "go". Keep its
-  permalink and cite it.
+- A question with a recommended answer follows
+  `csi-spl-orc/src/bash/features/spool-install/assets/claude/claude-md/22-ui-forms-for-user-input.md`:
+  take the recommended option at once and inform the owner in the topic; only
+  its named exceptions wait as a blocker with ONE recommended action to
+  approve with "go" (keep its permalink and cite it).
 - A standing order that already decides it: apply it, report it, ask nothing.
 - An agreed spec (panel consensus) goes to build lanes without a go.
   Refactoring rounds need no go either (role spec section 1.2).

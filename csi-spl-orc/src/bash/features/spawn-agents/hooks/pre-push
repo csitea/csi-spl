@@ -100,6 +100,24 @@ while read -r _ _pp_lsha _pp_rref _pp_rsha; do
   exit 1
 done <<<"$_pp_refs"
 
+# Rebased on master (SPL-9517, owner t1 91e93445 msg eede29f4) -- before every
+# override branch, every test part and the gate slot: a pushed branch (master,
+# review/*, a lane branch) that does not hold the remote's master after ONE
+# fetch is REFUSED with the rebase command. Delete, tag, wip/*, non-branch
+# refs and a sha already on master pass; a failed fetch is refused. Only
+# SPL_PREPUSH_BEHIND_GO=<owner msg id> passes it, printed and logged;
+# SPL_PREPUSH_OVERRIDE=1 does not. The ONE copy is ppr_behind_check in the
+# pushing tree's pre-push-rebased.inc.sh, sourced here; a tree without it is
+# not asked.
+_pp_rb="$(git rev-parse --show-toplevel 2>/dev/null)/csi-spl-orc/src/bash/features/spawn-agents/lib/pre-push-rebased.inc.sh"
+if [ -r "$_pp_rb" ]; then
+  # shellcheck source=/dev/null
+  . "$_pp_rb"
+  _pp_rblog() { _pp_logline "$* remote=$_pp_remote override=$_pp_override"; }
+  # Its refusal line is the hook's last: the push worker reads it as "master moved" and rebases.
+  ppr_behind_check "${1:-origin}" _pp_rblog <<<"$_pp_refs" || exit 1
+fi
+
 # R7 review line on round rows (r11-05) -- also before every override branch:
 # a hand `git push` must not skip the check do_spl_push_master runs. The ONE
 # copy of it is _spl_push_master_unreviewed in the pushing tree's

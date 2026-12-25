@@ -267,10 +267,13 @@
 # @description row; none when the sha is on master or a lander row or brief
 # @description of the issue or the patch-id is live. REVIEW_GO_LANDER=0: off.
 # @param REVIEW_GO_MAX_AGE (optional) - minutes; older messages are not read, default 60
-# @param REVIEW_GO_REPORT (optional) - postland: print the weekly post-land verdict count and return, nothing sent
+# @param REVIEW_GO_REPORT (optional) - postland: print the weekly post-land verdict count and return, nothing sent; lost: print the approved changes nobody lands (PLAN LOST lines) from this machine's records and return, nothing sent, no lease needed
 # @param REVIEW_GO_HAND (optional) - why the holder gives this GO by hand: with REVIEW_GO_MSG, the GO of a PASS that a check held, its PASS row and its lander (spec 206 section 2.18)
 # @param REVIEW_GO_OWNER_MSG (optional) - with REVIEW_GO_HAND: the owner's message id that allows it, needed for a same-vendor review and an owner-go task
 # @param REVIEW_GO_AUTHOR (optional) - with REVIEW_GO_HAND: the author, <id>@<box>, when the reviewer's brief names none
+# @param REVIEW_GO_LOST (optional) - 1 (default) runs the lost GO check on the tick; 0 does not
+# @param REVIEW_GO_LOST_EVERY / REVIEW_GO_LOST_HOURS / REVIEW_GO_LOST_DAYS (optional) - minutes between two checks, default 15; the age of a GO it reads, from hours (2) to days (14)
+# @param REVIEW_GO_LOST_MAX (optional) - the changes one check acts on, oldest first, default 3
 # @param REVIEW_GO_MSG (optional) - one message file: check it alone, return its exit code (0 when already logged)
 # @param REVIEW_GO_REPO (optional) - the repo whose origin holds the branch, default this checkout
 # @param REVIEW_GO_FROM (optional) - the hold note's sender, default lease.conf LEASE_ORCH, else role seat 1
@@ -288,6 +291,7 @@
 # @example ./run -a do_spl_review_go
 # @example DRY_RUN=0 ./run -a do_spl_review_go
 # @example REVIEW_GO_REPORT=postland ./run -a do_spl_review_go
+# @example REVIEW_GO_REPORT=lost ./run -a do_spl_review_go
 # @example DRY_RUN=0 REVIEW_GO_MSG=<file> REVIEW_GO_HAND="<why>" REVIEW_GO_OWNER_MSG=<uuid> ./run -a do_spl_review_go
 # @example REVIEW_GO_MSG=/var/spool-hub/c-002/archive/<file>.json ./run -a do_spl_review_go
 #------------------------------------------------------------------------------
@@ -305,7 +309,8 @@ do_spl_review_go() {
   spl_lease_init ro || return 1
   spl_lease_conf
   if [[ -n "${REVIEW_GO_REPORT:-}" ]]; then
-    [[ "$REVIEW_GO_REPORT" == postland ]] || { do_log "FATAL REVIEW_GO_REPORT must be postland, got: '$REVIEW_GO_REPORT'"; return 1; }
+    [[ "$REVIEW_GO_REPORT" != lost ]] || { _spl_review_go_lost_lib && _spl_review_go_lost - "$LEASE_DIR/automation.log" 1; return; }
+    [[ "$REVIEW_GO_REPORT" == postland ]] || { do_log "FATAL REVIEW_GO_REPORT must be postland, got: '$REVIEW_GO_REPORT' (or lost, SPL-9514)"; return 1; }
     _spl_review_go_postland_report "$LEASE_DIR/automation.log"; return
   fi
   holder="$(_spl_review_go_holder)" || return 0
@@ -342,6 +347,7 @@ do_spl_review_go() {
   _spl_review_go_landed "$holder" "$log" "$dry"
   _spl_review_go_overdue "$holder" "$log" "$dry"
   _spl_review_go_pairs "$holder" "$dry"
+  _spl_review_go_lost_lib && _spl_review_go_lost "$holder" "$log" "$dry"
   do_log "OK review GO: holder $holder, $n GO(s) sent$([[ "$dry" == 1 ]] && echo ' (DRY_RUN: planned, nothing sent)')"
 }
 
@@ -354,9 +360,10 @@ _spl_review_go_pairs() {
   DRY_RUN="$2" spl_review_pair_merge "$1"
 }
 
-# _spl_review_go_lost_lib: the GO by hand (SPL-9514)
+# _spl_review_go_lost_lib: the GO by hand and the lost GO check (SPL-9514)
 _spl_review_go_lost_lib() {
   declare -F spl_review_go_hand >/dev/null || source "$PROJ_PATH/src/bash/run/spl-review-go-hand.func.sh"
+  declare -F _spl_review_go_lost >/dev/null || source "$PROJ_PATH/src/bash/run/spl-review-go-lost.func.sh"
 }
 
 # _spl_review_go_holder: the bare id of the live dispatch lease holder on this

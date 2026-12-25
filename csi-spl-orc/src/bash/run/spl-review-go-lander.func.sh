@@ -27,7 +27,8 @@
 # when a LANDER row names the sha or the patch-id, when a LANDER row of the
 # same issue names a sha not yet on origin/master (a live or queued lander),
 # or when a lander brief of the issue (`*<issue>-land*.md`, a hand-written one
-# too) names the sha or a sha not on master (or none). A brief with no Issue:
+# too: _spl_lander_brief_sha; never a `-reviewer` brief) names the sha or a sha
+# not on master. A brief with no Issue:
 # or Class: line, no discussion in any of the three (the hold names the
 # `Discussion: <uuid>` line to add), a branch not on origin, or a failed put
 # or enqueue: one hold
@@ -82,6 +83,21 @@ _spl_lander_field() {
   sed -nE "s/^$2:[[:space:]]*($3)([^A-Za-z0-9_-].*)?\$/\\1/p" "$1" 2>/dev/null | sed -n 1p
 }
 
+# _spl_lander_brief_sha <file>: 0 and the head it lands when the file is a
+# lander brief: no `-reviewer` brief, its first heading says LAND or its slug
+# ends in -land[-<sha 8>], and it names a head (a 40-hex sha, else the slug's).
+# A `*-land-train-*` brief is none (SPL-9450: a review brief of that name kept
+# a GO'd change without its lander, 2026-12-25).
+_spl_lander_brief_sha() {
+  local n="${1##*/}" s rx='-land(-([0-9a-f]{8}))?(-again)?\.md$' slug=""
+  [[ "$n" != *-reviewer.md ]] || return 1
+  if [[ "$n" =~ $rx ]]; then slug="${BASH_REMATCH[2]:--}"; fi
+  [[ -n "$slug" ]] || sed -n '/^#/{p;q;}' "$1" | grep -qE '^#+ (Lane brief: )?LAND\b' || return 1
+  s="$(grep -oE '\b[0-9a-f]{40}\b' "$1" | sed -n 1p)"
+  s="${s:-${slug#-}}"
+  [[ -n "$s" ]] && printf '%s\n' "$s"
+}
+
 # _spl_lander_disc <author brief> <reviewer brief> <task>: the lander's hub
 # discussion, the first of: the author brief's `Discussion:` (a uuid or its
 # 8-hex prefix), the reviewer brief's `Discussion:` or `Ask-Topic:`, the task
@@ -113,10 +129,8 @@ _spl_lander_skip() {
     [[ -n "$rs" ]] && ! _spl_lander_landed "$repo" "$rs" 1 && { echo "live-lander-row:${rs:0:12}"; return 0; }
   done < <(awk -v i="$issue" '$1 == "LANDER" && $7 == i {print $6}' "$log" 2>/dev/null)
   for f in "${SPAWN_PLACE_BRIEF_DIR:-$SPOOL_ROOT/dispatch/briefs}"/*"$(tr '[:upper:]' '[:lower:]' <<<"${issue//-/}")"-land*.md; do
-    [[ -f "$f" ]] || continue
+    [[ -f "$f" ]] && s="$(_spl_lander_brief_sha "$f")" || continue
     grep -q "$sha" "$f" && { echo "lander-brief:${f##*/}"; return 0; }
-    s="$(grep -oE '\b[0-9a-f]{40}\b' "$f" | sed -n 1p)"
-    [[ -z "$s" ]] && { echo "lander-brief-no-sha:${f##*/}"; return 0; }
     if git -C "$repo" cat-file -e "$s^{commit}" 2>/dev/null && _spl_lander_landed "$repo" "$s" 1; then continue; fi
     echo "lander-brief:${f##*/}"; return 0
   done
@@ -187,7 +201,9 @@ _spl_lander_brief() {
   printf 'Placement slug `%s`, queued by do_spl_review_go on the GO (no hand step, SPL-8655). Author brief: %s. Review msg: %s.\n\n' "$slug" "$abn" "$7"
   printf '## What exists\n'
   printf -- '- Branch `%s`, head `%s`: %s commit(s) on merge-base %s. Patch-id (stable) %s. Files: %s.\n' "$branch" "$sha" "$k" "${base:0:10}" "$pid" "${files:-?}"
-  if [[ -n "${_spl_review_go_gone:-}" ]]; then
+  if [[ "${_spl_review_go_gone:-}" == map ]]; then
+    printf -- '- R7: %s PASS on %s, review msg %s. %s THIS brief carries `GO %s` (SPL-9514).\n' "$6" "${sha:0:12}" "$7" "$4 is not live in the lane map, so no GO was sent to it." "$sha"
+  elif [[ -n "${_spl_review_go_gone:-}" ]]; then
     printf -- '- R7: %s PASS on %s, review msg %s; do_spl_review_go logged its PASS row; `GO %s` was not delivered to %s (spool-send rc %s: the author exited), so THIS brief carries the GO (SPL-9069).\n' "$6" "${sha:0:12}" "$7" "$sha" "$4" "$_spl_review_go_gone"
   else
     printf -- '- R7: %s PASS on %s, review msg %s; do_spl_review_go logged its PASS row and sent `GO %s` to %s, who has exited.\n' "$6" "${sha:0:12}" "$7" "$sha" "$4"

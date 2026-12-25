@@ -207,6 +207,7 @@ declare -A KEEP=(
   [rel-box-beat-cron.sh]="the box's beat: without it the box reads dead"
   [agent-login-check-cron.sh]="the Claude login is renewed in its last 20 min only: shed then, the whole fleet's login ends (SPL-9237)"
   [orch-watch-cron.sh]="an overloaded box still has to see that no orchestrator runs"
+  [lane-rebase-tick.sh]="a busy box is where branches wait: shed, no lane was rebased for up to max_shed_min (SPL-9520)"
 )
 man="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"; cnfd="$APP_ROOT/csi-spl-cnf/csi-spl"
 for e in dev prd; do
@@ -235,6 +236,23 @@ for e in dev prd; do
   [[ "$ms" =~ ^[0-9]{1,4}$ ]] && ((ms >= 1 && ms <= 1440)) &&
     pass "11 $e: the cnf sets max_shed_min $ms: a shed job runs at least once per $ms min" ||
     fail "11 $e: env.box.cpu_guard.max_shed_min is '$ms', not 1..1440"
+done
+
+# --- 11b: the switch the real cnf makes never stops the lane rebase tick -----
+# SPL-9520 (owner HUM-10, t1 91e93445: rebasing every 5 min until the branch
+# is merged): with lane-rebase-tick.sh in shed_jobs (59781b7db) a box over its
+# band skipped every tick, exactly where branches wait. The switch as the
+# guard writes it from the real cnf, then the box-cron row's command form.
+for e in dev prd; do
+  # shellcheck disable=SC2016 # yq's own $i
+  { echo "# by=cpu-guard box=t max_shed_s=3600"
+    yq ea -r '. as $i ireduce ({}; . * $i) | .env.box.cpu_guard.shed_jobs // [] | .[]' "$cnfd/all.env.yaml" "$cnfd/$e.env.yaml"; } >"$T/real-switch.$e"
+  mkdir -p "$T/lrt" "$T/locks"; printf '#!/usr/bin/env bash\necho RAN lane-rebase-tick.sh\n' >"$T/lrt/lane-rebase-tick.sh"
+  printf 'pid=1 start=%s job=lane-rebase-tick.sh\n' "$((EPOCHSECONDS - 60))" >"$T/locks/lrt-$e.lock"
+  out="$(env SPOOL_ROOT="$T/spool-cns" CRON_NO_STACK_SHED_FILE="$T/real-switch.$e" CRON_NO_STACK_ALERT_SEND_BIN=none \
+    bash "$CNS" "$T/locks/lrt-$e.lock" /bin/bash "$T/lrt/lane-rebase-tick.sh" 2>&1)"
+  [[ "$out" == *"RAN lane-rebase-tick.sh"* && "$out" != *SHED* ]] &&
+    pass "11b $e: a box over its band still runs the lane rebase tick" || fail "11b $e: the guard's switch stops the lane rebase tick: $out"
 done
 
 # --- 12: UNDO only after undo_after_samples ticks in a row under low ----------

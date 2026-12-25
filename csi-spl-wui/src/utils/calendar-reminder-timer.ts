@@ -1,5 +1,5 @@
 // Spec 089 T006 (owner D4): the calendar reminder timer, its own chunk.
-// plugins/calendar-reminders.client.ts loads it once the app is ready and
+// utils/background-late.ts loads it once the app is ready and
 // the session is in. It reads the viewer's reminders (GET
 // /v1/calendar/reminders, the last and next 24 h) on start, on focus, after
 // a calendar change and hourly, and sets ONE browser timer for the next one

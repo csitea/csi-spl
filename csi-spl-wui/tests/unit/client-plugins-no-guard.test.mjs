@@ -24,7 +24,7 @@ const PINNED = ['error-journal.client.ts']
 
 const CLEANED = [
   'chunk-reload.client.ts',
-  'event-log.client.ts',
+  'background-late.client.ts',
   'lobby-warm.client.ts',
   'preferred-locale.client.ts',
   'preferred-theme.client.ts',

@@ -19,7 +19,7 @@
  * The linker's onPast hears of a key past the bound, so the caller can
  * re-read last_number: an issue filed after sign-in then links (R7 W2).
  *
- * Loaded lazily (plugins/issue-links.client.ts) and reached through
+ * Loaded lazily (utils/background-late.ts) and reached through
  * utils/issue-link-hook.mjs, so the initial chunk does not grow. Pure: node
  * tests import this file directly.
  */

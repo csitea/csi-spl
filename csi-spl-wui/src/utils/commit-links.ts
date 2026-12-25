@@ -16,7 +16,7 @@
  * hex right after a word that names an id (topic, msg, task, ask, poll, form:
  * ID_WORD_RE).
  *
- * Loaded lazily (plugins/commit-links.client.ts) and reached through
+ * Loaded lazily (utils/background-late.ts) and reached through
  * utils/commit-link-hook.mjs, so the initial chunk does not grow. Pure: node
  * tests import this file through importTs.
  */

@@ -54,8 +54,51 @@ Because `200.html` (`ci_initial_gzip_kb` = `154.0 KB`) has only **0.6 KB** headr
 
 ```markdown
 | B2-0 | SPL-7597 lazy-load Batch 2 baseline & candidate measurement (`lazy-load-batch2-2026-12-22.md`) | a-882 | **done** (investigation only) | `1835ae18b8` (`nuxt generate` mock `en`, Node `v22.24.0`, `perf-budget.py`, `n = 1`): `200.html` `154.0 KB` (3 chunks <= `154.6`), `index.html` `327.2 KB` (105 chunks <= `348.5`), 0 chunk cycles |
-| B2-1 | Entry headroom: deferred `calendar-reminders` / `event-log` / `perf-rum` plugins (`ErrorSnackbar` stays eager/static per `SPL-4524`) | TBD | planned | target `-1.0 .. -2.0 KB` on `200.html` (`ci_initial_gzip_kb`) |
+| B2-1 | Entry headroom: the `calendar-reminders` / `event-log` / `perf-rum` plugin bodies, plus `doc-path-links`, `commit-links` and `issue-links`, in one late chunk (`utils/background-late.ts`, asked by `plugins/background-late.client.ts` after `onNuxtReady`; each part starts on its own). `session-recover`, `pwa` and `build-watch` stay plugins: they repair a page; `ErrorSnackbar` stays eager/static per `SPL-4524` | c-855, c-898 | built (`SPL-9495`, round 2) | measured, section 5: `200.html` `158,037 B` -> `157,217 B` (**-820 B**, `154.3` -> `153.5 KB`), entry chunk `96,436 B` -> `95,616 B`; `index.html` `327.7` -> `327.2 KB`; 0 chunk cycles |
 | B2-2 | i18n `te()` pitfall fix (`poll.chat`, `await_reply.spin` in `i18n-first-screen.mjs`) + on-demand toasts/menus (`ON_DEMAND_COMPONENTS`) | TBD | planned | target `-0.8 .. -1.2 KB` on `index.html` (`BLOO8MFO.js`) |
 | B2-3 | Lazy `useMove` / `topic-archive` / `useDragReorder` + `MergeConfirmDialog` + `UiDialog`/`UiConfirm` fallout (undo toasts + `UndoSnackbar.vue` stay eager per `CLE-77840`) | TBD | planned | target `-11.6 .. -12.6 KB` on `index.html` |
 | B2-4 | Lazy `UserMenu` / `TenantDropBox` dropdowns + `SidebarRowMenu` + `MentionList` | TBD | planned | target `-9.6 .. -12.2 KB` on `index.html` |
 ```
+
+## 5. B2-1 measured (SPL-9495, 2026-12-25)
+
+Tree `7eeb70dc0c` (`origin/master`) against the SPL-9495 head of round 2,
+same build as section 1 (node `v22.24.0`, wf 10 generate env with its
+`NUXT_PUBLIC_REPO_*` values, each side stamped with a commit as wf 10 builds
+it, `perf-budget.py bundle`, `n = 1` per side).
+Bytes are Node `zlib.gzipSync` (level 6) of each `200.html` chunk.
+
+| | `7eeb70dc0c` | SPL-9495 | change |
+|---|---:|---:|---:|
+| `ci_initial_gzip_kb` (`200.html`, 3 chunks) | `154.3 KB` (`158,037 B`) | `153.5 KB` (`157,217 B`) | **-820 B** |
+| entry chunk | `96,436 B` | `95,616 B` | `-820 B` |
+| `ci_home_gzip_kb` (`index.html`) | `327.7 KB` | `327.2 KB` | `-0.5 KB` |
+| chunk cycles | 0 | 0 | |
+
+- In the late chunk: calendar reminders, the event-log shipper, the timing
+  collector, doc path links, commit links and issue links. The commit and
+  issue link hooks (`utils/commit-link-hook.mjs`, `utils/issue-link-hook.mjs`)
+  hold their provider in a ref, so a body rendered before the chunk arrives
+  re-renders once it links.
+- Each part starts on its own (`startPart`): a throw in one is noted in the
+  error journal (`source: 'background'`, the part's name) and the others
+  start.
+- A late chunk that does not load (a stale tab, a weak network) reloads
+  nothing and shows nothing: `quietChunk` (`utils/chunk-reload.ts`) names its
+  error, and chunk-reload's two reload paths (`vite:preloadError`,
+  `app:chunkError`) wait one task and skip a named error. Every other failed
+  lazy import still reloads the tab once. Only a JS failure is quiet: a CSS
+  preload failure still reloads, and no quiet import loads CSS.
+- Round 1 (c1cc0fef1f, `-959 B`) also moved session recover and the PWA's
+  manifest + service worker with its stale-shell check. Its review (R7 FAIL 1)
+  found that a failed late chunk then left an empty shell where master
+  recovered it, and lost the stale-shell reload. Both are plugins of their own
+  again: nothing that repairs a page waits for a chunk that may not arrive.
+- Of the candidates left after round 1, commit links and issue links moved
+  (their share alone was not measured). Not moved: `build-watch.client.ts`
+  (a failed quiet chunk would silence the new-build check) and
+  `notify-open.client.ts` (a person waits on a tapped alert). Short of
+  `1.0 KB` by `204 B`; the holder accepts a smaller saving, not a lost
+  behaviour.
+- `ErrorSnackbar.vue`, `PlainErrorNotice.vue`, the three undo toasts and
+  `UndoSnackbar.vue` stay eager.

@@ -1,4 +1,4 @@
-// The lazy half of plugins/issue-links.client.ts (HUM-10, t1 0f2ed820): the
+// The lazy half of the issue links of utils/background-late.ts (HUM-10, t1 0f2ed820): the
 // workspace's issue prefix and last_number (SPL-4788: a key past it stays
 // text) come from the hub's issue list (one row asked)
 // once the session is in; a workspace with no issues, or a refused read,

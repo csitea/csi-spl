@@ -1,7 +1,7 @@
 /**
  * Where the renderers find the doc-path linker (SPL-1592, utils/doc-paths.mjs).
  * The list of docs is asked once, the first time a rendered text could hold
- * a doc path (plugins/doc-path-links.client.ts registers the loader); a body
+ * a doc path (utils/background-late.ts registers the loader); a body
  * on screen reads docPathEpoch, so it links when the list arrives. Until
  * then, with no loader, and in a unit test, a path stays text. Kept apart so
  * the initial chunk carries only this.

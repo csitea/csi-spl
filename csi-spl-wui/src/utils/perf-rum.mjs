@@ -3,7 +3,7 @@
 // The real-user timing collector (spec 066, lane L5): what people FEEL, timed
 // in their own browser and sent to POST /v1/perf/samples (hub, lane L2).
 //
-// Pure: no Vue, no Nuxt. The plugin (plugins/perf-rum.client.ts) imports it
+// Pure: no Vue, no Nuxt. The late chunk (utils/background-late.ts) imports it
 // after onNuxtReady and calls startPerfRum; until then, and whenever RUM is
 // off, perfMark() is a no-op.
 //

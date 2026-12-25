@@ -42,10 +42,13 @@ describe('Event log: a Monitoring tab, no rail tab (SPL-3250)', () => {
   })
 
   it('the shipper plugin feeds from the journal and follows the session', () => {
-    const src = read('src/plugins/event-log.client.ts')
+    const src = read('src/utils/background-late.ts')
     assert.match(src, /bindShipperToJournal\(shipper, \{ getErrors, subscribeErrors \}\)/)
     assert.match(src, /session: \(\) => session\.state/)
     assert.match(src, /shipper\.sessionChanged\(\)/)
-    assert.equal(/noteError/.test(src.replace(/^\s*\/\/.*$/gm, '')), false, 'the plugin never writes the journal')
+    /* SPL-9495: the file holds other parts too; the shipper's own function never writes */
+    const shipper = src.slice(src.indexOf('function startEventLog('), src.indexOf('\nfunction ', src.indexOf('function startEventLog(') + 1))
+    assert.match(shipper, /createEventShipper/)
+    assert.equal(/noteError/.test(shipper.replace(/^\s*\/\/.*$/gm, '')), false, 'the shipper never writes the journal')
   })
 })

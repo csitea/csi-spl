@@ -92,16 +92,17 @@ describe('calendar reminders: the mock answers the 6.1 shapes', () => {
 
 describe('calendar reminders: no agent, AI, spool message or notification (D4)', () => {
   const TIMER = 'src/utils/calendar-reminder-timer.ts'
-  const files = ['src/utils/calendar-reminders.mjs', 'src/plugins/calendar-reminders.client.ts', TIMER, 'src/components/CalendarReminderPopup.vue']
+  const files = ['src/utils/calendar-reminders.mjs', 'src/utils/background-late.ts', TIMER, 'src/components/CalendarReminderPopup.vue']
   it('reads only GET /v1/calendar/reminders', () => {
     assert.match(read(TIMER), /\/v1\/calendar\/reminders/)
     for (const f of files) {
-      const src = read(f)
+      /* SPL-9495: the late chunk holds other background parts too (the PWA's worker); the reminder path is its calendar function */
+      const src = f === 'src/utils/background-late.ts' ? read(f).match(/\nfunction startCalendarReminders[\s\S]*?\n\}\n/)[0] : read(f)
       assert.doesNotMatch(src, /sendMessage|\/v1\/messages|\/v1\/notes|notify|Notification\(|serviceWorker|method:\s*['"](POST|PUT|PATCH|DELETE)/i, f)
     }
   })
   it('keeps the shell small: the plugin loads the timer lazily, the timer loads the pop-up lazily', () => {
-    const plugin = read('src/plugins/calendar-reminders.client.ts')
+    const plugin = read('src/utils/background-late.ts')
     assert.match(plugin, /import\('~\/utils\/calendar-reminder-timer'\)/)
     assert.doesNotMatch(plugin, /^import (?!type ).*calendar-reminder/m)
     const timer = read(TIMER)

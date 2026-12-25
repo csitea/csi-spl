@@ -6,7 +6,9 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { importTs } from './lib/load-ts.mjs'
-const { RELOAD_GUARD_MS, isChunkLoadError, onPreloadError, onUnhandledChunkError, shouldReload } = await importTs('src/utils/chunk-reload.ts')
+const { RELOAD_GUARD_MS, isChunkLoadError, onPreloadError, onUnhandledChunkError, quietChunk, shouldReload } = await importTs('src/utils/chunk-reload.ts')
+/* SPL-9495: the reload waits one task (reloadUnlessQuiet) */
+const nextTask = () => new Promise((r) => setTimeout(r, 0))
 
 const WUI = join(dirname(fileURLToPath(import.meta.url)), '../..')
 
@@ -64,6 +66,7 @@ describe('chunk reload', () => {
     const { win, reloads } = armedWindow()
     const boom = new TypeError('Failed to fetch dynamically imported module: https://example.com/_nuxt/x.js')
     await assert.rejects(vitePreload(win, () => Promise.reject(boom)), boom)
+    await nextTask()
     assert.deepEqual(reloads, ['preload'])
   })
   it('a .then() on the failed import never runs, so no TypeError page error', async () => {
@@ -77,12 +80,14 @@ describe('chunk reload', () => {
   it('a failed JS dep preload rejects too', async () => {
     const { win, reloads } = armedWindow()
     await assert.rejects(vitePreload(win, () => Promise.resolve({ ok: 1 }), [Promise.reject(new Error('Unable to preload x.js'))]))
+    await nextTask()
     assert.deepEqual(reloads, ['preload'])
   })
   it('a failed CSS preload is cancelled: the module still loads (Nuxt does the same)', async () => {
     const { win, reloads } = armedWindow()
     const m = await vitePreload(win, () => Promise.resolve({ ok: 1 }), [Promise.reject(new Error('Unable to preload CSS for /_nuxt/a.css'))])
     assert.deepEqual(m, { ok: 1 })
+    await nextTask()
     assert.deepEqual(reloads, ['preload'])
   })
   it('CONTROL: cancelling a JS failure (the old listener) resolves the import to undefined', async () => {
@@ -90,6 +95,26 @@ describe('chunk reload', () => {
     win.addEventListener('vite:preloadError', (ev) => ev.preventDefault())
     const m = await vitePreload(win, () => Promise.reject(new TypeError('Failed to fetch dynamically imported module: x')))
     assert.equal(m, undefined)
+  })
+  // SPL-9495: a late chunk the tab goes on without (utils/background-late.ts)
+  it('a quietChunk failure resolves undefined and never reloads', async () => {
+    const { win, reloads } = armedWindow()
+    const m = await quietChunk(vitePreload(win, () => Promise.reject(new TypeError('Failed to fetch dynamically imported module: x'))))
+    assert.equal(m, undefined)
+    await nextTask()
+    assert.deepEqual(reloads, [])
+  })
+  it('CONTROL: the same failure without quietChunk reloads once; another import still reloads beside a quiet one', async () => {
+    const { win, reloads } = armedWindow()
+    const loud = vitePreload(win, () => Promise.reject(new TypeError('Failed to fetch dynamically imported module: y')))
+    await quietChunk(vitePreload(win, () => Promise.reject(new TypeError('Failed to fetch dynamically imported module: z'))))
+    await assert.rejects(loud)
+    await nextTask()
+    assert.deepEqual(reloads, ['preload'])
+  })
+  it('the plugin sends app:chunkError through the same quiet check', () => {
+    const src = readFileSync(join(WUI, 'src/plugins/chunk-reload.client.ts'), 'utf8')
+    assert.match(src, /'app:chunkError', \(\{ error \}\) => reloadUnlessQuiet\(error, reloadOnce\)/)
   })
   it('an uncaught chunk rejection takes the reload path and is marked handled; others are left alone', () => {
     const reloads = []

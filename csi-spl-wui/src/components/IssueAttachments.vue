@@ -3,7 +3,8 @@
      file of the open issue in one place, from its description and its
      comments, newest first, each once (utils/issue-files.ts issueFileList).
      It collapses with SPL-9230's control and stored state (IssueFoldToggle,
-     useIssueFolds), collapsed at first on a phone. While the comments are
+     useIssueFolds), collapsed at first on a phone; a file attached here opens
+     it (SPL-9505), so the person sees the file. While the comments are
      still being read, or when that failed, it says so: no count and no list,
      never a part of the files as if it were all. Collapsed, the cards are not
      rendered, so no picture is downloaded. The attach button stores a file
@@ -76,7 +77,8 @@ const props = defineProps<{
   /** scrolls to the comment in the dialog; false = it is not on screen here */
   showComment: (msgId: string) => Promise<boolean>
 }>()
-const emit = defineEmits<{ toggle: [], retry: [] }>()
+/* attached: a file from this section's button is stored */
+const emit = defineEmits<{ toggle: [], retry: [], attached: [] }>()
 const { t } = useI18n({ useScope: 'global' })
 const localePath = useLocalePath()
 
@@ -91,6 +93,7 @@ watch(picked, async (list) => {
   attachFailed.value = false
   try {
     await props.attach(list)
+    emit('attached')
   } catch {
     attachFailed.value = true
   } finally {

@@ -4,7 +4,8 @@
 // newest first, each once, with who and when; a file of a comment links to
 // that comment; the section's own button attaches one; the X removes one. The
 // list follows without a reload. It collapses with SPL-9230's control, and a
-// reload keeps that; on a phone it is collapsed at first.
+// reload keeps that; on a phone it is collapsed at first, and a file attached with
+// its button opens it (SPL-9505).
 //
 //   BASE_URL=<generated bundle> pnpm run test:e2e issue-attachments
 //   SHOT_DIR=<dir> ... keeps the screenshots there
@@ -221,9 +222,8 @@ async function phoneCase(browser, base) {
   await counts(p, 1)
   const s1 = await section(p)
   await p.$eval('[data-test=issues-files]', (el) => el.scrollIntoView({ block: 'center' }))
-  await p.screenshot({ path: `${shot}/spl-9233-collapsed-390.png` })
-  ok('14 390: collapsed at first, a file added there counts', s0.expanded === 'false' && s1.count === '1' && !s1.rows.length, { s0, s1 })
-  await p.click(TOGGLE)
+  await p.screenshot({ path: `${shot}/spl-9233-attached-390.png` })
+  ok('14 390: collapsed at first, a file added there opens it (SPL-9505)', s0.expanded === 'false' && s1.expanded === 'true' && s1.count === '1' && names(s1).join() === 'phone.txt', { s0, s1 })
   await p.waitForSelector(`${LIST} [data-test=issues-files-row]`, { visible: true, timeout: 5000 }).catch(() => null)
   const s2 = await section(p)
   const box = await p.evaluate((t) => {

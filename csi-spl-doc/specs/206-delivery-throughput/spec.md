@@ -1358,6 +1358,38 @@ rinse and repeat with this up to 3 times".
   still carry the run's writer from its backup; refused while a later run
   is open (newest first).
 
+#### 2.14.1 The priority triage shift (SPL-9556)
+
+Owner HUM-10, t1 `e2be0424`, 2026-12-25 (msgs `2019b18e`, `1f19181b`):
+"perform the shift by one which we did in the past", "we should be having a
+shell action for that as well".
+
+- **Today (before)**: 2.14 pins ONE issue and refuses when another stays at
+  1. Its trial of 2026-12-25 11:06Z refused on the paused queue row
+  `7dd0c9ef`: its discussion is archived at priority 1, the shift leaves
+  archived discussions out and step A takes queued rows only.
+- **Target**: `cd csi-spl-orc && ENV=<env> TRIAGE_KEEP_FILE=<keys, one per
+  line> TRIAGE_OWNER_MSG=<owner msg id> ./run -a do_spl_priority_triage_shift`
+  (`csi-spl-orc/src/bash/run/spl-priority-triage-shift.func.sh`, SQL
+  `csi-spl-orc/src/sql/unstuck-the-queue/triage.sql`). In one transaction,
+  all workspaces: the kept issues are at 1, every other open issue goes n+1
+  once (5 stays 5, 0 stays 0). A discussion stays at 1 only when all its open
+  issues are kept; a split one shifts and its kept issues get their own 1, so
+  a new issue there takes 2. A waiting queue row ranks as its issue does,
+  read as the hub reads it (own, brief, discussion), held by its `After:` or
+  not, its discussion archived or not; an own 5 stays 5. Role seats and ci
+  rows are untouched, no lane is paused.
+- **Rule it keeps**: S2, as 2.14. An unknown, closed or doubled key refuses
+  the run by name; DRY_RUN=0 needs the same keep list and the counts of a
+  trial of the last 60 minutes; the read-back commits only when the open
+  issues at 1 are the keep list and no waiting row of another issue ranks 1.
+  Backups, the ledger, the limit of 3 open runs and the notes are 2.14's; the
+  run stays open while one of its kept issues is.
+- **Measure**: the trial's PLAN, LEVEL, SPLIT and RANK1 lines; the test
+  `csi-spl-orc/src/bash/tests/spl-priority-triage-shift.tst.sh`.
+- **Undo**: 2.14's undo action with the run id the run prints. It puts back
+  every priority nobody changed since and names each one it left (LEFT).
+
 ### 2.15 F15: smaller lanes, docs and tests without R7, stacked lanes (SPL-8404)
 
 Owner HUM-10, topic `83a983d9`: "Enforce micro-PRs behind feature flags ...

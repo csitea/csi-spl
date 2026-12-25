@@ -69,7 +69,7 @@
 # @example ENV=prd UNSTUCK_ISSUE=SPL-8402 UNSTUCK_OWNER_MSG=<uuid> AGENT_ID=c-001 DRY_RUN=0 ./run -a do_spl_unstuck_the_queue
 #------------------------------------------------------------------------------
 do_spl_unstuck_the_queue() {
-  _spl_unstuck_banner
+  _spl_unstuck_banner "${BASH_SOURCE[0]}"
   do_require_bin psql jq flock || return 1
   local key="${UNSTUCK_ISSUE:-}" msg="${UNSTUCK_OWNER_MSG:-}" dry=1 dir lock rc=0
   [[ "$key" =~ ^([A-Z][A-Z0-9]{0,9})-([1-9][0-9]{0,8})$ ]] ||
@@ -101,10 +101,10 @@ _spl_unstuck_main() {  # KEY MSG DRY DIR
     (( dry )) && { _spl_unstuck_tell_list "$dir/$run"; return 0; }
     _spl_unstuck_tell "$dir/$run" "$key" "$msg"; return
   fi
-  plan="$dir/plan-$ENV-$key-$msg.txt"
+  plan="$dir/plan-$ENV-$(_spl_unstuck_label "$key")-$msg.txt"
   if (( ! dry )); then
     [[ -s "$plan" ]] && (( $(date +%s) - $(stat -c %Y "$plan") <= ${UNSTUCK_PLAN_MAX_MIN:-60} * 60 )) ||
-      { do_log "FATAL DRY_RUN=0 needs a dry run of $key on owner msg $msg in the last ${UNSTUCK_PLAN_MAX_MIN:-60} min: run it with DRY_RUN=1 first and read it"; return 1; }
+      { do_log "FATAL DRY_RUN=0 needs a dry run of $(_spl_unstuck_label "$key") on owner msg $msg in the last ${UNSTUCK_PLAN_MAX_MIN:-60} min: run it with DRY_RUN=1 first and read it"; return 1; }
   fi
   do_spl_cloud_cnf || return 1
   do_gcp_pin_account "$SPL_CNF" || return 1
@@ -118,14 +118,14 @@ _spl_unstuck_main() {  # KEY MSG DRY DIR
 # row, notes and undo line. In the proxy's shell (SPL_PROXY_DSN).
 _spl_unstuck_run() {
   local key="$SPL_UNSTUCK_KEY" dry="$SPL_UNSTUCK_DRY" dir="$SPL_UNSTUCK_LEDGER" run bk="/dev/null" out expect=""
-  run="unstuck-$(date -u +%Y%m%dT%H%M%SZ)-$key"
+  run="unstuck-$(date -u +%Y%m%dT%H%M%SZ)-$(_spl_unstuck_label "$key")"
   if (( ! dry )); then
     bk="${SPL_UNSTUCK_BACKUP_ROOT:-/var/tmp}/$run"
     (umask 077; mkdir -p "$bk") || { do_log "FATAL cannot create the backup dir $bk: nothing was written"; return 1; }
     expect="$(cat "$SPL_UNSTUCK_PLAN")"
   fi
   out="$(_spl_unstuck_psql "$key" "$dry" "$expect" "$bk")"; local rc=$?
-  _spl_unstuck_report "$out"
+  if [[ "$key" == +* ]]; then _spl_triage_report "$out"; else _spl_unstuck_report "$out"; fi
   _spl_unstuck_close "$dir" "$out" "$dry"
   if (( rc != 0 )); then
     do_log "FATAL the unstuck statement failed or was refused on $ENV (nothing was committed): $(grep -E 'ERROR|FATAL' <<<"$out" | sed -n 1,3p)"
@@ -135,7 +135,7 @@ _spl_unstuck_run() {
   if (( dry )); then
     grep $'^PLAN\t' <<<"$out" | cut -f2 >"$SPL_UNSTUCK_PLAN"
     _spl_unstuck_tell_list "" "$out"
-    do_log "OK DRY_RUN rolled back: nothing was written. To apply it (owner's order only): ENV=$ENV UNSTUCK_ISSUE=$key UNSTUCK_OWNER_MSG=$SPL_UNSTUCK_MSG AGENT_ID=<your id> DRY_RUN=0 ./run -a do_spl_unstuck_the_queue"
+    do_log "OK DRY_RUN rolled back: nothing was written. To apply it (owner's order only): ${SPL_UNSTUCK_AGAIN:-ENV=$ENV UNSTUCK_ISSUE=$key UNSTUCK_OWNER_MSG=$SPL_UNSTUCK_MSG AGENT_ID=<your id> DRY_RUN=0 ./run -a do_spl_unstuck_the_queue}"
     return 0
   fi
   grep -qx COMMITTED <<<"$out" || { do_log "FATAL $ENV: no COMMITTED line: treat it as not applied and read the output above"; return 1; }
@@ -150,12 +150,25 @@ _spl_unstuck_run() {
 
 # One run.sql transaction; prints its lines (and its error), returns psql's code.
 _spl_unstuck_psql() {  # KEY DRY EXPECT BACKUP_DIR
-  local bk="$4" f_tp=/dev/null f_is=/dev/null f_fa=/dev/null
-  [[ "$bk" == /dev/null ]] || { f_tp="$bk/topic_priorities.before.csv"; f_is="$bk/issues.before.csv"; f_fa="$bk/fleet_asks.before.csv"; }
+  local bk="$4" f_tp=/dev/null f_is=/dev/null f_fa=/dev/null f_ia=/dev/null sql=run
+  [[ "$1" == +* ]] && sql=triage
+  [[ "$bk" == /dev/null ]] || { f_tp="$bk/topic_priorities.before.csv"; f_is="$bk/issues.before.csv"; f_fa="$bk/fleet_asks.before.csv"; f_ia="$bk/issues.after.csv"; }
   (umask 077; spl_pg_env "$SPL_PROXY_DSN" psql -X -q -At -F $'\t' -v ON_ERROR_STOP=1 \
-    -v prefix="${1%-*}" -v num="${1##*-}" -v by="$SPL_UNSTUCK_MSG unstuck-the-queue" -v dry="$2" -v expect="$3" \
-    -v bk_tp="$f_tp" -v bk_is="$f_is" -v bk_fa="$f_fa" -v ledger_keys="${SPL_UNSTUCK_OPEN_KEYS:-}" \
-    -f "$PROJ_PATH/src/sql/unstuck-the-queue/run.sql" </dev/null 2>&1)
+    -v prefix="${1%-*}" -v num="${1##*-}" -v keep="$1" -v by="$(_spl_unstuck_by "$1" "$SPL_UNSTUCK_MSG")" -v dry="$2" -v expect="$3" \
+    -v bk_tp="$f_tp" -v bk_is="$f_is" -v bk_fa="$f_fa" -v bk_ia="$f_ia" -v ledger_keys="${SPL_UNSTUCK_OPEN_KEYS:-}" \
+    -f "$PROJ_PATH/src/sql/unstuck-the-queue/$sql.sql" </dev/null 2>&1)
+}
+
+# KEY in a file name and a run id. A triage run's key is its whole keep list
+# (+SPL-1+SPL-2: the ledger closes the run when none of them is open any more).
+_spl_unstuck_label() {  # KEY
+  [[ "$1" == +* ]] || { printf '%s' "$1"; return 0; }
+  printf 'triage-%s' "$(printf '%s' "$1" | sha256sum | cut -c1-8)"
+}
+
+# The writer a run leaves on every row, "<owner msg id> <action>".
+_spl_unstuck_by() {  # KEY MSG
+  if [[ "$1" == +* ]]; then printf '%s priority-triage-shift' "$2"; else printf '%s unstuck-the-queue' "$2"; fi
 }
 
 # The run's lines, for the agent who reads it.
@@ -178,8 +191,8 @@ _spl_unstuck_report() {  # OUT
 }
 
 # The header block above, printed at the start of every run.
-_spl_unstuck_banner() {
-  sed -n 's/^# @description \{0,1\}//p' "${BASH_SOURCE[0]}"
+_spl_unstuck_banner() {  # FILE
+  sed -n 's/^# @description \{0,1\}//p' "$1"
   echo "------------------------------------------------------------------------------"
 }
 
@@ -209,8 +222,11 @@ _spl_unstuck_close() {  # DIR OUT DRY
 # address once per run (<run dir>/told.tsv), so the same inputs again send
 # only what failed. A failed send is listed, never undoes the COMMIT.
 _spl_unstuck_tell() {  # RUN_DIR KEY MSG
-  local rd="$1" key="$2" msg="$3" head addr seen="" sent=0 failed=() agent box issue old new role body
+  local rd="$1" key="$2" msg="$3" head step queue addr seen="" sent=0 failed=() agent box issue old new role body
+  queue="Queued rows at priority 2 and lower wait behind $key (PRIO-01 first)"
+  step=" Finish or park your current step as your brief says; ${queue/#Q/q}."
   head="FLEET PRIORITY SHIFT: a new fleet blocker $key \"$(cat "$rd/title" 2>/dev/null)\" was found and is now the only priority 1 (owner msg $msg)."
+  [[ "$key" == +* ]] && { { IFS= read -r head; IFS= read -r step; IFS= read -r queue; } < <(_spl_triage_note "$key" "$msg"); key="$(_spl_unstuck_label "$key")"; }
   touch "$rd/told.tsv"
   while IFS=$'\t' read -r _ agent box issue old new role; do
     addr="$agent@$box"
@@ -219,10 +235,10 @@ _spl_unstuck_tell() {  # RUN_DIR KEY MSG
     if (( role )); then body="$head Your lane $issue is a role seat: it stays at priority 1 (FYI)."
     else body="$head Your lane $issue moved from priority $old to $new."
     fi
-    body+=" Finish or park your current step as your brief says; queued rows at priority 2 and lower wait behind $key (PRIO-01 first)."
+    body+="$step"
     _spl_unstuck_send_once "$rd" "$addr" "$key" "$body" && sent=$((sent + 1)) || failed+=("$addr")
   done <"$rd/tell.tsv"
-  body="$head Run $(basename "$rd") on $ENV: $sent lane agent(s) told${failed[*]:+, NOT reached: ${failed[*]}}. Queued rows at priority 2 and lower wait behind $key (PRIO-01 first); running lanes were told, not stopped."
+  body="$head Run $(basename "$rd") on $ENV: $sent lane agent(s) told${failed[*]:+, NOT reached: ${failed[*]}}. $queue; running lanes were told, not stopped."
   for addr in "$(_spl_unstuck_holder)" orchestrator; do
     [[ -n "$addr" ]] || continue
     _spl_unstuck_send_once "$rd" "$addr" "$key" "$body" || failed+=("$addr")
@@ -262,5 +278,5 @@ _spl_unstuck_tell_list() {  # RUN_DIR [OUT]
   fi
   awk -F'\t' -v told="$(cat "$1/told.tsv" 2>/dev/null)" 'BEGIN { n = split(told, t, "\n"); for (i = 1; i <= n; i++) done[t[i]] = 1 }
     !done[$2 "@" $3] && !seen[$2 "@" $3]++ { printf "WOULD-TELL %s@%s lane %s: priority %s -> %s%s\n", $2, $3, $4, $5, $6, ($7 == 1 ? " (role seat, stays 1)" : "") }' <<<"$rows"
-  printf 'WOULD-TELL the dispatch lease holder %s and the orchestrator (task dispatch-unstuck-%s)\n' "$(_spl_unstuck_holder)" "${SPL_UNSTUCK_KEY:-$UNSTUCK_ISSUE}"
+  printf 'WOULD-TELL the dispatch lease holder %s and the orchestrator (task dispatch-unstuck-%s)\n' "$(_spl_unstuck_holder)" "$(_spl_unstuck_label "${SPL_UNSTUCK_KEY:-$UNSTUCK_ISSUE}")"
 }

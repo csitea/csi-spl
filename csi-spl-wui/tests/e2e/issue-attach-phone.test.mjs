@@ -31,7 +31,11 @@ const shot = process.env.SHOT_DIR || tmp
 const FILE = join(tmp, 'made-up-photo.bin')
 writeFileSync(FILE, Buffer.alloc(5 * 1024 * 1024, 7))
 const NAME = 'made-up-photo.bin'
+/* true or false: only for a wait whose answer is part of a check */
 const wait = (p, fn, ...args) => p.waitForFunction(fn, { timeout: 8000 }, ...args).then(() => true, () => false)
+/* a step the case cannot go on without: a timeout throws and names it */
+const must = (p, what, fn, ...args) => p.waitForFunction(fn, { timeout: 8000 }, ...args)
+  .catch((e) => { throw new Error(`openIssue: waited for ${what}: ${e && e.message}`) })
 
 async function openIssue(browser, base, theme, title) {
   const p = await (await browser.createBrowserContext()).newPage()
@@ -44,13 +48,24 @@ async function openIssue(browser, base, theme, title) {
       localStorage.setItem('spool-theme', t)
     } catch { /* private mode */ }
   }, theme)
-  await p.goto(base + '/issues', { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  const res = await p.goto(base + '/issues', { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  if (!res?.ok()) throw new Error(`openIssue: GET /issues answered ${res ? res.status() : 'nothing'}`)
   await applyViewport(p, VP)
   await (await p.waitForSelector('[data-test=issues-new]', { visible: true, timeout: NAV_TIMEOUT })).tap()
   await p.waitForSelector('[data-test=issues-detail-title]', { visible: true, timeout: 5000 })
   await p.type('[data-test=issues-detail-title]', title)
+  /* the lazy Discussions block (pages/issues.vue:805) sits above Create (:807)
+     and pushes it down 155 px when it arrives: a tap in that moment lands on
+     the block's heading and no issue is created */
+  await must(p, 'the Discussions block above Create to be in place', () => document.querySelector('[data-test=issues-detail] [data-test=issue-discussions]')?.getBoundingClientRect().height > 0)
   await (await p.waitForSelector('[data-test=issues-create]')).tap()
-  await wait(p, () => document.querySelector('[data-test=issues-files-count]')?.textContent.trim() === '0')
+  await must(p, `the created issue "${title}" to be shown`, (name) => {
+    const key = document.querySelector('[data-test=issues-detail-key]')?.textContent.trim()
+    return Boolean(key && new URL(location.href).searchParams.get('issue') === key
+      && document.querySelector('[data-test=issues-detail-title]')?.value === name
+      && document.querySelector('[data-test=issues-detail-rendered]')?.getBoundingClientRect().height > 0)
+  }, title)
+  await must(p, 'its Attachments section to count 0 files', () => document.querySelector('[data-test=issues-files-count]')?.textContent.trim() === '0')
   return { p, errors }
 }
 async function tap(p, sel) {

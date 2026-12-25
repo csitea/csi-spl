@@ -343,7 +343,9 @@ printf '#!/bin/sh\necho "base=$PRE_PUSH_BASE slot=${PRE_PUSH_SLOT_PARTS-UNSET}" 
 chmod +x "$T/rr-gate.sh"
 rr() {  # one review-ready run; its line on stdout
   : >"$T/rr.calls"
-  ( unset AGENT_ID; REVIEW_READY_TREE="$R" REVIEW_READY_BASE=origin/master REVIEW_READY_GATE="$T/rr-gate.sh" \
+  # spl-review-standing loads the real classifier (SPL-9257): dropped here, so
+  # AUTHOR_SUMMARY_CLASSIFIER above holds and the fixture's tier is not cross-checked
+  ( unset AGENT_ID; unset -f spl_risk_tier; REVIEW_READY_TREE="$R" REVIEW_READY_BASE=origin/master REVIEW_READY_GATE="$T/rr-gate.sh" \
     REVIEW_READY_BRIEF=/nonexistent REVIEW_READY_LOG="$T/rr.log" REVIEW_READY_LAST="$T/rr.last" do_spl_review_ready 2>/dev/null ) | grep '^self-check:'
 }
 export REVIEW_READY_FIX_ONLY=on; rm -f "$T/rr.last"

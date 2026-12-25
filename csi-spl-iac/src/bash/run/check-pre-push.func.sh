@@ -1124,8 +1124,9 @@ _pp_review_cut() {
 # part of the same run is refused at once instead of waiting again.
 # One slot per run (SPL-9019): a gate run (_pp_run_parts) takes its slot at
 # its first slot part that runs and keeps it for every later part, then frees
-# it after its last slot part, at the end of the run, or on INT/TERM/HUP
-# (_pp_interrupted). Measured before it (c-934, one box, 24 h): 37 of 141 gate
+# it after its last slot part, at its first failed part (SPL-9449, _pp_stopped),
+# at the end of the run, or on INT/TERM/HUP (_pp_interrupted).
+# Measured before it (c-934, one box, 24 h): 37 of 141 gate
 # runs waited for a slot, 11.3 h in all, and 13 of them waited at 2..3 parts,
 # as each part freed its slot and queued again behind later arrivals. A
 # cached, SKIP or skip-p50 part never waits: it runs before the run has its
@@ -1214,6 +1215,25 @@ _pp_slot_drop() {
   _PP_SLOT_WAIT=0
   [[ -n "${_PP_SLOT_SKIP:-}" ]] && unset SPL_GATE_SLOT_HELD
   _PP_SLOT_SKIP=""
+}
+# The first failed part frees the slot (SPL-9449, owner HUM-10 msg 2764b70c):
+# once a part of a gate run ends with a NEW failure (one _PP_FAILED counts: the
+# run is a FAIL whatever follows), _pp_run_parts sets _PP_STOP to it, frees the
+# run's slot and starts no further slot part. A refusal (SLOT-BUSY, RUN-BUDGET:
+# the part did not run) and a WARN (pre-existing, trunk slow) stop nothing.
+# Each slot part left out is recorded NRUN / NOT-RUN: never a pass, never
+# cached, never carried, so it runs next time. A part that takes no slot still
+# gives its verdict: a cheap one, a cached or carried green, a missing tool, a
+# skip-p50 part.
+_pp_stopped() {  # <part> -> rc 0 when the stopped run leaves it out
+  [[ -n "${_PP_STOP:-}" && -n "$1" && " ${PRE_PUSH_SLOT_PARTS-$_PP_SLOT_PARTS} " == *" $1 "* ]] || return 1
+  ! ( _pp_slot_skip "$1" ) >/dev/null  # a subshell: the take itself sets the skip
+}
+_pp_not_run() {  # <label> <part>
+  _pp_record "$1 (NOT RUN: stopped after FAIL $_PP_STOP)" "NRUN" 0
+  _pp_verdict "$2" NOT-RUN 0 "stopped-after-FAIL=$_PP_STOP"
+  _PP_NOT_RUN+="${_PP_NOT_RUN:+,}$2"
+  do_log "WARN pre-push: NOT RUN $1: stopped after FAIL $_PP_STOP -- no verdict on it, it runs on the next gate run"
 }
 # A short part takes no slot (SPL-7705): a slot part whose p50 run time in
 # this box user's gate log (_PP_LOG, its last slot_skip.last_n PASS lines of
@@ -2024,6 +2044,7 @@ _pp_run() {  # <label> <fn> <tree> <base> [<part>]
       return 0
     fi
   fi
+  _pp_stopped "$part" && { _pp_not_run "$label" "$part"; return 0; }
   # a spent run budget refuses before the slot queue, never after a wait
   _PP_RUN_LEFT="$(_pp_run_left)"
   if [[ -n "$_PP_RUN_LEFT" && "$_PP_RUN_LEFT" -le 0 ]]; then
@@ -2074,7 +2095,7 @@ _pp_no_carry() {  # <part> <reason>
 # with trunk.
 _pp_refused() {  # <label> <part> <VERDICT> <detail> <why>
   _pp_record "$1 ($3)" "FAIL" 0
-  _PP_FAILED=$((_PP_FAILED + 1))
+  _PP_FAILED=$((_PP_FAILED + 1)) _PP_REFUSED=1
   [[ -n "$2" ]] && _pp_verdict "$2" "$3" 0 "$4"
   do_log "FATAL pre-push: $3 $1 -- $5"
 }
@@ -2514,6 +2535,8 @@ _pp_run_parts() {  # <tree> <base> <only> <changed>
   local _PP_CUR="" _PP_CUR_T0="$SECONDS" _PP_T0="$SECONDS" _PP_WAIT_SUM=0 _PP_SLOT_REFUSED="" _PP_RUN_LEFT=""
   # one gate slot for the whole run (SPL-9019): left = its planned slot parts
   local _PP_SLOT_HOLD=1 _PP_HOLD_FD="" _PP_HOLD_FILE="" left=" "
+  # the first part with a new failure, and the slot parts left out after it (SPL-9449)
+  local _PP_STOP="" _PP_NOT_RUN="" _PP_REFUSED="" failed
   for p in $all; do
     [[ " $parts " == *" $p "* && " ${PRE_PUSH_SLOT_PARTS-$_PP_SLOT_PARTS} " == *" $p "* ]] && left+="$p "
   done
@@ -2525,10 +2548,11 @@ _pp_run_parts() {  # <tree> <base> <only> <changed>
   trap "_pp_interrupted HUP 129 '$tree'" HUP
   for p in $all; do
     if [[ " $parts " == *" $p "* ]]; then
-      _PP_CUR="$p" _PP_CUR_T0="$SECONDS"
+      _PP_CUR="$p" _PP_CUR_T0="$SECONDS" _PP_REFUSED="" failed="$_PP_FAILED"
       _pp_run "$(_pp_label "$p")" "$(_pp_fn "$p")" "$tree" "$base" "$p"
       left="${left/ $p / }"
-      [[ -n "${left// /}" ]] || _pp_slot_hold_end
+      [[ -z "$_PP_STOP" && -z "$_PP_REFUSED" && "$_PP_FAILED" -gt "$failed" ]] && _PP_STOP="$p"
+      [[ -n "${left// /}" && -z "$_PP_STOP" ]] || _pp_slot_hold_end
     elif [[ " ${_PP_REVIEW_CUT:-} " == *" $p "* ]]; then
       _pp_verdict "$p" SKIP-review 0
     else
@@ -2550,6 +2574,8 @@ _pp_run_parts() {  # <tree> <base> <only> <changed>
   [[ -n "$_pp_old_traps" ]] && eval "$_pp_old_traps"
 
   _pp_summary
+  # machine-readable, for do_spl_review_ready: these parts have no verdict
+  [[ -z "$_PP_NOT_RUN" ]] || echo "PRE_PUSH_NOT_RUN parts=$_PP_NOT_RUN after=$_PP_STOP"
   return 0
 }
 # Sources check-release-note.func.sh unless _pp_release_note is already defined.

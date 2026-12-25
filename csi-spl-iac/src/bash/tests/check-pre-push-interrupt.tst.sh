@@ -15,10 +15,11 @@
 #        runs; the pidfile is gone
 #     2. HUP the same -> rc 129, the same lines with HUP
 #     3. no signal, orc red on the tree and green on the base -> PART orc FAIL,
-#        the api part still runs (PASS), the summary, one FATAL verdict, rc 1,
-#        no INTERRUPTED line
+#        PART api NOT-RUN (a gate slot part after a FAIL, SPL-9449), the
+#        summary, one FATAL verdict, rc 1, no INTERRUPTED line
 #   Red control: PP_FUNC_FROM=<check-pre-push.func.sh before SPL-6213> runs the
-#   cases on that file: 1 and 2 FAIL (no line after the suite's own), 3 PASSes.
+#   cases on that file: 1 and 2 FAIL (no line after the suite's own). Before
+#   SPL-9449 (origin/master 1e8031883) case 3 FAILs: the api part runs.
 #------------------------------------------------------------------------------
 set -uo pipefail
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_COMMON_DIR GIT_PREFIX 2>/dev/null || true
@@ -100,8 +101,8 @@ done
 gate none
 [[ "$rc" -eq 1 ]] && pass "3. orc red, no signal: rc 1" || fail "3. orc red, no signal: rc 1" "rc=$rc"
 has "3. log PART orc FAIL (new on the tree)" " PART orc FAIL [0-9]+s .*trunk=[0-9a-f]+-green" "$T/pre-push.log"
-has "3. the api part still runs" "^api stub ran$" "$T/out"
-has "3. log PART api PASS" " PART api PASS " "$T/pre-push.log"
+hasnt "3. the api part (a gate slot part) does not start after the FAIL (SPL-9449)" "^api stub ran$" "$T/out"
+has "3. log PART api NOT-RUN" " PART api NOT-RUN 0s .* stopped-after-FAIL=orc$" "$T/pre-push.log"
 has "3. the summary is printed" "pre-push summary \(mode=full tier=full\)" "$T/out"
 has "3. one overall FATAL verdict" "^FATAL pre-push: 1 part\(s\) FAILED" "$T/out"
 hasnt "3. no INTERRUPTED line" "INTERRUPTED" "$T/pre-push.log"

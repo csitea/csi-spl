@@ -280,7 +280,9 @@ R="$ROOT/r9b"; mkwui "$R" >/dev/null 2>&1; : >"$COUNT"
 echo "x.test.mjs  flaky" >>"$R/csi-spl-wui/tests/e2e/ci-skip.txt"; git -C "$R" commit -qam "skip x"
 gate "$R"; eq "9. a push editing ci-skip.txt runs the wui part" 1 "$(runs csi-spl-wui-unit)"
 R="$ROOT/r9c"; mkwui "$R" >/dev/null 2>&1; : >"$COUNT"
-git -C "$R" rm -q csi-spl-wui/tests/e2e/x.test.mjs; git -C "$R" commit -qm "drop e2e test"
+# Undoes: a deliberate removal, else stale-tree FAILs it and wui is left out (SPL-9449)
+undoes="$(git -C "$R" log -1 --format=%H -- csi-spl-wui/tests/e2e/x.test.mjs)"
+git -C "$R" rm -q csi-spl-wui/tests/e2e/x.test.mjs; git -C "$R" commit -qm "drop e2e test" -m "Undoes: $undoes"
 gate "$R"; eq "9. a push DELETING an e2e test runs the wui part" 1 "$(runs csi-spl-wui-unit)"
 
 # 10. cache HIT: a green wui verdict survives a rebase over commits that change

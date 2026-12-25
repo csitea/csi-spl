@@ -669,7 +669,7 @@ signal=<SIG> part=<part>` for the run; stdout gets the two part lines as
 pre-push: INTERRUPTED (signal <SIG>) in part <part> ...`, and rc 128 + the
 signal (130, 143, 129). Such a run is no verdict on the tree: re-run it. A
 part that fails with no signal still gets its own verdict, the remaining
-parts still run, and the run ends with one overall verdict line. Test:
+parts that take no gate slot still run (SPL-9449), and the run ends with one overall verdict line. Test:
 `csi-spl-iac/src/bash/tests/check-pre-push-interrupt.tst.sh`.
 
 At most `env.prepush.gate_slots` (cnf, 2) heavy test runs go at once on a
@@ -718,6 +718,24 @@ slot and runs. A lock refused past `PRE_PUSH_FEATURES_LOCK_WAIT_MAX` FAILs
 `orc-features` as SLOT-BUSY and the run keeps its slot for its later parts. The slot count, the land slot reserve, the land waiter's
 cap and the per-poll count are unchanged. Test:
 `csi-spl-iac/src/bash/tests/check-pre-push-slot-hold.tst.sh`.
+
+The run frees its slot at its first failed part (SPL-9449, owner HUM-10, msg
+2764b70c), as CI stops a run at its first red job. Once a part ends with a
+NEW failure (a FAIL the run counts, a timeout or a missing tool included; a
+cheap part too), the run gives its slot back at once and starts no further
+slot part, so the next waiter starts sooner. What takes no slot still gives
+its verdict: the cheap parts, a cached or carried green, a missing tool and a
+short (`slot=skip-p50`) part. Each part left out has no verdict on the tree:
+`pre-push.log` gets `PART <part> NOT-RUN 0s ... stopped-after-FAIL=<part>`,
+the summary `NRUN 0s <label> (NOT RUN: stopped after FAIL <part>)`, and the
+run ends with `PRE_PUSH_NOT_RUN parts=<a,b> after=<part>`. It is never
+cached green or carried, so it runs on the next gate run; the run is a FAIL
+with rc 1 as before. `do_spl_review_ready` takes such a part out of its
+`ran:` and names it in `read:`; `do_report_lane_shares` does not count it as
+a run. A pre-existing or trunk-slow WARN and a refusal (`SLOT-BUSY`,
+`RUN-BUDGET`) stop nothing. The cost: a change with two red heavy parts shows
+the second one only on the next run. Test:
+`csi-spl-iac/src/bash/tests/check-pre-push-first-fail.tst.sh`.
 
 A box may have its own slot count (SPL-7913), so a small or crowded box runs
 fewer full gates at once. The place to set it is the box's `box.env`

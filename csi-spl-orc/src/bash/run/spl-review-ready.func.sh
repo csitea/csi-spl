@@ -163,7 +163,7 @@ _spl_review_ready_other_repo() {
 # as a review ref. Its whole output goes to <log>; its summary lines to
 # stdout. Adds to the caller's srr_ran / srr_read; rc 1 when the gate failed.
 _spl_review_ready_gate() {
-  local tree="$1" base="$2" tier="$3" parts="$4" log="$5" rc=0 out plan pg
+  local tree="$1" base="$2" tier="$3" parts="$4" log="$5" rc=0 out plan pg left after p
   local gate="${REVIEW_READY_GATE:-./run -a do_check_pre_push}"
   local -a noslot=() scratch=()
   local sdir=""
@@ -181,9 +181,17 @@ _spl_review_ready_gate() {
     PRE_PUSH_REVIEW_PARTS="$parts" "${noslot[@]}" "${scratch[@]}" $gate </dev/null 2>&1 )" || rc=$?
   [[ -z "$sdir" ]] || rm -rf "$sdir"
   printf '%s\n' "== gate tier=$tier parts=$parts rc=$rc" "$out" >>"$log"
-  grep -E '^  (PASS|FAIL|WARN|SKIP|INTR) ' <<<"$out"
+  grep -E '^  (PASS|FAIL|WARN|SKIP|INTR|NRUN) ' <<<"$out"
   plan="$(sed -n 's/^PRE_PUSH_PLAN .* parts=//p' <<<"$out" | tail -n1)"
   pg="$(sed -n 's/^PRE_PUSH_PG \([a-z]*\) .*/\1/p' <<<"$out" | tail -n1)"
+  # parts the gate left out after its first FAIL (SPL-9449): never in ran:, and
+  # pg-tests= (printed from the plan) goes with api-pg
+  read -r left after < <(sed -n 's/^PRE_PUSH_NOT_RUN parts=\([^ ]*\) after=\([^ ]*\)$/\1 \2/p' <<<"$out" | tail -n1)
+  for p in ${left//,/ }; do
+    plan=" $plan "; plan="${plan/ $p / }"; plan="${plan# }"; plan="${plan% }"
+    [[ "$p" != api-pg ]] || pg=""
+    srr_read+=("NOT RUN $p: stopped after FAIL $after")
+  done
   srr_ran+=("do_check_pre_push PRE_PUSH_TIER=$tier parts=${plan// /,}${pg:+ pg-tests=$pg}")
   if (( rc != 0 )); then
     srr_read+=("FAIL gate tier=$tier rc $rc: $(grep -E '^  FAIL ' <<<"$out" | sed -E 's/^  FAIL +[0-9]+s +//' | paste -sd, -)")

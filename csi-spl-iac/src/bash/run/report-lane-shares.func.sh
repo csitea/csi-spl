@@ -47,13 +47,14 @@ _RLS_EPOCH='function ep(s,   y, m, d, a, era, yoe, doy, doe) {
   return ((era * 146097 + doe - 719468) * 86400) + a[4] * 3600 + a[5] * 60 + a[6] }'
 
 # <since> <until> <log>... -> "<part> <verdict> <ran 0|1> <secs> <slot-wait s> <end epoch>"
-# per PART line inside the window; ran = the part ran (not cached, not skipped)
+# per PART line inside the window; ran = the part ran (not cached, not
+# skipped, not left out after another part's FAIL)
 _rls_part_lines() {
   local since="$1" until="$2"; shift 2
   awk -v lo="$since" -v hi="$until" "$_RLS_EPOCH"'
     $3 == "PART" && $6 ~ /^[0-9]+s$/ && $1 >= lo && $1 <= hi {
       w = 0; for (i = 7; i <= NF; i++) if ($i ~ /^slot-wait=[0-9]+s$/) { w = $i; sub(/^slot-wait=/, "", w); w += 0 }
-      print $4, $5, ($5 !~ /^(PASS-cached|SKIP)/), $6 + 0, w, ep($1) }' "$@"
+      print $4, $5, ($5 !~ /^(PASS-cached|SKIP|NOT-RUN)/), $6 + 0, w, ep($1) }' "$@"
 }
 
 # stdin from _rls_part_lines -> one row per part (sorted), then a TOTAL row

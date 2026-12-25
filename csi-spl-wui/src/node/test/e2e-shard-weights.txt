@@ -238,6 +238,8 @@
 # (n=1, 2026-12-24, local), until a refresh measures CI.
 # issue-attachments (SPL-9233) is new: 20 s, estimated from issue-dialog-collapse, until a
 # refresh measures CI.
+# issue-attach-phone (SPL-9505) is new: 47 s, its one run on a generated mock bundle
+# (n=1, 2026-12-25, local, the red control), until a refresh measures CI.
 tests/e2e/about-page.test.mjs 7
 tests/e2e/act-as.test.mjs 13
 tests/e2e/add-to-note.test.mjs 138
@@ -379,6 +381,7 @@ tests/e2e/id-links-unloaded.test.mjs 3
 tests/e2e/id-links.test.mjs 10
 tests/e2e/internal-link-labels.test.mjs 3
 tests/e2e/invited-inactive-member.test.mjs 8
+tests/e2e/issue-attach-phone.test.mjs 47
 tests/e2e/issue-attachments.test.mjs 20
 tests/e2e/issue-comment-edit.test.mjs 8
 tests/e2e/issue-detail-layout.test.mjs 8

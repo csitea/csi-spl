@@ -45,16 +45,6 @@
           @mousedown.prevent
           @click="openFiles"
         ><UiIcon name="paperclip" :size="16" /></button>
-        <input
-          ref="fileEl"
-          type="file"
-          multiple
-          hidden
-          tabindex="-1"
-          data-test="issues-desc-attach-input"
-          @change="onFiles"
-          @cancel="onPickCancel"
-        >
       </div>
       <ClosableNotice v-if="pickLost" class="issue-desc__note" role="status" data-testid="attach-nothing" @close="pickLost = false">{{ t('composer.attach_nothing') }}</ClosableNotice>
     </div>
@@ -78,6 +68,18 @@
         </div>
       </div>
     </div>
+    <!-- SPL-9505: outside the editor, so a pick that comes after it closed still lands -->
+    <input
+      v-if="attach"
+      ref="fileEl"
+      type="file"
+      multiple
+      hidden
+      tabindex="-1"
+      data-test="issues-desc-attach-input"
+      @change="onFiles"
+      @cancel="onPickCancel"
+    >
     <p v-if="error" class="issue-desc__error" role="alert" data-test="issues-description-error">{{ t('issues.save_failed') }}</p>
   </div>
 </template>
@@ -112,6 +114,7 @@ const area = ref<HTMLTextAreaElement | null>(null)
 /* SPL-1009: the box shows mentioned people by name; what is saved and reported carries their tags */
 const mp = useMentionPicker({ text: draft, el: area, onPick: (v) => emit('draft', mp.encode(v)) })
 let saving = false
+let lastSave: Promise<void> = Promise.resolve()
 let pressed = false
 const fileEl = ref<HTMLInputElement | null>(null)
 const { picked, pickLost, openFiles, onPickCancel, onFiles, onPaste, picking } = useFileAttach(fileEl)
@@ -178,8 +181,14 @@ function onViewClick(ev: MouseEvent) {
   void edit()
 }
 
-async function commit() {
-  if (!editing.value || saving) return
+/* one save at a time: a second call gets the one under way */
+function commit(): Promise<void> {
+  if (!saving) lastSave = storeDraft()
+  return lastSave
+}
+
+async function storeDraft() {
+  if (!editing.value) return
   const value = mp.encode(draft.value)
   if (value === props.text) { error.value = false; close(); return }
   saving = true
@@ -216,13 +225,30 @@ function insertAtCaret(md: string) {
   emit('draft', mp.encode(draft.value))
 }
 
+/* SPL-9505: a phone may deliver a large photo seconds after its picker closed,
+   and the upload takes seconds more: the reader may have left the editor by
+   then. The link is saved all the same, not left in a box nobody blurs again. */
+async function addLinks(md: string) {
+  await lastSave
+  await nextTick() /* props.text is what was just saved */
+  if (listeners.signal.aborted) return /* another issue is open now */
+  if (editing.value) {
+    insertAtCaret(md)
+    if (props.keepOpen || document.activeElement === area.value) return
+    await nextTick()
+    await commit()
+  } else if (!(await props.save(props.text ? `${props.text.trimEnd()}\n${md}` : md))) {
+    throw new Error('description not saved')
+  }
+}
+
 watch(picked, async (list) => {
   if (!list.length || !props.attach) return
   picked.value = []
   uploading.value = true
   error.value = false
   try {
-    insertAtCaret((await props.attach(list)).join('\n'))
+    await addLinks((await props.attach(list)).join('\n'))
   } catch {
     error.value = true
   } finally {

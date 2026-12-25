@@ -233,13 +233,25 @@ function useCommentBox(o: IssueCommentsOpts, p: CommentPost) {
     try {
       await p.postComment(issue, text, await p.uploadFiles(picked))
       commentText.value = ''
-      commentPicked.value = []
+      /* a file the picker delivered while this one was posted stays in the box */
+      commentPicked.value = commentPicked.value.filter((f) => !picked.includes(f))
     } catch (e) {
       o.saveError.value = o.failKey(e)
     } finally {
       o.busy.value = false
     }
   }
+  /* SPL-9505: only a focused box sends (Enter, or the blur below). A finger on
+     the paperclip leaves the box unfocused, so its file sat there unsent: a
+     pick focuses the box, once a post under way has ended. */
+  let added = false
+  watch([commentPicked, o.busy] as const, async ([list, busy], [was]) => {
+    if (list.length > was.length) added = true
+    if (!added || busy) return
+    added = false
+    await nextTick()
+    o.commentEl.value?.focus({ preventScroll: true })
+  })
   /* owner, prd t1 topic 110d842c: a comment saves when the box loses focus (a
      click elsewhere), like the issue description autosaves - not only on Enter.
      MentionList swallows its own mousedown, so picking a name keeps the focus
@@ -266,17 +278,20 @@ function useDockComment(o: IssueCommentsOpts, p: CommentPost) {
   async function sendDockComment(text: string, files: File[]) {
     const issue = o.detail.value
     if (!issue || !issue.task_id) return
-    /* a comment carries no attachment (the discussion box has none): refuse
-       rather than post the text and drop the file on the floor */
-    if (files.length) throw Object.assign(new Error('issue comments take no files'), { token: 'files' })
+    /* SPL-9505 (owner, t1 3217abc3: "Attaching files on mobile does not work
+       ... for issues only"): the dock's paperclip is the one in reach on a
+       phone, and a file from it was refused here. It goes up with the comment,
+       as the comment box's does; a refused upload throws to the dock's notice. */
     const body = text.trim()
-    if (!body) return
+    if (!body && !files.length) return
     o.busy.value = true
     try {
-      await p.postComment(issue, body)
+      await p.postComment(issue, body, await p.uploadFiles(files))
     } finally {
       o.busy.value = false
     }
+    /* another issue may have been opened during the upload */
+    if (o.detail.value?.key !== issue.key) return
     /* the discussion is below the fold on a phone: without this the only sign
        of the post was an empty dock - the owner's "does not create a comment"
        again. Comments are oldest first, so the new one is the last card. */

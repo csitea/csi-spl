@@ -1,12 +1,15 @@
 package hub_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/csitea/csi-spl/spool-hub-api/internal/hub"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 )
 
@@ -158,5 +161,76 @@ func TestNPlus1RoundTripsViewPreviews(t *testing.T) {
 	}
 	if rts[1][0] > rts[0][0]+1 {
 		t.Fatalf("view previews grows per id: min %d at 1 id, %d at 20", rts[0][0], rts[1][0])
+	}
+}
+
+// previewFailStore is the memory store whose id lookup or preview-row read
+// fails, to pin the handler's 500 answer.
+type previewFailStore struct {
+	*store.Memory
+	lookupErr, rowsErr error
+}
+
+func (f *previewFailStore) LookupIDs(ctx context.Context, tenant string, full, short []string, now time.Time, lobby string) ([]store.IDFact, error) {
+	if f.lookupErr != nil {
+		return nil, f.lookupErr
+	}
+	return f.Memory.LookupIDs(ctx, tenant, full, short, now, lobby)
+}
+
+func (f *previewFailStore) PreviewRows(ctx context.Context, tenant string, tasks, msgs []string, now time.Time) (map[string]store.PreviewRow, map[string]store.PreviewRow, error) {
+	if f.rowsErr != nil {
+		return nil, nil, f.rowsErr
+	}
+	return f.Memory.PreviewRows(ctx, tenant, tasks, msgs, now)
+}
+
+// TestViewPreviewsAnswers pins the handler's answers outside the door: a body
+// with an unknown field, no ids, and a store that fails at each read. The
+// lookup and the rows each fail only in their own case; the control case is
+// the same rig with no failure, answering the card.
+func TestViewPreviewsAnswers(t *testing.T) {
+	errDown := errors.New("store down")
+	for _, tc := range []struct {
+		what               string
+		body               map[string]any
+		lookupErr, rowsErr error
+		wantCode           int
+		wantErr, wantDet   string
+		wantCards          int
+	}{
+		{"CONTROL: one readable topic", nil, nil, nil, http.StatusOK, "", "", 1},
+		{"unknown field", map[string]any{"ids": []string{}, "x": 1}, nil, nil, http.StatusBadRequest, "bad_request", "invalid JSON body (only ids)", 0},
+		{"no ids", map[string]any{"ids": []string{}}, nil, nil, http.StatusOK, "", "", 0},
+		{"lookup fails", nil, errDown, nil, http.StatusInternalServerError, "internal", "previews unavailable", 0},
+		{"rows fail", nil, nil, errDown, http.StatusInternalServerError, "internal", "previews unavailable", 0},
+	} {
+		t.Run(tc.what, func(t *testing.T) {
+			fs := &previewFailStore{lookupErr: tc.lookupErr, rowsErr: tc.rowsErr}
+			e := followEnv(t, func(o *hub.Options) {
+				if m, ok := o.Store.(*store.Memory); ok {
+					fs.Memory = m
+					o.Store = fs
+				}
+			})
+			if fs.Memory == nil {
+				t.Skip("the failing store wraps the memory store only")
+			}
+			tid, _ := e.tenant()
+			public := uuidV4()
+			putRow(t, e, tid, public, "lobby", "HUM-1", "CLE-07", "the public lobby post", time.Now().UTC())
+			body := tc.body
+			if body == nil {
+				body = map[string]any{"ids": []string{public}}
+			}
+			code, out := call(t, e, tid, http.MethodPost, "/v1/view/previews", "HUM-1", body)
+			cards, _ := out["previews"].([]any)
+			if code != tc.wantCode || str(out["error"]) != tc.wantErr || str(out["detail"]) != tc.wantDet || len(cards) != tc.wantCards {
+				t.Fatalf("got %d %v, want %d error=%q detail=%q cards=%d", code, out, tc.wantCode, tc.wantErr, tc.wantDet, tc.wantCards)
+			}
+			if code == http.StatusOK && out["previews"] == nil {
+				t.Fatalf("an OK answer has no previews array: %v", out)
+			}
+		})
 	}
 }

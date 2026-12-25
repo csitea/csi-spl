@@ -11,8 +11,8 @@
 //   phone 390x844, 360x780  the header is at most 25% of the viewport height
 //                   (its own height: the app's top bars above it are 119 px,
 //                   so its bottom cannot be); the title is row 1 (row 2 and
-//                   the tags under it) and at most 3 lines, +T right after
-//                   it on its row (SPL-9150), the two >= 70% of the width; where it is cut
+//                   the tags under it), >= 70% of the width and at most 3 lines,
+//                   +T under it, prio 0.5 cm right of +T (SPL-9331); where it is cut
 //                   (always at 360) a tap shows it whole, a second cuts it;
 //                   a keyboard focuses it (a button, aria-expanded), Enter
 //                   shows it whole and Space cuts it (R7 W1);
@@ -160,8 +160,8 @@ async function shot(p, width) {
   console.log(`SHOT ${path}`)
 }
 
-/* SPL-9150 (owner HUM-10, t1 dfe330c5 msg f1813fe0): +T starts straight after the title, on its line */
-const plusAfterTitle = (s) => Boolean(s.add && s.title) && s.add.t < s.title.b && s.add.b > s.title.t && s.add.l - s.title.r >= 0 && s.add.l - s.title.r <= 12
+/* SPL-9331 (owner HUM-10, t1 96cccb6b msg 6ba395e8): +T is under the title, on prio's line, 0.5 cm (18.9 px, +-1) left of it */
+const plusUnderTitle = (s) => Boolean(s.add && s.title && s.prioLabel) && s.add.t >= s.title.b - 1 && s.add.t >= s.row2.t - 1 && s.add.b <= s.row2.b + 1 && Math.abs(s.prioLabel.l - s.add.r - 0.5 * 96 / 2.54) <= 1
 
 async function phone(browser, base, width, height) {
   const tag = `phone ${width}x${height}`
@@ -175,8 +175,8 @@ async function phone(browser, base, width, height) {
   check(`${tag}: row 2 is ONE row left to right: prio label, prio dropdown, rows-per-view (SPL-7386)`,
     sameRow(s.prioSelect, s.clip) && s.prioLabel.r <= s.prioSelect.l + 1 && s.prioSelect.r <= s.clip.l + 1 && s.row2.r - s.clip.r <= 12,
     { prioLabel: s.prioLabel, prioSelect: s.prioSelect, clip: s.clip, row2: s.row2 })
-  check(`${tag}: +T is on the title's row, right after it (0..12 px, SPL-9150)`, plusAfterTitle(s), { add: s.add, title: s.title })
-  check(`${tag}: the title and its +T take the row (>= 70% of the screen width, SPL-9150)`, s.add && s.add.r - s.title.l >= 0.7 * width, { title: s.title, add: s.add })
+  check(`${tag}: +T is under the title in row 2, prio 0.5 cm right of it (SPL-9331)`, plusUnderTitle(s), { add: s.add, title: s.title, prioLabel: s.prioLabel, row2: s.row2 })
+  check(`${tag}: the title takes the row (>= 70% of the screen width)`, s.title.w >= 0.7 * width, { title: s.title })
   /* 100 characters run to 4 lines at 360 (3 or 4 at 390, by the Pause icon's room): cut there */
   const cuts = s.titleCut
   check(`${tag}: the title is at most 3 lines${width < 390 ? ', cut' : ''}`, s.titleLines <= 3 && (width >= 390 || cuts), { cut: s.titleCut, lines: s.titleLines })
@@ -234,7 +234,7 @@ async function desktop(browser, base) {
   check(`${tag}: row 2 is ONE row left to right (prio label, prio dropdown, rows-per-view) and tags hidden by default (SPL-7386)`,
     !s.tags && sameRowD(s.prioSelect, s.clip) && s.prioLabel.r <= s.prioSelect.l + 1 && s.prioSelect.r <= s.clip.l + 1 && s.row2.r - s.clip.r <= 12,
     { tags: s.tags, prioLabel: s.prioLabel, prioSelect: s.prioSelect, clip: s.clip, row2: s.row2 })
-  check(`${tag}: +T is on the title's row, right after it (0..12 px, SPL-9150)`, plusAfterTitle(s), { add: s.add, title: s.title })
+  check(`${tag}: +T is under the title in row 2, prio 0.5 cm right of it (SPL-9331)`, plusUnderTitle(s), { add: s.add, title: s.title, prioLabel: s.prioLabel, row2: s.row2 })
   await p.close()
   const c = await openLong(browser, base, 1440, 900, `/channel/lobby?topic=${LONG}`)
   const cs = await c.evaluate(read)

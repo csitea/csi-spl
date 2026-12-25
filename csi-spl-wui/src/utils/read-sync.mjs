@@ -139,10 +139,16 @@ export function wireMark(c) {
 }
 
 /**
- * The cursors that changed since `sent` (key -> the JSON last exchanged), at
- * most MAX_MARKS, newest first so a long backlog sends what matters.
+ * The cursors that changed since `sent` (key -> the JSON last exchanged),
+ * newest first so a long backlog sends what matters, cut into writes of at
+ * most MAX_MARKS (the hub refuses more in one PUT). SPL-9447: marking a
+ * selection read moves more marks than one write holds.
+ *
+ * @param {Record<string, any>} cursors
+ * @param {Record<string, string>} sent
+ * @returns {Record<string, any>[]} one `marks` body per write; [] when nothing changed
  */
-export function pendingMarks(cursors, sent) {
+export function markBatches(cursors, sent) {
   const rows = []
   for (const [k, c] of Object.entries(cursors || {})) {
     if (!KEY.test(k) || !c || !c.ts || !Number.isFinite(at(c.ts))) continue
@@ -151,7 +157,55 @@ export function pendingMarks(cursors, sent) {
     rows.push([k, w])
   }
   rows.sort((a, b) => at(b[1].ts) - at(a[1].ts))
-  return Object.fromEntries(rows.slice(0, MAX_MARKS))
+  const out = []
+  for (let i = 0; i < rows.length; i += MAX_MARKS) out.push(Object.fromEntries(rows.slice(i, i + MAX_MARKS)))
+  return out
+}
+
+/** The first of those writes: what one tick sends. */
+export function pendingMarks(cursors, sent) {
+  return markBatches(cursors, sent)[0] || {}
+}
+
+/**
+ * The sync's two writers over one PUT at a time. `batches()` cuts what moved
+ * (markBatches) when it is asked; `take` merges the hub's answer.
+ */
+function markWriter(req, take, batches) {
+  /** @type {Promise<void> | null} the write in flight */
+  let busy = null
+  /** one batch after another; a write that fails ends the run, the next tick sends what is left */
+  async function write(list) {
+    try {
+      for (const marks of list) {
+        const res = await req({ method: 'PUT', body: JSON.stringify({ marks }), keepalive: true })
+        await take(res)
+        if (!res || !res.ok) return
+      }
+    } catch {
+      /* the next tick retries: nothing was recorded as sent */
+    }
+  }
+  async function start(list) {
+    if (!list.length) return
+    busy = write(list)
+    await busy
+    busy = null
+  }
+  async function push() {
+    if (!busy) await start(batches().slice(0, 1))
+  }
+  /**
+   * SPL-9447: everything that moved, now, in as many writes as it takes. The
+   * batches are cut once, up front: a mark the hub clamped (a device clock
+   * running fast) stays "changed", and asking again for the first 200 would
+   * send those for ever and never reach the rest.
+   */
+  async function pushAll() {
+    while (busy) await busy
+    await start(batches())
+  }
+  return { push, pushAll }
 }
 
 /**
@@ -161,11 +215,10 @@ export function pendingMarks(cursors, sent) {
  *
  * @param {{ base: string, token?: string, credentials?: RequestCredentials }} api
  * @param {{ onMoved?: (moved: string[], marks: Record<string, any>) => void, fetchFn?: typeof fetch, store?: any }} [opts]
- * @returns {{ pull: () => Promise<string[]>, push: () => Promise<void>, ready: Promise<string[]>, stop: () => void }}
+ * @returns {{ pull: () => Promise<string[]>, push: () => Promise<void>, pushAll: () => Promise<void>, ready: Promise<string[]>, stop: () => void }}
  */
 export function createReadSync(api, { onMoved = (_moved, _marks) => {}, fetchFn = globalThis.fetch, store } = {}) {
   const sent = {}
-  let busy = false
   function req(opts = {}) {
     const headers = { accept: 'application/json', ...(opts.body ? { 'content-type': 'application/json' } : {}) }
     if (api.token) headers.authorization = `Bearer ${api.token}`
@@ -191,19 +244,7 @@ export function createReadSync(api, { onMoved = (_moved, _marks) => {}, fetchFn 
       return []
     }
   }
-  async function push() {
-    if (busy) return
-    const marks = pendingMarks(loadCursors(store), sent)
-    if (!Object.keys(marks).length) return
-    busy = true
-    try {
-      await take(await req({ method: 'PUT', body: JSON.stringify({ marks }), keepalive: true }))
-    } catch {
-      /* the next tick retries: nothing was recorded as sent */
-    } finally {
-      busy = false
-    }
-  }
+  const { push, pushAll } = markWriter(req, take, () => markBatches(loadCursors(store), sent))
   const ready = pull()
   const timer = setInterval(() => void push(), PUSH_MS)
   const onVis = () => {
@@ -215,6 +256,7 @@ export function createReadSync(api, { onMoved = (_moved, _marks) => {}, fetchFn 
   return {
     pull,
     push,
+    pushAll,
     ready,
     stop() {
       clearInterval(timer)

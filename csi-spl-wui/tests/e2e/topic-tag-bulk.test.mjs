@@ -41,7 +41,7 @@ import { CHROME_LAUNCH_ARGS } from './lib/viewport.mjs'
 const NAV_TIMEOUT = Number(process.env.NAV_TIMEOUT ?? 60000)
 const CH_A = 's196-bulk-a'
 const CH_B = 's196-bulk-b'
-const ACTS = ['multicast', 'archive', 'pause', 'copy-link', 'delete', 'ai', 'free']
+const ACTS = ['multicast', 'archive', 'pause', 'read', 'copy-link', 'delete', 'ai', 'free']
 const BAR = '[data-test=topic-select-bar]'
 /* the mock doctree's saved state: the status check prompt doc (as topic-select-bulk.test.mjs) */
 const STATUS_DOC = '5a7c0c1e-0000-4000-8000-000000000002'

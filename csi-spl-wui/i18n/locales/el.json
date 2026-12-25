@@ -5285,6 +5285,7 @@
       "resume": "Συνέχιση",
       "paused": "Σε παύση: {done} από {total}",
       "resumed": "Συνεχίστηκαν: {done} από {total}",
+      "marked_read": "Σημάνθηκαν ως αναγνωσμένα: {done} από {total}",
       "skipped": "({count} παραλείφθηκαν)"
     }
   },

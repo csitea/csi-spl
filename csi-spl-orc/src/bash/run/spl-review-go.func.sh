@@ -274,6 +274,9 @@
 # @description of the issue or the patch-id is live. REVIEW_GO_LANDER=0: off.
 # @param REVIEW_GO_MAX_AGE (optional) - minutes; older messages are not read, default 60
 # @param REVIEW_GO_REPORT (optional) - postland: print the weekly post-land verdict count and return, nothing sent
+# @param REVIEW_GO_HAND (optional) - why the holder gives this GO by hand: with REVIEW_GO_MSG, the GO of a PASS that a check held, its PASS row and its lander (spec 206 section 2.18)
+# @param REVIEW_GO_OWNER_MSG (optional) - with REVIEW_GO_HAND: the owner's message id that allows it, needed for a same-vendor review and an owner-go task
+# @param REVIEW_GO_AUTHOR (optional) - with REVIEW_GO_HAND: the author, <id>@<box>, when the reviewer's brief names none
 # @param REVIEW_GO_MSG (optional) - one message file: check it alone, return its exit code (0 when already logged)
 # @param REVIEW_GO_REPO (optional) - the repo whose origin holds the branch, default this checkout
 # @param REVIEW_GO_FROM (optional) - the hold note's sender, default lease.conf LEASE_ORCH, else role seat 1
@@ -291,6 +294,7 @@
 # @example ./run -a do_spl_review_go
 # @example DRY_RUN=0 ./run -a do_spl_review_go
 # @example REVIEW_GO_REPORT=postland ./run -a do_spl_review_go
+# @example DRY_RUN=0 REVIEW_GO_MSG=<file> REVIEW_GO_HAND="<why>" REVIEW_GO_OWNER_MSG=<uuid> ./run -a do_spl_review_go
 # @example REVIEW_GO_MSG=/var/spool-hub/c-002/archive/<file>.json ./run -a do_spl_review_go
 #------------------------------------------------------------------------------
 do_spl_review_go() {
@@ -316,6 +320,10 @@ do_spl_review_go() {
     if ! { mkdir -p "$LEASE_DIR" && touch "$log"; }; then do_log "FATAL cannot write $log"; return 1; fi
     exec 7>"$LEASE_DIR/review-go.lock"
     flock -n 7 || { do_log "INFO another review GO run holds $LEASE_DIR/review-go.lock - skipped"; return 0; }
+  fi
+  if [[ -n "${REVIEW_GO_HAND:-}${REVIEW_GO_OWNER_MSG:-}" ]]; then
+    [[ -f "${REVIEW_GO_MSG:-}" ]] || { do_log "FATAL REVIEW_GO_HAND needs REVIEW_GO_MSG=<the review message file>"; return 1; }
+    _spl_review_go_lost_lib && spl_review_go_hand "$holder" "$REVIEW_GO_MSG" "$log" "$dry"; return
   fi
   if [[ -n "${REVIEW_GO_MSG:-}" ]]; then
     rows="$(_spl_review_go_scan "$max" "$REVIEW_GO_MSG")" || return 1
@@ -350,6 +358,11 @@ _spl_review_go_pairs() {
   [[ -s "${REVIEW_PAIRS_TSV:-$SPOOL_ROOT/dispatch/review-pairs.tsv}" ]] || return 0
   declare -F spl_review_pair_merge >/dev/null || source "$PROJ_PATH/src/bash/run/spl-review-standing.func.sh"
   DRY_RUN="$2" spl_review_pair_merge "$1"
+}
+
+# _spl_review_go_lost_lib: the GO by hand (SPL-9514)
+_spl_review_go_lost_lib() {
+  declare -F spl_review_go_hand >/dev/null || source "$PROJ_PATH/src/bash/run/spl-review-go-hand.func.sh"
 }
 
 # _spl_review_go_holder: the bare id of the live dispatch lease holder on this
@@ -2809,11 +2822,16 @@ _spl_review_go_elsewhere() {
 _spl_review_go_send() {
   local to="$4${5:+@$5}" send="${REVIEW_GO_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}" src=0
   _spl_review_go_gone=""
+  _spl_review_go_not_live "$4" "$5" && _spl_review_go_gone=map
+  if [[ "$9" == 1 && -n "$_spl_review_go_gone" ]]; then
+    echo "PLAN GO ${7}: $to is not live in the lane map: not sent, carried by the lander, then PASS in automation.log"
+    return 0
+  fi
   if [[ "$9" == 1 ]]; then
     echo "PLAN GO ${7} to $to on task ${10} from $1 (review msg $2 by $6)${11:+; the sha ${11}}, then PASS in automation.log"
     return 0
   fi
-  SPOOL_ROOT="$SPOOL_ROOT" bash "$send" --from "$1" --to "$to" --kind task --task "${10}" --body "GO $7${11:+ (the reviewed sha ${11})}" \
+  [[ -n "$_spl_review_go_gone" ]] || SPOOL_ROOT="$SPOOL_ROOT" bash "$send" --from "$1" --to "$to" --kind task --task "${10}" --body "GO $7${11:+ (the reviewed sha ${11})}" \
     >/dev/null 2>&1 7>&- 8>&- 9>&- || src=$?
   case "$src" in
     5 | 6 | 7) do_log "WARN msg $2: GO to $to delivered but its pane was not rung (spool-send rc $src): recorded as sent, not sent again" ;;
@@ -2825,7 +2843,21 @@ _spl_review_go_send() {
   esac
   printf 'PASS %s %s %s %s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$2" "$3" "$4" "$6" "$7" >>"$8"
   spl_lane_phase_set "$4" wait-go "$5"
+  if [[ "$_spl_review_go_gone" == map ]]; then
+    do_log "WARN msg $2: $to is not live in the lane map: no GO sent, GO ${7:0:12} carried by the lander"; return 0
+  fi
   do_log "OK msg $2: GO ${7:0:12} sent to $to (review PASS by $6)${11:+; the sha ${11}}"
+}
+
+# _spl_review_go_not_live <author> <box>: 0 when the lane map answers and has
+# no live row of the author on its box, so a GO would reach nobody (SPL-9514:
+# SPL-8528's GO went to an author told to exit). 1 when it is live, the map is
+# not read (the GO is sent, as before) or no lander would carry the GO.
+_spl_review_go_not_live() {
+  [[ "${REVIEW_GO_LANDER:-1}" != 0 ]] || return 1
+  local lanes; lanes="$(_spl_review_go_lanes 2>/dev/null)" || return 1
+  jq -e --arg a "$1" --arg b "${2:-$(_spl_review_go_here)}" '(.lanes | type == "array") and
+    (any(.lanes[]; .agent_id == $a and .agent_box == $b and .state == "live") | not)' >/dev/null 2>&1 <<<"$lanes"
 }
 
 # _spl_review_go_wait <holder> <msg> <task> <line> <log> <dry> <author>

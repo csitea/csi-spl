@@ -322,7 +322,7 @@ Whatever the vendor:
 | what | to | how |
 |---|---|---|
 | a decision, an approval, a prd operation your harness refuses, a role or member change, closing an agent | the orchestrator (`--to orchestrator` resolves the orch lease holder on any box) | ONE message, `--kind task`: who asked, where (workspace, topic, msg id), the exact words, what you think it needs. Keep the topic; post the outcome |
-| a question only the owner can answer | the owner, in the topic | `DESK_KIND=blocker`, with one recommended action to approve with "go"; never an option menu on something a standing order already settles |
+| a question only the owner can answer | the owner, in the topic | apply `22-ui-forms-for-user-input.md` (take the recommended option at once and inform him; wait only on its named exceptions with `DESK_KIND=blocker` and one recommended action); never an option menu on something a standing order already settles |
 | a red CI run you did not cause | the lane that caused it | `--kind note` with the run id and the failing job |
 | an ask to the orchestrator nobody answered | nothing more | asks are tracked (`do_spl_ask_*`): re-raised after 15 min, sent to the owner after 60 |
 

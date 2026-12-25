@@ -73,7 +73,7 @@
 # @description commits that only touch OTHER parts re-uses it instead of
 # @description re-running; any change under the part's own paths re-runs it.
 # @description CARRIED REVIEW VERDICT (SPL-9086): a land run re-uses the green
-# @description orc / orc-features verdict of the review run of the same patch, on any box,
+# @description orc, orc-features, api, wui, wui-e2e verdict of the review run of the same patch, on any box,
 # @description when master's new commits touch none of that part's inputs
 # @description (_pp_carry_has); it is logged PASS-cached carry=<review head>.
 # @description NO SILENT SKIPS: a part's tools are checked up front; a missing
@@ -101,8 +101,8 @@
 # @param PRE_PUSH_PASS (optional) - whole-tree pass record, default pre-push.tree.pass beside PRE_PUSH_CACHE
 # @param PRE_PUSH_CARRY (optional) - review-verdict carry records (SPL-9086), default PRE_PUSH_CACHE.carry
 # @param PRE_PUSH_CARRY_PARTS (optional) - the parts whose green review verdict a land run (PRE_PUSH_REF=master)
-# @param        re-uses on the same patch when master's new commits touch none of its inputs, default "orc orc-features";
-# @param        empty = none (the undo). Why a part ran instead: its "no-carry: <reason>" log line
+# @param        re-uses on the same patch when master's new commits touch none of its inputs, default "orc orc-features
+# @param        api wui wui-e2e"; empty = none (the undo). Why a part ran instead: its "no-carry: <reason>" log line
 # @param PRE_PUSH_SKIP_PASSED (optional) - 1 = return PASS at once when this exact clean tree, parts set,
 # @param        tier, merge-base and gate code already passed whole (the pre-push hook sets it)
 # @param PRE_PUSH_NO_CACHE (optional) - 1 = ignore the green cache and the tree-pass record (always run)
@@ -756,17 +756,28 @@ _pp_tree_pass_add() {  # <key>
 #   (e) every git call of (d) succeeds: a failed one runs the part.
 # Anything else runs the part as before. CI workflow 10 still runs the
 # mapped orc and the feature tests on the landed sha.
-# The records of every box count (check-pre-push-carry-share.func.sh,
-# SPL-9523): a review often runs on another one.
-_PP_CARRY_PARTS_DEFAULT="orc orc-features"
+# api, wui and wui-e2e (SPL-9523): for them ANY file of the other changes
+# under the part's paths or its outside inputs (_pp_carry_ext, SPL-9538) is
+# shared, with no name map, and wui's record names its scope, node and pnpm
+# (as _pp_key does). The records of every box count
+# (check-pre-push-carry-share.func.sh): a review often runs on another one.
+_PP_CARRY_PARTS_DEFAULT="orc orc-features api wui wui-e2e"
 # hygiene, commit-links, arch, iac-cross and lint-* are never carried,
 # whatever PRE_PUSH_CARRY_PARTS says: only a part named here can be
 _pp_carry_on() {  # <part>
-  case "$1" in orc|orc-features) ;; *) return 1 ;; esac
+  case "$1" in orc|orc-features|api|wui|wui-e2e) ;; *) return 1 ;; esac
   [[ " ${PRE_PUSH_CARRY_PARTS-$_PP_CARRY_PARTS_DEFAULT} " == *" $1 "* ]]
 }
 _pp_carry_file() { printf '%s' "${PRE_PUSH_CARRY:-$_PP_CACHE.carry}"; }
-_pp_carry_scope() { if [[ "$1" == orc ]]; then printf '%s' "${_PP_ORC_SCOPE:--}"; else printf -- -; fi; }
+_pp_carry_scope() {  # <part>
+  local pn
+  case "$1" in
+    orc) printf '%s' "${_PP_ORC_SCOPE:--}" ;;
+    wui) pn="$(_pp_pnpm 2>/dev/null)" || pn=""
+      printf '%s' "${_PP_WUI_SCOPE:-full}+node=$(node -v 2>/dev/null || echo -)+pnpm=$([[ -n "$pn" ]] && "$pn" -v 2>/dev/null || echo -)" | tr -s '[:space:]' _ ;;
+    *) printf -- - ;;
+  esac
+}
 # <tree> <base> -> the merge-base, then "<patch-id> <sha>" per commit of a
 # clean tree's change, oldest first; rc 1 = not carryable (dirty, a merge,
 # an empty commit, no change)
@@ -874,6 +885,9 @@ _pp_carry_match() {
 #     in the repo, or a function such a file defines. It runs also when none
 #     of the other changes is under the part's paths (round 3 W1): only "the
 #     other changes touch nothing at all" returns disjoint before it.
+# api, wui, wui-e2e: each file of the other changes under the part's paths or
+# its outside inputs (_pp_carry_ext), globs included; for wui-e2e also a public
+# *.md. No name map: these lists are the whole of what they read.
 _pp_carry_shared() {
   local tree="$1" mine all theirs ef f keys
   local -a paths; read -r -a paths <<<"$(_pp_paths "$2")"
@@ -882,6 +896,14 @@ _pp_carry_shared() {
   mine="$(_pp_carry_under "$ef" "${paths[@]}")"
   all="$(_pp_carry_theirs "$tree" "$3" "$4" "$5" "$6")" || { echo "git-error: the other changes"; return 1; }
   [[ -n "$all" ]] || return 0
+  if [[ "$2" != orc && "$2" != orc-features ]]; then
+    local -a xp; read -r -a xp <<<"$(_pp_carry_ext "$2")"; paths+=("${xp[@]}")
+    while IFS= read -r f; do
+      if _pp_touches "$f" "${paths[@]}"; then echo "$f"
+      elif [[ "$2" == wui-e2e && "$f" == *.md ]] && _pp_carry_md_public "$tree" "$3" "$f"; then echo "$f"; fi
+    done <<<"$all"
+    return 0
+  fi
   theirs="$(_pp_carry_under "$all" "${paths[@]}")"
   [[ -z "$theirs" ]] || _pp_carry_shared_theirs "$tree" "$2" "$mine" "$theirs" "$ef"
   [[ -n "$mine" ]] || return 0
@@ -892,6 +914,36 @@ _pp_carry_shared() {
     grep -qwFf <(printf '%s\n' "$keys") "$tree/$f" 2>/dev/null && echo "$f"
   done <<<"$mine"
   return 0
+}
+# The inputs of api, wui and wui-e2e outside their _pp_paths (SPL-9538): what
+# their verdict reads but no change selects them by. A master change to one
+# runs the part at the land instead of carrying the review's green.
+#   api: the cnf and docker-compose.yml (cookie-secure-cnf, no-baked-host*),
+#     csi-spl-wui (no-payment-vendor-wui greps all of it; Go tests read its
+#     utils, locales and dm-counts-parity.json), the orc libs and run actions
+#     (channel_move_test sources every one; fleet_ask_inherit_test and
+#     cli-cross-build read some), the orc public-dataset allow-list, and the
+#     suite's own iac helpers (suite-hand-run, gate-slot);
+#   wui: the cnf (its _pp_paths already names the outside files its unit
+#     tests read);
+#   wui-e2e: the cnf, the firebase render (csp-violations, docs, qto-dot),
+#     the hub's openapi.json (docs), and what `pnpm run generate` puts in the
+#     bundle: the blog posts, the specs and the spec-progress action
+#     (roadmap), and every public *.md (_pp_carry_md_public).
+_pp_carry_ext() {  # <part>
+  case "$1" in
+    api) echo "csi-spl-cnf/csi-spl docker-compose.yml csi-spl-wui csi-spl-orc/lib/bash/funcs csi-spl-orc/src/bash/run csi-spl-orc/cnf/public-dataset csi-spl-iac/lib/bash/funcs/suite-hand-run.func.sh csi-spl-iac/lib/bash/funcs/gate-slot.func.sh" ;;
+    wui) echo "csi-spl-cnf/csi-spl" ;;
+    wui-e2e) echo "csi-spl-cnf/csi-spl csi-spl-orc/src/bash/scripts/render-wui-firebase-json.sh csi-spl-api/src/go/spool-hub-api/internal/hub/openapi.json csi-spl-doc/blog csi-spl-doc/specs csi-spl-orc/src/bash/run/spl-spec-progress.func.sh" ;;
+  esac
+}
+# <tree> <record base> <file.md> -> rc 0 when the doc is (or, at the record's
+# base, was) marked public, so sync-public-docs bundles it; a wider match
+# than the WUI's (any "public: true" line) only runs the part more often.
+_pp_carry_md_public() {
+  local re='^[[:space:]]*(<!--[[:space:]]*)?public:[[:space:]]*true'
+  grep -qE "$re" "$1/$3" 2>/dev/null && return 0
+  git -C "$1" show "$2:$3" 2>/dev/null | grep -E "$re" >/dev/null
 }
 # <tree> <part> <mine> <theirs> <entry files> -> _pp_carry_shared's checks of
 # the other changes under the part's paths (<theirs>, not empty)

@@ -650,6 +650,19 @@ _spl_review_go_placement_slug() {
   sed -nE '/Placement slug `[A-Za-z0-9._-]+`/{s/.*Placement slug `([A-Za-z0-9._-]+)`.*/\1/p;q}' "$1" 2>/dev/null
 }
 
+# _spl_review_go_pair_brief <reviewer brief> <own slug | ->: the reviewer
+# brief that names the review pair: the reviewer's own brief when it has one,
+# else the brief of its slug (_spl_review_go_slug_brief), else that of the
+# slug without its box (_spl_review_go_bare); empty when the slug is `-`.
+_spl_review_go_pair_brief() {
+  local b="$1"
+  if [[ -z "$b" && "$2" != - ]]; then
+    b="$(_spl_review_go_slug_brief "$2")"
+    [[ -r "$b" ]] || b="$(_spl_review_go_slug_brief "$(_spl_review_go_bare "$2")")"
+  fi
+  printf '%s' "$b"
+}
+
 # _spl_review_go_slug_brief <slug>: dispatch/briefs/<slug>.md; when it does
 # not exist and EXACTLY one hand-<box>-<slug>.md does (a hand placement pins
 # the box in the brief's name, the window title drops it, SPL-5645), that one.
@@ -2076,12 +2089,9 @@ _spl_review_go_one() {
     do_log "INFO msg $mid: the reviewed ${sha:0:12} $where" >&2
   fi
   _spl_review_go_verified "$log" "$dry" "$mid" "$task" "$rid@$rbox" "$sha" "$mts" "$author" || return $?
-  local own_slug p_brief="$brief"
+  local own_slug p_brief
   own_slug="$(_spl_review_go_slug "$rid" "$brief" "$mbox" "$author" "$sha" "$task")"
-  if [[ -z "$p_brief" && "$own_slug" != - ]]; then
-    p_brief="$(_spl_review_go_slug_brief "$own_slug")"
-    [[ -r "$p_brief" ]] || p_brief="$(_spl_review_go_slug_brief "$(_spl_review_go_bare "$own_slug")")"
-  fi
+  p_brief="$(_spl_review_go_pair_brief "$brief" "$own_slug")"
   why="$(_spl_review_go_siblings "$rid" "$brief" "$author" "$sha" "$log" "$holder" "$mbox" "$task" "$own_slug")"
   fails="$(_spl_review_go_pair_fail "$holder" "$rid" "$p_brief" "$sha")"
   [[ -z "$fails" ]] || why="${why:+$why; }FAIL from $fails on this sha: a FAIL from either seat of a two-seat review sends it back (SPL-8408)"

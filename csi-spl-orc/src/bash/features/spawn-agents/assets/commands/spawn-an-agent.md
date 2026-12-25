@@ -65,7 +65,7 @@ The backup vendor takes over after 2 failed tries of the main on the same task.
 Multilingual text that carries personal data (`LANE_MIX_KIND=i18n LANE_MIX_SENSITIVE=1`) is `secret`: claude, grok, mistral or agy drafts it; drafted by another vendor than agy, the pick carries `flag=needs_masked_agy_review`. The drafter runs `I18N_MASK_SRC=<text> I18N_MASK_TERMS=<term list> LANE_MIX_TASK=<task_id> ./run -a do_spl_i18n_mask` (csi-spl-orc; the term list names the people and workspaces, one `name|workspace|other <term>` per line) and the agy brief names only its `agy_review_dir=`, never the original or `map.tsv`; `do_spl_i18n_unmask` puts the reviewed text back.
 
 A vendor whose CLI is not installed or not signed in on this box is skipped.
-The backup vendor is tried next, and if it is also unavailable, the work falls to claude (the default and last fallback). An `i18n` task with no agy on the box falls to claude; the text still gets its Cloud Translation check before it ships.
+The backup vendor is tried next, and if it is also unavailable, the work goes to the next of agy, grok, claude that is in, for every kind (owner HUM-10, 2026-12-17, t1 45c362c9, msgs 27448ba2 and 257dda42; UI work: claude, grok, agy), never against the data rule or the mistral bans. An `i18n` task with no agy on the box falls to its backup claude, else grok; the text still gets its Cloud Translation check before it ships.
 
 <a id="ws-doc-6fcaa8cc-1067-474d-ab90-df917a08d3d6"></a>
 ## 3. Before spawning

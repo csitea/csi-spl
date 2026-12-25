@@ -140,10 +140,12 @@ simulate() {
 got() { sed -n "s/^$1=//p" "$T/out"; }
 eff() { sed -n "s/^eff $1=//p" "$T/out"; }
 
-# --- 12. T9: i18n with personal data never reaches agy ----------------------
+# --- 12. T9: i18n with personal data is routed as secret, not as i18n --------
 # Spec 115 section 2: an i18n task that is also secret is drafted under the
-# data rule. LANE_MIX_SENSITIVE=1 turns i18n into secret, so agy (and qwen)
-# is never picked for it: agy receives none of the text, masked or not.
+# data rule. LANE_MIX_SENSITIVE=1 turns i18n into secret, so qwen never gets
+# it, and agy (the i18n main; the data rule allows it, owner msgs 6bc5e849,
+# b846aec4) only as the next in line, with the secret row's claude and mistral
+# both out (SPL-9530).
 registry i18n 0 0 0
 mkdir -p "$H/.qwen"; printf '#!/bin/sh\n' >"$H/.local/bin/qwen"; chmod +x "$H/.local/bin/qwen"; : >"$H/.qwen/settings.json"
 t9() {  # t9 <picker-proj>: the bad picks of i18n+secret over the 32 vendors-off sets
@@ -154,13 +156,17 @@ t9() {  # t9 <picker-proj>: the bad picks of i18n+secret over the 32 vendors-off
     hub "[$off]"
     MIX_PROJ="$1" hmix LANE_MIX_KIND=i18n LANE_MIX_SENSITIVE=1
     [[ "$(kindof)" == secret || "$(pick)" == hold ]] || b+=" [$off]:kind=$(kindof)"
-    case "$(pick)" in claude|grok|mistral|hold) ;; *) b+=" [$off]:$(pick)" ;; esac
+    case "$(pick)" in
+      claude|grok|mistral|hold) ;;
+      agy) [[ "$off" == *'"claude"'* && "$off" == *'"mistral"'* ]] || b+=" [$off]:agy" ;;
+      *) b+=" [$off]:$(pick)" ;;
+    esac
   done
   echo "$b"
 }
 bad="$(t9 "$PROJ_ROOT")"
-[[ -z "$bad" ]] && pass "12. T9: i18n + LANE_MIX_SENSITIVE=1 under all 32 vendors-off sets, agy and qwen installed: kind secret, never agy or qwen" \
-  || fail "12. T9: personal data reached agy or qwen:$bad"
+[[ -z "$bad" ]] && pass "12. T9: i18n + LANE_MIX_SENSITIVE=1 under all 32 vendors-off sets, agy and qwen installed: kind secret, never qwen, agy only with claude and mistral out" \
+  || fail "12. T9: personal data reached agy ahead of its turn, or qwen:$bad"
 # CONTROL: a picker that lets i18n keep its kind under LANE_MIX_SENSITIVE=1
 # sends the personal data to agy (T9 would be red)
 CTL="$T/ctl/csi-spl-orc"; mkdir -p "$CTL/src/bash/run"; ln -s "$PROJ_ROOT/lib" "$CTL/lib"; ln -s "$PROJ_ROOT/src/bash/features" "$CTL/src/bash/features"
@@ -327,7 +333,7 @@ attempt task-ui claude fail:F2; attempt task-ui claude fail:F2
 mix LANE_MIX_KIND=complex_coding LANE_MIX_TASK=task-ui
 [[ "$(pick)" == mistral ]] && pass "15. control: claude failed twice, no UI signal: the backup mistral" || fail "15. backup control: $(cat "$T/out")"
 mix LANE_MIX_KIND=complex_coding LANE_MIX_TASK=task-ui LANE_MIX_BRIEF="$T/ui-brief.md"
-[[ "$(pick)" == grok ]] && grep -q 'mistral is out (mistral takes no UI work' "$T/out" && grep -q 'grok is the last fallback' "$T/out" \
+[[ "$(pick)" == grok ]] && grep -q 'mistral is out (mistral takes no UI work' "$T/out" && grep -q 'grok is the next vendor in line' "$T/out" \
   && pass "15. a WUI brief never gets mistral as the backup either: claude, else grok" || fail "15. ui backup: $(cat "$T/out")"
 rm -rf "$T/dispatch"
 mix LANE_MIX_KIND=secret LANE_MIX_BRIEF="$T/ui-brief.md" LANE_MIX_SPLIT_KIND='claude=0 grok=0 agy=0 qwen=0 mistral=100 backup=claude'

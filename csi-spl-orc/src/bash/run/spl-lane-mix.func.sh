@@ -11,7 +11,8 @@
 # @description default is simple_coding. No kind: difficulty >= 60 is complex_coding,
 # @description else simple_coding. LANE_MIX_SENSITIVE=1 makes any kind secret.
 # @description The one rule (spec 115 section 5): the candidates are the main,
-# @description then the backup, then claude, the default and last fallback.
+# @description then the backup, then the owner's order agy, grok, claude (HUM-10,
+# @description 2026-12-17, t1 45c362c9, msgs 27448ba2 and 257dda42).
 # @description The pick is the first one that is available and has failed
 # @description fewer than LANE_MIX_TRIES_MAX (2) tries on this task
 # @description (LANE_MIX_TASK, read from the tries journal,
@@ -22,7 +23,7 @@
 # @description spawns of that kind in $SPOOL_ROOT/registry.tsv (the kind is the
 # @description row's last column; a row with none counts as simple_coding).
 # @description A vendor that is out is skipped at once, with no 2-try wait, and
-# @description its weight goes to the row's backup, else to claude: its CLI is
+# @description its weight goes to the next of that order that is in: its CLI is
 # @description not installed, the cnf auth_marker is absent from the agent
 # @description user's home, the watchdog saw one of its lanes on an S2
 # @description kind=limit screen within LANE_MIX_LIMIT_FRESH s (spec 102 T029),
@@ -56,7 +57,7 @@
 # @description UI rule (owner HUM-10, t1 b61851fb, 2026-10-16): a lane whose
 # @description brief (LANE_MIX_BRIEF) or paths (LANE_MIX_PATHS) target
 # @description csi-spl-wui/ never gets mistral, as main or backup, in any kind;
-# @description its weight goes to the heir and the candidates end claude, grok.
+# @description its weight goes to the heir and the candidates end claude, grok, agy.
 # @description The cnf switch env.box.agent_split.mistral_ui_allowed (default
 # @description false) lifts it; only do_spl_vendor_ui_retest's pass flips it.
 # @description Coding rule (owner HUM-10, t1 b61851fb, msg 91bf8278,
@@ -395,11 +396,22 @@ _spl_lane_mix_code_off_why() {
   echo "mistral writes no code, kind ${1:-unset} ($LANE_MIX_NO_CODE_ORDER)"
 }
 
-# _spl_lane_mix_heir <vendor> -> where an out vendor's weight goes: the row's
-# backup when it is there, else claude when it is there, else nothing
+# _spl_lane_mix_chain -> who takes the work when the main is out: the row's
+# backup, then the owner's order agy, grok, claude (HUM-10, 2026-12-17, t1
+# 45c362c9, msgs 27448ba2 and 257dda42). UI work keeps its own end, claude then
+# grok (the UI rule), with agy after them. The chain adds no banned vendor:
+# mistral comes in only as the row's backup, and the bans mark it out
+# (_spl_lane_mix_avail); qwen and codex as a secret backup are a FATAL row.
+_spl_lane_mix_chain() {
+  if [[ -n "${_LM_UI_WHY:-}" ]]; then echo "$_LM_BACKUP claude grok agy"
+  else echo "$_LM_BACKUP agy grok claude"; fi
+}
+
+# _spl_lane_mix_heir <vendor> -> where an out vendor's weight goes: the first
+# vendor of the chain that is in, else nothing
 _spl_lane_mix_heir() {
   local v
-  for v in "$_LM_BACKUP" claude; do
+  for v in $(_spl_lane_mix_chain); do
     [[ "$v" != "$1" && "${_LM_AVAIL[$v]}" == yes ]] && { echo "$v"; return 0; }
   done
   return 0
@@ -424,14 +436,12 @@ _spl_lane_mix_share() {
 
 # _spl_lane_mix_choose <main> [<allowed vendors>] -> _LM_CHOICE (a vendor or
 # hold), _LM_CHOICE_WHY. The one rule of spec 115 section 5: with no try on
-# the task, the per-kind nudge first; then main, backup, claude, the first
-# that is available and has failed fewer than LANE_MIX_TRIES_MAX tries on
-# this task. <allowed> narrows every path (the data rule).
+# the task, the per-kind nudge first; then the main and _spl_lane_mix_chain,
+# the first that is available and has failed fewer than LANE_MIX_TRIES_MAX
+# tries on this task. <allowed> narrows every path (the data rule).
 _spl_lane_mix_choose() {
-  local main="$1" allow="${2:-}" v role seen=" " why order=() cands=("$1" "$_LM_BACKUP" claude)
-  # the UI rule: with mistral out, the next vendor of the kind is claude, else grok
-  [[ -n "${_LM_UI_WHY:-}" ]] && cands+=(grok)
-  for v in "${cands[@]}"; do
+  local main="$1" allow="${2:-}" v role seen=" " why order=()
+  for v in "$main" $(_spl_lane_mix_chain); do
     [[ "$seen" == *" $v "* ]] && continue
     seen+="$v "
     [[ -z "$allow" || " $allow " == *" $v "* ]] && order+=("$v")
@@ -452,7 +462,7 @@ _spl_lane_mix_choose() {
     fi
     role="the main"
     [[ "$v" == "$main" ]] || role="the backup"
-    [[ "$v" == "$main" || "$v" == "$_LM_BACKUP" ]] || role="the last fallback"
+    [[ "$v" == "$main" || "$v" == "$_LM_BACKUP" ]] || role="the next vendor in line"
     _LM_CHOICE="$v" _LM_CHOICE_WHY="$why; $v is $role"
     return 0
   done

@@ -186,8 +186,15 @@ for v in claude claude mistral mistral; do
   printf 'task-h\tsecret\t%s\t%s-%s\t%s\tfail:F2\twd\n' "$v" "${v:0:1}" "$RANDOM" "$(date +%s)" >>"$T/spool/dispatch/attempts.tsv"
 done
 mix LANE_MIX_KIND=i18n LANE_MIX_SENSITIVE=1 LANE_MIX_TASK=task-h
+grep -q '^pick=grok launcher=/grok-spawn kind=secret flag=needs_masked_agy_review reason=' "$T/out" \
+  && pass "6. sensitive i18n with claude and mistral exhausted, agy not signed in -> grok, the next in line, with the masked-review flag" \
+  || fail "6. next in line: $(tail -n 1 "$T/out")"
+for v in grok grok; do
+  printf 'task-h\tsecret\t%s\t%s-%s\t%s\tfail:F2\twd\n' "$v" "${v:0:1}" "$RANDOM" "$(date +%s)" >>"$T/spool/dispatch/attempts.tsv"
+done
+mix LANE_MIX_KIND=i18n LANE_MIX_SENSITIVE=1 LANE_MIX_TASK=task-h
 grep -q '^pick=hold launcher=- kind=secret reason=' "$T/out" && ! grep -q 'flag=' "$T/out" && ! grep -q 'pick=agy' "$T/out" \
-  && pass "6. sensitive i18n with claude and mistral exhausted -> hold, no flag, never agy" || fail "6. none left: $(tail -n 1 "$T/out")"
+  && pass "6. sensitive i18n with grok exhausted too -> hold, no flag" || fail "6. none left: $(tail -n 1 "$T/out")"
 
 echo "---"
 (( fails == 0 )) && { echo "ALL PASS"; exit 0; }

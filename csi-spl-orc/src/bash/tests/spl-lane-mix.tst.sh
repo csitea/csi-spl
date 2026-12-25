@@ -5,12 +5,13 @@
 #          (cnf env.box.agent_split_by_kind); the main is the highest weight.
 #          The old kind names are aliases (spec, hard, default). The one rule
 #          of section 5: with no try on the task, the per-kind nudge; then
-#          main, backup, claude, the first that is available and has failed
-#          fewer than 2 tries on the task (the tries journal,
+#          main, backup, then agy, grok, claude (the owner's order, SPL-9530,
+#          spl-lane-mix-vendor-out.tst.sh), the first that is available and
+#          has failed fewer than 2 tries on the task (the tries journal,
 #          spl-lane-mix-journal.func.sh). A vendor that is out (no CLI, not
 #          signed in, an S2 limit or auth verdict, off or paused in the
 #          instance setting) is skipped at once and its weight goes to the
-#          backup, else claude. The data rule: secret goes to claude, grok,
+#          next in that order. The data rule: secret goes to claude, grok,
 #          mistral or agy only (never qwen or codex), else hold; orchestration
 #          is secret-class the same way. The language rule: i18n goes to agy, and
 #          any other pick carries flag=needs_gct_lang_review (the required
@@ -224,13 +225,21 @@ rm -rf "$T/m-3" "$T/m-4"
 attempt task-z claude fail:F3; attempt task-z claude fail:F3
 attempt task-z mistral fail:F2; attempt task-z mistral fail:F2
 mix LANE_MIX_KIND=complex_coding LANE_MIX_TASK=task-z
-[[ "$(pick)" == hold ]] && grep -q 'claude failed 2 tries on this task; mistral failed 2 tries on this task; no candidate is left' "$T/out" \
-  && pass "4. main and backup both exhausted, claude among them: hold" || fail "4. exhausted: $(cat "$T/out")"
+[[ "$(pick)" == agy ]] && grep -q 'claude failed 2 tries on this task; mistral failed 2 tries on this task; agy is the next vendor in line' "$T/out" \
+  && pass "4. main and backup both exhausted, claude among them: agy, the next in line" || fail "4. exhausted: $(cat "$T/out")"
+for v in agy grok; do attempt task-z $v fail:F2; attempt task-z $v fail:F2; done
+mix LANE_MIX_KIND=complex_coding LANE_MIX_TASK=task-z
+[[ "$(pick)" == hold ]] && grep -q 'agy failed 2 tries on this task; grok failed 2 tries on this task; no candidate is left' "$T/out" \
+  && pass "4. agy and grok exhausted too: hold" || fail "4. all exhausted: $(cat "$T/out")"
 rm -rf "$T/dispatch"
 attempt task-w mistral fail:F2; attempt task-w mistral fail:F2; attempt task-w grok fail:F1; attempt task-w grok fail:F1
 mix LANE_MIX_KIND=simple_coding LANE_MIX_TASK=task-w LANE_MIX_SPLIT_KIND='claude=0 grok=0 agy=0 qwen=0 mistral=100 backup=grok'
-[[ "$(pick)" == claude ]] && grep -q 'claude is the last fallback' "$T/out" \
-  && pass "4. main and backup exhausted -> claude, the last fallback" || fail "4. fallback: $(cat "$T/out")"
+[[ "$(pick)" == agy ]] && grep -q 'agy is the next vendor in line' "$T/out" \
+  && pass "4. main and backup grok exhausted -> agy" || fail "4. fallback: $(cat "$T/out")"
+attempt task-w agy fail:F1; attempt task-w agy fail:F1
+mix LANE_MIX_KIND=simple_coding LANE_MIX_TASK=task-w LANE_MIX_SPLIT_KIND='claude=0 grok=0 agy=0 qwen=0 mistral=100 backup=grok'
+[[ "$(pick)" == claude ]] && grep -q 'claude is the next vendor in line' "$T/out" \
+  && pass "4. agy exhausted too -> claude, the last in line" || fail "4. last in line: $(cat "$T/out")"
 rm -rf "$T/dispatch"
 
 # --- 5. a vendor that is out is skipped at once (T5) --------------------------
@@ -325,12 +334,13 @@ hub '["claude"]'
 hmix LANE_MIX_KIND=complex_coding
 [[ "$(pick)" == mistral ]] && grep -qE '^mistral +20% +100% ' "$T/out" \
   && pass "6. claude off: complex_coding goes to its backup mistral" || fail "6. claude off: $(cat "$T/out")"
-hub '["claude","mistral"]'
 for k in tests simple_coding complex_coding; do
-  hmix LANE_MIX_KIND=$k
-  [[ "$(pick)" == hold ]] || fail "6. $k with claude and mistral off picked $(pick), not hold: $(cat "$T/out")"
+  hub '["claude","mistral"]'; hmix LANE_MIX_KIND=$k
+  [[ "$(pick)" == agy ]] || fail "6. $k with claude and mistral off picked $(pick), not agy: $(cat "$T/out")"
+  hub '["claude","mistral","agy","grok"]'; hmix LANE_MIX_KIND=$k
+  [[ "$(pick)" == hold ]] || fail "6. $k with claude, mistral, agy and grok off picked $(pick), not hold: $(cat "$T/out")"
 done
-pass "6. a coding kind of the pinned rows (no agy) with claude and mistral off holds"
+pass "6. a coding kind of the pinned rows (no agy) with claude and mistral off goes to agy; with agy and grok off too it holds"
 # owner HUM-10 msg dc673043 (2026-11-04) lifted "agy writes no code": a coding
 # row with agy in it is accepted, and with claude off its backup agy takes it
 hub '["claude"]'
@@ -405,18 +415,29 @@ hmix LANE_MIX_KIND=secret LANE_MIX_TASK=task-s
 [[ "$(pick)" == mistral ]] && pass "7. claude failed 2 tries on the secret task: mistral" || fail "7. tries: $(cat "$T/out")"
 attempt task-s mistral fail:F3; attempt task-s mistral fail:F3
 hmix LANE_MIX_KIND=secret LANE_MIX_TASK=task-s
+[[ "$(pick)" == agy ]] && pass "7. claude and mistral exhausted on the secret task: agy" || fail "7. next in line: $(cat "$T/out")"
+for v in agy grok; do attempt task-s $v fail:F3; attempt task-s $v fail:F3; done
+hmix LANE_MIX_KIND=secret LANE_MIX_TASK=task-s
 [[ "$(pick)" == hold ]] && grep -q 'launcher=- kind=secret reason=data rule: .*queue the work and send a blocker to the orchestrator' "$T/out" \
-  && pass "7. both exhausted on the secret task: hold" || fail "7. hold: $(cat "$T/out")"
+  && pass "7. all four data-rule vendors exhausted on the secret task: hold" || fail "7. hold: $(cat "$T/out")"
 rm -rf "$T/dispatch"
+# off_ok <main> <backup> <vendors off>: the pick is one the order allows: the
+# main or the backup while one is in, else agy or grok or claude, hold only
+# with all four data-rule candidates off; never one that is off, never qwen
+off_ok() {
+  local p v; p="$(pick)"
+  for v in "$1" "$2" agy grok claude; do [[ "$3" == *"\"$v\""* ]] || { [[ "$p" == "$v" ]]; return; }; done
+  [[ "$p" == hold ]]
+}
 bad=""
 for m in $(seq 0 31); do
   off=""; i=0
   for v in claude grok agy qwen mistral; do (( m >> i & 1 )) && off+="${off:+,}\"$v\""; i=$((i + 1)); done
   hub "[$off]"
   hmix LANE_MIX_KIND=secret
-  case "$(pick)" in claude|mistral|hold) ;; *) bad+=" [$off]:$(pick)" ;; esac
+  off_ok claude mistral "$off" || bad+=" [$off]:$(pick)"
 done
-[[ -z "$bad" ]] && pass "7. secret under all 32 combinations of vendors off: claude, mistral or hold" \
+[[ -z "$bad" ]] && pass "7. secret under all 32 combinations of vendors off: claude, mistral, agy, grok, in that order, else hold" \
   || fail "7. data rule broken:$bad"
 mix LANE_MIX_KIND=secret LANE_MIX_SPLIT_KIND='claude=100 grok=0 agy=0 qwen=0 mistral=0 backup=qwen'; rc=$?
 [[ $rc -ne 0 ]] && ! grep -q '^pick=' "$T/out" && grep -q 'data rule allows claude, grok, mistral or agy only, .*backup=qwen' "$T/out" \
@@ -444,10 +465,10 @@ for row in 'claude=100 grok=0 agy=0 qwen=0 mistral=0 backup=mistral' 'claude=0 g
     for v in claude grok agy qwen mistral; do (( m >> i & 1 )) && off+="${off:+,}\"$v\""; i=$((i + 1)); done
     hub "[$off]"
     hmix LANE_MIX_KIND=secret LANE_MIX_SPLIT_KIND="$row"
-    case "$(pick)" in claude|grok|mistral|hold) ;; *) bad+=" {$row}[$off]:$(pick)" ;; esac
+    off_ok "$(grep -oE '[a-z]+=100' <<<"$row" | cut -d= -f1)" "${row##*backup=}" "$off" || bad+=" {$row}[$off]:$(pick)"
   done
 done
-[[ -z "$bad" ]] && pass "7. three secret rows x 32 vendors-off sets, qwen and agy installed: never qwen, agy only when named" \
+[[ -z "$bad" ]] && pass "7. three secret rows x 32 vendors-off sets, qwen and agy installed: never qwen, agy only once main and backup are off" \
   || fail "7. data rule broken with grok rows:$bad"
 # agy joined the data rule (owner HUM-10, t1 bc110159, msgs 6bc5e849,
 # b846aec4, SPL-7604): the cnf row may name it as the main or the backup of
@@ -487,9 +508,9 @@ for m in $(seq 0 31); do
   for v in claude grok agy qwen mistral; do (( m >> i & 1 )) && off+="${off:+,}\"$v\""; i=$((i + 1)); done
   hub "[$off]"
   hmix LANE_MIX_KIND=orchestration
-  case "$(pick)" in claude|grok|mistral|hold) ;; *) bad+=" [$off]:$(pick)" ;; esac
+  off_ok claude grok "$off" || bad+=" [$off]:$(pick)"
 done
-[[ -z "$bad" ]] && pass "7. orchestration under all 32 vendors-off sets, qwen and agy installed: never qwen, agy only when named" \
+[[ -z "$bad" ]] && pass "7. orchestration under all 32 vendors-off sets, qwen and agy installed: never qwen, agy only once claude and grok are off" \
   || fail "7. data rule broken in orchestration:$bad"
 hub '["claude"]'
 hmix LANE_MIX_KIND=orchestration LANE_MIX_SPLIT_KIND='claude=90 grok=0 agy=10 qwen=0 mistral=0 backup=agy'

@@ -34,7 +34,7 @@ below is what exists on master at 5b49a31a9.
 | D2: mistral may take secret and personal-data work | spec 110, msg 803c3b38 | the secret kind's backup is mistral |
 | Data rule: secrets go to claude or mistral only, never qwen, grok or agy | global CLAUDE.md "Spawn an agent", spec 110 D2 | holds in every path, the fallback included (section 5) |
 | Language rule: agy has the final word on multilingual text | t1 msg 296582df, 2026-10-08 | i18n main is agy; **since 2026-11-21 the required check is Google Cloud Translation, not the agy review** (section 12) |
-| Claude is the default vendor and the last fallback | t1 65f75266, spec 110 D4 | the last fallback for every kind except secret, which holds |
+| Claude is the default vendor and the last fallback | t1 65f75266, spec 110 D4 | the last fallback for every kind except secret, which holds; **since 2026-12-17 the order after the backup is agy, grok, claude, for every kind** (section 5) |
 
 ## 1. Goals
 
@@ -176,7 +176,8 @@ The numbers below that comment are claude 60, agy 20, mistral 20.
 The rdb 0149 instance setting, read with `spool fleet-load get`, is applied
 first, as it is today. A vendor switched off or paused there counts as
 **out** in every kind (section 5). It is never picked, and its weight in a
-row goes to that row's backup, or to claude when the backup is also out.
+row goes to that row's backup, or, when the backup is also out, to the next of
+agy, grok, claude that is in (section 5).
 
 ### 3.4 The model a kind starts on (spec 184)
 
@@ -218,7 +219,12 @@ wrong under the owner's words: with mistral out, today's `default` kind,
 which is coding, falls to agy, and agy "should not even do coding".
 
 The one rule: for a kind, the order of candidates is main, then backup,
-then claude. Pick the first candidate that is:
+then the next of **agy, grok, claude** not tried yet. Until SPL-9530 it ended
+"then claude", so a lane whose main and backup were out waited while agy or
+grok was in. Owner HUM-10, 2026-12-17, t1 45c362c9, msgs 27448ba2 and
+257dda42: "IF an agent kind is out of quota than the other agent kind takes
+its place. the ordre of presedence is as follows: agy-grok-claude", "USE THE
+NEXT ONE !!!". Pick the first candidate that is:
 
 - **available**: not out under the existing checks, and
 - **not exhausted on this task**: fewer than 2 failed tries (section 6).
@@ -227,12 +233,23 @@ then claude. Pick the first candidate that is:
 |---|---|
 | main out (quota, sign-in, dead key, switched off) | backup at once; out is not a failed try |
 | main failed 2 tries on this task | backup |
-| backup also out or exhausted | claude, the default and last fallback (t1 65f75266) |
-| `secret`: claude and mistral both out or exhausted | `pick=hold`: queue the work and send a blocker to the orchestrator. Never agy, grok or qwen. |
-| `i18n` served by claude | the lane's result is flagged `needs_gct_lang_review`: the text does not ship until the Google Cloud Translation check (`do_spl_lang_review_gct`) passes; an agy review is optional (language rule, owner msg 36b3ff7f, 2026-11-21) |
-| claude itself out, last in line | `pick=hold`, as today |
+| backup also out or exhausted | the next of agy, grok, claude that is in and not exhausted |
+| UI work (`csi-spl-wui/`), main and backup out or exhausted | claude, grok, then agy (the UI rule's own order) |
+| `secret`, `orchestration`: main and backup out or exhausted | the same order, all three allowed by the data rule; none left: `pick=hold`, queue the work and send a blocker to the orchestrator. Never qwen or codex. |
+| `i18n` served by another vendor than agy | the lane's result is flagged `needs_gct_lang_review`: the text does not ship until the Google Cloud Translation check (`do_spl_lang_review_gct`) passes; an agy review is optional (language rule, owner msg 36b3ff7f, 2026-11-21) |
+| every candidate out or exhausted | `pick=hold`, as today |
 
-A vendor out of every row (for example grok at 0) never enters the order.
+An out vendor's weight moves the same way (`_spl_lane_mix_heir`): to the
+row's backup, else to the next of agy, grok, claude that is in. So with agy
+and claude out, `specs_and_docs` is grok 85 / mistral 15, not all mistral.
+
+A vendor at weight 0 in the row (for example grok) still enters the order
+after the backup. The bans stand in every path: mistral comes in only as a
+row's main, backup or weight, and is marked out for coding, secret-class, UI
+and review work (`_spl_lane_mix_avail`); qwen and codex are refused in a
+secret-class row (`_spl_lane_mix_row_check`), and the data rule's allowed list
+filters the finished order (`_spl_lane_mix_choose`). Test:
+`csi-spl-orc/src/bash/tests/spl-lane-mix-vendor-out.tst.sh`.
 
 agy "out" on quota is read by `spl_spawn_place_agy_out` from LIVE a- lanes
 only (SPL-3846): a watchdog S2 kind=limit or an "Individual quota reached"
@@ -371,7 +388,7 @@ These are coded checks with tests, never an agent's judgement (owner
 | id | test | control (must turn it red) |
 |---|---|---|
 | T1 | 1,000 simulated picks per coding kind (`tests`, `simple_coding`, `complex_coding`), under every combination of mistral and claude being out: each vendor's share within the band of its weight (agy count 0 until G2 was lifted, 2026-11-04) | the nudge gated on the band |
-| T2 | `secret` (and `LANE_MIX_SENSITIVE=1` with every kind) under all 2^5 combinations of vendors out: the pick is in {claude, grok, mistral, hold} | make the backup agy |
+| T2 | `secret` (and `LANE_MIX_SENSITIVE=1` with every kind) under all 2^5 combinations of vendors out: the pick is in {claude, grok, mistral, agy, hold}, agy only after main and backup (SPL-7604, SPL-9530) | make the backup qwen |
 | T3 | per-kind nudge: with `simple_coding` actuals at 100% mistral over the window, the next pick is claude | weights ignored, so the pick is always main |
 | T4 | 2 journal rows `fail:F2` for mistral on task X, so the pick for X is claude; with 1 row it is mistral | threshold at 3 |
 | T5 | an S2 `kind=limit` verdict on a mistral lane gives an immediate backup and no journal `fail` | count S2 as F2 |

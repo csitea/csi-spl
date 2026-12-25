@@ -623,6 +623,7 @@ spl-lane-lifecycle-actions.tst.sh 46
 spl-lane-map.tst.sh 3
 spl-lane-mix-rules.tst.sh 71
 spl-lane-mix.tst.sh 108
+spl-lane-mix-vendor-out.tst.sh 19
 spl-lane-phase.tst.sh 2
 spl-lane-preempt.tst.sh 11
 spl-lane-self-check.tst.sh 36

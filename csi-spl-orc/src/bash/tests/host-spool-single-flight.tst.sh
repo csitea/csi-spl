@@ -12,7 +12,8 @@
 #      STALE, never OK, for the old binary (CONTROL: the build ended -> OK);
 #      it still prints its changed / nothing-changed summary and writes the
 #      reason to BOX_DEPLOY_STALE_FILE (SPL-8352; CONTROL: empty when current)
-#   4. no flock on the host -> it builds without the lock
+#   4. no flock on the host -> it builds without the lock; its PATH is built
+#      from the system dirs, not the caller's PATH (SPL-9347)
 #   5. the build does not inherit the lock: a process it leaves behind does not
 #      block the next caller
 # The real build.sh runs against a stub go that counts its builds.
@@ -197,7 +198,9 @@ out="$(BOX_DEPLOY_STALE_FILE="$T/stale" SPL_SPOOL_STALE=inherited deploy 2>&1)";
 commit four-b
 
 # --- 4. no flock on the host --------------------------------------------------------
-for c in "$T/stub/go" $(for x in awk bash cat cut date dirname env git grep hostname id mkdir mv printf rm sed sha256sum sleep wc chmod; do command -v "$x"; done); do
+# The tools come from the system dirs, never from the caller's PATH: a wrapper
+# first on it (an agent's rm guard) linked here finds no real rm (SPL-9347).
+for c in "$T/stub/go" $(for x in awk bash cat cut date dirname env git grep hostname id mkdir mv printf rm sed sha256sum sleep wc chmod; do PATH=/usr/local/bin:/usr/bin:/bin type -P "$x"; done); do
   [[ "$c" == /* ]] && ln -sf "$c" "$T/noflock/"
 done
 reset; out="$(T_PATH="$T/noflock" call "$LIB" 0 2>&1)"; rc=$?

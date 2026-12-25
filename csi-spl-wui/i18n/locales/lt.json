@@ -5738,7 +5738,7 @@
     "cap_reached": "Jau turite 100 rodinių, daugiau negalima. Ištrinkite vieną, kad išsaugotumėte kitą.",
     "bad_name": "Suteikite rodiniui ne ilgesnį kaip 80 ženklų pavadinimą.",
     "bad_sort": "Tokios rezultatų tvarkos nėra.",
-    "bad_order": "Jūsų rodiniai tuo metu pasikeitė. Bandykite dar kartą.",
+    "bad_order": "Jūsų rodiniai per tą laiką pasikeitė. Bandykite dar kartą.",
     "not_found": "Tokio rodinio nėra arba jis ištrintas.",
     "all_views": "Visi rodiniai",
     "demo_read_only": "Demonstracinio apsilankymo metu negalima išsaugoti ar keisti rodinių.",

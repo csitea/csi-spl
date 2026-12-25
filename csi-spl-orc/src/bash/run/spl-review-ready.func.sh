@@ -76,7 +76,7 @@
 # every module part. An exact name keeps a gate-slot part; the gate still
 # runs only the parts the change touches.
 _spl_review_ready_parts_fast() {
-  echo "hygiene stale-tree owner-orders commit-links lint-* lint-gosec blog cnf iac iac-cross api api-pg wui-vendor wui-lang-review wui wui-e2e orc orc-features"
+  echo "hygiene stale-tree owner-orders commit-links diff-cap lint-* lint-gosec blog cnf iac iac-cross api api-pg wui-vendor wui-lang-review wui wui-e2e orc orc-features"
 }
 
 do_spl_review_ready() {

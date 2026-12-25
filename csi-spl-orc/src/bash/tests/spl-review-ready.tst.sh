@@ -111,7 +111,7 @@ lp="$T/rr.log"
 # shellcheck disable=SC2088 # a literal ~/ is meant, as in the action
 [[ -n "${HOME:-}" && "$lp" == "$HOME"/* ]] && lp="~/${lp#"$HOME"/}"
 [[ $rc == 0 && "$out" == *"self-check: $sha PASS ran: do_check_pre_push PRE_PUSH_TIER=fast parts=hygiene | read: gate tier=fast rc 0; C4: no brief"*" | log: $lp"* \
-   && "$(wc -l <<<"$calls")" == 1 && "$calls" == "ref=review tier=fast parts=hygiene stale-tree owner-orders commit-links lint-* lint-gosec "*" orc orc-features" ]] \
+   && "$(wc -l <<<"$calls")" == 1 && "$calls" == "ref=review tier=fast parts=hygiene stale-tree owner-orders commit-links diff-cap lint-* lint-gosec "*" orc orc-features" ]] \
   && pass "1. clean docs change: PASS, one review-ref fast gate call with every module part, the self-check line" \
   || fail "1. rc=$rc calls=$calls out=$out"
 

@@ -5,7 +5,11 @@
      real link (right click, new tab, keyboard); Back returns. Its linked
      discussions stay in their own list (IssueDiscussions.vue), named as links,
      so nobody takes a link for the issue's own topic. An issue with no
-     task_id (a new one not yet saved) shows nothing. -->
+     task_id (a new one not yet saved) shows nothing.
+     SPL-9416 (owner HUM-10, t1 4e487bde, msg 6ebf7869): in the list (inline and
+     card) the link is the discussion icon alone, so the title keeps its width;
+     its words are the tooltip and the accessible name. The open issue (tool and
+     line) keeps icon and text. -->
 <template>
   <NuxtLink
     v-if="taskId"
@@ -20,11 +24,11 @@
     @click.stop
     @pointerdown.stop
     @keydown.stop
-  ><UiIcon name="hash" :size="14" /><span class="issue-topic-link__text">{{ t('issues_channel.topic_link') }}</span></NuxtLink>
+  ><UiIcon :name="iconOnly ? 'messages' : 'hash'" :size="iconOnly ? 16 : 14" /><span v-if="!iconOnly" class="issue-topic-link__text">{{ t('issues_channel.topic_link') }}</span></NuxtLink>
 </template>
 
 <script setup lang="ts">
-defineProps<{
+const props = defineProps<{
   /** the issue's task_id: its topic in #issues */
   taskId?: string
   /** the issue's key, for the link's name */
@@ -34,6 +38,7 @@ defineProps<{
 }>()
 const { t } = useI18n({ useScope: 'global' })
 const localePath = useLocalePath()
+const iconOnly = computed(() => !props.variant || props.variant === 'inline' || props.variant === 'card')
 </script>
 
 <style scoped>
@@ -55,7 +60,9 @@ const localePath = useLocalePath()
   outline-offset: 1px;
 }
 .issue-topic-link--inline {
-  margin-inline-start: 6px;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
 }
 .issue-topic-link--tool {
   justify-content: center;
@@ -73,8 +80,9 @@ const localePath = useLocalePath()
   position: absolute;
   inset-block-end: 2px;
   inset-inline-end: 4px;
-  min-height: 44px;
-  padding-inline: 8px;
+  justify-content: center;
+  min-width: var(--tap, 44px);
+  min-height: var(--tap, 44px);
   z-index: 1;
 }
 </style>

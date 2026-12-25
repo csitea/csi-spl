@@ -38,6 +38,7 @@ spl_spawn_place_gap_skip() {  # HEAD ROWS WHY
   (( $(date +%s) >= ended + open )) || return 1  # no reading can reach that far yet: no load pick for nothing
   SPAWN_PLACE_GAP_MIN=0 spl_spawn_place_no_room >/dev/null && return 1
   box="$(spl_spawn_place_gap_box "$pick")" || return 1
+  ! spl_spawn_place_fill_over "$box" || { do_log "INFO no gap skip for ask $(jq -r '.ask_id[0:8]' <<<"$pick"): $REPLY"; return 1; }
   idle="$(spl_spawn_place_gap_idle "$box" "$ended" "$open")" || return 1
   (( idle >= min )) || { do_log "INFO no gap skip for ask $(jq -r '.ask_id[0:8]' <<<"$pick"): $box is $idle% idle, under $min% (SPL-9093)"; return 1; }
   do_log "INFO gap skip: ask $(jq -r "$(spl_spawn_place_prio_jq)"'"\(.ask_id[0:8]) (\(.placement // ""), priority \(eprio))"' <<<"$pick") starts now: $box is $idle% idle >= $min%, read since the last start$( (( open == 0 )) || printf ' and at least %s s past it' "$open") (SPL-9093, owner msgs d05420ec, 942d1a7f; SPL-9352)"
@@ -131,6 +132,6 @@ spl_spawn_place_gap_sample() {
   printf '%s\n' "$json"
 }
 
-# After a launch: the start of this box's next reading. Best effort: with no
-# read the gap holds as it always did.
-spl_spawn_place_gap_arm() { spl_spawn_place_gap_sample >/dev/null 2>&1 || :; }
+# After a launch: the start is noted for the fill (SPL-9542), and this box's
+# next reading starts. Best effort: with no read the gap holds as it always did.
+spl_spawn_place_gap_arm() { spl_spawn_place_fill_note; spl_spawn_place_gap_sample >/dev/null 2>&1 || :; }

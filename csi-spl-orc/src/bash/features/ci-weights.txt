@@ -1,0 +1,97 @@
+# Wall seconds per feature test file ("<feature>/<file> <s>"), for the
+# FEATURE_TEST_SHARD longest-first pack and the pool's start order
+# (run-ci-tests.sh). SPL-9493: the median of the "feature tests: file /
+# verdict / seconds" tables of 10 green "orc: feature tests" jobs (jobs=4,
+# GitHub-hosted 4-cpu runners) of the master wf 10 runs 51684979231 ..
+# 51727052303 (2026-12-24T23:28Z .. 2026-12-25T04:59Z). Files under 5 s are
+# left to the "*" line (121 files, median 2.1 s). A missing or stale weight
+# only skews the balance of the parts, never which files run.
+* 2
+spawn-agents/test-spawn-remote.sh 222
+spawn-agents/test-agent-send.sh 133
+spawn-agents/test-box-exec.sh 118
+spawn-agents/test-agent-id-reap-lane-close.sh 88
+spawn-agents/test-lane-issue-remote-desk.sh 63
+spawn-agents/test-tmux-close-window-windowless.sh 61
+spawn-agents/test-agent-top.sh 55
+spawn-agents/test-spawn-placement.sh 48
+spawn-agents/test-spawn-remote-restore.sh 48
+spawn-agents/test-agent-state-pipefail.sh 39
+spawn-agents/test-agy-fallback.sh 36
+spawn-agents/test-lane-rebase-tick.sh 36
+spawn-agents/test-spool-discussion-mirror.sh 33
+spawn-agents/test-spawn-ask-claim.sh 32
+spawn-agents/test-agent-top-status-cache.sh 31
+spawn-agents/test-tmux-close-window-vibe.sh 31
+mcp-bot/test-chrome-idle.sh 30
+spawn-agents/test-fleet-send.sh 30
+spawn-agents/test-spool-bin-out-of-tree.sh 30
+spawn-agents/test-spool-poke-queue.sh 27
+spawn-agents/test-agent-id-retire.sh 24
+spawn-agents/test-agent-identity-restore-box-socket.sh 24
+spawn-agents/test-trust-parallel.sh 23
+spawn-agents/test-spawn-window-no-window.sh 22
+spawn-agents/test-lane-issue.sh 20
+spawn-agents/test-agent-top-race.sh 19
+spawn-agents/test-next-agent-id.sh 19
+spawn-agents/test-seed-review-scope.sh 19
+spawn-agents/test-spool-mirror.sh 19
+spawn-agents/test-agent-hook.sh 18
+spawn-agents/test-lane-test-server-reap.sh 18
+spawn-agents/test-spawn-fixed-id.sh 18
+spawn-agents/test-spool-notify.sh 18
+spawn-agents/test-seat-start-closed-home.sh 17
+spawn-agents/test-agent-identity-restore-once.sh 16
+spawn-agents/test-spawn-window-dead-tmux.sh 16
+spawn-agents/test-spool-send-guard-latency.sh 16
+spawn-agents/test-owner-orders-copy-in.sh 14
+spawn-agents/test-seed-truth-first.sh 14
+spawn-agents/test-spawn-dry-run.sh 14
+spawn-agents/test-spool-record-forward.sh 14
+spawn-agents/test-spool-send-owner-topic.sh 14
+spawn-agents/test-strip-resize.sh 14
+spawn-agents/test-close-idless-process.sh 13
+spawn-agents/test-spawn-fetch-no-prompt.sh 13
+spawn-agents/test-kill-your-self-gate.sh 12
+spawn-agents/test-spool-harness.sh 12
+spawn-agents/test-spool-notify-orch.sh 12
+spawn-agents/test-spool-agent.sh 11
+spawn-agents/test-enc-side-files.sh 10
+spawn-agents/test-spool-notify-topic-seat.sh 10
+spawn-agents/test-spool-send.sh 10
+spawn-agents/test-tmp-unproven-reap.sh 10
+spawn-agents/test-agent-identity-reconcile.sh 9
+spawn-agents/test-agent-identity-restore-lane-row.sh 9
+spawn-agents/test-spawn-hub-dns.sh 9
+spawn-agents/test-agent-watch.sh 8
+spawn-agents/test-seed-dev-guide.sh 8
+spawn-agents/test-seed-no-force-push.sh 8
+spawn-agents/test-spawn-extra-flags.sh 8
+spawn-agents/test-spool-send-from-guard.sh 8
+spawn-agents/test-tmux-server-reap.sh 8
+spawn-agents/test-agent-boot-restore.sh 7
+spawn-agents/test-agent-id-reap.sh 7
+spawn-agents/test-agent-id-retire-worktree.sh 7
+spawn-agents/test-agent-identity-restore-grok.sh 7
+spawn-agents/test-agent-identity.sh 7
+spawn-agents/test-fixture-reap.sh 7
+spawn-agents/test-lane-behind-report.sh 7
+spawn-agents/test-seed-box-pkg.sh 7
+spawn-agents/test-strip-agy-optin.sh 7
+mcp-bot/test-profiles-relaunch.sh 6
+spawn-agents/test-agent-identity-restore.sh 6
+spawn-agents/test-agent-name-shape.sh 6
+spawn-agents/test-restore-exit-shell.sh 6
+spawn-agents/test-seed-channel-rules.sh 6
+spawn-agents/test-spawn-lane-unlinked.sh 6
+spawn-agents/test-tmux-close-window-tree.sh 6
+spawn-agents/test-agent-identity-restore-mistral.sh 5
+spawn-agents/test-agent-identity-restore-user.sh 5
+spawn-agents/test-restore.sh 5
+spawn-agents/test-spawn-codex.sh 5
+spawn-agents/test-spawn-requester.sh 5
+spawn-agents/test-spawn-window-dry-run.sh 5
+spawn-agents/test-spawn-window-model-fallback.sh 5
+spawn-agents/test-spawn-window-never-ws.sh 5
+spawn-agents/test-spawn-window-riname.sh 5
+spawn-agents/test-spool-notify-fallback.sh 5

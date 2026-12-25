@@ -13,6 +13,12 @@
 # A features/*/tests/perf-*.sh (a speed budget) runs last, alone, and is
 # reported: its verdict never sets the exit code.
 #
+# FEATURE_TEST_SHARD=<k>/<m> runs part k of m (wf 10 runs the parts as a
+# matrix): the files are packed longest first by the wall seconds of
+# ci-weights.txt beside this script (FEATURE_TEST_WEIGHTS overrides it; a
+# file it does not name weighs its "*" line), each into the lightest part so
+# far. Unset, every file runs, as before. The pool starts the heaviest first.
+#
 # Every file runs FEATURE_TEST_JOBS at a time (default: the cpu count, at
 # most 6), except the files named in ci-serial.txt (a timing check or a race
 # that sibling load breaks), which run one by one after the pool. Output is
@@ -53,6 +59,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 orc_tests="$here/../tests"
 skip_file="$here/ci-skip.txt"
 serial_file="$here/ci-serial.txt"
+weights_file="${FEATURE_TEST_WEIGHTS:-$here/ci-weights.txt}"
 # CLE-77923: under SPOOL_TEST=1 the send/notify path refuses the live root.
 export SPOOL_TEST=1
 # SPL-3626: no feature test sources test-lib.inc.sh; if the rebuild below
@@ -125,6 +132,47 @@ for f in "${feats[@]}"; do
 done
 (( ${#list[@]} + ${#alone[@]} )) || { echo "FAIL: no feature test found"; exit 1; }
 
+# The weights (ci-weights.txt, "<feature>/<file> <wall s>", "* <s>" for the
+# rest) order the pool longest first and pack FEATURE_TEST_SHARD=<k>/<m>:
+# each file goes to the lightest part so far, heaviest first, so the parts
+# of one run partition the files (ci-orc-features-parts.tst.sh).
+declare -A wt=()
+wdef=10
+if [[ -f "$weights_file" ]]; then
+  while read -r wn ws; do
+    [[ -z "$wn" || "$wn" == \#* ]] && continue
+    [[ "$ws" =~ ^[0-9]+$ ]] || { echo "FAIL: ${weights_file##*/}: bad line '$wn $ws'" >&2; exit 2; }
+    if [[ "$wn" == '*' ]]; then wdef=$ws; else wt[$wn]=$ws; fi
+  done <"$weights_file"
+fi
+tname() { echo "$(basename "$(dirname "$(dirname "$1")")")/${1##*/}"; }
+heaviest_first() {  # <file>...: "<index> <weight>" lines, heaviest first, stable
+  local i n
+  for ((i = 1; i <= $#; i++)); do n=$(tname "${!i}"); echo "$((i - 1)) ${wt[$n]:-$wdef}"; done | sort -s -k2,2nr
+}
+part="${FEATURE_TEST_SHARD:-}"
+if [[ -n "$part" ]]; then
+  [[ "$part" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] && (( BASH_REMATCH[1] <= BASH_REMATCH[2] )) \
+    || { echo "FEATURE_TEST_SHARD must be <k>/<m> with 1 <= k <= m (got '$part')" >&2; exit 2; }
+  pk=${BASH_REMATCH[1]} pm=${BASH_REMATCH[2]} sums=() total=0
+  for ((s = 0; s < pm; s++)); do sums[s]=0; done
+  both=("${list[@]}" "${alone[@]}") nl=${#list[@]} mine_l=() mine_a=()
+  declare -A mine=()
+  while read -r i w; do
+    best=0
+    for ((s = 1; s < pm; s++)); do (( sums[s] < sums[best] )) && best=$s; done
+    sums[best]=$((sums[best] + w)); total=$((total + w))
+    (( best == pk - 1 )) && mine[$i]=1
+  done < <(heaviest_first "${both[@]}")
+  for i in "${!both[@]}"; do
+    [[ -n "${mine[$i]:-}" ]] || continue
+    if (( i < nl )); then mine_l+=("${both[$i]}"); else mine_a+=("${both[$i]}"); fi
+  done
+  echo "=== part $part: $(( ${#mine_l[@]} + ${#mine_a[@]} )) of ${#both[@]} files, weight ${sums[pk - 1]} of $total s"
+  list=("${mine_l[@]}") alone=("${mine_a[@]}")
+  (( ${#list[@]} + ${#alone[@]} )) || { echo "=== part $part: no file falls in this part"; exit 0; }
+fi
+
 out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
 planned=("${list[@]}" "${alone[@]}")
 run_one() {  # <index> <file>
@@ -136,11 +184,11 @@ run_one() {  # <index> <file>
 }
 start=$(date +%s)
 running=0
-for i in "${!list[@]}"; do
+while read -r i _; do
   if (( running >= njobs )); then wait -n; running=$((running - 1)); fi
   run_one "$i" "${list[$i]}" &
   running=$((running + 1))
-done
+done < <((( ${#list[@]} )) && heaviest_first "${list[@]}")
 wait
 n=${#list[@]}
 for t in "${alone[@]}"; do run_one "$n" "$t"; list+=("$t"); n=$((n + 1)); done
@@ -160,7 +208,9 @@ echo "=== $pass/$(( pass + fail )) feature test files passed in $(( $(date +%s) 
 
 # A speed budget the shared runners' load decides (features/*/tests/perf-*.sh)
 # runs alone, after everything, and is REPORTED: its verdict never sets rc.
-# PERF_TEST_RETRY_S (20) caps each one's resample (HOOK_RETRY_S).
+# PERF_TEST_RETRY_S (20) caps each one's resample (HOOK_RETRY_S). Under
+# FEATURE_TEST_SHARD only part 1 runs them, so each runs once per CI run.
+[[ -n "$part" && "${pk:-1}" != 1 ]] && exit "$rc"
 for f in "${feats[@]}"; do
   for t in "$here/$f/tests"/perf-*.sh; do
     [[ -f "$t" ]] || continue

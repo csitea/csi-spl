@@ -1595,13 +1595,24 @@ jobs:
   # Its own job, beside orc-suite (16-17 min): measured 2026-10-09, 73 files
   # in 80 s at 6 jobs on the box, 192 s on a 4-cpu hosted runner (452 s for
   # spawn-agents alone, serial).
+  # SPL-9493: two parts, packed longest first by features/ci-weights.txt
+  # (FEATURE_TEST_SHARD). Measured 2026-12-25, every job on a GitHub-hosted
+  # 4-cpu runner: as one job it took median 589 s, p90 701 s, max 742 s of
+  # its 900 s (n=181 finished jobs, master and review branches, started
+  # 2026-12-22T00:50Z..2026-12-25T04:50Z); its 209 files sum 2207 s (median
+  # per file, 10 master jobs), packed into two parts of 1104 s. Not in the
+  # trunk ruleset (oss_ruleset_checks), so the new names change no rule.
   # ===========================================================================
   orc-features:
-    name: "orc: feature tests (spawn-agents, graft, mcp-bot, ...)"
+    name: "orc: feature tests (spawn-agents, graft, mcp-bot, ...) ${{ matrix.part }}/2"
     needs: classify
     if: ${{ !cancelled() && needs.classify.outputs.run_orc != 'false' }}
     runs-on: ${{ inputs.runner && fromJSON(inputs.runner) || vars.SPOOL_CI_RUNNER && fromJSON(vars.SPOOL_CI_RUNNER) || github.repository == 'csitea/csi-spl' && fromJSON('["self-hosted","spool-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     # Same operator layout as orc-suite: ./run derives ORG/APP from the parent dirs.
     defaults:
       run:
@@ -1637,6 +1648,8 @@ jobs:
           sudo -n apt-get install -y -qq tmux >/dev/null && tmux -V
 
       - name: run-ci-tests.sh
+        env:
+          FEATURE_TEST_SHARD: ${{ matrix.part }}/2
         run: bash csi-spl-orc/src/bash/features/run-ci-tests.sh
 
   # ===========================================================================

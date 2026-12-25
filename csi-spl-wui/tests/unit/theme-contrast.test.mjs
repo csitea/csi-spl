@@ -54,8 +54,8 @@ const PAIRS = [
   ['button text', '--color-on-accent', ['--color-accent', '--color-accent-pressed'], 4.5],
   ['error text', '--color-danger', ['--color-bg', '--color-surface'], 4.5],
   ['focus ring', '--focus-ring', SURFACES, 3],
-  /* SPL-9150 (owner t1 96cccb6b msg e2ce2da4): the open topic's title, bright text on the theme's dark band (main.css .topic-heading__title) */
-  ['topic title', '--color-btn-select-fg', ['--color-btn-select'], 4.5],
+  /* SPL-9331 (owner t1 96cccb6b msg 539c1caf): the open topic's title, the selected card's text on its fill (main.css .topic-heading__title) */
+  ['topic title', '--color-fg', ['--color-card-selected'], 4.5],
 ]
 
 /* Pre-existing light-theme shortfalls: pinned at today's value, never lower. */

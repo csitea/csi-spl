@@ -185,8 +185,8 @@ card_waits() {
   local iss lanes asks ids extra
   iss="$(jq --arg t "$1" '[.[] | select(.topic == $t and (.status | IN("done", "diss") | not))] | length' <<<"$CARD_ROWS")"
   lanes="$(grep -oE '[A-Za-z0-9-]+@[a-z0-9-]+ \(live\)' <<<"$2" | sort -u | grep -c .)"
-  asks="$(jq --arg t "$1" '[.[] | select(.discussion == $t and (.state | IN("done", "declined", "dead") | not))] | length' <<<"$CARD_ASKS")"
-  ids="$(jq -c --arg t "$1" '[.[] | select(.discussion == $t) | .ask_id]' <<<"$CARD_ASKS")"
+  asks="$(jq --arg t "$1" '[.[] | select(.discussion == $t and (.state | IN("done", "declined", "dead") | not))] | length' <<<"${CARD_ASKS_OF[$1]:-[]}")"
+  ids="$(jq -c --arg t "$1" '[.[] | select(.discussion == $t) | .ask_id]' <<<"${CARD_ASKS_OF[$1]:-[]}")"
   extra="$(jq --arg t "$1" --argjson ids "$ids" '[.queue[]? | select((.ask_id // "") as $i | $ids | index($i) | not)
     | select((.topic // "") as $q | $q != "" and ($t | startswith($q[0:8])))] | length' <<<"$CARD_QUEUE")"
   printf '%s %s %s' "$iss" "$lanes" "$(( asks + extra ))"
@@ -212,30 +212,66 @@ card_topic_print() {
   fi
 }
 
+# card_index: what the rows look up, read ONCE a tick into maps (SPL-9496: a
+# walk of the whole trunk per key not landed yet, and a grep over every
+# lifetime/issue per row, took a tick past its 240 s limit). No map outlives
+# the tick, so every tick is a full pass.
+#   CARD_LANDED key -> sha (landed.tsv)     CARD_SERVED "sha env" (served.tsv)
+#   CARD_CLOSES key -> the newest trunk sha that closes it (li_landed_all);
+#               CARD_CLOSES_OK=0 when the trunk was not read: li_landed per key
+#   CARD_LANE_OF "=scope" -> "<id>@<box> (<state>)", CARD_LANE_KEY id@box ->
+#               "<issue key>\t<state>": the newest lane wins
+#   CARD_LANE_FILE key -> the last id whose lifetime/issue names it
+#   CARD_ASKS_OF topic -> its spawn asks (the whole book is 1 MB per jq)
+card_index() {
+  local k v key st word scope out
+  declare -gA CARD_LANDED=() CARD_SERVED=() CARD_CLOSES=() CARD_LANE_OF=() CARD_LANE_KEY=() CARD_LANE_FILE=() CARD_ASKS_OF=()
+  CARD_CLOSES_OK=0
+  while IFS=$'\t' read -r k key st word scope; do
+    CARD_LANE_KEY[$k]="$key"$'\t'"$st"; CARD_LANE_OF["=$scope"]="$k ($word)"
+  done < <(jq -r '[.lanes[]?] | sort_by(.updated_at) | .[] | ["\(.agent_id)@\(.agent_box)",
+    (.issue_key // "" | if . == "" then "-" else . end), (.state // "" | if . == "" then "-" else . end),
+    "\(.state)", (.scope // "" | gsub("[\t\n|]"; " "))] | join("\t")' <<<"$CARD_LANES")
+  while IFS=: read -r v k; do
+    v="${v#"$SPOOL_ROOT/"}"; [ -n "$k" ] && CARD_LANE_FILE[$k]="${v%%/*}"
+  done < <(grep -H '' "$SPOOL_ROOT"/*/lifetime/issue 2>/dev/null)
+  while IFS=$'\t' read -r k v; do [ -n "$k" ] && CARD_ASKS_OF[$k]="$v"; done \
+    < <(jq -r 'group_by(.discussion)[] | .[0].discussion + "\t" + tojson' <<<"$CARD_ASKS")
+  [ "${CARD_WAITS_ONLY:-0}" = 1 ] && return 0
+  while IFS=$'\t' read -r k v; do [ -n "$k" ] && CARD_LANDED[$k]="$v"; done < <(cat "$CARD_DIR/landed.tsv" 2>/dev/null)
+  while IFS=$'\t' read -r k v; do [ -n "$k" ] && CARD_SERVED["$k $v"]=1; done < <(cat "$CARD_DIR/served.tsv" 2>/dev/null)
+  out="$(li_landed_all "$CARD_GIT")" || { say "WARN the trunk could not be read in one pass; landed shas are read key by key"; return 0; }
+  CARD_CLOSES_OK=1
+  while IFS=$'\t' read -r k v; do
+    [ -z "$k" ] || [ -n "${CARD_CLOSES[$k]:-}" ] || CARD_CLOSES[$k]="$v"
+  done <<<"$out"
+}
+
 # card_served ENV SHA -> yes (every component current), pending, lagging or ?.
+# An answer other than yes is asked again next tick, and once a tick: an issue
+# linked to 8 topics probed its sha 8 times (CARD_PROBES, this tick's answers).
 card_served() {
-  local out
-  grep -qxF "$2"$'\t'"$1" "$CARD_DIR/served.tsv" 2>/dev/null && { echo yes; return; }
+  local out word
+  [ -n "${CARD_SERVED["$2 $1"]:-}" ] && { echo yes; return; }
+  word="$(sed -n "s/^$2 $1 //p" "$CARD_PROBES" 2>/dev/null)"
+  [ -n "$word" ] && { echo "$word"; return; }
   if [ -n "${CARD_LAG_CMD:-}" ]; then out="$($CARD_LAG_CMD "$1" "$2" 2>/dev/null)"
   else out="$(_card_run "ENV=$1" "SHA=$2" do_check_deploy_lag)"
   fi
   case "$out" in
-    *" lagging "*) echo lagging ;;
-    *" unknown "*|"") echo '?' ;;
-    *" pending "*) echo pending ;;
-    *) printf '%s\t%s\n' "$2" "$1" >>"$CARD_DIR/served.tsv"; echo yes ;;
+    *" lagging "*) word=lagging ;;
+    *" unknown "*|"") word='?' ;;
+    *" pending "*) word=pending ;;
+    *) word=yes; printf '%s\t%s\n' "$2" "$1" >>"$CARD_DIR/served.tsv" ;;
   esac
+  printf '%s %s %s\n' "$2" "$1" "$word" >>"$CARD_PROBES"
+  echo "$word"
 }
 
 # card_lane KEY TITLE -> "<id>@<box> (<state>)" of the lane carrying KEY, or -.
 card_lane() {
-  local id f
-  id="$(jq -r --arg t "$2" '[.lanes[]? | select((.scope // "" | gsub("[\t\n|]"; " ")) == $t)]
-    | sort_by(.updated_at) | last | if . == null then "" else "\(.agent_id)@\(.agent_box) (\(.state))" end' <<<"$CARD_LANES")"
-  if [ -z "$id" ]; then
-    f="$(grep -lxF "$1" "$SPOOL_ROOT"/*/lifetime/issue 2>/dev/null | tail -1)"
-    [ -n "$f" ] && id="$(basename "$(dirname "$(dirname "$f")")")@$CARD_HERE"
-  fi
+  local id="${CARD_LANE_OF["=$2"]:-}"
+  [ -z "$id" ] && [ -n "${CARD_LANE_FILE[$1]:-}" ] && id="${CARD_LANE_FILE[$1]}@$CARD_HERE"
   printf '%s' "${id:--}"
 }
 
@@ -243,8 +279,7 @@ card_lane() {
 # lane map, else this box's <spool root>/<id>/lifetime/issue; "-" for unknown.
 card_lane_issue() {
   local key=- st=-
-  IFS=$'\t' read -r key st < <(jq -r --arg a "${1%@*}" --arg b "${1#*@}" '[.lanes[]? | select(.agent_id == $a and .agent_box == $b)]
-    | sort_by(.updated_at) | last | if . == null then "-\t-" else "\(.issue_key // "" | if . == "" then "-" else . end)\t\(.state // "-")" end' <<<"$CARD_LANES")
+  IFS=$'\t' read -r key st <<<"${CARD_LANE_KEY[$1]:-}"
   if [ "${key:--}" = - ] && [ "${1#*@}" = "$CARD_HERE" ]; then
     key="$(head -1 "$SPOOL_ROOT/${1%@*}/lifetime/issue" 2>/dev/null)"
   fi
@@ -276,20 +311,21 @@ card_ask_rows() {
         (.summary | gsub("[\t\n|]"; " ")),
         ([.reason | capture("^placed: (?<a>[A-Za-z0-9-]+@[a-z0-9-]+)") | .a][0] // "-"),
         (if .state == "queued" and (.position // 0) > 0 then "\(.position)/\(.queue_len)"
-         elif .state == "acked" and .enqueued_at != "" then "placing" else "-" end) ] | @tsv' <<<"$CARD_ASKS")
+         elif .state == "acked" and .enqueued_at != "" then "placing" else "-" end) ] | @tsv' <<<"${CARD_ASKS_OF[$1]:-[]}")
   jq -r --arg t "$1" --argjson n "${CARD_CLOSED_MAX:-10}" '[.[] | select(.discussion == $t and (.state | IN("done", "declined", "dead")))]
-    | length - $n | select(. > 0) | "| +\(.) | older closed spawn asks not shown | | | | | | |"' <<<"$CARD_ASKS"
+    | length - $n | select(. > 0) | "| +\(.) | older closed spawn asks not shown | | | | | | |"' <<<"${CARD_ASKS_OF[$1]:-[]}"
 }
 
 # card_landed KEY -> the newest trunk sha that closes KEY, or nothing. A
-# landed key stays landed: landed.tsv caches it, so a tick walks the history
-# only for the keys that have not landed yet.
+# landed key stays landed: landed.tsv keeps its first sha.
 card_landed() {
-  local sha
-  sha="$(awk -F'\t' -v k="$1" '$1 == k { s = $2 } END { print s }' "$CARD_DIR/landed.tsv" 2>/dev/null)"
+  local sha="${CARD_LANDED[$1]:-}"
   if [ -z "$sha" ]; then
-    sha="$(li_landed "$CARD_GIT" "$1" 2>/dev/null)"; sha="${sha%%$'\n'*}"
-    [ -n "$sha" ] && printf '%s\t%s\n' "$1" "$sha" >>"$CARD_DIR/landed.tsv"
+    if [ "$CARD_CLOSES_OK" = 1 ]; then sha="${CARD_CLOSES[$1]:-}"
+    else sha="$(li_landed "$CARD_GIT" "$1" 2>/dev/null)"; sha="${sha%%$'\n'*}"
+    fi
+    [ -n "$sha" ] && ! grep -qxF "$1"$'\t'"$sha" "$CARD_DIR/landed.tsv" 2>/dev/null &&
+      printf '%s\t%s\n' "$1" "$sha" >>"$CARD_DIR/landed.tsv"
   fi
   printf '%s' "$sha"
 }
@@ -318,7 +354,7 @@ card_body() {
   jq -r --arg t "$1" --argjson n "${CARD_CLOSED_MAX:-10}" '[.[] | select(.topic == $t and (.status == "done" or .status == "diss"))]
     | length - $n | select(. > 0) | "| +\(.) | older done/diss issues not shown | | | | | | |"' <<<"$CARD_ROWS"
   card_ask_rows "$1"
-  ids="$(jq -c --arg t "$1" '[.[] | select(.discussion == $t) | .ask_id]' <<<"$CARD_ASKS")"
+  ids="$(jq -c --arg t "$1" '[.[] | select(.discussion == $t) | .ask_id]' <<<"${CARD_ASKS_OF[$1]:-[]}")"
   jq -r --arg t "$1" --argjson ids "$ids" '.queue[]? | select((.ask_id // "") as $i | $ids | index($i) | not)
     | select((.topic // "") as $q | $q != "" and ($t | startswith($q[0:8])))
     | "| - | \(.summary // "" | gsub("[\t\n|]"; " ") | .[0:60]) | queued | - | \(if .state == "acked" then "placing" else "\(.position)/\(.queue_len)" end) | - | - | - |"' <<<"$CARD_QUEUE"
@@ -538,6 +574,9 @@ card_main() {
     timeout 60 git -C "$CARD_GIT" fetch -q origin master 2>/dev/null || say "WARN git fetch failed; landed shas as of the last fetch"
   fi
   card_sources || return 1
+  card_index
+  CARD_PROBES="$CARD_DIR/.probes.$$"
+  trap 'rm -f "$CARD_PROBES"' EXIT
   if [ -n "$CARD_ONLY" ]; then
     card_topic_print "$CARD_ONLY"
     [ "$CARD_WAITS_ONLY" = 1 ] || card_done_sync "$CARD_ONLY" --print

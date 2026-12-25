@@ -7,6 +7,10 @@ target"). Reads only: the open-issue list document, the ledger and local git.
                        [--dst TENANT=LIST ...]
   issue-close-landed.py --keys GIT_DIR SHA...   (the exit gate: the keys those
                                                 commits close, one per line)
+  issue-close-landed.py --closes GIT_DIR RANGE  ("<key>\\t<sha>" of every key a
+                                                commit of RANGE closes, newest
+                                                first: the whole trunk in one
+                                                pass, SPL-9496)
 
 LIST    the do_spl_issue_list JSON line(s) of the OPEN issues (every status
         but done and diss); a key that is not in it is already closed or
@@ -401,6 +405,11 @@ def main(argv):
     if len(argv) >= 3 and argv[1] == "--keys":
         for k in keys_of(argv[2], argv[3:]):
             print(k)
+        return 0
+    if len(argv) == 4 and argv[1] == "--closes":
+        for sha, _, subject, closes in commits(argv[2], argv[3]):
+            for k in commit_keys(subject, closes):
+                print(f"{k}\t{sha}")
         return 0
     argv, mpath, dpaths = options(argv)
     if len(argv) not in (5, 6):

@@ -249,6 +249,17 @@ li_landed() {
   done < <(li_cites "$1" "$2")
 }
 
+# li_landed_all WORKDIR -> "<key>\t<sha>" of every key any trunk commit closes,
+# newest first, by the same rule and parser, in one read of the trunk: for a
+# caller with many keys (li_landed walks the whole history per key; SPL-9496).
+# 1 when the trunk cannot be read.
+li_landed_all() {
+  local t
+  t="$(li_trunk "$1")" || return 1
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*' \
+    python3 "$LI_CLOSE_PY" --closes "$1" "$t" 2>/dev/null
+}
+
 # li_cites WORKDIR KEY -> the trunk commits that name KEY in the subject scope
 # (any type, docs and test too) or a Closes: trailer: the lane's work, which
 # the docs verdict reads; li_landed keeps the ones that close it. git's trailer

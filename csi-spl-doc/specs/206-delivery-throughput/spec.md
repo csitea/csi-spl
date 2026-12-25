@@ -2209,6 +2209,47 @@ placer: 19 of 33, "the last placement started under 3 min ago (the floor)";
 controls: 40 % and 49.9 % idle, an ordinary P2 author row, near slugs, a
 stale reading, five waiting rows on one sample -> one start).
 
+## 4i. A status-card tick reads each source once (SPL-9496)
+
+`topic-status-card.sh --once` runs every 5 min on the box that holds the lease.
+Measured on 2026-12-25 on that box (16 cores, `origin/master` 914eb25a): each
+live tick was killed at its 240 s limit (n = 5, 162 CPU-s on average, 0.54 of a
+core; 3,473 to 4,805 processes in the 3 ticks they were counted in), and
+no tick had ended by itself since 2026-12-23T17:50Z, so the topics late in the
+uuid order got no card at all. It was never an idle tick: a replay of one whole
+tick on a snapshot of the live sources, without the limit, took 542 s and
+508 CPU-s (n = 1). The largest part was a walk of the whole trunk history for
+every issue that had not landed yet, about 1 CPU-s each.
+
+`card_index` now reads once per tick, into shell maps:
+
+- every key the trunk closes, in one pass (`li_landed_all`, by the closer's own
+  parser: `issue-close-landed.py --closes`), about 1 CPU-s for 14,280 commits;
+- the lane map, the `lifetime/issue` files, `landed.tsv`, `served.tsv`, and the
+  spawn asks by topic.
+
+A sha that is not served yet is probed once per env and tick, not once per
+topic its issue is linked to.
+
+| replay on the snapshot, no hub write, n = 5 each | before | after |
+|---|---|---|
+| 11 topics, unchanged: CPU-s (mean) | 54.8 | 7.1 |
+| 11 topics, unchanged: processes | 1,084 | 422 |
+| all 75 topics, unchanged: CPU-s (mean) | not run | 16.6 |
+
+The replay leaves out the four source reads (issues, lane map, queue, asks):
+together about 30 CPU-s per tick, n = 1, not changed here. The live tick after
+this change is not measured: it runs only once this is on master.
+
+**Nothing is remembered from one tick to the next** but what was before
+(`landed.tsv`, `served.tsv`, the cards), so the full pass runs on every tick,
+every 5 min: a changed status, a new topic, a landing or an ended lane is acted
+on by the next tick, and a failed step runs again on it. When the trunk cannot
+be read in one pass, the tick says so in one WARN and reads key by key.
+
+Gate: `csi-spl-orc/src/bash/tests/topic-status-card-process-count.tst.sh` (on
+`origin/master`'s script 4 of 11 fail: the three counts and the WARN).
+
 ## 5. Open points for the panel and the owner
 
 1. F2's rc 2 (57 holds a week on one box, a reviewer of the author's vendor)

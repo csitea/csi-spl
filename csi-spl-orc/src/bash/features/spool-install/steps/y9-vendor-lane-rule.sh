@@ -33,7 +33,7 @@
 #      --fleet); SPOOL_INSTALL_CLAUDE_ASSETS overrides the assets dir (tests).
 # Reads install.sh's DRY and FORCE_SKILLS when set.
 
-Y9_PARTS="06-humans-govern-tmux 22-ui-forms-for-user-input 25-stay-in-your-lane 27-lane-issue-and-docs 28-wiki-designated-team-branch 30-cross-lane-findings"
+Y9_PARTS="06-humans-govern-tmux 22-ui-forms-for-user-input 25-stay-in-your-lane 27-lane-issue-and-docs 28-wiki-designated-team-branch 29-rebase-every-5-min 30-cross-lane-findings"
 # shellcheck disable=SC2034  # read by test-agy-qwen-fleet-rules.sh: every part is in Y9_PARTS or here
 Y9_SKIP="00-title 05-agents-run-as-agent-user 07-permission-mode-bypass 10-push-and-deploy 20-spawn-an-agent"
 

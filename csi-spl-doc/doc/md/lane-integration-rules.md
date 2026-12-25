@@ -73,8 +73,11 @@ the push worker's land gate re-runs on the rebased tree only the parts whose
 paths the new master commits touched (the part cache, `pre-push-gate.md`).
 
 Rule (3b), REBASE OFTEN (owner HUM-10, t1 feb11733 msg fe763590, poll
-5d8c1349 answer A; SPL-8224): while a branch holds commits not on
-`origin/master`, the lane rebases onto it every 5 min, not only before a push:
+5d8c1349 answer A, and t1 91e93445 2026-12-25 msg 63f0fb81; SPL-8224, SPL-9518;
+home: `csi-spl-orc/src/bash/features/spool-install/assets/claude/claude-md/29-rebase-every-5-min.md`):
+while a branch holds commits not on `origin/master`, the lane rebases onto it
+every 5 min until merged, paused and waiting branches included, not only
+before a push:
 `git fetch --all -p`, `git pull --rebase`, then a plain
 `git rebase origin/master` under the identity of rule (6). Plain, never `-i`:
 an agent cannot answer the editor `-i` opens. Commit first: a rebase needs a

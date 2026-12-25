@@ -33,7 +33,7 @@ H="$T/h1"; mkdir -p "$H/.gemini" "$H/bin"
 y9 "$H" 2>"$T/err" && y14 "$H" 2>>"$T/err" && y6 "$H" 2>>"$T/err" || fail "1: a step failed: $(cat "$T/err")"
 R="$H/.gemini/config/rules"
 got=$(find "$R" -mindepth 1 -maxdepth 1 | wc -l)
-[ "$got" = 10 ] && pass "1: the steps put 10 files in the rules dir" || fail "1: expected 10 files, got $got"
+[ "$got" = 11 ] && pass "1: the steps put 11 files in the rules dir" || fail "1: expected 11 files, got $got"
 for f in "$R"/*; do
   opens "$f" && pass "1: ${f##*/} opens with trigger: always_on" || fail "1: ${f##*/} has no frontmatter: $(head -n 1 "$f")"
 done

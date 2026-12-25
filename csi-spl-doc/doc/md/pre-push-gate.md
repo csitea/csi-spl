@@ -1045,7 +1045,7 @@ green ran both parts again at its land, on the same patch: on one box over
 7 days, 74 orc and 53 orc-features land runs (37.1 h) repeated a review
 PASS, and the content cache re-used none of them because the rebase had
 brought in other lanes' orc files. Now a review run's PASS of a part in
-`PRE_PUSH_CARRY_PARTS` (default `orc orc-features`) writes a record to
+`PRE_PUSH_CARRY_PARTS` (default `orc orc-features api wui wui-e2e`) writes a record to
 `PRE_PUSH_CARRY` (default `<PRE_PUSH_CACHE>.carry`): the part, tier, orc
 scope, gate code, merge-base, head, and the `git patch-id --verbatim` of
 each commit. The land run (`PRE_PUSH_REF=master`) logs the part
@@ -1071,9 +1071,13 @@ slot and no run, only when all of these hold:
 - every git call of that check succeeds: a failed one runs the part, it is
   never read as "disjoint".
 
-A function that a test file (`*.tst.sh`, `test-*.sh`)
+For `api`, `wui` and `wui-e2e` the last check is simpler and wider: any file
+of the other changes under the part's paths runs the part, and for the two wui
+parts any file under `csi-spl-cnf/csi-spl` too; a `wui` record also names its
+scope, node and pnpm. A function that a test file (`*.tst.sh`, `test-*.sh`)
 defines is no name of that file: nothing else sees it unless it sources the
-file by name. No other part is carried, whatever the variable says.
+file by name. `hygiene`, `commit-links`, `arch`, `iac-cross` and `lint-*` are
+never carried, whatever the variable says.
 
 A land often runs on another box than the review, so the boxes share their
 records (SPL-9523): 2026-12-23..25 on one box, 38 of 49 orc and orc-features

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # test-timeout: 300 -- many gate runs on a fixture repo, like check-pre-push-carry.tst.sh
 #------------------------------------------------------------------------------
-# Purpose: the carried review verdict across boxes and its no-carry reasons
-#          (SPL-9523). Fixture repo and a bare
+# Purpose: the carried review verdict across boxes, its no-carry reasons and
+#          the api / wui / wui-e2e parts (SPL-9523). Fixture repo and a bare
 #          remote in a temp dir; a "box" is its own cache file and
 #          PRE_PUSH_CARRY_BOX name.
 #     1. review on box a, land on box b (empty cache): carried
@@ -13,7 +13,9 @@
 #     5. a malformed line on the ref is no record
 #     6. two writers of one box: both records are on the ref
 #     7. one no-carry line per reason; none for a carried part
-#     8. a function a test file defines is no name of it: master's new test with
+#     8. api, wui, wui-e2e: carried; master touches an input (wui*: also
+#        csi-spl-cnf/csi-spl) -> run
+#    10. a function a test file defines is no name of it: master's new test with
 #        its own check_it() leaves a lane file with that word carried;
 #        CONTROL: the lane's test sources that test file -> runs
 #     9. hygiene named in PRE_PUSH_CARRY_PARTS still runs
@@ -28,7 +30,7 @@ forget() { git -C "$R" for-each-ref --format='%(refname)' $NS | while read -r r;
 boxed() {  # <box> <review|land> [env...]
   local b="$1" m="$2"; shift 2
   local CACHE="$ROOT/box-$b.green"
-  if [ "$m" = review ]; then set -- PRE_PUSH_REF=review PRE_PUSH_REVIEW_PARTS="orc" "$@"; else set -- PRE_PUSH_REF=master "$@"; fi
+  if [ "$m" = review ]; then set -- PRE_PUSH_REF=review PRE_PUSH_REVIEW_PARTS="orc api wui wui-e2e" "$@"; else set -- PRE_PUSH_REF=master "$@"; fi
   gate PRE_PUSH_CARRY_SHARE=1 PRE_PUSH_CARRY_BOX="$b" "$@"
 }
 start() {  # a fresh repo and remote, two boxes with no cache
@@ -92,18 +94,35 @@ git -C "$R" checkout -q trunk; git -C "$R" reset -q --hard HEAD~1; git -C "$R" c
 git -C "$R" rebase -q --onto trunk lane~1 >/dev/null 2>&1; rm -f "$ROOT"/box-a.green
 boxed b land; eq "7. base" yes "$([[ "$(why)" == "merge-base "*" not an ancestor"* ]] && echo yes || why)"
 
+# 8. the other parts: the lane changes one file of each
+parts8() {  # <trunk path> -> "<part>=<c|r>" per part of the land on box b
+  start; local p out=""
+  for p in csi-spl-api/a.go csi-spl-wui/src/a.vue; do mkdir -p "$(dirname "$R/$p")"; echo x >"$R/$p"; done
+  git -C "$R" add -A; git -C "$R" commit -qm "lane: api and wui"
+  boxed a review E2E_STUB=1; trunk "$1" "x"; forget; : >"$RUNS"; boxed b land E2E_STUB=1
+  for p in api wui wui-e2e; do
+    if [ "$(carried $p)" = yes ] && [ "$(runs $p)" = 0 ]; then out+=" $p=c"; elif [ "$(runs $p)" = 1 ] && [ -n "$(why $p)" ]; then out+=" $p=r"; else out+=" $p=?"; fi
+  done; echo "${out# }"
+}
+eq "8. master touches none of their inputs: all carried" "api=c wui=c wui-e2e=c" "$(parts8 csi-spl-doc/b.md)"
+eq "8. master touches csi-spl-api: api runs" "api=r wui=c wui-e2e=c" "$(parts8 csi-spl-api/b.go)"
+eq "8. master touches csi-spl-rdb: api runs" "api=r wui=c wui-e2e=c" "$(parts8 csi-spl-rdb/b.sql)"
+eq "8. master touches csi-spl-wui: wui, wui-e2e run" "api=c wui=r wui-e2e=r" "$(parts8 csi-spl-wui/src/b.vue)"
+eq "8. master touches the cnf: wui, wui-e2e run" "api=c wui=r wui-e2e=r" "$(parts8 csi-spl-cnf/csi-spl/dev.env.yaml)"
+eq "8. master touches the e2e mock: wui-e2e runs" "api=c wui=c wui-e2e=r" "$(parts8 csi-spl-orc/src/bash/scripts/wui-e2e-mock-serve.sh)"
+
 # 9. a part that is never carried
 start; gate PRE_PUSH_CARRY_SHARE=1 PRE_PUSH_REF=review PRE_PUSH_CARRY_PARTS="hygiene orc"
 eq "9. hygiene writes no record" 0 "$(git -C "$BARE" log --glob="$NS/*" --format=%s | grep -c '^v1 hygiene ')"
 boxed b land PRE_PUSH_CARRY_PARTS="hygiene orc"
 eq "9. ... and runs at the land" yes "$(grep -q ' PART hygiene PASS ' "$LOG" && echo yes || echo no)"
 
-# 8. a test file's own helper functions
+# 10. a test file's own helper functions
 own_fn() {  # <line the lane's test gains>
   start; printf '%s\n' "$1" >>"$R/$O/tests/carry-lib.tst.sh"; git -C "$R" commit -qam "lane: test"
   boxed a review; trunk "$O/tests/carry-far.tst.sh" "check_it() { :; }"; forget; : >"$RUNS"; boxed b land; }
-own_fn "check_it"; eq "8. a function master's new test defines is no shared input" yes "$(carried)"
-own_fn ". ./carry-far.tst.sh"; eq "8. CONTROL: the lane's test sources that file -> orc runs" 1 "$(runs)"
+own_fn "check_it"; eq "10. a function master's new test defines is no shared input" yes "$(carried)"
+own_fn ". ./carry-far.tst.sh"; eq "10. CONTROL: the lane's test sources that file -> orc runs" 1 "$(runs)"
 
 echo "-- check-pre-push-carry-share.tst.sh: $fails failed"
 [ "$fails" -eq 0 ]

@@ -73,7 +73,7 @@
 # @description commits that only touch OTHER parts re-uses it instead of
 # @description re-running; any change under the part's own paths re-runs it.
 # @description CARRIED REVIEW VERDICT (SPL-9086): a land run re-uses the green
-# @description orc / orc-features verdict of the review run of the same patch, on any box,
+# @description orc, orc-features, api, wui, wui-e2e verdict of the review run of the same patch, on any box,
 # @description when master's new commits touch none of that part's inputs
 # @description (_pp_carry_has); it is logged PASS-cached carry=<review head>.
 # @description NO SILENT SKIPS: a part's tools are checked up front; a missing
@@ -101,8 +101,8 @@
 # @param PRE_PUSH_PASS (optional) - whole-tree pass record, default pre-push.tree.pass beside PRE_PUSH_CACHE
 # @param PRE_PUSH_CARRY (optional) - review-verdict carry records (SPL-9086), default PRE_PUSH_CACHE.carry
 # @param PRE_PUSH_CARRY_PARTS (optional) - the parts whose green review verdict a land run (PRE_PUSH_REF=master)
-# @param        re-uses on the same patch when master's new commits touch none of its inputs, default "orc orc-features";
-# @param        empty = none (the undo). Why a part ran instead: its "no-carry: <reason>" log line
+# @param        re-uses on the same patch when master's new commits touch none of its inputs, default "orc orc-features
+# @param        api wui wui-e2e"; empty = none (the undo). Why a part ran instead: its "no-carry: <reason>" log line
 # @param PRE_PUSH_SKIP_PASSED (optional) - 1 = return PASS at once when this exact clean tree, parts set,
 # @param        tier, merge-base and gate code already passed whole (the pre-push hook sets it)
 # @param PRE_PUSH_NO_CACHE (optional) - 1 = ignore the green cache and the tree-pass record (always run)
@@ -756,17 +756,28 @@ _pp_tree_pass_add() {  # <key>
 #   (e) every git call of (d) succeeds: a failed one runs the part.
 # Anything else runs the part as before. CI workflow 10 still runs the
 # mapped orc and the feature tests on the landed sha.
-# The records of every box count (check-pre-push-carry-share.func.sh,
-# SPL-9523): a review often runs on another one.
-_PP_CARRY_PARTS_DEFAULT="orc orc-features"
+# api, wui and wui-e2e (SPL-9523): for them ANY file of the other changes
+# under the part's paths is shared, with no name map: a wui-e2e or wui verdict
+# also reads csi-spl-cnf/csi-spl, and wui's record names its scope, node and
+# pnpm (as _pp_key does). The records of every box count
+# (check-pre-push-carry-share.func.sh): a review often runs on another one.
+_PP_CARRY_PARTS_DEFAULT="orc orc-features api wui wui-e2e"
 # hygiene, commit-links, arch, iac-cross and lint-* are never carried,
 # whatever PRE_PUSH_CARRY_PARTS says: only a part named here can be
 _pp_carry_on() {  # <part>
-  case "$1" in orc|orc-features) ;; *) return 1 ;; esac
+  case "$1" in orc|orc-features|api|wui|wui-e2e) ;; *) return 1 ;; esac
   [[ " ${PRE_PUSH_CARRY_PARTS-$_PP_CARRY_PARTS_DEFAULT} " == *" $1 "* ]]
 }
 _pp_carry_file() { printf '%s' "${PRE_PUSH_CARRY:-$_PP_CACHE.carry}"; }
-_pp_carry_scope() { if [[ "$1" == orc ]]; then printf '%s' "${_PP_ORC_SCOPE:--}"; else printf -- -; fi; }
+_pp_carry_scope() {  # <part>
+  local pn
+  case "$1" in
+    orc) printf '%s' "${_PP_ORC_SCOPE:--}" ;;
+    wui) pn="$(_pp_pnpm 2>/dev/null)" || pn=""
+      printf '%s' "${_PP_WUI_SCOPE:-full}+node=$(node -v 2>/dev/null || echo -)+pnpm=$([[ -n "$pn" ]] && "$pn" -v 2>/dev/null || echo -)" | tr -s '[:space:]' _ ;;
+    *) printf -- - ;;
+  esac
+}
 # <tree> <base> -> the merge-base, then "<patch-id> <sha>" per commit of a
 # clean tree's change, oldest first; rc 1 = not carryable (dirty, a merge,
 # an empty commit, no change)
@@ -874,6 +885,8 @@ _pp_carry_match() {
 #     in the repo, or a function such a file defines. It runs also when none
 #     of the other changes is under the part's paths (round 3 W1): only "the
 #     other changes touch nothing at all" returns disjoint before it.
+# api, wui, wui-e2e: each file of the other changes under the part's paths,
+# globs included, and nothing else (their paths are the whole of what they read).
 _pp_carry_shared() {
   local tree="$1" mine all theirs ef f keys
   local -a paths; read -r -a paths <<<"$(_pp_paths "$2")"
@@ -882,6 +895,11 @@ _pp_carry_shared() {
   mine="$(_pp_carry_under "$ef" "${paths[@]}")"
   all="$(_pp_carry_theirs "$tree" "$3" "$4" "$5" "$6")" || { echo "git-error: the other changes"; return 1; }
   [[ -n "$all" ]] || return 0
+  if [[ "$2" != orc && "$2" != orc-features ]]; then
+    [[ "$2" == wui* ]] && paths+=(csi-spl-cnf/csi-spl)
+    while IFS= read -r f; do _pp_touches "$f" "${paths[@]}" && echo "$f"; done <<<"$all"
+    return 0
+  fi
   theirs="$(_pp_carry_under "$all" "${paths[@]}")"
   [[ -z "$theirs" ]] || _pp_carry_shared_theirs "$tree" "$2" "$mine" "$theirs" "$ef"
   [[ -n "$mine" ]] || return 0

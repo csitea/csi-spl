@@ -62,7 +62,9 @@ import { noteError } from '~/composables/errorJournal.mjs'
 
 const KindPicker = defineAsyncComponent(() => import('@/components/KindPicker.vue'))
 
-const props = defineProps<{ kind: string, msg?: SpoolMessage | null }>()
+/* readonly (spec 212 5.2, SPL-9441): a mirrored comment in the issue window
+   shows its kind but never re-types the source message */
+const props = defineProps<{ kind: string, msg?: SpoolMessage | null, readonly?: boolean }>()
 const emit = defineEmits<{
   /** before the hub call, so a topic row can show the new kind at once */
   pending: [payload: { from: string, to: string }]
@@ -86,7 +88,7 @@ const icon = computed(() => kindIcon(shown.value) as UiIconName | '')
    cannot start on a later prop. With no msg, settable stays false. */
 const access = useAccessStore()
 const edit = useMessageEdit()
-const settable = computed(() => Boolean(props.msg
+const settable = computed(() => Boolean(!props.readonly && props.msg
   && canSetKind(props.msg, edit.viewerId.value, access.me?.role ?? null)))
 
 const open = ref(false)

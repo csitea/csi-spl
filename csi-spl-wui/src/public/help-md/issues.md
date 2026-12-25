@@ -146,8 +146,9 @@ in one shows in the other at once, with no reload:
   emoji.
 - A message in any other topic that names the issue's key (for example
   `SPL-12`) shows among its comments too, in time order, under a pill naming
-  where it was written (`#channel · Topic title`). It is read-only here: the
-  pill opens it in its own topic, where you edit or delete it. You see only
+  where it was written (`#channel · Topic title`). It is read-only here: no
+  edit, delete, kind, task, issue, emoji or AI action; the pill opens it in
+  its own topic, where you change it. You see only
   the ones you may read in their own topic.
 - In the Issues list every row (and every card on a phone) carries a
   **# Discussion** link, and the opened issue carries the same link in its

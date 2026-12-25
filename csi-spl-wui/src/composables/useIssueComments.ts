@@ -122,7 +122,15 @@ type CommentPostDeps = { comments: Ref<Note[]>, poke: ReturnType<typeof useMenti
 
 function useCommentPost(o: IssueCommentsOpts, d: CommentPostDeps) {
   let followed = ''
+  /* SPL-9441 W1: the reads of the issue window are numbered, as IssueHistory's
+     are (SPL-9244 guards it the same way); only the newest, and only while its
+     issue is still the open one, writes the list */
+  let loadSeq = 0
+  const isOpen = (issue: Issue) => o.detail.value?.task_id === issue.task_id
   async function loadComments(issue: Issue | null) {
+    /* a reload for an issue the reader has left since (a post that ends late) */
+    if (issue && !isOpen(issue)) return
+    const seq = ++loadSeq
     d.comments.value = []
     const sock = o.live.ensure()
     if (followed && sock) sock.unsubscribe(followed)
@@ -130,13 +138,15 @@ function useCommentPost(o: IssueCommentsOpts, d: CommentPostDeps) {
     if (!issue || !issue.task_id) return
     followed = issue.task_id
     if (sock) sock.subscribe(issue.task_id)
+    const stale = () => seq !== loadSeq || !isOpen(issue)
     try {
       /* spec 212 5.2 (SPL-9441): the issue's own comments and the messages
          elsewhere that name its key, each once (the client dedupes), oldest first */
       const data = await withSessionRetry(o.api, () => o.api.getIssueComments(issue.key, { limit: 50 }))
+      if (stale()) return
       d.comments.value = asNotes(data && data.messages)
     } catch {
-      d.comments.value = []
+      if (!stale()) d.comments.value = []
     }
   }
   onUnmounted(() => {

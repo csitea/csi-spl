@@ -135,7 +135,7 @@
           <SpoolAvatar class="avatar--to" :id="recipient.id" :box="recipient.box" :size="20" />
           <AgentBadge :id="recipient.id" :box="recipient.box || undefined" />
         </template>
-        <KindBadge :kind="String(msg.kind)" :msg="msg" />
+        <KindBadge :kind="String(msg.kind)" :msg="msg" :readonly="mirrored" />
         <!-- spec 150 B8: the topic's priority when it is not the default 3 -->
         <span
           v-if="prioBadge"
@@ -238,7 +238,7 @@
             :aria-label="phoneChips ? emojiBtnName : t('feed.emoji.add')"
             :title="t('feed.emoji.add')"
             :aria-expanded="pickerOpen ? 'true' : 'false'"
-            :disabled="!msg.msg_id || !!msg.pending || opening"
+            :disabled="!msg.msg_id || !!msg.pending || opening || mirrored"
             @click.stop="openPickerFromButton"
           >
             <UiIcon name="smile" :size="16" />
@@ -289,7 +289,7 @@
             :data-mine="chip.mine ? 'true' : undefined"
             :aria-label="chip.mine ? t('feed.emoji.mine', { emoji: emojiLabel(chip.emoji) }) : t('feed.emoji.chip', { emoji: emojiLabel(chip.emoji), n: chip.count })"
             :title="chipTitle(chip)"
-            :disabled="busy || !msg.msg_id || !!msg.pending"
+            :disabled="busy || !msg.msg_id || !!msg.pending || mirrored"
             @click.stop="popChip($event, chip.emoji)"
           >
             <span aria-hidden="true">{{ chip.emoji }}</span>
@@ -516,6 +516,7 @@
       :pause="menuPause"
       :topic-select="topicSelect"
       :locks="menuLocks"
+      :readonly="mirrored"
       :ai-msg="msg"
       :ai-fail="onAiFail"
       @close="closeMenu()"
@@ -697,6 +698,10 @@ const props = defineProps<{
   pinnedNew?: boolean
   /** spec 186 7.1.6 (row M3): a channel's topic card the select phase may tick (LiveFeed decides). */
   topicSelect?: boolean
+  /** spec 212 5.2 (SPL-9441): a message of another topic shown in the issue
+      window; it offers reading, copying and opening its source, nothing that
+      changes it (kind, task, issue, reactions, AI actions; editable is off) */
+  mirrored?: boolean
 }>()
 const emit = defineEmits<{ 'open-topic': [msg: SpoolMessage], edited: [msg: SpoolMessage], deleted: [msg: SpoolMessage], reacted: [update: ReactionUpdate] }>()
 
@@ -877,11 +882,11 @@ const forwardOpen = ref(false)
 const forwardLock = computed(() => forwardLockKey(access.can('notes.send'), prioChannel.channels, Object.keys(prioChannel.dmAt).length))
 /* spec 187 6.2 (D21): a channel topic card's Scheduled tasks, for every member */
 const showTopicTasks = computed(() => Boolean(props.topicMenu) && !opening.value && Boolean(props.msg.task_id) && Boolean(props.msg.channel))
-const kindSettable = computed(() => !opening.value && canSetKind(props.msg, editorId.value, access.me?.role ?? null))
+const kindSettable = computed(() => !props.mirrored && !opening.value && canSetKind(props.msg, editorId.value, access.me?.role ?? null))
 /* t1 5ea2e615 (owner db5ed497): a workspace owner makes an issue of a blocker */
-const canMakeIssue = computed(() => ownerAllows(access.me) && String(props.msg.kind || '') === 'blocker')
+const canMakeIssue = computed(() => !props.mirrored && ownerAllows(access.me) && String(props.msg.kind || '') === 'blocker')
 /* SPL-3344 (HUM-10 t1 2a9e18c7): a blocker becomes a task in one step, where Kind -> Task is offered */
-const canMakeTask = computed(() => !opening.value && mayMakeTask(props.msg, editorId.value, access.me?.role ?? null))
+const canMakeTask = computed(() => !props.mirrored && !opening.value && mayMakeTask(props.msg, editorId.value, access.me?.role ?? null))
 
 const { titleOnly, linkPreviews, title, titleParts, titleText } = useCardTitle(props, editing, files)
 const { clipOn, userPx, clipped, clipStyle, startGrip, onGripClick, onGripKey } = useCardHeight(props, editing, clipEl, clipInner)

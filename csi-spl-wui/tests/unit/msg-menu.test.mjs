@@ -270,3 +270,23 @@ describe('every locale names the message actions', () => {
     }
   })
 })
+
+/* spec 212 5.2 (SPL-9441, round 1 W2): a mirrored comment in the issue window
+   (MessageMenu `readonly`) offers no reaction on the phone sheet; its kind,
+   task and issue entries are off by their own flags (MessageCard `mirrored`) */
+describe('msgMenuItems: a read-only (mirrored) card', () => {
+  it('the phone sheet keeps Reply but has no Add emoji', () => {
+    const ids = msgMenuItems({ touch: true, readonly: true }).map((i) => i.id)
+    assert.ok(ids.includes('reply') && !ids.includes('react'), ids.join())
+    assert.ok(msgMenuItems({ touch: true }).some((i) => i.id === 'react'), 'CONTROL: a plain card keeps it')
+  })
+  it('MessageCard turns off the kind, task, issue, emoji and AI actions on `mirrored`', () => {
+    const card = messageCardSrc()
+    for (const flag of ['kindSettable', 'canMakeIssue', 'canMakeTask']) {
+      assert.match(card, new RegExp(`const ${flag} = computed\\(\\(\\) => !props\\.mirrored && `), flag)
+    }
+    assert.match(card, /<KindBadge [^>]*:readonly="mirrored"/)
+    assert.match(card, /:readonly="mirrored"\s*\n\s*:ai-msg="msg"/)
+    assert.match(src('src/components/MessageMenu.vue'), /props\.readonly \? withSelect\(laneItems\.value\) : ai\.items\(/)
+  })
+})

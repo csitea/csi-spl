@@ -158,8 +158,9 @@ in one shows in the other at once, with no reload:
   in the topic is a comment of the issue: the same for an edit, a file and an
   emoji.
 - In the Issues list every row (and every card on a phone) carries a
-  **# Discussion** link, and the opened issue carries the same link in its
-  header (on a phone, just below it): it opens the issue's topic in
+  discussion icon (two speech bubbles; its tooltip says what it opens), and the
+  opened issue carries a **# Discussion** link in its
+  header (on a phone, just below it): each opens the issue's topic in
   `#issues`. The topic's title in the right pane links back to the issue. Both are ordinary links: open them in
   a new tab, and **Back** returns to where you were.
 - A discussion an issue only links (its **Discussions** list) stays in that

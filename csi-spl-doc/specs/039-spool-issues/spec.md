@@ -50,6 +50,14 @@ Refined the same morning (binding where it differs from the first request):
 - **Phones (<= 820 px, SPL-992)**: unchanged. The sheet is a card list (level
   2) and an opened issue is the full-screen level 3, which is what a modal is
   on a phone.
+- **The link to an issue's discussion (SPL-9232, SPL-9416)**, owner HUM-10 (t1
+  4e487bde, msg 6ebf7869): "change the link to the discussions to be an
+  descirptive icon for this list". On a list row and a phone card
+  (`IssueTopicLink.vue`, variants `inline` and `card`) it is the two speech
+  bubbles alone, at least 24 px on a row and 44 px on a card; its words are the
+  tooltip and the accessible name. It stays a real link, and a click on it never
+  opens the issue. The open issue keeps "# Discussion", icon and text. Test:
+  `tests/e2e/issues-channel.test.mjs` (P2c, P2d).
 - **The opened issue's hierarchy (issues-06, SPL-3072)**: the title is the
   pane's heading (1.25rem, no box until hovered or focused), then the
   description, then the property panel (beside them above 820 px, below them

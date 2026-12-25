@@ -4,7 +4,9 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -157,5 +159,40 @@ func TestSearchIssueForeignPrefix(t *testing.T) {
 			check("issue:CSI-1", true)
 			check("issue:SPL-1", false)
 		})
+	}
+}
+
+// TestSearchMessageTagNarrows: a top-level tag: or issue: narrows the message
+// statement to the ids that carry the tag, so the search reads those messages
+// and not every live one; under an OR or a - it must not. No result shows
+// this, so the built statement is checked.
+// RED CONTROL: tagScope that answers "" for TagKindMessage.
+func TestSearchMessageTagNarrows(t *testing.T) {
+	const narrow = " AND m.msg_id = ANY(ARRAY(SELECT ttl.task_id FROM topic_tag_links ttl "
+	for q, slugs := range map[string][]string{
+		"tag:billing":             {"billing"},
+		"issue:SPL-7":             {"spl-7"},
+		"deploy tag:billing":      {"billing"},
+		"tag:billing issue:SPL-7": {"billing", "spl-7"},
+		"-tag:billing":            nil,
+		"tag:billing OR deploy":   nil,
+		"issue:SPL-7 OR deploy":   nil,
+	} {
+		sql, args := searchMessagesSQL("t1", sq(t, "type:message "+q, time.Now().UTC()), false, nil)
+		parts := strings.Split(sql, narrow)[1:]
+		if len(parts) != len(slugs) {
+			t.Errorf("%s: %d narrowings, want %d: %s", q, len(parts), len(slugs), sql)
+			continue
+		}
+		for i, p := range parts {
+			var slug, kind int
+			at := strings.Index(p, "tt.slug = ")
+			if _, err := fmt.Sscanf(p[max(at, 0):], "tt.slug = $%d AND ttl.kind = $%d", &slug, &kind); err != nil {
+				t.Fatalf("%s: %v in %s", q, err, p)
+			}
+			if args[slug-1] != slugs[i] || args[kind-1] != TagKindMessage {
+				t.Errorf("%s: narrowed to the tag %v of kind %v, want %s of %s", q, args[slug-1], args[kind-1], slugs[i], TagKindMessage)
+			}
+		}
 	}
 }

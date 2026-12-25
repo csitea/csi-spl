@@ -30,6 +30,9 @@
 #  13. R7 N1: on the fall-back morning (2026-10-25) 06:30 CET is still the
 #      night of 2026-10-24, and the next evening sweeps
 #  14. R7 N3: an ask book read with hub "off" (this machine only) stops the night
+#  15. SPL-9117: the summary carries the hub's two counts of the idle topics
+#      it leaves out (expiring, issue_topic); a hub without them reads n/a
+#      (case 1). RED CONTROL (origin/master 13acbb8d3b): no such line
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -99,7 +102,7 @@ grep -q "^$C archive 0 c-002 t1 dev$" "$T/archived" 2>/dev/null &&
   pass "1. it archives as the dispatch holder, in the lease's tenant and env, DRY_RUN=0" || fail "1. archive call: $(cat "$T/archived" 2>/dev/null)"
 grep -q "keep.$A.ask ask-1" "$T/out" && grep -q "keep.$B.lane c-100@box-a" "$T/out" &&
   pass "1. one log line per kept topic, with its reason" || fail "1. keep lines: $(cat "$T/out")"
-grep -q -- "--from c-001 --to c-002@box-a --kind note --task dispatch-zombie-sweep --body zombie sweep, night of 2026-01-15 (DRY_RUN=0, cap 500, idle 7 d): 3 candidate(s), kept: ask 1, lane 1, issue 0, over the cap 0; lanes with no brief here 1; archived 1, failed 0" "$T/sent" 2>/dev/null &&
+grep -q -- "--from c-001 --to c-002@box-a --kind note --task dispatch-zombie-sweep --body zombie sweep, night of 2026-01-15 (DRY_RUN=0, cap 500, idle 7 d): 3 candidate(s), kept: ask 1, lane 1, issue 0, over the cap 0; lanes with no brief here 1; left out by the hub: expiring n/a, issue_topic n/a; archived 1, failed 0" "$T/sent" 2>/dev/null &&
   pass "1. one summary note to the dispatch holder, from LEASE_ORCH" || fail "1. note: $(cat "$T/sent" 2>/dev/null)"
 [[ "$(cat "$T/stamp" 2>/dev/null)" == 2026-01-15 ]] && pass "1. the night is stamped 2026-01-15" || fail "1. stamp: $(cat "$T/stamp" 2>/dev/null)"
 
@@ -245,6 +248,14 @@ sed -i 's/"hub": "ok"/"hub": "off"/' "$T/asks.json"
 sweep "$WINTER_NIGHT" DRY_RUN=0; rc=$?
 [[ $rc != 0 && ! -e "$T/archived" && ! -e "$T/stamp" ]] && grep -q 'ask book was not read' "$T/out" &&
   pass "14. asks with hub off: no archive, no stamp" || fail "14. off: rc=$rc $(cat "$T/out")"
+
+# --- 15. SPL-9117: the hub's left-out counts in the summary ---------------------------
+reset; fixtures "[$(topic "$C" 2026-01-03T00:00:00Z)]" '[]' '[]' '[]'
+sed -i 's/^{"topics"/{"expiring": 94, "issue_topic": 105, "topics"/' "$T/cands.json"
+sweep "$WINTER_NIGHT"; rc=$?
+grep -q "^OK zombie sweep.*: 1 candidate(s), .*; left out by the hub: expiring 94, issue_topic 105; would archive 1$" "$T/out" &&
+  grep -q -- "--body zombie sweep.*left out by the hub: expiring 94, issue_topic 105; would archive 1" "$T/sent" 2>/dev/null &&
+  pass "15. the summary line and note carry expiring 94, issue_topic 105" || fail "15. rc=$rc out: $(cat "$T/out") sent: $(cat "$T/sent" 2>/dev/null)"
 
 echo "---"
 [[ $fails == 0 ]] && echo "spl-zombie-topics: all passed" || echo "spl-zombie-topics: $fails FAILED"

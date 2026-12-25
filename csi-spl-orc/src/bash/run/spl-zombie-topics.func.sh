@@ -25,7 +25,10 @@
 # @description date in the rhythm zone of the moment night_end hours earlier,
 # @description so 20:00 and 06:59 are one night). ZOMBIE_FORCE=1 skips those
 # @description three. Each night's run sends one summary note to the dispatch
-# @description holder. DRY_RUN=1 (default) archives nothing and reports what it
+# @description holder, with the hub's two counts of the idle topics it leaves
+# @description out because no archive can take them (SPL-9117): expiring (no
+# @description opening card left in retention) and issue_topic. DRY_RUN=1 (default)
+# @description archives nothing and reports what it
 # @description would archive; switching it off on a box is the orchestrator
 # @description holder's call (ZOMBIE_DRY_RUN=0 in the dispatch lease.conf, read
 # @description by zombie-topics-cron.sh).
@@ -156,6 +159,7 @@ spl_zombie_run() {
   done < <(grep '^archive' "$work/verdict.tsv")
   local sum
   sum="zombie sweep, night of $night (DRY_RUN=$dry, cap $ZOMBIE_MAX, idle $ZOMBIE_IDLE_DAYS d): $(spl_zombie_counts "$work/verdict.tsv")"
+  sum+="; $(spl_zombie_left_out "$work/cands.json")"
   if ((dry)); then sum+="; would archive $n"; else sum+="; archived $ok, failed $bad"; fi
   echo "OK $sum"
   spl_zombie_report "$root" "$holder" "$sum"
@@ -280,6 +284,15 @@ PY
 spl_zombie_counts() {
   awk -F'\t' '$1 != "unread" { n++ } $1 == "unread" { u = $2 } $1 == "keep" { split($3, r, " "); k[r[1]]++ }
     END { printf "%d candidate(s), kept: ask %d, lane %d, issue %d, over the cap %d; lanes with no brief here %d", n, k["ask"], k["lane"], k["issue"], k["cap"], u }' "$1"
+}
+
+# spl_zombie_left_out <cands.json>: "left out by the hub: expiring a,
+# issue_topic b", the idle topics no archive can take (SPL-9117: no opening
+# card left in retention, an issue's discussion), which the hub counts
+# instead of listing; n/a from a hub that predates the counts.
+spl_zombie_left_out() {
+  jq -r '"left out by the hub: expiring \(.expiring // "n/a"), issue_topic \(.issue_topic // "n/a")"' "$1" 2>/dev/null ||
+    echo "left out by the hub: expiring n/a, issue_topic n/a"
 }
 
 # spl_zombie_report <root> <holder> <text>: one note to the dispatch holder,

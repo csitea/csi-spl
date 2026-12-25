@@ -42,10 +42,20 @@
 # @description half. The branch is read from the Head: line, else a
 # @description `Branch:` line. No Head: sha, or no count and no priority 1:
 # @description FATAL, rc 1. Dry run unless DRY_RUN=0: PLAN lines.
+# @description A head that lacks a test repair every head needs is refused
+# @description with rc 3 (SPL-9501): the holder lists such repairs in <spool
+# @description root>/dispatch/review-base-needs, one `<40-hex sha> <reason>`
+# @description a line (# and empty lines skipped; no file: no rule). A listed
+# @description sha on origin/master that is no ancestor of the head, nor in it
+# @description by patch-id, prints one line; nothing is written or queued, on
+# @description one seat, two seats and the re-queue. On doubt (a malformed
+# @description line, a sha or ref that cannot be read) one WARN, and it goes on.
 # @param REVIEW_BRIEF (required) - the R7 brief, e.g. <spool root>/dispatch/briefs/<slug>.md
 # @param REVIEW_SPLIT_LINES (optional) - changed lines over which two seats review, default 300
 # @param REVIEW_SPLIT_REPO (optional) - the repo whose origin holds the head, default this checkout
 # @param REVIEW_SPLIT_ASK (optional) - the R7 ask id; with DRY_RUN=0 the seats are queued (needs SPAWN_CLASS)
+# @param REVIEW_SPLIT_BASE_OK (optional) - go on although the head lacks a listed repair; the reason, written into the brief as `Review-Base: behind, <reason>`
+# @param SPOOL_ROOT (optional) - holds dispatch/review-base-needs, default /var/spool-hub
 # @param SPAWN_CLASS (optional) - the queue class, passed to do_spl_spawn_enqueue; needed with REVIEW_SPLIT_ASK
 # @param ASK_BY (optional) - the acting agent <ID>@<box> for the new ask; default role seat 1
 # @param DRY_RUN (optional) - 1 (default) or 0
@@ -53,7 +63,7 @@
 # @example REVIEW_BRIEF=/var/spool-hub/dispatch/briefs/c001-spl8408-r7.md REVIEW_SPLIT_ASK=8a70dfd7 SPAWN_CLASS=feature DRY_RUN=0 ./run -a do_spl_review_split
 #------------------------------------------------------------------------------
 do_spl_review_split() {
-  local brief="${REVIEW_BRIEF:-}" dry="${DRY_RUN:-1}" max="${REVIEW_SPLIT_LINES:-300}" sha branch author kind n why slug tslug v
+  local brief="${REVIEW_BRIEF:-}" dry="${DRY_RUN:-1}" max="${REVIEW_SPLIT_LINES:-300}" sha branch author kind n why slug tslug v base_ok=""
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1"; return 1; }
   [[ "$max" =~ ^[0-9]+$ ]] || { do_log "FATAL REVIEW_SPLIT_LINES must be a whole number, got: '$max'"; return 1; }
   [[ -r "$brief" ]] || { do_log "FATAL REVIEW_BRIEF is no readable file: '$brief'"; return 1; }
@@ -62,13 +72,14 @@ do_spl_review_split() {
   if grep -qE '^Review-Half:' "$brief"; then _spl_review_split_requeue "$brief" "$dry"; return; fi
   sha="$(_spl_review_split_field "$brief" Head '[0-9a-f]{40}')"
   [[ -n "$sha" ]] || { do_log "FATAL $brief has no 'Head: <40-hex sha>' line"; return 1; }
-  branch="$(grep -m1 -E '^Head:' "$brief" | sed -nE 's/.*branch origin\/([A-Za-z0-9._\/-]+).*/\1/p')"
-  [[ -n "$branch" ]] || branch="$(grep -m1 -E '^Branch:' "$brief" | sed -nE 's/^Branch:[[:space:]]*(origin\/)?([A-Za-z0-9._\/-]+).*/\2/p')"
+  branch="$(_spl_review_split_branch "$brief")"
   author="$(_spl_review_split_field "$brief" Author '[acgmq]-[0-9]{3,}')"
   kind="$(_spl_review_split_field "$brief" Kind '[a-z_]+')"
   n="$(_spl_review_split_count "$sha" "$branch")"
+  _spl_review_split_base "$sha" || return
   why="$(_spl_review_split_why "$brief" "$n" "$max")" || {
     [[ -n "$n" ]] || { do_log "FATAL ${sha:0:12} cannot be counted here (not fetched from '${branch:-no branch}') and the brief is no priority 1: split or not, decide by hand"; return 1; }
+    [[ "$dry" == 1 ]] || _spl_review_split_stamp "$brief" || return 1
     echo "review-split: one seat ($why)"; return 0
   }
   slug="${brief##*/}" && slug="${slug%.md}"
@@ -79,7 +90,8 @@ do_spl_review_split() {
   if [[ "$dry" == 1 ]]; then
     echo "PLAN write $brief (CODE half) and ${brief%/*}/$tslug.md (TESTS half)"
   else
-    _spl_review_split_write "$brief" "${brief%/*}/$tslug.md" TESTS CODE "$slug" "${v[1]}" "$sha" "$why" &&
+    _spl_review_split_stamp "$brief" &&
+      _spl_review_split_write "$brief" "${brief%/*}/$tslug.md" TESTS CODE "$slug" "${v[1]}" "$sha" "$why" &&
       _spl_review_split_write "$brief" "$brief" CODE TESTS "$tslug" "${v[0]}" "$sha" "$why" || return 1
   fi
   _spl_review_split_seats "$brief" "$dry" "${v[0]}:$slug" "${v[1]}:$tslug"
@@ -92,14 +104,15 @@ _spl_review_split_seats() {
   echo "enqueue: SPAWN_PLACE=$4 (TESTS half, its own ask: one row per ask)"
   [[ -n "${REVIEW_SPLIT_ASK:-}" && "$2" == 0 ]] || return 0
   _spl_review_split_enqueue "$1" "$3" "$4" ||
-    { do_log "FATAL the briefs are written, not queued: run again with the same REVIEW_BRIEF, REVIEW_SPLIT_ASK and SPAWN_CLASS (the same two rows)"; return 1; }
+    { do_log "FATAL the briefs are written, not queued: run again with the same REVIEW_BRIEF, REVIEW_SPLIT_ASK and SPAWN_CLASS (the same two rows)${base_ok:+, and REVIEW_SPLIT_BASE_OK again}"; return 1; }
 }
 
 # _spl_review_split_requeue <brief> <dry>: a brief split already. Without
 # REVIEW_SPLIT_ASK (or in a dry run) nothing to do; with it, the CODE half
-# queues its pair from its Review-Pair: / Review-Vendor: lines.
+# queues its pair from its Review-Pair: / Review-Vendor: lines, once its head
+# passes the base check.
 _spl_review_split_requeue() {
-  local half slug tslug v0 v1 ts
+  local half slug tslug v0 v1 ts sha base_ok=""
   if [[ -z "${REVIEW_SPLIT_ASK:-}" || "$2" == 1 ]]; then do_log "INFO $1 is one seat of a two-seat review already: not split again"; return 0; fi
   half="$(_spl_review_split_field "$1" Review-Half '(CODE|TESTS)')"
   [[ "$half" == CODE ]] || { do_log "FATAL $1 is the ${half:-unknown} half: queue the pair with REVIEW_BRIEF set to its CODE half"; return 1; }
@@ -107,6 +120,10 @@ _spl_review_split_requeue() {
   v0="$(_spl_review_split_field "$1" Review-Vendor '[a-z]+')"
   v1="$(_spl_review_split_field "$ts" Review-Vendor '[a-z]+' 2>/dev/null)"
   [[ -n "$tslug" && -n "$v0" && -n "$v1" ]] || { do_log "FATAL $1 is split, but its TESTS half '$ts' or a Review-Vendor: line is missing: queue by hand"; return 1; }
+  sha="$(_spl_review_split_field "$1" Head '[0-9a-f]{40}')"
+  _spl_review_split_count "$sha" "$(_spl_review_split_branch "$1")" >/dev/null # fetches a head that is not here
+  _spl_review_split_base "$sha" || return
+  _spl_review_split_stamp "$1" && _spl_review_split_stamp "$ts" || return 1
   slug="${1##*/}" && slug="${slug%.md}"
   do_log "INFO $1 is split already: queueing its two seats"
   _spl_review_split_seats "$1" "$2" "$v0:$slug" "$v1:$tslug"
@@ -116,6 +133,75 @@ _spl_review_split_requeue() {
 # first `<Name>:` line when it opens with the regex; nothing otherwise.
 _spl_review_split_field() {
   grep -m1 -E "^$2:" "$1" | sed -nE "s/^$2:[[:space:]]*($3).*/\\1/p"
+}
+
+# _spl_review_split_branch <brief>: the head's branch, from the Head: line,
+# else from a `Branch:` line.
+_spl_review_split_branch() {
+  local b
+  b="$(grep -m1 -E '^Head:' "$1" | sed -nE 's/.*branch origin\/([A-Za-z0-9._\/-]+).*/\1/p')"
+  [[ -n "$b" ]] || b="$(grep -m1 -E '^Branch:' "$1" | sed -nE 's/^Branch:[[:space:]]*(origin\/)?([A-Za-z0-9._\/-]+).*/\2/p')"
+  printf '%s' "$b"
+}
+
+# _spl_review_split_base <head sha>: rc 0 the head holds every repair listed in
+# <spool root>/dispatch/review-base-needs (or no list, or doubt: a WARN); rc 3
+# it lacks one, a line each. REVIEW_SPLIT_BASE_OK turns rc 3 into rc 0 and sets
+# the caller's base_ok to the reason, on one line.
+_spl_review_split_base() {
+  local f="${SPOOL_ROOT:-/var/spool-hub}/dispatch/review-base-needs" repo line rows=() lacks=0 rc
+  [[ -e "$f" ]] || return 0
+  [[ -f "$f" && -r "$f" ]] || { do_log "WARN $f cannot be read: the head's base is not checked"; return 0; }
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
+    if [[ "$line" =~ ^[0-9a-f]{40}[[:space:]]+[^[:space:]] ]]; then rows+=("$line")
+    else do_log "WARN $f: not '<40-hex sha> <reason>', skipped: '$line'"; fi
+  done <"$f"
+  (( ${#rows[@]} )) || return 0
+  repo="${REVIEW_SPLIT_REPO:-$(git -C "$PROJ_PATH" rev-parse --show-toplevel 2>/dev/null)}"
+  for line in "$1" origin/master; do
+    git -C "$repo" rev-parse -q --verify "$line^{commit}" >/dev/null 2>&1 ||
+      { do_log "WARN '$line' cannot be read here: the head's base is not checked against $f"; return 0; }
+  done
+  for line in "${rows[@]}"; do
+    _spl_review_split_lacks "$repo" "$1" "${line%%[[:space:]]*}"; rc=$?
+    (( rc == 2 )) && do_log "WARN $f: ${line%%[[:space:]]*} is not on origin/master here or cannot be compared: skipped"
+    (( rc == 0 )) || continue
+    lacks=1
+    echo "review-split: head ${1:0:12} lacks $(git -C "$repo" log -1 --format='%h (%s)' "${line%%[[:space:]]*}"), on origin/master and needed by every head: ${line#*[[:space:]]}. Way out: rebase the branch on origin/master (the author, or a rebase lane when the author has exited), then a fresh head and a fresh brief"
+  done
+  (( lacks )) || return 0
+  base_ok="$(tr -s '[:space:]' ' ' <<<"${REVIEW_SPLIT_BASE_OK:-}")" && base_ok="${base_ok# }" && base_ok="${base_ok% }"
+  [[ -n "$base_ok" ]] || { do_log "FATAL the head is behind a repair it needs: nothing written, nothing queued (REVIEW_SPLIT_BASE_OK=<reason> goes on)"; return 3; }
+  echo "review-split: goes on, Review-Base: behind, $base_ok"
+}
+
+# _spl_review_split_lacks <repo> <head> <sha>: rc 0 <sha> is on origin/master
+# and not in <head>, neither as an ancestor nor by patch-id; rc 1 it is in it;
+# rc 2 doubt. origin/master is fetched once when it does not hold <sha>.
+_spl_review_split_lacks() {
+  local g=(git -C "$1") rc
+  "${g[@]}" merge-base --is-ancestor "$3" origin/master 2>/dev/null || {
+    timeout 120 "${g[@]}" fetch --quiet origin master >/dev/null 2>&1
+    "${g[@]}" merge-base --is-ancestor "$3" origin/master 2>/dev/null || return 2
+  }
+  "${g[@]}" merge-base --is-ancestor "$3" "$2" 2>/dev/null; rc=$?
+  (( rc == 0 )) && return 1
+  (( rc == 1 )) || return 2
+  case "$("${g[@]}" cherry "$2" "$3" "$3^" 2>/dev/null)" in
+    "+ $3") return 0 ;;
+    "- $3") return 1 ;;
+  esac
+  return 2 # a merge or a root commit: no patch-id to compare
+}
+
+# _spl_review_split_stamp <brief>: with the caller's base_ok set, the one
+# `Review-Base: behind, <reason>` line after the Head: line.
+_spl_review_split_stamp() {
+  [[ -n "$base_ok" ]] || return 0
+  BASE_OK="$base_ok" awk '/^Review-Base:/ { next } { print } !d && /^Head:/ { print "Review-Base: behind, " ENVIRON["BASE_OK"]; d = 1 }' "$1" >"$1.tmp.$$" &&
+    mv -f "$1.tmp.$$" "$1" || { do_log "FATAL cannot write $1"; return 1; }
 }
 
 # _spl_review_split_count <sha> <branch>: insertions + deletions of

@@ -19,7 +19,7 @@ control on origin/master, and on a web UI change every `tests/e2e/` file the
 line check selects (a green e2e job in CI does not stand for them). A whole
 module suite or the database suite is a finished, green CI run on exactly
 {{SHA}}. A CODE half leaves the e2e files and this run to its TESTS half:
-1. First: `gh api 'repos/{owner}/{repo}/actions/workflows/10_ci-quality.yml/runs?head_sha={{SHA}}' --jq '.workflow_runs[] | "\(.id) \(.status) \(.conclusion)"'` (not `gh run list`: in gh 2.23 it has no commit filter); use a run that is there. None: `git ls-remote origin review/{{BRANCH}}` must still print {{SHA}}; then start one, `gh workflow run 10_ci-quality.yml --ref review/{{BRANCH}} -f runner='"ubuntu-latest"' -f express_base=$(git merge-base origin/master {{SHA}})`. When the change touches csi-spl-orc, leave `-f express_base=...` out: with it the orc suite is only a mapped part, which is refused.
+1. First: `gh api 'repos/{owner}/{repo}/actions/workflows/10_ci-quality.yml/runs?head_sha={{SHA}}' --jq '.workflow_runs[] | "\(.id) \(.status) \(.conclusion)"'` (not `gh run list`: in gh 2.23 it has no commit filter); use a run that is there. A `Review-Base: behind, <reason>` line above says that the head lacks a test repair already on master: a job red only for that repair is not the change's own red, name it in the verdict. None: `git ls-remote origin review/{{BRANCH}}` must still print {{SHA}}; then start one, `gh workflow run 10_ci-quality.yml --ref review/{{BRANCH}} -f runner='"ubuntu-latest"' -f express_base=$(git merge-base origin/master {{SHA}})`. When the change touches csi-spl-orc, leave `-f express_base=...` out: with it the orc suite is only a mapped part, which is refused.
 2. Run the change's own tests meanwhile. Wait in the background: `cd csi-spl-orc && SHA={{SHA}} CI_WAIT_EVENTS=workflow_dispatch ./run -a do_ci_wait_sha`.
 3. Cite each set in `ran:` as `CI <run id> job <job id>` (ids: `gh run view <run id> --json jobs`; one shard stands for all). The line check reads the run and refuses another sha and a red, cancelled or unfinished one. A red job is read like a red test: the change's own red is a FAIL.
 
@@ -34,4 +34,5 @@ dispatch/briefs/<slug>.md (a slug ending -r7 or -reviewer), then run
 `cd csi-spl-orc && REVIEW_BRIEF=<that file> ./run -a do_spl_review_split`
 (DRY_RUN=0 to write). A PRIO-01 change or one over 300 changed lines
 becomes two briefs, CODE and TESTS, one queue row each (SPL-8408); a
-smaller one stays one seat. -->
+smaller one stays one seat. rc 3: the head lacks a repair every head needs
+(two-reviewer-split.md section 7). -->

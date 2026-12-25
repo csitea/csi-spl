@@ -50,6 +50,21 @@
 #        `gh run list --commit` (gh 2.23 has no such flag); every text keeps
 #        the selected tests/e2e files on the box; the template and the spec
 #        start a run on a hosted runner
+#    14. RED CONTROL (SPL-9501) a head that lacks a repair listed in <spool
+#        root>/dispatch/review-base-needs -> rc 3 with one line, nothing
+#        written, nothing queued: one seat, two seats, dry run and live, and
+#        the re-queue of a brief split before
+#    15. the head has the repair as an ancestor, or by patch-id only -> passes;
+#        behind an unlisted test-only commit -> passes; NEGATIVE CONTROL the
+#        same head with that commit listed -> rc 3
+#    16. it fails open: no file or comments only (no WARN); a malformed line,
+#        an unknown sha, a sha not on origin/master, no origin/master, a head
+#        not here -> one WARN naming it, today's behaviour; a bad line does
+#        not hide a good one; a last line with no newline counts
+#    17. REVIEW_SPLIT_BASE_OK -> passes, `Review-Base: behind, <reason>` once in
+#        the one-seat brief, both halves and a re-queued pair; a dry run or an
+#        up-to-date head writes none
+#    18. a repair not here yet is fetched with origin/master, then refused
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -83,7 +98,7 @@ brief() {
 # run [VAR=value]...: the action in a fresh bash; output in $T/out, rc returned
 run() {
   # shellcheck disable=SC2016 # the script is single-quoted on purpose
-  env PROJ_PATH="$PROJ_ROOT" REVIEW_SPLIT_REPO="$T/repo" DRY_RUN=0 CALLS="$T/calls" "$@" bash -c '
+  env PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$T/spool" REVIEW_SPLIT_REPO="$T/repo" DRY_RUN=0 CALLS="$T/calls" "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
     spl_role_seat() { echo c-001; }
@@ -271,6 +286,109 @@ for f13 in "$TPL13" "$SPEC13"; do
   flat13 "$f13" | grep -F 'gh workflow run 10_ci-quality.yml' >/dev/null && [[ "$n13" == 0 ]] &&
     pass "13. RED CONTROL N1: ${f13##*/} starts the run on a hosted runner" || fail "13. N1: ${f13##*/}: $n13 start(s) with no runner"
 done
+
+# --- 14. a head that lacks a listed repair (SPL-9501) ------------------------------------------------
+NEEDS="$T/spool/dispatch/review-base-needs"; mkdir -p "${NEEDS%/*}"
+# master_commit <file> <subject>: one commit on origin/master; prints its sha
+master_commit() {
+  "${G[@]}" -C "$T/repo" checkout -q -B master origin/master
+  echo "$2" >"$T/repo/$1" && "${G[@]}" -C "$T/repo" add "$1" && "${G[@]}" -C "$T/repo" commit -qm "$2"
+  "${G[@]}" -C "$T/repo" push -q origin HEAD:master
+  "${G[@]}" -C "$T/repo" rev-parse HEAD
+}
+FIX=$(master_commit t-date.txt "the date test repair"); OTHER=$(master_commit t-other.txt "another test only")
+HAS=$(head_of has 10)
+# the repair by patch-id only: cherry-picked onto the old head, another sha
+"${G[@]}" -C "$T/repo" checkout -q -B picked "$S10" && "${G[@]}" -C "$T/repo" cherry-pick "$FIX" >/dev/null 2>&1
+PICKED=$("${G[@]}" -C "$T/repo" rev-parse HEAD); "${G[@]}" -C "$T/repo" push -q origin HEAD:refs/heads/review/picked
+"${G[@]}" -C "$T/repo" checkout -q master
+Q=(REVIEW_BRIEF="$B/c001-spl1-r7.md" REVIEW_SPLIT_ASK=8a70dfd7 SPAWN_CLASS=feature)
+fresh() { rm -rf "$B"; brief c001-spl1-r7 "$@"; cp "$B/c001-spl1-r7.md" "$T/orig"; : >"$T/calls"; }
+untouched() { cmp -s "$T/orig" "$B/c001-spl1-r7.md" && [[ "$(ls "$B")" == c001-spl1-r7.md && ! -s "$T/calls" ]]; }
+refused() { [[ "$(grep -c "^review-split: head ${S10:0:12} lacks ${FIX:0:7}.* (the date test repair), .*: broke on 25 December\. Way out: rebase the branch on origin/master" "$T/out")" == 1 ]]; }
+printf '# repairs every head needs\n\n%s broke on 25 December\n' "$FIX" >"$NEEDS"
+for c in "3 1 one seat, dry run" "3 0 one seat, live" "1 1 two seats, dry run" "1 0 two seats, live"; do
+  read -r prio dry what <<<"$c"
+  fresh "$prio" "$S10" s10; run "${Q[@]}" DRY_RUN="$dry"; rc=$?
+  (( rc == 3 )) && refused && untouched && pass "14. RED CONTROL: $what: rc 3, one line, nothing written or queued" ||
+    fail "14. $what rc=$rc calls=$(cat "$T/calls") out=$(cat "$T/out")"
+done
+mv "$NEEDS" "$T/needs"; fresh 1 "$S10" s10; run REVIEW_BRIEF="$B/c001-spl1-r7.md"; mv "$T/needs" "$NEEDS"
+cp -r "$B" "$T/pair"; : >"$T/calls"; run "${Q[@]}"; rc=$?
+(( rc == 3 )) && refused && diff -r "$T/pair" "$B" >/dev/null && [[ -s "$B/c001-spl1-tests-r7.md" && ! -s "$T/calls" ]] &&
+  pass "14. RED CONTROL: the re-queue of a brief split before: rc 3, nothing written or queued" ||
+  fail "14. re-queue rc=$rc calls=$(cat "$T/calls") out=$(cat "$T/out")"
+
+# --- 15. the head has it, or lacks only an unlisted commit ----------------------------------------------
+"${G[@]}" -C "$T/repo" merge-base --is-ancestor "$FIX" "$PICKED" && fail "15. fixture: the picked head descends from the repair"
+for c in "$HAS:has:the repair is an ancestor" "$PICKED:picked:the repair is there by patch-id only, behind an unlisted test-only commit"; do
+  IFS=: read -r sha br what <<<"$c"
+  fresh 1 "$sha" "$br"; run "${Q[@]}"; rc=$?
+  (( rc == 0 )) && [[ "$(wc -l <"$T/calls")" == 3 ]] && ! grep -qE 'lacks|WARN .*(review-base-needs|compared)' "$T/out" && ! grep -q '^Review-Base:' "$B"/*.md &&
+    pass "15. $what: passes, both seats queued" || fail "15. $what rc=$rc out=$(cat "$T/out")"
+done
+echo "$OTHER now listed" >"$NEEDS"; fresh 1 "$PICKED" picked; run "${Q[@]}"; rc=$?
+(( rc == 3 )) && untouched && grep -q "lacks ${OTHER:0:7}" "$T/out" && pass "15. NEGATIVE CONTROL: the same head with that commit listed: rc 3" ||
+  fail "15. listed rc=$rc out=$(cat "$T/out")"
+
+# --- 16. it fails open --------------------------------------------------------------------------------
+# open <what> <WARN regex or -> [VAR=value]...: the priority-3 head goes on as one seat, with one such WARN or none
+open() {
+  local what="$1" want="$2" n rc; shift 2
+  fresh 3 "$S10" s10; run REVIEW_BRIEF="$B/c001-spl1-r7.md" "$@"; rc=$?; n="$(grep -c '^WARN' "$T/out")"
+  if (( rc == 0 )) && untouched && grep -q '^review-split: one seat' "$T/out" &&
+    { [[ "$want" == - && "$n" == 0 ]] || { [[ "$want" != - && "$n" == 1 ]] && grep -qE "^WARN .*$want" "$T/out"; }; }; then pass "16. $what"
+  else fail "16. $what rc=$rc warns=$n out=$(cat "$T/out")"; fi
+}
+UNK=0123456789abcdef0123456789abcdef01234567
+rm -f "$NEEDS"; open "no file: no rule, no WARN" -
+printf '# %s x\n\n  \n  # y\n' "$FIX" >"$NEEDS"; open "comments and empty lines only: no WARN" -
+for l in "${FIX:0:12} short" "$FIX" "x$FIX glued" "${FIX}0 41 digits" "see $FIX here"; do
+  printf '%s\n' "$l" >"$NEEDS"; open "malformed line '$l': one WARN" "skipped: '$l'"
+done
+echo "$UNK gone" >"$NEEDS"; open "an unknown sha: one WARN" "$UNK is not on origin/master"
+echo "$S300 a branch commit" >"$NEEDS"; open "a sha that is not on origin/master: one WARN" "$S300 is not on origin/master"
+echo "$FIX broke" >"$NEEDS"
+"${G[@]}" clone -q --no-local "$T/origin.git" "$T/repo4" 2>/dev/null; "${G[@]}" -C "$T/repo4" fetch -q origin review/s10
+"${G[@]}" -C "$T/repo4" remote set-url origin "$T/none.git"; "${G[@]}" -C "$T/repo4" update-ref -d refs/remotes/origin/master
+fresh 1 "$S10" s10; run "${Q[@]}" REVIEW_SPLIT_REPO="$T/repo4" DRY_RUN=1; rc=$?
+(( rc == 0 )) && grep -q '^review-split: two seats' "$T/out" && [[ "$(grep -c '^WARN' "$T/out")" == 1 ]] && grep -q "^WARN 'origin/master' cannot be read" "$T/out" &&
+  pass "16. no origin/master: one WARN, two seats as before" || fail "16. no master rc=$rc out=$(cat "$T/out")"
+fresh 1 "$UNK" gone; run "${Q[@]}" DRY_RUN=1; rc=$?
+(( rc == 0 )) && grep -q '^review-split: two seats' "$T/out" && [[ "$(grep -c '^WARN' "$T/out")" == 1 ]] && grep -q "^WARN '$UNK' cannot be read" "$T/out" &&
+  pass "16. a head that is not here: one WARN, two seats as before" || fail "16. no head rc=$rc out=$(cat "$T/out")"
+printf 'junk\n%s gone\n%s broke on 25 December' "$UNK" "$FIX" >"$NEEDS"; fresh 1 "$S10" s10; run "${Q[@]}"; rc=$?
+(( rc == 3 )) && refused && untouched && [[ "$(grep -c '^WARN' "$T/out")" == 2 ]] &&
+  pass "16. two bad lines do not hide a good last line with no newline: rc 3" || fail "16. mixed rc=$rc out=$(cat "$T/out")"
+
+# --- 17. the holder goes on ---------------------------------------------------------------------------
+echo "$FIX broke on 25 December" >"$NEEDS"; OK='the author is & gone, a\b'
+stamps() { grep -c '^Review-Base:' "$1"; }
+stamped() { [[ "$(stamps "$1")" == 1 ]] && grep -qxF "Review-Base: behind, $OK" "$1"; }
+for i in first second; do
+  [[ $i == second ]] || fresh 3 "$S10" s10
+  run REVIEW_BRIEF="$B/c001-spl1-r7.md" REVIEW_SPLIT_BASE_OK="$OK"; rc=$?
+  (( rc == 0 )) && refused && stamped "$B/c001-spl1-r7.md" && cmp -s <(grep -v '^Review-Base:' "$B/c001-spl1-r7.md") "$T/orig" &&
+    grep -qF "Review-Base: behind, $OK" "$T/out" && pass "17. one seat, $i run: goes on, the reason printed and once in the brief" ||
+    fail "17. one seat $i rc=$rc out=$(cat "$T/out") brief=$(cat "$B/c001-spl1-r7.md")"
+done
+fresh 1 "$S10" s10; run "${Q[@]}" REVIEW_SPLIT_BASE_OK="$OK"; rc=$?
+(( rc == 0 )) && stamped "$C" && stamped "$TS" && [[ "$(wc -l <"$T/calls")" == 3 && "$(hdr "$C")" == Review-Half:\ CODE* ]] &&
+  pass "17. two seats: both halves carry the line, both queued" || fail "17. two seats rc=$rc out=$(cat "$T/out")"
+rm -rf "$B"; cp -r "$T/pair" "$B"; : >"$T/calls"; run "${Q[@]}" REVIEW_SPLIT_BASE_OK="$OK"; rc=$?
+(( rc == 0 )) && stamped "$C" && stamped "$TS" && [[ "$(wc -l <"$T/calls")" == 3 ]] &&
+  pass "17. the re-queue: both halves carry the line, both queued" || fail "17. re-queue rc=$rc out=$(cat "$T/out")"
+fresh 3 "$S10" s10; run REVIEW_BRIEF="$B/c001-spl1-r7.md" REVIEW_SPLIT_BASE_OK="$OK" DRY_RUN=1; rc=$?
+(( rc == 0 )) && untouched && pass "17. a dry run writes no line" || fail "17. dry rc=$rc out=$(cat "$T/out")"
+fresh 3 "$HAS" has; run REVIEW_BRIEF="$B/c001-spl1-r7.md" REVIEW_SPLIT_BASE_OK="$OK"; rc=$?
+(( rc == 0 )) && untouched && pass "17. an up-to-date head gets no line" || fail "17. current rc=$rc out=$(cat "$T/out")"
+
+# --- 18. a repair landed since this checkout's last fetch ------------------------------------------------
+"${G[@]}" clone -q --no-local "$T/origin.git" "$T/repo5" 2>/dev/null; NEW=$(master_commit t-new.txt "a new repair")
+"${G[@]}" -C "$T/repo5" cat-file -e "$NEW^{commit}" 2>/dev/null && fail "18. fixture: the clone has the new repair"
+echo "$NEW landed just now" >"$NEEDS"; fresh 3 "$HAS" has; run REVIEW_BRIEF="$B/c001-spl1-r7.md" REVIEW_SPLIT_REPO="$T/repo5"; rc=$?
+(( rc == 3 )) && untouched && grep -q "lacks ${NEW:0:7}" "$T/out" && pass "18. a repair not here yet is fetched, then refused" ||
+  fail "18. fetch rc=$rc out=$(cat "$T/out")"
 
 echo "spl-review-split: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

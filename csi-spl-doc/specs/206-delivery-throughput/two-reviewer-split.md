@@ -145,3 +145,39 @@ one-seat review and for the TESTS half.
 
 Tests: `spl-review-line-check.tst.sh` case 27; `spl-review-split.tst.sh` case 13
 (the texts).
+
+## 7. A head that lacks a test repair every head needs (SPL-9501)
+
+A test that breaks by itself (a date, a changed runner) turns the CI run of
+every head without its repair red, and `do_spl_review_line_check` refuses a
+job cited from a red run. On 2026-12-25 four review runs were red that way
+(repair cf46d18cbe, SPL-9489). So `do_spl_review_split` refuses such a head
+before a seat is written or queued.
+
+**How the holder adds a repair**: when a test is found that breaks every head
+by itself, and its repair is on master, add one line to
+`<spool root>/dispatch/review-base-needs`:
+
+    <40-hex sha of the repair on master> <reason, in a few words>
+
+`#` lines and empty lines are skipped; no file, no rule. List only a repair
+that every head needs, never any test-only commit: 87 of 692 commits of
+12-18 to 12-24 changed only test files, nearly all harmless to an older head.
+Delete a line when no open head is older than its repair.
+
+What the split does with it, for one seat, two seats and the re-queue of a
+brief split before:
+
+1. A listed sha that is on origin/master and is neither an ancestor of the
+   head nor in it by patch-id: one line with the short sha, its subject and
+   the reason, rc 3, nothing written, nothing queued. A dry run says the same.
+2. The way out: rebase the branch on origin/master (the author, or a rebase
+   lane when the author has exited), then a fresh head and a fresh brief.
+3. `REVIEW_SPLIT_BASE_OK=<reason>` goes on anyway: the reason is printed and
+   written into the brief (both halves) as `Review-Base: behind, <reason>`. A
+   re-run of a failed queue needs it again.
+4. On doubt it goes on with one `WARN` that names the cause: a malformed line,
+   a sha that is not on origin/master here (it is fetched once), an unreadable
+   list, head or origin/master, or a merge commit (no patch-id).
+
+Tests: `spl-review-split.tst.sh` cases 14 to 18.

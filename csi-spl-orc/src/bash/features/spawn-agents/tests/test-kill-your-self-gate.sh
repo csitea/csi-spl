@@ -369,4 +369,21 @@ printf '# Lane brief: R7 REVIEW of SPL-78\n\nIssue: SPL-78\nAuthor: c-975@box2\n
 printf 'SPL-78\n' >"$SPOOL_ROOT/c-919/lifetime/origin-issue"
 verdict c-919 2026-12-17T10:00:00Z c-003@sat PASS "$SHA40"
 eq "B(c): the words quoted mid-line are no advance line: refused" 3 "$(gate c-919 | cut -d'|' -f1)"
+# (d) SPL-9102: the words after a sentence end mid-line count too (a-997 and
+# c-009 idled after their verdict on 2026-12-22); a negation or a quote of
+# them does not. The line-start form is (a) above.
+mid_lane() {  # ID BRIEF_LINE -> "rc|stderr" of a review seat with its PASS sent
+  ADV="$2" adv_lane "$1" '# Lane brief: R7 REVIEW r4 (claude seat) of SPL-78'
+  verdict "$1" 2026-12-17T10:00:00Z c-003@sat PASS "$SHA40"
+  gate "$1"
+}
+g="$(mid_lane c-920 'Send the verdict to the dispatch lease holder. ACCEPTED IN ADVANCE: then /exit-clean.')"
+eq "B(d): the words after a full stop mid-line exit 0" 0 "${g%%|*}"
+has "B(d): the line names the advance rule and the verdict" "ACCEPTED IN ADVANCE review seat sent its PASS 0123456789ab" "$g"
+g="$(mid_lane c-921 'Then exit (/exit-clean); **accepted in advance**.')"
+eq "B(d): after a semicolon, bold and lower case, exit 0" 0 "${g%%|*}"
+g="$(mid_lane c-922 'Send the verdict. This seat is not ACCEPTED IN ADVANCE: wait for the holder.')"
+eq "B(d): a negation mid-line is no advance line: refused" 3 "${g%%|*}"
+g="$(mid_lane c-923 'Stay idle after the verdict. `ACCEPTED IN ADVANCE` is for other seats, this one waits.')"
+eq "B(d): the words in backticks after a full stop are no advance line: refused" 3 "${g%%|*}"
 t_done

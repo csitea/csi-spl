@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 #------------------------------------------------------------------------------
 # Purpose: the diff-cap part of do_check_pre_push (spec 208 section 3.1,
-#          SPL-9256, part a), on a throwaway repo and its bare origin:
+#          SPL-9256), on a throwaway repo and its bare origin:
 #   1. planned on every tier, kept by a review run   2. 200 -> PASS, 201 -> FAIL
 #   3. what counts   4. the limit of the base only; none or 0 = off, malformed
 #   = FAIL   5. reverts   6. the pass of whole review branches   7. edge cases
+#   8. the owner's waiver, against a stub hub and the base's diff_cap_waiver_from
 #------------------------------------------------------------------------------
 set -uo pipefail
 unset "${!GIT_@}" "${!PRE_PUSH_@}" 2>/dev/null || true
@@ -25,15 +26,25 @@ want() {  # <case> <PASS|FAIL|WARN> <text in the line>
   else echo "FAIL: $1 -- rc=$rc $out"; fails=$((fails + 1)); fi
 }
 git init -q --bare "$ROOT/o"; git init -q -b master "$R"; g remote add origin "$ROOT/o"
+mkdir -p "$R/csi-spl-orc"; export HUB="$ROOT/hub"; mkdir "$HUB"
+# the stub hub: $HUB/<uuid> = "<from>|<copied, revoked or empty>|<body>"; DOWN=1 = no answer
+cat >"$R/csi-spl-orc/run" <<'SH'
+#!/usr/bin/env bash
+[[ -z "${DOWN:-}" && "$ENV $*" == "prd -a do_spl_db_query" ]] || { echo "FATAL hub-secret"; exit 1; }
+id="$(grep -oE '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' <<<"$SQL")"; [[ -e "$HUB/$id" ]] || exit 0
+IFS='|' read -r who how body <"$HUB/$id"; [[ -n "$how" && "$SQL" == *"$how"* ]] && exit 0
+echo " DCW|$who|$(base64 -w0 <<<"$body")"
+SH
+chmod +x "$R/csi-spl-orc/run"
 put old.sh 300 old; put ctx.sh 9; commit seed; g branch precap
-mkdir -p "$R/${CNF%/*}"; printf 'env:\n  prepush:\n    diff_cap_lines: 200\n' >"$R/$CNF"; commit cap; g push -q origin master
+mkdir -p "$R/${CNF%/*}"; printf 'env:\n  prepush:\n    diff_cap_lines: 200\n    diff_cap_waiver_from: HUM-10\n' >"$R/$CNF"; commit cap; g push -q origin master
 
 for t in fast full; do
   p="$(PRE_PUSH_PLAN=1 PRE_PUSH_TIER=$t PRE_PUSH_TREE="$R" do_check_pre_push 2>/dev/null)"
   if [[ "$p" == *"arch diff-cap"* && " $_PP_REVIEW_PARTS_DEFAULT " == *" diff-cap "* ]]; then echo "PASS: 1 $t plan"; else echo "FAIL: 1 $t plan -- $p"; fails=$((fails + 1)); fi
 done
 fresh; put a.sh 200; commit a; want "2 200 lines" PASS "200 changed lines, limit 200"
-put a.sh 201; commit a; want "2 201 lines, with how to split" FAIL "201 changed lines, limit 200. Split: "
+put a.sh 201; commit a; want "2 201 lines, with how to split" FAIL "201 changed lines, limit 200, no waiver. Split: "
 fresh; want "3 an empty diff" PASS "0 changed"
 fresh; g rm -q old.sh; commit del; want "3 a deletion counts" FAIL "300 changed"
 fresh; g mv old.sh new.sh; head -c 9000 /dev/urandom >"$R/b.bin"; commit mv; want "3 a pure rename and a binary file are 0" PASS "0 changed"
@@ -68,6 +79,38 @@ fresh; g cherry-pick "$c1" >/dev/null; want "6 W1: +500 and its revert on a bran
 fresh; put p.sh 150; commit p1; p1="$(g rev-parse HEAD)"; put p.sh 300; commit p2; p2="$(g rev-parse HEAD)"; put p.sh 100; commit p3; p3="$(g rev-parse HEAD)"; review net
 fresh; g cherry-pick "$p1" "$p2" >/dev/null; want "6 W1: +150 +150 -200 on a branch, the first two alone" FAIL "300 changed"
 g cherry-pick "$p3" "$six" >/dev/null; want "6 that branch whole, with another: a land train" PASS "250 changed"
+
+id=11111111-2222-4333-8444-55555555555
+hub() { echo "$2" >"$HUB/$id$1"; }
+w() { PRE_PUSH_DIFF_CAP_WAIVER="$id$1" want "8 $2" "$3" "$4"; }
+hub 1 "HUM-10||Yes, no split: diff cap waived for SPL-77 private-text"; hub 2 "c-001||diff cap waived for SPL-77"
+hub 3 "HUM-10||diff cap waived for SPL-778"; hub 4 "HUM-10||no diff cap for SPL-77"; hub 5 "HUM-24||diff cap waived for SPL-77"
+hub 6 "HUM-101||diff cap waived for SPL-77"; hub 7 "HUM-10|copied_from is null|diff cap waived for SPL-77"
+hub 8 "HUM-10|revoked_at is null|diff cap waived for SPL-77"; hub a "HUM-10||SPL-77 is fine"
+hub b "HUM-10||the diff cap stays for SPL-77"; hub c "HUM-10||we don’t lift the diff cap for SPL-77"
+fresh; put w.sh 201; commit "feat(iac, SPL-77): w"
+w 1 "the owner's waiver" PASS "limit 200: owner waiver 11111111"; w 9 "an unknown message" FAIL "11111111 is not on the prd hub"
+w 2 "an agent's message" FAIL "not from the owner"; w 5 "another human" FAIL "not from the owner"; w 6 "a longer human id" FAIL "not from the owner"
+w 7 "a copied message" FAIL "not on the prd hub"; w 8 "a revoked message" FAIL "not on the prd hub"
+w 3 "another issue's waiver" FAIL "does not waive"; w a "no 'diff cap' in it" FAIL "does not waive"
+for m in 4 b c; do w $m "an owner's no ($m)" FAIL "does not waive"; done
+w "" "a short id" FAIL "waiver 11111111 is not a full message uuid"; DOWN=1 w 1 "the hub cannot be read" FAIL "hub read failed"
+if out="$(PRE_PUSH_DIFF_CAP_WAIVER="${id}1" _pp_part_diff_cap "$R"; PRE_PUSH_DIFF_CAP_WAIVER="${id}3" _pp_part_diff_cap "$R"; DOWN=1 PRE_PUSH_DIFF_CAP_WAIVER="${id}1" _pp_part_diff_cap "$R")"
+  [[ "$out" == *"${id:0:13}"* || "$out" == *private-text* || "$out" == *hub-secret* ]]; then echo "FAIL: 8 no text, credential or full id in a line -- $out"; fails=$((fails + 1)); else echo "PASS: 8 no text, credential or full id in a line"; fi
+g commit -q --amend -m "feat(iac): w"; w 1 "a push with no issue key" FAIL "does not waive"
+put v.sh 150; commit "feat(iac, SPL-77): v"; g commit -q --amend -m "feat(iac, SPL-77): v" -m "Diff-cap-waiver: ${id}1"; v="$(g rev-parse HEAD)"
+want "8 the trailer" PASS "owner waiver 11111111"; review waived
+fresh; g cherry-pick "$v^" "$v" "$two" "$six" >/dev/null; want "8 a waived branch whole in a land train" PASS "whole review branches"
+fresh; g cherry-pick "$v^" >/dev/null; want "8 a part of a waived branch" FAIL "201 changed"
+fresh; put u.sh 201; commit "feat(iac, SPL-77): u"; g commit -q --amend -m "feat(iac, SPL-77): u" -m "Diff-cap-waiver: ${id}5"; review unwaived
+want "8 a branch with a refused waiver gives no pass" FAIL "not from the owner"
+fresh; sed -i 's/HUM-10/HUM-24/' "$R/$CNF"; put w.sh 201; commit "feat(iac, SPL-77): own waiver"
+w 5 "its own waiver_from" FAIL "not from the owner (HUM-10)"; w 1 "the base's waiver_from" PASS "owner waiver"
+for v in "" null x HUM-; do
+  g checkout -q -B off origin/master; sed -i "s/_from: .*/_from: $v/" "$R/$CNF"; [[ -n "$v" ]] || sed -i /_from:/d "$R/$CNF"
+  g commit -qam "from $v"; g branch -f offb; put w.sh 201; commit "feat(iac, SPL-77): w"
+  PRE_PUSH_BASE=offb w 1 "waiver_from '$v'" FAIL "no valid env.prepush.diff_cap_waiver_from"
+done
 
 fresh; g checkout -q --orphan lone; commit lone; want "7 no merge base" WARN "no merge base"
 git clone -q --depth 1 --single-branch "file://$ROOT/o" "$ROOT/s"; put "../s/a.sh" 201; git -C "$ROOT/s" add -A; git -C "$ROOT/s" commit -qm s

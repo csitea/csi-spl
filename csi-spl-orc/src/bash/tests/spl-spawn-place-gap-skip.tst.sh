@@ -66,13 +66,17 @@ sample() {  # IDLE S_AGO: box-b's latest hub sample (an older one of 99 % idle b
     '{rows: [{box: "box-b", at: "2020-01-01T00:00:00Z", cpu_pct: 1}, {box: "box-b", at: $t, cpu_pct: $c}, {box: "box-c", at: $t, cpu_pct: 99}]}' >"$T/stats.json"
 }
 
+# the load pick: PICK, or PICK_FULL when the placer leaves its full box out (BOX_PICK_FULL, SPL-9352)
+printf '%s\n' '#!/usr/bin/env bash' 'if [ -n "${BOX_PICK_FULL:-}" ]; then echo "pick=$PICK_FULL"; else echo "pick=$PICK"; fi' >"$T/pick"
+chmod +x "$T/pick"
+
 # tick ROWS [env...]: one real tick; $T/took = the asks launched
 tick() {
   printf '%s' "$1" >"$T/q.json"; : >"$T/took"; shift
   env SPOOL_ROOT="$T/spool" SPOOL_ASKS_DIR="$A" PROJ_PATH="$PROJ_ROOT" APP_PATH="$T" SPAWN_SHARE_DISPATCH=c-002@box-a \
     RHYTHM_NOW=2026-01-15T12:00Z PLACE_FUNC="$PLACE_FUNC" SPAWN_PLACE_BRIEF_DIR="$T/briefs" T="$T" A="$A" ASKS_BOX=box-a LANE_BOX=box-a \
     LANE_BOX_SPOOL_CMD="$T/collector" SPAWN_PLACE_WINDOWS_CMD="echo ${WINDOWS:-12}" \
-    SPAWN_PLACE_PICK_CMD="echo pick=${PICK:-box-b reason=idle}" "$@" bash -c '
+    PICK="${PICK:-box-b reason=idle}" PICK_FULL="${PICK_FULL:-hold reason=no box but the full one}" SPAWN_PLACE_PICK_CMD="$T/pick" "$@" bash -c '
     do_log() { printf "%s\n" "$*"; }
     source "$1/src/bash/features/spawn-agents/lib/spool-env.inc.sh"
     source "$1/src/bash/features/spawn-agents/lib/spool-asks.inc.sh"
@@ -137,7 +141,7 @@ waits && pass "2 CONTROL a sample with no cpu_pct -> waits" || fail "2 null cpu:
 
 # 3. every other rule stays --------------------------------------------------------
 launched 60; sample 90 20; WINDOWS=40 tick "$P1Q"
-[[ -z "$(took)" ]] && grep -q "hold: agent windows 40 >= the ceiling 40" "$T/out" && pass "3 the window ceiling holds" || fail "3 windows: took '$(took)' $(why)"
+[[ -z "$(took)" ]] && grep -q "hold: agent windows 40 >= the ceiling 40" "$T/out" && pass "3 the window ceiling holds while no other box takes the row" || fail "3 windows: took '$(took)' $(why)"
 launched 60; sample 90 20; PICK="hold reason=every box CORDONED" tick "$P1Q"
 [[ -z "$(took)" ]] && pass "3 the load pick's hold (load, cordon) holds" || fail "3 pick: took '$(took)' $(why)"
 launched 60; ago 300 "$A/.place.agent"; sample 90 20; tick "$P1Q"

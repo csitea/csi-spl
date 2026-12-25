@@ -507,6 +507,8 @@ spl_spawn_place_tick() {  # HOLDER [home]
     return 0
   fi
   marked="$rows"
+  local SPAWN_PLACE_FULL_HERE=""  # SPL-9352: read by every pick and the launch; a home placer holds as before
+  [[ -n "$home" ]] || SPAWN_PLACE_FULL_HERE="$(spl_spawn_place_full_here)"
   rows="$(spl_spawn_place_p1_hold "$all" "$rows")"
   rows="$(spl_spawn_place_paused_hold "$rows")"
   rows="$(spl_spawn_place_work_window_hold "$rows")"
@@ -516,6 +518,7 @@ spl_spawn_place_tick() {  # HOLDER [home]
   rows="$(spl_spawn_place_away_hold "$rows")"
   rows="$(spl_spawn_place_pin_hold "$rows")"
   rows="$(spl_spawn_place_agy_box_hold "$rows")"
+  rows="$(spl_spawn_place_full_hold "$rows")"
   rows="$(spl_spawn_place_dark_hold "$rows")"
   rows="$(spl_spawn_place_after_hold "$rows" "$marked")"
   rows="$(spl_spawn_place_line "$rows")"
@@ -1576,16 +1579,89 @@ spl_spawn_place_unread_keep() {  # ROWS
 }
 
 # 3. Prints why there is no room and returns 0; returns 1 when there is room.
+# The window ceiling holds only the box it counts (SPL-9352): with this box's
+# agent windows at SPOOL_AGENT_CEILING the load pick is asked with this box
+# left out (BOX_PICK_FULL); another box it names is room, and every launch
+# then goes there (spl_spawn_place_full_hold, spl_spawn_place_full_box). A
+# home placer places only here: at the ceiling it holds.
 spl_spawn_place_no_room() {
-  local n ceil="${SPOOL_AGENT_CEILING:-40}" pick
+  local n ceil="${SPOOL_AGENT_CEILING:-40}" pick="" full=""
   n="$(spl_spawn_place_windows)"
   [[ "$n" =~ ^[0-9]+$ ]] || { printf 'the agent windows could not be counted'; return 0; }
-  (( n < ceil )) || { printf 'agent windows %s >= the ceiling %s' "$n" "$ceil"; return 0; }
+  if (( n >= ceil )); then
+    full=", this box full"
+    [[ -z "${SPAWN_PLACE_ONLY_BOX:-}" ]] && pick="$(SPAWN_PLACE_FULL_HERE="${ASKS_BOX:-}" spl_spawn_place_pick)" &&
+      [[ -n "$pick" && "$pick" != hold* && "$pick" != nokind* && "${pick%% *}" != "${ASKS_BOX:-}" ]] ||
+      { printf 'agent windows %s >= the ceiling %s' "$n" "$ceil"; return 0; }
+  fi
   spl_spawn_place_gap_hold && return 0
-  pick="$(spl_spawn_place_pick)"
+  [[ -n "$pick" ]] || pick="$(spl_spawn_place_pick)"
   [[ "$pick" == hold* ]] && { printf 'the fleet load target says %s' "$pick"; return 0; }
-  SPAWN_PLACE_ROOM="windows $n/$ceil, load pick ${pick:-unknown}"
+  SPAWN_PLACE_ROOM="windows $n/$ceil$full, load pick ${pick:-unknown}"
   return 1
+}
+
+# "<this box>" when its agent windows are at SPOOL_AGENT_CEILING, else "" (also
+# when they cannot be counted: spl_spawn_place_no_room holds on that). The tick
+# sets SPAWN_PLACE_FULL_HERE from it before its holds, read by every pick
+# (BOX_PICK_FULL) and the launch.
+spl_spawn_place_full_here() {
+  local n
+  n="$(spl_spawn_place_windows)"
+  [[ "$n" =~ ^[0-9]+$ ]] && (( n >= ${SPOOL_AGENT_CEILING:-40} )) && printf '%s' "${ASKS_BOX:-}"
+  return 0
+}
+
+# SPL-9352: with this box full (SPAWN_PLACE_FULL_HERE) ROW launches only on
+# another box: REPLY = the box spl_spawn_place_gap_box names for it (its hold
+# box, its pin, else the pick for its vendor, this box left out); 1 when that
+# is this box or no box: the row is held, the next one goes. Not full: 0, REPLY "".
+spl_spawn_place_full_box() {  # ROW
+  REPLY=""
+  [[ -n "${SPAWN_PLACE_FULL_HERE:-}" ]] || return 0
+  REPLY="$(spl_spawn_place_gap_box "$1")" && [[ "$REPLY" != "$SPAWN_PLACE_FULL_HERE" ]] && return 0
+  REPLY=""; return 1
+}
+
+# 2g. SPL-9352: with this box at its agent window ceiling (SPAWN_PLACE_FULL_HERE)
+# a queued row that can start only here leaves the tick's line before the
+# band, the gap skip and the take, so it holds no row behind it and uses none
+# of SPAWN_PLACE_HOLD_TRIES: one pinned or held (_b) here, or one whose vendor
+# no other box takes (the pick for it, this box left out, names this box, hold,
+# nokind or nothing; agy and mistral are asked with no vendor, as
+# spl_spawn_place_gap_box). Each gets its .place.wait line. Every other
+# unpinned row carries the box the pick named as _b, the launch's SPAWN_BOX.
+# When the pick with no vendor names no other box, nothing here: the window
+# hold of spl_spawn_place_no_room holds the line as before. One pick per
+# vendor and seat mark a tick. Prints ROWS minus the held ones.
+spl_spawn_place_full_hold() {  # MARKED ROWS
+  local id vendor slug b box why key seat seats held=() to='{}' rx="^this box is full: "
+  local -A picks=()
+  [[ -n "${SPAWN_PLACE_FULL_HERE:-}" ]] && picks[":0"]="$(spl_spawn_place_pick)" && spl_spawn_place_full_other "${picks[":0"]}" ||
+    { spl_spawn_place_wait_keep held "" "$rx"; echo "$1"; return 0; }
+  seats="$(spl_spawn_place_seats "$1" | jq -r '.[].ask_id')"
+  while IFS=$'\t' read -r id vendor slug b; do
+    box="$b" why="its hold box is $b"
+    [[ -n "$box" ]] || { spl_spawn_place_pin_r "$slug"; box="$REPLY" why="it is pinned there"; }
+    if [[ -n "$box" ]]; then
+      [[ "$box" == "$SPAWN_PLACE_FULL_HERE" ]] || continue
+    else
+      [[ "$vendor" != agy && "$vendor" != mistral ]] || vendor=""
+      seat=0; ! grep -qxF -e "$id" <<<"$seats" || seat=1
+      key="$vendor:$seat"
+      [[ -v "picks[$key]" ]] || picks[$key]="$(BOX_PICK_KIND="$vendor" BOX_PICK_REVIEW_SEAT="$seat" spl_spawn_place_pick)"
+      box="${picks[$key]%% *}" why="the load pick with this box left out says ${picks[$key]:-nothing}"
+      ! spl_spawn_place_full_other "$box" || { to="$(jq -c --arg i "$id" --arg b "$box" '.[$i] = $b' <<<"$to")"; continue; }
+    fi
+    why="this box is full: $SPAWN_PLACE_FULL_HERE is at its agent window ceiling ${SPOOL_AGENT_CEILING:-40} and $why (SPL-9352)"
+    spl_spawn_place_wait "$id" "$why"
+    do_log "INFO hold: ask ${id:0:8}: $why; it stays queued, the next row goes" >&2
+    held+=("$id")
+  done < <(jq -r '.[] | select(.state == "queued" and ._l)
+    | "\(.ask_id)\t\(.placement // "" | if test(":") then sub(":.*$"; "") else "" end)\t\(.placement // "" | sub("^[^:]*:"; ""))\t\(._b // "")"' <<<"$1")
+  spl_spawn_place_wait_keep held "$(printf '%s\n' "${held[@]}")" "$rx"
+  jq -c --argjson h "$(spl_spawn_place_json_ids "${held[@]}")" --argjson to "$to" \
+    '[.[] | select(.ask_id as $i | $h | index($i) | not) | if $to[.ask_id] then ._b = $to[.ask_id] else . end]' <<<"$1"
 }
 
 # 3a. The holder's tick on a hold WHY: when spl_spawn_place_preempt paused a
@@ -1783,9 +1859,9 @@ spl_spawn_place_pick() {
 spl_spawn_place_pick_out() {
   if [[ -n "${SPAWN_PLACE_PICK_CMD:-}" ]]; then
     # shellcheck disable=SC2086 # a command line, split on purpose
-    $SPAWN_PLACE_PICK_CMD 2>&1
+    BOX_PICK_FULL="${SPAWN_PLACE_FULL_HERE:-}" $SPAWN_PLACE_PICK_CMD 2>&1
   else
-    timeout "${SPAWN_PLACE_TIMEOUT:-60}" bash "$PROJ_PATH/run" -a do_spl_box_pick 2>&1
+    BOX_PICK_FULL="${SPAWN_PLACE_FULL_HERE:-}" timeout "${SPAWN_PLACE_TIMEOUT:-60}" bash "$PROJ_PATH/run" -a do_spl_box_pick 2>&1
   fi
 }
 
@@ -1889,7 +1965,8 @@ spl_spawn_place_pin_unknown() {  # PLACEMENT
 # Prints why the pinned BOX takes no lane now and returns 0: its BOX line is at
 # or past its overflow mark, CORDONED, DEGRADED, RECOVERING or AT CAP, or
 # do_spl_box_pick marked it "not picked" for its DISK, its own per-box limits
-# (MEM, LIMITS; SPL-7875), a workspace it never runs (WORKSPACE, SPL-8884:
+# (MEM, LIMITS; SPL-7875), its agent window ceiling (WINDOWS, AGENTS;
+# SPL-9352), a workspace it never runs (WORKSPACE, SPL-8884:
 # only when the pick read BOX_PICK_WORKSPACES) or, with BOX_PICK_KIND,
 # that vendor's weekly quota (SPL-6539). No line for it: returns 1
 # (spawn-window judges it). PICK_OUT is do_spl_box_pick's output when the caller
@@ -1909,7 +1986,7 @@ spl_spawn_place_pin_full() {  # BOX [PICK_OUT]
     if (/DEGRADED/) { printf "box %s is DEGRADED", b; exit 0 }
     if (match($0, /RECOVERING \([^)]*\)/)) { printf "box %s is %s: no new lanes until its hold ends", b, substr($0, RSTART, RLENGTH); exit 0 }
     if (match($0, /DISK [^ ]+ [0-9]+% >= [0-9]+%: not picked/)) { printf "box %s %s", b, substr($0, RSTART, RLENGTH); exit 0 }
-    if (match($0, /  (MEM|LIMITS|WORKSPACE) [^:]+: not picked/)) { printf "box %s %s", b, substr($0, RSTART + 2, RLENGTH - 2); exit 0 }
+    if (match($0, /  (MEM|LIMITS|WORKSPACE|WINDOWS|AGENTS) [^:]+: not picked/)) { printf "box %s %s", b, substr($0, RSTART + 2, RLENGTH - 2); exit 0 }
     if (match($0, /review-seat overflow [0-9]+%/)) over = substr($0, RSTART + 21) + 0
     if (match($0, /[a-z0-9_-]+ weekly (unknown, its own mark [0-9]+%|[0-9]+% >= [0-9]+%): not picked/)) { printf "box %s %s", b, substr($0, RSTART, RLENGTH); exit 0 }
     if (match($0, /lanes [0-9]+\/[0-9]+ \([^)]*\), AT LANE CAP: not picked/)) { printf "box %s %s", b, substr($0, RSTART, RLENGTH); exit 0 }
@@ -1932,6 +2009,9 @@ spl_spawn_place_take() {  # HOLDER HEAD
   # spec 179 5.2 row 5: paused since the tick's hold read -> held, the next row
   [[ "$(spl_spawn_place_paused_hold "[$2]" take)" != "[]" ]] || return 10
   id="$(jq -r '.ask_id' <<<"$2")"
+  spl_spawn_place_full_box "$2" ||
+    { do_log "INFO ask ${id:0:8} waits: $SPAWN_PLACE_FULL_HERE is at its agent window ceiling and no other box takes this row (SPL-9352)"; return 10; }
+  local full_box="$REPLY"
   place="$(jq -r '.placement // ""' <<<"$2")"
   mapfile -t ps < <(spl_spawn_place_slug "${place#*:}")
   spl_spawn_place_brief_r "${place#*:}"; brief="$REPLY"
@@ -1952,6 +2032,7 @@ spl_spawn_place_take() {  # HOLDER HEAD
     touch "$last"
     spl_spawn_place_category "$holder" "$id" "$brief"
     box="$(jq -r '._b // ""' <<<"$2")"
+    [[ -z "$full_box" ]] || box="$full_box"  # SPL-9352: never this full box, never a fallback to it
     spl_spawn_place_launch "$holder" "$2" "$vendor" "${ps[1]}" "$brief" "${box:-${ps[0]}}" || rc=$?
     (( rc == 10 )) || return "$rc"
     if [[ -n "$prev" ]]; then touch -d "@$prev" "$last"; else rm -f "$last"; fi
@@ -2718,7 +2799,9 @@ spl_spawn_place_review_vendor() {  # MARKED ROWS
 # returns 1 (held as before). The box: BOX for a row whose slug is pinned (its
 # pin or fall-over); else agy's target box (spl_spawn_place_agy_target, as
 # spl_spawn_place_agy_box_hold picks it) while some box's agy is not in; else
-# none, the launcher picks.
+# none, the launcher picks. With this box at its agent window ceiling
+# (SPAWN_PLACE_FULL_HERE) the box is never none nor this one: the pick for that
+# vendor with this box left out, else returns 1, held (SPL-9352).
 spl_spawn_place_review_next() {  # BRIEF VENDOR RC OUT TRIED ROW BOX
   local why v id box="" st slug
   case "$3" in
@@ -2732,6 +2815,11 @@ spl_spawn_place_review_next() {  # BRIEF VENDOR RC OUT TRIED ROW BOX
   if [[ "$v" == agy && -z "$box" ]]; then
     st="$(spl_spawn_place_agy_state)"
     ! awk -F'\t' '$2 != "in" { f = 1 } END { exit !f }' <<<"$st" || box="$(spl_spawn_place_agy_target "$st" "" | cut -f1)"
+  fi
+  if [[ -n "${SPAWN_PLACE_FULL_HERE:-}" && ( -z "$box" || "$box" == "$SPAWN_PLACE_FULL_HERE" ) ]]; then  # SPL-9352, never a launcher's own pick
+    box="$(spl_spawn_place_gap_box "$(jq -c --arg v "$v" '.placement = $v + ":" + (.placement // "" | sub("^[^:]*:"; "")) | del(._b)' <<<"$6")")" &&
+      [[ "$box" != "$SPAWN_PLACE_FULL_HERE" ]] ||
+      { do_log "INFO ask ${id:0:8}: review seat launched as $2 came back ${why%%: queue the lane*}; $v has no box but $SPAWN_PLACE_FULL_HERE, which is at its agent window ceiling: held (SPL-9352)" >&2; return 1; }
   fi
   do_log "INFO ask ${id:0:8}: review seat launched as $2 came back ${why%%: queue the lane*}; the next vendor of the review precedence $(spl_spawn_place_review_precedence | sed 's/ / -> /g'), $v, takes the seat, nobody is asked (SPL-8301)" >&2
   printf '%s\t%s\n' "$v" "$box"
@@ -3353,9 +3441,10 @@ spl_spawn_place_agy_target() {  # STATE PIN [PICK_OUT]
 }
 
 # The first box of STATE (spl_spawn_place_agy_state) whose agy is WHICH (in,
-# steer), this box first, or nothing.
+# steer), this box first, or nothing; never the box at its agent window
+# ceiling (SPAWN_PLACE_FULL_HERE, SPL-9352).
 spl_spawn_place_agy_alt() {  # STATE WHICH
-  awk -F'\t' -v h="$ASKS_BOX" -v w="$2" '$2 == w { if ($1 == h) { print $1; f = 1; exit } if (!a) a = $1 } END { if (!f && a) print a }' <<<"$1"
+  awk -F'\t' -v h="$ASKS_BOX" -v w="$2" -v x="${SPAWN_PLACE_FULL_HERE:-}" '$2 == w && $1 != x { if ($1 == h) { print $1; f = 1; exit } if (!a) a = $1 } END { if (!f && a) print a }' <<<"$1"
 }
 
 # The brief file of SLUG on this box, or nothing; a hand-pinned SLUG falls
@@ -3414,7 +3503,7 @@ spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN] [TRIED]
       do_log "WARN ask ${id:0:8} is logged as a review seat by its slug ($4), but its brief's first heading does not say review: it launches on the weekly mark"
     fi
   fi
-  (( seat == 0 )) || ! spl_spawn_place_standing "$holder" "$2" "$3" "$4" "$5" || { rm -f "$err"; return 0; }
+  if (( seat )) && spl_spawn_place_standing "$holder" "$2" "$3" "$4" "$5"; then rm -f "$err"; return 0; elif spl_spawn_place_full_launch_hold "$holder" "$id" "${6:-}"; then rm -f "$err"; return 10; fi  # SPL-9352
   # The lane row's topic (spec 153 3.4): the ask's topic, set once for both
   # launch lines, when it is a full hub uuid, or the 8 hex of a dispatch-<topic8>
   # task, which the hub resolves to the full uuid at put (3.12); any other
@@ -3476,6 +3565,27 @@ spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN] [TRIED]
   fi
   spl_spawn_place_stopped_note "$id" "$out"; do_log "WARN ask ${id:0:8}: the launch of $3:$4 failed (exit $rc): back in line"
   spl_spawn_q_send "$holder" "$holder" blocker spawn-queue "**SPAWN QUEUE: the launch of ask ${id:0:8} ($3:$4) failed** (spawn-window exit $rc); it is back at position 1 and the placer retries it in ${SPAWN_PLACE_GAP_MIN:-10} min. Last lines: $(tail -3 <<<"$out" | tr '\n' ' ' | cut -c1-400)" || true
+}
+
+# 0 when PICK (spl_spawn_place_pick's answer) names a box that is not this
+# full one (SPAWN_PLACE_FULL_HERE): not hold, nokind or nothing (SPL-9352).
+spl_spawn_place_full_other() {  # PICK
+  local b="${1%% *}"
+  [[ "$b" =~ ^[a-z0-9][a-z0-9-]{0,31}$ && "$b" != hold && "$b" != nokind && "$b" != "${SPAWN_PLACE_FULL_HERE:-}" ]]
+}
+
+# 4a. SPL-9352, the last guard: with this box at its agent window ceiling
+# (SPAWN_PLACE_FULL_HERE) a launch whose BOX (its SPAWN_BOX) is none, local
+# or this box would start here or let spawn-window pick, and its pick does not
+# leave this box out. The ask goes back in line with its .place.wait line;
+# returns 0 (the caller returns 10, held). Else 1.
+spl_spawn_place_full_launch_hold() {  # HOLDER ASK_ID BOX
+  local why
+  [[ -n "${SPAWN_PLACE_FULL_HERE:-}" ]] && [[ -z "$3" || "$3" == "$SPAWN_PLACE_FULL_HERE" || "$3" == local ]] || return 1
+  spl_spawn_q_op queue "$2" "$1" >/dev/null
+  why="this box is full: $SPAWN_PLACE_FULL_HERE is at its agent window ceiling ${SPOOL_AGENT_CEILING:-40} and the launch names no other box (SPL-9352)"
+  spl_spawn_place_wait "$2" "$why"
+  do_log "INFO hold: ask ${2:0:8}: $why; back in line"
 }
 
 # 4a, exit 11 of a spawn request: spawn-window stopped the START FAIL session

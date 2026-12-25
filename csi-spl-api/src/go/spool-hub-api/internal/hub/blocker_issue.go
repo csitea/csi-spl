@@ -114,7 +114,10 @@ type BlockerSweepResult struct {
 }
 
 // SweepBlockerIssues is one sweep over every live workspace: the blockers
-// that fell due within lookback before now - N.
+// that fell due within lookback before now - N. The hub's shutdown cancels
+// ctx mid-sweep: the read it cut logs INFO stopped=true, not ERROR, and the
+// sweep ends there (SPL-8557). Nothing is lost: the next hub process's first
+// tick looks back blockerLongLookback.
 func (s *Server) SweepBlockerIssues(ctx context.Context, lookback time.Duration) BlockerSweepResult {
 	var res BlockerSweepResult
 	bi, ok := s.o.Store.(store.BlockerIssues)
@@ -123,11 +126,14 @@ func (s *Server) SweepBlockerIssues(ctx context.Context, lookback time.Duration)
 	}
 	tenants, err := bi.BlockerTenants(ctx)
 	if err != nil {
-		s.o.Log.Error().Err(err).Msg("blocker issues: tenant list")
+		errOrStopped(ctx, &s.o.Log).Err(err).Msg("blocker issues: tenant list")
 		return res
 	}
 	now := s.o.Now()
 	for _, tenant := range tenants {
+		if ctx.Err() != nil {
+			break
+		}
 		t, err := s.o.Store.GetTenant(ctx, tenant)
 		if err != nil {
 			continue
@@ -139,7 +145,7 @@ func (s *Server) SweepBlockerIssues(ctx context.Context, lookback time.Duration)
 		due := now.Add(-time.Duration(n) * time.Minute)
 		posts, err := bi.BlockerPosts(ctx, tenant, due.Add(-lookback), due, blockerSweepMax)
 		if err != nil {
-			s.o.Log.Error().Err(err).Str("tenant", tenant).Msg("blocker issues: posts")
+			errOrStopped(ctx, &s.o.Log).Err(err).Str("tenant", tenant).Msg("blocker issues: posts")
 			continue
 		}
 		for _, p := range posts {
@@ -149,7 +155,7 @@ func (s *Server) SweepBlockerIssues(ctx context.Context, lookback time.Duration)
 				res.Resolved += r
 			}
 		}
-		if lookback >= blockerLongLookback {
+		if lookback >= blockerLongLookback && ctx.Err() == nil {
 			res.Resolved += s.blockerOpenPass(ctx, bi, tenant, due.Add(-lookback))
 		}
 	}
@@ -162,15 +168,18 @@ func (s *Server) SweepBlockerIssues(ctx context.Context, lookback time.Duration)
 // blockerStep moves one (blocker, assignee) on: make the issue when it is due
 // and unanswered, resolve it when the answer came after.
 func (s *Server) blockerStep(ctx context.Context, bi store.BlockerIssues, tenant string, p store.BlockerPost, a string, n int) (created, resolved int) {
+	if ctx.Err() != nil {
+		return 0, 0
+	}
 	task := store.BlockerIssueTask(tenant, p.MsgID, a)
 	ref, err := bi.IssueByTask(ctx, tenant, task)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		s.o.Log.Error().Err(err).Str("tenant", tenant).Str("msg_id", p.MsgID).Msg("blocker issues: issue lookup")
+		errOrStopped(ctx, &s.o.Log).Err(err).Str("tenant", tenant).Str("msg_id", p.MsgID).Msg("blocker issues: issue lookup")
 		return 0, 0
 	}
 	reply, answered, rerr := bi.BlockerAnswer(ctx, tenant, answerQuery(p, a))
 	if rerr != nil {
-		s.o.Log.Error().Err(rerr).Str("tenant", tenant).Str("msg_id", p.MsgID).Msg("blocker issues: answer lookup")
+		errOrStopped(ctx, &s.o.Log).Err(rerr).Str("tenant", tenant).Str("msg_id", p.MsgID).Msg("blocker issues: answer lookup")
 		return 0, 0
 	}
 	switch {
@@ -216,11 +225,14 @@ func (s *Server) blockerOpenPass(ctx context.Context, bi store.BlockerIssues, te
 	}
 	all, err := is.ListIssues(ctx, tenant)
 	if err != nil {
-		s.o.Log.Error().Err(err).Str("tenant", tenant).Msg("blocker issues: open issues")
+		errOrStopped(ctx, &s.o.Log).Err(err).Str("tenant", tenant).Msg("blocker issues: open issues")
 		return 0
 	}
 	resolved := 0
 	for _, i := range all {
+		if ctx.Err() != nil {
+			break
+		}
 		sm := blockerLinkRe.FindStringSubmatch(i.Description)
 		if i.Status != store.IssueTodo || !contains(i.Labels, store.BlockerIssueLabel) || sm == nil {
 			continue
@@ -235,7 +247,7 @@ func (s *Server) blockerOpenPass(ctx context.Context, bi store.BlockerIssues, te
 		}
 		reply, answered, err := bi.BlockerAnswer(ctx, tenant, answerQuery(blockerPostOf(m), a))
 		if err != nil {
-			s.o.Log.Error().Err(err).Str("tenant", tenant).Str("msg_id", m.MsgID).Msg("blocker issues: answer lookup")
+			errOrStopped(ctx, &s.o.Log).Err(err).Str("tenant", tenant).Str("msg_id", m.MsgID).Msg("blocker issues: answer lookup")
 			continue
 		}
 		if answered && s.blockerAnswerResolve(ctx, tenant, i.Number, i.TaskID, a, reply) {

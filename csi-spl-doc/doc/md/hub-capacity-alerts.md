@@ -158,6 +158,12 @@ had gone.
   logs one INFO line with `stopped=true` and counts no failure, so the next
   real failure still logs ERROR (as `reconcileStopped`, SPL-8159).
 - A `moved check` read on an ended request or socket context does the same.
+- The blocker sweep's reads (`blocker issues: posts`, `tenant list`, `issue
+  lookup`, `answer lookup`, `open issues`) do the same, and the sweep ends at
+  the read the shutdown cut (SPL-8557: all 59 `blocker issues: posts` errors on
+  prd from 2026-12-02 to 2026-12-25 fell in the second their own instance
+  logged `hub draining`). The next hub process's first sweep looks back 24 h,
+  so no blocker is missed. Tests: `internal/hub/blocker_issue_stop_test.go`.
 - A failure on a live context stays ERROR, even when its error text is
   `context canceled`.
 - Code: `stopped` and `errOrStopped` in

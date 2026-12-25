@@ -8,7 +8,8 @@
 //         tab; Channels on the rail brings the conversation back; an order
 //         stored before Views draws it right after Channels; the pane width
 //         starts from Channels'; dragging moves it; an address the section
-//         does not have is not found
+//         does not have is not found; Channels picked while the Views page
+//         still loads keeps the reader on the channel (the last pick wins)
 //   390, 360  a tap shows the list at level 1; the tabs are 44 px targets;
 //         no sideways scroll; in every shipped locale the two tab names are
 //         whole and no text leaves the panel
@@ -155,6 +156,31 @@ async function desktop(browser, base) {
   await n.close()
 }
 
+/* the page of Views is held on its way while Channels is picked: it may not
+   arrive afterwards. The held requests prove the page was still loading. */
+async function lastPick(browser, base) {
+  const p = await open(browser, base, '/channel/feedback', { width: 1440 })
+  const held = []
+  let hold = true
+  await p.setRequestInterception(true)
+  p.on('request', (r) => { if (hold && /\.js(\?|$)/.test(r.url())) held.push(r); else void r.continue() })
+  await p.click(TAB)
+  await until(async () => held.length, Boolean)
+  const loading = await state(p)
+  await p.click('[data-testid=sidebar-tab-channels]')
+  hold = false
+  await Promise.all(held.map((r) => r.continue()))
+  await p.waitForNetworkIdle({ idleTime: 1000, timeout: STEP })
+  const s = await state(p)
+  check('1440: Channels picked while the Views page loads stays on the channel', held.length > 0 && loading.path === '/channel/feedback' && loading.tab === 'views'
+    && s.path === '/channel/feedback' && s.tab === 'channels' && s.channels && !s.panel, { held: held.length, loading: loading.path, ...s })
+  /* control: with nothing on its way the same two clicks still open Views */
+  await p.click(TAB)
+  const v = await at(p, (x) => x.page === 'views-index' && x.favorites)
+  check('1440: control: Views picked last opens /views', v.path === '/views' && v.tab === 'views', v)
+  await p.close()
+}
+
 /* Channels' stored width is Views' first one; then each keeps its own */
 async function widths(browser, base) {
   const p = await browser.newPage()
@@ -212,6 +238,7 @@ const browser = await launch()
 try {
   await desktop(browser, srv.base)
   if (results.every((r) => r.ok)) {
+    await lastPick(browser, srv.base)
     await widths(browser, srv.base)
     await phone(browser, srv.base, 390)
     await phone(browser, srv.base, 360)

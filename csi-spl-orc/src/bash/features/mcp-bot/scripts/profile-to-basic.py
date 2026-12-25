@@ -8,8 +8,11 @@ Without --apply it only counts. Prints one line of counts, never a value,
 a cookie name or a host:
   hosts=<n> basic_hosts=<n> v10=<n> v11=<n> migrated=<n> failed=<n> store=<basic|libsecret|empty>
 (hosts: cookie hosts; basic_hosts: those a basic start can read, i.e. with
-a cookie not sealed v11; v10 / v11 count the cookies; migrated and failed
-count every sealed row.)
+a cookie not sealed v11; v10 / v11, migrated and failed count every sealed
+row of every file in SEALED under <profile>/Default: Cookies, Login Data and
+Login Data For Account. store= is libsecret when any of them holds a v11
+row, so a profile whose cookies are v10 but whose Login Data is v11 is
+re-sealed too (SPL-9101).)
 Exit 0 done (or nothing to do); 2 bad argument or the profile's browser runs;
 3 a store cannot be read; 4 v11 rows and the login keyring is locked or has
 no session bus; 5 a v11 row did not unseal with the keyring's key (nothing
@@ -179,10 +182,11 @@ def _files(profile):
     return [x for x in out if os.path.exists(x[0])]
 
 
-def _cookie_counts(profile):
+def _cookie_hosts(profile):
+    """-> (cookie hosts, those with a cookie not sealed v11)."""
     db = os.path.join(profile, "Default", "Cookies")
     if not os.path.exists(db):
-        return 0, 0, 0, 0
+        return 0, 0
     con = _ro(db)
     try:
         hosts = con.execute("SELECT count(DISTINCT host_key) FROM cookies").fetchone()[
@@ -192,22 +196,27 @@ def _cookie_counts(profile):
             "SELECT count(DISTINCT host_key) FROM cookies"
             " WHERE substr(encrypted_value, 1, 3) <> X'763131'"
         ).fetchone()[0]
-        return (hosts, basic) + _count(con, "cookies", "encrypted_value")
+        return hosts, basic
     finally:
         con.close()
+
+
+def _sealed_counts(profile):
+    """-> [(db, table, col, v10, v11)] for every sealed file present."""
+    out = []
+    for db, t, col in _files(profile):
+        con = _ro(db)
+        try:
+            out.append((db, t, col) + _count(con, t, col))
+        finally:
+            con.close()
+    return out
 
 
 def migrate(profile, apply):
     """-> (exit code, counts dict)."""
     c = {"migrated": 0, "failed": 0}
-    todo = []
-    for db, t, col in _files(profile):
-        con = _ro(db)
-        try:
-            if _count(con, t, col)[1]:
-                todo.append((db, t, col))
-        finally:
-            con.close()
+    todo = [(db, t, col) for db, t, col, _, v11 in _sealed_counts(profile) if v11]
     rc = 0
     if todo and apply:
         _need("cryptography.hazmat.primitives.ciphers")
@@ -220,7 +229,10 @@ def migrate(profile, apply):
                 c["migrated"] += done
                 c["failed"] += failed
                 rc = 5 if failed else rc
-    c["hosts"], c["basic_hosts"], c["v10"], c["v11"] = _cookie_counts(profile)
+    c["hosts"], c["basic_hosts"] = _cookie_hosts(profile)
+    counts = _sealed_counts(profile)
+    c["v10"] = sum(x[3] for x in counts)
+    c["v11"] = sum(x[4] for x in counts)
     return rc, c
 
 

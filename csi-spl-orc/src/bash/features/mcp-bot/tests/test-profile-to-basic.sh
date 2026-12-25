@@ -83,7 +83,7 @@ _sum() { sha256sum "$P/Default/Cookies" "$P/Default/Login Data" | cut -c1-16 | t
 _fixture test-pass
 out=$(_py test-pass "$P"); rc=$?
 eq "count only: rc 0" 0 "$rc"
-eq "count only: hosts, readable hosts, prefixes" "hosts=3 basic_hosts=1 v10=1 v11=2 migrated=0 failed=0 store=libsecret" "$out"
+eq "count only: hosts, readable hosts, prefixes of every sealed row" "hosts=3 basic_hosts=1 v10=1 v11=3 migrated=0 failed=0 store=libsecret" "$out"
 before=$(_sum)
 out=$(_py - "$P" --apply); rc=$?
 eq "keyring locked: rc 4" 4 "$rc"; eq "keyring locked: nothing written" "$before" "$(_sum)"
@@ -92,7 +92,7 @@ eq "wrong key: rc 5" 5 "$rc"; eq "wrong key: nothing written" "$before" "$(_sum)
 has "wrong key: counts the failure" "failed=2" "$out"
 out=$(_py test-pass "$P" --apply); rc=$?
 eq "re-seal: rc 0" 0 "$rc"
-eq "re-seal: counts" "hosts=3 basic_hosts=3 v10=3 v11=0 migrated=3 failed=0 store=basic" "$out"
+eq "re-seal: counts" "hosts=3 basic_hosts=3 v10=4 v11=0 migrated=3 failed=0 store=basic" "$out"
 check "re-seal: no value in the output" bash -c "! grep -q plain <<< '$out'"
 eq "re-seal: every row unseals with the built-in key, plaintext kept" \
   "v10 HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHplain-one v10 HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHplain-two-longer-than-a-block v10 plain-three v10 plain-pw" \
@@ -119,6 +119,33 @@ eq "v24, host hash wrong: nothing written" "$before" "$(sha256sum "$P/Default/Co
 _fixture24 test-pass GOOD
 out=$(_py test-pass "$P" --apply); rc=$?
 eq "v24, host hash right: rc 0" 0 "$rc"; has "v24, host hash right: migrated=1" "migrated=1 failed=0 store=basic" "$out"
+# cookies all v10 but a v11 Login Data row: still a keyring profile, for both
+# scripts, and re-sealed (SPL-9101, the SPL-9074 R7 N1 case)
+_fixture_mixed() {
+  rm -f "$P/Default/Cookies" "$P/Default/Login Data"
+  python3 - "$PY" "$1" "$P/Default" <<'PYEOF'
+import importlib.util, sqlite3, sys
+spec = importlib.util.spec_from_file_location("ptb", sys.argv[1]); m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+k11, k10 = m._key(sys.argv[2].encode()), m._key(b"peanuts")
+c = sqlite3.connect(sys.argv[3] + "/Cookies"); c.execute("CREATE TABLE cookies (host_key TEXT, encrypted_value BLOB)")
+c.execute("INSERT INTO cookies VALUES ('c.example', ?)", (m._seal(k10, b"plain-three"),)); c.commit()
+c = sqlite3.connect(sys.argv[3] + "/Login Data"); c.execute("CREATE TABLE logins (password_value BLOB)")
+c.execute("INSERT INTO logins VALUES (?)", (b"v11" + m._seal(k11, b"plain-pw")[3:],)); c.commit()
+PYEOF
+}
+_fixture_mixed test-pass
+out=$(_py test-pass "$P"); rc=$?
+eq "v11 Login Data, v10 cookies: rc 0" 0 "$rc"
+eq "v11 Login Data, v10 cookies: store=libsecret" "hosts=1 basic_hosts=1 v10=1 v11=1 migrated=0 failed=0 store=libsecret" "$out"
+eq "v11 Login Data, v10 cookies: cookie-store reads libsecret" libsecret "$(python3 "$T_SCRIPTS/cookie-store.py" "$P")"
+out=$(_py test-pass "$P" --apply); rc=$?
+eq "v11 Login Data, v10 cookies: re-seal rc 0" 0 "$rc"
+eq "v11 Login Data, v10 cookies: re-sealed" "hosts=1 basic_hosts=1 v10=2 v11=0 migrated=1 failed=0 store=basic" "$out"
+eq "v11 Login Data, v10 cookies: plaintext kept" "v10 plain-three v10 plain-pw" "$(_plain | tr '\n' ' ' | sed 's/ $//')"
+eq "v11 Login Data, v10 cookies: cookie-store reads basic after" basic "$(python3 "$T_SCRIPTS/cookie-store.py" "$P")"
+rm -f "$P/Default/Cookies"
+eq "only Login Data, all v10: cookie-store reads basic" basic "$(python3 "$T_SCRIPTS/cookie-store.py" "$P")"
 _fixture test-pass
 
 # a missing python module: its own rc 6 and the package to install, never

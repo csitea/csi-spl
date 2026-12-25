@@ -122,8 +122,11 @@ re-sealed this way opened its inbox under basic (n=1, two starts).
    rows and the basic start drops every one of them, not only the bad one. Any other re-seal failure (a crash, a store it cannot read, a browser
    it sees running, a missing python module) is `FAIL` and the profile is
    NOT started: a basic start would delete the rows, and they stay on disk
-   for a retry. So is a cookie store that `cookie-store.py` cannot read: it
-   is not taken for "no v11 rows".
+   for a retry. So is a store that `cookie-store.py` cannot read: it
+   is not taken for "no v11 rows". Both scripts count the v11 rows of all
+   three sealed files (`Cookies`, `Login Data`, `Login Data For Account`):
+   a profile whose cookies are all v10 but whose `Login Data` holds a v11
+   row is `libsecret` and is re-sealed too (SPL-9101).
 4. Headless, unless the row is `visible` AND the run carries
    `MCP_BOT_OWNER_BROWSER=1` (SPL-8422: an agent never steals the owner's
    focus). The boot run never carries it.

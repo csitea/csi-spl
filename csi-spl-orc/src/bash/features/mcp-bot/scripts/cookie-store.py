@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""cookie-store.py - which key a Chromium profile's cookies are sealed with.
+"""cookie-store.py - which key a Chromium profile's secrets are sealed with.
 
 Usage: cookie-store.py <profile dir>
-Prints one word: `libsecret` (any cookie sealed with the desktop keyring's
-key, prefix v11), `basic` (only v10, Chromium's built-in key) or `empty` (no
-cookie store yet, or no cookie). Exit 0; 2 on a bad argument; 3 when the
-store cannot be read.
+Counts the sealed rows of every file profile-to-basic.py re-seals, under
+<profile>/Default: Cookies, Login Data and Login Data For Account (SPL-9101:
+a profile with v10 cookies but a v11 Login Data row read basic before and
+was never re-sealed). Prints one word: `libsecret` (any row of them sealed
+with the desktop keyring's key, prefix v11), `basic` (only v10, Chromium's
+built-in key) or `empty` (none of the files yet, or no row). Exit 0; 2 on a
+bad argument; 3 when a store cannot be read.
 
 Why (SPL-9074, measured on the box 2026-12-22, n=2): a profile whose cookies
 are v11 and that is then opened with --password-store=basic (or with no
@@ -26,21 +29,32 @@ import sqlite3
 import sys
 
 
+# file under <profile>/Default -> (table, column) holding sealed values; the
+# same list as profile-to-basic.py's SEALED
+SEALED = (
+    ("Cookies", "cookies", "encrypted_value"),
+    ("Login Data", "logins", "password_value"),
+    ("Login Data For Account", "logins", "password_value"),
+)
+
+
 def store_of(profile):
-    db = os.path.join(profile, "Default", "Cookies")
-    if not os.path.exists(db):
-        return "empty"
-    con = sqlite3.connect("file:%s?immutable=1" % db, uri=True)
-    try:
-        rows = con.execute(
-            "SELECT substr(encrypted_value, 1, 3), count(*) FROM cookies GROUP BY 1"
-        ).fetchall()
-    finally:
-        con.close()
-    prefixes = {bytes(p or b"")[:3]: n for p, n in rows}
-    if prefixes.get(b"v11"):
-        return "libsecret"
-    return "basic" if rows else "empty"
+    any_row = False
+    for name, table, col in SEALED:
+        db = os.path.join(profile, "Default", name)
+        if not os.path.exists(db):
+            continue
+        con = sqlite3.connect("file:%s?immutable=1" % db, uri=True)
+        try:
+            rows = con.execute(
+                "SELECT substr(%s, 1, 3), count(*) FROM %s GROUP BY 1" % (col, table)
+            ).fetchall()
+        finally:
+            con.close()
+        if {bytes(p or b"")[:3]: n for p, n in rows}.get(b"v11"):
+            return "libsecret"
+        any_row = any_row or bool(rows)
+    return "basic" if any_row else "empty"
 
 
 def main(argv):
@@ -50,7 +64,7 @@ def main(argv):
     try:
         print(store_of(argv[1]))
     except sqlite3.Error as e:
-        print("cookie-store: cannot read the cookie store: %s" % e, file=sys.stderr)
+        print("cookie-store: cannot read a store: %s" % e, file=sys.stderr)
         return 3
     return 0
 

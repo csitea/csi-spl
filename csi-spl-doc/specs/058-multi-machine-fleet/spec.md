@@ -763,7 +763,9 @@ each box's config file". The file is `<overlay>/boxes/<box>/spool.env` in the
 private overlay repo, KEY=VALUE lines; its keys and their shapes are
 `csi-spl-orc/cnf/box-config/box-config.schema`. A key the schema lacks, a value
 of another shape, a key twice and a missing `must` key are refused, and the
-value is not printed. `do_spl_box_config_apply` (csi-spl-orc) finds the box's
+value is not printed. A value that holds a space (`FILE_STREAMS_HUBS`,
+`FILE_STREAMS_FOLDERS`) is written without quotes; its regex says
+`[[:blank:]]`. `do_spl_box_config_apply` (csi-spl-orc) finds the box's
 dir by its `SPOOL_BOX_TAG`; the overlay checkout is `SPL_BOX_OVERLAY`, of the
 environment or box.env, with no default.
 

@@ -13,7 +13,10 @@
 #      tag, and each schema fault (unknown key, bad value, twice, missing), the
 #      value never printed
 #   6. check-all: every box's file, a dir without one, one tag twice
-#   7. the schema has every key box-config.sh knows and spl_box_key reads
+#   7. the schema has every key box-config.sh knows and the readers of box.env
+#      (spl_box_key, spl_file_stream_boxenv) name
+#   8. a key whose value holds a space (FILE_STREAMS_HUBS): written, read back
+#      whole by its own reader, check green; without it in the file: EXTRA
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -90,9 +93,29 @@ must box-a >"$O/boxes/third/spool.env"; out="$(act BOX_CONFIG_CMD=check-all)"; r
 
 SC="$PROJ_ROOT/cnf/box-config/box-config.schema"; miss=""
 for k in $(sed -n 's/^SPOOL_BOX_ENV_KEYS="\(.*\)"$/\1/p' "$PROJ_ROOT/src/bash/features/spawn-agents/lib/spool-env.inc.sh") \
-  $(grep -rhoE 'spl_box_key [A-Z][A-Z0-9_]+' "$PROJ_ROOT/src/bash/run" "$PROJ_ROOT/lib" | awk '{ print $2 }' | sort -u); do
+  $(grep -rhoE '(spl_box_key|spl_file_stream_boxenv) [A-Z][A-Z0-9_]+' "$PROJ_ROOT/src/bash/run" "$PROJ_ROOT/lib" | awk '{ print $2 }' | sort -u); do
   grep -qE "^$k +(must|may) +[^ ]+ +[^ ]" "$SC" || miss+=" $k"
 done
 [[ -z "$miss" ]] && pass "7. the schema has every box.env key the code names" || fail "7. not in the schema:$miss"
+
+fresh; sed -i '/EXTRA_KEY/d' "$BE"; echo 'FILE_STREAMS_HUBS=dev prd' >>"$F"; out="$(act DRY_RUN=0)"; rc=$?
+got="$(SNIPPET='source "$PROJ_PATH/src/bash/run/spl-file-stream-follow.func.sh"; spl_file_stream_boxenv FILE_STREAMS_HUBS' in_orc SPOOL_BOX_ENV="$BE" 2>&1)"
+[[ $rc -eq 0 && "$got" == 'dev prd' ]] && pass "8. a value with a space: written, its reader reads both words" || fail "8. write (rc $rc: '$got' $out)"
+out="$(act BOX_CONFIG_CMD=check)"; rc=$?
+[[ $rc -eq 0 ]] && pass "8. check: green with it in both" || fail "8. green (rc $rc: $out)"
+sed -i '/FILE_STREAMS_HUBS/d' "$F"; out="$(act BOX_CONFIG_CMD=check)"; rc=$?
+[[ $rc -eq 1 ]] && grep -q 'EXTRA FILE_STREAMS_HUBS' <<<"$out" && pass "8. only in box.env: EXTRA, FAIL" || fail "8. extra (rc $rc: $out)"
+for v in dev prd 'prd dev'; do
+  fresh; echo "FILE_STREAMS_HUBS=$v" >>"$F"; out="$(act BOX_CONFIG_CMD=check-all)"; rc=$?
+  [[ $rc -eq 0 ]] && pass "8. '$v': taken" || fail "8. '$v' (rc $rc: $out)"
+done
+for v in '' ' dev' 'dev ' 'dev  prd' 'dev dev' 'dev,prd' 'dev s3cret' devprd '"dev prd"'; do
+  fresh; echo "FILE_STREAMS_HUBS=$v" >>"$F"; no "FILE_STREAMS_HUBS '$v'" 'value of FILE_STREAMS_HUBS does not match'
+done
+fresh; echo 'FILE_STREAMS_FOLDERS=/var/log $HOME/app/log' >>"$F"; out="$(act BOX_CONFIG_CMD=check-all)"; rc=$?
+[[ $rc -eq 0 ]] && pass "8. FILE_STREAMS_FOLDERS, two folders: taken" || fail "8. folders (rc $rc: $out)"
+for v in 's3cret' '/var/log s3cret' '/var/log ' '/var/log,/srv' '/var/*'; do
+  fresh; echo "FILE_STREAMS_FOLDERS=$v" >>"$F"; no "FILE_STREAMS_FOLDERS '$v'" 'value of FILE_STREAMS_FOLDERS does not match'
+done
 (( fails == 0 )) && { echo "ALL PASS"; exit 0; }
 echo "$fails FAILED"; exit 1

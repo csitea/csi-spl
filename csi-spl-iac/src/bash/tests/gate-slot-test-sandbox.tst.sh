@@ -73,7 +73,7 @@ wait_event 20 has r1.in || fail "2: the real run never got past its acquire: $(c
 grep -q "^held=$T/real/slot-1$" "$T/r1.log" && pass "2: a real (non-test) run holds slot-1 of the real dir" \
   || fail "2: the real run held: $(cat "$T/r1.log")"
 grep -q in-test "$T/r1.log" && fail "2: control: the orphan still reads as a test"
-orphan r2 '. "$LIB"; gate_slot_acquire "pre-push iac real2"; echo "held=${SPL_GATE_SLOT_HELD:-none}"; touch "$D/r2.in"; gate_slot_release'
+orphan r2 '. "$LIB"; gate_slot_acquire "pre-push iac real2"; echo "held=${SPL_GATE_SLOT_HELD:-none}"; touch "$D/r2.in"; gate_slot_release; touch "$D/r2.out"'
 qd() { compgen -G "$T/real/q-*" >/dev/null; }
 wait_event 20 qd && pass "2: a second real run queues behind it (ticket $(basename "$(compgen -G "$T/real/q-*" | head -1)"))" \
   || fail "2: no ticket for the second real run: $(real_files) $(cat "$T/r2.log")"
@@ -81,6 +81,10 @@ has r2.in && fail "2: the second real run passed a held slot"
 touch "$T/r1.go"
 wait_event 20 has r2.in && grep -q "^held=$T/real/slot-1$" "$T/r2.log" \
   && pass "2: it gets slot-1 once the first releases" || fail "2: the second real run: $(cat "$T/r2.log")"
+# both runs have ended their release (rX.out is written after it): none still
+# writes into the real dir when case 5 clears it
+wait_event 20 has r1.out || fail "2: the first real run never ended its release: $(cat "$T/r1.log")"
+wait_event 20 has r2.out || fail "2: the second real run never ended its release: $(cat "$T/r2.log")"
 
 # 3. an explicit SPL_GATE_SLOT_DIR still queues under a test
 SPL_GATE_SLOT_DIR="$T/own" bash -c '. "$0"; gate_slot_acquire "own dir"; echo "held=${SPL_GATE_SLOT_HELD:-none}"; gate_slot_release' "$LIB" >"$T/c3.log" 2>&1
@@ -93,13 +97,18 @@ bash -c '. "$0"; _gs_in_test' "$LIB" && pass "4: _gs_in_test is true under this 
 
 # 5. a test name as a mere argument is not a test; a script after options is
 # real <name> <cmd...>: an orphan running <cmd...> (its argv as given), whose
-# command takes and releases a slot in the real dir; its log holds held=<slot>
-ACQ='. "$LIB"; gate_slot_acquire "pre-push iac $N"; echo "held=${SPL_GATE_SLOT_HELD:-none}"; gate_slot_release'
+# command takes and releases a slot in the real dir; its log holds held=<slot>,
+# then "released" once gate_slot_release has returned. real() waits for that
+# line, not for held= alone: the next real() clears the real dir, and a run
+# still releasing there would leave its slot-1.who behind (CI 51769826126:
+# "rm: ... Directory not empty", then N1, which held none, blamed for it).
+ACQ='. "$LIB"; gate_slot_acquire "pre-push iac $N"; echo "held=${SPL_GATE_SLOT_HELD:-none}"; gate_slot_release; echo released'
 real() {
   local name="$1"; shift
   rm -rf "$T/real"
   ( LIB="$LIB" D="$T" N="$name" setsid "$@" </dev/null >"$T/$name.log" 2>&1 & )
   wait_event 20 grep -q '^held=' "$T/$name.log" || fail "5: $name never got past its acquire: $(cat "$T/$name.log")"
+  wait_event 20 grep -q '^released$' "$T/$name.log" || fail "5: $name never ended its release: $(cat "$T/$name.log")"
 }
 real w1a bash -c "$ACQ && true csi-spl-iac/src/bash/tests/gate-slot.tst.sh"
 real w1b bash -c "$ACQ && true csi-spl-orc/src/bash/tests/test-foo.sh"

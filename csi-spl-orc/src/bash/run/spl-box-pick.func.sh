@@ -156,14 +156,16 @@
 # @description on, the governor's action of each box (this box: `hwload -n N
 # @description -every Ss`, cached max_age_s; another box: the hw= of its BOX-0
 # @description row) holds it like its own limits do: THROTTLE "HW THROTTLE
-# @description (...): not picked", review seats too; HOLD "HW HOLD (...)" for a
+# @description (...): not picked", review seats and pinned rows too, until two
+# @description good readings in a row 60 s apart (SPL-9529); HOLD "HW HOLD (...)" for a
 # @description new lane, a logged review seat passes; SCALE_UP the other rules
 # @description decide. No reading: one WARN line naming why, that box by today's
 # @description rule. Off: today's pick.
 # @param HWLOAD_ENABLED (optional) - 1|0: overrides cnf env.box.hwload.enabled (no key = 0)
 # @param HWLOAD_BIN (optional) - the hwload binary to run, default $SPL_STATE_DIR/bin/hwload built from this checkout
+# @param HWLOAD_SETTLE_S (optional) - s between the two good readings that end a THROTTLE, default 60
 # @param HWLOAD_CACHE (optional) - this box's reading, default <SPOOL_ROOT>/.hwload/hwload.json
-# @param BOX_PICK_OVERFLOW (optional) - the overflow mark as % of each box's high mark, default 200 (100 = hold at high)
+# @param BOX_PICK_OVERFLOW (optional) - the overflow mark as % of each box's high mark, default 200 (100 = hold at high); since SPL-9353 it judges only a box with no fresh CPU figure, or a review seat on a box under its idle floor
 # @param BOX_PICK_LANES_PER_CORE (optional) - overrides cnf env.box.lanes_per_core (default 1.0; 0 disables the per-core lane cap)
 # @param BOX_PICK_ROOM (optional) - 1|0: overrides cnf env.box.pick.room.enabled (the free-capacity rule; no key = 0)
 # @param BOX_PICK_KIND (optional) - claude|grok|agy|qwen|mistral: leave out the boxes measured without its CLI or at its weekly limit

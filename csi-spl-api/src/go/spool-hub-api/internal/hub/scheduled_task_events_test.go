@@ -1,11 +1,15 @@
 package hub
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/rs/zerolog"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/msg"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
@@ -317,5 +321,148 @@ func TestScheduledTaskEventsMessageTags(t *testing.T) {
 				t.Errorf("%s: %d runs %v, want %d", name, len(runs), outcomes(runs), c.want)
 			}
 		}
+	}
+}
+
+// tagReads counts a store's MessageTags and IssuePrefix reads, or fails them.
+type tagReads struct {
+	tags, prefix       atomic.Int32
+	failTags, failPref bool
+}
+
+var errTagRead = errors.New("the tag read failed")
+
+func (c *tagReads) onTags(read func() (map[string][]store.MessageTag, error)) (map[string][]store.MessageTag, error) {
+	c.tags.Add(1)
+	if c.failTags {
+		return nil, errTagRead
+	}
+	return read()
+}
+
+func (c *tagReads) onPrefix(read func() (string, error)) (string, error) {
+	c.prefix.Add(1)
+	if c.failPref {
+		return "", errTagRead
+	}
+	return read()
+}
+
+type memTagReads struct {
+	*store.Memory
+	c *tagReads
+}
+
+func (m memTagReads) MessageTags(ctx context.Context, tenant string, ids []string) (map[string][]store.MessageTag, error) {
+	return m.c.onTags(func() (map[string][]store.MessageTag, error) { return m.Memory.MessageTags(ctx, tenant, ids) })
+}
+
+func (m memTagReads) IssuePrefix(ctx context.Context, tenant string) (string, error) {
+	return m.c.onPrefix(func() (string, error) { return m.Memory.IssuePrefix(ctx, tenant) })
+}
+
+type pgTagReads struct {
+	*store.Postgres
+	c *tagReads
+}
+
+func (p pgTagReads) MessageTags(ctx context.Context, tenant string, ids []string) (map[string][]store.MessageTag, error) {
+	return p.c.onTags(func() (map[string][]store.MessageTag, error) { return p.Postgres.MessageTags(ctx, tenant, ids) })
+}
+
+func (p pgTagReads) IssuePrefix(ctx context.Context, tenant string) (string, error) {
+	return p.c.onPrefix(func() (string, error) { return p.Postgres.IssuePrefix(ctx, tenant) })
+}
+
+// tagReads puts a counting store under the rig's server.
+func (r *taskRig) tagReads(t *testing.T) *tagReads {
+	t.Helper()
+	c := &tagReads{}
+	switch st := r.st.(type) {
+	case *store.Memory:
+		r.s.o.Store = memTagReads{st, c}
+	case *store.Postgres:
+		r.s.o.Store = pgTagReads{st, c}
+	default:
+		t.Fatalf("no counting store for %T", st)
+	}
+	return c
+}
+
+// A failed read of the message's tags stops the tasks that ask for a tag,
+// -tag: above all, and no other: the plain message_new task and topic_new
+// fire. A failed read of the issue prefix stops the issue: task only.
+// RED CONTROL: taskEventPost that returns on the read's error: no task runs.
+func TestScheduledTaskEventsTagReadFails(t *testing.T) {
+	for _, c := range []struct {
+		name               string
+		failTags, failPref bool
+		tag                int
+	}{{"tags", true, false, 0}, {"prefix", false, true, 1}} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newTaskRig(t)
+			note := store.TaskActionSpec{Mention: []string{"HUM-2"}}
+			key := r.fileIssue(t, "fix the build").Key()
+			want := map[string]int{"": 1, " tag:" + key: c.tag, " -tag:" + key: 0, " -tag:other": c.tag, " issue:" + key: 0, " -issue:CSI-1": 0}
+			tasks := map[string]store.ScheduledTask{}
+			for q := range want {
+				tasks[q] = r.eventTask(t, "HUM-1", "message", "message_new", "in:#ops"+q, "notify", note)
+			}
+			tasks["topic_new"], want["topic_new"] = r.eventTask(t, "HUM-1", "topic", "topic_new", "in:#ops", "notify", note), 1
+			var log bytes.Buffer
+			r.s.o.Log = zerolog.New(&log)
+			reads := r.tagReads(t)
+			reads.failTags, reads.failPref = c.failTags, c.failPref
+			r.hookPost(t, "ops", "", "HUM-1", "red again, see "+key)
+			for q, n := range want {
+				if runs := r.runsOf(t, tasks[q]); len(runs) != n {
+					t.Errorf("%q: %d runs %v, want %d", q, len(runs), outcomes(runs), n)
+				}
+			}
+			if n := strings.Count(log.String(), "scheduled task: message tags"); n != 1 {
+				t.Errorf("%d log lines of the failed read, want 1: %s", n, log.String())
+			}
+		})
+	}
+}
+
+// A posted message costs a tag read only when a message_new task asks for a
+// tag, and a prefix read only when one asks for issue:. The posts name an
+// issue, open a topic and find a cold cache; no task matches them, so no run
+// reads anything of its own.
+// RED CONTROL: taskEventMessage without its `break`: 1 tag read and 1 prefix
+// read in every case.
+func TestScheduledTaskEventsTagReadCount(t *testing.T) {
+	type task struct{ object, on, query string }
+	msgNew := func(q string) task { return task{"message", "message_new", q} }
+	for _, c := range []struct {
+		name         string
+		tasks        []task
+		tags, prefix int32
+	}{
+		{"no task, cold cache", nil, 0, 0},
+		{"topic_new only", []task{{"topic", "topic_new", "in:#dev tag:x"}}, 0, 0},
+		{"message_new, no tag", []task{msgNew("in:#dev"), {"topic", "topic_new", "in:#dev"}}, 0, 0},
+		{"tag:", []task{msgNew("in:#dev"), msgNew("tag:none")}, 1, 0},
+		{"-tag:, two tasks", []task{msgNew("in:#dev -tag:none"), msgNew("tag:none")}, 1, 0},
+		{"issue:", []task{msgNew("issue:SPL-999")}, 1, 1},
+		{"tag: and issue:, nested", []task{msgNew("tag:none"), msgNew("in:#dev (lunch OR -issue:SPL-999)")}, 1, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newTaskRig(t)
+			key := r.fileIssue(t, "fix the build").Key()
+			for _, k := range c.tasks {
+				r.eventTask(t, "HUM-1", k.object, k.on, k.query, "notify", store.TaskActionSpec{Mention: []string{"HUM-2"}})
+			}
+			r.s.taskEventsWait()
+			taskEventsWrote(context.Background(), r.s, r.tid) // a cold cache
+			reads := r.tagReads(t)
+			for n := int32(1); n <= 2; n++ { // cold, then warm
+				r.hookPost(t, "ops", "", "HUM-1", "see "+key)
+				if tags, prefix := reads.tags.Load(), reads.prefix.Load(); tags != n*c.tags || prefix != n*c.prefix {
+					t.Fatalf("after %d posts: %d tag reads, %d prefix reads; want %d, %d", n, tags, prefix, n*c.tags, n*c.prefix)
+				}
+			}
+		})
 	}
 }

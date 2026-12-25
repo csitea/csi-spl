@@ -867,6 +867,10 @@ func defaultTypes(root *Node) map[Type]bool {
 // reads the tags only then (no round trip on any other search).
 func (q *Query) HasTag() bool { return hasTag(q.Root) }
 
+// HasIssue reports an issue: term in q, negated too: only then is the
+// workspace's own issue prefix read for a match in memory.
+func (q *Query) HasIssue() bool { return hasOp(q.Root, OpIssue) }
+
 // hasTag reports a tag: term anywhere (negated too: -tag:wip still asks
 // every kind a tag can be on).
 func hasTag(root *Node) bool { return hasOp(root, OpTag) }

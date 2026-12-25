@@ -241,11 +241,7 @@ func (s *Server) taskEventPost(ctx context.Context, tenant string, m *msg.Messag
 		sm := search.Msg{MsgID: row.MsgID, TaskID: row.TaskID, Parent: row.ParentTaskID, Channel: row.Channel,
 			Kind: row.Kind, Body: row.Body, FromID: row.FromID, FromBox: row.FromBox, ToID: row.ToID, ToBox: row.ToBox,
 			ReceivedAt: row.ReceivedAt, Files: files}
-		if err := s.taskEventMsgTags(ctx, tenant, &sm); err != nil {
-			s.o.Log.Error().Err(err).Str("tenant", tenant).Str("msg_id", row.MsgID).Msg("scheduled task: message tags")
-			return
-		}
-		s.taskEventFire(ctx, s.taskEventTasks(ctx, ts, tenant, "message"), tenant, "message_new", row.MsgID,
+		s.taskEventMessage(ctx, s.taskEventTasks(ctx, ts, tenant, "message"), tenant,
 			taskObject{Kind: "message", ID: row.MsgID, Channel: row.Channel, Title: row.Body, Owner: row.FromID, Msg: &sm}, chain)
 		if isParent == 1 {
 			s.taskEventTopic(ctx, ts, tenant, row, sm, chain)
@@ -253,25 +249,63 @@ func (s *Server) taskEventPost(ctx context.Context, tenant string, m *msg.Messag
 	})
 }
 
-// taskEventMsgTags fills m's tags (tag: and issue: in a task's conditions,
-// spec 212 5.1): the write that stored the message has tagged it.
+// taskEventMessage fires message_new for obj. The message's tags are read
+// once, and only when a message_new task asks for one (tag: or issue:, spec
+// 212 5.1); the workspace's issue prefix only when one asks for issue:. The
+// tasks a failed read concerns do not fire (-tag: would match the wrong
+// message); every other task does.
+func (s *Server) taskEventMessage(ctx context.Context, tasks []store.ScheduledTask, tenant string, obj taskObject, chain []string) {
+	issue := func(q *search.Query) bool { return q.HasIssue() }
+	tagged := func(q *search.Query) bool { return q.HasTag() || q.HasIssue() }
+	asks := func(has func(*search.Query) bool) func(store.ScheduledTask) bool {
+		return func(t store.ScheduledTask) bool {
+			if t.Trigger.On != "message_new" {
+				return false
+			}
+			q, err := taskQuery(t, s.o.Now())
+			return err == nil && has(q)
+		}
+	}
+	for _, read := range []struct {
+		has  func(*search.Query) bool
+		fill func(context.Context, string, *search.Msg) error
+	}{{tagged, s.taskEventMsgTags}, {issue, s.taskEventMsgIssues}} {
+		if !slices.ContainsFunc(tasks, asks(read.has)) {
+			break // no tag: or issue: task (left): no issue: task either
+		}
+		if err := read.fill(ctx, tenant, obj.Msg); err != nil {
+			s.o.Log.Error().Err(err).Str("tenant", tenant).Str("msg_id", obj.ID).Msg("scheduled task: message tags")
+			tasks = slices.DeleteFunc(slices.Clone(tasks), asks(read.has)) // a clone: the cache holds tasks
+		}
+	}
+	s.taskEventFire(ctx, tasks, tenant, "message_new", obj.ID, obj, chain)
+}
+
+// taskEventMsgTags fills m's tags: the write that stored the message has
+// tagged it.
 func (s *Server) taskEventMsgTags(ctx context.Context, tenant string, m *search.Msg) error {
 	mt, ok := s.o.Store.(store.MessageTagStore)
-	is, iok := s.o.Store.(store.Issues)
-	if !ok || !iok {
+	if !ok {
 		return nil
 	}
 	id := strings.ToLower(m.MsgID)
 	tags, err := mt.MessageTags(ctx, tenant, []string{id})
-	if err != nil || len(tags[id]) == 0 {
-		return err
+	for _, t := range tags[id] {
+		m.Tags = append(m.Tags, t.Slug)
+	}
+	return err
+}
+
+// taskEventMsgIssues fills the tags of m that are the workspace's own issue
+// keys; a message with no tag costs no read.
+func (s *Server) taskEventMsgIssues(ctx context.Context, tenant string, m *search.Msg) error {
+	is, ok := s.o.Store.(store.Issues)
+	if !ok || len(m.Tags) == 0 {
+		return nil
 	}
 	prefix, err := is.IssuePrefix(ctx, tenant)
 	if err != nil {
 		return err
-	}
-	for _, t := range tags[id] {
-		m.Tags = append(m.Tags, t.Slug)
 	}
 	m.IssueTags = search.OwnIssueTags(m.Tags, prefix)
 	return nil

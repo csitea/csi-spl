@@ -207,7 +207,7 @@ How to run it, from `csi-spl-orc` (`ENV=prd` only with the owner's go):
   - `tag:` finds messages by their own tags, automatic and manual. A topic's tag does not make its messages hits, nor a message's tag its topic.
   - `issue:<KEY>` finds the messages and the topics tagged `lower(KEY)` and the issue itself. The key's prefix is compared with the workspace's own inside the store's statement, so there is no extra read; a foreign key finds nothing, and a hand-typed tag such as `csi-35` stays reachable by `tag:` only. A value that is no key is `400 bad_query`.
   - The doors are the message section's own: private channel and DM in the statement, a hidden message and a box locked to someone else on the page. Agent-to-agent mail stays out unless the query asks for it, archived topics unless `in:archive`.
-  - A scheduled task on new messages (spec 187) reads the message's tags, so `tag:`, `issue:` and `-tag:` work in its conditions.
+  - A scheduled task on new messages (spec 187) reads the message's tags, so `tag:`, `issue:` and `-tag:` work in its conditions. The tags are read only when such a task of the workspace asks for one, the workspace's prefix only for `issue:`. When a read fails, the tasks that need it do not fire (a log line says so); every other task does.
   - The search box offers `issue:` with an example; it does not list the workspace's keys.
 
 ### 5.2 WUI behaviour

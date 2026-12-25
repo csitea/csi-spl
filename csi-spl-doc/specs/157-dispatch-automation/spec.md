@@ -208,6 +208,9 @@ sequenceDiagram
 
 5. **Review Line & Journal Execution Check (Resolves Minor item)**:
    - For `PASS` lines, execute `do_spl_review_line_check REVIEW_LINE="<line>"`.
+     For an agy PASS it also refuses a changed code line that stood only in the
+     cut middle of a tool output (`MISSING SHOWN`, exit 3; spec 206
+     `two-reviewer-split.md` section 5.1, SPL-9576).
    - **Remote Log Handling**: If the reviewer's log is on another box (e.g. `<box-remote>` while check runs on `sat`), `do_spl_review_line_check` returns exit code 2 (`REFUSED the log is on box...`). Remote logs are never fetched locally. The check must either be dispatched to run on the reviewer's box or refused and escalated to the dispatcher. It must never attempt to read remote paths locally.
    - **Docs-Only Reviews with No Tests**: `do_spl_review_line_check` requires test names in `ran:` (`_spl_review_line_names`). A documentation or specification review (such as a review of `spec.md`) runs commands like `git diff` or hygiene checks without `.tst.sh` test files, returning `SYNTAX FAIL no test names found in ran:` (or exit 3 if missing). Therefore, docs-only reviews exit non-zero and automatically escalate to the dispatcher (judgment preserved). Automated `GO` applies strictly to reviews containing verified module test executions.
    - For local logs with tests, exit code must be 0 (confirming syntax, log ownership, and that all tests named in `ran:` were executed).

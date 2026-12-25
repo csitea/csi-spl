@@ -10,6 +10,14 @@ Task: {{TASK}}
 
 FRESH session, read-only. Review `git log -p origin/master..{{SHA}}`.
 
+READ IN SLICES: the agy harness shows at most about 10 KB of a command's output
+and cuts the middle. Read the code file by file, in slices that stay under that
+(`git show <sha>:<file> | sed -n 1,150p`), or open the full output file it
+names. Every changed line of the code must have been on your screen; name in
+read: the line ranges you read of each changed file. The review line check
+refuses an agy PASS when a changed code line stood only in a cut
+(`MISSING SHOWN <file> lines <n>`): read those lines and run it again.
+
 ## The author's summary
 {{the author's READY Author-Summary: block, all 5 lines as sent (spec 208 part 9)}}
 

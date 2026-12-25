@@ -141,6 +141,16 @@
 # @description selected 11). No origin remote: origin/master. Origin not
 # @description readable or not fetchable: this box's origin/master, with a
 # @description `NOTE ... may be stale` line.
+# @description An agy PASS (SPL-9576; a one-seat review or a CODE half) is
+# @description also asked what the reviewer was shown: the harness cuts the
+# @description middle of a command output over about 10 KB. A changed code line
+# @description that stood only in such a cut, in no other tool output, is
+# @description `MISSING SHOWN <file> lines <n>`, exit 3: read them and run the
+# @description check again. Read from transcript_full.jsonl beside the named log
+# @description (transcript.jsonl shortens every record by itself). Tests, docs,
+# @description generated files, locales and comments are not counted; a line
+# @description never printed at all is a NOTE. No full log, or one of an unknown
+# @description form: a WARN, not refused. The code: spl-review-line-shown.func.sh.
 # @param REVIEW_LINE (required) - the review line, as in the landing commit
 # @param REVIEW_LINE_SYNTAX (optional) - 1: a log on another box gets the syntax check here
 # @param REVIEW_LINE_BOX (optional) - this box; default SPOOL_BOX_TAG, else box.env, else hostname -s
@@ -188,6 +198,8 @@ do_spl_review_line_check() {
   _spl_review_line_match "$cmds" <<<"$names"; rc=$?
   rm -f "$cmds"
   (( rc == 0 )) || return "$rc"
+  declare -F _spl_review_line_shown >/dev/null || source "${BASH_SOURCE[0]%/*}/spl-review-line-shown.func.sh"
+  _spl_review_line_shown "$line" "$rid" "${paths[@]}" || return $?
   return "$e2e"
 }
 
@@ -533,6 +545,7 @@ _spl_review_line_remote() {
   fi
   _spl_review_line_syntax "$first" || return 1
   _spl_review_line_defects "$1" || return 1
+  [[ ! "$first" =~ ^review:\ a-[^\ ]+\ [a-z]+\ PASS\  ]] || echo "WARN SHOWN not checked here: what the reviewer was shown is in the log on $2"
   echo "SYNTAX OK the line's format and reviewer check on $3; the run is not (the log is on $2): $q"
 }
 

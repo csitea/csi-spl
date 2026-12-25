@@ -27,6 +27,13 @@
 #      is not checked, a "report" item is never repaired, an item with no
 #      check is itself reported
 #  13. `system` is exempt from the box-wui pin only (10.6 item 4)
+#  14. SPL-8731: a role seat's other vendor letter (a-001 for c-001,
+#      spl_role_seat_ids) is that seat: its missing channel membership is
+#      neither reported nor repaired, on this box or another
+#  15. SPL-8731: the blocker is sent as the caller's proven id (a run from
+#      c-003's window sends --from c-003; spool-send refuses any other), a
+#      cron job (no proven id) as the recipient; a refused send logs
+#      spool-send's own error lines, not a bare WARN
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -42,9 +49,10 @@ mkdir -p "$S/dispatch"
 printf 'LEASE_ORCH=c-001\nLEASE_MASTER=c-002\nLEASE_FAILOVER=c-003\nLEASE_TENANT=op\n' >"$S/dispatch/lease.conf"
 cat >"$T/send.sh" <<'EOF'
 #!/usr/bin/env bash
-to="" kind="" task="" body=""
-while [ $# -gt 0 ]; do case "$1" in --to) to="$2"; shift 2 ;; --kind) kind="$2"; shift 2 ;; --task) task="$2"; shift 2 ;; --body-file) body="$2"; shift 2 ;; *) shift ;; esac; done
-[ -e "$SEND_LOG.fail" ] && exit 11
+to="" kind="" task="" body="" from=""
+while [ $# -gt 0 ]; do case "$1" in --from) from="$2"; shift 2 ;; --to) to="$2"; shift 2 ;; --kind) kind="$2"; shift 2 ;; --task) task="$2"; shift 2 ;; --body-file) body="$2"; shift 2 ;; *) shift ;; esac; done
+[ -e "$SEND_LOG.fail" ] && { cat "$SEND_LOG.fail" >&2; exit 11; }
+echo "$from" >>"$SEND_LOG.from"
 { echo "TO $to $kind $task"; cat "$body"; echo "END"; } >>"$SEND_LOG"
 EOF
 chmod +x "$T/send.sh"
@@ -70,7 +78,7 @@ base | grep -vxF -e "$(tab pin ws-a box-a)" -e "$(tab pin ws-b box-b)" -e "$(tab
   tab nosub e2e lobby c-001 box-a; } >>"$T/red"
 
 drift() {
-  env PROJ_PATH="$PROJ_ROOT" APP_PATH="$T/noapp" SPOOL_ROOT="$S" ENV=prd SEND_LOG="$T/sent" WORKSPACE_DRIFT_SEND="$T/send.sh" \
+  env SPOOL_TEST=1 PROJ_PATH="$PROJ_ROOT" APP_PATH="$T/noapp" SPOOL_ROOT="$S" ENV=prd SEND_LOG="$T/sent" WORKSPACE_DRIFT_SEND="$T/send.sh" \
     DESK_BOX=box-a LEASE_MACHINE=box-a WORKSPACE_DRIFT_RELEASES="1.1.3 4.9.7" REPAIR_LOG="$T/repairs" HOME="$T/home" "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
@@ -83,10 +91,11 @@ drift() {
     [[ -n "${DT_LIST:-}" ]] && do_spl_dispatch_tenants() { echo "$DT_LIST"; }
     [[ -n "${DT_FAIL:-}" ]] && do_spl_dispatch_tenants() { return 1; }
     [[ -n "${BASELINE_FILE:-}" ]] && spl_workspace_baseline() { cat "$BASELINE_FILE"; }
+    [[ -n "${PROVEN_ID:-}" ]] && spl_asks_proven_id() { echo "$PROVEN_ID"; }
     do_spl_workspace_drift'
 }
 sent() { grep -c '^TO c-001 blocker workspace-drift$' "$T/sent" 2>/dev/null || echo 0; }
-reset() { rm -f "$T/sent" "$T/repairs" "$S/dispatch/workspace-drift.state"; }
+reset() { rm -f "$T/sent" "$T/sent.from" "$T/repairs" "$S/dispatch/workspace-drift.state"; }
 
 # --- 1. dry run ------------------------------------------------------------------
 drift WORKSPACE_DRIFT_ROWS_FILE="$T/red" >"$T/o" 2>&1; rc=$?
@@ -245,6 +254,47 @@ sed $'s/^ws\tsystem\tt\tt\tf$/ws\tsystem\tf\tt\tf/' "$T/green" >"$T/sys"
 drift WORKSPACE_DRIFT_ROWS_FILE="$T/sys" >"$T/o" 2>&1
 grep -qxF '| fleet_seating | system | - | fleet_seating is false |' "$T/o" && ! grep -q '| wui_pin | system ' "$T/o" &&
   pass "13. system: no box-wui pin row, its other items checked (R7 N8)" || fail "13. system: $(cat "$T/o")"
+
+# --- 14. a role seat's other vendor letter is that seat (SPL-8731) -------------------
+reset
+{ cat "$T/green"; tab seat ws-a box-a a-001; tab seat ws-a box-b a-003; tab nosub ws-a lobby a-001 box-a; tab nosub ws-b lobby a-003 box-b
+  tab nosub ws-a devel g-002 box-a; } >"$T/alias"
+drift DRY_RUN=0 TENANT_ID=op WORKSPACE_DRIFT_ROWS_FILE="$T/alias" >"$T/o" 2>&1; rc=$?
+[[ $rc -eq 0 && ! -e "$T/sent" && ! -e "$T/repairs" ]] && grep -q '^none$' "$T/o" &&
+  pass "14. a-001 / a-003 / g-002 rows (role seats' other letters): not reported, not repaired" || fail "14. alias: rc=$rc $(cat "$T/o")"
+reset
+{ cat "$T/green"; tab nosub ws-a lobby c-001 box-b; } >"$T/seatrow"
+drift DRY_RUN=0 TENANT_ID=op WORKSPACE_DRIFT_ROWS_FILE="$T/seatrow" >"$T/o" 2>&1
+grep -qxF '| channel | ws-a | c-001@box-b | not a member of #lobby |' "$T/sent" 2>/dev/null &&
+  pass "14. control: the role seat's own row (c-001 on another box) is still reported" || fail "14. control: $(cat "$T/o")"
+
+# --- 15. the sender, and a refused send (SPL-8731) -------------------------------------
+reset
+drift DRY_RUN=0 TENANT_ID=op WORKSPACE_DRIFT_ROWS_FILE="$T/red" PROVEN_ID=c-003 >"$T/o" 2>&1; rc=$?
+[[ $rc -eq 0 && "$(sent)" == 1 && "$(cat "$T/sent.from" 2>/dev/null)" == c-003 ]] &&
+  pass "15. run from c-003's window: the blocker goes to c-001 --from c-003 (the id spool-send accepts)" ||
+  fail "15. from: rc=$rc from='$(cat "$T/sent.from" 2>/dev/null)' $(cat "$T/o")"
+reset
+drift DRY_RUN=0 TENANT_ID=op WORKSPACE_DRIFT_ROWS_FILE="$T/red" >"$T/o" 2>&1
+[[ "$(cat "$T/sent.from" 2>/dev/null)" == c-001 ]] &&
+  pass "15. a cron job (no proven id): --from the recipient, as before" || fail "15. cron from: '$(cat "$T/sent.from" 2>/dev/null)'"
+reset
+drift DRY_RUN=0 TENANT_ID=op WORKSPACE_DRIFT_ROWS_FILE="$T/red" WORKSPACE_DRIFT_FROM=c-009 PROVEN_ID=c-003 >"$T/o" 2>&1
+[[ "$(cat "$T/sent.from" 2>/dev/null)" == c-009 ]] &&
+  pass "15. WORKSPACE_DRIFT_FROM still wins" || fail "15. explicit from: '$(cat "$T/sent.from" 2>/dev/null)'"
+reset
+REFUSAL="ERROR: --from c-001 is not this caller's own id: this caller is c-003 (by its pane); a sender sends only as itself, seats included (SPL-3654, SPL-7850). Send --from c-003. Nothing was sent."
+echo "$REFUSAL" >"$T/sent.fail"
+drift DRY_RUN=0 TENANT_ID=op WORKSPACE_DRIFT_ROWS_FILE="$T/red" >"$T/o" 2>&1; rc=$?
+rm -f "$T/sent.fail"
+[[ $rc -ne 0 ]] && grep -qxF "WARN spool-send: $REFUSAL" "$T/o" && grep -qxF 'WARN could not send the drift report from c-001 to c-001: spool-send exit 11' "$T/o" &&
+  pass "15. a refused send logs spool-send's exit code and its own error line" || fail "15. refusal: rc=$rc $(cat "$T/o")"
+reset
+: >"$T/sent.fail"
+drift DRY_RUN=0 TENANT_ID=op WORKSPACE_DRIFT_ROWS_FILE="$T/red" >"$T/o" 2>&1; rc=$?
+rm -f "$T/sent.fail"
+[[ $rc -ne 0 ]] && grep -qxF 'WARN spool-send: (no error line)' "$T/o" &&
+  pass "15. a send that fails with no stderr says so" || fail "15. silent fail: rc=$rc $(cat "$T/o")"
 
 echo
 (( fails == 0 )) && { echo "ALL PASS"; exit 0; }

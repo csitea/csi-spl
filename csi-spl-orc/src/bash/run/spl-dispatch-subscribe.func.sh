@@ -75,6 +75,7 @@ do_spl_dispatch_subscribe() {
   [[ "${DRY_RUN:-1}" == 0 || "${DRY_RUN:-1}" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1"; return 1; }
   SPL_DISPATCH_DRY="${DRY_RUN:-1}"
   SPL_DISPATCH_LIVE_IDS=" $(spl_lease_live_ids | tr '\n' ' ') "
+  SPL_DISPATCH_ALIAS_LIVE=" $(spl_dispatch_alias_live "$SPL_DISPATCH_LIVE_IDS" | tr '\n' ' ') "
   SPL_DISPATCH_SUB_FAILS=0
   local -A SPL_DISPATCH_LEGACY=()
   local od
@@ -297,7 +298,7 @@ spl_dispatch_subscribe_tenant() {
     dead=""
     for a in ${onbox[$ch]:-}; do
       [[ "$odset" == *" $a "* ]] && continue
-      [[ "$SPL_DISPATCH_LIVE_IDS" == *" $a "* ]] || dead+="${dead:+ }$a"
+      [[ "$SPL_DISPATCH_LIVE_IDS$SPL_DISPATCH_ALIAS_LIVE" == *" $a "* ]] || dead+="${dead:+ }$a"
     done
     [[ -n "$dead" ]] && { n_dead=$((n_dead + 1)); echo "DEAD $t #$ch $dead (no live process on this box; report only)"; }
   done
@@ -330,6 +331,20 @@ spl_dispatch_role_rx() {
 # The OD seats: the orchestrator, the master and the failover dispatcher.
 spl_dispatch_od_ids() {
   echo "$DISPATCH_ORCH $DISPATCH_MASTER $DISPATCH_FAILOVER"
+}
+
+# spl_dispatch_alias_live <" live ids ">: the other vendor letters' ids of the
+# role seats that are live (spl_role_seat_ids: a-001 for c-001), one per line:
+# such a row is the seat, never DEAD (SPL-8731; the a-/g- standby seats were
+# retired in SPL-2544). Read once per run, never per channel (SPL-9452).
+spl_dispatch_alias_live() {
+  local n seat
+  declare -F spl_role_seat_ids >/dev/null ||
+    source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../features/spawn-agents/lib/spool-env.inc.sh" || return 1
+  for n in 1 2 3; do
+    seat="$(spl_role_seat "$n")" && [[ "$1" == *" $seat "* ]] && spl_role_seat_ids "$seat" | grep -vxF -- "$seat"
+  done
+  return 0
 }
 
 # The fleet's boxes, one per line: DISPATCH_FLEET_BOXES, else this machine's

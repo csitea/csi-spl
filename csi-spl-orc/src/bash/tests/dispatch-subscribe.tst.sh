@@ -31,6 +31,9 @@
 #      its role seats are put in every one of its channels; a channel created
 #      after that gets them on the next tick. Control: the same tick with the
 #      new workspace skipped leaves it unsubscribed, and the check says so
+#  14. SPL-8731: a role seat's other vendor letter (a-001 for c-001,
+#      spl_role_seat_ids) is that seat: not DEAD while the seat is live;
+#      DEAD when the seat is not live, and a lane id with no process still is
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -326,6 +329,15 @@ run11 DRY_RUN=0 DISPATCH_SKIP_TENANTS=ws-new; rc=$?
 [[ $rc -eq 0 ]] && ! t10_all_in "$NEWCH" && ! grep -q '^SUM  ws-new' "$T/o" &&
   pass "11. control: a tick that skips the new workspace leaves it unsubscribed, and the check fails it" ||
   fail "11. control: rc=$rc calls=[$(cat "$T/calls")]"
+
+# --- 14. a role seat's other vendor letter is that seat (SPL-8731) ---------------------------
+rm -f "$T/spool/dispatch/lease.conf"
+proc 140 c-001 claude
+printf "chan|lobby\n${ODS}sub|lobby|box-desk|c-001|invite\nsub|lobby|box-desk|c-002|invite\nsub|lobby|box-desk|c-003|invite\nsub|lobby|box-desk|a-001|invite\nsub|lobby|box-desk|g-001|invite\nsub|lobby|box-desk|a-003|invite\nsub|lobby|box-desk|c-904|invite\n" >"$SUBS/w14.txt"
+run DISPATCH_TENANTS=w14; rc=$?
+[[ $rc -eq 0 ]] && grep -qx 'DEAD w14 #lobby a-003 c-904 (no live process on this box; report only)' "$T/o" &&
+  pass "14. a-001 / g-001 with c-001 live are not DEAD; a-003 (c-003 not live) and a lane with no process are" ||
+  fail "14. alias: rc=$rc $(grep DEAD "$T/o")"
 
 echo "dispatch-subscribe: $fails failure(s)"
 [[ $fails -eq 0 ]]

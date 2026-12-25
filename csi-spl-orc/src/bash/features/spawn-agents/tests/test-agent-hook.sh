@@ -32,6 +32,10 @@
 #      the qualified layout (<id> -> <id>@<box>) is the agent's own dir
 #   9. do_spl_agent_hooks_install: dry run, install, idempotent, mirror kept,
 #      uninstall, a bad file refused, the installed command runs
+#  9b. SPL-9480: turning the hooks on or off moves each seat's old .hook-seen
+#      aside first, so a leftover marker never shows a backlog as new; hooks on
+#      already: no marker is touched and an idle seat's unread mail is shown; a
+#      marker that cannot be moved: nothing changes, the moved ones go back
 #  12. SPL-6515 (latency action 5): a busy claude agent gets a message at the
 #      next tool START (PreToolUse) and, when it came after the turn's last
 #      tool, before the turn ends (Stop); each message once, ever; a second
@@ -404,6 +408,83 @@ if [ -n "$gd" ] && [ "$gd" != "$cd_" ]; then
 else
   echo "SKIP the linked-worktree refusal: this checkout is not a linked worktree"
 fi
+
+echo "# 9b. the install and a leftover .hook-seen (SPL-9480)"
+export HOOKS_ALLOW_WORKTREE=1
+S9="$SPOOL_ROOT/c-903" V9="$SPOOL_ROOT/m-901" A9="$SPOOL_ROOT/a-901" T9=$((T0 + 900000))
+mark() { printf '%020d %s\n' "$(($2 * 1000000000))" x.json >"$1/.hook-seen"; }  # SEAT_DIR EPOCH
+off9() { cp "$T_TMP/set.orig" "$SET"; chmod 600 "$SET"; }  # the settings with no entry of ours
+rm -f "$D/inbox"/*.json "$D/.hook-seen"*
+mkdir -p "$S9/inbox" "$V9" "$A9" "$T_TMP/other/src/bash/features/spawn-agents/scripts"
+touch "$T_TMP/other/src/bash/features/spawn-agents/scripts/spool-agent-hook.sh"
+for i in $(seq 50); do msg "old$i" $((T9 - 863000 + i)) "old-$i" "months old"; done
+msg fresh $((T9 - 60)) fresh-1 "just sent"
+for s in "$D" "$S9" "$V9" "$A9"; do mark "$s" $((T9 - 864000)); done
+ln -s c-903 "$SPOOL_ROOT/c-904"
+was="$(cat "$D/.hook-seen")"
+off9
+out="$(act)"
+has "9b. dry run: says how many markers it would move" "2 old .hook-seen markers" "$out"
+eq "9b. dry run: moves none" "$was" "$(cat "$D/.hook-seen")"
+out="$(act DRY_RUN=0)"
+has "9b. install: says how many it moved" "2 old .hook-seen markers" "$out"
+has "9b. install: DONE" "DONE hooks" "$out"
+check "9b. ... the claude seats' markers are aside" test ! -e "$D/.hook-seen" -a ! -e "$S9/.hook-seen" -a -f "$S9/.hook-seen.old"
+eq "9b. ... kept as they were" "$was" "$(cat "$D/.hook-seen.old" 2>/dev/null)"
+check "9b. ... agy and vibe seats, whose hooks are not in this file, keep theirs" test -f "$V9/.hook-seen" -a -f "$A9/.hook-seen"
+o9="$(hook PreToolUse "$T9" '{"tool_name":"Read"}' | ctx)"
+has "9b. the first hook call shows the fresh message" "msg_id: fresh-1" "$o9"
+hasnt "9b. ... no old one" "msg_id: old-" "$o9"
+has "9b. ... and the 50 old ones as one line" "$(old_line 50)" "$o9"
+eq "9b. ... one count line only" 1 "$(grep -cE 'older messages|more wait' <<<"$o9")"
+
+rm -f "$D/inbox"/*.json; mark "$D" $((T9 - 10800)); was="$(cat "$D/.hook-seen")"
+msg idle $((T9 - 7200)) idle-1 "sent while the seat was idle"
+out="$(act DRY_RUN=0)"
+has "9b. a second install, hooks on: nothing to change" "nothing to change" "$out"
+eq "9b. ... no marker is touched" "$was" "$(cat "$D/.hook-seen")"
+out="$(act DRY_RUN=0 PROJ_PATH="$T_TMP/other")"
+has "9b. hooks on, the entries move to another checkout: DONE" "DONE hooks" "$out"
+eq "9b. ... no marker is touched" "$was" "$(cat "$D/.hook-seen")"
+has "9b. ... a seat idle for 3 h still gets its unread mail" "msg_id: idle-1" "$(hook PreToolUse "$T9" '{"tool_name":"Read"}' | ctx)"
+
+mark "$D" $((T9 - 864000)); rm -f "$D/.hook-seen.old"
+out="$(act DRY_RUN=0 HOOKS_UNINSTALL=1)"
+check "9b. uninstall: the marker is aside" test ! -e "$D/.hook-seen" -a -f "$D/.hook-seen.old"
+has "9b. ... and it says how many" "1 old .hook-seen marker" "$out"
+eq "9b. ... and our entries are gone" 0 "$(n_ours)"
+
+python3 - "$SET" <<'EOF'
+import json, sys
+json.dump({"permissions": {"allow": ["Bash(bash /x/spool-agent-hook.sh:*)"]}}, open(sys.argv[1], "w"))
+EOF
+mark "$D" $((T9 - 864000))
+act DRY_RUN=0 >/dev/null
+check "9b. CONTROL: the script named outside the hook entries is not hooks on" test ! -e "$D/.hook-seen"
+
+if [ "$(id -u)" != 0 ]; then
+  for un in 0 1; do
+    off9; [ "$un" = 0 ] || act DRY_RUN=0 >/dev/null
+    mark "$D" $((T9 - 864000)); mark "$S9" $((T9 - 864000)); was="$(cat "$D/.hook-seen")"
+    cp "$SET" "$T_TMP/set.before"; chmod 555 "$S9"
+    out="$(act DRY_RUN=0 HOOKS_UNINSTALL=$un 2>&1)"; rc=$?
+    chmod 755 "$S9"
+    check "9b. a marker that cannot be moved (uninstall=$un): rc is not 0" test "$rc" -ne 0
+    has "9b. ... it is named" "FATAL cannot move $S9/.hook-seen" "$out"
+    check "9b. ... the settings file is byte for byte unchanged" cmp -s "$SET" "$T_TMP/set.before"
+    eq "9b. ... the marker moved before it is back" "$was" "$(cat "$D/.hook-seen" 2>/dev/null)"
+    off9; [ "$un" = 0 ] || act DRY_RUN=0 >/dev/null
+    mark "$D" $((T9 - 864000)); chmod 555 "${SET%/*}"
+    out="$(act DRY_RUN=0 HOOKS_UNINSTALL=$un 2>&1)"; rc=$?
+    chmod 755 "${SET%/*}"
+    eq "9b. a settings file that cannot be written (uninstall=$un): rc 1, the marker is back" "1 $was" "$rc $(cat "$D/.hook-seen" 2>/dev/null)"
+  done
+else
+  echo "SKIP 9b. a marker that cannot be moved: root moves it"
+fi
+rm -rf "$S9" "$V9" "$A9" "$SPOOL_ROOT/c-904"
+rm -f "$D/inbox"/*.json "$D/.hook-seen"*
+unset HOOKS_ALLOW_WORKTREE
 
 # ---- 10. vibe: the file write_file made 0600 is opened to the box user --------
 W="$T_TMP/wt10"; mkdir -p "$W/new/deep" "$T_TMP/out10"; chmod 755 "$W/new" "$W/new/deep"

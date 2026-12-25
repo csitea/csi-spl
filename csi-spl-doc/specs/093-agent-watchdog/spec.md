@@ -545,7 +545,7 @@ The self-update now has its own dry switch, `WD_UPD_DRY`, independent of
 
 | event | heartbeat | inbox | other |
 |---|---|---|---|
-| `SessionStart` | `state=starting` (no progress) | inject what is new since the last injection, then one line with the count of the older inbox files (7.2) | - |
+| `SessionStart` | `state=starting` (no progress) | inject what is new since the last injection (after an install that turned the hooks on: of the last hour), then one line with the count of the older inbox files (7.2) | - |
 | `UserPromptSubmit` | `turn_since=now` (no progress) | inject what is new since the last injection | the existing `spool-mirror.py hook` entry stays beside it |
 | `PreToolUse` | progress; `state=in-tool`, `tool`, `tool_since` | inject what is new (the tool-start path, SPL-6515) | beside a deny, never in place of it |
 | `PostToolUse` | progress; `state=working`; push to `calls` | inject what is new (the mid-turn path) | S5's first warning |
@@ -573,6 +573,10 @@ The self-update now has its own dry switch, `WD_UPD_DRY`, independent of
    file, such as a new lane's first message, is shown. The age is counted from
    the call, not from the seat's start: a long-running seat's whole backlog can
    be newer than its start.
+   A marker left from an earlier install is older than the whole backlog since
+   then, so the hook would show that backlog as new, 3 at a time. The hook does
+   not cap the marker's age (a seat idle for over 1 hour would lose unread
+   mail); the install action moves such a marker aside (below).
 5. Writes the heartbeat (5.2). Budget 50 ms; any error goes to
    `<id>/hook.err` and the hook exits 0, so a broken hook never blocks an agent.
 
@@ -581,6 +585,17 @@ Registration: one entry per event in the agent user's
 today's `spool-mirror.py` entries do), installed by an action
 (`do_spl_agent_hooks_install`), never by hand. The action keeps the settings
 file's mode, also with `HOOKS_UNINSTALL=1`; a file it creates is 600.
+
+Turning the hooks on or off (SPL-9480), before the settings are written, the
+action moves each seat's `.hook-seen` to `.hook-seen.old` and prints how many,
+so the no-marker rule of step 4 applies at the first hook call. Hooks on
+already, read from the settings file (a hook entry names the script): no marker
+is touched, so an idle seat's unread mail is still shown. agy (`a-`) and vibe
+(`m-`) seats keep their marker: their hooks are in their own config files
+(7.3.2). When a marker cannot be moved, or the settings cannot be written, the
+moved markers go back and the action ends with rc 1, the settings unchanged.
+Known limit: a message of the last hour that a seat already saw is shown once
+more after an uninstall and an install within that hour.
 
 ### 7.2.1 A busy agent: tool start and turn end (SPL-6515, latency action 5)
 

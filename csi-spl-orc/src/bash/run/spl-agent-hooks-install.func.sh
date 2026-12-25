@@ -13,8 +13,18 @@
 # @description mode; a new file is 600 (SPL-9480).
 # @description HOOKS_UNINSTALL=1 removes our entries instead (the rollback).
 # @description A file that is not a JSON object is refused, never rewritten.
+# @description Before it turns the hooks on or off it moves each seat's
+# @description <spool root>/<id>/.hook-seen to .hook-seen.old and prints how
+# @description many: a marker left from an earlier install would show the whole
+# @description backlog since then as new; with none, mail over 1 hour old is one
+# @description count line. Hooks on already (an entry of ours in the file): no
+# @description marker is touched, an idle seat's unread mail stays unread. agy
+# @description (a-) and vibe (m-) seats keep theirs, their hooks are not in this
+# @description file. A marker that cannot be moved, or a settings file that
+# @description cannot be written: the moved ones go back, rc 1 (SPL-9480).
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @param HOOKS_SETTINGS (optional) - default $HOME/.claude/settings.json (run it as the agent user)
+# @param SPOOL_ROOT (optional) - default /var/spool-hub, where the seats' markers are
 # @param HOOKS_UNINSTALL (optional) - 1 removes our entries
 # @param HOOKS_ALLOW_WORKTREE (optional) - 1 allows DRY_RUN=0 from a linked worktree (tests only)
 # @example ./run -a do_spl_agent_hooks_install
@@ -32,7 +42,7 @@ do_spl_agent_hooks_install() {
   # when its lane closes) they would point at nothing.
   declare -F cron_refuse_linked_worktree >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/cron-tagged-line.func.sh" || return 1
   cron_refuse_linked_worktree "$([[ "$un" == 1 ]] && echo 1 || echo "$dry")" "${HOOKS_ALLOW_WORKTREE:-0}" "run the install" "the paths below" || return 1
-  local after rc
+  local after rc root="${SPOOL_ROOT:-/var/spool-hub}" moved=()
   after="$(mktemp)"
   spl_agent_hooks_merge "$f" "$script" "$un" >"$after"; rc=$?
   if (( rc != 0 )); then rm -f "$after"; do_log "FATAL $f is not a JSON object - nothing changed"; return 1; fi
@@ -42,18 +52,66 @@ do_spl_agent_hooks_install() {
   if [[ "$dry" == 1 ]]; then echo "PLAN hooks: $f before -> after"; else echo "DO hooks: $f before -> after"; fi
   local src="$f"; [[ -f "$f" ]] || src=/dev/null
   diff -u --label before --label after "$src" "$after" | sed 's/^/  /'
+  if [[ "$un" != 1 ]] && spl_agent_hooks_on "$f"; then
+    echo "KEEP hooks: on already, no .hook-seen marker is touched"
+  else
+    spl_agent_hooks_markers_aside "$root" "$dry" || { rm -f "$after"; return 1; }
+  fi
   if [[ "$dry" == 0 ]]; then
-    mkdir -p "$(dirname "$f")" || { rm -f "$after"; do_log "FATAL cannot create $(dirname "$f")"; return 1; }
+    mkdir -p "$(dirname "$f")" || { spl_agent_hooks_markers_back; rm -f "$after"; do_log "FATAL cannot create $(dirname "$f")"; return 1; }
     [[ -f "$f" ]] && cp -p "$f" "$f.bak.$(date -u +%Y%m%dT%H%M%SZ)"
     local mode
     mode="$(stat -L -c %a "$f" 2>/dev/null)" || mode=600
     if (umask 077; cat "$after" >"$f.tmp.$$") && chmod "$mode" "$f.tmp.$$" && mv -f "$f.tmp.$$" "$f"; then
       echo "DONE hooks: $f"
     else
+      spl_agent_hooks_markers_back
       rm -f "$f.tmp.$$" "$after"; do_log "FATAL cannot write $f"; return 1
     fi
   fi
   rm -f "$after"
+}
+
+# spl_agent_hooks_markers_aside <spool root> <dry>: every claude and grok seat's
+# .hook-seen becomes .hook-seen.old, the count is printed; the moved paths go
+# into the caller's moved=(). A link to a seat's dir is skipped, the dir itself
+# is in the list. One that cannot be moved: the others go back, rc 1.
+spl_agent_hooks_markers_aside() {
+  local root="$1" dry="$2" m d n=0
+  for m in "$root"/*/.hook-seen; do
+    d="${m%/*}"
+    [[ -e "$m" && ! -L "$d" ]] || continue
+    case "${d##*/}" in a-*|m-*|AGY-*) continue ;; esac
+    n=$((n + 1))
+    [[ "$dry" == 0 ]] || continue
+    if ! mv -Tf "$m" "$m.old"; then
+      spl_agent_hooks_markers_back
+      do_log "FATAL cannot move $m - the settings are unchanged"; return 1
+    fi
+    moved+=("$m")
+  done
+  echo "$([[ "$dry" == 0 ]] && echo DO || echo PLAN) hooks: $n old .hook-seen markers moved aside to .hook-seen.old in $root"
+}
+
+# spl_agent_hooks_markers_back: undo the move of the caller's moved=().
+spl_agent_hooks_markers_back() {
+  local m
+  for m in "${moved[@]}"; do
+    mv -Tf "$m.old" "$m" || do_log "WARN $m.old could not be moved back"
+  done
+}
+
+# spl_agent_hooks_on <settings>: rc 0 when a hook entry of the file (not any
+# other key) names spool-agent-hook.sh.
+spl_agent_hooks_on() {
+  python3 - "$1" <<'EOF_PY'
+import json, sys
+try:
+    hooks = json.load(open(sys.argv[1])).get("hooks", {})
+except FileNotFoundError:
+    sys.exit(1)
+sys.exit("spool-agent-hook.sh" not in json.dumps(hooks))
+EOF_PY
 }
 
 # spl_agent_hooks_merge <settings> <hook script> <uninstall 0|1>: prints the

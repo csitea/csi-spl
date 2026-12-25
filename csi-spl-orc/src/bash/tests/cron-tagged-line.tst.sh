@@ -210,17 +210,17 @@ out="$(env -u BOX_CRONS_ALLOW_WORKTREE PROJ_PATH="$T/wt-linked/csi-spl-orc" BOX_
 mkdir -p "$T/wt-linked/csi-spl-orc/src/bash/features/spawn-agents/scripts"
 touch "$T/wt-linked/csi-spl-orc/src/bash/features/spawn-agents/scripts/spool-agent-hook.sh"
 printf '{}\n' >"$T/hooks-set.json"
-out="$(env -u HOOKS_ALLOW_WORKTREE PROJ_PATH="$T/wt-linked/csi-spl-orc" HOOKS_SETTINGS="$T/hooks-set.json" DRY_RUN=0 \
+out="$(env -u HOOKS_ALLOW_WORKTREE PROJ_PATH="$T/wt-linked/csi-spl-orc" SPOOL_ROOT="$T/hooks-spool" HOOKS_SETTINGS="$T/hooks-set.json" DRY_RUN=0 \
   bash -c 'set -uo pipefail; do_log() { echo "$*"; }; do_require_bin() { return 0; }; source "$1"; do_spl_agent_hooks_install' _ \
   "$PROJ_ROOT/src/bash/run/spl-agent-hooks-install.func.sh" 2>&1)"; rc=$?
 [ "$rc" = 1 ] && grep -qxF "FATAL $T/wt-linked/csi-spl-orc is a linked worktree: run the install from the main checkout - nothing changed" <<<"$out" \
   && pass "9. spl-agent-hooks-install refuses a linked worktree when DRY_RUN=0" || fail "9. hooks dry=0 ($rc: $out)"
-out="$(env -u HOOKS_ALLOW_WORKTREE PROJ_PATH="$T/wt-linked/csi-spl-orc" HOOKS_SETTINGS="$T/hooks-set.json" DRY_RUN=1 \
+out="$(env -u HOOKS_ALLOW_WORKTREE PROJ_PATH="$T/wt-linked/csi-spl-orc" SPOOL_ROOT="$T/hooks-spool" HOOKS_SETTINGS="$T/hooks-set.json" DRY_RUN=1 \
   bash -c 'set -uo pipefail; do_log() { echo "$*"; }; do_require_bin() { return 0; }; source "$1"; do_spl_agent_hooks_install' _ \
   "$PROJ_ROOT/src/bash/run/spl-agent-hooks-install.func.sh" 2>&1)"; rc=$?
 [ "$rc" = 0 ] && grep -qxF "WARN $T/wt-linked/csi-spl-orc is a linked worktree: the paths below would vanish with it; install from the main checkout" <<<"$out" \
   && pass "9. spl-agent-hooks-install warns with plural wording when DRY_RUN=1" || fail "9. hooks dry=1 ($rc: $out)"
-out="$(env -u HOOKS_ALLOW_WORKTREE PROJ_PATH="$T/wt-linked/csi-spl-orc" HOOKS_SETTINGS="$T/hooks-set.json" HOOKS_UNINSTALL=1 DRY_RUN=0 \
+out="$(env -u HOOKS_ALLOW_WORKTREE PROJ_PATH="$T/wt-linked/csi-spl-orc" SPOOL_ROOT="$T/hooks-spool" HOOKS_SETTINGS="$T/hooks-set.json" HOOKS_UNINSTALL=1 DRY_RUN=0 \
   bash -c 'set -uo pipefail; do_log() { echo "$*"; }; do_require_bin() { return 0; }; source "$1"; do_spl_agent_hooks_install' _ \
   "$PROJ_ROOT/src/bash/run/spl-agent-hooks-install.func.sh" 2>&1)"; rc=$?
 [ "$rc" = 0 ] && grep -qxF "WARN $T/wt-linked/csi-spl-orc is a linked worktree: the paths below would vanish with it; install from the main checkout" <<<"$out" \

@@ -14,6 +14,10 @@
 # readings) into <spool root>/.hwload/hwload.json; every other box by the
 # hw= of its BOX-0 row, which its own box-stats cron writes from that cache
 # (spl_box_hwload_scope).
+# A THROTTLE DOES NOT END ON ONE GOOD READING (SPL-9529, spl_box_hwload_settle):
+# the cpu PSI avg10 moves within seconds (sat 2026-12-25: 18.4 at 05:58:51Z,
+# 51.2 at 06:07Z, two seats started in between), so the hold ends with two
+# readings in a row that are no THROTTLE, at least HWLOAD_SETTLE_S (60) apart.
 # No reading (no binary, a failing one, no or an old hw=): one WARN line with
 # the reason and that box is judged by today's rule, never a silent fallback
 # and never a blind admit.
@@ -111,6 +115,26 @@ spl_box_hwload_measure() {
   printf '%s\n' "$line"
 }
 
+# spl_box_hwload_settle LINE HW -> LINE, or LINE still held as a THROTTLE when
+# the reading kept before it was one (younger than remote_max_age_s) and LINE is
+# the first good reading since, or a good one less than HWLOAD_SETTLE_S (60)
+# after that first. Such a line has by "settling", raw (the action it read) and
+# good_at (when the first good reading was taken). No kept reading: LINE.
+spl_box_hwload_settle() {
+  local prev
+  prev="$(jq -c 'select(.at | type == "number")' "$(spl_box_hwload_cache)" 2>/dev/null)"
+  jq -c --argjson p "${prev:-null}" --argjson hw "$2" --argjson s "${HWLOAD_SETTLE_S:-60}" '
+    if .action == "THROTTLE" or $p.action != "THROTTLE" or .at - $p.at >= $hw.remote_max_age_s then .
+    elif $p.good_at != null and .at - $p.good_at >= $s then .
+    else . + {raw: .action, action: "THROTTLE", by: "settling", good_at: ($p.good_at // .at)} end' <<<"$1"
+}
+
+# spl_box_hwload_note -> this box's kept reading in words, for a log line; no run.
+spl_box_hwload_note() {
+  jq -r 'select(.at | type == "number") | "hw \(.action)\(if .raw then " (settling, reads \(.raw))" else "" end) \(.hw_load_pct // "?")%, cpu pressure \(.psi_cpu_avg10 // "?"), memory pressure \(.psi_mem_avg10 // "?"), read \((now - .at) | floor) s ago"' \
+    "$(spl_box_hwload_cache)" 2>/dev/null | grep . || echo "no hwload reading"
+}
+
 # spl_box_hwload_keep LINE -> LINE into the cache. Best effort.
 spl_box_hwload_keep() {
   local cache
@@ -119,7 +143,8 @@ spl_box_hwload_keep() {
 }
 
 # spl_box_hwload_read HW -> this box's reading, {action, hw_load_pct, ..., at}:
-# the cache when younger than max_age_s, else a fresh one, kept in the cache.
+# the cache when younger than max_age_s, else a fresh one, settled
+# (spl_box_hwload_settle) and kept in the cache.
 spl_box_hwload_read() {
   local hw="$1" cache line age
   cache="$(spl_box_hwload_cache)" || cache=""
@@ -127,12 +152,12 @@ spl_box_hwload_read() {
     age=$(( $(date +%s) - $(jq -r '.at | floor' <<<"$line") ))
     (( age >= 0 && age < $(jq -r '.max_age_s | floor' <<<"$hw") )) && { printf '%s\n' "$line"; return 0; }
   fi
-  line="$(spl_box_hwload_measure "$hw")" || return 1
+  line="$(spl_box_hwload_measure "$hw")" && line="$(spl_box_hwload_settle "$line" "$hw")" || return 1
   spl_box_hwload_keep "$line"
   printf '%s\n' "$line"
 }
 
-# spl_box_hwload_scope -> " hw=<ACTION>:<pct>@<at>[ hwby=<mark>:<n>><max>,...]"
+# spl_box_hwload_scope -> " hw=<ACTION>:<pct>@<at>[ hwby=<mark>:<n>><max>,...|settling]"
 # from the cache (no run), for this box's BOX-0 row; "" with no reading.
 spl_box_hwload_scope() {
   local cache
@@ -169,7 +194,7 @@ spl_box_hwload_held() {
   done
   jq -c --argjson seat "$seat" '
     def psi: if .psi_mem != null then ", psi mem \(.psi_mem) cpu \(.psi_cpu)" else "" end;
-    def by: if .by != null then (.by | gsub("mem:"; "memory pressure ") | gsub("cpu:"; "cpu pressure ") | gsub(">"; " > ") | gsub(","; ", ")) + ", " else "" end;
+    def by: if .by != null then (.by | gsub("mem:"; "memory pressure ") | gsub("cpu:"; "cpu pressure ") | gsub(">"; " > ") | gsub(","; ", ") | gsub("settling"; "one good reading since its last stall, two needed")) + ", " else "" end;
     with_entries(select(.value.action == "THROTTLE" or (.value.action == "HOLD" and ($seat | not)))
       | .value |= "HW \(.action) (\(by)hw_load \(.pct)%\(psi))\(if .action == "HOLD" then ", no lane beyond the running count" else "" end)")' <<<"$1"
 }
@@ -189,7 +214,7 @@ spl_box_hwload_pick_held() {
 # row for minutes, and a cpu PSI avg10 spike lasts seconds, so a THROTTLE by
 # the cpu PSI mark alone is read again 30 s later and that second reading is
 # the one kept (SPL-9377); the first never reaches the cache, unless the
-# second fails. A memory stall or a high load is kept at once. Best effort.
+# second fails. What is kept is settled (spl_box_hwload_settle). A memory stall or a high load is kept at once. Best effort.
 spl_box_hwload_refresh() {
   local cnf hw line again
   cnf="$(spl_box_hwload_cnf_file)" && [[ -r "$cnf" ]] || return 0
@@ -200,5 +225,5 @@ spl_box_hwload_refresh() {
     "${HWLOAD_SLEEP_CMD:-sleep}" 30
     again="$(spl_box_hwload_measure "$hw")" && line="$again"
   fi
-  spl_box_hwload_keep "$line"
+  spl_box_hwload_keep "$(spl_box_hwload_settle "$line" "$hw")"
 }

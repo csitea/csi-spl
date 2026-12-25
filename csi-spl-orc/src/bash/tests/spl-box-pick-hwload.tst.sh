@@ -24,6 +24,16 @@
 #              $SPL_STATE_DIR/bin/hwload; keep -> no build; refuse -> no build,
 #              one WARN naming the verdict; no SPL_STATE_DIR / no verdict
 #              function -> one WARN each.
+#          17. SPL-9529: a row PINNED to a box reading HW THROTTLE holds in the
+#              placer (the real spl_spawn_place_pin_hold on the real pick): a
+#              review seat, a lane and a ci row. RED CONTROL: the parent lets
+#              all three start (a-079, a-081 on 2026-12-25).
+#          18. high load5, free CPU, no throttle: each kind still starts;
+#              the last look before a launch holds a box cordoned or throttled
+#              since the tick's read, and the launch line prints the load.
+#          19. cpu pressure 18, 14, 18 a minute apart: held on each; 14, 14 ends it.
+#          20. no review-seat mark in the cnf: a seat holds at the ordinary
+#              mark, and keeps its pass of the free-capacity hold.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -179,7 +189,8 @@ pick_cached() {  # CACHE_LINE -> the pick, hwload's calls in $T/hw.log
 }
 out="$(pick_cached "$(line THROTTLE 90 | jq -c --argjson at "$(($(date +%s) - 10))" '. + {at: $at}')")"
 [[ ! -e "$T/hw.log" ]] && grep -q '^pick=box-b ' <<<"$out" && pass "11. a 10 s old cached THROTTLE is used, hwload not run" || fail "11. fresh cache: $out"
-out="$(pick_cached "$(line THROTTLE 90 | jq -c --argjson at "$(($(date +%s) - 61))" '. + {at: $at}')")"
+# a HOLD, not a THROTTLE: since SPL-9529 one good reading ends no THROTTLE (19)
+out="$(pick_cached "$(line HOLD 77 | jq -c --argjson at "$(($(date +%s) - 61))" '. + {at: $at}')")"
 [[ -s "$T/hw.log" ]] && grep -q '^pick=box-a ' <<<"$out" && jq -e '.action == "SCALE_UP" and (.at | type == "number")' "$T/hwload.json" >/dev/null &&
   pass "11. a 61 s old cache is read again and the new reading cached" || fail "11. stale cache: $out"
 
@@ -251,6 +262,93 @@ out="$(inst "build no binary yet" PRE='unset -f spl_host_spool_verdict')"
 [[ ! -e "$T/build.log" && "$(grep -c '^WARN' <<<"$out")" == 1 ]] &&
   grep -qx "WARN hwload: spl_host_spool_verdict is not loaded: box box-a is judged by today's rule" <<<"$out" &&
   pass "16d. spl_host_spool_verdict not loaded: no build, one WARN" || fail "16d. no verdict: $(cat "$T/build.log" 2>&1) / $out"
+
+# 17-20. SPL-9529: the placer's pinned rows on the real pick
+mkdir -p "$T/briefs"
+printf '# Lane brief: R7 reviewer for SPL-1, review only\n' >"$T/briefs/r7-reviewer.md"
+cat >"$T/bin/pick" <<STUB
+#!/usr/bin/env bash
+do_log() { echo "\$*"; }
+do_require_bin() { command -v "\$1" >/dev/null; }
+source "$PROJ_ROOT/src/bash/run/spl-box-pick.func.sh"
+PROJ_PATH=/x/csi-spl-orc APP_PATH=/x do_spl_box_pick
+STUB
+chmod +x "$T/bin/pick"
+placer() {  # BASH -> run in a shell with the placer loaded, box-a this box
+  env SPOOL_ROOT="$T/spool" SPOOL_DESK_BOX=box-a LANE_BOX=box-a LANE_FLEET=main LANE_HUB_CMD="$T/bin/hub" BEATS="$T/beats.json" \
+    TARGET="$T/target.json" STATS="$T/stats.json" LANES="$T/lanes.json" BOX_PICK_CNF="$T/cnf.yaml" SPAWN_PLACE_CNF="$T/cnf.yaml" \
+    HWLOAD_BIN="$T/bin/hwload" HWLOAD_CACHE="$T/hwload.json" HW_LOG="$T/hw.log" LANE_CI_CMD="echo 0" LANE_QUOTA_CMD="echo" \
+    SPAWN_PLACE_PICK_CMD="$T/bin/pick" SPAWN_PLACE_BRIEF_DIR="$T/briefs" PROJ_PATH="$PROJ_ROOT" APP_PATH="$REPO_ROOT" ASKS_BOX=box-a bash -c '
+    do_log() { echo "$*"; }
+    source "'"$PROJ_ROOT"'/src/bash/run/spl-spawn-place.func.sh"
+    spl_spawn_place_wait() { :; }; spl_spawn_place_wait_keep() { :; }
+    spl_spawn_place_boxes_load() { SPL_SPAWN_PLACE_BOXES=(box-a box-b); }
+    spl_spawn_place_seats() { jq -c "[.[] | select(.ask_id == \"seat\")]" <<<"$1"; }
+    spl_spawn_place_agy_not_in() { :; }
+    '"$1" 2>"$T/err"
+}
+ROWS='[{"ask_id":"seat","state":"queued","_l":true,"placement":"claude:hand-box-a-r7-reviewer","class":"feature"},
+  {"ask_id":"lane","state":"queued","_l":true,"placement":"claude:hand-box-a-fix-x","class":"bug"},
+  {"ask_id":"ci","state":"queued","_l":true,"placement":"claude:hand-box-a-fix-ci","class":"ci"}]'
+pins() { ROWS="$ROWS" placer 'spl_spawn_place_pin_hold "$ROWS"'; }
+free() { jq -r '[.[].ask_id] | join(" ")' <<<"$1"; }
+hot() {  # LOAD5 CPU_PCT of box-a, 16 cpus; box-b the same
+  jq -nc --argjson l "$1" --argjson c "$2" '{hours: [], rows: [("box-a", "box-b") | {box: ., at: (now | todate), load5: $l, cpus: 16, cpu_pct: $c, mem_avail_kb: 60000000, disks: []}]}' >"$T/stats.json"
+}
+stall() { line "$1" "$2" | jq -c --argjson c "$3" '.psi_cpu_avg10 = $c'; }
+cnf "$ON"; printf '    pick: {room: {enabled: true}}\n' >>"$T/cnf.yaml"; lanes "hw=SCALE_UP:40@$NOW"
+hot 20 40; rm -f "$T/hwload.json"; out="$(HW_LINES="$(stall THROTTLE 86 51.2)" pins)"
+[[ "$(free "$out")" == "" && "$(grep -c 'is pinned to box-a: box box-a HW THROTTLE (cpu pressure 51.2 > 15, .*: not picked; it stays queued' "$T/err")" == 3 ]] &&
+  pass "17. a review seat, a lane and a ci row pinned to a throttled box all hold" || fail "17. let through: '$(free "$out")' / $(cat "$T/err")"
+c="$(placer 'spl_spawn_place_hold_class "pinned to box-a: box box-a HW THROTTLE (hw_load 90%): not picked"')"
+[[ "$c" == "hardware load" ]] && pass "17. the hold's class is hardware load" || fail "17. class: $c"
+hot 40 40; rm -f "$T/hwload.json"; out="$(HW_LINES="$(stall SCALE_UP 40 3.1)" pins)"
+[[ "$(free "$out")" == "seat lane ci" ]] && pass "18. load5 250 % of cores, CPU 60 % idle, no throttle: every kind still starts" || fail "18. '$(free "$out")' / $(cat "$T/err")"
+look() {  # -> "held|go", the ask op and the hold or launch line
+  placer 'spl_spawn_q_op() { echo "op $1 $2"; }; declare -F spl_spawn_place_last_look >/dev/null || { echo "no last look"; exit; }
+    if spl_spawn_place_last_look c-001@box-a abcdefgh1 claude 1 200 box-a; then echo held; else echo go; spl_spawn_place_launch_note abcdefgh1 c-501@box-a ""; fi'
+}
+rm -f "$T/hwload.json"; o="$(HW_LINES="$(stall SCALE_UP 40 3.1)" look)"
+grep -qE '^INFO ask abcdefgh started as c-501@box-a on this load: [0-9:]{8}Z load5 250% of cores, band 50\.\.75, idle 60%, hw SCALE_UP 40%, cpu pressure 3\.1, memory pressure 0, read [0-9]+ s ago$' <<<"$o" &&
+  pass "18. the last look lets a free box go, the launch line prints the time and the load" || fail "18. look free: $o"
+rm -f "$T/hwload.json"; o="$(HW_LINES="$(stall THROTTLE 86 51.2)" look)"
+[[ "$o" == *"INFO hold: ask abcdefgh: box box-a HW THROTTLE (cpu pressure 51.2 > 15"*"read again before the launch"*held ]] &&
+  pass "18. throttled since the tick's read: the last look holds the seat" || fail "18. look throttled: $o"
+mkdir -p "$T/spool/dispatch/cordon"; echo "until=$(($(date +%s) + 3600)) by=test" >"$T/spool/dispatch/cordon/box-a"
+rm -f "$T/hwload.json"; o="$(HW_LINES="$(stall SCALE_UP 40 3.1)" look)"; rm -rf "$T/spool/dispatch/cordon"
+[[ "$o" == *"box box-a is CORDONED"*held ]] && pass "18. cordoned since the tick's read: held too" || fail "18. look cordoned: $o"
+launch() {  # the real launch, its launcher a stub -> "rc N, launched|not launched"
+  rm -f "$T/launched" "$T/hwload.json"; printf '#!/usr/bin/env bash\necho x >"%s"\nexit 10\n' "$T/launched" >"$T/bin/launch"; chmod +x "$T/bin/launch"
+  SPAWN_PLACE_LAUNCH_CMD="$T/bin/launch" placer 'spl_spawn_q_op() { :; }; spl_spawn_place_asker() { :; }; spl_spawn_place_ask_topic() { :; }; spl_spawn_place_review_next() { return 1; }
+    spl_spawn_place_launch c-001@box-a "{\"ask_id\":\"lane\"}" claude hand-box-a-fix-x "$SPAWN_PLACE_BRIEF_DIR/r7-reviewer.md" box-a >/dev/null; echo "rc $?"'
+  [[ -e "$T/launched" ]] && echo launched || echo "not launched"
+}
+l1="$(HW_LINES="$(stall THROTTLE 86 51.2)" launch | paste -sd,)"; l2="$(HW_LINES="$(stall SCALE_UP 40 3.1)" launch | paste -sd,)"
+[[ "$l1" == "rc 10,not launched" && "$l2" == "rc 10,launched" ]] && pass "18. the launch itself: throttled = the launcher is not run, free = it is" || fail "18. launch: throttled '$l1', free '$l2' / $(cat "$T/err")"
+n="$(placer 'spl_spawn_place_launch_note abcdefgh1 c-502@box-b "spawn-window: load target: box-b has the most free CPU"')"
+[[ "$n" == "INFO ask abcdefgh started as c-502@box-b on this load: box-b has the most free CPU" ]] && pass "18. an unpinned launch prints the launcher's pick" || fail "18. launch line: $n"
+
+# 19. each step is one tick 61 s after the last: the kept reading is aged
+rm -f "$T/hwload.json"; hot 10 40; got=""
+for r in "THROTTLE 86 18" "SCALE_UP 40 14" "THROTTLE 86 18" "SCALE_UP 40 14" "SCALE_UP 40 14"; do
+  set -- $r; out="$(HW_LINES="$(stall "$1" "$2" "$3")" pins)"; got+="$3:$([[ -z "$(free "$out")" ]] && echo hold || echo start) "
+  jq -c '.at -= 61 | if .good_at then .good_at -= 61 else . end' "$T/hwload.json" >"$T/aged" && mv "$T/aged" "$T/hwload.json"
+done
+[[ "$got" == "18:hold 14:hold 18:hold 14:hold 14:start " ]] && pass "19. cpu pressure 18, 14, 18, 14, 14: $got" || fail "19. $got"
+settle() { placer 'source "$PROJ_PATH/lib/bash/funcs/spl-box-hwload.func.sh"; spl_box_hwload_settle "{\"action\":\"SCALE_UP\",\"at\":'"$1"'}" "{\"remote_max_age_s\":900}" | jq -r .action'; }
+echo '{"action":"THROTTLE","at":1000,"good_at":1000}' >"$T/hwload.json"
+[[ "$(settle 1059) $(settle 1060) $(settle 1900)" == "THROTTLE SCALE_UP SCALE_UP" ]] && pass "19. the second good reading counts from 60 s on" || fail "19. $(settle 1059) $(settle 1060)"
+echo '{"action":"THROTTLE","at":1000}' >"$T/hwload.json"
+[[ "$(settle 1899) $(settle 1900)" == "THROTTLE SCALE_UP" ]] && pass "19. a THROTTLE kept 900 s ago holds nothing" || fail "19. old: $(settle 1899) $(settle 1900)"
+
+# 20. a busy box (idle 5 %, no hwload reading): the load5 mark judges the seat
+cnf; printf '    pick: {room: {enabled: true}}\n' >>"$T/cnf.yaml"
+hot 28 95; o28="$(free "$(pins)")"; hot 20 95; o20="$(free "$(pins)")"
+[[ "$o28" == "" && "$o20" == seat ]] && pass "20. no mark in the cnf: a seat holds at 175 % of cores (past 150), starts at 125 %" || fail "20. 175 %: '$o28', 125 %: '$o20'"
+p="$(placer 'spl_spawn_place_seat_past claude:r7-reviewer "the fleet load target says hold reason=no box with a sample has free capacity (box-a)"')"
+[[ "$p" == box-a* ]] && pass "20. it keeps its pass of the free-capacity hold (SPL-9429)" || fail "20. pass: '$p' / $(cat "$T/err")"
+[[ "$(yq '.env.box.fleet_load | has("review_seat_overflow_pct")' "$REPO_ROOT/csi-spl-cnf/csi-spl/all.env.yaml")" == false ]] &&
+  pass "20. the live cnf sets no review-seat mark" || fail "20. the live cnf still sets review_seat_overflow_pct"
 
 echo "spl-box-pick-hwload: $fails failure(s)"
 exit $((fails > 0))

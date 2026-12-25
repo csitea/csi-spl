@@ -136,7 +136,8 @@
 # @description         <slug>.md (the full slug's file wins when it exists), the
 # @description         launch is `SPAWN_BOX=<box> spawn-window.sh ... <slug>`;
 # @description         <box> at or past its overflow mark (do_spl_box_pick's BOX
-# @description         line: load% >= high * BOX_PICK_OVERFLOW / 100), DEGRADED, RECOVERING
+# @description         line: load% >= high * BOX_PICK_OVERFLOW / 100), HW THROTTLE
+# @description         (seats too, no fall-over; SPL-9529), DEGRADED, RECOVERING
 # @description         or AT CAP -> HOLD: it stays queued, the reason in
 # @description         .place.wait, nothing acked; out of the tick's line
 # @description         before the head and the band pick, so it blocks no
@@ -308,7 +309,7 @@
 # @description      mark, the first logged review seat in line that passes the
 # @description      heading check is re-picked with BOX_PICK_OVERFLOW at the review
 # @description      seats' own mark, cnf env.box.fleet_load.review_seat_overflow_pct
-# @description      (300; unset or not above the overflow mark: no pass). A box
+# @description      (unset since SPL-9529: the ordinary mark, so no overflow pass). A box
 # @description      below that mark -> the seat is taken this tick, its launch
 # @description      carries the same BOX_PICK_OVERFLOW; every other row holds.
 # @description      The window ceiling, the gap and every other hold stay. Why:
@@ -335,7 +336,7 @@
 # @description      placing goes on as before
 # @description Installed by do_spl_spawn_place_install_cron (every minute).
 # @param SPAWN_PLACE_SEAT_ALARM_MIN (optional) - minutes in line after which a held logged review seat alarms, default 30
-# @param SPAWN_PLACE_SEAT_OVERFLOW (optional) - the review seats' overflow mark, % of a box's high, overrides cnf env.box.fleet_load.review_seat_overflow_pct; must be above BOX_PICK_OVERFLOW (200)
+# @param SPAWN_PLACE_SEAT_OVERFLOW (optional) - the review seats' overflow mark, % of a box's high, overrides cnf env.box.fleet_load.review_seat_overflow_pct; must be above BOX_PICK_OVERFLOW (200); unset in both = that mark
 # @param SPAWN_PLACE_SEAT_ALARM_GAP_MIN (optional) - minutes between two such alarms at least; a seat due meanwhile goes in the next one, default 30
 # @param SPAWN_PLACE_LOCK_MIN (optional) - minutes a placing request may stay unclosed before it goes back in line, default 30
 # @param SPAWN_PLACE_CLAIM_MIN (optional) - minutes an acked row whose lane the fleet lane map does not show holds the line before it goes back in line (SPL-9543), default 10
@@ -1304,12 +1305,14 @@ spl_spawn_place_seat_pass() {  # BRIEF
 
 # 2a. The review seats' own overflow mark (SPL-5686), % of a box's high:
 # SPAWN_PLACE_SEAT_OVERFLOW, else cnf env.box.fleet_load.review_seat_overflow_pct.
-# Unset: returns 1, no pass. Not a whole number above BOX_PICK_OVERFLOW (200):
+# Unset (the cnf since SPL-9529: no seat starts over the band): the ordinary
+# mark, BOX_PICK_OVERFLOW (200), so a seat passes the lane-cap and free-capacity
+# holds (SPL-7641, SPL-9429) but no overflow hold. Not a whole number above BOX_PICK_OVERFLOW (200):
 # returns 1 with one WARN, so a typo never lowers the mark for a seat.
 spl_spawn_place_seat_overflow() {
   local v="${SPAWN_PLACE_SEAT_OVERFLOW-}" cnf="${SPAWN_PLACE_CNF:-$APP_PATH/csi-spl-cnf/csi-spl/all.env.yaml}"
   [[ -n "$v" || ! -r "$cnf" ]] || v="$(yq -r '.env.box.fleet_load.review_seat_overflow_pct // ""' "$cnf" 2>/dev/null)"
-  [[ -n "$v" ]] || return 1
+  [[ -n "$v" ]] || { printf '%s' "${BOX_PICK_OVERFLOW:-200}"; return 0; }
   [[ "$v" =~ ^[0-9]+$ ]] && (( v > ${BOX_PICK_OVERFLOW:-200} )) && { printf '%s' "$v"; return 0; }
   do_log "WARN the review seats' overflow mark '$v' is not a whole % above the overflow mark ${BOX_PICK_OVERFLOW:-200}: no pass" >&2
   return 1
@@ -1461,6 +1464,7 @@ spl_spawn_place_hold_class() {  # WHY
     *"agent windows"*) echo "window ceiling" ;;
     *CORDONED*) echo "box cordoned" ;;
     *"never runs on"*|*"WORKSPACE "*" never runs here"*) echo "workspace box rule" ;;
+    *"HW THROTTLE"*) echo "hardware load" ;;
     *"per-box limits"*|*": box "*" MEM "*|*": box "*" LIMITS "*) echo "box limits" ;;
     *"disk headroom"*|*DISK*) echo "disk" ;;
     *DEGRADED*|*RECOVERING*|*"recovering hold"*) echo "box health" ;;
@@ -1544,7 +1548,7 @@ spl_spawn_place_seat_alarm() {  # HOLDER MARKED_ROWS
     | select(held($bar) | not)
     | "\(.ask_id)	\(.placement)	\(.wait_s / 60 | floor)"')
   (( ${#fired[@]} > 0 )) || return 0
-  tail="A logged seat passes a weekly hold below env.box.quota.review_seat_max_pct, never at 100%, and the CPU overflow hold below env.box.fleet_load.review_seat_overflow_pct; no other hold is passed. The queue: \`./run -a do_spl_spawn_queue\`."
+  tail="A logged seat passes a weekly hold below env.box.quota.review_seat_max_pct, never at 100%, the lane-cap and free-capacity holds, and a CPU overflow hold only below its own mark (env.box.fleet_load.review_seat_overflow_pct, unset = none); no other hold is passed. The queue: \`./run -a do_spl_spawn_queue\`."
   text="**SPAWN QUEUE: ${#fired[@]} review seat(s) held ${SPAWN_PLACE_SEAT_ALARM_MIN:-30} min or more, and their authors wait on them.**"
   post="$text$plines"$'
 
@@ -1903,7 +1907,9 @@ spl_spawn_place_pin_unknown() {  # PLACEMENT
 # or past its overflow mark, CORDONED, DEGRADED, RECOVERING or AT CAP, or
 # do_spl_box_pick marked it "not picked" for its DISK, its own per-box limits
 # (MEM, LIMITS; SPL-7875), a workspace it never runs (WORKSPACE, SPL-8884:
-# only when the pick read BOX_PICK_WORKSPACES) or, with BOX_PICK_KIND,
+# only when the pick read BOX_PICK_WORKSPACES), its hardware load (HW THROTTLE,
+# every kind of row, SPL-9529: before, the mark was not read here, and a-079 and
+# a-081 started on a box over its cpu pressure mark) or, with BOX_PICK_KIND,
 # that vendor's weekly quota (SPL-6539). No line for it: returns 1
 # (spawn-window judges it). PICK_OUT is do_spl_box_pick's output when the caller
 # already read it. A box's own "review-seat overflow N%" on its line (a review
@@ -1923,6 +1929,7 @@ spl_spawn_place_pin_full() {  # BOX [PICK_OUT]
     if (match($0, /RECOVERING \([^)]*\)/)) { printf "box %s is %s: no new lanes until its hold ends", b, substr($0, RSTART, RLENGTH); exit 0 }
     if (match($0, /DISK [^ ]+ [0-9]+% >= [0-9]+%: not picked/)) { printf "box %s %s", b, substr($0, RSTART, RLENGTH); exit 0 }
     if (match($0, /  (MEM|LIMITS|WORKSPACE) [^:]+: not picked/)) { printf "box %s %s", b, substr($0, RSTART + 2, RLENGTH - 2); exit 0 }
+    if (match($0, /  HW THROTTLE [^:]+: not picked/)) { printf "box %s %s", b, substr($0, RSTART + 2, RLENGTH - 2); exit 0 }
     if (match($0, /review-seat overflow [0-9]+%/)) over = substr($0, RSTART + 21) + 0
     if (match($0, /[a-z0-9_-]+ weekly (unknown, its own mark [0-9]+%|[0-9]+% >= [0-9]+%): not picked/)) { printf "box %s %s", b, substr($0, RSTART, RLENGTH); exit 0 }
     if (match($0, /lanes [0-9]+\/[0-9]+ \([^)]*\), AT LANE CAP: not picked/)) { printf "box %s %s", b, substr($0, RSTART, RLENGTH); exit 0 }
@@ -1930,6 +1937,49 @@ spl_spawn_place_pin_full() {  # BOX [PICK_OUT]
     if (/AT CAP/) { printf "box %s is at its CI-busy agent cap", b; exit 0 }
     if (!/  LOAD NOT JUDGED/ && seen && hi > 0 && p >= hi * over / 100) { printf "box %s at %d%% is past its overflow mark (%d%%, %d%% of its high %d%%)", b, p, hi * over / 100, over, hi; exit 0 }
     exit 1 }' <<<"$line"
+}
+
+# What the load of BOX reads in PICK_OUT, for the launch line (SPL-9529): its
+# BOX line's load, band and idle and, for this box, the governor's kept reading
+# (spl_box_hwload_note).
+spl_spawn_place_reading() {  # BOX PICK_OUT
+  local r
+  declare -F spl_box_hwload_note >/dev/null || source "$PROJ_PATH/lib/bash/funcs/spl-box-hwload.func.sh"
+  r="$(awk -v b="$1" '$1 == "BOX" && $2 == b { r = ""
+      for (i = 3; i <= NF; i++) {
+        if (r == "" && $i ~ /^[0-9]+%$/) r = "load5 " $i " of cores"
+        if ($i == "band") r = r ", band " $(i + 1)
+        if ($i == "idle") { r = r ", idle " $(i + 1); break } }
+    } END { print r }' <<<"$2")"
+  [[ "$1" != "${ASKS_BOX:-}" ]] || r="${r:+$r, }$(spl_box_hwload_note)"
+  printf '%s' "${r:-no load reading}"
+}
+
+# 4a. THE LAST LOOK (SPL-9529): BOX, which the launch names (SPAWN_BOX, so
+# spawn-window asks no pick), is read once more right before the start. A tick
+# reads its boxes once and may launch 2 min later: on 2026-12-25 two lanes
+# started on a box cordoned in between. 0 = BOX takes no lane now
+# (spl_spawn_place_pin_full): the ask is back in line with the reason. 1 = go,
+# the load read in SPAWN_PLACE_READ. No BOX: 1, the launcher's own pick judges.
+spl_spawn_place_last_look() {  # HOLDER ID VENDOR SEAT OVF BOX
+  local kind="$3" out why
+  SPAWN_PLACE_READ=""
+  [[ -n "$6" ]] || return 1
+  [[ "$kind" != agy ]] || kind=""
+  out="$(BOX_PICK_KIND="$kind" BOX_PICK_REVIEW_SEAT="$4" spl_spawn_place_pick_out)"
+  SPAWN_PLACE_READ="$(date -u +%H:%M:%SZ) $(spl_spawn_place_reading "$6" "$out")"
+  why="$(BOX_PICK_OVERFLOW="${5:-200}" spl_spawn_place_pin_full "$6" "$out")" || return 1
+  spl_spawn_q_op queue "$2" "$1" >/dev/null
+  spl_spawn_place_wait "$2" "pinned to $6: $why"
+  do_log "INFO hold: ask ${2:0:8}: $why, read again before the launch ($SPAWN_PLACE_READ); it stays queued"
+}
+
+# The load the lane ID was started on: the last look's, else the launcher's own
+# load pick line in OUT.
+spl_spawn_place_launch_note() {  # ID AGENT OUT
+  local r="${SPAWN_PLACE_READ:-}"
+  [[ -n "$r" ]] || r="$(sed -n 's/^spawn-window: .*load target: //p' <<<"$3" | sed -n 1p)"
+  do_log "INFO ask ${1:0:8} started as $2 on this load: ${r:-no reading (the launcher named none)}"
 }
 
 # 4. Take the head: placing, then launch it or hand it to the holder. A head
@@ -3230,6 +3280,7 @@ spl_spawn_place_away_hold() {  # MARKED ROWS
 # SPL-7239): it holds and its hold line says why. It is judged before the
 # fall-over cache, which is per vendor and box, not per brief. Every other
 # pinned row keeps its pin.
+# HW THROTTLE holds every pinned row, seat or not, and no seat falls over from it.
 # Prints ROWS minus the held ones, the fallen-over ones with _b.
 spl_spawn_place_pin_hold() {  # MARKED ROWS
   local id vendor slug box why kind seat rseat key ak held=() ps=() seats ovf alt stay to='{}'
@@ -3428,11 +3479,11 @@ spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN] [TRIED]
     fi
   fi
   (( seat == 0 )) || ! spl_spawn_place_standing "$holder" "$2" "$3" "$4" "$5" || { rm -f "$err"; return 0; }
+  ! spl_spawn_place_last_look "$holder" "$id" "$3" "$seat" "$ovf" "${6:-}" || { rm -f "$err"; return 10; }
   # The lane row's topic (spec 153 3.4): the ask's topic, set once for both
   # launch lines, when it is a full hub uuid, or the 8 hex of a dispatch-<topic8>
   # task, which the hub resolves to the full uuid at put (3.12); any other
-  # task name (dispatch-r47, dispatch-orc-<topic8>) sets nothing; else the
-  # ask's discussion (3.20, R7 c-343 W1), which the placer let it launch on
+  # task name sets nothing; else the ask's discussion (3.20, R7 c-343 W1)
   local ask_topic ask_disc; ask_topic="$(jq -r '.topic // ""' <<<"$2")"; ask_disc="$(jq -r '.discussion // ""' <<<"$2")"
   if [[ "$ask_topic" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]]; then
     local -x SPAWN_LANE_TOPIC="${BASH_REMATCH[0]}"
@@ -3450,13 +3501,13 @@ spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN] [TRIED]
     out="$(SPAWN_ASK_ID="$id" SPAWN_ASKED_BY="$(spl_spawn_place_asker "$2")" SPAWN_BOX="${6:-}" BOX_PICK_REVIEW_SEAT="$seat" BOX_PICK_OVERFLOW="$ovf" SPOOL_AGENT_ID="${holder%@*}" bash "$PROJ_PATH/src/bash/features/spawn-agents/scripts/spawn-window.sh" \
       "$3" auto "${SPAWN_PLACE_WORKDIR:-$APP_PATH}" "$5" "$4" 2>"$err" 6>&-)" || rc=$?
   fi
-  out="$out"$'\n'"$(grep -m1 ' carries issue ' "$err")"$'\n'"$(tail -3 "$err")"; rm -f "$err"
+  out="$out"$'\n'"$(awk '(/ carries issue / && !c++) || (/load target: / && !l++)' "$err")"$'\n'"$(tail -3 "$err")"; rm -f "$err"
   # the id letters every launcher mints, from their one home (SPL-5470: o- was missing)
   [[ -n "${SPOOL_AGENT_ID_NEW_RX:-}" ]] || source "$PROJ_PATH/src/bash/features/spawn-agents/lib/spool-env.inc.sh"
   agent="$(grep -oE "^${SPOOL_AGENT_ID_NEW_RX}(@[a-z0-9][a-z0-9-]{0,31})?( |\$)" <<<"$out" | tail -1 | tr -d ' ')"
   if (( rc == 0 )) && [[ -n "$agent" ]]; then
     [[ "$agent" == *@* ]] || agent="$agent@$ASKS_BOX"
-    printf '%s\n' "$agent" >"$(spool_asks_dir)/.place.agent"
+    printf '%s\n' "$agent" >"$(spool_asks_dir)/.place.agent"; spl_spawn_place_launch_note "$id" "$agent" "$out"
     spl_spawn_place_gap_arm; spl_spawn_place_wait "$id" ""; spl_spawn_place_dark_clear "${6:-}"
     spl_spawn_placed_close "$id" "$holder" "$agent"
     declare -F spl_review_notify_placed >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-review-notify.func.sh"

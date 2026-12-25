@@ -1927,7 +1927,7 @@ _spl_review_go_vseats() {
 # `msg`: do_log writes the global msg, which a local msg here would take (b27-01).
 _spl_review_go_one() {
   local holder="$1" mid="$2" task="$3" line="$4" log="$5" dry="$6" from="${7:-}" mts="${8:--}" rx why rc here mbox
-  local rid rbox rven verdict sha author="" abox="" branch="" rtask="" brief="" abrief where=""
+  local rid rbox rven verdict sha author="" abox="" branch="" rtask="" brief="" abrief where="" fails
   [[ "$line" == "docs-only: "* ]] && { _spl_review_go_docs "$@"; return; }
   [[ "$line" == "revert: "* ]] && { _spl_review_go_revert "$@"; return; }
   set -- "${@:1:6}"
@@ -1993,9 +1993,8 @@ _spl_review_go_one() {
 # [10] of a review message and of a GO by hand (SPL-9514): why the GO waits
 # for, or is refused by, another review seat, into the caller's why (empty:
 # nothing waits). Reads the caller's rid, mbox, author, sha and brief; sets
-# its own_slug and p_brief.
+# its own_slug, p_brief and fails.
 _spl_review_go_other_seats() {
-  local fails
   p_brief="$brief" own_slug="$(_spl_review_go_slug "$rid" "$brief" "$mbox" "$author" "$sha" "$3")"
   if [[ -z "$p_brief" && "$own_slug" != - ]]; then
     p_brief="$(_spl_review_go_slug_brief "$own_slug")"

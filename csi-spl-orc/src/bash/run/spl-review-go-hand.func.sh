@@ -31,7 +31,8 @@ _spl_review_go_lost_brief() {
 # (REVIEW_GO_OWNER_MSG, a HUM-<n> message here) for a same-vendor review [2]
 # and an owner-go task [4]. rc as do_spl_review_go's checks.
 spl_review_go_hand() {
-  local mid task from line rx tmp rid sha author="" abox="" branch="" rtask="" brief="" why="" here mbox abrief own_slug p_brief omsg="${REVIEW_GO_OWNER_MSG:-}" ok=0
+  # shellcheck disable=SC2034 # fails is set by _spl_review_go_other_seats
+  local mid task from line rx tmp rid sha author="" abox="" branch="" rtask="" brief="" why="" here mbox abrief own_slug p_brief fails omsg="${REVIEW_GO_OWNER_MSG:-}" ok=0
   [[ -n "${REVIEW_GO_HAND:-}" ]] || { do_log "FATAL REVIEW_GO_OWNER_MSG goes with REVIEW_GO_HAND=<why this GO is by hand>"; return 1; }
   IFS=$'\t' read -r mid task from _ line < <(_spl_review_go_scan 1 "$2")
   rx='^review: ([acgmq]-[0-9]{3,})@([A-Za-z0-9._-]+) ([a-z]+) PASS ([0-9a-f]{40}) '

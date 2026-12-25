@@ -12,8 +12,33 @@
 #   2. per lane whose branch holds commits not on origin/<trunk> and is
 #      behind it, or whose own upstream branch (not the trunk) holds commits
 #      it lacks:
-#      - its agent is ALIVE: never written, one SKIP line; the agent rebases
-#        itself (seed rule 3b). Alive: the registry pane of its id, or of
+#      - its agent is ALIVE (SPL-9520; owner HUM-10, t1 91e93445: "REBASING
+#        MUST HAPPEN EVERY 5 MIN UNTILL THE FEATURE BRANH IS MERGED"; a
+#        waiting agent acts only when woken): replayed in a throwaway worktree
+#        as below, then its own folder moved by live_move, only when every
+#        check holds right before the replay and again under the lane's
+#        index.lock, which the tick takes as git does, so the agent's own git
+#        refuses meanwhile: nothing uncommitted, staged or untracked outside
+#        the gitignore; no index.lock, rebase, merge, cherry-pick, revert or
+#        bisect; no gate or self-check (busy marker, pidfile), push worker,
+#        gate slot (slot-*.who of its id) or tool process in its folder (git,
+#        go, pnpm, npm, make, node from a shell, ./run, a shell the agent
+#        started); its agent idle for env.box.lane_rebase_idle_s (120) s,
+#        read from its claude transcript's mtime, else from its pane's text
+#        unchanged across ticks. Any check unreadable: skip (fail closed).
+#        The files move by `read-tree -m -u OLD NEW` (git checkout's own
+#        two-tree merge: a changed or untracked file in the way refuses it,
+#        nothing written), the branch by `update-ref <ref> NEW OLD` (refused
+#        when it moved: the files go back), the index renamed in as git
+#        does; only when `git cherry NEW OLD` shows every commit kept. A
+#        conflict: one `BLOCKED BY rebase conflict with <sha> IN <id>,
+#        BECAUSE <files>` line to the agent and the dispatch holder, once per
+#        HEAD and files. SPL-8296 had stopped every write here after seven
+#        review rounds lost a change (the tick edited the live folder: an
+#        abort or reset over an edit made meanwhile); those writes are gone:
+#        the replay never runs in the folder, and the one write is a move git
+#        itself checks, under the lock.
+#        Alive: the registry pane of its id, or of
 #        another id on the same folder, is in tmux (every lane when tmux
 #        lists no pane), or a process other than the tick's has the folder
 #        (or a folder under it) as its cwd or the id as its SPOOL_AGENT_ID
@@ -98,8 +123,16 @@
 #      no live lane holds while the id's one live lane holds another, is no
 #      guess: one `<lane> OWNER? <branch> <files>: <why>` line in the tick's
 #      log, no note (SPL-8450 R7 W1, N1).
+#   4. the lanes are the registry's (last row per id) and the worktree rows
+#      of workdirs.tsv with no registry row (SPL-9520: agent-id-retire.sh
+#      moves a closed lane there, so a READY lander that exited was never
+#      ticked): rebased as a gone agent's, no note; one closed more than
+#      LANE_REBASE_RETIRED_DAYS (3) days ago is named, not rebased.
+# Then one `BEHIND <id> <branch> behind=<n> why=<unsafe|conflict|perm|gone|
+# retired>: <line>` per branch still behind origin/<trunk>.
 # Last line: lanes= rebased= skipped= conflicts= overlaps= median_behind=
-# max_behind= (behind before this tick's rebases) perms=.
+# max_behind= (behind before this tick's rebases) perms= live_rebased= (of
+# rebased, the lanes whose agent is alive).
 #
 # Usage: lane-rebase-tick.sh [--dry-run]   (--dry-run: every lane now, report
 #        only: no fetch, no rebase, no note, no state written)
@@ -113,7 +146,11 @@
 #      instead of the lane map; tests), LI_HUB_STATUS_CMD (the issue status
 #      read, lane-issue.inc.sh; tests), LANE_REBASE_PANES
 #      (the tmux pane ids alive, space-separated, instead of tmux; tests),
-#      LANE_REBASE_TMPDIR (where the throwaway worktrees go, /var/tmp).
+#      LANE_REBASE_TMPDIR (where the throwaway worktrees go, /var/tmp),
+#      LANE_REBASE_IDLE_S (else the cnf), LANE_REBASE_RETIRED_DAYS (3),
+#      LANE_REBASE_HOLDER (the dispatch holder, else the lease), tests only:
+#      LANE_REBASE_GATE_SLOT_DIR, LANE_REBASE_TRANSCRIPT_HOMES,
+#      LANE_REBASE_CAPTURE (the pane text reader).
 set -euo pipefail
 
 _here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -128,20 +165,25 @@ dry=0
 case "${1:-}" in --dry-run) dry=1 ;; "") ;; *) echo "usage: lane-rebase-tick.sh [--dry-run]" >&2; exit 64 ;; esac
 now="${LANE_REBASE_NOW:-$(date +%s)}"; br="${LANE_REBASE_BRANCH:-master}"; days="${LANE_OVERLAP_MAX_DAYS:-3}"
 
-# cnf_every: env.box.lane_rebase_every_min of <env>.env.yaml over all.env.yaml, else 5.
-cnf_every() {
+# cnf_box KEY DEFAULT: env.box.<KEY> of <env>.env.yaml over all.env.yaml, else DEFAULT.
+cnf_box() {
   local dir="${LANE_REBASE_CNF_DIR:-$_here/../../../../../../csi-spl-cnf/csi-spl}" envn v="" one
   envn="${LANE_REBASE_ENV:-${SPOOL_FLEET_ENV:-prd}}"
   if command -v yq >/dev/null 2>&1 && [ -r "$dir/all.env.yaml" ]; then
     one="$dir/$envn.env.yaml"; [ -r "$one" ] || one=""
     # shellcheck disable=SC2016 # yq's own $i
-    v="$(yq ea -r '. as $i ireduce ({}; . * $i) | .env.box.lane_rebase_every_min // ""' "$dir/all.env.yaml" ${one:+"$one"} 2>/dev/null || true)"
+    v="$(yq ea -r '. as $i ireduce ({}; . * $i) | .env.box.'"$1"' // ""' "$dir/all.env.yaml" ${one:+"$one"} 2>/dev/null || true)"
   fi
-  echo "${v:-5}"
+  echo "${v:-$2}"
 }
-every="${LANE_REBASE_EVERY_MIN:-$(cnf_every)}"
-for v in "$every" "$days" "$now"; do
-  [[ "$v" =~ ^[0-9]+$ ]] || { echo "lane-rebase-tick.sh: the cadence, LANE_OVERLAP_MAX_DAYS and LANE_REBASE_NOW must be integers" >&2; exit 64; }
+every="${LANE_REBASE_EVERY_MIN:-$(cnf_box lane_rebase_every_min 5)}"
+# SPL-9520: a live agent's lane is written only when its agent made no tool
+# call for idle_s seconds (cnf env.box.lane_rebase_idle_s, 120)
+idle_s="${LANE_REBASE_IDLE_S:-$(cnf_box lane_rebase_idle_s 120)}"
+# a retired lane (workdirs.tsv) is rebased up to this many days after it closed
+rdays="${LANE_REBASE_RETIRED_DAYS:-3}"
+for v in "$every" "$days" "$now" "$idle_s" "$rdays"; do
+  [[ "$v" =~ ^[0-9]+$ ]] || { echo "lane-rebase-tick.sh: the cadence, the idle seconds, LANE_OVERLAP_MAX_DAYS, LANE_REBASE_RETIRED_DAYS and LANE_REBASE_NOW must be integers" >&2; exit 64; }
 done
 [ "$every" -ge 1 ] || { echo "lane-rebase-tick.sh: lane_rebase_every_min must be 1 or more" >&2; exit 64; }
 [[ "$br" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "lane-rebase-tick.sh: bad LANE_REBASE_BRANCH '$br'" >&2; exit 64; }
@@ -242,18 +284,39 @@ alive() {
   return 1
 }
 
-# live_lanes -> "<ID>\t<rundir>\t<alive>" per worker lane with a folder
-# (lane-age-report.sh's test); alive 1 alive, 0 gone, 2 unknown (alive()).
+# lane_rows -> "<ID>\t<vendor>\t<rundir>\t<src>" per worker lane: the last
+# registry row of each id (src reg), then each worktree row of workdirs.tsv
+# whose id has no registry row (SPL-9520: agent-id-retire.sh drops a lane's
+# registry row when its window closes and lists its folder there for the
+# 24 h disk sweep, so a READY lander that exited at once was never ticked):
+# src retired, or retired-old when it closed more than rdays days ago.
+lane_rows() {
+  local reg id d fin t
+  reg="$(awk -F'\t' 'NF >= 5 { row[$1] = $1 "\t" $2 "\t" $4 } END { for (i in row) print row[i] }' "$R/registry.tsv")"
+  [ -z "$reg" ] || awk -F'\t' '{ print $0 "\treg" }' <<<"$reg"
+  [ -r "$R/workdirs.tsv" ] || return 0
+  awk -F'\t' '$1 !~ /^#/ && $2 == "worktree" && $3 != "" { row[$1] = $3 "\t" $6 } END { for (d in row) print d "\t" row[d] }' "$R/workdirs.tsv" |
+  while IFS=$'\t' read -r d id fin; do
+    awk -F'\t' -v i="$id" -v d="$d" '$1 == i || $3 == d { f = 1 } END { exit !f }' <<<"$reg" && continue
+    t="$(date -d "$fin" +%s 2>/dev/null || echo 0)"
+    if [ $(((now - t) / 86400)) -lt "$rdays" ]; then printf '%s\t-\t%s\tretired\n' "$id" "$d"
+    else printf '%s\t-\t%s\tretired-old\n' "$id" "$d"; fi
+  done
+}
+
+# live_lanes -> "<ID>\t<rundir>\t<alive>\t<vendor>\t<src>" per worker lane
+# with a folder (lane-age-report.sh's test); alive 1 alive, 0 gone, 2 unknown
+# (alive()).
 live_lanes() {
-  local id rundir rc
-  awk -F'\t' 'NF >= 5 { row[$1] = $0 } END { for (i in row) print row[i] }' "$R/registry.tsv" |
-  while IFS=$'\t' read -r id _ _ rundir _; do
+  local id rundir rc vendor src
+  lane_rows |
+  while IFS=$'\t' read -r id vendor rundir src; do
     is_role_seat "$id" && continue
     [ -d "$rundir" ] || continue
     git -C "$rundir" rev-parse --verify -q "origin/$br" >/dev/null 2>&1 || continue
     rc=0; alive "$id" "$rundir" >/dev/null || rc=$?
     case "$rc" in 0) rc=1 ;; 1) rc=0 ;; esac
-    printf '%s\t%s\t%s\n' "$id" "$rundir" "$rc"
+    printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$rundir" "$rc" "$vendor" "$src"
   done | sort
 }
 
@@ -285,6 +348,8 @@ behind() {
 # send_note ID BODY: one spool note to the lane from the orchestrator id.
 send_note() {
   [ "$dry" = 0 ] || return 0
+  # a retired lane's id has no agent to read a note (SPL-9520)
+  [ -z "${quiet_to:-}" ] || [ "$1" != "$quiet_to" ] || return 0
   local send=(bash "$_here/spool-send.sh")
   [ -z "${LANE_REBASE_SEND:-}" ] || send=("$LANE_REBASE_SEND")
   "${send[@]}" --from "${LANE_REBASE_FROM:-${SPOOL_ORCHESTRATOR_ID:-$(spl_role_seat 1)}}" \
@@ -320,9 +385,11 @@ pp_start() {
   [ "${#f[@]}" -ge 2 ] && echo "${f[-1]}"
 }
 
-# busy_why RUNDIR ID -> why a rebase must wait this tick; rc 1 = free.
+# busy_why RUNDIR ID [locked] -> why a rebase must wait this tick; rc 1 =
+# free. locked: the tick holds the lane's index.lock itself (SPL-9520), so
+# that one is not a git run of the lane's. Any read that fails is a reason.
 busy_why() {
-  local d="$1" id="$2" gd pid start cur lk line
+  local d="$1" id="$2" gd pid start cur lk line st
   gd="$(git -C "$d" rev-parse --absolute-git-dir 2>/dev/null)" || { echo "no git dir"; return 0; }
   # the busy marker of a gate or a review-ready self-check (SPL-8458)
   tree_busy_why "$d" && return 0
@@ -336,11 +403,150 @@ busy_why() {
   for lk in "$R/$id/lifetime/push-master/lock" "$gd/spl-push-master/lock"; do
     if [ -e "$lk" ] && ! flock -n "$lk" true 2>/dev/null; then echo "its land push runs"; return 0; fi
   done
-  for lk in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD index.lock; do
+  for lk in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG index.lock; do
+    [ "$lk.${3:-}" != index.lock.locked ] || continue
     [ ! -e "$gd/$lk" ] || { echo "$lk in progress"; return 0; }
   done
   git -C "$d" symbolic-ref -q HEAD >/dev/null || { echo "detached HEAD"; return 0; }
-  [ -z "$(git -C "$d" status --porcelain --untracked-files=all 2>/dev/null)" ] || { echo "uncommitted changes"; return 0; }
+  st="$(git -C "$d" status --porcelain --untracked-files=all 2>/dev/null)" || { echo "its git status could not be read"; return 0; }
+  [ -z "$st" ] || { echo "uncommitted changes"; return 0; }
+  return 1
+}
+
+# gate_slot_why ID RUNDIR -> "its gate slot is held (...)" when a live
+# holder of a box gate slot (csi-spl-iac lib/bash/funcs/gate-slot.func.sh:
+# slot-<i>.who and orc-features.lock.who, "<pid> <start> <user> <agent>
+# <since> <label>") names ID or RUNDIR; rc 1 when none.
+gate_slot_why() {
+  local id="$1" d="$2" f pid st _u ag _s lab cur
+  for f in "${LANE_REBASE_GATE_SLOT_DIR:-${SPL_GATE_SLOT_DIR:-/var/tmp/csi-spl-gate-slots}}"/*.who; do
+    [ -r "$f" ] || continue
+    read -r pid st _u ag _s lab <"$f" 2>/dev/null || continue
+    [[ "$pid" =~ ^[1-9][0-9]*$ ]] || continue
+    cur="$(cat "/proc/$pid/stat" 2>/dev/null)" || continue
+    cur="$(awk '{ print $20 }' <<<"${cur##*) }")"
+    [ "$cur" = "$st" ] || continue
+    if [ "$ag" = "$id" ] || [[ " $lab " == *" $id "* || " $lab " == *" $d "* ]]; then
+      echo "its gate slot is held (${f##*/}, pid $pid)"; return 0
+    fi
+  done
+  return 1
+}
+
+# tool_procs DIR SELF -> "<pid> <what>" per process, other than SELF and its
+# children, with its cwd in DIR that is a tool run: git, go, pnpm, npm, npx,
+# make or cargo; node started by a shell; a ./run action; a shell started
+# by something that is no shell, sudo, su, tmux or login (a tool call of the
+# agent: claude, agy, grok and the others run each command in one). The
+# agent itself and its long-lived servers are not. Self-contained: run as
+# each user, who reads only its own processes' cwd.
+tool_procs() {
+  local d="$1" self="$2" p q s c pc a
+  find /proc -mindepth 2 -maxdepth 2 -name cwd -printf '%h\t%l\n' 2>/dev/null |
+    awk -F'\t' -v d="$d" '$2 == d || index($2, d "/") == 1 { print $1 }' |
+  while IFS= read -r p; do
+    p="${p#/proc/}"; q="$p"
+    while [[ "$q" =~ ^[0-9]+$ ]] && [ "$q" -gt 1 ]; do
+      [ "$q" != "$self" ] || continue 2
+      s="$(cat "/proc/$q/stat" 2>/dev/null)" || break
+      read -r _ q _ <<<"${s##*) }"
+    done
+    c="$(cat "/proc/$p/comm" 2>/dev/null)" || continue
+    s="$(cat "/proc/$p/stat" 2>/dev/null)" || continue
+    read -r _ q _ <<<"${s##*) }"
+    pc="$(cat "/proc/$q/comm" 2>/dev/null || echo '?')"
+    a=" $(tr '\0' ' ' <"/proc/$p/cmdline" 2>/dev/null) "
+    case "$c" in
+      git|go|pnpm|npm|npx|make|cargo) echo "$p $c"; continue ;;
+      node) case "$pc" in bash|sh|dash|zsh) echo "$p node"; continue ;; esac ;;
+      bash|sh|dash|zsh)
+        case "$pc" in bash|sh|dash|zsh|sudo|su|login|sshd|cron|systemd|init|tmux*) ;; *) echo "$p a tool call of $pc"; continue ;; esac ;;
+    esac
+    [[ "$a" != *" ./run "* && "$a" != *"/run -a "* ]] || echo "$p ./run"
+  done
+}
+
+# tools_why RUNDIR -> "a tool runs in it (...)" when tool_procs finds one,
+# read as the tick's user, the folder's owner and the box's agent user; one
+# of them unreadable is a reason too (fail closed); rc 1 when none.
+tools_why() {
+  local d="$1" o u out
+  out="$(tool_procs "$d" "$$")"
+  [ -z "$out" ] || { echo "a tool runs in it ($(head -1 <<<"$out"))"; return 0; }
+  o="$(stat -c %U "$d")" || { echo "its folder's owner is unknown"; return 0; }
+  for u in $(printf '%s\n' "$o" "${SPOOL_AGENT_USER:-}" | awk -v me="$me" 'NF && $0 != me && !s[$0]++'); do
+    # shellcheck disable=SC2016 # that user's shell expands them
+    if ! out="$(as_user "$u" bash -c "$(declare -f tool_procs)"'; tool_procs "$@" && echo ok' _ "$d" "$$" 2>&1)" ||
+       [ "$(tail -1 <<<"$out")" != ok ]; then
+      echo "its processes could not be read as $u: $(head -1 <<<"$out")"; return 0
+    fi
+    [ "$out" = ok ] || { echo "a tool runs in it ($(head -1 <<<"$out"), as $u)"; return 0; }
+  done
+  return 1
+}
+
+# transcript_mtime RUNDIR -> the newest mtime (epoch) of the claude
+# transcripts of the folder (<home>/.claude/projects/<the path, each
+# character not a letter or digit as '-'>/*.jsonl) under the home of the
+# tick's user, the folder's owner and the box's agent user (or
+# LANE_REBASE_TRANSCRIPT_HOMES, read as the tick's user; tests); rc 1 none.
+transcript_mtime() {
+  local d="$1" slug u h best
+  slug="${d//[^A-Za-z0-9]/-}"
+  best="$(if [ -n "${LANE_REBASE_TRANSCRIPT_HOMES+x}" ]; then
+      for h in $LANE_REBASE_TRANSCRIPT_HOMES; do
+        find "$h/.claude/projects/$slug" -maxdepth 1 -name '*.jsonl' -printf '%T@\n' 2>/dev/null
+      done
+    else
+      for u in $(printf '%s\n' "$me" "$(stat -c %U "$d" 2>/dev/null)" "${SPOOL_AGENT_USER:-}" | awk 'NF && !s[$0]++'); do
+        h="$(getent passwd "$u" | cut -d: -f6)"; [ -n "$h" ] || continue
+        as_user "$u" find "$h/.claude/projects/$slug" -maxdepth 1 -name '*.jsonl' -printf '%T@\n' 2>/dev/null
+      done
+    fi | cut -d. -f1 | grep -E '^[0-9]+$' | sort -n | tail -1)"
+  [ -n "$best" ] && echo "$best"
+}
+
+# pane_still_s ID -> how many seconds the text of ID's registry pane has
+# not changed (a digest per tick, state <ID>/lifetime/rebase-pane); 0 when
+# it changed since the last tick; rc 1 when the pane is not alive or its
+# text cannot be read. LANE_REBASE_CAPTURE: the reader (tests).
+pane_still_s() {
+  local id="$1" pane txt sum f="$R/$1/lifetime/rebase-pane" old="" since=""
+  pane="$(awk -F'\t' -v id="$id" 'NF >= 5 && $1 == id { p = $3 } END { print p }' "$R/registry.tsv")"
+  [ -n "$pane" ] && grep -qxF -- "$pane" <<<"$(panes_now)" || return 1
+  if [ -n "${LANE_REBASE_CAPTURE:-}" ]; then txt="$("$LANE_REBASE_CAPTURE" "$pane" 2>/dev/null)" || return 1
+  else spool_tmux_argv; txt="$("${SPOOL_TM[@]}" capture-pane -p -t "$pane" 2>/dev/null)" || return 1; fi
+  sum="$(printf '%s' "$txt" | md5sum | cut -c1-32)"
+  [ ! -r "$f" ] || read -r old since <"$f" || true
+  if [ "$old" = "$sum" ] && [[ "$since" =~ ^[0-9]+$ ]]; then echo $((now - since)); return 0; fi
+  [ "$dry" = 1 ] || { mkdir -p "${f%/*}" && echo "$sum $now" >"$f"; } || return 1
+  echo 0
+}
+
+# idle_why ID RUNDIR VENDOR -> why the agent is not idle: its last tool call
+# under idle_s seconds ago, read from its transcript (claude), else from its
+# pane's text; neither readable is a reason (fail closed); rc 1 when idle.
+idle_why() {
+  local id="$1" d="$2" t="" age src
+  [ "$3" != claude ] || t="$(transcript_mtime "$d")" || t=""
+  if [ -n "$t" ]; then age=$((now - t)); src="its transcript"
+  elif age="$(pane_still_s "$id")"; then src="its pane"
+  else echo "its idle state is unreadable (no transcript, no pane text)"; return 0; fi
+  [ "$age" -ge "$idle_s" ] && return 1
+  echo "it is not idle ($src changed ${age}s ago, under ${idle_s}s)"; return 0
+}
+
+# live_unsafe RUNDIR ID VENDOR [locked] -> the first check that forbids a
+# write in a live agent's folder (SPL-9520), rc 0; rc 1 when every check
+# holds: busy_why (nothing uncommitted, staged or untracked outside the
+# gitignore; no git operation in progress; no gate, self-check or push
+# worker), a gate slot, a tool process, the agent idle.
+live_unsafe() {
+  local d="$1" id="$2" why
+  why="$(busy_why "$d" "$id" "${4:-}")" && { echo "$why"; return 0; }
+  why="$(gate_slot_why "$id" "$d")" && { echo "$why"; return 0; }
+  why="$(tools_why "$d")" && { echo "$why"; return 0; }
+  why="$(idle_why "$id" "$d" "$3")" && { echo "$why"; return 0; }
   return 1
 }
 
@@ -518,12 +724,13 @@ remember() {
 }
 
 # recalled ID KEY OLD BEHIND: a failed replay remembered for KEY, its line
-# printed again; rc its rc, 1 when none.
+# printed again; rc its rc, 1 when none. A live lane's BLOCKED line went out
+# with the first one (live_conflict, once per HEAD and files).
 recalled() {
   local f="$R/$1/lifetime/rebase-failed" rc
   [ "$(sed -n 1p "$f" 2>/dev/null)" = "$2" ] && rc="$(sed -n 2p "$f")" && [[ "$rc" =~ ^[234]$ ]] || return 1
   echo "$(sed -n 4p "$f") (remembered: this HEAD failed on this trunk before, not replayed)"
-  [ "$rc" != 3 ] || conflict_note "$1" "$3" "$(sed -n 3p "$f")" "$4" || true
+  [ "$rc" != 3 ] || [ "$lmode" = live ] || conflict_note "$1" "$3" "$(sed -n 3p "$f")" "$4" || true
   return "$rc"
 }
 
@@ -540,21 +747,19 @@ replay_failed() {
   fi
   line="CONFLICT $id $step aborted in a throwaway worktree, HEAD ${6:0:10} untouched"
   echo "$line"; remember "$id" "$5" 3 "$step" "$line"
-  conflict_note "$id" "$6" "$step" "$7" || true
+  [ "$lmode" = live ] || conflict_note "$id" "$6" "$step" "$7" || true
   return 3
 }
 
-# rebase_lane ID RUNDIR BEHIND UP-AHEAD: a lane whose agent is gone, replayed
-# in a throwaway worktree (its upstream, then the trunk) as the worktree's
-# owner; the lane's folder is written only by move_lane. rc 0 rebased, 2
-# skipped, 3 conflict, 4 refused by a permission (PERM).
-rebase_lane() {
-  local id="$1" d="$2" why old ref cn ce key step="" err="" u new="" rc=0 up="$4" line
-  if why="$(busy_why "$d" "$id")"; then echo "SKIP $id $why"; return 2; fi
-  if [ "$dry" = 1 ]; then echo "WOULD-REBASE $id behind=$3 upstream_ahead=$4"; return 0; fi
-  old="$(git -C "$d" rev-parse HEAD)"; ref="$(git -C "$d" symbolic-ref -q HEAD)"
-  key="$old $(git -C "$d" rev-parse -q --verify "origin/$br") $(git -C "$d" rev-parse -q --verify "${ref#refs/heads/}@{u}" 2>/dev/null || true)"
-  recalled "$id" "$key" "$old" "$3" || { rc=$?; [ "$rc" = 1 ] || return "$rc"; rc=0; }
+# replay ID RUNDIR OLD REF UP-AHEAD KEY: the lane's commits replayed in a
+# throwaway worktree (its upstream, then the trunk) as the worktree's owner,
+# under the committer of its HEAD; the lane's folder is never written here.
+# Sets r_new (the replayed commit), else r_step, r_err and r_files (the
+# conflicted paths, comma-separated). rc 0 replayed, 1 failed at r_step, 4
+# PERM (its line printed and remembered).
+replay() {
+  local id="$1" d="$2" old="$3" ref="$4" up="$5" key="$6" cn ce u line
+  r_new=""; r_step=""; r_err=""; r_files=""
   cn="$(git -C "$d" log -1 --format=%cn)"; ce="$(git -C "$d" log -1 --format=%ce)"
   if ! tw="$(as_owner "$d" mktemp -d "$tmpbase/lane-rebase.$$.XXXXXXXXXX" 2>&1)"; then
     line="PERM $id throwaway worktree as $(stat -c %U "$d"): $(head -1 <<<"$tw") (nothing written)"; tw=""
@@ -562,34 +767,208 @@ rebase_lane() {
   fi
   tw_lane="$d"
   local g=(as_owner "$d" env LC_ALL=C GIT_EDITOR=true GIT_TERMINAL_PROMPT=0 git -C "$tw/wt" -c core.hooksPath=/dev/null -c user.name="$cn" -c user.email="$ce")
-  if ! err="$(as_owner "$d" env LC_ALL=C git -C "$d" -c core.hooksPath=/dev/null worktree add -q --detach "$tw/wt" "$old" 2>&1)"; then
-    step="throwaway worktree"
+  if ! r_err="$(as_owner "$d" env LC_ALL=C git -C "$d" -c core.hooksPath=/dev/null worktree add -q --detach "$tw/wt" "$old" 2>&1)"; then
+    r_step="throwaway worktree"
   elif [ "$up" -gt 0 ]; then
     # the upstream as `pull --rebase` replays it, without its fetch (done above)
     if ! u="$(git -C "$d" rev-parse --symbolic-full-name "${ref#refs/heads/}@{u}" 2>/dev/null)"; then
-      err="its upstream is gone"; step="rebase onto its upstream"
+      r_err="its upstream is gone"; r_step="rebase onto its upstream"
     else
-      err="$("${g[@]}" rebase -q --no-autostash --fork-point "$u" 2>&1 >/dev/null)" || step="rebase onto its upstream"
+      r_err="$("${g[@]}" rebase -q --no-autostash --fork-point "$u" 2>&1 >/dev/null)" || r_step="rebase onto its upstream"
     fi
   fi
-  [ -n "$step" ] || err="$("${g[@]}" rebase -q --no-autostash "origin/$br" 2>&1 >/dev/null)" || step="rebase onto origin/$br"
+  [ -n "$r_step" ] || r_err="$("${g[@]}" rebase -q --no-autostash "origin/$br" 2>&1 >/dev/null)" || r_step="rebase onto origin/$br"
+  if [[ "$r_step" == "rebase onto"* ]]; then
+    r_files="$("${g[@]}" diff --name-only --diff-filter=U 2>/dev/null | sort -u | paste -sd, -)"
+    "${g[@]}" rebase --abort >/dev/null 2>&1 || true
+  fi
   # read as the owner: the throwaway folder is the owner's, mode 0700 (R7 r8 W1)
-  if [ -z "$step" ] && { ! new="$("${g[@]}" rev-parse --verify -q HEAD 2>&1)" || [ -z "$new" ]; }; then
-    err="${new:-no commit}"; step="read of the rebased commit"
+  if [ -z "$r_step" ] && { ! r_new="$("${g[@]}" rev-parse --verify -q HEAD 2>&1)" || [ -z "$r_new" ]; }; then
+    r_err="${r_new:-no commit}"; r_step="read of the rebased commit"; r_new=""
   fi
   # the throwaway worktree goes, whatever happened in it
   drop_tw
-  if [ -z "$step" ]; then
-    line="$(move_lane "$id" "$d" "$old" "$ref" "$new" "$3")" || rc=$?
-    echo "$line"
-    case "$rc" in
-      5) rc=4 ;;
-      4) remember "$id" "$key" 4 move "$line" ;;
-      2) [[ "$line" != "SKIP $id an ignored file is in the way"* ]] || remember "$id" "$key" 2 move "$line" ;;
-    esac
-    return "$rc"
+  [ -z "$r_step" ]
+}
+
+# rebase_lane ID RUNDIR BEHIND UP-AHEAD: a lane whose agent is gone, replayed
+# (replay) and moved by move_lane. rc 0 rebased, 2 skipped, 3 conflict, 4
+# refused by a permission (PERM).
+rebase_lane() {
+  local id="$1" d="$2" why old ref key rc=0 line
+  if why="$(busy_why "$d" "$id")"; then echo "SKIP $id $why"; return 2; fi
+  if [ "$dry" = 1 ]; then echo "WOULD-REBASE $id behind=$3 upstream_ahead=$4"; return 0; fi
+  old="$(git -C "$d" rev-parse HEAD)"; ref="$(git -C "$d" symbolic-ref -q HEAD)"
+  key="$old $(git -C "$d" rev-parse -q --verify "origin/$br") $(git -C "$d" rev-parse -q --verify "${ref#refs/heads/}@{u}" 2>/dev/null || true)"
+  recalled "$id" "$key" "$old" "$3" || { rc=$?; [ "$rc" = 1 ] || return "$rc"; rc=0; }
+  replay "$id" "$d" "$old" "$ref" "$4" "$key" || {
+    rc=$?; [ "$rc" = 4 ] && return 4
+    replay_failed "$id" "$d" "$r_step" "$r_err" "$key" "$old" "$3"; return
+  }
+  line="$(move_lane "$id" "$d" "$old" "$ref" "$r_new" "$3")" || rc=$?
+  echo "$line"
+  case "$rc" in
+    5) rc=4 ;;
+    4) remember "$id" "$key" 4 move "$line" ;;
+    2) [[ "$line" != "SKIP $id an ignored file is in the way"* ]] || remember "$id" "$key" 2 move "$line" ;;
+  esac
+  return "$rc"
+}
+
+# holder_id -> `<id>@<box>` of the dispatch lease holder now
+# (LANE_REBASE_HOLDER, else do_spl_dispatch_lease LEASE_CMD=show), read once
+# per tick; `orchestrator` when it cannot be read.
+holder=""
+holder_id() {
+  if [ -z "$holder" ]; then
+    holder="${LANE_REBASE_HOLDER:-$(cd "$_here/../../../../.." && SPOOL_ROOT="$R" LEASE_CMD=show timeout 60 ./run -a do_spl_dispatch_lease 2>/dev/null | awk 'NF { l = $1 } END { print l }')}"
+    [[ "$holder" =~ ^[a-z]-[0-9]{3}(@[A-Za-z0-9._-]+)?$ ]] || holder=orchestrator
   fi
-  replay_failed "$id" "$d" "$step" "$err" "$key" "$old" "$3"
+  echo "$holder"
+}
+
+# live_conflict ID RUNDIR OLD FILES STEP: a live lane's replay conflicted
+# (aborted in the throwaway worktree): its HEAD must still be OLD, and its
+# agent and the dispatch holder get one line each, once per HEAD and files
+# (state <ID>/lifetime/rebase-blocked): BLOCKED BY rebase conflict with
+# <sha> IN <lane>, BECAUSE <files> (owner msg 4fd9909e). <sha>: the newest
+# commit of the target that changes one of the files.
+live_conflict() {
+  local id="$1" d="$2" old="$3" files="$4" stamp="$R/$1/lifetime/rebase-blocked" to sha line ok=1 h
+  [ "$(git -C "$d" rev-parse HEAD 2>/dev/null)" = "$old" ] ||
+    echo "WARN $id HEAD is no longer ${old:0:10} after the aborted replay (the tick never wrote its folder: its agent moved it)" >&2
+  [ "$(cat "$stamp" 2>/dev/null)" != "$old $files" ] || return 0
+  to="origin/$br"
+  [[ "$5" != *upstream* ]] || to="$(git -C "$d" rev-parse --abbrev-ref '@{u}' 2>/dev/null || echo "origin/$br")"
+  sha="$(git -C "$d" log -1 --format=%h "HEAD..$to" -- ${files:+$(tr ',' ' ' <<<"$files")} 2>/dev/null)"
+  line="BLOCKED BY rebase conflict with ${sha:-$to} IN $id ($(git -C "$d" symbolic-ref -q --short HEAD)), BECAUSE ${files:-the replay stopped (no conflicted path read)}"
+  echo "$id $line"
+  h="$(holder_id)"
+  send_note "$id" "$line" || ok=0
+  [ "$h" = "$id" ] || send_note "$h" "$line" || ok=0
+  [ "$ok" = 0 ] || { mkdir -p "${stamp%/*}" && echo "$old $files" >"$stamp"; }
+}
+
+# The lane's index.lock and the index the tick writes under it (live_move):
+# drop_lock removes both whatever happens, on TERM too (the trap below).
+held_lk=""; held_ti=""; held_d=""
+held_commit=0
+drop_lock() {
+  [ -z "$held_ti" ] || as_owner "$held_d" rm -f "$held_ti" "$held_ti.lock" 2>/dev/null || true
+  if [ -n "$held_lk" ] && [ "$held_commit" = 1 ]; then
+    # the new index is in index.lock already, the branch moved: finish it
+    as_owner "$held_d" mv -f "$held_lk" "${held_lk%.lock}" 2>/dev/null || as_owner "$held_d" rm -f "$held_lk" 2>/dev/null || true
+  elif [ -n "$held_lk" ]; then as_owner "$held_d" rm -f "$held_lk" 2>/dev/null || true; fi
+  held_lk=""; held_ti=""; held_commit=0
+  return 0
+}
+
+# lm_say LINE: live_move's line, printed and kept in lm_line (it runs in the
+# tick's own shell, never in $(...), so its lock goes with the EXIT trap).
+lm_line=""
+lm_say() { lm_line="$1"; echo "$1"; }
+
+# live_move ID RUNDIR OLD REF NEW BEHIND VENDOR: a live agent's folder moved
+# from OLD to the replayed NEW (SPL-9520), only under the lock its own git
+# takes for every index write, <git dir>/index.lock, taken by O_EXCL like
+# git's: while the tick holds it the agent's git add, commit, checkout,
+# reset, rebase or merge refuses ("index.lock: File exists") and writes
+# nothing. Every check of live_unsafe is read again under it. The files move
+# by git's own two-tree `read-tree -m -u OLD NEW` (what git checkout runs:
+# every path is checked before one is written; a file the agent changed or
+# an untracked one in the way refuses it) on a copy of the index, the branch
+# by `update-ref <ref> NEW OLD` (refused when the branch moved meanwhile:
+# the files go back by the reverse read-tree), and the new index is put in
+# place as git puts its own, renamed over index.lock, then over index. Never
+# a reset, stash, checkout or push; nothing but the lane's own branch. rc 0
+# moved, 2 skipped, 4 PERM.
+live_move() {
+  local id="$1" d="$2" old="$3" ref="$4" new="$5" x why err gd lk ti back
+  if x="$(in_way "$d" "$new")"; then lm_say "SKIP $id an ignored file is in the way at $x (not moved, nothing written)"; return 2; fi
+  if x="$(unwritable "$d" "$new")"; then
+    lm_say "PERM $id move to the rebased commit as $(stat -c %U "$d"): $x is not writable (not moved, nothing written)"; return 4
+  fi
+  # no commit of the branch is lost: each one is in NEW by its patch id
+  if ! x="$(git -C "$d" cherry "$new" "$old" 2>/dev/null)" || grep -q '^+' <<<"$x"; then
+    lm_say "SKIP $id the replay does not hold every commit of the branch (git cherry): not moved, nothing written"; return 2
+  fi
+  gd="$(git -C "$d" rev-parse --absolute-git-dir 2>/dev/null)" || { lm_say "SKIP $id no git dir (not moved)"; return 2; }
+  lk="$gd/index.lock"; ti="$gd/lane-rebase-index.$$"; held_d="$d"
+  # shellcheck disable=SC2016 # the owner's shell expands it
+  if ! as_owner "$d" bash -c 'set -o noclobber; : >"$1"' _ "$lk" 2>/dev/null; then
+    lm_say "SKIP $id its index.lock is held: its git runs (not moved, nothing written)"; return 2
+  fi
+  held_lk="$lk"
+  if why="$(live_unsafe "$d" "$id" "$7" locked)"; then
+    drop_lock; lm_say "SKIP $id $why, read again under its index.lock (not moved, nothing written)"; return 2
+  fi
+  if [ "$(git -C "$d" rev-parse HEAD)" != "$old" ] || [ "$(git -C "$d" symbolic-ref -q HEAD)" != "$ref" ]; then
+    drop_lock; lm_say "SKIP $id its HEAD moved while the tick ran (not moved, nothing written)"; return 2
+  fi
+  if ! err="$(as_owner "$d" cp "$gd/index" "$ti" 2>&1)"; then
+    drop_lock; lm_say "PERM $id copy of its index as $(stat -c %U "$d"): $(head -1 <<<"$err") (not moved, nothing written)"; return 4
+  fi
+  held_ti="$ti"
+  local k=(as_owner "$d" env LC_ALL=C GIT_INDEX_FILE="$ti" git -C "$d" -c core.hooksPath=/dev/null)
+  if ! err="$("${k[@]}" read-tree -m -u "$old" "$new" 2>&1)"; then
+    drop_lock
+    if grep -qiE "$KEPT|untracked working tree file|not uptodate" <<<"$err"; then
+      lm_say "SKIP $id its folder changed while the tick ran (git refused the move: $(head -1 <<<"$err"); nothing written)"; return 2
+    fi
+    lm_say "SKIP $id the move failed: $(head -1 <<<"$err"); its branch and index are at ${old:0:10}, check its files"
+    send_note "$id" "REBASE-STOPPED: the box's move of your folder to the rebased ${new:0:10} failed ($(head -1 <<<"$err")). Your branch and index are unchanged at ${old:0:10}; run git status before you go on (SPL-9520)." || true
+    return 2
+  fi
+  if ! err="$(as_owner "$d" env LC_ALL=C git -C "$d" update-ref -m "lane-rebase-tick: rebased onto origin/$br (SPL-9520)" "$ref" "$new" "$old" 2>&1)"; then
+    # its branch moved (a ref write takes no index.lock): the files go back
+    if back="$("${k[@]}" read-tree -m -u "$new" "$old" 2>&1)"; then x="its files are back at ${old:0:10}"
+    else
+      x="its files could NOT be put back ($(head -1 <<<"$back"))"
+      send_note "$id" "REBASE-STOPPED: your branch moved while the box rebased your folder; the box could not put the files of ${old:0:10} back ($(head -1 <<<"$back")). Run git status and keep any change of yours (SPL-9520)." || true
+    fi
+    drop_lock; lm_say "SKIP $id its branch moved while the tick ran ($(head -1 <<<"$err")); $x (not moved)"; return 2
+  fi
+  if ! err="$(as_owner "$d" mv -f "$ti" "$lk" 2>&1)"; then
+    drop_lock
+    lm_say "SKIP $id moved to ${new:0:10} but its index could not be written ($(head -1 <<<"$err")): its index is ${old:0:10}'s"
+    send_note "$id" "REBASE-STOPPED: the box moved your branch to the rebased ${new:0:10} (from ${old:0:10}) and its files, but could not write the index. Run 'git reset -q' (it keeps every file) and check git status (SPL-9520)." || true
+    return 2
+  fi
+  held_ti=""; held_commit=1
+  if ! err="$(as_owner "$d" mv -f "$lk" "$gd/index" 2>&1)"; then
+    held_commit=0; drop_lock
+    lm_say "SKIP $id moved to ${new:0:10} but its index could not be put in place ($(head -1 <<<"$err")): its index is ${old:0:10}'s"
+    send_note "$id" "REBASE-STOPPED: the box moved your branch to the rebased ${new:0:10} (from ${old:0:10}) and its files, but could not put the index in place. Run 'git reset -q' (it keeps every file) and check git status (SPL-9520)." || true
+    return 2
+  fi
+  held_lk=""; held_commit=0
+  lm_say "REBASED $id ${old:0:10}..${new:0:10} behind=$6 (its agent is alive; moved under its index.lock)"
+}
+
+# live_rebase ID RUNDIR BEHIND UP-AHEAD VENDOR: a lane whose agent is alive
+# (SPL-9520; before it the tick wrote none, SPL-8296): replayed and moved
+# only when live_unsafe finds nothing, before the replay and again under the
+# lock (live_move). A conflict: aborted in the throwaway worktree, one
+# BLOCKED line (live_conflict). rc as rebase_lane.
+live_rebase() {
+  local id="$1" d="$2" why old ref key rc=0
+  if why="$(live_unsafe "$d" "$id" "$5")"; then echo "SKIP $id its agent is alive and its folder may not be written now: $why"; return 2; fi
+  if [ "$dry" = 1 ]; then echo "WOULD-REBASE $id behind=$3 upstream_ahead=$4 (its agent is alive)"; return 0; fi
+  old="$(git -C "$d" rev-parse HEAD)"; ref="$(git -C "$d" symbolic-ref -q HEAD)"
+  key="$old $(git -C "$d" rev-parse -q --verify "origin/$br") $(git -C "$d" rev-parse -q --verify "${ref#refs/heads/}@{u}" 2>/dev/null || true)"
+  recalled "$id" "$key" "$old" "$3" || { rc=$?; [ "$rc" = 1 ] || return "$rc"; rc=0; }
+  replay "$id" "$d" "$old" "$ref" "$4" "$key" || {
+    rc=$?; [ "$rc" = 4 ] && return 4
+    rc=0; replay_failed "$id" "$d" "$r_step" "$r_err" "$key" "$old" "$3" || rc=$?
+    [ "$rc" != 3 ] || live_conflict "$id" "$d" "$old" "$r_files" "$r_step"
+    return "$rc"
+  }
+  live_move "$id" "$d" "$old" "$ref" "$r_new" "$3" "$5" || rc=$?
+  case "$rc" in
+    4) remember "$id" "$key" 4 move "$lm_line" ;;
+    2) [[ "$lm_line" != "SKIP $id an ignored file is in the way"* ]] || remember "$id" "$key" 2 move "$lm_line" ;;
+  esac
+  return "$rc"
 }
 
 # live_ids LANES -> the live lanes of the fleet (lane map) and of this box
@@ -708,27 +1087,47 @@ overlap() {
   [ "$dry" = 1 ] || { mkdir -p "${seen%/*}" && printf '%s' "$cur" >"$seen"; }
 }
 
-trap drop_tw EXIT
+lt="$(mktemp)"
+trap 'drop_tw; drop_lock; rm -f "$lt"' EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 lanes="$(live_lanes)"
 [ "$dry" = 1 ] || { fetch_repos "$(cut -f1,2 <<<"$lanes")"; sweep_tw "$(cut -f1,2 <<<"$lanes")"; }
 live="$(live_ids "$lanes")"
-n=0; reb=0; skp=0; cfl=0; prm=0; ovl=0; bs=""
-while IFS=$'\t' read -r id rundir alive; do
+n=0; reb=0; lreb=0; skp=0; cfl=0; prm=0; ovl=0; bs=""; rep=""
+while IFS=$'\t' read -r id rundir alive vendor src; do
   [ -n "$id" ] || continue
   m="$(behind "$rundir")" || continue
   read -r a b up <<<"$m"
   [ "$a" -gt 0 ] || continue
   n=$((n + 1)); bs+="$b"$'\n'
+  quiet_to=""; [ "$src" = reg ] || quiet_to="$id"
+  lmode=gone; [ "$alive" != 1 ] || lmode=live
   if [ "$b" -gt 0 ] || [ "$up" -gt 0 ]; then
-    if [ "$alive" = 1 ]; then
-      echo "SKIP $id its agent is alive (it rebases itself; the tick writes no live lane, SPL-8296)"; skp=$((skp + 1))
+    rc=0
+    # the steps run in this shell (their lock and throwaway worktree go with
+    # the EXIT trap); their lines through a file, for the report below
+    if [ "$src" = retired-old ]; then
+      echo "SKIP $id retired more than $rdays days ago (workdirs.tsv; LANE_REBASE_RETIRED_DAYS): not rebased" >"$lt"; rc=2
+    elif [ "$alive" = 1 ]; then live_rebase "$id" "$rundir" "$b" "$up" "$vendor" >"$lt" || rc=$?
     elif [ "$alive" = 2 ]; then
-      echo "PERM $id $(alive "$id" "$rundir" || true) (its agent may be alive: not rebased, nothing written)"; prm=$((prm + 1))
-    else
-      rc=0; rebase_lane "$id" "$rundir" "$b" "$up" || rc=$?
-      case "$rc" in 0) reb=$((reb + 1)) ;; 2) skp=$((skp + 1)) ;; 4) prm=$((prm + 1)) ;; *) cfl=$((cfl + 1)) ;; esac
+      echo "PERM $id $(alive "$id" "$rundir" || true) (its agent may be alive: not rebased, nothing written)" >"$lt"; rc=4
+    else rebase_lane "$id" "$rundir" "$b" "$up" >"$lt" || rc=$?
+    fi
+    cat "$lt"
+    case "$rc" in
+      0) reb=$((reb + 1)); [ "$lmode" != live ] || [ "$dry" = 1 ] || lreb=$((lreb + 1)) ;;
+      2) skp=$((skp + 1)) ;; 4) prm=$((prm + 1)) ;; *) cfl=$((cfl + 1)) ;;
+    esac
+    # step 7 (SPL-9520): one line per branch still behind the trunk
+    if [ "$b" -gt 0 ] && { [ "$rc" != 0 ] || [ "$dry" = 1 ]; }; then
+      why="$(grep -m1 -E "^(SKIP|PERM|CONFLICT|WOULD-REBASE) $id " "$lt" | sed "s/^[A-Z-]* $id //")"
+      case "$rc.$src.$lmode" in
+        0.*) k="dry-run" ;; 3.*) k=conflict ;; 4.*) k=perm ;; *".retired-old."*) k=retired ;;
+        *.live) k=unsafe ;; *) k=gone ;;
+      esac
+      [ "$src" != retired ] || k="$k, retired"
+      rep+="BEHIND $id $(git -C "$rundir" symbolic-ref -q --short HEAD || echo '(detached)') behind=$b why=$k: $why"$'\n'
     fi
   fi
   [ "$alive" = 1 ] || continue
@@ -740,7 +1139,8 @@ while IFS=$'\t' read -r id rundir alive; do
   ovl=$((ovl + $(grep -c . <<<"$ol")))
   send_note "$id" "Other lanes' in-flight branches change files your branch changes (SPL-8237); compare scopes and talk to that lane before you go on:"$'\n'"$ol" || true
 done <<<"$lanes"
-printf '%s' "$bs" | sort -n | awk -v n="$n" -v r="$reb" -v s="$skp" -v c="$cfl" -v o="$ovl" -v p="$prm" '
+printf '%s' "$rep"
+printf '%s' "$bs" | sort -n | awk -v n="$n" -v r="$reb" -v s="$skp" -v c="$cfl" -v o="$ovl" -v p="$prm" -v l="$lreb" '
   NF { b[++i] = $1 }
   END { med = n ? (n % 2 ? b[(n + 1) / 2] : int((b[n / 2] + b[n / 2 + 1]) / 2)) : 0
-        printf "lanes=%d rebased=%d skipped=%d conflicts=%d overlaps=%d median_behind=%d max_behind=%d perms=%d\n", n, r, s, c, o, med, n ? b[n] : 0, p }'
+        printf "lanes=%d rebased=%d skipped=%d conflicts=%d overlaps=%d median_behind=%d max_behind=%d perms=%d live_rebased=%d\n", n, r, s, c, o, med, n ? b[n] : 0, p, l }'

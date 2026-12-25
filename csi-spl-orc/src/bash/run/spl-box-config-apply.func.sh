@@ -62,13 +62,15 @@ _bca_file() {
 
 # _bca_valid <spool.env>: each line is KEY=VALUE of the schema, once, and every
 # `must` key is there. Every fault is printed, never a value.
+# <sp> in a regex is one plain space: read splits the row on blanks, and
+# [[:blank:]] would take the TAB that a reader splitting on " " does not.
 _bca_valid() {
   local s="${BOX_CONFIG_SCHEMA:-$PROJ_PATH/cnf/box-config/box-config.schema}" k must re _ line v bad=0
   local -A rx=() need=() seen=()
   [[ -r "$s" ]] || { _bca_say "FATAL cannot read the schema $s"; return 1; }
   while read -r k must re _; do
     [[ -z "$k" || "$k" == \#* ]] && continue
-    rx[$k]="$re"; [[ "$must" == must ]] && need[$k]=1
+    rx[$k]="${re//<sp>/ }"; [[ "$must" == must ]] && need[$k]=1
   done <"$s"
   ((${#rx[@]})) || { _bca_say "FATAL the schema $s has no key"; return 1; }
   while IFS= read -r line; do

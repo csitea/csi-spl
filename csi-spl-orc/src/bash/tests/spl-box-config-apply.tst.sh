@@ -16,7 +16,8 @@
 #   7. the schema has every key box-config.sh knows and the readers of box.env
 #      (spl_box_key, spl_file_stream_boxenv) name
 #   8. a key whose value holds a space (FILE_STREAMS_HUBS): written, read back
-#      whole by its own reader, check green; without it in the file: EXTRA
+#      whole by its own reader, check green; without it in the file: EXTRA; a TAB
+#      in place of the space: refused
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -116,6 +117,12 @@ fresh; echo 'FILE_STREAMS_FOLDERS=/var/log $HOME/app/log' >>"$F"; out="$(act BOX
 [[ $rc -eq 0 ]] && pass "8. FILE_STREAMS_FOLDERS, two folders: taken" || fail "8. folders (rc $rc: $out)"
 for v in 's3cret' '/var/log s3cret' '/var/log ' '/var/log,/srv' '/var/*'; do
   fresh; echo "FILE_STREAMS_FOLDERS=$v" >>"$F"; no "FILE_STREAMS_FOLDERS '$v'" 'value of FILE_STREAMS_FOLDERS does not match'
+done
+# The folders' reader splits on a plain space only: a TAB would lose both folders.
+for kv in $'FILE_STREAMS_HUBS=dev\tprd' $'FILE_STREAMS_FOLDERS=/var/log\t/srv/s3cret'; do
+  k="${kv%%=*}"; v="${kv#*=}"; fresh; echo "$kv" >>"$F"; out="$(act BOX_CONFIG_CMD=check-all)"; rc=$?
+  [[ $rc -eq 1 ]] && grep -q "the value of $k does not match" <<<"$out" && ! grep -qF -e "$v" -e s3cret <<<"$out" \
+    && pass "8. $k, a TAB between two values: check-all refuses it, value not printed" || fail "8. $k TAB (rc $rc: $out)"
 done
 (( fails == 0 )) && { echo "ALL PASS"; exit 0; }
 echo "$fails FAILED"; exit 1

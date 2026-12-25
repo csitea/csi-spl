@@ -1,7 +1,7 @@
 # The keys a box's own config file (<overlay>/boxes/<box>/spool.env) may hold,
 # read by do_spl_box_config_apply (SPL-9201, spec 058 section 11.6). One key per
 # line: KEY, `must` or `may`, the regex its whole value matches (no spaces: a
-# space inside a value is [[:blank:]]), then what it is. A key missing here is
+# plain space inside a value is <sp>, no TAB), then what it is. A key missing here is
 # refused: add its row with the code that reads it. No secret is ever a key of this file.
 SPOOL_BOX_TAG            must  [a-z0-9][a-z0-9-]{0,31}                   the box's tag, unique in the fleet
 SPOOL_DESK_BOX           must  [a-z0-9][a-z0-9-]{0,31}                   the box's desk id on the hub
@@ -49,5 +49,5 @@ SPL_BOX_OVERLAY          may   /[A-Za-z0-9._/-]+                         the che
 BOX_CLASS                may   (pc|satellite)                           the package and OS file set of the box
 SPOOL_FLEET_PROXY        may   [A-Za-z0-9@-]+                            the agent that relays the fleet's messages
 ISSUE_LANE_ORPHANS       may   [01]                                      1: the issue closer sweeps lane orphans here
-FILE_STREAMS_HUBS        may   (dev|prd|dev[[:blank:]]prd|prd[[:blank:]]dev) the hub envs the file streams feed, no quotes (spec 160)
-FILE_STREAMS_FOLDERS     may   (/|[$]HOME/)[A-Za-z0-9._/-]+([[:blank:]](/|[$]HOME/)[A-Za-z0-9._/-]+)* the folders a web glob may reach, no quotes (spec 160 3.8.2)
+FILE_STREAMS_HUBS        may   (dev|prd|dev<sp>prd|prd<sp>dev) the hub envs the file streams feed, no quotes (spec 160)
+FILE_STREAMS_FOLDERS     may   (/|[$]HOME/)[A-Za-z0-9._/-]+(<sp>(/|[$]HOME/)[A-Za-z0-9._/-]+)* the folders a web glob may reach, no quotes (spec 160 3.8.2)

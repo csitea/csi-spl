@@ -238,6 +238,7 @@
 # (n=1, 2026-12-24, local), until a refresh measures CI.
 # issue-attachments (SPL-9233) is new: 20 s, estimated from issue-dialog-collapse, until a
 # refresh measures CI.
+# issues-bulk-fields (SPL-9423) is new: 6 s, its one runner line on a generated mock bundle (n=1, 2026-12-25, local), until a refresh measures CI.
 tests/e2e/about-page.test.mjs 7
 tests/e2e/act-as.test.mjs 13
 tests/e2e/add-to-note.test.mjs 138
@@ -389,6 +390,7 @@ tests/e2e/issue-mirrored-comments.test.mjs 6
 tests/e2e/issue-my-notes.test.mjs 4
 tests/e2e/issue-parent-search.test.mjs 7
 tests/e2e/issue-path.test.mjs 19
+tests/e2e/issues-bulk-fields.test.mjs 6
 tests/e2e/issues-bulk-shift.test.mjs 6
 tests/e2e/issues-channel.test.mjs 120
 tests/e2e/issues-checkbox-header.test.mjs 4

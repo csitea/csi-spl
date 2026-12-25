@@ -42,6 +42,10 @@
 # @description A queued row whose brief waits on a prerequisite (spec 157 4.2,
 # @description SPAWN_AFTER) gets one HELD line naming it and why, or one RELEASED
 # @description line once it has landed (spl_spawn_q_afters, SPL-6701).
+# @description Its first line says what is left of the priority-1 discussions
+# @description (SPL-9515): while one has an unfinished issue, only priority-1
+# @description rows start. A review seat, takeover, rewrite or LAND row of such
+# @description an issue counts as priority 1: PRIO reads "1 (row: 3)".
 # @description The order is the hub's (priority, then class, then time in
 # @description line: spec 150 3.4, poll Q5 A); the placer
 # @description may take a lower row to keep the bands (do_spl_spawn_place).
@@ -56,14 +60,16 @@
 #------------------------------------------------------------------------------
 
 do_spl_spawn_queue() {
-  local fmt="${SPAWN_QUEUE_FORMAT:-table}" rows share
+  local fmt="${SPAWN_QUEUE_FORMAT:-table}" raw rows share
   [[ "$fmt" =~ ^(table|json)$ ]] || { do_log "FATAL SPAWN_QUEUE_FORMAT must be table or json"; return 1; }
   spl_spawn_q_init || return 1
-  rows="$(spl_spawn_q_rows)" || { do_log "FATAL the hub did not answer: the spawn queue lives there (rdb 0180)"; return 1; }
+  raw="$(spl_spawn_q_raw)" && rows="$(spl_spawn_q_rows_of "$raw")" || { do_log "FATAL the hub did not answer: the spawn queue lives there (rdb 0180)"; return 1; }
   if [[ "$fmt" == json ]]; then
-    jq -c --arg f "$LANE_FLEET" '{fleet: $f, queue: .}' <<<"$rows"
+    jq -c --arg f "$LANE_FLEET" --argjson o "$(spl_spawn_q_p1_open_of "$raw")" '{fleet: $f, p1_open: $o, queue: .}' <<<"$rows"
     return 0
   fi
+  spl_spawn_q_p1_open_text "$(spl_spawn_q_p1_open_of "$raw")"
+  echo "PRIO-01: ${REPLY:-no priority-1 discussion has an unfinished issue}${REPLY:+: only priority-1 rows start}"
   # -c 1000: util-linux 2.39 column (ubuntu-latest) drops every column past
   # 80 characters when stdout is no tty, so a pipe or a CI log lost SUMMARY.
   jq -r --argjson k "$(spl_spawn_q_blockers "$rows")" '
@@ -72,6 +78,7 @@ do_spl_spawn_queue() {
     (["POS", "PRIO", "CLASS", "ASK", "FROM", "AGE", "IN LINE", "PLACEMENT", "TOPIC", "SUMMARY"] | @tsv),
     (.[] | [ (if .state == "acked" then "placing" else "\(.position)/\(.queue_len)" end),
              ((.priority // null | if type == "number" and . >= 1 and . <= 5 then tostring else "-" end)
+              + (if has("row_priority") then " (row: \(.row_priority // "-"))" else "" end)
               + (if (.blocks // 0) > 0 then " blocks: \(.blocks)" else "" end)),
              ((.class // "" | if . == "" then "?" else . end) + (if (.flag // "") != "" then "+" + .flag else "" end)
               + (.ask_id as $i | if $k | index($i) then "+blocker" else "" end)), .ask_id[0:8], .from,
@@ -199,18 +206,82 @@ spl_spawn_q_init() {
   return 0
 }
 
+# The hub's list of the orch role, its raw answer: the asks and, beside them,
+# p1_open, what is left of the priority-1 discussions (SPL-9515).
+spl_spawn_q_raw() {
+  spl_asks_hub list --fleet "$LANE_FLEET" --role orch 2>"${ASKS_ERR:-/dev/null}"
+}
+
 # The waiting spawn requests of the orch role as a JSON array: the placing
 # ones (acked, with enqueued_at) first, then the queue by position. wait_s is
 # the time in line, on this machine's clock against the hub's enqueued_at.
 spl_spawn_q_rows() {
-  local out now
+  local out
+  out="$(spl_spawn_q_raw)" || return 1
+  spl_spawn_q_rows_of "$out"
+}
+
+# spl_spawn_q_rows of the hub answer RAW; ANY = every ask of it, whatever its
+# state (the claim judges an ask that is not queued too). SPL-9515: each row
+# carries p1_open ({discussions, issues}, null = not read), so every reader of
+# the rows judges on the same answer; and a row that counts as priority 1
+# (spl_spawn_q_p1_promote) reads priority 1, its own in row_priority.
+spl_spawn_q_rows_of() {  # RAW [any]
+  local now open rows
   now="$(date -u +%s)"
-  out="$(spl_asks_hub list --fleet "$LANE_FLEET" --role orch 2>"${ASKS_ERR:-/dev/null}")" || return 1
-  jq -e -c --argjson now "$now" '
+  open="$(spl_spawn_q_p1_open_of "$1")"
+  rows="$(jq -e -c --argjson now "$now" --argjson o "$open" --arg any "${2:-}" '
     def secs: if . == null or . == "" then null else (sub("\\.[0-9]+"; "") | fromdateiso8601) end;
-    [.asks[] | select(.state == "queued" or (.state == "acked" and (.enqueued_at // "") != ""))
-     | . + {wait_s: ((.enqueued_at | secs) as $e | if $e == null then null else $now - $e end)}]
-    | sort_by((if .state == "acked" then 0 else 1 end), (.position // 0))' <<<"$out" 2>/dev/null
+    [.asks[] | select($any == "any" or .state == "queued" or (.state == "acked" and (.enqueued_at // "") != ""))
+     | . + {wait_s: ((.enqueued_at | secs) as $e | if $e == null then null else $now - $e end),
+            p1_open: ($o | if . == null then null else {discussions, issues} end)}]
+    | sort_by((if .state == "acked" then 0 else 1 end), (.position // 0))' <<<"$1" 2>/dev/null)" || return 1
+  if jq -e '.issues > 0' >/dev/null 2>&1 <<<"$open"; then spl_spawn_q_p1_promote "$rows" "$open"; else printf '%s\n' "$rows"; fi
+}
+
+# The hub answer RAW's p1_open object, "null" when it has none or one that
+# does not read (an older hub, a failed read there): never "none left".
+# SPAWN_PLACE_P1_OPEN replaces it in tests only (SPOOL_TEST=1): the gate has
+# no switch (owner order).
+spl_spawn_q_p1_open_of() {  # RAW
+  local raw="$1"
+  [[ "${SPOOL_TEST:-}" != 1 || -z "${SPAWN_PLACE_P1_OPEN:-}" ]] || raw="{\"p1_open\": $SPAWN_PLACE_P1_OPEN}"
+  jq -c '.p1_open | if type == "object" and ([.discussions, .issues] | all(type == "number" and . >= 0)) and ([.topics, .keys] | all(type == "array")) then . else null end' <<<"$raw" 2>/dev/null | grep . || printf 'null'
+}
+
+# REPLY = what OPEN (spl_spawn_q_p1_open_of, or a row's p1_open) leaves to
+# finish, "" when nothing.
+spl_spawn_q_p1_open_text() {  # OPEN
+  REPLY="$(jq -r 'if type != "object" then "the open issues of the priority-1 discussions could not be read (SPL-9515)"
+    elif .issues == 0 then "" else "\(.discussions) priority-1 discussion(s) with \(.issues) unfinished issue(s) left (SPL-9515)" end' <<<"$1" 2>/dev/null)" ||
+    REPLY="the open issues of the priority-1 discussions could not be read (SPL-9515)"
+}
+
+# ROWS with each review seat, takeover, rewrite or LAND row of an issue of
+# OPEN at priority 1, whatever its row says (SPL-9515): it is the work that
+# finishes a priority-1 discussion. The row is of such an issue by its
+# issue_key, the spl<N> in its slug, or its discussion. A LAND row is one by
+# its slug or its brief's heading (spl_spawn_place_land_brief, read only for
+# a row of such an issue).
+spl_spawn_q_p1_promote() {  # ROWS OPEN
+  local id slug ids=()
+  spl_spawn_q_place_load
+  while IFS=$'\x1f' read -r id slug; do
+    if [[ -n "$slug" ]]; then
+      spl_spawn_place_brief_r "$slug"
+      [[ -n "$REPLY" ]] && spl_spawn_place_land_brief "$REPLY" || continue
+    fi
+    ids+=("$id")
+  done < <(jq -r --argjson o "$2" "$(spl_spawn_place_prio_jq) $(spl_spawn_place_review_row_jq)"'
+    def rewriterow: rslug | test("-(rewrite|rw)(-[a-z])?(-r[0-9]+)?$");
+    ($o.keys | map({key: ., value: true}) | from_entries) as $k | ($o.topics | map({key: ., value: true}) | from_entries) as $t
+    | .[] | select(eprio != 1)
+    | select($k[.issue_key // ""] or $t[.discussion // "" | ascii_downcase]
+        or any(rslug | scan("(?:^|-)(spl)-?([0-9]+)(?=-|$)"); $k[(.[0] | ascii_upcase) + "-" + .[1]]))
+    | [.ask_id, (if (revrow and (rslug | test("-panel-seat-no-") | not)) or rewriterow then "" else rslug end)] | join("\u001f")' <<<"$1")
+  (( ${#ids[@]} > 0 )) || { printf '%s\n' "$1"; return 0; }
+  jq -c --argjson p "$(spl_spawn_place_json_ids "${ids[@]}")" \
+    'map(if (.ask_id as $i | $p | index($i)) != null then . + {row_priority: .priority, priority: 1} else . end)' <<<"$1"
 }
 
 # PRIO-01 FIRST, AND ALONE (owner HUM-10, 2026-12-17, SPL-8310): "DO NOT
@@ -239,9 +310,19 @@ spl_spawn_q_rows() {
 # the return). Before, 2 priority-1
 # rows held on unlanded After: keys froze 50 of 53 rows of the fleet for
 # 1 h 40 min (2026-12-18).
+# SPL-9515 (owner HUM-10, t1 587aedf5, 2026-12-25, msg 682cfe6f: "You should
+# not start anything prio non 1 unlesd you have finnished ALL of the prio 1
+# discussions with all of their topics"; msg d89c543a: "THIS IS THE DEFINITION
+# OF PRIO 1"): it also returns 0 while a priority-1 discussion has an
+# unfinished issue, with no priority-1 row queued, or only stuck ones: neither
+# the SPL-8402 exception nor the grace time lets a lower row through then.
+# SPL_SPAWN_P1_OPEN = what is left, "" when nothing, SPL_SPAWN_P1_UNREAD = 1
+# when the hub did not say (that holds too: the gate fails closed), and
+# SPL_SPAWN_P1_WHY = the whole reason a lower row waits.
 spl_spawn_q_p1_r() {  # ROWS
   local lines id slug row ahead="" stuck="" sids=""
   REPLY="" SPL_SPAWN_P1_EXEMPT="" SPL_SPAWN_P1_STUCK="" SPL_SPAWN_P1_STUCK_IDS=""
+  SPL_SPAWN_P1_OPEN="" SPL_SPAWN_P1_UNREAD="" SPL_SPAWN_P1_WHY="a queue row could not be read (SPL-8310)"
   SPL_SPAWN_P1_AHEAD="" SPL_SPAWN_P1_ROOM=""  # the rows of REPLY, one JSON a line, for spl_spawn_q_p1_room (SPL-9429)
   spl_spawn_q_place_load
   jq -e 'type == "array"' >/dev/null 2>&1 <<<"$1" ||
@@ -249,18 +330,33 @@ spl_spawn_q_p1_r() {  # ROWS
   lines="$(jq -r --argjson lock "$(spl_spawn_q_p1_lock)" "$(spl_spawn_q_eprio_jq) $(spl_spawn_q_p1_jq)"'[.[] | select(eprio == 1 and (.state == "queued" or (.state == "acked" and (.enqueued_at // "") != "" and spl_p1_placing($lock))))]
     | sort_by(.enqueued_at // "", .position // 0) | .[] | [.ask_id, (.placement // ""), tojson] | join("\u001f")' <<<"$1" 2>/dev/null)" ||
     { do_log "WARN PRIO-01 first (SPL-8310): a queue row could not be read: every row below priority 1 holds" >&2; REPLY="a queue row could not be read"; return 0; }
-  [[ -n "$lines" ]] || return 1
   while IFS=$'\x1f' read -r id slug row; do  # not a tab: IFS whitespace folds an empty placement
+    [[ -n "$id" ]] || continue
     if spl_spawn_q_p1_stuck "$row"; then
       stuck+="${stuck:+$'\n'}${id:0:8} (${slug:-no placement}): $REPLY"; sids+="${sids:+$'\n'}$id"
     else ahead+="${ahead:+, }${id:0:8} (${slug:-no placement})"; SPL_SPAWN_P1_AHEAD+="$row"$'\n'; fi
   done <<<"$lines"
   # shellcheck disable=SC2034 # read by spl_spawn_place_p1_hold, spl_spawn_place_p1_stuck_ids
   SPL_SPAWN_P1_STUCK="$stuck" SPL_SPAWN_P1_STUCK_IDS="$sids"
-  spl_spawn_q_p1_pre "$1"  # every priority-1 row's prerequisites, a stuck one's too (R7 c-839 W1); its helpers write REPLY
-  REPLY="$ahead"
-  [[ -n "$ahead" ]] || return 1
-  return 0
+  [[ -z "$lines" ]] || spl_spawn_q_p1_pre "$1"  # every priority-1 row's prerequisites, a stuck one's too (R7 c-839 W1); its helpers write REPLY
+  spl_spawn_q_p1_open_r "$1"
+  SPL_SPAWN_P1_WHY="${ahead:+priority-1 row(s) not started: $ahead (SPL-8310)}"
+  SPL_SPAWN_P1_WHY+="${SPL_SPAWN_P1_OPEN:+${ahead:+; }$SPL_SPAWN_P1_OPEN}"
+  REPLY="${ahead:-$SPL_SPAWN_P1_OPEN}"
+  [[ -n "$REPLY" ]]
+}
+
+# SPL_SPAWN_P1_OPEN and SPL_SPAWN_P1_UNREAD from the p1_open every row of
+# ROWS carries (spl_spawn_q_rows_of): no row, nothing to hold; a row without
+# it, or two that differ, was not read.
+spl_spawn_q_p1_open_r() {  # ROWS
+  local o REPLY
+  if [[ "${SPOOL_TEST:-}" == 1 && -n "${SPAWN_PLACE_P1_OPEN:-}" ]]; then o="$(spl_spawn_q_p1_open_of "")"
+  else o="$(jq -c 'if length == 0 then {discussions: 0, issues: 0} else [.[].p1_open] | unique | if length == 1 then .[0] else null end end' <<<"$1" 2>/dev/null)"; fi
+  spl_spawn_q_p1_open_text "${o:-null}"
+  SPL_SPAWN_P1_OPEN="$REPLY"
+  # shellcheck disable=SC2034 # read by spl_spawn_place_p1_hold
+  [[ "${o:-null}" != null ]] || SPL_SPAWN_P1_UNREAD=1
 }
 
 # 0 = ROW, a queued priority-1 ask, cannot start, so it holds no other row
@@ -386,8 +482,12 @@ spl_spawn_q_p1_room() {
 # coding lane named -reviewer, an unflagged seat and a -r7 row stay held in
 # both. A brief not on this box: the claim passes the logged seat, the placer
 # still starts it only with its brief (spl_spawn_place_seat_past).
+# SPL-9515: never while a priority-1 discussion has an unfinished issue (the
+# later owner order, msg 682cfe6f); a review of such an issue is itself a
+# priority-1 row then (spl_spawn_q_p1_promote).
 spl_spawn_q_p1_review_pass() {  # ROW
   local REPLY
+  [[ -z "$SPL_SPAWN_P1_OPEN" ]] || return 1
   spl_spawn_q_p1_room || return 1
   jq -e "$(spl_spawn_place_review_row_jq)"' seatrow and ((landrow or takerow) | not)' >/dev/null 2>&1 <<<"$1" || return 1
   jq -e 'length > 0' >/dev/null 2>&1 <<<"$(spl_spawn_place_seats "[$1]")" || return 1

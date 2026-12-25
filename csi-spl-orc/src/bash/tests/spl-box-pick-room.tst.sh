@@ -16,12 +16,15 @@
 #          8. a review seat keeps its bypass; 9. no cpu_pct -> judged as before;
 #          10. a cordoned box with room is never picked; 11. PSI when the sample
 #          carries it; 12. a bad floor is FATAL; 13. the live cnf reads;
-#          14. idle is 100 - cpu_pct only, load5 is not judged (SPL-8700); 15. a box past its overflow mark is never the pick;
+#          14. idle is 100 - cpu_pct only, load5 is not judged (SPL-8700); 15. a
+#          box with free CPU is picked at its load overflow mark too (SPL-9353);
 #          16. no cpu_pct keeps the old caps (R7 W1); 17. a box's own
 #          min_idle_pct from the private overlay; 18. a pin to a NO ROOM box
 #          is held (R7 W2); 19. a logged review seat passes the real room
 #          hold in the placer, its class is "no free capacity" (R7 r3 W1);
-#          20. a box with its own min_idle_pct holds a review seat too.
+#          20. a box with its own min_idle_pct holds a review seat too;
+#          21. a fresh CPU figure decides, not the load; a missing or old one
+#          leaves it to the load, and every other hold stays (SPL-9353).
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -57,11 +60,11 @@ cnf() {
   [[ -z "${2:-}" ]] || printf '      per_box: %s\n' "$2" >>"$T/cnf.yaml"
   [[ -z "${1:-}" ]] || printf '      room: %s\n' "$1" >>"$T/cnf.yaml"
 }
-# stats A_LOAD5 A_CPU_PCT|null A_MEM_KB B_LOAD5 B_CPU_PCT|null B_MEM_KB [A_EXTRA_JSON]: both boxes 32 cores
+# stats A_LOAD5 A_CPU_PCT|null A_MEM_KB B_LOAD5 B_CPU_PCT|null B_MEM_KB [A_EXTRA_JSON]: both boxes 32 cores, sampled now
 stats() {
-  jq -nc --argjson al "$1" --argjson ac "$2" --argjson am "$3" --argjson bl "$4" --argjson bc "$5" --argjson bm "$6" --argjson ax "${7:-{\}}" '
-    {rows: [({box: "box-a", at: "2026-12-17T10:00:00Z", load5: $al, cpus: 32, cpu_pct: $ac, mem_avail_kb: $am, disks: []} + $ax),
-            {box: "box-b", at: "2026-12-17T10:00:00Z", load5: $bl, cpus: 32, cpu_pct: $bc, mem_avail_kb: $bm, disks: []}], hours: []}' >"$T/stats.json"
+  jq -nc --arg at "$(date -u +%Y-%m-%dT%H:%M:%S.123456Z)" --argjson al "$1" --argjson ac "$2" --argjson am "$3" --argjson bl "$4" --argjson bc "$5" --argjson bm "$6" --argjson ax "${7:-{\}}" '
+    {rows: [({box: "box-a", at: $at, load5: $al, cpus: 32, cpu_pct: $ac, mem_avail_kb: $am, disks: []} + $ax),
+            {box: "box-b", at: $at, load5: $bl, cpus: 32, cpu_pct: $bc, mem_avail_kb: $bm, disks: []}], hours: []}' >"$T/stats.json"
 }
 # lanes NA NB: live task lanes on each box
 lanes() {
@@ -169,10 +172,10 @@ grep -q 'load5 25 on 25 cpus' <<<"$out" && fail "14. load5 still named in the ro
 stats 2 90 60000000 10 95 60000000 '{"cpus": 25}'; out="$(run)"
 want "14. CONTROL cpu_pct 90 at load5 2: idle 10% is NO ROOM, by cpu_pct alone" hold 'box-a idle 10% < 15%'
 
-# 15. a box past its overflow mark is never the room pick (BOX_PICK_OVERFLOW=100:
-# the mark is its high, 75 %): box-a 25 % idle at 75 % load, box-b 15 % idle
+# 15. SPL-9353: at the overflow mark (BOX_PICK_OVERFLOW=100: the mark is its
+# high, 75 %) with 90 % idle: the CPU figure decides. RED on origin/master.
 stats 24 10 60000000 10 85 60000000; out="$(run BOX_PICK_OVERFLOW=100)"
-want "15. box-a at its overflow mark is not picked though more idle; box-b is" box-b
+want "15. box-a at its load overflow mark with 90% idle is picked" box-a 'idle 90% >= 15%'
 
 # 16. R7 W1: a sample with no cpu_pct (the bash collector's fallback) keeps the
 # old caps: the box's max_lanes and the per-core cap, as with the rule off
@@ -270,6 +273,30 @@ o="$(WHY="$WHY" SPL_PRIVATE_CNF="$T/overlay.yaml" seat claude:r7-reviewer box-a)
 printf 'box_pick:\n  - box-a min_idle_pct=20\n  - box-b min_idle_pct=20\n' >"$T/overlay.yaml"
 o="$(WHY="$WHY" SPL_PRIVATE_CNF="$T/overlay.yaml" seat claude:r7-reviewer)"
 [[ "$o" == HELD ]] && pass "20. both boxes set their own floor: the seat waits" || fail "20. both own: $o"
+
+# 21. SPL-9353: box-a at load 187 % (60 on 32), past its mark (75 % * 200 % =
+# 150 %). RED on origin/master: skipped with 70 % of its CPU free.
+MIN_AGO20="$(date -u -d '-20 min' +%Y-%m-%dT%H:%M:%SZ)"
+cnf "$ON"; lanes 0 0; stats 60 30 60000000 10 95 60000000; out="$(run)"
+want "21. box-a past its load mark with 70% idle takes the lane" box-a '^BOX box-a .* 187%  full .*  LOAD NOT JUDGED  <- pick'
+o="$(pin "$(grep '^BOX box-a ' <<<"$out")")"; rc=$?
+[[ $rc == 1 && -z "$o" ]] && pass "21. a row pinned to it is not held for the load" || fail "21. pin: rc=$rc $o"
+stats 60 30 60000000 10 95 60000000 "{\"at\": \"$MIN_AGO20\"}"; out="$(run)"
+want "21. a CPU figure 20 min old: the load decides, box-a is held" hold 'reason=no box with a sample is below its overflow mark'
+o="$(pin "$(grep '^BOX box-a ' <<<"$out")")"; rc=$?
+[[ $rc == 0 && "$o" == *"past its overflow mark"* ]] && pass "21. and so is a row pinned to it" || fail "21. pin old: rc=$rc $o"
+stats 60 null 60000000 10 95 60000000; out="$(run)"; want "21. no CPU figure: the load decides" hold 'reason=no box with a sample is below its overflow mark'
+stats 60 30 60000000 10 95 60000000 '{"at": "not a time"}'; out="$(run)"; want "21. an unreadable sample time counts as old" hold 'reason=no box with a sample is below its overflow mark'
+stats 60 95 60000000 10 95 60000000; out="$(run)"; want "21. under its idle floor: NO ROOM" hold 'box-a idle 5% < 15%'
+out="$(run BOX_PICK_REVIEW_SEAT=1)"; want "21. a review seat passes the floor, not the load of a box with no free CPU" box-b
+stats 60 30 $((4 * G)) 10 95 60000000; out="$(run)"; want "21. free CPU does not pass the memory floor" hold 'box-a mem 4 GB < 8 GB'
+stats 60 30 60000000 10 95 60000000; cnf "$ON" '{box-a: {max_lanes: 4}}'; lanes 4 0
+out="$(run)"; want "21. nor the box's lane cap" hold 'lanes 4/4 \(cap 4/box\), AT LANE CAP'; lanes 0 0
+cnf "$ON" '{box-a: {min_free_gb: 100}}'; out="$(run)"; want "21. nor a hold of its own limits (as HW THROTTLE)" hold 'MEM 57.2 GB free < 100 GB: not picked'
+grep -q 'LOAD NOT JUDGED' <<<"$out" && fail "21. a held box says its load is not judged" || pass "21. a held box keeps its load judged"
+cnf "$ON" '{box-a: {review_seat_overflow_pct: 0}}'; stats 60 30 60000000 10 40 60000000
+out="$(run BOX_PICK_REVIEW_SEAT=1)"; want "21. a box's own review-seat mark (0 = none) stands" box-b
+cnf; stats 60 30 60000000 60 30 60000000; out="$(run)"; want "21. CONTROL rule off: the load alone, both past -> hold" hold 'below its overflow mark'
 
 # 13. the live cnf reads and carries the switch
 LC="$REPO_ROOT/csi-spl-cnf/csi-spl/all.env.yaml"

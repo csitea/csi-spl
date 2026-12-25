@@ -1,7 +1,7 @@
 # Spec 157: Dispatch Automation — Deterministic Execution of Mechanical Dispatch Procedures
 
 **Feature ID**: `157-dispatch-automation` · **Status**: Draft v0.8 · **Epic**: SPL-2398 · **Issue**: SPL-3392  
-**Created**: 2026-10-25 · **Updated**: 2026-12-24 (v0.14: section 4.2, a row that cannot be judged is held, SPL-9342; v0.13 2026-12-20: section 4.3, a spawn-reply ends a placing row, the take re-reads its ask after the ack, SPL-8624; 2026-11-28 v0.12: section 4.2, the key never releases a shared row, never placed = held, a far lane = held until its review branch lands, SPL-6735; v0.11: section 4.2, a shared-issue row is judged by its own pushes, SPL-6721; v0.10: section 4.1 retired, spec 150 section 3.4.2 row B14, SPL-6622; v0.9: section 4.2, a held row alarms and is no supply, SPL-5897; v0.8: section 4.2, the dependent queue row, SPL-5874; v0.7 2026-11-14: section 4.1, the owner's prio word, SPL-5524; v0.6 2026-10-25: cross-vendor review feedback from `c-220@sat` resolving Z1–Z3) · **Lead**: a-213 · **Placement slug**: `c002-spec-157-dispatch-automation`  
+**Created**: 2026-10-25 · **Updated**: 2026-12-25 (v0.15: section 4.7, free CPU decides, not the load average, SPL-9353; 2026-12-24 v0.14: section 4.2, a row that cannot be judged is held, SPL-9342; v0.13 2026-12-20: section 4.3, a spawn-reply ends a placing row, the take re-reads its ask after the ack, SPL-8624; 2026-11-28 v0.12: section 4.2, the key never releases a shared row, never placed = held, a far lane = held until its review branch lands, SPL-6735; v0.11: section 4.2, a shared-issue row is judged by its own pushes, SPL-6721; v0.10: section 4.1 retired, spec 150 section 3.4.2 row B14, SPL-6622; v0.9: section 4.2, a held row alarms and is no supply, SPL-5897; v0.8: section 4.2, the dependent queue row, SPL-5874; v0.7 2026-11-14: section 4.1, the owner's prio word, SPL-5524; v0.6 2026-10-25: cross-vendor review feedback from `c-220@sat` resolving Z1–Z3) · **Lead**: a-213 · **Placement slug**: `c002-spec-157-dispatch-automation`  
 **Related Specs & Docs**:  
 - [SPEC-spool-fleet-roles.md](../../doc/md/SPEC-spool-fleet-roles.md) (Fleet roles, 3-minute SLA, routing rules, lease failover, owner go gates, and asks ledger)  
 - [spec 060 Role Rotation](../060-role-rotation/spec.md) (Hourly rotation, standby states, handoff files)  
@@ -736,6 +736,16 @@ Owner HUM-10, t1 66e16d99, form msg `25b9c79a` (2026-12-24T12:08:14Z): "May revi
 - **The barrier** (section 4.5) does not hold a passing seat (its row mark `_pp`).
 - **Log**: `INFO review seat past the ... hold: ask <id8> ...; it passes priority-1 row(s) <id8> (<placement>), no box has room for them (SPL-9429)`; the claim's line starts `INFO PRIO-01 first (SPL-9429): review row`.
 - **Test**: `csi-spl-orc/src/bash/tests/spl-spawn-place-p1-no-room.tst.sh` (red on origin/master `97b587d0f`: 10 FAIL; section 7 red on the round 1 head `6f6add8371`: 12 FAIL; green on the lane's tree).
+
+### 4.7 Free CPU decides, not the load average; the idle filler reads fields (SPL-9353)
+
+Owner HUM-10, 2026-12-18: "each box should be to the max". The load average counts waiting tasks, not processor time (spec 206 section 2.5.1), yet two steps still judged by it.
+
+- **The box pick** (`room_mark`, `csi-spl-orc/lib/bash/funcs/spl-box-room.func.sh`): with `env.box.pick.room.enabled`, a box whose CPU idle is at or over its `min_idle_pct` is not skipped for its load overflow mark (`BOX_PICK_OVERFLOW`). Its line then says `LOAD NOT JUDGED`, and the placer's pinned-row check (`spl_spawn_place_pin_full`) reads that field.
+- **The load is the fallback**: it decides when the sample has no `cpu_pct`, or is older than 900 s (`SPL_ROOM_CPU_MAX_S`, three sample ticks) or its time does not read; such a figure counts as none, so the old lane caps apply too. It also still decides for a review seat on a box under its idle floor, and on a box with its own `review_seat_overflow_pct`.
+- **Every other hold stays**: HW THROTTLE and HOLD, cordon, disk, memory floor, lane caps, CI-busy cap, weekly marks. No band value changed.
+- **The idle filler** (`spl_spawn_fill_pick`, `spl-spawn-fill.func.sh`) looked for the words "below its low mark" in the pick's reason. The free-capacity pick has another reason, so the filler queued nothing (119 such lines in one box's filler log on 2026-12-25). It now takes the box named by `pick=` and reads its `BOX` line: CPU busy (100 - idle), or the load% with no idle, below the band's low mark. The lanes per tick are counted from the same figure. `pick=hold` fills nothing.
+- **Tests**: `spl-box-pick-room.tst.sh` cases 15 and 21, `spl-spawn-fill.tst.sh` case 15 (two live ticks on a stub hub: an idle box gets one row, a full one none).
 
 ---
 

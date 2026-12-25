@@ -481,9 +481,10 @@ sample (spec 071 section 8.3.3), over the cores the sampler may run on, the
 same cores `cpus` counts: on a box with 32 cores whose agents are capped to
 25 the 7 others are not counted, which was the reason for the load5 term.
 load5 counts runnable and D-state tasks, not CPU time: load5 15.93 on 16
-cpus, read idle 0 % on a box whose live idle was 46-56 %. A box past its overflow
-mark is never the room pick, just as it is never a band pick (test 14: cpus
-25, cpu_pct 40, load5 25 has its 60 % idle; test 15: the overflow mark).
+cpus, read idle 0 % on a box whose live idle was 46-56 %. A box with that
+free CPU is not skipped for its load overflow mark either (SPL-9353, [spec
+157](../157-dispatch-automation/spec.md) section 4.7; test 14: cpus 25,
+cpu_pct 40, load5 25 has its 60 % idle; tests 15 and 21: the mark).
 
 **Undo.** `enabled: false` (or no key): the pick before SPL-8333, byte for
 byte (`orc/src/bash/tests/spl-box-pick-room.tst.sh` test 1, 48 cases per form).

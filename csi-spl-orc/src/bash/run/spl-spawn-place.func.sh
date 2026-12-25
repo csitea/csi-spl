@@ -1912,7 +1912,7 @@ spl_spawn_place_pin_full() {  # BOX [PICK_OUT]
     if (match($0, /lanes [0-9]+\/[0-9]+ \([^)]*\), AT LANE CAP: not picked/)) { printf "box %s %s", b, substr($0, RSTART, RLENGTH); exit 0 }
     if (match($0, /  NO ROOM \(/)) { r = substr($0, RSTART + 2); printf "box %s %s", b, substr(r, 1, index(r, "): not picked") + 12); exit 0 }
     if (/AT CAP/) { printf "box %s is at its CI-busy agent cap", b; exit 0 }
-    if (seen && hi > 0 && p >= hi * over / 100) { printf "box %s at %d%% is past its overflow mark (%d%%, %d%% of its high %d%%)", b, p, hi * over / 100, over, hi; exit 0 }
+    if (!/  LOAD NOT JUDGED/ && seen && hi > 0 && p >= hi * over / 100) { printf "box %s at %d%% is past its overflow mark (%d%%, %d%% of its high %d%%)", b, p, hi * over / 100, over, hi; exit 0 }
     exit 1 }' <<<"$line"
 }
 

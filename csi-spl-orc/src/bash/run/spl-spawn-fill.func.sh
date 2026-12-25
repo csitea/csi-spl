@@ -6,10 +6,13 @@
 # @description lanes from open issues; it never spawns, the placer
 # @description (do_spl_spawn_place) places. The rule's one home:
 # @description csi-spl-doc/doc/md/fleet-rules-index.md ("Idle filler"). One tick:
-# @description   1. GATE - the box pick (do_spl_box_pick) says a box is BELOW its
-# @description      LOW mark, and the spawn queue has 0 queued and 0 placing
+# @description   1. GATE - the box do_spl_box_pick picks is BELOW its LOW mark:
+# @description      its CPU busy share (100 - the idle on its BOX line), or its
+# @description      load% when the line has no idle (SPL-9353); and the spawn
+# @description      queue has 0 queued and 0 placing
 # @description   2. HOW MANY - enough lanes to bring that box up to its low mark,
-# @description      ceil((low% * cpus / 100 - load5) / SPAWN_FILL_CORES_PER_LANE)
+# @description      ceil((low% * cpus / 100 - cores in use) / SPAWN_FILL_CORES_PER_LANE),
+# @description      in use: busy% * cpus / 100, or load5 with no idle
 # @description      (one lane ~ one core, the first estimate), at most
 # @description      SPAWN_FILL_MAX per tick (default 1)
 # @description   3. CLASS - bug or feature by the live share (do_spl_spawn_share):
@@ -146,10 +149,13 @@ spl_spawn_fill_switch() {
   if [[ "$v" == true ]]; then printf on; else printf off; fi
 }
 
-# The picked box as JSON {box, load5, cpus, pct, low, why} when the box pick
-# says it is below its low mark; else one INFO line and 1.
+# The picked box as JSON {box, cpus, used, low, why} when it is below its low
+# mark; else one INFO line and 1. Judged by the fields of its BOX line, never
+# by the words of the pick's reason (SPL-9353: the free-capacity pick has
+# others, and the filler queued nothing): the CPU busy share when the line has
+# an idle figure, else the load%. used: the cores in use by the same figure.
 spl_spawn_fill_pick() {
-  local out line box row
+  local out line box row load5 cpus pct low what
   if [[ -n "${SPAWN_FILL_PICK_CMD:-}" ]]; then
     # shellcheck disable=SC2086 # a command line, split on purpose
     out="$($SPAWN_FILL_PICK_CMD 2>&1)"
@@ -157,21 +163,24 @@ spl_spawn_fill_pick() {
     out="$(timeout "${SPAWN_FILL_TIMEOUT:-60}" bash "$PROJ_PATH/run" -a do_spl_box_pick 2>&1)"
   fi
   line="$(grep -E '^pick=' <<<"$out" | tail -1)"
-  [[ "$line" =~ ^pick=([a-z0-9][a-z0-9-]*)\ reason=.*below\ its\ low\ mark ]] ||
+  [[ "$line" =~ ^pick=([a-z0-9][a-z0-9-]*)\ reason= ]] && box="${BASH_REMATCH[1]}" && [[ ! "$box" =~ ^(hold|nokind)$ ]] ||
     { do_log "INFO no box is below its low mark (${line:-the box pick said nothing}): nothing to fill" >&2; return 1; }
-  box="${BASH_REMATCH[1]}"
   row="$(grep -E "^BOX $box " <<<"$out" | tail -1)"
   [[ "$row" =~ load5\ ([0-9.]+)\ +cpus\ ([0-9]+)\ +([0-9]+)%.*band\ ([0-9]+)\.\. ]] ||
     { do_log "WARN the box pick names $box but its BOX line does not read: '$row'" >&2; return 1; }
-  jq -n -c --arg b "$box" --argjson l "${BASH_REMATCH[1]}" --argjson c "${BASH_REMATCH[2]}" \
-    --argjson p "${BASH_REMATCH[3]}" --argjson lo "${BASH_REMATCH[4]}" \
-    '{box: $b, load5: $l, cpus: $c, pct: $p, low: $lo, why: "\($b) is below its low mark (\($p)% < \($lo)%, load5 \($l) on \($c) cpus)"}'
+  load5="${BASH_REMATCH[1]}" cpus="${BASH_REMATCH[2]}" pct="${BASH_REMATCH[3]}" low="${BASH_REMATCH[4]}" what=load
+  [[ "$row" =~ \ idle\ ([0-9]+)%\ mem\  ]] && { pct=$((100 - BASH_REMATCH[1])); what=CPU; }
+  ((pct < low)) ||
+    { do_log "INFO no box is below its low mark ($box, the pick: $what $pct% busy >= $low%): nothing to fill" >&2; return 1; }
+  jq -n -c --arg b "$box" --argjson l "$load5" --argjson c "$cpus" --argjson p "$pct" --argjson lo "$low" --arg w "$what" \
+    '{box: $b, cpus: $c, low: $lo, used: (if $w == "CPU" then $p * $c / 100 else $l end),
+      why: "\($b) is below its low mark (\($w) \($p)% busy < \($lo)%, load5 \($l) on \($c) cpus)"}'
 }
 
 # How many lanes this tick: the cores to the low mark per lane, 1..SPAWN_FILL_MAX.
 spl_spawn_fill_count() {  # PICK
   jq -r --argjson per "${SPAWN_FILL_CORES_PER_LANE:-1}" --argjson max "$(spl_spawn_fill_max)" '
-    (((.low * .cpus / 100) - .load5) / $per | ceil) as $n | [([$n, $max] | min), 1] | max' <<<"$1"
+    (((.low * .cpus / 100) - .used) / $per | ceil) as $n | [([$n, $max] | min), 1] | max' <<<"$1"
 }
 
 # day | night (do_spl_rhythm_phase, spec 166 row B1; no hour arithmetic

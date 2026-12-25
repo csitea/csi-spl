@@ -110,7 +110,7 @@ chmod +x "$T/bin/send"
 # shellcheck disable=SC2016 # expanded by the stubs, not here
 {
   printf '#!/usr/bin/env bash\necho "{\\"lanes\\": ${LANES:-[]}}"\n' >"$T/bin/lanes"
-  printf '#!/usr/bin/env bash\necho "BOX box-desk  load5 ${LOAD5:-4.43}  cpus 16  ${PCT:-27}%%  under  band 50..85 (box)  <- pick"\necho "pick=${PICK:-box-desk reason=box-desk is the first box in order below its low mark (27%% < 50%%)}"\n' >"$T/bin/pick"
+  printf '#!/usr/bin/env bash\necho "BOX box-desk  load5 ${LOAD5:-4.43}  cpus 16  ${PCT:-27}%%  under  band 50..85 (box)${IDLE:+  idle $IDLE%% mem 40 GB}  <- pick"\necho "pick=${PICK:-box-desk reason=box-desk is the first box in order below its low mark (27%% < 50%%)}"\n' >"$T/bin/pick"
   printf '#!/usr/bin/env bash\necho "$LANE_MIX_KIND $LANE_MIX_SENSITIVE" >>"$MIX_LOG"\nif [ "$LANE_MIX_SENSITIVE" = 1 ]; then echo "pick=${MIX_SECRET:-qwen} launcher=/x-spawn"; else echo "pick=claude launcher=/claude-spawn kind=$LANE_MIX_KIND reason=main"; fi\n' >"$T/bin/mix"
   printf '#!/usr/bin/env bash\ncat "%s/issues.json"\n' "$T" >"$T/bin/issues"
 }
@@ -199,7 +199,7 @@ n3="$(fill SPAWN_FILL_MAX=10 LOAD5=7.5 MIX_SECRET=claude | grep -c '^PLAN')"
   pass "count: default max 1; 8 - 4.43 cores = 4 lanes at 1 core, 1 at 4 cores, 1 at load5 7.5" || fail "count: $n1 $n2 $n3"
 
 # 2. the gate ---------------------------------------------------------------------
-out="$(fill PICK='box-desk reason=box-desk is the first box in order below its high mark (55% < 85%), every box is at or above its low mark')"
+out="$(fill PCT=55 PICK='box-desk reason=box-desk is the first box in order below its high mark (55% < 85%), every box is at or above its low mark')"
 grep -q 'no box is below its low mark' <<<"$out" && ! grep -q PLAN <<<"$out" &&
   pass "gate: a box in band (below high, not low) -> nothing" || fail "gate high: $out"
 out="$(fill PICK='hold reason=no box with a sample is below its overflow mark')"
@@ -402,6 +402,32 @@ iss SPL-51 todo 3 '["feature"]' | jq -s '{result: {issues: .}}' >"$T/issues-13.j
 out="$(fill SPAWN_FILL_ISSUES_CMD="$T/bin/issues-13" HUB_DIR="$T/hub-13-empty" LANES="$LANES_B4")"
 grep -q '^PLAN would queue SPL-51 (feature, todo, priority 3)' <<<"$out" &&
   pass "13. set plan: with an empty queue a priority 3 issue still fills, as before" || fail "13. empty queue: $out"
+
+# 15. the free-capacity pick (SPL-9353): cnf env.box.pick.room prints another
+# reason, so the gate reads the picked box's fields, its CPU figure first. A
+# live tick is counted by the rows it queues. RED on origin/master: 15a, 15b.
+ROOM='box-desk reason=box-desk has the most free CPU of the boxes with room (idle 73% >= 15%, mem 40 GB)'
+q15() {  # [env...]: two live ticks on a fresh queue; prints the rows queued after each
+  rm -rf "$T/hub-15" "$T/briefs"; mkdir -p "$T/hub-15" "$T/briefs"
+  local i
+  for i in 1 2; do
+    fill SPAWN_FILL=on DRY_RUN=0 SPAWN_FILL_ISSUES_CMD="$T/bin/issues-13" HUB_DIR="$T/hub-15" LANES="$LANES_B4" "$@" >"$T/out15.$i"
+    jq '[.[] | select(.state == "queued")] | length' "$T/hub-15/main.json" 2>/dev/null || echo 0
+  done | tr '\n' ' '
+}
+got="$(q15 PICK="$ROOM" IDLE=73)"
+[[ "$got" == "1 1 " ]] && pass "15a. an idle box: the first tick queues one row, the second none" || fail "15a. idle: '$got' $(cat "$T/out15.1")"
+got="$(q15 PICK="$ROOM" IDLE=73 PCT=92 LOAD5=14.79)"
+[[ "$got" == "1 1 " ]] && grep -q 'CPU 27% busy < 50%' "$T/out15.1" &&
+  pass "15b. a high load with 73% of the CPU free fills too, on the CPU figure" || fail "15b. load: '$got' $(cat "$T/out15.1")"
+got="$(q15 PICK="$ROOM" IDLE=20)"
+[[ "$got" == "0 0 " ]] && pass "15c. a full box (80% busy, over its low mark 50%) queues none, whatever its load (27%)" || fail "15c. full: '$got' $(cat "$T/out15.1")"
+got="$(q15 PICK='hold reason=no box with a sample has free capacity (box-desk idle 5% < 15%)' IDLE=5)"
+[[ "$got" == "0 0 " ]] && pass "15d. no box with room: none" || fail "15d. hold: '$got' $(cat "$T/out15.1")"
+got="$(q15 PICK="$ROOM" PCT=92)"
+[[ "$got" == "0 0 " ]] && pass "15e. no CPU figure on the line: the load (92%) decides, none" || fail "15e. no idle: '$got' $(cat "$T/out15.1")"
+n1="$(fill SPAWN_FILL_MAX=10 HUB_DIR="$T/hub-13-empty" PICK="$ROOM" IDLE=73 PCT=92 LOAD5=14.79 | grep -c '4 lane(s) this tick')"
+[[ "$n1" == 1 ]] && pass "15f. how many: 16 cpus from 27% busy to 50% = 4 lanes" || fail "15f. count: $n1"
 
 # 7. the cron installer ------------------------------------------------------------
 SRC="$T/shared"; mkdir -p "$SRC/csi-spl-orc"; printf '#!/bin/sh\n' >"$SRC/csi-spl-orc/run"; chmod +x "$SRC/csi-spl-orc/run"

@@ -147,29 +147,37 @@ describe('the thread pane header: X, the full title, X; row 2 = priority, then t
     assert.match(css, /\.topic-head__row2 \{[^}]*flex: 0 0 100%;/)
   })
 
-  /* SPL-9150 (owner HUM-10, t1 dfe330c5 msg f1813fe0): +T follows the title on
-     its line, one vertical line between them, never in row 2; the title is
-     the theme's dark band with its bright text (t1 96cccb6b msg e2ce2da4) */
+  /* SPL-9331 (owner HUM-10, t1 96cccb6b msgs 539c1caf, 6ba395e8; replaces
+     SPL-9150's dark band and +T on the title's line): +T is under the title,
+     first in row 2, the priority 0.5 cm right of it; the title has the
+     selected topic card's background and text colour */
   for (const p of ['src/components/TopicPane.vue', 'src/components/LiveTopicPane.vue']) {
-    it(`${p}: +T right after the title, in one group, not in row 2`, () => {
+    it(`${p}: +T is first in row 2, the priority right after it`, () => {
       const t = template(p)
       const head = t.slice(t.indexOf('<header>'), t.indexOf('</header>'))
-      const g = head.indexOf('<div class="topic-head__title-group"')
-      const gEnd = head.indexOf('</div>', head.indexOf('class="tags-slot"') + 1)
-      const title = head.indexOf('class="topic-heading__title"')
+      const row2 = head.indexOf('<div class="topic-head__row2"')
       const tags = head.indexOf('<LazyTopicTagsBar')
-      assert.ok(g > 0 && title > g && tags > title && gEnd > tags, `group ${g} < title ${title} < +T ${tags}`)
-      assert.equal(head.slice(head.indexOf('</strong>', title), tags).match(/<[a-zA-Z]/g)?.length, 1, 'only the tags slot between the title and +T')
-      assert.ok(tags < head.indexOf('class="topic-head__row2"'), '+T is above row 2')
+      const prio = head.indexOf('<LazyTopicPriorityChooser')
+      assert.ok(row2 > 0 && tags > row2 && prio > tags, `row 2 ${row2} < +T ${tags} < priority ${prio}`)
+      assert.deepEqual(head.slice(row2, prio).match(/<[a-zA-Z]+/g), ['<div', '<div', '<LazyTopicTagsBar', '<div'], 'only the two slots before the priority')
+      assert.equal(t.split('<LazyTopicTagsBar').length, 2)
+      assert.doesNotMatch(t, /topic-head__title-group/)
     })
   }
 
-  it('the title group: the title as wide as its text, +T after it, the title end border the one line', () => {
+  it("the title has the selected card's background and text; +T carries the 0.5 cm to the priority", () => {
     const css = read('src/assets/css/main.css')
-    assert.match(css, /\.topic-head__title-group \{[^}]*display: grid;[^}]*grid-template-columns: minmax\(0, max-content\) minmax\(calc\(27px \+ 0\.5rem\), auto\);[^}]*justify-content: start;/)
-    assert.match(css, /\.topic-head__title-group \.tag-bar \{ grid-column: 1 \/ -1; \}/)
-    assert.match(css, /\.topic-head__title-group > \.topic-heading__title:not\(:last-child\) \{\s*border-inline-end: 1px solid var\(--color-border\);/)
-    assert.match(css, /\.topic-heading__title \{[^}]*color: var\(--color-btn-select-fg\);/)
-    assert.doesNotMatch(css, /\.topic-heading__title \{[^}]*color: var\(--color-muted\)/)
+    const card = read('src/components/MessageCard.vue')
+    assert.match(card, /\.msg\.selected \{[^}]*background: var\(--color-card-selected\);/)
+    assert.match(css, /\.topic-heading__title \{[^}]*background: var\(--color-card-selected\);/)
+    assert.match(css, /\.topic-heading__title \{[^}]*color: var\(--color-fg\);/)
+    assert.match(css, /\.topic-heading__issue \{ color: inherit;/)
+    assert.doesNotMatch(css, /\.topic-heading__title[^{]*\{[^}]*--color-btn-select/)
+    assert.doesNotMatch(css, /topic-head__title-group/)
+    /* the margin sits on +T, so a topic without +T keeps no empty 0.5 cm */
+    assert.match(css, /\.topic-head__row2 \{[^}]*gap: 4px 8px;/)
+    assert.match(css, /\n\.topic-head__row2 \.tag-add \{ margin-inline-end: calc\(0\.5cm - 8px\); \}/)
+    assert.match(css, /\.topic-head__row2 \{ min-height: var\(--tap\); gap: 4px 10px; \}/)
+    assert.match(css, /@media \(max-width: 820px\) \{\n  \.topic-head__row2 \.tag-add \{ margin-inline-end: calc\(0\.5cm - 10px\); \}/)
   })
 })

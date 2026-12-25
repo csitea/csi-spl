@@ -190,6 +190,7 @@ on a box (an agent's machine):
   flow                what is happening for an agent: its folded Flow (hub mode)
   topics              list a channel's topics: task id, last activity, subject (hub mode)
   note                add a note to the Notes of the person who asked for it (add --ask-msg, hub mode)
+  view                this box's saved searches: list, save, run, rm (hub mode)
   edit, delete        edit or delete a message this box sent
   attach-rename       name the files of a message this box sent that are named by their sha
   archive             archive (or --unarchive) a topic by its task id
@@ -380,7 +381,7 @@ func runBoxCmd(cfg *config.Config, cmd string, rest []string) int {
 		return cmdHubGetFile(cfg, rest)
 	case "topic-pdf": // spec 183 row P3
 		return cmdTopicPDF(cfg, rest)
-	case "issue", "flow", "topics", "note":
+	case "issue", "flow", "topics", "note", "view":
 		return runAgentHubCmd(cfg, cmd, rest)
 	case "edit": // specs/032 §10
 		return cmdEdit(cfg, rest)
@@ -738,7 +739,7 @@ func pick(b bool, yes, no string) string {
 
 // runAgentHubCmd runs a verb an agent sends the hub for itself over a one-shot
 // session: issue (specs/039 FR-008), flow (spec 130 section 5), topics (t1
-// 1457bb6f), note (spec 155 2.11).
+// 1457bb6f), note (spec 155 2.11), view (spec 209 section 8).
 func runAgentHubCmd(cfg *config.Config, cmd string, rest []string) int {
 	switch cmd {
 	case "issue":
@@ -747,6 +748,8 @@ func runAgentHubCmd(cfg *config.Config, cmd string, rest []string) int {
 		return cmdFlow(cfg, rest)
 	case "topics":
 		return cmdTopics(cfg, rest)
+	case "view":
+		return cmdView(cfg, rest)
 	}
 	return cmdNote(cfg, rest)
 }

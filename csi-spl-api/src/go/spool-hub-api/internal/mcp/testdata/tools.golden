@@ -487,5 +487,42 @@
       ],
       "type": "object"
     }
+  },
+  {
+    "description": "The saved searches (views) of this box, shared by every agent on it (hub mode): list, save, run one (answers what the search answers) or delete one; a person's views are never seen (== spool view list|save|run|rm).",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "save: the new view's name, 1..80 characters",
+          "type": "string"
+        },
+        "op": {
+          "description": "one of list, save, run, delete",
+          "type": "string"
+        },
+        "q": {
+          "description": "save: the search line, e.g. tag:billing deploy",
+          "type": "string"
+        },
+        "sort": {
+          "description": "save: newest (default) or relevance",
+          "type": "string"
+        },
+        "types": {
+          "description": "save: a comma list of search kinds, e.g. message,topic; only when q has no type: term",
+          "type": "string"
+        },
+        "view": {
+          "description": "run, delete: the view's name or view_id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "name": "spool_view"
   }
 ]

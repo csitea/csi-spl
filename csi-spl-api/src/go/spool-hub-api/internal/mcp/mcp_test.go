@@ -324,7 +324,7 @@ func TestToolNamesAreCanonical(t *testing.T) {
 		got = append(got, tl.Name)
 	}
 	sort.Strings(got)
-	want := "spool_flow,spool_get_file,spool_issue,spool_note_add,spool_put_file,spool_read_link,spool_recv,spool_reply,spool_send,spool_tail,spool_topic_pdf"
+	want := "spool_flow,spool_get_file,spool_issue,spool_note_add,spool_put_file,spool_read_link,spool_recv,spool_reply,spool_send,spool_tail,spool_topic_pdf,spool_view"
 	if strings.Join(got, ",") != want {
 		t.Errorf("tools = %v, want %s", got, want)
 	}

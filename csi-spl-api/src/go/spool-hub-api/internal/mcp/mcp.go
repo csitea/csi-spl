@@ -1,7 +1,7 @@
 // Package mcp is the spool's stdio MCP server (`spool mcp`, spec 002 US4). It
 // exposes five canonical, kind-agnostic tools (plus spool_issue, specs/039,
 // spool_flow, spec 130, spool_read_link / spool_reply, SPL-2112, and
-// spool_note_add, spec 155 2.11, spool_topic_pdf, spec 183), each a thin wrapper over the same
+// spool_note_add, spec 155 2.11, spool_topic_pdf, spec 183, spool_view, spec 209), each a thin wrapper over the same
 // internal/action verb the CLI calls, so a tool and its verb return the same
 // text (contracts/mcp-tools.md). A verb's CLI failure surfaces as a tool error
 // carrying the same reason and exit code (78 = verify/refuse).
@@ -85,6 +85,16 @@ type FlowIn struct {
 	Kind   string `json:"kind,omitempty" jsonschema:"mention (takes blocked and ready too), blocked, ready or release; empty = all"`
 	Limit  int    `json:"limit,omitempty" jsonschema:"topic lines per page, 1..50 (default 30)"`
 	Before string `json:"before,omitempty" jsonschema:"the next cursor the previous page ended with"`
+}
+
+// ViewIn is the input of spool_view (spec 209 section 8).
+type ViewIn struct {
+	Op    string `json:"op" jsonschema:"one of list, save, run, delete"`
+	View  string `json:"view,omitempty" jsonschema:"run, delete: the view's name or view_id"`
+	Name  string `json:"name,omitempty" jsonschema:"save: the new view's name, 1..80 characters"`
+	Q     string `json:"q,omitempty" jsonschema:"save: the search line, e.g. tag:billing deploy"`
+	Sort  string `json:"sort,omitempty" jsonschema:"save: newest (default) or relevance"`
+	Types string `json:"types,omitempty" jsonschema:"save: a comma list of search kinds, e.g. message,topic; only when q has no type: term"`
 }
 
 // NoteAddIn is the input of spool_note_add (spec 155 2.11).
@@ -195,6 +205,11 @@ func NewServerOpts(cfg *config.Config, version string, o Options) *sdk.Server {
 		Description: "Add one note to the Notes of the person who asked you for it (hub mode): ask_msg_id is their message, " +
 			"the note goes to its author only; answers {msg_id, id, created_at} (== spool note add --as --json).",
 	}, t.noteAdd)
+	sdk.AddTool(s, &sdk.Tool{
+		Name: "spool_view",
+		Description: "The saved searches (views) of this box, shared by every agent on it (hub mode): list, save, run one " +
+			"(answers what the search answers) or delete one; a person's views are never seen (== spool view list|save|run|rm).",
+	}, t.view)
 	sdk.AddTool(s, &sdk.Tool{
 		Name: "spool_read_link",
 		Description: "Read the discussion a WUI link names (paste the browser's link): the workspace comes from the link, " +
@@ -327,6 +342,14 @@ func (t tools) flow(ctx context.Context, _ *sdk.CallToolRequest, in FlowIn) (*sd
 		return nil, nil, err
 	}
 	out, err := action.Flow(ctx, t.cfg, action.FlowArgs{As: as, Kind: in.Kind, Limit: in.Limit, Before: in.Before})
+	if err != nil {
+		return nil, nil, toolErr(err)
+	}
+	return text(string(out)), nil, nil
+}
+
+func (t tools) view(ctx context.Context, _ *sdk.CallToolRequest, in ViewIn) (*sdk.CallToolResult, any, error) {
+	out, err := action.View(ctx, t.cfg, action.ViewArgs{Op: in.Op, View: in.View, Name: in.Name, Q: in.Q, Sort: in.Sort, Types: in.Types})
 	if err != nil {
 		return nil, nil, toolErr(err)
 	}

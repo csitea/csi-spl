@@ -13,6 +13,17 @@ and `mcp-tools.md`; this table is the 1:1 check, not a restatement.
 | `spool recv --as [--ack]` | `spool_recv` | `as`, `ack` | array of messages. Readers accept `v:1` and `v:2` (020 FR-001). The MCP description string still says `v:1` |
 | `spool get-file <file_id> <dest>` | `spool_get_file` | `file_id`, `dest` | `path`, `bytes`, `sha256` (+ `file_id`) |
 | `spool tail [--task] [--json]` | `spool_tail` | `task_id`, `json` | human lines, or NDJSON of the stored object (`v:1` or `v:2`) |
+| `spool view list` | `spool_view` | `op`=`list` | `views`: this box's saved searches (spec 209, [views-v1](../../209-wui-views-section/contracts/views-v1.md) section 2) |
+| `spool view save --name --q [--sort] [--types]` | `spool_view` | `op`=`save`, `name`, `q`, `sort`, `types` | `view` |
+| `spool view run <name\|id>` | `spool_view` | `op`=`run`, `view` | the answer of `GET /v1/view/search` for the saved line, as it is |
+| `spool view rm <name\|id>` | `spool_view` | `op`=`delete`, `view` | `deleted`: the `view_id` |
+
+`spool view` is hub mode only and speaks with the box's own token: every agent
+of a box shares its views, and a person's view is `not_found`. A name matches
+as the hub compares names (case and accents folded). **`run` does not work
+behind the session door yet**: `GET /v1/view/search` takes a member session
+only, so an agent token gets `401 view_door`; the verb says so in plain words
+and exits 1. What an agent may search is the owner's decision, a row of its own.
 
 `(+ …)` marks additive fields (003 OQ-01): allowed, never renamed.
 `--to-box` / `to_box` are hub-mode only.
@@ -21,8 +32,10 @@ CLI-only by design: `send --file-ref|--dir-blob|--dir-ref|--put-file`,
 `put-dir`, `get-dir`, `keygen`, `pin` and the hub/operator verbs. The narrative
 names five tools. The additions are `spool_issue` (hub mode, == `spool issue
 <op> --as`, specs/039 issues-v1 §6, 2026-09-26) and `spool_flow` (hub mode,
-== `spool flow --as --json`, spec 130 section 5, 2026-10-11): the
-canonical-names check lists seven, and an eighth would break it.
+== `spool flow --as --json`, spec 130 section 5, 2026-10-11), then
+`spool_read_link`, `spool_reply`, `spool_note_add`, `spool_topic_pdf` and
+`spool_view` (spec 209 section 8, 2026-12-25). The canonical-names check lists
+all twelve, and a thirteenth would break it.
 
 ## 2. Exit codes
 
@@ -36,9 +49,10 @@ canonical-names check lists seven, and an eighth would break it.
 
 | Row | Test |
 |---|---|
-| every row of §1, identical files and text | `TestSC004MCPEqualsCLI` (`internal/mcp/mcp_test.go`) |
-| exactly five names + `spool_issue` + `spool_flow` | `TestToolNamesAreCanonical` |
+| every row of §1 but `spool view`, identical files and text | `TestSC004MCPEqualsCLI` (`internal/mcp/mcp_test.go`) |
+| exactly the twelve tool names | `TestToolNamesAreCanonical` |
 | 78 on the CLI and as a tool error | `TestSC004MCPEqualsCLI` (corrupted blob) |
+| `spool view` through a real hub, a person's view `not_found`, the closed door | `cmd/spool/view_test.go`; the tool: `TestViewTool` |
 | partial recv output + error | `TestRecvMalformedIsToolError` |
 
-<!-- version: 0.7.0 · updated: 2026-09-26 · last-edit: 2026-09-26T08:03:23Z -->
+<!-- version: 0.8.0 · updated: 2026-12-25 · last-edit: 2026-12-25T08:52:26Z -->

@@ -23,7 +23,7 @@ function railSwitchPath(next: string, kind: string, sectionExit: ReturnType<type
 }
 
 /* a section with a page of its own opens it, unless the route is on it already */
-async function openSectionPage(next: string, phoneList: boolean, query: Record<string, string> | undefined, route: ReturnType<typeof useRoute>, localePath: ReturnType<typeof useLocalePath>) {
+async function openSectionPage(next: string, phoneList: boolean, query: Record<string, string> | undefined, route: { path: string }, localePath: ReturnType<typeof useLocalePath>) {
   if (next === ARCHIVE_TAB && tabForPath(route.path) !== ARCHIVE_TAB) await navigateTo(localePath('/archive'))
   if (next === ISSUES_TAB && query) await navigateTo({ path: localePath('/issues'), query })
   else if (next === ISSUES_TAB) await navigateTo(localePath('/issues'))
@@ -51,10 +51,31 @@ async function openSectionPage(next: string, phoneList: boolean, query: Record<s
    settings section, Embed, Roadmap and a goal. */
 const X_GONE_PAGE = /^\/(embed|roadmap|goals\/[^/]+)$/
 const leavable = (path: string) => (isSectionPage(path) && productPath(path) !== '/') || railLinkSection(path) === 'settings' || X_GONE_PAGE.test(productPath(path))
-function sectionLeavePath(next: string, railOnlyPage: boolean, route: ReturnType<typeof useRoute>, sectionExit: ReturnType<typeof useSectionExit>, localePath: ReturnType<typeof useLocalePath>) {
+function sectionLeavePath(next: string, railOnlyPage: boolean, route: { path: string }, sectionExit: ReturnType<typeof useSectionExit>, localePath: ReturnType<typeof useLocalePath>) {
   if (!(next === 'channels' || next === 'dm' || next === 'flow') || !(railOnlyPage || leavable(route.path))) return ''
   const back = withoutQuery(sectionExit.target(next)) || (railOnlyPage ? '/lobby' : '')
   return back.startsWith('/lobby') ? localePath(back) : back
+}
+
+/* SPL-8766: the last pick on the rail wins. A section's page takes a moment to
+   load; a tab picked meanwhile that opens no page of its own (Channels after
+   Views) started no navigation, so the older one still arrived and took the
+   reader away. A pick over one still on its way ends it: the router drops a
+   pending navigation once the address it is on is pushed. No await here: a
+   click acts in its own tick (rail-nav-timing). begin() answers whether a newer
+   pick came, for the older one to stop. */
+function useLastPick(router: ReturnType<typeof useRouter>) {
+  let last = 0, going = 0
+  function begin() {
+    const mine = ++last
+    if (going > 0) void router.push(router.currentRoute.value.fullPath)
+    return () => mine !== last
+  }
+  async function go(nav: () => Promise<unknown>) {
+    going++
+    try { await nav() } finally { going-- }
+  }
+  return { begin, go }
 }
 
 export function useSidebarRailNav<T extends string>(opts: {
@@ -66,7 +87,9 @@ export function useSidebarRailNav<T extends string>(opts: {
   docsRailOnly: Readonly<Ref<boolean>>
 }) {
   const { tab, holdFlow, stripOnly, onRailLink, helpRailOnly, docsRailOnly } = opts
-  const route = useRoute()
+  /* the router's own address: useRoute() lags until the page is drawn */
+  const router = useRouter()
+  const { begin, go } = useLastPick(router)
   const mobileStack = useMobileStack()
   const sectionExit = useSectionExit()
   const localePath = useLocalePath()
@@ -81,7 +104,8 @@ export function useSidebarRailNav<T extends string>(opts: {
     ev.stopPropagation()
     void selectTab(id, { unread: '1' })
   }
-  async function selectTab(next: T, query?: Record<string, string>) {
+  const selectTab = (next: T, query?: Record<string, string>) => pick(next, query, begin())
+  async function pick(next: T, query: Record<string, string> | undefined, ended: () => boolean) {
     /* CLE-77886: on a phone, a tap on the section already selected above its
        own page shows that section's list at level 1 (the Issues epics, ...),
        where the page's Back chevron used to lead */
@@ -97,9 +121,9 @@ export function useSidebarRailNav<T extends string>(opts: {
     const phoneList = mobileStack.isMobile.value && PHONE_LIST_TABS.has(next)
     if (phoneList && mobileStack.level.value > 1) mobileStack.home()
     const railOnlyPage = helpRailOnly.value || docsRailOnly.value
-    const leaveTo = mobileStack.isMobile.value ? '' : sectionLeavePath(next, railOnlyPage, route, sectionExit, localePath)
-    if (leaveTo) await navigateTo(leaveTo)
-    await openSectionPage(next, phoneList, query, route, localePath)
+    const leaveTo = mobileStack.isMobile.value ? '' : sectionLeavePath(next, railOnlyPage, router.currentRoute.value, sectionExit, localePath)
+    if (leaveTo) await go(async () => navigateTo(leaveTo))
+    if (!ended()) await go(() => openSectionPage(next, phoneList, query, router.currentRoute.value, localePath))
   }
   /* SPL-2765 (owner, 2026-10-21): every click on a leftmost section closes the
      reply panel and the list of the section left (a lobby topic left open on a
@@ -110,10 +134,13 @@ export function useSidebarRailNav<T extends string>(opts: {
   async function railClick(next: T) {
     /* SPL-6675: a section picked on the rail ends the search; its list shows */
     useSearchStore().closePanel()
-    if (/^\/t\/[^/]+$/.test(productPath(route.path))) return selectTab(next)
-    const to = mobileStack.isMobile.value ? '' : railSwitchPath(next, chatKind(route.path), sectionExit, localePath)
-    if (to) await navigateTo(to)
-    await selectTab(next)
+    const { path } = router.currentRoute.value
+    if (/^\/t\/[^/]+$/.test(productPath(path))) return selectTab(next)
+    const ended = begin()
+    const to = mobileStack.isMobile.value ? '' : railSwitchPath(next, chatKind(path), sectionExit, localePath)
+    if (to) await go(async () => navigateTo(to))
+    if (!ended()) await pick(next, undefined, ended)
+    if (ended()) return
     livePane.close(); topic.close(); operatorPane.close()
   }
   return { selectTab, railClick, onCountClick }

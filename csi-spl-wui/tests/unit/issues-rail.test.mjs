@@ -1,4 +1,4 @@
-// The Issues rail tab is third, directly after Channels (owner, 2026-09-26).
+// The Issues rail tab is fourth, after Channels, Views (spec 209) and Direct messages.
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
@@ -20,7 +20,7 @@ describe('Issues rail tab', () => {
     assert.equal(tabForPath('/channel/lobby'), 'channels')
   })
 
-  it('is the third tab, after channels and direct messages, before flow', () => {
+  it('comes after channels and direct messages, before flow', () => {
     /* SPL-979: the default order lives in utils/rail-order.ts RAIL_TABS;
        owner 2026-09-27: channels, direct messages, issues, ...; the Topics
        tab that followed Issues is gone (t1 e4bfddb1), Flow follows now */

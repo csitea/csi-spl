@@ -161,6 +161,11 @@ with `grep -oE "^\s+'?[a-z-]+'?:" wui/utils/uiIcons.ts`). Row W1 adds
     the `sidebar-rail__help`, `sidebar-rail__qto` and
     `sidebar-rail__settings` links), outside `RAIL_TABS` and the stored order.
   Every other rail item stays draggable, Views included.
+- **The last pick on the rail wins** (SPL-8766, every section, not only
+  Views): a tab picked while an earlier section's page is still loading ends
+  that navigation, so the page does not arrive afterwards. Without it, Views
+  then Channels in quick succession ended on Views. Code:
+  `wui/composables/useSidebarRailNav.ts` (`useLastPick`).
 - A stored order from before (no `views`): `parseRailOrder` inserts `views`
   **directly after `channels`** (not at the end) and writes nothing back
   until the person reorders; the person then drags it anywhere. This

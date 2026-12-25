@@ -6,7 +6,7 @@
 // must be a calendar control which has also time".
 //
 // Steps (n = 1 per run):
-//   1. Issues is the third rail tab (after Channels) and opens /issues
+//   1. Issues is the fourth rail tab (after Channels, Views and DMs) and opens /issues
 //   2. create an issue in the UI (title + description) -> it gets a key
 //   3. the middle list shows key + title, never the description
 //   4. status 03-wip, prio 1, assignee, deadline with time through the
@@ -164,7 +164,7 @@ try {
   // 1. the rail
   const rail = await p.$$eval('[role=tab][data-testid^=sidebar-tab-]', (els) => els.map((e) => e.getAttribute('data-testid')))
   /* SPL-979: the test account never reordered, so it has the new-member order */
-  step('1 Issues is the third rail tab, after Channels and DMs', rail[0] === 'sidebar-tab-channels' && rail[1] === 'sidebar-tab-dm' && rail[2] === 'sidebar-tab-issues', { rail })
+  step('1 Issues is the fourth rail tab, after Channels, Views and DMs', ['channels', 'views', 'dm', 'issues'].every((id, i) => rail[i] === 'sidebar-tab-' + id), { rail })
   await p.click('[data-testid=sidebar-tab-issues]')
   const page = await p.waitForSelector('[data-test=issues-page]', { visible: true, timeout: 30000 }).then(() => true, () => false)
   /* owner 2026-09-26: statuses 01-eval .. 09-done (topic f2c32da2), no title

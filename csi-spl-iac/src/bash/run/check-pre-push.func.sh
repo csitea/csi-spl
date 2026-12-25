@@ -31,6 +31,8 @@
 # @description               features/) and is not in its shrink-only baseline
 # @description               is REFUSED (spec 208 section 1.1, SPL-8347) --
 # @description               check-pre-push-arch.func.sh
+# @description   diff-cap    always: over env.prepush.diff_cap_lines changed lines is
+# @description               REFUSED (SPL-9256) -- check-pre-push-diff-cap.func.sh
 # @description   iac         csi-spl-iac/ csi-spl-cnf/ .github/ .zap/ root scanner configs
 # @description   wui-vendor  csi-spl-wui/ (the api's payment-vendor grep over WUI)
 # @description   wui         csi-spl-wui/ minus edits to e2e/bench files, plus the
@@ -91,7 +93,7 @@
 # @param PRE_PUSH_REF (optional) - review | master | other (default): the ref this run gates. Written on every
 # @param        PART line as ref=, with lane=<AGENT_ID or SPOOL_AGENT_ID>; review = only PRE_PUSH_REVIEW_PARTS run
 # @param PRE_PUSH_REVIEW_PARTS (optional) - the parts a PRE_PUSH_REF=review run keeps, default
-# @param        "hygiene stale-tree owner-orders commit-links arch lint-*" (a glob never keeps a gate-slot part,
+# @param        "hygiene stale-tree owner-orders commit-links arch diff-cap lint-*" (a glob never keeps a gate-slot part,
 # @param        an exact name does); all = every selected part (the undo); the rest log SKIP-review
 # @param PRE_PUSH_BASE (optional) - diff base, default origin/master
 # @param PRE_PUSH_PLAN (optional) - 1 = print the selected parts and exit 0
@@ -152,6 +154,8 @@ declare -F _pp_part_stale_tree >/dev/null 2>&1 \
   || . "$(dirname "${BASH_SOURCE[0]}")/check-pre-push-stale-tree.func.sh"
 declare -F _pp_part_arch >/dev/null 2>&1 \
   || . "$(dirname "${BASH_SOURCE[0]}")/check-pre-push-arch.func.sh"
+declare -F _pp_part_diff_cap >/dev/null 2>&1 \
+  || . "$(dirname "${BASH_SOURCE[0]}")/check-pre-push-diff-cap.func.sh"
 declare -F _ppe_plan >/dev/null 2>&1 \
   || . "$(dirname "${BASH_SOURCE[0]}")/check-pre-push-e2e.func.sh"
 declare -F _pp_ls_take >/dev/null 2>&1 \
@@ -537,6 +541,7 @@ _pp_label() {  # <part>
     owner-orders) echo "owner-orders (outgoing commits on paths an owner order covers)" ;;
     commit-links) echo "commit-links (outgoing commits cite an issue that links a discussion)" ;;
     arch)       echo "arch (changed files import across no layer boundary)" ;;
+    diff-cap)   echo "diff-cap (the push changes at most env.prepush.diff_cap_lines lines)" ;;
     wui-lang-review) echo "wui-lang-review (outgoing locale key changes carry their agy language review)" ;;
     iac)        echo "csi-spl-iac suite" ;;
     iac-cross)  echo "csi-spl-iac tests that read the touched files of other parts" ;;
@@ -668,7 +673,7 @@ _pp_gate_id() {
     "$_PP_SELF_DIR/check-release-note.func.sh" "$_PP_SELF_DIR/check-pre-push-stale-tree.func.sh" \
     "$_PP_SELF_DIR/check-pre-push-e2e.func.sh" "$_PP_SELF_DIR/check-pre-push-features.func.sh" \
     "$_PP_SELF_DIR/check-pre-push-cross.func.sh" "$_PP_SELF_DIR/check-pre-push-lang-review.func.sh" \
-    "$_PP_SELF_DIR/check-pre-push-arch.func.sh" \
+    "$_PP_SELF_DIR/check-pre-push-arch.func.sh" "$_PP_SELF_DIR/check-pre-push-diff-cap.func.sh" \
     2>/dev/null | sha1sum | cut -c1-40
 }
 _pp_tree_key() {  # <tree> <tier> <parts> <base>
@@ -943,7 +948,7 @@ _pp_verdict() {  # <part> <VERDICT> <secs> [detail]
 # full tier (hub-pg on Postgres, go test -race, the slow iac tests) only for
 # a change these paths hold; the seed rule (b) chose it by hand before.
 _PP_AUTO_FULL_PATHS="csi-spl-rdb csi-spl-api/src/go/spool-hub-api/internal/store csi-spl-api/src/go/spool-hub-api/internal/auth"
-_PP_REVIEW_PARTS_DEFAULT="hygiene stale-tree owner-orders commit-links arch lint-*"
+_PP_REVIEW_PARTS_DEFAULT="hygiene stale-tree owner-orders commit-links arch diff-cap lint-*"
 _pp_tier_auto() {  # <tree> <base> -> "full <why>" | "fast <why>"
   local ch p
   ch="$(_pp_changed "$1" "$2")" || { echo "full cannot diff against '$2' (unknown ref, no merge base or a failed git listing)"; return 0; }
@@ -1149,7 +1154,7 @@ _pp_missing_tools() {  # <part> <tree>
   local part="$1" tree="$2"
   _pp_need() { command -v "$1" >/dev/null 2>&1 || echo "$1 -- $2"; }
   case "$part" in
-    hygiene|arch)
+    hygiene|arch|diff-cap)
       _pp_need yq "install mikefarah yq v4 (https://github.com/mikefarah/yq) into /usr/local/bin" ;;
     iac|iac-cross)
       _pp_need yq "install mikefarah yq v4 (https://github.com/mikefarah/yq) into /usr/local/bin"
@@ -1670,7 +1675,7 @@ _pp_fn() {  # <part>
   case "$1" in
     hygiene) echo _pp_part_hygiene ;; iac) echo _pp_part_iac ;; api) echo _pp_part_api ;; cnf) echo _pp_part_cnf ;;
     orc) echo _pp_part_orc ;; stale-tree) echo _pp_part_stale_tree ;; owner-orders) echo _pp_part_owner_orders ;;
-    commit-links) echo _pp_part_commit_links ;; arch) echo _pp_part_arch ;; wui-lang-review) echo _pp_part_wui_lang_review ;;
+    commit-links) echo _pp_part_commit_links ;; arch) echo _pp_part_arch ;; diff-cap) echo _pp_part_diff_cap ;; wui-lang-review) echo _pp_part_wui_lang_review ;;
     wui) echo _pp_part_wui ;; wui-vendor) echo _pp_part_wui_vendor ;; blog) echo _pp_part_blog ;;
     wui-e2e) echo _pp_part_wui_e2e ;; orc-features) echo _pp_part_orc_features ;;
     iac-cross) echo _pp_part_iac_cross ;;
@@ -2334,8 +2339,8 @@ _pp_plan_parts() {  # <tree> <base> <only>
   else
     _ppl_plan "$changed" "$mode" "$_PP_TIER" "$tree"; lint="$_PPL_SELECTED"
     lint_all="$_PPL_FAST"; [[ "$_PP_TIER" == full ]] && lint_all+=" $_PPL_SLOW"
-    all="hygiene stale-tree owner-orders commit-links arch $lint_all blog cnf iac iac-cross orc orc-features wui-vendor wui-lang-review wui wui-e2e api"
-    parts="${parts/hygiene/hygiene stale-tree owner-orders commit-links arch${lint:+ $lint}}"
+    all="hygiene stale-tree owner-orders commit-links arch diff-cap $lint_all blog cnf iac iac-cross orc orc-features wui-vendor wui-lang-review wui wui-e2e api"
+    parts="${parts/hygiene/hygiene stale-tree owner-orders commit-links arch diff-cap${lint:+ $lint}}"
     [[ "$only" == lint ]] && { parts="$lint"; all="$lint_all"; _PP_WUI_SCOPE=""; }
   fi
   return 0

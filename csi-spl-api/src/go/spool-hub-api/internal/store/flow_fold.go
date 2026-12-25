@@ -319,6 +319,12 @@ func (s *Memory) flowReleases(tenant string, from, to time.Time) []flowRelease {
 // page cost 2.1 s cold. When the door drops some of ev, fill takes the next
 // events past ev in the old join shape, so a page never comes back short; its
 // guard is an initplan, so a page with no door miss never runs it.
+//
+// page carries task_id as the uuid it is, for tt's two lookups (SPL-8555). A
+// text task_id cast back to uuid is not leakproof, and under row-level
+// security Postgres 16.16 (prd; 16.6 did not) keeps such a comparison out of
+// the index condition: every topic of the page then read all the tenant's
+// messages and issues (prd t1: 0.8 s a topic), past the 5 s statement timeout.
 func flowFoldSQL() string { return flowFoldHideSQL("") }
 
 // flowFoldHideSQL is flowFoldSQL less the events flowHideSQL(hide) cuts,
@@ -330,24 +336,25 @@ func flowFoldHideSQL(hide string) string {
 	return `WITH ev AS (SELECT e.tenant_id, e.member_id, e.msg_id, e.kind, e.at FROM flow_events e
 			WHERE ` + evWhere + `
 			ORDER BY e.at DESC, e.msg_id DESC LIMIT $5),
-		hit AS (SELECT e.tenant_id, e.member_id, e.msg_id, e.kind, e.at FROM ev e WHERE EXISTS (SELECT 1 FROM messages m WHERE m.tenant_id = e.tenant_id AND m.msg_id = e.msg_id
-			AND m.expires_at > $3` + flowDoorSQL("e", "m", "$4::text[]") + flowHideSQL("m", hide) + `)),
-		fill AS (SELECT e.tenant_id, e.member_id, e.msg_id, e.kind, e.at
+		hit AS (SELECT e.tenant_id, e.member_id, e.msg_id, e.kind, e.at, m.task_id
+			FROM ev e JOIN messages m ON m.tenant_id = e.tenant_id AND m.msg_id = e.msg_id
+			WHERE m.expires_at > $3` + flowDoorSQL("e", "m", "$4::text[]") + flowHideSQL("m", hide) + `),
+		fill AS (SELECT e.tenant_id, e.member_id, e.msg_id, e.kind, e.at, m.task_id
 			FROM flow_events e JOIN messages m ON m.tenant_id = e.tenant_id AND m.msg_id = e.msg_id
 			WHERE ` + evWhere + ` AND m.expires_at > $3` + flowDoorSQL("e", "m", "$4::text[]") + flowHideSQL("m", hide) + `
 			  AND (SELECT count(*) FROM hit) < (SELECT count(*) FROM ev) AND (SELECT count(*) FROM ev) = $5
 			  AND (e.at, e.msg_id) < (SELECT x.at, x.msg_id FROM ev x ORDER BY x.at, x.msg_id LIMIT 1)
 			ORDER BY e.at DESC, e.msg_id DESC LIMIT $5),
+		page AS (SELECT h.tenant_id, h.member_id, h.msg_id, h.kind, h.at, h.task_id FROM hit h
+			UNION ALL SELECT f.tenant_id, f.member_id, f.msg_id, f.kind, f.at, f.task_id FROM fill f
+			ORDER BY at DESC, msg_id DESC LIMIT $5),
 		raw AS (SELECT ` + flowEventCols("e", "m", "$3", "$9::text") + `, e.at AS ev_at
-			FROM (SELECT h.tenant_id, h.member_id, h.msg_id, h.kind, h.at FROM hit h
-				UNION ALL SELECT f.tenant_id, f.member_id, f.msg_id, f.kind, f.at FROM fill f
-				ORDER BY at DESC, msg_id DESC LIMIT $5) e
-			JOIN messages m ON m.tenant_id = e.tenant_id AND m.msg_id = e.msg_id),
-		tt AS (SELECT d.task_id,
-				coalesce((SELECT left(r.body, 400) FROM messages r WHERE r.tenant_id = $1 AND r.task_id = d.task_id::uuid AND r.loop_id IS NULL
+			FROM page e JOIN messages m ON m.tenant_id = e.tenant_id AND m.msg_id = e.msg_id),
+		tt AS (SELECT d.task_id::text AS task_id,
+				coalesce((SELECT left(r.body, 400) FROM messages r WHERE r.tenant_id = $1 AND r.task_id = d.task_id AND r.loop_id IS NULL
 					ORDER BY r.received_at, r.msg_id LIMIT 1), '') AS title,
-				coalesce((SELECT i.number FROM issues i WHERE i.tenant_id = $1 AND i.task_id = d.task_id::uuid), 0) AS issue
-			FROM (SELECT DISTINCT task_id FROM raw) d)
+				coalesce((SELECT i.number FROM issues i WHERE i.tenant_id = $1 AND i.task_id = d.task_id), 0) AS issue
+			FROM (SELECT DISTINCT task_id FROM page) d)
 		SELECT raw.*, tt.title, tt.issue FROM raw JOIN tt ON tt.task_id = raw.task_id ORDER BY raw.ev_at DESC, raw.msg_id DESC`
 }
 

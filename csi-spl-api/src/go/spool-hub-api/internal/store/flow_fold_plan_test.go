@@ -138,6 +138,10 @@ func flowFoldRows(t *testing.T, pg *Postgres, tenant string, operator bool, pref
 	return out
 }
 
+// flowTitleSeekRe is a title lookup (messages r) that seeks its topic: task_id
+// is in the index condition, not in a filter over the tenant's messages.
+var flowTitleSeekRe = regexp.MustCompile(`on messages r(_\d+)? .*\n\s*\[?\s*Index Cond: .*\btask_id = `)
+
 var flowSeqScanRe = regexp.MustCompile(`Seq Scan on flow_events \w+ .*\(actual time`)
 
 // TestFlowFoldStopsAtPage: a member with 6 633 events. The page must equal
@@ -205,6 +209,11 @@ func TestFlowFoldStopsAtPage(t *testing.T) {
 		if n := probeLoops(strings.Split(plan, "\n"), "messages m"); n == 0 || n > FlowFoldWindow+1 {
 			t.Errorf("operator=%v: the messages probe ran %d times, want 1..%d (the page):\n%s", operator, n, FlowFoldWindow+1, plan)
 		}
+		// SPL-8555: a title is one index seek of its topic, never a read of
+		// every message of the tenant.
+		if !flowTitleSeekRe.MatchString(plan) {
+			t.Errorf("operator=%v: the title lookup does not seek by task_id:\n%s", operator, plan)
+		}
 		// Under the operator scope the planner believes ~0.5% of the rows
 		// and may cut ev by a Seq Scan and a top-N sort of flow_events, as
 		// prd does (145 pages, 5 ms): flow_events only, never messages. The
@@ -213,7 +222,15 @@ func TestFlowFoldStopsAtPage(t *testing.T) {
 			t.Errorf("the page ran a Seq Scan on flow_events, want the flow_events_member_at walk:\n%s", plan)
 		}
 	}
+	// The issue number lookup has the same shape; the seed holds no issues, so
+	// its plan says nothing: no lookup may cast task_id back to uuid.
+	if strings.Contains(flowFoldSQL(), "task_id::uuid") {
+		t.Errorf("a lookup casts task_id to uuid: under RLS Postgres 16.16 keeps it out of the index condition")
+	}
 	ctl := flowFoldRows(t, pg, tn, true, explain, flowFoldSQLBeforeP511(), cases["first"])
+	// The control's cast is kept out of the index condition by Postgres 16.16
+	// (prd, CI) and not by 16.6, so this is logged; the check above holds on both.
+	t.Logf("CONTROL the cast form seeks its titles by task_id: %v", flowTitleSeekRe.MatchString(strings.Join(ctl, "\n")))
 	if n := probeLoops(ctl, "messages m"); n <= events/2 {
 		t.Errorf("CONTROL the old form probed messages %d times, want > %d (the test cannot see the old plan):\n%s", n, events/2, strings.Join(ctl, "\n"))
 	}

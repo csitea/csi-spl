@@ -274,7 +274,7 @@
 # @description of the issue or the patch-id is live. REVIEW_GO_LANDER=0: off.
 # @param REVIEW_GO_MAX_AGE (optional) - minutes; older messages are not read, default 60
 # @param REVIEW_GO_REPORT (optional) - postland: print the weekly post-land verdict count and return, nothing sent; lost: print the approved changes nobody lands (PLAN LOST lines) from this machine's records and return, nothing sent, no lease needed
-# @param REVIEW_GO_HAND (optional) - why the holder gives this GO by hand: with REVIEW_GO_MSG, the GO of a PASS that a check held, its PASS row and its lander (spec 206 section 2.18)
+# @param REVIEW_GO_HAND (optional) - why the holder gives this GO by hand: with REVIEW_GO_MSG, the GO of a PASS that a check held, its PASS row and its lander; check [10], the other review seats, still holds it (spec 206 section 2.18)
 # @param REVIEW_GO_OWNER_MSG (optional) - with REVIEW_GO_HAND: the owner's message id that allows it, needed for a same-vendor review and an owner-go task
 # @param REVIEW_GO_AUTHOR (optional) - with REVIEW_GO_HAND: the author, <id>@<box>, when the reviewer's brief names none
 # @param REVIEW_GO_LOST (optional) - 1 (default) runs the lost GO check on the tick; 0 does not
@@ -2022,23 +2022,32 @@ _spl_review_go_one() {
   fi
   _spl_review_go_verified "$log" "$dry" "$mid" "$task" "$rid@$rbox" "$sha" "$mts" "$author" || return $?
   local own_slug p_brief="$brief"
-  own_slug="$(_spl_review_go_slug "$rid" "$brief" "$mbox" "$author" "$sha" "$task")"
-  if [[ -z "$p_brief" && "$own_slug" != - ]]; then
-    p_brief="$(_spl_review_go_slug_brief "$own_slug")"
-    [[ -r "$p_brief" ]] || p_brief="$(_spl_review_go_slug_brief "$(_spl_review_go_bare "$own_slug")")"
-  fi
-  why="$(_spl_review_go_siblings "$rid" "$brief" "$author" "$sha" "$log" "$holder" "$mbox" "$task" "$own_slug")"
-  fails="$(_spl_review_go_pair_fail "$holder" "$rid" "$p_brief" "$sha")"
-  [[ -z "$fails" ]] || why="${why:+$why; }FAIL from $fails on this sha: a FAIL from either seat of a two-seat review sends it back (SPL-8408)"
-  fails="$(_spl_review_go_pair_missing "$rid" "$p_brief" "$author" "$sha" "$log")"
-  [[ -z "$fails" ]] || why="${why:+$why; }$fails"
-  fails="$(_spl_review_go_e2e_half "$mid" "$line" "$author" "$sha" "$log" "$dry")"
-  [[ -z "$fails" ]] || why="${why:+$why; }$fails"
+  _spl_review_go_other_seats "$holder" "$mid" "$task" "$line" "$log" "$dry"
   [[ -z "$why" ]] || { _spl_review_go_wait "$@" "$author" "$rid" "$sha" "$own_slug" "$why"; return 10; }
   _spl_review_go_postland "$author" "$sha" "$log" && { _spl_review_go_postland_pass "$mid" "$task" "$author" "$rid" "$sha" "$log" "$dry"; return 0; }
   _spl_review_go_send "$holder" "$mid" "$task" "$author" "$abox" "$rid" "$sha" "$log" "$dry" "${rtask:-$task}" "$where" || return $?
   declare -F spl_review_go_lander >/dev/null || source "$PROJ_PATH/src/bash/run/spl-review-go-lander.func.sh"
   spl_review_go_lander "$holder" "$mid" "${rtask:-$task}" "$author" "$abox" "$rid" "$sha" "$branch" "$abrief" "$log" "$dry" "$p_brief"
+}
+
+# _spl_review_go_other_seats <holder> <msg> <task> <line> <log> <dry>: check
+# [10] of a review message and of a GO by hand (SPL-9514): why the GO waits
+# for, or is refused by, another review seat, into the caller's why (empty:
+# nothing waits). Reads the caller's rid, mbox, author, sha and brief; sets
+# its own_slug, p_brief and fails.
+_spl_review_go_other_seats() {
+  p_brief="$brief" own_slug="$(_spl_review_go_slug "$rid" "$brief" "$mbox" "$author" "$sha" "$3")"
+  if [[ -z "$p_brief" && "$own_slug" != - ]]; then
+    p_brief="$(_spl_review_go_slug_brief "$own_slug")"
+    [[ -r "$p_brief" ]] || p_brief="$(_spl_review_go_slug_brief "$(_spl_review_go_bare "$own_slug")")"
+  fi
+  why="$(_spl_review_go_siblings "$rid" "$brief" "$author" "$sha" "$5" "$1" "$mbox" "$3" "$own_slug")"
+  fails="$(_spl_review_go_pair_fail "$1" "$rid" "$p_brief" "$sha")"
+  [[ -z "$fails" ]] || why="${why:+$why; }FAIL from $fails on this sha: a FAIL from either seat of a two-seat review sends it back (SPL-8408)"
+  fails="$(_spl_review_go_pair_missing "$rid" "$p_brief" "$author" "$sha" "$5")"
+  [[ -z "$fails" ]] || why="${why:+$why; }$fails"
+  fails="$(_spl_review_go_e2e_half "$2" "$4" "$author" "$sha" "$5" "$6")"
+  [[ -z "$fails" ]] || why="${why:+$why; }$fails"
 }
 
 # _spl_review_go_docs <holder> <msg> <task> <line> <log> <dry> <from>: a

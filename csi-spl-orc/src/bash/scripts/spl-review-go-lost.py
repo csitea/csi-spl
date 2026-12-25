@@ -6,8 +6,9 @@ usage: spl-review-go-lost.py <automation.log> <repo> <spool root> <now epoch> <h
 
 Reads only: the log, the role seats' outboxes and git (a sha that is not in
 the repo is fetched). One TSV row per change: GO ts, msg, task, author[@box],
-reviewer, sha, issue, origin branch, lost|subject|issue|gone (see how), a LOST
-row before (0|1), a FAIL line after the GO (0|1).
+reviewer, sha, issue, origin branch, lost|failed:<sha 12>|subject|issue|gone
+(see how), a LOST row before (0|1), a FAIL line after the GO (0|1). Exit 1 and
+no row when origin or a git log could not be read.
 """
 
 import glob, json, os, re, subprocess, sys, time
@@ -29,6 +30,14 @@ def git(*a, data=None):
     return p.returncode, p.stdout.decode("utf-8", "replace")
 
 
+def must(*a, data=None):
+    """git's output; no answer from git is never read as an empty one"""
+    rc, out = git(*a, data=data)
+    if rc:
+        sys.exit("git %s failed (rc %d)" % (a[0], rc))
+    return out
+
+
 cut, ripe, day = iso(now - days * 86400), iso(now - hours * 3600), iso(now - 86400)
 SHA = re.compile(r"[0-9a-f]{40}")
 go, lost, fail = {}, {}, {}
@@ -37,6 +46,11 @@ go, lost, fail = {}, {}, {}
 def add(ts, mid, task, author, rid, sha):
     if ts >= cut and SHA.fullmatch(sha) and (sha not in go or ts > go[sha][0]):
         go[sha] = (ts, mid, task, author, rid)
+
+
+def failed(sha12, ts, task):
+    if ts >= cut and ts > fail.get(sha12, ("",))[0]:
+        fail[sha12] = (ts, task)
 
 
 def records():
@@ -53,7 +67,13 @@ def records():
                 and w[3:5] == ["action=refused", "rc=1"]
             ):
                 for s in re.findall(r"\bREVIEW FAIL from \S+ for ([0-9a-f]{12})\b", l):
-                    fail[s] = w[0]
+                    failed(s, w[0], w[5][len("task=") :])
+    verdicts = os.path.join(os.path.dirname(log), "verdicts.log")
+    if os.path.exists(verdicts):
+        with open(verdicts, errors="replace") as fh:
+            for w in map(str.split, fh):
+                if len(w) == 8 and w[0] == "VERDICT" and w[5] == "FAIL":
+                    failed(w[6][:12], w[1], w[3])
 
 
 def messages():
@@ -79,14 +99,14 @@ def messages():
 
 def commits(*rev):
     res = []
-    for blk in git(
+    for blk in must(
         "log",
         "--no-merges",
         "--no-renames",
         "--format=%x01%H%x02%s",
         "--name-only",
         *rev,
-    )[1].split("\x01")[1:]:
+    ).split("\x01")[1:]:
         head, _, rest = blk.partition("\n")
         h, _, subj = head.partition("\x02")
         res.append((h, subj, tuple(sorted(x for x in rest.splitlines() if x))))
@@ -143,7 +163,7 @@ def origin_tips():
     """sha -> its branch on origin; a review/ branch wins over another name"""
     tips = {}
     for l in sorted(
-        git("ls-remote", "origin", "refs/heads/*")[1].splitlines(),
+        must("ls-remote", "origin", "refs/heads/*").splitlines(),
         key=lambda x: "refs/heads/review/" not in x,
     ):
         h, r = l.split("\t")
@@ -160,13 +180,34 @@ def absent(shas):
     return {l.split()[0] for l in out.splitlines() if l.endswith(" missing")}
 
 
+def issue_of(text):
+    key = re.search(r"SPL-[0-9]+", text)
+    return key.group(0) if key else "-"
+
+
+def fail_after(sha, key, keys):
+    """the newest other sha of the same issue with a FAIL after this GO and no GO
+    of its own since; one whose commit git no longer has: of the same task"""
+    ts, _, task = go[sha][:3]
+    gos = {s[:12]: g[0] for s, g in go.items()}
+    hit = [
+        (t, s)
+        for s, (t, k) in fail.items()
+        if t > max(ts, gos.get(s, ""))
+        and s != sha[:12]
+        and (keys[s] == key != "-" if s in keys else k == task != "-")
+    ]
+    return max(hit)[1] if hit else ""
+
+
 def main():
     records()
     messages()
     mine, tips = {}, origin_tips() if go else {}
-    want = sorted(s for s in absent(go) if s in tips)
+    want = absent(go) | absent({t for t in tips if t[:12] in fail})
+    want = sorted(s for s in want if s in tips)
     if want:  # one fetch for all: one per sha took over 100 s for 247 GOs
-        git("fetch", "--quiet", "--no-tags", "origin", *want)
+        must("fetch", "--quiet", "--no-tags", "origin", *want)
     none, subj = absent(go), {}
     for sha in go:
         if sha in none or git("merge-base", "--is-ancestor", sha, M)[0] == 0:
@@ -189,10 +230,16 @@ def main():
     }
     left.update({s: None for s in none if go[s][0] <= ripe and s not in lost})
     subjects = {s for _, s, _ in master}
+    heads = "".join(s + "\n" for s in fail).encode()
+    heads = must("cat-file", "--batch-check=%(objectname)", data=heads).split("\n")
+    heads = [h for h in heads if SHA.fullmatch(h)]
+    keys = must("log", "--no-walk", "--format=%H %s", *heads) if heads else ""
+    keys = {l[:12]: issue_of(l[41:]) for l in keys.splitlines()}
     for sha, cs in sorted(left.items(), key=lambda x: go[x[0]][0]):
         # the head commit first: a stacked branch carries another issue's commits too
-        key = re.search(r"SPL-[0-9]+", " ".join(c[1] for c in mine.get(sha, ())))
-        key = key.group(0) if key else "-"
+        key = issue_of(" ".join(c[1] for c in mine.get(sha, ())))
+        state = how(go[sha][0], sha, cs, key, subjects)
+        bad = fail_after(sha, key, keys) if state == "lost" else ""
         print(
             "\t".join(
                 (
@@ -200,9 +247,9 @@ def main():
                     sha,
                     key,
                     tips.get(sha, "-"),
-                    how(go[sha][0], sha, cs, key, subjects),
+                    "failed:" + bad if bad else state,
                     "1" if sha in lost else "0",
-                    "1" if fail.get(sha[:12], "") > go[sha][0] else "0",
+                    "1" if fail.get(sha[:12], ("",))[0] > go[sha][0] else "0",
                 )
             )
         )

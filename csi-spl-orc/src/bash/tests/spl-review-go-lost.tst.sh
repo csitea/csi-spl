@@ -25,6 +25,11 @@
 #        row, a hand row, one lander; a FAIL line is never waived
 #     7. an author with no live lane: no GO is sent, the PASS row and the
 #        lander are; control: a live author gets the GO; the map unread too
+#     8. never queued (round 1, W2): the issue done, diss or onhold, its
+#        status unread; the lander's ask declined, or its ask or topic
+#        paused; a newer sha of the issue FAILed; origin unread (N2)
+#     9. the GO by hand on a two-seat review (W1): the other half missing,
+#        its FAIL unread; both PASS; the reviewed branch moved on (N3)
 #   LOST_FUNC / LANDER_FUNC / GO_FUNC point it at a mutant (red controls).
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -52,12 +57,18 @@ S1=$(branch_of c-494-c003-spl8528-moves b.txt "$SUBJ")
 # shellcheck disable=SC2016 # the stub expands its own args at run time
 printf '#!/bin/sh\necho "SEND $*" >>"$SEND_LOG"\n' >"$T/send.sh"
 
+# issues [<key> <status>]: every test issue is wip on the hub, but the named one
+issues() {
+  { seq 1 99; echo 8528; } | jq -sc --arg k "${1:-}" --arg s "${2:-}" '{result: {issues: map("SPL-\(.)" | {key: ., status: (if . == $k then $s else "wip" end)})
+    | map(select(.status | IN("done", "diss") | not))}}' >"$T/s/issues.json"
+}
 reset() {
   rm -rf "$T/s" && mkdir -p "$S/dispatch/briefs" "$S"/c-003/{inbox,archive,outbox}
   printf 'c-003@boxa %s\n' "$(date +%s)" >"$S/dispatch/lease"
   printf 'LEASE_ORCH=c-001\nLEASE_MACHINE=boxa\nLEASE_ENV=prd\n' >"$S/dispatch/lease.conf"
   : >"$LOG"; : >"$T/s/sent.log"; : >"$T/s/calls"
   echo '{"lanes":[]}' >"$T/s/lanes.json"; echo '{"queue":[]}' >"$T/s/queue.json"; echo 'land queue: empty' >"$T/s/landq"
+  : >"$T/s/paused"; issues
   printf '# Lane brief: account moves\n\nIssue: SPL-8528\nEpic: SPL-2398\nSpec: csi-spl-doc/specs/206-delivery-throughput\nClass: bug\nDiscussion: %s\n\nDo: a small orc fix.\n' "$TASK" >"$S/dispatch/briefs/c003-spl8528-moves.md"
 }
 # run [VAR=value]...: the action in a fresh bash, live unless DRY_RUN says; output in $T/out
@@ -73,7 +84,11 @@ run() {
     do_spl_ask_put() { echo "put $ASK_ID disc=$ASK_DISCUSSION" >>"$X/calls"; }
     do_spl_spawn_enqueue() { echo "enqueue $ASK_ID $SPAWN_PLACE $SPAWN_CLASS" >>"$X/calls"; }
     _spl_review_go_lanes() { [[ -s "$X/lanes.json" ]] && cat "$X/lanes.json"; }
-    do_spl_spawn_queue() { cat "$X/queue.json"; }
+    spl_spawn_q_init() { LANE_FLEET=f; }
+    spl_asks_hub_list() { jq -c .queue "$X/queue.json"; }
+    spl_lane_issue_desk() { return 0; }
+    spl_issue_list_fetch() { cat "$X/issues.json"; }
+    spl_lane_hub() { jq -nc --arg i "${@: -1}" --arg p "$(cat "$X/paused")" "{topics: (\$i | split(\",\") | map({topic: ., topic_paused_at: (if . == \$p then \"2026-12-20T00:00:00Z\" else \"\" end)}))}"; }
     do_spl_land_queue() { cat "$X/landq"; }
     do_spl_review_go' >"$T/out" 2>&1
 }
@@ -200,6 +215,58 @@ run REVIEW_GO_MSG="$f" REVIEW_GO_HAND=x
   pass "7. an author not live on its box (the id lives on another) -> no GO sent, the lander carries it, said so" || fail "7. gone $(state)"
 reset; f=$(review a-111 PASS); : >"$T/s/lanes.json"; run REVIEW_GO_MSG="$f" REVIEW_GO_HAND=x
 [[ $(gos) == 1 && $(enq) == 1 ]] && pass "7. the lane map unread -> the GO is sent, as before" || fail "7. unread $(state)"
+
+# --- 8. a change that must not land gets no lander ------------------------------------------
+# held <case> <told rows> <its output line>: a live run queues nothing, writes that many LOST rows and says why
+held() { again; run; [[ $(enq) == 0 && $(lost told) == "$2" && $(count "$LOG" '^LOST ') == "$2" && $(count "$T/s/sent.log") == "$2" ]] && grep -qE "$3" "$T/out" && pass "8. $1 -> no lander, $2 told" || fail "8. $1: $(state)"; }
+for st in "done" diss onhold; do reset; passrow '1 day' "$S1"; issues SPL-8528 "$st"; held "the issue is $st" 0 "gets no lander: SPL-8528 is (not open|on hold)"; done
+issues; again; run; [[ $(enq) == 1 ]] && pass "8. control: the issue taken off hold -> its lander" || fail "8. off hold $(state)"
+reset; passrow '1 day' "$S1"; : >"$T/s/issues.json"; held "the issues' status unread" 0 '^WARN'
+[[ $(count "$T/out" "^WARN lost GO check: the issues' status is unread") == 1 ]] && pass "8. issue status unread: one WARN" || fail "8. status WARN $(state)"
+# ask <state> <slug> [updated]: a spawn ask of that state on the hub
+ask() { jq -c --arg s "$1" --arg p "claude:$2" --arg u "${3:-2026-12-20T00:00:00Z}" '.queue += [{state: $s, placement: $p, updated_at: $u, reason: "not now", summary: "LAND SPL-8528"}]' "$T/s/queue.json" >"$T/s/q" && mv "$T/s/q" "$T/s/queue.json"; }
+reset; passrow '1 day' "$S1"; ask declined "c003-spl8528-land-${S1:0:8}"; held "the lander's ask was declined" 1 '1 approved change'
+[[ $(told 'LOST GO.*was declined: not now') == 1 ]] && pass "8. the note names the decline" || fail "8. decline note $(state)"
+reset; passrow '1 day' "$S1"; ask paused "c003-spl8528-land-${S1:0:8}"; held "the lander's ask is paused" 0 "no lander: the ask of its lander is paused"
+reset; passrow '1 day' "$S1"; echo "$TASK" >"$T/s/paused"; held "its topic is paused" 0 "no lander: its topic is paused"
+reset; passrow '1 day' "$S1"; ask declined c003-spl8528-land-second-reviewer; ask declined c003-spl8528-land-00000000; ask declined c003-spl8528-land-a; ask "done" "c003-spl8528-land-${S1:0:8}" 2026-12-21T00:00:00Z; run
+[[ $(enq) == 1 ]] && pass "8. control: a reviewer's, another sha's or an older declined ask decides nothing" || fail "8. other asks $(state)"
+S3=$(branch_of c-495-c003-spl8528-other b3.txt "fix(orc, SPL-8528): the next try")
+# failrow <age> <sha 12> [task]: a FAIL review-go read
+failrow() { echo "$(ago "$1") review-go 08000000-0000-4000-8000-000000000003 action=refused rc=1 task=${3:-t} holder=c-003 note_rc=0 why=REVIEW FAIL from a-9@boxa for $2" >>"$LOG"; }
+reset; passrow '1 day' "$S1"; failrow '2 hours' "${S3:0:12}"; held "a newer sha of the issue got a FAIL" 1 '1 approved change'
+[[ $(told "LOST GO.*${S3:0:12}, got a FAIL") == 1 ]] && pass "8. the note names the FAILed sha" || fail "8. FAIL note $(state)"
+reset; passrow '1 day' "$S1"; echo "VERDICT $(ago '2 hours') 08000000-0000-4000-8000-000000000004 t a-9@boxa FAIL $S3 open-w" >"$S/dispatch/verdicts.log"; held "a newer sha's FAIL in the verdict rows only" 1 '1 approved change'
+reset; passrow '1 day' "$S1"; failrow '2 hours' 333333333333 "$TASK"; held "a FAIL of the same task whose commit is gone" 1 '1 approved change'
+reset; passrow '1 day' "$S1"; failrow '2 days' "${S3:0:12}"; failrow '2 hours' "${W:0:12}"; failrow '2 hours' 333333333333; run
+[[ $(enq) == 1 ]] && pass "8. control: a FAIL before the GO, of another issue or of another task decides nothing" || fail "8. other FAILs $(state)"
+reset; passrow '1 day' "$S1"; "${G[@]}" -C "$R" config remote.origin.uploadpack "$T/upload-pack"
+# the fetch of master answers, ls-remote of the branches does not
+# shellcheck disable=SC2016 # the stub expands its own args at run time
+printf '#!/bin/sh\n[ ! -e "%s/s/served" ] || exit 1\ntouch "%s/s/served"\nexec git-upload-pack "$@"\n' "$T" "$T" >"$T/upload-pack"; chmod +x "$T/upload-pack"
+held "origin's branches unread" 0 '^git ls-remote failed'
+"${G[@]}" -C "$R" config --unset remote.origin.uploadpack
+[[ -e "$T/s/served" && $(count "$T/out" '^WARN lost GO check: the records or origin could not be read') == 1 ]] && pass "8. origin's branches unread: one WARN" || fail "8. ls-remote WARN $(state)"
+
+# --- 9. the GO by hand asks for the other seat ------------------------------------------------
+# half <reviewer> <CODE|TESTS> <verdict> <slug> <pair slug>: one seat of a two-seat review, its brief and its message
+half() {
+  local f; f=$(review "$1" "$3")
+  printf '\nPlacement slug `%s`\nReview-Half: %s\nReview-Pair: %s\n' "$4" "$2" "$5" >>"$S/$1/lifetime/brief.md"
+  cp "$S/$1/lifetime/brief.md" "$S/dispatch/briefs/$4.md"
+  jq -c --arg i "06000000-0000-4000-8000-0000000000${1#a-1}" '.msg_id = $i' "$f" >"$S/c-003/archive/r-$1.json" && rm "$f"
+}
+C=c003-spl8528-code-reviewer E=c003-spl8528-tests-reviewer
+reset; half a-111 CODE PASS $C $E; run REVIEW_GO_MSG="$S/c-003/archive/r-a-111.json" REVIEW_GO_HAND=x REVIEW_GO_AUTHOR=c-494@boxb; rc=$?
+(( rc == 10 )) && [[ $(enq) == 0 && $(gos) == 0 && $(count "$LOG" '^PASS ') == 0 ]] && grep -q "^FATAL hand GO: .*TESTS half ($E)" "$T/out" && pass "9. the other half has no verdict -> rc 10, no GO, no lander, the seat named" || fail "9. missing rc=$rc $(state)"
+half a-112 TESTS PASS $E $C; run REVIEW_GO_MSG="$S/c-003/archive/r-a-112.json" REVIEW_GO_HAND=x; rc=$?
+(( rc == 0 )) && [[ $(enq) == 1 && $(count "$LOG" '^PASS ') == 1 ]] && pass "9. control: the other half's PASS by hand too -> one GO, one lander" || fail "9. both rc=$rc $(state)"
+reset; half a-111 CODE PASS $C $E; half a-112 TESTS FAIL $E $C
+echo "WAIT $(ago '1 hour') 07 $TASK c-494 a-112 $S1 $E" >>"$LOG"; run REVIEW_GO_MSG="$S/c-003/archive/r-a-111.json" REVIEW_GO_HAND=x; rc=$?
+(( rc == 10 )) && [[ $(enq) == 0 && $(gos) == 0 && $(count "$LOG" '^PASS ') == 0 ]] && grep -q '^FATAL hand GO: .*FAIL from a-112@boxa' "$T/out" && pass "9. the other half's FAIL lies unread -> rc 10, no GO, no lander, the seat named" || fail "9. FAIL rc=$rc $(state)"
+"${G[@]}" -C "$R" push -q origin "$S1:refs/heads/review/c-700-copy"; "${G[@]}" -C "$R" push -qf origin "$S2:refs/heads/review/c-494-c003-spl8528-moves"
+reset; f=$(review a-111 PASS); run REVIEW_GO_MSG="$f" REVIEW_GO_HAND=x; rc=$?
+(( rc == 5 )) && [[ $(enq) == 0 && ! -s "$LOG" ]] && grep -q 'review/c-494-c003-spl8528-moves does not end at' "$T/out" && pass "9. the reviewed branch moved on, another branch ends at the sha -> rc 5, nothing" || fail "9. branch rc=$rc $(state)"
 
 echo "spl-review-go-lost: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

@@ -69,7 +69,7 @@ describe('the topic page is the thread alone', () => {
       assert.match(s, /class="topic-heading__text"/)
       assert.match(s, /t\('topic\.list_title', \{ text: titleText\.value \}\)/)
     }
-    assert.match(css, /^\.topic-heading__label \{ display: none; \}\n\.topic-heading__title \{\n  background: var\(--color-btn-select\);\n  box-shadow: none;\n  border: 1px solid var\(--color-border\);\n\}/m)
+    assert.match(css, /^\.topic-heading__label \{ display: none; \}\n\.topic-heading__title \{\n  background: var\(--color-card-selected\);\n  box-shadow: none;\n  border: 1px solid var\(--color-border\);\n\}/m)
     assert.doesNotMatch(css, /@media \(max-width: 820px\) \{\n  \.topic-heading__label/)
     assert.doesNotMatch(css, /\.topic-heading__title,\n\.search-row\.active/)
     assert.match(css, /\.topic\.selected,\n\.search-row\.active \{\n  background: var\(--color-selected\);\n  box-shadow: inset var\(--select-bar-w\) 0 0 var\(--focus-ring\);\n\}/)

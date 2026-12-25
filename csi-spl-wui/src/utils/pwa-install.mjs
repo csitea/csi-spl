@@ -3,7 +3,7 @@
  * pick C+ msg 19bde28c): Settings -> Appearance -> "Apps on this phone".
  *
  * Chrome fires `beforeinstallprompt` once, soon after the manifest is linked
- * (plugins/pwa.client.ts, after onNuxtReady), usually before anyone opens
+ * (utils/background-late.ts, after onNuxtReady), usually before anyone opens
  * Settings. So the plugin keeps the event at boot in `window.__spoolPwa`
  * ({ ev, done }); this module reads that state, hears the same two browser
  * events after the plugin's listeners, and is loaded only with Settings'

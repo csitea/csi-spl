@@ -42,7 +42,7 @@ describe('Event log: a Monitoring tab, no rail tab (SPL-3250)', () => {
   })
 
   it('the shipper plugin feeds from the journal and follows the session', () => {
-    const src = read('src/plugins/event-log.client.ts')
+    const src = read('src/utils/background-late.ts')
     assert.match(src, /bindShipperToJournal\(shipper, \{ getErrors, subscribeErrors \}\)/)
     assert.match(src, /session: \(\) => session\.state/)
     assert.match(src, /shipper\.sessionChanged\(\)/)

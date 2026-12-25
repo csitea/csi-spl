@@ -41,8 +41,9 @@ describe('pwa', () => {
 
   it('W9: a stale-shell notice from the worker moves the tab by build-watch rules', () => {
     /* SPL-2115: the check loads once the app is ready, not in the first download */
-    assert.match(src('src/plugins/pwa.client.ts'), /onNuxtReady\(\(\) => \{[\s\S]*void import\('~\/utils\/pwa-shell-watch'\)\.then\(\(m\) => m\.watchShellBuild\(ownBuild, watch\)\)/)
-    assert.doesNotMatch(src('src/plugins/pwa.client.ts'), /^import[^\n]*pwa-shell-watch/m)
+    /* SPL-9495: from the late chunk the plugin asks after onNuxtReady */
+    assert.match(src('src/utils/background-late.ts'), /void import\('~\/utils\/pwa-shell-watch'\)\.then\(\(m\) => m\.watchShellBuild\(ownBuild, build\)\)/)
+    assert.doesNotMatch(src('src/utils/background-late.ts'), /^import[^\n]*pwa-shell-watch/m)
     const p = src('src/utils/pwa-shell-watch.ts')
     assert.match(p, /const SHELL_STALE = 'spool:shell-stale'/)
     assert.match(src('src/public/sw.js'), /const SHELL_STALE = 'spool:shell-stale'/)
@@ -68,14 +69,17 @@ describe('pwa', () => {
     assert.match(cfg, /rel: "apple-touch-icon", href: "\/icons\/apple-touch-icon\.png"/)
     /* CLE-77933: in the document head Chrome fetched manifest + icon-192 before the rail */
     assert.doesNotMatch(cfg, /rel: "manifest"/)
-    const p = src('src/plugins/pwa.client.ts')
+    /* SPL-9495: the link is made by the late chunk the plugin asks after onNuxtReady */
+    assert.match(src('src/plugins/background-late.client.ts'), /onNuxtReady\(\(\) => \{\s*void quietChunk\(import\('~\/utils\/background-late'\)\)/)
+    const p = src('src/utils/background-late.ts')
     assert.match(p, /const MANIFEST_HREF = '\/manifest\.webmanifest'/)
-    assert.match(p, /onNuxtReady\(\(\) => \{\s*if \(!document\.querySelector\('link\[rel="manifest"\]'\)\)/)
+    assert.match(p, /function startPwa\(\) \{\s*if \(!document\.querySelector\('link\[rel="manifest"\]'\)\)/)
     assert.match(p, /link\.rel = 'manifest'/)
+    assert.match(src('src/plugins/pwa.client.ts'), /addEventListener\('beforeinstallprompt'/, 'the install event is caught from the start')
   })
 
   it('the worker is registered only in a built bundle', () => {
-    const p = src('src/plugins/pwa.client.ts')
+    const p = src('src/utils/background-late.ts')
     assert.match(p, /if \(import\.meta\.dev\) return/)
     assert.match(p, /register\('\/sw\.js'/)
   })

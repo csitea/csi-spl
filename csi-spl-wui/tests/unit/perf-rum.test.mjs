@@ -303,17 +303,18 @@ describe('hub clock (M4)', () => {
 
 describe('wiring', () => {
   const src = read('src/utils/perf-rum.mjs')
-  const plugin = read('src/plugins/perf-rum.client.ts')
+  const plugin = read('src/utils/background-late.ts')
   it('perf-rum.mjs imports no Vue or Nuxt', () => {
     assert.doesNotMatch(src, /from ['"](vue|#app|#imports|nuxt|pinia)/)
   })
   it('the plugin loads the collector lazily after onNuxtReady, only with perfRum on', () => {
+    /* SPL-9495: the plugin asks the late chunk (utils/background-late.ts) after onNuxtReady; it loads the collector */
+    const stub = read('src/plugins/background-late.client.ts')
+    assert.ok(stub.indexOf('onNuxtReady(') >= 0 && stub.indexOf('onNuxtReady(') < stub.indexOf("import('~/utils/background-late')"))
     assert.doesNotMatch(plugin, /^import .*perf-rum\.mjs/m, 'no static import: it would land in the initial chunk')
-    assert.match(plugin, /onNuxtReady\(/)
     assert.match(plugin, /import\('~\/utils\/perf-rum\.mjs'\)/)
     assert.match(plugin, /pub\.perfRum\) !== '1'\) return/)
-    assert.match(plugin, /\.catch\(/)
-    assert.ok(plugin.indexOf('onNuxtReady(') < plugin.indexOf("import('~/utils/perf-rum.mjs')"))
+    assert.match(plugin, /quietChunk\(import\('~\/utils\/perf-rum\.mjs'\)\)/, 'a failed chunk: RUM off, no reload')
   })
   it('the plugin hands a credentials getter, not the value at start (SPL-4517)', () => {
     assert.match(plugin, /credentials: \(\) => api\.credentials/)

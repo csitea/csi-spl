@@ -176,7 +176,7 @@ describe('0 B on the first screen', () => {
   })
 
   it('perf-rum.mjs itself stays a dynamic import of the plugin', () => {
-    const plugin = read('src/plugins/perf-rum.client.ts')
+    const plugin = read('src/utils/background-late.ts')
     assert.match(plugin, /import\('~\/utils\/perf-rum\.mjs'\)/)
     assert.doesNotMatch(plugin, /^import [^\n]*perf-rum\.mjs/m)
   })

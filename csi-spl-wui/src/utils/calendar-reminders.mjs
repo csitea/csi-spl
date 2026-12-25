@@ -6,7 +6,7 @@
  * person already dismissed, what to show now and when to look again.
  * No agent, no AI, no spool message: nothing here writes anywhere but the
  * browser's own localStorage.
- * Pure: node tests import it; plugins/calendar-reminders.client.ts wraps it.
+ * Pure: node tests import it; utils/background-late.ts wraps it.
  */
 
 /** How far ahead the app asks for reminders (section 4.3: the next 24 hours). */

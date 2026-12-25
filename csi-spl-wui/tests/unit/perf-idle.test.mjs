@@ -69,14 +69,16 @@ describe('perfWhenIdle', () => {
 })
 
 describe('perf-rum plugin defers the collector', () => {
-  const src = read('src/plugins/perf-rum.client.ts')
+  const src = read('src/utils/background-late.ts')
   it('imports the collector only from inside perfWhenIdle', () => {
     const at = src.indexOf("import('~/utils/perf-rum.mjs')")
     assert.ok(at > 0)
-    assert.ok(src.lastIndexOf('perfWhenIdle(', at) > src.indexOf('onNuxtReady('), 'import is inside a perfWhenIdle after onNuxtReady')
+    assert.ok(src.lastIndexOf('perfWhenIdle(', at) >= 0, 'import is inside a perfWhenIdle')
+    /* SPL-9495: this whole module is the late chunk the plugin asks after onNuxtReady */
+    assert.match(read('src/plugins/background-late.client.ts'), /onNuxtReady\(\(\) => \{\s*void quietChunk\(import\('~\/utils\/background-late'\)\)/)
   })
   it('starts the collector from a second idle slot, after the chunk ran', () => {
-    assert.match(src, /perfWhenIdle\(\(\) => startPerfRum\(/)
+    assert.match(src, /perfWhenIdle\(\(\) => m\.startPerfRum\(/)
   })
   it('keeps the collector out of the initial chunk', () => {
     assert.doesNotMatch(src, /from '~\/utils\/perf-rum\.mjs'/)

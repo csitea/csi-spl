@@ -60,7 +60,26 @@ export function chunkReloadsThisLoad(): boolean {
 export function onPreloadError(ev: Event & { payload?: unknown }, reload: () => void): void {
   const msg = String((ev?.payload as { message?: string } | undefined)?.message || '')
   if (/Unable to preload CSS/.test(msg)) ev.preventDefault()
-  reload()
+  reloadUnlessQuiet(ev?.payload, reload)
+}
+
+/**
+ * SPL-9495: a late chunk the tab goes on without (utils/background-late.ts:
+ * reminders, event log, RUM) is no reason to reload. Vite reports a failure
+ * (vite:preloadError, then Nuxt's app:chunkError) BEFORE the import rejects,
+ * so the reload waits one task: by then quietChunk's catch, a microtask, has
+ * named the error, and it is dropped in silence.
+ */
+const quiet = new WeakSet<object>()
+
+/** The import, its failure silent: resolves undefined, never reloads. */
+export function quietChunk<T>(load: Promise<T>): Promise<T | void> {
+  return load.catch((e: unknown) => { if (e && typeof e === 'object') quiet.add(e) })
+}
+
+/** reload() one task later, unless quietChunk took this error. */
+export function reloadUnlessQuiet(err: unknown, reload: () => void): void {
+  setTimeout(() => { if (!(err && typeof err === 'object' && quiet.has(err))) reload() }, 0)
 }
 
 /**

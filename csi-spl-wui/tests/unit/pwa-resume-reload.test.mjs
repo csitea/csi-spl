@@ -132,8 +132,9 @@ describe('wiring', () => {
     for (const s of ['isResume(hiddenAt)', 'retryDelay(++failed)', "'online'", 'pageBusy(document, { resumed })']) assert.ok(src.includes(s), s)
   })
   it('session-recover: backoff, a return to the tab and online re-probe; live builds only', () => {
-    const src = read('src/plugins/session-recover.client.ts')
-    for (const s of ['recoverDelay(attempt)', 'reprobeOnReturn(', "'online'", "'visibilitychange'", 'useSpoolApi().mock', 'markSignedIn(true)']) assert.ok(src.includes(s), s)
+    /* SPL-9495: the body rides the late chunk utils/background-late.ts */
+    const src = read('src/utils/background-late.ts')
+    for (const s of ['recoverDelay(attempt)', 'reprobeOnReturn(', "'online'", "'visibilitychange'", 'if (!api.mock) startSessionRecover(session)', 'markSignedIn(true)']) assert.ok(src.includes(s), s)
   })
   it('a sign-out by hand clears the marker before the state flips', () => {
     const src = read('src/stores/session.ts')

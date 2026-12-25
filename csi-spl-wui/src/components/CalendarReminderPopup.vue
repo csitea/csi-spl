@@ -1,7 +1,7 @@
 <!-- Spec 089 T006 (owner D4): the calendar reminder pop-up, Google Calendar
      style: the event's title and time, Open and Dismiss. Mounted by
-     plugins/calendar-reminders.client.ts the first time a reminder is due
-     (its own chunk, never in the initial JS); the plugin hands it the due
+     utils/calendar-reminder-timer.ts the first time a reminder is due
+     (its own chunk, never in the initial JS); the timer hands it the due
      list with set(). Open and Dismiss both close the reminder for good. -->
 <template>
   <div

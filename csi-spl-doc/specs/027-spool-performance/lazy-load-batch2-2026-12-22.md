@@ -54,8 +54,41 @@ Because `200.html` (`ci_initial_gzip_kb` = `154.0 KB`) has only **0.6 KB** headr
 
 ```markdown
 | B2-0 | SPL-7597 lazy-load Batch 2 baseline & candidate measurement (`lazy-load-batch2-2026-12-22.md`) | a-882 | **done** (investigation only) | `1835ae18b8` (`nuxt generate` mock `en`, Node `v22.24.0`, `perf-budget.py`, `n = 1`): `200.html` `154.0 KB` (3 chunks <= `154.6`), `index.html` `327.2 KB` (105 chunks <= `348.5`), 0 chunk cycles |
-| B2-1 | Entry headroom: deferred `calendar-reminders` / `event-log` / `perf-rum` plugins (`ErrorSnackbar` stays eager/static per `SPL-4524`) | TBD | planned | target `-1.0 .. -2.0 KB` on `200.html` (`ci_initial_gzip_kb`) |
+| B2-1 | Entry headroom: the `calendar-reminders` / `event-log` / `perf-rum` plugin bodies, plus `session-recover`, `doc-path-links` and the PWA manifest + service worker part of `pwa.client.ts`, in one late chunk (`utils/background-late.ts`, asked by `plugins/background-late.client.ts` after `onNuxtReady`; `ErrorSnackbar` stays eager/static per `SPL-4524`) | c-855 | built (`SPL-9495`) | measured, section 5: `200.html` `157,991 B` -> `157,032 B` (**-959 B**, `154.3` -> `153.4 KB`), entry chunk `96,390 B` -> `95,431 B`; `index.html` `327.6` -> `327.1 KB`; 0 chunk cycles |
 | B2-2 | i18n `te()` pitfall fix (`poll.chat`, `await_reply.spin` in `i18n-first-screen.mjs`) + on-demand toasts/menus (`ON_DEMAND_COMPONENTS`) | TBD | planned | target `-0.8 .. -1.2 KB` on `index.html` (`BLOO8MFO.js`) |
 | B2-3 | Lazy `useMove` / `topic-archive` / `useDragReorder` + `MergeConfirmDialog` + `UiDialog`/`UiConfirm` fallout (undo toasts + `UndoSnackbar.vue` stay eager per `CLE-77840`) | TBD | planned | target `-11.6 .. -12.6 KB` on `index.html` |
 | B2-4 | Lazy `UserMenu` / `TenantDropBox` dropdowns + `SidebarRowMenu` + `MentionList` | TBD | planned | target `-9.6 .. -12.2 KB` on `index.html` |
 ```
+
+## 5. B2-1 measured (SPL-9495, 2026-12-25)
+
+Tree `055fa3fd5a` (`origin/master`) against the SPL-9495 head, same build as
+section 1 (node `v22.24.0`, wf 10 generate env, `perf-budget.py bundle`,
+`n = 1` per side). Bytes are Node `zlib.gzipSync` of each `200.html` chunk.
+
+| | `055fa3fd5a` | SPL-9495 | change |
+|---|---:|---:|---:|
+| `ci_initial_gzip_kb` (`200.html`, 3 chunks) | `154.3 KB` (`157,991 B`) | `153.4 KB` (`157,032 B`) | **-959 B** |
+| entry chunk | `96,390 B` | `95,431 B` | `-959 B` |
+| `ci_home_gzip_kb` (`index.html`) | `327.6 KB` | `327.1 KB` | `-0.5 KB` |
+| chunk cycles | 0 | 0 | |
+
+- Stamped with a commit (`NUXT_PUBLIC_BUILD_COMMIT`, as wf 10 builds it), the
+  entry chunk read `96,396 B` -> `95,434 B` (`-962 B`); `ci_initial_gzip_kb`
+  the same `154.3` -> `153.4 KB`.
+- The three plugins of rank 7 alone saved `522 B` (sourcemap build, `n = 1`):
+  their bodies were small and already loaded their work late. Session
+  recover (it acts only after a failed probe, a timer or an event), doc path
+  links and the PWA's manifest + worker (both already waited for
+  `onNuxtReady`) took it to `-959 B`. The brief's stop at about 200 changed
+  lines came first, `65 B` short of `1.0 KB`.
+- A late chunk that does not load (a stale tab) reloads nothing and shows
+  nothing: `quietChunk` (`utils/chunk-reload.ts`) names its error, and
+  chunk-reload's two reload paths (`vite:preloadError`, `app:chunkError`)
+  wait one task and skip a named error. Before, every failed lazy import,
+  these three included, reloaded the tab once.
+- Left in the entry, next candidates (code that runs only after an event):
+  the `onNuxtReady` imports of `build-watch.client.ts`, `commit-links.client.ts`
+  and `issue-links.client.ts`, and `notify-open.client.ts` (a tapped alert).
+  `ErrorSnackbar.vue`, `PlainErrorNotice.vue`, the three undo toasts and
+  `UndoSnackbar.vue` stay eager.

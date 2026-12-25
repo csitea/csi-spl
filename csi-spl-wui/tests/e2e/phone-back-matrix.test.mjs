@@ -134,7 +134,7 @@ async function launch(extraArgs = []) {
 function boot(member) {
   try {
     localStorage.setItem('spool.mock.session', JSON.stringify(member))
-    /* the mock session skips what a real sign-in writes (plugins/session-recover.client.ts) */
+    /* the mock session skips what a real sign-in writes (utils/background-late.ts) */
     localStorage.setItem('spool.was-signed-in', '1')
   } catch { /* private mode */ }
   const mark = () => {

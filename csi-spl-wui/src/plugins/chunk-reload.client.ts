@@ -2,7 +2,7 @@
 // new build instead of breaking (see utils/chunk-reload.mjs).
 // Client-only by file suffix: Nuxt loads a *.client.ts plugin only in the
 // client bundle, so an import.meta.client guard here is dead.
-import { armChunkReloadDecision, markChunkReloaded, onPreloadError, onUnhandledChunkError, shouldReload } from '~/utils/chunk-reload'
+import { armChunkReloadDecision, markChunkReloaded, onPreloadError, onUnhandledChunkError, reloadUnlessQuiet, shouldReload } from '~/utils/chunk-reload'
 
 const KEY = 'spool.chunk-reload-at'
 
@@ -29,8 +29,9 @@ export default defineNuxtPlugin((nuxtApp) => {
   // Vite: a dynamic import's preload failed (lazy components, route chunks).
   // Never cancel a JS failure: Vite would then resolve the import to undefined.
   window.addEventListener('vite:preloadError', (ev) => onPreloadError(ev, reloadOnce))
-  // Nuxt: a chunk failed while rendering / navigating
-  nuxtApp.hook('app:chunkError', () => reloadOnce())
+  // Nuxt: a chunk failed while rendering / navigating (its vite:preloadError
+  // listener calls this too: a quietChunk failure reloads neither way)
+  nuxtApp.hook('app:chunkError', ({ error }) => reloadUnlessQuiet(error, reloadOnce))
   // Anything else that surfaces as an unhandled chunk failure
   window.addEventListener('unhandledrejection', (ev) => onUnhandledChunkError(ev, reloadOnce))
 })

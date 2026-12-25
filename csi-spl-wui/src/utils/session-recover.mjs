@@ -10,7 +10,7 @@
  * member view - and nothing ever asked again. Signing out and in only
  * worked because the sign-in sets the state to 'in'.
  *
- * plugins/session-recover.client.ts asks again:
+ * utils/background-late.ts asks again:
  *   - 'unknown' (or a probe still 'loading'): after RECOVER_DELAYS_MS, then
  *     every RECOVER_EVERY_MS, and at once on `online` or a return to the tab
  *   - 'in' and the tab was away for RESUME_AFTER_MS or more: once, so a

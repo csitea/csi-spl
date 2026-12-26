@@ -188,3 +188,16 @@ Owner HUM-10, t1 304a24f5, msg 0020748f: "once an issue is archvied ... it MUST 
 - **The follow-up carries no parked row**: `do_spl_archived_followup` lists only declined rows without `parked (SPL-7085)` in their reason. A parked row waits for its put-back instead of moving to a new discussion.
 
 A row is parked on the first run after the archive, with no settle time: a topic archived and put back within minutes still sends its rows to the back of their band. Tests: `csi-spl-orc/src/bash/tests/spl-archived-queue-park.tst.sh`.
+
+## Saving a lane's work before a close (SPL-9613, part 1)
+
+Owner HUM-10, t1 2ae79d91, msg 0818a9e4, 2026-12-26: after an archive "all of its claims and resources, agents, and anything which is allocated to it must be closed". A lane with unsaved work is kept open today, so its work needs a safe place first. `do_spl_lane_save_wip` is that step. Nothing calls it yet: the archive passes get it in the next parts of SPL-9613, and until then a lane with unsaved work is still kept and named.
+
+1. Everything unsaved goes in: the unpushed commits, the changed files, and the untracked files `.gitignore` does not cover. The commit is built in a temporary index, so the lane's own index, HEAD and files stay as they are. Its author is the repo's commit identity (the `Commits:` line of its `CLAUDE.md`, else the trunk's last author).
+2. The secret scan of the pre-push lint (gitleaks, `do_sec_scan`) reads every commit that would leave. A hit, or a scan that could not run, refuses the save.
+3. A plain push to `wip/<agent id>-<issue key>` (without an issue: `-<topic8>`), through the pre-push hook. Never master, never forced.
+4. `git ls-remote` must show the pushed sha; only then does it print `OK SAVE-WIP`, the one line a caller may close on.
+
+Refused with nothing pushed: a rebase or merge half done, a repo with no `.gitleaks.toml`, and an untracked file that never goes to a public ref (`STATE-*.md`, `.lane-state-*.md`, an image, a file over 1 MB: gitleaks reads no picture).
+
+Test: `csi-spl-orc/src/bash/tests/spl-lane-save-wip.tst.sh`.

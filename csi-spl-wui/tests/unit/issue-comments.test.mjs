@@ -88,9 +88,10 @@ describe('issue-comments: the mock answer', () => {
 
 /* ---- round 1 W1: a late read never writes over the issue now open ---- */
 const noop = () => {}
+let undo = noop
 Object.assign(globalThis, {
   ref: vue.ref, computed: vue.computed, watch: vue.watch, nextTick: vue.nextTick,
-  onMounted: (f) => f(), onUnmounted: noop, onBeforeUnmount: noop,
+  onMounted: (f) => f(), onUnmounted: vue.onScopeDispose, onBeforeUnmount: noop,
 })
 /* what the composable takes from other composables; the rest (utils, useIssueFiles) is real */
 const { useIssueComments } = await importTsStubbed('src/composables/useIssueComments.ts', {
@@ -99,7 +100,7 @@ const { useIssueComments } = await importTsStubbed('src/composables/useIssueComm
   '~/composables/useMentionPicker': { useMentionPicker: () => ({ encode: (s) => s }) },
   '~/composables/useMentionPoke': { useMentionPoke: () => ({ poke: async () => {} }) },
   '~/composables/useFileAttach': { useFileAttach: () => ({ picked: vue.ref([]), pickLost: vue.ref(false), picking: () => false }) },
-  '~/composables/useDeleteUndo': { onDeleteRestore: () => noop },
+  '~/composables/useDeleteUndo': { onDeleteRestore: (fn) => { undo = fn; return noop } },
   '~/stores/omnibox': { useOmniboxStore: () => ({ register: noop, unregister: noop }) },
 })
 
@@ -111,22 +112,27 @@ const row = (msg_id, task_id = A.task_id) => ({ msg_id, task_id, body: msg_id, f
 function openWindow() {
   const reads = []
   const topicReads = []
+  const subs = new Set()
   const on = () => () => () => {}
-  const sock = { subscribe: () => {}, unsubscribe: () => {}, send: async () => {} }
+  const sock = { subscribe: (id) => subs.add(id), unsubscribe: (id) => subs.delete(id), send: async () => {} }
+  const creating = vue.ref(false)
+  const scope = vue.effectScope()
   const detail = vue.ref(null)
-  const c = useIssueComments({
+  const c = scope.run(() => useIssueComments({
     api: {
       getIssueComments: (key) => new Promise((resolve, reject) => reads.push({ key, resolve, reject })),
       getTopic: (id, q) => new Promise((resolve, reject) => topicReads.push({ id, q, resolve, reject })),
     },
     live: { ensure: () => sock, onMessage: on(), onEdited: on(), onDeleted: on(), onReaction: on() },
-    t: (k) => k, detail, creating: vue.ref(false), phone: vue.computed(() => false), busy: vue.ref(false), saveError: vue.ref(''),
+    t: (k) => k, detail, creating, phone: vue.computed(() => false), busy: vue.ref(false), saveError: vue.ref(''),
     failKey: String, commentEl: vue.ref(null), commentFileEl: vue.ref(null),
-  })
+  }))
   /* as issues.vue's watch(detail) does: the window shows the issue, then reads it */
-  const show = (issue) => { detail.value = issue; return c.loadComments(issue) }
+  const show = (issue) => { creating.value = false; detail.value = issue; return c.loadComments(issue) }
+  /* as its startCreate does: loadComments is not called */
+  const newIssue = () => { creating.value = true; detail.value = null }
   const ids = () => c.comments.value.map((m) => m.msg_id).join(' ')
-  return { c, reads, topicReads, show, ids }
+  return { c, reads, topicReads, show, ids, newIssue, creating, scope, subs: () => [...subs].join(' ') }
 }
 
 describe('issue-comments: a read that ends after the reader moved on (W1)', () => {
@@ -213,5 +219,51 @@ describe('issue-comments: the Attachments read beside the mirrored comments', ()
     w.topicReads[0].resolve({ messages: [{ ...row('a1'), files: file('fa') }], next: null })
     for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r))
     assert.deepEqual(w.c.issueFiles.rows.value.map((m) => m.msg_id), ['b1'])
+  })
+})
+
+/* SPL-9244: one object per opened issue (openIssueWindow). RED with one set of
+   variables for every issue: New issue kept the subscription, Undo crossed over. */
+describe('issue-comments: nothing of an issue outlives it', () => {
+  const a2 = row('a2')
+  async function onA() {
+    const w = openWindow()
+    const a = w.show(A)
+    w.reads[0].resolve({ messages: [row('a1'), a2, row('a3')] })
+    await a
+    return w
+  }
+  it('one subscription, for the open issue: open, switch, close, leave the page', async () => {
+    const w = await onA()
+    assert.equal(w.subs(), A.task_id)
+    void w.show(B)
+    assert.deepEqual([w.ids(), w.subs()], ['', B.task_id])
+    void w.show(null)
+    assert.equal(w.subs(), '')
+    void w.show(A)
+    w.scope.stop()
+    assert.equal(w.subs(), '')
+  })
+  it('New issue, Cancel, the same issue again: no subscription meanwhile, then a fresh read', async () => {
+    const w = await onA()
+    void w.show(A)
+    w.newIssue()
+    assert.deepEqual([w.ids(), w.subs()], ['', ''])
+    w.creating.value = false
+    const again = w.show(A)
+    w.reads[1].resolve({ messages: [row('old')] })
+    w.reads[2].resolve({ messages: [row('a1')] })
+    await again
+    assert.deepEqual([w.ids(), w.subs()], ['a1', A.task_id])
+  })
+  it('a comment deleted in one issue: Undo puts it back there, never into another', async () => {
+    const w = await onA()
+    w.c.onCommentDeleted(a2)
+    undo(a2)
+    assert.equal(w.ids(), 'a1 a2 a3')
+    w.c.onCommentDeleted(a2)
+    void w.show(B)
+    undo(a2)
+    assert.equal(w.ids(), '')
   })
 })

@@ -1,4 +1,4 @@
-import type { ComputedRef, Ref } from 'vue'
+import { shallowRef, type ComputedRef, type Ref } from 'vue'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
 import { applyEdit } from '~/utils/msg-edit.mjs'
 import { applyReactions as patchReactions } from '~/utils/emoji.mjs'
@@ -62,23 +62,52 @@ function asNotes(rows: unknown): Note[] {
   return out
 }
 
-export function useIssueComments(o: IssueCommentsOpts) {
+/**
+ * SPL-9244: one opened issue. It owns its comments, its files, its read, its
+ * live subscription and the places an Undo puts a comment back to. Made when
+ * the issue opens, thrown away when it is not the open one any more, so nothing
+ * is reset by hand and nothing of it reaches the next issue.
+ */
+function openIssueWindow(o: IssueCommentsOpts, issue: Issue) {
   const comments = ref<Note[]>([])
+  /* SPL-9233: every comment with a file, also past the page read below */
+  const files = useIssueFiles()
+  return { taskId: issue.task_id, comments, files, ...issueRows(issue, comments, files), ...issueLoad(o, issue, comments, files) }
+}
+type IssueWindow = ReturnType<typeof openIssueWindow>
+
+/* The window of the issue on screen, or null. It follows what the page shows,
+   not the steps that lead there: open, switch, close, New issue, Cancel and
+   leaving the page all go through this one watch. */
+function useOpenIssue(o: IssueCommentsOpts) {
+  const open = shallowRef<IssueWindow | null>(null)
+  watch(() => (o.creating.value ? '' : o.detail.value?.task_id || ''), (taskId, _was, onClose) => {
+    const issue = o.detail.value
+    open.value = taskId && issue ? openIssueWindow(o, issue) : null
+    if (open.value) onClose(open.value.close)
+  }, { immediate: true, flush: 'sync' })
+  return open
+}
+
+export function useIssueComments(o: IssueCommentsOpts) {
+  const open = useOpenIssue(o)
+  const comments = computed<Note[]>(() => open.value?.comments.value || [])
   /* SPL-985 (spec 042 §3): whoever a stored description, comment or new issue
      newly mentions gets a DM asking them to act; issues are tenant-wide (K4) */
   const { poke } = useMentionPoke()
-  /* SPL-9233: every comment with a file, also past the page read above */
-  const issueFiles = useIssueFiles()
-  const rows = useCommentRows(o, comments, issueFiles)
-  const post = useCommentPost(o, { comments, poke, files: issueFiles })
+  const issueFiles = {
+    rows: computed(() => open.value?.files.rows.value || []),
+    state: computed(() => open.value?.files.state.value || 'loading'),
+  }
+  const rows = useCommentRows(o, open)
+  const post = useCommentPost(o, { open, poke })
   const box = useCommentBox(o, post)
   useDockComment(o, post)
-  watch(o.creating, (on) => { if (on) comments.value = [] })
   return { comments, poke, issueFiles, ...rows, ...post, ...box }
 }
 
 /* the page's own copy of the comments; the card already told the stores */
-function useCommentRows(o: IssueCommentsOpts, comments: Ref<Note[]>, files: IssueFiles) {
+function issueRows(issue: Issue, comments: Ref<Note[]>, files: IssueFiles) {
   function onCommentEdited(row: SpoolMessage) {
     files.edited(row)
     comments.value = applyEdit(comments.value, row) as Note[]
@@ -93,7 +122,7 @@ function useCommentRows(o: IssueCommentsOpts, comments: Ref<Note[]>, files: Issu
     if (at >= 0) commentDeletedAt.set(id, at)
     comments.value = withoutMsg(comments.value, id) as Note[]
   }
-  const offCommentRestore = onDeleteRestore((row) => {
+  function onRestored(row: SpoolMessage) {
     const id = String(row.msg_id || '')
     files.restored(id)
     const at = commentDeletedAt.get(id)
@@ -103,20 +132,28 @@ function useCommentRows(o: IssueCommentsOpts, comments: Ref<Note[]>, files: Issu
     const next = comments.value.slice()
     next.splice(Math.min(at, next.length), 0, row as Note)
     comments.value = next
-  })
+  }
   function onCommentReacted(update: ReactionUpdate) {
     comments.value = patchReactions(comments.value, update) as Note[]
   }
-  const offs: (() => void)[] = [offCommentRestore]
+  function onMessage(m: Record<string, unknown>) {
+    /* SPL-9232: a reply written in the issue's #issues topic names the topic as its parent */
+    if (String(m.task_id || '') !== issue.task_id && String(m.parent_task_id || '') !== issue.task_id) return
+    const note = asNotes([m])[0]
+    if (note) files.arrived(note)
+    if (note && !comments.value.some((c) => c.msg_id === note.msg_id)) comments.value = [...comments.value, note]
+  }
+  return { onCommentEdited, onCommentDeleted, onCommentReacted, onRestored, onMessage }
+}
+
+/* a card's change, a live frame and an Undo go to the open issue's window */
+function useCommentRows(o: IssueCommentsOpts, open: Ref<IssueWindow | null>) {
+  const onCommentEdited = (row: SpoolMessage) => open.value?.onCommentEdited(row)
+  const onCommentDeleted = (row: { msg_id?: string }) => open.value?.onCommentDeleted(row)
+  const onCommentReacted = (update: ReactionUpdate) => open.value?.onCommentReacted(update)
+  const offs: (() => void)[] = [onDeleteRestore((row) => open.value?.onRestored(row))]
   onMounted(() => {
-    offs.push(o.live.onMessage((m) => {
-      const issue = o.detail.value
-      /* SPL-9232: a reply written in the issue's #issues topic names the topic as its parent */
-      if (!issue || (String(m.task_id || '') !== issue.task_id && String(m.parent_task_id || '') !== issue.task_id)) return
-      const note = asNotes([m])[0]
-      if (note) files.arrived(note)
-      if (note && !comments.value.some((c) => c.msg_id === note.msg_id)) comments.value = [...comments.value, note]
-    }))
+    offs.push(o.live.onMessage((m) => open.value?.onMessage(m)))
     offs.push(o.live.onEdited((m) => onCommentEdited(m as unknown as SpoolMessage)))
     offs.push(o.live.onDeleted((m) => onCommentDeleted(m as { msg_id?: string })))
     offs.push(o.live.onReaction((m) => onCommentReacted(m as unknown as ReactionUpdate)))
@@ -125,63 +162,57 @@ function useCommentRows(o: IssueCommentsOpts, comments: Ref<Note[]>, files: Issu
   return { onCommentEdited, onCommentDeleted, onCommentReacted }
 }
 
-type CommentPostDeps = { comments: Ref<Note[]>, poke: ReturnType<typeof useMentionPoke>['poke'], files: IssueFiles }
+type CommentPostDeps = { open: Ref<IssueWindow | null>, poke: ReturnType<typeof useMentionPoke>['poke'] }
 
 /* the open issue's comments and its files from the hub, and its live subscription */
-function useCommentLoad(o: IssueCommentsOpts, d: CommentPostDeps) {
-  let followed = ''
+function issueLoad(o: IssueCommentsOpts, issue: Issue, comments: Ref<Note[]>, files: IssueFiles) {
   /* SPL-9441 W1: the reads of the issue window are numbered, as IssueHistory's
-     are (SPL-9244 guards it the same way); only the newest, and only while its
-     issue is still the open one, writes the list */
+     are; only the newest writes the list, none once the window is closed */
   let loadSeq = 0
-  const isOpen = (issue: Issue) => o.detail.value?.task_id === issue.task_id
-  async function loadComments(issue: Issue | null) {
-    /* a reload for an issue the reader has left since (a post that ends late) */
-    if (issue && !isOpen(issue)) return
+  async function read() {
     const seq = ++loadSeq
-    d.comments.value = []
-    const sock = o.live.ensure()
-    if (followed && sock) sock.unsubscribe(followed)
-    followed = ''
-    const ticket = d.files.start(issue)
-    if (!issue || !issue.task_id) return
-    followed = issue.task_id
-    if (sock) sock.subscribe(issue.task_id)
-    const stale = () => seq !== loadSeq || !isOpen(issue)
+    comments.value = []
+    /* a topic already followed is not asked for twice (live-ws) */
+    o.live.ensure()?.subscribe(issue.task_id)
+    const ticket = files.start(issue)
+    const stale = () => seq !== loadSeq
     /* SPL-9233 x SPL-9441: the Attachments read is its own read of the issue's
        topic, so its first page and its cursor are of one kind (getTopic), and a
        mirrored message of another topic is never an attachment of the issue */
-    void readIssueFiles(issue, ticket, stale)
+    void readIssueFiles(ticket, stale)
     try {
       /* spec 212 5.2 (SPL-9441): the issue's own comments and the messages
          elsewhere that name its key, each once (the client dedupes), oldest first */
       const data = await withSessionRetry(o.api, () => o.api.getIssueComments(issue.key, { limit: 50 }))
       if (stale()) return
-      d.comments.value = asNotes(data && data.messages)
+      comments.value = asNotes(data && data.messages)
     } catch {
-      if (!stale()) d.comments.value = []
+      if (!stale()) comments.value = []
     }
   }
   /* every file of the issue's own topic, page by page; the same read guard */
-  async function readIssueFiles(issue: Issue, ticket: number, stale: () => boolean) {
+  async function readIssueFiles(ticket: number, stale: () => boolean) {
     const more = (after: string) => withSessionRetry(o.api, () => o.api.getTopic(issue.task_id, { limit: 200, after }))
     try {
       const first = await withSessionRetry(o.api, () => o.api.getTopic(issue.task_id, { limit: 200 }))
       if (stale()) return
-      await d.files.fill(ticket, first, more)
+      await files.fill(ticket, first, more)
     } catch {
-      if (!stale()) d.files.fail(ticket)
+      if (!stale()) files.fail(ticket)
     }
   }
-  onUnmounted(() => {
-    const sock = o.live.ensure()
-    if (followed && sock) sock.unsubscribe(followed)
-  })
-  return { loadComments }
+  function close() {
+    loadSeq++
+    o.live.ensure()?.unsubscribe(issue.task_id)
+  }
+  return { read, close }
 }
 
 function useCommentPost(o: IssueCommentsOpts, d: CommentPostDeps) {
-  const { loadComments } = useCommentLoad(o, d)
+  /* `issue` read again, if it is still the open one (a post that ends late) */
+  async function loadComments(issue: Issue | null) {
+    if (issue && d.open.value?.taskId === issue.task_id) await d.open.value.read()
+  }
   /* the post itself - a comment, or an AI action picked on the issue's menu */
   async function sendToDiscussion(issue: Issue, text: string, files: IssueFileRef[] = []) {
     const sock = o.live.ensure()

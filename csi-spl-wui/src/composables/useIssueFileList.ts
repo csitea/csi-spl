@@ -8,7 +8,7 @@ export type IssueFileListOpts = {
   /** the open issue's stored description */
   text: () => string
   /** its comments that carry files */
-  files: IssueFiles
+  files: Pick<IssueFiles, 'rows' | 'state'>
   descEl: Ref<{ removeFile: (fileId: string) => Promise<void> } | null>
   talkTab: Ref<string>
   onEdited: (row: SpoolMessage) => void

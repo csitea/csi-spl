@@ -38,20 +38,31 @@ installed hook, else `py`. Any other value is `py`.
 | Mode | Who decides | What else happens |
 |---|---|---|
 | `py` | Python, exactly as before | nothing; the one-word rollback |
-| `shadow` | Python alone | `spl-cmd-guard` runs beside it; one TSV line per call to `$XDG_STATE_HOME/csi-spl/spl-cmd-guard-shadow.tsv` (mode 600; `SPL_CMD_GUARD_SHADOW_LOG` overrides): time, harness, `match=0/1`, both verdicts, `py_ms`, `rust_ms`, and on a mismatch only, the command (`%q`, at most 2,000 chars) |
-| `rust` | `spl-cmd-guard` | a missing or non-executable binary, a timeout (`SPL_CMD_GUARD_TIMEOUT`, default 2 s), an exit other than 0/2/3, or an rc-0 answer that is neither `NONE` nor `CMD:` falls back to the Python path, never to allow |
+| `shadow` | Python alone | `spl-cmd-guard` runs beside it; one TSV line per call to `$XDG_STATE_HOME/csi-spl/spl-cmd-guard-shadow.tsv` (mode 600; `SPL_CMD_GUARD_SHADOW_LOG` overrides): time, harness, `match=0/1` (`skip` when the binary left an oversized payload to Python), both verdicts, `py_ms`, `rust_ms`, and on a mismatch only, the command (`%q`, at most 2,000 chars) |
+| `rust` | `spl-cmd-guard` | a missing or non-executable binary, a box with no `timeout` command, a timeout (`SPL_CMD_GUARD_TIMEOUT`, default 2 s; a binary that ignores its TERM is killed 1 s later), an exit other than 0/2/3 (so exit 4 and a crash too), or an rc-0 answer that is neither `NONE` nor `CMD:` falls back to the Python path, never to allow |
 
 Verdict words in the log: `none` (not a shell call), `allow`,
-`refuse:<reason>`, `unreadable`, `error` (the binary could not answer).
+`refuse:<reason>`, `unreadable`, `error` (the binary could not answer),
+`oversize` (exit 4).
+
+Exit codes of `spl-cmd-guard hook` (SPL-9601):
+
+| Exit | Meaning | The hook in `rust` mode |
+|---|---|---|
+| 0 | `NONE` (not a shell call) or `CMD:<command>` (allowed) | goes on to the kill-target and heredoc parts |
+| 2 | refused, the reason on stdout | refuses |
+| 3 | the payload cannot be read | refuses (fail closed) |
+| 4 | the payload is over 1 MiB (1,048,576 bytes, one final newline not counted) | Python judges |
+| any other | the binary failed | Python judges |
 
 ## 3. Tests
 
 | Test | Runs in | Proves |
 |---|---|---|
-| `cargo test` (18 unit tests) | CI `rust-suite` | lexer, JSON, extractor, matcher pieces |
+| `cargo test` (19 unit tests) | CI `rust-suite` | lexer, JSON, extractor, matcher pieces |
 | `csi-spl-orc/src/bash/tests/force-push-guard-hook-impl.tst.sh` | orc suite (stub binaries, no Rust) | the three modes, the impl file, every fallback of 6.3 row 3, the shadow log; RED control: a planted Rust allow is logged `match=0` |
 | `csi-spl-orc/src/bash/tests/spl-cmd-guard-mode.tst.sh` | orc suite (stub binary) | `do_spl_cmd_guard_mode`: dry run, install with `--self-test` and `.bak`, py rollback, refusals |
-| `csi-spl-orc/src/rust/spl-cmd-guard/parity/parity.sh` | CI `rust-suite` (real binary) | `force-push-guard.tst.sh` asked of the binary; `kill-target-guard.tst.sh`, `heredoc-collision-guard.tst.sh`, `test-y13-force-push-guard.sh` through the hook in `rust` and `shadow` (every shadow line `match=1`); the differential below; RED controls: one flipped verdict and one misread payload are each caught |
+| `csi-spl-orc/src/rust/spl-cmd-guard/parity/parity.sh` | CI `rust-suite` (real binary) | `force-push-guard.tst.sh` asked of the binary; `kill-target-guard.tst.sh`, `heredoc-collision-guard.tst.sh`, `test-y13-force-push-guard.sh` through the hook in `rust` and `shadow` (every shadow line `match=1`); the differential below; payloads of exactly 1 MiB, one byte more, empty, cut short and not UTF-8, in each harness shape; RED controls: one flipped verdict and one misread payload are each caught |
 
 The differential compares every verdict line, reason text included, between
 the Python library (loaded in one process) and `spl-cmd-guard batch`:
@@ -99,7 +110,7 @@ First time on a box, before the command above (measured on a satellite box,
    components and musl target. `rustup toolchain install` with no argument
    prints only its usage there, and no `rustup default` is needed. Rollback:
 `SPL_CMD_GUARD_IMPL=py DRY_RUN=0 ./run -a do_spl_cmd_guard_mode`.
-Read the burn-in: `grep -c $'\tmatch=1\t' <log>` and `grep -v $'\tmatch=1\t' <log>`.
+Read the burn-in: `grep -c $'\tmatch=1\t' <log>` and `grep -Ev $'\tmatch=(1|skip)\t' <log>`.
 
 ## 5. Measurements (rust-candidates-analysis.md 6.3 row 2)
 
@@ -150,6 +161,18 @@ Read it this way:
   JSON and the kill-target matcher (Phase 1).
 - Shadow adds 3 to 4 processes on top of Python; its wall cost did not show
   above the noise at these loads (n = 9 is too few to size a few ms).
+
+SPL-9601 part 1 (exit 4, `timeout -k 1`), 2026-12-26, one box, load 13.7,
+`git status`, n = 30 per cell, before (`6972ccfff`) and after interleaved.
+`procs` counts the hook itself; the binary alone is 1 of them:
+
+| Mode | wall ms before | wall ms after | procs before | procs after |
+|---|---:|---:|---:|---:|
+| py | 66.6 (54.8..94.6) | 60.7 (55.8..100.1) | 9 | 9 |
+| shadow | 75.0 (56.6..96.7) | 62.5 (57.6..101.5) | 12 | 12 |
+| rust | 8.2 (6.6..12.2) | 7.9 (6.2..10.4) | 7 | 7 |
+
+No gain is claimed: the ranges overlap and the process count is the same.
 
 ## 6. CI
 

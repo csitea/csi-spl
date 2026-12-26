@@ -40,8 +40,11 @@
 #   shadow  Python decides alone; spl-cmd-guard runs beside it and one line
 #           per call goes to the shadow log (match, both verdicts, py_ms,
 #           rust_ms); a mismatch adds the command. It never blocks.
-#   rust    spl-cmd-guard decides; a missing or non-executable binary, a
-#           timeout or any exit but 0/2/3 falls back to the Python path,
+#           A payload over 1 MiB, which the binary leaves to Python (exit 4),
+#           is match=skip rust=oversize: no verdict to compare.
+#   rust    spl-cmd-guard decides; a missing or non-executable binary, a box
+#           with no timeout command, a timeout (a hung binary is killed 1 s
+#           after it) or any exit but 0/2/3 falls back to the Python path,
 #           never to "allow".
 # SPL_CMD_GUARD_BIN (default spl-cmd-guard next to this file),
 # SPL_CMD_GUARD_TIMEOUT (seconds, default 2), SPL_CMD_GUARD_SHADOW_LOG
@@ -131,15 +134,13 @@ else:
 }
 
 # rust_run: spl-cmd-guard reads the payload; sets grc and gout. Non-zero when
-# the binary cannot answer (missing, a timeout, a crash): fall back to Python.
+# the binary cannot answer (missing, a timeout, a crash, exit 4 = a payload
+# over 1 MiB): fall back to Python.
 # A here-string, not a pipe: no extra fork (its newline is JSON whitespace).
 rust_run() {
-  [ -f "$gbin" ] && [ -x "$gbin" ] || return 1
-  if command -v timeout >/dev/null 2>&1; then
-    gout="$(timeout "${SPL_CMD_GUARD_TIMEOUT:-2}" "$gbin" hook 2>/dev/null <<<"$payload")"; grc=$?
-  else
-    gout="$("$gbin" hook 2>/dev/null <<<"$payload")"; grc=$?
-  fi
+  grc="" gout=""
+  [ -f "$gbin" ] && [ -x "$gbin" ] && command -v timeout >/dev/null 2>&1 || return 1
+  gout="$(timeout -k 1 "${SPL_CMD_GUARD_TIMEOUT:-2}" "$gbin" hook 2>/dev/null <<<"$payload")"; grc=$?
   case "$grc:$gout" in 0:NONE | 0:CMD:* | 2:?* | 3:*) return 0 ;; esac
   return 1
 }
@@ -151,7 +152,9 @@ us_now() { local t="${EPOCHREALTIME:-0}"; printf -v "$1" '%s' "${t/./}"; }
 shadow_log() {
   local log="${SPL_CMD_GUARD_SHADOW_LOG:-${XDG_STATE_HOME:-$HOME/.local/state}/csi-spl/spl-cmd-guard-shadow.tsv}"
   local ok=1 extra="" ts c="${cmd#CMD:}"
-  [ "$1" = "$2" ] || { ok=0; extra="$(printf '\t%q' "${c:0:2000}")"; }
+  if [ "$2" = oversize ]; then ok=skip
+  elif [ "$1" != "$2" ]; then ok=0; extra="$(printf '\t%q' "${c:0:2000}")"
+  fi
   [ -d "${log%/*}" ] || mkdir -p "${log%/*}" 2>/dev/null
   [ -e "$log" ] || (umask 077 && : >>"$log") 2>/dev/null
   TZ=UTC printf -v ts '%(%Y-%m-%dT%H:%M:%SZ)T' -1
@@ -190,7 +193,9 @@ else
   fi
   if [ "$impl" = shadow ]; then
     us_now t1
-    if rust_run; then rust_verdict; else rv=error gout=""; fi
+    if rust_run; then rust_verdict
+    elif [ "$grc" = 4 ]; then rv=oversize
+    else rv=error gout=""; fi
     us_now t2
     if [ "$prc" != 0 ]; then pv=unreadable
     elif [ "$cmd" = NONE ]; then pv=none

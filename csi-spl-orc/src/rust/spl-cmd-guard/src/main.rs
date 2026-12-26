@@ -9,6 +9,7 @@
 //!       rc 0  stdout NONE (not a shell call) or CMD:<command> (no forbidden push)
 //!       rc 2  stdout <reason>: a forbidden push form
 //!       rc 3  the payload cannot be read (the hook refuses: fail closed)
+//!       rc 4  the payload is over 1 MiB (Python judges it)
 //!   spl-cmd-guard check <command>
 //!       rc 0 allow; rc 2 and "force-push-guard: refused: <reason>" on stderr
 //!   spl-cmd-guard batch         NUL-separated commands on stdin, one verdict
@@ -28,11 +29,26 @@ use std::process::ExitCode;
 
 const PREFIX: &str = "force-push-guard: refused: ";
 
-fn hook() -> u8 {
-    let mut raw = Vec::new();
-    if std::io::stdin().read_to_end(&mut raw).is_err() {
-        return 3;
+/// The largest payload judged here; a bigger one is rc 4.
+const MAX_PAYLOAD: usize = 1 << 20;
+
+/// The whole payload, or the exit code: 3 unreadable, 4 over `MAX_PAYLOAD`.
+/// One final newline (the hook's here-string adds it) does not count.
+fn read_payload(src: impl Read) -> Result<Vec<u8>, u8> {
+    let mut raw = Vec::with_capacity(8 << 10);
+    let cap = MAX_PAYLOAD as u64 + 2;
+    src.take(cap).read_to_end(&mut raw).map_err(|_| 3)?;
+    if raw.last() == Some(&b'\n') {
+        raw.pop();
     }
+    if raw.len() > MAX_PAYLOAD { Err(4) } else { Ok(raw) }
+}
+
+fn hook() -> u8 {
+    let raw = match read_payload(std::io::stdin().lock()) {
+        Ok(raw) => raw,
+        Err(rc) => return rc,
+    };
     let Ok(text) = String::from_utf8(raw) else {
         return 3;
     };
@@ -126,4 +142,26 @@ fn main() -> ExitCode {
         }
     };
     ExitCode::from(rc)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(len: usize, end: &str) -> Result<usize, u8> {
+        let mut p = vec![b' '; len];
+        p.extend_from_slice(end.as_bytes());
+        read_payload(p.as_slice()).map(|raw| raw.len())
+    }
+
+    #[test]
+    fn the_cap_is_one_mib_and_a_final_newline_is_free() {
+        assert_eq!(read(0, ""), Ok(0));
+        assert_eq!(read(MAX_PAYLOAD, ""), Ok(MAX_PAYLOAD));
+        assert_eq!(read(MAX_PAYLOAD, "\n"), Ok(MAX_PAYLOAD));
+        assert_eq!(read(MAX_PAYLOAD + 1, ""), Err(4));
+        assert_eq!(read(MAX_PAYLOAD + 1, "\n"), Err(4));
+        assert_eq!(read(MAX_PAYLOAD, "\n\n"), Err(4));
+        assert_eq!(read(3 * MAX_PAYLOAD, ""), Err(4));
+    }
 }

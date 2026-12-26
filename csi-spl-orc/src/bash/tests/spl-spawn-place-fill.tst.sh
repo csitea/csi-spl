@@ -17,6 +17,8 @@
 #   9. one read, several starts: the slow reads once a run; what changed since
 #      (a priority 1 row, a row that left or moved, the box) counts at each start
 #  10. an acked row holds only itself, and counts as load that is coming
+#  11. SPL-9674: the second and later starts of a run keep the strict priority
+#      order, reviews, takeovers and landings included
 # RED control: PLACE_FUNC=<origin/master's spl-spawn-place.func.sh, copied into
 # src/bash/run so its siblings load>.
 #------------------------------------------------------------------------------
@@ -225,6 +227,17 @@ reset; q "$(acked claude:lane-k c-009@box-a)" "$(row r1 2)" "$(row r2 2)"; picks
 is "10 a start by hand here still in progress counts as coming: one start, not two" "r1 box-a"
 reset; q "$(acked claude:lane-k c-009@box-a 700)" "$(row r1 2)" "$(row r2 2)"; picks "$(box box-a 14 25 70..85)"; run
 is "10 CONTROL the same row acked 11 min ago does not" "r1 box-a,r2 box-a"
+
+# 11. strict priority over the starts of one run (SPL-9674) -----------------------------
+land="$(row r5 5 claude:x-land-r1)" seat="$(row r4 4 claude:x-tests-r7)" over="$(row r3 3 claude:x-takeover-r1)"
+reset; q "$land" "$seat" "$over" "$(row r2 2)"; picks "$(box box-a 2 25 70..85)"; run SPAWN_PLACE_FILL_STARTS_PER_TICK=4
+is "11 a P5 land, a P4 review, a P3 takeover, a P2 author row: 2, 3, 4, 5 in one run" "r2 box-a,r3 box-a,r4 box-a,r5 box-a"
+reset; q "$over" "$(row r2 2)" "$(row r6 2)" "$(row r8 2)"; picks "$(box box-a 2 25 70..85)"; run
+is "11 a P3 takeover waits while startable P2 author rows are left" "r2 box-a,r6 box-a,r8 box-a"
+reset; q "$over" "$(row r2 2)" "$(row p1 1)" "$(row p2 1)"; picks "$(box box-a 2 25 70..85)"; run SPAWN_PLACE_FILL_STARTS_PER_TICK=2
+is "11 a second startable P1 goes before the P2 and the P3 takeover" "p1 box-a,p2 box-a"
+reset; q "$over" "$(row r2 2)"; picks "$(box box-a 2 25 70..85)"; run THEN='map(select(.ask_id != "r9")) + [{ask_id: "r9", state: "queued", class: "bug", priority: 2, placement: "claude:lane-r9", enqueued_at: "r9", position: 9, queue_len: 9}]'
+is "11 a P2 row that came during the first start holds the P3 takeover" "r2 box-a"
 
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }

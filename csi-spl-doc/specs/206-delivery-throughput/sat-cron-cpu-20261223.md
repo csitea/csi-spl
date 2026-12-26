@@ -186,3 +186,29 @@ start, every 5 s and at the end, then stop accounting. For each v3 record,
 walk the ppids to a child of the cron pid and match its pid to `journalctl -t
 CRON` `CMD` lines. The raw accounting files hold every user's process names
 and were deleted after this file was written.
+
+## 9. 2026-12-27: row 5, `tenant-host-reserve`, holds its DB login (SPL-9691)
+
+One dry tick (`do_spl_tenant_host_reserve`, DRY_RUN=1, nothing to reserve)
+traced per tool on a 16-core desk box other than sat, the master box
+overridden for the read only; the CPU is user+sys of each tool's process tree, from PATH shims around it. Before
+(origin/master c5ce75b762, n = 3): 6.05 CPU-s and 10.7 s per tick, of it
+gcloud 3.60 CPU-s in 8 starts (per env: `auth list`, `auth
+activate-service-account`, `secrets versions access`, `auth
+print-access-token`), yq 1.36 in 24, docker 0.30 in 10 (the Cloud SQL proxy;
+the container's own CPU is not counted), psql 0.05 in 2. After (n = 3 warm
+ticks): 3.04 CPU-s and 5.8 s, no gcloud; yq 1.80, docker 0.36, psql 0.06 as
+before. The env's DSN and access token are read once as its SA and held
+`RESERVE_CACHE_TTL` seconds (default 1800, at most 3000; 0 holds and uses none)
+in memory only: a mode 600 file in a 0700 directory of the job's user in
+`/dev/shm`, not in the state directory, which the box backup packs. Where that
+directory cannot be had safely, nothing is held and each tick reads the login
+as before; a failed read or write on a held login drops
+it, reads it again and runs once more in the same tick, so a new row is still
+reserved minutes after the create. The warm ticks were measured with the login
+still in the state directory and not repeated after it moved. Guard:
+`csi-spl-orc/src/bash/tests/tenant-host-reserve.tst.sh` section 11 (10 idle
+ticks: 2 secret reads on the change, 20 on c5ce75b762). Not measured: sat
+itself (the measuring box has no cloud-sql-proxy binary, so it runs the proxy in
+docker), and the cold tick every 30 minutes, which costs what every tick cost
+before.

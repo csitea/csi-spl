@@ -31,6 +31,10 @@
 #      (N2); an absent or empty all.env.yaml reserves nothing, run red (N1)
 #  10. SPL-8318: a slug that is a word in the tracked tree is refused with one
 #      line and no name; the other rows of the pass are still reserved
+#  11. SPL-9691, a counting test with stub gcloud / psql and a fake clock: idle
+#      ticks on a held login start no gcloud, a new row is reserved in the SAME
+#      tick, a failed login is read once more and retried, no value is printed
+#  12. SPL-9691 review: where the login is held, and what must not get or load it
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -74,16 +78,35 @@ printf 'OTHER_CSI_KEY=not-the-token\nexport ALL_CSI_GITHUB_TOKEN="ghp_synthetic_
 OVL="$T/home/.gcp/.csi/csi-spl-private.yaml"; mkdir -p "${OVL%/*}"
 export GH_LOG="$T/gh.log" ORDER_LOG="$T/order.log" T_DIR="$T" WANT_TOKEN=ghp_synthetic_test_token
 
+# stub gcloud: logs `<group> <cmd>`; the DSN carries $T/pw, a minted token is
+# added to the ones the stub proxy accepts ($T/tok.valid; emptied = all revoked)
+cat >"$T/bin/gcloud" <<'S'
+#!/usr/bin/env bash
+echo "gcloud $1 $2" >>"$T_DIR/gcloud.log"
+case "$1 $2" in
+  "secrets versions") printf 'postgres://hub:%s@/spool?host=/cloudsql/p:r:i\n' "$(cat "$T_DIR/pw")" ;;
+  "auth print-access-token") n=$(( $(cat "$T_DIR/tok.n" 2>/dev/null || echo 0) + 1 )); echo "$n" >"$T_DIR/tok.n"; echo "tok-$n" | tee -a "$T_DIR/tok.valid" ;;
+esac
+S
+# stub psql: refuses a password that is not $T/pw, naming a slug as a real error may
+cat >"$T/bin/psql" <<'S'
+#!/usr/bin/env bash
+in=$(cat); echo "psql $ENV" >>"$T_DIR/psql.log"
+[[ "${PGPASSWORD:-}" == "$(cat "$T_DIR/pw")" ]] || { echo "psql: FATAL: password authentication failed (zq-leak)" >&2; exit 2; }
+if [[ "$in" == *"FROM tenant_hosts h"* ]]; then v="STUB_ROWS_$ENV"; printf '%s\n' "${!v:-}"; else echo "MARK $ENV" >>"$ORDER_LOG"; echo "prev pending 1"; fi
+S
+chmod +x "$T/bin/gcloud" "$T/bin/psql"; echo pw-one >"$T/pw"
+
 # run SNIPPET with every orc function loaded and the cloud / DB edges stubbed;
 # STUB_ROWS_<env>: `row <tenant> <status> <billing> <on|off> <age s>` lines
 in_orc() {
   env PATH="$T/bin:$PATH" PROJ_PATH="$FAKE/csi-spl-orc" APP_PATH="$FAKE" SPOOL_DESK_BOX=sat \
-    HOME="$T/home" SPL_PRIVATE_CNF= RESERVE_STATE_DIR="$T/state" RESERVE_GH_REPO=example-org/example-repo TENANT_VISIBLE=0 "$@" bash -c '
+    HOME="$T/home" SPOOL_CLOUD_PROVIDER=gcp SPL_PRIVATE_CNF= RESERVE_STATE_DIR="$T/state" RESERVE_SHM_DIR="$T/shm" RESERVE_GH_REPO=example-org/example-repo TENANT_VISIBLE=0 "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
     for f in '"$PROJ_ROOT"'/lib/bash/funcs/*.func.sh '"$PROJ_ROOT"'/src/bash/run/*.func.sh; do source "$f"; done
-    do_spl_cloud_cnf() { SPL_ORG_APP=csi-spl SPL_CNF=/dev/null; }
-    do_gcp_pin_account() { :; }
+    do_spl_cloud_cnf() { SPL_ORG_APP=csi-spl SPL_CNF=/dev/null SPL_PROJECT="csi-spl-$ENV" SPL_DSN_SECRET=dsn-secret; }
+    do_gcp_pin_account() { GCP_ACCOUNT=sa@example.iam.gserviceaccount.com; }
     do_require_bin() { :; }
     do_spl_private_overlay_sync() { echo SYNC >>"$ORDER_LOG"; }
     spl_via_proxy() {
@@ -97,7 +120,7 @@ in_orc() {
     }
     eval "$SNIPPET"'
 }
-reset() { rm -rf "$T/state"; mkdir -p "$T/state"; : >"$GH_LOG"; : >"$ORDER_LOG"; rm -f "$T"/secret.* "$T"/gh.*.deny "$T"/rows.deny.* "$T"/rows.leak.* "$T"/mark.leak; printf 'workspaces:\n  ws-hidden-01: zq-old\n' >"$OVL"; chmod 600 "$OVL"; }
+reset() { rm -rf "$T/state" "$T/shm"; mkdir -p "$T/state" "$T/shm"; : >"$GH_LOG"; : >"$ORDER_LOG"; rm -f "$T"/secret.* "$T"/gh.*.deny "$T"/rows.deny.* "$T"/rows.leak.* "$T"/mark.leak; printf 'workspaces:\n  ws-hidden-01: zq-old\n' >"$OVL"; chmod 600 "$OVL"; }
 run() { SNIPPET='do_spl_tenant_host_reserve' in_orc "$@" 2>&1; }
 
 # --- 1. another box -----------------------------------------------------------
@@ -284,6 +307,71 @@ reset
 out=$(run DRY_RUN=0 SPL_PRIVATE_TREE="$T/no-tree" RESERVE_GH_TOKEN_FILE="$T/token" STUB_ROWS_dev='row zq-new pending active on 60'); rc=$?
 [[ $rc -ne 0 && "$(grep -c ws-hidden "$OVL")" == 1 && ! -s "$GH_LOG" ]] && grep -q 'FATAL .*cannot be searched' <<<"$out" &&
   pass "10. a tree that cannot be searched: nothing reserved, the run is red" || fail "10. no tree rc=$rc :: $out"
+
+# --- 11. the held DB login: no gcloud in an idle tick (SPL-9691) ------------------
+# the real spl_via_proxy and SQL functions over the stubs; the clock is $T/clock
+REAL_PROXY='source "'"$PROJ_ROOT"'/lib/bash/funcs/spl-cloud-cnf.func.sh"
+  do_spl_cloud_cnf() { SPL_ORG_APP=csi-spl SPL_CNF=/dev/null SPL_PROJECT="csi-spl-$ENV" SPL_DSN_SECRET=dsn-secret SPL_STATE_DIR="$T_DIR"; }
+  do_gcp_pin_account() { gcloud auth activate-service-account >/dev/null; GCP_ACCOUNT="sa-$ENV@example.iam.gserviceaccount.com"; }
+  spl_sql_proxy_start() { local tk; tk="$(gcloud auth print-access-token --account="$GCP_ACCOUNT")"; grep -qxF -- "$tk" "$T_DIR/tok.valid" || return 1; SPL_PROXY_PORT=5999; }
+  spl_sql_proxy_stop() { :; }; spl_thr_now() { cat "$T_DIR/clock"; }'
+tick() { SNIPPET="$REAL_PROXY"'
+  do_spl_tenant_host_reserve' in_orc DRY_RUN=0 RESERVE_GH_TOKEN_FILE="$T/token" RESERVE_CACHE_TTL=1800 STUB_ROWS_dev='row zq-old pending active on 60' STUB_ROWS_prd='' "$@" 2>&1; }
+gc() { grep -c "^gcloud $1" "$T/gcloud.log" 2>/dev/null || :; }
+HELD="$T/shm/spl-thr-login-$EUID"
+is() { [[ "$1" == "$2" ]] && pass "$3" || fail "$3: got [$1] want [$2] :: $out"; }
+# n <text> <pattern>: its lines that match; state: the tick's rc, all secret reads, all tokens minted
+n() { grep -cE -- "$2" <<<"$1" || :; }
+state() { echo "$rc $(gc secrets) $(gc 'auth print')"; }
+fwd() { echo $(( $(cat "$T/clock") + $1 )) >"$T/clock"; }
+reset; : >"$T/gcloud.log"; : >"$T/psql.log"; rm -f "$T"/tok.*; echo 100000 >"$T/clock"
+all=""; bad=0
+for _ in $(seq 1 10); do out=$(tick); rc=$?; all+="$out"; (( rc == 0 )) || bad=$((bad + 1)); fwd 60; done
+is "$bad $(state) $(gc 'auth activate') $(grep -c . "$T/psql.log")" "0 0 2 2 2 20" "11. 10 idle ticks in 540 s: gcloud reads the secret and mints a token once per env (2 + 2), psql reads 20 times"
+is "$(stat -c %a "$HELD" "$HELD/login.dev" "$HELD/login.prd" | paste -sd' ') $(n "$all" 'pw-one|tok-[0-9]')" "700 600 600 0" "11. the held login files are mode 600; no output carries the password or the token"
+fwd 1800; out=$(tick); rc=$?; is "$(state)" "0 4 4" "11. past the held life: one more read per env"
+out=$(tick STUB_ROWS_dev=$'row zq-old pending active on 60\nrow zq-fresh pending active on 30'); rc=$?
+is "$(state) $(grep -cE '^  ws-hidden-02: zq-fresh  # reserved ' "$OVL") $(grep -E '^(SECRET|MARK dev)' "$ORDER_LOG" | paste -sd' ')" "0 4 4 1 SECRET MARK dev" "11. a new row on the held login: reserved, published and marked in the same tick, no gcloud"
+echo pw-two >"$T/pw"; out=$(tick); rc=$?
+is "$(state) $(n "$out" 'held DB login failed') $(n "$out" 'zq-leak|pw-|tok-[0-9]|WARN')" "0 6 6 2 0" "11. a rotated password: each env drops its held login, reads it once and retries in the tick (no slug, no value logged)"
+out=$(tick); rc=$?; is "$(state)" "0 6 6" "11. the tick after the refresh starts no gcloud"
+: >"$T/tok.valid"; out=$(tick RESERVE_ENVS=dev); rc=$?
+is "$(state) $(n "$out" 'dev: the held DB login failed')" "0 7 7 1" "11. a revoked token: read once more and retried"
+chmod 644 "$HELD/login.dev"; out=$(tick RESERVE_ENVS=dev); rc=$?
+is "$(state) $(stat -c %a "$HELD/login.dev")" "0 8 8 600" "11. CONTROL: a held file open to others is not used, it is read again and written 600"
+out=$(tick RESERVE_ENVS=dev RESERVE_CACHE_TTL=0); rc=$?
+is "$(state) $(find "$HELD" -name 'login.dev*')" "0 9 9 " "11. CONTROL: RESERVE_CACHE_TTL=0 uses no held login, reads one and leaves none"
+
+# --- 12. where and how the login is held (SPL-9691, review of 4665b28d55) ---------
+# reads <s> [VAR=..]: the clock moves <s>, one dev tick -> its secret reads
+reads() { local a; a=$(gc secrets); fwd "$1"; out=$(tick RESERVE_ENVS=dev "${@:2}") || echo "rc $?"; echo $(( $(gc secrets) - a )); }
+where() { find "$T/state" "$T/shm" -name 'login.dev*'; }
+out="(ticks ran in subshells)"; reset; got="$(reads 0) $(reads 0)"
+names=$(bash "$PROJ_ROOT/src/bash/scripts/box-state-pack.sh" tar "$T/state" 2>/dev/null | tee "$T/pack.tar" | tar -tf -)
+is "$got $(n "$names" 'reserve\.lock$') $(n "$names" login) $(grep -ac pw-two "$T/pack.tar")" "1 0 1 0 0" "12. W1 a held login is not in the backup's pack of the state root"
+for kind in 644 666 symlink; do
+  reset; mkdir -m 700 "$HELD"; rm -f "$T"/plant.*
+  for d in "$T/state" "$HELD"; do
+    p="$T/plant.${d##*/}"; : >"$p"; chmod "${kind/symlink/600}" "$p"
+    [[ $kind == symlink ]] && ln -s "$p" "$d/login.dev.new" || ln "$p" "$d/login.dev.new"
+  done
+  is "$(reads 0) $(reads 0) $(cat "$T"/plant.* | grep -c pw-two)" "1 0 0" "12. W2 a planted $kind file never receives the login"
+done
+reset
+if ! setfacl -d -m u:0:rwx "$T/state" "$T/shm" 2>/dev/null; then # no ACLs here: ls says + until setfacl ran
+  printf '#!/bin/sh\n: >"$T_DIR/acl.off"\n' >"$T/bin/setfacl"
+  printf '#!/bin/sh\n[ -e "$T_DIR/acl.off" ] && exec /bin/ls "$@"\n/bin/ls "$@" | sed -E "s/^([-drwx]{10})/\\1+/"\n' >"$T/bin/ls"; chmod +x "$T/bin/setfacl" "$T/bin/ls"
+fi
+got="$(reads 0) $(reads 0)"; is "$got $(PATH="$T/bin:$PATH" ls -l "$(where)" | cut -d' ' -f1)" "1 0 -rw-------" "12. W3 under a default ACL the held file is its owner's only"
+rm -f "$T/bin/setfacl" "$T/bin/ls"
+for c in "010 9" "08 7"; do
+  t=RESERVE_CACHE_TTL=${c% *}; reset; is "$(reads 0 "$t") $(reads "${c#* }" "$t") $(reads 1 "$t")" "1 0 1" "12. N1 TTL ${c% *} holds $((${c#* } + 1)) s"
+done
+reset; is "$(reads 0) $(reads -10000)" "1 1" "12. N2 a clock 10000 s back does not load"
+for kind in symlink 755; do
+  reset; mkdir -m 755 "$HELD"; [[ $kind == symlink ]] && { chmod 700 "$HELD"; mv "$HELD" "$T/shm/other"; ln -s other "$HELD"; }
+  is "$(reads 0) $(reads 0) $(where)" "1 1 " "12. a login directory that is $kind: nothing held, each tick reads"
+done
 
 [[ $fails == 0 ]] && { echo "PASS: all $(basename "$0") assertions"; exit 0; }
 echo "FAIL: $fails assertion(s) in $(basename "$0")"; exit 1

@@ -34,6 +34,8 @@
 #                          agent steps logs, Cloud Logging reader
 #                finance - the owner's finance keys live there only (tax
 #                          index, Outlook calendar)
+#                finance-standby - a box that may run the tax index sync, only
+#                          while box.env FINANCE_PRIMARY_BOX is off (SPL-9637)
 #                tunnel  - keeps the box's recorded reverse ssh tunnels up
 #                cpu-guard - a CPU band is set for the box (SPL-7524)
 #                login-replica - the box takes the fleet's Claude login from
@@ -91,7 +93,8 @@ token-burn        | * * * * *       | src/bash/scripts/token-burn-collect-cron.s
 topic-status-card | */5 * * * *    | src/bash/scripts/topic-status-card-cron.sh             | topic-status-card/cron.log | | desk
 fx-rates-fetch    | 37 16 * * *     | src/bash/scripts/fx-rates-fetch-cron.sh                 | fx-rates-fetch/cron.log |
 # spec 143 taxes-tab.md S5 (SPL-6899): the weekly tax index sync, Wednesday early, the night after the Tuesday 15:30 Helsinki tax check; SKIPs on a box with no tax index
-tax-sync          | 43 5 * * 3      | src/bash/scripts/tax-sync-cron.sh                       | tax-sync/cron.log     | | | finance
+# SPL-9637: one UTC time on every box, Wednesday 04:43Z: the script goes on in the UTC hour 04 only; a finance-standby box runs it only while the primary box is off
+tax-sync          | 43 4-7 * * 3    | src/bash/scripts/tax-sync-cron.sh                       | tax-sync/cron.log     | | | finance,finance-standby
 push-orphan-check | * * * * *       | src/bash/scripts/push-orphan-check-cron.sh              | push-orphan-check/cron.log |
 restore-drill-red-note | 7,37 * * * *  | src/bash/scripts/restore-drill-red-note-cron.sh         | restore-drill-red-note/cron.log |
 login2-sync       | */5 * * * *     | src/bash/scripts/login2-sync-cron.sh                    | login2-sync/cron.log  |

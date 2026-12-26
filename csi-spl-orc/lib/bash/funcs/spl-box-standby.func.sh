@@ -1,0 +1,44 @@
+#!/bin/bash
+#------------------------------------------------------------------------------
+# The standby rule of a cron job that only ONE box may run (SPL-9637): the
+# standby box runs it only while the primary box is off. It is no lock of its
+# own: it reads what the lease loop of THIS box writes each minute from the
+# hub's box beats (spl-box-health.func.sh, spl-box-bench.func.sh):
+#   fleet.health            "<epoch> <verdicts>", the last read of the beats
+#   fleet.bench.sent.<box>  the bench record, kept until the box is back
+#   fleet.hub-stall         a hub stall episode; wd/held: the beat path fails
+# The primary is OFF only when all of it holds:
+#   - the verdicts are under 180 s old, and no hub stall is on record
+#   - this box itself reads healthy in them (its beats land: the hub works)
+#   - the primary has been benched for 15 min or more
+#   - the primary's last beat is 15 min old or more, or it has no beat in the
+#     whole read (hold + window). The bench alone is no proof: it lasts 30 min
+#     after the box is back, and a flapping uplink benches a running box.
+# Anything missing, stale or unreadable: NOT off, so the standby does not run.
+# Limit: beats cannot tell a box that is off from one cut off from the hub.
+#------------------------------------------------------------------------------
+declare -F spl_box_benched >/dev/null || source "${BASH_SOURCE[0]%/*}/spl-box-bench.func.sh"
+
+SPL_STANDBY_FRESH_S=180
+SPL_STANDBY_OFF_S=900
+
+# spl_box_primary_off DIR PRIMARY ME NOW: 0 the primary is off, 1 it is not or
+# that is not known. Prints one line, the reason, either way.
+spl_box_primary_off() {
+  local dir="$1" box="$2" me="$3" now="$4" at="" v="" st b _e s benched="" age
+  [[ -e "$dir/wd/held" || -e "$dir/fleet.hub-stall" ]] && { echo "a hub stall is on record: no box is judged"; return 1; }
+  { read -r at v <"$dir/fleet.health"; } 2>/dev/null
+  [[ "$at" =~ ^[0-9]+$ ]] && jq -e 'type == "object"' >/dev/null 2>&1 <<<"$v" ||
+    { echo "no readable box beats"; return 1; }
+  (( now - at >= 0 && now - at <= SPL_STANDBY_FRESH_S )) || { echo "the last read of the box beats is $(( now - at )) s old"; return 1; }
+  st="$(jq -r --arg b "$me" '.[$b].state? // "not judged"' <<<"$v" 2>/dev/null)"
+  [[ "$st" == healthy ]] || { echo "this box's own beats read ${st:-unknown}"; return 1; }
+  while read -r b _e s; do [[ "$b" == "$box" ]] && benched="$s"; done < <(spl_box_benched "$dir" "$now")
+  [[ -n "$benched" ]] || { echo "$box is not benched"; return 1; }
+  (( benched >= SPL_STANDBY_OFF_S )) || { echo "$box is benched for $benched s only"; return 1; }
+  age="$(jq -r --arg b "$box" 'if has($b) then (.[$b].age? | if type == "number" then floor else "unknown" end) else "none" end' <<<"$v" 2>/dev/null)"
+  [[ "$age" == none ]] && { echo "$box is off: benched for $benched s, no beat in the whole read"; return 0; }
+  [[ "$age" =~ ^[0-9]+$ ]] || { echo "the age of $box's last beat is unknown"; return 1; }
+  (( age >= SPL_STANDBY_OFF_S )) || { echo "$box beat $age s ago"; return 1; }
+  echo "$box is off: benched for $benched s, last beat $age s ago"
+}

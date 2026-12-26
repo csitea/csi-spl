@@ -129,7 +129,7 @@ out="$(SNIPPET='do_install_box_crons' in_orc BOX_CRONS_CRONTAB="$T/fake-crontab"
   && [ -x "$PROJ_ROOT/src/bash/scripts/topic-status-card-cron.sh" ] \
   && grep -q "^  +37 16 \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/fx-rates-fetch/fx-rates-fetch.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/fx-rates-fetch-cron.sh' >> '$V/fx-rates-fetch/cron.log' 2>&1 # csi-spl:box-cron:fx-rates-fetch$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/fx-rates-fetch-cron.sh" ] \
-  && grep -q "^  +43 5 \* \* 3 $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/tax-sync/tax-sync.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/tax-sync-cron.sh' >> '$V/tax-sync/cron.log' 2>&1 # csi-spl:box-cron:tax-sync$" <<<"$out" \
+  && grep -q "^  +43 4-7 \* \* 3 $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/tax-sync/tax-sync.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/tax-sync-cron.sh' >> '$V/tax-sync/cron.log' 2>&1 # csi-spl:box-cron:tax-sync$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/tax-sync-cron.sh" ] \
   && grep -q "^  +\* \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/push-orphan-check/push-orphan-check.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/push-orphan-check-cron.sh' >> '$V/push-orphan-check/cron.log' 2>&1 # csi-spl:box-cron:push-orphan-check$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/push-orphan-check-cron.sh" ] \
@@ -399,7 +399,7 @@ cp "$T/crontab.orig" "$CT"
 out="$(inst BOX_CRONS_ROLES=)"; rc=$?
 bad=""; for r in $ROLE_ROWS; do
   grep -q "^  +.* # csi-spl:box-cron:$r\$" <<<"$out" && bad+=" planned:$r"
-  grep -q "^SKIP box-cron:$r (roles [a-z-]*; this box's BOX_CRONS_ROLES: none): not this box's row" <<<"$out" || bad+=" noskip:$r"
+  grep -q "^SKIP box-cron:$r (roles [a-z,-]*; this box's BOX_CRONS_ROLES: none): not this box's row" <<<"$out" || bad+=" noskip:$r"
 done
 [ "$rc" -eq 0 ] && [ -z "$bad" ] && grep -q '^  +.* # csi-spl:box-cron:ci-red-note$' <<<"$out" \
   && pass "12a. a box with no roles: a plain install plans none of the 17 role rows (one SKIP each), the plain rows still" \
@@ -422,6 +422,10 @@ out="$(unset BOX_CRONS_ROLES; inst SPOOL_BOX_ENV="$T/box12.env")"; rc=$?
 [ "$rc" -eq 0 ] && grep -q '^  +.* # csi-spl:box-cron:tax-sync$' <<<"$out" && grep -q '^  +.* # csi-spl:box-cron:outlook-import$' <<<"$out" \
   && grep -q '^SKIP box-cron:reverse-tunnel (roles tunnel; this box.s BOX_CRONS_ROLES: finance)' <<<"$out" \
   && pass "12e. box.env BOX_CRONS_ROLES=finance: tax-sync and outlook-import planned, reverse-tunnel SKIP" || fail "12e. box.env roles (rc $rc: $out)"
+out="$(inst BOX_CRONS_ROLES=tunnel,finance-standby)"; rc=$?
+[ "$rc" -eq 0 ] && grep -q '^  +43 4-7 .* # csi-spl:box-cron:tax-sync$' <<<"$out" \
+  && ! grep -qE '^  \+.* # csi-spl:box-cron:(outlook-import|cost-check-poke)$' <<<"$out" \
+  && pass "12f. role finance-standby: tax-sync planned, outlook-import and cost-check-poke not (SPL-9637)" || fail "12f. standby role (rc $rc: $out)"
 printf 'x | * * * * * | src/bash/scripts/gc-cron.sh | x.log | | | Bad_Role\n' >"$T/bad12.manifest"
 out="$(inst BOX_CRONS_MANIFEST="$T/bad12.manifest")"; rc=$?
 [ "$rc" -ne 0 ] && grep -q 'FATAL manifest line 1: roles must be' <<<"$out" \

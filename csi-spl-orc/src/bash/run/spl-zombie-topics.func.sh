@@ -11,14 +11,16 @@
 # @description   3. a hub ask naming it in state open, acked, queued, placing or
 # @description      needs_owner (do_spl_asks_open, its topic or its summary),
 # @description   4. a live lane naming it (do_spl_lane_map: topic, scope, files),
-# @description   5. an issue in eval, todo, wip or blocked whose description
+# @description   5. an open issue (eval, todo, wip, blocked, onhold, qas) that
+# @description      is linked to it (its `discussions`), or whose description
 # @description      carries `Source: /t/<uuid>` of it (spec 135 Q4),
 # @description and archives the rest, oldest first, at most ZOMBIE_MAX, one log
 # @description line per topic, through do_spl_topic_archive (the soft card
 # @description archive of rdb 0065; unarchive reverses it; nothing is deleted).
 # @description A list that cannot be read stops the sweep: no archive, no
 # @description stamp, the next tick retries (a lane map or ask book that only
-# @description read this machine is not read).
+# @description read this machine is not read, nor is an issue list that is cut
+# @description short or came without its links).
 # @description It acts only (section 4.4) in phase night (do_spl_rhythm_phase,
 # @description no hour arithmetic here), only on the box of the dispatch lease
 # @description holder, and once a night (a stamp holding the night's date: the
@@ -184,6 +186,24 @@ spl_zombie_read() {
   spl_issue_list_fetch --status eval,todo,wip,blocked,onhold,qas --limit 500 >"$w/issues.json" 2>/dev/null &&
     jq -e '(.result // .) | .issues | type == "array"' "$w/issues.json" >/dev/null 2>&1 ||
     { do_log "FATAL zombie-topics: the open issues were not read (spl_issue_list_fetch)"; return 1; }
+  spl_zombie_issues_whole "$w/issues.json"
+}
+
+# spl_zombie_issues_whole <issues.json>: rc 1 (and a FATAL line) when the list
+# is cut (a next_cursor left, or fewer issues than the hub's total) or an issue
+# carries no link. The --limit above is a page size, not a cap: the fetch
+# follows next_cursor. Every issue has a link (rdb 0194), so one without means
+# the hub could not read the links: its list then leaves them out, no error.
+spl_zombie_issues_whole() {
+  local n total cursor bare
+  IFS=$'\t' read -r n total cursor bare < <(jq -r '(.result // .)
+    | [(.issues | map(.key) | unique | length), (.total // "none"),
+       (if (.next_cursor // "") == "" then "end" else "more" end),
+       (.issues | map(select((.discussions | length) == 0)) | length)] | @tsv' "$1" 2>/dev/null)
+  [[ "$n" =~ ^[0-9]+$ && "$total" =~ ^[0-9]+$ && "$cursor" == end ]] && ((n >= total)) ||
+    { do_log "FATAL zombie-topics: the open issue list is cut: ${n:-?} of ${total:-?} read, cursor ${cursor:-?}"; return 1; }
+  [[ "$bare" == 0 ]] ||
+    { do_log "FATAL zombie-topics: the issue links were not read: ${bare:-?} of $n open issues carry none"; return 1; }
 }
 
 # spl_zombie_hub_list: GET /v1/operator/zombie-topics (row B5) as the env's
@@ -260,7 +280,8 @@ def lane_on(u):
 def issue_on(u):
     rx = re.compile(r"Source: \S*/t/" + re.escape(u))
     for i in issues:
-        if rx.search(i.get("description") or ""):
+        linked = any((d.get("task_id") or "").lower() == u for d in i.get("discussions") or [])
+        if linked or rx.search(i.get("description") or ""):
             return f"issue {i.get('key', '?')}"
 n = 0
 for t in cands:

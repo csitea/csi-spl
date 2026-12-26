@@ -33,6 +33,11 @@
 #  15. SPL-9117: the summary carries the hub's two counts of the idle topics
 #      it leaves out (expiring, issue_topic); a hub without them reads n/a
 #      (case 1). RED CONTROL (origin/master 13acbb8d3b): no such line
+#  16. SPL-9658: an open issue linked to the topic (its discussions, no Source:
+#      line) keeps it, a done one does not; RED CONTROL (origin/master
+#      778ed9be21): the topic is archived. An issue list that is cut (a cursor
+#      left, fewer than its total, no total) or came without its links stops
+#      the sweep: no archive, no stamp
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -52,11 +57,14 @@ printf 'LEASE_ORCH=c-001\nLEASE_ENV=dev\nLEASE_TENANT=t1\n' >"$T/spool/dispatch/
 printf '#!/bin/bash\necho "$*" >>"%s/sent"\n' "$T" >"$T/send.sh"
 
 # fixtures <cands> <asks> <lanes> <issues>: the four lists the action reads.
+# As the hub answers, the issue list carries its total and every issue a link
+# (one to a topic of another workspace when the case names none).
 fixtures() {
   printf '{"topics": %s}\n' "$1" >"$T/cands.json"
   printf '{"fleet": "main", "hub": "ok", "asks": %s}\n' "$2" >"$T/asks.json"
   printf '{"fleet": "main", "hub": "%s", "lanes": %s}\n' "${LANES_HUB:-ok}" "$3" >"$T/lanes.json"
-  printf '{"op": "list", "result": {"issues": %s}}\n' "$4" >"$T/issues.json"
+  jq -n --argjson i "$4" '{op: "list", result: {issues: ($i | map({discussions: [{members_only: true}]} + .)),
+    total: ($i | length), next_cursor: ""}}' >"$T/issues.json"
 }
 topic() { printf '{"task_id": "%s", "last_at": "%s"}' "$1" "$2"; }
 THREE="[$(topic "$A" 2026-01-01T00:00:00Z), $(topic "$B" 2026-01-02T00:00:00Z), $(topic "$C" 2026-01-03T00:00:00Z)]"
@@ -256,6 +264,29 @@ sweep "$WINTER_NIGHT"; rc=$?
 grep -q "^OK zombie sweep.*: 1 candidate(s), .*; left out by the hub: expiring 94, issue_topic 105; would archive 1$" "$T/out" &&
   grep -q -- "--body zombie sweep.*left out by the hub: expiring 94, issue_topic 105; would archive 1" "$T/sent" 2>/dev/null &&
   pass "15. the summary line and note carry expiring 94, issue_topic 105" || fail "15. rc=$rc out: $(cat "$T/out") sent: $(cat "$T/sent" 2>/dev/null)"
+
+# --- 16. SPL-9658: a linked open issue ----------------------------------------------
+LINKED="[{\"key\": \"SPL-5\", \"status\": \"todo\", \"description\": \"no source line\", \"discussions\": [{\"members_only\": true}, {\"task_id\": \"$A\"}]},
+         {\"key\": \"SPL-6\", \"status\": \"done\", \"description\": \"\", \"discussions\": [{\"task_id\": \"$B\"}]}]"
+reset; fixtures "[$(topic "$A" 2026-01-01T00:00:00Z), $(topic "$B" 2026-01-02T00:00:00Z)]" '[]' '[]' "$LINKED"
+sweep "$WINTER_NIGHT" DRY_RUN=0; rc=$?
+[[ $rc == 0 ]] && grep -q "keep.$A.issue SPL-5" "$T/out" && ! grep -q "^$A " "$T/archived" 2>/dev/null &&
+  pass "16. a topic tied only by the linked open issue SPL-5 is kept" || fail "16. linked: rc=$rc archived '$(archived)' $(cat "$T/out")"
+grep -q "^$B archive" "$T/archived" 2>/dev/null &&
+  pass "16. a topic whose linked issues are all done is archived" || fail "16. done link: $(cat "$T/out")"
+# broken WHAT JQ MESSAGE: the list of the case above changed by JQ stops the sweep.
+broken() {
+  reset; fixtures "$THREE" '[]' '[]' "$LINKED"
+  jq "$2" "$T/issues.json" >"$T/issues.new" && mv "$T/issues.new" "$T/issues.json"
+  sweep "$WINTER_NIGHT" DRY_RUN=0; rc=$?
+  [[ $rc != 0 && ! -e "$T/archived" && ! -e "$T/stamp" ]] && grep -q "$3" "$T/out" &&
+    pass "16. $1: no archive, no stamp" || fail "16. $1: rc=$rc archived '$(archived)' $(cat "$T/out")"
+}
+broken "a page left behind the cursor" '.result.next_cursor = "abc"' 'list is cut: 2 of 2 read, cursor more'
+broken "fewer issues than the total" '.result.total = 501' 'list is cut: 2 of 501 read'
+broken "one issue read twice, one missed" '.result.issues[1] = .result.issues[0]' 'list is cut: 1 of 2 read'
+broken "no total" 'del(.result.total)' 'list is cut: 2 of none read'
+broken "an issue without its links" 'del(.result.issues[1].discussions)' 'links were not read: 1 of 2'
 
 echo "---"
 [[ $fails == 0 ]] && echo "spl-zombie-topics: all passed" || echo "spl-zombie-topics: $fails FAILED"

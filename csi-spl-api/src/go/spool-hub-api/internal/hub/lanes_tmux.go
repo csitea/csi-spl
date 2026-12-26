@@ -33,27 +33,59 @@ const (
 )
 
 // boxWindows is one box's window report: the lane ids with a live tmux pane,
-// when the box read them, and whether the list is whole (not cut at 500).
+// when the box read them, whether the list is whole (not cut at 500), and
+// whether the report is young enough to decide a lane's state.
 type boxWindows struct {
-	at   time.Time
-	ids  map[string]bool
-	full bool
+	at    time.Time
+	ids   map[string]bool
+	full  bool
+	fresh bool
 }
 
-// laneBoxWindows is each box's report, from the newest fresh live BOX-0 row
-// with a live= field; a box with none is absent.
-func laneBoxWindows(ls []store.FleetLane) map[string]boxWindows {
+// fleetLaneBoxJSON is one box and the time of its newest window report, so
+// the page can say that a box stopped reporting (spec 153 3.41.2, SPL-9611).
+type fleetLaneBoxJSON struct {
+	Box        string `json:"box"`
+	ReportedAt string `json:"reported_at"`
+	Fresh      bool   `json:"fresh"`
+}
+
+// laneBoxReports is each box's newest report of any age, from its live BOX-0
+// row with a live= field; a box with none is absent.
+func laneBoxReports(ls []store.FleetLane) map[string]boxWindows {
 	out := map[string]boxWindows{}
 	for _, l := range ls {
-		if l.AgentID != laneBoxRowID || l.State != store.LaneLive || l.Age > fleetLaneWindowsFresh {
+		if l.AgentID != laneBoxRowID || l.State != store.LaneLive {
 			continue
 		}
 		if cur, seen := out[l.AgentBox]; seen && !l.UpdatedAt.After(cur.at) {
 			continue
 		}
 		if ids, full, ok := laneBoxLiveIDs(l.Scope); ok {
-			out[l.AgentBox] = boxWindows{at: l.UpdatedAt, ids: ids, full: full}
+			out[l.AgentBox] = boxWindows{at: l.UpdatedAt, ids: ids, full: full, fresh: l.Age <= fleetLaneWindowsFresh}
 		}
+	}
+	return out
+}
+
+// laneBoxWindows is the fresh ones of reports: a stale report decides no
+// lane's state.
+func laneBoxWindows(reports map[string]boxWindows) map[string]boxWindows {
+	out := map[string]boxWindows{}
+	for box, w := range reports {
+		if w.fresh {
+			out[box] = w
+		}
+	}
+	return out
+}
+
+// laneBoxRows is reports as the operator view sends them, in box order.
+func laneBoxRows(reports map[string]boxWindows) []fleetLaneBoxJSON {
+	out := []fleetLaneBoxJSON{}
+	for _, box := range slices.Sorted(maps.Keys(reports)) {
+		w := reports[box]
+		out = append(out, fleetLaneBoxJSON{Box: box, ReportedAt: w.at.UTC().Format(time.RFC3339), Fresh: w.fresh})
 	}
 	return out
 }

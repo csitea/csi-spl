@@ -3,12 +3,14 @@ package hub_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/csitea/csi-spl/spool-hub-api/internal/hub"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 )
 
@@ -164,5 +166,92 @@ func TestFleetLanesTmuxNoOrPartialReport(t *testing.T) {
 				t.Errorf("window rows %v: a partial report lists its ids, a stale or absent one none", keys)
 			}
 		})
+	}
+}
+
+// laneBoxes is the answer's boxes field on path as hum, "<box> <reported_at>
+// <fresh>" each; sent is false when the answer has no such field.
+func laneBoxes(t *testing.T, r *fleetTokensRig, tid, path, hum string) (got []string, sent bool) {
+	t.Helper()
+	code, body := call(t, r.e, tid, http.MethodGet, path, hum, nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET %s: %d %v", path, code, body)
+	}
+	raw, sent := body["boxes"]
+	rows, isList := raw.([]any)
+	if sent && !isList {
+		t.Fatalf("boxes is %v, want a list", raw)
+	}
+	for _, x := range rows {
+		m := x.(map[string]any)
+		if len(m) != 3 {
+			t.Errorf("box entry %v, want box, reported_at and fresh only", m)
+		}
+		got = append(got, fmt.Sprint(m["box"], " ", m["reported_at"], " ", m["fresh"]))
+	}
+	return got, sent
+}
+
+// C230-C236 (SPL-9611): the operator answer names each box and the time of
+// its newest report, stale ones too. The hub's clock stands still, so the
+// 15-minute edge is exact. RED CONTROL (master): no boxes field at all.
+func TestFleetLanesBoxReports(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	type rep struct {
+		box, scope, state string
+		age               time.Duration
+	}
+	const live = "mem_kb=1 live=c-499"
+	line := func(box string, age time.Duration, fresh bool) string {
+		return fmt.Sprint(box, " ", now.Add(-age).Format(time.RFC3339), " ", fresh)
+	}
+	for _, tc := range []struct {
+		name string
+		reps []rep
+		want []string
+	}{
+		{"C230 no BOX-0 row", nil, nil},
+		{"C231 a stale box and a fresh one, by box", []rep{{"box-b", live, "live", time.Minute}, {"box-a", live, "live", 3 * time.Hour}},
+			[]string{line("box-a", 3*time.Hour, false), line("box-b", time.Minute, true)}},
+		{"C232 two reports of one box", []rep{{"box-a", live, "live", 40 * time.Minute}, {"box-a", live, "live", 2 * time.Minute}},
+			[]string{line("box-a", 2*time.Minute, true)}},
+		{"C233 no live= field", []rep{{"box-a", "mem_kb=1 cli=claude", "live", time.Minute}}, nil},
+		{"C234 exactly 15 minutes, and a second more", []rep{{"box-a", live, "live", 15 * time.Minute}, {"box-b", live, "live", 15*time.Minute + time.Second}},
+			[]string{line("box-a", 15*time.Minute, true), line("box-b", 15*time.Minute+time.Second, false)}},
+		{"C235 a report with no lane", []rep{{"box-a", "mem_kb=1 live=", "live", time.Minute}}, []string{line("box-a", time.Minute, true)}},
+		{"C236 a BOX-0 row that is not live", []rep{{"box-a", live, "done", time.Minute}}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newFleetTokensRig(t, func(o *hub.Options) { o.Now = func() time.Time { return now } })
+			for _, x := range tc.reps {
+				l := store.FleetLane{Fleet: "main", AgentID: "BOX-0", AgentBox: x.box, Scope: x.scope, Topic: store.LaneUnknown,
+					IssueKey: store.LaneUnknown, State: x.state, Files: []string{}}
+				if _, err := r.e.st.PutFleetLane(context.Background(), r.op, l, x.box, now.Add(-x.age)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, sent := laneBoxes(t, r, r.op, fleetLanesPath, r.admin)
+			if !sent || !slices.Equal(got, tc.want) {
+				t.Errorf("boxes %v (sent %v), want %v", got, sent, tc.want)
+			}
+		})
+	}
+}
+
+// C237: the workspace route never names a box, though its lane is listed;
+// the operator route on the same rows does.
+func TestWorkspaceLanesNoBoxReports(t *testing.T) {
+	r := newWSLanesRig(t)
+	now, box := time.Now(), r.opBox.id
+	laneAt(t, r.fleetTokensRig, "c-501", box, r.t1, "", now.Add(-time.Minute))
+	boxReport(t, r.fleetTokensRig, box, "mem_kb=1 live=c-501", now.Add(-30*time.Second))
+	if v, raw := wsLanes(t, r, r.w1, r.w1Admin, http.StatusOK); len(v.Lanes) != 1 || strings.Contains(raw, box) {
+		t.Errorf("w1 lanes %s, want c-501 only and no box name", raw)
+	}
+	if got, sent := laneBoxes(t, r.fleetTokensRig, r.w1, workspaceLanesPath, r.w1Admin); sent {
+		t.Errorf("the workspace route sends boxes %v, want no such field", got)
+	}
+	if got, _ := laneBoxes(t, r.fleetTokensRig, r.op, fleetLanesPath, r.admin); len(got) != 1 || !strings.HasPrefix(got[0], box+" ") {
+		t.Errorf("operator boxes %v, want %s only", got, box)
 	}
 }

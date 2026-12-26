@@ -121,6 +121,9 @@ type fleetLanesViewJSON struct {
 	AsOf  string              `json:"as_of"`
 	Fleet string              `json:"fleet"`
 	Lanes []fleetLaneViewJSON `json:"lanes"`
+	// spec 153 3.41.2 (SPL-9611): each box's newest window report, [] for
+	// none; the operator route only, absent (nil) on the workspace route (C40)
+	Boxes []fleetLaneBoxJSON `json:"boxes,omitzero"`
 }
 
 func (s *Server) routeFleetLanes(mux *http.ServeMux) {
@@ -284,11 +287,12 @@ func (s *Server) laneRowLinks(v *fleetLaneViewJSON, l store.FleetLane, titles ma
 func (s *Server) activeFleetLanes(ctx context.Context, tenant, fleet string) (
 	fleetLanesViewJSON, []store.FleetLane, map[[2]string]store.FleetTokenBucket, error) {
 	out, active, _, burn, err := s.activeFleetLanesWindows(ctx, tenant, fleet)
+	out.Boxes = nil // a box's name is for the operator view only
 	return out, active, burn, err
 }
 
 // activeFleetLanesWindows is activeFleetLanes and the windows with no lane
-// row (3.41), for the operator view.
+// row (3.41) and, in the head, the boxes' reports, for the operator view.
 func (s *Server) activeFleetLanesWindows(ctx context.Context, tenant, fleet string) (
 	fleetLanesViewJSON, []store.FleetLane, []store.FleetLane, map[[2]string]store.FleetTokenBucket, error) {
 	now := s.o.Now()
@@ -297,27 +301,30 @@ func (s *Server) activeFleetLanesWindows(ctx context.Context, tenant, fleet stri
 	if err != nil {
 		return out, nil, nil, nil, err
 	}
-	active, windows, err := s.activeLanesWindows(ctx, tenant, fleet, burn)
+	active, windows, boxes, err := s.activeLanesWindows(ctx, tenant, fleet, burn)
+	out.Boxes = boxes
 	return out, active, windows, burn, err
 }
 
 // activeLanesBurnt is tenant's active lanes of fleet by the rule above, on a
 // token burn already read (one read serves every workspace, 3.17).
 func (s *Server) activeLanesBurnt(ctx context.Context, tenant, fleet string, burn map[[2]string]store.FleetTokenBucket) ([]store.FleetLane, error) {
-	active, _, err := s.activeLanesWindows(ctx, tenant, fleet, burn)
+	active, _, _, err := s.activeLanesWindows(ctx, tenant, fleet, burn)
 	return active, err
 }
 
 // activeLanesWindows is activeLanesBurnt, a live row with no window state
-// no_window among them, and the reported windows with no lane row (3.41).
+// no_window among them, the reported windows with no lane row (3.41) and
+// each box's newest report.
 func (s *Server) activeLanesWindows(ctx context.Context, tenant, fleet string, burn map[[2]string]store.FleetTokenBucket) (
-	[]store.FleetLane, []store.FleetLane, error) {
+	[]store.FleetLane, []store.FleetLane, []fleetLaneBoxJSON, error) {
 	now := s.o.Now()
 	ls, err := s.o.Store.ListFleetLanes(ctx, tenant, fleet, now)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	wins := laneBoxWindows(ls)
+	reports := laneBoxReports(ls)
+	wins := laneBoxWindows(reports)
 	active := []store.FleetLane{}
 	for _, l := range ls {
 		if st, ok := laneActiveState(l, wins, burn, now); ok {
@@ -326,12 +333,12 @@ func (s *Server) activeLanesWindows(ctx context.Context, tenant, fleet string, b
 		}
 	}
 	if err := s.laneTopicsFromIssues(ctx, tenant, active); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if err := s.laneDispatchTopics(ctx, tenant, active); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return active, laneWindowsOnly(ls, wins, now), nil
+	return active, laneWindowsOnly(ls, wins, now), laneBoxRows(reports), nil
 }
 
 // fleetLaneRow is one active lane's row before its links: no title, no issues.

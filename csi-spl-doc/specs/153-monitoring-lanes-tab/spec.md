@@ -3854,6 +3854,15 @@ burn and the write alone.
   adds its words: a label for `no_window` and the reason "no lane row" in
   the empty discussion and issue cells of a `no_lane_row` row (3.11), in
   every locale, with the GCT language check.
+- **When a box last reported** (SPL-9611; owner, t1 `f11c6364`, msg
+  `c1796d8f`). The operator answer carries `boxes`: one
+  `{box, reported_at, fresh}` per box, sorted by box, `[]` for none. It is
+  the box's newest `live` `BOX-0` row with a `live=` field, of any age, in
+  the operator workspace; `reported_at` is the time it was written (RFC 3339,
+  UTC), `fresh` is false once it is older than `fleetLaneWindowsFresh`
+  (exactly 15 min is still fresh). A stale report still decides no lane's
+  state: 3.2's rule does. The workspace route never carries the field, a
+  box's name is for the operator view only. The page does not show it yet.
 - **Not done here.** Closing or retiring the agents found without a row,
   or the rows found without a window: c-001 decides. The box's 500-character
   cut (a box with about 45 agents would reach it): a follow-up row if a
@@ -3870,6 +3879,14 @@ burn and the write alone.
 | C210 | the report names `c-406`, whose `done` row was written after the report | no window row | same | none (C) |
 | C211 | a box whose `BOX-0` row is 20 min old, or has no `live=` field | 3.2's rule for every row of it, no window row | same, and C13 of `fleet_lanes_view_test.go` unchanged | none (C) |
 | C212 | a partial report (500 characters, ending in `live=`) on a box with `c-407` live 3 h old not in it | `c-407` absent (3.2's rule), never `no_window` | same | the full-report twin lists it `no_window` |
+| C230 | no `BOX-0` row | `boxes` is `[]` | same | master: no `boxes` field (C230 to C236) |
+| C231 | a box that reported 3 h ago and one that reported 1 min ago | both, sorted by box; `fresh` false and true | same | same |
+| C232 | a box reports 40 min ago, then 2 min ago (the store keeps one row per box) | one entry, the newer time, `fresh` true | same | same |
+| C233 | a `BOX-0` row with no `live=` field | no entry | same | also without the `live=` check: listed |
+| C234 | a report exactly 15 min old, and one a second older | `fresh` true, and false | same | also with `<` for `<=`: false |
+| C235 | a report with an empty `live=` on a box with no lane | an entry | same | same |
+| C236 | a `BOX-0` row in state `done` | no entry | same | also without the state check: listed |
+| C237 | `GET /v1/view/lanes` as w1's admin, a lane on a w1 topic and its box's report | the lane, no `boxes` field, no box name; the operator route names the box | same | without the clearing in `activeFleetLanes`: w1 reads the box |
 
 ### 3.42 A restored lane writes its row (SPL-9013)
 

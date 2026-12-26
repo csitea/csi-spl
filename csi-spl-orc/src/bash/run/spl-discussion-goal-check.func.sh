@@ -92,7 +92,7 @@ d AS MATERIALIZED (
               WHEN t.loop OR o.channel = 'scheduled-runs' OR EXISTS (SELECT 1 FROM topic_loops l
                     WHERE l.tenant_id = t.tenant_id AND l.task_id = t.task_id) THEN 'timer'
               WHEN $(_spl_sweep_private_sql o) THEN 'private'
-              WHEN coalesce(w.settings->'spool_enc' = 'true'::jsonb, false) THEN 'encrypted'
+              WHEN coalesce(w.settings->'spool_enc' = 'true'::jsonb, false) THEN 'spool_enc'
               ELSE 'open' END AS state
     FROM t JOIN tenants w ON w.tenant_id = t.tenant_id
     LEFT JOIN a ON a.tenant_id = t.tenant_id AND a.task_id = t.task_id

@@ -218,83 +218,68 @@ const badFleetLoad = "low is 1..99 and high 2..100 (% of cores) with low < high;
 // its JSON type.
 func (q fleetLoadPatchReq) patch() (store.FleetLoadPatch, bool) {
 	var p store.FleetLoadPatch
-	isNull := func(m json.RawMessage) bool { return string(bytes.TrimSpace(m)) == "null" }
-	if q.Low != nil {
-		p.LowSet = true
-		if !isNull(q.Low) && json.Unmarshal(q.Low, &p.Low) != nil {
+	for _, f := range []struct {
+		raw    json.RawMessage
+		set    *bool
+		decode func(json.RawMessage) bool
+	}{
+		{q.Low, &p.LowSet, decodeInto(&p.Low)},
+		{q.High, &p.HighSet, decodeInto(&p.High)},
+		{q.BoxOrder, &p.OrderSet, decodeInto(&p.BoxOrder)},
+		{q.Boxes, &p.BoxesSet, func(raw json.RawMessage) bool { return decodeBoxBands(raw, &p.Boxes) }},
+		{q.KindsOff, &p.KindsOffSet, decodeInto(&p.AgentKindsOff)},
+		{q.CPUPct, &p.RunnerCPUSet, decodeInto(&p.RunnerCPUPct)},
+		{q.Overflow, &p.CIOverflowSet, decodeInto(&p.CIOverflow)},
+		{q.CPUs, &p.RunnerCPUsSet, decodeInto(&p.RunnerCPUs)},
+		{q.Slots, &p.SlotsSet, func(raw json.RawMessage) bool { return decodeSlots(raw, &p.Slots) }},
+	} {
+		if f.raw == nil {
+			continue
+		}
+		*f.set = true
+		if !isJSONNull(f.raw) && !f.decode(f.raw) {
 			return p, false
 		}
 	}
-	if q.High != nil {
-		p.HighSet = true
-		if !isNull(q.High) && json.Unmarshal(q.High, &p.High) != nil {
-			return p, false
-		}
+	ok := q.liftKindPauses(&p) && q.liftBoxPauses(&p)
+	return p, ok
+}
+
+// isJSONNull: raw is the JSON null, which resets a field to its default.
+func isJSONNull(raw json.RawMessage) bool { return string(bytes.TrimSpace(raw)) == "null" }
+
+// decodeInto is a decoder of one plain JSON value into dst; false: raw is
+// not dst's JSON type.
+func decodeInto[T any](dst *T) func(json.RawMessage) bool {
+	return func(raw json.RawMessage) bool { return json.Unmarshal(raw, dst) == nil }
+}
+
+// liftKindPauses reads agent_kinds_paused {"<kind>": null} into p: the admin
+// only lifts a pause here, on every box (rdb 0341); a box sets one
+// (fleet_load_pause). false: not that shape.
+func (q fleetLoadPatchReq) liftKindPauses(p *store.FleetLoadPatch) bool {
+	if q.Paused == nil || isJSONNull(q.Paused) {
+		return true
 	}
-	if q.BoxOrder != nil {
-		p.OrderSet = true
-		if !isNull(q.BoxOrder) && json.Unmarshal(q.BoxOrder, &p.BoxOrder) != nil {
-			return p, false
-		}
+	var m map[string]json.RawMessage
+	if json.Unmarshal(q.Paused, &m) != nil {
+		return false
 	}
-	if q.Boxes != nil {
-		p.BoxesSet = true
-		if !isNull(q.Boxes) && !decodeBoxBands(q.Boxes, &p.Boxes) {
-			return p, false
+	p.Pauses = make(map[string]*store.KindPause, len(m))
+	for k, v := range m {
+		if !isJSONNull(v) || !slices.Contains(store.AgentKinds, k) {
+			return false
 		}
+		p.Pauses[k] = nil
+		p.BoxPauses = liftBox(p.BoxPauses, k, store.AllBoxes)
 	}
-	if q.KindsOff != nil {
-		p.KindsOffSet = true
-		if !isNull(q.KindsOff) && json.Unmarshal(q.KindsOff, &p.AgentKindsOff) != nil {
-			return p, false
-		}
-	}
-	if q.CPUPct != nil {
-		p.RunnerCPUSet = true
-		if !isNull(q.CPUPct) && json.Unmarshal(q.CPUPct, &p.RunnerCPUPct) != nil {
-			return p, false
-		}
-	}
-	if q.Overflow != nil {
-		p.CIOverflowSet = true
-		if !isNull(q.Overflow) && json.Unmarshal(q.Overflow, &p.CIOverflow) != nil {
-			return p, false
-		}
-	}
-	if q.CPUs != nil {
-		p.RunnerCPUsSet = true
-		if !isNull(q.CPUs) && json.Unmarshal(q.CPUs, &p.RunnerCPUs) != nil {
-			return p, false
-		}
-	}
-	if q.Slots != nil {
-		p.SlotsSet = true
-		if !isNull(q.Slots) && !decodeSlots(q.Slots, &p.Slots) {
-			return p, false
-		}
-	}
-	if q.Paused != nil && !isNull(q.Paused) {
-		// The admin only lifts a pause here; a box sets one (fleet_load_pause).
-		var m map[string]json.RawMessage
-		if json.Unmarshal(q.Paused, &m) != nil {
-			return p, false
-		}
-		p.Pauses = map[string]*store.KindPause{}
-		for k, v := range m {
-			if !isNull(v) || !slices.Contains(store.AgentKinds, k) {
-				return p, false
-			}
-			p.Pauses[k] = nil
-			p.BoxPauses = liftBox(p.BoxPauses, k, store.AllBoxes) // the kind on every box (rdb 0341)
-		}
-	}
-	return p, q.liftBoxPauses(&p)
+	return true
 }
 
 // liftBoxPauses reads agent_kind_box_pauses {"<kind>": {"<box>": null}}
 // into p: the admin lifts one box's pause; false: not that shape.
 func (q fleetLoadPatchReq) liftBoxPauses(p *store.FleetLoadPatch) bool {
-	if q.BoxPaused == nil || string(bytes.TrimSpace(q.BoxPaused)) == "null" {
+	if q.BoxPaused == nil || isJSONNull(q.BoxPaused) {
 		return true
 	}
 	var m map[string]map[string]json.RawMessage
@@ -306,7 +291,7 @@ func (q fleetLoadPatchReq) liftBoxPauses(p *store.FleetLoadPatch) bool {
 			return false
 		}
 		for b, v := range boxes {
-			if string(bytes.TrimSpace(v)) != "null" || !store.FleetNameRe.MatchString(b) {
+			if !isJSONNull(v) || !store.FleetNameRe.MatchString(b) {
 				return false
 			}
 			p.BoxPauses = liftBox(p.BoxPauses, k, b)

@@ -34,7 +34,7 @@ func TestFleetsWithDiscussionAsks(t *testing.T) {
 				t.Helper()
 				u := AskUpdate{Fleet: fleet, AskID: id, Op: o, By: "c-001@box-b", Reason: "r"}
 				if o == AskQueue {
-					u.Class = "bug"
+					u.Class, u.IssueKey = "bug", "SPL-1"
 				}
 				if _, err := st.UpdateFleetAsk(ctx, tid, u, "box-b", t0.Add(time.Minute)); err != nil {
 					t.Fatalf("%s %s: %v", o, id, err)

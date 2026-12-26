@@ -610,6 +610,7 @@ spl_spawn_q_op() {  # OP ID BY [REASON] [PLACEMENT] [CLASS] [FLAG] [FLAG_MSG] [I
   if ! out="$(spl_asks_hub "$1" --fleet "$LANE_FLEET" --id "$2" --by "$3" --reason "${4:-}" ${5:+--placement "$5"} \
     ${6:+--class "$6"} ${7:+--flag "$7"} ${8:+--flag-msg "$8"} ${9:+--issue "$9"} ${10:+--brief "${10}"} 2>&1)"; then
     if grep -q 'ask_closed' <<<"$out"; then do_log "WARN ask ${2:0:8}: $(tail -1 <<<"$out")" >&2; return 3; fi
+    if grep -q 'ask_unlinked' <<<"$out"; then do_log "WARN ask ${2:0:8}: $(tail -1 <<<"$out" | cut -c1-300)" >&2; return 4; fi
     do_log "WARN the hub did not take the $1 of ask ${2:0:8}: $(tail -1 <<<"$out" | cut -c1-200)" >&2
     return 1
   fi
@@ -617,6 +618,18 @@ spl_spawn_q_op() {  # OP ID BY [REASON] [PLACEMENT] [CLASS] [FLAG] [FLAG_MSG] [I
   [[ -n "$row" ]] || { do_log "WARN the hub's $1 answer of ask ${2:0:8} has no row" >&2; return 1; }
   spl_asks_mirror "[$row]" >&2
   printf '%s\n' "$row"
+}
+
+# A placer tick puts ask ID back in line. A row the hub refuses for its missing
+# discussion or issue (rc 4, spec 153 3.44) is declined with that reason: the
+# same call each tick would be refused for ever.
+spl_spawn_q_requeue() {  # ID BY
+  local rc=0
+  spl_spawn_q_op queue "$1" "$2" >/dev/null || rc=$?
+  (( rc == 4 )) || return "$rc"
+  spl_spawn_q_op decline "$1" "$2" "not put back in line: the hub refuses a queue row without a live discussion and an issue (ask_unlinked); still wanted: queue it again with both" >/dev/null || return 1
+  do_log "WARN ask ${1:0:8} names no live discussion or no issue: declined, not put back in line" >&2
+  return 4
 }
 
 # ASK_ID (full or a unique prefix) against the hub's book.

@@ -318,13 +318,24 @@ func (s *Server) laneTopic(ctx context.Context, tenant, topic string) (string, *
 	return ids[0], nil
 }
 
-// laneTopicPut is the topic a put of l stores: laneTopic, else the sent
+// laneTopicPut is the topic a put of l stores (laneTopicStored), refused when
+// it opens a lane on no live discussion (laneLinkGate, spec 153 3.44).
+func (s *Server) laneTopicPut(ctx context.Context, tenant string, l store.FleetLane) (string, *issueErr) {
+	topic, ae := s.laneTopicStored(ctx, tenant, l)
+	if ae != nil || topic == "" {
+		return topic, ae
+	}
+	l.Topic = topic
+	return topic, s.laneLinkGate(ctx, tenant, l)
+}
+
+// laneTopicStored is the topic a put of l stores: laneTopic, else the sent
 // topic when the row of l's agent and box already stores exactly it. The hub
 // took it when that row was opened (a version-5 topic of the operator's own
 // workspace, opened by its 8 hex), so its close and its re-puts keep it
 // instead of being refused as a relay hash (SPL-5080); a new row still
 // needs laneTopic's answer (rdb 0264).
-func (s *Server) laneTopicPut(ctx context.Context, tenant string, l store.FleetLane) (string, *issueErr) {
+func (s *Server) laneTopicStored(ctx context.Context, tenant string, l store.FleetLane) (string, *issueErr) {
 	got, ae := s.laneTopic(ctx, tenant, l.Topic)
 	if ae != nil || got != "" || l.Topic == "" {
 		return got, ae

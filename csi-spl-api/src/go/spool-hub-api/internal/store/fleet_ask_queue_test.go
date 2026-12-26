@@ -7,6 +7,10 @@ import (
 	"time"
 )
 
+// testDisc is a discussion nobody set a priority on: a queue row always names
+// one (rdb 0429).
+const testDisc = "7e57d15c-0000-4000-8000-000000009351"
+
 // rdb 0180 (owner HUM-10, t1 c9beaa77): a spawn request waits in a queue.
 // queue takes an open ask to queued with enqueued_at and a position; the
 // placer acks the head (placing), and either closes it done or, when the
@@ -28,14 +32,14 @@ func TestFleetAskQueue(t *testing.T) {
 			other := newTenant(t, st)
 			for i, id := range []string{a1, a2, a3} {
 				if _, _, err := st.PutFleetAsk(ctx, tid, FleetAsk{Fleet: "main", AskID: id, Role: "orch", Kind: "task", From: "c-002@box-b",
-					Summary: "SPAWN REQUEST lane " + id[:2]}, "box-b", t0.Add(time.Duration(i)*time.Minute)); err != nil {
+					Discussion: testDisc, Summary: "SPAWN REQUEST lane " + id[:2]}, "box-b", t0.Add(time.Duration(i)*time.Minute)); err != nil {
 					t.Fatal(err)
 				}
 			}
 			upd := func(id, op, place string, at time.Time) (FleetAsk, error) {
 				u := AskUpdate{Fleet: "main", AskID: id, Op: op, By: "c-001@sat", Placement: place}
 				if op == AskQueue {
-					u.Class = "bug"
+					u.Class, u.IssueKey = "bug", "SPL-1"
 				}
 				return st.UpdateFleetAsk(ctx, tid, u, "sat", at)
 			}
@@ -144,7 +148,7 @@ func TestFleetAskQueueClassOrder(t *testing.T) {
 				}
 			}
 			q := func(k string, u AskUpdate, at time.Time) (FleetAsk, error) {
-				u.Fleet, u.AskID, u.Op, u.By = "main", ids[k], AskQueue, "c-001@sat"
+				u.Fleet, u.AskID, u.Op, u.By, u.IssueKey = "main", ids[k], AskQueue, "c-001@sat", "SPL-1"
 				return st.UpdateFleetAsk(ctx, tid, u, "sat", at)
 			}
 			if got, err := q("none", AskUpdate{}, t0.Add(9*time.Minute)); !errors.Is(err, ErrAskClass) || got.State != "open" {
@@ -261,8 +265,8 @@ func TestFleetAskQueuePriority(t *testing.T) {
 	)
 	type row struct{ key, class, disc string }
 	rows := []row{ // queued in this order, one minute apart
-		{"bugOld", "bug", ""}, {"ciNone", "ci", ""}, {"refUnset", "refactor", dUnset},
-		{"bugP2", "bug", dP2}, {"featP1", "feature", dP1}, {"bugP1", "bug", dP1}, {"featNone", "feature", ""}, {"ciP4", "ci", dP4},
+		{"bugOld", "bug", testDisc}, {"ciNone", "ci", testDisc}, {"refUnset", "refactor", dUnset},
+		{"bugP2", "bug", dP2}, {"featP1", "feature", dP1}, {"bugP1", "bug", dP1}, {"featNone", "feature", testDisc}, {"ciP4", "ci", dP4},
 	}
 	ids := map[string]string{}
 	for i, r := range rows {
@@ -283,7 +287,7 @@ func TestFleetAskQueuePriority(t *testing.T) {
 				if err != nil || got.Discussion != r.disc {
 					t.Fatalf("put %s: discussion %q, want %q: %v", r.key, got.Discussion, r.disc, err)
 				}
-				if _, err := st.UpdateFleetAsk(ctx, tid, AskUpdate{Fleet: "main", AskID: ids[r.key], Op: AskQueue, By: "c-001@sat", Class: r.class}, "sat", at); err != nil {
+				if _, err := st.UpdateFleetAsk(ctx, tid, AskUpdate{Fleet: "main", AskID: ids[r.key], Op: AskQueue, By: "c-001@sat", Class: r.class, IssueKey: "SPL-1"}, "sat", at); err != nil {
 					t.Fatalf("queue %s: %v", r.key, err)
 				}
 			}
@@ -417,11 +421,11 @@ func TestFleetAskOrderPlacedWhileWaiting(t *testing.T) {
 			for i, id := range ids {
 				at := t0.Add(time.Duration(i) * time.Minute)
 				if _, _, err := pg.PutFleetAsk(ctx, tid, FleetAsk{Fleet: "main", AskID: id, Role: "orch", Kind: "task",
-					From: "c-002@box-b", Summary: "SPAWN REQUEST " + id}, "box-b", at); err != nil {
+					From: "c-002@box-b", Discussion: testDisc, Summary: "SPAWN REQUEST " + id}, "box-b", at); err != nil {
 					t.Fatal(err)
 				}
 				if _, err := pg.UpdateFleetAsk(ctx, tid, AskUpdate{Fleet: "main", AskID: id, Op: AskQueue, By: "c-001@sat",
-					Class: "feature"}, "sat", at.Add(time.Second)); err != nil {
+					Class: "feature", IssueKey: "SPL-1"}, "sat", at.Add(time.Second)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -503,8 +507,8 @@ func TestFleetAskQueuePrio3NoClassJump(t *testing.T) {
 	)
 	type row struct{ key, class, flag, disc string }
 	rows := []row{ // queued in this order, one minute apart
-		{"featOld", "feature", "", ""}, {"bugUnset", "bug", "", dUnset}, {"refP3", "refactor", "", dP3},
-		{"urgentBug", "bug", "urgent", ""}, {"featP4", "feature", "", dP4}, {"bugP4", "bug", "", dP4},
+		{"featOld", "feature", "", testDisc}, {"bugUnset", "bug", "", dUnset}, {"refP3", "refactor", "", dP3},
+		{"urgentBug", "bug", "urgent", testDisc}, {"featP4", "feature", "", dP4}, {"bugP4", "bug", "", dP4},
 	}
 	ids := map[string]string{}
 	for i, r := range rows {
@@ -525,7 +529,7 @@ func TestFleetAskQueuePrio3NoClassJump(t *testing.T) {
 					t.Fatalf("put %s: %v", r.key, err)
 				}
 				if _, err := st.UpdateFleetAsk(ctx, tid, AskUpdate{Fleet: "main", AskID: ids[r.key], Op: AskQueue, By: "c-001@sat",
-					Class: r.class, Flag: r.flag}, "sat", at); err != nil {
+					Class: r.class, Flag: r.flag, IssueKey: "SPL-1"}, "sat", at); err != nil {
 					t.Fatalf("queue %s: %v", r.key, err)
 				}
 			}
@@ -564,10 +568,10 @@ func TestFleetAskPauseOp(t *testing.T) {
 			for i, id := range []string{a1, a2} {
 				at := t0.Add(time.Duration(i) * time.Minute)
 				if _, _, err := st.PutFleetAsk(ctx, tid, FleetAsk{Fleet: "main", AskID: id, Role: "orch", Kind: "task",
-					From: "c-001@box-a", Topic: "dispatch-deadbeef", Summary: "spawn"}, "box-a", at); err != nil {
+					From: "c-001@box-a", Topic: "dispatch-deadbeef", Discussion: testDisc, Summary: "spawn"}, "box-a", at); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := st.UpdateFleetAsk(ctx, tid, AskUpdate{Fleet: "main", AskID: id, Op: AskQueue, By: "c-001@box-a", Class: "feature"}, "box-a", at); err != nil {
+				if _, err := st.UpdateFleetAsk(ctx, tid, AskUpdate{Fleet: "main", AskID: id, Op: AskQueue, By: "c-001@box-a", Class: "feature", IssueKey: "SPL-1"}, "box-a", at); err != nil {
 					t.Fatal(err)
 				}
 			}

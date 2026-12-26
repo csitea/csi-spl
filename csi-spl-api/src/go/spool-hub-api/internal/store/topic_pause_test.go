@@ -361,12 +361,12 @@ func TestPauseTopicAsks(t *testing.T) {
 					return
 				}
 				if _, err := st.UpdateFleetAsk(ctx, op, AskUpdate{Fleet: "main", AskID: id, Op: opKind,
-					By: "c-001@box-a", Class: "feature"}, "box-a", at); err != nil {
+					By: "c-001@box-a", Class: "feature", IssueKey: "SPL-1"}, "box-a", at); err != nil {
 					t.Fatal(err)
 				}
 			}
 			putQ(ids[0], "orch", "dispatch-"+pTask[:8], pTask, AskQueue, t0)
-			putQ(ids[1], "orch", "dispatch-"+pTask[:8], "", AskQueue, t0.Add(time.Minute))
+			putQ(ids[1], "orch", "lane-ranked", pTask, AskQueue, t0.Add(time.Minute))
 			putQ(ids[2], "orch", "dispatch-"+qTask[:8], qTask, AskQueue, t0.Add(2*time.Minute))
 			putQ(ids[3], "orch", "dispatch-"+pTask[:8], pTask, AskAck, t0.Add(3*time.Minute))
 			putQ(ids[4], OdRole, "dispatch-"+pTask[:8], pTask, "", t0.Add(4*time.Minute))
@@ -414,7 +414,7 @@ func TestPauseTopicAsksDeclinedRequeueByPriority(t *testing.T) {
 			op := newTenant(t, st)
 			by := "c-001@box-a"
 			upd := func(id, o string, at time.Time) (FleetAsk, error) {
-				return st.UpdateFleetAsk(ctx, op, AskUpdate{Fleet: "main", AskID: id, Op: o, By: by, Class: "feature", Reason: "test"}, "box-a", at)
+				return st.UpdateFleetAsk(ctx, op, AskUpdate{Fleet: "main", AskID: id, Op: o, By: by, Class: "feature", IssueKey: "SPL-1", Reason: "test"}, "box-a", at)
 			}
 			for i, r := range []struct {
 				id, task string

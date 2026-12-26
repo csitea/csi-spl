@@ -52,6 +52,11 @@
 # @description env.box.review_standing.rereview_fix_only, or
 # @description REVIEW_READY_FIX_ONLY=on|off; off, no earlier PASS, an amended
 # @description last commit or no AGENT_ID: the whole check as before.
+# @description After a PASS (SPL-9672) a change whose whole diff is over the diff
+# @description cap gets its CI run now, not after the land gate has refused it:
+# @description one full run of workflow 10 on the origin review/ branch at HEAD,
+# @description unless the diff-cap part passes the change or names a run that is
+# @description still going. read: says which run, or why none; never a verdict.
 # @description The reviewer still reviews and runs (spec 206 S1): this adds
 # @description no waiver. Needs the gate's PRE_PUSH_REF=review (spec 206 R01,
 # @description SPL-7810); a gate without it is refused (rc 2), never run
@@ -75,6 +80,7 @@
 # @param REVIEW_READY_PLAN (optional) - 1 = print the steps it would run and exit 0
 # @param REVIEW_READY_SUMMARY (optional) - the author's Author-Summary: file, default ${SPOOL_ROOT:-/var/spool-hub}/$AGENT_ID/lifetime/author-summary.md
 # @param REVIEW_READY_FIX_ONLY (optional) - on|off: the re-review scope; default cnf env.box.review_standing.rereview_fix_only (off when absent)
+# @param REVIEW_READY_CI (optional) - on|off: start the CI run of a change over the diff cap; default cnf env.box.review_standing.ready_starts_ci (on when absent)
 # @example AGENT_ID=c-364 ./run -a do_spl_review_ready
 # @example REVIEW_READY_PLAN=1 ./run -a do_spl_review_ready
 #------------------------------------------------------------------------------
@@ -118,6 +124,7 @@ do_spl_review_ready() {
   _spl_review_ready_gate "$tree" "$gbase" fast "$(_spl_review_ready_parts_fast)" "$log" "$fix" || rc=1
   [[ -n "$brief" && -r "$brief" ]] || srr_read+=("C4: no brief readable at ${brief:-(no REVIEW_READY_BRIEF, SPOOL_ROOT or AGENT_ID)}, no brief-named test run")
   if [[ -n "$req" ]]; then _spl_review_ready_c4_run "$tree" "$req" "$changed" "$log" || rc=1; fi
+  (( rc != 0 )) || _spl_review_ready_ci "$tree" "$base" "$sha"
   declare -F tree_busy_drop >/dev/null && tree_busy_drop "$tree"
   _spl_review_ready_line "$sha" "$rc" "$log"
   _spl_review_ready_summary_print "$rc"
@@ -221,6 +228,49 @@ _spl_review_ready_fix_switch() {
   cnf="${REVIEW_STANDING_CNF:-${APP_PATH:-}/csi-spl-cnf/csi-spl/all.env.yaml}"
   v="$(yq -r '.env.box.review_standing.rereview_fix_only // false' "$cnf" 2>/dev/null)"
   if [[ "$v" == true ]]; then printf on; else printf off; fi
+}
+
+# The CI switch (SPL-9672): REVIEW_READY_CI, else the cnf key; only off turns it off.
+_spl_review_ready_ci_on() {
+  local v="${REVIEW_READY_CI:-}"
+  [[ -n "$v" ]] || v="$(yq -r '.env.box.review_standing.ready_starts_ci' "${REVIEW_STANDING_CNF:-${APP_PATH:-}/csi-spl-cnf/csi-spl/all.env.yaml}" 2>/dev/null)"
+  [[ "$v" != off && "$v" != false ]]
+}
+
+# _spl_review_ready_ci <tree> <base> <sha>: the CI run of a change over the diff
+# cap (the header). The diff-cap part itself, asked as the land gate asks it,
+# gives the count, the limit and whether a run covers the change. One line, in
+# the caller's srr_read too; always rc 0; at or under the cap: nothing.
+_spl_review_ready_ci() {
+  local why say br="" refs cmd
+  _spl_review_ready_ci_on || return 0
+  declare -F _pp_part_diff_cap >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-iac/src/bash/run/check-pre-push-diff-cap.func.sh" || return 0
+  why="$(PRE_PUSH_REF=land PRE_PUSH_BASE="$2" _pp_part_diff_cap "$1" </dev/null 2>/dev/null)"
+  why="${why#diff-cap: }"; why="${why%%. Push it to a review branch*}"
+  [[ "$why" == *" changed lines, limit "*[:,]* ]] || return 0
+  refs="$(timeout 60 git -C "$1" ls-remote origin 'refs/heads/review/*' 2>/dev/null)" || refs=DOWN
+  br="$(awk -v s="$3" '$1 == s { sub("refs/heads/", "", $2); print $2; exit }' <<<"$refs")"
+  cmd="gh workflow run 10_ci-quality.yml --ref ${br:-review/<branch>} -f runner='\"ubuntu-latest\"'"
+  if [[ "$why" != "FAIL "* ]]; then say="none started, ${why#* }"
+  elif [[ "$why" =~ run\ ([0-9]+)\ is\ not\ finished ]]; then say="run ${BASH_REMATCH[1]} is on this change already"
+  elif [[ ! "$why" =~ ,\ (no\ CI\ run\ on|CI\ run\ [0-9]+(:|\ is|\ skipped)\ ) ]]; then say="none started, ${why#* }; type: $cmd"
+  elif [[ "$refs" == DOWN ]]; then say="none started, origin not reached; type: $cmd"
+  elif [[ -z "$br" ]]; then say="none started, no origin review/ branch is at ${3:0:12}; push it, then type: $cmd"
+  elif ! (cd "$1" && timeout 60 gh workflow run 10_ci-quality.yml --ref "$br" -f runner='"ubuntu-latest"') </dev/null >/dev/null 2>&1; then
+    say="none started, GitHub did not take it; type: $cmd"
+  else say="started on $br, $(_spl_review_ready_ci_id "$1" "$3")"; fi
+  echo "review-ready: CI: $say"; srr_read+=("CI: $say")
+}
+
+# The run a dispatch just made (gh 2.23 prints no id): at most 4 reads, 3 s apart.
+_spl_review_ready_ci_id() {  # <tree> <sha>
+  local i id
+  for i in 1 2 3 4; do
+    id="$(_ppd_runs "$1" "head_sha=$2" | sort -r | awk '$3 != "completed" && !id { id = $2 } END { print id }')"
+    [[ -z "$id" ]] || { echo "run $id"; return 0; }
+    (( i == 4 )) || sleep "${REVIEW_READY_CI_NAP:-3}"
+  done
+  echo "its run id is not listed yet"
 }
 
 # Where this lane's last PASS is kept: next to the run logs, per agent, as

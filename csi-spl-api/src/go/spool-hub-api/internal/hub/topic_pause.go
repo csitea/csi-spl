@@ -194,8 +194,13 @@ func (s *Server) postPauseNotice(ctx context.Context, d topicPauseDo, at time.Ti
 		op = "resume"
 	}
 	id := uid.FromSeed("spool-topic-pause:" + d.tenant + ":" + d.task + ":" + op + ":" + at.Format(time.RFC3339Nano))
+	return s.postTopicNotice(ctx, d, id, pauseNoticeText(d, at), at)
+}
+
+// postTopicNotice stores body as message id by d.by in d's topic.
+func (s *Server) postTopicNotice(ctx context.Context, d topicPauseDo, id, body string, at time.Time) error {
 	m := &msg.Message{V: s.writeVersion(), MsgID: id, TaskID: d.task, TS: at.Format(time.RFC3339),
-		From: d.by, To: BroadcastID, Kind: "note", Body: pauseNoticeText(d, at), Files: []msg.Attachment{}}
+		From: d.by, To: BroadcastID, Kind: "note", Body: body, Files: []msg.Attachment{}}
 	if err := m.Validate(); err != nil {
 		return err
 	}
@@ -256,22 +261,27 @@ func (s *Server) pauseBeforeArchive(ctx context.Context, tenant string, card sto
 // once (state paused), and its unarchive queues them all over by priority,
 // unless the topic still reads paused (spec 179 5.2 row 9; SPL-7075,
 // CSI-144: "the selected lane MUST NOT be in the queued as the discussion
-// has been archived"). Called after the archive write took.
-func (s *Server) archiveTopicAsks(ctx context.Context, tenant string, card store.EditableMessage, archive bool) {
+// has been archived"). A row whose issue has another live discussion goes
+// there first, and a note by by names both kinds (relinkArchivedAsks).
+// Called after the archive write took.
+func (s *Server) archiveTopicAsks(ctx context.Context, tenant string, card store.EditableMessage, by string, archive bool) {
 	ps, ok := s.o.Store.(store.TopicPauseStore)
 	task := strings.ToLower(card.TaskID)
 	if !ok || !uuidRe.MatchString(task) || strings.EqualFold(task, s.o.LobbyTaskID) {
 		return
 	}
-	if !archive {
-		if _, paused, err := ps.AnyTopicPaused(ctx, tenant, task); err != nil || paused {
-			return
-		}
+	at := s.o.Now().UTC()
+	if archive {
+		note := s.relinkArchivedAsks(ctx, tenant, task)
+		s.pauseTopicAsks(ctx, ps, task, at, true)
+		s.postQueueNote(ctx, tenant, card, by, note, at)
+		return
 	}
-	s.pauseTopicAsks(ctx, ps, task, s.o.Now().UTC(), archive)
+	if _, paused, err := ps.AnyTopicPaused(ctx, tenant, task); err == nil && !paused {
+		s.pauseTopicAsks(ctx, ps, task, at, false)
+	}
 }
 
-// pauseTopicAsks syncs operator fleet_asks queued/paused state for task.
 func (s *Server) pauseTopicAsks(ctx context.Context, ps store.TopicPauseStore, task string, at time.Time, paused bool) {
 	op, err := s.operatorTenant(ctx)
 	if err != nil || op == "" {

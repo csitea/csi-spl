@@ -20,13 +20,13 @@
 # @example ENV=prd ./run -a do_spl_discussion_goal_check
 # @example ENV=prd DRY_RUN=0 ./run -a do_spl_discussion_goal_check
 #------------------------------------------------------------------------------
-# spl_role_seat: the role seat ids in their live vendor letter (SPL-1695)
-declare -F spl_role_seat >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../features/spawn-agents/lib/spool-env.inc.sh"
 do_spl_discussion_goal_check() {
   spl_require_cloud_env || return 1
   local dry="${DRY_RUN:-1}" tmp rc=0
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got '$dry'"; return 1; }
   [[ "${GOAL_REMIND_MAX:=5}" =~ ^[1-9][0-9]{0,2}$ ]] || { do_log "FATAL GOAL_REMIND_MAX must be 1 to 999, got '$GOAL_REMIND_MAX'"; return 1; }
+  # on the first call, not at load time: no eager file (run-eager-files.tst.sh)
+  declare -F spl_role_seat >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../features/spawn-agents/lib/spool-env.inc.sh"
   spl_lease_init ro || return 1
   spl_lease_conf
   # shellcheck disable=SC2034 # read by spl_sweep_holder and spl_sweep_send
@@ -63,6 +63,7 @@ spl_goal_lanes() {
 # today: one note to each live agent, up to GOAL_REMIND_MAX, then one list.
 spl_goal_remind() {
   local tmp="$1" dry="$2" state="$LEASE_DIR/goal-check-$ENV.state" day t task who n agent holder at sent=0 left=0 rc=0
+  local ask="Propose one there now: a line that starts with \`Goal:\`, with a clear scope, and a form for the requester's yes. The rule: \`csi-spl-doc/specs/157-dispatch-automation/spec.md\` section 4.12."
   day="$(date -u +%F)"; holder="$(spl_sweep_holder)"; at="$LH"
   [[ "$at" == *@* ]] || at="$holder@${LEASE_MACHINE:-$(spl_desk_box_default)}"
   spl_goal_lanes "$tmp/lanes" || { do_log "WARN the fleet lane map was not read: no reminder planned or sent"; return $((! dry)); }
@@ -75,21 +76,20 @@ spl_goal_remind() {
       (( sent < GOAL_REMIND_MAX )) || { left=$((left + 1)); continue; }
       sent=$((sent + 1))
       (( dry )) && { echo "PLAN remind $agent: $t $task"; continue; }
-      printf '%s\n\n%s\n' "**Goal check** ($ENV): discussion $task (workspace $t) has $n messages of its requester $who and no goal." "$GOAL_ASK" >"$tmp/note.md"
+      printf '%s\n\n%s\n' "**Goal check** ($ENV): discussion $task (workspace $t) has $n messages of its requester $who and no goal." "$ask" >"$tmp/note.md"
       spl_goal_send "$agent" "$tmp/note.md" 6 && { echo "$day $t $task" >>"$state"; continue; }
     fi
     (( dry )) && echo "PLAN list to $holder: $t $task"
     echo "| $t | $task | $who | $n |" >>"$tmp/list"; echo "$day $t $task" >>"$tmp/listed"
   done <"$tmp/remind"
   if (( ! dry )) && [[ -s "$tmp/list" ]]; then
-    { printf '%s\n\n%s\n\n' "**Goal check** ($ENV): $(wc -l <"$tmp/list") discussion(s) have no goal and no live agent of their own." "$GOAL_ASK"
+    { printf '%s\n\n%s\n\n' "**Goal check** ($ENV): $(wc -l <"$tmp/list") discussion(s) have no goal and no live agent of their own." "$ask"
       printf '| workspace | discussion | requester | messages |\n|---|---|---|---|\n'; cat "$tmp/list"; } >"$tmp/note.md"
     if spl_goal_send "$holder" "$tmp/note.md" '[567]'; then cat "$tmp/listed" >>"$state"; else rc=1; fi
   fi
   echo "REMINDERS left for the next run: $left (at most $GOAL_REMIND_MAX notes to agents per run)"
   return $rc
 }
-GOAL_ASK="Propose one there now: a line that starts with \`Goal:\`, with a clear scope, and a form for the requester's yes. The rule: \`csi-spl-doc/specs/157-dispatch-automation/spec.md\` section 4.12."
 
 # spl_goal_send <to> <note> <ok>: 0 when delivered. <ok> matches the exits of
 # spool-send.sh that count too: 6 = in the inbox, the pane was busy; 5 and 7 =

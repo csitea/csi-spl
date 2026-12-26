@@ -9,6 +9,7 @@
  *   segs   [{ text, mark }] - the snippet with the match marked (search)
  *   text   the plain snippet when there is no segs (flow)
  *   badge  the where-icon: '#' channel, '@' DM, '↳' thread reply
+ *   icon   the kind's icon (UiIcon name) in place of the badge: a view's mixed hits
  *   title  the full text, as a tooltip
  *   fold   a folded Flow line (spec 130): the text is clamped to 1 line, 3 on a phone
  *   ai     an AI agent posted it (SPL-2120): the entry carries the agent bar
@@ -27,6 +28,8 @@ export type SideHitItem = {
   segs?: SideHitSeg[]
   text?: string
   badge?: string
+  /** spec 209 section 6: the kind's UiIcon, drawn instead of the badge */
+  icon?: import('~/utils/uiIcons').UiIconName
   title?: string
   unread?: boolean
   /** the clock the list is ordered by, stamped as data-ts */

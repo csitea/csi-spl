@@ -1,7 +1,7 @@
 <!-- Spec 209 section 3 (row W1, SPL-8766; owner HUM-10, t1 3d9033fa: "on the
      first tab ... the favorites - aka saved searches and on the other tab the
      global tags"): column 1 of the Views section, its two tabs. Favorites
-     lists the saved searches (row W2); the tag list comes with W3.
+     lists the saved searches (row W2), Tags the workspace's tags (row W3).
      Mounted lazily by ChannelSidebar.vue; its words wait in the second
      catalogue (utils/i18n-first-screen.mjs), so it renders once they are in. -->
 <template>
@@ -32,7 +32,7 @@
       :data-testid="'views-panel-' + item.id"
     >
       <LazySidebarViewsFavorites v-if="item.id === 'favorites'" />
-      <p v-else class="muted views-empty">{{ t('views.tags_elsewhere') }}</p>
+      <LazySidebarTopicTags v-else-if="tagsOpened" base="/views/t/" />
     </div>
   </div>
 </template>
@@ -58,6 +58,9 @@ function tabFor(path: string): ViewsTab | null {
 }
 const open = ref<ViewsTab>(tabFor(route.path) || 'favorites')
 watch(() => route.path, (path) => { open.value = tabFor(path) || open.value })
+/* the tags are read the first time their tab opens */
+const tagsOpened = ref(false)
+watch(open, (tab) => { if (tab === 'tags') tagsOpened.value = true }, { immediate: true })
 
 /* WAI-ARIA tabs, as Channels | Tags (ChannelSidebar onSubTabKey): either arrow
    moves to the other tab (two of them), Home / End to the ends */
@@ -79,7 +82,6 @@ function onTabKey(e: KeyboardEvent) {
 .views-tab { flex: 1 1 auto; min-width: 0; min-height: 32px; padding: 2px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border: 0; border-radius: var(--radius-xs); background: transparent; color: inherit; font: inherit; font-size: 0.875rem; cursor: pointer; }
 .views-tab[aria-selected="true"] { background: var(--color-selected); font-weight: 600; }
 .views-tab:focus-visible { outline: var(--focus-ring-w) solid var(--focus-ring); outline-offset: calc(-1 * var(--focus-ring-w)); }
-.views-empty { padding: 8px 16px; margin: 0; }
 @media (max-width: 820px) {
   .views-tabs { margin-inline: 8px; }
   .views-tab { min-height: var(--tap); }

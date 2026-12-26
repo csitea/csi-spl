@@ -5,16 +5,15 @@
      (the reader's Message order, D5: DOM order = reading order). A row opens
      /tag/<slug>; its + / ✓ (and Ctrl / Cmd + click) adds or removes the tag
      in the AND filter /tag/<a>,<b> (form 115fd5b2 #4B). Mounted lazily by
-     ChannelSidebar.vue, the first time the sub-tab or a /tag/ page opens. -->
+     ChannelSidebar.vue, the first time the sub-tab or a /tag/ page opens.
+     Spec 209 section 5 (row W3): also the Tags tab of the Views section, with
+     `base` = /views/t/: its rows open there and count every kind of object. -->
 <template>
   <div
-    id="channels-subpanel-tags"
-    class="sidebar-scroll topic-tags-panel"
-    role="tabpanel"
-    aria-labelledby="channels-subtab-tags"
-    data-testid="channels-subpanel-tags"
+    v-bind="PANEL"
+    class="topic-tags-panel"
   >
-    <p v-if="store.loaded && !rows.length" class="muted topic-tags-empty" data-testid="topic-tags-empty">{{ t('topic_tags.empty') }}</p>
+    <p v-if="loaded && !rows.length" class="muted topic-tags-empty" data-testid="topic-tags-empty">{{ t('topic_tags.empty') }}</p>
     <div
       v-for="tag in rows"
       :key="tag.slug"
@@ -28,7 +27,7 @@
         :class="{ active: isActive(tag.slug) }"
         :data-tag="tag.slug"
         :aria-current="isActive(tag.slug) ? 'page' : undefined"
-        :to="localePath('/tag/' + encodeURIComponent(tag.slug))"
+        :to="localePath(base + encodeURIComponent(tag.slug))"
         @click="onRowClick($event, tag.slug)"
         @keydown="onTagRowKey($event, toggle)"
       >
@@ -64,6 +63,16 @@ import { useSidebarRowKeys } from '~/composables/useSidebarRowKeys'
 import { formatTagSlugsParam, orderTopicTags, parseTagSlugsParam, toggleTagSlug } from '~/utils/topic-tags'
 import { productPath } from '~/utils/signed-out-redirect.mjs'
 
+const props = withDefaults(defineProps<{
+  /** where a row leads: the Channels sub-tab's topic page, or the Views section's mixed list */
+  base?: '/tag/' | '/views/t/'
+}>(), { base: '/tag/' })
+const inViews = props.base !== '/tag/'
+/* in Views the section's own tab panel holds the list (SidebarViews.vue) */
+const PANEL = inViews
+  ? { 'data-testid': 'views-tags' }
+  : { 'id': 'channels-subpanel-tags', 'class': 'sidebar-scroll', 'role': 'tabpanel', 'aria-labelledby': 'channels-subtab-tags', 'data-testid': 'channels-subpanel-tags' }
+
 const { t } = useI18n({ useScope: 'global' })
 const localePath = useLocalePath()
 const route = useRoute()
@@ -74,25 +83,28 @@ const { newestLast } = useViewPrefs()
 const { keepRowFocus, onTagRowKey } = useSidebarRowKeys(mobileStack.isMobile)
 
 /* D5: the hub's order (most used first), reversed for newest-last */
-const rows = computed(() => orderTopicTags(store.tags, newestLast.value))
+const loaded = computed(() => (inViews ? store.allLoaded : store.loaded))
+const rows = computed(() => orderTopicTags(inViews ? store.allTags : store.tags, newestLast.value))
 
-/* the AND filter of the open /tag/<a>,<b> page; none elsewhere */
+/* the AND filter of the open <base><a>,<b> page; none elsewhere */
 const active = computed(() => {
-  const m = /^\/tag\/([^/]+)$/.exec(productPath(route.path))
-  return m ? parseTagSlugsParam(m[1]) : []
+  const path = productPath(route.path)
+  const slugs = path.startsWith(props.base) ? path.slice(props.base.length) : ''
+  return slugs && !slugs.includes('/') ? parseTagSlugsParam(slugs) : []
 })
 const isActive = (slug: string) => active.value.includes(slug)
 
 /* removing the last tag leaves the filter: the channel read before it (or
-   the lobby); on a phone the Topic tags list, level 1 */
+   the lobby), in Views its first page; on a phone the tag list, level 1 */
 async function leaveFilter() {
-  await navigateTo(localePath(channel.active ? '/channel/' + channel.active : '/lobby'))
+  const channelPage = channel.active ? '/channel/' + channel.active : '/lobby'
+  await navigateTo(localePath(inViews ? '/views' : channelPage))
   mobileStack.home()
 }
 function toggle(slug: string) {
   const next = toggleTagSlug(active.value, slug)
   if (!next.length) return void leaveFilter()
-  void navigateTo(localePath('/tag/' + formatTagSlugsParam(next)))
+  void navigateTo(localePath(props.base + formatTagSlugsParam(next)))
 }
 /* Ctrl / Cmd + click toggles instead of opening (desktop); the router
    leaves a modified click alone, the browser's new tab is held back here */
@@ -106,7 +118,10 @@ function onRowClick(e: MouseEvent, slug: string) {
 }
 
 onMounted(() => {
-  if (!store.loaded) void store.loadTags().catch(() => {}) // offline: the list stays empty until a reconnect reads it
+  /* offline: the list stays as it is until a reconnect reads it. No frame
+     says that an issue's or a document's tags changed, so Views reads on every open */
+  if (inViews) void store.loadAllTags().catch(() => {})
+  else if (!store.loaded) void store.loadTags().catch(() => {})
 })
 </script>
 

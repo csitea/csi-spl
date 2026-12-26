@@ -105,16 +105,15 @@
 <script setup lang="ts">
 import SideHitList from '~/components/SideHitList.vue'
 import { useAiListRun } from '~/composables/useAiListRun'
-import { useLiveFeed } from '~/stores/live'
 import { useLive } from '~/composables/useLive'
 import { useOmniboxStore } from '~/stores/omnibox'
 import { useSearchStore } from '~/stores/search'
 import { searchUrlWritten } from '~/composables/useSearchUrl'
-import { useTopicStore } from '~/stores/topic'
 import type { SearchRow } from '~/utils/search.mjs'
 import { isPlacedRow, originalHref, searchRowMenuItems, searchTarget, topicPageOf } from '~/utils/search-results.mjs'
 import { useSearchSideItems } from '~/composables/useSearchSideItems'
-import { openThreadRow } from '~/utils/pane-scroll.mjs'
+import { useHitCycle } from '~/composables/useHitCycle'
+import { useHitTopic } from '~/composables/useHitTopic'
 import { useHumanNames } from '~/composables/useHumanNames'
 import { createLongPress } from '~/utils/touch-ui'
 import { useCopyText } from '~/composables/useCopyText'
@@ -134,8 +133,7 @@ const search = useSearchStore()
 const api = useSpoolApi()
 const authClient = useAuthClient()
 const omnibox = useOmniboxStore()
-const pane = useLiveFeed('pane')
-const topic = useTopicStore()
+const { showTopic } = useHitTopic()
 const people = useHumanNames()
 const access = useAccessStore()
 const roster = useRosterStore()
@@ -179,32 +177,19 @@ watch(() => omnibox.focusResults, () => {
    this list stays; Enter, a double-click or the row's Open opens it for
    real - the search panel closes and the section's own left pane is back.
    A phone has no room beside the list: a tap shows the hit over it, and
-   Back brings the list back, its scroll and chosen entry kept. */
+   Back brings the list back, its scroll and chosen entry kept.
+   The rest-timer and the split are shared with a view's hits (spec 209 6.1). */
+const { onOpen: openHit, onCycle, onCommit } = useHitCycle<SearchRow>({
+  rowOf: (key) => byKey.value.get(key),
+  activeKey: () => search.activeKey,
+  isMobile: () => stack.isMobile.value,
+  preview,
+  commit,
+  tap: tapOpen,
+})
 function onOpen(key: string) {
   /* the long press that opened the menu lifts with a click: that click is the menu's */
-  if (longPress.takeClick()) return
-  const row = byKey.value.get(key)
-  if (!row) return
-  if (stack.isMobile.value) return void tapOpen(row)
-  clearTimeout(cycleTimer)
-  void preview(row)
-}
-/* the keys walk fast: a hit is previewed once the walk rests on it */
-const CYCLE_REST_MS = 180
-let cycleTimer: ReturnType<typeof setTimeout> | undefined
-onBeforeUnmount(() => clearTimeout(cycleTimer))
-function onCycle(key: string) {
-  if (stack.isMobile.value) return
-  clearTimeout(cycleTimer)
-  cycleTimer = setTimeout(() => {
-    const row = byKey.value.get(key)
-    if (row && search.activeKey === key) void preview(row)
-  }, CYCLE_REST_MS)
-}
-function onCommit(key: string) {
-  clearTimeout(cycleTimer)
-  const row = byKey.value.get(key)
-  if (row) void commit(row)
+  if (!longPress.takeClick()) openHit(key)
 }
 
 /** the bad token of a 400, marked inside the query (pos is a UTF-16 offset = String.slice) */
@@ -370,21 +355,7 @@ async function openRow(row: SearchRow, o: { replace: boolean }) {
 async function showHere(row: SearchRow) {
   search.activeKey = row.key
   const to = searchTarget(row)
-  if (!to || !('topic' in to)) return
-  topic.setTarget({ taskId: to.topic, mode: 'task', rootMsgId: '', parentTaskId: '' }, null)
-  await pane.open(to.topic)
-  if (to.focus) focusMessage(to.focus)
-}
-
-function focusMessage(msgId: string, tries = 30) {
-  const el = document.querySelector<HTMLElement>(`.live-pane [data-msg-id="${CSS.escape(msgId)}"]`)
-  if (!el) {
-    if (tries > 0) setTimeout(() => focusMessage(msgId, tries - 1), 100)
-    return
-  }
-  openThreadRow(el)
-  el.classList.add('search-focus')
-  setTimeout(() => el.classList.remove('search-focus'), 2400)
+  if (to && 'topic' in to) await showTopic(to.topic, to.focus)
 }
 
 /* spec 209 4.3: Ctrl / Cmd + S in this panel saves the search as a view; the

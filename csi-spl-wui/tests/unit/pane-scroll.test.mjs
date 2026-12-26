@@ -146,8 +146,9 @@ describe('a thread is not scrolled', () => {
     /* a linked row near the end of its list needs room after it to reach the top */
     assert.match(read('src/components/LiveFeed.vue'), /data-land-tail/)
     assert.match(read('src/components/MessageFeed.vue'), /data-land-tail/)
-    const search = read('src/components/SearchSidePanel.vue')
-    const focus = search.slice(search.indexOf('function focusMessage'), search.indexOf('defineExpose'))
+    /* spec 209 W3: one rule for the search panel and a view's hits */
+    const search = read('src/composables/useHitTopic.ts')
+    const focus = search.slice(search.indexOf('function focusMessage'), search.indexOf('export function useHitTopic'))
     assert.match(focus, /openThreadRow\(/)
     assert.doesNotMatch(focus, /scrollTop/)
     const card = read('src/components/MessageCard.vue')

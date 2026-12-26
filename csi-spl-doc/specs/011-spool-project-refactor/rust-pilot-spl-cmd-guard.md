@@ -13,9 +13,15 @@ agent shell call, and only those two:
 |---|---|---|
 | payload extractor (claude, grok, qwen, agy shapes) | inline `python3 -c` in the hook | `spl-cmd-guard hook` (src/payload.rs, src/json.rs) |
 | force-push matcher (every form in the header of `force-push-guard.inc.sh`) | `_FORCE_PUSH_GUARD_PY` | the same walk, same reason text (src/guard.rs, src/lexer.rs, src/pytext.rs) |
-| kill-target matcher | `kill-target-guard.inc.sh` | not covered (Phase 0 keeps it in Python) |
+| kill-target matcher | `kill-target-guard.inc.sh` | the walk (separators, heredocs, wrappers, `bash -c`), `killall`, `xargs ... kill` and an untokenizable command (src/kill.rs, SPL-9601), reached only by `batch kill`: the hook still asks Python |
 | heredoc-collision matcher | `heredoc-collision-guard.inc.sh` | not covered (Phase 0 keeps it in Python) |
 | the deny JSON of a refusal | `refuse()` in the hook | not covered (only refusals pay it) |
+
+`batch kill` answers `0` (allow), `2<TAB><reason>` (refused, Python's text) or
+`3`: Python judges. `3` is what `kill.rs` does not judge yet, never an allow:
+`kill` and `pkill` (their targets), `tmux`, `send-keys`, `send`, `ssh`, `eval`,
+`screen`, `su`, `runuser`, and a text that holds both `tmux` and `send`. The
+first stop on the walk wins, as in Python, so a refusal before a `3` stands.
 
 The crate is `csi-spl-orc/src/rust/spl-cmd-guard`: pure Rust,
 `#![forbid(unsafe_code)]`, no dependency at all (so no `-sys` or `cc` crate,
@@ -72,12 +78,19 @@ the Python library (loaded in one process) and `spl-cmd-guard batch`:
 | `force-push-guard.tst.sh` cases | 206 | 135 | 0 | `parity.sh`, every CI run |
 | generated soup, seed 5392 | 20,000 | 3,595 | 0 | `parity.sh`, every CI run |
 | generated struct, seed 5392 | 20,000 | 13,974 | 0 | `parity.sh`, every CI run |
+| `batch kill`: the commands `kill-target-guard.tst.sh` hands its `python3` (both modes) | 204 | 6 (188 are `3`) | 0 | `parity.sh`, every CI run |
+| `batch kill`: soup + struct with kill words, seed 5392 | 40,000 | 3,517 (17,995 are `3`) | 0 | `parity.sh`, every CI run |
 | generated payloads, seed 5392 | 300 | - | 0 | `parity.sh`, every CI run |
 | one-off: every distinct `Bash` command in the desk box's agent transcripts | 54,355 | 13 | 0 | measured once, 2026-11-13 (not in git: transcript content) |
 | one-off: soup 300,000 + struct 200,000 | 500,000 | 191,442 | 0 | measured once, 2026-11-13 |
 | one-off: payloads | 3,000 | - | 0 | measured once, 2026-11-13 |
 
-Every refusal reason of the matcher occurs in the generated corpora except
+For `batch kill`, `py-batch.py` runs the Python walk itself and prints `3` where
+that walk first comes to a part `kill.rs` leaves, so all three answers are
+compared; an allow in place of a `3` is a mismatch (RED control: `kill 1`,
+`killall`, `tmux send-keys`, `tmux kill-server` and `ssh` allowed, 5 of 5 caught).
+
+Every refusal reason of the force-push matcher occurs in the generated corpora except
 "the command nests too deep", which a unit test covers.
 
 `parity.sh` takes 51 s on the desk box (`PARITY_N`, `PARITY_PAYLOADS` scale it).

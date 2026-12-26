@@ -15,6 +15,10 @@
 // the default 30):
 //   PROVE_RED=no-save node tests/e2e/page-size.test.mjs
 //
+// A loaded runner, made reproducible (SPL-9653): the save answered late keeps
+// the field disabled, and a test that typed into it then lost step 3 red:
+//   SLOW_SAVE_MS=1500 node tests/e2e/page-size.test.mjs
+//
 // Run:
 //   BASE_URL=<generated mock bundle> pnpm run test:e2e page-size
 import { createRequire } from 'node:module'
@@ -24,6 +28,8 @@ import { CHROME_LAUNCH_ARGS, applyViewport, setPageViewport } from './lib/viewpo
 
 const NAV_TIMEOUT = Number(process.env.NAV_TIMEOUT ?? 60000)
 const RED = process.env.PROVE_RED || ''
+/* the hub's answer to PUT /preferences held back this long: a loaded runner, made reproducible */
+const SLOW_SAVE_MS = Number(process.env.SLOW_SAVE_MS ?? 0)
 
 const results = []
 const ok = (name, pass, ev) => {
@@ -66,7 +72,8 @@ async function open(browser, path) {
     if (r.isInterceptResolutionHandled()) return
     if (r.method() === 'PUT' && /\/preferences$/.test(new URL(r.url()).pathname)) {
       saved.push(r.postData() || '')
-      return r.respond({ status: 200, contentType: 'application/json', body: r.postData() || '{}' })
+      const answer = () => r.respond({ status: 200, contentType: 'application/json', body: r.postData() || '{}' })
+      return SLOW_SAVE_MS > 0 ? setTimeout(answer, SLOW_SAVE_MS) : answer()
     }
     return r.continue()
   })
@@ -84,8 +91,11 @@ async function open(browser, path) {
   return { p, ctx, errors, saved }
 }
 
-/** the field's text replaced by `text`, then committed (change fires on Tab) */
+/** the field's text replaced by `text`, then committed (change fires on Tab).
+ *  The field is disabled while a save is in flight and drops every key typed
+ *  into it then (the step 3 red of run 51949566925): wait until it takes input. */
 async function enter(p, text) {
+  if (!(await until(p, (s) => document.querySelector(s)?.disabled === false, FIELD, NAV_TIMEOUT))) return
   /* a number input takes no text selection: empty it, then type */
   await p.$eval(FIELD, (e) => { e.value = '' })
   await p.type(FIELD, text)
@@ -102,7 +112,8 @@ try {
   ok('1 Settings -> Behaviour shows "Page size" at the default 30', shown && first === '30', { shown, first })
 
   if (RED !== 'no-save') await enter(p, '5')
-  const five = await until(p, (s) => document.querySelector(s)?.value === '5', FIELD, 5000)
+  /* the save has ended when the field is enabled again (it is disabled while saving) */
+  const five = await until(p, (s) => { const e = document.querySelector(s); return e?.value === '5' && !e.disabled }, FIELD, 5000 + SLOW_SAVE_MS)
   ok('2 setting 5 saves page_size 5 and the field reads 5', five && d.saved.some((b) => /"page_size":5\b/.test(b)), d.saved)
 
   const before = d.saved.length

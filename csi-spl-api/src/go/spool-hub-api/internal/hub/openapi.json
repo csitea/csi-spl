@@ -30062,6 +30062,9 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "409": {
+            "description": "built_in_view"
+          },
           "501": {
             "description": "Not implemented: the hub's store keeps no views"
           }
@@ -30148,7 +30151,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "view_name_taken"
+            "description": "view_name_taken or built_in_view"
           },
           "501": {
             "description": "Not implemented: the hub's store keeps no views"

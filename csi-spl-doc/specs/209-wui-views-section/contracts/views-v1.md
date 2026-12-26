@@ -60,9 +60,8 @@ Every person's list starts with one view that is not stored:
   have `position` 0 too: the list's order is the order to show.
 - The same `view_id` for every person in every workspace; `updated_at` is
   always the epoch, since nobody edits it.
-- It is not a stored view: `PATCH` and `DELETE` on it are `404 not_found`, and
-  it does not count toward the 100 stored views: a person with 100 of them
-  reads 101 items.
+- It cannot be renamed, edited, moved or deleted, and it does not count toward
+  the 100 stored views: a person with 100 of them reads 101 items.
 - A box's list and a demo visitor's list do not have it.
 
 ## 3. Routes
@@ -89,6 +88,7 @@ Answers carry `Cache-Control: no-store`.
 | `400 bad_order` | `view_ids` is not exactly the owner's stored ids, each once (the built-in `view_id` is not one of them) |
 | `403 demo_read_only` | a demo visitor's write |
 | `404 not_found` | no such view of the caller in this workspace (another owner's, a deleted one, not a uuid) |
+| `409 built_in_view` | `PATCH` or `DELETE` on the built-in `view_id` |
 | `409 view_name_taken` | the folded name is another of the owner's views |
 | `409 views_cap` | the owner already has 100 stored views in this workspace |
 | `501 not_implemented` | the hub's store keeps no views |

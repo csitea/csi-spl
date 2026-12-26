@@ -187,6 +187,9 @@ func (s *Server) handleViewPatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	if refuseBuiltin(w, id) {
+		return
+	}
 	if !msg.IsUUID(id) {
 		writeErr(w, http.StatusNotFound, "not_found", "no such view")
 		return
@@ -233,6 +236,9 @@ func (s *Server) handleViewDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	if refuseBuiltin(w, id) {
+		return
+	}
 	if !msg.IsUUID(id) {
 		writeErr(w, http.StatusNotFound, "not_found", "no such view")
 		return

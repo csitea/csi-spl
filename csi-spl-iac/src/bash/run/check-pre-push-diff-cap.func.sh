@@ -163,10 +163,11 @@ _ppd_ran() {  # <tree> <merge-base> <run id> <sha>
   done <<<"$_PPD_SETS"
 }
 
-# One line; rc 0 only when the newest finished run on the change is green. The
+# One line; rc 0 only when the newest finished run on the change is green; else
+# it also names a run still going (do_spl_review_ready starts none then). The
 # runs: on HEAD, and of each review branch whose head is HEAD's own patch.
 _ppd_ci() (  # <tree> <merge-base> <base>
-  t="$1" open="" other="" seen=" "
+  t="$1" open="" other="" seen=" " why=""
   id="$(_ppd_pids "$t" -1 HEAD | cut -d' ' -f1)"
   runs="$({ echo "head_sha=$(git -C "$t" rev-parse HEAD)"
     awk -v id="$id" '$1 == id { print $2 }' <<<"$_PPD_HAVE" | while read -r sha; do
@@ -178,8 +179,9 @@ _ppd_ci() (  # <tree> <merge-base> <base>
     seen+="$id "
     _ppd_same "$t" "$3" "$2" "$sha" || { other=" (run $id is on other commits)"; continue; }
     [[ "$st" == completed ]] || { open="${open:-$id}"; continue; }
-    [[ "$end" == success ]] || { echo "CI run $id is $end"; return 1; }
-    _ppd_ran "$t" "$2" "$id" "$sha" && echo "CI run $id is green on ${sha:0:12}"; return
+    [[ "$end" == success ]] || { echo "CI run $id is $end${open:+, run $open is not finished}"; return 1; }
+    why="$(_ppd_ran "$t" "$2" "$id" "$sha")" && echo "CI run $id is green on ${sha:0:12}" && return
+    echo "$why${open:+, run $open is not finished}"; return 1
   done < <(sort -r <<<"$runs")
   [[ -z "$open" ]] && echo "no CI run on this change$other" || echo "CI run $open is not finished"
   return 1

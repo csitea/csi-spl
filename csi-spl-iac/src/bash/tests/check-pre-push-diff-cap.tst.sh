@@ -141,6 +141,7 @@ PRE_PUSH_REF=master want "9 no run" FAIL "no CI run on this change"; PRE_PUSH_RE
 ci 11 T1 completed success "$ci"; PRE_PUSH_REF=master want "9 a green run on its sha" PASS "limit 200: CI run 11 is green on ${ci:0:12}"
 GH_DOWN=1 want "9 GitHub not reached" FAIL "GitHub not reached"
 ci 12 T2 completed failure "$ci"; want "9 a newer red run" FAIL "CI run 12 is failure"
+ci 21 T2a queued - "$ci"; want "9 ... and a newer one still going is named" FAIL "CI run 12 is failure, run 21 is not finished"
 ci 13 T3 completed success "$ci"; want "9 a green run after a red one" PASS "CI run 13 is green"
 ci 14 T4 in_progress - "$ci"; want "9 a newer run still going: the newest finished one counts" PASS "CI run 13 is green"
 none; ci 14 T4 in_progress - "$ci"; want "9 only a run still going" FAIL "CI run 14 is not finished"

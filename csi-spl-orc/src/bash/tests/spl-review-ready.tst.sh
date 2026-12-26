@@ -39,6 +39,10 @@
 #      not in ran:, and read: names each as NOT RUN with the failed part.
 #      RED on origin/master 1e8031883: ran: lists them as run
 #      With api-pg among them ran: carries no pg-tests= either
+#  11. a change over the diff cap (SPL-9672), on a repo with a bare origin and a
+#      stub gh that records its calls: a PASS starts one full run of workflow 10
+#      on the review branch at HEAD, unless one covers the change or cannot be
+#      asked for; RED on origin/master 0dea8a29b: no call, no "CI:" line
 #  RED on master: the action does not exist (every case fails).
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -244,6 +248,60 @@ for gate in "" "$GATE"; do
     && pass "9. RED CONTROL: a csi-web tree (gate '${gate:-default}') is refused, rc 2, one line naming the repo and its own gate" \
     || fail "9. csi-web gate='$gate': rc=$rc out=$out"
 done
+
+# 11. the CI run of a change over the diff cap
+C="$T/ci"; export GHD="$T/gh" GH_RUN_STUB="$TEST_DIR/gh-run-stub.sh"; mkdir -p "$GHD" "$T/bin"
+gc() { git -C "$C" -c user.name=t -c user.email=t@example.com "$@"; }
+cat >"$T/bin/gh" <<'SH'
+#!/usr/bin/env bash
+echo "$*" >>"$GHD/calls"; [[ "${GH_DOWN:-}" != all ]] || exit 1
+if [[ "$1 $2" == "workflow run" ]]; then
+  [[ -z "${GH_DOWN:-}" ]] || exit 1
+  echo "T9 99 queued - $GH_HEAD" >>"$GHD/runs"; exit 0
+fi
+id="$*" id="${id#*actions/runs/}"; id="${id%%[!0-9]*}"
+[[ -z "$id" ]] || exec bash "$GH_RUN_STUB" "$GHD/$id" "$@"
+jq -Rn --arg v "${6#*=}" '{workflow_runs: [inputs | split(" ") | {run_started_at: .[0], id: .[1], status: .[2],
+  conclusion: (if .[3] == "-" then null else .[3] end), head_sha: .[4]} | select($v == .head_sha or ($v | startswith("review/")))]}' <"$GHD/runs" | jq -r "${10}"
+SH
+chmod +x "$T/bin/gh"
+git init -q --bare "$T/o"; git init -q -b master "$C"; gc remote add origin "$T/o"
+mkdir -p "$C/csi-spl-iac" "$C/csi-spl-cnf/csi-spl"; echo 'env: {prepush: {diff_cap_lines: 200}}' >"$C/csi-spl-cnf/csi-spl/all.env.yaml"; echo keep >"$C/csi-spl-iac/README.md"
+gc add -A; gc commit -qm base; gc push -q origin master
+big() { gc checkout -q -B "$1" origin/master; seq "$2" >"$C/csi-spl-iac/$1.sh"; gc add -A; gc commit -qm "$1"; gc push -q origin "HEAD:review/$1"; }
+runs() { : >"$GHD/runs"; [[ -z "${1:-}" ]] || echo "T1 $*" >"$GHD/runs"; }
+ci() {  # <case> <dispatches> <rc> <text in the line> [env...]
+  local name="$1" n="$2" want="$3" text="$4" got; shift 4; : >"$GHD/calls"
+  run "${CI_GATE:-$STUB}" REVIEW_READY_TREE="$C" REVIEW_READY_BASE=origin/master REVIEW_READY_CI_NAP=0 GH_HEAD="$(gc rev-parse HEAD)" PATH="$T/bin:$PATH" "$@"
+  got="$(grep -c '^workflow run' "$GHD/calls")"
+  if [[ $rc == "$want" && "$got" == "$n" && ( ( -z "$text" && "$out" != *"CI: "* ) || ( -n "$text" && "$out" == *"review-ready: CI: "*"$text"* && "$out" == *"self-check: "*" | read: "*"; CI: "*"$text"*" | log: "* ) ) ]]
+  then pass "11. $name"; else fail "11. $name: rc=$rc dispatches=$got out=$out calls=$(cat "$GHD/calls")"; fi
+}
+big over 210; h="$(gc rev-parse HEAD)"
+runs; ci "over the cap, no run: one is started" 1 0 "started on review/over, run 99"
+[[ "$(grep '^workflow run' "$GHD/calls")" == "workflow run 10_ci-quality.yml --ref review/over -f runner=\"ubuntu-latest\"" ]] \
+  && pass "11. ... on its branch, a full one: no express_base" || fail "11. dispatch: $(cat "$GHD/calls")"
+runs 7 queued - "$h"; ci "a queued run: none" 0 0 "run 7 is on this change already"
+runs 7 in_progress - "$h"; ci "a running run: none" 0 0 "run 7 is on this change already"
+runs 6 completed failure "$h"; ci "a red run: one" 1 0 "started on review/over"
+runs 6 completed failure "$h"; echo "T2 7 in_progress - $h" >>"$GHD/runs"
+ci "a red run and a newer one still going: none" 0 0 "run 7 is on this change already"
+printf '%s\n' "hub: gofmt" "hub: Postgres gate" "hub: live tests" "wui: unit tests" "wui: browser e2e" "iac: tfvars" "orc: hermetic action" "orc: feature" "orc: delivery-graph" "rust: spl-cmd-guard" "cnf: conf-validator" \
+  | jq -Rn --arg h "$h" '{headSha: $h, status: "completed", conclusion: "success", jobs: [inputs | {name: ., databaseId: input_line_number, status: "completed", conclusion: "success"}]}' >"$GHD/8"
+runs 8 completed success "$h"; ci "a green run: none" 0 0 "CI run 8 is green"
+runs 5 completed success "$(gc rev-parse origin/master)"; ci "a run on other commits: one" 1 0 "started on review/over"
+runs; ci "GitHub refuses the dispatch: still PASS" 1 0 "GitHub did not take it; type: gh workflow run 10_ci-quality.yml --ref review/over " GH_DOWN=dispatch
+ci "GitHub not reached: still PASS" 0 0 "GitHub not reached; type: gh workflow run" GH_DOWN=all
+CI_GATE=false ci "a FAILed self-check: none" 0 1 ""
+ci "the switch, env" 0 0 "" REVIEW_READY_CI=off
+echo 'env: {box: {review_standing: {ready_starts_ci: false}}}' >"$T/off.yaml"; ci "the switch, cnf" 0 0 "" REVIEW_STANDING_CNF="$T/off.yaml"
+ci "REVIEW_READY_PLAN=1: none" 0 0 "" REVIEW_READY_PLAN=1
+echo "$h $C" >"$REVIEW_READY_LAST"; echo more >"$C/csi-spl-iac/fix.sh"; gc add -A; gc commit -qm fix
+ci "HEAD past its review branch: none" 0 0 "no origin review/ branch is at $(gc rev-parse --short=12 HEAD)"
+gc push -q origin HEAD:review/over; ci "a re-review: a small fix of a change over the cap: one" 1 0 "started on review/over" REVIEW_READY_FIX_ONLY=on
+[[ "$out" == *"re-review: the fix only"* ]] && pass "11. ... and it was a fix-only run" || fail "11. not fix-only: $out"
+runs; big at 200; ci "at the cap" 0 0 ""
+[[ ! -s "$GHD/calls" ]] && pass "11. ... GitHub is not asked" || fail "11. at the cap: $(cat "$GHD/calls")"
 
 echo
 (( fails == 0 )) && { echo "ALL PASS"; exit 0; }

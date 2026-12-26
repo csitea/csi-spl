@@ -273,6 +273,21 @@ _spl_review_line_e2e() {
 # only the files a base selects, and the run does not say which base.
 _SPL_RLC_CI_SUITES='^(hub: (gofmt|Postgres gate|live tests)|wui: (unit tests|browser e2e)|iac: tfvars|orc: (hermetic action|feature|delivery-graph)|rust: |cnf: )'
 
+# _spl_ci_run_read <run id> - run it in the repo: the run as `gh run view
+# --json headSha,status,conclusion,jobs` gives it, but with EVERY job of its
+# latest attempt: gh 2.23 gives only the first 30. rc 1 and the reason when
+# GitHub does not answer or the jobs read are fewer than its total_count.
+_spl_ci_run_read() {
+  local run jobs
+  run="$(timeout 60 gh api "repos/{owner}/{repo}/actions/runs/$1" 2>&1)" || { echo "${run:0:200}"; return 1; }
+  jobs="$(timeout 120 gh api --paginate "repos/{owner}/{repo}/actions/runs/$1/jobs?per_page=100" 2>&1)" || { echo "${jobs:0:200}"; return 1; }
+  # shellcheck disable=SC2016
+  printf '%s\n%s' "$run" "$jobs" | jq -cs '.[0] as $r | [.[1:][].jobs[]] as $j | (.[1].total_count // -1) as $n
+    | if ($j | length) != $n then "job list cut: \($j | length) of \($n) jobs read\n" | halt_error(1) else
+      {headSha: $r.head_sha, status: $r.status, conclusion: ($r.conclusion // ""),
+       jobs: [$j[] | {databaseId: .id, name, status, conclusion: (.conclusion // "")}]} end' 2>&1
+}
+
 # _spl_review_line_ci <line> <ran> - reads each `CI <run id> job <job id>` of
 # the ran: part from GitHub: `CI-OK <run> <job name>` per one that holds, else
 # `MISSING CI <run> job <id>: <job name>: <why>` and rc 3; rc 1 when gh does
@@ -283,9 +298,9 @@ _spl_review_line_ci() {
   [[ "$1" =~ \ (PASS|FAIL)\ ([0-9a-f]{7,40})\  ]] && sha="${BASH_REMATCH[2]}" || return 0
   while read -r _ run _ job; do
     [[ -n "$job" ]] || { echo "MISSING CI $run: name the job, 'CI $run job <job id>'"; rc=3; continue; }
-    json="$(cd "$(_spl_review_line_repo)" && timeout 60 gh run view "$run" --json headSha,status,conclusion,jobs 2>&1)" &&
+    json="$(cd "$(_spl_review_line_repo)" && _spl_ci_run_read "$run")" &&
       out="$(jq -r --arg sha "$sha" --argjson job "$job" --arg suites "$_SPL_RLC_CI_SUITES" "$_SPL_RLC_CI_JQ" <<<"$json" 2>/dev/null)" && [[ -n "$out" ]] ||
-      { echo "FATAL CI $run job $job: gh run view does not answer here: ${json:0:200}"; return 1; }
+      { echo "FATAL CI $run job $job: GitHub gives no whole run here: ${json:0:200}"; return 1; }
     if [[ "$out" == "OK "* ]]; then echo "CI-OK $run ${out#OK }"; else echo "MISSING CI $run job $job: $out"; rc=3; fi
   done < <(grep -oE '\bCI (run )?[0-9]{6,}( job [0-9]+)?' <<<"$2" | sed 's/^CI run /CI /' | sort -u)
   return "$rc"

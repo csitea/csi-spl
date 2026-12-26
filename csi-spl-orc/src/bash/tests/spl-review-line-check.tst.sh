@@ -170,7 +170,7 @@
 #      re-placed) -> E2E-HALF, exit 0; that brief a CODE half or of another
 #      sha -> MISSING, exit 3
 #  27. a whole test set cited from CI (SPL-9277): `CI <run> job <id>` in ran:
-#      is read with `gh run view` (a stub here). Red control (old: the cite is
+#      is read from the API, every job (SPL-9652; a stub here). Red control (old: the cite is
 #      not looked at): a run of another sha, a red job, a red sibling shard,
 #      a missing shard, a cancelled run, a run in progress, a red run whose
 #      cited job is green, a mapped job, an unknown job, no job id -> MISSING
@@ -965,7 +965,8 @@ rm -rf "${T:?}/m-159"
 
 # 27. whole test sets cited from CI (SPL-9277) ----------------------------------
 mkdir -p "$T/stub"; J27="$T/j27.jsonl"; printf '%s\n' '{"input":{"command":"bash '"$TST"'"}}' >"$J27"
-printf '#!/bin/bash\necho "$*" >>"%s/gh27.log"\n[ -s "%s/run27.json" ] && cat "%s/run27.json"\n' "$T" "$T" "$T" >"$T/stub/gh"; chmod +x "$T/stub/gh"
+# the stub reads a run as gh 2.23 does: 30 jobs from `run view`, all of them from the API (SPL-9652)
+printf '#!/bin/bash\necho "$*" >>"%s/gh27.log"\nexec bash "%s" "%s/run27.json" "$@"\n' "$T" "$PROJ_ROOT/src/bash/tests/gh-run-stub.sh" "$T" >"$T/stub/gh"; chmod +x "$T/stub/gh"
 PG27='hub: Postgres gate, pg coverage floor' ORC27='orc: hermetic action tests (stubbed gcloud/curl/docker)'
 # run27 <sha> <status> <conclusion> [<job id>|<name>|<status>|<conclusion>]...: the run gh answers with
 run27() { local s="$1" st="$2" c="$3"; shift 3
@@ -979,6 +980,12 @@ c27 "bash $TST; CI 1000001 job 71; CI run 1000001 job 82"
   && pass "27. a box test and two whole sets of a green run on the sha -> CI-OK each, exit 0" || fail "27. good (rc $rc: $out)"
 c27 "bash other.tst.sh; CI 1000001 job 71"
 [[ $rc -eq 3 && "$out" == *"MISSING other.tst.sh"* ]] && pass "27. control: a good cite excuses no box test the log lacks -> MISSING, exit 3" || fail "27. box test (rc $rc: $out)"
+PAD27=(); for i in $(seq 31); do PAD27+=("$i|sec: pad $i|completed|success"); done
+run27 "$CSHA" completed success "${PAD27[@]}" "${GOOD27[@]}"; c27 "bash $TST; CI 1000001 job 82"
+[[ $rc -eq 0 && "$out" == *"CI-OK 1000001 $ORC27"* ]] && pass "27. a run of 35 jobs, the cited shards past the 30 of gh 2.23's run view -> CI-OK" || fail "27. 35 jobs (rc $rc: $out)"
+out="$(chk GH_CUT=1 REVIEW_LINE="$(cline "bash $TST; CI 1000001 job 82" "$J27" box-a)")"; rc=$?
+[[ $rc -eq 1 && "$out" == *"FATAL CI 1000001 job 82"*"job list cut"* ]] && pass "27. RED CONTROL: a job list cut short -> FATAL, exit 1" || fail "27. cut (rc $rc: $out)"
+run27 "$CSHA" completed success "${GOOD27[@]}"
 c27 "CI 1000001 job 71"
 [[ $rc -eq 0 && "$out" == *"CI-OK"* ]] && pass "27. a cite alone, the change touches no test file -> exit 0" || fail "27. alone (rc $rc: $out)"
 c27 "CI 1000001 job 71" box-b 1

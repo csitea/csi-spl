@@ -5,7 +5,7 @@
  * says about its sort and filter row, and back. The Issues list's twin is
  * utils/issues-list-url.ts (SPL-4648).
  *
- * A default (no sort, State on Live, Workspace on current workspace, every other
+ * A default (no sort, State on Live and No window, Workspace on current workspace, every other
  * filter on All, no text) writes no parameter; clearing a preset filter to All
  * writes `all` (`?state=all`, `?workspace=all`). A value the page cannot use
  * reads as not named, so a bad link never blanks the page or raises an error.

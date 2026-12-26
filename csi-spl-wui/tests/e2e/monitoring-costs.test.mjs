@@ -664,7 +664,7 @@ async function lanesSortFilter(browser, base, size) {
   ok('4705 lanes: and the other workspace\'s', await until('c-085,m-039'), await order())
   await p.select('[data-test=lanes-filter-workspace]', '')
   const states = await p.$$eval('[data-test=lanes-filter-state] option', (os) => os.map((o) => o.value).join(','))
-  ok('3887 lanes: the state filter offers the answer\'s states', states === ',live', states)
+  ok('3887 lanes: the state filter offers the answer\'s states (SPL-9611: after the preset, Live and No window)', states === ',live:no_window,live', states)
   await p.select('[data-test=lanes-filter-state]', 'live')
   ok('3887 lanes: the state filter keeps the live lanes', await until('c-085,a-277,m-039'), await order())
   await p.select('[data-test=lanes-filter-state]', '')

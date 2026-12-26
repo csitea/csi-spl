@@ -29,7 +29,8 @@ const LANES_STALE_RED_S = 180
  *  'queue' = the three plus three queued asks (3.31, SPL-6817), 'pipeline'
  *  = the three plus three ended lanes, one at each of feature, done and
  *  ended (3.32, SPL-6827), 'many_keys' = the three plus a lane with
- *  twelve issue keys (3.36, SPL-6996). */
+ *  twelve issue keys (3.36, SPL-6996), 'windows' = the three plus a lane
+ *  with no window and two windows with no lane (3.41, SPL-9611). */
 export const LANES_MOCK_KEY = 'spool.mock.fleet_lanes'
 /** The mock's operator admin is the Tokens tab's (the same key shows both tabs). */
 export const LANES_MOCK_OPERATOR_KEY = TOKENS_MOCK_OPERATOR_KEY
@@ -82,6 +83,8 @@ export function fleetLanesOf(body) {
     state: str(l.state) || 'live',
     /* spec 153 3.11: a role seat names no topic and no issue by design */
     roleSeat: l.role_seat === true,
+    /* 3.41 (SPL-9611): a window its box reports with no lane row */
+    noLaneRow: l.no_lane_row === true,
     /* 3.31 (SPL-6817): a queued row's ask, its place in the placer's line
        (n of queueLen, the numbers do_spl_spawn_queue prints), its class, its
        discussion; prioSet = this reader may set that discussion's priority,
@@ -428,8 +431,16 @@ export const LANE_AGE_COLUMNS = ['updated', 'active']
 /** No filter: every lane shows (one empty filter per column). */
 export const LANES_NO_FILTER = Object.freeze(emptySheetFilters(LANE_SHEET_COLUMNS))
 
-/** The first-load preset (SPL-7079): State = live (plus the reader's workspace when known). */
-export const LANES_DEFAULT_FILTERS = Object.freeze({ ...LANES_NO_FILTER, state: 'live' })
+/**
+ * The default State filter (SPL-9611, spec 153 3.41.2): the open lanes (live,
+ * paused) and the `no_window` ones together, so the default list shows a lane
+ * whose agent has no window. Never sent by the hub; a state picked by hand,
+ * Live included, keeps only that state.
+ */
+export const LANE_STATE_DEFAULT = 'live:no_window'
+
+/** The first-load preset (SPL-7079): State = live and no window (plus the reader's workspace when known). */
+export const LANES_DEFAULT_FILTERS = Object.freeze({ ...LANES_NO_FILTER, state: LANE_STATE_DEFAULT })
 
 /**
  * The default filter row for `workspace` ('' when unknown), or all lanes for a `?lane=` deep link.
@@ -593,6 +604,7 @@ export function filterLanes(lanes, f, asOf = '') {
     choiceOf: laneChoice,
     custom: (l, col, q) => {
       if (col === 'state' && q === 'live') return laneOpen(l) /* 3.4: live keeps the paused lanes too */
+      if (col === 'state' && q === LANE_STATE_DEFAULT) return laneOpen(l) || laneState(l) === 'no_window'
       if (col === 'updated') return ageMatches(l, q)
       if (col !== 'active') return undefined
       const s = activeSeconds(l, asOf)
@@ -825,6 +837,7 @@ export function mockFleetLanes(store = mockStore(), now = new Date(), prios = {}
   if (mode === 'queue' || mode === 'queueask') out.lanes.push(...mockQueuedRows(ago, prios, mode === 'queueask'))
   if (mode === 'pipeline') out.lanes.push(...mockEndedRows(ago, Number(ended)))
   if (mode === 'liveprio') out.lanes = mockLivePrioRows(ago, prios)
+  if (mode === 'windows') out.lanes.push(...mockWindowRows(ago))
   /* spec 179 3.4: the hub stores paused on an open lane of a paused discussion */
   for (const l of out.lanes) if (l.state === 'live' && l.discussion && pauses && pauses[l.discussion]) l.state = 'paused'
   return out
@@ -853,6 +866,23 @@ function mockLivePrioRows(ago, prios) {
     row({ agent_id: 'c-001', scope: 'orchestrator', ...none, role_seat: true, priority: 1, priority_source: 'role', prio_lock: 'role_seat', updated_at: ago(900), age_s: 900 }),
     row({ agent_id: 'm-039', agent_box: 'box-b', vendor: 'mistral', scope: '', ...none, priority: 3, priority_source: 'owner_default', prio_lock: 'no_discussion',
       updated_at: ago(3000), age_s: 3000 }),
+  ]
+}
+
+/**
+ * 3.41 (SPL-9611): the windows mode's rows as the hub sends them: a lane
+ * whose box reports no window for it, then two windows with no lane row, an
+ * agent's and a role seat's (hub lanes_tmux.go, windowOnlyRow).
+ * @param {(s: number) => string} ago
+ */
+function mockWindowRows(ago) {
+  const row = (o) => ({ agent_box: 'box-a', vendor: 'claude', scope: '', topic_id: '', topic_title: '', issues: [], priority: 3, priority_source: 'owner_default',
+    updated_at: ago(120), age_s: 120, last_active: '', workspace: 'mock', workspace_name: LANES_MOCK_WORKSPACE, ...o })
+  return [
+    row({ agent_id: 'c-501', state: 'no_window', scope: 'A lane whose agent has quit', topic_id: LANES_MOCK_TOPIC, topic_title: LANES_MOCK_TOPIC_TITLE,
+      issues: [{ key: 'SPL-9611', status: 'wip', priority: 1 }], priority: 1, priority_source: 'issue', updated_at: ago(7200), age_s: 7200 }),
+    row({ agent_id: 'c-502', state: 'live', no_lane_row: true, prio_lock: 'no_discussion' }),
+    row({ agent_id: 'c-002', state: 'live', no_lane_row: true, role_seat: true, priority: 1, priority_source: 'role', prio_lock: 'role_seat' }),
   ]
 }
 

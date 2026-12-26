@@ -203,6 +203,11 @@
                 >
                   <option v-for="v in LANE_SET_STATES" :key="v" :value="v">{{ stateLabel(v) }}</option>
                 </select>
+                <!-- 3.41 (SPL-9611): hover shows why, a tap or Enter opens it -->
+                <details v-else-if="l.state === 'no_window'" class="ln-why" :title="t('monitoring.lanes.state_no_window_hint')" data-test="lanes-no-window">
+                  <summary>{{ stateLabel(l.state) }}</summary>
+                  <span class="ln-why-text">{{ t('monitoring.lanes.state_no_window_hint') }}</span>
+                </details>
                 <template v-else>{{ stateLabel(l.state) }}</template>
               </td>
               <!-- a phone's card drops an empty cell: a lane's dash would cost it a line (3.25) -->
@@ -211,11 +216,13 @@
                 <NuxtLink v-if="topicTo(l).href" :to="toOf(topicTo(l))" data-test="lanes-topic-link">{{ l.topicTitle || l.topicId }}</NuxtLink>
                 <span v-else-if="l.topicId" class="ln-mono">{{ l.topicId }}</span>
                 <span v-else-if="l.roleSeat" class="muted" data-test="lanes-role-seat">{{ t('monitoring.lanes.role_seat') }}</span>
+                <span v-else-if="l.noLaneRow" class="muted" data-test="lanes-no-lane">{{ t('monitoring.lanes.no_lane') }}</span>
                 <span v-else class="muted">{{ DASH }}</span>
               </td>
               <!-- 3.39: the lane's own issue; a reviewer's row reads "review of <key>" -->
               <td class="ln-issues" :title="issuesText(l) || undefined" data-test="lanes-issues">
                 <span v-if="l.issues.length === 0 && l.roleSeat" class="muted" data-test="lanes-role-seat">{{ t('monitoring.lanes.role_seat') }}</span>
+                <span v-else-if="l.issues.length === 0 && l.noLaneRow" class="muted" data-test="lanes-no-lane">{{ t('monitoring.lanes.no_lane') }}</span>
                 <span v-else-if="l.issues.length === 0" class="muted">{{ DASH }}</span>
                 <template v-for="i in l.issues" :key="i.key">
                   <NuxtLink v-if="issueTo(i, l).href" class="ln-issue" :to="toOf(issueTo(i, l))" :title="i.status ? statusLabel(i.status) : undefined" :data-review="i.review || undefined" data-test="lanes-issue-link">{{ issueText(i) }}</NuxtLink>
@@ -298,7 +305,7 @@ import { useAccessStore } from '~/stores/access'
 import { useSessionStore } from '~/stores/session'
 import { gateMe, lanesReadPlan } from '~/utils/read-gates.mjs'
 import { lagSeconds } from '~/utils/monitoring-tokens.mjs'
-import { LANE_AGE_COLUMNS, LANE_AGES, LANE_QUERY, LANE_SHEET_COLUMNS, LANES_DEFAULT_SORT, LANES_ENDED_CHOICES, filterLanes, fleetLanesOf, laneFilterChoices, laneIssueRef, laneIssueText, laneLandedPath, laneName, lanePositionText, lanePrioHeld, lanePrioSettable, lanePrioTitleKey, lanePrioViaAsk, LANE_SET_STATES, laneOpen, laneStateSettable, laneReleasePath, laneRowKey, laneSortShown, laneTopicRef, lanesDefaultFilters, lanesEndedOf, lanesEndedQuery, lanesFiltered, lanesFiltersCustomized, lanesStaleLevel, minutesAgo, nextLaneSort, readLanes, sortLanes, startLanesPoll } from '~/utils/monitoring-lanes.mjs'
+import { LANE_AGE_COLUMNS, LANE_AGES, LANE_QUERY, LANE_SHEET_COLUMNS, LANES_DEFAULT_SORT, LANES_ENDED_CHOICES, filterLanes, fleetLanesOf, laneFilterChoices, laneIssueRef, laneIssueText, laneLandedPath, laneName, lanePositionText, lanePrioHeld, lanePrioSettable, lanePrioTitleKey, lanePrioViaAsk, LANE_SET_STATES, LANE_STATE_DEFAULT, laneOpen, laneStateSettable, laneReleasePath, laneRowKey, laneSortShown, laneTopicRef, lanesDefaultFilters, lanesEndedOf, lanesEndedQuery, lanesFiltered, lanesFiltersCustomized, lanesStaleLevel, minutesAgo, nextLaneSort, readLanes, sortLanes, startLanesPoll } from '~/utils/monitoring-lanes.mjs'
 import { lanesUrlSpec, plainQuery } from '~/utils/monitoring-lanes-url.mjs'
 import { useSheetListUrl } from '~/composables/useSheetListUrl'
 import { sheetSortLabel } from '~/utils/column-sheet.mjs'
@@ -397,7 +404,7 @@ const choices = computed(() => laneFilterChoices(view.value ? view.value.lanes :
 function choicesOf(col: string): { value: string, label: string }[] {
   if (LANE_AGE_COLUMNS.includes(col)) return LANE_AGES.map((a) => ({ value: a, label: ageLabel(a) }))
   if (col === 'workspace') return withSelectedChoice(choices.value.workspace.map((w) => ({ value: w.id, label: w.name })), filters.workspace, workspaceLabel(filters.workspace))
-  if (col === 'state') return withSelectedChoice(choices.value.state.map((v) => ({ value: v, label: stateLabel(v) })), filters.state, stateLabel(filters.state))
+  if (col === 'state') return withSelectedChoice(stateChoices(), filters.state, stateLabel(filters.state))
   const list: string[] = (choices.value as unknown as Record<string, string[]>)[col] || []
   return list.map((v) => ({ value: v, label: v }))
 }
@@ -423,14 +430,21 @@ function ageLabel(a: string) {
   if (a === '24h') return t('monitoring.lanes.age_24h')
   return t('monitoring.lanes.age_older')
 }
+/* 3.41.2 (SPL-9611): the default State, live and no window, is always offered
+   first, so it can be picked again after another state */
+function stateChoices() {
+  return [LANE_STATE_DEFAULT, ...choices.value.state].map((v) => ({ value: v, label: stateLabel(v) }))
+}
 /** live / paused / queued in words; a state the page does not know shows as sent */
 function stateLabel(s: string) {
+  if (s === LANE_STATE_DEFAULT) return `${t('monitoring.lanes.state_live')}, ${t('monitoring.lanes.state_no_window')}`
   if (s === 'live') return t('monitoring.lanes.state_live')
   if (s === 'paused') return t('monitoring.lanes.state_paused')
   if (s === 'queued') return t('monitoring.lanes.state_queued')
   if (s === 'ended') return t('monitoring.lanes.state_ended')
   if (s === 'done') return t('monitoring.lanes.state_done')
   if (s === 'feature') return t('monitoring.lanes.state_feature')
+  if (s === 'no_window') return t('monitoring.lanes.state_no_window')
   return s
 }
 
@@ -647,6 +661,9 @@ onBeforeUnmount(() => {
 /* 3.31: a queued row's prio control, the cell's size; the note above the table */
 .ln-prio-set { font: inherit; font-weight: 600; font-variant-numeric: tabular-nums; padding: 0 2px; border: 1px solid var(--color-border); border-radius: var(--radius-xs); background: var(--color-bg); }
 .ln-state-set { font: inherit; padding: 0 2px; border: 1px solid var(--color-border); border-radius: var(--radius-xs); background: var(--color-bg); }
+/* 3.41 (SPL-9611): "No window", its reason under it once opened */
+.ln-why > summary { cursor: pointer; white-space: nowrap; }
+.ln-why-text { display: block; max-width: 14rem; color: var(--color-muted); }
 .ln-prio-note { margin: 0; font-size: 0.875rem; color: var(--color-muted); }
 /* the workspace, the first column (3.36; 3.8: it may wrap, never dropped, phone too) */
 .ln-ws { min-width: 6rem; overflow-wrap: anywhere; }

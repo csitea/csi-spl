@@ -36,13 +36,13 @@ describe('Lanes default preset (SPL-7079)', () => {
   })
 
   it('default filters preset State=live and current Workspace; sort is prio ascending', () => {
-    assert.equal(LANES_DEFAULT_FILTERS.state, 'live')
-    assert.deepEqual(lanesDefaultFilters('mock'), { ...LANES_NO_FILTER, state: 'live', workspace: 'mock' })
+    assert.equal(LANES_DEFAULT_FILTERS.state, 'live:no_window', 'SPL-9611: Live and No window')
+    assert.deepEqual(lanesDefaultFilters('mock'), { ...LANES_NO_FILTER, state: 'live:no_window', workspace: 'mock' })
     const s = lanesStateFromQuery({}, 'mock')
-    assert.deepEqual(s.filters, { ...LANES_NO_FILTER, state: 'live', workspace: 'mock' })
+    assert.deepEqual(s.filters, { ...LANES_NO_FILTER, state: 'live:no_window', workspace: 'mock' })
     assert.deepEqual(laneSortShown(s.sort), { col: 'priority', dir: 'asc' })
     assert.deepEqual(lanesStateQuery(s, {}, 'mock'), {}, 'a default writes no parameter')
-    assert.deepEqual(lanesStateQuery(lanesStateFromQuery({ state: 'live', workspace: 'mock' }, 'mock'), {}, 'mock'), {})
+    assert.deepEqual(lanesStateQuery(lanesStateFromQuery({ state: 'live', workspace: 'mock' }, 'mock'), {}, 'mock'), { state: 'live' }, 'SPL-9611: Live by hand is not the default')
   })
 
   it('explicit ?state=all and ?workspace=all read as All ("") and stay in the URL', () => {

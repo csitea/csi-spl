@@ -88,8 +88,8 @@ try {
       : { col: document.querySelector('[data-test=lanes-col-priority]')?.getAttribute('aria-sort') || '', mark: document.querySelector('[data-test=lanes-sort-priority] .sheet-sort-mark')?.textContent || '' }),
     vp.width <= 820)
 
-    ok(`1 ${tag}: first load shows State=live, Workspace=mock, Ended=0, no URL params`,
-      filters.state === 'live' && filters.workspace === 'mock' && filters.box === '' && filters.vendor === '' && endedVal === '0' && search === '',
+    ok(`1 ${tag}: first load shows State=live and no window (SPL-9611), Workspace=mock, Ended=0, no URL params`,
+      filters.state === 'live:no_window' && filters.workspace === 'mock' && filters.box === '' && filters.vendor === '' && endedVal === '0' && search === '',
       { filters, endedVal, search })
     ok(`2 ${tag}: prio ascending is shown`,
       vp.width <= 820 ? sortInfo.col === 'priority' && /prio/i.test(sortInfo.text) : sortInfo.col === 'ascending' && sortInfo.mark === '▲',

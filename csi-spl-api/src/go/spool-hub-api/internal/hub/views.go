@@ -19,7 +19,8 @@ import (
 // The Views section's saved searches (spec 209 sections 4.1-4.7, build row
 // A2, SPL-8761; contract csi-spl-doc/specs/209-wui-views-section/contracts/views-v1.md):
 //
-//	GET    /v1/views              the caller's views, by position
+//	GET    /v1/views              the caller's views, by position; a person's
+//	                              built-in view first (views_builtin.go)
 //	POST   /v1/views              {name, q, sort?, types?} -> 201 {view}
 //	PATCH  /v1/views/{view_id}    {name?, q?, sort?, types?} -> 200 {view}
 //	PUT    /v1/views/order        {view_ids: [...]} -> 200 {views}
@@ -102,8 +103,12 @@ func wireView(v store.SavedView) map[string]any {
 		"position": v.Position, "updated_at": v.UpdatedAt.UTC().Format(time.RFC3339Nano)}
 }
 
-func wireViews(vs []store.SavedView) map[string]any {
-	out := make([]map[string]any, 0, len(vs))
+// wireViews is the caller's whole list: a person's built-in view, then vs.
+func (q viewsReq) wireViews(vs []store.SavedView) map[string]any {
+	out := make([]map[string]any, 0, len(vs)+1)
+	if q.hasBuiltin() {
+		out = append(out, wireBuiltin())
+	}
 	for _, v := range vs {
 		out = append(out, wireView(v))
 	}
@@ -116,7 +121,7 @@ func (s *Server) handleViewsList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if q.demo {
-		writeJSON(w, http.StatusOK, wireViews(nil))
+		writeJSON(w, http.StatusOK, q.wireViews(nil))
 		return
 	}
 	vs, err := q.vs.ListViews(r.Context(), q.tenant, q.owner)
@@ -124,7 +129,7 @@ func (s *Server) handleViewsList(w http.ResponseWriter, r *http.Request) {
 		writeErrCause(w, http.StatusInternalServerError, "internal", "views unavailable", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, wireViews(vs))
+	writeJSON(w, http.StatusOK, q.wireViews(vs))
 }
 
 // viewIn is a POST or PATCH body; a nil field is not sent. Types keeps the
@@ -219,7 +224,7 @@ func (s *Server) handleViewsOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.viewsWritten(r.Context(), q)
-	writeJSON(w, http.StatusOK, wireViews(out))
+	writeJSON(w, http.StatusOK, q.wireViews(out))
 }
 
 func (s *Server) handleViewDelete(w http.ResponseWriter, r *http.Request) {

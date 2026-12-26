@@ -117,7 +117,8 @@ func (r *viewsRig) save(t *testing.T, who, name, q string) string {
 	return out["view"].(map[string]any)["view_id"].(string)
 }
 
-// list answers who's views as "name@position" lines.
+// list answers who's stored views as "name@position" lines; the built-in view
+// (spec 209 4.9) is left out here and held by views_builtin_test.go.
 func (r *viewsRig) list(t *testing.T, who string) []string {
 	t.Helper()
 	code, out := r.call(t, who, "GET", "/v1/views", nil)
@@ -127,6 +128,9 @@ func (r *viewsRig) list(t *testing.T, who string) []string {
 	var got []string
 	for _, v := range out["views"].([]any) {
 		m := v.(map[string]any)
+		if m["builtin"] == true {
+			continue
+		}
 		got = append(got, fmt.Sprintf("%s@%v", m["name"], m["position"]))
 	}
 	return got
@@ -264,7 +268,7 @@ func (r *viewsRig) fill(t *testing.T, owner string, n int) {
 	t.Helper()
 	vs := r.e.st.(store.SavedViewStore)
 	for i := range n {
-		v := store.SavedView{ViewID: fmt.Sprintf("00000000-0000-4000-8000-%012d", i+1), Name: fmt.Sprintf("v%03d", i), Q: "x", Sort: "newest"}
+		v := store.SavedView{ViewID: fmt.Sprintf("00000000-0000-4000-a000-%012d", i+1), Name: fmt.Sprintf("v%03d", i), Q: "x", Sort: "newest"}
 		if _, err := vs.CreateView(context.Background(), r.tid, owner, v, time.Now()); err != nil {
 			t.Fatalf("fill %d: %v", i, err)
 		}
@@ -342,7 +346,9 @@ func TestViewsDemoVisitor(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.tid = demo
-	eqLines(t, "demo list", r.list(t, "HUM-9"))
+	if vs := r.raw(t, "HUM-9"); len(vs) != 0 { // the built-in view neither (4.6)
+		t.Fatalf("demo list: %v, want empty", vs)
+	}
 	for _, c := range []struct{ method, path string }{{"POST", "/v1/views"}, {"PATCH", "/v1/views/00000000-0000-4000-8000-000000000001"},
 		{"PUT", "/v1/views/order"}, {"DELETE", "/v1/views/00000000-0000-4000-8000-000000000001"}} {
 		if code, out := r.call(t, "HUM-9", c.method, c.path, map[string]any{"name": "n", "q": "x"}); code != 403 || out["error"] != "demo_read_only" {

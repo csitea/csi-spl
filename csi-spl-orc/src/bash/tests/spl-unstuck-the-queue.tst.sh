@@ -132,10 +132,11 @@ SQL
 issue op1 1 1 wip "$T1"; issue op1 2 2 wip "$T2"; issue op1 5 5 todo "$T5"; issue op1 6 2 todo "$TA"
 issue op1 7 3 todo ""; issue op1 8 2 wip "$T3" 1; issue op1 9 1 "done" "$T1"; issue op1 10 3 todo "$TK"
 issue op1 11 1 wip "$TR"; issue op1 12 4 todo ""; issue w2 1 1 todo "$W1"
+NODISC=0d15c0de-0000-4000-8000-000000009351  # a discussion nobody set: a queue row always names one (SPL-9351)
 ask() { # <id8> <state> <own prio or NULL> <discussion or ''> <placement> <issue key> <hold>
   psql_owner <<SQL >/dev/null || fail "ask $1"
 INSERT INTO fleet_asks (tenant_id, fleet, ask_id, kind, from_agent, state, writer_box, placement, issue_key, discussion, priority, priority_by, priority_at, hold_reason, enqueued_at)
-VALUES ('op1', 'main', '$(aid "$1")', 'spawn', 'c-001', '$2', 'boxa', '$5', '$6', $(if [[ -n "$4" ]]; then echo "'$4'"; else echo NULL; fi), $3, CASE WHEN $3 IS NULL THEN NULL ELSE 'HUM-10' END,
+VALUES ('op1', 'main', '$(aid "$1")', 'spawn', 'c-001', '$2', 'boxa', '$5', '$6', $(if [[ -n "$4" ]]; then echo "'$4'"; else echo "'$NODISC'"; fi), $3, CASE WHEN $3 IS NULL THEN NULL ELSE 'HUM-10' END,
         CASE WHEN $3 IS NULL THEN NULL ELSE now() - interval '1 hour' END, NULLIF('$7', ''), now());
 SQL
 }

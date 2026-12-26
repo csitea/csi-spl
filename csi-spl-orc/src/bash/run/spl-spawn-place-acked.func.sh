@@ -67,7 +67,7 @@ spl_spawn_place_acked_free() {  # HOLDER ROWS
       continue
     fi
     (( ok == 1 && quiet >= lim )) && [[ "$unread" != true ]] || continue
-    spl_spawn_q_op queue "$id" "$1" >/dev/null || continue
+    spl_spawn_q_requeue "$id" "$1" || continue
     do_log "INFO ask ${id:0:8} ($slug) was acked by $by $((quiet / 60)) min ago and no lane runs it: back in line at its place after SPAWN_PLACE_CLAIM_MIN ${SPAWN_PLACE_CLAIM_MIN:-10} min (SPL-9543)"
     n=$((n + 1))
   done <<<"$lines"

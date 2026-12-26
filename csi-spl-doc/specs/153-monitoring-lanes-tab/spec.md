@@ -3966,6 +3966,22 @@ discussion is archived, or following it when it is moved.
 | C224 | a start refused at the lane put, and at a later step, in both spool layouts, by a request and by hand; one whose worktree holds a file or a commit; an earlier worktree or branch; a respawn; a fixed id; a message in the id dir | no worktree, branch or id dir of that start, and a retry starts with the same id; the others kept, the line naming what and why | `csi-spl-orc/src/bash/features/spawn-agents/tests/test-spawn-refused-start-leaves-nothing.sh` | `b87d6600d9` leaves all three |
 | C225 | a full uuid the hub holds no message of, alone and with a live later candidate; its 8-hex read unanswered; the hub rows of a reflection and of a work group | refused by name; the live one; taken with one `WARN`; each row carries its discussion | `csi-spl-orc/src/bash/tests/spl-spawn-links.tst.sh`, `spl-reflection-gather.tst.sh`, `spl-spawn-group.tst.sh` | a hub that names no topic: linked; master: the rows carry none |
 
+### 3.44 The hub and its database refuse a row without its links (SPL-9351)
+
+Owner HUM-10, t1 `3830d600`, 2026-12-23: the link is NOT NULL in the hub's
+database, so an agent or a spawner without it fails before the row is there.
+3.43 made the tools refuse; here the hub refuses, whoever calls. It lands in
+parts; each adds its lines below.
+
+- **No endless retry.** The hub's refusal of a queue row for a missing link,
+  409 `ask_unlinked`, is final. The placer ticks that put a claimed row back
+  in line (`spl_spawn_q_requeue`) decline such a row once, with the reason;
+  the enqueue stops at the first such answer.
+
+| # | case | expected | where | red control |
+|---|---|---|---|---|
+| C242 | a claimed row the hub refuses as `ask_unlinked` at a placer tick | `declined` once, not named by the next tick | `csi-spl-orc/src/bash/tests/spl-spawn-place-acked-row.tst.sh` | without `spl_spawn_q_requeue` it stays acked and is refused at every tick |
+
 ## 4. Cases
 
 Every case is **planned**: none is built. "Master today" was read on

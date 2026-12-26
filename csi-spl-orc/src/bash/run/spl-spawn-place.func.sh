@@ -1665,7 +1665,7 @@ spl_spawn_place_stalled() {  # HOLDER ROWS
   unread="$(spl_spawn_place_unread_keep "$2")"
   while IFS= read -r id; do
     [[ -n "$id" ]] || continue
-    spl_spawn_q_op queue "$id" "$1" >/dev/null || continue
+    spl_spawn_q_requeue "$id" "$1" || continue
     do_log "INFO ask ${id:0:8} was not placed within ${SPAWN_PLACE_LOCK_MIN:-30} min: back in line at its place"
     n=$((n + 1))
   done < <(jq -r --argjson l "$lock" --argjson u "$unread" '.[] | select(.state == "acked" and .quiet_s >= $l

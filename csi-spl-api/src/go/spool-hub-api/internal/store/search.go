@@ -41,7 +41,9 @@ type SearchQuery struct {
 	// Without it a search hands back the text of every channel of the
 	// tenant, which is the same leak the topic read had.
 	ViewerChannels []string
-	Box            *SearchBox // set: a box reads, not a person (search_box.go); Viewer stays ""
+	// Box, when set, replaces the person's read door by a box's
+	// (search_box.go); Viewer stays "".
+	Box *SearchBox
 	// Lobby is the shared lobby task: archived topics are never searched
 	// (specs/041), and an archived lobby card hides itself, not the lobby.
 	Lobby string
@@ -154,7 +156,7 @@ func (q SearchQuery) older(at time.Time, id string) bool {
 // (channel "") is decided by party, per message: readable.
 func (q SearchQuery) Hides(channel string) bool {
 	if q.Box != nil {
-		return channel != "" && (!q.boxKnown() || !slices.Contains(q.boxChannels(), NormalizeChannel(channel)))
+		return channel != "" && (!q.boxKnown() || !slices.Contains(q.boxChannels(false), NormalizeChannel(channel)))
 	}
 	if q.Viewer == "" || channel == "" || ChannelPublic(channel) {
 		return false
@@ -170,9 +172,6 @@ func (q SearchQuery) Hides(channel string) bool {
 // readable is the per-message read door (rdb 0028): a DM row by
 // its two ends, a channel row by what Hides allows. "" viewer reads all.
 func (q SearchQuery) readable(m *Message) bool {
-	if q.Box != nil {
-		return false // a box's door is readsLocked
-	}
 	if q.Viewer == "" {
 		return true
 	}
@@ -196,7 +195,7 @@ func (s *Memory) SearchMessages(_ context.Context, tenant string, q SearchQuery)
 	var out []SearchMsgRow
 	for i := len(live) - 1; i >= 0; i-- { // newest first
 		m := live[i]
-		if m.LoopID != "" || !s.readsLocked(tenant, q, m) || q.hidesRelay(m) || s.archivedHiddenLocked(tenant, m, q.Lobby) != q.Archived {
+		if m.LoopID != "" || !s.readsLocked(tenant, q, m, false) || q.hidesRelay(m) || s.archivedHiddenLocked(tenant, m, q.Lobby) != q.Archived {
 			continue
 		}
 		sm := searchMsg(m)
@@ -236,7 +235,7 @@ func (s *Memory) SearchFiles(_ context.Context, tenant string, q SearchQuery) ([
 	var out []SearchFileRow
 	for i := len(live) - 1; i >= 0; i-- {
 		m := live[i]
-		if m.LoopID != "" || !q.readable(m) || q.hidesRelay(m) || s.archivedHiddenLocked(tenant, m, q.Lobby) != q.Archived {
+		if m.LoopID != "" || !s.readsLocked(tenant, q, m, true) || q.hidesRelay(m) || s.archivedHiddenLocked(tenant, m, q.Lobby) != q.Archived {
 			continue
 		}
 		sm := searchMsg(m)
@@ -269,7 +268,7 @@ func (s *Memory) SearchTopics(_ context.Context, tenant string, q SearchQuery) (
 	msgs := map[string][]search.Msg{}
 	var order []string
 	for _, m := range s.liveLocked(tenant, q.Now) { // oldest first
-		if m.LoopID != "" || !q.readable(m) || q.hidesRelay(m) || s.archivedHiddenLocked(tenant, m, q.Lobby) != q.Archived { // per message, before the aggregate; specs/041
+		if m.LoopID != "" || !s.readsLocked(tenant, q, m, false) || q.hidesRelay(m) || s.archivedHiddenLocked(tenant, m, q.Lobby) != q.Archived { // per message, before the aggregate; specs/041
 			continue
 		}
 		r := byTask[m.TaskID]

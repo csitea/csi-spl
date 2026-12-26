@@ -12,6 +12,22 @@
 // at 1440 px and 390 px, on the mock tenant (SPL-1, the seeded epic, whose discussion is topic
 // 00000000-0000-4000-8000-000000000001, utils/issues.mjs mockSeedIssues).
 //
+// SPL-9660 (HUM-10, t1 8b801e33, msgs 48ed7a50 and 2ec267b4): "The second
+// form does not open anything. It just goes to the issues listing." The two
+// links were cold loads on another workspace, to rows shaped as the prd
+// database holds them (read 2026-12-26):
+//   4. a reply in a DONE and ARCHIVED issue's topic that has no stored
+//      opening card (every row is_parent 0 in channel issues; CSI-193 was
+//      archived 2026-12-24 12:12Z, before its message), the issue past the
+//      first page of the list (SPL-62 of 63)
+//   5. a reply in a BLOCKED issue's topic, past the first page (SPL-63)
+//   6. a row of that blocked issue's topic with NO channel: an agent's
+//      blocker to the owner, is_parent 1 (CSI-275, msg 4a3ae9de)
+//   7. an issues-channel row whose topic is no issue's: its discussion
+//      opens on the topic page with the message marked, never the bare list
+//      (#issues lists only issue topics, so it is no place for it)
+// 4 and 6 carry a form: it shows in the issue's Discussion, open to answer.
+//
 // Run: BASE_URL=<generated mock bundle> node tests/e2e/msg-link-issue-topic.test.mjs
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
@@ -25,6 +41,18 @@ const ISSUE_CARD = 'f8710000-0000-4000-8000-000000000001'
 const ISSUE_MSG = 'f8710000-0000-4000-8000-000000000002'
 const LOBBY_TASK = 'f8720000-0000-4000-8000-000000000001'
 const CARRIER = 'f8720000-0000-4000-8000-000000000002'
+/* SPL-9660: spool.mock.issues-seed = 60 makes SPL-2..61; the two issues-due rows are SPL-62 and SPL-63 */
+const SEED = 60
+const DONE_KEY = 'SPL-62'
+const DONE_TASK = '00000000-0000-4000-8000-000000000062'
+const DONE_MSG = 'f8730000-0000-4000-8000-000000000002'
+const BLOCKED_KEY = 'SPL-63'
+const BLOCKED_TASK = '00000000-0000-4000-8000-000000000063'
+const BLOCKED_MSG = 'f8740000-0000-4000-8000-000000000002'
+const BARE_MSG = 'f8740000-0000-4000-8000-000000000003'
+const ORPHAN_TASK = 'f8750000-0000-4000-8000-000000000001'
+const ORPHAN_MSG = 'f8750000-0000-4000-8000-000000000002'
+const POLL = 'Which way?\n\n```poll\nWhich way?\n(A) The first way\n(B) The second way\n```'
 
 const results = []
 const ok = (name, pass, ev) => {
@@ -40,8 +68,22 @@ function rows(base) {
     { ...common, channel: 'issues', msg_id: ISSUE_MSG, task_id: ISSUE_TASK, is_parent: 0, body: 'the poll the owner was asked', ts: '2026-12-15T11:58:00Z' },
     { ...common, channel: 'lobby', msg_id: LOBBY_TASK, task_id: LOBBY_TASK, is_parent: 1, body: 'the polls loop', ts: '2026-12-20T12:00:00Z' },
     { ...common, channel: 'lobby', msg_id: CARRIER, task_id: 'f8720000-0000-4000-8000-000000000003', parent_task_id: LOBBY_TASK, is_parent: 0, body: `see ${base}/m/${ISSUE_MSG}`, ts: '2026-12-20T12:36:00Z' },
+    /* SPL-9660 4: CSI-193's shape, replies only, no opening card stored */
+    { ...common, channel: 'issues', msg_id: 'f8730000-0000-4000-8000-000000000001', task_id: DONE_TASK, is_parent: 0, body: 'the done issue, first comment', ts: '2026-12-23T12:08:46Z' },
+    { ...common, from: 'c-003', to: 'HUM-1', kind: 'blocker', channel: 'issues', msg_id: DONE_MSG, task_id: DONE_TASK, is_parent: 0, body: POLL, ts: '2026-12-24T19:04:10Z' },
+    /* SPL-9660 5 and 6: CSI-275's shape, an issues reply and channel-less top rows */
+    { ...common, from: 'c-003', to: 'HUM-1', channel: null, msg_id: 'f8740000-0000-4000-8000-000000000001', task_id: BLOCKED_TASK, is_parent: 1, body: 'the blocked issue, an agent row with no channel', ts: '2026-12-24T16:14:06Z' },
+    { ...common, channel: 'issues', msg_id: BLOCKED_MSG, task_id: BLOCKED_TASK, is_parent: 0, body: 'the blocked issue comment', ts: '2026-12-24T16:19:40Z' },
+    { ...common, from: 'c-003', to: 'HUM-1', kind: 'blocker', channel: null, msg_id: BARE_MSG, task_id: BLOCKED_TASK, is_parent: 1, body: POLL, ts: '2026-12-24T18:06:10Z' },
+    /* SPL-9660 7: an issues-channel topic no issue owns */
+    { ...common, channel: 'issues', msg_id: ORPHAN_MSG, task_id: ORPHAN_TASK, is_parent: 0, body: 'a comment of no issue', ts: '2026-12-24T20:00:00Z' },
   ]
 }
+
+const DUE = [
+  { title: 'a done issue past the first page', status: 'done', deadline: '2026-12-01T10:00:00Z' },
+  { title: 'a blocked issue past the first page', status: 'blocked', deadline: '2026-12-01T10:00:00Z' },
+]
 
 async function launch() {
   const require = createRequire(import.meta.url)
@@ -62,41 +104,71 @@ async function launch() {
 }
 
 /* where the page is and whether the issue's discussion shows the message, marked */
-const state = (p) => p.evaluate((msgId) => {
+const state = (p, msg = ISSUE_MSG) => p.evaluate((msgId) => {
   const el = [...document.querySelectorAll(`article.msg[data-msg-id="${msgId}"]`)].find((e) => e.getBoundingClientRect().height > 0)
   const notice = document.querySelector('[data-testid="open-msg-notice"]')
+  const field = el && el.querySelector('[data-testid="poll-form"] fieldset')
   return {
+    form: Boolean(field && !field.disabled),
     path: location.pathname,
     issue: new URLSearchParams(location.search).get('issue') || '',
     shown: Boolean(el && el.closest('.issues-talk__panel')),
     lit: Boolean(el && (el.classList.contains('open-focus') || el.classList.contains('search-focus'))),
     notice: notice ? notice.getAttribute('data-reason') : '',
   }
-}, ISSUE_MSG)
+}, msg)
 
 /* poll until the issue shows the message marked, a notice shows, or 20 s pass;
    the mark must be seen (it ends after its hold), the place must hold */
-async function landed(p, wantMark) {
+async function landed(p, wantMark, key = ISSUE_KEY, msg = ISSUE_MSG, wantForm = false) {
   const start = Date.now()
   let lit = false
   let last = null
   while (Date.now() - start < 20000) {
-    last = await state(p)
+    last = await state(p, msg)
     lit = lit || last.lit
     if (last.notice) break
-    if (last.path.endsWith('/issues') && last.issue === ISSUE_KEY && last.shown && (lit || !wantMark)) break
+    if (last.path.endsWith('/issues') && last.issue === key && last.shown && (lit || !wantMark) && (last.form || !wantForm)) break
     await sleep(100)
   }
-  const pass = Boolean(last && !last.notice && last.path.endsWith('/issues') && last.issue === ISSUE_KEY && last.shown && (lit || !wantMark))
+  const pass = Boolean(last && !last.notice && last.path.endsWith('/issues') && last.issue === key && last.shown && (lit || !wantMark) && (last.form || !wantForm))
   return { ok: pass, lit, last }
+}
+
+/* SPL-9660 7: the topic page /t/<task> with ORPHAN_MSG on screen and marked */
+async function discussionLanded(p) {
+  const start = Date.now()
+  let lit = false
+  let last = null
+  const read = () => p.evaluate((msgId, task) => {
+    const el = [...document.querySelectorAll(`article.msg[data-msg-id="${msgId}"]`)].find((e) => e.getBoundingClientRect().height > 0)
+    return {
+      path: location.pathname,
+      shown: Boolean(el),
+      lit: Boolean(el && (el.classList.contains('open-focus') || el.classList.contains('search-focus'))),
+      want: task,
+    }
+  }, ORPHAN_MSG, ORPHAN_TASK)
+  while (Date.now() - start < 20000) {
+    last = await read()
+    lit = lit || last.lit
+    if (last.path.endsWith(`/t/${ORPHAN_TASK}`) && last.shown && lit) break
+    await sleep(100)
+  }
+  return { ok: Boolean(last && last.path.endsWith(`/t/${ORPHAN_TASK}`) && last.shown && lit), lit, last }
 }
 
 async function boot(p, base) {
   const errors = []
   p.on('pageerror', (e) => errors.push(String(e).slice(0, 300)))
-  await p.evaluateOnNewDocument((r) => {
-    try { localStorage.setItem('spool.mock.extra-messages', JSON.stringify(r)) } catch { /* private mode */ }
-  }, rows(base))
+  await p.evaluateOnNewDocument((r, seed, due, archived) => {
+    try {
+      localStorage.setItem('spool.mock.extra-messages', JSON.stringify(r))
+      localStorage.setItem('spool.mock.issues-seed', String(seed))
+      localStorage.setItem('spool.mock.issues-due', JSON.stringify(due))
+      localStorage.setItem('spool.mock.issues-archived', JSON.stringify(archived))
+    } catch { /* private mode */ }
+  }, rows(base), SEED, DUE, [DONE_KEY])
   let shell = false
   for (let attempt = 0; attempt < 2 && !shell; attempt++) {
     await p.goto(`${base}/channel/lobby?topic=${LOBBY_TASK}`, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT })
@@ -158,6 +230,22 @@ try {
     await p.goto(`${srv.base}/m/${ISSUE_TASK}`, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT })
     const topic = await landed(p, false)
     ok(`${vp.name} cold /m/<task_id> of the issue topic: opens ${ISSUE_KEY}`, topic.ok, topic)
+
+    /* SPL-9660: the owner's two links, cold, as the prd rows are shaped */
+    for (const c of [
+      { name: `4. done and archived ${DONE_KEY}, a topic with no stored card`, key: DONE_KEY, msg: DONE_MSG, form: true },
+      { name: `5. blocked ${BLOCKED_KEY}, past the first page`, key: BLOCKED_KEY, msg: BLOCKED_MSG, form: false },
+      { name: `6. blocked ${BLOCKED_KEY}, a row with no channel`, key: BLOCKED_KEY, msg: BARE_MSG, form: true },
+    ]) {
+      await p.goto(`${srv.base}/m/${c.msg}`, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT })
+      const got = await landed(p, true, c.key, c.msg, c.form)
+      ok(`${vp.name} cold /m/<msg_id> ${c.name}: opens ${c.key} with the message shown and marked${c.form ? ', its form open to answer' : ''}`, got.ok, got)
+    }
+
+    /* 7. no issue owns the topic: its discussion in #issues, the message marked */
+    await p.goto(`${srv.base}/m/${ORPHAN_MSG}`, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT })
+    const orphan = await discussionLanded(p)
+    ok(`${vp.name} cold /m/<msg_id> 7. a topic no issue owns: opens its discussion on the topic page with the message marked, not the bare list`, orphan.ok, orphan)
 
     ok(`${vp.name} no page error`, errors.length === 0, errors.slice(0, 3))
     await p.close()

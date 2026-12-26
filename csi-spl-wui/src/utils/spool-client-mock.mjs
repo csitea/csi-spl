@@ -80,9 +80,13 @@ function mockIssueOpening(i) {
   return issueOpeningRow(i.task_id, { key: i.key, title: i.title, from: i.created_by, ts: i.created_at })
 }
 
-/** The opening of `taskId`'s topic when it is a live issue's, else null. */
+/** The opening of `taskId`'s topic when it is an issue's, live or archived (as store.IssueTopic), else null. */
 function mockOpeningOf(state, taskId) {
-  const issue = mockIssueRows(state).find((i) => i.task_id === taskId)
+  let rows = []
+  try {
+    rows = state.issueBook ? state.issueBook((me) => createMockIssues({ me })).all(true) : []
+  } catch { rows = [] }
+  const issue = rows.find((i) => i.task_id === taskId)
   return issue ? mockIssueOpening(issue) : null
 }
 

@@ -302,6 +302,19 @@ opening it.
   list (owner HUM-10, t1 5f8f3c32, msg 0ae8de3e). Check:
   `node --test tests/unit/parent-section.test.mjs`,
   `tests/e2e/msg-link-issue-topic.test.mjs`.
+  The issue named by the hub's topic read wins (SPL-9660, owner HUM-10, t1
+  8b801e33, msgs 48ed7a50 and 2ec267b4): the read's `issue` (the derived
+  opening row's `issue_key`, `withIssueKey` in `utils/open-message.mjs`) names
+  an archived issue's topic and a row of it with no channel of its own, which
+  the issue list does not hold. A link to a comment of an issue archived before
+  it was posted (CSI-193) opened the bare list, and one to an agent's
+  channel-less row in an issue's topic (CSI-275) opened a DM. The list fallback
+  asks with archived issues, `/issues?issue=<KEY>` opens an archived issue,
+  and an issue-channel message whose issue nobody names opens its topic page
+  `/t/<task>#<msg_id>` (`#issues` lists only issue topics), never the bare
+  list. Check:
+  `node --test tests/unit/open-message.test.mjs tests/unit/parent-section.test.mjs`,
+  `tests/e2e/msg-link-issue-topic.test.mjs` cases 4 to 7.
 - **FR-019** — Implemented (SPL-5889): a human is labelled by their name, never by the id
   when a name is known. The name is the roster's `display_name` (`GET /v1/view/roster`, the
   hub's join of first and last name), shown through `HumanName` / `useHumanNames`; the

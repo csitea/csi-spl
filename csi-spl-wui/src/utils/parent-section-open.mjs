@@ -42,17 +42,20 @@ import { cardScrollDelta, hashOnlyLocation, issueKeyForTask, issueLookupTasks, m
  *
  * @param {Record<string, any>} msg
  * @param {{ self: string, api: any, router: any, localePath: (p: string) => string, newestLast?: boolean, topicLevel?: boolean, showPlace?: boolean }} deps
- * @returns {Promise<boolean>} false when the message names no parent
+ * @returns {Promise<boolean>} false when the message names no parent, or
+ *   an issue-channel message whose issue nobody could name (SPL-9660)
  */
 export async function openParentSection(msg, deps) {
   const { self, api, router, localePath } = deps
   const newestLast = Boolean(deps.newestLast)
   const topic = useTopicStore()
   const open = topic.target ? { ...topic.target } : null
-  let issueKey = ''
-  if (mayBeIssueTopic(msg)) {
+  /* SPL-9660: the hub's topic read named the issue (open-message.mjs withIssueKey) */
+  let issueKey = String(msg.issue_key || '')
+  if (!issueKey && mayBeIssueTopic(msg)) {
     try {
-      const list = await withSessionRetry(api, () => api.listIssues())
+      /* SPL-9660: an archived issue (CSI-193) is still the home of its discussion */
+      const list = await withSessionRetry(api, () => api.listIssues({ filter: { includeArchived: true } }))
       /* SPL-8717: the message's own topic, never an open topic that does not hold it */
       for (const id of issueLookupTasks(msg, open)) {
         issueKey = issueKeyForTask(list, id)
@@ -63,7 +66,10 @@ export async function openParentSection(msg, deps) {
     }
   }
   const to = parentSection(msg, { self, target: open, issueKey, topicLevel: Boolean(deps.topicLevel) })
-  if (!to) return false
+  /* SPL-9660: no issue named it: no place here, never the bare Issues list. The
+     caller opens the discussion itself, the topic page at the message
+     (open-message.mjs, useCardMenuActions); #issues lists only issue topics. */
+  if (!to || (to.kind === 'issue' && !to.query.issue)) return false
   if (to.kind === 'issue') {
     await router.push({ path: localePath(to.path), query: to.query })
     return true

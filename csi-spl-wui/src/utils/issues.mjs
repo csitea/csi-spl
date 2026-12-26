@@ -431,6 +431,8 @@ const MOCK_SHAPED_OFF = [{}, { status: 'todo' }, { priority: 3 }, { assignee: MO
 const MOCK_ISSUES_DUE_KEY = 'spool.mock.issues-due'
 /** localStorage key (SPL-7177): a JSON map issue key -> reviewer the mock tenant starts with, e.g. {"SPL-2":"a-336@box-z"}. */
 const MOCK_ISSUES_REVIEWER_KEY = 'spool.mock.issues-reviewer'
+/** localStorage key (SPL-9660): a JSON list of issue keys the mock tenant starts with archived. */
+const MOCK_ISSUES_ARCHIVED_KEY = 'spool.mock.issues-archived'
 /** the agent the mock's agent-filed issues come from */
 const MOCK_AGENT = 'c-007'
 
@@ -460,6 +462,14 @@ export function issueOverdue(issue, nowMs = Date.now()) {
   if (!issue || issue.archived_at || OVERDUE_ENDED.has(String(issue.status || ''))) return false
   const at = Date.parse(issue.deadline || '')
   return !Number.isNaN(at) && at < nowMs
+}
+
+/** a localStorage JSON list of strings; [] without storage */
+function mockStoredList(key) {
+  try {
+    const v = JSON.parse(globalThis.localStorage?.getItem(key) || '[]')
+    return Array.isArray(v) ? v.map(String) : []
+  } catch { return [] }
 }
 
 /** a localStorage count, 0..max; 0 without storage */
@@ -619,6 +629,8 @@ function mockArchiveStore({ rows, set, drop, view, now }) {
     set([...rows(), ...back])
     return { issue: view(back.find((x) => x.key === key)), descendants: back.map((x) => x.key).filter((k) => k !== key) }
   }
+  /* SPL-9660: `spool.mock.issues-archived` = ["SPL-n", ...] starts those issues archived */
+  for (const key of mockStoredList(MOCK_ISSUES_ARCHIVED_KEY)) if (mockFind(rows(), key)) archive(key, false)
   return { archive, record, listArchived, findArchived, unarchive }
 }
 
@@ -671,7 +683,7 @@ export function createMockIssues({ me = 'HUM-1', now = () => new Date().toISOStr
   const findAny = (ref, inc) => find(ref) || (inc ? archStore.findArchived(ref) : undefined)
   return {
     list(query = '') { return mockListAnswer({ issues, archived: archStore.listArchived, mine, me, labels, last }, query) },
-    all() { return issues.slice() }, /* SPL-9232: the #issues topics; adopt = another tab's write */
+    all(withArchived = false) { return withArchived ? [...issues, ...archStore.listArchived()] : issues.slice() }, /* SPL-9232: the #issues topics; adopt = another tab's write; SPL-9660: true adds the archived (store.IssueTopic) */
     adopt(row) {
       const i = normalizeIssue(row)
       if (!i.key) return

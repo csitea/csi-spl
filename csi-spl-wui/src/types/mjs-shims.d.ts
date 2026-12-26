@@ -1522,6 +1522,7 @@ declare module '~/utils/open-message.mjs' {
   export function rowReason(row: unknown): '' | 'deleted' | 'archived'
   export function resolveMessage(msgId: string, api: unknown, opts?: { limit?: number }): Promise<{ row: Record<string, unknown> } | { reason: OpenMessageReason }>
   export function placeKind(row: unknown, self?: string): string
+  export function withIssueKey<T extends Record<string, unknown> | null | undefined>(row: T, rows: unknown): T
   export function placeOf(topicRow: unknown, info: unknown): Record<string, unknown>
   export function markOpened(msgId: string, opts?: { tries?: number, every?: number, hold?: number, doc?: Document }): void
   export function resolveTopic(taskId: string, api: unknown): Promise<{ row: Record<string, unknown> } | { reason: OpenMessageReason }>

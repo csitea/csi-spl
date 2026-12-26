@@ -5,7 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  OPEN_FOCUS_CLASSES, failureReason, isMessageId, markOpened, messageHref, openMessage, placeKind, placeOf, resolveMessage, resolveTopic, rowReason,
+  OPEN_FOCUS_CLASSES, failureReason, isMessageId, markOpened, messageHref, openMessage, placeKind, placeOf, resolveMessage, resolveTopic, rowReason, withIssueKey,
 } from '../../src/utils/open-message.mjs'
 
 const MSG = '33333333-3333-4333-8333-333333333333'
@@ -391,4 +391,27 @@ test('openMessage: a topic id opens its place and marks the opening card', async
   assert.deepEqual(out, { ok: true, kind: 'channel', msgId: TASK })
   assert.deepEqual(sections, [card])
   assert.deepEqual(marked, [ROOT])
+})
+
+/* SPL-9660 (HUM-10, t1 8b801e33): the hub's topic read names the issue of an
+   archived issue's topic (CSI-193) and of a row with no channel (CSI-275);
+   the resolved row carries that key, so the link opens the issue */
+test('resolveMessage: a row of an issue topic carries the issue key of its opening, channel or not', async () => {
+  const opening = { msg_id: TASK, task_id: TASK, channel: 'issues', opening: true, issue_key: 'CSI-275', is_parent: 1 }
+  const bare = { msg_id: MSG, task_id: TASK, channel: null, from: 'c-003', to: 'HUM-10', is_parent: 1 }
+  const got = await resolveMessage(MSG, fakeApi({ info: { msg_id: MSG, task_id: TASK, channel: '' }, rows: [opening, bare] }))
+  assert.equal(got.row.issue_key, 'CSI-275')
+  assert.equal(got.row.msg_id, MSG)
+  /* not an issue topic: no key */
+  const plain = await resolveMessage(MSG, fakeApi({ info: { msg_id: MSG, task_id: TASK, channel: 'lobby' }, rows: [{ ...bare, channel: 'lobby' }] }))
+  assert.equal(plain.row.issue_key, undefined)
+})
+
+test('withIssueKey: only the opening of the row\'s own topic names it; a key already there stays', () => {
+  const opening = { msg_id: TASK, task_id: TASK, opening: true, issue_key: 'SPL-9' }
+  assert.equal(withIssueKey({ msg_id: MSG, task_id: TASK }, [opening]).issue_key, 'SPL-9')
+  assert.equal(withIssueKey({ msg_id: MSG, task_id: ROOT, parent_task_id: TASK }, [opening]).issue_key, 'SPL-9')
+  assert.equal(withIssueKey({ msg_id: MSG, task_id: ROOT }, [opening]).issue_key, undefined)
+  assert.equal(withIssueKey({ msg_id: MSG, task_id: TASK, issue_key: 'SPL-1' }, [opening]).issue_key, 'SPL-1')
+  assert.equal(withIssueKey(null, [opening]), null)
 })

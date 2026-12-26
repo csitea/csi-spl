@@ -156,15 +156,26 @@ function useIssueLinks(o: IssueOpenOpts, choose: (issue: Issue, fromLink?: boole
     const held = o.issues.value.find((i) => i.key.toLowerCase() === key.toLowerCase())
     if (held) { choose(held, true); return }
     try {
-      const data = await withSessionRetry(o.api, () => o.api.getIssue(key))
-      const issue = normalizeIssue(data.issue)
-      o.hold(issue)
+      const issue = await linkedIssue(o.api, key)
+      /* an archived issue opens on its own; the list keeps only live rows */
+      if (!issue.archived_at) o.hold(issue)
       choose(issue, true, true)
     } catch {
       /* an unknown key opens nothing */
     }
   }
   return { openIssueKey, openLinkedIssue }
+}
+
+/* SPL-9660: a link to an archived issue (CSI-193) opened nothing, the bare
+   list stayed: the plain read answers 404 for it, so ask again with archived rows */
+async function linkedIssue(api: IssuesApi, key: string): Promise<Issue> {
+  try {
+    return normalizeIssue((await withSessionRetry(api, () => api.getIssue(key))).issue)
+  } catch (e) {
+    if (Number((e as { status?: unknown } | null)?.status) !== 404) throw e
+    return normalizeIssue((await withSessionRetry(api, () => api.getIssue(key, { includeArchived: true }))).issue)
+  }
 }
 
 function watchIssueRoute(o: IssueOpenOpts, h: { pushedIssue: boolean, suppressKey: string }, openLinkedIssue: () => Promise<void>) {

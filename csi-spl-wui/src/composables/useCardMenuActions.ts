@@ -44,7 +44,10 @@ function useCardParent(props: MenuProps, viewerId: Ref<string>, menu: CardMenu) 
   async function onMenuParent() {
     closeMenu()
     const m = await import('~/utils/parent-section-open.mjs')
-    await m.openParentSection(props.msg, { ...parentDeps, localePath, self: viewerId.value, newestLast: newestLast.value, topicLevel: true, showPlace: true })
+    const opened = await m.openParentSection(props.msg, { ...parentDeps, localePath, self: viewerId.value, newestLast: newestLast.value, topicLevel: true, showPlace: true })
+    /* SPL-9660: an issue comment whose issue nobody could name: its discussion, never the bare Issues list */
+    const task = String(props.msg.parent_task_id || props.msg.task_id || '')
+    if (!opened && parentKind.value === 'issue' && task) await parentDeps.router.push({ path: localePath('/t/' + encodeURIComponent(task)), hash: props.msg.msg_id ? '#' + String(props.msg.msg_id) : '' })
   }
   return { showParent, parentKind, onMenuParent }
 }

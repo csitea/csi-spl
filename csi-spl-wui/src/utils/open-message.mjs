@@ -136,7 +136,8 @@ export async function resolveMessage(msgId, api, { limit = 200 } = {}) {
       placeRow = ((await withSessionRetry(api, () => api.getTopic(parent, { limit: 1 }))).messages || [])[0]
     } catch { /* no place known: the topic page */ }
   }
-  const row = found || { msg_id: id, task_id: taskId, ...placeOf(placeRow, info), ...(parent ? { parent_task_id: parent } : {}) }
+  const placed = found || { msg_id: id, task_id: taskId, ...placeOf(placeRow, info), ...(parent ? { parent_task_id: parent } : {}) }
+  const row = withIssueKey(placed, rows)
   /* the task's opening card: archived, it is in no feed (topic-archive-v1),
      yet its link still opens it (HUM-10 t1 89b0200d), flagged archived */
   const root = rows[0]
@@ -147,6 +148,21 @@ export async function resolveMessage(msgId, api, { limit = 200 } = {}) {
     } catch { /* not a card (a lobby message), or no answer: open it */ }
   }
   return { row }
+}
+
+/**
+ * SPL-9660: the row with the issue its topic belongs to, as the hub's topic
+ * read names it (the derived opening row, issue-channel.mjs, carries
+ * `issue_key`). The hub names an archived issue's topic too, and a row of it
+ * with no channel of its own; the issue list holds neither, so a link to
+ * such a row stopped on the bare Issues list (CSI-193 archived, msg 60299dc5)
+ * or in a DM (CSI-275, msg 4a3ae9de).
+ */
+export function withIssueKey(row, rows) {
+  if (!row || row.issue_key) return row
+  const task = String(row.parent_task_id || row.task_id || '')
+  const opening = (Array.isArray(rows) ? rows : []).find((m) => m && m.opening && m.issue_key && String(m.task_id || '') === task)
+  return opening ? { ...row, issue_key: String(opening.issue_key) } : row
 }
 
 /** The row flagged archived, with the hub's stamp when it gave one. */

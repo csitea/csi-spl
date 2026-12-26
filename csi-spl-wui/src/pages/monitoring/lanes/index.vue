@@ -115,6 +115,10 @@
       <span v-if="stale === 'red'" class="ln-stale" role="status" data-test="lanes-stale-red">{{ t('monitoring.lanes.stale_red') }}</span>
       <span v-if="view.lanes.length && filtered" class="ln-age" role="status" data-test="lanes-shown">{{ t('monitoring.lanes.shown', { n: rows.length, total: view.lanes.length }) }}</span>
     </div>
+    <!-- 3.41 (SPL-9611): once per box whose newest report is stale; gone with the answer that has a fresh one -->
+    <div v-if="view && view.silent.length" class="ln-silent" role="status" data-test="lanes-silent">
+      <p v-for="b in view.silent" :key="b.box" :data-box="b.box" data-test="lanes-silent-box">{{ t('monitoring.lanes.box_no_report', { box: b.box, time: boxReportTime(b.reportedAt, view.asOf) }) }}</p>
+    </div>
     <!-- 3.32: the ended lanes' window; the workspace route sends none -->
     <label v-if="view && state !== 'forbidden' && !lanesRead.own" class="ln-ended" data-test="lanes-ended">
       <span>{{ t('monitoring.lanes.ended_label') }}</span>
@@ -207,6 +211,10 @@
                 <details v-else-if="l.state === 'no_window'" class="ln-why" :title="t('monitoring.lanes.state_no_window_hint')" data-test="lanes-no-window">
                   <summary>{{ stateLabel(l.state) }}</summary>
                   <span class="ln-why-text">{{ t('monitoring.lanes.state_no_window_hint') }}</span>
+                </details>
+                <details v-else-if="l.state === LANE_STATE_NO_REPORT" class="ln-why" :title="t('monitoring.lanes.state_no_report_hint')" data-test="lanes-no-report">
+                  <summary>{{ stateLabel(l.state) }}</summary>
+                  <span class="ln-why-text">{{ t('monitoring.lanes.state_no_report_hint') }}</span>
                 </details>
                 <template v-else>{{ stateLabel(l.state) }}</template>
               </td>
@@ -305,7 +313,7 @@ import { useAccessStore } from '~/stores/access'
 import { useSessionStore } from '~/stores/session'
 import { gateMe, lanesReadPlan } from '~/utils/read-gates.mjs'
 import { lagSeconds } from '~/utils/monitoring-tokens.mjs'
-import { LANE_AGE_COLUMNS, LANE_AGES, LANE_QUERY, LANE_SHEET_COLUMNS, LANES_DEFAULT_SORT, LANES_ENDED_CHOICES, filterLanes, fleetLanesOf, laneFilterChoices, laneIssueRef, laneIssueText, laneLandedPath, laneName, lanePositionText, lanePrioHeld, lanePrioSettable, lanePrioTitleKey, lanePrioViaAsk, LANE_SET_STATES, LANE_STATE_DEFAULT, laneOpen, laneStateSettable, laneReleasePath, laneRowKey, laneSortShown, laneTopicRef, lanesDefaultFilters, lanesEndedOf, lanesEndedQuery, lanesFiltered, lanesFiltersCustomized, lanesStaleLevel, minutesAgo, nextLaneSort, readLanes, sortLanes, startLanesPoll } from '~/utils/monitoring-lanes.mjs'
+import { boxReportTime, LANE_AGE_COLUMNS, LANE_AGES, LANE_QUERY, LANE_SHEET_COLUMNS, LANES_DEFAULT_SORT, LANES_ENDED_CHOICES, filterLanes, fleetLanesOf, laneFilterChoices, laneIssueRef, laneIssueText, laneLandedPath, laneName, lanePositionText, lanePrioHeld, lanePrioSettable, lanePrioTitleKey, lanePrioViaAsk, LANE_SET_STATES, LANE_STATE_DEFAULT, LANE_STATE_NO_REPORT, laneOpen, laneStateSettable, laneReleasePath, laneRowKey, laneSortShown, laneTopicRef, lanesDefaultFilters, lanesEndedOf, lanesEndedQuery, lanesFiltered, lanesFiltersCustomized, lanesPageView, lanesStaleLevel, minutesAgo, nextLaneSort, readLanes, sortLanes, startLanesPoll } from '~/utils/monitoring-lanes.mjs'
 import { lanesUrlSpec, plainQuery } from '~/utils/monitoring-lanes-url.mjs'
 import { useSheetListUrl } from '~/composables/useSheetListUrl'
 import { sheetSortLabel } from '~/utils/column-sheet.mjs'
@@ -317,7 +325,7 @@ import { useLaneState } from '~/composables/useLaneState'
 import { statusLabel } from '~/utils/issues-view.mjs'
 
 type LanesApi = { getFleetLanes: (own?: boolean, ended?: string) => Promise<unknown>, setTopicPriority: (taskId: string, priority: number) => Promise<unknown>, setFleetAskPriority: (askId: string, priority: number) => Promise<unknown>, setTopicPaused: (taskId: string, paused: boolean) => Promise<unknown> }
-type LanesView = ReturnType<typeof fleetLanesOf>
+type LanesView = ReturnType<typeof lanesPageView>
 
 const DASH = '—'
 const { t } = useI18n({ useScope: 'global' })
@@ -437,7 +445,11 @@ function stateChoices() {
 }
 /** live / paused / queued in words; a state the page does not know shows as sent */
 function stateLabel(s: string) {
-  if (s === LANE_STATE_DEFAULT) return `${t('monitoring.lanes.state_live')}, ${t('monitoring.lanes.state_no_window')}`
+  if (s === LANE_STATE_DEFAULT) {
+    const words = [t('monitoring.lanes.state_live'), t('monitoring.lanes.state_no_window')]
+    if (choices.value.state.includes(LANE_STATE_NO_REPORT)) words.push(t('monitoring.lanes.state_no_report'))
+    return words.join(', ')
+  }
   if (s === 'live') return t('monitoring.lanes.state_live')
   if (s === 'paused') return t('monitoring.lanes.state_paused')
   if (s === 'queued') return t('monitoring.lanes.state_queued')
@@ -445,6 +457,7 @@ function stateLabel(s: string) {
   if (s === 'done') return t('monitoring.lanes.state_done')
   if (s === 'feature') return t('monitoring.lanes.state_feature')
   if (s === 'no_window') return t('monitoring.lanes.state_no_window')
+  if (s === LANE_STATE_NO_REPORT) return t('monitoring.lanes.state_no_report')
   return s
 }
 
@@ -533,7 +546,7 @@ async function load() {
     if (plan === 'own') lanesRead.own = true
     const body = await readLanes(api, lanesRead, ended.value)
     if (mine !== seq) return
-    view.value = fleetLanesOf(body)
+    view.value = lanesPageView(fleetLanesOf(body))
     fetchedAt.value = Date.now()
     now.value = fetchedAt.value
     state.value = 'ok'
@@ -661,7 +674,9 @@ onBeforeUnmount(() => {
 /* 3.31: a queued row's prio control, the cell's size; the note above the table */
 .ln-prio-set { font: inherit; font-weight: 600; font-variant-numeric: tabular-nums; padding: 0 2px; border: 1px solid var(--color-border); border-radius: var(--radius-xs); background: var(--color-bg); }
 .ln-state-set { font: inherit; padding: 0 2px; border: 1px solid var(--color-border); border-radius: var(--radius-xs); background: var(--color-bg); }
-/* 3.41 (SPL-9611): "No window", its reason under it once opened */
+/* 3.41 (SPL-9611): a box that stopped reporting; "No window" and "No report", the reason under it once opened */
+.ln-silent { color: var(--color-warn); font-size: 0.875rem; overflow-wrap: anywhere; }
+.ln-silent p { margin: 0; }
 .ln-why > summary { cursor: pointer; white-space: nowrap; }
 .ln-why-text { display: block; max-width: 14rem; color: var(--color-muted); }
 .ln-prio-note { margin: 0; font-size: 0.875rem; color: var(--color-muted); }

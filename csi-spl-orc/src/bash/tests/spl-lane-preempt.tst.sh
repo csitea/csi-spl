@@ -5,9 +5,9 @@
 #          42eb27c6 Q8 = A, msg 9b05df65; t1 2bd9d9df msg 98ac9978 "even
 #          pauses prio 2,3,4,5 lanes", SPL-9584). do_spl_lane_preempt, the
 #          dry run:
-#   1. order: a non-review lane 5 -> 4 -> 3 -> 2 before ANY review seat (a
-#      priority 3 coding lane before a priority 5 review seat); review seats
-#      5 -> 4 -> 3 -> 2 only when no non-review lane is eligible. Priority 2
+#   1. order (SPL-9674, owner msgs 0fdfadef, a7adc444; it ends Q8 = A): 5 ->
+#      4 -> 3 -> 2, a priority 5 review seat before a priority 3 coding lane;
+#      a worker before a review seat only within one priority. Priority 2
 #      (SPL-9584): only priority 2 lanes run, the youngest idle one is
 #      picked; a priority 3 lane goes before a priority 2 one; a priority 1
 #      lane is never picked (the control)
@@ -39,8 +39,8 @@
 #   8. a resumed lane (lifetime/resumed younger than SPAWN_PREEMPT_COOLDOWN_MIN,
 #      5) is immune, an older stamp is not; a gate that starts during the wip
 #      push calls the pause off (no paused.json, no close; R7 c-286 N2)
-# RED controls: the picker with the review order dropped (sort by priority
-# first) fails case 1; the picker at lprio >= 3 (origin/master before
+# RED controls: the picker with reviews last whatever their priority
+# (origin/master before SPL-9674) fails case 1; the picker at lprio >= 3 (origin/master before
 # SPL-9584) fails the priority 2 cases of case 1; the pause without do_spl_lane_wip_push, or without
 # paused.json, fails case 6; the re-check without SPAWN_PLACE_GAP_MIN=0
 # fails case 7.
@@ -107,11 +107,11 @@ lanes "$(lane w3 3)" "$(lane r5 5 boxa 100 "$REV")" "$(lane w4 4)" "$(lane w5 5)
 hb r4-reviewer idle
 run; [[ "$(victim)" == w5@boxa ]] && pass "1 the priority 5 worker first" || fail "1 w5: $(cat "$T/out")"
 lanes "$(lane w3 3)" "$(lane r5 5 boxa 100 "$REV")" "$(lane w4 4)" "$(lane r4-reviewer 4)"
-run; [[ "$(victim)" == w4@boxa ]] && pass "1 then the priority 4 worker" || fail "1 w4: $(cat "$T/out")"
-lanes "$(lane w3 3)" "$(lane r5 5 boxa 100 "$REV")" "$(lane r4-reviewer 4)"
-run; [[ "$(victim)" == w3@boxa ]] && pass "1 Q8 = A: a priority 3 worker before a priority 5 review seat" || fail "1 w3: $(cat "$T/out")"
+run; [[ "$(victim)" == r5@boxa ]] && pass "1 then the priority 5 review seat, before the priority 4 worker" || fail "1 w4: $(cat "$T/out")"
+lanes "$(lane w3 3)" "$(lane r4-reviewer 4)" "$(lane w4 4)"
+run; [[ "$(victim)" == w4@boxa ]] && pass "1 within one priority the worker before the review seat" || fail "1 w3: $(cat "$T/out")"
 lanes "$(lane r3 3 boxa 100 "$REV")" "$(lane r4-reviewer 4)" "$(lane r5 5 boxa 100 "$REV")"
-run; [[ "$(victim)" == r5@boxa ]] && grep -q "review seat" "$T/out" && pass "1 no worker left: the priority 5 review seat, last resort" || fail "1 r5: $(cat "$T/out")"
+run; [[ "$(victim)" == r5@boxa ]] && grep -q "review seat" "$T/out" && pass "1 only review seats: the priority 5 one" || fail "1 r5: $(cat "$T/out")"
 lanes "$(lane r3 3 boxa 100 "$REV")" "$(lane r4-reviewer 4)"
 run; [[ "$(victim)" == r4-reviewer@boxa ]] && pass "1 a -reviewer slug is a review seat, 4 before 3" || fail "1 r4: $(cat "$T/out")"
 lanes "$(lane n0 0 | jq -c 'del(.priority)')"; hb n0 idle
@@ -128,9 +128,9 @@ lanes "$(lane q2 2 boxa 1)" "$(lane w3 3 boxa 900)"
 run; [[ "$(victim)" == w3@boxa ]] && pass "1 a priority 3 and a priority 2 lane run: the priority 3 lane is picked" || fail "1 p3 before p2: $(cat "$T/out")"
 hb r2-reviewer idle
 lanes "$(lane r2-reviewer 2)" "$(lane r5 5 boxa 100 "$REV")" "$(lane q2 2)"
-run; [[ "$(victim)" == q2@boxa ]] && pass "1 a priority 2 worker before a priority 5 review seat" || fail "1 p2 worker: $(cat "$T/out")"
-lanes "$(lane r2-reviewer 2)" "$(lane r5 5 boxa 100 "$REV")"
-run; [[ "$(victim)" == r5@boxa ]] && pass "1 review seats: 5 before 2" || fail "1 r5 before r2: $(cat "$T/out")"
+run; [[ "$(victim)" == r5@boxa ]] && pass "1 a priority 5 review seat before a priority 2 worker" || fail "1 p2 worker: $(cat "$T/out")"
+lanes "$(lane q2 2)" "$(lane r5 5 boxa 100 "$REV")" "$(lane w3 3)"
+run; [[ "$(victim)" == r5@boxa ]] && pass "1 the owner's case: P2 worker, P5 review, P3 worker -> the P5" || fail "1 owner case: $(cat "$T/out")"
 lanes "$(lane r2-reviewer 2)"
 run; [[ "$(victim)" == r2-reviewer@boxa ]] && pass "1 a priority 2 review seat, last of all" || fail "1 r2: $(cat "$T/out")"
 hb p1 idle

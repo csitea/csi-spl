@@ -567,6 +567,7 @@ spl_spawn_place_tick_start() {  # HOLDER HOME ALL ROWS
   if why="$(spl_spawn_place_fill_why "$head" "$lead")"; then
     if spl_spawn_place_fill "$head" "$lead" "$why"; then  # SPL-9542 a box under its band, SPL-9093 the gap skip: this row only
       spl_spawn_place_room_wait "" ""
+      spl_spawn_place_head_hand "$holder" "$head" "$SPAWN_PLACE_GAP_PICK"
       spl_spawn_place_take_next "$holder" "$SPAWN_PLACE_GAP_PICK" "[$SPAWN_PLACE_GAP_PICK]"
       return 0
     fi
@@ -580,8 +581,19 @@ spl_spawn_place_tick_start() {  # HOLDER HOME ALL ROWS
   fi
   spl_spawn_place_room_wait "" ""
   [[ "$lead" != "[]" ]] || { do_log "INFO PRIO-01 first (SPL-9429): there is room, so the priority-1 row goes first and the review row(s) wait"; return 0; }
-  head="$(spl_spawn_place_band "$head" "$lead" "$holder")"
+  why="$head"; head="$(spl_spawn_place_band "$head" "$lead" "$holder")"
+  spl_spawn_place_head_hand "$holder" "$why" "$head"
   spl_spawn_place_take_next "$holder" "$head" "$lead"
+}
+
+# 4. A HEAD the placer cannot launch goes to the holder in the tick that starts
+# PICK, a row behind it that it can launch (SPL-9674; one hand-off a tick):
+# before, it was the tick's only row. First
+# the hand-off: the claim of PICK then reads HEAD as acked. A priority 1 or ci
+# HEAD goes over only when the band picks it, as before (SPL-9532).
+spl_spawn_place_head_hand() {  # HOLDER HEAD PICK
+  jq -e --argjson p "$3" "$(spl_spawn_place_prio_jq)"' ._l == false and eprio != 1 and $p._l != false and .ask_id != $p.ask_id' >/dev/null <<<"$2" || return 0
+  spl_spawn_place_take "$1" "$(jq -c 'del(._l, ._h, ._k, ._r, ._d)' <<<"$2")" || :
 }
 
 # 3. SPL-8402 gap 4: the room hold (spl_spawn_place_no_room: windows, the
@@ -777,7 +789,8 @@ spl_spawn_place_held_jq() {
 # SPL_SPAWN_TIER_STUCK_IDS = the queued priority 2, 3 and 4 rows of ALL that
 # cannot start, one ask id a line, by the test of a stuck priority-1 row
 # (spl_spawn_q_p1_stuck, SPL-8402: its After: line, its work window, an agy,
-# quota, cordon or silent-box hold, a paused topic). The barrier leaves them
+# quota, cordon or silent-box hold, a paused topic), or that nobody can launch
+# (spl_spawn_place_unlaunchable, SPL-9674). The barrier leaves them
 # out like a stuck priority-1 row (spl_spawn_place_p1_stuck_ids): a row of
 # priority N that can start holds every higher number, one that cannot holds
 # none. Only a row below the highest queued priority is tested (a row with
@@ -794,10 +807,22 @@ spl_spawn_place_tier_stuck() {  # ALL
   declare -F spl_spawn_q_p1_stuck >/dev/null || return 0  # ./run loads it; sourcing it here would redefine the caller's queue functions
   while IFS=$'\x1f' read -r id row; do
     [[ -n "$id" ]] || continue
-    spl_spawn_q_p1_stuck "$row" || break
+    spl_spawn_place_unlaunchable "$row" || spl_spawn_q_p1_stuck "$row" || break
     ids+="${ids:+$'\n'}$id"
   done < <(jq -r "$(spl_spawn_place_prio_jq)"' [.[] | select(.state == "queued")] | (map(eprio) | max) as $mx | [.[] | select(eprio >= 2 and eprio < $mx)] | sort_by(eprio, .position // 0) | .[] | [.ask_id, tojson] | join("\u001f")' <<<"$1" 2>/dev/null)
   SPL_SPAWN_TIER_STUCK_IDS="$ids"
+}
+
+# 0 = nobody can launch ROW as it is queued: it has no placement, or its brief
+# is missing on the box that queued it (this one, or none is named). A row
+# queued on another box can start from there: 1 (SPL-9674).
+spl_spawn_place_unlaunchable() {  # ROW
+  local slug wb REPLY
+  IFS=$'\x1f' read -r slug wb < <(jq -r '[(.placement // "" | sub("^[^:]*:"; "")), .writer_box // ""] | join("\u001f")' <<<"$1" 2>/dev/null) || return 1
+  [[ -n "$slug" ]] || return 0
+  [[ -z "$wb" || "$wb" == "${ASKS_BOX:-}" ]] || return 1
+  spl_spawn_place_brief_r "$slug"
+  [[ -z "$REPLY" ]]
 }
 
 spl_spawn_place_barrier() {  # ALL [EXEMPT]
@@ -1139,7 +1164,7 @@ spl_spawn_place_band() {  # HEAD ROWS [HOLDER]
     spl_spawn_place_bypass_note "drag:$(jq -r '.rank_by' <<<"$1")" "$1" "${3:-}"
     printf '%s' "$1"; return 0
   fi
-  top="$(spl_spawn_place_top "$1" "$2")"
+  top="$(spl_spawn_place_top "$2")"
   set -- "$(jq -c --argjson h "$1" 'if any(.[]; .ask_id == $h.ask_id) then $h else .[0] // $h end' <<<"$top")" "$top" "${3:-}"
   pick="$(jq -c '[.[] | select(.state == "queued" and ._k == true and ._l != false)] | sort_by(.position) | .[0] // empty' <<<"$2")"
   if [[ -n "$pick" ]]; then
@@ -1189,12 +1214,13 @@ spl_spawn_place_band() {  # HEAD ROWS [HOLDER]
 # blocker, review seat, LAND, takeover or resume row goes first only among its
 # own priority (SPL-9674; owner HUM-10, t1 6d00fb7f, msg a7adc444). A priority
 # 1 row's prerequisite (SPAWN_PLACE_P1_EXEMPT, SPL-8310) stays, as before. A
-# row behind HEAD that the placer cannot launch (_l false) sets no level.
-spl_spawn_place_top() {  # HEAD ROWS
+# row the placer cannot launch (_l false) counts only when it can launch none;
+# at the head it goes to the holder (spl_spawn_place_head_hand).
+spl_spawn_place_top() {  # ROWS
   # shellcheck disable=SC2086 # one ask id per word
-  jq -c --argjson h "$1" --argjson x "$(spl_spawn_place_json_ids ${SPAWN_PLACE_P1_EXEMPT:-})" "$(spl_spawn_place_prio_jq)"'
-    [.[] | select(.state == "queued")] | sort_by(.position) | (map(select(._l != false or .ask_id == $h.ask_id) | eprio) | min) as $m
-    | map(select(eprio == $m or (.ask_id as $i | $x | index($i) != null)))' <<<"$2"
+  jq -c --argjson x "$(spl_spawn_place_json_ids ${SPAWN_PLACE_P1_EXEMPT:-})" "$(spl_spawn_place_prio_jq)"'
+    [.[] | select(.state == "queued")] | sort_by(.position) | (if any(.[]; ._l != false) then map(select(._l != false)) else . end)
+    | (map(eprio) | min) as $m | map(select(eprio == $m or (.ask_id as $i | $x | index($i) != null)))' <<<"$1"
 }
 
 # 3b. The priority 1 row of ROWS to place, logged with the rule that picked

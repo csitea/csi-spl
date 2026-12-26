@@ -238,7 +238,7 @@ Read: for the watchdog the two languages differ by under 2 CPU-s per 10 min per 
 
 The crate is `csi-spl-orc/src/rust/spl-agent-hook`. No hook calls it yet: every box runs the Python version. It is built in pieces because one push holds at most 200 counted lines:
 
-1. The crate, its CI step and the JSON strings (`spl-agent-hook json`), tested against the hook's own `loads` / `dumps` (`parity/json-parity.py`). JSON numbers, arrays and objects follow.
+1. The crate, its CI step and the JSON strings (`spl-agent-hook json`), tested against the hook's own `loads` / `dumps` (`parity/json-parity.py`). Then the JSON numbers, arrays and objects: at most 995 open at once, the limit of CPython 3.11 from the hook's `loads`; deeper is an error, never a crash.
 2. `plan <event>`: prints what the event would write and writes nothing. Heartbeat, Stop and transcript, inbox and `.hook-seen`, held jobs, the paused-topic notice, the main-checkout and git guards.
 3. The acting side: locks, atomic writes, the ledger, the detached starts, `hook.err`.
 4. The switch in the Bash header, off by default, with the shadow compare.

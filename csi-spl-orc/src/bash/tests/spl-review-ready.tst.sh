@@ -43,6 +43,11 @@
 #      stub gh that records its calls: a PASS starts one full run of workflow 10
 #      on the review branch at HEAD, unless one covers the change or cannot be
 #      asked for; RED on origin/master 0dea8a29b: no call, no "CI:" line
+#  12. the seed's own command, AGENT_ID and no SPOOL_ROOT (SPL-9486; the default
+#      root is a temp one, SPOOL_LIVE_ROOT): the lane's lifetime/brief.md is
+#      found and its named tests run; SPOOL_ROOT set wins over the default; no
+#      brief there: a WARN line on the terminal, still PASS; no AGENT_ID: no WARN.
+#      RED on origin/master d8bff3417: "C4: no brief readable", nothing run
 #  RED on master: the action does not exist (every case fails).
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -302,6 +307,29 @@ gc push -q origin HEAD:review/over; echo "$h $C" >"$REVIEW_READY_LAST"; ci "a re
 [[ "$out" == *"re-review: the fix only"* ]] && pass "11. ... and it was a fix-only run" || fail "11. not fix-only: $out"
 runs; big at 200; ci "at the cap" 0 0 ""
 [[ ! -s "$GHD/calls" ]] && pass "11. ... GitHub is not asked" || fail "11. at the cap: $(cat "$GHD/calls")"
+
+# 12. the brief under the default root, as the seed runs it
+seed() { run "$GATE" REVIEW_READY_BRIEF="" SPOOL_ROOT="" SPOOL_LIVE_ROOT="$T/live" AGENT_ID=c-000 LANE_PHASE_OFF=1 "$@"; }
+warn="review-ready: WARN: the brief of c-000 is not readable at"
+mkdir -p "$T/live/c-000/lifetime" "$T/set/c-000/lifetime"
+cp "$T/b-ok.md" "$T/live/c-000/lifetime/brief.md"; cp "$T/b-absent.md" "$T/set/c-000/lifetime/brief.md"
+g checkout -q c4; sha="$(g rev-parse HEAD)"
+seed
+[[ $rc == 0 && "$out" == *"self-check: $sha PASS ran: "*" ; bash csi-spl-orc/src/bash/tests/named.tst.sh | read: "*"named.tst.sh rc 0 |"* && "$out" != *"WARN: the brief"* ]] \
+  && pass "12. AGENT_ID and no SPOOL_ROOT: the brief under the default root is read, its named test run" || fail "12. default root: rc=$rc out=$out"
+g checkout -q c4red; seed
+[[ $rc == 1 && "$out" == *"FAIL named.tst.sh rc 1"* ]] \
+  && pass "12. ... and a red one FAILs the self-check, rc 1" || fail "12. default root, red: rc=$rc out=$out"
+g checkout -q c4; seed SPOOL_ROOT="$T/set"
+[[ $rc == 1 && "$out" == *"FAIL absent.tst.sh: no such file in the tree"* ]] \
+  && pass "12. SPOOL_ROOT set: the brief under it is read, not the default one" || fail "12. SPOOL_ROOT: rc=$rc out=$out"
+rm "$T/live/c-000/lifetime/brief.md"; seed
+[[ $rc == 0 && "$(grep -c "^$warn $T/live/c-000/lifetime/brief.md: the tests it names were NOT run" <<<"$out")" == 1 \
+   && "$out" == *"self-check: $sha PASS "*"C4: no brief readable at $T/live/c-000/lifetime/brief.md"* ]] \
+  && pass "12. no brief there: one plain WARN line, still PASS" || fail "12. no brief: rc=$rc out=$out"
+seed AGENT_ID=
+[[ $rc == 0 && "$out" == *"C4: no brief readable at (no REVIEW_READY_BRIEF or AGENT_ID)"* && "$out" != *"WARN: the brief"* ]] \
+  && pass "12. no AGENT_ID: no lane, no WARN" || fail "12. no AGENT_ID: rc=$rc out=$out"
 
 echo
 (( fails == 0 )) && { echo "ALL PASS"; exit 0; }

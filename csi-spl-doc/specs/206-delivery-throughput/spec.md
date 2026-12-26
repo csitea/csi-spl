@@ -171,7 +171,11 @@ issues). The analysis section 2: 32 of 196 keys needed 2+ review seats
    land (SPL-7958), and the Postgres tests here on a store, auth or rdb
    change (`api-pg`, SPL-9248);
 3. every test the lane's brief names (the C4 list, by the same parser
-   review-go uses, read-only reuse of `_spl_review_go_c4_missing`);
+   review-go uses, read-only reuse of `_spl_review_go_c4_missing`). The brief
+   is `REVIEW_READY_BRIEF`, else `<spool root>/<id>/lifetime/brief.md`, the
+   root `/var/spool-hub` when `SPOOL_ROOT` is not set, as in the seed's
+   command (SPL-9486); a lane whose brief is not readable gets one `WARN` line
+   on the terminal, never a FAIL;
 4. prints one `self-check: <sha> PASS|FAIL ran: ... | log: ...` line the lane
    puts in its ready-for-review result, so the reviewer sees what already ran.
 

@@ -73,8 +73,8 @@
 # @description valid author summary).
 # @param REVIEW_READY_TREE (optional) - the lane checkout, default $APP_PATH
 # @param REVIEW_READY_BASE (optional) - the diff base, default origin/master
-# @param REVIEW_READY_BRIEF (optional) - the lane brief for the C4 list, default $SPOOL_ROOT/$AGENT_ID/lifetime/brief.md
-# @param        (none, or not readable: the C4 step is skipped and read: says so)
+# @param REVIEW_READY_BRIEF (optional) - the lane brief for the C4 list, default ${SPOOL_ROOT:-/var/spool-hub}/$AGENT_ID/lifetime/brief.md
+# @param        (none, or not readable: the C4 step is skipped, read: says so and, with AGENT_ID, a WARN line above the self-check line; never a FAIL)
 # @param REVIEW_READY_GATE (optional) - the gate command, run in <tree>/csi-spl-iac, default "./run -a do_check_pre_push"
 # @param REVIEW_READY_LOG (optional) - the run's full log, default ~/.cache/csi-spl/review-ready/<sha12>.log
 # @param REVIEW_READY_PLAN (optional) - 1 = print the steps it would run and exit 0
@@ -105,8 +105,7 @@ do_spl_review_ready() {
   sha="$(git -C "$tree" rev-parse HEAD)"
   gbase="$base"; fix="$(_spl_review_ready_fix_base "$tree" "$base")" && gbase="$fix"
   changed="$(git -C "$tree" diff --name-only "$gbase...HEAD")"
-  brief="${REVIEW_READY_BRIEF:-}"
-  [[ -n "$brief" || -z "${SPOOL_ROOT:-}" || -z "${AGENT_ID:-}" ]] || brief="$SPOOL_ROOT/$AGENT_ID/lifetime/brief.md"
+  brief="${REVIEW_READY_BRIEF:-$(_spl_review_ready_lifetime brief.md)}"
   [[ -n "$brief" && -r "$brief" ]] && req="$(_spl_review_ready_c4_list "$brief")"
   if [[ "${REVIEW_READY_PLAN:-0}" == 1 ]]; then
     echo "REVIEW_READY_PLAN sha=$sha base=$gbase gate=tier-fast${fix:+ rereview=fix-only,no-slot} c4=${req:-none} brief=$([[ -r "$brief" ]] && echo "$brief" || echo none) summary=$(_spl_review_ready_summary_file)"
@@ -122,10 +121,11 @@ do_spl_review_ready() {
   { declare -F tree_busy_mark >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-iac/lib/bash/funcs/tree-busy.func.sh"; } \
     && tree_busy_mark "$tree" "review-ready self-check"
   _spl_review_ready_gate "$tree" "$gbase" fast "$(_spl_review_ready_parts_fast)" "$log" "$fix" || rc=1
-  [[ -n "$brief" && -r "$brief" ]] || srr_read+=("C4: no brief readable at ${brief:-(no REVIEW_READY_BRIEF, SPOOL_ROOT or AGENT_ID)}, no brief-named test run")
+  [[ -n "$brief" && -r "$brief" ]] || srr_read+=("C4: no brief readable at ${brief:-(no REVIEW_READY_BRIEF or AGENT_ID)}, no brief-named test run")
   if [[ -n "$req" ]]; then _spl_review_ready_c4_run "$tree" "$req" "$changed" "$log" || rc=1; fi
   (( rc != 0 )) || _spl_review_ready_ci "$tree" "$base" "$sha"
   declare -F tree_busy_drop >/dev/null && tree_busy_drop "$tree"
+  [[ -z "${AGENT_ID:-}" || -r "$brief" ]] || echo "review-ready: WARN: the brief of $AGENT_ID is not readable at $brief: the tests it names were NOT run. Run them by hand and say so in READY, or run again with REVIEW_READY_BRIEF=<file>"
   _spl_review_ready_line "$sha" "$rc" "$log"
   _spl_review_ready_summary_print "$rc"
   # the last PASS is the next re-review's base: kept only with the switch on (R7 N5)
@@ -383,14 +383,19 @@ _spl_review_ready_line() {
   echo "self-check: $1 $v ran: $r | read: $rd | log: $lp"
 }
 
+# _spl_review_ready_lifetime <name>: that file in the lane's lifetime/ dir under
+# SPOOL_ROOT, default the live root, as the seed's own `env AGENT_ID=<id> ./run
+# -a do_spl_review_ready` sets no SPOOL_ROOT (SPL-9486; SPOOL_LIVE_ROOT stands
+# in for the live root in tests); nothing when no AGENT_ID names the lane.
+_spl_review_ready_lifetime() {
+  [[ -z "${AGENT_ID:-}" ]] || printf '%s' "${SPOOL_ROOT:-${SPOOL_LIVE_ROOT:-/var/spool-hub}}/$AGENT_ID/lifetime/$1"
+}
+
 # The author's summary file (spec 208 part 9): REVIEW_READY_SUMMARY, else the
-# lane's lifetime/author-summary.md under SPOOL_ROOT (default /var/spool-hub,
-# as the seed's own `env AGENT_ID=<id> ./run -a do_spl_review_ready` sets no
-# SPOOL_ROOT); "none" when no AGENT_ID names the lane.
+# lane's lifetime/author-summary.md; "none" when no AGENT_ID names the lane.
 _spl_review_ready_summary_file() {
-  if [[ -n "${REVIEW_READY_SUMMARY:-}" ]]; then printf '%s' "$REVIEW_READY_SUMMARY"
-  elif [[ -n "${AGENT_ID:-}" ]]; then printf '%s' "${SPOOL_ROOT:-/var/spool-hub}/$AGENT_ID/lifetime/author-summary.md"
-  else printf none; fi
+  local f="${REVIEW_READY_SUMMARY:-$(_spl_review_ready_lifetime author-summary.md)}"
+  printf '%s' "${f:-none}"
 }
 
 # _spl_review_ready_files <changed>: line 1's value, the touched files (the

@@ -15,7 +15,10 @@
 #      Python's verdict and reason vs Rust's, every line identical; and
 #      PARITY_PAYLOADS (default 300) generated hook payloads, the hook's own
 #      extractor vs `spl-cmd-guard hook`
-#   4. RED controls: a binary that flips one verdict, and one that misreads
+#   4. the edges, through the hook with SPL_CMD_GUARD_IMPL=rust, in each of the
+#      four harness shapes: a payload of exactly 1 MiB, one byte more (exit 4,
+#      Python judges), empty, cut short and not UTF-8 ones
+#   5. RED controls: a binary that flips one verdict, and one that misreads
 #      one payload, are each caught by 3
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -98,7 +101,37 @@ d="$(pdiffer "$B")"
 [ "$d" = 0 ] && pass "differential payloads: $NP payloads read the same (NONE / CMD / unreadable)" ||
   fail "differential payloads: $d of $NP differ"
 
-# 4. RED controls: a planted mismatch is caught
+# 4. the edges
+# edge HARNESS KIND FILE: one payload; full / over hold a force push, padded
+edge() {
+  python3 - "$@" <<'PY'
+import json, sys
+h, kind, f = sys.argv[1:]
+c = "git push --force origin master"
+d = {"grok": {"toolName": "run_terminal_command", "toolInput": {"command": c}},
+     "agy": {"toolCall": {"name": "run_command", "args": {"CommandLine": c}}},
+     "qwen": {"tool_name": "run_shell_command", "tool_input": {"command": c}}}.get(
+         h, {"tool_name": "Bash", "tool_input": {"command": c}})
+b = json.dumps({**d, "pad": ""}).encode()
+if kind in ("full", "over"):
+    b = b[:-2] + b"x" * ((1 << 20) + (kind == "over") - len(b)) + b[-2:]
+b = {"empty": b"", "cut": b[:-9], "latin": b.replace(b"origin", b"\xff")}.get(kind, b)
+open(f, "wb").write(b)
+PY
+}
+for h in claude grok qwen agy; do
+  for e in full:2:rewrites over:4:rewrites empty:3:"cannot read" cut:3:"cannot read" latin:3:"cannot read"; do
+    IFS=: read -r kind want why <<<"$e"
+    edge "$h" "$kind" "$T/edge"
+    "$B" hook <"$T/edge" >/dev/null 2>&1; rc=$?
+    out="$(SPL_CMD_GUARD_IMPL=rust SPL_CMD_GUARD_BIN="$B" bash "$HOOK" "$h" <"$T/edge" 2>/dev/null)"; hrc=$?
+    w=2; [ "$h" = agy ] && w=0
+    [ "$rc" = "$want" ] && [ "$hrc" = "$w" ] && [[ "$out" == *'"deny"'*"$why"* ]] &&
+      pass "edge $h $kind: the binary exits $want, the hook refuses" || fail "edge $h $kind: rc=$rc hook=$hrc $out"
+  done
+done
+
+# 5. RED controls: a planted mismatch is caught
 cat >"$T/flip" <<EOF
 #!/usr/bin/env bash
 # the real binary, with the verdict of the 7th command flipped

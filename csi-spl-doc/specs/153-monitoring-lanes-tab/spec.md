@@ -3950,9 +3950,7 @@ row. An archived discussion, and the workspace's issue backlog, count as none.
   with a window here and no live hub row, when its files name both links, and
   reads a stored `unknown` as missing.
 
-**Not built yet**: the hub refusing such a row or lane itself, the database
-constraint with its back-fill, and queued rows leaving the queue when their
-discussion is archived, or following it when it is moved.
+The hub's own refusal, and the constraint in the database: 3.44.
 
 | # | case | expected | where | red control |
 |---|---|---|---|---|
@@ -3970,8 +3968,7 @@ discussion is archived, or following it when it is moved.
 
 Owner HUM-10, t1 `3830d600`, 2026-12-23: the link is NOT NULL in the hub's
 database, so an agent or a spawner without it fails before the row is there.
-3.43 made the tools refuse; here the hub refuses, whoever calls. It lands in
-parts; each adds its lines below.
+3.43 made the tools refuse; this makes the hub refuse, whoever calls.
 
 - **A queue row** is an ask in state `queued`, or `paused` (parked by its
   topic's pause or archive, and put back by its end). It names its discussion
@@ -3992,16 +3989,30 @@ parts; each adds its lines below.
   `lane_unlinked`. The lane that already stands on that discussion may go on
   writing its row, and every `done` write passes. A box row, a role seat
   (001-003) and a rotation's row are no lanes and are not judged (C51).
+- **rdb 0429** backs both: `fleet_asks_links_check` and
+  `fleet_lanes_links_check`, validated. It first settles the old rows. A
+  queue row without a discussion takes the one its issue links (the issue
+  backlog aside; several are never guessed), parked when that one is archived.
+  One still without a link is `declined` with the reason. An open lane reading
+  `unknown` is `done`; a lane that still runs writes its row again and is told
+  what is missing. Counted on prd before it, read only, 2026-12-26: 2 of 106
+  queued rows had no discussion, 9 of 23 parked rows no issue, 0 of 33 open
+  lanes an `unknown`. It is applied after the hub that refuses.
 - **No endless retry.** The hub's refusal of a queue row for a missing link,
   409 `ask_unlinked`, is final. The placer ticks that put a claimed row back
   in line (`spl_spawn_q_requeue`) decline such a row once, with the reason;
   the enqueue stops at the first such answer.
+
+**Not built yet**: a queued row whose issue has another live discussion moving
+to that one when its own is archived, the note naming the rows an archive
+takes out of the queue, and rows following their discussion when it is moved.
 
 | # | case | expected | where | red control |
 |---|---|---|---|---|
 | C238 | the queue op with no discussion, no issue, neither | 409 `ask_unlinked` naming it, the ask stays open; a linked one is queued; a message ask without links is acked and closed | `csi-spl-api/src/go/spool-hub-api/internal/hub/fleet_row_links_test.go` | without `askLinkGate` all are queued |
 | C239 | a claimed row put back after its discussion was archived; a new row on an unknown and on an archived discussion | `paused`, and the unarchive puts it back; 409 `ask_unlinked` | `csi-spl-api/src/go/spool-hub-api/internal/hub/fleet_row_links_test.go` | without `askQueuedAnswer` and `askTopicGate` they are queued |
 | C240 | an open lane put with `unknown`, an unknown, a non-id and an archived discussion | refused; the lane that was there, `done` writes, a role seat and a box row pass | `csi-spl-api/src/go/spool-hub-api/internal/hub/fleet_row_links_test.go` | without `laneLinkGate` and `laneLinked` all are stored |
+| C241 | rdb 0429 on old rows, and applied twice; bad writes after it | filled, parked, declined or done as above, the linked ones untouched; refused by the two CHECKs | `csi-spl-api/src/go/spool-hub-api/internal/store/fleet_rows_links_migrate_test.go` | before it every bad write is stored |
 | C242 | a claimed row the hub refuses as `ask_unlinked` at a placer tick | `declined` once, not named by the next tick | `csi-spl-orc/src/bash/tests/spl-spawn-place-acked-row.tst.sh` | without `spl_spawn_q_requeue` it stays acked and is refused at every tick |
 
 ## 4. Cases

@@ -8,6 +8,8 @@
                                            wrappers, git options, a verb and its
                                            arguments, nested in bash -c / eval /
                                            $( ) / heredocs, sometimes cut short
+  corpus-gen.py heredoc <seed> <n>         NUL-terminated commands: heredocs, end
+                                           lines, here-strings, bytes not UTF-8
   corpus-gen.py payload <seed> <n> <dir>   n hook payload files in <dir>: every
                                            harness shape, wrong types, broken
                                            JSON, lone surrogates, NUL escapes
@@ -342,6 +344,26 @@ def struct(r):
     return c[: r.randint(0, len(c))] if r.random() < 0.05 else c
 
 
+# few words and many end lines, so heredocs collide; \udcff is the byte 0xff
+HWORD = "E|E|E|E|E|E|EOF|E.x-1|a b|E\u00e9|E\udcff|E\r".split("|")
+HOPEN = "cat |cat |cat |cat |x|1|\u00e9|)|<|'|\udcff|$(cat |$((1|# |\x1c# ".split("|")
+HOP = "<<|<<|<<|<<|<<-|<<-|<< |<<-\t |<<<|<< -|<".split("|")
+HWRAP = "%s|%s|%s)|%s; sh|'%s'|'%s'|\"%s\"|\\%s|'%s|\"%s|%s'|''%s|4%s".split("|")
+
+
+def heredoc(r):
+    def opens():
+        return r.choice(HOPEN) + r.choice(HOP) + r.choice(HWRAP) % r.choice(HWORD)
+
+    lines = [opens()]
+    for _ in range(r.randint(3, 11)):
+        if r.random() < 0.6:
+            lines.append(r.choice(["", "", "", "\t", " "]) + r.choice(HWORD))
+        else:
+            lines.append("".join(opens() for _ in range(r.choice([0, 1, 1, 1, 2]))))
+    return "\n".join(lines)
+
+
 CMDS = [
     "git status",
     "git push -f",
@@ -445,10 +467,10 @@ def main():
             ) as f:
                 f.write(payload(r))
         return
-    gen = {"soup": soup, "struct": struct}[mode]
+    gen = {"soup": soup, "struct": struct, "heredoc": heredoc}[mode]
     out = sys.stdout.buffer
     for _ in range(n):
-        out.write(gen(r).encode("utf-8", "surrogatepass") + b"\0")
+        out.write(gen(r).encode("utf-8", "surrogateescape") + b"\0")
 
 
 if __name__ == "__main__":

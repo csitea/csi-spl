@@ -15,16 +15,20 @@
 #      Python's verdict and reason vs Rust's, every line identical; and
 #      PARITY_PAYLOADS (default 300) generated hook payloads, the hook's own
 #      extractor vs `spl-cmd-guard hook`
+#   3b. the same for `batch heredoc` (SPL-9601): every command that
+#      heredoc-collision-guard.tst.sh hands its python3, and a made corpus
 #   4. the edges, through the hook with SPL_CMD_GUARD_IMPL=rust, in each of the
 #      four harness shapes: a payload of exactly 1 MiB, one byte more (exit 4,
 #      Python judges), empty, cut short and not UTF-8 ones
 #   5. RED controls: a binary that flips one verdict, and one that misreads
 #      one payload, are each caught by 3
+#      3b catches one flipped heredoc verdict and one planted allow
 #------------------------------------------------------------------------------
 set -uo pipefail
 P="$(cd "$(dirname "$0")" && pwd)"
 ORC="$(cd "$P/../../../.." && pwd)"
 LIB="$ORC/src/bash/features/spawn-agents/lib/force-push-guard.inc.sh"
+HLIB="${LIB%/*}/heredoc-collision-guard.inc.sh"
 HOOK="$ORC/src/bash/features/spawn-agents/scripts/force-push-guard-hook.sh"
 B="${SPL_CMD_GUARD_BIN:-}"
 N="${PARITY_N:-20000}" NP="${PARITY_PAYLOADS:-300}" SEED="${PARITY_SEED:-5392}"
@@ -66,10 +70,10 @@ if [ "$lines" -gt 0 ] && [ "$bad" = 0 ]; then pass "shadow: all $lines hook call
 else fail "shadow: $bad of $lines lines do not match"; grep -v $'\tmatch=1\t' "$SH" | sed -n '1,5p'; fi
 
 # 3. the differential
-# differ BIN CORPUS: prints the number of commands whose verdict lines differ
+# differ BIN CORPUS [heredoc HLIB]: the number of commands whose verdict lines differ
 differ() {
-  python3 "$P/py-batch.py" verdicts "$LIB" <"$2" >"$T/py.out" || { echo py-error; return; }
-  "$1" batch <"$2" >"$T/rs.out" || { echo rust-error; return; }
+  python3 "$P/py-batch.py" "${3:-verdicts}" "${4:-$LIB}" <"$2" >"$T/py.out" || { echo py-error; return; }
+  "$1" batch ${3:+"$3"} <"$2" >"$T/rs.out" || { echo rust-error; return; }
   diff "$T/py.out" "$T/rs.out" | grep -c '^<'
 }
 python3 "$P/corpus-gen.py" soup "$SEED" "$N" >"$T/soup.bin"
@@ -79,6 +83,24 @@ for c in cases soup struct; do
   r="$(grep -c '^2' "$T/rs.out")"
   [ "$d" = 0 ] && [ "$k" -gt 0 ] && pass "differential $c: $k commands ($r refused), every verdict and reason identical" ||
     fail "differential $c: $d of $k differ"
+done
+# 3b. the heredoc matcher
+mkdir "$T/py"
+cat >"$T/py/python3" <<EOF
+#!/usr/bin/env bash
+# the real python3; keeps each command the heredoc matcher is asked about
+[[ "\${1-}" = -c && "\${2-}" = *"holds an inner"* ]] && printf '%s\0' "\${3-}" >>"$T/hcases.bin"
+exec "$(command -v python3)" "\$@"
+EOF
+chmod +x "$T/py/python3"
+suite "heredoc-collision-guard.tst.sh, its commands kept" PATH="$T/py:$PATH" -- \
+  "$ORC/src/bash/tests/heredoc-collision-guard.tst.sh"
+python3 "$P/corpus-gen.py" heredoc "$SEED" "$N" >"$T/heredoc.bin"
+for c in heredoc hcases; do
+  k="$(tr -cd '\0' <"$T/$c.bin" | wc -c)"; d="$(differ "$B" "$T/$c.bin" heredoc "$HLIB")"
+  r="$(grep -c '^2' "$T/rs.out")"
+  [ "$d" = 0 ] && [ "$r" -gt 0 ] && pass "differential heredoc, $c: $k commands ($r refused), every verdict and reason identical" ||
+    fail "differential heredoc, $c: $d of $k differ, $r refused"
 done
 # pdiffer BIN: the number of payloads the hook's extractor and BIN read differently
 pdiffer() {
@@ -135,7 +157,7 @@ done
 cat >"$T/flip" <<EOF
 #!/usr/bin/env bash
 # the real binary, with the verdict of the 7th command flipped
-if [ "\${1-}" = batch ]; then "$B" batch | awk 'NR == 7 { print (\$0 == "0") ? "2\tplanted" : "0"; next } 1'; else exec "$B" "\$@"; fi
+if [ "\${1-}" = batch ]; then "$B" "\$@" | awk 'NR == 7 { print (\$0 == "0") ? "2\tplanted" : "0"; next } 1'; else exec "$B" "\$@"; fi
 EOF
 cat >"$T/misread" <<EOF
 #!/usr/bin/env bash
@@ -144,7 +166,16 @@ p="\$(cat)"; o="\$(printf '%s' "\$p" | "$B" "\$@")"; rc=\$?
 [ "\$o" = "CMD:git status" ] && { printf NONE; exit 0; }
 printf '%s' "\$o"; exit \$rc
 EOF
-chmod +x "$T/flip" "$T/misread"
+cat >"$T/allow" <<EOF
+#!/usr/bin/env bash
+# the real binary, with its first refusal allowed
+"$B" "\$@" | awk '/^2/ && !d { d = 1; print 0; next } 1'
+EOF
+chmod +x "$T/flip" "$T/misread" "$T/allow"
+for x in flip allow; do
+  d="$(differ "$T/$x" "$T/hcases.bin" heredoc "$HLIB")"
+  [ "$d" = 1 ] && pass "RED control: heredoc $x is caught (1 differs)" || fail "RED control heredoc $x: $d differ"
+done
 d="$(differ "$T/flip" "$T/cases.bin")"
 [ "$d" = 1 ] && pass "RED control: one flipped verdict is caught (1 differs)" || fail "RED control flip: $d differ"
 d="$(pdiffer "$T/misread")"

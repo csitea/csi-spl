@@ -14,7 +14,7 @@ agent shell call, and only those two:
 | payload extractor (claude, grok, qwen, agy shapes) | inline `python3 -c` in the hook | `spl-cmd-guard hook` (src/payload.rs, src/json.rs) |
 | force-push matcher (every form in the header of `force-push-guard.inc.sh`) | `_FORCE_PUSH_GUARD_PY` | the same walk, same reason text (src/guard.rs, src/lexer.rs, src/pytext.rs) |
 | kill-target matcher | `kill-target-guard.inc.sh` | not covered (Phase 0 keeps it in Python) |
-| heredoc-collision matcher | `heredoc-collision-guard.inc.sh` | not covered (Phase 0 keeps it in Python) |
+| heredoc-collision matcher | `heredoc-collision-guard.inc.sh` | ported (src/heredoc.rs, SPL-9601), reached only by `batch heredoc`: the hook still asks Python |
 | the deny JSON of a refusal | `refuse()` in the hook | not covered (only refusals pay it) |
 
 The crate is `csi-spl-orc/src/rust/spl-cmd-guard`: pure Rust,
@@ -59,7 +59,7 @@ Exit codes of `spl-cmd-guard hook` (SPL-9601):
 
 | Test | Runs in | Proves |
 |---|---|---|
-| `cargo test` (19 unit tests) | CI `rust-suite` | lexer, JSON, extractor, matcher pieces |
+| `cargo test` (21 unit tests) | CI `rust-suite` | lexer, JSON, extractor, matcher pieces |
 | `csi-spl-orc/src/bash/tests/force-push-guard-hook-impl.tst.sh` | orc suite (stub binaries, no Rust) | the three modes, the impl file, every fallback of 6.3 row 3, the shadow log; RED control: a planted Rust allow is logged `match=0` |
 | `csi-spl-orc/src/bash/tests/spl-cmd-guard-mode.tst.sh` | orc suite (stub binary) | `do_spl_cmd_guard_mode`: dry run, install with `--self-test` and `.bak`, py rollback, refusals |
 | `csi-spl-orc/src/rust/spl-cmd-guard/parity/parity.sh` | CI `rust-suite` (real binary) | `force-push-guard.tst.sh` asked of the binary; `kill-target-guard.tst.sh`, `heredoc-collision-guard.tst.sh`, `test-y13-force-push-guard.sh` through the hook in `rust` and `shadow` (every shadow line `match=1`); the differential below; payloads of exactly 1 MiB, one byte more, empty, cut short and not UTF-8, in each harness shape; RED controls: one flipped verdict and one misread payload are each caught |
@@ -72,10 +72,15 @@ the Python library (loaded in one process) and `spl-cmd-guard batch`:
 | `force-push-guard.tst.sh` cases | 206 | 135 | 0 | `parity.sh`, every CI run |
 | generated soup, seed 5392 | 20,000 | 3,595 | 0 | `parity.sh`, every CI run |
 | generated struct, seed 5392 | 20,000 | 13,974 | 0 | `parity.sh`, every CI run |
+| generated heredoc, seed 5392, `batch heredoc` | 20,000 | 293 | 0 | `parity.sh`, every CI run |
 | generated payloads, seed 5392 | 300 | - | 0 | `parity.sh`, every CI run |
 | one-off: every distinct `Bash` command in the desk box's agent transcripts | 54,355 | 13 | 0 | measured once, 2026-11-13 (not in git: transcript content) |
 | one-off: soup 300,000 + struct 200,000 | 500,000 | 191,442 | 0 | measured once, 2026-11-13 |
 | one-off: payloads | 3,000 | - | 0 | measured once, 2026-11-13 |
+
+Known gap, to close in `pytext::is_word` before the hook asks `heredoc.rs`: 1,442
+marks and symbols (Unicode Mn, Mc, So) are word characters in Rust, not in Python's
+`\w`; one right before `<<` or in an end word can allow what Python refuses.
 
 Every refusal reason of the matcher occurs in the generated corpora except
 "the command nests too deep", which a unit test covers.

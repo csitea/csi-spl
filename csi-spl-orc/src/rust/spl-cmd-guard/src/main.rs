@@ -14,11 +14,13 @@
 //!       rc 0 allow; rc 2 and "force-push-guard: refused: <reason>" on stderr
 //!   spl-cmd-guard batch         NUL-separated commands on stdin, one verdict
 //!       line each: "0", or "2<TAB><reason>" (the differential test's form)
+//!   spl-cmd-guard batch heredoc   the same, from the heredoc-collision matcher
 //!   spl-cmd-guard --version | --self-test
 //!   any other call: rc 64
 #![forbid(unsafe_code)]
 
 mod guard;
+mod heredoc;
 mod json;
 mod lexer;
 mod payload;
@@ -77,7 +79,7 @@ fn check(cmd: &str) -> u8 {
     }
 }
 
-fn batch() -> u8 {
+fn batch(judge: fn(&str) -> Result<(), String>) -> u8 {
     let mut raw = Vec::new();
     if std::io::stdin().read_to_end(&mut raw).is_err() {
         return 3;
@@ -85,7 +87,7 @@ fn batch() -> u8 {
     let text = String::from_utf8_lossy(&raw);
     let mut so = std::io::BufWriter::new(std::io::stdout().lock());
     for cmd in text.split_terminator('\0') {
-        let line = match guard::check_command(cmd) {
+        let line = match judge(cmd) {
             Ok(()) => "0".to_string(),
             Err(why) => format!("2\t{}", why.replace('\n', "\\n")),
         };
@@ -127,7 +129,8 @@ fn main() -> ExitCode {
     let rc = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["hook"] => hook(),
         ["check", cmd] => check(cmd),
-        ["batch"] => batch(),
+        ["batch"] => batch(guard::check_command),
+        ["batch", "heredoc"] => batch(heredoc::check_command),
         ["--self-test"] => self_test(),
         ["--version"] => {
             let commit = option_env!("SPL_CMD_GUARD_COMMIT").unwrap_or("unknown");

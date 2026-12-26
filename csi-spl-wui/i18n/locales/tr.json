@@ -5751,6 +5751,8 @@
     "open_in_search": "Aramada aç",
     "refresh": "Yeniden çalıştır",
     "zero_hits": "Şu anda bu aramayla eşleşen bir şey yok.",
+    "builtin_unanswered_polls": "Yanıtlanmamış anketler",
+    "unanswered_polls_empty": "Yanıtınızı bekleyen anket yok.",
     "preview_more": "Bu, belgenin başlangıcı. Gerisini okumak için belgeyi açın.",
     "demo_read_only": "Demo ziyareti görünüm kaydedemez veya değiştiremez.",
     "failed": "Değişiklik kaydedilmedi. Yeniden deneyin.",

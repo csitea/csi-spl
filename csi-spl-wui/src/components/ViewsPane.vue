@@ -4,7 +4,9 @@
      (SidebarViews.vue). A saved view's page names it; a deleted one, or another
      person's, is not found (4.5, row W2). Row W3 (SPL-8768): the header's
      search line and buttons (4.4), the hits (ViewHitList.vue), and beside them
-     the preview of a hit that is no topic; a topic is the topic pane's. -->
+     the preview of a hit that is no topic; a topic is the topic pane's. The
+     built-in Unanswered polls (4.9, row W5, SPL-8770) has no Edit and its own
+     words for an empty list. -->
 <template>
   <div class="views-cols">
     <div class="feed-col" :data-test="{ v: 'views-view', t: 'views-tag' }[kind] || 'views-index'">
@@ -19,7 +21,7 @@
         </div>
       </header>
       <p v-if="line" class="views-line"><code dir="ltr" data-testid="view-line">{{ line }}</code></p>
-      <LazyViewHitList v-if="line" ref="list" :q="line" :sort="sort" :tags="slugs" :label="title" @preview="(hit) => (shown = hit)" @search="openSearch" />
+      <LazyViewHitList v-if="line" ref="list" :q="line" :sort="sort" :tags="slugs" :label="title" :zero="zero" @preview="(hit) => (shown = hit)" @search="openSearch" />
       <div v-else class="feed-body">
         <p v-if="gone" class="views-landing" data-testid="view-not-found">
           {{ t('views.not_found') }}
@@ -38,7 +40,7 @@ import type { ViewHit } from '~/components/ViewHitList.vue'
 import { useLiveFeed } from '~/stores/live'
 import { useSearchStore } from '~/stores/search'
 import { useViewsStore } from '~/stores/views'
-import { tagViewQuery, viewLine } from '~/utils/saved-views'
+import { tagViewQuery, viewLine, viewName } from '~/utils/saved-views'
 import { parseTagSlugsParam } from '~/utils/topic-tags'
 
 const props = defineProps<{ kind: string, target: string }>()
@@ -50,8 +52,9 @@ const pane = useLiveFeed('pane')
 const view = computed(() => (props.kind === 'v' ? views.list.find((v) => v.view_id === props.target) : undefined))
 const gone = computed(() => props.kind === 'v' && views.loaded && !view.value)
 const slugs = computed(() => (props.kind === 't' ? parseTagSlugsParam(props.target) : []))
-const title = computed(() => view.value?.name || slugs.value.map((s) => '#' + s).join(' + ') || t('sidebar.views'))
+const title = computed(() => (view.value && viewName(view.value, t)) || slugs.value.map((s) => '#' + s).join(' + ') || t('sidebar.views'))
 const line = computed(() => (view.value ? viewLine(view.value) : tagViewQuery(slugs.value)))
+const zero = computed(() => t(view.value?.builtin ? 'views.unanswered_polls_empty' : 'views.zero_hits'))
 const sort = computed(() => view.value?.sort || '')
 
 const list = ref<{ refresh: () => void, open: (key: string) => void } | null>(null)
@@ -63,7 +66,7 @@ function openSearch() {
 const tools = computed(() => [
   { id: 'open-search', icon: 'search' as const, labelKey: 'views.open_in_search', run: openSearch },
   { id: 'refresh', icon: 'refresh' as const, labelKey: 'views.refresh', run: () => list.value?.refresh() },
-  ...(view.value ? [{ id: 'edit', icon: 'pencil' as const, labelKey: 'views.edit', run: () => { editing.value = true } }] : []),
+  ...(view.value && !view.value.builtin ? [{ id: 'edit', icon: 'pencil' as const, labelKey: 'views.edit', run: () => { editing.value = true } }] : []),
 ])
 onMounted(() => {
   if (props.kind === 'v' && !views.loaded) void views.load().catch(() => {}) // the sidebar's list says it; a reconnect reads it again

@@ -5751,6 +5751,8 @@
     "open_in_search": "Otwórz w wyszukiwaniu",
     "refresh": "Uruchom ponownie",
     "zero_hits": "Nic teraz nie pasuje do tego wyszukiwania.",
+    "builtin_unanswered_polls": "Ankiety bez odpowiedzi",
+    "unanswered_polls_empty": "Żadna ankieta nie czeka na Twoją odpowiedź.",
     "preview_more": "To początek dokumentu. Otwórz go, aby przeczytać resztę.",
     "demo_read_only": "Wizyta demonstracyjna nie może zapisywać ani zmieniać widoków.",
     "failed": "Zmiana nie została zapisana. Spróbuj ponownie.",

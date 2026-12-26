@@ -5751,6 +5751,8 @@
     "open_in_search": "Otvoriť vo vyhľadávaní",
     "refresh": "Spustiť znova",
     "zero_hits": "Tomuto vyhľadávaniu teraz nič nezodpovedá.",
+    "builtin_unanswered_polls": "Nezodpovedané ankety",
+    "unanswered_polls_empty": "Žiadna anketa nečaká na vašu odpoveď.",
     "preview_more": "Toto je začiatok dokumentu. Otvorte ho a prečítajte si zvyšok.",
     "demo_read_only": "Ukážková návšteva nemôže ukladať ani meniť zobrazenia.",
     "failed": "Zmena sa neuložila. Skúste to znova.",

@@ -5751,6 +5751,8 @@
     "open_in_search": "Ava otsingus",
     "refresh": "Käivita uuesti",
     "zero_hits": "Praegu ei vasta sellele otsingule midagi.",
+    "builtin_unanswered_polls": "Vastamata küsitlused",
+    "unanswered_polls_empty": "Ükski küsitlus ei oota sinu vastust.",
     "preview_more": "See on dokumendi algus. Ülejäänu lugemiseks ava dokument.",
     "demo_read_only": "Demokülastus ei saa vaateid salvestada ega muuta.",
     "failed": "Muudatust ei salvestatud. Proovi uuesti.",

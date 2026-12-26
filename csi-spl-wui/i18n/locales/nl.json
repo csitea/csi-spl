@@ -5751,6 +5751,8 @@
     "open_in_search": "Openen in zoeken",
     "refresh": "Opnieuw uitvoeren",
     "zero_hits": "Niets komt nu overeen met deze zoekopdracht.",
+    "builtin_unanswered_polls": "Onbeantwoorde peilingen",
+    "unanswered_polls_empty": "Er wacht geen peiling op je antwoord.",
     "preview_more": "Dit is het begin van het document. Open het om de rest te lezen.",
     "demo_read_only": "Een demobezoek kan geen weergaven opslaan of wijzigen.",
     "failed": "De wijziging is niet opgeslagen. Probeer het opnieuw.",

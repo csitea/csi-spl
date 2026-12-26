@@ -5751,6 +5751,8 @@
     "open_in_search": "Abrir en la búsqueda",
     "refresh": "Ejecutar de nuevo",
     "zero_hits": "Ahora nada coincide con esta búsqueda.",
+    "builtin_unanswered_polls": "Encuestas sin responder",
+    "unanswered_polls_empty": "Ninguna encuesta espera tu respuesta.",
     "preview_more": "Este es el principio del documento. Ábrelo para leer el resto.",
     "demo_read_only": "Una visita de demostración no puede guardar ni cambiar vistas.",
     "failed": "El cambio no se guardó. Inténtalo de nuevo.",

@@ -5751,6 +5751,8 @@
     "open_in_search": "Open in search",
     "refresh": "Run again",
     "zero_hits": "Nothing matches this search now.",
+    "builtin_unanswered_polls": "Unanswered polls",
+    "unanswered_polls_empty": "No poll is waiting for your answer.",
     "preview_more": "This is the start of the document. Open it to read the rest.",
     "demo_read_only": "A demo visit cannot save or change views.",
     "failed": "That was not saved. Try again.",

@@ -512,11 +512,30 @@ async function mockTaggedGroups(mk, q, tags) {
   return { messages: { results: [], next: null }, channels: { results: [], next: null }, topics: { results: topics, next: null }, issues: { results: issues, next: null } }
 }
 
-/** The mock tenant's search answer: its messages and channels (in:archive: its archived topics only, SPL-7280; is:paused: its paused topics and on-hold issues, SPL-7627), its Qto documents (spec 100 section 14) and, for in:contacts, its contacts (spec 154 2.3). */
+/**
+ * As the hub (search-v1 `has:poll is:unanswered`, spec 209 4.10): the polls to
+ * the reader (a DM, an @mention or a channel's) with no later post of theirs in
+ * that topic, newest first; the free words narrow them. A reply the mock stores
+ * names its topic in parent_task_id, where a live one has the topic's task_id.
+ */
+function mockUnansweredPolls(mk, q) {
+  const me = String(mk.state.me?.id || '')
+  const rows = (mk.state.messages || []).filter(Boolean)
+  const toMe = (m) => m.to === me || String(m.body).includes('@' + me) || Boolean(m.channel && ['', 'ALL-0'].includes(String(m.to || '')))
+  const answered = (m) => rows.some((r) => r.from === me && [r.task_id, r.parent_task_id].includes(m.task_id) && Date.parse(r.ts) > Date.parse(m.ts))
+  const hits = mockSearch(rows, mockWords(q).join(' '), [], mk.state.archived).groups.messages.results
+  return hits.filter((m) => /(^|\n)```poll/.test(String(m.body)) && m.from !== me && toMe(m) && !answered(m))
+}
+
+/** The mock tenant's search answer: its messages and channels (in:archive: its archived topics only, SPL-7280; is:paused: its paused topics and on-hold issues, SPL-7627; has:poll is:unanswered: the polls that wait for the reader, SPL-8770), its Qto documents (spec 100 section 14) and, for in:contacts, its contacts (spec 154 2.3). */
 async function mockSearchAnswer(mk, q) {
   await mockSearchFault()
   const res = mockSearch(mk.state.messages, q, mk.state.channels, mk.state.archived)
   if (/(^|\s)is:paused(\s|$)/i.test(q)) Object.assign(res.groups, await mockPausedGroups(mk, q))
+  if (/(^|\s)has:poll(\s|$)/i.test(q) && /(^|\s)is:unanswered(\s|$)/i.test(q)) {
+    res.groups.messages = { results: mockUnansweredPolls(mk, q), next: null }
+    res.warnings = res.warnings.filter((w) => !/^has:poll$/i.test(w.token))
+  }
   const tags = (String(q).match(/(?:^|\s)tag:(\S+)/gi) || []).map((m) => m.trim().slice(4).toLowerCase())
   if (tags.length) {
     Object.assign(res.groups, await mockTaggedGroups(mk, q, tags))

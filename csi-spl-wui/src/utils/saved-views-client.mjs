@@ -12,6 +12,8 @@
  *
  * The mock tenant keeps its views in this browser (MOCK_VIEWS_KEY), so they
  * survive a reload as the hub's do, with the hub's refusals a test can reach.
+ * The hub puts its built-in view first (4.9); the mock has it when a test
+ * stores a row with `builtin: true`.
  */
 import { storageGetJson, storageSetJson } from './prefs.mjs'
 
@@ -29,6 +31,7 @@ function viewRow(v) {
   return {
     view_id: String(v.view_id || ''), name: String(v.name || ''), q: String(v.q || ''),
     sort: v.sort === 'relevance' ? 'relevance' : 'newest', types: v.types ? String(v.types) : null,
+    ...(v.builtin === true ? { builtin: true } : {}),
   }
 }
 const viewRows = (data) => ((data && Array.isArray(data.views) && data.views) || []).map(viewRow).filter((v) => v.view_id)
@@ -58,13 +61,14 @@ function mockCheck(v, rows) {
 function mockAt(rows, id) {
   const at = rows.findIndex((v) => v.view_id === id)
   if (at < 0) throw refuse(404, 'not_found', 'no such view')
+  if (rows[at].builtin) throw refuse(409, 'built_in_view')
   return at
 }
 const MOCK = {
   list: mockRows,
   save(body) {
     const rows = mockRows()
-    if (rows.length >= CAP) throw refuse(409, 'views_cap')
+    if (rows.filter((v) => !v.builtin).length >= CAP) throw refuse(409, 'views_cap')
     const v = mockCheck(viewRow({ ...body, view_id: uuid() }), rows)
     mockKeep([...rows, v])
     return v
@@ -77,10 +81,11 @@ const MOCK = {
     return rows[at]
   },
   order(ids) {
-    const rows = mockRows()
+    const own = mockRows().filter((v) => v.builtin)
+    const rows = mockRows().filter((v) => !v.builtin)
     const next = ids.map((id) => rows.find((v) => v.view_id === id))
     if (next.length !== rows.length || new Set(ids).size !== rows.length || next.includes(undefined)) throw refuse(400, 'bad_order')
-    return mockKeep(next)
+    return mockKeep([...own, ...next])
   },
   remove(id) {
     const rows = mockRows()

@@ -21,7 +21,7 @@
     </template>
     <p v-else-if="!result" class="muted view-hits__note" aria-live="polite" data-testid="view-loading">{{ t('search.loading') }}</p>
     <div v-else-if="!rows.length" class="view-hits__note" data-testid="view-zero-hits">
-      <p class="muted">{{ t('views.zero_hits') }}</p>
+      <p class="muted">{{ zero }}</p>
       <button type="button" class="btn ghost" data-testid="view-zero-open-search" @click="emit('search')">{{ t('views.open_in_search') }}</button>
     </div>
     <SideHitList
@@ -99,6 +99,8 @@ const props = defineProps<{
   tags: string[]
   /** the view's name, or the tags */
   label: string
+  /** what the list says when nothing is found */
+  zero: string
 }>()
 const emit = defineEmits<{
   /** the hit column 3 shows; null = a topic is there, or nothing */

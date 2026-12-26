@@ -5751,6 +5751,8 @@
     "open_in_search": "Atvērt meklēšanā",
     "refresh": "Izpildīt vēlreiz",
     "zero_hits": "Pašlaik nekas neatbilst šim meklējumam.",
+    "builtin_unanswered_polls": "Neatbildētas aptaujas",
+    "unanswered_polls_empty": "Neviena aptauja negaida jūsu atbildi.",
     "preview_more": "Šis ir dokumenta sākums. Atveriet to, lai izlasītu pārējo.",
     "demo_read_only": "Demo apmeklējums nevar saglabāt vai mainīt skatus.",
     "failed": "Izmaiņas netika saglabātas. Mēģiniet vēlreiz.",

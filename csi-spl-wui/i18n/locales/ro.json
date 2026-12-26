@@ -5751,6 +5751,8 @@
     "open_in_search": "Deschide în căutare",
     "refresh": "Rulează din nou",
     "zero_hits": "Nimic nu se potrivește acum cu această căutare.",
+    "builtin_unanswered_polls": "Sondaje fără răspuns",
+    "unanswered_polls_empty": "Niciun sondaj nu așteaptă răspunsul tău.",
     "preview_more": "Acesta este începutul documentului. Deschideți-l pentru a citi restul.",
     "demo_read_only": "O vizită demo nu poate salva sau schimba vizualizări.",
     "failed": "Modificarea nu a fost salvată. Încearcă din nou.",

@@ -8,6 +8,10 @@
 // - utils/saved-views.ts: what each surface saves, and a refusal's sentence.
 // RED CONTROLS: drop `list.value = before` in the store and the rollback cases
 // fail; drop the `at !== rev` check and the overtaken read case fails.
+// Row W5 (SPL-8770), the hub's built-in Unanswered polls: first, never in a
+// PATCH, a DELETE or an order, outside the 100. RED CONTROLS: send `ids` as they
+// came in reorder() and the order case fails; drop `builtin` in viewRow() and
+// the wire case fails.
 //
 // Run: node --test tests/unit/views-store.test.mjs
 import { beforeEach, describe, it } from 'node:test'
@@ -173,6 +177,47 @@ describe('stores/views.ts', () => {
     await store.load()
     assert.equal(store.full, true)
   })
+
+  describe('the built-in Unanswered polls (4.9)', () => {
+    const BUILTIN = view(0, { view_id: '00000000-0000-4000-8000-000000000001', name: 'Unanswered polls', q: 'has:poll is:unanswered', builtin: true })
+    const writes = () => hub.calls.filter(([op]) => op !== 'list')
+    beforeEach(async () => {
+      hub.rows = [view(1), BUILTIN, view(2)] // out of place on purpose
+      await store.load()
+      hub.calls = []
+    })
+
+    it('is first, and is not one of the stored views', () => {
+      assert.deepEqual(names(), ['Unanswered polls', 'View 1', 'View 2'])
+      assert.deepEqual(store.stored.map((v) => v.name), ['View 1', 'View 2'])
+    })
+    it('is in no order that is sent, and stays first before and after the answer', async () => {
+      const g = plan('order')
+      const done = store.reorder(['id-2', BUILTIN.view_id, 'id-1'])
+      await tick()
+      assert.deepEqual(writes(), [['order', ['id-2', 'id-1']]])
+      assert.deepEqual(names(), ['Unanswered polls', 'View 2', 'View 1'])
+      g.yes([view(2), view(1), BUILTIN])
+      await done
+      assert.deepEqual(names(), ['Unanswered polls', 'View 2', 'View 1'])
+    })
+    it('a rename, an edit and a delete of it are refused here: nothing is sent, nothing changes', async () => {
+      for (const act of [() => store.rename(BUILTIN.view_id, 'x'), () => store.edit(BUILTIN.view_id, { q: 'x' }), () => store.remove(BUILTIN.view_id)]) {
+        await assert.rejects(act(), { status: 409, token: 'built_in_view' })
+      }
+      assert.deepEqual(writes(), [])
+      assert.deepEqual(names(), ['Unanswered polls', 'View 1', 'View 2'])
+    })
+    it('takes no place of the 100', async () => {
+      hub.rows = [BUILTIN, ...Array.from({ length: 99 }, (_, i) => view(i))]
+      await store.load()
+      assert.equal(store.list.length, 100)
+      assert.equal(store.full, false)
+      hub.rows.push(view(99))
+      await store.load()
+      assert.equal(store.full, true)
+    })
+  })
 })
 
 describe('the client\'s five calls', () => {
@@ -203,6 +248,27 @@ describe('the client\'s five calls', () => {
     ])
     answer = { status: 409, body: { error: 'views_cap', detail: 'full' } }
     await assert.rejects(api.views('save', { name: 'x', q: 'x' }), { status: 409, token: 'views_cap', detail: 'full' })
+  })
+  it('live: the hub\'s built-in view keeps its mark, a stored one has none', async () => {
+    const rows = [{ ...view(0), builtin: true, position: 0 }, { ...view(1), builtin: 'yes', position: 0 }]
+    const api = createSpoolClient({
+      base: 'https://hub.example.com', mock: false, door: 'session',
+      fetchFn: async () => new Response(JSON.stringify({ views: rows }), { status: 200, headers: { 'content-type': 'application/json' } }),
+    })
+    assert.deepEqual(await api.views('list'), [view(0, { builtin: true }), view(1)])
+  })
+  it('mock: a built-in row is refused as the hub does, and stays first', async () => {
+    const mem = new Map([['spool.mock.views', JSON.stringify([view(0, { builtin: true }), view(1), view(2)])]])
+    globalThis.localStorage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) }
+    try {
+      const api = createSpoolClient({ mock: true })
+      await assert.rejects(api.views('edit', 'id-0', { name: 'z' }), { status: 409, token: 'built_in_view' })
+      await assert.rejects(api.views('remove', 'id-0'), { status: 409, token: 'built_in_view' })
+      await assert.rejects(api.views('order', ['id-0', 'id-2', 'id-1']), { status: 400, token: 'bad_order' })
+      assert.deepEqual((await api.views('order', ['id-2', 'id-1'])).map((v) => v.view_id), ['id-0', 'id-2', 'id-1'])
+    } finally {
+      delete globalThis.localStorage
+    }
   })
   it('mock: kept in the browser, with the hub\'s refusals', async () => {
     const mem = new Map()
@@ -257,6 +323,11 @@ describe('utils/saved-views.ts', () => {
   it('knows a line that picks its own kinds', () => {
     for (const q of ['type:doc x', 'x TYPE:doc', '(kind:issue)']) assert.equal(sv.picksKinds(q), true, q)
     for (const q of ['x', 'subtype:doc', 'type doc', '']) assert.equal(sv.picksKinds(q), false, q)
+  })
+  it('the built-in view is named in the reader\'s language, any other as it was saved', () => {
+    const t = (key) => `<${key}>`
+    assert.equal(sv.viewName(view(0, { builtin: true }), t), '<views.builtin_unanswered_polls>')
+    assert.equal(sv.viewName(view(1), t), 'View 1')
   })
   it('one place up or down; none past an end', () => {
     const rows = [view(1), view(2), view(3)]

@@ -140,6 +140,8 @@ export interface SavedViewFields {
 /** spec 209 4.6: one row of GET /v1/views, in the person's order */
 export interface SavedView extends Required<SavedViewFields> {
   view_id: string
+  /** spec 209 4.9: the hub's own "Unanswered polls", not stored: always first, never changed */
+  builtin?: boolean
   /** shown before the hub answered the save: it has no id of its own yet */
   pending?: boolean
 }

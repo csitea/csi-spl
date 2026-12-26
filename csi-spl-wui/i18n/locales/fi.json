@@ -5751,6 +5751,8 @@
     "open_in_search": "Avaa haussa",
     "refresh": "Suorita uudelleen",
     "zero_hits": "Mikään ei vastaa tätä hakua nyt.",
+    "builtin_unanswered_polls": "Vastaamattomat kyselyt",
+    "unanswered_polls_empty": "Mikään kysely ei odota vastaustasi.",
     "preview_more": "Tämä on asiakirjan alku. Avaa se lukeaksesi loput.",
     "demo_read_only": "Esittelykäynti ei voi tallentaa eikä muuttaa näkymiä.",
     "failed": "Muutosta ei tallennettu. Yritä uudelleen.",

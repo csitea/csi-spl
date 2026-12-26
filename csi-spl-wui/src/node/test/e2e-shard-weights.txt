@@ -763,6 +763,7 @@ tests/e2e/version-v-prefix.test.mjs 2
 tests/e2e/views-favorites.test.mjs 120
 tests/e2e/views-hits.test.mjs 60
 tests/e2e/views-rail.test.mjs 90
+tests/e2e/views-unanswered-polls.test.mjs 60
 tests/e2e/workspace-doc-author-outline.test.mjs 2
 tests/e2e/workspace-doc-file-card.test.mjs 4
 tests/e2e/workspace-doc-media-access.test.mjs 1

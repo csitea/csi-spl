@@ -5751,6 +5751,8 @@
     "open_in_search": "Öppna i sökningen",
     "refresh": "Kör igen",
     "zero_hits": "Inget matchar den här sökningen just nu.",
+    "builtin_unanswered_polls": "Obesvarade omröstningar",
+    "unanswered_polls_empty": "Ingen omröstning väntar på ditt svar.",
     "preview_more": "Det här är början av dokumentet. Öppna det för att läsa resten.",
     "demo_read_only": "Ett demobesök kan inte spara eller ändra vyer.",
     "failed": "Ändringen sparades inte. Försök igen.",

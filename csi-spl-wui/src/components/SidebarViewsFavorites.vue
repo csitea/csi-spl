@@ -3,18 +3,15 @@
      person's saved views in their own order. A row opens /views/v/<view_id>;
      its ⋯ button, always shown, holds Rename, Edit search, Move up, Move down
      and Delete. A row is also dragged with a mouse or a pen, and moved with
-     Alt + ArrowUp / ArrowDown. A phone moves it from the menu. Mounted lazily
-     by SidebarViews.vue. -->
+     Alt + ArrowUp / ArrowDown. A phone moves it from the menu. The hub's
+     built-in Unanswered polls (4.9, row W5, SPL-8770) is first, with no ⋯
+     button, no drag and no Alt + arrow. Mounted lazily by SidebarViews.vue. -->
 <template>
   <div class="views-fav" data-testid="views-favorites">
     <p v-if="failed" class="views-fav__note" role="alert" data-testid="views-failed">
       {{ t('views.load_failed') }}
       <button type="button" class="btn ghost" @click="load">{{ t('plain_err.retry') }}</button>
     </p>
-    <div v-else-if="views.loaded && !views.list.length" class="views-fav__note views-empty" data-testid="views-empty">
-      <p class="muted">{{ t('views.empty') }}</p>
-      <button type="button" class="btn ghost" data-testid="views-empty-action" @click="search.openPanel('')">{{ t('views.empty_action') }}</button>
-    </div>
     <p v-if="refused" class="views-fav__note views-fav__error" role="alert" data-testid="views-refused">{{ refused }}</p>
     <ul ref="listEl" class="views-fav__list">
       <li
@@ -22,7 +19,8 @@
         :key="v.view_id"
         class="views-row"
         :class="{ 'views-row--dragging': drag.draggingId.value === v.view_id }"
-        :data-reorder-id="v.view_id"
+        :data-view-id="v.view_id"
+        :data-reorder-id="v.builtin ? undefined : v.view_id"
         data-testid="view-row"
       >
         <NuxtLink
@@ -30,15 +28,16 @@
           draggable="false"
           :class="{ active: isOpen(v) }"
           :aria-current="isOpen(v) ? 'page' : undefined"
-          :aria-keyshortcuts="'Alt+ArrowUp Alt+ArrowDown'"
+          :aria-keyshortcuts="v.builtin ? undefined : 'Alt+ArrowUp Alt+ArrowDown'"
           :title="v.q"
           :to="localePath(v.pending ? '/views' : '/views/v/' + v.view_id)"
           @pointerdown="onDown($event, v)"
           @keydown="onRowKey($event, v)"
         >
-          <span class="label">{{ v.name }}</span>
+          <span class="label">{{ viewName(v, t) }}</span>
         </NuxtLink>
         <button
+          v-if="!v.builtin"
           type="button"
           class="icon-btn views-row__more"
           data-testid="view-row-menu"
@@ -53,6 +52,10 @@
         </button>
       </li>
     </ul>
+    <div v-if="!failed && views.loaded && !views.stored.length" class="views-fav__note views-empty" data-testid="views-empty">
+      <p class="muted">{{ t('views.empty') }}</p>
+      <button type="button" class="btn ghost" data-testid="views-empty-action" @click="search.openPanel('')">{{ t('views.empty_action') }}</button>
+    </div>
     <p class="sr-only" role="status">{{ said }}</p>
     <LazyUiPointMenu
       v-if="menu.view"
@@ -90,7 +93,7 @@ import type { PointMenuItem } from '~/components/UiPointMenu.vue'
 import { useDragReorder } from '~/composables/useDragReorder'
 import { useSearchStore } from '~/stores/search'
 import { useViewsStore } from '~/stores/views'
-import { stepView, viewRefusal } from '~/utils/saved-views'
+import { stepView, viewName, viewRefusal } from '~/utils/saved-views'
 import { productPath } from '~/utils/signed-out-redirect.mjs'
 import type { SavedView } from '~/types/spool'
 
@@ -127,32 +130,33 @@ async function reorder(ids: string[], moved?: SavedView) {
   refused.value = ''
   try {
     await views.reorder(ids)
-    if (moved) said.value = t('settings.rail_order.moved', { name: moved.name, n: ids.indexOf(moved.view_id) + 1 })
+    if (moved) said.value = t('settings.rail_order.moved', { name: moved.name, n: views.list.findIndex((v) => v.view_id === moved.view_id) + 1 })
   } catch (e) {
     refused.value = say(e)
   }
 }
 const drag = useDragReorder<string>({
-  order: () => views.list.map((v) => v.view_id),
+  order: () => views.stored.map((v) => v.view_id),
   items: () => [...(listEl.value?.querySelectorAll<HTMLElement>('[data-reorder-id]') || [])],
   onDrop: (ids) => { void reorder(ids) },
 })
 const rows = computed(() => {
   const order = drag.preview.value
-  return order ? order.map((id) => views.list.find((v) => v.view_id === id)).filter((v): v is SavedView => Boolean(v)) : views.list
+  if (!order) return views.list
+  return [...views.list.filter((v) => v.builtin), ...order.map((id) => views.stored.find((v) => v.view_id === id)).filter((v): v is SavedView => Boolean(v))]
 })
 /* no order holds a view the hub has not named yet */
 const settled = computed(() => !views.list.some((v) => v.pending))
 function onDown(e: PointerEvent, v: SavedView) {
-  if (e.pointerType !== 'touch' && settled.value) drag.down(e, v.view_id)
+  if (!v.builtin && e.pointerType !== 'touch' && settled.value) drag.down(e, v.view_id)
 }
-const rowEl = (id: string, sel: string) => listEl.value?.querySelector<HTMLElement>(`[data-reorder-id="${id}"] ${sel}`)
+const rowEl = (id: string, sel: string) => listEl.value?.querySelector<HTMLElement>(`[data-view-id="${id}"] ${sel}`)
 /* one step after another, each from the order the last one left: a second
    press before the hub answered is a second place, not the same one again */
 let steps: Promise<unknown> = Promise.resolve()
 function step(v: SavedView, delta: -1 | 1) {
   steps = steps.then(() => {
-    const ids = settled.value ? stepView(views.list, v.view_id, delta) : null
+    const ids = settled.value ? stepView(views.stored, v.view_id, delta) : null
     return ids ? reorder(ids, v) : undefined
   })
 }
@@ -168,7 +172,7 @@ onUpdated(() => {
   held = null
 })
 function onRowKey(e: KeyboardEvent, v: SavedView) {
-  if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return
+  if (v.builtin || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return
   e.preventDefault()
   e.stopPropagation()
   step(v, e.key === 'ArrowUp' ? -1 : 1)
@@ -187,8 +191,8 @@ function menuItems(v: SavedView): PointMenuItem[] {
   return [
     { id: 'rename', icon: 'pencil', labelKey: 'views.rename' },
     { id: 'edit', icon: 'search', labelKey: 'views.edit' },
-    { id: 'up', icon: 'chevron-up', labelKey: 'views.move_up', disabled: !stepView(views.list, v.view_id, -1) },
-    { id: 'down', icon: 'chevron-down', labelKey: 'views.move_down', disabled: !stepView(views.list, v.view_id, 1) },
+    { id: 'up', icon: 'chevron-up', labelKey: 'views.move_up', disabled: !stepView(views.stored, v.view_id, -1) },
+    { id: 'down', icon: 'chevron-down', labelKey: 'views.move_down', disabled: !stepView(views.stored, v.view_id, 1) },
     { id: 'delete', icon: 'delete', labelKey: 'views.delete', danger: true },
   ]
 }

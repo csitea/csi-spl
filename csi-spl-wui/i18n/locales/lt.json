@@ -5751,6 +5751,8 @@
     "open_in_search": "Atidaryti paieškoje",
     "refresh": "Vykdyti dar kartą",
     "zero_hits": "Šiuo metu niekas neatitinka šios paieškos.",
+    "builtin_unanswered_polls": "Neatsakytos apklausos",
+    "unanswered_polls_empty": "Jokia apklausa nelaukia jūsų atsakymo.",
     "preview_more": "Tai dokumento pradžia. Atidarykite jį, kad perskaitytumėte likusią dalį.",
     "demo_read_only": "Demonstracinio apsilankymo metu negalima išsaugoti ar keisti rodinių.",
     "failed": "Pakeitimas neišsaugotas. Bandykite dar kartą.",

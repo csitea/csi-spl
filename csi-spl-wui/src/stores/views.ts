@@ -4,7 +4,7 @@ import type { Ref } from 'vue'
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useLive } from '~/composables/useLive'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
-import { VIEWS_CAP } from '~/utils/saved-views'
+import { VIEWS_CAP, builtinFirst, storedViews } from '~/utils/saved-views'
 import type { SavedView, SavedViewFields } from '~/types/spool'
 
 type Refusal = { status?: number }
@@ -76,16 +76,21 @@ function listSync(list: Ref<SavedView[]>, loaded: Ref<boolean>, read: () => Prom
  * own order, over /v1/views. Every write shows at once and is taken back when
  * the hub refuses it; the refusal is thrown to the caller. A `views_changed`
  * frame (this person's other tab or phone) and a reconnect read the list again.
+ * The hub's built-in view (4.9, `builtin`) stays first and is never written: no
+ * PATCH, no DELETE, and no order names it.
  * Nothing is read until the Views section or a Save as view opens.
  */
 export const useViewsStore = defineStore('views', () => {
   const api = useSpoolApi()
   const list = ref<SavedView[]>([])
   const loaded = ref(false)
-  const sync = listSync(list, loaded, () => withSessionRetry(api, () => api.views('list')))
-  const full = computed(() => list.value.length >= VIEWS_CAP)
+  const sync = listSync(list, loaded, async () => builtinFirst(await withSessionRetry(api, () => api.views('list'))))
+  const stored = computed(() => storedViews(list.value))
+  const full = computed(() => stored.value.length >= VIEWS_CAP)
 
   const swap = (id: string, next: SavedView) => { list.value = list.value.map((v) => (v.view_id === id ? next : v)) }
+  const isBuiltin = (id: string) => list.value.some((v) => v.builtin && v.view_id === id)
+  const builtinRefusal = () => Promise.reject(Object.assign(new Error('built_in_view'), { status: 409, token: 'built_in_view' }))
   let temps = 0
 
   /** A new view, at the end; `pending` until the hub gave its id. */
@@ -98,6 +103,7 @@ export const useViewsStore = defineStore('views', () => {
     )
   }
   function edit(id: string, f: Partial<SavedViewFields>): Promise<SavedView> {
+    if (isBuiltin(id)) return builtinRefusal()
     return sync.write(
       () => { list.value = list.value.map((v) => (v.view_id === id ? { ...v, ...f } : v)) },
       () => api.views('edit', id, f),
@@ -106,21 +112,23 @@ export const useViewsStore = defineStore('views', () => {
   }
   const rename = (id: string, name: string) => edit(id, { name })
   function remove(id: string): Promise<unknown> {
+    if (isBuiltin(id)) return builtinRefusal()
     return sync.write(
       () => { list.value = list.value.filter((v) => v.view_id !== id) },
       () => api.views('remove', id).catch((e: Refusal) => { if (e?.status !== 404) throw e }), // gone already: what was asked
       () => {},
     )
   }
-  /** `ids`: every stored view, once, in the new order. */
+  /** `ids`: every stored view, once, in the new order; the built-in one is left out. */
   function reorder(ids: readonly string[]): Promise<SavedView[]> {
+    const order = ids.filter((id) => !isBuiltin(id))
     return sync.write(
       () => {
         const by = new Map(list.value.map((v) => [v.view_id, v]))
-        list.value = ids.map((id) => by.get(id)).filter((v): v is SavedView => Boolean(v))
+        list.value = [...list.value.filter((v) => v.builtin), ...order.map((id) => by.get(id)).filter((v): v is SavedView => Boolean(v))]
       },
-      () => api.views('order', [...ids]),
-      (rows) => { list.value = rows },
+      () => api.views('order', order),
+      (rows) => { list.value = builtinFirst(rows) },
     )
   }
 
@@ -130,5 +138,5 @@ export const useViewsStore = defineStore('views', () => {
     live.onReconnected(sync.reload)
   }
 
-  return { list, loaded, full, load: sync.load, save, rename, edit, remove, reorder }
+  return { list, stored, loaded, full, load: sync.load, save, rename, edit, remove, reorder }
 })

@@ -5,6 +5,21 @@
  */
 import type { SavedView } from '~/types/spool'
 
+/** 4.9: the hub's built-in view first, whatever order the rows came in. */
+export function builtinFirst(rows: readonly SavedView[]): SavedView[] {
+  return [...rows.filter((v) => v.builtin), ...storedViews(rows)]
+}
+
+/** The person's own views: the ones that are renamed, edited, moved, deleted and counted. */
+export function storedViews(rows: readonly SavedView[]): SavedView[] {
+  return rows.filter((v) => !v.builtin)
+}
+
+/** The name a view is shown by: the built-in one's in the reader's language. */
+export function viewName(v: Pick<SavedView, 'name' | 'builtin'>, t: (key: string) => string): string {
+  return v.builtin ? t('views.builtin_unanswered_polls') : v.name
+}
+
 /** 4.2, Q6 = A: at most this many stored views per person per workspace. */
 export const VIEWS_CAP = 100
 /** 4.1: a name's length, in characters (the hub counts runes). */

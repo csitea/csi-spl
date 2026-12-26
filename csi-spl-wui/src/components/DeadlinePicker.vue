@@ -121,7 +121,9 @@ const props = withDefaults(defineProps<{
   hint?: string
 }>(), { timeTestId: 'deadline-picker-time', defaultTime: DEADLINE_DEFAULT_TIME, hint: '' })
 
-const emit = defineEmits<{ 'update:modelValue': [local: string] }>()
+/* `draft`: the local value of the text as it is typed, '' while it is not a
+   deadline; the v-model still changes only on change or Enter (SPL-9423) */
+const emit = defineEmits<{ 'update:modelValue': [local: string], 'draft': [local: string] }>()
 /* the empty field's hint: the default deadline when given, else the format */
 const placeholder = computed(() => props.hint ? props.hint.replace('T', ' ') : 'YYYY-MM-DD HH:MM')
 
@@ -171,7 +173,7 @@ function sizeField() {
   const text = m.getBoundingClientRect().width
   if (text > 0) fieldStyle.value = { width: `${(text + DLP_TRAIL_PX + edge).toFixed(2)}px`, paddingRight: `${DLP_TRAIL_PX}px` }
 }
-watch(draft, () => nextTick(sizeField))
+watch(draft, (text) => { emit('draft', parseDeadlineText(text, props.defaultTime) || ''); void nextTick(sizeField) })
 
 function set(local: string) {
   invalid.value = false

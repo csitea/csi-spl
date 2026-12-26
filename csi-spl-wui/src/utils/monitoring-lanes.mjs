@@ -30,7 +30,8 @@ const LANES_STALE_RED_S = 180
  *  = the three plus three ended lanes, one at each of feature, done and
  *  ended (3.32, SPL-6827), 'many_keys' = the three plus a lane with
  *  twelve issue keys (3.36, SPL-6996), 'windows' = the three plus a lane
- *  with no window and two windows with no lane (3.41, SPL-9611). */
+ *  with no window and two windows with no lane (3.41, SPL-9611), 'silent' =
+ *  the three plus two, box-a's newest report 20 minutes old (3.41, SPL-9611). */
 export const LANES_MOCK_KEY = 'spool.mock.fleet_lanes'
 /** The mock's operator admin is the Tokens tab's (the same key shows both tabs). */
 export const LANES_MOCK_OPERATOR_KEY = TOKENS_MOCK_OPERATOR_KEY
@@ -106,7 +107,37 @@ export function fleetLanesOf(body) {
        the operator route only, '' elsewhere */
     brief: str(l.brief),
   }))
-  return { asOf: str(b.as_of), fleet: str(b.fleet), lanes }
+  /* 3.41 (SPL-9611): each box's newest window report; [] from an older hub and the workspace route */
+  const boxes = (Array.isArray(b.boxes) ? b.boxes : []).filter((x) => x && typeof x === 'object' && str(x.box) && Number.isFinite(Date.parse(str(x.reported_at))))
+    .map((x) => ({ box: str(x.box), reportedAt: str(x.reported_at), fresh: x.fresh !== false }))
+  return { asOf: str(b.as_of), fleet: str(b.fleet), lanes, boxes }
+}
+
+/**
+ * The Lanes page's own state for a `live` lane of a box that stopped
+ * reporting (3.41, SPL-9611). Never sent by the hub, set by lanesPageView.
+ */
+export const LANE_STATE_NO_REPORT = 'no_report'
+
+/**
+ * The view as the Lanes page shows it (3.41, SPL-9611): `silent` names the
+ * boxes whose newest report is stale, and their `live` lanes read `no_report`.
+ * Every other state, and a lane of a box not in `boxes`, stays as sent.
+ * @param {ReturnType<typeof fleetLanesOf>} view
+ */
+export function lanesPageView(view) {
+  const silent = view.boxes.filter((b) => !b.fresh)
+  const names = new Set(silent.map((b) => b.box))
+  const lanes = view.lanes.map((l) => (l.state === 'live' && names.has(l.box) ? { ...l, state: LANE_STATE_NO_REPORT } : l))
+  return { ...view, lanes, silent }
+}
+
+/** A report's time in UTC, the same for every reader: `06:50Z`, with its date when that is not the answer's day. */
+export function boxReportTime(reportedAt, asOf) {
+  const at = new Date(reportedAt).toISOString()
+  const ref = timeOf(asOf)
+  const hm = at.slice(11, 16) + 'Z'
+  return ref !== null && new Date(ref).toISOString().slice(0, 10) === at.slice(0, 10) ? hm : at.slice(0, 10) + ' ' + hm
 }
 
 /**
@@ -183,19 +214,19 @@ export function lanePrioViaAsk(lane) {
 /** The states a lane's State control offers. */
 export const LANE_SET_STATES = Object.freeze(['live', 'paused'])
 
-/** An open lane: live or paused (not queued, ended or done). */
+/** An open lane: live, paused or on a box that stopped reporting (not queued, ended or done). */
 export function laneOpen(lane) {
-  const st = laneState(lane)
-  return st === 'live' || st === 'paused'
+  return ['live', 'paused', LANE_STATE_NO_REPORT].includes(laneState(lane))
 }
 
 /**
  * Whether the row's State is a control for this reader: an open lane of a
  * discussion the hub opened to the reader (prio_set: the same gate as the
- * pause, the archive policy, spec 179 3.1), never a role seat.
+ * pause, the archive policy, spec 179 3.1), never a role seat, nor a lane
+ * whose box stopped reporting: the control would have to read Live (3.41).
  */
 export function laneStateSettable(lane) {
-  return laneOpen(lane) && !lane.roleSeat && lane.prioSet === true && !!lane.discussion
+  return laneOpen(lane) && laneState(lane) !== LANE_STATE_NO_REPORT && !lane.roleSeat && lane.prioSet === true && !!lane.discussion
 }
 
 /** The open lanes of `discussion` among `lanes`: the ones its Pause or Resume moves. */
@@ -433,8 +464,8 @@ export const LANES_NO_FILTER = Object.freeze(emptySheetFilters(LANE_SHEET_COLUMN
 
 /**
  * The default State filter (SPL-9611, spec 153 3.41.2): the open lanes (live,
- * paused) and the `no_window` ones together, so the default list shows a lane
- * whose agent has no window. Never sent by the hub; a state picked by hand,
+ * paused, no_report) and the `no_window` ones together, so the default list shows
+ * a lane whose agent has no window or whose box stopped reporting. Never sent by the hub; a state picked by hand,
  * Live included, keeps only that state.
  */
 export const LANE_STATE_DEFAULT = 'live:no_window'
@@ -603,7 +634,7 @@ export function filterLanes(lanes, f, asOf = '') {
     textOf: laneText,
     choiceOf: laneChoice,
     custom: (l, col, q) => {
-      if (col === 'state' && q === 'live') return laneOpen(l) /* 3.4: live keeps the paused lanes too */
+      if (col === 'state' && q === 'live') return laneOpen(l) && laneState(l) !== LANE_STATE_NO_REPORT /* 3.4: live keeps the paused lanes too */
       if (col === 'state' && q === LANE_STATE_DEFAULT) return laneOpen(l) || laneState(l) === 'no_window'
       if (col === 'updated') return ageMatches(l, q)
       if (col !== 'active') return undefined
@@ -838,6 +869,7 @@ export function mockFleetLanes(store = mockStore(), now = new Date(), prios = {}
   if (mode === 'pipeline') out.lanes.push(...mockEndedRows(ago, Number(ended)))
   if (mode === 'liveprio') out.lanes = mockLivePrioRows(ago, prios)
   if (mode === 'windows') out.lanes.push(...mockWindowRows(ago))
+  if (mode === 'silent') Object.assign(out, { lanes: [...out.lanes, ...mockSilentRows(ago)], boxes: [{ box: 'box-a', reported_at: ago(1200), fresh: false }, { box: 'box-b', reported_at: ago(60), fresh: true }] })
   /* spec 179 3.4: the hub stores paused on an open lane of a paused discussion */
   for (const l of out.lanes) if (l.state === 'live' && l.discussion && pauses && pauses[l.discussion]) l.state = 'paused'
   return out
@@ -884,6 +916,17 @@ function mockWindowRows(ago) {
     row({ agent_id: 'c-502', state: 'live', no_lane_row: true, prio_lock: 'no_discussion' }),
     row({ agent_id: 'c-002', state: 'live', no_lane_row: true, role_seat: true, priority: 1, priority_source: 'role', prio_lock: 'role_seat' }),
   ]
+}
+
+/**
+ * 3.41 (SPL-9611): the silent mode's two more rows of box-a: a live lane whose
+ * State and Prio the reader may set, and a paused one.
+ * @param {(s: number) => string} ago
+ */
+function mockSilentRows(ago) {
+  const row = (o) => ({ agent_box: 'box-a', vendor: 'claude', topic_id: LANES_MOCK_TOPIC, topic_title: LANES_MOCK_TOPIC_TITLE, discussion: LANES_MOCK_TOPIC, prio_set: true,
+    issues: [], priority: 3, priority_source: 'owner_default', updated_at: ago(1800), age_s: 1800, last_active: '', workspace: 'mock', workspace_name: LANES_MOCK_WORKSPACE, ...o })
+  return [row({ agent_id: 'c-511', state: 'live', scope: 'A lane of a box that is off' }), row({ agent_id: 'c-512', state: 'paused', scope: 'A paused lane of that box' })]
 }
 
 /** The queue mode's other workspace's topic (a uuid the mock workspace does not hold). */

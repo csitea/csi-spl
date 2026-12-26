@@ -5,9 +5,13 @@
 # fucking starting"). Before, a box far under its load band got one lane a tick
 # at most, and the gap (3 to 10 min) between two. Now, while do_spl_box_pick
 # reads a box under the low mark of its band, one run of the placer starts up
-# to starts_per_tick (3) lanes, with no gap: after each start the WHOLE tick
-# runs again (spl_spawn_place_fill_ticks), so the claim, After:, the pins, the
-# vendor and data rules, the window ceiling and PRIO-01 are read anew for each.
+# to starts_per_tick (3) lanes, with no gap (spl_spawn_place_fill_ticks). The
+# slow reads (After:, pins, vendors, briefs, the lane map, the box pick) are
+# made once a run, by its first tick; each later start goes on the rows that
+# tick kept and reads again what a start can change: the queue and its claims,
+# PRIO-01, the barrier, the windows and the coming load
+# (spl_spawn_place_fill_next); the box itself once more right before its launch
+# (spl_spawn_place_last_look).
 # A start takes minutes to show in load5, so every start of the last coming_min
 # (10) minutes counts load_per_start (2) cores on its box: a box gets a start
 # only while its load5 plus that is under its low mark and one more start stays
@@ -41,24 +45,95 @@ spl_spawn_place_fill_cnf() {
 # One run of the placer: the tick, then again after each start, or after a row
 # the launcher held (that row is left out), until starts_per_tick lanes
 # started or no box is left to fill. The first tick is the placer's own; each
-# later one starts a lane only on a box the fill names (SPAWN_PLACE_FILL_MORE).
+# later start (spl_spawn_place_fill_next) goes only to a box the fill names
+# (SPAWN_PLACE_FILL_MORE). SPAWN_PLACE_RUN_DIR keeps the run's box picks and
+# live share; it is emptied at each run's start, under the placer's lock.
 spl_spawn_place_fill_ticks() {  # HOLDER [home]
-  local i n max held="${SPAWN_PLACE_HOLD_TRIES:-5}"
+  local i n max held="${SPAWN_PLACE_HOLD_TRIES:-5}" step=spl_spawn_place_tick
   spl_spawn_place_fill_cnf
   max="${SPAWN_PLACE_FILL_CNF[starts_per_tick]}"
   SPAWN_PLACE_FILL_MORE="" SPAWN_PLACE_FILL_SKIP='[]' SPAWN_PLACE_FILL_STARTS=0
+  SPAWN_PLACE_RUN_DIR="$(spool_asks_dir)/.place.run"
+  rm -rf "${SPAWN_PLACE_RUN_DIR:?}"; mkdir "$SPAWN_PLACE_RUN_DIR" || SPAWN_PLACE_RUN_DIR=""
   for ((i = 0; i <= max + held; i++)); do
     n="$SPAWN_PLACE_FILL_STARTS" SPAWN_PLACE_FILL_NOW="" SPAWN_PLACE_FILL_ROW="" SPAWN_PLACE_FILL_WAITS="" SPAWN_PLACE_FILL_OUT="" SPAWN_PLACE_FILL_WHY=""
-    spl_spawn_place_tick "$@"
+    "$step" "$@"
     if (( SPAWN_PLACE_FILL_STARTS == n )); then
       [[ -n "$SPAWN_PLACE_FILL_ROW" ]] || break
       SPAWN_PLACE_FILL_SKIP="$(jq -c --arg i "$SPAWN_PLACE_FILL_ROW" '. + [$i]' <<<"$SPAWN_PLACE_FILL_SKIP")"
     fi
     (( SPAWN_PLACE_FILL_STARTS < max )) && spl_spawn_place_fill_any || break
-    SPAWN_PLACE_FILL_MORE=1
+    SPAWN_PLACE_FILL_MORE=1 step=spl_spawn_place_fill_next
   done
   # a run that started a lane says nothing about a wait: the next one does
   [[ -n "${2:-}" ]] || (( max == 0 || SPAWN_PLACE_FILL_STARTS > 0 )) || spl_spawn_place_fill_alarm
+}
+
+# What a whole tick leaves for the later starts of its run: KEPT = the ROWS no
+# slow hold keeps out, each with its hub placement (_p; a hold may have
+# swapped the vendor), KEPT_P1 = PRIO-01 held the lower rows, so no hold has
+# judged those.
+spl_spawn_place_fill_keep() {  # ALL ROWS
+  SPAWN_PLACE_FILL_KEPT_P1="${SPL_SPAWN_P1_AHEAD:-}"
+  SPAWN_PLACE_FILL_KEPT="$(jq -c --slurpfile a <(printf '%s' "$1") '($a[0] | map({key: .ask_id, value: .placement}) | from_entries) as $p
+    | map(._p = $p[.ask_id])' <<<"$2")"
+}
+
+# A later start of a run: no slow read again. The queue is read anew: a kept
+# row goes on with its fresh state, priority and place, and drops out when it
+# left the queue or its placement changed; a row that came since waits for the
+# next run, but holds the lower ones as PRIO-01 and the barrier say. When the
+# last priority 1 row went, the rows behind it were never judged: a whole tick.
+spl_spawn_place_fill_next() {  # HOLDER [home]
+  # shellcheck disable=SC2034 # read by the picks and spl_spawn_place_wait_keep
+  local all rows SPAWN_PLACE_FULL_HERE="" SPAWN_PLACE_WAIT_ADD=1
+  if [[ -n "$SPAWN_PLACE_FILL_KEPT" ]]; then
+    spl_ww_state
+    all="$(spl_spawn_q_rows)" || { do_log "WARN the hub did not answer: no further start this run"; return 0; }
+    spl_spawn_q_p1_r "$all" || [[ -z "$SPAWN_PLACE_FILL_KEPT_P1" ]] || SPAWN_PLACE_FILL_KEPT=""
+  fi
+  if [[ -z "$SPAWN_PLACE_FILL_KEPT" ]]; then SPAWN_PLACE_WAIT_ADD="" spl_spawn_place_tick "$@"; return; fi
+  # shellcheck disable=SC2034 # read by spl_spawn_place_held_jq
+  SPAWN_PLACE_P1_EXEMPT="$SPL_SPAWN_P1_EXEMPT"
+  spl_spawn_place_barrier_read "$all"
+  rows="$(jq -c --slurpfile k <(printf '%s' "$SPAWN_PLACE_FILL_KEPT") '($k[0] | map({key: .ask_id, value: .}) | from_entries) as $k
+    | [.[] | $k[.ask_id] as $o | select($o and .placement == $o._p)
+       | . + ($o | with_entries(select(.key == "placement" or (.key | startswith("_")))) | del(._pp))]' <<<"$all")"
+  # shellcheck disable=SC2034 # read by the picks
+  [[ -n "${2:-}" ]] || SPAWN_PLACE_FULL_HERE="$(spl_spawn_place_full_here)"
+  spl_spawn_place_fill_acked "$all" "$rows"
+  rows="$(spl_spawn_place_p1_hold "$all" "$rows")"
+  rows="$(spl_spawn_place_work_window_hold "$rows")"
+  rows="$(spl_spawn_place_dark_hold "$rows")"
+  spl_spawn_place_tick_start "$1" "${2:-}" "$all" "$rows"
+}
+
+# The rows of ALL somebody is starting: acked, with a placement, not handed to
+# the holder (_h in ROWS), written in the last coming_min minutes. Each holds
+# only itself (its claim is at the hub) and counts as one coming start on its
+# box: its pin, else the box that acked it. SPAWN_PLACE_FILL_ACKED =
+# "<ask id>\t<box>" per row.
+spl_spawn_place_fill_acked() {  # ALL ROWS
+  local id slug by REPLY lines="" who
+  while IFS=$'\t' read -r id slug by; do
+    [[ -n "$id" ]] || continue
+    SPAWN_PLACE_ONLY_BOX="" spl_spawn_place_pin_r "$slug"
+    lines+="$id"$'\t'"${REPLY:-${by##*@}}"$'\n'
+  done < <(jq -r --slurpfile r <(printf '%s' "$2") --argjson s "$(( ${SPAWN_PLACE_FILL_CNF[coming_min]:-10} * 60 ))" '[$r[0][] | select(._h) | .ask_id] as $h
+    | .[] | select(.state == "acked" and (.placement // "") != "" and (.quiet_s // 0) < $s and (.ask_id as $i | $h | index($i) | not))
+    | "\(.ask_id)\t\(.placement | sub("^[^:]*:"; ""))\t\(.acked_by // "?")"' <<<"$1")
+  SPAWN_PLACE_FILL_ACKED="$lines"
+  who="$(jq -r '[.[] | select(.state == "acked" and ._l and (._h | not)) | "\(.ask_id[0:8]) (acked by \(.acked_by // "?") \((.quiet_s // 0) / 60 | floor) min ago)"] | join(", ")' <<<"$2")"
+  [[ -z "$who" ]] || do_log "INFO placing $who: each holds only itself, $(jq '[.[] | select(.state == "queued")] | length' <<<"$2") queued (SPL-9542)"
+}
+
+# The live share for the bands, read once per start of a run.
+spl_spawn_place_fill_share() {
+  local f="${SPAWN_PLACE_RUN_DIR:+$SPAWN_PLACE_RUN_DIR/share}" out
+  if [[ -s "$f" ]]; then cat "$f"; return 0; fi
+  out="$(spl_spawn_share)" || return 1
+  [[ -z "$f" ]] || printf '%s' "$out" >"$f"
+  printf '%s' "$out"
 }
 
 # 0 when some box would take a start now, so another tick is worth its reads.
@@ -190,11 +265,13 @@ spl_spawn_place_fill_over() {  # BOX
 
 # How many lanes started on BOX in the last coming_min minutes: the placer's
 # own (<asks dir>/.place.starts) and every ask of the journal closed "placed:
-# <ID>@<BOX>" since (a hand start, another box's placer), each lane once.
+# <ID>@<BOX>" since (a hand start, another box's placer), each lane once; and
+# every row somebody is starting there now (spl_spawn_place_fill_acked).
 spl_spawn_place_fill_coming() {  # BOX
   local d min="${SPAWN_PLACE_FILL_CNF[coming_min]:-10}" since
   d="$(spool_asks_dir)"; since=$(( $(date +%s) - min * 60 ))
-  { awk -F'\t' -v b="@$1" -v t="$since" '$1 >= t && substr($2, length($2) - length(b) + 1) == b { print $2 }' "$d/.place.starts" 2>/dev/null
+  { awk -F'\t' -v b="$1" '$2 == b { print "ask " $1 }' <<<"${SPAWN_PLACE_FILL_ACKED:-}"
+    awk -F'\t' -v b="@$1" -v t="$since" '$1 >= t && substr($2, length($2) - length(b) + 1) == b { print $2 }' "$d/.place.starts" 2>/dev/null
     find "$d" -maxdepth 1 -name '*.json' -newermt "@$since" -print0 2>/dev/null | xargs -0 -r jq -r --arg b "$1" --argjson t "$since" '
       select(.state == "done" and ((.updated_at // "" | sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch 0) >= $t))
       | .reason // "" | capture("^placed: (?<a>[a-z]-[0-9]{3})@(?<b>[a-z0-9-]+)") | select(.b == $b) | "\(.a)@\(.b)"' 2>/dev/null
@@ -211,6 +288,7 @@ spl_spawn_place_fill_note() {
   printf '%s\t%s\n' "$now" "$(head -1 "$d/.place.agent" 2>/dev/null)" >>"$d/.place.starts"
   [[ -z "${SPAWN_PLACE_FILL_NOW:-}" ]] || printf '%s\t%s\n' "$now" "$SPAWN_PLACE_FILL_NOW" >>"$d/.place.filled"
   SPAWN_PLACE_FILL_NOW=""
+  [[ -z "${SPAWN_PLACE_RUN_DIR:-}" ]] || rm -f "$SPAWN_PLACE_RUN_DIR/share"  # the start changed it
   for f in "$d/.place.starts" "$d/.place.filled"; do
     [[ ! -s "$f" ]] || { awk -F'\t' -v t="$t" '$1 >= t' "$f" >"$f.$$" && mv -f "$f.$$" "$f"; }
   done

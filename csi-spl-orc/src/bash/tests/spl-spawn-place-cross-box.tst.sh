@@ -391,8 +391,8 @@ two; out="$(band 2>&1)"
 [[ "$(launches claim-two)" == 1 && "$(launches claim-one)" == 0 ]] && grep -q "INFO band pick: ask ${C2:0:8} (bug at 0%, queue position 2)" <<<"$out" &&
   pass "6 CONTROL band pick: the unclaimed bug row is placed ahead of the refactor head" || fail "6 band control: $out | $(cat "$T/launch.log")"
 two; out="$(band MID_TICK="$(hand "$C2" ack)" 2>&1)"
-[[ "$(launches claim-two)" == 0 && "$(launches claim-one)" == 0 && "$(field "$C2" state)" == acked ]] && grep -q "INFO band pick: ask ${C2:0:8} (bug at 0%, queue position 2)" <<<"$out" &&
-  pass "6 band pick: the picked row claimed by hand is not placed, and one at a time: nothing else this tick" || fail "6 band claimed: $out | $(cat "$T/launch.log")"
+[[ "$(launches claim-two)" == 0 && "$(launches claim-one)" == 1 && "$(field "$C2" state)" == acked ]] && grep -q "INFO band pick: ask ${C2:0:8} (bug at 0%, queue position 2)" <<<"$out" &&
+  pass "6 band pick: the picked row claimed by hand is not placed, the next row goes this tick (SPL-9542)" || fail "6 band claimed: $out | $(cat "$T/launch.log")"
 two; out="$(band MID_TICK="$(hand "$C2" ack); $(hand "$C2" "done")" 2>&1)"
 [[ "$(launches claim-two)" == 0 && "$(launches claim-one)" == 1 && "$(field "$C2" reason)" == "placed: a-729@box-b" ]] &&
   grep -q "INFO ask ${C2:0:8} left the queue since this tick read it: not placed" <<<"$out" &&
@@ -700,6 +700,19 @@ fresh15; queue15 box-a "$G2" claude hand-box-b-far-row
 out="$(tick box-a "${ENV15[@]}" 2>&1)"
 [[ "$(cat "$T/launch.log")" == "box-a box-b far-row" && "$(field "$G2" state)" == "done" ]] &&
   pass "15e CONTROL the holder still launches a row pinned to box-b there" || fail "15e pin: $out | $(hubrow "$G2") | $(cat "$T/launch.log")"
+
+# 16. SPL-9542: two placers fill at once from one queue: no row starts twice ------
+echo '[]' >"$T/hub/main.json"; : >"$T/launch.log"
+rm -f "$T"/box-?/spool/asks/.place.{wait,last,agent,starts,filled}
+printf '#!/usr/bin/env bash\nexec flock "%s/hub.lock" "%s/bin/hub" "$@"\n' "$T" "$T" >"$T/bin/hub-locked"; chmod +x "$T/bin/hub-locked"
+# shellcheck disable=SC2016 # expanded by the stub, not here
+printf '#!/usr/bin/env bash\necho "BOX $SPOOL_DESK_BOX  load5 1  cpus 25  0%%  x  band 70..85 (box)  idle 90%% mem 40 GB"\necho "pick=$SPOOL_DESK_BOX reason=idle"\n' >"$T/bin/pick16"; chmod +x "$T/bin/pick16"
+for i in 1 2 3 4 5; do for b in box-a box-b; do brief "$b" "two-$i"; done; queue box-b "9542160$i-0000-4000-8000-000000000001" "two-$i" 3600; done
+E16=(ASKS_HUB_CMD="$T/bin/hub-locked" SPAWN_PLACE_PICK_CMD="$T/bin/pick16" SPAWN_PLACE_HOME_MIN=0)
+tick box-a LAUNCH_ID=c-961 "${E16[@]}" >"$T/16a" 2>&1 & tick box-b LAUNCH_ID=c-962 "${E16[@]}" >"$T/16b" 2>&1 & wait
+n="$(awk '{ print $NF }' "$T/launch.log" | sort | uniq -c | awk '{ print $1 }' | sort -u)"
+[[ "$n" == 1 && "$(grep -c '^box-a ' "$T/launch.log")" -gt 0 && "$(grep -c '^box-b ' "$T/launch.log")" -gt 0 && "$(grep -c . "$T/launch.log")" -gt 2 ]] &&
+  pass "16 two placers fill at once from the same five rows: both start lanes, no row twice" || fail "16: $(cat "$T/launch.log") | $(tail -5 "$T/16a") | $(tail -5 "$T/16b")"
 
 echo "spl-spawn-place-cross-box: $fails failure(s)"
 (( fails == 0 ))

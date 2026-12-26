@@ -14,6 +14,9 @@
 #   6. a row the launcher holds is tried once; a failed launch keeps its gap
 #   7. the 10 min line: which rule held the box, once per hour
 #   8. the settings: cnf, 0 = off, a bad value
+#   9. one read, several starts: the slow reads once a run; what changed since
+#      (a priority 1 row, a row that left or moved, the box) counts at each start
+#  10. an acked row holds only itself, and counts as load that is coming
 # RED control: PLACE_FUNC=<origin/master's spl-spawn-place.func.sh, copied into
 # src/bash/run so its siblings load>.
 #------------------------------------------------------------------------------
@@ -43,7 +46,7 @@ ago() { touch -d "@$(( $(date +%s) - $1 ))" "$2"; }
 launched() { echo "c-900@box-a" >"$A/.place.agent"; ago "$1" "$A/.place.last"; ago "$1" "$A/.place.agent"; }
 
 run() {  # [env...]: one run of the placer; $T/took = "<ask> <box>" per launch
-  : >"$T/took"
+  : >"$T/took"; : >"$T/calls"
   env SPOOL_ROOT="$T/spool" SPOOL_ASKS_DIR="$A" PROJ_PATH="$PROJ_ROOT" APP_PATH="$T" SPAWN_SHARE_DISPATCH=c-002@box-a \
     RHYTHM_NOW=2026-01-15T12:00Z PLACE_FUNC="$PLACE_FUNC" SPAWN_PLACE_BRIEF_DIR="$T/briefs" T="$T" A="$A" ASKS_BOX=box-a LANE_BOX=box-a \
     LIVE="$LIVE" WIN="${WIN:-12}" "$@" bash -c '
@@ -60,7 +63,7 @@ run() {  # [env...]: one run of the placer; $T/took = "<ask> <box>" per launch
     spl_spawn_share() { return 1; }
     spl_lane_spool() { [[ "$1 $2" != "box-stats list" ]] || jq -n --argjson l "$LIVE" "{rows: [{box: \"box-b\", at: \"2026-01-01T00:00:00Z\", agents_live: \$l}]}"; }
     spl_spawn_place_windows() { echo $(( WIN + $(wc -l <"$T/took") )); }
-    spl_spawn_place_pick_out() {  # the cordons are read live, as the real pick does
+    [[ -n "${REAL_PICK:-}" ]] || spl_spawn_place_pick_out() {  # the cordons are read live, as the real pick does
       local l u; while IFS= read -r l; do
         set -- $l; u="$(spl_box_cordon_active | jq -r --arg b "${2:-}" ".[\$b] // empty | todate")"
         [[ "$1" != BOX || -z "$u" ]] || l="${l/ (box)/ (box)  CORDONED (until $u)}"; printf "%s\n" "$l"; done <"$T/pick"; }
@@ -72,6 +75,8 @@ run() {  # [env...]: one run of the placer; $T/took = "<ask> <box>" per launch
     spl_spawn_place_seat_alarm() { :; }; spl_spawn_after_alarm() { :; }; spl_spawn_place_dark_alarm() { :; }
     for f in paused_hold work_window_hold home_hold review_vendor agy_hold away_hold pin_hold agy_box_hold dark_hold after_hold; do
       eval "spl_spawn_place_$f() { printf %s \"\$1\"; }"; done
+    for f in spl_spawn_group_feed spl_spawn_brief_fetch spl_spawn_place_acked_free spl_spawn_after_alarm spl_spawn_place_pin_hold spl_spawn_place_agy_hold spl_spawn_place_after_hold; do
+      eval "_n_$(declare -f $f)"; eval "$f() { echo $f >>\"\$T/calls\"; _n_$f \"\$@\"; }"; done
     spl_spawn_place_band_sample() { :; }; spl_spawn_place_burn_hub() { :; }; spl_spawn_place_gap_sample() { return 1; }
     spl_spawn_place_seat_take() { return 1; }; spl_spawn_place_preempt_take() { return 1; }
     spl_spawn_place_take() {  # a launch as spl_spawn_place_launch leaves it
@@ -80,6 +85,7 @@ run() {  # [env...]: one run of the placer; $T/took = "<ask> <box>" per launch
       echo "$id $b" >>"$T/took"; touch "$A/.place.last"
       [[ " ${BREAK:-} " != *" $id "* ]] || { touch -d "1 hour ago" "$A/.place.agent"; return 0; }
       jq -c --arg i "$id" "[.[] | select(.ask_id != \$i)]" "$T/q.json" >"$T/q2" && mv "$T/q2" "$T/q.json"
+      [[ -z "${THEN:-}" ]] || { jq -c "$THEN" "$T/q.json" >"$T/q2" && mv "$T/q2" "$T/q.json"; }  # the queue changes during the start
       n="$(cat "$T/n" 2>/dev/null || echo 100)"; echo $((n + 1)) >"$T/n"
       echo "c-$n@$b" >"$A/.place.agent"; spl_spawn_place_gap_arm; }
     do_spl_spawn_place' _ "$PROJ_ROOT" >"$T/out" 2>&1
@@ -186,6 +192,39 @@ if command -v yq >/dev/null; then
   c="$(yq -o=json -I=0 '.env.box.fleet_load.fill' "$PROJ_ROOT/../csi-spl-cnf/csi-spl/all.env.yaml")"
   [[ "$c" == '{"starts_per_tick":3,"load_per_start":2,"coming_min":10,"alarm_min":10,"alarm_gap_min":60}' ]] && pass "8 the repo's cnf carries the five settings" || fail "8 cnf $c"
 else echo "SKIP: 8 cnf (no yq)"; fi
+
+# 9. one read, several starts ----------------------------------------------------------
+printf '#!/usr/bin/env bash\necho pick >>"%s/calls"; cat "%s/pick"\n' "$T" "$T" >"$T/pickcmd"; chmod +x "$T/pickcmd"
+reset; five; picks "$(box box-a 2 25 70..85)"; run REAL_PICK=1 SPAWN_PLACE_PICK_CMD="$T/pickcmd"
+is "9 three starts in one run" "r1 box-a,r2 box-a,r3 box-a"
+n="$(sort "$T/calls" | uniq -c | awk '{ printf "%s%s", (NR > 1 ? " " : ""), $1 }')"
+[[ "$n" == "2 1 1 1 1 1 1 1" ]] && pass "9 and the slow reads ran once, not once per start (the box pick once with and once without a vendor)" || fail "9 slow reads: $(sort "$T/calls" | uniq -c | tr '\n' ' ')"
+reset; five; picks "$(box box-a 2 25 70..85)"; run THEN='[{ask_id: "p9", state: "queued", class: "bug", priority: 1, placement: "claude:lane-p9", enqueued_at: "p9", position: 1, queue_len: 5}] + map(select(.ask_id != "p9"))'
+is "9 a priority 1 row comes during the first start: no lower row starts after it" "r1 box-a"
+run; [[ "$(took)" == "p9 box-a,"* ]] && pass "9 and it goes first in the next run" || fail "9 next run"
+reset; five; picks "$(box box-a 2 25 70..85)"; run THEN='map(select(.ask_id != "r2") | if .ask_id == "r3" then .placement = "claude:hand-box-b-x" else . end)'
+is "9 a row that left the queue or was placed anew since the read is not started" "r1 box-a,r4 box-a,r5 box-a"
+reset; five; picks "$(box box-a 2 25 70..85)"; run THEN='map(if .ask_id == "r5" then .priority = 1 else . end)'
+is "9 a waiting row raised to priority 1 meanwhile goes next" "r1 box-a,r5 box-a,r2 box-a"
+look() {  # FILL_NOW: the last look on box-a, with the run's old pick kept
+  mkdir -p "$T/run"; printf 'BOX old\npick=box-a\n' >"$T/run/pick:claude:0::"
+  env SPOOL_ASKS_DIR="$A" T="$T" ASKS_BOX=box-a SPAWN_PLACE_RUN_DIR="$T/run" SPAWN_PLACE_PICK_CMD="$T/pickcmd" SPAWN_PLACE_FILL_NOW="$1" PLACE_FUNC="$PLACE_FUNC" bash -c '
+    do_log() { printf "%s\n" "$*"; }; source "$1/src/bash/features/spawn-agents/lib/spool-asks.inc.sh"; source "$PLACE_FUNC"
+    spl_spawn_q_op() { echo "op $1"; }; spl_spawn_place_reading() { echo load; }; spl_spawn_place_fill_cnf
+    spl_spawn_place_last_look c-001@box-a r1 claude 0 "" box-a' _ "$PROJ_ROOT" >"$T/out" 2>&1; }
+reset; : >"$T/took"; picks "$(box box-a 19 25 70..85)"; look box-a
+[[ $? == 0 ]] && grep -q "not under its load band any more" "$T/out" && grep -q "BOX box-a" "$T/run/pick:claude:0::" && pass "9 the last look reads the box anew: in its band by now, the filled start holds" || fail "9 last look"
+look ""; [[ $? == 1 ]] && pass "9 CONTROL a start that is not the fill's goes on" || fail "9 last look control"
+
+# 10. acked rows -----------------------------------------------------------------------
+acked() { jq -n -c --arg p "$1" --arg by "$2" --argjson q "${3:-60}" '{ask_id: "k1", state: "acked", class: "bug", priority: 2, placement: $p, enqueued_at: "k1", acked_by: $by, quiet_s: $q}'; }
+reset; q "$(acked claude:lane-k c-009@box-b)" "$(row r1 2)" "$(row r2 2)"; picks "$(box box-a 2 25 70..85)"; run
+is "10 a row another box is starting holds only itself: the others start, it does not" "r1 box-a,r2 box-a"
+grep -q "INFO placing k1 (acked by c-009@box-b 1 min ago): each holds only itself, 2 queued" "$T/out" && pass "10 the log names it" || fail "10 log"
+reset; q "$(acked claude:lane-k c-009@box-a)" "$(row r1 2)" "$(row r2 2)"; picks "$(box box-a 14 25 70..85)"; run
+is "10 a start by hand here still in progress counts as coming: one start, not two" "r1 box-a"
+reset; q "$(acked claude:lane-k c-009@box-a 700)" "$(row r1 2)" "$(row r2 2)"; picks "$(box box-a 14 25 70..85)"; run
+is "10 CONTROL the same row acked 11 min ago does not" "r1 box-a,r2 box-a"
 
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }

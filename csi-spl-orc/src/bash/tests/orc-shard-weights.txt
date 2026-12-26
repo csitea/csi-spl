@@ -10,8 +10,11 @@
 # listed, 765 s measured; spl-spawn-queue 156 s listed, 413 s measured), and
 # the largest shard summed 10.7 .. 17.0 % over the mean. Before refreshing,
 # see the drift with `run-all-tests.sh --check-weights <f>`.
-# spl-review-go 294 (SPL-9478) is an estimate: 401 s on a box (n = 1) x 765 / 1041,
-# the GitHub and box times it had before.
+# Refreshed since, by SPL-9478 (2026-12-26): spl-review-go 294 -> 610,
+# spl-land-train 76 -> 408, tf-runner-make-path 73 -> 160, wd-situations-stuck
+# 59 -> 138, enc-cache-writers 188 -> 91: each the median of the n = 4 green
+# k/5 runs whose tree has the smaller spl-review-go load: 51885817473,
+# 51890861329, 51892231055, 51894224651 (spl-review-go 474, 696, 527, 693 s).
 * 8
 adhoc-harvest-actions.tst.sh 76
 agent-caps-set.tst.sh 31
@@ -204,7 +207,7 @@ doctree-media-put-bulk.tst.sh 1
 doctree-move-node-verb.tst.sh 2
 doctree-wiki-map.tst.sh 3
 domain-verify.tst.sh 0
-enc-cache-writers.tst.sh 188
+enc-cache-writers.tst.sh 91
 enc-dirs-untouched.tst.sh 0
 example-ws-caps.tst.sh 10
 export-constitution-coding-standards.tst.sh 1
@@ -610,7 +613,7 @@ spl-land-lock.tst.sh 26
 spl-land-queue.tst.sh 10
 spl-land-slot.tst.sh 24
 spl-land-train-phase.tst.sh 24
-spl-land-train.tst.sh 76
+spl-land-train.tst.sh 408
 spl-lane-behind.tst.sh 1
 spl-lane-console.tst.sh 8
 spl-lane-end-post.tst.sh 148
@@ -692,7 +695,7 @@ spl-registry-dead-sweep.tst.sh 4
 spl-release-notes-lag-alarm.tst.sh 26
 spl-review-go-dashed-box.tst.sh 2
 spl-review-go-lander.tst.sh 3
-spl-review-go.tst.sh 294
+spl-review-go.tst.sh 610
 spl-review-line-check.tst.sh 168
 spl-review-ready.tst.sh 4
 spl-review-split.tst.sh 2
@@ -841,7 +844,7 @@ tf-destroy-make-dry-run.tst.sh 23
 tf-import-existing.tst.sh 2
 tf-plan-ref.tst.sh 62
 tf-runner-firebase-pinned.tst.sh 0
-tf-runner-make-path.tst.sh 73
+tf-runner-make-path.tst.sh 160
 tmp-scratch-sweep.tst.sh 58
 tmux-close-window.tst.sh 38
 topic-delete.tst.sh 20
@@ -893,7 +896,7 @@ wd-restart-seed-stable-paths.tst.sh 2
 wd-s2-login-stale.tst.sh 0
 wd-self-update.tst.sh 119
 wd-situations-limits.tst.sh 45
-wd-situations-stuck.tst.sh 59
+wd-situations-stuck.tst.sh 138
 wd-situations.tst.sh 67
 wd-snapshot-cnf.tst.sh 2
 wd-start-race.tst.sh 19

@@ -35,7 +35,11 @@
 #      lane root: a review run takes the kept place at once; (b) a live one
 #      (its push-master lock in /proc/locks): the review waiter leaves it and
 #      a land waiter after it goes first; (c) so does one in .retired/ today;
-#      (d) no lane root (cannot be read): the reserve holds; (e) N=3, R=2:
+#      (d) no lane root (cannot be read): the reserve holds; (d2) so it does
+#      while a held lock is behind a push-master, lifetime, lane or .retired
+#      folder this user cannot enter; CONTROL: lent with that folder open and
+#      no lock held, with a folder missing, and with an unreadable folder that
+#      is no lane's; (e) N=3, R=2:
 #      one lent place per box, the next review waiter waits
 #   RED CONTROL: GATE_SLOT_LIB=<the lib before SPL-7731> -> 1 and 2 FAIL
 #   (the land waiter waits behind the three earlier tickets);
@@ -43,6 +47,7 @@
 #   GATE_SLOT_LIB=<the lib before SPL-8230> -> 8 FAILs (r takes the free slot).
 #   GATE_SLOT_LIB=<the lib before SPL-8853> -> 7b FAILs (refused early).
 #   GATE_SLOT_LIB=<the lib before SPL-9526> -> 10a and 10e FAIL (never lent).
+#   GATE_SLOT_LIB=<the lib of 55c806d22> -> the unreadable cases of 10d2 FAIL.
 #------------------------------------------------------------------------------
 # test-timeout: 180
 set -uo pipefail
@@ -56,7 +61,8 @@ fails=0
 pids=()
 tmp_dir
 # every process this test starts is stopped by its recorded pid, never a pattern
-trap 'kill "${pids[@]}" 2>/dev/null; rm -rf "$T"' EXIT
+shut=() # folders a case makes unreadable: opened again before the cleanup
+trap 'kill "${pids[@]}" 2>/dev/null; chmod 755 "${shut[@]}" 2>/dev/null; rm -rf "$T"' EXIT
 export SPL_GATE_SLOT_DIR="$T/slots" SPL_GATE_SLOT_POLL=0.1 SPL_GATE_SLOTS=1
 mkdir -p "$T/push"; echo tok-1 >"$T/push/push.token"
 LAND=(SPL_GATE_SLOT_PRIO=land SPL_PUSH_MASTER_TOKEN=tok-1 SPL_PUSH_MASTER_STATE="$T/push")
@@ -320,6 +326,28 @@ waiter 10d r SPL_GATE_SLOT_LANE_ROOT="$T/no-such-root"
 logs 10d-r 'kept for land turns' && pass "10d: the signal cannot be read: the reserve holds" || fail "10d: r's line: $(cat "$T/10d-r.log")"
 touch "$T/h10a.go"
 wait_event 20 count 10d 1 || fail "10d: r never got a slot"
+# 10d2: a folder on the way to a held lock cannot be entered: the reserve
+# holds (rc 0); the same tree with no lock held, or no such folder, lends (1)
+released() { SPL_GATE_SLOT_LANE_ROOT="$T/shut" bash -c '. "$1"; _gs_land_released "$2"; echo $?' _ "$LIB" "$SPL_GATE_SLOT_DIR"; }
+S="$T/shut"; R="$S/.retired/c-005.$(date -u +%Y%m%dT%H%M%SZ)"
+mkdir -p "$S/c-004/lifetime/push-master" "$R/lifetime/push-master" "$S/c-006/lifetime" "$S/c-007" "$S/salvage"
+touch "$S/c-004/lifetime/push-master/lock" "$R/lifetime/push-master/lock"
+chmod 000 "$S/salvage"; shut+=("$S/salvage")
+[[ "$(released)" == 1 ]] && pass "10d2: control: no lock held, folders missing, an unreadable folder that is no lane's: lent" \
+  || fail "10d2: control: not lent, rc $(released)"
+shut_case() { # <lock> <folder>...: rc 0 with each folder shut while the lock is held
+  local lk="$1" p rc; shift
+  push_lock "$lk"
+  for p in "$@"; do
+    shut+=("$p"); chmod 000 "$p"; rc="$(released)"; chmod 755 "$p"
+    [[ "$rc" == 0 ]] && pass "10d2: unreadable ${p#"$S"/}: the reserve holds" || fail "10d2: unreadable ${p#"$S"/}: lent, rc $rc"
+  done
+  touch "$lk.go"
+  wait_event 20 flock -n "$lk" true || fail "10d2: $lk was never released"
+}
+shut_case "$S/c-004/lifetime/push-master/lock" "$S/c-004/lifetime/push-master" "$S/c-004/lifetime" "$S/c-004"
+shut_case "$R/lifetime/push-master/lock" "$R/lifetime/push-master" "$S/.retired"
+[[ "$(released)" == 1 ]] && pass "10d2: control: every folder open again, no lock held: lent" || fail "10d2: control: not lent at the end"
 # 10e: one lent place per box: N=3, R=2, one review holder, a second takes
 # the one lent place, a third waits
 export SPL_GATE_SLOTS=3 SPL_GATE_SLOT_LAND_RESERVE=2 SPL_GATE_SLOT_DIR="$T/slots10e"

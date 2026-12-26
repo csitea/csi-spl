@@ -412,16 +412,31 @@ _gs_live() {
 # lock (<lane root>/<id>/lifetime/push-master/lock, also one moved to
 # .retired/ today or yesterday, UTC) that a process holds in /proc/locks. It
 # never takes that lock: a start that found it taken would refuse its push.
+# "Cannot be read" is also a folder on the way (.retired, a lane's own folder,
+# its lifetime or push-master) this user cannot enter: the gate runs as more
+# than one OS user. One that is not there, or goes away meanwhile, is skipped;
+# so is an unreadable folder of the root that is not named for a lane.
 _gs_land_released() {
-  local root locks d dev ino
+  local root locks d p dev ino rx='^([a-z]-[0-9]{3}([.].*)?|lifetime|push-master)$'
   root="$(_gs_lane_root "$1")"
   [[ -n "$root" && -d "$root" && -r "$root" && -x "$root" ]] || return 0
+  p="$root/.retired"
+  [[ ! -d "$p" || ( -r "$p" && -x "$p" ) ]] || return 0
   locks="$(cat /proc/locks 2>/dev/null)" || return 0
-  local -a ds=("$root"/*/lifetime/push-master "$root"/.retired/*."$(date -u +%Y%m%d)"T*Z/lifetime/push-master
-    "$root"/.retired/*."$(date -u -d yesterday +%Y%m%d 2>/dev/null)"T*Z/lifetime/push-master)
+  local -a ds=("$root"/* "$p"/*."$(date -u +%Y%m%d)"T*Z "$p"/*."$(date -u -d yesterday +%Y%m%d 2>/dev/null)"T*Z)
   for d in "${ds[@]}"; do
-    [[ -e "$d/lock" ]] || continue
-    read -r dev ino < <(stat -L -c '%Hd:%Ld %i' "$d/lock" 2>/dev/null) && [[ -n "$ino" ]] || return 0
+    for p in "$d" "$d/lifetime" "$d/lifetime/push-master"; do
+      [[ -d "$p" ]] || continue 2
+      [[ -x "$p" ]] && continue
+      [[ "${p##*/}" =~ $rx && -d "$p" ]] && return 0
+      continue 2
+    done
+    p+=/lock
+    [[ -e "$p" ]] || continue
+    if ! read -r dev ino < <(stat -L -c '%Hd:%Ld %i' "$p" 2>/dev/null) || [[ -z "$ino" ]]; then
+      [[ -e "$p" ]] && return 0
+      continue
+    fi
     printf -v dev '%02x:%02x' "${dev%%:*}" "${dev##*:}"
     [[ "$locks" == *" $dev:$ino "* ]] && return 0
   done

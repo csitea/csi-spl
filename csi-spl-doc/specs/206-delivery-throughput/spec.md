@@ -2294,8 +2294,9 @@ no hub call: a live push worker, i.e. a `push-master/lock` under the spool
 root's lanes (or one moved to `.retired/` today or yesterday, UTC) that a
 process holds in `/proc/locks`; the lock is never taken, only read. With no
 such worker a non-land waiter may take ONE kept place (non-land holders up
-to N - R + 1); with one, or when the signal cannot be read, the reserve
-holds as before. The cost: a landing released just after the loan waits
+to N - R + 1); with one, or when the signal cannot be read (also when the
+gate's OS user cannot enter `.retired/`, a lane's folder, its `lifetime` or
+its `push-master`), the reserve holds as before. The cost: a landing released just after the loan waits
 for that run to end or give its slot back (SPL-9449), as for any held slot.
 `_gs_land_released`, `_gs_reserve_full` in
 `csi-spl-iac/lib/bash/funcs/gate-slot.func.sh`; test

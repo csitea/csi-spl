@@ -4,20 +4,21 @@
 # @description "Priority-1 preemption", row B16a, case C413; owner HUM-10 t1
 # @description 45c362c9 msg 1eeb0f9a: "by even pausing prio-04 and prio-05
 # @description already running lanes"; poll 5c77d515 A; poll 42eb27c6 Q8 = A,
-# @description msg 9b05df65). A queued priority 1 ask that a capacity hold keeps
+# @description msg 9b05df65; t1 2bd9d9df msg 98ac9978 "even pauses prio
+# @description 2,3,4,5 lanes", SPL-9584). A queued priority 1 ask that a capacity hold keeps
 # @description out names the running lane that would make room for it:
-# @description   eligible: a live worker lane of priority 5, 4 or 3 (a lane
+# @description   eligible: a live worker lane of priority 5, 4, 3 or 2 (a lane
 # @description     with no priority is 3), on BOX when one is named
-# @description   protected, never picked: priority 1 or 2, a role seat, a
+# @description   protected, never picked: priority 1, a role seat, a
 # @description     human hold (.human-hold, do_spl_wd_hold), a lane mid-push or
 # @description     mid pre-push gate (ROTATE_LANE_GATE_RE), a lane whose work
 # @description     was ACCEPTED, and a lane on another box (its hold, gate and
 # @description     ACCEPTED are read on its own box only)
-# @description   order (Q8 = A): every non-review lane 5 -> 4 -> 3 before any
-# @description     review seat (a -reviewer slug, or an R7 review row) 5 -> 4
-# @description     -> 3; with no BOX the box with the higher load first; an
+# @description   order (Q8 = A): every non-review lane 5 -> 4 -> 3 -> 2 before
+# @description     any review seat (a -reviewer slug, or an R7 review row) 5 ->
+# @description     4 -> 3 -> 2; with no BOX the box with the higher load first; an
 # @description     idle pane before a busy one; the youngest first
-# @description   none eligible: INFO "prio-1 preemption: no eligible prio 3..5
+# @description   none eligible: INFO "prio-1 preemption: no eligible prio 2..5
 # @description     victim" and ONE blocker per ask to the dispatch lease holder
 # @description DRY_RUN=1 (the default, row B16a) prints the pick and pauses
 # @description nothing. DRY_RUN=0 (row B16b, Q7 = A, case C414a) pauses it, with
@@ -88,7 +89,7 @@ do_spl_lane_preempt() {
     facts="$(jq -c --arg i "$id" --arg w "pause called off ($PREEMPT_WHY)" '.[$i].protect = $w' <<<"$facts")"
     tries=$((tries + 1)); (( tries < ${PREEMPT_TRIES:-3} )) || break
   done
-  do_log "INFO prio-1 preemption: no eligible prio 3..5 victim for ask ${ask:0:8}${box:+ on $box} ($(spl_lane_preempt_why "$lanes" "$facts" "$box"))"
+  do_log "INFO prio-1 preemption: no eligible prio 2..5 victim for ask ${ask:0:8}${box:+ on $box} ($(spl_lane_preempt_why "$lanes" "$facts" "$box"))"
   spl_lane_preempt_none_note "$ask" "$box" "$(spl_lane_preempt_why "$lanes" "$facts" "$box")"
   [[ "${DRY_RUN:-1}" == 1 ]] || return 2
   return 0
@@ -404,7 +405,7 @@ spl_lane_preempt_pick() {  # LANES FACTS BOX LOADS
   local loads="${4:-}"
   [[ -n "$loads" ]] || loads='{}'
   jq -r --argjson f "$2" --arg b "$3" --argjson l "$loads" "$(spl_lane_preempt_jq)"'
-    [.[] | select(.state == "live" and (.role_seat | not) and lprio >= 3)
+    [.[] | select(.state == "live" and (.role_seat | not) and lprio >= 2)
      | select($b == "" or .agent_box == $b)
      | $f[.agent_id] as $x | select($x != null and ($x.protect // "") == "")
      | . + {_r: (if review then 1 else 0 end), _p: lprio, _l: ($l[.agent_box] // 0), _i: (if $x.idle then 0 else 1 end)}]
@@ -417,7 +418,7 @@ spl_lane_preempt_pick() {  # LANES FACTS BOX LOADS
 spl_lane_preempt_why() {  # LANES FACTS BOX
   jq -r --argjson f "$2" --arg b "$3" "$(spl_lane_preempt_jq)"'
     [.[] | select(.state == "live") | select($b == "" or .agent_box == $b)
-     | if .role_seat then "role seat" elif lprio < 3 then "priority \(lprio)"
+     | if .role_seat then "role seat" elif lprio < 2 then "priority \(lprio)"
        elif $f[.agent_id] == null then "on another box" else $f[.agent_id].protect end]
     | group_by(.) | map("\(length) \(.[0])") | if length == 0 then "no live lane" else join(", ") end' <<<"$1"
 }
@@ -429,6 +430,6 @@ spl_lane_preempt_none_note() {  # ASK BOX WHY
   grep -qxF "$1" "$f" 2>/dev/null && return 0
   to="$(spl_spawn_place_dispatch 2>/dev/null)"
   [[ -n "$to" ]] || { do_log "WARN prio-1 preemption: no dispatch holder to tell about ask ${1:0:8}"; return 0; }
-  spl_spawn_q_send "${AGENT_ID:-orchestrator}" "$to" blocker spawn-queue "**SPAWN QUEUE: priority 1 ask ${1:0:8} waits on a capacity hold${2:+ on $2} and no running lane can make room** (spec 150 3.4.1, row B16a): no eligible priority 3..5 lane ($3). Free a slot, or lift the hold. The queue: \`./run -a do_spl_spawn_queue\`." || return 0
+  spl_spawn_q_send "${AGENT_ID:-orchestrator}" "$to" blocker spawn-queue "**SPAWN QUEUE: priority 1 ask ${1:0:8} waits on a capacity hold${2:+ on $2} and no running lane can make room** (spec 150 3.4.1, row B16a): no eligible priority 2..5 lane ($3). Free a slot, or lift the hold. The queue: \`./run -a do_spl_spawn_queue\`." || return 0
   printf '%s\n' "$1" >>"$f"
 }

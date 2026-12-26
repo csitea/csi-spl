@@ -349,7 +349,7 @@
 # @param SPAWN_PLACE_CLAIM_MIN (optional) - minutes an acked row whose lane the fleet lane map does not show holds the line before it goes back in line (SPL-9543), default 10
 # @param SPAWN_PLACE_MAP_CMD (optional) - replaces `lane-map.sh --json` for the acked-row read (tests)
 # @param SPAWN_PLACE_GAP_MIN (optional) - minutes between two placements at most (the ceiling), default 10
-# @param SPAWN_PREEMPT (optional) - dry (default, until the owner turns it live; the resume, row B16c, re-queues a paused lane): only names the victim; live: a priority 1 head on a window-ceiling or load hold pauses one priority 3..5 lane of this box (spec 150 3.4.1, row B16b); off: neither
+# @param SPAWN_PREEMPT (optional) - dry (default, until the owner turns it live; the resume, row B16c, re-queues a paused lane): only names the victim; live: a priority 1 head on a window-ceiling or load hold pauses one priority 2..5 lane of this box (spec 150 3.4.1, row B16b); off: neither
 # @param SPAWN_PREEMPT_COOLDOWN_MIN (optional) - minutes a resumed lane (<spool>/<id>/lifetime/resumed, written by the resume, row B16c) cannot be paused again, default 5; one priority 1 ask pauses at most one lane, ever
 # @param SPAWN_PLACE_HOLD_TRIES (optional) - rows one tick tries while the launcher answers HOLD (SPL-4265), default 5
 # @param SPAWN_PLACE_DARK_RETRY_MIN (optional) - minutes before a box that gave no reply is tried again (SPL-5143), default 30
@@ -1744,10 +1744,11 @@ spl_spawn_place_preempt_take() {  # HOLDER HEAD ROWS WHY
 
 # 3a. PRIORITY-1 PREEMPTION (spec 150 section 3.4.1, row B16b, case C414a;
 # owner HUM-10 t1 45c362c9 msg 1eeb0f9a "by even pausing prio-04 and prio-05
-# already running lanes", poll 5c77d515 A; poll 42eb27c6 Q7 = A). When HEAD
+# already running lanes", poll 5c77d515 A; poll 42eb27c6 Q7 = A; t1 2bd9d9df
+# msg 98ac9978 "even pauses prio 2,3,4,5 lanes", SPL-9584). When HEAD
 # is at effective priority 1 (its own, its discussion's, or a ci row) and WHY
 # is a capacity hold (the agent window ceiling or the fleet load target; not
-# the gap, not an uncountable window list), pauses one running priority 3..5
+# the gap, not an uncountable window list), pauses one running priority 2..5
 # lane of this box (do_spl_lane_preempt DRY_RUN=0, PREEMPT_BOX = this box),
 # then the caller re-checks room with SPAWN_PLACE_GAP_MIN=0: the launch skips
 # the gap. At most ONE pause per ask, ever (spec 150 3.4.1 Trigger; <asks
@@ -1769,7 +1770,7 @@ spl_spawn_place_preempt() {  # HEAD WHY [HOLDER]
   if (( last > 0 )); then
     do_log "INFO priority 1 head: ask ${ask:0:8} already paused a lane at $(date -u -d "@$last" +%FT%TZ); at most one pause per ask (spec 150 3.4.1)"; return 1
   fi
-  do_log "INFO priority 1 head: ask ${ask:0:8} waits on a capacity hold ($2): pausing a priority 3..5 lane (spec 150 3.4.1, SPAWN_PREEMPT=$mode)"
+  do_log "INFO priority 1 head: ask ${ask:0:8} waits on a capacity hold ($2): pausing a priority 2..5 lane (spec 150 3.4.1, SPAWN_PREEMPT=$mode)"
   out="$(PREEMPT_ASK="$ask" PREEMPT_BOX="$ASKS_BOX" PREEMPT_FROM="${3:-}" PREEMPT_TOPIC="$(jq -r '.discussion // .topic // ""' <<<"$1")" \
     DRY_RUN="$([[ "$mode" == live ]] && echo 0 || echo 1)" do_spl_lane_preempt)" || rc=$?
   if [[ "$mode" != live ]]; then

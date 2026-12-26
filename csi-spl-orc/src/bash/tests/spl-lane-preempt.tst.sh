@@ -2,16 +2,21 @@
 #------------------------------------------------------------------------------
 # Purpose: spec 150 row B16a (section 3.4.1 "Priority-1 preemption", case
 #          C413; owner HUM-10 t1 45c362c9 msg 1eeb0f9a, poll 5c77d515 A; poll
-#          42eb27c6 Q8 = A, msg 9b05df65). do_spl_lane_preempt, the dry run:
-#   1. order: a non-review lane 5 -> 4 -> 3 before ANY review seat (a
+#          42eb27c6 Q8 = A, msg 9b05df65; t1 2bd9d9df msg 98ac9978 "even
+#          pauses prio 2,3,4,5 lanes", SPL-9584). do_spl_lane_preempt, the
+#          dry run:
+#   1. order: a non-review lane 5 -> 4 -> 3 -> 2 before ANY review seat (a
 #      priority 3 coding lane before a priority 5 review seat); review seats
-#      5 -> 4 -> 3 only when no non-review lane is eligible
-#   2. protected, never picked: priority 1 and 2, a role seat, a human hold,
+#      5 -> 4 -> 3 -> 2 only when no non-review lane is eligible. Priority 2
+#      (SPL-9584): only priority 2 lanes run, the youngest idle one is
+#      picked; a priority 3 lane goes before a priority 2 one; a priority 1
+#      lane is never picked (the control)
+#   2. protected, never picked: priority 1, a role seat, a human hold,
 #      a lane mid-push or gate, an ACCEPTED lane, a lane of another box, a
 #      queued or paused row
 #   3. ties: an idle pane before a busy one, then the youngest; with no box
 #      the box with the higher load first; PREEMPT_BOX keeps to that box
-#   4. none eligible: INFO "no eligible prio 3..5 victim" and ONE blocker to
+#   4. none eligible: INFO "no eligible prio 2..5 victim" and ONE blocker to
 #      the dispatch holder per ask (none on the second run)
 #   5. a bad DRY_RUN and a bad PREEMPT_ASK are refused
 #   6. row B16b, case C414a, DRY_RUN=0 (Q7 = A): the lane gets the PAUSED
@@ -35,7 +40,8 @@
 #      5) is immune, an older stamp is not; a gate that starts during the wip
 #      push calls the pause off (no paused.json, no close; R7 c-286 N2)
 # RED controls: the picker with the review order dropped (sort by priority
-# first) fails case 1; the pause without do_spl_lane_wip_push, or without
+# first) fails case 1; the picker at lprio >= 3 (origin/master before
+# SPL-9584) fails the priority 2 cases of case 1; the pause without do_spl_lane_wip_push, or without
 # paused.json, fails case 6; the re-check without SPAWN_PLACE_GAP_MIN=0
 # fails case 7.
 #------------------------------------------------------------------------------
@@ -110,18 +116,38 @@ lanes "$(lane r3 3 boxa 100 "$REV")" "$(lane r4-reviewer 4)"
 run; [[ "$(victim)" == r4-reviewer@boxa ]] && pass "1 a -reviewer slug is a review seat, 4 before 3" || fail "1 r4: $(cat "$T/out")"
 lanes "$(lane n0 0 | jq -c 'del(.priority)')"; hb n0 idle
 run; [[ "$(victim)" == n0@boxa ]] && grep -q "priority 3" "$T/out" && pass "1 a lane with no priority counts as 3" || fail "1 none: $(cat "$T/out")"
+# Priority 2 (SPL-9584, owner t1 2bd9d9df msg 98ac9978).
+hb q2 idle
+lanes "$(lane q2 2)"
+run; [[ "$(victim)" == q2@boxa ]] && grep -q "priority 2, worker" "$T/out" && pass "1 only a priority 2 lane runs, a priority 1 ask is held: that lane is the victim" || fail "1 p2 only: $(cat "$T/out")"
+hb q2old idle; hb q2busy busy
+lanes "$(lane q2old 2 boxa 900)" "$(lane q2busy 2 boxa 10)" "$(lane q2 2 boxa 100)"
+run; [[ "$(victim)" == q2@boxa ]] && pass "1 only priority 2 lanes run: the youngest idle one is picked" || fail "1 p2 youngest idle: $(cat "$T/out")"
+hb w3 idle
+lanes "$(lane q2 2 boxa 1)" "$(lane w3 3 boxa 900)"
+run; [[ "$(victim)" == w3@boxa ]] && pass "1 a priority 3 and a priority 2 lane run: the priority 3 lane is picked" || fail "1 p3 before p2: $(cat "$T/out")"
+hb r2-reviewer idle
+lanes "$(lane r2-reviewer 2)" "$(lane r5 5 boxa 100 "$REV")" "$(lane q2 2)"
+run; [[ "$(victim)" == q2@boxa ]] && pass "1 a priority 2 worker before a priority 5 review seat" || fail "1 p2 worker: $(cat "$T/out")"
+lanes "$(lane r2-reviewer 2)" "$(lane r5 5 boxa 100 "$REV")"
+run; [[ "$(victim)" == r5@boxa ]] && pass "1 review seats: 5 before 2" || fail "1 r5 before r2: $(cat "$T/out")"
+lanes "$(lane r2-reviewer 2)"
+run; [[ "$(victim)" == r2-reviewer@boxa ]] && pass "1 a priority 2 review seat, last of all" || fail "1 r2: $(cat "$T/out")"
+hb p1 idle
+lanes "$(lane p1 1)"
+run; [[ -z "$(victim)" ]] && grep -q "no eligible prio 2..5 victim" "$T/out" && grep -q "1 priority 1" "$T/out" && pass "1 control: a priority 1 lane is never picked" || fail "1 p1 control: $(cat "$T/out")"
 
 # 2. protections
 reset
-for i in p1 p2 rs hh gt ac qd; do hb "$i" idle; done
+for i in p1 rs hh gt ac qd; do hb "$i" idle; done
 mkdir -p "$T/spool/ac/archive"; printf '{"v":1,"body":"ACCEPTED sha abc"}' >"$T/spool/ac/archive/m.json"
 printf '%s\n' "$(( $(date +%s) + 3600 ))" >"$T/spool/hh/.human-hold"
 echo gt >"$T/gate"
-lanes "$(lane p1 1)" "$(lane p2 2)" "$(lane rs 5 boxa 100 '{"role_seat":true}')" "$(lane hh 5)" "$(lane gt 5)" "$(lane ac 5)" \
+lanes "$(lane p1 1)" "$(lane rs 5 boxa 100 '{"role_seat":true}')" "$(lane hh 5)" "$(lane gt 5)" "$(lane ac 5)" \
   "$(lane ob 5 boxb)" "$(lane qd 5 boxa 100 '{"state":"queued"}')"
 run
-if [[ -z "$(victim)" ]] && grep -q "INFO prio-1 preemption: no eligible prio 3..5 victim for ask 1a2b3c4d" "$T/out"; then
-  pass "2 priority 1, 2, a role seat, a human hold, a gate, ACCEPTED, another box, a queued row: none picked"
+if [[ -z "$(victim)" ]] && grep -q "INFO prio-1 preemption: no eligible prio 2..5 victim for ask 1a2b3c4d" "$T/out"; then
+  pass "2 priority 1, a role seat, a human hold, a gate, ACCEPTED, another box, a queued row: none picked"
 else fail "2 protected: $(cat "$T/out")"; fi
 grep -q "1 human hold for 60 min" "$T/out" && grep -q "1 mid-push or gate: git push" "$T/out" && grep -q "1 ACCEPTED" "$T/out" &&
   grep -q "1 on another box" "$T/out" && grep -q "1 role seat" "$T/out" && grep -q "1 priority 1" "$T/out" &&
@@ -230,8 +256,8 @@ run DRY_RUN=0
 gq -C "$T/repo" config --unset extensions.worktreeConfig
 
 # nothing eligible under DRY_RUN=0: rc 2
-reset6; hb p2 idle; lanes "$(lane p2 2)"
-run DRY_RUN=0; [[ "$(cat "$T/rc")" == 2 ]] && grep -q "no eligible prio 3..5 victim" "$T/out" && pass "6 no victim under DRY_RUN=0: rc 2" || fail "6 none: $(cat "$T/rc") $(cat "$T/out")"
+reset6; hb p1 idle; lanes "$(lane p1 1)"
+run DRY_RUN=0; [[ "$(cat "$T/rc")" == 2 ]] && grep -q "no eligible prio 2..5 victim" "$T/out" && pass "6 no victim under DRY_RUN=0: rc 2" || fail "6 none: $(cat "$T/rc") $(cat "$T/out")"
 
 # 7. the placer's trigger
 mkdir -p "$T/asks"

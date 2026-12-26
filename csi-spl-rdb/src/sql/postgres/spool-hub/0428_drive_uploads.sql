@@ -1,4 +1,4 @@
--- 0416_drive_uploads.sql - a workspace's uploads of posted files to its
+-- 0428_drive_uploads.sql - a workspace's uploads of posted files to its
 -- Google Drive (spec 194 v0.2 sections 5 and 7, build row B3, SPL-9141).
 -- Forward-only, additive.
 --

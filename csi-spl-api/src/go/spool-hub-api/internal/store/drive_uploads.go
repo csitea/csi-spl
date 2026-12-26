@@ -15,7 +15,7 @@ import (
 
 // Drive uploads: a workspace's queue and record of posted files copied to
 // its Google Drive (spec 194 v0.2 sections 5 and 7, build row B3, SPL-9141;
-// rdb 0416). The hub queues a row (row B4: a post in a channel of cnf
+// rdb 0428). The hub queues a row (row B4: a post in a channel of cnf
 // drive.auto_channels, or "Save to Drive"), the desk worker claims it,
 // routes and uploads it (row B6) and reports the result. Every state change
 // also appends one drive_upload_events row in the same transaction.
@@ -26,7 +26,7 @@ import (
 // row already there, and a report or requeue that would route a row onto a
 // folder another row of the same file holds is ErrDriveUploadExists.
 
-// The states of a drive upload (rdb 0416 drive_uploads.state).
+// The states of a drive upload (rdb 0428 drive_uploads.state).
 const (
 	DriveStateQueued = "queued"
 	DriveStateDone   = "done"
@@ -130,7 +130,7 @@ var (
 	driveStatesRx = regexp.MustCompile(`^(queued|done|noop|failed|asked)$`)
 )
 
-// driveTextOK: s is 1..max characters (rdb 0416's char_length CHECKs).
+// driveTextOK: s is 1..max characters (rdb 0428's char_length CHECKs).
 func driveTextOK(s string, maxLen int) bool {
 	n := utf8.RuneCountInString(s)
 	return n >= 1 && n <= maxLen
@@ -181,7 +181,7 @@ func driveClaimable(u DriveUpload, now time.Time) bool {
 	return u.State == DriveStateQueued && (u.ClaimedBy == "" || !u.ClaimedAt.After(now.Add(-DriveClaimLease)))
 }
 
-// applyDriveReport moves u, claimed by worker, to r's state (rdb 0416's
+// applyDriveReport moves u, claimed by worker, to r's state (rdb 0428's
 // state CHECKs: done names file, folder and revision; noop the file; failed
 // the error). It releases the claim.
 func applyDriveReport(u *DriveUpload, worker string, r DriveReport, now time.Time) error {

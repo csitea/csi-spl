@@ -79,6 +79,12 @@ echo x >"$W/x.txt"; out="$(save SAVE_NAME=SPL-9003)"
 [[ "$(show -s --format=%ae)" == a.b@example.com ]] && pass "8 the identity of CLAUDE.md's Commits line wins" || fail "8: $out"
 out="$(save SAVE_NAME=SPL-9004 PATH="$T/lying:$PATH")"; rc=$?
 [[ $rc -ne 0 && "$out" == *"does not show"* ]] && pass "9 a push the remote does not show is no OK" || fail "9 rc $rc: $out"
+gr commit -q --amend -m amended; was="$(tip)"; out="$(save SAVE_NAME=SPL-9003)"; rc=$?
+[[ $rc -ne 0 && "$out" != *OK* && "$(tip)" == "$was" ]] && pass "10 amended HEAD is refused, no force" || fail "10 rc $rc: $out"
+REF=refs/heads/wip/c-770-SPL-9005; echo PLANTED-SECRET >"$W/s.txt"; gr add s.txt && gr commit -q -m sec
+gr push -q origin HEAD:refs/heads/feature && git --git-dir="$O" update-ref -d refs/heads/feature
+out="$(save SAVE_NAME=SPL-9005)"; rc=$?
+[[ $rc -ne 0 && "$out" != *OK* && -z "$(tip)" && -n "$(git -C "$W" rev-parse -q --verify refs/remotes/origin/feature)" ]] && pass "11 deleted remote branch is scanned, local refs kept" || fail "11 rc $rc: $out"
 
 echo "spl-lane-save-wip: $fails failure(s)"
 [[ $fails -eq 0 ]]

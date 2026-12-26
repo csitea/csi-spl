@@ -31,7 +31,7 @@
 #------------------------------------------------------------------------------
 do_spl_lane_save_wip() {
   local id="$ID" wt="$SAVE_WORKTREE" remote="${SAVE_REMOTE:-origin}" ref="refs/heads/wip/$ID-$SAVE_NAME"
-  local g=(git -c safe.directory='*' -C "$wt") gd head tree have src="" parent why
+  local g=(git -c safe.directory='*' -C "$wt") gd head tree have src="" parent why ls
   [[ "$id-$SAVE_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || { do_log "FATAL SAVE-WIP $id: bad id or name '$SAVE_NAME'"; return 1; }
   gd="$("${g[@]}" rev-parse --absolute-git-dir 2>/dev/null)" && head="$("${g[@]}" rev-parse -q --verify HEAD)" ||
     { do_log "FATAL SAVE-WIP $id: no readable git worktree at $wt"; return 1; }
@@ -41,8 +41,8 @@ do_spl_lane_save_wip() {
   [[ -z "$why" ]] || { do_log "FATAL SAVE-WIP $id: untracked $why never goes to a public ref"; return 1; }
   if [[ "${DRY_RUN:-1}" != 0 ]]; then do_log "PLAN SAVE-WIP $id: would push its work to $remote $ref"; return 0; fi
   tree="$(spl_lane_save_wip_tree "$wt")" && [[ -n "$tree" ]] || { do_log "FATAL SAVE-WIP $id: cannot write the wip tree"; return 1; }
-  have="$("${g[@]}" ls-remote "$remote" "$ref" 2>/dev/null)" || { do_log "FATAL SAVE-WIP $id: the remote $remote did not answer"; return 1; }
-  have="${have%%[[:space:]]*}" parent="$head"
+  ls="$("${g[@]}" ls-remote --heads --tags "$remote" 2>/dev/null)" || { do_log "FATAL SAVE-WIP $id: the remote $remote did not answer"; return 1; }
+  have="$(awk -v r="$ref" '$2 == r { print $1; exit }' <<<"$ls")" parent="$head"
   # an earlier save of this lane on the same HEAD: reuse it, or go on from it
   if [[ -n "$have" ]] && "${g[@]}" merge-base --is-ancestor "$head" "$have" 2>/dev/null; then
     if [[ "$("${g[@]}" rev-parse "$have^{tree}")" == "$tree" ]]; then src="$have"; else parent="$have"; fi
@@ -51,7 +51,7 @@ do_spl_lane_save_wip() {
   [[ -n "$src" ]] || src="$(spl_lane_save_wip_commit "$wt" "$tree" "$parent" "$remote")" ||
     { do_log "FATAL SAVE-WIP $id: no wip commit (no commit identity for this repo?)"; return 1; }
   if [[ "$src" != "$have" ]]; then
-    spl_lane_save_wip_scan "$wt" "$src --not --remotes=$remote" ||
+    spl_lane_save_wip_scan "$wt" "$src" "$ls" ||
       { do_log "FATAL SAVE-WIP $id: the secret scan found something or could not run (its lines are above)"; return 1; }
     "${g[@]}" push -q "$remote" "$src:$ref" || { do_log "FATAL SAVE-WIP $id: the push to $remote $ref failed"; return 1; }
   fi
@@ -96,9 +96,15 @@ spl_lane_save_wip_commit() {
     "${g[@]}" commit-tree "$2" -p "$3" -m "wip($ID): unsaved work of $SAVE_NAME, saved before the lane was closed"
 }
 
-# spl_lane_save_wip_scan WT RANGE: 0 only when the pre-push lint's gitleaks scan
-# (its control included) ran and found nothing in RANGE.
+# spl_lane_save_wip_scan WT SRC LS: 0 only when the pre-push lint's gitleaks scan
+# (its control included) ran and found nothing in SRC not reachable from LS.
 spl_lane_save_wip_scan() {
-  ( cd "$PROJ_PATH/../csi-spl-iac" && SEC_SCAN=secrets SEC_SCAN_ROOT="$1" SEC_SCAN_GITLEAKS_LOG_OPTS="$2" \
+  local g=(git -c safe.directory='*' -C "$1") shas rev bounds range="$2"
+  shas="$(awk '/^[0-9a-f]{40}[[:space:]]/ && !seen[$1]++ { print $1 }' <<<"$3" | "${g[@]}" cat-file --batch-check='%(objecttype) %(objectname)' 2>/dev/null | sed -n 's/^commit /^/p')"
+  if [[ -n "$shas" ]] && rev="$({ printf '%s\n' "$2"; printf '%s\n' "$shas"; } | "${g[@]}" rev-list --boundary --stdin 2>/dev/null)"; then
+    bounds="$(sed -n 's/^-//p' <<<"$rev" | paste -sd' ')"
+    if [[ -n "$bounds" ]]; then range="$2 --not $bounds"; elif [[ -z "$rev" ]]; then range="$2 --not $2"; fi
+  fi
+  ( cd "$PROJ_PATH/../csi-spl-iac" && SEC_SCAN=secrets SEC_SCAN_ROOT="$1" SEC_SCAN_GITLEAKS_LOG_OPTS="$range" \
       timeout 300 ./run -a do_sec_scan </dev/null )
 }

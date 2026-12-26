@@ -41,6 +41,7 @@
       <!-- SPL-9423: what does not fit the one row goes behind More -->
       <span class="issues-bulk__more">
         <button
+          ref="moreBtn"
           type="button"
           class="btn ghost issues-bulk__btn"
           data-test="issues-bulk-more"
@@ -49,18 +50,20 @@
           :title="t('mobile.more')"
           aria-haspopup="menu"
           :aria-expanded="moreOpen ? 'true' : 'false'"
+          @keydown.enter.stop
           @click.stop="toggleMore"
         >
           <UiIcon name="more" :size="16" />
           <span v-if="!phone" class="issues-bulk__label">{{ t('mobile.more') }}</span>
         </button>
         <Teleport to="body">
-        <span v-if="moreOpen" class="issues-bulk__menu" role="menu" data-test="issues-bulk-more-menu" :style="moreStyle">
+        <span v-if="moreOpen" :ref="setMoreRoot" class="issues-bulk__menu" role="menu" :aria-label="t('mobile.more')" data-test="issues-bulk-more-menu" :style="moreStyle" @keydown="onMenuKey">
           <button
             v-for="b in moreButtons"
             :key="b.id"
             type="button"
             role="menuitem"
+            tabindex="-1"
             class="issues-bulk__item"
             :class="{ 'issues-bulk__btn--danger': b.danger }"
             :data-test="'issues-bulk-' + b.id"
@@ -94,6 +97,8 @@
 </template>
 
 <script setup lang="ts">
+import type { ComponentPublicInstance } from 'vue'
+import { usePointMenu } from '~/composables/usePointMenu'
 import type { UiIconName } from '@/utils/uiIcons'
 
 export type BulkAction = 'status' | 'assign' | 'review' | 'priority' | 'deadline' | 'level' | 'move' | 'archive' | 'delete'
@@ -144,24 +149,46 @@ const moreButtons = buttons.filter((b) => !SHOWN.includes(b.id))
 const moreOpen = ref(false)
 /* SPL-3026: the phone bar is its own stacking layer (z-index 1), so More
    opens on <body>, under its button, kept inside the screen */
-const moreStyle = ref<Record<string, string>>({})
+const moreAt = ref({ x: 0, y: 0 })
 const MORE_W = 200
-function toggleMore(ev: MouseEvent) {
-  if (moreOpen.value) { moreOpen.value = false; return }
-  const r = (ev.currentTarget as HTMLElement).getBoundingClientRect()
-  const left = Math.max(8, Math.min(r.left, window.innerWidth - MORE_W - 8))
-  moreStyle.value = { top: `${r.bottom + 4}px`, left: `${left}px`, width: `${MORE_W}px` }
-  moreOpen.value = true
+const moreStyle = computed(() => ({ top: `${moreAt.value.y}px`, left: `${moreAt.value.x}px`, width: `${MORE_W}px` }))
+const moreBtn = ref<HTMLButtonElement | null>(null)
+/* closed from inside (Esc, Tab): the focus goes back to its button */
+function closeMore() {
+  const inside = moreRoot.value?.contains(document.activeElement)
+  moreOpen.value = false
+  if (inside) moreBtn.value?.focus()
 }
-/* an outside click or Esc closes More; that Esc keeps the selection */
-function closeMore() { moreOpen.value = false }
+/* the keys, the focus and the outside press are every point menu's (usePointMenu) */
+const { root: moreRoot, sheet, focusItem, onMenuKey } = usePointMenu({
+  open: () => moreOpen.value, x: () => moreAt.value.x, y: () => moreAt.value.y, close: closeMore,
+})
+function setMoreRoot(el: Element | ComponentPublicInstance | null) {
+  moreRoot.value = el instanceof HTMLElement ? el : null
+}
+/* a press on the open menu's button closed it already (an outside press):
+   its click must not open it again. Window capture runs before usePointMenu's. */
+let pressWasOpen = false
+function notePress() { pressWasOpen = moreOpen.value }
+function toggleMore(ev: MouseEvent) {
+  const byKey = ev.detail === 0
+  if (moreOpen.value) { closeMore(); return }
+  if (!byKey && pressWasOpen) return
+  const r = (ev.currentTarget as HTMLElement).getBoundingClientRect()
+  moreAt.value = { x: Math.max(8, Math.min(r.left, window.innerWidth - MORE_W - 8)), y: r.bottom + 4 }
+  moreOpen.value = true
+  /* usePointMenu leaves the focus alone on a phone width; a key still needs it */
+  if (byKey && sheet.value) void focusItem(0)
+}
+/* Esc closes More first, wherever the focus is, and keeps the selection */
 function onMoreKey(ev: KeyboardEvent) {
   if (ev.key !== 'Escape' || !moreOpen.value) return
   ev.stopPropagation()
   moreOpen.value = false
+  moreBtn.value?.focus()
 }
-onMounted(() => { document.addEventListener('click', closeMore); window.addEventListener('keydown', onMoreKey, true) })
-onBeforeUnmount(() => { document.removeEventListener('click', closeMore); window.removeEventListener('keydown', onMoreKey, true) })
+onMounted(() => { window.addEventListener('pointerdown', notePress, true); window.addEventListener('keydown', onMoreKey, true) })
+onBeforeUnmount(() => { window.removeEventListener('pointerdown', notePress, true); window.removeEventListener('keydown', onMoreKey, true) })
 
 /* Gmail's line under a page-wide check */
 const notice = computed(() => {

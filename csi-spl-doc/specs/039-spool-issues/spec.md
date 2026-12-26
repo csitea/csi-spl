@@ -346,7 +346,8 @@ attribute values which can be set per issue".
   each row is `bulkPatchBody` in `utils/issues-bulk.ts`. "No assignee", "No
   reviewer" and "No deadline" clear the field on all. The deadline picker is
   the row's (`DeadlinePicker`), then Set or No deadline
-  (`components/IssueBulkDeadline.vue`).
+  (`components/IssueBulkDeadline.vue`); Set works as soon as a full date
+  and time is typed, with no Enter first.
 - **Level** offers 1 and 2 only, moved as the single-row editor moves them
   with no parent to pick: to 1 the row becomes a feature; to 2 a subtask
   goes up under its epic. A row already at the level takes no call. A row
@@ -356,9 +357,12 @@ attribute values which can be set per issue".
 - **Layout.** Status, Assignee and Reviewer show; Priority, Deadline,
   Level, Move to, Archive and Delete sit behind one More menu, so the phone
   bar stays one 44 px row (SPL-3026) and a 1280 px desktop bar one row.
-  More opens on `<body>` under its button, inside the screen; Esc closes it
+  More opens on `<body>` under its button, inside the screen, and works by
+  keyboard as every point menu (`usePointMenu`): Enter or Space opens it with
+  the focus on the first entry, the arrows, Home and End move, the list keys
+  do nothing behind it; Esc closes it, gives the focus back to its button
   and keeps the selection.
-- Tests: `tests/e2e/issues-bulk-fields.test.mjs` (1..9),
+- Tests: `tests/e2e/issues-bulk-fields.test.mjs` (1..11),
   `tests/unit/issues-bulk.test.mjs` (`bulkPatchBody`).
 
 ### Column order (SPL-8734)

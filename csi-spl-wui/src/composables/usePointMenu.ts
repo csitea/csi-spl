@@ -87,5 +87,5 @@ export function usePointMenu(opts: {
     }
   }
 
-  return { root, sheet, onMenuKey }
+  return { root, sheet, focusItem, onMenuKey }
 }

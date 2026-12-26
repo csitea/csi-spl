@@ -11,6 +11,7 @@
       :label="t('issues.field_deadline')"
       test-id="issues-bulk-deadline-input"
       time-test-id="issues-bulk-deadline-time"
+      @draft="typed = $event"
     />
     <div class="issues-bulk-dl__acts">
       <button type="button" class="btn" data-test="issues-bulk-deadline-set" :disabled="!valid" @click="emit('pick', valid)">{{ t('issues_crud.set_deadline') }}</button>
@@ -25,8 +26,10 @@ import { localInputToDeadline } from '~/utils/issues-view.mjs'
 const emit = defineEmits<{ (e: 'pick', value: string): void }>()
 const { t } = useI18n({ useScope: 'global' })
 const local = ref('')
+/* what the field shows now, typed or picked, so Set needs no Enter first */
+const typed = ref('')
 /* the RFC 3339 of a complete local date and time, '' while there is none */
-const valid = computed(() => localInputToDeadline(local.value) || '')
+const valid = computed(() => localInputToDeadline(typed.value) || '')
 </script>
 
 <style scoped>

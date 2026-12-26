@@ -10,6 +10,8 @@
 // changed and changes the others only as the single-row editor would.
 // 390: the bar with its More stays one 44 px row, More opens inside the
 // screen. Light and dark captures under SHOT_DIR.
+// 10 (1440 and 390), takeover r1 W1: More by keyboard alone; the list keys do
+// nothing behind it. 11 (1440 and 390), W2: a typed deadline, then one click on Set.
 //
 //   pnpm run test:e2e issues-bulk-fields
 //   BASE_URL=<generated bundle> pnpm run test:e2e issues-bulk-fields
@@ -104,6 +106,97 @@ async function more(p, id) {
   await p.click(`[data-test=issues-bulk-more-menu] [data-test=issues-bulk-${id}]`)
 }
 
+const focusIn = (p) => p.evaluate(() => {
+  const el = document.activeElement
+  return { id: el?.getAttribute('data-test') || el?.tagName || '', inMenu: Boolean(el?.closest('[role=menu][data-test=issues-bulk-more-menu]')) }
+})
+/* the focus reaches `id` (true), or never does (false) */
+const focused = (p, id) => p.waitForFunction((want) => document.activeElement?.getAttribute('data-test') === want, { timeout: 3000 }, id).then(() => true, () => false)
+const gone = (p, sel) => p.waitForFunction((q) => !document.querySelector(q), { timeout: 3000 }, sel).then(() => true, () => false)
+
+/* W1: More by keyboard only. `want` is the number of rows checked. */
+async function moreByKeys(p, label, want) {
+  const MENU = '[data-test=issues-bulk-more-menu]'
+  for (const opener of ['Enter', 'Space']) {
+    await p.focus('[data-test=issues-bulk-more]')
+    await p.keyboard.press(opener)
+    const seen = { open: await p.waitForSelector(MENU, { visible: true, timeout: 3000 }).then(() => true, () => false) }
+    seen.first = await focused(p, 'issues-bulk-priority')
+    seen.inMenu = (await focusIn(p)).inMenu
+    for (const [key, id] of [['ArrowDown', 'deadline'], ['End', 'delete'], ['ArrowDown', 'priority'], ['ArrowUp', 'delete'], ['Home', 'priority']]) {
+      await p.keyboard.press(key)
+      seen[`${key}>${id}`] = await focused(p, 'issues-bulk-' + id)
+    }
+    /* the list keys: no picker, no draft, no tick, no issue opened behind the menu */
+    for (const key of ['j', 'k', 's', 'p', 'a', 'l', 'x', 'c']) await p.keyboard.press(key)
+    seen.behind = await p.evaluate(() => ({
+      menu: Boolean(document.querySelector('[data-test=issues-menu]')),
+      draft: Boolean(document.querySelector('[data-test=issues-newrow]')),
+      dialog: Boolean(document.querySelector('[data-test=issues-detail]')),
+      count: document.querySelector('[data-test=issues-bulk-bar]')?.getAttribute('data-count'),
+      more: Boolean(document.querySelector('[data-test=issues-bulk-more-menu]')),
+    }))
+    seen.still = await focused(p, 'issues-bulk-priority')
+    await p.keyboard.press('Escape')
+    seen.closed = await gone(p, MENU)
+    seen.back = await focused(p, 'issues-bulk-more')
+    seen.kept = await p.evaluate(() => document.querySelector('[data-test=issues-bulk-bar]')?.getAttribute('data-count'))
+    const b = seen.behind
+    ok(`10 ${label} ${opener}: More opens with the focus in the menu, the arrows, Home and End move it, the list keys do nothing behind it, Escape gives the focus back`,
+      Object.entries(seen).every(([, v]) => v !== false) && !b.menu && !b.draft && !b.dialog && b.more && b.count === String(want) && seen.kept === String(want), seen)
+    if (!seen.back) return
+  }
+  /* a key chooses too: Enter on Priority opens its picker, Esc closes only that */
+  await p.keyboard.press('Enter')
+  await focused(p, 'issues-bulk-priority')
+  await p.keyboard.press('Enter')
+  const PICK = '[data-test=issues-menu][data-kind=priority]'
+  const chose = { picker: await p.waitForSelector(PICK, { visible: true, timeout: 3000 }).then(() => true, () => false) }
+  await p.keyboard.press('Escape')
+  chose.closed = await gone(p, PICK)
+  chose.kept = await p.evaluate(() => document.querySelector('[data-test=issues-bulk-bar]')?.getAttribute('data-count'))
+  ok(`10 ${label} Enter on an entry opens its picker, Escape keeps the selection`, chose.picker && chose.closed && chose.kept === String(want), chose)
+  await p.focus('[data-test=issues-bulk-more]')
+  /* Tab closes it as every point menu does, the focus on More, and a second
+     press on More closes what the first one opened */
+  await p.keyboard.press('Enter')
+  await focused(p, 'issues-bulk-priority')
+  await p.keyboard.press('Tab')
+  const tab = { closed: await gone(p, MENU), back: await focused(p, 'issues-bulk-more') }
+  await p.click('[data-test=issues-bulk-more]')
+  await p.waitForSelector(MENU, { visible: true, timeout: 3000 })
+  await p.click('[data-test=issues-bulk-more]')
+  tab.toggled = await gone(p, MENU)
+  ok(`10 ${label} Tab closes More with the focus on its button; a second click on More closes it`, tab.closed && tab.back && tab.toggled, tab)
+}
+
+/* W2: a typed deadline and one click on Set, no Enter and no click elsewhere */
+async function typedDeadline(p, label, text) {
+  const SET = '[data-test=issues-bulk-deadline-set]'
+  const enabled = () => p.$eval(SET, (b) => !b.disabled)
+  await more(p, 'deadline')
+  await p.waitForSelector('[data-test=issues-bulk-deadline-input]', { visible: true, timeout: 5000 })
+  const seen = { empty: await enabled() }
+  await p.type('[data-test=issues-bulk-deadline-input]', text)
+  seen.typed = await p.waitForFunction((q) => !document.querySelector(q).disabled, { timeout: 3000 }, SET).then(() => true, () => false)
+  await p.keyboard.press('Backspace')
+  seen.broken = await p.waitForFunction((q) => document.querySelector(q).disabled, { timeout: 3000 }, SET).then(() => false, () => true)
+  await p.keyboard.type(text.slice(-1))
+  seen.again = await p.waitForFunction((q) => !document.querySelector(q).disabled, { timeout: 3000 }, SET).then(() => true, () => false)
+  await p.click(SET)
+  seen.result = await result(p)
+  ok(`11 ${label}: a typed deadline enables Set at once, an unfinished one does not, and one click on Set sends it`,
+    !seen.empty && seen.typed && !seen.broken && seen.again && /^Done: (\d+) of \1\.$/.test(seen.result?.text || ''), seen)
+  return seen
+}
+
+const localText = (p, vals) => p.evaluate((vs) => vs.map((v) => {
+  if (!v) return v
+  const d = new Date(v)
+  const z = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`
+}), vals)
+
 const server = await startServer()
 const browser = await launch()
 try {
@@ -151,12 +244,7 @@ try {
   await p.click('[data-test=issues-bulk-deadline-set]')
   const r3 = await result(p)
   const dl = await attrOf(p, [...keys, control], '[data-test=issues-row-deadline] time', 'datetime')
-  const local = await p.evaluate((vals) => vals.map((v) => {
-    if (!v) return v
-    const d = new Date(v)
-    const z = (n) => String(n).padStart(2, '0')
-    return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`
-  }), dl)
+  const local = await localText(p, dl)
   ok('4 1440: Deadline sets the same deadline on all 3, not on the control row',
     local.slice(0, 3).every((v) => v === '2031-03-04 09:30') && local[3] !== '2031-03-04 09:30' && r3?.text === 'Done: 3 of 3.', { dl, local, r3 })
 
@@ -167,6 +255,12 @@ try {
   const r4 = await result(p)
   const dl2 = await attrOf(p, keys, '[data-test=issues-row-deadline] time', 'datetime')
   ok('5 1440: No deadline clears the deadline on all 3', dl2.every((v) => v === null) && r4?.text === 'Done: 3 of 3.', { dl2, r4 })
+
+  /* takeover r1: W1 by keyboard only, W2 typed then Set */
+  await moreByKeys(p, '1440', 3)
+  await typedDeadline(p, '1440', '2032-05-06 07:45')
+  const dl3 = await localText(p, await attrOf(p, [...keys, control], '[data-test=issues-row-deadline] time', 'datetime'))
+  ok('11 1440: the rows hold the typed deadline, not the control row', dl3.slice(0, 3).every((v) => v === '2032-05-06 07:45') && dl3[3] !== '2032-05-06 07:45', dl3)
 
   /* Level offers what needs no parent picked per row (3 needs a level-2
      parent for each); the menu closes with Escape, nothing changed */
@@ -252,6 +346,9 @@ try {
       menu.inside && JSON.stringify(menu.ids) === JSON.stringify(['issues-bulk-priority', 'issues-bulk-deadline', 'issues-bulk-level', 'issues-bulk-move', 'issues-bulk-archive', 'issues-bulk-delete']), menu)
     await shot(p, `390-${theme}-more`)
     await p.click('[data-test=issues-bulk-more]')
+    await gone(p, '[data-test=issues-bulk-more-menu]')
+    await moreByKeys(p, `390 ${theme}`, 1)
+    await typedDeadline(p, `390 ${theme}`, '2032-05-06 07:45')
     await p.click('[data-test=issues-bulk-clear]')
     await p.waitForFunction(() => !document.querySelector('[data-test=issues-bulk-bar]'), { timeout: 5000 })
   }

@@ -19,8 +19,10 @@
 # @description      the hub's answer, goes back in line after
 # @description      SPAWN_PLACE_CLAIM_MIN (10); an unread map keeps it
 # @description      (spl-spawn-place-acked.func.sh). Holder and home placer
-# @description   2. ONE AT A TIME - a request the placer launches itself still
-# @description      placing: nothing else. A request HANDED to the holder (4b)
+# @description   2. ONE ROW, ONE START - a request somebody is starting (acked)
+# @description      holds only itself (SPL-9542): its claim at the hub stops a
+# @description      second start, and it counts as load that is coming on its
+# @description      box. A request HANDED to the holder (4b)
 # @description      blocks only the asks that need the holder too: the next
 # @description      ask the placer can launch (placement + brief file) is placed
 # @description      under the same room rules (SPL-2042). A handed request that
@@ -50,8 +52,8 @@
 # @description      past the end of that start (SPL-9352, spec 157 section 4.8).
 # @description      THE FILL (SPL-9542, spec 157 section 4.11): while a box is
 # @description      under its load band, up to SPAWN_PLACE_FILL_STARTS_PER_TICK
-# @description      (3) starts in one run, each a whole tick, with no gap and no
-# @description      spawn-wait cordon, until the load that is coming reaches the
+# @description      (3) starts in one run from one read of the slow parts, with
+# @description      no gap and no spawn-wait cordon, until the load that is coming reaches the
 # @description      band (spl-spawn-place-fill.func.sh)
 # @description   0b. WORK GROUPS (SPL-2370) - each group (do_spl_spawn_group_put)
 # @description      with fewer than its width N of rows in flight (queued,
@@ -96,8 +98,8 @@
 # @description      due (SPAWN_SHARE_SAMPLE_MIN), queue or not. The rule's one
 # @description      home: csi-spl-doc/doc/md/fleet-rules-index.md
 # @description   4. TAKE - the ask is read again first: claimed since the tick
-# @description      read the queue (a hand placement) -> not placed, the tick
-# @description      ends; closed or paused since -> skipped (SPL-7908). Else
+# @description      read the queue (a hand placement), closed or paused since
+# @description      -> skipped, the next row goes (SPL-7908, SPL-9542). Else
 # @description      the row is acked by the orch holder (placing) and read
 # @description      again: no longer its, or a box's spawn-reply "ok" names
 # @description      its seat (then closed as placed, also at each tick's
@@ -500,8 +502,9 @@ spl_spawn_place_home_hold() {  # MARKED ROWS
 # gate (spl_spawn_place_p1_hold): a priority-1 row on any box holds this
 # box's lower rows too.
 spl_spawn_place_tick() {  # HOLDER [home]
-  local holder="$1" home="${2:-}" all rows lead marked head why
-  SPAWN_PLACE_ONLY_BOX="${home:+$ASKS_BOX}"  # SPL-8809
+  local holder="$1" home="${2:-}" all rows marked
+  # shellcheck disable=SC2034 # read by spl_spawn_place_fill_next
+  SPAWN_PLACE_ONLY_BOX="${home:+$ASKS_BOX}" SPAWN_PLACE_FILL_KEPT=""  # SPL-8809, SPL-9542
   spl_ww_state
   [[ -n "$home" ]] || spl_spawn_group_feed "$holder"
   all="$(spl_spawn_q_rows)" || { do_log "WARN the hub did not answer: nothing placed this tick"; return 0; }
@@ -528,10 +531,7 @@ spl_spawn_place_tick() {  # HOLDER [home]
     spl_spawn_after_alarm "$holder" "$rows"
     spl_spawn_place_dark_alarm "$holder" "$rows"
   fi
-  if jq -e 'any(.[]; .state == "acked" and ._l and (._h | not))' >/dev/null <<<"$rows"; then
-    do_log "INFO placing $(jq -r '[.[] | select(.state == "acked") | "\(.ask_id[0:8]) (acked by \(.acked_by // "?") \((.quiet_s // 0) / 60 | floor) min ago)"] | join(", ")' <<<"$rows"): one at a time, $(jq '[.[] | select(.state == "queued")] | length' <<<"$rows") queued"
-    return 0
-  fi
+  spl_spawn_place_fill_acked "$all" "$rows"  # SPL-9542: an acked row holds only itself
   marked="$rows"
   local SPAWN_PLACE_FULL_HERE=""  # SPL-9352: read by every pick and the launch; a home placer holds as before
   [[ -n "$home" ]] || SPAWN_PLACE_FULL_HERE="$(spl_spawn_place_full_here)"
@@ -547,7 +547,16 @@ spl_spawn_place_tick() {  # HOLDER [home]
   rows="$(spl_spawn_place_full_hold "$rows")"
   rows="$(spl_spawn_place_dark_hold "$rows")"
   rows="$(spl_spawn_place_after_hold "$rows" "$marked")"
-  rows="$(spl_spawn_place_line "$rows")"
+  spl_spawn_place_fill_keep "$all" "$rows"
+  spl_spawn_place_tick_start "$holder" "$home" "$all" "$rows"
+}
+
+# 2b-4. The rest of a tick: the row of ROWS (ALL minus what the holds keep out)
+# that starts now. Also the later starts of a run, on the kept rows
+# (spl_spawn_place_fill_next, SPL-9542).
+spl_spawn_place_tick_start() {  # HOLDER HOME ALL ROWS
+  local holder="$1" home="$2" all="$3" rows lead head why
+  rows="$(spl_spawn_place_line "$4")"
   rows="$(spl_spawn_place_tier_line "$holder" "$rows" "$all" "$home")"
   rows="$(spl_spawn_place_p1_pass_line "$all" "$rows")"
   lead="$rows"  # SPL-9429: the rows that may take a free place
@@ -712,13 +721,14 @@ spl_spawn_place_json_ids() {  # ID...
 
 # 2b. The queued rows that may be taken this tick, in queue order. An ask
 # with the holder (handed, acked) blocks nothing the placer can launch
-# itself: only those are in line. A handed ask that came back (stalled)
+# itself: only those are in line. An acked row somebody is starting (_l, not
+# _h) blocks nothing (SPL-9542). A handed ask that came back (stalled)
 # waits behind every ask the placer can launch.
 spl_spawn_place_line() {  # MARKED ROWS
   local held
-  held="$(jq -r '[.[] | select(.state == "acked") | .ask_id[0:8]] | join(" ")' <<<"$1")"
+  held="$(jq -r '[.[] | select(.state == "acked" and (._l != true or ._h == true)) | .ask_id[0:8]] | join(" ")' <<<"$1")"
   [[ -z "$held" ]] || do_log "INFO ask $held is with the holder: placing only an ask the placer launches itself, $(jq '[.[] | select(.state == "queued" and ._l)] | length' <<<"$1") of $(jq '[.[] | select(.state == "queued")] | length' <<<"$1") queued" >&2
-  jq -c 'any(.[]; .state == "acked") as $held | any(.[]; .state == "queued" and ._l) as $any_l
+  jq -c 'any(.[]; .state == "acked" and (._l != true or ._h == true)) as $held | any(.[]; .state == "queued" and ._l) as $any_l
     | [.[] | select(.state == "queued")
        | select(if $held then ._l elif $any_l then ._l or (._h | not) else true end)]
     | sort_by(.position)' <<<"$1"
@@ -1162,7 +1172,7 @@ spl_spawn_place_band() {  # HEAD ROWS [HOLDER]
   fi
   spl_spawn_place_band_tier "$1" && return 0
   share="${SPAWN_PLACE_SHARE:-}"
-  [[ -n "$share" ]] || share="$(spl_spawn_share)" || { do_log "WARN the live share could not be read: the queue's order holds" >&2; printf '%s' "$1"; return 0; }
+  [[ -n "$share" ]] || share="$(spl_spawn_place_fill_share)" || { do_log "WARN the live share could not be read: the queue's order holds" >&2; printf '%s' "$1"; return 0; }
   pick="$(jq -c --slurpfile share <(printf '%s' "$share") --argjson hp "$(jq "$(spl_spawn_place_prio_jq) eprio" <<<"$1")" "$(spl_spawn_place_prio_jq)"'
     def cls: (.class // "") | if . == "" or . == "ci" then "bug" else . end;
     $share[0] as $share | [.[] | select(.state == "queued" and eprio == $hp) | cls as $c | $share.by[$c] as $b
@@ -1961,14 +1971,24 @@ spl_spawn_place_pick() {
   sed -n 's/^pick=//p' <<<"$(spl_spawn_place_pick_out)" | tail -1
 }
 
-# do_spl_box_pick's whole output: one BOX line per box, then the pick line.
+# do_spl_box_pick's whole output: one BOX line per box, then the pick line. It
+# takes about 12 s, so one run of the placer (SPAWN_PLACE_RUN_DIR, SPL-9542)
+# asks it once per vendor, seat, mark and full box; SPAWN_PLACE_PICK_FRESH=1
+# (the last look before a launch) asks again and renews that answer.
 spl_spawn_place_pick_out() {
+  local f="" out
+  [[ -z "${SPAWN_PLACE_RUN_DIR:-}" ]] ||
+    f="$SPAWN_PLACE_RUN_DIR/pick:${BOX_PICK_KIND:-}:${BOX_PICK_REVIEW_SEAT:-0}:${BOX_PICK_OVERFLOW:-}:${SPAWN_PLACE_FULL_HERE:-}"
+  if [[ -s "$f" && -z "${SPAWN_PLACE_PICK_FRESH:-}" ]]; then cat "$f"; return 0; fi
   if [[ -n "${SPAWN_PLACE_PICK_CMD:-}" ]]; then
     # shellcheck disable=SC2086 # a command line, split on purpose
-    BOX_PICK_FULL="${SPAWN_PLACE_FULL_HERE:-}" $SPAWN_PLACE_PICK_CMD 2>&1
+    out="$(BOX_PICK_FULL="${SPAWN_PLACE_FULL_HERE:-}" $SPAWN_PLACE_PICK_CMD 2>&1)"
   else
-    BOX_PICK_FULL="${SPAWN_PLACE_FULL_HERE:-}" timeout "${SPAWN_PLACE_TIMEOUT:-60}" bash "$PROJ_PATH/run" -a do_spl_box_pick 2>&1
+    out="$(BOX_PICK_FULL="${SPAWN_PLACE_FULL_HERE:-}" timeout "${SPAWN_PLACE_TIMEOUT:-60}" bash "$PROJ_PATH/run" -a do_spl_box_pick 2>&1)"
   fi
+  # an answer with no pick line (a timeout) is not kept
+  [[ -z "$f" ]] || { if grep -q '^pick=' <<<"$out"; then printf '%s\n' "$out" >"$f"; else rm -f "$f"; fi; }
+  printf '%s\n' "$out"
 }
 
 # A hand-pinned slug (SPL-2088): hand-<box>-<slug> or <box>hand-<slug> ->
@@ -2132,9 +2152,13 @@ spl_spawn_place_last_look() {  # HOLDER ID VENDOR SEAT OVF BOX
   SPAWN_PLACE_READ=""
   [[ -n "$6" ]] || return 1
   [[ "$kind" != agy ]] || kind=""
-  out="$(BOX_PICK_KIND="$kind" BOX_PICK_REVIEW_SEAT="$4" spl_spawn_place_pick_out)"
+  out="$(BOX_PICK_KIND="$kind" BOX_PICK_REVIEW_SEAT="$4" SPAWN_PLACE_PICK_FRESH=1 spl_spawn_place_pick_out)"
   SPAWN_PLACE_READ="$(date -u +%H:%M:%SZ) $(spl_spawn_place_reading "$6" "$out")"
-  why="$(BOX_PICK_OVERFLOW="${5:-200}" spl_spawn_place_pin_full "$6" "$out")" || return 1
+  if ! why="$(BOX_PICK_OVERFLOW="${5:-200}" spl_spawn_place_pin_full "$6" "$out")"; then
+    # SPL-9542: a start by the fill, only while the box is still under its band
+    [[ "${SPAWN_PLACE_FILL_NOW:-}" == "$6" ]] && ! spl_spawn_place_fill_judge "$6" "$out" || return 1
+    why="${REPLY:-it is not under its load band any more, with the starts that are coming} (SPL-9542)"
+  fi
   spl_spawn_q_op queue "$2" "$1" >/dev/null
   spl_spawn_place_wait "$2" "pinned to $6: $why"
   do_log "INFO hold: ask ${2:0:8}: $why, read again before the launch ($SPAWN_PLACE_READ); it stays queued"
@@ -2202,9 +2226,9 @@ spl_spawn_place_take() {  # HOLDER HEAD
 # queue once, at its start: on 2026-12-13 ask 69e0998c was claimed and placed
 # by hand during a tick, and the placer then placed it again. What
 # is left of that window is the time between this read and the ack after it.
-# 0 = queued, go on; 1 = claimed (placing), or the hub did not answer: the
-# tick ends, one at a time; 10 = no longer in the queue (placed, declined,
-# paused): skipped, the next row goes.
+# 0 = queued, go on; 1 = the hub did not answer: the tick ends; 10 = claimed
+# (placing: it holds only itself, SPL-9542) or no longer in the queue (placed,
+# declined, paused): skipped, the next row goes.
 spl_spawn_place_unclaimed() {  # ASK_ID
   local out state by
   out="$(spl_asks_hub list --fleet "$LANE_FLEET" --role orch 2>/dev/null)" &&
@@ -2213,7 +2237,7 @@ spl_spawn_place_unclaimed() {  # ASK_ID
   read -r state by <<<"$out"
   case "$state" in
     queued) return 0 ;;
-    acked) do_log "INFO ask ${1:0:8} is claimed by $by since this tick read the queue: not placed a second time (SPL-7908)"; return 1 ;;
+    acked) do_log "INFO ask ${1:0:8} is claimed by $by since this tick read the queue: not placed a second time (SPL-7908)"; return 10 ;;
   esac
   do_log "INFO ask ${1:0:8} left the queue since this tick read it: not placed ($state, SPL-7908)"
   return 10
@@ -3871,6 +3895,7 @@ spl_spawn_place_wait_why() {  # ASK_ID
 # "^refactor workday hold \(" into "(", an unmatched paren, a fatal regexp
 # error, so no line was pruned there; mawk kept the "\(" (SPL-6907).
 spl_spawn_place_wait_keep() {  # queued|held IDS [WHY_RX]
+  [[ -z "${SPAWN_PLACE_WAIT_ADD:-}" ]] || return 0  # SPL-9542: a later start of a run sees only the kept rows
   local f tmp
   f="$(spool_asks_dir)/.place.wait"; tmp="$f.$$"
   [[ -s "$f" ]] || return 0

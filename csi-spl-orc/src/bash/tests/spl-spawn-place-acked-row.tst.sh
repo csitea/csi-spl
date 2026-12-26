@@ -15,12 +15,12 @@
 #   2. an acked row with no lane, quiet past SPAWN_PLACE_CLAIM_MIN (10), the
 #      map read with the hub's answer: back in line, one INFO line naming it,
 #      who acked it and when, and the line moves (RED: one at a time)
-#   3. CONTROL a start in progress (acked 1 min ago, no lane yet): it holds,
-#      one at a time, nothing launched; the line names who acked it and how
-#      long ago (RED: the line named only the ask)
+#   3. a start in progress (acked 1 min ago, no lane yet) holds only itself
+#      (SPL-9542): it is not launched, the row behind it is; the line names who
+#      acked it and how long ago (RED before SPL-9542: nothing launched)
 #   4. CONTROL the map cannot be read (no output, or hub not "ok"): an acked
-#      row past the claim limit keeps holding, never put back, nothing
-#      launched: no second start of a lane that may run (SPL-7908, SPL-8624)
+#      row past the claim limit stays acked, never put back nor launched: no
+#      second start of a lane that may run (SPL-7908, SPL-8624)
 #   5. SPL-9351 a row past the claim limit the hub refuses for a missing link
 #      (ask_unlinked): declined with the reason at that tick, not tried again
 #      (RED: acked for ever, refused at every tick)
@@ -249,17 +249,17 @@ if grep -q "INFO ask ${K2:0:8} (claimed-dead) was acked by c-001@box-a 11 min ag
 else fail "2 back: $out | $(hubrow "$K2") | $(cat "$T/launch.log")"; fi
 done_ "$K2"; done_ "$Q2"
 
-# 3. CONTROL a start in progress holds -------------------------------------------
+# 3. a start in progress holds only itself -------------------------------------------
 brief box-a claimed-starting; brief box-a behind-three
 queue box-a "$K3" claimed-starting 3600; queue box-a "$Q3" behind-three 1800
 ack "$K3" c-001@box-a 60
 : >"$T/launch.log"
 out="$(atick LAUNCH_ID=c-954 MAP_JSON="$(map)" 2>&1)"
-[[ "$(field "$K3" state)" == acked && ! -s "$T/launch.log" ]] && grep -q "one at a time" <<<"$out" &&
-  pass "3 CONTROL a start in progress (acked 1 min ago, no lane yet) still holds: one at a time, nothing launched" ||
+[[ "$(field "$K3" state)" == acked && "$(launches claimed-starting)" == 0 && "$(launches behind-three)" == 1 ]] &&
+  pass "3 a start in progress (acked 1 min ago, no lane yet) is not started twice, and the row behind it starts (SPL-9542)" ||
   fail "3 in progress: $out | $(hubrow "$K3") | $(cat "$T/launch.log")"
-grep -q "INFO placing ${K3:0:8} (acked by c-001@box-a 1 min ago): one at a time" <<<"$out" &&
-  pass "3 the one at a time line names who acked the row and how long ago" || fail "3 line: $out"
+grep -q "INFO placing ${K3:0:8} (acked by c-001@box-a 1 min ago): each holds only itself" <<<"$out" &&
+  pass "3 the line names who acked the row and how long ago" || fail "3 line: $out"
 done_ "$K3"
 
 # 4. CONTROL the map cannot be read: keep holding ---------------------------------
@@ -270,8 +270,8 @@ ack "$K4" c-001@box-a 660
 out="$(atick LAUNCH_ID=c-955 MAP_JSON= 2>&1)"
 out2="$(atick LAUNCH_ID=c-956 MAP_JSON='{"fleet":"main","hub":"down","lanes":[]}' 2>&1)"
 [[ "$(field "$K4" state)" == acked && "$(field "$K4" acked_by)" == c-001@box-a && ! -s "$T/launch.log" ]] &&
-  grep -q "one at a time" <<<"$out" && grep -q "one at a time" <<<"$out2" && ! grep -q "back in line" <<<"$out$out2" &&
-  pass "4 CONTROL an unread map (no output, hub not ok): the row past the limit keeps holding, nothing launched" ||
+  grep -q "holds only itself" <<<"$out" && grep -q "holds only itself" <<<"$out2" && ! grep -q "back in line" <<<"$out$out2" &&
+  pass "4 CONTROL an unread map (no output, hub not ok): the row past the limit stays acked, nothing launched" ||
   fail "4 unknown: $out | $out2 | $(hubrow "$K4") | $(cat "$T/launch.log")"
 done_ "$K4"; done_ "$Q3"
 

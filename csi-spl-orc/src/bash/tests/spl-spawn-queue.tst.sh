@@ -55,7 +55,8 @@
 #      shares, verdicts and the bypass
 #  11. SPL-2042: a queue of [handed ask, launchable ask] places the
 #      launchable one in the next tick; a stalled hand-off back at position
-#      1 waits behind a launchable ask; a launch in flight keeps one at a time
+#      1 waits behind a launchable ask; a launch in flight holds only itself
+#      (SPL-9542)
 #  12. SPL-2088: a hand-pinned slug (hand-<box>-<slug>, <box>hand-<slug>)
 #      finds the brief of <slug> and launches with SPAWN_BOX=<box>; the
 #      pinned box past its overflow mark HOLDs it (CONTROL: under it, it
@@ -782,8 +783,8 @@ on pc do_spl_spawn_enqueue ASK_ID="$L3" SPAWN_CLASS=bug SPAWN_PLACE=claude:hub-p
 HUB_DIR="$T/hub" "$T/bin/hub" ask ack --fleet main --id "$K1" --by c-001@box-desk >/dev/null
 : >"$T/launch.log"
 out="$(on pc do_spl_spawn_place 2>&1)"
-[[ "$(jq -r .state <<<"$(hubrow "$L3")")" == queued && ! -s "$T/launch.log" ]] && grep -q "one at a time" <<<"$out" &&
-  pass "an ask the placer launches itself still placing: one at a time holds" || fail "launch in flight: $out | $(hubrow "$L3")"
+[[ "$(jq -r .state <<<"$(hubrow "$K1")")" == acked && "$(jq -r .reason <<<"$(hubrow "$L3")")" == placed:* && "$(grep -c . "$T/launch.log")" == 1 ]] &&
+  pass "an ask somebody is starting holds only itself: the next one starts, it does not start twice (SPL-9542)" || fail "launch in flight: $out | $(hubrow "$L3")"
 for i in "$H1" "$K1" "$L3"; do HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$i" --by c-001@box-desk --reason "placed: c-499@box-desk" >/dev/null; done
 on pc do_spl_spawn_place >/dev/null 2>&1
 grep -q "^${F1}$" "$T/pc/spool/asks/.place.handed" && ! grep -q "^${H1}$" "$T/pc/spool/asks/.place.handed" &&

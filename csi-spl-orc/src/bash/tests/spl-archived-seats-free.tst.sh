@@ -17,8 +17,8 @@
 #   c-724 bound, one desk dir on this box's own desk     -> freed: the red control of c-722/c-723
 #   c-708 lane, `Topic: prd t1 <uuid>`, clean worktree  -> freed, no issue
 #   c-702 lane on a live topic (not in the hub answer)  -> untouched
-#   c-703 bound, uncommitted file                       -> kept, "1 changed"
-#   c-710 bound, a commit on no remote branch           -> kept, "1 unpushed"
+#   c-703 bound, uncommitted file the scan refuses      -> kept, "1 changed"
+#   c-710 bound, a commit on no remote branch           -> saved to wip/, freed (SPL-9613)
 #   c-001 role seat                                     -> skipped, never closed
 #   c-705 names the topic in prose only                 -> skipped (SPL-4092)
 #   c-706 `Task:` line names another topic              -> skipped (SPL-4092)
@@ -66,7 +66,8 @@ brief() {
 git init -q --bare -b master "$T/origin.git"
 git clone -q "$T/origin.git" "$T/repo" 2>/dev/null
 gr() { git -C "$1" -c user.name=t -c user.email=t@example.com "${@:2}"; }
-gr "$T/repo" commit -q --allow-empty -m base && gr "$T/repo" push -q origin HEAD:master
+: >"$T/repo/.gitleaks.toml" # do_sec_scan refuses a tree without its config
+gr "$T/repo" add .gitleaks.toml && gr "$T/repo" commit -q -m base && gr "$T/repo" push -q origin HEAD:master
 wt() {
   gr "$T/repo" worktree add -q -b "$1-br" "$T/wt/$1" master
   gr "$T/wt/$1" push -q origin "$1-br"
@@ -78,7 +79,7 @@ brief c-708 $'# Lane brief\n\nTopic: prd t1 '"$ARCH"
 wt c-708
 brief c-702 $'# Lane brief\n\nTask: dispatch-bbbbbbbb'
 brief c-703 $'# Lane\n\nTask: dispatch-aaaaaaaa'
-wt c-703 && echo wip >"$T/wt/c-703/wip.txt"
+wt c-703 && echo PLANTED-SECRET >"$T/wt/c-703/wip.txt"
 brief c-710 $'# Lane\n\nTask: dispatch-aaaaaaaa'
 wt c-710 && gr "$T/wt/c-710" commit -q --allow-empty -m "not pushed"
 brief c-001 $'# Orchestrator\n\nTask: dispatch-aaaaaaaa'
@@ -140,13 +141,21 @@ case "\$1" in
   c-724) echo t1/box-a ;;
 esac
 EOF
+# gitleaks: do_sec_scan's control finds a leak; a scan finds PLANTED-SECRET in its range
+cat >"$T/bin/gitleaks" <<'EOS'
+#!/usr/bin/env bash
+[ "$SEC_SCAN_PHASE" = control ] && { echo "leaks found: 1"; exit 1; }
+while [ $# -gt 0 ]; do case "$1" in --source) d="$2"; shift ;; --log-opts=*) o="${1#*=}" ;; esac; shift; done
+! git -C "$d" log -p $o | grep -c PLANTED-SECRET >/dev/null || { echo "leaks found: 1"; exit 1; }
+EOS
 chmod +x "$T/bin/"*
+wipref() { git --git-dir="$T/origin.git" rev-parse -q --verify "refs/heads/wip/$1"; }
 
 run() {
   SNIPPET="${SNIPPET:-do_spl_archived_seats_free}" in_orc SPOOL_ROOT="$SP" LANE_FLEET=main LANE_BOX=box-a \
     LANE_HUB_CMD="$T/bin/hub" LANE_PANES_CMD="$T/bin/panes" ARCHIVED_SEATS_CLOSE_CMD="$T/bin/close" \
     ARCHIVED_SEATS_DESKS_CMD="$T/bin/desks" ARCHIVED_SEATS_ISSUE_CMD="$T/bin/issue" ARCHIVED_SEATS_SEND="$T/bin/send" ARCHIVED_SEATS_FROM=c-001 \
-    ARCHIVED_SEATS_STATE_DIR="$T/state" "$@" 2>&1
+    ARCHIVED_SEATS_STATE_DIR="$T/state" ARCHIVED_SEATS_SAVE_USER="$(id -un)" SEC_SCAN_GITLEAKS_BIN="$T/bin/gitleaks" "$@" 2>&1
 }
 closed() { grep -c "^close --agent $1 --retire$" "$LOG"; }
 blocker() { grep '^send ' "$LOG" | tail -1; cat "$T/last-body" 2>/dev/null; }
@@ -186,7 +195,7 @@ for id in c-722 c-723 c-725; do
   else fail "2c3 $id closed $(closed "$id")x: $(grep -- "$id" <<<"$out")"; fi
 done
 [[ "$(closed c-702)" == 0 ]] && pass "2d a live topic -> c-702 untouched" || fail "2d c-702 closed"
-for id in c-703 c-710 c-001 c-705 c-706 c-709 c-707; do
+for id in c-703 c-001 c-705 c-706 c-709 c-707; do
   [[ "$(closed "$id")" == 0 ]] || fail "2e $id was closed"
 done
 [[ -d "$T/wt/c-703" && -f "$T/wt/c-703/wip.txt" ]] && pass "2e no kept lane closed; the dirty worktree is kept" || fail "2e worktree gone"
@@ -195,7 +204,7 @@ if [[ "$(grep -c '^send ' "$LOG")" == 1 && "$b" == *"--to orchestrator --kind bl
   pass "2f one blocker to the orchestrator"
 else fail "2f sends: $(grep '^send' "$LOG")"; fi
 declare -A want=(
-  [c-703]="1 changed, 0 unpushed" [c-710]="0 changed, 1 unpushed" [c-709]="written after the archive")
+  [c-703]="1 changed, 0 unpushed; not saved: the secret scan found something" [c-709]="written after the archive")
 for id in "${!want[@]}"; do
   if grep -q -- "- $id, topic $ARCH: .*${want[$id]}" <<<"$b"; then pass "2g blocker names $id: ${want[$id]}"
   else fail "2g blocker lacks $id (${want[$id]}): $b"; fi
@@ -220,7 +229,7 @@ out="$(run DRY_RUN=0)"
   pass "4a a new unbound lane: a skip line, no blocker, not freed" || fail "4a c-712: $out"
 echo c-711 >>"$T/archived.ids" && echo c-711 >>"$T/windows"
 brief c-711 $'# Lane\n\nTask: dispatch-aaaaaaaa'
-wt c-711 && echo wip >"$T/wt/c-711/wip.txt"
+wt c-711 && echo PLANTED-SECRET >"$T/wt/c-711/wip.txt"
 printf 'c-711\tclaude\t%%1\t%s\t20261026T000000Z\n' "$T/wt/c-711" >>"$SP/registry.tsv"
 out="$(run DRY_RUN=0)"
 [[ "$(grep -c '^send ' "$LOG")" == $((n_send + 1)) && "$(blocker)" == *"- c-711,"* && "$(blocker)" != *"- c-712,"* ]] &&
@@ -389,7 +398,7 @@ grep -q "KEEP c-709 .*on purpose? (the GC has not reported it done and idle)" <<
   pass "9d no close-ask from the GC -> c-709 still kept, the reason says so" || fail "9d c-709: $(grep -- c-709 <<<"$out")"
 
 # 10. SPL-6971: a keep 24 h or more is asked about again, once a day per lane.
-# A fresh state dir; the hub's kept lanes are c-703, c-709, c-710, c-711.
+# A fresh state dir; the hub's kept lanes are c-703, c-709, c-711.
 asks() { grep -c '^send ' "$LOG"; }
 now="$(date +%s)"
 re() { run DRY_RUN=0 ARCHIVED_SEATS_STATE_DIR="$T/state10" ARCHIVED_SEATS_NOW="$((now + $1 * 3600))"; }
@@ -447,6 +456,58 @@ v="$(verdict13 c-752)"; [[ "$v" == skip*"not to the archived topic" ]] && pass "
 v="$(verdict13 c-753)"; [[ "$v" == skip*"not to the archived topic" ]] && pass "13d same first 8 hex, another full uuid: skip" || fail "13d: $v"
 o="$(SNIPPET='spl_archived_seat_same_topic AAAAAAAA aaaaaaaa-0000-4000-8000-000000000001 && echo same' run)"
 [[ "$o" == same ]] && pass "13e an 8-hex id matches in any case (N4)" || fail "13e: $o"
+
+# 14. SPL-9613: unsaved work goes to wip/<id>-<key or topic8> on origin, proven, then the lane is closed; a failed
+# save keeps it open. RED CONTROL: on 0dea8a29b every case but 14b and 14f fails (14k not run); without `timeout 300` 14l fails.
+[[ "$(closed c-710)" == 1 && "$(wipref c-710-aaaaaaaa)" == "$(git -C "$T/wt/c-710" rev-parse HEAD)" ]] &&
+  pass "14a an unpushed commit -> on wip/c-710-aaaaaaaa, then c-710 freed" || fail "14a c-710 closed $(closed c-710)x, wip '$(wipref c-710-aaaaaaaa)'"
+[[ -z "$(wipref c-703-aaaaaaaa)" ]] && pass "14b a planted secret -> nothing pushed, c-703 kept" || fail "14b c-703 reached origin"
+echo >"$T/archived.ids" # only this case's lanes
+lane14() {  # ID [ISSUE]: a bound lane with an uncommitted file, in the hub's answer
+  brief "$1" $'# Lane\n\nTask: dispatch-aaaaaaaa'
+  [[ -z "${2:-}" ]] || echo "$2" >"$SP/$1/lifetime/issue"
+  wt "$1" && echo w >"$T/wt/$1/w.txt" && echo "$1" >>"$T/archived.ids" && echo "$1" >>"$T/windows"
+  printf '%s\tclaude\t%%1\t%s\t20261026T000000Z\n' "$1" "$T/wt/$1" >>"$SP/registry.tsv"
+}
+# the close records the wip refs origin has: the save came BEFORE the close
+printf '#!/usr/bin/env bash\ngit --git-dir="%s" for-each-ref --format="at-close %%(refname)" "refs/heads/wip/$2-*" >>"%s"\nexec bash "%s" "$@"\n' \
+  "$T/origin.git" "$LOG" "$T/bin/close" >"$T/bin/close14"
+lane14 c-770 SPL-9002; out="$(run DRY_RUN=1)"
+[[ -z "$(wipref c-770-SPL-9002)" && "$out" == *"WOULD save c-770's work first (1 changed, 0 unpushed) to wip/c-770-SPL-9002"*"WOULD free c-770"* ]] &&
+  pass "14c dry run: names the save and the free, pushes nothing" || fail "14c: $(grep c-770 <<<"$out")"
+out="$(run DRY_RUN=0 ARCHIVED_SEATS_CLOSE_CMD="$T/bin/close14")"
+[[ "$(closed c-770)" == 1 && "$out" == *"1 lane(s) freed, 0 kept"* ]] && grep -qx 'at-close refs/heads/wip/c-770-SPL-9002' "$LOG" &&
+  pass "14d uncommitted work is on wip/<id>-<issue key> before the close" || fail "14d closed $(closed c-770)x: $out"
+# a failed save, beside a clean one of the same run (a hook refuses c-771 only)
+mkdir -p "$T/hooks14"; printf '#!/bin/sh\n! grep -q wip/c-771\n' >"$T/hooks14/pre-push"; chmod +x "$T/hooks14/pre-push"
+lane14 c-771 SPL-9003; lane14 c-772; gr "$T/repo" config core.hooksPath "$T/hooks14"
+n="$(asks)"; out="$(run DRY_RUN=0)"
+[[ "$(closed c-771)" == 0 && "$(closed c-772)" == 1 && "$(asks)" == $((n + 1)) && "$out" == *"1 lane(s) freed, 1 kept"* ]] && ! grep -q '^issue c-771' "$LOG" &&
+  grep -q -- "- c-771, topic $ARCH: .*1 changed, 0 unpushed; not saved: the push to origin .* failed" "$T/last-body" &&
+  pass "14e a failed push keeps c-771 open, its issue not on hold, named with the reason; c-772 is freed" || fail "14e closed $(closed c-771)x $(closed c-772)x: $out"
+gr "$T/repo" config --unset core.hooksPath; out="$(run DRY_RUN=0)"
+[[ "$(closed c-771)" == 0 && "$out" == *"KEEP c-771 "* ]] && pass "14f a failed save is not tried again within 5 min" || fail "14f: $out"
+touch -d '-6 min' "$T/state/save-failed.c-771"; out="$(run DRY_RUN=0)"
+[[ "$(closed c-771)" == 1 && -n "$(wipref c-771-SPL-9003)" ]] && pass "14g the next try, the push taken: saved and freed" || fail "14g: $out"
+# another OS user saves (a sudo stub that answers OK for c-773, nothing for c-774); c-775's save runs past its limit (only that `timeout` is a stub)
+mkdir -p "$T/su"; printf '#!/usr/bin/env bash\necho "sudo $*" >>"%s"\ncase "$*" in *" ID=c-773 "*) echo "OK SAVE-WIP c-773: stub" ;; esac\n' "$LOG" >"$T/su/sudo"
+printf '#!/usr/bin/env bash\ncase "$*" in "300 "*" ID=c-775 "*) exit 124 ;; esac\nexec "%s" "$@"\n' "$(command -v timeout)" >"$T/su/timeout"; chmod +x "$T/su/"*
+lane14 c-773; lane14 c-774; lane14 c-775 SPL-9004; out="$(run DRY_RUN=0 ARCHIVED_SEATS_SAVE_USER=root PATH="$T/su:$PATH")"
+grep -q '^sudo -n -u root env HOME=.* ID=c-773 SAVE_NAME=aaaaaaaa .*DRY_RUN=0 ./run -a do_spl_lane_save_wip$' "$LOG" && [[ "$(closed c-773)" == 1 ]] &&
+  pass "14h the save runs as the agent user" || fail "14h: $(grep '^sudo' "$LOG") // $out"
+[[ "$(closed c-774)" == 0 && "$out" == *"KEEP c-774 "*"not saved: it did not say OK"* ]] && pass "14i exit 0 without the OK line closes nothing" || fail "14i: $out"
+[[ "$(closed c-775)" == 0 ]] && ! grep -q '^issue c-775 ' "$LOG" && grep -q -- "- c-775, topic $ARCH: .*not saved: the save did not run or did not end in 300 s" "$T/last-body" &&
+  pass "14l a save past its 300 s keeps c-775 open, its issue not on hold, named with the reason" || fail "14l closed $(closed c-775)x: $out"
+touch -d '-6 min' "$T/state/save-failed.c-775"; out="$(run DRY_RUN=0)"
+[[ "$(closed c-775)" == 1 && -n "$(wipref c-775-SPL-9004)" ]] && grep -q '^issue c-775 ' "$LOG" && pass "14m tried again after 5 min: saved and freed" || fail "14m: $out"
+# the ninth lane starts when one of eight ends: c-780's close waits for c-788's (30 s at most)
+for i in 0 1 2 3 4 5 6 7 8; do brief "c-78$i" $'# Lane\n\nTask: dispatch-aaaaaaaa'; echo "c-78$i" | tee -a "$T/windows"; done >"$T/archived.ids"
+printf '#!/usr/bin/env bash\nif [ "$2" = c-780 ]; then source "%s"; wait_event 30 grep -q "agent c-788 " "%s" || exit 1; fi\nexec bash "%s" "$@"\n' \
+  "$TEST_DIR/wait-event.inc.sh" "$LOG" "$T/bin/close" >"$T/bin/close9"
+out="$(run DRY_RUN=0 ARCHIVED_SEATS_CLOSE_CMD="$T/bin/close9")"
+[[ "$(closed c-780)" == 1 && "$out" == *"FREED c-780 "* ]] && pass "14j one slow lane of eight does not hold up the ninth" || fail "14j: $out"
+brief c-790 $'# Lane\n\nTask: dispatch-aaaaaaaa'; echo c-790 | tee -a "$T/windows" >"$T/archived.ids"; out="$(run DRY_RUN=0 ARCHIVED_SEATS_CLOSE_CMD=)"
+[[ "$out" == *"no ARCHIVED_SEATS_CLOSE_CMD: c-790 is not closed"* ]] && pass "14k a test without its own close command closes no real window" || fail "14k: $out"
 
 echo "spl-archived-seats-free: $fails failure(s)"
 [[ $fails -eq 0 ]]

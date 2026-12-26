@@ -56,6 +56,7 @@ echo p >"$W/Shot.PNG"; refused 2d "untracked Shot.PNG"; rm "$W/Shot.PNG"
 refused 2e "untracked new.txt" WIP_UNTRACKED_MAX_BYTES=2
 touch "$W/.git/MERGE_HEAD"; refused 2f "mid-rebase or mid-merge"; rm "$W/.git/MERGE_HEAD"
 gr config core.hooksPath "$T/hooks"; refused 2g "the push to origin $REF failed"; gr config --unset core.hooksPath
+refused 2k "must be a byte count" WIP_UNTRACKED_MAX_BYTES=1x
 refused 2h "bad id or name" SAVE_NAME=../master
 refused 2i "no readable git worktree" SAVE_WORKTREE="$T/none"
 refused 2j "did not answer" SAVE_REMOTE=nowhere

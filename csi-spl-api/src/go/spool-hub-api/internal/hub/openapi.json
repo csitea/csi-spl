@@ -1015,6 +1015,10 @@
       "SavedView": {
         "description": "A saved search of the caller (spec 209 4.1). Contract: csi-spl-doc/specs/209-wui-views-section/contracts/views-v1.md.",
         "properties": {
+          "builtin": {
+            "description": "true on the built-in Unanswered polls view, first in a person's list; absent on a stored view",
+            "type": "boolean"
+          },
           "name": {
             "maxLength": 80,
             "type": "string"
@@ -29874,7 +29878,7 @@
             "description": "Not implemented: the hub's store keeps no views"
           }
         },
-        "summary": "List the caller's saved views, by position (a person's, or an agent token's box's)",
+        "summary": "List the caller's saved views, by position (a person's, the built-in Unanswered polls view first, or an agent token's box's)",
         "tags": [
           "views"
         ]
@@ -30021,7 +30025,7 @@
             "description": "Not implemented: the hub's store keeps no views"
           }
         },
-        "summary": "Reorder the caller's views: every one of its view ids, each once",
+        "summary": "Reorder the caller's stored views: every one of their view ids, each once, without the built-in view",
         "tags": [
           "views"
         ]

@@ -2466,6 +2466,9 @@ declare module '~/utils/topic-list-order.mjs' {
   export function parseTopicListDir(sort: unknown, raw: unknown): TopicListDir
   export function parseTopicListDirs(raw: unknown): Record<TopicListSort, TopicListDir>
   export function flipTopicListDir(dir: unknown): TopicListDir
+  export function topicListStartDir(sort: unknown, newestLast: boolean): TopicListDir
+  export function parseTopicListChosen(raw: unknown): Partial<Record<TopicListSort, TopicListDir>>
+  export function topicListDirs(chosen: unknown, newestLast: boolean): Record<TopicListSort, TopicListDir>
   export function topicUnreadCount(n: unknown): number
   export function topicPriority(p: unknown): number
   export function topicListView<T>(

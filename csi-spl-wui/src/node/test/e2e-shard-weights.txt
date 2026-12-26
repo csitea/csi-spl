@@ -246,6 +246,7 @@
 # (n=1, 2026-12-25, local, the red control), until a refresh measures CI.
 # poll-answer-kept-topic (SPL-8687) is new: 13 s, its one local run on a generated mock
 # bundle (wall time incl. the mock serve start, n=1, 2026-12-20), until a refresh measures CI.
+# kind-archived-topic (SPL-8561) is new: 13 s, its one timed local run on a generated mock bundle (n=1, 2026-12-26), until a refresh measures CI.
 tests/e2e/about-page.test.mjs 7
 tests/e2e/act-as.test.mjs 13
 tests/e2e/add-to-note.test.mjs 138
@@ -428,6 +429,7 @@ tests/e2e/issues.test.mjs 16
 tests/e2e/kb-inset.test.mjs 2
 tests/e2e/kbd-delete-undo.test.mjs 10
 tests/e2e/keyboard-lang-switch.test.mjs 9
+tests/e2e/kind-archived-topic.test.mjs 13
 tests/e2e/kind-key-focus.test.mjs 4
 tests/e2e/kind-picker-keys.test.mjs 2
 tests/e2e/last-data-clock.test.mjs 14

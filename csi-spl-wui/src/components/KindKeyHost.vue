@@ -18,8 +18,8 @@
 
 <script setup lang="ts">
 import type { SpoolMessage } from '~/types/spool'
-import { canSetKind } from '~/utils/msg-kind.mjs'
-import { openingCardId } from '~/utils/topic-archive.mjs'
+import { canSetKind, kindFailure } from '~/utils/msg-kind.mjs'
+import { archiveStamp, openingCardId } from '~/utils/topic-archive.mjs'
 import { holdPanel, useMsgShortcutsOn } from '~/composables/useMsgShortcuts'
 import { usePhone } from '~/composables/useTouchUi'
 import { useSpoolApi } from '~/composables/useSpoolApi'
@@ -97,9 +97,11 @@ function issueRowOf(active: HTMLElement): HTMLElement | null {
     || document.querySelector<HTMLElement>('.issues-card')
 }
 
+/* SPL-8561: null for an archived discussion (the read's own stamp): the hub refuses its kinds */
 async function opener(taskId: string): Promise<SpoolMessage | null> {
   try {
     const page = await api.getTopic(taskId, { limit: 40 }) as { messages?: SpoolMessage[] }
+    if (archiveStamp(page)) return null
     const rows = page.messages || []
     const id = openingCardId(rows, '')
     return rows.find((m) => String(m.msg_id || '') === id) || rows.find((m) => m.msg_id) || null
@@ -114,6 +116,7 @@ async function flowMessage(id: string): Promise<SpoolMessage | null> {
   if (!topic) return null
   try {
     const page = await api.getTopic(topic, { limit: 50 }) as { messages?: SpoolMessage[] }
+    if (archiveStamp(page)) return null
     return (page.messages || []).find((m) => String(m.msg_id || '') === id) || null
   } catch {
     return null
@@ -219,7 +222,7 @@ async function setKind(kind: string) {
     edit.applyKind(from, row)
     current.value = next
   } catch (err) {
-    noteError({ source: 'kind-set', message: t('feed.kind_set.failed'), code: (err as { token?: string })?.token, error: err })
+    noteError(kindFailure(err, t('feed.kind_set.failed')))
   }
 }
 

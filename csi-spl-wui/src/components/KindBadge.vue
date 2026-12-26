@@ -1,7 +1,8 @@
 <!-- SPL-952: a message's kind as an icon. The word stays as the hover title and
      the aria-label; a kind without a glyph shows as its word. Given a `msg`
-     the viewer may re-type (the author, a biz_owner or an admin), the badge is
-     a button that opens KindPicker, as the smile button opens EmojiPicker. -->
+     the viewer may re-type (the author, a biz_owner or an admin; nobody in an
+     archived discussion, SPL-8561), the badge is a button that opens
+     KindPicker, as the smile button opens EmojiPicker. -->
 <template>
   <button
     v-if="settable"
@@ -54,9 +55,10 @@
 <script setup lang="ts">
 import type { SpoolMessage } from '~/types/spool'
 import type { UiIconName } from '~/utils/uiIcons'
-import { canSetKind, kindIcon } from '~/utils/msg-kind.mjs'
+import { canSetKind, kindFailure, kindIcon } from '~/utils/msg-kind.mjs'
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useAccessStore } from '~/stores/access'
+import { useOmniboxStore } from '~/stores/omnibox'
 import { useMessageEdit } from '~/composables/useMessageEdit'
 import { noteError } from '~/composables/errorJournal.mjs'
 
@@ -87,11 +89,14 @@ const icon = computed(() => kindIcon(shown.value) as UiIconName | '')
    learns its opener after the click, and a composable called from setup
    cannot start on a later prop. With no msg, settable stays false. */
 const access = useAccessStore()
+const omnibox = useOmniboxStore()
 const edit = useMessageEdit()
 const settable = computed(() => Boolean(!props.readonly && props.msg
-  && canSetKind(props.msg, edit.viewerId.value, access.me?.role ?? null)))
+  && canSetKind(props.msg, edit.viewerId.value, access.me?.role ?? null, omnibox.archivedTopic)))
 
 const open = ref(false)
+/* SPL-8561: a menu closed by the archive does not come back with Unarchive */
+watch(settable, (on) => { if (!on) open.value = false })
 const busy = ref(false)
 const at = ref({ x: 0, y: 0 })
 
@@ -141,7 +146,7 @@ async function setKind(kind: string) {
   } catch (err) {
     pending.value = ''
     emit('revert')
-    noteError({ source: 'kind-set', message: t('feed.kind_set.failed'), code: (err as { token?: string })?.token, error: err })
+    noteError(kindFailure(err, t('feed.kind_set.failed')))
   } finally {
     busy.value = false
   }

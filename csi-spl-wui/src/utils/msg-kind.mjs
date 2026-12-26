@@ -40,13 +40,28 @@ export const KIND_SETTER_ROLES = ['biz_owner', 'admin']
 /**
  * May this viewer set the message's kind? The hub's own rule (SPL-952): the
  * author, or a biz_owner / admin. A row still in flight has no confirmed id.
+ * SPL-8561: nobody in an archived discussion (the hub answers 409
+ * topic_archived, spec 041 3.1). `archivedTopic` is the open discussion's task
+ * while it is archived (stores/omnibox.ts archivedTopic), '' otherwise; no row
+ * the hub sends carries the stamp itself.
  * This only hides the picker; the hub re-checks every change.
  */
-export function canSetKind(msg, viewerId, role) {
+export function canSetKind(msg, viewerId, role, archivedTopic = '') {
   const m = msg || {}
   if (!m.msg_id || m.pending) return false
+  if (archivedTopic && [m.msg_id, m.task_id, m.parent_task_id].includes(archivedTopic)) return false
   if (viewerId && String(m.from || '') === String(viewerId)) return true
   return KIND_SETTER_ROLES.includes(String(role || ''))
+}
+
+/**
+ * The noteError record of a refused kind change. SPL-8561: a discussion
+ * somebody archived while the picker was open is a note (`info.`, shown but
+ * never shipped to the error events, utils/event-log.mjs), not an error.
+ */
+export function kindFailure(err, message) {
+  const token = err && err.token
+  return { source: 'kind-set', message, code: token === 'topic_archived' ? 'info.topic_archived' : token, error: err }
 }
 
 /**

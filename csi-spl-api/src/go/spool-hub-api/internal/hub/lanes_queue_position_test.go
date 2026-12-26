@@ -91,7 +91,7 @@ func short8(id string) string { return id[:min(8, len(id))] }
 
 func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }
 
-// queuedSeed is four queued orch asks: a bug on no discussion, two features
+// queuedSeed is four queued orch asks: a bug on a discussion no workspace holds, two features
 // on two operator topics, a feature on a uuid that is no operator topic.
 type queuedSeed struct {
 	r                    *orderRig
@@ -148,13 +148,13 @@ func TestLanesQueuedPrioMovesPosition(t *testing.T) {
 
 // C158: who sees the control. The operator admin: on the two rows whose
 // discussion is an operator topic, and (SPL-8677) on the topic elsewhere,
-// whose control writes the ask's own priority (prio_via ask); no
-// discussion stays read only with its reason. A product owner under the
+// whose control writes the ask's own priority (prio_via ask); so does
+// one no workspace holds. A product owner under the
 // "admins" archive policy: not_allowed, as the PUT itself answers 403, and
 // the topic elsewhere keeps its lock.
 func TestLanesQueuedPrioSettable(t *testing.T) {
 	q := newQueuedSeed(t)
-	want := map[string]string{q.bug: "no_discussion", q.featA: "", q.featB: "", q.x: ""}
+	want := map[string]string{q.bug: "", q.featA: "", q.featB: "", q.x: ""}
 	seen := 0
 	for _, l := range getQueuedLanes(t, q.r, q.r.admin).Lanes {
 		w, ok := want[l.AskID]

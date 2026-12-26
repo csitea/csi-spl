@@ -43,7 +43,7 @@ func putAsk(t *testing.T, e *env, op, discussion string, ops ...string) string {
 		t.Fatal(err)
 	}
 	for _, o := range ops {
-		u := store.AskUpdate{Fleet: "main", AskID: id, Op: o, By: "c-001@box-a", Class: "feature"}
+		u := store.AskUpdate{Fleet: "main", AskID: id, Op: o, By: "c-001@box-a", Class: "feature", IssueKey: "SPL-1"}
 		if _, err := e.st.UpdateFleetAsk(ctx, op, u, "box-a", now); err != nil {
 			t.Fatalf("%s: %v", o, err)
 		}

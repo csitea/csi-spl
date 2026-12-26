@@ -40,7 +40,7 @@ func TestBoxFleetAskQueueBriefFleetReadable(t *testing.T) {
 	if err := os.WriteFile(path, brief, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	askCall(t, b, action.AskArgs{Fleet: "main", Op: "put", AskID: id, Kind: "task", From: "c-002@box-b", Summary: "QUEUE spl8520"})
+	askCall(t, b, action.AskArgs{Fleet: "main", Op: "put", AskID: id, Kind: "task", From: "c-002@box-b", Discussion: laneDisc1, Summary: "QUEUE spl8520"})
 	got := askCall(t, b, action.AskArgs{Fleet: "main", Op: "queue", AskID: id, By: "c-003@box-b", Class: "bug",
 		IssueKey: "SPL-8520", BriefFile: path})
 	sha := sha256Hex(brief)

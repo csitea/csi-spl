@@ -528,7 +528,9 @@ func searchMessagesSQL(tenant string, q SearchQuery, sig bool, ids []string) (st
 	t, now := c.arg(tenant), c.arg(q.Now)
 	c.tn, c.now = t, now
 	priv := "true"
-	if q.Viewer != "" {
+	if q.Box != nil {
+		priv = c.boxDoor("m", t, q)
+	} else if q.Viewer != "" {
 		v := c.arg(q.Viewer)
 		c.who, c.viewer = q.Viewer, v
 		// rdb 0028: a channel message is NOT automatically visible any more -
@@ -575,7 +577,9 @@ func (s *Postgres) SearchFiles(ctx context.Context, tenant string, q SearchQuery
 	c := &sqlc{}
 	t, now := c.arg(tenant), c.arg(q.Now)
 	priv := "true"
-	if q.Viewer != "" {
+	if q.Box != nil {
+		priv = "false" // a box reads no files yet
+	} else if q.Viewer != "" {
 		v := c.arg(q.Viewer)
 		// rdb 0028: a channel message is NOT automatically visible any more -
 		// it must be a public default or one this reader belongs to.
@@ -658,7 +662,9 @@ func searchTopicsSQL(tenant string, q SearchQuery, sig bool, ids []string) (stri
 	// and a topic with none of them is not there. It was decided on the whole
 	// topic, so a #lobby topic carrying a DM listed the DM's ends and count.
 	door := ""
-	if q.Viewer != "" {
+	if q.Box != nil {
+		door = " AND false" // nor topics
+	} else if q.Viewer != "" {
 		v := c.arg(q.Viewer)
 		pub, mine := c.arg(PublicChannels), c.arg(q.ViewerChannels)
 		door = " AND ((channel IS NULL AND (from_id = " + v + " OR to_id = " + v + "))" +

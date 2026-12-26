@@ -104,7 +104,7 @@ func TestWorkspaceLanesView(t *testing.T) {
 
 	laneAt(t, r.fleetTokensRig, "c-501", box, r.t1, "SPL-2", now.Add(-1*time.Minute))   // C25, C29
 	laneAt(t, r.fleetTokensRig, "c-502", box, r.t2, "SPL-7", now.Add(-2*time.Minute))   // C25 twin
-	laneAt(t, r.fleetTokensRig, "c-503", box, "", "SPL-8", now.Add(-3*time.Minute))     // C28: no topic
+	laneAt(t, r.fleetTokensRig, "c-503", box, "", "SPL-8", now.Add(-3*time.Minute))     // C28: a topic nobody holds
 	laneAt(t, r.fleetTokensRig, "c-504", box, r.opTopic, "", now.Add(-4*time.Minute))   // C28: operator topic
 	laneAt(t, r.fleetTokensRig, "c-506", box, r.t1, "", now.Add(-6*time.Minute))        // C28 twin: full uuid
 	laneAt(t, r.fleetTokensRig, "c-507", box, r.privTopic, "", now.Add(-7*time.Minute)) // C30

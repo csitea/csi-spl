@@ -27,8 +27,9 @@ func hashOf(name string) string {
 // the row had no such field, so SPL-4420 was lost.
 func TestLanePutCarriesOriginIssue(t *testing.T) {
 	r := newFleetTokensRig(t)
+	topic := r.laneTopic(t)
 	row := func(id, origin string) string {
-		return `{"agent_id":"` + id + `","agent_box":"` + r.opBox.id + `","state":"live","files":[],"topic":"t-1","issue_key":"SPL-4490","origin_issue":"` + origin + `"}`
+		return `{"agent_id":"` + id + `","agent_box":"` + r.opBox.id + `","state":"live","files":[],"topic":"` + topic + `","issue_key":"SPL-4490","origin_issue":"` + origin + `"}`
 	}
 	if got, err := lanePut(t, r.opBox, row("c-461", "SPL-4420")); err != nil || got.OriginIssue != "SPL-4420" || got.IssueKey != "SPL-4490" {
 		t.Errorf("C54 put: %+v %v, want origin SPL-4420 next to own SPL-4490", got, err)
@@ -45,11 +46,12 @@ func TestLanePutCarriesOriginIssue(t *testing.T) {
 // of another prefix goes with no status (the page shows it as text).
 func TestFleetLanesOriginIssue(t *testing.T) {
 	r := newFleetTokensRig(t)
+	topic := r.laneTopic(t)
 	if code, out := call(t, r.e, r.op, http.MethodPost, "/v1/issues", r.admin, map[string]any{"title": "origin", "status": "wip"}); code != http.StatusCreated {
 		t.Fatalf("issue: %d %v", code, out)
 	}
 	for id, origin := range map[string]string{"c-471": "SPL-1", "c-472": "", "c-473": "OPS-9"} {
-		if _, err := lanePut(t, r.opBox, `{"agent_id":"`+id+`","agent_box":"`+r.opBox.id+`","state":"live","files":[],"topic":"t-1","issue_key":"SPL-2","origin_issue":"`+origin+`"}`); err != nil {
+		if _, err := lanePut(t, r.opBox, `{"agent_id":"`+id+`","agent_box":"`+r.opBox.id+`","state":"live","files":[],"topic":"`+topic+`","issue_key":"SPL-2","origin_issue":"`+origin+`"}`); err != nil {
 			t.Fatal(err)
 		}
 	}

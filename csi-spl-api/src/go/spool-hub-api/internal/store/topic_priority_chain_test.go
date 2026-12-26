@@ -47,6 +47,8 @@ func TestTopicPriorityChain(t *testing.T) {
 			done := chainIssue(t, is, tid, topicA, t0)
 			two := chainIssue(t, is, tid, topicA, t0)
 			doneLane := chainIssue(t, is, tid, other, t0)
+			foreign, noUUID := chainIssue(t, is, tid, other, t0), chainIssue(t, is, tid, other, t0)
+			foreign.Prefix = "ZZZ" // its lane names another workspace's key of the same number
 			if _, err := st.(IssueDiscussions).LinkIssueDiscussion(ctx, tid, two.Number, topicB, "HUM-1", t0); err != nil {
 				t.Fatal(err)
 			}
@@ -60,9 +62,10 @@ func TestTopicPriorityChain(t *testing.T) {
 			for i, l := range []struct {
 				n     Issue
 				state string
-			}{{laneOnly, LaneLive}, {doneLane, LaneDone}} {
+				topic string
+			}{{laneOnly, LaneLive, topicA}, {doneLane, LaneDone, topicA}, {foreign, LaneLive, topicA}, {noUUID, LaneLive, "dispatch-2405a5ac"}} {
 				lane := FleetLane{Fleet: "main", AgentID: "CLE-" + string(rune('1'+i)), AgentBox: "box-desk", Repo: "csi-spl",
-					Topic: topicA, IssueKey: IssueKey(l.n.Prefix, l.n.Number), State: l.state}
+					Topic: l.topic, IssueKey: IssueKey(l.n.Prefix, l.n.Number), State: l.state}
 				if _, err := st.PutFleetLane(ctx, tid, lane, "box-desk", t0); err != nil {
 					t.Fatal(err)
 				}
@@ -76,7 +79,7 @@ func TestTopicPriorityChain(t *testing.T) {
 			}
 			lt, err := st.(LaneTopicLinks).LaneIssueTopics(ctx, tid, nil)
 			if err != nil || len(lt) != 1 || len(lt[laneOnly.Number]) != 1 || lt[laneOnly.Number][0] != topicA {
-				t.Fatalf("lane topics %v %v, want only issue %d -> [%s]", lt, err, laneOnly.Number, topicA)
+				t.Errorf("lane topics %v %v, want only issue %d -> [%s]", lt, err, laneOnly.Number, topicA)
 			}
 			if _, err := ps.SetTopicPriority(ctx, tid, topicB, 2, "HUM-10", t0.Add(time.Minute)); err != nil {
 				t.Fatal(err)
@@ -93,6 +96,7 @@ func TestTopicPriorityChain(t *testing.T) {
 				return got.Priority
 			}
 			want := map[string][2]int{"linked": {prio(linked), 4}, "lane only": {prio(laneOnly), 4}, "own newer": {prio(own), 2},
+				"another prefix's lane": {prio(foreign), 5}, "lane topic no uuid": {prio(noUUID), 5},
 				"done": {prio(done), 5}, "two topics": {prio(two), 2}, "done lane": {prio(doneLane), 5}}
 			for k, v := range want {
 				if v[0] != v[1] {

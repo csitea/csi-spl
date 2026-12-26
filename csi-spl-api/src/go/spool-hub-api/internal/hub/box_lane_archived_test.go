@@ -168,6 +168,25 @@ func TestFleetLaneTopicsArchived(t *testing.T) {
 	laneTopicsBadFrames(t, r.opBox, "archived", r.opTopic)
 }
 
+// SPL-9351: w1's own box reads the stamps of w1's topics only, the operator's
+// box w2's too. RED CONTROL: drop the early return of laneScope.elsewhere.
+func TestLaneTopicArchivedOwnWorkspace(t *testing.T) {
+	r := newWSLanesRig(t)
+	mac := r.e.box(r.w1, "mbp-"+newTenantID(""))
+	r.e.pin(r.w1, mac)
+	for tid, topic := range map[string]string{r.w1: r.t1, r.w2: r.t2} {
+		if _, err := r.e.st.SetArchived(context.Background(), tid, topic, "HUM-1", time.Now(), true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for b, wantW2 := range map[*box]bool{mac: false, r.opBox: true} {
+		got := laneTopicsCall(t, b, "archived", []string{r.t1, r.t2})
+		if len(got) != 2 || got[0].TopicArchivedAt == "" || (got[1].TopicArchivedAt != "") != wantW2 {
+			t.Errorf("read by %s: %+v, want w1's stamp, and w2's: %v", b.id, got, wantW2)
+		}
+	}
+}
+
 // laneTopicEntry is one entry of a topics answer.
 type laneTopicEntry struct {
 	Topic            string `json:"topic"`

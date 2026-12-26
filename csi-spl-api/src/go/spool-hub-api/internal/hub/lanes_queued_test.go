@@ -96,7 +96,7 @@ func TestLanesQueuedAsk(t *testing.T) {
 	queueAsk(t, r, r.t2, "QUEUE w2 lane", "agy:c002-w2-lane", 10*time.Minute)                    // C40 twin
 	queueAsk(t, r, r.t1, "OPEN not queued", "", 5*time.Minute)                                   // an open ask is no row
 	laneAt(t, r.fleetTokensRig, "c-521", box, r.t1, "SPL-2", now.Add(-1*time.Minute))            // C42: a w1 lane
-	laneAt(t, r.fleetTokensRig, "c-522", box, "", "SPL-3", now.Add(-2*time.Minute))              // C42: no topic
+	laneAt(t, r.fleetTokensRig, "c-522", box, "", "SPL-3", now.Add(-2*time.Minute))              // C42: a topic nobody holds
 
 	// C40: w1's admin sees its live lane, then the ask queued on dispatch-<w1 topic>.
 	v, raw := wsLanes(t, r, r.w1, r.w1Admin, http.StatusOK)

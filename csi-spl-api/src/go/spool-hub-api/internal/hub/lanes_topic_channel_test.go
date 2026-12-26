@@ -21,7 +21,7 @@ func TestLanesTopicChannel(t *testing.T) {
 	laneAt(t, r.fleetTokensRig, "c-601", box, r.t1, "", now.Add(-1*time.Minute))        // w1 #lobby
 	laneAt(t, r.fleetTokensRig, "c-602", box, r.privTopic, "", now.Add(-2*time.Minute)) // w1 #b6-private
 	laneAt(t, r.fleetTokensRig, "c-603", box, r.opTopic, "", now.Add(-3*time.Minute))   // operator #lobby
-	laneAt(t, r.fleetTokensRig, "c-604", box, "", "", now.Add(-4*time.Minute))          // no topic
+	laneAt(t, r.fleetTokensRig, "c-604", box, "", "", now.Add(-4*time.Minute))          // a topic nobody holds
 	queueAsk(t, r, r.opTopic, "QUEUE op lane", "claude:c002-op-lane", 20*time.Minute)   // queued, operator #lobby
 	queueAsk(t, r, r.t1, "QUEUE w1 lane", "claude:c002-w1-lane", 10*time.Minute)        // queued, w1 #lobby
 

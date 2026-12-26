@@ -241,7 +241,7 @@ func (s *Server) archiveCard(ctx context.Context, tenant string, m store.Editabl
 	if archive {
 		s.pauseTopicLoops(ctx, tenant, from, ownTask)
 	}
-	s.archiveTopicAsks(ctx, tenant, m, archive) // SPL-7075
+	s.archiveTopicAsks(ctx, tenant, m, from, archive) // SPL-7075
 	s.fanoutTopic(ctx, tenant, m, withType(topicArchivedFrame, m, archivedBody(m, st)))
 	s.pushFlowCountsAll(ctx, tenant)
 	s.afterIssueFollow(ctx, tenant, from, st.Followed) // SPL-5284

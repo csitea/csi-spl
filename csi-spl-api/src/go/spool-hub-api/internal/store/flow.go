@@ -133,10 +133,25 @@ type FlowPush struct {
 // ch:<channel> or dm:<peer> (the sidebar's "<id>@<box>" label), and once
 // under its topic, t:<task_id>. The rows are Unread's, so the ch: keys sum
 // to Unread.Channels, the dm: keys to Unread.DMs and the t: keys to
-// Unread.Total.
+// Unread.Total, less the #issues lines that do not tag the member
+// (flowKeyed).
 func flowKeysAdd(keys map[string]int, ev FlowEvent) {
 	keys[flowPlaceKey(ev.Channel, ev.FromID, ev.FromBox)]++
 	keys[ThreadMarkKey(ev.TaskID)]++
+}
+
+// flowKeyed is flowKeyedSQL: a line in #issues counts in member's row keys
+// only when its text tags them (SPL-9453); every other line counts.
+func flowKeyed(ev FlowEvent, member string) bool {
+	if ev.Channel != ChannelIssues {
+		return true
+	}
+	for _, x := range MentionedIDBoxes(ev.Body) {
+		if x[0] == member || x[0]+"@"+x[1] == member {
+			return true
+		}
+	}
+	return false
 }
 
 // flowPlaceKey is a line's sidebar row: its channel, or for a DM the sender
@@ -494,7 +509,9 @@ func (s *Memory) flowCountsLocked(tenant, member string, all []FlowEvent, now ti
 			continue
 		}
 		unread.add(ev.Kind, ev.Channel)
-		flowKeysAdd(keys, ev)
+		if flowKeyed(ev, member) {
+			flowKeysAdd(keys, ev)
+		}
 		if !hasSeen || ev.At.After(seen.At) {
 			counts.add(ev.Kind, ev.Channel)
 		}

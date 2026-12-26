@@ -51,7 +51,7 @@ func TestFlowHeadlessTopicLeavesUnread(t *testing.T) {
 
 			// an issues-board line has no is_parent 1 row and still counts (the Issues page shows it)
 			board := msgFor(tid, uuid4(), "box-a", base, base, "env-"+uuid4())
-			board.FromID, board.ToID, board.Channel, board.Body, board.IsParent = "HUB-0", "HUM-1", ChannelIssues, "issue", 0
+			board.FromID, board.ToID, board.Channel, board.Body, board.IsParent = "HUB-0", "HUM-1", ChannelIssues, "@HUM-1 issue", 0
 			if _, err := s.InsertMessage(ctx, board); err != nil {
 				t.Fatal(err)
 			}

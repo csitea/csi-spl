@@ -245,7 +245,7 @@ func flowChannelKeysSQL(tenant, member, now, pub, lobby, hide string) string {
 }
 
 // flowEventCountsSQL is flowCountsSQL over the member's flow events only:
-// the counts, and the keys of those events.
+// the counts, and the keys of those events (flowKeyedSQL).
 //
 // It reads only the tail past each place's read mark (api perf ap-01b):
 // fp walks the member's distinct place_key values on flow_events_place (one
@@ -289,8 +289,9 @@ func flowEventCountsHideSQL(tenant, member, now, pub, lobby, hide string) string
 					ELSE 'dm:' || fm.from_id END AS place_key,
 				't:' || fm.task_id::text AS topic_key,
 				fe.at > coalesce((SELECT s.at FROM read_marks s
-				WHERE s.tenant_id = ` + tenant + ` AND s.member_id = ` + member + ` AND s.mark_key = 'f:seen'), '-infinity'::timestamptz) AS unseen
-			FROM ft fe CROSS JOIN LATERAL (SELECT fm.channel, fm.from_box, fm.from_id, fm.to_box, fm.to_id, fm.task_id, fm.parent_task_id, fm.msg_id, fm.received_at, fm.expires_at, fm.loop_id FROM messages fm WHERE fm.tenant_id = fe.tenant_id AND fm.msg_id = fe.msg_id LIMIT 1) fm
+				WHERE s.tenant_id = ` + tenant + ` AND s.member_id = ` + member + ` AND s.mark_key = 'f:seen'), '-infinity'::timestamptz) AS unseen,
+				` + flowKeyedSQL("fm", member) + ` AS keyed
+			FROM ft fe CROSS JOIN LATERAL (SELECT fm.body, fm.channel, fm.from_box, fm.from_id, fm.to_box, fm.to_id, fm.task_id, fm.parent_task_id, fm.msg_id, fm.received_at, fm.expires_at, fm.loop_id FROM messages fm WHERE fm.tenant_id = fe.tenant_id AND fm.msg_id = fe.msg_id LIMIT 1) fm
 			WHERE fe.expires_at > ` + now + ` AND fm.expires_at > ` + now +
 		flowDoorSQL("fe", "fm", pub) + flowHideSQL("fm", hide) + ` AND NOT ` + flowCoveredSQL("fe", "fm", now, lobby) + `)
 		SELECT count(*) FILTER (WHERE fc.unseen AND fc.kind IN ('mention', 'poke', 'blocked', 'ready')),
@@ -307,8 +308,17 @@ func flowEventCountsHideSQL(tenant, member, now, pub, lobby, hide string) string
 				WHERE r.tenant_id = ` + tenant + ` AND r.released_at IS NOT NULL AND r.version IS NOT NULL AND r.released_at <= ` + now + flowPrimaryRepoSQL + `
 				  AND r.released_at > (SELECT s.at FROM read_marks s WHERE s.tenant_id = ` + tenant + ` AND s.member_id = ` + member + ` AND s.mark_key = 'f:seen')),
 			(SELECT coalesce(jsonb_object_agg(k.key, k.n), '{}'::jsonb) FROM (SELECT x.key, count(*) AS n
-				FROM fc f2 CROSS JOIN LATERAL (VALUES (f2.place_key), (f2.topic_key)) x(key) GROUP BY x.key) k)
+				FROM fc f2 CROSS JOIN LATERAL (VALUES (f2.place_key), (f2.topic_key)) x(key) WHERE f2.keyed GROUP BY x.key) k)
 		FROM fc`
+}
+
+// flowKeyedSQL: line m counts in member's row keys. Every line does, but one
+// in #issues only when its text tags the member, "@<id>" (SPL-9453, owner t1
+// 9ae1bc6e): MentionedIDs' grammar for one known id. A reply in an issue they
+// follow, a line only addressed to them and a status line stay in the Flow
+// counts. The text is read for the unread #issues lines alone.
+func flowKeyedSQL(m, member string) string {
+	return `CASE WHEN ` + m + `.channel = '` + ChannelIssues + `' THEN ` + m + `.body ~ ('@' || ` + member + `::text || '(?![A-Za-z0-9_])') ELSE true END`
 }
 
 // flowThreadTailSQL is the rest of the tail (SPL-2124): the channel events

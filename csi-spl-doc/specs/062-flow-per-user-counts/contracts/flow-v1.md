@@ -63,6 +63,10 @@ Signed-in member session only (403 `forbidden` otherwise, as `/v1/me/reads`).
   `dm:` keys sum to `unread.dms`, while the `ch:` keys are at least
   `unread.channels`. The WUI draws each row's badge and each section's
   number from `keys` alone; a `dm:` key with no listed peer gets a row.
+  A line in `issues` is in `keys` only when its text tags the member,
+  `@<id>` (SPL-9453, owner t1 9ae1bc6e); its Flow event still counts in
+  `counts` and `unread`, so `ch:issues` may be below its share of
+  `unread.channels`.
   Only keys > 0; `{}` when nothing is unread. Additive: an older hub omits it.
 - `kind` filters `events` only; `counts`, `unread` and `keys` are always the whole flow.
 - Expired events (the message's `expires_at`) are never listed or counted.

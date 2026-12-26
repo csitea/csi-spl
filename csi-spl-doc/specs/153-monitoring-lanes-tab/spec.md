@@ -3973,6 +3973,13 @@ database, so an agent or a spawner without it fails before the row is there.
 3.43 made the tools refuse; here the hub refuses, whoever calls. It lands in
 parts; each adds its lines below.
 
+- **A queue row** is an ask in state `queued`, or `paused` (parked by its
+  topic's pause or archive, and put back by its end). It names its discussion
+  and its issue. An `open` or `acked` ask is a message, or a request being
+  placed: not judged.
+- **The queue op** (`spool ask --op queue`) without them answers 409
+  `ask_unlinked` and names what is missing: the discussion, the issue or both.
+  A declined row that `pause` would park needs both too.
 - **No endless retry.** The hub's refusal of a queue row for a missing link,
   409 `ask_unlinked`, is final. The placer ticks that put a claimed row back
   in line (`spl_spawn_q_requeue`) decline such a row once, with the reason;
@@ -3980,6 +3987,7 @@ parts; each adds its lines below.
 
 | # | case | expected | where | red control |
 |---|---|---|---|---|
+| C238 | the queue op with no discussion, no issue, neither | 409 `ask_unlinked` naming it, the ask stays open; a linked one is queued; a message ask without links is acked and closed | `csi-spl-api/src/go/spool-hub-api/internal/hub/fleet_row_links_test.go` | without `askLinkGate` all are queued |
 | C242 | a claimed row the hub refuses as `ask_unlinked` at a placer tick | `declined` once, not named by the next tick | `csi-spl-orc/src/bash/tests/spl-spawn-place-acked-row.tst.sh` | without `spl_spawn_q_requeue` it stays acked and is refused at every tick |
 
 ## 4. Cases

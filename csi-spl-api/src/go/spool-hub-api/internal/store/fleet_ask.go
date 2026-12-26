@@ -184,6 +184,19 @@ var AskClasses = []string{"ci", "refactor", "bug", "feature"}
 // a flag its class does not take.
 var ErrAskClass = errors.New("a queued ask needs a class and a flag its class takes")
 
+// ErrAskUnlinked: a queue op, or a pause that parks a closed row, that would
+// leave a queue row without its discussion or its issue (SPL-9351, spec 153
+// 3.44).
+var ErrAskUnlinked = errors.New("a queue row needs its discussion and its issue")
+
+// askLinkGate checks the row a queue or pause op would leave.
+func askLinkGate(a FleetAsk, u AskUpdate) error {
+	if a.Discussion == "" || (a.IssueKey == "" && (u.Op != AskQueue || u.IssueKey == "")) {
+		return ErrAskUnlinked
+	}
+	return nil
+}
+
 // CheckAskClass names the first thing wrong with a queue op's class, flag
 // and flag_msg as sent ("" = fine; "" fields keep the stored ones).
 func CheckAskClass(class, flag, msg string) string {
@@ -285,7 +298,8 @@ type FleetAsks interface {
 	// the CURRENT row when it is already closed (the second closer learns who
 	// closed it and why); ErrAskHeld with it when another holder has the
 	// lock (an ack over a live ack; an od op off the holder's gen);
-	// ErrAskRole when the op does not apply to the row (askGate).
+	// ErrAskRole when the op does not apply to the row (askGate);
+	// ErrAskUnlinked when a queue row would lack its discussion or its issue.
 	UpdateFleetAsk(ctx context.Context, tenantID string, u AskUpdate, box string, now time.Time) (FleetAsk, error)
 	// ListFleetAsks reads the fleet's open asks to role ("" = every role;
 	// all = also the closed week), open first, then oldest first: the

@@ -41,7 +41,9 @@ import (
 //	                  its position; never raised or escalated. placement
 //	                  "<vendor>:<slug>" is optional; class (ci, refactor,
 //	                  bug, feature; rdb 0195) is required unless stored,
-//	                  flag urgent | bypass (+ flag_msg, the owner's msg id)
+//	                  flag urgent | bypass (+ flag_msg, the owner's msg id);
+//	                  409 ask_unlinked without a discussion and an
+//	                  issue (fleet_row_links.go, spec 153 3.44)
 //	ask_op position - {ask_id, by, before, after, owner_msg}: move a queued
 //	                  row between two neighbours on the owner's word (spec
 //	                  153 3.22.7, fleet_ask_order.go); rank_by records it
@@ -457,6 +459,8 @@ func (s *Server) askUpdate(ctx context.Context, x *session, f wire.Frame) (askAn
 	case errors.Is(err, store.ErrAskClass):
 		return askAnswer{}, &issueErr{http.StatusBadRequest, "bad_frame",
 			"a queued ask needs class ci, refactor, bug or feature (stored: '" + got.Class + "'); flag urgent goes with bug, bypass with feature"}
+	case errors.Is(err, store.ErrAskUnlinked):
+		return askAnswer{}, askUnlinked(got, in.IssueKey)
 	case errors.Is(err, store.ErrAskRole):
 		return askAnswer{}, &issueErr{http.StatusConflict, "ask_op_refused",
 			f.AskOp + " does not apply to a role " + got.Role + " ask in state " + got.State}

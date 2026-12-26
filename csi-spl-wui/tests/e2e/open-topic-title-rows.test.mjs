@@ -1,0 +1,299 @@
+// SPL-9331 / SPL-9540 (owner HUM-10, t1 96cccb6b): the open discussion's
+// title. Msgs 587cbf7b, 49555bc5, 82ee21f2, e9774173, 12250a1a, f7279fac,
+// 3948f4f5, 0850da09. Real browser, mock tenant:
+//
+//   R (360, 390, 430 px) three rows: the issues stripe (the issues' line, then
+//     pause and Archive at the right end, the last 2 mm from the screen edge),
+//     the title alone from 1 mm to 1 mm, the buttons (Back, prio, +T 0.5 cm
+//     right of it, the three height cells at the right end) on one 44 px line;
+//     the DOM order is the drawn order; no sideways scroll. The same with no
+//     linked issue (pause and Archive do not move), archived, paused, and with
+//     the tags open (the title and the buttons do not move)
+//   L (390, 1440 px) a long title is exactly 2 lines, its title attribute
+//     holds it all, a tap or click shows it whole, the next cuts it
+//   C (390, 1440 px, light and dark) the title's background and text are the
+//     unread badge's, and an #issues title's link has the badge's text colour,
+//     hovered and focused too
+//   H (390 px) scrolled down, the strip away: Back stays, the row's others go
+//   F (390 px) from the first painted title nothing in the header moves while
+//     its lazy parts mount
+//
+//   BASE_URL=<generated mock bundle> [OUT=<dir>] node tests/e2e/open-topic-title-rows.test.mjs
+import { createRequire } from 'node:module'
+import { pathToFileURL } from 'node:url'
+import { mkdirSync } from 'node:fs'
+import { startServer } from './lib/server.mjs'
+import { CHROME_LAUNCH_ARGS } from './lib/viewport.mjs'
+
+const NAV = Number(process.env.NAV_TIMEOUT ?? 90000)
+const OUT = process.env.OUT || ''
+const MM = 96 / 25.4
+const WITH_ISSUE = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' // SPL-1 links it
+const LONG = 'c7c7c7c7-c7c7-4c7c-8c7c-c7c7c7c7c7c7' // no linked issue
+const ISSUE_TASK = '00000000-0000-4000-8000-000000000002'
+const TITLE = 'Comprehensive mobile workspace arrangement: moving priority dropdowns, compacting pause controls and keeping headers under one quarter of the phone viewport height'
+const CLAIMS = { hum: 'HUM-1', email: 'member@example.com', name: 'FirstName LastName', t: 't1' }
+const SEC = '[data-test=topic-section]'
+if (OUT) mkdirSync(OUT, { recursive: true })
+
+const results = []
+const ok = (name, pass, ev) => {
+  results.push({ name, ok: Boolean(pass) })
+  console.log(`  ${pass ? 'OK  ' : 'FAIL'} ${name}${pass || ev === undefined ? '' : ' ' + JSON.stringify(ev)}`)
+}
+const near = (a, b, tol = 1) => Number.isFinite(a) && Math.abs(a - b) <= tol
+
+async function launch() {
+  const require = createRequire(import.meta.url)
+  const mod = await import(pathToFileURL(require.resolve('puppeteer-core')).href)
+  return (mod.default ?? mod).launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: true, defaultViewport: null, args: CHROME_LAUNCH_ARGS,
+  })
+}
+
+const frames = (p, n = 2) => p.evaluate((n) => new Promise((done) => {
+  const step = (k) => (k ? requestAnimationFrame(() => step(k - 1)) : done())
+  step(n)
+}), n)
+const has = (p, sel) => p.waitForSelector(`${SEC} ${sel}`, { timeout: 15000 }).then(() => true, () => false)
+
+/** The shell signed in, then `to` pushed: a topic's pane open with its header's lazy parts in. */
+async function open(browser, width, to, { archived = '', paused = null, theme = '' } = {}) {
+  const phone = width < 821
+  const ctx = await browser.createBrowserContext()
+  const p = await ctx.newPage()
+  p.setDefaultNavigationTimeout(NAV)
+  await p.setViewport({ width, height: phone ? 844 : 900, isMobile: phone, hasTouch: phone, deviceScaleFactor: 1 })
+  const row = { msg_id: 'd7d7d7d7-d7d7-4d7d-8d7d-d7d7d7d7d7d7', task_id: LONG, ts: '2026-12-05T09:00:00Z', from: 'HUM-1', from_box: 'box-wui', to: '@channel', kind: 'note', body: TITLE, channel: 'lobby', is_parent: 1, ...(archived ? { archived_at: archived } : {}) }
+  await p.evaluateOnNewDocument((claims, extra, paused, theme) => {
+    try {
+      localStorage.setItem('spool.mock.session', JSON.stringify(claims))
+      localStorage.setItem('spool.mock.archive_policy', 'everyone')
+      localStorage.setItem('spool.mock.role', 'developer')
+      localStorage.setItem('spool.mock.issues-seed', '1')
+      localStorage.setItem('spool.mock.extra-messages', extra)
+      if (paused) localStorage.setItem('spool.mock.paused-topics', paused)
+      if (theme) localStorage.setItem('spool-theme', theme)
+    } catch { /* about:blank */ }
+  }, CLAIMS, JSON.stringify([row]), paused && JSON.stringify(paused), theme)
+  await p.goto(`${srv.base}/`, { waitUntil: 'load' })
+  await p.waitForSelector('[data-testid=sidebar-rail]', { timeout: NAV })
+  p.push = (to) => p.evaluate((to) => document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$router.push(to).then(() => {}), to)
+  p.done = () => ctx.close()
+  if (theme) await p.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
+  if (to) {
+    await p.push(to)
+    await ready(p)
+  }
+  return p
+}
+async function ready(p) {
+  await has(p, '[data-testid=topic-priority-select]')
+  await has(p, '[data-testid=card-clip-control]')
+  /* the level-3 panel slides in: its place is final once the animation is over */
+  await p.waitForFunction((sec) => document.querySelector(sec)?.getAnimations().length === 0, { timeout: 5000 }, SEC).catch(() => {})
+}
+const shot = (p, name) => (OUT ? p.screenshot({ path: `${OUT}/${name}.png` }) : null)
+
+/** Every header part's box, the pane's facts and the controls' DOM order. */
+const read = (p) => p.evaluate((sec) => {
+  const head = document.querySelector(`${sec} > header`)
+  const box = (sel) => {
+    const e = head?.querySelector(sel)
+    const r = e?.getBoundingClientRect()
+    return r && r.width > 0 && r.height > 0 ? { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height, cy: (r.top + r.bottom) / 2 } : null
+  }
+  const parts = {
+    issues: '[data-test=topic-issue-chips-toggle]', pause: '[data-testid=topic-pause-btn]', archive: '[data-testid=topic-archive-btn]',
+    pausedBadge: '[data-testid=paused-badge]', archivedBadge: '[data-test=archived-badge]', title: '[data-test=topic-heading]',
+    back: '[data-testid=mobile-back]', prio: '[data-testid=topic-priority-select]', add: '[data-testid=topic-tag-add-btn]',
+    clip: '[data-testid=card-clip-control]', row: '[data-test=topic-head-row2]', tags: '[data-testid=topic-tags-bar]',
+  }
+  const out = { vw: innerWidth, noScroll: document.documentElement.scrollWidth <= innerWidth }
+  for (const [k, sel] of Object.entries(parts)) out[k] = box(sel)
+  const all = [...(head?.querySelectorAll('*') ?? [])]
+  out.order = ['issues', 'pause', 'archive', 'title', 'back', 'prio', 'add', 'clip'].filter((k) => out[k])
+  out.inOrder = out.order.every((k, i) => !i || all.indexOf(head.querySelector(parts[out.order[i - 1]])) < all.indexOf(head.querySelector(parts[k])))
+  return out
+}, SEC)
+
+function rowsHold(tag, s, last) {
+  const end = last === 'archivedBadge' ? s.archivedBadge : s.archive
+  ok(`${tag}: the stripe's last control ends 2 mm from the screen edge`, end && near(s.vw - end.r, 2 * MM), { end, vw: s.vw })
+  ok(`${tag}: the title is alone under the stripe, 1 mm to 1 mm`, s.title && end && near(s.title.l, MM) && near(s.vw - s.title.r, MM) && s.title.t >= end.b - 1, { title: s.title, end })
+  const line = [s.back, s.prio, s.add, s.clip].filter(Boolean)
+  ok(`${tag}: Back, prio${s.add ? ', +T' : ''} and the height cells are one line under the title, left to right`,
+    s.back && s.prio && s.clip && line.every((b, i) => near(b.cy, s.back.cy, 2) && (!i || b.l >= line[i - 1].r - 0.5)) && s.back.t >= s.title.b - 1, { line, title: s.title })
+  ok(`${tag}: Back and prio are 44 px targets, the cells end the row`, s.back?.w >= 43.5 && s.back.h >= 43.5 && s.prio.h >= 43.5 && s.vw - s.clip.r <= 12, { back: s.back, prio: s.prio, clip: s.clip })
+  if (s.add) ok(`${tag}: +T starts 0.5 cm right of the priority`, near(s.add.l - s.prio.r, 5 * MM), { prio: s.prio, add: s.add })
+  ok(`${tag}: keyboard order is the drawn order; no sideways scroll`, s.inOrder && s.noScroll, { order: s.order })
+}
+
+async function phoneRows(width) {
+  const p = await open(browser, width, `/channel/lobby?topic=${WITH_ISSUE}`)
+  await has(p, '[data-test=topic-issue-chips-toggle]')
+  /* the mock's channel pane does not read the opening card, which decides who may pause: pin it, as a card click does */
+  await p.evaluate((id) => {
+    const s = document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$pinia._s.get('topic')
+    s.rootMsg = s.messages.find((m) => m.is_parent && m.task_id === id) || { ...s.messages[0], from: 'HUM-1', is_parent: 1 }
+  }, WITH_ISSUE)
+  await has(p, '[data-testid=topic-pause-btn]')
+  await has(p, '[data-testid=topic-tag-add-btn]')
+  const a = await read(p)
+  await shot(p, `rows-${width}-issues`)
+  rowsHold(`R ${width} issues`, a)
+  ok(`R ${width} issues: the issues' line, pause and Archive share the stripe`, a.issues && a.pause && a.archive && near(a.issues.cy, a.pause.cy, 2) && a.issues.l <= 12 && a.title.t - a.archive.b <= 12 && near(a.pause.cy, a.archive.cy, 2) && a.issues.r <= a.pause.l && a.pause.r <= a.archive.l && a.pause.w >= 43.5 && a.archive.w >= 43.5, a)
+  await p.click(`${SEC} [data-testid=topic-tag-add-btn]`)
+  await has(p, '[data-testid=topic-tags-bar]')
+  const t = await read(p)
+  ok(`R ${width} tags open: they wrap under the buttons; title and buttons stay`, t.tags && t.tags.t >= t.clip.b - 1 && t.noScroll && ['title', 'back', 'prio', 'add', 'clip'].every((k) => near(t[k].l, a[k].l) && near(t[k].t, a[k].t) && near(t[k].w, a[k].w)), { a, t })
+  /* #lobby's own pane (LiveTopicPane): the same rows, no issues' line */
+  await p.push(`/lobby?topic=${LONG}`)
+  await p.waitForFunction((sec) => !document.querySelector(`${sec} [data-test=topic-issue-chips]`) && document.querySelector(`${sec} [data-test=topic-heading]`)?.textContent.includes('Comprehensive'), { timeout: 15000 }, SEC).catch(() => {})
+  await has(p, '[data-testid=topic-pause-btn]')
+  await ready(p)
+  const n = await read(p)
+  await shot(p, `rows-${width}-no-issues`)
+  rowsHold(`R ${width} no issues`, n)
+  ok(`R ${width} no issues: pause and Archive are where they were`, n.pause && n.archive && !n.issues && near(n.pause.l, a.pause.l) && near(n.pause.t, a.pause.t) && near(n.archive.l, a.archive.l), { a, n })
+  await p.done()
+}
+
+async function phoneBadges(width) {
+  const p = await open(browser, width, `/lobby?topic=${LONG}`, { paused: { [LONG]: { paused_by: 'HUM-2', paused_at: '2026-12-05T10:00:00Z' } } })
+  await has(p, '[data-testid=paused-badge]')
+  const s = await read(p)
+  await shot(p, `rows-${width}-paused`)
+  rowsHold(`R ${width} paused`, s)
+  ok(`R ${width} paused: the badge stands in pause's place`, s.pausedBadge && !s.pause && s.archive && s.pausedBadge.r <= s.archive.l && near(s.pausedBadge.cy, s.archive.cy, 2), s)
+  await p.done()
+  const q = await open(browser, width, `/lobby?topic=${LONG}`, { archived: '2026-12-06T09:00:00Z' })
+  await has(q, '[data-test=archived-badge]')
+  const r = await read(q)
+  await shot(q, `rows-${width}-archived`)
+  rowsHold(`R ${width} archived`, r, 'archivedBadge')
+  await q.done()
+}
+
+const titleFacts = (p) => p.$eval(`${SEC} [data-test=topic-heading]`, (e) => {
+  const cs = getComputedStyle(e)
+  return {
+    lines: Math.round((e.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom)) / parseFloat(cs.lineHeight)),
+    cut: e.scrollHeight > e.clientHeight + 1, whole: e.title.includes(e.textContent.trim()), expanded: e.getAttribute('aria-expanded'),
+  }
+})
+async function longTitle(width) {
+  const p = await open(browser, width, `/channel/lobby?topic=${LONG}`)
+  await p.waitForFunction((sec) => document.querySelector(`${sec} [data-test=topic-heading]`)?.textContent.includes('Comprehensive'), { timeout: 15000 }, SEC)
+  /* the narrow desktop pane: 100 characters run past 2 lines there too */
+  if (width > 820) await p.addStyleTag({ content: `${SEC} { width: 400px !important; }` })
+  await frames(p)
+  const H = `${SEC} [data-test=topic-heading]`
+  const hit = () => (width < 821 ? p.tap(H) : p.click(H))
+  const a = await titleFacts(p)
+  ok(`L ${width}: a long title is exactly 2 lines, cut, whole in its title attribute`, a.lines === 2 && a.cut && a.whole && a.expanded === 'false', a)
+  await hit(); await frames(p)
+  const b = await titleFacts(p)
+  ok(`L ${width}: a ${width < 821 ? 'tap' : 'click'} shows it whole`, b.lines > 2 && !b.cut && b.expanded === 'true', b)
+  await hit(); await frames(p)
+  const c = await titleFacts(p)
+  ok(`L ${width}: the next cuts it at 2 lines again`, c.lines === 2 && c.cut, c)
+  await p.done()
+}
+
+/** The title's (and its link's) computed colours beside a real .badge-unread's. */
+const colours = (p) => p.evaluate((sec) => {
+  const b = document.createElement('span')
+  b.className = 'badge-unread'
+  b.textContent = '3'
+  document.querySelector('.spool-shell').append(b)
+  const of = (e) => { const s = getComputedStyle(e); return { bg: s.backgroundColor, fg: s.color } }
+  const badge = of(b)
+  b.remove()
+  const link = document.querySelector(`${sec} [data-test=topic-heading-issue-link]`)
+  return { badge, title: of(document.querySelector(`${sec} [data-test=topic-heading]`)), link: link && of(link).fg }
+}, SEC)
+async function colourCase(width, theme) {
+  const p = await open(browser, width, `/channel/lobby?topic=${LONG}`, { theme })
+  const tag = `C ${width} ${theme}`
+  const a = await colours(p)
+  await shot(p, `colour-${width}-${theme}`)
+  ok(`${tag}: the title has the unread badge's background and text colour`, a.title.bg === a.badge.bg && a.title.fg === a.badge.fg, a)
+  await p.push(`/channel/issues?topic=${ISSUE_TASK}`)
+  const L = `${SEC} [data-test=topic-heading-issue-link]`
+  const linked = await has(p, '[data-test=topic-heading-issue-link]')
+  const b = linked ? await colours(p) : {}
+  await shot(p, `colour-${width}-${theme}-issue`)
+  ok(`${tag}: an #issues title's link has the badge's text colour`, linked && b.link === b.badge.fg && b.title.bg === b.badge.bg, b)
+  if (linked) {
+    await p.hover(L)
+    const h = (await colours(p)).link
+    await p.focus(L)
+    const f = (await colours(p)).link
+    ok(`${tag}: the same hovered and focused`, h === b.badge.fg && f === b.badge.fg, { h, f })
+  }
+  await p.done()
+}
+
+async function backStays() {
+  const p = await open(browser, 390, `/channel/lobby?topic=${LONG}`)
+  await p.evaluate(() => document.querySelector('.spool-shell').setAttribute('data-mobile-strip-hidden', '1'))
+  await frames(p)
+  const s = await read(p)
+  ok('H 390: with the strip away Back stays, the row\'s other controls go', s.back && !s.prio && !s.add && !s.clip, s)
+  await p.done()
+}
+
+/* every frame from the first painted title: each part's place, once drawn, is its last one */
+async function nothingJumps() {
+  const p = await open(browser, 390, '')
+  await p.push('/lobby')
+  await p.evaluate((sec) => {
+    window.__seen = {}
+    const at = { title: '[data-test=topic-heading]', back: '[data-testid=mobile-back]', prio: '[data-testid=topic-priority-select]', add: '[data-testid=topic-tag-add-btn]', clip: '[data-testid=card-clip-control]', pause: '[data-testid=topic-pause-btn]', archive: '[data-testid=topic-archive-btn]' }
+    const tick = () => {
+      const head = document.querySelector(`${sec}:not([data-testid=topic-pane-wait]) > header`)
+      if (head?.querySelector(at.title)?.textContent.includes('Comprehensive')) {
+        const h = head.getBoundingClientRect()
+        for (const [k, sel] of Object.entries(at)) {
+          const r = head.querySelector(sel)?.getBoundingClientRect()
+          if (r?.width) (window.__seen[k] ??= new Set()).add([r.left - h.left, r.top - h.top].map(Math.round).join())
+        }
+      }
+      requestAnimationFrame(tick)
+    }
+    requestAnimationFrame(tick)
+  }, SEC)
+  /* every later chunk is held, so the lazy parts land after the title on every run */
+  await p.setRequestInterception(true)
+  p.on('request', (r) => {
+    if (/\/_nuxt\/.*\.(js|css)$/.test(r.url())) setTimeout(() => r.continue().catch(() => {}), 300)
+    else r.continue().catch(() => {})
+  })
+  await p.push(`/lobby?topic=${LONG}`)
+  await ready(p)
+  await has(p, '[data-testid=topic-tag-add-btn]')
+  await frames(p, 5)
+  const seen = await p.evaluate(() => Object.fromEntries(Object.entries(window.__seen).map(([k, v]) => [k, [...v]])))
+  ok('F 390: nothing in the header moves while its lazy parts mount', Object.keys(seen).length === 7 && Object.values(seen).every((v) => v.length === 1), seen)
+  await p.done()
+}
+
+const srv = await startServer()
+const browser = await launch()
+try {
+  for (const w of [360, 390, 430]) { await phoneRows(w); await phoneBadges(w) }
+  for (const w of [390, 1440]) await longTitle(w)
+  for (const w of [390, 1440]) for (const t of ['light', 'dark']) await colourCase(w, t)
+  await backStays()
+  await nothingJumps()
+} catch (e) {
+  ok('the run ends without an error', false, String(e?.stack || e))
+} finally {
+  await browser.close()
+  await srv.stop()
+}
+const failed = results.filter((r) => !r.ok)
+console.log(`\nopen-topic-title-rows: ${results.length - failed.length}/${results.length} passed`)
+process.exit(failed.length || !results.length ? 1 : 0)

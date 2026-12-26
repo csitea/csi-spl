@@ -530,53 +530,72 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
   invisible radios stand out of its cells.
 - **Where (v1.5, SPL-5349; one-row bar SPL-7386).** In `TopicPane.vue` and
   `LiveTopicPane.vue` the topic header has row 1 (title + Pause control) and
-  ONE control row under it (`.topic-head__row2`): left to right, the `+T`
-  tags toggle/save button (`TopicTagsBar.vue`), the `prio:` label and prio
-  dropdown (`TopicPriorityChooser.vue`), and at the far right the replies'
+  ONE control row under it (`.topic-head__row2`): left to right (SPL-9331),
+  the `prio:` label and prio dropdown (`TopicPriorityChooser.vue`), the `+T`
+  tags toggle/save button (`TopicTagsBar.vue`), and at the far right the replies'
   rows-per-view control (`CardClipControl.vue`), in both Message orders.
   Tags stay hidden until `+T` is clicked. On mobile (`<= 820 px`), the Pause
   agents button and its surrounding header gap/padding use half the previous
   horizontal white space so the title runs closer to it (SPL-7386).
-- **`+T` right after the title; the title band (SPL-9150, owner HUM-10, t1
-  `dfe330c5` msg `f1813fe0`, t1 `96cccb6b` msg `e2ce2da4`).** "the +T button
-  should start horizontally after straight after the title - aka one vertical
-  line should work as the border between the title of the discussin and the
-  +T control". `+T` left row 2: the title and `+T` share one grid on row 1
-  (`.topic-head__title-group`, `data-test="topic-head-title-group"`). The
-  title's column is as wide as its text (a long title wraps inside it and
-  never pushes `+T` off the line), `+T` follows it, and the title's end border
-  (`--color-border`, 1 px) is the one vertical line between them; on a phone,
-  where the title has no box, that end border alone. `+T` mounts late on a
-  cold open; its column is reserved from the first frame, so the
-  title keeps its width when `+T` lands (SPL-9295,
-  `tests/e2e/phone-topic-header-width.test.mjs`). The open tags bar takes a
-  full-width row under both. Row 2 is now the `prio:` dropdown and, at the far
-  right, the arrangement controls and the rows-per-view control. "the title of
-  a discussion should be with bright font colors and a darker background
-  color which is in synchron withth theme": the title is the theme's
-  `--color-btn-select` band with its `--color-btn-select-fg` text (was the
-  muted grey of t1 `b58ce5fe`); every theme clears 4.5:1
-  (`tests/unit/theme-contrast.test.mjs`, 9.72:1 or more). Tests:
-  `tests/unit/feed-header.test.mjs`, `tests/e2e/topic-pane-title-fits.test.mjs`.
+- **The open discussion's title and its rows (SPL-9331, SPL-9540, owner
+  HUM-10, t1 `96cccb6b`, 2026-12-23..26).** The newest word wins:
+  - **Colour, phone and desktop.** Msg `0850da09`, option A: "White title and
+    white link on a lighter box than now: the medium purple of the unread
+    badges, and each theme's own such colour". The title's background is
+    `--color-accent`, its text and its link to an issue
+    (`.topic-heading__issue`: visited, hovered, focused too)
+    `--color-on-accent`, the two tokens of `.badge-unread`. In the dark theme
+    that text is dark on a bright fill. Contrast
+    (`tests/unit/theme-contrast.test.mjs`): dark 11.29, light 3.16,
+    light-violet 6.13, light-green 5.64, light-yellow 6.26, light-orange 5.68,
+    light-red 6.30. The light theme is under the 4.5:1 of its size, as its
+    buttons already are; it is pinned there and cannot fall further.
+  - **Two lines at most, phone and desktop.** Msg `3948f4f5`: "the title for
+    arn discussion MUST not be more than 2 lines". A tap or click (Enter or
+    Space on the focused title) shows it whole, the next cuts it again; its
+    `title` attribute always holds it all.
+  - **Desktop.** The controls are under the title: `prio:`, then `+T` 0.5 cm
+    (CSS `0.5cm`) right of it. Msg `6ba395e8`: "the T+ icon should be bellow
+    the title line and the prio should be 0.5 cmd after it to the right"; the
+    order is msg `f7279fac`: "A — The same as on the phone: prio, then +T".
+    No Back button; Archive and the badges stay after the title.
+  - **Phone (<= 820 px), three rows.**
+
+    | row | left to right | his words |
+    |---|---|---|
+    | issues stripe (`.topic-stripe`) | the issues' line; at the right end pause, Archive, the last ending `2mm` from the screen edge | `49555bc5`: "on the same stripe where the 32 issues, 28 open, is, so that they will be right-aligned on the screen, starting 2 mm from the screen edge" |
+    | title | the title alone, `1mm` to `1mm` of the screen edges | `82ee21f2`: "the title should cover the whole width of the mobile screen, minus 1 mm from the left and the right" |
+    | buttons (`.topic-head__row2`) | Back, `prio:`, `+T`; at the right end the three height cells | `12250a1a`: "the back button should be in front of the prio controls on the next row" |
+
+    With no linked issue the stripe stays, with only the two buttons, so they
+    never move. The Paused badge takes pause's slot and the Archived badge
+    Archive's. The open tags wrap under the buttons row.
+  - **Nothing jumps** while the lazy parts mount (SPL-9295, SPL-9364): the
+    stripe, both its slots, the priority's width (`.prio-slot__room`) and the
+    height cells' slot are there from the first frame.
+  - **While scrolling** (`data-mobile-strip-hidden`, SPL-5380) the buttons
+    row's controls go, Back stays and keeps the row's line.
+  - The DOM order is the drawn order, so keyboard and screen reader follow it.
+
+  Tests: `tests/e2e/open-topic-title-rows.test.mjs`,
+  `tests/e2e/topic-pane-title-fits.test.mjs`,
+  `tests/e2e/phone-topic-head-compact.test.mjs`,
+  `tests/unit/feed-header.test.mjs`. This replaces the selected card's
+  background (msg `539c1caf`), SPL-9150's band and `+T` on the title's line.
 - **The phone's compact header (SPL-7320, owner HUM-10, t1 `2c9c1224`
   "mobile view", msgs `e2a819c3`, `bb5adf55`, `24f7aff9`).** "The title
   should be on top. The pause agent should be just the pause button, no
   text there. The text needs to be below the title, and the title and the
   text should not take more than 25% of the screen." On a phone (<= 820 px)
-  row 1 is the Back chevron, the title and the Pause control as its icon
-  alone (`TopicPauseControl.vue`; "Pause agents" stays its name, and the
-  header's Paused badge keeps its words for screen readers only); the
-  title is cut at 3 lines (`main.css`, `.topic-heading__title:not(.is-whole)`),
-  a tap shows it whole and a second tap cuts it again, its `title`
-  attribute always holds it all. A keyboard reaches the same toggle: on a
-  phone the title is a focusable button (`tabindex` 0, `role` button,
-  `aria-expanded`) that Enter or Space toggles; on the desktop, where
-  nothing is cut, it is no tab stop (R7 W1). Row 2 and the tag row stay under it. The
+  Pause is its icon alone (`TopicPauseControl.vue`; "Pause agents" stays its
+  name, and the header's Paused badge keeps its words for screen readers
+  only). SPL-9331 above gives the rows and the 2-line cut (3 lines before).
+  A keyboard reaches the title's toggle: the title is a focusable button
+  (`tabindex` 0, `role` button, `aria-expanded`), on the desktop too since
+  its title is cut as well. The
   header is at most 25% of the screen height, measured as its own height:
   the app's top bars above it already take 119 px of a 390 x 844 phone, so
-  its bottom edge cannot be. Measured on a mock bundle: 175 px tall at
-  390 x 844 and at 360 x 780 (the limits 211 and 195); before, 360 x 780
-  read 197 px with the title's 4 lines. The desktop is unchanged. The tag adder
+  its bottom edge cannot be. The tag adder
   (`TopicTagsBar.vue`, phone and desktop) reads "+T", no word ("Add tag" is
   its name), a pill 1.125rem tall in the new-topic (+) button's fill, text
   colour, shadow and hover (`FeedHeader.vue` `.feed-header__new-topic`, SPL-6883);
@@ -1745,7 +1764,7 @@ language rule, global CLAUDE.md "Spawn an agent"): build row B11.
 | C311 | 3 | failed save | the old value comes back and the error line shows | keep the clicked value | same |
 | C312 | 3 | card badge | `P2` on a card set to 2, `P5` at 5; no badge at 3 | badge at 3 too | `csi-spl-wui/tests/e2e/topic-priority-badge.test.mjs` |
 | C314 | 3 | the bar on row 2 (v1.5) | at 360 and 390 px the bar is 177 x 32 px (+-3%; >= 1.5x the v1.4 height, >= 1.8x its width), at 1440 px 132 x 18, as tall as the card-size control (80 x 18 at 1440), bar left and control right on row 2 under the whole title, labelled "prio:"; every value taps and saves, also 15 px above its cell; after a pick "✓ N" is on the bar's line and on neither the bar nor the card-size control, adds no height and is gone by 1000 ms, reduced motion too; at 320 px and for el and he at 320/360 row 2 stays one 44 px line | the v1.4 centred 64 x 14 bar | `csi-spl-wui/tests/e2e/topic-priority-phone.test.mjs` |
-| C422 | 3 | the phone's compact header (SPL-7320) | at 390 x 844 and 360 x 780, with a 100-character title, the header is at most 25% of the screen height; the title is row 1, at most 3 lines (cut at 360; a tap shows it whole, a second cuts it; focused, it is a button with `aria-expanded`, Enter shows it whole and Space cuts it); the Pause button shows no text and is named "Pause agents"; the tag adder reads "T", named "Add tag"; at 1440 the title is no tab stop, Pause agents keeps its text and the tag adder has the new-topic (+) button's fill, text colour, shadow and round ends, less tall than it | before SPL-7320: 197 px at 360 x 780 (a 4-line title), the Pause and tag adder words | `csi-spl-wui/tests/e2e/phone-topic-head-compact.test.mjs` |
+| C422 | 3 | the phone's compact header (SPL-7320) | at 390 x 844 and 360 x 780, with a 100-character title, the header is at most 25% of the screen height; the title is alone on its row, 2 lines (SPL-9331; a tap shows it whole, a second cuts it; focused, it is a button with `aria-expanded`, Enter shows it whole and Space cuts it); the Pause button shows no text and is named "Pause agents"; the tag adder reads "T", named "Add tag"; at 1440 the title is at most 2 lines with the same toggle, Archive keeps its text and the tag adder has the new-topic (+) button's fill, text colour, shadow and round ends, less tall than it | before SPL-7320: 197 px at 360 x 780 (a 4-line title), the Pause and tag adder words | `csi-spl-wui/tests/e2e/phone-topic-head-compact.test.mjs` |
 | C313 | 3 | i18n parity + raw text | all 19 locales hold every new key; the raw-text count does not rise | a literal "Priority" in the template | `csi-spl-wui/tests/unit/i18n-parity.test.mjs`, `i18n-no-raw-text.test.mjs` |
 | C401 | 4 | queue order | of two queued asks in one class, the priority 1 ask is position 1 even when queued later | the rank ignores priority | `store/fleet_ask_queue_test.go` |
 | C402 | 4 | no priority = today | asks with no discussion keep the class, EnqueuedAt order | the default ranks first | same |

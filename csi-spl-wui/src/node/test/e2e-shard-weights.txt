@@ -44,6 +44,8 @@
 # generated mock bundle (n=1, 2026-12-01), until a refresh measures CI.
 # phone-topic-head-compact (spec 150, SPL-7320) is new: 17 s, its one runner line on a
 # generated mock bundle (n=1, 2026-12-05), until a refresh measures CI.
+# open-topic-title-rows (spec 150 3.3, SPL-9331) is new: 25 s, its one local run on a
+# generated mock bundle (`date` around it, n=1, 2026-12-26), until a refresh measures CI.
 # topic-tags-editor (spec 196 row T6, SPL-7138) is new: 16 s, its one local run on
 # a generated mock bundle (run-e2e-tests.mjs timing, n=1, 2026-12-03), until a refresh measures CI.
 # omnibox-tag-values (spec 196 row T8, SPL-7387) is new: 5 s, its one local run on
@@ -549,6 +551,7 @@ tests/e2e/open-in-channels-from-flow.test.mjs 9
 tests/e2e/open-in-dm-view.test.mjs 11
 tests/e2e/open-in-place.test.mjs 11
 tests/e2e/open-parent-section.test.mjs 2
+tests/e2e/open-topic-title-rows.test.mjs 25
 tests/e2e/operator-console.test.mjs 12
 tests/e2e/own-picture.test.mjs 8
 tests/e2e/page-never-scrolls.test.mjs 4

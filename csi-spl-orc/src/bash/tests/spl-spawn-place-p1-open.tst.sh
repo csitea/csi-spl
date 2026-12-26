@@ -27,6 +27,10 @@
 #      priority 2, 3 or 4 that can start holds every higher number; one on
 #      its After: line or a cordon holds none; the claim too; a review seat
 #      of 4 waits like any row (SPL-9674)
+#  10. a priority 2 head nobody can launch (no brief, no placement, or handed
+#      to the holder before) holds no launchable priority 3 author, review or
+#      land row: it goes to the holder and the lower row starts, one tick; the
+#      claim too. One queued on another box still holds (SPL-9674, N3)
 # RED control: SRC_ROOT=<csi-spl-orc of an origin/master checkout>.
 # Fixtures only: a stub hub, no launcher, its own spool root.
 #------------------------------------------------------------------------------
@@ -217,5 +221,27 @@ fresh; q "$(row $R 3 claude:lane-x)" "$(row $L 4 claude:a-reviewer ".flag = \"by
 says "9 a priority 4 review seat waits behind a priority 3 row (SPL-9674)" "INFO priority barrier: ask 44440000 (priority 4) waits" 1
 q "$(row $R 2 claude:lane-a2)" "$(row $L 3 claude:lane-p1b)"
 run eval "$AFTER"'; spl_spawn_claim_p1 "$(cat "$T/q.json")" "$(jq -c ".[-1]" "$T/q.json")"' && pass "9 the claim: a priority 2 row on its After: line, the priority 3 ask is claimed" || fail "9 claim after: $(cat "$T/out" "$T/err")"
+
+# 10
+FULL='spl_spawn_place_no_room() { echo "agent windows 40 >= the ceiling 40"; }; spl_spawn_place_preempt_take() { return 1; }'
+rows3=("$(row $L 3 claude:lane-p1b)" "$(row 55550000 3 claude:c003-y-r7)" "$(row 66660000 3 claude:c003-z-land)")
+for s in c003-y-r7 c003-z-land; do printf '# Lane brief: %s\n' "$s" >"$T/briefs/$s.md"; done
+fresh; q "$(row $R 2 claude:no-brief)" "${rows3[@]}"; tick
+expect "10 a priority 2 head with no brief: handed over, and the priority 3 land row starts, one tick" "3333 6666"
+says "10 ... the barrier holds no row" "INFO priority barrier" 0
+fresh; q "$(row $R 2 claude:no-brief)" "${rows3[@]:0:2}"; tick; expect "10 ... the priority 3 review row" "3333 5555"
+fresh; q "$(row $R 2 claude:no-brief)" "${rows3[0]}"; tick; expect "10 ... the priority 3 author row" "3333 4444"
+fresh; q "$(row $R 2 "")" "${rows3[@]}"; tick; expect "10 a priority 2 head with no placement: the same" "3333 6666"
+fresh; q "$(row $R 2 claude:no-brief)" "$(row $P1 2 claude:lane-x)" "${rows3[@]}"; tick; expect "10 a launchable priority 2 row behind it starts before the priority 3 rows" "3333 1111"
+fresh; echo $R >"$T/asks/.place.handed"; q "$(row $R 2 claude:no-brief)" "${rows3[@]}"; tick
+expect "10 handed before and back in line: not again, the priority 3 land row starts" 6666
+fresh; q "$(row $R 2 claude:no-brief)"; tick; expect "10 CONTROL alone in line: handed over" 3333
+fresh; q "$(row $R 2 claude:no-brief)" "${rows3[@]}"; PRE="$FULL" tick; expect "10 CONTROL no room: nothing moves" ""
+fresh; PRE="$FULL"'; spl_spawn_place_fill() { SPAWN_PLACE_GAP_PICK="$(spl_spawn_place_fill_look "$1" "$2")"; }' tick
+expect "10 ... but a box the fill starts on takes the land row, the head handed over" "3333 6666"
+fresh; q "$(row $P1 1 claude:no-brief)" "$(row $P1B 1 claude:lane-p1b)"; tick; expect "10 CONTROL a priority 1 head with no brief: the launchable one starts alone, as before (SPL-9532)" 1112
+q "$(row $R 2 claude:no-brief)" "${rows3[0]}"; claim && pass "10 the claim of the priority 3 ask passes" || fail "10 claim: $(cat "$T/out" "$T/err")"
+q "$(row $R 2 claude:no-brief '.writer_box = "boxb"')" "${rows3[0]}"
+claim && fail "10 CONTROL queued on another box: the priority 3 ask claimed" || pass "10 CONTROL queued on another box, its brief is there: the priority 3 ask is refused"
 
 (( fails == 0 )) && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

@@ -486,25 +486,26 @@
 #        note wait counts from the PASS over a move; controls: 61 min old, a
 #        non-dispatch agent's mailbox, the lease on another box, an
 #        Owner-go id sent by an agent
-#    70. the owner's sign-off on a high change (spec 208 section 3.3,
-#        SPL-9257): medium -> GO; RED CONTROLS high with no sign-off id ->
-#        held rc 19, no GO, the holder told once, a second run adds nothing;
-#        REVIEW_GO_SIGNOFF = a HUM-10 message on the task -> the held one
-#        GOes; an id that is no human's message -> held; the author brief's
-#        Owner-go: id -> GO; REVIEW_GO_SIGNOFF with no REVIEW_GO_MSG -> FATAL
+#    70. the owner's sign-off, asked only when the author brief says
+#        `Availability-Risk: serious (<why>)` (SPL-9655): medium -> GO; RED
+#        CONTROL high with no sign-off -> GO, also one held for its tier
+#        before; the line with no sign-off -> held rc 19, the why quoted, the
+#        holder told once, a second run adds nothing; REVIEW_GO_SIGNOFF = a
+#        HUM-10 message on the task -> the held one GOes; an id that is no
+#        human's message -> held; the author brief's Owner-go: id -> GO; the
+#        line in a code fence -> not read; with no why -> held;
+#        REVIEW_GO_SIGNOFF with no REVIEW_GO_MSG -> FATAL
 #    70b. (W2) a stale origin/master: a high commit landed on master and the
 #        reviewed medium head is rebased onto it -> medium, GO; also when only
-#        the head is not here yet; origin master fetched once per run; a
-#        failed fetch -> held as unread, the fetch named
-#    70c. (W3) an unread tier (no yq; no table; the fetch) is held, the reason
-#        said, the holder told once; the cause gone, the next cron run sends
-#        the GO with no sign-off; read as high then -> the sign-off hold
+#        the head is not here yet; origin master fetched once per run
+#    70c. (W3) RED CONTROLS an unread tier (the fetch; no yq; no table) -> GO,
+#        the reason logged
 #    70d. (W4) a fenced Owner-go: line, an owner message of another task that
 #        names neither the issue key nor the sha (a longer key, SPL-12 for
 #        SPL-1, is another issue) -> held, the line says why, from the brief
 #        and from REVIEW_GO_SIGNOFF; the change's Discussion:, Task:, issue
 #        key or sha -> GO
-#    70e. (W5) two PASSes on one high sha: one hold note, a second run none,
+#    70e. (W5) two PASSes on one held sha: one hold note, a second run none,
 #        a valid sign-off exactly one GO
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
@@ -3887,8 +3888,9 @@ for w in "HUM-10|1|0|RED CONTROL an Owner-go message in the other mailbox lets t
   run; went "67. $what" $? "$g" "$h"
 done
 
-# --- 70. the owner's sign-off on a high change (SPL-9257) -------------------------------------------------------
+# --- 70. the owner's sign-off, only at serious availability risk (SPL-9655) -------------------------------------------------------
 HI="RISK_TIERS_CNF=$T/tiers.yaml" M=70000000-0000-4000-8000-0000000000 OK70=4b8ef139-0000-4000-8000-000000000070
+AV70='Availability-Risk: serious (it locks the messages table)'
 printf 'high:\n  - "a.txt"\nlow:\n  - "**/*.md"\npair:\n  - "b/**"\n' >"$T/tiers.yaml"
 # pass70 <nn> [file-ts]: the PASS of g-111 as message ${M}<nn>; its file in $f
 pass70() { f=$(msg "${2:-20261028T115900Z}" g-111@boxa "$(line g-111 grok PASS)" "$M$1"); }
@@ -3901,8 +3903,15 @@ owner70() {
 go70() { if (( $2 == 0 )) && [[ $(gos) == 1 ]] && grep -q -- "${3:-.}" "$T/out"; then pass "$1"; else fail "$1: rc=$2 gos=$(gos) out=$(tail -3 "$T/out")"; fi; }
 held70() { if (( $2 == 19 )) && [[ $(gos) == 0 ]] && grep -q -- "${3:-.}" "$T/out"; then pass "$1"; else fail "$1: rc=$2 gos=$(gos) out=$(tail -3 "$T/out")"; fi; }
 reset; pass70 01; run REVIEW_GO_MSG="$f"; go70 "70. medium: one GO, no sign-off asked" $? "${SHA:0:12} is risk tier medium$"
-reset; pass70 03
-run REVIEW_GO_MSG="$f" "$HI"; refused "70. RED CONTROL: high with no sign-off id" $? 19 "is risk tier high and has no sign-off of the owner"
+reset; pass70 02; run REVIEW_GO_MSG="$f" "$HI"; go70 "70. RED CONTROL: high with no sign-off: GO" $? "is risk tier high$"
+reset; pass70 02; echo "2026-10-28T11:59:30Z review-go ${M}02 action=refused rc=19 task=$TASK holder=c-002 note_rc=0 why=c-222 ${SHA:0:12} is risk tier high and has no sign-off of the owner" >"$LOG"
+run "$HI"; go70 "70. RED CONTROL: a review held for its high tier before: the next run GOes" $?
+reset; abrief c-222 $'A small fix.\n```\n'"$AV70"$'\n```'; pass70 02
+run REVIEW_GO_MSG="$f" "$HI"; go70 "70. the Availability-Risk line inside a fence is not read: GO" $?
+reset; abrief c-222 'Availability-Risk: serious'; pass70 02
+run REVIEW_GO_MSG="$f"; refused "70. the line with no why, medium: held" $? 19 "says Availability-Risk: serious and has no sign-off"
+reset; abrief c-222 "$AV70"; pass70 03
+run REVIEW_GO_MSG="$f" "$HI"; refused "70. RED CONTROL: Availability-Risk: serious with no sign-off id" $? 19 "says Availability-Risk: serious (it locks the messages table) and has no sign-off of the owner"
 run "$HI"
 [[ $(gos) == 0 && $(holds) == 1 && $(count "$LOG" 'rc=19') == 1 ]] && pass "70. the next run: still held, no second note" ||
   fail "70. next run: gos=$(gos) holds=$(holds) log=$(cat "$LOG")"
@@ -3912,7 +3921,7 @@ run REVIEW_GO_MSG="$f" "$HI" REVIEW_GO_SIGNOFF=$OK70; held70 "70. RED CONTROL: a
 owner70 $TASK go
 run REVIEW_GO_MSG="$f" "$HI" REVIEW_GO_SIGNOFF=$OK70; go70 "70. the owner's message id: the held review GOes, once" $?
 grep -qE "^PASS [^ ]+ ${M}03 " "$LOG" || fail "70. sign-off: no PASS row"
-reset; abrief c-222 $'A small fix.\nOwner-go: '$OK70; owner70 $TASK go; pass70 04
+reset; abrief c-222 $'A small fix.\n'"$AV70"$'\nOwner-go: '$OK70; owner70 $TASK go; pass70 04
 run REVIEW_GO_MSG="$f" "$HI"; go70 "70. the author brief's Owner-go: id signs off" $?
 reset; run REVIEW_GO_SIGNOFF=$OK70; rc=$?
 (( rc == 1 )) && grep -q "FATAL REVIEW_GO_SIGNOFF" "$T/out" && pass "70. REVIEW_GO_SIGNOFF with no REVIEW_GO_MSG: FATAL" || fail "70. no msg: rc=$rc"
@@ -3940,36 +3949,26 @@ go70 "70b. RED CONTROL: a stale origin/master, the head here: medium, GO" $? "is
 # the fetches of one run over two reviews (the second a duplicate PASS from another seat, held too), from a git shim
 mkdir -p "$T/shim"; printf '#!/bin/bash\n[[ " $* " == *" fetch "*"heads/master:"* ]] && echo F >>"%s"\n[[ -n "${GIT_FETCH_RC:-}" && " $* " == *" fetch "* ]] && { echo "fatal: no route to https://u:sekret@h.example" >&2; exit "$GIT_FETCH_RC"; }\nexec %s "$@"\n' "$T/fetches" "$(command -v git)" >"$T/shim/git"; chmod +x "$T/shim/git"
 printf 'high:\n  - "m.txt"\nlow:\n  - "**/*.md"\npair:\n  - "b/**"\n' >"$T/tiers70f.yaml"
-reset; : >"$T/fetches"; rbrief a-333 "c-222@boxa (claude), SPL-1" "${SHA:0:12}"; rlog a-333 "bash csi-spl-orc/src/bash/tests/foo.tst.sh"
+reset; abrief c-222 "$AV70"; : >"$T/fetches"; rbrief a-333 "c-222@boxa (claude), SPL-1" "${SHA:0:12}"; rlog a-333 "bash csi-spl-orc/src/bash/tests/foo.tst.sh"
 pass70 13 20261028T115800Z; msg 20261028T115900Z a-333@boxa "$(line a-333 agy PASS)" ${M}14 >/dev/null
 run RISK_TIERS_CNF="$T/tiers70f.yaml" PATH="$T/shim:$PATH"
 [[ $(count "$T/out" 'is risk tier high$') == 2 && $(count "$T/fetches") == 1 ]] && pass "70b. two tiers read in one run: one fetch of origin master" ||
   fail "70b. fetches=$(count "$T/fetches") tiers=$(count "$T/out" 'is risk tier') out=$(tail -4 "$T/out")"
 reset; pass70 15
 run REVIEW_GO_MSG="$f" "$B70" PATH="$T/shim:$PATH" GIT_FETCH_RC=128
-refused "70b. RED CONTROL: the fetch of origin master failed: held as unread" $? 19 "is risk tier unread: the fetch of origin master failed (rc 128)"
-grep -q sekret "$LOG" "$T/s/sent.log" && fail "70b. the fetch error put a credential in the hold" || pass "70b. the hold carries no credential of the remote's url"
-run "$B70"; go70 "70b. the fetch works again: the next cron run GOes, no sign-off" $?
+go70 "70b. RED CONTROL: the fetch of origin master failed: GO, the reason logged" $? "is risk tier unread: the fetch of origin master failed (rc 128)"
+grep -q sekret "$T/out" "$LOG" "$T/s/sent.log" && fail "70b. the fetch error put a credential in the log" || pass "70b. the log carries no credential of the remote's url"
 "${G[@]}" -C "$T/repo" push -q -f origin "$SHA0:refs/heads/review/c002-x"; SHA=$SHA0
 
-# --- 70c. W3: an unread tier says why and recovers by itself ---------------------------------------------------
-NOYQ='yq() { return 127; }'
-reset; pass70 21; run REVIEW_GO_MSG="$f" RUN_PRE="$NOYQ"
-refused "70c. RED CONTROL: no yq: held, the reason said" $? 19 "is risk tier unread: .*yq is not installed"
-run RUN_PRE="$NOYQ"
-[[ $(gos) == 0 && $(holds) == 1 && $(count "$LOG" 'rc=19') == 1 ]] && pass "70c. still no yq: checked again, not told again" || fail "70c. again: gos=$(gos) holds=$(holds) log=$(cat "$LOG")"
-run; go70 "70c. RED CONTROL: yq is back: the next cron run sends the GO, no sign-off" $?
-[[ $(holds) == 1 ]] || fail "70c. recovered: holds=$(holds)"
+# --- 70c. W3: an unread tier says why and holds nothing --------------------------------------------------------
+reset; pass70 21; run REVIEW_GO_MSG="$f" RUN_PRE='yq() { return 127; }'
+go70 "70c. RED CONTROL: no yq: GO, the reason logged" $? "is risk tier unread: .*yq is not installed"
 reset; pass70 22; run REVIEW_GO_MSG="$f" RISK_TIERS_CNF="$T/none.yaml"
-refused "70c. RED CONTROL: a table that cannot be read: held" $? 19 "is risk tier unread: .*none.yaml"
-run REVIEW_GO_MSG="$f"; go70 "70c. the table is back: REVIEW_GO_MSG by hand GOes, no sign-off" $?
-reset; pass70 23; run REVIEW_GO_MSG="$f" RUN_PRE="$NOYQ"; run "$HI"; run "$HI"
-[[ $(gos) == 0 && $(holds) == 2 && $(count "$LOG" 'is risk tier high and has no sign-off') == 1 ]] &&
-  pass "70c. unread, then read as high: held for the sign-off, told once more, not on the next run" || fail "70c. high after: gos=$(gos) holds=$(holds) log=$(cat "$LOG")"
+go70 "70c. RED CONTROL: a table that cannot be read: GO, the reason logged" $? "is risk tier unread: .*none.yaml"
 
 # --- 70d. W4: which owner message counts ------------------------------------------------------------------------
 OTHER=99999999-0000-4000-8000-000000000070 DISC=5749eb85-0000-4000-8000-000000000070
-HDR=$'Issue: SPL-1\nTask: dispatch-x\nDiscussion: '$DISC$'\n'
+HDR=$'Issue: SPL-1\nTask: dispatch-x\nDiscussion: '$DISC$'\n'"$AV70"$'\n'
 reset; abrief c-222 "$HDR"$'The form:\n```\nOwner-go: '$OK70$'\n```'; owner70 $TASK go; pass70 31
 run REVIEW_GO_MSG="$f" "$HI"; refused "70d. RED CONTROL: an Owner-go: line inside a fence" $? 19 "has no sign-off of the owner"
 reset; abrief c-222 "$HDR"$'~~~~\n```\n~~~\nOwner-go: '$OK70$'\n~~~~'; owner70 $TASK go; pass70 31
@@ -3986,17 +3985,17 @@ done
 
 # --- 70e. W5: two seats, one held change ------------------------------------------------------------------------
 # F12 pair: both briefs in dispatch/briefs carry the Pair: section
-reset16; live a-333 c002-x-agy-strings
+reset16; live a-333 c002-x-agy-strings; printf '\n%s\n' "$AV70" >>"$S/dispatch/briefs/c002-x.md"
 for b in c002-x-grok-reviewer c002-x-agy-strings; do printf '\nPair: c002-x-grok-reviewer + c002-x-agy-strings on %s\n' "$SHA" >>"$S/dispatch/briefs/$b.md"; done
 pass70 51 20261028T115800Z; f2=$(msg 20261028T115900Z a-333@boxa "$(line a-333 agy PASS)" ${M}52)
 run "$HI"; run "$HI"
 n19() { count "$T/s/sent.log" 'rc 19'; }
-[[ $(gos) == 0 && $(n19) == 1 ]] && pass "70e. two Pair: PASSes on a high sha: one hold note after two runs" ||
+[[ $(gos) == 0 && $(n19) == 1 ]] && pass "70e. two Pair: PASSes on a held sha: one hold note after two runs" ||
   fail "70e. pair: gos=$(gos) rc-19 notes=$(n19) log=$(cat "$LOG")"
 owner70 $TASK go; run REVIEW_GO_MSG="$f2" "$HI" REVIEW_GO_SIGNOFF=$OK70; run "$HI"; run "$HI"
 [[ $(gos) == 1 && $(n19) == 1 ]] && pass "70e. the sign-off releases exactly one GO" || fail "70e. release: gos=$(gos) notes=$(n19) out=$(tail -3 "$T/out") log=$(cat "$LOG")"
 # two independent PASSes that each reach the check in one run
-reset; rbrief a-333 "c-222@boxa (claude), SPL-1" "${SHA:0:12}"; rlog a-333 "bash csi-spl-orc/src/bash/tests/foo.tst.sh"
+reset; abrief c-222 "$AV70"; rbrief a-333 "c-222@boxa (claude), SPL-1" "${SHA:0:12}"; rlog a-333 "bash csi-spl-orc/src/bash/tests/foo.tst.sh"
 pass70 53 20261028T115800Z; msg 20261028T115900Z a-333@boxa "$(line a-333 agy PASS)" ${M}54 >/dev/null
 run "$HI"; n=$(n19); run "$HI"
 [[ $(gos) == 0 && $n == 1 && $(n19) == 1 && $(count "$LOG" 'rc=19') == 2 ]] && pass "70e. RED CONTROL: two PASSes in one run: one hold note, both messages logged; the next run none" ||

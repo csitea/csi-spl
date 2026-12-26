@@ -4,7 +4,8 @@
 # @description it touches (spec 208 section 3.3, SPL-9257; owner HUM-10, poll
 # @description 42aec5b5 answer C: "Risk tiers: docs/tests land on CI green +
 # @description agent review; auth, billing, schema, infra keep a full R7 +
-# @description your sign-off"). The one path list is
+# @description your sign-off"; the sign-off only at serious availability
+# @description risk since msg 27d4deff, SPL-9655). The one path list is
 # @description csi-spl-cnf/csi-spl/risk-tiers.yaml; do_spl_review_go and
 # @description do_spl_review_standing read it through this file:
 # @description   high    any touched file matches a `high` glob

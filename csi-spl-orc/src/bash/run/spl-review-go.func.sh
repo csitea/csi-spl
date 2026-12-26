@@ -234,20 +234,19 @@
 # @description days its verdict and class, then `POSTLAND-WEEK ... lands=<n>
 # @description in_time=<n> late=<n> none=<n> open=<n> fail=<n>` (open: no
 # @description verdict, not due yet; fail: a verdict other than PASS).
-# @description  [19] the change's risk tier (spec 208 section 3.3,
-# @description       do_spl_risk_tier; logged) is medium or low, or the owner
-# @description       signed it off: REVIEW_GO_SIGNOFF, else an `Owner-go:` id
+# @description  [19] the author brief has no line `Availability-Risk: serious
+# @description       (<why>)` outside a code fence, or the owner signed the
+# @description       change off: REVIEW_GO_SIGNOFF, else an `Owner-go:` id
 # @description       of the author brief (outside a code fence), is a HUM-<n>
 # @description       message here, on the change's Discussion: or Task:, or
-# @description       naming its issue key or sha. High (sign-in, billing,
-# @description       schema, infrastructure) without it: held, one note per
-# @description       change (author and sha) to the holder, who asks the owner;
-# @description       checked again only with REVIEW_GO_SIGNOFF set. Unread
-# @description       (no yq, the fetch, the table, the commit): held, the
-# @description       reason said, checked again on every run, no sign-off
-# @description       needed. origin master is fetched once per run before the
-# @description       first tier is read. The docs-only and revert paths are
-# @description       not asked
+# @description       naming its issue key or sha. The line without it: held,
+# @description       one note per change (author and sha) to the holder, who
+# @description       asks the owner; checked again only with REVIEW_GO_SIGNOFF
+# @description       set. The risk tier (spec 208 section 3.3,
+# @description       do_spl_risk_tier) is read and logged and holds nothing,
+# @description       high or unread (owner HUM-10, msg 27d4deff). origin
+# @description       master is fetched once per run before the first tier is
+# @description       read. The docs-only and revert paths are not asked
 # @description All pass: `GO <sha>` goes to the author (spool-send, kind task,
 # @description the row's task, from the holder), then the line (bare ids; the
 # @description task_id is the review message's, the author the brief row's)
@@ -300,7 +299,7 @@
 # @param REVIEW_GO_LOST_EVERY / REVIEW_GO_LOST_HOURS / REVIEW_GO_LOST_DAYS (optional) - minutes between two checks, default 15; the age of a GO it reads, from hours (2) to days (14)
 # @param REVIEW_GO_LOST_MAX (optional) - the changes one check acts on, oldest first, default 3
 # @param REVIEW_GO_MSG (optional) - one message file: check it alone, return its exit code (0 when already logged)
-# @param REVIEW_GO_SIGNOFF (optional) - the owner's sign-off message id for the one message of REVIEW_GO_MSG (needed with it), when its risk tier is high
+# @param REVIEW_GO_SIGNOFF (optional) - the owner's sign-off message id for the one message of REVIEW_GO_MSG (needed with it), when its author brief carries Availability-Risk: serious
 # @param REVIEW_GO_REPO (optional) - the repo whose origin holds the branch, default this checkout
 # @param REVIEW_GO_FROM (optional) - the hold note's sender, default lease.conf LEASE_ORCH, else role seat 1
 # @param REVIEW_GO_REMOTE_VERIFY (optional) - 1 (default) reads the review-verified notes of the other box; 0 holds rc 3 / 6 / 7 at once, as before spec 206 R06
@@ -417,20 +416,18 @@ _spl_review_go_holder() {
 # REVIEW_GO_MAX_AGE window (SPL-8755; SPL-8655's GO went by hand): a WAIT
 # row (rc 10, the other seat) and an `action=refused` line whose why says
 # no review-verified note came within REVIEW_GO_VERIFY_WAIT (rc 3, 6 or 7,
-# the check of another box, _spl_review_go_xbox), or that the risk tier
-# could not be read (rc 19, _spl_review_go_unread). A tier read as high (rc
-# 19 too) is final until a run brings the sign-off (REVIEW_GO_SIGNOFF).
+# the check of another box, _spl_review_go_xbox). A rc 19 hold is final until
+# a run brings the sign-off (REVIEW_GO_SIGNOFF), but one that names no
+# Availability-Risk: line (held for its risk tier, before SPL-9655) is not.
 _spl_review_go_seen() {
-  awk -v m="$1" -v w="$(_spl_review_go_note_wait)" -v u="$(_spl_review_go_unread)" -v o="${REVIEW_GO_SIGNOFF:-}" '
+  awk -v m="$1" -v w="$(_spl_review_go_note_wait)" -v o="${REVIEW_GO_SIGNOFF:-}" '
     ($1 == "PASS" || $1 == "POSTLAND") && $3 == m { f = 1 }
-    $2 == "review-go" && $3 == m && !($4 == "action=refused" && (index($0, w) || index($0, u) || (o != "" && $5 == "rc=19"))) { f = 1 }
+    $2 == "review-go" && $3 == m && !($4 == "action=refused" && (index($0, w) || ($5 == "rc=19" && (o != "" || !index($0, "Availability-Risk:"))))) { f = 1 }
     END { exit !f }' "$2" 2>/dev/null
 }
 # _spl_review_go_note_wait: the why of a hold that waits for the other
 # box's review-verified note (a function: a top-level value makes the file eager)
 _spl_review_go_note_wait() { printf '%s' "no review-verified note for this msg and sha"; }
-# _spl_review_go_unread: the words of a hold whose risk tier was not read
-_spl_review_go_unread() { printf '%s' "is risk tier unread:"; }
 
 # _spl_review_go_postland <author|regex> <sha> <log>: 0 when automation.log
 # holds a POSTLAND row (`POSTLAND <ts> <msg_id> <task_id> <author_id> <sha>
@@ -2186,34 +2183,38 @@ _spl_review_go_signed() {
   return 1
 }
 
+# _spl_review_go_availability <author brief>: 0, the rest of the line on
+# stdout, when the brief says outside a code fence `Availability-Risk: serious
+# (<why>)`; a line with no why counts too. Else 1.
+_spl_review_go_availability() {
+  _spl_review_go_unfenced "$1" | tr -d '\r' | awk '
+    match($0, /^Availability-Risk:[ \t]*serious([^A-Za-z]|$)/) && !f { sub(/^Availability-Risk:[ \t]*/, ""); print; f = 1 }
+    END { exit !f }'
+}
+
 # _spl_review_go_owner_ok <sha> <branch> <author brief> <author> <holder>
 # <msg> <task> <line> <log> <dry>: 0 when the GO needs no sign-off of the
-# owner (tier medium or low) or has it (_spl_review_go_signed; owner HUM-10,
-# poll 42aec5b5 answer C, t1 5749eb85 msg a163211e). Else the hold (rc 19).
-# High: one line that tells the holder to ask him; nobody else is asked.
-# Unread: it may be high, so it holds, with the reason; each run checks it
-# again (_spl_review_go_seen). The holder is told once per change (author and
-# sha) and state, whatever number of seats passed it.
+# owner or has it (_spl_review_go_signed). It needs one only when the author
+# brief says availability is at serious risk (_spl_review_go_availability;
+# owner HUM-10, form c3e0da16, msg 27d4deff: "No. Ask me only when
+# availability is at serious risk."). The risk tier is logged, no more. Else
+# the hold (rc 19): one line that tells the holder to ask him; nobody else is
+# asked. The holder is told once per change (author and sha), whatever number
+# of seats passed it.
 _spl_review_go_owner_ok() {
-  local sha="$1" author="$4" mid="$6" log="$9" dry="${10}" tier why head
+  local sha="$1" author="$4" mid="$6" log="$9" dry="${10}" risk why head
   _spl_review_go_fetch "$1" "$2"
-  tier="$(_spl_review_go_tier "$1")"
-  do_log "INFO msg $mid: ${sha:0:12} is risk tier $tier" >&2
-  [[ "$tier" != medium && "$tier" != low ]] || return 0
+  do_log "INFO msg $mid: ${sha:0:12} is risk tier $(_spl_review_go_tier "$1")" >&2
+  risk="$(_spl_review_go_availability "$3")" || return 0
   if why="$(_spl_review_go_signed "$sha" "$3" "$5" "$7")"; then
     do_log "INFO msg $mid: the owner signed off ${sha:0:12}, msg $why" >&2; return 0
   fi
   shift 4
-  if [[ "$tier" == high ]]; then
-    head="$author ${sha:0:12} is risk tier high"
-    why="$head and $why: ask the owner, then run DRY_RUN=0 REVIEW_GO_MSG=<the file of msg $mid> REVIEW_GO_SIGNOFF=<his msg id> ./run -a do_spl_review_go (paths: RISK_SHA=$sha ./run -a do_spl_risk_tier)"
-  else
-    head="$author ${sha:0:12} $(_spl_review_go_unread)"
-    why="$head${tier#unread:}. No sign-off is asked for this: fix that; each run checks it again for ${REVIEW_GO_MAX_AGE:-60} min after the review, later run DRY_RUN=0 REVIEW_GO_MSG=<the file of msg $mid> ./run -a do_spl_review_go"
-  fi
+  head="$author ${sha:0:12} says Availability-Risk: $risk"
+  why="$head and $why: ask the owner, then run DRY_RUN=0 REVIEW_GO_MSG=<the file of msg $mid> REVIEW_GO_SIGNOFF=<his msg id> ./run -a do_spl_review_go"
   if [[ "$dry" == 0 ]] && grep -qF " why=$head" "$log" 2>/dev/null; then
-    # a message held as high is logged (final), never told a second time
-    [[ "$tier" != high ]] || grep -qF " why=$head" <<<"$(grep -F " review-go $mid action=refused rc=19 " "$log")" ||
+    # a held message is logged (final), never told a second time
+    grep -qF " why=$head" <<<"$(grep -F " review-go $mid action=refused rc=19 " "$log")" ||
       printf '%s review-go %s action=refused rc=19 task=%s holder=%s note_rc=- why=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$mid" "$3" "$1" "$why" >>"$log"
     do_log "INFO msg $mid: still held (rc 19), the holder was told before: $why"; return 1
   fi

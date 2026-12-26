@@ -1,0 +1,14 @@
+[package]
+name = "spl-agent-hook"
+version = "0.1.0" # the hook's header will name the binary by it: bump it when the output changes
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies] # none, on purpose (as spl-cmd-guard)
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

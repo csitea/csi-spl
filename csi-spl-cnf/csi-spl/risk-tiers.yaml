@@ -73,6 +73,10 @@ high:
   - "csi-spl-api/src/go/spool-hub-api/internal/hub/operator.go"
   - "csi-spl-api/src/go/spool-hub-api/internal/hub/operator_workspaces*.go"
   - "csi-spl-api/src/go/spool-hub-api/internal/store/operator_workspaces.go"
+  # an act-as clone is refused at every DM gate (fails closed); the operator's
+  # channel create (operator allow-list, one workspace, a member orders it)
+  - "csi-spl-api/src/go/spool-hub-api/internal/hub/actas.go"
+  - "csi-spl-api/src/go/spool-hub-api/internal/hub/channel_operator.go"
   # the web UI's sign-in pages: where a person signs in or sets a password
   # (owner HUM-10, t1 5749eb85 msg a066e062); their frame and looks
   # (layouts/login.vue: wallpaper, logo, theme, language) stay medium

@@ -111,6 +111,8 @@ AREAS=("schema csi-spl-rdb/src/sql/postgres/spool-hub/0999_x.sql csi-spl-rdb/"
   "operator $IN/hub/operator.go internal/hub/operator.go"
   "operator_workspaces* $IN/hub/operator_workspaces.go internal/hub/operator_workspaces*.go"
   "store-operator_workspaces $IN/store/operator_workspaces.go internal/store/operator_workspaces.go"
+  "actas $IN/hub/actas.go internal/hub/actas.go"
+  "channel_operator $IN/hub/channel_operator.go internal/hub/channel_operator.go"
   # the web UI's sign-in pages and this list itself (owner HUM-10, t1 5749eb85 msg a066e062)
   "wui-login csi-spl-wui/src/pages/login.vue csi-spl-wui/src/pages/login.vue"
   "wui-reset-password csi-spl-wui/src/pages/reset-password.vue csi-spl-wui/src/pages/reset-password.vue"

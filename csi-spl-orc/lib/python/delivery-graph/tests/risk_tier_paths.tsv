@@ -45,6 +45,8 @@ high	csi-spl-api/src/go/spool-hub-api/internal/hub/privacyx.go
 high	csi-spl-api/src/go/spool-hub-api/internal/hub/operator.go
 high	csi-spl-api/src/go/spool-hub-api/internal/hub/operator_workspacesx.go
 high	csi-spl-api/src/go/spool-hub-api/internal/store/operator_workspaces.go
+high	csi-spl-api/src/go/spool-hub-api/internal/hub/actas.go
+high	csi-spl-api/src/go/spool-hub-api/internal/hub/channel_operator.go
 high	csi-spl-wui/src/pages/login.vue
 high	csi-spl-wui/src/pages/reset-password.vue
 high	csi-spl-wui/src/pages/verify-email.vue

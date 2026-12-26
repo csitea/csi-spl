@@ -997,9 +997,9 @@ on `origin/master` `bf585dc99`):
 |---|---|
 | 1 | start now, even if lanes at 3, 4 or 5 must be paused or stopped |
 | 2 | start as soon as resources free up, ahead of the rest of the queue, and no priority 1 row that can start is queued |
-| 3 | start while there are free resources, in queue order (no jumping), and nothing at 1 is queued (owner 2026-12-17) |
-| 4 | start when there are resources and nothing at 1-3 is queued |
-| 5 | start when there are resources and nothing at 1-4 is queued |
+| 3 | start while there are free resources, in queue order (no jumping), and no row at 1 or 2 that can start is queued (owner 2026-12-17; 2026-12-26, SPL-9581, below) |
+| 4 | start when there are resources and no row at 1-3 that can start is queued |
+| 5 | start when there are resources and no row at 1-4 that can start is queued |
 
 **Every priority-1 discussion first: withdrawn (SPL-9581).** Owner HUM-10,
 t1 `2bd9d9df`, 2026-12-26, msg `1b1fa6c9`: "Remove the rule. Start taking
@@ -1033,8 +1033,39 @@ priority 1 row waiting it held 119 rows while the boxes stood at 12 % to
   picked: `INFO ci head`, `INFO ci row` or `INFO priority 1 head: ...`. A home
   placer runs the same pick on its own rows; the claim judges one row and does
   not order priority 1 rows. Test: `spl-spawn-place-review-rows.tst.sh` case 6.
-- **Tests**: `csi-spl-orc/src/bash/tests/spl-spawn-place-p1-open.tst.sh`,
-  `TestPrioOneOpenIssues` (store), `TestAskListPrioOneOpen` (hub).
+- **Tests**: `csi-spl-orc/src/bash/tests/spl-spawn-place-p1-open.tst.sh`
+  (cases 1 to 8), `TestPrioOneOpenIssues` (store), `TestAskListPrioOneOpen` (hub).
+
+**A row holds the higher numbers only when it can start (SPL-9581).** Owner
+HUM-10, t1 `2bd9d9df`, 2026-12-26: "No prio 3 can start if therrme is even 1
+prio 1 or 2 lane queued" (msg `4097729f`); asked whether a priority 2 row that
+cannot start holds (form `a1b09ab2`), he answered A, it does not (msg
+`d02b43dd`): "if one prio 2 job is pending the other and canoot start because
+of this and we have spare capacity we take prio 3 jobs"; and "And the same
+principle applies for bigger number having of prio jobs" (msg `9edd5141`).
+
+- **The rule.** A queued row of priority 3 waits while a row of priority 1 or
+  2 that can start is queued; 4 while one of 1 to 3 is; 5 while one of 1 to 4
+  is. Before, priority 3 waited only behind priority 1.
+- **Can start** is the test of a stuck priority 1 row (SPL-8402,
+  `spl_spawn_q_p1_stuck`): a row held on its `After:` line, by its work
+  window, on an agy, vendor quota, cordon or silent-box hold, or with its
+  topic paused cannot start and holds no level
+  (`spl_spawn_place_tier_stuck`, read once a tick, left out of the barrier
+  like a stuck priority 1 row by `spl_spawn_place_p1_stuck_ids`). A row on a
+  room hold, a far box's hold, box health or disk still holds.
+- **What stays.** The Q10 = C / Q12 = C grace time still lets a row past one
+  held that long; a priority 1 row's `After:` prerequisites are never held;
+  a review seat, takeover or LAND row of 3, 4 or 5 still passes while the
+  barrier is 2 to 5 (SPL-9120, msg `4209eb5f`); a review seat PRIO-01 lets
+  pass (SPL-9429) is not held.
+- **Where.** `held($b)` in `spl_spawn_place_held_jq` (priority 3 held while
+  the barrier is 1 or 2), `spl_spawn_place_barrier_line`, the home placer
+  (same tick code) and the hand claim (`spl_spawn_claim_barrier`, after
+  PRIO-01 first): `claim refused ask <id8> is priority <N>: the priority
+  barrier holds it`.
+- **Test**: `spl-spawn-place-p1-open.tst.sh` case 9 (red on origin/master
+  `7ae06d9413`: 5 of its cases).
 
 **Hard unfiltered priority barrier across the queue and the placer (Q9 = B, with Q10 = C / Q12 = C grace auto-unblock and Q11 = B / Q13 = A review-seat barrier).**
 
@@ -1064,7 +1095,10 @@ grace-exempt (defined below):
   priority 1–3 ask is held (pinned box full/degraded/recovering/at cap, brief
   on another box, missing vendor CLI/login, or any qualifying Q10 = C / Q12 = C
   hold — box cordon, vendor quota outage, silent/dark box, or stuck `After:`
-  prerequisite — still within the grace window).
+  prerequisite — still within the grace window). Since SPL-9581 (msgs
+  `d02b43dd`, `9edd5141`, above) a priority 2..4 ask that cannot start by the
+  SPL-8402 test (its `After:` line, work window, agy, quota, cordon or
+  silent-box hold, a paused topic) holds no level; the other holds still do.
 - **Priority 4 blocking priority 5 (table row 5 under Q9's definition of "queued", plus Q13 = A for review seats):**
   Applying Q9's unfiltered definition of "queued" consistently to the
   owner-approved table row 5 ("nothing at 1–4 is queued", poll `32527755`
@@ -1081,7 +1115,8 @@ grace-exempt (defined below):
   priority 1 ask, or a `ci` row, is queued, held or not), **no priority 3, 4
   or 5 ask may launch** on any box: a feature, an owner-bypass feature head
   and a logged review seat alike (`spl_spawn_place_barrier_line`); a
-  priority 2 ask still launches. One rule (`spl_spawn_place_held_jq`,
+  priority 2 ask still launches; since SPL-9581 a priority 2 ask that can
+  start holds priority 3 too (msg `4097729f`). One rule (`spl_spawn_place_held_jq`,
   `held($b)`) serves the line, the review-seat alarm (silent for a priority 3
   seat that waits only on a priority 1 barrier) and the grace notice (a
   priority 3 row that starts once every priority 1 ask is held past the

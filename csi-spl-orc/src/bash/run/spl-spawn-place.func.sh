@@ -520,6 +520,7 @@ spl_spawn_place_tick() {  # HOLDER [home]
   [[ -z "$home" ]] || rows="$(spl_spawn_place_home_rows "$holder" "$all")"
   spl_spawn_q_p1_r "$all" || :  # the exemption holds whatever the return: a stuck priority-1 row's prerequisites too (R7 c-839 W1)
   SPAWN_PLACE_P1_EXEMPT="$SPL_SPAWN_P1_EXEMPT"
+  spl_spawn_place_tier_stuck "$all"  # SPL-9581: read once a tick, the barrier reads it
   SPAWN_PLACE_BARRIER="$(spl_spawn_place_barrier "$all" "$(spl_spawn_place_p1_stuck_ids "$all" "$(spl_spawn_place_prio_exempt)")")"
   [[ -n "$home" ]] || spl_spawn_place_supply "$holder" "$rows"
   rows="$(spl_spawn_place_mark "$rows")"
@@ -730,12 +731,14 @@ spl_spawn_place_line() {  # MARKED ROWS
 # (spl_spawn_q_eprio_jq, SPL-8402 gap 1).
 spl_spawn_place_prio_jq() { printf '%s' 'def eprio: if (.class // "") == "ci" then 1 else (.priority // 3) end;'; }
 # 2c. held($b): the barrier $b holds this row (priority 4 or 5 above $b;
-# priority 3 too while $b is 1, owner HUM-10 2026-12-17). One rule for the
-# barrier line, the review-seat alarm and the grace notice.
+# priority 3 too while $b is 1 or 2: owner HUM-10 2026-12-17 for priority 1,
+# msgs 4097729f, d02b43dd and 9edd5141 for 2..4, SPL-9581; $b leaves out
+# the rows that cannot start, spl_spawn_place_tier_stuck). One rule for the
+# barrier line, the review-seat alarm, the grace notice and the claim.
 # A priority 1 row's prerequisite (SPAWN_PLACE_P1_EXEMPT, the tick's
 # spl_spawn_q_p1_r, SPL-8310) is never held: it starts before that row.
 # A review seat, takeover or LAND row (revrow, spl_spawn_place_review_row_jq)
-# of priority 4 or 5 is not held while $b is 2..5 (SPL-9120; owner HUM-10,
+# of priority 3, 4 or 5 is not held while $b is 2..5 (SPL-9120; owner HUM-10,
 # t1 26fb2390, poll cb971404 = B, msg 4209eb5f: "the placer takes a review,
 # takeover or land row of any priority 2..5 before any author row of 2..5";
 # it replaces Q13 = A for those rows); while $b is 1 it waits like any row,
@@ -744,7 +747,7 @@ spl_spawn_place_held_jq() {
   spl_spawn_place_prio_jq
   spl_spawn_place_review_row_jq
   # shellcheck disable=SC2086 # one ask id per word
-  printf ' def p1pre: %s; def held($b): eprio as $p | (._pp | not) and (.ask_id as $i | p1pre | index($i) | not) and (($p > 3 and $p > $b and ($b == 1 or (revrow | not))) or ($p == 3 and $b == 1));' \
+  printf ' def p1pre: %s; def held($b): eprio as $p | (._pp | not) and (.ask_id as $i | p1pre | index($i) | not) and $p >= 3 and $p > $b and ($b == 1 or (revrow | not));' \
     "$(spl_spawn_place_json_ids ${SPAWN_PLACE_P1_EXEMPT:-})"
 }
 
@@ -760,6 +763,37 @@ spl_spawn_place_held_jq() {
 # none: a row of priority P may start only when P <= 3 or P <= it. The asks
 # of the JSON array EXEMPT (row B15c, spl_spawn_place_prio_exempt: held past
 # the grace time) hold nothing.
+# SPL-9581 (owner HUM-10, t1 2bd9d9df, msg 4097729f: "No prio 3 can start if
+# therrme is even 1 prio 1 or 2 lane queued"; form a1b09ab2 answered A, msg
+# d02b43dd: "if one prio 2 job is pending the other and canoot start because
+# of this and we have spare capacity we take prio 3 jobs"; msg 9edd5141:
+# "And the same principle applies for bigger number having of prio jobs"):
+# SPL_SPAWN_TIER_STUCK_IDS = the queued priority 2, 3 and 4 rows of ALL that
+# cannot start, one ask id a line, by the test of a stuck priority-1 row
+# (spl_spawn_q_p1_stuck, SPL-8402: its After: line, its work window, an agy,
+# quota, cordon or silent-box hold, a paused topic). The barrier leaves them
+# out like a stuck priority-1 row (spl_spawn_place_p1_stuck_ids): a row of
+# priority N that can start holds every higher number, one that cannot holds
+# none. Only a row below the highest queued priority is tested (a row with
+# nothing above it holds nothing): lowest priority first, in queue order, up
+# to the first row that
+# can start: the barrier is that row's priority whatever the rows after it
+# are, so a tick tests one row when the first can start, and none while a
+# priority 1 row that can start (SPL_SPAWN_P1_AHEAD, the last
+# spl_spawn_q_p1_r) sets it to 1. In the caller's shell.
+spl_spawn_place_tier_stuck() {  # ALL
+  local id row REPLY ids=""
+  SPL_SPAWN_TIER_STUCK_IDS=""
+  [[ -z "${SPL_SPAWN_P1_AHEAD:-}" ]] || return 0
+  declare -F spl_spawn_q_p1_stuck >/dev/null || return 0  # ./run loads it; sourcing it here would redefine the caller's queue functions
+  while IFS=$'\x1f' read -r id row; do
+    [[ -n "$id" ]] || continue
+    spl_spawn_q_p1_stuck "$row" || break
+    ids+="${ids:+$'\n'}$id"
+  done < <(jq -r "$(spl_spawn_place_prio_jq)"' [.[] | select(.state == "queued")] | (map(eprio) | max) as $mx | [.[] | select(eprio >= 2 and eprio < $mx)] | sort_by(eprio, .position // 0) | .[] | [.ask_id, tojson] | join("\u001f")' <<<"$1" 2>/dev/null)
+  SPL_SPAWN_TIER_STUCK_IDS="$ids"
+}
+
 spl_spawn_place_barrier() {  # ALL [EXEMPT]
   jq -r --argjson x "${2:-[]}" "$(spl_spawn_place_prio_jq)"' [.[] | select(.state == "queued") | select(.ask_id as $i | $x | index($i) | not) | eprio]
     | (min // 5) | if . > 5 then 5 elif . < 1 then 1 else . end' <<<"$1" 2>/dev/null || echo 5
@@ -768,7 +802,9 @@ spl_spawn_place_barrier() {  # ALL [EXEMPT]
 # 2c. LINE without the rows the barrier BAR holds (priority 4 or 5 above
 # BAR; priority 3 too while BAR is 1: owner HUM-10 2026-12-17, relayed by
 # c-001 f8f86835, "You should not even start lanes with prio-03 and
-# prio-04 and prio-05 if YOU DO HAVE LANES which are queueing with prio-01"),
+# prio-04 and prio-05 if YOU DO HAVE LANES which are queueing with prio-01";
+# and while a priority 2 row that can start is queued, SPL-9581, msgs
+# 4097729f, d02b43dd and 9edd5141: a row that cannot start holds no level),
 # feature, bypass and review seat alike (a review seat, takeover or LAND row
 # only while BAR is 1, SPL-9120: see held($b)), so neither the band pick, a review seat (spl_spawn_place_seat, its
 # overflow pass spl_spawn_place_seat_take: Q11 = B, Q13 = A) nor a launcher
@@ -781,13 +817,12 @@ spl_spawn_place_barrier_line() {  # LINE BAR ALL
   held="$(spl_spawn_place_held_jq)"
   low="$(jq -r --argjson b "$bar" "$held"' [.[] | select(held($b)) | eprio] | min // empty' <<<"$1")"
   [[ -n "$low" ]] || { printf '%s' "$1"; return 0; }
-  lim=$((low == 3 ? 1 : low - 1)) tiers="1..$((low - 1))"
-  ((lim == 1)) && tiers=1
+  lim=$((low - 1)) tiers="1..$((low - 1))"
   blockers="$(jq -r --argjson lo "$lim" --rawfile w <(cat "$(spool_asks_dir)/.place.wait" 2>/dev/null) "$(spl_spawn_place_prio_jq)"'
     ($w | split("\n") | map(split("\t") | select(length >= 3) | {key: .[0], value: (.[2:] | join(" "))}) | from_entries) as $why
     | [.[] | select(.state == "queued") | eprio as $p | select($p <= $lo)
        | "\(.ask_id[0:8]) (priority \($p): \($why[.ask_id] // "in line"))"] | .[0:5] | join("; ")' <<<"$3")"
-  do_log "INFO priority barrier: ask $(jq -r --argjson b "$bar" "$held"' [.[] | select(held($b)) | "\(.ask_id[0:8]) (priority \(eprio))"] | join(", ")' <<<"$1") waits: a priority $tiers ask is queued (spec 150 3.4.1, Q9 = B$( ((bar == 1)) && printf '; priority 3..5 wait behind priority 1')): ${blockers:-none named}" >&2
+  do_log "INFO priority barrier: ask $(jq -r --argjson b "$bar" "$held"' [.[] | select(held($b)) | "\(.ask_id[0:8]) (priority \(eprio))"] | join(", ")' <<<"$1") waits: a priority $tiers ask is queued (spec 150 3.4.1, Q9 = B; a row that cannot start holds none, SPL-9581): ${blockers:-none named}" >&2
   jq -c --argjson b "$bar" "$held"' [.[] | select(held($b) | not)]' <<<"$1"
 }
 
@@ -859,7 +894,7 @@ spl_spawn_place_prio_hold_track() {  # ALL
 # down. Both barrier reads (strict and with the grace) leave them out, so no
 # grace notice is sent for them.
 spl_spawn_place_p1_stuck_ids() {  # ALL [EXTRA]
-  jq -c --arg s "${SPL_SPAWN_P1_STUCK_IDS:-}" --argjson x "${2:-[]}" '($s | split("\n") | map(select(. != ""))) as $k
+  jq -c --arg s "${SPL_SPAWN_P1_STUCK_IDS:-}"$'\n'"${SPL_SPAWN_TIER_STUCK_IDS:-}" --argjson x "${2:-[]}" '($s | split("\n") | map(select(. != ""))) as $k
     | $x + [.[] | select(.ask_id as $i | $k | index($i) != null) | .ask_id] | unique' <<<"$1" 2>/dev/null || printf '%s' "${2:-[]}"
 }
 

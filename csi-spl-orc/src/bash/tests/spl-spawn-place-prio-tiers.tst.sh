@@ -27,8 +27,9 @@
 #      not even start lanes with prio-03 and prio-04 and prio-05 if YOU DO
 #      HAVE LANES which are queueing with prio-01": a queued priority 1 ask,
 #      held or not, holds priority 3 rows too (a feature, a bypass head, a
-#      review seat); a priority 2 row still starts; CONTROL: behind a
-#      priority 2 ask a priority 3 row starts as before; a flagged and a
+#      review seat); a priority 2 row still starts; SPL-9581 (owner msgs
+#      4097729f, d02b43dd): behind a priority 2 ask a priority 3 row waits
+#      too, but not behind one on a cordon (it cannot start); a flagged and a
 #      dragged (owner-bypass) priority 3 head wait too, and start once no
 #      priority 1 is queued; case 6 at barrier 1: a priority 3 seat's alarm
 #      stays silent (R7 c-129 W1)
@@ -93,7 +94,7 @@ A2=22222222-0000-4000-8000-000000000002; A4=44444444-0000-4000-8000-000000000004
 all="$(q "$(row $A2 2)" "$(row $A4 4)")"
 printf '%s\t%s\t%s\n' "$A2" 1765000000 "pinned to boxa: box boxa is CORDONED (do_spl_box_cordon)" >"$T/asks/.place.wait"
 run spl_spawn_place_barrier_line "$(q "$(row $A4 4)")" 2 "$all"
-if [[ "$(ids)" == "" ]] && grep -q "INFO priority barrier: ask 44444444 (priority 4) waits: a priority 1..3 ask is queued (spec 150 3.4.1, Q9 = B): 22222222 (priority 2: pinned to boxa: box boxa is CORDONED" "$T/err"; then
+if [[ "$(ids)" == "" ]] && grep -q "INFO priority barrier: ask 44444444 (priority 4) waits: a priority 1..3 ask is queued (spec 150 3.4.1, Q9 = B; a row that cannot start holds none, SPL-9581): 22222222 (priority 2: pinned to boxa: box boxa is CORDONED" "$T/err"; then
   pass "2 a priority 4 row waits behind a held priority 2 ask; the INFO line names it and its hold"
 else fail "2 barrier line: out $(head -c 300 "$T/out") | err $(head -c 400 "$T/err")"; fi
 run spl_spawn_place_barrier_line "$(q "$(row a 3)" "$(row $A4 4)")" 3 "$(q "$(row a 3)" "$(row $A4 4)")"
@@ -112,7 +113,7 @@ run spl_spawn_place_barrier_line "$(q "$(row $SEAT5 5 bug agy:s5-reviewer)")" 4 
 all="$(q "$(row $A1P 1)" "$(row $SEAT5 5 bug agy:s5-reviewer)")"
 run spl_spawn_place_barrier_line "$(q "$(row $SEAT5 5 bug agy:s5-reviewer)")" 1 "$all"
 line="$(cat "$T/out")"
-[[ "$(ids)" == "" ]] && grep -q "ask 55000000 (priority 5) waits: .*priority 3..5 wait behind priority 1" "$T/err" &&
+[[ "$(ids)" == "" ]] && grep -q "ask 55000000 (priority 5) waits: a priority 1..4 ask is queued (spec 150 3.4.1, Q9 = B; a row that cannot start holds none" "$T/err" &&
   pass "3 a logged priority 5 review seat waits behind a queued priority 1 ask" || fail "3 seat 5 p1: $(ids) | $(cat "$T/err")"
 run spl_spawn_place_seat_take c-001@sat "$line" "the fleet load target says hold: past the overflow mark"
 [[ ! -s "$T/out" ]] && ! grep -q "review seat past" "$T/err" && pass "3 no review seat passes the overflow hold while the barrier holds it" || fail "3 seat take: $(cat "$T/out" "$T/err")"
@@ -141,6 +142,7 @@ tick() {
       jq -c --arg h " $HELD " "[.[] | select(.ask_id as \$i | \$h | contains(\" \" + \$i + \" \") | not)]" <<<"$1"; }
     spl_spawn_place_band_sample() { :; }; spl_spawn_place_no_room() { return 1; }
     spl_spawn_place_take() { local i; i="$(jq -r .ask_id <<<"$2")"; echo "$i" >>"$T/took"; [[ " $HOLD10 " == *" $i "* ]] && return 10; return 0; }
+    eval "${PRE:-}"
     spl_spawn_place_tick c-001@sat'
 }
 took() { paste -sd' ' "$T/took" 2>/dev/null; }
@@ -184,17 +186,18 @@ A1=11111111-0000-4000-8000-000000000001
 all="$(q "$(row $A1 1)" "$(row p3 3)" "$(row s3 3 bug agy:s3-reviewer)" "$(row p2 2)" "$(row $A4 4)")"
 printf '%s\t%s\t%s\n' "$A1" 1765000000 "pinned to boxa: box boxa is CORDONED (do_spl_box_cordon)" >"$T/asks/.place.wait"
 run spl_spawn_place_barrier_line "$(q "$(row p3 3)" "$(row s3 3 bug agy:s3-reviewer)" "$(row p2 2)" "$(row $A4 4)")" 1 "$all"
-[[ "$(ids)" == p2 ]] && grep -q "INFO priority barrier: ask p3 (priority 3), s3 (priority 3), 44444444 (priority 4) waits: a priority 1 ask is queued (spec 150 3.4.1, Q9 = B; priority 3..5 wait behind priority 1): 11111111 (priority 1: pinned to boxa: box boxa is CORDONED" "$T/err" &&
+[[ "$(ids)" == p2 ]] && grep -q "INFO priority barrier: ask p3 (priority 3), s3 (priority 3), 44444444 (priority 4) waits: a priority 1..2 ask is queued (spec 150 3.4.1, Q9 = B; a row that cannot start holds none, SPL-9581): 11111111 (priority 1: pinned to boxa: box boxa is CORDONED" "$T/err" &&
   pass "7 a held priority 1 ask: the priority 3 feature, the priority 3 review seat and the 4 wait, the priority 2 row stays; the INFO line names the blocker" ||
   fail "7 prio 1 line: $(ids) | $(cat "$T/err")"
 run spl_spawn_place_barrier_line "$(q "$(row p3 3)" "$(row $A4 4)")" 2 "$(q "$(row p2 2)" "$(row p3 3)" "$(row $A4 4)")"
-[[ "$(ids)" == p3 ]] && pass "7 CONTROL: behind a priority 2 ask the priority 3 row stays in the line, the 4 waits" || fail "7 control 2: $(ids) | $(cat "$T/err")"
+[[ "$(ids)" == "" ]] && grep -q "ask p3 (priority 3), 44444444 (priority 4) waits: a priority 1..2 ask is queued" "$T/err" &&
+  pass "7 behind a priority 2 ask the priority 3 row waits too, as the 4 does (SPL-9581, owner msg 4097729f)" || fail "7 bar 2: $(ids) | $(cat "$T/err")"
 tick "$(q "$(row $A1 1)" "$(row p3 3)" "$(row $A4 4)")" "$A1"
 [[ -z "$(took)" ]] && pass "7 tick: a priority 1 ask held on its pin -> no priority 3 or 4 row is placed" || fail "7 tick held 1: took '$(took)' | $(tail -c 400 "$T/err")"
 tick "$(q "$(row $A1 1)" "$(row b3 3)" "$(row p2 2)")" "$A1"
 [[ "$(took)" == p2 ]] && pass "7 tick: behind a held priority 1 ask the priority 2 row is placed, not the priority 3 head" || fail "7 tick 2: took '$(took)' | $(tail -c 400 "$T/err")"
-tick "$(q "$(row p2 2)" "$(row p3 3)")" "p2"
-[[ "$(took)" == p3 ]] && pass "7 CONTROL tick: a held priority 2 ask, no priority 1 -> the priority 3 row is placed" || fail "7 control tick: took '$(took)' | $(tail -c 400 "$T/err")"
+PRE='spl_spawn_q_p1_stuck() { [[ "$(jq -r .ask_id <<<"$1")" == p2 ]]; }' tick "$(q "$(row p2 2)" "$(row p3 3)")" "p2"
+[[ "$(took)" == p3 ]] && pass "7 tick: a priority 2 ask that cannot start (the stuck test, stubbed: this harness loads no queue file) holds no priority 3 row (SPL-9581, owner msg d02b43dd)" || fail "7 control tick: took '$(took)' | $(tail -c 400 "$T/err")"
 # owner-bypass heads (R7 c-129 N1): a flagged row and a dragged row at priority 3
 FL3="$(row fl3 3 | jq -c '.flag = "bypass"')"; DR3="$(row dr3 3 | jq -c '.rank_by = "HUM-10"')"
 tick "$(q "$(row $A1 1)" "$FL3" "$DR3")" "$A1"

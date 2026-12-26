@@ -76,8 +76,10 @@ name: "10 ci: quality gate"
 # csi-spl-iac, csi-spl-orc and csi-spl-cnf; none of them holds a GCP identity.
 
 on:
-  # Both inputs are for a CONTROL on a throwaway branch (the self-hosted group
-  # takes this file at master only, so a branch run needs a hosted runner).
+  # The inputs are for a CONTROL on a throwaway branch (the self-hosted group
+  # takes this file at master only, so a branch run needs a hosted runner), or
+  # for a review's run on its review/ branch (express_full: SPL-9608, owner
+  # msg c8bebf2c; two-reviewer-split.md section 6).
   workflow_dispatch:
     inputs:
       runner:
@@ -92,6 +94,12 @@ on:
           as a push would. Empty: full gate.
         type: string
         default: ""
+      express_full:
+        description: >-
+          with a 40-hex express_base: the parts its range needs, each with its
+          FULL suite (no mapped e2e or orc files). Else: full gate.
+        type: boolean
+        default: false
   push:
     branches: [master]
   # The SCHEDULED VERDICT (brief wf10-hourly-verdict, 2026-10-12): gates
@@ -243,6 +251,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event_name == 'workflow_dispatch' && inputs.express_base || '' }}
+          EXPRESS_FULL: ${{ github.event_name == 'workflow_dispatch' && inputs.express_full || false }}
           HEAD_SHA: ${{ github.sha }}
           RUN_ID: ${{ github.run_id }}
           WORKFLOW_REF: ${{ github.workflow_ref }}
@@ -305,14 +314,18 @@ jobs:
             out=$(bash "$cls" --reuse "$HEAD_SHA" "$tsv") || out=""
           elif [[ "$EVENT" == workflow_dispatch && -n "$BASE" ]]; then
             line=$(bash "$cls" "$BASE" "$HEAD_SHA") || line=parts=all
+            if [[ "$EXPRESS_FULL" == true && ! "$BASE" =~ ^[0-9a-f]{40}$ ]]; then line=parts=all; fi
             for p in cnf hub iac orc wui; do
               if [[ "$line" == parts=all || " ${line#parts=} " == *" $p "* ]]; then out+="run_$p=true"$'\n'; else out+="run_$p=false"$'\n'; fi
             done
-            # A2: a dispatch with express_base maps the e2e range as a push
-            # would; only a 40-hex sha (a newline could add outputs), else full
-            if [[ "$BASE" =~ ^[0-9a-f]{40}$ ]]; then echo "wui_base=$BASE" >>"$GITHUB_OUTPUT"; fi
-            # A3: the orc plan maps that same range, under the same guard
-            if [[ "$BASE" =~ ^[0-9a-f]{40}$ ]]; then orc_base=$BASE; fi
+            # SPL-9608: express_full keeps the parts and maps nothing
+            if [[ "$EXPRESS_FULL" != true ]]; then
+              # A2: a dispatch with express_base maps the e2e range as a push
+              # would; only a 40-hex sha (a newline could add outputs), else full
+              if [[ "$BASE" =~ ^[0-9a-f]{40}$ ]]; then echo "wui_base=$BASE" >>"$GITHUB_OUTPUT"; fi
+              # A3: the orc plan maps that same range, under the same guard
+              if [[ "$BASE" =~ ^[0-9a-f]{40}$ ]]; then orc_base=$BASE; fi
+            fi
           else
             echo "ci-doc-only: $EVENT without a base: full gate"
           fi
@@ -889,7 +902,7 @@ jobs:
   # as few shards as their CI seconds need (one full-run shard's worth each,
   # under PRE_PUSH_E2E_CI_BUDGET). The range is classify's wui_base (the
   # newest run whose every wui job was green)..this sha; a dispatch with
-  # express_base maps express_base..this sha as a push would (the GitHub
+  # express_base (no express_full) maps express_base..this sha as a push would (the GitHub
   # control on a throwaway branch). Every other event (the 3-hourly full run,
   # a bare dispatch, wf 11's pull request, wf 13), a push
   # touching a layout, app.vue, main.css, tests/e2e/lib, ci-skip.txt, the e2e
@@ -1332,7 +1345,7 @@ jobs:
   # "orc: hermetic action tests" (ci-doc-only.sh --reuse, the required checks
   # of wf 11) still sees full runs only, and gate-fail-fast.sh's "orc:
   # hermetic" spares still hold the sibling shards. The full suite on 5 shards: the
-  # schedule, a dispatch without a 40-hex express_base, wf 11, wf 13; a range
+  # schedule, a dispatch with express_full or no 40-hex express_base, wf 11, wf 13; a range
   # the classifier gates in full (cnf, .github, a dispatcher or lib, the
   # runners), any lib/ dir under csi-spl-orc, a test helper or the weights,
   # a tfvars or image pin, the plan itself; an orc file no test names; more

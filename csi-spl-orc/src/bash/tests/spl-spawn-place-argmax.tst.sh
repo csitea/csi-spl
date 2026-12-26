@@ -35,7 +35,7 @@
 #   9. a ci row wherever it stands (b30-01, SPL-1817 row of the fleet rules
 #      index): behind a priority 2 head and a refactor under its band the
 #      ci row is taken and "INFO ci row" logged (red before the fix); behind
-#      a priority 1 head the head is taken (SPL-8310, PRIO-01 first); CONTROLS: a ci head is taken as it is, no
+#      a priority 1 head it is still taken (SPL-9532, trunk red first); CONTROLS: a ci head is taken as it is, no
 #      ci row -> the band pick, a ci row the placer cannot launch (_l false)
 #      -> the band pick
 #  10. a dragged head (rank_by, spec 153 C120) is taken past the bands, logged
@@ -245,11 +245,11 @@ got="$(ci_pick "$(ci_rows feat-1:feature:2 refac-2:refactor:3 ci-3:ci:3:true)")"
 [[ "$got" == ci-3 ]] && grep -q "INFO ci row: ask ci-3 (claude:ci-3, queue position 3) is placed first" "$T/err" &&
   pass "9 a ci row at position 3, behind a priority 2 head and a refactor under its band: the ci row, logged" ||
   fail "9 ci behind: got '$got' | $(head -c 400 "$T/err")"
-# SPL-8310 (owner HUM-10 2026-12-17, PRIO-01 first and alone): a priority 1
-# row is placed before a ci row below priority 1 (before: the ci row)
+# SPL-9532 (owner HUM-10 2026-12-21, form 53e2a77c, "trunk red goes first"):
+# the ci row before a priority 1 row (SPL-8310 had the priority 1 row first)
 got="$(ci_pick "$(ci_rows feat-1:feature:1 ci-2:ci:3)")"
-[[ "$got" == feat-1 ]] && grep -q "priority 1 head: ask feat-1 .* before any ci row (SPL-8310)" "$T/err" &&
-  pass "9 a ci row behind a priority 1 head: the priority 1 head (SPL-8310)" || fail "9 ci behind p1: got '$got' | $(head -c 400 "$T/err")"
+[[ "$got" == ci-2 ]] && grep -q "INFO ci row: ask ci-2 .*trunk red goes first" "$T/err" &&
+  pass "9 a ci row behind a priority 1 head: the ci row (SPL-9532)" || fail "9 ci behind p1: got '$got' | $(head -c 400 "$T/err")"
 got="$(ci_pick "$(ci_rows ci-1:ci:3 refac-2:refactor:3)")"
 [[ "$got" == ci-1 ]] && ! grep -q "INFO ci row" "$T/err" &&
   pass "9 CONTROL: a ci head is taken as it is" || fail "9 ci head: got '$got' | $(head -c 400 "$T/err")"

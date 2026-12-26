@@ -18,6 +18,10 @@
 #      -land-notes, -panel-seat-no-ui-swap) are no review rows; a row the
 #      placer cannot launch (_l false) is skipped
 #   4. spl_spawn_place_review_row_jq is the one slug rule: the lander uses it
+#   6. SPL-9532 (owner msg 67117faf; form 53e2a77c for ci): among priority 1
+#      rows a ci row first, then a review seat, takeover, rewrite or LAND
+#      row, then the rest, each oldest first; one that cannot start stops no
+#      other row; the log line names the rule
 # RED control: PLACE_FUNC=<origin/master's spl-spawn-place.func.sh, copied into
 # src/bash/run so its siblings load> fails 8 of 13 (1, 2 and the _l case 3);
 # the other controls pass.
@@ -49,7 +53,7 @@ q() { printf '%s\n' "$@" | jq -s -c 'to_entries | map(.value + {position: (.key 
 
 run() {
   env SPOOL_ROOT="$T/spool" SPOOL_ASKS_DIR="$T/asks" PROJ_PATH="$PROJ_ROOT" SPAWN_SHARE_DISPATCH=c-002@sat RHYTHM_NOW=2026-01-15T12:00Z \
-    SPL_SPAWN_REVIEW_SEAT_GO="$GO" SHARE="$T/share.json" PLACE_FUNC="$PLACE_FUNC" SPAWN_PLACE_BRIEF_DIR="$T/briefs" T="$T" bash -c '
+    SPL_SPAWN_REVIEW_SEAT_GO="$GO" SHARE="$T/share.json" PLACE_FUNC="$PLACE_FUNC" SPAWN_PLACE_BRIEF_DIR="$T/briefs" T="$T" T6="${T6:-}" bash -c '
     do_log() { printf "%s\n" "$*"; }
     source "$1/src/bash/features/spawn-agents/lib/spool-asks.inc.sh"
     source "$1/src/bash/run/spl-spawn-share.func.sh"
@@ -117,6 +121,39 @@ R4="$(row R4 4 bug grok:c003-spl8259-delta-r7)"; L5="$(row L5 5 bug claude:c003-
 [[ "$(held "$(q "$(row p1 1)" "$R4")" "$R4")" == true ]] && pass "5g CONTROL a P4 -r7 row is held behind a queued P1 row" || fail "5g p1 r7"
 R3="$(row R3 3 bug grok:c003-a-reviewer)"
 [[ "$(held "$(q "$(row p1 1)" "$R3")" "$R3")" == true ]] && pass "5g CONTROL a P3 review row is held behind a queued P1 row" || fail "5g p1 r3"
+
+# 6. SPL-9532: the order among priority 1 rows
+at() { jq -c --arg t "2026-12-25T$1Z" '. + {enqueued_at: $t}' <<<"$2"; }  # HH:MM:SS ROW
+AU="$(at 05:21:31 "$(row a62b99c2 1 bug claude:c003-author-fix)")"
+RV="$(at 05:22:15 "$(row 9c446f41 1 bug grok:c003-spl9000-r7)")"
+band "$(q "$RV" "$AU")"
+[[ "$(picked)" == 9c446f41 ]] && grep -q "INFO priority 1 head: ask 9c446f41 .*review seat, takeover, rewrite or LAND row.*SPL-9532" "$T/err" &&
+  pass "6a the 2026-12-25 case: the review of 05:22:15Z before the author row of 05:21:31Z, the rule logged" || fail "6a: $(cat "$T/out") | $(tail -c 300 "$T/err")"
+for s in claude:c003-x-takeover-r2 claude:c003-x-land-fe236be4 claude:c003-x-rewrite-r2 claude:c003-x-rw grok:c003-x-panel-seat; do
+  band "$(q "$AU" "$(at 05:30:00 "$(row R 1 bug "$s")")")"
+  [[ "$(picked)" == R ]] && pass "6b a younger $s goes before the author row" || fail "6b $s: $(cat "$T/out")"
+done
+band "$(q "$AU" "$(at 05:40:00 "$(row R2 1 bug agy:c003-y-reviewer)")" "$RV")"
+[[ "$(picked)" == 9c446f41 ]] && pass "6c two review rows: the older one, whatever its position" || fail "6c: $(cat "$T/out")"
+A2="$(at 05:10:00 "$(row a2 1 feature claude:c003-panel-seat-no-ui-swap)")"
+band "$(q "$AU" "$A2")"
+[[ "$(picked)" == a2 ]] && grep -q "priority 1 head: ask a2 .*the oldest priority 1 row" "$T/err" && pass "6d CONTROL only author rows (one near slug): the oldest, as before" || fail "6d: $(cat "$T/out") | $(tail -c 300 "$T/err")"
+band "$(q "$(at 05:00:00 "$RV" | jq -c '._l = false')" "$AU")"
+[[ "$(picked)" == a62b99c2 ]] && pass "6e an older review the placer cannot launch: the author row goes" || fail "6e: $(cat "$T/out")"
+# the launcher answers HOLD (10) for the review: the next rows of the same tick
+T6="$(q "$RV" "$(at 05:23:00 "$(row R2 1 bug agy:c003-y-takeover)")" "$AU" | jq -c 'map(._l = true)')"
+run eval 'spl_spawn_place_dark_hold() { printf "%s" "$1"; }
+  spl_spawn_place_take() { jq -r .ask_id <<<"$2"; [[ "$(jq -r .placement <<<"$2")" == *author* ]] || return 10; }
+  spl_spawn_place_take_next c-001@sat "$(spl_spawn_place_band "$(jq -c ".[0]" <<<"$T6")" "$T6")" "$T6"'
+[[ "$(paste -sd' ' "$T/out")" == "9c446f41 R2 a62b99c2" ]] && pass "6f both reviews held by the launcher: the author row starts in the same tick" || fail "6f: $(cat "$T/out") | $(tail -c 300 "$T/err")"
+# ci: the 2026-12-25 07:02Z case, 50f81ddf and b8864b96 behind 33284f03
+C1="$(at 06:54:44 "$(row 50f81ddf 1 ci)")"; C2="$(at 06:55:07 "$(row b8864b96 3 ci grok:c003-ci-r7)")"; O="$(at 06:28:09 "$(row 33284f03 1)")"
+band "$(q "$C1" "$C2" "$O" "$RV")"
+[[ "$(picked)" == 50f81ddf ]] && grep -q "INFO ci head: ask 50f81ddf .*trunk red goes first" "$T/err" && pass "6g the 07:02Z case: the ci row before an older author row and an older review, the rule logged" || fail "6g: $(cat "$T/out") | $(tail -c 300 "$T/err")"
+band "$(q "$C2" "$C1" "$O")"
+[[ "$(picked)" == 50f81ddf ]] && pass "6h two ci rows: the older one" || fail "6h: $(cat "$T/out")"
+band "$(q "$(at 05:00:00 "$C1" | jq -c '._l = false')" "$O")"
+[[ "$(picked)" == 33284f03 ]] && pass "6i a ci row that cannot start holds no other row" || fail "6i: $(cat "$T/out")"
 
 # 4. the one slug rule
 n="$(grep -c 'test("-land\[' "$PLACE_FUNC")"

@@ -1269,8 +1269,9 @@ bypassing means".
   priority 1 is placed: the placer holds them (`spl_spawn_place_p1_hold`,
   `csi-spl-orc/src/bash/run/spl-spawn-place.func.sh`) and the hub claim
   refuses a hand placement or a far box's serve of one
-  (`spl_spawn_claim_p1`, `spl-spawn-claim.func.sh`). The oldest priority 1
-  row is placed first, before a ci row. Queue rows that cannot be read,
+  (`spl_spawn_claim_p1`, `spl-spawn-claim.func.sh`). A ci row is
+  placed first, then the priority 1 rows, reviews before author rows
+  (SPL-9532, spec 150 section 3.4.1). Queue rows that cannot be read,
   or one row jq cannot process, hold every row below priority 1 (the gate
   fails closed, one WARN line).
 - **Rule it keeps**: a priority 1 row's prerequisites are never held behind

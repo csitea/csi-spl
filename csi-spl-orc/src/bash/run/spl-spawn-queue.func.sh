@@ -273,7 +273,6 @@ spl_spawn_q_p1_promote() {  # ROWS OPEN
     fi
     ids+=("$id")
   done < <(jq -r --argjson o "$2" "$(spl_spawn_place_prio_jq) $(spl_spawn_place_review_row_jq)"'
-    def rewriterow: rslug | test("-(rewrite|rw)(-[a-z])?(-r[0-9]+)?$");
     ($o.keys | map({key: ., value: true}) | from_entries) as $k | ($o.topics | map({key: ., value: true}) | from_entries) as $t
     | .[] | select(eprio != 1)
     | select($k[.issue_key // ""] or $t[.discussion // "" | ascii_downcase]
@@ -416,8 +415,8 @@ spl_spawn_q_p1_stuck() {  # ROW
 # ci row counts as priority 1 for the PRIO-01 rule too: it holds the rows
 # below priority 1 and no priority-1 row holds it. Before, PRIO-01 read
 # .priority and held a ci row behind a priority-1 row the barrier ranked
-# its equal. Which of them starts first stays the band's: the oldest
-# priority-1 row before any ci row (spl_spawn_place_band, SPL-8310).
+# its equal. Which of them starts first stays the band's: a ci row, then
+# the priority-1 rows, reviews first (spl_spawn_place_band, SPL-9532).
 # Its home is spl_spawn_place_prio_jq; spl_spawn_q_place_load first, in the
 # caller's shell (a $(...) would source the place file on every call).
 spl_spawn_q_eprio_jq() { spl_spawn_place_prio_jq; }

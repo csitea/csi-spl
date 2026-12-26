@@ -52,7 +52,7 @@ so the first hold's why is the row's line. One exception (gap 2): `after_hold` a
 an earlier hold dropped; held on `After:`, the line is `held: <state>; <earlier why>`.
 ## 4. The P1 rule (PRIO-01 first)
 P1 = `eprio` 1: priority 1 or a `ci` row, as for the barrier and the preempt (gap 1); the band 
-still takes the oldest priority-1 row before a `ci` row. While a fleet P1 row is `queued` (or 
+takes a `ci` row before the priority-1 rows (SPL-9532). While a fleet P1 row is `queued` (or 
 `placing` < 30 min) and can start, every non-exempt row below P1 holds (`p1_hold` `p:518`, claims 
 `c:74`). One that cannot start (`q_p1_stuck`: `After:` held, its work window 
 (SPL-9271, `spl_ww_ask_held_r`: from the window itself), topic paused, or its last hold agy, 

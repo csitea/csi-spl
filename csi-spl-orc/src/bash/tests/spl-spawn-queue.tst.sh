@@ -211,7 +211,7 @@
 #      stale CORDONED hold line in .place.wait (RED CONTROL: 46b on 6f3492568)
 #  47. SPL-8310: PRIO-01 first and alone: a priority 1 row held on another box
 #      holds every lower row, nothing launched (RED on 4fb4cedfe); a priority
-#      1 row goes before a ci row; CONTROL: none -> the lower row places; an
+#      1 row goes after a ci row (SPL-9532); CONTROL: none -> the lower row places; an
 #      After: prerequisite of a priority 1 brief is not held; 47e-i (R7 c-221
 #      W1-W5): by issue key, through a chain, named by the hub hold reason of
 #      a far brief, across hand pins; an acked unplaced priority 1 row holds
@@ -2665,8 +2665,8 @@ jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")
 # ENTER INTO THE QUEUE live anything which is not 1 IF THERE ARE PRIO-01 Not
 # started"). A priority 1 row held out of the line (its brief on another box)
 # holds every row below priority 1: nothing is launched (RED on 4fb4cedfe: the
-# priority 5 row was launched past it). A priority 1 row is taken before a ci
-# row (RED: the ci row). CONTROL: with no priority 1 row the priority 5 row is
+# priority 5 row was launched past it). A ci row is taken before a priority 1
+# row (SPL-9532). CONTROL: with no priority 1 row the priority 5 row is
 # placed. A prerequisite a priority 1 brief names (After:) is not held.
 G1=8310a001-0000-4000-8000-000000000001; G5=8310a005-0000-4000-8000-000000000005
 GD1=8310d001-0000-4000-8000-000000000001; GD5=8310d005-0000-4000-8000-000000000005
@@ -2690,13 +2690,17 @@ out="$(on pc do_spl_spawn_place HUB_PRIOS="$GP" 2>&1)"
   grep -q "^$G5	[0-9]*	PRIO-01 first: priority-1 row(s) not started: 8310a001 (claude:p1g-one) (SPL-8310)$" "$T/pc/spool/asks/.place.wait" &&
   pass "47a. SPL-8310: a priority 1 row held on another box holds the priority 5 row here: nothing launched, the hold names it" ||
   fail "47a. PRIO-01 hold: $(cat "$T/launch.log") | $(hubrow "$G5") | $out"
-# 47b. both here, the priority 5 row is ci: the priority 1 row is taken first
+# 47b. both here, the priority 5 row is ci: it is taken first, the priority 1 row next
 mv "$T/p1g-one.md" "$T/briefs/p1g-one.md"; hubset "$G1" '.writer_box = "box-desk"'; hubset "$G5" '.class = "ci" | .state = "queued" | .reason = "" | .acked_by = ""'  # queued again, so 47b is its own RED on code that placed it in 47a
 rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
 out="$(on pc do_spl_spawn_place HUB_PRIOS="$GP" 2>&1)"
-grep -q " p1g-one" "$T/launch.log" && ! grep -q "p1g-five" "$T/launch.log" && [[ "$(jq -r .state <<<"$(hubrow "$G5")")" == queued ]] &&
-  pass "47b. SPL-8310: a priority 1 row is placed before a ci row at priority 5" ||
-  fail "47b. p1 before ci: $(cat "$T/launch.log") | $out"
+grep -q " p1g-five" "$T/launch.log" && ! grep -q "p1g-one" "$T/launch.log" && [[ "$(jq -r .state <<<"$(hubrow "$G1")")" == queued ]] &&
+  pass "47b. SPL-9532: a ci row at priority 5 is placed before a priority 1 row" ||
+  fail "47b. ci before p1: $(cat "$T/launch.log") | $out"
+rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
+out="$(on pc do_spl_spawn_place HUB_PRIOS="$GP" 2>&1)"
+grep -q " p1g-one" "$T/launch.log" && pass "47b. then the priority 1 row" || fail "47b. p1 after ci: $(cat "$T/launch.log") | $out"
+hubset "$G5" '.class = "bug" | .state = "queued" | .reason = "" | .acked_by = ""'  # back in line, an ordinary row
 # 47c. CONTROL: no priority 1 row left: the priority 5 row is placed, its hold line gone
 rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
 out="$(on pc do_spl_spawn_place HUB_PRIOS="$GP" 2>&1)"

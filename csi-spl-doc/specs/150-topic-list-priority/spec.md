@@ -1040,6 +1040,17 @@ below:
 - **Priority 1 never holds priority 1**: only the queue order, the box limits and
   an explicit decision of the orchestrator do. A stuck priority-1 row keeps its
   own hold reason and the next one is placed.
+- **The order among priority 1 rows** (SPL-9532, `spl_spawn_place_band`): (1) a
+  `ci` row, oldest first, whatever its own priority (owner HUM-10, 2026-12-21,
+  form `53e2a77c`: "trunk red goes first, now and in the future"); (2) a review
+  seat, takeover, rewrite or LAND row, oldest first (msg `67117faf`: "review
+  seats and takeover lanes AHEAD of every new author lane"); (3) every other
+  priority 1 row, oldest first. This changes SPL-8310's "oldest priority 1 row,
+  before a `ci` row". One that cannot start (held, vendor out, no box, a
+  launcher HOLD, no brief here) stops no other row. The log says which rule
+  picked: `INFO ci head`, `INFO ci row` or `INFO priority 1 head: ...`. A home
+  placer runs the same pick on its own rows; the claim judges one row and does
+  not order priority 1 rows. Test: `spl-spawn-place-review-rows.tst.sh` case 6.
 - **It fails closed.** An answer without `p1_open` (a failed read, an older hub)
   is "not known", never "none left": the lower rows hold and the placer logs one
   `WARN` a tick.
@@ -1366,7 +1377,7 @@ stuck `After:` prerequisite:
 
 | prio | queue order (`store/fleet_ask.go`) | placer when resources are free (`spl_spawn_place_band`) | placer when no resources are free (`spl_spawn_place_no_room`) |
 |---|---|---|---|
-| **1** | Leads all rows (`ci` first among 1, then dragged `QueueRank`, class/flag, `EnqueuedAt`, `AskID`). | Taken immediately ahead of review seats, class bands, and prio 2..5. | On a capacity hold (window ceiling or fleet load/overflow hold), triggers **preemption** (below) to pause a running prio 5, 4, or 3 lane and launches immediately once a slot frees (skipping `SPAWN_PLACE_GAP_MIN`). Never preempts for non-capacity holds (quota, missing CLI, `After:`, cordoned box); a held prio 1 ask blocks prio 4..5 (Q9 = B) until Q10 = C / Q12 = C grace expiry if held on a box cordon, vendor quota outage, silent/dark box, or stuck `After:` prerequisite. |
+| **1** | Leads all rows (`ci` first among 1, then dragged `QueueRank`, class/flag, `EnqueuedAt`, `AskID`). | Taken immediately ahead of class bands and prio 2..5: `ci`, then review seats, takeovers, rewrites and LAND rows, then the rest, each oldest first (SPL-9532). | On a capacity hold (window ceiling or fleet load/overflow hold), triggers **preemption** (below) to pause a running prio 5, 4, or 3 lane and launches immediately once a slot frees (skipping `SPAWN_PLACE_GAP_MIN`). Never preempts for non-capacity holds (quota, missing CLI, `After:`, cordoned box); a held prio 1 ask blocks prio 4..5 (Q9 = B) until Q10 = C / Q12 = C grace expiry if held on a box cordon, vendor quota outage, silent/dark box, or stuck `After:` prerequisite. |
 | **2** | After 1, ahead of 3..5 (`QueueRank`, class/flag, `EnqueuedAt`, `AskID`). | Taken immediately ahead of class bands and ahead of every prio 3..5 row ("bypass others in the queue"). Logged review seats **at priority 1–3** on the owner's review-seat GO (`spl_spawn_place_seat`, `spl-spawn-place.func.sh:465-469`) keep their existing place ahead of prio 2..3 non-review asks (yielding only to `ci`, flagged, and prio 1); priority 4–5 review seats wait behind queued 1–3 asks (Q11 = B). | Waits at the head behind any prio 1 row until resources free up. Never preempts running lanes. A held prio 2 ask blocks prio 4..5 (Q9 = B) until Q10 = C / Q12 = C grace expiry if held on a box cordon, vendor quota outage, silent/dark box, or stuck `After:` prerequisite. |
 | **3** | After 1..2, ahead of 4..5. **Strict queue order (Q6 = A)**: explicit `QueueRank` (admin/owner drag or Q7 resume front-of-tier), then `EnqueuedAt`, then `AskID` — `askBefore` (`store/fleet_ask.go:350-367`) skips `askQueueRank` (`:360-362`), so refactor/bug/feature rows never jump each other inside 3. | Taken only when zero launchable prio 1..2 rows and zero prio 1–3 logged review seats are queued, strictly in queue `Position` order (`HEAD` directly — `spl_spawn_place_band` `:472-482` does **not** run class-band deficit sorting on prio 3; Q6 = A). | Waits in line. A held prio 3 ask blocks prio 4..5 (Q9 = B) until Q10 = C / Q12 = C grace expiry if held on a box cordon, vendor quota outage, silent/dark box, or stuck `After:` prerequisite. |
 | **4** | After 1..3, ahead of 5 (`QueueRank`, class/flag, `EnqueuedAt`, `AskID`). | Taken **only** when resources are free AND `effective_barrier_prio >= 4` — zero prio 1..3 rows in the unfiltered queue, or every queued prio 1..3 row is Q10 = C / Q12 = C grace-exempt (box cordon, vendor quota outage, silent/dark box, or stuck `After:` prerequisite held `>= unblock_grace_min`, default 120 min). Priority 4 logged review seats obey the same barrier (Q11 = B). Once unblocked, precedence within tier 4 is: launchable prio 4 logged review seat -> prio 4 `Resume-Lane:` ask -> class-band sorting (`:472-482`) strictly among launchable prio 4 rows. | Waits in line (prio 4 review seats may use `spl_spawn_place_seat_take` past CPU overflow only when `effective_barrier_prio >= 4`; Q11 = B). A held prio 4 ask blocks prio 5 until Q10 = C / Q12 = C grace expiry if held on one of the four qualifying holds. |

@@ -58,6 +58,14 @@ func newFleetTokensRig(t *testing.T, mut ...func(*hub.Options)) *fleetTokensRig 
 	return r
 }
 
+// laneTopic is laneDisc1 as a live discussion of the operator workspace: a
+// lane put through the hub names one (spec 153 3.44).
+func (r *fleetTokensRig) laneTopic(t *testing.T) string {
+	t.Helper()
+	lobbyTopic(t, r.e, r.op, laneDisc1, "## A live discussion")
+	return laneDisc1
+}
+
 type tokSample struct {
 	agent, vendor, model string
 	minute               time.Time

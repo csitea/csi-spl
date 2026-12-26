@@ -70,7 +70,7 @@ func TestTopicPriorityChain(t *testing.T) {
 				Topic: "dispatch-2405a5ac", Summary: "SPAWN REQUEST chain"}, "box-b", t0); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := st.UpdateFleetAsk(ctx, tid, AskUpdate{Fleet: "main", AskID: askID, Op: AskQueue, By: "c-001@sat", Class: "bug"}, "sat", t0); err != nil {
+			if _, err := st.UpdateFleetAsk(ctx, tid, AskUpdate{Fleet: "main", AskID: askID, Op: AskAck, By: "c-001@sat"}, "sat", t0); err != nil {
 				t.Fatal(err)
 			}
 			lt, err := st.(LaneTopicLinks).LaneIssueTopics(ctx, tid, nil)

@@ -143,8 +143,8 @@ func TestFleetLanesPrio(t *testing.T) {
 	if p, is := prioOf(t, ls, "c-611"); p != 1 || is != k2+" 1" {
 		t.Errorf("C61 c-611: prio %d, issues %q; want 1 and %s 1", p, is, k2)
 	}
-	if p, is := prioOf(t, ls, "c-612"); p != 3 || is != "" || ls["c-612"].Source != "owner_default" {
-		t.Errorf("C61 c-612: prio %d %q, issues %q; want 3 owner_default and none", p, ls["c-612"].Source, is)
+	if p, is := prioOf(t, ls, "c-612"); p != 3 || is != noSuchIssue+" 0" || ls["c-612"].Source != "owner_default" {
+		t.Errorf("C61 c-612: prio %d %q, issues %q; want 3 owner_default and the key alone", p, ls["c-612"].Source, is)
 	}
 	if p, is := prioOf(t, ls, "c-615"); p != 4 || is != k3+" 4" {
 		t.Errorf("C61 c-615: prio %d, issues %q; want 4 and %s 4, its topic's %s 3 not its work", p, is, k3, k1)

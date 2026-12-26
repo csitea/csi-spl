@@ -60,7 +60,7 @@ func liveRows(t *testing.T, r *fleetTokensRig, hum string) map[string]livePrioRo
 // liveSeed is four live lanes of the operator workspace: c-661 on an
 // operator topic, owning the prio-3 issue that links it (spec 153 3.39: a
 // lane's prio is its own issue's), the role seat c-002 on
-// another operator topic, c-663 with no topic, c-664 on a uuid that is no
+// another operator topic, c-663 on a topic no workspace holds, c-664 on a uuid that is no
 // operator topic.
 type liveSeed struct {
 	r          *fleetTokensRig
@@ -83,13 +83,12 @@ func newLiveSeed(t *testing.T) liveSeed {
 }
 
 // C189: who sees the control on a live row. The operator admin: on c-661,
-// its discussion its topic; the role seat, the no-topic lane and the
-// topic elsewhere read only with their reason. A product owner under the
+// its discussion its topic; the role seat, those two topics elsewhere read only with their reason. A product owner under the
 // "admins" archive policy: not_allowed, as the PUT itself answers 403.
 func TestLanesLivePrioSettable(t *testing.T) {
 	q := newLiveSeed(t)
 	ls := liveRows(t, q.r, q.r.admin)
-	want := map[string]string{"c-661": "", "c-002": "role_seat", "c-663": "no_discussion", "c-664": "other_workspace"}
+	want := map[string]string{"c-661": "", "c-002": "role_seat", "c-663": "other_workspace", "c-664": "other_workspace"}
 	for agent, lock := range want {
 		l, ok := ls[agent]
 		if !ok || l.PrioLock != lock || l.PrioSet != (lock == "") {

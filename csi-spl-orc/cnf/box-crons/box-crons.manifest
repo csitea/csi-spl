@@ -65,6 +65,8 @@ done-claim-check  | */5 * * * *     | src/bash/scripts/done-claim-check-cron.sh 
 # spec 206 F2 row R05 (SPL-7812): a box off the dispatch lease verifies the R7 PASS lines whose reviewer or author is on it; one review-verified: note to the holder, as role seat 1
 review-verify     | */5 * * * *     | src/bash/scripts/review-verify-cron.sh                  | review-verify/cron.log | | desk
 archived-seats-free | */5 * * * *   | src/bash/scripts/archived-seats-free-cron.sh            | archived-seats-free/cron.log | | desk
+# SPL-9614 (owner msg 0818a9e4): the lanes of an archived discussion are closed 30 s after the archive; ticks every 10 s inside its minute
+archived-seats-tick | * * * * *     | src/bash/scripts/archived-seats-tick-cron.sh            | archived-seats-tick/cron.log | | desk
 # spec 179 row B5: a paused discussion's lanes end at a safe point (no need to stand by); its Resume re-enqueues them
 paused-seats-free | * * * * *       | src/bash/scripts/paused-seats-free-cron.sh              | paused-seats-free/cron.log | | desk
 # spec 179 lane-self-check.md (SPL-7331): an agent whose lane row is done gets one WRAP-UP note; frozen 5 min later: the freeze is ON since the owner's go d76783b9 (SPL-7339); kill switch LANE_SELF_CHECK_FREEZE=0 in the crontab

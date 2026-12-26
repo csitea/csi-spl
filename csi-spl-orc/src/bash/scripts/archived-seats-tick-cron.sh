@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# archived-seats-tick-cron.sh - do_spl_archived_seats_free every 10 s
+# (SPL-9614; owner HUM-10, msg 0818a9e4: "after 30 seconds of the archiving ...
+# agents, and anything which is allocated to it must be closed"): the lanes of
+# THIS box whose discussion is archived are closed 30 s
+# (ARCHIVED_SEATS_SETTLE_SEC) after the archive, the ones the code cannot free
+# named in one blocker to the orchestrator. One start a minute from the box
+# user's crontab ticks at 0, 10 .. 50 s and ends before the next start;
+# installed by do_install_box_crons as the row archived-seats-tick of
+# cnf/box-crons/box-crons.manifest (`# csi-spl:box-cron:archived-seats-tick`),
+# on every box. A tick that outlasts its minute (a slow close) made cron's next
+# start skip, so this run then covers that minute too. A failed tick is logged
+# and the loop goes on. A tick whose output is the last one's prints nothing.
+# <lock>.ok is touched by each clean tick: archived-seats-free-cron.sh frees the
+# lanes itself when it is old. A cron job reads no profile: the PATH is set here.
+#
+# Env: ARCHIVED_SEATS_TICK_S (default 10, 1..50), ARCHIVED_SEATS_DRY_RUN,
+# ARCHIVED_SEATS_TICK_LOCK, ARCHIVED_SEATS_ALLOW_WORKTREE=1, and for tests
+# ARCHIVED_SEATS_CLOCK_CMD (prints seconds), ARCHIVED_SEATS_SLEEP_CMD.
+#
+# Exit: 0 every tick ran clean (or another run held the lock), 1 a tick failed,
+# 2 a refusal (worktree, no ./run, a bad ARCHIVED_SEATS_TICK_S).
+set -uo pipefail
+PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin${PATH:+:$PATH}"
+export PATH
+
+say() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
+clock() { if [ -n "${ARCHIVED_SEATS_CLOCK_CMD:-}" ]; then "$ARCHIVED_SEATS_CLOCK_CMD"; else echo "$SECONDS"; fi; }
+
+ORC="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../.." && pwd)"
+case "$ORC" in
+  *-wt/*) [ "${ARCHIVED_SEATS_ALLOW_WORKTREE:-0}" = 1 ] || { say "FATAL $ORC is in an agent worktree - install the cron against the shared checkout"; exit 2; } ;;
+esac
+[ -x "$ORC/run" ] || { say "FATAL $ORC/run not found or not executable"; exit 2; }
+every="${ARCHIVED_SEATS_TICK_S:-10}"
+[[ "$every" =~ ^([1-9]|[1-4][0-9]|50)$ ]] || { say "FATAL ARCHIVED_SEATS_TICK_S must be 1..50, got '$every'"; exit 2; }
+
+lock="${ARCHIVED_SEATS_TICK_LOCK:-${XDG_STATE_HOME:-$HOME/.local/state}/csi-spl/archived-seats-tick.lock}"
+mkdir -p "$(dirname "$lock")"
+exec 9>"$lock"
+flock -n 9 || { say "OK another archived-seats-tick run holds $lock"; exit 0; }
+tmp="$(mktemp -d)" || { say "FATAL no temp dir"; exit 2; }
+trap 'rm -rf "$tmp"' EXIT
+: >"$tmp/last"
+
+# tick: one run of the action; its output goes to a file, not a pipe, so a
+# process a close leaves behind never holds the loop. fd 9 closed: nor the lock.
+tick() {
+  local rc
+  ( cd "$ORC" && SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" DRY_RUN="${ARCHIVED_SEATS_DRY_RUN:-0}" \
+      timeout 900 ./run -a do_spl_archived_seats_free ) >"$tmp/out" 2>&1 </dev/null 9>&-; rc=$?
+  if [ "$rc" != 0 ] || ! cmp -s "$tmp/out" "$tmp/last"; then cat "$tmp/out"; fi
+  cp "$tmp/out" "$tmp/last"
+  if [ "$rc" = 0 ]; then touch "${lock%.lock}.ok"; else say "WARN archived-seats-tick: a tick failed rc=$rc, the loop goes on"; fi
+  return "$rc"
+}
+
+start="$(clock)" at=0 end=60 n=0 bad=0
+while :; do
+  n=$((n + 1)); tick || bad=$((bad + 1))
+  el=$(( $(clock) - start ))
+  # within 3 s of the minute's end cron's next start finds the lock held and skips: cover its minute
+  while (( el >= end - 3 )); do end=$((end + 60)); done
+  next=$((at + every)); (( next > el )) || next=$el
+  (( next < end - 3 )) || break
+  "${ARCHIVED_SEATS_SLEEP_CMD:-sleep}" "$((next - el))"
+  at=$next
+done
+say "STOP archived-seats-tick ticks=$n failed=$bad seconds=$el"
+[ "$bad" = 0 ] || exit 1

@@ -44,6 +44,14 @@ archived discussion is another lane's work and is not described here.
   is a plain lane, and is freed.
   The desk walk reads every user's root of the box: a root the cron's user cannot enter (0700) is
   read as its owner, and one it cannot read at all gets a WARN.
+- **The free step ticks every 10 s, on its own.** The box cron row `archived-seats-tick`
+  (`archived-seats-tick-cron.sh`) starts once a minute and runs the action at second 0, 10 ..
+  50 under its own lock, so a close starts at most about 10 s after the archive has settled
+  while a tick takes under 10 s. A tick that outlasts its minute (a slow close) makes cron skip the next
+  start, so the loop then covers that minute too; an archive made during such a close waits for
+  its end. The CPU guard never sheds this row (`cron-no-stack.md` section 4). A failed tick is logged and the loop goes on. The 5-minute row `archived-seats-free` keeps the two slow steps (the
+  follow-up and the queue park); it frees lanes itself, with a WARN, only where no tick ended
+  clean in the last 10 minutes (the new row not installed there yet, or failing).
 - **Declined rows only since SPL-5284; issues follow at archive time.** The issues now follow
   their discussion in the hub (section "An issue follows its discussion" below), so
   `do_spl_archived_followup` drops every issue line it reads (`ARCHIVED_FOLLOWUP_ISSUES=1` brings
@@ -149,8 +157,8 @@ It is the hub, in the store transaction of the discussion's own change, so the t
   closed or reopened issue gets one hub comment naming the discussion as `/t/<task id>`, who did it
   and when. A deleted issue gets the frame only.
 
-This replaces the follow-up's issue move (FR-AW-003): the box cron runs `do_spl_archived_seats_free`,
-then `do_spl_archived_followup` for the declined queue rows only.
+This replaces the follow-up's issue move (FR-AW-003): one box cron runs `do_spl_archived_seats_free`
+every 10 s, another `do_spl_archived_followup`, for the declined queue rows only.
 The hub closes issues the old follow-up left alone: one with the `answer` label, or a standing or
 reviewer seat's own issue, when it links the archived discussion (any ONE linked discussion
 decides, poll answer 1 B).

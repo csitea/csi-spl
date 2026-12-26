@@ -24,7 +24,8 @@
 #      verdict and keeps that sample (a hand run seconds after the cron's)
 #  11. the real manifest and cnf: every `* * * * *` row is in shed_jobs or on
 #      the test's KEEP list with its reason, never both (r18-01); the real cnf
-#      sets max_shed_min (1..1440) for dev and prd (SPL-7974)
+#      sets max_shed_min (1..1440) for dev and prd (SPL-7974); under the real
+#      shed list the archived-seats-tick row still runs (SPL-9614)
 #  12. UNDO waits for undo_after_samples (3) ticks in a row under the low
 #      mark (SPL-8027): one low sample then one over high is no UNDO and no
 #      second SHED; N-1 under then one between the marks resets the count;
@@ -210,6 +211,7 @@ declare -A KEEP=(
   [reverse-tunnel-cron.sh]="keeps the box reachable: the tunnel back in"
   [rel-box-beat-cron.sh]="the box's beat: without it the box reads dead"
   [agent-login-check-cron.sh]="the Claude login is renewed in its last 20 min only: shed then, the whole fleet's login ends (SPL-9237)"
+  [archived-seats-tick-cron.sh]="closing an archived discussion's agents, 30 s after the archive, is what lowers the load (SPL-9614)"
   [orch-watch-cron.sh]="an overloaded box still has to see that no orchestrator runs"
 )
 man="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"; cnfd="$APP_ROOT/csi-spl-cnf/csi-spl"
@@ -234,6 +236,15 @@ for e in dev prd; do
     pass "11 $e: each of the ${#seen[@]} every-minute rows is shed ($ns) or kept with its reason ($nk)" ||
     fail "11 $e: in neither shed_jobs nor KEEP: ${miss[*]:-none}; in both: ${both[*]:-none}; KEEP not an every-minute row: ${stale[*]:-none}; shed_jobs read: ${#SJ[@]}"
   unset SHED
+  # SPL-9614: over the band, with the real shed list, the archive's tick still runs
+  mkdir -p "$T/k11"; printf '%s\n' "${SJ[@]}" >"$T/k11/shed"; : >"$T/k11/ran"
+  for j in archived-seats-tick-cron.sh paused-seats-free-cron.sh; do
+    printf '#!/bin/bash\necho %s >>%q\n' "$j" "$T/k11/ran" >"$T/k11/$j"
+    date +"pid=1 start=%s job=bash" >"$T/k11/$j.lock"
+    CRON_NO_STACK_SHED_FILE="$T/k11/shed" bash "$PROJ_ROOT/src/bash/scripts/cron-no-stack.sh" "$T/k11/$j.lock" /bin/bash "$T/k11/$j" >/dev/null 2>&1
+  done
+  [[ "$(cat "$T/k11/ran")" == archived-seats-tick-cron.sh ]] && pass "11 $e: under the real shed list archived-seats-tick runs, paused-seats-free (control) does not" ||
+    fail "11 $e: ran under the shed: $(paste -sd' ' "$T/k11/ran")"
   ms="$(yq ea -r '. as $i ireduce ({}; . * $i) | .env.box.cpu_guard.max_shed_min // ""' \
     "$cnfd/all.env.yaml" "$cnfd/$e.env.yaml" 2>/dev/null)"
   [[ "$ms" =~ ^[0-9]{1,4}$ ]] && ((ms >= 1 && ms <= 1440)) &&

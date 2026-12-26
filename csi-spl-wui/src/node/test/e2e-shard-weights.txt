@@ -82,6 +82,8 @@
 # on a generated mock bundle (16 s and 13 s, n=2, 2026-12-02), until a refresh measures CI.
 # monitoring-lanes-windows (spec 153 3.41, SPL-9611) is new: 15 s, its one runner line on a
 # generated mock bundle (n=1, 2026-12-26), until a refresh measures CI.
+# monitoring-lanes-box-report (spec 153 3.41, SPL-9611) is new: 18 s, its one local run on a
+# generated mock bundle (n=1, 2026-12-26), until a refresh measures CI.
 # monitoring-lanes-pipeline (spec 153 3.32, SPL-6827) is new: 6 s, its one runner line on a
 # generated mock bundle (n=1, 2026-11-29), until a refresh measures CI.
 # events-log-scope (spec 162 row B8, SPL-6766) is new: 28 s, its one local run (84 s
@@ -482,6 +484,7 @@ tests/e2e/monitoring-invoices.test.mjs 29
 tests/e2e/monitoring-landing.test.mjs 15
 tests/e2e/monitoring-lane-console.test.mjs 13
 tests/e2e/monitoring-lane-id-links.test.mjs 5
+tests/e2e/monitoring-lanes-box-report.test.mjs 18
 tests/e2e/monitoring-lanes-columns.test.mjs 15
 tests/e2e/monitoring-lanes-default-view.test.mjs 9
 tests/e2e/monitoring-lanes-like-events.test.mjs 13

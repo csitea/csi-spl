@@ -103,6 +103,18 @@ Refined the same morning (binding where it differs from the first request):
   collapsed Attachments section opens when its own button stored a file (the
   stored choice stays). Tests: `tests/e2e/issue-attach-phone.test.mjs`,
   `tests/unit/issue-dock-files.test.mjs`, `tests/unit/issue-folds.test.mjs`.
+- **One object per opened issue (SPL-9244, part 1)**: the comments, their files,
+  their read, the live subscription and the places an Undo puts a comment back
+  to belong to one object (`openIssueWindow` in `useIssueComments.ts`). It is
+  made when an issue opens and thrown away when another one opens, the dialog
+  closes, **New issue** starts or the page is left (one watch, `useOpenIssue`).
+  So an answer, a live frame or an Undo that comes late never reaches another
+  issue, and only the open issue is subscribed to. What comes live during a
+  read stays; the same issue read again (a comment sent, a field saved) keeps
+  its comments on screen until the answer is there, also when there is none; a
+  comment deleted here stays away while its Undo is offered. Test:
+  `tests/unit/issue-comment-load.test.mjs`. Part 2, the order of the comments
+  (the Message order setting and a control that reverses it), is not built yet.
 
 ## Attributes (FR-001)
 

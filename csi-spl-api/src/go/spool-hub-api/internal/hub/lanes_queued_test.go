@@ -18,6 +18,35 @@ import (
 // SPOOL_TEST_PG_DSN. RED CONTROL (master 2d74bdd49): C40 and C41 fail, no
 // route lists an ask; C42 fails, no row has a workspace.
 
+// noTopicDisc is a discussion no workspace of a test holds: a queue row always
+// names one (SPL-9351).
+const noTopicDisc = "0d15c0de-0000-4000-8000-000000009351"
+
+// noSuchIssue is an issue key no workspace of a test holds.
+const noSuchIssue = "SPL-999999"
+
+// askDisc is the discussion an ask on topic works for: the one topic of the
+// rig's workspaces it names, else noTopicDisc.
+func askDisc(t *testing.T, r *fleetTokensRig, topic string) string {
+	t.Helper()
+	p := strings.TrimPrefix(topic, "dispatch-")
+	if len(p) < 8 {
+		return noTopicDisc
+	}
+	var found []string
+	for w := range r.ws {
+		ids, err := r.e.st.(store.IssueDiscussions).TopicsByPrefix(context.Background(), w, p[:8], 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found = append(found, ids...)
+	}
+	if len(found) != 1 {
+		return noTopicDisc
+	}
+	return found[0]
+}
+
 // queueAsk records an ask of the operator workspace on topic and queues it
 // with placement, at minutes ago.
 func queueAsk(t *testing.T, r *wsLanesRig, topic, summary, placement string, ago time.Duration) {
@@ -25,14 +54,14 @@ func queueAsk(t *testing.T, r *wsLanesRig, topic, summary, placement string, ago
 	ctx, id, box := context.Background(), uid.New(), r.opBox.id
 	at := time.Now().Add(-ago)
 	if _, _, err := r.e.st.PutFleetAsk(ctx, r.op, store.FleetAsk{Fleet: "main", AskID: id, Role: "orch", Kind: "task",
-		From: "c-002@" + box, Topic: topic, Summary: summary}, box, at); err != nil {
+		From: "c-002@" + box, Topic: topic, Discussion: askDisc(t, r.fleetTokensRig, topic), Summary: summary}, box, at); err != nil {
 		t.Fatalf("ask %s: %v", summary, err)
 	}
 	if placement == "" {
 		return // stays open: not queued
 	}
 	if _, err := r.e.st.UpdateFleetAsk(ctx, r.op, store.AskUpdate{Fleet: "main", AskID: id, Op: store.AskQueue,
-		By: "c-001@" + box, Placement: placement, Class: "bug"}, box, at.Add(time.Second)); err != nil {
+		By: "c-001@" + box, Placement: placement, Class: "bug", IssueKey: "SPL-1"}, box, at.Add(time.Second)); err != nil {
 		t.Fatalf("queue %s: %v", summary, err)
 	}
 }

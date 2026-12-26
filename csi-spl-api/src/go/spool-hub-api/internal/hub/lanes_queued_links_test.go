@@ -31,7 +31,7 @@ func queueAskDisc(t *testing.T, r *wsLanesRig, topic, disc, summary, placement s
 		t.Fatalf("ask %s: %v", placement, err)
 	}
 	if _, err := r.e.st.UpdateFleetAsk(ctx, r.op, store.AskUpdate{Fleet: "main", AskID: id, Op: store.AskQueue,
-		By: "c-001@" + box, Placement: placement, Class: "bug"}, box, at.Add(time.Second)); err != nil {
+		By: "c-001@" + box, Placement: placement, Class: "bug", IssueKey: "SPL-1"}, box, at.Add(time.Second)); err != nil {
 		t.Fatalf("queue %s: %v", placement, err)
 	}
 }
@@ -69,7 +69,7 @@ func TestLanesQueuedLinkedObjects(t *testing.T) {
 	r := newWSLanesRig(t)
 	queueAskDisc(t, r, "dispatch-spec206-r08", r.opTopic, "QUEUE op row", "claude:c003-spec206-r08")
 	queueAskDisc(t, r, "dispatch-w1-row", r.t1, "QUEUE w1 row", "claude:c003-w1-row")
-	queueAskDisc(t, r, "gc-sat", "", "", "mistral:c001-gc")
+	queueAskDisc(t, r, "gc-sat", noTopicDisc, "", "mistral:c001-gc")
 
 	code, body := call(t, r.e, r.op, http.MethodGet, fleetLanesPath, r.admin, nil)
 	raw, _ := json.Marshal(body)
@@ -82,8 +82,8 @@ func TestLanesQueuedLinkedObjects(t *testing.T) {
 		{State: "queued", Brief: "c003-spec206-r08", Scope: "QUEUE op row", TopicID: r.opTopic, TopicTitle: "Operator only", Workspace: r.op, Discussion: r.opTopic},
 		// a discussion of another workspace places the row there (3.8)
 		{State: "queued", Brief: "c003-w1-row", Scope: "QUEUE w1 row", TopicID: r.t1, Workspace: r.w1, Discussion: r.t1},
-		// no discussion, no hub topic: the topic stays a dash; no summary: the scope is the brief slug
-		{State: "queued", Brief: "c001-gc", Scope: "c001-gc", Workspace: r.op},
+		// a discussion no workspace holds: no title, the operator's; no summary: the scope is the brief slug
+		{State: "queued", Brief: "c001-gc", Scope: "c001-gc", TopicID: noTopicDisc, Workspace: r.op, Discussion: noTopicDisc},
 	}
 	for _, w := range want {
 		g, ok := got[w.Brief+"|"+w.Scope]

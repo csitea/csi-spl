@@ -1,6 +1,7 @@
 package hub_test
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
@@ -51,7 +52,7 @@ func newOrderRig(t *testing.T) *orderRig {
 }
 
 // queue puts and queues one orch ask of class, working for disc ("" =
-// none), enqueued one minute after the previous one; it answers its id.
+// noTopicDisc, which nobody set), enqueued one minute after the previous one; it answers its id.
 func (r *orderRig) queue(t *testing.T, class, disc string) string {
 	t.Helper()
 	ctx := context.Background()
@@ -59,11 +60,11 @@ func (r *orderRig) queue(t *testing.T, class, disc string) string {
 	r.n++
 	id := uuidV4()
 	if _, _, err := r.e.st.PutFleetAsk(ctx, r.op, store.FleetAsk{Fleet: "main", AskID: id, Role: "orch", Kind: "task",
-		From: "c-002@box-b", Topic: "dispatch-0000abcd", Discussion: disc, Summary: "SPAWN REQUEST " + class}, "box-b", at); err != nil {
+		From: "c-002@box-b", Topic: "dispatch-0000abcd", Discussion: cmp.Or(disc, noTopicDisc), Summary: "SPAWN REQUEST " + class}, "box-b", at); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.e.st.UpdateFleetAsk(ctx, r.op, store.AskUpdate{Fleet: "main", AskID: id, Op: store.AskQueue,
-		By: "c-001@sat", Class: class}, "sat", at); err != nil {
+		By: "c-001@sat", Class: class, IssueKey: "SPL-1"}, "sat", at); err != nil {
 		t.Fatal(err)
 	}
 	return id

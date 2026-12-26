@@ -442,14 +442,14 @@ func TestTopicPausePausesAndRejoinsQueue(t *testing.T) {
 		}
 		if queue {
 			if _, err := r.e.st.UpdateFleetAsk(ctx, r.op, store.AskUpdate{Fleet: "main", AskID: id, Op: store.AskQueue,
-				By: "c-001@" + box, Placement: "claude:c002-lane-" + id[:8], Class: "feature"}, box, at.Add(time.Second)); err != nil {
+				By: "c-001@" + box, Placement: "claude:c002-lane-" + id[:8], Class: "feature", IssueKey: "SPL-1"}, box, at.Add(time.Second)); err != nil {
 				t.Fatal(err)
 			}
 		}
 		return id
 	}
 	ask1 := addAsk(r.t1, r.t1, "w1 paused ask 1", -10*time.Minute, true)
-	ask2 := addAsk("dispatch-"+r.t1[:8], "", "w1 paused ask 2 (dispatch-<t8>)", -9*time.Minute, true)
+	ask2 := addAsk("dispatch-"+r.t1[:8], r.t1, "w1 paused ask 2 (dispatch-<t8>)", -9*time.Minute, true)
 	askLive := addAsk(r.t2, r.t2, "w2 live ask", -8*time.Minute, true)
 	askOpen := addAsk(r.t1, r.t1, "w1 open ask (not queued)", -7*time.Minute, false)
 	if _, err := r.e.st.(store.FleetAskOrder).SetFleetAskPriority(ctx, r.op, store.AskPrioritySet{Fleet: "main", AskID: ask1, By: "HUM-1", Priority: 1}, now); err != nil {
@@ -564,7 +564,7 @@ func TestTopicArchiveTakesAsksOutOfQueue(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, err := r.e.st.UpdateFleetAsk(ctx, r.op, store.AskUpdate{Fleet: "main", AskID: id, Op: store.AskQueue,
-			By: "c-001@" + box, Placement: "claude:c002-lane-" + id[:8], Class: "feature"}, box, at.Add(time.Second)); err != nil {
+			By: "c-001@" + box, Placement: "claude:c002-lane-" + id[:8], Class: "feature", IssueKey: "SPL-1"}, box, at.Add(time.Second)); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := r.e.st.(store.FleetAskOrder).SetFleetAskPriority(ctx, r.op, store.AskPrioritySet{Fleet: "main", AskID: id, By: "HUM-1", Priority: prio}, at.Add(time.Second)); err != nil {

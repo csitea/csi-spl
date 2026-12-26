@@ -5,8 +5,10 @@
 // composer's. The X is drawn in the pane's top corner again, on the Win/Mac
 // side, in both orders; a click and Enter close the pane.
 //
-// At 390 px the X stays hidden by design (SPL-989): the Back chevron at the
-// pane's top is the way out, and it must leave the topic.
+// At 390 px the X stays hidden by design (SPL-989): the Back chevron is the way
+// out, and it must leave the topic. It stands first in the buttons row, the row
+// under the title (SPL-9331, HUM-10: "the back button should be in front of the
+// prio controls on the next row").
 //
 // Runs against the lde mock (no hub).
 //
@@ -101,6 +103,22 @@ const control = (p, sel) => p.evaluate((sel) => {
   }
 }, sel)
 
+/** The phone's Back against the title and the buttons row, as drawn. */
+const backRow = (p) => p.evaluate(() => {
+  const head = document.querySelector('[data-test=topic-section] > header')
+  const row = head?.querySelector('[data-test=topic-head-row2]')
+  const box = (e) => {
+    const r = e?.getBoundingClientRect()
+    return r && r.width > 0 && r.height > 0 ? { l: Math.round(r.left), t: Math.round(r.top), b: Math.round(r.bottom) } : null
+  }
+  return {
+    title: box(head?.querySelector('[data-test=topic-heading]')),
+    row: box(row),
+    back: box(head?.querySelector('[data-testid=mobile-back]')),
+    prio: box(row?.querySelector('[data-testid=topic-priority-select]')),
+  }
+})
+
 const paneGone = (p) => p.waitForFunction(() => {
   const pane = document.querySelector('[data-test=topic-section]')
   return !pane || pane.getBoundingClientRect().width === 0 || getComputedStyle(pane).display === 'none'
@@ -148,8 +166,13 @@ async function phoneCase(browser, server, order) {
     const x = await control(p, X)
     ok(`${label}: the X stays hidden on a phone (SPL-989, Back is the way out)`, !x.found, x)
     const b = await control(p, '[data-testid=mobile-back]')
-    ok(`${label}: the Back chevron is drawn at the pane's top, hittable, labelled`,
-      b.found && b.fromTop >= 0 && b.fromTop <= TOP_BAND && b.onTop && b.aria === 'Back' && b.w >= 44 && b.h >= 44, b)
+    ok(`${label}: the Back chevron is drawn at the left, hittable, labelled, at least 44 x 44`,
+      b.found && b.left && b.onTop && b.aria === 'Back' && b.w >= 44 && b.h >= 44, b)
+    await p.waitForSelector('[data-test=topic-section] [data-testid=topic-priority-select]', { visible: true, timeout: 15000 }).catch(() => {})
+    const s = await backRow(p)
+    ok(`${label}: Back stands in the buttons row under the title, in front of the priority`,
+      s.title && s.row && s.back && s.prio && s.row.t >= s.title.b - 1
+        && s.back.t >= s.row.t - 1 && s.back.b <= s.row.b + 1 && s.back.l < s.prio.l, s)
     await p.click('[data-test=topic-section] [data-testid=mobile-back]')
     ok(`${label}: a tap on Back leaves the topic pane`, await paneGone(p))
     ok(`${label}: no page error`, errors.length === 0, errors)

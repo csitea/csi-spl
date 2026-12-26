@@ -233,3 +233,30 @@ So shadow mode has proven parity; turning `rust` on is held by rows 2 (processes
 | lease (`LEASE_CMD=fleet`) | 149 | the bash role tick around hub calls | hub signing and lease generations are Go code | poor fit: would need a second hub client |
 
 Read: for the watchdog the two languages differ by under 2 CPU-s per 10 min per box; the difference is toolchain (Go exists, slice 1 is live) against the owner's Rust goal. Placer and lease are fixed in Bash first, and what is left speaks to the hub (Go).
+
+## 9. Part 2 (`spl-agent-hook`, SPL-9602): the state of the build
+
+The crate is `csi-spl-orc/src/rust/spl-agent-hook`. No hook calls it yet: every box runs the Python version. It is built in pieces because one push holds at most 200 counted lines:
+
+1. The crate, its CI step and the JSON strings (`spl-agent-hook json`), tested against the hook's own `loads` / `dumps` (`parity/json-parity.py`). JSON numbers, arrays and objects follow.
+2. `plan <event>`: prints what the event would write and writes nothing. Heartbeat, Stop and transcript, inbox and `.hook-seen`, held jobs, the paused-topic notice, the main-checkout and git guards.
+3. The acting side: locks, atomic writes, the ledger, the detached starts, `hook.err`.
+4. The switch in the Bash header, off by default, with the shadow compare.
+
+Two decisions. The wanted version is part of the binary's file name, so the header keeps its `exec` (the same parent pid, no extra process) and a missing or wrong version runs today's `exec python3 -S`. In shadow only `plan` runs, before Python acts, so the Rust side cannot touch the live inbox.
+
+**Before** (2026-12-26, third box, 25 cores, load 17-21, n = 60 per row, interleaved; claude harness, a throwaway spool root with 20 old inbox files and a 0.5 MB transcript; wall includes the start of the test's child process). The last row starts the binary with only the JSON step in it: it is the floor of a Rust hook, not its result.
+
+| case | wall p50 ms | wall p90 ms | CPU p50 ms |
+|---|---:|---:|---:|
+| SessionStart | 32.4 | 45.0 | 31.2 |
+| UserPromptSubmit | 30.1 | 45.1 | 29.6 |
+| PreToolUse | 30.4 | 43.9 | 29.5 |
+| PreToolUse, a git command | 45.4 | 65.2 | 44.3 |
+| PostToolUse | 34.5 | 47.1 | 33.6 |
+| Stop | 31.0 | 45.7 | 30.1 |
+| StopFailure | 29.1 | 43.1 | 28.6 |
+| floor: bash, then `exec python3 -S -c pass` | 12.6 | 18.2 | 12.0 |
+| floor: bash, then exec of the Rust binary | 2.4 | 3.8 | 1.9 |
+
+So a Rust hook can save at most about 27-32 ms wall and CPU per event here (43 ms on a git command), against the 66 ms CPU per event measured on desk in section 4.

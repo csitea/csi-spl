@@ -15,6 +15,8 @@
 //!   spl-cmd-guard batch         NUL-separated commands on stdin, one verdict
 //!       line each: "0", or "2<TAB><reason>" (the differential test's form)
 //!   spl-cmd-guard batch heredoc   the same, from the heredoc-collision matcher
+//!   spl-cmd-guard batch kill    the same, from the kill-target matcher; a third
+//!       line, "3", is "Python judges" (never an allow)
 //!   spl-cmd-guard --version | --self-test
 //!   any other call: rc 64
 #![forbid(unsafe_code)]
@@ -22,6 +24,7 @@
 mod guard;
 mod heredoc;
 mod json;
+mod kill;
 mod lexer;
 mod payload;
 mod pytext;
@@ -79,7 +82,7 @@ fn check(cmd: &str) -> u8 {
     }
 }
 
-fn batch(judge: fn(&str) -> Result<(), String>) -> u8 {
+fn batch(judge: fn(&str) -> Result<(), kill::Stop>) -> u8 {
     let mut raw = Vec::new();
     if std::io::stdin().read_to_end(&mut raw).is_err() {
         return 3;
@@ -89,7 +92,8 @@ fn batch(judge: fn(&str) -> Result<(), String>) -> u8 {
     for cmd in text.split_terminator('\0') {
         let line = match judge(cmd) {
             Ok(()) => "0".to_string(),
-            Err(why) => format!("2\t{}", why.replace('\n', "\\n")),
+            Err(kill::Stop::Python) => "3".to_string(),
+            Err(kill::Stop::Refuse(why)) => format!("2\t{}", why.replace('\n', "\\n")),
         };
         if writeln!(so, "{line}").is_err() {
             return 3;
@@ -129,8 +133,9 @@ fn main() -> ExitCode {
     let rc = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["hook"] => hook(),
         ["check", cmd] => check(cmd),
-        ["batch"] => batch(guard::check_command),
-        ["batch", "heredoc"] => batch(heredoc::check_command),
+        ["batch"] => batch(|c| guard::check_command(c).map_err(kill::Stop::Refuse)),
+        ["batch", "heredoc"] => batch(|c| heredoc::check_command(c).map_err(kill::Stop::Refuse)),
+        ["batch", "kill"] => batch(kill::check_command),
         ["--self-test"] => self_test(),
         ["--version"] => {
             let commit = option_env!("SPL_CMD_GUARD_COMMIT").unwrap_or("unknown");

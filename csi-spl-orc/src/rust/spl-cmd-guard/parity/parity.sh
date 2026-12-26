@@ -17,6 +17,9 @@
 #      extractor vs `spl-cmd-guard hook`; and the class of every code point
 #   3b. the same for `batch heredoc` (SPL-9601): every command that
 #      heredoc-collision-guard.tst.sh hands its python3, and a made corpus
+#   3c. the same for `batch kill` (SPL-9601), "3" = Python judges: the commands of
+#      kill-target-guard.tst.sh, 3's and 3b's corpora with kill words, and kills
+#      in heredocs and beside characters outside ASCII; its RED controls are in 5
 #   4. the edges, through the hook with SPL_CMD_GUARD_IMPL=rust, in each of the
 #      four harness shapes: a payload of exactly 1 MiB, one byte more (exit 4,
 #      Python judges), empty, cut short and not UTF-8 ones
@@ -29,6 +32,7 @@ P="$(cd "$(dirname "$0")" && pwd)"
 ORC="$(cd "$P/../../../.." && pwd)"
 LIB="$ORC/src/bash/features/spawn-agents/lib/force-push-guard.inc.sh"
 HLIB="${LIB%/*}/heredoc-collision-guard.inc.sh"
+KLIB="${LIB%/*}/kill-target-guard.inc.sh"
 HOOK="$ORC/src/bash/features/spawn-agents/scripts/force-push-guard-hook.sh"
 B="${SPL_CMD_GUARD_BIN:-}"
 N="${PARITY_N:-20000}" NP="${PARITY_PAYLOADS:-300}" SEED="${PARITY_SEED:-5392}"
@@ -70,7 +74,7 @@ if [ "$lines" -gt 0 ] && [ "$bad" = 0 ]; then pass "shadow: all $lines hook call
 else fail "shadow: $bad of $lines lines do not match"; grep -v $'\tmatch=1\t' "$SH" | sed -n '1,5p'; fi
 
 # 3. the differential
-# differ BIN CORPUS [heredoc HLIB]: the number of commands whose verdict lines differ
+# differ BIN CORPUS [heredoc HLIB | kill KLIB]: the number of commands whose verdict lines differ
 differ() {
   python3 "$P/py-batch.py" "${3:-verdicts}" "${4:-$LIB}" <"$2" >"$T/py.out" || { echo py-error; return; }
   "$1" batch ${3:+"$3"} <"$2" >"$T/rs.out" || { echo rust-error; return; }
@@ -88,19 +92,38 @@ done
 mkdir "$T/py"
 cat >"$T/py/python3" <<EOF
 #!/usr/bin/env bash
-# the real python3; keeps each command the heredoc matcher is asked about
+# the real python3; keeps each command the heredoc and kill matchers are asked about
 [[ "\${1-}" = -c && "\${2-}" = *"holds an inner"* ]] && printf '%s\0' "\${3-}" >>"$T/hcases.bin"
+[[ "\${1-}" = -c && "\${2-}" = *"class Refuse"*killall* ]] && printf '%s\0' "\${3-}" >>"$T/kcases.bin"
 exec "$(command -v python3)" "\$@"
 EOF
 chmod +x "$T/py/python3"
 suite "heredoc-collision-guard.tst.sh, its commands kept" PATH="$T/py:$PATH" -- \
   "$ORC/src/bash/tests/heredoc-collision-guard.tst.sh"
+suite "kill-target-guard.tst.sh, its commands kept" PATH="$T/py:$PATH" -- "$ORC/src/bash/tests/kill-target-guard.tst.sh"
 python3 "$P/corpus-gen.py" heredoc "$SEED" "$N" >"$T/heredoc.bin"
 for c in heredoc hcases; do
   k="$(tr -cd '\0' <"$T/$c.bin" | wc -c)"; d="$(differ "$B" "$T/$c.bin" heredoc "$HLIB")"
   r="$(grep -c '^2' "$T/rs.out")"
   [ "$d" = 0 ] && [ "$r" -gt 0 ] && pass "differential heredoc, $c: $k commands ($r refused), every verdict and reason identical" ||
     fail "differential heredoc, $c: $d of $k differ, $r refused"
+done
+# 3c. the kill matcher
+cat "$T/soup.bin" "$T/struct.bin" "$T/heredoc.bin" | sed 's/cat /sh /g; s/a b/killall x/g; s/git/kill/g; s/push/killall/g; s/master/$(x)/g; s/grep/xargs/g; s/find/tmux send/g' >"$T/kmade.bin"
+for h in sh 'cat | bash' eval cat tee; do
+  for k in 'killall x' 'kill 1' 'kill $(x)' 'ls | xargs kill' "kill '" 'tmux send-keys -t %2 /exit' ls; do
+    printf '%s\0' "$h <<E"$'\n'"$k"$'\nE' "$h <<-'E' x"$'\n'"$k"$'\n\tE\n'"$k" "$h <<E"$'\n'"$k"
+  done
+done >"$T/kedge.bin"
+for u in $'\xc3\xa9' $'\xc2\xbc' $'\xcd\x85' $'\xc2\x85' $'\xc2\xa0' $'\xe2\x80\xa8' $'\x1c' $'\xd9\xa0' $'\xf0\x9f\x98\x80'; do
+  printf '%s\0' "x${u}killall y" "${u}killall y" "killall${u}y '" "x${u}kill '" "kill${u}\$(x)" "sh -c 'x;${u}killall'" \
+    "tmux${u}send" "sh <<${u}E"$'\nkillall x\nE' "sh <<E${u}"$'\nkillall x\nE'
+done >>"$T/kedge.bin"
+for c in kcases kmade kedge; do
+  k="$(tr -cd '\0' <"$T/$c.bin" | wc -c)"; d="$(differ "$B" "$T/$c.bin" kill "$KLIB")"
+  a="$(cut -c1 "$T/rs.out" | sort | uniq -c | tr -s ' \n' ' ')"
+  [ "$d" = 0 ] && [[ "$a" == *" 0 "*" 2 "*" 3 " ]] && pass "differential kill, $c: $k commands, every answer identical (count, answer:$a)" ||
+    fail "differential kill, $c: $d of $k differ (count, answer:$a)"
 done
 # pdiffer BIN: the number of payloads the hook's extractor and BIN read differently
 pdiffer() {
@@ -173,6 +196,7 @@ cat >"$T/allow" <<EOF
 "$B" "\$@" | awk '/^2/ && !d { d = 1; print 0; next } 1'
 EOF
 chmod +x "$T/flip" "$T/misread" "$T/allow"
+printf '#!/bin/sh\n"%s" "$@" | sed "s/.*/0/"\n' "$B" >"$T/all0"; chmod +x "$T/all0"
 for x in flip allow; do
   d="$(differ "$T/$x" "$T/hcases.bin" heredoc "$HLIB")"
   [ "$d" = 1 ] && pass "RED control: heredoc $x is caught (1 differs)" || fail "RED control heredoc $x: $d differ"
@@ -181,6 +205,9 @@ d="$(differ "$T/flip" "$T/cases.bin")"
 [ "$d" = 1 ] && pass "RED control: one flipped verdict is caught (1 differs)" || fail "RED control flip: $d differ"
 o="$(python3 "$P/py-batch.py" classes "$T/flip")"; d="$(grep -c '^DIFFERS' <<<"$o")"
 [ "$d" = 3 ] && pass "RED control: one flipped code point is caught in each class" || fail "RED control code points: $o"
+printf '%s\0' 'kill 1' 'killall x' 'tmux send-keys -t %2 /exit' 'ssh b kill 1' 'tmux kill-server' >"$T/plant.bin"
+d="$(differ "$T/flip" "$T/kcases.bin" kill "$KLIB")/$(differ "$T/all0" "$T/plant.bin" kill "$KLIB")"
+[ "$d" = 1/5 ] && pass "RED control: a flipped kill verdict and 5 planted allows are caught" || fail "RED control kill: $d differ"
 d="$(pdiffer "$T/misread")"
 [ "$d" -gt 0 ] && pass "RED control: a misread payload is caught ($d differ)" || fail "RED control misread: $d differ"
 

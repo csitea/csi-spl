@@ -7,6 +7,7 @@ process, so a corpus of 10^5 commands takes seconds, not hours.
       "2<TAB><reason>". The matcher source is the library's own
       _FORCE_PUSH_GUARD_PY, loaded the way spool-agent-hook.sh loads it.
   py-batch.py heredoc <heredoc-collision-guard.inc.sh>   the same, `batch heredoc`
+  py-batch.py kill <kill-target-guard.inc.sh>   the same, `batch kill`; "3" = Left
   py-batch.py payloads <force-push-guard-hook.sh> <file>...
       "<file>|<answer>" per payload file: the hook's own extractor, with the
       hook's bash around it ($(cat) and $( ) drop NULs and trailing newlines):
@@ -24,6 +25,24 @@ import sys
 import unicodedata
 
 
+class Left(Exception):
+    """Python's walk came to a part that kill.rs leaves to Python."""
+
+
+class Wrap(set):
+    def __contains__(self, word):  # segment() asks WRAP before it judges a word
+        if word in "kill pkill tmux send-keys send ssh eval screen su runuser".split():
+            raise Left
+        return super().__contains__(word)
+
+    def text(self, cmd):  # in place of the two send-keys regexes over the whole text
+        if "tmux" in cmd and "send" in cmd:
+            raise Left
+        return ()
+
+    search = finditer = text
+
+
 def verdicts(lib, var="_FORCE_PUSH_GUARD_PY"):
     src = subprocess.run(
         ["bash", "-c", '. "$1"; printf %s "${!2}"', "_", lib, var],
@@ -33,6 +52,8 @@ def verdicts(lib, var="_FORCE_PUSH_GUARD_PY"):
     ).stdout
     g = {"__name__": "spl-cmd-guard-parity"}
     exec(compile(src, lib, "exec"), g)  # noqa: S102 -- the guard library itself, from the tree
+    if var == "_KILL_TARGET_GUARD_PY":
+        g["WRAP"] = g["RAW_EXIT"] = g["TMUX_WORD"] = Wrap(g["WRAP"])
     data = sys.stdin.buffer.read().decode("utf-8", "replace")
     cmds = data.split("\0")
     if cmds and cmds[-1] == "":
@@ -44,6 +65,8 @@ def verdicts(lib, var="_FORCE_PUSH_GUARD_PY"):
             out.write("2\t%s\n" % why.replace("\n", "\\n") if why else "0\n")
         except g.get("Refuse", ()) as e:
             out.write("2\t%s\n" % str(e).replace("\n", "\\n"))
+        except Left:
+            out.write("3\n")
         except Exception as e:  # the library's main() answers the same
             out.write("2\tguard error %s (fail closed)\n" % type(e).__name__)
 
@@ -124,6 +147,8 @@ def main():
         verdicts(sys.argv[2], "_HEREDOC_COLLISION_PY")
     elif sys.argv[1] == "classes":
         sys.exit(classes(sys.argv[2]))
+    elif sys.argv[1] == "kill":
+        verdicts(sys.argv[2], "_KILL_TARGET_GUARD_PY")
     else:
         payloads(sys.argv[2], sys.argv[3:])
 

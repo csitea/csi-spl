@@ -14,7 +14,7 @@ const DECLARE: [&str; 5] = ["export", "declare", "typeset", "readonly", "local"]
 const FORCE_LONG: [&str; 4] = ["--force", "--force-with-lease", "--force-if-includes", "--mirror"];
 const NO_VERIFY: &str = "--no-verify";
 const HOOKS: &str = "core.hookspath";
-const SHELLS: [&str; 7] = ["bash", "sh", "zsh", "dash", "ksh", "fish", "busybox"];
+pub const SHELLS: [&str; 7] = ["bash", "sh", "zsh", "dash", "ksh", "fish", "busybox"];
 const WRAP: [&str; 28] = [
     "env", "command", "exec", "nohup", "time", "nice", "ionice", "setsid", "stdbuf", "timeout", "xargs", "builtin",
     "chronic", "unbuffer", "flock", "doas", "sudo", "if", "elif", "while", "until", "then", "do", "else", "!", "watch",
@@ -97,7 +97,7 @@ fn check(cmd: &str, depth: usize) -> R {
     }
     let owned;
     let cmd = if cmd.contains("<<") {
-        owned = heredocs(cmd, depth)?;
+        owned = heredocs(cmd, |c| check(c, depth + 1))?;
         owned.as_str()
     } else {
         cmd
@@ -124,7 +124,7 @@ fn is_redirect(t: &str) -> bool {
     !t.is_empty() && t.chars().all(|c| "<>&".contains(c)) && (t.contains('<') || t.contains('>'))
 }
 
-fn is_separator(t: &str) -> bool {
+pub fn is_separator(t: &str) -> bool {
     !t.is_empty() && t.chars().all(|c| ";&|()<>".contains(c))
 }
 
@@ -268,7 +268,7 @@ fn line_runs_body(line: &str) -> bool {
 
 /// Cut heredoc bodies out of cmd: a body is data, unless a shell or eval on
 /// the same line reads it (bash <<EOF, cat <<EOF | sh): then it is checked.
-fn heredocs(cmd: &str, depth: usize) -> Result<String, Refuse> {
+pub fn heredocs<E>(cmd: &str, run: impl Fn(&str) -> Result<(), E>) -> Result<String, E> {
     let lines: Vec<&str> = cmd.split('\n').collect();
     let (mut out, mut i) = (Vec::new(), 0);
     while i < lines.len() {
@@ -286,7 +286,7 @@ fn heredocs(cmd: &str, depth: usize) -> Result<String, Refuse> {
                 body.push(cur);
             }
             if line_runs_body(line) {
-                check(&body.join("\n"), depth + 1)?;
+                run(&body.join("\n"))?;
             }
         }
     }
@@ -302,15 +302,16 @@ fn override_tok(tok: &str) -> R {
     Ok(())
 }
 
-fn skip_wrapper(b: &str, toks: &[String], mut i: usize, depth: usize) -> Result<usize, Refuse> {
+pub fn skip_wrapper<E>(b: &str, toks: &[String], i: usize, run: impl Fn(&str) -> Result<(), E>) -> Result<usize, E> {
+    let mut i = i;
     let opts = arg_opts(b);
     while i < toks.len() && toks[i].starts_with('-') && toks[i] != "-" {
         let t = toks[i].as_str();
         if (t == "-S" || t == "--split-string") && b == "env" && i + 1 < toks.len() {
-            check(&toks[i + 1], depth + 1)?;
+            run(&toks[i + 1])?;
         }
         if t == "-c" && b == "flock" && i + 1 < toks.len() {
-            check(&toks[i + 1], depth + 1)?;
+            run(&toks[i + 1])?;
         }
         i += if opts.contains(&t) { 2 } else { 1 };
     }
@@ -321,7 +322,7 @@ fn skip_wrapper(b: &str, toks: &[String], mut i: usize, depth: usize) -> Result<
 }
 
 /// `^-[A-Za-z]*c[A-Za-z]*$`: a shell's -c, alone or among short flags.
-fn is_dash_c(a: &str) -> bool {
+pub fn is_dash_c(a: &str) -> bool {
     a.strip_prefix('-')
         .is_some_and(|f| f.contains('c') && f.chars().all(|c| c.is_ascii_alphabetic()))
 }
@@ -341,7 +342,7 @@ fn segment(toks: &[String], depth: usize) -> R {
                 .iter()
                 .try_for_each(|a| override_tok(a).and_then(|_| auth_env(a)));
         } else if WRAP.contains(&b) {
-            i = skip_wrapper(b, toks, i + 1, depth)?;
+            i = skip_wrapper(b, toks, i + 1, |c| check(c, depth + 1))?;
         } else if SHELLS.contains(&b) {
             return shell_c(&toks[i + 1..], depth);
         } else if ["eval", "ssh", "tmux", "screen"].contains(&b) {

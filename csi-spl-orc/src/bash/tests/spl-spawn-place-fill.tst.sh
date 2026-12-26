@@ -17,6 +17,7 @@
 #   9. one read, several starts: the slow reads once a run; what changed since
 #      (a priority 1 row, a row that left or moved, the box) counts at each start
 #  10. an acked row holds only itself, and counts as load that is coming
+#  11. starts on another box go side by side (4.13): a stub launcher ends when told
 # RED control: PLACE_FUNC=<origin/master's spl-spawn-place.func.sh, copied into
 # src/bash/run so its siblings load>.
 #------------------------------------------------------------------------------
@@ -79,7 +80,7 @@ run() {  # [env...]: one run of the placer; $T/took = "<ask> <box>" per launch
       eval "_n_$(declare -f $f)"; eval "$f() { echo $f >>\"\$T/calls\"; _n_$f \"\$@\"; }"; done
     spl_spawn_place_band_sample() { :; }; spl_spawn_place_burn_hub() { :; }; spl_spawn_place_gap_sample() { return 1; }
     spl_spawn_place_seat_take() { return 1; }; spl_spawn_place_preempt_take() { return 1; }
-    spl_spawn_place_take() {  # a launch as spl_spawn_place_launch leaves it
+    [[ -n "${REAL_LAUNCH:-}" ]] || spl_spawn_place_take() {  # a launch as spl_spawn_place_launch leaves it
       local id b n; id="$(jq -r .ask_id <<<"$2")"; b="$(jq -r "._b // \"box-a\"" <<<"$2")"
       [[ " ${HOLD:-} " != *" $id "* ]] || { echo "$id" >>"$T/held"; return 10; }
       echo "$id $b" >>"$T/took"; touch "$A/.place.last"
@@ -88,6 +89,7 @@ run() {  # [env...]: one run of the placer; $T/took = "<ask> <box>" per launch
       [[ -z "${THEN:-}" ]] || { jq -c "$THEN" "$T/q.json" >"$T/q2" && mv "$T/q2" "$T/q.json"; }  # the queue changes during the start
       n="$(cat "$T/n" 2>/dev/null || echo 100)"; echo $((n + 1)) >"$T/n"
       echo "c-$n@$b" >"$A/.place.agent"; spl_spawn_place_gap_arm; }
+    [[ -z "${REAL_LAUNCH:-}" ]] || eval "$REAL_LAUNCH"
     do_spl_spawn_place' _ "$PROJ_ROOT" >"$T/out" 2>&1
 }
 took() { paste -sd, "$T/took" 2>/dev/null; }
@@ -190,7 +192,7 @@ if command -v yq >/dev/null; then
   printf 'env:\n  box:\n    fleet_load:\n      fill: {starts_per_tick: 2, load_per_start: 2.5}\n' >"$T/cnf.yaml"; run SPAWN_PLACE_CNF="$T/cnf.yaml"
   is "8 starts_per_tick 2 from the cnf" "r1 box-a,r2 box-a"
   c="$(yq -o=json -I=0 '.env.box.fleet_load.fill' "$PROJ_ROOT/../csi-spl-cnf/csi-spl/all.env.yaml")"
-  [[ "$c" == '{"starts_per_tick":3,"load_per_start":2,"coming_min":10,"alarm_min":10,"alarm_gap_min":60}' ]] && pass "8 the repo's cnf carries the five settings" || fail "8 cnf $c"
+  [[ "$c" == '{"starts_per_tick":3,"load_per_start":2,"coming_min":10,"alarm_min":10,"alarm_gap_min":60,"in_flight_per_box":3}' ]] && pass "8 the repo's cnf carries the six settings" || fail "8 cnf $c"
 else echo "SKIP: 8 cnf (no yq)"; fi
 
 # 9. one read, several starts ----------------------------------------------------------
@@ -225,6 +227,47 @@ reset; q "$(acked claude:lane-k c-009@box-a)" "$(row r1 2)" "$(row r2 2)"; picks
 is "10 a start by hand here still in progress counts as coming: one start, not two" "r1 box-a"
 reset; q "$(acked claude:lane-k c-009@box-a 700)" "$(row r1 2)" "$(row r2 2)"; picks "$(box box-a 14 25 70..85)"; run
 is "10 CONTROL the same row acked 11 min ago does not" "r1 box-a,r2 box-a"
+
+# 11. starts in flight -------------------------------------------------------------------
+source "$TEST_DIR/wait-event.inc.sh"
+L='spl_spawn_place_take() { jq -c --arg i "$(jq -r .ask_id <<<"$2")" "map(if .ask_id == \$i then . + {state: \"acked\", acked_by: \"c-001@box-a\", quiet_s: 0} else . end)" "$T/q.json" >"$T/q2" && mv "$T/q2" "$T/q.json"
+    local prev; prev="$(stat -c %Y "$A/.place.last" 2>/dev/null)"; touch "$A/.place.last"; spl_spawn_place_launch "$1" "$2" claude "lane-$(jq -r .ask_id <<<"$2")" /dev/null "$(jq -r "._b // \"\"" <<<"$2")"; }
+  spl_spawn_place_seats() { echo "[]"; }; spl_spawn_place_ask_topic() { :; }; spl_spawn_place_asker() { :; }; spl_spawn_place_review_next() { return 1; }
+  spl_spawn_place_last_look() { return 1; }; spl_review_notify_placed() { :; }; spl_spawn_after_launched() { :; }
+  spl_spawn_placed_close() { echo "placed $1 $3" >>"$T/ops"; jq -c --arg i "$1" "map(select(.ask_id != \$i))" "$T/q.json" >"$T/q2" && mv "$T/q2" "$T/q.json"; }
+  spl_spawn_q_op() { echo "$1 $2" >>"$T/ops"; jq -c --arg i "$2" "map(if .ask_id == \$i then .state = \"queued\" else . end)" "$T/q.json" >"$T/q2" && mv "$T/q2" "$T/q.json"; }'
+cat >"$T/far" <<'E2'
+echo "$SPAWN_ASK_ID $SPAWN_BOX" >>"$T/took"; echo "spawn-window: placing auto on $SPAWN_BOX (SPAWN_BOX), not on box-a" >&2
+for ((i = 0; i < ${FAR_TRIES:-1200}; i++)); do [[ ! -e "$T/ans/$SPAWN_ASK_ID" && -d "$T/ans" ]] || break; sleep 0.05; done  # RED control: FAR_TRIES=5
+. "$T/ans/$SPAWN_ASK_ID"
+E2
+far() { launched 20; picks "$(box box-a 19 25 70..85)" "$(box box-b 2 25 70..85)"; rm -rf "$T/ans"; mkdir "$T/ans"; : >"$T/ops"; }
+fly() { run REAL_LAUNCH="$L" SPAWN_PLACE_LAUNCH_CMD="bash $T/far" "$@"; }
+ans() { echo "$2" >"$T/ans.tmp"; mv "$T/ans.tmp" "$T/ans/$1"; wait_event 10 test -s "$A/.place.flight/$1/rc"; }  # ASK SHELL
+ops() { paste -sd, "$T/ops"; }
+has() { if [[ "$(ops)" == "$2" ]]; then pass "$1"; else fail "$1 (want '$2', got '$(ops)')"; fi; }
+reset; q "$(row p1 1)" "$(row p2 1)" "$(row p3 1)" "$(row p4 1)" "$(row r1 2)"; far; fly
+is "11 three priority 1 starts for a box that has answered none: all sent in one run" "p1 box-b,p2 box-b,p3 box-b"
+[[ -z "$(ops)" ]] && grep -q "INFO ask p2 is in flight to box-b since .*Z, 2 there now" "$T/out" && pass "11 none is closed yet, the log names each in flight" || fail "11 log"
+fly; is "11 the next run: three in flight there, the limit holds the fourth" ""
+ans p2 'echo "c-802@box-b %2"'; ans p1 'echo "spawn-window: the spawn on SPAWN_BOX=box-b did not start (spawn-remote exit 5)" >&2; exit 8'; fly SPAWN_PLACE_DARK_RETRY_MIN=30
+has "11 a reply after the run ended closes its row; no reply puts the other back in line, once" "queue p1,placed p2 c-802@box-b"
+[[ "$(took)" == "p4 box-b" ]] && grep -q "INFO ask p2: its start in flight to box-b ended at .*Z, exit 0" "$T/out" && pass "11 its end is logged, the fourth goes, the row with no reply is not tried again in that run, no priority 2 row passes" || fail "11 fourth"
+reset; q "$(row p1 1)" "$(row r1 2)"; far; fly
+is "11 the last priority 1 start is not answered: the priority 2 row waits (SPL-8310)" "p1 box-b"
+ans p1 'echo "spawn-window: REFUSED x: box-b holds it; nothing was spawned" >&2; exit 16'; fly
+[[ "$(ops)" == "" ]] && grep -q "INFO ask p1: not launched, box-b holds it" "$T/out" && pass "11 a claim refused there is not retried or put back" || fail "11 refusal $(ops)"
+reset; five; far; fly; ans r1 'echo broken >&2; exit 4'; fly
+[[ "$(ops)" == "queue r1" && -z "$(took)" ]] && pass "11 a failed answer: back in line, the gap holds" || fail "11 failed $(ops)"
+reset; five; far; fly; kill -9 "$(cat "$A/.place.flight/r1/pid")"; wait_event 10 pid_gone "$(cat "$A/.place.flight/r1/pid")"; fly
+[[ -z "$(ops)" && "$(took)" == "r4 box-b" && ! -d "$A/.place.flight/r1" ]] && pass "11 a launcher that was killed: its row stays acked, never started twice by this" || fail "11 killed $(ops)"
+reset; five; far; picks "$(box box-a 19 25 70..85)" "$(box box-b 14 25 70..85)"; fly; fly
+[[ -z "$(took)" && "$(ls "$A/.place.flight" | wc -l)" == 2 ]] && pass "11 56 % + 2 in flight of 8 %: the band counts them, no third" || fail "11 band"
+reset; five; far; for i in r1 r2 r3; do echo "echo c-90${i#r}@box-b %1" >"$T/ans/$i"; done; fly SPAWN_PLACE_FILL_IN_FLIGHT_PER_BOX=0
+has "11 in_flight_per_box 0: each answer is waited for, as before" "placed r1 c-901@box-b,placed r2 c-902@box-b,placed r3 c-903@box-b"
+flock -n "$T/lk" bash -c 'source "$1"; ( spl_spawn_place_flight_fds; exec sleep 20 ) >/dev/null 2>&1 &' _ "${PLACE_FUNC%.func.sh}-flight.func.sh"
+wait_event 10 flock -n "$T/lk" true && pass "11 a launcher that outlives its run does not keep the cron line's lock" || fail "11 lock"
+rm -rf "$T/ans"
 
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }

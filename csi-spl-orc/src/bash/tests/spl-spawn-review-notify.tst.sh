@@ -238,7 +238,7 @@ reset; b="$(brief c002-none-reviewer "Nobody.")"
 run RUN_SNIPPET="spl_review_notify_placed c-001@boxa g-500@boxa c002-none-reviewer $b"; rc=$?
 (( rc == 0 )) && grep -q 'WARN review seat g-500@boxa: its authors were not all told' "$T/out" &&
   pass "11. hook: a brief with no author warns, the placer goes on (rc 0)" || fail "11. none rc=$rc: $(cat "$T/out")"
-hook="$(awk '/^spl_spawn_place_launch\(\)/,/^}/' "$PROJ_ROOT/src/bash/run/spl-spawn-place.func.sh" | grep -A2 'spl_spawn_placed_close "\$id" "\$holder" "\$agent"')"
+hook="$(awk '/^spl_spawn_place_landed\(\)/,/^}/' "$PROJ_ROOT/src/bash/run/spl-spawn-place.func.sh" | grep -A2 'spl_spawn_placed_close "\$id" "\$holder" "\$agent"')"
 grep -q 'spl_review_notify_placed "\$holder" "\$agent" "\$4" "\$5"' <<<"$hook" && pass "11. spl_spawn_place_launch runs the hook after a placed seat" ||
   fail "11. no hook after spl_spawn_placed_close in spl_spawn_place_launch"
 

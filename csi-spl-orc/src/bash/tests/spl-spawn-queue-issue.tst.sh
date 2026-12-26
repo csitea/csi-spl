@@ -61,15 +61,19 @@ export LI_SPEC_REPO="$T/specs"
 
 # The hub stub (spl-spawn-brief-fetch.tst.sh's): --issue is stored, --brief blobbed.
 # HUB_NO_BLOB: a queue op with --brief is refused. HUB_QUEUE_FAIL: every queue op is.
+# SPL-9694: case 8 runs two callers at once, so one call holds an exclusive lock
+# from its read to its exit and save() renames a whole file into place. The lock
+# covers ONE hub call, never an enqueue: the red control of case 8 still races.
 cat >"$T/bin/hub" <<'STUB'
 #!/usr/bin/env python3
-import json, os, sys, time
+import fcntl, json, os, sys, time
 a = sys.argv[1:]
 assert a[0] == "ask"; op = a[1]; kv = {}; i = 2
 while i < len(a):
     if a[i] == "--all": kv["all"] = True; i += 1
     else: kv[a[i][2:]] = a[i + 1]; i += 2
 path = os.path.join(os.environ["HUB_DIR"], kv["fleet"] + ".json")
+lk = open(path + ".lock", "w"); fcntl.flock(lk, fcntl.LOCK_EX)  # held until this process exits
 rows = json.load(open(path)) if os.path.exists(path) else []
 now = time.time() + float(os.environ.get("HUB_SKEW", "0"))
 iso = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t)) if t else ""
@@ -89,7 +93,9 @@ def out(r):
     for k in ("acked_by", "closed_by", "reason", "enqueued_at", "placement", "position", "queue_len", "hold_reason"):
         if o.get(k) in ("", 0): o.pop(k, None)
     return o
-def save(): json.dump(rows, open(path, "w"))
+def save():
+    with open(path + ".tmp", "w") as f: json.dump(rows, f)
+    os.replace(path + ".tmp", path)
 def answer(sel, created=False):
     positions(); print(json.dumps({"fleet": kv["fleet"], "created": created, "asks": [out(r) for r in sel]})); sys.exit(0)
 if op == "list":

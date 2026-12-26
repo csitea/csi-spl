@@ -61,9 +61,11 @@ spl_spawn_place_flight_collect() {  # [home]
 }
 
 # One flight that ended. Its launch gap is as if the placer had waited: a hold
-# burns none, a failed launch holds from now (.place.agent older).
+# burns none, nor a failed one that started nothing (it goes to another box); one
+# whose result is not known holds from now (.place.agent older).
 spl_spawn_place_flight_land() {  # DIR ASK_ID
   local d rc=0 was sent=0 before=0 SPAWN_PLACE_FILL_STARTS=0 SPAWN_PLACE_FILL_NOW=""
+  SPAWN_PLACE_FAILED_ASK=""
   d="$(spool_asks_dir)"; was="$(stat -c %Y "$d/.place.agent" 2>/dev/null || echo 0)"
   [[ ! -s "$1/stamp" ]] || read -r sent before <"$1/stamp"
   do_log "INFO ask ${2:0:8}: its start in flight to $(cat "$1/box" 2>/dev/null || echo "?") ended at $(date -u -r "$1/rc" +%H:%M:%SZ), exit $(<"$1/rc") (SPL-9542)"
@@ -73,5 +75,5 @@ spl_spawn_place_flight_land() {  # DIR ASK_ID
   (( rc == 10 )) || { touch "$d/.place.last"; return 0; }
   touch -d "@$was" "$d/.place.agent"
   (( $(stat -c %Y "$d/.place.last" 2>/dev/null || echo 0) != sent )) || touch -d "@$before" "$d/.place.last"
-  SPAWN_PLACE_FILL_SKIP="$(jq -c --arg i "$2" '. + [$i]' <<<"${SPAWN_PLACE_FILL_SKIP:-[]}")"
+  [[ "${SPAWN_PLACE_FAILED_ASK:-}" == "$2" ]] || SPAWN_PLACE_FILL_SKIP="$(jq -c --arg i "$2" '. + [$i]' <<<"${SPAWN_PLACE_FILL_SKIP:-[]}")"
 }

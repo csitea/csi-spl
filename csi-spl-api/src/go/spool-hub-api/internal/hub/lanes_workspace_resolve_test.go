@@ -40,11 +40,11 @@ func TestLanesWorkspaceOfDispatchTopic(t *testing.T) {
 	lobbyTopic(t, r.e, cs, twin+uid.New()[8:], "## Twin one\n\nrow 51")
 	lobbyTopic(t, r.e, other, twin+uid.New()[8:], "## Twin two\n\nrow 51")
 
-	laneAt(t, r, "c-531", box, "dispatch-"+csTopic[:8], "", now.Add(-time.Minute))
-	laneAt(t, r, "c-532", box, "dispatch-"+twin, "", now.Add(-2*time.Minute))
+	laneAt(t, r, "c-531", box, "dispatch-"+csTopic[:8], "SPL-1", now.Add(-time.Minute))
+	laneAt(t, r, "c-532", box, "dispatch-"+twin, "SPL-1", now.Add(-2*time.Minute))
 	ws := &wsLanesRig{fleetTokensRig: r}
 	queueAsk(t, ws, "dispatch-"+csTopic[:8], "QUEUE csitea lane", "claude:c002-cs", 10*time.Minute)
-	queueAsk(t, ws, "dispatch-"+twin, "QUEUE twin lane", "claude:c002-twin", 5*time.Minute)
+	queueAskOn(t, ws, "dispatch-"+twin, noTopicDisc, "QUEUE twin lane", "claude:c002-twin", 5*time.Minute)
 
 	v := getLanes(t, r)
 	if len(v.Lanes) != 4 {
@@ -70,9 +70,9 @@ func TestLanesWorkspaceOfDispatchTopic(t *testing.T) {
 			t.Errorf("C58 %s: another workspace's title %q shown to the operator", k, l.TopicTitle)
 		}
 	}
-	for _, k := range []string{"c-532|scope of c-532", "|QUEUE twin lane"} { // C59
-		if l := v.Lanes[at(k)]; l.Workspace != r.op || l.TopicID != "" || l.TopicTitle != "" {
-			t.Errorf("C59 %s: workspace %q topic %q title %q, want the operator's, no topic", k, l.Workspace, l.TopicID, l.TopicTitle)
+	for k, topic := range map[string]string{"c-532|scope of c-532": "", "|QUEUE twin lane": noTopicDisc} { // C59
+		if l := v.Lanes[at(k)]; l.Workspace != r.op || l.TopicID != topic || l.TopicTitle != "" {
+			t.Errorf("C59 %s: workspace %q topic %q title %q, want the operator's, topic %q", k, l.Workspace, l.TopicID, l.TopicTitle, topic)
 		}
 	}
 }

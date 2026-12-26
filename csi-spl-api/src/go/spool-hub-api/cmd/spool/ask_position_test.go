@@ -62,11 +62,11 @@ func posQueue(t *testing.T, st *store.Memory, fleet string) map[string]string {
 		id := fmt.Sprintf("0b6f3c1e-3333-4a2b-8c3d-%012d", i+1)
 		at := t0.Add(time.Duration(i) * time.Minute)
 		if _, _, err := st.PutFleetAsk(ctx, "t1", store.FleetAsk{Fleet: fleet, AskID: id, Role: "orch", Kind: "task",
-			From: "c-002@box-b", Topic: "dispatch-0000abcd", Summary: "SPAWN REQUEST " + n}, "box-b", at); err != nil {
+			From: "c-002@box-b", Topic: "dispatch-0000abcd", Discussion: "0000abcd-0000-4000-8000-000000000001", Summary: "SPAWN REQUEST " + n}, "box-b", at); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := st.UpdateFleetAsk(ctx, "t1", store.AskUpdate{Fleet: fleet, AskID: id, Op: store.AskQueue,
-			By: "c-001@sat", Class: "bug"}, "sat", at); err != nil {
+			By: "c-001@sat", Class: "bug", IssueKey: "SPL-1"}, "sat", at); err != nil {
 			t.Fatal(err)
 		}
 		ids[n] = id

@@ -11,7 +11,8 @@ import (
 // Postgres (the trigger topic_priority_chain). prd 2026-12-15: a lane's
 // topic set to 3 while its issue, which did not link the topic, stayed 5,
 // and a queued ask on dispatch-<topic8> of another workspace's topic had no
-// discussion, so ranked at the default.
+// discussion, so ranked at the default. The test's own ask is acked, not
+// queued: a queue row is to name its discussion (SPL-9351).
 //
 // RED CONTROL: without the trigger (Postgres) or topicPriorityChainLocked
 // (Memory) the lane's issue stays 5 and the ask's discussion stays "".
@@ -70,7 +71,7 @@ func TestTopicPriorityChain(t *testing.T) {
 				Topic: "dispatch-2405a5ac", Summary: "SPAWN REQUEST chain"}, "box-b", t0); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := st.UpdateFleetAsk(ctx, tid, AskUpdate{Fleet: "main", AskID: askID, Op: AskQueue, By: "c-001@sat", Class: "bug"}, "sat", t0); err != nil {
+			if _, err := st.UpdateFleetAsk(ctx, tid, AskUpdate{Fleet: "main", AskID: askID, Op: AskAck, By: "c-001@sat"}, "sat", t0); err != nil {
 				t.Fatal(err)
 			}
 			lt, err := st.(LaneTopicLinks).LaneIssueTopics(ctx, tid, nil)

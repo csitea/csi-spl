@@ -181,25 +181,25 @@ func TestBoxFleetAskQueuePosition(t *testing.T) {
 		a2 = "a2a2a2a2-0000-4000-8000-000000000002"
 	)
 	for _, id := range []string{a1, a2} {
-		askCall(t, home, action.AskArgs{Fleet: "main", Op: "put", AskID: id, Kind: "task", From: "c-002@box-b", Summary: "SPAWN REQUEST " + id[:2]})
+		askCall(t, home, action.AskArgs{Fleet: "main", Op: "put", AskID: id, Kind: "task", From: "c-002@box-b", Discussion: laneDisc1, Summary: "SPAWN REQUEST " + id[:2]})
 	}
-	_, err := action.Ask(context.Background(), sat.cfg, action.AskArgs{Fleet: "main", Op: "queue", AskID: a1, By: "c-001@box-c", Hub: sat.c})
+	_, err := action.Ask(context.Background(), sat.cfg, action.AskArgs{Fleet: "main", Op: "queue", AskID: a1, By: "c-001@box-c", IssueKey: "SPL-1", Hub: sat.c})
 	if err == nil || !strings.Contains(err.Error(), "class") {
 		t.Fatalf("a queue with no class (rdb 0195): %v", err)
 	}
-	got := askCall(t, sat, action.AskArgs{Fleet: "main", Op: "queue", AskID: a1, By: "c-001@box-c", Place: "claude:hub-pg-split", Class: "bug"})
+	got := askCall(t, sat, action.AskArgs{Fleet: "main", Op: "queue", AskID: a1, By: "c-001@box-c", IssueKey: "SPL-1", Place: "claude:hub-pg-split", Class: "bug"})
 	if r := got.Asks[0]; r.State != "queued" || r.Position != 1 || r.QueueLen != 1 || r.Placement != "claude:hub-pg-split" || r.EnqueuedAt == "" || r.Class != "bug" {
 		t.Fatalf("queue a1: %+v", r)
 	}
-	if r := askCall(t, sat, action.AskArgs{Fleet: "main", Op: "queue", AskID: a2, By: "c-001@box-c", Class: "feature"}).Asks[0]; r.Position != 2 || r.QueueLen != 2 || r.Placement != "" {
+	if r := askCall(t, sat, action.AskArgs{Fleet: "main", Op: "queue", AskID: a2, By: "c-001@box-c", IssueKey: "SPL-1", Class: "feature"}).Asks[0]; r.Position != 2 || r.QueueLen != 2 || r.Placement != "" {
 		t.Fatalf("queue a2: %+v", r)
 	}
 	// spec 150 row B15a (Q6 = A): at the default priority 3 a later refactor
 	// waits behind the older rows, no class jump (SPL-1817's class order holds
 	// only outside 3)
 	const a3 = "a3a3a3a3-0000-4000-8000-000000000003"
-	askCall(t, home, action.AskArgs{Fleet: "main", Op: "put", AskID: a3, Kind: "task", From: "c-002@box-b", Summary: "SPAWN REQUEST a3"})
-	if r := askCall(t, sat, action.AskArgs{Fleet: "main", Op: "queue", AskID: a3, By: "c-001@box-c", Class: "refactor"}).Asks[0]; r.Position != 3 || r.QueueLen != 3 {
+	askCall(t, home, action.AskArgs{Fleet: "main", Op: "put", AskID: a3, Kind: "task", From: "c-002@box-b", Discussion: laneDisc1, Summary: "SPAWN REQUEST a3"})
+	if r := askCall(t, sat, action.AskArgs{Fleet: "main", Op: "queue", AskID: a3, By: "c-001@box-c", IssueKey: "SPL-1", Class: "refactor"}).Asks[0]; r.Position != 3 || r.QueueLen != 3 {
 		t.Fatalf("queue a3 refactor: %+v", r)
 	}
 	askCall(t, sat, action.AskArgs{Fleet: "main", Op: "ack", AskID: a3, By: "c-001@box-c"})
@@ -215,19 +215,19 @@ func TestBoxFleetAskQueuePosition(t *testing.T) {
 	if _, err = action.Ask(context.Background(), sat.cfg, action.AskArgs{Fleet: "main", Op: "ack", AskID: a2, By: "c-001@box-c", Hub: sat.c}); err == nil {
 		t.Fatal("ack on paused ask succeeded, want refusal")
 	}
-	if r := askCall(t, sat, action.AskArgs{Fleet: "main", Op: "queue", AskID: a2, By: "c-001@box-c"}).Asks[0]; r.State != "queued" || r.Position != 1 || r.QueueLen != 1 {
+	if r := askCall(t, sat, action.AskArgs{Fleet: "main", Op: "queue", AskID: a2, By: "c-001@box-c", IssueKey: "SPL-1"}).Asks[0]; r.State != "queued" || r.Position != 1 || r.QueueLen != 1 {
 		t.Fatalf("requeue a2: %+v", r)
 	}
-	_, err = action.Ask(context.Background(), sat.cfg, action.AskArgs{Fleet: "main", Op: "queue", AskID: a2, By: "c-001@box-c", Place: "claude:x;rm", Hub: sat.c})
+	_, err = action.Ask(context.Background(), sat.cfg, action.AskArgs{Fleet: "main", Op: "queue", AskID: a2, By: "c-001@box-c", IssueKey: "SPL-1", Place: "claude:x;rm", Hub: sat.c})
 	if err == nil || !strings.Contains(err.Error(), "placement") {
 		t.Fatalf("a bad placement: %v", err)
 	}
-	// SPL-7075, CSI-144, R7 a-341 W1.1: a declined ask with no discussion
+	// SPL-7075, CSI-144, R7 a-341 W1.1: a declined ask of a live discussion
 	// stays closed (TestBoxFleetAskParkDeclinedNeedsPausedTopic: the park)
 	askCall(t, sat, action.AskArgs{Fleet: "main", Op: "decline", AskID: a2, By: "c-001@box-c", Reason: "topic paused"})
 	_, err = action.Ask(context.Background(), sat.cfg, action.AskArgs{Fleet: "main", Op: "pause", AskID: a2, By: "c-001@box-c", Hub: sat.c})
 	if err == nil || !strings.Contains(err.Error(), "paused") {
-		t.Fatalf("park a declined ask with no discussion: %v, want refusal", err)
+		t.Fatalf("park a declined ask of a live discussion: %v, want refusal", err)
 	}
 }
 
@@ -249,9 +249,9 @@ func TestBoxFleetAskParkDeclinedNeedsPausedTopic(t *testing.T) {
 	put := func(topic string, queue bool) string {
 		t.Helper()
 		id := uuidV4()
-		askCall(t, home, action.AskArgs{Fleet: "main", Op: "put", AskID: id, Kind: "task", From: "c-002@box-b", Topic: "dispatch-" + topic[:8], Summary: "SPAWN REQUEST"})
+		askCall(t, home, action.AskArgs{Fleet: "main", Op: "put", AskID: id, Kind: "task", From: "c-002@box-b", Topic: "dispatch-" + topic[:8], Discussion: topic, Summary: "SPAWN REQUEST"})
 		if queue {
-			askCall(t, sat, action.AskArgs{Fleet: "main", Op: "queue", AskID: id, By: "c-001@box-c", Class: "bug"})
+			askCall(t, sat, action.AskArgs{Fleet: "main", Op: "queue", AskID: id, By: "c-001@box-c", Class: "bug", IssueKey: "SPL-1"})
 		}
 		askCall(t, sat, action.AskArgs{Fleet: "main", Op: "decline", AskID: id, By: "c-001@box-c", Reason: "topic paused"})
 		return id
@@ -289,8 +289,8 @@ func TestBoxFleetAskParkDeclinedNeedsPausedTopic(t *testing.T) {
 		t.Fatalf("park a declined ask of a live topic: err=%v state=%s, want refusal, declined", err, state(l1))
 	}
 	q1 := uuidV4()
-	askCall(t, home, action.AskArgs{Fleet: "main", Op: "put", AskID: q1, Kind: "task", From: "c-002@box-b", Topic: "dispatch-" + lTopic[:8], Summary: "SPAWN REQUEST"})
-	askCall(t, sat, action.AskArgs{Fleet: "main", Op: "queue", AskID: q1, By: "c-001@box-c", Class: "bug"})
+	askCall(t, home, action.AskArgs{Fleet: "main", Op: "put", AskID: q1, Kind: "task", From: "c-002@box-b", Topic: "dispatch-" + lTopic[:8], Discussion: lTopic, Summary: "SPAWN REQUEST"})
+	askCall(t, sat, action.AskArgs{Fleet: "main", Op: "queue", AskID: q1, By: "c-001@box-c", Class: "bug", IssueKey: "SPL-1"})
 	if err := pause(q1); err != nil || state(q1) != "paused" {
 		t.Fatalf("pause a queued ask of a live topic: err=%v state=%s, want paused (not gated)", err, state(q1))
 	}

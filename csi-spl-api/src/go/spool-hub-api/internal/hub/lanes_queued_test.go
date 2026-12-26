@@ -18,21 +18,57 @@ import (
 // SPOOL_TEST_PG_DSN. RED CONTROL (master 2d74bdd49): C40 and C41 fail, no
 // route lists an ask; C42 fails, no row has a workspace.
 
-// queueAsk records an ask of the operator workspace on topic and queues it
-// with placement, at minutes ago.
+// noTopicDisc is a discussion no workspace of a test holds: a queue row always
+// names one (SPL-9351).
+const noTopicDisc = "0d15c0de-0000-4000-8000-000000009351"
+
+// noSuchIssue is an issue key no workspace of a test holds.
+const noSuchIssue = "SPL-999999"
+
+// askDisc is the discussion an ask on topic works for: the one topic of the
+// rig's workspaces it names. None or two fail the test: a caller that means
+// no topic passes noTopicDisc to queueAskOn.
+func askDisc(t *testing.T, r *fleetTokensRig, topic string) string {
+	t.Helper()
+	p := strings.TrimPrefix(topic, "dispatch-")
+	if len(p) < 8 {
+		t.Fatalf("topic %q names no topic id", topic)
+	}
+	var found []string
+	for w := range r.ws {
+		ids, err := r.e.st.(store.IssueDiscussions).TopicsByPrefix(context.Background(), w, p[:8], 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found = append(found, ids...)
+	}
+	if len(found) != 1 {
+		t.Fatalf("topic %q: the rig's workspaces hold %d topics of that id, want 1", topic, len(found))
+	}
+	return found[0]
+}
+
+// queueAsk is queueAskOn with the discussion topic names.
 func queueAsk(t *testing.T, r *wsLanesRig, topic, summary, placement string, ago time.Duration) {
+	t.Helper()
+	queueAskOn(t, r, topic, askDisc(t, r.fleetTokensRig, topic), summary, placement, ago)
+}
+
+// queueAskOn records an ask of the operator workspace on topic and disc and
+// queues it with placement, at minutes ago.
+func queueAskOn(t *testing.T, r *wsLanesRig, topic, disc, summary, placement string, ago time.Duration) {
 	t.Helper()
 	ctx, id, box := context.Background(), uid.New(), r.opBox.id
 	at := time.Now().Add(-ago)
 	if _, _, err := r.e.st.PutFleetAsk(ctx, r.op, store.FleetAsk{Fleet: "main", AskID: id, Role: "orch", Kind: "task",
-		From: "c-002@" + box, Topic: topic, Summary: summary}, box, at); err != nil {
+		From: "c-002@" + box, Topic: topic, Discussion: disc, Summary: summary}, box, at); err != nil {
 		t.Fatalf("ask %s: %v", summary, err)
 	}
 	if placement == "" {
 		return // stays open: not queued
 	}
 	if _, err := r.e.st.UpdateFleetAsk(ctx, r.op, store.AskUpdate{Fleet: "main", AskID: id, Op: store.AskQueue,
-		By: "c-001@" + box, Placement: placement, Class: "bug"}, box, at.Add(time.Second)); err != nil {
+		By: "c-001@" + box, Placement: placement, Class: "bug", IssueKey: "SPL-1"}, box, at.Add(time.Second)); err != nil {
 		t.Fatalf("queue %s: %v", summary, err)
 	}
 }
@@ -56,7 +92,7 @@ func TestLanesQueuedAsk(t *testing.T) {
 	now := time.Now()
 	box := r.opBox.id
 	queueAsk(t, r, "dispatch-"+r.t1[:8], "QUEUE w1 lane", "claude:c002-w1-lane", 30*time.Minute) // C40
-	queueAsk(t, r, "gc-sat", "QUEUE no topic", "mistral:c001-gc", 20*time.Minute)                // C41
+	queueAskOn(t, r, "gc-sat", noTopicDisc, "QUEUE no topic", "mistral:c001-gc", 20*time.Minute) // C41
 	queueAsk(t, r, r.t2, "QUEUE w2 lane", "agy:c002-w2-lane", 10*time.Minute)                    // C40 twin
 	queueAsk(t, r, r.t1, "OPEN not queued", "", 5*time.Minute)                                   // an open ask is no row
 	laneAt(t, r.fleetTokensRig, "c-521", box, r.t1, "SPL-2", now.Add(-1*time.Minute))            // C42: a w1 lane

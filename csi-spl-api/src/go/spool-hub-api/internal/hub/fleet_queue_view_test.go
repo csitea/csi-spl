@@ -2,6 +2,7 @@ package hub_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
@@ -76,7 +77,7 @@ func seedAsk(t *testing.T, r *orderRig, id, role, disc string, at time.Time, ops
 	t.Helper()
 	ctx := context.Background()
 	if _, _, err := r.e.st.PutFleetAsk(ctx, r.op, store.FleetAsk{Fleet: "main", AskID: id, Role: role, Kind: "task",
-		From: "c-002@box-b", Topic: "dispatch-0000abcd", Discussion: disc, Summary: "SPAWN REQUEST " + id[:8]}, "box-b", at); err != nil {
+		From: "c-002@box-b", Topic: "dispatch-0000abcd", Discussion: cmp.Or(disc, noTopicDisc), Summary: "SPAWN REQUEST " + id[:8]}, "box-b", at); err != nil {
 		t.Fatal(err)
 	}
 	for i, op := range ops {
@@ -84,7 +85,7 @@ func seedAsk(t *testing.T, r *orderRig, id, role, disc string, at time.Time, ops
 		u := store.AskUpdate{Fleet: "main", AskID: id, Op: name, By: "c-001@sat"}
 		switch name {
 		case store.AskQueue:
-			u.Class = arg
+			u.Class, u.IssueKey = arg, "SPL-1"
 		case "done", "dead":
 			u.Reason = arg
 		}

@@ -21,7 +21,7 @@ func TestFleetAskSourceMsgIDs(t *testing.T) {
 			m1, m2, m3 := uuid4(), uuid4(), uuid4()
 			ask1 := FleetAsk{
 				Fleet: "main", AskID: uuid4(), Role: "orch", Kind: "task",
-				From: "c-003@box-a", Topic: "dispatch-s195", Summary: "spec 195 row",
+				From: "c-003@box-a", Topic: "dispatch-s195", Discussion: testDisc, Summary: "spec 195 row",
 				SourceMsgIDs: []string{m1, m2, m1},
 			}
 			got, created, err := st.PutFleetAsk(ctx, tid, ask1, "box-a", t0)
@@ -38,7 +38,7 @@ func TestFleetAskSourceMsgIDs(t *testing.T) {
 				t.Fatalf("list after put: %+v err=%v", as, err)
 			}
 			queued, err := st.UpdateFleetAsk(ctx, tid, AskUpdate{
-				Fleet: "main", AskID: ask1.AskID, Op: AskQueue, By: "c-001@box-a", Class: "feature",
+				Fleet: "main", AskID: ask1.AskID, Op: AskQueue, By: "c-001@box-a", Class: "feature", IssueKey: "SPL-1",
 			}, "box-a", t0.Add(2*time.Minute))
 			if err != nil || !slices.Equal(queued.SourceMsgIDs, want) {
 				t.Fatalf("queue preserved SourceMsgIDs = %v, want %v (err=%v)", queued.SourceMsgIDs, want, err)

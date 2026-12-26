@@ -3936,7 +3936,10 @@ row. An archived discussion, and the workspace's issue backlog, count as none.
   taken, one `WARN`. A full uuid the hub holds no message of is no discussion:
   the hub's archive read answers any full uuid back with no stamp, which reads
   as live, so its first 8 hex are looked up too and must answer the same uuid
-  (`spl_spawn_links_unknown`).
+  (`spl_spawn_links_unknown`). The 8 hex answer none for none and for two
+  topics alike (SPL-9651), so on that answer the hub's messages of the full
+  uuid tell (`spool tail --url <uuid>` through the desk): one message, live;
+  "no messages visible", no discussion; no readable answer, taken, one `WARN`.
 - **The enqueue** (`spl_spawn_links_row`, also for a work group's rows) puts
   that discussion on the hub row before an issue is filed or the row queued.
   One `FATAL` line, nothing queued: none is live; the hub answered for none
@@ -3981,7 +3984,7 @@ discussion is archived, or following it when it is moved.
 | C222 | restore of a lane whose discussion is archived; one whose archive state is unread | REFUSE, no row; restored | `csi-spl-orc/src/bash/features/spawn-agents/tests/test-agent-identity-restore-lane-row.sh` | the unread twin |
 | C223 | back-fill: a window with no row; with an old done row; just closed; naming no issue; a role seat | the first two get a row; the others none | `csi-spl-orc/src/bash/tests/lane-backfill-links.tst.sh` | without `lane_backfill_window_only` none |
 | C224 | a start refused at the lane put, and at a later step, in both spool layouts, by a request and by hand; one whose worktree holds a file or a commit; an earlier worktree or branch; a respawn; a fixed id; a message in the id dir | no worktree, branch or id dir of that start, and a retry starts with the same id; the others kept, the line naming what and why | `csi-spl-orc/src/bash/features/spawn-agents/tests/test-spawn-refused-start-leaves-nothing.sh` | `b87d6600d9` leaves all three |
-| C225 | a full uuid the hub holds no message of, alone and with a live later candidate; its 8-hex read unanswered; the hub rows of a reflection and of a work group | refused by name; the live one; taken with one `WARN`; each row carries its discussion | `csi-spl-orc/src/bash/tests/spl-spawn-links.tst.sh`, `spl-reflection-gather.tst.sh`, `spl-spawn-group.tst.sh` | a hub that names no topic: linked; master: the rows carry none |
+| C225 | a full uuid the hub holds no message of, alone and with a live later candidate; its 8-hex read unanswered; the hub rows of a reflection and of a work group; a live uuid whose 8 hex another topic shares (SPL-9651) | refused by name; the live one; taken with one `WARN`; each row carries its discussion; linked, a twin with no message refused | `csi-spl-orc/src/bash/tests/spl-spawn-links.tst.sh`, `spl-reflection-gather.tst.sh`, `spl-spawn-group.tst.sh` | a hub that names no topic: linked; master: the rows carry none |
 
 ### 3.44 The hub and its database refuse a row without its links (SPL-9351)
 

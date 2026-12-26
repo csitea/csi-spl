@@ -114,15 +114,32 @@ spl_spawn_links_discussion() {  # ROW BRIEF KEY
 # (SPL-9316). The hub answers a full uuid back unread and stampless, which
 # reads as live; its 8 hex are looked up (TopicsByPrefix), so they must answer
 # ID. 1: it does, or not judged: a version-5 uuid (the hub resolved it), or a
-# hub that names no topic for the full id either. 2: no readable answer. Two
-# discussions with the same 8 hex answer none, so both read as unknown.
+# hub that names no topic for the full id either. 2: no readable answer. The
+# 8 hex answer none for none and for two topics alike, so then the hub's own
+# messages of ID tell (spl_spawn_links_held, SPL-9651): a live id whose 8 hex
+# another topic shares is not refused.
 spl_spawn_links_unknown() {  # ID
-  local got
+  local by8 got
   [[ "${1:14:1}" != 5 ]] || return 1
-  got="$(spl_spawn_links_named "${1:0:8}")" || return 2
-  [[ "$got" != "$1" ]] || return 1
+  by8="$(spl_spawn_links_named "${1:0:8}")" || return 2
+  [[ "$by8" != "$1" ]] || return 1
   got="$(spl_spawn_links_named "$1")" || return 2
-  [[ "$got" == "$1" ]]
+  [[ "$got" == "$1" ]] || return 1
+  [[ -z "$by8" ]] || return 0  # the one topic of those 8 hex is another
+  spl_spawn_links_held "$1"
+  case $? in 0) return 1 ;; 1) return 0 ;; *) return 2 ;; esac
+}
+
+# 0 when the hub serves a message of the full uuid ID (spool tail --url
+# through this machine's desk), 1 when it answers it serves none, 2: no
+# readable answer.
+spl_spawn_links_held() {  # ID
+  local out rc=0
+  if [[ -n "${SPAWN_LINKS_TAIL_CMD:-}" ]]; then out="$($SPAWN_LINKS_TAIL_CMD "$1" 2>&1)" || rc=$?
+  else out="$(spl_lane_spool tail --url "$1" --json 2>&1)" || rc=$?; fi
+  if (( rc == 0 )) && [[ "$out" == *"\"task_id\":\"$1\""* ]]; then return 0; fi
+  if (( rc != 0 )) && [[ "$out" == *"no messages visible"* ]]; then return 1; fi
+  return 2
 }
 
 # The full id the hub's archive read names for T, "" for none; rc 1: no

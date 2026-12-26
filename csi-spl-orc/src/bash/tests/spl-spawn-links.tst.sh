@@ -19,6 +19,11 @@
 #      no discussion: refused by name, or passed over for a live one; its 8-hex
 #      read unanswered: taken, one WARN. RED CONTROL: a hub that names no
 #      topic at all is not judged, and the same uuid is linked
+#   9. two topics share the 8 hex, which so answer none (SPL-9651): the hub's
+#      messages of the id tell: one of them is linked, neither is refused, an
+#      unread messages read takes it with one WARN, a version-5 id is not
+#      judged. RED CONTROL: the id is linked only because its messages read
+#      answers; before SPL-9651 it was refused
 #   6. RED CONTROL: with the archive read answering "live" case 2 is linked,
 #      so the refusal is that read's
 #------------------------------------------------------------------------------
@@ -32,6 +37,7 @@ mkdir -p "$T/bin" "$T/spool/asks"
 LIVE=11111111-0000-4000-8000-000000000001 LIVE2=22222222-0000-4000-8000-000000000002
 DEAD=dddddddd-0000-4000-8000-00000000000d BACKLOG=bbbbbbbb-0000-4000-8000-00000000000b UNREAD=eeeeeeee-0000-4000-8000-00000000000e
 NONE=99999999-0000-4000-8000-000000000099 HALF=77777777-0000-4000-8000-000000000077
+TWIN=d50ef410-8a06-42a2-957f-9b341dbc1ad9 TWINX=d50ef410-0000-4000-8000-0000000000ff TWINU=d50ef410-1111-4000-8000-000000000011 TWIN5=d50ef410-2222-5000-8000-000000000022
 cat >"$T/bin/archived" <<STUB
 #!/usr/bin/env bash
 [ -z "\${ALL_LIVE:-}" ] || { echo '{"lanes":[]}'; exit 0; }
@@ -49,6 +55,14 @@ cat >"$T/bin/issue" <<STUB
 #!/usr/bin/env bash
 echo '{"key":"'"\$1"'","default_discussion":"$BACKLOG","discussions":[{"task_id":"$BACKLOG"}'"\$([ "\$1" != SPL-2 ] || echo ',{"task_id":"$LIVE2"}')"']}'
 STUB
+cat >"$T/bin/tail" <<STUB
+#!/usr/bin/env bash
+case "\$1" in
+  $TWIN|$TWIN5) [ -n "\${TAIL_NONE:-}" ] || { echo '{"body":"x","task_id":"'"\$1"'"}'; exit 0; } ;;
+  $TWINU) echo 'hub: 503'; exit 1 ;;
+esac
+echo "spool: topic \$1: no messages visible to box b in workspace w"; exit 1
+STUB
 chmod +x "$T/bin"/*
 ask() { printf '{"ask_id":"%s","kind":"task","role":"orch","from":"c-002@b","topic":"%s","summary":"s","state":"queued","placement":"%s","discussion":"%s","issue_key":"%s"}' "$@"; }
 A1=a1a1a1a1-0000-4000-8000-000000000001 A2=a2a2a2a2-0000-4000-8000-000000000002 A3=a3a3a3a3-0000-4000-8000-000000000003
@@ -56,7 +70,7 @@ printf '[%s,%s,%s]' "$(ask "$A1" dispatch-x claude:one "$LIVE" SPL-1)" "$(ask "$
 on() {  # SNIPPET [VAR=..]
   local s="$1"; shift
   env -u LINKS_BRIEF -u ASK_ID PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$T/spool" SPOOL_TEST=1 T="$T" \
-    SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived" SPAWN_DISCUSSION_ISSUE_CMD="$T/bin/issue" "$@" bash -c '
+    SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived" SPAWN_DISCUSSION_ISSUE_CMD="$T/bin/issue" SPAWN_LINKS_TAIL_CMD="$T/bin/tail" "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
     for f in spl-lane-map spl-asks-open spl-spawn-queue spl-spawn-enqueue spl-spawn-claim spl-spawn-place spl-spawn-links; do source "$PROJ_PATH/src/bash/run/$f.func.sh"; done
@@ -113,6 +127,14 @@ gate RID="$A2" RB="$(b unknown "Issue: SPL-1"$'\n'"Topic: $NONE")" RP=claude:two
 links LINKS_TOPIC="$HALF" LINKS_ISSUE=SPL-1; is "8. its 8-hex read unanswered: taken" 0 "links ok discussion=$HALF issue=SPL-1"
 grep -q "^WARN the archive state of discussion $HALF could not be read" <<<"$out" && pass "8. ... with one WARN" || fail "8. WARN: $out"
 links LINKS_TOPIC="$NONE" LINKS_ISSUE=SPL-1 OLD_HUB=1; is "8. RED CONTROL: a hub that names no topic does not judge it: linked" 0 "links ok discussion=$NONE issue=SPL-1"
+
+links LINKS_TOPIC="$TWIN" LINKS_ISSUE=SPL-1; is "9. a live id whose 8 hex another topic shares: linked" 0 "links ok discussion=$TWIN issue=SPL-1"
+links LINKS_TOPIC="$TWINX" LINKS_ISSUE=SPL-1; is "9. ... an id of those 8 hex with no message: refused" 3 "links refused no live discussion: no hub discussion: $TWINX (the caller);*"
+gate RID="$A2" RB="$(b twin "Issue: SPL-1"$'\n'"Topic: $TWIN")" RP=claude:two; is "9. ... and the enqueue takes the live one" 0 "disc=$TWIN*"
+links LINKS_TOPIC="$TWINU" LINKS_ISSUE=SPL-1; is "9. ... its messages read unanswered: taken" 0 "links ok discussion=$TWINU issue=SPL-1"
+grep -q "^WARN the archive state of discussion $TWINU could not be read" <<<"$out" && pass "9. ... with one WARN" || fail "9. WARN: $out"
+links LINKS_TOPIC="$TWIN5" LINKS_ISSUE=SPL-1 TAIL_NONE=1; is "9. a version-5 id is not judged: linked" 0 "links ok discussion=$TWIN5 issue=SPL-1"
+links LINKS_TOPIC="$TWIN" LINKS_ISSUE=SPL-1 TAIL_NONE=1; is "9. RED CONTROL: its messages read answering none refuses the same id" 3 "links refused no live discussion: no hub discussion: $TWIN (the caller);*"
 
 nl() { out="$(on 'spl_spawn_place_hand() { echo "HAND $1 $3"; }; spl_spawn_place_not_launched h@b "{\"ask_id\":\"a1a1a1a1-x\"}" "$RC" "spawn-window: REFUSED one: no issue: x; nothing was spawned"' "$@")"; rc=$?; line="$out"; }
 nl RC=20; is "7. exit 20: the holder gets the row and the reason, no retry" 0 "HAND h@b lane refused, no issue: x"

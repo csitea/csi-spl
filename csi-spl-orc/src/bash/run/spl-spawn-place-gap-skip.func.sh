@@ -20,7 +20,7 @@
 # 0 when the gap hold WHY is skipped, the row to take in SPAWN_PLACE_GAP_PICK.
 # The pick is the band's own over all ROWS, so the order does not change: an
 # ordinary, flagged or blocker author row the band takes first waits, and the
-# rows behind it too. A last launch that failed or named no lane (no
+# rows behind it too. A last launch whose result is not known (no
 # .place.agent newer than .place.last) is never skipped: its row would be
 # retried every tick.
 spl_spawn_place_gap_skip() {  # HEAD ROWS WHY
@@ -74,18 +74,20 @@ spl_spawn_place_gap_skip_min() {
 
 # The box ROW's launch goes to: the box a hold set (_b), else its pin (a home
 # placer: this box), else the load pick as the launcher asks it for this vendor
-# (agy: with no vendor, as spl_spawn_place_pin_seat_full). 1: no box takes it.
+# (agy: with no vendor, as spl_spawn_place_pin_seat_full), the boxes it stays
+# off (_x, SPL-9542) left out. 1: no box takes it.
 spl_spawn_place_gap_box() {  # ROW
-  local place box kind seat=0
+  local place box kind seat=0 off
+  off="$(spl_spawn_place_failed_boxes "$1")"
   box="$(jq -r '._b // ""' <<<"$1")"
   place="$(jq -r '.placement // ""' <<<"$1")"
   if [[ -z "$box" ]]; then spl_spawn_place_pin_r "${place#*:}"; box="$REPLY"; fi
   if [[ -z "$box" ]]; then
     kind="${place%%:*}"; [[ "$kind" != agy ]] || kind=""
     [[ "$(spl_spawn_place_seats "[$1]")" == '[]' ]] || seat=1
-    box="$(BOX_PICK_KIND="$kind" BOX_PICK_REVIEW_SEAT="$seat" spl_spawn_place_pick)"; box="${box%% *}"
+    box="$(SPAWN_PLACE_LEAVE_OUT="$off" BOX_PICK_KIND="$kind" BOX_PICK_REVIEW_SEAT="$seat" spl_spawn_place_pick)"; box="${box%% *}"
   fi
-  [[ "$box" =~ ^[a-z0-9][a-z0-9-]{0,31}$ && "$box" != hold && "$box" != nokind ]] || return 1
+  [[ "$box" =~ ^[a-z0-9][a-z0-9-]{0,31}$ && "$box" != hold && "$box" != nokind && " $off " != *" $box "* ]] || return 1
   printf '%s' "$box"
 }
 

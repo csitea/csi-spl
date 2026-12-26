@@ -298,8 +298,8 @@ printf 'brief text\n%s\n' "$ES" >"$T/briefs/grok-head.md"
 # spawn-remote exit 5) HOLDS like a full box: no gap slot, the next row in the
 # same tick, the pinned row queued, one log line a tick, no blocker. Before,
 # each failure re-armed the gap and the row was picked first again: 4 h with
-# nothing placed, 2026-11-07. CONTROL: another exit 8 (the box refused) still
-# fails as before, gap armed and the holder told.
+# nothing placed, 2026-11-07. CONTROL: another exit 8 (the box refused) is a
+# failure, the holder told; it started nothing, so it burns no gap (SPL-9542).
 D1=9c9c9c9c-0000-4000-8000-000000000001; D2=9d9d9d9d-0000-4000-8000-000000000002
 D3=9e9e9e9e-0000-4000-8000-000000000003; D4=9f9f9f9f-0000-4000-8000-000000000004
 D5=90909090-0000-4000-8000-000000000005; D6=91919191-0000-4000-8000-000000000006
@@ -342,8 +342,8 @@ sed -i "/$D6/d" "$T/pc/spool/asks/bypass.tsv"
 HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$D6" --by c-001@box-desk --reason "placed: c-499@box-desk" >/dev/null
 rm -f "$T/pc/spool/asks/.place.last"; : >"$T/send.log"
 out="$(dark_tick LAUNCH_DARK_SLUG= LAUNCH_RC=8 "LAUNCH_ERR=spawn-window: the spawn on SPAWN_BOX=sat did not start (spawn-remote exit 4)")"
-[[ -e "$T/pc/spool/asks/.place.last" ]] && grep -q "the launch of claude:dark-pin failed (exit 8)" <<<"$out" && grep -q "ask ${D1:0:8} (claude:dark-pin) failed" "$T/send.log" &&
-  pass "12d. CONTROL: a box that refused (remote exit 4) still fails: gap armed, the holder told" ||
+[[ ! -e "$T/pc/spool/asks/.place.last" ]] && grep -q "the launch of claude:dark-pin failed (exit 8)" <<<"$out" && grep -q "ask ${D1:0:8} (claude:dark-pin) failed" "$T/send.log" &&
+  pass "12d. CONTROL: a box that refused (remote exit 4) still fails, the holder told; nothing was started, so no gap (SPL-9542)" ||
   fail "12d. control: $out | $(sends)"
 for i in $(qids); do HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$i" --by c-001@box-desk --reason "placed: c-499@box-desk" >/dev/null; done
 

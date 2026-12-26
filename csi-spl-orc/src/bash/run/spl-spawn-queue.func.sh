@@ -480,12 +480,13 @@ spl_spawn_q_p1_review_pass() {  # ROW
 # not startable, nothing for every other: "agy" (agy out of quota, its
 # program or login missing, on any box or the target box), "vendor quota"
 # (a pinned box past its vendor's weekly mark), "box cordoned", "silent
-# box". A room hold ("no room: ", gap 4) is everyone's, never the row's.
+# box", "failed start" (no box takes it for some minutes). A room hold ("no room: ", gap 4) is everyone's, never the row's.
 spl_spawn_q_p1_hold_class() {  # WHY
   case "$1" in
     "no room: "*) ;;
     *CORDONED*) echo "box cordoned" ;;
     *"no reply from "*) echo "silent box" ;;
+    "its start failed on "*) echo "failed start" ;;  # SPL-9542
     "placed as agy, and "*|*"stays cross-vendor (SPL-2942), and "*|*"agy on "*" quota limit"*|*"agy is out of quota"*|*"agy program or its login is missing"*) echo "agy" ;;
     *" weekly "*"not picked"*) echo "vendor quota" ;;
   esac

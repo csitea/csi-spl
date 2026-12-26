@@ -123,7 +123,11 @@
 # @description         a HOLD puts .place.last back as it was (SPL-4265),
 # @description         and the tick takes the next row the placer can
 # @description         launch, the held one keeping its place, up to
-# @description         SPAWN_PLACE_HOLD_TRIES rows a tick. A box that never
+# @description         SPAWN_PLACE_HOLD_TRIES rows a tick. A failure whose exit
+# @description         code says nothing was started burns none either, and its
+# @description         row goes to another box first (SPL-9542, spec 157 4.14,
+# @description         spl-spawn-place-failed.func.sh); one whose result is not
+# @description         known holds the gap. A box that never
 # @description         answers a launch pinned to it (spawn-window exit 8 on
 # @description         spawn-remote exit 5) holds the same way (SPL-5143):
 # @description         the box is tried again once per
@@ -354,6 +358,7 @@
 # @param SPAWN_PREEMPT (optional) - dry (default, until the owner turns it live; the resume, row B16c, re-queues a paused lane): only names the victim; live: a priority 1 head on a window-ceiling or load hold pauses one priority 2..5 lane of this box (spec 150 3.4.1, row B16b); off: neither
 # @param SPAWN_PREEMPT_COOLDOWN_MIN (optional) - minutes a resumed lane (<spool>/<id>/lifetime/resumed, written by the resume, row B16c) cannot be paused again, default 5; one priority 1 ask pauses at most one lane, ever
 # @param SPAWN_PLACE_HOLD_TRIES (optional) - rows one tick tries while the launcher answers HOLD (SPL-4265), default 5
+# @param SPAWN_PLACE_FAIL_RETRY_MIN (optional) - minutes a row stays off the box its start failed on (SPL-9542), default 10
 # @param SPAWN_PLACE_DARK_RETRY_MIN (optional) - minutes before a box that gave no reply is tried again (SPL-5143), default 30
 # @param SPAWN_PLACE_DARK_ALARM_MIN (optional) - minutes a row waits on a silent box before its one blocker to the holder (SPL-5143), default 120
 # @param SPAWN_PLACE_HOME (optional) - 0: a box that does not hold the orch role places nothing (before SPL-7310); default 1, it places the rows queued from it whose brief is only there (the home placer)
@@ -409,6 +414,7 @@ declare -F spl_spawn_place_gap_skip >/dev/null ||
 declare -F spl_spawn_place_fill >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-fill.func.sh"
 declare -F spl_spawn_place_flight_left >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-flight.func.sh"
+declare -F spl_spawn_place_failed_hold >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-failed.func.sh"
 declare -F spl_spawn_place_acked_free >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-acked.func.sh"
 
@@ -547,6 +553,7 @@ spl_spawn_place_tick() {  # HOLDER [home]
   rows="$(spl_spawn_place_agy_box_hold "$rows")"
   rows="$(spl_spawn_place_full_hold "$rows")"
   rows="$(spl_spawn_place_dark_hold "$rows")"
+  rows="$(spl_spawn_place_failed_hold "$rows")"
   rows="$(spl_spawn_place_after_hold "$rows" "$marked")"
   spl_spawn_place_fill_keep "$all" "$rows"
   spl_spawn_place_tick_start "$holder" "$home" "$all" "$rows"
@@ -611,15 +618,19 @@ spl_spawn_place_room_wait() {  # ASK_ID WHY
 # 4. Takes HEAD; while the launcher answers HOLD (10), the next row of LINE
 # the placer can launch, up to SPAWN_PLACE_HOLD_TRIES rows. A held row keeps
 # its place. Before, one held grok head stopped 40 rows on sat for over an
-# hour (2026-10-29, SPL-4265).
+# hour (2026-10-29, SPL-4265). A row whose start failed with nothing started
+# (SPAWN_PLACE_FAILED_ASK) stays in LINE for another box; a row the fill or the
+# gap skip named for one box does not, the next step of the run judges it.
 spl_spawn_place_take_next() {  # HOLDER HEAD LINE
   local head="$2" rows="$3" n=1 rc
   while :; do
-    rc=0
+    rc=0 SPAWN_PLACE_FAILED_ASK=""
     spl_spawn_place_take "$1" "$(jq -c 'del(._l, ._h, ._k, ._r, ._d)' <<<"$head")" || rc=$?
     (( rc == 10 && n < ${SPAWN_PLACE_HOLD_TRIES:-5} )) || return 0
-    rows="$(jq -c --arg i "$(jq -r '.ask_id' <<<"$head")" '[.[] | select(._l and .ask_id != $i)]' <<<"$rows")"
+    [[ -z "$SPAWN_PLACE_FAILED_ASK" || -z "${SPAWN_PLACE_GAP_PICK:-}" ]] || return 0
+    rows="$(jq -c --arg i "$(jq -r '.ask_id' <<<"$head")" --arg f "$SPAWN_PLACE_FAILED_ASK" '[.[] | select(._l and (.ask_id != $i or $i == $f))]' <<<"$rows")"
     rows="$(spl_spawn_place_dark_hold "$rows")"
+    rows="$(spl_spawn_place_failed_hold "$rows")"
     head="$(jq -c '.[0] // empty' <<<"$rows")"
     [[ -n "$head" ]] || return 0
     head="$(spl_spawn_place_band "$head" "$rows" "$1")"
@@ -1764,10 +1775,12 @@ spl_spawn_place_full_here() {
 # another box: REPLY = the box spl_spawn_place_gap_box names for it (its hold
 # box, its pin, else the pick for its vendor, this box left out); 1 when that
 # is this box or no box: the row is held, the next one goes. Not full: 0, REPLY "".
+# The same for a row that stays off a box (_x, SPL-9542): the box is named here,
+# never left to the launcher's own pick.
 spl_spawn_place_full_box() {  # ROW
   REPLY=""
-  [[ -n "${SPAWN_PLACE_FULL_HERE:-}" ]] || return 0
-  REPLY="$(spl_spawn_place_gap_box "$1")" && [[ "$REPLY" != "$SPAWN_PLACE_FULL_HERE" ]] && return 0
+  [[ -n "${SPAWN_PLACE_FULL_HERE:-}" || "$1" == *'"_x"'* ]] || return 0
+  REPLY="$(spl_spawn_place_gap_box "$1")" && [[ "$REPLY" != "${SPAWN_PLACE_FULL_HERE:-}" ]] && return 0
   REPLY=""; return 1
 }
 
@@ -1872,8 +1885,10 @@ spl_spawn_place_preempt() {  # HEAD WHY [HOLDER]
 # holds. It ends SPAWN_PLACE_GAP_FLOOR_MIN (3) after the launch once the
 # placed lane (<asks dir>/.place.agent, written by its launch) shows progress
 # since the launch (spl_spawn_place_progress), else at SPAWN_PLACE_GAP_MIN
-# (10). No progress signal at all, or a failed launch (no .place.agent newer
-# than .place.last), holds to the ceiling. The floor line names the placed
+# (10). No progress signal at all, or a failed launch whose result is not known
+# (no .place.agent newer than .place.last; SPL-9542: one that certainly started
+# nothing put .place.last back), holds to the ceiling, the line naming that ask,
+# its box and exit code (spl_spawn_place_failed_last). The floor line names the placed
 # lane too (SPL-8608), so do_spl_spawn_place_gap_report splits every gap
 # minute by the box the lane went to. The floor follows the placed lane's box
 # cordon when that is shorter (SPL-8828, spl_spawn_place_cordon_floor).
@@ -1881,7 +1896,7 @@ spl_spawn_place_preempt() {  # HEAD WHY [HOLDER]
 # spl_spawn_place_gap_skip).
 spl_spawn_place_gap_hold() {
   local d last now agent="" ceil=$(( ${SPAWN_PLACE_GAP_MIN:-10} * 60 )) floor=$(( ${SPAWN_PLACE_GAP_FLOOR_MIN:-3} * 60 ))
-  local fmin="${SPAWN_PLACE_GAP_FLOOR_MIN:-3}" fwhy="" cmin
+  local fmin="${SPAWN_PLACE_GAP_FLOOR_MIN:-3}" fwhy="" cmin fail=""
   d="$(spool_asks_dir)"; now="$(date +%s)"
   last="$(stat -c %Y "$d/.place.last" 2>/dev/null || echo 0)"
   (( now - last >= ceil )) && return 1
@@ -1889,12 +1904,15 @@ spl_spawn_place_gap_hold() {
   if (( $(stat -c %Y "$d/.place.agent" 2>/dev/null || echo 0) >= last )); then
     agent="$(head -1 "$d/.place.agent" 2>/dev/null)"
     [[ "$agent" =~ ^${SPOOL_AGENT_ID_NEW_RX}(@[a-z0-9-]+)?$ ]] || agent=""
+  else
+    fail="$(spl_spawn_place_failed_last "$last")"
   fi
   if [[ -n "$agent" ]] && cmin="$(spl_spawn_place_cordon_floor "$agent" "$last")" && (( cmin * 60 < floor )); then
     floor=$(( cmin * 60 )); fmin="$cmin"; fwhy=" of the cordon on ${agent#*@}"
   fi
-  (( now - last < floor )) && { printf 'the last placement started under %s min ago (the floor)%s, its lane %s' "$fmin" "$fwhy" "${agent:-unknown}"; return 0; }
+  (( now - last < floor )) && { printf 'the last placement started under %s min ago (the floor)%s, %s' "$fmin" "$fwhy" "${fail:+its launch failed: }${fail:-its lane ${agent:-unknown}}"; return 0; }
   [[ -n "$agent" ]] && spl_spawn_place_progress "$agent" "$last" && return 1
+  [[ -z "$fail" ]] || { printf 'the last placement started under %s min ago and its launch failed: %s' "${SPAWN_PLACE_GAP_MIN:-10}" "$fail"; return 0; }
   printf 'the last placement started under %s min ago and %s has no heartbeat or token-burn progress since' "${SPAWN_PLACE_GAP_MIN:-10}" "${agent:-its lane}"
   return 0
 }
@@ -2008,16 +2026,18 @@ spl_spawn_place_pick() {
 # takes about 12 s, so one run of the placer (SPAWN_PLACE_RUN_DIR, SPL-9542)
 # asks it once per vendor, seat, mark and full box; SPAWN_PLACE_PICK_FRESH=1
 # (the last look before a launch) asks again and renews that answer.
+# SPAWN_PLACE_LEAVE_OUT: more boxes left out, those a row stays off (SPL-9542).
 spl_spawn_place_pick_out() {
-  local f="" out
+  local f="" out full="${SPAWN_PLACE_FULL_HERE:-}"
+  full+="${SPAWN_PLACE_LEAVE_OUT:+${full:+ }$SPAWN_PLACE_LEAVE_OUT}"
   [[ -z "${SPAWN_PLACE_RUN_DIR:-}" ]] ||
-    f="$SPAWN_PLACE_RUN_DIR/pick:${BOX_PICK_KIND:-}:${BOX_PICK_REVIEW_SEAT:-0}:${BOX_PICK_OVERFLOW:-}:${SPAWN_PLACE_FULL_HERE:-}"
+    f="$SPAWN_PLACE_RUN_DIR/pick:${BOX_PICK_KIND:-}:${BOX_PICK_REVIEW_SEAT:-0}:${BOX_PICK_OVERFLOW:-}:$full"
   if [[ -s "$f" && -z "${SPAWN_PLACE_PICK_FRESH:-}" ]]; then cat "$f"; return 0; fi
   if [[ -n "${SPAWN_PLACE_PICK_CMD:-}" ]]; then
     # shellcheck disable=SC2086 # a command line, split on purpose
-    out="$(BOX_PICK_FULL="${SPAWN_PLACE_FULL_HERE:-}" $SPAWN_PLACE_PICK_CMD 2>&1)"
+    out="$(BOX_PICK_FULL="$full" $SPAWN_PLACE_PICK_CMD 2>&1)"
   else
-    out="$(BOX_PICK_FULL="${SPAWN_PLACE_FULL_HERE:-}" timeout "${SPAWN_PLACE_TIMEOUT:-60}" bash "$PROJ_PATH/run" -a do_spl_box_pick 2>&1)"
+    out="$(BOX_PICK_FULL="$full" timeout "${SPAWN_PLACE_TIMEOUT:-60}" bash "$PROJ_PATH/run" -a do_spl_box_pick 2>&1)"
   fi
   # an answer with no pick line (a timeout) is not kept
   [[ -z "$f" ]] || { if grep -q '^pick=' <<<"$out"; then printf '%s\n' "$out" >"$f"; else rm -f "$f"; fi; }
@@ -2219,7 +2239,7 @@ spl_spawn_place_take() {  # HOLDER HEAD
   [[ "$(spl_spawn_place_paused_hold "[$2]" take)" != "[]" ]] || return 10
   id="$(jq -r '.ask_id' <<<"$2")"
   spl_spawn_place_full_box "$2" ||
-    { do_log "INFO ask ${id:0:8} waits: $SPAWN_PLACE_FULL_HERE is at its agent window ceiling and no other box takes this row (SPL-9352)"; return 10; }
+    { do_log "INFO ask ${id:0:8} waits: ${SPAWN_PLACE_FULL_HERE:+$SPAWN_PLACE_FULL_HERE is at its agent window ceiling and }no other box takes this row (SPL-9352$(sed 's/..*/; it stays off &, SPL-9542/' <<<"$(spl_spawn_place_failed_boxes "$2")"))"; return 10; }
   local full_box="$REPLY"
   place="$(jq -r '.placement // ""' <<<"$2")"
   mapfile -t ps < <(spl_spawn_place_slug "${place#*:}")
@@ -3747,10 +3767,11 @@ spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN] [TRIED]
 # 4a. What follows a launch, once the launcher of FLIGHT ended: at once, or for
 # a start on another box when a later step lands it (SPL-9542).
 spl_spawn_place_landed() {  # FLIGHT
-  local fly="$1" holder id out err rc agent why nxt seat SPAWN_PLACE_READ
+  local fly="$1" holder id out err rc agent why nxt seat failed SPAWN_PLACE_READ
   local -a a=(); mapfile -d '' -t a <"$fly/args"
   seat="${a[0]}" SPAWN_PLACE_READ="${a[1]}"; set -- "${a[@]:2}"
   holder="$1" id="$(jq -r '.ask_id' <<<"$2")" err="$fly/err" rc="$(cat "$fly/rc" 2>/dev/null || echo 1)"
+  failed="$(spl_spawn_place_failed_kind "$rc" "$err")"
   out="$(<"$fly/out")"$'\n'"$(awk '(/ carries issue / && !c++) || (/load target: / && !l++)' "$err")"$'\n'"$(tail -3 "$err")"; rm -rf "${fly:?}"
   # the id letters every launcher mints, from their one home (SPL-5470: o- was missing)
   [[ -n "${SPOOL_AGENT_ID_NEW_RX:-}" ]] || source "$PROJ_PATH/src/bash/features/spawn-agents/lib/spool-env.inc.sh"
@@ -3758,7 +3779,7 @@ spl_spawn_place_landed() {  # FLIGHT
   if (( rc == 0 )) && [[ -n "$agent" ]]; then
     [[ "$agent" == *@* ]] || agent="$agent@$ASKS_BOX"
     printf '%s\n' "$agent" >"$(spool_asks_dir)/.place.agent"; spl_spawn_place_launch_note "$id" "$agent" "$out"
-    spl_spawn_place_gap_arm; spl_spawn_place_wait "$id" ""; spl_spawn_place_dark_clear "${6:-}"
+    spl_spawn_place_gap_arm; spl_spawn_place_wait "$id" ""; spl_spawn_place_dark_clear "${6:-}"; spl_spawn_place_failed_clear "$id" "${agent#*@}"
     spl_spawn_placed_close "$id" "$holder" "$agent"
     declare -F spl_review_notify_placed >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-review-notify.func.sh"
     spl_review_notify_placed "$holder" "$agent" "$4" "$5"
@@ -3788,8 +3809,8 @@ spl_spawn_place_landed() {  # FLIGHT
     do_log "INFO hold: ask ${id:0:8}: no box to start $3 on: $why; it stays queued, the next row goes this tick"
     return 10
   fi
-  spl_spawn_place_stopped_note "$id" "$out"; do_log "WARN ask ${id:0:8}: the launch of $3:$4 failed (exit $rc): back in line"
-  spl_spawn_q_send "$holder" "$holder" blocker spawn-queue "**SPAWN QUEUE: the launch of ask ${id:0:8} ($3:$4) failed** (spawn-window exit $rc); it is back at position 1 and the placer retries it in ${SPAWN_PLACE_GAP_MIN:-10} min. Last lines: $(tail -3 <<<"$out" | tr '\n' ' ' | cut -c1-400)" || true
+  spl_spawn_place_stopped_note "$id" "$out"
+  spl_spawn_place_failed "$holder" "$id" "$rc" "$3:$4" "${6:-}" "$failed" "$out"
 }
 
 # 0 when PICK (spl_spawn_place_pick's answer) names a box that is not this

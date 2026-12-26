@@ -43,7 +43,8 @@ spl_spawn_place_fill_cnf() {
 }
 
 # One run of the placer: the tick, then again after each start, or after a row
-# the launcher held (that row is left out), until starts_per_tick lanes
+# the launcher held (that row is left out; one whose start failed only on that
+# box, spl_spawn_place_failed_hold), until starts_per_tick lanes
 # started or no box is left to fill. The first tick is the placer's own; each
 # later start (spl_spawn_place_fill_next) goes only to a box the fill names
 # (SPAWN_PLACE_FILL_MORE). SPAWN_PLACE_RUN_DIR keeps the run's box picks and
@@ -61,7 +62,8 @@ spl_spawn_place_fill_ticks() {  # HOLDER [home]
     "$step" "$@"
     if (( SPAWN_PLACE_FILL_STARTS == n )); then
       [[ -n "$SPAWN_PLACE_FILL_ROW" ]] || break
-      SPAWN_PLACE_FILL_SKIP="$(jq -c --arg i "$SPAWN_PLACE_FILL_ROW" '. + [$i]' <<<"$SPAWN_PLACE_FILL_SKIP")"
+      # SPL-9542: a start that failed with nothing started goes on to another box
+      [[ "${SPAWN_PLACE_FAILED_ASK:-}" == "$SPAWN_PLACE_FILL_ROW" ]] || SPAWN_PLACE_FILL_SKIP="$(jq -c --arg i "$SPAWN_PLACE_FILL_ROW" '. + [$i]' <<<"$SPAWN_PLACE_FILL_SKIP")"
     fi
     (( SPAWN_PLACE_FILL_STARTS < max )) && spl_spawn_place_fill_any || break
     SPAWN_PLACE_FILL_MORE=1 step=spl_spawn_place_fill_next
@@ -107,6 +109,7 @@ spl_spawn_place_fill_next() {  # HOLDER [home]
   rows="$(spl_spawn_place_p1_hold "$all" "$rows")"
   rows="$(spl_spawn_place_work_window_hold "$rows")"
   rows="$(spl_spawn_place_dark_hold "$rows")"
+  rows="$(spl_spawn_place_failed_hold "$rows")"
   spl_spawn_place_tick_start "$1" "${2:-}" "$all" "$rows"
 }
 
@@ -188,15 +191,15 @@ spl_spawn_place_fill() {  # HEAD ROWS WHY
 
 # The band's own pick and the box under its band it starts on (_b): its hold
 # box or its pin, else the load pick's box, else the next one that passes. A
-# last launch that failed or named no lane keeps its gap, as in the gap skip.
+# last launch whose result is not known keeps its gap, as in the gap skip.
 spl_spawn_place_fill_pick() {  # HEAD ROWS
-  local d last n rows head pick place box kind seat=0 boxes
+  local d last n rows head pick place box kind seat=0 boxes off
   [[ "${SPAWN_PLACE_FILL_CNF[starts_per_tick]:-0}" != 0 ]] || return 1
   n="$(spl_spawn_place_windows)"
   [[ "$n" =~ ^[0-9]+$ ]] && (( n < ${SPOOL_AGENT_CEILING:-40} )) || { SPAWN_PLACE_FILL_WHY="agent windows ${n:-unknown}, the ceiling is ${SPOOL_AGENT_CEILING:-40}"; return 1; }
   d="$(spool_asks_dir)"; last="$(stat -c %Y "$d/.place.last" 2>/dev/null || echo 0)"
   (( $(date +%s) - last >= ${SPAWN_PLACE_GAP_MIN:-10} * 60 || $(stat -c %Y "$d/.place.agent" 2>/dev/null || echo 0) >= last )) ||
-    { SPAWN_PLACE_FILL_WHY="the last launch failed or named no lane: its gap holds"; return 1; }
+    { SPAWN_PLACE_FILL_WHY="the last launch failed or named no lane$(spl_spawn_place_failed_last "$last" | sed 's/^/, /'): its gap holds"; return 1; }
   rows="$(jq -c --argjson s "${SPAWN_PLACE_FILL_SKIP:-[]}" '[.[] | select(.ask_id as $i | $s | index($i) | not)]' <<<"$2")"
   head="$(jq -c --argjson h "$1" 'if any(.[]; .ask_id == $h.ask_id) then $h else .[0] // empty end' <<<"$rows")"
   [[ -n "$head" ]] && pick="$(spl_spawn_place_fill_look "$head" "$rows")" && jq -e '.state == "queued" and ._l' >/dev/null <<<"$pick" ||
@@ -204,13 +207,14 @@ spl_spawn_place_fill_pick() {  # HEAD ROWS
   place="$(jq -r '.placement // ""' <<<"$pick")"
   box="$(jq -r '._b // ""' <<<"$pick")"
   [[ -n "$box" ]] || { spl_spawn_place_pin_r "${place#*:}"; box="$REPLY"; }
+  off="$(spl_spawn_place_failed_boxes "$pick")"
   kind="${place%%:*}"; [[ "$kind" != agy ]] || kind=""
   [[ "$(spl_spawn_place_seats "[$pick]")" == '[]' ]] || seat=1
   SPAWN_PLACE_FILL_OUT="$(BOX_PICK_KIND="$kind" BOX_PICK_REVIEW_SEAT="$seat" spl_spawn_place_pick_out)"
   SPAWN_PLACE_FILL_WHY="the next row, ask $(jq -r '.ask_id[0:8]' <<<"$pick"), goes to ${box:-another box}"
   mapfile -t boxes < <(spl_spawn_place_fill_boxes "$SPAWN_PLACE_FILL_OUT")
   for n in "${boxes[@]}"; do
-    [[ -z "$box" || "$n" == "$box" ]] || continue
+    [[ ( -z "$box" || "$n" == "$box" ) && " $off " != *" $n "* ]] || continue
     spl_spawn_place_fill_judge "$n" "$SPAWN_PLACE_FILL_OUT" && spl_spawn_place_fill_lift "$n" || continue
     SPAWN_PLACE_FILL_ROW="$(jq -r '.ask_id' <<<"$pick")" SPAWN_PLACE_FILL_NOW="$n"
     # shellcheck disable=SC2034 # read by spl_spawn_place_tick

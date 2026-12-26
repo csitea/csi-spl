@@ -38,7 +38,7 @@ func TestFleetLanePaused(t *testing.T) {
 	}
 	live := uid.New()
 	lobbyTopic(t, r.e, r.op, live, "## Still talking\n\nlive")
-	laneAt(t, r.fleetTokensRig, "c-601", "box-a", r.opTopic, "", now)
+	laneAt(t, r.fleetTokensRig, "c-601", "box-a", r.opTopic, "OPS-7", now) // another prefix's key: never held
 	laneAt(t, r.fleetTokensRig, "c-602", "box-a", r.t1, store.IssueKey(prefix, held.Number), now)
 	laneAt(t, r.fleetTokensRig, "c-603", "box-b", r.t1, "SPL-999", now)
 	laneAt(t, r.fleetTokensRig, "c-604", "box-a", live, "", now)

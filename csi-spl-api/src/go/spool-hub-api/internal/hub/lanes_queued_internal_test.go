@@ -16,3 +16,18 @@ func TestQueuedRowPrioLock(t *testing.T) {
 		}
 	}
 }
+
+// C189, the row alone: a live lane with no discussion is locked for that
+// reason. Its point is the missing link, so it keeps store.LaneUnknown, as an
+// old row does; an open lane is no longer put so (SPL-9351). RED CONTROL:
+// without liveDiscussion's Discussion == "" branch it says other_workspace.
+func TestLiveRowPrioLock(t *testing.T) {
+	titles := map[string]store.DiscussionState{"d1": {}}
+	for topic, want := range map[string]string{store.LaneUnknown: queuedPrioLockNoDiscussion,
+		"d1": queuedPrioLockOperator, "d2": queuedPrioLockElsewhere} {
+		v := fleetLaneViewJSON{AgentID: "c-663"}
+		if liveDiscussion(&v, store.FleetLane{Topic: topic}, titles); v.PrioLock != want {
+			t.Errorf("C189 topic %q: lock %q, want %q", topic, v.PrioLock, want)
+		}
+	}
+}

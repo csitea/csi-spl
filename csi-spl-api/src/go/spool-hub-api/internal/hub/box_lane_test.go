@@ -42,12 +42,12 @@ func TestBoxFleetLaneMap(t *testing.T) {
 		t.Fatalf("empty map: %+v", got)
 	}
 	got := laneCall(t, home, action.LaneArgs{Fleet: "main", Agent: "CLE-77920", Box: "box-b", Repo: "csi-spl",
-		Branch: "CLE-77920-lane-map", Scope: "lane map", Files: []string{"csi-spl-orc/src/bash/run/spl-lane-map.func.sh"}, Topic: "t-1", Issue: "SPL-1"})
+		Branch: "CLE-77920-lane-map", Scope: "lane map", Files: []string{"csi-spl-orc/src/bash/run/spl-lane-map.func.sh"}, Topic: laneDisc1, Issue: "SPL-1"})
 	if len(got.Lanes) != 1 || got.Lanes[0].State != "live" || got.Lanes[0].WriterBox != "box-b" {
 		t.Fatalf("home put (state defaults to live, box from the session): %+v", got)
 	}
 	laneCall(t, sat, action.LaneArgs{Fleet: "main", Agent: "CLE-100001", Box: "box-c", Repo: "csi-spl",
-		Files: []string{"csi-spl-orc/src/bash/run/spl-lane-map.func.sh"}, Topic: "t-2", Issue: "SPL-2"})
+		Files: []string{"csi-spl-orc/src/bash/run/spl-lane-map.func.sh"}, Topic: laneDisc2, Issue: "SPL-2"})
 
 	// the home box reads the satellite's lane, and the other way round
 	for _, b := range []*box{home, sat} {
@@ -65,7 +65,7 @@ func TestBoxFleetLaneMap(t *testing.T) {
 	}
 
 	// exit-clean on the home box flips its row, written from either box
-	laneCall(t, home, action.LaneArgs{Fleet: "main", Agent: "CLE-77920", Box: "box-b", Topic: "t-1", Issue: "SPL-1", State: "done"})
+	laneCall(t, home, action.LaneArgs{Fleet: "main", Agent: "CLE-77920", Box: "box-b", Topic: laneDisc1, Issue: "SPL-1", State: "done"})
 	m := laneCall(t, sat, action.LaneArgs{Fleet: "main"})
 	if len(m.Lanes) != 2 || m.Lanes[0].AgentID != "CLE-100001" || m.Lanes[1].State != "done" {
 		t.Fatalf("done row sorts after live: %+v", m)
@@ -106,7 +106,7 @@ func TestBoxFleetLaneMap(t *testing.T) {
 func TestBoxFleetLaneListState(t *testing.T) {
 	_, _, _, _, home, _ := boxArchiveRig(t)
 	for _, l := range []struct{ id, state string }{{"c-101", "done"}, {"c-102", "live"}, {"c-103", "done"}} {
-		laneCall(t, home, action.LaneArgs{Fleet: "main", Agent: l.id, Box: "box-b", Repo: "csi-spl", Topic: "t-" + l.id,
+		laneCall(t, home, action.LaneArgs{Fleet: "main", Agent: l.id, Box: "box-b", Repo: "csi-spl", Topic: laneDisc1,
 			Issue: "SPL-1", State: l.state})
 	}
 	for _, c := range []struct {
@@ -178,12 +178,12 @@ func TestBoxFleetLanePhase(t *testing.T) {
 		t.Fatalf("live list lost %s: %s", agent, raw)
 		return nil
 	}
-	row := `{"agent_id":"c-201","agent_box":"box-b","repo":"csi-spl","files":["a/b.sh"],"topic":"t-201","issue_key":"SPL-1","state":"live"`
+	row := `{"agent_id":"c-201","agent_box":"box-b","repo":"csi-spl","files":["a/b.sh"],"topic":"` + laneDisc1 + `","issue_key":"SPL-1","state":"live"`
 
 	if got := put(row + `,"phase":"wait-land"}`); got["phase"] != "wait-land" || got["state"] != "live" {
 		t.Fatalf("a put of wait-land: phase %v state %v, want wait-land live", got["phase"], got["state"])
 	}
-	other := `{"agent_id":"c-202","agent_box":"box-b","repo":"csi-spl","topic":"t-202","issue_key":"SPL-2","state":"live"}`
+	other := `{"agent_id":"c-202","agent_box":"box-b","repo":"csi-spl","topic":"` + laneDisc2 + `","issue_key":"SPL-2","state":"live"}`
 	if got := put(other); got["phase"] != "build" {
 		t.Fatalf("a new row with no phase: phase %v, want build", got["phase"])
 	}
@@ -208,7 +208,7 @@ func TestBoxFleetLanePhase(t *testing.T) {
 	}
 
 	// the action (spool lane --phase): sends it, "" sends none, a bad one is refused before the hub
-	in := action.LaneArgs{Fleet: "main", Agent: "c-201", Box: "box-b", Repo: "csi-spl", Topic: "t-201", Issue: "SPL-1"}
+	in := action.LaneArgs{Fleet: "main", Agent: "c-201", Box: "box-b", Repo: "csi-spl", Topic: laneDisc1, Issue: "SPL-1"}
 	in.Phase = "wait-go"
 	if got := laneCall(t, home, in); got.Lanes[0].Phase != "wait-go" {
 		t.Fatalf("action put of wait-go: %+v", got.Lanes[0])

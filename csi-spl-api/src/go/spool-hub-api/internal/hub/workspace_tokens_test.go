@@ -119,7 +119,7 @@ func TestWorkspaceTokenCosts(t *testing.T) {
 	laneAt(t, r.fleetTokensRig, "c-611", box, r.t1, "", now)      // works for w1
 	laneAt(t, r.fleetTokensRig, "c-612", box, r.t2, "", now)      // works for w2
 	laneAt(t, r.fleetTokensRig, "c-613", box, r.opTopic, "", now) // the operator's own topic
-	laneAt(t, r.fleetTokensRig, "c-614", box, "", "", now)        // no topic: the operator's own
+	laneAt(t, r.fleetTokensRig, "c-614", box, "", "", now)        // a topic nobody holds: the operator's own
 	if _, err := r.push(t, r.opBox,
 		tokSample{agent: "c-611", vendor: "claude", model: model, minute: m, in: 1000, out: 100},
 		tokSample{agent: "c-612", vendor: "claude", model: model, minute: m, in: 2000},

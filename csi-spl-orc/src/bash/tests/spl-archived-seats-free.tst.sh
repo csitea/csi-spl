@@ -24,7 +24,7 @@
 #   c-706 `Task:` line names another topic              -> skipped (SPL-4092)
 #   c-709 brief written after the archive               -> kept
 #   c-707 lane row live, no window here                 -> skipped silently
-#   c-750 bound, archived 2 min ago (settle 10)         -> skipped, not freed (SPL-5324)
+#   c-750 bound, archived 29 s ago (settle 30 s)        -> skipped, not freed (SPL-5324, SPL-9614)
 # A skipped lane is neither freed nor named in the blocker: the hub row names
 # its topic only because the spawn stores the first topic a brief mentions
 # (SPL-4092: n=3 blockers in 1.5 h, each answered "leave"). It is only a
@@ -33,7 +33,9 @@
 # nothing. RED CONTROL: without the action file every case fails
 # (`do_spl_archived_seats_free: command not found`). SPL-4955, without the desk
 # check c-722 and c-723 are closed, without the heading check c-725; without the Ask-Topic read c-720 is skipped.
-# SPL-5324: without the settle check (case 8) c-750, archived 2 min ago, is freed.
+# SPL-5324: without the settle check (case 8) c-750, archived 29 s ago, is freed.
+# SPL-9614, RED CONTROL on 1e7563a49: c-751, archived 31 s ago, waits 10 min (8b);
+# without the stamp check a lane with no archive stamp is freed (8f).
 # SPL-6971 (case 9): a lane started after the archive that the GC reported
 # done and idle, with no post and no heartbeat since, is freed (c-760); posted
 # since (c-761) or heartbeat moved since (c-762) -> kept. RED CONTROL: without
@@ -115,6 +117,7 @@ EOF
 cat >"$T/bin/close" <<EOF
 #!/usr/bin/env bash
 echo "close \$*" >>"$LOG"
+exec 7>>"$T/close.lock"; flock 7   # the lanes of one run are closed side by side
 grep -vx "\$2" "$T/windows" >"$T/w.tmp"; mv "$T/w.tmp" "$T/windows"
 grep -vx "\$2" "$T/archived.ids" >"$T/a.tmp"; mv "$T/a.tmp" "$T/archived.ids"
 EOF
@@ -299,35 +302,55 @@ if [[ "$(closed c-740)" == 0 && "$(grep -c '^send ' "$LOG")" == "$n_send" ]] && 
   ! grep -qE "KEEP c-740 |- c-740," <<<"$out"; then pass "7c a 'Topic: none ...' lane: a skip line, neither freed nor in a blocker"
 else fail "7c c-740: closed $(closed c-740)x, sends $(grep -c '^send ' "$LOG") (was $n_send): $(grep -- c-740 <<<"$out")"; fi
 
-# 8. SPL-5324: an archive frees a lane only once it has held
-# ARCHIVED_FOLLOWUP_SETTLE_MIN minutes (default 10, the knob c-541's
-# do_spl_archived_followup reads, SPL-5259): on 2026-11-10 a topic was archived
-# and put back 23 s later. c-750's topic was archived 2 min ago, c-751's 30 min
-# ago; both are bound and clean. RED CONTROL: without the settle check 8a
-# frees c-750.
-for id in c-750 c-751; do brief "$id" $'# Lane\n\nTask: dispatch-aaaaaaaa' && echo "$id" >>"$T/windows"; done
+# 8. SPL-5324, SPL-9614: an archive frees a lane only once it has held
+# ARCHIVED_SEATS_SETTLE_SEC seconds (default 30): on 2026-11-10 a topic was
+# archived and put back 23 s later. The clock is ARCHIVED_SEATS_NOW: c-750's
+# topic was archived 29 s before it, c-751's 31 s; both are bound and clean.
+# RED CONTROL: without the settle check 8a frees c-750.
+for id in c-750 c-751 c-754; do brief "$id" $'# Lane\n\nTask: dispatch-aaaaaaaa' && echo "$id" >>"$T/windows"; done
+N8="$(date +%s)"
+# hub8: `<id> <archived_at>` lines of $T/rows8, one lane each (no stamp: the field left out)
 cat >"$T/bin/hub8" <<EOF
 #!/usr/bin/env bash
-jq -n -c --arg t "$ARCH" --arg a "\$(date -u -d '-2 min' +%Y-%m-%dT%H:%M:%SZ)" --arg b "\$(date -u -d '-30 min' +%Y-%m-%dT%H:%M:%SZ)" \
-  '{fleet: "main", lanes: [{agent_id: "c-750", agent_box: "box-a", topic: \$t, state: "live", topic_archived_at: \$a},
-    {agent_id: "c-751", agent_box: "box-a", topic: \$t, state: "live", topic_archived_at: \$b}]}'
+jq -R -s -c --arg t "$ARCH" '{fleet: "main", lanes: [split("\n")[] | select(length > 0) | split(" ")
+  | {agent_id: .[0], agent_box: "box-a", topic: \$t, state: "live"} + (if .[1] then {topic_archived_at: .[1]} else {} end)]}' "$T/rows8"
 EOF
 chmod +x "$T/bin/hub8"
+ago() { date -u -d "@$((N8 - $1))" +%Y-%m-%dT%H:%M:%SZ; }
+printf 'c-750 %s\nc-751 %s\n' "$(ago 29)" "$(ago 31)" >"$T/rows8"
 n_send="$(grep -c '^send ' "$LOG")"
-out="$(run DRY_RUN=0 LANE_HUB_CMD="$T/bin/hub8")"; rc=$?
-if [[ $rc -eq 0 && "$(closed c-750)" == 0 && "$out" == *"INFO c-750: its topic was archived"*"under 10 min ago"* ]] &&
-  ! grep -qE "KEEP c-750 |- c-750," <<<"$out"; then pass "8a archived 2 min ago, default settle 10 -> c-750 a skip line, not freed"
+out="$(run DRY_RUN=0 LANE_HUB_CMD="$T/bin/hub8" ARCHIVED_SEATS_NOW="$N8")"; rc=$?
+if [[ $rc -eq 0 && "$(closed c-750)" == 0 && "$out" == *"INFO c-750: its topic was archived"*"under 30 s ago (ARCHIVED_SEATS_SETTLE_SEC)"* ]] &&
+  ! grep -qE "KEEP c-750 |- c-750," <<<"$out"; then pass "8a archived 29 s ago, default settle 30 s -> c-750 a skip line, not freed"
 else fail "8a c-750 (rc $rc) closed $(closed c-750)x: $(grep -- c-750 <<<"$out")"; fi
-[[ "$(closed c-751)" == 1 ]] && pass "8b archived 30 min ago -> c-751 freed" || fail "8b c-751 closed $(closed c-751)x: $out"
+[[ "$(closed c-751)" == 1 ]] && pass "8b archived 31 s ago -> c-751 freed" || fail "8b c-751 closed $(closed c-751)x: $out"
 [[ "$(grep -c '^send ' "$LOG")" == "$n_send" ]] && pass "8c an unsettled archive sends no blocker" || fail "8c a blocker was sent"
-out="$(run DRY_RUN=1 LANE_HUB_CMD="$T/bin/hub8" ARCHIVED_FOLLOWUP_SETTLE_MIN=1)"
-[[ "$out" == *"WOULD free c-750"* ]] && pass "8d ARCHIVED_FOLLOWUP_SETTLE_MIN=1: c-750 (2 min) would be freed" || fail "8d: $(grep -- c-750 <<<"$out")"
-for v in abc -1 1441; do
+# put back: the hub no longer answers c-750's topic; c-754's, archived with it, held
+printf 'c-754 %s\n' "$(ago 29)" >"$T/rows8"
+out="$(run DRY_RUN=0 LANE_HUB_CMD="$T/bin/hub8" ARCHIVED_SEATS_NOW="$((N8 + 2))")"
+[[ "$(closed c-750)" == 0 && "$(closed c-754)" == 1 ]] && pass "8d put back inside 30 s -> c-750 not freed at 31 s, c-754 (still archived) freed" ||
+  fail "8d closed c-750 $(closed c-750)x, c-754 $(closed c-754)x: $out"
+printf 'c-750 %s\n' "$(ago 29)" >"$T/rows8"
+for v in abc -1 86401; do
   n_close="$(grep -c '^close ' "$LOG")"
-  out="$(run DRY_RUN=0 LANE_HUB_CMD="$T/bin/hub8" ARCHIVED_FOLLOWUP_SETTLE_MIN="$v")"; rc=$?
-  [[ $rc -eq 1 && "$out" == *"FATAL ARCHIVED_FOLLOWUP_SETTLE_MIN must be 0..1440"* && "$(grep -c '^close ' "$LOG")" == "$n_close" ]] &&
-    pass "8e ARCHIVED_FOLLOWUP_SETTLE_MIN=$v refused, rc 1, nothing freed" || fail "8e $v (rc $rc): $out"
+  out="$(run DRY_RUN=0 LANE_HUB_CMD="$T/bin/hub8" ARCHIVED_SEATS_SETTLE_SEC="$v")"; rc=$?
+  [[ $rc -eq 1 && "$out" == *"FATAL ARCHIVED_SEATS_SETTLE_SEC must be 0..86400"* && "$(grep -c '^close ' "$LOG")" == "$n_close" ]] &&
+    pass "8e ARCHIVED_SEATS_SETTLE_SEC=$v refused, rc 1, nothing freed" || fail "8e $v (rc $rc): $out"
 done
+printf 'c-750\n' >"$T/rows8"; o1="$(run DRY_RUN=0 LANE_HUB_CMD="$T/bin/hub8")"
+printf 'c-750 not-a-time\n' >"$T/rows8"; o2="$(run DRY_RUN=0 LANE_HUB_CMD="$T/bin/hub8")"
+[[ "$(closed c-750)" == 0 && "$o1" == *"INFO c-750: "*"no readable archive stamp ('')"* && "$o2" == *"no readable archive stamp ('not-a-time')"* ]] &&
+  pass "8f an empty and an unreadable archive stamp free nothing" || fail "8f closed $(closed c-750)x: $o1 // $o2"
+printf 'c-750 %s\n' "$(ago 29)" >"$T/rows8"
+out="$(run DRY_RUN=1 LANE_HUB_CMD="$T/bin/hub8" ARCHIVED_SEATS_NOW="$N8" ARCHIVED_FOLLOWUP_SETTLE_MIN=0)"
+[[ "$out" != *"WOULD free c-750"* ]] && pass "8g the follow-up's knob no longer moves this wait" || fail "8g: $out"
+
+# ./run keeps two log tees (process substitutions) open around the action: a
+# bare `wait` for the closes waits for them too, for ever (seen live, SPL-9614)
+printf 'c-750 %s\n' "$(ago 31)" >"$T/rows8"
+SNIPPET='exec {tee}> >(cat >/dev/null); do_spl_archived_seats_free' run DRY_RUN=0 LANE_HUB_CMD="$T/bin/hub8" ARCHIVED_SEATS_NOW="$N8" >"$T/tee.out" & p8=$!
+if wait_event 30 pid_gone "$p8" && [[ "$(closed c-750)" == 1 ]]; then pass "8h the action returns while ./run's log tees are open"
+else fail "8h closed $(closed c-750)x, still running or not freed: $(cat "$T/tee.out")"; pkill -P "$p8"; kill "$p8" 2>/dev/null; fi
 
 # 9. SPL-6971: c-760..c-764 were placed after the archive (brief written 45
 # min ago, the archive 1 h ago); the GC close-asked each 30 min ago
@@ -417,7 +440,7 @@ brief c-750 $'# R7\n\nTopic: '"$ARCH"$'\nDiscussion: '"$ARCH"$'\nAsk-Topic: '"$O
 brief c-751 $'# R7\n\nTopic: cccccccc-0000-4000-8000-000000000013\nAsk-Topic: '"$O13"
 brief c-752 $'# Lane\n\nThe reviewed topic is '"$ARCH"$' (prose only).\n\nAsk-Topic: '"$O13"
 brief c-753 $'# Lane\n\nTopic: aaaaaaaa-ffff-4000-8000-000000000009\nAsk-Topic: '"$O13"
-verdict13() { SNIPPET="spl_archived_seat_verdict $(printf '%q' "$SP") $1 $ARCH '' '[\"c-750\",\"c-751\",\"c-752\",\"c-753\"]'" run; }
+verdict13() { SNIPPET="spl_archived_seat_verdict $(printf '%q' "$SP") $1 $ARCH $AT '[\"c-750\",\"c-751\",\"c-752\",\"c-753\"]'" run; }
 v="$(verdict13 c-750)"; [[ "$v" == free ]] && pass "13a R7 brief, Ask-Topic: <other>, Topic: <archived>: free" || fail "13a: $v"
 v="$(verdict13 c-751)"; [[ "$v" == skip*"not to the archived topic" ]] && pass "13b no line names the archived topic: skip" || fail "13b: $v"
 v="$(verdict13 c-752)"; [[ "$v" == skip*"not to the archived topic" ]] && pass "13c the archived topic in prose only: skip" || fail "13c: $v"

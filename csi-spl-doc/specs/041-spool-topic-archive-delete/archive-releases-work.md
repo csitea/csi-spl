@@ -30,11 +30,14 @@ archived discussion is another lane's work and is not described here.
   `diss`: it is work left over, not work thrown away. An issue already `done`, `diss` or `qas`
   stays as it is: a hold neither reopens finished or discarded work nor takes it out of review.
 - **An archive frees lanes only once it has settled.** `do_spl_archived_seats_free` frees a
-  lane only when its topic's archive has held `ARCHIVED_FOLLOWUP_SETTLE_MIN` minutes (default
-  10, at most 1440), the same knob as the follow-up below, since the same cron runs both
-  (SPL-5324). A younger archive is a skip line of the run; a topic put back inside that time is
-  no longer in the hub's archived answer, so no later run frees its lanes (2026-11-10: a topic
-  archived and put back 23 s later).
+  lane only when its topic's archive has held `ARCHIVED_SEATS_SETTLE_SEC` seconds (default 30,
+  0..86400; SPL-9614, owner HUM-10, msg 0818a9e4: "after 30 seconds of the archiving"). A
+  younger archive is a skip line of the run, and so is a lane whose archive stamp is empty or
+  unreadable; a topic put back inside that time is no longer in the hub's archived answer, so
+  no later run frees its lanes (2026-11-10: a topic archived and put back 23 s later). The
+  follow-up below keeps its own, longer wait (`ARCHIVED_FOLLOWUP_SETTLE_MIN`, 10 minutes); up
+  to SPL-9614 the two shared that knob (SPL-5324). The lanes of one run are closed side by side,
+  up to 8 at a time.
 - **A seat that answers a whole workspace is never closed by one topic.** Skipped: role seats
   (001-003), a brief whose heading says "standing ... seat", an id seated on desks of 2+
   workspaces, or on a desk box other than this box's own. One desk dir on this box's own desk

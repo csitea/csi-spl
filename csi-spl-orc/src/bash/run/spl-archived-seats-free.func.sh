@@ -51,11 +51,14 @@
 # @description this box's own, in every user's root of the box; a plain lane's one desk dir is not one), a lane whose brief binds it
 # @description to another topic or to none, and a lane not running on this box.
 # @description SPL-5324: an archive frees a lane only once it has held
-# @description ARCHIVED_FOLLOWUP_SETTLE_MIN minutes, the one knob it shares with
-# @description do_spl_archived_followup (SPL-5259; the same cron runs both): a
+# @description ARCHIVED_SEATS_SETTLE_SEC seconds, default 30 (SPL-9614; owner
+# @description HUM-10, msg 0818a9e4: "after 30 seconds of the archiving"): a
 # @description topic archived and put back inside that time (2026-11-10: 23 s)
-# @description frees nothing. A younger archive is a skip line; the hub stops
-# @description answering a topic put back, so a later run never frees it.
+# @description frees nothing. A younger archive, or a stamp that is empty or
+# @description unreadable, is a skip line; the hub stops answering a topic put
+# @description back, so a later run never frees it. The follow-up keeps its own
+# @description wait (ARCHIVED_FOLLOWUP_SETTLE_MIN, do_spl_archived_followup).
+# @description The lanes of one run are closed side by side, up to 8 at a time.
 # @description A re-run frees nothing
 # @description more: a freed lane's row is done and its window gone.
 # @description Dry run unless DRY_RUN=0: it prints what it would free and keep.
@@ -69,19 +72,19 @@
 # @param ARCHIVED_SEATS_ISSUE_CMD (optional, tests) - replaces `./run -a do_spl_lane_issue` for the issue end: AGENT_ID, LANE_ISSUE_OP=end, LANE_ISSUE_REASON in its env
 # @param ARCHIVED_SEATS_SEND (optional, tests) - the sender script, default spool-send.sh
 # @param SPL_DESK_AS_CMD (optional, tests) - replaces `sudo -n -u`, as in spl_desk_moved_to
-# @param ARCHIVED_FOLLOWUP_SETTLE_MIN (optional) - minutes an archive holds before its lanes are freed, default 10 (0..1440)
+# @param ARCHIVED_SEATS_SETTLE_SEC (optional) - seconds an archive holds before its lanes are freed, default 30 (0..86400)
 # @param ARCHIVED_SEATS_FROM (optional) - the blocker's sender, default the orch role seat (lease.conf LEASE_ORCH)
 # @param ARCHIVED_SEATS_STATE_DIR (optional) - where the last blocker's keys live, default $XDG_STATE_HOME/csi-spl/archived-seats-free
 # @param ARCHIVED_SEATS_GC_DIR (optional) - where the GC's close-ask stamps (<id>.closeask) live, default <spool root>/dispatch/gc (do_spl_gc's GC_STATE_DIR)
-# @param ARCHIVED_SEATS_NOW (optional, tests) - the epoch the 24 h re-ask counts from, default now
+# @param ARCHIVED_SEATS_NOW (optional, tests) - the epoch the settle time and the 24 h re-ask count to, default now
 # @example ./run -a do_spl_archived_seats_free
 # @example DRY_RUN=0 ./run -a do_spl_archived_seats_free
 #------------------------------------------------------------------------------
 do_spl_archived_seats_free() {
-  local root="${SPOOL_ROOT:-/var/spool-hub}" dry=1 json live id topic at verdict n_free=0 kept=""
+  local root="${SPOOL_ROOT:-/var/spool-hub}" dry=1 json live id topic at verdict n_free=0 kept="" pids=()
   if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi
-  [[ "${ARCHIVED_FOLLOWUP_SETTLE_MIN:-10}" =~ ^(0|[1-9][0-9]{0,3})$ ]] && (( ${ARCHIVED_FOLLOWUP_SETTLE_MIN:-10} <= 1440 )) ||
-    { do_log "FATAL ARCHIVED_FOLLOWUP_SETTLE_MIN must be 0..1440 minutes, got ${ARCHIVED_FOLLOWUP_SETTLE_MIN:-}"; return 1; }
+  [[ "${ARCHIVED_SEATS_SETTLE_SEC:-30}" =~ ^(0|[1-9][0-9]{0,4})$ ]] && (( ${ARCHIVED_SEATS_SETTLE_SEC:-30} <= 86400 )) ||
+    { do_log "FATAL ARCHIVED_SEATS_SETTLE_SEC must be 0..86400 seconds, got ${ARCHIVED_SEATS_SETTLE_SEC:-}"; return 1; }
   spl_lane_init || return 1
   [[ "$LANE_MODE" == hub ]] || { do_log "INFO no fleet (LEASE_FLEET unset): no lane map, nothing to free"; return 0; }
   json="$(spl_lane_hub --fleet "$LANE_FLEET" --archived --box "$LANE_BOX" 2>&1)"
@@ -98,9 +101,15 @@ do_spl_archived_seats_free() {
       skip*) do_log "INFO $id: ${verdict#skip$'\t'}" ;;
       keep*) kept+="$id"$'\t'"$topic"$'\t'"${verdict#keep$'\t'}"$'\n'
              do_log "KEEP $id (topic $topic, archived $at): ${verdict#keep$'\t'}" ;;
-      free) n_free=$((n_free + 1)); spl_archived_seat_free "$root" "$id" "$topic" "$at" "$dry" ;;
+      free) n_free=$((n_free + 1))
+            if ((dry)); then spl_archived_seat_free "$root" "$id" "$topic" "$at" 1; continue; fi
+            # side by side (SPL-9614): a close takes seconds, the last lane must not wait for the others
+            spl_archived_seat_free "$root" "$id" "$topic" "$at" 0 &
+            pids+=("$!"); (( n_free % 8 )) || wait "${pids[@]}" || true ;;
     esac
   done < <(jq -r '.lanes[] | [.agent_id, .topic, (.topic_archived_at // "")] | @tsv' <<<"$json")
+  # by pid: a bare wait also waits for ./run's own log tees, which end after us
+  ((${#pids[@]} == 0)) || wait "${pids[@]}" || true
   spl_archived_seats_blocker "$kept" "$dry"
   verdict="freed"; ((dry)) && verdict="to free (dry run)"
   do_log "OK $LANE_BOX: $n_free lane(s) $verdict, $(grep -c . <<<"$kept") kept"
@@ -114,8 +123,13 @@ spl_archived_seat_verdict() {
   jq -e --arg a "$id" 'index($a) != null' >/dev/null 2>&1 <<<"$live" ||
     { printf 'skip\tits lane row is live, but no window of it runs on this box\n'; return 0; }
   if spl_is_role_seat "$id"; then printf 'skip\ta role seat (001-003) is never freed by this rule\n'; return 0; fi
-  if [[ -n "$at" ]] && (( $(date -d "$at" +%s 2>/dev/null || echo 0) > $(date +%s) - ${ARCHIVED_FOLLOWUP_SETTLE_MIN:-10} * 60 )); then
-    printf 'skip\tits topic was archived at %s, under %s min ago (ARCHIVED_FOLLOWUP_SETTLE_MIN): a later run decides\n' "$at" "${ARCHIVED_FOLLOWUP_SETTLE_MIN:-10}"; return 0
+  local at_s="" settle="${ARCHIVED_SEATS_SETTLE_SEC:-30}"
+  # date -d "" is today 00:00, so an empty stamp is asked first
+  if [[ -z "$at" ]] || ! at_s="$(date -d "$at" +%s 2>/dev/null)"; then
+    printf "skip\tits topic has no readable archive stamp ('%s'): nothing proves the archive held\n" "$at"; return 0
+  fi
+  if (( ${ARCHIVED_SEATS_NOW:-$(date +%s)} - at_s < settle )); then
+    printf 'skip\tits topic was archived at %s, under %s s ago (ARCHIVED_SEATS_SETTLE_SEC): a later run decides\n' "$at" "$settle"; return 0
   fi
   line="$(spl_archived_seat_desks "$id")"
   if spl_archived_seat_workspace_wide "$line"; then

@@ -3997,6 +3997,14 @@ and re-added to the queue". A queue row is 3.44's: `queued`, or `paused`.
   parked one is back in the queue, unless the new discussion is paused. A
   claimed row keeps its state and is put back under the new discussion. The
   answer counts them, `asks_moved`.
+- **A discussion is archived**: a row whose issue links another live
+  discussion of its workspace goes to the oldest such one, in the same way.
+  The issue backlog counts as none. Every other row is parked (`paused`), and
+  the unarchive queues it again (spec 179 5.2).
+- **One note** in the archived discussion, by the one who archived it, names
+  the issues of the rows that left the queue and of those that moved, with the
+  link. It names issue keys only: the text of a row is the operator's. No row,
+  no note.
 - **What stays**: the row of an issue that did not move (closed), an ask that
   never was in the queue, and the operator's own rows when a discussion of
   another workspace has the same id.
@@ -4007,6 +4015,7 @@ and re-added to the queue". A queue row is 3.44's: `queued`, or `paused`.
 |---|---|---|---|---|
 | C243 | the store moves the rows of one issue: queued, parked, claimed; to a paused discussion | linked to the new one at their old place, paused under a paused one; another issue's, another topic's and a message ask stay | `csi-spl-api/src/go/spool-hub-api/internal/store/fleet_ask_relink_test.go` | with `enqueued_at` written the place is lost |
 | C244 | the issues of a discussion with queue rows are moved; another workspace moves a topic with the id of an operator's | the open issue's row is on the new one, `asks_moved` 1, the closed one's stays; `asks_moved` 0 | `csi-spl-api/src/go/spool-hub-api/internal/hub/topic_asks_relink_test.go` | without `relinkAsks`: 0 moved; without its workspace check: 1 moved |
+| C245 | a discussion with three rows is archived: its issue has no other discussion, a live one, the issue backlog | parked; queued at its place on the live one; parked; one note names the three; the unarchive brings back the two parked ones | `csi-spl-api/src/go/spool-hub-api/internal/hub/topic_asks_relink_test.go` | without `relinkArchivedAsks` all are parked and there is no note |
 
 ## 4. Cases
 

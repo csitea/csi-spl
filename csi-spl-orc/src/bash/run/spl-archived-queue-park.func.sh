@@ -36,9 +36,10 @@
 # @description NAMED in one blocker to the orchestrator with the close command,
 # @description unless that issue is done: a landing closed it and the epic's
 # @description auto-close archived it, the lane waits for its ACCEPTED (SPL-7106);
-# @description this code never closes a lane. A role seat (001-003) and a seat
-# @description that answers a whole workspace (do_spl_archived_seats_free's
-# @description rule) are skipped. A lane is named once per (id, key).
+# @description this code never closes a lane. A role seat (001-003), a standing
+# @description seat (spl_seat_standing, the one rule; not loaded: no lane is
+# @description read) and a seat that answers a whole workspace
+# @description (do_spl_archived_seats_free's rule) are skipped. A lane is named once per (id, key).
 # @description A failed or too-old read parks, restores and names nothing (one WARN).
 # @description An issue key is read in ITS workspace (SPL-7212): the brief's
 # @description `Workspace:` line or the lane's lifetime/issue-tenant names it,
@@ -133,19 +134,20 @@ spl_park_issue_why() {  # ROW
     { do_log "WARN ask $(jq -r '.ask_id[0:8]' <<<"$1"): lane-issue.inc.sh could not be loaded, its issue state is unknown: not parked" >&2; return 2; }
   key="$(li_key_from_brief "$brief")" || return 1
   case "$(spl_park_key_state "$key" "$(wr_tenant_of_brief "$brief")")" in
-    archived|landed) printf 'issue archived: %s is archived on the hub, so this row is not placed; parked (SPL-7085): it rejoins the back of its priority band once the issue is put back\tissue:%s' "$key" "$key" ;;
+    archived*|landed) printf 'issue archived: %s is archived on the hub, so this row is not placed; parked (SPL-7085): it rejoins the back of its priority band once the issue is put back\tissue:%s' "$key" "$key" ;;
     failed) do_log "WARN ask $(jq -r '.ask_id[0:8]' <<<"$1"): the hub state of its issue $key could not be read: not parked" >&2; return 2 ;;
     *) return 1 ;;
   esac
 }
 
 # The hub's state of issue KEY in its workspace (spl_park_key_ws; WORKSPACE as
-# named by a brief or a lane): archived, landed (archived with status done:
+# named by a brief or a lane): archived (then a tab and the archive's time, when
+# the hub answers it), landed (archived with status done:
 # a lane's landing closed it and its epic's auto-close archived the tree,
 # SPL-7106), live, gone (not_found: deleted or never filed) or failed (no
 # answer, one with no status line, or no workspace to read it in).
 spl_park_key_state() {  # KEY [WORKSPACE]
-  local out st LI_WS_ROW="" LI_WS_TENANT=""
+  local out st at LI_WS_ROW="" LI_WS_TENANT=""
   spl_park_key_ws "$1" "${2:-}" || { echo failed; return 0; }
   out="$(li_hub_read "$1")"
   st="$(li_status_of "$1" <<<"$out")"
@@ -153,8 +155,8 @@ spl_park_key_state() {  # KEY [WORKSPACE]
     if grep -q 'not_found' <<<"$out"; then echo gone; else echo failed; fi
     return 0
   fi
-  if awk -F'\t' -v k="$1" '$1 == "issue-status" && $2 == k && ($4 == "archived" || $4 == "auto-closed") { f = 1 } END { exit !f }' <<<"$out"; then
-    if [[ "$st" == "done" ]]; then echo landed; else echo archived; fi
+  if at="$(awk -F'\t' -v k="$1" '$1 == "issue-status" && $2 == k && ($4 == "archived" || $4 == "auto-closed") { f = 1; a = $5 } END { print a; exit !f }' <<<"$out")"; then
+    if [[ "$st" == "done" ]]; then echo landed; else printf 'archived%s\n' "${at:+$'\t'$at}"; fi
   else
     echo live
   fi
@@ -374,25 +376,37 @@ spl_park_requeue() {  # HOLDER LINE
   do_log "RESTORED ask ${id:0:8} as ${new:0:8} at the back of its priority band"
 }
 
+# "<key>\t<spl_park_key_state's answer>" of lane ID's open lane issue, read in
+# the lane's workspace (lifetime/issue-tenant); rc 1: it has no open one.
+spl_park_lane_issue() {  # ROOT ID
+  local d="$1/$2/lifetime" key ws=""
+  [[ -s "$d/issue" && ! -e "$d/issue-end" ]] || return 1
+  key="$(head -1 "$d/issue")"
+  [[ -s "$d/issue-tenant" ]] && ws="$(cut -f1 "$d/issue-tenant" | sed -n 1p)"
+  printf '%s\t%s\n' "$key" "$(spl_park_key_state "$key" "$ws")"
+}
+
 # LANES: the live lanes here whose open lane issue is archived, named once
 # per (id, key) in one blocker to the orchestrator; never closed here.
 spl_park_lanes() {  # DRY
-  local root="${SPOOL_ROOT:-/var/spool-hub}" live id key ws named=""
+  local root="${SPOOL_ROOT:-/var/spool-hub}" live id read key state named=""
+  # shellcheck source=/dev/null # the one standing-seat rule (SPL-5577), as spl_gc_standing loads it
+  declare -F spl_seat_standing >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-lane-rotate.func.sh"
+  declare -F spl_seat_standing >/dev/null || { do_log "WARN the standing-seat rule could not be loaded: no lane is read"; return 1; }
   live="$(spl_lane_live_here)"
   [[ "$live" != null ]] || { do_log "INFO no tmux server to read on $LANE_BOX: no lane named"; return 0; }
   while IFS= read -r id; do
     [[ -n "$id" ]] && ! spl_is_role_seat "$id" || continue
-    [[ -s "$root/$id/lifetime/issue" && ! -e "$root/$id/lifetime/issue-end" ]] || continue
-    key="$(head -1 "$root/$id/lifetime/issue")" ws=""
-    [[ -s "$root/$id/lifetime/issue-tenant" ]] && ws="$(cut -f1 "$root/$id/lifetime/issue-tenant" | sed -n 1p)"
-    case "$(spl_park_key_state "$key" "$ws")" in
+    read="$(spl_park_lane_issue "$root" "$id")" || continue
+    IFS=$'\t' read -r key state _ <<<"$read"
+    case "$state" in
       archived) ;;
       landed) do_log "INFO $id: its issue $key is done and archived by its landing, it waits for its ACCEPTED: not named"; continue ;;
       failed) do_log "WARN $id: the hub state of its issue $key could not be read: not named"; continue ;;
       *) continue ;;
     esac
-    if spl_archived_seat_workspace_wide "$(spl_archived_seat_desks "$id")"; then
-      do_log "INFO $id: its issue $key is archived, but it answers a whole workspace: never named for a close"; continue
+    if spl_archived_seat_workspace_wide "$(spl_archived_seat_desks "$id")" || SPOOL_ROOT="$root" spl_seat_standing "$id" >/dev/null; then
+      do_log "INFO $id: its issue $key is archived, but it answers a whole workspace or is a standing seat: never closed for it"; continue
     fi
     named+="$id"$'\t'"$key"$'\n'
   done < <(jq -r '.[]' <<<"$live")

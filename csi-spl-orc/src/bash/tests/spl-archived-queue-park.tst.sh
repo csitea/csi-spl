@@ -20,7 +20,9 @@
 #      blocker to the orchestrator, never closed; a re-run names it no more.
 #      CONTROLS: a live issue, a role seat, an ended issue and a seat on 2
 #      workspaces' desks are not named; the same seat on one desk IS (red
-#      control of the workspace rule).
+#      control of the workspace rule). A standing seat is left alone by the
+#      one rule, spl_seat_standing: lifetime/standing alone, a "# Seat brief"
+#      title, the marker in the body; the rule not loaded: no lane is read.
 #   4. The placer's head decline of an archived topic journals the row
 #      parked too, so a put-back restores it.
 #   5. do_spl_archived_followup's row query skips a parked row.
@@ -166,6 +168,15 @@ printf '#!/usr/bin/env bash\ncat "$ARCH_DIR/panes.txt"\n' >"$T/bin/panes"; chmod
 # shellcheck disable=SC2016 # expanded by the stub
 printf '#!/usr/bin/env bash\nawk -v i="$1" '"'"'$1 == i { print $2 }'"'"' "$ARCH_DIR/desks.txt"\n' >"$T/bin/desks"; chmod +x "$T/bin/desks"
 
+# the close logs its lane and takes its window away; $T/close.fail fails it
+cat >"$T/bin/close" <<'STUB'
+#!/usr/bin/env bash
+echo "close $*" >>"$ARCH_DIR/close.log"
+[ ! -e "$ARCH_DIR/close.fail" ] || exit 1
+grep -v " $2\$" "$ARCH_DIR/panes.txt" >"$ARCH_DIR/panes.tmp"; mv "$ARCH_DIR/panes.tmp" "$ARCH_DIR/panes.txt"
+STUB
+chmod +x "$T/bin/close"
+
 for m in pc sat; do
   mkdir -p "$T/$m/spool/dispatch"
   printf 'LEASE_ORCH=c-001\nLEASE_FLEET=main\n' >"$T/$m/spool/dispatch/lease.conf"
@@ -179,6 +190,7 @@ on() {  # <machine> <code> [env...]
     ARCHIVED_PARK_SEND="$T/bin/send" SEND_LOG="$T/send.log" SPAWN_PLACE_BRIEF_DIR="$T/briefs" ARCH_DIR="$T" \
     SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived" SPAWN_PLACE_PAUSED_CMD="$T/bin/live" LI_HUB_STATUS_CMD="$T/bin/istatus" \
     LANE_PANES_CMD="$T/bin/panes" ARCHIVED_SEATS_DESKS_CMD="$T/bin/desks" ARCHIVED_PARK_STATE_DIR="$T/state/$m" \
+    ARCHIVED_SEATS_CLOSE_CMD="$T/bin/close" ARCHIVED_SEATS_SAVE_USER="$(id -un)" ARCHIVED_SEATS_STATE_DIR="$T/state/seats" \
     ARCHIVED_PARK_FROM=c-001 SPOOL_AGENT_ID= WORK_WINDOW_FORCE=open SPOOL_WORKSPACE_REPOS_MAP="$T/ws-map.tsv" \
     PROJ_PATH="$PROJ_ROOT" APP_PATH="$T" "$@" bash -c '
     set -uo pipefail
@@ -265,16 +277,18 @@ out="$(park pc DRY_RUN=0 2>&1)"
 
 # 3. LANES ---------------------------------------------------------------------
 R="$T/pc/spool"
-for id in c-801 c-802 c-001 c-803 c-804 c-805 c-806 c-807; do mkdir -p "$R/$id/lifetime"; done
-echo SPL-70 >"$R/c-801/lifetime/issue"; echo SPL-71 >"$R/c-802/lifetime/issue"; echo SPL-70 >"$R/c-001/lifetime/issue"
-echo SPL-70 >"$R/c-803/lifetime/issue"; echo SPL-70 >"$R/c-804/lifetime/issue"; touch "$R/c-804/lifetime/issue-end"
-echo SPL-72 >"$R/c-805/lifetime/issue"
+OLD="$(date -u -d '-10 min' +%Y-%m-%dT%H:%M:%SZ)" YOUNG="$(date -u -d '-1 min' +%Y-%m-%dT%H:%M:%SZ)"
+lane() { mkdir -p "$R/$1/lifetime"; echo "$2" >"$R/$1/lifetime/issue"; echo "0 $1" >>"$T/panes.txt"; [[ -z "${3:-}" ]] || printf '%b\n' "$3" >"$R/$1/lifetime/brief.md"; }
+closed() { grep -c "^close --agent $1 --retire$" "$T/close.log"; }
+: >"$T/panes.txt"; : >"$T/close.log"; : >"$T/send.log"
+lane c-801 SPL-70; lane c-802 SPL-71; lane c-001 SPL-70; lane c-803 SPL-70; lane c-804 SPL-70; touch "$R/c-804/lifetime/issue-end"; lane c-805 SPL-72
 # SPL-7106: c-806 landed (done, archived by its epic's auto-close), waits for its ACCEPTED; c-807's was dropped (diss) and archived
-echo SPL-73 >"$R/c-806/lifetime/issue"; echo SPL-74 >"$R/c-807/lifetime/issue"
-printf 'SPL-70\twip\tarchived\nSPL-71\twip\nSPL-72\tonhold\tarchived\nSPL-73\tdone\tarchived\nSPL-74\tdiss\tarchived\n' >"$T/issues.tsv"
-printf '0 c-801\n0 c-802\n0 c-001\n0 c-803\n0 c-804\n0 c-805\n0 c-806\n0 c-807\n' >"$T/panes.txt"
+lane c-806 SPL-73; lane c-807 SPL-74
+lane c-808 SPL-70; echo '# Seat brief: #alerts (standing seat, runs here)' >"$R/c-808/lifetime/brief.md"
+lane c-809 SPL-75; lane c-810 SPL-76
+{ printf 'SPL-%s\t%s\tarchived\t%s\n' 70 wip "$OLD" 72 onhold "$OLD" 73 "done" "$OLD" 74 diss "$OLD" 75 wip "$YOUNG"
+  printf 'SPL-71\twip\nSPL-76\twip\tarchived\n'; } >"$T/issues.tsv"
 printf 'c-803 t1/box-desk\nc-803 t2/box-desk\nc-805 t1/box-desk\n' >"$T/desks.txt"
-: >"$T/send.log"
 out="$(park pc DRY_RUN=0 2>&1)"
 b="$(grep ' orchestrator blocker archived-issue-lanes ' "$T/send.log")"
 [[ "$(grep -c . <<<"$b")" == 1 ]] && grep -q -- '- c-801, issue SPL-70' <<<"$b" && grep -q -- '- c-805, issue SPL-72' <<<"$b" &&
@@ -287,7 +301,7 @@ grep -q -- '- c-807, issue SPL-74' <<<"$b" &&
   pass "CONTROL: a lane whose issue was archived while not done (diss) is still named (SPL-7106)" || fail "diss lane not named: $b"
 grep -q "c-803: its issue SPL-70 is archived, but it answers a whole workspace" <<<"$out" &&
   pass "LANES: a workspace-wide seat says why it is never named" || fail "ws line: $out"
-grep -q 'tmux-close-window.sh --agent <id> --retire' <<<"$b" && pass "LANES: the blocker names the close path; the code closes none" || fail "close path: $b"
+[[ ! -s "$T/close.log" ]] && grep -q 'tmux-close-window.sh --agent <id> --retire' <<<"$b" && pass "LANES: the blocker names the close path; the code closes none" || fail "close path: $b"
 : >"$T/send.log"
 out="$(park pc DRY_RUN=0 2>&1)"
 [[ ! -s "$T/send.log" ]] && grep -q "all named before: none sent" <<<"$out" && pass "LANES: a re-run names them no more" || fail "lanes dedupe: $out | $(cat "$T/send.log")"
@@ -295,6 +309,21 @@ printf 'c-803 t1/box-desk\nc-805 t1/box-desk\n' >"$T/desks.txt"
 out="$(park pc DRY_RUN=0 2>&1)"
 grep -q -- '- c-803, issue SPL-70' "$T/send.log" && pass "RED CONTROL: the same seat on one desk of this box IS named (the workspace rule is what skipped it)" ||
   fail "ws red control: $out | $(cat "$T/send.log")"
+# SPL-9613: a standing seat by each marker of spl_seat_standing; c-834's brief only names one, it is a lane
+lane c-831 SPL-70; touch "$R/c-831/lifetime/standing"
+lane c-832 SPL-70 '# Seat brief: the alerts reader'
+lane c-833 SPL-70 '# Brief: alerts\n\nYou are a STANDING seat, stay up.'
+lane c-834 SPL-70 '# Lane brief: fix the standing alerts seat'
+: >"$T/send.log"
+out="$(on pc 'source() { return 1; }; do_spl_archived_queue_park' DRY_RUN=0 2>&1)"; rc=$?
+[[ $rc -ne 0 && ! -s "$T/send.log" && "$(closed c-834)" == 0 ]] && grep -q 'WARN the standing-seat rule could not be loaded: no lane is read' <<<"$out" &&
+  pass "STANDING: the rule not loaded -> no lane is read, the run fails" || fail "standing load rc $rc: $out | $(cat "$T/send.log")"
+out="$(park pc DRY_RUN=0 2>&1)"
+for id in c-831:lifetime/standing c-832:seat-brief-title c-833:marker-in-body; do
+  [[ "$(closed "${id%:*}")" == 0 ]] && ! grep -q -- "- ${id%:*}, issue" "$T/send.log" && grep -q "${id%:*}: its issue SPL-70 is archived, but it answers a whole workspace or is a standing seat: never closed for it" <<<"$out" &&
+    pass "STANDING: ${id%:*} (${id#*:}) is left alone" || fail "STANDING $id: $out | $(cat "$T/send.log")"
+done
+grep -q -- '- c-834, issue SPL-70' "$T/send.log" && pass "STANDING CONTROL: a lane whose title only names a standing seat is named" || fail "c-834: $out"
 
 # 4. the placer's head decline journals the row parked ------------------------
 A5=a5a5a5a5-0000-4000-8000-000000007085

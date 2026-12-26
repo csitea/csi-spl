@@ -1826,7 +1826,7 @@ language rule, global CLAUDE.md "Spawn an agent"): build row B11.
 | C205 | 2 | sort Priority | 1 before 5; a topic with no priority sorts as 3, between a 2 and a 4 | no priority sorts first | same |
 | C206 | 2 | stable ties | equal keys keep last-update order, then task_id | drop the tie-break | same |
 | C207 | 2 | the loaded-topics line | shows under a sort and under New only when an older page exists, as a 1.5 s snackbar (SPL-6605) | always shown, or a permanent line | e2e as C101 |
-| C208 | 2 | unread and the sort (SPL-9666, msg `7040e142`; was "unread edge with a sort") | the chosen sort alone orders the cards, unread or not: an unread P5 below a read P2 | compare unread before the sort key | unit as C201; `csi-spl-wui/tests/e2e/topic-list-sort-unread.test.mjs` |
+| C208 | 2 | unread and the sort (SPL-9666, msg `7040e142`; was "unread edge with a sort") | the chosen sort alone orders the cards, unread or not: an unread P5 below a read P2, also when the message arrives while the list is open | compare unread before the sort key | unit as C201; `csi-spl-wui/tests/e2e/topic-list-sort-unread.test.mjs` |
 | C209 | 2 | the choice survives a reload | same filter and sort after a reload in the same browser | not stored | e2e as C101 |
 | C210 | 2 | New and the unread mark agree | every card `unreadFirst` counts as unread is kept by New | pass `channel.unreadFor` as `unreadOf` | unit as C201 |
 | C301 | 3 | store set / read | `SetTopicPriority` 4, then read 4; an unset topic reads 3 | skip the write | `store/topic_priority_test.go` (Postgres + memory) |

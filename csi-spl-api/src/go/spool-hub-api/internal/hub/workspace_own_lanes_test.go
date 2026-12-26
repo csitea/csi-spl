@@ -28,22 +28,28 @@ func TestWorkspaceOwnLanes(t *testing.T) {
 	r := newWSLanesRig(t)
 	r.t1 = uuidAround("c-704") // SPL-7567: a random topic id may hold a leak needle
 	lobbyTopic(t, r.e, r.w1, r.t1, "## W1 build\n\nrow B6")
+	lobbyTopic(t, r.e, r.w1, laneDisc1, "## W1 other")
 	now := time.Now()
 	mac := r.e.box(r.w1, "mbp-"+newTenantID(""))
 	r.e.pin(r.w1, mac)
 	put := func(agent, topic, state string) {
 		t.Helper()
-		topic = cmp.Or(topic, store.LaneUnknown) // rdb 0264: no lane without its discussion
-		if _, err := lanePut(t, mac, `{"agent_id":"`+agent+`","agent_box":"`+mac.id+`","topic":"`+topic+`","issue_key":"unknown","scope":"scope of `+agent+`","state":"`+state+`"}`); err != nil {
+		topic = cmp.Or(topic, laneDisc1) // spec 153 3.44: no lane without a live discussion
+		if _, err := lanePut(t, mac, `{"agent_id":"`+agent+`","agent_box":"`+mac.id+`","topic":"`+topic+`","issue_key":"SPL-999999","scope":"scope of `+agent+`","state":"`+state+`"}`); err != nil {
 			t.Fatalf("put %s: %v", agent, err)
 		}
 	}
 	laneAt(t, r.fleetTokensRig, "c-501", r.opBox.id, r.t1, "", now.Add(-1*time.Minute)) // an operator lane on a w1 topic
 	put("c-701", r.t1, "live")                                                          // C71: on a w1 topic
-	put("c-702", "", "live")                                                            // C71: no topic
-	put("c-703", r.t2, "live")                                                          // C72: a w2 topic id, no w2 text
-	put("c-704", "", "done")                                                            // C73: not active
-	old := store.FleetLane{Fleet: "main", AgentID: "c-705", AgentBox: mac.id, Scope: "old", Topic: store.LaneUnknown, IssueKey: store.LaneUnknown, State: "live", Files: []string{}}
+	put("c-702", "", "live")                                                            // C71: on another w1 topic
+	// C72: a w2 topic id, no w2 text. The hub's put refuses it since 3.44 (w1
+	// holds no such discussion); a row from before is still read.
+	foreign := store.FleetLane{Fleet: "main", AgentID: "c-703", AgentBox: mac.id, Scope: "scope of c-703", Topic: r.t2, IssueKey: noSuchIssue, State: "live", Files: []string{}}
+	if _, err := r.e.st.PutFleetLane(context.Background(), r.w1, foreign, mac.id, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	put("c-704", "", "done") // C73: not active
+	old := store.FleetLane{Fleet: "main", AgentID: "c-705", AgentBox: mac.id, Scope: "old", Topic: noTopicDisc, IssueKey: noSuchIssue, State: "live", Files: []string{}}
 	if _, err := r.e.st.PutFleetLane(context.Background(), r.w1, old, mac.id, now.Add(-3*time.Hour)); err != nil {
 		t.Fatal(err) // C73: written 3 h ago, no burn
 	}
@@ -165,7 +171,7 @@ func TestWorkspaceOwnRosterLanes(t *testing.T) {
 			t.Fatal(err) // c-706 reported not running (C76); c-001, c-707 unreported (NULL)
 		}
 	}
-	if _, err := lanePut(t, mac, `{"agent_id":"c-701","agent_box":"`+mac.id+`","topic":"`+r.t1+`","issue_key":"unknown","scope":"the build","state":"live"}`); err != nil {
+	if _, err := lanePut(t, mac, `{"agent_id":"c-701","agent_box":"`+mac.id+`","topic":"`+r.t1+`","issue_key":"SPL-999999","scope":"the build","state":"live"}`); err != nil {
 		t.Fatal(err)
 	}
 	laneAt(t, r.fleetTokensRig, "c-001", r.opBox.id, r.t1, "", now.Add(-1*time.Minute)) // the fleet's c-001 on a w1 topic
@@ -237,7 +243,7 @@ func TestOperatorLanesAnnouncedAgentOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	lane := store.FleetLane{Fleet: "main", AgentID: "c-711", AgentBox: mac.id, Scope: "w2 work", Topic: store.LaneUnknown, IssueKey: store.LaneUnknown, State: "live", Files: []string{}}
+	lane := store.FleetLane{Fleet: "main", AgentID: "c-711", AgentBox: mac.id, Scope: "w2 work", Topic: noTopicDisc, IssueKey: noSuchIssue, State: "live", Files: []string{}}
 	if _, err := r.e.st.PutFleetLane(ctx, r.w2, lane, mac.id, now.Add(-time.Minute)); err != nil {
 		t.Fatal(err)
 	}

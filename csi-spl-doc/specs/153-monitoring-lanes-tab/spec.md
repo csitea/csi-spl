@@ -3950,9 +3950,7 @@ row. An archived discussion, and the workspace's issue backlog, count as none.
   with a window here and no live hub row, when its files name both links, and
   reads a stored `unknown` as missing.
 
-**Not built yet**: the hub refusing such a row or lane itself, the database
-constraint with its back-fill, and queued rows leaving the queue when their
-discussion is archived, or following it when it is moved.
+The hub's own refusal, and the constraint in the database: 3.44.
 
 | # | case | expected | where | red control |
 |---|---|---|---|---|
@@ -3965,6 +3963,55 @@ discussion is archived, or following it when it is moved.
 | C223 | back-fill: a window with no row; with an old done row; just closed; naming no issue; a role seat | the first two get a row; the others none | `csi-spl-orc/src/bash/tests/lane-backfill-links.tst.sh` | without `lane_backfill_window_only` none |
 | C224 | a start refused at the lane put, and at a later step, in both spool layouts, by a request and by hand; one whose worktree holds a file or a commit; an earlier worktree or branch; a respawn; a fixed id; a message in the id dir | no worktree, branch or id dir of that start, and a retry starts with the same id; the others kept, the line naming what and why | `csi-spl-orc/src/bash/features/spawn-agents/tests/test-spawn-refused-start-leaves-nothing.sh` | `b87d6600d9` leaves all three |
 | C225 | a full uuid the hub holds no message of, alone and with a live later candidate; its 8-hex read unanswered; the hub rows of a reflection and of a work group | refused by name; the live one; taken with one `WARN`; each row carries its discussion | `csi-spl-orc/src/bash/tests/spl-spawn-links.tst.sh`, `spl-reflection-gather.tst.sh`, `spl-spawn-group.tst.sh` | a hub that names no topic: linked; master: the rows carry none |
+
+### 3.44 The hub and its database refuse a row without its links (SPL-9351)
+
+Owner HUM-10, t1 `3830d600`, 2026-12-23: the link is NOT NULL in the hub's
+database, so an agent or a spawner without it fails before the row is there.
+3.43 made the tools refuse; this makes the hub refuse, whoever calls.
+
+- **A queue row** is an ask in state `queued`, or `paused` (parked by its
+  topic's pause or archive, and put back by its end). It names its discussion
+  and its issue. An `open` or `acked` ask is a message, or a request being
+  placed: not judged.
+- **The queue op** (`spool ask --op queue`) answers 409 `ask_unlinked` and
+  names what is missing: the discussion, the issue, or both; for a row that
+  enters the queue for the first time also a discussion the hub holds in no
+  workspace, or an archived one. The refusal is final: the same call again
+  changes nothing. A parked declined row (`pause`) needs both too.
+- **A row that was in the queue before its discussion was archived** (a
+  stalled or released placement) is not refused, since the placer puts it
+  back at every tick: it is parked, `paused`, as the archive itself parks a
+  queued row, and the unarchive puts it back. The archive is read after the
+  write, so an archive in between is seen by one of the two.
+- **The lane put** of an open lane: `unknown` is no link (`bad_frame`, as an
+  empty one); a discussion the hub does not hold, or an archived one, is 409
+  `lane_unlinked`. The lane that already stands on that discussion may go on
+  writing its row, and every `done` write passes. A box row, a role seat
+  (001-003) and a rotation's row are no lanes and are not judged (C51).
+- **rdb 0429** backs both: `fleet_asks_links_check` and
+  `fleet_lanes_links_check`, validated. It first settles the old rows. A
+  queue row without a discussion takes the one its issue links (the issue
+  backlog aside), parked when that one is archived. One still without a link
+  is `declined` with the reason. An open lane reading `unknown` is `done`; a
+  lane that still runs writes its row again and is told what is missing.
+  Counted on prd before it, read only, 2026-12-26: 2 of 106 queued rows had no
+  discussion, 9 of 23 parked rows no issue, 0 of 33 open lanes an `unknown`.
+- **No endless retry.** The placer ticks that put a claimed row back
+  (`spl_spawn_q_requeue`) decline a row the hub refuses as `ask_unlinked`, with
+  the reason; the enqueue stops at the first such answer.
+
+**Not built yet**: a queued row whose issue has another live discussion moving
+to that one when its own is archived, the note naming the rows an archive
+takes out of the queue, and rows following their discussion when it is moved.
+
+| # | case | expected | where | red control |
+|---|---|---|---|---|
+| C238 | the queue op with no discussion, no issue, neither, an unknown and an archived discussion | 409 `ask_unlinked` naming it, the ask stays open; a linked one is queued; a message ask without links is acked and closed | `csi-spl-api/src/go/spool-hub-api/internal/hub/fleet_row_links_test.go` | without the gates all five are queued |
+| C239 | a claimed row put back after its discussion was archived | `paused`; the unarchive puts it back | same | without `askQueuedAnswer` it is queued |
+| C240 | an open lane put with `unknown`, an unknown, a non-id and an archived discussion | refused; the lane that was there, `done` writes, a role seat and a box row pass | same | without `laneLinkGate` and `laneLinked` all are stored |
+| C241 | rdb 0429 on old rows, and applied twice; bad writes after it | filled, parked, declined or done as above, the linked ones untouched; refused by the two CHECKs | `csi-spl-api/src/go/spool-hub-api/internal/store/fleet_rows_links_migrate_test.go` | before it every bad write is stored |
+| C242 | a claimed row the hub refuses as `ask_unlinked` at a placer tick | `declined` once, not named by the next tick | `csi-spl-orc/src/bash/tests/spl-spawn-place-acked-row.tst.sh` | without `spl_spawn_q_requeue` it stays acked and is refused at every tick |
 
 ## 4. Cases
 

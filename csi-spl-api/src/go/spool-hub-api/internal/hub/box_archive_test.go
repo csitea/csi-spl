@@ -19,6 +19,13 @@ import (
 // browser's PUT/DELETE /v1/messages/{card}/archive. Every refusal is a
 // control: remove its guard in box_archive.go and that case turns red.
 
+// laneDisc1 and laneDisc2 are live discussions of boxArchiveRig's workspace: a
+// put opens a lane on no other (spec 153 3.44).
+const (
+	laneDisc1 = "1a9ed15c-0000-4000-8000-000000000001"
+	laneDisc2 = "2a9ed15c-0000-4000-8000-000000000002"
+)
+
 // boxArchiveRig: HUM-1 opened topic T (a card addressed to box-b, so box-b
 // reads it); box-b seats CLE-08, box-c seats CLE-09 and never saw T.
 func boxArchiveRig(t *testing.T) (e *env, tid, task, card string, b, c *box) {
@@ -31,6 +38,9 @@ func boxArchiveRig(t *testing.T) (e *env, tid, task, card string, b, c *box) {
 	e.pin(tid, c)
 	task = uuidV4()
 	card = putCard(t, e, tid, task, "", "HUM-1", hub.WUIBox, 1, time.Now().UTC())
+	for _, d := range []string{laneDisc1, laneDisc2} {
+		lobbyTopic(t, e, tid, d, "## A live discussion")
+	}
 	return e, tid, task, card, b, c
 }
 
@@ -109,7 +119,7 @@ func TestBoxArchiveTakesAsksOutOfQueue(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, err := e.st.UpdateFleetAsk(ctx, op, store.AskUpdate{Fleet: "main", AskID: id, Op: store.AskQueue,
-			By: "c-001@box-b", Placement: "claude:c002-lane-" + id[:8], Class: "feature"}, "box-b", at); err != nil {
+			By: "c-001@box-b", Placement: "claude:c002-lane-" + id[:8], Class: "feature", IssueKey: "SPL-1"}, "box-b", at); err != nil {
 			t.Fatal(err)
 		}
 		return id

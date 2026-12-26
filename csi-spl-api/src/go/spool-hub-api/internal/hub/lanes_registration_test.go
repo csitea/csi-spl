@@ -76,6 +76,17 @@ func TestFleetLanesRoleSeatOwnDiscussion(t *testing.T) {
 	}
 }
 
+// seatAt stores a live row with an issue and no topic: only a role seat's row
+// may lack one (rdb 0429), here a rotation's.
+func seatAt(t *testing.T, r *fleetTokensRig, agent, box, issue string, at time.Time) {
+	t.Helper()
+	l := store.FleetLane{Fleet: "main", AgentID: agent, AgentBox: box, Scope: "role " + agent + " (rotation test)",
+		Topic: store.LaneUnknown, IssueKey: issue, State: "live", Files: []string{}}
+	if _, err := r.e.st.PutFleetLane(context.Background(), r.op, l, box, at); err != nil {
+		t.Fatalf("seat %s: %v", agent, err)
+	}
+}
+
 // C50, C50b, C50c: the topic from the lane's own issue. RED CONTROL (master
 // 4cd5b29d2): c-451's topic_id was "" (the row stored none), so the cell was
 // a dash although SPL-1 links the lane's discussion.
@@ -91,9 +102,9 @@ func TestFleetLanesTopicFromOwnIssue(t *testing.T) {
 			t.Fatalf("issue on %s: %d %v", disc, code, out)
 		}
 	}
-	laneAt(t, r, "c-451", box, "", "SPL-1", now.Add(-time.Minute))      // C50
-	laneAt(t, r, "c-452", box, "", "SPL-2", now.Add(-2*time.Minute))    // C50b: the default discussion is no origin
-	laneAt(t, r, "c-453", box, "", "OPS-1", now.Add(-3*time.Minute))    // C50b: another prefix's key
+	seatAt(t, r, "c-451", box, "SPL-1", now.Add(-time.Minute))          // C50
+	seatAt(t, r, "c-452", box, "SPL-2", now.Add(-2*time.Minute))        // C50b: the default discussion is no origin
+	seatAt(t, r, "c-453", box, "OPS-1", now.Add(-3*time.Minute))        // C50b: another prefix's key
 	laneAt(t, r, "c-454", box, other, "SPL-1", now.Add(-4*time.Minute)) // C50c: a stored topic stays
 
 	rows := laneRegRows(t, r)
@@ -125,7 +136,7 @@ func TestFleetLanesRoleSeat(t *testing.T) {
 		t.Fatal(err)
 	}
 	// R7 c-287 W2: a lane whose brief heading starts with "role " is no seat.
-	lane := store.FleetLane{Fleet: "main", AgentID: "c-463", AgentBox: box, Scope: "role seats: claude active, grok only when claude is silent", Topic: store.LaneUnknown, IssueKey: store.LaneUnknown, State: "live", Files: []string{}}
+	lane := store.FleetLane{Fleet: "main", AgentID: "c-463", AgentBox: box, Scope: "role seats: claude active, grok only when claude is silent", Topic: noTopicDisc, IssueKey: noSuchIssue, State: "live", Files: []string{}}
 	if _, err := r.e.st.PutFleetLane(context.Background(), r.op, lane, box, now.Add(-5*time.Minute)); err != nil {
 		t.Fatal(err)
 	}

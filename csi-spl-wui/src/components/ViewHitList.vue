@@ -277,5 +277,11 @@ onBeforeUnmount(() => {
 .view-hits__more { margin: 2px 8px 0; }
 @media (max-width: 820px) {
   .view-hits__more { min-height: var(--tap); }
+  /* 7.1: the chosen hit's Open is a 44 px target that does not grow the row, as
+     the ⋯ is, with no outline: it would cross the text. The ⋯ of a hit with no
+     time is at the row's end too, so it stays where it is when Open comes, and
+     off the text a finger taps */
+  .view-hits :deep(.side-hit__open) { min-width: var(--tap); min-height: var(--tap); margin-block: -12px; align-self: center; border-color: transparent; }
+  .view-hits :deep(.side-hit__head:not(:has(> .side-hit__when)) > .side-hit__menu) { margin-inline-start: auto; }
 }
 </style>

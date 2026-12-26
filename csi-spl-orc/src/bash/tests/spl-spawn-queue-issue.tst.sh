@@ -52,7 +52,7 @@ T=$(mktemp -d)
 trap 'rm -rf "${T:?}"' EXIT
 mkdir -p "$T/bin" "$T/hub" "$T/box-a/briefs" "$T/box-b/briefs"
 export SPOOL_TEST=1
-export WORK_WINDOW_FORCE=open
+export WORK_WINDOW_FORCE=open WAIT_EVENT_INC="$TEST_DIR/wait-event.inc.sh"
 git init -q --bare "$T/specs.git" && git init -q -b master "$T/specs"
 mkdir -p "$T/specs/csi-spl-doc/specs/135-work-process" && echo '# Spec 135' >"$T/specs/csi-spl-doc/specs/135-work-process/spec.md"
 git -C "$T/specs" add -A && git -C "$T/specs" -c user.name='FirstName LastName' -c user.email=dev@example.com commit -q -m s &&
@@ -178,10 +178,14 @@ printf '#!/usr/bin/env bash\nprintf "issue-status\\t%%s\\twip\\n" "$1"\n' >"$T/b
 printf '#!/usr/bin/env bash\ncat "$HUB_DIR/blobs/$1"\n' >"$T/bin/fetch"; chmod +x "$T/bin/fetch"
 # the filer stub: do_spl_lane_issue LANE_ISSUE_OP=enqueue. One line per call in
 # $FILE_LOG; the next key SPL-9001, SPL-9002, ...; FILE_FAIL refuses.
+# FILE_WAIT_CALLS=n: no key before n calls are in the log (60 s is a cap, not
+# the wait), so n enqueues overlap here however slow the box is.
 cat >"$T/bin/file-issue" <<'STUB'
 #!/usr/bin/env bash
 echo "call $AGENT_ID $LANE_ISSUE_PLACEMENT ${LANE_ISSUE_TOPIC:-none}" >>"$FILE_LOG"
 [ -z "${FILE_SLEEP:-}" ] || sleep "$FILE_SLEEP"
+source "$WAIT_EVENT_INC"; calls() { [ "$(grep -c '^call' "$FILE_LOG")" -ge "$1" ]; }
+[ -z "${FILE_WAIT_CALLS:-}" ] || wait_event 60 calls "$FILE_WAIT_CALLS"
 [ -z "${FILE_FAIL:-}" ] || { echo "FATAL spool issue create: hub refused: bad_epic"; echo "ERROR failed at line 1"; exit 1; }
 n=$(( 9000 + $(grep -c '^call' "$FILE_LOG") ))
 echo "INFO filing"; printf 'issue-filed\tSPL-%s\t%s\n' "$n" "${LANE_ISSUE_TOPIC:-}"
@@ -312,16 +316,16 @@ enq "$(id 7)" dry DRY_RUN=1; rc=$?
 # 8. two enqueues at once --------------------------------------------------------------------
 both() {  # SLUG IDn [env...]: two asks of one brief, queued together
   : >"$T/file.log"; brief box-a "$1"; ask "$(id "$2")" "$1"; ask "$(id $(($2 + 1)))" "$1"
-  on box-a "${EXTRA:-}do_spl_spawn_enqueue" ASK_ID="$(id "$2")" SPAWN_CLASS=bug SPAWN_PLACE="claude:$1" FILE_SLEEP=2 >"$T/w1" 2>&1 &
+  on box-a "${EXTRA:-}do_spl_spawn_enqueue" ASK_ID="$(id "$2")" SPAWN_CLASS=bug SPAWN_PLACE="claude:$1" "${@:3}" >"$T/w1" 2>&1 &
   local p=$!
-  on box-a "${EXTRA:-}do_spl_spawn_enqueue" ASK_ID="$(id $(($2 + 1)))" SPAWN_CLASS=bug SPAWN_PLACE="claude:$1" FILE_SLEEP=2 >"$T/w2" 2>&1
+  on box-a "${EXTRA:-}do_spl_spawn_enqueue" ASK_ID="$(id $(($2 + 1)))" SPAWN_CLASS=bug SPAWN_PLACE="claude:$1" "${@:3}" >"$T/w2" 2>&1
   wait "$p"
 }
-both twin 80
+both twin 80 FILE_SLEEP=2
 [[ "$(filed)" == 1 && "$(grep -c '^Issue: ' "$B/twin.md")" == 1 ]] &&
   pass "8. two enqueues of one brief at once: one issue, one Issue: line" || fail "8. filed=$(filed) $(cat "$B/twin.md" "$T/w1" "$T/w2")"
-EXTRA='spl_spawn_q_issue_locked() { "$@"; }; ' both twin-nolock 82
-[[ "$(filed)" == 2 ]] && pass "8. RED CONTROL: without the lock the same two file two" || fail "8. control: filed=$(filed)"
+EXTRA='spl_spawn_q_issue_locked() { "$@"; }; ' both twin-nolock 82 FILE_WAIT_CALLS=2  # SPL-9694: the overlap itself, not 2 s for it
+[[ "$(filed)" == 2 ]] && pass "8. RED CONTROL: without the lock the same two file two" || fail "8. control: filed=$(filed) $(cat "$T/w1" "$T/w2")"
 
 # 9. no brief here ------------------------------------------------------------------------------
 : >"$T/file.log"; ask "$(id 9)" nowhere

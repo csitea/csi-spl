@@ -10,6 +10,9 @@
 # listed, 765 s measured; spl-spawn-queue 156 s listed, 413 s measured), and
 # the largest shard summed 10.7 .. 17.0 % over the mean. Before refreshing,
 # see the drift with `run-all-tests.sh --check-weights <f>`.
+# spl-review-go*.tst.sh and review-go-parts (SPL-9478, one file until then) are
+# estimates: the wall seconds on a box (n = 3) x 765 / 1041, the old file's
+# GitHub and box times.
 * 8
 adhoc-harvest-actions.tst.sh 76
 agent-caps-set.tst.sh 31
@@ -395,6 +398,7 @@ responder-reboot-test.tst.sh 8
 responder-run.tst.sh 12
 responder-sweep.tst.sh 4
 reverse-tunnel.tst.sh 46
+review-go-parts.tst.sh 2
 role-failover.tst.sh 54
 role-fallback-up.tst.sh 0
 role-id-switch.tst.sh 4
@@ -688,9 +692,13 @@ spl-red-control-check.tst.sh 2
 spl-reflection-gather.tst.sh 104
 spl-registry-dead-sweep.tst.sh 4
 spl-release-notes-lag-alarm.tst.sh 26
+spl-review-go-brief.tst.sh 66
 spl-review-go-dashed-box.tst.sh 2
+spl-review-go-land.tst.sh 57
 spl-review-go-lander.tst.sh 3
-spl-review-go.tst.sh 765
+spl-review-go-seats.tst.sh 75
+spl-review-go-verify.tst.sh 77
+spl-review-go.tst.sh 56
 spl-review-line-check.tst.sh 168
 spl-review-ready.tst.sh 4
 spl-review-split.tst.sh 2

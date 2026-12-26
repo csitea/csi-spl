@@ -12,7 +12,7 @@
 //                   (its own height: the app's top bars above it are 119 px,
 //                   so its bottom cannot be); the title is alone on its
 //                   row (row 2 and the tags under it), at most 2 lines,
-//                   prio under it, +T 0.5 cm right of prio (SPL-9331); cut,
+//                   prio under it, +T 3 mm right of prio (SPL-9683); cut,
 //                   a tap shows it whole, a second cuts it;
 //                   a keyboard focuses it (a button, aria-expanded), Enter
 //                   shows it whole and Space cuts it (R7 W1);
@@ -153,8 +153,9 @@ async function shot(p, width) {
   console.log(`SHOT ${path}`)
 }
 
-/* SPL-9331 (owner HUM-10, t1 96cccb6b msgs 6ba395e8, f7279fac): +T is under the title, on prio's line, 0.5 cm (18.9 px, +-1) right of it */
-const plusUnderTitle = (s) => Boolean(s.add && s.title && s.prioSelect) && s.add.t >= s.title.b - 1 && s.add.t >= s.row2.t - 1 && s.add.b <= s.row2.b + 1 && Math.abs(s.add.l - s.prioSelect.r - 0.5 * 96 / 2.54) <= 1
+/* SPL-9331 (owner HUM-10, t1 96cccb6b msgs 6ba395e8, f7279fac): +T is under the title, on prio's line, 0.5 cm (18.9 px, +-1) right of it on a desktop;
+   SPL-9683 (msg 6d307d4f): 3 mm (11.34 px) on a phone */
+const plusUnderTitle = (s, gap) => Boolean(s.add && s.title && s.prioSelect) && s.add.t >= s.title.b - 1 && s.add.t >= s.row2.t - 1 && s.add.b <= s.row2.b + 1 && Math.abs(s.add.l - s.prioSelect.r - gap) <= 1
 
 /* a tap or click, then the keyboard: whole, cut, whole, cut */
 async function toggles(p, tag, hit) {
@@ -194,7 +195,7 @@ async function phone(browser, base, width, height) {
   check(`${tag}: row 2 is ONE row left to right: prio label, prio dropdown, rows-per-view (SPL-7386)`,
     sameRow(s.prioSelect, s.clip) && s.prioLabel.r <= s.prioSelect.l + 1 && s.prioSelect.r <= s.clip.l + 1 && s.row2.r - s.clip.r <= 12,
     { prioLabel: s.prioLabel, prioSelect: s.prioSelect, clip: s.clip, row2: s.row2 })
-  check(`${tag}: +T is under the title in row 2, 0.5 cm right of prio (SPL-9331)`, plusUnderTitle(s), { add: s.add, title: s.title, prioLabel: s.prioLabel, row2: s.row2 })
+  check(`${tag}: +T is under the title in row 2, 3 mm right of prio (SPL-9683)`, plusUnderTitle(s, 3 * 96 / 25.4), { add: s.add, prioSelect: s.prioSelect, title: s.title, row2: s.row2 })
   check(`${tag}: the title takes the whole width, 1 mm from each edge (SPL-9331)`, Math.abs(s.title.l - 96 / 25.4) <= 1 && Math.abs(width - s.title.r - 96 / 25.4) <= 1, { title: s.title })
   check(`${tag}: the title is 2 lines, cut (SPL-9331)`, s.titleLines === 2 && s.titleCut, { cut: s.titleCut, lines: s.titleLines })
   check(`${tag}: Archive shows no text, its name stays "Archive" (SPL-7707)`, s.pause && s.pauseText === '' && s.pauseName === 'Archive', { text: s.pauseText, name: s.pauseName })
@@ -221,7 +222,7 @@ async function desktop(browser, base) {
   check(`${tag}: row 2 is ONE row left to right (prio label, prio dropdown, rows-per-view) and tags hidden by default (SPL-7386)`,
     !s.tags && sameRowD(s.prioSelect, s.clip) && s.prioLabel.r <= s.prioSelect.l + 1 && s.prioSelect.r <= s.clip.l + 1 && s.row2.r - s.clip.r <= 12,
     { tags: s.tags, prioLabel: s.prioLabel, prioSelect: s.prioSelect, clip: s.clip, row2: s.row2 })
-  check(`${tag}: +T is under the title in row 2, 0.5 cm right of prio (SPL-9331)`, plusUnderTitle(s), { add: s.add, title: s.title, prioLabel: s.prioLabel, row2: s.row2 })
+  check(`${tag}: +T is under the title in row 2, 0.5 cm right of prio (SPL-9331)`, plusUnderTitle(s, 0.5 * 96 / 2.54), { add: s.add, title: s.title, prioLabel: s.prioLabel, row2: s.row2 })
   await p.close()
   const c = await openLong(browser, base, 1440, 900, `/channel/lobby?topic=${LONG}`)
   const cs = await c.evaluate(read)

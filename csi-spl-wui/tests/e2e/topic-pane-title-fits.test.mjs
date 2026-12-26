@@ -18,7 +18,8 @@
 //      or text, read from the DOM, so any locale passes)
 //   6  SPL-9331 (owner HUM-10, t1 96cccb6b msgs 0850da09, 6ba395e8,
 //      f7279fac): at 1440 and at 390 x 844 the prio label is under the title
-//      and +T 0.5 cm (18.9 px) right of the dropdown, no sideways scroll and
+//      and +T 0.5 cm (18.9 px) right of the dropdown (3 mm, 11.34 px, on the
+//      phone: SPL-9683, owner msg 6d307d4f), no sideways scroll and
 //      the close X on screen; the open tag editor takes a full-width line of
 //      row 2; and in every theme the title has the unread badge's background
 //      and text (contrast: tests/unit/theme-contrast.test.mjs)
@@ -215,7 +216,8 @@ async function titleAndPlusT(p, base, w, h) {
   await until(p, () => Boolean(document.querySelector('aside.topic [data-testid=topic-tag-add-btn]') && document.querySelector('aside.topic [data-testid=topic-priority]')))
   const g = await plusT(p)
   ok(`6 ${w}: +T is below the title${w > 820 ? ', the prio label first in row 2' : ''}`, g.found && g.plus && g.below >= 0 && (w <= 820 || Math.abs(g.prioFromRow) <= 1), g)
-  ok(`6 ${w}: +T starts 0.5 cm (18.9 px, +-1) right of the priority, on its line`, g.sameRow && near(g.gap, CM_HALF, 1), g)
+  const gap = w > 820 ? CM_HALF : 3 * 96 / 25.4
+  ok(`6 ${w}: +T starts ${w > 820 ? '0.5 cm' : '3 mm'} (${gap.toFixed(2)} px, +-1) right of the priority, on its line`, g.sameRow && near(g.gap, gap, 1), g)
   ok(`6 ${w}: no sideways scroll, the close X (Back on a phone) on screen`, g.noHScroll && g.closeOn, g)
   for (const theme of THEMES) {
     const c = await titleColours(p, theme)
@@ -226,7 +228,7 @@ async function titleAndPlusT(p, base, w, h) {
   await until(p, () => Boolean(document.querySelector('aside.topic [data-testid=topic-tags-bar]')))
   const o = await plusT(p)
   ok(`6 ${w}: the open tag editor is a full-width line under +T and prio, nothing off the screen`,
-    o.bar && o.bar.under && near(o.bar.w, o.bar.rowW, 1) && o.bar.onScreen && o.noHScroll && near(o.gap, CM_HALF, 1), o)
+    o.bar && o.bar.under && near(o.bar.w, o.bar.rowW, 1) && o.bar.onScreen && o.noHScroll && near(o.gap, gap, 1), o)
   await shot(p, `6-${w}-tags-open`)
 }
 

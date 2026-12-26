@@ -881,11 +881,21 @@ html.pane-dragging * {
 }
 /* SPL-9331 (owner HUM-10, t1 96cccb6b msg 6ba395e8: "the prio should be 0.5
    cmd after it", msg f7279fac: "prio, then +T"): the margin tops the row's
-   gap (8 px, 10 on a phone) up to 0.5 cm between the priority and +T */
+   gap (8 px) up to 0.5 cm between the priority and +T. The desktop keeps it.
+   SPL-9683 (owner HUM-10, t1 96cccb6b msg 977b4350: "The prio label should
+   be 0.5 cm after the back button. The prio drop box should be 2 mm after the
+   prio label, and then 2 mm more, and there should be the +T button. Then, on
+   the same row, should be the page sizing controls."; msg 6d307d4f: "The space
+   between the prio label and the back button should be 4 mm, and the space
+   between the +T and the draw box should be 3 mm."): on a phone Back's box to
+   the label 4 mm, label to dropdown 2 mm (TopicPriorityChooser.vue), dropdown
+   to +T 3 mm; each margin takes the row's 10 px gap off. The room
+   is the label plus that 2 mm plus the dropdown's least width. */
 .topic-head__row2 .tag-add { margin-inline-start: calc(0.5cm - 8px); }
 @media (max-width: 820px) {
-  .topic-head__row2 .tag-add { margin-inline-start: calc(0.5cm - 10px); }
-  .prio-slot__room { margin-inline-end: calc(6px + 2.75rem); font-size: 0.8125rem; }
+  .topic-head__row2 > .mobile-back + .prio-slot { margin-inline-start: calc(4mm - 10px); }
+  .topic-head__row2 .tag-add { margin-inline-start: calc(3mm - 10px); }
+  .prio-slot__room { margin-inline-end: calc(2mm + 2.75rem); font-size: 0.8125rem; }
 }
 /* SPL-9331 (owner HUM-10, t1 96cccb6b msg 49555bc5: pause and Archive
    on the issues' line, "right-aligned on the screen, starting 2 mm from the

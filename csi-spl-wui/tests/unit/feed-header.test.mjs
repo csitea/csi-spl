@@ -165,7 +165,7 @@ describe('the thread pane header: X, the full title, X; row 2 = priority, then t
     })
   }
 
-  it("the title has the unread badge's background and text; +T carries the 0.5 cm after the priority", () => {
+  it("the title has the unread badge's background and text; +T carries the 0.5 cm after the priority (desktop), the phone's 4 mm / 2 mm / 3 mm (SPL-9683)", () => {
     const css = read('src/assets/css/main.css')
     for (const sel of ['badge-unread', 'topic-heading__title']) {
       assert.match(css, new RegExp(`\\.${sel} \\{[^}]*background: var\\(--color-accent\\);`))
@@ -175,6 +175,8 @@ describe('the thread pane header: X, the full title, X; row 2 = priority, then t
     assert.match(css, /\.topic-head__row2 \{[^}]*gap: 4px 8px;/)
     assert.match(css, /\n\.topic-head__row2 \.tag-add \{ margin-inline-start: calc\(0\.5cm - 8px\); \}/)
     assert.match(css, /\.topic-head__row2 \{ min-height: var\(--tap\); gap: 4px 10px; \}/)
-    assert.match(css, /@media \(max-width: 820px\) \{\n  \.topic-head__row2 \.tag-add \{ margin-inline-start: calc\(0\.5cm - 10px\); \}/)
+    /* SPL-9683 (owner msg 6d307d4f): Back to the label 4 mm, the dropdown to +T 3 mm; the label to the dropdown 2 mm is TopicPriorityChooser.vue's */
+    assert.match(css, /@media \(max-width: 820px\) \{\n  \.topic-head__row2 > \.mobile-back \+ \.prio-slot \{ margin-inline-start: calc\(4mm - 10px\); \}\n  \.topic-head__row2 \.tag-add \{ margin-inline-start: calc\(3mm - 10px\); \}/)
+    assert.match(read('src/components/TopicPriorityChooser.vue'), /\.topic-prio \{ column-gap: 2mm;/)
   })
 })

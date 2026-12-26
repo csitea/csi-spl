@@ -198,7 +198,8 @@ async function choose(n: number) {
    undrawn, the 1 px edge is an inset shadow on the padding box, and the
    vertical radius grows by the border so the drawn corners stay 8 px */
 @media (max-width: 820px) {
-  .topic-prio { font-size: 0.8125rem; }
+  /* SPL-9683 (owner msg 977b4350): the dropdown 2 mm after the label */
+  .topic-prio { column-gap: 2mm; font-size: 0.8125rem; }
   .topic-prio__select {
     --topic-prio-pad-y: calc((var(--tap) - 32px) / 2);
     height: var(--tap);

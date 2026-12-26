@@ -6,9 +6,15 @@
 //     pause and Archive at the right end, the last 2 mm from the screen edge),
 //     the title alone from 1 mm to 1 mm, the buttons (Back, prio, +T 0.5 cm
 //     right of it, the three height cells at the right end) on one 44 px line;
-//     the DOM order is the drawn order; no sideways scroll. The same with no
+//     the DOM order is the drawn order; no sideways scroll. SPL-9683 (msgs
+//     977b4350, 6d307d4f): Back's box to the prio label 4 mm, the label to
+//     the prio box 2 mm, the box to +T 3 mm (1 px tolerance). The same with no
 //     linked issue (pause and Archive do not move), archived, paused, and with
 //     the tags open (the title and the buttons do not move)
+//   G (320, 360, 390, 430 px; root font 16, 18, 20 px) the same three gaps,
+//     the row still one line with the height cells at its right end, no
+//     sideways scroll, the title 2 lines at most; screenshots at 360 / 18 px
+//     light and dark
 //   L (390, 1440 px) a long title is exactly 2 lines, its title attribute
 //     holds it all, a tap or click shows it whole, the next cuts it
 //   C (390, 1440 px, light and dark) the title's background and text are the
@@ -107,7 +113,7 @@ const read = (p) => p.evaluate((sec) => {
   const parts = {
     issues: '[data-test=topic-issue-chips-toggle]', pause: '[data-testid=topic-pause-btn]', archive: '[data-testid=topic-archive-btn]',
     pausedBadge: '[data-testid=paused-badge]', archivedBadge: '[data-test=archived-badge]', title: '[data-test=topic-heading]',
-    back: '[data-testid=mobile-back]', prio: '[data-testid=topic-priority-select]', add: '[data-testid=topic-tag-add-btn]',
+    back: '[data-testid=mobile-back]', label: '[data-testid=topic-priority] .topic-prio__label', prio: '[data-testid=topic-priority-select]', add: '[data-testid=topic-tag-add-btn]',
     clip: '[data-testid=card-clip-control]', row: '[data-test=topic-head-row2]', tags: '[data-testid=topic-tags-bar]',
   }
   const out = { vw: innerWidth, noScroll: document.documentElement.scrollWidth <= innerWidth }
@@ -126,8 +132,33 @@ function rowsHold(tag, s, last) {
   ok(`${tag}: Back, prio${s.add ? ', +T' : ''} and the height cells are one line under the title, left to right`,
     s.back && s.prio && s.clip && line.every((b, i) => near(b.cy, s.back.cy, 2) && (!i || b.l >= line[i - 1].r - 0.5)) && s.back.t >= s.title.b - 1, { line, title: s.title })
   ok(`${tag}: Back and prio are 44 px targets, the cells end the row`, s.back?.w >= 43.5 && s.back.h >= 43.5 && s.prio.h >= 43.5 && s.vw - s.clip.r <= 12, { back: s.back, prio: s.prio, clip: s.clip })
-  if (s.add) ok(`${tag}: +T starts 0.5 cm right of the priority`, near(s.add.l - s.prio.r, 5 * MM), { prio: s.prio, add: s.add })
+  gapsHold(tag, s)
   ok(`${tag}: keyboard order is the drawn order; no sideways scroll`, s.inOrder && s.noScroll, { order: s.order })
+}
+
+/* SPL-9683 (owner HUM-10, t1 96cccb6b msg 977b4350; msg 6d307d4f: "The space between the prio label and the back button should be 4 mm, and the space between the +T and the draw box should be 3 mm.") */
+function gapsHold(tag, s) {
+  ok(`${tag}: the prio label starts 4 mm after Back`, s.back && s.label && near(s.label.l - s.back.r, 4 * MM), { back: s.back, label: s.label })
+  ok(`${tag}: the prio box starts 2 mm after the label`, s.label && s.prio && near(s.prio.l - s.label.r, 2 * MM), { label: s.label, prio: s.prio })
+  if (s.add) ok(`${tag}: +T starts 3 mm after the prio box`, near(s.add.l - s.prio.r, 3 * MM), { prio: s.prio, add: s.add })
+}
+
+/* G: the gaps and the one row at each phone width and root font */
+async function fontRows(width, px, theme = '') {
+  const p = await open(browser, width, `/lobby?topic=${LONG}`, { theme })
+  await has(p, '[data-testid=topic-tag-add-btn]')
+  await p.evaluate((px) => { document.documentElement.style.fontSize = `${px}px` }, px)
+  await frames(p, 3)
+  const s = await read(p)
+  const tag = `G ${width} ${px}px${theme ? ' ' + theme : ''}`
+  if (theme) await shot(p, `gaps-${width}-${px}-${theme}`)
+  gapsHold(tag, s)
+  const line = [s.back, s.label, s.prio, s.add, s.clip]
+  ok(`${tag}: Back, prio, +T and the height cells are one row, the cells at its right end; no sideways scroll`,
+    line.every((b) => b && near(b.cy, s.back.cy, 2)) && line.every((b, i) => !i || b.l >= line[i - 1].r - 0.5) && s.vw - s.clip.r <= 12 && s.noScroll, { line, vw: s.vw, noScroll: s.noScroll })
+  const tf = await titleFacts(p)
+  ok(`${tag}: the title is 2 lines at most`, tf.lines <= 2, tf)
+  await p.done()
 }
 
 async function phoneRows(width) {
@@ -284,6 +315,8 @@ const srv = await startServer()
 const browser = await launch()
 try {
   for (const w of [360, 390, 430]) { await phoneRows(w); await phoneBadges(w) }
+  for (const w of [320, 360, 390, 430]) for (const px of [16, 18, 20]) await fontRows(w, px)
+  for (const t of ['light', 'dark']) await fontRows(360, 18, t)
   for (const w of [390, 1440]) await longTitle(w)
   for (const w of [390, 1440]) for (const t of ['light', 'dark']) await colourCase(w, t)
   await backStays()

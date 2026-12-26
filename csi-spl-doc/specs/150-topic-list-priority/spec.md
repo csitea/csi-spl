@@ -573,6 +573,20 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
     | title | the title alone, `1mm` to `1mm` of the screen edges | `82ee21f2`: "the title should cover the whole width of the mobile screen, minus 1 mm from the left and the right" |
     | buttons (`.topic-head__row2`) | Back, `prio:`, `+T`; at the right end the three height cells | `12250a1a`: "the back button should be in front of the prio controls on the next row" |
 
+    **The buttons row's spacing (SPL-9683).** Msg `977b4350` (2026-12-26):
+    "The prio label should be 0.5 cm after the back button. The prio drop box
+    should be 2 mm after the prio label, and then 2 mm more, and there should
+    be the +T button. Then, on the same row, should be the page sizing
+    controls." Msg `7d0588ff`: "the title should be only two rows high"
+    (the 2-line cut above). Msg `6d307d4f` (21:17Z) changed two of the gaps:
+    "The space between the prio label and the back button should be 4 mm, and
+    the space between the +T and the draw box should be 3 mm." So: Back's box
+    to the `prio:` label `4mm`, the label to the dropdown `2mm`, the dropdown
+    to `+T` `3mm`, the height cells
+    at the right end of the same row, one row at 320..430 px and root fonts
+    16..20 px. This replaces, on the phone only, SPL-9331's `0.5cm` between
+    the priority and `+T`; the desktop keeps it.
+
     With no linked issue the stripe stays, with only the two buttons, so they
     never move. The Paused badge takes pause's slot and the Archived badge
     Archive's. The open tags wrap under the buttons row.

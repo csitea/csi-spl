@@ -22,8 +22,8 @@ interface UnreadJumpOpts {
   root: Ref<HTMLElement | null>
   phone: Ref<boolean>
   newestLast: Ref<boolean>
-  /** the rows in DOM (= reading) order */
-  shown: ComputedRef<SpoolMessage[]>
+  /** the rows that can be unread, in DOM (= reading) order */
+  countable: ComputedRef<SpoolMessage[]>
   viewerId: ComputedRef<string>
   firstNewId: ComputedRef<string>
   newCount: ComputedRef<number>
@@ -40,14 +40,14 @@ interface UnreadJumpOpts {
    Visibility is measured on scroll with getBoundingClientRect — deliberately
    not an observer (load-more-30 keeps the feed free of auto-load-on-scroll). */
 function unreadMeasure(o: UnreadJumpOpts) {
-  const { props, root, newestLast, shown, viewerId } = o
+  const { props, root, newestLast, countable, viewerId } = o
   const dividerVisible = ref(false)
   function dividerEl(): HTMLElement | null {
     return root.value?.querySelector<HTMLElement>('[data-testid="new-divider"]') || null
   }
   /* SPL-2430: where the unseen start (unreadLandingId); on screen hides the pill */
   function landingEl(): HTMLElement | null {
-    return newestLast.value ? dividerEl() : rowEl(root.value, unreadLandingId(shown.value, props.unreadBoundary, viewerId.value, false))
+    return newestLast.value ? dividerEl() : rowEl(root.value, unreadLandingId(countable.value, props.unreadBoundary, viewerId.value, false))
   }
   function measureDivider() {
     const el = landingEl()

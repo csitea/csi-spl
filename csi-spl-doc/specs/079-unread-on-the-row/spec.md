@@ -79,6 +79,7 @@ The Flow rail badge keeps 062 FR-005's meaning (unseen + unread, cleared when Fl
 | **FR-011** | A topic card's `<new>/<total>` (owner HUM-10, t1 89010926, SPL-2422): total = the first message + its replies; the first message is 1 new for a reader who has not seen it (not their own, after their `t:` mark or, with none, after the channel boundary: `openerUnseen`), so a fresh topic reads `1/1`; it wears the channel row badge (`badge-unread`), a step smaller (0.625rem) and a shade lighter | Done (SPL-2422) |
 | **FR-012** | A feed with unseen messages opens where they start, in the reader's `message_order` (owner HUM-10, t1 89010926, SPL-2430): a channel, a DM and the topic pane draw the "new" divider (a topic's boundary is its `t:` mark as the open found it, `topicBoundary`); newest-last lands the divider at the top, newest-first the newest unseen (the top of the unseen block), held while the cards settle (`unread-landing.mjs`); the "N new" jump pill hides while that landing row is on screen. e2e `unread-open-at-first-unseen` (channel + topic, both orders, 1440 + 390 px) | Done (SPL-2430) |
 | **FR-013** | Every listing puts its items with unread at the edge new posts go to (owner HUM-10, t1 43a1030f, SPL-2506: "in any listing whenever there are new msgs, they should be at the top or at the bottom", "the more unread msgs the upper or lower ... the msg card / object should get"): the top for `message_order` newest first, the bottom for newest last. The item with the most unread sits at the very edge, then the next most; a tie goes to the newest unread; items with 0 unread keep today's order (`unreadFirst`, `useUnreadOrder`). Listings: sidebar channels (`ch:`), DMs (`dm:`), a channel's topic cards (the card's `<new>`), a thread's replies (1 each while new), Issues (1 while never opened, or the topic's hub `t:` key). Unit `unread-first`, e2e `unread-first-order` (topic cards newest last, Issues newest first) | Done (SPL-2506) |
+| **FR-014** | In #issues a message is unread for a reader only when its text tags them, `@<their id>`, and they have not read it (owner HUM-10, t1 9ae1bc6e, SPL-9453). The hub's keys `ch:issues` and `t:<task_id>` hold that rule (`flowKeyedSQL`), so the row, the rail, the title and the card agree after a reload and on every device; it costs no extra read: the text of the unread #issues lines the count already fetched is matched once. A card there shows the hub's `t:` key alone, not the local `t:` cursor count or the unseen opener (`useTopicCardNew`), so with nothing for the reader it reads its plain total. The open discussion's "new" line, its jump pill, where it opens (FR-012) and the unread-first order (FR-013) use the same test (`issue-unread.mjs`); the Issues list's unread-first order reads the same `t:` key. Opening the discussion clears it. Every other channel, the DMs, the Flow's counts and the Issues page's Unread filter are unchanged. Go `TestFlowKeysIssuesCountOnlyDirectTags`, unit `issue-unread`, e2e `issues-unread-tags` | Done (SPL-9453) |
 
 ## 6. Acceptance scenarios
 
@@ -97,7 +98,7 @@ The Flow rail badge keeps 062 FR-005's meaning (unseen + unread, cleared when Fl
 | with | how |
 |---|---|
 | **c-253** (topic new/total, running) | restores `<new>/<total>` on cards. Phase 1 here starts after c-253 lands and rebases on it; its `<new>` stays on the local `t:` cursor (FR-005, CLE-77930) |
-| 062 | the hub's counts and keys are inputs, unchanged; no hub change in this spec |
+| 062 | the hub's counts and keys are inputs; the one hub change is FR-014's rule in the `issues` keys |
 | 078 Phase 2 | removes the Topics middle list; FR-004 then has nothing to mark. Whichever lands second drops or keeps FR-004 accordingly |
 | next-unread spec (consensus L8) | reads `useUnread()` for its target; build after this |
 
@@ -123,5 +124,6 @@ New hub counters or endpoints. Changing what Flow counts (062). Mobile-only pres
 | v0.1.3 | FR-013: items with unread at the edge new posts go to, most unread at the very edge (SPL-2506) | c-455 |
 | v0.1.4 | FR-005: a line whose topic has no live card is not counted (hub, SPL-2506 send-back) | c-455 |
 | v0.1.5 | FR-005: a topic whose card is not its opening line still shows its card on the channel list (SPL-8581) | c-285 |
+| v0.1.6 | FR-014: in #issues only a message that tags the reader is unread (SPL-9453) | c-656 |
 
-<!-- version: 0.1.5 · updated: 2026-12-19 · last-edit: 2026-12-19T16:53:36Z -->
+<!-- version: 0.1.6 · updated: 2026-12-26 · last-edit: 2026-12-26T05:38:46Z -->

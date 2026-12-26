@@ -163,7 +163,10 @@ in one shows in the other at once, with no reload:
   list; it is never the issue's own topic.
 - A new topic in `#issues` is a new issue: the channel's **+** and a new line
   typed in the channel open the new-issue form, with the line as its title.
-- `#issues` shows no unread badge and plays no sound; an archived or deleted
+- In `#issues` only a message that tags you directly (`@` and your id) counts
+  as unread: it shows on the channel's row and on the issue's card until you
+  open the discussion. Every other comment adds only to the card's total. The
+  channel plays no sound; an archived or deleted
   issue leaves the channel with its topic.
 
 ---

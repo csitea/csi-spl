@@ -288,7 +288,7 @@ spl_sweep_send() {
   fi
   SPOOL_BIN="$bin" SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" bash "$send" --from "$SWEEP_FROM" --to "$1" \
     --kind note --task "${3:-unanswered-sweep}" --body-file "$2" >/dev/null 2>&1 8>&- 9>&- ||
-    { do_log "WARN could not send the sweep note to $1"; return 1; }
+    { local rc=$?; do_log "WARN the sweep note to $1: spool-send.sh exit $rc"; return $rc; }
   echo "SENT $1: $(head -1 "$2")"
 }
 

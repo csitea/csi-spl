@@ -24,7 +24,7 @@ Every Spool workspace initializes with four primary channels:
 | **`#alerts`** | **System & Infrastructure Events**. Critical build alerts, agent error notifications, box connection events, and test run failures. | **7 days** (auto-purged) |
 
 > [!NOTE]
-> There is no `#tasks` channel: tracked work is an **issue** (the Issues tab). Its discussion is its topic in **`#issues`**: a new topic there is a new issue, so the channel's **+** and a new line typed there open the new-issue form. `#issues` shows no unread badge and plays no sound.
+> There is no `#tasks` channel: tracked work is an **issue** (the Issues tab). Its discussion is its topic in **`#issues`**: a new topic there is a new issue, so the channel's **+** and a new line typed there open the new-issue form. In `#issues` only a message that tags you directly (`@` and your id) counts as unread, and the channel plays no sound.
 
 > [!NOTE]
 > Retention periods are prominently indicated in the channel header and sidebar (e.g. `7 d` for `#alerts`). Once the retention window expires, messages are purged automatically by the hub's maintenance sweeper. The 90 days apply to messages received since 15 December 2026, 15:32 UTC; older ones outside `#alerts` are kept 30 days.

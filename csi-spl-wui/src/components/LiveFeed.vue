@@ -87,7 +87,7 @@
           :setsize="hasOlder ? -1 : shown.length"
           :topic-link="openable(it.msg)"
           :count="countFor && countedRow(it.msg) ? countFor(String(it.msg.task_id || '')) : 0"
-          :unread="unreadFor && countedRow(it.msg) ? unreadFor(String(it.msg.task_id || '')) : 0"
+          :unread="countedRow(it.msg) ? cardNew.repliesNew(it.msg) : 0"
           :opener-new="unreadFor && countedRow(it.msg) ? cardNew.openerNew(it.msg) : false"
           :hub-unread="unreadFor && countedRow(it.msg) ? cardNew.hubUnread(it.msg) : 0"
           :always-topic="alwaysTopic"
@@ -175,6 +175,7 @@ import { useMessageEdit } from '~/composables/useMessageEdit'
 import { mergeableSourceIn, neighborIn, threadNeighbors } from '~/utils/msg-menu.mjs'
 import { useLive } from '~/composables/useLive'
 import { countUnread, firstUnreadId, isUnread } from '~/utils/read-cursor.mjs'
+import { countsUnread } from '~/utils/issue-unread.mjs'
 import { useTopicCardNew } from '~/composables/useTopicCardNew'
 import { useUnreadOrder } from '~/composables/useUnreadOrder'
 import { seatDividerId } from '~/utils/seat-divider.mjs'
@@ -341,10 +342,12 @@ const stopGate = watch(() => [props.rows.length, props.loading] as const, ([n, b
 function isOwn(m: SpoolMessage) {
   return isViewersOwn(m, viewerId.value)
 }
-const firstNewId = computed(() => (props.unreadBoundary ? firstUnreadId(shown.value, props.unreadBoundary, viewerId.value) : ''))
-const newCount = computed(() => (props.unreadBoundary ? countUnread(shown.value, props.unreadBoundary, viewerId.value) : 0))
+/* SPL-9453: in #issues only a line that tags the reader can be new */
+const countable = computed(() => shown.value.filter((m) => countsUnread(m, viewerId.value)))
+const firstNewId = computed(() => (props.unreadBoundary ? firstUnreadId(countable.value, props.unreadBoundary, viewerId.value) : ''))
+const newCount = computed(() => (props.unreadBoundary ? countUnread(countable.value, props.unreadBoundary, viewerId.value) : 0))
 function isNew(m: SpoolMessage) {
-  return Boolean(props.unreadBoundary) && !isOwn(m) && isUnread(m, props.unreadBoundary)
+  return Boolean(props.unreadBoundary) && !isOwn(m) && isUnread(m, props.unreadBoundary) && countsUnread(m, viewerId.value)
 }
 
 /* Spec 061 3.6 (lane L10): the first message of a reused id's current holder. */
@@ -388,7 +391,7 @@ const phone = useMobileStack().isMobile
 const feedEditing = provideFeedEditing()
 const { jumpEnds, measureJump, jumpThreadEnd } = useLiveFeedThreadEnds({ root, phone, newestLast, holdScroll: () => props.holdScroll, rowCount: () => props.rows.length })
 /* CLE-77804 / SPL-2430: the "N new" jump and the landing on open (useLiveFeedUnreadJump) */
-const { showUnreadJump, jumpToUnread } = useLiveFeedUnreadJump({ props, root, phone, newestLast, shown, viewerId, firstNewId, newCount, pill, hold, drawRow, measureJump })
+const { showUnreadJump, jumpToUnread } = useLiveFeedUnreadJump({ props, root, phone, newestLast, countable, viewerId, firstNewId, newCount, pill, hold, drawRow, measureJump })
 onUnmounted(() => clearTimeout(gateTimer))
 
 const announce = computed(() => {

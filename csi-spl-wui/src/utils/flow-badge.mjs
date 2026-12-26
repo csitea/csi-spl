@@ -115,12 +115,14 @@ export function mockCovered(e, cursors) {
 
 /**
  * MOCK ONLY: the hub's `keys` over `events`: the unopened, uncovered ones,
- * each once under its place and once under its topic.
+ * each once under its place and once under its topic. In #issues only a line
+ * that tags the reader (SPL-9453, the hub's flowKeyedSQL).
  */
 export function mockFlowKeys(events, opened = new Set(), cursors = null) {
   const keys = {}
   for (const e of events || []) {
     if (opened.has(String(e.msg_id)) || !flowEventKind(e.kind) || mockCovered(e, cursors)) continue
+    if (e.channel === 'issues' && e.kind !== 'mention') continue
     for (const k of [flowPlaceKey(e), `t:${e.task_id || ''}`]) keys[k] = (keys[k] || 0) + 1
   }
   return parseFlowKeys(keys)

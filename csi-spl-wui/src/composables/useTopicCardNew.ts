@@ -2,6 +2,7 @@ import { computed, type Ref } from 'vue'
 import { useNotificationStore } from '~/stores/notification'
 import { loadCursors, openerUnseen } from '~/utils/read-cursor.mjs'
 import { topicCounts } from '~/utils/topic-counts.mjs'
+import { inIssues } from '~/utils/issue-unread.mjs'
 import { useFlowKeys } from '~/composables/useFlowBadge'
 import { useUnread } from '~/composables/useUnread'
 import type { SpoolMessage } from '~/types/spool'
@@ -12,6 +13,9 @@ type Cursor = { ts?: string, id?: string }
  * A feed's topic cards, the parts of "<new>/<total>" beyond the local reply
  * count (LiveFeed asks only for its counted rows).
  *
+ *  - repliesNew(m): the local unread reply count. 0 in #issues (SPL-9453):
+ *    there only a reply that tags the reader counts, which the reply totals
+ *    cannot tell, so an issue's card shows the hub's t: key alone.
  *  - openerNew(m): SPL-2422 (owner, t1 89010926): a topic's first message
  *    counts as 1 new for a reader who has not seen it (openerUnseen: after
  *    their t: mark, or with no mark after this feed's boundary). The marks
@@ -44,8 +48,12 @@ export function useTopicCardNew(boundary: () => Cursor | null | undefined, viewe
     void notes.topicRead
     return import.meta.client ? loadCursors() : {}
   })
+  function repliesNew(m: SpoolMessage) {
+    const { unreadFor } = feed
+    return unreadFor && !inIssues(m) ? unreadFor(String(m.task_id || '')) : 0
+  }
   function openerNew(m: SpoolMessage) {
-    if (!m.task_id) return false
+    if (!m.task_id || inIssues(m)) return false
     return openerUnseen(m, topicMarks.value[`t:${m.task_id}`], boundary(), viewerId.value)
   }
   function hubUnread(m: SpoolMessage) {
@@ -53,12 +61,11 @@ export function useTopicCardNew(boundary: () => Cursor | null | undefined, viewe
   }
   function unseen(m: SpoolMessage) {
     const { countFor, unreadFor } = feed
-    const tid = String(m.task_id || '')
     if (!countFor || !unreadFor) return 0
-    return topicCounts(countFor(tid), unreadFor(tid), openerNew(m), hubUnread(m)).unseen
+    return topicCounts(countFor(String(m.task_id || '')), repliesNew(m), openerNew(m), hubUnread(m)).unseen
   }
   function opened(m: SpoolMessage) {
     useUnread().dropTopic(String(m.task_id || ''), String(m.channel || ''))
   }
-  return { openerNew, hubUnread, unseen, opened }
+  return { repliesNew, openerNew, hubUnread, unseen, opened }
 }

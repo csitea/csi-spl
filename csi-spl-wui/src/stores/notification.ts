@@ -529,7 +529,8 @@ function ingestStep(unread: Counts, mentions: Counts, pingFor: Alerts[3], ownRep
       seen.add(m.msg_id)
       if (isOwn(m)) ownReplyRead(m)
       const key = channelKey(m, ctx)
-      /* SPL-9232 (spec 039): a comment in #issues is never unread, never a ping (the hub's unread is 0) */
+      /* SPL-9232 (spec 039): a comment in #issues never pings and is not counted here (the hub's
+         channel unread is 0); one that tags the reader counts in the hub's Flow keys (SPL-9453) */
       if (key === 'ch:issues') continue
       if (hydrate) {
         /* a (re)load: count what the stored cursor has not seen, never ping */

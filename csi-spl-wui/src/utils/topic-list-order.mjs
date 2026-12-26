@@ -4,31 +4,31 @@
  * the feed passes its rows through `topicListView` before drawing them.
  *
  * - Filter (panel D5): `all` keeps every card; `new` keeps the cards with
- *   unread messages, by the same count `unreadFirst` ranks by, so a card at
- *   the unread edge is always a card New keeps (case C210).
+ *   unread messages, by the same count `unreadFirst` ranks by (case C210).
  * - Title (SPL-6613, spec 186 7.1.6): `only`, the task ids the hub's
  *   `topic_select` answer named for the filter's title field, keeps those
  *   cards alone. The ids come resolved; nothing here reads a pattern (4.2).
  * - Sort, owner poll Q2 answer A ("There is no third sort: three sorts are
- *   enough"): `last` (last update, today's order), `messages` (the topic's
- *   total count, more first), `priority` (1 first, 5 last; a topic nobody
- *   set is 3, between a 2 and a 4: spec 150 v1.1 D7), and, owner HUM-10
- *   (t1 a81e029c, msg 011b15dd: "add also the "created" attribute to the
- *   sorter drop down", SPL-6456), `created` (newest topic first, by its
- *   first message's time). Ties go by last update, then `task_id`, so the
- *   order is stable (C206).
- * - Direction (SPL-9144, owner HUM-10, t1 3228bb21, msgs 523551f5 and
- *   2766b832): each key has its own `asc` / `desc`, flipped by the triangle
- *   beside its radio. The default of each key is today's order, so a list
- *   nobody flipped is unchanged: `last`, `messages`, `created` are `desc`
- *   (newest / most first), `priority` is `asc` (1 first). The other
- *   direction reverses the whole order inside each unread group, tie-breaks
- *   included; the unread group stays at the edge.
- * - Unread stays at the edge after any sort (panel D9, owner rule SPL-2506):
- *   the unread group comes first, the read group after it, each in the
- *   chosen sort (C208). Rows are newest first, as every store hands a feed
- *   its rows; `displayOrder` reverses what is drawn for newest last, which
- *   puts the unread group at the bottom edge.
+ *   enough"): `last` (last update), `messages` (the topic's total count),
+ *   `priority` (a topic nobody set is 3, between a 2 and a 4: spec 150 v1.1
+ *   D7), and, owner HUM-10 (t1 a81e029c, msg 011b15dd, SPL-6456), `created`
+ *   (by its first message's time). Ties go by last update, the last updated
+ *   first (one priority: the last updated on top), then `task_id`, so the
+ *   order is stable (C206); under `last` the tie-break is the key and turns
+ *   with it.
+ * - Direction (SPL-9144; SPL-9666, owner HUM-10, t1 8359ccff, msgs 5efe624f,
+ *   7bdd8636 and 0209f025): `dir` is read literally on the DRAWN rows, top
+ *   to bottom: priority `asc` = 1 at the top, last update `desc` = the last
+ *   updated at the top. The returned array is the drawn order; nothing turns
+ *   it again. A key nobody chose a direction for in the list starts from the
+ *   person's Message order (`topicListStartDir`): newest first gives
+ *   TOPIC_LIST_DIR_DEFAULTS, newest last the other direction of each key.
+ *   A direction chosen in the list overrides it (`topicListDirs`).
+ * - Unread does NOT move a card (SPL-9666, owner msg 7040e142: "this logic
+ *   should disappear because now we have the setting for the sorting
+ *   order"; it ends panel D9 / C208 for this list): the chosen sort alone
+ *   decides, so an unread P5 sits below a read P2 (msg 0d45590f). The unread
+ *   count still feeds the New filter and the card's mark.
  *
  * Pure, no Vue: unit-tested in tests/unit/topic-list-order.test.mjs.
  */
@@ -39,7 +39,7 @@ export const TOPIC_LIST_SORTS = Object.freeze(['last', 'messages', 'priority', '
 export const TOPIC_LIST_FILTER_DEFAULT = 'all'
 export const TOPIC_LIST_SORT_DEFAULT = 'last'
 export const TOPIC_LIST_DIRS = Object.freeze(['asc', 'desc'])
-/** each key's default direction: today's order (SPL-9144) */
+/** each key's starting direction for a person whose Message order is newest first (SPL-9144) */
 export const TOPIC_LIST_DIR_DEFAULTS = Object.freeze({ last: 'desc', messages: 'desc', priority: 'asc', created: 'desc' })
 /** a discussion nobody set: the owner's "default 3" (msg f5ed1396, spec 150 v1.1 D7, SPL-4367); issues keep 5 */
 export const TOPIC_PRIORITY_DEFAULT = 3
@@ -80,9 +80,41 @@ export function flipTopicListDir(dir) {
 }
 
 /**
+ * SPL-9666: the direction a key starts in when nobody chose one in the list:
+ * the person's Message order decides (newest first = the default, newest
+ * last = the other direction), so an untouched list is drawn as before.
+ * @param {unknown} sort @param {boolean} newestLast @returns {'asc' | 'desc'}
+ */
+export function topicListStartDir(sort, newestLast) {
+  const d = TOPIC_LIST_DIR_DEFAULTS[parseTopicListSort(sort)]
+  return newestLast ? flipTopicListDir(d) : d
+}
+
+/**
+ * SPL-9666: the directions chosen in the list, only the keys someone chose
+ * (a bad value or key is dropped). Kept per browser.
+ * @param {unknown} raw @returns {Partial<Record<'last' | 'messages' | 'priority' | 'created', 'asc' | 'desc'>>}
+ */
+export function parseTopicListChosen(raw) {
+  const o = raw && typeof raw === 'object' ? /** @type {Record<string, unknown>} */ (raw) : {}
+  return Object.fromEntries(TOPIC_LIST_SORTS.filter((k) => TOPIC_LIST_DIRS.includes(String(o[k]))).map((k) => [k, String(o[k])]))
+}
+
+/**
+ * SPL-9666 (owner msg 0209f025: the list's setting overrides the person's):
+ * each key's drawn direction, the chosen one, else its start direction.
+ * @param {unknown} chosen @param {boolean} newestLast
+ * @returns {Record<'last' | 'messages' | 'priority' | 'created', 'asc' | 'desc'>}
+ */
+export function topicListDirs(chosen, newestLast) {
+  const c = parseTopicListChosen(chosen)
+  return /** @type {any} */ (Object.fromEntries(TOPIC_LIST_SORTS.map((k) => [k, c[k] || topicListStartDir(k, newestLast)])))
+}
+
+/**
  * A row's unread count as `unreadFirst` (utils/unread-first.mjs) reads it:
  * the whole part of a number, anything else 0. One rule for both, so New
- * and the unread edge never disagree on a card.
+ * and the unread mark never disagree on a card.
  * @param {unknown} n
  */
 export function topicUnreadCount(n) {
@@ -136,8 +168,9 @@ function keyOf(sort, row, { countOf, priorityOf, createdOf }) {
  * }} [opts] keep: spec 189 D3, task ids New keeps although read (the fresh cards);
  *   only: SPL-6613, the task ids the hub matched for the filter's title field
  *   (null = no title filter): every other row goes, `keep` included;
- *   dir: SPL-9144, `asc` / `desc` of the sort key (missing = its default)
- * @returns {T[]} a new array, unread group first, each group in the chosen sort
+ *   dir: SPL-9144 / SPL-9666, `asc` / `desc` of the sort key on the drawn rows
+ *   (missing = its newest-first default)
+ * @returns {T[]} a new array in drawn order (top first), the chosen sort alone
  */
 export function topicListView(rows, opts = {}) {
   const list = Array.isArray(rows) ? rows : []
@@ -160,8 +193,9 @@ export function topicListView(rows, opts = {}) {
   const only = opts.only instanceof Set ? opts.only : null
   const titled = only ? items.filter((d) => only.has(d.id)) : items
   const kept = filter === 'new' ? titled.filter((d) => d.unread || keep.has(d.id)) : titled
-  /* unread group first (the edge), then the chosen key, then last update, then task_id; the other direction reverses all but the edge */
-  kept.sort((a, b) => Number(b.unread) - Number(a.unread) || flip * (b.k - a.k || b.last.localeCompare(a.last) || b.id.localeCompare(a.id)))
+  /* SPL-9666: the chosen key alone (no unread group), top first; ties by last update, last updated first (under `last` it is the key and turns), then task_id */
+  const tie = sort === 'last' ? flip : 1
+  kept.sort((a, b) => flip * (b.k - a.k) || tie * (b.last.localeCompare(a.last) || b.id.localeCompare(a.id)))
   return kept.map((d) => d.row)
 }
 
@@ -169,8 +203,8 @@ export function topicListView(rows, opts = {}) {
  * Spec 189 row B1 (owner HUM-10, t1 a48d75d6, D1..D4): the topics the viewer
  * just created ("fresh", in send order) go to the very edge new posts go to,
  * whatever the sort, the filter and their priority (C1, C2). Run it LAST, on
- * the drawn rows, after `topicListView` and the unread edge (`unreadFirst`),
- * so nothing moves another card past them. Several fresh cards are the outer
+ * the drawn rows, after `topicListView`, so nothing moves another card past
+ * them. Several fresh cards are the outer
  * group in send order, the newest outermost (C4). The other cards keep their
  * order, so a list with no fresh card comes back as it was.
  *

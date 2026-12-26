@@ -15,17 +15,27 @@
  * sort key has its own direction (`asc` / `desc`), kept per browser beside
  * the key as one JSON object; a key never flipped reads as its default
  * (utils/topic-list-order.mjs TOPIC_LIST_DIR_DEFAULTS, today's order).
+ *
+ * SPL-9666 (owner HUM-10, t1 8359ccff, msgs 7bdd8636 and 0209f025): only the
+ * directions someone chose in the list are kept (`chosen`, its own key; the
+ * SPL-9144 key, which held all four, is no longer read). A key nobody chose
+ * starts from the person's Message order (useViewPrefs: newest last = the
+ * other direction), so changing that setting moves only those keys. `dirs`
+ * is each key's drawn direction, literal from top to bottom, and is what
+ * the triangles show.
  */
 import { storageGet, storageGetJson, storageSet, storageSetJson } from '~/utils/prefs.mjs'
 import {
-  TOPIC_LIST_DIR_DEFAULTS,
   flipTopicListDir,
-  parseTopicListDirs,
+  parseTopicListChosen,
   parseTopicListFilter,
   parseTopicListSort,
   TOPIC_LIST_FILTER_DEFAULT,
   TOPIC_LIST_SORT_DEFAULT,
+  topicListDirs,
+  topicListStartDir,
 } from '~/utils/topic-list-order.mjs'
+import { useViewPrefs } from '~/composables/useViewPrefs'
 import { useTopicSelectStore } from '~/stores/topicSelect'
 import { useSpoolApi } from '~/composables/useSpoolApi'
 
@@ -35,21 +45,24 @@ export type TopicListDir = 'asc' | 'desc'
 
 const TOPIC_LIST_FILTER_KEY = 'spool-topic-list-filter'
 const TOPIC_LIST_SORT_KEY = 'spool-topic-list-sort'
-const TOPIC_LIST_DIR_KEY = 'spool-topic-list-sort-dir'
+const TOPIC_LIST_DIR_KEY = 'spool-topic-list-sort-dir-chosen'
 const TOPIC_LIST_TITLE_KEY = 'spool-topic-list-title'
 
 export function useTopicListChoice() {
   const filter = useState<TopicListFilter>(TOPIC_LIST_FILTER_KEY, () => TOPIC_LIST_FILTER_DEFAULT as TopicListFilter)
   const sort = useState<TopicListSort>(TOPIC_LIST_SORT_KEY, () => TOPIC_LIST_SORT_DEFAULT as TopicListSort)
 
-  const dirs = useState<Record<TopicListSort, TopicListDir>>(TOPIC_LIST_DIR_KEY, () => parseTopicListDirs(null))
-  /* the direction of the chosen key, the one the list is drawn in */
+  /* SPL-9666: the keys someone flipped in the list; the others follow the person's Message order */
+  const chosen = useState<Partial<Record<TopicListSort, TopicListDir>>>(TOPIC_LIST_DIR_KEY, () => ({}))
+  const { newestLast } = useViewPrefs()
+  const dirs = computed<Record<TopicListSort, TopicListDir>>(() => topicListDirs(chosen.value, newestLast.value))
+  /* the direction of the chosen key, the one the list is drawn in, top to bottom */
   const dir = computed<TopicListDir>(() => dirs.value[sort.value])
   /* SPL-9144: a triangle flips its own key; the radio choice stays */
   function flipDir(key: string) {
     const k = parseTopicListSort(key)
-    dirs.value = { ...dirs.value, [k]: flipTopicListDir(dirs.value[k]) }
-    if (import.meta.client) storageSetJson(TOPIC_LIST_DIR_KEY, dirs.value)
+    chosen.value = { ...chosen.value, [k]: flipTopicListDir(dirs.value[k]) }
+    if (import.meta.client) storageSetJson(TOPIC_LIST_DIR_KEY, chosen.value)
   }
 
   function setFilter(next: string) {
@@ -64,12 +77,12 @@ export function useTopicListChoice() {
   onMounted(() => {
     filter.value = parseTopicListFilter(storageGet(TOPIC_LIST_FILTER_KEY))
     sort.value = parseTopicListSort(storageGet(TOPIC_LIST_SORT_KEY))
-    dirs.value = parseTopicListDirs(storageGetJson(TOPIC_LIST_DIR_KEY, null))
+    chosen.value = parseTopicListChosen(storageGetJson(TOPIC_LIST_DIR_KEY, null))
   })
 
   /* the dot on an icon: its choice is not the default, so a filtered list never looks like a short one */
   const filtered = computed(() => filter.value !== TOPIC_LIST_FILTER_DEFAULT)
-  const sorted = computed(() => sort.value !== TOPIC_LIST_SORT_DEFAULT || dir.value !== TOPIC_LIST_DIR_DEFAULTS[sort.value])
+  const sorted = computed(() => sort.value !== TOPIC_LIST_SORT_DEFAULT || dir.value !== topicListStartDir(sort.value, newestLast.value))
 
   /* SPL-6613: the title field's text, and the task ids the hub matched for it (null = no title filter) */
   const title = useState<string>(TOPIC_LIST_TITLE_KEY, () => '')

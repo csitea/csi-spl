@@ -4,8 +4,12 @@
 // item with the most unread at the very edge. Two listings, both directions:
 //
 //   topic cards, newest last    #alerts: an older topic with 2 unread replies
-//                               sits BELOW a newer read one (control on
-//                               master: above it)
+//                               stays ABOVE a newer read one: SPL-9666 (owner
+//                               t1 8359ccff, msg 7040e142) ended the unread
+//                               edge in a channel's topic list, the sort
+//                               (last update, oldest on top for newest last)
+//                               alone decides (control: before SPL-9666 it
+//                               sat below)
 //   Issues, newest first        the two issues a teammate assigned me, never
 //                               opened (beside 3 opened), sit at the TOP
 //                               (control on master: at the bottom)
@@ -108,9 +112,9 @@ try {
     }
     return { old: ids.indexOf(a), new: ids.indexOf(b), oldUnread: unread(a), newUnread: unread(b) }
   }, OLD_HEAD, NEW_HEAD)
-  const c = await poll(cards, (s) => s.oldUnread > 0 && s.old >= 0 && s.new >= 0 && s.old > s.new)
+  const c = await poll(cards, (s) => s.oldUnread > 0 && s.old >= 0 && s.new >= 0 && s.old < s.new)
   ok('the older topic carries unread, the newer none (the check is not vacuous)', c.oldUnread === 2 && c.newUnread === 0, c)
-  ok('newest last: the topic with unread sits below the newer read one', c.old >= 0 && c.new >= 0 && c.old > c.new, c)
+  ok('newest last (SPL-9666): the older topic with unread stays above the newer read one, by the sort alone', c.old >= 0 && c.new >= 0 && c.old < c.new, c)
   if (SHOTS) await p.screenshot({ path: `${SHOTS}/topic-cards-newest-last.png` })
 
   /* 2. Issues, newest first: the never-opened issues at the top */

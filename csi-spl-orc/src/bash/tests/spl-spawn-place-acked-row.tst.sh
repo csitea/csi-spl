@@ -21,6 +21,9 @@
 #   4. CONTROL the map cannot be read (no output, or hub not "ok"): an acked
 #      row past the claim limit keeps holding, never put back, nothing
 #      launched: no second start of a lane that may run (SPL-7908, SPL-8624)
+#   5. SPL-9351 a row past the claim limit the hub refuses for a missing link
+#      (ask_unlinked): declined with the reason at that tick, not tried again
+#      (RED: acked for ever, refused at every tick)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -110,6 +113,8 @@ for r in rows:
         if os.environ.get("ACK_CLOSE"): r["state"], r["closed_by"], r["reason"] = "done", kv["by"], os.environ["ACK_CLOSE"]
     elif op in ("done", "decline", "dead"):
         r["state"], r["closed_by"], r["reason"], r["u"] = {"done": "done", "decline": "declined", "dead": "dead"}[op], kv["by"], kv.get("reason", ""), now
+    elif op == "queue" and os.path.exists(os.path.join(os.environ["HUB_DIR"], "unlinked")):
+        print("hub refused: ask_unlinked (409): a queue row needs an issue (issue_key)", file=sys.stderr); sys.exit(1)
     elif op == "queue":
         if kv.get("class"): r["class"] = kv["class"]
         r["state"], r["u"] = "queued", now
@@ -269,6 +274,20 @@ out2="$(atick LAUNCH_ID=c-956 MAP_JSON='{"fleet":"main","hub":"down","lanes":[]}
   pass "4 CONTROL an unread map (no output, hub not ok): the row past the limit keeps holding, nothing launched" ||
   fail "4 unknown: $out | $out2 | $(hubrow "$K4") | $(cat "$T/launch.log")"
 done_ "$K4"; done_ "$Q3"
+
+# 5. the hub refuses the row for a missing link: one end, no loop ------------------
+K5=95430008-0000-4000-8000-000000000008
+brief box-a claimed-unlinked
+queue box-a "$K5" claimed-unlinked 3600
+ack "$K5" c-001@box-a 660
+touch "$T/hub/unlinked"
+out="$(atick LAUNCH_ID=c-957 MAP_JSON="$(map)" 2>&1)"
+out2="$(atick LAUNCH_ID=c-958 MAP_JSON="$(map)" 2>&1)"
+rm -f "$T/hub/unlinked"
+[[ "$(field "$K5" state)" == declined && "$(field "$K5" reason)" == *"without a live discussion and an issue"* ]] &&
+  grep -q "WARN ask ${K5:0:8} names no live discussion or no issue: declined" <<<"$out" && ! grep -q "${K5:0:8}" <<<"$out2" &&
+  pass "5 a row the hub refuses as ask_unlinked is declined with the reason, once; the next tick does not name it" ||
+  fail "5 unlinked: $out | $out2 | $(hubrow "$K5")"
 
 echo "-- spl-spawn-place-acked-row.tst.sh: $fails failed"
 (( fails == 0 ))

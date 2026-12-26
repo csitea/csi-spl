@@ -785,7 +785,14 @@ describe('search-results.mjs stays out of the initial bundle', () => {
     assert.match(readFileSync(join(WUI, 'src/components/SearchSidePanel.vue'), 'utf8'), STATIC)
   })
   /* CLE-77884, SPL-6675: the search panel's list; it is itself async-only */
-  const LAZY = [join('src', 'pages', 'search.vue'), join('src', 'components', 'SearchSidePanel.vue'), join('src', 'composables', 'useSearchSideItems.ts')]
+  const LAZY = [join('src', 'pages', 'search.vue'), join('src', 'components', 'SearchSidePanel.vue'), join('src', 'composables', 'useSearchSideItems.ts'),
+    /* spec 209 W3: the hits of a view, in the chunk of ViewsPane's lazy list */
+    join('src', 'components', 'ViewHitList.vue'), join('src', 'utils', 'view-hits.ts')]
+  it('the list of a view\'s hits is only ever mounted lazily', () => {
+    const users = files.filter((f) => /<(Lazy)?ViewHitList\b/.test(readFileSync(join(WUI, f), 'utf8')))
+    assert.deepEqual(users, [join('src', 'components', 'ViewsPane.vue')])
+    assert.doesNotMatch(readFileSync(join(WUI, users[0]), 'utf8'), /<ViewHitList\b|^\s*import\s+(?!type)[^;\n]*ViewHitList/m)
+  })
   it('no other source file imports it statically', () => {
     const bad = files.filter((f) => !LAZY.includes(f) && STATIC.test(readFileSync(join(WUI, f), 'utf8')))
     assert.deepEqual(bad, [])

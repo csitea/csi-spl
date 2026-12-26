@@ -672,6 +672,11 @@ Column 2 of a view and of a tag does the same, by reusing it, not by a copy:
   preview the search panel shows on the right for it. The URL keeps the
   selection (`?hit=<key>`, `replace` history after the first preview), so
   Back leaves the view, not each step.
+  **As built in W3** (dispatch holder's ruling, msg `db5c5f8b`): the search
+  panel shows an issue or a calendar entry as its own page or a dialog, so
+  column 3 has a read-only preview of its own for every kind but a topic, a
+  message and a file (`ViewHitPreview.vue`): no dialog, no other page in the
+  middle.
 - **Open for real** (Enter, Shift+O, a double-click or the row's Open) does
   what section 6's table says: a topic stays in column 3, the other kinds
   **jump** to their own section. So the table's "click" column is the

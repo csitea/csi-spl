@@ -31,6 +31,11 @@ export function picksKinds(q: string): boolean {
   return /(^|[\s(])(type|kind):/i.test(q)
 }
 
+/** The line a stored view runs: its own, with its `types` as the one `type:` term (4.4). */
+export function viewLine(v: Pick<SavedView, 'q' | 'types'>): string {
+  return v.types && !picksKinds(v.q) ? `${v.q} type:${v.types}` : v.q
+}
+
 const REFUSALS: Readonly<Record<string, string>> = {
   view_name_taken: 'views.name_taken',
   views_cap: 'views.cap_reached',

@@ -119,10 +119,12 @@ function searchPanel(s: { q: Ref<string>, sort: Ref<string>, result: Ref<SearchR
 }
 
 /**
- * 022 global search (search-v1.md). One query at a time: a newer run drops the
- * answer of an older one. Per-group "load more" follows that group's cursor.
+ * One search and its answer: `run` drops the answer of an older run, `more`
+ * follows one section's cursor. The panel's store holds one; the hits of a
+ * view or a tag hold their own (spec 209 section 6), so neither takes the
+ * other's query.
  */
-export const useSearchStore = defineStore('search', () => {
+export function useSearchRun() {
   const q = ref('')
   const sort = ref('')
   /* SPL-1216: the whole result (groups x rows x bodies) is READ-ONLY to the UI
@@ -133,11 +135,6 @@ export const useSearchStore = defineStore('search', () => {
   const loading = ref(false)
   const loadingMore = ref('')
   const error = ref<SearchError | null>(null)
-  const operators = ref<SearchOperator[]>(SEARCH_OPERATORS)
-  /* CLE-77884: the left panel's chosen hit and its scroll, so the list comes
-     back as the reader left it after an open (phone Back, a remount) */
-  const activeKey = ref('')
-  const scrollTop = ref(0)
   let seq = 0
 
   async function run(query: string) {
@@ -182,6 +179,21 @@ export const useSearchStore = defineStore('search', () => {
       loadingMore.value = ''
     }
   }
+
+  return { q, sort, result, loading, loadingMore, error, run, more }
+}
+
+/**
+ * 022 global search (search-v1.md). One query at a time: a newer run drops the
+ * answer of an older one. Per-group "load more" follows that group's cursor.
+ */
+export const useSearchStore = defineStore('search', () => {
+  const { q, sort, result, loading, loadingMore, error, run, more } = useSearchRun()
+  const operators = ref<SearchOperator[]>(SEARCH_OPERATORS)
+  /* CLE-77884: the left panel's chosen hit and its scroll, so the list comes
+     back as the reader left it after an open (phone Back, a remount) */
+  const activeKey = ref('')
+  const scrollTop = ref(0)
 
   const loadOperators = operatorsLoader(operators)
 

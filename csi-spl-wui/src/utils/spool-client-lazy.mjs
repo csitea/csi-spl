@@ -1338,9 +1338,20 @@ function tagsPath(taskId) {
   return `/v1/topics/${encodeURIComponent(id)}/tags`
 }
 
-/** [{ slug, count }] */
-async function listTopicTags(ctx) {
-  const data = ctx.mock ? (await ctx.answers()).mockListTopicTags(ctx.state) : await ctx.live('/v1/view/topic-tags')
+/** The mock tenant's tags past its channel topics, as ?kinds=all counts them: one slug per tagged issue and Qto document. */
+async function mockOtherKindTags(ctx) {
+  const { mockDocTags } = await import('../components/workspace-docs/-doctree-mock')
+  const { mockTagsOf } = await ctx.answers()
+  const { createMockIssues } = await import('./issues.mjs')
+  const issues = (await ctx.issuesMock((me) => createMockIssues({ me })).list('')).issues || []
+  return [...issues.flatMap((i) => mockTagsOf(ctx.state, i.task_id)), ...mockDocTags()]
+}
+
+/** [{ slug, count }]; `all` = every kind the reader may read (spec 209 section 5, ?kinds=all), else the channel topics */
+async function listTopicTags(ctx, { all = false } = {}) {
+  const data = ctx.mock
+    ? (await ctx.answers()).mockListTopicTags(ctx.state, all ? await mockOtherKindTags(ctx) : [])
+    : await ctx.live('/v1/view/topic-tags' + (all ? '?kinds=all' : ''))
   const rows = (data && Array.isArray(data.tags) && data.tags) || []
   return rows.map((t) => ({ slug: String(t.slug || ''), count: Number(t.count) || 0 })).filter((t) => t.slug)
 }

@@ -693,6 +693,12 @@ export function mockSearchDocs(q: string): Record<string, unknown>[] {
   return out
 }
 
+/** each document's tags, one entry per tagged document (?kinds=all of the tag list) */
+export function mockDocTags(): string[] {
+  seed()
+  return [...docs.values()].flatMap((d) => d.tags ?? [])
+}
+
 /** tag: on docs, as the hub's docLeaf: one hit per document carrying every tag (its root), the free words on its title */
 function mockTaggedDocs(tags: string[], words: string[]): Record<string, unknown>[] {
   const out: Record<string, unknown>[] = []

@@ -215,7 +215,7 @@ async function widths(browser, base) {
 const fit = (p) => p.evaluate(() => {
   const tabs = [...document.querySelectorAll('[data-testid=views-tabs] [role=tab]')]
   const panel = document.querySelector('[data-testid=sidebar-views]')?.getBoundingClientRect()
-  const text = [...document.querySelectorAll('.views-empty')].find((e) => e.checkVisibility())?.getBoundingClientRect()
+  const text = [...document.querySelectorAll('.views-empty, [data-testid=views-tags]')].find((e) => e.checkVisibility())?.getBoundingClientRect()
   return {
     lang: document.documentElement.lang,
     raw: /\bviews\.|sidebar\.views/.test(document.querySelector('[data-testid=sidebar-panel-views]')?.textContent || ''),
@@ -237,7 +237,7 @@ async function phone(browser, base, width) {
     for (const id of ['favorites', 'tags']) {
       await p.$eval(`[data-testid=views-tab-${id}]`, (e) => e.click())
       await at(p, (v) => v[id])
-      const f = await until(() => fit(p), (v) => v.inside) // Favorites reads its list first (row W2)
+      const f = await until(() => fit(p), (v) => v.inside) // each tab reads its list first (rows W2, W3)
       check(`${tag}: ${id} fits, whole tab names, 44 px targets`, f.lang.startsWith(code) && !f.raw && f.inside && !f.wide && f.tabs.length === 2 && f.tabs.every((x) => x.t && x.h >= 44 && !x.cut), f)
     }
     await ctx.close()

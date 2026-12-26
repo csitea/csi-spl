@@ -45,7 +45,8 @@
         @pointerdown="emit('press', item.key, $event)"
       >
         <div class="side-hit__head">
-          <span v-if="item.badge" class="side-hit__badge" aria-hidden="true">{{ item.badge }}</span>
+          <UiIcon v-if="item.icon" class="side-hit__icon" :name="item.icon" :size="14" :data-icon="item.icon" />
+          <span v-else-if="item.badge" class="side-hit__badge" aria-hidden="true">{{ item.badge }}</span>
           <HumanName v-if="item.who && item.who.id" class="side-hit__who" :id="item.who.id" :box="item.who.box || ''" />
           <span v-if="item.where" class="side-hit__where muted">{{ item.where }}</span>
           <span v-if="item.when" class="side-hit__when muted">{{ item.when }}</span>
@@ -259,6 +260,7 @@ defineExpose({ focus, rowEl: (key: string) => {
 .side-hit.active { background: var(--color-selected); box-shadow: inset var(--select-bar-w) 0 0 var(--focus-ring); }
 .side-hit__head { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: 0.8125rem; }
 .side-hit__badge { flex: none; color: var(--color-muted); font-weight: 600; }
+.side-hit__icon { flex: none; align-self: center; color: var(--color-muted); }
 .side-hit__who { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
 .side-hit__where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; font-size: 0.75rem; }
 .side-hit__when { flex: none; margin-inline-start: auto; font-size: 0.6875rem; }

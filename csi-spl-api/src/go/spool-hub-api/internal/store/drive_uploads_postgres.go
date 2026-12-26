@@ -9,8 +9,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// The Postgres drive uploads (spec 194 row B3; rdb 0416). Every statement
-// runs in inTenant: rdb 0416's tenant_scope keeps another workspace's rows
+// The Postgres drive uploads (spec 194 row B3; rdb 0428). Every statement
+// runs in inTenant: rdb 0428's tenant_scope keeps another workspace's rows
 // out of every read and write, a query that forgot WHERE tenant_id included.
 
 const driveUploadCols = `upload_id::text, file_id, sha256, name, bytes, trigger, requested_by,
@@ -18,7 +18,7 @@ const driveUploadCols = `upload_id::text, file_id, sha256, name, bytes, trigger,
 	COALESCE(folder_id, ''), COALESCE(drive_file_id, ''), COALESCE(drive_name, ''), COALESCE(revision, 0),
 	state, COALESCE(error, ''), COALESCE(claimed_by, ''), claimed_at, created_at, updated_at`
 
-// driveFileFolderKey is rdb 0416's idempotence key, UNIQUE NULLS NOT
+// driveFileFolderKey is rdb 0428's idempotence key, UNIQUE NULLS NOT
 // DISTINCT (tenant_id, file_id, folder_id).
 const driveFileFolderKey = "drive_uploads_file_folder_key"
 

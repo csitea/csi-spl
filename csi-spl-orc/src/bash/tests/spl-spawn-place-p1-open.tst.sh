@@ -26,7 +26,7 @@
 #   9. the barrier (msgs 4097729f, d02b43dd, 9edd5141): a queued row of
 #      priority 2, 3 or 4 that can start holds every higher number; one on
 #      its After: line or a cordon holds none; the claim too; a review seat
-#      of 4 still passes (SPL-9120)
+#      of 4 waits like any row (SPL-9674)
 # RED control: SRC_ROOT=<csi-spl-orc of an origin/master checkout>.
 # Fixtures only: a stub hub, no launcher, its own spool root.
 #------------------------------------------------------------------------------
@@ -214,7 +214,7 @@ for lv in "3 4" "3 5" "4 5"; do  # msg 9edd5141: every level
   expect "9 a priority $lo row waiting on its After: line holds no priority $hi row" 4444
 done
 fresh; q "$(row $R 3 claude:lane-x)" "$(row $L 4 claude:a-reviewer ".flag = \"bypass\" | .flag_msg = \"$GO\"")"; PICK="no box" tick
-says "9 CONTROL a priority 4 review seat still passes a priority 3 row (SPL-9120)" "INFO priority barrier" 0
+says "9 a priority 4 review seat waits behind a priority 3 row (SPL-9674)" "INFO priority barrier: ask 44440000 (priority 4) waits" 1
 q "$(row $R 2 claude:lane-a2)" "$(row $L 3 claude:lane-p1b)"
 run eval "$AFTER"'; spl_spawn_claim_p1 "$(cat "$T/q.json")" "$(jq -c ".[-1]" "$T/q.json")"' && pass "9 the claim: a priority 2 row on its After: line, the priority 3 ask is claimed" || fail "9 claim after: $(cat "$T/out" "$T/err")"
 

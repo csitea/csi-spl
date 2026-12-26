@@ -21,10 +21,10 @@
 #   6. the tick: a queued priority 1 row held on its pin -> no LAND row is
 #      placed; CONTROL: with none, the LAND row is placed before the feature
 #      head; the room hold (no_room) holds the LAND row too
-#   7. SPL-9110 (owner poll d28be97a = B: "a land row released by its After:
-#      ranks right after the P1 rows"): a priority 3 LAND row with no LAND
-#      heading (_d false) and a -land-r<N>-<hex> or -land<N>-<hex> slug, behind
-#      priority 2 rows -> the LAND row is picked (band and tick); CONTROL:
+#   7. SPL-9110's slugs, SPL-9674's order (owner msg a7adc444, it ends poll
+#      d28be97a = B): a priority 3 LAND row with no LAND heading (_d false) and
+#      a -land-r<N>-<hex> or -land<N>-<hex> slug goes before a priority 3 row,
+#      and waits behind a priority 2 row (band and tick); CONTROL:
 #      -land2-review, -highland-<hex>, -handland2-<hex> and -land-r4-zz are
 #      no LAND rows (the priority 2 head is taken)
 # RED control: PLACE_FUNC=<origin/master's spl-spawn-place.func.sh, copied into
@@ -139,15 +139,15 @@ tick "$(q "$(row f3 3)" "$(row L6 3 bug claude:c003-spl8635-land)")"
 tick "$(q "$(row f3 3)" "$(row L6 3 bug claude:c003-spl8635-land)")" "" "box boxa is CORDONED"
 [[ -z "$(took)" ]] && pass "6 tick: the room hold (a cordon) holds the LAND row too" || fail "6 no room: took '$(took)' | $(tail -c 400 "$T/err")"
 
-# 7. SPL-9110: a released priority 3 LAND row ranks before priority 2 rows
+# 7. a priority 3 LAND row: before priority 3 rows, behind priority 2 rows (SPL-9674)
 for s in c003-spl8956-land-r4-ade3f296 c003-spl8975-land2-2a44fb5b; do
-  band "$(q "$(row p2a 2)" "$(row p2b 2 bug)" "$(row L7 3 bug "claude:$s")")"
+  band "$(q "$(row p3a 3)" "$(row p3b 3 bug)" "$(row L7 3 bug "claude:$s")")"
   [[ "$(picked)" == L7 ]] && grep -q "INFO lander pick: ask L7" "$T/err" &&
-    pass "7 band: a priority 3 LAND row ($s, no LAND heading) behind priority 2 rows -> the LAND row is picked" ||
+    pass "7 band: a priority 3 LAND row ($s, no LAND heading) behind priority 3 rows -> the LAND row is picked" ||
     fail "7 band $s: $(cat "$T/out") | $(tail -c 300 "$T/err")"
   : >"$T/asks/.place.wait"
   tick "$(q "$(row p2a 2)" "$(row p2b 2 bug)" "$(row L7 3 bug "claude:$s")")"
-  [[ "$(took)" == L7 ]] && pass "7 tick: the released priority 3 LAND row ($s) is placed before the priority 2 head" ||
+  [[ "$(took)" == p2a ]] && pass "7 tick: the priority 3 LAND row ($s) waits behind the priority 2 head" ||
     fail "7 tick $s: took '$(took)' | $(tail -c 400 "$T/err")"
 done
 band "$(q "$(row p2a 2)" "$(row y1 3 bug claude:c003-spl1-land2-review)" "$(row y2 3 bug claude:c003-highland-ade3f296)" \

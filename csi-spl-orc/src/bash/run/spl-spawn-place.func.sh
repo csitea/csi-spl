@@ -736,17 +736,14 @@ spl_spawn_place_prio_jq() { printf '%s' 'def eprio: if (.class // "") == "ci" th
 # barrier line, the review-seat alarm, the grace notice and the claim.
 # A priority 1 row's prerequisite (SPAWN_PLACE_P1_EXEMPT, the tick's
 # spl_spawn_q_p1_r, SPL-8310) is never held: it starts before that row.
-# A review seat, takeover or LAND row (revrow, spl_spawn_place_review_row_jq)
-# of priority 3, 4 or 5 is not held while $b is 2..5 (SPL-9120; owner HUM-10,
-# t1 26fb2390, poll cb971404 = B, msg 4209eb5f: "the placer takes a review,
-# takeover or land row of any priority 2..5 before any author row of 2..5";
-# it replaces Q13 = A for those rows); while $b is 1 it waits like any row,
+# A review seat, takeover or LAND row is held like any row (SPL-9674; owner
+# HUM-10, t1 6d00fb7f, msg a7adc444: "prior 2 bypasses prior 3, prior 4, and
+# prior 5. Prior 3 bypasses prio 4 and prio 5"; it ends the pass of SPL-9120),
 # but for a review seat PRIO-01 let pass (_pp, SPL-9429).
 spl_spawn_place_held_jq() {
   spl_spawn_place_prio_jq
-  spl_spawn_place_review_row_jq
   # shellcheck disable=SC2086 # one ask id per word
-  printf ' def p1pre: %s; def held($b): eprio as $p | (._pp | not) and (.ask_id as $i | p1pre | index($i) | not) and $p >= 3 and $p > $b and ($b == 1 or (revrow | not));' \
+  printf ' def p1pre: %s; def held($b): eprio as $p | (._pp | not) and (.ask_id as $i | p1pre | index($i) | not) and $p >= 3 and $p > $b;' \
     "$(spl_spawn_place_json_ids ${SPAWN_PLACE_P1_EXEMPT:-})"
 }
 
@@ -812,8 +809,7 @@ spl_spawn_place_barrier_read() {  # ALL
 # prio-04 and prio-05 if YOU DO HAVE LANES which are queueing with prio-01";
 # and while a priority 2 row that can start is queued, SPL-9581, msgs
 # 4097729f, d02b43dd and 9edd5141: a row that cannot start holds no level),
-# feature, bypass and review seat alike (a review seat, takeover or LAND row
-# only while BAR is 1, SPL-9120: see held($b)), so neither the band pick, a review seat (spl_spawn_place_seat, its
+# feature, bypass, review seat, takeover and LAND row alike (SPL-9674), so neither the band pick, a review seat (spl_spawn_place_seat, its
 # overflow pass spl_spawn_place_seat_take: Q11 = B, Q13 = A) nor a launcher
 # HOLD's fall-through (spl_spawn_place_take_next) reaches them. When it holds
 # a row: one INFO line naming them, the tier they wait on and the queued asks
@@ -1106,19 +1102,19 @@ spl_spawn_place_dispatch() {
 # seat, takeover, rewrite or LAND row before every other one, each oldest
 # first (spl_spawn_place_p1_pick, SPL-9532), HEAD when it is ci
 # or flagged or dragged
-# (a rank_by, spec 153 3.22.8), a blocker (its brief's `Blocker: <why>`,
+# (a rank_by, spec 153 3.22.8), then only among the rows of the highest
+# priority in line (spl_spawn_place_top, SPL-9674): a blocker (its brief's `Blocker: <why>`,
 # _k, SPL-7709: "it gets prioritized") next, a review seat on the owner's
 # review-seat GO next, a LAND row (spl_spawn_place_lander, SPL-8653) next,
-# a review seat, takeover or land row without a GO, of any priority 2..5
-# when HEAD is 2..5 (spl_spawn_place_review_row_pick, SPL-8926; SPL-9120,
-# owner msg 4209eb5f) next,
+# a review seat, takeover or land row without a GO
+# (spl_spawn_place_review_row_pick, SPL-8926) next,
 # or HEAD when the share cannot be read (the hub's order holds). The hub
 # orders by priority first, so a ci row on an unset discussion sits behind
 # every priority 1 or 2 row. The share goes to jq as a file, never argv: its
 # bypass list is over one argument's 128 KiB (171 KB on sat 2026-10-29,
 # SPL-4156). HOLDER is the placer's holder, for the bypass log.
 spl_spawn_place_band() {  # HEAD ROWS [HOLDER]
-  local share pick why by
+  local share pick why by top
   pick="$(jq -c '[.[] | select(.state == "queued" and (.class // "") == "ci" and ._l != false)] | sort_by(.enqueued_at // "", .position) | .[0] // empty' <<<"$2")"
   if [[ -n "$pick" ]]; then
     if [[ "$(jq -r .ask_id <<<"$pick")" == "$(jq -r .ask_id <<<"$1")" ]]; then why="ci head" by="placed first"
@@ -1133,6 +1129,8 @@ spl_spawn_place_band() {  # HEAD ROWS [HOLDER]
     spl_spawn_place_bypass_note "drag:$(jq -r '.rank_by' <<<"$1")" "$1" "${3:-}"
     printf '%s' "$1"; return 0
   fi
+  top="$(spl_spawn_place_top "$1" "$2")"
+  set -- "$(jq -c --argjson h "$1" 'if any(.[]; .ask_id == $h.ask_id) then $h else .[0] // $h end' <<<"$top")" "$top" "${3:-}"
   pick="$(jq -c '[.[] | select(.state == "queued" and ._k == true and ._l != false)] | sort_by(.position) | .[0] // empty' <<<"$2")"
   if [[ -n "$pick" ]]; then
     do_log "INFO blocker pick: ask $(jq -r '"\(.ask_id[0:8]) (\(.class // "")+blocker \(.placement // ""), queue position \(.position))"' <<<"$pick") is placed first, ahead of the bands (SPL-7709)" >&2
@@ -1150,9 +1148,9 @@ spl_spawn_place_band() {  # HEAD ROWS [HOLDER]
     spl_spawn_place_bypass_note land "$pick" "${3:-}"
     printf '%s' "$pick"; return 0
   fi
-  pick="$(spl_spawn_place_review_row_pick "$1" "$2")"
+  pick="$(spl_spawn_place_review_row_pick "$2")"
   if [[ -n "$pick" ]]; then
-    do_log "INFO review-row pick: ask $(jq -r '"\(.ask_id[0:8]) (\(.class // "") \(.placement), priority \(.priority // 3), queue position \(.position))"' <<<"$pick") is a review seat, takeover or land row: ahead of every author row of priority 2..5 (SPL-8926, owner msg 67117faf; SPL-9120, owner msg 4209eb5f)" >&2
+    do_log "INFO review-row pick: ask $(jq -r '"\(.ask_id[0:8]) (\(.class // "") \(.placement), priority \(.priority // 3), queue position \(.position))"' <<<"$pick") is a review seat, takeover or land row: ahead of the author rows of its priority (SPL-8926, owner msg 67117faf; SPL-9674, owner msg a7adc444)" >&2
     printf '%s' "$pick"; return 0
   fi
   pick="$(spl_spawn_place_resume_pick "$1" "$2")"
@@ -1174,6 +1172,19 @@ spl_spawn_place_band() {  # HEAD ROWS [HOLDER]
   [[ -n "$pick" ]] || { printf '%s' "$1"; return 0; }
   do_log "INFO band pick: ask $(jq -r '"\(.ask_id[0:8]) (\(._c) at \(._p)%, queue position \(.position))"' <<<"$pick") of $(spl_spawn_share_line "$share")" >&2
   jq -c 'del(._t, ._o, ._c, ._p, ._s)' <<<"$pick"
+}
+
+# 3b. The rows of ROWS the picks after the P1, flagged and dragged head may
+# take, by position: those of the highest effective priority in line, so a
+# blocker, review seat, LAND, takeover or resume row goes first only among its
+# own priority (SPL-9674; owner HUM-10, t1 6d00fb7f, msg a7adc444). A priority
+# 1 row's prerequisite (SPAWN_PLACE_P1_EXEMPT, SPL-8310) stays, as before. A
+# row behind HEAD that the placer cannot launch (_l false) sets no level.
+spl_spawn_place_top() {  # HEAD ROWS
+  # shellcheck disable=SC2086 # one ask id per word
+  jq -c --argjson h "$1" --argjson x "$(spl_spawn_place_json_ids ${SPAWN_PLACE_P1_EXEMPT:-})" "$(spl_spawn_place_prio_jq)"'
+    [.[] | select(.state == "queued")] | sort_by(.position) | (map(select(._l != false or .ask_id == $h.ask_id) | eprio) | min) as $m
+    | map(select(eprio == $m or (.ask_id as $i | $x | index($i) != null)))' <<<"$2"
 }
 
 # 3b. The priority 1 row of ROWS to place, logged with the rule that picked
@@ -1209,10 +1220,9 @@ spl_spawn_place_p1_pick() {  # ROWS [HOLDER]
 # band"): the first queued launchable LAND row of ROWS by position, nothing
 # when none. A LAND row: its slug is a landrow (spl_spawn_place_review_row_jq),
 # or its brief's first heading starts "Lane brief: LAND" or "LAND SPL-" (_d,
-# set by spl_spawn_place_mark), any class and any priority: a priority 3 LAND
-# row its After: released (spl_spawn_place_after_hold) is taken right after the
-# priority 1 rows (the PRIO-01 hold) and the ci rows, before every priority 2
-# row (SPL-9110, owner poll d28be97a = B). It moves code that already passed R7 +
+# set by spl_spawn_place_mark), any class, among the rows of its own priority
+# only (the band passes spl_spawn_place_top; SPL-9674, owner msg a7adc444, ends
+# SPL-9110's place before every priority 2 row). It moves code that already passed R7 +
 # GO, so holding it behind a band finishes nothing. The band calls it after
 # the review-seat pick (a lander waits on no review, but a review seat is the
 # step before some other lander) and before the resume pick and the tiers.
@@ -1267,13 +1277,10 @@ spl_spawn_place_review_row_ok() {  # ROW
 # 3b. REVIEW ROWS FIRST (SPL-8926): the first queued launchable row of ROWS
 # that is a review seat, a takeover or a LAND row
 # (spl_spawn_place_review_row_jq), by effective priority first, then by
-# position, nothing when none. When HEAD's effective priority is 2..5 it takes
-# such a row of ANY effective priority 2..5, not only HEAD's (SPL-9120; owner
-# HUM-10, t1 26fb2390, poll cb971404 = B, msg 4209eb5f: "the placer takes a
-# review, takeover or land row of any priority 2..5 before any author row of
-# 2..5"; before, a P3 R7 seat waited behind every P2 author row). Priority 1
-# and ci do not change: the P1 head pick and the ci pick run before it, and a
-# P1 or ci HEAD keeps only its own priority. The holds (load, quota, After:,
+# position, nothing when none. The band passes only the rows of the highest
+# priority in line (spl_spawn_place_top), so it goes before the author rows of
+# its own priority, never before a higher one (SPL-9674; owner HUM-10, t1
+# 6d00fb7f, msg a7adc444). The holds (load, quota, After:,
 # cross-vendor, PRIO-01) still apply: a row they keep out is not in ROWS. It needs
 # no review-seat GO: in the 17:2xZ queue of 2026-12-21 (all priority 3) the
 # R7 seats (-r7, -tests-r7), the takeovers (-takeover-rN) and the lands
@@ -1281,16 +1288,14 @@ spl_spawn_place_review_row_ok() {  # ROW
 # the P1 head, ci, drag, blocker, GO seat and lander picks, before the resume
 # pick and the tiers. A -panel-seat candidate is kept only when
 # spl_spawn_place_seat_slug calls it a panel seat (not -panel-seat-no-ui-swap).
-spl_spawn_place_review_row_pick() {  # HEAD ROWS
+spl_spawn_place_review_row_pick() {  # ROWS
   local r
   while IFS= read -r r; do
     [[ -n "$r" ]] || continue
     spl_spawn_place_review_row_ok "$r" || continue
     printf '%s' "$r"; return 0
-  done < <(jq -c --argjson hp "$(jq "$(spl_spawn_place_prio_jq) eprio" <<<"$1")" "$(spl_spawn_place_prio_jq) $(spl_spawn_place_review_row_jq)"'
-    [.[] | select(.state == "queued" and ._l != false and revrow)
-     | select(if $hp >= 2 and $hp <= 5 then (eprio >= 2 and eprio <= 5) else eprio == $hp end)]
-    | sort_by(eprio, .position) | .[]' <<<"$2")
+  done < <(jq -c "$(spl_spawn_place_prio_jq) $(spl_spawn_place_review_row_jq)"'
+    [.[] | select(.state == "queued" and ._l != false and revrow)] | sort_by(eprio, .position) | .[]' <<<"$1")
   return 0
 }
 
@@ -1346,12 +1351,13 @@ spl_spawn_place_band_sample() {
   return 0
 }
 
-# 3b. The first logged review seat of ROWS by position, nothing when none.
+# 3b. The first logged review seat of ROWS, nothing when none.
 spl_spawn_place_seat() {  # ROWS
   jq -c '.[0] // empty' <<<"$(spl_spawn_place_seats "$1")"
 }
 
-# The logged review seats of ROWS by position, a JSON array: queued, a seat
+# The logged review seats of ROWS by effective priority, then position (SPL-9674:
+# so the _pp pass takes the highest first), a JSON array: queued, a seat
 # placement (spl_spawn_place_seat_slug: -reviewer, a standing seat since
 # SPL-8367, or a panel seat since SPL-6834), on the review-seat GO: either its
 # hub row is flagged bypass with flag_msg = the GO, or its ask is in the local
@@ -1371,8 +1377,8 @@ spl_spawn_place_seats() {  # ROWS
   [[ -s "$f" ]] || f=/dev/null
   declare -F spl_spawn_q_review_seat_go >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-enqueue.func.sh"
   rows="$(jq -c --arg go "$SPL_SPAWN_REVIEW_SEAT_GO" --slurpfile ids <(awk -F'\t' -v m="$SPL_SPAWN_REVIEW_SEAT_GO" '$3 == m { print $2 }' "$f" | jq -R -s -c 'split("\n") | map(select(length > 0))') \
-    '$ids[0] as $ids | [.[] | select(.state == "queued" and ((.placement // "") | sub("^[^:]*:"; "") | test("-reviewer$|^hand-[A-Za-z0-9._-]+-review-standing$|-panel-seat"))
-    and (((.flag // "") == "bypass" and (.flag_msg // "") == $go) or (.ask_id as $a | $ids | index($a))))] | sort_by(.position)' <<<"$1")" || return 1
+    "$(spl_spawn_place_prio_jq)"'$ids[0] as $ids | [.[] | select(.state == "queued" and ((.placement // "") | sub("^[^:]*:"; "") | test("-reviewer$|^hand-[A-Za-z0-9._-]+-review-standing$|-panel-seat"))
+    and (((.flag // "") == "bypass" and (.flag_msg // "") == $go) or (.ask_id as $a | $ids | index($a))))] | sort_by(eprio, .position)' <<<"$1")" || return 1
   [[ "$rows" == *-panel-seat* ]] || { printf '%s\n' "$rows"; return 0; }
   while IFS= read -r r; do
     if spl_spawn_place_seat_slug "$(jq -r '.placement // ""' <<<"$r")"; then printf '%s\n' "$r"; fi

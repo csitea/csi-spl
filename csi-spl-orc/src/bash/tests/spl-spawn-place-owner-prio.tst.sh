@@ -92,8 +92,8 @@ run spl_spawn_place_band "$(jq -c '.[0]' <<<"$r")" "$r"
   pass "3 a priority 2 head is placed ahead of the bands (C411)" || fail "3 priority 2: out $(head -c 200 "$T/out") | err $(head -c 400 "$T/err")"
 r="$(rows 2)"
 run spl_spawn_place_band "$(jq -c '.[0]' <<<"$r")" "$r"
-[[ "$(picked)" == s0000000-0000-4000-8000-000000000001 ]] &&
-  pass "3 a logged priority 3 review seat keeps its place ahead of a priority 2 head (C411)" || fail "3 seat vs priority 2: out $(head -c 200 "$T/out")"
+[[ "$(picked)" == f0000000-0 ]] &&
+  pass "3 a logged priority 3 review seat waits behind a priority 2 head (SPL-9674, owner msg a7adc444)" || fail "3 seat vs priority 2: out $(head -c 200 "$T/out")"
 
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }

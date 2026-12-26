@@ -186,6 +186,11 @@
 # @param   anyway: when that human then asks the agents (SPL-3967)
 # @param DESK_ANY (optional) - 1 = answer the newest human message even when
 # @param   several conversations are waiting (the pre-2026-09-21 behaviour)
+# @param DESK_OWNER_GO_ONLY (optional) - 1 = send a ```poll form to the owner in his quiet hours
+# @param   (cnf env.owner.quiet_hours, his zone; else refused, exit 12): only a form he alone can
+# @param   answer; needs DESK_OWNER_GO_CLASS and DESK_OWNER_GO_REASON, logged (SPL-9687)
+# @param DESK_OWNER_GO_CLASS (optional) - with DESK_OWNER_GO_ONLY: signin | cloud | iam | terraform | spend | mail | force-push
+# @param DESK_OWNER_GO_REASON (optional) - with DESK_OWNER_GO_ONLY: why only the owner can answer it
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @example ENV=dev TENANT_ID=t1 DESK_AGENT=CLE-00 DESK_BODY='Moi! Olen CLE-00.' DRY_RUN=0 ./run -a do_spl_desk_reply
 #------------------------------------------------------------------------------
@@ -211,6 +216,7 @@ do_spl_desk_reply() {
   _spl_desk_reply_check_args "$body" "$kind" "$to" "$task" "${files[@]}" || return 1
   spl_desk_live_proof "$body" || return 1
   spl_desk_poll_check "$body" || return 1
+  [[ -z "$to" ]] || _spl_desk_reply_quiet body "$to" || return $?
   spl_desk_issue_link_check "$body" "$tenant" || return 1
   spl_desk_placed_check "$body" || return 1
   spl_desk_planned_ask "$body" || return 1
@@ -234,6 +240,7 @@ do_spl_desk_reply() {
 
   local ans_to ans_task ans_msg ans_head ans_ref=""
   _spl_desk_reply_choose || return $?
+  [[ -n "$to" ]] || _spl_desk_reply_quiet body "$ans_to" || return $?
   spl_desk_waits_zero "$body" "${ans_ref:-$ans_task}" "$tenant" "${ENV:-}" || return 1
   spl_desk_lease_gate "$d" "$box" "$tenant" "$hub" "$agent" "$ans_task" || return $?
   spl_desk_second_seat_gate "$d" "$box" "$tenant" "$hub" "$agent" "$ans_task" || return $?
@@ -261,6 +268,15 @@ do_spl_desk_reply() {
       do_log "WARN could not archive $agent's inbox after the answer"
   fi
   do_log "OK $agent answered $ans_to in topic $sent_task ($kind${ans_ref:+, $route}); the sidecar flushes it to $hub"
+}
+
+# _spl_desk_reply_quiet <body var name> <human>: the owner's quiet hours
+# (spl_desk_quiet_check, SPL-9687): 12 when the body's ```poll form waits on
+# him in them. Run once: on DESK_TO before any read, else on the human the
+# desk chose.
+_spl_desk_reply_quiet() {
+  declare -F spl_desk_quiet_check >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-desk-quiet-hours.func.sh" || return 1
+  spl_desk_quiet_check "$1" "$2"
 }
 
 # The hop above (spl_desk_action_hop_to): a desk pinned under another user's

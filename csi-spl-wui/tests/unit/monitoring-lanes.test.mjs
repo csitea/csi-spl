@@ -43,7 +43,7 @@ describe('the fleet-lanes body as a view', () => {
     assert.deepEqual(v.lanes[0].issues, [{ key: 'SPL-1', status: 'wip', priority: 0, review: false }], 'no prio sent: 0, none')
     assert.equal(v.lanes[1].ageS, 0, 'a junk age is 0, never negative')
     assert.deepEqual(v.lanes[1].issues, [])
-    assert.deepEqual(fleetLanesOf(null), { asOf: '', fleet: '', lanes: [] })
+    assert.deepEqual(fleetLanesOf(null), { asOf: '', fleet: '', lanes: [], boxes: [] })
   })
   it('spec 153 3.8 (C43): every row keeps its workspace, the name else the id', () => {
     const v = fleetLanesOf({ lanes: [{ agent_id: 'c-002', workspace: 'w1', workspace_name: 'W one' }, { agent_id: 'c-003', workspace: 'w2' }] })

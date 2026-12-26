@@ -3857,9 +3857,7 @@ burn and the write alone.
   preset State (3.37) is Live and No window together (`live:no_window`,
   written in no address): it reads "Live, No window", is always the first
   choice after All, and with no `no_window` row lists what Live lists; a
-  state picked by hand, Live included (`?state=live`), shows only that state. A box that stopped
-  reporting is not named yet: the answer does not carry the time of a box's
-  report, so the hub sends it first (a separate row).
+  state picked by hand, Live included (`?state=live`), shows only that state.
 - **When a box last reported** (SPL-9611; owner, t1 `f11c6364`, msg
   `c1796d8f`). The operator answer carries `boxes`: one
   `{box, reported_at, fresh}` per box, sorted by box, `[]` for none. It is
@@ -3868,7 +3866,23 @@ burn and the write alone.
   UTC), `fresh` is false once it is older than `fleetLaneWindowsFresh`
   (exactly 15 min is still fresh). A stale report still decides no lane's
   state: 3.2's rule does. The workspace route never carries the field, a
-  box's name is for the operator view only. The page does not show it yet.
+  box's name is for the operator view only.
+- **A box that stopped reporting, on the page** (built, SPL-9611). For each
+  entry of `boxes` with `fresh: false` the page says once, above the table,
+  "box-a: no report since 06:50Z": the time in UTC for every reader, with its
+  date (`2026-12-25 23:55Z`) when that is not the day of the answer's
+  `as_of`. A `live` row of that box reads "No report", never Live; its
+  reason, "This agent's box has stopped reporting, so the agent may no longer
+  be running.", is its title and opens as `no_window`'s does. The page sets
+  this state (`no_report`), the hub never sends it; every other state of that
+  box's rows (paused, queued, ended) stays. The default list keeps these
+  rows and its State reads "Live, No window, No report" while there is one;
+  Live picked by hand drops them, `?state=no_report` lists only them. Their
+  Prio stays a control and their console opens; their State is no control
+  (it would have to read Live). An answer without `boxes`, `[]`, or a box
+  not in the list changes nothing, and a box that reports again loses the
+  line at the next read. Only the Lanes page does this; Monitoring > Topics
+  and the agent card show the hub's state.
 - **Not done here.** Closing or retiring the agents found without a row,
   or the rows found without a window: c-001 decides. The box's 500-character
   cut (a box with about 45 agents would reach it): a follow-up row if a
@@ -3898,6 +3912,15 @@ burn and the write alone.
 | C228 | the three texts | in all 19 locales, none left in English | same (unit) | master: absent |
 | C229 | the longest locale of each text at 360 and 412 px | no sideways scroll, no cut text, no page error | same (e2e) | none (C) |
 | C238 | the default address with a `no_window` row; Live picked by hand; `?state=live`, at 1440, 412 and 360 px | the row listed with the live lanes, State reads "Live, No window"; the row gone and `?state=live` written; the row gone | `monitoring-lanes-windows` (unit, e2e) | 252ed2f224: the row hidden, State "Live" |
+| C246 | `boxes` with a stale box and a fresh one; lanes in each state, one of a box not listed | the stale box's `live` row is `no_report`, all others as sent; the box named once | `monitoring-lanes-box-report` (unit) | master: `live`, no box named |
+| C247 | the default filter, Live and `no_report` over C246's rows | kept; dropped; only it. Its State is no control, its Prio is | same | master: Live lists it |
+| C248 | no `boxes`, `null`, `[]`, junk entries, the box fresh again | the rows as sent, no box named | same | master: no `silent` |
+| C249 | a report time read in three time zones; on the day before; with no `as_of` | `06:50Z`; with its date; with its date | same | master: absent |
+| C250 | the three texts | in all 19 locales, none left in English, `{box}` and `{time}` kept | same | master: absent |
+| C251 | a box whose report is 20 min old, the reader in Auckland, at 1440, 412 and 360 px | one line with its UTC time, none for the fresh box | `monitoring-lanes-box-report` (e2e) | master: no line |
+| C252 | that box's two live lanes and its paused one; the fresh box's live one, on the default list | "No report" twice, its reason on hover and after a click or tap; Paused; Live; at 1440 px State reads "Live, No window, No report" | same | master: Live |
+| C253 | the longest locale of each text at 360 and 412 px | no sideways scroll, no cut text, no page error | same | none (C) |
+| C254 | the box reports again, Refresh | the line gone, its lane Live, no page load | same | master: no line before |
 
 ### 3.42 A restored lane writes its row (SPL-9013)
 

@@ -31,8 +31,8 @@
 # @description A hub that does not answer the lane read proves nothing: refused.
 # @description PRIO-01 FIRST (SPL-8310, owner HUM-10 2026-12-17): an ask below
 # @description priority 1 that no placer holds yet is refused while a priority-1
-# @description row of the fleet waits queued, naming those rows (spl_spawn_claim_p1),
-# @description and while a priority-1 discussion has an unfinished issue (SPL-9515).
+# @description row of the fleet waits queued, naming those rows (spl_spawn_claim_p1);
+# @description an unfinished issue of a priority-1 discussion refuses none (SPL-9581).
 # @description Exit: 0 ok, none or released; 3 refused; 1 the hub could not judge.
 # @param ASK_ID (optional) - the ask id, or its first 8 hex digits
 # @param CLAIM_SLUG (optional) - the placement slug to find the ask by, when ASK_ID is unset
@@ -75,9 +75,10 @@ do_spl_spawn_claim() {
 # SPL-9429: a review seat passes on the placer's rule
 # (spl_spawn_q_p1_review_pass) and only while no box has room now, read live
 # (at most 20 s, the caller waits 60): with room the priority-1 row goes first.
-# SPL-9515: judged on a list read now (spl_spawn_q_rows_of: the ask book of
-# ROWS carries no p1_open), so the claim and the placer hold on the same
-# rule; a list that does not answer refuses every ask below priority 1.
+# Judged on a list read now (spl_spawn_q_rows_of), else on ROWS, so the claim
+# and the placer hold on the same rule (SPL-9515 promotes the rows of an
+# issue of a priority-1 discussion); such an open issue refuses no ask
+# (SPL-9581).
 spl_spawn_claim_p1() {  # ROWS ROW
   local raw rows row
   spl_spawn_q_place_load

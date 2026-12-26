@@ -43,9 +43,9 @@
 # @description SPAWN_AFTER) gets one HELD line naming it and why, or one RELEASED
 # @description line once it has landed (spl_spawn_q_afters, SPL-6701).
 # @description Its first line says what is left of the priority-1 discussions
-# @description (SPL-9515): while one has an unfinished issue, only priority-1
-# @description rows start. A review seat, takeover, rewrite or LAND row of such
-# @description an issue counts as priority 1: PRIO reads "1 (row: 3)".
+# @description (SPL-9515); it holds no row (SPL-9581: the owner withdrew that
+# @description rule). A review seat, takeover, rewrite or LAND row of such an
+# @description issue counts as priority 1: PRIO reads "1 (row: 3)".
 # @description The order is the hub's (priority, then class, then time in
 # @description line: spec 150 3.4, poll Q5 A); the placer
 # @description may take a lower row to keep the bands (do_spl_spawn_place).
@@ -69,7 +69,7 @@ do_spl_spawn_queue() {
     return 0
   fi
   spl_spawn_q_p1_open_text "$(spl_spawn_q_p1_open_of "$raw")"
-  echo "PRIO-01: ${REPLY:-no priority-1 discussion has an unfinished issue}${REPLY:+: only priority-1 rows start}"
+  echo "PRIO-01: ${REPLY:-no priority-1 discussion has an unfinished issue}"
   # -c 1000: util-linux 2.39 column (ubuntu-latest) drops every column past
   # 80 characters when stdout is no tty, so a pipe or a CI log lost SUMMARY.
   jq -r --argjson k "$(spl_spawn_q_blockers "$rows")" '
@@ -309,19 +309,16 @@ spl_spawn_q_p1_promote() {  # ROWS OPEN
 # the return). Before, 2 priority-1
 # rows held on unlanded After: keys froze 50 of 53 rows of the fleet for
 # 1 h 40 min (2026-12-18).
-# SPL-9515 (owner HUM-10, t1 587aedf5, 2026-12-25, msg 682cfe6f: "You should
-# not start anything prio non 1 unlesd you have finnished ALL of the prio 1
-# discussions with all of their topics"; msg d89c543a: "THIS IS THE DEFINITION
-# OF PRIO 1"): it also returns 0 while a priority-1 discussion has an
-# unfinished issue, with no priority-1 row queued, or only stuck ones: neither
-# the SPL-8402 exception nor the grace time lets a lower row through then.
-# SPL_SPAWN_P1_OPEN = what is left, "" when nothing, SPL_SPAWN_P1_UNREAD = 1
-# when the hub did not say (that holds too: the gate fails closed), and
+# SPL-9581 (owner HUM-10, t1 2bd9d9df, 2026-12-26, msg 1b1fa6c9: "Remove the
+# rule. Start taking next wave of priorities"): an unfinished issue of a
+# priority-1 discussion holds no row; SPL-9515 (msg 682cfe6f) held every
+# lower row on it from 2026-12-25 to 2026-12-26. The hub's p1_open is still
+# read for the queue's first line and spl_spawn_q_p1_promote, never here.
 # SPL_SPAWN_P1_WHY = the whole reason a lower row waits.
 spl_spawn_q_p1_r() {  # ROWS
   local lines id slug row ahead="" stuck="" sids=""
   REPLY="" SPL_SPAWN_P1_EXEMPT="" SPL_SPAWN_P1_STUCK="" SPL_SPAWN_P1_STUCK_IDS=""
-  SPL_SPAWN_P1_OPEN="" SPL_SPAWN_P1_UNREAD="" SPL_SPAWN_P1_WHY="a queue row could not be read (SPL-8310)"
+  SPL_SPAWN_P1_WHY="a queue row could not be read (SPL-8310)"
   SPL_SPAWN_P1_AHEAD="" SPL_SPAWN_P1_ROOM=""  # the rows of REPLY, one JSON a line, for spl_spawn_q_p1_room (SPL-9429)
   spl_spawn_q_place_load
   jq -e 'type == "array"' >/dev/null 2>&1 <<<"$1" ||
@@ -338,24 +335,10 @@ spl_spawn_q_p1_r() {  # ROWS
   # shellcheck disable=SC2034 # read by spl_spawn_place_p1_hold, spl_spawn_place_p1_stuck_ids
   SPL_SPAWN_P1_STUCK="$stuck" SPL_SPAWN_P1_STUCK_IDS="$sids"
   [[ -z "$lines" ]] || spl_spawn_q_p1_pre "$1"  # every priority-1 row's prerequisites, a stuck one's too (R7 c-839 W1); its helpers write REPLY
-  spl_spawn_q_p1_open_r "$1"
+  # shellcheck disable=SC2034 # read by spl_spawn_place_p1_hold and spl_spawn_claim_p1
   SPL_SPAWN_P1_WHY="${ahead:+priority-1 row(s) not started: $ahead (SPL-8310)}"
-  SPL_SPAWN_P1_WHY+="${SPL_SPAWN_P1_OPEN:+${ahead:+; }$SPL_SPAWN_P1_OPEN}"
-  REPLY="${ahead:-$SPL_SPAWN_P1_OPEN}"
+  REPLY="$ahead"
   [[ -n "$REPLY" ]]
-}
-
-# SPL_SPAWN_P1_OPEN and SPL_SPAWN_P1_UNREAD from the p1_open every row of
-# ROWS carries (spl_spawn_q_rows_of): no row, nothing to hold; a row without
-# it, or two that differ, was not read.
-spl_spawn_q_p1_open_r() {  # ROWS
-  local o REPLY
-  if [[ "${SPOOL_TEST:-}" == 1 && -n "${SPAWN_PLACE_P1_OPEN:-}" ]]; then o="$(spl_spawn_q_p1_open_of "")"
-  else o="$(jq -c 'if length == 0 then {discussions: 0, issues: 0} else [.[].p1_open] | unique | if length == 1 then .[0] else null end end' <<<"$1" 2>/dev/null)"; fi
-  spl_spawn_q_p1_open_text "${o:-null}"
-  SPL_SPAWN_P1_OPEN="$REPLY"
-  # shellcheck disable=SC2034 # read by spl_spawn_place_p1_hold
-  [[ "${o:-null}" != null ]] || SPL_SPAWN_P1_UNREAD=1
 }
 
 # 0 = ROW, a queued priority-1 ask, cannot start, so it holds no other row
@@ -481,12 +464,11 @@ spl_spawn_q_p1_room() {
 # coding lane named -reviewer, an unflagged seat and a -r7 row stay held in
 # both. A brief not on this box: the claim passes the logged seat, the placer
 # still starts it only with its brief (spl_spawn_place_seat_past).
-# SPL-9515: never while a priority-1 discussion has an unfinished issue (the
-# later owner order, msg 682cfe6f); a review of such an issue is itself a
-# priority-1 row then (spl_spawn_q_p1_promote).
+# A review of an issue of a priority-1 discussion is itself a priority-1 row
+# (spl_spawn_q_p1_promote, SPL-9515); an open such issue refuses no pass
+# (SPL-9581).
 spl_spawn_q_p1_review_pass() {  # ROW
   local REPLY
-  [[ -z "$SPL_SPAWN_P1_OPEN" ]] || return 1
   spl_spawn_q_p1_room || return 1
   jq -e "$(spl_spawn_place_review_row_jq)"' seatrow and ((landrow or takerow) | not)' >/dev/null 2>&1 <<<"$1" || return 1
   jq -e 'length > 0' >/dev/null 2>&1 <<<"$(spl_spawn_place_seats "[$1]")" || return 1

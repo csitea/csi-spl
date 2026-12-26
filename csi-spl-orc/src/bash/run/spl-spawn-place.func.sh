@@ -653,14 +653,11 @@ spl_spawn_place_land_brief() {  # BRIEF
 # SPL-9429: a review seat that may pass (spl_spawn_q_p1_review_pass) stays,
 # marked _pp = the priority-1 rows it passes; the tick starts it only on a
 # room hold, past it (spl_spawn_place_seat_take), never on a free place.
-# SPL-9515: they hold also while a priority-1 discussion has an unfinished
-# issue, whatever the queue holds (spl_spawn_q_p1_r); the same INFO line says
-# how many are left. A hub that did not say holds them too, one WARN a tick.
+# SPL-9581: an unfinished issue of a priority-1 discussion holds no row (the
+# owner withdrew SPL-9515, msg 1b1fa6c9); only the queue's rows do.
 spl_spawn_place_p1_hold() {  # ALL MARKED_ROWS
   local id row ahead held=() pass=() rc=0
   spl_spawn_q_p1_r "$1" || rc=$?
-  [[ -z "$SPL_SPAWN_P1_UNREAD" ]] ||
-    do_log "WARN PRIO-01 first (SPL-9515): the hub did not say whether a priority-1 discussion has an unfinished issue: every row below priority 1 holds" >&2
   [[ -z "$SPL_SPAWN_P1_STUCK" ]] ||
     do_log "INFO PRIO-01 first (SPL-8402): priority-1 row(s) that cannot start hold no row: ${SPL_SPAWN_P1_STUCK//$'\n'/; }" >&2
   if (( rc != 0 )); then
@@ -1579,7 +1576,7 @@ spl_spawn_place_seat_alarm() {  # HOLDER MARKED_ROWS
   while IFS=$'	' read -r id place min; do
     spl_spawn_after_held "$place" && continue
     why="$(awk -F'	' -v i="$id" '$1 == i { print $3; exit }' "$d/.place.wait" 2>/dev/null)"
-    [[ "$why" != "PRIO-01 first: "*"(SPL-9515)" ]] || continue  # the owner's order holds it, not a box
+    [[ "$why" != "PRIO-01 first: "*"(SPL-9515)" ]] || continue  # a wait line of the withdrawn SPL-9515 hold (SPL-9581), not a box
     [[ "$why" != "no room: "* ]] || why=""  # the room hold's own line (gap 4): judged afresh, without the gap
     if [[ -z "$why" ]]; then
       [[ -n "$room" ]] || room="$(SPAWN_PLACE_GAP_MIN=0 spl_spawn_place_no_room)" || room="-"

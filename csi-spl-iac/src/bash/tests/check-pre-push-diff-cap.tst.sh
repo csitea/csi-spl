@@ -6,7 +6,8 @@
 #   3. what counts   4. the limit of the base only; none or 0 = off, malformed
 #   = FAIL   5. reverts   6. the pass of whole review branches   7. edge cases
 #   8. the owner's waiver, against a stub hub and the base's diff_cap_waiver_from
-#   9. a green CI run on the change, against a stub gh (SPL-9600)
+#   9. a green CI run on the change, against a stub gh (SPL-9600) that reads
+#      a run as gh 2.23 does: 30 jobs from `run view`, all from the API (SPL-9652)
 #------------------------------------------------------------------------------
 set -uo pipefail
 unset "${!GIT_@}" "${!PRE_PUSH_@}" 2>/dev/null || true
@@ -38,10 +39,12 @@ echo " DCW|$who|$(base64 -w0 <<<"$body")"
 SH
 # the stub gh: $GHD/runs = "<started> <id> <status> <conclusion> <sha> <branch>", $GHD/<id> = its jobs; GH_DOWN=1 = no answer
 export GHD="$ROOT/gh"; mkdir -p "$GHD" "$ROOT/bin"; : >"$GHD/runs"; export PATH="$ROOT/bin:$PATH"
+export GH_RUN_STUB="$RUN_DIR/../../../../csi-spl-orc/src/bash/tests/gh-run-stub.sh"
 cat >"$ROOT/bin/gh" <<'SH'
 #!/usr/bin/env bash
 echo "$*" >>"$GHD/calls"; [[ -z "${GH_DOWN:-}" ]] || exit 1
-if [[ "$1 $2" == "run view" ]]; then cat "$GHD/$3"; exit; fi
+id="$*" id="${id#*actions/runs/}"; [[ "$1 $2" != "run view" ]] || id="$3"; id="${id%%[!0-9]*}"
+[[ -z "$id" ]] || { bash "$GH_RUN_STUB" "$GHD/$id" "$@"; rc=$?; ((rc == 3)) || exit "$rc"; }
 [[ "$*" == "api -X GET repos/{owner}/{repo}/actions/workflows/10_ci-quality.yml/runs -f "* && "$9" == --jq ]] || exit 1
 jq -Rn --arg k "${6%%=*}" --arg v "${6#*=}" '{workflow_runs: [inputs | split(" ") | {run_started_at: .[0], id: .[1], status: .[2],
   conclusion: (if .[3] == "-" then null else .[3] end), head_sha: .[4], head_branch: .[5]} | select((if $k == "branch" then .head_branch else .head_sha end) == $v)]}' <"$GHD/runs" | jq -r "${10}"
@@ -123,11 +126,12 @@ for v in "" null x HUM-; do
   PRE_PUSH_BASE=offb w 1 "waiver_from '$v'" FAIL "no valid env.prepush.diff_cap_waiver_from"
 done
 
-# ci <id> <started> <status> <conclusion> <sha> [a job name to rename] [its new name]: a run with every part
+# ci <id> <started> <status> <conclusion> <sha> [a job name to rename] [its new name]: a run with every
+# part, after PAD other jobs
 ci() {
   echo "$2 $1 $3 $4 $5 ${BR:-review/ci}" >>"$GHD/runs"
-  printf '%s\n' "hub: gofmt" "hub: Postgres gate" "hub: live tests" "wui: unit tests" "wui: browser e2e 1/1" "iac: tfvars" "orc: hermetic action tests 1/2" \
-    "orc: hermetic action tests 2/2" "orc: feature tests 1/1" "orc: delivery-graph" "rust: spl-cmd-guard" "cnf: conf-validator" | sed "s/^${6:-none}/${7:-}/" \
+  { seq -f "sec: pad %g" "${PAD:-0}"; printf '%s\n' "hub: gofmt" "hub: Postgres gate" "hub: live tests" "wui: unit tests" "wui: browser e2e 1/1" "iac: tfvars" "orc: hermetic action tests 1/2" \
+    "orc: hermetic action tests 2/2" "orc: feature tests 1/1" "orc: delivery-graph" "rust: spl-cmd-guard" "cnf: conf-validator"; } | sed "s/^${6:-none}/${7:-}/" \
     | jq -Rn --arg s "$3" --arg c "$4" --arg h "$5" '{headSha: $h, status: $s, conclusion: $c, jobs: [inputs | {name: ., databaseId: input_line_number, status: $s, conclusion: $c}]}' >"$GHD/$1"
 }
 none() { : >"$GHD/runs"; }
@@ -143,6 +147,9 @@ none; ci 14 T4 in_progress - "$ci"; want "9 only a run still going" FAIL "CI run
 none; ci 15 T5 completed cancelled "$ci"; want "9 a cancelled run" FAIL "CI run 15 is cancelled"
 none; ci 16 T6 completed success "$ci" "orc: hermetic" "orc: hermetic (mapped)"; want "9 a touched part ran only mapped files" FAIL "CI run 16 skipped 'orc: hermetic action'"
 none; ci 17 T7 completed success "$ci" "iac: tfvars" "x"; want "9 a touched part was skipped" FAIL "CI run 17 skipped 'iac: tfvars'"
+none; PAD=21 ci 20 T8 completed success "$ci"; want "9 a run of 33 jobs, 3 past the 30 of gh 2.23's run view" PASS "CI run 20 is green"
+none; PAD=95 ci 20 T8 completed success "$ci"; want "9 a run of 107 jobs, two pages" PASS "CI run 20 is green"
+GH_CUT=1 want "9 a job list cut short" FAIL "CI run 20 not read whole: job list cut: 100 of 107 jobs read"
 none; ci 18 T8 completed success "$ci" "wui: unit" "x"; want "9 an untouched part was skipped" PASS "CI run 18 is green"
 review ci; fresh; put base.sh 9; commit base; g push -q origin work:master; g cherry-pick "$ci" >/dev/null
 want "9 the same patches rebased" PASS "CI run 18 is green on ${ci:0:12}"

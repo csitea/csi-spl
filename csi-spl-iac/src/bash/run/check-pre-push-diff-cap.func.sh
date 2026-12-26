@@ -153,7 +153,7 @@ _ppd_ran() {  # <tree> <merge-base> <run id> <sha>
   orc="$(cd "${BASH_SOURCE[0]%/*}/../../../../csi-spl-orc/src/bash" && pwd)" && . "$orc/run/spl-review-line-check.func.sh" || { echo "no CI reader in this tree"; return 1; }
   parts="$(cd "$1" && env -u CI_PARTS_BY_TYPE -u CI_WUI_EXTERNAL bash "$orc/scripts/ci-doc-only.sh" "$2" HEAD 2>/dev/null)"
   [[ "$parts" == parts=* && "$parts" != parts=all ]] || parts="parts=cnf hub iac orc wui"
-  json="$(cd "$1" && timeout 60 gh run view "$3" --json headSha,status,conclusion,jobs 2>/dev/null)" || { echo "GitHub not reached"; return 1; }
+  json="$(cd "$1" && _spl_ci_run_read "$3")" || { echo "CI run $3 not read whole: ${json:-GitHub not reached}"; return 1; }
   while IFS='|' read -r part set; do
     [[ " ${parts#parts=} " == *" $part "* ]] || continue
     job="$(jq -r --arg s "$set" '[.jobs[] | select(.name | startswith($s)) | .databaseId][0] // empty' <<<"$json")"

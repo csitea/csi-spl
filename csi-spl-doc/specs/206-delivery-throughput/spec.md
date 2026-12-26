@@ -2284,6 +2284,23 @@ cases 1 and 7).
 
 Since SPL-9449 (HUM-10, msg 2764b70c) the run also frees its slot at its first part with a new failure and starts no further slot part: [pre-push gate](../../doc/md/pre-push-gate.md).
 
+Since SPL-9526 (form dc9fc793, option A) the land slot reserve is lent while
+no landing on the box is released. Measured on one box, 2026-12-25
+12:00Z..19:30Z (pre-push.log and review-ready logs, n = 11 non-land waits):
+about 2.2 h of waiting in all, up to 47 min each, with 1 of 2 slots kept and
+empty, while 21 land runs came to that box; the other box wrote no gate log
+in the window. The signal is on the box itself, read in the wait loop with
+no hub call: a live push worker, i.e. a `push-master/lock` under the spool
+root's lanes (or one moved to `.retired/` today or yesterday, UTC) that a
+process holds in `/proc/locks`; the lock is never taken, only read. With no
+such worker a non-land waiter may take ONE kept place (non-land holders up
+to N - R + 1); with one, or when the signal cannot be read, the reserve
+holds as before. The cost: a landing released just after the loan waits
+for that run to end or give its slot back (SPL-9449), as for any held slot.
+`_gs_land_released`, `_gs_reserve_full` in
+`csi-spl-iac/lib/bash/funcs/gate-slot.func.sh`; test
+`iac/tests/gate-slot-land-prio.tst.sh` case 10.
+
 ## 4h. Priority 1, review, land and takeover rows skip the gap on an idle box (SPL-9093)
 
 Owner HUM-10, t1 159bec58: poll 3f3c2b53 answer B (msg d05420ec), priority 1

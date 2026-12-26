@@ -11,8 +11,9 @@
 #      on the box's real slot dir the record root and the age are no variable
 #   4. the record: which first `Priority:` line reads as 1; no brief, no such
 #      line, or a tree that is no lane's = ordinary
-#   5. N=3, R=1, 2 ordinary holders: a priority 1 waiter leaves the reserved
-#      slot free, a land waiter after it takes that slot at once
+#   5. N=3, R=1, 2 ordinary holders, a landing released (a held push lock): a
+#      priority 1 waiter leaves the reserved slot free, a land waiter after it
+#      takes that slot at once
 #   6. ageing: an ordinary ticket past the age cut goes ahead of a priority 1
 #      ticket that joined after it, behind an older one, and behind land;
 #      CONTROL: age 0 (off), the later priority 1 waiter goes first
@@ -147,7 +148,12 @@ lane c-304
 lane my-tree 'Priority: 1'; lane c-1022 'Priority: 1'
 [[ "$(is_p1 my-tree)$(is_p1 c-1022)" == 00 ]] && pass "4: a tree that is not named for a lane is ordinary" || fail "4: my-tree/c-1022 read $(is_p1 my-tree)$(is_p1 c-1022)"
 
-# 5. the land reserve holds against priority 1
+# 5. the land reserve holds against priority 1, while a landing is released
+# (a live push worker's lock, SPL-9526)
+mkdir -p "$T/fleet/c-101/lifetime/push-master"
+flock "$T/fleet/c-101/lifetime/push-master/lock" bash -c 'while [[ ! -e "$0" ]]; do sleep 0.1; done' "$T/5-push.go" &
+pids+=("$!")
+wait_event 20 bash -c '! flock -n "$0" true' "$T/fleet/c-101/lifetime/push-master/lock" || fail "5: the push lock was never held"
 slots 5; export SPL_GATE_SLOTS=3 SPL_GATE_SLOT_LAND_RESERVE=1
 holder 5 h; holder 5 h2
 waiter 5 P c-102
@@ -156,7 +162,7 @@ run 5 L c-101 "${LAND[@]}"
 wait_event 20 count 5 1 || fail "5: the land waiter never got the reserved slot: $(cat "$T/5-L.log")"
 logs 5-L busy && fail "5: the land waiter waited" || pass "5: a land waiter after it took the reserved slot at once"
 served 5 'L P' "the priority 1 waiter got a slot once an ordinary holder ended"
-touch "$T/5-h2.go"; export SPL_GATE_SLOTS=1; unset SPL_GATE_SLOT_LAND_RESERVE
+touch "$T/5-h2.go" "$T/5-push.go"; export SPL_GATE_SLOTS=1; unset SPL_GATE_SLOT_LAND_RESERVE
 
 # 6. ageing. P0 is older than a; a ages; P and L join after that
 aged() { compgen -G "$SPL_GATE_SLOT_DIR/q-*2-p1" >/dev/null; }

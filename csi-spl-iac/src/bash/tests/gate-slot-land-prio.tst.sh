@@ -31,11 +31,18 @@
 #   9. the reserve's source: SPL_GATE_SLOT_LAND_RESERVE, else cnf
 #      env.prepush.gate_slot_land_reserve (the repo's cnf reads 1), else 1;
 #      a bad env value is ignored with a WARN
+#  10. SPL-9526, the reserve is lent, N=2, R=1: (a) no live push worker in the
+#      lane root: a review run takes the kept place at once; (b) a live one
+#      (its push-master lock in /proc/locks): the review waiter leaves it and
+#      a land waiter after it goes first; (c) so does one in .retired/ today;
+#      (d) no lane root (cannot be read): the reserve holds; (e) N=3, R=2:
+#      one lent place per box, the next review waiter waits
 #   RED CONTROL: GATE_SLOT_LIB=<the lib before SPL-7731> -> 1 and 2 FAIL
 #   (the land waiter waits behind the three earlier tickets);
 #   GATE_SLOT_LIB=<the lib before SPL-8110> -> 6 FAILs (REFUSED at the cap).
 #   GATE_SLOT_LIB=<the lib before SPL-8230> -> 8 FAILs (r takes the free slot).
 #   GATE_SLOT_LIB=<the lib before SPL-8853> -> 7b FAILs (refused early).
+#   GATE_SLOT_LIB=<the lib before SPL-9526> -> 10a and 10e FAIL (never lent).
 #------------------------------------------------------------------------------
 # test-timeout: 180
 set -uo pipefail
@@ -272,6 +279,58 @@ printf 'env:\n  prepush:\n    gate_slot_land_reserve: 2\n' >"$T/two.yaml"
 [[ "$(reserve_of SPL_GATE_SLOT_CNF="$T/two.yaml" SPL_GATE_SLOT_LAND_RESERVE=0)" == 0 ]] && pass "9: SPL_GATE_SLOT_LAND_RESERVE=0 wins over the cnf" || fail "9: the env 0 did not win"
 [[ "$(reserve_of SPL_GATE_SLOT_CNF="$T/two.yaml" SPL_GATE_SLOT_LAND_RESERVE=x)" == 2 ]] && grep -q WARN "$T/9.err" \
   && pass "9: a bad env value is ignored with a WARN, the cnf reads" || fail "9: a bad env value: $(reserve_of SPL_GATE_SLOT_CNF="$T/two.yaml" SPL_GATE_SLOT_LAND_RESERVE=x) $(cat "$T/9.err")"
+
+# 10. SPL-9526: the reserve is lent while no landing on this box is released.
+# N=2, R=1; the lane root holds an idle push worker's lock (c-001)
+export SPL_GATE_SLOTS=2 SPL_GATE_SLOT_DIR="$T/slots10" SPL_GATE_SLOT_LANE_ROOT="$T/fleet"
+mkdir -p "$T/fleet/c-001/lifetime/push-master" "$T/fleet/c-002/lifetime/push-master" \
+  "$T/fleet/.retired/c-003.$(date -u +%Y%m%dT%H%M%SZ)/lifetime/push-master"
+touch "$T/fleet/c-001/lifetime/push-master/lock"
+holder h10a
+holder h10b
+has h10b.in && ! grep -q busy "$T/h10b.log" && pass "10a: no landing released: the review run took the kept place at once" \
+  || fail "10a: it waited: $(cat "$T/h10b.log")"
+touch "$T/h10b.go"
+wait_event 20 bash -c 'grep -q "^0 0 released" "$0"/slot-*.who' "$SPL_GATE_SLOT_DIR" || fail "10a: h10b never released its slot"
+# push_lock <lock>: a live push worker holds it (in /proc/locks) until <lock>.go
+push_lock() {
+  flock "$1" bash -c 'while [[ ! -e "$0.go" ]]; do sleep 0.1; done' "$1" &
+  pids+=("$!")
+  wait_event 20 bash -c '! flock -n "$0" true' "$1" || fail "10: $1 was never held"
+}
+# 10b: a landing released (c-002's worker holds its lock): the reserve holds,
+# and a land waiter after the review waiter still goes first
+push_lock "$T/fleet/c-002/lifetime/push-master/lock"
+waiter 10b r
+logs 10b-r '1 kept for land turns' && pass "10b: a live push worker: the review waiter leaves the kept place" || fail "10b: r's line: $(cat "$T/10b-r.log")"
+env "${LAND[@]}" LIB="$LIB" D="$T" bash -c '. "$LIB"; gate_slot_acquire "fake L10"; echo L >>"$D/order-10b"; gate_slot_release' >"$T/10b-L.log" 2>&1 &
+pids+=("$!")
+wait_event 20 count 10b 1 && [[ "$(order 10b)" == L ]] && pass "10b: the land waiter took the kept place first" || fail "10b: served $(order 10b): $(cat "$T/10b-L.log")"
+touch "$T/fleet/c-002/lifetime/push-master/lock.go"
+wait_event 20 count 10b 2 && pass "10b: the worker ended: r took the place" || fail "10b: r never got the place: $(order 10b)"
+# 10c: a worker whose lane retired today still counts
+rl="$(echo "$T"/fleet/.retired/c-003.*/lifetime/push-master)/lock"
+push_lock "$rl"
+waiter 10c r
+logs 10c-r 'kept for land turns' && pass "10c: a retired lane's live push worker: the reserve holds" || fail "10c: r's line: $(cat "$T/10c-r.log")"
+touch "$rl.go"
+wait_event 20 count 10c 1 || fail "10c: r never got the place"
+# 10d: the signal cannot be read (no lane root): the reserve holds as before
+waiter 10d r SPL_GATE_SLOT_LANE_ROOT="$T/no-such-root"
+logs 10d-r 'kept for land turns' && pass "10d: the signal cannot be read: the reserve holds" || fail "10d: r's line: $(cat "$T/10d-r.log")"
+touch "$T/h10a.go"
+wait_event 20 count 10d 1 || fail "10d: r never got a slot"
+# 10e: one lent place per box: N=3, R=2, one review holder, a second takes
+# the one lent place, a third waits
+export SPL_GATE_SLOTS=3 SPL_GATE_SLOT_LAND_RESERVE=2 SPL_GATE_SLOT_DIR="$T/slots10e"
+holder h10e
+holder h10f
+has h10f.in && pass "10e: the first lent place was taken" || fail "10e: no lent place: $(cat "$T/h10f.log")"
+waiter 10e r
+logs 10e-r '2 of 3 gate slots of this box are busy, 2 kept' && pass "10e: one lent place only: the next review waiter waits" || fail "10e: r's line: $(cat "$T/10e-r.log")"
+touch "$T/h10e.go" "$T/h10f.go"
+wait_event 20 count 10e 1 || fail "10e: r never got a slot"
+export SPL_GATE_SLOTS=1 SPL_GATE_SLOT_DIR="$T/slots"; unset SPL_GATE_SLOT_LANE_ROOT SPL_GATE_SLOT_LAND_RESERVE
 
 [[ "$fails" -eq 0 ]] || { echo "gate-slot-land-prio: $fails failure(s)"; exit 1; }
 echo "gate-slot-land-prio: all passed"

@@ -60,6 +60,15 @@
 # slot. N <= R (a 1-slot box) keeps the old behaviour, or reviews could never
 # run there. The non-land head of the line then waits like any busy wait.
 #
+# The reserve is lent (SPL-9526): on one box, 2026-12-25 12:00Z..19:30Z
+# (pre-push.log + review-ready logs, n=11 non-land waits), the waiters stood
+# about 2.2 h in all, up to 47 min each, with 1 of 2 slots kept and empty,
+# while 21 land runs came to the box. So while no landing on this box is
+# released (_gs_land_released: no live push worker), a non-land waiter may
+# take ONE kept place: non-land holders up to N - R + 1. A landing released
+# after the loan waits for that run, as for any held slot. With a live push
+# worker, or when that cannot be read, the reserve holds as before.
+#
 # Re-entrant: a holder exports SPL_GATE_SLOT_HELD, and a run started under it
 # (the orc part runs orc's run-all-tests.sh) takes no second slot.
 # Off: SPL_GATE_SLOTS=0, or CI (GITHUB_ACTIONS=true), or no flock / no slot
@@ -398,15 +407,38 @@ _gs_live() {
   echo "$live $nl"
 }
 
+# <dir> -> rc 0 when a landing on this box is released, or that cannot be read
+# (see "The reserve is lent" above): a live push worker, i.e. a push-master
+# lock (<lane root>/<id>/lifetime/push-master/lock, also one moved to
+# .retired/ today or yesterday, UTC) that a process holds in /proc/locks. It
+# never takes that lock: a start that found it taken would refuse its push.
+_gs_land_released() {
+  local root locks d dev ino
+  root="$(_gs_lane_root "$1")"
+  [[ -n "$root" && -d "$root" && -r "$root" && -x "$root" ]] || return 0
+  locks="$(cat /proc/locks 2>/dev/null)" || return 0
+  local -a ds=("$root"/*/lifetime/push-master "$root"/.retired/*."$(date -u +%Y%m%d)"T*Z/lifetime/push-master
+    "$root"/.retired/*."$(date -u -d yesterday +%Y%m%d 2>/dev/null)"T*Z/lifetime/push-master)
+  for d in "${ds[@]}"; do
+    [[ -e "$d/lock" ]] || continue
+    read -r dev ino < <(stat -L -c '%Hd:%Ld %i' "$d/lock" 2>/dev/null) && [[ -n "$ino" ]] || return 0
+    printf -v dev '%02x:%02x' "${dev%%:*}" "${dev##*:}"
+    [[ "$locks" == *" $dev:$ino "* ]] && return 0
+  done
+  return 1
+}
+
 # <dir> <n> <land 0|1> -> rc 0 when a non-land waiter must leave the slot to
-# the land turns: N > R and the live non-land holders are already N - R
+# the land turns: N > R and the live non-land holders are already N - R, and
+# either the one place is already lent (more than N - R) or a landing is released
 _gs_reserve_full() {
   (( $3 )) && return 1
   local r nl _
   r="$(_gs_land_reserve)"
   (( r > 0 && $2 > r )) || return 1
   read -r _ nl <<<"$(_gs_live "$1")"
-  (( nl >= $2 - r ))
+  (( nl >= $2 - r )) || return 1
+  (( nl > $2 - r )) || _gs_land_released "$1"
 }
 
 # <dir> <n> <land 0|1> -> the head of the wait line: all <n> slots busy, or

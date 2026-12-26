@@ -149,8 +149,9 @@ once (**Multicast**).
 - **Where selection works**: on any channel's topic list (`#lobby` included),
   on a [tag page](#85-the-tag-page-topics-with-every-chosen-tag) and on your
   own workspace's rows in **Monitoring → Topics** (a row from another workspace
-  has no checkbox, and its tooltip says why). Direct messages and the `issues`
-  channel have no topic selection boxes.
+  has no checkbox, and its tooltip says why). The `#issues` channel has them
+  too: each issue's discussion can be ticked (see **Issue discussions**
+  below). Direct messages have no topic selection boxes.
 - **Ticking topics (desktop)**: hovering over or focusing a topic card reveals
   the checkbox at its left edge, halfway down the card and never on the
   sender's icon (on a one-line card, just below the icon); once one topic is
@@ -249,6 +250,21 @@ once (**Multicast**).
   topic with nothing new is left as it is and counted as skipped. For one
   topic, use **Mark as read** in its card's menu. On a phone, swipe the
   bar's buttons sideways to reach it.
+- **Issue discussions** (`#issues`): a ticked issue discussion goes with its
+  issue. **Archive** and **Delete** act on the issue itself, as on the
+  **Issues** page (an epic or feature takes its sub-issues along), with the
+  same rights, and the issue's discussion goes with it; the **Delete**
+  confirmation says how many issues are deleted too. **Copy link**, **Mark
+  as read** and **AI actions** work as on any topic (**Re-incarnate
+  discussion** is not offered while only issue discussions are ticked).
+  **Multicast**, **Pause** and **Free up** do not apply to an issue
+  discussion: while only issue discussions are ticked those buttons are not
+  shown, and in a mixed
+  selection they act on the other topics only, the issue discussions stay
+  ticked and the result line counts them as skipped. One result line counts
+  both kinds. In `#issues`, **Select all N matching** selects up to 20,000
+  issue discussions, read 200 at a time; when more match, a line under the bar
+  says that only the first N are selected.
 - **Free up**: clicking **Free up** in the selection bar opens a menu with
   **Free up resources**, **Close lanes**, **Close** and **Discard**, the topic
   card menu's four actions. **Close** and **Discard** ask once, naming how many

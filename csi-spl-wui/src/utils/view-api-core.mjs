@@ -46,6 +46,8 @@ export function normalizeTopicRow(row) {
       kinds: r.kinds || {},
       participants: Array.isArray(r.participants) ? r.participants : [],
       subject: String(r.subject || ''),
+      /* SPL-9430: an #issues row names its issue (the selection bar's Archive and Delete run on it) */
+      ...(r.issue_key ? { issue_key: String(r.issue_key) } : {}),
     }
   }
   const participants = [label(r.from, r.from_box), label(r.to, r.to_box)]

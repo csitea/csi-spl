@@ -17,8 +17,8 @@ import { computed, ref, shallowRef, toRaw } from 'vue'
 import { pageState, rangeSelect, toggleAll, toggleKey } from '~/utils/issues-bulk'
 import type { UiIconName } from '~/utils/uiIcons'
 
-/** One selected topic: its task, its channel and the title the card, row or hub answer named. */
-export type TopicPick = { task_id: string, channel: string, title: string }
+/** One selected topic: its task, its channel and the title the card, row or hub answer named; `issue` = the issue key of an #issues topic, when the card named it (SPL-9430). */
+export type TopicPick = { task_id: string, channel: string, title: string, issue?: string }
 
 /** A bulk action of the selection bar (7.1.6). `run` gets the selection; it returns true when the action finished (the selection then empties), anything else when it was cancelled. */
 export type TopicSelectAction = {
@@ -27,6 +27,8 @@ export type TopicSelectAction = {
   labelKey: string
   /** SPL-6983: runs in the WUI on its own calls (Archive, Delete, Copy link), so a `topic_select` frame never names it (the hub knows Multicast) */
   local?: boolean
+  /** SPL-9430: the action runs on an issue's discussion too (its own path); without it the action leaves those out, counted as skipped */
+  issues?: boolean
   run: (selection: TopicPick[]) => unknown
 }
 
@@ -39,20 +41,25 @@ export type TopicSelectMatcher = { more: () => boolean, load: () => Promise<void
 /** The action a `topic_select` frame names while no button was chosen (7.1.6: the first registered one, else Multicast). */
 export const TOPIC_SELECT_DEFAULT_ACTION = 'multicast'
 
-/** The channel whose topics are issue discussions: never ticked (R1). */
+/** The channel whose topics are issue discussions (hub store.ChannelIssues). */
 const ISSUES_CHANNEL = 'issues'
 
 /**
  * A card a box may tick: a topic opener of a channel's topic list (the
- * lobby and general included), never a DM card (Q8 CHN), an `issues` card
- * (R1: an issue's topic is archived, moved or deleted with its issue, in
- * Issues, also now that #issues is listed, SPL-9232) or a reply. `listCard` is the feed's own say: a middle-pane topic
- * list, not a thread.
+ * lobby, general and #issues included), never a DM card (Q8 CHN) or a
+ * reply. `listCard` is the feed's own say: a middle-pane topic list, not a
+ * thread. SPL-9430 (owner HUM-10, t1 3d115ea5, msg 98f26e83) ended R1 for
+ * ticking: an #issues card is ticked too; its Archive and Delete run on its
+ * issue (useTopicBulkActions.ts).
  */
 export function selectableCard(msg: { task_id?: string | null, channel?: string | null, is_parent?: number | null } | null | undefined, listCard: boolean): boolean {
   if (!listCard || !msg || msg.is_parent === 0) return false
-  const channel = String(msg.channel || '')
-  return Boolean(msg.task_id) && channel !== '' && channel !== ISSUES_CHANNEL
+  return Boolean(msg.task_id) && String(msg.channel || '') !== ''
+}
+
+/** SPL-9430: a pick that is an issue's discussion (a topic of #issues). */
+export function isIssuePick(p: { channel?: string | null } | null | undefined): boolean {
+  return String(p?.channel || '') === ISSUES_CHANNEL
 }
 
 /** `list` with each task once, the first one kept, empty task ids dropped. */
@@ -63,7 +70,9 @@ export function uniquePicks(list: TopicPick[]): TopicPick[] {
     const id = String(p?.task_id || '')
     if (!id || seen.has(id)) continue
     seen.add(id)
-    out.push({ task_id: id, channel: String(p.channel || ''), title: String(p.title || '') })
+    const pick: TopicPick = { task_id: id, channel: String(p.channel || ''), title: String(p.title || '') }
+    if (p.issue) pick.issue = String(p.issue)
+    out.push(pick)
   }
   return out
 }
@@ -82,6 +91,8 @@ function selectionState() {
   const matcher = shallowRef<TopicSelectMatcher | null>(null)
   const matching = ref(false)
   const allMatching = ref(false)
+  /* SPL-9430: "Select all N matching" stopped at its bound with more left (how many it selected): the bar says so */
+  const matchCapped = ref(0)
   /* the newest topic_select sent: an answer to an older one is dropped (7.1.2) */
   const lastReq = ref('')
   /* SPL-6613: the hub's answer to the topic list filter's title field (null =
@@ -93,7 +104,7 @@ function selectionState() {
   const keys = computed(() => picks.value.map((p) => p.task_id))
   const shownKeys = computed(() => shown.value.map((p) => p.task_id))
   return {
-    ws, picks, shown, anchor, actions, busy, progress, result, matcher, matching, allMatching, lastReq, titleMatch, titleReq, titleHolders, keys, shownKeys,
+    ws, picks, shown, anchor, actions, busy, progress, result, matcher, matching, allMatching, matchCapped, lastReq, titleMatch, titleReq, titleHolders, keys, shownKeys,
     /** the task ids the title field matched, or null while it is empty */
     titleIds: computed(() => (titleMatch.value ? new Set(titleMatch.value.map((p) => p.task_id)) : null)),
     keySet: computed(() => new Set(keys.value)),
@@ -114,6 +125,7 @@ function selectionEdits(s: SelectionState) {
     s.picks.value = next.map((id) => by.get(id) || { task_id: id, channel: '', title: '' })
     s.result.value = null
     s.allMatching.value = false
+    s.matchCapped.value = 0
   }
   return {
     has: (taskId: string) => s.keySet.value.has(String(taskId || '')),
@@ -142,6 +154,7 @@ function selectionEdits(s: SelectionState) {
       s.progress.value = null
       s.result.value = null
       s.allMatching.value = false
+      s.matchCapped.value = 0
     },
   }
 }

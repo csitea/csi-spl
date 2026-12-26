@@ -21,12 +21,17 @@
 <script setup lang="ts">
 import { AI_ACTIONS } from '~/utils/msg-ai-actions.mjs'
 import { useTopicBulkAiAsk } from '~/composables/useTopicBulkActions'
+import { isIssuePick, useTopicSelectStore } from '~/stores/topicSelect'
 import type { UiIconName } from '~/utils/uiIcons'
 
 const { t } = useI18n({ useScope: 'global' })
 const ask = useTopicBulkAiAsk()
 /* SPL-8212: "Turn into an issue" opens one draft to Create, so it is not a bulk action */
-const items = AI_ACTIONS.filter((a) => a.mode !== 'issue').map((a) => ({ id: a.id, icon: a.icon as UiIconName, labelKey: `feed.msg_menu.ai.${a.key}` }))
+const all = AI_ACTIONS.filter((a) => a.mode !== 'issue').map((a) => ({ id: a.id, icon: a.icon as UiIconName, labelKey: `feed.msg_menu.ai.${a.key}`, topicOnly: Boolean(a.topicOnly) }))
+/* SPL-9430: Re-incarnate starts a new topic in the topic's channel, which #issues refuses (409
+   issue_topic_needs_issue, spec 039): not offered while only issue discussions are ticked */
+const store = useTopicSelectStore()
+const items = computed(() => (store.picks.length && store.picks.every(isIssuePick) ? all.filter((a) => !a.topicOnly) : all))
 function answer(id: string | null) {
   ask.value?.answer(id)
 }

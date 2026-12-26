@@ -31,7 +31,11 @@
      SPL-8280 (owner HUM-10, csitea 410b14d2, msg 998212aa): Pause, after
      Archive, pauses the agents of every ticked topic (Resume when all are
      paused; useTopicBulkPause.ts); the topics it leaves as they were are
-     counted on the result line. -->
+     counted on the result line.
+     SPL-9430 (owner HUM-10, t1 3d115ea5): #issues cards are ticked too; a
+     button that cannot run on an issue's discussion is left out while only
+     those are ticked (useTopicSelect offered), and "Select all N matching"
+     says when it stopped at its bound with more left. -->
 <template>
   <component :is="inRow ? 'div' : 'header'" class="topic-select" :class="inRow ? 'topic-select--row' : 'feed-header'" role="toolbar" :aria-label="t('topic_select.label')" data-test="topic-select-bar" :data-count="store.count" :data-channels="store.channels">
     <span v-if="channelPage" class="topic-select__list"><LazyTopicListControl /></span>
@@ -49,7 +53,7 @@
     <span class="topic-select__n" data-test="topic-select-count" aria-live="polite" :title="countText">{{ countText }}</span>
     <span class="topic-select__acts">
       <button
-        v-for="a in store.actions"
+        v-for="a in offered"
         :key="a.id"
         type="button"
         class="btn ghost topic-select__btn"
@@ -67,8 +71,9 @@
       <UiIcon name="x" :size="16" />
       <span v-if="!phone" class="topic-select__label">{{ t('topic_select.clear') }}</span>
     </button>
-    <div v-if="canMatchAll || store.progress || store.result" class="topic-select__notes">
-      <p v-if="canMatchAll && !store.allMatching" class="topic-select__note muted" data-test="topic-select-matching-line">
+    <div v-if="canMatchAll || store.matchCapped || store.progress || store.result" class="topic-select__notes">
+      <p v-if="store.matchCapped" class="topic-select__note muted" role="status" data-test="topic-select-capped">{{ t('topic_select.matching_capped', { count: store.matchCapped }) }}</p>
+      <p v-if="canMatchAll && !store.allMatching && !store.matchCapped" class="topic-select__note muted" data-test="topic-select-matching-line">
         <button type="button" class="topic-select__link" data-test="topic-select-all-matching" :disabled="store.matching || store.busy" @click="selectAllMatching()">
           {{ t('topic_select.select_matching', { total: matchTotal }) }}
         </button>
@@ -97,7 +102,7 @@ import { useTopicCloseAsk } from '~/composables/useTopicCloseAsk'
 /** inRow: the phone channel header's row 2 (SPL-6815), not a header of its own */
 defineProps<{ phone?: boolean, inRow?: boolean }>()
 const { t } = useI18n({ useScope: 'global' })
-const { store, runAction, canMatchAll, matchTotal, selectAllMatching, onKey } = useTopicSelect()
+const { store, offered, runAction, canMatchAll, matchTotal, selectAllMatching, onKey } = useTopicSelect()
 /* spec 186 M11: Multicast joins the bar's actions (7.1.6); its dialog opens on the selection */
 const multicast = useMulticastAction()
 /* SPL-6983: Archive, Copy link, Delete and AI actions, after Multicast; SPL-7064: Free up */

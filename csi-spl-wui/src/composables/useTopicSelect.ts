@@ -21,7 +21,7 @@
  * then ticks exactly the topics listed.
  */
 import { computed, getCurrentScope, nextTick, onScopeDispose, watch } from 'vue'
-import { TOPIC_SELECT_DEFAULT_ACTION, uniquePicks, useTopicSelectStore, type TopicPick, type TopicSelectAction } from '~/stores/topicSelect'
+import { TOPIC_SELECT_DEFAULT_ACTION, isIssuePick, uniquePicks, useTopicSelectStore, type TopicPick, type TopicSelectAction } from '~/stores/topicSelect'
 import { runBulk } from '~/utils/issues-bulk'
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useSessionStore } from '~/stores/session'
@@ -34,6 +34,27 @@ export type PatternOutcome = { added: number, none: boolean, bad: { line: string
 
 /** Pages of "Select all N matching" at most (the issues list's bound). */
 const MATCH_PAGES_MAX = 100
+/** SPL-9430: rows per read of the #issues topic list (the hub's viewLimitMax) */
+const ISSUE_TOPICS_PAGE = 200
+
+type TopicsReader = (q: { channel: string, limit: number, before?: string }) => Promise<{ topics?: { task_id: string, subject?: string, issue_key?: string }[], next?: string | null }>
+
+/**
+ * SPL-9430: every issue's discussion for "Select all N matching" in #issues,
+ * from the hub's topic list (GET /v1/view/topics?channel=issues, 200 a
+ * read, no per-topic read), at most `max` reads; `more` = the list goes on.
+ */
+async function issueTopicPicks(listTopics: TopicsReader, max: number): Promise<{ picks: TopicPick[], more: boolean }> {
+  const picks: TopicPick[] = []
+  let before: string | undefined
+  for (let i = 0; i < max; i++) {
+    const page = await listTopics({ channel: 'issues', limit: ISSUE_TOPICS_PAGE, ...(before ? { before } : {}) })
+    for (const t of page?.topics || []) picks.push({ task_id: String(t.task_id), channel: 'issues', title: String(t.subject || ''), issue: String(t.issue_key || '') })
+    before = page?.next || undefined
+    if (!before) return { picks, more: false }
+  }
+  return { picks, more: true }
+}
 
 /**
  * The pattern field's lines exactly as typed: the hub trims, drops empty
@@ -145,12 +166,26 @@ function useSelectByTitle(store: ReturnType<typeof useTopicSelectStore>) {
 }
 
 function useSelectRun(store: ReturnType<typeof useTopicSelectStore>) {
-  /** a bar button: its action runs on the selection; a finished one (run -> true) empties it */
+  /** SPL-9430: the bar's buttons; one that cannot run on an issue's discussion is not offered while only those are ticked */
+  const offered = computed(() => (store.picks.length && store.picks.every(isIssuePick) ? store.actions.filter((a) => a.issues) : store.actions))
+  /** a bar button: its action runs on the selection; a finished one (run -> true) empties it. SPL-9430: an
+      action without `issues` runs on the other topics only; the issue discussions stay ticked, counted as skipped. */
   async function runAction(a: TopicSelectAction) {
     if (store.busy || !store.count) return
+    const all = [...store.picks]
+    const skip = a.issues ? [] : all.filter(isIssuePick)
+    if (skip.length === all.length && skip.length) return
     store.busy = true
     try {
-      if ((await a.run([...store.picks])) === true) store.clear()
+      if (skip.length) store.picks = all.filter((p) => !isIssuePick(p))
+      const done = (await a.run([...store.picks])) === true
+      if (!skip.length) {
+        if (done) store.clear()
+        return
+      }
+      const r = store.result
+      store.picks = done ? skip : [...store.picks, ...skip]
+      if (done || r) store.result = { done: r ? r.done : all.length - skip.length, total: all.length, failed: r ? r.failed : [], skipped: (r?.skipped || 0) + skip.length }
     } finally {
       store.busy = false
     }
@@ -169,10 +204,11 @@ function useSelectRun(store: ReturnType<typeof useTopicSelectStore>) {
       store.progress = null
     }
   }
-  return { runAction, runEach }
+  return { offered, runAction, runEach }
 }
 
 function useSelectPage(store: ReturnType<typeof useTopicSelectStore>) {
+  const api = useSpoolApi() as unknown as { listTopics: TopicsReader }
   /** SPL-6613: under a title filter, the hub's matches in the channels the page shows (null = no title filter) */
   const titleHere = computed(() => {
     const m = store.titleMatch
@@ -197,10 +233,20 @@ function useSelectPage(store: ReturnType<typeof useTopicSelectStore>) {
     if (!m || store.matching) return
     store.matching = true
     try {
-      for (let i = 0; i < MATCH_PAGES_MAX && m.more(); i++) await m.load()
-      await nextTick()
-      store.add(store.shown)
-      store.allMatching = !m.more()
+      let more: boolean
+      if (store.shown.every(isIssuePick)) {
+        const got = await issueTopicPicks(api.listTopics, MATCH_PAGES_MAX)
+        store.add([...store.shown, ...got.picks])
+        more = got.more
+      } else {
+        for (let i = 0; i < MATCH_PAGES_MAX && m.more(); i++) await m.load()
+        await nextTick()
+        store.add(store.shown)
+        more = m.more()
+      }
+      store.allMatching = !more
+      /* SPL-9430: never a silent part: the bar says how many it took and that more match */
+      store.matchCapped = more ? store.count : 0
     } finally {
       store.matching = false
     }
@@ -231,9 +277,14 @@ export function useTopicSelect() {
  * on a phone a tap that toggles instead of opening the topic while the
  * selection is not empty (4.6, H4). `on` = the card may be ticked.
  */
-export function useCardTopicSelect(o: { on: () => boolean, msg: () => { task_id?: string | null, channel?: string | null }, title: () => string, phone: () => boolean }) {
+export function useCardTopicSelect(o: { on: () => boolean, msg: () => { task_id?: string | null, channel?: string | null, issue_key?: string | null }, title: () => string, phone: () => boolean }) {
   const store = useTopicSelectStore()
-  const pick = (): TopicPick => ({ task_id: String(o.msg().task_id || ''), channel: String(o.msg().channel || ''), title: o.title() })
+  const pick = (): TopicPick => {
+    const m = o.msg()
+    const p: TopicPick = { task_id: String(m.task_id || ''), channel: String(m.channel || ''), title: o.title() }
+    if (m.issue_key) p.issue = String(m.issue_key)
+    return p
+  }
   const ticked = computed(() => o.on() && store.has(String(o.msg().task_id || '')))
   /** the selection is not empty: every tickable card shows its box, a phone tap toggles, the swipes rest */
   const selecting = computed(() => o.on() && store.active)

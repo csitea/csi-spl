@@ -190,7 +190,9 @@ old topic is archived at the end (OQ-R4 B).
   dropped, the time keys kept (`store.MoveTopicLoops`,
   `internal/store/topic_loop_move.go`). The route does not archive the old
   topic: the seat does, last.
-- **Answer**: 200 `{"moved": ["SPL-12", ...], "loops_moved": 2, "to": "<new>"}`; an issue
+- **Queue rows**: the waiting lane requests of the moved issues go with them,
+  at their place in the queue (spec 153 3.45).
+- **Answer**: 200 `{"moved": ["SPL-12", ...], "loops_moved": 2, "asks_moved": 1, "to": "<new>"}`; an issue
   frame is fanned out for each moved issue. `to` equal to the old topic is
   400 `same_topic`.
 

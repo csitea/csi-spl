@@ -30,7 +30,8 @@ import (
 // this route.
 
 // moveOpenIssues moves tenant's open issues of topic from to topic to for
-// actor (a HUM-* or an agent id) and answers {moved: [keys], to}.
+// actor (a HUM-* or an agent id) and answers {moved: [keys], to}. Their queue
+// rows go with them (relinkAsks).
 func (s *Server) moveOpenIssues(ctx context.Context, tenant, actor, from, to string) (map[string]any, *issueErr) {
 	mv, ok := s.o.Store.(store.IssueDiscussionMover)
 	if !ok {
@@ -52,14 +53,15 @@ func (s *Server) moveOpenIssues(ctx context.Context, tenant, actor, from, to str
 			keys = append(keys, key)
 		}
 	}
+	asks := s.relinkAsks(ctx, tenant, from, to, keys)
 	loops := 0
 	if lm, ok := s.o.Store.(store.TopicLoopMover); ok {
 		if loops, err = lm.MoveTopicLoops(ctx, tenant, from, to); err != nil {
 			return nil, s.moveFailed(err, from)
 		}
 	}
-	s.o.Log.Info().Str("tenant", tenant).Str("from", from).Str("to", to).Str("by", actor).Int("moved", len(nums)).Int("loops", loops).Msg("topic open issues and loops moved")
-	return map[string]any{"moved": keys, "loops_moved": loops, "to": to}, nil
+	s.o.Log.Info().Str("tenant", tenant).Str("from", from).Str("to", to).Str("by", actor).Int("moved", len(nums)).Int("loops", loops).Int("asks", len(asks)).Msg("topic open issues and loops moved")
+	return map[string]any{"moved": keys, "loops_moved": loops, "asks_moved": len(asks), "to": to}, nil
 }
 
 // moveDoor: from is a topic the reader may read (else 404, as a missing

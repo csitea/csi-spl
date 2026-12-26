@@ -37,10 +37,17 @@
 # @description the parsed token in its environment, never argv or a log. No log
 # @description line names a hidden slug: counts and placeholders only. Dry run
 # @description unless DRY_RUN=0: it reads the rows and says what it would do.
+# @description SPL-9691: a tick starts no gcloud while the env's DB login is
+# @description held: the DSN secret and an access token, read once as the env
+# @description SA, kept RESERVE_CACHE_TTL seconds in <state>/login.<env> (mode
+# @description 600, never printed, never argv, never git). A failed read or
+# @description write on a held login drops it, reads it again and runs once
+# @description more. Only under the gcp provider; any other runs as before.
 # @param RESERVE_GH_TOKEN_FILE (optional) - overrides the box credential file (same ALL_CSI_GITHUB_TOKEN= form); read with DRY_RUN=0
 # @param RESERVE_ENVS (optional) - the envs read, default "dev prd"
 # @param RESERVE_GH_REPO (optional) - owner/repo, default from git remote origin
 # @param RESERVE_STATE_DIR (optional) - default <var>/<org>/<app>/tenant-host-reserve
+# @param RESERVE_CACHE_TTL (optional) - seconds a DB login is held, default 1800, at most 3000 (the token lives 3600), 0 holds and uses none
 # @param HOST_RESERVE_HOLD (optional) - minutes before the dispatch, default 5 (as the reconcile)
 # @param SPL_PRIVATE_MASTER_BOX (optional) - default sat
 # @param DRY_RUN (optional) - 1 (default) or 0
@@ -67,7 +74,7 @@ do_spl_tenant_host_reserve() {
   local envs="${RESERVE_ENVS:-dev prd}"
   for e in $envs; do
     [[ "$e" == dev || "$e" == prd ]] || { do_log "FATAL RESERVE_ENVS lists '$e': dev and prd only"; rm -rf "$tmp"; return 1; }
-    ( export ENV="$e"; spl_thr_env_read "$tmp" ) || { do_log "WARN $e: open rows not read, nothing reserved there this run"; rc=1; }
+    ( export ENV="$e"; spl_thr_env_read "$tmp" "$state" ) || { do_log "WARN $e: open rows not read, nothing reserved there this run"; rc=1; }
   done
   spl_thr_reserve_all "$tmp" "$dry" "$envs" "$state" || { rm -rf "$tmp"; return 1; }
   local pub=0
@@ -75,7 +82,7 @@ do_spl_tenant_host_reserve() {
   [[ -f "$tmp/published" ]] && pub=1
   for e in $envs; do
     [[ -f "$tmp/rows.$e" ]] || continue
-    if (( ! dry && pub )); then ( export ENV="$e"; spl_thr_mark "$tmp" ) || rc=1; fi
+    if (( ! dry && pub )); then ( export ENV="$e"; spl_thr_mark "$tmp" "$state" ) || rc=1; fi
     spl_thr_dispatch "$state" "$tmp" "$e" "$dry" "$repo" "$tok_file"
   done
   rm -rf "$tmp"
@@ -112,17 +119,17 @@ spl_thr_gh() {
   GH_TOKEN="$tok" GH_PROMPT_DISABLED=1 gh "$@"
 }
 
-# spl_thr_env_read <tmp> (in a subshell with ENV set): the env's open rows to
+# spl_thr_env_read <tmp> <state> (in a subshell with ENV set): the env's open rows to
 # <tmp>/rows.<env>, and the slugs that need a placeholder to <tmp>/cand.<env>.
 # A failed read logs a fixed line and its rc only: psql / proxy text may name a
 # hidden slug, and this runs from cron
 spl_thr_env_read() {
-  local tmp="$1" cnf rows tag t st bill act age rrc=0
+  local tmp="$1" state="$2" cnf rows tag t st bill act age rrc=0
   do_spl_cloud_cnf || return 1
   cnf="$(spl_th_cnf_file)" || return 1
   spl_thr_cnf_names "${cnf%/*}" >"$tmp/named.$ENV" || { do_log "WARN $ENV: the cnf files do not read (${cnf%/*}): which slugs are public is unknown"; return 1; }
-  do_gcp_pin_account "$SPL_CNF" || return 1
-  rows="$(spl_via_proxy _spl_th_open_rows 2>/dev/null)" || rrc=$?
+  spl_thr_proxy "$state" "$tmp/raw.$ENV" _spl_th_open_rows 2>/dev/null || rrc=$?
+  rows="$(cat "$tmp/raw.$ENV" 2>/dev/null)"; rm -f "$tmp/raw.$ENV"
   (( rrc == 0 )) || { do_log "WARN $ENV: the open rows read failed (rc $rrc; its output withheld, it may name a hidden slug)"; return 1; }
   : >"$tmp/cand.$ENV"
   local -a pub=()
@@ -138,6 +145,70 @@ spl_thr_env_read() {
   # key of the public cnf, so it is public and may be named
   (( ${#pub[@]} == 0 )) || do_log "INFO $ENV: ${#pub[@]} open row(s) named in the cnf, public, not reserved: ${pub[*]} (workflow 40 reports each as pending provision until it is provisioned with TENANT_VISIBLE=1)"
   touch "$tmp/rows.$ENV"
+}
+
+# spl_thr_now -> epoch seconds (a test replaces it: a fake clock)
+spl_thr_now() { date -u +%s; }
+
+# spl_thr_proxy <state> <out> <cmd...> (subshell, ENV set, after
+# do_spl_cloud_cnf): spl_via_proxy <cmd...>, its stdout to <out>. Under gcp it
+# runs on the env's held login (<state>/login.<env>) and starts no gcloud;
+# none held, or the held one failed, it is read again first (SPL-9691). The
+# held run's failure (a rotated password, a revoked token) is not told apart
+# from others: its proxy / psql text is withheld, it may name a hidden slug
+spl_thr_proxy() {
+  local f="$1/login.$ENV" out="$2" rc=0; shift 2
+  if [[ "$(do_spl_cloud_provider 2>/dev/null)" != gcp ]]; then
+    do_gcp_pin_account "$SPL_CNF" || return 1
+    spl_via_proxy "$@" >"$out"; return
+  fi
+  if [[ "${RESERVE_CACHE_TTL:-1800}" != 0 ]] && spl_thr_login_load "$f"; then
+    spl_thr_login_run "$@" >"$out" && return 0 || rc=$?
+    rm -f "$f"
+    do_log "INFO $ENV: the held DB login failed (rc $rc): read again once, then retried"
+  fi
+  spl_thr_login_fill "$f" || return 1
+  spl_thr_login_run "$@" >"$out"
+}
+
+# spl_thr_login_load <file>: the held login into SPL_THR_DSN, SPL_THR_TOK and
+# GCP_ACCOUNT; 1 when absent, expired, malformed, a symlink, not ours or not
+# mode 600
+spl_thr_login_load() {
+  local f="$1" exp acct tok dsn
+  [[ -f "$f" && ! -L "$f" && -O "$f" && "$(stat -c %a "$f")" == 600 ]] || return 1
+  { IFS= read -r exp && IFS= read -r acct && IFS= read -r tok && IFS= read -r dsn; } <"$f" || return 1
+  [[ "$exp" =~ ^[0-9]+$ && -n "$acct" && -n "$tok" && -n "$dsn" ]] && (( exp > $(spl_thr_now) )) || return 1
+  SPL_THR_DSN="$dsn" SPL_THR_TOK="$tok" GCP_ACCOUNT="$acct"
+}
+
+# spl_thr_login_fill <file>: as the env SA, the DSN secret and a fresh access
+# token (a new CLOUDSDK_CONFIG mints it, so it lives 3600 s) into SPL_THR_*,
+# and held in <file> for RESERVE_CACHE_TTL seconds: written whole at mode 600,
+# then renamed. A failed write only warns: the next tick reads them again
+spl_thr_login_fill() {
+  local f="$1" ttl="${RESERVE_CACHE_TTL:-1800}" dsn tok
+  [[ "$ttl" =~ ^[0-9]+$ ]] || ttl=1800
+  (( ttl <= 3000 )) || ttl=3000
+  do_gcp_pin_account "$SPL_CNF" || return 1
+  dsn="$(spl_read_dsn)"
+  [[ -n "$dsn" ]] || { do_log "FATAL cannot read $SPL_DSN_SECRET in $SPL_PROJECT as $GCP_ACCOUNT"; return 1; }
+  tok="$(gcloud auth print-access-token --account="$GCP_ACCOUNT" 2>/dev/null)"
+  [[ -n "$tok" ]] || { do_log "FATAL no access token for $GCP_ACCOUNT"; return 1; }
+  SPL_THR_DSN="$dsn" SPL_THR_TOK="$tok"
+  (( ttl > 0 )) || return 0
+  ( umask 077; printf '%s\n' "$(( $(spl_thr_now) + ttl ))" "$GCP_ACCOUNT" "$tok" "$dsn" >"$f.new" && mv -f "$f.new" "$f" ) ||
+    { rm -f "$f.new"; do_log "WARN $ENV: the DB login is not held (state not writable): the next tick reads it again"; }
+}
+
+# spl_thr_login_run <cmd...>: spl_via_proxy <cmd...> on SPL_THR_*: in this
+# subshell only, the DSN read and the proxy's token mint answer from them
+spl_thr_login_run() {
+  (
+    spl_read_dsn() { printf '%s' "$SPL_THR_DSN"; }
+    gcloud() { if [[ "${1-} ${2-}" == "auth print-access-token" ]]; then printf '%s\n' "$SPL_THR_TOK"; else command gcloud "$@"; fi; }
+    spl_via_proxy "$@"
+  )
 }
 
 # spl_thr_cnf_names <cnf dir> -> the workspace slugs its *.env.yaml files
@@ -241,18 +312,18 @@ spl_thr_publish() {
   do_log "OK secret SPL_PRIVATE_CNF_YAML of $repo set and read back (updated_at $(date -u -d "@$up" +%FT%TZ))"
 }
 
-# spl_thr_mark <tmp> (subshell, ENV set): every open row of the env whose
+# spl_thr_mark <tmp> <state> (subshell, ENV set): every open row of the env whose
 # placeholder carries a reservation still in its hold gets the detail
 # `placeholder reserved <ts> (<tok>)`, after the publish that made it known; a
 # failed write logs the placeholder and rc only (psql text may name the slug)
 spl_thr_mark() {
-  local tmp="$1" t st bill act age ts tok mrc
-  do_spl_cloud_cnf && do_gcp_pin_account "$SPL_CNF" || return 1
+  local tmp="$1" state="$2" t st bill act age ts tok mrc
+  do_spl_cloud_cnf || return 1
   while read -r t st bill act age; do
     spl_thr_open_paid "$st" "$bill" "$act" "$t" || continue
     spl_th_reserve_held "$t" >/dev/null || continue
     ts="$(spl_private_reserved_at "$t")"; tok="$(spl_private_token "$t")"
-    mrc=0; spl_via_proxy _spl_th_mark_sql "$t" pending "placeholder reserved $ts ($tok)" >/dev/null 2>&1 || mrc=$?
+    mrc=0; spl_thr_proxy "$state" /dev/null _spl_th_mark_sql "$t" pending "placeholder reserved $ts ($tok)" 2>/dev/null || mrc=$?
     (( mrc == 0 )) || { do_log "WARN $ENV: tenant_hosts $tok detail not written (rc $mrc; its output withheld)"; continue; }
     do_log "INFO $ENV: tenant_hosts $tok -> pending (placeholder reserved $ts)"
   done <"$tmp/rows.$ENV"

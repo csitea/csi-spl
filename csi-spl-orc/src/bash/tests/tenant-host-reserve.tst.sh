@@ -31,6 +31,12 @@
 #      (N2); an absent or empty all.env.yaml reserves nothing, run red (N1)
 #  10. SPL-8318: a slug that is a word in the tracked tree is refused with one
 #      line and no name; the other rows of the pass are still reserved
+#  11. SPL-9691, a counting test with stub gcloud / psql and a fake clock:
+#      idle ticks within the held login's life start gcloud once per env;
+#      past the life once more; a new row is reserved and marked in the SAME
+#      tick on the held login; a rotated password or a revoked token drops
+#      it, reads it once and retries in the tick; the held file is 600 and
+#      no output carries the password or the token
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -74,16 +80,37 @@ printf 'OTHER_CSI_KEY=not-the-token\nexport ALL_CSI_GITHUB_TOKEN="ghp_synthetic_
 OVL="$T/home/.gcp/.csi/csi-spl-private.yaml"; mkdir -p "${OVL%/*}"
 export GH_LOG="$T/gh.log" ORDER_LOG="$T/order.log" T_DIR="$T" WANT_TOKEN=ghp_synthetic_test_token
 
+# stub gcloud: logs `<group> <cmd>` (never a value); the DSN secret carries
+# the password in $T/pw, a token mint answers tok-<n> and adds it to the ones
+# the stub proxy accepts ($T/tok.valid; emptied = every token revoked)
+cat >"$T/bin/gcloud" <<'S'
+#!/usr/bin/env bash
+echo "gcloud $1 $2" >>"$T_DIR/gcloud.log"
+case "$1 $2" in
+  "secrets versions") printf 'postgres://hub:%s@/spool?host=/cloudsql/p:r:i\n' "$(cat "$T_DIR/pw")" ;;
+  "auth print-access-token") n=$(( $(cat "$T_DIR/tok.n" 2>/dev/null || echo 0) + 1 )); echo "$n" >"$T_DIR/tok.n"; echo "tok-$n" | tee -a "$T_DIR/tok.valid" ;;
+esac
+S
+# stub psql: refuses a password that is not $T/pw (and says so with a slug, as
+# a real error may); reads print STUB_ROWS_<env>, writes log MARK
+cat >"$T/bin/psql" <<'S'
+#!/usr/bin/env bash
+in=$(cat); echo "psql $ENV" >>"$T_DIR/psql.log"
+[[ "${PGPASSWORD:-}" == "$(cat "$T_DIR/pw")" ]] || { echo "psql: FATAL: password authentication failed (zq-leak)" >&2; exit 2; }
+if [[ "$in" == *"FROM tenant_hosts h"* ]]; then v="STUB_ROWS_$ENV"; printf '%s\n' "${!v:-}"; else echo "MARK $ENV" >>"$ORDER_LOG"; echo "prev pending 1"; fi
+S
+chmod +x "$T/bin/gcloud" "$T/bin/psql"; echo pw-one >"$T/pw"
+
 # run SNIPPET with every orc function loaded and the cloud / DB edges stubbed;
 # STUB_ROWS_<env>: `row <tenant> <status> <billing> <on|off> <age s>` lines
 in_orc() {
   env PATH="$T/bin:$PATH" PROJ_PATH="$FAKE/csi-spl-orc" APP_PATH="$FAKE" SPOOL_DESK_BOX=sat \
-    HOME="$T/home" SPL_PRIVATE_CNF= RESERVE_STATE_DIR="$T/state" RESERVE_GH_REPO=example-org/example-repo TENANT_VISIBLE=0 "$@" bash -c '
+    HOME="$T/home" SPOOL_CLOUD_PROVIDER=gcp SPL_PRIVATE_CNF= RESERVE_STATE_DIR="$T/state" RESERVE_GH_REPO=example-org/example-repo TENANT_VISIBLE=0 "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
     for f in '"$PROJ_ROOT"'/lib/bash/funcs/*.func.sh '"$PROJ_ROOT"'/src/bash/run/*.func.sh; do source "$f"; done
-    do_spl_cloud_cnf() { SPL_ORG_APP=csi-spl SPL_CNF=/dev/null; }
-    do_gcp_pin_account() { :; }
+    do_spl_cloud_cnf() { SPL_ORG_APP=csi-spl SPL_CNF=/dev/null SPL_PROJECT="csi-spl-$ENV" SPL_DSN_SECRET=dsn-secret; }
+    do_gcp_pin_account() { GCP_ACCOUNT=sa@example.iam.gserviceaccount.com; }
     do_require_bin() { :; }
     do_spl_private_overlay_sync() { echo SYNC >>"$ORDER_LOG"; }
     spl_via_proxy() {
@@ -284,6 +311,54 @@ reset
 out=$(run DRY_RUN=0 SPL_PRIVATE_TREE="$T/no-tree" RESERVE_GH_TOKEN_FILE="$T/token" STUB_ROWS_dev='row zq-new pending active on 60'); rc=$?
 [[ $rc -ne 0 && "$(grep -c ws-hidden "$OVL")" == 1 && ! -s "$GH_LOG" ]] && grep -q 'FATAL .*cannot be searched' <<<"$out" &&
   pass "10. a tree that cannot be searched: nothing reserved, the run is red" || fail "10. no tree rc=$rc :: $out"
+
+# --- 11. the held DB login: no gcloud in an idle tick (SPL-9691) ------------------
+# the real spl_via_proxy, _spl_th_open_rows and _spl_th_mark_sql over stub
+# gcloud and psql; the proxy start mints its token through gcloud and accepts
+# only the valid one; the clock is $T/clock, moved by hand
+REAL_PROXY='source "'"$PROJ_ROOT"'/lib/bash/funcs/spl-cloud-cnf.func.sh"
+  do_spl_cloud_cnf() { SPL_ORG_APP=csi-spl SPL_CNF=/dev/null SPL_PROJECT="csi-spl-$ENV" SPL_DSN_SECRET=dsn-secret SPL_STATE_DIR="$T_DIR"; }
+  do_gcp_pin_account() { gcloud auth activate-service-account >/dev/null; GCP_ACCOUNT="sa-$ENV@example.iam.gserviceaccount.com"; }
+  spl_sql_proxy_start() { local tk; tk="$(gcloud auth print-access-token --account="$GCP_ACCOUNT")"; grep -qxF -- "$tk" "$T_DIR/tok.valid" || return 1; SPL_PROXY_PORT=5999; }
+  spl_sql_proxy_stop() { :; }
+  spl_thr_now() { cat "$T_DIR/clock"; }'
+tick() { SNIPPET="$REAL_PROXY"'
+  do_spl_tenant_host_reserve' in_orc DRY_RUN=0 RESERVE_GH_TOKEN_FILE="$T/token" RESERVE_CACHE_TTL=1800 STUB_ROWS_dev='row zq-old pending active on 60' STUB_ROWS_prd='' "$@" 2>&1; }
+gc() { grep -c "^gcloud $1" "$T/gcloud.log" 2>/dev/null || :; }
+reset; : >"$T/gcloud.log"; : >"$T/psql.log"; rm -f "$T"/tok.*; echo pw-one >"$T/pw"; echo 100000 >"$T/clock"
+all=""; bad=0
+for _ in $(seq 1 10); do
+  out=$(tick); rc=$?; all+="$out"; (( rc == 0 )) || bad=$((bad + 1))
+  echo $(( $(cat "$T/clock") + 60 )) >"$T/clock"
+done
+[[ $bad == 0 && "$(gc 'secrets')" == 2 && "$(gc 'auth print')" == 2 && "$(gc 'auth activate')" == 2 && "$(grep -c . "$T/psql.log")" == 20 ]] &&
+  pass "11. 10 idle ticks in 540 s: gcloud reads the secret and mints a token once per env (2 + 2), psql reads 20 times" ||
+  fail "11. idle ticks bad=$bad secrets=$(gc secrets) tokens=$(gc 'auth print') activate=$(gc 'auth activate') psql=$(grep -c . "$T/psql.log") :: $out"
+[[ "$(stat -c %a "$T/state/login.dev")" == 600 && "$(stat -c %a "$T/state/login.prd")" == 600 ]] && ! grep -qE 'pw-one|tok-[0-9]' <<<"$all" &&
+  pass "11. the held login files are mode 600; no output carries the password or the token" || fail "11. mode $(stat -c %a "$T/state/login.dev") or a value in the output"
+echo $(( $(cat "$T/clock") + 1800 )) >"$T/clock"
+out=$(tick); rc=$?
+[[ $rc == 0 && "$(gc secrets)" == 4 && "$(gc 'auth print')" == 4 ]] && pass "11. past the held life: one more read per env" || fail "11. expiry rc=$rc secrets=$(gc secrets) :: $out"
+out=$(tick STUB_ROWS_dev='row zq-old pending active on 60
+row zq-fresh pending active on 30'); rc=$?
+[[ $rc == 0 && "$(gc secrets)" == 4 && "$(gc 'auth print')" == 4 ]] && grep -qE '^  ws-hidden-02: zq-fresh  # reserved ' "$OVL" && grep -q '^SECRET' "$ORDER_LOG" && grep -q '^MARK dev' "$ORDER_LOG" &&
+  pass "11. a new row on the held login: reserved, published and marked in the same tick, no gcloud" || fail "11. new row rc=$rc secrets=$(gc secrets) order=[$(paste -sd' ' "$ORDER_LOG")] :: $out"
+: >"$ORDER_LOG"; echo pw-two >"$T/pw"
+out=$(tick); rc=$?
+[[ $rc == 0 && "$(gc secrets)" == 6 && "$(grep -c 'held DB login failed' <<<"$out")" == 2 ]] && ! grep -qE 'zq-leak|pw-|tok-[0-9]' <<<"$out" && ! grep -q 'WARN' <<<"$out" &&
+  pass "11. a rotated password: each env drops its held login, reads it once and retries in the tick (no slug, no value logged)" || fail "11. auth fail rc=$rc secrets=$(gc secrets) :: $out"
+out=$(tick); rc=$?
+[[ $rc == 0 && "$(gc secrets)" == 6 ]] && pass "11. the tick after the refresh starts no gcloud" || fail "11. after refresh secrets=$(gc secrets) :: $out"
+: >"$T/tok.valid"
+out=$(tick RESERVE_ENVS=dev); rc=$?
+[[ $rc == 0 && "$(gc secrets)" == 7 && "$(gc 'auth print')" == 7 ]] && grep -q 'dev: the held DB login failed' <<<"$out" &&
+  pass "11. a revoked token: read once more and retried" || fail "11. revoked rc=$rc secrets=$(gc secrets) tokens=$(gc 'auth print') :: $out"
+chmod 644 "$T/state/login.dev"
+out=$(tick RESERVE_ENVS=dev); rc=$?
+[[ $rc == 0 && "$(gc secrets)" == 8 && "$(stat -c %a "$T/state/login.dev")" == 600 ]] &&
+  pass "11. CONTROL: a held file open to others is not used, it is read again and written 600" || fail "11. open file rc=$rc secrets=$(gc secrets) :: $out"
+out=$(tick RESERVE_ENVS=dev RESERVE_CACHE_TTL=0); rc=$?
+[[ $rc == 0 && "$(gc secrets)" == 9 ]] && pass "11. CONTROL: RESERVE_CACHE_TTL=0 uses no held login, it reads one" || fail "11. ttl 0 secrets=$(gc secrets) :: $out"
 
 [[ $fails == 0 ]] && { echo "PASS: all $(basename "$0") assertions"; exit 0; }
 echo "FAIL: $fails assertion(s) in $(basename "$0")"; exit 1

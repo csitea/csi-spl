@@ -20,6 +20,9 @@
 # @description A free-text go-ask ("Shall I proceed?") is refused the same way
 # @description unless it names an owner gate; a ```poll form always passes
 # @description (spl_go_ask_check, spawn-agents/lib/go-ask-guard.inc.sh, SPL-2280).
+# @description A ```poll form in the owner's quiet hours (cnf env.owner.quiet_hours,
+# @description his zone) is refused, exit 12, unless it @-mentions only other
+# @description people or carries DESK_OWNER_GO_ONLY=1 (spl-desk-quiet-hours.func.sh, SPL-9687).
 # @description DESK_CHANNEL lobby (and its alias general) is refused: the lobby is
 # @description for people new to the workspace (SPL-7282).
 # @description Prints one JSON line (env, tenant, box, agent, channel, kind,
@@ -48,6 +51,10 @@
 # @param   other form is refused and nothing is sent. do_spl_desk_reply takes none
 # @param DESK_LOBBY_WELCOME (internal) - 1 only from spl_desk_welcome_post: the
 # @param   greeter's welcome topic is the one new topic #lobby takes (SPL-7282).
+# @param DESK_OWNER_GO_ONLY (optional) - 1 = send a ```poll form in the owner's quiet hours:
+# @param   only a form he alone can answer; needs DESK_OWNER_GO_CLASS and DESK_OWNER_GO_REASON, logged (SPL-9687)
+# @param DESK_OWNER_GO_CLASS (optional) - with DESK_OWNER_GO_ONLY: signin | cloud | iam | terraform | spend | mail | force-push
+# @param DESK_OWNER_GO_REASON (optional) - with DESK_OWNER_GO_ONLY: why only the owner can answer it
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @example ENV=dev TENANT_ID=t1 DESK_AGENT=CLE-00 DESK_CHANNEL=spool-hub-devel DESK_BODY='0.5.6 is out' DRY_RUN=0 ./run -a do_spl_desk_post
 #------------------------------------------------------------------------------
@@ -77,7 +84,7 @@ do_spl_desk_post() {
   done
   spl_desk_attach_check "${files[@]}" || return 1
   spl_desk_live_proof "$body" || return 1
-  spl_desk_poll_check "$body" || return 1
+  _spl_desk_post_forms_ok body || return $?
   spl_desk_issue_link_check "$body" "$tenant" || return 1
   # shellcheck source=../features/spawn-agents/lib/go-ask-guard.inc.sh
   source "$PROJ_PATH/src/bash/features/spawn-agents/lib/go-ask-guard.inc.sh" || return 1
@@ -125,6 +132,16 @@ if typed_by:
 print(json.dumps(out, sort_keys=True))
 EOF_PY
   do_log "OK $agent posted a new topic into #$channel ($kind${DESK_ORIGIN:+, started from $DESK_ORIGIN}); every other member reads it"
+}
+
+# _spl_desk_post_forms_ok <body var name>: the ```poll form renders
+# (spl_desk_poll_check) and does not wait on the owner in his quiet hours
+# (spl_desk_quiet_check, SPL-9687: a channel topic is his unless it
+# @-mentions only other people); 12 for the quiet hours, else 1 on a refusal.
+_spl_desk_post_forms_ok() {
+  spl_desk_poll_check "${!1}" || return 1
+  declare -F spl_desk_quiet_check >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-desk-quiet-hours.func.sh" || return 1
+  spl_desk_quiet_check "$1" ""
 }
 
 # _spl_desk_post_channel_ok CHANNEL: 1 + FATAL for the lobby (and its alias

@@ -161,7 +161,11 @@ one-seat review and for the TESTS half.
    filter): `gh workflow run 10_ci-quality.yml --ref review/<branch>
    -f runner='"ubuntu-latest"'` (the self-hosted runners take this workflow at
    master only, so a branch run needs a hosted one), with
-   `-f express_base=<merge-base>` unless the change touches `csi-spl-orc`.
+   `-f express_base=<merge-base>`. A change that touches `csi-spl-orc` adds
+   `-f express_full=true` (SPL-9608; owner HUM-10, t1 159bec58, msg c8bebf2c):
+   only the parts it needs run, each with its whole suite, so a shell change
+   runs every shell test and no browser test. A head older than that input
+   (`Unexpected inputs`, 422) is started with the runner alone: every part.
    The seat waits for it (`do_ci_wait_sha` with
    `CI_WAIT_EVENTS=workflow_dispatch`) while it runs the change's own tests.
 4. **Cost**, one run each, 2026-12-23: with `express_base` 22 min of wall time

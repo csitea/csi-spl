@@ -49,7 +49,8 @@
 #        whole test sets: the template looks a run up by head_sha, never with
 #        `gh run list --commit` (gh 2.23 has no such flag); every text keeps
 #        the selected tests/e2e files on the box; the template and the spec
-#        start a run on a hosted runner
+#        start a run on a hosted runner, and (SPL-9608) give a csi-spl-orc
+#        change express_full=true, never a run without its base
 #    14. RED CONTROL (SPL-9501) a head that lacks a repair listed in <spool
 #        root>/dispatch/review-base-needs -> rc 3 with one line, nothing
 #        written, nothing queued: one seat, two seats, dry run and live, and
@@ -285,6 +286,9 @@ for f13 in "$TPL13" "$SPEC13"; do
   n13="$(flat13 "$f13" | grep -oE 'gh workflow run 10_ci-quality\.yml[^`]*`' | grep -cvF -- "-f runner='\"ubuntu-latest\"'")"
   flat13 "$f13" | grep -F 'gh workflow run 10_ci-quality.yml' >/dev/null && [[ "$n13" == 0 ]] &&
     pass "13. RED CONTROL N1: ${f13##*/} starts the run on a hosted runner" || fail "13. N1: ${f13##*/}: $n13 start(s) with no runner"
+  x13="$(flat13 "$f13" | grep -oE '[^.]*touches `?csi-spl-orc`?[^.]*\.')"
+  [[ "$x13" == *"-f express_full=true"* && "$x13" != *leave* && "$x13" != *unless* ]] &&
+    pass "13. RED CONTROL SPL-9608: ${f13##*/} starts a csi-spl-orc change with express_full" || fail "13. SPL-9608: ${f13##*/}: $x13"
 done
 
 # --- 14. a head that lacks a listed repair (SPL-9501) ------------------------------------------------

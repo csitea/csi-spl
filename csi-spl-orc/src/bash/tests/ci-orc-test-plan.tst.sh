@@ -22,6 +22,11 @@
 #      push or a dispatch with a 40-hex express_base; orc-suite takes its
 #      matrix, name, ORC_TEST_SHARD and ORC_TEST_ONLY from it, 5 shards by
 #      default (SPL-9413), the count the plan divides by.
+#      express_full (SPL-9608): classify's whole script on a dispatch: with a
+#      40-hex base and the input true the parts are the range's and neither
+#      wui_base nor orc_plan is written (each part's full suite); without it
+#      both are, as before; the input with no base, an abbreviated or an
+#      unreadable one gives every part and no mapping (the full gate).
 #   7. every test file of this tree runs in exactly one of wf 10's parts: the
 #      real packer (run-all-tests.sh) and weights on one stub per file.
 #   Controls: the plan without its dependents step, its lib rule, its
@@ -266,6 +271,31 @@ for bad in '{"n":2,"shards":[1],"files":"a.tst.sh"}' '{"n":4,"shards":[1,2,3,4],
 done
 [[ -z "$(cd "$T" && plan="$T/stub.sh" orc_base="" HEAD_SHA=$B GITHUB_OUTPUT="$T/gho2" GITHUB_STEP_SUMMARY=/dev/null bash -c ": >\"\$GITHUB_OUTPUT\"; $snip"; sed -n 's/^orc_plan=//p' "$T/gho2")" ]] \
   && pass "6. no orc_base (schedule, wf 11, wf 13, a bare dispatch): no plan, the full suite" || fail "6. a plan without a base"
+
+# express_full (SPL-9608): classify's whole script on a dispatch, in the fixture repo
+yq '.jobs.classify.steps[] | select(.id == "cls") | .run' "$W10" >"$T/cls.sh"
+h=$(change "$o/run/foo-bar.func.sh" '# a comment')
+dispatch() {  # <express_base> <express_full>: what classify writes, sorted, on one line
+  : >"$T/gho3"
+  (cd "$R" && env EVENT=workflow_dispatch BASE="$1" EXPRESS_FULL="$2" HEAD_SHA="$h" RUNNER_TEMP="$T" CI_PARTS_BY_TYPE=0 \
+    CI_WUI_EXTERNAL="" GITHUB_OUTPUT="$T/gho3" GITHUB_STEP_SUMMARY=/dev/null bash "$T/cls.sh") >/dev/null 2>&1
+  sort "$T/gho3" | paste -sd' '
+}
+ORC_PARTS="run_cnf=true run_hub=true run_iac=true run_orc=true run_wui=false"
+got=$(dispatch "$B" false)
+[[ "$got" == 'orc_plan={"n":1,'*" $ORC_PARTS wui_base=$B" ]] && pass "6. a dispatch with a base alone: the range's parts, mapped, as before" \
+  || fail "6. a dispatch with a base alone" "$got"
+got=$(dispatch "$B" true)
+[[ "$got" == "$ORC_PARTS" ]] && pass "6. base + express_full: the range's parts (no wui), no wui_base, no orc_plan: full suites" \
+  || fail "6. base + express_full" "want '$ORC_PARTS', got '$got'"
+for b in "" "${B:0:12}" "$(printf '%040d' 0)"; do
+  got=$(dispatch "$b" true)
+  [[ "$got" == "${ORC_PARTS/run_wui=false/run_wui=true}" ]] && pass "6. express_full with base '${b:-<none>}': the full gate" \
+    || fail "6. express_full with base '${b:-<none>}'" "$got"
+done
+[[ "$(yq '.on.workflow_dispatch.inputs.express_full | .type + " " + (.default | tostring)' "$W10")" == "boolean false" \
+   && "$(yq '.jobs.classify.steps[] | select(.id == "cls") | .env.EXPRESS_FULL' "$W10")" == "\${{ github.event_name == 'workflow_dispatch' && inputs.express_full || false }}" ]] \
+  && pass "6. express_full is a boolean dispatch input, default false, read on a dispatch only" || fail "6. the express_full input"
 
 # --- 7. every test file runs in exactly one part --------------------------------------
 # The real run-all-tests.sh and weights, one stub per test file of this tree,

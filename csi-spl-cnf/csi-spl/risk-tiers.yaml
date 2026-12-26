@@ -46,16 +46,25 @@ high:
   - "csi-spl-api/src/go/spool-hub-api/internal/store/fleet_enrol*.go"
   - "csi-spl-api/src/go/spool-hub-api/internal/hub/ws.go"
   - "csi-spl-api/src/go/spool-hub-api/internal/hub/box_lock_routes*.go"
+  # who reaches a locked box's agents: the lock rows, verified on load, and
+  # the check at every queue point; a join token's channels need channels.edit
+  - "csi-spl-api/src/go/spool-hub-api/internal/hub/box_lock.go"
+  - "csi-spl-api/src/go/spool-hub-api/internal/store/box_locks*.go"
+  - "csi-spl-api/src/go/spool-hub-api/internal/hub/join_token_channels.go"
   # human signing keys, workspace vendor keys and their leases
   - "csi-spl-api/src/go/spool-hub-api/internal/hub/keys.go"
   - "csi-spl-api/src/go/spool-hub-api/internal/store/human_keys*.go"
   - "csi-spl-api/src/go/spool-hub-api/internal/hub/vendor_keys*.go"
   - "csi-spl-api/src/go/spool-hub-api/internal/hub/vendor_key_lease*.go"
+  # the sealed vendor key rows, the boxes approved for them, the metered switch
+  - "csi-spl-api/src/go/spool-hub-api/internal/store/vendor_key*.go"
   # who a person is: embed sign-in tokens, sign-in addresses, password reset
   - "csi-spl-api/src/go/spool-hub-api/internal/hub/embed_jwt*.go"
   - "csi-spl-api/src/go/spool-hub-api/internal/hub/sign_in_emails*.go"
   - "csi-spl-api/src/go/spool-hub-api/internal/store/sign_in_emails*.go"
   - "csi-spl-api/src/go/spool-hub-api/internal/hub/member_password_reset*.go"
+  # the operator's password reset: a new hash, every session revoked
+  - "csi-spl-api/src/go/spool-hub-api/internal/store/password_reset.go"
   # what a caller may do: sessions, bearers, reader rules, the operator routes
   # (operator_workspaces also sets billing status, suspension and box joining)
   - "csi-spl-api/src/go/spool-hub-api/internal/hub/upload_token*.go"
@@ -63,6 +72,22 @@ high:
   - "csi-spl-api/src/go/spool-hub-api/internal/hub/privacy*.go"
   - "csi-spl-api/src/go/spool-hub-api/internal/hub/operator.go"
   - "csi-spl-api/src/go/spool-hub-api/internal/hub/operator_workspaces*.go"
+  - "csi-spl-api/src/go/spool-hub-api/internal/store/operator_workspaces.go"
+  # the web UI's sign-in pages: where a person signs in or sets a password
+  # (owner HUM-10, t1 5749eb85 msg a066e062); their frame and looks
+  # (layouts/login.vue: wallpaper, logo, theme, language) stay medium
+  - "csi-spl-wui/src/pages/login.vue"
+  - "csi-spl-wui/src/pages/reset-password.vue"
+  - "csi-spl-wui/src/pages/verify-email.vue"
+  - "csi-spl-wui/src/components/NativeAuthForm.vue"
+  - "csi-spl-wui/src/components/SocialAuthButtons.vue"
+  - "csi-spl-wui/src/components/SigninRelayPanel.vue"
+  - "csi-spl-wui/src/components/ChangePasswordForm.vue"
+  - "csi-spl-wui/src/components/SignInEmailsPanel.vue"
+  - "csi-spl-wui/src/composables/useAuthClient.ts"
+  - "csi-spl-wui/src/utils/auth-client.mjs"
+  - "csi-spl-wui/src/utils/auth-client-core.mjs"
+  - "csi-spl-wui/src/utils/signin-relay.mjs"
   # billing
   - "csi-spl-api/src/go/spool-hub-api/internal/billing/**"
   - "csi-spl-api/src/go/spool-hub-api/internal/payments/**"
@@ -76,6 +101,9 @@ high:
   - "csi-spl-iac/src/terraform/**"
   - ".github/workflows/**"
   - "csi-spl-cnf/csi-spl/*/tf/**"
+  # this list itself: a change of who reviews what waits for the owner too
+  # (owner HUM-10, t1 5749eb85 msg a066e062)
+  - "csi-spl-cnf/csi-spl/risk-tiers.yaml"
 low:
   # docs
   - "csi-spl-doc/**"

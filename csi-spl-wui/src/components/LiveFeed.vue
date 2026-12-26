@@ -274,6 +274,10 @@ const props = defineProps<{
   pinIds?: readonly string[]
   /** SPL-9665 (spec 150 B8a): a channel's discussion list only: its sort, handed to every card. */
   listSort?: string
+  /** SPL-9666: a channel's topic list: `rows` come in drawn order (top
+      first), already in the chosen sort; neither the Message order nor the
+      unread edge moves them. pinIds still go to the edge. */
+  ordered?: boolean
 }>()
 const emit = defineEmits<{ older: [], 'clear-search': [], 'open-topic': [msg: SpoolMessage], edited: [msg: SpoolMessage], deleted: [msg: SpoolMessage], reacted: [update: ReactionUpdate] }>()
 
@@ -302,7 +306,8 @@ const { viewerId } = useMessageEdit()
 /* SPL-2422 / SPL-2506: a counted topic card's unseen opener and hub unread (the template and `shown` ask; before `shown`, which setup reads at once) */
 const cardNew = useTopicCardNew(() => props.unreadBoundary, viewerId, props)
 /* SPL-2506: cards and replies with unread go to the edge new posts go to, the most at the very edge;
-   a thread's opener stays on top (A6), only its replies move */
+   a thread's opener stays on top (A6), only its replies move. Not a channel's topic list
+   (`ordered`, SPL-9666, owner msg 7040e142): there the chosen sort alone decides. */
 const unreadOrder = useUnreadOrder()
 /* The middle pane marks every card. A thread marks only its opening card:
    its earliest card, not every level-1 row - an agent's DM answer is stored
@@ -316,7 +321,11 @@ const unreadRank = (m: SpoolMessage) => (openerId.value && String(m.msg_id) === 
 /* CLE-77840: a reply deleted with the Delete key stays hidden while its Undo
    window is open, even if a re-read brings the hub's (not yet deleted) row back.
    Spec 189 B3: the pinned new topics go last, so no other step moves a card past them (C1). */
-const shown = computed(() => pinEdge(unreadOrder.order(displayOrder(props.rows.filter((m) => !pendingDeleteId.value || String(m.msg_id || '') !== pendingDeleteId.value), newestLast.value ? 'newest-last' : 'newest-first') as SpoolMessage[], unreadRank, (m) => String(m.ts || '')), props.pinIds, { atEnd: newestLast.value }))
+const shown = computed(() => {
+  const rows = props.rows.filter((m) => !pendingDeleteId.value || String(m.msg_id || '') !== pendingDeleteId.value)
+  const drawn = props.ordered ? rows : unreadOrder.order(displayOrder(rows, newestLast.value ? 'newest-last' : 'newest-first') as SpoolMessage[], unreadRank, (m) => String(m.ts || ''))
+  return pinEdge(drawn, props.pinIds, { atEnd: newestLast.value })
+})
 const pinSet = computed(() => new Set(props.pinIds || []))
 function isPinned(m: SpoolMessage) {
   return pinSet.value.size > 0 && pinSet.value.has(String(m.task_id || ''))

@@ -1,6 +1,15 @@
 # 150 Topic-list controls and discussion priority
 
-Version v2.4 (2026-12-26, SPL-9674): the placer starts rows, and the
+Version v2.5 (2026-12-26, SPL-9666): a channel's discussion list follows the
+chosen sort alone; a discussion with unread messages no longer jumps to the
+edge (section 3.2, D9, C208; the owner, t1 `8359ccff`, msg `7040e142`:
+"Before, we had the logic that whenever a topic had new messages, that should
+be on the top, but this logic should disappear because now we have the setting
+for the sorting order"). The direction is read from top to bottom; the
+person's Message order gives only the starting direction of a sort nobody
+chose a direction for in the list (msgs `7bdd8636`, `0209f025`).
+
+v2.4 (2026-12-26, SPL-9674): the placer starts rows, and the
 preemption pauses lanes, in strict priority order; a review, takeover, land
 or blocker row goes first only among its own priority (section 3.4.1; the
 owner, t1 `6d00fb7f`, msgs `0fdfadef`, `a7adc444`). It ends SPL-9120's order
@@ -426,11 +435,12 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
   cards and `/search`); `MessageFeed` passes its output through
   `topicListView` before `LiveFeed`.
 - **Filter New** keeps the cards with unread messages (panel D5). `unreadOf`
-  is the function `useUnreadOrder` ranks by (`cardNew.unseen`,
-  `LiveFeed.vue:295`), so a card at the unread edge is always a card New
-  keeps.
-- **Sorts**, all descending; ties go by last update, then `task_id`, so the
-  order is stable.
+  is `cardNew.unseen`, the count that marks a card unread, so New keeps
+  exactly the marked cards.
+- **Sorts**; ties go by last update, the last updated first (within one
+  priority the last updated is on top, in both directions), then
+  `task_id`, so the order is stable. Under Last update that tie-break is the
+  key and turns with the direction.
   - Last update: `last_ts` (today's order).
   - Messages: the topic's total count (`channel.repliesFor`, the hub's
     `count`).
@@ -444,23 +454,38 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
   popover each option has one filled triangle beside its radio, up for
   ascending, down for descending. A click, or Enter / Space on the focused
   triangle, flips that key's direction and the drawn order; the checked
-  radio does not move and the popover stays open. Each key's default is
-  today's order, so a user who never touches a triangle sees no change:
-  Last update, Messages and Created descending (newest or most first),
-  Priority ascending (1 first). The other direction reverses the whole
-  order inside the unread group and inside the read group, tie-breaks
-  included; the unread edge stays. The directions are kept per browser,
-  like the sort key: one JSON object of the four keys in localStorage
-  `spool-topic-list-sort-dir` (`useTopicListChoice`); a missing or bad
-  value reads as the key's default. A flipped direction of the chosen key
-  lights the sort icon's dot and flashes the loaded-topics snackbar, as a
-  key change does. `topicListView` takes it as `dir`; cases in
-  `csi-spl-wui/tests/unit/topic-list-sort-dir.test.mjs` and
-  `csi-spl-wui/tests/e2e/topic-list-control.test.mjs` (SPL-9144).
-- **Unread stays at the edge after any sort** (panel D9): owner rule
-  SPL-2506, "every listing puts the items with unread at the edge"
-  (`useUnreadOrder.ts:2-5`). The chosen sort orders the unread group and the
-  read group each.
+  radio does not move and the popover stays open.
+  The direction is read literally from top to bottom (SPL-9666, owner t1
+  `8359ccff`, msgs `5efe624f`, `7bdd8636`, `0209f025`): Priority ascending
+  = 1 at the top, Last update descending = the last updated at the top. A
+  key nobody chose a direction for in this list starts from the person's
+  own setting "Message order" (`useViewPrefs`): newest first starts Last
+  update, Messages and Created descending and Priority ascending; newest
+  last starts each key the other way, so an untouched list is drawn as
+  before. A direction chosen in the list overrides that setting for this
+  list, and changing the setting later moves only the keys nobody chose.
+  The rows `topicListView` returns are the drawn order: `LiveFeed`
+  (`ordered`) does not turn them again for newest last. The triangle shows
+  the drawn direction, also when it comes from the setting. Only the
+  chosen directions are kept per browser, one JSON object in localStorage
+  `spool-topic-list-sort-dir-chosen` (`useTopicListChoice`; SPL-9144's
+  `spool-topic-list-sort-dir`, which held all four keys, is no longer
+  read). A direction other than the start direction lights the sort icon's
+  dot and flashes the loaded-topics snackbar, as a key change does. Cases
+  in `csi-spl-wui/tests/unit/topic-list-sort-dir.test.mjs`,
+  `csi-spl-wui/tests/e2e/topic-list-control.test.mjs` (SPL-9144) and
+  `csi-spl-wui/tests/e2e/topic-list-sort-unread.test.mjs` (SPL-9666).
+- **Unread does not move a discussion in a channel's list** (SPL-9666,
+  owner t1 `8359ccff`, msg `7040e142`, which ends panel D9 for this list):
+  the chosen sort alone decides, in all four sorts and both directions, the
+  untouched default (Last update) included. "If there is a discussion with
+  priority 5, which does have messages, it should not appear before a
+  discussion with priority 2, which does not have messages" (msg
+  `0d45590f`). Unread cards keep their mark, their counts and the New
+  filter. The reader's own new discussion stays pinned at the edge new
+  posts go to (spec 189 `pinEdge`). The sidebar, the replies inside an open
+  discussion, direct messages, `/tag/` and search keep unread at the edge
+  (SPL-2506).
 - **Scope: the loaded pages** (panel D1). The feed holds the newest pages
   (20 topics each, more on scroll). A sort or the New filter covers what is
   loaded. When an older page exists, a snackbar says "Sorted: the N topics
@@ -1801,9 +1826,9 @@ language rule, global CLAUDE.md "Spawn an agent"): build row B11.
 | C205 | 2 | sort Priority | 1 before 5; a topic with no priority sorts as 3, between a 2 and a 4 | no priority sorts first | same |
 | C206 | 2 | stable ties | equal keys keep last-update order, then task_id | drop the tie-break | same |
 | C207 | 2 | the loaded-topics line | shows under a sort and under New only when an older page exists, as a 1.5 s snackbar (SPL-6605) | always shown, or a permanent line | e2e as C101 |
-| C208 | 2 | unread edge with a sort | unread cards stay at the edge; each group in the chosen sort | apply the sort after the unread move | unit as C201 |
+| C208 | 2 | unread and the sort (SPL-9666, msg `7040e142`; was "unread edge with a sort") | the chosen sort alone orders the cards, unread or not: an unread P5 below a read P2 | compare unread before the sort key | unit as C201; `csi-spl-wui/tests/e2e/topic-list-sort-unread.test.mjs` |
 | C209 | 2 | the choice survives a reload | same filter and sort after a reload in the same browser | not stored | e2e as C101 |
-| C210 | 2 | New and the unread edge agree | every card `useUnreadOrder` puts at the edge is kept by New | pass `channel.unreadFor` as `unreadOf` | unit as C201 |
+| C210 | 2 | New and the unread mark agree | every card `unreadFirst` counts as unread is kept by New | pass `channel.unreadFor` as `unreadOf` | unit as C201 |
 | C301 | 3 | store set / read | `SetTopicPriority` 4, then read 4; an unset topic reads 3 | skip the write | `store/topic_priority_test.go` (Postgres + memory) |
 | C302 | 3 | bounds | 0 and 6 refused, 1 and 5 accepted | widen the CHECK | same |
 | C303 | 3 | change stamp | a set moves the tenant stamp; `TestChangeStampTriggerCatalogue` lists the table | drop the trigger | `store/change_stamp_test.go` |
@@ -1967,9 +1992,9 @@ before a row that depends on it starts.
   not only `pnpm run typecheck`.
 - B6 as built: the priority sort reads `channel.priorityFor`, the hub's
   value on the topic totals, which B7's `listMessages` copies onto
-  `totals[id].priority` (`spool-client.mjs`); a topic with none reads 3. LiveFeed still orders the unread group by its unread
-  count (`useUnreadOrder`, SPL-2506), so under a sort the unread cards stay
-  at the edge most unread first and the read group follows the sort. C104's
+  `totals[id].priority` (`spool-client.mjs`); a topic with none reads 3. (Until v2.5 LiveFeed then ordered the unread
+  group by its unread count, `useUnreadOrder`, SPL-2506; since SPL-9666 a
+  channel's list is drawn in the chosen sort alone.) C104's
   planted control (a static import in FeedHeader) did not move
   `ci_initial_gzip_kb` (153.8 KB both, n=1): FeedHeader is in the channel
   route's chunk, so that budget cannot see this defect.
@@ -1990,7 +2015,7 @@ is in panel.md section 3.
 | D6 (Q6) | where the filter / sort choice is kept | per browser | the card-clip control beside it is kept per browser (`CardClipControl.vue:5`); no API, no migration |
 | D7 (Q3) | a discussion nobody set | priority 3; no "None", no clear (v1.1; v1.0 had 5, as an issue) | the owner, msg `f5ed1396` (2026-10-29): "radio buttons whith default 3" (section 1). Issues keep 5 (`store/issues.go:63-65`, owner 2026-09-26) |
 | D8 (Q4) | who may set it | the read door, then the workspace's "Who can archive topics" policy | one existing policy for topic changes (`hub/topic_archive.go:147-152`, CLE-77819); no new setting |
-| D9 (Q7) | unread at the edge after a sort | yes | owner rule SPL-2506: "every listing puts the items with unread at the edge" (`useUnreadOrder.ts:2-5`) |
+| D9 (Q7) | unread at the edge after a sort | yes; **ended for a channel's discussion list by v2.5** (SPL-9666, owner t1 `8359ccff`, msg `7040e142`: "this logic should disappear because now we have the setting for the sorting order"): there the chosen sort alone decides | owner rule SPL-2506: "every listing puts the items with unread at the edge" (`useUnreadOrder.ts:2-5`); still holds in the sidebar, a discussion's replies, DMs, `/tag/` and search |
 | D10 (F5) | where the write route lives | `PUT /v1/topics/{task_id}/priority` | every `/v1/view/` route reads (`hub/view.go:48-62`) |
 | D11 (Q8) | does the card show the priority | a small badge when not 3 | a list sorted by priority with no visible value cannot be read |
 | D12 (Q2) | the third sort | none: three sorts (last update, messages, priority) | the owner, poll `b4e82851` msg `f6350266`: "Answer: A — There is no third sort: three sorts are enough"; then msg `603d2f64`: "can you proceed now" |

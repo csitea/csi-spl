@@ -46,6 +46,7 @@
       :seated-at="seatedAt"
       :pin-ids="freshIds"
       :list-sort="channel.peer ? undefined : choice.sort.value"
+      :ordered="ordered"
       always-topic
       clickable
       open-button
@@ -84,7 +85,8 @@ import { useMove } from '~/composables/useMove'
 import { useTopicListChoice } from '~/composables/useTopicListChoice'
 import { useTopicCardNew } from '~/composables/useTopicCardNew'
 import { useFreshTopics } from '~/composables/useFreshTopics'
-import { topicListView } from '~/utils/topic-list-order.mjs'
+import { flipTopicListDir, topicListView } from '~/utils/topic-list-order.mjs'
+import { displayOrder } from '~/utils/view-prefs.mjs'
 import { WINDOW_FLASH_MS, windowFlashKey } from '~/utils/topic-list-window-flash.mjs'
 import UndoSnackbar from '~/components/UndoSnackbar.vue'
 import { isPromoteDropTarget, moveBlocked } from '~/utils/move.mjs'
@@ -114,9 +116,14 @@ const promoteDrag = computed(() => isPromoteDropTarget(move.drag.value))
 const { applyEverywhere, viewerId } = useMessageEdit()
 
 /* Spec 150 B6: the header's filter and sort (useTopicListChoice) over the
-   loaded topic cards. New keeps the cards LiveFeed's unread order ranks by
-   (cardNew.unseen, C210); the defaults (All, Last update) hand LiveFeed
-   today's rows untouched. The priority is the hub's, on the topic totals. */
+   loaded topic cards. New keeps the cards with unread (cardNew.unseen,
+   C210). The priority is the hub's, on the topic totals.
+   SPL-9666 (owner HUM-10, t1 8359ccff, msg 7040e142): a channel's topic
+   list is drawn in the chosen sort alone: these rows are the drawn order
+   (top first, the direction literal), and LiveFeed (`ordered`) neither
+   turns them for newest last nor moves the unread to the edge. A DM keeps
+   today's path: rows newest first, LiveFeed turns them and keeps unread at
+   its edge, so its direction is given in that newest-first order. */
 const choice = useTopicListChoice()
 const cardNew = useTopicCardNew(() => props.boundary, viewerId, { countFor: channel.repliesFor, unreadFor: channel.unreadFor })
 /* Spec 189 B3 (D1..D3): my own new topics of this channel, pinned at the
@@ -126,15 +133,19 @@ const cardNew = useTopicCardNew(() => props.boundary, viewerId, { countFor: chan
 const fresh = useFreshTopics()
 const freshIds = computed(() => (channel.peer ? [] : fresh.idsFor(channel.active)))
 onBeforeRouteLeave((to) => { fresh.leaveTo(to.path) })
+const { newestLast: listNewestLast } = useViewPrefs()
+/* SPL-9666: a channel's topic list, not a DM */
+const ordered = computed(() => !channel.peer)
 const listRows = computed(() => {
   const rows = channel.newestFirst
-  if (!choice.filtered.value && !choice.sorted.value && !choice.titled.value) return rows
+  const untouched = !choice.filtered.value && !choice.sorted.value && !choice.titled.value
+  if (untouched) return ordered.value ? displayOrder(rows, listNewestLast.value ? 'newest-last' : 'newest-first') : rows
   return topicListView(rows, {
     keep: freshIds.value,
     only: choice.titleIds.value,
     filter: choice.filter.value,
     sort: choice.sort.value,
-    dir: choice.dir.value,
+    dir: ordered.value || !listNewestLast.value ? choice.dir.value : flipTopicListDir(choice.dir.value),
     unreadOf: (m: SpoolMessage) => cardNew.unseen(m),
     countOf: (m: SpoolMessage) => channel.repliesFor(String(m.task_id || '')),
     priorityOf: (m: SpoolMessage) => channel.priorityFor(String(m.task_id || '')),

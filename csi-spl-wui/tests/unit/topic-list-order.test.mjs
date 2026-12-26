@@ -3,6 +3,8 @@
 // SPL-6456 added Created).
 // Cases C201-C206, C208, C210 of the spec's case table; each names its red
 // control, a planted change in utils/topic-list-order.mjs that turns it red.
+// SPL-9666 (owner HUM-10, t1 8359ccff, msg 7040e142) changed C208 on purpose:
+// unread no longer moves a card, the chosen sort alone decides.
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
@@ -12,13 +14,13 @@ import {
   parseTopicListFilter,
   parseTopicListSort,
   pinEdge,
+  topicListStartDir,
   topicListView,
   topicPriority,
   topicUnreadCount,
 } from '../../src/utils/topic-list-order.mjs'
 import { channelView } from '../../src/utils/channel-feed.mjs'
 import { unreadFirst } from '../../src/utils/unread-first.mjs'
-import { displayOrder } from '../../src/utils/view-prefs.mjs'
 
 /* a topic card: task id, last update, total count, priority, unread */
 function card(task, last, count, priority, unread = 0) {
@@ -121,9 +123,9 @@ describe('SPL-6456 sort Created', () => {
     assert.deepEqual(ids(topicListView(rows, { sort: 'created' })), ['c', 'b', 'a', 'y', 'x'])
     assert.deepEqual(ids(topicListView(rows.slice().reverse(), { sort: 'created' })), ['c', 'b', 'a', 'y', 'x'])
   })
-  it('unread cards stay at the edge under Created (C208)', () => {
+  it('SPL-9666 (C208 changed): unread moves no card under Created (red: put the unread group first again)', () => {
     const rows = [made('r-new', at(9), at(9)), made('u-old', at(1), at(2), { unread: 1 }), made('u-new', at(7), at(7), { unread: 2 })]
-    assert.deepEqual(ids(topicListView(rows, { sort: 'created', unreadOf })), ['u-new', 'u-old', 'r-new'])
+    assert.deepEqual(ids(topicListView(rows, { sort: 'created', unreadOf })), ['r-new', 'u-new', 'u-old'])
   })
   it('parses created; the older stored values parse as before', () => {
     assert.equal(parseTopicListSort('created'), 'created')
@@ -143,17 +145,32 @@ describe('C206 stable ties', () => {
   })
 })
 
-describe('C208 unread edge with a sort', () => {
-  it('unread cards stay at the edge; each group in the chosen sort (red: apply the sort after the unread move)', () => {
-    const rows = [
-      card('r-p1', at(9), 9, 1, 0),
-      card('u-p4', at(8), 2, 4, 3),
-      card('r-p3', at(7), 5, 3, 0),
-      card('u-p2', at(6), 8, 2, 1),
-    ]
-    assert.deepEqual(ids(topicListView(rows, { sort: 'priority', unreadOf })), ['u-p2', 'u-p4', 'r-p1', 'r-p3'])
-    assert.deepEqual(ids(topicListView(rows, { sort: 'messages', unreadOf })), ['u-p2', 'u-p4', 'r-p1', 'r-p3'])
-    assert.deepEqual(ids(topicListView(rows, { sort: 'last', unreadOf })), ['u-p4', 'u-p2', 'r-p1', 'r-p3'])
+describe('C208 (SPL-9666): the chosen sort alone decides, unread or not', () => {
+  const rows = () => [
+    card('r-p1', at(9), 9, 1, 0),
+    card('u-p4', at(8), 2, 4, 3),
+    card('r-p3', at(7), 5, 3, 0),
+    card('u-p2', at(6), 8, 2, 1),
+  ]
+  it('no unread group: each sort orders all cards (red: compare unread before the key)', () => {
+    assert.deepEqual(ids(topicListView(rows(), { sort: 'priority', unreadOf })), ['r-p1', 'u-p2', 'r-p3', 'u-p4'])
+    assert.deepEqual(ids(topicListView(rows(), { sort: 'messages', unreadOf })), ['r-p1', 'u-p2', 'r-p3', 'u-p4'])
+    assert.deepEqual(ids(topicListView(rows(), { sort: 'last', unreadOf })), ['r-p1', 'u-p4', 'r-p3', 'u-p2'])
+  })
+  it('the owner\'s pair (msg 0d45590f): an unread P5 sits below a read P2, in both directions read top to bottom', () => {
+    const pair = [card('u-p5', at(9), 4, 5, 6), card('r-p2', at(3), 1, 2, 0)]
+    assert.deepEqual(ids(topicListView(pair, { sort: 'priority', dir: 'asc', unreadOf })), ['r-p2', 'u-p5'])
+    assert.deepEqual(ids(topicListView(pair, { sort: 'priority', dir: 'desc', unreadOf })), ['u-p5', 'r-p2'])
+  })
+  it('last update: an unread older card sits below a read newer one (desc), above it (asc)', () => {
+    const pair = [card('r-new', at(9), 1, 3, 0), card('u-old', at(2), 1, 3, 4)]
+    assert.deepEqual(ids(topicListView(pair, { sort: 'last', dir: 'desc', unreadOf })), ['r-new', 'u-old'])
+    assert.deepEqual(ids(topicListView(pair, { sort: 'last', dir: 'asc', unreadOf })), ['u-old', 'r-new'])
+  })
+  it('within one priority the last updated is on top, in both directions (owner msg 5efe624f; red: turn the tie-break with the key)', () => {
+    const list = [card('p2-old', at(1), 1, 2), card('p1-old', at(2), 1, 1), card('p2-new', at(8), 1, 2), card('p1-new', at(9), 1, 1)]
+    assert.deepEqual(ids(topicListView(list, { sort: 'priority', dir: 'asc' })), ['p1-new', 'p1-old', 'p2-new', 'p2-old'])
+    assert.deepEqual(ids(topicListView(list, { sort: 'priority', dir: 'desc' })), ['p2-new', 'p2-old', 'p1-new', 'p1-old'])
   })
 })
 
@@ -173,9 +190,10 @@ describe('C210 New and the unread edge agree', () => {
 })
 
 // Spec 189 row B1 (owner HUM-10, t1 a48d75d6, D1..D4): pinEdge, the last step
-// of the channel feed's drawn order (MessageFeed -> topicListView with `keep`,
-// LiveFeed -> displayOrder -> unreadFirst -> pinEdge). Contracts C1..C4 of
-// spec 189 section 7.1 on fixed rows, both message orders, 3 sorts x 2 filters.
+// of the channel feed's drawn order (MessageFeed -> topicListView with `keep`
+// and the drawn direction, SPL-9666; LiveFeed `ordered` -> pinEdge). Contracts
+// C1..C4 of spec 189 section 7.1 on fixed rows, both message orders, every
+// sort x 2 filters.
 // Red control (spec row B1): drop the pin step from `drawn` below and the
 // fresh P3 card under Priority is not at index 0 (newest first) / last
 // (newest last).
@@ -190,17 +208,14 @@ describe('spec 189 B1 the fresh card at the list edge', () => {
     card('r-p2', at(8), 6, 2, 0),
     card('r-p5', at(7), 2, 5, 0),
   ]
-  /* the feed's steps as MessageFeed and LiveFeed run them */
+  /* the feed's steps as MessageFeed and LiveFeed run them (no direction chosen: the start direction) */
   function drawn(rows, { filter, sort, atEnd, fresh }) {
-    const listed = topicListView(rows, { filter, sort, unreadOf, keep: fresh })
-    const ordered = displayOrder(listed, atEnd ? 'newest-last' : 'newest-first')
-    const edged = unreadFirst(ordered, unreadOf, { atEnd })
-    return pinEdge(edged, fresh, { atEnd })
+    const listed = topicListView(rows, { filter, sort, dir: topicListStartDir(sort, atEnd), unreadOf, keep: fresh })
+    return pinEdge(listed, fresh, { atEnd })
   }
   /* the same steps without the pin: the order every other card must keep (C2) */
   function today(rows, { filter, sort, atEnd }) {
-    const listed = topicListView(rows, { filter, sort, unreadOf })
-    return unreadFirst(displayOrder(listed, atEnd ? 'newest-last' : 'newest-first'), unreadOf, { atEnd })
+    return topicListView(rows, { filter, sort, dir: topicListStartDir(sort, atEnd), unreadOf })
   }
   for (const atEnd of [false, true]) {
     for (const sort of TOPIC_LIST_SORTS) {
@@ -211,9 +226,6 @@ describe('spec 189 B1 the fresh card at the list edge', () => {
           assert.equal(atEnd ? out[out.length - 1] : out[0], 'mine', JSON.stringify(out))
           const rest = out.filter((id) => id !== 'mine')
           assert.deepEqual(rest, ids(today(base(), { filter, sort, atEnd })).filter((id) => id !== 'mine'))
-          /* C1: the unread cards sit next to it, on the inner side */
-          const inner = atEnd ? rest.slice(-2) : rest.slice(0, 2)
-          assert.deepEqual([...inner].sort(), ['u-p1-a', 'u-p1-b'])
         })
       }
     }
@@ -256,7 +268,7 @@ describe('SPL-6613 title filter: only the ids the hub matched', () => {
     assert.deepEqual(ids(topicListView(rows(), { only: null })), ['a', 'b', 'c', 'd'])
   })
   it('New and the sort apply on top; a kept (fresh) card outside the match goes', () => {
-    assert.deepEqual(ids(topicListView(rows(), { only: new Set(['a', 'b', 'c']), filter: 'new', unreadOf, keep: ['b'] })), ['a', 'c', 'b'])
+    assert.deepEqual(ids(topicListView(rows(), { only: new Set(['a', 'b', 'c']), filter: 'new', unreadOf, keep: ['b'] })), ['a', 'b', 'c'], 'SPL-9666: the kept read card sits by the sort, not after the unread')
     assert.deepEqual(ids(topicListView(rows(), { only: new Set(['a', 'c']), filter: 'new', unreadOf, keep: ['d'] })), ['a', 'c'])
     assert.deepEqual(ids(topicListView(rows(), { only: new Set(['b', 'c', 'd']), sort: 'messages' })), ['d', 'b', 'c'])
   })

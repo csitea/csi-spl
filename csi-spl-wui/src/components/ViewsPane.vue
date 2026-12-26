@@ -84,5 +84,6 @@ onMounted(() => {
 .views-line code { font-family: var(--font-mono); }
 @media (max-width: 820px) {
   .views-tool { width: var(--tap); height: var(--tap); }
+  .views-landing > a { display: inline-flex; align-items: center; min-width: var(--tap); min-height: var(--tap); }
 }
 </style>

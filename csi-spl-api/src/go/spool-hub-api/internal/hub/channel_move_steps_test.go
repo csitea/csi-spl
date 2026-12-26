@@ -311,7 +311,7 @@ func TestChannelMoveLanesW4(t *testing.T) {
 	lane := `INSERT INTO fleet_lanes (tenant_id, fleet, agent_id, agent_box, writer_box, state, issue_key, topic) VALUES ($1, 'main', $2, 'box-a', 'box-a', $3, $4, $5)`
 	moveExec(t, f.e, lane, f.src, "c-100", "live", old, f.task)
 	moveExec(t, f.e, lane, f.src, "c-101", "done", old, store.LaneUnknown)
-	moveExec(t, f.e, lane, f.src, "c-102", "live", issue.Prefix+"-50", store.LaneUnknown)
+	moveExec(t, f.e, lane, f.src, "c-102", "live", issue.Prefix+"-50", noTopicDisc)
 	f.toP3(t)
 	if j := f.must(t, "journal", "", nil); listLen(j["lanes"]) != 0 {
 		t.Errorf("before P4 no key changed: %v", j["lanes"])

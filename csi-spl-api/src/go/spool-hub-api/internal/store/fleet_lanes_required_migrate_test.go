@@ -16,7 +16,7 @@ import (
 // the rows that had none read 'unknown'. Postgres only.
 //
 // "Before" is the table as 0221 left it: DEFAULT the empty string on both columns, no
-// topic CHECK, the 0221 issue_key CHECK (re-added NOT VALID so the rows
+// topic CHECK, no links CHECK (SPL-9351), the 0221 issue_key CHECK (re-added NOT VALID so the rows
 // other tests committed are not scanned). Inside one rolled-back
 // transaction:
 //   - before (the red control, n=3): an insert that leaves out topic and
@@ -32,6 +32,7 @@ const lanesRequiredFile = "0264_fleet_lanes_topic_issue_required.sql"
 const lanesRequiredBefore = `ALTER TABLE fleet_lanes ALTER COLUMN topic SET DEFAULT '';
 ALTER TABLE fleet_lanes ALTER COLUMN issue_key SET DEFAULT '';
 ALTER TABLE fleet_lanes DROP CONSTRAINT IF EXISTS fleet_lanes_topic_set_check;
+ALTER TABLE fleet_lanes DROP CONSTRAINT IF EXISTS fleet_lanes_links_check;
 ALTER TABLE fleet_lanes DROP CONSTRAINT IF EXISTS fleet_lanes_issue_key_check;
 ALTER TABLE fleet_lanes ADD CONSTRAINT fleet_lanes_issue_key_check
     CHECK (issue_key = '' OR issue_key ~ '^[A-Z][A-Z0-9]{1,9}-[0-9]{1,9}$') NOT VALID`

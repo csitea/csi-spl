@@ -38,6 +38,8 @@
 # search-panel's weight (the same panel, fewer steps), until a refresh measures CI.
 # ai-vendors (spec 192 row L6, SPL-7060) is new: 13 s, its one runner line on a
 # generated mock bundle (n=1, 2026-12-02), until a refresh measures CI.
+# topic-list-sort-unread (spec 150 v2.4, SPL-9666) is new: 9 s, its one runner line on a
+# generated mock bundle (n=1, 2026-12-26), until a refresh measures CI.
 # issue-mirrored-comments (spec 212 row M4, SPL-9441) is new: 6 s, its one runner line on a
 # generated mock bundle (n=1, 2026-12-24), until a refresh measures CI.
 # issues-paused-alias (spec 179 section 10, SPL-6895) is new: 19 s, its one runner line on a
@@ -719,6 +721,7 @@ tests/e2e/topic-free.test.mjs 22
 tests/e2e/topic-header-archive-pause.test.mjs 12
 tests/e2e/topic-list-control.test.mjs 14
 tests/e2e/topic-list-new-end.test.mjs 20
+tests/e2e/topic-list-sort-unread.test.mjs 9
 tests/e2e/topic-list-time-or-prio.test.mjs 6
 tests/e2e/topic-loops-dialog.test.mjs 10
 tests/e2e/topic-loops-phone.test.mjs 12

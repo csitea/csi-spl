@@ -36,6 +36,8 @@ type LaneArgs struct {
 	// only when Box is set; with Topic set, that topic's stamp and no rows
 	// (SPL-4955). Nothing is written.
 	Archived bool `json:"-"`
+	// ArchivedIssues reads Box's open rows whose own issue is archived (SPL-9613).
+	ArchivedIssues bool `json:"-"`
 
 	// Paused is Archived's twin for a paused topic (spec 179 row B2): the
 	// live rows whose topic is paused, or with Topic that topic's pause.
@@ -67,10 +69,15 @@ func Lane(ctx context.Context, cfg *config.Config, in LaneArgs) (json.RawMessage
 	if hc == nil {
 		hc = hubclient.New(cfg)
 	}
-	if in.Archived || in.Paused {
+	if in.ArchivedIssues && (in.Box == "" || in.Topic+in.Agent != "" || in.Archived || in.Paused) {
+		return nil, fmt.Errorf("lane: --archived-issues needs --box, without --agent, --topic, --archived or --paused")
+	}
+	if in.Archived || in.Paused || in.ArchivedIssues {
 		op := "archived"
 		if in.Paused {
 			op = "paused"
+		} else if in.ArchivedIssues {
+			op = "archived_issues"
 		}
 		var want any = map[string]string{"agent_box": in.Box, "topic": in.Topic}
 		if len(in.Topics) > 0 {

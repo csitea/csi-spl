@@ -42,6 +42,14 @@ func TestCLITopicPause(t *testing.T) {
 		}
 	})
 
+	t.Run("lane --archived-issues", func(t *testing.T) { // SPL-9613
+		h.reset(false)
+		rc, _, _ := fsRun(t, "lane", "--fleet", "main", "--archived-issues", "--box", "box-a")
+		if fr := h.seen(wire.TLane); rc != 0 || len(fr) != 1 || fr[0].LaneOp != "archived_issues" || !strings.Contains(string(fr[0].Lane), `"agent_box":"box-a"`) {
+			t.Fatalf("rc %d, frames %+v", rc, fr)
+		}
+	})
+
 	t.Run("the hub refuses", func(t *testing.T) {
 		fsRefused(t, h, [][]string{{"topic-pause", "--task", fsTask, "--as", "c-007", "--cause", fsMsg}})
 	})
@@ -53,6 +61,7 @@ func TestCLITopicPause(t *testing.T) {
 			{"topic-pause", "--task", fsTask, "--cause", fsMsg},
 			{"topic-pause", "--no-such-flag"},
 			{"lane", "--fleet", "main", "--paused", "--archived"},
+			{"lane", "--fleet", "main", "--archived-issues"},
 		})
 	})
 }

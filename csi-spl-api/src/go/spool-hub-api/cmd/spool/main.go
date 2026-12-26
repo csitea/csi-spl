@@ -49,6 +49,7 @@
 //	lane    --fleet <f> [--agent <id> --box <b> [--repo --branch --scope --files --topic --state]]
 //	          hub mode: list, or write one row of, the fleet-wide lane map (CLE-77920);
 //	          --archived / --paused [--box B] [--topic T | --topics T1,T2]: the live rows whose topic is archived / paused
+//	          --archived-issues --box B: B's open rows whose own issue is archived (SPL-9613)
 //	lifecycle config | lifecycle event --json <file|-> [--fleet <f>]
 //	          hub mode: the agent lifecycle config as KEY=VALUE lines, or append one event (spec 063)
 //	memory  add --title <t> --text <t|-> | memory show <title> | memory index

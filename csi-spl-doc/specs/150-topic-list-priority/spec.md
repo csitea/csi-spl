@@ -1,6 +1,10 @@
 # 150 Topic-list controls and discussion priority
 
-Version v2.4 (2026-12-26, SPL-9674): the placer starts rows, and the
+Version v2.5 (2026-12-26, SPL-9674): a job a priority 1 job waits on counts
+as priority 1 while it waits, queued or running (section 3.4.1; the owner,
+t1 `6d00fb7f`, msgs `5eeda7af`, `02000699`).
+
+v2.4 (2026-12-26, SPL-9674): the placer starts rows, and the
 preemption pauses lanes, in strict priority order; a review, takeover, land
 or blocker row goes first only among its own priority (section 3.4.1; the
 owner, t1 `6d00fb7f`, msgs `0fdfadef`, `a7adc444`). It ends SPL-9120's order
@@ -1053,6 +1057,39 @@ priority 1 row waiting it held 119 rows while the boxes stood at 12 % to
   key, the `spl<N>` in its slug or its discussion (`spl_spawn_q_p1_promote`);
   `do_spl_spawn_queue` shows it as `1 (row: 3)`. So it holds lower rows as
   any priority 1 row that can start does (PRIO-01 first, SPL-8310).
+- **A job that blocks a priority 1 job counts as priority 1** (SPL-9674;
+  owner HUM-10, t1 `6d00fb7f`, 2026-12-26, msg `5eeda7af`: "On principle,
+  correct, but if there is a 5 which is blocking the execution of 1, this 5
+  should be turned into 1. Meaning that the orchestrator must be clever enough
+  to understand that we must make the priority more important for the one which
+  is 5 because it's blocking a 1."; msg `02000699`: "all of those examples look
+  right", example 37: "A 1 waits for the result of a 5: that 5 counts as a 1 and
+  starts first").
+  - *Which row*: a queued or placing row that a priority 1 (or `ci`) row names
+    in its `After:` line, by issue key or slug, directly or through a chain
+    (1 -> 5 -> 4: both count), and the review, takeover, rewrite and LAND rows
+    of that issue. An `After:` that names a slug raises no other author row of
+    the slug's issue (`spl_spawn_q_p1_links`). A loop ends: each row is taken
+    once.
+  - *Where*: `spl_spawn_q_p1_count` sets it when the queue rows are read, so the
+    pick, PRIO-01 first, the barrier and the hand claim agree. It is computed at
+    every read and never written: the row keeps its own number (`row_priority`)
+    and `counts_by` names the ask that waits.
+  - *Until when*: its own number counts again once no priority 1 row waits on
+    it: that row was placed, declined or parked, the prerequisite landed (its
+    `After-Delay:` is no wait on the job), or that row's discussion is paused.
+  - *Seen in* `do_spl_spawn_queue`: PRIO `1 (row: 5)` and one line `COUNTS <ask8>
+    counts as 1: ask <ask8> waits on it (its own priority: 5, SPL-9674)`.
+  - *Nobody can launch it* (no placement, or its brief is missing on the box
+    that queued it): it holds no row and goes to the dispatch holder in the round
+    another row starts (`spl_spawn_place_head_hand`). One queued on another box
+    holds like any priority 1 row: it can start there.
+  - *Running*: such a lane is not paused ("Protected" below).
+  - *Not ordered*: a job that blocks a priority 2 row keeps its own number here.
+    (The hub's older rule for review, takeover and land rows stays: spec 206
+    section 4e.)
+  - *Test*: `spl-spawn-place-p1-open.tst.sh` case 11, `spl-lane-preempt.tst.sh`
+    case 10.
 - **Priority 1 never holds priority 1**: only the queue order, the box limits
   and an explicit decision of the orchestrator do (msg `7f8959d5`). A stuck
   priority-1 row keeps its own hold reason and the next one is placed.
@@ -1521,6 +1558,13 @@ and 5 — plus within-tier 4 and 5 picking — keep the 20–30% bands alive:
      one, and with only priority 2 lanes running the youngest idle one is.
    - **Protected (never preempted)**:
      - Priority **1** lanes (`ci` lanes count as 1).
+     - A lane a priority 1 row waits on (SPL-9674, owner msg `5eeda7af`): one of
+       its issues, or its slug (its worktree's branch), is an `After:` target of
+       that row or of its chain; the review, takeover, rewrite and LAND lanes of
+       a target slug's issue too (`spl_lane_preempt_waited`). One log line names
+       it: `INFO prio-1 preemption: <id>@<box> (priority 5) is protected, it
+       counts as 1: priority 1 ask <ask8> waits on <target>`. When the queue
+       cannot be read, no lane is paused in that round.
      - Role seats (`RoleSeat == true`: orchestrator, dispatcher, failover, OD
        pool seats).
      - Lanes under a human hold (`$SPOOL_ROOT/<id>/.human-hold`,

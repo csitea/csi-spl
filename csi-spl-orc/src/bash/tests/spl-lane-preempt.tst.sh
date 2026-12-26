@@ -39,6 +39,12 @@
 #   8. a resumed lane (lifetime/resumed younger than SPAWN_PREEMPT_COOLDOWN_MIN,
 #      5) is immune, an older stamp is not; a gate that starts during the wip
 #      push calls the pause off (no paused.json, no close; R7 c-286 N2)
+#  10. SPL-9674 (owner HUM-10, t1 6d00fb7f, msg 5eeda7af): a running priority 5
+#      lane a priority 1 row waits on (After: its key, its slug, or through a
+#      chain) counts as priority 1: the priority 4 lane is named, the log says
+#      why; its review lane too, another lane of the slug's issue not. Not
+#      protected any more: no priority 1 row waits, the prerequisite landed,
+#      only a priority 2 row waits. The queue not read: nothing is picked
 # RED controls: the picker with reviews last whatever their priority
 # (origin/master before SPL-9674) fails case 1; the picker at lprio >= 3 (origin/master before
 # SPL-9584) fails the priority 2 cases of case 1; the pause without do_spl_lane_wip_push, or without
@@ -73,7 +79,8 @@ run() {
   env "$@" SPOOL_ROOT="$T/spool" ASKS_BOX=boxa PREEMPT_LANES_FILE="$T/lanes.json" PREEMPT_ASK="${ASK:-1a2b3c4d}" \
     PREEMPT_FUNC="$PREEMPT_FUNC" ROT="$PROJ_ROOT/src/bash/run/spl-rotate-lib.func.sh" T="$T" \
     WIPF="$PROJ_ROOT/src/bash/run/spl-lane-wip-push.func.sh" PREEMPT_CLOSE="$T/close.sh" SPAWN_PREEMPT_GRACE_SEC="${GRACE:-0}" PREEMPT_POLL_SEC=0 \
-    WIP_GIT_NAME=t WIP_GIT_EMAIL=t@example.com PREEMPT_RUN="$T/run.sh" SPAWN_PLACE_BRIEF_DIR="$T/briefs" bash -c '
+    WIP_GIT_NAME=t WIP_GIT_EMAIL=t@example.com PREEMPT_RUN="$T/run.sh" SPAWN_PLACE_BRIEF_DIR="$T/briefs" PROJ_PATH="$PROJ_ROOT" APP_PATH="$T/repo" \
+    SPOOL_ASKS_DIR="$T/asks" SPAWN_AFTER_LANES_CMD=false SPAWN_PLACE_PAUSED_CMD="$T/paused.sh" bash -c '
     do_log() { printf "%s\n" "$*"; }
     source "$ROT"
     source "$WIPF"
@@ -91,7 +98,8 @@ run() {
     spl_lane_preempt_issue() { printf "%s|%s\n" "$1" "$2" >>"$T/issue"; }
     spl_spawn_place_dispatch() { printf c-002@boxa; }
     spl_spawn_q_send() { printf "%s|%s|%s\n" "$2" "$3" "$5" >>"$T/sent"; }
-    spl_spawn_q_rows() { [[ -s "$T/queue.json" ]] || return 1; sed "s/SELF/$(cat "$T/rask" 2>/dev/null)/g" "$T/queue.json"; }
+    spl_spawn_q_rows() { [[ ! -e "$T/queue-down" ]] || return 1; [[ -s "$T/queue.json" ]] || { echo "[]"; return 0; }; sed "s/SELF/$(cat "$T/rask" 2>/dev/null)/g" "$T/queue.json"; }
+    source "$PROJ_PATH/src/bash/features/spawn-agents/lib/spool-asks.inc.sh"
     spl_hub_operator_call() { printf "%s %s %s\n" "$1" "$2" "$3" >>"$T/ops"; SPL_HUB_OP_STATUS=200; SPL_HUB_OP_BODY="{}"; }
     do_spl_lane_preempt' >"$T/out" 2>&1
   echo $? >"$T/rc"
@@ -459,6 +467,40 @@ rm -f "$L"/paused.json*; resume x RESUME_LANE=c-905
 pj9; printf 'Resume-Lane: c-905\n' >"$T/rb.md"; resume 'STARTED c-905: x [%42]' RESUME_BRIEF="$T/rb.md" DRY_RUN=1
 [[ "$(cat "$T/rc")" == 0 && -e "$L/paused.json" && ! -s "$T/sent" ]] && grep -qP '^resume-mode\tc-905\tA$' "$T/out" &&
   pass "9d DRY_RUN=1 (the default) reads the id from the brief, plans A and changes nothing" || fail "9d dry: $(cat "$T/out")"
+
+# 10. a running lane a priority 1 row waits on
+printf '#!/usr/bin/env bash\necho "{\\"lanes\\":[]}"\n' >"$T/paused.sh"; chmod +x "$T/paused.sh"
+reset6; mkdir -p "$T/briefs"
+q10() { jq -n -c --arg i "$1" --argjson p "$2" --arg s "$3" '{ask_id: $i, state: "queued", class: "bug", priority: $p, placement: "claude:\($s)", position: 1}'; }
+b10() { printf '# Lane brief: %s\n%s\n' "$1" "${2:-}" >"$T/briefs/$1.md"; }
+i10() { jq -n -c --arg k "$1" --argjson r "${2:-false}" '{issues: [{key: $k, status: "wip"} + (if $r then {review: true} else {} end)]}'; }
+queue() { printf '%s\n' "$@" | jq -s -c . >"$T/queue.json"; }
+for i in w5 w4 v5 s5; do hb "$i" idle; done
+P1ASK=aaaa1111-0000-4000-8000-000000000001
+b10 one "After: SPL-50"; queue "$(q10 $P1ASK 1 one)"
+lanes "$(lane w5 5 boxa 100 "$(i10 SPL-50)")" "$(lane w4 4 boxa 100 "$(i10 SPL-40)")"
+run; [[ "$(victim)" == w4@boxa ]] && pass "10 a priority 1 row waits on the running priority 5 lane's issue: the priority 4 lane is named" || fail "10 key: $(cat "$T/out")"
+grep -qF "INFO prio-1 preemption: w5@boxa (priority 5) is protected, it counts as 1: priority 1 ask aaaa1111 waits on SPL-50" "$T/out" && pass "10 ... and the log says why" || fail "10 log: $(cat "$T/out")"
+lanes "$(lane w5 5 boxa 100 "$(i10 SPL-50)")"
+run; [[ -z "$(victim)" ]] && grep -q "no eligible prio 2..5 victim.*1 priority 1 ask aaaa1111 waits on it" "$T/out" && pass "10 only that lane runs: no victim, the reason named" || fail "10 none: $(cat "$T/out")"
+lanes "$(lane v5 5 boxa 100 "$(i10 SPL-50 true)")" "$(lane w4 4)"
+run; [[ "$(victim)" == w4@boxa ]] && pass "10 the review lane of that issue is protected too" || fail "10 review: $(cat "$T/out")"
+b10 one "After: five"; b10 five "After: SPL-50"; queue "$(q10 $P1ASK 1 one)" "$(q10 bbbb1111 3 five)"
+lanes "$(lane w5 5 boxa 100 "$(i10 SPL-50)")" "$(lane w4 4)"
+run; [[ "$(victim)" == w4@boxa ]] && grep -q "priority 1 ask aaaa1111 waits on SPL-50" "$T/out" && pass "10 through a chain (1 -> a queued 3 -> the running 5)" || fail "10 chain: $(cat "$T/out")"
+wt s5; gq -C "$T/wt/s5" branch -m s5-do-five; b10 do-five "Issue: SPL-60"; b10 one "After: do-five"; queue "$(q10 $P1ASK 1 one)"
+lanes "$(lane s5 5 boxa 100 "$(i10 SPL-60)")" "$(lane w4 4)"
+run; [[ "$(victim)" == w4@boxa ]] && pass "10 After: names the running lane's slug (its worktree branch)" || fail "10 slug: $(cat "$T/out")"
+lanes "$(lane w5 5 boxa 100 "$(i10 SPL-60)")" "$(lane v5 5 boxa 1 "$(i10 SPL-60 true)")" "$(lane w4 4)"
+run; [[ "$(victim)" == w5@boxa ]] && grep -q "v5@boxa (priority 5) is protected" "$T/out" && pass "10 ... the slug's review lane is protected, another author lane of the issue is not" || fail "10 slug rev: $(cat "$T/out")"
+lanes "$(lane w5 5 boxa 100 "$(i10 SPL-50)")" "$(lane w4 4)"
+b10 one "After: SPL-50"; queue "$(q10 $P1ASK 2 one)"
+run; [[ "$(victim)" == w5@boxa ]] && pass "10 CONTROL a priority 2 row waits on it: not protected (not ordered)" || fail "10 p2: $(cat "$T/out")"
+queue "$(q10 $P1ASK 1 one | jq -c '.state = "done"')"
+run; [[ "$(victim)" == w5@boxa ]] && pass "10 CONTROL the priority 1 row is declined or placed: its own number counts again" || fail "10 done: $(cat "$T/out")"
+queue "$(q10 $P1ASK 1 one)"; gq -C "$T/repo" checkout -q master; gq -C "$T/repo" commit --allow-empty -m "fix(orc, SPL-50): done"; gq -C "$T/repo" push origin HEAD:master; gq -C "$T/repo" fetch origin
+run; [[ "$(victim)" == w5@boxa ]] && pass "10 CONTROL SPL-50 landed: the priority 5 lane is named again" || fail "10 landed: $(cat "$T/out")"
+touch "$T/queue-down"; run; [[ -z "$(victim)" ]] && grep -q "WARN prio-1 preemption: the queue was not read" "$T/out" && pass "10 the queue is not read: nothing is picked" || fail "10 down: $(cat "$T/out")"; rm -f "$T/queue-down"
 
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }

@@ -568,7 +568,7 @@ spl_spawn_place_tick_start() {  # HOLDER HOME ALL ROWS
   if why="$(spl_spawn_place_fill_why "$head" "$lead")"; then
     if spl_spawn_place_fill "$head" "$lead" "$why"; then  # SPL-9542 a box under its band, SPL-9093 the gap skip: this row only
       spl_spawn_place_room_wait "" ""
-      spl_spawn_place_head_hand "$holder" "$head" "$SPAWN_PLACE_GAP_PICK"
+      spl_spawn_place_head_hand "$holder" "$head" "$SPAWN_PLACE_GAP_PICK" "$lead"
       spl_spawn_place_take_next "$holder" "$SPAWN_PLACE_GAP_PICK" "[$SPAWN_PLACE_GAP_PICK]"
       return 0
     fi
@@ -583,7 +583,7 @@ spl_spawn_place_tick_start() {  # HOLDER HOME ALL ROWS
   spl_spawn_place_room_wait "" ""
   [[ "$lead" != "[]" ]] || { do_log "INFO PRIO-01 first (SPL-9429): there is room, so the priority-1 row goes first and the review row(s) wait"; return 0; }
   why="$head"; head="$(spl_spawn_place_band "$head" "$lead" "$holder")"
-  spl_spawn_place_head_hand "$holder" "$why" "$head"
+  spl_spawn_place_head_hand "$holder" "$why" "$head" "$lead"
   spl_spawn_place_take_next "$holder" "$head" "$lead"
 }
 
@@ -591,10 +591,15 @@ spl_spawn_place_tick_start() {  # HOLDER HOME ALL ROWS
 # PICK, a row behind it that it can launch (SPL-9674; one hand-off a tick):
 # before, it was the tick's only row. First
 # the hand-off: the claim of PICK then reads HEAD as acked. A priority 1 or ci
-# HEAD goes over only when the band picks it, as before (SPL-9532).
-spl_spawn_place_head_hand() {  # HOLDER HEAD PICK
-  jq -e --argjson p "$3" "$(spl_spawn_place_prio_jq)"' ._l == false and eprio != 1 and $p._l != false and .ask_id != $p.ask_id' >/dev/null <<<"$2" || return 0
-  spl_spawn_place_take "$1" "$(jq -c 'del(._l, ._h, ._k, ._r, ._d)' <<<"$2")" || :
+# HEAD goes over only when the band picks it, as before (SPL-9532). A row of
+# LINE nobody can launch that a priority 1 row waits on (counts_by) goes first,
+# wherever it stands: only the holder can free that priority 1 row.
+spl_spawn_place_head_hand() {  # HOLDER HEAD PICK LINE
+  local row
+  row="$(jq -c --argjson h "$2" --argjson p "$3" "$(spl_spawn_place_prio_jq)"' if $p._l == false then empty else
+    ([.[] | select(.state == "queued" and .counts_by != null and ._l == false)] + [$h | select(._l == false and eprio != 1)])
+    | map(select(.ask_id != $p.ask_id)) | .[0] // empty | del(._l, ._h, ._k, ._r, ._d) end' <<<"$4")"
+  [[ -z "$row" ]] || spl_spawn_place_take "$1" "$row" || :
 }
 
 # 3. SPL-8402 gap 4: the room hold (spl_spawn_place_no_room: windows, the
@@ -1231,7 +1236,9 @@ spl_spawn_place_top() {  # ROWS
 # else the oldest row of all; every row the placer cannot launch (_l false),
 # author rows too, goes after every one it can, so it stops no row that can
 # start. When it can launch none, the oldest is still picked and handed to the
-# holder. Before, the oldest row went, whatever it was: on 2026-12-25 an author
+# holder; but one that only counts as 1 (counts_by, SPL-9674) is no pick while
+# any other row of ROWS can start (spl_spawn_place_head_hand hands it over).
+# Before, the oldest row went, whatever it was: on 2026-12-25 an author
 # row started before ten priority 1 reviews. A row a hold keeps out is not in
 # ROWS; after a launcher HOLD spl_spawn_place_take_next asks again without
 # that row.
@@ -1241,7 +1248,8 @@ spl_spawn_place_p1_pick() {  # ROWS [HOLDER]
     [[ "$kind" == rest ]] || spl_spawn_place_review_row_ok "$r" || continue
     pick="$r"; break
   done < <(jq -r "$(spl_spawn_place_review_row_jq)"' def rev: revrow or rewriterow;
-    [.[] | select(.state == "queued" and (.priority // 3) == 1)] | sort_by(.enqueued_at // "", .position // 0)
+    [.[] | select(.state == "queued")] | any(.[]; ._l != false) as $any
+    | map(select((.priority // 3) == 1 and (($any and .counts_by != null and ._l == false) | not))) | sort_by(.enqueued_at // "", .position // 0)
     | (.[] | select(rev and ._l != false) | "review\t\(tojson)"),
       (sort_by(._l == false) | .[0] // empty | "rest\t\(tojson)")' <<<"$1")
   [[ -n "$pick" ]] || return 1
@@ -1831,7 +1839,8 @@ spl_spawn_place_preempt_take() {  # HOLDER HEAD ROWS WHY
 # owner HUM-10 t1 45c362c9 msg 1eeb0f9a "by even pausing prio-04 and prio-05
 # already running lanes", poll 5c77d515 A; poll 42eb27c6 Q7 = A; t1 2bd9d9df
 # msg 98ac9978 "even pauses prio 2,3,4,5 lanes", SPL-9584). When HEAD
-# is at effective priority 1 (its own, its discussion's, or a ci row) and WHY
+# is at effective priority 1 (its own, its discussion's, a ci row, or a job a
+# priority 1 row waits on that can be launched, SPL-9674) and WHY
 # is a capacity hold (the agent window ceiling or the fleet load target; not
 # the gap, not an uncountable window list), pauses one running priority 2..5
 # lane of this box (do_spl_lane_preempt DRY_RUN=0, PREEMPT_BOX = this box),
@@ -1847,7 +1856,7 @@ spl_spawn_place_preempt() {  # HEAD WHY [HOLDER]
   local ask f now last mode="${SPAWN_PREEMPT:-dry}" out rc=0
   SPAWN_PLACE_PREEMPTED=""
   [[ "$mode" == off ]] && return 1
-  jq -e "$(spl_spawn_place_prio_jq)"' eprio == 1' >/dev/null <<<"$1" || return 1
+  jq -e "$(spl_spawn_place_prio_jq)"' eprio == 1 and ((.counts_by != null and ._l == false) | not)' >/dev/null <<<"$1" || return 1
   [[ "$2" == "agent windows "*" >= the ceiling "* || "$2" == "the fleet load target says "* ]] || return 1
   ask="$(jq -r '.ask_id // ""' <<<"$1")"; [[ -n "$ask" ]] || return 1
   f="$(spool_asks_dir)/.place.preempt"; now="$(date +%s)"

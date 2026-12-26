@@ -40,6 +40,9 @@
 #    13. what counts as a lander brief (SPL-9514): its heading or slug says
 #        LAND and it names a head, never a -reviewer brief; a review or author
 #        brief of a land-train change (SPL-9450) does not stop the lander
+#    14. the branch step 2 names, with a real id filled in, is read by the real
+#        dga_who (the pre-push hook's) as that id, no AGENT_ID set (SPL-9654);
+#        the head pushed for comparison goes to review/<your-id>-spl<n>-land
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -305,6 +308,20 @@ brief13 c003-spl77-land-reviewer.md '# Lane brief: LAND SPL-77 review' 1 "a -rev
 brief13 c003-spl77-land.md '# Lane brief: LAND SPL-77' 1 "a LAND brief that names no head is none" ''
 brief13 c003-spl77-land-train.md '# Lane brief: LAND SPL-77 (hand lander)' 0 "control: a heading that says LAND, naming the head"
 brief13 hand-boxa-c003-spl77-land-01234567.md '# Lane brief: bring it to master' 0 "control: a slug that says -land-<sha 8>, another head not on master" "$OTHER"
+
+# --- 14. the branch the brief names proves who pushes (SPL-9654) -------------------
+# do_spl_push_master unsets AGENT_ID, so the hook's dga_who reads the seat id from the local branch name
+reset
+run "$S6" review/c-222-dry
+BF="$T/s/dispatch/briefs/c003-spl77-land-${S6:0:8}.md"
+LB=$(sed -nE '/^2\. /s/^2\. Make [^`]*`([^`]*)`.*/\1/p' "$BF"); LB="${LB//<your-id>/c-149}"
+WHO=$("${G[@]}" -C "$T/repo" checkout -q -B "${LB:-none}" "$S6" && env -u AGENT_ID -u SPOOL_AGENT_ID USER=boxuser bash -c 'source "$1" && dga_who "$2"' _ \
+  "$PROJ_ROOT/src/bash/features/spawn-agents/lib/dev-guide-ack.inc.sh" "$T/repo")
+"${G[@]}" -C "$T/repo" checkout -q master
+[[ -n "$LB" && "$WHO" == c-149 ]] && pass "14. the local branch of step 2 ($LB) is read by dga_who as c-149" ||
+  fail "14. branch=[$LB] dga_who=[$WHO], want c-149"
+grep -E '^3\. ' "$BF" | grep -F 'PUSH_BRANCH=review/<your-id>-spl77-land' >/dev/null &&
+  pass "14. step 3 pushes the head for comparison to review/<your-id>-spl77-land" || fail "14. step 3: $(grep -E '^3\. ' "$BF")"
 
 echo "spl-review-go-lander: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

@@ -1830,6 +1830,12 @@ dispatcher wrote a `*-land.md` brief and queued it by hand.
   the brief went straight to the push (2026-12-24, n = 1: a lander started a
   master push out of turn, stopped before the git push). The brief says it;
   no code blocks the push.
+- **The lander's branch (SPL-9654).** The brief names a LOCAL branch
+  `<your-id>-spl<n>-land`: the pre-push hook reads who pushes from the start
+  of the local name (`dga_who`). A local `review/<your-id>-...` was read as
+  the box user and refused at the end of the whole gate (2026-12-26, 4
+  landers, one round each). `review/<your-id>-spl<n>-land` is only the remote
+  name, for a head pushed for comparison.
 - **The lander's discussion (SPL-8939).** The brief's `Discussion:` line
   and the ask's `ASK_DISCUSSION` are the first of: the author brief's
   `Discussion:`, the reviewer brief's `Discussion:` or `Ask-Topic:`, the

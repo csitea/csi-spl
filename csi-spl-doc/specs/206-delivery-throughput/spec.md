@@ -2214,7 +2214,8 @@ rebase or takeover row (a slug word `land`, `reland`, `re-land`, `rebase` or
 slug. Such a row takes the best effective priority of its waiters, never
 better than 2 (a priority-1 waiter's prerequisite is already exempt from the
 PRIO-01 hold, section 2.13, and the set of priority-1 rows stays the
-owner's), with `priority_source=inherited:<waiter ask id>`; a chain passes it
+owner's; since SPL-9674 the box, not the hub, counts such a prerequisite as 1:
+spec 150 section 3.4.1), with `priority_source=inherited:<waiter ask id>`; a chain passes it
 on. `blocks` is the number of its waiters (the list's JSON); `do_spl_spawn_queue`
 prints it in the PRIO cell, `2 blocks: 1`. Unchanged: the PRIO-01 barrier,
 the work-window hold, box room and the pick rules, and the launch gap. A

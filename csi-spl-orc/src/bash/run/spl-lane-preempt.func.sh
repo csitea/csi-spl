@@ -13,7 +13,10 @@
 # @description     human hold (.human-hold, do_spl_wd_hold), a lane mid-push or
 # @description     mid pre-push gate (ROTATE_LANE_GATE_RE), a lane whose work
 # @description     was ACCEPTED, and a lane on another box (its hold, gate and
-# @description     ACCEPTED are read on its own box only)
+# @description     ACCEPTED are read on its own box only); a lane whose issue
+# @description     or slug a priority 1 row waits on, directly or through a chain
+# @description     of After: lines, counts as priority 1 while it waits (SPL-9674,
+# @description     owner msg 5eeda7af). The queue not read: nothing is picked
 # @description   order (SPL-9674; owner HUM-10, t1 6d00fb7f, msgs 0fdfadef and
 # @description     a7adc444, replaces Q8 = A): the lowest priority first, 5 -> 4
 # @description     -> 3 -> 2; within one priority a worker before a review seat (a
@@ -76,6 +79,10 @@ do_spl_lane_preempt() {
   local loads tries=0 id
   lanes="$(spl_lane_preempt_lanes)" || return 1
   facts="$(spl_lane_preempt_facts "$lanes")"
+  facts="$(spl_lane_preempt_waited "$lanes" "$facts")" ||
+    { do_log "WARN prio-1 preemption: the queue was not read, so a lane a priority 1 ask waits on cannot be told: nothing is paused for ask ${ask:0:8}"; return 1; }
+  jq -r --argjson f "$facts" '.[] | select(.state == "live") | $f[.agent_id].waited // empty | "INFO prio-1 preemption: " + .' <<<"$lanes" |
+    while IFS= read -r id; do do_log "$id"; done
   loads="$(spl_lane_preempt_loads)"
   while pick="$(spl_lane_preempt_pick "$lanes" "$facts" "$box" "$loads")"; [[ -n "$pick" ]]; do
     if [[ "${DRY_RUN:-1}" == 1 ]]; then
@@ -301,6 +308,7 @@ spl_lane_preempt_op() {  # METHOD PATH BODY
 # B16c. The queue rows (spl_spawn_q_rows, the placer's read), else 1.
 spl_lane_preempt_queue() {
   declare -F spl_spawn_q_rows >/dev/null || return 1
+  [[ -n "${LANE_FLEET:-}" ]] || ! declare -F spl_spawn_q_init >/dev/null || spl_spawn_q_init >&2 || return 1
   spl_spawn_q_rows
 }
 
@@ -365,6 +373,47 @@ spl_lane_preempt_facts() {  # LANES
     st="$(jq -r '.state // ""' "$SPOOL_ROOT/$id/heartbeat.json" 2>/dev/null || true)"
     jq -n -c --arg i "$id" --arg w "$why" --arg s "$st" '{($i): {protect: $w, idle: ($s == "idle")}}'
   done < <(jq -r --arg b "$here" '.[] | select(.state == "live" and .agent_box == $b) | .agent_id' <<<"$1") | jq -s -c 'add // {}'
+}
+
+# FACTS with each unprotected lane below priority 1 that a priority 1 row waits
+# on protected (SPL-9674; owner HUM-10, t1 6d00fb7f, msg 5eeda7af): one of its
+# issues, or its slug, is an After: target of such a row or of its chain, or it
+# is a review, takeover, rewrite or LAND lane of a target slug's issue
+# (spl_spawn_q_p1_links). waited = the log line. 1 = the queue was not read.
+spl_lane_preempt_waited() {  # LANES FACTS
+  local rows links slugs
+  rows="$(spl_lane_preempt_queue)" || return 1
+  declare -F spl_spawn_q_p1_links >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-queue.func.sh"
+  links="$(spl_spawn_q_p1_links "$rows" lanes | jq -R -s -c '[split("\n")[] | split("\t") | select(length == 3)]')"
+  [[ "$links" != "[]" ]] || { printf '%s\n' "$2"; return 0; }
+  spl_spawn_q_place_load
+  slugs="$(spl_lane_preempt_slugs "$2")"
+  jq -c --argjson f "$2" --argjson l "$links" --argjson g "$slugs" "$(spl_lane_preempt_jq) $(spl_spawn_place_review_row_jq)"'
+    reduce (.[] | select(.state == "live" and lprio >= 2)) as $n ($f;
+      ($n.agent_id) as $i | ($g[$i] // "") as $s
+      | ([$n.origin_issue.key, ($n.issues // [])[].key] | map(select(. != null and . != ""))) as $k
+      | (($n | review) or (($n.scope // "") | test("^LAND ")) or ({placement: $s} | revrow or rewriterow)) as $r
+      | (first($l[] | select((.[0] == "key" and (.[1] as $t | $k | index($t) != null)) or (.[0] == "slug" and .[1] == $s and $s != "")
+          or (.[0] == "rev" and $r and (.[1] as $t | $k | index($t) != null)))) // null) as $m
+      | if $m == null or .[$i] == null or (.[$i].protect // "") != "" then . else
+          .[$i].protect = "priority 1 ask \($m[2][0:8]) waits on it"
+          | .[$i].waited = "\($i)@\($n.agent_box) (priority \($n | lprio)) is protected, it counts as 1: priority 1 ask \($m[2][0:8]) waits on \($m[1])" end)' <<<"$1"
+}
+
+# {<id>: <slug>} of the lanes of FACTS (this box's), the hand pin left out: the
+# lane's worktree (registry.tsv) is on branch <id>-<slug>; a rotated lane
+# (<id>-rotate[-N]) has the slug it was placed on (.place.slugs). The hub's
+# lane view has no branch, and its scope is free text.
+spl_lane_preempt_slugs() {  # FACTS
+  local id wt s
+  while IFS= read -r id; do
+    wt="$(awk -F'\t' -v i="$id" '$1 == i { w = $4 } END { print w }' "$SPOOL_ROOT/registry.tsv" 2>/dev/null)"
+    s="$([[ -d "$wt" ]] && git -c safe.directory='*' -C "$wt" symbolic-ref -q --short HEAD 2>/dev/null)"
+    s="${s#"$id"-}"
+    [[ ! "$s" =~ ^rotate(-[0-9]+)?$ ]] || s="$(awk -F'\t' -v i="$id" -v b="$(spl_lane_preempt_here)" '$2 == i || $2 == i "@" b { s = $1 } END { print s }' "$(spool_asks_dir 2>/dev/null)/.place.slugs" 2>/dev/null)"
+    spl_spawn_place_pin_r "$s"
+    printf '%s\t%s\n' "$id" "$PIN_SLUG"
+  done < <(jq -r 'keys[]' <<<"$1") | jq -R -s -c '[split("\n")[] | split("\t") | select(length == 2 and .[1] != "") | {key: .[0], value: .[1]}] | from_entries'
 }
 
 # "resumed N min ago" while the lane's <spool root>/<id>/lifetime/resumed

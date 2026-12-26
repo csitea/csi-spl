@@ -10,12 +10,17 @@ process, so a corpus of 10^5 commands takes seconds, not hours.
       "<file>|<answer>" per payload file: the hook's own extractor, with the
       hook's bash around it ($(cat) and $( ) drop NULs and trailing newlines):
       NONE, CMD:<command>, or unreadable. Newlines in an answer print as \\n.
+  py-batch.py classes <binary>
+      this Python's \\w, \\s and isdigit() against the binary's, one probe command
+      per code point but NUL and the surrogates; rc 1 on a difference.
 """
 
 import contextlib
 import io
+import re
 import subprocess
 import sys
+import unicodedata
 
 
 def verdicts(lib):
@@ -86,9 +91,36 @@ def payloads(hook, files):
         )
 
 
+# By Unicode version, what a newer Python adds to 3.11's \w and isdigit() and the
+# binary refuses to follow. An unlisted version is red: measure it, add its row.
+ADDED = {"14.0": (0, 0), "15.0": (4388, 20), "15.1": (5010, 20), "16.0": (9392, 100)}
+
+
+def classes(binary):
+    word, digit = ADDED.get(unicodedata.unidata_version[:4], (-1, -1))
+    chars = [chr(i) for i in range(1, 0x110000) if not 0xD800 <= i < 0xE000]
+    bad = 0
+    for name, probe, refused, extra in (
+        ("word", "\"git push%s '", re.compile(r"\W").match, word),
+        ("space", "x%sSPL_PREPUSH_OVERRIDE=1 '", re.compile(r"[\s;&|(`]").match, 0),
+        ("digit", "git -C '1%s' >x push -f", lambda c: not c.isdigit(), digit),
+    ):
+        cmds = "".join(probe % c + "\0" for c in chars).encode()
+        out = subprocess.check_output([binary, "batch"], input=cmds)
+        got = [ln[:1] == b"2" for ln in out.splitlines()]
+        pairs = [(bool(refused(c)), g) for c, g in zip(chars, got)]
+        n = (len(got), pairs.count((True, False)), pairs.count((False, True)))
+        ok = n == (len(chars), 0, extra)
+        bad += not ok
+        print("ok" if ok else "DIFFERS", name, "(asked, wrongly allowed, extra)", n)
+    return bad > 0
+
+
 def main():
     if sys.argv[1] == "verdicts":
         verdicts(sys.argv[2])
+    elif sys.argv[1] == "classes":
+        sys.exit(classes(sys.argv[2]))
     else:
         payloads(sys.argv[2], sys.argv[3:])
 

@@ -14,7 +14,7 @@
 #      soup and struct corpora (PARITY_N each, default 20000, fixed seed),
 #      Python's verdict and reason vs Rust's, every line identical; and
 #      PARITY_PAYLOADS (default 300) generated hook payloads, the hook's own
-#      extractor vs `spl-cmd-guard hook`
+#      extractor vs `spl-cmd-guard hook`; and the class of every code point
 #   4. the edges, through the hook with SPL_CMD_GUARD_IMPL=rust, in each of the
 #      four harness shapes: a payload of exactly 1 MiB, one byte more (exit 4,
 #      Python judges), empty, cut short and not UTF-8 ones
@@ -100,6 +100,7 @@ mkdir -p "$T/pl"; python3 "$P/corpus-gen.py" payload "$SEED" "$NP" "$T/pl"
 d="$(pdiffer "$B")"
 [ "$d" = 0 ] && pass "differential payloads: $NP payloads read the same (NONE / CMD / unreadable)" ||
   fail "differential payloads: $d of $NP differ"
+o="$(python3 "$P/py-batch.py" classes "$B")" && pass "code points: ${o//$'\n'/; }" || fail "code points: ${o//$'\n'/; }"
 
 # 4. the edges
 # edge HARNESS KIND FILE: one payload; full / over hold a force push, padded
@@ -147,6 +148,8 @@ EOF
 chmod +x "$T/flip" "$T/misread"
 d="$(differ "$T/flip" "$T/cases.bin")"
 [ "$d" = 1 ] && pass "RED control: one flipped verdict is caught (1 differs)" || fail "RED control flip: $d differ"
+o="$(python3 "$P/py-batch.py" classes "$T/flip")"; d="$(grep -c '^DIFFERS' <<<"$o")"
+[ "$d" = 3 ] && pass "RED control: one flipped code point is caught in each class" || fail "RED control code points: $o"
 d="$(pdiffer "$T/misread")"
 [ "$d" -gt 0 ] && pass "RED control: a misread payload is caught ($d differ)" || fail "RED control misread: $d differ"
 

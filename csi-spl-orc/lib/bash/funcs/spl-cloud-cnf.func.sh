@@ -849,14 +849,16 @@ spl_sql_proxy_stop() {
 
 # spl_pg_env <dsn> <cmd> [args] -> runs <cmd> with the DSN's login in PG* env
 # vars (PGUSER, PGPASSWORD, PGHOST, PGPORT, PGDATABASE), so a password never
-# sits in a psql argv that `ps` shows. For the local proxy DSN of spl_proxy_dsn.
+# sits in an argv that `ps` shows: not psql's, and not python3's, which gets the
+# DSN in the environment of its one call (never on stdin: that is <cmd>'s). For
+# the local proxy DSN of spl_proxy_dsn.
 spl_pg_env() {
   local parts
-  parts="$(python3 -c '
-import sys, urllib.parse as u
-p = u.urlsplit(sys.argv[1])
+  parts="$(SPL_PG_DSN_IN="$1" python3 -c '
+import os, urllib.parse as u
+p = u.urlsplit(os.environ["SPL_PG_DSN_IN"])
 print("\n".join([u.unquote(p.username or ""), u.unquote(p.password or ""), p.hostname or "", str(p.port or 5432), p.path.lstrip("/")]))
-' "$1")" || return 1
+')" || return 1
   shift
   local -a f
   mapfile -t f <<<"$parts"

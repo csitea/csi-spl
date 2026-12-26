@@ -59,7 +59,7 @@ Exit codes of `spl-cmd-guard hook` (SPL-9601):
 
 | Test | Runs in | Proves |
 |---|---|---|
-| `cargo test` (21 unit tests) | CI `rust-suite` | lexer, JSON, extractor, matcher pieces |
+| `cargo test` (22 unit tests) | CI `rust-suite` | lexer, JSON, extractor, matcher pieces |
 | `csi-spl-orc/src/bash/tests/force-push-guard-hook-impl.tst.sh` | orc suite (stub binaries, no Rust) | the three modes, the impl file, every fallback of 6.3 row 3, the shadow log; RED control: a planted Rust allow is logged `match=0` |
 | `csi-spl-orc/src/bash/tests/spl-cmd-guard-mode.tst.sh` | orc suite (stub binary) | `do_spl_cmd_guard_mode`: dry run, install with `--self-test` and `.bak`, py rollback, refusals |
 | `csi-spl-orc/src/rust/spl-cmd-guard/parity/parity.sh` | CI `rust-suite` (real binary) | `force-push-guard.tst.sh` asked of the binary; `kill-target-guard.tst.sh`, `heredoc-collision-guard.tst.sh`, `test-y13-force-push-guard.sh` through the hook in `rust` and `shadow` (every shadow line `match=1`); the differential below; payloads of exactly 1 MiB, one byte more, empty, cut short and not UTF-8, in each harness shape; RED controls: one flipped verdict and one misread payload are each caught |
@@ -78,12 +78,14 @@ the Python library (loaded in one process) and `spl-cmd-guard batch`:
 | one-off: soup 300,000 + struct 200,000 | 500,000 | 191,442 | 0 | measured once, 2026-11-13 |
 | one-off: payloads | 3,000 | - | 0 | measured once, 2026-11-13 |
 
-Known gap, to close in `pytext::is_word` before the hook asks `heredoc.rs`: 1,442
-marks and symbols (Unicode Mn, Mc, So) are word characters in Rust, not in Python's
-`\w`; one right before `<<` or in an end word can allow what Python refuses.
-
 Every refusal reason of the matcher occurs in the generated corpora except
 "the command nests too deep", which a unit test covers.
+
+`parity.sh` also asks the binary about every code point but NUL and the
+surrogates (SPL-9601). `\s` equals Python's; `\w` and `str.isdigit()` are those
+of Python 3.11 (Unicode 14), the oldest Python of the boxes, held by two range
+tables in `src/pytext.rs`. Newer Pythons only add characters (measured to
+3.14); the binary does not count those, and the test wants exactly that many.
 
 `parity.sh` takes 51 s on the desk box (`PARITY_N`, `PARITY_PAYLOADS` scale it).
 

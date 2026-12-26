@@ -10,7 +10,10 @@
 # @description origin/review/* branch that gives the pass (_ppd_gives), or the
 # @description trailer `Diff-cap-waiver: <full msg uuid>` names a message on
 # @description the prd hub of the one human in env.prepush.diff_cap_waiver_from
-# @description (the base's cnf) that says "diff cap" and an issue key of the push.
+# @description (the base's cnf) that says "diff cap" and an issue key of the push,
+# @description or a green run of CI workflow 10 covers the change (_ppd_ci,
+# @description SPL-9600). A review push over it is a WARN: CI runs on the branch.
+# @param PRE_PUSH_REF (optional) - review = over the limit is a WARN; else it needs a pass
 # @param PRE_PUSH_BASE (optional) - the push base, default origin/master
 # @param PRE_PUSH_DIFF_CAP_WAIVER (optional) - the waiver's msg uuid, in place of the trailer
 # @example ./run -a do_check_pre_push_diff_cap
@@ -96,11 +99,11 @@ _ppd_gives() {  # <tree> <base> <ref>
 # rc 0 when <mb>..HEAD holds no merge and each commit is a revert or is, as
 # the same patch, on an origin/review/* branch that gives the pass
 _ppd_reviewed() {  # <tree> <merge-base> <base>
-  local t="$1" c id ref have ok; local -a files; local -A gives=()
+  local t="$1" c id ref have ok; local -a files; local -A gives=(); _PPD_HAVE=""
   [[ -z "$(git -C "$t" rev-list --merges "$2..HEAD")" ]] || return 1
   timeout 120 git -C "$t" fetch -q origin '+refs/heads/review/*:refs/remotes/origin/review/*' 2>/dev/null || _PPD_LOCAL=1
   mapfile -d '' -t files < <(git -C "$t" diff --name-only --no-renames -z "$2" HEAD)
-  have="$(_ppd_pids "$t" --full-diff --remotes='origin/review/*' --not "$2" -- "${files[@]/#/:(top,literal)}")"
+  have="$(_ppd_pids "$t" --full-diff --remotes='origin/review/*' --not "$2" -- "${files[@]/#/:(top,literal)}")"; _PPD_HAVE="$have"
   while read -r c; do
     _ppd_is_revert "$t" "$c" && continue
     id="$(_ppd_pids "$t" -1 "$c" | cut -d' ' -f1)"; ok=0
@@ -114,8 +117,76 @@ _ppd_reviewed() {  # <tree> <merge-base> <base>
   done < <(git -C "$t" rev-list "$2..HEAD")
 }
 
+# "<part of ci-doc-only.sh>|<start of a job name>" per whole test set of CI
+_PPD_SETS='hub|hub: gofmt
+hub|hub: Postgres gate
+hub|hub: live tests
+wui|wui: unit tests
+wui|wui: browser e2e
+iac|iac: tfvars
+orc|orc: hermetic action
+orc|orc: feature
+orc|orc: delivery-graph
+orc|rust: spl-cmd-guard
+cnf|cnf: conf-validator'
+
+# rc 0 when <sha> is HEAD or holds exactly the push's commits, as the same patches
+_ppd_same() {  # <tree> <base> <merge-base> <sha>
+  local t="$1" mb ids
+  [[ "$4" != "$(git -C "$t" rev-parse HEAD)" ]] || return 0
+  git -C "$t" cat-file -e "$4^{commit}" 2>/dev/null || timeout 60 git -C "$t" fetch -q origin "$4" 2>/dev/null || return 1
+  mb="$(git -C "$t" merge-base "$2" "$4" 2>/dev/null)" && [[ -z "$(git -C "$t" rev-list --merges HEAD "$4" --not "$3" "$mb")" ]] || return 1
+  ids="$(_ppd_pids "$t" "$3..HEAD" | cut -d' ' -f1 | sort)"
+  [[ -n "$ids" && "$ids" == "$(_ppd_pids "$t" "$mb..$4" | cut -d' ' -f1 | sort)" ]]
+}
+
+# "<started> <run id> <status> <conclusion> <sha>" per run of workflow 10; rc 1 = GitHub not reached
+_ppd_runs() {  # <tree> <head_sha=<sha> | branch=<name>>
+  (cd "$1" && timeout 60 gh api -X GET 'repos/{owner}/{repo}/actions/workflows/10_ci-quality.yml/runs' -f "$2" -f per_page=100 \
+    --jq '.workflow_runs[] | "\(.run_started_at) \(.id) \(.status) \(.conclusion // "-") \(.head_sha)"' 2>/dev/null)
+}
+
+# rc 0 when the run was green and ran each whole test set of the parts the push
+# touches, by the rule do_spl_review_line_check reads a run with; else the reason
+_ppd_ran() {  # <tree> <merge-base> <run id> <sha>
+  local orc parts json part set job out
+  orc="$(cd "${BASH_SOURCE[0]%/*}/../../../../csi-spl-orc/src/bash" && pwd)" && . "$orc/run/spl-review-line-check.func.sh" || { echo "no CI reader in this tree"; return 1; }
+  parts="$(cd "$1" && env -u CI_PARTS_BY_TYPE -u CI_WUI_EXTERNAL bash "$orc/scripts/ci-doc-only.sh" "$2" HEAD 2>/dev/null)"
+  [[ "$parts" == parts=* && "$parts" != parts=all ]] || parts="parts=cnf hub iac orc wui"
+  json="$(cd "$1" && timeout 60 gh run view "$3" --json headSha,status,conclusion,jobs 2>/dev/null)" || { echo "GitHub not reached"; return 1; }
+  while IFS='|' read -r part set; do
+    [[ " ${parts#parts=} " == *" $part "* ]] || continue
+    job="$(jq -r --arg s "$set" '[.jobs[] | select(.name | startswith($s)) | .databaseId][0] // empty' <<<"$json")"
+    [[ -n "$job" ]] || { echo "CI run $3 skipped '$set', which this change needs"; return 1; }
+    out="$(jq -r --arg sha "$4" --argjson job "$job" --arg suites "$_SPL_RLC_CI_SUITES" "$_SPL_RLC_CI_JQ" <<<"$json")"
+    [[ "$out" == "OK "* ]] || { echo "CI run $3: ${out:-cannot be read}"; return 1; }
+  done <<<"$_PPD_SETS"
+}
+
+# One line; rc 0 only when the newest finished run on the change is green. The
+# runs: on HEAD, and of each review branch whose head is HEAD's own patch.
+_ppd_ci() (  # <tree> <merge-base> <base>
+  t="$1" open="" other="" seen=" "
+  id="$(_ppd_pids "$t" -1 HEAD | cut -d' ' -f1)"
+  runs="$({ echo "head_sha=$(git -C "$t" rev-parse HEAD)"
+    awk -v id="$id" '$1 == id { print $2 }' <<<"$_PPD_HAVE" | while read -r sha; do
+      git -C "$t" for-each-ref --points-at "$sha" --format='branch=%(refname:lstrip=3)' refs/remotes/origin/review; done | sort -u
+  } | while read -r q; do _ppd_runs "$t" "$q" </dev/null || echo DOWN; done)"
+  [[ "$runs" != *DOWN* ]] || { echo "GitHub not reached"; return 1; }
+  while read -r _ id st end sha; do
+    [[ -n "$id" && "$seen" != *" $id "* ]] || continue
+    seen+="$id "
+    _ppd_same "$t" "$3" "$2" "$sha" || { other=" (run $id is on other commits)"; continue; }
+    [[ "$st" == completed ]] || { open="${open:-$id}"; continue; }
+    [[ "$end" == success ]] || { echo "CI run $id is $end"; return 1; }
+    _ppd_ran "$t" "$2" "$id" "$sha" && echo "CI run $id is green on ${sha:0:12}"; return
+  done < <(sort -r <<<"$runs")
+  [[ -z "$open" ]] && echo "no CI run on this change$other" || echo "CI run $open is not finished"
+  return 1
+)
+
 _pp_part_diff_cap() {  # <tree>
-  local t="$1" base="${PRE_PUSH_BASE:-origin/master}" mb cap n why; _PPD_LOCAL=""
+  local t="$1" base="${PRE_PUSH_BASE:-origin/master}" mb cap n why ci run; _PPD_LOCAL=""
   mb="$(git -C "$t" merge-base "$base" HEAD 2>/dev/null)" || { echo "diff-cap: WARN no merge base with '$base' -- nothing to count"; return 0; }
   cap="$(_ppd_cap "$t" "$base")" || { echo "diff-cap: FAIL env.prepush.diff_cap_lines of $base is not a whole number"; return 1; }
   ((cap > 0)) || { echo "diff-cap: PASS no limit on $base"; return 0; }
@@ -126,7 +197,10 @@ _pp_part_diff_cap() {  # <tree>
     echo "diff-cap: WARN $n changed lines, limit $cap: passed on the local origin/review/* (origin not reached)"; return 0
   fi
   why="$(_ppd_waiver "$t" "$mb" HEAD "$base" "${PRE_PUSH_DIFF_CAP_WAIVER:-}")" && { echo "diff-cap: PASS $n changed lines, limit $cap: $why"; return 0; }
-  echo "diff-cap: FAIL $n changed lines, limit $cap, $why${_PPD_LOCAL:+ (origin not reached, local origin/review/* read)}. Split: push the first part that can land alone as its own review branch, the rest as its own job after it; or ask the owner for a message that says 'diff cap' and the issue key, and add the trailer 'Diff-cap-waiver: <its full uuid>'"
+  run="gh workflow run 10_ci-quality.yml --ref review/<branch> -f runner='\"ubuntu-latest\"'"
+  [[ "${PRE_PUSH_REF:-}" != review ]] || { echo "diff-cap: WARN $n changed lines, limit $cap, $why: lands only with a green CI run on this change; start it: $run"; return 0; }
+  ci="$(_ppd_ci "$t" "$mb" "$base")" && { echo "diff-cap: PASS $n changed lines, limit $cap: $ci"; return 0; }
+  echo "diff-cap: FAIL $n changed lines, limit $cap, $why, $ci${_PPD_LOCAL:+ (origin not reached, local origin/review/* read)}. Push it to a review branch and start the run: $run; or split: push the first part that can land alone as its own review branch, the rest as its own job after it; or ask the owner for a message that says 'diff cap' and the issue key, and add the trailer 'Diff-cap-waiver: <its full uuid>'"
   return 1
 }
 

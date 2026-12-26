@@ -6,6 +6,7 @@
 #   3. what counts   4. the limit of the base only; none or 0 = off, malformed
 #   = FAIL   5. reverts   6. the pass of whole review branches   7. edge cases
 #   8. the owner's waiver, against a stub hub and the base's diff_cap_waiver_from
+#   9. a green CI run on the change, against a stub gh (SPL-9600)
 #------------------------------------------------------------------------------
 set -uo pipefail
 unset "${!GIT_@}" "${!PRE_PUSH_@}" 2>/dev/null || true
@@ -35,7 +36,17 @@ id="$(grep -oE '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' <<<"$SQL")"; [[ -e "$
 IFS='|' read -r who how body <"$HUB/$id"; [[ -n "$how" && "$SQL" == *"$how"* ]] && exit 0
 echo " DCW|$who|$(base64 -w0 <<<"$body")"
 SH
-chmod +x "$R/csi-spl-orc/run"
+# the stub gh: $GHD/runs = "<started> <id> <status> <conclusion> <sha> <branch>", $GHD/<id> = its jobs; GH_DOWN=1 = no answer
+export GHD="$ROOT/gh"; mkdir -p "$GHD" "$ROOT/bin"; : >"$GHD/runs"; export PATH="$ROOT/bin:$PATH"
+cat >"$ROOT/bin/gh" <<'SH'
+#!/usr/bin/env bash
+echo "$*" >>"$GHD/calls"; [[ -z "${GH_DOWN:-}" ]] || exit 1
+if [[ "$1 $2" == "run view" ]]; then cat "$GHD/$3"; exit; fi
+[[ "$*" == "api -X GET repos/{owner}/{repo}/actions/workflows/10_ci-quality.yml/runs -f "* && "$9" == --jq ]] || exit 1
+jq -Rn --arg k "${6%%=*}" --arg v "${6#*=}" '{workflow_runs: [inputs | split(" ") | {run_started_at: .[0], id: .[1], status: .[2],
+  conclusion: (if .[3] == "-" then null else .[3] end), head_sha: .[4], head_branch: .[5]} | select((if $k == "branch" then .head_branch else .head_sha end) == $v)]}' <"$GHD/runs" | jq -r "${10}"
+SH
+chmod +x "$R/csi-spl-orc/run" "$ROOT/bin/gh"
 put old.sh 300 old; put ctx.sh 9; commit seed; g branch precap
 mkdir -p "$R/${CNF%/*}"; printf 'env:\n  prepush:\n    diff_cap_lines: 200\n    diff_cap_waiver_from: HUM-10\n' >"$R/$CNF"; commit cap; g push -q origin master
 
@@ -44,7 +55,7 @@ for t in fast full; do
   if [[ "$p" == *"arch diff-cap"* && " $_PP_REVIEW_PARTS_DEFAULT " == *" diff-cap "* ]]; then echo "PASS: 1 $t plan"; else echo "FAIL: 1 $t plan -- $p"; fails=$((fails + 1)); fi
 done
 fresh; put a.sh 200; commit a; want "2 200 lines" PASS "200 changed lines, limit 200"
-put a.sh 201; commit a; want "2 201 lines, with how to split" FAIL "201 changed lines, limit 200, no waiver. Split: "
+put a.sh 201; commit a; want "2 201 lines, with how to split" FAIL "201 changed lines, limit 200, no waiver, no CI run on this change. Push it to a review branch and start the run: gh workflow run 10_ci-quality.yml --ref "
 fresh; want "3 an empty diff" PASS "0 changed"
 fresh; g rm -q old.sh; commit del; want "3 a deletion counts" FAIL "300 changed"
 fresh; g mv old.sh new.sh; head -c 9000 /dev/urandom >"$R/b.bin"; commit mv; want "3 a pure rename and a binary file are 0" PASS "0 changed"
@@ -111,6 +122,37 @@ for v in "" null x HUM-; do
   g commit -qam "from $v"; g branch -f offb; put w.sh 201; commit "feat(iac, SPL-77): w"
   PRE_PUSH_BASE=offb w 1 "waiver_from '$v'" FAIL "no valid env.prepush.diff_cap_waiver_from"
 done
+
+# ci <id> <started> <status> <conclusion> <sha> [a job name to rename] [its new name]: a run with every part
+ci() {
+  echo "$2 $1 $3 $4 $5 ${BR:-review/ci}" >>"$GHD/runs"
+  printf '%s\n' "hub: gofmt" "hub: Postgres gate" "hub: live tests" "wui: unit tests" "wui: browser e2e 1/1" "iac: tfvars" "orc: hermetic action tests 1/2" \
+    "orc: hermetic action tests 2/2" "orc: feature tests 1/1" "orc: delivery-graph" "rust: spl-cmd-guard" "cnf: conf-validator" | sed "s/^${6:-none}/${7:-}/" \
+    | jq -Rn --arg s "$3" --arg c "$4" --arg h "$5" '{headSha: $h, status: $s, conclusion: $c, jobs: [inputs | {name: ., databaseId: input_line_number, status: $s, conclusion: $c}]}' >"$GHD/$1"
+}
+none() { : >"$GHD/runs"; }
+fresh; put csi-spl-iac/ci.sh 210; commit ci; ci="$(g rev-parse HEAD)"
+PRE_PUSH_REF=review want "9 a review push over the limit" WARN "210 changed lines, limit 200, no waiver: lands only with a green CI run on this change"
+PRE_PUSH_REF=master want "9 no run" FAIL "no CI run on this change"; PRE_PUSH_REF=other want "9 no run, another ref" FAIL "no CI run on this change"
+ci 11 T1 completed success "$ci"; PRE_PUSH_REF=master want "9 a green run on its sha" PASS "limit 200: CI run 11 is green on ${ci:0:12}"
+GH_DOWN=1 want "9 GitHub not reached" FAIL "GitHub not reached"
+ci 12 T2 completed failure "$ci"; want "9 a newer red run" FAIL "CI run 12 is failure"
+ci 13 T3 completed success "$ci"; want "9 a green run after a red one" PASS "CI run 13 is green"
+ci 14 T4 in_progress - "$ci"; want "9 a newer run still going: the newest finished one counts" PASS "CI run 13 is green"
+none; ci 14 T4 in_progress - "$ci"; want "9 only a run still going" FAIL "CI run 14 is not finished"
+none; ci 15 T5 completed cancelled "$ci"; want "9 a cancelled run" FAIL "CI run 15 is cancelled"
+none; ci 16 T6 completed success "$ci" "orc: hermetic" "orc: hermetic (mapped)"; want "9 a touched part ran only mapped files" FAIL "CI run 16 skipped 'orc: hermetic action'"
+none; ci 17 T7 completed success "$ci" "iac: tfvars" "x"; want "9 a touched part was skipped" FAIL "CI run 17 skipped 'iac: tfvars'"
+none; ci 18 T8 completed success "$ci" "wui: unit" "x"; want "9 an untouched part was skipped" PASS "CI run 18 is green"
+review ci; fresh; put base.sh 9; commit base; g push -q origin work:master; g cherry-pick "$ci" >/dev/null
+want "9 the same patches rebased" PASS "CI run 18 is green on ${ci:0:12}"
+g push -qf origin HEAD:review/ci; want "9 ... and pushed again: the old head's run counts" PASS "CI run 18 is green on ${ci:0:12}"
+put more.sh 1; commit more; want "9 one more commit" FAIL "no CI run on this change"
+review ci; want "9 one more commit, on the branch of the green run" FAIL "no CI run on this change (run 18 is on other commits)"
+fresh; put csi-spl-iac/ci.sh 211; commit other; review other; BR=review/other ci 19 T9 completed success "$ci"
+want "9 a run on another sha" FAIL "no CI run on this change (run 19 is on other commits)"
+: >"$GHD/calls"; fresh; put s.sh 200; commit s; want "9 within the limit" PASS "200 changed"
+if [[ -s "$GHD/calls" ]]; then echo "FAIL: 9 within the limit GitHub is not asked"; fails=$((fails + 1)); else echo "PASS: 9 within the limit GitHub is not asked"; fi
 
 fresh; g checkout -q --orphan lone; commit lone; want "7 no merge base" WARN "no merge base"
 git clone -q --depth 1 --single-branch "file://$ROOT/o" "$ROOT/s"; put "../s/a.sh" 201; git -C "$ROOT/s" add -A; git -C "$ROOT/s" commit -qm s

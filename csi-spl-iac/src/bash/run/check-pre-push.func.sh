@@ -703,6 +703,8 @@ _pp_tree_key() {  # <tree> <tier> <parts> <base>
   # the pass
   [[ " $parts " == *" wui-lang-review "* || " $parts " == *" hygiene "* ]] \
     && ids+=" msgs=$(git -C "$tree" log --format=%B "$base..HEAD" 2>/dev/null | sha1sum | cut -c1-40)"
+  # a review pass never stands for a land: diff-cap only warns there (SPL-9600)
+  [[ "${_PP_REF:-}" == review ]] && ids+=" ref=review"
   printf '%s' "tree-pass v$_PP_CACHE_V gate=$(_pp_gate_id) tree=$t tier=$tier base=$mb parts=$parts $ids" \
     | sha1sum | cut -c1-40
 }

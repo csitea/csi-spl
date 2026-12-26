@@ -188,6 +188,13 @@ Numbering: `do_spl_numbered_id_check` (`NUMBERED_ID_CMD=next NUMBERED_ID_KIND=sp
   - A waiver in a commit of a review branch counts for its lander: a branch over the limit with a valid waiver gives the pass, still only when the push carries the whole branch.
   - The switch holds no work that was open: a review branch whose merge-base predates the limit gives the pass.
   - Left open, by the rule: a waiver names an issue, not a size or a sha, so it covers every commit of the push that carries its trailer, and a later push of the same issue may name it again.
+- **Changed: a bigger change may land on a green CI run** (SPL-9600, lane c-158). Owner HUM-10, t1 3830d600, msg `ec549b7f-0b26-4fe1-ab32-eea3e18ea2db` (2026-12-26): *"We need to modify the rule to allow bigger changes, if the tests pass and if the CICD is green"*. There is no upper limit; the reviews and the waiver stay as they are, and at or under the limit nothing changes and GitHub is not asked.
+  - A review push over the limit is a WARN: CI cannot run before the branch is there. Any other push over it (`PRE_PUSH_REF` master or other) needs a revert, a whole review branch, the waiver or the CI run.
+  - The CI run: the newest finished `10_ci-quality.yml` run whose head is the pushed head, or a head of a review branch that holds exactly the push's commits, as the same patches, on another base. A rebase alone needs no new run, also when the rebased branch was pushed again; one more commit does. The runs are ordered by the start of their newest attempt.
+  - It counts only when it is green and ran every whole test set of the parts the push touches (`ci-doc-only.sh`, merge-base..HEAD). A skipped set and a mapped one (a run with `express_base`) refuse. The verdict of each set is read by the rule of `do_spl_review_line_check`.
+  - Refused, with the reason and the command that starts a run: no run, one still going, red, cancelled, on other commits, a skipped set, GitHub not reached.
+  - A review run's whole-tree pass record no longer stands for a land: a docs-only change has the same parts on both, so the land would have skipped this check.
+  - Left open, by the rule: a push that edits workflow 10 or the test files is judged by the run of its own edit; the review reads that. A land train with a change over the limit does not pass on that change's run, since the push holds more than its commits: land it alone.
 
 ### 3.2 Part 9: Fixed 5-line author summary incl. blast radius, checked before the R7 seat
 

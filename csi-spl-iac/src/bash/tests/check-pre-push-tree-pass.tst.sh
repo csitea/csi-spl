@@ -29,6 +29,8 @@
 #     7. PRE_PUSH_NO_CACHE=1 -> runs
 #     8. the knobs never reach a part's processes (the iac suite runs this gate
 #        in its own tests), and the record defaults to beside PRE_PUSH_CACHE
+#     9. a review pass (diff-cap only warns there, SPL-9600) never stands for a
+#        land of the same tree; a pass of any other ref does
 #------------------------------------------------------------------------------
 set -uo pipefail
 unset PRE_PUSH_NO_CACHE PRE_PUSH_MODE PRE_PUSH_SKIP_PASSED PRE_PUSH_ONLY PRE_PUSH_LINT PRE_PUSH_LINT_ONLY PRE_PUSH_CROSS PRE_PUSH_E2E PRE_PUSH_FEATURES 2>/dev/null || true  # SPL-5063: the caller's gate switches must not change these verdicts; a case sets its own
@@ -208,6 +210,16 @@ eq "8. a part's child sees neither PRE_PUSH_SKIP_PASSED nor PRE_PUSH_PASS" "unse
 [ -s "$ROOT/c8/pre-push.tree.pass" ] && [ ! -e "$ROOT/xdg8/csi-spl/pre-push.tree.pass" ] \
   && pass "8. the record defaults to beside PRE_PUSH_CACHE, not the user cache" \
   || fail "8. the record defaults to beside PRE_PUSH_CACHE" "$(find "$ROOT/c8" "$ROOT/xdg8" -type f 2>/dev/null)"
+
+# 9. a docs-only change over the diff cap: the same parts on a review and a land
+git -C "$R" checkout -q trunk; mkdir -p "$R/csi-spl-cnf/csi-spl" "$R/csi-spl-doc/doc"
+echo 'env: {prepush: {diff_cap_lines: 5}}' >"$R/csi-spl-cnf/csi-spl/all.env.yaml"; git -C "$R" add -A; git -C "$R" commit -qm cap
+git -C "$R" checkout -q -b docs; seq 9 >"$R/csi-spl-doc/doc/a.md"; git -C "$R" add -A; git -C "$R" commit -qm docs
+hook PRE_PUSH_REF=review; eq "9. a review over the cap passes, with a WARN" 0 "$?"
+hook PRE_PUSH_REF=review; eq "9. ... and vouches for the next review push" "0 yes" "$? $(skipped)"
+hook PRE_PUSH_REF=master; eq "9. ... but not for the land, which refuses" "1 no" "$? $(skipped)"
+seq 3 >"$R/csi-spl-doc/doc/a.md"; git -C "$R" commit -qam less
+hook PRE_PUSH_REF=other; hook PRE_PUSH_REF=master; eq "9. a pass of another ref still serves the land" "0 yes" "$? $(skipped)"
 
 echo "-- check-pre-push-tree-pass.tst.sh: $fails failed"
 [ "$fails" -eq 0 ]

@@ -4,17 +4,19 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/wire"
 )
 
-// No queue row without a live discussion and an issue (spec 153 3.44,
-// SPL-9351; owner HUM-10, t1 3830d600). The store refuses a row that lacks
-// either link; this file judges what it cannot see: whether the discussion is
-// one the hub holds, and not archived. Only a NEW queue row is judged so. One
-// that was there before the archive is never refused (its writer would retry
-// for ever): it is parked, as the archive parks it.
+// No queue row and no lane without a live discussion and an issue (spec 153
+// 3.44, SPL-9351; owner HUM-10, t1 3830d600). The store refuses a
+// row that lacks either link; this file judges what it cannot see: whether
+// the discussion is one the hub holds, and not archived. Only a NEW queue row
+// or lane is judged so. One that was there before the archive is never
+// refused (its writer would retry for ever): the queue row is parked, as the
+// archive parks it, and the lane keeps its row until it is closed.
 
 // askUnlinkedToken is the refusal of a queue row without its links: final, a
 // retry of the same call changes nothing.
@@ -118,4 +120,33 @@ func (s *Server) askQueuedAnswer(ctx context.Context, x *session, u store.AskUpd
 		s.o.Log.Warn().Err(err).Str("fleet", u.Fleet).Str("ask", a.AskID).Msg("fleet ask queue: not parked")
 	}
 	return s.askQueuePosition(ctx, x.tenant, u.Fleet, a)
+}
+
+// laneLinkGate refuses an open put of l that starts a lane on a discussion the
+// hub does not hold or that is archived. A done write, a box row and a role
+// seat pass, and so does a re-put of an open lane that stands on l's topic.
+// An unknown link is the store's refusal (ErrLaneUnlinked).
+func (s *Server) laneLinkGate(ctx context.Context, tenant string, l store.FleetLane) *issueErr {
+	if l.State == store.LaneDone || store.LaneIsNotLane(l) || l.Topic == store.LaneUnknown {
+		return nil
+	}
+	held, archived, err := s.topicLive(ctx, &laneScope{s: s, tenant: tenant, fleet: l.Fleet}, l.Topic)
+	why := topicNotLive(l.Topic, held, archived)
+	if err == nil && why != "" {
+		var rows []store.FleetLane
+		rows, err = s.o.Store.ListFleetLanes(ctx, tenant, l.Fleet, time.Time{})
+		if slices.ContainsFunc(rows, func(r store.FleetLane) bool {
+			return r.AgentID == l.AgentID && r.AgentBox == l.AgentBox && r.Topic == l.Topic && store.LaneOpen(r.State)
+		}) {
+			return nil
+		}
+	}
+	if err != nil {
+		s.o.Log.Error().Err(err).Str("tenant", tenant).Str("agent", l.AgentID).Msg("fleet lane put: discussion read")
+		return &issueErr{http.StatusInternalServerError, "internal", "lane map unavailable"}
+	}
+	if why != "" {
+		return &issueErr{http.StatusConflict, "lane_unlinked", "no lane without a live discussion: " + why}
+	}
+	return nil
 }

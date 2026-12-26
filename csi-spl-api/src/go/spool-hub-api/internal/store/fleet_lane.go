@@ -77,7 +77,8 @@ func LaneOpen(state string) bool { return state == LaneLive || state == LanePaus
 const LaneUnknown = "unknown"
 
 // ErrLaneUnlinked refuses a lane row without its discussion or its issue
-// (rdb 0264, spec 153 3.21).
+// (rdb 0264, spec 153 3.21), and an open one that names LaneUnknown for
+// either (spec 153 3.44).
 var ErrLaneUnlinked = errors.New("a lane row needs its discussion (topic) and its issue (issue_key)")
 
 // LaneRoleScope is the scope the role rotation writes for a seat, `role
@@ -107,7 +108,7 @@ func laneLinked(l FleetLane) (FleetLane, error) {
 		}
 		return l, nil
 	}
-	if l.Topic == "" || l.IssueKey == "" {
+	if l.Topic == "" || l.IssueKey == "" || (l.State != LaneDone && (l.Topic == LaneUnknown || l.IssueKey == LaneUnknown)) {
 		return l, ErrLaneUnlinked
 	}
 	return l, nil

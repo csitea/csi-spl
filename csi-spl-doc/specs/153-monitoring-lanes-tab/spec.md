@@ -3987,6 +3987,11 @@ parts; each adds its lines below.
   back at every tick: it is parked, `paused`, as the archive itself parks a
   queued row, and the unarchive puts it back. The archive is read after the
   write, so an archive in between is seen by one of the two.
+- **The lane put** of an open lane: `unknown` is no link (`bad_frame`, as an
+  empty one); a discussion the hub does not hold, or an archived one, is 409
+  `lane_unlinked`. The lane that already stands on that discussion may go on
+  writing its row, and every `done` write passes. A box row, a role seat
+  (001-003) and a rotation's row are no lanes and are not judged (C51).
 - **No endless retry.** The hub's refusal of a queue row for a missing link,
   409 `ask_unlinked`, is final. The placer ticks that put a claimed row back
   in line (`spl_spawn_q_requeue`) decline such a row once, with the reason;
@@ -3996,6 +4001,7 @@ parts; each adds its lines below.
 |---|---|---|---|---|
 | C238 | the queue op with no discussion, no issue, neither | 409 `ask_unlinked` naming it, the ask stays open; a linked one is queued; a message ask without links is acked and closed | `csi-spl-api/src/go/spool-hub-api/internal/hub/fleet_row_links_test.go` | without `askLinkGate` all are queued |
 | C239 | a claimed row put back after its discussion was archived; a new row on an unknown and on an archived discussion | `paused`, and the unarchive puts it back; 409 `ask_unlinked` | `csi-spl-api/src/go/spool-hub-api/internal/hub/fleet_row_links_test.go` | without `askQueuedAnswer` and `askTopicGate` they are queued |
+| C240 | an open lane put with `unknown`, an unknown, a non-id and an archived discussion | refused; the lane that was there, `done` writes, a role seat and a box row pass | `csi-spl-api/src/go/spool-hub-api/internal/hub/fleet_row_links_test.go` | without `laneLinkGate` and `laneLinked` all are stored |
 | C242 | a claimed row the hub refuses as `ask_unlinked` at a placer tick | `declined` once, not named by the next tick | `csi-spl-orc/src/bash/tests/spl-spawn-place-acked-row.tst.sh` | without `spl_spawn_q_requeue` it stays acked and is refused at every tick |
 
 ## 4. Cases

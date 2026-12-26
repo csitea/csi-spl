@@ -3,6 +3,7 @@ package hub_test
 import (
 	"context"
 	"crypto/ed25519"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -13,8 +14,8 @@ import (
 )
 
 // Spec 153 3.44 (SPL-9351; owner HUM-10, t1 3830d600): the hub keeps no queue
-// row without a live discussion and an issue. The boxes call
-// it through the real front end (action.Ask).
+// row and opens no lane without a live discussion and an issue. The boxes call
+// it through the real front end (action.Ask, action.Lane).
 
 // linkAsk puts an ask on disc and answers its id.
 func linkAsk(t *testing.T, b *box, disc string) string {
@@ -106,4 +107,41 @@ func linkOpBox(t *testing.T, e *env, op string) *box {
 	b := e.box(op, "box-b", "c-001")
 	e.pin(op, b)
 	return b
+}
+
+// C240: an open lane put is refused without a discussion or an issue
+// ("unknown" is none), and on a discussion the hub does not hold or that is
+// archived. TWINS: a role seat and a box row pass; a lane whose discussion is
+// archived under it still writes its row, live and done; a new lane there is
+// refused.
+func TestLanePutNeedsLiveLinks(t *testing.T) {
+	e, tid, task, _, home, _ := boxArchiveRig(t)
+	row := func(id, topic, issue, state string) string {
+		return fmt.Sprintf(`{"agent_id":%q,"agent_box":"box-b","topic":%q,"issue_key":%q,"state":%q}`, id, topic, issue, state)
+	}
+	put := func(name, r, want string) {
+		t.Helper()
+		_, err := lanePut(t, home, r)
+		if want == "" && err != nil {
+			t.Errorf("C240 %s: refused %v", name, err)
+		}
+		if want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("C240 %s: %v, want %q", name, err, want)
+		}
+	}
+	put("unknown issue", row("c-801", task, "unknown", "live"), "issue")
+	put("unknown discussion", row("c-801", "unknown", "SPL-1", "live"), "discussion")
+	put("not held", row("c-801", noTopicDisc, "SPL-1", "live"), "lane_unlinked")
+	put("a name, no id", row("c-801", "t-1", "SPL-1", "live"), "lane_unlinked")
+	put("linked", row("c-801", laneDisc2, "SPL-1", "live"), "")
+	put("role seat", row("c-001", "unknown", "unknown", "live"), "")
+	put("box row", row("BOX-0", "unknown", "unknown", "live"), "")
+	if _, err := e.st.SetArchived(context.Background(), tid, laneDisc2, "HUM-1", time.Now().UTC(), true); err != nil {
+		t.Fatal(err)
+	}
+	put("a new lane on an archived discussion", row("c-802", laneDisc2, "SPL-1", "live"), "is archived")
+	put("the lane that was there", row("c-801", laneDisc2, "SPL-1", "live"), "")
+	put("its done write", row("c-801", laneDisc2, "SPL-1", "done"), "")
+	put("a new start after done", row("c-801", laneDisc2, "SPL-1", "live"), "is archived")
+	put("an old row's done write", row("c-803", "unknown", "unknown", "done"), "")
 }

@@ -165,12 +165,13 @@ func TestFleetLanePutIssueKeyAndShortTopic(t *testing.T) {
 		{"5eed0153", one},
 		{"b3b3b3b3", one},
 		{"0bad0bad", one},
-		{"dispatch-5e7b15c9", "dispatch-5e7b15c9"}, // not a short id: as sent
+		{"dispatch-5e7b15c9", one}, // not a short id, and no discussion (3.44)
 		{one, one},
 	} {
 		got, err := lanePut(t, r.opBox, `{"agent_id":"c-902","agent_box":"`+box+`","topic":"`+c.topic+`","issue_key":"SPL-1","state":"live"}`)
-		if c.topic == "b3b3b3b3" || c.topic == "0bad0bad" {
-			if err == nil || !strings.Contains(err.Error(), "names no single discussion") {
+		if refusal := map[string]string{"b3b3b3b3": "names no single discussion", "0bad0bad": "names no single discussion",
+			"dispatch-5e7b15c9": "lane_unlinked"}[c.topic]; refusal != "" {
+			if err == nil || !strings.Contains(err.Error(), refusal) {
 				t.Errorf("C7b topic %q: stored %q (%v), want refused", c.topic, got.Topic, err)
 			}
 		} else if err != nil || got.Topic != c.want {

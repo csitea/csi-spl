@@ -31,7 +31,7 @@ func queueAskDisc(t *testing.T, r *wsLanesRig, topic, disc, summary, placement s
 		t.Fatalf("ask %s: %v", placement, err)
 	}
 	if _, err := r.e.st.UpdateFleetAsk(ctx, r.op, store.AskUpdate{Fleet: "main", AskID: id, Op: store.AskQueue,
-		By: "c-001@" + box, Placement: placement, Class: "bug"}, box, at.Add(time.Second)); err != nil {
+		By: "c-001@" + box, Placement: placement, Class: "bug", IssueKey: "SPL-1"}, box, at.Add(time.Second)); err != nil {
 		t.Fatalf("queue %s: %v", placement, err)
 	}
 }

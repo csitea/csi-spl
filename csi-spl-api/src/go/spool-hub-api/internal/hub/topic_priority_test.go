@@ -245,7 +245,7 @@ func queuePrioAsks(t *testing.T, e *env, tid string, q prioQueue) {
 			From: "c-002@box-b", Topic: a.topic, Discussion: a.disc, Summary: "SPAWN REQUEST " + a.class}, "box-b", at); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := e.st.UpdateFleetAsk(ctx, tid, store.AskUpdate{Fleet: "main", AskID: a.id, Op: store.AskQueue, By: "c-001@sat", Class: a.class}, "sat", at); err != nil {
+		if _, err := e.st.UpdateFleetAsk(ctx, tid, store.AskUpdate{Fleet: "main", AskID: a.id, Op: store.AskQueue, By: "c-001@sat", Class: a.class, IssueKey: "SPL-1"}, "sat", at); err != nil {
 			t.Fatal(err)
 		}
 	}

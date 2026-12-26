@@ -63,7 +63,7 @@ func (r *orderRig) queue(t *testing.T, class, disc string) string {
 		t.Fatal(err)
 	}
 	if _, err := r.e.st.UpdateFleetAsk(ctx, r.op, store.AskUpdate{Fleet: "main", AskID: id, Op: store.AskQueue,
-		By: "c-001@sat", Class: class}, "sat", at); err != nil {
+		By: "c-001@sat", Class: class, IssueKey: "SPL-1"}, "sat", at); err != nil {
 		t.Fatal(err)
 	}
 	return id

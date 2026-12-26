@@ -55,7 +55,7 @@ func TestFleetAskBriefPriority(t *testing.T) {
 					t.Fatal(err)
 				}
 				got, err := st.UpdateFleetAsk(ctx, tid, AskUpdate{Fleet: "main", AskID: ids[r.key], Op: AskQueue, By: "c-001@sat", Class: "bug",
-					BriefPriority: r.brief}, "sat", at)
+					BriefPriority: r.brief, IssueKey: "SPL-1"}, "sat", at)
 				if err != nil || got.BriefPriority != r.brief {
 					t.Fatalf("queue %s: brief priority %d, want %d: %v", r.key, got.BriefPriority, r.brief, err)
 				}

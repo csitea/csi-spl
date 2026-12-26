@@ -109,7 +109,7 @@ func TestBoxArchiveTakesAsksOutOfQueue(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, err := e.st.UpdateFleetAsk(ctx, op, store.AskUpdate{Fleet: "main", AskID: id, Op: store.AskQueue,
-			By: "c-001@box-b", Placement: "claude:c002-lane-" + id[:8], Class: "feature"}, "box-b", at); err != nil {
+			By: "c-001@box-b", Placement: "claude:c002-lane-" + id[:8], Class: "feature", IssueKey: "SPL-1"}, "box-b", at); err != nil {
 			t.Fatal(err)
 		}
 		return id

@@ -84,7 +84,7 @@ func seedAsk(t *testing.T, r *orderRig, id, role, disc string, at time.Time, ops
 		u := store.AskUpdate{Fleet: "main", AskID: id, Op: name, By: "c-001@sat"}
 		switch name {
 		case store.AskQueue:
-			u.Class = arg
+			u.Class, u.IssueKey = arg, "SPL-1"
 		case "done", "dead":
 			u.Reason = arg
 		}

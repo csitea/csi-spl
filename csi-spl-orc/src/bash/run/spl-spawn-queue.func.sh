@@ -16,7 +16,8 @@
 # @description it works for, 3 without one; spec 150 B9, "-" from a hub that
 # @description sends none; "<p> blocks: <n>" on a land, rebase, takeover or review-seat row
 # @description that n queued After: rows wait on, p their best priority it
-# @description inherits, never 1, SPL-8996), its CLASS (rdb 0195, SPL-1817; "+urgent" /
+# @description inherits, from the hub never 1, SPL-8996; a job a priority 1 row
+# @description waits on counts as 1 here, SPL-9674, below), its CLASS (rdb 0195, SPL-1817; "+urgent" /
 # @description "+bypass" when flagged, "+blocker" when its brief says
 # @description `Blocker: <why>`, SPL-7709), the ask, the sender, its age, how long
 # @description it has been in line, the placement and the summary; then one
@@ -46,6 +47,10 @@
 # @description (SPL-9515); it holds no row (SPL-9581: the owner withdrew that
 # @description rule). A review seat, takeover, rewrite or LAND row of such an
 # @description issue counts as priority 1: PRIO reads "1 (row: 3)".
+# @description A row a priority 1 row waits on (After:, directly or through a
+# @description chain) counts as priority 1 while it waits (SPL-9674): PRIO reads
+# @description "1 (row: 5)" and one COUNTS line says "<ask8> counts as 1: ask
+# @description <ask8> waits on it". Its stored priority is never written.
 # @description The order is the hub's (priority, then class, then time in
 # @description line: spec 150 3.4, poll Q5 A); the placer
 # @description may take a lower row to keep the bands (do_spl_spawn_place).
@@ -84,6 +89,7 @@ do_spl_spawn_queue() {
               + (.ask_id as $i | if $k | index($i) then "+blocker" else "" end)), .ask_id[0:8], .from,
              (.age_s | dur), (.wait_s | dur), (.placement // "" | if . == "" then "-" else . end),
              (.topic | cut(12)), (.summary | cut(70)) ] | @tsv)' <<<"$rows" | column -t -s $'\t' -c 1000
+  jq -r '.[] | select(.counts_by) | "COUNTS \(.ask_id[0:8]) counts as 1: ask \(.counts_by[0:8]) waits on it (its own priority: \(.row_priority // "none"), SPL-9674)"' <<<"$rows"
   spl_spawn_q_waits "$rows"
   [[ "${SPAWN_QUEUE_PAUSED:-1}" == 0 ]] || spl_spawn_q_paused "$rows"
   declare -F spl_spawn_q_afters >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-after.func.sh"
@@ -225,7 +231,8 @@ spl_spawn_q_rows() {
 # state (the claim judges an ask that is not queued too). SPL-9515: each row
 # carries p1_open ({discussions, issues}, null = not read), so every reader of
 # the rows judges on the same answer; and a row that counts as priority 1
-# (spl_spawn_q_p1_promote) reads priority 1, its own in row_priority.
+# (spl_spawn_q_p1_promote, then spl_spawn_q_p1_count: a job a priority 1 row
+# waits on) reads priority 1, its own in row_priority.
 spl_spawn_q_rows_of() {  # RAW [any]
   local now open rows
   now="$(date -u +%s)"
@@ -236,7 +243,8 @@ spl_spawn_q_rows_of() {  # RAW [any]
      | . + {wait_s: ((.enqueued_at | secs) as $e | if $e == null then null else $now - $e end),
             p1_open: ($o | if . == null then null else {discussions, issues} end)}]
     | sort_by((if .state == "acked" then 0 else 1 end), (.position // 0))' <<<"$1" 2>/dev/null)" || return 1
-  if jq -e '.issues > 0' >/dev/null 2>&1 <<<"$open"; then spl_spawn_q_p1_promote "$rows" "$open"; else printf '%s\n' "$rows"; fi
+  if jq -e '.issues > 0' >/dev/null 2>&1 <<<"$open"; then rows="$(spl_spawn_q_p1_promote "$rows" "$open")"; fi
+  spl_spawn_q_p1_count "$rows"
 }
 
 # The hub answer RAW's p1_open object, "null" when it has none or one that
@@ -281,6 +289,114 @@ spl_spawn_q_p1_promote() {  # ROWS OPEN
   (( ${#ids[@]} > 0 )) || { printf '%s\n' "$1"; return 0; }
   jq -c --argjson p "$(spl_spawn_place_json_ids "${ids[@]}")" \
     'map(if (.ask_id as $i | $p | index($i)) != null then . + {row_priority: .priority, priority: 1} else . end)' <<<"$1"
+}
+
+# A JOB THAT BLOCKS A PRIORITY 1 JOB COUNTS AS PRIORITY 1 (SPL-9674; owner
+# HUM-10, t1 6d00fb7f, 2026-12-26, msg 5eeda7af: "if there is a 5 which is
+# blocking the execution of 1, this 5 should be turned into 1"; msg 02000699).
+# ROWS with each row of spl_spawn_q_p1_links at priority 1, its own in
+# row_priority, the priority 1 ask that waits in counts_by. Computed at every
+# read, never written to the hub: when no priority 1 row waits on it any more,
+# its own number counts. Every rule reads these rows (the pick, PRIO-01, the
+# barrier, the hand claim), so all of them agree. A job that blocks a
+# priority 2 row keeps its own number: the owner ordered this for 1 only.
+spl_spawn_q_p1_count() {  # ROWS
+  local by
+  by="$(spl_spawn_q_p1_links "$1" | jq -R -s -c '[split("\n")[] | split("\t") | select(.[0] == "row") | {key: .[1], value: .[2]}] | from_entries' 2>/dev/null)"
+  [[ -n "$by" && "$by" != "{}" ]] || { printf '%s\n' "$1"; return 0; }
+  jq -c --argjson by "$by" 'map($by[.ask_id] as $b | if $b then . + {row_priority: .priority, priority: 1, counts_by: $b} else . end)' <<<"$1"
+}
+
+# What the priority 1 rows of ROWS (a ci row too) wait on, one line each, the
+# last field the ask id of the priority 1 row at the start of the chain:
+#   row <ask id> <ask>  a queued or placing row below priority 1
+#   key <KEY> <ask>     an issue key an After: line names
+#   slug <slug> <ask>   a row slug an After: line names, without its hand pin
+#   rev <KEY> <ask>     that slug's issue: only its review, takeover, rewrite
+#                       and LAND rows count, not another author row of it
+# A row's After: target is read as spl_spawn_q_p1_pre reads it. A row is
+# followed only while it waits (spl_spawn_q_p1_waits). Each row is taken once,
+# so a loop of After: lines ends. MODE lanes also names the targets no queued
+# row matches (a running lane, spl_lane_preempt_waited). Call it in $(...).
+spl_spawn_q_p1_links() {  # ROWS [lanes]
+  local id prio rev own slug key hold t w i j n=0 kind tk ts rk hit
+  local -a ids=() revs=() owns=() slugs=() keys=() holds=() briefs=() afters=() root=() todo=()
+  jq -e 'any(.[]; .priority == 1 or .class == "ci")' >/dev/null 2>&1 <<<"$1" || return 0
+  spl_spawn_q_place_load
+  declare -F spl_spawn_after_of_r >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-after.func.sh"
+  spl_spawn_after_li
+  while IFS=$'\x1f' read -r id prio rev own w slug key hold; do  # not a tab: IFS whitespace folds the empty fields
+    [[ "$prio" == 1 ]] || (( ${#todo[@]} > 0 )) || return 0  # the priority 1 rows come first: none waits
+    i=${#ids[@]}
+    spl_spawn_place_brief_r "$slug"; briefs[i]="$REPLY"
+    [[ -n "$key" || -z "$REPLY" ]] || key="$(li_key_from_brief "$REPLY" 2>/dev/null)"
+    spl_spawn_after_of_r "$REPLY"; t="${REPLY%%$'\t'*}"
+    [[ -n "$t" || ! "$hold" =~ held:\ waiting\ on\ ([^:[:space:]]+)(\ \(([A-Z][A-Z0-9]{0,9}-[1-9][0-9]*)\))?: ]] ||
+      t="${BASH_REMATCH[1]}${BASH_REMATCH[3]:+ ${BASH_REMATCH[3]}}"
+    spl_spawn_place_pin_r "$slug"
+    ids[i]="$id" revs[i]="$rev" owns[i]="$own" slugs[i]="$PIN_SLUG" keys[i]="$key" holds[i]="$hold" afters[i]="$t" root[i]=""
+    [[ "$prio" != 1 ]] || { root[i]="$w"; [[ -z "$t" ]] || todo+=("$i"); }
+  done < <(jq -r --argjson lock "$(spl_spawn_q_p1_lock)" "$(spl_spawn_q_eprio_jq) $(spl_spawn_q_p1_jq) $(spl_spawn_place_review_row_jq)"'
+    [.[] | select(.state == "queued" or (.state == "acked" and (.enqueued_at // "") != "" and spl_p1_placing($lock)))]
+    | sort_by((if eprio == 1 then 0 else 1 end), .position // 0) | .[]
+    | (if (revrow and (rslug | test("-panel-seat-no-") | not)) or rewriterow then 1 else 0 end) as $r
+    | [.ask_id, (eprio | tostring), ($r | tostring), ([rslug | scan("(?:^|-)(spl)-?([0-9]+)(?=-|$)") | "SPL-" + .[1]] | .[0] // ""), .counts_by // .ask_id, rslug, (.issue_key // ""),
+       (.hold_reason // "" | gsub("[\u001f\n]"; " "))] | join("\u001f")' <<<"$1" 2>/dev/null)
+  while (( n < ${#todo[@]} )); do
+    i="${todo[n]}"; n=$((n + 1))
+    spl_spawn_q_p1_target_r "${afters[i]}"; IFS=$'\x1f' read -r tk ts rk <<<"$REPLY"
+    hit=""
+    for j in "${!ids[@]}"; do
+      [[ -z "${root[j]}" ]] && spl_spawn_q_p1_hit "$tk" "$ts" "$rk" "${slugs[j]}" "${keys[j]}" "${revs[j]}" "${owns[j]}" "${briefs[j]}" && hit+=" $j"
+    done
+    [[ -n "$hit" || "${2:-}" == lanes ]] || continue
+    spl_spawn_q_p1_waits "$(jq -c --arg a "${ids[i]}" 'first(.[] | select(.ask_id == $a))' <<<"$1")" "${briefs[i]}" "${holds[i]}" || continue
+    for kind in "key:$tk" "slug:$ts" "rev:$rk"; do [[ -z "${kind#*:}" ]] || printf '%s\t%s\t%s\n' "${kind%%:*}" "${kind#*:}" "${root[i]}"; done
+    for j in $hit; do
+      root[j]="${root[i]}"; printf 'row\t%s\t%s\n' "${ids[j]}" "${root[j]}"
+      [[ -z "${afters[j]}" ]] || todo+=("$j")
+    done
+  done
+  return 0
+}
+
+# REPLY = "<KEY>\x1f<slug>\x1f<the slug's KEY>" of an After: target TARGET ("<KEY>",
+# "<slug>", or "<slug> <KEY>" from a hold reason).
+spl_spawn_q_p1_target_r() {  # TARGET
+  local w tk="" ts="" rk=""
+  if spl_spawn_after_is_key "$1"; then tk="$1"
+  else
+    spl_spawn_place_pin_r "${1%% *}"; ts="$PIN_SLUG"
+    w="${1#* }"
+    if [[ "$w" != "$1" ]]; then rk="$w"
+    else rk="$(SPAWN_AFTER_READONLY=1 spl_spawn_after_key "$1" 2>/dev/null)"; fi
+  fi
+  REPLY="$tk"$'\x1f'"$ts"$'\x1f'"$rk"
+}
+
+# 0 = the row (its slug without a pin, issue key, 1 = a review, takeover,
+# rewrite or LAND slug, the SPL-<N> in its slug, brief) is what the target (KEY,
+# or SLUG and its issue RKEY) names, or a review, takeover, rewrite or LAND
+# row of that issue.
+spl_spawn_q_p1_hit() {  # KEY SLUG RKEY ROW_SLUG ROW_KEY REV OWN BRIEF
+  local k="${1:-$3}"
+  [[ -n "$1" && "$5" == "$1" || -n "$2" && "$4" == "$2" ]] && return 0
+  [[ -n "$k" && ( "$5" == "$k" || "$7" == "$k" ) ]] || return 1
+  [[ "$6" == 1 ]] || { [[ -n "$8" ]] && spl_spawn_place_land_brief "$8"; }
+}
+
+# 0 = ROW waits on the target of its After: line now. 1 = that target landed
+# (its After-Delay: runs, or it is free), or the row's discussion is paused:
+# then the resume is what it waits for (a read that fails counts as live).
+# BRIEF its brief here, else HOLD, the reason the box with the brief gave.
+spl_spawn_q_p1_waits() {  # ROW BRIEF HOLD
+  local st="$3"
+  spl_spawn_after_of_r "$2"
+  [[ -z "$REPLY" ]] || st="$(SPAWN_AFTER_READONLY=1 spl_spawn_after_state "$2" 2>/dev/null)"
+  [[ "$st" != free$'\t'* && ! "$st" =~ waiting\ on\ [^:]*:\ landed\  ]] || return 1
+  spl_spawn_place_topics_r pause "$1"
+  (( ${#SPL_ROW_TOPICS[@]} > 0 )) && spl_spawn_paused_why "the queue counts it as live" "${SPL_ROW_TOPICS[@]}" 2>/dev/null && return 1
+  return 0
 }
 
 # PRIO-01 FIRST, AND ALONE (owner HUM-10, 2026-12-17, SPL-8310): "DO NOT
@@ -356,16 +472,20 @@ spl_spawn_q_p1_r() {  # ROWS
 # that fails counts as live); SPL-8402 gap 3 (owner HUM-10, poll cc00cd61 =
 # A, msg 7e64bbe7: "Counts as not startable: rows below P1 may start"): its
 # last hold an agy, vendor-quota, cordon or silent-box one
-# (spl_spawn_q_p1_hold_class). An acked row, a row on any other hold (a far
+# (spl_spawn_q_p1_hold_class). A row that counts as 1 only because a priority
+# 1 row waits on it (counts_by) and that nobody can launch
+# (spl_spawn_place_unlaunchable) cannot start either: it goes to the holder
+# (spl_spawn_place_head_hand, SPL-9674). An acked row, a row on any other hold (a far
 # box, a room hold, a box's health or disk) and a row with no placement can
 # start: 1, it holds.
 spl_spawn_q_p1_stuck() {  # ROW
-  local out st slug hr rx='held: waiting on ([^:[:space:]]+)( \(([A-Z][A-Z0-9]{0,9}-[1-9][0-9]*)\))?:'
+  local out st slug cb hr rx='held: waiting on ([^:[:space:]]+)( \(([A-Z][A-Z0-9]{0,9}-[1-9][0-9]*)\))?:'
   REPLY=""
-  out="$(jq -r '[.state // "", ((.placement // "") | sub("^[^:]*:"; "")), (.hold_reason // "" | gsub("[\u001f\n]"; " "))] | join("\u001f")' <<<"$1" 2>/dev/null)" || return 1
-  IFS=$'\x1f' read -r st slug hr <<<"$out"
-  [[ "$st" == queued && -n "$slug" ]] || return 1
+  out="$(jq -r '[.state // "", ((.placement // "") | sub("^[^:]*:"; "")), .counts_by // "", (.hold_reason // "" | gsub("[\u001f\n]"; " "))] | join("\u001f")' <<<"$1" 2>/dev/null)" || return 1
+  IFS=$'\x1f' read -r st slug cb hr <<<"$out"
+  [[ "$st" == queued && -n "$slug$cb" ]] || return 1
   declare -F spl_spawn_place_brief_r >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-place.func.sh"
+  if [[ -n "$cb" ]] && spl_spawn_place_unlaunchable "$1"; then REPLY="nobody can launch it (no placement, or its brief is missing): it goes to the holder"; return 0; fi
   declare -F spl_spawn_after_state >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-after.func.sh"
   spl_spawn_place_brief_r "$slug"
   if [[ -n "$REPLY" ]]; then

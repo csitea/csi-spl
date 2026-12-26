@@ -31,6 +31,13 @@
 #      to the holder before) holds no launchable priority 3 author, review or
 #      land row: it goes to the holder and the lower row starts, one tick; the
 #      claim too. One queued on another box still holds (SPL-9674, N3)
+#  11. a job a priority 1 row waits on (After:, a chain too) counts as priority
+#      1 while it waits (SPL-9674, msg 5eeda7af): it starts before a waiting
+#      priority 2 row, holds it at the pick, the barrier and the claim, its
+#      review, takeover and LAND rows too; the queue view says why; the row the
+#      hub has is never written. Its own number again: the 1 is paused,
+#      declined or its prerequisite landed. A loop ends; one on another box
+#      holds; one nobody can launch goes to the holder and holds nothing
 # RED control: SRC_ROOT=<csi-spl-orc of an origin/master checkout>.
 # Fixtures only: a stub hub, no launcher, its own spool root.
 #------------------------------------------------------------------------------
@@ -57,7 +64,7 @@ cat >"$T/bin/hub" <<'E'
 #!/usr/bin/env bash
 [[ ! -e "$T/down" ]] || exit 1
 echo x >>"$T/reads"
-[[ "$2" == list ]] || { echo '{"fleet":"main","asks":[]}'; exit 0; }
+[[ "$2" == list ]] || { echo "$*" >>"$T/wrote"; echo '{"fleet":"main","asks":[]}'; exit 0; }
 jq -c --slurpfile o "$T/open.json" '{fleet: "main", asks: .} + ($o[0] // {})' "$T/q.json"
 E
 chmod +x "$T/bin/pick" "$T/bin/hub"
@@ -243,5 +250,44 @@ fresh; q "$(row $P1 1 claude:no-brief)" "$(row $P1B 1 claude:lane-p1b)"; tick; e
 q "$(row $R 2 claude:no-brief)" "${rows3[0]}"; claim && pass "10 the claim of the priority 3 ask passes" || fail "10 claim: $(cat "$T/out" "$T/err")"
 q "$(row $R 2 claude:no-brief '.writer_box = "boxb"')" "${rows3[0]}"
 claim && fail "10 CONTROL queued on another box: the priority 3 ask claimed" || pass "10 CONTROL queued on another box, its brief is there: the priority 3 ask is refused"
+
+# 11
+W='source "$PROJ_PATH/src/bash/run/spl-spawn-after.func.sh"; spl_spawn_after_state() { local a; spl_spawn_after_of_r "$1"; a="${REPLY%%$'"'\\t'"'*}"
+  if [[ -z "$a" ]]; then printf "free\tno After: line\n"; elif [[ " ${LANDED:-} " == *" $a "* ]]; then printf "free\t$a landed\n"
+  elif [[ " ${DELAY:-} " == *" $a "* ]]; then printf "held\twaiting on $a: landed 2026-01-01T00:00Z, placed after its 30 min delay (3 min left)\n"; else printf "held\twaiting on $a: not landed on origin/master\n"; fi; }
+  spl_spawn_after_key() { spl_spawn_after_is_key "$1" && { echo "$1"; return 0; }; spl_spawn_place_brief_r "$1"; [[ -z "$REPLY" ]] || li_key_from_brief "$REPLY"; }
+  spl_spawn_topic_paused() { [[ "$1" == "${PAUSED:-none}" ]] && { printf "HUM-10\t2026-01-01T00:00Z\towner\n"; return 0; }; return 1; }
+  spl_spawn_place_after_hold() { local r out="[]"; while IFS= read -r r; do spl_spawn_after_held "$(jq -r .placement <<<"$r")" || out="$(jq -c --argjson r "$r" ". + [\$r]" <<<"$out")"; done < <(jq -c ".[]" <<<"$1"); printf %s "$out"; }'
+b11() { printf '# Lane brief: %s\n%s\n' "$1" "${2:-}" >"$T/briefs/$1.md"; }
+b11 one "After: SPL-500"; b11 one-chain "After: five-chain"; b11 five $'Issue: SPL-500'; b11 five-chain $'Issue: SPL-501\nAfter: SPL-400'
+b11 four $'Issue: SPL-400'; b11 two; b11 loop-a "After: loop-b"; b11 loop-b "After: loop-a"; b11 one-loop "After: loop-a"; b11 one-slug "After: five"; b11 one-gone "After: gone"
+ONE="$(row $P1 1 claude:one)"; TWO="$(row $R 2 claude:two)"; FIVE="$(row $L 5 claude:five '.issue_key = "SPL-500"')"
+none; t11() { fresh; q "${@:2}"; PRE="$W" tick; expect "$1" "$WANT"; }
+rm -f "$T/wrote"; WANT=4444 t11 "11 a priority 5 job a priority 1 row waits on starts before a waiting priority 2 row" "$ONE" "$TWO" "$FIVE"
+[[ ! -s "$T/wrote" ]] && pass "11 ... nothing is written to the hub: its row keeps its 5" || fail "11 stored: $(cat "$T/wrote")"
+WANT=4444 t11 "11 ... by its slug" "$(row $P1 1 claude:one-slug)" "$TWO" "$FIVE"
+fresh; q "$ONE" "$TWO" "$FIVE"; PICK="no box" PRE="$W" tick
+waits "11 ... with no room the priority 2 row is held, naming it" "PRIO-01 first: priority-1 row(s) not started: 44440000"
+WANT=6666 t11 "11 a chain 1 -> 5 -> 4: the 4 starts first" "$(row $P1 1 claude:one-chain)" "$TWO" "$(row $L 5 claude:five-chain)" "$(row 66660000 4 claude:four '.issue_key = "SPL-400"')"
+WANT=4444 t11 "11 two priority 1 rows wait on one 5" "$ONE" "$(row $P1B 1 claude:one-slug)" "$TWO" "$FIVE"
+WANT=3333 t11 "11 CONTROL no priority 1 row waits on it (declined): the 2 first" "$TWO" "$FIVE"
+WANT=3333 t11 "11 CONTROL a priority 2 row waits on it: its own number (not ordered)" "$(row $P1 2 claude:one)" "$TWO" "$FIVE"
+export LANDED=SPL-500; WANT=1111 t11 "11 the blocker landed: the priority 1 row starts" "$ONE" "$TWO" "$FIVE"; unset LANDED
+export DELAY=SPL-500; WANT=3333 t11 "11 ... and in its After-Delay a row of the same issue has its own number" "$ONE" "$TWO" "$FIVE"; unset DELAY
+export PAUSED=$TOPIC; WANT=3333 t11 "11 the priority 1 row's discussion is paused: the 5 has its own number" "$(row $P1 1 claude:one ".discussion = \"$TOPIC\"")" "$TWO" "$FIVE"; unset PAUSED
+WANT=3333 t11 "11 a loop of After: lines ends and holds nothing" "$(row $P1 1 claude:one-loop)" "$TWO" "$(row $L 5 claude:loop-a)" "$(row 66660000 5 claude:loop-b)"
+WANT="4444 3333" t11 "11 a blocker with no placement: to the holder, the priority 2 row starts in the same tick" "$ONE" "$TWO" "$(row $L 5 "" '.issue_key = "SPL-500"')"
+WANT="4444 3333" t11 "11 ... with no brief: the same" "$(row $P1 1 claude:one-gone)" "$TWO" "$(row $L 5 claude:gone)"
+WANT="4444 1112" t11 "11 ... and beside a priority 1 row that can start" "$ONE" "$(row $P1B 1 claude:lane-p1b)" "$TWO" "$(row $L 5 "" '.issue_key = "SPL-500"')"
+c11() { run eval "$W"'; spl_spawn_claim_p1 "$(cat "$T/q.json")" "$(jq -c ".[-1]" "$T/q.json")"'; }
+q "$ONE" "$FIVE" "$TWO"; c11 && fail "11 the claim: the priority 2 ask claimed" || { grep -q "PRIO-01 first, priority-1 row(s) not started: 44440000" "$T/out" && pass "11 the claim refuses the priority 2 ask, naming the 5" || fail "11 claim: $(cat "$T/out" "$T/err")"; }
+q "$ONE" "$TWO" "$FIVE"; c11 && pass "11 the claim takes the 5 while the priority 2 row is queued" || fail "11 claim 5: $(cat "$T/out" "$T/err")"
+q "$ONE" "$(row $L 5 claude:gone '.issue_key = "SPL-500" | .writer_box = "boxb"')" "$TWO"; c11 && fail "11 the blocker on another box: the 2 claimed" || pass "11 the blocker is on another box, its brief there: it holds the priority 2 ask"
+v11() { SPAWN_QUEUE_FORMAT=$1 SPAWN_QUEUE_ARCHIVED=0 SPAWN_QUEUE_PAUSED=0 run eval "$W; do_spl_spawn_queue"; }
+q "$ONE" "$TWO" "$FIVE"; v11 table
+says "11 the queue view says why" "44440000 counts as 1: ask 11110000 waits on it (its own priority: 5, SPL-9674)" 1
+grep -q '1 (row: 5)' "$T/out" && pass "11 ... PRIO reads 1 (row: 5)" || fail "11 prio: $(cat "$T/out")"
+q "$(row $P1 1 claude:one-slug)" "$(row 55550000 5 claude:x-r7 '.issue_key = "SPL-500"')" "$(row 66660000 5 claude:c003-spl500-takeover-r1)" "$(row 77770000 5 claude:x-land '.issue_key = "SPL-500"')" "$(row 88880000 5 claude:two '.issue_key = "SPL-500"')" "$(row 99990000 5 claude:y-r7 '.issue_key = "SPL-5"')"; v11 json
+[[ "$(jq -r '[.queue[] | select(.counts_by) | .ask_id[0:4]] | join(" ")' "$T/out")" == "5555 6666 7777" ]] && pass "11 its review, takeover and LAND rows count as 1, another author row of the issue and another issue's review do not" || fail "11 rev: $(cat "$T/out" "$T/err")"
 
 (( fails == 0 )) && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

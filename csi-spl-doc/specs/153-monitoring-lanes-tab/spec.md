@@ -3980,6 +3980,13 @@ parts; each adds its lines below.
 - **The queue op** (`spool ask --op queue`) without them answers 409
   `ask_unlinked` and names what is missing: the discussion, the issue or both.
   A declined row that `pause` would park needs both too.
+- **A new queue row** (never in the queue before) is refused in the same way
+  on a discussion the hub holds in no workspace, or on an archived one.
+- **A row that was in the queue before its discussion was archived** (a
+  stalled or released placement) is not refused, since the placer puts it
+  back at every tick: it is parked, `paused`, as the archive itself parks a
+  queued row, and the unarchive puts it back. The archive is read after the
+  write, so an archive in between is seen by one of the two.
 - **No endless retry.** The hub's refusal of a queue row for a missing link,
   409 `ask_unlinked`, is final. The placer ticks that put a claimed row back
   in line (`spl_spawn_q_requeue`) decline such a row once, with the reason;
@@ -3988,6 +3995,7 @@ parts; each adds its lines below.
 | # | case | expected | where | red control |
 |---|---|---|---|---|
 | C238 | the queue op with no discussion, no issue, neither | 409 `ask_unlinked` naming it, the ask stays open; a linked one is queued; a message ask without links is acked and closed | `csi-spl-api/src/go/spool-hub-api/internal/hub/fleet_row_links_test.go` | without `askLinkGate` all are queued |
+| C239 | a claimed row put back after its discussion was archived; a new row on an unknown and on an archived discussion | `paused`, and the unarchive puts it back; 409 `ask_unlinked` | `csi-spl-api/src/go/spool-hub-api/internal/hub/fleet_row_links_test.go` | without `askQueuedAnswer` and `askTopicGate` they are queued |
 | C242 | a claimed row the hub refuses as `ask_unlinked` at a placer tick | `declined` once, not named by the next tick | `csi-spl-orc/src/bash/tests/spl-spawn-place-acked-row.tst.sh` | without `spl_spawn_q_requeue` it stays acked and is refused at every tick |
 
 ## 4. Cases

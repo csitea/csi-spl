@@ -42,7 +42,7 @@ import (
 //	                  "<vendor>:<slug>" is optional; class (ci, refactor,
 //	                  bug, feature; rdb 0195) is required unless stored,
 //	                  flag urgent | bypass (+ flag_msg, the owner's msg id);
-//	                  409 ask_unlinked without a discussion and an
+//	                  409 ask_unlinked without a live discussion and an
 //	                  issue (fleet_row_links.go, spec 153 3.44)
 //	ask_op position - {ask_id, by, before, after, owner_msg}: move a queued
 //	                  row between two neighbours on the owner's word (spec
@@ -440,10 +440,8 @@ func (s *Server) askUpdate(ctx context.Context, x *session, f wire.Frame) (askAn
 	if why := store.CheckAskBriefPriority(f.AskOp, in.BriefPriority); why != "" {
 		return askAnswer{}, &issueErr{http.StatusBadRequest, "bad_frame", why}
 	}
-	if f.AskOp == store.AskPause {
-		if ae := s.askPauseTopicGate(ctx, x, f.Fleet, in.AskID); ae != nil {
-			return askAnswer{}, ae
-		}
+	if ae := s.askTopicGate(ctx, x, f, in.AskID); ae != nil {
+		return askAnswer{}, ae
 	}
 	u := store.AskUpdate{Fleet: f.Fleet, AskID: in.AskID, Op: f.AskOp, By: in.By, Reason: in.Reason, Placement: in.Placement,
 		Class: in.Class, Flag: in.Flag, FlagMsg: in.FlagMsg, IssueKey: in.IssueKey, BriefSHA: in.BriefSHA, BriefPriority: in.BriefPriority, Gen: in.Gen, Refuse: in.Refuse}
@@ -471,7 +469,7 @@ func (s *Server) askUpdate(ctx context.Context, x *session, f wire.Frame) (askAn
 	s.o.Log.Info().Str("tenant", x.tenant).Str("box", x.box).Str("fleet", f.Fleet).Str("ask", got.AskID).
 		Str("op", f.AskOp).Str("by", in.By).Str("state", got.State).Msg("fleet ask update")
 	if got.State == "queued" {
-		got = s.askQueuePosition(ctx, x.tenant, f.Fleet, got)
+		got = s.askQueuedAnswer(ctx, x, u, got)
 	}
 	return askAnswer{Fleet: f.Fleet, Asks: []AskRow{askRow(got)}}, nil
 }

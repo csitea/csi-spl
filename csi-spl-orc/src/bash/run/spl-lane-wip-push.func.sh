@@ -243,3 +243,4 @@ spl_lane_wip_build_dir() {
 spl_lane_wip_ref_ok() {
   [[ "$1" =~ ^refs/heads/wip/[A-Za-z0-9][A-Za-z0-9._/-]*$ && "$1" != *..* && "$1" != */ ]]
 }
+# SPL-9608 proof: a comment, never landed

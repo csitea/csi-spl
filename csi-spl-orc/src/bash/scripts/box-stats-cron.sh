@@ -5,6 +5,10 @@
 # The lane map runs only on spawns and checks, so it is no clock for a
 # history; this line is.
 #
+# The sample is taken from second 30 of the minute on (SPL-9595): cron starts
+# every job of the box in the first seconds of a minute, and a load read then
+# is that burst, not the box. do_post_box_stats by hand does not wait.
+#
 # A cron job reads no profile: the PATH is set here and the tools are checked
 # before any work, so a missing one names itself in the log.
 #
@@ -30,6 +34,17 @@ check_tools() {
   return 3
 }
 
+# Sleep until second 30 of the current minute; at or past it, or with a clock
+# that does not read, return at once. At most 30 s, never into the next minute.
+# Only this line's own cron.lock is held meanwhile (cron-no-stack.sh).
+wait_half_minute() {
+  local s
+  s="$(date +%S)"
+  [[ "$s" =~ ^[0-5][0-9]$ ]] || return 0
+  s=$((30 - 10#$s))
+  [ "$s" -le 0 ] || sleep "$s"
+}
+
 CHECK_TOOLS=0
 case "${1:-}" in
   --check-tools) CHECK_TOOLS=1 ;;
@@ -48,5 +63,6 @@ case "$ORC" in
 esac
 [ -x "$ORC/run" ] || { say "FATAL $ORC/run not found or not executable"; exit 2; }
 
+wait_half_minute
 ( cd "$ORC" && ./run -a do_post_box_stats ); rc=$?
 [ "$rc" = 0 ] || { say "FAIL box stats sample rc=$rc"; exit 1; }

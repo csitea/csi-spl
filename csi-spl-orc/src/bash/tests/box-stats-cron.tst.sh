@@ -27,6 +27,10 @@
 #      RED CONTROL: drop spl_box_stats_vendors -> 1d's first case fails.
 #   2. box-stats-cron.sh runs `./run -a do_post_box_stats` in its checkout,
 #      exits 1 on a failed post, refuses an agent worktree, --check-tools
+#   2b. it waits until second 30 of its minute before that run (SPL-9595), on
+#      a fake clock and a fake sleep: at or past second 30, with --check-tools
+#      or on a refusal it does not wait.
+#      RED CONTROL: drop the wait_half_minute call -> the waits of 2b fail.
 #   3. do_setup_box_stats_cron: a dry run writes nothing; install writes ONE
 #      `*/5` line tagged `# csi-spl:box-stats`, keeps every other line byte for
 #      byte and a re-install changes no byte; check says OK / FAIL; remove
@@ -382,6 +386,13 @@ mkdir -p "$SH/csi-spl-orc/src/bash/scripts"
 cp "$PROJ_ROOT/src/bash/scripts/box-stats-cron.sh" "$SH/csi-spl-orc/src/bash/scripts/"
 printf '#!/usr/bin/env bash\necho "RUN $* in $PWD" >>"%s/run.calls"\nexit "${RUN_RC:-0}"\n' "$T" >"$SH/csi-spl-orc/run"
 chmod +x "$SH/csi-spl-orc/run" "$SH/csi-spl-orc/src/bash/scripts/box-stats-cron.sh"
+# the script's clock and sleep, first on its PATH: second $FAKE_SEC of the
+# minute, and a sleep that only logs, so no case below waits for real
+mkdir -p "$T/clock"
+printf '#!/bin/bash\n[ "$*" = +%%S ] && { echo "${FAKE_SEC-30}"; exit 0; }\nPATH=/usr/bin:/bin exec date "$@"\n' >"$T/clock/date"
+printf '#!/bin/bash\necho "sleep $*" >>"%s/run.calls"\n' "$T" >"$T/clock/sleep"
+chmod +x "$T/clock/date" "$T/clock/sleep"
+export BOX_STATS_CRON_PATH_EXTRA="$T/clock"
 out="$(bash "$SH/csi-spl-orc/src/bash/scripts/box-stats-cron.sh" 2>&1)"; rc=$?
 [[ $rc -eq 0 && "$(cat "$T/run.calls")" == "RUN -a do_post_box_stats in $SH/csi-spl-orc" ]] &&
   pass "the cron script runs do_post_box_stats in its own checkout" || fail "cron run (rc=$rc): $out / $(cat "$T/run.calls" 2>&1)"
@@ -394,6 +405,27 @@ out="$(BOX_STATS_CRON_TOOLS="jq no-such-tool-x" bash "$SH/csi-spl-orc/src/bash/s
 WT="$T/csi-spl-wt/c-999"; mkdir -p "$WT"; cp -r "$SH/csi-spl-orc" "$WT/"
 out="$(bash "$WT/csi-spl-orc/src/bash/scripts/box-stats-cron.sh" 2>&1)"; rc=$?
 [[ $rc -eq 2 && "$out" == *"agent worktree"* ]] && pass "an agent worktree is refused (it is deleted when its agent ends)" || fail "worktree (rc=$rc): $out"
+
+# 2b. the wait until second 30 (SPL-9595) --------------------------------------
+at() {  # SECOND [ARGS...]: one run at that second -> its sleeps and runs, in order
+  : >"$T/run.calls"
+  FAKE_SEC="$1" bash "$SH/csi-spl-orc/src/bash/scripts/box-stats-cron.sh" "${@:2}" >"$T/at.out" 2>&1; rc=$?
+  cut -d' ' -f1,2 "$T/run.calls" | paste -sd, -
+}
+for c in 00:30 03:27 08:22 09:21 29:1; do
+  out="$(at "${c%:*}")"
+  [[ "$out" == "sleep ${c#*:},RUN -a" ]] && pass "second ${c%:*}: waits ${c#*:} s, then takes the sample" || fail "second ${c%:*}: $out / $(cat "$T/at.out")"
+done
+for c in 30 45 59 "" x; do
+  out="$(at "$c")"
+  [[ "$out" == "RUN -a" ]] && pass "second '$c': no wait, one sample" || fail "second '$c': $out / $(cat "$T/at.out")"
+done
+out="$(at 03 --check-tools)"
+[[ -z "$out" && "$(cat "$T/at.out")" == *"OK every tool"* ]] && pass "--check-tools at second 3: no wait, no sample" || fail "check-tools at 3: $out / $(cat "$T/at.out")"
+: >"$T/run.calls"
+FAKE_SEC=03 bash "$WT/csi-spl-orc/src/bash/scripts/box-stats-cron.sh" >/dev/null 2>&1; rc=$?
+[[ $rc -eq 2 && ! -s "$T/run.calls" ]] && pass "a refused worktree at second 3: refused at once" || fail "worktree at 3 (rc=$rc): $(cat "$T/run.calls")"
+unset BOX_STATS_CRON_PATH_EXTRA
 
 # 3. do_setup_box_stats_cron ---------------------------------------------------
 printf '#!/usr/bin/env bash\nif [ "${1:-}" = -l ]; then cat "$FAKE_CRONTAB" 2>/dev/null; exit 0; fi\ncp "$1" "$FAKE_CRONTAB"\n' >"$T/bin/crontab"

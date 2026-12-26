@@ -1101,6 +1101,10 @@ target is replaced by a **<= 45 s hub wait / <= 47 s click-to-render** budget
      `ws_maxlife.go:30`; a duplicate `box_sample` frame for the same `req` from
      hello catch-up is ignored while that `req` is already running).
 3. **The 300 s box-stats cron (`do_post_box_stats`, `post-box-stats.func.sh:23-42`)**:
+   the cron script (`box-stats-cron.sh`) waits until second 30 of the minute
+   before it takes the sample, so the box's own cron jobs, which all start in
+   the first seconds, do not make it look full (SPL-9595); started later than
+   second 30, or run by hand (`do_post_box_stats`), it does not wait.
    - **Step A (sample & post FIRST — never delayed or loaded by `du`)**: runs
      `spool box-stats sample` (invoking `BoxSampler.Collect` with the existing
      `top-dirs.json` cache and `agents_live` from live panes) and posts via

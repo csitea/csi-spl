@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""do_spl_discussion_goal_check's table and counts, from <rows>
-(spl_goal_rows names the columns)."""
+"""do_spl_discussion_goal_check's table and counts: <rows> <remind out>
+(spl_goal_rows names the columns). <remind out> gets one line per `no goal`
+discussion, oldest first: workspace, discussion, requester, its messages, last
+agent or -."""
 
 import os, re, sys
 from datetime import datetime
@@ -17,14 +19,15 @@ def is_test(tenant, name):
 
 
 def judge(rows):
-    """(requester, its messages, state) of one discussion."""
+    """(requester, its messages, state, last agent or -) of one discussion."""
     who = rows[0][4] or rows[0][7]
     asks = [i for i, r in enumerate(rows) if r[7] == who]
     goal = next((i for i, r in enumerate(rows) if r[9] == "1"), None)
     state = "no goal" if goal is None else "proposed"
     if goal is not None and asks and asks[-1] > goal:
         state = "agreed"
-    return who, len(asks), state
+    seats = [r[7] + "@" + r[8] for r in rows if re.fullmatch(r"[a-z]-\d{3}", r[7])]
+    return who, len(asks), state, seats[-1] if seats else "-"
 
 
 topics, left = {}, {}
@@ -39,12 +42,17 @@ for line in open(sys.argv[1], encoding="utf-8"):
 counts = {(age, s): 0 for age in ("new", "older") for s in STATES}
 print("| workspace | discussion | requester | messages | state |")
 print("|---|---|---|---|---|")
+remind = []
 for (tenant, task), rows in sorted(topics.items()):
-    who, n, state = judge(rows)
+    who, n, state, agent = judge(rows)
     if n <= MAX:
         continue
     counts["older" if int(rows[0][5]) < RULE_AT else "new", state] += 1
     print(f"| {tenant} | {task} | {who} | {n} | {state} |")
+    if state == "no goal":
+        remind.append((int(rows[0][5]), tenant, task, who, str(n), agent))
+with open(sys.argv[2], "w", encoding="utf-8") as out:
+    out.writelines("\t".join(r[1:]) + "\n" for r in sorted(remind))
 parts = [
     age + ": " + ", ".join(f"{s} {counts[age, s]}" for s in STATES)
     for age in ("new", "older")

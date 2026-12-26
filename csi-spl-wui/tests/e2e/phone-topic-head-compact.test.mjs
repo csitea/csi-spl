@@ -6,22 +6,21 @@
 // "just a simple plus and a T, and not an English word, and a little bit
 // smaller", "the same color and format as the" new-topic (+) button. Real
 // browser, mock tenant, a #lobby topic of HUM-1's with a long opening (the
-// title is its first 100 characters: 3 lines at 390 px, 4 at 360):
+// title is its first 100 characters: 3 or 4 lines when whole):
 //
 //   phone 390x844, 360x780  the header is at most 25% of the viewport height
 //                   (its own height: the app's top bars above it are 119 px,
-//                   so its bottom cannot be); the title is row 1 (row 2 and
-//                   the tags under it) and at most 3 lines, +T right after
-//                   it on its row (SPL-9150), the two >= 70% of the width; where it is cut
-//                   (always at 360) a tap shows it whole, a second cuts it;
+//                   so its bottom cannot be); the title is alone on its
+//                   row (row 2 and the tags under it), at most 2 lines,
+//                   prio under it, +T 0.5 cm right of prio (SPL-9331); cut,
+//                   a tap shows it whole, a second cuts it;
 //                   a keyboard focuses it (a button, aria-expanded), Enter
 //                   shows it whole and Space cuts it (R7 W1);
-//                   the title row's button shows no text: Archive since
-//                   SPL-7707 (owner, t1 1ac0a6c0: Archive in Pause's place,
-//                   Pause on row 2), its name stays "Archive"; Pause sits on
-//                   row 2, no text, named "Pause agents"; the tag adder reads "T"
+//                   Pause and Archive are on the band above the title
+//                   (SPL-9331), no text, named "Pause agents" and "Archive";
+//                   the tag adder reads "T"
 //                   and keeps "Add tag" as its name; no sideways scroll
-//   desktop 1440    the title whole and no tab stop, Archive with its text (Pause agents in the card menu);
+//   desktop 1440    the title at most 2 lines, the same toggle (SPL-9331), Archive with its text (Pause agents in the card menu);
 //                   in a channel (/channel/lobby, where the + shows) the tag
 //                   adder has the new-topic (+) button's fill, text colour,
 //                   shadow and round ends, and is less tall than it
@@ -109,7 +108,7 @@ const read = () => {
   const pane = document.querySelector('[data-test=topic-section]')
   const head = pane.querySelector(':scope > header')
   const title = head.querySelector('[data-test=topic-heading]')
-  /* SPL-7707: the title row's button is Archive (Pause's old place); Pause is on row 2 on a phone */
+  /* SPL-9331: on a phone Archive and Pause are on the band above the title */
   const btn = head.querySelector('[data-testid=topic-archive-btn]')
   const pauseBtn = head.querySelector('[data-testid=topic-pause-btn]')
   const add = head.querySelector('[data-testid=topic-tag-add-btn]')
@@ -117,8 +116,6 @@ const read = () => {
   const prioSelect = head.querySelector('[data-testid=topic-priority-select]')
   const clip = head.querySelector('[data-testid=card-clip-control]')
   const ts = getComputedStyle(title)
-  const bs = btn ? getComputedStyle(btn) : null
-  const hs = getComputedStyle(head)
   const visibleText = (el) => (el ? el.innerText.replace(/\s+/g, ' ').trim() : '')
   const cs = (el) => {
     const s = getComputedStyle(el)
@@ -136,10 +133,6 @@ const read = () => {
     prioSelect: R(prioSelect),
     clip: R(clip),
     pause: R(btn),
-    pausePadX: bs ? parseFloat(bs.paddingLeft) + parseFloat(bs.paddingRight) : null,
-    titlePadR: parseFloat(ts.paddingRight),
-    headGapX: parseFloat(hs.columnGap) || 0,
-    headPadR: parseFloat(hs.paddingRight),
     pauseText: visibleText(btn),
     pauseName: btn ? btn.getAttribute('aria-label') || '' : '',
     pause2: R(pauseBtn),
@@ -160,8 +153,34 @@ async function shot(p, width) {
   console.log(`SHOT ${path}`)
 }
 
-/* SPL-9150 (owner HUM-10, t1 dfe330c5 msg f1813fe0): +T starts straight after the title, on its line */
-const plusAfterTitle = (s) => Boolean(s.add && s.title) && s.add.t < s.title.b && s.add.b > s.title.t && s.add.l - s.title.r >= 0 && s.add.l - s.title.r <= 12
+/* SPL-9331 (owner HUM-10, t1 96cccb6b msgs 6ba395e8, f7279fac): +T is under the title, on prio's line, 0.5 cm (18.9 px, +-1) right of it */
+const plusUnderTitle = (s) => Boolean(s.add && s.title && s.prioSelect) && s.add.t >= s.title.b - 1 && s.add.t >= s.row2.t - 1 && s.add.b <= s.row2.b + 1 && Math.abs(s.add.l - s.prioSelect.r - 0.5 * 96 / 2.54) <= 1
+
+/* a tap or click, then the keyboard: whole, cut, whole, cut */
+async function toggles(p, tag, hit) {
+  const H = `${PANE} [data-test=topic-heading]`
+  await hit()
+  await sleep(300)
+  const open = await p.evaluate(read)
+  check(`${tag}: a tap or click on the title shows it whole`, !open.titleCut && open.titleLines > 2, { cut: open.titleCut, lines: open.titleLines })
+  await hit()
+  await sleep(300)
+  const again = await p.evaluate(read)
+  check(`${tag}: a second cuts it at 2 lines again`, again.titleCut && again.titleLines === 2, { cut: again.titleCut, lines: again.titleLines })
+  /* R7 W1: a keyboard reaches the toggle: focusable, a button, Enter shows it whole, Space cuts it */
+  await p.focus(H)
+  const kb0 = await p.evaluate((sel) => { const e = document.querySelector(sel); return { focused: document.activeElement === e, role: e.getAttribute('role'), expanded: e.getAttribute('aria-expanded') } }, H)
+  check(`${tag}: the cut title takes keyboard focus as a button, aria-expanded false`, kb0.focused && kb0.role === 'button' && kb0.expanded === 'false', kb0)
+  await p.keyboard.press('Enter')
+  await sleep(300)
+  const kb1 = await p.evaluate(read)
+  const ex1 = await p.$eval(H, (e) => e.getAttribute('aria-expanded'))
+  check(`${tag}: Enter on the focused title shows it whole`, !kb1.titleCut && kb1.titleLines > 2 && ex1 === 'true', { cut: kb1.titleCut, lines: kb1.titleLines, expanded: ex1 })
+  await p.keyboard.press('Space')
+  await sleep(300)
+  const kb2 = await p.evaluate(read)
+  check(`${tag}: Space cuts it at 2 lines again`, kb2.titleCut && kb2.titleLines === 2, { cut: kb2.titleCut, lines: kb2.titleLines })
+}
 
 async function phone(browser, base, width, height) {
   const tag = `phone ${width}x${height}`
@@ -175,46 +194,15 @@ async function phone(browser, base, width, height) {
   check(`${tag}: row 2 is ONE row left to right: prio label, prio dropdown, rows-per-view (SPL-7386)`,
     sameRow(s.prioSelect, s.clip) && s.prioLabel.r <= s.prioSelect.l + 1 && s.prioSelect.r <= s.clip.l + 1 && s.row2.r - s.clip.r <= 12,
     { prioLabel: s.prioLabel, prioSelect: s.prioSelect, clip: s.clip, row2: s.row2 })
-  check(`${tag}: +T is on the title's row, right after it (0..12 px, SPL-9150)`, plusAfterTitle(s), { add: s.add, title: s.title })
-  check(`${tag}: the title and its +T take the row (>= 70% of the screen width, SPL-9150)`, s.add && s.add.r - s.title.l >= 0.7 * width, { title: s.title, add: s.add })
-  /* 100 characters run to 4 lines at 360 (3 or 4 at 390, by the Pause icon's room): cut there */
-  const cuts = s.titleCut
-  check(`${tag}: the title is at most 3 lines${width < 390 ? ', cut' : ''}`, s.titleLines <= 3 && (width >= 390 || cuts), { cut: s.titleCut, lines: s.titleLines })
-  check(`${tag}: the title row's Archive button shows no text, its name stays "Archive" (SPL-7707)`, s.pause && s.pauseText === '' && s.pauseName === 'Archive', { text: s.pauseText, name: s.pauseName })
-  check(`${tag}: the Archive button sits on the title's row`, s.pause && s.pause.t < s.title.b && s.pause.b > s.title.t, { pause: s.pause, title: s.title })
-  check(`${tag}: the Pause button sits on row 2, shows no text, its name stays "Pause agents" (SPL-7707)`,
-    s.pause2 && s.pause2.t >= s.row2.t - 1 && s.pause2.b <= s.row2.b + 1 && s.pause2Text === '' && s.pause2Name === 'Pause agents', { pause2: s.pause2, row2: s.row2, text: s.pause2Text, name: s.pause2Name })
-  /* SPL-7386: the title row button's (Pause then, Archive since SPL-7707) horizontal whitespace halved on mobile (was padX 12, titlePadR+gap 16, headPadR 8 = 36 px; now <= 18 px) */
-  const pauseWs = (s.titlePadR || 0) + (s.headGapX || 0) + (s.pausePadX || 0) + (s.headPadR || 0)
-  check(`${tag}: Archive horizontal white space is at most half the old 36 px (<= 18 px, padX <= 6, title-to-pause <= 8)`,
-    s.pause && s.pausePadX <= 6.5 && (s.titlePadR + s.headGapX) <= 8.5 && pauseWs <= 18.5,
-    { pausePadX: s.pausePadX, titlePadR: s.titlePadR, headGapX: s.headGapX, headPadR: s.headPadR, pauseWs })
+  check(`${tag}: +T is under the title in row 2, 0.5 cm right of prio (SPL-9331)`, plusUnderTitle(s), { add: s.add, title: s.title, prioLabel: s.prioLabel, row2: s.row2 })
+  check(`${tag}: the title takes the whole width, 1 mm from each edge (SPL-9331)`, Math.abs(s.title.l - 96 / 25.4) <= 1 && Math.abs(width - s.title.r - 96 / 25.4) <= 1, { title: s.title })
+  check(`${tag}: the title is 2 lines, cut (SPL-9331)`, s.titleLines === 2 && s.titleCut, { cut: s.titleCut, lines: s.titleLines })
+  check(`${tag}: Archive shows no text, its name stays "Archive" (SPL-7707)`, s.pause && s.pauseText === '' && s.pauseName === 'Archive', { text: s.pauseText, name: s.pauseName })
+  check(`${tag}: Pause and Archive sit on the band above the title, Pause with no text, its name "Pause agents" (SPL-9331)`,
+    s.pause && s.pause2 && sameRow(s.pause, s.pause2) && s.pause2.r <= s.pause.l && s.pause.b <= s.title.t + 1 && s.pause2Text === '' && s.pause2Name === 'Pause agents', { pause: s.pause, pause2: s.pause2, title: s.title, text: s.pause2Text, name: s.pause2Name })
   check(`${tag}: the tag adder reads "T", its name stays "Add tag"`, s.addText === 'T' && s.addName === 'Add tag', { text: s.addText, name: s.addName })
   check(`${tag}: no sideways scroll`, s.scroll)
-  if (cuts) {
-    await p.tap(`${PANE} [data-test=topic-heading] .topic-heading__text`)
-    await sleep(300)
-    const open = await p.evaluate(read)
-    check(`${tag}: a tap on the title shows it whole`, !open.titleCut && open.titleLines > 3, { cut: open.titleCut, lines: open.titleLines })
-    await p.tap(`${PANE} [data-test=topic-heading] .topic-heading__text`)
-    await sleep(300)
-    const again = await p.evaluate(read)
-    check(`${tag}: a second tap cuts it at 3 lines again`, again.titleCut && again.titleLines === 3, { cut: again.titleCut, lines: again.titleLines })
-    /* R7 W1: a keyboard reaches the toggle: focusable, a button, Enter shows it whole, Space cuts it */
-    const H = `${PANE} [data-test=topic-heading]`
-    await p.focus(H)
-    const kb0 = await p.evaluate((sel) => { const e = document.querySelector(sel); return { focused: document.activeElement === e, role: e.getAttribute('role'), expanded: e.getAttribute('aria-expanded') } }, H)
-    check(`${tag}: the cut title takes keyboard focus as a button, aria-expanded false`, kb0.focused && kb0.role === 'button' && kb0.expanded === 'false', kb0)
-    await p.keyboard.press('Enter')
-    await sleep(300)
-    const kb1 = await p.evaluate(read)
-    const ex1 = await p.$eval(H, (e) => e.getAttribute('aria-expanded'))
-    check(`${tag}: Enter on the focused title shows it whole`, !kb1.titleCut && kb1.titleLines > 3 && ex1 === 'true', { cut: kb1.titleCut, lines: kb1.titleLines, expanded: ex1 })
-    await p.keyboard.press('Space')
-    await sleep(300)
-    const kb2 = await p.evaluate(read)
-    check(`${tag}: Space cuts it at 3 lines again`, kb2.titleCut && kb2.titleLines === 3, { cut: kb2.titleCut, lines: kb2.titleLines })
-  }
+  await toggles(p, tag, () => p.tap(`${PANE} [data-test=topic-heading] .topic-heading__text`))
   const errs = await p.evaluate(() => window.__errs || [])
   check(`${tag}: no window error`, errs.length === 0, errs)
   await p.close()
@@ -225,16 +213,15 @@ async function desktop(browser, base) {
   const p = await openLong(browser, base, 1440, 900)
   const s = await p.evaluate(read)
   await shot(p, 1440)
-  check(`${tag}: the title is shown whole`, !s.titleCut, { lines: s.titleLines })
+  check(`${tag}: the title is at most 2 lines (SPL-9331)`, s.titleLines <= 2, { lines: s.titleLines })
   check(`${tag}: Archive keeps its text, Pause agents is not in the header (SPL-7707: card menu)`, s.pauseText === 'Archive' && !s.pause2, { text: s.pauseText, pause2: s.pause2 })
-  const hd = await p.$eval(`${PANE} [data-test=topic-heading]`, (e) => ({ tabindex: e.getAttribute('tabindex'), role: e.getAttribute('role') }))
-  check(`${tag}: the title is no tab stop and no button (nothing to toggle)`, hd.tabindex === null && hd.role === null, hd)
+  if (s.titleCut) await toggles(p, tag, () => p.click(`${PANE} [data-test=topic-heading] .topic-heading__text`))
   check(`${tag}: the tag adder reads "T", its name stays "Add tag"`, s.addText === 'T' && s.addName === 'Add tag', { text: s.addText, name: s.addName })
   const sameRowD = (a, b) => Boolean(a && b) && Math.abs((a.t + a.b) / 2 - (b.t + b.b) / 2) <= 4
   check(`${tag}: row 2 is ONE row left to right (prio label, prio dropdown, rows-per-view) and tags hidden by default (SPL-7386)`,
     !s.tags && sameRowD(s.prioSelect, s.clip) && s.prioLabel.r <= s.prioSelect.l + 1 && s.prioSelect.r <= s.clip.l + 1 && s.row2.r - s.clip.r <= 12,
     { tags: s.tags, prioLabel: s.prioLabel, prioSelect: s.prioSelect, clip: s.clip, row2: s.row2 })
-  check(`${tag}: +T is on the title's row, right after it (0..12 px, SPL-9150)`, plusAfterTitle(s), { add: s.add, title: s.title })
+  check(`${tag}: +T is under the title in row 2, 0.5 cm right of prio (SPL-9331)`, plusUnderTitle(s), { add: s.add, title: s.title, prioLabel: s.prioLabel, row2: s.row2 })
   await p.close()
   const c = await openLong(browser, base, 1440, 900, `/channel/lobby?topic=${LONG}`)
   const cs = await c.evaluate(read)

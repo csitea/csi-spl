@@ -138,38 +138,43 @@ describe('the thread pane header: X, the full title, X; row 2 = priority, then t
     })
   }
 
-  it('the title is never cut: it wraps at every width, and the header wraps into row 2', () => {
+  it('the title wraps, cut at 2 lines at every width until it is whole (SPL-9331), and the header wraps into row 2', () => {
     const css = read('src/assets/css/main.css')
     assert.match(css, /\.topic header \{[^}]*flex-wrap: wrap;/)
     assert.match(css, /\.topic-heading__title \{[^}]*white-space: normal;[^}]*overflow-wrap: anywhere;/)
     assert.doesNotMatch(css, /\.topic-heading__title \{[^}]*text-overflow: ellipsis/)
-    assert.doesNotMatch(css, /line-clamp: 4/)
+    assert.match(css, /\n\.topic-heading__title:not\(\.is-whole\) \{[^}]*-webkit-line-clamp: 2;/)
+    assert.doesNotMatch(css, /line-clamp: [34]/)
     assert.match(css, /\.topic-head__row2 \{[^}]*flex: 0 0 100%;/)
   })
 
-  /* SPL-9150 (owner HUM-10, t1 dfe330c5 msg f1813fe0): +T follows the title on
-     its line, one vertical line between them, never in row 2; the title is
-     the theme's dark band with its bright text (t1 96cccb6b msg e2ce2da4) */
+  /* SPL-9331 (owner HUM-10, t1 96cccb6b msgs 587cbf7b, 12250a1a, f7279fac,
+     0850da09): on a phone the band (issues, pause, Archive), the title,
+     then Back, prio, +T; on a desktop the title, then prio, +T; the title has
+     the unread badge's two colours */
   for (const p of ['src/components/TopicPane.vue', 'src/components/LiveTopicPane.vue']) {
-    it(`${p}: +T right after the title, in one group, not in row 2`, () => {
+    it(`${p}: the band, the title, then Back, the priority, +T in the DOM`, () => {
       const t = template(p)
       const head = t.slice(t.indexOf('<header>'), t.indexOf('</header>'))
-      const g = head.indexOf('<div class="topic-head__title-group"')
-      const gEnd = head.indexOf('</div>', head.indexOf('class="tags-slot"') + 1)
-      const title = head.indexOf('class="topic-heading__title"')
-      const tags = head.indexOf('<LazyTopicTagsBar')
-      assert.ok(g > 0 && title > g && tags > title && gEnd > tags, `group ${g} < title ${title} < +T ${tags}`)
-      assert.equal(head.slice(head.indexOf('</strong>', title), tags).match(/<[a-zA-Z]/g)?.length, 1, 'only the tags slot between the title and +T')
-      assert.ok(tags < head.indexOf('class="topic-head__row2"'), '+T is above row 2')
+      const at = ['<div v-if="phone" class="topic-band"', '<TopicPauseControl', '<ArchivedBadge', 'class="topic-heading__title"', '<div class="topic-head__row2"', '<MobileBack />', '<LazyTopicPriorityChooser', '<LazyTopicTagsBar', '<LazyCardClipControl'].map((x) => head.indexOf(x))
+      assert.ok(at.every((n, i) => n > 0 && (!i || n > at[i - 1])), at.join())
+      for (const one of ['<MobileBack', '<TopicPauseControl', '<LazyTopicPriorityChooser', '<LazyTopicTagsBar']) assert.equal(t.split(one).length, 2, one)
+      /* the desktop keeps Archive and the badges after the title */
+      for (const c of ['ArchivedBadge', 'LazyPausedBadge', 'TopicArchiveButton']) assert.match(head.slice(at[3]), new RegExp(`<${c} v-if="!phone && `))
+      assert.match(head, /class="prio-slot"><span class="prio-slot__room" aria-hidden="true">/)
     })
   }
 
-  it('the title group: the title as wide as its text, +T after it, the title end border the one line', () => {
+  it("the title has the unread badge's background and text; +T carries the 0.5 cm after the priority", () => {
     const css = read('src/assets/css/main.css')
-    assert.match(css, /\.topic-head__title-group \{[^}]*display: grid;[^}]*grid-template-columns: minmax\(0, max-content\) minmax\(calc\(27px \+ 0\.5rem\), auto\);[^}]*justify-content: start;/)
-    assert.match(css, /\.topic-head__title-group \.tag-bar \{ grid-column: 1 \/ -1; \}/)
-    assert.match(css, /\.topic-head__title-group > \.topic-heading__title:not\(:last-child\) \{\s*border-inline-end: 1px solid var\(--color-border\);/)
-    assert.match(css, /\.topic-heading__title \{[^}]*color: var\(--color-btn-select-fg\);/)
-    assert.doesNotMatch(css, /\.topic-heading__title \{[^}]*color: var\(--color-muted\)/)
+    for (const sel of ['badge-unread', 'topic-heading__title']) {
+      assert.match(css, new RegExp(`\\.${sel} \\{[^}]*background: var\\(--color-accent\\);`))
+      assert.match(css, new RegExp(`\\.${sel} \\{[^}]*color: var\\(--color-on-accent\\);`))
+    }
+    assert.match(css, /\.topic-heading__issue:is\(:visited, :hover, :focus, :active\) \{ color: var\(--color-on-accent\);/)
+    assert.match(css, /\.topic-head__row2 \{[^}]*gap: 4px 8px;/)
+    assert.match(css, /\n\.topic-head__row2 \.tag-add \{ margin-inline-start: calc\(0\.5cm - 8px\); \}/)
+    assert.match(css, /\.topic-head__row2 \{ min-height: var\(--tap\); gap: 4px 10px; \}/)
+    assert.match(css, /@media \(max-width: 820px\) \{\n  \.topic-head__row2 \.tag-add \{ margin-inline-start: calc\(0\.5cm - 10px\); \}/)
   })
 })

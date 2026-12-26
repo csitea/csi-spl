@@ -61,7 +61,8 @@ function okCollides(): boolean {
   const slot = rootEl.value?.parentElement
   if (!ok || !slot?.parentElement) return false
   if (ok.left < 0 || ok.right > document.documentElement.clientWidth) return true
-  return [...slot.parentElement.children].some((el) => el !== slot && meets(ok, el.getBoundingClientRect()))
+  /* SPL-9331: +T sits right of the priority, inside a holder with no box of its own (.tags-slot, display: contents) */
+  return [...slot.parentElement.querySelectorAll(':scope > *, :scope > .tags-slot > *')].some((el) => el !== slot && meets(ok, el.getBoundingClientRect()))
 }
 const OK_MS = 800
 const okShown = ref(false)

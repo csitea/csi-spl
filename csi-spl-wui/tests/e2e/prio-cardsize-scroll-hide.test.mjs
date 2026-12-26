@@ -8,7 +8,9 @@
 //
 // Phone, 390 px: on the channel page (feed header row 2) and on an open topic
 // (topic head row 2) a wheel down hides the strip AND the row (not painted);
-// a wheel up paints both again, the row at the same y. A row with keyboard
+// a wheel up paints both again, the row at the same y. SPL-9331 (owner, t1
+// 96cccb6b msg 12250a1a): Back is on the open topic's row now and stays, its
+// line with it; every other control of the row goes. A row with keyboard
 // focus inside stays painted while the strip is away. Desktop, 1280 px:
 // nothing hides on a scroll there, so the row stays painted too.
 // Issues page (SPL-7111), phone: an open issue's card-size control beside
@@ -66,7 +68,9 @@ const read = (p, row) => p.evaluate((row) => {
   const pr = pane?.getBoundingClientRect()
   return {
     hidden: shell?.getAttribute('data-mobile-strip-hidden') ?? null,
-    row: paints(el),
+    /* the row's controls, Back apart: on the open topic it is on this row and stays (SPL-9331) */
+    row: Boolean(el) && [...el.querySelectorAll('button:not(.mobile-back), select, .card-clip-ctl__opt')].some(paints),
+    back: paints(el?.querySelector('.mobile-back')),
     rowTop: el && el.getClientRects().length ? Math.round(el.getBoundingClientRect().top) : null,
     focusIn: Boolean(el?.contains(document.activeElement)),
     controls: el ? el.querySelectorAll('button, input').length : 0,
@@ -120,7 +124,7 @@ async function phone(browser) {
     if (s0.pane) await wheel(p, s0.pane, -200)
     const up = await read(p, row)
     ok(`390px ${route}: before the scroll the row (${row}, ${s0.controls} controls) is painted`, s0.row && s0.controls > 0 && Boolean(s0.pane), s0)
-    ok(`390px ${route}: wheel down: the strip is away and the row with it (not painted)`, down.hidden === '1' && !down.row, down)
+    ok(`390px ${route}: wheel down: the strip is away and the row's controls with it (not painted), Back stays`, down.hidden === '1' && !down.row && (row !== 'topic-head-row2' || down.back), down)
     ok(`390px ${route}: wheel up: the strip is back and the row painted again at the same y`, up.hidden === null && up.row && up.rowTop === s0.rowTop, { before: s0.rowTop, ...up })
   }
   /* a control with the keyboard focus never vanishes under the reader */
@@ -128,7 +132,7 @@ async function phone(browser) {
   await p.goto(`${srv.base}${route}`, { waitUntil: 'networkidle2' }).catch(() => null)
   const f0 = await settle(p, row)
   await pad(p)
-  await p.evaluate((row) => document.querySelector(`[data-test=${row}] input, [data-test=${row}] button`)?.focus(), row)
+  await p.evaluate((row) => document.querySelector(`[data-test=${row}] input, [data-test=${row}] button:not(.mobile-back)`)?.focus(), row)
   if (f0.pane) await wheel(p, f0.pane, 600)
   const f1 = await read(p, row)
   ok(`390px ${route}: a row with the keyboard focus inside stays painted while the strip is away`, f1.hidden === '1' && f1.focusIn && f1.row, f1)

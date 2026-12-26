@@ -6,10 +6,10 @@
 // tenant, a #lobby topic (task bbbb..., not the lobby task, which offers no
 // Pause), opened in the channel's topic pane and at /t/<id>:
 //
-//   H1 phone 390 x 844 (isMobile, hasTouch), in each pane: row 1 of the
-//      header carries Archive after the title, where Pause was; Pause sits on
-//      row 2 right after the priority, where Discussion loops was (SPL-7643
-//      took that button into the card menu); no loops button in the header
+//   H1 phone 390 x 844 (isMobile, hasTouch), in each pane: Pause, then
+//      Archive, on the band above the title (SPL-9331, owner HUM-10, t1
+//      96cccb6b msg 587cbf7b: they "should go next to the open/close issues");
+//      no loops button in the header (SPL-7643)
 //   H2 both are 44 px targets, row 2 stays one line (<= 52 px), no sideways
 //      scroll
 //   H3 one tap on Archive archives the topic as the card menu does: the pane
@@ -129,11 +129,11 @@ try {
     await waitHeader(p, name === 'lobby' ? '[data-testid=topic-pause-btn]' : '[data-testid=topic-archive-btn]')
     const l = await layout(p)
     if (OUT) await p.screenshot({ path: `${OUT}/phone-${name}-header.png` })
-    ok(`H1 ${name}: Archive is on row 1, after the title`, l?.archive && !l.archive.row2 && l.title && l.archive.left >= l.title.right - 1 && l.archive.top < l.title.bottom, l && { archive: l.archive, title: l.title })
+    ok(`H1 ${name}: Archive is on the band above the title`, l?.archive && !l.archive.row2 && l.title && l.archive.bottom <= l.title.top + 1, l && { archive: l.archive, title: l.title })
     ok(`H1 ${name}: it is named Archive`, l?.archive?.label === 'Archive', l?.archive)
-    /* /t/<id> showed no Pause on master either (its opening card is not read there): only "not on row 1" */
-    if (name === 'lobby') ok(`H1 ${name}: Pause is on row 2, right after the priority`, l?.pause?.row2 && l.prio && l.pause.left >= l.prio.right - 1, l && { pause: l.pause, prio: l.prio })
-    ok(`H1 ${name}: Pause is not on row 1`, l && !(l.pause && !l.pause.row2), l?.pause)
+    /* /t/<id> showed no Pause on master either (its opening card is not read there): only "not on row 2" */
+    if (name === 'lobby') ok(`H1 ${name}: Pause is on the band, left of Archive`, l?.pause && l.archive && !l.pause.row2 && l.pause.right <= l.archive.left && Math.abs(l.pause.top - l.archive.top) <= 1, l && { pause: l.pause, archive: l.archive })
+    ok(`H1 ${name}: Pause is not on row 2`, l && !l.pause?.row2, l?.pause)
     ok(`H1 ${name}: no Discussion loops button in the header`, l && !l.loops, l?.loops)
     ok(`H2 ${name}: Archive is a 44 px target`, l?.archiveTap && l.archiveTap.w >= TAP - 0.5 && l.archiveTap.h >= TAP - 0.5, l?.archiveTap)
     if (name === 'lobby') ok(`H2 ${name}: Pause is a 44 px target`, l?.pauseTap && l.pauseTap.w >= TAP - 0.5 && l.pauseTap.h >= TAP - 0.5, l?.pauseTap)

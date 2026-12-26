@@ -54,8 +54,8 @@ const PAIRS = [
   ['button text', '--color-on-accent', ['--color-accent', '--color-accent-pressed'], 4.5],
   ['error text', '--color-danger', ['--color-bg', '--color-surface'], 4.5],
   ['focus ring', '--focus-ring', SURFACES, 3],
-  /* SPL-9150 (owner t1 96cccb6b msg e2ce2da4): the open topic's title, bright text on the theme's dark band (main.css .topic-heading__title) */
-  ['topic title', '--color-btn-select-fg', ['--color-btn-select'], 4.5],
+  /* SPL-9331 (owner t1 96cccb6b msg 0850da09, option A): the open topic's title, the unread badge's text on its fill (main.css .topic-heading__title) */
+  ['topic title', '--color-on-accent', ['--color-accent'], 4.5],
 ]
 
 /* Pre-existing light-theme shortfalls: pinned at today's value, never lower. */
@@ -64,6 +64,8 @@ const KNOWN = {
   'light accent text on --color-surface': 3.16,
   'light button text on --color-accent': 3.16,
   'light button text on --color-accent-pressed': 4.36,
+  /* SPL-9331: the owner chose the badge's pair for the title (msg 0850da09); the same two tokens as the button text above */
+  'light topic title on --color-accent': 3.16,
   'light focus ring on --color-bg': 2.01,
   'light focus ring on --color-bg-2': 1.83,
   'light focus ring on --color-surface': 2.15,

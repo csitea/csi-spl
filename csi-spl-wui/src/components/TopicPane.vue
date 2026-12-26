@@ -17,29 +17,39 @@
          replies' height control at the right edge; lazy, so the shell's
          initial chunk does not grow. -->
     <header>
-      <!-- SPL-989: on a phone the chevron is Back (level 3 -> 2); the X hides -->
-      <MobileBack />
-      <!-- SPL-1133: the X at the chosen corner (Mac = here, the default) -->
-      <!-- SPL-7320: on a phone the title is cut at 3 lines; a tap (or Enter / Space when focused) shows it whole, a second cuts it again (main.css) -->
-      <UiCloseButton side="start" class="icon-btn topic-close" data-test="topic-pane-close" @click="topic.close()" />
-      <!-- SPL-9150 (owner HUM-10, t1 dfe330c5 msg f1813fe0): +T follows the title on its line, one vertical line between them; the open tags still wrap under (main.css .topic-head__title-group) -->
-      <div class="topic-head__title-group" data-test="topic-head-title-group">
-        <strong class="topic-heading__title" :class="{ 'is-archived': archivedAt, 'is-whole': titleWhole }" data-test="topic-heading" data-selected="true" aria-current="true" :title="heading" :tabindex="phone ? 0 : undefined" :role="phone ? 'button' : undefined" :aria-expanded="phone ? titleWhole : undefined" @click="titleWhole = !titleWhole" @keydown.enter.space.prevent="phone && (titleWhole = !titleWhole)"><span v-if="titleText" class="topic-heading__label">{{ t('topic.list_title', { text: '' }) }}</span><NuxtLink v-if="issueKey && titleText" class="topic-heading__text topic-heading__issue" data-test="topic-heading-issue-link" :data-issue-key="issueKey" :to="localePath({ path: '/issues', query: { issue: issueKey } })" :aria-label="t('issues_channel.open_issue', { key: issueKey })" @click.stop>{{ titleText }}</NuxtLink><span v-else class="topic-heading__text">{{ titleText || t('topic.title') }}</span></strong>
-        <div v-if="tagRow && te('topic_tags.placeholder')" class="tags-slot" data-test="topic-head-tags"><LazyTopicTagsBar :task-id="String(topic.parentTaskId || '')" :editable="tagsEditable" /></div>
+      <!-- SPL-9331 (owner HUM-10, t1 96cccb6b msgs 587cbf7b, 49555bc5, e9774173): a phone's first row, the issues
+           band: the issues' line, then pause and Archive at its right end. The Paused / Archived badge takes
+           its button's slot; the band and both slots are there from the first frame, issues or not. -->
+      <div v-if="phone" class="topic-band" data-test="topic-band">
+        <LazyTopicIssueChips :task-id="String(topic.parentTaskId || '')" />
+        <span class="topic-band__slot topic-band__slot--pause">
+          <LazyPausedBadge v-if="topic.parentTaskId && paused" header :task-id="topic.parentTaskId" :card="openingCard" />
+          <TopicPauseControl v-else-if="topic.parentTaskId" :task-id="topic.parentTaskId" :card="openingCard" :archived-at="archivedAt" />
+        </span>
+        <span class="topic-band__slot">
+          <ArchivedBadge v-if="archivedAt" :at="archivedAt" :show-when="true" :task-id="topic.parentTaskId || ''" @unarchived="archivedAt = ''" />
+          <TopicArchiveButton v-else-if="topic.parentTaskId" :task-id="String(topic.parentTaskId)" :card="headCard" />
+        </span>
       </div>
-      <ArchivedBadge v-if="archivedAt" :at="archivedAt" :show-when="true" :task-id="topic.parentTaskId || ''" @unarchived="archivedAt = ''" />
+      <!-- SPL-1133: the X at the chosen corner (Mac = here, the default) -->
+      <!-- SPL-9331 (owner HUM-10, t1 96cccb6b msg 3948f4f5): the title is cut at 2 lines at every width; a tap or click (or Enter / Space when focused) shows it whole, a second cuts it again (main.css) -->
+      <UiCloseButton side="start" class="icon-btn topic-close" data-test="topic-pane-close" @click="topic.close()" />
+      <strong class="topic-heading__title" :class="{ 'is-archived': archivedAt, 'is-whole': titleWhole }" data-test="topic-heading" data-selected="true" aria-current="true" :title="heading" tabindex="0" role="button" :aria-expanded="titleWhole" @click="titleWhole = !titleWhole" @keydown.enter.space.self.prevent="titleWhole = !titleWhole"><span v-if="titleText" class="topic-heading__label">{{ t('topic.list_title', { text: '' }) }}</span><NuxtLink v-if="issueKey && titleText" class="topic-heading__text topic-heading__issue" data-test="topic-heading-issue-link" :data-issue-key="issueKey" :to="localePath({ path: '/issues', query: { issue: issueKey } })" :aria-label="t('issues_channel.open_issue', { key: issueKey })" @click.stop>{{ titleText }}</NuxtLink><span v-else class="topic-heading__text">{{ titleText || t('topic.title') }}</span></strong>
+      <ArchivedBadge v-if="!phone && archivedAt" :at="archivedAt" :show-when="true" :task-id="topic.parentTaskId || ''" @unarchived="archivedAt = ''" />
       <!-- spec 179 B6: "Agents paused by <who>"; a one-tap Resume for a viewer who may -->
-      <LazyPausedBadge v-if="topic.parentTaskId && paused" header :task-id="topic.parentTaskId" :card="openingCard" />
-      <!-- SPL-7707 (owner HUM-10, t1 1ac0a6c0 msgs 66be9522, 02af97e3): Archive takes Pause's place here, after the title (eager: it paints with the title, so the title does not narrow when it mounts). Pause agents (spec 179 B6) goes to row 2 on a phone, and on a desktop is in the card menu (⋯) only -->
-      <TopicArchiveButton v-if="topic.parentTaskId" :task-id="String(topic.parentTaskId)" :card="headCard" :archived-at="archivedAt" />
+      <LazyPausedBadge v-if="!phone && topic.parentTaskId && paused" header :task-id="topic.parentTaskId" :card="openingCard" />
+      <!-- SPL-7707 (owner HUM-10, t1 1ac0a6c0 msgs 66be9522, 02af97e3): Archive takes Pause's place here, after the title (eager: it paints with the title, so the title does not narrow when it mounts). Pause agents (spec 179 B6) is on a desktop in the card menu (⋯) only. SPL-9331: a phone has both in the band above -->
+      <TopicArchiveButton v-if="!phone && topic.parentTaskId" :task-id="String(topic.parentTaskId)" :card="headCard" :archived-at="archivedAt" />
       <UiCloseButton side="end" class="icon-btn topic-close" data-test="topic-pane-close" @click="topic.close()" />
-      <!-- SPL-5349 / SPL-7386: ONE control row under the title: left to right,
-           the prio label + dropdown and the replies' rows-per-view control at
-           the far right. SPL-9150: +T moved up, right after the title. -->
+      <!-- SPL-5349 / SPL-7386: ONE control row under the title. SPL-9331 (owner HUM-10, t1 96cccb6b msgs
+           12250a1a, e9774173, f7279fac): left to right Back (phone only; the X hides there, SPL-989), the prio
+           label + dropdown, 0.5 cm right of it +T, and the replies' rows-per-view control at the far right.
+           The open tags wrap onto a line of their own inside the row. .prio-slot__room holds the lazy
+           priority's width from the first frame, so +T never moves. -->
       <div class="topic-head__row2" data-test="topic-head-row2">
-        <div v-if="topic.parentTaskId" class="prio-slot"><LazyTopicPriorityChooser :task-id="topic.parentTaskId" /></div>
-        <!-- SPL-7707: on a phone Pause agents sits here, the slot Discussion loops left (SPL-7643) -->
-        <TopicPauseControl v-if="phone && topic.parentTaskId && !paused" :task-id="topic.parentTaskId" :card="openingCard" :archived-at="archivedAt" />
+        <MobileBack />
+        <div v-if="topic.parentTaskId" class="prio-slot"><span class="prio-slot__room" aria-hidden="true">{{ t('topic.priority.short') }}</span><LazyTopicPriorityChooser :task-id="topic.parentTaskId" /></div>
+        <div v-if="tagRow && te('topic_tags.placeholder')" class="tags-slot" data-test="topic-head-tags"><LazyTopicTagsBar :task-id="String(topic.parentTaskId || '')" :editable="tagsEditable" /></div>
         <!-- SPL-8708 (spec 078 3.6): beside / below the list, this view; desktop only -->
         <PaneArrangeToggle v-if="!phone" />
         <!-- SPL-8867: stacked only, the topic above or below the list, this view -->
@@ -48,7 +58,7 @@
       </div>
     </header>
     <!-- SPL-7357 (owner HUM-10, t1 9b4d1dd4): the topic's issues as chips, above the head as on the old /t/ page (order: -1); lazy, so the initial chunk does not grow -->
-    <LazyTopicIssueChips :task-id="String(topic.parentTaskId || '')" />
+    <LazyTopicIssueChips v-if="!phone" :task-id="String(topic.parentTaskId || '')" />
     <!-- Topic c6994436: newest last puts the new-topic cards under the feed,
          at the newest end of the pane. -->
     <BornTopics v-if="!newestLast" />
@@ -198,9 +208,8 @@ const headCard = computed(() => {
   return rows.find((m) => m.msg_id === id) || null
 })
 const heading = computed(() => (titleText.value ? t('topic.list_title', { text: titleText.value }) : t('topic.title')))
-/* SPL-7320: the phone's 3-line title shown whole after a tap; cut again for the next topic */
+/* SPL-7320, SPL-9331: the 2-line title shown whole after a tap or click; cut again for the next topic */
 const titleWhole = ref(false)
-/* SPL-7320 R7 W1: a keyboard reaches the toggle on a phone (a focusable button there) */
 const phone = usePhone()
 watch(() => topic.parentTaskId, () => { titleWhole.value = false })
 /* spec 212 M3: the message-tag filter belongs to the discussion it was picked in */
@@ -341,7 +350,7 @@ if (import.meta.client && !api.mock) {
   .topic[data-order="newest-last"] > header > .topic-close[data-close-side="end"] { inset-inline-end: 14px; }
 }
 /* SPL-7386: the lazy tag bar's holder adds no box of its own; its +T button
-   sits at the left of row 2 and its chips/input wrap under row 2 only when opened. */
+   sits right of the priority on row 2 and its chips/input wrap under row 2 only when opened. */
 .tags-slot { display: contents; }
 </style>
 

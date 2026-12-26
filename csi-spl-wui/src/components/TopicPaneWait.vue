@@ -7,7 +7,12 @@
      never a second Back. Above 820 px it renders nothing. -->
 <template>
   <aside v-if="stack.isMobile.value" class="topic topic-wait" aria-busy="true" data-testid="topic-pane-wait">
-    <header><MobileBack /></header>
+    <!-- SPL-9331: Back is on the row under the title, so the band and one title line keep their room -->
+    <header>
+      <div class="topic-band" />
+      <span class="topic-heading__title topic-wait__title" aria-hidden="true">&nbsp;</span>
+      <div class="topic-head__row2"><MobileBack /></div>
+    </header>
   </aside>
 </template>
 
@@ -16,3 +21,7 @@ import { useMobileStack } from '~/composables/useMobileStack'
 
 const stack = useMobileStack()
 </script>
+
+<style scoped>
+.topic-wait__title { visibility: hidden; }
+</style>

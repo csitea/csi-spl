@@ -16,11 +16,13 @@
 #      the journal line is restored and names it. The issue still archived ->
 #      its row stays parked; a failed read restores nothing; a re-run
 #      restores nothing twice. The key put back -> restored too.
-#   3. LANES: a live lane whose open lane issue is archived is named in ONE
-#      blocker to the orchestrator, never closed; a re-run names it no more.
-#      CONTROLS: a live issue, a role seat, an ended issue and a seat on 2
-#      workspaces' desks are not named; the same seat on one desk IS (red
-#      control of the workspace rule).
+#   3. LANES (SPL-9613): a live lane whose open lane issue is archived is
+#      closed; its unsaved work first reaches wip/<id>-<key> of a scratch
+#      remote. CONTROLS, not closed: a live issue, a role seat, an ended
+#      issue, a seat on 2 workspaces' desks, a standing seat, a landed issue,
+#      an archive under 10 min old. One that cannot be closed (a refused save,
+#      no archive time, a failed close) is named once in ONE blocker, with why.
+#      RED CONTROL on 1e7563a49: every lane is named, none closed.
 #   4. The placer's head decline of an archived topic journals the row
 #      parked too, so a put-back restores it.
 #   5. do_spl_archived_followup's row query skips a parked row.
@@ -162,6 +164,15 @@ printf '#!/usr/bin/env bash\ncat "$ARCH_DIR/panes.txt"\n' >"$T/bin/panes"; chmod
 # shellcheck disable=SC2016 # expanded by the stub
 printf '#!/usr/bin/env bash\nawk -v i="$1" '"'"'$1 == i { print $2 }'"'"' "$ARCH_DIR/desks.txt"\n' >"$T/bin/desks"; chmod +x "$T/bin/desks"
 
+# the close logs its lane and takes its window away; $T/close.fail fails it
+cat >"$T/bin/close" <<'STUB'
+#!/usr/bin/env bash
+echo "close $*" >>"$ARCH_DIR/close.log"
+[ ! -e "$ARCH_DIR/close.fail" ] || exit 1
+grep -v " $2\$" "$ARCH_DIR/panes.txt" >"$ARCH_DIR/panes.tmp"; mv "$ARCH_DIR/panes.tmp" "$ARCH_DIR/panes.txt"
+STUB
+chmod +x "$T/bin/close"
+
 for m in pc sat; do
   mkdir -p "$T/$m/spool/dispatch"
   printf 'LEASE_ORCH=c-001\nLEASE_FLEET=main\n' >"$T/$m/spool/dispatch/lease.conf"
@@ -175,6 +186,7 @@ on() {  # <machine> <code> [env...]
     ARCHIVED_PARK_SEND="$T/bin/send" SEND_LOG="$T/send.log" SPAWN_PLACE_BRIEF_DIR="$T/briefs" ARCH_DIR="$T" \
     SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived" SPAWN_PLACE_PAUSED_CMD="$T/bin/live" LI_HUB_STATUS_CMD="$T/bin/istatus" \
     LANE_PANES_CMD="$T/bin/panes" ARCHIVED_SEATS_DESKS_CMD="$T/bin/desks" ARCHIVED_PARK_STATE_DIR="$T/state/$m" \
+    ARCHIVED_SEATS_CLOSE_CMD="$T/bin/close" ARCHIVED_SEATS_SAVE_USER="$(id -un)" ARCHIVED_SEATS_STATE_DIR="$T/state/seats" \
     ARCHIVED_PARK_FROM=c-001 SPOOL_AGENT_ID= WORK_WINDOW_FORCE=open SPOOL_WORKSPACE_REPOS_MAP="$T/ws-map.tsv" \
     PROJ_PATH="$PROJ_ROOT" APP_PATH="$T" "$@" bash -c '
     set -uo pipefail
@@ -261,36 +273,76 @@ out="$(park pc DRY_RUN=0 2>&1)"
 
 # 3. LANES ---------------------------------------------------------------------
 R="$T/pc/spool"
-for id in c-801 c-802 c-001 c-803 c-804 c-805 c-806 c-807; do mkdir -p "$R/$id/lifetime"; done
-echo SPL-70 >"$R/c-801/lifetime/issue"; echo SPL-71 >"$R/c-802/lifetime/issue"; echo SPL-70 >"$R/c-001/lifetime/issue"
-echo SPL-70 >"$R/c-803/lifetime/issue"; echo SPL-70 >"$R/c-804/lifetime/issue"; touch "$R/c-804/lifetime/issue-end"
-echo SPL-72 >"$R/c-805/lifetime/issue"
+OLD="$(date -u -d '-11 min' +%Y-%m-%dT%H:%M:%SZ)" YOUNG="$(date -u -d '-9 min' +%Y-%m-%dT%H:%M:%SZ)"
+lane() { mkdir -p "$R/$1/lifetime"; echo "$2" >"$R/$1/lifetime/issue"; echo "0 $1" >>"$T/panes.txt"; }
+closed() { grep -c "^close --agent $1 --retire$" "$T/close.log"; }
+: >"$T/panes.txt"; : >"$T/close.log"; : >"$T/send.log"
+lane c-801 SPL-70; lane c-802 SPL-71; lane c-001 SPL-70; lane c-803 SPL-70; lane c-804 SPL-70; touch "$R/c-804/lifetime/issue-end"
+lane c-805 SPL-72
 # SPL-7106: c-806 landed (done, archived by its epic's auto-close), waits for its ACCEPTED; c-807's was dropped (diss) and archived
-echo SPL-73 >"$R/c-806/lifetime/issue"; echo SPL-74 >"$R/c-807/lifetime/issue"
-printf 'SPL-70\twip\tarchived\nSPL-71\twip\nSPL-72\tonhold\tarchived\nSPL-73\tdone\tarchived\nSPL-74\tdiss\tarchived\n' >"$T/issues.tsv"
-printf '0 c-801\n0 c-802\n0 c-001\n0 c-803\n0 c-804\n0 c-805\n0 c-806\n0 c-807\n' >"$T/panes.txt"
+lane c-806 SPL-73; lane c-807 SPL-74
+lane c-808 SPL-70; echo '# Seat brief: #alerts (standing seat, runs here)' >"$R/c-808/lifetime/brief.md"
+lane c-809 SPL-75; lane c-810 SPL-76
+{ printf 'SPL-%s\t%s\tarchived\t%s\n' 70 wip "$OLD" 72 onhold "$OLD" 73 "done" "$OLD" 74 diss "$OLD" 75 wip "$YOUNG"
+  printf 'SPL-71\twip\nSPL-76\twip\tarchived\n'; } >"$T/issues.tsv"
 printf 'c-803 t1/box-desk\nc-803 t2/box-desk\nc-805 t1/box-desk\n' >"$T/desks.txt"
-: >"$T/send.log"
+out="$(park pc DRY_RUN=1 2>&1)"
+[[ ! -s "$T/close.log" && ! -s "$T/send.log" ]] && grep -q "WOULD close c-801 (issue SPL-70, archived $OLD)" <<<"$out" &&
+  pass "LANES dry run: names the lane it would close, closes and sends nothing" || fail "lanes dry: $out"
 out="$(park pc DRY_RUN=0 2>&1)"
+for id in c-801 c-805 c-807; do
+  [[ "$(closed "$id")" == 1 ]] && pass "LANES: $id, its issue archived 11 min ago, is closed and retired" || fail "$id closed $(closed "$id")x: $out"
+done
+for id in c-802:live-issue c-001:role-seat c-803:two-workspaces c-804:ended-issue c-806:landed c-808:standing-seat c-809:young-archive; do
+  [[ "$(closed "${id%:*}")" == 0 ]] && pass "LANES CONTROL: ${id%:*} (${id#*:}) is not closed" || fail "LANES CONTROL: $id was closed: $out"
+done
+grep -q "c-806: its issue SPL-73 is done and archived by its landing, it waits for its ACCEPTED: not closed" <<<"$out" &&
+  grep -q "c-803: its issue SPL-70 is archived, but it answers a whole workspace" <<<"$out" &&
+  grep -q "c-808: its issue SPL-70 is archived, but its brief makes it a standing seat" <<<"$out" &&
+  grep -q "c-809: its issue SPL-75 was archived at $YOUNG, under 600 s ago" <<<"$out" &&
+  pass "LANES: each lane left alone says why" || fail "why lines: $out"
 b="$(grep ' orchestrator blocker archived-issue-lanes ' "$T/send.log")"
-[[ "$(grep -c . <<<"$b")" == 1 ]] && grep -q -- '- c-801, issue SPL-70' <<<"$b" && grep -q -- '- c-805, issue SPL-72' <<<"$b" &&
-  pass "LANES: the live lanes on an archived issue are named in ONE blocker to the orchestrator" || fail "lanes blocker: $out | $(cat "$T/send.log")"
-! grep -qE -- '- (c-802|c-001|c-803|c-804),' <<<"$b" &&
-  pass "CONTROL: a live issue, a role seat, a seat on 2 workspaces and an ended issue are not named" || fail "lanes named too much: $b"
-! grep -q -- '- c-806,' <<<"$b" && grep -q "c-806: its issue SPL-73 is done and archived by its landing, it waits for its ACCEPTED: not named" <<<"$out" &&
-  pass "LANES: a lane whose issue its landing closed (done + archived) is not named while it waits for its ACCEPTED (SPL-7106)" || fail "landed lane named: $b | $out"
-grep -q -- '- c-807, issue SPL-74' <<<"$b" &&
-  pass "CONTROL: a lane whose issue was archived while not done (diss) is still named (SPL-7106)" || fail "diss lane not named: $b"
-grep -q "c-803: its issue SPL-70 is archived, but it answers a whole workspace" <<<"$out" &&
-  pass "LANES: a workspace-wide seat says why it is never named" || fail "ws line: $out"
-grep -q 'tmux-close-window.sh --agent <id> --retire' <<<"$b" && pass "LANES: the blocker names the close path; the code closes none" || fail "close path: $b"
+[[ "$(grep -c . <<<"$b")" == 1 && "$(closed c-810)" == 0 ]] && grep -q -- '- c-810, issue SPL-76: the hub gives no time of the archive' <<<"$b" &&
+  ! grep -qE -- '- c-(80[1-9]|001),' <<<"$b" && grep -q 'tmux-close-window.sh --agent <id> --retire' <<<"$b" &&
+  pass "LANES: no archive time -> not closed, the only lane in ONE blocker, with the reason" || fail "lanes blocker: $out | $(cat "$T/send.log")"
 : >"$T/send.log"
 out="$(park pc DRY_RUN=0 2>&1)"
-[[ ! -s "$T/send.log" ]] && grep -q "all named before: none sent" <<<"$out" && pass "LANES: a re-run names them no more" || fail "lanes dedupe: $out | $(cat "$T/send.log")"
-printf 'c-803 t1/box-desk\nc-805 t1/box-desk\n' >"$T/desks.txt"
-out="$(park pc DRY_RUN=0 2>&1)"
-grep -q -- '- c-803, issue SPL-70' "$T/send.log" && pass "RED CONTROL: the same seat on one desk of this box IS named (the workspace rule is what skipped it)" ||
-  fail "ws red control: $out | $(cat "$T/send.log")"
+[[ ! -s "$T/send.log" ]] && grep -q "all named before: none sent" <<<"$out" && pass "LANES: a re-run names it no more" || fail "lanes dedupe: $out | $(cat "$T/send.log")"
+printf 'c-803 t1/box-desk\n' >"$T/desks.txt"
+out="$(park pc DRY_RUN=0 ARCHIVED_FOLLOWUP_SETTLE_MIN=8 2>&1)"
+[[ "$(closed c-803)" == 1 && "$(closed c-809)" == 1 ]] && pass "RED CONTROL: the same seat on one desk, and the same archive past an 8 min wait, ARE closed" ||
+  fail "red control: c-803 $(closed c-803)x c-809 $(closed c-809)x: $out"
+out="$(park pc DRY_RUN=0 ARCHIVED_FOLLOWUP_SETTLE_MIN=x 2>&1)"; rc=$?
+[[ $rc -ne 0 ]] && grep -q 'FATAL ARCHIVED_FOLLOWUP_SETTLE_MIN must be' <<<"$out" && pass "LANES: a bad wait is refused, not read as 0" || fail "bad wait rc $rc: $out"
+# unsaved work: c-821 is saved, then closed; c-822 holds a planted secret
+gr() { git -C "$1" -c user.name=t -c user.email=t@example.com "${@:2}"; }
+git init -q --bare -b master "$T/origin.git"; git clone -q "$T/origin.git" "$T/repo" 2>/dev/null
+: >"$T/repo/.gitleaks.toml"; gr "$T/repo" add .gitleaks.toml; gr "$T/repo" commit -qm base; gr "$T/repo" push -q origin HEAD:master
+cat >"$T/bin/gitleaks" <<'STUB'
+#!/usr/bin/env bash
+[ "$SEC_SCAN_PHASE" = control ] && { echo "leaks found: 1"; exit 1; }
+while [ $# -gt 0 ]; do case "$1" in --source) d="$2"; shift ;; --log-opts=*) o="${1#*=}" ;; esac; shift; done
+# shellcheck disable=SC2086 # a git log range, split on purpose
+git -C "$d" log -p $o | grep -c PLANTED-SECRET >/dev/null && { echo "leaks found: 1"; exit 1; }
+exit 0
+STUB
+chmod +x "$T/bin/gitleaks"
+for id in c-821 c-822; do
+  lane "$id" SPL-70; gr "$T/repo" worktree add -q -b "$id-br" "$T/wt/$id" master
+  printf '%s\tclaude\t%%1\t%s\t20261226T000000Z\n' "$id" "$T/wt/$id" >>"$R/registry.tsv"
+done
+echo work >"$T/wt/c-821/w.txt"; echo PLANTED-SECRET >"$T/wt/c-822/w.txt"
+: >"$T/send.log"
+out="$(park pc DRY_RUN=0 SEC_SCAN_GITLEAKS_BIN="$T/bin/gitleaks" 2>&1)"
+[[ "$(closed c-821)" == 1 && "$(git --git-dir="$T/origin.git" show wip/c-821-SPL-70:w.txt 2>&1)" == work ]] &&
+  pass "LANES: unsaved work is on wip/c-821-SPL-70 of origin and the lane is closed" || fail "save: $out"
+[[ "$(closed c-822)" == 0 ]] && ! git --git-dir="$T/origin.git" rev-parse -q --verify wip/c-822-SPL-70 >/dev/null &&
+  grep -q -- '- c-822, issue SPL-70: unfinished work in .*not saved: the secret scan found something' "$T/send.log" &&
+  pass "LANES: a planted secret keeps the lane open, nothing pushed, named with the reason" || fail "secret: $out | $(cat "$T/send.log")"
+lane c-824 SPL-70; touch "$T/close.fail"; : >"$T/send.log"
+out="$(park pc DRY_RUN=0 SEC_SCAN_GITLEAKS_BIN="$T/bin/gitleaks" 2>&1)"; rm "$T/close.fail"
+grep -q -- '- c-824, issue SPL-70: tmux-close-window.sh --agent c-824 --retire failed' "$T/send.log" &&
+  pass "LANES: a failed close is named" || fail "failed close: $out | $(cat "$T/send.log")"
 
 # 4. the placer's head decline journals the row parked ------------------------
 A5=a5a5a5a5-0000-4000-8000-000000007085
@@ -483,8 +535,8 @@ echo CSI-152 >"$R/c-811/lifetime/issue"; printf 'csitea\tprd\n' >"$R/c-811/lifet
 echo CSI-148 >"$R/c-812/lifetime/issue"
 printf '0 c-811\n0 c-812\n' >"$T/panes.txt"; : >"$T/desks.txt"; : >"$T/send.log"; : >"$T/ws.log"
 out="$(park pc DRY_RUN=0 2>&1)"
-! grep -qE -- '- c-81[12],' "$T/send.log" && grep -qx 'CSI-152 csitea' "$T/ws.log" && grep -q "c-812: the hub state of its issue CSI-148 could not be read: not named" <<<"$out" &&
-  pass "SPL-7212 LANES: a csitea lane's key is read in csitea and not named; one with no workspace is not read in t1" || fail "SPL-7212 lanes: $out | $(cat "$T/send.log") | $(cat "$T/ws.log")"
+! grep -qE -- '- c-81[12],' "$T/send.log" && [[ "$(closed c-811)$(closed c-812)" == 00 ]] && grep -qx 'CSI-152 csitea' "$T/ws.log" && grep -q "c-812: the hub state of its issue CSI-148 could not be read: not closed" <<<"$out" &&
+  pass "SPL-7212 LANES: a csitea lane's key is read in csitea and it is not closed; one with no workspace is not read in t1" || fail "SPL-7212 lanes: $out | $(cat "$T/send.log") | $(cat "$T/ws.log")"
 
 # 12. SPL-7234: the brief's hub topics are read too ------------------------------
 ARCB=e1e1e1e1-d2e7-4e9a-85b1-9b765c75ca9d

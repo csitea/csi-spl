@@ -34,14 +34,17 @@
 # @description purpose; SPL-5273: "Topic: n/a (was <t8>)", "Topic: no topic, <t8>
 # @description archived"). Kept, and named in ONE blocker to the
 # @description orchestrator (id, topic, reason, git counts): a lane bound to the
-# @description topic but started after the archive, and one with uncommitted or
-# @description unpushed work. The blocker is sent again only when a new (id,
+# @description topic but started after the archive, and one whose uncommitted or
+# @description unpushed work could not be saved. SPL-9613: such work is saved first
+# @description to wip/<id>-<issue key, else topic8> on origin (do_spl_lane_save_wip:
+# @description secret scan, plain push, proven by ls-remote), then the lane is freed.
+# @description The blocker is sent again only when a new (id,
 # @description topic, reason) appears, and, SPL-6971, once a day per lane for a
 # @description lane kept 24 h or more (an ask nobody answered kept c-914 and
 # @description c-992 4 days). A lane started after the archive whose last
 # @description close-ask from the GC (do_spl_gc, done and idle), made after its
 # @description brief, has seen no post, no message and no heartbeat since is not kept for that: it goes on to the
-# @description worktree check, and is freed there when it holds no work.
+# @description worktree check, and is freed there once it holds no unsaved work.
 # @description Skipped, a line of the run's own output
 # @description only (neither freed nor reported, SPL-4092: they do not belong to
 # @description the archived topic, so every new lane of such a round re-raised
@@ -66,6 +69,7 @@
 # @param LANE_PANES_CMD (optional, tests) - replaces the tmux read: prints `<pane_dead> <window name>` lines
 # @param ARCHIVED_SEATS_DESKS_CMD (optional, tests) - replaces the desk walk: gets the id, prints a `<workspace>/<desk box>` line per desk holding it
 # @param ARCHIVED_SEATS_CLOSE_CMD (optional, tests) - replaces tmux-close-window.sh: gets `--agent <id> --retire`
+# @param ARCHIVED_SEATS_SAVE_USER (optional) - the OS user that saves a lane's work, default SPOOL_AGENT_USER (else the box config's)
 # @param ARCHIVED_SEATS_ISSUE_CMD (optional, tests) - replaces `./run -a do_spl_lane_issue` for the issue end: AGENT_ID, LANE_ISSUE_OP=end, LANE_ISSUE_REASON in its env
 # @param ARCHIVED_SEATS_SEND (optional, tests) - the sender script, default spool-send.sh
 # @param SPL_DESK_AS_CMD (optional, tests) - replaces `sudo -n -u`, as in spl_desk_moved_to
@@ -94,6 +98,7 @@ do_spl_archived_seats_free() {
   while IFS=$'\t' read -r id topic at; do
     [[ -n "$id" ]] || continue
     verdict="$(spl_archived_seat_verdict "$root" "$id" "$topic" "$at" "$live")"
+    [[ "$verdict" != save* ]] || verdict="$(spl_archived_seat_save "$root" "$id" "${topic:0:8}" "${verdict#save$'\t'}" "$dry")"
     case "$verdict" in
       skip*) do_log "INFO $id: ${verdict#skip$'\t'}" ;;
       keep*) kept+="$id"$'\t'"$topic"$'\t'"${verdict#keep$'\t'}"$'\n'
@@ -107,10 +112,11 @@ do_spl_archived_seats_free() {
 }
 
 # spl_archived_seat_verdict ROOT ID TOPIC AT LIVE -> `free`, or `keep<TAB>why`,
+# or `save<TAB>...` (free it once its work is saved, spl_archived_seat_work),
 # or `skip<TAB>why` (not running here, a role seat, or not bound to the
 # archived topic: nothing to free, nothing to report).
 spl_archived_seat_verdict() {
-  local root="$1" id="$2" topic="$3" at="$4" live="$5" brief bound line wt
+  local root="$1" id="$2" topic="$3" at="$4" live="$5" brief bound line
   jq -e --arg a "$id" 'index($a) != null' >/dev/null 2>&1 <<<"$live" ||
     { printf 'skip\tits lane row is live, but no window of it runs on this box\n'; return 0; }
   if spl_is_role_seat "$id"; then printf 'skip\ta role seat (001-003) is never freed by this rule\n'; return 0; fi
@@ -136,13 +142,52 @@ spl_archived_seat_verdict() {
     ! line="$(spl_archived_seat_gc_idle "$root" "$id")"; then
     printf 'keep\tits brief was written after the archive (%s): placed on an archived topic on purpose? %s\n' "$at" "$line"; return 0
   fi
-  wt="$(spl_archived_seat_worktree "$root" "$id")"
+  spl_archived_seat_work "$root" "$id"
+}
+
+# spl_archived_seat_work ROOT ID -> `free` (nothing unsaved in its worktree, or
+# none), `save<TAB><worktree><TAB><changed> <unpushed>`, or `keep<TAB>why` for a
+# worktree git cannot read.
+spl_archived_seat_work() {
+  local wt n
+  wt="$(spl_archived_seat_worktree "$1" "$2")"
   [[ -n "$wt" ]] || { echo free; return 0; }
-  line="$(spl_archived_seat_git_counts "$wt")"
-  if [[ "$line" != "0 0" ]]; then
-    printf 'keep\tunfinished work in %s: %s changed, %s unpushed\n' "$wt" "${line% *}" "${line#* }"; return 0
+  n="$(spl_archived_seat_git_counts "$wt")"
+  case "$n" in
+    "0 0") echo free ;;
+    *\?*) printf 'keep\tunfinished work in %s: git cannot read it\n' "$wt" ;;
+    *) printf 'save\t%s\t%s\n' "$wt" "$n" ;;
+  esac
+}
+
+# spl_archived_seat_save ROOT ID TOPIC8 WORK DRY: the work of a `save` verdict
+# goes to wip/<id>-<issue key, else topic8> (do_spl_lane_save_wip) -> `free`
+# once the remote shows it, else `keep<TAB>why`. It runs as the box's agent user
+# (SPOOL_AGENT_USER): the cron's user may have no push credential. A failed save
+# is not tried again for 5 min: the caller may run every few seconds.
+spl_archived_seat_save() {
+  local root="$1" id="$2" name wt n u h f out why=""
+  IFS=$'\t' read -r wt n <<<"$4"
+  name="$(sed -n 1p "$root/$id/lifetime/issue" 2>/dev/null)"; name="${name:-$3}"
+  if (($5)); then do_log "WOULD save $id's work first (${n% *} changed, ${n#* } unpushed) to wip/$id-$name" >&2; echo free; return 0; fi
+  f="${ARCHIVED_SEATS_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/csi-spl/archived-seats-free}/save-failed.$id"
+  if [[ -n "$(find "$f" -mmin -5 2>/dev/null)" ]]; then
+    why="$(cat "$f")"
+  else
+    u="${ARCHIVED_SEATS_SAVE_USER:-${SPOOL_AGENT_USER:-$(sed -n 's/^SPOOL_AGENT_USER=\([a-z_][a-z0-9_-]*\)$/\1/p' "$root/box.env" 2>/dev/null | tail -1)}}"
+    if [[ -z "$u" || "$u" == "$(id -un)" ]]; then
+      out="$(ID="$id" SAVE_NAME="$name" SAVE_WORKTREE="$wt" DRY_RUN=0 do_spl_lane_save_wip 2>&1)" || why=failed
+    else
+      h="$(getent passwd "$u" | cut -d: -f6)"
+      out="$(cd "$PROJ_PATH" && timeout 600 sudo -n -u "$u" env HOME="$h" PATH="$h/.local/bin:$PATH" ID="$id" SAVE_NAME="$name" \
+        SAVE_WORKTREE="$wt" DRY_RUN=0 ./run -a do_spl_lane_save_wip 2>&1 </dev/null)" || why=failed
+    fi
+    printf '%s\n' "$out" >&2
+    if [[ -z "$why" ]] && grep -q "OK SAVE-WIP $id: " <<<"$out"; then rm -f "$f"; echo free; return 0; fi
+    why="$(sed -n "s/.*FATAL SAVE-WIP $id: //p" <<<"$out" | tail -1)"; why="${why:-the save did not run}"
+    mkdir -p "${f%/*}" && printf '%s\n' "$why" >"$f"
   fi
-  echo free
+  printf 'keep\tunfinished work in %s: %s changed, %s unpushed; not saved: %s\n' "$wt" "${n% *}" "${n#* }" "$why"
 }
 
 # spl_archived_seat_gc_idle ROOT ID: 0 when the GC reported ID done and idle
@@ -305,16 +350,24 @@ spl_archived_seat_free() {
           timeout 300 ./run -a do_spl_lane_issue </dev/null )
     fi || do_log "WARN $id: its issue $key was not put on hold (the close goes on)"
   fi
+  if spl_archived_seat_close "$root" "$id"; then
+    do_log "FREED $id (topic $topic, archived $at)${key:+, issue $key on hold}"
+  else
+    do_log "WARN $id: tmux-close-window.sh --agent $id --retire failed"
+  fi
+}
+
+# spl_archived_seat_close ROOT ID: close and retire the lane; a test must give
+# its own close command, so it never reaches a real window.
+spl_archived_seat_close() {
   local close=("${PROJ_PATH}/src/bash/features/spawn-agents/scripts/tmux-close-window.sh")
   if [[ -n "${ARCHIVED_SEATS_CLOSE_CMD:-}" ]]; then
     # shellcheck disable=SC2206 # a command line, split on purpose
     close=($ARCHIVED_SEATS_CLOSE_CMD)
+  elif [[ "${SPOOL_TEST:-}" == 1 ]]; then
+    do_log "FATAL SPOOL_TEST=1 and no ARCHIVED_SEATS_CLOSE_CMD: $2 is not closed"; return 1
   fi
-  if SPOOL_ROOT="$root" timeout 300 bash "${close[@]}" --agent "$id" --retire </dev/null; then
-    do_log "FREED $id (topic $topic, archived $at)${key:+, issue $key on hold}"
-  else
-    do_log "WARN $id: tmux-close-window.sh --agent $id --retire failed (rc $?)"
-  fi
+  SPOOL_ROOT="$1" timeout 300 bash "${close[@]}" --agent "$2" --retire </dev/null
 }
 
 # spl_archived_seats_blocker KEPT DRY: ONE blocker to the orchestrator naming

@@ -20,6 +20,7 @@ spl_desk_issue_run() {
     flat) printf "{\"result\":{\"key\":\"%s\",\"status\":\"wip\"}}\n" "$3" ;;
     auto) printf "{\"result\":{\"issue\":{\"key\":\"%s\",\"status\":\"done\",\"archived\":true,\"auto_closed\":true}}}\n" "$3" ;;
     topic) printf "{\"result\":{\"issue\":{\"key\":\"%s\",\"status\":\"wip\",\"task_id\":\"0c2d08a2-b1c1-4bb7-983d-3237203a77ec\"}}}\n" "$3" ;;
+    at) printf "{\"result\":{\"issue\":{\"key\":\"%s\",\"status\":\"wip\",\"archived\":true,\"auto_closed\":false,\"archived_at\":\"2026-12-26T08:00:00Z\"}}}\n" "$3" ;;
     human) printf "{\"result\":{\"issue\":{\"key\":\"%s\",\"status\":\"done\",\"archived\":true,\"auto_closed\":false}}}\n" "$3" ;;
     *) echo "{\"result\":{\"issue\":{}}}" ;;
   esac
@@ -44,6 +45,9 @@ run ISSUE_REF=SPL-12 ANSWER=auto
 run ISSUE_REF=SPL-12 ANSWER=human
 [[ $RC -eq 0 ]] && grep -qxP 'issue-status\tSPL-12\tdone\tarchived' "$T/o" &&
   pass "control: archived by a close of a person: a 4th field archived, never auto-closed" || fail "human (rc=$RC): $(cat "$T/o")"
+run ISSUE_REF=SPL-12 ANSWER=at
+[[ $RC -eq 0 ]] && grep -qxP 'issue-status\tSPL-12\twip\tarchived\t2026-12-26T08:00:00Z' "$T/o" &&
+  pass "the archive's time as a 5th field (SPL-9613)" || fail "at (rc=$RC): $(cat "$T/o")"
 run ISSUE_REF=SPL-12 ANSWER=down
 [[ $RC -eq 1 ]] && ! grep -q '^issue-status' "$T/o" &&
   pass "the hub unreachable: exit 1, no status line" || fail "down (rc=$RC): $(cat "$T/o")"

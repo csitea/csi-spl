@@ -17,8 +17,8 @@
 #   c-724 bound, one desk dir on this box's own desk     -> freed: the red control of c-722/c-723
 #   c-708 lane, `Topic: prd t1 <uuid>`, clean worktree  -> freed, no issue
 #   c-702 lane on a live topic (not in the hub answer)  -> untouched
-#   c-703 bound, uncommitted file                       -> kept, "1 changed"
-#   c-710 bound, a commit on no remote branch           -> kept, "1 unpushed"
+#   c-703 bound, uncommitted file the scan refuses      -> kept, "1 changed"
+#   c-710 bound, a commit on no remote branch           -> saved to wip/, freed (SPL-9613)
 #   c-001 role seat                                     -> skipped, never closed
 #   c-705 names the topic in prose only                 -> skipped (SPL-4092)
 #   c-706 `Task:` line names another topic              -> skipped (SPL-4092)
@@ -64,7 +64,9 @@ brief() {
 git init -q --bare -b master "$T/origin.git"
 git clone -q "$T/origin.git" "$T/repo" 2>/dev/null
 gr() { git -C "$1" -c user.name=t -c user.email=t@example.com "${@:2}"; }
-gr "$T/repo" commit -q --allow-empty -m base && gr "$T/repo" push -q origin HEAD:master
+: >"$T/repo/.gitleaks.toml" # do_sec_scan refuses a tree without its config
+printf 'ignored.txt\n' >"$T/repo/.gitignore"
+gr "$T/repo" add .gitleaks.toml .gitignore && gr "$T/repo" commit -q -m base && gr "$T/repo" push -q origin HEAD:master
 wt() {
   gr "$T/repo" worktree add -q -b "$1-br" "$T/wt/$1" master
   gr "$T/wt/$1" push -q origin "$1-br"
@@ -76,7 +78,7 @@ brief c-708 $'# Lane brief\n\nTopic: prd t1 '"$ARCH"
 wt c-708
 brief c-702 $'# Lane brief\n\nTask: dispatch-bbbbbbbb'
 brief c-703 $'# Lane\n\nTask: dispatch-aaaaaaaa'
-wt c-703 && echo wip >"$T/wt/c-703/wip.txt"
+wt c-703 && echo PLANTED-SECRET >"$T/wt/c-703/wip.txt"
 brief c-710 $'# Lane\n\nTask: dispatch-aaaaaaaa'
 wt c-710 && gr "$T/wt/c-710" commit -q --allow-empty -m "not pushed"
 brief c-001 $'# Orchestrator\n\nTask: dispatch-aaaaaaaa'
@@ -137,13 +139,24 @@ case "\$1" in
   c-724) echo t1/box-a ;;
 esac
 EOF
+# gitleaks: do_sec_scan's control finds a leak; a scan finds PLANTED-SECRET in
+# the commits of its range
+cat >"$T/bin/gitleaks" <<'EOS'
+#!/usr/bin/env bash
+[ "$SEC_SCAN_PHASE" = control ] && { echo "leaks found: 1"; exit 1; }
+while [ $# -gt 0 ]; do case "$1" in --source) d="$2"; shift ;; --log-opts=*) o="${1#*=}" ;; esac; shift; done
+# shellcheck disable=SC2086 # a git log range, split on purpose
+git -C "$d" log -p $o | grep -c PLANTED-SECRET >/dev/null && { echo "leaks found: 1"; exit 1; }
+exit 0
+EOS
 chmod +x "$T/bin/"*
+wipref() { git --git-dir="$T/origin.git" rev-parse -q --verify "refs/heads/wip/$1"; }
 
 run() {
   SNIPPET="${SNIPPET:-do_spl_archived_seats_free}" in_orc SPOOL_ROOT="$SP" LANE_FLEET=main LANE_BOX=box-a \
     LANE_HUB_CMD="$T/bin/hub" LANE_PANES_CMD="$T/bin/panes" ARCHIVED_SEATS_CLOSE_CMD="$T/bin/close" \
     ARCHIVED_SEATS_DESKS_CMD="$T/bin/desks" ARCHIVED_SEATS_ISSUE_CMD="$T/bin/issue" ARCHIVED_SEATS_SEND="$T/bin/send" ARCHIVED_SEATS_FROM=c-001 \
-    ARCHIVED_SEATS_STATE_DIR="$T/state" "$@" 2>&1
+    ARCHIVED_SEATS_STATE_DIR="$T/state" ARCHIVED_SEATS_SAVE_USER="$(id -un)" SEC_SCAN_GITLEAKS_BIN="$T/bin/gitleaks" "$@" 2>&1
 }
 closed() { grep -c "^close --agent $1 --retire$" "$LOG"; }
 blocker() { grep '^send ' "$LOG" | tail -1; cat "$T/last-body" 2>/dev/null; }
@@ -183,7 +196,7 @@ for id in c-722 c-723 c-725; do
   else fail "2c3 $id closed $(closed "$id")x: $(grep -- "$id" <<<"$out")"; fi
 done
 [[ "$(closed c-702)" == 0 ]] && pass "2d a live topic -> c-702 untouched" || fail "2d c-702 closed"
-for id in c-703 c-710 c-001 c-705 c-706 c-709 c-707; do
+for id in c-703 c-001 c-705 c-706 c-709 c-707; do
   [[ "$(closed "$id")" == 0 ]] || fail "2e $id was closed"
 done
 [[ -d "$T/wt/c-703" && -f "$T/wt/c-703/wip.txt" ]] && pass "2e no kept lane closed; the dirty worktree is kept" || fail "2e worktree gone"
@@ -192,7 +205,7 @@ if [[ "$(grep -c '^send ' "$LOG")" == 1 && "$b" == *"--to orchestrator --kind bl
   pass "2f one blocker to the orchestrator"
 else fail "2f sends: $(grep '^send' "$LOG")"; fi
 declare -A want=(
-  [c-703]="1 changed, 0 unpushed" [c-710]="0 changed, 1 unpushed" [c-709]="written after the archive")
+  [c-703]="1 changed, 0 unpushed; not saved: the secret scan found something" [c-709]="written after the archive")
 for id in "${!want[@]}"; do
   if grep -q -- "- $id, topic $ARCH: .*${want[$id]}" <<<"$b"; then pass "2g blocker names $id: ${want[$id]}"
   else fail "2g blocker lacks $id (${want[$id]}): $b"; fi
@@ -217,7 +230,7 @@ out="$(run DRY_RUN=0)"
   pass "4a a new unbound lane: a skip line, no blocker, not freed" || fail "4a c-712: $out"
 echo c-711 >>"$T/archived.ids" && echo c-711 >>"$T/windows"
 brief c-711 $'# Lane\n\nTask: dispatch-aaaaaaaa'
-wt c-711 && echo wip >"$T/wt/c-711/wip.txt"
+wt c-711 && echo PLANTED-SECRET >"$T/wt/c-711/wip.txt"
 printf 'c-711\tclaude\t%%1\t%s\t20261026T000000Z\n' "$T/wt/c-711" >>"$SP/registry.tsv"
 out="$(run DRY_RUN=0)"
 [[ "$(grep -c '^send ' "$LOG")" == $((n_send + 1)) && "$(blocker)" == *"- c-711,"* && "$(blocker)" != *"- c-712,"* ]] &&
@@ -424,6 +437,82 @@ v="$(verdict13 c-752)"; [[ "$v" == skip*"not to the archived topic" ]] && pass "
 v="$(verdict13 c-753)"; [[ "$v" == skip*"not to the archived topic" ]] && pass "13d same first 8 hex, another full uuid: skip" || fail "13d: $v"
 o="$(SNIPPET='spl_archived_seat_same_topic AAAAAAAA aaaaaaaa-0000-4000-8000-000000000001 && echo same' run)"
 [[ "$o" == same ]] && pass "13e an 8-hex id matches in any case (N4)" || fail "13e: $o"
+
+# 14. SPL-9613: unsaved work is saved to wip/<id>-<key or topic8> on origin,
+# proven there, then the lane is closed; what cannot be saved keeps it open.
+# RED CONTROL on 1e7563a49: 14a and 14c-14g, the lane is kept, no wip ref.
+[[ "$(closed c-710)" == 1 && "$(wipref c-710-aaaaaaaa)" == "$(git -C "$T/wt/c-710" rev-parse HEAD)" ]] &&
+  pass "14a an unpushed commit -> on wip/c-710-aaaaaaaa, then c-710 freed" || fail "14a c-710 closed $(closed c-710)x, wip '$(wipref c-710-aaaaaaaa)'"
+[[ -z "$(wipref c-703-aaaaaaaa)" ]] && pass "14b a planted secret -> nothing pushed, c-703 kept" || fail "14b c-703 reached origin"
+lane14() {  # ID [ISSUE]: a bound lane with a worktree, in the hub's answer
+  brief "$1" $'# Lane\n\nTask: dispatch-aaaaaaaa'
+  [[ -z "${2:-}" ]] || echo "$2" >"$SP/$1/lifetime/issue"
+  wt "$1" && echo "$1" >>"$T/archived.ids" && echo "$1" >>"$T/windows"
+  printf '%s\tclaude\t%%1\t%s\t20261026T000000Z\n' "$1" "$T/wt/$1" >>"$SP/registry.tsv"
+}
+# the close records whether origin already had the wip ref: saved BEFORE the close
+cat >"$T/bin/close14" <<EOF
+#!/usr/bin/env bash
+git --git-dir="$T/origin.git" for-each-ref --format='%(refname)' "refs/heads/wip/\$2-*" | sed "s/^/ref-at-close /" >>"$LOG"
+exec bash "$T/bin/close" "\$@"
+EOF
+chmod +x "$T/bin/close14"
+lane14 c-770 SPL-9002
+W="$T/wt/c-770"; echo changed >>"$W/.gitleaks.toml"; echo new >"$W/new.txt"; echo no >"$W/ignored.txt"
+before="$(git -C "$W" status --porcelain) $(git -C "$W" rev-parse HEAD)"
+out="$(run DRY_RUN=1)"
+[[ -z "$(wipref c-770-SPL-9002)" && "$out" == *"WOULD save c-770's work first (2 changed, 0 unpushed) to wip/c-770-SPL-9002"* && "$out" == *"WOULD free c-770"* ]] &&
+  pass "14c dry run: names the save and the free, pushes nothing" || fail "14c: $(grep c-770 <<<"$out")"
+out="$(run DRY_RUN=0 ARCHIVED_SEATS_CLOSE_CMD="$T/bin/close14")"
+files="$(git --git-dir="$T/origin.git" show --format='%an <%ae> %cn <%ce>' --name-only wip/c-770-SPL-9002 2>&1 | paste -sd' ')"
+if [[ "$(closed c-770)" == 1 ]] && grep -qx 'ref-at-close refs/heads/wip/c-770-SPL-9002' "$LOG" &&
+  [[ "$files" == "t <t@example.com> t <t@example.com>  .gitleaks.toml new.txt" ]]; then
+  pass "14d changed and untracked files on wip/<id>-<issue key> before the close, the repo's identity, no ignored file"
+else fail "14d closed $(closed c-770)x, commit '$files': $(grep c-770 <<<"$out")"; fi
+[[ "$(git -C "$W" status --porcelain) $(git -C "$W" rev-parse HEAD)" == "$before" ]] && pass "14e the lane's own index, HEAD and files are untouched" || fail "14e worktree changed"
+save() { SNIPPET=do_spl_lane_save_wip run ID=c-770 SAVE_NAME=SPL-9002 SAVE_WORKTREE="$W" DRY_RUN=0; }
+sha="$(wipref c-770-SPL-9002)"; out="$(save)"; rc=$?
+[[ $rc -eq 0 && -n "$sha" && "$(wipref c-770-SPL-9002)" == "$sha" ]] && pass "14f the same work again: no new commit, proven again" || fail "14f rc $rc: $out"
+echo more >>"$W/new.txt"; out="$(save)"; rc=$?
+[[ $rc -eq 0 && "$(git --git-dir="$T/origin.git" rev-parse 'wip/c-770-SPL-9002^')" == "$sha" ]] && pass "14g more work: a commit on top, no force" || fail "14g rc $rc: $out"
+
+# what cannot be saved keeps the lane open and is named with the reason
+mkdir -p "$T/hooks14"; printf '#!/bin/sh\nexit 1\n' >"$T/hooks14/pre-push"; chmod +x "$T/hooks14/pre-push"
+lane14 c-771; echo w >"$T/wt/c-771/w.txt"; gr "$T/repo" config core.hooksPath "$T/hooks14"
+n_send="$(asks)"; out="$(run DRY_RUN=0)"
+[[ "$(closed c-771)" == 0 && -z "$(wipref c-771-aaaaaaaa)" && "$(asks)" == $((n_send + 1)) ]] &&
+  grep -q -- "- c-771, topic $ARCH: .*not saved: the push to origin .* failed" "$T/last-body" &&
+  pass "14h a failed push (the pre-push hook refuses) keeps c-771 open, named with the reason" || fail "14h closed $(closed c-771)x: $(grep c-771 <<<"$out")"
+gr "$T/repo" config --unset core.hooksPath; out="$(run DRY_RUN=0)"
+[[ "$(closed c-771)" == 0 ]] && pass "14i a failed save is not tried again within 5 min" || fail "14i: $(grep c-771 <<<"$out")"
+touch -d '-6 min' "$T/state/save-failed.c-771"; out="$(run DRY_RUN=0)"
+[[ "$(closed c-771)" == 1 && -n "$(wipref c-771-aaaaaaaa)" ]] && pass "14j the next try, the push taken: saved and freed" || fail "14j: $(grep c-771 <<<"$out")"
+# a push that says OK while the remote does not show the sha: a git whose
+# ls-remote answers nothing
+mkdir -p "$T/lying"
+printf '#!/usr/bin/env bash\nfor a in "$@"; do [ "$a" = ls-remote ] && exit 0; done\nexec %s "$@"\n' "$(command -v git)" >"$T/lying/git"
+chmod +x "$T/lying/git"
+lane14 c-772; echo w >"$T/wt/c-772/w.txt"; out="$(run DRY_RUN=0 PATH="$T/lying:$PATH")"
+[[ "$(closed c-772)" == 0 ]] && grep -q "KEEP c-772 .*does not show .* after the push" <<<"$out" &&
+  pass "14k a push the remote does not show keeps c-772 open" || fail "14k closed $(closed c-772)x: $(grep c-772 <<<"$out")"
+unfit() {  # CASE ID WHY: the lane stays, nothing pushed
+  out="$(run DRY_RUN=0)"
+  [[ "$(closed "$2")" == 0 && -z "$(wipref "$2-aaaaaaaa")" ]] && grep -q "KEEP $2 .*not saved: .*$3" <<<"$out" &&
+    pass "$1 $3: $2 kept, nothing pushed" || fail "$1 $2 closed $(closed "$2")x: $(grep "$2" <<<"$out")"
+}
+lane14 c-773; echo s >"$T/wt/c-773/STATE-c-773.md"; unfit 14l c-773 "untracked STATE-c-773.md"
+lane14 c-774; echo p >"$T/wt/c-774/Shot.PNG"; unfit 14m c-774 "untracked Shot.PNG"
+lane14 c-775; echo w >"$T/wt/c-775/w.txt"; touch "$(git -C "$T/wt/c-775" rev-parse --absolute-git-dir)/MERGE_HEAD"; unfit 14n c-775 "mid-rebase or mid-merge"
+lane14 c-776; echo w >"$T/wt/c-776/w.txt"; mv "$T/bin/gitleaks" "$T/bin/gitleaks.off"; unfit 14o c-776 "could not run"; mv "$T/bin/gitleaks.off" "$T/bin/gitleaks"
+# another OS user saves: the cron's user may have no push credential
+lane14 c-777; echo w >"$T/wt/c-777/w.txt"
+printf '#!/usr/bin/env bash\necho "sudo $*" >>"%s"\necho "OK SAVE-WIP c-777: stub"\n' "$LOG" >"$T/lying/sudo"; chmod +x "$T/lying/sudo"
+out="$(run DRY_RUN=0 ARCHIVED_SEATS_SAVE_USER=root PATH="$T/lying:$PATH")"
+grep -q '^sudo -n -u root env HOME=.* ID=c-777 SAVE_NAME=aaaaaaaa .*DRY_RUN=0 ./run -a do_spl_lane_save_wip$' "$LOG" && [[ "$(closed c-777)" == 1 ]] &&
+  pass "14p the save runs as the agent user" || fail "14p: $(grep c-777 "$LOG") // $(grep c-777 <<<"$out")"
+lane14 c-778
+out="$(run DRY_RUN=0 ARCHIVED_SEATS_CLOSE_CMD=)"
+grep -q 'SPOOL_TEST=1 and no ARCHIVED_SEATS_CLOSE_CMD: c-778 is not closed' <<<"$out" && pass "14q a test without its own close command closes no real window" || fail "14q: $out"
 
 echo "spl-archived-seats-free: $fails failure(s)"
 [[ $fails -eq 0 ]]

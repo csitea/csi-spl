@@ -9,7 +9,8 @@
 # @description <TAB><status>`, and for an archived issue (SPL-2607) a 4th
 # @description field: `auto-closed` when the hub's SPL-1729 epic close archived
 # @description it, else `archived` (SPL-2558: the placer reopens only the
-# @description first); exit 1 when the hub read fails or has no status.
+# @description first), then a 5th, the archive's time (archived_at, SPL-9613), when
+# @description the hub answers one; exit 1 when the hub read fails or has no status.
 # @description A read, so it calls the hub without DRY_RUN=0.
 # @description With ISSUE_STATUS_TOPIC=1 a 2nd line `issue-topic<TAB><key><TAB>
 # @description <uuid>` names the issue's own discussion (its task_id in
@@ -31,7 +32,8 @@ do_spl_issue_status() {
   out="$(spl_desk_issue_run get --ref "$ISSUE_REF")" || return 1
   st="$(tail -n 1 <<<"$out" | jq -r '(.result.issue.status // .result.status // "")' 2>/dev/null)"
   [[ "$st" =~ ^[a-z_]+$ ]] || { do_log "FATAL no status for $ISSUE_REF in the hub answer"; return 1; }
-  arch="$(tail -n 1 <<<"$out" | jq -r '(.result.issue // .result) as $i | if ($i.archived // false) != true then "" elif $i.auto_closed == true then "\tauto-closed" else "\tarchived" end' 2>/dev/null)"
+  arch="$(tail -n 1 <<<"$out" | jq -r '(.result.issue // .result) as $i | if ($i.archived // false) != true then "" elif $i.auto_closed == true then "\tauto-closed" else "\tarchived" end
+    | if . != "" and ($i.archived_at // "") != "" then . + "\t" + $i.archived_at else . end' 2>/dev/null)"
   printf 'issue-status\t%s\t%s%s\n' "$ISSUE_REF" "$st" "$arch"
   [[ "${ISSUE_STATUS_TOPIC:-}" == 1 ]] || return 0
   local t

@@ -53,8 +53,8 @@
 #      supply blocker goes to the dispatch holder once per gap (CONTROL: none
 #      while a row of that class is queued); do_spl_spawn_share lists the
 #      shares, verdicts and the bypass
-#  11. SPL-2042: a queue of [handed ask, launchable ask] places the
-#      launchable one in the next tick; a stalled hand-off back at position
+#  11. SPL-2042: a queue of [ask with no placement, launchable ask] hands the
+#      first over and places the second in one tick (SPL-9674); a stalled hand-off back at position
 #      1 waits behind a launchable ask; a launch in flight holds only itself
 #      (SPL-9542)
 #  12. SPL-2088: a hand-pinned slug (hand-<box>-<slug>, <box>hand-<slug>)
@@ -756,15 +756,13 @@ put "$L1" c-002@box-desk dispatch-88982c94-l "SPAWN REQUEST has a brief"
 on pc do_spl_spawn_enqueue ASK_DISCUSSION=7c0de153-0000-4000-8000-000000003170 ASK_ID="$H1" SPAWN_CLASS=bug >/dev/null 2>&1
 on pc do_spl_spawn_enqueue ASK_ID="$L1" SPAWN_CLASS=bug SPAWN_PLACE=claude:hub-pg-split >/dev/null 2>&1
 : >"$T/send.log"; : >"$T/launch.log"
-on pc do_spl_spawn_place >/dev/null 2>&1
-[[ "$(jq -r .state <<<"$(hubrow "$H1")")" == acked && "$(jq -r .state <<<"$(hubrow "$L1")")" == queued ]] &&
-  grep -q "place ask ${H1:0:8} now" "$T/send.log" &&
-  pass "queue [no placement, launchable]: the head is handed to the holder" || fail "hand H1: $(hubrow "$H1") | $(sends)"
 out="$(on pc do_spl_spawn_place LAUNCH_ID=c-401 2>&1)"
-if [[ "$(jq -r .reason <<<"$(hubrow "$L1")")" == "placed: c-401@box-desk" && "$(jq -r .state <<<"$(hubrow "$H1")")" == acked ]] &&
-   grep -q "ask ${H1:0:8} is with the holder" <<<"$out" && ! grep -q "one at a time" <<<"$out"; then
-  pass "a hand-off blocks nothing the placer launches itself: the launchable ask is placed in the next tick (SPL-2042)"
-else fail "handed blocks the line: $out | $(hubrow "$L1")"; fi
+[[ "$(jq -r .state <<<"$(hubrow "$H1")")" == acked && "$(jq -r .reason <<<"$(hubrow "$L1")")" == "placed: c-401@box-desk" ]] &&
+  grep -q "place ask ${H1:0:8} now" "$T/send.log" &&
+  pass "queue [no placement, launchable]: the head is handed to the holder and the launchable ask is placed, one tick (SPL-2042, SPL-9674)" || fail "hand H1: $out | $(hubrow "$H1") | $(hubrow "$L1") | $(sends)"
+out="$(on pc do_spl_spawn_place 2>&1)"
+[[ "$(jq -r .state <<<"$(hubrow "$H1")")" == acked && "$(grep -c "place ask ${H1:0:8} now" "$T/send.log")" == 1 ]] && grep -q "ask ${H1:0:8} is with the holder" <<<"$out" &&
+  pass "the next tick says the head is with the holder and does not hand it again" || fail "with the holder: $out | $(sends)"
 put "$L2" c-002@box-desk dispatch-88982c94-m "SPAWN REQUEST has a brief too"
 on pc do_spl_spawn_enqueue ASK_ID="$L2" SPAWN_CLASS=bug SPAWN_PLACE=claude:hub-pg-split >/dev/null 2>&1
 out="$(on pc do_spl_spawn_place HUB_SKEW=$((31 * 60)) LAUNCH_ID=c-402 2>&1)"

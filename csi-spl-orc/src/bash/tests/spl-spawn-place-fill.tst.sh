@@ -238,7 +238,7 @@ reset; q "$over" "$(row r2 2)" "$(row r6 2)" "$(row r8 2)"; picks "$(box box-a 2
 is "11 a P3 takeover waits while startable P2 author rows are left" "r2 box-a,r6 box-a,r8 box-a"
 reset; q "$over" "$(row r2 2)" "$(row p1 1)" "$(row p2 1)"; picks "$(box box-a 2 25 70..85)"; run SPAWN_PLACE_FILL_STARTS_PER_TICK=2
 is "11 a second startable P1 goes before the P2 and the P3 takeover" "p1 box-a,p2 box-a"
-reset; q "$over" "$(row r2 2)"; picks "$(box box-a 2 25 70..85)"; run THEN='map(select(.ask_id != "r9")) + [{ask_id: "r9", state: "queued", class: "bug", priority: 2, placement: "claude:lane-r9", enqueued_at: "r9", position: 9, queue_len: 9}]'
+reset; printf "# Lane brief: lane-r9\n" >"$T/briefs/lane-r9.md"; q "$over" "$(row r2 2)"; picks "$(box box-a 2 25 70..85)"; run THEN='map(select(.ask_id != "r9")) + [{ask_id: "r9", state: "queued", class: "bug", priority: 2, placement: "claude:lane-r9", enqueued_at: "r9", position: 9, queue_len: 9}]'
 is "11 a P2 row that came during the first start holds the P3 takeover" "r2 box-a"
 # 12. starts in flight -------------------------------------------------------------------
 source "$TEST_DIR/wait-event.inc.sh"

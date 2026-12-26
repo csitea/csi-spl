@@ -14,10 +14,12 @@
 # @description     mid pre-push gate (ROTATE_LANE_GATE_RE), a lane whose work
 # @description     was ACCEPTED, and a lane on another box (its hold, gate and
 # @description     ACCEPTED are read on its own box only)
-# @description   order (Q8 = A): every non-review lane 5 -> 4 -> 3 -> 2 before
-# @description     any review seat (a -reviewer slug, or an R7 review row) 5 ->
-# @description     4 -> 3 -> 2; with no BOX the box with the higher load first; an
-# @description     idle pane before a busy one; the youngest first
+# @description   order (SPL-9674; owner HUM-10, t1 6d00fb7f, msgs 0fdfadef and
+# @description     a7adc444, replaces Q8 = A): the lowest priority first, 5 -> 4
+# @description     -> 3 -> 2; within one priority a worker before a review seat (a
+# @description     -reviewer slug, or an R7 review row); with no BOX the box
+# @description     with the higher load first; an idle pane before a busy one;
+# @description     the youngest first
 # @description   none eligible: INFO "prio-1 preemption: no eligible prio 2..5
 # @description     victim" and ONE blocker per ask to the dispatch lease holder
 # @description DRY_RUN=1 (the default, row B16a) prints the pick and pauses
@@ -409,7 +411,7 @@ spl_lane_preempt_pick() {  # LANES FACTS BOX LOADS
      | select($b == "" or .agent_box == $b)
      | $f[.agent_id] as $x | select($x != null and ($x.protect // "") == "")
      | . + {_r: (if review then 1 else 0 end), _p: lprio, _l: ($l[.agent_box] // 0), _i: (if $x.idle then 0 else 1 end)}]
-    | sort_by(._r, -._p, (if $b == "" then -._l else 0 end), ._i, (.age_s // 0)) | .[0] // empty
+    | sort_by(-._p, ._r, (if $b == "" then -._l else 0 end), ._i, (.age_s // 0)) | .[0] // empty
     | "\(.agent_id)@\(.agent_box) (priority \(._p), \(if ._r == 1 then "review seat" else "worker" end), \(if ._i == 0 then "idle" else "busy" end), age \(.age_s // 0)s)"' <<<"$1"
 }
 

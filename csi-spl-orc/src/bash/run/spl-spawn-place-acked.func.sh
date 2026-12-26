@@ -22,7 +22,7 @@
 #   - the map not read, or not with the hub's answer: unknown,
 #     it keeps holding (SPAWN_PLACE_LOCK_MIN still puts it back)
 # A start in progress holds: the placer's own launch runs inside
-# its tick, under its lock, and a claim's start (spawn-remote
+# its tick or in flight (SPL-9542), a claim's start (spawn-remote
 # waits SPAWN_REMOTE_WAIT, 300 s) ends before the claim limit.
 # Called by spl_spawn_place_tick (spl-spawn-place.func.sh); SPAWN_PLACE_MAP_CMD
 # replaces `lane-map.sh --json` (tests).

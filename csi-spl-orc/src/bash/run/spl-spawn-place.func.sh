@@ -408,6 +408,7 @@ declare -F spl_spawn_place_gap_skip >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-gap-skip.func.sh"
 declare -F spl_spawn_place_fill >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-fill.func.sh"
+declare -F spl_spawn_place_flight_left >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-flight.func.sh"
 declare -F spl_spawn_place_acked_free >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-acked.func.sh"
 
@@ -3675,8 +3676,8 @@ spl_spawn_place_standing() {  # HOLDER ROW VENDOR SLUG BRIEF
 # start on, a pinned one included, is measured without the program) holds the
 # same way, its reason in .place.wait (SPL-5397): no gap slot, no blocker.
 spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN] [TRIED]
-  local holder="$1" id out err rc=0 agent why nxt seat=0 ovf="${BOX_PICK_OVERFLOW:-}"
-  id="$(jq -r '.ask_id' <<<"$2")"; err="$(mktemp)" || return 1
+  local holder="$1" id rc=0 seat=0 ovf="${BOX_PICK_OVERFLOW:-}" fly
+  id="$(jq -er '.ask_id' <<<"$2")" || return 1
   if [[ "$(spl_spawn_place_seats "[$2]")" != '[]' ]]; then
     if spl_spawn_place_seat_pass "$5"; then
       seat=1
@@ -3686,8 +3687,8 @@ spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN] [TRIED]
       do_log "WARN ask ${id:0:8} is logged as a review seat by its slug ($4), but its brief's first heading does not say review: it launches on the weekly mark"
     fi
   fi
-  (( seat == 0 )) || ! spl_spawn_place_standing "$holder" "$2" "$3" "$4" "$5" || { rm -f "$err"; return 0; }
-  if spl_spawn_place_last_look "$holder" "$id" "$3" "$seat" "$ovf" "${6:-}" || spl_spawn_place_full_launch_hold "$holder" "$id" "${6:-}"; then rm -f "$err"; return 10; fi  # SPL-9529, SPL-9352
+  (( seat == 0 )) || ! spl_spawn_place_standing "$holder" "$2" "$3" "$4" "$5" || return 0
+  if spl_spawn_place_last_look "$holder" "$id" "$3" "$seat" "$ovf" "${6:-}" || spl_spawn_place_full_launch_hold "$holder" "$id" "${6:-}"; then return 10; fi  # SPL-9529, SPL-9352
   # The lane row's topic (spec 153 3.4): the ask's topic, set once for both
   # launch lines, when it is a full hub uuid, or the 8 hex of a dispatch-<topic8>
   # task, which the hub resolves to the full uuid at put (3.12); any other
@@ -3701,15 +3702,30 @@ spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN] [TRIED]
     local -x SPAWN_LANE_TOPIC="${BASH_REMATCH[0]}"
   fi
   spl_spawn_place_ask_topic "$5" "${SPAWN_LANE_TOPIC:-}" "$2"
+  fly="$(spool_asks_dir)/.place.flight/$id"
+  rm -rf "${fly:?}"; mkdir -p "$fly" && printf '%s\0' "$seat" "${SPAWN_PLACE_READ:-}" "$@" >"$fly/args" || return 1
   # stdout is the launcher's "<ID>[@<box>] <PANE>"; its stderr names other ids
-  if [[ -n "${SPAWN_PLACE_LAUNCH_CMD:-}" ]]; then
-    # shellcheck disable=SC2086 # a command line, split on purpose
-    out="$(SPAWN_ASK_ID="$id" SPAWN_ASKED_BY="$(spl_spawn_place_asker "$2")" SPAWN_BOX="${6:-}" BOX_PICK_REVIEW_SEAT="$seat" BOX_PICK_OVERFLOW="$ovf" $SPAWN_PLACE_LAUNCH_CMD "$3" auto "${SPAWN_PLACE_WORKDIR:-$APP_PATH}" "$5" "$4" 2>"$err")" || rc=$?
-  else
-    out="$(SPAWN_ASK_ID="$id" SPAWN_ASKED_BY="$(spl_spawn_place_asker "$2")" SPAWN_BOX="${6:-}" BOX_PICK_REVIEW_SEAT="$seat" BOX_PICK_OVERFLOW="$ovf" SPOOL_AGENT_ID="${holder%@*}" bash "$PROJ_PATH/src/bash/features/spawn-agents/scripts/spawn-window.sh" \
-      "$3" auto "${SPAWN_PLACE_WORKDIR:-$APP_PATH}" "$5" "$4" 2>"$err" 6>&-)" || rc=$?
-  fi
-  out="$out"$'\n'"$(awk '(/ carries issue / && !c++) || (/load target: / && !l++)' "$err")"$'\n'"$(tail -3 "$err")"; rm -f "$err"
+  ( spl_spawn_place_flight_fds
+    if [[ -n "${SPAWN_PLACE_LAUNCH_CMD:-}" ]]; then
+      # shellcheck disable=SC2086 # a command line, split on purpose
+      SPAWN_ASK_ID="$id" SPAWN_ASKED_BY="$(spl_spawn_place_asker "$2")" SPAWN_BOX="${6:-}" BOX_PICK_REVIEW_SEAT="$seat" BOX_PICK_OVERFLOW="$ovf" $SPAWN_PLACE_LAUNCH_CMD "$3" auto "${SPAWN_PLACE_WORKDIR:-$APP_PATH}" "$5" "$4" || rc=$?
+    else
+      SPAWN_ASK_ID="$id" SPAWN_ASKED_BY="$(spl_spawn_place_asker "$2")" SPAWN_BOX="${6:-}" BOX_PICK_REVIEW_SEAT="$seat" BOX_PICK_OVERFLOW="$ovf" SPOOL_AGENT_ID="${holder%@*}" bash "$PROJ_PATH/src/bash/features/spawn-agents/scripts/spawn-window.sh" \
+        "$3" auto "${SPAWN_PLACE_WORKDIR:-$APP_PATH}" "$5" "$4" || rc=$?
+    fi
+    echo "$rc" >"$fly/rc" ) >"$fly/out" 2>"$fly/err" </dev/null &
+  echo $! >"$fly/pid"
+  spl_spawn_place_flight_left "$fly" "$id" || spl_spawn_place_landed "$fly"
+}
+
+# 4a. What follows a launch, once the launcher of FLIGHT ended: at once, or for
+# a start on another box when a later step lands it (SPL-9542).
+spl_spawn_place_landed() {  # FLIGHT
+  local fly="$1" holder id out err rc agent why nxt seat SPAWN_PLACE_READ
+  local -a a=(); mapfile -d '' -t a <"$fly/args"
+  seat="${a[0]}" SPAWN_PLACE_READ="${a[1]}"; set -- "${a[@]:2}"
+  holder="$1" id="$(jq -r '.ask_id' <<<"$2")" err="$fly/err" rc="$(cat "$fly/rc" 2>/dev/null || echo 1)"
+  out="$(<"$fly/out")"$'\n'"$(awk '(/ carries issue / && !c++) || (/load target: / && !l++)' "$err")"$'\n'"$(tail -3 "$err")"; rm -rf "${fly:?}"
   # the id letters every launcher mints, from their one home (SPL-5470: o- was missing)
   [[ -n "${SPOOL_AGENT_ID_NEW_RX:-}" ]] || source "$PROJ_PATH/src/bash/features/spawn-agents/lib/spool-env.inc.sh"
   agent="$(grep -oE "^${SPOOL_AGENT_ID_NEW_RX}(@[a-z0-9][a-z0-9-]{0,31})?( |\$)" <<<"$out" | tail -1 | tr -d ' ')"

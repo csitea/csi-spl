@@ -198,8 +198,8 @@ if command -v yq >/dev/null; then
 else echo "SKIP: 5 cnf (no yq)"; fi
 
 # 6. the launch path arms the reading ------------------------------------------------
-n="$(sed -n '/^spl_spawn_place_launch()/,/^}/p' "$PLACE_FUNC" | grep -A1 '>"$(spool_asks_dir)/.place.agent"' | grep -c '^ *spl_spawn_place_gap_arm;')"
-[[ "$n" == 1 ]] && pass "6 spl_spawn_place_launch arms this box's reading right after it names the lane" || fail "6 arm: $n"
+n="$(sed -n '/^spl_spawn_place_landed()/,/^}/p' "$PLACE_FUNC" | grep -A1 '>"$(spool_asks_dir)/.place.agent"' | grep -c '^ *spl_spawn_place_gap_arm;')"
+[[ "$n" == 1 ]] && pass "6 spl_spawn_place_landed arms this box's reading right after it names the lane" || fail "6 arm: $n"
 
 # 7. SPL-9352: an ordinary row on a reading 90 s or more past the last start --------
 AQ="$(q "$P2")"

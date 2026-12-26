@@ -35,6 +35,12 @@
 #  15. PROBE_VIA=claude: the claude's command names the custom SPOOL_ROOT and
 #      state dirs (sudo -u resets the env); under SPOOL_TEST the kick never
 #      starts a real probe
+#  17. SPL-9360: a scratch tmux server, no TMUX and no SPOOL_TMUX_SOCKET in the
+#      environment: the box config's socket is used, live seats with a pane are
+#      ok, the restore and the claude's command get the same socket; a live
+#      seat with no pane beside one that has one: nopane, stopped and resumed
+#      as before; no server or 0 panes with live seats: exit 76, nothing
+#      stopped, the lease untouched, said so; no live seat: as before
 #  11. DRY_RUN=1: plans, touches nothing
 #  12. login-check's kick: first sha recorded only; a changed sha starts the
 #      probe with claude; the replicator's own renewal (fetched.sha) or its
@@ -49,7 +55,7 @@ TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 source "$TEST_DIR/test-lib.inc.sh"
 source "$TEST_DIR/wait-event.inc.sh"
 fails=0
-export IN_ORC_RUN="spl-post-renewal-probe spl-agent-login-check spl-agent-identity-restore spl-dispatch-lease"
+export IN_ORC_RUN="spl-post-renewal-probe spl-auth-replica-resume spl-agent-login-check spl-agent-identity-restore spl-dispatch-lease"
 
 mkdir -p "$T/bin" "$T/panes" "$T/turn"
 printf '#!/bin/sh\ncat "%s/panes/$1" 2>/dev/null\n' "$T" >"$T/bin/capture"
@@ -229,7 +235,7 @@ out="$(run DRY_RUN=0)"
 
 # 15
 reset; out="$(run DRY_RUN=0 PROBE_VIA=claude PROBE_CLAUDE_CMD="$T/bin/claude-env")"
-grep -q "SPOOL_ROOT=$T/spool LOGIN_STATE_DIR=$T/state/lc PROBE_STATE_DIR=$T/state/probe PROBE_VIA=shell DRY_RUN=0 ./run" "$T/prompt" \
+grep -q "SPOOL_ROOT=$T/spool SPOOL_TMUX_SOCKET=[^ ]* LOGIN_STATE_DIR=$T/state/lc PROBE_STATE_DIR=$T/state/probe PROBE_VIA=shell DRY_RUN=0 ./run" "$T/prompt" \
   && pass "15 the probe claude's command names SPOOL_ROOT and the state dirs" || { fail "15 env"; cat "$T/prompt"; }
 # a setsid stub on PATH: a broken guard logs, never starts a live probe
 mkdir -p "$T/stub"; printf '#!/bin/sh\necho "setsid $*" >>"%s/calls"\n' "$T" >"$T/stub/setsid"; chmod +x "$T/stub/setsid"
@@ -247,6 +253,42 @@ out="$(exec 9>>"$T/state/lc/tick.lock"; flock 9; run DRY_RUN=0 PROBE_LOCK_WAIT=1
 out="$(run DRY_RUN=0 PROBE_VIA=claude PROBE_CLAUDE_CMD="echo PROBE-DONE 75; :")"; rc=$?
 [[ $rc == 75 && ! -s "$T/calls" && "$out" == *"NOT done"* && "$out" != *"ran it"* ]] \
   && pass "16 the claude's PROBE-DONE 75: NOT done, never said as run" || { fail "16 claude 75 rc=$rc"; echo "$out"; }
+
+# 17: the seats' records name panes of a scratch tmux server, their claudes are
+# processes of a fixture /proc; only the box config names the socket
+sk="$T/tm/s.sock"; mkdir -p "$T/tm"; printf 'SPOOL_TMUX_SOCKET=%s\n' "$sk" >"$T/box17.env"
+tm() { env -u TMUX tmux -f /dev/null -S "$sk" "$@"; }
+trap 'tm kill-server 2>/dev/null; rm -rf "$T"' EXIT
+printf '#!/bin/sh\necho "restore-sock ${SPOOL_TMUX_SOCKET:-none}" >>"%s/calls"\nexec "%s/bin/restore"\n' "$T" "$T" >"$T/bin/restore17"; chmod +x "$T/bin/restore17"
+r17() { run PROBE_SEATS_CMD= PROBE_WINDOWS_CMD= TMUX= SPOOL_TMUX_SOCKET= SPOOL_BOX_ENV="$T/box17.env" AI_PROC_ROOT="$T/proc" LOGIN_RESTORE_CMD="$T/bin/restore17" DRY_RUN=0 "$@"; }
+rec17() {  # ID PANE: alive in PANE, as the identity map writes it
+  local pid="999999${1#c-}" pr; pr="$T/proc/$pid"; mkdir -p "$pr"
+  printf '%s (claude) S%s 4242 0\n' "$pid" "$(printf ' 0%.0s' {1..18})" >"$pr/stat"
+  printf 'claude\0' >"$pr/cmdline"; echo claude >"$pr/comm"; printf 'SPOOL_AGENT_ID=%s\0' "$1" >"$pr/environ"
+  sed -i "s/^ \"kind\"/ \"alive\": true,\n \"pid\": $pid,\n \"proc_start\": 4242,\n \"pane_id\": \"$2\",\n \"kind\"/" "$T/spool/agents/$1.json"
+}
+reset17() { reset; rm -f "$T/spool/agents/c-001.json"; lease c-001@box2 900; rec17 c-701 %0; rec17 c-702 "${1:-%1}"; }
+blind17() {  # LABEL: $out, $rc of a run that could read no pane
+  [[ $rc == 76 && ! -s "$T/calls" && "$out" == *"NOT done, it could not see the terminals on $sk "*"while 2 seat(s) are alive: nothing stopped or restarted"* ]] \
+    && grep -q 'could not see the terminals' "$T/sends" \
+    && pass "17 $1 with live seats: exit 76, nothing stopped, the lease untouched, said so" || { fail "17 $1 rc=$rc"; echo "$out"; cat "$T/calls"; }
+}
+tm new-session -d -s s17 'exec sleep 600' \; new-window -d 'exec sleep 600'
+reset17; lease c-001@box2 20; out="$(r17)"; rc=$?
+[[ $rc == 0 && ! -s "$T/calls" && "$out" == *"seats=2 ok=2 "*"nopane=0 "*"stopped=0 "* ]] \
+  && pass "17 no TMUX, no SPOOL_TMUX_SOCKET: the box config's socket, live seats ok, nothing stopped" || { fail "17 socket rc=$rc"; echo "$out"; cat "$T/calls"; }
+reset17 %99; lease c-001@box2 20; out="$(r17)"
+[[ "$(calls)" == "kill pane -|kill TERM 999999702|restore-sock $sk|restore c-702 sid=s-c-702 dry=0|" && "$out" == *"ok=1 "*"nopane=1 "*"stopped=1 restored=1"* ]] \
+  && pass "17 a live seat with no pane beside one that has one: stopped and resumed, on the same socket" || { fail "17 nopane"; echo "$out"; cat "$T/calls"; }
+reset17; out="$(r17 PROBE_VIA=claude PROBE_CLAUDE_CMD="$T/bin/claude-env")"
+grep -qF "SPOOL_TMUX_SOCKET=$sk " "$T/prompt" && pass "17 the probe claude's command names the box's socket" || { fail "17 prompt"; cat "$T/prompt"; }
+out="$(r17 PROBE_VIA=claude PROBE_CLAUDE_CMD="echo PROBE-DONE 76; :")"; rc=$?
+[[ $rc == 76 && "$out" == *"NOT done"* && "$out" != *"ran it"* ]] && pass "17 the claude's PROBE-DONE 76: NOT done, never said as run" || { fail "17 claude 76 rc=$rc"; echo "$out"; }
+tm set -s exit-empty off \; kill-session -t s17; reset17; out="$(r17)"; rc=$?; blind17 "a server with 0 panes"
+tm kill-server; reset17; out="$(r17)"; rc=$?; blind17 "no server on the socket"
+reset17; lease c-001@box2 20; rm -rf "$T/proc"; out="$(r17)"; rc=$?
+[[ $rc == 0 && "$(calls '^restore c')" == "restore c-701 sid=s-c-701 dry=0|restore c-702 sid=s-c-702 dry=0|" ]] \
+  && pass "17 no server and no live seat: the dead seats are resumed as before" || { fail "17 all dead rc=$rc"; echo "$out"; cat "$T/calls"; }
 
 echo "=== spl-post-renewal-probe${PROBE_RED:+ (RED control $PROBE_RED)}: $fails failure(s) ==="
 ((fails == 0))

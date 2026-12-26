@@ -59,9 +59,19 @@ alone: the box login probes '<verdict>'`, and the last line carries
 
 `PROBE_VIA=claude` runs as the agent user through `sudo -u`, which resets the
 environment, so the command the claude runs names `SPOOL_ROOT`,
-`LOGIN_STATE_DIR` and `PROBE_STATE_DIR` when they are set. Under `SPOOL_TEST=1`
+`SPOOL_TMUX_SOCKET`, `LOGIN_STATE_DIR` and `PROBE_STATE_DIR` when they are set. Under `SPOOL_TEST=1`
 the kick starts no real probe unless a test stubs it
 (`LOGIN_PROBE_KICK_CMD`).
+
+The probe reads the terminals on the box user's tmux socket, however it was
+started: `SPOOL_TMUX_SOCKET`, else the box config's, else the box user's own
+(`_arr_socket`, as the Auth Replicator's resume); the stop and the restore use
+the same one. When no pane can be read there while a seat is alive, the probe
+is blind and stops nothing: no restart, the lease not touched, one line `NOT
+done, it could not see the terminals ...` (stdout, `probe.log`, the note to the
+dispatch holder), exit 76. On 2026-12-26 it looked at the agent user's own,
+absent socket, called every live seat `nopane` and stopped 12 healthy ones on
+two boxes (SPL-9360).
 
 ## 3. The seats
 
@@ -148,6 +158,7 @@ first, handed back only to a holder running here; a live orch is never taken; tw
 probe claude cannot start = the shell probe; the cool-down; held and self;
 a session that cannot resume (`CAUSE=login-reset`, no requester); the dry
 run; the kick; the box login not ok = nothing restarted; dialog words in the
-transcript = ok; the probe claude's env; no real probe under `SPOOL_TEST`.
+transcript = ok; the probe claude's env; the tmux socket found without `TMUX`
+or `SPOOL_TMUX_SOCKET`; no pane to read = nothing stopped; no real probe under `SPOOL_TEST`.
 Red controls: `PROBE_RED=all`, `PROBE_RED=lease`, `PROBE_RED=nolock`,
 `PROBE_RED=login`.

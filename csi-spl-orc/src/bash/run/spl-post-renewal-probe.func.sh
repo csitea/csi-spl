@@ -14,6 +14,12 @@
 # @description probe): not ok = no seat is stopped or restarted and the lease
 # @description is not touched (a restart into a dead login comes back dead);
 # @description the report says so (box_login=<verdict>).
+# @description The seats' terminals are read on the box user's tmux socket
+# @description (_arr_socket, the Auth Replicator's), whoever runs the probe and
+# @description however it was started; the stop and the restore use it too. No
+# @description pane to read there while a seat is alive = the probe cannot see:
+# @description nothing is stopped or restarted, the lease is not touched, one
+# @description line says so, exit 76 (SPL-9360).
 # @description Per seat of the identity map ($SPOOL_ROOT/agents/<id>.json):
 # @description   ok     - its process proven alive (ai_alive_fast), its pane
 # @description            present, not on a login / limit screen (login-check's
@@ -68,6 +74,7 @@
 # @param PROBE_TASK (optional) - the report's task id, default dispatch-post-renewal-probe
 # @param LOGIN_STATE_DIR (optional) - login-check's state dir (its tick.lock and cool-down marks)
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
+# @param SPOOL_TMUX_SOCKET (optional) - the box user's tmux socket; default the box config's, else the box user's own
 # @param PROBE_SEATS_CMD (optional) - tests: replaces the seat list
 # @param PROBE_WINDOWS_CMD (optional) - tests: replaces the tmux window names
 # @param PROBE_LEASE_CMD (optional) - tests: replaces the hub lease call (read | write <holder> <gen> <reason>)
@@ -98,7 +105,7 @@ do_spl_post_renewal_probe() {
 
 # The shared state: login-check's helpers and dir, this probe's dir, the counts.
 _prp_init() {
-  local d
+  local d sock
   d="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
   declare -F _lc_scan >/dev/null || source "$d/spl-agent-login-check.func.sh"
   declare -F do_spl_agent_identity_restore >/dev/null || source "$d/spl-agent-identity-restore.func.sh"
@@ -107,6 +114,9 @@ _prp_init() {
   SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}"
   # shellcheck source=../features/spawn-agents/lib/agent-identity.inc.sh
   source "$PROJ_PATH/src/bash/features/spawn-agents/lib/agent-identity.inc.sh" || return 1
+  declare -F _arr_socket >/dev/null || source "$d/spl-auth-replica-resume.func.sh"
+  # exported: the restore and the restart resolve the same one (SPL-9360)
+  sock="$(_arr_socket)"; [[ -z "$sock" ]] || export SPOOL_TMUX_SOCKET="$sock"
   if [[ "${SPOOL_TEST:-}" == 1 ]]; then spool_test_guard || return 96; fi
   LC_STATE="$(_lc_state_dir)" || return 1
   PRP_STATE="${PROBE_STATE_DIR:-$(dirname "$LC_STATE")/post-renewal-probe}"
@@ -117,7 +127,7 @@ _prp_init() {
   LC_CRED="${LOGIN_CRED_CMD:-bash $PROJ_PATH/src/bash/scripts/agent-login-cred.sh}"
   LC_NOTE=(); LC_WARN=(); LC_STOPPED=0; LC_RESTORED=0; LC_FAILED=0
   PRP_LINES=(); PRP_LEASE="none"; PRP_ORCH=""; PRP_TOOK=0; PRP_PREV=""; PRP_GEN=""; PRP_WANT=""; PRP_REMOTE=()
-  PRP_LOGIN="unchecked"; PRP_HOLD=""; PRP_PREV_OK=0
+  PRP_LOGIN="unchecked"; PRP_HOLD=""; PRP_PREV_OK=0; PRP_PANES=""
   declare -gA PRP_N=()
 }
 
@@ -126,6 +136,7 @@ _prp_init() {
 _prp_run() {
   local seats id st pid pane cls k summary r0 first
   _prp_login
+  _prp_look || return
   [[ "${PROBE_LEASE:-1}" == 1 && -z "$PRP_HOLD" ]] && _prp_lease_take
   seats="$(_prp_seats)"
   # the orch seat first, then the holder the lease was taken from (this box)
@@ -173,19 +184,36 @@ _prp_login() {
   LC_WARN+=("$PRP_HOLD")
 }
 
+# Read the box's panes, once per run, into PRP_PANES. None to read (no server
+# on the socket, no right to it, 0 panes) while a seat is alive: every live
+# seat would read nopane and be stopped (2026-12-26 19:39Z: 12 healthy ones on
+# two boxes, SPL-9360), so the run ends here, 76.
+_prp_look() {
+  [[ -z "${PROBE_SEATS_CMD:-}" ]] || return 0
+  local out n line
+  out="$(ai_tmux list-panes -a -F '#{pane_id}' 2>&1)" && PRP_PANES="$(grep -xE '%[0-9]+' <<<"$out")"
+  [[ -z "$PRP_PANES" ]] || return 0
+  n="$(_prp_seats | grep -c ' live ')"
+  ((n > 0)) || return 0
+  line="post-renewal-probe@${LC_TAG:-box}: NOT done, it could not see the terminals on ${SPOOL_TMUX_SOCKET:-the default socket} ($(tail -n 1 <<<"${out:-0 panes}" | cut -c1-120)) while $n seat(s) are alive: nothing stopped or restarted"
+  [[ "$LC_DRY" == 0 ]] && printf '%s %s\n' "$(date -u +%FT%TZ)" "$line" >>"$PRP_STATE/probe.log" 2>/dev/null
+  _prp_report "$line"
+  echo "$line"
+  return 76
+}
+
 # Every seat of the identity map: "<id> live|dead|off <pid|-> <pane|->".
 # live = ai_alive_fast proves it; dead = the record says alive, no process;
 # off = the record says not alive.
 _prp_seats() {
   if [[ -n "${PROBE_SEATS_CMD:-}" ]]; then bash -c "$PROBE_SEATS_CMD"; return 0; fi
-  local f id pid pane live
-  live="$(ai_tmux list-panes -a -F '#{pane_id}' 2>/dev/null)"
+  local f id pid pane
   for f in "$(ai_dir)"/*.json; do
     [[ -e "$f" ]] || continue
     id="${f##*/}"; id="${id%.json}"
     [[ "$id" =~ ^${SPOOL_AGENT_ID_RX}$ ]] || continue
     if pid="$(ai_alive_fast "$id")"; then
-      pane="$(ai_pane_of "$id" "$live")" || pane=-
+      pane="$(ai_pane_of "$id" "$PRP_PANES")" || pane=-
       echo "$id live $pid $pane"
     elif [[ "$(ai_field "$id" alive)" == true ]]; then echo "$id dead - -"
     else echo "$id off - -"; fi
@@ -413,6 +441,7 @@ _prp_claude() {
   exec 7>&-
   if ((rc == 0)) && grep -qE '^PROBE-DONE [0-9]+$' <<<"$out"; then
     ans="$(grep -E '^PROBE-DONE [0-9]+$' <<<"$out" | tail -n 1)"
+    [[ "$ans" != "PROBE-DONE 76" ]] || { echo "post-renewal-probe: NOT done, it could not see the terminals: no seat stopped or restarted"; return 76; }
     [[ "$ans" != "PROBE-DONE 75" ]] || { echo "post-renewal-probe: NOT done, login-check's tick.lock was held: no seat checked or restarted"; return 75; }
     echo "post-renewal-probe: the probe claude ran it, $ans"; return 0
   fi
@@ -420,11 +449,11 @@ _prp_claude() {
   PROBE_VIA=shell do_spl_post_renewal_probe
 }
 
-# The env a probe claude's shell run needs: sudo -u resets it, so a custom
-# state dir or spool root is named on the command line.
+# The env a probe claude's shell run needs: sudo -u resets it, so the tmux
+# socket and a custom state dir or spool root are named on the command line.
 _prp_prompt() {
   local k v env=""
-  for k in SPOOL_ROOT LOGIN_STATE_DIR PROBE_STATE_DIR; do
+  for k in SPOOL_ROOT SPOOL_TMUX_SOCKET LOGIN_STATE_DIR PROBE_STATE_DIR; do
     v="${!k:-}"; [[ -n "$v" ]] && env+="$k=$(printf '%q' "$v") "
   done
   printf '%s\n' "You are the post-renewal probe of box ${LC_TAG:-this box}: the agent login was just renewed. Do exactly these steps, nothing else:" \

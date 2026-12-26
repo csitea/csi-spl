@@ -28,6 +28,7 @@ import (
 //	               means open, so it lists the paused rows too, and
 //	               {"state": "paused"} lists those only (spec 179 3.4)
 //	lane_op archived - the live rows whose topic is archived (box_lane_archived.go)
+//	lane_op archived_issues - one box's open rows whose issue is archived (box_lane_archived_issues.go)
 //	lane_op paused - the live rows whose topic is paused (box_lane_paused.go)
 //
 // A put's topic given as an 8-hex short id is stored as the one topic of the
@@ -64,6 +65,9 @@ type LaneRow struct {
 	AgeS      int64  `json:"age_s"`
 	// TopicArchivedAt is set on a lane_op archived answer only (SPL-3983).
 	TopicArchivedAt string `json:"topic_archived_at,omitempty"`
+	// The row's issue, on a lane_op archived_issues answer only (SPL-9613).
+	IssueStatus     string `json:"issue_status,omitempty"`
+	IssueArchivedAt string `json:"issue_archived_at,omitempty"`
 	// The topic's pause and whether it holds the row's issue, on a lane_op
 	// paused answer only (spec 179 3.3.2 step 1, box_lane_paused.go).
 	TopicPausedAt    string `json:"topic_paused_at,omitempty"`
@@ -245,10 +249,12 @@ func (s *Server) boxLane(ctx context.Context, x *session, f wire.Frame) (laneAns
 		return out, ae
 	case "archived":
 		return s.laneArchived(ctx, x, f, now)
+	case "archived_issues": // SPL-9613, box_lane_archived_issues.go
+		return s.laneArchivedIssues(ctx, x, f, now)
 	case "paused": // spec 179 row B2, box_lane_paused.go
 		return s.lanePaused(ctx, x, f, now)
 	default:
-		return laneAnswer{}, &issueErr{http.StatusBadRequest, "bad_frame", "lane_op must be put, list, archived or paused"}
+		return laneAnswer{}, &issueErr{http.StatusBadRequest, "bad_frame", "lane_op must be put, list, archived, archived_issues or paused"}
 	}
 	return out, nil
 }

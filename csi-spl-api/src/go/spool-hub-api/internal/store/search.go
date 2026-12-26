@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -40,6 +41,7 @@ type SearchQuery struct {
 	// Without it a search hands back the text of every channel of the
 	// tenant, which is the same leak the topic read had.
 	ViewerChannels []string
+	Box            *SearchBox // set: a box reads, not a person (search_box.go); Viewer stays ""
 	// Lobby is the shared lobby task: archived topics are never searched
 	// (specs/041), and an archived lobby card hides itself, not the lobby.
 	Lobby string
@@ -151,6 +153,9 @@ func (q SearchQuery) older(at time.Time, id string) bool {
 // Hides reports whether this reader must not see a message in channel. A DM
 // (channel "") is decided by party, per message: readable.
 func (q SearchQuery) Hides(channel string) bool {
+	if q.Box != nil {
+		return channel != "" && (!q.boxKnown() || !slices.Contains(q.boxChannels(), NormalizeChannel(channel)))
+	}
 	if q.Viewer == "" || channel == "" || ChannelPublic(channel) {
 		return false
 	}
@@ -165,6 +170,9 @@ func (q SearchQuery) Hides(channel string) bool {
 // readable is the per-message read door (rdb 0028): a DM row by
 // its two ends, a channel row by what Hides allows. "" viewer reads all.
 func (q SearchQuery) readable(m *Message) bool {
+	if q.Box != nil {
+		return false // a box's door is readsLocked
+	}
 	if q.Viewer == "" {
 		return true
 	}
@@ -188,7 +196,7 @@ func (s *Memory) SearchMessages(_ context.Context, tenant string, q SearchQuery)
 	var out []SearchMsgRow
 	for i := len(live) - 1; i >= 0; i-- { // newest first
 		m := live[i]
-		if m.LoopID != "" || !q.readable(m) || q.hidesRelay(m) || s.archivedHiddenLocked(tenant, m, q.Lobby) != q.Archived {
+		if m.LoopID != "" || !s.readsLocked(tenant, q, m) || q.hidesRelay(m) || s.archivedHiddenLocked(tenant, m, q.Lobby) != q.Archived {
 			continue
 		}
 		sm := searchMsg(m)

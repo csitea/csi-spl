@@ -22,6 +22,7 @@ import { plainStatics, writeSplitCatalogues } from "./src/node/i18n/split-catalo
 import { writePublicCalendar } from "./src/node/pubcal/public-calendar-data.mjs"
 import { blogExtraLocales } from "./src/node/blog/sync-blog.mjs"
 import { prerenderHeapProbeModule } from "./src/node/heap/prerender-heap-probe.mjs"
+import { oneEntryCssPlugin } from "./src/node/css/one-entry-css.mjs"
 import {
   addFirstScreenHints, deferDocumentPrefetch, firstScreenChunkGraph, firstScreenFiles, firstScreenPageLayout,
   firstScreenRoutePage,
@@ -687,6 +688,12 @@ function entitiesBrowserModule() {
   }, { server: false })
 }
 
+// SPL-9682: a chunk kept from an earlier build never adds that build's main
+// stylesheet to the page (src/node/css/one-entry-css.mjs). Client build only.
+function oneEntryCssModule() {
+  addVitePlugin(oneEntryCssPlugin(), { server: false })
+}
+
 export default defineNuxtConfig({
   srcDir: "src/",
   // SPL-5601: the workspace is this dir. Unpinned, nuxt asks pkg-types
@@ -737,7 +744,7 @@ export default defineNuxtConfig({
 
   css: ["@/assets/css/main.css", "@/assets/css/tap-anim.css"],
 
-  modules: ["@nuxtjs/i18n", "@pinia/nuxt", localeRouteCopiesModule, i18nClientLoaderRowsModule, i18nSplitModule, firstScreenHintsModule, entitiesBrowserModule, blogDocumentsModule, publicCalendarModule, publicSeoModule, asyncErrorComponentModule, directAppImportsModule, prerenderHeapProbeModule],
+  modules: ["@nuxtjs/i18n", "@pinia/nuxt", localeRouteCopiesModule, i18nClientLoaderRowsModule, i18nSplitModule, firstScreenHintsModule, entitiesBrowserModule, oneEntryCssModule, blogDocumentsModule, publicCalendarModule, publicSeoModule, asyncErrorComponentModule, directAppImportsModule, prerenderHeapProbeModule],
 
   hooks: {
     // Nuxt hints EVERY lazy chunk as <link rel="prefetch">, and Chrome fetches

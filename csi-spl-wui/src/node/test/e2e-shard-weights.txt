@@ -550,6 +550,7 @@ tests/e2e/omnibox-tag-values.test.mjs 5
 tests/e2e/omnibox-phone-zoom.test.mjs 14
 tests/e2e/omnibox-resize-align.test.mjs 14
 tests/e2e/on-demand-words-wait.test.mjs 14
+tests/e2e/one-entry-stylesheet.test.mjs 10
 tests/e2e/open-channel-prompt.test.mjs 6
 tests/e2e/open-in-channels-from-flow.test.mjs 9
 tests/e2e/open-in-dm-view.test.mjs 11

@@ -514,6 +514,8 @@ export SPOOL_TEST=1 SPAWN_PLACE_P1_OPEN='{"discussions":0,"issues":0,"topics":[]
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=test-lib.inc.sh
 source "$TEST_DIR/test-lib.inc.sh"
+# shellcheck source=spl-review-go.inc.sh
+source "$TEST_DIR/spl-review-go.inc.sh"
 fails=0
 FUNC="${REVIEW_GO_FUNC:-$PROJ_ROOT/src/bash/run/spl-review-go.func.sh}"
 
@@ -578,12 +580,14 @@ run() {
   # shellcheck disable=SC2016 # the script is single-quoted on purpose
   env PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" SPOOL_ROOT="$S" SPL_STATE_DIR="$T/s/state" \
     REVIEW_GO_NOW="$NOW" REVIEW_GO_SEND="$T/send.sh" SEND_LOG="$T/s/sent.log" REVIEW_GO_REPO="$T/repo" \
-    REVIEW_LINE_BOX=boxa DRY_RUN=0 REVIEW_GO_REMOTE_VERIFY=0 REVIEW_DEPTH_DOCS=full REVIEW_GO_LANDER=0 "$@" bash -c '
+    REVIEW_LINE_BOX=boxa DRY_RUN=0 REVIEW_GO_REMOTE_VERIFY=0 REVIEW_DEPTH_DOCS=full REVIEW_GO_LANDER=0 \
+    RG_SOURCES="$RG_SOURCES" RG_UNLISTED="$T/unlisted" "$@" bash -c '
     set -uo pipefail
     # the real do_log (run.sh) writes these globals; a caller local of the same name takes the write (b27-01)
     do_log() { read -r type_of_msg action rest_of_msg <<<"$*"; msg=" [$type_of_msg] $*"; echo "$*"; }
     do_require_bin() { return 0; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    for f in $RG_SOURCES; do source "$PROJ_PATH/$f.func.sh" || { echo "FATAL cannot source $f"; exit 97; }; done
+    command_not_found_handle() { echo "$1" >>"$RG_UNLISTED"; echo "bash: $1: command not found" >&2; return 127; }
     source "$0" || { echo "FATAL cannot source $0"; exit 97; }
     eval "${RUN_PRE:-}"
     do_spl_review_go' "$FUNC" >"$T/out" 2>&1
@@ -4000,5 +4004,6 @@ run "$HI"; n=$(n19); run "$HI"
 owner70 $TASK go; run REVIEW_GO_MSG="$f" "$HI" REVIEW_GO_SIGNOFF=$OK70; run "$HI"
 [[ $(gos) == 1 ]] && pass "70e. and one GO on the sign-off" || fail "70e. one GO: gos=$(gos)"
 
+rg_unlisted
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

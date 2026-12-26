@@ -10,6 +10,8 @@
 # listed, 765 s measured; spl-spawn-queue 156 s listed, 413 s measured), and
 # the largest shard summed 10.7 .. 17.0 % over the mean. Before refreshing,
 # see the drift with `run-all-tests.sh --check-weights <f>`.
+# spl-review-go 294 (SPL-9478) is an estimate: 401 s on a box (n = 1) x 765 / 1041,
+# the GitHub and box times it had before.
 * 8
 adhoc-harvest-actions.tst.sh 76
 agent-caps-set.tst.sh 31
@@ -690,7 +692,7 @@ spl-registry-dead-sweep.tst.sh 4
 spl-release-notes-lag-alarm.tst.sh 26
 spl-review-go-dashed-box.tst.sh 2
 spl-review-go-lander.tst.sh 3
-spl-review-go.tst.sh 765
+spl-review-go.tst.sh 294
 spl-review-line-check.tst.sh 168
 spl-review-ready.tst.sh 4
 spl-review-split.tst.sh 2

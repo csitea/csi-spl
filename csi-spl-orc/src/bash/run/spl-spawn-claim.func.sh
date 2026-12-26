@@ -33,6 +33,10 @@
 # @description priority 1 that no placer holds yet is refused while a priority-1
 # @description row of the fleet waits queued, naming those rows (spl_spawn_claim_p1);
 # @description an unfinished issue of a priority-1 discussion refuses none (SPL-9581).
+# @description THE PRIORITY BARRIER (spec 150 3.4.1): an ask the placer's barrier
+# @description would hold is refused too, so a priority 3 ask while a priority 2
+# @description row that can start is queued; the same for every level (owner msgs
+# @description 4097729f, d02b43dd, 9edd5141, SPL-9581; spl_spawn_claim_barrier).
 # @description Exit: 0 ok, none or released; 3 refused; 1 the hub could not judge.
 # @param ASK_ID (optional) - the ask id, or its first 8 hex digits
 # @param CLAIM_SLUG (optional) - the placement slug to find the ask by, when ASK_ID is unset
@@ -85,13 +89,31 @@ spl_spawn_claim_p1() {  # ROWS ROW
   jq -e "$(spl_spawn_place_prio_jq)"' .state == "acked" or eprio == 1' >/dev/null 2>&1 <<<"$2" && return 0
   raw="$(spl_spawn_q_raw)" && rows="$(spl_spawn_q_rows_of "$raw" any)" || rows="$1"
   row="$(jq -c --argjson r "$2" 'map(select(.ask_id == $r.ask_id)) | .[0] // $r' <<<"$rows")"
-  spl_spawn_q_p1_r "$rows" && spl_spawn_q_p1_holds "$row" || return 0
+  spl_spawn_q_p1_r "$rows" && spl_spawn_q_p1_holds "$row" || { spl_spawn_claim_barrier "$rows" "$row"; return; }
   if spl_spawn_q_p1_review_pass "$row" &&
     spl_spawn_place_seat_hold "$(SPAWN_PLACE_GAP_MIN=0 SPAWN_PLACE_TIMEOUT=20 spl_spawn_place_no_room)"; then
     do_log "INFO PRIO-01 first (SPL-9429): review row $(jq -r '"\(.ask_id[0:8]) (\(.placement))"' <<<"$2") passes priority-1 row(s) $REPLY, no box has room for them" >&2
     return 0
   fi
   echo "claim refused ask $(jq -r '"\(.ask_id[0:8]) is priority \(.priority // 3)"' <<<"$row"): PRIO-01 first, $SPL_SPAWN_P1_WHY"
+  return 1
+}
+
+# SPL-9581 (owner HUM-10, t1 2bd9d9df, msg 4097729f: "No prio 3 can start if
+# therrme is even 1 prio 1 or 2 lane queued"): ROW, which PRIO-01 lets pass,
+# is refused when the placer's barrier would hold it (held(),
+# spl_spawn_place_held_jq) on ROWS: the same barrier, stuck priority-1 rows,
+# this box's grace exemptions and priority-1 prerequisites; a queued row
+# that can start holds every higher number (msgs d02b43dd, 9edd5141: one
+# that cannot, spl_spawn_place_tier_stuck, holds none). In the caller's
+# shell, after spl_spawn_q_p1_r.
+spl_spawn_claim_barrier() {  # ROWS ROW
+  # shellcheck disable=SC2034 # read by spl_spawn_place_held_jq and spl_spawn_place_p1_stuck_ids, in this scope
+  local bar SPAWN_PLACE_P1_EXEMPT="$SPL_SPAWN_P1_EXEMPT" SPL_SPAWN_TIER_STUCK_IDS
+  spl_spawn_place_tier_stuck "$1"
+  bar="$(spl_spawn_place_barrier "$1" "$(spl_spawn_place_p1_stuck_ids "$1" "$(spl_spawn_place_prio_exempt)")")"
+  jq -e --argjson b "$bar" "$(spl_spawn_place_held_jq)"' held($b)' >/dev/null 2>&1 <<<"$2" || return 0
+  echo "claim refused ask $(jq -r "$(spl_spawn_place_prio_jq)"' "\(.ask_id[0:8]) is priority \(eprio)"' <<<"$2"): the priority barrier holds it, a higher priority ask is queued (spec 150 3.4.1; a row that cannot start holds none, SPL-9581)"
   return 1
 }
 

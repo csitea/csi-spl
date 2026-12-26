@@ -3,7 +3,9 @@
 # Purpose: SPL-9581 (owner HUM-10, t1 2bd9d9df, 2026-12-26, msg 1b1fa6c9:
 #          "Remove the rule. Start taking next wave of priorities"): an
 #          unfinished issue of a priority-1 discussion (p1_open of the orch
-#          list) holds no row any more; SPL-9515 (msg 682cfe6f) did.
+#          list) holds no row any more; SPL-9515 (msg 682cfe6f) did. And msg
+#          4097729f: "No prio 3 can start if therrme is even 1 prio 1 or 2 lane
+#          queued" (form a1b09ab2 = B: a priority 2 row that cannot start holds).
 #   1. no priority-1 row queued, open issues: a priority 2, 3 or 5 row starts,
 #      no line about them; an empty queue is quiet
 #   2. a review seat, takeover, rewrite and LAND row (slug, heading) of such an
@@ -14,12 +16,17 @@
 #      startable one holds the priority 2 row (SPL-8310, the control)
 #   4. the hub does not say (no field, null, a broken one): judged by the
 #      queue alone, no WARN
-#   5. the claim: the same verdicts; the hub down: judged by the rows it has
+#   5. the claim: the same verdicts; the hub down: judged by the rows it has;
+#      a priority 3 ask while a priority 2 row is queued: refused
 #   6. do_spl_spawn_queue: its first line counts what is left, no longer
 #      "only priority-1 rows start"; the JSON too
 #   7. no review-seat alarm for a seat an old SPL-9515 wait line names;
 #      another hold still raises it
 #   8. the test seam works under SPOOL_TEST=1 only
+#   9. the barrier (msgs 4097729f, d02b43dd, 9edd5141): a queued row of
+#      priority 2, 3 or 4 that can start holds every higher number; one on
+#      its After: line or a cordon holds none; the claim too; a review seat
+#      of 4 still passes (SPL-9120)
 # RED control: SRC_ROOT=<csi-spl-orc of an origin/master checkout>.
 # Fixtures only: a stub hub, no launcher, its own spool root.
 #------------------------------------------------------------------------------
@@ -83,6 +90,7 @@ tick() {
       jq -c --arg h " ${HELD:-} " "[.[] | select(.ask_id as \$i | \$h | contains(\" \" + \$i + \" \") | not)]" <<<"$1"; }
     spl_spawn_place_gap_box() { echo boxa; }; spl_spawn_place_gap_idle() { echo 90; }
     spl_spawn_place_take() { local i; i="$(jq -r .ask_id <<<"$2")"; echo "${i:0:4}" >>"$T/took"; return 0; }
+    eval "${PRE:-}"
     spl_spawn_place_tick c-001@sat'
 }
 expect() {  # NAME WANT
@@ -151,6 +159,11 @@ claim && fail "5 CONTROL a startable priority-1 row: the priority-2 row claimed"
 says "5 ... naming it" "PRIO-01 first, priority-1 row(s) not started: 11110000" 1
 open '{}'; q "$(row $R 2 claude:lane-x)"; claim && pass "5 the hub says no p1_open: claimed" || fail "5 unread: $(cat "$T/out" "$T/err")"
 touch "$T/down"; claim && pass "5 the hub is down: the rows it has judge, claimed" || fail "5 down: $(cat "$T/out" "$T/err")"; rm -f "$T/down"
+some; q "$(row $R 2 claude:lane-x)" "$(row $L 3 claude:lane-p1b)"
+claim && fail "5 a priority 2 row queued: the priority-3 ask claimed" || pass "5 a priority 2 row queued: the priority-3 ask is refused"
+says "5 ... by the barrier" "44440000 is priority 3: the priority barrier holds it" 1
+q "$(row $R 2 claude:lane-x '.state = "acked"')" "$(row $L 3 claude:lane-p1b)"
+claim && pass "5 the priority 2 row is placing, none queued: the priority-3 ask is claimed" || fail "5 p3: $(cat "$T/out" "$T/err")"
 
 # 6
 export SPAWN_QUEUE_SHARE=0
@@ -177,5 +190,32 @@ Z='{"discussions":0,"issues":0,"topics":[],"keys":[]}'
 some; q "$(row $R 2 claude:lane-x)"
 SPAWN_PLACE_P1_OPEN="$Z" queue table; [[ "$(sed -n 1p "$T/out")" == "PRIO-01: no priority-1 discussion has an unfinished issue" ]] && pass "8 the test seam under SPOOL_TEST=1" || fail "8 seam: $(cat "$T/out" "$T/err")"
 SPOOL_TEST="" SPAWN_PLACE_P1_OPEN="$Z" queue table; [[ "$(sed -n 1p "$T/out")" == "PRIO-01: $LEFT" ]] && pass "8 outside a test the seam does nothing" || fail "8 no seam: $(cat "$T/out" "$T/err")"
+
+# 9
+AFTER='source "$PROJ_PATH/src/bash/run/spl-spawn-after.func.sh"; spl_spawn_after_state() { grep -q "^After:" "$1" && printf "held\twaiting on SPL-99999: not landed\n" || printf "free\tno After: line\n"; }'
+printf '# Lane brief: lane-a2\nAfter: SPL-99999\n' >"$T/briefs/lane-a2.md"
+none; fresh; q "$(row $R 2 claude:lane-x)" "$(row $L 3 claude:lane-p1b)"; PICK="no box" tick
+says "9 a priority 2 row that can start, a priority 3 row: the priority 3 row is held (msg 4097729f)" "INFO priority barrier: ask 44440000 (priority 3) waits: a priority 1..2 ask is queued" 1
+fresh; q "$(row $R 2 claude:lane-x)" "$(row $L 4 claude:lane-p1b)"; PICK="no box" tick
+says "9 ... and a priority 4 row" "INFO priority barrier: ask 44440000 (priority 4) waits" 1
+fresh; q "$(row $R 2 claude:lane-a2)" "$(row $L 3 claude:lane-p1b)"; PRE="$AFTER" tick
+expect "9 a priority 2 row waiting on its After: line holds no priority 3 row (msg d02b43dd, A)" 4444
+fresh; q "$(row $R 2 claude:lane-a2)" "$(row $L 5 claude:lane-p1b)"; PRE="$AFTER" tick
+expect "9 ... nor a priority 5 row" 4444
+fresh; printf '%s\t1765000000\t%s\n' "$R" "$CORD" >"$T/asks/.place.wait"
+q "$(row $R 2 claude:lane-x)" "$(row $L 3 claude:lane-p1b)"; HELD=$R tick
+expect "9 a priority 2 row on a cordon holds no priority 3 row (SPL-8402 test)" 4444
+fresh; q "$(row $L 3 claude:lane-p1b)"; tick; expect "9 no priority 1 or 2 row queued: the priority 3 row starts" 4444
+for lv in "3 4" "3 5" "4 5"; do  # msg 9edd5141: every level
+  read -r lo hi <<<"$lv"
+  fresh; q "$(row $R "$lo" claude:lane-x)" "$(row $L "$hi" claude:lane-p1b)"; PICK="no box" tick
+  says "9 a priority $lo row that can start holds a priority $hi row" "INFO priority barrier: ask 44440000 (priority $hi) waits: a priority 1..$((hi - 1)) ask is queued" 1
+  fresh; q "$(row $R "$lo" claude:lane-a2)" "$(row $L "$hi" claude:lane-p1b)"; PRE="$AFTER" tick
+  expect "9 a priority $lo row waiting on its After: line holds no priority $hi row" 4444
+done
+fresh; q "$(row $R 3 claude:lane-x)" "$(row $L 4 claude:a-reviewer ".flag = \"bypass\" | .flag_msg = \"$GO\"")"; PICK="no box" tick
+says "9 CONTROL a priority 4 review seat still passes a priority 3 row (SPL-9120)" "INFO priority barrier" 0
+q "$(row $R 2 claude:lane-a2)" "$(row $L 3 claude:lane-p1b)"
+run eval "$AFTER"'; spl_spawn_claim_p1 "$(cat "$T/q.json")" "$(jq -c ".[-1]" "$T/q.json")"' && pass "9 the claim: a priority 2 row on its After: line, the priority 3 ask is claimed" || fail "9 claim after: $(cat "$T/out" "$T/err")"
 
 (( fails == 0 )) && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

@@ -71,6 +71,6 @@ describe('lanes URL: values the answer does not offer', () => {
   })
   it('a prio, vendor, state or workspace the answer lacks is set back to All', () => {
     const got = lanesFiltersOffered({ ...f, priority: '1', vendor: 'grok', state: 'queued', workspace: 'w9' }, laneFilterChoices(lanes('box-a')))
-    assert.deepEqual(got, { ...f, priority: '', vendor: '', state: 'live', workspace: '' })
+    assert.deepEqual(got, { ...f, priority: '', vendor: '', state: 'live:no_window', workspace: '' }, 'SPL-9611: the default State, Live and No window')
   })
 })

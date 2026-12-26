@@ -3849,11 +3849,17 @@ burn and the write alone.
   for Live and `no_window` sits in the shared active-lane filter, so the
   workspace views (3.6, 3.17) and the lane console (its active lanes) read
   the same truth. Code: `hub/lanes_tmux.go`.
-- **The page.** It shows a state it has no word for as sent (its
-  `stateLabel`), so `no_window` reads as such until the follow-up row W1
-  adds its words: a label for `no_window` and the reason "no lane row" in
-  the empty discussion and issue cells of a `no_lane_row` row (3.11), in
-  every locale, with the GCT language check.
+- **The page (row W1, built, SPL-9611).** `no_window` reads "No window";
+  its reason, "This agent has no open window on its box.", is the cell's
+  title and opens under the words on a click, a tap or Enter. The empty
+  discussion and issue cells of a `no_lane_row` row read "No lane", in place
+  of the dash; a role seat's keep "Role seat" (3.11). In every locale. The
+  preset State (3.37) is Live and No window together (`live:no_window`,
+  written in no address): it reads "Live, No window", is always the first
+  choice after All, and with no `no_window` row lists what Live lists; a
+  state picked by hand, Live included (`?state=live`), shows only that state. A box that stopped
+  reporting is not named yet: the answer does not carry the time of a box's
+  report, so the hub sends it first (a separate row).
 - **When a box last reported** (SPL-9611; owner, t1 `f11c6364`, msg
   `c1796d8f`). The operator answer carries `boxes`: one
   `{box, reported_at, fresh}` per box, sorted by box, `[]` for none. It is
@@ -3887,6 +3893,11 @@ burn and the write alone.
 | C235 | a report with an empty `live=` on a box with no lane | an entry | same | same |
 | C236 | a `BOX-0` row in state `done` | no entry | same | also without the state check: listed |
 | C237 | `GET /v1/view/lanes` as w1's admin, a lane on a w1 topic and its box's report | the lane, no `boxes` field, no box name; the operator route names the box | same | without the clearing in `activeFleetLanes`: w1 reads the box |
+| C226 | a `no_window` row, at 1440, 412 and 360 px | State reads "No window"; the reason is its title and shows after a click or tap | `monitoring-lanes-windows` (unit, e2e) | master: `no_window`, no reason |
+| C227 | a `no_lane_row` row; a role seat's; an ordinary lane with no topic and no issue | "No lane" in both cells; "Role seat"; a dash | same | master: a dash in both cells of the first |
+| C228 | the three texts | in all 19 locales, none left in English | same (unit) | master: absent |
+| C229 | the longest locale of each text at 360 and 412 px | no sideways scroll, no cut text, no page error | same (e2e) | none (C) |
+| C238 | the default address with a `no_window` row; Live picked by hand; `?state=live`, at 1440, 412 and 360 px | the row listed with the live lanes, State reads "Live, No window"; the row gone and `?state=live` written; the row gone | `monitoring-lanes-windows` (unit, e2e) | 252ed2f224: the row hidden, State "Live" |
 
 ### 3.42 A restored lane writes its row (SPL-9013)
 

@@ -40,11 +40,11 @@ func lanePut(t *testing.T, b *box, row string) (hub.LaneRow, error) {
 
 // laneAt stores a live row of agent at box written at, through the store (a
 // legacy or box id the hub's put would refuse or rename, and a past write).
-// A "" topic or issue stores store.LaneUnknown, what rdb 0264 left in a row
-// that had none.
+// A "" topic or issue stores one no workspace of the test holds (noTopicDisc,
+// noSuchIssue): an open lane names both (SPL-9351).
 func laneAt(t *testing.T, r *fleetTokensRig, agent, box, topic, issue string, at time.Time) {
 	t.Helper()
-	topic, issue = cmp.Or(topic, store.LaneUnknown), cmp.Or(issue, store.LaneUnknown)
+	topic, issue = cmp.Or(topic, noTopicDisc), cmp.Or(issue, noSuchIssue)
 	l := store.FleetLane{Fleet: "main", AgentID: agent, AgentBox: box, Scope: "scope of " + agent, Topic: topic, IssueKey: issue, State: "live", Files: []string{}}
 	if _, err := r.e.st.PutFleetLane(context.Background(), r.op, l, box, at); err != nil {
 		t.Fatalf("lane %s: %v", agent, err)
@@ -135,7 +135,8 @@ func TestFleetLanePutIssueKeyAndShortTopic(t *testing.T) {
 	box := r.opBox.id
 
 	// C9: the key round-trips through put and list.
-	got, err := lanePut(t, r.opBox, `{"agent_id":"c-901","agent_box":"`+box+`","topic":"t-1","issue_key":"SPL-3075","state":"live"}`)
+	topic := r.laneTopic(t)
+	got, err := lanePut(t, r.opBox, `{"agent_id":"c-901","agent_box":"`+box+`","topic":"`+topic+`","issue_key":"SPL-3075","state":"live"}`)
 	if err != nil || got.IssueKey != "SPL-3075" {
 		t.Errorf("C9 put issue_key: %+v %v", got, err)
 	}
@@ -146,14 +147,14 @@ func TestFleetLanePutIssueKeyAndShortTopic(t *testing.T) {
 
 	// C10: a malformed key is refused and the row stays; twin: SPL-1 stored.
 	for _, bad := range []string{"spl 1", "SPL-", "S-1", "SPL-1234567890"} {
-		if _, err := lanePut(t, r.opBox, `{"agent_id":"c-901","agent_box":"`+box+`","topic":"t-1","issue_key":"`+bad+`","state":"live"}`); err == nil || !strings.Contains(err.Error(), "issue_key") {
+		if _, err := lanePut(t, r.opBox, `{"agent_id":"c-901","agent_box":"`+box+`","topic":"`+topic+`","issue_key":"`+bad+`","state":"live"}`); err == nil || !strings.Contains(err.Error(), "issue_key") {
 			t.Errorf("C10 issue_key %q: %v, want refused", bad, err)
 		}
 	}
 	if l := laneCall(t, r.opBox, action.LaneArgs{Fleet: "main"}).Lanes; len(l) != 1 || l[0].IssueKey != "SPL-3075" {
 		t.Errorf("C10 a refusal changed the row: %+v", l)
 	}
-	if got, err := lanePut(t, r.opBox, `{"agent_id":"c-901","agent_box":"`+box+`","topic":"t-1","issue_key":"SPL-1","state":"live"}`); err != nil || got.IssueKey != "SPL-1" {
+	if got, err := lanePut(t, r.opBox, `{"agent_id":"c-901","agent_box":"`+box+`","topic":"`+topic+`","issue_key":"SPL-1","state":"live"}`); err != nil || got.IssueKey != "SPL-1" {
 		t.Errorf("C10 twin SPL-1: %+v %v", got, err)
 	}
 

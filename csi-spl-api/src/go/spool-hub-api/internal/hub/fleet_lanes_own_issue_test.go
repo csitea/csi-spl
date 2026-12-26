@@ -58,7 +58,7 @@ func rowIssues(t *testing.T, body map[string]any, agent string) []string {
 // and lists it alone, at prio 4; c-542 (R7 reviewer, placed on that issue)
 // lists it once, marked review; c-543 (R7 REVIEW (agy seat) of it, its own
 // key the prio-5 one) lists the reviewed issue first, then its own; c-544
-// fixes R7 notes and is no reviewer; c-545 owns none and lists none, at the owner's
+// fixes R7 notes and is no reviewer; c-545 names a key no issue has, at the owner's
 // default 3. RED CONTROL (0ed2312ec3, the 3.3 rule): c-541 listed all 4 at
 // prio 2, c-545 listed 4 at prio 2, and no row carried review.
 func TestFleetLanesOwnIssueOnly(t *testing.T) {
@@ -87,7 +87,7 @@ func TestFleetLanesOwnIssueOnly(t *testing.T) {
 		"c-542": {k[2] + " 4 review"},
 		"c-543": {k[2] + " 4 review", k[3] + " 5"},
 		"c-544": {k[1] + " 3"},
-		"c-545": {},
+		"c-545": {noSuchIssue + " <nil>"}, // no row of the workspace: no status, no prio
 	} {
 		if got := rowIssues(t, body, agent); !slices.Equal(got, want) {
 			t.Errorf("C14c %s issues %v, want %v", agent, got, want)

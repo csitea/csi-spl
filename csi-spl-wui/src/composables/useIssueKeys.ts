@@ -129,6 +129,8 @@ function onDocKey(o: IssueKeysOpts, ev: KeyboardEvent) {
   if (tabForPath(o.route.path) !== 'issues') return
   /* the kind menu is teleported to <body>; Enter and Esc are its own */
   if (document.querySelector('.kind-picker')) return
+  /* so is the bulk bar's More (SPL-9423): no list key acts on the rows behind it */
+  if (document.querySelector('[data-test=issues-bulk-more-menu]')) return
   const inModal = Boolean(document.querySelector('[aria-modal="true"]'))
   if (inModal && !issueModal()) return
   const typing = typingTarget(ev.target)

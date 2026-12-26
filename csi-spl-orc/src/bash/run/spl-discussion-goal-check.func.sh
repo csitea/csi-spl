@@ -5,20 +5,58 @@
 # @description SPL-9594): `no goal`, `proposed` (a line starting "Goal:"),
 # @description `agreed` (the requester wrote after it). Then one count line,
 # @description new and older discussions apart, for the hourly post.
-# @description It posts nothing, sends nothing, prints no message text; read-only.
+# @description DRY_RUN=0 sends one spool reminder per `no goal` discussion and
+# @description UTC day to the last agent that posted there, else to the lease
+# @description holder; only the machine with the lease sends. It posts in no
+# @description discussion, closes none, prints no text; read-only on the hub.
 # @param ENV (required) - dev or prd
+# @param DRY_RUN (optional) - 1 (default) prints the table and the plan only; 0 sends
 # @param GOAL_ROWS_FILE (optional) - read the rows from this file instead of the hub (tests)
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
 # @example ENV=prd ./run -a do_spl_discussion_goal_check
+# @example ENV=prd DRY_RUN=0 ./run -a do_spl_discussion_goal_check
 #------------------------------------------------------------------------------
+# spl_role_seat: the role seat ids in their live vendor letter (SPL-1695)
+declare -F spl_role_seat >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../features/spawn-agents/lib/spool-env.inc.sh"
 do_spl_discussion_goal_check() {
   spl_require_cloud_env || return 1
-  local tmp rc=0
+  local dry="${DRY_RUN:-1}" tmp rc=0
+  [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got '$dry'"; return 1; }
+  spl_lease_init ro || return 1
+  spl_lease_conf
+  # shellcheck disable=SC2034 # read by spl_sweep_holder and spl_sweep_send
+  local SWEEP_ORCH="${LEASE_ORCH:-$(spl_role_seat 1)}" SWEEP_FROM="${LEASE_ORCH:-$(spl_role_seat 1)}"
+  if (( ! dry )) && spl_lease_read && spl_lease_remote; then
+    do_log "INFO the dispatch lease is held by $LH: this machine sends nothing"; return 0
+  fi
   tmp="$(mktemp -d)" || return 1
-  spl_goal_rows "$tmp/rows" &&
+  if spl_goal_rows "$tmp/rows" &&
     SKIP_T="$(spl_test_workspaces)" SKIP_RE="${SWEEP_SKIP_RE-(^|[-_ ])(e2e|test|proof)([-_ ]|$)}" \
-      python3 "$PROJ_PATH/src/bash/scripts/discussion-goal-check.py" "$tmp/rows" || rc=1
+      python3 "$PROJ_PATH/src/bash/scripts/discussion-goal-check.py" "$tmp/rows" "$tmp/remind"; then
+    if (( dry )); then spl_goal_remind "$tmp" 1
+    else ( flock -n 9 || { do_log "INFO another goal check is sending - skipped"; exit 0; }
+      spl_goal_remind "$tmp" 0 ) 9>"$LEASE_DIR/goal-check.lock" || rc=1; fi
+  else rc=1; fi
   rm -rf "$tmp"
+  return $rc
+}
+
+# spl_goal_remind <tmp> <dry>: one note per line of <tmp>/remind not yet
+# reminded today; one that does not reach its agent goes to the lease holder.
+spl_goal_remind() {
+  local tmp="$1" dry="$2" state="$LEASE_DIR/goal-check-$ENV.state" day t task who n agent key holder rc=0
+  day="$(date -u +%F)"; holder="$(spl_sweep_holder)"
+  while IFS=$'\t' read -r t task who n agent; do
+    key="$day $t $task"
+    grep -qxF -- "$key" "$state" 2>/dev/null && continue
+    [[ "$agent" == - ]] && agent="$holder"
+    if (( dry )); then echo "PLAN remind $agent: $t $task"; continue; fi
+    printf '%s\n\n%s\n' "**Goal check** ($ENV): discussion $task (workspace $t) has $n messages of its requester $who and no goal." \
+      "Propose one there now: a line that starts with \`Goal:\`, with a clear scope, and a form for the requester's yes. The rule: \`csi-spl-doc/specs/157-dispatch-automation/spec.md\` section 4.12." >"$tmp/note.md"
+    spl_sweep_send "$agent" "$tmp/note.md" discussion-goal-check ||
+      { [[ "$agent" != "$holder" ]] && spl_sweep_send "$holder" "$tmp/note.md" discussion-goal-check; } || { rc=1; continue; }
+    { grep "^$day " "$state" 2>/dev/null; echo "$key"; } >"$tmp/state" && cp "$tmp/state" "$state" || rc=1
+  done <"$tmp/remind"
   return $rc
 }
 

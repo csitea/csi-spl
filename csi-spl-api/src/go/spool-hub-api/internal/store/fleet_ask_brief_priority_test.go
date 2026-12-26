@@ -28,12 +28,12 @@ func TestFleetAskBriefPriority(t *testing.T) {
 		source, why string
 	}
 	rows := []row{
-		{"noDiscP2", "", 2, 2, AskPrioBrief, "no discussion: the brief's Priority: 2, not the default 3 (SPL-8962, SPL-8972)"},
+		{"noDiscP2", testDisc, 2, 2, AskPrioBrief, "a discussion nobody set: the brief's Priority: 2, not the default 3 (SPL-8962, SPL-8972)"},
 		{"unsetP4", dUnset, 4, 4, AskPrioBrief, "a discussion with no priority: the brief's"},
 		{"p1DiscP2", dP1, 2, 2, AskPrioBrief, "a P2 brief in a P1 discussion is queued at 2, never held as a P1 (94e5da68)"},
 		{"p3DiscP1", dP3, 1, 3, AskPrioDiscussion, "a P1 brief never ranks above its P3 discussion"},
 		{"p1DiscP1", dP1, 1, 1, AskPrioDiscussion, "a tie: the discussion's"},
-		{"noDiscNone", "", 0, unsetTopicPriority, AskPrioDefault, "no brief priority, no discussion: the default"},
+		{"noDiscNone", testDisc, 0, unsetTopicPriority, AskPrioDefault, "no brief priority, a discussion nobody set: the default"},
 		{"p3DiscNone", dP3, 0, 3, AskPrioDiscussion, "no brief priority: the discussion's"},
 	}
 	ids := map[string]string{}
@@ -55,7 +55,7 @@ func TestFleetAskBriefPriority(t *testing.T) {
 					t.Fatal(err)
 				}
 				got, err := st.UpdateFleetAsk(ctx, tid, AskUpdate{Fleet: "main", AskID: ids[r.key], Op: AskQueue, By: "c-001@sat", Class: "bug",
-					BriefPriority: r.brief}, "sat", at)
+					BriefPriority: r.brief, IssueKey: "SPL-1"}, "sat", at)
 				if err != nil || got.BriefPriority != r.brief {
 					t.Fatalf("queue %s: brief priority %d, want %d: %v", r.key, got.BriefPriority, r.brief, err)
 				}

@@ -12,7 +12,7 @@ import (
 )
 
 // SPL-8975 (spec 150 row B10b, rdb 0413): a queue op whose brief says
-// `Priority: 2`, on an ask with no discussion, ranked at the default 3
+// `Priority: 2`, on an ask whose discussion has no priority, ranked at the default 3
 // before (SPL-8962 row 69370571, SPL-8972 row 8ec6b88c, n=3). Through the
 // real CLI and hub: the queue answer and another box's list carry
 // brief_priority 2 and the effective priority 2 from the brief; a re-queue
@@ -25,8 +25,8 @@ func TestBoxFleetAskQueueBriefPriority(t *testing.T) {
 	if err := os.WriteFile(path, []byte("# Lane brief\n\nKind: simple_coding\nPriority: 2\nIssue: SPL-8975\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	askCall(t, b, action.AskArgs{Fleet: "main", Op: "put", AskID: id, Kind: "task", From: "c-002@box-b", Summary: "QUEUE spl8975"})
-	got := askCall(t, b, action.AskArgs{Fleet: "main", Op: "queue", AskID: id, By: "c-003@box-b", Class: "bug", BriefFile: path})
+	askCall(t, b, action.AskArgs{Fleet: "main", Op: "put", AskID: id, Kind: "task", From: "c-002@box-b", Discussion: laneDisc1, Summary: "QUEUE spl8975"})
+	got := askCall(t, b, action.AskArgs{Fleet: "main", Op: "queue", AskID: id, By: "c-003@box-b", Class: "bug", IssueKey: "SPL-8975", BriefFile: path})
 	if r := got.Asks[0]; r.BriefPriority != 2 || r.State != "queued" {
 		t.Fatalf("queue answer: %+v", r)
 	}

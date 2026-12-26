@@ -124,10 +124,11 @@ issue() { # <tenant> <number> <prio> <status> <own change: 1 or 0> [topic...]
 issue op1 1 1 wip 0 "$TS"; issue op1 2 1 wip 0 "$TS"; issue op1 3 2 todo 1 "$TS"; issue op1 10 5 todo 1 "$TS"; issue op1 12 0 todo 1 "$TS"
 issue op1 4 1 wip 0 "$TW"; issue op1 5 1 todo 0 "$TW"; issue op1 6 1 todo 0 "$TD" "$TE"; issue op1 7 3 wip 0 "$T3"; issue op1 8 3 todo 0 "$T3"
 issue op1 11 3 todo 1 "$TA"; issue op1 13 4 todo 0; issue op1 14 1 "done" 0 "$TW"; issue op1 15 1 wip 0 "$TR"; issue w2 1 1 todo 0 "$W1"
+NODISC=0d15c0de-0000-4000-8000-000000009351  # a discussion nobody set: a queue row always names one (rdb 0429)
 ask() { # <id> <state> <own or NULL> <brief> <discussion or ''> <class> <placement> <issue key> [hold]
   db <<SQL >/dev/null || fail "ask $1"
 INSERT INTO fleet_asks (tenant_id, fleet, ask_id, kind, from_agent, state, writer_box, class, placement, issue_key, discussion, brief_priority, priority, priority_by, priority_at, hold_reason, enqueued_at)
-VALUES ('op1', 'main', '$(aid "$1")', 'spawn', 'c-001', '$2', 'boxa', '$6', '$7', '$8', NULLIF('$5', '')::uuid, $4, $3, CASE WHEN $3 IS NULL THEN NULL ELSE 'HUM-10' END,
+VALUES ('op1', 'main', '$(aid "$1")', 'spawn', 'c-001', '$2', 'boxa', '$6', '$7', '$8', COALESCE(NULLIF('$5', ''), CASE WHEN '$2' IN ('queued', 'paused') THEN '$NODISC' END)::uuid, $4, $3, CASE WHEN $3 IS NULL THEN NULL ELSE 'HUM-10' END,
         CASE WHEN $3 IS NULL THEN NULL ELSE now() - interval '1 hour' END, NULLIF('${9:-}', ''), now());
 SQL
 }
@@ -141,7 +142,7 @@ ask a7 paused NULL 0 "$TA" feature agy:a7-reviewer OP-11                        
 ask a8 queued NULL 1 ""    feature claude:a8       OP-7                                       # only its brief ranks it
 ask a9 queued NULL 0 "$T3" ci      claude:a9       OP-7                                       # a ci row
 ask b1 queued 1    0 ""    feature claude:b1       OP-15                                      # a role seat's
-ask b2 queued NULL 0 "$TW" feature claude:b2       ""                                         # no issue, in the discussion that stays at 1
+ask b2 queued NULL 0 "$TW" feature claude:b2       OP-99                                      # an issue nobody has, in the discussion that stays at 1
 ask b3 open   NULL 0 ""    feature ""              ""                                         # nothing ranks it: the default 3
 lane() { db -c "INSERT INTO fleet_lanes (tenant_id, fleet, agent_id, agent_box, topic, state, writer_box, issue_key)
                 VALUES ('op1', 'main', '$1', '$2', '$5', '$3', '$2', '$4')" >/dev/null || fail "lane $1"; }

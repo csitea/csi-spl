@@ -80,6 +80,8 @@
 # generated mock bundle (3 s twice, n=2, 2026-12-20), until a refresh measures CI.
 # monitoring-lanes-columns (spec 153 3.36, SPL-6996) is new: 15 s, its two local runs
 # on a generated mock bundle (16 s and 13 s, n=2, 2026-12-02), until a refresh measures CI.
+# monitoring-lanes-windows (spec 153 3.41, SPL-9611) is new: 15 s, its one runner line on a
+# generated mock bundle (n=1, 2026-12-26), until a refresh measures CI.
 # monitoring-lanes-pipeline (spec 153 3.32, SPL-6827) is new: 6 s, its one runner line on a
 # generated mock bundle (n=1, 2026-11-29), until a refresh measures CI.
 # events-log-scope (spec 162 row B8, SPL-6766) is new: 28 s, its one local run (84 s
@@ -487,6 +489,7 @@ tests/e2e/monitoring-lanes-queue.test.mjs 13
 tests/e2e/monitoring-lanes-queue-ask.test.mjs 3
 tests/e2e/monitoring-lanes-state-paused.test.mjs 7
 tests/e2e/monitoring-lanes-url.test.mjs 18
+tests/e2e/monitoring-lanes-windows.test.mjs 15
 tests/e2e/monitoring-takeover.test.mjs 38
 tests/e2e/monitoring-tokens.test.mjs 16
 tests/e2e/monitoring-topics-like-lanes.test.mjs 18

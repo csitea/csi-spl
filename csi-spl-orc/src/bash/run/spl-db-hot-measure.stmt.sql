@@ -168,7 +168,7 @@ SELECT msg_id::text, received_at, env, edited_at, edited_by,
 				OR (dp.from_id = da.b_id AND dp.from_box = da.b_box AND dp.to_id = da.a_id AND dp.to_box = da.a_box))))))
 			ORDER BY received_at DESC, msg_id::text DESC
 			LIMIT $6
--- @@stmt flow_counts sha256=5939296eed8d35f386360371754ea5ffb657fafe2f03e4945bb7718e4f1c9236 scope=tenant exec=:'t',:'r',now(),:'pub',:'lobby'
+-- @@stmt flow_counts sha256=fcfe9fefb27dab662291819613b74b882f39550957202152f25e043e08cb5de4 scope=tenant exec=:'t',:'r',now(),:'pub',:'lobby'
 -- @@scope SELECT set_config('app.tenant_id', $1, true)
 SELECT q.cm, q.cr, q.cd, q.cc, q.cdm, q.um, q.ur, q.ud, q.uc, q.udm, q.rel,
 			(SELECT coalesce(jsonb_object_agg(k.key, k.n), '{}'::jsonb) FROM (SELECT x.key, sum(x.n)::int AS n FROM (
@@ -253,8 +253,9 @@ SELECT q.cm, q.cr, q.cd, q.cc, q.cdm, q.um, q.ur, q.ud, q.uc, q.udm, q.rel,
 					ELSE 'dm:' || fm.from_id END AS place_key,
 				't:' || fm.task_id::text AS topic_key,
 				fe.at > coalesce((SELECT s.at FROM read_marks s
-				WHERE s.tenant_id = $1 AND s.member_id = $2 AND s.mark_key = 'f:seen'), '-infinity'::timestamptz) AS unseen
-			FROM ft fe CROSS JOIN LATERAL (SELECT fm.channel, fm.from_box, fm.from_id, fm.to_box, fm.to_id, fm.task_id, fm.parent_task_id, fm.msg_id, fm.received_at, fm.expires_at, fm.loop_id FROM messages fm WHERE fm.tenant_id = fe.tenant_id AND fm.msg_id = fe.msg_id LIMIT 1) fm
+				WHERE s.tenant_id = $1 AND s.member_id = $2 AND s.mark_key = 'f:seen'), '-infinity'::timestamptz) AS unseen,
+				CASE WHEN fm.channel = 'issues' THEN fm.body ~ ('@' || $2::text || '(?![A-Za-z0-9_])') ELSE true END AS keyed
+			FROM ft fe CROSS JOIN LATERAL (SELECT fm.body, fm.channel, fm.from_box, fm.from_id, fm.to_box, fm.to_id, fm.task_id, fm.parent_task_id, fm.msg_id, fm.received_at, fm.expires_at, fm.loop_id FROM messages fm WHERE fm.tenant_id = fe.tenant_id AND fm.msg_id = fe.msg_id LIMIT 1) fm
 			WHERE fe.expires_at > $3 AND fm.expires_at > $3 AND fm.loop_id IS NULL AND CASE WHEN fm.channel IS NULL THEN fe.member_id IN (fm.to_id, fm.from_id,
 			fm.to_id || '@' || fm.to_box, fm.from_id || '@' || fm.from_box)
 		WHEN fm.channel = ANY($4::text[]) THEN true
@@ -293,7 +294,7 @@ SELECT q.cm, q.cr, q.cd, q.cc, q.cdm, q.um, q.ur, q.ud, q.uc, q.udm, q.rel,
 		WHERE w.tenant_id = r.tenant_id AND w.is_primary AND w.repo_slug <> r.repo_slug)
 				  AND r.released_at > (SELECT s.at FROM read_marks s WHERE s.tenant_id = $1 AND s.member_id = $2 AND s.mark_key = 'f:seen')),
 			(SELECT coalesce(jsonb_object_agg(k.key, k.n), '{}'::jsonb) FROM (SELECT x.key, count(*) AS n
-				FROM fc f2 CROSS JOIN LATERAL (VALUES (f2.place_key), (f2.topic_key)) x(key) GROUP BY x.key) k)
+				FROM fc f2 CROSS JOIN LATERAL (VALUES (f2.place_key), (f2.topic_key)) x(key) WHERE f2.keyed GROUP BY x.key) k)
 		FROM fc) q(cm, cr, cd, cc, cdm, um, ur, ud, uc, udm, rel, keys)
 -- @@stmt ch_counts sha256=ddaafb1bc01f275e0004dbd24b092fd0a31f5fca31858cf5e7fb2174f5046259 scope=tenant exec=:'t',now(),:'r'
 -- @@scope SELECT set_config('app.tenant_id', $1, true)

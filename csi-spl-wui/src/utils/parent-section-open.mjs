@@ -103,7 +103,11 @@ export async function openParentSection(msg, deps) {
     the same hash again (the card was opened from there) needs it here. */
 async function selectReply(msgId, { tries = 50, every = 100 } = {}) {
   const sel = `aside.live-pane article.msg[data-msg-id="${CSS.escape(msgId)}"]`
-  for (let i = 0; i < tries; i++) {
+  let left = tries
+  /* SPL-8561: the reader's own input ends the wait (as in holdCard): a line that
+     came late took the focus out of the menu they had opened, and Escape was dead */
+  for (const t of READER_INPUTS) document.addEventListener(t, () => { left = 0 }, { capture: true, passive: true, once: true })
+  while (left-- > 0) {
     const row = document.querySelector(sel)
     if (row) {
       if (document.activeElement === row) return

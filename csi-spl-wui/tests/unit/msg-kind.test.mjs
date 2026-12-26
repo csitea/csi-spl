@@ -5,9 +5,11 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { MSG_KINDS, KIND_SETTER_ROLES, canSetKind, kindIcon } from '../../src/utils/msg-kind.mjs'
+import { MSG_KINDS, KIND_SETTER_ROLES, canSetKind, kindFailure, kindIcon } from '../../src/utils/msg-kind.mjs'
 import { normalizeViewMessage } from '../../src/utils/view-api.mjs'
 import { messageFromFrame } from '../../src/utils/live-ws.mjs'
+import { buildErrorRecord } from '../../src/composables/errorJournal.mjs'
+import { createEventShipper } from '../../src/utils/event-log.mjs'
 
 const WUI = join(dirname(fileURLToPath(import.meta.url)), '../..')
 const API_MSG = join(WUI, '../csi-spl-api/src/go/spool-hub-api/internal/msg/msg.go')
@@ -59,6 +61,31 @@ describe('msg kinds (SPL-952)', () => {
     assert.equal(canSetKind({ from: 'HUM-1' }, 'HUM-1', 'admin'), false)
     const hub = readFileSync(join(WUI, '../csi-spl-api/src/go/spool-hub-api/internal/hub/message_kind.go'), 'utf8')
     assert.match(hub, /kindSetterRoles = map\[string\]bool\{rbac\.BizOwner: true, rbac\.Admin: true\}/)
+  })
+
+  it('nobody sets a kind in an archived discussion, and Unarchive gives it back (SPL-8561)', () => {
+    const m = { msg_id: 'm1', task_id: 't1', parent_task_id: 'p1', from: 'HUM-1' }
+    /* the archived one: a lobby card's own id, a reply's task, a thread's parent */
+    for (const archived of ['m1', 't1', 'p1']) {
+      assert.equal(canSetKind(m, 'HUM-1', 'developer', archived), false, `the author, ${archived}`)
+      for (const r of KIND_SETTER_ROLES) assert.equal(canSetKind(m, 'HUM-2', r, archived), false, `${r}, ${archived}`)
+    }
+    for (const live of ['', 'another-topic']) assert.equal(canSetKind(m, 'HUM-1', 'admin', live), true, `CONTROL ${live}`)
+  })
+
+  it('a 409 topic_archived says the same words but is no error event; any other failure is (SPL-8561)', () => {
+    const shipped = (token) => {
+      const rec = buildErrorRecord(kindFailure(Object.assign(new Error('spool 409'), { status: 409, token }), 'The type was not changed'))
+      assert.equal(rec.message, 'The type was not changed')
+      const s = createEventShipper({ client: {}, session: () => 'loading' })
+      s.note(rec)
+      return s.size()
+    }
+    assert.equal(shipped('topic_archived'), 0)
+    for (const t of ['not_allowed', 'internal', undefined]) assert.equal(shipped(t), 1, `CONTROL ${t}`)
+    for (const f of ['KindBadge', 'KindKeyHost']) {
+      assert.match(readFileSync(join(WUI, `src/components/${f}.vue`), 'utf8'), /noteError\(kindFailure\(err, t\('feed\.kind_set\.failed'\)\)\)/, f)
+    }
   })
 
   it('a kind set after sending wins over the envelope, on reload and live', () => {

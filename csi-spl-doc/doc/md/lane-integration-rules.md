@@ -308,7 +308,12 @@ branch push and before its READY: hygiene, the lint parts on the touched files, 
 every touched module and the tests its brief names, each as a gate part, so
 the land gate re-uses a green verdict whose paths did not move. Its
 `self-check: <sha> PASS|FAIL ran: ... | log: ...` line goes in the
-READY ([rounds rulebook](rounds-rulebook.md)). The land gate
+READY ([rounds rulebook](rounds-rulebook.md)). A lander runs it only if its
+patch changed (a fix or a resolved conflict, which goes back as READY); with
+the reviewed patch it sends PREPARED and leaves the run out, as the land gate
+runs the same parts (SPL-9498; one box, 2026-12-19..26: 13 of 198 landers ran
+it, their 14 runs waited at least 18775 s for a test place, and the land gate
+re-used 583 s of them, 579 s of that for a changed patch). The land gate
 runs once more, in the push worker (`do_spl_push_master`) and the pre-push
 hook, on the exact tree that is pushed. The lane never re-runs the gate by
 hand after a rebase: before R03 the seed said "before EVERY push and AGAIN

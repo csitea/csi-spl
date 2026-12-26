@@ -4,6 +4,8 @@
 # gate to the push worker and the hook, and never asks to re-run the gate by
 # hand after a rebase (the old DEPLOY-GATE (a) "AGAIN after the mandatory
 # rebase" and INTEGRATION (3) "then re-run the module tests").
+# A lander with an unchanged patch is not asked for the run (SPL-9498): the
+# land gate runs the same parts. An author's seed keeps it.
 # Renders the seed each of the five launchers writes (SPAWN_DRY_RUN=1,
 # SPAWN_PLAN_DIR/prompt.txt). Control: the same launchers with the old (a)
 # and (3) text put back -> the re-run is asked for and review-ready is not.
@@ -42,6 +44,7 @@ for k in claude grok agy qwen mistral; do
   has "$k: (a) runs review-ready once before READY" "(a) Once, after your last branch push and before READY: 'cd csi-spl-orc && sudo -u " "$s"
   has "$k: ... under its own id" "env AGENT_ID=${id} ./run -a do_spl_review_ready'" "$s"
   has "$k: ... its self-check line goes in the READY" "its 'self-check:' line goes in your READY." "$s"
+  has "$k: ... a lander runs it only when its patch changed (SPL-9498)" "goes in your READY. A lander: only if its patch changed. The push worker" "$s"
   has "$k: the push worker runs the land gate" "The push worker runs the land gate" "$s"
   has "$k: never re-run the gate by hand after a rebase" "never re-run the gate by hand after a rebase" "$s"
   has "$k: (3) rebases before every push, no re-test by hand" "(3) Before EVERY push: FETCH then 'git rebase origin/master'; the module tests ran in DEPLOY-GATE (a), never again by hand." "$s"

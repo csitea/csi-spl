@@ -49,6 +49,7 @@ for k in claude grok agy qwen mistral; do
   has "$k: the lander lands after the PASS + GO, never the idle author" "never the author waiting idle" "$s"
   has "$k: a seat that commits nothing pushes nothing" "A seat that commits nothing (a review, a check, a role seat) pushes nothing; it sends its verdict or result." "$s"
   has "$k: (a) runs review-ready before READY" "(a) Once, after your last branch push and before READY: 'cd csi-spl-orc && sudo -u " "$s"
+  has "$k: (a) a lander of an unchanged patch skips that run (SPL-9498)" "A lander: only if its patch changed." "$s"
   hasnt "$k: no 'land what is green'" "land what is green" "$s"
   hasnt "$k: no 'after 20 min unpushed'" "after 20 min unpushed" "$s"
   hasnt "$k: no 'before you ask for the review'" "before you ask for the review" "$s"

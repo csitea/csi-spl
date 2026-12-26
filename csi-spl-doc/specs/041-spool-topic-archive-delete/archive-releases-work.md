@@ -37,7 +37,8 @@ archived discussion is another lane's work and is not described here.
   no later run frees its lanes (2026-11-10: a topic archived and put back 23 s later). The
   follow-up below keeps its own, longer wait (`ARCHIVED_FOLLOWUP_SETTLE_MIN`, 10 minutes); up
   to SPL-9614 the two shared that knob (SPL-5324). The lanes of one run are closed side by side,
-  up to 8 at a time.
+  up to 8 at a time. A lane with unsaved work is saved first, in its own close step
+  ([below](#saving-a-lanes-work-before-a-close-spl-9613)).
 - **A seat that answers a whole workspace is never closed by one topic.** Skipped: role seats
   (001-003), a brief whose heading says "standing ... seat", an id seated on desks of 2+
   workspaces, or on a desk box other than this box's own. One desk dir on this box's own desk
@@ -107,7 +108,7 @@ archived discussion is another lane's work and is not described here.
   8 hex or as `dispatch-<topic8>`. A row declined after the follow-up was posted is added to that
   discussion once (`rows.seen`), answering the archived topic's last human; a topic with no human
   leaves it with its sender and the holder. A workspace's default discussion is never followed up.
-  Test workspaces are skipped. A lane kept for uncommitted work is named in the blocker, not listed.
+  Test workspaces are skipped. A lane kept because its work could not be saved is named in the blocker, not listed.
 
 ## Requirements
 
@@ -118,6 +119,7 @@ archived discussion is another lane's work and is not described here.
 | FR-AW-003 | an archived topic with queue rows declined for the archive gets one new discussion in its channel, listing them (declined rows only; issues follow at archive time, FR-AW-004) | Implemented — SPL-4955; issue move superseded by FR-AW-004 — SPL-5284 |
 | FR-AW-004 | archiving a discussion closes its open issues (`diss`) in the same transaction, except an issue that also links another live discussion ([spec.md section 8](spec.md#8-an-archive-leaves-open-an-issue-moved-to-a-live-discussion-spl-8715), SPL-8715); unarchiving puts each back to its previous status unless it was changed in between; deleting it deletes its open issues; any ONE linked discussion decides; a channel archive (its creator's, or an admin's from the workspace settings), unarchive or delete does the same for its topics | Implemented — SPL-5284 |
 | FR-AW-005 | each closed or reopened issue gets an `issue` update frame and one comment naming the discussion, on the topic, box and channel paths alike; a deleted one an `issue` delete frame | Implemented — SPL-5284 |
+| FR-AW-006 | uncommitted or unpushed work never keeps a lane of an archived discussion open: it is on `wip/<agent id>-<issue key or topic8>` of origin, proven, before the close; work that cannot be saved keeps the lane open, named with the reason | Implemented — SPL-9613 |
 
 ## An issue follows its discussion (SPL-5284)
 
@@ -200,9 +202,9 @@ Owner HUM-10, t1 304a24f5, msg 0020748f: "once an issue is archvied ... it MUST 
 
 A row is parked on the first run after the archive, with no settle time: a topic archived and put back within minutes still sends its rows to the back of their band. Tests: `csi-spl-orc/src/bash/tests/spl-archived-queue-park.tst.sh`.
 
-## Saving a lane's work before a close (SPL-9613, part 1)
+## Saving a lane's work before a close (SPL-9613)
 
-Owner HUM-10, t1 2ae79d91, msg 0818a9e4, 2026-12-26: after an archive "all of its claims and resources, agents, and anything which is allocated to it must be closed". A lane with unsaved work is kept open today, so its work needs a safe place first. `do_spl_lane_save_wip` is that step. Nothing calls it yet: the archive passes get it in the next parts of SPL-9613, and until then a lane with unsaved work is still kept and named.
+Owner HUM-10, t1 2ae79d91, msg 0818a9e4, 2026-12-26: after an archive "all of its claims and resources, agents, and anything which is allocated to it must be closed". Unsaved work used to keep a lane open; `do_spl_lane_save_wip` gives it a safe place first. `do_spl_archived_seats_free` calls it for a lane of an archived discussion. The lanes of an archived issue get it in part 3 of SPL-9613; until then `do_spl_archived_queue_park` only names them.
 
 1. Everything unsaved goes in: the unpushed commits, the changed files, and the untracked files `.gitignore` does not cover. The commit is built in a temporary index, so the lane's own index, HEAD and files stay as they are. Its author is the repo's commit identity (the `Commits:` line of its `CLAUDE.md`, else the trunk's last author).
 2. The secret scan of the pre-push lint (gitleaks, `do_sec_scan`) reads every commit that would leave. A hit, or a scan that could not run, refuses the save.
@@ -211,4 +213,14 @@ Owner HUM-10, t1 2ae79d91, msg 0818a9e4, 2026-12-26: after an archive "all of it
 
 Refused with nothing pushed: a rebase or merge half done, a repo with no `.gitleaks.toml`, and an untracked file that never goes to a public ref (`STATE-*.md`, `.lane-state-*.md`, an image, a file over 1 MB: gitleaks reads no picture).
 
-Test: `csi-spl-orc/src/bash/tests/spl-lane-save-wip.tst.sh`.
+**In the archive pass.** The save runs in the lane's own background close step, as the box's agent user (`SPOOL_AGENT_USER`; the cron's user may have no push credential), at most 300 s:
+
+- Saved and proven: the lane's issue goes on hold, the lane is closed and retired.
+- Not saved (a refusal above, a failed or unproven push, a timeout) or a worktree git cannot read: the lane stays open, its issue is not touched, and the one blocker to the orchestrator names it with the reason. A failed save is tried again after 5 minutes.
+- Other lanes of the run are closed meanwhile; a ninth lane starts when one of the eight running ends. The run ends with its last close, so an archive made during a slow save waits for that save.
+
+Limit: an edit the agent makes between the save and the close, a few seconds, is not on the wip branch; it stays in the worktree, which the retire only lists for the disk sweep.
+
+`do_spl_issue_status` prints an archived issue's `archived_at` as a 5th field, for part 3.
+
+Tests: `csi-spl-orc/src/bash/tests/spl-lane-save-wip.tst.sh`, `spl-archived-seats-free.tst.sh` case 14, `spl-issue-status.tst.sh`.

@@ -37,6 +37,8 @@ do_spl_lane_save_wip() {
     { do_log "FATAL SAVE-WIP $id: no readable git worktree at $wt"; return 1; }
   [[ ! -d "$gd/rebase-merge" && ! -d "$gd/rebase-apply" && ! -f "$gd/MERGE_HEAD" ]] ||
     { do_log "FATAL SAVE-WIP $id: mid-rebase or mid-merge"; return 1; }
+  [[ "${WIP_UNTRACKED_MAX_BYTES:-1048576}" =~ ^[0-9]+$ ]] ||
+    { do_log "FATAL SAVE-WIP $id: WIP_UNTRACKED_MAX_BYTES must be a byte count, got '$WIP_UNTRACKED_MAX_BYTES'"; return 1; }
   why="$(spl_lane_save_wip_unfit "$wt")"
   [[ -z "$why" ]] || { do_log "FATAL SAVE-WIP $id: untracked $why never goes to a public ref"; return 1; }
   if [[ "${DRY_RUN:-1}" != 0 ]]; then do_log "PLAN SAVE-WIP $id: would push its work to $remote $ref"; return 0; fi

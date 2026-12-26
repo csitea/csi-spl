@@ -931,7 +931,7 @@ declare module '~/utils/swipe-archive.mjs' {
 
 declare module '~/utils/msg-ai-actions.mjs' {
   export type AiActionMode = 'post' | 'issue' | 'calendar'
-  export interface AiActionDef { id: string, icon: import('~/utils/uiIcons').UiIconName, key: string, mode: AiActionMode, name: string, instruction: string, promptDoc?: boolean }
+  export interface AiActionDef { id: string, icon: import('~/utils/uiIcons').UiIconName, key: string, mode: AiActionMode, name: string, instruction: string, promptDoc?: boolean, topicOnly?: boolean }
   export const STATUS_PROMPT_DOC_TITLE: string
   export function pickPromptDoc<D extends { id: string, title: string }>(docs: D[] | null | undefined, title?: string): D | null
   export interface AiPrompt { doc: string, title: string, rev: number, text: string, source?: 'workspace' | 'operator' | 'built-in' }

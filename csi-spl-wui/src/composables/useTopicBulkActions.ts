@@ -41,6 +41,19 @@
  * topic (api.setTopicFree, scope all or lanes); a topic the hub refuses
  * (paused, archived, the policy) stays ticked and is counted. Close and
  * Discard (definitions 3-4) join that menu, confirmed once with the count.
+ *
+ * SPL-9430 (owner HUM-10, t1 3d115ea5, msg 98f26e83): an issue's discussion
+ * (#issues) is ticked too. The hub archives and deletes it only with its
+ * issue (409 issue_topic), so Archive and Delete run on the ISSUE, with the
+ * Issues list's calls (archiveIssue / deleteIssue, cascade: useIssueBulk.ts)
+ * and its rights; the Delete confirm counts the issues. Copy link and Mark
+ * as read run as on any topic, and so do AI actions (each posts in the
+ * issue's discussion; Re-incarnate, a new topic, is not offered while only
+ * issue discussions are ticked, TopicBulkAiMenu.vue). Multicast, Pause and
+ * Free up leave issue discussions out, counted as skipped (useTopicSelect
+ * runAction): the hub refuses them there (multicast_no_topic; 404 while the
+ * discussion has no comment; Close / Discard 409 issue_topic), and the card
+ * menu offers no Pause on an issue's opening (MessageCard menuPause).
  */
 import { ref } from 'vue'
 import { useTopicSelect } from '~/composables/useTopicSelect'
@@ -52,7 +65,8 @@ import { writeClipboard } from '~/utils/clipboard.mjs'
 import { useTopicBulkNotice } from '~/composables/useTopicBulkNotice'
 import { useChannelStore } from '~/stores/channel'
 import { useTopicTagsStore } from '~/stores/topic-tags'
-import type { TopicPick, TopicSelectAction } from '~/stores/topicSelect'
+import { isIssuePick, type TopicPick, type TopicSelectAction } from '~/stores/topicSelect'
+import { withSessionRetry } from '~/utils/live-follow.mjs'
 import type { AiPrompt } from '~/utils/msg-ai-actions.mjs'
 import { bulkFreeDoneKey, closeDoneKey } from '~/utils/topic-free-notice.mjs'
 import { confirmTopicClose, type TopicCloseAct } from '~/composables/useTopicCloseAsk'
@@ -63,7 +77,7 @@ import { useTopicBulkRead } from '~/composables/useTopicBulkRead'
 export type TopicBulkDeleteAnswer = 'delete' | 'archive' | null
 
 /* a module singleton: the bar asks, the dialog answers */
-const deleteAsk = ref<{ count: number, answer: (how: TopicBulkDeleteAnswer) => void } | null>(null)
+const deleteAsk = ref<{ count: number, issues: number, answer: (how: TopicBulkDeleteAnswer) => void } | null>(null)
 /** The bar's Delete confirm: open while set; `answer` says what the reader chose. */
 export function useTopicBulkDeleteAsk() {
   return deleteAsk
@@ -91,6 +105,29 @@ async function openerOf(api: ReturnType<typeof useSpoolApi>, taskId: string): Pr
   return id
 }
 
+/** SPL-9430: an issue discussion's issue key: the card's, else its topic read's. */
+async function issueKeyOf(api: ReturnType<typeof useSpoolApi>, p: TopicPick): Promise<string> {
+  const key = p.issue || String(((await api.getTopic(p.task_id, { limit: 1 })) as { issue?: { key?: string } } | null)?.issue?.key || '')
+  if (!key) throw Object.assign(new Error('no such issue'), { status: 404, token: 'not_found' })
+  return key
+}
+
+/** SPL-9430: an issue's Archive or Delete, as the Issues list runs it; its card and its sub-issues' cards leave the feed. */
+async function issueAct(api: ReturnType<typeof useSpoolApi>, p: TopicPick, del: boolean, drop: (id: string) => void) {
+  const key = await issueKeyOf(api, p)
+  let gone = new Set<string>()
+  try {
+    const res = await withSessionRetry(api, () => (del ? api.deleteIssue(key, { cascade: true }) : api.archiveIssue(key, { cascade: true })))
+    gone = new Set((res?.descendants || []).map(String))
+  } catch (e) {
+    /* gone with a parent ticked in the same run, as on the Issues list */
+    if (Number((e as { status?: number })?.status) !== 404) throw e
+  }
+  drop(p.task_id)
+  const held = useChannelStore().messages.filter((m) => m.opening && gone.has(String(m.issue_key || '')))
+  for (const m of held) drop(String(m.msg_id))
+}
+
 /** The bar's Archive, Copy link and Delete (registered while the bar is mounted). */
 export function useTopicBulkActions() {
   const { registerAction, runEach, store } = useTopicSelect()
@@ -113,12 +150,14 @@ export function useTopicBulkActions() {
     return false
   }
   const archiveOne = async (p: TopicPick) => {
+    if (isIssuePick(p)) return issueAct(api, p, false, dropEverywhere)
     const id = await openerOf(api, p.task_id)
     await api.archiveTopic(id, true)
     dropEverywhere(id)
     tagged.dropTopic(p.task_id)
   }
   const deleteOne = async (p: TopicPick) => {
+    if (isIssuePick(p)) return issueAct(api, p, true, dropEverywhere)
     const out = await api.deleteTopic(await openerOf(api, p.task_id))
     for (const id of out?.msg_ids || []) dropEverywhere(String(id))
     tagged.dropTopic(p.task_id)
@@ -126,7 +165,7 @@ export function useTopicBulkActions() {
   /** Delete confirms first, as the single Delete (whose dialog also offers Archive instead) */
   async function bulkDelete(): Promise<boolean> {
     const how = await new Promise<TopicBulkDeleteAnswer>((resolve) => {
-      deleteAsk.value = { count: store.count, answer: resolve }
+      deleteAsk.value = { count: store.count, issues: store.picks.filter(isIssuePick).length, answer: resolve }
     })
     deleteAsk.value = null
     if (how === 'archive') return each('topic_select.bulk.archived', archiveOne)
@@ -142,13 +181,13 @@ export function useTopicBulkActions() {
     return copied
   }
 
-  registerAction({ id: 'archive', icon: 'archive', labelKey: 'topic_select.bulk.archive', local: true, run: () => each('topic_select.bulk.archived', archiveOne) })
+  registerAction({ id: 'archive', icon: 'archive', labelKey: 'topic_select.bulk.archive', local: true, issues: true, run: () => each('topic_select.bulk.archived', archiveOne) })
   /* SPL-8280: Pause (Resume while every ticked topic is paused), after Archive */
   registerAction(useTopicBulkPause(api))
   /* SPL-9447: Mark as read, after Pause */
   registerAction(useTopicBulkRead(api))
-  registerAction({ id: 'copy-link', icon: 'copy', labelKey: 'topic_select.bulk.copy_link', local: true, run: (sel) => copyLinks(sel) })
-  registerAction({ id: 'delete', icon: 'delete', labelKey: 'topic_select.bulk.delete', local: true, run: () => bulkDelete() })
+  registerAction({ id: 'copy-link', icon: 'copy', labelKey: 'topic_select.bulk.copy_link', local: true, issues: true, run: (sel) => copyLinks(sel) })
+  registerAction({ id: 'delete', icon: 'delete', labelKey: 'topic_select.bulk.delete', local: true, issues: true, run: () => bulkDelete() })
   registerAction(useTopicBulkAi(api, each, () => store.count))
   registerAction(useTopicBulkFree(api, each, async (act, p) => {
     const id = await openerOf(api, p.task_id)
@@ -213,5 +252,5 @@ function useTopicBulkAi(api: ReturnType<typeof useSpoolApi>, each: (key: string,
     const prompt = await promptFor(id)
     return prompt === null ? false : each('issues_bulk.result_ok', (p) => aiOne(id, p, prompt))
   }
-  return { id: 'ai', icon: 'bot', labelKey: 'feed.msg_menu.ai.group', local: true, run }
+  return { id: 'ai', icon: 'bot', labelKey: 'feed.msg_menu.ai.group', local: true, issues: true, run }
 }

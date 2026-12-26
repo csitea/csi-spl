@@ -26,7 +26,7 @@ const template = (p) => {
 }
 
 /* the hub stand-in: each topic_select frame is recorded; `answer(frame)` decides the reply */
-const hub = { frames: [], answer: null }
+const hub = { frames: [], answer: null, topics: [] }
 const session = reactive({ claims: { t: 't1' } })
 const mod = await importTsStubbed('src/composables/useTopicSelect.ts', {
   pinia: { defineStore },
@@ -37,11 +37,16 @@ const mod = await importTsStubbed('src/composables/useTopicSelect.ts', {
         hub.frames.push(structuredClone(frame))
         return hub.answer(frame)
       },
+      /* SPL-9430: GET /v1/view/topics?channel=issues, recorded; hub.topics(q) answers */
+      listTopics: async (q) => {
+        hub.frames.push({ listTopics: structuredClone(q) })
+        return hub.topics(q)
+      },
     }),
   },
   '~/stores/session': { useSessionStore: () => session },
 })
-const { selectableCard } = await importTsStubbed('src/stores/topicSelect.ts', { pinia: { defineStore } })
+const { selectableCard, isIssuePick, uniquePicks } = await importTsStubbed('src/stores/topicSelect.ts', { pinia: { defineStore } })
 
 const pick = (id, channel = 'alpha', title = 'Topic ' + id) => ({ task_id: id, channel, title })
 const A = [pick('a1', 'alpha'), pick('a2', 'alpha'), pick('a3', 'alpha'), pick('a4', 'alpha')]
@@ -251,12 +256,12 @@ describe('Select by title: the hub resolves, the WUI adds its answer', () => {
 })
 
 describe('where boxes show', () => {
-  it('a channel topic card (the lobby and general too) may be ticked; a DM card, an issues card or a reply may not', () => {
+  it('a channel topic card (the lobby, general and, SPL-9430, #issues too) may be ticked; a DM card or a reply may not', () => {
     assert.equal(selectableCard({ task_id: 't', channel: 'alpha' }, true), true)
     assert.equal(selectableCard({ task_id: 't', channel: 'lobby' }, true), true)
     assert.equal(selectableCard({ task_id: 't', channel: 'general' }, true), true)
     assert.equal(selectableCard({ task_id: 't', channel: null }, true), false, 'a DM card')
-    assert.equal(selectableCard({ task_id: 't', channel: 'issues' }, true), false, 'an issues card')
+    assert.equal(selectableCard({ task_id: 't', channel: 'issues' }, true), true, 'an issues card (owner msg 98f26e83 ends R1 for ticking)')
     assert.equal(selectableCard({ task_id: 't', channel: 'alpha', is_parent: 0 }, true), false, 'a reply')
     assert.equal(selectableCard({ task_id: 't', channel: 'alpha' }, false), false, 'a thread pane\'s card')
   })
@@ -279,7 +284,7 @@ describe('the bar and its actions', () => {
     const seen = []
     sel.registerAction({ id: 'test-act', icon: 'tag', labelKey: 'topic_select.select', run: (s) => { seen.push(s.map((p) => p.task_id)); return true } })
     assert.deepEqual(sel.store.actions.map((a) => a.id), ['test-act'])
-    assert.match(template('src/components/TopicSelectBar.vue'), /v-for="a in store\.actions"[\s\S]*?:data-test="'topic-select-act-' \+ a\.id"[\s\S]*?@click="runAction\(a\)"/)
+    assert.match(template('src/components/TopicSelectBar.vue'), /v-for="a in offered"[\s\S]*?:data-test="'topic-select-act-' \+ a\.id"[\s\S]*?@click="runAction\(a\)"/)
     sel.store.toggle(A[0])
     await sel.runAction(sel.store.actions[0])
     assert.deepEqual(seen, [['a1']])
@@ -441,5 +446,74 @@ describe('SPL-6613 the title search is a filter; the tick selects the topics lis
     assert.match(bar, /t\('topic_select\.select_matching', \{ total: matchTotal \}\)/)
     assert.match(bar, /<span v-if="channelPage" class="topic-select__list"><LazyTopicListControl \/><\/span>/, 'the filter stays usable while topics are ticked (holder GO dc0fa0cb)')
     assert.match(read('src/components/MessageFeed.vue'), /only: choice\.titleIds\.value,/)
+  })
+})
+
+/* SPL-9430 (owner HUM-10, t1 3d115ea5, msgs 98f26e83 and c9ff2072): the
+   issues channel's cards are ticked, and the bar's actions run on them. */
+describe('issue discussions in the selection (SPL-9430)', () => {
+  const I = [pick('i1', 'issues', 'SPL-1 One'), pick('i2', 'issues', 'SPL-2 Two')].map((p, n) => ({ ...p, issue: 'SPL-' + (n + 1) }))
+  it('an #issues pick is an issue discussion; its issue key rides along', () => {
+    assert.equal(isIssuePick(I[0]), true)
+    assert.equal(isIssuePick(A[0]), false)
+    assert.deepEqual(uniquePicks([I[0], A[0]]), [I[0], A[0]])
+  })
+  it('an action without `issues` runs on the other topics; the issue discussions stay ticked, counted as skipped', async () => {
+    const seen = []
+    const act = { id: 'mc', icon: 'go', labelKey: 'x', run: (s) => { seen.push(s.map((p) => p.task_id)); return true } }
+    sel.registerAction(act)
+    sel.store.add([A[0], I[0], A[1], I[1]])
+    await sel.runAction(act)
+    assert.deepEqual(seen, [['a1', 'a2']])
+    assert.deepEqual(sel.store.keys, ['i1', 'i2'])
+    assert.deepEqual(sel.store.result, { done: 2, total: 4, failed: [], skipped: 2 })
+  })
+  it('a cancelled skipping action keeps every pick and writes no result', async () => {
+    const act = { id: 'mc', icon: 'go', labelKey: 'x', run: () => false }
+    sel.store.add([A[0], I[0]])
+    await sel.runAction(act)
+    assert.deepEqual(sel.store.keys, ['a1', 'i1'])
+    assert.equal(sel.store.result, null)
+  })
+  it('an action with `issues` runs on all of them; one result line counts both kinds', async () => {
+    const act = { id: 'archive', icon: 'archive', labelKey: 'x', issues: true, run: async () => { await sel.runEach(async (p) => { if (p.task_id === 'i2') throw new Error('no') }); return false } }
+    sel.registerAction(act)
+    sel.store.add([A[0], I[0], I[1]])
+    await sel.runAction(act)
+    assert.deepEqual(sel.store.result, { done: 2, total: 3, failed: ['SPL-2 Two'] })
+  })
+  it('while only issue discussions are ticked the bar offers only the actions that run on them', () => {
+    sel.registerAction({ id: 'mc', icon: 'go', labelKey: 'x', run: () => true })
+    sel.registerAction({ id: 'archive', icon: 'archive', labelKey: 'x', issues: true, run: () => true })
+    sel.store.add([I[0]])
+    assert.deepEqual(sel.offered.value.map((a) => a.id), ['archive'])
+    sel.store.add([A[0]])
+    assert.deepEqual(sel.offered.value.map((a) => a.id), ['mc', 'archive'])
+  })
+  it('"Select all N matching" in #issues reads the hub\'s issue topic list, 200 a read, to its end', async () => {
+    hub.topics = (q) => (q.before ? { topics: [{ task_id: 'i3', subject: 'SPL-3 Three', issue_key: 'SPL-3' }], next: null } : { topics: [{ task_id: 'i2', subject: 'SPL-2 Two', issue_key: 'SPL-2' }], next: 'c1' })
+    sel.store.setShown([I[0]])
+    sel.store.matcher = { more: () => true, load: async () => { throw new Error('the feed is not paged in #issues') } }
+    sel.store.togglePage()
+    assert.equal(sel.canMatchAll.value, true)
+    await sel.selectAllMatching()
+    assert.deepEqual(hub.frames.map((f) => f.listTopics), [{ channel: 'issues', limit: 200 }, { channel: 'issues', limit: 200, before: 'c1' }])
+    assert.deepEqual(sel.store.keys, ['i1', 'i2', 'i3'])
+    assert.equal(sel.store.picks[2].issue, 'SPL-3')
+    assert.equal(sel.store.allMatching, true)
+    assert.equal(sel.store.matchCapped, 0)
+  })
+  it('at its bound (100 reads) it stops and says how many it took, never a silent part', async () => {
+    let n = 0
+    hub.topics = () => { n++; return { topics: [{ task_id: 'x' + n, subject: 'SPL-' + n, issue_key: 'SPL-' + n }], next: 'c' + n } }
+    sel.store.setShown([I[0]])
+    sel.store.matcher = { more: () => true, load: async () => {} }
+    sel.store.togglePage()
+    await sel.selectAllMatching()
+    assert.equal(n, 100)
+    assert.equal(sel.store.count, 101)
+    assert.equal(sel.store.allMatching, false)
+    assert.equal(sel.store.matchCapped, 101)
+    assert.match(template('src/components/TopicSelectBar.vue'), /v-if="store\.matchCapped"[^>]*data-test="topic-select-capped">\{\{ t\('topic_select\.matching_capped', \{ count: store\.matchCapped \}\) \}\}/)
   })
 })

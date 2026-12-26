@@ -1,7 +1,8 @@
 <!-- Spec 186 7.1.8 (SPL-6983; owner HUM-10, t1 7058517f, msg db6305d6):
      the confirm behind the selection bar's Delete, as the single Delete's
      (TopicDeleteDialog.vue): it names how many topics, says the deletion
-     cannot be undone, and offers Archive instead. It only answers; the bar
+     cannot be undone, and offers Archive instead. SPL-9430: with issue
+     discussions ticked it says that their issues are deleted too, how many. It only answers; the bar
      runs the calls (useTopicBulkActions.ts). Loaded lazily by the bar. -->
 <template>
   <UiConfirm
@@ -14,6 +15,7 @@
     @confirm="answer('delete')"
   >
     <p>{{ t('topic_select.bulk.delete_body') }}</p>
+    <p v-if="ask?.issues" data-testid="topic-bulk-delete-issues">{{ t('topic_select.bulk.delete_issues', { count: ask.issues }) }}</p>
     <p class="topic-bulk-delete__archive">
       {{ t('topic_select.bulk.archive_hint') }}
       <button type="button" class="topic-bulk-delete__archive-link" data-testid="topic-bulk-delete-archive" @click="answer('archive')">

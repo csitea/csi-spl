@@ -462,8 +462,8 @@ const paneOpener = computed<SpoolMessage | null | undefined>(() => (props.topicC
 const paneMoveCtx = computed(() => (props.moveCtx && openerId.value ? { ...props.moveCtx, opener: openerId.value } : props.moveCtx))
 
 /* Spec 186 7.1.6 (row M3): the middle pane's topic cards of a channel (the
-   lobby and general included) carry the select phase's box; a DM card, an
-   `issues` card and a thread's rows do not. The page's tickable topics, in
+   lobby, general and, SPL-9430, #issues included) carry the select phase's
+   box; a DM card and a thread's rows do not. The page's tickable topics, in
    reading order, feed the bar's page box and shift-range; the feed's pager
    feeds "Select all N matching" (it pages under the list's own filter). */
 const topicSelect = useTopicSelectStore()
@@ -474,7 +474,7 @@ const cardTitleOf = (m: SpoolMessage) => String(m.body || '').split('\n')[0]!.tr
 let dropShown = () => {}
 watchEffect(() => {
   if (!props.openButton) return
-  dropShown = topicSelect.setShown(shown.value.filter(selectableOf).map((m) => ({ task_id: String(m.task_id), channel: String(m.channel || ''), title: cardTitleOf(m) })))
+  dropShown = topicSelect.setShown(shown.value.filter(selectableOf).map((m) => ({ task_id: String(m.task_id), channel: String(m.channel || ''), title: cardTitleOf(m), issue: String(m.issue_key || '') })))
 })
 /** one older page: asked for, then waited on until the feed is no longer loading */
 function loadOlderOnce(): Promise<void> {

@@ -157,7 +157,9 @@ describe('Check report status (HUM-10 274e8b18)', () => {
     assert.match(bar, /prompt === null \? false : each\(/)
     /* the selection bar's AI actions menu lists AI_ACTIONS (spec 186 7.1.8) */
     /* SPL-8212: but the issue action, which opens one draft to Create */
-    assert.match(src('src/components/TopicBulkAiMenu.vue'), /const items = AI_ACTIONS\.filter\(\(a\) => a\.mode !== 'issue'\)\.map\(/)
+    assert.match(src('src/components/TopicBulkAiMenu.vue'), /const all = AI_ACTIONS\.filter\(\(a\) => a\.mode !== 'issue'\)\.map\(/)
+    /* SPL-9430: no Re-incarnate (a new topic, refused in #issues) while only issue discussions are ticked */
+    assert.match(src('src/components/TopicBulkAiMenu.vue'), /store\.picks\.every\(isIssuePick\) \? all\.filter\(\(a\) => !a\.topicOnly\) : all/)
   })
 })
 

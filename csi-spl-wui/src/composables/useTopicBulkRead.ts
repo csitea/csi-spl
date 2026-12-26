@@ -35,5 +35,5 @@ export function useTopicBulkRead(api: ReturnType<typeof useSpoolApi>): TopicSele
     store.picks = store.picks.filter((p) => !plan.has(p.task_id))
     return false
   }
-  return { id: 'read', icon: 'check', labelKey: 'sidebar.row_menu.mark_read', local: true, run }
+  return { id: 'read', icon: 'check', labelKey: 'sidebar.row_menu.mark_read', local: true, issues: true, run }
 }

@@ -140,7 +140,11 @@ owner answers to the v0.4 questions, and the v0.6 flow:
   CHN), and leaves out the `issues` channel: an issue's discussion is that
   issue's comment thread, never a topic of a list
   (`TopicQuery.NoIssues`, `internal/store/view.go:43-45`), so a title
-  pattern cannot name it and the select phase cannot tick it.
+  pattern cannot name it. Ticking changed with SPL-9430 (owner HUM-10, t1
+  3d115ea5, msg 98f26e83, 2026-12-24; t1 d32137c3, msg c9ff2072): an
+  `issues` card is ticked like any topic card; the hub's scope for `*`,
+  patterns and Multicast still leaves `issues` out, so the bar treats an
+  issue's discussion on its own (7.1.6, "Issue discussions").
 - **R2, decided: QTA, no target cap.** Nothing counts targets: no cnf key,
   no cap refusal, no limit on the `welcome` frame. The one limit is the
   existing monthly message quota, and each copy counts as one message in
@@ -369,8 +373,8 @@ Measured on `387370a79`:
    of `LiveFeed`, 3.4) and Monitoring -> Topics (the "topics list view",
    spec 153 3.10), on rows of the author's own workspace only: another
    workspace's row shows no box, and its `title` says why (3.3: a
-   multicast cannot cross workspaces). Not in DM lists (Q8 CHN), not in
-   `issues` (R1). Question H1 (section 11) asks the holder to confirm
+   multicast cannot cross workspaces). Not in DM lists (Q8 CHN). In
+   `issues` too since SPL-9430 (7.1.6, "Issue discussions"). Question H1 (section 11) asks the holder to confirm
    these two places.
 2. **Ticks.** Each topic card or row carries a checkbox at its start, as
    an issue row does (3.6): a click toggles, a shift-click checks the run
@@ -462,7 +466,8 @@ Measured on `387370a79`:
   author's workspace in channels the author may read (`canReadChannel`)
   and, for the action the frame names, may act in (Multicast:
   `notes.send`, 3.2 step 4; spec 153's priority: its own permission,
-  8.3), not archived, not in `issues` (R1), and
+  8.3), not archived, not in `issues` (R1; a ticked issue discussion is
+  left out of Multicast by the bar, 7.1.6), and
   not hidden from the author by the box owner lock (row B5: a topic that
   touches a box locked to someone else reads as absent, `topicDoor`,
   `internal/hub/privacy.go:145-150`; on a list,
@@ -727,7 +732,7 @@ new row M11.)
 |---|---|---|---|---|---|
 | M1 | rdb: `mc_id` and its index | `csi-spl-rdb/src/sql/postgres/spool-hub/<next>_messages_mc_id.sql` (head `0301_topic_loops.sql` on `2500f49fc`, spec 182's L1; spec 185's F1 plans one more, so 0302 or later: re-check) | none | applies twice on a throwaway postgres; `\d messages` lists `mc_id uuid` nullable and the partial index | a migration test asserting `mc_id` fails before the file exists |
 | M2 | hub: the send-time multicast checks and store | `internal/hub/wui.go` (`wuiIn.McID`, one `wuiMulticast` step after `wuiIDs`), new `internal/hub/wui_multicast.go` + `wui_multicast_test.go`, `internal/store` (postgres + memory: write `mc_id`, `MulticastAuthor`); no cnf key (R2 QTA) | 7.1.1, 7.1.3; M1's file for the postgres test | Go tests on postgres: N frames with one `mc_id` into N readable topics of different channels store N rows with that `mc_id`; each copy routes as 3.2 step 4 (Q5 NRM); an @agent copy into a humans-only channel is a plain post; 1200 copies of one `mc_id` with an unlimited quota all store (no cap, R2 QTA); a resend of a stored copy re-acks, also with the quota spent (`messageQuota` exempts a stored `msg_id`); with the monthly quota set to the stored count + 2, 4 copies store 2 and the other 2 answer the quota token 429; an unpaid tenant answers 402 on every copy; of 3 targets where the middle one is an existing topic of a members-only channel the author is not in, or a DM topic, the first and third are stored and the middle one answers `multicast_no_topic` 404, the same token and detail as an unknown `task_id`, and its error frame names only its own `msg_id` | an unknown `task_id` with `mc_id` must answer `multicast_no_topic` (without the check it opens a topic); a DM topic the author is an end of must answer `multicast_no_topic` (Q8 CHN); a second author reusing the `mc_id` must answer `bad_json`; add any count of the copies of one `mc_id`: the 1200 test fails; answer `forbidden` for an unreadable topic: the members-only test fails (it must not say the topic exists) |
-| M3 | WUI: the shared select phase (S1; also spec 153's Set priority, 8.3) | new `stores/topicSelect.ts` (the selection per workspace, 7.1.6), new `composables/useTopicSelect.ts` (ticks, shift-range, `x`, Esc, page box, Select all N matching, Select by title; the action list), new `components/TopicSelectBar.vue` (lazy, the bar of 4.1 step 1 item 5, drawn as `IssuesBulkBar.vue` is and reusing `utils/issues-bulk.ts`'s helpers, not a third copy of the bar's logic), new `components/TopicSelectPatterns.vue` (the pattern field, also M10's), `components/MessageCard.vue` + `components/LiveFeed.vue` (the box on a topic opener card; the menu's "Select" item via `components/MessageMenu.vue`; tap toggles and swipes off while the selection is not empty), `components/FeedHeader.vue` (the bar in the header's place), `pages/monitoring/topics/index.vue` (the row box, own-workspace rows only), `utils/spool-client.mjs` + `spool-client-mock.mjs` (`topicSelect`), `i18n/locales/*.json` (en + machine drafts). Not touched: `MessageComposer.vue`, `dock-buttons.test.mjs`, `touch-ui.test.mjs` and the three phone Attach e2e tests (S1) | 7.1.2 (`topic_select`), 7.1.4, 7.1.6 | unit tests of the store and composable: tick, shift-range and Esc as on issues; a selection made on channel A's page is still there on channel B's page and the bar says "in 2 channels"; a filter change keeps it; Clear and a workspace switch empty it; the page box and "Select all N matching" tick exactly the topics the filter matches; Select by title sends the patterns verbatim in one `topic_select` and adds exactly the answer's `task_id`s, deduplicated; a bad-pattern answer adds nothing and names the line; an answer with an older `req_id` is dropped; DM cards and `issues` cards show no box; on Monitoring -> Topics another workspace's row shows no box; the bar lists the actions registered with it (a test action registers and shows); a component test at a 390 px viewport: the card menu's "Select" ticks the card, a tap then toggles instead of opening the topic, a left swipe does not archive while the selection is not empty; `dock-buttons.test.mjs` and `touch-ui.test.mjs` stay green unchanged; `pnpm run typecheck`; i18n gates | evaluate a pattern in JS: the "verbatim" test sees a filtered list and fails; clear the selection on a filter change (the issues rule): the "channel B" test fails; leave the swipe on in selection mode: the swipe test archives and fails; render a box on a DM card: the DM test fails |
+| M3 | WUI: the shared select phase (S1; also spec 153's Set priority, 8.3) | new `stores/topicSelect.ts` (the selection per workspace, 7.1.6), new `composables/useTopicSelect.ts` (ticks, shift-range, `x`, Esc, page box, Select all N matching, Select by title; the action list), new `components/TopicSelectBar.vue` (lazy, the bar of 4.1 step 1 item 5, drawn as `IssuesBulkBar.vue` is and reusing `utils/issues-bulk.ts`'s helpers, not a third copy of the bar's logic), new `components/TopicSelectPatterns.vue` (the pattern field, also M10's), `components/MessageCard.vue` + `components/LiveFeed.vue` (the box on a topic opener card; the menu's "Select" item via `components/MessageMenu.vue`; tap toggles and swipes off while the selection is not empty), `components/FeedHeader.vue` (the bar in the header's place), `pages/monitoring/topics/index.vue` (the row box, own-workspace rows only), `utils/spool-client.mjs` + `spool-client-mock.mjs` (`topicSelect`), `i18n/locales/*.json` (en + machine drafts). Not touched: `MessageComposer.vue`, `dock-buttons.test.mjs`, `touch-ui.test.mjs` and the three phone Attach e2e tests (S1) | 7.1.2 (`topic_select`), 7.1.4, 7.1.6 | unit tests of the store and composable: tick, shift-range and Esc as on issues; a selection made on channel A's page is still there on channel B's page and the bar says "in 2 channels"; a filter change keeps it; Clear and a workspace switch empty it; the page box and "Select all N matching" tick exactly the topics the filter matches; Select by title sends the patterns verbatim in one `topic_select` and adds exactly the answer's `task_id`s, deduplicated; a bad-pattern answer adds nothing and names the line; an answer with an older `req_id` is dropped; DM cards show no box (`issues` cards too until SPL-9430); on Monitoring -> Topics another workspace's row shows no box; the bar lists the actions registered with it (a test action registers and shows); a component test at a 390 px viewport: the card menu's "Select" ticks the card, a tap then toggles instead of opening the topic, a left swipe does not archive while the selection is not empty; `dock-buttons.test.mjs` and `touch-ui.test.mjs` stay green unchanged; `pnpm run typecheck`; i18n gates | evaluate a pattern in JS: the "verbatim" test sees a filtered list and fails; clear the selection on a filter change (the issues rule): the "channel B" test fails; leave the swipe on in selection mode: the swipe test archives and fails; render a box on a DM card: the DM test fails |
 | M4 | hub: the two frames | `internal/hub/wui.go` (two cases in the frame switch, `wui.go:359-381` on `387370a79`), new `internal/hub/topic_select.go` (`topic_select` handler, `resolveTopicSelector`, shared by every bulk action) + `topic_select_test.go`, `internal/hub/wui_multicast.go` (`multicast_check` handler), `wui_multicast_check_test.go` | 7.1.2; `ViewTopics` (3.4) | Go tests on postgres, `topic_select` with action `multicast`: `*` in a tenant with topics in a public channel, a members-only channel the author is in, one the author is not in, the lobby, `issues`, an archived topic and a DM returns exactly the first two and the lobby one; a topic in a channel the author reads but which touches a box locked to someone else (row B5) is absent under `*` and under `.`, and its title is in no answer; a channel the author reads without `notes.send` is absent for action `multicast`; ` * ` (spaces round the star) resolves as `*`; a line of spaces is dropped; `^rel` matches "Release 2.0" and not "pre-release"; two patterns and a tick are unioned and deduplicated; a tenant with 450 topics (more than two pages of 200) resolves all 450 under `*`; a bad pattern answers `topic_select_bad_pattern` naming its line; an unknown action answers `bad_json`. `multicast_check`: 1200 targets with an unlimited quota are all `ok` (no cap, R2 QTA); one target more than the remaining quota answers the whole check refused with the quota token, the count and the remaining messages; an archived topic comes back `ok: false` `topic_archived`; a `task_id` out of scope comes back `multicast_no_topic`; neither frame stores anything (`messages` count unchanged); with one frame of a kind in flight on a connection, a newer `req_id` of that kind cancels it: the older gets no answer, the newer one answer | stop paging: the 450 test fails; drop `(?i)`: "release" does not match "Release" and the test fails; drop `NoIssues`: the `*` test sees the issue topic and fails; drop the box-lock filter (7.1.2): the box-lock test sees the hidden topic's title and fails; drop the action's permission filter: the no-`notes.send` test fails; count the quota per target instead of once: the quota test refuses at the first target past it, not the whole check, and fails; drop the trim: ` * ` compiles as a regex, misses the titles without a space, and the test fails |
 | M7 | e2e | new `csi-spl-wui/tests/e2e/multicast-prompt.test.mjs` | M3, M4, M11 (mock) | on the generated bundle, mock-served, desktop: on channel A's page tick one topic, go to channel B's page, Select by title `^release` matching two topics there, the bar reads "3 selected" "in 2 channels", click Multicast, see "Send to 3 topics", type and send once, the card appears in all three and the selection is empty; a check that refuses one target keeps Send disabled with the reason shown, and removing that target enables it; the same flow at a 390x844 touch viewport: long-press a topic card, its menu's "Select", tap two more cards, the bar's Multicast opens the full-screen sheet, send; the dock row is still `dock-back,attach,send` and Attach still opens the OS picker at once | the e2e fails when the card box, the menu's "Select" item, the bar's Multicast button or Select by title is absent |
 | M8 | i18n: agy's final review | the 18 non-en locale files, the keys of 7.1.4 | M3 and M11 landed | agy review per the language rule; gates green | the untranslated-count gate (`i18n-untranslated.test.mjs`) |
@@ -902,9 +907,41 @@ second topic multi-select (owner addendum `ae2caeb2`, 8.3).
   pages and Monitoring -> Topics, cleared by Clear, by a workspace switch
   and by an action that reports it finished. Never stored on the hub.
 - **Where boxes show.** On a topic opener card of a channel's topic list
-  (`LiveFeed`), the lobby and `general` included, and on Monitoring ->
-  Topics rows of the reader's own workspace. Never on a DM card, an
-  `issues` card, a reply card inside a topic, nor another workspace's row.
+  (`LiveFeed`), the lobby, `general` and (SPL-9430) `issues` included, and
+  on Monitoring -> Topics rows of the reader's own workspace. Never on a DM
+  card, a reply card inside a topic, nor another workspace's row.
+- **Issue discussions** (SPL-9430; owner HUM-10, t1 3d115ea5, msg
+  98f26e83: "it should be possible to also run the mulitple actions set on
+  the issues discussions the same way as they can be run on the regular
+  discussions"). A pick of channel `issues` (`isIssuePick`) carries its
+  issue key (`issue`, from the card's `issue_key` or the topic list row's).
+  Each bar action, against the hub as built (an in-memory hub probe,
+  n=1 per route, 2026-12-26):
+  - Archive and Delete: the topic routes refuse an issue's discussion
+    (`PUT /v1/messages/{id}/archive` 409 `issue_topic`; `DELETE
+    /v1/messages/{id}/topic` 404 on the derived opening, 409 `not_a_card` on
+    a comment). The bar runs them on the ISSUE with the Issues list's calls
+    (`archiveIssue` / `deleteIssue`, `cascade`, `useIssueBulk.ts`) and its
+    rights; the issue's card and its sub-issues' cards leave the feed; a
+    404 on an issue a ticked parent took along counts as done. The Delete
+    confirm adds "N of them are issue discussions: those issues and their
+    sub-issues are deleted too".
+  - Copy link and Mark as read: as on any topic.
+  - AI actions: as on any topic, each posts in the issue's discussion (the
+    card menu offers them on an issue's opening too, `offersAiActions`).
+    Re-incarnate discussion starts a new topic in the topic's channel,
+    which #issues refuses (409 `issue_topic_needs_issue`), so the menu
+    leaves it out while only issue discussions are ticked.
+  - Multicast (`multicast_check` answers `multicast_no_topic`: the scope
+    leaves `issues` out, so Send would stay off for all), Pause and Free up
+    resources / Close lanes (404 `not_found` while the discussion has no
+    comment; the card menu offers no Pause on an issue's opening) and Close
+    and Discard (409 `issue_topic`): an action registered without
+    `issues: true` is not offered while only issue discussions are ticked;
+    in a mixed selection it runs on the other topics, and the issue
+    discussions stay ticked and are counted as skipped on the result line
+    (`useTopicSelect` `runAction`).
+  - One result line counts both kinds.
 - **Bar.** `TopicSelectBar.vue`, drawn while the selection is not empty in
   the header's place on those pages: on a channel page the topic list's
   filter and sort first (`TopicListControl`, the header's own, Topic title
@@ -935,7 +972,11 @@ second topic multi-select (owner addendum `ae2caeb2`, 8.3).
   "all N matching" pages the channel's topics through the existing list
   call (`listTopics`, as `MovePickerDialog.vue:111-116` reads them) until
   the end; under a title filter it adds the hub's answer for the page's
-  channel instead, N exact, with no paging. Tests:
+  channel instead, N exact, with no paging. In `issues` (SPL-9430) it
+  reads `GET /v1/view/topics?channel=issues` itself, 200 rows a read, no
+  per-topic read, at most 100 reads (20,000 discussions); with more left
+  the bar says "Only the first N are selected" instead of a silent part
+  (`matchCapped`). Tests:
   `csi-spl-wui/tests/unit/topic-select.test.mjs`,
   `tests/unit/topic-list-order.test.mjs` and
   `tests/e2e/topic-title-filter.test.mjs` (desktop and 390x844).

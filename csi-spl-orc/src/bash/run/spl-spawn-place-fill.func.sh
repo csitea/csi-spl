@@ -24,13 +24,13 @@
 # spl-spawn-place.func.sh.
 #------------------------------------------------------------------------------
 
-# The five settings into SPAWN_PLACE_FILL_CNF[<key>]. A value that is no
+# The six settings into SPAWN_PLACE_FILL_CNF[<key>]. A value that is no
 # number: one WARN and the fill is off, never a guess.
 spl_spawn_place_fill_cnf() {
   local cnf="${SPAWN_PLACE_CNF:-$APP_PATH/csi-spl-cnf/csi-spl/all.env.yaml}" j='{}' kv k v e
   declare -gA SPAWN_PLACE_FILL_CNF=()
   [[ ! -r "$cnf" ]] || j="$(yq -o=json -I=0 '.env.box.fleet_load.fill // {}' "$cnf" 2>/dev/null)"
-  for kv in starts_per_tick=3 load_per_start=2 coming_min=10 alarm_min=10 alarm_gap_min=60; do
+  for kv in starts_per_tick=3 load_per_start=2 coming_min=10 alarm_min=10 alarm_gap_min=60 in_flight_per_box=3; do
     k="${kv%=*}"; e="SPAWN_PLACE_FILL_${k^^}"; v="${!e-}"
     [[ -n "$v" ]] || v="$(jq -r --arg k "$k" '.[$k] // "" | tostring' <<<"${j:-{\}}" 2>/dev/null)"
     v="${v:-${kv#*=}}"
@@ -56,6 +56,7 @@ spl_spawn_place_fill_ticks() {  # HOLDER [home]
   SPAWN_PLACE_RUN_DIR="$(spool_asks_dir)/.place.run"
   rm -rf "${SPAWN_PLACE_RUN_DIR:?}"; mkdir "$SPAWN_PLACE_RUN_DIR" || SPAWN_PLACE_RUN_DIR=""
   for ((i = 0; i <= max + held; i++)); do
+    spl_spawn_place_flight_collect "${2:-}"
     n="$SPAWN_PLACE_FILL_STARTS" SPAWN_PLACE_FILL_NOW="" SPAWN_PLACE_FILL_ROW="" SPAWN_PLACE_FILL_WAITS="" SPAWN_PLACE_FILL_OUT="" SPAWN_PLACE_FILL_WHY=""
     "$step" "$@"
     if (( SPAWN_PLACE_FILL_STARTS == n )); then
@@ -65,6 +66,7 @@ spl_spawn_place_fill_ticks() {  # HOLDER [home]
     (( SPAWN_PLACE_FILL_STARTS < max )) && spl_spawn_place_fill_any || break
     SPAWN_PLACE_FILL_MORE=1 step=spl_spawn_place_fill_next
   done
+  spl_spawn_place_flight_collect "${2:-}"
   # a run that started a lane says nothing about a wait: the next one does
   [[ -n "${2:-}" ]] || (( max == 0 || SPAWN_PLACE_FILL_STARTS > 0 )) || spl_spawn_place_fill_alarm
 }
@@ -116,7 +118,7 @@ spl_spawn_place_fill_next() {  # HOLDER [home]
 spl_spawn_place_fill_acked() {  # ALL ROWS
   local id slug by REPLY lines="" who
   while IFS=$'\t' read -r id slug by; do
-    [[ -n "$id" ]] || continue
+    [[ -n "$id" && ! -s "$(spool_asks_dir)/.place.flight/$id/box" ]] || continue  # in flight: counted on its box
     SPAWN_PLACE_ONLY_BOX="" spl_spawn_place_pin_r "$slug"
     lines+="$id"$'\t'"${REPLY:-${by##*@}}"$'\n'
   done < <(jq -r --slurpfile r <(printf '%s' "$2") --argjson s "$(( ${SPAWN_PLACE_FILL_CNF[coming_min]:-10} * 60 ))" '[$r[0][] | select(._h) | .ask_id] as $h
@@ -161,7 +163,7 @@ spl_spawn_place_fill_why() {  # HEAD ROWS
   local pick box
   [[ -z "${SPAWN_PLACE_FILL_MORE:-}" ]] || { printf 'only a box under its band takes one more start this tick'; return 0; }
   spl_spawn_place_no_room && return 0
-  [[ -s "$(spool_asks_dir)/.place.filled" ]] || return 1
+  [[ -s "$(spool_asks_dir)/.place.filled" || -d "$(spool_asks_dir)/.place.flight" ]] || return 1
   pick="$(spl_spawn_place_fill_look "$1" "$2")" && box="$(spl_spawn_place_gap_box "$pick")" || return 1
   spl_spawn_place_fill_over "$box" || return 1
   printf '%s' "$REPLY"
@@ -242,6 +244,7 @@ spl_spawn_place_fill_judge() {  # BOX PICK_OUT
   [[ -z "$seg" ]] || { REPLY="$seg"; return 1; }
   seg="$(grep -E "^BOX $1 " <<<"$2" | tail -1 | grep -oE 'CORDONED \(until [^)]*\)')"
   [[ -z "$seg" ]] || spl_spawn_place_fill_wait_cordon "$1" "$seg" || { REPLY="$seg, no spawn-wait cordon"; return 1; }
+  ! spl_spawn_place_flight_full "$1" || return 1
   if [[ "$1" != "${ASKS_BOX:-}" ]]; then  # its windows are counted by its own sample only
     live="$(spl_lane_spool box-stats list --since 15m 2>/dev/null | jq -r --arg b "$1" '[.rows[]? | select(.box == $b)] | max_by(.at) | .agents_live // empty' 2>/dev/null)"
     [[ "$live" =~ ^[0-9]+$ ]] && (( live + k < ${SPOOL_AGENT_CEILING:-40} )) ||
@@ -256,6 +259,7 @@ spl_spawn_place_fill_judge() {  # BOX PICK_OUT
 spl_spawn_place_fill_over() {  # BOX
   local now came more lo hi k
   REPLY=""
+  ! spl_spawn_place_flight_full "$1" || return 0
   awk -F'\t' -v b="$1" -v t="$(( $(date +%s) - ${SPAWN_PLACE_FILL_CNF[coming_min]:-10} * 60 ))" '$2 == b && $1 >= t { f = 1 } END { exit !f }' \
     "$(spool_asks_dir)/.place.filled" 2>/dev/null || return 1
   read -r now came more lo hi k < <(spl_spawn_place_fill_load "$1" "$(spl_spawn_place_pick_out)"; echo)
@@ -271,6 +275,7 @@ spl_spawn_place_fill_coming() {  # BOX
   local d min="${SPAWN_PLACE_FILL_CNF[coming_min]:-10}" since
   d="$(spool_asks_dir)"; since=$(( $(date +%s) - min * 60 ))
   { awk -F'\t' -v b="$1" '$2 == b { print "ask " $1 }' <<<"${SPAWN_PLACE_FILL_ACKED:-}"
+    spl_spawn_place_flight_on "$1"
     awk -F'\t' -v b="@$1" -v t="$since" '$1 >= t && substr($2, length($2) - length(b) + 1) == b { print $2 }' "$d/.place.starts" 2>/dev/null
     find "$d" -maxdepth 1 -name '*.json' -newermt "@$since" -print0 2>/dev/null | xargs -0 -r jq -r --arg b "$1" --argjson t "$since" '
       select(.state == "done" and ((.updated_at // "" | sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch 0) >= $t))
@@ -281,11 +286,11 @@ spl_spawn_place_fill_coming() {  # BOX
 
 # After a start (spl_spawn_place_gap_arm): the lane in .place.agent goes to
 # .place.starts, and to .place.filled when the fill named its box.
-spl_spawn_place_fill_note() {
+spl_spawn_place_fill_note() {  # [sent]
   local d f now t
   d="$(spool_asks_dir)"; now="$(date +%s)"; t=$(( now - ${SPAWN_PLACE_FILL_CNF[coming_min]:-10} * 60 ))
   SPAWN_PLACE_FILL_STARTS=$(( ${SPAWN_PLACE_FILL_STARTS:-0} + 1 ))
-  printf '%s\t%s\n' "$now" "$(head -1 "$d/.place.agent" 2>/dev/null)" >>"$d/.place.starts"
+  [[ "${1:-}" == sent ]] || printf '%s\t%s\n' "$now" "$(head -1 "$d/.place.agent" 2>/dev/null)" >>"$d/.place.starts"
   [[ -z "${SPAWN_PLACE_FILL_NOW:-}" ]] || printf '%s\t%s\n' "$now" "$SPAWN_PLACE_FILL_NOW" >>"$d/.place.filled"
   SPAWN_PLACE_FILL_NOW=""
   [[ -z "${SPAWN_PLACE_RUN_DIR:-}" ]] || rm -f "$SPAWN_PLACE_RUN_DIR/share"  # the start changed it

@@ -138,11 +138,12 @@ try {
       await p.select('[data-test=lanes-filter-state]', 'live')
       await p.$eval('[data-test=lanes-filter-agent]', (e) => { e.value = ''; e.dispatchEvent(new Event('input', { bubbles: true })) })
     })
-    const rest = { sort: 'agent', dir: 'desc', box: 'box-b', updated: '1h', workspace: 'all' }
+    /* SPL-9611: Live picked by hand is not the default (Live and No window), so ?state=live is written */
+    const rest = { sort: 'agent', dir: 'desc', box: 'box-b', state: 'live', updated: '1h', workspace: 'all' }
     const moved = await urlIs(p, rest)
     ok(`4 ${tag}: filter changes rewrite the URL and the rows (box-b, agent descending)`, moved && (await rowsAre(p, 'm-039,a-277')), { q: await params(p), rows: await order(p) })
     await sortBy(p, vp, 'agent')
-    const unsorted = { box: 'box-b', updated: '1h', workspace: 'all' }
+    const unsorted = { box: 'box-b', state: 'live', updated: '1h', workspace: 'all' }
     ok(`4b ${tag}: the third sort click is the hub order and drops sort and dir`, (await urlIs(p, unsorted)) && (await rowsAre(p, 'a-277,m-039')), { q: await params(p), rows: await order(p) })
     ok(`4c ${tag}: no history entry added by any of it`, (await histLen(p)) === h0, [h0, await histLen(p)])
 

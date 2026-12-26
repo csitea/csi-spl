@@ -154,6 +154,12 @@ band "$(q "$C2" "$C1" "$O")"
 [[ "$(picked)" == 50f81ddf ]] && pass "6h two ci rows: the older one" || fail "6h: $(cat "$T/out")"
 band "$(q "$(at 05:00:00 "$C1" | jq -c '._l = false')" "$O")"
 [[ "$(picked)" == 33284f03 ]] && pass "6i a ci row that cannot start holds no other row" || fail "6i: $(cat "$T/out")"
+# author rows too: a row the placer cannot launch goes after every one it can
+N1="$(at 05:00:00 "$(row a1 1)" | jq -c '._l = false')"; N2="$(at 05:10:00 "$(row a2 1)" | jq -c '._l = true')"
+band "$(q "$N1" "$N2")"
+[[ "$(picked)" == a2 ]] && pass "6j an older author row the placer cannot launch: the younger one that can start goes" || fail "6j: $(cat "$T/out") | $(tail -c 300 "$T/err")"
+band "$(q "$(jq -c '._l = false' <<<"$N2")" "$(at 05:05:00 "$RV" | jq -c '._l = false')" "$N1")"
+[[ "$(picked)" == a1 ]] && pass "6k no priority 1 row can be launched: the oldest is still picked, for the holder" || fail "6k: $(cat "$T/out") | $(tail -c 300 "$T/err")"
 
 # 4. the one slug rule
 n="$(grep -c 'test("-land\[' "$PLACE_FUNC")"

@@ -1141,11 +1141,13 @@ spl_spawn_place_band() {  # HEAD ROWS [HOLDER]
 # it; 1 = none (SPL-9532; owner HUM-10, msg 67117faf: "review seats and
 # takeover lanes AHEAD of every new author lane"). First the oldest launchable
 # review seat, takeover, rewrite or LAND row (spl_spawn_place_review_row_jq),
-# else the oldest row of all; a review or ci row the placer cannot launch goes
-# last, so it stops no row that can start. Before, the oldest row went,
-# whatever it was: on 2026-12-25 an author row started before ten priority 1
-# reviews. A row a hold keeps out is not in ROWS; after a launcher HOLD
-# spl_spawn_place_take_next asks again without that row.
+# else the oldest row of all; every row the placer cannot launch (_l false),
+# author rows too, goes after every one it can, so it stops no row that can
+# start. When it can launch none, the oldest is still picked and handed to the
+# holder. Before, the oldest row went, whatever it was: on 2026-12-25 an author
+# row started before ten priority 1 reviews. A row a hold keeps out is not in
+# ROWS; after a launcher HOLD spl_spawn_place_take_next asks again without
+# that row.
 spl_spawn_place_p1_pick() {  # ROWS [HOLDER]
   local kind r pick="" why
   while IFS=$'\t' read -r kind r; do
@@ -1154,7 +1156,7 @@ spl_spawn_place_p1_pick() {  # ROWS [HOLDER]
   done < <(jq -r "$(spl_spawn_place_review_row_jq)"' def rev: revrow or rewriterow;
     [.[] | select(.state == "queued" and (.priority // 3) == 1)] | sort_by(.enqueued_at // "", .position // 0)
     | (.[] | select(rev and ._l != false) | "review\t\(tojson)"),
-      (sort_by(._l == false and (rev or .class == "ci")) | .[0] // empty | "rest\t\(tojson)")' <<<"$1")
+      (sort_by(._l == false) | .[0] // empty | "rest\t\(tojson)")' <<<"$1")
   [[ -n "$pick" ]] || return 1
   why="the oldest priority 1 row, no review, takeover or land row can start before it (SPL-8310, SPL-9532)"
   [[ "$kind" == rest ]] || why="the oldest priority 1 review seat, takeover, rewrite or LAND row, before every other priority 1 row (SPL-9532)"

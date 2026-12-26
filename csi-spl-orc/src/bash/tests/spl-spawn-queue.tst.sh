@@ -2895,7 +2895,7 @@ got="$(p1g '[{"ask_id":"8402a001","state":"queued","priority":3,"class":"ci","pl
 got="$(p1ga '[{"ask_id":"8402a001","state":"queued","priority":3,"class":"ci","placement":"claude:g1-ci","enqueued_at":"2026-12-19T10:00:00Z"},
   {"ask_id":"8402a002","state":"queued","priority":2,"placement":"claude:g1-two"}]')"
 [[ "$got" == "8402a001 8310ff01" ]] &&
-  pass "49a. gap 1: a priority 1 row does not hold a ci row (both priority 1; the band still takes the priority 1 row first, 47b)" || fail "49a. ci not held: got '$got'"
+  pass "49a. gap 1: a priority 1 row does not hold a ci row (both priority 1; the band takes the ci row first, 47b)" || fail "49a. ci not held: got '$got'"
 printf '%s\nAfter: g1-pre\n' "$ES" >"$T/briefs/g1-ci.md"
 got="$(p1ga '[{"ask_id":"8402a001","state":"queued","priority":3,"class":"ci","placement":"claude:g1-ci","enqueued_at":"2026-12-19T10:00:00Z"},
   {"ask_id":"8402a004","state":"queued","priority":3,"placement":"claude:g1-pre"},

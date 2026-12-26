@@ -149,6 +149,19 @@ kind and let the per-kind main and backup vendors decide:
 
 The backup vendor takes over after 2 failed tries of the main on the same task.
 
+**Vendor-out fallback chain** (owner HUM-10, 2026-12-17, t1 `45c362c9`, msgs
+`27448ba2` and `257dda42`: "IF an agent kind is out of quota than the other
+agent kind takes its place. the ordre of presedence is as follows:
+agy-grok-claude", "do not ask me what to do if the fucking quota of an agent
+has ended - USE THE NEXT ONE !!!"): never place, re-place or let a spawn go
+to a vendor that is out of quota or switched off. Before placing any seat,
+check the vendor is live (its quota line in a pane, the settings' kinds-off /
+paused lists); a vendor that is out is replaced by the next vendor of **agy
+-> grok -> claude** that is in (`agy` out -> `grok`, or `claude` if `grok`
+is out; `grok` out -> `claude`). The data rule below still holds for every seat. For review and
+panel seats, follow **Review vendor precedence** below (`agy -> grok ->
+claude`, cross-vendor, `secret`-class `grok -> claude`, mistral in no step).
+
 **PRIO-01 means first, and alone** (owner order, 2026-12-17: "DO NOT ENTER
 INTO THE QUEUE live anything which is not 1 IF THERE ARE PRIO-01 Not
 started"). While ANY prio-01 row is not started (queued on any box, held

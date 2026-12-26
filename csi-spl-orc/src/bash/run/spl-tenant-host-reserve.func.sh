@@ -202,11 +202,12 @@ spl_thr_login_fill() {
 }
 
 # spl_thr_login_run <cmd...>: spl_via_proxy <cmd...> on SPL_THR_*: in this
-# subshell only, the DSN read and the proxy's token mint answer from them
+# subshell only, the DSN read and the proxy's token mint answer from them. No
+# other gcloud call is on that path: one would fail here, never run unpinned
 spl_thr_login_run() {
   (
     spl_read_dsn() { printf '%s' "$SPL_THR_DSN"; }
-    gcloud() { if [[ "${1-} ${2-}" == "auth print-access-token" ]]; then printf '%s\n' "$SPL_THR_TOK"; else command gcloud "$@"; fi; }
+    gcloud() { [[ "${1-} ${2-}" == "auth print-access-token" ]] || return 1; printf '%s\n' "$SPL_THR_TOK"; }
     spl_via_proxy "$@"
   )
 }

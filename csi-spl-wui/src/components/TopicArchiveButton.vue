@@ -5,7 +5,8 @@
      the title; Pause moved to row 2, the slot Discussion loops left
      (SPL-7643). The owner then asked the same on a desktop (msg 02af97e3):
      Archive in the header where "Pause agents" was, Pause agents in the card
-     menu (⋯) only. The pill and its label are Pause's (TopicPauseControl); on
+     menu (⋯) only. SPL-9685: both are on the issues row now, at every width
+     (TopicHeadBand.vue). The pill and its label are Pause's (TopicPauseControl); on
      a phone it is the icon alone, with a 44 px tap area. Shown to whom the card
      menu's Archive is (mayArchiveTopic on the opening card), while the topic
      is live; once archived, the header's Archived badge unarchives. One tap

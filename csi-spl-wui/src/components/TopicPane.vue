@@ -16,34 +16,19 @@
          (it wraps) and the controls go to a second row. SPL-945: the
          replies' height control at the right edge; lazy, so the shell's
          initial chunk does not grow. -->
+    <!-- SPL-9685: newest last pins the header at a computer pane's bottom (SPL-7335); the issues row stays at its top -->
+    <TopicHeadBand v-if="bandOnTop" v-bind="band" @unarchived="archivedAt = ''" />
     <header>
-      <!-- SPL-9331 (owner HUM-10, t1 96cccb6b msgs 587cbf7b, 49555bc5, e9774173): a phone's first row, the issues
-           band: the issues' line, then pause and Archive at its right end. The Paused / Archived badge takes
-           its button's slot; the band and both slots are there from the first frame, issues or not. -->
-      <div v-if="phone" class="topic-band" data-test="topic-band">
-        <LazyTopicIssueChips :task-id="String(topic.parentTaskId || '')" />
-        <span class="topic-band__slot topic-band__slot--pause">
-          <LazyPausedBadge v-if="topic.parentTaskId && paused" header :task-id="topic.parentTaskId" :card="openingCard" />
-          <TopicPauseControl v-else-if="topic.parentTaskId" :task-id="topic.parentTaskId" :card="openingCard" :archived-at="archivedAt" />
-        </span>
-        <span class="topic-band__slot">
-          <ArchivedBadge v-if="archivedAt" :at="archivedAt" :show-when="true" :task-id="topic.parentTaskId || ''" @unarchived="archivedAt = ''" />
-          <TopicArchiveButton v-else-if="topic.parentTaskId" :task-id="String(topic.parentTaskId)" :card="headCard" />
-        </span>
-      </div>
+      <!-- SPL-9685: the issues row (issues, pause, Archive), every width -->
+      <TopicHeadBand v-if="!bandOnTop" v-bind="band" @unarchived="archivedAt = ''" />
       <!-- SPL-1133: the X at the chosen corner (Mac = here, the default) -->
       <!-- SPL-9331 (owner HUM-10, t1 96cccb6b msg 3948f4f5): the title is cut at 2 lines at every width; a tap or click (or Enter / Space when focused) shows it whole, a second cuts it again (main.css) -->
       <UiCloseButton side="start" class="icon-btn topic-close" data-test="topic-pane-close" @click="topic.close()" />
       <strong class="topic-heading__title" :class="{ 'is-archived': archivedAt, 'is-whole': titleWhole }" data-test="topic-heading" data-selected="true" aria-current="true" :title="heading" tabindex="0" role="button" :aria-expanded="titleWhole" @click="titleWhole = !titleWhole" @keydown.enter.space.self.prevent="titleWhole = !titleWhole"><span v-if="titleText" class="topic-heading__label">{{ t('topic.list_title', { text: '' }) }}</span><NuxtLink v-if="issueKey && titleText" class="topic-heading__text topic-heading__issue" data-test="topic-heading-issue-link" :data-issue-key="issueKey" :to="localePath({ path: '/issues', query: { issue: issueKey } })" :aria-label="t('issues_channel.open_issue', { key: issueKey })" @click.stop>{{ titleText }}</NuxtLink><span v-else class="topic-heading__text">{{ titleText || t('topic.title') }}</span></strong>
-      <ArchivedBadge v-if="!phone && archivedAt" :at="archivedAt" :show-when="true" :task-id="topic.parentTaskId || ''" @unarchived="archivedAt = ''" />
-      <!-- spec 179 B6: "Agents paused by <who>"; a one-tap Resume for a viewer who may -->
-      <LazyPausedBadge v-if="!phone && topic.parentTaskId && paused" header :task-id="topic.parentTaskId" :card="openingCard" />
-      <!-- SPL-7707 (owner HUM-10, t1 1ac0a6c0 msgs 66be9522, 02af97e3): Archive takes Pause's place here, after the title (eager: it paints with the title, so the title does not narrow when it mounts). Pause agents (spec 179 B6) is on a desktop in the card menu (⋯) only. SPL-9331: a phone has both in the band above -->
-      <TopicArchiveButton v-if="!phone && topic.parentTaskId" :task-id="String(topic.parentTaskId)" :card="headCard" :archived-at="archivedAt" />
       <UiCloseButton side="end" class="icon-btn topic-close" data-test="topic-pane-close" @click="topic.close()" />
       <!-- SPL-5349 / SPL-7386: ONE control row under the title. SPL-9331 (owner HUM-10, t1 96cccb6b msgs
            12250a1a, e9774173, f7279fac): left to right Back (phone only; the X hides there, SPL-989), the prio
-           label + dropdown, 0.5 cm right of it +T, and the replies' rows-per-view control at the far right.
+           label + dropdown, 3 mm right of it +T (SPL-9685), and the replies' rows-per-view control at the far right.
            The open tags wrap onto a line of their own inside the row. .prio-slot__room holds the lazy
            priority's width from the first frame, so +T never moves. -->
       <div class="topic-head__row2" data-test="topic-head-row2">
@@ -57,8 +42,6 @@
         <span class="clip-slot"><LazyCardClipControl pane="thread" /></span>
       </div>
     </header>
-    <!-- SPL-7357 (owner HUM-10, t1 9b4d1dd4): the topic's issues as chips, above the head as on the old /t/ page (order: -1); lazy, so the initial chunk does not grow -->
-    <LazyTopicIssueChips v-if="!phone" :task-id="String(topic.parentTaskId || '')" />
     <!-- Topic c6994436: newest last puts the new-topic cards under the feed,
          at the newest end of the pane. -->
     <BornTopics v-if="!newestLast" />
@@ -211,6 +194,8 @@ const heading = computed(() => (titleText.value ? t('topic.list_title', { text: 
 /* SPL-7320, SPL-9331: the 2-line title shown whole after a tap or click; cut again for the next topic */
 const titleWhole = ref(false)
 const phone = usePhone()
+const bandOnTop = computed(() => !phone.value && newestLast.value)
+const band = computed(() => ({ taskId: String(topic.parentTaskId || ''), card: headCard.value, pauseCard: openingCard.value, paused: paused.value, archivedAt: archivedAt.value, issues: true }))
 watch(() => topic.parentTaskId, () => { titleWhole.value = false })
 /* spec 212 M3: the message-tag filter belongs to the discussion it was picked in */
 const msgTagFilter = useMessageTagsStore()
@@ -329,17 +314,12 @@ if (import.meta.client && !api.mock) {
      gone"): the header pinned at the bottom took the close X with it, so the
      pane's top had none and the X at the bottom read as the composer's. The X
      stays in the header's DOM (Tab order, aria-label, title, Enter / Space
-     unchanged) but is drawn in the pane's top corner, on the Win/Mac side;
-     the replies' list starts with a band of the header's top padding plus the
-     X for it. The band is the list's own top padding, not the pane's, so the
-     list keeps its height and a reply aligned to its bottom edge stays there
-     (thread-arrow-autoscroll); a reply scrolled under the X passes behind it. */
-  .topic[data-order="newest-last"] > .feed-body {
-    padding-block-start: calc(12px + 32px + 4px);
-  }
+     unchanged) but is drawn in the pane's top corner, on the Win/Mac side.
+     SPL-9685: the issues row (.topic-band) is the pane's first row there and
+     keeps the X's room at that side, so the X covers no reply. */
   .topic[data-order="newest-last"] > header > .topic-close {
     position: absolute;
-    inset-block-start: 12px;
+    inset-block-start: 7px;
     z-index: 5;
     background: var(--color-surface);
   }

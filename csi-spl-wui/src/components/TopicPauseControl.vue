@@ -1,5 +1,5 @@
 <!-- Spec 179 row B6 (SPL-6969), section 6.3 step 2: the open topic's
-     "Pause agents" button, in the topic header after the title, where the
+     "Pause agents" button, on the issues row above the title (SPL-9685), where the
      Paused badge sits once paused (TopicPane.vue, LiveTopicPane.vue). Not on
      row 2 as 6.3 says: on a 360-390 px phone row 2 has no room beside the
      priority bar (topic-priority-phone.test.mjs measured it squeezed). Shown to a viewer the workspace's "Who can archive

@@ -159,36 +159,29 @@ watch(() => props.taskId, (id) => { void load(id) }, { immediate: true })
      needs. A phone (<= 820 px) hides the X (Back instead) and keeps its row. -->
 <style>
 @media (min-width: 821px) {
-  .topic.live-pane[data-pane="topic"]:has(> .topic-issue-chips) > header > .topic-close[data-close-side="start"] {
+  .topic.live-pane[data-pane="topic"]:has(.topic-band > .topic-issue-chips) > header > .topic-close[data-close-side="start"] {
     position: absolute;
-    inset-block-start: 4px;
-    inset-inline-start: 12px;
+    inset-block-start: 7px;
+    inset-inline-start: 14px;
     z-index: 5;
     background: var(--color-surface);
   }
-  .topic.live-pane[data-pane="topic"]:has(> .topic-issue-chips) > header > .topic-close[data-close-side="start"]:is(:hover, :focus-visible) {
+  .topic.live-pane[data-pane="topic"]:has(.topic-band > .topic-issue-chips) > header > .topic-close[data-close-side="start"]:is(:hover, :focus-visible) {
     background: var(--color-surface-hover);
   }
   /* SPL-9364: this row is lazy, so the X leaves the title's line after the
      title was painted. An empty box of the X's size (.icon-btn) keeps its
      place there: the title has one left edge and width, row or no row. Newest
      last draws the X out of that line from the first frame: no box. */
-  .topic.live-pane[data-pane="topic"]:not([data-order="newest-last"]):has(> .topic-issue-chips):has(> header > .topic-close[data-close-side="start"]) > header::before {
+  .topic.live-pane[data-pane="topic"]:not([data-order="newest-last"]):has(.topic-band > .topic-issue-chips):has(> header > .topic-close[data-close-side="start"]) > header::before {
     content: "";
     flex: none;
     width: 32px;
     height: 32px;
   }
-  /* the X (32 px, .icon-btn) at 12 px, then 1.5 x 32 px of space: the toggle starts 12 + 2.5 x 32 px in */
-  .topic.live-pane[data-pane="topic"]:has(> header > .topic-close[data-close-side="start"]) > .topic-issue-chips {
-    padding-inline-start: calc(12px + 32px * 2.5);
-  }
-  .topic.live-pane[data-pane="topic"]:has(> header > .topic-close[data-close-side="start"]) > .topic-issue-chips > .topic-issue-chips__toggle {
-    min-height: 32px;
-  }
-  /* newest last: the X now sits on this row, so the replies need no band of their own for it */
-  .topic.live-pane[data-pane="topic"][data-order="newest-last"]:has(> .topic-issue-chips):has(> header > .topic-close[data-close-side="start"]) > .feed-body {
-    padding-block-start: 0;
+  /* the X (32 px, .icon-btn) at the row's start, then 1.5 x 32 px of space: the toggle starts 2.5 x 32 px in */
+  .topic.live-pane[data-pane="topic"]:has(> header > .topic-close[data-close-side="start"]) .topic-band > .topic-issue-chips.topic-issue-chips {
+    padding-inline-start: calc(32px * 2.5);
   }
 }
 </style>

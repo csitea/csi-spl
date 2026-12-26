@@ -150,22 +150,25 @@ describe('the thread pane header: X, the full title, X; row 2 = priority, then t
 
   /* SPL-9331 (owner HUM-10, t1 96cccb6b msgs 587cbf7b, 12250a1a, f7279fac,
      0850da09): on a phone the band (issues, pause, Archive), the title,
-     then Back, prio, +T; on a desktop the title, then prio, +T; the title has
-     the unread badge's two colours */
+     then Back, prio, +T; on a desktop the same without Back (SPL-9685); the
+     title has the unread badge's two colours */
   for (const p of ['src/components/TopicPane.vue', 'src/components/LiveTopicPane.vue']) {
     it(`${p}: the band, the title, then Back, the priority, +T in the DOM`, () => {
       const t = template(p)
       const head = t.slice(t.indexOf('<header>'), t.indexOf('</header>'))
-      const at = ['<div v-if="phone" class="topic-band"', '<TopicPauseControl', '<ArchivedBadge', 'class="topic-heading__title"', '<div class="topic-head__row2"', '<MobileBack />', '<LazyTopicPriorityChooser', '<LazyTopicTagsBar', '<LazyCardClipControl'].map((x) => head.indexOf(x))
+      const at = ['<TopicHeadBand', 'class="topic-heading__title"', '<div class="topic-head__row2"', '<MobileBack />', '<LazyTopicPriorityChooser', '<LazyTopicTagsBar', '<LazyCardClipControl'].map((x) => head.indexOf(x))
       assert.ok(at.every((n, i) => n > 0 && (!i || n > at[i - 1])), at.join())
-      for (const one of ['<MobileBack', '<TopicPauseControl', '<LazyTopicPriorityChooser', '<LazyTopicTagsBar']) assert.equal(t.split(one).length, 2, one)
-      /* the desktop keeps Archive and the badges after the title */
-      for (const c of ['ArchivedBadge', 'LazyPausedBadge', 'TopicArchiveButton']) assert.match(head.slice(at[3]), new RegExp(`<${c} v-if="!phone && `))
+      for (const one of ['<MobileBack', '<LazyTopicPriorityChooser', '<LazyTopicTagsBar']) assert.equal(t.split(one).length, 2, one)
+      /* SPL-9685: pause and Archive are the issues row's, at every width */
+      const band = template('src/components/TopicHeadBand.vue')
+      const in_ = ['<LazyTopicIssueChips', '<LazyPausedBadge', '<TopicPauseControl', '<ArchivedBadge', '<TopicArchiveButton'].map((x) => band.indexOf(x))
+      assert.ok(in_.every((n, i) => n > 0 && (!i || n > in_[i - 1])), in_.join())
+      assert.doesNotMatch(t, /<(ArchivedBadge|LazyPausedBadge|TopicPauseControl|TopicArchiveButton|LazyTopicIssueChips)/)
       assert.match(head, /class="prio-slot"><span class="prio-slot__room" aria-hidden="true">/)
     })
   }
 
-  it("the title has the unread badge's background and text; +T carries the 0.5 cm after the priority (desktop), the phone's 4 mm / 2 mm / 3 mm (SPL-9683)", () => {
+  it("the title has the unread badge's background and text; +T stands 3 mm after the priority (SPL-9685), the phone's 4 mm / 2 mm / 3 mm (SPL-9683)", () => {
     const css = read('src/assets/css/main.css')
     for (const sel of ['badge-unread', 'topic-heading__title']) {
       assert.match(css, new RegExp(`\\.${sel} \\{[^}]*background: var\\(--color-accent\\);`))
@@ -173,7 +176,7 @@ describe('the thread pane header: X, the full title, X; row 2 = priority, then t
     }
     assert.match(css, /\.topic-heading__issue:is\(:visited, :hover, :focus, :active\) \{ color: var\(--color-on-accent\);/)
     assert.match(css, /\.topic-head__row2 \{[^}]*gap: 4px 8px;/)
-    assert.match(css, /\n\.topic-head__row2 \.tag-add \{ margin-inline-start: calc\(0\.5cm - 8px\); \}/)
+    assert.match(css, /\n\.topic-head__row2 \.tag-add \{ margin-inline-start: calc\(3mm - 8px\); \}/)
     assert.match(css, /\.topic-head__row2 \{ min-height: var\(--tap\); gap: 4px 10px; \}/)
     /* SPL-9683 (owner msg 6d307d4f): Back to the label 4 mm, the dropdown to +T 3 mm; the label to the dropdown 2 mm is TopicPriorityChooser.vue's */
     assert.match(css, /@media \(max-width: 820px\) \{\n  \.topic-head__row2 > \.mobile-back \+ \.prio-slot \{ margin-inline-start: calc\(4mm - 10px\); \}\n  \.topic-head__row2 \.tag-add \{ margin-inline-start: calc\(3mm - 10px\); \}/)

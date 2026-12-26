@@ -121,7 +121,9 @@ describe('topic issue chips (spec 153 B5b)', () => {
   /* SPL-7357 (owner HUM-10, t1 9b4d1dd4): the channel split view shows them; the
      /t/ page only redirects, and a placeless topic there draws TopicPane, so once */
   it('the split pane (TopicPane) mounts the chips lazily, no :style, and the keys exist', () => {
-    assert.match(src('src/components/TopicPane.vue'), /<LazyTopicIssueChips :task-id="String\(topic\.parentTaskId \|\| ''\)" \/>/)
+    /* SPL-9685: on the issues row both panes share; TopicPane asks for them */
+    assert.match(src('src/components/TopicHeadBand.vue'), /<LazyTopicIssueChips v-if="issues" :task-id="taskId" \/>/)
+    assert.match(src('src/components/TopicPane.vue'), /taskId: String\(topic\.parentTaskId \|\| ''\),.* issues: true/)
     assert.doesNotMatch(src('src/pages/t/[task_id].vue'), /<LazyTopicIssueChips/)
     const chips = src('src/components/TopicIssueChips.vue')
     assert.doesNotMatch(chips, /:style=/)

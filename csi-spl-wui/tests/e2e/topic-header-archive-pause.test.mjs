@@ -14,9 +14,9 @@
 //      scroll
 //   H3 one tap on Archive archives the topic as the card menu does: the pane
 //      closes and the "Archived · Undo" note shows; Undo brings it back
-//   H4 desktop 1440 x 900: Archive on row 1 after the title, with its text;
-//      no Pause agents in the header; the topic card's menu (⋯) still offers
-//      Pause agents
+//   H4 desktop 1440 x 900 (SPL-9685, msgs 44f9496c, 7b87d32b): Pause agents,
+//      then Archive, with their text, on the issues row above the title; the
+//      topic card's menu (⋯) still offers Pause agents
 //
 // Run:
 //   node tests/e2e/topic-header-archive-pause.test.mjs
@@ -162,15 +162,15 @@ try {
     await p.close()
   }
 
-  /* ---- H4: the desktop is unchanged ------------------------------------- */
+  /* ---- H4: the desktop --------------------------------------------------- */
   const d = await openPage(browser, 1440, 900, false)
   await push(d, PANES[0][1])
-  await waitHeader(d, '[data-testid=topic-archive-btn]')
+  await waitHeader(d, '[data-testid=topic-pause-btn]')
   const dl = await layout(d)
   if (OUT) await d.screenshot({ path: `${OUT}/desktop-lobby-header.png` })
   const dText = await d.evaluate((sec) => document.querySelector(`${sec} [data-testid=topic-archive-btn]`)?.innerText.trim() || '', SEC)
-  ok('H4 desktop: Archive is on row 1, after the title, with its text', dl?.archive && !dl.archive.row2 && dl.title && dl.archive.left >= dl.title.right - 1 && dText === 'Archive', dl && { archive: dl.archive, title: dl.title, dText })
-  ok('H4 desktop: no Pause agents in the header', dl && !dl.pause, dl?.pause)
+  ok('H4 desktop: Archive is on the issues row, above the title, with its text', dl?.archive && !dl.archive.row2 && dl.title && dl.archive.bottom <= dl.title.top && dText === 'Archive', dl && { archive: dl.archive, title: dl.title, dText })
+  ok('H4 desktop: Pause agents is on the same row, left of Archive', dl?.pause && dl.archive && dl.pause.right <= dl.archive.left && Math.abs(dl.pause.top - dl.archive.top) <= 1, dl?.pause)
   await d.evaluate((id) => document.querySelector(`.spool-main article.msg[data-msg-id="${id}"] [data-testid=msg-menu-btn]`)?.click(), CARD)
   const menu = await d.waitForFunction(() => {
     const l = [...document.querySelectorAll('[data-testid=msg-menu] [role=menuitem]')].map((e) => e.getAttribute('data-testid'))

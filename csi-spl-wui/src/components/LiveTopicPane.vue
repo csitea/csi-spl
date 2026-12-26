@@ -16,32 +16,16 @@
          replies' height control at the right edge; lazy, so the shell's
          initial chunk does not grow. -->
     <header>
-      <!-- SPL-9331 (owner HUM-10, t1 96cccb6b msgs 587cbf7b, 49555bc5, e9774173): a phone's first row, the issues
-           band: the issues' line, then pause and Archive at its right end. The Paused / Archived badge takes
-           its button's slot; the band and both slots are there from the first frame, issues or not. -->
-      <div v-if="phone" class="topic-band" data-test="topic-band">
-        <span class="topic-band__slot topic-band__slot--pause">
-          <LazyPausedBadge v-if="pane.taskId && paused" header :task-id="pane.taskId" :card="openingCard" />
-          <TopicPauseControl v-else-if="pane.taskId" :task-id="pane.taskId" :card="openingCard" :archived-at="pane.archivedAt" />
-        </span>
-        <span class="topic-band__slot">
-          <ArchivedBadge v-if="pane.archivedAt" :at="pane.archivedAt" :show-when="true" :task-id="pane.taskId || ''" @unarchived="pane.archivedAt = ''" />
-          <TopicArchiveButton v-else-if="pane.taskId" :task-id="String(pane.taskId)" :card="openingCard" />
-        </span>
-      </div>
+      <!-- SPL-9685: the issues row (pause, Archive), every width -->
+      <TopicHeadBand :task-id="pane.taskId" :card="openingCard" :pause-card="openingCard" :paused="paused" :archived-at="pane.archivedAt" @unarchived="pane.archivedAt = ''" />
       <!-- SPL-1133: the X at the chosen corner (Mac = here, the default) -->
       <!-- SPL-9331 (owner HUM-10, t1 96cccb6b msg 3948f4f5): the title is cut at 2 lines at every width; a tap or click (or Enter / Space when focused) shows it whole, a second cuts it again (main.css) -->
       <UiCloseButton side="start" class="icon-btn topic-close" data-test="live-topic-close" @click="close()" />
       <strong class="topic-heading__title" :class="{ 'is-archived': pane.archivedAt, 'is-whole': titleWhole }" data-test="topic-heading" data-selected="true" aria-current="true" :title="heading" tabindex="0" role="button" :aria-expanded="titleWhole" @click="titleWhole = !titleWhole" @keydown.enter.space.self.prevent="titleWhole = !titleWhole"><span v-if="titleText" class="topic-heading__label">{{ t('topic.list_title', { text: '' }) }}</span><NuxtLink v-if="issueKey && titleText" class="topic-heading__text topic-heading__issue" data-test="topic-heading-issue-link" :data-issue-key="issueKey" :to="localePath({ path: '/issues', query: { issue: issueKey } })" :aria-label="t('issues_channel.open_issue', { key: issueKey })" @click.stop>{{ titleText }}</NuxtLink><span v-else class="topic-heading__text">{{ titleText || t('topic.title') }}</span></strong>
-      <ArchivedBadge v-if="!phone && pane.archivedAt" :at="pane.archivedAt" :show-when="true" :task-id="pane.taskId || ''" @unarchived="pane.archivedAt = ''" />
-      <!-- spec 179 B6: "Agents paused by <who>"; a one-tap Resume for a viewer who may -->
-      <LazyPausedBadge v-if="!phone && pane.taskId && paused" header :task-id="pane.taskId" :card="openingCard" />
-      <!-- SPL-7707 (owner HUM-10, t1 1ac0a6c0 msgs 66be9522, 02af97e3): Archive takes Pause's place here, after the title (eager: it paints with the title, so the title does not narrow when it mounts). Pause agents (spec 179 B6) is on a desktop in the card menu (⋯) only. SPL-9331: a phone has both in the band above -->
-      <TopicArchiveButton v-if="!phone && pane.taskId" :task-id="String(pane.taskId)" :card="openingCard" :archived-at="pane.archivedAt" />
       <UiCloseButton side="end" class="icon-btn topic-close" data-test="live-topic-close" @click="close()" />
       <!-- SPL-5349 / SPL-7386: ONE control row under the title. SPL-9331 (owner HUM-10, t1 96cccb6b msgs
            12250a1a, e9774173, f7279fac): left to right Back (phone only; the X hides there, SPL-989), the prio
-           label + dropdown, 0.5 cm right of it +T, and the replies' rows-per-view control at the far right.
+           label + dropdown, 3 mm right of it +T (SPL-9685), and the replies' rows-per-view control at the far right.
            The open tags wrap onto a line of their own inside the row. .prio-slot__room holds the lazy
            priority's width from the first frame, so +T never moves. -->
       <div class="topic-head__row2" data-test="topic-head-row2">

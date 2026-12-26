@@ -12,14 +12,14 @@
 //   4  a dragged (stored) width still wins over the default
 //   5  spec 109 T011 (FR-011), as SPL-5349 changed it (owner HUM-10, t1
 //      2fafde5c, option A: "the full title of the topic will be visible"):
-//      at 1440 the header is the whole title (never cut) on row 1 and one
+//      at 1440 the header is the issues row (SPL-9685), the whole title (never cut) and one
 //      18 px control row under it, no taller than that plus its 7 px
 //      padding, and every control in it has an accessible name (aria-label
 //      or text, read from the DOM, so any locale passes)
 //   6  SPL-9331 (owner HUM-10, t1 96cccb6b msgs 0850da09, 6ba395e8,
 //      f7279fac): at 1440 and at 390 x 844 the prio label is under the title
-//      and +T 0.5 cm (18.9 px) right of the dropdown (3 mm, 11.34 px, on the
-//      phone: SPL-9683, owner msg 6d307d4f), no sideways scroll and
+//      and +T 3 mm (11.34 px) right of the dropdown (SPL-9683, SPL-9685,
+//      owner msgs 6d307d4f, 44f9496c), no sideways scroll and
 //      the close X on screen; the open tag editor takes a full-width line of
 //      row 2; and in every theme the title has the unread badge's background
 //      and text (contrast: tests/unit/theme-contrast.test.mjs)
@@ -164,7 +164,7 @@ const near = (a, b, tol = 3) => Math.abs(a - b) <= tol
 /* the picker's themes (src/utils/theme.mjs THEMES) */
 const THEMES = ['dark', 'light', 'light-violet', 'light-green', 'light-yellow', 'light-orange', 'light-red']
 
-const CM_HALF = 0.5 * 96 / 2.54
+const GAP = 3 * 96 / 25.4
 
 /** SPL-9331: where +T and the prio label sit against the open topic's title. */
 const plusT = (p) => p.evaluate(() => {
@@ -216,8 +216,7 @@ async function titleAndPlusT(p, base, w, h) {
   await until(p, () => Boolean(document.querySelector('aside.topic [data-testid=topic-tag-add-btn]') && document.querySelector('aside.topic [data-testid=topic-priority]')))
   const g = await plusT(p)
   ok(`6 ${w}: +T is below the title${w > 820 ? ', the prio label first in row 2' : ''}`, g.found && g.plus && g.below >= 0 && (w <= 820 || Math.abs(g.prioFromRow) <= 1), g)
-  const gap = w > 820 ? CM_HALF : 3 * 96 / 25.4
-  ok(`6 ${w}: +T starts ${w > 820 ? '0.5 cm' : '3 mm'} (${gap.toFixed(2)} px, +-1) right of the priority, on its line`, g.sameRow && near(g.gap, gap, 1), g)
+  ok(`6 ${w}: +T starts 3 mm (11.34 px, +-1) right of the priority, on its line`, g.sameRow && near(g.gap, GAP, 1), g)
   ok(`6 ${w}: no sideways scroll, the close X (Back on a phone) on screen`, g.noHScroll && g.closeOn, g)
   for (const theme of THEMES) {
     const c = await titleColours(p, theme)
@@ -228,7 +227,7 @@ async function titleAndPlusT(p, base, w, h) {
   await until(p, () => Boolean(document.querySelector('aside.topic [data-testid=topic-tags-bar]')))
   const o = await plusT(p)
   ok(`6 ${w}: the open tag editor is a full-width line under +T and prio, nothing off the screen`,
-    o.bar && o.bar.under && near(o.bar.w, o.bar.rowW, 1) && o.bar.onScreen && o.noHScroll && near(o.gap, gap, 1), o)
+    o.bar && o.bar.under && near(o.bar.w, o.bar.rowW, 1) && o.bar.onScreen && o.noHScroll && near(o.gap, GAP, 1), o)
   await shot(p, `6-${w}-tags-open`)
 }
 
@@ -270,9 +269,9 @@ try {
   for (const id of ROOTS) {
     await openTopic(p, id)
     const hd = await header(p)
-    /* row 1 (the 32 px X or the title) + 4 px row gap + row 2 (18 px) + 2 x 7 px padding + 1 px border,
+    /* the issues row (32 px, SPL-9685) + 4 px row gap + row 1 (the 32 px X or the title) + 4 px row gap + row 2 (18 px) + 2 x 7 px padding + 1 px border,
        and spec 196 row T6's tag row (row 3, 26 px) with its 4 px gap when the topic shows it */
-    const most = Math.max(32, hd.titleH) + 4 + 18 + 14 + 1 + (hd.tagsH ? 4 + 26 : 0)
+    const most = 32 + 4 + Math.max(32, hd.titleH) + 4 + 18 + 14 + 1 + (hd.tagsH ? 4 + 26 : 0)
     ok(`5 1440: ${id.slice(0, 8)} the title is whole and row 2 (18 px) is under it; header <= ${most} px (T011, SPL-5349)`,
       hd.headerH > 0 && hd.headerH <= most + 1 && !hd.titleCut && hd.row2?.h === 18 && hd.row2?.under, hd)
     ok(`5 1440: ${id.slice(0, 8)} every header control has an accessible name (T011)`, hd.controls >= 2 && hd.unnamed.length === 0 && hd.radios > 0 && hd.unnamedRadios === 0, hd)

@@ -20,7 +20,7 @@
 //                   (SPL-9331), no text, named "Pause agents" and "Archive";
 //                   the tag adder reads "T"
 //                   and keeps "Add tag" as its name; no sideways scroll
-//   desktop 1440    the title at most 2 lines, the same toggle (SPL-9331), Archive with its text (Pause agents in the card menu);
+//   desktop 1440    the title at most 2 lines, the same toggle (SPL-9331), Pause agents, then Archive with its text, on the issues row (SPL-9685);
 //                   in a channel (/channel/lobby, where the + shows) the tag
 //                   adder has the new-topic (+) button's fill, text colour,
 //                   shadow and round ends, and is less tall than it
@@ -153,7 +153,7 @@ async function shot(p, width) {
   console.log(`SHOT ${path}`)
 }
 
-/* SPL-9331 (owner HUM-10, t1 96cccb6b msgs 6ba395e8, f7279fac): +T is under the title, on prio's line, 0.5 cm (18.9 px, +-1) right of it on a desktop;
+/* SPL-9331 (owner HUM-10, t1 96cccb6b msgs 6ba395e8, f7279fac): +T is under the title, on prio's line, 3 mm (11.34 px, +-1) right of it on a desktop too (SPL-9685);
    SPL-9683 (msg 6d307d4f): 3 mm (11.34 px) on a phone */
 const plusUnderTitle = (s, gap) => Boolean(s.add && s.title && s.prioSelect) && s.add.t >= s.title.b - 1 && s.add.t >= s.row2.t - 1 && s.add.b <= s.row2.b + 1 && Math.abs(s.add.l - s.prioSelect.r - gap) <= 1
 
@@ -215,14 +215,14 @@ async function desktop(browser, base) {
   const s = await p.evaluate(read)
   await shot(p, 1440)
   check(`${tag}: the title is at most 2 lines (SPL-9331)`, s.titleLines <= 2, { lines: s.titleLines })
-  check(`${tag}: Archive keeps its text, Pause agents is not in the header (SPL-7707: card menu)`, s.pauseText === 'Archive' && !s.pause2, { text: s.pauseText, pause2: s.pause2 })
+  check(`${tag}: Archive keeps its text, Pause agents stands left of it, both above the title (SPL-9685)`, s.pauseText === 'Archive' && s.pause2 && s.pause2.r <= s.pause.l && s.pause.b <= s.title.t, { text: s.pauseText, pause2: s.pause2 })
   if (s.titleCut) await toggles(p, tag, () => p.click(`${PANE} [data-test=topic-heading] .topic-heading__text`))
   check(`${tag}: the tag adder reads "T", its name stays "Add tag"`, s.addText === 'T' && s.addName === 'Add tag', { text: s.addText, name: s.addName })
   const sameRowD = (a, b) => Boolean(a && b) && Math.abs((a.t + a.b) / 2 - (b.t + b.b) / 2) <= 4
   check(`${tag}: row 2 is ONE row left to right (prio label, prio dropdown, rows-per-view) and tags hidden by default (SPL-7386)`,
     !s.tags && sameRowD(s.prioSelect, s.clip) && s.prioLabel.r <= s.prioSelect.l + 1 && s.prioSelect.r <= s.clip.l + 1 && s.row2.r - s.clip.r <= 12,
     { tags: s.tags, prioLabel: s.prioLabel, prioSelect: s.prioSelect, clip: s.clip, row2: s.row2 })
-  check(`${tag}: +T is under the title in row 2, 0.5 cm right of prio (SPL-9331)`, plusUnderTitle(s, 0.5 * 96 / 2.54), { add: s.add, title: s.title, prioLabel: s.prioLabel, row2: s.row2 })
+  check(`${tag}: +T is under the title in row 2, 3 mm right of prio (SPL-9685)`, plusUnderTitle(s, 3 * 96 / 25.4), { add: s.add, title: s.title, prioLabel: s.prioLabel, row2: s.row2 })
   await p.close()
   const c = await openLong(browser, base, 1440, 900, `/channel/lobby?topic=${LONG}`)
   const cs = await c.evaluate(read)

@@ -560,16 +560,39 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
     arn discussion MUST not be more than 2 lines". A tap or click (Enter or
     Space on the focused title) shows it whole, the next cuts it again; its
     `title` attribute always holds it all.
-  - **Desktop.** The controls are under the title: `prio:`, then `+T` 0.5 cm
-    (CSS `0.5cm`) right of it. Msg `6ba395e8`: "the T+ icon should be bellow
+  - **Desktop, three rows (SPL-9685, 2026-12-26).** Msg `44f9496c`: "Also on
+    the desktop the prio controls should be 3 mm on the right o the +T button
+    and the pause and the archive buttons should be in the stripe of the
+    isssues but right alighed"; msg `7b87d32b`: "the archive should be the
+    most right alighen an d the pause button should be 3 mm on the right of
+    it"; the order of `prio:` and `+T` stays the phone's (form `3fbf70e0`,
+    answer A).
+
+    | row | left to right |
+    |---|---|
+    | issues row (`.topic-band`, `TopicHeadBand.vue`, both panes) | the issues' line; at the right end pause, `3mm`, Archive, Archive last. The Paused and Archived badges take their button's place |
+    | title | the title and the pane's close X |
+    | buttons (`.topic-head__row2`) | `prio:`, `3mm`, `+T`; at the right end the pane buttons and the height cells |
+
+    The issues row stays with no linked issue. With linked issues the
+    Mac-side X stands at its left end (SPL-9147, spec 153 section 3.5). With
+    newest last the header is at the pane's bottom (SPL-7335) and the issues
+    row stays at its top, with the X on it on either side: a Windows-side X
+    is the corner and Archive ends `3mm` left of it. A row up to 560 px
+    wide shows pause, or the Paused badge, as its icon and Archive with its
+    word, up to 400 px both as icons (name and hover title stay); an issues'
+    line without room ends in an ellipsis. This replaces SPL-7707's Archive after the title and
+    pause in the card menu only (the menu keeps its entry), and SPL-9331's
+    `0.5cm` before `+T`.
+    Before that, SPL-9331: the controls go under the title. Msg `6ba395e8`: "the T+ icon should be bellow
     the title line and the prio should be 0.5 cmd after it to the right"; the
     order is msg `f7279fac`: "A — The same as on the phone: prio, then +T".
-    No Back button; Archive and the badges stay after the title.
+    No Back button.
   - **Phone (<= 820 px), three rows.**
 
     | row | left to right | his words |
     |---|---|---|
-    | issues stripe (`.topic-band`) | the issues' line; at the right end pause, Archive, the last ending `2mm` from the screen edge | `49555bc5`: "on the same stripe where the 32 issues, 28 open, is, so that they will be right-aligned on the screen, starting 2 mm from the screen edge" |
+    | issues stripe (`.topic-band`) | the issues' line; at the right end pause, `3mm` (SPL-9685), Archive, the last ending `2mm` from the screen edge | `49555bc5`: "on the same stripe where the 32 issues, 28 open, is, so that they will be right-aligned on the screen, starting 2 mm from the screen edge" |
     | title | the title alone, `1mm` to `1mm` of the screen edges | `82ee21f2`: "the title should cover the whole width of the mobile screen, minus 1 mm from the left and the right" |
     | buttons (`.topic-head__row2`) | Back, `prio:`, `+T`; at the right end the three height cells | `12250a1a`: "the back button should be in front of the prio controls on the next row" |
 
@@ -585,7 +608,7 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
     to `+T` `3mm`, the height cells
     at the right end of the same row, one row at 320..430 px and root fonts
     16..20 px. This replaces, on the phone only, SPL-9331's `0.5cm` between
-    the priority and `+T`; the desktop keeps it.
+    the priority and `+T`; SPL-9685 does so on the desktop.
 
     With no linked issue the stripe stays, with only the two buttons, so they
     never move. The Paused badge takes pause's slot and the Archived badge

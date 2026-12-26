@@ -33,21 +33,6 @@ function templateOf(file) {
   return s.slice(s.indexOf('<template>') + 10, s.lastIndexOf('</template>'))
 }
 
-/** The first element in `src` opening with `open`, through its matching close tag. */
-function cut(src, open) {
-  const at = src.indexOf(open)
-  assert.ok(at >= 0, `template has ${open}`)
-  const tag = open.match(/^<([\w-]+)/)[1]
-  const re = new RegExp(`<${tag}\\b|</${tag}>`, 'g')
-  re.lastIndex = at
-  let depth = 0
-  for (let m = re.exec(src); m; m = re.exec(src)) {
-    depth += m[0].startsWith('</') ? -1 : 1
-    if (depth === 0) return src.slice(at, m.index + m[0].length)
-  }
-  throw new Error(`unclosed ${open}`)
-}
-
 /* The badge itself, rendered from ArchivedBadge.vue's template with the
    catalogue's own words (en): the glyph + "Archived", the date as the title. */
 const en = JSON.parse(read('i18n/locales/en.json'))
@@ -130,8 +115,8 @@ describe('no Topics list rows are left to mark', () => {
 
 describe('the open topic header marks an archived topic', () => {
   const panes = [
-    ['TopicPane', cut(templateOf('src/components/TopicPane.vue'), '<header>'), (at) => ({ archivedAt: at, heading: 'h', topic: {} })],
-    ['LiveTopicPane', cut(templateOf('src/components/LiveTopicPane.vue'), '<header>'), (at) => ({ pane: { archivedAt: at }, heading: 'h', topic: {} })],
+    /* SPL-9685: both panes hand their stamp to the issues row, which draws the badge */
+    ['TopicHeadBand', templateOf('src/components/TopicHeadBand.vue'), (at) => ({ archivedAt: at, taskId: 'x' })],
   ]
   for (const [name, tpl, ctx] of panes) {
     it(`${name}: archived -> badge; live -> none (control)`, async () => {
@@ -147,6 +132,11 @@ describe('the open topic header marks an archived topic', () => {
    somethign is archived"): the DM page opened on an archived topic (?topic=)
    marks it in its own header - the SHIPPED DM page's <FeedHeader> rendered
    with the SHIPPED FeedHeader.vue template. A live topic: no mark (control). */
+it('both panes give the issues row their archive stamp', () => {
+  assert.match(read('src/components/TopicPane.vue'), /archivedAt: archivedAt\.value, issues: true/)
+  assert.match(templateOf('src/components/LiveTopicPane.vue'), /<TopicHeadBand [^>]*:archived-at="pane\.archivedAt"/)
+})
+
 describe('the DM view header marks an archived open topic', () => {
   const headerTpl = templateOf('src/components/FeedHeader.vue')
   const dmPage = templateOf('src/pages/dm/[peer].vue')

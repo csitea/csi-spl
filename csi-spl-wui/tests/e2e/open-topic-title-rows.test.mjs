@@ -20,11 +20,18 @@
 //   C (390, 1440 px, light and dark) the title's background and text are the
 //     unread badge's, and an #issues title's link has the badge's text colour,
 //     hovered and focused too
+//   W (1440, 1024 px, both panes; SPL-9685, msgs 44f9496c, 7b87d32b) a
+//     computer's three rows: the issues' line, then pause, 3 mm, Archive, the
+//     last at the row's right end; the title and the close X; prio, 3 mm, +T,
+//     the pane buttons and height cells at the right end; light and dark
+//   E (1440 px) the same with newest
+//     last and the Windows X, a 380 px pane, the pane below the list, the
+//     issues opened, paused, archived, no right to archive
 //   H (390 px) scrolled down, the strip away: Back stays, the row's others go
-//   F (390 px) from the first painted title nothing in the header moves while
+//   F (390, 1440 px) from the first painted title nothing in the header moves while
 //     its lazy parts mount
 //
-//   BASE_URL=<generated mock bundle> [OUT=<dir>] node tests/e2e/open-topic-title-rows.test.mjs
+//   BASE_URL=<generated mock bundle> [OUT=<dir>] [ONLY=<groups, e.g. WE>] node tests/e2e/open-topic-title-rows.test.mjs
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { mkdirSync } from 'node:fs'
@@ -35,6 +42,7 @@ const NAV = Number(process.env.NAV_TIMEOUT ?? 90000)
 const OUT = process.env.OUT || ''
 const MM = 96 / 25.4
 const WITH_ISSUE = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' // SPL-1 links it
+const NO_ISSUE = 'abababab-abab-4bab-8bab-abababababab'
 const LONG = 'c7c7c7c7-c7c7-4c7c-8c7c-c7c7c7c7c7c7' // no linked issue
 const ISSUE_TASK = '00000000-0000-4000-8000-000000000002'
 const TITLE = 'Comprehensive mobile workspace arrangement: moving priority dropdowns, compacting pause controls and keeping headers under one quarter of the phone viewport height'
@@ -65,24 +73,24 @@ const frames = (p, n = 2) => p.evaluate((n) => new Promise((done) => {
 const has = (p, sel) => p.waitForSelector(`${SEC} ${sel}`, { timeout: 15000 }).then(() => true, () => false)
 
 /** The shell signed in, then `to` pushed: a topic's pane open with its header's lazy parts in. */
-async function open(browser, width, to, { archived = '', paused = null, theme = '' } = {}) {
+async function open(browser, width, to, { archived = '', paused = null, theme = '', claims = {}, policy = 'everyone' } = {}) {
   const phone = width < 821
   const ctx = await browser.createBrowserContext()
   const p = await ctx.newPage()
   p.setDefaultNavigationTimeout(NAV)
   await p.setViewport({ width, height: phone ? 844 : 900, isMobile: phone, hasTouch: phone, deviceScaleFactor: 1 })
   const row = { msg_id: 'd7d7d7d7-d7d7-4d7d-8d7d-d7d7d7d7d7d7', task_id: LONG, ts: '2026-12-05T09:00:00Z', from: 'HUM-1', from_box: 'box-wui', to: '@channel', kind: 'note', body: TITLE, channel: 'lobby', is_parent: 1, ...(archived ? { archived_at: archived } : {}) }
-  await p.evaluateOnNewDocument((claims, extra, paused, theme) => {
+  await p.evaluateOnNewDocument((claims, extra, paused, theme, policy) => {
     try {
       localStorage.setItem('spool.mock.session', JSON.stringify(claims))
-      localStorage.setItem('spool.mock.archive_policy', 'everyone')
+      localStorage.setItem('spool.mock.archive_policy', policy)
       localStorage.setItem('spool.mock.role', 'developer')
       localStorage.setItem('spool.mock.issues-seed', '1')
       localStorage.setItem('spool.mock.extra-messages', extra)
       if (paused) localStorage.setItem('spool.mock.paused-topics', paused)
       if (theme) localStorage.setItem('spool-theme', theme)
     } catch { /* about:blank */ }
-  }, CLAIMS, JSON.stringify([row]), paused && JSON.stringify(paused), theme)
+  }, { ...CLAIMS, ...claims }, JSON.stringify([row]), paused && JSON.stringify(paused), theme, policy)
   await p.goto(`${srv.base}/`, { waitUntil: 'load' })
   await p.waitForSelector('[data-testid=sidebar-rail]', { timeout: NAV })
   p.push = (to) => p.evaluate((to) => document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$router.push(to).then(() => {}), to)
@@ -161,20 +169,95 @@ async function fontRows(width, px, theme = '') {
   await p.done()
 }
 
-async function phoneRows(width) {
-  const p = await open(browser, width, `/channel/lobby?topic=${WITH_ISSUE}`)
-  await has(p, '[data-test=topic-issue-chips-toggle]')
-  /* the mock's channel pane does not read the opening card, which decides who may pause: pin it, as a card click does */
+/** The mock's channel pane does not read the opening card, which decides who may pause: pin it, as a card click does. */
+async function pinCard(p, id = WITH_ISSUE) {
+  if (id === WITH_ISSUE) await has(p, '[data-test=topic-issue-chips-toggle]')
+  await has(p, '[data-testid=topic-priority-select]')
   await p.evaluate((id) => {
     const s = document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$pinia._s.get('topic')
     s.rootMsg = s.messages.find((m) => m.is_parent && m.task_id === id) || { ...s.messages[0], from: 'HUM-1', is_parent: 1 }
-  }, WITH_ISSUE)
+  }, id)
   await has(p, '[data-testid=topic-pause-btn]')
   await has(p, '[data-testid=topic-tag-add-btn]')
+}
+
+/** SPL-9685: every part of a computer's head, wherever in the pane it is drawn. */
+const desk = (p) => p.evaluate((sec) => {
+  const pane = document.querySelector(sec)
+  const box = (sel) => {
+    const e = [...(pane?.querySelectorAll(sel) ?? [])].find((e) => e.getClientRects().length)
+    const r = e?.getBoundingClientRect()
+    return r ? { l: r.left, r: r.right, t: r.top, b: r.bottom, cy: (r.top + r.bottom) / 2 } : null
+  }
+  const band = ':is(.topic-band, header)'
+  return {
+    noScroll: document.documentElement.scrollWidth <= innerWidth, pr: pane?.getBoundingClientRect().right,
+    band: box('.topic-band'), issues: box('[data-test=topic-issue-chips-toggle]'), chip: box('[data-test=topic-issue-chip]'),
+    pause: box(`${band} [data-testid=topic-pause-btn]`) || box(`${band} [data-testid=paused-badge]`), archive: box(`${band} [data-testid=topic-archive-btn]`) || box(`${band} [data-test=archived-badge]`),
+    title: box('[data-test=topic-heading]'), x: box('header > .topic-close'), prio: box('[data-testid=topic-priority-select]'), add: box('[data-testid=topic-tag-add-btn]'),
+    arrange: box('[data-test=pane-arrange-toggle]'), clip: box('[data-testid=card-clip-control]'), feed: box('.feed-body'),
+    cut: [...(pane?.querySelectorAll('.topic-band :is(.topic-pause__label, .topic-archive__label)') ?? [])].some((e) => e.getClientRects().length && e.scrollWidth > e.clientWidth + 1),
+  }
+}, SEC)
+/** W: the three rows. win = the X at the end; last = newest last (the title pinned at the pane's bottom). */
+function deskHold(tag, s, { win = false, last = false } = {}) {
+  const row = [s.issues, s.pause, s.archive].filter(Boolean)
+  const line = (b) => b && b.cy >= s.band.t && b.cy <= s.band.t + (last ? 46 : 32)
+  ok(`${tag}: pause, 3 mm, Archive on the issues row, in that order`, s.band && s.pause && s.archive && row.every((b, i) => line(b) && (!i || b.l >= row[i - 1].r - 0.5)) && near(s.archive.l - s.pause.r, 3 * MM), s)
+  const end = s.pr - 14
+  ok(`${tag}: Archive is the last, at the row's right end${win && last ? ', 3 mm before the corner X' : ''}`, s.archive && near(s.archive.r, win && last ? s.x.l - 3 * MM : end), { archive: s.archive, x: s.x, end })
+  const xUp = last || (s.issues && !win)
+  ok(`${tag}: the title row has the title${xUp ? ', the X stands on the issues row' : ' and the X'}`, s.title && s.x && s.band && (last ? s.title.t > s.feed.b - 1 : s.title.t >= s.band.b - 1) && (xUp ? line(s.x) : s.x.t >= s.band.b - 1 && s.x.cy >= s.title.t && s.x.cy <= s.title.b) && near(win && !last ? s.x.r : s.title.r, end), s)
+  const buttons = [s.prio, s.add, s.arrange, s.clip]
+  ok(`${tag}: prio, 3 mm, +T, then the pane buttons and height cells at the right end, one row under the title`, buttons.every((b, i) => b && near(b.cy, s.prio.cy, 3) && b.t >= s.title.b - 1 && (!i || b.l >= buttons[i - 1].r - 0.5)) && near(s.add.l - s.prio.r, 3 * MM) && s.pr - s.clip.r <= 50, buttons)
+  ok(`${tag}: no sideways scroll, no button's word cut`, s.noScroll && !s.cut, s.cut)
+}
+async function deskCase(tag, width, to, opts = {}, act = null) {
+  const p = await open(browser, width, to, opts)
+  if (to.startsWith('/channel')) await pinCard(p, to.split('=')[1])
+  await has(p, '[data-testid=topic-tag-add-btn]')
+  await has(p, opts.paused ? '[data-testid=paused-badge]' : opts.archived ? '[data-test=archived-badge]' : '[data-testid=topic-archive-btn]')
+  if (act) await act(p)
+  await frames(p, 3)
+  const s = await desk(p)
+  await shot(p, `desk-${tag.replace(/\W+/g, '-')}`)
+  if (opts.policy) ok(`W ${tag}: who may not pause or archive sees neither button; the row stays`, s.band && !s.pause && !s.archive && near(s.band.b - s.band.t, 32), s)
+  else if (opts.archived) ok(`W ${tag}: the Archived badge stands at the right end of the row, no pause`, s.archive && !s.pause && near(s.archive.r, s.pr - 14) && s.archive.b <= s.title.t, s)
+  else deskHold(`W ${tag}`, s, { win: opts.claims?.close_buttons === 'windows', last: opts.claims?.message_order === 'newest-last' })
+  await p.done()
+  return s
+}
+const CHAN = `/channel/lobby?topic=${WITH_ISSUE}`
+const LIVE = `/lobby?topic=${LONG}`
+async function deskRows() {
+  for (const w of [1440, 1024]) {
+    await deskCase(`${w} issues`, w, CHAN)
+    await deskCase(`${w} no issue`, w, `/channel/lobby?topic=${NO_ISSUE}`)
+    await deskCase(`${w} lobby pane`, w, LIVE)
+  }
+  for (const theme of ['light', 'dark']) { await deskCase(`1440 issues ${theme}`, 1440, CHAN, { theme }); await deskCase(`1440 lobby pane ${theme}`, 1440, LIVE, { theme }) }
+}
+async function deskEdges() {
+  for (const close_buttons of ['mac', 'windows']) for (const message_order of ['newest-first', 'newest-last']) {
+    await deskCase(`1440 ${message_order} ${close_buttons}`, 1440, CHAN, { claims: { message_order, close_buttons } })
+  }
+  await deskCase('1440 newest-last no issue', 1440, `/channel/lobby?topic=${NO_ISSUE}`, { claims: { message_order: 'newest-last' } })
+  await deskCase('1440 pane 380', 1440, CHAN, {}, (p) => p.addStyleTag({ content: `${SEC} { width: 380px !important; }` }))
+  await deskCase('1440 below the list', 1440, CHAN, {}, (p) => p.click(`${SEC} [data-test=pane-arrange-toggle]`))
+  const o = await deskCase('1440 issues opened', 1440, CHAN, {}, async (p) => { await p.click(`${SEC} [data-test=topic-issue-chips-toggle]`); await has(p, '[data-test=topic-issue-chip]') })
+  ok('W 1440 issues opened: the issues open under the line, above the title', o.chip && o.chip.t >= o.issues.b - 1 && o.chip.b <= o.title.t, o)
+  await deskCase('1440 paused', 1440, LIVE, { paused: { [LONG]: { paused_by: 'HUM-2', paused_at: '2026-12-05T10:00:00Z' } } })
+  await deskCase('1440 archived', 1440, LIVE, { archived: '2026-12-06T09:00:00Z' })
+  await deskCase('1440 no right', 1440, LIVE, { policy: 'admins' })
+}
+
+async function phoneRows(width) {
+  const p = await open(browser, width, `/channel/lobby?topic=${WITH_ISSUE}`)
+  await pinCard(p)
   const a = await read(p)
   await shot(p, `rows-${width}-issues`)
   rowsHold(`R ${width} issues`, a)
-  ok(`R ${width} issues: the issues' line, pause and Archive share the band`, a.issues && a.pause && a.archive && near(a.issues.cy, a.pause.cy, 2) && a.issues.l <= 12 && a.title.t - a.archive.b <= 12 && near(a.pause.cy, a.archive.cy, 2) && a.issues.r <= a.pause.l && a.pause.r <= a.archive.l && a.pause.w >= 43.5 && a.archive.w >= 43.5, a)
+  ok(`R ${width} issues: the issues' line, pause and Archive share the band`, a.issues && a.pause && a.archive && near(a.issues.cy, a.pause.cy, 2) && a.issues.l <= 12 && a.title.t - a.archive.b <= 12 && near(a.pause.cy, a.archive.cy, 2) && a.issues.r <= a.pause.l && near(a.archive.l - a.pause.r, 3 * MM) && a.pause.w >= 43.5 && a.archive.w >= 43.5, a)
   await p.click(`${SEC} [data-testid=topic-tag-add-btn]`)
   await has(p, '[data-testid=topic-tags-bar]')
   const t = await read(p)
@@ -277,12 +360,13 @@ async function backStays() {
 }
 
 /* every frame from the first painted title: each part's place, once drawn, is its last one */
-async function nothingJumps() {
-  const p = await open(browser, 390, '')
+async function nothingJumps(width) {
+  const p = await open(browser, width, '')
   await p.push('/lobby')
   await p.evaluate((sec) => {
     window.__seen = {}
     const at = { title: '[data-test=topic-heading]', back: '[data-testid=mobile-back]', prio: '[data-testid=topic-priority-select]', add: '[data-testid=topic-tag-add-btn]', clip: '[data-testid=card-clip-control]', pause: '[data-testid=topic-pause-btn]', archive: '[data-testid=topic-archive-btn]' }
+    if (innerWidth > 820) delete at.back
     const tick = () => {
       const head = document.querySelector(`${sec}:not([data-testid=topic-pane-wait]) > header`)
       if (head?.querySelector(at.title)?.textContent.includes('Comprehensive')) {
@@ -307,20 +391,27 @@ async function nothingJumps() {
   await has(p, '[data-testid=topic-tag-add-btn]')
   await frames(p, 5)
   const seen = await p.evaluate(() => Object.fromEntries(Object.entries(window.__seen).map(([k, v]) => [k, [...v]])))
-  ok('F 390: nothing in the header moves while its lazy parts mount', Object.keys(seen).length === 7 && Object.values(seen).every((v) => v.length === 1), seen)
+  ok(`F ${width}: nothing in the header moves while its lazy parts mount`, Object.keys(seen).length === (width < 821 ? 7 : 6) && Object.values(seen).every((v) => v.length === 1), seen)
   await p.done()
 }
 
 const srv = await startServer()
 const browser = await launch()
 try {
-  for (const w of [360, 390, 430]) { await phoneRows(w); await phoneBadges(w) }
-  for (const w of [320, 360, 390, 430]) for (const px of [16, 18, 20]) await fontRows(w, px)
-  for (const t of ['light', 'dark']) await fontRows(360, 18, t)
-  for (const w of [390, 1440]) await longTitle(w)
-  for (const w of [390, 1440]) for (const t of ['light', 'dark']) await colourCase(w, t)
-  await backStays()
-  await nothingJumps()
+  const groups = {
+    R: async () => { for (const w of [360, 390, 430]) { await phoneRows(w); await phoneBadges(w) } },
+    G: async () => {
+      for (const w of [320, 360, 390, 430]) for (const px of [16, 18, 20]) await fontRows(w, px)
+      for (const t of ['light', 'dark']) await fontRows(360, 18, t)
+    },
+    L: async () => { for (const w of [390, 1440]) await longTitle(w) },
+    C: async () => { for (const w of [390, 1440]) for (const t of ['light', 'dark']) await colourCase(w, t) },
+    W: deskRows,
+    E: deskEdges,
+    H: backStays,
+    F: async () => { for (const w of [390, 1440]) await nothingJumps(w) },
+  }
+  for (const [k, run] of Object.entries(groups)) if (!process.env.ONLY || process.env.ONLY.includes(k)) await run()
 } catch (e) {
   ok('the run ends without an error', false, String(e?.stack || e))
 } finally {

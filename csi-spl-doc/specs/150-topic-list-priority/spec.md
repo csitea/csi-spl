@@ -640,6 +640,15 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
 - **The topic card shows a small badge** when a priority other than the
   default 3 is set (panel D11): `P1`, `P2`, `P4`, `P5`, so a list sorted by
   priority shows why. `wui/components/MessageCard.vue`.
+- **B8a, the list's sort picks the label or the time** (SPL-9665; owner
+  HUM-10, t1 8359ccff, msg `5cbde351`): a channel's discussion list sorted
+  by Priority shows every opening card's label, the default `P3` too, and
+  no update time; sorted by Last update it shows the time and the label as
+  above (none at 3); Messages and Created are unchanged. "Sending" and the
+  awaited-reply mark stay in every sort. MessageFeed hands the sort to the
+  cards through LiveFeed (`listSort`); an open discussion, `/tag/`, search,
+  Favorites and a direct message pass none and keep their times. Test:
+  `csi-spl-wui/tests/e2e/topic-list-time-or-prio.test.mjs`.
 
 #### 3.3.1 A priority typed with the new topic (v1.7, SPL-6145)
 
@@ -1812,6 +1821,7 @@ before a row that depends on it starts.
 | B6 (Implemented, 14fbb2b7b) | 1-2 | `TopicListControl` in FeedHeader, the MessageFeed wiring, the per-browser choice; C101-C104, C207, C209 | `wui/components/TopicListControl.vue`, `wui/components/FeedHeader.vue`, `wui/components/MessageFeed.vue`, `wui/composables/useTopicListChoice.ts`, `csi-spl-wui/tests/e2e/topic-list-control.test.mjs`; widened by the dispatch holder (c-002, msgs 6888e9b6, 11df38b3) so the hub's priority reaches the sort: `wui/utils/channel-feed-core.mjs` (`mergeTopicTotals` keeps it, `e6dbae4f9`, its case in `tests/unit/reply-counts.test.mjs`), `wui/stores/channel.ts` (`priorityFor`, `7b76e5aca`) | B4, B5 |
 | B7 (Implemented, 1cb90a7bf) | 3 | `TopicPriorityChooser` in both topic panes, the client call and the mock; C309-C311 | `wui/components/TopicPriorityChooser.vue`, `wui/components/TopicPane.vue`, `wui/components/LiveTopicPane.vue`, `wui/utils/spool-client.mjs`, `wui/utils/spool-client-mock.mjs`, `csi-spl-wui/tests/e2e/topic-priority.test.mjs`; at build also `wui/utils/live-ws.mjs` (the `topic_priority` frame reached no listener, 4be2503fd), `wui/types/mjs-shims.d.ts` (the client's declarations) and `csi-spl-wui/tests/unit/spool-client.test.mjs`. The client keeps one priority per topic from every source (`topicPriorityOf`); `listMessages` `totals[id].priority` carries the hub's value for B6 (holder c-002 msg `b51d924f`) | B3, B4 |
 | B8 (Implemented, e0f2a6ff5) | 3 | the card badge; C312 | `wui/components/MessageCard.vue`, `csi-spl-wui/tests/e2e/topic-priority-badge.test.mjs`. The card reads `topicPriorityOf` (B7), else `channel.priorityFor` (B6), and re-reads on `onTopicPriority` | B3, B4 |
+| B8a (SPL-9665) | 1-2 | the list's sort picks the label or the time (3.3) | `wui/components/MessageCard.vue`, `wui/components/LiveFeed.vue`, `wui/components/MessageFeed.vue`, `csi-spl-wui/tests/e2e/topic-list-time-or-prio.test.mjs` | B6, B8 |
 | B9 (Implemented, 2ab66feb2) | 4 | `fleet_asks.discussion`, the hub resolve, priority in `askPositions`; C401-C404 | `rdb/0241_fleet_ask_discussion.sql` (planned as 0215), `store/fleet_ask.go` (it also holds the memory store), `store/fleet_ask_postgres.go`, `store/fleet_ask_queue_test.go`, `hub/box_ask.go`, `hub/box_ask_test.go` | B1, Q5 answered |
 | B10 (Implemented, 758cd4114, without the `ASK_DISCUSSION` pass-through: B10b) | 4 | the `PRIO` column, the rules-index row; C405 | `orc/spl-spawn-queue.func.sh`, `csi-spl-orc/src/bash/tests/spl-spawn-queue.tst.sh`, `csi-spl-doc/doc/md/fleet-rules-index.md` | B9 |
 | B10b | 4 | `ASK_DISCUSSION` from `do_spl_ask_put` and `do_spl_spawn_enqueue` through the journal and its sync to `spool ask put --discussion` | `api/cmd/spool/ask.go`, `api/internal/action/ask.go`, `csi-spl-orc/src/bash/features/spawn-agents/lib/spool-asks.inc.sh`, `orc/spl-asks-open.func.sh`, `orc/spl-ask-put.func.sh`, `orc/spl-spawn-enqueue.func.sh`, and their tests; widened by the dispatch holder (c-002 msg `e9ef352f`) so enqueue reaches an ask already on the hub: `store/fleet_ask.go`, `store/fleet_ask_postgres.go`, `store/fleet_ask_queue_test.go`. A put on an existing row fills `discussion` only while it is NULL, never overwrites, `created` stays false. Widened by SPL-8975 (c-001 decision 3c40ab10, msg 86e24d62, item 2): the brief's `Priority:` ranks the row, see "B10b, the brief's priority" below | B10 |

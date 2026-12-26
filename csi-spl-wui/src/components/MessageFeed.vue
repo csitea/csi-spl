@@ -45,6 +45,7 @@
       :unread-boundary="boundary"
       :seated-at="seatedAt"
       :pin-ids="freshIds"
+      :list-sort="channel.peer ? undefined : choice.sort.value"
       always-topic
       clickable
       open-button

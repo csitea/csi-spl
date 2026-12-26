@@ -107,6 +107,7 @@
           :pinned-new="isPinned(it.msg)"
           :topic-select="selectableOf(it.msg)"
           :msg-tag-chips="msgTagChips"
+          :list-sort="listSort"
           :class="{ pending: it.msg.pending, 'msg--new': isNew(it.msg) }"
           :data-key="it.msg.msg_id"
           :data-pending="it.msg.pending ? 'true' : undefined"
@@ -271,6 +272,8 @@ const props = defineProps<{
   /** spec 189 B3: a channel's topic list only (never a thread): the viewer's own
       new topics, oldest send first, drawn at the very edge new posts go to. */
   pinIds?: readonly string[]
+  /** SPL-9665 (spec 150 B8a): a channel's discussion list only: its sort, handed to every card. */
+  listSort?: string
 }>()
 const emit = defineEmits<{ older: [], 'clear-search': [], 'open-topic': [msg: SpoolMessage], edited: [msg: SpoolMessage], deleted: [msg: SpoolMessage], reacted: [update: ReactionUpdate] }>()
 

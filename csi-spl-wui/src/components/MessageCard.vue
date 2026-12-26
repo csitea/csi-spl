@@ -136,7 +136,7 @@
           <AgentBadge :id="recipient.id" :box="recipient.box || undefined" />
         </template>
         <KindBadge :kind="String(msg.kind)" :msg="msg" :readonly="mirrored" />
-        <!-- spec 150 B8: the topic's priority when it is not the default 3 -->
+        <!-- spec 150 B8: the topic's priority when it is not the default 3; B8a: always, in a list sorted by priority -->
         <span
           v-if="prioBadge"
           class="msg-prio"
@@ -167,7 +167,7 @@
              crowded line drops HH:MM whole (the title keeps the stamp). R7 W2:
              the hourglass is the last part, so it gives way whole first -->
         <span v-else-if="timeParts" class="msg-time msg-time--split" :data-test="sinceMs == null ? 'msg-iso-ts' : undefined" :title="timeTitle"><template v-if="timeParts.length > 1"><span class="msg-time__day">{{ timeParts[0] }}</span> <span class="msg-time__hm">{{ timeParts[1] }}</span></template><span v-else class="msg-time__hm">{{ timeParts[0] }}</span><LazyAwaitReply v-if="awaiting && !msg.waiting" :state="awaiting" /></span>
-        <span v-else class="msg-time" :data-test="sinceMs == null ? 'msg-iso-ts' : undefined" :title="timeTitle">{{ time }}</span>
+        <span v-else-if="!prioSorted" class="msg-time" :data-test="sinceMs == null ? 'msg-iso-ts' : undefined" :title="timeTitle">{{ time }}</span>
         <!-- SPL-1994 (owner, t1 72898ea2): no agent has answered yet; SPL-2026: from the
              click on Send, never on a send held for the network -->
         <LazyAwaitReply v-if="awaiting && !msg.waiting && !timeParts" :state="awaiting" />
@@ -724,6 +724,10 @@ const props = defineProps<{
   /** spec 212 M3 (R7 W1): show the message's own tags as filter chips. Only a host with a
       MessageTagFilter passes it (TopicPane / LiveTopicPane via LiveFeed, the filter itself). */
   msgTagChips?: boolean
+  /** SPL-9665 (spec 150 B8a): the sort of the channel's discussion list this card is
+      drawn in (useTopicListChoice). Only MessageFeed passes it, through LiveFeed; every
+      other host (an open topic, /tag/, search, Favorites, a DM) leaves it out. */
+  listSort?: string
 }>()
 const emit = defineEmits<{ 'open-topic': [msg: SpoolMessage], edited: [msg: SpoolMessage], deleted: [msg: SpoolMessage], reacted: [update: ReactionUpdate] }>()
 
@@ -774,7 +778,7 @@ const time = computed(() => (mobile.value ? phoneCardTime(fullTime.value, at.val
    [day, HH:MM]; R7 W2: today's "13:04" is the one part [HH:MM], with the
    same never-cut floor */
 const timeParts = computed(() => {
-  if (!mobile.value || props.sinceMs != null || !time.value) return null
+  if (prioSorted.value || !mobile.value || props.sinceMs != null || !time.value) return null
   const i = time.value.lastIndexOf(' ')
   return i > 0 ? [time.value.slice(0, i), time.value.slice(i + 1)] : [time.value]
 })
@@ -804,7 +808,11 @@ const priority = computed(() => {
   const id = String(props.msg.task_id || '')
   return id ? topicPriority(prioApi.topicPriorityOf(id) ?? prioChannel.priorityFor(id)) : TOPIC_PRIORITY_DEFAULT
 })
-const prioBadge = computed(() => props.msg.is_parent !== 0 && priority.value !== TOPIC_PRIORITY_DEFAULT)
+/* SPL-9665 (owner, t1 8359ccff msg 5cbde351): a list sorted by priority shows every
+   opening card's label, the default 3 too, and no update time; Sending and the
+   awaited mark stay (they are no update time) */
+const prioSorted = computed(() => props.listSort === 'priority' && props.msg.is_parent !== 0)
+const prioBadge = computed(() => props.msg.is_parent !== 0 && (prioSorted.value || priority.value !== TOPIC_PRIORITY_DEFAULT))
 /* spec 196 (row T5b): the tags of a middle-pane topic card, from the tag
    store (a /tag/ read, a write, a topic_tags frame); the channel pill on /tag/ only */
 /* SPL-9232 (spec 039): the derived opening of an #issues topic, "<KEY> <title>":

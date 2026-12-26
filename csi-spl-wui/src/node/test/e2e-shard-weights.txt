@@ -168,6 +168,8 @@
 # rounds 22..47, 2026-10-16).
 # topic-select-bulk (SPL-6983) is new: 5 s, its one runner line on a generated
 # mock bundle (n=1, 2026-12-01), until a refresh measures CI.
+# topic-select-issues (SPL-9430) is new: 10 s, its one runner line on a
+# generated mock bundle (n=1, 2026-12-26), until a refresh measures CI.
 # qto-copy-text-md (spec 113, SPL-7067) is new: 10 s, its one runner line on a
 # generated mock bundle (n=1, 2026-12-02), until a refresh measures CI.
 # qto-doc-mobile-layout (SPL-7384) is new: 18 s, its one runner line on a
@@ -722,6 +724,7 @@ tests/e2e/topic-priority-badge.test.mjs 4
 tests/e2e/topic-priority-phone.test.mjs 22
 tests/e2e/topic-priority.test.mjs 6
 tests/e2e/topic-select-bulk.test.mjs 5
+tests/e2e/topic-select-issues.test.mjs 10
 tests/e2e/topic-select-phone.test.mjs 13
 tests/e2e/topic-send-target.test.mjs 57
 tests/e2e/topic-tag-bulk.test.mjs 26

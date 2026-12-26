@@ -631,6 +631,7 @@ import { useMessageEdit } from '~/composables/useMessageEdit'
 import { useDrafts } from '~/composables/useDrafts'
 import { useMessageMenu } from '~/composables/useMessageMenu'
 import { useAccessStore } from '~/stores/access'
+import { useOmniboxStore } from '~/stores/omnibox'
 import { isTopicCard, mayArchiveTopic, mayChangeTopic, paneArchiveOffer, paneArchiveSwipe } from '~/utils/topic-archive.mjs'
 import { useTopicPause } from '~/composables/useTopicPause'
 import { useTopicFree } from '~/composables/useTopicFree'
@@ -907,11 +908,12 @@ const forwardOpen = ref(false)
 const forwardLock = computed(() => forwardLockKey(access.can('notes.send'), prioChannel.channels, Object.keys(prioChannel.dmAt).length))
 /* spec 187 6.2 (D21): a channel topic card's Scheduled tasks, for every member */
 const showTopicTasks = computed(() => Boolean(props.topicMenu) && !opening.value && Boolean(props.msg.task_id) && Boolean(props.msg.channel))
-const kindSettable = computed(() => !props.mirrored && !opening.value && canSetKind(props.msg, editorId.value, access.me?.role ?? null))
+const omnibox = useOmniboxStore()
+const kindSettable = computed(() => !props.mirrored && !opening.value && canSetKind(props.msg, editorId.value, access.me?.role ?? null, omnibox.archivedTopic))
 /* t1 5ea2e615 (owner db5ed497): a workspace owner makes an issue of a blocker */
 const canMakeIssue = computed(() => !props.mirrored && ownerAllows(access.me) && String(props.msg.kind || '') === 'blocker')
 /* SPL-3344 (HUM-10 t1 2a9e18c7): a blocker becomes a task in one step, where Kind -> Task is offered */
-const canMakeTask = computed(() => !props.mirrored && !opening.value && mayMakeTask(props.msg, editorId.value, access.me?.role ?? null))
+const canMakeTask = computed(() => !props.mirrored && kindSettable.value && mayMakeTask(props.msg, editorId.value, access.me?.role ?? null))
 
 const { titleOnly, linkPreviews, title, titleParts, titleText } = useCardTitle(props, editing, files)
 const { clipOn, userPx, clipped, clipStyle, startGrip, onGripClick, onGripKey } = useCardHeight(props, editing, clipEl, clipInner)

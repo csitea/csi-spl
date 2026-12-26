@@ -54,9 +54,10 @@
 <script setup lang="ts">
 import type { SpoolMessage } from '~/types/spool'
 import type { UiIconName } from '~/utils/uiIcons'
-import { canSetKind, kindIcon } from '~/utils/msg-kind.mjs'
+import { canSetKind, kindFailure, kindIcon } from '~/utils/msg-kind.mjs'
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useAccessStore } from '~/stores/access'
+import { useOmniboxStore } from '~/stores/omnibox'
 import { useMessageEdit } from '~/composables/useMessageEdit'
 import { noteError } from '~/composables/errorJournal.mjs'
 
@@ -87,11 +88,13 @@ const icon = computed(() => kindIcon(shown.value) as UiIconName | '')
    learns its opener after the click, and a composable called from setup
    cannot start on a later prop. With no msg, settable stays false. */
 const access = useAccessStore()
+const omnibox = useOmniboxStore()
 const edit = useMessageEdit()
 const settable = computed(() => Boolean(!props.readonly && props.msg
-  && canSetKind(props.msg, edit.viewerId.value, access.me?.role ?? null)))
+  && canSetKind(props.msg, edit.viewerId.value, access.me?.role ?? null, omnibox.archivedTopic)))
 
 const open = ref(false)
+watch(settable, (on) => { if (!on) open.value = false }) // SPL-8561: archived meanwhile: shut, also after Unarchive
 const busy = ref(false)
 const at = ref({ x: 0, y: 0 })
 
@@ -141,7 +144,7 @@ async function setKind(kind: string) {
   } catch (err) {
     pending.value = ''
     emit('revert')
-    noteError({ source: 'kind-set', message: t('feed.kind_set.failed'), code: (err as { token?: string })?.token, error: err })
+    noteError(kindFailure(err, t('feed.kind_set.failed')))
   } finally {
     busy.value = false
   }

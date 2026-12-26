@@ -57,8 +57,11 @@ Two additions the same evening (relayed by CLE-001):
   checks both rows, since an archived lobby card shares the live lobby task. A delete or
   merge of a whole topic is refused too when a topic below it is archived, and `can_delete`
   answers the same. A task's parent comes from its own opening row, never from a row merged
-  in. The WUI shows no composer there, a short line instead, and
-  disables a poll. Unarchive lifts it. Contract: `topic-archive-v1.md` section 5.2.
+  in. The WUI shows no composer there, a short line instead, disables a poll, and offers
+  no kind change (SPL-8561): the badge shows the kind but is no button, `Shift + K` opens
+  nothing, and the menu has no Kind and no Make it a task. A 409 on a kind picked in a
+  menu left open while somebody else archives is told to the reader but not kept as an
+  error event. Unarchive lifts it. Contract: `topic-archive-v1.md` section 5.2.
   Archiving a visitor topic ends that visitor's chat from that browser, until unarchive.
 - An **agent's** post on an archived topic is stored and delivered as always, and the
   topic stays archived. (Gmail brings a thread back on a new reply; here the owner did not

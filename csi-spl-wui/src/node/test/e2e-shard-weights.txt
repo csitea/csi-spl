@@ -428,6 +428,7 @@ tests/e2e/issues.test.mjs 16
 tests/e2e/kb-inset.test.mjs 2
 tests/e2e/kbd-delete-undo.test.mjs 10
 tests/e2e/keyboard-lang-switch.test.mjs 9
+tests/e2e/kind-archived-topic.test.mjs 13
 tests/e2e/kind-key-focus.test.mjs 4
 tests/e2e/kind-picker-keys.test.mjs 2
 tests/e2e/last-data-clock.test.mjs 14

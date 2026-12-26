@@ -6,9 +6,9 @@ import assert from 'node:assert/strict'
 import * as parentSection from '../../src/utils/parent-section.mjs'
 import { importTsStubbed } from './lib/load-ts-stubbed.mjs'
 
-const { landCard } = await importTsStubbed('src/utils/parent-section-open.mjs', {
-  '~/stores/topic': { useTopicStore: () => ({}) },
-  '~/composables/useSidePane': { useSidePane: () => ({}) },
+const { landCard, openParentSection } = await importTsStubbed('src/utils/parent-section-open.mjs', {
+  '~/stores/topic': { useTopicStore: () => ({ openTarget() {} }) },
+  '~/composables/useSidePane': { useSidePane: () => ({ reveal() {} }) },
   './live-follow.mjs': { withSessionRetry: () => {} },
   './pane-scroll.mjs': { scrollRowToTop: () => {} },
   './parent-section.mjs': { ...parentSection },
@@ -185,4 +185,18 @@ describe('holdCard: the same end condition and cap', () => {
     for (let i = 0; i < 5; i++) nextFrame()
     assert.equal(card.reads - before, 10)
   })
+})
+
+/* SPL-8561: the linked line is drawn at the third look, `act` is the reader's input at the second */
+it('a late line takes the focus only from a reader who did nothing meanwhile', async () => {
+  for (const [act, want] of [['', 1], ['pointerdown', 0], ['keydown', 0], ['touchstart', 0], ['wheel', 0]]) {
+    let [looks, focus] = [0, 0]
+    const document = Object.assign(new EventTarget(), { querySelector() {
+      if (++looks === 2) document.dispatchEvent(new Event(act))
+      return looks > 2 ? { closest() {}, focus() { focus++ } } : null
+    } })
+    Object.assign(globalThis, { document, CSS: { escape: String } })
+    await openParentSection({ msg_id: 'm1', task_id: 't1', channel: 'alerts', archived: true }, { router: { push() {} }, localePath: String, showPlace: true })
+    assert.equal(focus, want, act)
+  }
 })

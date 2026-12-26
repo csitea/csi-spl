@@ -1338,9 +1338,28 @@ function tagsPath(taskId) {
   return `/v1/topics/${encodeURIComponent(id)}/tags`
 }
 
-/** [{ slug, count }] */
-async function listTopicTags(ctx) {
-  const data = ctx.mock ? (await ctx.answers()).mockListTopicTags(ctx.state) : await ctx.live('/v1/view/topic-tags')
+/** The tags of the documents mock (-doctree-mock.ts): it keeps every write under this key and starts with no tag. A util imports no component. */
+function mockDocTags() {
+  try {
+    return (JSON.parse(globalThis.sessionStorage?.getItem('spool.mock.doctree') || 'null')?.docs || []).flatMap((d) => d.tags || [])
+  } catch {
+    return [] // storage blocked or not JSON: the documents mock starts afresh then, with no tag
+  }
+}
+
+/** The mock tenant's tags past its channel topics, as ?kinds=all counts them: one slug per tagged issue and Qto document. */
+async function mockOtherKindTags(ctx) {
+  const { mockTagsOf } = await ctx.answers()
+  const { createMockIssues } = await import('./issues.mjs')
+  const issues = (await ctx.issuesMock((me) => createMockIssues({ me })).list('')).issues || []
+  return [...issues.flatMap((i) => mockTagsOf(ctx.state, i.task_id)), ...mockDocTags()]
+}
+
+/** [{ slug, count }]; `all` = every kind the reader may read (spec 209 section 5, ?kinds=all), else the channel topics */
+async function listTopicTags(ctx, { all = false } = {}) {
+  const data = ctx.mock
+    ? (await ctx.answers()).mockListTopicTags(ctx.state, all ? await mockOtherKindTags(ctx) : [])
+    : await ctx.live('/v1/view/topic-tags' + (all ? '?kinds=all' : ''))
   const rows = (data && Array.isArray(data.tags) && data.tags) || []
   return rows.map((t) => ({ slug: String(t.slug || ''), count: Number(t.count) || 0 })).filter((t) => t.slug)
 }

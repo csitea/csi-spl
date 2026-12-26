@@ -37,6 +37,9 @@ function tagState() {
   return {
     tags: ref<TopicTagRow[]>([]),
     loaded: ref(false),
+    /* spec 209 section 5: the same list over every kind (issues, Qto documents and calendar entries too), the Views section's */
+    allTags: ref<TopicTagRow[]>([]),
+    allLoaded: ref(false),
     tagsByTask: ref<Record<string, string[]>>({}),
     activeTags: ref<string[]>([]),
     topics: ref<TaggedTopic[]>([]),
@@ -50,6 +53,16 @@ function tagReads(api: SpoolApi, s: TagState) {
   async function loadTags() {
     s.tags.value = await api.listTopicTags()
     s.loaded.value = true
+  }
+  async function loadAllTags() {
+    s.allTags.value = await api.listTopicTags({ all: true })
+    s.allLoaded.value = true
+  }
+  /** The lists on screen, read again. */
+  function reread() {
+    /* a failed read keeps the old counts; the next frame or reconnect reads again */
+    if (s.loaded.value) void loadTags().catch(() => {}) // as above
+    if (s.allLoaded.value) void loadAllTags().catch(() => {}) // as above
   }
   function noteRows(rows: readonly TaggedTopic[]) {
     const map = { ...s.tagsByTask.value }
@@ -72,18 +85,22 @@ function tagReads(api: SpoolApi, s: TagState) {
     s.topics.value = before ? [...held, ...page.topics.filter((t) => !held.some((o) => o.task_id === t.task_id))] : page.topics
     s.next.value = page.next
   }
-  return { loadTags, loadTagged }
+  return { loadTags, loadAllTags, reread, loadTagged }
 }
 type Reads = ReturnType<typeof tagReads>
 
 /** Live changes: a topic's new tags, a topic gone, and the frames that carry them. */
 function tagSync(s: TagState, reads: Reads) {
+  function recount(before: readonly string[], after: readonly string[]) {
+    s.tags.value = recountTags(s.tags.value, before, after)
+    if (s.allLoaded.value) s.allTags.value = recountTags(s.allTags.value, before, after)
+  }
   /** One topic's tags are now `now` (a write's answer or a `topic_tags` frame). */
   function applyTags(taskId: string, now: string[]) {
     const prev = s.tagsByTask.value[taskId]
     s.tagsByTask.value = { ...s.tagsByTask.value, [taskId]: now.slice() }
-    if (prev) s.tags.value = recountTags(s.tags.value, prev, now)
-    else if (s.loaded.value) void reads.loadTags().catch(() => {}) // a failed recount read keeps the old counts; the next frame or reconnect reads again
+    if (prev) recount(prev, now)
+    else reads.reread()
     const active = s.activeTags.value
     if (!active.length) return
     const held = s.topics.value.some((t) => t.task_id === taskId)
@@ -123,7 +140,7 @@ function tagSync(s: TagState, reads: Reads) {
   function dropTopic(taskId: string) {
     s.topics.value = s.topics.value.filter((t) => t.task_id !== taskId)
     const prev = s.tagsByTask.value[taskId]
-    if (prev && prev.length) s.tags.value = recountTags(s.tags.value, prev, [])
+    if (prev && prev.length) recount(prev, [])
     const { [taskId]: _gone, ...rest } = s.tagsByTask.value
     s.tagsByTask.value = rest
   }
@@ -133,10 +150,10 @@ function tagSync(s: TagState, reads: Reads) {
     const now = frameTags(f)
     if (f.type === 'topic_tags' && now) applyTags(id, now)
     else if ((f.type === 'topic_archived' && f.archived === true) || f.type === 'topic_deleted') dropTopic(id)
-    else if ((f.type === 'topic_archived' || f.type === 'topic_moved') && s.loaded.value) void reads.loadTags().catch(() => {}) // best effort: the old counts stay until the next read
+    else if (f.type === 'topic_archived' || f.type === 'topic_moved') reads.reread()
   }
   function onReconnected() {
-    if (s.loaded.value) void reads.loadTags().catch(() => {}) // offline again: the next reconnect retries
+    reads.reread()
     if (s.activeTags.value.length) void reads.loadTagged(s.activeTags.value).catch(() => {}) // offline again: the next reconnect retries
   }
   return { applyTags, noteTags, noteRead, dropTopic, onFrame, onReconnected }

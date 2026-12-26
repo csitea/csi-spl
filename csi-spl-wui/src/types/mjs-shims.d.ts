@@ -94,8 +94,8 @@ declare module '~/utils/spool-client.mjs' {
     tapTopicReads(fn: (taskId: string, raw: unknown) => void): void
     setTopicFree(taskId: string, scope: 'all' | 'lanes'): Promise<{ task_id: string, scope: 'all' | 'lanes', requested_at: string, requested_by: string }>
     closeTopic(taskId: string, act: 'close' | 'discard', msgId?: string): Promise<{ task_id: string, act: 'close' | 'discard', scope: 'all', requested_at: string, requested_by: string, declined: number, archived_at?: string }>
-    /** spec 196 T4: GET /v1/view/topic-tags, most used first */
-    listTopicTags(): Promise<import('./spool').TopicTagRow[]>
+    /** spec 196 T4: GET /v1/view/topic-tags, most used first; `all` (spec 209 section 5) = ?kinds=all */
+    listTopicTags(opts?: { all?: boolean }): Promise<import('./spool').TopicTagRow[]>
     /** spec 196 T4: POST /v1/topics/{task_id}/tags */
     addTopicTag(taskId: string, tag: string): Promise<import('./spool').TopicTagsChange>
     /** spec 196 T4: DELETE /v1/topics/{task_id}/tags/{slug} */

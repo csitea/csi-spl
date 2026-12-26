@@ -493,11 +493,35 @@ async function mockPausedGroups(mk, q) {
   }
 }
 
+/**
+ * As the hub (search-v1 `tag:`): the topics and the issues that carry EVERY
+ * tag of the line, narrowed by its free words; its documents are
+ * mockSearchDocs'. No message or channel of the plain matcher.
+ */
+async function mockTaggedGroups(mk, q, tags) {
+  const m = await mk.answers()
+  const words = mockWords(q)
+  const has = (text) => words.every((w) => String(text || '').toLowerCase().includes(w))
+  const tagged = (id) => tags.every((s) => m.mockTagsOf(mk.state, id).includes(s))
+  const topics = m.mockListTopics(mk.state, { limit: 500, tags }).topics.filter((t) => has(t.subject))
+    .map((t) => ({ ...t, title: { text: String(t.subject || ''), highlights: [] } }))
+  const { createMockIssues } = await import('./issues.mjs')
+  const all = (await mk.issuesMock((me) => createMockIssues({ me })).list('')).issues || []
+  const issues = all.filter((it) => tagged(it.task_id) && has(`${it.key} ${it.title}`)).map((it) => ({ key: it.key, number: it.number,
+    title: { text: it.title, highlights: [] }, status: it.status, priority: it.priority, assignee: it.assignee || null, task_id: it.task_id, updated_at: it.updated_at }))
+  return { messages: { results: [], next: null }, channels: { results: [], next: null }, topics: { results: topics, next: null }, issues: { results: issues, next: null } }
+}
+
 /** The mock tenant's search answer: its messages and channels (in:archive: its archived topics only, SPL-7280; is:paused: its paused topics and on-hold issues, SPL-7627), its Qto documents (spec 100 section 14) and, for in:contacts, its contacts (spec 154 2.3). */
 async function mockSearchAnswer(mk, q) {
   await mockSearchFault()
   const res = mockSearch(mk.state.messages, q, mk.state.channels, mk.state.archived)
   if (/(^|\s)is:paused(\s|$)/i.test(q)) Object.assign(res.groups, await mockPausedGroups(mk, q))
+  const tags = (String(q).match(/(?:^|\s)tag:(\S+)/gi) || []).map((m) => m.trim().slice(4).toLowerCase())
+  if (tags.length) {
+    Object.assign(res.groups, await mockTaggedGroups(mk, q, tags))
+    res.warnings = res.warnings.filter((w) => !/^tag:/i.test(w.token))
+  }
   try {
     const { mockSearchDocs } = await import('../components/workspace-docs/-doctree-mock')
     const docs = mockSearchDocs(q)

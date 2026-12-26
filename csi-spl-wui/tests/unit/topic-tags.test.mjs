@@ -232,7 +232,7 @@ const frames = []
 const reconnects = []
 const fakeApi = {
   mock: false,
-  async listTopicTags() { fake.calls.push('tags'); return fake.tags.map((t) => ({ ...t })) },
+  async listTopicTags(o) { fake.calls.push(o?.all ? 'all' : 'tags'); return (o?.all ? fake.all : fake.tags).map((t) => ({ ...t })) },
   async listTopics(opts) { fake.calls.push(['topics', opts.tags.join(',')]); return fake.pages.shift() || { topics: [], next: null } },
   async addTopicTag(task_id, slug) { fake.calls.push(['add', task_id, slug]); return { task_id, tags: ['billing', slug], set_by: 'HUM-1', set_at: 'x' } },
   async removeTopicTag(task_id, slug) { fake.calls.push(['remove', task_id, slug]); return { task_id, tags: [], set_by: 'HUM-1', set_at: 'x' } },
@@ -289,6 +289,18 @@ describe('stores/topic-tags.ts: counts and the AND list stay live', () => {
     assert.deepEqual(store.tags, [{ slug: 'billing', count: 1 }])
     send({ type: 'topic_deleted', task_id: 't9' })
     assert.deepEqual(store.topics, [])
+  })
+  it('spec 209 section 5: the Views section\'s list counts every kind and follows a topic\'s frames; it is read only once asked for', async () => {
+    assert.ok(!fake.calls.includes('all'))
+    fake.all = [{ slug: 'billing', count: 5 }, { slug: 'q4', count: 1 }]
+    await store.loadAllTags()
+    send({ type: 'topic_tags', task_id: 't1', tags: ['billing'] })
+    assert.deepEqual(store.allTags, [{ slug: 'billing', count: 5 }])
+    assert.deepEqual(store.tags, [{ slug: 'billing', count: 2 }])
+    fake.calls.length = 0
+    reconnects.at(-1)()
+    await tick()
+    assert.ok(fake.calls.includes('all') && fake.calls.includes('tags'))
   })
   it('addTag normalizes before the request and refuses a bad tag without one', async () => {
     await store.addTag('t1', '#Q4 Plan')

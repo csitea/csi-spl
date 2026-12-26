@@ -54,6 +54,11 @@ function mockTopicTags(state) {
   return { ...(seeded && typeof seeded === 'object' ? seeded : {}), ...(state.topicTags || {}) }
 }
 
+/** One topic's or issue's tags in this mock. */
+export function mockTagsOf(state, taskId) {
+  return mockTopicTags(state)[taskId] || []
+}
+
 /** The topic rows carrying EVERY tag of `tags` (spec 196 2.4: AND, channel topics only). */
 function withEveryTag(topics, tagsOf, tags) {
   if (!tags.length) return topics
@@ -131,8 +136,8 @@ export function mockListTopics(state, { limit = 50, channel, dm, peer, tags = []
   return { topics, next: null }
 }
 
-/** GET /v1/view/topic-tags over the mock: each used tag's channel topics, most used first, then by slug. */
-export function mockListTopicTags(state) {
+/** GET /v1/view/topic-tags over the mock: each used tag's channel topics, most used first, then by slug. `others` = one slug per tagged object of the other kinds (?kinds=all). */
+export function mockListTopicTags(state, others = []) {
   const tagsOf = mockTopicTags(state)
   const live = new Set(topicsFromMessages(state.messages.filter((m) => m.channel)).map((t) => t.task_id))
   const counts = new Map()
@@ -140,6 +145,7 @@ export function mockListTopicTags(state) {
     if (!live.has(task)) continue
     for (const slug of tags) counts.set(slug, (counts.get(slug) || 0) + 1)
   }
+  for (const slug of others) counts.set(slug, (counts.get(slug) || 0) + 1)
   const tags = [...counts].map(([slug, count]) => ({ slug, count }))
   tags.sort((a, b) => (b.count - a.count) || (a.slug < b.slug ? -1 : 1))
   return { tags }

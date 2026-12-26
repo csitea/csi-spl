@@ -8,6 +8,8 @@
                                            wrappers, git options, a verb and its
                                            arguments, nested in bash -c / eval /
                                            $( ) / heredocs, sometimes cut short
+  corpus-gen.py kill   <seed> <n>          NUL-terminated commands: kill words and
+                                           targets behind wrappers, nested as struct
   corpus-gen.py payload <seed> <n> <dir>   n hook payload files in <dir>: every
                                            harness shape, wrong types, broken
                                            JSON, lone surrogates, NUL escapes
@@ -342,6 +344,24 @@ def struct(r):
     return c[: r.randint(0, len(c))] if r.random() < 0.05 else c
 
 
+KVERB = "kill|kill|kill|kill|kill|/bin/kill|sudo kill|pkill|killall|xargs kill|tmux send|ssh b kill|echo"
+KARG = (
+    "0|1|-1|00|01|-0|-9|-TERM|-s|-n|--signal|KILL|-l|-L|--list|--table|--|-|x|3200|-3100|2>/dev/null|$!|${!}|$$|%1"
+    "|$p|\"$p\"|$(pidof x)|`cat p`|*|'0 1'|'|\u0661|\u00a0|/exit|\nE\n|<<E|#|)|" + "0" * 4301
+)
+KWRAP = "||||A=1 |sudo -u x |env -S 'kill 1' |flock -c 'kill 0' l |if |then |timeout -s 9 5 |nice -n 5 |exec "
+
+
+def kill(r):
+    def one():
+        args = [r.choice(KARG.split("|")) for _ in range(r.randint(0, 4))]
+        head = r.choice(KWRAP.split("|")) + r.choice(KVERB.split("|"))
+        return nest(r, " ".join([head] + args))
+
+    c = r.choice([" && ", "; ", "\n", " | "]).join(one() for _ in range(r.randint(1, 2)))
+    return c[: r.randint(0, len(c))] if r.random() < 0.05 else c
+
+
 CMDS = [
     "git status",
     "git push -f",
@@ -445,7 +465,7 @@ def main():
             ) as f:
                 f.write(payload(r))
         return
-    gen = {"soup": soup, "struct": struct}[mode]
+    gen = {"soup": soup, "struct": struct, "kill": kill}[mode]
     out = sys.stdout.buffer
     for _ in range(n):
         out.write(gen(r).encode("utf-8", "surrogatepass") + b"\0")

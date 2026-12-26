@@ -1,6 +1,7 @@
 //! The kill-target matcher, first half: a port of `_KILL_TARGET_GUARD_PY` in
 //! `csi-spl-orc/src/bash/features/spawn-agents/lib/kill-target-guard.inc.sh`,
-//! same walk, same reason text. A command word in `LEFT` is `Stop::Python`, never an allow.
+//! same walk, same reason text. What it does not judge yet is `Stop::Python`,
+//! never an allow: `LEFT`, and a literal pid (it needs the process table).
 
 use crate::guard::{self, SHELLS};
 use crate::lexer;
@@ -11,11 +12,23 @@ const WRAP: [&str; 22] = [
     "env", "command", "exec", "nohup", "time", "nice", "ionice", "setsid", "stdbuf", "timeout", "builtin", "chronic",
     "unbuffer", "flock", "doas", "sudo", "then", "do", "else", "!", "watch", "strace",
 ];
-const LEFT: &str = "kill pkill tmux send-keys send ssh eval screen su runuser";
+const LEFT: [&str; 9] = [
+    "tmux",
+    "send-keys",
+    "send",
+    "ssh",
+    "eval",
+    "screen",
+    "su",
+    "runuser",
+    "pkill",
+];
+const OWN: [&str; 4] = ["$!", "${!}", "$$", "${$}"];
 const RULE: &str =
     "never kill pid 0/1, a process group, tmux, cron, systemd, sshd or another agent; name your own child pids";
 
 /// Why a command is not allowed here; `Python`: that matcher decides.
+#[derive(Debug, PartialEq, Eq)]
 pub enum Stop {
     Refuse(String),
     Python,
@@ -39,8 +52,11 @@ fn check(cmd: &str, depth: usize) -> R {
         return Ok(());
     }
     let cmd = &guard::heredocs(cmd, |c| check(c, depth + 1))?;
-    let tmux = cmd.contains("tmux") && cmd.contains("send");
-    let left = if tmux { Err(Stop::Python) } else { Ok(()) };
+    let left = if cmd.contains("tmux") && cmd.contains("send") {
+        Err(Stop::Python)
+    } else {
+        Ok(())
+    };
     match lexer::tokens(&cmd.replace(['`', '\n'], " ; ").replace("$(", " ; ( ")) {
         Ok(toks) => toks
             .split(|t| guard::is_separator(t))
@@ -67,8 +83,10 @@ fn after<'a>(cmd: &'a str, words: &'a [&str]) -> impl Iterator<Item = &'a str> {
 
 /// `^\s[^;&|\n]*(\$\(|`)`
 fn computed(rest: &str) -> bool {
-    let mut args = rest.strip_prefix(is_space).unwrap_or("").split([';', '&', '|', '\n']);
-    args.next().is_some_and(|a| a.contains("$(") || a.contains('`'))
+    let args = rest
+        .strip_prefix(is_space)
+        .and_then(|r| r.split([';', '&', '|', '\n']).next());
+    args.is_some_and(|a| a.contains("$(") || a.contains('`'))
 }
 
 fn segment(toks: &[String], depth: usize) -> R {
@@ -88,7 +106,8 @@ fn segment(toks: &[String], depth: usize) -> R {
                 refuse("xargs ... kill: the targets are computed")
             }
             "killall" => refuse("killall matches by name across every seat"),
-            _ if LEFT.split(' ').any(|w| w == b) => Err(Stop::Python),
+            "kill" => kill(rest),
+            _ if LEFT.contains(&b) => Err(Stop::Python),
             _ if SHELLS.contains(&b) => {
                 let c = rest.windows(2).find(|w| guard::is_dash_c(&w[0]));
                 c.map_or(Ok(()), |w| check(&w[1], depth + 1))
@@ -97,4 +116,47 @@ fn segment(toks: &[String], depth: usize) -> R {
         };
     }
     Ok(())
+}
+
+fn kill(args: &[String]) -> R {
+    let (mut targets, mut i, mut sig) = (Vec::new(), 0, false);
+    while let Some(a) = args.get(i).map(String::as_str) {
+        i += 1;
+        match a {
+            "--" => {
+                targets.extend(args[i..].iter().map(String::as_str));
+                break;
+            }
+            "-l" | "-L" | "--list" | "--table" => return Ok(()),
+            "-s" | "-n" | "--signal" if targets.is_empty() => (sig, i) = (true, i + 1),
+            // the first -X is the signal: -9, -TERM, -SIGKILL
+            _ if a.starts_with('-') && a.len() > 1 && targets.is_empty() && !sig => sig = true,
+            _ => targets.push(a),
+        }
+    }
+    targets.into_iter().try_for_each(target)
+}
+
+fn target(t: &str) -> R {
+    if OWN.contains(&t) || t.starts_with('%') {
+        return Ok(());
+    }
+    if t.contains(['$', '`', '*']) {
+        return refuse(&format!(
+            "kill with a computed target {t} cannot be read before it runs"
+        ));
+    }
+    let n = t.strip_prefix('-').unwrap_or(t);
+    if n.is_empty() || !n.bytes().all(|c| c.is_ascii_digit()) {
+        return refuse(&format!("kill target {t} is not a pid"));
+    }
+    if n.len() > 4300 {
+        return Err(Stop::Refuse("guard error ValueError (fail closed)".into())); // Python's int() limit
+    }
+    match n.trim_start_matches('0') {
+        "" => refuse("kill 0 signals the caller's whole process group"),
+        _ if t.starts_with('-') => refuse(&format!("kill {t} signals a process group")),
+        "1" => refuse("kill 1 targets init"),
+        _ => Err(Stop::Python),
+    }
 }

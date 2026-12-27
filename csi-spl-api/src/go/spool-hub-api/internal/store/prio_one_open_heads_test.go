@@ -13,8 +13,8 @@ import (
 )
 
 // SPL-9751: the archived priority-1 discussions are read once per discussion
-// and workspace, not once per issue link: on prd the query scanned tenants
-// about 6 800 times and probed topic_heads about 137 000 times a call.
+// and workspace, not once per issue link. The counts before and after are in
+// csi-spl-doc/specs/175-alert-root-causes-99-9/hub-prio-one-read-2026-12-27.md.
 //
 // RED CONTROL: put NOT EXISTS (... tenants a JOIN topic_heads h ...) back into
 // the last WHERE of prioOneOpenSQL -> both counts grow with the issue links.

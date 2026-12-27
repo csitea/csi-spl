@@ -34,9 +34,11 @@
 #    11. the author exited (do_spl_review_go's send rc 8 or 14, SPL-9069):
 #        the brief says the GO was not delivered and carries it; control: a
 #        delivered GO keeps the "sent GO" line
-#    12. the RELEASE (SPL-9461): the LAND FREEZE line is the first text under
-#        the brief's title; one step sends PREPARED and WAITs, and the only
-#        push to master is in a later step that starts on the RELEASE
+#    12. no wait for a RELEASE (SPL-9780, it ends SPL-9461's LAND FREEZE): the
+#        brief has no LAND FREEZE line and no WAIT for the RELEASE; PREPARED
+#        goes on at once to the one push to master, side by side; every stop
+#        stays: a head on master, a rebase conflict, another patch-id, a red
+#        test, the BLOCKED BY line, no force-push, no override
 #    13. what counts as a lander brief (SPL-9514): its heading or slug says
 #        LAND and it names a head, never a -reviewer brief; a review or author
 #        brief of a land-train change (SPL-9450) does not stop the lander
@@ -285,17 +287,28 @@ run "$S6" review/c-222-dry; rc=$?
 grep -qF "and sent \`GO $S6\` to c-222, who has exited." "$BF" && ! grep -q 'THIS brief carries the GO' "$BF" &&
   pass "11. control: a delivered GO keeps the 'sent GO' line" || fail "11. control brief=$(grep '^- R7:' "$BF" 2>/dev/null)"
 
-# --- 12. the lander waits for the holder's RELEASE (SPL-9461) --------------------
-FREEZE='LAND FREEZE (dispatch holder): prepare and test only. NO push to master before a RELEASE message from the current dispatch lease holder: changes land one at a time, in the holder'"'"'s order. This brief and the GO are NOT a RELEASE.'
-if [[ "$(sed -n 1p "$BF")" == '# Lane brief: LAND SPL-77 '* && "$(awk 'NR > 1 && NF {print; exit}' "$BF")" == "$FREEZE" ]]; then
-  pass "12. the LAND FREEZE line is the first text under the brief's title"
-else fail "12. under the title: $(awk 'NR > 1 && NF {print; exit}' "$BF")"; fi
-PREP=$(grep -nE '^[0-9]+\. .*`PREPARED SPL-77 <new head>.*WAIT' "$BF" | cut -d: -f1)
+# --- 12. the lander lands without a RELEASE (SPL-9780) ---------------------------
+if [[ "$(sed -n 1p "$BF")" == '# Lane brief: LAND SPL-77 '* ]] && ! grep -q 'LAND FREEZE' "$BF" &&
+  ! grep -qi 'WAIT for the RELEASE' "$BF" && ! grep -q 'RELEASE message' "$BF"; then
+  pass "12. the brief has no LAND FREEZE line and no WAIT for the RELEASE"
+else fail "12. freeze/release text: $(grep -nE 'LAND FREEZE|RELEASE' "$BF" | cut -c1-120)"; fi
+PREP=$(grep -nE '^5\. .*`PREPARED SPL-77 <new head>.*go on at once' "$BF" | cut -d: -f1)
 PUSH=$(grep -n 'PUSH_BRANCH=master' "$BF" | cut -d: -f1)
 if [[ "$PREP" =~ ^[0-9]+$ && "$PUSH" =~ ^[0-9]+$ ]] && (( PREP < PUSH )) &&
-  grep -qE '^[0-9]+\. Only on the RELEASE message.*FETCH.*rebase again.*patch-id.*PUSH_BRANCH=master' "$BF"; then
-  pass "12. PREPARED and WAIT come first; the one push to master is in the step that starts on the RELEASE"
+  grep -qE '^6\. Land: FETCH, rebase again if master moved, re-check the patch-id.*rerun the tests of step 4 when master changed a file they read.*PUSH_BRANCH=master.*never wait for another change or its CI' "$BF" &&
+  grep -q 'land side by side' "$BF"; then
+  pass "12. PREPARED goes on at once; step 6 fetches, rebases, re-checks, reruns and pushes master, side by side"
 else fail "12. prepared line=[$PREP] push line=[$PUSH]: $(sed -n "${PUSH:-1}p" "$BF" | cut -c1-120)"; fi
+miss12=""
+grep -qE '^1\. .*on-master.*STOP' "$BF" || miss12+=" head-on-master"
+grep -qE '^2\. .*conflict.*STOP.*BLOCKED BY rebase conflict' "$BF" || miss12+=" rebase-conflict"
+grep -qE '^3\. .*patch-id --stable.*WAIT' "$BF" || miss12+=" patch-id"
+grep -qE '^6\. .*red: STOP' "$BF" || miss12+=" red-test"
+grep -q 'BLOCKED BY <test>' "$BF" || miss12+=" blocked-by"
+grep -qi 'never SPL_PREPUSH_OVERRIDE' "$BF" || miss12+=" no-override"
+grep -qE '^Change any patch.*force-push' "$BF" || miss12+=" no-force-push"
+[[ -z "$miss12" ]] && pass "12. every stop stays: head on master, conflict, patch-id, red test, BLOCKED BY, no override, no force-push" ||
+  fail "12. stops missing:$miss12"
 
 # --- 13. what counts as a lander brief (SPL-9514) ---------------------------------
 # SPL-9450, 2026-12-25: a review brief named *-land-train-any-box-reviewer.md kept a GO'd change without its lander

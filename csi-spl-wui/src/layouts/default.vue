@@ -545,6 +545,12 @@ const STRIP_TOUCH: [string, () => void][] = [
 ]
 /** the reader's own scroll: a swipe under the finger, or a wheel or key just now */
 const stripByReader = (now: number) => stripTouch === 'swipe' || (stripTouch === '' && now - stripInputAt <= STRIP_INPUT_MS)
+/* SPL-9713: what goes away gives its height to the pane. A list no longer than
+   that (16 px: the rows' gaps) would stop scrolling, and no scroll could
+   bring the bars and an open topic's rows back: they stay. */
+const STRIP_GOES = '.app-frame > header.top-bar, .spool-shell > .sidebar, .feed-header__row2, .topic-band, .topic-head__row2'
+const stripFits = (el: Element) => el.scrollHeight - el.clientHeight
+  <= [...document.querySelectorAll<HTMLElement>(STRIP_GOES)].reduce((h, e) => h + e.offsetHeight, 16)
 function onStripScroll(e: Event) {
   if (!sectionStrip.value) return
   const el = e.target instanceof Element ? e.target : document.scrollingElement
@@ -557,7 +563,7 @@ function onStripScroll(e: Event) {
   stripAnchor.set(el, next.anchor)
   const now = performance.now()
   if (next.hidden === stripHidden.value || now < stripQuietTill || !stripByReader(now)) return
-  if (!next.hidden && y > 0 && y >= el.scrollHeight - el.clientHeight - 1) return
+  if (next.hidden ? stripFits(el) : y > 0 && y >= el.scrollHeight - el.clientHeight - 1) return
   const strip = document.querySelector<HTMLElement>('.spool-shell > .sidebar')
   if (next.hidden && strip) strip.style.setProperty('--mobile-strip-h', `${strip.offsetHeight}px`)
   stripHidden.value = next.hidden

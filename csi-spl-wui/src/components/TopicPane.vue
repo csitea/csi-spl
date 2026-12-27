@@ -24,15 +24,17 @@
       <!-- SPL-1133: the X at the chosen corner (Mac = here, the default) -->
       <!-- SPL-9331 (owner HUM-10, t1 96cccb6b msg 3948f4f5): the title is cut at 2 lines at every width; a tap or click (or Enter / Space when focused) shows it whole, a second cuts it again (main.css) -->
       <UiCloseButton side="start" class="icon-btn topic-close" data-test="topic-pane-close" @click="topic.close()" />
-      <strong class="topic-heading__title" :class="{ 'is-archived': archivedAt, 'is-whole': titleWhole }" data-test="topic-heading" data-selected="true" aria-current="true" :title="heading" tabindex="0" role="button" :aria-expanded="titleWhole" @click="titleWhole = !titleWhole" @keydown.enter.space.self.prevent="titleWhole = !titleWhole"><span v-if="titleText" class="topic-heading__label">{{ t('topic.list_title', { text: '' }) }}</span><NuxtLink v-if="issueKey && titleText" class="topic-heading__text topic-heading__issue" data-test="topic-heading-issue-link" :data-issue-key="issueKey" :to="localePath({ path: '/issues', query: { issue: issueKey } })" :aria-label="t('issues_channel.open_issue', { key: issueKey })" @click.stop>{{ titleText }}</NuxtLink><span v-else class="topic-heading__text">{{ titleText || t('topic.title') }}</span></strong>
+      <!-- SPL-9713 (owner HUM-10, t1 96cccb6b msg f7fde9cb: "now the back button must be in the title stripe on the leftmost side"): phone only (the X hides there, SPL-989); beside the title, never in it: the title is a button -->
+      <div class="topic-head__stripe">
+        <MobileBack />
+        <strong class="topic-heading__title" :class="{ 'is-archived': archivedAt, 'is-whole': titleWhole }" data-test="topic-heading" data-selected="true" aria-current="true" :title="heading" tabindex="0" role="button" :aria-expanded="titleWhole" @click="titleWhole = !titleWhole" @keydown.enter.space.self.prevent="titleWhole = !titleWhole"><span v-if="titleText" class="topic-heading__label">{{ t('topic.list_title', { text: '' }) }}</span><NuxtLink v-if="issueKey && titleText" class="topic-heading__text topic-heading__issue" data-test="topic-heading-issue-link" :data-issue-key="issueKey" :to="localePath({ path: '/issues', query: { issue: issueKey } })" :aria-label="t('issues_channel.open_issue', { key: issueKey })" @click.stop>{{ titleText }}</NuxtLink><span v-else class="topic-heading__text">{{ titleText || t('topic.title') }}</span></strong>
+      </div>
       <UiCloseButton side="end" class="icon-btn topic-close" data-test="topic-pane-close" @click="topic.close()" />
       <!-- SPL-5349 / SPL-7386: ONE control row under the title. SPL-9331 (owner HUM-10, t1 96cccb6b msgs
-           12250a1a, e9774173, f7279fac): left to right Back (phone only; the X hides there, SPL-989), the prio
-           label + dropdown, 3 mm right of it +T (SPL-9685), and the replies' rows-per-view control at the far right.
+           e9774173, f7279fac): left to right the prio label + dropdown, 3 mm right of it +T (SPL-9685), and the replies' rows-per-view control at the far right.
            The open tags wrap onto a line of their own inside the row. .prio-slot__room holds the lazy
            priority's width from the first frame, so +T never moves. -->
       <div class="topic-head__row2" data-test="topic-head-row2">
-        <MobileBack />
         <div v-if="topic.parentTaskId" class="prio-slot"><span class="prio-slot__room" aria-hidden="true">{{ t('topic.priority.short') }}</span><LazyTopicPriorityChooser :task-id="topic.parentTaskId" /></div>
         <div v-if="tagRow && te('topic_tags.placeholder')" class="tags-slot" data-test="topic-head-tags"><LazyTopicTagsBar :task-id="String(topic.parentTaskId || '')" :editable="tagsEditable" /></div>
         <!-- SPL-8708 (spec 078 3.6): beside / below the list, this view; desktop only -->

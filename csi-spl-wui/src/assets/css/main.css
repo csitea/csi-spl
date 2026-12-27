@@ -824,7 +824,7 @@ html.pane-dragging * {
    frame (CardClipControl.vue: three cells 26 x 16 px, 35 x 30 on a phone,
    plus their borders), so nothing jumps. On a phone the row stays 44 px
    tall for the taps the cells keep. SPL-9331: the DOM order is the
-   row's order (Back, prio, +T); order puts rows-per-view far right (2) and
+   row's order (prio, +T); order puts rows-per-view far right (2) and
    the expanded tags below (10). */
 .topic-head__row2 > .clip-slot {
   order: 2;
@@ -886,15 +886,13 @@ html.pane-dragging * {
    SPL-9683 (owner HUM-10, t1 96cccb6b msg 977b4350: "The prio label should
    be 0.5 cm after the back button. The prio drop box should be 2 mm after the
    prio label, and then 2 mm more, and there should be the +T button. Then, on
-   the same row, should be the page sizing controls."; msg 6d307d4f: "The space
-   between the prio label and the back button should be 4 mm, and the space
-   between the +T and the draw box should be 3 mm."): on a phone Back's box to
-   the label 4 mm, label to dropdown 2 mm (TopicPriorityChooser.vue), dropdown
-   to +T 3 mm; each margin takes the row's 10 px gap off. The room
+   the same row, should be the page sizing controls."; msg 6d307d4f: "the space
+   between the +T and the draw box should be 3 mm."): on a phone the label to
+   the dropdown 2 mm (TopicPriorityChooser.vue), the dropdown to +T 3 mm, the
+   row's 10 px gap taken off; Back left this row (SPL-9713). The room
    is the label plus that 2 mm plus the dropdown's least width. */
 .topic-head__row2 .tag-add { margin-inline-start: calc(3mm - 8px); }
 @media (max-width: 820px) {
-  .topic-head__row2 > .mobile-back + .prio-slot { margin-inline-start: calc(4mm - 10px); }
   .topic-head__row2 .tag-add { margin-inline-start: calc(3mm - 10px); }
   .prio-slot__room { margin-inline-end: calc(2mm + 2.75rem); font-size: 0.8125rem; }
 }
@@ -983,6 +981,9 @@ html.pane-dragging * {
 @media (max-width: 359px) {
   .topic-head__row2 > .clip-slot { min-width: calc(3 * 29px + 4px); }
 }
+/* SPL-9713: the phone's box of Back and the title (below, max-width 820px);
+   no box on a computer, so the header there is as without it */
+.topic-head__stripe { display: contents; }
 /* SPL-5349 (owner HUM-10, t1 2fafde5c: "the full title of the topic will
    be visible"): the title wraps, never cut */
 .topic-heading__title {
@@ -1166,10 +1167,11 @@ html.pane-dragging * {
      the card-size control (SPL-5349) - goes and comes with both bars, the
      same state, and gives its room to the pane. A row holding the keyboard
      focus stays, so a control never vanishes under the reader. */
-  .spool-shell[data-mobile-strip-hidden="1"] .feed-header__row2:not(:focus-within) { display: none; }
-  /* SPL-9331 (owner HUM-10, t1 96cccb6b msg 12250a1a): Back is on this row
-     now and never goes; the row's other controls do */
-  .spool-shell[data-mobile-strip-hidden="1"] .topic-head__row2:not(:focus-within) > :not(.mobile-back) { display: none; }
+  /* SPL-9713 (owner HUM-10, t1 96cccb6b msg abcb5e00: "both the post
+     discussion and the archive discussion icons: the whole stripe should
+     disappear while scrolling too"): the open topic's pause / Archive row
+     too; the title's stripe, with Back in it, stays */
+  .spool-shell[data-mobile-strip-hidden="1"] :is(.feed-header__row2, .topic-band, .topic-head__row2):not(:focus-within) { display: none; }
   /* SPL-7111: an open issue's card-size control (issues.vue, beside its
      Discussion | History tabs) goes and comes the same way; the tabs stay.
      visibility, not display: its box stays, as on the History tab, so a tab
@@ -1218,10 +1220,12 @@ html.pane-dragging * {
   .topic header > .icon-btn { min-width: var(--tap); min-height: var(--tap); }
   .topic header > .topic-close { display: none; }
   /* SPL-9331 (owner HUM-10, t1 96cccb6b msg 82ee21f2: "the title should cover the whole width of the mobile
-     screen, minus 1 mm from the left and the right"): the title is alone on its row, 1 mm from each edge */
+     screen, minus 1 mm from the left and the right"): the title's stripe is alone on its row, 1 mm from each
+     edge; SPL-9713 (msg f7fde9cb): Back at its start, one fill and text colour */
   .topic header { gap: 4px; padding: 4px; }
   .topic:not(.operator-pane) > header { padding: 0 1mm 4px; }
-  .topic:not(.operator-pane) > header > .topic-heading__title { flex-basis: 100%; }
+  .topic-head__stripe { display: flex; align-items: center; flex: 0 0 100%; min-width: 0; border-radius: var(--radius-sm); background: var(--color-accent); }
+  .topic-head__stripe > .mobile-back.icon-btn { border-color: transparent; background: none; color: var(--color-on-accent); }
   .feed-header { padding: 4px 12px 4px 4px; gap: 6px; min-height: calc(var(--tap) + 8px); }
   .spool-shell[data-mobile-section-page="1"] .monitoring-tabrow { display: flex; align-items: flex-end; gap: 4px; min-width: 0; padding: 0 16px; box-shadow: inset 0 -1px 0 var(--color-border); } /* spec 153 (SPL-3157): the header dissolves here (CLE-77886 above, no heading), so the bar is its own row again, its own bottom line under the underline; 3.16 (SPL-4730): a tab's actions at its right end */
   .spool-shell[data-mobile-section-page="1"] .monitoring-tabs { flex: 1 1 auto; margin: 0; padding: 4px 0 0; }

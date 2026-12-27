@@ -99,7 +99,6 @@ const shape = (sel) => {
   const row = R(c.closest('.topic-head__row2') || c.parentElement)
   const label = c.querySelector('[id$=-label]')
   const add = document.querySelector('[data-test=topic-section] [data-testid=topic-tag-add-btn]')
-  const back = c.closest('.topic-head__row2')?.querySelector('[data-testid=mobile-back]')
   const clip = document.querySelector('[data-test=topic-section] [data-testid=card-clip-control]')
   const title = document.querySelector('[data-test=topic-section] [data-test=topic-heading]')
   const isSelect = ctl.tagName === 'SELECT'
@@ -110,7 +109,6 @@ const shape = (sel) => {
     options: isSelect ? [...ctl.options].map((o) => o.value) : [],
     row,
     add: add ? R(add) : null,
-    back: back ? R(back) : null,
     clip: clip ? R(clip) : null,
     title: title ? { ...R(title), cut: title.scrollWidth > title.clientWidth + 1 || title.scrollHeight > title.clientHeight + 1 } : null,
     head: (() => { const h = document.querySelector('[data-test=topic-section] > header'); return h ? R(h) : null })(),
@@ -160,10 +158,8 @@ function rowChecks(tag, s) {
   if (s.add) {
     check(`${tag}: +T sits right of the dropdown on row 2 (SPL-9331)`, s.add.l >= s.bar.r - 1 && Math.abs((s.add.t + s.add.b) / 2 - (s.bar.t + s.bar.b) / 2) <= 4, { add: s.add, label: s.labelBox, bar: s.bar })
   }
-  /* SPL-9331 (owner HUM-10, t1 96cccb6b msg 12250a1a): on a phone Back stands in front of it;
-     SPL-9683 (msg 6d307d4f): "The space between the prio label and the back button should be 4 mm" */
-  const from = s.back ? s.back.r : s.row.l
-  check(`${tag}: the prio label starts row 2, on a phone 4 mm after Back (+-1 px)`, s.labelBox && (s.back ? Math.abs(s.labelBox.l - from - 4 * 96 / 25.4) <= 1 : s.labelBox.l >= from - 1 && s.labelBox.l - from <= 12), { from, label: s.labelBox?.l })
+  /* SPL-9713 (owner HUM-10, t1 96cccb6b msg f7fde9cb): Back is in the title's stripe, so the label starts the row on a phone too */
+  check(`${tag}: the prio label starts row 2`, s.labelBox && s.labelBox.l >= s.row.l - 1 && s.labelBox.l - s.row.l <= 12, { from: s.row.l, label: s.labelBox?.l })
   check(`${tag}: the card-size control ends row 2, right of the dropdown`, s.clip && s.clip.l > s.bar.r && s.row.r - s.clip.r <= 12, { clip: s.clip, row: s.row })
   check(`${tag}: the dropdown is drawn as tall as the card-size control (+-1 px), on one line`,
     s.clip && Math.abs(s.clip.h - s.drawn.h) <= 1 && Math.abs((s.clip.t + s.clip.b) / 2 - (s.drawn.t + s.drawn.b) / 2) <= 2, { drawn: s.drawn.h, clip: s.clip?.h })

@@ -103,7 +103,7 @@ const control = (p, sel) => p.evaluate((sel) => {
   }
 }, sel)
 
-/** The phone's Back against the title and the buttons row, as drawn. */
+/** The phone's Back against the title's stripe and the buttons row, as drawn. */
 const backRow = (p) => p.evaluate(() => {
   const head = document.querySelector('[data-test=topic-section] > header')
   const row = head?.querySelector('[data-test=topic-head-row2]')
@@ -112,6 +112,7 @@ const backRow = (p) => p.evaluate(() => {
     return r && r.width > 0 && r.height > 0 ? { l: Math.round(r.left), t: Math.round(r.top), b: Math.round(r.bottom) } : null
   }
   return {
+    stripe: box(head?.querySelector('.topic-head__stripe')),
     title: box(head?.querySelector('[data-test=topic-heading]')),
     row: box(row),
     back: box(head?.querySelector('[data-testid=mobile-back]')),
@@ -170,9 +171,10 @@ async function phoneCase(browser, server, order) {
       b.found && b.left && b.onTop && b.aria === 'Back' && b.w >= 44 && b.h >= 44, b)
     await p.waitForSelector('[data-test=topic-section] [data-testid=topic-priority-select]', { visible: true, timeout: 15000 }).catch(() => {})
     const s = await backRow(p)
-    ok(`${label}: Back stands in the buttons row under the title, in front of the priority`,
-      s.title && s.row && s.back && s.prio && s.row.t >= s.title.b - 1
-        && s.back.t >= s.row.t - 1 && s.back.b <= s.row.b + 1 && s.back.l < s.prio.l, s)
+    /* SPL-9713 (owner HUM-10, t1 96cccb6b msg f7fde9cb) */
+    ok(`${label}: Back stands in the title's stripe at its left edge, the buttons row under it`,
+      s.stripe && s.title && s.row && s.back && s.prio && s.row.t >= s.stripe.b - 1
+        && s.back.t >= s.stripe.t - 1 && s.back.b <= s.stripe.b + 1 && Math.abs(s.back.l - s.stripe.l) <= 1 && s.back.l < s.title.l, s)
     await p.click('[data-test=topic-section] [data-testid=mobile-back]')
     ok(`${label}: a tap on Back leaves the topic pane`, await paneGone(p))
     ok(`${label}: no page error`, errors.length === 0, errors)

@@ -4,14 +4,15 @@
 //
 //   R (360, 390, 430 px) three rows: the issues band (the issues' line, then
 //     pause and Archive at the right end, the last 2 mm from the screen edge),
-//     the title alone from 1 mm to 1 mm, the buttons (Back, prio, +T 0.5 cm
-//     right of it, the three height cells at the right end) on one 44 px line;
-//     the DOM order is the drawn order; no sideways scroll. SPL-9683 (msgs
-//     977b4350, 6d307d4f): Back's box to the prio label 4 mm, the label to
+//     the title's stripe from 1 mm to 1 mm with Back inside it at its left
+//     edge (SPL-9713, msg f7fde9cb), the buttons (prio at the left edge, +T,
+//     the three height cells at the right end) on one 44 px line;
+//     the DOM order is the drawn order; no sideways scroll. SPL-9683 (msg
+//     977b4350, 6d307d4f): the prio label to
 //     the prio box 2 mm, the box to +T 3 mm (1 px tolerance). The same with no
 //     linked issue (pause and Archive do not move), archived, paused, and with
 //     the tags open (the title and the buttons do not move)
-//   G (320, 360, 390, 430 px; root font 16, 18, 20 px) the same three gaps,
+//   G (320, 360, 390, 430 px; root font 16, 18, 20 px) the same gaps and stripe,
 //     the row still one line with the height cells at its right end, no
 //     sideways scroll, the title 2 lines at most; screenshots at 360 / 18 px
 //     light and dark
@@ -27,7 +28,13 @@
 //   E (1440 px) the same with newest
 //     last and the Windows X, a 380 px pane, the pane below the list, the
 //     issues opened, paused, archived, no right to archive
-//   H (390 px) scrolled down, the strip away: Back stays, the row's others go
+//   H (360, 390 px, both panes; SPL-9713, msg abcb5e00) a real swipe down the
+//     replies: the pause / Archive row and the buttons row take no height, the
+//     stripe with Back stays; a swipe back: all are where they were; a row
+//     holding the focus stays; a list too short to stay scrollable hides
+//     nothing for good; paused, archived, the title whole
+//   K (390 px, both panes) a tap on Back leaves the discussion, the title is
+//     not opened by it; the title still opens on its own tap; dir=rtl mirrors
 //   F (390, 1440 px) from the first painted title nothing in the header moves while
 //     its lazy parts mount
 //
@@ -121,13 +128,15 @@ const read = (p) => p.evaluate((sec) => {
   const parts = {
     issues: '[data-test=topic-issue-chips-toggle]', pause: '[data-testid=topic-pause-btn]', archive: '[data-testid=topic-archive-btn]',
     pausedBadge: '[data-testid=paused-badge]', archivedBadge: '[data-test=archived-badge]', title: '[data-test=topic-heading]',
-    back: '[data-testid=mobile-back]', label: '[data-testid=topic-priority] .topic-prio__label', prio: '[data-testid=topic-priority-select]', add: '[data-testid=topic-tag-add-btn]',
+    band: '[data-test=topic-band]', stripe: '.topic-head__stripe', back: '[data-testid=mobile-back]', label: '[data-testid=topic-priority] .topic-prio__label', prio: '[data-testid=topic-priority-select]', add: '[data-testid=topic-tag-add-btn]',
     clip: '[data-testid=card-clip-control]', row: '[data-test=topic-head-row2]', tags: '[data-testid=topic-tags-bar]',
   }
   const out = { vw: innerWidth, noScroll: document.documentElement.scrollWidth <= innerWidth }
   for (const [k, sel] of Object.entries(parts)) out[k] = box(sel)
   const all = [...(head?.querySelectorAll('*') ?? [])]
-  out.order = ['issues', 'pause', 'archive', 'title', 'back', 'prio', 'add', 'clip'].filter((k) => out[k])
+  const css = (sel) => { const e = head?.querySelector(sel); return e ? getComputedStyle(e) : {} }
+  out.paint = { stripe: css(parts.stripe).backgroundColor, title: css(parts.title).backgroundColor, titleFg: css(parts.title).color, back: css(parts.back).backgroundColor, backFg: css(parts.back).color, round: css(parts.stripe).borderTopLeftRadius }
+  out.order = ['issues', 'pause', 'archive', 'back', 'title', 'prio', 'add', 'clip'].filter((k) => out[k])
   out.inOrder = out.order.every((k, i) => !i || all.indexOf(head.querySelector(parts[out.order[i - 1]])) < all.indexOf(head.querySelector(parts[k])))
   return out
 }, SEC)
@@ -135,18 +144,29 @@ const read = (p) => p.evaluate((sec) => {
 function rowsHold(tag, s, last) {
   const end = last === 'archivedBadge' ? s.archivedBadge : s.archive
   ok(`${tag}: the band's last control ends 2 mm from the screen edge`, end && near(s.vw - end.r, 2 * MM), { end, vw: s.vw })
-  ok(`${tag}: the title is alone under the band, 1 mm to 1 mm`, s.title && end && near(s.title.l, MM) && near(s.vw - s.title.r, MM) && s.title.t >= end.b - 1, { title: s.title, end })
-  const line = [s.back, s.prio, s.add, s.clip].filter(Boolean)
-  ok(`${tag}: Back, prio${s.add ? ', +T' : ''} and the height cells are one line under the title, left to right`,
-    s.back && s.prio && s.clip && line.every((b, i) => near(b.cy, s.back.cy, 2) && (!i || b.l >= line[i - 1].r - 0.5)) && s.back.t >= s.title.b - 1, { line, title: s.title })
-  ok(`${tag}: Back and prio are 44 px targets, the cells end the row`, s.back?.w >= 43.5 && s.back.h >= 43.5 && s.prio.h >= 43.5 && s.vw - s.clip.r <= 12, { back: s.back, prio: s.prio, clip: s.clip })
+  ok(`${tag}: the title's stripe is alone under the band, 1 mm to 1 mm`, s.stripe && end && near(s.stripe.l, MM) && near(s.vw - s.stripe.r, MM) && s.stripe.t >= end.b - 1, { stripe: s.stripe, end })
+  stripeHolds(tag, s)
+  const line = [s.prio, s.add, s.clip].filter(Boolean)
+  ok(`${tag}: prio${s.add ? ', +T' : ''} and the height cells are one line under the stripe, left to right`,
+    s.prio && s.clip && s.stripe && line.every((b, i) => near(b.cy, s.prio.cy, 2) && (!i || b.l >= line[i - 1].r - 0.5)) && s.prio.t >= s.stripe.b - 1, { line, stripe: s.stripe })
+  ok(`${tag}: prio is a 44 px target, the cells end the row`, s.prio?.h >= 43.5 && s.vw - s.clip.r <= 12, { prio: s.prio, clip: s.clip })
   gapsHold(tag, s)
   ok(`${tag}: keyboard order is the drawn order; no sideways scroll`, s.inOrder && s.noScroll, { order: s.order })
 }
 
-/* SPL-9683 (owner HUM-10, t1 96cccb6b msg 977b4350; msg 6d307d4f: "The space between the prio label and the back button should be 4 mm, and the space between the +T and the draw box should be 3 mm.") */
+/* SPL-9713 (owner HUM-10, t1 96cccb6b msg f7fde9cb: "now the back button must be in the title stripe on the leftmost side"):
+   Back inside the stripe at its start edge, one fill, the stripe's text colour, the title right of it */
+function stripeHolds(tag, s, rtl = false) {
+  const { stripe: b, back: k, title: h, paint: c } = s
+  ok(`${tag}: Back is in the title's stripe at its ${rtl ? 'right' : 'left'} edge, 44 px, centred, the title beside it`,
+    b && k && h && k.t >= b.t - 0.5 && k.b <= b.b + 0.5 && near(k.cy, b.cy) && k.w >= 43.5 && k.h >= 43.5 && (rtl ? near(k.r, b.r) && h.r <= k.l + 0.5 && near(h.l, b.l) : near(k.l, b.l) && h.l >= k.r - 0.5 && near(h.r, b.r)), { b, k, h })
+  ok(`${tag}: the stripe and Back read as one band: one fill, one text colour, round ends`, c.stripe === c.title && c.back === 'rgba(0, 0, 0, 0)' && c.backFg === c.titleFg && parseFloat(c.round) > 0, c)
+}
+
+/* SPL-9683 (owner HUM-10, t1 96cccb6b msg 977b4350; msg 6d307d4f: "the space between the +T and the draw box should be 3 mm.");
+   SPL-9713: Back left this row, the label starts it (the row's own 4 px in from the stripe's edge) */
 function gapsHold(tag, s) {
-  ok(`${tag}: the prio label starts 4 mm after Back`, s.back && s.label && near(s.label.l - s.back.r, 4 * MM), { back: s.back, label: s.label })
+  ok(`${tag}: the prio label starts the row at the left edge`, s.label && near(s.label.l, MM + 4), { label: s.label })
   ok(`${tag}: the prio box starts 2 mm after the label`, s.label && s.prio && near(s.prio.l - s.label.r, 2 * MM), { label: s.label, prio: s.prio })
   if (s.add) ok(`${tag}: +T starts 3 mm after the prio box`, near(s.add.l - s.prio.r, 3 * MM), { prio: s.prio, add: s.add })
 }
@@ -161,9 +181,10 @@ async function fontRows(width, px, theme = '') {
   const tag = `G ${width} ${px}px${theme ? ' ' + theme : ''}`
   if (theme) await shot(p, `gaps-${width}-${px}-${theme}`)
   gapsHold(tag, s)
-  const line = [s.back, s.label, s.prio, s.add, s.clip]
-  ok(`${tag}: Back, prio, +T and the height cells are one row, the cells at its right end; no sideways scroll`,
-    line.every((b) => b && near(b.cy, s.back.cy, 2)) && line.every((b, i) => !i || b.l >= line[i - 1].r - 0.5) && s.vw - s.clip.r <= 12 && s.noScroll, { line, vw: s.vw, noScroll: s.noScroll })
+  stripeHolds(tag, s)
+  const line = [s.label, s.prio, s.add, s.clip]
+  ok(`${tag}: prio, +T and the height cells are one row, the cells at its right end; no sideways scroll`,
+    line.every((b) => b && near(b.cy, s.prio.cy, 2)) && line.every((b, i) => !i || b.l >= line[i - 1].r - 0.5) && s.vw - s.clip.r <= 12 && s.noScroll, { line, vw: s.vw, noScroll: s.noScroll })
   const tf = await titleFacts(p)
   ok(`${tag}: the title is 2 lines at most`, tf.lines <= 2, tf)
   await p.done()
@@ -350,13 +371,117 @@ async function colourCase(width, theme) {
   await p.done()
 }
 
-async function backStays() {
-  const p = await open(browser, 390, `/channel/lobby?topic=${LONG}`)
-  await p.evaluate(() => document.querySelector('.spool-shell').setAttribute('data-mobile-strip-hidden', '1'))
-  await frames(p)
-  const s = await read(p)
-  ok('H 390: with the strip away Back stays, the row\'s other controls go', s.back && !s.prio && !s.add && !s.clip, s)
-  await p.done()
+/* a real CDP touch: down in the middle of the replies, moved by dy, up; the read waits for the bars to settle */
+async function swipe(p, dy) {
+  const at = await p.$eval(`${SEC} .feed-body`, (e) => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })
+  const cdp = await p.createCDPSession()
+  const pt = (y) => [{ x: at.x, y: Math.round(y), id: 1 }]
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pt(at.y) })
+  for (let i = 1; i <= 6; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: pt(at.y + (dy * i) / 6) }); await frames(p, 1) }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  await cdp.detach()
+  /* past the state's quiet window (STRIP_QUIET_MS 400) and the 0.2 s slide */
+  await p.evaluate(() => new Promise((r) => setTimeout(r, 700)))
+}
+const away = (p) => p.evaluate(() => document.querySelector('.spool-shell').getAttribute('data-mobile-strip-hidden') === '1')
+/** The replies' list made `room` px longer than its box (null: 2000 px of it). */
+const pad = (p, room = null) => p.evaluate((sec, room) => {
+  const l = document.querySelector(`${sec} .feed-body`)
+  l.querySelector('[data-e2e-pad]')?.remove()
+  const d = document.createElement('div')
+  d.setAttribute('data-e2e-pad', '')
+  d.style.cssText = 'flex: none; height: 2000px'
+  l.append(d)
+  if (room !== null) d.style.height = `${Math.max(0, 2000 - (l.scrollHeight - l.clientHeight) + room)}px`
+  l.scrollTop = 0
+  return l.scrollHeight - l.clientHeight
+}, SEC, room)
+const PANES = [['channel pane', `/channel/lobby?topic=${LONG}`], ['lobby pane', `/lobby?topic=${LONG}`]]
+const sameBoxes = (a, b, keys) => keys.every((k) => !a[k] === !b[k] && (!a[k] || (near(a[k].t, b[k].t) && near(a[k].l, b[k].l) && near(a[k].h, b[k].h))))
+
+async function scrolledCase(tag, width, to, opts = {}, act = null) {
+  const p = await open(browser, width, to, opts)
+  await has(p, '[data-testid=topic-tag-add-btn]')
+  await has(p, opts.archived ? '[data-test=archived-badge]' : '[data-testid=topic-archive-btn]')
+  if (act) await act(p)
+  await pad(p)
+  await frames(p, 3)
+  const a = await read(p)
+  await shot(p, `scroll-${tag.replace(/\W+/g, '-')}-rest`)
+  ok(`H ${tag}: at rest the pause / Archive row, the stripe with Back and the buttons row are drawn`, a.band && a.stripe && a.back && a.row && a.prio, a)
+  await swipe(p, -300)
+  const b = await read(p)
+  await shot(p, `scroll-${tag.replace(/\W+/g, '-')}-down`)
+  ok(`H ${tag}: scrolled down, both rows take no height; the stripe with Back stays, first in the pane`, await away(p) && !b.band && !b.row && !b.prio && b.stripe && b.back && b.title && near(b.stripe.h, a.stripe.h) && b.noScroll, b)
+  stripeHolds(`H ${tag} scrolled`, b)
+  await swipe(p, 120)
+  const c = await read(p)
+  ok(`H ${tag}: scrolled up, all are back where they were`, !(await away(p)) && sameBoxes(a, c, ['band', 'pause', 'archive', 'stripe', 'back', 'title', 'row', 'prio', 'clip']), { a, c })
+  return p
+}
+async function scrolled() {
+  for (const width of [360, 390]) for (const [name, to] of PANES) {
+    const p = await scrolledCase(`${width} ${name}`, width, to)
+    /* the reader's focus in a row keeps that row, the other goes */
+    for (const [sel, stays, goes] of [['[data-testid=topic-archive-btn]', 'band', 'row'], ['[data-testid=topic-priority-select]', 'row', 'band']]) {
+      if (!(await p.$(`${SEC} ${sel}`))) { ok(`H ${width} ${name}: ${sel} is there to focus`, false); continue }
+      await pad(p)
+      await p.focus(`${SEC} ${sel}`)
+      await swipe(p, -300)
+      const f = await read(p)
+      ok(`H ${width} ${name}: focus in the ${stays} keeps it, the ${goes} goes`, await away(p) && f[stays] && !f[goes], f)
+      await p.evaluate(() => document.activeElement?.blur())
+      await swipe(p, 120)
+    }
+    /* a list that would no longer scroll with the bars away: they are never gone for good */
+    for (const room of [0, 20, 60, 120, 200, 260]) {
+      const range = await pad(p, room)
+      await swipe(p, -300)
+      const s = await read(p)
+      const l = await p.$eval(`${SEC} .feed-body`, (e) => ({ y: e.scrollTop, range: e.scrollHeight - e.clientHeight }))
+      ok(`H ${width} ${name}: a list ${room} px longer than its box: the rows are there, or it still scrolls back to them`, near(range, room) && ((s.band && s.row) || l.y > 8), { range, l, away: await away(p), band: s.band, row: s.row })
+      await swipe(p, 400)
+      const u = await read(p)
+      ok(`H ${width} ${name}: ... and a swipe back leaves them drawn`, u.band && u.row && !(await away(p)), { band: u.band, row: u.row })
+    }
+    await p.done()
+  }
+  const [, live] = PANES[1]
+  const done = async (p) => (await p).done()
+  await done(scrolledCase('360 paused', 360, live, { paused: { [LONG]: { paused_by: 'HUM-2', paused_at: '2026-12-05T10:00:00Z' } } }))
+  await done(scrolledCase('360 archived', 360, live, { archived: '2026-12-06T09:00:00Z' }))
+  await done(scrolledCase('360 title whole', 360, live, {}, (p) => p.tap(`${SEC} [data-test=topic-heading]`)))
+  for (const theme of ['light', 'dark']) await done(scrolledCase(`360 18px ${theme}`, 360, live, { theme }, (p) => p.evaluate(() => { document.documentElement.style.fontSize = '18px' })))
+}
+
+/* K: Back is the title's sibling, so its tap leaves and never opens the title */
+async function backTap() {
+  for (const [name, to] of PANES) {
+    const p = await open(browser, 390, to)
+    await has(p, '[data-testid=topic-tag-add-btn]')
+    await p.tap(`${SEC} [data-test=topic-heading]`)
+    await frames(p)
+    ok(`K ${name}: a tap on the title opens it whole, Back centred beside it`, (await titleFacts(p)).expanded === 'true')
+    stripeHolds(`K ${name} whole`, await read(p))
+    await p.tap(`${SEC} [data-test=topic-heading]`)
+    await p.evaluate(() => { document.documentElement.dir = 'rtl' })
+    await frames(p, 3)
+    const r = await read(p)
+    stripeHolds(`K ${name} rtl`, r, true)
+    ok(`K ${name} rtl: no sideways scroll`, r.noScroll)
+    await p.evaluate((sec) => {
+      document.documentElement.dir = 'ltr'
+      const h = document.querySelector(`${sec} [data-test=topic-heading]`)
+      window.__opened = 0
+      new MutationObserver(() => { window.__opened++ }).observe(h, { attributes: true, attributeFilter: ['aria-expanded'] })
+    }, SEC)
+    await frames(p, 3)
+    const nested = await p.$(`${SEC} [data-test=topic-heading] [data-testid=mobile-back]`)
+    await p.tap(`${SEC} [data-testid=mobile-back]`)
+    const left = await p.waitForFunction((sec) => { const e = document.querySelector(sec); return !e || !e.getClientRects().length }, { timeout: 5000 }, SEC).then(() => true, () => false)
+    ok(`K ${name}: a tap on Back leaves the discussion and does not open the title`, left && !nested && (await p.evaluate(() => window.__opened)) === 0)
+    await p.done()
+  }
 }
 
 /* every frame from the first painted title: each part's place, once drawn, is its last one */
@@ -408,7 +533,8 @@ try {
     C: async () => { for (const w of [390, 1440]) for (const t of ['light', 'dark']) await colourCase(w, t) },
     W: deskRows,
     E: deskEdges,
-    H: backStays,
+    H: scrolled,
+    K: backTap,
     F: async () => { for (const w of [390, 1440]) await nothingJumps(w) },
   }
   for (const [k, run] of Object.entries(groups)) if (!process.env.ONLY || process.env.ONLY.includes(k)) await run()

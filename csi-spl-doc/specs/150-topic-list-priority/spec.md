@@ -1,6 +1,11 @@
 # 150 Topic-list controls and discussion priority
 
-Version v2.7 (2026-12-27, SPL-9668): the hub sorts a channel's WHOLE
+Version v2.9 (2026-12-27, SPL-9713): on a phone Back stands in the open
+discussion's title stripe, at its left edge, and the pause / Archive row and
+the whole buttons row go away while scrolling (section 3.3; the owner, t1
+`96cccb6b`, msgs `f7fde9cb`, `abcb5e00`). v2.8 is SPL-9596's.
+
+v2.7 (2026-12-27, SPL-9668): the hub sorts a channel's WHOLE
 discussion list by priority, not only the loaded pages: `GET
 /v1/view/topics?sort=priority&dir=asc|desc` pages every discussion of the
 channel in priority order (section 3.2 "Scope", D1; the owner, t1
@@ -649,8 +654,19 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
     | row | left to right | his words |
     |---|---|---|
     | issues stripe (`.topic-band`) | the issues' line; at the right end pause, `3mm` (SPL-9685), Archive, the last ending `2mm` from the screen edge | `49555bc5`: "on the same stripe where the 32 issues, 28 open, is, so that they will be right-aligned on the screen, starting 2 mm from the screen edge" |
-    | title | the title alone, `1mm` to `1mm` of the screen edges | `82ee21f2`: "the title should cover the whole width of the mobile screen, minus 1 mm from the left and the right" |
-    | buttons (`.topic-head__row2`) | Back, `prio:`, `+T`; at the right end the three height cells | `12250a1a`: "the back button should be in front of the prio controls on the next row" |
+    | title stripe (`.topic-head__stripe`) | Back at its left edge, then the title; the stripe `1mm` to `1mm` of the screen edges | `82ee21f2`: "the title should cover the whole width of the mobile screen, minus 1 mm from the left and the right"; `f7fde9cb`: "now the back button must be in the title stripe on the leftmost side" |
+    | buttons (`.topic-head__row2`) | `prio:` at the left edge, `+T`; at the right end the three height cells | `977b4350`, below |
+
+    **Back in the title's stripe (SPL-9713, 2026-12-27).** Msg `f7fde9cb`:
+    "Looks much better, but now the back button must be in the title stripe on
+    the leftmost side." Back and the title share one fill (`--color-accent`)
+    and one text colour (`--color-on-accent`), with round corners at the
+    stripe's ends only; Back is a `44px` target, vertically centred, the title
+    right of it (mirrored right to left). Back is the title's sibling, never
+    inside it: a tap on Back leaves the discussion and does not open the
+    title. This replaces, on the phone, msg `12250a1a` ("the back button
+    should be in front of the prio controls on the next row", SPL-9331) and
+    the `4mm` between Back and the `prio:` label (msg `6d307d4f`, SPL-9683).
 
     **The buttons row's spacing (SPL-9683).** Msg `977b4350` (2026-12-26):
     "The prio label should be 0.5 cm after the back button. The prio drop box
@@ -659,21 +675,28 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
     controls." Msg `7d0588ff`: "the title should be only two rows high"
     (the 2-line cut above). Msg `6d307d4f` (21:17Z) changed two of the gaps:
     "The space between the prio label and the back button should be 4 mm, and
-    the space between the +T and the draw box should be 3 mm." So: Back's box
-    to the `prio:` label `4mm`, the label to the dropdown `2mm`, the dropdown
-    to `+T` `3mm`, the height cells
-    at the right end of the same row, one row at 320..430 px and root fonts
+    the space between the +T and the draw box should be 3 mm." So, since
+    SPL-9713 took Back off this row: the label to the dropdown `2mm`, the
+    dropdown to `+T` `3mm`, the height cells at the right end of the same row, one row at 320..430 px and root fonts
     16..20 px. This replaces, on the phone only, SPL-9331's `0.5cm` between
     the priority and `+T`; SPL-9685 does so on the desktop.
 
-    With no linked issue the stripe stays, with only the two buttons, so they
+    With no linked issue the issues stripe stays, with only the two buttons, so they
     never move. The Paused badge takes pause's slot and the Archived badge
     Archive's. The open tags wrap under the buttons row.
   - **Nothing jumps** while the lazy parts mount (SPL-9295, SPL-9364): the
-    stripe, both its slots, the priority's width (`.prio-slot__room`) and the
+    issues stripe, both its slots, the priority's width (`.prio-slot__room`) and the
     height cells' slot are there from the first frame.
-  - **While scrolling** (`data-mobile-strip-hidden`, SPL-5380) the buttons
-    row's controls go, Back stays and keeps the row's line.
+  - **While scrolling, on a phone** (`data-mobile-strip-hidden`, SPL-5380,
+    SPL-9713). Msg `abcb5e00`: "both the post discussion and the archive
+    discussion icons: the whole stripe should disappear while scrolling too."
+    A scroll down takes the issues stripe (pause, Archive) and the whole
+    buttons row away with the bars; the title's stripe with Back stays. A
+    scroll up, or the top, brings all back. A row that holds the focus stays.
+    A list that would no longer scroll once the bars and rows gave it their
+    height hides nothing, on any page (before, a list 20 px longer than its
+    box lost the bars for good).
+    This replaces SPL-9331's Back that kept the buttons row's line open.
   - The DOM order is the drawn order, so keyboard and screen reader follow it.
 
   Tests: `tests/e2e/open-topic-title-rows.test.mjs`,
@@ -1936,7 +1959,7 @@ language rule, global CLAUDE.md "Spawn an agent"): build row B11.
 | C312 | 3 | card badge | `P2` on a card set to 2, `P5` at 5; `P3` at 3 and when nobody set it (SPL-9686) | no badge at 3 | `csi-spl-wui/tests/e2e/topic-priority-badge.test.mjs` |
 | C315 | 3 | the label's place (B8b) | at 1440 and 390 px, sorted by last update and by priority, every card P1 to P5 has its label on its checkbox's centre (1 px), none in the header line; hover, focus and select show the checkbox instead; on a phone a selection moves nothing and no text is under the label; font sizes 1, 3 and 5, titles and rows, right to left; the paused and pinned-new badges stay in the header line; a priority that arrives late moves nothing | the label in the header line | `csi-spl-wui/tests/e2e/topic-priority-badge.test.mjs` |
 | C314 | 3 | the bar on row 2 (v1.5) | at 360 and 390 px the bar is 177 x 32 px (+-3%; >= 1.5x the v1.4 height, >= 1.8x its width), at 1440 px 132 x 18, as tall as the card-size control (80 x 18 at 1440), bar left and control right on row 2 under the whole title, labelled "prio:"; every value taps and saves, also 15 px above its cell; after a pick "✓ N" is on the bar's line and on neither the bar nor the card-size control, adds no height and is gone by 1000 ms, reduced motion too; at 320 px and for el and he at 320/360 row 2 stays one 44 px line | the v1.4 centred 64 x 14 bar | `csi-spl-wui/tests/e2e/topic-priority-phone.test.mjs` |
-| C422 | 3 | the phone's compact header (SPL-7320) | at 390 x 844 and 360 x 780, with a 100-character title, the header is at most 25% of the screen height; the title is alone on its row, 2 lines (SPL-9331; a tap shows it whole, a second cuts it; focused, it is a button with `aria-expanded`, Enter shows it whole and Space cuts it); the Pause button shows no text and is named "Pause agents"; the tag adder reads "T", named "Add tag"; at 1440 the title is at most 2 lines with the same toggle, Archive keeps its text and the tag adder has the new-topic (+) button's fill, text colour, shadow and round ends, less tall than it | before SPL-7320: 197 px at 360 x 780 (a 4-line title), the Pause and tag adder words | `csi-spl-wui/tests/e2e/phone-topic-head-compact.test.mjs` |
+| C422 | 3 | the phone's compact header (SPL-7320) | at 390 x 844 and 360 x 780, with a 100-character title, the header is at most 25% of the screen height; the title is alone with Back in its stripe (SPL-9713), 2 lines (SPL-9331; a tap shows it whole, a second cuts it; focused, it is a button with `aria-expanded`, Enter shows it whole and Space cuts it); the Pause button shows no text and is named "Pause agents"; the tag adder reads "T", named "Add tag"; at 1440 the title is at most 2 lines with the same toggle, Archive keeps its text and the tag adder has the new-topic (+) button's fill, text colour, shadow and round ends, less tall than it | before SPL-7320: 197 px at 360 x 780 (a 4-line title), the Pause and tag adder words | `csi-spl-wui/tests/e2e/phone-topic-head-compact.test.mjs` |
 | C313 | 3 | i18n parity + raw text | all 19 locales hold every new key; the raw-text count does not rise | a literal "Priority" in the template | `csi-spl-wui/tests/unit/i18n-parity.test.mjs`, `i18n-no-raw-text.test.mjs` |
 | C401 | 4 | queue order | of two queued asks in one class, the priority 1 ask is position 1 even when queued later | the rank ignores priority | `store/fleet_ask_queue_test.go` |
 | C402 | 4 | no priority = today | asks with no discussion keep the class, EnqueuedAt order | the default ranks first | same |

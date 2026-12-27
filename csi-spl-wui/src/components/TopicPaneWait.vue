@@ -7,11 +7,11 @@
      never a second Back. Above 820 px it renders nothing. -->
 <template>
   <aside v-if="stack.isMobile.value" class="topic topic-wait" aria-busy="true" data-testid="topic-pane-wait">
-    <!-- SPL-9331: Back is on the row under the title, so the band and one title line keep their room -->
+    <!-- SPL-9331: the band and the buttons row keep their room; SPL-9713: Back is in the title's stripe -->
     <header>
       <div class="topic-band" />
-      <span class="topic-heading__title topic-wait__title" aria-hidden="true">&nbsp;</span>
-      <div class="topic-head__row2"><MobileBack /></div>
+      <div class="topic-head__stripe"><MobileBack /><span class="topic-heading__title topic-wait__title" aria-hidden="true">&nbsp;</span></div>
+      <div class="topic-head__row2" />
     </header>
   </aside>
 </template>

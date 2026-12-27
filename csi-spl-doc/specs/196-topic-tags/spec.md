@@ -424,7 +424,7 @@ Who may tag (poll `e659ae15` A, msg `508bf438`, replacing form `dece6b4a` #1B; r
   - **No inline `+` tag button on feed cards** (decided by form `115fd5b2` #3A).
 - **Topic tag bar and editor** (`wui/components/TopicTagsBar.vue`, lazy-mounted in `.topic-head__row2`, under the title, right of the priority, in `TopicPane.vue` and `LiveTopicPane.vue`; SPL-9331, owner HUM-10, t1 `96cccb6b` msg `6ba395e8`: "the T+ icon should be bellow the title line and the prio should be 0.5 cmd after it to the right", then the order, msg `f7279fac`: "prio, then +T"; it replaces SPL-9150's place on the title's line, spec 150 section 3.3):
   - **One-row topic bar & toggle (SPL-7386, owner HUM-10, 2026-12-06, t1 `4192be46`)**:
-    - The topic-level bar is ONE row, left to right: (on a phone Back,) the `prio:` label and priority dropdown, 3 mm right of it (SPL-9683, SPL-9685) the `+T` button (`data-testid="topic-tag-add-btn"`), and at the far right the rows-per-view control (`CardClipControl`).
+    - The topic-level bar is ONE row, left to right: the `prio:` label and priority dropdown, 3 mm right of it (SPL-9683, SPL-9685) the `+T` button (`data-testid="topic-tag-add-btn"`), and at the far right the rows-per-view control (`CardClipControl`).
     - Tags are **hidden by default** (`aria-expanded="false"`). Clicking `+T` shows the topic's `#name` tag chips (and, when editable and below 10 tags, focuses the new-tag combobox input); clicking `+T` again with an empty input hides them.
     - When the new-tag input holds text, clicking `+T` saves that tag (same commit rule as `Enter`) and keeps the tags shown.
   - **Visibility**:

@@ -1220,11 +1220,22 @@ html.pane-dragging * {
   .topic header > .topic-close { display: none; }
   /* SPL-9331 (owner HUM-10, t1 96cccb6b msg 82ee21f2: "the title should cover the whole width of the mobile
      screen, minus 1 mm from the left and the right"): the title's bar is alone on its row, 1 mm from each
-     edge; SPL-9713 (msg f7fde9cb): Back at its start, one fill and text colour */
+     edge; SPL-9713 (msg f7fde9cb): Back at its start */
   .topic header { gap: 4px; padding: 4px; }
   .topic:not(.operator-pane) > header { padding: 0 1mm 4px; }
   .topic-head__bar { display: flex; align-items: center; flex: 0 0 100%; min-width: 0; border-radius: var(--radius-sm); background: var(--color-accent); }
-  .topic-head__bar > .mobile-back.icon-btn { border-color: transparent; background: none; color: var(--color-on-accent); }
+  /* SPL-9727 (owner HUM-10, t1 96cccb6b msgs 91cd73f6, 857fabc0: "actually make it clear that this is a
+     button"; 094b1de9: "not ... exactly white ... a slightly darker color than the white within the same
+     scheme", "one small vertical bar"): the 44 px target stays and is see-through; its glyph is the round
+     button, the title's text colour tinted with the bar's. No visible tint is 3:1 on the light theme's
+     bar, so the edge keeps the text's colour and the arrow is the darker accent. The focus ring is drawn
+     on the bar, so it has the text's colour. forced-color-adjust: an svg keeps its own colours there by
+     default. ::before is the line, placed after Back by order; a border, as forced colours drop a fill */
+  .topic-head__bar > .mobile-back.icon-btn { --focus-ring: var(--color-on-accent); --focus-offset: -3px; order: -1; border-color: transparent; background: none; }
+  .topic-head__bar > .mobile-back:focus-visible { border-radius: 50%; }
+  .topic-head__bar .mobile-back__glyph { box-sizing: border-box; width: 34px; height: 34px; padding: 4px; border: 2px solid var(--color-on-accent); border-radius: 50%; background: color-mix(in srgb, var(--color-accent) 15%, var(--color-on-accent)); color: var(--color-accent-pressed); forced-color-adjust: auto; }
+  .topic-head__bar > .mobile-back:active > .mobile-back__glyph { background: var(--color-accent-pressed); color: var(--color-on-accent); scale: .9; }
+  .topic-head__bar::before { content: ''; flex: none; height: 30px; margin-inline: 1px 2px; border-inline-start: 1px solid color-mix(in srgb, var(--color-accent) 30%, var(--color-on-accent)); }
   .feed-header { padding: 4px 12px 4px 4px; gap: 6px; min-height: calc(var(--tap) + 8px); }
   .spool-shell[data-mobile-section-page="1"] .monitoring-tabrow { display: flex; align-items: flex-end; gap: 4px; min-width: 0; padding: 0 16px; box-shadow: inset 0 -1px 0 var(--color-border); } /* spec 153 (SPL-3157): the header dissolves here (CLE-77886 above, no heading), so the bar is its own row again, its own bottom line under the underline; 3.16 (SPL-4730): a tab's actions at its right end */
   .spool-shell[data-mobile-section-page="1"] .monitoring-tabs { flex: 1 1 auto; margin: 0; padding: 4px 0 0; }

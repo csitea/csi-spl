@@ -327,6 +327,8 @@ Whatever the vendor:
 | a red CI run you did not cause | the lane that caused it | `--kind note` with the run id and the failing job |
 | an ask to the orchestrator nobody answered | nothing more | asks are tracked (`do_spl_ask_*`): re-raised after 15 min, sent to the owner after 60 |
 
+- **Decide mundane things yourself, day and night:** queue order, keep or close an issue, how to split work, which vendor, a retry, archiving — decide, do it, and tell the owner what was done and how to change it (no form, no waiting); ask first only for critical decisions (his own sign-in, spending, outside email, cloud setup changes, and calls reserved for him by rule); a lane that is unsure asks you, not the owner. Home: [fleet-rules-index.md](fleet-rules-index.md) section 2 (`22-ui-forms-for-user-input.md`).
+
 Two seats relaying the same owner post to one lane: one seat decides. Send
 the other "I relay <msg> to <lane>" before instructing the lane, and settle
 any crossing with ONE final message.

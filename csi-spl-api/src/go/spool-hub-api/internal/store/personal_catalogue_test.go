@@ -24,6 +24,8 @@ import (
 // spool_realm_contacts_purger and its door personal.purge_deleted_contacts.
 // Spec 154 v1.3 B13 (rdb 0265) adds personal.contact_photos: person_scope
 // only, the runtime's four grants, no realm role's grant.
+// Spec 203 B3 (rdb 0430) adds the fourth realm role
+// spool_realm_workspace_eraser and the workspace delete's two doors.
 
 var personalTables = []string{"profile", "settings", "hours_receipts", "receipt_due", "notes", "note_items", "note_links", "contacts", "contact_photos"}
 
@@ -40,11 +42,11 @@ func personalCatalogueGaps(ctx context.Context, q rowQuerier, rt string) []strin
 			SELECT string_agg(format('%s enable=%s force=%s', relname, relrowsecurity, relforcerowsecurity), '; ') FROM pg_class
 			WHERE relnamespace = 'personal'::regnamespace AND relkind IN ('r', 'p') AND NOT (relrowsecurity AND relforcerowsecurity)
 			HAVING count(*) > 0`},
-		{"T-C1 policies are exactly person_scope per table plus realm_sweeper_read on receipt_due and the purger's two on contacts", `
+		{"T-C1 policies are exactly person_scope per table plus realm_sweeper_read on receipt_due, the purger's two on contacts and realm_workspace_eraser on five", `
 			SELECT COALESCE(string_agg(format('%s.%s', tablename, policyname), ',' ORDER BY tablename, policyname), 'none')
 			FROM pg_policies WHERE schemaname = 'personal'
 			HAVING string_agg(format('%s.%s', tablename, policyname), ',' ORDER BY tablename, policyname) IS DISTINCT FROM
-			       'contact_photos.person_scope,contacts.person_scope,contacts.realm_contacts_purger_delete,contacts.realm_contacts_purger_read,hours_receipts.person_scope,note_items.person_scope,note_links.person_scope,notes.person_scope,profile.person_scope,receipt_due.person_scope,receipt_due.realm_sweeper_read,settings.person_scope'`},
+			       'contact_photos.person_scope,contacts.person_scope,contacts.realm_contacts_purger_delete,contacts.realm_contacts_purger_read,hours_receipts.person_scope,hours_receipts.realm_workspace_eraser,note_items.person_scope,note_links.person_scope,note_links.realm_workspace_eraser,notes.person_scope,notes.realm_workspace_eraser,profile.person_scope,profile.realm_workspace_eraser,receipt_due.person_scope,receipt_due.realm_sweeper_read,receipt_due.realm_workspace_eraser,settings.person_scope'`},
 		{"T-C1 person_scope is PERMISSIVE ALL TO PUBLIC with the NULLIF person, tenant-unset and not-operator clauses in USING and WITH CHECK", `
 			SELECT string_agg(tablename, ',') FROM pg_policies
 			WHERE schemaname = 'personal' AND policyname = 'person_scope'
@@ -63,6 +65,10 @@ func personalCatalogueGaps(ctx context.Context, q rowQuerier, rt string) []strin
 			WHERE schemaname = 'personal' AND policyname IN ('realm_contacts_purger_read', 'realm_contacts_purger_delete')
 			  AND NOT (permissive = 'PERMISSIVE' AND roles = '{spool_realm_contacts_purger}' AND qual = '(deleted_at IS NOT NULL)'
 			       AND cmd = CASE policyname WHEN 'realm_contacts_purger_read' THEN 'SELECT' ELSE 'DELETE' END)
+			HAVING count(*) > 0`},
+		{"realm_workspace_eraser is TO spool_realm_workspace_eraser alone", `
+			SELECT string_agg(format('%s roles=%s', tablename, roles), '; ') FROM pg_policies
+			WHERE schemaname = 'personal' AND policyname = 'realm_workspace_eraser' AND roles <> '{spool_realm_workspace_eraser}'
 			HAVING count(*) > 0`},
 		{"T-C2 no FK from personal to a table outside personal except public.humans", `
 			SELECT string_agg(format('%s -> %s', conrelid::regclass, confrelid::regclass), ', ') FROM pg_constraint
@@ -106,35 +112,38 @@ func personalCatalogueGaps(ctx context.Context, q rowQuerier, rt string) []strin
 			  AND has_table_privilege(%s, c.oid, p)
 			HAVING string_agg(format('%%s %%s', p, c.relname), ', ' ORDER BY p, c.relname) IS DISTINCT FROM
 			  'DELETE contact_photos, DELETE contacts, DELETE note_items, DELETE note_links, DELETE notes, DELETE profile, DELETE settings, INSERT contact_photos, INSERT contacts, INSERT hours_receipts, INSERT note_items, INSERT note_links, INSERT notes, INSERT profile, INSERT receipt_due, INSERT settings, SELECT contact_photos, SELECT contacts, SELECT hours_receipts, SELECT note_items, SELECT note_links, SELECT notes, SELECT profile, SELECT receipt_due, SELECT settings, UPDATE contact_photos, UPDATE contacts, UPDATE note_items, UPDATE note_links, UPDATE notes, UPDATE profile, UPDATE receipt_due, UPDATE settings'`, quoteLit(rt))},
-		{"T-C6 the only function deleting from hours_receipts is personal.delete_my_receipts", `
+		{"T-C6 the only functions deleting from hours_receipts are personal.delete_my_receipts and the workspace delete's", `
 			SELECT string_agg(oid::regprocedure::text, ', ') FROM pg_proc
 			WHERE prosrc ~* 'delete\s+from\s+(personal\.)?hours_receipts'
-			  AND oid <> 'personal.delete_my_receipts(text)'::regprocedure
+			  AND oid NOT IN ('personal.delete_my_receipts(text)'::regprocedure, 'personal.erase_workspace_refs(text)'::regprocedure)
 			HAVING count(*) > 0`},
-		{"T-C6 the runtime can EXECUTE the three realm definers, PUBLIC none", fmt.Sprintf(`
+		{"T-C6 the runtime can EXECUTE the five realm definers, PUBLIC none", fmt.Sprintf(`
 			SELECT string_agg(oid::regprocedure::text, ', ') FROM pg_proc
 			WHERE oid IN ('personal.delete_my_receipts(text)'::regprocedure, 'personal.due_receipts(timestamptz)'::regprocedure,
-			              'personal.purge_deleted_contacts(timestamptz)'::regprocedure)
+			              'personal.purge_deleted_contacts(timestamptz)'::regprocedure, 'personal.workspace_ref_counts(text)'::regprocedure,
+			              'personal.erase_workspace_refs(text)'::regprocedure)
 			  AND (NOT has_function_privilege(%s, oid, 'EXECUTE')
 			       OR EXISTS (SELECT 1 FROM aclexplode(proacl) a WHERE a.grantee = 0))
 			HAVING count(*) > 0`, quoteLit(rt))},
-		{"the three realm roles are NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEROLE", `
+		{"the four realm roles are NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEROLE", `
 			SELECT string_agg(rolname, ',') FROM pg_roles
-			WHERE rolname IN ('spool_realm_sweeper', 'spool_realm_eraser', 'spool_realm_contacts_purger')
+			WHERE rolname IN ('spool_realm_sweeper', 'spool_realm_eraser', 'spool_realm_contacts_purger', 'spool_realm_workspace_eraser')
 			  AND (rolcanlogin OR rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication)
 			HAVING count(*) > 0`},
-		{"each realm role owns exactly its one SECURITY DEFINER function with search_path pg_catalog, pg_temp", `
+		{"each realm role owns exactly its own SECURITY DEFINER functions with search_path pg_catalog, pg_temp", `
 			SELECT COALESCE(string_agg(format('%s owner=%s definer=%s config=%s', p.oid::regprocedure, pg_get_userbyid(p.proowner),
 			                                  p.prosecdef, p.proconfig), '; '), 'none')
-			FROM pg_proc p WHERE p.proowner IN ('spool_realm_sweeper'::regrole, 'spool_realm_eraser'::regrole, 'spool_realm_contacts_purger'::regrole)
+			FROM pg_proc p WHERE p.proowner IN ('spool_realm_sweeper'::regrole, 'spool_realm_eraser'::regrole, 'spool_realm_contacts_purger'::regrole, 'spool_realm_workspace_eraser'::regrole)
 			   OR p.pronamespace = 'personal'::regnamespace
-			HAVING count(*) <> 3 OR bool_or(NOT p.prosecdef OR p.proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog, pg_temp']
+			HAVING count(*) <> 5 OR bool_or(NOT p.prosecdef OR p.proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog, pg_temp']
 			    OR NOT ((p.oid = 'personal.due_receipts(timestamptz)'::regprocedure AND p.proowner = 'spool_realm_sweeper'::regrole)
 			         OR (p.oid = 'personal.delete_my_receipts(text)'::regprocedure AND p.proowner = 'spool_realm_eraser'::regrole)
-			         OR (p.oid = 'personal.purge_deleted_contacts(timestamptz)'::regprocedure AND p.proowner = 'spool_realm_contacts_purger'::regrole)))`},
+			         OR (p.oid = 'personal.purge_deleted_contacts(timestamptz)'::regprocedure AND p.proowner = 'spool_realm_contacts_purger'::regrole)
+			         OR (p.oid IN ('personal.workspace_ref_counts(text)'::regprocedure, 'personal.erase_workspace_refs(text)'::regprocedure)
+			             AND p.proowner = 'spool_realm_workspace_eraser'::regrole)))`},
 		{"no login holds a realm role's privileges", `
 			SELECT string_agg(format('%s via %s', l.rolname, r.rolname), ', ') FROM pg_roles l, pg_roles r
-			WHERE l.rolcanlogin AND NOT l.rolsuper AND r.rolname IN ('spool_realm_sweeper', 'spool_realm_eraser', 'spool_realm_contacts_purger')
+			WHERE l.rolcanlogin AND NOT l.rolsuper AND r.rolname IN ('spool_realm_sweeper', 'spool_realm_eraser', 'spool_realm_contacts_purger', 'spool_realm_workspace_eraser')
 			  AND l.oid <> r.oid AND pg_has_role(l.oid, r.oid, 'USAGE')
 			HAVING count(*) > 0`},
 		{"T-R7 due_receipts returns only (person_id, workspace_id)", `
@@ -170,6 +179,18 @@ func personalCatalogueGaps(ctx context.Context, q rowQuerier, rt string) []strin
 			    AND has_column_privilege('spool_realm_contacts_purger', 'personal.contacts', a.attname, 'SELECT')
 			        <> (a.attname IN ('person_id', 'deleted_at', 'deleted_by', 'google_resource'))) g
 			HAVING count(*) > 0`},
+		{"spool_realm_workspace_eraser reads and writes the workspace columns only", `
+			SELECT string_agg(x, ', ' ORDER BY x COLLATE "C") FROM (
+			  SELECT format('%s %s.%s', p, c.relname, a.attname) x
+			  FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped,
+			       unnest(ARRAY['SELECT', 'INSERT', 'UPDATE']) p
+			  WHERE c.relnamespace = 'personal'::regnamespace AND c.relkind = 'r'
+			    AND has_column_privilege('spool_realm_workspace_eraser', c.oid, a.attnum, p)
+			  UNION ALL
+			  SELECT 'DELETE ' || c.relname FROM pg_class c WHERE c.relnamespace = 'personal'::regnamespace AND c.relkind = 'r'
+			    AND has_table_privilege('spool_realm_workspace_eraser', c.oid, 'DELETE')) g
+			HAVING string_agg(x, ', ' ORDER BY x COLLATE "C") IS DISTINCT FROM
+			  'DELETE hours_receipts, DELETE note_links, DELETE receipt_due, SELECT hours_receipts.workspace_id, SELECT note_links.workspace_id, SELECT notes.ask_workspace_id, SELECT profile.primary_workspace_id, SELECT receipt_due.workspace_id, UPDATE notes.added_by_agent, UPDATE notes.ask_msg_id, UPDATE notes.ask_workspace_id, UPDATE profile.primary_workspace_id'`},
 	}
 	var gaps []string
 	for _, c := range checks {
@@ -232,7 +253,7 @@ func TestRLSPersonalCatalogue(t *testing.T) {
 			`GRANT USAGE ON SCHEMA personal TO spool_search_reader`}},
 		{"a note column on hours_receipts", "8.2's list", []string{`ALTER TABLE personal.hours_receipts ADD COLUMN note text`}},
 		{"a display_name column on profile", "7.3's", []string{`ALTER TABLE personal.profile ADD COLUMN display_name text`}},
-		{"a second deleter of hours_receipts", "the only function deleting", []string{
+		{"a second deleter of hours_receipts", "the only functions deleting", []string{
 			`CREATE FUNCTION public.planted_delete() RETURNS void LANGUAGE sql AS 'DELETE FROM personal.hours_receipts'`}},
 		{"the sweeper may log in", "NOLOGIN", []string{`ALTER ROLE spool_realm_sweeper LOGIN`}},
 		{"the sweeper reads profile", "T-R7 spool_realm_sweeper holds no grant", []string{
@@ -247,6 +268,11 @@ func TestRLSPersonalCatalogue(t *testing.T) {
 			`REVOKE DELETE ON personal.contact_photos FROM ` + rtID}},
 		{"an operator_scope policy on contact_photos", "policies are exactly", []string{
 			`CREATE POLICY operator_scope ON personal.contact_photos USING (current_setting('app.rls_scope', true) = 'operator')`}},
+		{"the workspace eraser reads note text", "the workspace columns only", []string{
+			`GRANT SELECT (body) ON personal.notes TO spool_realm_workspace_eraser`}},
+		{"the eraser's policy is for everyone", "TO spool_realm_workspace_eraser alone", []string{
+			`ALTER POLICY realm_workspace_eraser ON personal.notes TO PUBLIC`}},
+		{"the workspace eraser may log in", "NOLOGIN", []string{`ALTER ROLE spool_realm_workspace_eraser LOGIN`}},
 		{"the purger may log in", "NOLOGIN", []string{`ALTER ROLE spool_realm_contacts_purger LOGIN`}},
 	}
 	for _, p := range plants {

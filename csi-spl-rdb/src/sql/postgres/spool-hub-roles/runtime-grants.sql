@@ -76,6 +76,11 @@ GRANT EXECUTE ON FUNCTION personal.purge_deleted_contacts(timestamptz) TO :"runt
 -- spec 154 v1.3 (rdb 0265): a contact's picture, the person's own to read,
 -- replace and delete; the purge door's DELETE of a contact cascades to it.
 GRANT SELECT, INSERT, UPDATE, DELETE ON personal.contact_photos TO :"runtime_role";
+-- spec 203 row B3 (rdb 0430): the workspace delete's two realm doors, counts
+-- and the cleanup of what names the deleted workspace. Owned by NOLOGIN
+-- spool_realm_workspace_eraser, of which the runtime login is no member;
+-- both refuse outside the operator scope.
+GRANT EXECUTE ON FUNCTION personal.workspace_ref_counts(text), personal.erase_workspace_refs(text) TO :"runtime_role";
 
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO :"runtime_role";
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO :"runtime_role";

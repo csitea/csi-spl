@@ -78,7 +78,7 @@ o=$(verdict '{"role":"hub","superuser":false,"bypassrls":false,"migration_0014":
 [[ "$o" == "rc=4 FAIL"* ]] && pass "8. personal tables alone do not stand in for the tenant tables (exit 4)" || fail "8. no tenant tables: $o"
 sql8=$(SNIPPET=spl_db_rls_sql in_orc 2>&1)
 grep -q "'personal_tables'" <<<"$sql8" && grep -q "owner of personal." <<<"$sql8" && pass "8. SQL reads the personal tables and their owners" || fail "8. SQL lacks personal"
-grep -q "p.proname IN ('due_receipts', 'delete_my_receipts', 'purge_deleted_contacts')" <<<"$sql8" && pass "8. SQL allow-lists the three realm definers by exact name" || fail "8. SQL lacks the realm allow-list"
+grep -q "p.proname IN ('due_receipts', 'delete_my_receipts', 'purge_deleted_contacts', 'workspace_ref_counts', 'erase_workspace_refs')" <<<"$sql8" && pass "8. SQL allow-lists the five realm definers by exact name" || fail "8. SQL lacks the realm allow-list"
 
 # --- 4. SQL -------------------------------------------------------------------------
 sql=$(SNIPPET=spl_db_rls_sql in_orc 2>&1)
@@ -227,6 +227,20 @@ EOF
   su_sql <<<"SET ROLE spool_realm_contacts_purger; CREATE FUNCTION personal.purge_all_contacts() RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 0';"
   o=$(live)
   [[ "$o" == "rc=5 "*"FAIL"*"SECURITY DEFINER personal.purge_all_contacts (runs as spool_realm_contacts_purger)"* ]] && pass "9. CONTROL: an unlisted definer of the purger is liftable, exit 5, named" || fail "9. unlisted purger definer: $o"
+  # 10. spec 203 (rdb 0430, SPL-9508): the workspace delete's two realm doors, owned by a fourth NOLOGIN realm role
+  su_sql <<'EOF'
+DROP FUNCTION personal.purge_all_contacts();
+CREATE ROLE spool_realm_workspace_eraser NOLOGIN NOBYPASSRLS;
+GRANT USAGE, CREATE ON SCHEMA personal TO spool_realm_workspace_eraser;
+SET ROLE spool_realm_workspace_eraser;
+CREATE FUNCTION personal.workspace_ref_counts(p_tenant text) RETURNS bigint LANGUAGE sql SECURITY DEFINER AS 'SELECT 0::bigint';
+CREATE FUNCTION personal.erase_workspace_refs(p_tenant text) RETURNS bigint LANGUAGE sql SECURITY DEFINER AS 'SELECT 0::bigint';
+EOF
+  o=$(live)
+  [[ "$o" == "rc=0 "*"liftable=0"* ]] && pass "10. the workspace delete's two realm doors are allow-listed: exit 0" || fail "10. workspace delete doors: $o"
+  su_sql <<<"SET ROLE spool_realm_workspace_eraser; CREATE FUNCTION personal.erase_all_refs() RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 0';"
+  o=$(live)
+  [[ "$o" == "rc=5 "*"SECURITY DEFINER personal.erase_all_refs (runs as spool_realm_workspace_eraser)"* ]] && pass "10. CONTROL: an unlisted definer of the workspace eraser is liftable, exit 5, named" || fail "10. unlisted eraser definer: $o"
 else
   echo "SKIP: 7. no cached $IMG image or no psql: real-Postgres leg not run"
 fi

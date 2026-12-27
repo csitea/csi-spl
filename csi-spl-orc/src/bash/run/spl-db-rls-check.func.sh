@@ -20,7 +20,10 @@
 # @description personal.due_receipts and personal.delete_my_receipts (rdb 0168,
 # @description owned by NOLOGIN NOBYPASSRLS spool_realm_sweeper / _eraser), and
 # @description spec 154's personal.purge_deleted_contacts (rdb 0226, owned by
-# @description NOLOGIN NOBYPASSRLS spool_realm_contacts_purger), and
+# @description NOLOGIN NOBYPASSRLS spool_realm_contacts_purger), and spec 203's
+# @description personal.workspace_ref_counts and personal.erase_workspace_refs (rdb 0430,
+# @description SPL-9508, operator-scope only, owned by NOLOGIN NOBYPASSRLS
+# @description spool_realm_workspace_eraser), and
 # @description <current_schema>.spool_doc_asset_held (rdb 0307, SPL-6180, tenant-pinned,
 # @description a boolean only, owned by NOLOGIN NOBYPASSRLS spool_doc_asset_reader), and
 # @description <current_schema>.spool_workspace_table_counts (rdb 0414, SPL-8979, operator-scope
@@ -87,7 +90,7 @@ SELECT json_build_object(
         FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
        WHERE p.prosecdef AND n.nspname NOT IN ('pg_catalog', 'information_schema')
          AND NOT (n.nspname = current_schema() AND p.proname IN ('spool_search_candidates', 'spool_doc_asset_held', 'spool_workspace_table_counts'))
-         AND NOT (n.nspname = 'personal' AND p.proname IN ('due_receipts', 'delete_my_receipts', 'purge_deleted_contacts'))
+         AND NOT (n.nspname = 'personal' AND p.proname IN ('due_receipts', 'delete_my_receipts', 'purge_deleted_contacts', 'workspace_ref_counts', 'erase_workspace_refs'))
          AND has_function_privilege(current_user, p.oid, 'EXECUTE')) l),
   'tables', (SELECT json_object_agg(c.relname, json_build_array(c.relrowsecurity, c.relforcerowsecurity) ORDER BY c.relname)
                FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace

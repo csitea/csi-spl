@@ -129,3 +129,19 @@ a handed-out key is redacted, a dead seat's dir is swept);
 `internal/hubclient/vendor_key_lease_test.go` (a `spool send` body with the
 key reaches no file of the spool root; a dead key socket refuses the send);
 `cmd/spool/key_desk_test.go` (off by default).
+
+## 6. Taking a workspace off a box
+
+`cd csi-spl-orc && ENV=<dev|prd> TENANT_ID=<W> ./run -a
+do_spl_box_workspace_teardown` (spec
+[203](../../specs/203-workspace-full-delete/spec.md) 2.8) is the reverse of
+`do_spl_box_workspace_setup` and `do_spl_fleet_ws_host`, on the box it runs on.
+The dry run prints the root commands; `DRY_RUN=0` also needs
+`CONFIRM_TENANT_ID=<W>`. It removes `<W>`'s enrolment or hosted home with its
+OS user, stops `<W>`'s sidecars and removes `<state root>/desk/<W>` in every
+desk root of `ENV`, then checks that nothing is left (exit 3 names a
+leftover). It refuses a box claimed by another workspace, an OS user whose
+home is not `<W>`'s, a home that also holds `<W>`'s state of the other
+environment, and always `t1`, `csitea`, `system` and the apex workspace. The
+hub rows and pins stay: the full deletion removes them.
+Test: `csi-spl-orc/src/bash/tests/spl-box-workspace-teardown.tst.sh`.

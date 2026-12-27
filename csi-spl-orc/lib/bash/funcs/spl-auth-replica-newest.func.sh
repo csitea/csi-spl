@@ -178,12 +178,21 @@ _arn_locked() {
 
 # _arn_hub_newer <dir> <user>: 0 when the hub holds a newer sign-in of
 # another account than the login here, one the replicator may switch to
-# (_arn_switch): it then fetches at this tick, not after every_min, so a
-# sign-in on another box spreads within one tick.
+# (_arn_switch), or a renewal of the same account that ends later than the
+# login here (SPL-9719: a renewal revokes the old login at once, so every
+# trusted box takes it at its next tick, not after every_min): it then
+# fetches at this tick, so a sign-in or a renewal on another box spreads
+# within one tick.
 _arn_hub_newer() {
-  local r
+  local r hl hexp exp
   r="$(spl_auth_replica_spool recipients --kind claude 2>/dev/null)" || return 1
   r="$(grep -m 1 '^{' <<<"$r")"
-  [[ "$(_arn_switch "$1" "$2" "$r" 1 2>/dev/null)" == 1 ]] || return 1
-  echo "auth-replicator: the hub holds a newer sign-in of another account ($(jq -r '.account_label' <<<"$r")): fetching at this tick"
+  if [[ "$(_arn_switch "$1" "$2" "$r" 1 2>/dev/null)" == 1 ]]; then
+    echo "auth-replicator: the hub holds a newer sign-in of another account ($(jq -r '.account_label' <<<"$r")): fetching at this tick"; return 0
+  fi
+  hl="$(jq -r '.account_label // empty' <<<"$r" 2>/dev/null)"
+  hexp="$(jq -r '.expires_at // empty' <<<"$r" | xargs -r -I{} date -u -d {} +%s 2>/dev/null)"
+  read -r _ exp _ < <(spl_auth_replica_cred "$2" stat 2>/dev/null)
+  [[ "$hexp" =~ ^[0-9]+$ && "$exp" =~ ^[0-9]+$ && "$hl" == "$(spl_auth_replica_cred "$2" acct 2>/dev/null)" ]] && ((hexp > exp / 1000 + 60)) || return 1
+  echo "auth-replicator: the hub holds a renewal of $hl that ends later ($(date -u -d "@$hexp" +%FT%TZ)) than the login here: fetching at this tick"
 }

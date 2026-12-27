@@ -87,13 +87,13 @@ fi
 case "$op" in
   enroll) echo '{"state":"unchanged"}' ;;
   recipients) jq -cn --arg e "$(iso "$(cat "$HUB/exp")")" --arg p "$(cat "$HUB/publisher")" \
-    '{kind:"claude", recipients:[{box:"x", recipient:"age1x"}], unenrolled:[], sealed_to:["age1x"], expires_at:$e, account_label:"acct-0a1b2c3d", published_by:$p, signin_gen:1}' ;;
+    '{kind:"claude", recipients:[{box:"x", recipient:"age1x"}], unenrolled:[], sealed_to:["age1x"], expires_at:$e, account_label:"acct-a24a7f55", published_by:$p, signin_gen:1}' ;;
   publish) [[ "$exp" -gt "$(cat "$HUB/exp")" ]] || { echo "spool: hub refused: not_newer" >&2; exit 1; }
     rm -rf "$HUB/blob"; cp -a "$dir" "$HUB/blob"; echo "$exp" >"$HUB/exp"; echo "$HUB_AS" >"$HUB/publisher"
     echo '{"kind":"claude","state":"published","sealed_to":["age1x"],"published_at":"2026-12-27T10:00:00Z","signin_gen":1}' ;;
   fetch) [[ "$(cat "$HUB/publisher")" != "$HUB_AS" ]] || { echo "spool: hub refused: own_copy" >&2; exit 1; }
     cp -a "$HUB/blob/." "$dir/"
-    jq -cn --arg e "$(iso "$(cat "$HUB/exp")")" '{kind:"claude", account_label:"acct-0a1b2c3d", expires_at:$e, published_at:"2026-12-27T00:00:00Z", signin_gen:1}' ;;
+    jq -cn --arg e "$(iso "$(cat "$HUB/exp")")" '{kind:"claude", account_label:"acct-a24a7f55", expires_at:$e, published_at:"2026-12-27T00:00:00Z", signin_gen:1}' ;;
 esac
 H
 chmod +x "$T/hub"
@@ -212,6 +212,34 @@ r8="$(cat "$HUB/publisher")"
 fresh 10; o8b="$(STANDIN_CNF="$T/hidden.yaml" standin deb SPL_PRIVATE_CNF="$T/none.yaml")"
 [[ "$r8" == deb && "$o8" == *"stand-in 1 of the order"* && "$(cat "$HUB/publisher")" == src && ! -s "$T/spent" ]] \
   && pass "8 a box-hidden placeholder in the order maps to its desk; no overlay = not in the order" || fail "8 $o8 | $o8b"
+
+# 9 the hub does not answer and the login ends within blocker_lead_min (75):
+# the first box of the order sends ONE blocker, the others none
+cat >"$T/send" <<'S'
+#!/usr/bin/env bash
+echo "$*" >>"$T/sent"
+S
+chmod +x "$T/send"
+fresh 50; rm -f "$T/sent"
+o9="$(HUB_DOWN=1 standin sat AUTH_REPLICA_SEND="$T/send")"; HUB_DOWN=1 standin sat AUTH_REPLICA_SEND="$T/send" >/dev/null
+HUB_DOWN=1 standin deb AUTH_REPLICA_SEND="$T/send" >/dev/null
+fresh 100; HUB_DOWN=1 standin sat AUTH_REPLICA_SEND="$T/send" >/dev/null
+[[ "$(wc -l <"$T/sent" 2>/dev/null)" == 1 ]] && grep -q -- "--kind blocker .*BLOCKED BY the hub not answering.*claude /login" "$T/sent" \
+  && pass "9 hub down, 50 min left: one blocker from the first box with the human step; none twice, none from the next box, none at 100 min" || fail "9 $(cat "$T/sent" 2>/dev/null) | $o9"
+
+# 10 the gap: after a renewal every trusted box fetches at its next tick, not
+# after every_min. deb's login ends in 50 min (outside expiry_lead_min), its
+# last fetch was 5 min ago; the hub holds a renewal that ends 8 h later.
+# RED control STANDIN_RED=nogap: the hub-newer check of master (another
+# account only) leaves deb on the old, revoked login until every_min.
+fresh 50; ne=$(((NOW + 8 * 3600) * 1000))
+jq -c --argjson e "$ne" '.claudeAiOauth.expiresAt = $e | .claudeAiOauth.refreshToken = "rt-1"' "$HUB/blob/.claude/.credentials.json" >"$T/b.json"
+cat "$T/b.json" >"$HUB/blob/.claude/.credentials.json"; echo "$ne" >"$HUB/exp"
+echo $((NOW - 300)) >"$T/deb/st/replicator.last"
+sn='do_spl_auth_replicator'; [[ "${STANDIN_RED:-}" == nogap ]] && sn='_arn_hub_newer() { return 1; }; do_spl_auth_replicator'
+o10="$(box deb "$sn" DRY_RUN=0)"
+[[ "$o10" == *"holds a renewal of acct-a24a7f55 that ends later"* ]] && (($(jq -r .claudeAiOauth.expiresAt "$T/deb/.claude/.credentials.json") == ne)) && notoken deb \
+  && pass "10 the hub holds a later renewal: the next tick fetches it inside every_min, without the token" || fail "10 $(tr '\n' ' ' <<<"$o10")"
 
 # dry run: a plan, no lease, no fetch
 fresh 10; : >"$T/hub.log"

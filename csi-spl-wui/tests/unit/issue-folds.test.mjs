@@ -13,6 +13,7 @@ import * as vue from 'vue'
 
 const WUI = join(dirname(fileURLToPath(import.meta.url)), '../..')
 const KEY = 'spool.issue-dialog-collapsed'
+const PHONE_KEY = 'spool.issue-phone-collapsed'
 const store = new Map()
 let invalid = {}
 Object.assign(globalThis, {
@@ -26,6 +27,7 @@ const js = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ES
 const { useIssueFolds } = await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`)
 
 const stored = () => JSON.parse(store.get(KEY) || 'null')
+const storedPhone = () => JSON.parse(store.get(PHONE_KEY) || 'null')
 const NONE = { desc: false, fields: false, actions: false }
 beforeEach(() => { store.clear(); invalid = {} })
 
@@ -45,7 +47,7 @@ describe('useIssueFolds', () => {
       assert.deepEqual(useIssueFolds(() => true).folded.value, NONE, bad)
     }
   })
-  it('nothing is collapsed where the controls are not (a phone, a new issue), whatever is stored', () => {
+  it('nothing is collapsed where the controls are not (a new issue), whatever is stored', () => {
     store.set(KEY, JSON.stringify({ desc: true, fields: true, actions: true }))
     const on = vue.ref(false)
     const f = useIssueFolds(() => on.value)
@@ -99,5 +101,56 @@ describe('useIssueFolds', () => {
     await phone.show('files')
     assert.equal(phone.filesFolded.value, false)
     assert.equal(stored(), null)
+  })
+  it('SPL-9794: a phone folds the description and the fields from its rows, both open at first, a new page reads the choice', () => {
+    const f = useIssueFolds(() => true, () => true)
+    assert.deepEqual(f.phoneFolded?.value, { desc: false, fields: false })
+    f.toggle('desc')
+    f.toggle('fields')
+    assert.deepEqual(f.phoneFolded.value, { desc: true, fields: true })
+    assert.deepEqual(storedPhone(), { desc: true, fields: true })
+    assert.deepEqual(useIssueFolds(() => true, () => true).phoneFolded.value, { desc: true, fields: true }, 'a new page reads it')
+    f.toggle('desc')
+    assert.deepEqual(storedPhone(), { desc: false, fields: true })
+  })
+  it('SPL-9794: a phone and a computer keep their own choice; the phone never folds the computer way', () => {
+    store.set(KEY, JSON.stringify({ desc: true, fields: true, actions: true }))
+    const phone = useIssueFolds(() => true, () => true)
+    assert.deepEqual(phone.phoneFolded.value, { desc: false, fields: false }, 'a computer\'s choice does not fold a phone')
+    assert.deepEqual(phone.folded.value, NONE, 'the computer layout is off on a phone')
+    assert.equal(phone.full.value, false)
+    phone.toggle('fields')
+    assert.deepEqual(stored(), { desc: true, fields: true, actions: true }, 'the computer\'s choice is as it was')
+    const desk = useIssueFolds(() => true, () => false)
+    assert.deepEqual(desk.phoneFolded.value, { desc: false, fields: false }, 'a phone\'s choice does not fold a computer')
+    assert.deepEqual(desk.folded.value, { desc: true, fields: true, actions: true })
+  })
+  it('SPL-9794: the screen turned across 820 px: each width shows its own choice, live', () => {
+    store.set(PHONE_KEY, JSON.stringify({ desc: true, fields: false }))
+    const narrow = vue.ref(true)
+    const f = useIssueFolds(() => true, () => narrow.value)
+    assert.deepEqual(f.phoneFolded.value, { desc: true, fields: false })
+    narrow.value = false
+    assert.deepEqual(f.phoneFolded.value, { desc: false, fields: false })
+    assert.deepEqual(f.folded.value, NONE)
+    narrow.value = true
+    assert.equal(f.phoneFolded.value.desc, true)
+  })
+  it('SPL-9794: nothing folds on a phone for a new issue', () => {
+    store.set(PHONE_KEY, JSON.stringify({ desc: true, fields: true }))
+    assert.deepEqual(useIssueFolds(() => false, () => true).phoneFolded.value, { desc: false, fields: false })
+  })
+  it('SPL-9794: on a phone a refused value keeps its part open and focused; a failed save opens the description', async () => {
+    let focused = 0
+    invalid = { 'issues-part-fields': { focus: () => { focused += 1 } } }
+    const f = useIssueFolds(() => true, () => true)
+    f.toggle('fields')
+    assert.equal(f.phoneFolded.value.fields, false)
+    assert.equal(focused, 1)
+    assert.equal(storedPhone(), null)
+    f.toggle('desc')
+    assert.equal(await f.showOnFail(async () => false)('text'), false)
+    assert.equal(f.phoneFolded.value.desc, false)
+    assert.equal(storedPhone().desc, true, 'the stored choice stays')
   })
 })

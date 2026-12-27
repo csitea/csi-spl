@@ -81,8 +81,29 @@ Refined the same morning (binding where it differs from the first request):
   (`spool.issue-dialog-collapsed`), all open by default. A part is hidden,
   not removed, so an edit stays; a part with a refused value does not
   collapse, a description save that fails opens it again, and any other error
-  shows above the discussion. A phone and a new issue have no control. Test:
+  shows above the discussion. A new issue has no control, and a phone has
+  none in its top bar (its rows: SPL-9794). Test:
   `tests/e2e/issue-dialog-collapse.test.mjs`.
+- **A phone folds the description and the fields (SPL-9794)**, owner HUM-10
+  (t1 4e487bde, msg 136a81ae): "on mobile, the description collapsible the
+  same way it is on the desktop ... place the controls for collapsing in a
+  different place, in a way which is the best practice for this type of UI on
+  mobile. Have the same collapsible buttons for the attributes". At 820 px
+  and below an open issue has two heading rows, **Description** (where its
+  label stood) and **Properties** (over the fields): each row is the button
+  (`IssueFoldRow.vue`), 44 px high, the name at its start, the triangle at
+  its end (up while open, down while folded), `aria-expanded` and
+  `aria-controls`. A tap folds the part to its row, a second tap opens it;
+  nothing is added to the top bar. The title never folds on a phone, only
+  the description under it, and the subtasks stay. SPL-9230's rules hold: a
+  part is hidden, not removed (an edit stays), a part with a refused value
+  stays open with its field focused, a description save that fails opens it
+  again. The phone's choice is kept in this browser apart from the
+  computer's (`spool.issue-phone-collapsed`; on a computer `desc` also folds
+  the title and the subtasks, so one stored value would mean two layouts);
+  both open at first, and a screen turned past 820 px shows that width's own
+  choice. A new issue has no row. Test: `tests/e2e/issue-phone-folds.test.mjs`
+  at 390 and 360 px, right to left included; `tests/unit/issue-folds.test.mjs`.
 - **The dialog's Attachments section (SPL-9233)**, owner HUM-10 (t1 c7702f57,
   msg 6a2e8d6c): "we need to add a collapsable section for new section for
   issues the attachments". Between the subtasks and the discussion

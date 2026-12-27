@@ -275,6 +275,7 @@ in the same front matter, both texts the share row uses (spec 090 §23):
   (🚀 ✅ 💡 📊 ...); then a closing line such as `Read the full post:`. No
   link (the row adds it last), no claim the post does not make, plain
   English.
+- **Open-source and order closing** (owner csitea `95a2a719`): every new post ends with a closing paragraph stating that Spool Hub is open source (GNU AGPL v3, `github.com/csitea/csi-spl`) and that customers can buy a hosted private workspace (`https://spool-hub.ai/checkout/private-workspace`).
 
 A published `en` post without either is refused twice: by
 `do_spl_blog_check` (4.4, before the push) and by `sync-blog.mjs` (the

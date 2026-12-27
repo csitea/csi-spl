@@ -1225,8 +1225,8 @@ html.pane-dragging * {
   .topic:not(.operator-pane) > header { padding: 0 1mm 4px; }
   .topic-head__bar { display: flex; align-items: center; flex: 0 0 100%; min-width: 0; border-radius: var(--radius-sm); background: var(--color-accent); }
   /* SPL-9727 (owner HUM-10, t1 96cccb6b msgs 91cd73f6, 857fabc0: "actually make it clear that this is a
-     button"): the 44 px target stays square and see-through; its glyph is the round button, the stripe's
-     two colours turned around, turned back while pressed. The ring is drawn on the stripe, so it has the
+     button"): the 44 px target stays square and see-through; its glyph is the round button, the bar's
+     two colours turned around, turned back while pressed. The ring is drawn on the bar, so it has the
      text's colour. forced-color-adjust: an svg keeps its own colours there by default */
   .topic-head__bar > .mobile-back.icon-btn { --focus-ring: var(--color-on-accent); --focus-offset: -3px; border-color: transparent; border-radius: 0; background: none; }
   .topic-head__bar > .mobile-back:focus-visible { border-radius: 50%; }

@@ -37,10 +37,10 @@
 //     not opened by it; the title still opens on its own tap; dir=rtl mirrors
 //   B (360 px, each of the 7 themes), P (320 and 820 px, light and dark; the
 //     wait pane) both panes, a title of 1 and of 2 lines (SPL-9727, msgs
-//     91cd73f6, 857fabc0): Back is a filled round button, the stripe's colours
+//     91cd73f6, 857fabc0): Back is a filled round button, the bar's colours
 //     turned around, 3:1 or more on both its edges; pressed and
 //     keyboard-focused it is drawn differently; each corner of its 44 px takes
-//     the tap; the stripe is no higher than the title or 44 px; the same
+//     the tap; the bar is no higher than the title or 44 px; the same
 //     button in the wait pane; forced colours keep its edge and its arrow
 //   F (390, 1440 px) from the first painted title nothing in the header moves while
 //     its lazy parts mount
@@ -542,11 +542,11 @@ async function buttonThemes(tag, p, name, themes) {
     const pic = (state) => (['light', 'dark'].includes(theme) ? () => shot(p, `button-${name}-${theme}-${state}`) : undefined)
     await pic('rest')?.()
     barHolds(`${tag} ${theme}`, s)
-    ok(`${tag} ${theme}: the arrow on the button and the button on the stripe are 3:1 or more`, c.disc !== c.bar && ratio(c.arrow, c.disc) >= 3 && ratio(c.edge, c.bar) >= 3, c)
+    ok(`${tag} ${theme}: the arrow on the button and the button on the bar are 3:1 or more`, c.disc !== c.bar && ratio(c.arrow, c.disc) >= 3 && ratio(c.edge, c.bar) >= 3, c)
     const d = await pressed(p, pic('pressed'))
     ok(`${tag} ${theme}: pressed, it is drawn differently, its edge and arrow still 3:1`, d.on && d.paint.disc !== c.disc && d.paint.arrow !== c.arrow && d.disc.w < s.disc.w - 1 && ratio(d.paint.arrow, d.paint.disc) >= 3 && ratio(d.paint.edge, d.paint.bar) >= 3, { on: d.on, rest: c, pressed: d.paint, w: [s.disc.w, d.disc.w] })
     const f = await focusRing(p, pic('focus'))
-    ok(`${tag} ${theme}: keyboard focus draws a ring on the stripe, inside the target, 3:1`, f.on && f.style === 'solid' && f.w >= 2 && f.off + f.w <= 0 && ratio(f.color, c.bar) >= 3, { f, bar: c.bar })
+    ok(`${tag} ${theme}: keyboard focus draws a ring on the bar, inside the target, 3:1`, f.on && f.style === 'solid' && f.w >= 2 && f.off + f.w <= 0 && ratio(f.color, c.bar) >= 3, { f, bar: c.bar })
   }
 }
 /** Which of the target's corners and middle a tap reaches Back at. */
@@ -561,7 +561,7 @@ async function forcedColours(tag, p) {
   await frames(p, 3)
   const s = await read(p)
   const on = await p.evaluate(() => matchMedia('(forced-colors: active)').matches)
-  ok(`${tag} forced colours: the button's edge stands on the stripe and the arrow on the button, 3:1 or more`, on && ratio(s.paint.edge, s.paint.bar) >= 3 && ratio(s.paint.arrow, s.paint.disc) >= 3, { on, c: s.paint })
+  ok(`${tag} forced colours: the button's edge stands on the bar and the arrow on the button, 3:1 or more`, on && ratio(s.paint.edge, s.paint.bar) >= 3 && ratio(s.paint.arrow, s.paint.disc) >= 3, { on, c: s.paint })
   const d = await pressed(p)
   ok(`${tag} forced colours: pressed, it is smaller`, d.on && d.disc.w < s.disc.w - 1, [s.disc.w, d.disc.w])
   await cdp.send('Emulation.setEmulatedMedia', { features: [] })
@@ -576,7 +576,7 @@ async function backButton(width) {
     await frames(p, 3)
     const tag = `B ${width} ${name} ${lines}-line title`
     const s = await read(p)
-    ok(`${tag}: the stripe is as high as the title or Back's 44 px, no higher; the title has the rest of it`, (await titleFacts(p)).lines === lines && near(s.bar.h, Math.max(44, s.title.h)) && near(s.title.w, s.bar.w - 44) && s.noScroll, { bar: s.bar, title: s.title })
+    ok(`${tag}: the bar is as high as the title or Back's 44 px, no higher; the title has the rest of it`, (await titleFacts(p)).lines === lines && near(s.bar.h, Math.max(44, s.title.h)) && near(s.title.w, s.bar.w - 44) && s.noScroll, { bar: s.bar, title: s.title })
     const hits = await reached(p)
     ok(`${tag}: every corner of the 44 px and its middle take the tap`, hits.every(Boolean), hits)
     if (lines === 2) await buttonThemes(tag, p, `${width}-${name.split(' ')[0]}`, width === 360 ? THEMES : ['light', 'dark'])
@@ -601,7 +601,7 @@ async function waitButton() {
     return { bar: getComputedStyle(bar).backgroundColor, disc: s.backgroundColor, arrow: s.color, round: s.borderTopLeftRadius, w: d.getBoundingClientRect().width, barH: bar.getBoundingClientRect().height }
   })
   await shot(p, 'button-wait')
-  ok('B 360 wait pane: the same round button on the stripe', c && c.arrow === c.bar && c.disc !== c.bar && ratio(c.arrow, c.disc) >= 3 && c.round === '50%' && c.w >= 30 && near(c.barH, 44), c)
+  ok('B 360 wait pane: the same round button on the bar', c && c.arrow === c.bar && c.disc !== c.bar && ratio(c.arrow, c.disc) >= 3 && c.round === '50%' && c.w >= 30 && near(c.barH, 44), c)
   for (const r of held) await r.continue().catch(() => {})
   await p.done()
 }

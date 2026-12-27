@@ -65,7 +65,8 @@ for f in pyproject.toml poetry.lock poetry.toml README.md \
   delivery_graph/__init__.py delivery_graph/state.py delivery_graph/graph.py \
   delivery_graph/risk.py delivery_graph/runners.py delivery_graph/export_dot.py \
   delivery_graph/delivery_flow.dot delivery_graph/adhoc_flow.dot \
-  delivery_graph/protocol.py \
+  delivery_graph/protocol.py delivery_graph/checkpointer.py \
+  tests/test_checkpointer.py tests/checkpoint_worker.py \
   delivery_graph/workflow_md.py tests/test_graph_transitions.py \
   tests/test_export_dot.py tests/test_workflow_md.py tests/test_units.py \
   tests/conftest.py; do
@@ -118,6 +119,7 @@ check_make() {  # <make file>
   done
   grep -q -- '--cov-branch' "$f" && grep -q -- '--cov-fail-under=100' "$f" \
     && grep -q 'ruff check' "$f" && grep -q 'ruff format --check' "$f" \
+    && grep -q 'delivery-graph-test-pg.sh start' "$f" \
     && grep -q 'mypy delivery_graph' "$f" && grep -q 'dot -Tsvg' "$f" \
     && grep -q 'python -m delivery_graph.workflow_md' "$f"
 }
@@ -135,6 +137,7 @@ check_wf() {  # <workflow file>
   grep -q 'apt-get install -y graphviz' <<<"$block" \
     && grep -q 'poetry install --no-root --no-interaction' <<<"$block" \
     && grep -q -- '--cov-fail-under=100' <<<"$block" \
+    && grep -q 'delivery-graph-test-pg.sh' <<<"$block" \
     && grep -q 'python -m delivery_graph.export_dot' <<<"$block" \
     && grep -qF 'git -C "$GITHUB_WORKSPACE" diff --exit-code -- csi-spl-orc/lib/python/delivery-graph/delivery_graph/delivery_flow.dot' <<<"$block" \
     && grep -q 'dot -Tsvg' <<<"$block" \

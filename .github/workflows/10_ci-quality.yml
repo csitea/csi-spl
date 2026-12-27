@@ -1826,6 +1826,7 @@ jobs:
         run: |
           cargo fmt --check && cargo clippy --locked --offline -- -D warnings && cargo build --release --locked --offline
           python3 parity/json-parity.py ../../bash/features/spawn-agents/scripts/spool-agent-hook.sh "$CARGO_TARGET_DIR/x86_64-unknown-linux-musl/release/spl-agent-hook"
+          python3 parity/plan-parity.py ../../bash/features/spawn-agents/scripts/spool-agent-hook.sh "$CARGO_TARGET_DIR/x86_64-unknown-linux-musl/release/spl-agent-hook"
 
   # ===========================================================================
   # The CNF suite (016 T005): the conf-validator exit-code contract

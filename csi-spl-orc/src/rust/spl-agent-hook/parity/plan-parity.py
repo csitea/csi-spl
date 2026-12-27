@@ -1,0 +1,83 @@
+"""plan-parity.py <hook.sh> <binary>: `plan <event>` against what the hook itself writes"""
+
+import concurrent.futures, json, os, subprocess, sys, tempfile
+
+HOOK, BIN, NOW, jobs = sys.argv[1], sys.argv[2], 1798400000, []
+BASE = {"SPOOL_AGENT_ID": "c-900", "SPOOL_BOX_ID": "box.x", "HOOK_NOW": str(NOW)}
+BASE |= {"HOOK_PID": "77", "PATH": os.environ["PATH"], "HOOK_ERR_FALLBACK": "TOP/err"}
+
+
+def tree(top):
+    names = [os.path.join(at, n) for at, _, ns in os.walk(top) for n in ns]
+    return {p: (open(p, newline="").read(), os.stat(p).st_mtime_ns) for p in names}
+
+
+def run(event, want, pay="{}", kind="grok", files=(), mode=0o755, **env):
+    """want: the plan's last line. The files it names must end as the hook leaves them."""
+    with tempfile.TemporaryDirectory() as top:
+        env = {**BASE, "SPOOL_ROOT": top, "SPOOL_HARNESS": kind, **env}
+        env = {k: v.replace("TOP", top) for k, v in env.items() if v}
+        for name, text in {"c-900/lifetime/handoff.kick": "", **dict(files)}.items():
+            os.makedirs(os.path.dirname(f"{top}/{name}"), exist_ok=True)
+            open(f"{top}/{name}", "w").write(text)
+            os.utime(f"{top}/{name}", (NOW, NOW))  # a fresh kick: no detached start
+        os.chmod(top + "/c-900", mode)
+        before = tree(top)
+        opt = {"input": pay.encode(), "env": env, "stdout": -1}
+        plan = subprocess.run([BIN, "plan", event], **opt)
+        wrote = tree(top) != before
+        hook = subprocess.run(["bash", HOOK, event], **opt, stderr=-3)
+        after = tree(top)
+        os.chmod(top + "/c-900", 0o755)
+    end = {p: t for p, (t, _) in before.items()}
+    lines = [json.loads(x) for x in plan.stdout.splitlines()] or [["empty"]]
+    for how, path, text in (x for x in lines if len(x) == 3):
+        end[path] = (end.get(path, "") if how == "a" else "") + text
+    beat = [f"{top}/c-900/{n}" for n in FILES] if len(lines) > 1 else []
+    beat = after if lines == [["nothing"]] else beat
+    got = {p: t for p, (t, _) in after.items()}
+    diff = [(end.get(p), got.get(p)) for p in beat if end.get(p) != got.get(p)]
+    ok = lines[-1][-1] == want and plan.returncode == hook.returncode == 0
+    why = (event, kind, pay[:60], want, lines, wrote, diff)
+    return ok and not wrote and not diff, why
+
+
+def case(*a, **k):
+    jobs.append((a, k))
+
+
+FILES = ("heartbeat.log", "hook.err")
+REST, ODD = "all but heartbeat.log", "a broken or deep JSON"
+FULL = '{"session_id": "s\\u00e9\\ud83d", "tool_name": "B\\"ash", "cwd": "/"}'
+OLD = '{"calls": [{"sig": "a"}], "v": 1, "x": 1.50, "session": "old", "state": "idle"}'
+HELD = [("peer/c-900/held", "m1 x\n\n \x1f m2\n"), ("c-900/heartbeat.log", "a\n" * 99)]
+LOG = "a full heartbeat.log, or one this user may not write"
+for event in "SessionStart UserPromptSubmit PreToolUse Stop".split():
+    for kind in ("claude", "vibe", "grok", "qwen", "agy", ""):
+        stop = event == "Stop" and kind in ("claude", "vibe")
+        want = "this harness's event" if stop or kind == "agy" else REST
+        for hb in ("", OLD, OLD.replace("1,", "true,"), OLD.replace("1,", "2,"), "[]"):
+            old = [*HELD, ("c-900/heartbeat.json", hb)] if hb else []
+            case(event, want, FULL, kind, old)
+    for pay in ("", " ", "[]", '{"session_id": "", "tool_name": null}'):
+        case(event, REST, pay, files=[("c-900/heartbeat.json", OLD)])
+    for pay in ("{", "nope", '{"a":' * 2000, '{"a":' + "[" * 994 + "]" * 994 + "}"):
+        case(event, ODD, pay)
+    case(event, REST, '{"session_id":' + "[" * 298 + "]" * 298 + "}")
+    case(event, LOG, files=[("c-900/heartbeat.log", "a\n" * 4000)])
+    case(event, LOG if os.getuid() else REST, mode=0o555)
+    case(event, "nothing", SPOOL_AGENT_ID="")
+    case(event, "no agent dir", SPOOL_ROOT="TOP/none")
+    for t in ("0", "951782399", "951782400", "1709251199", "4102444800"):
+        case(event, REST, HOOK_NOW=t)
+for event in ("PostToolUse", "StopFailure", "Nope"):
+    case(event, "this event")
+case("UserPromptSubmit", "the transcript", '{"transcript_path": "/x"}', "claude")
+case("PreToolUse", REST, '{"tool_name": 7}')
+with concurrent.futures.ThreadPoolExecutor(4) as pool:
+    done = list(pool.map(lambda j: run(*j[0], **j[1]), jobs))
+bad = [why for ok, why in done if not ok]
+print(
+    *(f"{x!r:.900}" for x in bad[:9]), f"{len(done)} cases, {len(bad)} differ", sep="\n"
+)
+sys.exit(bool(bad))

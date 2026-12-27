@@ -1,13 +1,17 @@
 //! spl-agent-hook: the Python body of `spool-agent-hook.sh` as one native
 //! process, built in parts (SPL-9602). No hook calls it yet.
 //! `json`: each stdin line -> the hook's `dumps(loads(line))` or `error`, for
-//! the parity test; any other call is rc 64.
+//! the parity test; `plan <event>`: plan.rs; any other call is rc 64.
 #![forbid(unsafe_code)]
 mod json;
+mod plan;
 
 use std::io::{BufRead, Write};
 
 fn main() -> std::io::Result<()> {
+    if let (Some("plan"), Some(event)) = (std::env::args().nth(1).as_deref(), std::env::args().nth(2)) {
+        return plan::plan(&event);
+    }
     if std::env::args().nth(1).as_deref() != Some("json") {
         std::process::exit(64);
     }

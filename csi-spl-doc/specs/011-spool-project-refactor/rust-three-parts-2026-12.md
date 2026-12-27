@@ -238,10 +238,15 @@ Read: for the watchdog the two languages differ by under 2 CPU-s per 10 min per 
 
 The crate is `csi-spl-orc/src/rust/spl-agent-hook`. No hook calls it yet: every box runs the Python version. It is built in pieces because one push holds at most 200 counted lines:
 
-1. The crate, its CI step and the JSON strings (`spl-agent-hook json`), tested against the hook's own `loads` / `dumps` (`parity/json-parity.py`). Then the JSON numbers, arrays and objects: at most 995 open at once, the limit of CPython 3.11 from the hook's `loads`; deeper is an error, never a crash.
-2. `plan <event>`: prints what the event would write and writes nothing. Heartbeat, Stop and transcript, inbox and `.hook-seen`, held jobs, the paused-topic notice, the main-checkout and git guards.
-3. The acting side: locks, atomic writes, the ledger, the detached starts, `hook.err`.
-4. The switch in the Bash header, off by default, with the shadow compare.
+1. **On master** (1a `12e311da25`, 1b `b877772573`): the crate, its CI step and the JSON (`spl-agent-hook json`), tested against the hook's own `loads` / `dumps` (`parity/json-parity.py`): strings, then numbers, arrays and objects, at most 995 open at once.
+2. `plan <event>`: prints what the event would write and writes nothing. Payload on stdin, one JSON array per line on stdout, rc 0: `["w", path, text]` replaces a file, `["a", path, text]` appends to it, `["nothing"]` is an event that writes no file, `["python", what]` is what Python still decides. `parity/plan-parity.py` runs `plan`, then the hook, in a throwaway spool root and compares.
+   - **2a (this change):** the `heartbeat.log` line of SessionStart, UserPromptSubmit, PreToolUse, and Stop outside claude and vibe. The plan always ends with a `python` line; when that is its only line, it gives the reason.
+   - **2b, left:** `heartbeat.json` for the same events. **2c, left:** PostToolUse and StopFailure, the `hook.err` line of a missing agent dir and of a too deep payload, the cut of `heartbeat.log` to 200 lines.
+   - **Then, left:** the claude and vibe Stop and the transcript, inbox and `.hook-seen`, held jobs, the paused-topic notice, the main-checkout and git guards.
+3. Left: the acting side: locks, atomic writes, the ledger, the detached starts, `hook.err`.
+4. Left: the switch in the Bash header, off by default, with the shadow compare.
+
+What the hook does with a payload it cannot read, measured on CPython 3.11.2 (n = 1 per text): an empty one, `nope`, `{} x` and `[1,]` count as `{}`; `{`, `[1`, `"x`, `{"a":1,}` and `"\u12"` end the event with a `SystemError` in `hook.err` that holds a memory address, so no plan can match it; from 995 open arrays (994 pass) it is a `RecursionError`. A broken `heartbeat.json` ends the event the same way. `plan` leaves all but the empty one to Python. **Limit:** an error in a part Python still decides (inbox, guards) ends the event before the heartbeat, and `plan` cannot see it yet.
 
 Two decisions. The wanted version is part of the binary's file name, so the header keeps its `exec` (the same parent pid, no extra process) and a missing or wrong version runs today's `exec python3 -S`. In shadow only `plan` runs, before Python acts, so the Rust side cannot touch the live inbox.
 

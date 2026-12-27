@@ -1,6 +1,11 @@
 # 150 Topic-list controls and discussion priority
 
-Version v2.9 (2026-12-27, SPL-9713): on a phone Back stands in the open
+Version v3.0 (2026-12-27, SPL-9727): on a phone Back in the open
+discussion's title stripe is a filled round button in the stripe's two
+colours turned around (section 3.3; the owner, t1 `96cccb6b`, msgs
+`91cd73f6`, `857fabc0`).
+
+v2.9 (2026-12-27, SPL-9713): on a phone Back stands in the open
 discussion's title stripe, at its left edge, and the pause / Archive row and
 the whole buttons row go away while scrolling (section 3.3; the owner, t1
 `96cccb6b`, msgs `f7fde9cb`, `abcb5e00`). v2.8 is SPL-9596's.
@@ -659,14 +664,33 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
 
     **Back in the title's stripe (SPL-9713, 2026-12-27).** Msg `f7fde9cb`:
     "Looks much better, but now the back button must be in the title stripe on
-    the leftmost side." Back and the title share one fill (`--color-accent`)
-    and one text colour (`--color-on-accent`), with round corners at the
-    stripe's ends only; Back is a `44px` target, vertically centred, the title
+    the leftmost side." Back and the title stand on one fill
+    (`--color-accent`), with round corners at the stripe's ends only; Back is
+    a `44px` target, vertically centred, the title
     right of it (mirrored right to left). Back is the title's sibling, never
     inside it: a tap on Back leaves the discussion and does not open the
     title. This replaces, on the phone, msg `12250a1a` ("the back button
     should be in front of the prio controls on the next row", SPL-9331) and
     the `4mm` between Back and the `prio:` label (msg `6d307d4f`, SPL-9683).
+
+    **Back looks like a button (SPL-9727, 2026-12-27).** Msg `91cd73f6`:
+    "The back button must also be with an alternative color." Msg `857fabc0`:
+    "And we must figure out some kind of way to actually make it clear that
+    this is a button." On the phone, in every pane with the stripe (the two
+    topic panes and `TopicPaneWait.vue`):
+
+    | state | drawn |
+    |---|---|
+    | rest | a filled circle of `34px` in the middle of the `44px` target: the circle `--color-on-accent`, the arrow `--color-accent`, the stripe's two colours turned around |
+    | pressed | the colours turn back: the circle `--color-accent-pressed` with a `2px` edge and the arrow in `--color-on-accent`, and it is a tenth smaller |
+    | keyboard focus | one ring round the circle, inside the target, in `--color-on-accent` (`--focus-ring` is too close to the stripe) |
+    | forced colours | the system's colours, the circle's edge and the arrow drawn |
+
+    The whole `44px` square takes the tap, its corners too. The stripe is no
+    higher and the title no narrower than before. The arrow on the circle and
+    the circle on the stripe are at least 3:1 in every theme (the lowest is
+    light, 3.16, the two colours of the title). The other pages' Back and the
+    desktop are unchanged.
 
     **The buttons row's spacing (SPL-9683).** Msg `977b4350` (2026-12-26):
     "The prio label should be 0.5 cm after the back button. The prio drop box

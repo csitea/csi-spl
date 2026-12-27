@@ -232,6 +232,9 @@ act ROLE_FAILOVER_ROLE=orch >"$T/o" 2>&1; rc=$?
   grep -q ' SWITCH PLAN c-001 (claude) cannot act (stalled pid=101: Select login method.*c-001 -> g-001 in place' "$T/o" &&
   pass "1. dry run: PLAN c-001 -> g-001, nothing moved or started, lease.conf unchanged" || fail "1. rc=$rc spawns=$(spawns) $(cat "$T/o")"
 
+# SPL-9721: the id a switch leaves has its lane row set done (ROTATE_LANE_DONE)
+printf '#!/usr/bin/env bash\necho "$*" >>"%s/lane-done.log"\n' "$T" >"$T/bin/lane-done"; chmod +x "$T/bin/lane-done"
+export ROTATE_LANE_DONE="$T/bin/lane-done"
 # --- 2. stall -> grok in place ------------------------------------------------------------
 world
 act ROLE_FAILOVER_ROLE=orch DRY_RUN=0 >"$T/o" 2>&1; rc=$?
@@ -249,6 +252,7 @@ grep -q '^c-001 g-001 grok [0-9T]*Z-failover-orch [0-9]*$' "$D/role-failover/sea
   pass "2. the seed went to the seat's own prompt; c-002's and c-003's prompts untouched" || fail "2. prompts: $(head -3 "$S/c-002/lifetime/prompt.txt" "$S/g-001/lifetime/prompt.txt")"
 grep -q 'LOAD, every 5 minutes.*under the low mark.*over the high mark' "$S/g-001/lifetime/prompt.txt" &&
   pass "2. SPL-9731: the stand-in orchestrator's seed carries the 5-minute load order, both sides" || fail "2. SPL-9731: no load order in g-001's seed"
+[[ "$(cat "$T/lane-done.log" 2>/dev/null)" == "done --agent c-001" ]] && pass "2. the lane row of c-001, the id the seat left, is set done" || fail "2. lane row: $(cat "$T/lane-done.log" 2>&1)"
 grep -q -- '--to g-001 --kind result .*VENDOR FAILOVER' "$T/send.log" && pass "2. the seat's new id gets the switch note" || fail "2. note: $(cat "$T/send.log" 2>&1)"
 
 # --- 3. the 10-19 overwrite: a start on an id that links to another seat ------------------

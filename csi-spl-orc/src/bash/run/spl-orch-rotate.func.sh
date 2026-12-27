@@ -546,6 +546,7 @@ spl_orch_rotate_close() {
      [[ -z "$(spl_rotate_pids "$ROTATE_SWITCH_FROM")" ]]; then
     spl_rotate_ai retire "$ROTATE_SWITCH_FROM" "$ROTATE_RID" >/dev/null 2>&1 || warn+=" identity-$ROTATE_SWITCH_FROM-kept"
   fi
+  [[ -z "${ROTATE_SWITCH_TO:-}" ]] || spl_rotate_lane_left "$ROTATE_SWITCH_FROM"
   spl_orch_rotate_step CLOSE "$([[ -z "$warn" ]] && echo OK || echo WAIT)" "old window closed; checks:${warn:- one process, lease follows pid $ROTATE_NEW_PID, map -> $ROTATE_NEW_PANE}; inbox rung again: ${rung:-0}"
   spl_lease_log "ROTATE orch $id $ROTATE_RID: pid $ROTATE_OLD_PID -> $ROTATE_NEW_PID"
   spl_orch_rotate_step DONE OK "$id@$ROTATE_BOX is pid $ROTATE_NEW_PID in $ROTATE_NEW_PANE"
@@ -562,6 +563,7 @@ spl_orch_rotate_fail() {
   spl_orch_rotate_unswitch
   reason+="$ROTATE_UNSWITCH_WHY"
   spl_rotate_restore "$LEASE_ORCH" "$ROTATE_OLD_PANE" "$ROTATE_NEW_PANE"
+  spl_rotate_lane_left "${ROTATE_SWITCH_TO:-}"
   # the old window was gone before SPAWN renamed it (SPL-2898 fix E): no
   # alert, no "old session kept"; the S3 restart brings the seat back
   if [[ "$phase" == SPAWN && -n "${ROTATE_OLD_GONE:-}" ]]; then

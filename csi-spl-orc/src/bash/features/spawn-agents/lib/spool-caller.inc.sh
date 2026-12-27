@@ -11,6 +11,17 @@ send_role_seat() {  # ID
   grep -qxE "LEASE_(MASTER|FAILOVER|ORCH)=$1" "$SPOOL_ROOT/dispatch/lease.conf" 2>/dev/null
 }
 
+# A role seat's id the seat has LEFT (SPL-9721): a vendor failover or its end
+# moved the seat to another letter of the same number. 0 only on proof: lease.conf
+# does not name ID, ID has no dir of its own, and another letter's id has one.
+send_role_seat_left() {  # ID
+  local d
+  ! grep -qxE "LEASE_(MASTER|FAILOVER|ORCH)=$1" "$SPOOL_ROOT/dispatch/lease.conf" 2>/dev/null || return 1
+  [ ! -d "$SPOOL_ROOT/$1" ] || [ -L "$SPOOL_ROOT/$1" ] || return 1
+  for d in "$SPOOL_ROOT"/[a-z]"${1#?}"; do [ -d "$d" ] && [ ! -L "$d" ] && return 0; done
+  return 1
+}
+
 # The caller's pids, itself first, up to (not into) the tmux server or pid 1.
 # Builtins only (no cat / awk per pid): every send walks it (SPL-7850).
 send_caller_chain() {  # ROOT PID

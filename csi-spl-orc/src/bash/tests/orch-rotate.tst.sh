@@ -783,6 +783,8 @@ act ROTATE_ROLE_VENDOR=grok ROTATE_LEASE_KINDS="claude grok" >"$T/o" 2>&1
 grep -q " SWITCH PLAN c-001 -> g-001: the grok successor takes its vendor's id" "$T/o" && [[ -d "$S/c-001" && ! -L "$S/c-001" && ! -e "$S/g-001" ]] &&
   pass "17. knob on by default, dry run: plans c-001 -> g-001, moves nothing" || fail "17. dry: $(grep PLAN "$T/o"; ls -l "$S")"
 world; echo 'pick=grok reason=grok is the main' >"$T/mix.out"; touch "$T/touch-agent"
+printf '#!/usr/bin/env bash\necho "$*" >>"%s/lane-done.log"\n' "$T" >"$T/bin/lane-done"; chmod +x "$T/bin/lane-done"
+export ROTATE_LANE_DONE="$T/bin/lane-done"
 act DRY_RUN=0 ROTATE_ROLE_VENDOR=grok ROTATE_LEASE_KINDS="claude grok" ROTATE_ROLE_ID_FOLLOWS_VENDOR=1 >"$T/o" 2>&1; rc=$?; rid="$(ctx ROTATE_RID)"
 [[ $rc -eq 0 && "$(ctx ROTATE_PHASE)" == DONE ]] && grep -q "^spawn grok g-001 " "$T/spawn.log" && grep -qx 'LEASE_ORCH=g-001' "$D/lease.conf" &&
   grep -q " DONE OK g-001@box-desk is pid 2001" "$T/o" &&
@@ -794,15 +796,17 @@ act DRY_RUN=0 ROTATE_ROLE_VENDOR=grok ROTATE_LEASE_KINDS="claude grok" ROTATE_RO
   pass "17. the prd desk dir moved to g-001 (the sidecar announces g-001)" || fail "17. desk: $(ls -l "$T/desk/prd/desk/t1/box-desk/spool")"
 grep -q " SWITCH OK lease.conf LEASE_ORCH=g-001: pid 2001 carries it" "$T/o" && grep -q "send c-001 -> c-001 result orch-rotate-$rid: ACK\|send g-001 -> g-001 result orch-rotate-$rid: ACK" "$T/send.log" &&
   pass "17. lease.conf flips once pid 2001 shows; the ack from either id counts" || fail "17. flip/ack: $(grep SWITCH "$T/o"; cat "$T/send.log")"
+[[ "$(cat "$T/lane-done.log" 2>/dev/null)" == "done --agent c-001" ]] && pass "17. CLOSE sets the lane row of c-001 done (SPL-9721)" || fail "17. lane row: $(cat "$T/lane-done.log" 2>&1)"
 grep -qx "retire c-001 $rid" "$T/ai.log" && grep -qx 'adopt g-001 2001' "$T/ai.log" &&
   pass "17. CLOSE retires the stale agents/c-001.json; the map adopts g-001" || fail "17. identity: $(cat "$T/ai.log")"
 rm -f "$T/touch-agent" "$S/agents/c-001.json"
 export OLD_ID=g-001
-world
+world; : >"$T/lane-done.log"
 act DRY_RUN=0 ROTATE_ROLE_VENDOR=claude ROTATE_ROLE_ID_FOLLOWS_VENDOR=1 >"$T/o" 2>&1; rc=$?
 [[ $rc -eq 0 && "$(ctx ROTATE_PHASE)" == DONE ]] && grep -q "^spawn claude c-001 " "$T/spawn.log" && grep -qx 'LEASE_ORCH=c-001' "$D/lease.conf" &&
   [[ -d "$S/c-001" && ! -L "$S/c-001" && ! -e "$S/g-001" && -f "$S/c-001/inbox/m9.json" ]] &&
   pass "17. g-001 -> c-001: back to claude, the same path reversed; m9 sent to g-001 is in c-001's inbox" || fail "17. back rc=$rc $(cat "$T/o"); $(ls -l "$S")"
+[[ "$(cat "$T/lane-done.log")" == "done --agent g-001" ]] && pass "17. the failover's end sets the stand-in g-001's lane row done (SPL-9721)" || fail "17. stand-in row: $(cat "$T/lane-done.log")"
 # SPL-3980 (a box, 2026-10-27): the seat failed over to g-001, then lease.conf
 # was set back to LEASE_ORCH=c-001 by hand while c-001 (and the prd desk's
 # c-001) still linked to g-001. The rotation read c-001 as it stood: no claude
@@ -825,8 +829,9 @@ grep -qx 'LEASE_ORCH=c-001' "$D/lease.conf" && [[ -d "$S/c-001" && ! -L "$S/c-00
   grep -q 'seat switch back g-001 -> c-001' "$T/o" &&
   pass "17. a failed spawn: the seat switches back, lease.conf never flipped, the old session kept" || fail "17. spawn fail: $(grep -E 'FAIL|SWITCH' "$T/o"; ls -l "$S")"
 rm -f "$T/spawn.mode"
-world; echo 'pick=grok reason=grok is the main' >"$T/mix.out"; echo no >"$T/ack.mode"
+world; echo 'pick=grok reason=grok is the main' >"$T/mix.out"; echo no >"$T/ack.mode"; : >"$T/lane-done.log"
 act DRY_RUN=0 ROTATE_ROLE_VENDOR=grok ROTATE_LEASE_KINDS="claude grok" ROTATE_ROLE_ID_FOLLOWS_VENDOR=1 >"$T/o" 2>&1
+[[ "$(cat "$T/lane-done.log")" == "done --agent g-001" ]] && pass "17. no ack: the row of the g-001 that never took the seat is set done" || fail "17. rollback row: $(cat "$T/lane-done.log")"
 grep -qx 'LEASE_ORCH=c-001' "$D/lease.conf" && [[ -d "$S/c-001" && ! -L "$S/c-001" && -d "$T/proc/1001" ]] &&
   grep -q 'FAIL ACK: no ack within 6s; seat switch back g-001 -> c-001' "$T/o" && [[ "$(cat "$T/ai.c-001")" == 1001 ]] &&
   pass "17. no ack: lease.conf never left c-001 (SPL-1820), the dirs back to c-001, the old claude keeps the role" || fail "17. no-ack: $(grep -E 'FAIL|SWITCH' "$T/o"; cat "$D/lease.conf"; ls -l "$S")"

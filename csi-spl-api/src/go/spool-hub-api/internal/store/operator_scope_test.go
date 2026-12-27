@@ -191,6 +191,7 @@ var operatorCallers = map[string]string{
 	// spec 181 row B9 (SPL-6344): a private workspace's cancel and its 30-day purge.
 	"CancelWorkspace":    "POST /v1/operator/workspaces/{id}/cancel (spec 181 B9, 4.5; operatorAuth, the env SA): writes the operator-only workspace_cancellations row and operator_audit for ONE named private workspace (the URL id), and revokes that workspace's own pins and open join tokens",
 	"PurgeDueWorkspaces": "workspace purge tick (spec 181 B9, Q-12 C, hub goroutine): lists the cancellations of EVERY workspace whose 30 days have passed; no route",
+	"wsDelTx":            "the full delete of ONE named workspace (spec 203 B3, SPL-9508): WorkspaceDeleteInventory, FreezeWorkspace, EraseWorkspace and VerifyWorkspaceDelete, refused for a protected workspace before any read of its rows; it counts and deletes that workspace's rows in every table, and clears what other workspaces' rows say of it; no route yet (row B4 adds operatorAuth ones)",
 	"purgeWorkspace":     "workspace purge tick (spec 181 B9, Q-12 C): DELETE FROM tenants for ONE cancelled workspace past purge_after with no unpaid invoice, its purged_at and its operator_audit row; no route",
 
 	// spec 187 row S1 (SPL-6560, rdb 0331): scheduled tasks; an instance task has no tenant_id, so no tenant scope sees it.

@@ -515,6 +515,7 @@ Measured on `412daa987c`: spec 105's wildcard Application Load Balancer is **not
    - Static hard-coded denylist: `t1`, `csitea`, `system`.
    - Dynamic DB/cnf/env checks: any tenant with `tenants.is_operator = true` (`rdb 0116`), cnf `steps.019-firebase-static-site.wui_default_tenant`, and the hub's `SPOOL_HUB_INSTANCE_ADMIN_WORKSPACE` (`internal/config/config.go:580`, default `t1`).
    - No `FORCE` or override flag exists for this guard.
+   - Any spelling is the same id: the guard compares the trimmed, lower-case id on both sides, so `T1`, ` t1 `, `CSITEA` and ` system ` are refused as protected. An id that is not trimmed and lower case is then refused (store `ErrWorkspaceIDNotCanonical`) before any query, never rewritten and erased (SPL-9508 W2).
 2. **`DRY_RUN=1` by default:** Runs Phase 0 + Phase 1 only, prints a complete per-table and per-store count report (never customer content), and exits `0`.
 3. **Workspace ID typed twice (`CONFIRM_TENANT_ID`):** On `DRY_RUN=0` (both `dev` and `prd`), `CONFIRM_TENANT_ID` must match `TENANT_ID` byte-for-byte. The hub API `POST /v1/operator/workspaces/{id}/delete` independently requires `{"workspace_id": "<WS>", "confirm_workspace_id": "<WS>", "owner_go": "..."}` (`400 workspace_id_mismatch` otherwise).
 4. **Owner message ID on `prd` (`OWNER_GO`):** On `ENV=prd` with `DRY_RUN=0`, `OWNER_GO` must match `^[0-9a-f]{8}(-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$` (same contract as `ENV_ORDER_OVERRIDE` in `check-dev-leads-prd.func.sh:22` and `OWNER_GO` in `spl-private-ws-cancel.func.sh:36`). Recorded in both `workspace_deletion_journal` and `$SPL_VAR_APP_DIR/workspace-delete/journal.jsonl`.
@@ -577,6 +578,7 @@ Phase 5  POSTGRES ATOMIC ERASE + CACHE EVICTION (D2, D4, D5, D8, D10, D11)
    │              (cascades all personal.* notes/items/links/receipts/contacts/profile + auth/identity rows)
    │            - Billing/audit (D8): keep paid private_workspace_invoices / completed payment_checkouts +
    │              minimal workspace_cancellations tombstone if paid billing exists (else delete to 0);
+   │              a kept payment_checkouts row loses the buyer's email, the claim hashes and the sealed key
    │              delete historical operator_audit rows for $1
    │         D. Write workspace_deletion_journal row (counts only, offsite_scrub_due_at = now() + 30 days)
    │            + operator_audit ('delete_workspace')

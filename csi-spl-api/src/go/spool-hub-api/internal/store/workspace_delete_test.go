@@ -287,15 +287,24 @@ func TestWorkspaceDeleteProtected(t *testing.T) {
 			}
 			conf := newTenant(t, s)
 			for call, do := range calls {
-				for _, id := range []string{"t1", "csitea", "system"} {
+				// W2: any spelling of a protected id is that id
+				for _, id := range []string{"t1", "csitea", "system", "T1", " t1 ", "CSITEA", " system "} {
 					if err := do(wsdAct(id)); !errors.Is(err, ErrProtectedWorkspace) {
-						t.Errorf("%s %s: %v, want ErrProtectedWorkspace", call, id, err)
+						t.Errorf("%s %q: %v, want ErrProtectedWorkspace", call, id, err)
 					}
 				}
-				act := wsdAct(conf)
-				act.Protected = []string{conf}
-				if err := do(act); !errors.Is(err, ErrProtectedWorkspace) {
-					t.Errorf("%s of a configured workspace: %v, want ErrProtectedWorkspace", call, err)
+				for _, spell := range [][2]string{{conf, conf}, {conf, " " + strings.ToUpper(conf)}, {strings.ToUpper(conf), conf}} {
+					act := wsdAct(spell[1])
+					act.Protected = []string{spell[0]}
+					if err := do(act); !errors.Is(err, ErrProtectedWorkspace) {
+						t.Errorf("%s of configured %q as %q: %v, want ErrProtectedWorkspace", call, spell[0], spell[1], err)
+					}
+				}
+				// not protected, not canonical: refused before any query, never rewritten
+				for _, id := range []string{" " + conf, conf + " ", strings.ToUpper(conf)} {
+					if err := do(wsdAct(id)); !errors.Is(err, ErrWorkspaceIDNotCanonical) {
+						t.Errorf("%s %q: %v, want ErrWorkspaceIDNotCanonical", call, id, err)
+					}
 				}
 				if err := do(WorkspaceDeleteAct{Tenant: conf}); err == nil || errors.Is(err, ErrProtectedWorkspace) {
 					t.Errorf("%s with no actor: %v, want a refusal", call, err)
@@ -311,6 +320,9 @@ func TestWorkspaceDeleteProtected(t *testing.T) {
 	}
 	if err := wsdAct("ws-op").check("ws-op"); !errors.Is(err, ErrProtectedWorkspace) {
 		t.Errorf("the flagged operator workspace: %v, want ErrProtectedWorkspace", err)
+	}
+	if err := wsdAct("WS-OP").check(" ws-op"); !errors.Is(err, ErrProtectedWorkspace) {
+		t.Errorf("the flagged operator workspace, spelled otherwise: %v, want ErrProtectedWorkspace", err)
 	}
 	if err := wsdAct("ws-other").check("ws-op"); err != nil {
 		t.Errorf("CONTROL: another workspace: %v", err)
@@ -400,6 +412,10 @@ func TestWorkspaceDeletePaidBilling(t *testing.T) {
 			if err := s.(Invoices).MarkInvoicePaid(ctx, p.a, month, invoiceNow); err != nil {
 				t.Fatal(err)
 			}
+			paid := p.seedPaidCheckout(t)
+			if c, err := s.(Payments).GetCheckout(ctx, paid); err != nil || c.Email == "" {
+				t.Fatalf("CONTROL: the paid checkout before the erase: %+v %v, want the buyer's email", c, err)
+			}
 			p.freeze(t)
 			p.erase(t)
 			p.hostRemoved(t)
@@ -408,8 +424,21 @@ func TestWorkspaceDeletePaidBilling(t *testing.T) {
 			if err != nil || v.Status != DeletionVerifiedZero {
 				t.Fatalf("verify: %+v %v, want verified_zero", v, err)
 			}
-			if v.Retained["private_workspace_invoices"] != 1 || v.Retained["workspace_cancellations"] != 1 {
-				t.Errorf("retained %v, want the paid invoice and one tombstone", v.Retained)
+			if v.Retained["private_workspace_invoices"] != 1 || v.Retained["workspace_cancellations"] != 1 ||
+				v.Retained["payment_checkouts"] != 1 {
+				t.Errorf("retained %v, want the paid invoice, the paid checkout and one tombstone", v.Retained)
+			}
+			// W1: D8 keeps the paid checkout, not the buyer's email
+			if c, err := s.(Payments).GetCheckout(ctx, paid); err != nil || c.Email != "" || c.ClaimHash != nil {
+				t.Errorf("the paid checkout after the erase: email %q claim %x %v, want kept with no email", c.Email, c.ClaimHash, err)
+			}
+			if pg, ok := s.(*Postgres); ok {
+				var null bool
+				if err := pg.asOperator(ctx, func(tx pgx.Tx) error {
+					return tx.QueryRow(ctx, `SELECT email IS NULL FROM payment_checkouts WHERE intent_id = $1`, paid).Scan(&null)
+				}); err != nil || !null {
+					t.Errorf("payment_checkouts.email after the erase: NULL=%v %v, want NULL", null, err)
+				}
 			}
 			if _, err := s.(Invoices).Invoice(ctx, p.a, month); err != nil {
 				t.Errorf("the paid invoice: %v", err)
@@ -422,6 +451,34 @@ func TestWorkspaceDeletePaidBilling(t *testing.T) {
 			}
 		})
 	}
+}
+
+// seedPaidCheckout writes a paid checkout of A that carries a buyer's email
+// and a claim hash, straight into the store: HoldCheckout refuses a workspace
+// that exists already.
+func (p *wsdPair) seedPaidCheckout(t *testing.T) string {
+	t.Helper()
+	id, email, claim := uid("pi-wsd-"), uid("buyer-")+"@example.com", make([]byte, 32)
+	switch st := p.s.(type) {
+	case *Postgres:
+		if err := st.asOperator(context.Background(), func(tx pgx.Tx) error {
+			_, err := tx.Exec(context.Background(), `INSERT INTO payment_checkouts (intent_id, tenant_id, provider,
+				amount_cents, currency, status, root_pubkey, paid_at, email, claim_hash)
+				VALUES ($1, $2, 'test', 100, 'EUR', 'paid', $3, $4, $5, $6)`, id, p.a, []byte(pubkey()), p.now, email, claim)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	case *Memory:
+		st.mu.Lock()
+		st.pay.init()
+		st.pay.checkouts[id] = &Checkout{ID: id, TenantID: p.a, Provider: "test", AmountCents: 100, Currency: "EUR",
+			Status: CheckoutPaid, Email: email, RootPubKey: pubkey(), ClaimHash: claim, CreatedAt: p.now, PaidAt: p.now}
+		st.mu.Unlock()
+	default:
+		t.Fatalf("store %T", p.s)
+	}
+	return id
 }
 
 // TestWorkspaceDeletePreservesSibling is red control 1 (W5): workspace B and

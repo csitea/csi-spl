@@ -210,6 +210,11 @@ One file shape, with a `type` field:
   are translation keys (`blog.picture_open`, `_prev`, `_next`, `_actual`,
   `common.close`). Tests: `csi-spl-wui/tests/unit/blog-lightbox.test.mjs`,
   `csi-spl-wui/tests/e2e/blog-lightbox.test.mjs`.
+- **Tables on a phone** (SPL-9796). A number or a word in a table cell is
+  never broken in the middle, in every language and theme. A table wider than
+  the screen scrolls sideways inside its own box; the page itself never does.
+  A long web address in running text still wraps anywhere. Test:
+  `csi-spl-wui/tests/e2e/blog-tables.test.mjs`.
 
 - **Share row** (HUM-10, t1 c15a822c). Under the title of a post, one quiet
   row of icon buttons: Copy link, LinkedIn, Facebook, X, WhatsApp, Telegram,

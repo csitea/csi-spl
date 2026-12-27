@@ -542,8 +542,13 @@ useHead(() => {
 .bpost__zoom { display: block; width: 100%; padding: 0; border: 0; border-radius: var(--radius-md); background: none; color: inherit; font: inherit; cursor: zoom-in; }
 .bpost__zoom:focus-visible { outline: var(--focus-ring-w) solid var(--focus-ring); outline-offset: var(--focus-offset); }
 .bpost__cover { display: block; width: auto; max-width: 100%; height: auto; max-height: 70vh; margin: 0 auto; object-fit: contain; border-radius: var(--radius-md); }
-.bpost__body { line-height: 1.6; overflow-wrap: anywhere; }
+.bpost__body { min-width: 0; line-height: 1.6; overflow-wrap: anywhere; }
 .bpost__body :deep(img) { max-width: 100%; }
+/* SPL-9796: a number or a word in a cell stays whole (the body's `anywhere`
+   is for a long web address in the text); a table wider than the screen
+   scrolls in its own box, the page never sideways (min-width: 0 above: a grid
+   item is else as wide as its widest table) */
+.bpost__body :deep(table) { display: block; max-width: 100%; overflow-x: auto; overflow-wrap: normal; }
 .bpost__gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 0.75rem; margin: 1.5rem 0; }
 .bpost__figure { margin: 0; }
 .bpost__figure img { display: block; width: 100%; height: auto; border-radius: var(--radius-md); }

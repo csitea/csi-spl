@@ -78,6 +78,8 @@
 # monitoring-lanes-default-view (spec 153 3.37, SPL-7079) is new: 9 s, its one
 # runner line on a generated mock bundle (n=1, 2026-12-02), until a refresh
 # measures CI.
+# blog-tables (SPL-9796) is new: 17 s, its one timed run on a generated mock
+# bundle (n=1, 2026-12-27), until a refresh measures CI.
 # blog-lightbox (spec 111 3.3, SPL-7028) is new: 15 s, its one runner line on a
 # generated mock bundle (n=1, 2026-11-30), until a refresh measures CI.
 # monitoring-lanes-queue (spec 153 3.31, SPL-6817) is new: 13 s, its one runner line on a
@@ -302,6 +304,7 @@ tests/e2e/await-reply.test.mjs 65
 tests/e2e/blocker-issue-setting.test.mjs 25
 tests/e2e/blog-lightbox.test.mjs 15
 tests/e2e/blog-share.test.mjs 4
+tests/e2e/blog-tables.test.mjs 17
 tests/e2e/blog.test.mjs 12
 tests/e2e/box-live-snapshot.test.mjs 12
 tests/e2e/box-refresh.test.mjs 13

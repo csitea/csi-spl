@@ -477,6 +477,8 @@ token, anything else, or more than 20 is `400 bad_id` / `400 too_many`.
   next three. A message: title = its topic's title (its own first line when
   that topic's first message is not readable), excerpt = its own first three
   lines. Code-fence marker lines are skipped; a line is cut at 160 chars.
+  Both are plain text: the markdown is removed first and the cut comes after,
+  so no half mark (`**`, `](`) shows (SPL-9574, `internal/plaintext`).
 - Two statements per call whatever the id count
   (`TestNPlus1RoundTripsViewPreviews`).
 - **Revoked rows** (Planned, [spec 195](../../195-message-revoke/spec.md) §4.3):

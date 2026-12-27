@@ -20,6 +20,12 @@ func TestOpeningMatchesTopicOpening(t *testing.T) {
 		{strings.Repeat("a", 101), strings.Repeat("a", 100) + "..."},
 		{"a\u00a0\u2028b\ufeff", "a b"}, // JS \s
 		{"a\u0085b", "a\u0085b"},        // not JS \s
+		// SPL-9574: the markdown goes before the cut
+		{"**" + strings.Repeat("a", 101) + "** b", strings.Repeat("a", 100) + "..."},
+		{strings.Repeat("a", 95) + " [the last post](https://example.com/" + strings.Repeat("p", 80) + ") now", strings.Repeat("a", 95) + " the ..."},
+		{"**a short title** then text", "a short title then text"},
+		{"2 ** 3", "2 ** 3"},
+		{"**" + strings.Repeat("a", 5000), strings.Repeat("a", 100) + "..."},
 	}
 	for _, c := range cases {
 		if got := Opening(c.in); got != c.want {

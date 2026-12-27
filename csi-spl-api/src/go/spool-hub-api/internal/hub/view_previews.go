@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/csitea/csi-spl/spool-hub-api/internal/plaintext"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 )
 
@@ -215,9 +216,10 @@ func (rd idReader) preview(hit viewIDHit, starters, rows map[string]store.Previe
 }
 
 // previewText is body's title (its first non-empty line, at most
-// previewTitleMax runes) and the excerpt of the lines after it.
+// previewTitleMax runes) and the excerpt of the lines after it, as plain
+// text: the markdown goes before the cut (SPL-9574).
 func previewText(body string) (title, excerpt string) {
-	lines := previewLinesOf(body)
+	lines := plaintext.Rows(body)
 	if len(lines) == 0 {
 		return "", ""
 	}
@@ -226,21 +228,7 @@ func previewText(body string) (title, excerpt string) {
 
 // previewExcerpt is the first lines of body itself.
 func previewExcerpt(body string) string {
-	return joinExcerpt(previewLinesOf(body))
-}
-
-// previewLinesOf is body's non-empty lines, trimmed, without code fence
-// markers.
-func previewLinesOf(body string) []string {
-	var out []string
-	for _, l := range strings.Split(body, "\n") {
-		l = strings.TrimSpace(l)
-		if l == "" || strings.HasPrefix(l, "```") {
-			continue
-		}
-		out = append(out, l)
-	}
-	return out
+	return joinExcerpt(plaintext.Rows(body))
 }
 
 func joinExcerpt(lines []string) string {

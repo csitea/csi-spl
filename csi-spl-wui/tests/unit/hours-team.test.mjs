@@ -10,6 +10,7 @@ import {
 import { decideTeamHours, downloadTeamHours, loadTeamHours } from '../../src/utils/hours-team-api.mjs'
 import { mockDecideHours, mockExportHours, mockTeamHours } from '../../src/utils/hours-team-mock.mjs'
 import { HOURS_MOCK_TOPIC } from '../../src/utils/hours-calendar-mock.mjs'
+import { xlsxMinimal } from '../../src/utils/xlsx-min.mjs'
 import { runsInUnitSuite } from './lib/in-suite.mjs'
 
 let failed = 0
@@ -127,6 +128,43 @@ ok('file name: none or a path falls back', hoursDownloadName('', 'f.csv') === 'f
   ok('mock xlsx: the bytes are a zip (PK\\x03\\x04)', xb[0] === 0x50 && xb[1] === 0x4b && xb[2] === 0x03 && xb[3] === 0x04)
   ok('mock xlsx: xl/worksheets/sheet1.xml holds the header row', xs.includes('xl/worksheets/sheet1.xml') && xs.includes('<c r="A1" t="inlineStr"><is><t xml:space="preserve">date</t></is></c>') && xs.includes('<c r="H1" t="inlineStr"><is><t xml:space="preserve">minutes</t></is></c>'))
   ok('mock xlsx: a minutes cell is numeric', /<c r="H2"><v>\d+<\/v><\/c>/.test(xs) && /<c r="I2"><v>[\d.]+<\/v><\/c>/.test(xs), (xs.match(/<row r="2">.*?<\/row>/) || [''])[0].slice(0, 200))
+}
+
+// SPL-9561: xlsxMinimal writes well-formed XML for any text. The zip is
+// stored (method 0), so each entry's bytes are its text: read them back and
+// compare the exact documents; a character XML 1.0 forbids becomes U+FFFD.
+{
+  /** @param {Uint8Array} b @returns {Map<string, string>} */
+  const zipTexts = (b) => {
+    const v = new DataView(b.buffer, b.byteOffset, b.byteLength)
+    const dec = new TextDecoder()
+    const out = new Map()
+    for (let at = 0; v.getUint32(at, true) === 0x04034b50;) {
+      const size = v.getUint32(at + 18, true)
+      const nameLen = v.getUint16(at + 26, true)
+      const start = at + 30 + nameLen + v.getUint16(at + 28, true)
+      out.set(dec.decode(b.subarray(at + 30, at + 30 + nameLen)), dec.decode(b.subarray(start, start + size)))
+      at = start + size
+    }
+    return out
+  }
+  const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+  const ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+  const str = (ref, t) => `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${t}</t></is></c>`
+  const wide = Array.from({ length: 28 }, (_, i) => (i < 26 ? i : `col ${i}`))
+  const files = zipTexts(xlsxMinimal('ho\x01urs\x1f', [
+    ['amp & lt < gt > q "', 'line1\nline2', ' lead', 'trail ', 'Жълт 日本 ✓', '', 7],
+    wide,
+    ['bad\x00\x07\x0b\x1fchar', '\uFFFE\uFFFF', 'lone \uD800 high', 'lone \uDC00 low', 'pair \uD83D\uDE00 ok', 'tab\there cr\rhere'],
+  ]))
+  const row1 = [str('A1', 'amp &amp; lt &lt; gt &gt; q &quot;'), str('B1', 'line1\nline2'), str('C1', ' lead'), str('D1', 'trail '), str('E1', 'Жълт 日本 ✓'), str('F1', ''), '<c r="G1"><v>7</v></c>'].join('')
+  const row2 = wide.map((w, i) => (i < 26 ? `<c r="${String.fromCharCode(65 + i)}2"><v>${w}</v></c>` : str(`A${String.fromCharCode(39 + i)}2`, w))).join('')
+  const row3 = [str('A3', 'bad\uFFFD\uFFFD\uFFFD\uFFFDchar'), str('B3', '\uFFFD\uFFFD'), str('C3', 'lone \uFFFD high'), str('D3', 'lone \uFFFD low'), str('E3', 'pair \uD83D\uDE00 ok'), str('F3', 'tab\there cr\rhere')].join('')
+  const sheet = `${head}<worksheet xmlns="${ns}"><sheetData><row r="1">${row1}</row><row r="2">${row2}</row><row r="3">${row3}</row></sheetData></worksheet>`
+  ok('xlsxMinimal: the five OOXML parts, in order', [...files.keys()].join() === '[Content_Types].xml,_rels/.rels,xl/workbook.xml,xl/_rels/workbook.xml.rels,xl/worksheets/sheet1.xml', [...files.keys()].join())
+  ok('xlsxMinimal: & < > " escaped; line break, edge spaces, non-Latin, empty cell kept; AA/AB past Z', (files.get('xl/worksheets/sheet1.xml') || '').startsWith(`${head}<worksheet xmlns="${ns}"><sheetData><row r="1">${row1}</row><row r="2">${row2}</row>`))
+  ok('xlsxMinimal: a forbidden control character, U+FFFE/U+FFFF and a lone surrogate in a cell are U+FFFD; tab, CR and a pair stay', files.get('xl/worksheets/sheet1.xml') === sheet, JSON.stringify((files.get('xl/worksheets/sheet1.xml') || '').match(/<row r="3">[\s\S]*?<\/row>/)?.[0] || ''))
+  ok('xlsxMinimal: a forbidden control character in the sheet name is U+FFFD', (files.get('xl/workbook.xml') || '').includes('<sheets><sheet name="ho\uFFFDurs\uFFFD" sheetId="1" r:id="rId1"/></sheets>'), JSON.stringify(files.get('xl/workbook.xml')))
 }
 
 // the api module: the mock path and the hub path (a fake fetch)

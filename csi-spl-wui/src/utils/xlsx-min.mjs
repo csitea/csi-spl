@@ -16,15 +16,21 @@ const CRC_TABLE = (() => {
 })()
 
 /** @param {Uint8Array} bytes */
-export function crc32(bytes) {
+function crc32(bytes) {
   let c = 0xffffffff
   for (const b of bytes) c = CRC_TABLE[(c ^ b) & 0xff] ^ (c >>> 8)
   return (c ^ 0xffffffff) >>> 0
 }
 
-/** @param {string} s */
+/**
+ * Characters XML 1.0 forbids: C0 controls but tab, line feed and carriage
+ * return, U+FFFE, U+FFFF and a lone surrogate (UTF-16 code units, no u flag).
+ */
+const XML_FORBIDDEN = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g
+
+/** Escapes text for XML; a forbidden character becomes U+FFFD, as Go's encoding/xml writes it. @param {string} s */
 function esc(s) {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+  return s.replace(XML_FORBIDDEN, '\uFFFD').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }
 
 /** A1-style column letters for a 0-based index. @param {number} i */

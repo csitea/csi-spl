@@ -530,8 +530,10 @@ jobs:
   # run_hub_pg=false and this job is SKIPPED, honestly: wf 20's pg leg then
   # runs its own suite (it reuses only a success), the 3-hourly run reuses
   # no run that skipped a hub job (ci-doc-only.sh --reuse) and runs it, and a
-  # store change stays in the range until this job is green on it. The cost:
-  # classify's hub base stays on the last run where this job was green.
+  # store change stays in the range until this job is green on it. A run
+  # where this job was skipped so and the other hub jobs passed is still
+  # classify's hub base while ci-hub-pg-need.sh says the gate is not needed
+  # (SPL-9525, ci-doc-only.sh --select), so the next docs push skips hub.
   # A schedule, dispatch or pull request always runs it.
   hub-pg:
     name: "hub: Postgres gate, pg coverage floor"

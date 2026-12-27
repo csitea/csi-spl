@@ -181,6 +181,42 @@ want="run_cnf=true run_hub=true run_iac=true run_orc=true run_wui=true"
 printf '%s\n' "60	1234567890abcdef1234567890abcdef12345678	hub: suite	success" >"$T/j4.tsv"
 [[ "$(sel "$s3" "$T/j4.tsv")" == *run_hub=true* ]] && pass "select: an unreadable base -> the part runs" || fail "select: unreadable base skipped"
 
+# SPL-9525: the hub Postgres gate skipped RIGHTLY (no store, auth or rdb path
+# since its last pass, SPL-9085) does not cost the hub its base. p0: the full
+# hub green; h1: a hub change outside the store, its run green with the
+# Postgres job skipped; d2: documents only -> hub skips. A store change in
+# the range, a cancelled hub job, a run with only the skipped Postgres row,
+# or a hub change after the documents -> hub runs.
+PG="hub: Postgres gate, pg coverage floor"
+g reset -q --hard "$s4"; p0=$s4
+hubrows() {  # <run> <sha> <suite conclusion> <pg conclusion>
+  printf '%s\n' "$1	$2	hub: gofmt, go vet, go test, smoke, GCS gate	$3" "$1	$2	hub: live tests	success" "$1	$2	$PG	$4"
+}
+echo c >>"$R/csi-spl-api/main.go"; h1=$(commit hub-not-store)
+echo c >>"$R/csi-spl-doc/x.md";    d2=$(commit doc-only)
+{ hubrows 110 "$h1" success skipped; hubrows 100 "$p0" success success; } >"$T/p1.tsv"
+[[ "$(sel "$d2" "$T/p1.tsv")" == *run_hub=false* ]] && pass "select (SPL-9525): hub green, Postgres rightly skipped, then a doc push -> hub skips" \
+  || fail "select (SPL-9525): a rightly skipped Postgres job cost the hub its base: $(sel "$d2" "$T/p1.tsv")"
+{ hubrows 110 "$h1" cancelled skipped; hubrows 100 "$p0" success success; } >"$T/p2.tsv"
+[[ "$(sel "$d2" "$T/p2.tsv")" == *run_hub=true* ]] && pass "select (SPL-9525): a cancelled hub job beside a skipped Postgres job is no base -> hub runs" \
+  || fail "select (SPL-9525): a cancelled hub job counted as a base: $(sel "$d2" "$T/p2.tsv")"
+{ printf '%s\n' "110	$h1	$PG	skipped"; hubrows 100 "$p0" success success; } >"$T/p3.tsv"
+[[ "$(sel "$d2" "$T/p3.tsv")" == *run_hub=true* ]] && pass "select (SPL-9525): a run whose only hub row is the skipped Postgres job is no base -> hub runs" \
+  || fail "select (SPL-9525): a lone skipped Postgres row counted as a base: $(sel "$d2" "$T/p3.tsv")"
+echo c >>"$R/csi-spl-api/main.go"; h3=$(commit hub-after-docs)
+{ hubrows 120 "$d2" success skipped; hubrows 110 "$h1" success skipped; hubrows 100 "$p0" success success; } >"$T/p4.tsv"
+[[ "$(sel "$h3" "$T/p4.tsv")" == *run_hub=true* ]] && pass "select (SPL-9525): a hub change after two pushes that skipped Postgres -> hub runs" \
+  || fail "select (SPL-9525): a hub change after the skips was skipped: $(sel "$h3" "$T/p4.tsv")"
+g reset -q --hard "$p0"
+put csi-spl-api/src/go/spool-hub-api/internal/store/s.go a; h5=$(commit store-change)
+echo c >>"$R/csi-spl-doc/x.md"; d6=$(commit doc-after-store)
+{ hubrows 130 "$h5" success skipped; hubrows 100 "$p0" success success; } >"$T/p5.tsv"
+[[ "$(sel "$d6" "$T/p5.tsv")" == *run_hub=true* ]] && pass "select (SPL-9525): Postgres skipped with a store change in its range (a wrong skip) -> hub runs" \
+  || fail "select (SPL-9525): a wrongly skipped Postgres job counted as a base: $(sel "$d6" "$T/p5.tsv")"
+[[ "$(cd "$R" && CI_HUB_PG_NEED=/nonexistent bash "$CLS" --select "$d2" "$T/p1.tsv" 2>/dev/null)" == *run_hub=true* ]] \
+  && pass "select (SPL-9525): the Postgres need check fails -> the skip is unproven, hub runs" \
+  || fail "select (SPL-9525): a failed Postgres need check let hub skip"
+
 # --reuse (SPL-6385 A1b): a schedule run on a head whose newest finished
 # all-parts gate was green runs no part; a new head, a red or a cancelled one
 # runs all. A partial green gate (parts skipped) proves nothing and is passed.

@@ -16,6 +16,15 @@
 #     jobs concluded success (a skipped job is not a success). Prints one line
 #     per part, `run_<part>=true|false`; false ONLY when the part is proven
 #     untouched since its own base.
+#     ONE rightly skipped job (SPL-9525): the hub Postgres gate (HPG_JOB),
+#     which classify skips on purpose when no store, auth or rdb path changed
+#     (SPL-9085). A run whose other hub jobs passed and whose Postgres job was
+#     skipped is a hub base ONLY when ci-hub-pg-need.sh --select on the same
+#     list says run_hub_pg=false now, i.e. no such path changed since the
+#     last run where that job really passed: then its skip was right, and so
+#     is skipping it again. Anything else (the gate is needed, the check
+#     fails, a skip by an error or a cancel that left a store change in the
+#     range) keeps the old rule: that run is no hub base.
 #
 #   ci-doc-only.sh --reuse <head-sha> <jobs.tsv>
 #     The scheduled full run (SPL-6385, ci-volume-2026-11-24.md section 3 A1b).
@@ -94,6 +103,10 @@
 set -uo pipefail
 
 PARTS=(cnf hub iac orc wui)
+# The one job that may be skipped on purpose inside a part (SPL-9525), and the
+# script that proves the skip was right; the name is HPG_JOB of that script.
+HPG_JOB="hub: Postgres gate, pg coverage floor"
+HPG_NEED="${CI_HUB_PG_NEED:-$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../../../csi-spl-iac/src/bash/scripts/ci-hub-pg-need.sh}"
 WUI_EXTRA=(
   csi-spl-doc/blog
   csi-spl-doc/specs/027-spool-performance/contracts/perf-budgets.json
@@ -209,8 +222,8 @@ parts() {
 
 # select_parts <head> <jobs.tsv>: run_<part>= per part, each from its own base.
 select_parts() {
-  local head="$1" tsv="$2" p base line run sha name concl
-  local -A has=() bad=() seen=() basesha=()
+  local head="$1" tsv="$2" p base line run sha name concl pg_ok=""
+  local -A has=() bad=() seen=() basesha=() pgskip=()
   local -a order=()
   if [[ -r "$tsv" ]]; then
     while IFS=$'\t' read -r run sha name concl; do
@@ -219,14 +232,20 @@ select_parts() {
       [[ "$name" == *:* ]] || continue
       p=${name%%:*}
       [[ " ${PARTS[*]} " == *" $p "* ]] || continue
-      has[$run.$p]=1
-      [[ "$concl" == success ]] || bad[$run.$p]=1
+      if [[ "$name" == "$HPG_JOB" && "$concl" == skipped ]]; then pgskip[$run]=1; continue; fi
+      if [[ "$concl" == success ]]; then has[$run.$p]=1; else bad[$run.$p]=1; fi
     done <"$tsv"
   fi
   for p in "${PARTS[@]}"; do
     base=""
     for run in "${order[@]}"; do
-      [[ -n "${has[$run.$p]:-}" && -z "${bad[$run.$p]:-}" ]] && { base=${basesha[$run]}; break; }
+      [[ -n "${has[$run.$p]:-}" && -z "${bad[$run.$p]:-}" ]] || continue
+      if [[ "$p" == hub && -n "${pgskip[$run]:-}" ]]; then
+        [[ -n "$pg_ok" ]] || pg_ok=$(bash "$HPG_NEED" --select "$tsv" 2>/dev/null) || pg_ok=error
+        [[ "$pg_ok" == run_hub_pg=false ]] || continue
+        echo "ci-doc-only: hub: run $run skipped '$HPG_JOB' rightly (no store, auth or rdb change since its last pass)" >&2
+      fi
+      base=${basesha[$run]}; break
     done
     if [[ -z "$base" ]]; then
       echo "run_$p=true"; echo "ci-doc-only: $p: no green $p run listed: run it" >&2; continue

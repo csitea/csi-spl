@@ -41,6 +41,11 @@
 #      seat with no pane beside one that has one: nopane, stopped and resumed
 #      as before; no server or 0 panes with live seats: exit 76, nothing
 #      stopped, the lease untouched, said so; no live seat: as before
+#  18. SPL-9360: PROBE_VIA=claude, a scratch tmux server: the claude runs in
+#      its own window renewal-probe@<tag>, closed when it ends; past its time
+#      cap the window is closed and the shell probe runs, said in the report;
+#      that window is no seat (not counted, never stopped); no server = no
+#      claude started, the shell probe runs, the report says why
 #  11. DRY_RUN=1: plans, touches nothing
 #  12. login-check's kick: first sha recorded only; a changed sha starts the
 #      probe with claude; the replicator's own renewal (fetched.sha) or its
@@ -289,6 +294,38 @@ tm kill-server; reset17; out="$(r17)"; rc=$?; blind17 "no server on the socket"
 reset17; lease c-001@box2 20; rm -rf "$T/proc"; out="$(r17)"; rc=$?
 [[ $rc == 0 && "$(calls '^restore c')" == "restore c-701 sid=s-c-701 dry=0|restore c-702 sid=s-c-702 dry=0|" ]] \
   && pass "17 no server and no live seat: the dead seats are resumed as before" || { fail "17 all dead rc=$rc"; echo "$out"; cat "$T/calls"; }
+
+# 18: SPL-9360 the probe claude in ONE named window of the box's tmux server
+# (a scratch one), never detached. The stub claude is found the way the real
+# one is: through the login shell of the HOME the window runs with.
+sk18="$T/tm/s18.sock"; h18="$T/h18"; mkdir -p "$h18/bin"; printf 'SPOOL_TMUX_SOCKET=%s\n' "$sk18" >"$T/box18.env"
+cat >"$h18/bin/claude" <<STUB
+#!/bin/bash
+w=none; [[ -n "\${TMUX_PANE:-}" ]] && w="\$(tmux display-message -p -t "\$TMUX_PANE" '#{window_name}')"
+echo "claude window=\$w" >>"$T/calls18"
+[[ -e "$h18/slow" ]] && exec sleep 30
+echo "PROBE-DONE 0"
+STUB
+chmod +x "$h18/bin/claude"; printf 'PATH="%s/bin:$PATH"\n' "$h18" >"$h18/.profile"
+tm18() { env -u TMUX HOME="$h18" tmux -f /dev/null -S "$sk18" "$@"; }
+trap 'tm kill-server 2>/dev/null; tm18 kill-server 2>/dev/null; rm -rf "$T"' EXIT
+r18() { r17 SPOOL_BOX_ENV="$T/box18.env" HOME="$h18" "$@"; }
+wins18() { tm18 list-windows -a -F '#{window_name}' 2>/dev/null | tr '\n' '|'; }
+tm18 new-session -d -s s18 'exec sleep 600' \; new-window -d 'exec sleep 600'
+reset17; lease c-001@box2 20; rm -f "$T/calls18"; out="$(r18 PROBE_VIA=claude PROBE_CLAUDE_CMD=)"; rc=$?
+[[ $rc == 0 && "$(cat "$T/calls18" 2>/dev/null)" == "claude window=renewal-probe@box1" && "$out" == *"runs in tmux window 'renewal-probe@box1'"*"the probe claude ran it, PROBE-DONE 0"* ]] \
+  && [[ "$(wins18)" != *renewal-probe* && ! -s "$T/calls" ]] \
+  && pass "18 the probe claude runs in its own tmux window 'renewal-probe@box1', which closes when it ends" || { fail "18 window rc=$rc"; echo "$out"; cat "$T/calls18" 2>/dev/null; wins18; }
+reset17; lease c-001@box2 20; rm -f "$T/calls18"; touch "$h18/slow"; out="$(r18 PROBE_VIA=claude PROBE_CLAUDE_CMD= PROBE_CLAUDE_TIMEOUT=1)"; rc=$?; rm -f "$h18/slow"
+[[ $rc == 0 && "$(cat "$T/calls18" 2>/dev/null)" == "claude window=renewal-probe@box1" && "$out" == *"did not finish (exit 124"*"seats=2 ok=2 "* ]] \
+  && [[ "$(wins18)" != *renewal-probe* ]] && grep -q 'did not finish (exit 124' "$T/sends" \
+  && pass "18 a probe claude past its time cap: its window closed, the shell probe ran, the report says why" || { fail "18 cap rc=$rc"; echo "$out"; wins18; }
+tm18 new-window -d -n renewal-probe@box1 'exec sleep 600'; reset17; lease c-001@box2 20; out="$(r18)"; rc=$?
+[[ $rc == 0 && ! -s "$T/calls" && "$out" == *"seats=2 ok=2 "*"stopped=0 "* && "$(wins18)" == *renewal-probe@box1* ]] \
+  && pass "18 the probe's own window is no seat: not counted, never stopped" || { fail "18 own window rc=$rc"; echo "$out"; wins18; }
+tm18 kill-server; reset17; rm -f "$T/calls18"; out="$(r18 PROBE_VIA=claude PROBE_CLAUDE_CMD=)"; rc=$?
+[[ $rc == 76 && ! -e "$T/calls18" && "$out" == *"no claude started: no tmux session on socket $sk18"*"the shell probe runs instead"* ]] && grep -q 'no claude started: no tmux session' "$T/sends" \
+  && pass "18 no tmux server: no claude started, the shell probe ran, the report says why" || { fail "18 no server rc=$rc"; echo "$out"; cat "$T/calls18" 2>/dev/null; }
 
 echo "=== spl-post-renewal-probe${PROBE_RED:+ (RED control $PROBE_RED)}: $fails failure(s) ==="
 ((fails == 0))

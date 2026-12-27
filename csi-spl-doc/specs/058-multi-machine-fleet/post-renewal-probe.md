@@ -57,6 +57,18 @@ restarted and the lease is not touched; every seat to repair reads `left
 alone: the box login probes '<verdict>'`, and the last line carries
 `box_login=<verdict>`.
 
+The probe claude runs in ONE window of the box user's tmux server (the socket
+of the next paragraphs), named `renewal-probe@<tag>`, in its attached session
+(else its first), opened by the restore's own window helper
+(`_ai_restore_window`). There the admins see it, can type into it and stop it
+(C-c: the shell probe runs instead); the window closes when the claude ends,
+and the probe closes it at its time cap (`PROBE_CLAUDE_TIMEOUT` + 30 s). Its
+output and exit code come back through `<probe state>/claude/out`. The window
+carries no agent id: it is no seat, never counted, never stopped. No tmux
+session on that socket, or no window opened: no claude is started, never a
+detached one (owner 2026-12-17, SPL-8335: no agent the admins cannot reach
+through tmux); the shell probe runs and its report says why (SPL-9360).
+
 `PROBE_VIA=claude` runs as the agent user through `sudo -u`, which resets the
 environment, so the command the claude runs names `SPOOL_ROOT`,
 `SPOOL_TMUX_SOCKET`, `LOGIN_STATE_DIR` and `PROBE_STATE_DIR` when they are set. Under `SPOOL_TEST=1`
@@ -159,6 +171,9 @@ probe claude cannot start = the shell probe; the cool-down; held and self;
 a session that cannot resume (`CAUSE=login-reset`, no requester); the dry
 run; the kick; the box login not ok = nothing restarted; dialog words in the
 transcript = ok; the probe claude's env; the tmux socket found without `TMUX`
-or `SPOOL_TMUX_SOCKET`; no pane to read = nothing stopped; no real probe under `SPOOL_TEST`.
+or `SPOOL_TMUX_SOCKET`; no pane to read = nothing stopped; no real probe under `SPOOL_TEST`;
+the probe claude in its own window, closed when it ends or at its time cap,
+not counted as a seat, and no claude at all without a tmux server (also
+`spl-agent-login-check.tst.sh` case 28, the kick's real start).
 Red controls: `PROBE_RED=all`, `PROBE_RED=lease`, `PROBE_RED=nolock`,
 `PROBE_RED=login`.

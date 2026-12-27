@@ -91,6 +91,9 @@
 #      once the tick has closed its lock the started probe gets it at once, and
 #      the tick's output pipe is closed while the probe still runs; red
 #      control: the old start (a background and-list, whose subshell kept both)
+#  28. SPL-9360 the kick's real start through the real ./run, on a scratch
+#      tmux server: the probe claude runs in its own window renewal-probe@box1,
+#      never detached, and the window closes when it ends
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -740,6 +743,32 @@ got="$(kick_real 10)"
   && pass "27. the started probe gets the tick's lock at once, the tick's output is closed" || fail "27. kick ($got; $(cat "$T/kick.out"))"
 got="$(kick_real 2 '_lc_probe_start() { ( cd "$PROJ_PATH" && PROBE_VIA="$1" DRY_RUN=0 setsid nohup ./run -a do_spl_post_renewal_probe >>"$LC_STATE/o" 2>&1 </dev/null 8>&- & ) || true; };')"
 [[ "$got" == "lock=held pipe=held "* ]] && pass "27. red control: the old start held both" || fail "27. red control ($got; $(cat "$T/kick.out"))"
+
+# 28. SPL-9360: the kick's real start, through the real ./run, on a scratch
+# tmux server: the probe claude (a stub, found through the login shell of the
+# HOME the window runs with, as the real one is) runs in the window
+# renewal-probe@box1 of that server, never detached, and the window closes
+sk28="$T/tm/s28.sock"; h28="$T/h28"; mkdir -p "$T/tm" "$h28/bin" "$T/sp28/agents" "$T/st28"
+printf 'SPOOL_TMUX_SOCKET=%s\nSPOOL_BOX_TAG=box1\n' "$sk28" >"$T/box28.env"
+cat >"$h28/bin/claude" <<STUB
+#!/bin/bash
+w=none; [[ -n "\${TMUX_PANE:-}" ]] && w="\$(tmux display-message -p -t "\$TMUX_PANE" '#{window_name}')"
+echo "claude window=\$w" >"$T/c28.tmp"; mv "$T/c28.tmp" "$T/calls28"
+echo "PROBE-DONE 0"
+STUB
+chmod +x "$h28/bin/claude"; printf 'PATH="%s/bin:$PATH"\n' "$h28" >"$h28/.profile"
+tm28() { env -u TMUX HOME="$h28" tmux -f /dev/null -S "$sk28" "$@"; }
+trap 'tm28 kill-server 2>/dev/null; rm -rf "$T"' EXIT
+tm28 new-session -d -s s28 'exec sleep 600'
+SNIPPET='LC_STATE="$T_LC"; _lc_probe_start claude' in_orc IN_ORC_RUN=spl-agent-login-check T_LC="$T/st28/lc" \
+  SPOOL_ROOT="$T/sp28" SPOOL_BOX_ENV="$T/box28.env" SPOOL_BOX_TAG=box1 SPOOL_AGENT_USER="$(id -un)" HOME="$h28" TMUX= TMUX_PANE= \
+  SPOOL_TMUX_SOCKET= LOGIN_STATE_DIR="$T/st28/lc" PROBE_STATE_DIR="$T/st28/probe" LOGIN_COOLDOWN_MIN=10 LOGIN_CRED_CMD=true 2>&1
+wait_event 120 grep -q 'the probe claude ran it\|did not finish\|NOT done\|FATAL' "$T/st28/post-renewal-probe.out"
+got="$(cat "$T/calls28" 2>/dev/null)"
+[ "$got" = "claude window=renewal-probe@box1" ] && grep -q 'the probe claude ran it, PROBE-DONE 0' "$T/st28/post-renewal-probe.out" \
+  && ! tm28 list-windows -a -F '#{window_name}' | grep -q renewal-probe \
+  && pass "28. the kick's probe claude runs in the tmux window renewal-probe@box1, which closes when it ends" \
+  || fail "28. probe window (${got:-no claude ran}; $(tail -n 5 "$T/st28/post-renewal-probe.out" 2>/dev/null))"
 
 echo "spl-agent-login-check: $fails failed"
 exit $(( fails > 0 ))

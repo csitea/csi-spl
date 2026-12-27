@@ -56,8 +56,10 @@
 # @description dies holding it lets the lease go stale: the fleet loop fails
 # @description over as usual.
 # @description PROBE_VIA=claude runs the probe inside ONE plain `claude -p` as
-# @description the agent user (<state>/claude.lock); no PROBE-DONE answer =
-# @description the shell runs it. Report: one line per seat (stdout and
+# @description the agent user (<state>/claude.lock), in its own window
+# @description renewal-probe@<tag> of the box's tmux server, closed when it ends
+# @description (SPL-9360); no tmux server or no window = no claude started (never
+# @description detached); no PROBE-DONE answer = the shell runs it. Report: one line per seat (stdout and
 # @description <state>/probe.log) and one spool note per run to the dispatch
 # @description lease holder. Last line: "post-renewal-probe@<tag>: seats=..
 # @description ok=.. login=.. limit=.. dialog=.. nopane=.. dead=.. gone=..
@@ -126,6 +128,8 @@ _prp_init() {
   [[ -n "${SPOOL_AGENT_USER:-}" ]] || SPOOL_AGENT_USER="$(SPOOL_AGENT_USER=''; _spool_box_env_load; printf '%s' "${SPOOL_AGENT_USER:-}")"
   LC_CRED="${LOGIN_CRED_CMD:-bash $PROJ_PATH/src/bash/scripts/agent-login-cred.sh}"
   LC_NOTE=(); LC_WARN=(); LC_STOPPED=0; LC_RESTORED=0; LC_FAILED=0
+  # the shell run after a claude that did not finish says why in its report
+  [[ -z "${PRP_CLAUDE_WHY:-}" ]] || LC_WARN+=("$PRP_CLAUDE_WHY")
   PRP_LINES=(); PRP_LEASE="none"; PRP_ORCH=""; PRP_TOOK=0; PRP_PREV=""; PRP_GEN=""; PRP_WANT=""; PRP_REMOTE=()
   PRP_LOGIN="unchecked"; PRP_HOLD=""; PRP_PREV_OK=0; PRP_PANES=""
   declare -gA PRP_N=()
@@ -435,8 +439,7 @@ _prp_claude() {
   if [[ -n "${PROBE_CLAUDE_CMD:-}" ]]; then out="$(bash -c "$PROBE_CLAUDE_CMD \"\$1\"" _ "$(_prp_prompt)" 2>&1)"; rc=$?
   else
     [[ "$t" =~ ^[1-9][0-9]*$ ]] || t=900
-    local run=(); [[ "$user" == "$(id -un)" ]] || run=(sudo -n -u "$user" -H)
-    out="$("${run[@]}" bash -lc 'cd "$1" && exec timeout "$2" claude -p --dangerously-skip-permissions "$3"' _ "$PROJ_PATH" "$t" "$(_prp_prompt)" </dev/null 2>&1)"; rc=$?
+    _prp_claude_window "$t" "$user"; out="$PRP_COUT"; rc="$PRP_CRC"
   fi
   exec 7>&-
   if ((rc == 0)) && grep -qE '^PROBE-DONE [0-9]+$' <<<"$out"; then
@@ -445,8 +448,62 @@ _prp_claude() {
     [[ "$ans" != "PROBE-DONE 75" ]] || { echo "post-renewal-probe: NOT done, login-check's tick.lock was held: no seat checked or restarted"; return 75; }
     echo "post-renewal-probe: the probe claude ran it, $ans"; return 0
   fi
-  echo "post-renewal-probe: WARN the probe claude did not finish (exit $rc: $(tail -n 1 <<<"$out" | cut -c1-160)); the shell probe runs instead"
-  PROBE_VIA=shell do_spl_post_renewal_probe
+  local why
+  why="the probe claude did not finish (exit $rc: $(tail -n 1 <<<"$out" | cut -c1-160)); the shell probe runs instead"
+  echo "post-renewal-probe: WARN $why"
+  PRP_CLAUDE_WHY="$why" PROBE_VIA=shell do_spl_post_renewal_probe
+}
+
+# The probe claude in ONE named window of the box's tmux server, as the agent
+# user (owner 2026-12-17, SPL-8335: no agent the admins cannot reach through
+# tmux; SPL-9360): visible, typeable and stoppable there, closed when it ends,
+# opened by the restore's own window helper (_ai_restore_window). Its output
+# and exit code come back through <state>/claude/out. No tmux server, or no
+# window: no claude is started (never detached), PRP_CRC 3 and the reason.
+_prp_claude_window() {  # TIMEOUT USER
+  local sess pane name f="$PRP_STATE/claude/out" end=$((SECONDS + $1 + 30)) owner
+  PRP_COUT=""; PRP_CRC=3
+  # a test opens a window only on its own scratch server, never a live one
+  if [[ "${SPOOL_TEST:-}" == 1 && ( -z "${SPOOL_TMUX_SOCKET:-}" || "$SPOOL_TMUX_SOCKET" == /tmp/tmux-* ) ]]; then
+    PRP_COUT="no claude started: SPOOL_TEST=1 and no scratch tmux socket"; return 0
+  fi
+  sess="$(ai_tmux list-sessions -F $'#{session_attached}\t#{session_name}' 2>/dev/null | sort -rn | awk -F'\t' 'NR == 1 {print $2}')"
+  [[ -n "$sess" ]] || { PRP_COUT="no claude started: no tmux session on socket ${SPOOL_TMUX_SOCKET:-(none resolved)}"; return 0; }
+  if ! { mkdir -p "${f%/*}" && : >"$f"; }; then PRP_COUT="no claude started: cannot write $f"; return 0; fi
+  owner="$(ai_socket_owner "${SPOOL_TMUX_SOCKET:-}")"
+  [[ -z "$owner" || "$owner" == "$(id -un)" ]] || chmod o+w "$f"
+  name="$(spool_decorate renewal-probe)"
+  pane="$(_ai_restore_window "$sess" "$name" "" "$(_prp_window_cmd "$1" "$2" "$f")")"
+  [[ -n "$pane" ]] || { PRP_COUT="no claude started: tmux opened no window '$name' in session '$sess'"; return 0; }
+  echo "post-renewal-probe: the probe claude runs in tmux window '$name' [$pane], session '$sess'"
+  until grep -qE '^PROBE-RC [0-9]+$' "$f"; do
+    # gone: it may have answered and closed since the read above
+    if ! ai_tmux display-message -p -t "$pane" '#{pane_id}' >/dev/null 2>&1; then
+      grep -qE '^PROBE-RC [0-9]+$' "$f" && break
+      PRP_COUT="$(cat "$f")"$'\n'"its window $pane closed before it answered"; return 0
+    fi
+    ((SECONDS < end)) || { ai_tmux kill-window -t "$pane" >/dev/null 2>&1; PRP_COUT="$(cat "$f")"$'\n'"no answer in $1 s: its window $pane closed"; PRP_CRC=124; return 0; }
+    sleep 1
+  done
+  ai_tmux kill-window -t "$pane" >/dev/null 2>&1
+  PRP_CRC="$(grep -E '^PROBE-RC [0-9]+$' "$f" | tail -n 1)"; PRP_CRC="${PRP_CRC#PROBE-RC }"
+  PRP_COUT="$(grep -vE '^PROBE-RC [0-9]+$' "$f")"
+}
+
+# The window's command: the claude as USER (sudo -u when the window runs as
+# another) in the pane's foreground, so C-c there stops it; its output into
+# FILE (a file, not a pipe: a child it leaves behind holds no reader open),
+# shown on the pane when it ends, then its exit code. Single-quoted for
+# whichever shell tmux runs it with.
+_prp_window_cmd() {  # TIMEOUT USER FILE
+  local a q='' s
+  # shellcheck disable=SC2016 # expanded by the window's bash, not here
+  s='run=(); [[ "$(id -un)" == "$1" ]] || run=(sudo -n -u "$1" -H)
+echo "post-renewal probe: claude -p as $1, at most $3 s; C-c stops it and the shell probe runs instead"
+"${run[@]}" bash -lc '"'"'cd "$1" && exec timeout --foreground "$2" claude -p --dangerously-skip-permissions "$3"'"'"' _ "$2" "$3" "$4" >"$5" 2>&1
+rc=$?; cat "$5"; echo "PROBE-RC $rc" >>"$5"'
+  for a in "$s" _ "$2" "$PROJ_PATH" "$1" "$(_prp_prompt)" "$3"; do q+=" '${a//\'/\'\\\'\'}'"; done
+  printf 'bash -c%s' "$q"
 }
 
 # The env a probe claude's shell run needs: sudo -u resets it, so the tmux

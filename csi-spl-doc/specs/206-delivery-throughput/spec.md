@@ -2414,6 +2414,35 @@ be read in one pass, the tick says so in one WARN and reads key by key.
 Gate: `csi-spl-orc/src/bash/tests/topic-status-card-process-count.tst.sh` (on
 `origin/master`'s script 4 of 11 fail: the three counts and the WARN).
 
+## 4j. The browser-test bundle leaves out the blog posts no test opens (SPL-9772)
+
+wf 10's `wui-generate` job builds one mock bundle for the e2e shards, and the
+last job of the run is an e2e shard behind it (5 of 5 green runs read). It
+wrote every public page in every language. Measured on 2026-12-27, master,
+5 green runs on hosted runners, 595 pages each:
+
+| part of the `nuxt generate` step | seconds, 5 runs |
+|---|---|
+| the whole step | 90, 94, 103, 127, 139 |
+| client and server bundles | 40, 42, 49, 62, 65 |
+| nitro builds its prerenderer (fixed, whatever the page count) | 19, 20, 22, 26, 29 |
+| the pages | 27, 28, 29, 35, 39 |
+
+480 of the 595 pages were blog posts, 456 of them in another language: 80 % of
+the summed render time (n = 1 log). The e2e files open posts in five languages.
+
+`WUI_TEST_PAGES=1` (`csi-spl-wui/src/node/test/test-build-pages.mjs`, read by
+`nuxt.config.ts`) keeps every other page and writes a post only in `en`, the
+blog-only languages, `bg`, `fi`, `sv`, and the first other language that has a
+copy. Any other post route boots from `200.html`, so a test that starts to need
+one of those documents fails on it. Set in two places: the `wui-generate` job
+and its pre-push twin (`_ppe_generate`). `nuxt.config.ts` refuses it in a build
+for a real hub, and `ci-build-once.tst.sh` fails when a live build names it.
+
+One tree with 35 posts, before and after: the mock bundle has 835 and 310
+prerendered pages, 85 and 43 MB; only files under `/blog/` are gone. The live
+build (mock off) writes the same 1,546 files outside `_nuxt/`, sorted list equal.
+
 ## 5. Open points for the panel and the owner
 
 1. F2's rc 2 (57 holds a week on one box, a reviewer of the author's vendor)

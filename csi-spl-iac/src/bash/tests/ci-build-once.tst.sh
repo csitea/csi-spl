@@ -10,6 +10,9 @@
 #      and downloads the artifact into csi-spl-wui/.output/public before the
 #      e2e step
 #   3. gate-health still waits on wui-generate
+#   4. the mock bundle is built with WUI_TEST_PAGES=1 (SPL-9772: only the blog
+#      posts the e2e files open), in wf 10 and in the pre-push twin, and no
+#      live build (wf 30, do_deploy_wui, do_wui_build) names it
 #   CONTROLS: a shard that generates again, a shard gated on the generate
 #   job's success, and a budget moved before the upload are each reported.
 #------------------------------------------------------------------------------
@@ -34,6 +37,7 @@ up = [i for i, s in enumerate(gs) if str(s.get("uses", "")).startswith("actions/
       and (s.get("with") or {}).get("name") == "wui-mock-bundle"]
 bud = [i for i, s in enumerate(gs) if "perf-budget.py bundle" in str(s.get("run", ""))]
 if len(gen) != 1: bad.append("wui-generate does not generate exactly once")
+if gen and str((gs[gen[0]].get("env") or {}).get("WUI_TEST_PAGES", "")) != "1": bad.append("the mock bundle writes every blog post (no WUI_TEST_PAGES=1)")
 if len(up) != 1: bad.append("wui-generate does not upload wui-mock-bundle")
 elif (gs[up[0]].get("with") or {}).get("path") != "csi-spl-wui/.output/public": bad.append("upload path is not csi-spl-wui/.output/public")
 if gen and up and up[0] < gen[0]: bad.append("upload before generate")
@@ -66,6 +70,12 @@ p=$(wf10_problems "$f")
 [[ -z "$p" ]] && pass "10: nuxt generate runs once (wui-generate); the 3 shards download the bundle; budget after the upload" \
   || fail "10: $(tr '\n' '|' <<<"$p")"
 
+grep -q 'WUI_TEST_PAGES=1' "$APP_ROOT/csi-spl-iac/src/bash/run/check-pre-push-e2e.func.sh" \
+  && pass "4. the pre-push mock bundle sets WUI_TEST_PAGES=1 too" || fail "4. _ppe_generate does not set WUI_TEST_PAGES=1"
+live=("$W/30_wui-build-deploy.yml" "$APP_ROOT/csi-spl-orc/src/bash/run/deploy-wui.func.sh" "$APP_ROOT/csi-spl-orc/src/bash/run/wui-build.func.sh")
+[[ -f "${live[0]}" && -f "${live[1]}" && -f "${live[2]}" ]] && ! grep -l WUI_TEST_PAGES "${live[@]}" \
+  && pass "4. no live build names WUI_TEST_PAGES" || fail "4. a live build names WUI_TEST_PAGES, or its file moved"
+
 # --- controls ------------------------------------------------------------------
 python3 - "$f" "$T/c1.yml" <<'PY'
 import sys, yaml
@@ -93,6 +103,10 @@ yaml.safe_dump(wf, open(sys.argv[2], "w"), sort_keys=False)
 PY
 [[ -n "$(wf10_problems "$T/c3.yml")" ]] && pass "CONTROL: a budget moved before the upload is reported" \
   || fail "CONTROL: a budget before the upload passed"
+
+sed 's/WUI_TEST_PAGES: "1"/WUI_TEST_PAGES: "0"/' "$f" >"$T/c4.yml"
+[[ "$(wf10_problems "$T/c4.yml")" == *"writes every blog post"* ]] && pass "CONTROL: a mock bundle with every blog post is reported" \
+  || fail "CONTROL: a mock bundle with every blog post passed"
 
 [[ "$fails" -eq 0 ]] && { echo "PASS: all $(basename "$0") assertions"; exit 0; }
 echo "FAIL: $fails assertion(s) in $(basename "$0")"; exit 1

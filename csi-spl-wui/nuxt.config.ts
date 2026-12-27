@@ -22,6 +22,7 @@ import { plainStatics, writeSplitCatalogues } from "./src/node/i18n/split-catalo
 import { writePublicCalendar } from "./src/node/pubcal/public-calendar-data.mjs"
 import { blogExtraLocales } from "./src/node/blog/sync-blog.mjs"
 import { prerenderHeapProbeModule } from "./src/node/heap/prerender-heap-probe.mjs"
+import { testBuildWritesBlog, testPagesOnly } from "./src/node/test/test-build-pages.mjs"
 import { oneEntryCssPlugin } from "./src/node/css/one-entry-css.mjs"
 import {
   addFirstScreenHints, deferDocumentPrefetch, firstScreenChunkGraph, firstScreenFiles, firstScreenPageLayout,
@@ -510,6 +511,15 @@ function helpSlugs(): string[] {
 }
 // a /de/blog document is public too: strip a blog-only prefix like a locale's
 const SEO_CODES = [...LOCALE_CODES, ...BLOG_EXTRA_LOCALES]
+// Every blog page in every language; the test-only mock bundle
+// (WUI_TEST_PAGES=1, SPL-9772) leaves out the posts no e2e file opens.
+function blogRoutes(): string[] {
+  const testOnly = testPagesOnly(process.env, wuiUseMock())
+  const opts = { locales: blogIndex()?.locales || {}, defaultLocale: DEFAULT_LOCALE, blogOnly: BLOG_EXTRA_LOCALES }
+  return blogPages().flatMap((p) => SEO_CODES
+    .filter((code) => !testOnly || testBuildWritesBlog(p, code, opts))
+    .map((code) => (code === DEFAULT_LOCALE ? p : `/${code}${p}`)))
+}
 function publicSeoModule(_: unknown, nuxt: import("@nuxt/schema").Nuxt) {
   nuxt.hook("nitro:init", (nitro) => {
     const failed: string[] = []
@@ -1000,7 +1010,7 @@ export default defineNuxtConfig({
           I18N_LOCALES.map((l) => (l.code === DEFAULT_LOCALE ? p : `/${l.code}${p === "/" ? "" : p}`)),
         ),
         "/channel/general", "/channel/tasks", "/channel/alerts",
-        ...blogPages().flatMap((p) => SEO_CODES.map((code) => (code === DEFAULT_LOCALE ? p : `/${code}${p}`))),
+        ...blogRoutes(),
         // spec 116 T7: the public help pages, default locale only
         "/help", ...helpSlugs().map((s) => `/help/${s}`),
       ],

@@ -289,7 +289,7 @@ _ppe_bundle_key() {
 # a 40-hex window.__BUILD__.commit, else it fails on every tree).
 _ppe_generate() {
   NUXT_PUBLIC_BUILD_COMMIT="$(git rev-parse HEAD 2>/dev/null)" \
-  NUXT_PUBLIC_USE_MOCK=1 NUXT_PUBLIC_DEFAULT_LOCALE=en \
+  NUXT_PUBLIC_USE_MOCK=1 NUXT_PUBLIC_DEFAULT_LOCALE=en WUI_TEST_PAGES=1 \
   NUXT_PUBLIC_REPO_WEB_URL="https://git.example.org/acme/spool" NUXT_PUBLIC_REPO_COMMIT_PATH="/commit/" \
   NUXT_PUBLIC_REPO_CLONE_URL="https://git.example.org/acme/spool" NUXT_PUBLIC_REPO_HELP_PATH="/blob/master/csi-spl-doc/doc/help/" \
     "$(_pp_pnpm)" run generate

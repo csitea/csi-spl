@@ -871,6 +871,9 @@ jobs:
           NUXT_PUBLIC_REPO_COMMIT_PATH: "/commit/"
           NUXT_PUBLIC_REPO_CLONE_URL: "https://git.example.org/acme/spool"
           NUXT_PUBLIC_REPO_HELP_PATH: "/blob/master/csi-spl-doc/doc/help/"
+          # SPL-9772: only the blog posts the e2e files open are written; never
+          # set in a live build (ci-build-once.tst.sh)
+          WUI_TEST_PAGES: "1"
         run: pnpm run generate
 
       - name: Upload the generated bundle for the e2e shards

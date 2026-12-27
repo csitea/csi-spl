@@ -98,6 +98,9 @@ ticked, and **Reverse** to flip the direction.
   With the description and the fields collapsed the discussion fills the whole
   window. Press a control again to bring its part back; this browser remembers
   your choice.
+  On a phone, tap the **Description** or **Properties** heading to fold that
+  part to its heading, and tap it again to open it; the title always stays.
+  The phone remembers its own choice.
 - **Attachments**: an opened issue lists every file from its description and its
   comments in one place, newest first, with who added it and when; a comment's
   file links to that comment. Attach a file there with the paperclip; the control

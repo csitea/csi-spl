@@ -10,12 +10,16 @@
      and the click would land elsewhere.
      HUM-10 (t1 43ebdf0b): a file pasted into the editor, or picked with its
      attach button, is stored (`attach`, the page's) and named in the text as
-     a markdown link; the view shows each named file as a card that opens. -->
+     a markdown link; the view shows each named file as a card that opens.
+     SPL-9794: `fold` (a phone's open issue) turns the label into the
+     heading row that folds the text (IssueFoldRow); folded, the editor stays
+     mounted, so nothing typed is lost, and an error still shows. -->
 <template>
-  <div class="issue-desc" data-test="issues-description" :data-state="editing ? 'edit' : 'view'">
-    <span :id="labelId" class="issue-desc__label">{{ t('issues.field_description') }}</span>
+  <div class="issue-desc" data-test="issues-description" :data-state="editing ? 'edit' : 'view'" :data-folded="fold === 'collapsed' || undefined">
+    <IssueFoldRow v-if="fold" part="desc" class="issue-desc__label" :collapsed="fold === 'collapsed'" :controls="bodyId" :name-id="labelId" @toggle="emit('fold')">{{ t('issues.field_description') }}</IssueFoldRow>
+    <span v-else :id="labelId" class="issue-desc__label">{{ t('issues.field_description') }}</span>
     <!-- SPL-985: @ opens the shared picker; Enter / Tab pick while it is open -->
-    <div v-if="editing" class="mention-anchor">
+    <div v-if="editing" v-show="fold !== 'collapsed'" :id="bodyId" class="mention-anchor">
       <textarea
         ref="area"
         v-model="draft"
@@ -50,6 +54,8 @@
     </div>
     <div
       v-else
+      v-show="fold !== 'collapsed'"
+      :id="bodyId"
       class="issue-desc__view"
       data-test="issues-detail-rendered"
       role="button"
@@ -99,14 +105,17 @@ const props = defineProps<{
   /* stores the files and resolves the markdown that names each; absent (a new
      issue, which has no discussion to carry them yet) = no attach, a plain paste */
   attach?: (files: File[]) => Promise<string[]>
+  /* a phone's open issue: the label is the row that folds the text */
+  fold?: 'open' | 'collapsed'
 }>()
 /* detached: the comments a removed file was taken off, as they are now */
-const emit = defineEmits<{ draft: [value: string], submit: [], detached: [rows: SpoolMessage[]] }>()
+const emit = defineEmits<{ draft: [value: string], submit: [], detached: [rows: SpoolMessage[]], fold: [] }>()
 const { t } = useI18n({ useScope: 'global' })
 /* SPL-976: the "Text fields" submit key saves (and, on a new issue, creates) */
 const { onKeydown: onSubmitKey } = useSubmitKey()
 
 const labelId = useId()
+const bodyId = useId()
 const editing = ref(props.keepOpen === true)
 const draft = ref('')
 const error = ref(false)
@@ -279,7 +288,7 @@ defineExpose({ edit, commit, editing, removeFile })
   gap: 4px;
   min-width: 0;
 }
-.issue-desc__label {
+span.issue-desc__label {
   font-size: 0.8125rem;
   color: var(--color-muted);
 }

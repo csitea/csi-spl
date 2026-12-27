@@ -798,6 +798,8 @@
             :save="saveDescriptionShown"
             :keep-open="creating"
             :attach="creating ? undefined : attachToDescription"
+            :fold="phone && foldsOn ? (phoneFolded.desc ? 'collapsed' : 'open') : undefined"
+            @fold="togglePart('desc')"
             @draft="onDescriptionDraft"
             @submit="onDescriptionSubmit"
             @detached="onFilesDetached"
@@ -809,7 +811,9 @@
              CLE-77806: on a phone it stacks right under the description (owner:
              "the panel stacks below the description"), before the subtasks and
              discussion; on desktop CSS grid puts it in the right column. -->
-        <aside id="issues-part-fields" class="issues-detail-side" data-test="issues-detail-side">
+        <!-- SPL-9794: a phone folds the fields from their own heading row -->
+        <IssueFoldRow v-if="phone && foldsOn" part="fields" controls="issues-part-fields" :collapsed="phoneFolded.fields" @toggle="togglePart">{{ t('sidebar.row_menu.properties') }}</IssueFoldRow>
+        <aside v-show="!phoneFolded.fields" id="issues-part-fields" class="issues-detail-side" data-test="issues-detail-side">
           <div class="issues-panel" data-test="issues-props">
             <!-- Parent (an epic for an issue/feature, the parent for a subtask) -->
             <div v-if="(!isTopKind(form.kind) && form.kind !== 'subtask') || (form.kind === 'subtask' && detail)" class="issues-prow">
@@ -1743,7 +1747,7 @@ function onCardActivate(issue: Issue) {
 watch(bulkOn, (on) => { if (on) restSwipe() })
 /* SPL-9230: the dialog's three collapsible parts; `e` and a save that fails
    open the description's again */
-const { on: foldsOn, folded: partFolded, filesFolded, full: foldFull, toggle: togglePart, show: showPart, showOnFail } = useIssueFolds(() => !phone.value && Boolean(detail.value) && !creating.value && Boolean(form.value?.task_id), () => phone.value)
+const { on: foldsOn, folded: partFolded, phoneFolded, filesFolded, full: foldFull, toggle: togglePart, show: showPart, showOnFail } = useIssueFolds(() => Boolean(detail.value) && !creating.value && (phone.value || Boolean(form.value?.task_id)), () => phone.value)
 const saveDescriptionShown = showOnFail(saveDescription)
 const shownDescEl = computed(() => descEl.value && { edit: async () => { await showPart('desc'); await descEl.value?.edit() } })
 /* the page's keyboard and the click outside a pop-up: composables/useIssueKeys */
@@ -2300,6 +2304,7 @@ select.issues-cell-select.issues-prio { display: inline-block; min-width: 3.25re
 .issues-detail-cols { display: flex; flex-direction: column; gap: 12px; }
 .issues-detail-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .issues-detail-desc { min-height: 6.5rem; }
+.issues-detail-desc[data-folded] { min-height: 0; }
 .issues-detail-create { align-self: flex-start; }
 /* the property panel: one property per row, label | control aligned in a grid.
    Every row uses the same track sizes, so the label edges and the control left

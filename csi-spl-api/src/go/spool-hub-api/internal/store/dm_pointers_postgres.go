@@ -7,22 +7,27 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// dmPointersSQL is ViewDMPointers' read (dm_pointers.go). The pair's rows
-// are a MATERIALIZED candidate set, each side a range of the rdb 0001 index
-// it leads with: messages_to (tenant_id, to_box, to_id) for the person's tag,
-// messages_from (tenant_id, from_box, from_id) for the agent's line. So the
-// read costs the agent's own traffic: without the fence the ORDER BY ..
-// LIMIT tempts the planner into a backward walk of messages_received over
-// the whole tenant, which finds nothing for a pair that never met in a
-// channel (the rows=1 misestimate of view_postgres.go). The agent's boxes are
-// the peer's box, or every pinned box of the tenant when the peer names none;
-// a tag may also be stored to box-wui (a browser channel post). door is the
-// read door (rdb 0028) on the line's channel, off for the door-off rig.
-// The candidates carry only the keys, newest first behind OFFSET 0 (no qual
-// is pushed below it), so the archived probe runs lazily under the LIMIT: it
-// stops at the page instead of probing every line of the pair's history (prd
-// HUM-10/c-002: 2 511 probes, 24k of 29k buffers, for a 20-row page of which
-// 2 184 lines were archived). The page's full rows are joined back by key.
+// dmPointersSQL is ViewDMPointers' read (dm_pointers.go). Each direction of
+// the pair is one arm: the person's lines to the agent (a tag stored to the
+// agent's box, or to box-wui for a browser channel post) and the agent's lines
+// to the person. An arm is a range of rdb 0433's messages_pair_channel
+// (tenant_id, from_id, to_id, received_at) over channel lines outside a loop,
+// read newest first with no fence, so the LIMIT reaches the scan: the
+// archived probe runs per line under it and the arm stops at the page. The
+// read costs the page, not the pair's history (SPL-9749 part 3: prd HUM-10's
+// DM with one agent passed the 5 s view limit when every channel line of the
+// pair was materialized and sorted). An archived line still costs its probe.
+// The arms' pages merge into the page. Each arm leads with an equality on
+// both ids, so the ORDER BY .. LIMIT cannot tempt the planner into the
+// backward walk of messages_received over the whole tenant that once found
+// nothing for a pair that never met (the rows=1 misestimate of
+// view_postgres.go). The agent's boxes are the peer's box, or
+// every pinned box of the tenant when the peer names none. door is the read
+// door (rdb 0028) on the line's channel, off for the door-off rig. The
+// page's full rows are joined back by key.
+// Without 0433 an arm reads the viewer's inbox; no hub serves without it:
+// wf 20_hub-build-deploy.yml's step "Apply DB migrations before rolling"
+// precedes the roll, and a failed migration fails the job before it.
 // Parameters: $1 tenant, $2 now, $3 viewer, $4 agent, $5 agent box ("" =
 // any), $6 box-wui, $7 lobby, $8 limit, then the door's $9 public channels
 // and $10 the reader's created channels.
@@ -32,15 +37,18 @@ func dmPointersSQL(door bool) string {
 	if door {
 		both += " AND (m.channel = ANY($9::text[]) OR m.channel = ANY($10::text[]))"
 	}
-	return `WITH c AS MATERIALIZED (
-			SELECT m.msg_id, m.received_at, m.task_id, m.parent_task_id FROM messages m
-			WHERE m.tenant_id = $1 AND m.to_box = ANY(` + boxes + ` || $6::text) AND m.to_id = $4 AND m.from_id = $3` + both + `
-			UNION ALL
-			SELECT m.msg_id, m.received_at, m.task_id, m.parent_task_id FROM messages m
-			WHERE m.tenant_id = $1 AND m.from_box = ANY(` + boxes + `) AND m.from_id = $4 AND m.to_id = $3` + both + `),
-		p AS MATERIALIZED (
-			SELECT k.msg_id FROM (SELECT c.msg_id, c.received_at, c.task_id, c.parent_task_id FROM c ORDER BY c.received_at DESC, c.msg_id::text DESC OFFSET 0) k
-			WHERE true` + archivedHideSQL("k", "$1", "$7::text") + `
+	arm := func(where string) string {
+		return `(SELECT m.msg_id, m.received_at FROM messages m
+			WHERE m.tenant_id = $1 AND ` + where + both + archivedHideSQL("m", "$1", "$7::text") + `
+			ORDER BY m.received_at DESC, m.msg_id::text DESC
+			LIMIT $8)`
+	}
+	return `WITH p AS MATERIALIZED (
+			SELECT a.msg_id FROM (` +
+		arm(`m.from_id = $3 AND m.to_id = $4 AND m.to_box = ANY(`+boxes+` || $6::text)`) + `
+			UNION ALL ` +
+		arm(`m.from_id = $4 AND m.to_id = $3 AND m.from_box = ANY(`+boxes+`)`) + `) a
+			ORDER BY a.received_at DESC, a.msg_id::text DESC
 			LIMIT $8)
 		SELECT c.msg_id::text, c.received_at, c.env, c.edited_at, c.edited_by,
 			CASE WHEN c.edited_at IS NULL THEN 0 ELSE COALESCE((SELECT MAX(revision)

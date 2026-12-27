@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -36,12 +38,13 @@ type MigrateOption int
 // of every applied file. It then runs the pending files, in filename order,
 // inside ONE transaction that it always rolls back, so a file that does not
 // parse or does not apply on this schema is reported by name. It creates no
-// ledger table and records nothing. Until the rollback, the pending DDL holds
+// ledger table and records nothing. A noTxMarker file is reported pending
+// but not tried (a transaction refuses it). Until the rollback, the pending DDL holds
 // the same table locks that a real run would take.
 const DryRun MigrateOption = 1
 
 // Migrate applies every *.sql file in dir to the database, in filename order,
-// each in its own transaction, recording (filename, sha256) in
+// each in its own transaction (a noTxMarker file outside one), recording (filename, sha256) in
 // spool_schema_migrations. An applied file whose bytes changed is a hard
 // error (forward-only). Re-running is a no-op. The SQL source of truth is
 // csi-spl-rdb/src/sql/postgres/spool-hub/, read at runtime (go:embed cannot
@@ -89,6 +92,8 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, dir string, opts ...Migrat
 		}
 		switch {
 		case a.Skipped:
+		case dryRun && strings.HasPrefix(raw, noTxMarker):
+			// Reported pending, not tried: it cannot run in the dry run's transaction.
 		case dryRun:
 			pending = append(pending, pendingFile{name: a.File, sql: raw})
 		default:
@@ -152,8 +157,41 @@ func checkMigrationPin(ctx context.Context, conn *pgxpool.Conn, ledger bool, pat
 	return a, string(raw), nil
 }
 
-// applyMigration applies one file and records it, in one transaction.
+// noTxMarker opens a file that runs outside a transaction: CREATE INDEX
+// CONCURRENTLY, which a transaction refuses, builds without blocking writes
+// (SPL-9749 part 3). Such a file holds ONE statement (several in one query
+// are one implicit transaction) and needs no tenant scope. A failed
+// concurrent build leaves an INVALID index that IF NOT EXISTS would skip on
+// the next run, so the index the statement names is dropped, when invalid,
+// before the statement and after a failure. Two runners know the marker: this
+// one, and the tests' psql runner
+// csi-spl-orc/src/bash/tests/rdb-migrate-psql.inc.sh.
+const noTxMarker = "-- spool:migrate no-transaction"
+
+// A concurrent build waits for every open writer of its table. noTxTimeout
+// ends the statement of a noTxMarker file, and the drop before it, with an
+// error: the deploy job (workflow 20) is cut at 30 min, so the worst case
+// here (two statements and the clean-up, 10.5 min) fails the migrate step
+// with its reason and leaves the job time to end by itself.
+// noTxCleanupTimeout ends the drop after a failure. Vars for the tests.
+var noTxTimeout, noTxCleanupTimeout = 5 * time.Minute, 30 * time.Second
+
+// applyMigration applies one file and records it, in one transaction, or for
+// a noTxMarker file the statement alone and then the record.
 func applyMigration(ctx context.Context, conn *pgxpool.Conn, scope string, a Applied, sql string) error {
+	if strings.HasPrefix(sql, noTxMarker) {
+		index := noTxIndexName(sql)
+		if err := dropInvalidIndex(ctx, conn, index, noTxTimeout); err != nil {
+			return err
+		}
+		if err := execBounded(ctx, conn, sql, noTxTimeout); err != nil {
+			// Its own context: a cancelled run cleans up too.
+			return errors.Join(fmt.Errorf("apply %s: %w", a.File, err),
+				dropInvalidIndex(context.WithoutCancel(ctx), conn, index, noTxCleanupTimeout))
+		}
+		_, err := conn.Exec(ctx, `INSERT INTO spool_schema_migrations (filename, sha256) VALUES ($1, $2)`, a.File, a.SHA256)
+		return err
+	}
 	return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, scope); err != nil {
 			return err
@@ -164,6 +202,66 @@ func applyMigration(ctx context.Context, conn *pgxpool.Conn, scope string, a App
 		_, err := tx.Exec(ctx, `INSERT INTO spool_schema_migrations (filename, sha256) VALUES ($1, $2)`, a.File, a.SHA256)
 		return err
 	})
+}
+
+// execBounded runs one statement outside a transaction under a
+// statement_timeout, reset afterwards so the pooled connection does not keep
+// it. A cancelled ctx cancels the statement on the server and keeps the
+// connection (pgx would close it), so the caller can still clean up on it.
+func execBounded(ctx context.Context, conn *pgxpool.Conn, sql string, bound time.Duration) (err error) {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// The server ends the statement at bound; octx only covers a dead server.
+	octx, stop := context.WithTimeout(context.WithoutCancel(ctx), bound+10*time.Second)
+	defer stop()
+	if _, err := conn.Exec(octx, fmt.Sprintf(`SET statement_timeout = %d`, bound.Milliseconds())); err != nil {
+		return err
+	}
+	defer func() {
+		_, rerr := conn.Exec(octx, `RESET statement_timeout`)
+		err = errors.Join(err, rerr)
+	}()
+	sent := make(chan struct{})
+	unwatch := context.AfterFunc(ctx, func() {
+		defer close(sent)
+		_ = conn.Conn().PgConn().CancelRequest(octx) // a lost cancel ends at bound
+	})
+	_, err = conn.Exec(octx, sql)
+	if !unwatch() {
+		<-sent // never let a late cancel hit the next statement
+	}
+	return err
+}
+
+// noTxIndexRx reads the index name of a CREATE INDEX CONCURRENTLY statement
+// (quoted or not), noTxCommentRx the comments before and in it.
+var (
+	noTxCommentRx = regexp.MustCompile(`(?s)--[^\n]*|/\*.*?\*/`)
+	noTxIndexRx   = regexp.MustCompile(`(?i)^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+CONCURRENTLY\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"([^"]+)"|([a-z_][a-z0-9_$]*))\s+ON\s`)
+)
+
+// noTxIndexName is the index the file's statement builds, "" for none.
+func noTxIndexName(sql string) string {
+	m := noTxIndexRx.FindStringSubmatch(noTxCommentRx.ReplaceAllString(sql, " "))
+	if m == nil {
+		return ""
+	}
+	return m[1] + strings.ToLower(m[2])
+}
+
+// dropInvalidIndex drops the public schema's index of exactly that name when
+// it is INVALID: what a failed CONCURRENTLY build of it left.
+func dropInvalidIndex(ctx context.Context, conn *pgxpool.Conn, name string, bound time.Duration) error {
+	qctx, stop := context.WithTimeout(ctx, bound)
+	defer stop()
+	var invalid bool
+	if err := conn.QueryRow(qctx, `SELECT EXISTS (SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE NOT i.indisvalid AND n.nspname = 'public' AND c.relname = $1)`, name).Scan(&invalid); err != nil || !invalid {
+		return err
+	}
+	return execBounded(ctx, conn, `DROP INDEX CONCURRENTLY IF EXISTS public.`+pgx.Identifier{name}.Sanitize(), bound)
 }
 
 // pendingFile is one dry-run migration not yet in the ledger.

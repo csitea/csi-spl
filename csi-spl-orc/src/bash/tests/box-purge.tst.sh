@@ -67,24 +67,63 @@ RT_DSN="postgres://spool_rt:rt@127.0.0.1:$PGPORT/spool_hub?sslmode=disable"
 psql_owner() { PGPASSWORD=spool psql -X -q -v ON_ERROR_STOP=1 -At "$OWNER_DSN" "$@"; }
 
 # The real rdb migrations, applied the way `spool migrate` (store.Migrate)
-# applies them: filename (byte) order, each file in its own transaction under
-# the operator RLS scope, recorded with its sha256 in spool_schema_migrations.
-# One psql process, not a `go build` of the whole hub just to reach `migrate`:
-# that cold build was 26 s wall / 210 s cpu on a 16-core PC and most of this
-# file's 129..156 s CI wall (SPL-2460, test round 1 row 12).
+# applies them (rdb-migrate-psql.inc.sh). One psql process, not a `go build`
+# of the whole hub just to reach `migrate`: that cold build was 26 s wall /
+# 210 s cpu on a 16-core PC and most of this file's 129..156 s CI wall
+# (SPL-2460, test round 1 row 12).
 MIG_DIR="$APP_ROOT/csi-spl-rdb/src/sql/postgres/spool-hub"
-{
-  echo "SET client_min_messages = warning;"
-  echo "CREATE TABLE IF NOT EXISTS spool_schema_migrations (filename text PRIMARY KEY, sha256 text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now());"
-  (cd "$MIG_DIR" && LC_ALL=C sha256sum -- *.sql | LC_ALL=C sort -k2) | while read -r sum f; do
-    printf "BEGIN;\nSELECT set_config('app.rls_scope', 'operator', true);\n\\i '%s'\nINSERT INTO spool_schema_migrations (filename, sha256) VALUES ('%s', '%s');\nCOMMIT;\n" \
-      "$MIG_DIR/$f" "$f" "$sum"
-  done
-} >"$T/migrate.sql"
-psql_owner -f "$T/migrate.sql" >/dev/null || { fail "migrate"; exit 1; }
+# shellcheck source=rdb-migrate-psql.inc.sh
+source "$HERE/rdb-migrate-psql.inc.sh"
+rdb_migrate_sql "$MIG_DIR" >"$T/migrate.sql" && psql_owner -f "$T/migrate.sql" >/dev/null || { fail "migrate"; exit 1; }
 mig_files="$(find "$MIG_DIR" -maxdepth 1 -name '*.sql' | wc -l)"
 [[ "$mig_files" -gt 0 && "$(psql_owner -c "SELECT count(*) FROM spool_schema_migrations")" == "$mig_files" ]] \
-  && pass "all $mig_files rdb migrations applied, each in its own transaction" || fail "migrate: $mig_files files, ledger $(psql_owner -c "SELECT count(*) FROM spool_schema_migrations")"
+  && pass "all $mig_files rdb migrations applied and recorded" || fail "migrate: $mig_files files, ledger $(psql_owner -c "SELECT count(*) FROM spool_schema_migrations")"
+
+# The migrations' runner itself, on scratch databases (SPL-9749): a file with
+# the no-transaction marker as the first, a middle and the last migration; a
+# failed build; a second run; a changed file.
+grep -qF "const noTxMarker = \"$RDB_NO_TX_MARKER\"" "$APP_ROOT/csi-spl-api/src/go/spool-hub-api/internal/store/migrate.go" \
+  && pass "the shell runner and store.Migrate know the same marker" || fail "marker: '$RDB_NO_TX_MARKER' is not migrate.go's noTxMarker"
+mdb() { local db="$1"; shift; PGPASSWORD=spool psql -X -q -v ON_ERROR_STOP=1 -At "${OWNER_DSN/spool_hub/$db}" "$@"; }
+mig() { rdb_migrate_sql "$1" >"$T/m.sql" && mdb "$2" -f "$T/m.sql" >"$T/mig.out" 2>&1; } # <dir> <db>
+ledger() { mdb "$1" -c "SELECT coalesce(string_agg(filename || '=' || sha256, ' ' ORDER BY filename), '') FROM spool_schema_migrations"; }
+sums() { (cd "$1" && LC_ALL=C sha256sum -- *.sql) | awk '{printf "%s%s=%s", (NR > 1 ? " " : ""), $2, $1}'; }
+M="$T/mig"; mkdir -p "$M"
+psql_owner -c "CREATE DATABASE mig_scratch" >/dev/null || fail "mig_scratch"
+psql_owner -c "CREATE DATABASE mig_first" >/dev/null || fail "mig_first"
+mdb mig_first -c "CREATE TABLE a (id int)"
+printf '%s\nCREATE INDEX CONCURRENTLY IF NOT EXISTS a_first ON a (id);\n' "$RDB_NO_TX_MARKER" >"$M/0001_first.sql"
+printf 'CREATE TABLE b (id int);\nINSERT INTO b VALUES (1), (1);\n' >"$M/0002_b.sql"
+mig "$M" mig_first && [[ "$(ledger mig_first)" == "$(sums "$M")" ]] \
+  && pass "a marker file as the first migration applies and is recorded" || fail "marker first: $(cat "$T/mig.out")"
+printf 'CREATE TABLE a (id int);\n' >"$M/0001_first.sql"
+printf '%s\nCREATE INDEX CONCURRENTLY IF NOT EXISTS b_mid ON b (id);\n' "$RDB_NO_TX_MARKER" >"$M/0003_mid.sql"
+printf "CREATE TABLE c AS SELECT current_setting('app.rls_scope', true) AS scope;\n" >"$M/0004_c.sql"
+printf '%s\nCREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS b_last ON b (id);\n' "$RDB_NO_TX_MARKER" >"$M/0005_last.sql"
+mig "$M" mig_scratch; rc=$?
+[[ $rc -ne 0 ]] && grep -q 'could not create unique index "b_last"' "$T/mig.out" \
+  && [[ "$(mdb mig_scratch -c "SELECT string_agg(filename, ' ' ORDER BY filename) FROM spool_schema_migrations")" == "0001_first.sql 0002_b.sql 0003_mid.sql 0004_c.sql" ]] \
+  && pass "a failed marker file stops the run and has no ledger row; the files before it (a marker file in the middle too) have theirs" || fail "failed build: rc=$rc $(cat "$T/mig.out") ledger=$(ledger mig_scratch)"
+[[ "$(mdb mig_scratch -c "SELECT scope FROM c")" == operator ]] \
+  && pass "a file after a marker file still runs under the operator scope" || fail "scope: $(mdb mig_scratch -c "SELECT scope FROM c")"
+# another table's INVALID index, named by a word of the last file's comment only
+printf -- '-- not the index channel\n' >>"$M/0005_last.sql"
+mdb mig_scratch -c "CREATE TABLE d AS SELECT 1 AS id FROM generate_series(1, 2)"
+mdb mig_scratch -c "CREATE UNIQUE INDEX CONCURRENTLY channel ON d (id)" 2>/dev/null && fail "the duplicate keys built an index"
+mdb mig_scratch -c "DELETE FROM b WHERE ctid = (SELECT max(ctid) FROM b)"
+mig "$M" mig_scratch && [[ "$(ledger mig_scratch)" == "$(sums "$M")" ]] \
+  && [[ "$(mdb mig_scratch -c "SELECT string_agg(indexrelid::regclass || '=' || indisvalid, ' ' ORDER BY indexrelid::regclass::text) FROM pg_index WHERE indrelid = 'b'::regclass")" == "b_last=true b_mid=true" ]] \
+  && pass "the next run rebuilds the INVALID index the failure left and records it, as the last migration" || fail "rerun: $(cat "$T/mig.out") $(ledger mig_scratch)"
+[[ "$(mdb mig_scratch -c "SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass('channel')")" == f ]] \
+  && pass "an INVALID index the file only mentions stays" || fail "the runner dropped another table's index"
+before="$(mdb mig_scratch -c "SELECT string_agg(filename || applied_at, ' ' ORDER BY filename) FROM spool_schema_migrations")"
+mig "$M" mig_scratch && [[ "$(mdb mig_scratch -c "SELECT string_agg(filename || applied_at, ' ' ORDER BY filename) FROM spool_schema_migrations")" == "$before" ]] \
+  && pass "a second run is a no-op" || fail "second run: $(cat "$T/mig.out")"
+echo '-- edited' >>"$M/0003_mid.sql"
+mig "$M" mig_scratch; rc=$?
+[[ $rc -ne 0 ]] && grep -q '0003_mid.sql was applied with another sha256' "$T/mig.out" \
+  && pass "an applied file whose bytes changed stops the run" || fail "changed file: rc=$rc $(cat "$T/mig.out")"
+
 # A NON-owner, non-superuser login: only then does FORCE ROW LEVEL SECURITY bind.
 psql_owner -c "CREATE ROLE spool_rt LOGIN NOCREATEDB NOCREATEROLE PASSWORD 'rt'" >/dev/null
 psql_owner -v runtime_role=spool_rt -f "$APP_ROOT/csi-spl-rdb/src/sql/postgres/spool-hub-roles/runtime-grants.sql" >/dev/null || { fail "grants"; exit 1; }

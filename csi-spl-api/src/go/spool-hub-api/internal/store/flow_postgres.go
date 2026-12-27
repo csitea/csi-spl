@@ -390,6 +390,14 @@ func flowKindsFilter(kind string) []string {
 	return []string{kind}
 }
 
+// pgScopeTenantFlow is the tenant scope of the Flow reads (the counts, the
+// page, the folded page, the live push) with JIT off (SPL-9745). Their
+// hundreds of expressions are compiled on every run once the planner's
+// estimate, which grows with the workspace, passes jit_above_cost: on a
+// seeded Postgres 16.16 (320k messages, 6 512 marks, n=5) p50 7 509 ms with
+// JIT, 831 ms without, against the hub's 5 s view limit.
+const pgScopeTenantFlow = `SELECT set_config('app.tenant_id', $1, true), set_config('jit', 'off', true)`
+
 func (s *Postgres) FlowRead(ctx context.Context, q FlowQuery) (FlowPage, error) {
 	var p FlowPage
 	hide, args := flowHideParam(q.Hidden, []any{q.Tenant, q.Member, q.Now, PublicChannels, q.Lobby})
@@ -427,7 +435,7 @@ func (s *Postgres) FlowRead(ctx context.Context, q FlowQuery) (FlowPage, error) 
 			},
 		})
 	}
-	return p, s.queryTenantBatch(ctx, q.Tenant, reads...)
+	return p, s.queryTenantBatchUnder(ctx, pgScopeTenantFlow, q.Tenant, reads...)
 }
 
 func (s *Postgres) FlowFanout(ctx context.Context, tenant, msgID string, members []string, now time.Time, lobby string) (map[string]FlowPush, error) {
@@ -435,7 +443,7 @@ func (s *Postgres) FlowFanout(ctx context.Context, tenant, msgID string, members
 	if len(members) == 0 {
 		return out, nil
 	}
-	err := s.queryTenant(ctx, tenant, `SELECT `+flowEventCols("e", "m", "$4", "$6::text")+`, e.member_id, c.*
+	err := s.queryTenantUnder(ctx, pgScopeTenantFlow, tenant, `SELECT `+flowEventCols("e", "m", "$4", "$6::text")+`, e.member_id, c.*
 		FROM flow_events e JOIN messages m ON m.tenant_id = e.tenant_id AND m.msg_id = e.msg_id
 		CROSS JOIN LATERAL (`+flowCountsSQL("e.tenant_id", "e.member_id", "$4", "$5::text[]", "$6::text")+`) c
 		WHERE e.tenant_id = $1 AND e.msg_id = $2 AND e.member_id = ANY($3) AND e.expires_at > $4`+flowDoorSQL("e", "m", "$5::text[]"),

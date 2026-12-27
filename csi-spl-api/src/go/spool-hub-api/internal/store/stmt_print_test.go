@@ -83,7 +83,7 @@ func hotStmts() []hotStmt {
 	page := newTopicPage(hotTenant, TopicMsgQuery{TaskID: hotTask, Desc: true, Reader: hotReader, ReaderChannels: mine, Limit: 51, Now: stmtNow})
 	out = append(out, hotStmt{"thread", pgScopeTenant, page.read.sql, page.read.args})
 	// FlowRead's counts read, with FlowRead's arguments.
-	out = append(out, hotStmt{"flow_counts", pgScopeTenant, flowCountsSQL("$1", "$2", "$3", "$4::text[]", "$5::text"),
+	out = append(out, hotStmt{"flow_counts", pgScopeTenantFlow, flowCountsSQL("$1", "$2", "$3", "$4::text[]", "$5::text"),
 		[]any{hotTenant, hotReader, stmtNow, PublicChannels, hotLobby}})
 	// ViewChannelStats' reads; no read= cursor, so the marks are the reader's stored ones.
 	cs := newChannelStats(hotTenant)

@@ -405,7 +405,7 @@ func (s *Postgres) FlowFoldRead(ctx context.Context, q FlowQuery) (FlowFold, err
 			},
 		})
 	}
-	if err := s.queryTenantBatch(ctx, q.Tenant, reads...); err != nil {
+	if err := s.queryTenantBatchUnder(ctx, pgScopeTenantFlow, q.Tenant, reads...); err != nil {
 		return FlowFold{}, err
 	}
 	f, err := finishFold(q, window, func(from, to time.Time) ([]FlowLine, error) {

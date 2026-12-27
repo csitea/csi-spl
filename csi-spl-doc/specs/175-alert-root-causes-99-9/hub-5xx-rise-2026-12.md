@@ -175,3 +175,32 @@ have almost none); every `read_marks` probe that runs per line must have
 fresh database: master's code red (4 of 4 probes on (tenant_id, member_id)
 only), the plain JOIN red (5 of 5), the LATERAL form green; also green on
 16.15.
+
+## 7. Flow reads without JIT (SPL-9745, 2026-12-27)
+
+From 2026-12-27T10:35Z the hub answered 503 `view_timeout` again (401 of them
+from the Flow routes by 13:11Z) while the prd database ran at 65 to 100 % CPU.
+Measured on a seeded database, not on prd: Postgres 16.16, 320k messages,
+6 512 read marks, 16k Flow events, n=5 each.
+
+| the Flow counts | p50 | p95 |
+|---|---:|---:|
+| as sent before (JIT on, Postgres' default) | 7 509 ms | 8 341 ms |
+| with JIT off | 831 ms | 1 265 ms |
+
+One plan of the first row: 7 422 ms, of which 6 567 ms compiled 530
+functions. Postgres compiles a statement once the planner's estimate passes
+`jit_above_cost` (100 000), and optimises it, the slow part, past 500 000. The
+estimate grows with the workspace, so the count can jump from fast to over the
+5 s limit with no commit to blame. The topic walks and head reads already ran
+with JIT off (`pgScopeTenantNoJIT`); the Flow reads did not.
+
+The fix: the badge count, the page, the folded page and the live push run
+under `pgScopeTenantFlow` (`store/flow_postgres.go`), the tenant scope with
+JIT off for that transaction. Same statements, same rows. Test:
+`flow_jit_test.go` (`TestFlowReadsNeverJIT`) takes each statement as the store
+sends it and asks Postgres whether it would compile it.
+
+Not shown: that this is what happened on prd. No prd plan or `jit` setting had
+been read when this was written. Also open: the live pushes run without the
+5 s limit, and several for one member are not joined into one.

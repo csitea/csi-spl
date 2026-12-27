@@ -74,10 +74,12 @@ for name in walk_all walk_dm; do
   [[ "$(settings "$def" $name .hub)" == $'SET jit = off;\nSET enable_bitmapscan = off;\nSET enable_sort = off;\nSET plan_cache_mode = force_custom_plan;' ]] &&
     pass "$name runs under the walk scope (pgScopeTenantNoJIT)" || fail "$name settings: $(settings "$def" $name .hub)"
 done
-for name in thread flow_counts ch_counts ch_marked ch_thread ch_hidden; do
+for name in thread ch_counts ch_marked ch_thread ch_hidden; do
   [[ "$(settings "$def" $name .hub)" == $'SET jit = DEFAULT;\nSET enable_bitmapscan = DEFAULT;\nSET enable_sort = DEFAULT;\nSET plan_cache_mode = DEFAULT;' ]] &&
     pass "$name runs under the plain tenant scope (the server's defaults)" || fail "$name settings: $(settings "$def" $name .hub)"
 done
+[[ "$(settings "$def" flow_counts .hub)" == $'SET jit = off;\nSET enable_bitmapscan = DEFAULT;\nSET enable_sort = DEFAULT;\nSET plan_cache_mode = DEFAULT;' ]] &&
+  pass "flow_counts runs under the Flow scope (pgScopeTenantFlow): jit off alone" || fail "flow_counts settings: $(settings "$def" flow_counts .hub)"
 for name in walk_all_head walk_dm_head walk_dm_head_worst walk_parent_head; do
   [[ "$(settings "$def" $name .hub)" == $'SET jit = off;\nSET enable_bitmapscan = on;\nSET enable_sort = on;\nSET plan_cache_mode = force_custom_plan;' ]] &&
     pass "$name runs under the head scope (pgScopeTenantHeads)" || fail "$name settings: $(settings "$def" $name .hub)"
@@ -100,7 +102,7 @@ grep -q '@@ walk_dm.jit_off$' <<<"$one" && ! grep -qE '@@ (walk_all|thread|flow_
   pass "MEASURE_ONLY=walk_dm MEASURE_JIT=off narrows to one, and prepares only it" || fail "narrowing: $one"
 pc=$(SNIPPET='spl_db_hot_measure_sql t1 HUM-10 3 hub flow_counts 0' in_orc MEASURE_PLAN_CACHE=force_custom_plan MEASURE_BITMAPSCAN=both MEASURE_SORT=on 2>&1)
 grep -q '^\\echo @@ flow_counts.bitmap_on.sort_on.pc_custom_plan$' <<<"$pc" && grep -q '^\\echo @@ flow_counts.bitmap_off.sort_on.pc_custom_plan$' <<<"$pc" &&
-  [[ "$(settings "$pc" flow_counts .bitmap_off.sort_on.pc_custom_plan)" == $'SET jit = DEFAULT;\nSET enable_bitmapscan = off;\nSET enable_sort = on;\nSET plan_cache_mode = force_custom_plan;' ]] &&
+  [[ "$(settings "$pc" flow_counts .bitmap_off.sort_on.pc_custom_plan)" == $'SET jit = off;\nSET enable_bitmapscan = off;\nSET enable_sort = on;\nSET plan_cache_mode = force_custom_plan;' ]] &&
   pass "MEASURE_PLAN_CACHE / MEASURE_BITMAPSCAN=both / MEASURE_SORT override and tag" || fail "overrides: $pc"
 lob=$(SNIPPET='spl_db_hot_measure_sql t1 HUM-10 3 hub ch_hidden 0 00000000-0000-4000-8000-000000000001' in_orc 2>&1)
 grep -q "^\\\\set lobby '00000000-0000-4000-8000-000000000001'$" <<<"$lob" && grep -q "EXECUTE ch_hidden(.*:'lobby'[,)]" <<<"$lob" &&

@@ -169,7 +169,7 @@ SELECT msg_id::text, received_at, env, edited_at, edited_by,
 			ORDER BY received_at DESC, msg_id::text DESC
 			LIMIT $6
 -- @@stmt flow_counts sha256=fcfe9fefb27dab662291819613b74b882f39550957202152f25e043e08cb5de4 scope=tenant exec=:'t',:'r',now(),:'pub',:'lobby'
--- @@scope SELECT set_config('app.tenant_id', $1, true)
+-- @@scope SELECT set_config('app.tenant_id', $1, true), set_config('jit', 'off', true)
 SELECT q.cm, q.cr, q.cd, q.cc, q.cdm, q.um, q.ur, q.ud, q.uc, q.udm, q.rel,
 			(SELECT coalesce(jsonb_object_agg(k.key, k.n), '{}'::jsonb) FROM (SELECT x.key, sum(x.n)::int AS n FROM (
 				SELECT j.key, j.value::int AS n FROM jsonb_each_text(q.keys) j

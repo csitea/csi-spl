@@ -108,7 +108,7 @@ func (s *Memory) memWsBilling(tenant string) []memWsRow {
 		maps.DeleteFunc(s.pay.checkouts, func(_ string, c *Checkout) bool { return c.TenantID == tenant && c.Status != CheckoutPaid })
 		for _, c := range s.pay.checkouts {
 			if c.TenantID == tenant {
-				c.ClaimHash, c.MailClaimHash = nil, nil
+				c.ClaimHash, c.MailClaimHash, c.Email = nil, nil, ""
 			}
 		}
 	}

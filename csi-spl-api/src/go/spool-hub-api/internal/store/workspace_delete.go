@@ -45,6 +45,9 @@ const (
 var (
 	// ErrProtectedWorkspace: the workspace is never deleted; no flag lifts it.
 	ErrProtectedWorkspace = errors.New("store: protected workspace, never deleted")
+	// ErrWorkspaceIDNotCanonical: the id has a space or a capital letter. It
+	// is refused, never rewritten: the erase names the row exactly as stored.
+	ErrWorkspaceIDNotCanonical = errors.New("store: workspace id not in canonical form (trimmed, lower case)")
 	// ErrWorkspaceNotFrozen: FreezeWorkspace comes before EraseWorkspace.
 	ErrWorkspaceNotFrozen = errors.New("store: workspace is not frozen (suspended) yet")
 	// ErrWorkspaceRolesShared: another workspace uses a role this one owns
@@ -140,10 +143,22 @@ func (a WorkspaceDeleteAct) check(operator string) error {
 	if err := checkCancelActor(a.Tenant, a.ActorTenant, a.ActorHum); err != nil {
 		return err
 	}
-	if slices.Contains(protectedWorkspaces, a.Tenant) || slices.Contains(a.Protected, a.Tenant) || a.Tenant == operator {
-		return fmt.Errorf("%w: %s", ErrProtectedWorkspace, a.Tenant)
+	id := canonWorkspace(a.Tenant)
+	if wsProtected(id, protectedWorkspaces) || wsProtected(id, a.Protected) || (operator != "" && id == canonWorkspace(operator)) {
+		return fmt.Errorf("%w: %q", ErrProtectedWorkspace, a.Tenant)
+	}
+	if id != a.Tenant {
+		return fmt.Errorf("%w: %q", ErrWorkspaceIDNotCanonical, a.Tenant)
 	}
 	return nil
+}
+
+// canonWorkspace is the form a workspace id is compared in: trimmed, lower case.
+func canonWorkspace(id string) string { return strings.ToLower(strings.TrimSpace(id)) }
+
+// wsProtected: id (canonical) is one of list, in any spelling of the list's.
+func wsProtected(id string, list []string) bool {
+	return slices.ContainsFunc(list, func(p string) bool { return canonWorkspace(p) == id })
 }
 
 func (a WorkspaceDeleteAct) actor() string { return a.ActorTenant + "/" + a.ActorHum }
@@ -244,8 +259,9 @@ var wsDelAfter = []wsDelStep{
 	// days and purged_at is never before it.
 	{"private_workspace_invoices", `DELETE FROM private_workspace_invoices WHERE tenant_id = $1 AND paid_at IS NULL`},
 	{"payment_checkouts", `DELETE FROM payment_checkouts WHERE tenant_id = $1 AND status <> 'paid'`},
-	{"payment_checkouts", `UPDATE payment_checkouts SET sealed_root_key = NULL, claim_hash = NULL, mail_claim_hash = NULL
-		WHERE tenant_id = $1`},
+	// D8 keeps the paid row, not the buyer: the email goes with the claim.
+	{"payment_checkouts", `UPDATE payment_checkouts SET sealed_root_key = NULL, claim_hash = NULL, mail_claim_hash = NULL,
+		email = NULL WHERE tenant_id = $1`},
 	{"workspace_cancellations", `DELETE FROM workspace_cancellations WHERE tenant_id = $1 AND NOT ` + wsPaid},
 	{"operator_audit", `DELETE FROM operator_audit WHERE tenant_id = $1`},
 }

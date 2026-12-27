@@ -6,6 +6,7 @@
 - **Audit issue**: SPL-7976
 - **Audit tree**: `708c98d11` (`origin/master`)
 - **Status**: Audit complete; rows filed under SPL-7966 (`SPL-7978`..`SPL-7993`, `SPL-8009`), awaiting owner agreement before lane placement.
+- **Target guide**: [Time handling across the system](../../doc/md/time-handling.md) (rules in full, per-layer examples, DST, and developer checks).
 
 ## 1. The six fleet time rules
 

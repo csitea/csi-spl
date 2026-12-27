@@ -37,6 +37,9 @@
 # @description would hold is refused too, so a priority 3 ask while a priority 2
 # @description row that can start is queued; the same for every level (owner msgs
 # @description 4097729f, d02b43dd, 9edd5141, SPL-9581; spl_spawn_claim_barrier).
+# @description A reviewed landing (LAND row) of priority 2 or 3 passes both while a box
+# @description has room for it beside every priority 1 row that can start (SPL-9747;
+# @description spl_spawn_claim_land).
 # @description Exit: 0 ok, none or released; 3 refused; 1 the hub could not judge.
 # @param ASK_ID (optional) - the ask id, or its first 8 hex digits
 # @param CLAIM_SLUG (optional) - the placement slug to find the ask by, when ASK_ID is unset
@@ -89,6 +92,7 @@ spl_spawn_claim_p1() {  # ROWS ROW
   jq -e "$(spl_spawn_place_prio_jq)"' .state == "acked" or eprio == 1' >/dev/null 2>&1 <<<"$2" && return 0
   raw="$(spl_spawn_q_raw)" && rows="$(spl_spawn_q_rows_of "$raw" any)" || rows="$1"
   row="$(jq -c --argjson r "$2" 'map(select(.ask_id == $r.ask_id)) | .[0] // $r' <<<"$rows")"
+  spl_spawn_claim_land "$rows" "$row" && return 0
   spl_spawn_q_p1_r "$rows" && spl_spawn_q_p1_holds "$row" || { spl_spawn_claim_barrier "$rows" "$row"; return; }
   if spl_spawn_q_p1_review_pass "$row" &&
     spl_spawn_place_seat_hold "$(SPAWN_PLACE_GAP_MIN=0 SPAWN_PLACE_TIMEOUT=20 spl_spawn_place_no_room)"; then
@@ -96,6 +100,30 @@ spl_spawn_claim_p1() {  # ROWS ROW
     return 0
   fi
   echo "claim refused ask $(jq -r '"\(.ask_id[0:8]) is priority \(.priority // 3)"' <<<"$row"): PRIO-01 first, $SPL_SPAWN_P1_WHY"
+  return 1
+}
+
+# SPL-9747: 0 = ROW is a reviewed landing of priority 2 or 3 the placer would
+# let pass (spl_spawn_place_land_pass), room read live, at most two reads of
+# 20 s (the caller waits 60), and it can start itself (its After: line, a
+# pause). A priority 1 row that can start now is started first: refused, as
+# before, until a placer has it.
+spl_spawn_claim_land() {  # ROWS ROW
+  # shellcheck disable=SC2034 # read by spl_spawn_place_pick_out, in this scope
+  local row="$2" REPLY SPAWN_PLACE_LAND_BY SPAWN_PLACE_TIMEOUT=20
+  spl_spawn_place_brief_r "$(jq -r '.placement // "" | sub("^[^:]*:"; "")' <<<"$row")"
+  [[ -n "$REPLY" ]] || return 1
+  ! spl_spawn_place_land_brief "$REPLY" || row="$(jq -c '._d = true' <<<"$row")"
+  jq -e "$(spl_spawn_place_prio_jq)$(spl_spawn_place_review_row_jq)"' landrow and (eprio == 2 or eprio == 3)' >/dev/null 2>&1 <<<"$row" || return 1
+  # shellcheck disable=SC2034 # read by spl_spawn_place_land_box, in this scope
+  SPAWN_PLACE_LAND_BY=$(( $(date +%s) + 20 ))
+  spl_spawn_q_p1_r "$1" || :
+  spl_spawn_place_land_pass "$1" "[$row]" 1
+  if [[ -n "$SPAWN_PLACE_LAND_PASS" ]] && ! spl_spawn_q_p1_stuck "$row"; then
+    do_log "INFO landing (SPL-9747): LAND row $(jq -r '"\(.ask_id[0:8]) (\(.placement))"' <<<"$row") passes the higher priority rows" >&2
+    return 0
+  fi
+  [[ -z "$SPAWN_PLACE_LAND_WHY" ]] || do_log "INFO landing (SPL-9747): LAND row waits: $SPAWN_PLACE_LAND_WHY" >&2
   return 1
 }
 

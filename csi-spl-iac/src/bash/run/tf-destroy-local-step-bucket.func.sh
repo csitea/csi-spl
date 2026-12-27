@@ -38,7 +38,7 @@ do_tf_destroy_local_step_bucket() {
 
   vars_path="${tf_vars_path:-$APP_PATH/$ORG-$APP-cnf/$ORG-$APP/$ENV/tf/$tf_proj.vars.tfvars}"
 
-  ts=$(date "+%Y%m%d_%H%M%S")
+  ts=$(date -u +%Y%m%dT%H%M%SZ)
   state_path_to_load="$PROJ_PATH/cnf/terraform/$tf_proj/$ORG.$APP.$ENV.tfstate"
   state_path_bak="$PROJ_PATH/dat/terraform/${tf_proj}/terraform.$ts.bak.tfstate"
   #state_path="$PROJ_PATH/src/terraform/$tf_proj/terraform.tfstate"

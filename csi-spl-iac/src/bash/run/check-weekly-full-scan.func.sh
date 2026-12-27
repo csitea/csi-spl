@@ -28,7 +28,7 @@
 # @param WEEKLY_SCAN_WEB (optional) - the csi-web checkout, default csi-web beside the shared csi-spl checkout
 # @param WEEKLY_SCAN_ROWS (optional) - space list of row ids to run, default all
 # @param WEEKLY_SCAN_ROW_TIMEOUT (optional) - seconds per row, default 1800
-# @param WEEKLY_SCAN_DATE (optional) - the report date, default today (box local)
+# @param WEEKLY_SCAN_DATE (optional) - the report date, default today (the UTC day)
 # @example ./run -a do_check_weekly_full_scan
 # @example DRY_RUN=0 ./run -a do_check_weekly_full_scan
 #------------------------------------------------------------------------------
@@ -136,7 +136,7 @@ _wfs_plan() {  # <report-dir> <date> <web-root>
 # MISSED WEEK: an earlier report exists but the one from 7 days before does not.
 _wfs_missed() {  # <report-dir> <date>
   local dir="$1" date="$2" prev_week
-  prev_week="$(date -d "$date -7 days" +%F 2>/dev/null || true)"
+  prev_week="$(date -u -d "$date -7 days" +%F 2>/dev/null || true)"
   rm -f "$dir/$date.missed.txt"
   if [[ -n "$prev_week" && ! -f "$dir/$prev_week.md" ]] \
      && find "$dir" -maxdepth 1 -name '????-??-??.md' ! -name "$date.md" 2>/dev/null | grep . >/dev/null; then
@@ -258,7 +258,7 @@ do_check_weekly_full_scan() {
   shared="$(dirname "${common:-$root/.git}")"
   web="${WEEKLY_SCAN_WEB:-$(dirname "$shared")/csi-web}"
   dir="${WEEKLY_SCAN_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/csi-spl/weekly-scan}"
-  date="${WEEKLY_SCAN_DATE:-$(date +%F)}"
+  date="${WEEKLY_SCAN_DATE:-$(date -u +%F)}"
 
   if [[ "$dry" != 0 ]]; then
     _wfs_plan "$dir" "$date" "$web"

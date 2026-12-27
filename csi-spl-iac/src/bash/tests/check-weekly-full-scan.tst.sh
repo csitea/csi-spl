@@ -14,6 +14,10 @@
 #      and summary; a second week shows the change vs last week
 #   9. last Friday's report missing (box down) -> a one-line missed-week
 #      alert; none when it exists, none on the very first run
+#  10. the report date is the UTC day, whatever the box zone (spec 207 T09,
+#      SPL-7986): at 23:30Z under Europe/Helsinki the action and the cron both
+#      use the UTC day, the cron's log stamp is ISO 8601 Z, and the
+#      missed-week day survives a zone whose midnight a clock change skips
 #------------------------------------------------------------------------------
 set -uo pipefail
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_COMMON_DIR GIT_PREFIX 2>/dev/null || true
@@ -100,6 +104,34 @@ PATH="$T/bin:$PATH" DRY_RUN=0 WEEKLY_SCAN_ROWS=web-typos WEEKLY_SCAN_WEB="$WEB" 
   do_check_weekly_full_scan >/dev/null 2>&1
 [[ ! -e "$S9b/2026-10-02.missed.txt" ]] \
   && pass "9c. the very first run (no earlier report) never alerts" || fail "9c. first run alerted"
+
+# 10. now = 2026-10-02T23:30:00Z, already 2026-10-03 in Helsinki. `date` is an
+# exported function, as the cron script sets its own PATH; a call with its own
+# -d goes to the real date.
+S10="$T/scan10"
+date() {
+  local a; for a in "$@"; do [[ "$a" == -d ]] && { command date "$@"; return; }; done
+  command date -d 2026-10-02T23:30:00Z "$@"
+}
+export -f date
+( export TZ=Europe/Helsinki
+  unset WEEKLY_SCAN_DATE
+  PATH="$T/bin:$PATH" DRY_RUN=0 WEEKLY_SCAN_ROWS=web-typos WEEKLY_SCAN_WEB="$WEB" WEEKLY_SCAN_DIR="$S10" \
+    do_check_weekly_full_scan ) >/dev/null 2>&1
+[[ -f "$S10/2026-10-02.md" && ! -e "$S10/2026-10-03.md" ]] \
+  && pass "10a. 23:30Z under Europe/Helsinki: the report is named for the UTC day" || fail "10a. UTC report date" "$(ls "$S10" 2>&1)"
+# shellcheck disable=SC2016  # expanded by the cron script's eval
+out="$(TZ=Europe/Helsinki HOME="$T/home" DRY_RUN=1 WEEKLY_SCAN_DIR="$S10" WEEKLY_SCAN_CMD='echo "scan date $WEEKLY_SCAN_DATE"' \
+  bash "$RUN_DIR/../scripts/weekly-full-scan-cron.sh" 2>&1)"
+grep -qx 'scan date 2026-10-02' <<<"$out" \
+  && pass "10b. ... the cron passes the UTC day to the scan" || fail "10b. cron date" "$out"
+grep -qx '== weekly full scan 2026-10-02T23:30:00Z DRY_RUN=1' <<<"$out" \
+  && pass "10c. ... and stamps its log line in ISO 8601 Z" || fail "10c. cron stamp" "$out"
+unset -f date
+S10d="$T/scan10d"; mkdir -p "$S10d"; echo old >"$S10d/2026-08-23.md"
+( export TZ=America/Santiago; _wfs_missed "$S10d" 2026-09-06 ) >/dev/null 2>&1
+grep -q 'did NOT run on 2026-08-30' "$S10d/2026-09-06.missed.txt" 2>/dev/null \
+  && pass "10d. the missed week is found from 2026-09-06, a day with no local midnight" || fail "10d. missed week over a clock change" "$(ls "$S10d")"
 
 echo "-- check-weekly-full-scan.tst.sh: $fails failed"
 [ "$fails" -eq 0 ]

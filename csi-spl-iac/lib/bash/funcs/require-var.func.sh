@@ -17,7 +17,7 @@ do_require_var() {
     type_of_msg="${1%% *}"
     msg="${*#"$type_of_msg"}"
     msg="${msg# }"
-    echo " [$type_of_msg] $(date "+%Y-%m-%d %H:%M:%S %Z") [$$] $msg "
+    echo " [$type_of_msg] $(date -u +%Y-%m-%dT%H:%M:%SZ) [$$] $msg "
   }
 
   if [ -z "${var:-}" ]; then

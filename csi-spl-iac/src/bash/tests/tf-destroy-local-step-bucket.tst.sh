@@ -6,6 +6,8 @@
 #      the saved local state is left as it was and no backup is written
 #   2. DRY_RUN=0: `destroy -auto-approve` after the init; the old saved state
 #      goes to a backup and the state the destroy left is saved
+#      (the backup is named for the UTC time, <YYYYmmddTHHMMSSZ>, also under
+#      TZ=Europe/Helsinki: spec 207 T09, SPL-7986)
 #   3. CONTROL: no ENV, no STEP -> non-zero, and neither do_tf_init nor
 #      terraform ran
 # terraform and gcloud are stubs on PATH; do_tf_init and
@@ -66,6 +68,12 @@ init_at=$(grep -n '^init -upgrade$' "$T/calls.log" | cut -d: -f1); d_at=$(grep -
 bak=$(ls "$T"/proj/dat/terraform/s1-remote-bucket/terraform.*.bak.tfstate 2>/dev/null | sed -n 1p)
 [[ "$(cat "$saved")" == after-destroy && -n "$bak" && "$(cat "$bak")" == before ]] \
   && pass "DRY_RUN=0: the old state is backed up, the new one saved" || fail "DRY_RUN=0 state: '$(cat "$saved")' bak='$bak'"
+# now = 2026-10-02T23:30:00Z, already 2026-10-03 in Helsinki
+stub date 'exec /usr/bin/env PATH="${PATH#*:}" date -d 2026-10-02T23:30:00Z "$@"'
+run_action DRY_RUN=0 TZ=Europe/Helsinki
+[[ -f "$T/proj/dat/terraform/s1-remote-bucket/terraform.20261002T233000Z.bak.tfstate" ]] \
+  && pass "DRY_RUN=0: the backup is named for the UTC time" || fail "backup name: $(ls "$T/proj/dat/terraform/s1-remote-bucket" 2>&1)"
+rm -f "$T/bin/date"
 ! grep -q '^gcloud' "$T/calls.log" && pass "no gcloud call" || fail "gcloud called: $(calls)"
 
 # --- 3. CONTROL: a missing required var refuses before anything runs -----------------

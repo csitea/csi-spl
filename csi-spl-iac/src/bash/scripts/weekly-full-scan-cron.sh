@@ -53,8 +53,8 @@ mkdir -p "$dir" || exit 1
 exec 9>"$dir/.lock"
 flock -n 9 || { echo "weekly-full-scan-cron: another scan holds the lock"; exit 0; }
 
-date="$(date +%F)"
-echo "== weekly full scan $(date -Is) DRY_RUN=$DRY_RUN"
+date="$(date -u +%F)"
+echo "== weekly full scan $(date -u +%Y-%m-%dT%H:%M:%SZ) DRY_RUN=$DRY_RUN"
 # WEEKLY_SCAN_CMD replaces the scan (tests); it runs in csi-spl-iac.
 ( cd "$ROOT/csi-spl-iac" && export DRY_RUN WEEKLY_SCAN_DIR="$dir" WEEKLY_SCAN_DATE="$date" \
     && eval "${WEEKLY_SCAN_CMD:-./run -a do_check_weekly_full_scan}" ) || { echo "weekly-full-scan-cron: the scan failed"; exit 1; }

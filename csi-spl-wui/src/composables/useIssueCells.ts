@@ -35,10 +35,19 @@ export function useIssueCells(o: IssueCellsOpts) {
   function cellEl(key: string, col: string): HTMLElement | null {
     return o.pageEl.value?.querySelector(`[data-test=issues-row][data-key="${CSS.escape(key)}"] [data-col="${col}"]`) || null
   }
+  /* the cursor's row in the sheet, its card on a phone */
+  function rowEl(key: string): HTMLElement | null {
+    return o.pageEl.value?.querySelector(`:is([data-test=issues-row], [data-test=issues-card])[data-key="${CSS.escape(key)}"]`) || null
+  }
+  /* SPL-9437: the cursor's cell; with no cell on, its row, so the focus is never
+     lost to the page. The page scrolls the row itself (scrollSelected). */
   function focusCell() {
     void nextTick(() => {
-      if (!o.cursorKey.value || !cursorCol.value) return
-      cellEl(o.cursorKey.value, cursorCol.value)?.focus()
+      const key = o.cursorKey.value
+      if (!key) return
+      const cell = cursorCol.value ? cellEl(key, cursorCol.value) : null
+      if (cell) cell.focus()
+      else rowEl(key)?.focus({ preventScroll: true })
     })
   }
   function stepCol(delta: number) {

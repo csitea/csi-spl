@@ -58,10 +58,19 @@ function typingTarget(el: EventTarget | null) {
 }
 /* SPL-9437: the focused control that answers Enter itself (a button, a link, a
    menu item), else null. A row is role=button too, but its Enter is the list's. */
-const OWN_ENTER = 'button, a[href], summary, [role=button], [role=link], [role^=menuitem], [role=option], [role=tab]'
+const OWN_ENTER = 'button, a[href], summary, [role=button], [role=link], [role^=menuitem], [role=option], [role=tab], [role=switch], [role=radio]'
 function enterControl(el: EventTarget | null): HTMLElement | null {
   const control = el instanceof HTMLElement ? el.closest<HTMLElement>(OWN_ENTER) : null
   return control?.matches('[data-test=issues-row]') ? null : control
+}
+/* SPL-9437: an open picker, list, sheet or a phone's open issue keeps J / K and
+   the arrows: the rows behind it stay where they are, and so does the focus.
+   Asked of the page, so one that is not drawn (a resize) blocks nothing. */
+const WALK_KEYS = ['j', 'k', 'arrowdown', 'arrowup', 'arrowleft', 'arrowright']
+const OPEN_POPUP = '[data-test=deadline-picker], [data-test=issues-filter-status] [role=listbox], [data-test=issues-filter-sheet], [data-test=issues-sort-sheet], [data-test=issues-detail]'
+function popupHasKeys(el: EventTarget | null): boolean {
+  if (document.querySelector(OPEN_POPUP)) return true
+  return el instanceof Element && Boolean(el.closest('[role=dialog], [role=listbox], [role=menu]'))
 }
 /* SPL-1027: the issue modal is the ONE open dialog and holds the issue */
 function issueModal(): HTMLElement | null {
@@ -164,17 +173,17 @@ function onDocKey(o: IssueKeysOpts, ev: KeyboardEvent) {
 
 function onListKey(o: IssueKeysOpts, ev: KeyboardEvent, k: string) {
   const key = ev.key
-  const control = enterControl(ev.target)
-  /* J / K move on to the rows: the button left behind gives up the focus, so
-     the next Enter opens the row (Enter goes to what the user moved to last) */
-  const step = (delta: number) => { control?.blur(); void o.move(delta).then(o.focusCell); ev.preventDefault() }
+  if (WALK_KEYS.includes(k) && popupHasKeys(ev.target)) return
+  /* J / K move on to the rows and take the focus along (focusCell), so the next
+     Enter opens the row: Enter goes to what the user moved to last */
+  const step = (delta: number) => { void o.move(delta).then(o.focusCell); ev.preventDefault() }
   if (k === 'j' || key === 'ArrowDown') { step(1); return }
   /* Shift + K is the message kind menu (HUM-10 t1 ffc3b83c), not move-up. */
   if ((k === 'k' && !ev.shiftKey) || key === 'ArrowUp') { step(-1); return }
   /* SPL-1027: Left / Right move the cell cursor, Enter edits the cell */
   if (!o.phone.value && (key === 'ArrowRight' || key === 'ArrowLeft')) { o.stepCol(key === 'ArrowRight' ? 1 : -1); ev.preventDefault(); return }
   if (key === 'Enter') {
-    if (control) return
+    if (enterControl(ev.target)) return
     const issue = o.flat.value.find((i) => i.key === o.cursorKey.value) || o.flat.value[0]
     if (issue && o.cursorCol.value && !o.phone.value) o.editCell(issue, o.cursorCol.value)
     else if (issue) o.choose(issue)

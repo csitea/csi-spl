@@ -325,12 +325,16 @@ func (b *topicsSQL) shape() headShape {
 // it: since rdb 0376 card_archived also counts archived rows, and an
 // archived lobby card hides only its own thread (SPL-7775). So the lobby,
 // and only it, reads the card rule from its card row by primary key
-// (SPL-9715). The channel walk reads the head by its primary key (claude-2
+// (SPL-9715). That read names no column of the head, so Postgres runs it once
+// per statement: tied to the head's task_id it was priced for every topic,
+// and the list left its hash join for one topic_heads probe per topic
+// (SPL-9749). The channel walk reads the head by its primary key (claude-2
 // F10).
 func (b *topicsSQL) headArchived(sh headShape, lobby string) string {
+	card := "(SELECT z.archived_at FROM messages z WHERE z.tenant_id = " + b.tn +
+		" AND z.msg_id = CASE WHEN " + lobby + "::text ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN " + lobby + "::text::uuid END)"
 	keep := func(a string) string {
-		return "((NOT " + a + ".card_archived AND " + a + ".archived_rows = 0) OR (" + a + ".task_id::text = " + lobby +
-			" AND (SELECT z.archived_at FROM messages z WHERE z.tenant_id = " + b.tn + " AND z.msg_id = " + a + ".task_id) IS NULL))"
+		return "((NOT " + a + ".card_archived AND " + a + ".archived_rows = 0) OR (" + a + ".task_id::text = " + lobby + " AND " + card + " IS NULL))"
 	}
 	if sh.from == "topic_heads" {
 		return " AND " + keep("l")

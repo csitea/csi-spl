@@ -113,3 +113,72 @@ func TestTopicHeadProbesAfterSort(t *testing.T) {
 		}
 	}
 }
+
+// TestTopicHeadLobbyCardReadOnce (SPL-9749): the lobby's card rule (SPL-9715)
+// is one read per list, never a subplan of every head. As a subplan its price
+// was charged to each candidate topic, so the planner left the hash join of
+// heads and parts for one topic_heads probe per topic: 1 322 -> 12 671
+// buffers for the same 51 rows at 200k messages, 12k topics. CONTROL: the
+// archived lobby card still hides the lobby, and only it.
+func TestTopicHeadLobbyCardReadOnce(t *testing.T) {
+	pg := pgOnly(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	tn := newTenant(t, pg)
+	seedTopics(t, pg, tn, 9000, 3000, now, 0.21)
+	lobby := uuid4()
+	card := msgFor(tn, lobby, "box-a", now, now.Add(time.Hour), "env-"+uuid4())
+	card.MsgID, card.Channel, card.FromID = lobby, "lobby", "HUM-1"
+	if ok, err := pg.InsertMessage(ctx, card); err != nil || !ok {
+		t.Fatalf("lobby card: %v %v", ok, err)
+	}
+	if _, err := pg.pool.Exec(ctx, "ANALYZE topic_heads, topic_head_parts, messages"); err != nil {
+		t.Fatal(err)
+	}
+	q := TopicQuery{Roots: true, NoIssues: true, Reader: "HUM-1", ReaderChannels: []string{"c1", "c2"}, Lobby: lobby, Limit: 51, Now: now}
+	dm, ch := q, q
+	dm.DM, dm.Viewer = true, "HUM-1"
+	ch.Channel = "c1"
+	for name, sq := range map[string]TopicQuery{"all": q, "dm": dm, "channel": ch} {
+		sql, args := viewTopicsHeadSQL(tn, sq)
+		plan := headPlanLines(t, pg, "EXPLAIN (ANALYZE) ", sql, args, tn)
+		if at := cardReadNode(plan); !strings.HasPrefix(at, "InitPlan") {
+			t.Errorf("%s: the lobby card is read by %q, want an InitPlan (once per list):\n%s", name, at, strings.Join(plan, "\n"))
+		}
+		if n := probeLoops(plan, "topic_heads l_1"); name == "all" && n > 2*sq.Limit {
+			t.Errorf("all: topic_heads was probed %d times, want one scan:\n%s", n, strings.Join(plan, "\n"))
+		}
+	}
+	first := func(l string) string {
+		t.Helper()
+		sq := q
+		sq.Lobby = l
+		rows, _, err := pg.headTopics(ctx, tn, sq, true)
+		if err != nil || len(rows) != 51 {
+			t.Fatalf("list with lobby %q: %d rows, %v", l, len(rows), err)
+		}
+		return rows[0].TaskID
+	}
+	for _, l := range []string{lobby, "", "not-a-uuid"} {
+		if got := first(l); got != lobby {
+			t.Fatalf("lobby %q: the newest topic is %s, want %s", l, got, lobby)
+		}
+	}
+	if _, err := pg.SetArchived(ctx, tn, lobby, "HUM-1", now, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := first(lobby); got == lobby {
+		t.Fatal("the lobby is listed with its own card archived")
+	}
+}
+
+// cardReadNode is the plan line that owns the scan of the lobby card (alias
+// z), e.g. "InitPlan 1 (returns $0)" or "SubPlan 5"; "" = no such scan.
+func cardReadNode(plan []string) string {
+	for i, ln := range plan {
+		if i > 0 && strings.Contains(ln, " on messages z ") {
+			return strings.TrimSpace(plan[i-1])
+		}
+	}
+	return ""
+}

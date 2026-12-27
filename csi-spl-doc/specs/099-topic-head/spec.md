@@ -358,7 +358,10 @@ same `TopicRow` columns.
     exception: since rdb 0376 `card_archived` is also true when any row of
     the topic is archived, which never hides the lobby. So the lobby is
     listed unless the row `msg_id = task_id` itself is archived, read from
-    `messages` by PK for that one head (SPL-9715). From SPL-7775 until then
+    `messages` by PK for that one head (SPL-9715). That read is written on
+    the lobby's id, not on the head's `task_id`, so it runs once per list
+    (SPL-9749): as a per-head subplan its price moved the list from a hash
+    join to one `topic_heads` probe per topic. From SPL-7775 until SPL-9715
     the head read kept the lobby whatever its card said, and the walk hid it:
     E15b;
   - the door as an `EXISTS` over parts (section 2);

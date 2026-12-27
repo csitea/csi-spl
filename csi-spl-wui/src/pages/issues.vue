@@ -758,7 +758,7 @@
       <template v-if="!phone && detail && !creating" #tools>
         <!-- SPL-9230: the text, the fields and these buttons collapse
              (useIssueFolds); the title shows here while its field is away -->
-        <span v-if="partFolded.desc" class="issues-fold-title" data-test="issues-fold-title" :title="form?.title">{{ form?.title }}</span>
+        <span v-if="partFolded.desc" class="topic-heading__title is-whole issues-fold-title" data-test="issues-fold-title" :title="form?.title">{{ form?.title }}</span>
         <template v-if="foldsOn">
           <IssueFoldToggle v-for="part in (['desc', 'fields', 'actions'] as const)" :key="part" :part="part" :collapsed="partFolded[part]" @toggle="togglePart" />
         </template>
@@ -766,8 +766,12 @@
       </template>
       <div v-if="form" class="issues-detail-in" data-test="issues-detail" :data-modal="phone ? 'false' : 'true'" :data-fold-desc="partFolded.desc || undefined" :data-fold-fields="partFolded.fields || undefined" :data-fold-full="foldFull || undefined">
       <header v-if="phone" class="issues-detail__h">
-        <!-- SPL-992: level 3 on a phone - Back goes to the list, like browser Back and a swipe right -->
-        <MobileBack class="issues-mback" data-test="issues-detail-back" />
+        <!-- SPL-9793: Back and the title in one bar, the open discussion's (.topic-head__bar, main.css).
+             SPL-992: level 3 on a phone - Back goes to the list, like browser Back and a swipe right -->
+        <div class="topic-head__bar">
+          <MobileBack class="issues-mback" data-test="issues-detail-back" />
+          <IssueTitleField ref="titleEl" :value="detailTitleEdit ?? form.title" @input="onDraftInput($event, 'title')" @change="onTitle" />
+        </div>
         <span class="issues-key" :class="{ 'issues-key--bar': !creating }" data-test="issues-detail-key">{{ creating ? t('issues.new') : form.key }}</span>
         <span class="issues-detail__hgap" />
         <IssueDetailActions v-if="detail && !creating" tap :copied="copiedKey === detail.key" :note="detail" @copy="detailCopy" @archive="detailArchive" @delete="detailDelete" />
@@ -779,16 +783,7 @@
            On a phone the panel stacks below the description (single column). -->
       <div class="issues-detail-cols">
         <div id="issues-part-desc" class="issues-detail-main">
-          <input
-            ref="titleEl"
-            class="issues-detail__title"
-            data-test="issues-detail-title"
-            :value="detailTitleEdit ?? form.title"
-            :placeholder="t('issues.title_placeholder')"
-            :aria-label="t('issues.title_placeholder')"
-            @input="onDraftInput($event, 'title')"
-            @change="onTitle"
-          >
+          <IssueTitleField v-if="!phone" class="issues-detail__title" :value="detailTitleEdit ?? form.title" @input="onDraftInput($event, 'title')" @change="onTitle" />
           <!-- SPL-975: rendered markdown; a click or `e` edits, a click elsewhere saves -->
           <IssueDescription
             ref="descEl"
@@ -1425,7 +1420,7 @@ const { talkTab, onTalkTabKey } = useIssueTalkTabs(openKey)
 /* the History tab reads again when the issue or its discussion moved, a
    comment edit included (SPL-6480: each edit is a History row) */
 const historyStamp = computed(() => `${detail.value?.updated_at || ''}|${comments.value.length}|${comments.value.map((c) => c.edited_at || '').join()}`)
-const titleEl = ref<HTMLInputElement | null>(null)
+const titleEl = ref<{ focus: () => void } | null>(null)
 const newTitleEl = ref<HTMLInputElement | null>(null)
 /* SPL-8734: both sit in a cell of the column loop, where a plain ref is an array */
 const setPageBox = (el: unknown) => { pageBoxEl.value = (el as HTMLInputElement | null) || null }
@@ -2299,7 +2294,7 @@ select.issues-cell-select.issues-prio { display: inline-block; min-width: 3.25re
 .issues-detail-in[data-fold-full] .issues-talk__panel > * { flex-shrink: 0; }
 .issues-compose { display: contents; }
 .issues-detail-in[data-fold-full] .issues-compose { display: flex; flex-direction: column; gap: 4px; position: sticky; bottom: 0; z-index: 2; padding-block: 8px; background: var(--color-surface); }
-.issues-fold-title { max-width: 30vw; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.875rem; color: var(--color-fg); }
+.issues-fold-title { flex: 0 1 auto; max-width: 30vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* the phone stacks one column, in DOM order: description, panel, subtasks, attachments, discussion */
 .issues-detail-cols { display: flex; flex-direction: column; gap: 12px; }
 .issues-detail-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
@@ -2433,7 +2428,7 @@ select.issues-pctl { appearance: auto; }
 .issues-group[data-drop="true"] { outline: 2px dashed var(--color-accent); outline-offset: -2px; }
 .issues-row[draggable="true"] { cursor: grab; }
 .issues-detail__h { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
-.issues-detail__title, .issues-field textarea, .issues-field input, .issues-menu__add input {
+.issues-field textarea, .issues-field input, .issues-menu__add input {
   width: 100%;
   max-width: 100%;
   min-width: 0;
@@ -2445,13 +2440,10 @@ select.issues-pctl { appearance: auto; }
   padding: 6px 8px;
   font: inherit;
 }
-/* issues-06: the title is the pane's heading - larger, no box until hovered or
-   focused, so it reads above the description and the property panel. Pulled
+/* the title's look is the open discussion's (IssueTitleField, SPL-9793); pulled
    out by its padding + border (9 px) so its text starts on the description's
-   label edge. */
-.issues-detail__title { font-size: 1.25rem; font-weight: 600; line-height: 1.3; background: transparent; border-color: transparent; margin-inline: -9px; width: calc(100% + 18px); max-width: none; }
-.issues-detail__title:hover { border-color: var(--color-border); }
-.issues-detail__title:focus { border-color: var(--color-accent); background: var(--color-bg-2); outline: none; }
+   label edge (issues-06) */
+.issues-detail__title { margin-inline: -9px; }
 .issues-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 0.8125rem; color: var(--color-muted); }
 .issues-comment-field__label { font-weight: 600; color: var(--color-fg); }
 .issues-props { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; min-width: 0; }
@@ -2766,10 +2758,11 @@ select.issues-pctl { appearance: auto; }
   /* SPL-3785: the section strip stays on top at level 3 too - the issue
      fills the page under it (main.css: .spool-main is its box there) */
   .spool-shell[data-mobile-section="1"] .issues-detail { position: absolute; top: 0; }
-  /* back, the key and five 44 px buttons: a 4-digit key fits one row at 360 px; a longer one puts the buttons on a second row, never off the screen */
+  /* the bar of Back and the title is alone on its row, 1 mm from each screen edge as a discussion's
+     (SPL-9793); under it the key and five 44 px buttons, on a second row when they do not fit, never off the screen */
   .issues-detail__h { justify-content: flex-start; flex-wrap: wrap; gap: 0; }
+  .issues-detail__h > .topic-head__bar { flex-basis: calc(100% + 24px - 2mm); margin-inline: calc(1mm - 12px); }
   .issues-key--bar { font-size: 0.8125rem; }
-  .issues-detail__title { min-height: var(--tap, 44px); }
   .issues-prop, .issues-pctl, .issues-pval, .issues-sub, .issues-sub-add { min-height: var(--tap, 44px); }
   .issues-sub-add { min-width: var(--tap, 44px); }
   .issues-label-chip__x, .issues-labels-add { min-width: var(--tap, 44px); min-height: var(--tap, 44px); }

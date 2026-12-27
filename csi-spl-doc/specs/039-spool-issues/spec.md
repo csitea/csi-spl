@@ -66,7 +66,7 @@ Refined the same morning (binding where it differs from the first request):
   archived issue has the icon, a new one not yet saved has none. Test:
   `tests/e2e/issues-channel.test.mjs` (P2c, P2d, P2e).
 - **The opened issue's hierarchy (issues-06, SPL-3072)**: the title is the
-  pane's heading (1.25rem, no box until hovered or focused), then the
+  pane's heading (above 820 px 1.25rem; its look: the next bullet), then the
   description, then the property panel (beside them above 820 px, below them
   on a phone). The panel is a grid: one label column width for every row
   (`--issues-meta-k`), 12 px between rows, every value on one edge; the
@@ -74,6 +74,25 @@ Refined the same morning (binding where it differs from the first request):
   `tests/unit/issue-detail-layout.test.mjs`, and
   `tests/e2e/issue-detail-layout.test.mjs` at 412x915 and 1280x800, light
   and dark.
+- **The open issue's title looks like an open discussion's (SPL-9793)**, owner
+  HUM-10 (t1 4e487bde, msg a46665ca): "apply the same style for the title of
+  the issue, which is for the title of the topics. With the back button as
+  well". One home for the look, spec 150 section 3.3: `IssueTitleField.vue`
+  and the phone's header use the discussion's own classes
+  (`.topic-heading__title`, `.topic-head__bar`, `main.css`).
+  - On a phone the header starts with one stripe, 1 mm from each screen edge:
+    the round Back button, the thin line, the title. The key and the buttons
+    are under it. The title is shown once.
+  - Above 820 px the title has the same colours and keeps its 1.25rem; the
+    dialog keeps its X and has no Back. The title in the header of a dialog
+    with a collapsed description (SPL-9230) has the colours too, on one line.
+  - The title is 2 lines at most, then an ellipsis. A tap or a click edits it
+    and shows it whole; it is cut again 0.3 s after it is left, so the press
+    that leaves it reaches the control it was made on. Leaving or `Enter` saves
+    (`Enter` keeps the focus); `Esc` closes the dialog and drops what was
+    typed, or leaves the title on a phone, both as before. A title stays one line of text: pasted line breaks become spaces.
+  - Test: `tests/e2e/open-issue-title.test.mjs`, which compares the computed
+    look with a discussion's in every theme.
 - **The dialog's parts collapse (SPL-9230)**, owner HUM-10 (csitea CSI-193,
   msg 7dfc72d0): "make the descrption collapsable and the right pane fo the
   form and the buttons also , and wehn it collapses the discussion should get

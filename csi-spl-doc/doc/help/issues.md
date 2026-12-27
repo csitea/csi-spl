@@ -92,6 +92,10 @@ ticked, and **Reverse** to flip the direction.
   does nothing. The **Epic** picker in the row or the issue's detail does the same.
 - **Open**: opening an issue shows its full detail, including the description — a
   modal on tablets and computers, a full screen on a phone.
+- **The title**: it stands in the same coloured band as the title of an open
+  discussion, on two lines at most; on a phone the round **Back** button starts
+  the band. Tap or click the title to read all of it and to change it; press
+  **Enter** or leave it to save.
 - **More room for the discussion**: on a computer or a tablet wider than 820 px,
   three small controls at the top of the opened issue collapse the description
   (with the title and the subtasks), the fields on the right, and the buttons.

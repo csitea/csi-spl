@@ -81,8 +81,8 @@ function keyAnchor(o: IssueKeysOpts, kind: string, issue: Issue): Event | undefi
 }
 
 /* Esc inside the issue modal: a picker closes first, then a text area is
-   left (the description saves on blur, a comment draft stays), and only then
-   UiDialog closes the modal. Capture phase: UiDialog's own keydown stops Esc
+   left (the description saves on blur, a comment draft stays; not the title's,
+   which is one line), and only then UiDialog closes the modal. Capture phase: UiDialog's own keydown stops Esc
    before the page sees it. */
 function onDocKeyCapture(o: IssueKeysOpts, ev: KeyboardEvent) {
   if (ev.key !== 'Escape' || o.phone.value || !o.modalOpen.value) return
@@ -90,7 +90,7 @@ function onDocKeyCapture(o: IssueKeysOpts, ev: KeyboardEvent) {
   if (!modal) return
   if (o.menu.value) { ev.preventDefault(); ev.stopPropagation(); o.menu.value = null; return }
   const el = ev.target
-  if (el instanceof HTMLTextAreaElement && modal.contains(el)) {
+  if (el instanceof HTMLTextAreaElement && modal.contains(el) && !el.closest('.issue-title')) {
     ev.preventDefault()
     ev.stopPropagation()
     el.blur()

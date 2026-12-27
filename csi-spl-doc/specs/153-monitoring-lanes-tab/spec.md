@@ -21,6 +21,9 @@ only when its agent window exists, shows a live row with no window as
 t1 `f11c6364`, msgs `73d32c18`, `ceea4411`, `1671fb0d`, `264924cf`. Cases
 C206-C212.
 
+Addendum (2026-12-27, SPL-9721): section 3.41.4 "An agent with no id is a row
+too". Owner HUM-10, t1 `f11c6364`, msg `18a45213`. Cases C255-C258.
+
 Addendum (2026-12-15, SPL-8085): section 3.34.5 "The chain in the
 database": a topic's priority set moves, by a Postgres trigger (rdb 0390),
 the issues of its open lanes too, not only the issues that link it, and links
@@ -3923,6 +3926,35 @@ burn and the write alone.
 | C252 | that box's two live lanes and its paused one; the fresh box's live one, on the default list | "No report" twice, its reason on hover and after a click or tap; Paused; Live; at 1440 px State reads "Live, No window, No report" | same | master: Live |
 | C253 | the longest locale of each text at 360 and 412 px | no sideways scroll, no cut text, no page error | same | none (C) |
 | C254 | the box reports again, Refresh | the line gone, its lane Live, no page load | same | master: no line before |
+
+#### 3.41.4 An agent with no id is a row too (SPL-9721)
+
+Owner HUM-10, t1 `f11c6364`, 2026-12-27, msg `18a45213`: "I do not want any
+of the work of the agents to be hidden , it MUST be visible and modifiable
+both via the terminal and the WUI of the spool-hub". Measured that day: two of
+three boxes ran a session a person had opened by hand; it carries no agent id,
+so neither `live=` nor a lane row named it.
+
+- **The box.** `spl_lane_idless_here` lists each vendor CLI process with no
+  agent id (in `--name` or `SPOOL_AGENT_ID`) that no other vendor CLI
+  started. Its plain name is its `--name`, else its tmux window's name, else
+  its CLI; a second one of a name gets `-2`. The load row carries them before
+  `live=`: `noid=<vendor>:<name>:<w|n>,...`, `w` = in a tmux window. A process
+  whose environment cannot be read is left out: that proves no missing id.
+- **The hub.** The operator route gives each one of a fresh report a row: no
+  `agent_id`, the name in `brief`, the box, the vendor, `no_lane_row` true, no
+  topic, no issue; state `live` in a window, `no_window` without one.
+- **The page** shows the name in the agent cell, as a queued row's brief.
+  With no id there is no console, no Pause and no Prio control: the row is
+  shown, never ended. Ending one stays `do_spl_idless_process_close`, with an
+  approval (SPL-8449).
+
+| # | case | expected | where | red control |
+|---|---|---|---|---|
+| C255 | a fresh report with `noid=` naming one agent in a window, one without, and two malformed entries | two rows by their names, `live` and `no_window`; no row for the malformed | `hub/lanes_tmux_test.go` | master: no row |
+| C256 | a report 20 min old with `noid=` | no row | same | none (C) |
+| C257 | the two rows on the page's own reading | their names, a key each, no control | `monitoring-lanes-windows` (unit) | master: neither row read, the page drops a row with no id |
+| C258 | the two rows at 1440, 412 and 360 px | the name and box, Live and "No window", no button or select | same (e2e) | master: no such row |
 
 ### 3.42 A restored lane writes its row (SPL-9013)
 

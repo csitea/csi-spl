@@ -632,7 +632,7 @@ spl_lane_seat_gone() {  # ROWS LOAD (spl_lane_load)
 }
 
 # The reserved id of a box's LOAD row in the lane map: one row per box,
-# BOX-0@<box>, scope `mem_kb=<MemAvailable> [ci=<n>] [cli=<kind>,...] [wk=<kind>:<pct>[@<reset epoch>],...] [wkr=...] [wka=claude:<account key>] [cordon=<box>:<until>,...] [hw=<ACTION>:<pct>@<at> [hwby=<mark>:<n>><max>,...]] live=<id>,...`: the agents
+# BOX-0@<box>, scope `mem_kb=<MemAvailable> [ci=<n>] [cli=<kind>,...] [wk=<kind>:<pct>[@<reset epoch>],...] [wkr=...] [wka=claude:<account key>] [cordon=<box>:<until>,...] [hw=<ACTION>:<pct>@<at> [hwby=<mark>:<n>><max>,...]] [noid=<vendor>:<name>:<w|n>,...] live=<id>,...`: the agents
 # with a live tmux pane on that box and its free memory, as that box itself
 # read them. The hub stores it like any lane (no field of its own, no hub
 # change); this action writes it (spl_lane_box_report) and the map never
@@ -690,31 +690,89 @@ spl_lane_clis_here() {
 # no LANE_PROC_ROOT reads no process (null): a stubbed box has no real ones.
 LANE_VENDOR_CLIS='claude agy antigravity grok vibe Vibe-CLI qwen codex cursor-agent gemini'
 spl_lane_procs_here() {
-  local root="${LANE_PROC_ROOT:-/proc}" f pid b i id seen=0
-  local -a argv=() need=()
+  local root="${LANE_PROC_ROOT:-/proc}" out pid id
+  _lane_proc_libs
+  local -a need=()
   [[ -n "${LANE_PANES_CMD:-}" && -z "${LANE_PROC_ROOT:-}" ]] && { echo null; return 0; }
-  [[ -d "$root" ]] || { echo null; return 0; }
-  declare -F spool_proc_env_get >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/proc-owner.inc.sh"
-  declare -F spl_is_agent_id >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh"
+  out="$(_lane_vendor_procs "$root")" || { echo null; return 0; }
   {
-    for f in "$root"/[0-9]*/cmdline; do
-      [[ -r "$f" ]] || continue
-      seen=1 pid="${f%/cmdline}"; pid="${pid##*/}"
-      mapfile -d '' -t argv <"$f" 2>/dev/null || continue
-      b="${argv[0]:-}"; b="${b##*/}"
-      case "$b" in node|nodejs|bun|deno|python|python[0-9]*) b="${argv[1]:-}"; b="${b##*/}" ;; esac
-      [[ " $LANE_VENDOR_CLIS " == *" ${b// /-} "* ]] || continue
-      id=""
-      for (( i = 1; i + 1 < ${#argv[@]}; i++ )); do
-        [[ "${argv[i]}" == --name ]] && { id="${argv[i + 1]%%@*}"; break; }
-      done
-      if spl_is_agent_id "$id" 2>/dev/null; then printf '%s\n' "$id"; else need+=("$pid"); fi
-    done
-    (( seen )) || echo '#unreadable'
+    while read -r pid _ id; do
+      [[ -n "$pid" ]] || continue
+      if spl_is_agent_id "${id%%@*}" 2>/dev/null; then printf '%s\n' "${id%%@*}"; else need+=("$pid"); fi
+    done <<<"$out"
     (( ${#need[@]} == 0 )) || spool_proc_env_get "$root" SPOOL_AGENT_ID "${need[@]}" | while read -r _ id; do
       spl_is_agent_id "$id" 2>/dev/null && printf '%s\n' "$id"
     done
-  } | sort -u | jq -R -s -c 'split("\n") | map(select(length > 0)) | if index("#unreadable") != null then null else . end'
+  } | sort -u | jq -R -s -c 'split("\n") | map(select(length > 0))'
+}
+
+_lane_proc_libs() {
+  declare -F spool_proc_env_get >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/proc-owner.inc.sh"
+  declare -F spl_is_agent_id >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh"
+}
+
+# "<pid> <cli> <its --name, - for none>" of each running vendor CLI process
+# under ROOT; 1 when the process table cannot be read.
+_lane_vendor_procs() {  # ROOT
+  local f pid b i name seen=0
+  local -a argv=()
+  [[ -d "$1" ]] || return 1
+  for f in "$1"/[0-9]*/cmdline; do
+    [[ -r "$f" ]] || continue
+    seen=1 pid="${f%/cmdline}"; pid="${pid##*/}"
+    mapfile -d '' -t argv 2>/dev/null <"$f" || continue
+    b="${argv[0]:-}"; b="${b##*/}"
+    case "$b" in node|nodejs|bun|deno|python|python[0-9]*) b="${argv[1]:-}"; b="${b##*/}" ;; esac
+    b="${b// /-}"
+    [[ -n "$b" && " $LANE_VENDOR_CLIS " == *" $b "* ]] || continue
+    name=""
+    for (( i = 1; i + 1 < ${#argv[@]}; i++ )); do
+      [[ "${argv[i]}" == --name ]] && { name="${argv[i + 1]//[^A-Za-z0-9@._-]/-}"; break; }
+    done
+    printf '%s %s %s\n' "$pid" "$b" "${name:--}"
+  done
+  (( seen ))
+}
+
+# The agents on THIS box with NO agent id (SPL-9721; owner HUM-10, t1 f11c6364
+# msg 18a45213: no agent's work is hidden), as a JSON array of
+# {name, vendor, window}: a vendor CLI process with no id in --name nor in
+# SPOOL_AGENT_ID, that no other vendor CLI started (that one is its agent). name: its --name, else its
+# tmux window's, else its CLI, a second one of the same name with -2; window:
+# has it one. Read only: a session a person opened by hand is listed, never
+# ended. null when the panes or the processes cannot be read. An environ that
+# cannot be read proves no missing id: that process is left out, one INFO line.
+# LANE_PANE_PIDS_CMD ("<pane pid> <window name>" lines) replaces tmux (tests).
+spl_lane_idless_here() {
+  local root="${LANE_PROC_ROOT:-/proc}" procs panes pid cli name id up win
+  local -A at=() cliof=() has=() used=()
+  _lane_proc_libs
+  [[ -n "${LANE_PANES_CMD:-}" && ( -z "${LANE_PROC_ROOT:-}" || -z "${LANE_PANE_PIDS_CMD:-}" ) ]] && { echo null; return 0; }
+  if [[ -n "${LANE_PANE_PIDS_CMD:-}" ]]; then panes="$($LANE_PANE_PIDS_CMD 2>/dev/null)" || { echo null; return 0; }
+  else spl_lane_tm; panes="$(timeout 10 "${LANE_TM[@]}" list-panes -a -F '#{pane_pid} #{window_name}' 2>/dev/null)" || { echo null; return 0; }; fi
+  procs="$(_lane_vendor_procs "$root")" || { echo null; return 0; }
+  while read -r pid name; do [[ -z "$pid" ]] || at[$pid]="${name:-window}"; done <<<"$panes"
+  while read -r pid cli _; do [[ -z "$pid" ]] || cliof[$pid]="$cli"; done <<<"$procs"
+  (( ${#cliof[@]} )) || { echo '[]'; return 0; }
+  while read -r pid id; do spl_is_agent_id "$id" 2>/dev/null && has[$pid]=1; done < <(spool_proc_env_get "$root" SPOOL_AGENT_ID "${!cliof[@]}")
+  while read -r pid cli name; do
+    [[ -n "$pid" && -z "${has[$pid]:-}" ]] && ! spl_is_agent_id "${name%%@*}" 2>/dev/null || continue
+    win="" up="$pid"
+    while [[ "$up" =~ ^[0-9]+$ ]] && (( up > 1 )); do
+      [[ "$up" == "$pid" || -z "${cliof[$up]:-}" ]] || continue 2
+      [[ -n "$win" ]] || win="${at[$up]:-}"
+      up="$(awk '$1 == "PPid:" {print $2; exit}' "$root/$up/status" 2>/dev/null)"
+    done
+    if [[ "$(spool_proc_environ "$root" "$pid" | tr -d '\0' | wc -c)" == 0 ]]; then
+      [[ ! -d "$root/$pid" ]] || do_log "INFO the environment of $cli (pid $pid) cannot be read: not said to have no agent id" >&2
+      continue
+    fi
+    name="${name%%@*}"; [[ "$name" != - && -n "$name" ]] || name="${win%%@*}"
+    name="${name:-$cli}"; name="${name//[^A-Za-z0-9._-]/-}"; name="${name:0:40}"
+    used[$name]=$(( ${used[$name]:-0} + 1 )); (( used[$name] == 1 )) || name+="-${used[$name]}"
+    case "$cli" in antigravity) cli=agy ;; vibe | Vibe-CLI) cli=mistral ;; cursor-agent) cli=cursor ;; esac
+    printf '%s\t%s\t%s\n' "$name" "$cli" "$win"
+  done <<<"$procs" | jq -R -s -c 'split("\n") | map(select(length > 0) | split("\t") | {name: .[0], vendor: .[1], window: (.[2] != "")})'
 }
 
 # The process tokens of a BOX-0 row (SPL-9519), from the window ids WIN and
@@ -822,7 +880,7 @@ _lane_lm_key() { local k; k="$(xargs <<<"$1" | tr ' ' '+')"; echo "${k:--}"; }
 
 spl_lane_box_report() {  # ROWS LIVE_HERE LOAD
   [[ "$LANE_MODE" == hub && "$LANE_HUB_STATE" == ok && "${2:-null}" != null ]] || return 0
-  local age was ci scope out id wk wkr wka="" b cordon wascordon lm waslm hw washw pt
+  local age was ci scope out id wk wkr wka="" b cordon wascordon lm waslm hw washw pt noid
   ci="$(spl_box_ci_jobs)"
   declare -F spl_claude_login_wk >/dev/null ||
     source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-claude-login.func.sh"
@@ -857,7 +915,11 @@ spl_lane_box_report() {  # ROWS LIVE_HERE LOAD
   # wka=claude:<account key> with a claude wk= (SPL-7104), before live=: the cut below never drops them
   # pn= / px= / pw= (SPL-9519): the CLI processes, for do_spl_live_agents on the other boxes
   pt="$(spl_lane_proc_scope "$2" "$(spl_lane_procs_here)")"
-  scope="$(jq -r --arg b "$LANE_BOX" --argjson ids "$2" --arg ci "$ci" --arg wk "$wk" --arg wkr "$wkr" --arg wka "$wka" --arg cordon "$cordon" --arg lm "$lm" --arg hw "$hw" --arg pt "$pt" \
+  # noid=<vendor>:<name>:<w|n>,... (SPL-9721): the agents with no id, w = in a
+  # tmux window, for the hub's Lanes view (spec 153 3.41.4); left out when none
+  noid="$(spl_lane_idless_here | jq -r 'if . == null or length == 0 then "" else
+    " noid=" + (map("\(.vendor):\(.name):\(if .window then "w" else "n" end)") | join(",")) end')"
+  scope="$(jq -r --arg b "$LANE_BOX" --argjson ids "$2" --arg ci "$ci" --arg wk "$wk" --arg wkr "$wkr" --arg wka "$wka" --arg cordon "$cordon" --arg lm "$lm" --arg hw "$hw" --arg pt "$pt$noid" \
     '.[] | select(.box == $b) | "mem_kb=\(.mem_kb // "?")\(if $ci == "0" then "" else " ci=\($ci)" end)\(
       if .clis == null then "" elif (.clis | length) == 0 then " cli=-" else " cli=\(.clis | join(","))" end)\(
       if $wk == "" then "" else " wk=\($wk)" end)\(if $wk == "" or $wkr == "" then "" else " wkr=\($wkr)" end)\(

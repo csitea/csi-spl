@@ -16,6 +16,12 @@
 #      loader (qwen) or plain (codex) by its SPOOL_AGENT_ID; a shell child
 #      with an id, a non-vendor process, a bad id are not agents; the BOX-0 tokens pn= /
 #      px= / pw= and their absence when nothing was measured
+#   2b. SPL-9721: the agents with no id: a claude named by --name in a window,
+#      one named by its window, a windowless one named by its CLI, two of one
+#      name; not listed: one with an id, one another vendor CLI started, one
+#      whose environ cannot be read (an INFO line); null when tmux or /proc
+#      was not read; the BOX-0 row carries noid= before live=. RED on master:
+#      no such function, no noid=
 #   3. the list is the UNION of windows, processes and lane rows on every box:
 #      a window with no lane row is listed, a lane row with no window is
 #      listed and flagged, a process with no window is listed and flagged,
@@ -130,6 +136,26 @@ s="$(on 'spl_lane_proc_scope "[\"c-001\",\"c-103\"]" "[\"c-001\",\"c-104\"]"')"
 [[ "$s" == " pn=2 px=c-104 pw=c-103" ]] && pass "BOX-0 tokens: pn=2 px=<process, no window> pw=<window, no process>" || fail "tokens: '$s'"
 [[ -z "$(on 'spl_lane_proc_scope "[\"c-001\"]" null')" && "$(on 'spl_lane_proc_scope "[\"c-001\"]" "[\"c-001\"]"')" == " pn=1" ]] &&
   pass "no process reading: no token; the same sets: pn= only" || fail "tokens null / same"
+
+# 2b. the agents with no id (SPL-9721), on a /proc of their own
+N="$T/proc-noid"
+nproc_() { mkdir -p "$N/$1"; printf 'PPid:\t%s\n' "$2" >"$N/$1/status"; printf '%s\0' "$3" >"$N/$1/environ"; printf '%s\0' "${@:4}" >"$N/$1/cmdline"; }
+nproc_ 50 1 X=1 bash; nproc_ 51 50 X=1 sudo -u agent claude; nproc_ 52 51 X=1 claude --name ad-hoc@pc
+nproc_ 60 1 X=1 bash; nproc_ 61 60 X=1 node /x/bin/qwen
+nproc_ 62 1 X=1 grok; nproc_ 63 1 X=1 grok
+nproc_ 64 1 SPOOL_AGENT_ID=g-307 grok; nproc_ 65 64 X=1 claude -p x; nproc_ 66 1 X=1 claude --name c-301@pc
+nproc_ 67 1 X=1 codex; : >"$N/67/environ"
+printf '%s\n' '50 sudo' '60 my qwen@pc' '70 c-301@pc' >"$T/pane-pids"
+noid() { on spl_lane_idless_here LANE_PROC_ROOT="$N" LANE_PANE_PIDS_CMD="cat $T/pane-pids" "$@"; }
+n="$(noid 2>"$T/noid.err")"
+[[ "$n" == '[{"name":"ad-hoc","vendor":"claude","window":true},{"name":"my-qwen","vendor":"qwen","window":true},{"name":"grok","vendor":"grok","window":false},{"name":"grok-2","vendor":"grok","window":false}]' ]] &&
+  pass "2b agents with no id: by --name, by window, by CLI, a second of one name; one with an id and its child are not listed" || fail "2b: $n"
+grep -q 'environment of codex (pid 67) cannot be read' "$T/noid.err" && pass "2b an unreadable environ is no proof of a missing id: left out, said so" || fail "2b unreadable: $(cat "$T/noid.err")"
+[[ "$(noid LANE_PANE_PIDS_CMD=false 2>/dev/null)" == null && "$(noid LANE_PANE_PIDS_CMD= 2>/dev/null)" == null && "$(noid LANE_PROC_ROOT="$T/none" 2>/dev/null)" == null ]] &&
+  pass "2b tmux or /proc not read: null, never 'none'" || fail "2b null"
+printf '#!/usr/bin/env bash\n[[ " $* " != *" --agent "* ]] || printf "%%s\\n" "$@" >>%q\nexec %q "$@"\n' "$T/put" "$T/bin/hub" >"$T/bin/hub-put"; chmod +x "$T/bin/hub-put"
+on do_spl_lane_map LANE_PROC_ROOT="$N" LANE_PANE_PIDS_CMD="cat $T/pane-pids" LANE_HUB_CMD="$T/bin/hub-put" >/dev/null 2>&1
+grep -qE ' noid=claude:ad-hoc:w,qwen:my-qwen:w,grok:grok:n,grok:grok-2:n live=' "$T/put" && pass "2b the BOX-0 row carries noid= before live=" || fail "2b row: $(cat "$T/put" 2>/dev/null)"
 
 # 3. the union
 doc="$(on do_spl_live_agents LIVE_AGENTS_FORMAT=json 2>/dev/null)"; rc=$?

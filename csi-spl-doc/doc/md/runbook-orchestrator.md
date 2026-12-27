@@ -613,6 +613,7 @@ never worked around.
 <a id="ws-doc-da85c12e-cacf-4bcd-a17b-867a92c9223e"></a>
 ## 7 Escalation to the owner
 
+- **Decide mundane things yourself, day and night:** queue order, keep or close an issue, how to split work, which vendor, a retry, archiving — decide, do it, and tell the owner what was done and how to change it (no form, no waiting); ask first only for critical decisions (his own sign-in, spending, outside email, cloud setup changes, and calls reserved for him by rule). Home: [fleet-rules-index.md](fleet-rules-index.md) section 2 (`22-ui-forms-for-user-input.md`).
 - A question with a recommended answer follows
   `csi-spl-orc/src/bash/features/spool-install/assets/claude/claude-md/22-ui-forms-for-user-input.md`:
   take the recommended option at once and inform the owner in the topic; only

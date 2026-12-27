@@ -23,7 +23,9 @@
 #   lane-map.sh done --agent <ID>
 #       set it done, keeping its other fields (exit-clean); a role seat
 #       (c-001..c-003, or an id in the dispatch lease.conf) is a no-op: the
-#       rotation successor carries the same id, so its lane never ends
+#       rotation successor carries the same id, so its lane never ends. An id
+#       its seat has left (a vendor failover, or its end) that runs no more is
+#       set done (SPL-9721)
 #   lane-map.sh archived --topics <id,...>
 #       the hub's archive state of each discussion, one `<id> TAB <rc> TAB <at>`
 #       line per id, the placer's read (spl_spawn_topic_archived): rc 0
@@ -45,7 +47,7 @@ _here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 . "$_here/../lib/spool-env.inc.sh"
 SPOOL_ENV_NO_BINS=1 spool_env_resolve
 
-usage() { sed -n '9,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 64; }
+usage() { sed -n '9,34p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 
 verb=list
 case "${1:-}" in list|put|done|archived) verb="$1"; shift ;; -h|--help) usage ;; esac
@@ -90,7 +92,17 @@ fi
 # send_role_seat of spool-caller.inc.sh, their one copy.
 # shellcheck source=../lib/spool-caller.inc.sh
 . "$_here/../lib/spool-caller.inc.sh"
-if [ "$verb" = "done" ] && send_role_seat "$_lane_agent"; then
+# The one exception (SPL-9721): an id its seat has left, when a vendor failover
+# or its end moved the seat to another letter, and that runs nowhere here (no
+# window, no process; one that cannot be read keeps the row).
+_seat_runs() {
+  # shellcheck source=../../../run/spl-lane-map.func.sh
+  ( do_log() { :; }; . "$_here/../../../run/spl-lane-map.func.sh"
+    _w="$(spl_lane_live_here)" _p="$(spl_lane_procs_here)"
+    ! jq -en --arg a "$_lane_agent" --argjson w "${_w:-null}" --argjson p "${_p:-null}" \
+      '$w != null and $p != null and ($w + $p | index($a)) == null' >/dev/null 2>&1 )
+}
+if [ "$verb" = "done" ] && send_role_seat "$_lane_agent" && { ! send_role_seat_left "$_lane_agent" || _seat_runs; }; then
   echo "INFO lane-map.sh: $_lane_agent is a role seat; its successor keeps the lane, nothing to mark done"
   exit 0
 fi

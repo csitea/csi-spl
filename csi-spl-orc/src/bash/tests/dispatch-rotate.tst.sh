@@ -1028,11 +1028,14 @@ grep -q "^spawn grok g-002 " "$T/spawn.log" && grep -q "^spawn grok g-003 " "$T/
 [[ ! -e "$S/c-002" && ! -e "$S/c-003" && -f "$S/g-002/inbox/m1.json" ]] &&
   pass "18. no letter link (SPL-4031; mail to c-002 reaches g-002: test-role-seat-switch.sh): m1 (before) is in the live inbox" || fail "18. dirs: $(ls -l "$S"; ls "$S/g-002/inbox")"
 w18 g; rm -f "$T/mix.out"
+printf '#!/usr/bin/env bash\necho "$*" >>"%s/lane-done.log"\n' "$T" >"$T/bin/lane-done"; chmod +x "$T/bin/lane-done"
+export ROTATE_LANE_DONE="$T/bin/lane-done"
 act DRY_RUN=0 "${V18[@]}" ROTATE_ROLE_VENDOR=claude >"$T/o" 2>&1; rc=$?
 rid="$(awk '$3 == "GATE" && $4 == "OK" {print $2}' "$D/rotate.log" | sed -n 1p)"
 [[ $rc -eq 0 ]] && grep -qx 'LEASE_MASTER=c-002' "$D/lease.conf" && [[ "$(holder)" == c-002 && ! -e "$S/g-002" ]] &&
   grep -q 'brief of c-002: read your inbox' "$D/handoff/$rid-g-002.seed.md" &&
   pass "18. g-002 -> c-002: back to claude, g-002 (no brief of its own) seeded from c-002's brief" || fail "18. back rc=$rc $(cat "$T/o"); $(cat "$D/lease.conf")"
+grep -qx 'done --agent g-002' "$T/lane-done.log" 2>/dev/null && ! grep -q 'c-00' "$T/lane-done.log" && pass "18. the stand-in g-002's lane row is set done, no c-00x row (SPL-9721)" || fail "18. lane rows: $(cat "$T/lane-done.log" 2>&1)"
 w18 c; echo 'pick=grok reason=grok is the main' >"$T/mix.out"; echo no >"$T/ack.mode.g-002"
 act DRY_RUN=0 "${V18[@]}" ROTATE_ROLE_VENDOR=grok >"$T/o" 2>&1
 grep -qx 'LEASE_MASTER=c-002' "$D/lease.conf" && [[ "$(holder)" == c-002 && ! -e "$D/rotate.hold" && -d "$S/c-002" && ! -L "$S/c-002" && -d "$T/proc/102" ]] &&

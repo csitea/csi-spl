@@ -421,6 +421,24 @@ done
 out="$(lm bash "$LM" "done" --agent c-077 2>&1)"; rc=$?
 grep -qx "RUN -a do_spl_lane_put state=done agent=c-077" "$T/orc/calls" && [[ $rc -eq 0 ]] &&
   pass "control: done --agent c-077 (a lane) still calls do_spl_lane_put LANE_STATE=done" || fail "control done (rc=$rc): $out / $(cat "$T/orc/calls")"
+# 9c. SPL-9721: an id its seat has LEFT (a vendor failover ended: g-001 stood in,
+# c-001 has the seat again) and that runs nowhere is set done; one that still
+# has a window or a process, or whose box cannot be read, keeps its row. RED on
+# master: "is a role seat", the row stays live
+mkdir -p "$T/lm9c/dispatch" "$T/lm9c/c-001/inbox" "$T/lm-proc/1" "$T/lm-proc/7"; cp "$T/lm/dispatch/lease.conf" "$T/lm9c/dispatch/"
+: >"$T/lm-proc/1/cmdline"; : >"$T/lm-proc/7/cmdline"; printf 'X=1\0' >"$T/lm-proc/7/environ"
+left() {  # ID WANT_CALLS WHAT ENV...
+  local id="$1" want="$2" what="$3"; shift 3; : >"$T/orc/calls"
+  out="$(lm env SPOOL_ROOT="$T/lm9c" LANE_PANES_CMD=true LANE_PROC_ROOT="$T/lm-proc" "$@" bash "$LM" "done" --agent "$id" 2>&1)"; rc=$?
+  [[ $rc -eq 0 && "$(grep -c "state=done agent=$id" "$T/orc/calls")" == "$want" ]] && pass "9c. $what" || fail "9c. $what (rc=$rc): $out / $(cat "$T/orc/calls")"
+}
+left g-001 1 "g-001 left the seat to c-001 and runs nowhere: its row is set done"
+left c-001 0 "c-001 has the seat (lease.conf and its own dir): kept"
+left g-002 0 "g-002, no other letter's dir proves a switch: kept"
+left g-001 0 "g-001 still has a window: kept" LANE_PANES_CMD="echo 0 g-001@box-desk"
+left g-001 0 "tmux cannot be read: kept" LANE_PANES_CMD=false
+printf '%s\0' grok --name g-001@box-desk >"$T/lm-proc/7/cmdline"
+left g-001 0 "g-001 still has a process: kept"
 own="$(grep -nE '_is_role_seat|LEASE_(MASTER|FAILOVER|ORCH)' "$LM")"
 [[ -z "$own" ]] && grep -qF 'send_role_seat "$_lane_agent"' "$LM" && pass "9b. lane-map.sh calls send_role_seat of spool-caller.inc.sh, no copy of its own" ||
   fail "9b. lane-map.sh keeps its own role-seat check, or no call of send_role_seat: $(echo "$own" | paste -sd' ')"

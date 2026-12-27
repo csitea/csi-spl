@@ -682,6 +682,19 @@ spl_rotate_seat_switch() {
   ROTATE_SWITCH_OUT="$(grep -c '^DO ' <<<"$out" || true) step(s)"
 }
 
+# spl_rotate_lane_left ID: the lane row of an id a seat switch left is set done
+# (SPL-9721: a stand-in's row stayed live for days after its failover ended).
+# lane-map.sh keeps the row of an id that still runs or still has the seat.
+# Best effort, always 0. ROTATE_LANE_DONE (tests) replaces lane-map.sh; under
+# SPOOL_TEST=1 without it nothing is called: no test writes a live row.
+spl_rotate_lane_left() {
+  [[ -n "${1:-}" ]] && [[ -n "${ROTATE_LANE_DONE:-}" || "${SPOOL_TEST:-0}" != 1 ]] || return 0
+  # shellcheck disable=SC2086 # a command line, split on purpose
+  timeout 60 ${ROTATE_LANE_DONE:-bash "$ROTATE_FEAT/scripts/lane-map.sh"} "done" --agent "$1" >/dev/null 2>&1 </dev/null 7>&- 8>&- 9>&- ||
+    do_log "WARN the lane row of $1 was not set done: lane-map.sh done --agent $1"
+  return 0
+}
+
 # ---- the in-place vendor failover (SPL-2544) ------------------------------------
 # do_spl_role_failover (spl-role-failover.func.sh) switches a role seat that
 # cannot act to the next vendor IN PLACE and records it in

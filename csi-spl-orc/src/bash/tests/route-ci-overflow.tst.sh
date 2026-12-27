@@ -17,6 +17,11 @@
 #      23 h / 25 h edge in both lists and fractional-second timestamps (SPL-5776)
 #   5. the cron script runs the action with DRY_RUN=0, refuses a worktree;
 #      the installer writes ONE */5 tagged line, keeps the others, removes it
+#   6. runners labelled spool-ci (SPL-9709): none registered (repo + org)
+#      keeps hosted; registered but offline (parked) still switches; local
+#      with none online for no_runner_min -> hosted at once, the runs whose
+#      queued jobs ask for self-hosted logged; a failing runners query: no
+#      switch to local, no change when local
 #   No real gh, crontab or hub: stubs.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -48,6 +53,13 @@ case "$url" in
     st="${url#*status=}"; st="${st%%&*}"; f="$T/fx/runs-$st.json"; [[ -s "$f" ]] || echo '{"workflow_runs":[]}' >"$f" ;;
   */jobs\?*)
     id="${url%/jobs*}"; id="${id##*/}"; f="$T/fx/jobs-$id.json" ;;
+  repos/*/actions/runners*)
+    [[ "${GH_RUNNERS_FAIL:-0}" == 1 ]] && { echo "gh: boom (HTTP 502)"; exit 1; }
+    f="$T/fx/runners-repo.json"
+    [[ -s "$f" ]] || echo '{"runners":[{"id":1,"status":"online","labels":[{"name":"self-hosted"},{"name":"spool-ci"}]}]}' >"$f" ;;
+  orgs/*/actions/runners*)
+    [[ "${GH_ORG_FAIL:-0}" == 1 ]] && { echo "gh: boom (HTTP 500)"; exit 1; }
+    f="$T/fx/runners-org.json"; [[ -s "$f" ]] || { echo "gh: Not Found (HTTP 404)"; exit 1; } ;;
   *) exit 1 ;;
 esac
 if [[ -n "$q" ]]; then jq -r "$q" "$f"; else cat "$f"; fi
@@ -130,8 +142,8 @@ echo "{\"workflow_runs\":[${ids}{\"id\":31,\"created_at\":\"$(ago 12)\",\"run_st
 jobs 31 ubuntu-latest queued 12
 echo "$HOSTED" >"$T/var"; rm -rf "$T/state"
 out="$(route)"; rc=$?; n="$(grep -c '/jobs?' "$T/gh.calls")"
-[[ $rc -eq 0 && "$n" == 1 && "$(grep -c "^gh " "$T/gh.calls")" -le 4 && "$out" == *'a hosted job queued 12 min'* ]] &&
-  pass "budget: 15 runs started 6 days ago are skipped, 1 jobs call, <= 4 gh calls a tick" || fail "budget (rc=$rc, jobs calls $n): $out"
+[[ $rc -eq 0 && "$n" == 1 && "$(grep -v /runners "$T/gh.calls" | grep -c "^gh ")" -le 4 && "$out" == *'a hosted job queued 12 min'* ]] &&
+  pass "budget: 15 runs started 6 days ago are skipped, 1 jobs call, <= 4 gh calls a tick (+ the runners query)" || fail "budget (rc=$rc, jobs calls $n): $out"
 echo "$HOSTED" >"$T/var"; rm -rf "$T/state"
 
 # SPL-5776: the 24 h edge, in both lists; runs_at <status> <id> <started> ...
@@ -198,6 +210,66 @@ out="$(route DRY_RUN=0 CI_OVERFLOW_CNF="$T/cnf-off.yaml")"; rc=$?
 echo '{"ci_overflow":true}' >"$T/hub.json"; echo "$HOSTED" >"$T/var"
 out="$(route DRY_RUN=0 CI_OVERFLOW_CNF="$T/cnf-off.yaml" LANE_FLEET=csi LANE_HUB_CMD="$T/bin/hubstub")"; rc=$?
 [[ $rc -eq 0 && "$out" == *'stay hosted'* ]] && pass "the hub's ci_overflow true beats cnf false" || fail "hub on (rc=$rc): $out"
+
+# 6. runners labelled spool-ci (SPL-9709) ----------------------------------------------
+# runner <status> <label>... -> one runner json
+runner() { local st=$1 l="" n; shift; for n in "$@"; do l+="{\"name\":\"$n\"},"; done; echo "{\"id\":7,\"status\":\"$st\",\"labels\":[${l%,}]}"; }
+runners_fx() { local w=$1 r; shift; r="$(IFS=,; echo "$*")"; echo "{\"runners\":[$r]}" >"$T/fx/runners-$w.json"; }
+enter_fx() { clear_fx; runs queued 81; jobs 81 ubuntu-latest queued 11; echo "$HOSTED" >"$T/var"; rm -rf "$T/state"; }
+enter_fx; runners_fx repo "$(runner online self-hosted other-label)"
+out="$(route DRY_RUN=0)"; rc=$?
+[[ $rc -eq 0 && -z "$(setlog)" && "$(cat "$T/var")" == "$HOSTED" && ! -e "$T/state/since" &&
+  "$out" == *"ROUTE SPOOL_CI_RUNNER $HOSTED -> $HOSTED: a hosted job queued 11 min (>= 10) but 0 runners labelled spool-ci are registered: stay hosted"* &&
+  "$(grep -c 'orgs/{owner}/actions/runners' "$T/gh.calls")" == 1 ]] &&
+  pass "0 runners labelled spool-ci registered (repo; org 404) + hosted wait 11: stays hosted, one line with the wait and the count" || fail "no runner (rc=$rc): $out / $(setlog)"
+enter_fx; runners_fx repo "$(runner offline self-hosted spool-ci)"
+out="$(route DRY_RUN=0)"; rc=$?
+[[ $rc -eq 0 && "$(cat "$T/var")" == "$LOCAL" && -s "$T/state/since" && "$out" == *'overflow (1 runner(s) labelled spool-ci registered, 0 online)'* ]] &&
+  pass "a parked runner (registered, offline) + hosted wait 11: switches to local" || fail "parked (rc=$rc): $out"
+enter_fx; runners_fx repo; runners_fx org "$(runner offline spool-ci)" "$(runner offline spool-ci)"
+out="$(route DRY_RUN=0)"; rc=$?
+[[ $rc -eq 0 && "$(cat "$T/var")" == "$LOCAL" && "$out" == *'2 runner(s) labelled spool-ci registered'* ]] &&
+  pass "none in the repo, 2 in the org: switches to local" || fail "org runners (rc=$rc): $out"
+enter_fx; runners_fx repo
+out="$(route DRY_RUN=0 GH_ORG_FAIL=1)"; rc=$?
+[[ $rc -eq 0 && -z "$(setlog)" && "$out" == *'but the runners query failed: stay hosted'* ]] &&
+  pass "the org runners query fails (HTTP 500, not 403/404): no switch to local" || fail "org fail (rc=$rc): $out"
+enter_fx
+out="$(route DRY_RUN=0 GH_RUNNERS_FAIL=1)"; rc=$?
+[[ $rc -eq 0 && -z "$(setlog)" && "$(cat "$T/var")" == "$HOSTED" && "$out" == *'a hosted job queued 11 min (>= 10) but the runners query failed: stay hosted'* ]] &&
+  pass "hosted, the runners query fails: no switch to local" || fail "runners fail hosted (rc=$rc): $out"
+# local: since 5 min (hold 30 not reached), run 91 holds a queued self-hosted job
+local_fx() {
+  clear_fx; echo "$LOCAL" >"$T/var"; rm -rf "$T/state"; mkdir -p "$T/state"
+  echo $(($(date +%s) - 5 * 60)) >"$T/state/since"
+  runs queued 91 92; jobs 91 self-hosted queued 20; jobs 92 self-hosted completed 30 ubuntu-latest queued 1
+}
+local_fx; runners_fx repo "$(runner offline self-hosted spool-ci)"
+out="$(route DRY_RUN=0)"; rc=$?
+[[ $rc -eq 0 && -z "$(setlog)" && -s "$T/state/no-runner-since" && "$out" == *'stay local (0 of 1 runner(s) labelled spool-ci online)'* ]] &&
+  pass "local, none online seen first: the no-runner clock starts, stays local" || fail "noon start (rc=$rc): $out"
+echo $(($(date +%s) - 10 * 60)) >"$T/state/no-runner-since"
+out="$(route DRY_RUN=0)"; rc=$?
+[[ $rc -eq 0 && "$(cat "$T/var")" == "$HOSTED" && ! -e "$T/state/since" && ! -e "$T/state/no-runner-since" &&
+  "$out" == *'local but no runner labelled spool-ci online for 10 min (>= 10, 1 registered): back to hosted at once'* &&
+  "$out" == *'WARN runs with a queued job still asking for self-hosted (rerun them): 91'* && "$(grep -c 'cancel\|rerun' "$T/gh.calls")" == 0 ]] &&
+  pass "local, 0 online for 10 min (held 5 of 30): back to hosted at once, run 91 logged, nothing cancelled" || fail "noon exit (rc=$rc): $out"
+local_fx; runners_fx repo; echo $(($(date +%s) - 12 * 60)) >"$T/state/no-runner-since"
+out="$(route DRY_RUN=1)"; rc=$?
+[[ $rc -eq 0 && "$(setlog)" == "set $HOSTED dry=1" && "$(cat "$T/var")" == "$LOCAL" && -s "$T/state/no-runner-since" && "$out" == *'for 12 min (>= 10, 0 registered)'* ]] &&
+  pass "dry run, 0 registered for 12 min: plans hosted, sets and removes nothing" || fail "noon dry (rc=$rc): $out"
+local_fx; echo $(($(date +%s) - 12 * 60)) >"$T/state/no-runner-since"
+out="$(route DRY_RUN=0)"; rc=$?
+[[ $rc -eq 0 && -z "$(setlog)" && ! -e "$T/state/no-runner-since" && "$out" == *'stay local (1 of 1 runner(s)'* ]] &&
+  pass "local, a runner online: the no-runner clock is cleared, stays local" || fail "noon clear (rc=$rc): $out"
+local_fx; echo $(($(date +%s) - 31 * 60)) >"$T/state/since"; echo $(($(date +%s) - 12 * 60)) >"$T/state/no-runner-since"
+jobs 92 ubuntu-latest completed 1
+out="$(route DRY_RUN=0 GH_RUNNERS_FAIL=1)"; rc=$?
+[[ $rc -eq 0 && -z "$(setlog)" && "$(cat "$T/var")" == "$LOCAL" && "$out" == *'local, the runners query failed: no change'* ]] &&
+  pass "local, the runners query fails: no change (even past hold_min and the no-runner time)" || fail "runners fail local (rc=$rc): $out"
+out="$(route CI_OVERFLOW_NO_RUNNER_MIN=x)"; rc=$?
+[[ $rc -ne 0 && "$out" == *'FATAL ci_overflow CIO_NO_RUNNER'* && -z "$(setlog)" ]] && pass "CI_OVERFLOW_NO_RUNNER_MIN=x is refused" || fail "no_runner_min bad (rc=$rc): $out"
+echo "$HOSTED" >"$T/var"; rm -rf "$T/state"; clear_fx
 
 # 5. cron script + installer -----------------------------------------------------------
 SH="$T/shared"

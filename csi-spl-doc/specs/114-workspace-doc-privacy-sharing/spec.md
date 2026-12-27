@@ -710,7 +710,10 @@ Three guards, each a test with a red control:
   workspace).
   Built (R6, SPL-2998): `cd csi-spl-orc && ENV=<env> DRY_RUN=0 ./run -a
   do_spl_wsdoc_backup` (`TENANT_ID=<slug>` for one workspace), a step of wf
-  45 after its dump and checks. Per workspace one read-only, repeatable-read
+  45 after its dump and checks. A suspended workspace
+  (`tenants.suspended_at`) is skipped, with `TENANT_ID` too: a deletion
+  suspends it and empties its bucket, and a backup must not refill it (spec
+  203, W4). Per workspace one read-only, repeatable-read
   transaction in the operator scope, every `WHERE` naming that tenant. It
   refuses a bucket other than that workspace's own and a row of another
   tenant, uploads the manifest last, then reads the backup back from that

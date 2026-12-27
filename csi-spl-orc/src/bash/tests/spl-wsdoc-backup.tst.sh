@@ -21,6 +21,10 @@
 #   7. TENANT_ID: one workspace, no workspace-list read
 #   8. every gcloud call carries --account; a doc's text never reaches the
 #      output
+#   9. spec 203 W4: a suspended workspace is skipped, nothing written to its
+#      bucket: in the list, with TENANT_ID, and when it is suspended between
+#      the export and the upload; an unreadable state is a FAIL. RED CONTROL:
+#      the same run with `suspended_at IS NULL` dropped writes into it
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -31,6 +35,8 @@ F="$PROJ_ROOT/src/bash/run/spl-wsdoc-backup.func.sh"
 [[ -f "$F" ]] && pass "the action exists" || { fail "no $F"; echo "FAILED: $fails"; exit 1; }
 bash -n "$F" && pass "bash -n $(basename "$F")" || fail "bash -n $(basename "$F")"
 
+# only the action under test is sourced from src/bash/run (test-lib in_orc)
+export IN_ORC_RUN=spl-wsdoc-backup
 PFX=csi-spl-dev-docs- DAY=2026-10-23
 mkdir -p "$T/stub"
 # the fake GCS: gs://<bucket>/<key> is $T/gcs/<bucket>/<key>; DROP=<file>
@@ -71,7 +77,24 @@ echo '{"id":"i9","tenant_id":"w2","doc_id":"d9","parent_id":null,"body":"SECRET-
 : >"$T/db/w2/nodes.jsonl"
 echo '1 1 0' >"$T/db/w2/counts"
 
-plant() { rm -rf "$T/gcs" && mkdir -p "$T/gcs/${PFX}w1" "$T/gcs/${PFX}w2"; : >"$T/calls.log"; : >"$T/sql.log"; }
+plant() { rm -rf "$T/gcs" && mkdir -p "$T/gcs/${PFX}w1" "$T/gcs/${PFX}w2"; : >"$T/calls.log"; : >"$T/sql.log"; : >"$T/state.reads"; }
+# SUSP=<tenant> is suspended: the stub answers as Postgres would, so only a
+# script that asks `suspended_at IS NULL` sees it. SUSP_FROM=<n>: from the n-th
+# state read on. NOSTATE=1: the state read answers nothing.
+cat >"$T/susp.inc.sh" <<'INC'
+susp_answer() { # <tenant> <file> <sql>: rewrites the stub's answer file
+  local n
+  case "$(basename "$2")" in
+    tenants) [[ -n "${SUSP:-}" && "$3" == *"suspended_at IS NULL"* ]] && sed -i "/^$SUSP\$/d" "$2" ;;
+    state)
+      echo x >>"$T/state.reads"; n="$(wc -l <"$T/state.reads")"
+      echo active >"$2"
+      [[ "$1" == "${SUSP:-}" && "$3" == *"suspended_at IS NULL"* && "$n" -ge "${SUSP_FROM:-1}" ]] && echo suspended >"$2"
+      [[ "${NOSTATE:-0}" == 1 ]] && : >"$2" ;;
+  esac
+  return 0
+}
+INC
 # psql is stubbed after the libs; DB_AS=<tenant> answers every tenant's
 # read with that tenant's rows (the foreign-row control)
 STUBS='do_gcp_pin_account(){ export GCP_ACCOUNT=tester@example.com; };
@@ -82,7 +105,8 @@ spl_pg_env(){ local t="" a l src; for a in "$@"; do [[ "$a" == t=* ]] && t="${a#
   [[ "${DBFAIL:-0}" == 1 ]] && return 1; local s; s="$(cat)"; printf "PSQL t=%s %s\n%s\n" "$t" "$*" "$s" >>"$T/sql.log";
   local q; q="$(printf "\x27")"; while IFS= read -r l; do [[ "$l" == "\\o "* ]] || continue; a="${l#\\o }"; a="${a//$q/}";
     src="$T/db/${DB_AS:-$t}/$(basename "$a")"; [[ -z "$t" ]] && src="$T/db/$(basename "$a")";
-    if [[ -f "$src" ]]; then cp "$src" "$a"; else : >"$a"; fi; done <<<"$s"; };'
+    if [[ -f "$src" ]]; then cp "$src" "$a"; else : >"$a"; fi; susp_answer "$t" "$a" "$s"; done <<<"$s"; };
+source "$T/susp.inc.sh";'
 bk() { SNIPPET="$STUBS do_spl_wsdoc_backup" in_orc T="$T" HOME="$T/home" WSDOC_BACKUP_DATE="$DAY" "$@"; }
 uploads() { grep -c "^gcloud storage cp $T/\|^gcloud storage cp /tmp" "$T/calls.log"; }
 obj() { printf '%s' "$T/gcs/$PFX$1/backup/$DAY/$2"; }
@@ -168,6 +192,31 @@ o=$(bk DRY_RUN=0 2>&1)
 [[ "$(grep -c '^gcloud ' "$T/calls.log")" -gt 0 && "$(grep '^gcloud ' "$T/calls.log" | grep -vc -- '--account=tester@example.com')" == 0 ]] &&
   pass "every gcloud call carries --account" || fail "a gcloud call without --account: $(cat "$T/calls.log")"
 ! grep -q SECRET-TEXT <<<"$o" && pass "no doc text in the output" || fail "doc text leaked: $o"
+
+# --- 9. a suspended workspace ---------------------------------------------------------------
+in_bucket() { find "$T/gcs/$PFX$1" -type f | wc -l; }
+plant
+o=$(bk DRY_RUN=0 SUSP=w2 2>&1); rc=$?
+((rc == 0)) && grep -q 'workspaces=1 ok=1 would_write=0 failed=0 skipped=0$' <<<"$o" && [[ "$(in_bucket w2)" == 0 && "$(in_bucket w1)" == 5 ]] &&
+  pass "a suspended workspace is not in the list: 0 objects in its bucket, the other is written" || fail "susp list rc=$rc w2=$(in_bucket w2): $o"
+plant
+o=$(bk DRY_RUN=0 SUSP=w2 TENANT_ID=w2 2>&1); rc=$?
+((rc == 0)) && grep -q "^skip dev w2 gs://${PFX}w2/backup/$DAY/ suspended\$" <<<"$o" && grep -q 'failed=0 skipped=1$' <<<"$o" && [[ "$(in_bucket w2)" == 0 ]] &&
+  pass "TENANT_ID of a suspended workspace: skipped, 0 objects" || fail "susp one rc=$rc w2=$(in_bucket w2): $o"
+plant
+o=$(bk DRY_RUN=0 SUSP=w2 SUSP_FROM=2 TENANT_ID=w2 2>&1); rc=$?
+((rc == 0)) && grep -q '^skip dev w2 ' <<<"$o" && [[ "$(in_bucket w2)" == 0 && "$(wc -l <"$T/state.reads")" == 2 ]] &&
+  pass "suspended between the export and the upload: skipped, 0 objects" || fail "susp late rc=$rc w2=$(in_bucket w2): $o"
+plant
+o=$(bk DRY_RUN=0 NOSTATE=1 TENANT_ID=w1 2>&1); rc=$?
+((rc == 1)) && grep -q '^FAIL dev w1 .* state unreadable$' <<<"$o" && [[ "$(in_bucket w1)" == 0 ]] &&
+  pass "an unreadable state is a FAIL, nothing uploaded" || fail "nostate rc=$rc: $o"
+plant
+o=$(SNIPPET="$STUBS"' for f in _spl_wsdoc_backup_all _spl_wsdoc_backup_state; do eval "$(declare -f "$f" |
+    sed "s/ AND w.suspended_at IS NULL//; s/ FILTER (WHERE suspended_at IS NULL)//")"; done; do_spl_wsdoc_backup' \
+  in_orc T="$T" HOME="$T/home" WSDOC_BACKUP_DATE="$DAY" DRY_RUN=0 SUSP=w2 2>&1)
+[[ "$(in_bucket w2)" == 5 ]] && pass "RED CONTROL: without suspended_at IS NULL the backup writes into the suspended workspace's bucket" ||
+  fail "control w2=$(in_bucket w2): $o"
 
 echo
 ((fails == 0)) && echo "ALL PASSED" || echo "FAILED: $fails"

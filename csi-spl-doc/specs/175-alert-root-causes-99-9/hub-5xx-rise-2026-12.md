@@ -201,3 +201,36 @@ have almost none); every `read_marks` probe that runs per line must have
 fresh database: master's code red (4 of 4 probes on (tenant_id, member_id)
 only), the plain JOIN red (5 of 5), the LATERAL form green; also green on
 16.15.
+
+## 7. The Flow's re-read after a live event goes through a gate (SPL-9750)
+
+Before: each hub `flow` frame with an event made the tab re-read its newest
+folded Flow page (`GET /v1/view/flow`, fold) 400 ms later. Nothing waited
+for a read still in flight. A `503 view_timeout` was asked again at the next
+event. After the Flow pane had been opened once, a closed pane or a hidden
+tab still re-read on every event for the life of the tab. Now
+`csi-spl-wui/src/utils/flow-refold-gate.mjs`, wired in
+`csi-spl-wui/src/stores/flow.ts`, makes those re-reads, and the one after a
+reconnect: one read in flight, with an event during it read once after it;
+a burst is one read, and a read starts at least 5 s after the one before;
+after a 503 or 429 it waits the badge's steps (10, 30, 90, 300 s), each
+from half to the whole of the step; with the pane closed or the tab hidden
+it does not read, and reads once when the pane shows again. A person's own
+reads (a chip, Load more, opening the Flow) are not gated. Counted in 5
+simulated minutes by one page (`csi-spl-wui/tests/unit/flow-refold-gate.test.mjs`,
+origin/master's 400 ms timer and the gate), requests to that route:
+
+| case | before | after |
+|---|---|---|
+| idle | 0 | 0 |
+| 503 view_timeout, 10 events a minute | 50 | 4 |
+| hub slow (4 s), 50 events a minute | 250 (up to 4 at once) | 60 (1 at once) |
+| live drops and returns, 10 times | 10 | 10 |
+| 50 live events a minute | 250 | 60 |
+| tab hidden, 50 events a minute | 250 | 0 |
+| 5 tabs, one shown, 50 events a minute | 1250 | 60 |
+
+These numbers come from the simulation, not from prd. How much of the prd
+flow.go load came from this route is not measured. The other askers named in
+SPL-9750 (the channel list's topic read under the Priority sort, and the
+reads of the channels and DMs) are not in this change.

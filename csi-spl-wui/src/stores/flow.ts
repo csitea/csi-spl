@@ -14,6 +14,7 @@ import { FLOW_SCOPE_KEY, FLOW_SEEN_KEY, parseFlowCounts, parseFlowKeys, parseFlo
 import type { FlowCounts, FlowKind, FlowScope } from '~/utils/flow-badge.mjs'
 import { storageGet } from '~/utils/prefs.mjs'
 import { flowCountsGate } from '~/utils/flow-counts-gate.mjs'
+import { flowRefoldGate } from '~/utils/flow-refold-gate.mjs'
 import type { SpoolMessage } from '~/types/spool'
 
 /**
@@ -30,8 +31,6 @@ const FLOW_PER_TOPIC = 3
 const FLOW_FILL_PAGES = 4
 /** While the pane is open, a new event re-marks it seen after this pause (one write per burst). */
 const SEEN_DEBOUNCE_MS = 400
-/** A live event re-reads the newest folded page after this pause (one read per burst). */
-const REFOLD_DEBOUNCE_MS = 400
 
 /** `fn` once, `ms` after the first of a burst of calls (one write or read per burst). */
 function burst(ms: number, fn: () => void) {
@@ -116,10 +115,21 @@ function flowViews(s: ReturnType<typeof flowState>) {
   /** Another member's Flow shows: nothing the reader does here writes a mark (spec 130 section 3.1). */
   const viewing = computed(() => Boolean(s.member.value))
   const chipCounts = computed(() => (viewing.value ? s.memberUnread.value : s.unread.value || s.counts.value))
-  const f = Object.assign(s, { view, mineOn, visible, hasMore, viewing, chipCounts, seenSoon: () => {}, refoldSoon: () => {} })
+  const f = Object.assign(s, { view, mineOn, visible, hasMore, viewing, chipCounts, seenSoon: () => {}, refoldSoon: () => {}, refoldShown: () => {} })
   f.seenSoon = burst(SEEN_DEBOUNCE_MS, () => { void seen(f) })
-  /** The hub folds (spec 130 section 2.6): a change re-reads the newest page, once per burst. */
-  f.refoldSoon = burst(REFOLD_DEBOUNCE_MS, () => { if (f.mineLoaded.value) void readMine(f, '', true) })
+  /** The hub folds (spec 130 section 2.6): a change re-reads the newest page, through
+      one gate (SPL-9750): one read at a time, once per burst, a pause after a 503,
+      none while the pane is closed or hidden (read once when it shows again). */
+  const refold = flowRefoldGate({
+    open: () => s.paneOpen.value,
+    read: async () => {
+      if (!f.mineLoaded.value) return
+      const e = await readMine(f, '', true)
+      if (e) throw e
+    },
+  })
+  f.refoldSoon = refold.ask
+  f.refoldShown = refold.shown
   return f
 }
 
@@ -189,7 +199,10 @@ async function loadMore(f: Flow) {
   if (f.loadingMore.value || !f.hasMore.value) return
   f.loadingMore.value = true
   try {
-    if (f.mineOn.value) return await readMine(f, f.mineNext.value)
+    if (f.mineOn.value) {
+      await readMine(f, f.mineNext.value)
+      return
+    }
     f.shown.value += currentPageSize()
     await fill(f).catch((e) => { f.error.value = errText(e) })
   } finally {
@@ -239,7 +252,8 @@ function flowRefused(f: Flow, e: unknown) {
  * '' = the newest page, which replaces the held ones, or with `refresh`
  * goes over them and keeps the older pages and their cursor.
  */
-async function readMine(f: Flow, before: string, refresh = false) {
+/** Reads a page of Mine; returns the failure it showed (the refold gate backs off on a 503). */
+async function readMine(f: Flow, before: string, refresh = false): Promise<unknown> {
   const api = f.api
   const member = f.member.value
   f.mineLoading.value = true
@@ -269,9 +283,11 @@ async function readMine(f: Flow, before: string, refresh = false) {
     setCounts(f, r.counts, r.unread, r.keys)
   } catch (e) {
     if (!flowRefused(f, e)) f.error.value = errText(e)
+    return e
   } finally {
     f.mineLoading.value = false
   }
+  return undefined
 }
 
 /** The badge alone: one statement on the hub. Rejects; the gate and the mock callers handle it. */
@@ -315,7 +331,7 @@ function startBadge(f: Flow) {
   live.onFlow(onFlowFrame)
   live.onReconnected(() => {
     void readCounts(f)
-    if (f.mineLoaded.value) void readMine(f, '', true)
+    if (f.mineLoaded.value) f.refoldSoon()
   })
   /* owner (t1 56b8cc17): an archived topic leaves every unread number at once */
   /* the hub pushes the counts after an archive, so the read waits the settle; the mock has no socket: now */
@@ -443,7 +459,10 @@ export const useFlowStore = defineStore('flow', () => {
     /** The pane shows (true) or hides (false). */
     setPaneOpen(on: boolean) {
       paneOpen.value = on
-      if (on) void seen(f)
+      if (on) {
+        void seen(f)
+        f.refoldShown()
+      }
     },
     setKind: (next: FlowKind | '') => setKind(f, next),
     entries, visible, hasMore, loadingMore, loading, loaded, error, activeKey, opened,

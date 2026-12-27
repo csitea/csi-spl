@@ -18,7 +18,9 @@
 
 /* the generation per channel store; a WeakMap, so the store's state needs no new field */
 const generations = new WeakMap()
-const generation = (s) => generations.get(s) || 0
+/** The open feed's generation: a new number each time it is read from its first page (SPL-9758).
+ * @param {object} s the channel store's state */
+export const generation = (s) => generations.get(s) || 0
 /* the newest opening read per channel store: { gen, read }, which an overtaken read waits for */
 const newest = new WeakMap()
 

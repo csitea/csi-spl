@@ -538,6 +538,15 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
   Without `sort=`
   (or with `sort=last`) the answer is byte for byte the one before. Measured
   on the test database (SPL-9668, see the commit): no new index.
+  The web page reads a discussion no page brought on its own, once, when a
+  live message or a priority change names it (`stores/channel-place.ts`).
+  One found archived, or with no line in this channel, is not read again at
+  its next message (SPL-9758: it was, 50 reads for 50 messages); one whose
+  read failed waits 10, 30, 90, then 300 s, each from half to the whole of
+  it. The memory (500 discussions at most) ends when the list is read again
+  (another channel, sort or direction, a reload); a reconnect ends it for
+  those found empty; a restore from the archive or a move ends it for that
+  discussion, which is read once more and appears at once.
   Messages and Created stay client sorts over the loaded pages: neither
   splits into a few bands, so each would read every discussion of the
   channel (D1's reason holds for them).

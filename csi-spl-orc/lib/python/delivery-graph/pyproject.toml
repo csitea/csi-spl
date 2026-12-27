@@ -9,6 +9,9 @@ packages = [{include = "delivery_graph"}]
 [tool.poetry.dependencies]
 python = "^3.10"
 langgraph = "1.2.25"
+# 3.3.0 needs Python 3.11; the container runs 3.10
+langgraph-checkpoint-postgres = "3.2.1"
+psycopg = {version = "3.3.11", extras = ["binary"]}
 
 [tool.poetry.group.dev.dependencies]
 pytest = "9.2.0"

@@ -14,6 +14,7 @@ This is a model: no runner is wired to a real lane.
 | `delivery_graph/delivery_flow.dot` | the generated diagram; never edit it by hand |
 | `delivery_graph/protocol.py` | who runs each node, its entry and exit criteria (the prose columns of AGENTS_WORKFLOW.md) |
 | `delivery_graph/workflow_md.py` | writes the version line, dot block and node table of `csi-spl-doc/doc/md/AGENTS_WORKFLOW.md` |
+| `delivery_graph/checkpointer.py` | the Postgres checkpointer (spec 157 section 4.16): `setup()` as the schema owner, `opened()` for `build_graph(checkpointer=...)`; pass `durability=DURABILITY` to `invoke()` |
 | `tests/` | every path with mocked runners, the DOT export and its drift check; `risk_tier_paths.tsv`: the paths and tiers that `risk.py` and the bash classifier must both give (a new glob needs a row) |
 
 Everything runs in the `delivery-graph` container (service of
@@ -22,10 +23,11 @@ Everything runs in the `delivery-graph` container (service of
 ```bash
 cd csi-spl-orc
 make do-setup-delivery-graph        # build and start the container
-make do-delivery-graph-test         # pytest at 100% branch coverage, ruff, ruff format, mypy
+make do-delivery-graph-test         # pytest at 100% branch coverage, ruff, ruff format, mypy; starts a throwaway Postgres
 make do-delivery-graph-export-dot   # rewrite delivery_flow.dot and AGENTS_WORKFLOW.md, render the DOT
 ./run -a do_delivery_graph_export   # the same, as a ./run action; lists the changed files
 ./run -a do_delivery_graph_check    # the test target: fails when a generated file drifts
+ENV=dev DRY_RUN=0 ./run -a do_spl_langgraph_checkpointer   # write, read and delete one checkpoint in dev
 ```
 
 A lane that runs its own copy from its worktree adds

@@ -95,3 +95,20 @@ func askPage(as []store.FleetAsk, after string) ([]AskRow, string, *issueErr) {
 	}
 	return out, "", nil
 }
+
+// askFollow chains the rest of as behind its first page (SPL-9765): a list
+// with stream set is one read of the book, however many frames it takes. A
+// client that asks page by page (an older CLI) makes the hub read the whole
+// book again for each one, for the positions and priorities are worked out
+// over all of it. Each page keeps its Next, so a client whose socket ends
+// halfway asks on from there, any instance answering.
+func askFollow(first *askAnswer, as []store.FleetAsk) *issueErr {
+	for p := first; p.Next != ""; p = p.follow {
+		rows, next, ae := askPage(as, p.Next)
+		if ae != nil {
+			return ae
+		}
+		p.More, p.follow = true, &askAnswer{Fleet: first.Fleet, Asks: rows, Next: next}
+	}
+	return nil
+}

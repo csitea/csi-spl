@@ -70,6 +70,12 @@ func newVerbHub(t *testing.T) *verbHub {
 			h.mu.Lock()
 			h.frames = append(h.frames, f)
 			h.mu.Unlock()
+			if f.Fleet == streamFleet {
+				if !streamAsk(ctx, conn, f) {
+					return
+				}
+				continue
+			}
 			if wsjson.Write(ctx, conn, h.answer(f)) != nil {
 				return
 			}

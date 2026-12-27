@@ -3,6 +3,7 @@ package action
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/hubclient"
@@ -13,71 +14,90 @@ const askListPages = 4000
 
 // askListAll is a list read page by page (SPL-4018): the whole book in one
 // frame crossed the CLI's 1 MiB read limit on prd (1644 asks, ~1.56 MB) and
-// the socket closed. It asks the hub for pages and follows next until the
-// last; a hub without paging answers the whole book with no next, as before.
-// A row answered twice (it closed between two pages) keeps its later copy.
+// the socket closed. It asks for a stream (SPL-9765): the hub reads the book
+// once and sends every page on the one socket. A hub that does not stream
+// answers one page and its next, which is asked for as before; so is the rest
+// of a stream whose socket ends halfway (a hub restart). A hub without paging
+// answers the whole book with no next.
+// A row answered twice (it closed between two reads) keeps its later copy.
 // The answer is the hub's first page with every page's asks and no next.
 func askListAll(ctx context.Context, hc *hubclient.Client, fleet string, body json.RawMessage) (json.RawMessage, error) {
 	var req map[string]any
 	if err := json.Unmarshal(body, &req); err != nil {
 		return nil, err
 	}
-	req["page"] = true
-	var head map[string]json.RawMessage
-	rows, at := []json.RawMessage{}, map[string]int{}
-	for n := 0; n < askListPages; n++ {
-		page, err := askListPage(ctx, hc, fleet, req)
+	req["page"], req["stream"] = true, true
+	b := &askBook{rows: []json.RawMessage{}, at: map[string]int{}}
+	for {
+		q, err := json.Marshal(req)
 		if err != nil {
 			return nil, err
 		}
-		if head == nil {
-			head = page.head
+		had := b.pages
+		err = hc.AskEach(ctx, "list", fleet, q, b.add)
+		if err != nil && (b.pages == had || !errors.Is(err, hubclient.ErrUnreachable)) {
+			return nil, err
 		}
-		for _, r := range page.asks {
-			rows = keepLastAsk(rows, at, r)
+		if b.next == "" {
+			b.head["asks"], _ = json.Marshal(compactAsks(b.rows))
+			delete(b.head, "next")
+			return json.Marshal(b.head)
 		}
-		if page.next == "" {
-			head["asks"], _ = json.Marshal(compactAsks(rows))
-			delete(head, "next")
-			return json.Marshal(head)
-		}
-		if page.next == req["after"] {
-			return nil, fmt.Errorf("ask list: the hub answered the same page twice (next %q)", page.next)
-		}
-		req["after"] = page.next
+		req["after"] = b.next
 	}
-	return nil, fmt.Errorf("ask list: more than %d pages", askListPages)
+}
+
+// askBook is the list as its pages come in.
+type askBook struct {
+	head  map[string]json.RawMessage // the first page's answer
+	rows  []json.RawMessage
+	at    map[string]int // ask_id -> its row
+	next  string         // the last page's next; "" = it was the last
+	pages int
+}
+
+// add takes one page and says whether the hub sends the next one unasked.
+func (b *askBook) add(raw json.RawMessage) (bool, error) {
+	if b.pages++; b.pages > askListPages {
+		return false, fmt.Errorf("ask list: more than %d pages", askListPages)
+	}
+	page, err := askListPage(raw)
+	if err != nil {
+		return false, err
+	}
+	if page.next != "" && page.next == b.next {
+		return false, fmt.Errorf("ask list: the hub answered the same page twice (next %q)", page.next)
+	}
+	if b.head == nil {
+		b.head = page.head
+	}
+	for _, r := range page.asks {
+		b.rows = keepLastAsk(b.rows, b.at, r)
+	}
+	b.next = page.next
+	return page.more && page.next != "", nil
 }
 
 type askListAnswer struct {
 	head map[string]json.RawMessage
 	asks []json.RawMessage
 	next string
+	more bool
 }
 
-func askListPage(ctx context.Context, hc *hubclient.Client, fleet string, req map[string]any) (askListAnswer, error) {
-	b, err := json.Marshal(req)
-	if err != nil {
-		return askListAnswer{}, err
-	}
-	raw, err := hc.Ask(ctx, "list", fleet, b)
-	if err != nil {
-		return askListAnswer{}, err
-	}
+func askListPage(raw json.RawMessage) (askListAnswer, error) {
 	var out askListAnswer
 	if err := json.Unmarshal(raw, &out.head); err != nil {
 		return askListAnswer{}, fmt.Errorf("ask list: the hub's answer does not decode: %w", err)
 	}
-	if a := out.head["asks"]; len(a) > 0 {
-		if err := json.Unmarshal(a, &out.asks); err != nil {
-			return askListAnswer{}, fmt.Errorf("ask list: asks do not decode: %w", err)
+	for k, v := range map[string]any{"asks": &out.asks, "next": &out.next, "more": &out.more} {
+		if a := out.head[k]; len(a) > 0 {
+			if err := json.Unmarshal(a, v); err != nil {
+				return askListAnswer{}, fmt.Errorf("ask list: %s do not decode: %w", k, err)
+			}
 		}
 	}
-	if n := out.head["next"]; len(n) > 0 {
-		if err := json.Unmarshal(n, &out.next); err != nil {
-			return askListAnswer{}, fmt.Errorf("ask list: next does not decode: %w", err)
-		}
-	}
+	delete(out.head, "more")
 	return out, nil
 }
 

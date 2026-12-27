@@ -840,6 +840,12 @@ func (s *Session) request(ctx context.Context, f wire.Frame, want string, match 
 	if err := wsjson.Write(wctx, s.conn, f); err != nil {
 		return wire.Frame{}, fmt.Errorf("%w: %w", ErrUnreachable, err)
 	}
+	return s.await(wctx, want, match)
+}
+
+// await is the next answer of a request already written: the first frame of
+// type want that match accepts, or its refusal as a *HubError.
+func (s *Session) await(wctx context.Context, want string, match func(wire.Frame) bool) (wire.Frame, error) {
 	for {
 		select {
 		case r := <-s.replies:

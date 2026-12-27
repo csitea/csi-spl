@@ -8,6 +8,8 @@
 #   vm      the 062 private VM (Phase 3)
 #   host    052 bucket, 019 domain, 025 records, the trunk's cnf, a matching
 #           021 site, the tenant_hosts row (Phase 6)
+#   repo    the workspace's own GitHub repository (Phase 7) and its clones on a
+#           box; the workspace_repos rows are recorded before Phase 5
 # Every step refuses a protected workspace, plans only with DRY_RUN=1 (the
 # default) and is safe to run again. A thing that cannot be read is refused,
 # never taken as absent.
@@ -131,13 +133,14 @@ spl_wdel_desk_down() {
 # box: "local" here, any other over ssh. BOX_SSH_<BOX> is its ssh destination
 # (default the box id), WDEL_DIR_<BOX> its checkout (default this box's
 # SPL_DESK_DIR), WDEL_SSH the ssh command. Every box is tried; rc 1 names the
-# ones that failed. DRY_RUN passes through.
+# ones that failed. DRY_RUN passes through, and REPO_SLUG, the slug
+# spl_wdel_repo_slug printed.
 spl_wdel_boxes_down() {
   local t="$1" b bad=""; shift
   spl_wdel_refuse_protected "$t" || return 1
   (( $# )) || { do_log "FATAL no box named for the teardown of '$t'"; return 1; }
   for b in "$@"; do
-    if spl_wdel_on_box "$b" ENV="$ENV" TENANT_ID="$t" CONFIRM_TENANT_ID="${CONFIRM_TENANT_ID:-}" DRY_RUN="${DRY_RUN:-1}"; then
+    if spl_wdel_on_box "$b" ENV="$ENV" TENANT_ID="$t" REPO_SLUG="${REPO_SLUG:-}" CONFIRM_TENANT_ID="${CONFIRM_TENANT_ID:-}" DRY_RUN="${DRY_RUN:-1}"; then
       do_log "OK box $b: teardown of '$t' passed (DRY_RUN=${DRY_RUN:-1})"
     else bad+=" $b"; do_log "FAIL box $b: teardown of '$t' failed"; fi
   done
@@ -352,4 +355,178 @@ spl_wdel_site_destroy() {
   grep -qE 'Apply complete! Resources: 0 added, 0 changed, [1-9][0-9]* destroyed' <<<"$o" ||
     { tail -20 <<<"$o"; do_log "FATAL STOP $s $ENV: apply failed"; return 1; }
   do_log "OK $s $ENV: the custom domain and records of the site are destroyed"
+}
+
+# spl_wdel_repos_record <tenant>: the workspace_repos rows, kept in a 0600 state
+# file: the hub rows are gone when Phase 7 needs them. Call it before Phase 5,
+# again on every run: live rows win while the tenants row exists; once it is
+# gone the record of the earlier run stays, and with none this fails.
+spl_wdel_repos_record() {
+  local t="$1" out f rows
+  spl_wdel_refuse_protected "$t" || return 1
+  f="$(spl_wdel_state_file "$t" repos.json)" || return 1
+  out="$(spl_via_proxy _spl_wdel_repos_sql "$t")" && [[ "$(grep -c '^wdel-end$' <<<"$out")" == 1 ]] ||
+    { do_log "FATAL cannot read the repositories of '$t' ($ENV)"; return 1; }
+  if ! grep -qx 'wdel-tenant 1' <<<"$out"; then
+    [[ -s "$f" ]] || { do_log "FATAL '$t' is gone from the $ENV hub and $f was never written: its repository is unknown"; return 1; }
+    do_log "OK '$t' is gone from the hub: the record of an earlier run stands ($f)"; return 0
+  fi
+  rows="$(sed -n 's/^wdel-repo //p' <<<"$out" | jq -cs .)" && (umask 077; printf '%s\n' "$rows" >"$f.new") && mv -f -- "$f.new" "$f" ||
+    { do_log "FATAL cannot write $f"; return 1; }
+  do_log "OK recorded $(jq length <<<"$rows") repositories of '$t' in $f"
+}
+
+_spl_wdel_repos_sql() {
+  spl_pg_env "$SPL_PROXY_DSN" psql -X -q -At -v ON_ERROR_STOP=1 -v t="$1" <<'SQL'
+BEGIN READ ONLY;
+SET LOCAL app.rls_scope = 'operator';
+SELECT 'wdel-tenant ' || count(*) FROM tenants WHERE tenant_id = :'t';
+SELECT 'wdel-repo ' || json_build_object('slug', repo_slug, 'primary', is_primary, 'provider', provider, 'url', repo_web_url)
+  FROM workspace_repos WHERE tenant_id = :'t' ORDER BY repo_slug;
+SELECT 'wdel-end';
+COMMIT;
+SQL
+}
+
+# spl_wdel_repo_protected <slug>: check 1 of spec 2.9. Refuses this checkout's
+# own repository and any one its tracked files name outside docs and tests (the
+# hub's, the infra ones, a docs mirror): rc 0 only when git says "no match".
+spl_wdel_repo_protected() {
+  local s="$1" own rc
+  [[ "$s" =~ ^[a-z0-9._-]+/[a-z0-9._-]+$ && ! "$s" =~ (^|/)\.\.?(/|$) ]] || { do_log "FATAL not an <owner>/<repo> slug: '$s'"; return 1; }
+  own="$(git -C "$APP_PATH" remote get-url origin 2>/dev/null)" && own="$(spl_wdel_url_slug "$own")" ||
+    { do_log "FATAL cannot read this checkout's own repository: nothing is erased"; return 1; }
+  [[ "$s" != csitea/csi-spl && "$s" != "$own" ]] || { do_log "FATAL $s is protected: it is never erased"; return 1; }
+  git -C "$APP_PATH" grep -qiIE "(^|[^A-Za-z0-9._-])${s//./\\.}([^A-Za-z0-9_-]|\$)" -- . ':!csi-spl-doc' ':!*/tests/*'; rc=$?
+  (( rc == 1 )) && return 0
+  do_log "FATAL $s is protected: the tracked files of $APP_PATH name it (or could not be searched, rc $rc)"; return 1
+}
+
+# spl_wdel_url_slug <git url> -> <owner>/<repo> in lower case; rc 1 when it is
+# no GitHub url (an ssh host alias counts when its name holds "github").
+spl_wdel_url_slug() {
+  local u
+  u="$(tr 'A-Z' 'a-z' <<<"$1")"
+  [[ "$u" =~ ^([a-z+]+://)?([^/@]+@)?([a-z0-9.-]*github[a-z0-9.-]*)(:[0-9]+/|[:/])/?([a-z0-9._-]+)/([a-z0-9._-]+)/?$ ]] || return 1
+  printf '%s/%s\n' "${BASH_REMATCH[5]}" "${BASH_REMATCH[6]%.git}"
+}
+
+# spl_wdel_repo_unshared <tenant> <slug>: checks 2 and 3 of spec 2.9, read live.
+# software_projects holds no repository of its own (0266): it reaches one only
+# through workspace_repos, so check 2 covers it; commit_human_time is read on
+# top. "seen 0" means row level security hid the tables: refused, not passed.
+spl_wdel_repo_unshared() {
+  local out hits
+  out="$(spl_via_proxy _spl_wdel_shared_sql "$1" "$2")" && [[ "$(grep -c '^wdel-end$' <<<"$out")" == 1 ]] ||
+    { do_log "FATAL cannot read who else uses $2 ($ENV): nothing is erased"; return 1; }
+  grep -qE '^wdel-seen [1-9][0-9]*$' <<<"$out" || { do_log "FATAL no workspace_repos row at all is readable ($ENV): a check that sees nothing proves nothing"; return 1; }
+  hits="$(sed -n 's/^wdel-shared //p' <<<"$out" | awk '$2 != 0')"
+  [[ "$(grep -c '^wdel-shared ' <<<"$out")" == 4 && -z "$hits" ]] ||
+    { do_log "FATAL $2 is shared: other workspaces have rows of it: $(paste -sd' ' <<<"$hits")"; return 1; }
+}
+
+_spl_wdel_shared_sql() {
+  spl_pg_env "$SPL_PROXY_DSN" psql -X -q -At -v ON_ERROR_STOP=1 -v t="$1" -v s="$2" <<'SQL'
+BEGIN READ ONLY;
+SET LOCAL app.rls_scope = 'operator';
+SELECT 'wdel-seen ' || count(*) FROM workspace_repos;
+SELECT 'wdel-shared workspace_repos ' || count(*) FROM workspace_repos WHERE lower(repo_slug) = :'s' AND tenant_id <> :'t';
+SELECT 'wdel-shared release_notes ' || count(*) FROM release_notes WHERE lower(repo_slug) = :'s' AND tenant_id <> :'t';
+SELECT 'wdel-shared estate_deploys ' || count(*) FROM estate_deploys WHERE lower(repo_slug) = :'s' AND tenant_id <> :'t';
+SELECT 'wdel-shared commit_human_time ' || count(*) FROM commit_human_time WHERE lower(repo_slug) = :'s' AND tenant_id <> :'t';
+SELECT 'wdel-end';
+COMMIT;
+SQL
+}
+
+# spl_wdel_repo_slug <tenant> -> the slug of its recorded primary repository
+# (check 4), nothing when the workspace has none; rc 1 when it must not be
+# erased. Every check of spec 2.9 has passed when this prints a slug.
+spl_wdel_repo_slug() {
+  local t="$1" f row s
+  { f="$(spl_wdel_state_file "$t" repos.json)" && [[ -s "$f" ]] || { do_log "FATAL no record of the repositories of '$t': run spl_wdel_repos_record before the hub rows go"; return 1; }
+    jq -e 'type == "array"' "$f" >/dev/null 2>&1 || { do_log "FATAL $f is not readable"; return 1; }
+    [[ "$(jq length "$f")" != 0 ]] || return 0
+    row="$(jq -c '[.[] | select(.primary == true)] | if length == 1 then .[0] else empty end' "$f")"
+    [[ -n "$row" ]] || { do_log "FATAL '$t' has repositories but not one primary: nothing is erased"; return 1; }
+    s="$(jq -r .slug <<<"$row")"
+    [[ "$(jq -r .provider <<<"$row")" == github && "$(spl_wdel_url_slug "$(jq -r .url <<<"$row")")" == "$s" ]] ||
+      { do_log "FATAL $s is no GitHub repository at its recorded url: erase it by hand"; return 1; }
+    spl_wdel_repo_protected "$s" && spl_wdel_repo_unshared "$t" "$s" || return 1
+  } >&2
+  printf '%s\n' "$s"
+}
+
+# spl_wdel_repo_down <tenant>: Phase 7. Erases the workspace's own GitHub
+# repository after the four checks, only with DELETE_REPO=1, then reads a 404.
+# A 404 before our own DELETE is refused: GitHub answers it for a repository the
+# login may not see. gh's login needs the delete_repo scope.
+spl_wdel_repo_down() {
+  local t="$1" s sent out rc dry=1
+  spl_wdel_refuse_protected "$t" || return 1
+  if spl_dry_run; then :; else rc=$?; [[ $rc -eq 1 ]] || return 1; dry=0; spl_wdel_owner_go || return 1; fi
+  s="$(spl_wdel_repo_slug "$t")" || return 1
+  [[ -n "$s" ]] || { do_log "OK '$t' has no repository"; return 0; }
+  [[ "${DELETE_REPO:-0}" == 1 ]] || { do_log "INFO $s is kept: DELETE_REPO=1 erases it"; return 0; }
+  sent="$(spl_wdel_state_file "$t" repo-delete-sent)" || return 1
+  out="$(spl_wdel_gh_name "$s")"; rc=$?
+  if (( rc == 4 )) && [[ -r "$sent" && "$(<"$sent")" == "$s" ]]; then do_log "OK $s is gone from GitHub (404)"; return 0; fi
+  (( rc == 0 )) || { do_log "FATAL $s was not read from GitHub (${out:-no answer}): nothing is erased"; return 1; }
+  [[ "$out" == "$s" ]] || { do_log "FATAL $s now answers as $out (renamed or moved): nothing is erased"; return 1; }
+  if (( dry )); then do_log "OK DRY_RUN would erase https://github.com/$s for good; the four checks passed"; return 0; fi
+  (umask 077; printf '%s\n' "$s" >"$sent") || return 1
+  out="$(gh api -X DELETE "repos/$s" 2>&1)" || { do_log "FATAL GitHub refused the erase of $s: ${out:0:300}"; return 1; }
+  out="$(spl_wdel_gh_name "$s")"; rc=$?
+  (( rc == 4 )) || { do_log "FATAL $s still answers after the erase: ${out:0:200}"; return 1; }
+  do_log "OK $s is erased from GitHub (404)"
+}
+
+# spl_wdel_gh_name <slug> -> its full name on GitHub, lower case; rc 4 = 404,
+# rc 1 = no answer (printed).
+spl_wdel_gh_name() {
+  local out
+  if out="$(gh api "repos/$1" --jq .full_name 2>&1)"; then tr 'A-Z' 'a-z' <<<"$out"; return 0; fi
+  printf '%s\n' "${out:0:200}"
+  grep -q 'HTTP 404' <<<"$out" && return 4
+  return 1
+}
+
+# spl_wdel_clones <slug> -> "<dir>\t<owner>" per clone or worktree of that repo
+# on this box, worktrees first: a dir directly in SPL_ORG_DIR, or up to two
+# levels in a worktree root, whose remotes are ALL that repository.
+spl_wdel_clones() {
+  local g d u urls x r kind
+  local -a roots
+  spl_run_paths || return 1
+  IFS=: read -ra roots <<<"$SPL_WT_ROOTS"
+  for kind in f d; do
+    while IFS= read -r g; do
+      d="${g%/.git}"
+      u="$(stat -c %U -- "$d")" || return 1
+      urls="$(spl_wdel_as "$u" git -C "$d" config --get-regexp '^remote\..*\.(url|pushurl)$' 2>/dev/null </dev/null | cut -d' ' -f2-)"
+      [[ -n "$urls" ]] || continue
+      while IFS= read -r x; do r="$(spl_wdel_url_slug "$x")"; [[ "$r" == "$1" ]] || continue 2; done <<<"$urls"
+      printf '%s\t%s\n' "$d" "$u"
+    done < <({ find "$SPL_ORG_DIR" -mindepth 2 -maxdepth 2 -name .git -type "$kind"
+      find "${roots[@]}" -mindepth 2 -maxdepth 3 -name .git -type "$kind"; } 2>/dev/null | sort -u)
+  done
+}
+
+# spl_wdel_clones_down <slug>: removes them from this box, then checks. The
+# caller passed spl_wdel_repo_slug; the protected check runs again here.
+spl_wdel_clones_down() {
+  local s="$1" list d u rc here
+  spl_wdel_repo_protected "$s" || return 1
+  list="$(spl_wdel_clones "$s")" || { do_log "FATAL cannot list the clones of $s"; return 1; }
+  [[ -n "$list" ]] || { do_log "OK no clone of $s on this box"; return 0; }
+  if spl_dry_run; then
+    do_log "INFO DRY_RUN would remove the clones of $s:"; cut -f1 <<<"$list" | sed 's/^/    /'; return 0
+  else rc=$?; [[ $rc -eq 1 ]] || return 1; fi
+  here="$(realpath -- "$APP_PATH")" || return 1
+  while IFS=$'\t' read -r d u; do
+    [[ "$here/" != "$(realpath -- "$d")/"* ]] || { do_log "FATAL $d holds this checkout: not removed"; return 1; }
+    spl_wdel_as "$u" rm -rf --one-file-system -- "$d" </dev/null
+  done <<<"$list"
+  list="$(spl_wdel_clones "$s")" && [[ -z "$list" ]] || { do_log "FATAL clones of $s are left: $(cut -f1 <<<"$list" | paste -sd' ')"; return 3; }
+  do_log "OK the clones of $s are off this box"
 }

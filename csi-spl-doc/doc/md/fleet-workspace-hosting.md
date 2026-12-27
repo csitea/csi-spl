@@ -160,6 +160,15 @@ run again after a failure:
   cnf commit cites. The 021 cnf edit stays uncommitted in the checkout:
   commit it, or the next render brings the site back.
 - `spl_wdel_boxes_down <W> <box>...`: section 6 on every named box over ssh.
+- `spl_wdel_repos_record <W>`: writes down `<W>`'s repositories before the hub
+  rows go; the next two need that record.
+- `spl_wdel_repo_slug <W>`: prints its primary GitHub repository once all four
+  checks of spec 203 2.9 pass. Give it to section 6 as `REPO_SLUG`: the clones
+  and worktrees go too, uncommitted work included.
+- `spl_wdel_repo_down <W>`: with `DELETE_REPO=1`, erases that repository on
+  GitHub for good and reads a 404. A repository this repo's tracked files name,
+  one with rows of another workspace in the same environment's hub, a renamed
+  one, or any check that cannot be read is refused.
 
 Every plan passes a gate that allows only `<W>`'s own addresses.
 Test: `csi-spl-orc/src/bash/tests/spl-workspace-delete-stores.tst.sh`.

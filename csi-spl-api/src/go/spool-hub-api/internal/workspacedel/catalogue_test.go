@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-package workspacedel
+package workspacedel_test
 
 import (
 	"context"
@@ -15,7 +15,11 @@ import (
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/channelmove"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
+	. "github.com/csitea/csi-spl/spool-hub-api/internal/workspacedel"
 )
+
+// An external test package: store reads this catalogue (spec 203 row B3), so
+// an internal test that opens a store would be an import cycle.
 
 // The gate of spec 203 row B2. TestCatalogueCoversEveryTenantTable holds
 // Catalogue to the catalogue of a migrated Postgres ($SPOOL_TEST_PG_DSN,
@@ -127,13 +131,13 @@ var notAReference = map[string]string{
 	"personal.hours_receipts.workspace_name": "a display name; the row is found by workspace_id",
 }
 
-func (e Entry) table() string { return e.Schema + "." + e.Table }
-func (e Entry) ref() string   { return e.table() + "." + e.Column }
+func tableOf(e Entry) string { return e.Schema + "." + e.Table }
+func refOf(e Entry) string   { return tableOf(e) + "." + e.Column }
 
 func byRef(cat []Entry) map[string]Entry {
 	out := map[string]Entry{}
 	for _, e := range cat {
-		out[e.ref()] = e
+		out[refOf(e)] = e
 	}
 	return out
 }
@@ -171,10 +175,10 @@ func liveIssues(l live, cat []Entry) []string {
 // entryIssues: the entry's column is there, and a cascade reaches its rows
 // exactly when the entry says so.
 func entryIssues(l live, e Entry, reached map[string][]string) []string {
-	if !l.cols[e.ref()] {
-		return []string{e.ref() + ": in the catalogue but not in the schema (drop the entry)"}
+	if !l.cols[refOf(e)] {
+		return []string{refOf(e) + ": in the catalogue but not in the schema (drop the entry)"}
 	}
-	cols, hit := reached[e.table()]
+	cols, hit := reached[tableOf(e)]
 	if e.Path == Indirect {
 		hit = false
 		for _, c := range cols {
@@ -184,9 +188,9 @@ func entryIssues(l live, e Entry, reached map[string][]string) []string {
 	switch {
 	case e.Path == Root:
 	case e.Action == ByCascade && !hit:
-		return []string{e.ref() + ": classified by-cascade but no ON DELETE CASCADE path from tenants reaches it"}
+		return []string{refOf(e) + ": classified by-cascade but no ON DELETE CASCADE path from tenants reaches it"}
 	case e.Action != ByCascade && hit:
-		return []string{fmt.Sprintf("%s: classified %s but DELETE FROM tenants cascades into it", e.ref(), e.Action)}
+		return []string{fmt.Sprintf("%s: classified %s but DELETE FROM tenants cascades into it", refOf(e), e.Action)}
 	}
 	return nil
 }
@@ -198,7 +202,7 @@ func fkIssues(l live, refs map[string]Entry, reached map[string][]string) []stri
 	var out []string
 	listed := map[string]bool{}
 	for _, e := range refs {
-		listed[e.table()] = true
+		listed[tableOf(e)] = true
 	}
 	for t, cols := range reached {
 		if !listed[t] {
@@ -233,22 +237,22 @@ func shapeIssues(cat []Entry) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, e := range cat {
-		if seen[e.ref()] {
-			out = append(out, e.ref()+": listed twice")
+		if seen[refOf(e)] {
+			out = append(out, refOf(e)+": listed twice")
 		}
-		seen[e.ref()] = true
+		seen[refOf(e)] = true
 		ok := false
 		for _, a := range actionsOf[e.Path] {
 			ok = ok || a == e.Action
 		}
 		if !ok {
-			out = append(out, fmt.Sprintf("%s: path %q does not take action %q", e.ref(), e.Path, e.Action))
+			out = append(out, fmt.Sprintf("%s: path %q does not take action %q", refOf(e), e.Path, e.Action))
 		}
 		if (e.Path == Indirect) == (e.Column == "tenant_id") {
-			out = append(out, fmt.Sprintf("%s: path %q with column %q", e.ref(), e.Path, e.Column))
+			out = append(out, fmt.Sprintf("%s: path %q with column %q", refOf(e), e.Path, e.Column))
 		}
 		if strings.TrimSpace(e.Reason) == "" {
-			out = append(out, e.ref()+": no reason")
+			out = append(out, refOf(e)+": no reason")
 		}
 	}
 	return out
@@ -345,6 +349,9 @@ func TestLookupAndWith(t *testing.T) {
 		t.Errorf("CountName of an indirect column = %q", got)
 	}
 }
+
+// with is Catalogue and more.
+func with(more []Entry) []Entry { return append(append([]Entry(nil), Catalogue...), more...) }
 
 // ---- on a migrated Postgres -------------------------------------------------
 
@@ -446,7 +453,7 @@ func TestCatalogueGateRedControls(t *testing.T) {
 				if c.fix == nil {
 					return
 				}
-				if got := liveIssues(l, concat(Catalogue, c.fix)); len(got) != 0 {
+				if got := liveIssues(l, with(c.fix)); len(got) != 0 {
 					t.Errorf("classified, still red: %q", got)
 				}
 			})
@@ -457,7 +464,7 @@ func TestCatalogueGateRedControls(t *testing.T) {
 			if _, err := tx.Exec(ctx, `CREATE TABLE scratch_unmapped (tid text REFERENCES tenants)`); err != nil {
 				t.Fatal(err)
 			}
-			got := strings.Join(liveIssues(mustLive(ctx, t, tx), concat(Catalogue, scratch("tid", Indirect, Keep))), "\n")
+			got := strings.Join(liveIssues(mustLive(ctx, t, tx), with(scratch("tid", Indirect, Keep))), "\n")
 			if !strings.Contains(got, "a row stops DELETE FROM tenants; class it delete-before") {
 				t.Errorf("got %q", got)
 			}

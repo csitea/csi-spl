@@ -722,7 +722,7 @@ Three files, each in its own push. Each takes its number with
 only, and start with `SET LOCAL lock_timeout = '5s'`: a busy table then fails
 the file, not the readers behind it.
 
-1. **The columns (P2-01), built apart, not landed.** `0426_issue_attr_columns.sql`
+1. **The columns (P2-01), built apart, not landed.** `0434_issue_attr_columns.sql`
    on `origin/review/c-376-c003-spl9355-p2-01-columns` (`63ede8b91b`) adds the
    11 columns and nothing else. With a constant default this is a catalogue
    change, no table rewrite. It holds no backfill, because one file is one
@@ -921,7 +921,7 @@ must fail before the change.
 
 | row | depends on | files and change | test, and its red control |
 |---|---|---|---|
-| **P2-01** | none | Built apart (14.2): `rdb/0426_issue_attr_columns.sql`, `store/issue_attr_columns_0426_test.go`. Needs its own code review. | `TestIssueAttrColumns0426`: 11 columns, text, NOT NULL, the default. Red: one column without NOT NULL. |
+| **P2-01** | none | Built apart (14.2): `rdb/0434_issue_attr_columns.sql`, `store/issue_attr_columns_0434_test.go`. Needs its own code review. | `TestIssueAttrColumns0434`: 11 columns, text, NOT NULL, the default. Red: one column without NOT NULL. |
 | **P2-03a** | none | `hub/issue_dod.go`, `scripts/issue-dod.py`: `to be defined` is no evidence, in `dodNoEvidenceValue` and `no_evidence`. Docs: `issue-definition-of-done.md` section 1. | `TestDoDBlockParseEdges` and `tests/spl-issue-dod.tst.sh` case 10 (the same table on the script). Red: `Review passed: to be defined` passes the gate. |
 | **P2-06a** | none | `csi-spl-wui/i18n/locales/*.json` (19 files): the 11 field names, and the text shown for an unset field. | `i18n-parity`, `i18n-untranslated`; `do_spl_lang_review_gct` with its report and `Lang-review:` line. Red: a key missing in one locale. |
 | **P2-01b** | P2-01 | `rdb/<next>_issue_events_attr_fields.sql`, a store test: the 11 names in the CHECK and the trigger, and the backfill switch (14.2). | An update of `attr_context` adds one row with NULL values; with the switch on it adds none. Red: without the new trigger no row; without the switch a row. |

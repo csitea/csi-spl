@@ -34,10 +34,11 @@ type Action string
 const (
 	// ByCascade: nothing to run; DELETE FROM tenants removes them (Phase 5B).
 	ByCascade Action = "by-cascade"
-	// DeleteBefore and ClearBefore run before DELETE FROM tenants (Phase 5A):
-	// the row goes, or only its reference to the workspace does.
+	// DeleteBefore: the row goes before DELETE FROM tenants (Phase 5A).
 	DeleteBefore Action = "delete-before"
-	ClearBefore  Action = "clear-before"
+	// ClearBefore: in Phase 5A too, but only the row's reference to the
+	// workspace goes.
+	ClearBefore Action = "clear-before"
 	// DeleteTenants is the root statement itself (Phase 5B).
 	DeleteTenants Action = "delete-tenants"
 	// DeleteAfter runs after DELETE FROM tenants (Phase 5C).

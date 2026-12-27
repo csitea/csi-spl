@@ -439,7 +439,7 @@ _prp_claude() {
   if [[ -n "${PROBE_CLAUDE_CMD:-}" ]]; then out="$(bash -c "$PROBE_CLAUDE_CMD \"\$1\"" _ "$(_prp_prompt)" 2>&1)"; rc=$?
   else
     [[ "$t" =~ ^[1-9][0-9]*$ ]] || t=900
-    _prp_claude_window "$t" "$user"; out="$PRP_COUT"; rc="$PRP_CRC"
+    spl_claude_window "$t" "$user" renewal-probe "$PRP_STATE/claude/out" "$(_prp_prompt)" post-renewal-probe; out="$CW_OUT"; rc="$CW_RC"
   fi
   exec 7>&-
   if ((rc == 0)) && grep -qE '^PROBE-DONE [0-9]+$' <<<"$out"; then
@@ -454,40 +454,43 @@ _prp_claude() {
   PRP_CLAUDE_WHY="$why" PROBE_VIA=shell do_spl_post_renewal_probe
 }
 
-# The probe claude in ONE named window of the box's tmux server, as the agent
-# user (owner 2026-12-17, SPL-8335: no agent the admins cannot reach through
-# tmux; SPL-9360): visible, typeable and stoppable there, closed when it ends,
+# A one-shot `claude -p PROMPT` in ONE named window NAME@<tag> of the box's
+# tmux server, as the agent USER: the post-renewal probe's and the Auth
+# Replicator's checker (_ar_claude, SPL-9721), one copy (owner 2026-12-17,
+# SPL-8335: no agent the admins cannot reach through tmux; SPL-9360): visible, typeable and stoppable there, closed when it ends,
 # opened by the restore's own window helper (_ai_restore_window). Its output
-# and exit code come back through <state>/claude/out. No tmux server, or no
-# window: no claude is started (never detached), PRP_CRC 3 and the reason.
-_prp_claude_window() {  # TIMEOUT USER
-  local sess pane name f="$PRP_STATE/claude/out" end=$((SECONDS + $1 + 30)) owner
-  PRP_COUT=""; PRP_CRC=3
+# and exit code come back through FILE into CW_OUT and CW_RC. No tmux server,
+# or no window: no claude is started (never detached), CW_RC 3 and the reason.
+# TAG starts its log line. Needs agent-identity.inc.sh, _ai_restore_window and
+# SPOOL_TMUX_SOCKET (_prp_init, _ar_claude).
+spl_claude_window() {  # TIMEOUT USER NAME FILE PROMPT TAG
+  local sess pane name f="$4" end=$((SECONDS + $1 + 30)) owner
+  CW_OUT=""; CW_RC=3
   # a test opens a window only on its own scratch server, never a live one
   if [[ "${SPOOL_TEST:-}" == 1 && ( -z "${SPOOL_TMUX_SOCKET:-}" || "$SPOOL_TMUX_SOCKET" == /tmp/tmux-* ) ]]; then
-    PRP_COUT="no claude started: SPOOL_TEST=1 and no scratch tmux socket"; return 0
+    CW_OUT="no claude started: SPOOL_TEST=1 and no scratch tmux socket"; return 0
   fi
   sess="$(ai_tmux list-sessions -F $'#{session_attached}\t#{session_name}' 2>/dev/null | sort -rn | awk -F'\t' 'NR == 1 {print $2}')"
-  [[ -n "$sess" ]] || { PRP_COUT="no claude started: no tmux session on socket ${SPOOL_TMUX_SOCKET:-(none resolved)}"; return 0; }
-  if ! { mkdir -p "${f%/*}" && : >"$f"; }; then PRP_COUT="no claude started: cannot write $f"; return 0; fi
+  [[ -n "$sess" ]] || { CW_OUT="no claude started: no tmux session on socket ${SPOOL_TMUX_SOCKET:-(none resolved)}"; return 0; }
+  if ! { mkdir -p "${f%/*}" && : >"$f"; }; then CW_OUT="no claude started: cannot write $f"; return 0; fi
   owner="$(ai_socket_owner "${SPOOL_TMUX_SOCKET:-}")"
   [[ -z "$owner" || "$owner" == "$(id -un)" ]] || chmod o+w "$f"
-  name="$(spool_decorate renewal-probe)"
-  pane="$(_ai_restore_window "$sess" "$name" "" "$(_prp_window_cmd "$1" "$2" "$f")")"
-  [[ -n "$pane" ]] || { PRP_COUT="no claude started: tmux opened no window '$name' in session '$sess'"; return 0; }
-  echo "post-renewal-probe: the probe claude runs in tmux window '$name' [$pane], session '$sess'"
+  name="$(spool_decorate "$3")"
+  pane="$(_ai_restore_window "$sess" "$name" "" "$(_spl_claude_window_cmd "$1" "$2" "$f" "$5" "$3")")"
+  [[ -n "$pane" ]] || { CW_OUT="no claude started: tmux opened no window '$name' in session '$sess'"; return 0; }
+  echo "$6: the claude runs in tmux window '$name' [$pane], session '$sess'"
   until grep -qE '^PROBE-RC [0-9]+$' "$f"; do
     # gone: it may have answered and closed since the read above
     if ! ai_tmux display-message -p -t "$pane" '#{pane_id}' >/dev/null 2>&1; then
       grep -qE '^PROBE-RC [0-9]+$' "$f" && break
-      PRP_COUT="$(cat "$f")"$'\n'"its window $pane closed before it answered"; return 0
+      CW_OUT="$(cat "$f")"$'\n'"its window $pane closed before it answered"; return 0
     fi
-    ((SECONDS < end)) || { ai_tmux kill-window -t "$pane" >/dev/null 2>&1; PRP_COUT="$(cat "$f")"$'\n'"no answer in $1 s: its window $pane closed"; PRP_CRC=124; return 0; }
+    ((SECONDS < end)) || { ai_tmux kill-window -t "$pane" >/dev/null 2>&1; CW_OUT="$(cat "$f")"$'\n'"no answer in $1 s: its window $pane closed"; CW_RC=124; return 0; }
     sleep 1
   done
   ai_tmux kill-window -t "$pane" >/dev/null 2>&1
-  PRP_CRC="$(grep -E '^PROBE-RC [0-9]+$' "$f" | tail -n 1)"; PRP_CRC="${PRP_CRC#PROBE-RC }"
-  PRP_COUT="$(grep -vE '^PROBE-RC [0-9]+$' "$f")"
+  CW_RC="$(grep -E '^PROBE-RC [0-9]+$' "$f" | tail -n 1)"; CW_RC="${CW_RC#PROBE-RC }"
+  CW_OUT="$(grep -vE '^PROBE-RC [0-9]+$' "$f")"
 }
 
 # The window's command: the claude as USER (sudo -u when the window runs as
@@ -495,14 +498,14 @@ _prp_claude_window() {  # TIMEOUT USER
 # FILE (a file, not a pipe: a child it leaves behind holds no reader open),
 # shown on the pane when it ends, then its exit code. Single-quoted for
 # whichever shell tmux runs it with.
-_prp_window_cmd() {  # TIMEOUT USER FILE
+_spl_claude_window_cmd() {  # TIMEOUT USER FILE PROMPT NAME
   local a q='' s
   # shellcheck disable=SC2016 # expanded by the window's bash, not here
   s='run=(); [[ "$(id -un)" == "$1" ]] || run=(sudo -n -u "$1" -H)
-echo "post-renewal probe: claude -p as $1, at most $3 s; C-c stops it and the shell probe runs instead"
+echo "$6: claude -p as $1, at most $3 s; C-c stops it and the shell does its work instead"
 "${run[@]}" bash -lc '"'"'cd "$1" && exec timeout --foreground "$2" claude -p --dangerously-skip-permissions "$3"'"'"' _ "$2" "$3" "$4" >"$5" 2>&1
 rc=$?; cat "$5"; echo "PROBE-RC $rc" >>"$5"'
-  for a in "$s" _ "$2" "$PROJ_PATH" "$1" "$(_prp_prompt)" "$3"; do q+=" '${a//\'/\'\\\'\'}'"; done
+  for a in "$s" _ "$2" "$PROJ_PATH" "$1" "$4" "$3" "$5"; do q+=" '${a//\'/\'\\\'\'}'"; done
   printf 'bash -c%s' "$q"
 }
 

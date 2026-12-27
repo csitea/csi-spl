@@ -293,6 +293,13 @@ sync exit 0):
   start, fails, times out (`AUTH_REPLICA_CHECKER_TIMEOUT`, 900 s) or never
   answers `RESUME-DONE`, the replicator logs a WARN and runs the same action
   itself: no model is needed for the restart, so a spent limit still heals.
+  It runs in its own window `login-checker@<tag>` of the box's tmux server,
+  where the admins see it, type into it and stop it (C-c: the shell action
+  runs instead), closed when it ends: `spl_claude_window`, the one helper it
+  shares with the post-renewal probe ([post-renewal-probe.md](post-renewal-probe.md)).
+  No tmux session, or no window opened: no claude is started, never a detached
+  one, and the shell action runs (SPL-9721; owner HUM-10, t1 `f11c6364`, msg
+  `18a45213`: "I do not want any of the work of the agents to be hidden").
   `RESUME-DONE 0` (it ran, also when no seat needed it) and `1` (it ran, a
   seat failed) are done; `75` is not, see the next point; any other number
   counts as no answer.
@@ -313,7 +320,7 @@ sync exit 0):
   N3). The action marks a seat (`stopped.<id>` in login-check's state
   directory) right before its stop and removes the mark once the restore
   has started it. A try cut off between the two (the checker claude at its
-  900 s limit: `timeout` kills its whole process group, the action with it;
+  900 s limit: its window closes, the action with it;
   or the tick killed) leaves that seat with no claude and no pane, so no
   list of running seats holds it any more. Every later run of the action
   first restores each marked seat that is not running, without a stop,

@@ -145,3 +145,21 @@ home is not `<W>`'s, a home that also holds `<W>`'s state of the other
 environment, and always `t1`, `csitea`, `system` and the apex workspace. The
 hub rows and pins stay: the full deletion removes them.
 Test: `csi-spl-orc/src/bash/tests/spl-box-workspace-teardown.tst.sh`.
+
+## 7. The other stores of a deleted workspace
+
+`csi-spl-orc/lib/bash/funcs/spl-workspace-delete-stores.func.sh` holds the
+steps the full deletion (spec 203, row B7) calls. Each is a dry run unless
+`DRY_RUN=0`, refuses the protected workspaces, needs `OWNER_GO` on prd, and can
+run again after a failure:
+
+- `spl_wdel_vm_down <W>`: the private VM (step 062) and its map entry.
+- `spl_wdel_host_down <W>`: after the `tenants` row is gone, the docs bucket,
+  the domain and its records, the cnf lines on the trunk, any hosted site of
+  step 021 and the `tenant_hosts` row. It needs `TH_ISSUE`, the issue key the
+  cnf commit cites. The 021 cnf edit stays uncommitted in the checkout:
+  commit it, or the next render brings the site back.
+- `spl_wdel_boxes_down <W> <box>...`: section 6 on every named box over ssh.
+
+Every plan passes a gate that allows only `<W>`'s own addresses.
+Test: `csi-spl-orc/src/bash/tests/spl-workspace-delete-stores.tst.sh`.

@@ -4,6 +4,10 @@
 # GCS, each as a check or erase step the full deletion (do_spl_workspace_delete,
 # row B7) and do_spl_box_workspace_teardown call:
 #   desks   <state root>/desk/<WS> on this box, its sidecars stopped first
+#   boxes   do_spl_box_workspace_teardown on every named box, over ssh
+#   vm      the 062 private VM (Phase 3)
+#   host    052 bucket, 019 domain, 025 records, the trunk's cnf, a matching
+#           021 site, the tenant_hosts row (Phase 6)
 # Every step refuses a protected workspace, plans only with DRY_RUN=1 (the
 # default) and is safe to run again. A thing that cannot be read is refused,
 # never taken as absent.
@@ -121,4 +125,231 @@ spl_wdel_desk_down() {
     do_log "OK removed the desk dir $r/desk/$t (owner $u)"
   done 8<<<"$rows"
   (( dry )) || spl_wdel_desk_left "$t"
+}
+
+# spl_wdel_boxes_down <tenant> <box>...: do_spl_box_workspace_teardown on each
+# box: "local" here, any other over ssh. BOX_SSH_<BOX> is its ssh destination
+# (default the box id), WDEL_DIR_<BOX> its checkout (default this box's
+# SPL_DESK_DIR), WDEL_SSH the ssh command. Every box is tried; rc 1 names the
+# ones that failed. DRY_RUN passes through.
+spl_wdel_boxes_down() {
+  local t="$1" b bad=""; shift
+  spl_wdel_refuse_protected "$t" || return 1
+  (( $# )) || { do_log "FATAL no box named for the teardown of '$t'"; return 1; }
+  for b in "$@"; do
+    if spl_wdel_on_box "$b" ENV="$ENV" TENANT_ID="$t" CONFIRM_TENANT_ID="${CONFIRM_TENANT_ID:-}" DRY_RUN="${DRY_RUN:-1}"; then
+      do_log "OK box $b: teardown of '$t' passed (DRY_RUN=${DRY_RUN:-1})"
+    else bad+=" $b"; do_log "FAIL box $b: teardown of '$t' failed"; fi
+  done
+  [[ -z "$bad" ]] || { do_log "FATAL '$t' is not off these boxes:$bad"; return 1; }
+}
+
+# spl_wdel_on_box <box> <VAR=value>...: that action with those vars on one
+# box. The values reach a remote shell, so only plain ones pass.
+spl_wdel_on_box() {
+  local b="$1" k v dest dir a; shift
+  [[ "$b" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { do_log "FATAL not a box id: '$b'"; return 1; }
+  for a in "$@"; do
+    [[ "$a" =~ ^[A-Z_]+=[A-Za-z0-9._/-]*$ ]] || { do_log "FATAL refused, not a plain value: ${a%%=*}"; return 1; }
+  done
+  if [[ "$b" == local ]]; then
+    ( for a in "$@"; do export "${a?}"; done; do_spl_box_workspace_teardown ) </dev/null; return
+  fi
+  k="$(tr 'a-z-' 'A-Z_' <<<"$b")"; v="BOX_SSH_$k"; dest="${!v:-$b}"; v="WDEL_DIR_$k"
+  spl_run_paths || return 1
+  dir="${!v:-$SPL_DESK_DIR}"
+  [[ "$dir" =~ ^/[A-Za-z0-9._/-]+$ && "$dest" =~ ^[A-Za-z0-9_][A-Za-z0-9._@-]*$ ]] ||
+    { do_log "FATAL box $b: bad ssh destination or checkout dir"; return 1; }
+  local -a sshc
+  read -ra sshc <<<"${WDEL_SSH:-ssh}"
+  "${sshc[@]}" -o BatchMode=yes -o ConnectTimeout=10 "$dest" bash -s <<<"cd $dir/${PROJ_PATH##*/} && env $* ./run -a do_spl_box_workspace_teardown </dev/null"
+}
+
+# spl_wdel_owner_go: on prd a live erase needs the owner's go message id.
+spl_wdel_owner_go() {
+  [[ "$ENV" != prd || "${OWNER_GO:-}" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$ ]] && return 0
+  do_log "FATAL ENV=prd DRY_RUN=0 needs OWNER_GO, the owner's go message id; nothing ran"; return 1
+}
+
+# spl_wdel_state_file <tenant> <name> -> the box's state file of this deletion,
+# $SPL_VAR_APP_DIR/workspace-delete/<env>-<WS>.<name> (never git).
+spl_wdel_state_file() {
+  local d
+  spl_var_app_subdir d workspace-delete || { do_log "FATAL no state dir (SPL_VAR_APP_DIR)" >&2; return 1; }
+  (umask 077; mkdir -p "$d") || { do_log "FATAL cannot make $d" >&2; return 1; }
+  printf '%s/%s-%s.%s\n' "$d" "$ENV" "$1" "$2"
+}
+
+# spl_wdel_vm_down <tenant>: Phase 3. The workspace's 062 VM, its SA and role
+# bindings, through the destroy-only gate of do_spl_private_ws_cancel; the map
+# entry leaves last, so a failed apply is planned again by the next run.
+spl_wdel_vm_down() {
+  # shellcheck disable=SC2034 # the _spl_pwv_* / _spl_pwc_* helpers read it
+  local SPL_PWV_STEP=062-gcp-workspace-vms t="$1" dry=1 map cur new out rc lk
+  spl_wdel_refuse_protected "$t" || return 1
+  if spl_dry_run; then :; else rc=$?; [[ $rc -eq 1 ]] || return 1; dry=0; spl_wdel_owner_go || return 1; fi
+  map="$(_spl_pwv_map_file "$ENV")" || { printf '%s\n' "$map"; return 1; }
+  [[ -e "$map" ]] || { do_log "INFO no VM map $map on this box: no 062 VM known for '$t'"; return 0; }
+  exec {lk}>"$map.lock" && flock -n "$lk" || { do_log "FATAL another run holds $map.lock"; return 1; }
+  cur="$(_spl_pwv_map_read "$map")" || { exec {lk}>&-; return 1; }
+  if [[ "$(jq -r --arg t "$t" 'has($t)' <<<"$cur")" != true ]]; then
+    exec {lk}>&-; do_log "OK '$t' has no 062 VM in the map $map"; return 0
+  fi
+  new="$(jq -cS --arg t "$t" 'del(.[$t])' <<<"$cur")" && _spl_wdel_vm_run "$t" "$map" "$new" "$dry"; rc=$?
+  exec {lk}>&-
+  return "$rc"
+}
+
+# _spl_wdel_vm_run <tenant> <map file> <new map> <dry>: plan, gate, apply, map.
+_spl_wdel_vm_run() {
+  local t="$1" map="$2" new="$3" out rc OWNER_GO="${OWNER_GO:-none ($ENV)}"
+  _spl_pwv_tfvars_ok "$ENV" || return 1
+  out="$(TF_VAR_workspace_vms="$new" make --no-print-directory -C "$PROJ_PATH" do-tf-plan ENV="$ENV" STEP="$SPL_PWV_STEP" 2>&1)" ||
+    { printf '%s\n' "$out" | tail -20; do_log "FATAL make do-tf-plan $SPL_PWV_STEP $ENV failed; nothing deleted"; return 1; }
+  _spl_pwc_plan_gate "$out" "$t"; rc=$?
+  (( rc == 0 || rc == 3 )) || return 1
+  if (( $4 )); then do_log "OK DRY_RUN would destroy the 062 VM of '$t' ($ENV); nothing deleted, the map unchanged"; return 0; fi
+  _spl_pwc_apply "$ENV" "$t" "$new" "$rc" "$map" && _spl_pwv_map_write "$map" "$new" || return 1
+  do_log "OK the 062 VM of '$t' ($ENV) is destroyed and out of the map $map"
+}
+
+# spl_wdel_host_down <tenant>: Phase 6, after the tenants row is gone
+# (do_spl_tenant_host_deprovision refuses before that, and no FORCE is passed).
+spl_wdel_host_down() {
+  local t="$1" rc sites
+  spl_wdel_refuse_protected "$t" || return 1
+  do_spl_cloud_cnf || return 1
+  spl_wdel_refuse_protected "$t" || return 1 # again: the apex is known now
+  sites="$(spl_wdel_sites "$t")" || { printf '%s\n' "$sites"; return 1; }
+  if spl_dry_run; then
+    TENANT_ID="$t" do_spl_tenant_host_deprovision || return 1
+    do_log "INFO DRY_RUN 021 sites of '$t' to disable and take down: $(paste -sd' ' <<<"$sites")"
+    do_log "INFO DRY_RUN would then push the cnf removal and delete the tenant_hosts row"; return 0
+  else rc=$?; [[ $rc -eq 1 ]] || return 1; fi
+  spl_wdel_owner_go && spl_th_issue_ok || return 1
+  FORCE=0 MARK_DB=1 TENANT_ID="$t" do_spl_tenant_host_deprovision || return 1
+  spl_wdel_host_publish "$t" || return 1
+  spl_wdel_sites_down "$t" "$sites" || return 1
+  spl_wdel_host_row "$t"
+}
+
+# spl_wdel_host_publish <tenant>: lands the cnf removal, when the trunk still
+# lists the workspace (a second run finds it gone and pushes nothing).
+spl_wdel_host_publish() {
+  local t="$1" br="${CNF_GIT_BRANCH:-master}" f listed=0
+  if [[ "${CNF_PUSH:-1}" == 1 ]]; then
+    f="$(mktemp)" || return 1
+    git -C "$APP_PATH" fetch -q origin "$br" &&
+      git -C "$APP_PATH" show "origin/$br:$SPL_ORG_APP-cnf/$SPL_ORG_APP/$ENV.env.yaml" >"$f" && [[ -s "$f" ]] ||
+      { rm -f "$f"; do_log "FATAL cannot read the $ENV cnf of origin/$br"; return 1; }
+    if spl_th_cnf_has "$f" "$t" || spl_th_docs_has "$f" "$t"; then listed=1; fi
+    rm -f "$f"
+    (( listed )) || { do_log "OK origin/$br lists no host of the workspace: nothing to push"; return 0; }
+  fi
+  spl_th_cnf_publish orc "$ENV tenant host -$t (workspace deletion)"
+}
+
+# spl_wdel_host_row <tenant>: the final tenant_hosts row, only once it reads
+# removed; rc 1 when a row is left.
+spl_wdel_host_row() {
+  local out left
+  do_gcp_pin_account "$SPL_CNF" || return 1
+  out="$(spl_via_proxy _spl_wdel_host_row_sql "$1")" || { do_log "FATAL the tenant_hosts row of '$1' was not deleted"; return 1; }
+  left="$(awk '$1 == "left" { print $2 }' <<<"$out" | tail -1)"
+  [[ "$left" == 0 ]] || { do_log "FATAL tenant_hosts still holds '$1' (rows not in status removed: ${left:-unread})"; return 1; }
+  do_log "OK no tenant_hosts row of '$1'"
+}
+
+_spl_wdel_host_row_sql() {
+  spl_pg_env "$SPL_PROXY_DSN" psql -X -q -At -F ' ' -v ON_ERROR_STOP=1 -v t="$1" <<'SQL'
+BEGIN;
+SET LOCAL app.rls_scope = 'operator';
+DELETE FROM tenant_hosts WHERE tenant_id = :'t' AND status = 'removed';
+SELECT 'left', count(*) FROM tenant_hosts WHERE tenant_id = :'t';
+COMMIT;
+SQL
+}
+
+# spl_wdel_sites <tenant> -> "<name>|<site_id>" per 021 site of the workspace:
+# its name is the slug or ends in .<slug> (the host is <name>.<fqdn>), read from
+# the resolved cnf and from the record of a run that died half way.
+spl_wdel_sites() {
+  local rows rec
+  rec="$(spl_wdel_state_file "$1" sites)" || return 1
+  rows="$(yq -r '(.env.steps."021-firebase-hosted-sites".sites // {}) | to_entries[] | .key + "|" + (.value.site_id // "")' "$SPL_CNF")" ||
+    { do_log "FATAL cannot read steps.021-firebase-hosted-sites from the cnf"; return 1; }
+  { awk -F'|' -v t="$1" '$1 == t || (length($1) > length(t) && substr($1, length($1) - length(t)) == "." t)' <<<"$rows"
+    if [[ -r "$rec" ]]; then cat "$rec"; fi; } | sort -u
+}
+
+# spl_wdel_sites_down <tenant> <sites>: per 021 site: the release disabled, the
+# cnf entry removed (left in the tree to commit, as spl_th_cnf_push carries the
+# host lists only), the site id taken out of the state (never destroyed:
+# Firebase burns a deleted id), then domain + records destroyed.
+spl_wdel_sites_down() {
+  local t="$1" sites="$2" rec n id
+  [[ -n "$sites" ]] || { do_log "OK no 021 hosted site of '$t'"; return 0; }
+  rec="$(spl_wdel_state_file "$t" sites)" || return 1
+  (umask 077; printf '%s\n' "$sites" >"$rec") || return 1
+  do_gcp_pin_account "$SPL_CNF" || return 1
+  while IFS='|' read -r n id <&7; do
+    [[ "$id" =~ ^[a-z0-9][a-z0-9-]{4,28}[a-z0-9]$ ]] || { do_log "FATAL 021 site '$n' has no usable site_id: '$id'"; return 1; }
+    spl_wdel_site_disable "$id" && spl_wdel_site_cnf_del "$t" "$n" && spl_wdel_site_destroy "$n" || return 1
+  done 7<<<"$sites"
+  rm -f "$rec"
+  do_log "WARN the 021 removal is UNCOMMITTED in $APP_PATH ($SPL_ORG_APP-cnf): commit and push it, or the next render from trunk brings the site back"
+}
+
+# spl_wdel_site_disable <site_id>: a SITE_DISABLE release on the live channel
+# (what `firebase hosting:disable` posts), then https://<site_id>.web.app must
+# answer 404.
+spl_wdel_site_disable() {
+  local out code="" i
+  out="$(_wui_rb_api POST "sites/$1/channels/live/releases" '{"type":"SITE_DISABLE","message":"workspace deletion"}')"
+  [[ "$(jq -r '.type // ""' <<<"$out" 2>/dev/null)" == SITE_DISABLE ]] ||
+    { do_log "FATAL site $1 was not disabled: $(jq -c '.error? // .' <<<"$out" 2>/dev/null | cut -c1-300)"; return 1; }
+  for i in 1 2 3 4 5 6; do
+    code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 "https://$1.web.app/?ts=$i" 2>/dev/null)"
+    [[ "$code" == 404 ]] && { do_log "OK site $1 is disabled: https://$1.web.app -> 404"; return 0; }
+    sleep "${WDEL_SITE_WAIT_S:-10}"
+  done
+  do_log "FATAL https://$1.web.app still answers ${code:-nothing} after the disable"; return 1
+}
+
+# spl_wdel_site_cnf_del <tenant> <site name>: the entry out of
+# steps.021-firebase-hosted-sites.sites of <env>.env.yaml and all.env.yaml, and
+# 021 rendered. Keys only all.env.yaml held move to the other env's entry when
+# it still lists the site, which is then rendered too.
+spl_wdel_site_cnf_del() {
+  local tok cnf out e f
+  cnf="$(spl_th_cnf_file)" && tok="$(spl_th_token "$1")" || return 1
+  tok="${2%"$1"}$tok"
+  out="$(python3 "$PROJ_PATH/src/bash/scripts/wdel-site-cnf-del.py" "$cnf" "$tok")" || { do_log "FATAL cannot edit the 021 sites: $out"; return 1; }
+  for e in "$ENV" $out; do
+    ( ENV="$e"; spl_th_make do-generate-config-for-step STEP=021-firebase-hosted-sites ) >/dev/null ||
+      { do_log "FATAL render of 021-firebase-hosted-sites for $e failed"; return 1; }
+  done
+  f="${cnf%/*}/$ENV/tf/021-firebase-hosted-sites.vars.tfvars"
+  [[ -s "$f" ]] && ! grep -qF "\"name\": \"$tok\"" "$f" || { do_log "FATAL $f still lists the site after the render"; return 1; }
+}
+
+# spl_wdel_site_allow <site name> -> the addresses its 021 plan may destroy.
+spl_wdel_site_allow() {
+  printf '%s["'"$1"'"]\n' google_firebase_hosting_custom_domain.site google_dns_record_set.site_a google_dns_record_set.site_txt
+}
+
+# spl_wdel_site_destroy <site name>: state rm of the site id, plan, gate, apply.
+spl_wdel_site_destroy() {
+  local n="$1" s=021-firebase-hosted-sites o rc
+  o="$(spl_th_make do-tf-state-remove STEP="$s" TARGET="google_firebase_hosting_site.site[\\\"$n\\\"]" DRY_RUN=0)" ||
+    grep -q 'No matching objects found' <<<"$o" || { tail -15 <<<"$o"; do_log "FATAL $s $ENV: the site id was not taken out of the state"; return 1; }
+  o="$(spl_th_make do-tf-plan STEP="$s")"
+  grep -q 'will be created' <<<"$o" && { do_log "FATAL $s $ENV: the plan creates a resource; a deletion only destroys"; return 1; }
+  spl_th_plan_gate "$o" "$(spl_wdel_site_allow "$n")"; rc=$?
+  [[ $rc == 3 ]] && { do_log "OK $s $ENV: nothing left to destroy"; return 0; }
+  [[ $rc == 0 ]] || { do_log "FATAL STOP $s $ENV: plan refused"; return 1; }
+  o="$(spl_th_make do-provision STEP="$s")"
+  grep -qE 'Apply complete! Resources: 0 added, 0 changed, [1-9][0-9]* destroyed' <<<"$o" ||
+    { tail -20 <<<"$o"; do_log "FATAL STOP $s $ENV: apply failed"; return 1; }
+  do_log "OK $s $ENV: the custom domain and records of the site are destroyed"
 }

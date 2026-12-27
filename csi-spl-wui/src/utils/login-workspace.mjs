@@ -43,3 +43,28 @@ export function loginWorkspaceLabel(hostTenant, queryTenant, apexTenant) {
 export function loginTabName(label) {
   return !label || label === LOGIN_APEX_LABEL ? LOGIN_APEX_LABEL : `${label}.${LOGIN_APEX_LABEL}`
 }
+
+/**
+ * SPL-9799: the workspace a sign-in on this page names to the hub (the
+ * `tenant` of the social /start and of the password login, one value for
+ * both). A valid `?tenant=` is an explicit choice and is sent as it is; the
+ * page's workspace (a `<t>.<apex>` host, or this tab's remembered one) is
+ * sent unless it is only the apex tenant the main page falls back to. On the
+ * main page with nothing named it is '': the hub then binds the person's one
+ * membership, or the workspace they are invited to (spec 026 FR-005), instead
+ * of refusing every member of another workspace with "no access here yet"
+ * (spec 010 FR-008 refuses a non-member of a NAMED workspace, and the main
+ * page used to name the apex tenant for everyone).
+ *
+ * @param {unknown} queryTenant the ?tenant= value, or ''
+ * @param {unknown} pageTenant the client's tenant (host, else remembered, else the apex)
+ * @param {unknown} apexTenant the apex tenant (NUXT_PUBLIC_TENANT)
+ * @returns {string}
+ */
+export function signInTenantFor(queryTenant, pageTenant, apexTenant) {
+  const str = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : '')
+  const q = str(queryTenant)
+  if (validTenant(q)) return q
+  const p = str(pageTenant)
+  return validTenant(p) && p !== str(apexTenant) ? p : ''
+}

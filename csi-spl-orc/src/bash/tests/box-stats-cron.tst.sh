@@ -280,6 +280,13 @@ row() { jq -r '.lanes[] | select(.agent_id == "BOX-0" and .agent_box == "sat") |
 : >"$T/hub/lane.calls"; post >/dev/null
 [[ "$(row)" == "live 0 mem_kb=6000000 live=c-001,c-150" && "$(grep -c -- '--agent BOX-0' "$T/hub/lane.calls")" == 1 ]] &&
   pass "the jobs end: rewritten at once, no ci= on an idle box" || fail "ci end: $(row) / $(cat "$T/hub/lane.calls")"
+# the same tick compares the box's windows, processes and lanes (SPL-9721), on
+# the rows it has just read; RED on master: no reading is written
+mkdir -p "$T/noproc/1"; : >"$T/noproc/1/cmdline"
+post LANE_PROC_ROOT="$T/noproc" LANE_PANE_PIDS_CMD=true LANE_ALERT_DIR="$T/cmp" >/dev/null 2>&1
+jq -e '.windows == 2 and .procs == 0' "$T/cmp/lane-compare.sat.json" >/dev/null 2>&1 &&
+  pass "the tick compares windows, processes and lanes" || fail "compare: $(cat "$T/cmp"/* 2>&1)"
+post >/dev/null
 # 1c. hw= (SPL-9075) ----------------------------------------------------------
 # the cache the row's hw= comes from: <spool root>/.hwload/hwload.json
 HWC="$T/spool/.hwload/hwload.json"; mkdir -p "${HWC%/*}"; HWNOW=$(date +%s)

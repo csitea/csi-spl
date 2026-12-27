@@ -16,7 +16,9 @@
 # @description BOX_DU_EVERY_S or a held du.lock walks nothing. It also keeps
 # @description this box's BOX-0 load row fresh (spl_lane_box_refresh: one lane
 # @description read, a write at most once per LANE_BOX_ROW_S), so a box that
-# @description spawns nothing still reads live on the others. The box-stats cron runs it every
+# @description spawns nothing still reads live on the others, and compares the
+# @description box's agent windows, processes and lanes (spl_lane_compare_tick,
+# @description SPL-9721). The box-stats cron runs it every
 # @description 5 min (do_setup_box_stats_cron); do_report_box_stats reads the
 # @description history. The hub, fleet, env and tenant are the lane map's
 # @description (spl_lane_init: env, then lease.conf). Before the BOX-0 row, with
@@ -40,6 +42,7 @@
 #------------------------------------------------------------------------------
 
 declare -F spl_lane_init >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-lane-map.func.sh"
+declare -F spl_lane_compare_tick >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-lane-compare.func.sh"
 declare -F spl_var_app_subdir >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-run-paths.func.sh"
 declare -F spl_box_hwload_refresh >/dev/null ||
@@ -56,6 +59,7 @@ do_post_box_stats() {
   live="$(spl_lane_live_here)"
   spl_box_hwload_refresh
   spl_lane_box_refresh "$live"
+  spl_lane_compare_tick "${LANE_REFRESH_ROWS:-}" "$live"
   [[ "$live" == null ]] && live='[]'
   spl_var_app_subdir dir box-stats || do_log "INFO no \$SPL_VAR_APP_DIR: the sample goes without top dirs, no du this tick"
   sample="$(spl_box_stats_sample "$(jq 'length' <<<"$live")" "$dir")" || {

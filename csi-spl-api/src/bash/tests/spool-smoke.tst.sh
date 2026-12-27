@@ -23,6 +23,9 @@ export SPOOL_ROOT="$WORK/msgs"
 export SPOOL_KEYS_DIR="$WORK/keys"
 export SPOOL_PINS_DIR="$SPOOL_ROOT/pins"
 export SPOOL_LOG_LEVEL=error
+# No doorbell: an inherited SPOOL_NOTIFY_CMD (an agent's own, the box's
+# spool-notify.sh) rang the real c-007 window three times per run (SPL-9555).
+export SPOOL_NOTIFY_CMD=off
 unset SPOOL_BOX_ID SPOOL_HUB_URL
 
 B="$WORK/spool"

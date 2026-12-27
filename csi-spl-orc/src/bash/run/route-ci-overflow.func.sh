@@ -101,10 +101,28 @@ _rco_runners() {
   RCO_REG=$((RCO_REG + r)) RCO_ONLINE=$((RCO_ONLINE + o))
 }
 
+# _rco_no_runner_min <state dir> <now> <dry> - minutes no runner labelled
+# spool-ci has been online (0 while one is), from <state>/no-runner-since:
+# started on the first tick that sees none, cleared when one is online
+# (written only when dry is 0); 1 + a FATAL when it cannot be written
+_rco_no_runner_min() {
+  local state="$1" now="$2" dry="$3" noon f="$1/no-runner-since"
+  if ((RCO_ONLINE > 0)); then
+    [[ "$dry" == 0 ]] && rm -f "$f"
+    echo 0; return 0
+  fi
+  noon="$(head -1 "$f" 2>/dev/null)"
+  if ! [[ "$noon" =~ ^[0-9]+$ ]]; then
+    noon="$now"
+    [[ "$dry" == 0 ]] && { echo "$now" >"$f" || { do_log "FATAL cannot write $f" >&2; return 1; }; }
+  fi
+  echo $(((now - noon) / 60))
+}
+
 do_route_ci_overflow() {
   command -v jq >/dev/null 2>&1 || { do_log "FATAL jq not found"; return 1; }
   local dry="${DRY_RUN:-1}" state="${CI_OVERFLOW_STATE_DIR:-/var/tmp/ci-overflow}" orc oa cnf hub="" cur rc
-  local wait since now held=0 want why noon off=0 back_no_runner=0
+  local wait since now held=0 want why off=0 back_no_runner=0
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1"; return 1; }
   [[ "${CI_OVERFLOW_MAX_RUNS:-30}" =~ ^[1-9][0-9]{0,2}$ ]] || { do_log "FATAL CI_OVERFLOW_MAX_RUNS must be 1..999"; return 1; }
   orc="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)" oa="$(basename "$orc")" oa="${oa%-orc}"
@@ -138,16 +156,7 @@ do_route_ci_overflow() {
         [[ "$dry" == 0 ]] && { mkdir -p "$state" && echo "$now" >"$state/since" || { do_log "FATAL cannot write $state/since"; return 1; }; }
       fi
       held=$(((now - since) / 60))
-      if ((RCO_ONLINE > 0)); then
-        [[ "$dry" == 0 ]] && rm -f "$state/no-runner-since"
-      else
-        noon="$(head -1 "$state/no-runner-since" 2>/dev/null)"
-        if ! [[ "$noon" =~ ^[0-9]+$ ]]; then
-          noon="$now"
-          [[ "$dry" == 0 ]] && { echo "$now" >"$state/no-runner-since" || { do_log "FATAL cannot write $state/no-runner-since"; return 1; }; }
-        fi
-        off=$(((now - noon) / 60))
-      fi
+      off="$(_rco_no_runner_min "$state" "$now" "$dry")" || return 1
       if ((RCO_ONLINE == 0 && off >= CIO_NO_RUNNER)); then
         want="$CI_OVERFLOW_HOSTED_RUNNER" back_no_runner=1
         why="local but no runner labelled spool-ci online for ${off} min (>= $CIO_NO_RUNNER, $RCO_REG registered): back to hosted at once"

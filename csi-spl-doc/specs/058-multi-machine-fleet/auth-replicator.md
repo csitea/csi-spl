@@ -239,6 +239,9 @@ for up to ~30 minutes each run. Now the replicator reads box.env key cnf
 | no key | cnf `login_renew.default` (1): unchanged |
 | any other value, or a strip that fails (jq) | FATAL, exit 1, nothing installed, the temp directory removed |
 
+With that key at 0 no box could renew while the renewing box was away; the
+stand-in of 2.9 holds the token only for its one run.
+
 The id of the change rule above is blind to both keys, so a stripped
 install over a stripped login is `changed=no`, and `fetched.sha` is the
 stripped file's sha: the publish never sends the stripped copy back to the
@@ -571,6 +574,76 @@ tests `internal/store/auth_replica_guard_test.go`,
 `internal/hub/auth_replica_newest_test.go`,
 `csi-spl-orc/src/bash/tests/spl-auth-replica-newest.tst.sh`.
 
+### 2.9 A stand-in renews when the renewing box is away (SPL-9719)
+
+Owner HUM-10, t1 0bb05176 (msgs 1f788c5b, c32a0e2e, 27 December): "use the
+god damin Auth Replicator", answering a form that asked for a hand sign-in
+because the renewing box was off. The fault (read on 3ff4b00a55): row 7
+counted on each replica's own claude to refresh, and SPL-8436 (2.6) took the
+renewal token from every replica, so nobody could. On 27 December the
+renewing box was silent from about 06:21Z to 09:08Z; the login would have
+ended at 11:20Z.
+
+**Who.** cnf `env.box.auth_replicator.standin`:
+
+| key | default | meaning |
+|---|---|---|
+| `order` | `[]` | the stand-in boxes, desk ids or `box-hidden-NN` (mapped by the private overlay as in section 3), first = first to act. Empty = off: nothing below runs, no hub call |
+| `lead_min` | 12 | box 0 of the order acts while the hub's copy ends within this many minutes. It stays under login-check's renew lead (20) so the renewing box always goes first |
+| `step_min` | 4 | box n acts from `lead_min - n * step_min` minutes: the next box only when the one before did not |
+| `lease_ttl_s` | 600 | how long a taken lease is busy for every other box |
+
+A box that renews itself (box.env `SPOOL_LOGIN_RENEW` is not 0) is never a
+stand-in. The box that published the hub's copy cannot open it (`own_copy`,
+2.1), so it steps aside and the others move up one place: with two stand-ins
+they take turns while the renewing box stays away.
+
+**The lock is the hub's.** The fleet lease (rdb 0094, `spool lease`, the
+dispatch lease's primitive: a compare-and-set on `gen`, aged by the hub's
+clock), fleet `auth-replica`, role `claude-login-renew`, written as the
+box's fleet desk. Holder `BOX-1@<desk>` = this box holds the renewal;
+`BOX-2@<desk>` = its renewal token is in use. A row of another box younger
+than `lease_ttl_s` is busy. A stale `BOX-1` row (taken, token not used) may
+be taken over; a stale `BOX-2` row of another box (its renewal started and
+the box went silent) stops every box: the token may be spent, and a second
+use revokes the sign-in. The renewing box's early renew (login-check
+`_lc_renew`) takes the same lease as `BOX-2` before it renews
+(`spl_ars_renewer_gate`); while the stand-in holds it, the renewing box does
+not renew and its replicator takes the newer copy. A hub that does not
+answer the lease lets the renewing box renew only while no stand-in may act
+yet (`left >= lead_min`).
+
+**One replicator tick on a stand-in** (`spl_ars_tick`, after the fetch tick,
+under the same tick lock): read the hub's copy (`recipients`); inside this
+box's window, take the lease (`BOX-1`); fetch the copy WITH its token into
+the 0700 tmpfs directory; if it is no longer the one about to end, stop; mark
+the token in use (`BOX-2`, and `<state>/standin.spent` = the copy's expiry,
+so this box never tries that copy twice); `agent-login-cred.sh renewfrom`
+renews it in a throwaway folder under the agent home (the probe there, as
+`renew` does) and prints it into the 0700 directory; publish it as a renewal
+(same account, later expiry, up to 3 tries); install it through the
+replicator's own `_ar_install` (the SPL-8436 strip, the sync, `fetched.sha`,
+the resume); remove the directory. The box keeps no token. A renewed copy
+the hub did not take is installed WITH its token and without `fetched.sha`,
+so this box's publisher sends it at its next tick (a WARN line; the token
+then stays on that box until a later fetch replaces the login). A dry run
+prints a PLAN line and takes no lease and fetches nothing.
+
+**Test:** `csi-spl-orc/src/bash/tests/spl-auth-replica-standin.tst.sh`, a stub
+hub with the copy and the lease, a fake claude that renews a copy once per
+token and answers "revoked" on a second use: (1) renewing box silent, 10 min
+left: one renewal, published with its token, installed without it, no token
+left; red control `STANDIN_RED=off` (no order: the same path as master)
+leaves the copy as it was; (2) both awake; (3, 3d) the renewing box wakes in
+the middle, also through login-check's own tick; (4) the stand-in dies in
+the middle (stale `BOX-1`: the next box renews; stale `BOX-2`: nobody);
+(5) the hub does not answer; (6) the publisher steps aside; (8) placeholders.
+
+**Still open:** a stand-in that dies holding `BOX-1` keeps the next box out
+for `lease_ttl_s` (600 s): with the defaults the next box can still act
+inside its own window only when the first died early in its own. A stale
+`BOX-2` needs a human sign-in.
+
 ## 3. Switching it on (the owner's go)
 
 Nothing replicates until a box is trusted. The provisioning script is
@@ -642,11 +715,11 @@ of 4.1.
 | 4 | weekly or usage limit spent, same account | the login is valid but `claude -p` answers `limited` (`agent-login-cred.sh:90`). The publisher refuses every probe that is not `ok` (`spl-auth-replica-publish.func.sh:96`); the sync rolls back a copy whose proof is not `ok` (`spl-agent-cred-sync.func.sh:254-255`); login-check leaves stuck seats alone while the probe is not `ok` (`spl-agent-login-check.func.sh:415-418`) and restarts them once it is `ok` again | the same account's renewal still spreads (a `limited` login is a working login); when the limit resets the seats are restarted with no human step; when no account has quota, the one human step is a sign-in with another account (row 5) | **yes**: `limited` is treated as a dead login on the copy and publish paths | ER-3; SPL-8156 (resume) |
 | 5 | the owner signs in with ANOTHER account | on the source: stored (`store/auth_replica.go:77-78` refuses only an older copy of the same account). On a replica: the hub refuses `other_account` (`store/auth_replica.go:71-72`), and the sync never writes a main login with another label (`spl-agent-cred-sync.func.sh:210-211`) | the newest sign-in spreads to every trusted box, any account | **yes** | SPL-8158 |
 | 6 | a sign-in on a box that is not the source | same account, later expiry: not refused by `store/auth_replica.go:71-76`, so stored as a replica renewal (`:80`) and spread. Another account: row 5 | spreads, whichever box | **yes** (another account) | SPL-8158 |
-| 7 | source box down, off or asleep | the stored copy is still served; each replica's claude refreshes on its own at ~5 min. With two or more replicas on one refresh token, the first rotates it and the others write dead files (row 11); the winner publishes as a replica renewal (`store/auth_replica.go:80`). The source wakes with an old token: the hub holds a newer copy, so it does not publish (`spl-auth-replica-publish.func.sh:74`), and its replicator fetches it | the fleet keeps one live login while the source is away; the source takes it on wake | **yes** (row 11) | ER-1; ER-5 |
+| 7 | source box down, off or asleep | until SPL-9719: the stored copy was still served, but no replica could refresh it, for SPL-8436 strips the renewal token from every replica (2.6); the login ended. Now (2.9): one box of cnf `standin.order` renews the hub copy inside its window under the hub's lease, publishes it and keeps no token; the source wakes, its early renew finds the lease or a newer copy, and its replicator fetches it | the fleet keeps one live login while the source is away; the source takes it on wake | **closed** (2.9), off until the order is set | SPL-9719 |
 | 8 | hub down | the fetch fails (`spl-auth-replicator.func.sh:64`, `130`) and `replicator.last` is not written, but the last good one stays: the next tick skips until `every_min` (30) has passed since it (`:58`), unless the login here is inside `expiry_lead_min` (then every tick tries); the publish fails the same way (`spl-auth-replica-publish.func.sh:66`). One line in the cron log, no alert. A box behind NAT misses every renewal until the hub is back | a failed fetch retried at the next tick, and the dispatch holder told after N failed ticks in a row | **yes** (no alert) | ER-4 |
 | 9 | clock skew between boxes | the hub's rules compare the vendor's `expiresAt` (server minted): skew does not move them. The lead windows compare it with the box clock (`spl-auth-replicator.func.sh:92`, `spl-agent-login-check.func.sh:371-372`): a clock 20 min off moves the early fetch past the refresh window. The box clock IS checked: cron row `rel-clock-sync` every 5 min (`box-crons.manifest:113`, `do_os_clock_sync_check`, `csi-spl-utl/src/bash/run/clock-sync-check.func.sh`: `NTPSynchronized`, states UNSYNCED / LOST, an alert at `:107`); but neither lead window reads its verdict | a box whose clock is not synced (as today) is not trusted with a lead window: it fetches at every tick. "Newest sign-in" (SPL-8158) is judged by the hub's clock or the vendor's expiry, never a box clock | **yes** | ER-6; SPL-8158 (design) |
 | 10 | two boxes publish at once | the stored row is read `FOR UPDATE` (`store/auth_replica_postgres.go:112-126`): the newer copy stays, whichever lands first (2.2) | as today | no | - |
-| 10b | two boxes renew one token at once | only a box with ssh peers renews early (row 2); nothing stops two boxes from naming peers, and two early renewers rotate each other's refresh token (the 9.1 mechanism): unchecked | exactly one early renewer per fleet | **yes** | ER-5 |
+| 10b | two boxes renew one token at once | only a box with ssh peers renews early (row 2). With a stand-in order the renewing box and every stand-in renew only holding the hub's lease (2.9); two boxes that both name ssh peers are still unchecked | exactly one early renewer per fleet | **yes** (peers) | ER-5; SPL-9719 (the lease) |
 | 11 | a half-written, corrupt or dead login file here | our own writes are temp + rename, mode 600 (`agent-login-cred.sh:230-238`). But a file that exists with `expiresAt` 0 (claude's "could not be refreshed") or that is not JSON reads as expiry 0 (`agent-login-cred.sh:344-352`; `echo '{"claudeAiOauth":{"expiresAt":0}}' \| jq -r '(.claudeAiOauth.expiresAt) // empty'` -> `0`), and the sync refuses it: "the target's token names no expiry", exit 2 (`spl-agent-cred-sync.func.sh:220`). The replicator fetches at every tick for exactly that file (`spl-auth-replicator.func.sh:91-92`) and every tick is refused. The heal test uses an expiry of now - 1 h, not 0 (`spl-auth-replica-heal.tst.sh:110`) | a dead or unreadable login here is replaced by any live copy (the old file kept as `.bak-cred-<UTC>`, the proof, the roll back) | **yes**, the main one: the dead box never heals | ER-1 (sent to c-571, which may fold it into SPL-8156) |
 | 11b | a corrupt copy in transit | the hub takes only armored age (`hub/auth_replica.go:255`); the box writes the opened files temp + rename (`action/auth_replica.go:354`); the publisher checks the sha it read (`spl-auth-replica-publish.func.sh:106-107`). A stored copy that does not open fails every fetch (`action/auth_replica.go:283`), and the publisher re-seals only when its login or the recipients change (`spl-auth-replica-publish.func.sh:77`): up to one 8 h renewal cycle | the replica reports it, and the publisher re-seals at its next tick | **yes** | ER-7 |
 | 12 | a revoked login (signed out, or revoked by the vendor) | the probe reads `expired` (`agent-login-cred.sh:89`); the publisher never sends it (`spl-auth-replica-publish.func.sh:96`); login-check alerts the dispatch holder (`spl-agent-login-check.func.sh:523`). Every box on that token is dead | a sign-in on any box spreads (no live login anywhere: the one allowed human step) | **yes** (the spread) | SPL-8158 |

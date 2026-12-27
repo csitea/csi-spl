@@ -27,6 +27,13 @@
 #                               not started, the renewal token was not used: it
 #                               may be tried again; exit 1 = it may have been
 #                               used: never again with this login (SPL-9237)
+#   agent-login-cred.sh renewfrom  slot 1 claude only (SPL-9719, the stand-in):
+#                               stdin = a login that carries its renewal token
+#                               (the hub copy); renewed in a throwaway folder
+#                               under the agent home as renew does, the renewed
+#                               login on stdout (only ever into a pipe); the
+#                               live file is never touched, the folder always
+#                               removed. Exit 3 / 1 as renew
 #   agent-login-cred.sh acct    the account label "acct-<8 hex>" (sha256 of
 #                               oauthAccount.accountUuid), or "none"
 #   agent-login-cred.sh acctget {oauthAccount, hasCompletedOnboarding} of the
@@ -463,6 +470,34 @@ lc_renew_keep() {
   printf '%s %s\n' "$(lc_as sha256sum "$LC_FILE" | cut -c1-12)" "$nexp"
 }
 
+# lc_renew_from: the stand-in's renewal (SPL-9719): the login on stdin, with
+# its renewal token, is renewed in a throwaway folder (700, under the agent
+# home, the probe there) and printed; nothing here keeps the token. 3 = not
+# started (no token in the input, no folder, the CLI did not start), 1 = it
+# may have been used.
+lc_renew_from() {
+  local d in oexp out rc=1
+  [ "$LC_KIND" = claude ] && [ -z "$LC_DIR2" ] || { echo "usage: renewfrom is the fleet's claude slot 1 only" >&2; exit 2; }
+  in="$(cat)"
+  oexp="$(jq -r '.claudeAiOauth | select((.refreshToken | strings | length) > 0) | .expiresAt' <<<"$in" 2>/dev/null)"
+  [[ "$oexp" =~ ^[0-9]+$ ]] || { echo "renewfrom: the input carries no renewal token: not started" >&2; return 3; }
+  trap '' TERM INT HUP PIPE
+  d="$(lc_as mktemp -d "$LC_HOME/.cred-renew.XXXXXX")" || { echo "renewfrom: no folder: not started" >&2; return 3; }
+  # shellcheck disable=SC2016  # expanded by the inner shell
+  if ! printf '%s' "$in" | lc_as bash -c 'umask 077; chmod 700 "$1" && jq -c ".claudeAiOauth.expiresAt = (now * 1000 | floor)" >"$1/.credentials.json" &&
+      { jq -c "{oauthAccount, hasCompletedOnboarding}" "$2" 2>/dev/null || echo "{}"; } >"$1/.claude.json"' _ "$d" "$LC_JSON"; then
+    lc_as rm -rf "$d"; echo "renewfrom: cannot make the copy: not started" >&2; return 3
+  fi
+  out="$(LC_DIR2="$d" LOGIN_RENEW_DIR="$d" lc_probe 2>/dev/null | sed -n 1p)"
+  if lc_renewed "$d" "$oexp"; then lc_as cat "$d/.credentials.json"; rc=0
+  else
+    echo "renewfrom: the copy was not renewed (the probe there said ${out%% *})" >&2
+    [[ "$out" =~ ^unknown\ rc=12[67]\  ]] && rc=3
+  fi
+  lc_as rm -rf "$d"
+  return "$rc"
+}
+
 # ---- the f-ops (SPL-6487) ----------------------------------------------------
 # lc_rel FILE: <home>/FILE for a relative path with no ".."; else usage, exit 2
 lc_rel() {
@@ -619,6 +654,7 @@ case "${1:-}" in
   get)   lc_get ;;
   put)   lc_put ;;
   renew) lc_renew ;;
+  renewfrom) lc_renew_from ;;
   usage) lc_usage ;;
   acct | acctget | acctput)
     [ "$LC_KIND" = claude ] || { echo "usage: $1 is claude's only, LOGIN_KIND=$LC_KIND" >&2; exit 2; }

@@ -802,7 +802,6 @@
             @submit="onDescriptionSubmit"
             @detached="onFilesDetached"
           />
-          <LazyIssueDiscussions v-if="creating && phone" v-model="draft.discussions" :default-discussion="defaultDiscussion" />
           <p v-if="saveError" class="issues-error" role="alert" data-test="issues-save-error">{{ t(saveError, { reason: saveReason }) }}</p>
           <button v-if="creating" type="button" class="btn issues-detail-create" data-test="issues-create" :disabled="busy || !draft.title.trim()" @click="createIssue">{{ busy ? t('issues.creating') : t('issues.create') }}</button>
         </div>
@@ -964,6 +963,10 @@
             <p v-if="form.updated_by" class="muted issues-meta">{{ t('issues.updated_by', { name: person(form.updated_by) }) }}</p>
           </div>
         </aside>
+        <!-- SPL-9548: last in a phone's new-issue form, under Create and the
+             panel: it loads after them, and above Create it moved the button
+             away from under a tap -->
+        <IssueDraftDiscussions v-if="creating && phone" v-model="draft.discussions" :default-discussion="defaultDiscussion" />
         <!-- SPL-18: a level-2 issue's subtasks (left column on desktop, below the panel on a phone) -->
         <section v-if="!creating && form.kind === 'issue'" class="issues-subs issues-detail-subs" data-test="issues-subtasks">
           <!-- SPL-974: one plus+hierarchy icon; the subtask UI is a modal -->

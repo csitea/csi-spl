@@ -54,10 +54,6 @@ async function openIssue(browser, base, theme, title) {
   await (await p.waitForSelector('[data-test=issues-new]', { visible: true, timeout: NAV_TIMEOUT })).tap()
   await p.waitForSelector('[data-test=issues-detail-title]', { visible: true, timeout: 5000 })
   await p.type('[data-test=issues-detail-title]', title)
-  /* the lazy Discussions block (pages/issues.vue:805) sits above Create (:807)
-     and pushes it down 155 px when it arrives: a tap in that moment lands on
-     the block's heading and no issue is created */
-  await must(p, 'the Discussions block above Create to be in place', () => document.querySelector('[data-test=issues-detail] [data-test=issue-discussions]')?.getBoundingClientRect().height > 0)
   await (await p.waitForSelector('[data-test=issues-create]')).tap()
   await must(p, `the created issue "${title}" to be shown`, (name) => {
     const key = document.querySelector('[data-test=issues-detail-key]')?.textContent.trim()

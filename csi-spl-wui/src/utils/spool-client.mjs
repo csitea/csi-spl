@@ -189,11 +189,6 @@ const LAZY_METHODS = [
   'multicastCheck',
 ]
 
-export async function sha256Hex(buf) {
-  const d = await globalThis.crypto.subtle.digest('SHA-256', buf)
-  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('')
-}
-
 /**
  * fetch credentials for a view door (view-v1 §2, 010 FR-009): the `session`
  * door rides the sign-in cookie, so it needs 'include' (credentialed CORS,
@@ -309,33 +304,6 @@ async function pool(items, n, job) {
     }
   }
   await Promise.all(Array.from({ length: Math.min(n, items.length) }, worker))
-  return out
-}
-
-/**
- * store.ChannelPublic: the default channels, and `issues` - the reserved id
- * every issue's discussion is stored under (spec 039 §3.4), which no channel
- * list shows. `general` is the lobby alias. #tasks is gone (SPL-68).
- */
-const PUBLIC_CHANNELS = new Set(['lobby', 'alerts', 'feedback', 'public', 'issues'])
-
-export function normalizeChannelId(channel) {
-  const id = String(channel || '').replace(/^#/, '').trim().toLowerCase()
-  return id === 'general' ? 'lobby' : id
-}
-
-export function isPublicChannel(channel) {
-  return PUBLIC_CHANNELS.has(normalizeChannelId(channel))
-}
-
-/** Every id on the tenant roster, boxes in object order. */
-export function rosterHumanIds(roster) {
-  const out = []
-  if (!roster || typeof roster !== 'object') return out
-  for (const bag of Object.values(roster)) {
-    if (!Array.isArray(bag)) continue
-    for (const id of bag) out.push(String(id || ''))
-  }
   return out
 }
 

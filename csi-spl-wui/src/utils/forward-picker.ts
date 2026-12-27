@@ -9,7 +9,7 @@
 // A .ts, not a .mjs: the mjs shim count may only fall (mjs-shims-exist).
 
 import { moveTopicChoices } from '~/utils/move-apply.mjs'
-import { isPublicChannel } from '~/utils/spool-client.mjs'
+import { isPublicChannel } from '~/utils/channel-feed.mjs'
 
 /** One picker row: a channel topic or a DM topic. */
 export type ForwardRow = { kind: 'topic' | 'dm', id: string, label: string, hint: string, channel: string, peer: string, at: string }

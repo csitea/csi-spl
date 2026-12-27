@@ -17,7 +17,8 @@
 // an unset HUB_URL is exit 1 so a skip cannot pass the gate (016 T006).
 
 import { createLiveClient, wsUrl } from '../../src/utils/live-ws.mjs'
-import { createSpoolClient, sha256Hex } from '../../src/utils/spool-client.mjs'
+import { createSpoolClient } from '../../src/utils/spool-client.mjs'
+import { sha256Hex } from '../../src/utils/channel-feed.mjs'
 import { interopTarget, openSession, cookieFetch, cookieWebSocket } from '../../src/node/test/live-interop-target.mjs'
 
 if (!process.env.HUB_URL) {

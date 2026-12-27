@@ -425,7 +425,7 @@ import {
   viewerHumanId,
 } from '~/utils/channel-members'
 import { channelAgentsLive } from '~/utils/channel-agents-live'
-import { rosterHumanIds } from '~/utils/spool-client.mjs'
+import { rosterHumanIds } from '~/utils/channel-feed.mjs'
 import { invitedMembers, inviteeKeys } from '~/utils/invited-members-client.mjs'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
 import { useLive } from '~/composables/useLive'

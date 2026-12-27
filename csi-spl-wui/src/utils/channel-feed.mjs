@@ -1,14 +1,16 @@
 /**
  * Pure feed helpers. Node tests import this file; Vue stores wrap it. What
  * the stores need before first paint is the eager channel-feed-core.mjs,
- * re-exported here.
+ * re-exported here. A helper only lazy code calls belongs here, not in the
+ * core or in spool-client.mjs: those are on the initial script (SPL-9775).
  */
 
+import { BOX_ID_SRC, PARTICIPANT_ID_SRC } from './agent-id.mjs'
 import { isoClock, isoDate, isoDateTime, isoDateTimeSec } from './date-iso.mjs'
 import { activityOf, mergeById } from './feed.mjs'
 import { displayName, peopleLabels, personLabel, topicRepliesIn, topicReplyIndex } from './channel-feed-core.mjs'
 
-export { CATCH_UP_RX_MAX, addChannelRow, applyChannelFrame, belongsTo, catchUpQuery, channelActivity, channelFollow, channelSlug, channelView, cursorTime, displayName, dmActivity, dmFollow, dmPeerOf, dmReadParams, dmTotalsFromDms, dropFromTotals, feedRow, followPlan, mergeCatchUp, mergeLive, mergeTopicTotals, namedRuns, namedText, noteActivity, orderChannels, parseMention, peopleLabels, personLabel, rootsByTask, rowFromAck, topLevel, topicRepliesIn, topicReplyIndex, unreadFromDms } from './channel-feed-core.mjs'
+export { CATCH_UP_RX_MAX, addChannelRow, applyChannelFrame, belongsTo, catchUpQuery, channelActivity, channelFollow, channelSlug, channelView, cursorTime, displayName, dmActivity, dmFollow, dmPeerOf, dmReadParams, dmTotalsFromDms, dropFromTotals, feedRow, followPlan, mergeCatchUp, mergeLive, mergeTopicTotals, namedRuns, namedText, noteActivity, orderChannels, peopleLabels, personLabel, rootsByTask, topLevel, topicRepliesIn, topicReplyIndex, unreadFromDms } from './channel-feed-core.mjs'
 
 export function topicOf(messages, parentTaskId) {
   if (!parentTaskId) return []
@@ -408,4 +410,96 @@ export function mergePage(rows, incoming) {
     }
   }
   return list
+}
+
+/* a leading @<ID>[@<box>]: either id form (spec 061), its box (spec 058) */
+const LEAD_MENTION_RE = new RegExp(String.raw`^@(${PARTICIPANT_ID_SRC})(?:@(${BOX_ID_SRC}))?\b\s*([\s\S]*)$`)
+
+/** A typed line's address: a leading `@ID text` is a task to that id, all else a channel note. */
+export function parseMention(text) {
+  const raw = String(text || '')
+  const m = raw.match(LEAD_MENTION_RE)
+  /* A leading `@ID` FOLLOWED BY TEXT dispatches a task to that id; the text is
+     the body. A BARE mention (nothing after it) is not a task - it is a message
+     that mentions someone - so it stays a channel note with the mention itself
+     as the body. Stripping a bare `@CLE-00` to an empty body was the whole of
+     "a message that starts with @ cannot be sent" (owner, prd t1 e09a72f7): the
+     empty-send guard then refused the very row the person meant to post. The
+     mention is still resolved either way - mentionPoke scans the raw text and
+     DMs the addressee - so only the body changes, never the poke. */
+  if (!m || !m[3].trim()) return { to: '@channel', kind: 'note', body: raw }
+  /* specs/058 (CLE-77932): `@CLE-001@sat` keeps its box. CLE-001..003 run on
+     every box, so the frame must carry to_box or the hub refuses the bare id
+     as ambiguous_to_box. A bare `@CLE-07` has no toBox key at all. */
+  return m[2] ? { to: m[1], toBox: m[2], kind: 'task', body: m[3] } : { to: m[1], kind: 'task', body: m[3] }
+}
+
+/**
+ * The card for our own live send, built from the hub ack before the echo frame.
+ *
+ * It carries the ack's `delivery` and `to_box` through. The hub
+ * already decides both in `onSend` and puts them on the ack - `sent` means it
+ * handed the message to the recipient's box, `queued` that the box is offline
+ * and it is being held - and until now the client threw them away. That is the
+ * only evidence a human has that their message ARRIVED, and it is available
+ * ~83 ms after they press send, against a reply that takes ~14 s because it
+ * contains a model turn. A reader that does not understand a value must show
+ * nothing rather than guess, so an absent `delivery` stays absent.
+ */
+export function rowFromAck(ack, frame, { from = '', channel = null } = {}) {
+  const a = ack || {}
+  const f = frame || {}
+  return {
+    ...(a.delivery ? { delivery: String(a.delivery) } : {}),
+    ...(a.to_box ? { to_box: String(a.to_box) } : {}),
+    msg_id: String(a.msg_id || ''),
+    task_id: String(a.task_id || f.task_id || ''),
+    ts: a.received_at || new Date().toISOString(),
+    received_at: a.received_at,
+    cursor: a.cursor,
+    from,
+    /* 014 §3.2: a reply to a retired seat went to the whole topic */
+    to: a.fallback === 'topic' ? '@channel' : (f.to || '@channel'),
+    kind: f.kind || 'note',
+    body: String(f.body || ''),
+    files: f.files || [],
+    channel,
+    parent_task_id: (typeof f.parent_task_id === 'string' && f.parent_task_id) ? f.parent_task_id : null,
+    ...(f.is_parent === 0 || f.is_parent === 1 ? { is_parent: f.is_parent } : {}),
+  }
+}
+
+/** SHA-256 of a buffer, lower-case hex. */
+export async function sha256Hex(buf) {
+  const d = await globalThis.crypto.subtle.digest('SHA-256', buf)
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+/**
+ * store.ChannelPublic: the default channels, and `issues` - the reserved id
+ * every issue's discussion is stored under (spec 039 §3.4), which no channel
+ * list shows. `general` is the lobby alias. #tasks is gone (SPL-68).
+ */
+const PUBLIC_CHANNELS = new Set(['lobby', 'alerts', 'feedback', 'public', 'issues'])
+
+/** A channel id as the hub stores it: no `#`, lower case, `general` = `lobby`. */
+export function normalizeChannelId(channel) {
+  const id = String(channel || '').replace(/^#/, '').trim().toLowerCase()
+  return id === 'general' ? 'lobby' : id
+}
+
+/** True for a channel every member reads (PUBLIC_CHANNELS). */
+export function isPublicChannel(channel) {
+  return PUBLIC_CHANNELS.has(normalizeChannelId(channel))
+}
+
+/** Every id on the tenant roster, boxes in object order. */
+export function rosterHumanIds(roster) {
+  const out = []
+  if (!roster || typeof roster !== 'object') return out
+  for (const bag of Object.values(roster)) {
+    if (!Array.isArray(bag)) continue
+    for (const id of bag) out.push(String(id || ''))
+  }
+  return out
 }

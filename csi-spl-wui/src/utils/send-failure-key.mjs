@@ -4,7 +4,7 @@
  * helpers, which puts all of it in the entry chunk, and the initial chunk has
  * no headroom (027). Only TopBar and msg-edit read these two.
  */
-import { failureToken } from './send-failure.mjs'
+import { failureToken } from './failure-token.mjs'
 
 /** i18n key for what the reader is told. Unknown shapes get the generic line. */
 export function sendFailureKey(err) {

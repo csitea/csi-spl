@@ -21,15 +21,7 @@
  * A caller-supplied `msg_id` makes a resend idempotent, which is what lets a
  * 'closed' or 'timeout' rejection be retried once rather than reported.
  */
-
-/** The rejection's token, when the thrower set one ('closed', 'timeout', …). */
-export function failureToken(err) {
-  /* spec 117: `?.` reads nothing off null or a primitive, so no object test.
-     The initial chunk has no headroom (027): these three helpers are written
-     short to pay for the DM peer channel.send takes (FR-4). */
-  const t = /** @type {{ token?: unknown } | null | undefined} */ (err)?.token
-  return typeof t === 'string' ? t : ''
-}
+import { failureToken } from './failure-token.mjs'
 
 /**
  * Retry ONCE, automatically, only where a retry cannot double-post and the

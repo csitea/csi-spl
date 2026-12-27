@@ -76,7 +76,7 @@
 <script setup lang="ts">
 import { writeClipboard } from '~/utils/clipboard.mjs'
 import { WORKSPACE_MOVE_BUILT, rowMenuItems, workspaceMoveMenu } from '~/utils/sidebar-row-menu.mjs'
-import { isPublicChannel } from '~/utils/spool-client.mjs'
+import { isPublicChannel } from '~/utils/channel-feed.mjs'
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { nextMenuIndex } from '~/utils/user-menu'
 import { applyPopover, focusWithoutScroll, readViewport } from '~/utils/place-popover'

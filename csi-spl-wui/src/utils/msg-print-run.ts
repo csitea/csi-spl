@@ -12,7 +12,7 @@ import MessagePrint from '~/components/MessagePrint.vue'
 import { printFileName, printImageSrcs } from '~/utils/msg-print'
 import { isPreviewableImage, previewImageMime, sharedPreview } from '~/utils/file-preview'
 import { isDownloadable } from '~/utils/view-api.mjs'
-import { sha256Hex } from '~/utils/spool-client.mjs'
+import { sha256Hex } from '~/utils/channel-feed.mjs'
 import { bytesToDataUri } from '~/utils/avatar'
 import type { FileRef, SpoolMessage } from '~/types/spool'
 

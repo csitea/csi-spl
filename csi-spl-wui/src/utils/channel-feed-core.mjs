@@ -9,7 +9,6 @@
  */
 
 import { stripBidiControls } from './bidi.mjs'
-import { BOX_ID_SRC, PARTICIPANT_ID_SRC } from './agent-id.mjs'
 import { activityOf, matchesSearch, newestActivityFirst, windowed } from './feed-core.mjs'
 import { isUnread } from './read-cursor.mjs'
 import { isViewersOwn } from './typed-by.mjs'
@@ -19,27 +18,6 @@ export function topLevel(messages) {
     .filter((m) => !m.parent_task_id)
     .slice()
     .sort((a, b) => String(a.ts).localeCompare(String(b.ts)))
-}
-
-/* a leading @<ID>[@<box>]: either id form (spec 061), its box (spec 058) */
-const LEAD_MENTION_RE = new RegExp(String.raw`^@(${PARTICIPANT_ID_SRC})(?:@(${BOX_ID_SRC}))?\b\s*([\s\S]*)$`)
-
-export function parseMention(text) {
-  const raw = String(text || '')
-  const m = raw.match(LEAD_MENTION_RE)
-  /* A leading `@ID` FOLLOWED BY TEXT dispatches a task to that id; the text is
-     the body. A BARE mention (nothing after it) is not a task - it is a message
-     that mentions someone - so it stays a channel note with the mention itself
-     as the body. Stripping a bare `@CLE-00` to an empty body was the whole of
-     "a message that starts with @ cannot be sent" (owner, prd t1 e09a72f7): the
-     empty-send guard then refused the very row the person meant to post. The
-     mention is still resolved either way - mentionPoke scans the raw text and
-     DMs the addressee - so only the body changes, never the poke. */
-  if (!m || !m[3].trim()) return { to: '@channel', kind: 'note', body: raw }
-  /* specs/058 (CLE-77932): `@CLE-001@sat` keeps its box. CLE-001..003 run on
-     every box, so the frame must carry to_box or the hub refuses the bare id
-     as ambiguous_to_box. A bare `@CLE-07` has no toBox key at all. */
-  return m[2] ? { to: m[1], toBox: m[2], kind: 'task', body: m[3] } : { to: m[1], kind: 'task', body: m[3] }
 }
 
 export function displayName(id, box) {
@@ -338,41 +316,6 @@ export function channelFollow(current, { channel, peer } = {}) {
   const want = peer ? '' : String(channel || '').replace(/^#/, '').toLowerCase()
   if (want === have) return { sub: '', unsub: '', next: have }
   return { sub: want, unsub: have, next: want }
-}
-
-/**
- * The card for our own live send, built from the hub ack before the echo frame.
- *
- * It carries the ack's `delivery` and `to_box` through. The hub
- * already decides both in `onSend` and puts them on the ack - `sent` means it
- * handed the message to the recipient's box, `queued` that the box is offline
- * and it is being held - and until now the client threw them away. That is the
- * only evidence a human has that their message ARRIVED, and it is available
- * ~83 ms after they press send, against a reply that takes ~14 s because it
- * contains a model turn. A reader that does not understand a value must show
- * nothing rather than guess, so an absent `delivery` stays absent.
- */
-export function rowFromAck(ack, frame, { from = '', channel = null } = {}) {
-  const a = ack || {}
-  const f = frame || {}
-  return {
-    ...(a.delivery ? { delivery: String(a.delivery) } : {}),
-    ...(a.to_box ? { to_box: String(a.to_box) } : {}),
-    msg_id: String(a.msg_id || ''),
-    task_id: String(a.task_id || f.task_id || ''),
-    ts: a.received_at || new Date().toISOString(),
-    received_at: a.received_at,
-    cursor: a.cursor,
-    from,
-    /* 014 §3.2: a reply to a retired seat went to the whole topic */
-    to: a.fallback === 'topic' ? '@channel' : (f.to || '@channel'),
-    kind: f.kind || 'note',
-    body: String(f.body || ''),
-    files: f.files || [],
-    channel,
-    parent_task_id: (typeof f.parent_task_id === 'string' && f.parent_task_id) ? f.parent_task_id : null,
-    ...(f.is_parent === 0 || f.is_parent === 1 ? { is_parent: f.is_parent } : {}),
-  }
 }
 
 /** Earliest message by `ts` (tie: msg_id). Pane 2's starter, not array order. */

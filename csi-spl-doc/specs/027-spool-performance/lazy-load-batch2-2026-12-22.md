@@ -102,3 +102,62 @@ Bytes are Node `zlib.gzipSync` (level 6) of each `200.html` chunk.
   behaviour.
 - `ErrorSnackbar.vue`, `PlainErrorNotice.vue`, the three undo toasts and
   `UndoSnackbar.vue` stay eager.
+
+## 6. What came back, and the second cut (SPL-9775, 2026-12-27)
+
+On 2026-12-27 `ci_initial_gzip_kb` stood at `154.3 KB` on `9273abb4df`: the
+highest value the local gate passes (`154.6` less its margin of `0.3`), so any
+WUI change that added a byte to the first download was refused. Same build as
+section 5, node `v22.20.0`, one box; bytes are Node `zlib.gzipSync` (level 6).
+
+| | SPL-9495 landing `1eb4a22cda` | master `9273abb4df` | SPL-9775 | change to master |
+|---|---:|---:|---:|---:|
+| `ci_initial_gzip_kb` (`200.html`, 3 chunks) | `153.5 KB` (`157,222 B`) | `154.3 KB` (`158,023 B`) | `153.8 KB` (`157,491 B`) | **-532 B** |
+| entry chunk | `95,621 B` | `96,391 B` | `95,859 B` | `-532 B` |
+| builds | 2 | 2 | 1 | |
+
+The SPL-9775 build here ended in the prerender step, on a time limit of the
+caller; its three chunks were read from the finished client bundle
+(`.nuxt/dist/client`), not through `perf-budget.py`. It was taken with the moved
+helpers in two files of their own; they now stand in `channel-feed.mjs`, which is
+outside the entry just the same.
+
+CI measured that final layout (wf 10 run `52148029193` on `3a64ffcc07`, the same
+change on master `94a4de2dff`, `perf-budget.py`, 1 build, another machine):
+`ci_initial_gzip_kb` **`153.7 KB`**, `ci_home_gzip_kb` `329.9 KB` (master read
+`329.6` on the box above), 0 chunk cycles, the 8 browser shards green.
+
+**What grew** (+801 B in two days; each module minified and gzipped on its own,
+from the bundler's own module list, so the parts do not add up to the total):
+
+| module in the entry | gzip alone | from |
+|---|---:|---|
+| `stores/channel.ts` | `3,758` -> `4,141 B` | SPL-9668, the hub-paged Priority list (`c461613911`, `f4631e5b44`; `3ff4b00a55` had already moved its order out) |
+| lazy chunk names (`__vite__mapDeps`) | `4,243` -> `4,312 B` | 471 -> 481 names, every new lazy chunk of any lane |
+| `utils/spool-client.mjs` | `6,158` -> `6,215 B` | SPL-9668 (list parameters), stub names of SPL-9440 and SPL-8767 |
+| `vite/preload-helper.js` | `905` -> `959 B` | SPL-9682, no second main stylesheet after a deploy |
+| `utils/feed-read.mjs`, `utils/channel-feed-core.mjs` | `+40`, `+25 B` | SPL-9668 |
+| `utils/view-api-core.mjs` | `+45 B` | SPL-9440, SPL-9430 |
+| `composables/useLive.ts` | `+23 B` | SPL-8767 |
+
+**What moved.** Not one more `import()`: helpers that only lazy code calls sat
+in files the entry needs for something else, and a file's exports stay in one
+chunk. They now stand where only lazy code reaches them:
+
+- `parseMention`, `rowFromAck` (from `channel-feed-core.mjs`) and `sha256Hex`,
+  `normalizeChannelId`, `isPublicChannel`, `rosterHumanIds` (from
+  `spool-client.mjs`) -> `channel-feed.mjs`, the core's lazy half;
+- `failureToken`, the one thing `offline-queue.mjs` needs of
+  `send-failure.mjs`, -> `utils/failure-token.mjs`, so the resend and
+  empty-send code leaves the entry.
+
+`tests/unit/entry-send-helpers.test.mjs` walks the entry's static imports and
+fails when one of them is back.
+
+**Left, the same kind of cut** (gzip alone; the gain in the bundle is less):
+`agent-id.mjs` `418 B` (the id kinds and the write-path check),
+`notify.mjs` `346 B` (muted channels, alert states), `drafts.ts` `298 B`,
+`read-cursor.mjs` `278 B`, `shell-bootstrap.mjs` `246 B`, `useSpoolApi.ts`
+`240 B`, `error-journal-format.mjs` `236 B` (`ageParts`). The names of the
+lazy client methods (`LAZY_METHODS`) and the chunk names are the next larger
+blocks.

@@ -13,7 +13,8 @@ import {
   topicTitleFromRows,
   topicsFromMessages,
 } from '../../src/utils/view-api.mjs'
-import { createSpoolClient, sha256Hex } from '../../src/utils/spool-client.mjs'
+import { createSpoolClient } from '../../src/utils/spool-client.mjs'
+import { sha256Hex } from '../../src/utils/channel-feed.mjs'
 // channel-feed's renderBody was bodyToHtml(src) and had no app caller; it went
 // (027 perf budget) so channel-feed no longer pulls the renderer into first paint
 import { bodyToHtml as renderBody } from '../../src/utils/code-blocks.mjs'

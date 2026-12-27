@@ -11,6 +11,9 @@
 #   4. offline runner with no unit here -> OTHER_BOX, exit 0
 #   5. self-hosted job at 50 min -> HUNG, exit 1; a hosted job at 300 min and
 #      a self-hosted one at 30 min are no alert
+#  5c. TZ=Europe/Helsinki and TZ=America/New_York: the ages are those of UTC and
+#      the jq that parses started_at runs under TZ=UTC (jq 1.6 shifts it by an
+#      hour in a DST zone; the TZ check goes red on jq 1.7 too)
 #   6. runners endpoint fails (simulated API error) -> gh-api ERROR, exit 1
 #   7. a run's jobs endpoint fails -> gh-api ERROR, exit 1
 #   8. DRY_RUN=0 -> one note to orchestrator, --kind note --no-poke, stamp
@@ -98,6 +101,14 @@ for a in "\$@"; do
   fi
 done
 exec /bin/bash "\$@"
+EOF
+# the real jq, logging the TZ of each call that parses started_at
+REAL_JQ="$(command -v jq)" JQ_TZ_LOG="$T/jq-tz.log"
+: >"$JQ_TZ_LOG"
+cat >"$BIN/jq" <<EOF
+#!/bin/bash
+[[ "\$*" == *started_at* ]] && printf '%s\n' "\${TZ:-<unset>}" >>"$JQ_TZ_LOG"
+exec "$REAL_JQ" "\$@"
 EOF
 chmod +x "$BIN"/*
 export PATH="$BIN:$PATH"
@@ -194,6 +205,15 @@ if ((rc == 1)) && grep -q '^gh-job 100/11 HUNG 50 min on box-01 (> 45): gate 11 
 else fail "5. hung jobs (rc=$rc): $out"; fi
 out="$(GH_RUNNER_HEALTH_JOB_MAX_MIN=60 check)"; rc=$?
 ((rc == 0)) && pass "5b. GH_RUNNER_HEALTH_JOB_MAX_MIN=60 -> the 50 min job is no alert" || fail "5b. max 60 (rc=$rc): $out"
+
+for tz in Europe/Helsinki America/New_York; do
+  : >"$JQ_TZ_LOG"
+  out="$(TZ="$tz" check)"; rc=$?
+  if ((rc == 1)) && grep -q '^gh-job 100/11 HUNG 50 min' <<<"$out" && grep -q 'jobs_in_progress=3 hung_jobs=1' <<<"$out" &&
+    [[ "$(sort -u "$JQ_TZ_LOG")" == UTC ]]; then
+    pass "5c. TZ=$tz -> the same 50 min HUNG, started_at parsed under TZ=UTC"
+  else fail "5c. TZ=$tz (rc=$rc jq TZ=$(sort -u "$JQ_TZ_LOG" | tr '\n' ' ')): $out"; fi
+done
 
 # ---- 6. runners endpoint fails ---------------------------------------------
 reset_fix

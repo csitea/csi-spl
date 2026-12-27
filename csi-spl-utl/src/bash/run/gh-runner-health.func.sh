@@ -154,8 +154,10 @@ ghrh_fetch() {
   done
   for f in "$tmp"/jobs.[0-9]*; do
     [[ "$f" == *.err || "$f" == *.stderr || ! -f "$f" ]] && continue
-    jq -r --argjson now "$now" '.jobs[]? | select(.status == "in_progress" and .started_at != null) |
-      [.run_id, .id, (.runner_name // "-"), ((($now - (.started_at | fromdateiso8601)) / 60) | floor),
+    # TZ=UTC: jq 1.6 shifts fromdateiso8601 by an hour in a DST zone
+    TZ=UTC jq -r --argjson now "$now" 'def age_min: (($now - (.started_at | fromdateiso8601)) / 60) | floor;
+      .jobs[]? | select(.status == "in_progress" and .started_at != null) |
+      [.run_id, .id, (.runner_name // "-"), age_min,
        (if ((.labels // []) | index("self-hosted")) then 1 else 0 end), (.name | gsub("\\s"; " ")), (.html_url // "-")] | @tsv' \
       "$f" 2>/dev/null >>"$tmp/jobs.tsv"
   done

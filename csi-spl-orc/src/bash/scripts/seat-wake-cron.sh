@@ -129,6 +129,8 @@ daily_wake() {
   for day in "$today" "$(date -u -d "$today -1 day" +%F)"; do
     for slot in $slots; do
       slot_s="$(TZ="$zone" date -d "$day $slot" +%s 2>/dev/null)" || { say "SKIP daily $day $slot $zone: no such local time (summer time starts), not sent"; continue; }
+      # not every date refuses such a time: some move it on, so read it back
+      [ "$(TZ="$zone" date -d "@$slot_s" '+%F %H:%M')" = "$day $slot" ] || { say "SKIP daily $day $slot $zone: no such local time (summer time starts), not sent"; continue; }
       (( NOW >= slot_s && NOW < slot_s + DWINDOW )) || continue
       mark="$STATE/daily-${day}T${slot/:/}-${tos[$i]}-${tasks[$i]:0:8}.sent"
       [ -f "$mark" ] || send_wake "$i" "daily $day $slot $zone" "$mark"

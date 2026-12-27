@@ -127,6 +127,13 @@ describe('the card text (the hub rule) and the mock answer', () => {
     assert.equal(got.title, 'é'.repeat(99) + '…')
     assert.equal(got.excerpt, 'line a\nline b\nline c')
   })
+  it('a card loses its markdown before the cut (SPL-9574)', () => {
+    const long = 'word '.repeat(40).trim()
+    const got = previewText(`**${long}**\n**Nothing since [the last post](https://example.com/${'p'.repeat(200)}), and more**\n**two\nlines** 2 ** 3`)
+    assert.equal(got.title, long.slice(0, 99) + '…')
+    assert.equal(got.excerpt, 'Nothing since the last post, and more\ntwo\nlines 2 ** 3')
+    assert.equal(previewText(`**${long}`).title, long.slice(0, 99) + '…', 'a body cut before its closing mark')
+  })
   it('a topic prints its first message; a reply prints its own body under the topic title', () => {
     const rows = [
       { msg_id: M, task_id: 'r0000000-0000-4000-8000-000000000000', parent_task_id: T, channel: 'lobby', from: 'HUM-2', body: 'the reply', ts: '2026-10-04T10:01:00Z' },

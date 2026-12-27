@@ -62,7 +62,6 @@ import { useHumanNames } from '~/composables/useHumanNames'
 import { useChannelStore } from '~/stores/channel'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
 import { moveChannelTargets } from '~/utils/move-apply.mjs'
-import { topicOpening } from '~/utils/view-api.mjs'
 import { forwardErrorKey, forwardRows, forwardSend, forwardSourcePlace, forwardWidensAudience, type ForwardRow } from '~/utils/forward-picker'
 import type { SpoolMessage } from '~/types/spool'
 
@@ -95,7 +94,7 @@ const sendIds = new Map<string, string>()
 const heldCards = computed<TopicRow[]>(() => channel.newestFirst.map((m) => ({
   task_id: String(m.task_id || ''),
   channel: m.channel || channel.active || '',
-  subject: topicOpening(String(m.body || '')),
+  subject: String(m.body || ''),
   last_ts: String((m as { last_ts?: string }).last_ts || m.received_at || m.ts || ''),
 })))
 

@@ -41,6 +41,12 @@ describe('forwardRows (spec 185 7.1.5)', () => {
     assert.equal(rows({ sourceTask: 'd-ann' }).some((r) => r.id === 'd-ann'), false, 'a DM source topic too')
     assert.equal(rows({ sourceTask: '' }).some((r) => r.id === 't-ops-2'), true, 'CONTROL: another card of the same channel is offered')
   })
+  it('shows no markdown in a channel or a DM topic row (SPL-9574)', () => {
+    const subject = '**Deploy plan** of ' + 'x'.repeat(120)
+    const md = { last_ts: '2026-12-01T10:00:00Z', subject }
+    const got = rows({ channelTopics: [{ ...md, task_id: 'c', channel: 'ops' }], dmTopics: [{ ...md, task_id: 'd', participants: [ME, 'HUM-20@box-wui'] }] })
+    assert.deepEqual(got.map((r) => r.label), Array(2).fill('Deploy plan of ' + 'x'.repeat(85) + '...'))
+  })
   it('filters by title or hint', () => {
     assert.deepEqual(rows({ query: 'deploy' }).map((r) => r.id), ['t-ops-1'])
     assert.deepEqual(rows({ query: '#pub' }).map((r) => r.id), ['t-pub-1'])

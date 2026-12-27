@@ -101,8 +101,7 @@ import { useLive } from '~/composables/useLive'
 import { usePhone } from '~/composables/useTouchUi'
 import { matchesSearch, mergeById, newestFirst, withoutMsg } from '~/utils/feed.mjs'
 import { rowsForRightPane } from '~/utils/channel-feed.mjs'
-import { topicTitleFromRows } from '~/utils/view-api.mjs'
-import { plainText } from '~/utils/plain-text.mjs'
+import { topicTitleFromRows } from '~/utils/plain-text.mjs'
 import { topicKey } from '~/utils/read-cursor.mjs'
 import { latestMessageId, openingCardId } from '~/utils/topic-archive.mjs'
 import { applyEdit } from '~/utils/msg-edit.mjs'
@@ -179,8 +178,7 @@ const issueKey = computed(() => {
 })
 const titleText = computed(() => {
   const rows = (api.mock ? topic.messages : liveRows.value) as SpoolMessage[]
-  const subject = topicTitleFromRows(oldestRow.value ? [oldestRow.value, ...rows] : rows, topic.rootMsg)
-  return plainText(subject)
+  return topicTitleFromRows(oldestRow.value ? [oldestRow.value, ...rows] : rows, topic.rootMsg)
 })
 /* SPL-7707: the card the header's Archive acts for: the opening card, else (a /t/ page before the
    opener is read) the earliest level-1 row of the pane, as the card menu resolves it */

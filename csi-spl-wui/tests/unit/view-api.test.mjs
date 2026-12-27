@@ -9,10 +9,9 @@ import {
   rowTitle,
   rosterFromView,
   topicMessages,
-  topicOpening,
-  topicTitleFromRows,
   topicsFromMessages,
 } from '../../src/utils/view-api.mjs'
+import { topicOpening, topicTitleFromRows } from '../../src/utils/plain-text.mjs'
 import { createSpoolClient, sha256Hex } from '../../src/utils/spool-client.mjs'
 // channel-feed's renderBody was bodyToHtml(src) and had no app caller; it went
 // (027 perf budget) so channel-feed no longer pulls the renderer into first paint
@@ -81,6 +80,21 @@ describe('view-api helpers', () => {
     assert.equal(topicTitleFromRows([], null), '')
     assert.equal(topicTitleFromRows([{ ts: '2', body: 'later' }, { ts: '1', body: 'starter' }], null), 'starter')
     assert.equal(topicTitleFromRows([{ ts: '1', body: 'starter' }], { body: 'the pinned root' }), 'the pinned root')
+  })
+
+  it('a topic title loses its markdown before the cut, not after (SPL-9574)', () => {
+    const words = 'word '.repeat(30).trim()
+    const cut = Array.from(words).slice(0, 100).join('') + '...'
+    assert.equal(topicOpening(`**${words}** and more`), cut)
+    assert.equal(topicOpening(`${'a'.repeat(95)} [the last post](https://example.com/${'p'.repeat(80)}) now`), 'a'.repeat(95) + ' the ...')
+    assert.equal(topicOpening('**a short title** then text'), 'a short title then text')
+    assert.equal(topicTitleFromRows([{ ts: '1', body: `**${words}**` }], null), cut)
+    /* a text already cut, or never closed: no half mark at the start */
+    assert.equal(topicOpening(`**${words}`), cut)
+    assert.equal(topicOpening('see [the last post](https://example.com/x'), 'see the last post')
+    /* real text stays */
+    for (const s of ['2 ** 3', '2 ** 3 ** 4', 'x **y', '+1 for it', '~5 min']) assert.equal(topicOpening(s), s)
+    assert.equal(topicOpening('\\*\\*not bold'), '**not bold')
   })
 
   it('flattens a §4.4 envelope and drops sig', () => {

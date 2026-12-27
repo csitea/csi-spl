@@ -5,7 +5,7 @@
 // the card then shows no header, never a guess.
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
-import { topicTitleFromRows } from '~/utils/view-api.mjs'
+import { topicTitleFromRows } from '~/utils/plain-text.mjs'
 import type { SpoolMessage } from '~/types/spool'
 
 export type DmRef = { channel: string, title: string }

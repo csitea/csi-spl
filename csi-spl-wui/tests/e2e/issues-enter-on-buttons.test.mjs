@@ -4,7 +4,8 @@
 // and the button was not pressed. Enter on a row, on a cell of the cursor and
 // on a row's check box stays the list's. Enter goes to what the user moved to
 // last: J / K after a button gives it back to the list, Tab gives it to the
-// button.
+// button. J / K and the arrows never take the focus out of an open date picker,
+// Status list or phone sheet, and with no cell on they focus the row they reach.
 //
 //   BASE_URL=<generated bundle> pnpm run test:e2e issues-enter-on-buttons
 import puppeteer from 'puppeteer-core'
@@ -69,6 +70,28 @@ async function clearCell(p) {
   if (await p.$('[data-cell-on]')) await p.keyboard.press('Escape')
   await p.waitForFunction(() => !document.querySelector('[data-cell-on]'), { timeout: 3000 })
 }
+/** what has the focus, and which row the list's cursor is on, once the page is drawn */
+const place = (p) => p.evaluate(async () => {
+  for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r))
+  const el = document.activeElement
+  const at = document.querySelector(':is([data-test=issues-row], [data-test=issues-card])[data-selected=true]')
+  return {
+    on: el?.getAttribute('data-test') || el?.tagName, value: el?.getAttribute('data-value'), date: el?.getAttribute('data-date'), key: el?.getAttribute('data-key'),
+    cursor: at?.getAttribute('data-key') || '', issue: document.querySelector('[data-test=issues-detail-key]')?.textContent.trim() || '',
+  }
+})
+/** press each key inside an open pop-up: the focus and the list's cursor must stay */
+async function staysIn(p, sel, keys) {
+  await p.focus(sel)
+  const from = await place(p)
+  for (const key of keys) {
+    await p.keyboard.press(key)
+    const to = await place(p)
+    if (JSON.stringify(to) !== JSON.stringify(from)) return { stays: false, key, from, to }
+  }
+  return { stays: from.on !== 'BODY', from }
+}
+const WALK = ['ArrowDown', 'j', 'ArrowUp', 'k', 'ArrowRight', 'ArrowLeft']
 const pressed = (r) => r.focused && r.done && !r.issueOpen
 /** back to the plain list, whatever the last step left open */
 async function reset(p) {
@@ -154,17 +177,19 @@ async function desktop(browser) {
   const opened = await p.waitForFunction((k) => document.querySelector('[data-test=issues-detail]')?.closest('[aria-modal=true]')?.querySelector('h1, h2, h3')?.textContent.trim() === k, { timeout: 3000 }, at).then(() => true, () => false)
   ok('7b 1440: a click on Unread, J, J, then Enter opens the row J moved to, as before', onButton === 'issues-filter-unread' && opened, { onButton, walk, opened })
   await reset(p)
-  /* J, then Tab on to a button: the button has it */
+  /* J, then Tab on to a button: the button has it. Tab goes on from the row J
+     moved to, so the first buttons are that row's own */
   await p.focus(`${t('issues-views')} button:last-of-type`)
   await p.keyboard.press('j')
-  for (let i = 0; i < 10 && (await focusedTest(p)) !== 'issues-filter-unread'; i++) await p.keyboard.press('Tab')
-  const tabbed = await focusedTest(p)
+  await place(p)
+  for (let i = 0; i < 10 && (await focusedTest(p)) !== 'issues-row-status'; i++) await p.keyboard.press('Tab')
+  const tabbed = await p.evaluate(() => [document.activeElement?.getAttribute('data-test'), document.activeElement?.closest('[data-test=issues-row]')?.getAttribute('data-key')])
+  const atRow = await cursor(p)
   await p.keyboard.press('Enter')
-  const took = await p.waitForFunction((s) => document.querySelector(s)?.getAttribute('aria-pressed') === 'true', { timeout: 3000 }, t('issues-filter-unread')).then(() => true, () => false)
+  const took = await p.waitForFunction(menuIs, { timeout: 3000 }, MENU, 'status').then(() => true, () => false)
   const issueOpen = await shown(p, DETAIL)
-  ok('7c 1440: J, Tab to Unread, then Enter presses Unread, no issue opens', tabbed === 'issues-filter-unread' && took && !issueOpen, { tabbed, took, issueOpen })
+  ok("7c 1440: J, Tab to the row's status button, then Enter opens its menu, no issue opens", tabbed[0] === 'issues-row-status' && tabbed[1] === atRow && took && !issueOpen, { tabbed, atRow, took, issueOpen })
   await reset(p)
-  if (took) await p.click(t('issues-filter-unread'))
   const onRow = await enterOn(p, row(k2), isShown, DETAIL)
   ok('8 1440: Enter on a row opens the issue, as before', onRow.focused && onRow.done, onRow)
   await reset(p)
@@ -176,6 +201,55 @@ async function desktop(browser) {
   await p.keyboard.press('Enter')
   const edit = await p.waitForFunction(isShown, { timeout: 3000 }, t('issues-row-title-input')).then(() => true, () => false)
   ok('9 1440: Enter on the title cell edits it, as before', edit && !(await shown(p, DETAIL)))
+  await p.close()
+}
+
+const addDays = (date, n) => new Date(Date.parse(date + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10)
+/** the pop-ups over the list keep the walk keys; with none open J focuses the row */
+async function walkKeys(browser) {
+  const p = watchPage(await browser.newPage(), 'issues-enter-on-buttons walk 1440')
+  await openIssues(p, { width: 1440, height: 900 })
+  await newRow(p, 'Walk case one')
+  await newRow(p, 'Walk case two')
+  await clearCell(p)
+  for (const key of ['j', 'ArrowDown', 'k', 'ArrowUp']) {
+    await p.focus(t('issues-filter-unread'))
+    await p.keyboard.press(key)
+    const at = await place(p)
+    ok(`13 1440: ${key} from a button with no cell on puts the focus on the row it moves to`, at.on === 'issues-row' && Boolean(at.key) && at.key === at.cursor, at)
+  }
+  const walked = await cursor(p)
+  await p.keyboard.press('Enter')
+  const opened = await p.waitForFunction(isShown, { timeout: 3000 }, DETAIL).then(() => true, () => false)
+  const openedKey = await p.evaluate(() => document.querySelector('[data-test=issues-detail]')?.closest('[aria-modal=true]')?.querySelector('h1, h2, h3')?.textContent.trim())
+  ok('13b 1440: Enter then opens that row', opened && openedKey === walked, { walked, openedKey })
+  await reset(p)
+
+  /* the Status filter's list */
+  await clearCell(p)
+  await p.click(t('issues-filter-status-btn'))
+  await p.waitForSelector(t('issues-filter-status-opt'), { visible: true, timeout: 3000 })
+  const st = await staysIn(p, t('issues-filter-status-opt'), WALK)
+  ok('14 1440: J / K and the arrows in the open Status filter keep the focus in it', st.stays && (await shown(p, t('issues-filter-status-opt'))), st)
+  await p.keyboard.press('Escape')
+  await p.waitForFunction(isGone, { timeout: 3000 }, t('issues-filter-status-opt'))
+
+  /* the date picker of a row's deadline cell, where the cell cursor is on */
+  const first = await p.$eval(t('issues-row'), (el) => el.getAttribute('data-key'))
+  await p.click(`${row(first)} ${t('issues-row-deadline')}`)
+  await p.waitForSelector(t('issues-row-deadline-input-open'), { visible: true, timeout: 3000 })
+  await p.click(t('issues-row-deadline-input-open'))
+  await p.waitForFunction(() => document.activeElement?.matches('[data-test=deadline-picker-day]'), { timeout: 3000 })
+  const from = await place(p)
+  const steps = []
+  let want = from.date
+  for (const [key, n] of [['ArrowDown', 7], ['ArrowRight', 1], ['ArrowUp', -7], ['ArrowLeft', -1], ['j', 0], ['k', 0]]) {
+    want = addDays(want, n)
+    await p.keyboard.press(key)
+    const to = await place(p)
+    steps.push({ key, want, on: to.on, date: to.date, ok: to.date === want && to.cursor === from.cursor })
+  }
+  ok("15 1440: the arrows in a row's open date picker move its day, J / K and they never leave it", steps.every((s) => s.ok), { from, steps })
   await p.close()
 }
 
@@ -198,6 +272,28 @@ async function phone(browser) {
   if (!back.done) await p.click(t('issues-detail-back'))
   const filters = await enterOn(p, t('issues-filters-open'), isShown, t('issues-filter-sheet'))
   ok('12 390: Enter on Filters opens the filters, no issue opens', pressed(filters), filters)
+  const fs = await staysIn(p, t('issues-filter-status-m-opt'), WALK)
+  ok('16 390: J / K and the arrows in the filter sheet keep the focus in it', fs.stays, fs)
+  await p.click(t('issues-filter-sheet-done'))
+  await p.waitForFunction(isGone, { timeout: 3000 }, t('issues-filter-sheet'))
+  /* by key: ArrowDown scrolled the sheet, so the top bar may still be sliding
+     back over the button a click would aim at */
+  await enterOn(p, t('issues-sort-open'), isShown, t('issues-sort-opt'))
+  const ss = await staysIn(p, t('issues-sort-opt'), WALK)
+  ok('17 390: J / K and the arrows in the sort sheet keep the focus in it', ss.stays, ss)
+  await p.keyboard.press('Escape')
+  await p.waitForFunction(isGone, { timeout: 3000 }, t('issues-sort-sheet'))
+  await p.focus(t('issues-filters-open'))
+  await p.keyboard.press('j')
+  const card = await place(p)
+  ok('18 390: J from a button puts the focus on the card it moves to', card.on === 'issues-card' && card.key === card.cursor, card)
+  await p.keyboard.press('Enter')
+  const open = await p.waitForFunction((k) => document.querySelector('[data-test=issues-detail-key]')?.textContent.trim() === k, { timeout: 3000 }, card.cursor).then(() => true, () => false)
+  ok('18b 390: Enter then opens that card', open)
+  if (open) {
+    const ds = await staysIn(p, t('issues-status'), WALK)
+    ok('19 390: J / K and the arrows in an open issue keep the focus and the issue', ds.stays, ds)
+  }
   await p.close()
 }
 
@@ -209,6 +305,7 @@ const browser = await puppeteer.launch({
 })
 try {
   await desktop(browser)
+  await walkKeys(browser)
   await phone(browser)
 } finally {
   await browser.close()

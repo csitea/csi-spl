@@ -178,7 +178,11 @@ Tests: `tests/unit/issue-overdue.test.mjs`, `tests/e2e/issues-overdue-row.test.m
   key cell), `Esc` cancels an edit, `Tab` moves on to the next control.
   `Enter` goes to what the user moved to last (SPL-9437): on a focused button
   or link it presses that control, on the phone too; after `J` / `K` (or Up /
-  Down) it opens the row again.
+  Down) it opens the row again. With no cell on, `J` / `K` and Up / Down put
+  the focus on the row they move to (its card on a phone), never on the page.
+  While a date picker, the Status filter's list, or a phone's filter sheet,
+  sort sheet or open issue is open, `J` / `K` and the arrows leave the list
+  and the focus alone; the date picker's own arrows still move its day.
   The three parent pickers (Parent and the two level moves, SPL-4610) open a
   focused search box above the list: typing filters by key and title in any
   case, non-ASCII too; Up / Down, `Enter` and `Esc` work; "No epic" is the

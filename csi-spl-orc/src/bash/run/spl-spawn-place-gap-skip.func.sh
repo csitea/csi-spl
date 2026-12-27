@@ -75,9 +75,11 @@ spl_spawn_place_gap_skip_min() {
 # The box ROW's launch goes to: the box a hold set (_b), else its pin (a home
 # placer: this box), else the load pick as the launcher asks it for this vendor
 # (agy: with no vendor, as spl_spawn_place_pin_seat_full), the boxes it stays
-# off (_x, SPL-9542) left out. 1: no box takes it.
+# off (_x, SPL-9542) left out. Such a row falls back from a box that failed it:
+# never to one at or over its high mark, which the pick may name as "the least
+# over" (SPL-9730). 1: no box takes it.
 spl_spawn_place_gap_box() {  # ROW
-  local place box kind seat=0 off
+  local place box kind seat=0 off out
   off="$(spl_spawn_place_failed_boxes "$1")"
   box="$(jq -r '._b // ""' <<<"$1")"
   place="$(jq -r '.placement // ""' <<<"$1")"
@@ -85,10 +87,19 @@ spl_spawn_place_gap_box() {  # ROW
   if [[ -z "$box" ]]; then
     kind="${place%%:*}"; [[ "$kind" != agy ]] || kind=""
     [[ "$(spl_spawn_place_seats "[$1]")" == '[]' ]] || seat=1
-    box="$(SPAWN_PLACE_LEAVE_OUT="$off" BOX_PICK_KIND="$kind" BOX_PICK_REVIEW_SEAT="$seat" spl_spawn_place_pick)"; box="${box%% *}"
+    out="$(SPAWN_PLACE_LEAVE_OUT="$off" BOX_PICK_KIND="$kind" BOX_PICK_REVIEW_SEAT="$seat" spl_spawn_place_pick_out)"
+    box="$(sed -n 's/^pick=//p' <<<"$out" | tail -1)"; box="${box%% *}"
+    [[ -z "$off" ]] || ! spl_spawn_place_over_high "$box" "$out" || return 1
   fi
   [[ "$box" =~ ^[a-z0-9][a-z0-9-]{0,31}$ && "$box" != hold && "$box" != nokind && " $off " != *" $box "* ]] || return 1
   printf '%s' "$box"
+}
+
+# 0 when BOX's load5 in PICK_OUT is at or over the high mark of its band.
+spl_spawn_place_over_high() {  # BOX PICK_OUT
+  local now hi
+  read -r now _ _ _ hi _ < <(spl_spawn_place_fill_load "$1" "$2"; echo)
+  [[ -n "$now" ]] && awk -v a="$now" -v h="$hi" 'BEGIN { exit !(a >= h) }'
 }
 
 # THE BURST GUARD: BOX's CPU idle, whole %, from a reading taken after SINCE

@@ -55,14 +55,16 @@ spl_spawn_place_flight_collect() {  # [home]
       spl_spawn_place_flight_land "$f" "${f##*/}"
     elif [[ -s "$f/rc" ]] || ! kill -0 "$(cat "$f/pid" 2>/dev/null)" 2>/dev/null || (( age >= ${SPAWN_PLACE_LOCK_MIN:-30} * 60 )); then
       do_log "WARN ask $(cut -c1-8 <<<"${f##*/}"): its start in flight ended with no answer read in time, its row stays as it is (SPL-9542)"
+      spl_spawn_place_failed_line "${f##*/}" "$(cat "$f/box" 2>/dev/null)" "no answer read in time" unknown
       rm -rf "${f:?}"
     fi
   done
 }
 
 # One flight that ended. Its launch gap is as if the placer had waited: a hold
-# burns none, nor a failed one that started nothing (it goes to another box); one
-# whose result is not known holds from now (.place.agent older).
+# burns none, nor a failed one that started nothing (it goes to another box), nor
+# one whose result is not known: that one holds its own row and its box only
+# (SPL-9730). The fifth failure in a row holds from now (.place.agent older).
 spl_spawn_place_flight_land() {  # DIR ASK_ID
   local d rc=0 was sent=0 before=0 SPAWN_PLACE_FILL_STARTS=0 SPAWN_PLACE_FILL_NOW=""
   SPAWN_PLACE_FAILED_ASK=""
@@ -72,7 +74,7 @@ spl_spawn_place_flight_land() {  # DIR ASK_ID
   touch -d @0 "$d/.place.agent"
   spl_spawn_place_landed "$1" || rc=$?
   (( $(stat -c %Y "$d/.place.agent") == 0 )) || return 0
-  (( rc == 10 )) || { touch "$d/.place.last"; return 0; }
+  (( rc == 10 || rc == 11 )) || { touch "$d/.place.last"; return 0; }
   touch -d "@$was" "$d/.place.agent"
   (( $(stat -c %Y "$d/.place.last" 2>/dev/null || echo 0) != sent )) || touch -d "@$before" "$d/.place.last"
   [[ "${SPAWN_PLACE_FAILED_ASK:-}" == "$2" ]] || SPAWN_PLACE_FILL_SKIP="$(jq -c --arg i "$2" '. + [$i]' <<<"${SPAWN_PLACE_FILL_SKIP:-[]}")"

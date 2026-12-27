@@ -551,6 +551,57 @@ sw_ws_check() {  # BOX
   echo "spawn-window: HOLD ${TITLE}: workspace $w never runs on $1 (its never_workspaces; SPL-8884). Queue it; nothing was spawned." >&2
   return 10
 }
+# The load target's whole answer (do_spl_box_pick): one BOX line per box, then
+# the pick line.
+sw_pick_out() {
+  local k pick_hop=()
+  # The desk state (the seated desk, its hub key) lives under the DESK
+  # user's HOME (spool_desk_user, spec 069 section 8.3): another spawner
+  # hops there, the way lane-map.sh does.
+  local desk_user; desk_user="$(spool_desk_user)"
+  if [ "$(id -un)" != "$desk_user" ]; then
+    # shellcheck disable=SC2206 # a command prefix, split on purpose
+    pick_hop=(${SPAWN_PICK_HOP_CMD:-sudo -n -u} "$desk_user" env HOME="$(_spool_home_of "$desk_user")" "SPOOL_ROOT=$SPOOL_ROOT")
+    for k in ENV BOX_PICK_SINCE BOX_PICK_OVERFLOW BOX_PICK_FULL BOX_PICK_CNF BOX_PICK_KIND BOX_PICK_REVIEW_SEAT BOX_PICK_LANES_PER_CORE BOX_PICK_ROOM BOX_PICK_WORKSPACES LANE_FLEET LANE_ENV LANE_TENANT LANE_DESK_BOX LANE_BOX SPOOL_DESK_BOX SPOOL_BOX_ENV; do
+      [ -n "${!k:-}" ] && pick_hop+=("$k=${!k}")
+    done
+    # The weekly stop knobs beat cnf weekly_max_pct (spl_box_quota_max,
+    # spl_box_quota_vendor_max): without them the hop dropped an owner's
+    # "95% for 5 hours" and the pick held at the cnf's 90 (SPL-5604). Only
+    # these two names: BOX_QUOTA_RESET and _REVIEW_SEAT_MAX_PCT stay out.
+    for k in $(compgen -v BOX_QUOTA_WEEKLY_MAX_PCT); do
+      [[ "$k" =~ ^BOX_QUOTA_WEEKLY_MAX_PCT(_[A-Z]+)?$ && -n "${!k:-}" ]] && pick_hop+=("$k=${!k}")
+    done
+  fi
+  if [ -n "${SPAWN_BOX_PICK_CMD:-}" ]; then
+    # shellcheck disable=SC2086 # a command line, split on purpose
+    $SPAWN_BOX_PICK_CMD 2>&1
+  else
+    timeout "${SPAWN_PLACE_TIMEOUT:-60}" "${pick_hop[@]}" bash "${SPAWN_ORC_RUN:-$HERE/../../../../../run}" -a do_spl_box_pick 2>&1
+  fi
+}
+# THE FALLBACK KEEPS THE HIGH MARK (SPL-9730): a start that came back from
+# another box starts here only when this box takes a lane by the rules the pick
+# has: read again (the first pick is minutes old), its load5 under the high mark
+# of its band and no rule that keeps it out ("not picked"). On 2026-12-27 such a
+# lane started on a box at 227 % of its cores, throttled. Prints why not and
+# returns 0; 1 = it may start here, also with no reading of this box (the pick
+# off, or the hub silent): one WARN then, as before.
+sw_here_full() {  # HERE
+  local line why
+  [ "${SPAWN_BOX_PICK:-1}" != 0 ] || return 1
+  line="$(BOX_PICK_KIND="$KIND" sw_pick_out | grep -E "^BOX $1 " | tail -1)"
+  if [ -z "$line" ]; then
+    echo "spawn-window: WARN no load reading of $1 before the fallback: not held by its load" >&2
+    return 1
+  fi
+  why="$(awk -F'  +' '{ for (i = 2; i <= NF; i++) if ($i ~ /not picked/) { sub(/: not picked.*/, "", $i); print $i; exit } }' <<<"$line")"
+  if [ -z "$why" ] && [[ "$line" =~ load5\ ([0-9.]+)\ +cpus\ ([1-9][0-9]*)\ .*\ band\ ([0-9]+)\.\.([0-9]+)\  ]]; then
+    why="$(awk -v l="${BASH_REMATCH[1]}" -v c="${BASH_REMATCH[2]}" -v h="${BASH_REMATCH[4]}" 'BEGIN { p = l * 100 / c; if (p >= h) printf "load5 %.0f%% of its cores, at or over its high mark %d%%", p, h }')"
+  fi
+  [ -n "$why" ] || return 1
+  printf '%s' "$why"
+}
 # The box this lane starts on; "" = here.
 place_box() {
   local want="${SPAWN_BOX:-}" here holder="" fleet
@@ -576,32 +627,9 @@ place_box() {
        return 0 ;;
   esac
   if [ "${SPAWN_BOX_PICK:-1}" != 0 ]; then
-    local out pick k pick_hop=()
+    local out pick
     export BOX_PICK_KIND="$KIND"
-    # The desk state (the seated desk, its hub key) lives under the DESK
-    # user's HOME (spool_desk_user, spec 069 section 8.3): another spawner
-    # hops there, the way lane-map.sh does.
-    local desk_user; desk_user="$(spool_desk_user)"
-    if [ "$(id -un)" != "$desk_user" ]; then
-      # shellcheck disable=SC2206 # a command prefix, split on purpose
-      pick_hop=(${SPAWN_PICK_HOP_CMD:-sudo -n -u} "$desk_user" env HOME="$(_spool_home_of "$desk_user")" "SPOOL_ROOT=$SPOOL_ROOT")
-      for k in ENV BOX_PICK_SINCE BOX_PICK_OVERFLOW BOX_PICK_CNF BOX_PICK_KIND BOX_PICK_REVIEW_SEAT BOX_PICK_LANES_PER_CORE BOX_PICK_ROOM BOX_PICK_WORKSPACES LANE_FLEET LANE_ENV LANE_TENANT LANE_DESK_BOX LANE_BOX SPOOL_DESK_BOX SPOOL_BOX_ENV; do
-        [ -n "${!k:-}" ] && pick_hop+=("$k=${!k}")
-      done
-      # The weekly stop knobs beat cnf weekly_max_pct (spl_box_quota_max,
-      # spl_box_quota_vendor_max): without them the hop dropped an owner's
-      # "95% for 5 hours" and the pick held at the cnf's 90 (SPL-5604). Only
-      # these two names: BOX_QUOTA_RESET and _REVIEW_SEAT_MAX_PCT stay out.
-      for k in $(compgen -v BOX_QUOTA_WEEKLY_MAX_PCT); do
-        [[ "$k" =~ ^BOX_QUOTA_WEEKLY_MAX_PCT(_[A-Z]+)?$ && -n "${!k:-}" ]] && pick_hop+=("$k=${!k}")
-      done
-    fi
-    if [ -n "${SPAWN_BOX_PICK_CMD:-}" ]; then
-      # shellcheck disable=SC2086 # a command line, split on purpose
-      out="$($SPAWN_BOX_PICK_CMD 2>&1)"
-    else
-      out="$(timeout "${SPAWN_PLACE_TIMEOUT:-60}" "${pick_hop[@]}" bash "${SPAWN_ORC_RUN:-$HERE/../../../../../run}" -a do_spl_box_pick 2>&1)"
-    fi
+    out="$(sw_pick_out)"
     pick="$(sed -n 's/^pick=\([a-z0-9][a-z0-9-]*\)\( .*\)\{0,1\}$/\1/p' <<<"$out" | tail -1)"
     # The pick leaves out the boxes measured without the kind; this box is
     # re-checked here (cheap, and an older pick action does not know the kind).
@@ -832,6 +860,10 @@ if [ -n "$TARGET" ]; then
   # NEVER A WORKSPACE on the fallback too (SPL-8884 R7 W1): the check above
   # cleared TARGET, not this box, which the pick may have left out for it.
   sw_ws_check "$(spool_fleet_box)" || exit $?
+  if full="$(sw_here_full "$(spool_fleet_box)")"; then
+    echo "spawn-window: HOLD ${TITLE}: the spawn on ${TARGET} did not start (spawn-remote exit ${rc}) and $(spool_fleet_box) takes none: ${full} (SPL-9730). Queue it; nothing was spawned." >&2
+    exit 10
+  fi
   echo "spawn-window: WARN the spawn on ${TARGET} did not start (spawn-remote exit ${rc}: 3 not sent, 4 refused, 5 no answer within ${SPAWN_REMOTE_WAIT:-300}s): starting here instead" >&2
 fi
 # CODEX OFF (spec 161, owner HUM-10 msg 9c70e4f7): a codex lane starts here

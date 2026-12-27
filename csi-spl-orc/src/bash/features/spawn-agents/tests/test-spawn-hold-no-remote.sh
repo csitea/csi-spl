@@ -105,4 +105,22 @@ eq "3. ... and withdrawn" 1 "$(n_magic 'spawn-cancel v1')"
 env SPAWN_REMOTE_WINDOW_CMD="$T_TMP/bin/window" bash "$SR" --serve >/dev/null 2>&1
 eq "3. ... a serve tick spawns nothing" 0 "$([ -f "$T_TMP/spawn.calls" ] && wc -l < "$T_TMP/spawn.calls" || echo 0)"
 
+# 4. SPL-9730: the fallback keeps the pick's high mark: this box at 227 % of its
+#    cores, or kept out by a rule, takes no lane that came back from another box.
+here_at() {  # LOAD5 [MARK]
+  export PICK_OUT="BOX $HERE_BOX  load5 $1  cpus 16  0%  x  band 70..80 (box)${2:-}  idle 5% mem 40 GB
+pick=$OTHER reason=$OTHER is the first box in order below its high mark (40% < 75%)"
+}
+for c in "36.3||load5 227% of its cores, at or over its high mark 80%" "4|  HW THROTTLE (cpu pressure 26.7 > 15, hw_load 86%): not picked|HW THROTTLE (cpu pressure 26.7 > 15, hw_load 86%)"; do
+  IFS='|' read -r l m w <<<"$c"
+  here_at "$l" "$m"; reset_box
+  OUT="$(bash "$SW" claude auto "$T_TMP/wd" 2>&1)"; RC=$?
+  eq "4. $w: exit 10" 10 "$RC"
+  has "4. ... the line names it" "HOLD auto: the spawn on $OTHER did not start (spawn-remote exit 5) and $HERE_BOX takes none: $w (SPL-9730)" "$OUT"
+  eq "4. ... the request was withdrawn, so its lane starts nowhere" 1 "$(n_magic 'spawn-cancel v1')"
+done
+here_at 4; reset_box
+OUT="$(bash "$SW" claude auto "$T_TMP/wd" 2>&1)"; RC=$?
+has "4. CONTROL 25 % of its cores: it starts here, as before" "starting here instead" "$OUT"
+
 t_done

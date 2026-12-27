@@ -63,7 +63,7 @@ spl_spawn_place_acked_free() {  # HOLDER ROWS
     seat="$(spl_spawn_place_acked_seat "$map" "$slug")"
     if [[ -n "$seat" ]]; then
       do_log "INFO ask ${id:0:8} (acked by $by $((quiet / 60)) min ago): its lane $seat runs: closed as placed, it holds the line no more (SPL-9543)"
-      spl_spawn_placed_close "$id" "$1" "$seat" >&2 && n=$((n + 1))
+      spl_spawn_placed_close "$id" "$1" "$seat" >&2 && { spl_spawn_place_failed_clear "$id" "${seat#*@}"; n=$((n + 1)); }
       continue
     fi
     (( ok == 1 && quiet >= lim )) && [[ "$unread" != true ]] || continue

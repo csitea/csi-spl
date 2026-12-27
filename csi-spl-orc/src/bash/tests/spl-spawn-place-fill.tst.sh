@@ -19,6 +19,9 @@
 #  10. an acked row holds only itself, and counts as load that is coming
 #  11. SPL-9674: the second and later starts of a run keep the strict priority
 #      order, reviews, takeovers and landings included
+#  13. SPL-9730: a start whose result is not known holds only its own row, counts
+#      as coming on its box, and its ask never gets a second lane; the slow round
+#      line; the measured load of one start
 #  12. starts on another box go side by side (4.13): a stub launcher ends when told
 # RED control: PLACE_FUNC=<origin/master's spl-spawn-place.func.sh, copied into
 # src/bash/run so its siblings load>.
@@ -64,7 +67,9 @@ run() {  # [env...]: one run of the placer; $T/took = "<ask> <box>" per launch
     spl_box_cordon_publish() { :; }
     spl_spawn_q_send() { printf "%s|%s|%s\n" "$2" "$3" "$5" >>"$T/sent"; }
     spl_spawn_share() { return 1; }
-    spl_lane_spool() { [[ "$1 $2" != "box-stats list" ]] || jq -n --argjson l "$LIVE" "{rows: [{box: \"box-b\", at: \"2026-01-01T00:00:00Z\", agents_live: \$l}]}"; }
+    spl_lane_spool() {
+      [[ "$1" != box-beat ]] || { jq -n -c --arg b "${BEAT:-}" "{rows: [{box: \$b, beat_at: (now + 60 | todate)}]}"; return; }
+      [[ "$1 $2" != "box-stats list" ]] || jq -n --argjson l "$LIVE" "{rows: [{box: \"box-b\", at: \"2026-01-01T00:00:00Z\", agents_live: \$l}]}"; }
     spl_spawn_place_windows() { echo $(( WIN + $(wc -l <"$T/took") )); }
     [[ -n "${REAL_PICK:-}" ]] || spl_spawn_place_pick_out() {  # the cordons are read live, as the real pick does
       local l u; while IFS= read -r l; do
@@ -72,7 +77,7 @@ run() {  # [env...]: one run of the placer; $T/took = "<ask> <box>" per launch
         [[ "$1" != BOX || -z "$u" ]] || l="${l/ (box)/ (box)  CORDONED (until $u)}"; printf "%s\n" "$l"; done <"$T/pick"; }
     spl_ww_state() { :; }; spl_spawn_group_feed() { :; }; spl_spawn_q_rows() { cat "$T/q.json"; }
     spl_spawn_brief_fetch() { :; }; spl_spawn_brief_missing_warn() { :; }; spl_spawn_place_replied_close() { return 1; }
-    spl_spawn_place_acked_free() { return 1; }; spl_spawn_place_holds_send() { :; }
+    [[ -n "${REAL_FREE:-}" ]] || spl_spawn_place_acked_free() { return 1; }; spl_spawn_place_holds_send() { :; }
     spl_spawn_place_stalled() { return 1; }; spl_spawn_place_supply() { :; }
     spl_spawn_place_mark() { jq -c "[.[] | . + {_l: true, _h: false, _k: false}]" <<<"$1"; }
     spl_spawn_place_seat_alarm() { :; }; spl_spawn_after_alarm() { :; }; spl_spawn_place_dark_alarm() { :; }
@@ -243,7 +248,8 @@ is "11 a P2 row that came during the first start holds the P3 takeover" "r2 box-
 # 12. starts in flight -------------------------------------------------------------------
 source "$TEST_DIR/wait-event.inc.sh"
 L='spl_spawn_place_take() { jq -c --arg i "$(jq -r .ask_id <<<"$2")" "map(if .ask_id == \$i then . + {state: \"acked\", acked_by: \"c-001@box-a\", quiet_s: 0} else . end)" "$T/q.json" >"$T/q2" && mv "$T/q2" "$T/q.json"
-    local prev; prev="$(stat -c %Y "$A/.place.last" 2>/dev/null)"; touch "$A/.place.last"; spl_spawn_place_launch "$1" "$2" claude "lane-$(jq -r .ask_id <<<"$2")" /dev/null "$(jq -r "._b // \"\"" <<<"$2")"; }
+    local prev; prev="$(stat -c %Y "$A/.place.last" 2>/dev/null)"; touch "$A/.place.last"; spl_spawn_place_launch "$1" "$2" claude "lane-$(jq -r .ask_id <<<"$2")" /dev/null "$(jq -r "._b // \"\"" <<<"$2")" && return 0 || local rc=$?
+    [[ $rc != 1[01] ]] || touch -d "@${prev:-0}" "$A/.place.last"; return $rc; }
   spl_spawn_place_seats() { echo "[]"; }; spl_spawn_place_ask_topic() { :; }; spl_spawn_place_asker() { :; }; spl_spawn_place_review_next() { return 1; }
   spl_spawn_place_last_look() { return 1; }; spl_review_notify_placed() { :; }; spl_spawn_after_launched() { :; }
   spl_spawn_placed_close() { echo "placed $1 $3" >>"$T/ops"; jq -c --arg i "$1" "map(select(.ask_id != \$i))" "$T/q.json" >"$T/q2" && mv "$T/q2" "$T/q.json"; }
@@ -270,8 +276,8 @@ is "12 the last priority 1 start is not answered: the priority 2 row waits (SPL-
 ans p1 'echo "spawn-window: REFUSED x: box-b holds it; nothing was spawned" >&2; exit 16'; fly
 [[ "$(ops)" == "" ]] && grep -q "INFO ask p1: not launched, box-b holds it" "$T/out" && pass "12 a claim refused there is not retried or put back" || fail "12 refusal $(ops)"
 reset; five; far; fly; ans r1 'echo broken >&2; exit 4'; fly
-[[ "$(ops)" == "queue r1" && -z "$(took)" ]] && pass "12 a failed answer: back in line, the gap holds" || fail "12 failed $(ops)"
-reset; five; far; fly; kill -9 "$(cat "$A/.place.flight/r1/pid")"; wait_event 10 pid_gone "$(cat "$A/.place.flight/r1/pid")"; fly
+[[ "$(ops)" == "" && -z "$(took)" ]] && grep -q "WARN ask r1: .* it stays claimed; on box-b (exit 4): its result is not known" "$T/out" && pass "12 an answer that proves nothing: the row stays claimed, no more starts on that box while it is silent (SPL-9730)" || fail "12 failed $(ops)"
+reset; five; far; fly; kill -9 "$(cat "$A/.place.flight/r1/pid")"; wait_event 10 pid_gone "$(cat "$A/.place.flight/r1/pid")"; fly BEAT=box-b
 [[ -z "$(ops)" && "$(took)" == "r4 box-b" && ! -d "$A/.place.flight/r1" ]] && pass "12 a launcher that was killed: its row stays acked, never started twice by this" || fail "12 killed $(ops)"
 reset; five; far; picks "$(box box-a 19 25 70..85)" "$(box box-b 14 25 70..85)"; fly; fly
 [[ -z "$(took)" && "$(ls "$A/.place.flight" | wc -l)" == 2 ]] && pass "12 56 % + 2 in flight of 8 %: the band counts them, no third" || fail "12 band"
@@ -280,6 +286,43 @@ has "12 in_flight_per_box 0: each answer is waited for, as before" "placed r1 c-
 flock -n "$T/lk" bash -c 'source "$1"; ( spl_spawn_place_flight_fds; exec sleep 20 ) >/dev/null 2>&1 &' _ "${PLACE_FUNC%.func.sh}-flight.func.sh"
 wait_event 10 flock -n "$T/lk" true && pass "12 a launcher that outlives its run does not keep the cron line's lock" || fail "12 lock"
 rm -rf "$T/ans"
+
+# 13. SPL-9730 -----------------------------------------------------------------------------
+# box-b, the pick's box, answers with an exit that proves nothing; waited for (no flight)
+unk() { launched 20; rm -rf "$T/ans"; mkdir "$T/ans"; : >"$T/ops"; echo 'exit 4' >"$T/ans/r1"; for i in r2 r3 r4 r5; do echo "echo 'c-90${i#r}@'\$SPAWN_BOX %1" >"$T/ans/$i"; done
+  printf '%s\n' "$(box box-a "$1" 25 70..85)" "$(box box-b "$2" 25 70..85)" "pick=box-b reason=idle" >"$T/pick"; }
+slow() { fly SPAWN_PLACE_FILL_IN_FLIGHT_PER_BOX=0 "$@"; }
+reset; five; unk 2 2; slow
+is "13 two boxes under their band, the start on box-b has an unknown result: the next rows start on box-a in the same run" "r1 box-b,r2 box-a,r3 box-a"
+has "13 its row is not put back in line, the others are closed as placed" "placed r2 c-902@box-a,placed r3 c-903@box-a"
+free() { jq -c 'map(if .ask_id == "r1" then .quiet_s = 700 else . end)' "$T/q.json" >"$T/q2" && mv "$T/q2" "$T/q.json"; : >"$T/ops"; printf '#!/usr/bin/env bash\necho %s\n' "'{\"fleet\":\"main\",\"hub\":\"ok\",\"lanes\":[$1]}'" >"$T/map"
+  slow REAL_FREE=1 SPAWN_PLACE_MAP_CMD="bash $T/map" SPAWN_PLACE_CLAIM_MIN=10; }
+free '{"agent_id":"c-950","agent_box":"box-b","branch":"c-950-lane-r1","state":"live"}'
+[[ "$(ops)" == "placed r1 c-950@box-b"* && "$(took)" != *r1* && ! "$(grep -c unknown "$A/.place.failed")" -gt 0 ]] && pass "13 it did work: its row is closed with that lane, one lane for its ask" || fail "13 worked $(ops)"
+reset; five; unk 2 2; slow; echo "echo c-901@box-a %1" >"$T/ans/r1"; free ""; [[ "$(ops)" == "queue r1"* ]] || fail "13 free $(ops)"
+slow; [[ "$(cat "$A/.place.starts" | grep -c c-901)" == 1 ]] && pass "13 it did not: after 10 quiet min with no lane its row is back in line and starts once" || fail "13 not worked"
+reset; five; unk 19 14; slow BEAT=box-b
+is "13 56 % and the unknown start counted there: one more on box-b, not two" "r1 box-b,r2 box-b"
+sed -i 's/unknown/row/' "$A/.place.failed"; [[ "$(grep -c box-b "$A/.place.filled")" == 2 ]] && pass "13 box-b is noted as filled by both" || fail "13 filled"
+rm -rf "$T/ans"
+clock() { bash -c 'do_log() { echo "$*"; }; source "$1"; spl_spawn_place_clock_start; SPAWN_PLACE_FILL_STARTS=1 SPAWN_PLACE_ROUND_AT=$((SPAWN_PLACE_ROUND_AT - ($2 + $3) * 1000000))
+  spl_spawn_place_clock "the After: lines"; SPAWN_PLACE_STEP_AT=$((SPAWN_PLACE_STEP_AT - $2 * 1000000)); spl_spawn_place_clock "the launch"; SPAWN_PLACE_STEP_AT=$((SPAWN_PLACE_STEP_AT - $3 * 1000000)); spl_spawn_place_clock_end' _ "${PLACE_FUNC%.func.sh}-round.func.sh" "$1" "$2" 2>&1; }
+[[ "$(clock 90 30)" == "WARN slow round: this run of the placer took 120 s, over 60 s, with 1 start(s); slowest step: the After: lines 90 s; then the launch 30 s; at "* ]] && pass "13 a run of 120 s: one line, the slowest step first" || fail "13 clock $(clock 90 30)"
+[[ -z "$(clock 30 25)" ]] && pass "13 CONTROL a run of 55 s says nothing" || fail "13 clock control"
+reset; five; picks "$(box box-a 2 25 70..85)"; run SPAWN_PLACE_SLOW_S=0
+[[ "$(grep -c '^WARN slow round: .* with 3 start(s); slowest step: the ' "$T/out")" == 1 ]] && pass "13 a real run past its limit (0 s here): one line for the whole run" || fail "13 slow run"
+per() { reset; five; launched 20; picks "$(box box-a 14 25 70..85)"; printf 'box-a\t%s\t%s\t%s\n' "$@" >"$A/.place.per-start"; run; }
+per 1.0 0.2 200; is "13 one start measured at 1.0 +- 0.2 cores counts 1.4: three starts at 56 %, not two" "r1 box-a,r2 box-a,r3 box-a"
+per 1.0 0.2 49; is "13 CONTROL measured on 49 starts only: 2 cores each, as set" "r1 box-a,r2 box-a"
+per 3.0 0.5 200; is "13 a measurement over the setting never raises it" "r1 box-a,r2 box-a"
+per 1.0 0.2 200; ago 90000 "$A/.place.per-start"; q "$(row r7 2)" "$(row r8 2)" "$(row r9 2)"; : >"$A/.place.starts"; rm -f "$A/.place.filled"; run; is "13 a measurement over a day old is not used" "r7 box-a,r8 box-a"
+fit="$(jq -n -r 'def iso: todate; [range(0; 100) as $i | "box-a\t\(1767225600 + $i * 300 | iso)\t\(5 + 1.5 * (($i / 7 | floor) + 0))"] + [range(0; 14) as $k | "box-a\t\(1767225600 + ($k * 7 + 7) * 300 - 5 | iso)\ts"] | .[]' |
+  bash -c 'source "$1"; spl_spawn_place_learn_fit' _ "${PLACE_FUNC%.func.sh}-round.func.sh")"
+[[ "$fit" == $'box-a\t1.5\t0\t14' ]] && pass "13 the fit reads 1.5 cores a start out of samples made with 1.5" || fail "13 fit '$fit'"
+learn() { D="$A" bash -c 'spool_asks_dir() { echo "$D"; }; spl_lane_spool() { return 1; }; spl_asks_hub_list() { return 1; }
+  source "$1"; spl_spawn_place_learn; spl_spawn_place_learn_due && echo due; stat -c %Y "$2/.place.per-start"; cat "$2/.place.per-start"' _ "${PLACE_FUNC%.func.sh}-round.func.sh" "$A"; }
+printf 'box-a\t1\t0.2\t200\n' >"$A/.place.per-start"; touch -d @1767225600 "$A/.place.per-start"
+[[ "$(learn)" == $'1767225600\nbox-a\t1\t0.2\t200' ]] && pass "13 a measurement whose reads failed keeps the old figures and their age, and is not tried again at once" || fail "13 learn $(learn)"
 
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }

@@ -36,7 +36,9 @@
 # @description over max_gap_s old (cnf env.box.health, the rule and its numbers
 # @description in lib/bash/funcs/spl-box-health.func.sh). A RECOVERING box, good
 # @description now but bad within the last hold_min, is benched the same way
-# @description (SPL-5138, ruling c1e9bd5f): no new lanes until its hold ends. Its
+# @description (SPL-5138, ruling c1e9bd5f): no new lanes until its hold ends,
+# @description or until good_beats good beats came in after the last bad moment
+# @description (SPL-9730: readings end the hold, not the clock). Its
 # @description line says "RECOVERING (healthy for Ns < hold Ms)". Every box with
 # @description a load sample benched -> a recovering box before a degraded one,
 # @description with a WARN. No beats answer -> no box is judged, with a WARN.
@@ -176,12 +178,13 @@
 # @param LANE_QUOTA_LAPSE_S (optional) - s a kept reading with a reset stands with no re-read, default 36000 (0 = until its reset)
 # @param LANE_QUOTA_REREAD_S (optional) - no reading for this box: its one re-read asks claude's usage endpoint if not asked this many s, default 60
 # @param BOX_PICK_WORKSPACES (optional) - the workspace slugs the lane works for, comma or space separated (spawn-window reads them from the brief, spl_brief_workspaces); a box whose own never_workspaces lists one is not picked
+# @param BOX_PICK_READS_DIR (optional) - a directory that keeps the hub reads and the vendors' weekly shares for the next pick (the placer: one per run); BOX_PICK_READS_FRESH=1 reads the hub again (SPL-9730)
 # @param BOX_PICK_CNF (optional) - default <checkout>/csi-spl-cnf/csi-spl/all.env.yaml
 # @param BOX_PICK_DISK_MOUNTS (optional) - the agent data mount candidates, first listed wins, default "/mnt/data /"
 # @param DISK_HEADROOM_BLOCK_PCT (optional) - the disk mark, as the headroom guard reads it, default 85
 # @param SPOOL_ROOT (optional) - the cordon markers' root, default /var/spool-hub
 # @param ENV (optional) - dev or prd: the hub to read, default LANE_ENV / lease.conf LEASE_ENV
-# @param BOX_HEALTH_<KEY> (optional) - overrides cnf env.box.health.<key> (WINDOW_MIN, MIN_BEAT_PCT, BEAT_S, MAX_GAP_S)
+# @param BOX_HEALTH_<KEY> (optional) - overrides cnf env.box.health.<key> (WINDOW_MIN, MIN_BEAT_PCT, BEAT_S, MAX_GAP_S, HOLD_MIN, GOOD_BEATS)
 # @param BOX_CI_<KEY> (optional) - overrides cnf env.box.ci_busy.<key> (MAX_AGENTS, LOW_PCT, HIGH_PCT, MAX_AGE_S)
 # @param LANE_CI_CMD (optional, tests) - prints this box's active runner jobs instead of counting Runner.Worker
 # @param LANE_HUB_CMD (optional, tests) - replaces the hub call: gets `fleet-load get`, `box-stats list ...`, `box-beat list ...` or `lane --fleet ...`
@@ -208,6 +211,57 @@ declare -F spl_box_hwload_pick_held >/dev/null ||
 
 do_spl_box_pick() {
   do_require_bin yq || return 1
+  local reads="${BOX_PICK_READS_DIR:-}" rc=0
+  if [[ -d "$reads" ]]; then spl_box_pick_run "$reads"; return; fi
+  reads="$(mktemp -d)" || return 1
+  spl_box_pick_run "$reads" || rc=$?
+  rm -rf "${reads:?}"
+  return "$rc"
+}
+
+# The four hub reads of a pick into DIR/{target,stats,beats,rows}, side by side
+# (SPL-9730: one after the other they took 2 to 7 s, and a run of the placer
+# picks 3 to 5 times, per vendor and seat). DIR/ok = all four answered: the
+# next pick of the same DIR takes them as they are, unless BOX_PICK_READS_FRESH
+# is 1. Live rows only (SPL-9286): every row of a fleet (2005 done on prd) is
+# over the CLI's 1 MiB frame, and the read failed whole. Every reader
+# selects state live; the lane cap's now count then cannot subtract a lane
+# that closed since its box's last BOX-0 row (<= 5 min): it counts it.
+spl_box_pick_reads() {  # DIR SINCE
+  local f p=()
+  [[ ! -e "$1/ok" || "${BOX_PICK_READS_FRESH:-0}" == 1 ]] || return 0
+  rm -f "$1/ok"
+  spl_lane_spool fleet-load get >"$1/target" 2>&1 & p+=($!)
+  spl_lane_spool box-stats list --since "$2" >"$1/stats" 2>&1 & p+=($!)
+  spl_lane_spool box-beat list --since "$(spl_box_health_since)" >"$1/beats" 2>&1 & p+=($!)
+  spl_lane_hub --fleet "$LANE_FLEET" --state live >"$1/rows" 2>/dev/null & p+=($!)
+  wait "${p[@]}" || :
+  for f in target stats beats rows; do jq -e 'type == "object"' "$1/$f" >/dev/null 2>&1 && [[ -s "$1/$f" ]] || return 0; done
+  : >"$1/ok"
+}
+
+# What FUNC ROWS KIND prints, kept in DIR for the next pick of the same vendor:
+# a vendor's weekly share does not move within one run of the placer, and
+# measuring this box's own took 7 s a pick (SPL-9730).
+spl_box_pick_kept() {  # DIR FUNC ROWS KIND
+  local f="$1/$2:$4" out
+  if [[ -s "$f" ]]; then printf '%s\n' "$(<"$f")"; return 0; fi
+  out="$("$2" "$3" "$4" "$1")"
+  [[ ! -e "$1/ok" ]] || printf '%s\n' "$out" >"$f"
+  printf '%s\n' "$out"
+}
+
+# spl_box_quota_known, every vendor's share on this box, kept in DIR likewise.
+spl_box_pick_known() {  # [DIR]
+  local out
+  if [[ -n "$1" && -e "$1/known" ]]; then printf '%s\n' "$(<"$1/known")"; return 0; fi
+  out="$(spl_box_quota_known)"
+  [[ -z "$1" || ! -e "$1/ok" ]] || printf '%s\n' "$out" >"$1/known"
+  printf '%s\n' "$out"
+}
+
+# do_spl_box_pick, its hub reads in DIR.
+spl_box_pick_run() {  # DIR
   local since="${BOX_PICK_SINCE:-15m}" overflow="${BOX_PICK_OVERFLOW:-200}" org_app cnf target stats seed health cicnf ci rows lcap own room
   [[ "$since" =~ ^[0-9]+[smhd]$ ]] || { do_log "FATAL BOX_PICK_SINCE must be a duration (15m, 1h), got '$since'"; return 1; }
   [[ "$overflow" =~ ^[0-9]+$ ]] && ((overflow >= 100)) ||
@@ -224,34 +278,31 @@ do_spl_box_pick() {
   spl_lane_init || return 1
   [[ "$LANE_MODE" == hub ]] || { do_log "FATAL the box loads live on the hub: set LANE_FLEET (or LEASE_FLEET in lease.conf)"; return 1; }
 
-  target="$(spl_lane_spool fleet-load get 2>&1)"
+  spl_box_health_cnf "$cnf"
+  spl_box_pick_reads "$1" "$since"
+  target="$(<"$1/target")"
   if ! jq -e '(.low | type == "number") and (.high | type == "number") and (.box_order | type == "array")' >/dev/null 2>&1 <<<"$target"; then
     do_log "WARN the hub did not answer the fleet load target ($(tail -1 <<<"$target" | head -c 200)): the defaults 50 / 75 and the cnf order" >&2
     target='{"low":50,"high":75,"box_order":[],"source":"built-in default"}'
   fi
-  stats="$(spl_lane_spool box-stats list --since "$since" 2>&1)"
+  stats="$(<"$1/stats")"
   jq -e '.rows | type == "array"' >/dev/null 2>&1 <<<"$stats" ||
     { do_log "FATAL the hub did not answer the box stats read: $(tail -1 <<<"$stats" | head -c 200)"; return 1; }
-  spl_box_health_cnf "$cnf"
-  health="$(spl_box_health_verdicts "$(spl_lane_spool box-beat list --since "$(spl_box_health_since)" 2>&1)")" || {
+  health="$(spl_box_health_verdicts "$(<"$1/beats")" "" "$BH_GOOD_BEATS")" || {
     do_log "WARN the hub did not answer the box beats read: no box is judged unhealthy" >&2; health='{}'; }
   cicnf="$(spl_box_ci_cnf "$cnf")"
-  # live rows only (SPL-9286): every row of a fleet (2005 done on prd) is over
-  # the CLI's 1 MiB frame, and the read failed whole. Every reader below
-  # selects state live; the lane cap's now count then cannot subtract a lane
-  # that closed since its box's last BOX-0 row (<= 5 min): it counts it.
-  rows="$(spl_lane_hub --fleet "$LANE_FLEET" --state live 2>/dev/null)"
+  rows="$(<"$1/rows")"
   ci="$(spl_box_ci_from_rows "$rows" "$LANE_BOX_ROW_ID" \
     "$(jq -r .max_age_s <<<"$cicnf")" "$LANE_BOX" "$(spl_box_ci_jobs)")"
   own="$(spl_box_limits "$cnf")" || return 1
   room="$(spl_box_room "$cnf")" || return 1
   lcap="$(spl_box_pick_lane_cap "$cnf" "$rows")" && lcap="$(jq -c --argjson o "$own" --argjson h "$(spl_box_hwload_pick_held "$cnf" "$stats" "$rows" "$(spl_box_pick_full "$stats" "$(spl_box_pick_held "$stats" "$own")")")" --argjson u "$(spl_box_pick_agents_unk "$stats")" '. + {own: $o, held: $h, agents_unk: $u}' <<<"$lcap")" || return 1
   spl_box_pick_decide "$target" "$stats" "$seed" "$since" "$overflow" "$health" "$ci" "$cicnf" \
-    "$(spl_box_pick_nokind "$rows" "${BOX_PICK_KIND:-}")" "${BOX_PICK_KIND:-}" \
-    "$(spl_box_pick_quota "$rows" "${BOX_PICK_KIND:-}")" \
+    "$(spl_box_pick_kept "$1" spl_box_pick_nokind "$rows" "${BOX_PICK_KIND:-}")" "${BOX_PICK_KIND:-}" \
+    "$(spl_box_pick_kept "$1" spl_box_pick_quota "$rows" "${BOX_PICK_KIND:-}")" \
     "$(if spl_box_quota_unlimited "$cnf" "${BOX_PICK_KIND:-}"; then echo null; else spl_box_pick_wkmax "$cnf" "${BOX_PICK_KIND:-}"; fi)" "$(spl_box_cordon_fleet "$rows" "$LANE_BOX_ROW_ID" "$LANE_BOX")" \
     "$(spl_box_disk_from_stats "$stats" "" "$own")" "$(spl_box_disk_marks | cut -d' ' -f1)" \
-    "$(spl_box_pick_quota_why "$rows" "${BOX_PICK_KIND:-}")" \
+    "$(spl_box_pick_kept "$1" spl_box_pick_quota_why "$rows" "${BOX_PICK_KIND:-}")" \
     "$([[ -n "$(spl_box_quota_vendor_max "$cnf" "${BOX_PICK_KIND:-}")" ]] && echo true || echo false)" "$lcap" "$room"
 }
 
@@ -379,7 +430,7 @@ spl_box_pick_quota() {
   local q b
   declare -F spl_claude_login_wk >/dev/null ||
     source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-claude-login.func.sh"
-  q="$(spl_box_quota_from_rows "$1" "$LANE_BOX_ROW_ID" "${LANE_BOX_ROW_MAX_S:-3600}" "$2" "$LANE_BOX" "$(spl_claude_login_wk "$(spl_box_quota_known)")")"
+  q="$(spl_box_quota_from_rows "$1" "$LANE_BOX_ROW_ID" "${LANE_BOX_ROW_MAX_S:-3600}" "$2" "$LANE_BOX" "$(spl_claude_login_wk "$(spl_box_pick_known "${3:-}")")")"
   if [[ -n "${LANE_BOX:-}" ]] && ! jq -e --arg h "$LANE_BOX" 'has($h)' >/dev/null 2>&1 <<<"$q"; then
     q="$(spl_box_quota_from_rows "$1" "$LANE_BOX_ROW_ID" "${LANE_BOX_ROW_MAX_S:-3600}" "$2" "$LANE_BOX" \
       "$(spl_claude_login_wk "$(LANE_QUOTA_USAGE_S="${LANE_QUOTA_REREAD_S:-60}" spl_box_quota_known)")")"

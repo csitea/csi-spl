@@ -210,9 +210,30 @@ spl_spawn_after_landed() {  # KEY
   local dir h="" l
   spl_spawn_after_li
   dir="$(spl_spawn_after_dir)"
-  while IFS= read -r l; do h="$l"; done < <(li_landed "$dir" "$1")
+  if spl_spawn_after_closes_r "$dir"; then
+    h="$(awk -F'\t' -v k="$1" '$1 == k { h = $2 } END { print h }' "$REPLY")"
+  else
+    while IFS= read -r l; do h="$l"; done < <(li_landed "$dir" "$1")
+  fi
   [[ -n "$h" ]] || return 1
   li_git "$dir" log -1 --format=%ct "$h"
+}
+
+# REPLY = the file with every key the trunk of DIR closes (li_landed_all), its
+# first line that trunk's commit: <asks dir>/.place.closes, written again only
+# when the trunk moved (SPL-9730: li_landed walks the whole history per key, a
+# second each, for every held row up to three times a tick). 1 = none for this
+# trunk (a read-only caller writes none, a failed read or write): ask li_landed.
+spl_spawn_after_closes_r() {  # DIR
+  local t at=""
+  REPLY="$(spool_asks_dir)/.place.closes"
+  t="$(li_git "$1" rev-parse -q --verify "$(li_trunk "$1")^{commit}" 2>/dev/null)" && [[ -n "$t" ]] || return 1
+  [[ ! -r "$REPLY" ]] || IFS= read -r at <"$REPLY" || :
+  [[ "$at" != "$t" ]] || return 0
+  [[ "${SPAWN_AFTER_READONLY:-0}" != 1 ]] || return 1
+  if { printf '%s\n' "$t" && li_landed_all "$1"; } 2>/dev/null >"$REPLY.$BASHPID" && mv -f "$REPLY.$BASHPID" "$REPLY" 2>/dev/null; then return 0; fi
+  rm -f "$REPLY.$BASHPID" 2>/dev/null
+  return 1
 }
 
 # The review branches of the row SLUG on origin, one per line: review/<SLUG>
@@ -277,8 +298,26 @@ spl_spawn_after_branch_landed() {  # BRANCH
 }
 
 # The state of BRIEF's prerequisite: "free\t<why>" (none, or landed and past
-# its delay), else "held\t<why>"; one line.
+# its delay), else "held\t<why>"; one line. In a run of the placer each
+# prerequisite is judged once (SPL-9730), on the trunk fetched just before the
+# first one: PRIO-01, the supply check, the alarm and the hold read the same
+# rows. The answers live in SPAWN_PLACE_RUN_DIR, emptied when a run starts.
 spl_spawn_after_state() {  # BRIEF
+  local f="" out
+  spl_spawn_after_of_r "$1"
+  if [[ -n "$REPLY" && ${#REPLY} -lt 200 && -d "${SPAWN_PLACE_RUN_DIR:-}" ]]; then
+    f="$SPAWN_PLACE_RUN_DIR/after:${REPLY//\//%}"
+    if [[ -s "$f" ]]; then printf '%s\n' "$(<"$f")"; return 0; fi
+    [[ "${SPAWN_AFTER_READONLY:-0}" == 1 ]] || spl_spawn_after_fetch
+  fi
+  out="$(spl_spawn_after_judge "$1")"
+  [[ -n "$out" ]] || return 0
+  [[ -z "$f" ]] || printf '%s\n' "$out" >"$f"
+  printf '%s\n' "$out"
+}
+
+# spl_spawn_after_state's answer, judged now.
+spl_spawn_after_judge() {  # BRIEF
   local spec after delay key at br rc=0
   spl_spawn_after_of_r "$1"; spec="$REPLY"
   [[ -n "$spec" ]] || { printf 'free\tno After: line\n'; return 0; }
@@ -382,6 +421,10 @@ spl_spawn_after_delay_state() {  # NAME AT DELAY
 spl_spawn_after_fetch() {
   local dir
   [[ "${SPAWN_AFTER_FETCH:-1}" != 0 ]] || return 0
+  if [[ -d "${SPAWN_PLACE_RUN_DIR:-}" ]]; then
+    [[ ! -e "$SPAWN_PLACE_RUN_DIR/fetched" ]] || return 0
+    : >"$SPAWN_PLACE_RUN_DIR/fetched"
+  fi
   dir="$(spl_spawn_after_dir)"
   timeout "${SPAWN_AFTER_FETCH_TIMEOUT:-60}" git -C "$dir" fetch -q origin >/dev/null 2>&1 ||
     do_log "WARN git fetch origin failed in $dir: the dependent rows are judged on its last fetched trunk" >&2
@@ -584,7 +627,7 @@ spl_spawn_after_check() {  # AFTER DELAY SLUG
   [[ "$1" != "$3" ]] || { echo "SPAWN_AFTER $1 is this row's own slug"; return 0; }
   spl_spawn_after_li
   if spl_spawn_after_is_key "$1"; then
-    [[ -z "$(li_landed "$(spl_spawn_after_dir)" "$1")" ]] || return 0
+    ! spl_spawn_after_landed "$1" >/dev/null || return 0
     out="$(li_hub_read "$1")"
     st="$(li_status_of "$1" <<<"$out")"
     case "$st" in

@@ -265,6 +265,7 @@
 # views-default-unanswered-polls (spec 209 row E2, SPL-8772) is new: 5 s, its one runner line on a
 # generated mock bundle (n=1, 2026-12-27), until a refresh measures CI.
 # issues-bulk-fields (SPL-9423) is new: 6 s, its one runner line on a generated mock bundle (n=1, 2026-12-25, local), until a refresh measures CI.
+# issues-enter-on-buttons (SPL-9437) is new: 15 s, its one runner line on a generated mock bundle (n=1, 2026-12-27, local), until a refresh measures CI.
 tests/e2e/about-page.test.mjs 7
 tests/e2e/act-as.test.mjs 13
 tests/e2e/add-to-note.test.mjs 138
@@ -428,6 +429,7 @@ tests/e2e/issues-crud-modal.test.mjs 24
 tests/e2e/issues-ctxmenu.test.mjs 9
 tests/e2e/issues-detail-buttons.test.mjs 10
 tests/e2e/issues-drag-to-epic.test.mjs 5
+tests/e2e/issues-enter-on-buttons.test.mjs 15
 tests/e2e/issues-epic-close.test.mjs 2
 tests/e2e/issues-epic-edit.test.mjs 4
 tests/e2e/issues-epic-menu.test.mjs 6

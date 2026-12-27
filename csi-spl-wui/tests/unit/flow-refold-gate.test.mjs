@@ -178,6 +178,93 @@ describe('each repaired case', () => {
   })
 })
 
+describe('the pane shows again during the pause after a 503', () => {
+  /** A page after four busy answers in a row, its longest pause standing; `starts` = when each read began. */
+  async function paused() {
+    const t = clock()
+    const p = { t, shown: true, fail: true, latencyMs: 0, inflight: 0, maxInflight: 0, starts: [] }
+    const read = async () => {
+      p.starts.push(t.now())
+      p.maxInflight = Math.max(p.maxInflight, ++p.inflight)
+      if (p.latencyMs) await new Promise((resolve) => t.setTimeout(resolve, p.latencyMs))
+      p.inflight--
+      if (p.fail) throw busy503()
+    }
+    p.gate = flowRefoldGate({ read, open: () => p.shown, timers: t, now: t.now, random: () => 1 })
+    p.gate.ask()
+    while (p.starts.length < 4) await t.until(t.now() + 1000)
+    assert.equal(p.gate.busy(), 4)
+    p.starts.length = 0
+    return p
+  }
+  /** The most a read may wait for a person: the settle and the gap. */
+  const SOON_MS = REFOLD_SETTLE_MS + REFOLD_GAP_MS
+
+  it('four busy answers, hide, show: one read, not after the pause', async () => {
+    const p = await paused()
+    p.fail = false
+    p.shown = false
+    await p.t.until(p.t.now() + 1000)
+    p.shown = true
+    p.gate.shown()
+    await p.t.until(p.t.now() + SOON_MS)
+    assert.equal(p.starts.length, 1)
+    /* the dropped pause does not read a second time */
+    await p.t.until(p.t.now() + 2 * MIN5)
+    assert.equal(p.starts.length, 1)
+  })
+  it('the same with an event while it was hidden: one read', async () => {
+    const p = await paused()
+    p.fail = false
+    p.shown = false
+    p.gate.ask()
+    await p.t.until(p.t.now() + 1000)
+    p.shown = true
+    p.gate.shown()
+    await p.t.until(p.t.now() + SOON_MS)
+    assert.equal(p.starts.length, 1)
+    await p.t.until(p.t.now() + 2 * MIN5)
+    assert.equal(p.starts.length, 1)
+  })
+  it('a 503 on that read goes back to the pause', async () => {
+    const p = await paused()
+    p.shown = false
+    p.shown = true
+    p.gate.shown()
+    await p.t.until(p.t.now() + SOON_MS)
+    assert.equal(p.starts.length, 1)
+    assert.equal(p.gate.busy(), 5)
+    /* events do not shorten it: the next read is one whole pause later */
+    const next = p.starts[0] + refoldPauseMs(5, () => 1)
+    for (let at = p.t.now() + 1000; at < next; at += 1000) p.t.setTimeout(p.gate.ask, at - p.t.now())
+    await p.t.until(next - 1)
+    assert.equal(p.starts.length, 1)
+    await p.t.until(next)
+    assert.equal(p.starts.length, 2)
+  })
+  for (const latencyMs of [0, 4000]) {
+    it(`ten quick hides and shows, every read busy after ${latencyMs} ms: one at a time, 5 s apart`, async () => {
+      const p = await paused()
+      p.latencyMs = latencyMs
+      const from = p.t.now()
+      for (let i = 0; i < 10; i++) {
+        p.shown = false
+        await p.t.until(p.t.now() + 500)
+        p.shown = true
+        p.gate.shown()
+        await p.t.until(p.t.now() + 500)
+      }
+      await p.t.until(p.t.now() + SOON_MS)
+      const took = p.t.now() - from
+      assert.ok(p.starts.length >= 1 && p.starts.length <= Math.floor(took / REFOLD_GAP_MS) + 1, `reads ${p.starts.length} in ${took} ms`)
+      for (let i = 1; i < p.starts.length; i++) {
+        assert.ok(p.starts[i] - p.starts[i - 1] >= REFOLD_GAP_MS, `starts ${p.starts}`)
+      }
+      assert.equal(p.maxInflight, 1)
+    })
+  }
+})
+
 describe('refoldPauseMs', () => {
   it('grows and caps, from half to the whole of each step', () => {
     assert.equal(refoldPauseMs(1, () => 0), 5000)

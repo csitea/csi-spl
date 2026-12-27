@@ -215,7 +215,9 @@ reconnect: one read in flight, with an event during it read once after it;
 a burst is one read, and a read starts at least 5 s after the one before;
 after a 503 or 429 it waits the badge's steps (10, 30, 90, 300 s), each
 from half to the whole of the step; with the pane closed or the tab hidden
-it does not read, and reads once when the pane shows again. A person's own
+it does not read, and reads once when the pane shows again; showing the pane
+again also ends a standing pause after a 503 or 429, with one read that keeps
+the 5 s gap, and a 503 on it starts the pause again. A person's own
 reads (a chip, Load more, opening the Flow) are not gated. Counted in 5
 simulated minutes by one page (`csi-spl-wui/tests/unit/flow-refold-gate.test.mjs`,
 origin/master's 400 ms timer and the gate), requests to that route:

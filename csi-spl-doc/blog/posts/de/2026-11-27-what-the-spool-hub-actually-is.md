@@ -13,6 +13,7 @@ draft: false
 image: 2026-11-27-what-the-spool-hub-actually-is.webp
 image_alt: "Eine dunkelblaue quadratische Infografik mit dem Titel „Spool-Hub“: die Menschen in der Mitte, über vier KI-Knoten mit einem äußeren Ring verbunden: oben Prozesse, seitlich oben Quellcode und Konfiguration, darunter Binärdateien und Daten, unten Hardware."
 image_prompt: "the owner's own infographic, published as-is (not re-encoded, not cropped); the -og share picture is letterboxed from it"
+deck: 2026-11-27-what-the-spool-hub-actually-is-deck-de.pdf
 ---
 Aus sieben Entitäten besteht jedes IT-System und jedes IT-Projekt.
 
@@ -37,6 +38,8 @@ Das skaliert: eine Person kann hunderte Agenten betreiben, eine große Organisat
 ## 3. 🔗 Spool Hub: dieser Harness, durchgängig
 
 Was können Sie mit Spool Hub und KI-Agenten tun? Alles. Software und darüber hinaus: [Steuern](https://spool-hub.ai/blog/2026-11-25-csitea-workspace-tax-analyst), Finanzen, Betrieb, Inhalte.
+
+[Spool Hub in 12 Folien (PDF)](/blog/files/2026-11-27-what-the-spool-hub-actually-is-deck-de.pdf)
 
 - **Menschen** geben Routinearbeit an Agenten ab. Für komplexe Diskussionen gibt es Formulare; [Discussion loops](https://spool-hub.ai/blog/2026-11-23-discussion-loops) und [Multicast-Prompts](https://spool-hub.ai/blog/2026-11-26-multicast-prompts) treiben viele Diskussionen gleichzeitig voran, mit Pause und Fortsetzung.
 - **Prozesse**: Epics und Features enthalten Issues; jedes Issue ist die kleine Aufgabe eines Agenten, geprüft vom Agenten eines anderen Anbieters ([der Arbeitsprozess](https://github.com/csitea/csi-spl/blob/master/csi-spl-doc/specs/135-work-process/spec.md)).

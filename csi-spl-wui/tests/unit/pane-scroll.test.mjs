@@ -148,7 +148,7 @@ describe('a thread is not scrolled', () => {
     assert.match(read('src/components/MessageFeed.vue'), /data-land-tail/)
     /* spec 209 W3: one rule for the search panel and a view's hits */
     const search = read('src/composables/useHitTopic.ts')
-    const focus = search.slice(search.indexOf('function focusMessage'), search.indexOf('export function useHitTopic'))
+    const focus = search.slice(search.indexOf('function focusRow'), search.indexOf('export function useHitTopic'))
     assert.match(focus, /openThreadRow\(/)
     assert.doesNotMatch(focus, /scrollTop/)
     const card = read('src/components/MessageCard.vue')

@@ -1,5 +1,6 @@
 # 100 Search index: a message search that stays fast as a workspace grows
 
+Version v1.3 (2026-12-27): section 5.2, the topic section above the cap (SPL-9692).
 Version v1.2 (2026-11-22): section 15 adds the calendar entries (SPL-6251).
 Version v1.1 (2026-10-25): section 14 adds the Qto documents (SPL-3337).
 Version v1.0 (2026-10-06). **Panel consensus recorded** (section 12). Doc only;
@@ -319,10 +320,33 @@ and a stale index gives false negatives only.
 | section | after S1r |
 |---|---|
 | messages | `spool_search_candidates` |
-| topics | `topicCandidates` takes its task ids from the same function. The per-topic aggregate stays as it is; that is spec 099's topic head, out of scope here |
+| topics | `topicCandidates` takes its task ids from the same function. Above the cap: see "Topics above the cap" below |
 | relevance sort | ranks every candidate up to `cap` (500); above it, today's path (5.1). No contract change |
 | files, `has:code` | unchanged, out of scope (r1 U5, U7) |
-| topics, the title | `array_agg(body)` detoasts every body of every scoped task to build the title (r2 2.3, read from code, unmeasured). No index fixes it; it belongs to spec 099's topic head |
+| topics, the title | read by primary key, for the topics that need it only (v1.3; until then `array_agg(body)` detoasted every body of every scoped task, r2 2.3) |
+
+**Topics above the cap (v1.3, SPL-9692).** The message section fills its page
+from the newest rows and stops; the topic section cannot, it aggregates every
+topic the reader sees. For a common word the statement probed `messages` for
+every message the reader sees: four index probes for the archive and one for
+"does this topic hold the word". On prd, hub 1.2.3, 2026-12-26, both searches
+that answered 503 `search_budget` (7.14 s and 7.11 s) were cut in this
+statement (n=2, the Postgres log). Now:
+
+- the word is matched in the one scan of the reader's messages, and a topic
+  goes on only when its FIRST message matches (`topicFirstHit`): the title is
+  that message's first line;
+- the archived rows are read once, as hashed sets (`archivedSetSQL`);
+- the title and the row are read by primary key, on a `uuid` that is never
+  cast: a cast is not leakproof, so under RLS it turns the lookup into a scan;
+- a top-level `in:` channel still narrows the topics by its index.
+
+Local pg 16, 204 183 messages in 42 224 topics (1 065 MB; prd t1 has 234 460
+in 42 224), warm, a word in a fifth of the messages: 717 118 -> 56 593 buffers,
+1.7-3.0 s -> 0.4-0.5 s (n=3), the same rows in the same order for 22 query
+forms, 13 of them with rows. `in:` a small channel costs more: 12 393 -> 30 194 buffers, 35 -> 148 ms
+(n=1). Cold reads were not measured. `TestSearchTopicsCommonWordBuffers`
+counts the buffers.
 
 **The budget is per request, not per statement** (r2 2.5,
 `hub/search.go`). `statement_timeout` is 5 s per section, and the sections
@@ -472,6 +496,8 @@ before P1 is applied.
 
 ## 13. Changes
 
+- v1.3 (2026-12-27, c-949, SPL-9692): section 5.2, the topic section above the
+  cap: one scan, the first message decides, the title by primary key.
 - v1.2 (2026-11-22, c-496, SPL-6251): section 15, the calendar entries:
   `type:calendar` (grammar 1.7), who may see a hit, the WUI row, tests.
 - v1.1 (2026-10-25, c-884, SPL-3337): section 14, the Qto documents: their

@@ -226,6 +226,24 @@ func archivedScopeSQL(a, tenant, lobby string, archived bool) string {
 	return " AND " + strings.TrimPrefix(hide, " AND NOT ")
 }
 
+// archivedSetSQL is archivedScopeSQL for a statement that tests MANY rows (the
+// topic aggregate): the workspace's archived rows are read once, as hashed
+// sets, where archivedHideSQL's four-way OR is four index probes per row
+// (SPL-9692: 485k of 717k buffers). TestArchivedSetEqualsScope holds the two to
+// the same rows.
+func archivedSetSQL(a, tenant, lobby string, archived bool) string {
+	in := func(col, of string) string {
+		return a + "." + col + " IN (SELECT z." + of + " FROM messages z WHERE z.tenant_id = " + tenant + " AND z.archived_at IS NOT NULL)"
+	}
+	set := "(" + in("msg_id", "msg_id") + " OR " + in("task_id", "msg_id") +
+		" OR (" + in("task_id", "task_id") + " AND " + a + ".task_id::text <> " + lobby + ")" +
+		" OR COALESCE(" + in("parent_task_id", "task_id") + " AND " + a + ".parent_task_id::text <> " + lobby + ", false))"
+	if archived {
+		return " AND " + set
+	}
+	return " AND NOT " + set
+}
+
 // relaySQL is search.Relay on the message columns of prefix ("m." or ""):
 // a direct message whose two ends are agents. Constants only, no user text.
 func relaySQL(p string) string {
@@ -670,8 +688,9 @@ func searchTopicsSQL(tenant string, q SearchQuery, sig bool, ids []string) (stri
 		door = " AND ((channel IS NULL AND (from_id = " + v + " OR to_id = " + v + "))" +
 			" OR channel = ANY(" + pub + "::text[]) OR channel = ANY(" + mine + "::text[]))"
 	}
-	door += archivedScopeSQL("messages", t, c.arg(q.Lobby), q.Archived) // specs/041
+	door += archivedSetSQL("messages", t, c.arg(q.Lobby), q.Archived) // specs/041
 	door += relayHideSQL(q, "")
+	hit := c.topicFirstHit(q.Q.Root)
 	door += c.topicCandidates(q.Q.Root, t, now, ids)
 	door += c.tagScope(q.Q.Root, "task_id IN (%s)", TagKindTopic)
 	where := c.cond(q.Q.Root, c.topicLeaf)
@@ -679,23 +698,31 @@ func searchTopicsSQL(tenant string, q SearchQuery, sig bool, ids []string) (stri
 	if !q.AfterAt.IsZero() {
 		page = " AND (t.last_at, t.task_id) < (" + c.arg(q.AfterAt) + "::timestamptz, " + c.arg(q.AfterID) + "::text)"
 	}
+	// Bodies stay out of the aggregate (SPL-9692): it carries the first
+	// message's id, and the title and the row come by primary key, only for the
+	// topics that need them. first_id stays a uuid: a cast is not leakproof, so
+	// under RLS it would turn that lookup into a scan of messages.
 	const first = " ORDER BY received_at, msg_id)"
-	sql := `WITH live AS (
-			SELECT task_id::text AS task_id, msg_id::text AS msg_id, received_at, kind, from_id, from_box, to_id, to_box,
-				COALESCE(channel, '') AS channel, COALESCE(parent_task_id::text, '') AS parent, body, msg
+	of := func(expr string) string {
+		return "(SELECT " + expr + " FROM messages b WHERE b.tenant_id = " + t + " AND b.msg_id = "
+	}
+	sql := `WITH live AS MATERIALIZED (
+			SELECT task_id::text AS task_id, msg_id::text AS msg_id, msg_id AS id, received_at, kind, from_id, from_box, to_id, to_box,
+				COALESCE(channel, '') AS channel, COALESCE(parent_task_id::text, '') AS parent, ` + hit + ` AS hit
 			FROM messages WHERE tenant_id = ` + t + ` AND expires_at > ` + now + ` AND loop_id IS NULL` + door + `
-		), t AS (
+		), h AS (
 			SELECT task_id,
+				(array_agg(id` + first + `)[1] AS first_id,
 				(array_agg(channel` + first + `)[1] AS channel,
 				(array_agg(parent` + first + `)[1] AS parent,
-				left(btrim(split_part((array_agg(body` + first + `)[1], E'\n', 1)), 140) AS title,
 				min(received_at) AS first_at, max(received_at) AS last_at, count(*)::int AS n,
 				array_agg(kind` + first + ` AS kinds,
-				array_agg(from_id || '@' || from_box) || array_agg(to_id || '@' || to_box) AS parties,
-				(array_agg(msg` + first + `)[1] AS first_msg
-			FROM live GROUP BY task_id
+				array_agg(from_id || '@' || from_box) || array_agg(to_id || '@' || to_box) AS parties
+			FROM live GROUP BY task_id HAVING (array_agg(hit` + first + `)[1]
+		), t AS (
+			SELECT h.*, ` + of(`left(btrim(split_part(b.body, E'\n', 1)), 140)`) + `h.first_id) AS title FROM h
 		)
-		SELECT task_id, channel, parent, title, first_at, last_at, n, kinds, parties, first_msg,
+		SELECT task_id, channel, parent, title, first_at, last_at, n, kinds, parties, ` + of("b.msg") + `t.first_id) AS first_msg,
 			(SELECT tp.paused_at FROM topic_pauses tp WHERE ` + topicPausedOn(t) + `) AS paused_at FROM t
 		WHERE ` + where + page + `
 		ORDER BY last_at DESC, task_id DESC
@@ -703,47 +730,66 @@ func searchTopicsSQL(tenant string, q SearchQuery, sig bool, ids []string) (stri
 	return sql, c.args
 }
 
-// topicCandidates narrows the topic aggregate to the tasks the message index
-// can name (specs/022 §9 measures it). A topic's title and channel
-// are its FIRST message's, so a topic matching a top-level positive text /
-// title: / in: term has one message matching all of them: only those tasks
-// are aggregated, not every live message of the tenant. The final WHERE still
-// decides on the aggregate, so this only drops rows it would have dropped
-// (bar a word cut at the 140-character title edge). "" when the query has no
-// such term (an OR, a negation, from: only): the full aggregate, as before.
-// ids (non-nil, at most cap): the probe's candidates (spec 100 T007), every
-// message matching the root's AND-chain text and title: terms, so the first
-// message of every topic that can match; they narrow k and nothing else.
-func (c *sqlc) topicCandidates(root *search.Node, tenant, now string, ids []string) string {
-	kids := []*search.Node{root}
-	if root != nil && root.Kind == search.And {
-		kids = root.Kids
-	}
+// topicFirstHit is what a topic's FIRST message must match for the topic to
+// match: a topic's title and channel are that message's, so it holds every
+// top-level positive text / title: / in: term. A topic whose first message
+// does not is dropped in the aggregate, before its title is read (SPL-9692: for
+// a common word the statement probed messages once per message the reader sees,
+// for any message of its topic with the word). The final WHERE still decides, so this only
+// drops rows it would have dropped (bar a word cut at the 140-character title
+// edge). "true" when the query has no such term (an OR, a negation, from:
+// only).
+func (c *sqlc) topicFirstHit(root *search.Node) string {
 	var preds []string
-	for _, k := range kids {
-		if k == nil || k.Kind != search.Leaf {
-			continue
-		}
+	for _, k := range topConjuncts(root) {
 		switch t := k.Term; t.Op {
 		case search.OpText, search.OpTitle:
-			preds = append(preds, c.textMatch("k", t))
+			preds = append(preds, c.textMatch("messages", t))
 		case search.OpIn:
 			if t.DM {
-				preds = append(preds, "k.channel IS NULL")
+				preds = append(preds, "channel IS NULL")
 			} else {
-				preds = append(preds, "k.channel = "+c.arg(t.Channel))
+				preds = append(preds, "COALESCE(channel = "+c.arg(t.Channel)+", false)")
 			}
 		}
 	}
 	if len(preds) == 0 {
-		return ""
+		return "true"
 	}
-	match := c.sigAll("k", root, "("+strings.Join(preds, " AND ")+")", search.OpText, search.OpTitle)
+	return c.sigAll("messages", root, "("+strings.Join(preds, " AND ")+")", search.OpText, search.OpTitle)
+}
+
+// topicCandidates narrows the aggregate to the tasks an index can name: those
+// with a message in the channel of a top-level in: term, and those of the
+// probe's ids (at most cap; spec 100 T007), which hold every message matching
+// the root's AND-chain text and title: terms, so the first message of every
+// topic that can match. "" when the query has neither: topicFirstHit alone
+// narrows, in the one scan of the reader's messages.
+func (c *sqlc) topicCandidates(root *search.Node, tenant, now string, ids []string) string {
+	match := ""
+	for _, k := range topConjuncts(root) {
+		if k.Term.Op == search.OpIn && !k.Term.DM {
+			match += " AND k.channel = " + c.arg(k.Term.Channel)
+		}
+	}
 	if ids != nil {
 		match += " AND k.msg_id = ANY(" + c.arg(ids) + "::uuid[])"
 	}
+	if match == "" {
+		return ""
+	}
 	return " AND task_id IN (SELECT k.task_id FROM messages k WHERE k.tenant_id = " + tenant +
-		" AND k.expires_at > " + now + " AND " + match + ")"
+		" AND k.expires_at > " + now + match + ")"
+}
+
+// topConjuncts is the terms every match must hold: a lone term, or the terms
+// of the root's AND.
+func topConjuncts(root *search.Node) []*search.Node {
+	kids := []*search.Node{root}
+	if root != nil && root.Kind == search.And {
+		kids = root.Kids
+	}
+	return slices.DeleteFunc(slices.Clone(kids), func(k *search.Node) bool { return k == nil || k.Kind != search.Leaf })
 }
 
 func (s *Postgres) TenantHumans(ctx context.Context, tenant string) ([]HumanEntry, error) {

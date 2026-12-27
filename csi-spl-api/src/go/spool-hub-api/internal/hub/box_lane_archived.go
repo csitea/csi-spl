@@ -68,6 +68,7 @@ type laneScope struct {
 	fleet  string
 	read   bool
 	others []string
+	all    []string // others and the archived ones (box_lane_archived_issues.go)
 	err    error
 }
 
@@ -90,6 +91,9 @@ func (sc *laneScope) elsewhere(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	for _, w := range all {
+		if w.ID != op {
+			sc.all = append(sc.all, w.ID)
+		}
 		if w.ID != op && w.ArchivedAt.IsZero() {
 			sc.others = append(sc.others, w.ID)
 		}

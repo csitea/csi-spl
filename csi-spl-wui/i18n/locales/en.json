@@ -5726,7 +5726,6 @@
   },
   "issues_channel": {
     "open_issue": "Open issue {key}",
-    "topic_link": "Discussion",
     "topic_link_aria": "Open the discussion of {key} in #issues",
     "composer_new": "Type a title to open a new issue"
   },

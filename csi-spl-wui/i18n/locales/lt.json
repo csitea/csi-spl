@@ -5726,7 +5726,6 @@
   },
   "issues_channel": {
     "open_issue": "Atidaryti problemą {key}",
-    "topic_link": "Aptarimas",
     "topic_link_aria": "Atidaryti {key} aptarimą kanale #issues",
     "composer_new": "Įveskite pavadinimą, kad atidarytumėte naują problemą"
   },

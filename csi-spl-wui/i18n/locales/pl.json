@@ -5726,7 +5726,6 @@
   },
   "issues_channel": {
     "open_issue": "Otwórz zgłoszenie {key}",
-    "topic_link": "Dyskusja",
     "topic_link_aria": "Otwórz dyskusję zgłoszenia {key} w #issues",
     "composer_new": "Wpisz tytuł, aby otworzyć nowe zgłoszenie"
   },

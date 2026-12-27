@@ -5726,7 +5726,6 @@
   },
   "issues_channel": {
     "open_issue": "פתיחת הסוגיה {key}",
-    "topic_link": "דיון",
     "topic_link_aria": "פתיחת הדיון של {key} ב-#issues",
     "composer_new": "הקלידו כותרת כדי לפתוח סוגיה חדשה"
   },

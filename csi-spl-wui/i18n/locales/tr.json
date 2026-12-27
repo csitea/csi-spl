@@ -5726,7 +5726,6 @@
   },
   "issues_channel": {
     "open_issue": "{key} konusunu aç",
-    "topic_link": "Tartışma",
     "topic_link_aria": "#issues kanalında {key} tartışmasını aç",
     "composer_new": "Yeni bir konu açmak için bir başlık yazın"
   },

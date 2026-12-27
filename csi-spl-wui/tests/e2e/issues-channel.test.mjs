@@ -15,6 +15,11 @@
 //   P2c also (SPL-9416): in the list the link is the discussion icon alone, its
 //      words the tooltip and the accessible name, 24 px (row) / 44 px (card);
 //      an archived row carries it too; Enter on it opens the topic
+//   P2d also (SPL-9792): in the open issue the link is the same icon, 32 px and
+//      first of the header's buttons on a computer, 44 px in the row under the
+//      bar on a phone, its glyph as big as its neighbours'; an archived issue
+//      has it, a new one not yet saved has none; 390 and 360 px with a 4-digit
+//      key, left to right and right to left: nothing wraps, is cut or overlaps
 //   P2e (SPL-9416) on a phone card the link's box touches neither the title nor
 //      a tag: 390 and 360 px, left to right and right to left, with one line of
 //      tags, many tags, a long title and no tag
@@ -148,14 +153,30 @@ async function p1(p, base, tag) {
 }
 
 /* SPL-9416: what the list's link to an issue's discussion shows and says */
-const linkLook = (p, key) => p.evaluate((sel) => {
+const linkLook = (p, key, within = '') => p.evaluate((sel) => {
   const a = [...document.querySelectorAll(sel)].find((x) => x.getBoundingClientRect().width > 0)
   if (!a) return null
   const r = a.getBoundingClientRect()
-  return { text: a.innerText.trim(), icon: a.querySelector('svg')?.dataset.icon, aria: a.getAttribute('aria-label'), title: a.title, w: Math.round(r.width), h: Math.round(r.height) }
-}, `${TOPIC_LINK}[data-issue-key="${key}"]`)
+  return { text: a.innerText.trim(), icon: a.querySelector('svg')?.dataset.icon, aria: a.getAttribute('aria-label'), title: a.title, w: Math.round(r.width), h: Math.round(r.height), glyph: Math.round(a.querySelector('svg')?.getBoundingClientRect().width || 0) }
+}, `${within} ${TOPIC_LINK}[data-issue-key="${key}"]`)
 const iconOnly = (l, key, min) => Boolean(l && l.text === '' && l.icon === 'messages'
   && l.aria === `Open the discussion of ${key} in #issues` && l.title === l.aria && l.w >= min && l.h >= min)
+
+/* SPL-9792: the open issue, a computer's dialog or a phone's full screen */
+const DIALOG = '[data-testid=ui-dialog]'
+const ASIDE = 'aside.issues-detail'
+/* the link in a computer's header: 32 x 32 px, first of the buttons, the glyph as big as theirs */
+async function headerLink(p, key) {
+  const look = await linkLook(p, key, DIALOG)
+  const next = await p.evaluate((sel) => {
+    const link = document.querySelector(sel)
+    const btn = link?.parentElement?.querySelector('button')
+    if (!btn) return null
+    const a = link.getBoundingClientRect(), b = btn.getBoundingClientRect()
+    return { first: link.parentElement.firstElementChild === link, before: a.right <= b.left, level: Math.abs(a.top - b.top) < 1, glyph: Math.round(btn.querySelector('svg').getBoundingClientRect().width) }
+  }, `${DIALOG} ${TOPIC_LINK}`)
+  return { pass: iconOnly(look, key, 32) && look.w === 32 && look.h === 32 && Boolean(next?.first && next.before && next.level) && next.glyph === look.glyph, look, next }
+}
 
 /* SPL-9416: the desktop list by keyboard, then an archived row */
 async function listLinkMore(p, base) {
@@ -190,6 +211,74 @@ async function listLinkMore(p, base) {
   const look = await linkLook(p, key)
   const href = shown ? await p.$eval(arch, (a) => a.getAttribute('href') || '') : ''
   ok('1440 P2c an archived row shows the same icon link', shown && iconOnly(look, key, 24) && href.includes('/channel/issues?topic='), { shown, look, href })
+
+  await p.click(`${row} .issues-c-key`)
+  await until(p, (sel) => !!document.querySelector(sel), `${DIALOG} ${TOPIC_LINK}`)
+  const open = await headerLink(p, key)
+  ok('1440 P2d an archived issue, opened, shows the icon link too', open.pass, open)
+}
+
+/* SPL-9792 P2d: a phone's open issue. The key has 4 digits, as on prd: a
+   1-digit key hides a bar too wide for it. The mock takes an issue another tab wrote. */
+const LONG_KEY = 'SPL-9230'
+const LONG_TASK = '00000000-0000-4000-8000-000000009230'
+const phoneIssue = (p) => p.evaluate((aside, sel) => {
+  const box = (el) => { const r = el.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width } }
+  const root = document.querySelector(aside)
+  const link = root?.querySelector(sel)
+  const head = root?.querySelector('header')
+  if (!link || !head) return null
+  const a = box(link)
+  const btns = [...head.querySelectorAll('button')].filter((b) => b.offsetParent)
+  const others = [...btns, head.querySelector('[data-test=issues-detail-key]'), root.querySelector('[data-test=issues-detail-title]')]
+  const hit = document.elementFromPoint((a.l + a.r) / 2, (a.t + a.b) / 2)
+  return {
+    buttons: btns.length,
+    rows: new Set(btns.map((b) => Math.round(box(b).t))).size,
+    onScreen: [link, ...others].every((el) => box(el).l >= 0 && box(el).r <= innerWidth),
+    hits: others.filter((el) => { const o = box(el); return o.l < a.r - 0.5 && o.r > a.l + 0.5 && o.t < a.b - 0.5 && o.b > a.t + 0.5 }).length,
+    clear: Boolean(hit && link.contains(hit)),
+    atStart: Math.abs(getComputedStyle(root).direction === 'rtl' ? box(head).r - a.r : a.l - box(head).l) < 1,
+    dir: getComputedStyle(root).direction,
+    xScroll: document.documentElement.scrollWidth > innerWidth,
+    glyph: Math.round(box(head.querySelector('[data-test=issues-detail-copy] svg')).w),
+  }
+}, ASIDE, TOPIC_LINK)
+
+async function p2dPhone(browser, base, errors) {
+  for (const [w, lang, dir] of [[390, '', 'ltr'], [360, '', 'ltr'], [390, '/he', 'rtl'], [360, '/he', 'rtl']]) {
+    const ctx = await browser.createBrowserContext()
+    const p = await page(ctx, w, errors)
+    await nav(p, `${base}${lang}/issues`)
+    await until(p, (sel) => !!document.querySelector(sel), `[data-test=issues-card][data-key="${KEY}"]`, NAV)
+    await p.evaluate((key, task) => {
+      const now = new Date().toISOString()
+      const bc = new BroadcastChannel('spool.mock.live')
+      bc.postMessage({ type: 'issue', op: 'created', tab: 'e2e', issue: { key, number: Number(key.split('-')[1]), title: 'an issue with a long key', kind: 'issue', status: 'todo', priority: 3, task_id: task, created_by: 'HUM-1', updated_by: 'HUM-1', created_at: now, updated_at: now } })
+      bc.close()
+    }, LONG_KEY, LONG_TASK)
+    const card = `[data-test=issues-card][data-key="${LONG_KEY}"]`
+    await p.waitForSelector(card, { visible: true, timeout: 8000 })
+    await p.click(card)
+    const has = await until(p, (sel) => !!document.querySelector(sel), `${ASIDE} ${TOPIC_LINK}`)
+    /* the notes probe adds the fifth button a moment later */
+    await until(p, () => !!document.querySelector('aside.issues-detail [data-test=issues-detail-note]'))
+    await shot(p, `issue-open-long-key-${w}-${dir}`)
+    const look = await linkLook(p, LONG_KEY, ASIDE)
+    const at = await phoneIssue(p)
+    /* the words are the locale's own: only that they are there and name the issue */
+    const named = Boolean(look && look.text === '' && look.icon === 'messages' && look.aria.includes(LONG_KEY) && look.title === look.aria)
+    ok(`${w} P2d ${dir}: a 4-digit key: the icon is 44 px, on the screen, over nothing, and the bar keeps one row`, has && named && look.w === 44 && look.h === 44
+      && at?.dir === dir && at.buttons === 6 && at.rows === 1 && at.onScreen && !at.hits && at.clear && at.atStart && !at.xScroll && at.glyph === look.glyph, { look, at })
+    if (w === 390 && !lang) {
+      await p.click('[data-test=issues-detail-back]')
+      await p.waitForSelector('[data-test=issues-new]', { visible: true, timeout: 5000 })
+      await p.click('[data-test=issues-new]')
+      const form = await until(p, (sel) => !!document.querySelector(sel), `${ASIDE} [data-test=issues-create]`)
+      ok('390 P2d a new issue, not yet saved, shows no link', form && !(await p.$(`${ASIDE} ${TOPIC_LINK}`)), { form })
+    }
+    await ctx.close()
+  }
 }
 
 /* SPL-9416 P2e: the cards the mock tenant starts with, SPL-2.. in this order */
@@ -282,22 +371,21 @@ async function p2(p, base, tag) {
 
   if (tag === '1440') await listLinkMore(p, base)
 
-  /* d: the open issue's link, icon and text */
+  /* d: the open issue's link, the same icon (SPL-9792) */
   const issueOpen = await openIssue(p, base)
-  const inIssue = `[data-testid=ui-dialog] ${TOPIC_LINK}, aside.issues-detail ${TOPIC_LINK}`
+  const inIssue = `${DIALOG} ${TOPIC_LINK}, ${ASIDE} ${TOPIC_LINK}`
   const hasD = issueOpen && await until(p, (sel) => !!document.querySelector(sel), inIssue)
   await shot(p, `issue-open-topic-link-${tag}`)
-  const openText = hasD ? await p.$eval(inIssue, (a) => a.innerText.trim()) : ''
-  ok(`${tag} P2d the open issue's link keeps its text`, openText === 'Discussion', { openText })
-  if (tag === '390') {
-    /* the link has its own line: beside the five 44 px buttons it pushed Archive and Delete off the screen */
-    const bar = await p.evaluate((sel) => {
-      const link = document.querySelector(sel)?.getBoundingClientRect()
-      const head = document.querySelector('aside.issues-detail header')?.getBoundingClientRect()
-      const rights = [...document.querySelectorAll('[data-test=issues-detail-actions] button')].map((b) => Math.round(b.getBoundingClientRect().right))
-      return { width: innerWidth, rights, tap: Math.round(link?.height || 0), under: Boolean(link && head && link.top >= head.bottom - 1) }
-    }, inIssue)
-    ok('390 P2d every header button is on the screen, the link under them is a 44 px target', bar.rights.length >= 4 && bar.rights.every((r) => r <= bar.width) && bar.under && bar.tap >= 44, bar)
+  if (tag === '1440') {
+    const open = await headerLink(p, KEY)
+    ok('1440 P2d the open issue\'s link is the icon alone, 32 px, first of the header\'s buttons', open.pass, open)
+    await p.keyboard.press('Tab')
+    if (hasD) await p.focus(inIssue)
+    const ring = hasD && await p.$eval(inIssue, (a) => a.matches(':focus-visible') && getComputedStyle(a).outlineStyle !== 'none')
+    ok('1440 P2d by keyboard the icon shows the focus ring', ring, { ring })
+  } else {
+    const look = await linkLook(p, KEY, ASIDE)
+    ok('390 P2d the open issue\'s link is the icon alone, a 44 px target', iconOnly(look, KEY, 44) && look.w === 44 && look.h === 44, look)
   }
   if (hasD) await p.$eval(inIssue, (a) => a.click())
   const landedD = await until(p, (t) => location.search.includes(`topic=${t}`), TASK)
@@ -428,7 +516,10 @@ try {
       await p6(p, server.base, tag)
     }
     await p.close()
-    if (tag === '390' && !process.env.E2E_ONLY_P3) await p2e(browser, server.base, errors)
+    if (tag === '390' && !process.env.E2E_ONLY_P3) {
+      await p2dPhone(browser, server.base, errors)
+      await p2e(browser, server.base, errors)
+    }
     await p3(browser, server.base, tag, errors)
   }
 } catch (e) {

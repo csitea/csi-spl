@@ -6,10 +6,10 @@
      discussions stay in their own list (IssueDiscussions.vue), named as links,
      so nobody takes a link for the issue's own topic. An issue with no
      task_id (a new one not yet saved) shows nothing.
-     SPL-9416 (owner HUM-10, t1 4e487bde, msg 6ebf7869): in the list (inline and
-     card) the link is the discussion icon alone, so the title keeps its width;
-     its words are the tooltip and the accessible name. The open issue (tool and
-     line) keeps icon and text. -->
+     SPL-9416, SPL-9792 (owner HUM-10, t1 4e487bde, msgs 6ebf7869, ff4935b2): in
+     the list and in the open issue the link is the discussion icon alone; its
+     words are the tooltip and the accessible name. In the open issue the glyph
+     has the size and the colour of the header's buttons. -->
 <template>
   <NuxtLink
     v-if="taskId"
@@ -24,11 +24,11 @@
     @click.stop
     @pointerdown.stop
     @keydown.stop
-  ><UiIcon :name="iconOnly ? 'messages' : 'hash'" :size="iconOnly ? 16 : 14" /><span v-if="!iconOnly" class="issue-topic-link__text">{{ t('issues_channel.topic_link') }}</span></NuxtLink>
+  ><UiIcon name="messages" :size="variant === 'line' ? 20 : variant === 'tool' ? 18 : 16" /></NuxtLink>
 </template>
 
 <script setup lang="ts">
-const props = defineProps<{
+defineProps<{
   /** the issue's task_id: its topic in #issues */
   taskId?: string
   /** the issue's key, for the link's name */
@@ -38,21 +38,14 @@ const props = defineProps<{
 }>()
 const { t } = useI18n({ useScope: 'global' })
 const localePath = useLocalePath()
-const iconOnly = computed(() => !props.variant || props.variant === 'inline' || props.variant === 'card')
 </script>
 
 <style scoped>
 .issue-topic-link {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
   flex: 0 0 auto;
   color: var(--color-accent);
-  font-size: 0.75rem;
-  line-height: 1.2;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  white-space: nowrap;
   border-radius: var(--radius-sm, 4px);
 }
 .issue-topic-link:focus-visible {
@@ -66,16 +59,18 @@ const iconOnly = computed(() => !props.variant || props.variant === 'inline' || 
 }
 .issue-topic-link--tool {
   justify-content: center;
+  min-width: 32px;
   min-height: 32px;
-  padding-inline: 4px;
-  font-size: 0.8125rem;
+  color: var(--color-muted);
 }
 .issue-topic-link--line {
   align-self: flex-start;
+  justify-content: center;
+  min-width: var(--tap, 44px);
   min-height: var(--tap, 44px);
-  padding-inline-end: 8px;
-  font-size: 0.8125rem;
+  color: var(--color-muted);
 }
+.issue-topic-link--tool:hover, .issue-topic-link--line:hover { color: var(--color-fg); }
 .issue-topic-link--card {
   position: absolute;
   inset-block-end: 2px;

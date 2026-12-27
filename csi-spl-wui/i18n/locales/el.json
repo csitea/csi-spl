@@ -5726,7 +5726,6 @@
   },
   "issues_channel": {
     "open_issue": "Άνοιγμα θέματος {key}",
-    "topic_link": "Συζήτηση",
     "topic_link_aria": "Άνοιγμα της συζήτησης του {key} στο #issues",
     "composer_new": "Γράψτε έναν τίτλο για να ανοίξετε νέο θέμα"
   },

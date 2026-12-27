@@ -5726,7 +5726,6 @@
   },
   "issues_channel": {
     "open_issue": "Atvērt problēmu {key}",
-    "topic_link": "Diskusija",
     "topic_link_aria": "Atvērt {key} diskusiju kanālā #issues",
     "composer_new": "Ierakstiet virsrakstu, lai atvērtu jaunu problēmu"
   },

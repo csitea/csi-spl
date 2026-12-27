@@ -5726,7 +5726,6 @@
   },
   "issues_channel": {
     "open_issue": "Öppna ärendet {key}",
-    "topic_link": "Diskussion",
     "topic_link_aria": "Öppna diskussionen om {key} i #issues",
     "composer_new": "Skriv en rubrik för att öppna ett nytt ärende"
   },

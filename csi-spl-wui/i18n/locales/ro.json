@@ -5726,7 +5726,6 @@
   },
   "issues_channel": {
     "open_issue": "Deschide problema {key}",
-    "topic_link": "Discuție",
     "topic_link_aria": "Deschide discuția pentru {key} în #issues",
     "composer_new": "Scrie un titlu pentru a deschide o problemă nouă"
   },

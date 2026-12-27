@@ -5726,7 +5726,6 @@
   },
   "issues_channel": {
     "open_issue": "Ava probleem {key}",
-    "topic_link": "Arutelu",
     "topic_link_aria": "Ava probleemi {key} arutelu kanalis #issues",
     "composer_new": "Uue probleemi avamiseks kirjuta pealkiri"
   },

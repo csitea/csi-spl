@@ -5726,7 +5726,6 @@
   },
   "issues_channel": {
     "open_issue": "Открыть заявку {key}",
-    "topic_link": "Обсуждение",
     "topic_link_aria": "Открыть обсуждение заявки {key} в #issues",
     "composer_new": "Введите заголовок, чтобы открыть новую заявку"
   },

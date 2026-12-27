@@ -5726,7 +5726,6 @@
   },
   "issues_channel": {
     "open_issue": "Отвори проблем {key}",
-    "topic_link": "Расправа",
     "topic_link_aria": "Отвори расправу о {key} у #issues",
     "composer_new": "Унесите наслов да бисте отворили нови проблем"
   },

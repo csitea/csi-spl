@@ -5726,7 +5726,6 @@
   },
   "issues_channel": {
     "open_issue": "Abrir la incidencia {key}",
-    "topic_link": "Conversación",
     "topic_link_aria": "Abrir la conversación de {key} en #issues",
     "composer_new": "Escribe un título para abrir una nueva incidencia"
   },

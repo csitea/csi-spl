@@ -13,7 +13,8 @@
 <template>
   <div class="issue-actions" :class="{ 'issue-actions--tap': tap }" data-test="issues-detail-actions" role="group" :aria-label="t('issues_menu.label')">
     <!-- SPL-9232 (spec 039): the open issue's ONE link to its own topic in #issues;
-         a phone's top bar has no room for it, issues.vue shows it under the bar -->
+         a phone's top bar has no room for it (Back and six 44 px buttons leave 28 px
+         for the key at 360 px), issues.vue shows it under the bar -->
     <IssueTopicLink v-if="topicTask && !tap" variant="tool" :task-id="topicTask" :issue-key="props.note?.key" />
     <button
       v-for="b in buttons"

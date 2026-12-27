@@ -5726,7 +5726,6 @@
   },
   "issues_channel": {
     "open_issue": "Kwestie {key} openen",
-    "topic_link": "Bespreking",
     "topic_link_aria": "De bespreking van {key} in #issues openen",
     "composer_new": "Typ een titel om een nieuwe kwestie te openen"
   },

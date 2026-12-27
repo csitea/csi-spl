@@ -165,8 +165,8 @@ in one shows in the other at once, with no reload:
   the ones you may read in their own topic.
 - In the Issues list every row (and every card on a phone) carries a
   discussion icon (two speech bubbles; its tooltip says what it opens), and the
-  opened issue carries a **# Discussion** link in its
-  header (on a phone, just below it): each opens the issue's topic in
+  opened issue carries the same icon, first of the buttons in its
+  header (on a phone, just below them): each opens the issue's topic in
   `#issues`. The topic's title in the right pane links back to the issue. Both are ordinary links: open them in
   a new tab, and **Back** returns to where you were.
 - A discussion an issue only links (its **Discussions** list) stays in that

@@ -57,9 +57,14 @@ Refined the same morning (binding where it differs from the first request):
   bubbles alone, at least 24 px on a row and 44 px on a card; its words are the
   tooltip and the accessible name. It stays a real link, and a click on it never
   opens the issue. A card keeps that corner free: its tags wrap before the link
-  and its title ends above it, in both writing directions. The open issue keeps
-  "# Discussion", icon and text. Test: `tests/e2e/issues-channel.test.mjs`
-  (P2c, P2d, P2e).
+  and its title ends above it, in both writing directions. The open issue shows
+  the same icon alone (SPL-9792, msg ff4935b2: "It should be set also here."):
+  first of the buttons in a computer's header, 32 px (variant `tool`); on a
+  phone 44 px, in the row under the bar (variant `line`). It is not in the
+  phone's bar: Back, a key of 4 digits (63 px) and six 44 px buttons need
+  371 px; the bar has 336 px on a 360 px phone and 366 px on a 390 px one. An
+  archived issue has the icon, a new one not yet saved has none. Test:
+  `tests/e2e/issues-channel.test.mjs` (P2c, P2d, P2e).
 - **The opened issue's hierarchy (issues-06, SPL-3072)**: the title is the
   pane's heading (1.25rem, no box until hovered or focused), then the
   description, then the property panel (beside them above 820 px, below them

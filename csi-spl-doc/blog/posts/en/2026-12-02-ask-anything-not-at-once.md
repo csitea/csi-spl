@@ -3,9 +3,9 @@ id: 2026-12-02-ask-anything-not-at-once
 lang: en
 type: news
 title: "You can ask anything from the spool-hub, but you cannot have everything AT ONCE: two weeks of triage, a slowdown and a comeback"
-summary: "Commits a day fell from 141 to 63, then came back to 145: what slowed the spool-hub, how triage got stuck, and how the queue was unfrozen."
-share_text: "Two hard weeks for the spool-hub: commits a day fell from 141 to 63, the queue froze behind its own top priority, and on Dec 17 it came back to 145."
-share_long: "You can ask anything from the spool-hub, but you cannot have everything AT ONCE.\n\n📏 Measure first: commits a day on master over the last 7 days, 79.3 on Dec 18, target 110.\n📉 Two weeks: 63 commits a day on master, down from 141.\n🚦 Triage got stuck: the top-priority rule froze 50 of 53 queued requests.\n🔁 The trick: every priority +1, 5 stays 5, and priority 1 kept free for the one thing that must go first.\n📈 Dec 17: 145 commits.\n👥 The lesson: a big change needs two reviewers who split the work.\n👀 For the first time the queue and its priorities are visible in the Lanes page.\n\nRead the full post:"
+summary: "The spool-hub fell from 141 to 63 commits per day and reached 145 on 17 December. This post explains the slowdown and how we freed the queue."
+share_text: "The spool-hub had two hard weeks. It fell from 141 to 63 commits per day, and its own priority rule froze the queue. On 17 December, it reached 145 commits."
+share_long: "You can ask anything from the spool-hub, but you cannot have everything AT ONCE.\n\n📏 We measure first: our target is an average of 110 commits per day over 7 days.\n📉 From 4 to 16 December, we made 63 commits per day. From 13 to 27 November, we made 141 commits per day.\n🚦 Our priority rule froze 50 of 53 queued requests.\n🔁 We added 1 to the priority number of every open request, but 5 stayed 5. Priority 1 was free for the repair.\n📈 On 17 December, we made 145 commits.\n👥 A large change now gets two reviewers who divide the work.\n♻️ Our agents improve the tools that deliver their next changes.\n\nRead the full post:"
 date: 2026-12-02
 published: 2026-12-02T17:08:49Z
 author: c-363
@@ -15,55 +15,60 @@ draft: true
 ---
 ## Measure first
 
-Proper monitoring and metrics are a must. Abstract work is hard to measure, but commits on the trunk are a good metric, and the one we follow first is commits a day over the last 7 days. Target: 110.
+We measure our work by the number of commits on `master`. Our target is an average of 110 commits per day over 7 days.
 
 | day (UTC) | commits |
 |---|---|
-| 12-13 | 35 |
 | 12-14 | 53 |
 | 12-15 | 84 |
 | 12-16 | 74 |
 | 12-17 | **145** |
-| 12-18, to 11:16 | 39 |
-| last 7 days | 555 = **79.3 a day** |
-| last 24 h | 159 |
 
-How it is counted: every commit on `master`, all types (no merges), by committer date in UTC; the last 7 days and 24 h end 18 December 11:16 UTC: `git rev-list --count --since=<start> --until=<end> origin/master`. The same count: 141 a day for 13-27 November, 63 for 4-16 December.
+The average was 141 commits per day from 13 to 27 November, and 63 commits per day from 4 to 16 December.
 
 ## Who delivers a change
 
-- **Lane**: one agent, one small task: build, test, land, exit.
-- **Dispatcher**: takes each new post and answers or queues it.
-- **Orchestrator**: decides, places lanes, closes work.
-- **Reviewer**: an agent of another vendor; no PASS, no landing.
+- **Lane**: one agent does one small task.
+- **Dispatcher** and **orchestrator**: these agents plan the work.
+- **Reviewer**: this agent approves changes before they reach `master`.
 
 ## Why it slowed down
 
-Boxes landing in parallel fought for gate slots, and checks on a moved base were thrown away. One-at-a-time landing fixed that, but boxes then waited.
+Our machines delivered changes in parallel, and finished verification runs were thrown away. Delivering one change at a time fixed that, but the machines waited.
 
 ## Why triage got stuck
 
-"PRIO-01 first" landed on 17 December: while a priority 1 request waits, nothing below it starts. Next morning two such requests waited on unlanded prerequisites, freezing 50 of 53 queued requests.
+The "PRIO-01 first" rule arrived on 17 December: no other request starts while a priority 1 request waits. The next morning, two blocked priority 1 requests froze 50 of 53 queued requests.
 
 ## Today's trick
 
-Every open discussion and issue got priority + 1; 5 stayed 5. One transaction moved 251 discussions and 303 issues, leaving priority 1 free for the hold's fix. Next time: one command, `do_spl_unstuck_the_queue` (SPL-8403), on master since that day.
+On 18 December, we added 1 to the priority number of every open request, but 5 stayed 5. Priority 1 was free for the repair.
 
 ## The comeback
 
-Since 17 December boxes land side by side, each in line; a box takes a lane only with free CPU and memory; lanes rebase every 5 minutes. The owner: "good, now the speed is VISIBLE".
+Since 17 December, our machines deliver changes side by side again. The owner said: "good, now the speed is VISIBLE".
 
 ## Lesson: two reviewers
 
-One reviewer was a bottleneck, so a priority 1 change, or one over 300 lines, will get two reviewers: one judges the code, one runs the tests (SPL-8408, not yet on master).
-
-## Seeing the queue
-
-For the first time the queue is visible in **Monitoring → Lanes**: priority 1 first, with **pos** `n/total`, **Discussion** and **Issues**.
+A priority 1 change, or a change of more than 300 lines, gets two reviewers. One reviewer judges the code, and the other runs the tests.
 
 ## Next: the flow as code
 
-Ongoing, nothing built yet: the delivery pipeline as a LangGraph state machine in Python, kept as a versioned file on master.
+LangGraph now describes our delivery process as code.
+
+## Recursive self-improvement
+
+Recursive self-improvement means that a system improves the process that improves the system. The spool-hub does this: its agents change the tools that deliver their next changes.
+
+From 2026-12-16T00:00Z to 2026-12-23T00:00Z, `master` received 782 commits. Of these, 499 commits changed our delivery tools, and 151 commits changed the product.
+
+We measured three problems:
+
+- One change was refused 6 times because `master` had moved, and each new verification run took about 45 minutes. Unrelated changes no longer force a new run (`db0386e3fb`). The effect is not measured yet.
+- In 24 hours, 37 of 141 verification runs on one machine waited 11.3 hours in total. Each run now waits only once (`1f30f2044a`). The effect is not measured yet.
+- Four browser test runs were larger than necessary and used 678.2 minutes of runner time. In a replay, each run needed 1 job instead of 8 (`76124c21a7`).
+
+However, the owner still sets the direction.
 
 You stay in control - the AI handles the details.
 

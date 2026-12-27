@@ -20,7 +20,7 @@ import (
 // decides relevance when a line is stored (store/flow_postgres.go); the hub
 // serves the page and the counts (GET /v1/view/flow) and pushes a `flow`
 // frame to the member's sockets on every hub process: when a line gives
-// them an event (fanoutFlow), and when their marks move (pushFlowCounts).
+// them an event (fanoutFlow), and when their marks move (queueFlowCounts).
 
 const (
 	flowLimitDefault = 30
@@ -307,21 +307,15 @@ func flowMarkWake(key string) (string, bool) { return strings.CutPrefix(key, "f:
 // pushFlowCountsAll sends every member with a socket here a counts-only
 // flow frame, off the request: an archived topic's lines leave the unread
 // counts (owner, t1 56b8cc17) on the open screens, not only the next read.
-func (s *Server) pushFlowCountsAll(ctx context.Context, tenant string) {
-	socks := s.flowSockets(tenant)
-	if len(socks) == 0 {
-		return
+func (s *Server) pushFlowCountsAll(tenant string) {
+	for member := range s.flowSockets(tenant) {
+		s.queueFlowCounts(tenant, member)
 	}
-	ctx = context.WithoutCancel(ctx)
-	go func() {
-		for member := range socks {
-			s.pushFlowCounts(ctx, tenant, member)
-		}
-	}()
 }
 
 // pushFlowCounts sends member's sockets here a counts-only flow frame, cut
-// by the boxes a box owner lock hides from member.
+// by the boxes a box owner lock hides from member. Only the queue calls it
+// (runFlowPushes): ask for a push with queueFlowCounts.
 func (s *Server) pushFlowCounts(ctx context.Context, tenant, member string) {
 	fe, ok := s.flowStore()
 	if !ok {

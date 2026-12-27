@@ -398,6 +398,7 @@ type Server struct {
 	tokenSweptAt time.Time
 	wui          map[*wuiConn]struct{} // browser live sockets (wui.go)
 	fanned       fannedSet             // wui_wake.go (spec 059 S3), its own lock
+	flowPushes   flowPushes            // flow_push.go: the members owed fresh Flow counts, its own lock
 	wuiWaking    atomic.Bool           // the WUI wake worker runs: it pushes the flow mark frames (flow.go)
 	repoHooks    sync.Map              // repo_sync_routes.go: the webhook syncs in flight, per (tenant, slug) (SPL-6006 C1)
 	humans       humanIDs

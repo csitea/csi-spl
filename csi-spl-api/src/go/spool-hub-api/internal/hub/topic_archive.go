@@ -243,7 +243,7 @@ func (s *Server) archiveCard(ctx context.Context, tenant string, m store.Editabl
 	}
 	s.archiveTopicAsks(ctx, tenant, m, archive) // SPL-7075
 	s.fanoutTopic(ctx, tenant, m, withType(topicArchivedFrame, m, archivedBody(m, st)))
-	s.pushFlowCountsAll(ctx, tenant)
+	s.pushFlowCountsAll(tenant)
 	s.afterIssueFollow(ctx, tenant, from, st.Followed) // SPL-5284
 	return st, nil
 }

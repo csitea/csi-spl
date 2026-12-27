@@ -132,7 +132,7 @@ func (s *Server) handleReadMarks(w http.ResponseWriter, r *http.Request) {
 		// once. The store announced the write (spool_wui "f:<member>"), and
 		// each process's wake worker pushes the frame; without one, push here.
 		if !s.wuiWaking.Load() {
-			s.pushFlowCounts(r.Context(), t.ID, hum)
+			s.queueFlowCounts(t.ID, hum)
 		}
 	}
 	marks, err := rm.ReadMarksOf(r.Context(), t.ID, hum)

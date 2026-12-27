@@ -39,8 +39,8 @@
 //     wait pane) both panes, a title of 1 and of 2 lines (SPL-9727, msgs
 //     91cd73f6, 857fabc0): Back is a filled round button, the bar's colours
 //     turned around, 3:1 or more on both its edges; pressed and
-//     keyboard-focused it is drawn differently; each corner of its 44 px takes
-//     the tap; the bar is no higher than the title or 44 px; the same
+//     keyboard-focused it is drawn differently; its 44 px take the tap to
+//     the corners; the bar is no higher than the title or 44 px; the same
 //     button in the wait pane; forced colours keep its edge and its arrow
 //   F (390, 1440 px) from the first painted title nothing in the header moves while
 //     its lazy parts mount
@@ -549,10 +549,10 @@ async function buttonThemes(tag, p, name, themes) {
     ok(`${tag} ${theme}: keyboard focus draws a ring on the bar, inside the target, 3:1`, f.on && f.style === 'solid' && f.w >= 2 && f.off + f.w <= 0 && ratio(f.color, c.bar) >= 3, { f, bar: c.bar })
   }
 }
-/** Which of the target's corners and middle a tap reaches Back at. */
+/** Which of the target's corners (4 px in: it has the icon buttons' --radius-sm) and middle a tap reaches Back at. */
 const reached = (p) => p.$eval(BACK, (e) => {
   const r = e.getBoundingClientRect()
-  return [[r.left + 1, r.top + 1], [r.right - 1, r.top + 1], [r.left + 1, r.bottom - 1], [r.right - 1, r.bottom - 1], [r.left + r.width / 2, r.top + r.height / 2]]
+  return [[r.left + 4, r.top + 4], [r.right - 4, r.top + 4], [r.left + 4, r.bottom - 4], [r.right - 4, r.bottom - 4], [r.left + r.width / 2, r.top + r.height / 2]]
     .map(([x, y]) => e.contains(document.elementFromPoint(x, y)))
 })
 async function forcedColours(tag, p) {
@@ -578,7 +578,7 @@ async function backButton(width) {
     const s = await read(p)
     ok(`${tag}: the bar is as high as the title or Back's 44 px, no higher; the title has the rest of it`, (await titleFacts(p)).lines === lines && near(s.bar.h, Math.max(44, s.title.h)) && near(s.title.w, s.bar.w - 44) && s.noScroll, { bar: s.bar, title: s.title })
     const hits = await reached(p)
-    ok(`${tag}: every corner of the 44 px and its middle take the tap`, hits.every(Boolean), hits)
+    ok(`${tag}: the 44 px target takes the tap to its corners, not the circle alone`, hits.every(Boolean), hits)
     if (lines === 2) await buttonThemes(tag, p, `${width}-${name.split(' ')[0]}`, width === 360 ? THEMES : ['light', 'dark'])
     else barHolds(tag, s)
     if (lines === 2 && width === 360) await forcedColours(tag, p)

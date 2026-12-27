@@ -686,7 +686,7 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
     | keyboard focus | one ring round the circle, inside the target, in `--color-on-accent` (`--focus-ring` is too close to the stripe) |
     | forced colours | the system's colours, the circle's edge and the arrow drawn |
 
-    The whole `44px` square takes the tap, its corners too. The stripe is no
+    The whole `44px` target takes the tap, not the circle alone. The stripe is no
     higher and the title no narrower than before. The arrow on the circle and
     the circle on the stripe are at least 3:1 in every theme (the lowest is
     light, 3.16, the two colours of the title). The other pages' Back and the

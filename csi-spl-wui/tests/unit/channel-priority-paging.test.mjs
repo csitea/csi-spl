@@ -61,7 +61,7 @@ const mod = await importTsStubbed('src/stores/channel.ts', {
   pinia: { defineStore },
   '~/composables/usePageSize': { currentPageSize: () => size },
   '~/composables/useSpoolApi': { useSpoolApi: () => api },
-  '~/composables/useLive': { useLive: () => ({ ensure: () => null, identity: { value: 'HUM-1' }, state: { value: 'open' }, onReconnected() {} }) },
+  '~/composables/useLive': { useLive: () => ({ ensure: () => null, identity: { value: 'HUM-1' }, state: { value: 'open' }, onReconnected() {}, onTopic() {} }) },
   '~/composables/useMentionPoke': { useMentionPoke: () => ({ poke: async () => {} }) },
   '~/stores/notification': { useNotificationStore: () => ({ topicUnread: () => 0 }) },
   '~/composables/useFreshTopics': { useFreshTopics: () => ({ note() {} }) },

@@ -11,6 +11,10 @@
 # @description workspace_doc_item and workspace_doc_node (every WHERE names
 # @description that tenant) plus their counts from the same snapshot. Tenant
 # @description `system` (the repo docs) is skipped: it has no 052 bucket.
+# @description A suspended workspace (tenants.suspended_at, rdb 0115) is
+# @description skipped too, with TENANT_ID as well: a deletion freezes it first
+# @description and then empties its bucket, and no backup may refill it (spec
+# @description 203, W4). Read again just before the upload.
 # @description Files per workspace, as JSON lines (row_to_json, lossless, an
 # @description SQL copy restores them): docs.jsonl, items.jsonl, nodes.jsonl,
 # @description assets.tsv (doc id, path, sha256 of every root's attrs.assets)
@@ -66,12 +70,12 @@ _spl_wsdoc_backup_slug_ok() {
 # _spl_wsdoc_backup_all <work> -> one verdict line per workspace and the
 # summary; 1 on any FAIL. Inside spl_via_proxy (SPL_PROXY_DSN set).
 _spl_wsdoc_backup_all() {
-  local work="$1" tenants t v ok=0 would=0 failed=0
+  local work="$1" tenants t v ok=0 would=0 failed=0 skipped=0
   if [[ -n "$WSDOC_ONLY" ]]; then
     tenants="$WSDOC_ONLY"
   else
     _spl_wsdoc_backup_psql "" "\\o '$work/tenants'
-SELECT tenant_id FROM workspace_doc WHERE tenant_id <> 'system' GROUP BY 1 ORDER BY 1;" ||
+SELECT d.tenant_id FROM workspace_doc d JOIN tenants w ON w.tenant_id = d.tenant_id WHERE d.tenant_id <> 'system' AND w.suspended_at IS NULL GROUP BY 1 ORDER BY 1;" ||
       { do_log "FATAL ENV=$ENV: the hub DB read failed (workspace list)"; return 1; }
     tenants="$(cat "$work/tenants" 2>/dev/null)"
   fi
@@ -88,19 +92,22 @@ SELECT tenant_id FROM workspace_doc WHERE tenant_id <> 'system' GROUP BY 1 ORDER
     case "$v" in
       ok*) ok=$((ok + 1)) ;;
       would-write*) would=$((would + 1)) ;;
+      skip*) skipped=$((skipped + 1)) ;;
       *) failed=$((failed + 1)) ;;
     esac
   done <<<"$tenants"
-  local sum="workspaces=$((ok + would + failed)) ok=$ok would_write=$would failed=$failed"
+  local sum="workspaces=$((ok + would + failed + skipped)) ok=$ok would_write=$would failed=$failed skipped=$skipped"
   ((failed == 0)) || { do_log "FATAL ENV=$ENV wsdoc backup $WSDOC_DAY: $sum"; return 1; }
   ((WSDOC_DRY == 0)) || { do_log "OK DRY RUN ENV=$ENV wsdoc backup $WSDOC_DAY: $sum; nothing uploaded, DRY_RUN=0 to upload"; return 0; }
   do_log "OK ENV=$ENV wsdoc backup $WSDOC_DAY: $sum"
 }
 
 # _spl_wsdoc_backup_one <tenant> <bucket> <dir> -> one verdict:
-# ok <counts> | would-write <counts> | FAIL <why>.
+# ok <counts> | would-write <counts> | skip suspended | FAIL <why>.
 _spl_wsdoc_backup_one() {
-  local t="$1" b="$2" d="$3" counts why
+  local t="$1" b="$2" d="$3" counts why st
+  st="$(_spl_wsdoc_backup_state "$t" "$d")"
+  [[ "$st" == active ]] || { _spl_wsdoc_backup_not_active "$st"; return 0; }
   _spl_wsdoc_backup_bucket_is "$t" "$b" || { echo "FAIL wrong-bucket gs://$b"; return 0; }
   gcloud storage buckets describe "gs://$b" --account="$GCP_ACCOUNT" --format='value(name)' >/dev/null 2>&1 ||
     { echo "FAIL no-bucket"; return 0; }
@@ -109,9 +116,26 @@ _spl_wsdoc_backup_one() {
   _spl_wsdoc_backup_manifest "$t" "$d" || { echo "FAIL manifest"; return 0; }
   counts="$(jq -r '"docs=\(.docs) items=\(.items) nodes=\(.nodes) assets=\(.assets)"' "$d/manifest.json")"
   ((WSDOC_DRY == 0)) || { echo "would-write $counts"; return 0; }
+  st="$(_spl_wsdoc_backup_state "$t" "$d")"
+  [[ "$st" == active ]] || { _spl_wsdoc_backup_not_active "$st"; return 0; }
   _spl_wsdoc_backup_put "$t" "$b" "$d" || { echo "FAIL put"; return 0; }
   why="$(_spl_wsdoc_backup_check "$t" "$b" "$d")" || { echo "FAIL $why"; return 0; }
   echo "ok $counts"
+}
+
+# _spl_wsdoc_backup_state <tenant> <dir> -> active | suspended | no-workspace,
+# or nothing when the read failed.
+_spl_wsdoc_backup_state() {
+  rm -f "$2/state"
+  _spl_wsdoc_backup_psql "$1" "\\o '$2/state'
+SELECT CASE WHEN count(*) = 0 THEN 'no-workspace' WHEN count(*) FILTER (WHERE suspended_at IS NULL) = 1 THEN 'active' ELSE 'suspended' END FROM tenants WHERE tenant_id = :'t';" || return 1
+  cat "$2/state" 2>/dev/null
+}
+
+# _spl_wsdoc_backup_not_active <state> -> the verdict of a workspace that gets
+# no backup: a suspended one is skipped, any other answer is a FAIL.
+_spl_wsdoc_backup_not_active() {
+  if [[ "$1" == suspended ]]; then echo "skip suspended"; else echo "FAIL state ${1:-unreadable}"; fi
 }
 
 # _spl_wsdoc_backup_bucket_is <tenant> <bucket>: the bucket is THAT

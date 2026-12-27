@@ -99,6 +99,7 @@ do_spl_lane_preempt() {
   lanes="$(spl_lane_preempt_lanes)" || { do_log "WARN prio-1 preemption: the running lanes were not read: nothing is paused for ask ${ask:0:8}"; return 1; }
   if [[ -n "$only" ]]; then spl_lane_preempt_only "$lanes" "$ask" "$only" || return 1; box="$ASKS_BOX" lanes="$REPLY"; fi
   facts="$(spl_lane_preempt_far_facts "$lanes" "$(spl_lane_preempt_facts "$lanes")" "$ask" "$box")"
+  lanes="$(spl_lane_preempt_ci "$lanes" "$facts")"
   facts="$(spl_lane_preempt_waited "$lanes" "$facts")" ||
     { do_log "WARN prio-1 preemption: the queue was not read, so a lane a priority 1 ask waits on cannot be told: nothing is paused for ask ${ask:0:8}"; return 1; }
   jq -r --argjson f "$facts" "$(spl_lane_preempt_jq)"' .[] | select(.state == "live") | $f[k].waited // empty | "INFO prio-1 preemption: " + .' <<<"$lanes" |
@@ -454,11 +455,13 @@ spl_lane_preempt_vendor() {  # ID
   esac
 }
 
-# B16c. The work class of the lane ID: its brief's Class: line, else feature.
+# B16c. The work class of the lane ID: the lifetime/class note of its launch
+# (a ci row, SPL-9736), else its brief's Class: line, else feature.
 spl_lane_preempt_class() {  # ID
   local f="$SPOOL_ROOT/$1/brief.md" c
   [[ -r "$f" ]] || f="$SPOOL_ROOT/$1/lifetime/brief.md"
-  c="$(sed -nE 's/^[*]*Class[*]*: *[*]*([a-z]+).*/\1/p' "$f" 2>/dev/null | sed -n 1p)"
+  c="$(head -c 16 "$SPOOL_ROOT/$1/lifetime/class" 2>/dev/null | tr -cd 'a-z')"
+  [[ "$c" =~ ^(ci|refactor|bug|feature)$ ]] || c="$(sed -nE 's/^[*]*Class[*]*: *[*]*([a-z]+).*/\1/p' "$f" 2>/dev/null | sed -n 1p)"
   [[ "$c" =~ ^(ci|refactor|bug|feature)$ ]] || c=feature
   printf '%s' "$c"
 }
@@ -488,7 +491,8 @@ spl_lane_preempt_loads() {
 
 # The facts of each live lane of this box, a JSON object keyed <id>@<box> (an
 # id can be on two boxes): {protect: "<why>" | "", idle: bool, was: the
-# Priority: of its brief or null, slug: its slug}.
+# Priority: of its brief or null, slug: its slug, ci: its class is ci
+# (SPL-9736)}.
 spl_lane_preempt_facts() {  # LANES
   local id why st here was
   here="$(spl_lane_preempt_here)"
@@ -500,7 +504,8 @@ spl_lane_preempt_facts() {  # LANES
     st="$(jq -r '.state // ""' "$SPOOL_ROOT/$id/heartbeat.json" 2>/dev/null || true)"
     was="$(cat "$SPOOL_ROOT/$id/brief.md" "$SPOOL_ROOT/$id/lifetime/brief.md" 2>/dev/null | sed -nE 's/^[*]*Priority[*]*: *([1-5])([^0-9].*)?$/\1/p' | sed -n 1p)"
     jq -n -c --arg i "$id@$here" --arg w "$why" --arg s "$st" --argjson p "${was:-null}" --arg g "$(spl_lane_preempt_slug "$id")" \
-      '{($i): {protect: $w, idle: ($s == "idle"), was: $p, slug: $g}}'
+      --argjson ci "$([[ "$(spl_lane_preempt_class "$id")" == ci ]] && echo true || echo false)" \
+      '{($i): {protect: $w, idle: ($s == "idle"), was: $p, slug: $g, ci: $ci}}'
   done < <(jq -r --arg b "$here" '.[] | select(.state == "live" and .agent_box == $b) | .agent_id' <<<"$1") | jq -s -c 'add // {}'
 }
 
@@ -569,10 +574,25 @@ spl_lane_preempt_gate() {  # ID
   done
 }
 
-# The jq of the effective priority of a lane (none: 3) and its review flag
-# (a -reviewer slug, or an R7 row naming the issue it reviews).
+# SPL-9736: a running ci lane (a repair of a red master, placed first as a 1)
+# counts as priority 1 (lprio), so no priority 1 ask pauses it, on any box.
+# The hub's fleet-lanes row has no class (its priority there is its issue's,
+# its topic's or 3). The class is read on the lane's own box, in its facts
+# (spl_lane_preempt_facts: ci = true from spl_lane_preempt_class, i.e. the
+# lifetime/class the placer wrote at the launch of a ci row, else the brief's
+# Class: line), so a lane of another box is a ci lane by the facts that box
+# sent (spawn-remote.sh --preempt facts). Facts not read: the lane is
+# protected anyway ("the facts of <box> were not read"), never paused; and
+# the box that pauses its own lane reads its facts again first. Prints LANES
+# with .class = "ci" on each lane whose FACTS say ci.
+spl_lane_preempt_ci() {  # LANES FACTS
+  jq -c --argjson f "$2" "$(spl_lane_preempt_jq)"' [.[] | if ($f[k].ci // false) == true then .class = "ci" else . end]' <<<"$1"
+}
+
+# The jq of the effective priority of a lane (none: 3; a ci lane: 1, SPL-9736)
+# and its review flag (a -reviewer slug, or an R7 row naming the issue it reviews).
 spl_lane_preempt_jq() {
-  printf '%s' 'def k: "\(.agent_id)@\(.agent_box)"; def lprio: (.priority // 3) | if . < 1 or . > 5 then 3 else . end;
+  printf '%s' 'def k: "\(.agent_id)@\(.agent_box)"; def lprio: if (.class // "") == "ci" then 1 else (.priority // 3) | if . < 1 or . > 5 then 3 else . end end;
   def review: (.agent_id | test("-reviewer$")) or ((.scope // "") | test("-reviewer$")) or any((.issues // [])[]; .review == true);'
 }
 

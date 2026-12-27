@@ -303,16 +303,21 @@ printf 'brief text\n%s\n' "$ES" >"$T/briefs/qto-gap.md"
 put "$P1" c-002@box-desk dispatch-88982c94-p "SPAWN REQUEST hand-pinned to sat"
 on pc do_spl_spawn_enqueue ASK_ID="$P1" SPAWN_CLASS=bug SPAWN_PLACE=claude:hand-sat-qto-gap >/dev/null 2>&1
 SAT_FULL="BOX sat  load5 28.8  cpus 16  180%  full  band 50..85 (box)"
-SAT_BUSY="BOX sat  load5 17.99  cpus 16  112%  full  band 50..85 (box)"
+SAT_HIGH="BOX sat  load5 17.99  cpus 16  112%  full  band 50..85 (box)"
+SAT_BUSY="BOX sat  load5 12.0  cpus 16  75%  under  band 50..85 (box)"
 rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
 out="$(on pc do_spl_spawn_place "PICK_BOXES=$SAT_FULL" 2>&1)"
 [[ "$(jq -r .state <<<"$(hubrow "$P1")")" == queued && ! -s "$T/launch.log" && ! -e "$T/pc/spool/asks/.place.last" ]] &&
   grep -q "pinned to sat: box sat at 180% is past its overflow mark (170%" <<<"$out" &&
   pass "hand-sat- slug, sat past its overflow mark: HOLD, nothing launched, no gap slot burned" || fail "pin hold: $out | $(hubrow "$P1")"
+out="$(on pc do_spl_spawn_place "PICK_BOXES=$SAT_HIGH" 2>&1)"
+[[ "$(jq -r .state <<<"$(hubrow "$P1")")" == queued && ! -s "$T/launch.log" ]] &&
+  grep -q "pinned to sat: box sat at 112% is at or over its high mark (85%)" <<<"$out" &&
+  pass "hand-sat- slug, sat at 112 %, over its high mark 85 % but under its overflow mark: HOLD, nothing launched (SPL-9736)" || fail "pin high hold: $out | $(hubrow "$P1")"
 out="$(on pc do_spl_spawn_place "PICK_BOXES=$SAT_BUSY" LAUNCH_ID=c-501 2>&1)"
 [[ "$(jq -r .reason <<<"$(hubrow "$P1")")" == "placed: c-501@box-desk" && -e "$T/pc/spool/asks/.place.last" ]] &&
   grep -q "^claude auto $T $T/briefs/qto-gap.md qto-gap SPAWN_BOX=sat$" "$T/launch.log" &&
-  pass "hand-sat-qto-gap: the brief of qto-gap is found and launched with SPAWN_BOX=sat (control: sat under its overflow mark)" ||
+  pass "hand-sat-qto-gap: the brief of qto-gap is found and launched with SPAWN_BOX=sat (control: sat under its high mark)" ||
   fail "pin launch: $out | $(hubrow "$P1") | $(cat "$T/launch.log")"
 grep -qx "qto-gap SPAWN_LANE_TOPIC=7c0de153-0000-4000-8000-000000003170" "$T/launch.log.env" &&
   pass "C6c twin: an ask topic dispatch-88982c94-p (an alias) is no topic: SPAWN_LANE_TOPIC is the discussion the enqueue put on the row (SPL-9316)" || fail "C6c twin: $(cat "$T/launch.log.env" 2>&1)"

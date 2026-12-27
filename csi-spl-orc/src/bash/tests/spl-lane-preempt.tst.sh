@@ -51,6 +51,17 @@
 #      box pauses it (PREEMPT_LANE), only its own lane, only for a queued
 #      priority 1 ask; one pause per ask on every box (the hub's claim); a
 #      lane lowered to 5 before a 5 from the start; no ENV, no ASKS_BOX: runs
+#  12. SPL-9736: a running ci lane (a repair of a red master; its fleet-lanes
+#      row carries its issue's priority, 5 here) counts as priority 1 and is
+#      never named: by the lifetime/class the placer wrote at its launch, or by
+#      its brief's Class: ci line; the priority 3 lane is named. Only ci lanes
+#      left: no victim, "priority 1" in the reason. CONTROL: the same lane with
+#      no class is named first. RED on origin/master a8e642c29c: the ci lane is
+#      named (lprio read only .priority). On another box (SPL-9735 + 9736): a
+#      far lane whose facts say ci is never named, a far box with only ci
+#      lanes gives no victim, and the box asked to pause its own ci lane
+#      (PREEMPT_LANE) refuses it. CONTROL: the same far facts without ci: the
+#      far 5 is named. The facts of a ci lane carry ci: true.
 # RED controls: the picker with reviews last whatever their priority
 # (origin/master before SPL-9674) fails case 1; the picker at lprio >= 3 (origin/master before
 # SPL-9584) fails the priority 2 cases of case 1; the pause without do_spl_lane_wip_push, or without
@@ -571,6 +582,38 @@ queue "$(q10 $P1ASK 1 one)"; gq -C "$T/repo" checkout -q master; gq -C "$T/repo"
 run; [[ "$(victim)" == w5@boxa ]] && pass "10 CONTROL SPL-50 landed: the priority 5 lane is named again" || fail "10 landed: $(cat "$T/out")"
 touch "$T/queue-down"; run; [[ -z "$(victim)" ]] && grep -q "WARN prio-1 preemption: the queue was not read" "$T/out" && pass "10 the queue is not read: nothing is picked" || fail "10 down: $(cat "$T/out")"; rm -f "$T/queue-down"
 
+# 12. a ci lane counts as priority 1 (SPL-9736)
+reset; rm -f "$T/queue.json"
+for i in ci5 cb5 w3; do hb "$i" idle; done
+mkdir -p "$T/spool/ci5/lifetime" "$T/spool/cb5/lifetime"
+printf 'ci\n' >"$T/spool/ci5/lifetime/class"
+printf '# Lane brief: fix the red master\n\nClass: ci\nPriority: 5\n' >"$T/spool/cb5/lifetime/brief.md"
+lanes "$(lane ci5 5)" "$(lane w3 3)"
+run; [[ "$(victim)" == w3@boxa ]] && pass "12 a ci lane (lifetime/class ci, row priority 5) is never named: the priority 3 lane is" || fail "12 class file: $(cat "$T/out")"
+lanes "$(lane cb5 5)" "$(lane w3 3)"
+run; [[ "$(victim)" == w3@boxa ]] && pass "12 a ci lane by its brief's Class: ci line is never named either" || fail "12 brief: $(cat "$T/out")"
+lanes "$(lane ci5 5)" "$(lane cb5 5)"
+run; [[ -z "$(victim)" ]] && grep -q "no eligible prio 2..5 victim.*2 priority 1" "$T/out" && pass "12 only ci lanes run: no victim, they count as priority 1" || fail "12 none: $(cat "$T/out")"
+rm -f "$T/spool/ci5/lifetime/class"
+lanes "$(lane ci5 5)" "$(lane w3 3)"
+run; [[ "$(victim)" == ci5@boxa ]] && pass "12 CONTROL the same lane with no class: the priority 5 lane is named first" || fail "12 control: $(cat "$T/out")"
+
+
+# 12. ... on another box: the class is read there and sent in its facts
+reset; hb x4 idle; lanes "$(lane x4 4)" "$(lane z5 5 boxb)"; far facts ok 'facts: {"z5@boxb":{"protect":"","idle":true,"ci":true}}'
+run; [[ "$(victim)" == x4@boxa ]] && pass "12 a lane of boxb whose facts say ci is never named: the 4 here is" || fail "12 far ci: $(cat "$T/out")"
+lanes "$(lane z5 5 boxb)"
+run; [[ -z "$(victim)" ]] && grep -q "no eligible prio 2..5 victim.*1 priority 1" "$T/out" && pass "12 only a ci lane on boxb: no victim, it counts as priority 1" || fail "12 far ci none: $(cat "$T/out")"
+reset; hb x4 idle; lanes "$(lane x4 4)" "$(lane z5 5 boxb)"; far facts ok 'facts: {"z5@boxb":{"protect":"","idle":true,"ci":false}}'
+run; [[ "$(victim)" == z5@boxb ]] && pass "12 CONTROL the same far facts without ci: the 5 of boxb is named" || fail "12 far control: $(cat "$T/out")"
+reset; hb b5 idle; mkdir -p "$T/spool/b5/lifetime"; printf 'ci\n' >"$T/spool/b5/lifetime/class"
+got="$(env -u ENV -u PREEMPT_ASK SPOOL_ROOT="$T/spool" LANE_BOX=boxa PREEMPT_FACTS=b5 "$PROJ_ROOT/run" -a do_spl_lane_preempt 2>&1)"
+grep -q '^preempt-facts	{"b5@boxa":{.*"ci":true}}' <<<"$got" && pass "12 the facts a box sends for its ci lane carry ci: true" || fail "12 facts ci: $got"
+reset6; wt x4; hb x4 idle; mkdir -p "$T/spool/x4/lifetime"; printf 'ci\n' >"$T/spool/x4/lifetime/class"; lanes "$(lane x4 4)"; p1row queued 1
+ASK=$AID run DRY_RUN=0 PREEMPT_LANE=x4
+[[ ! -e "$T/closed" && ! -e "$T/spool/x4/lifetime/paused.json" ]] && ! grep -q "^preempt-paused	x4" "$T/out" && pass "12 the box asked to pause its own ci lane refuses: it reads the class again" || fail "12 far own ci: $(cat "$T/out")"
+rm -f "$T/spool/x4/lifetime/class"; ASK=$AID run DRY_RUN=0 PREEMPT_LANE=x4
+grep -q "^preempt-paused	x4@boxa" "$T/out" && pass "12 CONTROL the same lane with no class: it is paused" || fail "12 far own control: $(cat "$T/out")"
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }
 echo "FAIL: $fails"

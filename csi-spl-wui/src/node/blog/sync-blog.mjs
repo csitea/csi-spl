@@ -94,7 +94,7 @@ export function blogLocales(dir = BLOG_LOCALES, cnf = blogCnf()) {
 }
 
 const KEYS = new Set(['id', 'lang', 'type', 'title', 'summary', 'share_text', 'share_long', 'date', 'published', 'author', 'agy_review',
-  'tags', 'image', 'image_alt', 'image_prompt', 'image_override', 'gallery', 'gallery_alt', 'deck', 'draft', 'event_start', 'event_end'])
+  'tags', 'image', 'image_alt', 'image_prompt', 'image_override', 'length_override', 'gallery', 'gallery_alt', 'deck', 'draft', 'event_start', 'event_end'])
 const LISTS = new Set(['tags', 'gallery', 'gallery_alt'])
 /* a gallery holds at most this many body pictures, <id>-g1 .. <id>-g<GALLERY_MAX> */
 export const GALLERY_MAX = 6
@@ -188,6 +188,7 @@ export function validateMeta(meta, { id, lang, locales }) {
   if (meta.type !== undefined && !TYPES.has(meta.type)) bad.push(`unknown type ${meta.type}`)
   if (typeof meta.date === 'string' && !(DATE_RE.test(meta.date) && !Number.isNaN(Date.parse(meta.date)))) bad.push(`date ${meta.date} is not yyyy-mm-dd`)
   if (typeof meta.summary === 'string' && meta.summary.length > 160) bad.push('summary over 160 chars')
+  if (typeof meta.length_override === 'string' && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(meta.length_override)) bad.push(`length_override ${meta.length_override} is not an owner msg uuid`)
   if (typeof meta.share_text === 'string' && Array.from(meta.share_text).length > SHARE_TEXT_MAX) bad.push(`share_text over ${SHARE_TEXT_MAX} chars`)
   if (typeof meta.share_long === 'string') bad.push(...shareLongBad(meta.share_long))
   if (typeof meta.author === 'string' && !AGENT_RE.test(meta.author)) bad.push(`author ${meta.author} is not an id`)

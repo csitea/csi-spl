@@ -126,6 +126,13 @@ out=$(run_check BLOG_FILES="$N" NO_SLOT=1); rc=$?
 # ---- 3. one control per row ------------------------------------------------
 words=$(for _ in $(seq 451); do printf 'word '; done)
 { post en 2026-10-09-hello news; echo "$words"; } | sed '/^The fleet/d' | put "$N";   refused "a 451-word body" size "$N"
+LOVR="length_override: a82465d2-3182-4d12-a335-36c4acb9b5bd"
+{ post en 2026-10-09-hello news "$LOVR"; echo "$words"; } | sed '/^The fleet/d' | put "$N"
+out=$(run_check BLOG_FILES="$N"); [[ $? -eq 0 ]] && pass "length_override (owner msg uuid) lifts the word limit, its uuid is no hex token" || fail "length_override: $out"
+{ post en 2026-10-09-hello news "$LOVR"; echo "$words"; } | sed -e '/^The fleet/d' -e 's/^summary: .*/summary: "'"$(printf 'x%.0s' $(seq 161))"'"/' | put "$N"; refused "length_override keeps the 160-char summary limit" size "$N"
+{ post en 2026-10-09-hello news 'length_override: yes'; echo "$words"; } | sed '/^The fleet/d' | put "$N"; refused "a length_override that is no uuid" frontmatter "$N"
+{ post en 2026-10-09-hello news 'length_override: a82465d2'; echo "$words"; } | sed '/^The fleet/d' | put "$N"; refused "a short hex length_override is refused as frontmatter" frontmatter "$N"
+{ post en 2026-10-09-hello news "$LOVR"; echo "$LOVR"; } | put "$N"; refused "the length_override uuid in the body" "hex tokens" "$N"
 { post en 2026-10-09-hello news; echo "$words" | cut -d' ' -f1-440; } | put "$N"
 out=$(run_check BLOG_FILES="$N"); [[ $? -eq 0 ]] && pass "a 447-word body passes" || fail "447 words: $out"
 post en 2026-10-09-hello news | sed 's/^summary: .*/summary: "'"$(printf 'x%.0s' $(seq 161))"'"/' | put "$N"; refused "a 161-char summary" size "$N"

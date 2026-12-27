@@ -565,7 +565,7 @@ changes, and by CI:
 | check | refuses |
 |---|---|
 | frontmatter | a missing field (a published `en` post also needs `share_text` and `share_long`, 3.4), an unknown `type`, an `id` that does not match the file name, a `lang` that does not match the dir, `image` without `image_alt`, a non-draft post without `image` (owner msg fede16a9), a hand-set `published`, a copy without `agy_review`, an `agy_review` that is neither an agy seat id (`a-NNN`) nor `owner-waiver-<owner msg uuid>` (full lowercase uuid; the waiver lets a copy ship, the agy review of 3.7 is still owed and replaces it) |
-| size | a body over 450 words; a summary over 160 chars |
+| size | a body over 450 words (unless `length_override: <owner msg uuid>` is set; the summary limit stays); a summary over 160 chars |
 | hygiene | anything `do_check_dist_hygiene` refuses, plus the release-note ban list. The list is a secret (Secret Manager slot): read through the per-env SA, **fail closed** when unreadable or empty, and a refusal names the file and line, never the pattern (s111-3 change 8) |
 | public-safe, "matrix" only | a personal name (the hygiene name list), an email address, a phone number, an internal host, a box name, a `/home/` path; an `image_prompt` that asks for a real or named person |
 | hex tokens | **any** token of 7+ hex chars, or a uuid, that `git cat-file -e <tok>^{commit}` cannot resolve on `origin/master`. Message ids and shas look alike, so none is told apart by pattern (s111-3 change 5) |

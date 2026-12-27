@@ -85,6 +85,10 @@ try {
   ok('CONTROL a typo key (draf: true) is refused, never ignored', /unknown key draf/.test(threw), threw)
   ok('image_override (the owner msg id of a people picture, spec 111 5.4) is a known key',
     parseFrontmatter(post('2026-10-05-a').replace('draft: false', 'image_override: a2752059-0e93-4a78-b933-b47830f437c7\ndraft: false')).meta.image_override === 'a2752059-0e93-4a78-b933-b47830f437c7')
+  ok('length_override (an owner msg uuid lifting the word limit) is a known key and validates',
+    validateMeta({ ...fm.meta, length_override: 'a82465d2-3182-4d12-a335-36c4acb9b5bd' }, { id: '2026-10-05-a', lang: 'en', locales: LOCALES }).length === 0)
+  ok('CONTROL a non-uuid length_override is refused',
+    validateMeta({ ...fm.meta, length_override: 'a82465d2' }, { id: '2026-10-05-a', lang: 'en', locales: LOCALES }).some((b) => /length_override .* is not an owner msg uuid/.test(b)))
   ok('a valid copy passes validation', validateMeta(fm.meta, { id: '2026-10-05-a', lang: 'en', locales: LOCALES }).length === 0)
   /* the share row's teaser (spec 090 T043): optional, at most SHARE_TEXT_MAX code points */
   ok('share_text is a known key and parses', parseFrontmatter(post('2026-10-05-a').replace(/^share_text: .*$/m, 'share_text: "Read this, then share it."')).meta.share_text === 'Read this, then share it.')

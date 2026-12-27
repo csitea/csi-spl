@@ -14,7 +14,10 @@
 # @description                owner-waiver-<owner msg uuid> (the owner let the
 # @description                post ship before agy could review it; the agy
 # @description                review is still owed and replaces the waiver)
-# @description   size         body over env.blog.max_words, summary over 160 chars
+# @description   size         body over env.blog.max_words (unless
+# @description                length_override: <owner msg uuid> is set; the
+# @description                160-char summary limit always holds), summary
+# @description                over 160 chars
 # @description   hygiene      the 10 ci distribution-hygiene Sweep (read out of
 # @description                the workflow, never a copy) plus the release-note
 # @description                ban list, a Secret Manager slot read as the per-env
@@ -28,7 +31,8 @@
 # @description                never is)
 # @description   hex tokens   any 7+ hex token (with a digit) or uuid that is not
 # @description                a commit on BLOG_CHECK_REF (default origin/master),
-# @description                except the uuid on an image_override line
+# @description                except the uuid on an image_override or
+# @description                length_override line
 # @description   facts        a v<X.Y.Z> tag that is not on BLOG_CHECK_REF
 # @description   author       not an agent id (spec 061 grammar) or the site name
 # @description   digest       a second digest for a date; published outside
@@ -230,7 +234,16 @@ spl_blog_file() {
   fi
   spl_blog_author "$tree" "$rel" "$(_bf author)" "$(_bf agy_review)"
   spl_blog_published "$tree" "$rel" "$ref" "$(_bf published)"
-  spl_blog_size "$tree" "$rel" "$(_bf summary)"
+  local len_ovr=""
+  v="$(_bf length_override)"
+  if [[ -n "$v" ]]; then
+    if [[ "$v" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+      len_ovr="$v"
+    else
+      spl_blog_refuse "$rel" "$(spl_blog_line "$tree" "$rel" length_override)" frontmatter "length_override '$v' is not an owner msg uuid"
+    fi
+  fi
+  spl_blog_size "$tree" "$rel" "$(_bf summary)" "$len_ovr"
   v="$(_bf image_override)"
   [[ -z "$v" || "$v" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] ||
     { spl_blog_refuse "$rel" "$(spl_blog_line "$tree" "$rel" image_override)" frontmatter "image_override '$v' is not an owner msg uuid"; v=""; }
@@ -275,11 +288,13 @@ spl_blog_published() {
   fi
 }
 
-# spl_blog_size <tree> <rel> <summary> - body words and summary chars.
+# spl_blog_size <tree> <rel> <summary> [<length override uuid>] - body words and summary chars.
 spl_blog_size() {
   local words chars
-  words="$(awk 'f >= 2 { print } $0 == "---" { f++ }' "$1/$2" | wc -w)"
-  (( words <= BLOG_MAX_WORDS )) || spl_blog_refuse "$2" 1 size "the body is $words words (max $BLOG_MAX_WORDS)"
+  if [[ -z "${4:-}" ]]; then
+    words="$(awk 'f >= 2 { print } $0 == "---" { f++ }' "$1/$2" | wc -w)"
+    (( words <= BLOG_MAX_WORDS )) || spl_blog_refuse "$2" 1 size "the body is $words words (max $BLOG_MAX_WORDS)"
+  fi
   chars="$(printf '%s' "$3" | LC_ALL=C.UTF-8 wc -m)"
   (( chars <= 160 )) || spl_blog_refuse "$2" "$(spl_blog_line "$1" "$2" summary)" size "the summary is $chars chars (max 160)"
 }
@@ -347,7 +362,7 @@ spl_blog_tokens() {
       git -C "$tree" merge-base --is-ancestor "$c" "$ref" 2>/dev/null ||
       spl_blog_refuse "$rel" "$ln" "hex tokens" "'$tok' is not a commit on $ref"
   done < <(perl -ne '
-    next if $. > 1 && !$fmend && /^image_override: [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+    next if $. > 1 && !$fmend && /^(image|length)_override: [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
     $fmend = 1 if $. > 1 && /^---$/;
     my $u = qr/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/;
     while (/(?<![0-9A-Za-z-])($u)(?![0-9A-Za-z-])/g) { print "$. $1\n" }

@@ -529,7 +529,7 @@ func searchMessagesSQL(tenant string, q SearchQuery, sig bool, ids []string) (st
 	c.tn, c.now = t, now
 	priv := "true"
 	if q.Box != nil {
-		priv = c.boxDoor("m", t, q)
+		priv = c.boxDoor("m", t, q, false)
 	} else if q.Viewer != "" {
 		v := c.arg(q.Viewer)
 		c.who, c.viewer = q.Viewer, v
@@ -578,7 +578,7 @@ func (s *Postgres) SearchFiles(ctx context.Context, tenant string, q SearchQuery
 	t, now := c.arg(tenant), c.arg(q.Now)
 	priv := "true"
 	if q.Box != nil {
-		priv = "false" // a box reads no files yet
+		priv = c.boxDoor("m", t, q, true)
 	} else if q.Viewer != "" {
 		v := c.arg(q.Viewer)
 		// rdb 0028: a channel message is NOT automatically visible any more -
@@ -663,7 +663,7 @@ func searchTopicsSQL(tenant string, q SearchQuery, sig bool, ids []string) (stri
 	// topic, so a #lobby topic carrying a DM listed the DM's ends and count.
 	door := ""
 	if q.Box != nil {
-		door = " AND " + c.boxDoor("messages", t, q)
+		door = " AND " + c.boxDoor("messages", t, q, false)
 	} else if q.Viewer != "" {
 		v := c.arg(q.Viewer)
 		pub, mine := c.arg(PublicChannels), c.arg(q.ViewerChannels)

@@ -205,14 +205,13 @@ async function pastEndRun(browser, vp) {
   const { ctx, p, errors } = await open(browser, vp)
   try {
     await sortBy(p, 'priority')
-    await until(p, starts(59, 58, 0))
-    await moreAt(p)
-    const before = await drawn(p)
+    /* 30 cards = the short-list fill is done */
+    const before = await until(p, (l) => l.length === 30 && starts(59, 58, 0)(l))
     await liveReply(p, 57)
     await p.waitForFunction((t) => document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$pinia._s.get('channel').priorityFor(t) === 5, { timeout: 8000 }, id(57))
     await new Promise((r) => setTimeout(r, 300))
     const after = await drawn(p)
-    ok(`${tag}: a live reply for the 5, not loaded, draws no card ahead of the pages left`, !before.includes(57) && after.join() === before.join(), after)
+    ok(`${tag}: a live reply for the 5, not loaded, draws no card ahead of the pages left`, before.length === 30 && !before.includes(57) && after.join() === before.join(), after)
     const whole = [59, 58, ...THREES, 57]
     let inOrder = true
     let clicks = 0

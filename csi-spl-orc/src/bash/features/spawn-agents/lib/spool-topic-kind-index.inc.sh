@@ -14,26 +14,36 @@
 # It holds only definitive answers of that same probe (rc 0: owner or agent
 # with >=1 row seen), never a blind 0-row probe ("unknown", SPL-6527):
 #   owner   final: a topic does not lose its human post.
-#   agent   the answer at any age; past SPOOL_TOPIC_KIND_TTL s (default 600)
+#   agent   past SPOOL_TOPIC_KIND_TTL s (default 600) still the answer, and
 #           the send starts ONE detached refresh and does not wait for it.
+#           Older than a day (_TOPIC_KIND_DAY) the send probes this one topic
+#           first, bounded as for an absent one (SPL-9755): a person may have
+#           joined since. With no hub answer the old one stands.
 #           A legacy 3-column agent line (no 4th column "seen", possibly from
 #           a pre-SPL-6527 blind probe) is immediately stale (epoch 0), and
 #           any refresh that gets "unknown" evicts the agent line.
 #   absent  (no entry, no index) the probe runs on the send path as before,
 #           and its definitive answer is written to the index.
 # The detached refresh (flock on <index>.lock) re-probes the topic the send
-# needs, then at most SPOOL_TOPIC_KIND_REFRESH_MAX (default 20) stale agent
-# entries, oldest first, then warms the index with the uuid topics of this box's inbox
+# needs, then at most SPOOL_TOPIC_KIND_REFRESH_MAX (default 0: none, SPL-9755)
+# other stale agent entries, oldest first, then warms the index with the uuid topics of this box's inbox
 # messages from the last SPOOL_TOPIC_KIND_WARM_MIN minutes (default 1440),
 # at most SPOOL_TOPIC_KIND_WARM_MAX of them (default 40) per run: the topic
 # an agent replies on is mostly one it received. Measured 2026-11-25 on a
 # fleet box, 2 days of outboxes: 430 of 2157 uuid sends were the first send
 # on their topic from that box, the probe's cost without warming.
 #
+# A topic a refresh got no owner / agent answer for goes to topic-kind.skip
+# beside the index, <task uuid> TAB <epoch s until which warming leaves it out>:
+# a day after "unknown", 15 min after no answer at all (SPL-9755). Before, each
+# run asked the same first 40 again and the rest never got a turn. The topic a
+# send needs is asked whatever this file says.
+#
 # SPOOL_TOPIC_KIND_INDEX=0 turns the index off (the probe on every send).
 
 _topic_kind_idx() { printf '%s/dispatch/topic-kind.idx' "$SPOOL_ROOT"; }
 _TOPIC_KIND_UUID_RX='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+_TOPIC_KIND_DAY=86400
 
 topic_kind_index_on() { [ "${SPOOL_TOPIC_KIND_INDEX:-1}" != 0 ]; }
 
@@ -99,20 +109,34 @@ topic_kind_index_del() {  # TASK
 
 # The stale agent entries (past TTL or legacy 3-column without "seen"), one
 # uuid per line, oldest first (a legacy line counts as epoch 0), at most
-# SPOOL_TOPIC_KIND_REFRESH_MAX of them (default 20; 0 probes none) per run
+# SPOOL_TOPIC_KIND_REFRESH_MAX of them (default 0: none) per run
 # (SPL-7168): one probe is ~2 s (n=5, 2026-12-03), so the 726 stale entries a
 # fleet box held made one uncapped run last ~25 min, and the next send started
-# the next one as soon as it ended.
+# the next one as soon as it ended. The old default 20 never caught up either:
+# ~5,000 entries on a fleet box, each stale again after the TTL (SPL-9755).
 _topic_kind_stale() {
-  local max="${SPOOL_TOPIC_KIND_REFRESH_MAX:-20}"
-  [[ "$max" =~ ^[0-9]+$ ]] || max=20
+  local max="${SPOOL_TOPIC_KIND_REFRESH_MAX:-0}"
+  [[ "$max" =~ ^[0-9]+$ ]] || max=0
   [ "$max" -gt 0 ] || return 0
   awk -F'\t' -v now="$(date +%s)" -v ttl="$(_topic_kind_ttl)" '$2 == "agent" && ($4 != "seen" || now - $3 >= ttl) { print ($4 == "seen" ? $3 + 0 : 0), $1 }' "$(_topic_kind_idx)" 2>/dev/null |
     sort -n -k1,1 | awk -v m="$max" 'NR <= m { print $2 }'
 }
 
+_topic_kind_skip() { printf '%s/dispatch/topic-kind.skip' "$SPOOL_ROOT"; }
+
+# Drop the skip file's expired lines, the last line of a topic wins. Only the
+# refresh run writes the file, under its lock.
+_topic_kind_skip_prune() {
+  local f tmp
+  f="$(_topic_kind_skip)"
+  [ -s "$f" ] || return 0
+  tmp="$(mktemp "${f%/*}/.topic-kind.XXXXXX")" || return 1
+  awk -F'\t' -v now="$(date +%s)" '{ e[$1] = $2 } END { for (t in e) if (e[t] + 0 > now) print t "\t" e[t] }' "$f" >"$tmp" &&
+    chmod 0664 "$tmp" 2>/dev/null && mv -f "$tmp" "$f" || { rm -f "$tmp"; return 1; }
+}
+
 # At most SPOOL_TOPIC_KIND_WARM_MAX uuid topics of the recent inbox messages
-# that the index does not hold, one per line.
+# that neither the index nor the skip file holds, one per line.
 _topic_kind_warm_list() {
   local f min="${SPOOL_TOPIC_KIND_WARM_MIN:-1440}" max="${SPOOL_TOPIC_KIND_WARM_MAX:-40}"
   f="$(_topic_kind_idx)"
@@ -121,7 +145,7 @@ _topic_kind_warm_list() {
   [ "$max" -gt 0 ] || return 0
   find "$SPOOL_ROOT" -mindepth 3 -maxdepth 3 -path '*/inbox/*.json' -mmin "-$min" -print0 2>/dev/null |
     xargs -0r jq -r '.task_id // empty' 2>/dev/null | grep -E "$_TOPIC_KIND_UUID_RX" | sort -u |
-    grep -vxFf <(cut -f1 "$f" 2>/dev/null) | head -n "$max"
+    grep -vxFf <(cut -f1 "$f" "$(_topic_kind_skip)" 2>/dev/null) | head -n "$max"
 }
 
 # ONE detached refresh run (flock -n on <index>.lock): PROBE_FN TASK prints
@@ -132,7 +156,7 @@ _topic_kind_warm_list() {
 # $(...) nor its `2>&1 | ...` pipe waits for it. The optional TASK (the topic
 # the send needs) is probed first, outside the stale cap.
 topic_kind_index_refresh_bg() {  # PROBE_FN [TASK]
-  local f probe="$1" need="${2:-}" k rc t
+  local f probe="$1" need="${2:-}" k rc t hold
   f="$(_topic_kind_idx)"
   [ -d "${f%/*}" ] || return 0
   (
@@ -140,13 +164,16 @@ topic_kind_index_refresh_bg() {  # PROBE_FN [TASK]
     exec 9>>"$f.lock" || exit 0
     chmod 0664 "$f.lock" 2>/dev/null
     flock -n 9 || exit 0
+    _topic_kind_skip_prune
     while IFS= read -r t; do
       k="$("$probe" "$t" 2>/dev/null)"; rc=$?
       if [ "$rc" -eq 0 ] && { [ "$k" = owner ] || [ "$k" = agent ]; }; then
         topic_kind_index_put "$t" "$k"
-      elif [ "$k" = unknown ]; then
-        topic_kind_index_del "$t"
+        continue
       fi
+      hold=900
+      [ "$k" = unknown ] && { hold=$_TOPIC_KIND_DAY; topic_kind_index_del "$t"; }
+      printf '%s\t%s\n' "$t" $(( $(date +%s) + hold )) >>"$(_topic_kind_skip)"
     done < <({ [[ "$need" =~ $_TOPIC_KIND_UUID_RX ]] && echo "$need"; _topic_kind_stale; _topic_kind_warm_list; } | awk '!seen[$0]++')
   ) </dev/null >/dev/null 2>&1 &
   disown 2>/dev/null || true

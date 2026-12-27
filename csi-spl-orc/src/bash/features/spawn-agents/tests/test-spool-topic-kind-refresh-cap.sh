@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# SPL-7168: one detached topic-kind refresh run probes at most
-# SPOOL_TOPIC_KIND_REFRESH_MAX (default 20) stale agent entries, oldest first
-# (a legacy 3-column line counts as epoch 0), plus the topic the send needs,
-# probed first. An index with N=200 stale entries made one uncapped run probe
-# all 200 (~2 s each on a fleet box: a refresh that never ends). Owner and
-# fresh agent entries are never probed. A counting FAKE probe, no hub.
-# Red control: SPOOL_TOPIC_KIND_REFRESH_SRC=<the parent commit's lib> probes
-# all 200.
+# SPL-9755: one detached topic-kind refresh run re-asks only the topic the send
+# needs; SPOOL_TOPIC_KIND_REFRESH_MAX (default 0, was 20) adds that many other
+# stale agent entries, oldest first (SPL-7168; a legacy 3-column line counts as
+# epoch 0). Owner and fresh agent entries are never probed. An agent answer
+# older than a day is asked again BEFORE the send. Warming leaves out a topic it
+# got no owner / agent answer for: a day after "unknown", 15 min after none. A counting FAKE probe, no hub.
+# Red control: SPOOL_TOPIC_KIND_REFRESH_SRC=<the parent commit's lib> probes 21.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 # shellcheck source=../../../tests/wait-event.inc.sh
@@ -39,39 +38,99 @@ fill() {  # the index: N stale agent entries (entry i is i s older than i+1), pl
 }
 probe() { echo "$1" >>"$C"; echo agent; }
 n_calls() { grep -c . "$C" 2>/dev/null || true; }
-at_least() { [ "$(n_calls)" -ge "$1" ]; }
 lock_free() { flock -n "$I.lock" true; }
 uids() { local i; for i in $(seq "$1" "$2"); do uid "$i"; echo; done; }
-run_once() {  # EXPECTED [TASK]: start one run, wait for EXPECTED probes, then for its lock to drop
-  topic_kind_index_refresh_bg probe "${2:-}"
-  wait_event 30 at_least "$1"
+# The last list of a run (the warming, off in 1..3) marks that the run holds its lock
+# and has listed all it will probe; the lock then drops when it is over.
+eval "real_$(declare -f _topic_kind_warm_list)"
+_topic_kind_warm_list() { real__topic_kind_warm_list; : >"$T_TMP/listed"; }
+run_once() {  # [TASK]: one run, start to end
+  rm -f "$T_TMP/listed"
+  topic_kind_index_refresh_bg probe "${1:-}"
+  wait_event 30 test -e "$T_TMP/listed"
   wait_event 30 lock_free
 }
 
-# ---- 1. the default cap: 20 stale entries + the needed topic --------------
-fill
-s=$(date +%s%N); run_once 21 "$NEED"; ms=$(( ($(date +%s%N) - s) / 1000000 ))
-echo "    one run, N=$N stale entries, default cap: $(n_calls) probes, ${ms} ms"
-eq "1. one run probes the needed topic + at most 20 stale entries (N=$N)" 21 "$(n_calls)"
-eq "1. ... the needed topic first" "$NEED" "$(head -1 "$C")"
-eq "1. ... then the legacy 3-column line (epoch 0, oldest)" "$LEG" "$(sed -n 2p "$C")"
-eq "1. ... then the oldest stale entries, in order" "$(uids 1 19)" "$(sed -n '3,21p' "$C")"
-hasnt "1. ... never the owner entry" "$OWN" "$(cat "$C")"
-hasnt "1. ... never the fresh agent entry" "$FRESH" "$(cat "$C")"
-check "1. ... and the probed entries carry a fresh probe time" \
-  test "$(( $(date +%s) - $(awk -F'\t' -v t="$(uid 1)" '$1 == t { print $3 }' "$I") ))" -lt 100
-eq "1. ... the owner entry stays owner" owner "$(awk -F'\t' -v t="$OWN" '$1 == t { print $2 }' "$I")"
+# ---- 1. the default: only the topic the send needs -------------------------
+fill; run_once "$NEED"
+echo "    one run, N=$N stale entries, default: $(n_calls) probe(s)"
+eq "1. one default run probes exactly the needed topic (N=$N stale)" "$NEED" "$(cat "$C")"
+check "1. ... which carries a fresh probe time" \
+  test "$(( $(date +%s) - $(awk -F'\t' -v t="$NEED" '$1 == t { print $3 }' "$I") ))" -lt 100
+fill; run_once "$LEG"
+eq "1. a needed legacy 3-column line is still re-asked" "$LEG" "$(cat "$C")"
+fill; run_once
+eq "1. no needed topic: no probe" 0 "$(n_calls)"
+fill; SPOOL_TOPIC_KIND_REFRESH_MAX=junk run_once "$NEED"
+eq "1. a non-number falls back to the default" "$NEED" "$(cat "$C")"
 
-# ---- 2. the next run takes the next oldest -----------------------------------
-: >"$C"; run_once 20
-eq "2. the next run probes the next 20 oldest" "$(uids 20 39)" "$(cat "$C")"
+# ---- 2. the knob: needed first, then the oldest, never owner or fresh --------
+fill; SPOOL_TOPIC_KIND_REFRESH_MAX=5 run_once "$NEED"
+eq "2. SPOOL_TOPIC_KIND_REFRESH_MAX=5: needed, legacy, then the oldest" \
+  "$NEED"$'\n'"$LEG"$'\n'"$(uids 1 4)" "$(cat "$C")"
+eq "2. ... the owner entry stays owner" owner "$(awk -F'\t' -v t="$OWN" '$1 == t { print $2 }' "$I")"
+: >"$C"; SPOOL_TOPIC_KIND_REFRESH_MAX=5 run_once
+eq "2. ... the next run takes the next oldest" "$(uids 5 9)" "$(cat "$C")"
+fill; SPOOL_TOPIC_KIND_REFRESH_MAX=500 run_once
+eq "2. ... over the cap: every stale entry" $(( N + 2 )) "$(n_calls)"
+hasnt "2. ... never the owner entry" "$OWN" "$(cat "$C")"
+hasnt "2. ... nor the fresh agent entry" "$FRESH" "$(cat "$C")"
 
-# ---- 3. the knob ---------------------------------------------------------------
-fill; SPOOL_TOPIC_KIND_REFRESH_MAX=5 run_once 6 "$NEED"
-eq "3. SPOOL_TOPIC_KIND_REFRESH_MAX=5: the needed topic + 5" 6 "$(n_calls)"
-fill; SPOOL_TOPIC_KIND_REFRESH_MAX=0 run_once 1 "$NEED"
-eq "3. SPOOL_TOPIC_KIND_REFRESH_MAX=0: only the needed topic" "$NEED" "$(cat "$C")"
-fill; SPOOL_TOPIC_KIND_REFRESH_MAX=junk run_once 20
-eq "3. a non-number falls back to the default 20" 20 "$(n_calls)"
+# ---- 3. the guard on a topic a person joined since the last probe ------------
+# The index says agent, the hub now says owner. Red control: SS=<the parent
+# commit's spool-send.sh> sends the message on the day-old entry.
+t_spool_bin || { nok "cannot build spool"; t_done; exit 1; }
+SS="${SS:-$T_SCRIPTS/spool-send.sh}"
+mkdir -p "$SPOOL_ROOT/c-370/inbox" "$SPOOL_ROOT/c-346/inbox"
+cat >"$T_TMP/probe" <<SH
+#!/usr/bin/env bash
+echo "\$1" >>"$C"
+[ -z "\$ANS" ] || echo "\$ANS"
+exit "\${ANS_RC:-0}"
+SH
+chmod +x "$T_TMP/probe"
+export SPOOL_OWNER_TOPIC_CMD="$T_TMP/probe" ANS=owner
+entry() { printf '%s\tagent\t%s\tseen\n' "$NEED" $(( $(date +%s) - $1 )) >"$I"; : >"$C"; }
+send() {  # "<rc> <messages in the inbox>", once its detached refresh is over
+  local rc
+  bash "$SS" --from c-370 --to c-346 --kind note --task "$NEED" --body go --no-poke >/dev/null 2>"$T_TMP/err"; rc=$?
+  wait_event 30 env_idle "SPOOL_ROOT=$SPOOL_ROOT"
+  echo "$rc $(find "$SPOOL_ROOT/c-346/inbox" -name '*.json' | wc -l)"
+}
+entry 7200
+eq "3. asked 2 h ago: the first send still goes (as before)" "0 1" "$(send)"
+eq "3. ... and the second is refused: the refresh found the person" "3 1" "$(send)"
+entry 90000
+eq "3. asked 25 h ago: the first send is refused already" "3 1" "$(send)"
+eq "3. ... after one probe" "$NEED" "$(cat "$C")"
+entry 90000
+eq "3. asked 25 h ago, no hub answer: sent on the old answer" "0 2" "$(ANS='' ANS_RC=3 send)"
+eq "3. ... after one probe" 1 "$(n_calls)"
+entry 90000
+eq "3. asked 25 h ago, the hub says unknown: sent" "0 3" "$(ANS=unknown ANS_RC=3 send)"
+has "3. ... with the WARN" "cannot tell whether" "$(cat "$T_TMP/err")"
+hasnt "3. ... and the agent entry is evicted" "$NEED" "$(cat "$I")"
+
+# ---- 4. warming does not ask an unanswered topic again and again -------------
+W="$T_TMP/warm"
+export SPOOL_ROOT="$W" SPOOL_TOPIC_KIND_WARM_MAX=40
+D="$W/dispatch"; I="$D/topic-kind.idx"; K="$D/topic-kind.skip"
+mkdir -p "$D" "$W/c-370/inbox"
+for i in $(seq 60); do printf '{"task_id":"%s"}\n' "$(uid "$i")" >"$W/c-370/inbox/$i.json"; done
+probe() { echo "$1" >>"$C"; [ -z "$ANS" ] || echo "$ANS"; return 3; }
+fresh() { rm -f "$K"; : >"$I"; : >"$C"; }
+later() { awk -F'\t' -v s="$1" '{ print $1 "\t" $2 - s }' "$K" >"$K.t" && mv "$K.t" "$K"; }  # S seconds pass
+asks() { : >"$C"; run_once "${1:-}"; }
+ANS=unknown; fresh
+asks; eq "4. 60 inbox topics, all unknown: run 1 asks 40" "$(uids 1 40)" "$(cat "$C")"
+asks; eq "4. ... run 2 asks the other 20" "$(uids 41 60)" "$(cat "$C")"
+later 1000; asks; eq "4. ... 1000 s later: none" 0 "$(n_calls)"
+asks "$(uid 1)"; eq "4. ... a topic a send needs is asked all the same" "$(uid 1)" "$(cat "$C")"
+later 90000; asks; eq "4. ... a day later: asked again" 40 "$(n_calls)"
+later 90000; SPOOL_TOPIC_KIND_WARM_MAX=0 asks
+eq "4. ... expired lines leave the file" 0 "$(grep -c . "$K")"
+ANS=''; fresh
+asks; asks; eq "4. no hub answer: run 2 asks the other 20" "$(uids 41 60)" "$(cat "$C")"
+later 1000; asks; eq "4. ... 1000 s later: asked again" "$(uids 1 40)" "$(cat "$C")"
 
 t_done

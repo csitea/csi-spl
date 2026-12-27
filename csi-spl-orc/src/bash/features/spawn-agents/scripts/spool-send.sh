@@ -343,18 +343,29 @@ send_lane_topic_has() {  # LIST TASK
 # there is no lookup (no hub): 100, silently.
 # The answer comes from the local index first (lib/spool-topic-kind-index.inc.sh,
 # SPL-6512): the probe runs on the send path only for a topic the index does
-# not hold; a stale agent entry is re-probed by a detached refresh.
+# not hold, or holds as an agent one last asked over a day ago (SPL-9755); a
+# younger stale agent entry is re-probed by a detached refresh.
 send_topic_kind() {  # TASK
-  local e k rc
+  local e k rc age old=""
   if [ -z "${SPOOL_OWNER_TOPIC_CMD:-}" ] && [ "${SPOOL_TEST:-}" = 1 ]; then return 100; fi
   topic_kind_index_on || { _send_topic_probe "$1"; return; }
   if e="$(topic_kind_index_get "$1")"; then
-    k="${e%% *}"
-    [ "$k" = agent ] && [ $(( $(date +%s) - ${e##* } )) -ge "$(_topic_kind_ttl)" ] &&
-      topic_kind_index_refresh_bg _send_topic_probe "$1"
-    echo "$k"; return 0
+    k="${e%% *}"; age=$(( $(date +%s) - ${e##* } ))
+    # a legacy line (epoch 0) has no known age: the detached refresh, as before
+    if [ "$k" != agent ] || [ "${e##* }" -eq 0 ] || [ "$age" -lt "$_TOPIC_KIND_DAY" ]; then
+      [ "$k" = agent ] && [ "$age" -ge "$(_topic_kind_ttl)" ] &&
+        topic_kind_index_refresh_bg _send_topic_probe "$1"
+      echo "$k"; return 0
+    fi
+    old="$k"
   fi
-  k="$(_send_topic_probe "$1")" || { rc=$?; [ -n "$k" ] && echo "$k"; return "$rc"; }
+  k="$(_send_topic_probe "$1")" || {
+    rc=$?
+    [ -z "$k" ] && [ -n "$old" ] && { echo "$old"; return 0; }
+    [ "$k" = unknown ] && topic_kind_index_del "$1" 2>/dev/null
+    [ -n "$k" ] && echo "$k"
+    return "$rc"
+  }
   if [ "$k" != owner ] && [ "$k" != agent ]; then
     [ -n "$k" ] && echo "$k"
     return 3

@@ -12,6 +12,9 @@
 // Phones (360, 390, 820): text left and right gap 8..10 (the owner: 6 was "a
 // bit too much", 1 mm more), the
 // avatar at the same inset, no sideways scroll, one header line from 390 px.
+// SPL-9686 (owner, t1 8359ccff, msg 5ee7ac63): an opening card has its
+// priority label under the avatar, so its text starts right of that column
+// (32 + 8 px further in); a reply, which has none, keeps the 8..10.
 // Desktop (1440): unchanged - text starts right of the avatar column.
 //
 // The header's line count is a width sum, so it is measured in ONE font
@@ -35,6 +38,8 @@ const MEASURE = !!process.env.MEASURE
 /* 6 px was "a bit too much" live (fd1e5be4): 10 px, about 1 mm more */
 const MIN = 8
 const MAX = 10
+/* the avatar's column and its gap, where the priority label stands */
+const LABEL_COL = 40
 const TASK = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const LOBBY_TASK = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const SURFACES = [
@@ -126,6 +131,7 @@ function edges(page) {
           .map((el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2 })
         return {
           id: a.getAttribute('data-msg-id'),
+          label: Boolean(a.querySelector('[data-testid=topic-priority-badge]')),
           textL: b ? Math.round((b.left - edge + px(body, 'paddingLeft') + px(body, 'borderLeftWidth')) * 10) / 10 : null,
           textR: b ? Math.round((vw - (b.right - px(body, 'paddingRight') - px(body, 'borderRightWidth'))) * 10) / 10 : null,
           avatarL: av ? Math.round((av.getBoundingClientRect().left - edge) * 10) / 10 : null,
@@ -136,6 +142,9 @@ function edges(page) {
   })
 }
 
+/* a reply in the open discussion: a card with no priority label */
+const REPLY = { v: 1, msg_id: '96869686-9686-4968-8968-968696869699', task_id: TASK, ts: new Date().toISOString(), from: 'CLE-07', from_box: 'box-a', to: '@channel', kind: 'note', body: 'a reply', channel: 'lobby', parent_task_id: null, is_parent: 0, files: [] }
+let replies = 0
 const server = await startServer()
 const browser = await launch()
 let failed = false
@@ -143,6 +152,7 @@ try {
   for (const [w, h] of WIDTHS) {
     const phone = w <= 820
     const page = await browser.newPage()
+    await page.evaluateOnNewDocument((m) => { try { localStorage.setItem('spool.mock.extra-messages', JSON.stringify([m])) } catch { /* about:blank */ } }, REPLY)
     await page.setViewport({ width: w, height: h, hasTouch: phone, isMobile: phone })
     for (const [name, path, open] of SURFACES) {
       await page.goto(server.base + path, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
@@ -175,7 +185,9 @@ try {
       const ev = { cards: f.cards.length, textL: [minL, worstL], textR: [minR, worstR], avatarL: avatars.length ? [Math.min(...avatars), Math.max(...avatars)] : null, headRows: rows, scrollW: f.scrollW, vw: f.vw }
       if (MEASURE) { console.log(`  ${tag} ${JSON.stringify(ev)}`); continue }
       if (phone) {
-        ok(`${tag}: card text ${MIN}..${MAX}px from the left edge`, minL >= MIN && worstL <= MAX, ev)
+        replies += f.cards.filter((c) => !c.label).length
+        ok(`${tag}: card text ${MIN}..${MAX}px from the left edge, an opening card's right of its label's column`,
+          f.cards.every((c) => { const l = c.textL - (c.label ? LABEL_COL : 0); return l >= MIN && l <= MAX }), ev)
         ok(`${tag}: card text ${MIN}..${MAX}px from the right edge`, minR >= MIN && worstR <= MAX, ev)
         ok(`${tag}: the avatar sits at the text inset`, avatars.every((x) => x >= MIN && x <= MAX), ev.avatarL)
         /* at 360 a sender -> recipient card with "via terminal" and a
@@ -191,6 +203,7 @@ try {
     }
     await page.close()
   }
+  if (!MEASURE) ok('a reply (no label) was measured on a phone', replies > 0, replies)
 } catch (e) {
   failed = true
   console.error(e)

@@ -19,6 +19,10 @@
 //   3  a thumb held on a topic card's text opens no card menu and lifts
 //      nothing, and the contextmenu Android fires during that hold is left to
 //      the browser (not default-prevented): its selection pop-up shows
+//   4  (SPL-9686) the same for EVERY word, at 390 and 360 px: Chrome moves a
+//      touch near a button onto it, and the header's kind icon stands right
+//      over the first line. CONTROL: a thumb on that icon is still the icon's,
+//      and held there it still opens the card menu
 //
 // Run:
 //   node tests/e2e/phone-longpress-select.test.mjs
@@ -90,6 +94,38 @@ const pointOf = (p, sel, part) => p.evaluate((sel, part) => {
   if (part === 'word') return { x0: r.left + 1, x1: r.right - 1, y: r.top + r.height / 2 }
   return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
 }, sel, part)
+/** The middle of every word of a card's body text. */
+const wordsOf = (p, sel) => p.evaluate((sel) => {
+  const card = document.querySelector(sel)
+  card.scrollIntoView({ block: 'center' })
+  const walker = document.createTreeWalker(card.querySelector('.msg-body'), NodeFilter.SHOW_TEXT)
+  const out = []
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    for (const w of n.textContent.matchAll(/\S+/g)) {
+      const range = document.createRange()
+      range.setStart(n, w.index)
+      range.setEnd(n, w.index + w[0].length)
+      const r = range.getBoundingClientRect()
+      out.push({ word: w[0], x: r.left + r.width / 2, y: r.top + r.height / 2 })
+    }
+  }
+  return out
+}, sel)
+/** What a thumb set down at `pt` lands on: the text (its long press is the browser's) or a button. */
+async function touched(p, cdp, sel, pt) {
+  await p.evaluate(() => window.addEventListener('pointerdown', (e) => { window.__down = e.target }, { capture: true, once: true }))
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: pt.x, y: pt.y }] })
+  const got = await p.evaluate((sel) => {
+    const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+    const el = window.__down
+    const text = Boolean(el.closest(`${sel} .msg-body`))
+    if (text) el.dispatchEvent(ev)
+    return { text, prevented: ev.defaultPrevented, icon: Boolean(el.closest('[data-testid=kind-badge-btn]')) }
+  }, sel)
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] })
+  return got
+}
+const iconOf = (p, sel) => p.$eval(`${sel} [data-testid=kind-badge-btn]`, (e) => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })
 const state = (p, sel) => p.evaluate((sel) => {
   const s = window.getSelection()
   const body = document.querySelector(sel)?.querySelector('.msg-body')
@@ -186,6 +222,25 @@ try {
   await m.touchscreen.tap(195, 40)
   await sleep(500)
   ok('2 ...and the sheet closes again', !(await state(m, card)).menu)
+  await backToChannel(m, card)
+
+  /* ---- 4. every word of the text, at both phone widths --------------------- */
+  for (const width of [360, 390]) {
+    await m.setViewport({ width, height: 844, isMobile: true, hasTouch: true })
+    await sleep(400)
+    const got = []
+    for (const w of await wordsOf(m, card)) got.push({ word: w.word, x: Math.round(w.x), ...(await touched(m, cdp, card, w)) })
+    ok(`4 ${width} px: a thumb on any word is on the text, and its contextmenu is the browser's`,
+      got.length === TEXT.split(' ').length && got.every((g) => g.text && !g.prevented), got.filter((g) => !g.text || g.prevented))
+    const icon = await iconOf(m, card)
+    const edge = []
+    for (const dy of [-20, 0, 18]) edge.push((await touched(m, cdp, card, { x: icon.x, y: icon.y + dy })).icon)
+    ok(`4 ${width} px: CONTROL: the kind icon keeps its 44 px target`, edge.every(Boolean), edge)
+  }
+  await hold(cdp, await iconOf(m, card), 900)
+  ok('4 CONTROL: a thumb held on the kind icon still opens the card menu', (await state(m, card)).menu)
+  await m.touchscreen.tap(195, 40)
+  await sleep(500)
   await backToChannel(m, card)
 
   /* ---- 3. a thumb on the text is the browser's ---------------------------- */

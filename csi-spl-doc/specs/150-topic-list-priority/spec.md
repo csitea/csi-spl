@@ -698,18 +698,40 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
   readers only (SPL-4893).
 - `wui/utils/spool-client.mjs` gets `setTopicPriority(taskId, prio)`;
   `wui/utils/spool-client-mock.mjs` its mock.
-- **The topic card shows a small badge** when a priority other than the
-  default 3 is set (panel D11): `P1`, `P2`, `P4`, `P5`, so a list sorted by
-  priority shows why. `wui/components/MessageCard.vue`.
+- **The topic card shows its priority as a small label**, `P1` to `P5`, so
+  a list sorted by priority shows why (panel D11; where and when: B8b).
+  `wui/components/MessageCard.vue`.
 - **B8a, the list's sort picks the label or the time** (SPL-9665; owner
   HUM-10, t1 8359ccff, msg `5cbde351`): a channel's discussion list sorted
-  by Priority shows every opening card's label, the default `P3` too, and
-  no update time; sorted by Last update it shows the time and the label as
-  above (none at 3); Messages and Created are unchanged. "Sending" and the
+  by Priority shows no update time; in every other sort it shows the time
+  (the label is there in every sort, B8b). "Sending" and the
   awaited-reply mark stay in every sort. MessageFeed hands the sort to the
   cards through LiveFeed (`listSort`); an open discussion, `/tag/`, search,
   Favorites and a direct message pass none and keep their times. Test:
   `csi-spl-wui/tests/e2e/topic-list-time-or-prio.test.mjs`.
+- **B8b, the label stands where the checkbox appears** (SPL-9686; owner
+  HUM-10, t1 8359ccff, msg `5ee7ac63`: "displayed constactly in the same
+  place where the checkbox of a discussion first msg card appears , yet on
+  hover and on select the prio should get hidden and the checkbox should
+  appear"):
+  - every opening card has its label, the default `P3` too, in every sort
+    and on every page that draws the card; it left the card's header line;
+  - its centre is the centre of the select box (spec 186 4.1): under the
+    avatar, on the card's vertical centre. It takes no pointer;
+  - hover, keyboard focus in the card, or a selection show the checkbox
+    instead, never both and never neither. A card with no checkbox (an open
+    discussion, `/tag/`, a direct message) keeps the label;
+  - a phone has no hover: the label shows until a selection starts. The text
+    under the header stays right of the avatar's column at all times (it did
+    so only while selecting), so a selection moves nothing and no text runs
+    under the label. The cost: 40 px of text width on an opening card. A
+    reply has no label and keeps the whole width;
+  - a long press on any word of a phone card's text stays the browser's own
+    (it selects the word). The text is a touch target of its own, so Chrome
+    does not move a touch on its first line onto the kind icon above it
+    (`csi-spl-wui/tests/e2e/phone-longpress-select.test.mjs`, 390 and 360 px);
+  - a screen reader reads "Priority P2" (it stays readable while the checkbox
+    covers its place). Case C315.
 
 #### 3.3.1 A priority typed with the new topic (v1.7, SPL-6145)
 
@@ -1840,7 +1862,8 @@ language rule, global CLAUDE.md "Spawn an agent"): build row B11.
 | C309 | 3 | live frame | a second client sees the new value without a refetch | no frame | `csi-spl-wui/tests/e2e/topic-priority.test.mjs` |
 | C310 | 3 | header row 2 (v1.5) | the chooser is on the topic header's row 2, above the root, in both Message orders, one per pane | at the newest end | same |
 | C311 | 3 | failed save | the old value comes back and the error line shows | keep the clicked value | same |
-| C312 | 3 | card badge | `P2` on a card set to 2, `P5` at 5; no badge at 3 | badge at 3 too | `csi-spl-wui/tests/e2e/topic-priority-badge.test.mjs` |
+| C312 | 3 | card badge | `P2` on a card set to 2, `P5` at 5; `P3` at 3 and when nobody set it (SPL-9686) | no badge at 3 | `csi-spl-wui/tests/e2e/topic-priority-badge.test.mjs` |
+| C315 | 3 | the label's place (B8b) | at 1440 and 390 px, sorted by last update and by priority, every card P1 to P5 has its label on its checkbox's centre (1 px), none in the header line; hover, focus and select show the checkbox instead; on a phone a selection moves nothing and no text is under the label; font sizes 1, 3 and 5, titles and rows, right to left; the paused and pinned-new badges stay in the header line; a priority that arrives late moves nothing | the label in the header line | `csi-spl-wui/tests/e2e/topic-priority-badge.test.mjs` |
 | C314 | 3 | the bar on row 2 (v1.5) | at 360 and 390 px the bar is 177 x 32 px (+-3%; >= 1.5x the v1.4 height, >= 1.8x its width), at 1440 px 132 x 18, as tall as the card-size control (80 x 18 at 1440), bar left and control right on row 2 under the whole title, labelled "prio:"; every value taps and saves, also 15 px above its cell; after a pick "✓ N" is on the bar's line and on neither the bar nor the card-size control, adds no height and is gone by 1000 ms, reduced motion too; at 320 px and for el and he at 320/360 row 2 stays one 44 px line | the v1.4 centred 64 x 14 bar | `csi-spl-wui/tests/e2e/topic-priority-phone.test.mjs` |
 | C422 | 3 | the phone's compact header (SPL-7320) | at 390 x 844 and 360 x 780, with a 100-character title, the header is at most 25% of the screen height; the title is alone on its row, 2 lines (SPL-9331; a tap shows it whole, a second cuts it; focused, it is a button with `aria-expanded`, Enter shows it whole and Space cuts it); the Pause button shows no text and is named "Pause agents"; the tag adder reads "T", named "Add tag"; at 1440 the title is at most 2 lines with the same toggle, Archive keeps its text and the tag adder has the new-topic (+) button's fill, text colour, shadow and round ends, less tall than it | before SPL-7320: 197 px at 360 x 780 (a 4-line title), the Pause and tag adder words | `csi-spl-wui/tests/e2e/phone-topic-head-compact.test.mjs` |
 | C313 | 3 | i18n parity + raw text | all 19 locales hold every new key; the raw-text count does not rise | a literal "Priority" in the template | `csi-spl-wui/tests/unit/i18n-parity.test.mjs`, `i18n-no-raw-text.test.mjs` |
@@ -1885,6 +1908,7 @@ before a row that depends on it starts.
 | B7 (Implemented, 1cb90a7bf) | 3 | `TopicPriorityChooser` in both topic panes, the client call and the mock; C309-C311 | `wui/components/TopicPriorityChooser.vue`, `wui/components/TopicPane.vue`, `wui/components/LiveTopicPane.vue`, `wui/utils/spool-client.mjs`, `wui/utils/spool-client-mock.mjs`, `csi-spl-wui/tests/e2e/topic-priority.test.mjs`; at build also `wui/utils/live-ws.mjs` (the `topic_priority` frame reached no listener, 4be2503fd), `wui/types/mjs-shims.d.ts` (the client's declarations) and `csi-spl-wui/tests/unit/spool-client.test.mjs`. The client keeps one priority per topic from every source (`topicPriorityOf`); `listMessages` `totals[id].priority` carries the hub's value for B6 (holder c-002 msg `b51d924f`) | B3, B4 |
 | B8 (Implemented, e0f2a6ff5) | 3 | the card badge; C312 | `wui/components/MessageCard.vue`, `csi-spl-wui/tests/e2e/topic-priority-badge.test.mjs`. The card reads `topicPriorityOf` (B7), else `channel.priorityFor` (B6), and re-reads on `onTopicPriority` | B3, B4 |
 | B8a (SPL-9665) | 1-2 | the list's sort picks the label or the time (3.3) | `wui/components/MessageCard.vue`, `wui/components/LiveFeed.vue`, `wui/components/MessageFeed.vue`, `csi-spl-wui/tests/e2e/topic-list-time-or-prio.test.mjs` | B6, B8 |
+| B8b (SPL-9686) | 1-2 | the label stands where the checkbox appears, always (3.3); C315 | `wui/components/MessageCard.vue`, `csi-spl-wui/tests/e2e/topic-priority-badge.test.mjs`, `card-edge-inset.test.mjs` | B8a |
 | B9 (Implemented, 2ab66feb2) | 4 | `fleet_asks.discussion`, the hub resolve, priority in `askPositions`; C401-C404 | `rdb/0241_fleet_ask_discussion.sql` (planned as 0215), `store/fleet_ask.go` (it also holds the memory store), `store/fleet_ask_postgres.go`, `store/fleet_ask_queue_test.go`, `hub/box_ask.go`, `hub/box_ask_test.go` | B1, Q5 answered |
 | B10 (Implemented, 758cd4114, without the `ASK_DISCUSSION` pass-through: B10b) | 4 | the `PRIO` column, the rules-index row; C405 | `orc/spl-spawn-queue.func.sh`, `csi-spl-orc/src/bash/tests/spl-spawn-queue.tst.sh`, `csi-spl-doc/doc/md/fleet-rules-index.md` | B9 |
 | B10b | 4 | `ASK_DISCUSSION` from `do_spl_ask_put` and `do_spl_spawn_enqueue` through the journal and its sync to `spool ask put --discussion` | `api/cmd/spool/ask.go`, `api/internal/action/ask.go`, `csi-spl-orc/src/bash/features/spawn-agents/lib/spool-asks.inc.sh`, `orc/spl-asks-open.func.sh`, `orc/spl-ask-put.func.sh`, `orc/spl-spawn-enqueue.func.sh`, and their tests; widened by the dispatch holder (c-002 msg `e9ef352f`) so enqueue reaches an ask already on the hub: `store/fleet_ask.go`, `store/fleet_ask_postgres.go`, `store/fleet_ask_queue_test.go`. A put on an existing row fills `discussion` only while it is NULL, never overwrites, `created` stays false. Widened by SPL-8975 (c-001 decision 3c40ab10, msg 86e24d62, item 2): the brief's `Priority:` ranks the row, see "B10b, the brief's priority" below | B10 |
@@ -2017,7 +2041,7 @@ is in panel.md section 3.
 | D8 (Q4) | who may set it | the read door, then the workspace's "Who can archive topics" policy | one existing policy for topic changes (`hub/topic_archive.go:147-152`, CLE-77819); no new setting |
 | D9 (Q7) | unread at the edge after a sort | yes; **ended for a channel's discussion list by v2.5** (SPL-9666, owner t1 `8359ccff`, msg `7040e142`: "this logic should disappear because now we have the setting for the sorting order"): there the chosen sort alone decides | owner rule SPL-2506: "every listing puts the items with unread at the edge" (`useUnreadOrder.ts:2-5`); still holds in the sidebar, a discussion's replies, DMs, `/tag/` and search |
 | D10 (F5) | where the write route lives | `PUT /v1/topics/{task_id}/priority` | every `/v1/view/` route reads (`hub/view.go:48-62`) |
-| D11 (Q8) | does the card show the priority | a small badge when not 3 | a list sorted by priority with no visible value cannot be read |
+| D11 (Q8) | does the card show the priority | a small badge when not 3; since SPL-9686 always (B8b) | a list sorted by priority with no visible value cannot be read |
 | D12 (Q2) | the third sort | none: three sorts (last update, messages, priority) | the owner, poll `b4e82851` msg `f6350266`: "Answer: A — There is no third sort: three sorts are enough"; then msg `603d2f64`: "can you proceed now" |
 
 ## 7. Questions for the owner

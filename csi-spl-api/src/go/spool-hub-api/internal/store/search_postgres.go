@@ -406,9 +406,9 @@ func (s *Postgres) search(ctx context.Context, tenant string, q SearchQuery, sql
 		budget = d // the request's budget (statement_budget.go) when tighter
 	}
 	if budget > 0 {
-		b.Queue(pgScopeTenantBudget+humanScope(ctx), tenant, strconv.FormatInt(max(budget.Milliseconds(), 1), 10))
+		b.Queue(pgScopeTenantBudget+humanScope(ctx)+q.boxScope(), tenant, strconv.FormatInt(max(budget.Milliseconds(), 1), 10))
 	} else {
-		b.Queue(pgScopeTenant+humanScope(ctx), tenant)
+		b.Queue(pgScopeTenant+humanScope(ctx)+q.boxScope(), tenant)
 	}
 	b.Queue(sql, args...)
 	br := s.pool.SendBatch(ctx, b)
@@ -663,7 +663,7 @@ func searchTopicsSQL(tenant string, q SearchQuery, sig bool, ids []string) (stri
 	// topic, so a #lobby topic carrying a DM listed the DM's ends and count.
 	door := ""
 	if q.Box != nil {
-		door = " AND false" // nor topics
+		door = " AND " + c.boxDoor("messages", t, q)
 	} else if q.Viewer != "" {
 		v := c.arg(q.Viewer)
 		pub, mine := c.arg(PublicChannels), c.arg(q.ViewerChannels)

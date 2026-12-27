@@ -9,7 +9,9 @@ import "slices"
 // Channels that holds no private-scope row; never a private-scope row, and
 // #lobby is public to people only. An empty box, the browsers' box-wui, or a
 // Viewer set as well reads nothing: an unknown reader is never "no filter".
-// Only the message search opens to a box yet: it finds no topic and no file.
+// The message and topic searches open to a box (a topic is aggregated from the
+// rows the box reads, so its title, parties and count are of those rows only);
+// the file search does not yet: it finds no file.
 type SearchBox struct {
 	ID       string
 	Channels []string // those it may tail: a seated agent, agents hear, box pins admit it
@@ -84,4 +86,17 @@ func (c *sqlc) boxDoor(a, t string, q SearchQuery) string {
 		" AND " + norm(a+".channel") + " = (SELECT " + norm("r.channel") + " FROM messages r" + inTopic +
 		" AND r.is_parent = 1 ORDER BY r.received_at, r.msg_id LIMIT 1)" +
 		" AND NOT EXISTS (SELECT 1 FROM messages r" + inTopic + " AND " + private("r") + "))))"
+}
+
+// boxScope turns JIT off for a box's search only: the box door's cost estimate
+// is over jit_above_cost, so PostgreSQL compiles the statement, and that costs
+// more than the search. Measured 2026-12-27, PostgreSQL 16, a box's from: topic
+// search over 20,000 messages in 2,000 topics, n=3 each: 1.04 to 1.13 s with
+// JIT, 0.087 to 0.090 s without. A person's search keeps its settings. It
+// joins the tenant scope's one SELECT.
+func (q SearchQuery) boxScope() string {
+	if q.Box == nil {
+		return ""
+	}
+	return ", set_config('jit', 'off', true)"
 }

@@ -9,7 +9,12 @@
      to one line, "<n> issues (<k> open)", a button with aria-expanded; a click
      shows the chips, another folds them. The choice is kept on this device per
      signed-in person (utils/issue-chips-fold.mjs). Which issues and their
-     order do not change. -->
+     order do not change.
+     SPL-9716 (owner HUM-10, t1 96cccb6b msg ef2cbff5): "A long discussion with
+     having done issues , must not have an empty issues list in the issues
+     slider - they all should be there ." The read asks for the archived issues
+     too: their chips come last, each with the word "Archived". A failed read is
+     tried again (utils/issue-chips-read.mjs). -->
 <template>
   <nav
     v-if="topic.open && chips.length"
@@ -30,12 +35,13 @@
         v-for="c in chips"
         :key="c.key"
         class="topic-issue-chip"
+        :class="{ 'is-archived': c.archived }"
         data-test="topic-issue-chip"
         :data-key="c.key"
         :to="c.href"
-        :aria-label="t('topic.issue_chip_aria', { key: c.key, status: c.status })"
-        :title="t(statusHintKey(c.status))"
-      ><span class="topic-issue-chip__key">{{ c.key }}</span> <span class="topic-issue-chip__status">{{ c.status }}</span></NuxtLink>
+        :aria-label="t('topic.issue_chip_aria', { key: c.key, status: withArchived(c, c.status) })"
+        :title="withArchived(c, t(statusHintKey(c.status)))"
+      ><span class="topic-issue-chip__key">{{ c.key }}</span> <span class="topic-issue-chip__status">{{ c.status }}</span> <span v-if="c.archived" class="topic-issue-chip__archived" data-test="topic-issue-chip-archived">{{ t('issues.archived_badge') }}</span></NuxtLink>
     </div>
   </nav>
 </template>
@@ -47,7 +53,8 @@ import { useSpoolApi } from '~/composables/useSpoolApi'
 import { issueHref } from '~/utils/issue-key-links.mjs'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
 import { createMockIssues } from '~/utils/issues.mjs'
-import { chipsSummary, readChipsOpen, writeChipsOpen } from '~/utils/issue-chips-fold.mjs'
+import { chipsOf, chipsSummary, readChipsOpen, writeChipsOpen } from '~/utils/issue-chips-fold.mjs'
+import { chipsReader } from '~/utils/issue-chips-read.mjs'
 
 const props = defineProps<{ taskId: string }>()
 
@@ -60,8 +67,10 @@ const session = useSessionStore()
    a deep link to /t/<id> reads them here before the issues page ever loads */
 if (api.mock) api.bindIssuesMock((me: string) => createMockIssues({ me }))
 
-type Chip = { key: string, status: string, href: string }
+type Chip = ReturnType<typeof chipsOf>[number]
 const chips = ref<Chip[]>([])
+/* "done, Archived": said in words, for the hover text and a screen reader too */
+const withArchived = (c: Chip, s: string) => (c.archived ? `${s}, ${t('issues.archived_badge')}` : s)
 const statusHintKey = (s: string) => `issues.status_hint.${s}`
 const LIST_ID = 'topic-issue-chips-list'
 const summary = computed(() => chipsSummary(chips.value))
@@ -76,24 +85,23 @@ function toggle() {
 onMounted(() => { open.value = readChipsOpen(who.value) })
 watch(who, (w) => { open.value = readChipsOpen(w) })
 
-let seq = 0
-async function load(id: string) {
-  const mine = ++seq
-  chips.value = []
-  if (!id) return
-  try {
-    const data = await withSessionRetry(api, () => api.listIssues({ filter: { discussion: id } }))
-    if (mine !== seq) return
-    const prefix = data?.prefix || ''
-    chips.value = (data?.issues || [])
-      .map((i) => ({ key: String(i.key || ''), status: String(i.status || ''), href: issueHref(prefix, i.key, (p) => localePath(p)) }))
-      .filter((c) => c.href)
-  } catch {
-    /* a refused or failed read shows no chip: the thread is still the page */
-  }
-}
+/* no limit = every linked issue in one answer, never a page (hub issues_page.go) */
+const reader = chipsReader({
+  read: (id) => withSessionRetry(api, () => api.listIssues({ filter: { discussion: id, includeArchived: true } })),
+  show: (data) => { chips.value = chipsOf(data, (prefix, key) => issueHref(prefix, key, (p) => localePath(p))) },
+})
+const onWake = () => { if (document.visibilityState === 'visible') void reader.wake() }
+onMounted(() => {
+  window.addEventListener('online', onWake)
+  document.addEventListener('visibilitychange', onWake)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('online', onWake)
+  document.removeEventListener('visibilitychange', onWake)
+  reader.stop()
+})
 
-watch(() => props.taskId, (id) => { void load(id) }, { immediate: true })
+watch(() => props.taskId, (id) => { void reader.open(id) }, { immediate: true })
 </script>
 
 <style scoped>
@@ -141,8 +149,12 @@ watch(() => props.taskId, (id) => { void load(id) }, { immediate: true })
   font-size: 0.8rem;
   white-space: nowrap;
 }
-.topic-issue-chip__status {
+.topic-issue-chip__status,
+.topic-issue-chip__archived {
   color: var(--color-muted);
+}
+.topic-issue-chip.is-archived {
+  border-style: dashed;
 }
 </style>
 

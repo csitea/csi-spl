@@ -629,11 +629,14 @@ The view is empty of links while 207 of 212 rows carry no topic. So:
 - The chip row starts folded (SPL-7853, owner HUM-10, t1 8a5df2c8 msg
   32558baa: "The issues bar should be collapsible. It just takes too much
   screen area."): one line, a button `<n> issues (<k> open)` (key
-  `topic.issue_chips_fold`; open = every status but `done` and `diss`) with a
+  `topic.issue_chips_fold`; open = not archived, every
+  status but `done` and `diss`) with a
   chevron and `aria-expanded`. A click or tap shows the chips, another folds
   them. The choice is kept on the device per signed-in person
   (`spool.issue-chips-open.<hum>`, `wui/utils/issue-chips-fold.mjs`, every
-  read and write try/catch); which issues show and their order do not change.
+  read and write try/catch). Which issues show (all of them, archived ones
+  last) and the retry of a failed read: spec 039, "A discussion's issues row"
+  (SPL-9716).
 - The pane's close X sits on the chip row (SPL-9147, owner HUM-10, t1
   2bee88ce msgs 607c60bd, 22210afa; t1 0d1b3830 msg 67a3f197: "the x button
   for closing the topic's msg card pane should be on the upper row of the

@@ -10,10 +10,26 @@ const ISSUE_CHIPS_OPEN_KEY = 'spool.issue-chips-open'
 /* done and diss close an issue (utils/issues.mjs); every other status is open */
 const CLOSED = new Set(['done', 'diss'])
 
-/** { n, open } of a chip list: how many issues, how many of them still open */
+/**
+ * SPL-9716: the chips of the hub's issue list, every linked issue: open, done,
+ * diss and archived. The hub's order, the archived ones last. `hrefOf(prefix,
+ * key)` gives a chip its link; a key without one is no issue of this workspace.
+ * @param {{ prefix?: string, issues?: any[] } | null | undefined} data
+ * @param {(prefix: string, key: string) => string} hrefOf
+ * @returns {{ key: string, status: string, archived: boolean, href: string }[]}
+ */
+export function chipsOf(data, hrefOf) {
+  const prefix = data?.prefix || ''
+  const chips = (data?.issues || [])
+    .map((i) => ({ key: String(i.key || ''), status: String(i.status || ''), archived: Boolean(i.archived_at), href: hrefOf(prefix, i.key) }))
+    .filter((c) => c.href)
+  return [...chips.filter((c) => !c.archived), ...chips.filter((c) => c.archived)]
+}
+
+/** { n, open } of a chip list: how many issues, how many of them still open; an archived one never is */
 export function chipsSummary(chips) {
   const list = Array.isArray(chips) ? chips : []
-  return { n: list.length, open: list.filter((c) => !CLOSED.has(String(c?.status || ''))).length }
+  return { n: list.length, open: list.filter((c) => !c?.archived && !CLOSED.has(String(c?.status || ''))).length }
 }
 
 /** the storage key of one person's choice; 'in' when the session names nobody */

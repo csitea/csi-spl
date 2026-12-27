@@ -118,6 +118,17 @@ describe('topic issue chips (spec 153 B5b)', () => {
     assert.deepEqual(m.list(issueQuery({ discussion: DEFAULT })).issues, [])
     assert.ok(m.list('').issues.length >= 1, 'no filter = every issue')
   })
+  /* SPL-9716: the row's read; more linked issues than the Issues tab's page of 30 come in one answer */
+  it('with includeArchived the mock hub keeps the archived linked issues too, all of them at once', () => {
+    const m = createMockIssues()
+    m.archive('SPL-1')
+    assert.deepEqual(m.list(issueQuery({ discussion: LIVE })).issues, [])
+    assert.deepEqual(m.list(issueQuery({ discussion: LIVE, includeArchived: true })).issues.map((i) => [i.key, Boolean(i.archived_at)]), [['SPL-1', true]])
+    for (let k = 0; k < 40; k++) m.create({ title: `n${k}`, discussions: [LIVE] })
+    const all = m.list(issueQuery({ discussion: LIVE, includeArchived: true }))
+    assert.equal(all.issues.length, 41)
+    assert.equal(all.next_cursor, '')
+  })
   /* SPL-7357 (owner HUM-10, t1 9b4d1dd4): the channel split view shows them; the
      /t/ page only redirects, and a placeless topic there draws TopicPane, so once */
   it('the split pane (TopicPane) mounts the chips lazily, no :style, and the keys exist', () => {
@@ -127,8 +138,8 @@ describe('topic issue chips (spec 153 B5b)', () => {
     assert.doesNotMatch(src('src/pages/t/[task_id].vue'), /<LazyTopicIssueChips/)
     const chips = src('src/components/TopicIssueChips.vue')
     assert.doesNotMatch(chips, /:style=/)
-    assert.match(chips, /filter: \{ discussion: id \}/)
-    assert.match(chips, /t\('topic\.issue_chip_aria', \{ key: c\.key, status: c\.status \}\)/)
+    assert.match(chips, /filter: \{ discussion: id, includeArchived: true \}/)
+    assert.match(chips, /t\('topic\.issue_chip_aria', \{ key: c\.key, status: withArchived\(c, c\.status\) \}\)/)
     const en = JSON.parse(src('i18n/locales/en.json'))
     assert.equal(en.topic.issue_chip_aria, 'Linked issue {key}: {status}')
     assert.ok(en.topic.issue_chips_label)

@@ -4,7 +4,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { chipsSummary, chipsOpenKey, readChipsOpen, writeChipsOpen } from '../../src/utils/issue-chips-fold.mjs'
+import { chipsOf, chipsSummary, chipsOpenKey, readChipsOpen, writeChipsOpen } from '../../src/utils/issue-chips-fold.mjs'
 import { memoryStore } from '../../src/utils/prefs.mjs'
 
 const src = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8')
@@ -15,6 +15,19 @@ describe('issue chips fold (SPL-7853)', () => {
     assert.deepEqual(chipsSummary(chips), { n: 6, open: 4 })
     assert.deepEqual(chipsSummary([]), { n: 0, open: 0 })
     assert.deepEqual(chipsSummary(null), { n: 0, open: 0 })
+  })
+  /* SPL-9716. CONTROL: before it chipsOf did not exist and an archived todo counted as open */
+  it('every linked issue is a chip, archived last, and an archived one never counts as open', () => {
+    const at = '2026-12-27T00:00:00Z'
+    const data = { prefix: 'SPL', issues: [
+      { key: 'SPL-4', status: 'done', archived_at: at }, { key: 'SPL-3', status: 'wip' }, { key: 'SPL-2', status: 'todo', archived_at: at },
+      { key: 'SPL-1', status: 'done', archived_at: '' }, { key: 'X-1', status: 'todo' } ] }
+    const chips = chipsOf(data, (prefix, key) => (key.startsWith(`${prefix}-`) ? `/issues?issue=${key}` : ''))
+    assert.deepEqual(chips.map((c) => [c.key, c.archived]), [['SPL-3', false], ['SPL-1', false], ['SPL-4', true], ['SPL-2', true]])
+    assert.equal(chips[0].href, '/issues?issue=SPL-3')
+    assert.deepEqual(chipsSummary(chips), { n: 4, open: 1 })
+    assert.deepEqual(chipsSummary(chips.filter((c) => c.archived)), { n: 2, open: 0 })
+    assert.deepEqual(chipsOf(null, () => '/x'), [])
   })
   it('folded by default; the choice is kept per person, both ways', () => {
     const store = memoryStore()

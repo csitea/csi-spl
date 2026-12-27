@@ -754,6 +754,38 @@ Owner HUM-10, t1 327bbab9, 2026-12-02:
   `csi-spl-wui/tests/unit/issues-archived-filter.test.mjs`,
   `tests/e2e/issues-views.test.mjs`.
 
+## A discussion's issues row (SPL-9716)
+
+Owner HUM-10, t1 96cccb6b, 2026-12-27 (msg ef2cbff5):
+
+> The list of hte issues disappears from time to time. A long discussion with
+> having done issues , must not have an empty issues list in the issues slider
+> - they all should be there .
+
+The row above an open discussion, "<n> issues (<k> open)" (look and place:
+[spec 153](../153-monitoring-lanes-tab/spec.md) section 3.5):
+
+- **Every linked issue is there**: open, done, diss and archived. The row reads
+  `GET /v1/view/issues?discussion=<task_id>&include_archived=1` with no
+  `limit`, so one answer holds them all, never a page. Deleted issues are never
+  listed. A discussion no issue links shows no row.
+- **Archived chips come last**, each with the word **Archived**
+  (`issues.archived_badge`) in the chip, its `aria-label` and its hover text;
+  the dashed border is only an addition. A click opens the archived issue.
+- **The count** `n` is all of them. An archived issue never counts as open,
+  whatever its status.
+- **A failed read is tried again** after 1, 2, 4 and 8 s, then once each time
+  the connection returns or the page becomes visible. It never empties a row
+  the same discussion already shows, and an answer for a discussion no longer
+  open is dropped.
+- The hub's list without `include_archived` answers as before, and the mock hub
+  follows the same filter (`utils/issues.mjs`).
+- Code: `csi-spl-wui/src/components/TopicIssueChips.vue`,
+  `utils/issue-chips-fold.mjs` (`chipsOf`, `chipsSummary`),
+  `utils/issue-chips-read.mjs` (`chipsReader`). Tests:
+  `tests/unit/issue-chips-fold.test.mjs`, `tests/unit/issue-chips-read.test.mjs`,
+  `tests/e2e/topic-issue-row-archived.test.mjs`.
+
 ## MVP now / next
 
 - **Now**: FR-001..FR-013.

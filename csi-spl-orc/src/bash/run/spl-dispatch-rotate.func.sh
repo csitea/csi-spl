@@ -972,6 +972,7 @@ spl_disp_close() {
      [[ -z "$(spl_rotate_pids "$ROTATE_SWITCH_FROM")" ]]; then
     spl_rotate_ai retire "$ROTATE_SWITCH_FROM" "$ROTATE_RID" >/dev/null 2>&1 || warn+=" identity-$ROTATE_SWITCH_FROM-kept"
   fi
+  [[ -z "${ROTATE_SWITCH_TO:-}" ]] || spl_rotate_lane_left "$ROTATE_SWITCH_FROM"
   spl_disp_step CLOSE "$([[ -z "$warn" ]] && echo OK || echo WAIT)" "old window closed; checks:${warn:- one process, map -> $ROTATE_NEW_PANE}; inbox rung again: ${rung:-0}"
   # this id's swap is over: a restart of it may run from here on
   spl_agent_id_unlock "$id"
@@ -1015,6 +1016,7 @@ spl_disp_fail() {
   # seat's spawn (this run's failover refresh, 51 s later) does not meet it too
   if [[ "$phase" == SPAWN ]]; then spl_rotate_limit_record "${ROTATE_KIND:-claude}" "$id" "${ROTATE_NEW_DIALOG:-}"; fi
   spl_rotate_restore "$id" "$ROTATE_OLD_PANE" "$ROTATE_NEW_PANE"
+  spl_rotate_lane_left "${ROTATE_SWITCH_TO:-}"
   if [[ "$role" == master ]]; then
     spl_disp_release
     spl_lease_remote ||

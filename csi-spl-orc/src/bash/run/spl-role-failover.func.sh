@@ -318,6 +318,7 @@ spl_role_failover_run() {
   [[ -s "$RF_DIR/seat.$(spl_role_seat_num "$new")" ]] && rec="$(cut -d' ' -f1 "$RF_DIR/seat.$(spl_role_seat_num "$new")") $new $v $rid $(date +%s)"
   echo "$rec" > "$RF_DIR/seat.$(spl_role_seat_num "$new")"
   [[ "$seat" != "$new" && -e "$SPOOL_ROOT/agents/$seat.json" ]] && { spl_rotate_ai retire "$seat" "$rid" >/dev/null 2>&1 || true; }
+  [[ "$seat" == "$new" ]] || spl_rotate_lane_left "$seat"
   spl_rotate_note "$new" "$(spl_rotate_ack_task "$rid")" \
     "VENDOR FAILOVER $rid on $ROTATE_BOX: seat $seat ($(spl_fleet_vendor "$seat")) could not act; $new ($v, pid $ROTATE_NEW_PID) runs the $role seat now, same inbox. The lease names it at its next tick; the hourly rotation hands it back once claude can act. Log: $ROTATE_LOG" result
   return 0
@@ -428,7 +429,7 @@ spl_role_failover_back() {
   local rid="$1" seat="$2" new="$3" back=""
   spl_rotate_restore "$seat" "$4" "${ROTATE_NEW_PANE:-}"
   if [[ "$new" == "$seat" ]]; then back="; $seat restarted in place, no dir switch to undo"
-  elif spl_rotate_seat_switch "$new" "$seat"; then back="; seat switch back $new -> $seat$(spl_role_failover_undo "$seat")"
+  elif spl_rotate_seat_switch "$new" "$seat"; then back="; seat switch back $new -> $seat$(spl_role_failover_undo "$seat")"; spl_rotate_lane_left "$new"
   else back="; the seat switch back FAILED ($ROTATE_ERR), $seat links to $new"; fi
   spl_role_failover_say "$rid" FAIL "$ROTATE_ERR$back; lease.conf untouched"
 }

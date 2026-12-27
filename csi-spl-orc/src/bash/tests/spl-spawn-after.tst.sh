@@ -57,6 +57,13 @@
 #      patch) -> placed once. A trunk twin by subject only (a conflict fix
 #      on landing) and a branch under trunk count as landed; CONTROL a slug
 #      with no review branch still falls back to its key, with a WARN line
+#  12b. SPL-9701: the lane pushed review/<agent id>-<slug>. RED before the fix:
+#      that branch on trunk (rebased, no commit closes the key) stayed held on
+#      the key; now unmerged: held, naming the branch; landed: placed once.
+#      Two such branches: one landed is enough, and it is the one named; none
+#      landed: held. CONTROL review/foo-<slug>, review/c-12-<slug> and
+#      review/c-123-x-<slug> are not the row's: rc 3; an exact
+#      review/<slug> not on trunk holds, whatever a prefixed one says
 #  13. SPL-6701: the queue view asks spl_spawn_after_state. RED before the
 #      fix: a queued row whose After: key has landed (no tick yet) printed
 #      HELD "never placed before it lands"; GREEN: a RELEASED line with the
@@ -572,13 +579,52 @@ git -C "$T/pusher" push -q -f origin origin/master:refs/heads/review/slug-under 
 git -C "$T/app" fetch -q origin
 for c in slug-subj slug-under; do
   got="$(on "spl_spawn_after_row_landed $c" 2>/dev/null)"; rc=$?
-  (( rc == 0 )) && [[ "$got" =~ ^[0-9]+$ ]] && pass "12. $c: landed (rc 0, at $got)" || fail "12. $c: rc $rc $got"
+  (( rc == 0 )) && [[ "$got" =~ ^[0-9]+$'\t'"review/$c"$ ]] && pass "12. $c: landed (rc 0, at $got)" || fail "12. $c: rc $rc $got"
 done
 got="$(on "spl_spawn_after_row_landed slug-b" 2>/dev/null)"; rc=$?
 (( rc == 3 )) && pass "12. CONTROL slug-b has no review branch: rc 3, the key decides" || fail "12. no branch: rc $rc $got"
 got="$(on "spl_asks_init; spl_spawn_after_state $T/briefs/row-after-b.md" 2>&1)"
-grep -q 'WARN after: slug-b has no review/slug-b on origin: judged by its lane' <<<"$got" && grep -q $'^free\tslug-b (SPL-9004) landed' <<<"$got" &&
+grep -q 'WARN after: slug-b has no review/slug-b or review/<agent id>-slug-b on origin: judged by its lane' <<<"$got" && grep -q $'^free\tslug-b (SPL-9004) landed' <<<"$got" &&
   pass "12. CONTROL the key fallback names its source in one WARN line" || fail "12. fallback: $got"
+
+# 12b. SPL-9701: the lane's branch carries its agent id -----------------------------
+S2=d2d2d2d2-0000-4000-8000-000000009701
+export HUB_ISSUES="$HUB_ISSUES SPL-9303=wip"
+put "$S2" row-after-idb
+printf '# Lane brief: slug-idb\nIssue: SPL-9303\n%s\n' "$ES" >"$T/briefs/slug-idb.md"
+work review/c-123-slug-idb idb.txt "feat(orc): piece 4a of a multi-piece issue (SPL-9303)"
+rev="$(git -C "$T/pusher" rev-parse HEAD)"
+on do_spl_spawn_enqueue ASK_ID="$S2" SPAWN_CLASS=feature SPAWN_PLACE=claude:row-after-idb SPAWN_AFTER=slug-idb >/dev/null 2>&1
+out="$(tick)"
+[[ "$(launched row-after-idb)" == 0 && "$(state "$S2")" == queued ]] &&
+  grep -q 'ask d2d2d2d2 (row-after-idb) is waiting on slug-idb: review/c-123-slug-idb not on origin/master (1 of 1 commits missing)' <<<"$out" &&
+  pass "12b. review/c-123-slug-idb not on trunk: held, the reason names it" || fail "12b. unmerged: launched $(launched row-after-idb) | $out"
+pick() {  # SHA: lands SHA on trunk as a rebased twin
+  git -C "$T/pusher" fetch -q origin && git -C "$T/pusher" checkout -q -B w-master origin/master &&
+    GIT_COMMITTER_DATE="@$(( $(date +%s) - 120 )) +0000" gq -C "$T/pusher" cherry-pick "$1" >/dev/null 2>&1 &&
+    git -C "$T/pusher" push -q origin HEAD:master 2>/dev/null
+}
+pick "$rev" || fail "12b. the cherry-pick did not land"
+out="$(tick)"; tick >/dev/null
+[[ "$(launched row-after-idb)" == 1 ]] && grep -q 'ask d2d2d2d2 (row-after-idb): slug-idb (review/c-123-slug-idb) landed' <<<"$out" &&
+  pass "12b. review/c-123-slug-idb landed, its key never closed: placed once" || fail "12b. landed: $(launched row-after-idb) | $out"
+judge() { git -C "$T/app" fetch -q origin; got="$(on "spl_spawn_after_row_landed $1" 2>/dev/null)"; rc=$?; }
+work review/c-124-slug-two two-a.txt "feat(orc): the first lane's head"; rev="$(git -C "$T/pusher" rev-parse HEAD)"
+work review/g-125-slug-two two-b.txt "feat(orc): another lane's head"
+judge slug-two
+(( rc == 1 )) && [[ "$got" == $'1 of 1\treview/'[cg]-12[45]-slug-two ]] &&
+  pass "12b. two id branches, none on trunk: rc 1" || fail "12b. two unmerged: rc $rc $got"
+pick "$rev"; judge slug-two
+(( rc == 0 )) && [[ "$got" =~ ^[0-9]+$'\t'"review/c-124-slug-two"$ ]] &&
+  pass "12b. two id branches, one fully on trunk: landed, naming that one" || fail "12b. two, one landed: rc $rc $got"
+for c in foo c-12 c-123-x x-123; do git -C "$T/pusher" push -q -f origin "origin/master:refs/heads/review/$c-slug-foo" 2>/dev/null; done
+judge slug-foo
+(( rc == 3 )) && [[ -z "$got" ]] && pass "12b. CONTROL review/foo-, c-12-, c-123-x- and x-123-slug-foo are not matched: rc 3" || fail "12b. foreign prefix: rc $rc $got"
+work review/slug-both both.txt "feat(orc): the exact branch's head"
+git -C "$T/pusher" push -q -f origin origin/master:refs/heads/review/c-126-slug-both 2>/dev/null
+judge slug-both
+(( rc == 1 )) && [[ "$got" == $'1 of 1\treview/slug-both' ]] &&
+  pass "12b. CONTROL an exact review/slug-both not on trunk decides over an id branch" || fail "12b. exact: rc $rc $got"
 
 # 13. the queue view tells a released row from a held one ---------------------------
 export HUB_ISSUES="$HUB_ISSUES SPL-9013=wip"

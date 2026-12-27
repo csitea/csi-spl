@@ -25,8 +25,9 @@
 #     boxes, so it would be another lane's key (SPL-6129). No key
 #     known yet -> held, and the reason says so (a hub that did not answer
 #     too: held, never free)
-#   - a row slug whose lane pushed `review/<slug>` (the branch the row's R7
-#     reads; origin, as of the tick's fetch): every commit of that branch
+#   - a row slug whose lane pushed `review/<slug>` or `review/<agent id>-<slug>`
+#     (the branch the row's R7 reads; do_spl_push_master names it with the id,
+#     SPL-9701; origin, as of the tick's fetch): every commit of that branch
 #     not on trunk has its twin on trunk (same stable patch-id, else the same
 #     subject: a rebase or a conflict fix on landing), and that decides,
 #     before any key (SPL-6261). The key above is only the fallback for a
@@ -214,15 +215,47 @@ spl_spawn_after_landed() {  # KEY
   li_git "$dir" log -1 --format=%ct "$h"
 }
 
-# The row SLUG's own work on origin/master, judged by origin's review/<slug>
-# (see the header): prints the epoch it landed (the newest trunk twin's
-# committer time; the tip's own when the branch is under trunk) and rc 0;
-# rc 1 + "<n> of <m>" on stdout: n commits not on trunk yet; rc 3: no such
-# branch (or no trunk), the caller falls back to the key.
+# The review branches of the row SLUG on origin, one per line: review/<SLUG>
+# when it exists, else every review/<agent id>-<SLUG>, the newest head first
+# (SPL-9701: a lane pushes its branch with its id in front; a takeover or a
+# lander may push another). Any other prefix is another row's branch.
+spl_spawn_after_review_refs() {  # SLUG
+  local dir b
+  dir="$(spl_spawn_after_dir)"
+  if git -C "$dir" rev-parse -q --verify "refs/remotes/origin/review/$1^{commit}" >/dev/null 2>&1; then
+    printf 'review/%s\n' "$1"; return 0
+  fi
+  [[ -n "${SPOOL_AGENT_ID_NEW_RX:-}" ]] || . "$PROJ_PATH/src/bash/features/spawn-agents/lib/spool-env.inc.sh" >&2
+  while IFS= read -r b; do
+    [[ "${b%"-$1"}" =~ ^review/${SPOOL_AGENT_ID_NEW_RX}$ ]] && printf '%s\n' "$b"
+  done < <(git -C "$dir" for-each-ref --sort=-committerdate --format='%(refname:lstrip=3)' "refs/remotes/origin/review/*-$1" 2>/dev/null)
+  return 0
+}
+
+# The row SLUG's own work on origin/master, judged by its review branches on
+# origin (spl_spawn_after_review_refs): the first one fully on trunk decides.
+# rc 0: prints "<epoch it landed>\t<branch>"; rc 1: none is, prints
+# "<n> of <m>\t<branch>" of the newest one: n commits not on trunk yet;
+# rc 3: no such branch (or no trunk), the caller falls back to the key.
 spl_spawn_after_row_landed() {  # SLUG
+  local b got rc held=""
+  while IFS= read -r b; do
+    rc=0; got="$(spl_spawn_after_branch_landed "$b")" || rc=$?
+    (( rc != 0 )) || { printf '%s\t%s\n' "$got" "$b"; return 0; }
+    (( rc != 1 )) || [[ -n "$held" ]] || held="$got"$'\t'"$b"
+  done < <(spl_spawn_after_review_refs "$1")
+  [[ -n "$held" ]] || return 3
+  printf '%s\n' "$held"; return 1
+}
+
+# origin's BRANCH on origin/master (see the header): prints the epoch it
+# landed (the newest trunk twin's committer time; the tip's own when the
+# branch is under trunk) and rc 0; rc 1 + "<n> of <m>" on stdout: n commits
+# not on trunk yet; rc 3: no such branch (or no trunk).
+spl_spawn_after_branch_landed() {  # BRANCH
   local dir ref t base c pid s ct at=0 n=0 m=0
   local -A tpid=() tsub=() tct=()
-  dir="$(spl_spawn_after_dir)"; ref="refs/remotes/origin/review/$1"
+  dir="$(spl_spawn_after_dir)"; ref="refs/remotes/origin/$1"
   git -C "$dir" rev-parse -q --verify "$ref^{commit}" >/dev/null 2>&1 || return 3
   t="$(git -C "$dir" rev-parse -q --verify refs/remotes/origin/master 2>/dev/null)" || return 3
   if git -C "$dir" merge-base --is-ancestor "$ref" "$t" 2>/dev/null; then
@@ -246,17 +279,18 @@ spl_spawn_after_row_landed() {  # SLUG
 # The state of BRIEF's prerequisite: "free\t<why>" (none, or landed and past
 # its delay), else "held\t<why>"; one line.
 spl_spawn_after_state() {  # BRIEF
-  local spec after delay key at rc=0
+  local spec after delay key at br rc=0
   spl_spawn_after_of_r "$1"; spec="$REPLY"
   [[ -n "$spec" ]] || { printf 'free\tno After: line\n'; return 0; }
   after="${spec%%$'\t'*}"; delay="${spec#*$'\t'}"
   if ! spl_spawn_after_is_key "$after"; then
     at="$(spl_spawn_after_row_landed "$after")" || rc=$?
+    br="${at#*$'\t'}"; at="${at%%$'\t'*}"
     case "$rc" in
-      0) spl_spawn_after_delay_state "$after (review/$after)" "$at" "$delay"; return 0 ;;
-      1) printf 'held\twaiting on %s: review/%s not on origin/master (%s commits missing)\n' "$after" "$after" "$at"; return 0 ;;
+      0) spl_spawn_after_delay_state "$after ($br)" "$at" "$delay"; return 0 ;;
+      1) printf 'held\twaiting on %s: %s not on origin/master (%s commits missing)\n' "$after" "$br" "$at"; return 0 ;;
     esac
-    do_log "WARN after: $after has no review/$after on origin: judged by its lane's issue key (another commit citing that key releases it too)" >&2
+    do_log "WARN after: $after has no review/$after or review/<agent id>-$after on origin: judged by its lane's issue key (another commit citing that key releases it too)" >&2
   fi
   key="$(spl_spawn_after_key "$after")" || {
     printf 'held\twaiting on %s: its lane has no issue key known on this box, and the hub lane map did not answer\n' "$after"

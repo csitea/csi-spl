@@ -1222,7 +1222,11 @@ html.pane-dragging * {
      screen, minus 1 mm from the left and the right"): the title's bar is alone on its row, 1 mm from each
      edge; SPL-9713 (msg f7fde9cb): Back at its start */
   .topic header { gap: 4px; padding: 4px; }
-  .topic:not(.operator-pane) > header { padding: 0 1mm 4px; }
+  /* SPL-9798 (owner HUM-10, t1 88cf7e74 msg 47870c33: "add at the top the same amount of white space which
+     is at the bottom of the title box when one is scrolling"): 4 px above as under it, in both states; with
+     the bars away nothing covers a notch, so the safe area comes on top of the 4 px there */
+  .topic:not(.operator-pane) > header { padding: 4px 1mm; }
+  .app-frame[data-mobile-bars-hidden="1"] .topic:not(.operator-pane) > header { padding-top: calc(4px + env(safe-area-inset-top, 0px)); }
   .topic-head__bar { display: flex; align-items: center; flex: 0 0 100%; min-width: 0; border-radius: var(--radius-sm); background: var(--color-accent); }
   /* SPL-9727 (owner HUM-10, t1 96cccb6b msgs 91cd73f6, 857fabc0: "actually make it clear that this is a
      button"; 094b1de9: "not ... exactly white ... a slightly darker color than the white within the same

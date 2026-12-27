@@ -115,6 +115,29 @@ func TestViewPreviewsText(t *testing.T) {
 	}
 }
 
+// SPL-9574: a card is plain text, cut after its markdown is gone, for the
+// topic's title and for the message's own lines.
+func TestViewPreviewsPlainText(t *testing.T) {
+	r := newPrivacyRig(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	task := uuidV4()
+	long := strings.Repeat("é", 150)
+	putRowWith(t, r, task, "lobby", "HUM-2", "@channel", now.Add(3*time.Second), func(m *store.Message) {
+		m.Body = "**" + long + "**\n2 ** 3\n**never closed " + strings.Repeat("x", 1200)
+	})
+	reply := putRowWith(t, r, task, "lobby", "HUM-1", "@channel", now.Add(4*time.Second), func(m *store.Message) {
+		m.Body, m.IsParent = "**Nothing since [the last post](https://example.com/"+strings.Repeat("p", 200)+"), and more**", 0
+	})
+	_, got, _ := viewPreviews(t, r, "HUM-2", task, reply.MsgID)
+	title := strings.Repeat("é", 99) + "…"
+	if h, want := got[task], "2 ** 3\nnever closed "+strings.Repeat("x", 146)+"…"; h["title"] != title || h["excerpt"] != want {
+		t.Errorf("topic: %v, want %q over %q", h, title, want)
+	}
+	if h := got[reply.MsgID]; h["title"] != title || h["excerpt"] != "Nothing since the last post, and more" {
+		t.Errorf("reply: %v", h)
+	}
+}
+
 func TestViewPreviewsRefusals(t *testing.T) {
 	r := newPrivacyRig(t)
 	if code, _, _ := viewPreviews(t, r, "HUM-1", r.public[:8]); code != http.StatusBadRequest {

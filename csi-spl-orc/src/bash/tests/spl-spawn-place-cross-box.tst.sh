@@ -676,6 +676,18 @@ for b15 in "400%  band 50..75  lanes 1/40" "10%  band 50..75  CORDONED until 12:
     fail "15b no room ($b15): $out | $(hubrow "$G1") | $(cat "$T/launch.log" "$T/send.log")"
 done
 
+# SPL-9730: over its high mark (not its overflow mark), box-a under its band
+over15() { fresh15; queue15 box-b "$G1" claude "$1"; shift; out="$(tick box-b "${ENV15[@]}" B15="130%  band 70..80  lanes 1/40" "$@" 2>&1)"; }
+over15 over-row
+[[ ! -s "$T/launch.log" && "$(field "$G1" state)" == queued && -n "$(waits15 box-b "box box-b is at 130% of its cores, over its high mark 80%, while box-a is under its band (10% < 50%): the orch holder starts it there")" ]] &&
+  pass "15f the home box at 130 %, over its high mark, box-a under its band: no author lane here, the wait line says why" || fail "15f over: $out | $(cat "$T/launch.log")"
+brief box-a over-row; out="$(tick box-a "${ENV15[@]}" 2>&1)"
+[[ "$(field "$G1" reason)" == "placed: a-281"* && "$(cat "$T/launch.log")" == "box-a "*" over-row" && "$(cat "$T/launch.log")" != *" box-b "* ]] && pass "15f the holder, with the brief, starts it" || fail "15f holder: $out | $(cat "$T/launch.log")"
+over15 hand-box-b-own-row; [[ "$(cat "$T/launch.log")" == "box-b box-b own-row" ]] && pass "15f CONTROL a row pinned to that box still starts there" || fail "15f pinned: $out"
+sed -i 's/^echo "BOX box-a  10%  band 50..75/echo "BOX box-a  ${A15:-10%}  band 50..75/' "$T/bin/pick15"
+over15 over-row A15=60%; [[ "$(cat "$T/launch.log")" == "box-b box-b over-row" ]] && pass "15f CONTROL no other box under its band: it starts here, as before (free CPU decides)" || fail "15f no other: $out"
+over15 over-row "A15=10%  HW THROTTLE (cpu pressure 20 > 15): not picked"; [[ "$(cat "$T/launch.log")" == "box-b box-b over-row" ]] && pass "15f CONTROL the box under its band takes no lane: it starts here" || fail "15f held other: $out"
+
 fresh15; queue15 box-b "$G1" claude hand-box-a-pin-row; queue15 box-b "$G2" claude next-row
 out="$(tick box-b "${ENV15[@]}" 2>&1)"
 [[ "$(cat "$T/launch.log")" == "box-b box-b next-row" && "$(field "$G1" state)" == queued && "$(blocks15)" == 0 ]] &&

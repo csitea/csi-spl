@@ -556,7 +556,8 @@ spl_box_pick_decide() {
     | ([$rows[] | select(.miss | not)]) as $all | [$all[] | select(.cord | not)] as $uncord | [$uncord[] | select((.dfull | not) and .held == null)] as $open
     | ([$open[] | select(.sick | not)] | if length == 0 then [$open[] | select(.down | not)] else . end | if length == 0 then $open else . end | map(select(.capped | not))) as $seen0
     | [$seen0[] | select(.nokind | not)] as $kinded | [$kinded[] | select(.wkover | not)] as $seen | [$seen[] | select((.lcapped | not) and (.noroom | not) and (.ovr >= 100 or (.cpuover | not)))] as $pickable
-    | (($pickable | room_pick($rm)) // (first($pickable[] | select(.pct < .band.low)) | . + {why: "low"})
+    # SPL-9730: free CPU does not take an author lane to a box at or over its high mark while another one it may take is under its band
+    | (($pickable | (if ($lc.seat | not) and any(.[]; .pct < .band.low) then map(select(.pct < .band.high)) else . end) | room_pick($rm)) // (first($pickable[] | select(.pct < .band.low)) | . + {why: "low"})
        // (first($pickable[] | select(.pct < .band.aim)) | . + {why: (if .band.aim < .band.high then "aim" else "high" end)})
        // (first($pickable[] | select(.pct < .band.high)) | . + {why: "high"})
        // ([$pickable[] | select(.cpuover | not)] | min_by(.pct / .band.high) | if . == null then null else . + {why: "over"} end) // null) as $pick

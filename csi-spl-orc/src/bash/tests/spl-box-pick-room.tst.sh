@@ -165,8 +165,8 @@ cnf "$ON"; out="$(run BOX_PICK_ROOM=yes)"; grep -q 'FATAL BOX_PICK_ROOM must be 
 # longer guards the capped box; load5 counts D-state tasks, not CPU time (one
 # box: load5 15.93 on 16 cpus read idle 0% at a live 46-56% idle).
 # RED CONTROL: on origin/master box-a reads idle 0% (load5 25 on 25 cpus) and
-# box-b takes the lane.
-cnf "$ON"; lanes 0 0; stats 25 40 60000000 10 70 60000000 '{"cpus": 25}'; out="$(run)"
+# box-b takes the lane. box-b is in its band: under it, it takes the lane (22).
+cnf "$ON"; lanes 0 0; stats 25 40 60000000 20 70 60000000 '{"cpus": 25}'; out="$(run)"
 want "14. cpus 25, cpu_pct 40, load5 25: box-a has its 60% idle, load5 does not hold it" box-a 'idle 60% >= 15%'
 grep -q 'load5 25 on 25 cpus' <<<"$out" && fail "14. load5 still named in the room line: $out" || pass "14. no room line names load5"
 stats 2 90 60000000 10 95 60000000 '{"cpus": 25}'; out="$(run)"
@@ -174,7 +174,7 @@ want "14. CONTROL cpu_pct 90 at load5 2: idle 10% is NO ROOM, by cpu_pct alone" 
 
 # 15. SPL-9353: at the overflow mark (BOX_PICK_OVERFLOW=100: the mark is its
 # high, 75 %) with 90 % idle: the CPU figure decides. RED on origin/master.
-stats 24 10 60000000 10 85 60000000; out="$(run BOX_PICK_OVERFLOW=100)"
+stats 24 10 60000000 20 85 60000000; out="$(run BOX_PICK_OVERFLOW=100)"
 want "15. box-a at its load overflow mark with 90% idle is picked" box-a 'idle 90% >= 15%'
 
 # 16. R7 W1: a sample with no cpu_pct (the bash collector's fallback) keeps the
@@ -303,6 +303,14 @@ LC="$REPO_ROOT/csi-spl-cnf/csi-spl/all.env.yaml"
 r="$(bash -c 'do_log() { echo "$*"; }; source "'"$PROJ_ROOT"'/lib/bash/funcs/spl-box-room.func.sh"; spl_box_room "'"$LC"'"')"
 [[ "$(yq -r '.env.box.pick.room.enabled' "$LC")" =~ ^(true|false)$ ]] && jq -e 'type == "object" or . == null' >/dev/null 2>&1 <<<"$r" &&
   pass "13. the live cnf's env.box.pick.room reads ($r)" || fail "13. live cnf: $r"
+
+# 22. SPL-9730: the most free CPU, but over its high mark (130 % on 75): an author
+# lane goes to the box under its band. Load5 on 32 cores; busy 22 = idle 78.
+cnf "$ON"; lanes 0 0; stats 42 22 60000000 10 40 60000000; out="$(run)"
+want "22. box-a at 131 % with 78 % idle, box-b at 31 % under its band: box-b" box-b '^BOX box-b .* 31%  under .*  <- pick'
+out="$(run BOX_PICK_REVIEW_SEAT=1)"; want "22. CONTROL a review seat still goes by free CPU" box-a
+stats 42 22 60000000 20 40 60000000; out="$(run)"; want "22. CONTROL box-b in its band (62 %): free CPU decides, as before" box-a
+stats 42 22 60000000 10 95 60000000; out="$(run)"; want "22. CONTROL box-b under its band with no free CPU: box-a" box-a
 
 echo "spl-box-pick-room: $fails failure(s)"
 [[ "$fails" -eq 0 ]]

@@ -145,6 +145,7 @@ try {
     const link = (n) => `See [the deck](/blog/files/${n}).`
     ok('a deck named and linked passes', deckBad({ deck: name }, link(name), at9).length === 0)
     ok('a post without a deck passes', deckBad({}, 'A plain body.', at9).length === 0)
+    ok('an absolute link to another post deck passes', deckBad({}, 'See [en](https://spool-hub.ai/blog/files/2026-11-27-other-deck-en.pdf).', at9).length === 0)
     ok('CONTROL a deck of another language is refused', deckBad({ deck: '2026-10-05-a-deck-en.pdf' }, link('2026-10-05-a-deck-en.pdf'), at9).some((b) => /is not 2026-10-05-a-deck-fi\.pdf/.test(b)))
     ok('CONTROL a link to another language\'s deck is refused', deckBad({ deck: name }, link('2026-10-05-a-deck-en.pdf'), at9).some((b) => /links \/blog\/files\/2026-10-05-a-deck-en\.pdf/.test(b)))
     ok('CONTROL a deck with no link in the body is refused', deckBad({ deck: name }, 'A plain body.', at9).includes('deck without a /blog/files/ link in the body'))

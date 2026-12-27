@@ -14,6 +14,8 @@
 # @description   3. the shared desks: its sidecars stopped
 # @description      (do_spl_desk_down DESK_ALL=1), then <state root>/desk/<tenant>
 # @description      in every root of spl_desk_roots for ENV
+# @description   4. with REPO_SLUG, the clones and worktrees of the workspace's
+# @description      own repository, uncommitted work included
 # @description Everything is checked before anything is removed. Refused, exit
 # @description 3: a box claimed by another workspace, a home with no matching
 # @description claim, an OS user whose home is not that dir, a home that also
@@ -25,6 +27,7 @@
 # @param ENV (required) - dev or prd: whose workspace it is
 # @param TENANT_ID (required) - the workspace slug
 # @param CONFIRM_TENANT_ID (optional) - the slug again; needed with DRY_RUN=0
+# @param REPO_SLUG (optional) - <owner>/<repo> whose clones go too (never a protected one)
 # @param SPL_WS_BASE (optional) - override cnf env.box.workspace_base
 # @param SPL_FLEET_WS_BASE (optional) - override cnf env.box.fleet_workspace_base
 # @param SPL_WS_USER (optional) - override the derived workspace OS user
@@ -41,6 +44,7 @@ do_spl_box_workspace_teardown() {
   if spl_dry_run; then :; else rc=$?; [[ $rc -eq 1 ]] || return 1; dry=0; fi
   (( dry )) || [[ "${CONFIRM_TENANT_ID:-}" == "$tenant" ]] ||
     { do_log "FATAL DRY_RUN=0 needs CONFIRM_TENANT_ID, the same slug as TENANT_ID; nothing was touched"; return 1; }
+  [[ -z "${REPO_SLUG:-}" ]] || spl_wdel_repo_protected "$REPO_SLUG" || return 1
   homes="$(spl_bwt_homes "$tenant")"; rc=$?
   (( rc == 0 )) || { printf '%s\n' "$homes"; return "$rc"; }
   while IFS=$'\t' read -r kind b u; do
@@ -51,11 +55,13 @@ do_spl_box_workspace_teardown() {
   if (( dry )); then
     (( ${#cmds[@]} == 0 )) || { do_log "INFO DRY_RUN would run as root:"; printf '    %s\n' "${cmds[@]}"; }
     spl_wdel_desk_down "$tenant" || return 1
+    [[ -z "${REPO_SLUG:-}" ]] || spl_wdel_clones_down "$REPO_SLUG" || return 1
     do_log "OK DRY_RUN nothing was touched. Re-run with CONFIRM_TENANT_ID=$tenant DRY_RUN=0 to take '$tenant' off this box."
     return 0
   fi
   (( ${#cmds[@]} == 0 )) || _spool_root_run_as_root "${cmds[@]}" || return 1
   spl_wdel_desk_down "$tenant" || return $?
+  [[ -z "${REPO_SLUG:-}" ]] || spl_wdel_clones_down "$REPO_SLUG" || return $?
   while IFS=$'\t' read -r kind b u; do
     [[ -z "$kind" ]] || spl_bwt_gone "$kind" "$b" "$tenant" "$u" || return 3
   done <<<"$homes"

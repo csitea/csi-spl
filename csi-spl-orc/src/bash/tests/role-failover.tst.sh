@@ -247,6 +247,8 @@ grep -q '^c-001 g-001 grok [0-9T]*Z-failover-orch [0-9]*$' "$D/role-failover/sea
 [[ "$(cat "$S/c-002/lifetime/prompt.txt")" == "SEED c-002" && "$(cat "$S/c-003/lifetime/prompt.txt")" == "SEED c-003" ]] &&
   grep -q '^## Vendor failover .*-failover-orch (SPL-2544)' "$S/g-001/lifetime/prompt.txt" && grep -q '^You are g-001@box-desk, the orch seat' "$S/g-001/lifetime/prompt.txt" &&
   pass "2. the seed went to the seat's own prompt; c-002's and c-003's prompts untouched" || fail "2. prompts: $(head -3 "$S/c-002/lifetime/prompt.txt" "$S/g-001/lifetime/prompt.txt")"
+grep -q 'LOAD, every 5 minutes.*under the low mark.*over the high mark' "$S/g-001/lifetime/prompt.txt" &&
+  pass "2. SPL-9731: the stand-in orchestrator's seed carries the 5-minute load order, both sides" || fail "2. SPL-9731: no load order in g-001's seed"
 grep -q -- '--to g-001 --kind result .*VENDOR FAILOVER' "$T/send.log" && pass "2. the seat's new id gets the switch note" || fail "2. note: $(cat "$T/send.log" 2>&1)"
 
 # --- 3. the 10-19 overwrite: a start on an id that links to another seat ------------------
@@ -353,7 +355,8 @@ mkdir -p "$D/briefs"; echo "# Dispatcher brief for c-002 (master)" >"$D/briefs/b
 act ROLE_FAILOVER_ROLE=dispatch DRY_RUN=0 >"$T/o" 2>&1; rc=$?
 [[ $rc == 0 && "$(key LEASE_MASTER)" == g-002 && "$(key LEASE_FAILOVER)" == c-003 && "$(key LEASE_ORCH)" == c-001 && ! -e "$S/c-002" ]] && real g-002 && real c-003 && real c-001 &&
   grep -q '^# Dispatcher brief for g-002 (master)' "$S/g-002/lifetime/prompt.txt" && [[ "$(cat "$S/c-003/lifetime/prompt.txt")" == "SEED c-003" ]] &&
-  pass "10. dispatch: the master seat c-002 -> g-002 (LEASE_MASTER), the dispatcher brief in its seed; c-001 and c-003 untouched" ||
+  ! grep -q 'LOAD, every 5 minutes' "$S/g-002/lifetime/prompt.txt" &&
+  pass "10. dispatch: the master seat c-002 -> g-002 (LEASE_MASTER), the dispatcher brief in its seed, no orchestrator load order; c-001 and c-003 untouched" ||
   fail "10. rc=$rc $(cat "$D/lease.conf") $(cat "$T/o")"
 
 # --- 11. SPL-2609: able = the probe acked, not a prompt ------------------------------------------

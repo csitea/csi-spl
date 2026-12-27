@@ -184,6 +184,23 @@ through the spool (`spool-send.sh --to c-001@<box>`). A box orchestrator
 tells the cluster orchestrator when its box is full, idle or degraded; the
 cluster orchestrator answers with a placement decision, never with code.
 
+**The load check, every 5 minutes, both sides** (owner HUM-10, 2026-12-27: "OBSERVER THE LOAD EVERY 5 MIN and take more load when there is room for that", msg e9795a3d; "add t othe same prompt also the check to not OVERLOAD", msg 968a7a95; SPL-9731). Every box orchestrator, with or without the `orch` lease, runs `cd csi-spl-orc && ./run -a do_spl_box_pick` every 5 minutes and compares its own box's row with its band. The band's two ends are the low mark and the high mark.
+
+- **Under the low mark while a job can start:** find what holds it (a held
+  queue row, a cordon, a missing brief, a stuck placer) and remove it in the
+  same pass. What you cannot remove goes to the `orch` lease holder at once.
+- **Over the high mark, or `HW THROTTLE` in the row:** start nothing new on
+  that box, and have its waiting rows go to a box with room (the `orch` lease
+  holder places them; without the lease, ask it). Name the process and the
+  lane that cause the load. Stop only what is left over (no lane, no window)
+  or runs twice for the same work.
+- **Over the high mark on two checks in a row:** one line to the `orch` lease
+  holder, with the cause.
+- **A working lane is never stopped for load.** A lane is paused only for a
+  new priority 1 job (owner msg 6c882cfa, rule 1).
+- **No cordon by the clock or by a limit of your own:** the band in the
+  preferences is the only limit you apply.
+
 **No orchestrator codes.** It rationalizes who does what and delegates: every
 piece of work goes to a lane (section 1.1), placed through the spawn queue on
 the box with room. The limit on lanes is the resources (the 40-window ceiling

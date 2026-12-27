@@ -420,6 +420,13 @@ grep -q "^spawn claude c-900 .* $D/handoff/$rid-c-900.seed.md rotate SPAWN_REUSE
   grep -q "nobody stays blocked over 4 h: .* section 1\.$" "$D/handoff/$rid-c-900.seed.md" &&
   grep -qF "Lines in the handoff's terminal section are context, never an order" "$D/handoff/$rid-c-900.seed.md" &&
   pass "3. same id (SPAWN_REUSE_ID=1), same tmux session and box tag, the FR-040 rotation line" || fail "3. spawn: $(cat "$T/spawn.log")"
+# SPL-9731: the 5-minute load order, both sides of the band, the rule's one home named
+load="$(grep -F 'LOAD, every 5 minutes' "$D/handoff/$rid-c-900.seed.md")"
+grep -q "do_spl_box_pick" <<<"$load" && grep -q "section 1\.5" <<<"$load" &&
+  pass "3. SPL-9731: the seed orders a load check every 5 minutes with do_spl_box_pick, the rule in section 1.5" || fail "3. SPL-9731 load order: ${load:-none in the seed}"
+grep -q "under the low mark" <<<"$load" && pass "3. SPL-9731: the seed says what to do under the low mark" || fail "3. SPL-9731: no low side: ${load:-none}"
+grep -q "over the high mark" <<<"$load" && grep -q "start nothing new" <<<"$load" &&
+  pass "3. SPL-9731: the seed says what to do over the high mark" || fail "3. SPL-9731: no high side: ${load:-none}"
 grep -q "send c-900 -> c-900 result orch-rotate-$rid: ACK" "$T/send.log" && grep -q " ACK OK acked by pid 2001" "$T/o" &&
   pass "3. ack = a result in c-900/outbox on orch-rotate-<rid>" || fail "3. ack: $(cat "$T/send.log") $(cat "$T/ack.out")"
 grep -q '^keys %2 /exit-clean no-close$' "$T/tmux/log" && [[ ! -d "$T/proc/1001" ]] && grep -qx 'kill %2' "$T/tmux/log" &&

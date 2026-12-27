@@ -449,7 +449,7 @@ the seat links to $SPOOL_ROOT/$new), same lease key. Read $ROTATE_HANDOFF,
 then your inbox (spool recv --as $new): its PROBE task carries an
 ACK-COMMAND, run it first; without that ack within ${ROLE_FAILOVER_ACK_WAIT}s this switch
 is rolled back. Then act in your role:
-$ROTATE_SPEC section 1 ($role), 4.1 (fleet lease), 4.3 (asks).
+$ROTATE_SPEC section 1 ($role), 4.1 (fleet lease), 4.3 (asks).$([[ "$role" != orch ]] || printf '\n%s' "$(spl_rotate_load_rule)")
 Do not greet; post nothing about the switch.
 $(spl_rotate_screen_rule)
 $(spl_rotate_stop_rule)

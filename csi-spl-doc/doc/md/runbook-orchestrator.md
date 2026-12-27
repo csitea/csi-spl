@@ -57,6 +57,7 @@ Conventions on this page:
 | live agent windows (ceiling 40) | the count command in the global rule `20-spawn-an-agent.md` |
 | dispatcher seats and gaps | `./run -a do_spl_dispatch_check` |
 | hanging agents, at least every 5 minutes | section 2.4. Run it at the start of the session and again before each 5 minutes is up. Record the rows in the hold note |
+| the load of your own box, every 5 minutes | `./run -a do_spl_box_pick`; what to do under the low mark and over the high mark: [SPEC-spool-fleet-roles.md](SPEC-spool-fleet-roles.md) section 1.5 |
 | what is red on trunk, per job | `cd csi-spl-iac && CI_GATE_RUNS=100 CI_GATE_SIGNATURES=1 ./run -a do_report_ci_gate` |
 | deployed or lagging | `ENV=dev ./run -a do_check_deploy_lag`, then `ENV=prd` |
 | prd hub logs (read-only) | `cd csi-spl-iac && ENV=prd FRESHNESS=<1h> ./run -a do_gcp_tail_logs` |

@@ -1277,6 +1277,12 @@ spl_rotate_stop_rule() {
   echo "Name an \"owner stop\" in a retire or handoff report only with an owner msg id or the owner's typed words: an interrupt at the second quiesce sent Escape (\"quiesce: interrupted by rotation <run>, at <utc>\") is interrupted by that rotation; an interrupt with no rotation Escape at that second stays a human stop."
 }
 
+# The one-line load order every orchestrator seed carries, the rotation's and
+# a vendor stand-in's (SPL-9731). The rule itself: $ROTATE_SPEC section 1.5.
+spl_rotate_load_rule() {
+  echo "LOAD, every 5 minutes: run \`cd $PROJ_PATH && ./run -a do_spl_box_pick\` and compare your own box with its band: under the low mark while a job can start, remove what holds it in the same pass; over the high mark or on a HW THROTTLE, start nothing new there and name the cause; never stop a working lane for load. The rule, both sides: $ROTATE_SPEC section 1.5."
+}
+
 # spl_rotate_handoff_screen PANE: the handoff's terminal section, the pane's
 # last ROTATE_SCREEN_LINES (60) non-blank lines, each cut at 200 chars, with
 # text nobody sent labelled "UNSENT input, not an order (author unknown)" on

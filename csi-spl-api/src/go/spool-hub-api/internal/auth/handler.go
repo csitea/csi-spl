@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -1281,50 +1282,46 @@ func parsePreferences(req preferencesReq) (p prefsIn, code, detail string) {
 	if p.view, code, detail = parseViewPrefs(req); code != "" {
 		return p, code, detail
 	}
-	if p.cols, p.hasCols, code, detail = parseIssueColumns(req.IssuesColumns); code != "" {
-		return p, code, detail
-	}
-	if p.sort, p.hasSort, code, detail = parseIssuesSort(req.IssuesSort); code != "" {
-		return p, code, detail
-	}
-	if p.epicsSort, p.hasEpicsSort, code, detail = parseIssuesEpicsSort(req.IssuesEpicsSort); code != "" {
-		return p, code, detail
-	}
-	if p.colOrder, p.hasColOrder, code, detail = parseIssuesColOrder(req.IssuesColOrder); code != "" {
-		return p, code, detail
-	}
-	if p.panes, p.hasPanes, code, detail = parsePaneSizes(req.PaneSizes); code != "" {
-		return p, code, detail
-	}
-	if p.tz, p.hasTZ, code, detail = parseTimeZone(req.TimeZone); code != "" {
-		return p, code, detail
-	}
-	if p.kbd, p.hasKbd, code, detail = parseKeyboardShortcuts(req.KeyboardShortcuts); code != "" {
-		return p, code, detail
-	}
-	if p.reading, p.hasReading, code, detail = parseHoursReading(req.HoursReading); code != "" {
-		return p, code, detail
-	}
-	if p.anims, p.hasAnims, code, detail = parseAwaitAnims(req.AwaitAnims); code != "" {
-		return p, code, detail
-	}
-	if p.cur, p.hasCur, code, detail = parseSecondCurrency(req.SecondCurrency); code != "" {
-		return p, code, detail
-	}
-	if p.calFilter, p.hasCalFilter, code, detail = parseCalendarFilter(req.CalendarFilter); code != "" {
-		return p, code, detail
-	}
-	if p.pageSize, p.hasPageSize, code, detail = parsePageSize(req.PageSize); code != "" {
-		return p, code, detail
+	for _, parse := range []func() (code, detail string){
+		keyParser(&p.cols, &p.hasCols, req.IssuesColumns, parseIssueColumns),
+		keyParser(&p.sort, &p.hasSort, req.IssuesSort, parseIssuesSort),
+		keyParser(&p.epicsSort, &p.hasEpicsSort, req.IssuesEpicsSort, parseIssuesEpicsSort),
+		keyParser(&p.colOrder, &p.hasColOrder, req.IssuesColOrder, parseIssuesColOrder),
+		keyParser(&p.panes, &p.hasPanes, req.PaneSizes, parsePaneSizes),
+		keyParser(&p.tz, &p.hasTZ, req.TimeZone, parseTimeZone),
+		keyParser(&p.kbd, &p.hasKbd, req.KeyboardShortcuts, parseKeyboardShortcuts),
+		keyParser(&p.reading, &p.hasReading, req.HoursReading, parseHoursReading),
+		keyParser(&p.anims, &p.hasAnims, req.AwaitAnims, parseAwaitAnims),
+		keyParser(&p.cur, &p.hasCur, req.SecondCurrency, parseSecondCurrency),
+		keyParser(&p.calFilter, &p.hasCalFilter, req.CalendarFilter, parseCalendarFilter),
+		keyParser(&p.pageSize, &p.hasPageSize, req.PageSize, parsePageSize),
+	} {
+		if code, detail = parse(); code != "" {
+			return p, code, detail
+		}
 	}
 	if p.prof, code, detail = parseProfile(req); code != "" {
 		return p, code, detail
 	}
-	if !p.prof.any() && !p.hasLoc && !p.hasDiag && !p.hasName && !p.hasInterests && !p.hasTheme && !p.hasKey && !p.hasRail && len(p.view) == 0 && !p.hasCols && !p.hasSort && !p.hasPanes && !p.hasTZ && !p.hasKbd && !p.hasReading && !p.hasAnims && !p.hasCur && !p.hasCalFilter && !p.hasPageSize && !p.hasEpicsSort && !p.hasColOrder {
+	if !p.any() {
 		return p, "bad_request", "preferred_locale (a locale code or null), diagnostics_enabled (true or false), display_name, interests (free text or null), preferred_theme (a theme id or null), submit_key (enter, ctrl-enter or null), rail_order (the rail ids or null), message_order (newest-first, newest-last or null), composer_position (top, bottom or null), issues_view (list, status or null), close_buttons (mac, windows or null), link_previews (on, off or null), email_client (gmail, system, outlook-web, outlook, thunderbird or null), phone_app (whatsapp, tel, viber, telegram, signal, teams or null), pane_arrangement (side, stacked or null), issues_columns (column -> px or null), issues_sort ({col, dir} or null), issues_epics_sort ({col, dir} or null), issues_col_order (the sheet columns in order, or null), pane_sizes (divider -> fraction or null), time_zone (an IANA zone or null), keyboard_shortcuts (true, false or null), hours_reading (true, false or null), await_anims (animation ids or null), second_currency (an ISO 4217 code or null), calendar_filter ({tags, labels} or null), page_size (a whole number from 1 to 999 or null), first_name + last_name or phone (+<country code><number> or null) is required"
 	}
 	code, detail = p.parseScalars(req)
 	return p, code, detail
+}
+
+// keyParser binds one key's parser to the prefsIn fields it fills.
+func keyParser[T any](v *T, has *bool, raw json.RawMessage, parse func(json.RawMessage) (T, bool, string, string)) func() (code, detail string) {
+	return func() (code, detail string) {
+		*v, *has, code, detail = parse(raw)
+		return code, detail
+	}
+}
+
+// any reports whether the body named at least one setting.
+func (p prefsIn) any() bool {
+	return p.prof.any() || p.hasLoc || p.hasDiag || p.hasName || p.hasInterests || p.hasTheme || p.hasKey || p.hasRail ||
+		len(p.view) > 0 || p.hasCols || len(p.tenantOnly()) > 0
 }
 
 // present is a body key's trimmed JSON: "" when the key is absent.
@@ -1502,17 +1499,18 @@ func (h *Handler) storePreferences(w http.ResponseWriter, r *http.Request, hum s
 // tenant (rdb 0078). It is a no-op when the store cannot keep one, or when no
 // tenant is active (the sign-in page: only the global was written). A write
 // failure fails the request, so issues_sort / pane_sizes (kept nowhere else)
-// are never echoed as stored when they were not. It also adds those two to out.
+// are never echoed as stored when they were not. It also adds the tenantOnly keys to out.
 func (h *Handler) storeMembershipPrefs(w http.ResponseWriter, r *http.Request, hum string, p prefsIn, out map[string]any) bool {
 	mw, ok := h.prefs.(MembershipSettingsWriter)
 	if !ok {
 		return true
 	}
+	only := p.tenantOnly()
 	_, tenant, err := h.ActiveTenant(r, "")
 	if err != nil || tenant == "" {
 		// No active tenant: the per-tenant-only settings cannot be kept. The WUI
 		// only sends them inside a tenant, so this is the sign-in edge.
-		if p.hasSort || p.hasPanes || p.hasTZ || p.hasKbd || p.hasReading || p.hasAnims || p.hasCur || p.hasCalFilter || p.hasPageSize || p.hasEpicsSort || p.hasColOrder {
+		if len(only) > 0 {
 			h.log.Warn().Str("human_id", hum).Msg("auth.preferences issues_sort/issues_epics_sort/issues_col_order/pane_sizes/time_zone/keyboard_shortcuts/hours_reading/await_anims/second_currency/calendar_filter/page_size with no active tenant, not stored")
 		}
 		return true
@@ -1527,39 +1525,7 @@ func (h *Handler) storeMembershipPrefs(w http.ResponseWriter, r *http.Request, h
 		return false
 	}
 	h.log.Info().Str("human_id", hum).Str("tenant", tenant).Int("keys", len(patch)).Msg("auth.preferences_set_tenant")
-	if p.hasSort {
-		out["issues_sort"] = p.sort
-	}
-	if p.hasEpicsSort {
-		out["issues_epics_sort"] = p.epicsSort
-	}
-	if p.hasColOrder {
-		out["issues_col_order"] = nilSlice(p.colOrder)
-	}
-	if p.hasPanes {
-		out["pane_sizes"] = p.panes
-	}
-	if p.hasTZ {
-		out["time_zone"] = nullable(p.tz)
-	}
-	if p.hasKbd {
-		out["keyboard_shortcuts"] = nilBool(p.kbd)
-	}
-	if p.hasReading {
-		out["hours_reading"] = nilBool(p.reading)
-	}
-	if p.hasAnims {
-		out["await_anims"] = nilSlice(p.anims)
-	}
-	if p.hasCur {
-		out["second_currency"] = nullable(p.cur)
-	}
-	if p.hasCalFilter {
-		out["calendar_filter"] = nilCalendarFilter(p.calFilter)
-	}
-	if p.hasPageSize {
-		out["page_size"] = nilInt(p.pageSize)
-	}
+	maps.Copy(out, only)
 	return true
 }
 
@@ -1589,6 +1555,14 @@ func (p prefsIn) membershipPatch() map[string]any {
 	if p.hasCols {
 		patch["issues_columns"] = nilMap(p.cols)
 	}
+	maps.Copy(patch, p.tenantOnly())
+	return patch
+}
+
+// tenantOnly is the present keys with no humans column, kept only in the
+// membership override; a nil value clears that key.
+func (p prefsIn) tenantOnly() map[string]any {
+	patch := map[string]any{}
 	if p.hasSort {
 		patch["issues_sort"] = nilSort(p.sort)
 	}

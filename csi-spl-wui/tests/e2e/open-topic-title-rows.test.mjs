@@ -4,7 +4,7 @@
 //
 //   R (360, 390, 430 px) three rows: the issues band (the issues' line, then
 //     pause and Archive at the right end, the last 2 mm from the screen edge),
-//     the title's stripe from 1 mm to 1 mm with Back inside it at its left
+//     the title's bar from 1 mm to 1 mm with Back inside it at its left
 //     edge (SPL-9713, msg f7fde9cb), the buttons (prio at the left edge, +T,
 //     the three height cells at the right end) on one 44 px line;
 //     the DOM order is the drawn order; no sideways scroll. SPL-9683 (msg
@@ -12,7 +12,7 @@
 //     the prio box 2 mm, the box to +T 3 mm (1 px tolerance). The same with no
 //     linked issue (pause and Archive do not move), archived, paused, and with
 //     the tags open (the title and the buttons do not move)
-//   G (320, 360, 390, 430 px; root font 16, 18, 20 px) the same gaps and stripe,
+//   G (320, 360, 390, 430 px; root font 16, 18, 20 px) the same gaps and bar,
 //     the row still one line with the height cells at its right end, no
 //     sideways scroll, the title 2 lines at most; screenshots at 360 / 18 px
 //     light and dark
@@ -30,7 +30,7 @@
 //     issues opened, paused, archived, no right to archive
 //   H (360, 390 px, both panes; SPL-9713, msg abcb5e00) a real swipe down the
 //     replies: the pause / Archive row and the buttons row take no height, the
-//     stripe with Back stays; a swipe back: all are where they were; a row
+//     bar with Back stays; a swipe back: all are where they were; a row
 //     holding the focus stays; a list too short to stay scrollable hides
 //     nothing for good; paused, archived, the title whole
 //   K (390 px, both panes) a tap on Back leaves the discussion, the title is
@@ -128,14 +128,14 @@ const read = (p) => p.evaluate((sec) => {
   const parts = {
     issues: '[data-test=topic-issue-chips-toggle]', pause: '[data-testid=topic-pause-btn]', archive: '[data-testid=topic-archive-btn]',
     pausedBadge: '[data-testid=paused-badge]', archivedBadge: '[data-test=archived-badge]', title: '[data-test=topic-heading]',
-    band: '[data-test=topic-band]', stripe: '.topic-head__stripe', back: '[data-testid=mobile-back]', label: '[data-testid=topic-priority] .topic-prio__label', prio: '[data-testid=topic-priority-select]', add: '[data-testid=topic-tag-add-btn]',
+    band: '[data-test=topic-band]', bar: '.topic-head__bar', back: '[data-testid=mobile-back]', label: '[data-testid=topic-priority] .topic-prio__label', prio: '[data-testid=topic-priority-select]', add: '[data-testid=topic-tag-add-btn]',
     clip: '[data-testid=card-clip-control]', row: '[data-test=topic-head-row2]', tags: '[data-testid=topic-tags-bar]',
   }
   const out = { vw: innerWidth, noScroll: document.documentElement.scrollWidth <= innerWidth }
   for (const [k, sel] of Object.entries(parts)) out[k] = box(sel)
   const all = [...(head?.querySelectorAll('*') ?? [])]
   const css = (sel) => { const e = head?.querySelector(sel); return e ? getComputedStyle(e) : {} }
-  out.paint = { stripe: css(parts.stripe).backgroundColor, title: css(parts.title).backgroundColor, titleFg: css(parts.title).color, back: css(parts.back).backgroundColor, backFg: css(parts.back).color, round: css(parts.stripe).borderTopLeftRadius }
+  out.paint = { bar: css(parts.bar).backgroundColor, title: css(parts.title).backgroundColor, titleFg: css(parts.title).color, back: css(parts.back).backgroundColor, backFg: css(parts.back).color, round: css(parts.bar).borderTopLeftRadius }
   out.order = ['issues', 'pause', 'archive', 'back', 'title', 'prio', 'add', 'clip'].filter((k) => out[k])
   out.inOrder = out.order.every((k, i) => !i || all.indexOf(head.querySelector(parts[out.order[i - 1]])) < all.indexOf(head.querySelector(parts[k])))
   return out
@@ -144,27 +144,27 @@ const read = (p) => p.evaluate((sec) => {
 function rowsHold(tag, s, last) {
   const end = last === 'archivedBadge' ? s.archivedBadge : s.archive
   ok(`${tag}: the band's last control ends 2 mm from the screen edge`, end && near(s.vw - end.r, 2 * MM), { end, vw: s.vw })
-  ok(`${tag}: the title's stripe is alone under the band, 1 mm to 1 mm`, s.stripe && end && near(s.stripe.l, MM) && near(s.vw - s.stripe.r, MM) && s.stripe.t >= end.b - 1, { stripe: s.stripe, end })
-  stripeHolds(tag, s)
+  ok(`${tag}: the title's bar is alone under the band, 1 mm to 1 mm`, s.bar && end && near(s.bar.l, MM) && near(s.vw - s.bar.r, MM) && s.bar.t >= end.b - 1, { bar: s.bar, end })
+  barHolds(tag, s)
   const line = [s.prio, s.add, s.clip].filter(Boolean)
-  ok(`${tag}: prio${s.add ? ', +T' : ''} and the height cells are one line under the stripe, left to right`,
-    s.prio && s.clip && s.stripe && line.every((b, i) => near(b.cy, s.prio.cy, 2) && (!i || b.l >= line[i - 1].r - 0.5)) && s.prio.t >= s.stripe.b - 1, { line, stripe: s.stripe })
+  ok(`${tag}: prio${s.add ? ', +T' : ''} and the height cells are one line under the bar, left to right`,
+    s.prio && s.clip && s.bar && line.every((b, i) => near(b.cy, s.prio.cy, 2) && (!i || b.l >= line[i - 1].r - 0.5)) && s.prio.t >= s.bar.b - 1, { line, bar: s.bar })
   ok(`${tag}: prio is a 44 px target, the cells end the row`, s.prio?.h >= 43.5 && s.vw - s.clip.r <= 12, { prio: s.prio, clip: s.clip })
   gapsHold(tag, s)
   ok(`${tag}: keyboard order is the drawn order; no sideways scroll`, s.inOrder && s.noScroll, { order: s.order })
 }
 
-/* SPL-9713 (owner HUM-10, t1 96cccb6b msg f7fde9cb: "now the back button must be in the title stripe on the leftmost side"):
-   Back inside the stripe at its start edge, one fill, the stripe's text colour, the title right of it */
-function stripeHolds(tag, s, rtl = false) {
-  const { stripe: b, back: k, title: h, paint: c } = s
-  ok(`${tag}: Back is in the title's stripe at its ${rtl ? 'right' : 'left'} edge, 44 px, centred, the title beside it`,
+/* SPL-9713 (owner HUM-10, t1 96cccb6b msg f7fde9cb, verbatim in spec 150):
+   Back inside the bar at its start edge, one fill, the bar's text colour, the title right of it */
+function barHolds(tag, s, rtl = false) {
+  const { bar: b, back: k, title: h, paint: c } = s
+  ok(`${tag}: Back is in the title's bar at its ${rtl ? 'right' : 'left'} edge, 44 px, centred, the title beside it`,
     b && k && h && k.t >= b.t - 0.5 && k.b <= b.b + 0.5 && near(k.cy, b.cy) && k.w >= 43.5 && k.h >= 43.5 && (rtl ? near(k.r, b.r) && h.r <= k.l + 0.5 && near(h.l, b.l) : near(k.l, b.l) && h.l >= k.r - 0.5 && near(h.r, b.r)), { b, k, h })
-  ok(`${tag}: the stripe and Back read as one band: one fill, one text colour, round ends`, c.stripe === c.title && c.back === 'rgba(0, 0, 0, 0)' && c.backFg === c.titleFg && parseFloat(c.round) > 0, c)
+  ok(`${tag}: the bar and Back read as one band: one fill, one text colour, round ends`, c.bar === c.title && c.back === 'rgba(0, 0, 0, 0)' && c.backFg === c.titleFg && parseFloat(c.round) > 0, c)
 }
 
 /* SPL-9683 (owner HUM-10, t1 96cccb6b msg 977b4350; msg 6d307d4f: "the space between the +T and the draw box should be 3 mm.");
-   SPL-9713: Back left this row, the label starts it (the row's own 4 px in from the stripe's edge) */
+   SPL-9713: Back left this row, the label starts it (the row's own 4 px in from the bar's edge) */
 function gapsHold(tag, s) {
   ok(`${tag}: the prio label starts the row at the left edge`, s.label && near(s.label.l, MM + 4), { label: s.label })
   ok(`${tag}: the prio box starts 2 mm after the label`, s.label && s.prio && near(s.prio.l - s.label.r, 2 * MM), { label: s.label, prio: s.prio })
@@ -181,7 +181,7 @@ async function fontRows(width, px, theme = '') {
   const tag = `G ${width} ${px}px${theme ? ' ' + theme : ''}`
   if (theme) await shot(p, `gaps-${width}-${px}-${theme}`)
   gapsHold(tag, s)
-  stripeHolds(tag, s)
+  barHolds(tag, s)
   const line = [s.label, s.prio, s.add, s.clip]
   ok(`${tag}: prio, +T and the height cells are one row, the cells at its right end; no sideways scroll`,
     line.every((b) => b && near(b.cy, s.prio.cy, 2)) && line.every((b, i) => !i || b.l >= line[i - 1].r - 0.5) && s.vw - s.clip.r <= 12 && s.noScroll, { line, vw: s.vw, noScroll: s.noScroll })
@@ -408,15 +408,15 @@ async function scrolledCase(tag, width, to, opts = {}, act = null) {
   await frames(p, 3)
   const a = await read(p)
   await shot(p, `scroll-${tag.replace(/\W+/g, '-')}-rest`)
-  ok(`H ${tag}: at rest the pause / Archive row, the stripe with Back and the buttons row are drawn`, a.band && a.stripe && a.back && a.row && a.prio, a)
+  ok(`H ${tag}: at rest the pause / Archive row, the bar with Back and the buttons row are drawn`, a.band && a.bar && a.back && a.row && a.prio, a)
   await swipe(p, -300)
   const b = await read(p)
   await shot(p, `scroll-${tag.replace(/\W+/g, '-')}-down`)
-  ok(`H ${tag}: scrolled down, both rows take no height; the stripe with Back stays, first in the pane`, await away(p) && !b.band && !b.row && !b.prio && b.stripe && b.back && b.title && near(b.stripe.h, a.stripe.h) && b.noScroll, b)
-  stripeHolds(`H ${tag} scrolled`, b)
+  ok(`H ${tag}: scrolled down, both rows take no height; the bar with Back stays, first in the pane`, await away(p) && !b.band && !b.row && !b.prio && b.bar && b.back && b.title && near(b.bar.h, a.bar.h) && b.noScroll, b)
+  barHolds(`H ${tag} scrolled`, b)
   await swipe(p, 120)
   const c = await read(p)
-  ok(`H ${tag}: scrolled up, all are back where they were`, !(await away(p)) && sameBoxes(a, c, ['band', 'pause', 'archive', 'stripe', 'back', 'title', 'row', 'prio', 'clip']), { a, c })
+  ok(`H ${tag}: scrolled up, all are back where they were`, !(await away(p)) && sameBoxes(a, c, ['band', 'pause', 'archive', 'bar', 'back', 'title', 'row', 'prio', 'clip']), { a, c })
   return p
 }
 async function scrolled() {
@@ -462,12 +462,12 @@ async function backTap() {
     await p.tap(`${SEC} [data-test=topic-heading]`)
     await frames(p)
     ok(`K ${name}: a tap on the title opens it whole, Back centred beside it`, (await titleFacts(p)).expanded === 'true')
-    stripeHolds(`K ${name} whole`, await read(p))
+    barHolds(`K ${name} whole`, await read(p))
     await p.tap(`${SEC} [data-test=topic-heading]`)
     await p.evaluate(() => { document.documentElement.dir = 'rtl' })
     await frames(p, 3)
     const r = await read(p)
-    stripeHolds(`K ${name} rtl`, r, true)
+    barHolds(`K ${name} rtl`, r, true)
     ok(`K ${name} rtl: no sideways scroll`, r.noScroll)
     await p.evaluate((sec) => {
       document.documentElement.dir = 'ltr'

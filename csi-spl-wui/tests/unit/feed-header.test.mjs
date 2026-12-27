@@ -151,13 +151,13 @@ describe('the thread pane header: X, the full title, X; row 2 = priority, then t
   /* SPL-9331 (owner HUM-10, t1 96cccb6b msgs 587cbf7b, 12250a1a, f7279fac,
      0850da09): on a phone the band (issues, pause, Archive), the title,
      then prio, +T; SPL-9713 (msg f7fde9cb): Back leads the title in its
-     stripe, its sibling; on a desktop the same without Back (SPL-9685); the
+     bar, its sibling; on a desktop the same without Back (SPL-9685); the
      title has the unread badge's two colours */
   for (const p of ['src/components/TopicPane.vue', 'src/components/LiveTopicPane.vue']) {
-    it(`${p}: the band, Back and the title in the stripe, then the priority, +T in the DOM`, () => {
+    it(`${p}: the band, Back and the title in the bar, then the priority, +T in the DOM`, () => {
       const t = template(p)
       const head = t.slice(t.indexOf('<header>'), t.indexOf('</header>'))
-      const at = ['<TopicHeadBand', '<div class="topic-head__stripe"', '<MobileBack />', 'class="topic-heading__title"', '<div class="topic-head__row2"', '<LazyTopicPriorityChooser', '<LazyTopicTagsBar', '<LazyCardClipControl'].map((x) => head.indexOf(x))
+      const at = ['<TopicHeadBand', '<div class="topic-head__bar"', '<MobileBack />', 'class="topic-heading__title"', '<div class="topic-head__row2"', '<LazyTopicPriorityChooser', '<LazyTopicTagsBar', '<LazyCardClipControl'].map((x) => head.indexOf(x))
       assert.ok(at.every((n, i) => n > 0 && (!i || n > at[i - 1])), at.join())
       for (const one of ['<MobileBack', '<LazyTopicPriorityChooser', '<LazyTopicTagsBar']) assert.equal(t.split(one).length, 2, one)
       /* SPL-9685: pause and Archive are the issues row's, at every width */

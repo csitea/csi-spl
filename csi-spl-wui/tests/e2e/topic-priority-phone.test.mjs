@@ -158,7 +158,7 @@ function rowChecks(tag, s) {
   if (s.add) {
     check(`${tag}: +T sits right of the dropdown on row 2 (SPL-9331)`, s.add.l >= s.bar.r - 1 && Math.abs((s.add.t + s.add.b) / 2 - (s.bar.t + s.bar.b) / 2) <= 4, { add: s.add, label: s.labelBox, bar: s.bar })
   }
-  /* SPL-9713 (owner HUM-10, t1 96cccb6b msg f7fde9cb): Back is in the title's stripe, so the label starts the row on a phone too */
+  /* SPL-9713 (owner HUM-10, t1 96cccb6b msg f7fde9cb): Back is in the title's bar, so the label starts the row on a phone too */
   check(`${tag}: the prio label starts row 2`, s.labelBox && s.labelBox.l >= s.row.l - 1 && s.labelBox.l - s.row.l <= 12, { from: s.row.l, label: s.labelBox?.l })
   check(`${tag}: the card-size control ends row 2, right of the dropdown`, s.clip && s.clip.l > s.bar.r && s.row.r - s.clip.r <= 12, { clip: s.clip, row: s.row })
   check(`${tag}: the dropdown is drawn as tall as the card-size control (+-1 px), on one line`,

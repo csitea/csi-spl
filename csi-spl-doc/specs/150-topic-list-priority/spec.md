@@ -654,7 +654,7 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
     | row | left to right | his words |
     |---|---|---|
     | issues stripe (`.topic-band`) | the issues' line; at the right end pause, `3mm` (SPL-9685), Archive, the last ending `2mm` from the screen edge | `49555bc5`: "on the same stripe where the 32 issues, 28 open, is, so that they will be right-aligned on the screen, starting 2 mm from the screen edge" |
-    | title stripe (`.topic-head__stripe`) | Back at its left edge, then the title; the stripe `1mm` to `1mm` of the screen edges | `82ee21f2`: "the title should cover the whole width of the mobile screen, minus 1 mm from the left and the right"; `f7fde9cb`: "now the back button must be in the title stripe on the leftmost side" |
+    | title stripe (`.topic-head__bar`) | Back at its left edge, then the title; the stripe `1mm` to `1mm` of the screen edges | `82ee21f2`: "the title should cover the whole width of the mobile screen, minus 1 mm from the left and the right"; `f7fde9cb`: "now the back button must be in the title stripe on the leftmost side" |
     | buttons (`.topic-head__row2`) | `prio:` at the left edge, `+T`; at the right end the three height cells | `977b4350`, below |
 
     **Back in the title's stripe (SPL-9713, 2026-12-27).** Msg `f7fde9cb`:

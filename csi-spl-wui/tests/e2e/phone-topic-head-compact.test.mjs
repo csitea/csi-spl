@@ -125,7 +125,7 @@ const read = () => {
     vh: window.innerHeight,
     head: R(head),
     title: R(title),
-    stripe: R(head.querySelector('.topic-head__stripe')),
+    bar: R(head.querySelector('.topic-head__bar')),
     titleCut: title.scrollHeight > title.clientHeight + 1,
     titleLines: Math.round((title.clientHeight - parseFloat(ts.paddingTop) - parseFloat(ts.paddingBottom)) / parseFloat(ts.lineHeight)),
     row2: R(head.querySelector('[data-test=topic-head-row2]')),
@@ -197,7 +197,7 @@ async function phone(browser, base, width, height) {
     sameRow(s.prioSelect, s.clip) && s.prioLabel.r <= s.prioSelect.l + 1 && s.prioSelect.r <= s.clip.l + 1 && s.row2.r - s.clip.r <= 12,
     { prioLabel: s.prioLabel, prioSelect: s.prioSelect, clip: s.clip, row2: s.row2 })
   check(`${tag}: +T is under the title in row 2, 3 mm right of prio (SPL-9683)`, plusUnderTitle(s, 3 * 96 / 25.4), { add: s.add, prioSelect: s.prioSelect, title: s.title, row2: s.row2 })
-  check(`${tag}: the title's stripe takes the whole width, 1 mm from each edge (SPL-9331, SPL-9713)`, s.stripe && Math.abs(s.stripe.l - 96 / 25.4) <= 1 && Math.abs(width - s.stripe.r - 96 / 25.4) <= 1, { stripe: s.stripe })
+  check(`${tag}: the title's bar takes the whole width, 1 mm from each edge (SPL-9331, SPL-9713)`, s.bar && Math.abs(s.bar.l - 96 / 25.4) <= 1 && Math.abs(width - s.bar.r - 96 / 25.4) <= 1, { bar: s.bar })
   check(`${tag}: the title is 2 lines, cut (SPL-9331)`, s.titleLines === 2 && s.titleCut, { cut: s.titleCut, lines: s.titleLines })
   check(`${tag}: Archive shows no text, its name stays "Archive" (SPL-7707)`, s.pause && s.pauseText === '' && s.pauseName === 'Archive', { text: s.pauseText, name: s.pauseName })
   check(`${tag}: Pause and Archive sit on the band above the title, Pause with no text, its name "Pause agents" (SPL-9331)`,

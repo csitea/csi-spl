@@ -1,6 +1,10 @@
 # 150 Topic-list controls and discussion priority
 
-Version v2.7 (2026-12-27, SPL-9668): the hub sorts a channel's WHOLE
+Version v2.8 (2026-12-27, SPL-9596): a command prints the job queue as a text
+graph, start order and what waits for what (section 3.4.3; the owner, t1
+`2bd9d9df`, msgs `8ca93ac9`, `818895c2`).
+
+v2.7 (2026-12-27, SPL-9668): the hub sorts a channel's WHOLE
 discussion list by priority, not only the loaded pages: `GET
 /v1/view/topics?sort=priority&dir=asc|desc` pages every discussion of the
 channel in priority order (section 3.2 "Scope", D1; the owner, t1
@@ -1850,6 +1854,30 @@ msg `3ed8fd13`).
     rules or mentions urgency in passing. Keeping the trailing `prio:N` token
     of v1.7 gives fast keyboard entry with an unambiguous explicit digit
     `1..5` at the end of an opening post, stripped on store.
+
+#### 3.4.3 The queue as a text graph (v2.8, SPL-9596)
+
+Owner HUM-10 (t1 `2bd9d9df`, msg `8ca93ac9`): "Can you build now a console
+like gragh of those dependencies and the prio order"; form `3cdbc423`, answer
+A (msg `818895c2`): a command that prints it live in the terminal.
+`cd csi-spl-orc && ./run -a do_spl_spawn_queue_graph`
+(`orc/spl-spawn-queue-graph.func.sh`) is read-only and prints, at most 72
+wide and in ASCII:
+
+- the time of the read, then RUNNING NOW: priority, issue, title and box of
+  each live lane, no role seat (`P-`: its issue is no longer open);
+- per priority 1..5 the jobs that CAN START, in the order of 3.4.1 (a ci row,
+  then review, takeover and LAND rows, then the queue's order; the class
+  bands of priority 4 and 5 may still pick another row of the same priority).
+  Priority 3..5 behind one that can start is a count; `GRAPH_FULL=1` lists it;
+- those that WAIT: `A > B` means B starts only when A has landed, `-+->` that
+  several follow one job, `> ...` that the chain goes on in a line below. A
+  paused discussion, an issue on hold, a work window, a hold of the placer and
+  a brief that is not on this box are said in words; a loop of `After:` lines
+  reads "waits in a circle". "No room now" keeps a job at its place in line.
+
+The issue on hold is the graph's own reading: the placer does not check it.
+A read that fails (queue, lane map, issues) gives one line and no graph.
 
 ### 3.5 i18n
 

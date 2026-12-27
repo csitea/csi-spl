@@ -84,6 +84,10 @@
 #      a token in a kept line are masked; framework lines are dropped.
 #      AR_CRON_SRC=<file> runs another copy of the script (the red control:
 #      origin/master's drops the line and exits 1).
+#  14. SPL-9721: the checker claude runs in its own window login-checker@<tag>
+#      of the box's tmux server (a scratch one), closed when it ends; no
+#      server = no claude at all, the shell resume runs. Red on master: the
+#      claude ran with no window.
 #   CONTROL (red): case 3's copy check fails when the replicator's sync runs
 #   against a directory with an older login (nothing copied)
 #------------------------------------------------------------------------------
@@ -535,6 +539,27 @@ o="$(cronrun "cred-sync[claude main auth-replica -> box-a]: FAILED the copy of f
 o="$(cronrun "cred-sync[c]: REFUSED (someone@example.org sk-ant-oat01-Ab_c-9 QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo0NTY3) ok\n" 0)"; rc=$?
 [[ $rc == 0 && "$o" == *"REFUSED (<redacted> <redacted> <redacted>) ok"* && "$o" != *"@example"* && "$o" != *"sk-ant"* ]] \
   && pass "13c cron: an address, a token and key material in a kept line are masked; exit 0 stays 0" || { fail "13c cron mask rc=$rc"; echo "$o"; }
+# 14 (SPL-9721): the stub claude is found the way the real one is, through the
+# login shell of the HOME the window runs with; it writes its window's name.
+sk14="$T/tm14.sock"; h14="$T/h14"; mkdir -p "$h14/bin"; printf 'PATH="%s/bin:$PATH"\n' "$h14" >"$h14/.profile"
+cat >"$h14/bin/claude" <<STUB
+#!/bin/bash
+w=none; [[ -z "\${TMUX_PANE:-}" ]] || w="\$(tmux display-message -p -t "\$TMUX_PANE" '#{window_name}')"
+echo "claude window=\$w" >>"$T/calls14"
+echo "RESUME-DONE 0"
+STUB
+chmod +x "$h14/bin/claude"
+tm14() { env -u TMUX -u TMUX_PANE HOME="$h14" tmux -f /dev/null -S "$sk14" "$@"; }
+r14() { rm -f "$T/calls14"; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 1800000000000 u-1
+  r11 AUTH_REPLICA_CHECKER_CMD= TMUX= TMUX_PANE= HOME="$h14" SPOOL_TEST=1 SPOOL_TMUX_SOCKET="$sk14"; }
+trap 'tm14 kill-server 2>/dev/null; rm -rf "$T"' EXIT
+tm14 new-session -d -s s14 'exec sleep 600'
+reset; o="$(r14)"; rc=$?; ALL+="$o"; w="$(tm14 list-windows -a -F '#{window_name}' | tr '\n' '|')"
+[[ $rc == 0 && "$(cat "$T/calls14" 2>/dev/null)" == "claude window=login-checker@box-a" && "$o" == *"claude ran the resume, RESUME-DONE 0"* && -z "$(alog)" && "$w" != *login-checker* ]] \
+  && pass "14a the checker claude runs in its own window login-checker@box-a, closed when it ends" || { fail "14a window rc=$rc calls=$(cat "$T/calls14" 2>/dev/null) windows=$w"; echo "$o"; }
+tm14 kill-server; reset; o="$(r14)"; rc=$?; ALL+="$o"
+[[ $rc == 0 && ! -e "$T/calls14" && "$o" == *"no claude started: no tmux session on socket $sk14"*"the shell resume runs instead"* && "$(alog)" == "resume changed=1 dry=0" ]] \
+  && pass "14b no tmux server: no claude is started, the shell resume runs" || { fail "14b no server rc=$rc log=$(alog) calls=$(cat "$T/calls14" 2>/dev/null)"; echo "$o"; }
 [[ "$ALL" != *"$SECRET"* ]] && pass "no output line carries the token" || fail "an output line carries the token"
 echo "=== spl-auth-replica: $fails failure(s) ==="
 ((fails == 0))

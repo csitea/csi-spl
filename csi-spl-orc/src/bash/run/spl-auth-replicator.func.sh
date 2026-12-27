@@ -264,13 +264,26 @@ _ar_checker() {
   _ar_resume 1 "$1" "$at"
 }
 
-# _ar_claude <user> <prompt>: claude -p as the agent user, in this checkout.
+# _ar_claude <user> <prompt>: claude -p as the agent user, in this checkout,
+# in its own window login-checker@<tag> of the box's tmux server, closed when
+# it ends (spl_claude_window, the post-renewal probe's; SPL-9721, owner HUM-10
+# t1 f11c6364 msg 18a45213). No window = no claude, exit 3: the shell resume.
 _ar_claude() {
   if [[ -n "${AUTH_REPLICA_CHECKER_CMD:-}" ]]; then bash -c "$AUTH_REPLICA_CHECKER_CMD \"\$1\"" _ "$2"; return; fi
-  local t="${AUTH_REPLICA_CHECKER_TIMEOUT:-900}" run=()
+  local t="${AUTH_REPLICA_CHECKER_TIMEOUT:-900}" d sock st
   [[ "$t" =~ ^[1-9][0-9]*$ ]] || t=900
-  [[ "$1" == "$(id -un)" ]] || run=(sudo -n -u "$1" -H)
-  "${run[@]}" bash -lc 'cd "$1" && exec timeout "$2" claude -p --dangerously-skip-permissions "$3"' _ "$PROJ_PATH" "$t" "$2" </dev/null
+  d="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+  declare -F spl_claude_window >/dev/null || source "$d/spl-post-renewal-probe.func.sh"
+  declare -F _ai_restore_window >/dev/null || source "$d/spl-agent-identity-restore.func.sh"
+  declare -F _arr_socket >/dev/null || source "$d/spl-auth-replica-resume.func.sh"
+  SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}"
+  # shellcheck source=../features/spawn-agents/lib/agent-identity.inc.sh
+  source "$PROJ_PATH/src/bash/features/spawn-agents/lib/agent-identity.inc.sh" || return 3
+  st="$(spl_auth_replica_state_dir)" || return 3
+  sock="$(_arr_socket)"; [[ -z "$sock" ]] || export SPOOL_TMUX_SOCKET="$sock"
+  spl_claude_window "$t" "$1" login-checker "$st/checker/out" "$2" auth-replicator
+  printf '%s\n' "$CW_OUT"
+  return "$CW_RC"
 }
 
 # _ar_prompt <tag>: the checker's fixed prompt.

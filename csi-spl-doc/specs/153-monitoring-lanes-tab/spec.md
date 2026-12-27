@@ -4036,6 +4036,31 @@ parts; each adds its lines below.
 |---|---|---|---|---|
 | C242 | a claimed row the hub refuses as `ask_unlinked` at a placer tick | `declined` once, not named by the next tick | `csi-spl-orc/src/bash/tests/spl-spawn-place-acked-row.tst.sh` | without `spl_spawn_q_requeue` it stays acked and is refused at every tick |
 
+### 3.45 Queue rows follow their discussion (SPL-9351)
+
+Owner HUM-10, t1 `3830d600`, msg `21135251`: "if all of the discussions for
+those issues have been archived : Those queued lanes MUST not exist If their
+discussions have moved , the new discussions MUST be re-linked to the issues
+and re-added to the queue". A queue row is 3.44's: `queued`, or `paused`.
+
+- **The open issues of a discussion move** to its re-incarnation (spec 034,
+  `POST /v1/topics/{task_id}/issues/move` and `spool issue move-open`): the
+  queue rows of the moved issues go with them (`store.RelinkTopicAsks`). A row
+  keeps its place: the time it entered the queue, its rank, its priority. A
+  parked one is back in the queue, unless the new discussion is paused. A
+  claimed row keeps its state and is put back under the new discussion. The
+  answer counts them, `asks_moved`.
+- **What stays**: the row of an issue that did not move (closed), an ask that
+  never was in the queue, and the operator's own rows when a discussion of
+  another workspace has the same id.
+- **Lanes stay** on the discussion they were opened for: a lane that still
+  runs writes its own row again, with the discussion of its brief.
+
+| # | case | expected | where | red control |
+|---|---|---|---|---|
+| C243 | the store moves the rows of one issue: queued, parked, claimed; to a paused discussion | linked to the new one at their old place, paused under a paused one; another issue's, another topic's and a message ask stay | `csi-spl-api/src/go/spool-hub-api/internal/store/fleet_ask_relink_test.go` | with `enqueued_at` written the place is lost |
+| C244 | the issues of a discussion with queue rows are moved; another workspace moves a topic with the id of an operator's | the open issue's row is on the new one, `asks_moved` 1, the closed one's stays; `asks_moved` 0 | `csi-spl-api/src/go/spool-hub-api/internal/hub/topic_asks_relink_test.go` | without `relinkAsks`: 0 moved; without its workspace check: 1 moved |
+
 ## 4. Cases
 
 Every case is **planned**: none is built. "Master today" was read on

@@ -24844,6 +24844,10 @@
                 "schema": {
                   "description": "Each moved issue also goes out as an issue update frame. Contract: csi-spl-doc/specs/039-spool-issues/contracts/issues-v1.md §2.3; spec 034 re-incarnate (SPL-8900).",
                   "properties": {
+                    "asks_moved": {
+                      "description": "the waiting lane requests that moved with their issues (spec 153 3.45)",
+                      "type": "integer"
+                    },
                     "loops_moved": {
                       "description": "the old topic's loops moved to the new topic",
                       "type": "integer"
@@ -24863,6 +24867,7 @@
                   "required": [
                     "moved",
                     "loops_moved",
+                    "asks_moved",
                     "to"
                   ],
                   "type": "object"

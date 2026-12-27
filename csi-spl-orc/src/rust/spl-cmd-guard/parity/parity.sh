@@ -19,7 +19,7 @@
 #      heredoc-collision-guard.tst.sh hands its python3, and a made corpus
 #   3c. the same for `batch kill` (SPL-9601), "3" = Python judges: the commands of
 #      kill-target-guard.tst.sh, 3's and 3b's corpora with kill words, and kills
-#      in heredocs and beside characters outside ASCII; its RED controls are in 5
+#      in heredocs and beside characters outside ASCII, and made targets; its RED controls are in 5
 #   4. the edges, through the hook with SPL_CMD_GUARD_IMPL=rust, in each of the
 #      four harness shapes: a payload of exactly 1 MiB, one byte more (exit 4,
 #      Python judges), empty, cut short and not UTF-8 ones
@@ -119,7 +119,8 @@ for u in $'\xc3\xa9' $'\xc2\xbc' $'\xcd\x85' $'\xc2\x85' $'\xc2\xa0' $'\xe2\x80\
   printf '%s\0' "x${u}killall y" "${u}killall y" "killall${u}y '" "x${u}kill '" "kill${u}\$(x)" "sh -c 'x;${u}killall'" \
     "tmux${u}send" "sh <<${u}E"$'\nkillall x\nE' "sh <<E${u}"$'\nkillall x\nE'
 done >>"$T/kedge.bin"
-for c in kcases kmade kedge; do
+python3 "$P/corpus-gen.py" target "$SEED" "$N" >"$T/ktarget.bin"
+for c in kcases kmade kedge ktarget; do
   k="$(tr -cd '\0' <"$T/$c.bin" | wc -c)"; d="$(differ "$B" "$T/$c.bin" kill "$KLIB")"
   a="$(cut -c1 "$T/rs.out" | sort | uniq -c | tr -s ' \n' ' ')"
   [ "$d" = 0 ] && [[ "$a" == *" 0 "*" 2 "*" 3 " ]] && pass "differential kill, $c: $k commands, every answer identical (count, answer:$a)" ||
@@ -205,9 +206,10 @@ d="$(differ "$T/flip" "$T/cases.bin")"
 [ "$d" = 1 ] && pass "RED control: one flipped verdict is caught (1 differs)" || fail "RED control flip: $d differ"
 o="$(python3 "$P/py-batch.py" classes "$T/flip")"; d="$(grep -c '^DIFFERS' <<<"$o")"
 [ "$d" = 3 ] && pass "RED control: one flipped code point is caught in each class" || fail "RED control code points: $o"
-printf '%s\0' 'kill 1' 'killall x' 'tmux send-keys -t %2 /exit' 'ssh b kill 1' 'tmux kill-server' >"$T/plant.bin"
-d="$(differ "$T/flip" "$T/kcases.bin" kill "$KLIB")/$(differ "$T/all0" "$T/plant.bin" kill "$KLIB")"
-[ "$d" = 1/5 ] && pass "RED control: a flipped kill verdict and 5 planted allows are caught" || fail "RED control kill: $d differ"
+printf '%s\0' 'kill 1' 'killall x' 'tmux send-keys -t %2 /exit' 'ssh b kill 1' 'tmux kill-server' \
+  'kill -- -1' 'kill 3200' 'pkill -f x' >"$T/plant.bin"
+d="$(differ "$T/flip" "$T/kcases.bin" kill "$KLIB")/$(differ "$T/flip" "$T/ktarget.bin" kill "$KLIB")/$(differ "$T/all0" "$T/plant.bin" kill "$KLIB")"
+[ "$d" = 1/1/8 ] && pass "RED control: a flipped kill verdict in each of 2 corpora and 8 planted allows are caught" || fail "RED control kill: $d differ"
 d="$(pdiffer "$T/misread")"
 [ "$d" -gt 0 ] && pass "RED control: a misread payload is caught ($d differ)" || fail "RED control misread: $d differ"
 

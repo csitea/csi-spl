@@ -10,6 +10,8 @@
                                            $( ) / heredocs, sometimes cut short
   corpus-gen.py heredoc <seed> <n>         NUL-terminated commands: heredocs, end
                                            lines, here-strings, bytes not UTF-8
+  corpus-gen.py target <seed> <n>          NUL-terminated commands: kill and pkill with
+                                           options and targets, nested as struct
   corpus-gen.py payload <seed> <n> <dir>   n hook payload files in <dir>: every
                                            harness shape, wrong types, broken
                                            JSON, lone surrogates, NUL escapes
@@ -364,6 +366,32 @@ def heredoc(r):
     return "\n".join(lines)
 
 
+KWRAP = (
+    "||||||A=1 |sudo |sudo -u x |env -S 'kill 1' |flock -c 'kill 0' l |then |nice -n 5 "
+    "|timeout -s 9 5 |exec "
+).split("|")
+KILL = (
+    "0 1 -1 00 01 -0 -9 -TERM -s -n --signal KILL -l -L --list --table -- - x 3200 -3100 "
+    "2>/dev/null $! ${!} $$ ${$} %1 $p \"$p\" '$p' $(x) `x` * '0 1' '' ' \u0661 1\u00a0 # 1.5 +1 "
+).split(" ") + ["0" * 4300 + "1", "0" * 4301]
+PKILL = (
+    "-f -xf -uf -fu -u -x -P -9 -TERM -RTMIN+1 -Tf -9f --full --fu --f --fx --full=1 --exact "
+    "--signal --signal=9 --newest -- - node x tmux tmu ux ^tm ^mux x|^cl a^b ^^t t|| $p `x` '' ' "
+    "'x|y' '^cl' 'x|^cl' '^x|ron' '|' '^' 'a^b' '^^t' 'x.*' 'g[r]ok' '(' 'a**' 'x\\y' '}' ] CLAUDE "
+    "\u00e9 -\u00e9 -\u00e9f"
+).split(" ")
+
+
+def target(r):
+    cmds = []
+    for _ in range(r.randint(1, 2)):
+        verb = r.choice(["kill ", "/bin/kill ", "pkill "])
+        words = PKILL if verb == "pkill " else KILL
+        some = [r.choice(words) for _ in range(r.randint(0, 4))]
+        cmds.append(nest(r, r.choice(KWRAP) + verb + " ".join(some)))
+    return r.choice(["; ", "\n", " | "]).join(cmds)
+
+
 CMDS = [
     "git status",
     "git push -f",
@@ -467,7 +495,7 @@ def main():
             ) as f:
                 f.write(payload(r))
         return
-    gen = {"soup": soup, "struct": struct, "heredoc": heredoc}[mode]
+    gen = {"soup": soup, "struct": struct, "heredoc": heredoc, "target": target}[mode]
     out = sys.stdout.buffer
     for _ in range(n):
         out.write(gen(r).encode("utf-8", "surrogateescape") + b"\0")

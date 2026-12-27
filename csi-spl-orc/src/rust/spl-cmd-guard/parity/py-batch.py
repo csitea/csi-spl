@@ -31,7 +31,7 @@ class Left(Exception):
 
 class Wrap(set):
     def __contains__(self, word):  # segment() asks WRAP before it judges a word
-        if word in "kill pkill tmux send-keys send ssh eval screen su runuser".split():
+        if word in "tmux send-keys send ssh eval screen su runuser".split():
             raise Left
         return super().__contains__(word)
 
@@ -41,6 +41,19 @@ class Wrap(set):
         return ()
 
     search = finditer = text
+
+
+def left(*_):  # literal(): the process table
+    raise Left
+
+
+class Patterns:  # pkill() searches "tmux" first, with the pattern it was given
+    error, match, split = re.error, re.match, re.split
+
+    def search(pat, text):
+        if text == "tmux" and re.search(r"[\\.*+?{}\[\]()]|[^|]\^", pat):
+            raise Left
+        return re.search(pat, text)
 
 
 def verdicts(lib, var="_FORCE_PUSH_GUARD_PY"):
@@ -54,6 +67,7 @@ def verdicts(lib, var="_FORCE_PUSH_GUARD_PY"):
     exec(compile(src, lib, "exec"), g)  # noqa: S102 -- the guard library itself, from the tree
     if var == "_KILL_TARGET_GUARD_PY":
         g["WRAP"] = g["RAW_EXIT"] = g["TMUX_WORD"] = Wrap(g["WRAP"])
+        g.update(literal=left, re=Patterns)
     data = sys.stdin.buffer.read().decode("utf-8", "replace")
     cmds = data.split("\0")
     if cmds and cmds[-1] == "":

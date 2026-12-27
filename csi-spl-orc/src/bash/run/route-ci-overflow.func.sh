@@ -20,7 +20,8 @@
 # @description none is ONLINE for no_runner_min minutes, back to hosted at
 # @description once (no hold_min), logging the runs whose queued jobs still
 # @description ask for self-hosted (they need a rerun; it cancels and
-# @description restarts nothing). A runners query that fails: no switch to
+# @description restarts nothing). After that return it does not go local again
+# @description for hold_min minutes while still none is online. A runners query that fails: no switch to
 # @description local, no change when local. Back to "ubuntu-latest" once it held hold_min
 # @description AND no hosted job (other workflows still run there) has waited
 # @description exit_queue_min: the hysteresis. Switched off (the workspace
@@ -34,7 +35,7 @@
 # @description box (do_setup_ci_overflow_cron). Dry run unless DRY_RUN=0.
 # @param CI_OVERFLOW_CNF (optional) - default <checkout>/<org>-<app>-cnf/<org>-<app>/all.env.yaml
 # @param CI_OVERFLOW_<KEY> (optional) - overrides a setting (spl-ci-overflow.func.sh)
-# @param CI_OVERFLOW_STATE_DIR (optional) - default /var/tmp/ci-overflow (since: when it went local; no-runner-since: when local first saw no runner online)
+# @param CI_OVERFLOW_STATE_DIR (optional) - default /var/tmp/ci-overflow (since: when it went local; no-runner-since: when local first saw no runner online; no-runner-return: when it went back for that)
 # @param CI_OVERFLOW_MAX_RUNS (optional) - runs whose jobs are read, default 30
 # @param CI_OVERFLOW_GH (optional, tests) - default gh
 # @param DRY_RUN (optional) - 1 (default) or 0
@@ -119,10 +120,21 @@ _rco_no_runner_min() {
   echo $(((now - noon) / 60))
 }
 
+# _rco_return_left <state dir> <now> - minutes left of the hold_min after a
+# return to hosted because no runner was online (<state>/no-runner-return);
+# 0 = over, no such return, or a stamp that is unreadable, no epoch or ahead
+# of now
+_rco_return_left() {
+  local at left=0
+  at="$(head -1 "$1/no-runner-return" 2>/dev/null)"
+  [[ "$at" =~ ^[1-9][0-9]{0,11}$ ]] && ((at <= $2)) && left=$((CIO_HOLD - ($2 - at) / 60))
+  echo $((left > 0 ? left : 0))
+}
+
 do_route_ci_overflow() {
   command -v jq >/dev/null 2>&1 || { do_log "FATAL jq not found"; return 1; }
   local dry="${DRY_RUN:-1}" state="${CI_OVERFLOW_STATE_DIR:-/var/tmp/ci-overflow}" orc oa cnf hub="" cur rc
-  local wait since now held=0 want why off=0 back_no_runner=0
+  local wait since now held=0 want why off=0 back_no_runner=0 left
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1"; return 1; }
   [[ "${CI_OVERFLOW_MAX_RUNS:-30}" =~ ^[1-9][0-9]{0,2}$ ]] || { do_log "FATAL CI_OVERFLOW_MAX_RUNS must be 1..999"; return 1; }
   orc="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)" oa="$(basename "$orc")" oa="${oa%-orc}"
@@ -146,6 +158,8 @@ do_route_ci_overflow() {
       if ((wait < CIO_ENTER)); then want="$cur" why="hosted wait ${wait} min (< $CIO_ENTER): stay hosted"
       elif ! _rco_runners; then want="$cur" why="a hosted job queued ${wait} min (>= $CIO_ENTER) but the runners query failed: stay hosted"
       elif ((RCO_REG == 0)); then want="$cur" why="a hosted job queued ${wait} min (>= $CIO_ENTER) but 0 runners labelled spool-ci are registered: stay hosted"
+      elif left="$(_rco_return_left "$state" "$now")"; ((RCO_ONLINE == 0 && left > 0)); then
+        want="$cur" why="a hosted job queued ${wait} min (>= $CIO_ENTER) but it went back to hosted because no runner labelled spool-ci was online, and still none is ($RCO_REG registered): stay hosted, ${left} of $CIO_HOLD min left"
       else want="$CI_OVERFLOW_LOCAL_RUNNER" why="a hosted job queued ${wait} min (>= $CIO_ENTER): overflow ($RCO_REG runner(s) labelled spool-ci registered, $RCO_ONLINE online)"; fi
     elif ! _rco_runners; then
       want="$cur" why="local, the runners query failed: no change"
@@ -180,9 +194,11 @@ do_route_ci_overflow() {
   [[ "$dry" == 1 ]] && return 0
   if spl_ci_overflow_is_local "$want"; then
     mkdir -p "$state" && echo "$now" >"$state/since" || { do_log "FATAL cannot write $state/since"; return 1; }
+    rm -f "$state/no-runner-return"
   else
     rm -f "$state/since"
   fi
   rm -f "$state/no-runner-since"
+  ((back_no_runner == 0)) || echo "$now" >"$state/no-runner-return" || { do_log "FATAL cannot write $state/no-runner-return"; return 1; }
   do_log "OK SPOOL_CI_RUNNER is $want"
 }

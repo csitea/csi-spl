@@ -23,6 +23,11 @@
 #      queued jobs ask for self-hosted (and only those) logged; an org 403
 #      counts 0, not as a failed query; a failing runners query: no
 #      switch to local, no change when local
+#   7. no to and fro (SPL-9709): after a return because none was online it
+#      stays hosted for hold_min while still none is; then, or with one
+#      online, or on a stamp that does not read, it goes local and the stamp
+#      goes; a dry run writes and removes no stamp, nor does the usual return
+#      write one
 #   No real gh, crontab or hub: stubs.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -275,6 +280,46 @@ out="$(route DRY_RUN=0 GH_RUNNERS_FAIL=1)"; rc=$?
   pass "local, the runners query fails: no change (even past hold_min and the no-runner time)" || fail "runners fail local (rc=$rc): $out"
 out="$(route CI_OVERFLOW_NO_RUNNER_MIN=x)"; rc=$?
 [[ $rc -ne 0 && "$out" == *'FATAL ci_overflow CIO_NO_RUNNER'* && -z "$(setlog)" ]] && pass "CI_OVERFLOW_NO_RUNNER_MIN=x is refused" || fail "no_runner_min bad (rc=$rc): $out"
+
+# 7. no to and fro after a return because no runner was online (SPL-9709) ------------------
+STAMP="$T/state/no-runner-return"
+parked="$(runner offline self-hosted spool-ci)"
+local_fx; runners_fx repo "$parked"; echo $(($(date +%s) - 10 * 60)) >"$T/state/no-runner-since"
+out="$(route DRY_RUN=1)"; rc=$?; dry_stamp=no; [[ -e "$STAMP" ]] && dry_stamp=yes
+out2="$(route DRY_RUN=0)"; rc2=$?
+[[ $rc -eq 0 && $rc2 -eq 0 && "$out" == *'back to hosted at once'* && "$out2" == *'back to hosted at once'* && $dry_stamp == no && "$(cat "$STAMP" 2>&1)" =~ ^[0-9]+$ ]] &&
+  pass "the return because none is online: a dry run writes no stamp, the real one writes its time" || fail "return stamp (rc=$rc/$rc2, dry stamp $dry_stamp): $out / $out2"
+# the next tick on that very state: wait 11, the runner still parked
+jobs 92 ubuntu-latest queued 11
+out="$(route DRY_RUN=0)"; rc=$?
+[[ $rc -eq 0 && -z "$(setlog)" && "$(cat "$T/var")" == "$HOSTED" && -s "$STAMP" && "$(grep -c '^ROUTE ' <<<"$out")" == 1 &&
+  "$out" == *'a hosted job queued 11 min (>= 10) but it went back to hosted because no runner labelled spool-ci was online, and still none is (1 registered): stay hosted, 30 of 30 min left'* ]] &&
+  pass "the next tick, wait 11, the runner still parked: stays hosted, one line with the reason and the minutes left" || fail "to and fro (rc=$rc): $out"
+# back_fx <min ago>: hosted, wait 11, one parked runner, returned that long ago
+back_fx() { enter_fx; runners_fx repo "$parked"; mkdir -p "$T/state"; echo $(($(date +%s) - $1 * 60)) >"$STAMP"; }
+back_fx 29; out="$(route DRY_RUN=0)"; rc=$?
+[[ $rc -eq 0 && -z "$(setlog)" && "$(cat "$T/var")" == "$HOSTED" && "$out" == *'stay hosted, 1 of 30 min left'* ]] &&
+  pass "returned 29 min ago, still parked: stays hosted, 1 min left" || fail "return 29 (rc=$rc): $out"
+back_fx 30; out="$(route DRY_RUN=1)"; rc=$?; dry_stamp=no; [[ -s "$STAMP" ]] && dry_stamp=yes
+out2="$(route DRY_RUN=0)"; rc2=$?
+[[ $rc -eq 0 && $rc2 -eq 0 && "$out" == *"-> $LOCAL: "* && $dry_stamp == yes && "$(cat "$T/var")" == "$LOCAL" && ! -e "$STAMP" ]] &&
+  pass "returned hold_min (30) min ago, still parked: goes local, the stamp removed (kept by a dry run)" || fail "return 30 (rc=$rc/$rc2, dry stamp $dry_stamp): $out / $out2"
+back_fx 5; runners_fx repo "$parked" "$(runner online self-hosted spool-ci)"
+out="$(route DRY_RUN=0)"; rc=$?
+[[ $rc -eq 0 && "$(cat "$T/var")" == "$LOCAL" && ! -e "$STAMP" && "$out" == *'2 runner(s) labelled spool-ci registered, 1 online'* ]] &&
+  pass "returned 5 min ago but one runner is online: goes local at once, the stamp removed" || fail "return online (rc=$rc): $out"
+# a symlink to a directory does not read, for root too; "<5 min ago>+0" is no
+# number, but bash arithmetic would take it for one
+for bad in unreadable '' x12 "12 34" 099 "$(($(date +%s) - 300))+0" "$(($(date +%s) + 3600))"; do
+  back_fx 5; if [[ "$bad" == unreadable ]]; then ln -sfn "$T/fx" "$STAMP"; else echo "$bad" >"$STAMP"; fi
+  out="$(route DRY_RUN=0 2>&1)"; rc=$?
+  [[ $rc -eq 0 && "$(cat "$T/var")" == "$LOCAL" && ! -e "$STAMP" && ! -L "$STAMP" && "$out" != *': line '* ]] &&
+    pass "a return stamp '$bad' counts as none: goes local, removed, no bash error" || fail "bad stamp '$bad' (rc=$rc): $out"
+done
+local_fx; echo $(($(date +%s) - 31 * 60)) >"$T/state/since"
+out="$(route DRY_RUN=0)"; rc=$?
+[[ $rc -eq 0 && "$(cat "$T/var")" == "$HOSTED" && ! -e "$STAMP" && "$out" == *'local for 31 min'*'back to hosted'* ]] &&
+  pass "the usual return (held 31 min, a runner online) writes no stamp" || fail "usual return (rc=$rc): $out"
 echo "$HOSTED" >"$T/var"; rm -rf "$T/state"; clear_fx
 
 # 5. cron script + installer -----------------------------------------------------------

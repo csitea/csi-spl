@@ -220,14 +220,23 @@ ksr_paused_why() {
 
 # ksr_topic_paused_on_hub -> "<by> <at>" (rc 0) when the hub confirms this
 # lane's bound topic (Ask-Topic: / Task: / Topic: / Discussion:) is paused
-# (SPL-7068 Fix 4 backstop when the PAUSED inbox note did not arrive).
+# (SPL-7068 Fix 4 backstop when the PAUSED inbox note did not arrive). A
+# version-5 id is a hashed task name: it gives way to a real Ask-Topic:,
+# Topic: or Discussion: id, as in spool-agent-hook.sh brief_topic (SPL-9756).
 ksr_topic_paused_on_hub() {
-  local brief="$SPOOL_ROOT/$ID/lifetime/brief.md" line tok out
+  local brief="$SPOOL_ROOT/$ID/lifetime/brief.md" line tok out k t
+  local uuid='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{8}' v5='^.{14}5'
   [ -r "$brief" ] || return 1
   line="$(grep -m1 -E '^Ask-Topic:' "$brief" 2>/dev/null)"
   [ -n "$line" ] || line="$(grep -m1 -E '^[*]*(Task|Topic|Discussion)[*]*:' "$brief" 2>/dev/null)"
-  tok="$(printf '%s' "$line" | sed -nE 's/^[*]{0,2}(Ask-Topic|Task|Topic|Discussion)[*]{0,2}:[*_`[:space:]]*(dispatch-)?([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{8}).*/\3/Ip')"
+  tok="$(printf '%s' "$line" | sed -nE 's/^[*]{0,2}(Ask-Topic|Task|Topic|Discussion)[*]{0,2}:[*_`[:space:]]*(dispatch-)?('"$uuid"').*/\3/Ip')"
   [ -n "$tok" ] || return 1
+  if [[ "$tok" =~ $v5 ]]; then
+    for k in Ask-Topic Topic Discussion; do
+      t="$(sed -nE 's/^[*]{0,2}'"$k"'[*]{0,2}:[*_`[:space:]]*(dispatch-)?('"$uuid"').*/\2/Ip' "$brief" | grep -vE "$v5" | sed -n 1p)"
+      [ -z "$t" ] || { tok="$t"; break; }
+    done
+  fi
   if [ -n "${KSR_TOPIC_PAUSED_CMD:-}" ]; then
     out="$($KSR_TOPIC_PAUSED_CMD "$tok" 2>/dev/null)" || return 1
   elif [ "${SPOOL_TEST:-}" = 1 ]; then

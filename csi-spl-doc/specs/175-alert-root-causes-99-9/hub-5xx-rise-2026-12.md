@@ -175,3 +175,29 @@ have almost none); every `read_marks` probe that runs per line must have
 fresh database: master's code red (4 of 4 probes on (tenant_id, member_id)
 only), the plain JOIN red (5 of 5), the LATERAL form green; also green on
 16.15.
+
+## 7. A needless caller: the agent hook asked about a hashed task id (SPL-9756)
+
+Each lane's hook (`spool-agent-hook.sh`, `brief_topic`) asks the hub once a
+minute whether its discussion is paused. It took the brief's `Ask-Topic:`
+first, also when that is a version-5 id, the hash of a task name. The hub
+resolves such an id by reading every topic id of the workspace (`TopicIDs`,
+from `laneTopicOfRelayHash`), and a hash that names no topic reads "live", so
+the lane worked on while the discussion on its `Topic:` line was paused. A
+sample on one box (SPL-9751's lane, n = 17 hook reads in about 350 s) had 8
+such ids. Now a version-5 id gives way to a real one in the brief; the exit
+gate (`kill-your-self-report.sh`) had the same fault and the same repair:
+
+| brief lines | id asked before | id asked now |
+|---|---|---|
+| `Ask-Topic:` v5, `Topic:` v4 or 8 hex | the v5 hash | the `Topic:` id |
+| `Ask-Topic:` v5, `Discussion:` only | the v5 hash | the `Discussion:` id |
+| `Ask-Topic:` v4 or 8 hex, any `Topic:` | the `Ask-Topic:` id | the same |
+| `Ask-Topic:` v5, no real topic | the v5 hash | the same |
+| no `Ask-Topic:`, `Task:` v5 first, `Topic:` v4 | the v5 hash | the `Topic:` id |
+
+A review seat's `Topic:` is the discussion it reviews, so its hook now tells it
+of that pause, as the minute run of spec 179 3.3.2 already does. The hook also
+keeps that section's exception: a lane placed after the pause is there on
+purpose and is told nothing. Not changed: the hub's read of every topic id for
+a hash. Test: `test-agent-hook.sh` 16g and 16h, `test-exit-clean-paused.sh` 7e.

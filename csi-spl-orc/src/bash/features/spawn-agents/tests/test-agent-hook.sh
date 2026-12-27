@@ -804,6 +804,34 @@ printf '# Seat\n\nAsk-Topic: %s\n' "$P16" >"$SPOOL_ROOT/c-001/lifetime/brief.md"
 printf '%s\t%s\tpaused\tHUM-10\t2026-12-02T14:22:19Z\n' "$T6" "$P16" >"$SPOOL_ROOT/c-001/lifetime/topic-paused.state"
 eq "16f. role seat never gets paused backstop" "" "$(ID=c-001 hook PreToolUse $((T6 + 40)) '{"tool_name":"Read"}' | ctx)"
 
+# 16g. SPL-9756: a version-5 Ask-Topic: (a hashed task name) gives way to the
+# brief's real topic; asked ID = the id the detached probe is kicked with
+H5="ec5be9d6-1cbc-5bc7-bae2-7fd51a83a879" R4="bbbbbbbb-0000-4000-8000-000000000017"
+asked() {  # BRIEF-LINES -> the id the probe asks about
+  printf '# Lane brief\n\n%b\n' "$1" >"$D/lifetime/brief.md"
+  rm -f "$D/lifetime/topic-paused."*; : >"$KLOG"
+  PAUSED_CHECK_CMD="$T_TMP/kick16.sh" hook PreToolUse $((T6 + 50)) '{"tool_name":"Read"}' >/dev/null
+  for _ in $(seq 100); do [ -s "$KLOG" ] && break; sleep 0.05; done
+  cut -d' ' -f2 "$KLOG"
+}
+eq "16g. v5 Ask-Topic + v4 Topic: asks the Topic" "$R4" "$(asked "Topic: $R4 (t1)\nTask: dispatch-some-slug\nAsk-Topic: $H5")"
+eq "16g. v5 Ask-Topic + bold Discussion only: asks the Discussion" "$R4" "$(asked "**Discussion:** $R4\nAsk-Topic: $H5")"
+eq "16g. v5 Ask-Topic + 8-hex Topic: asks the Topic" "${R4:0:8}" "$(asked "Topic: ${R4:0:8}\nAsk-Topic: $H5")"
+eq "16g. no Ask-Topic, a v5 Task: before the Topic: asks the Topic" "$R4" "$(asked "Task: $H5\nTopic: $R4")"
+eq "16g. CONTROL: a v4 Ask-Topic still wins" "$P16" "$(asked "Topic: $R4\nAsk-Topic: $P16")"
+eq "16g. CONTROL: no real topic in the brief: the v5 id, as before" "$H5" "$(asked "Topic: none\nAsk-Topic: $H5")"
+# 16h. the pause of that Topic reaches the lane (a review seat too), except
+# one placed after the pause (spec 179 3.3.2: on purpose, it finishes)
+asked "Topic: $R4\nAsk-Topic: $H5" >/dev/null
+SPOOL_TEST=1 SPOOL_ROOT="$SPOOL_ROOT" TOPIC_PAUSED_CMD="$T_TMP/tp-paused.sh" bash "$T_SCRIPTS/spool-topic-paused-check.sh" "$ID" "$R4"
+reg16() { printf '%s\tclaude\t%%1\t/x\t%s\tc-001\n' "$ID" "$1" >"$SPOOL_ROOT/registry.tsv"; }
+cp "$SPOOL_ROOT/registry.tsv" "$T_TMP/reg16.bak" 2>/dev/null
+reg16 20261202T142218Z
+has "16h. placed before the pause: told" "PAUSED: topic $R4" "$(hook PreToolUse $((T6 + 60)) '{"tool_name":"Read"}' | ctx)"
+reg16 20261202T142220Z
+eq "16h. placed after the pause: works on" "" "$(hook PreToolUse $((T6 + 61)) '{"tool_name":"Read"}' | ctx)"
+if [ -e "$T_TMP/reg16.bak" ]; then mv "$T_TMP/reg16.bak" "$SPOOL_ROOT/registry.tsv"; else rm -f "$SPOOL_ROOT/registry.tsv"; fi
+
 # ---- 17. spec 195 T5: revoked/ is never read by hook inject or agent-inbox.sh
 echo "# 17. revoked/ skipped by hook inject and agent-inbox.sh (spec 195 T5)"
 rm -f "$D/inbox"/*.json "$D/.hook-seen" "$D/.agent-inbox-seen" "$D/lifetime/topic-paused."*

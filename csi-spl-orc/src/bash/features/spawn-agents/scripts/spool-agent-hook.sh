@@ -705,16 +705,22 @@ def _is_topic_id(tok):
         return all(c in HEX for i, c in enumerate(tok) if i not in (8, 13, 18, 23))
     return False
 
+def _hashed_id(tok):
+    return len(tok) == 36 and tok[14] == "5"
+
 def brief_topic():
     """Bound topic of this lane from <id>/lifetime/brief.md (Ask-Topic:, else
-    Task:/Topic:/Discussion:). Empty for role seats or unbound briefs."""
+    Task:/Topic:/Discussion:). Empty for role seats or unbound briefs. A
+    version-5 id is a hashed task name (SPL-9756): the hub reads every topic
+    id to resolve it, and its pause is not the discussion's, so it gives way
+    to a real id: another Ask-Topic:, else Topic:, else Discussion:."""
     if role_seat(aid.split("@")[0]):
         return ""
     try:
         text = open(os.path.join(d, "lifetime", "brief.md")).read(8192)
     except OSError:
         return ""
-    fallback = ""
+    ids = []
     for raw in text.splitlines():
         line = raw.strip().lstrip("*").strip()
         low = line.lower()
@@ -729,13 +735,31 @@ def brief_topic():
         tok = val.split()[0].strip("`*_.,;:") if val.split() else ""
         if tok.lower().startswith("dispatch-"):
             tok = tok[9:]
-        if not _is_topic_id(tok):
-            continue
-        if key == "ask-topic":
-            return tok.lower()
-        if not fallback:
-            fallback = tok.lower()
-    return fallback
+        if _is_topic_id(tok):
+            ids.append((key, tok.lower()))
+    if not ids:
+        return ""
+    first = next((t for k, t in ids if k == "ask-topic"), ids[0][1])
+    if _hashed_id(first):
+        for want in ("ask-topic", "topic", "discussion"):
+            for k, t in ids:
+                if k == want and not _hashed_id(t):
+                    return t
+    return first
+
+def placed_after(at):
+    """True when this lane's FIRST registry.tsv row is later than the pause:
+    it was placed on the paused topic on purpose and works on (spec 179
+    3.3.2, the rule of spl_paused_seat_verdict)."""
+    try:
+        for line in open(os.path.join(root, "registry.tsv"), errors="replace"):
+            f = line.rstrip("\n").split("\t")
+            if f[0] == aid and len(f) > 4:
+                a, b = ("".join(c for c in s if c.isdigit())[:14] for s in (f[4], at))
+                return len(a) == len(b) == 14 and a > b
+    except OSError:
+        pass
+    return False
 
 def _same_topic(a, b):
     a, b = a.lower(), b.lower()
@@ -781,7 +805,7 @@ def paused_check_kick(topic):
 
 def paused_notice(is_stop=False):
     """SPL-7068 Fix 4: lane-side backstop. Reads topic-paused.state (refreshed
-    detached via spool lane --paused --topic <Ask-Topic>) and tells the lane
+    detached via spool lane --paused --topic <brief_topic>) and tells the lane
     to snapshot and /exit-clean when its topic is paused."""
     topic = brief_topic()
     if not topic:
@@ -795,6 +819,8 @@ def paused_notice(is_stop=False):
     if len(parts) < 5 or parts[2] != "paused" or not _same_topic(parts[1], topic):
         return ""
     st_topic, by, at = parts[1], parts[3], parts[4]
+    if placed_after(at):
+        return ""
     if is_stop:
         mark = os.path.join(d, "lifetime", "topic-paused.stop-seen")
         sig = "%s\t%s" % (st_topic, at)

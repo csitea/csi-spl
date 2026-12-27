@@ -136,4 +136,14 @@ mkdir -p "$SPOOL_ROOT/c-962/lifetime/push-master" && printf 'RUNNING\nsince=2026
 g="$(KSR_TOPIC_PAUSED_CMD="$T_TMP/hub-paused.sh" gate c-962)"
 eq "7d. hub says paused, push RUNNING: refused" 3 "${g%%|*}"
 
+# 7e. SPL-9756: a version-5 Ask-Topic: (a hashed task name) gives way to the
+# brief's Topic:; with no real topic the hash is asked, as before
+life c-963 onhold
+printf '# Brief\n\nTopic: aaaaaaaa-0000-4000-8000-000000000001 (t1)\nAsk-Topic: ec5be9d6-1cbc-5bc7-bae2-7fd51a83a879\n' >"$SPOOL_ROOT/c-963/lifetime/brief.md"
+g="$(KSR_TOPIC_PAUSED_CMD="$T_TMP/hub-paused.sh" gate c-963)"
+eq "7e. v5 Ask-Topic, its Topic paused: passes" 0 "${g%%|*}"
+sed -i '/^Topic:/d' "$SPOOL_ROOT/c-963/lifetime/brief.md"
+g="$(KSR_TOPIC_PAUSED_CMD="$T_TMP/hub-paused.sh" gate c-963)"
+eq "7e. CONTROL: v5 Ask-Topic alone: refused" 3 "${g%%|*}"
+
 t_done

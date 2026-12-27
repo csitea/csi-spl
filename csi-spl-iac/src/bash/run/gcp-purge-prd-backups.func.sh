@@ -150,9 +150,9 @@ _gcp_purge_prd_bkp_list() {
     do_log "FATAL cannot list $bucket as ${acct#--account=} (rc=$rc): $out" >&2
     return 1
   fi
-  jq -r --arg p "$prefix" --argjson cut "$cutoff" --arg edge "$edge" --argjson now "$now" '
+  TZ=UTC jq -r --arg p "$prefix" --argjson cut "$cutoff" --arg edge "$edge" --argjson now "$now" '
     def epoch: if . == null then null
-      elif test("^[0-9-]{10}T[0-9:]{8}(\\.[0-9]+)?(Z|\\+00:00)$") then .[0:19] + "Z" | fromdateiso8601
+      elif test("^[0-9-]{10}T[0-9:]{8}(\\.[0-9]+)?(Z|\\+00:00)$") then .[0:19] + "Z" | fromdateiso8601 # TZ=UTC jq
       else error("not a UTC time: \(.)") end;
     .[] | .metadata as $m | ($m.timeCreated | epoch) as $c | ($m.retentionExpirationTime | epoch) as $r
     | (if ($m.name | startswith($p)) then "in" else "out" end) as $s

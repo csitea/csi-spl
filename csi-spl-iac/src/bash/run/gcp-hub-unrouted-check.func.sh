@@ -90,8 +90,8 @@ _spl_hub_unrouted_read() {
 # the verdict; rc 3 on any FAIL. An instance id is shown by its last 8 chars.
 _spl_hub_unrouted_rows() {
   local out rc
-  out="$(jq -r --argjson w "$2" --argjson m "$3" --arg since "$4" -f /dev/stdin "$1" <<'JQ'
-def t: (sub("\\.[0-9]+"; "") | fromdateiso8601) + ((capture("\\.(?<f>[0-9]+)") | "0." + .f | tonumber) // 0);
+  out="$(TZ=UTC jq -r --argjson w "$2" --argjson m "$3" --arg since "$4" -f /dev/stdin "$1" <<'JQ'
+def t: (sub("\\.[0-9]+"; "") | fromdateiso8601) + ((capture("\\.(?<f>[0-9]+)") | "0." + .f | tonumber) // 0); # TZ=UTC jq
 def iso: if . == null then "-" else todate end;
 def probe: (.p == "/healthz" or .p == "/v1/health") and (.h | test("^(127\\.|localhost|\\[?::1)"));
 ($since | t) as $s0

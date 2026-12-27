@@ -67,10 +67,11 @@ do_report_ci_gate() { (
   [[ "$n" =~ ^[0-9]+$ ]] && (( n > 0 )) || { do_log "FATAL CI_GATE_RUNS must be a positive integer, got '$n'"; return 1; }
 
   local tmp; tmp=$(mktemp -d) || return 1
-  if ! gh run list --workflow "$wf" "${on_branch[@]}" --limit "$n" \
+  if ! TZ=UTC gh run list --workflow "$wf" "${on_branch[@]}" --limit "$n" \
         --json databaseId,conclusion,createdAt,headSha,startedAt,updatedAt,event \
         --jq '.[] | [.databaseId, (if (.conclusion // "") == "" then "running" else .conclusion end), .createdAt, .headSha[0:8],
-                     (if .startedAt and .updatedAt then ((.updatedAt | fromdate) - (.startedAt | fromdate)) else 0 end), (.event // "")] | @tsv' >"$tmp/runs.tsv" 2>"$tmp/err"; then
+                     (if .startedAt and .updatedAt then ((.updatedAt | fromdate) - (.startedAt | fromdate)) else 0 end), # TZ=UTC jq
+                     (.event // "")] | @tsv' >"$tmp/runs.tsv" 2>"$tmp/err"; then
     do_log "FATAL gh run list failed: $(head -2 "$tmp/err")"
     rm -rf "$tmp"; return 1
   fi
@@ -166,8 +167,9 @@ _rcg_run_jobs() {
   if [[ ! -f "$f" ]]; then
     gh api "repos/{owner}/{repo}/actions/runs/$2/jobs" --paginate >"$1/jobs-$2.json" 2>/dev/null || echo '{"jobs":[]}' >"$1/jobs-$2.json"
     jq -r '.jobs[] | [.id, (.conclusion // "running"), .name] | @tsv' "$1/jobs-$2.json" >"$f.raw" 2>/dev/null || : >"$f.raw"
-    jq -r '.jobs[] | select(.started_at and .completed_at) |
-           [.id, ((.completed_at | fromdate) - (.started_at | fromdate))] | @tsv' "$1/jobs-$2.json" >"$1/dur-$2.tsv" 2>/dev/null || : >"$1/dur-$2.tsv"
+    TZ=UTC jq -r '.jobs[] | select(.started_at and .completed_at) |
+           [.id, ((.completed_at | fromdate) - (.started_at | fromdate))] | # TZ=UTC jq
+           @tsv' "$1/jobs-$2.json" >"$1/dur-$2.tsv" 2>/dev/null || : >"$1/dur-$2.tsv"
     while IFS=$'\t' read -r jid jconcl jname; do
       if [[ "$jconcl" == cancelled || "$jconcl" == failure ]]; then
         msg=$(gh api "repos/{owner}/{repo}/check-runs/$jid/annotations" --jq '.[].message' 2>/dev/null |

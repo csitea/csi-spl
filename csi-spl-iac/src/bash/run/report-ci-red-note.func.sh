@@ -119,11 +119,11 @@ do_report_ci_red_note() { (
 
   local tmp; tmp=$(mktemp -d) || return 1
   trap 'rm -rf "$tmp"' EXIT
-  gh run list --workflow "$wf" ${branch:+--branch "$branch"} --limit "$n" \
+  TZ=UTC gh run list --workflow "$wf" ${branch:+--branch "$branch"} --limit "$n" \
     --json databaseId,conclusion,createdAt,headSha,startedAt,updatedAt \
     --jq '.[] | [.databaseId, (if (.conclusion // "") == "" then "running" else .conclusion end), .createdAt, .headSha[0:8],
-                 (if .startedAt and .updatedAt then ((.updatedAt | fromdate) - (.startedAt | fromdate)) else 0 end)] | @tsv' \
-    >"$tmp/runs.tsv" 2>"$tmp/err" || { do_log "FATAL gh run list failed: $(head -2 "$tmp/err")"; return 1; }
+                 (if .startedAt and .updatedAt then ((.updatedAt | fromdate) - (.startedAt | fromdate)) else 0 end)] | # TZ=UTC jq
+                 @tsv' >"$tmp/runs.tsv" 2>"$tmp/err" || { do_log "FATAL gh run list failed: $(head -2 "$tmp/err")"; return 1; }
   _rcg_mark_timeout_runs "$tmp"
   awk -F'\t' '$2 == "success" || $2 == "failure" || $2 == "timeout"' "$tmp/runs.tsv" >"$tmp/done.tsv"
   [[ -s "$tmp/done.tsv" ]] || { echo "OK ci-red-note: no finished run of $wf in the last $n"; return 0; }

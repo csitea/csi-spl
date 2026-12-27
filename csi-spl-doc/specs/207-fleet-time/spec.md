@@ -30,6 +30,7 @@ On `jq-1.6` (boxes still on Debian 12 / `jq-1.6`), `fromdateiso8601` and `fromda
 
 - `git grep -n -E 'fromdateiso8601|fromdate\b' csi-spl-utl | grep -v 'TZ=UTC' | grep -v ':[0-9]*:[[:space:]]*#' | wc -l` -> 1
 - `git grep -n -E 'fromdateiso8601|fromdate\b' csi-spl-iac | grep -v 'TZ=UTC' | grep -v ':[0-9]*:[[:space:]]*#' | wc -l` -> 6
+  - T02 (SPL-7979) fixed these 6. A `# TZ=UTC jq` comment marks a filter line whose `jq` / `gh` prefix is on another line. `csi-spl-iac/src/bash/tests/jq-fromdate-utc.tst.sh` records the zone each call site hands over (so it goes red on `jq-1.7` too) and fails on a new unmarked line.
 - `git grep -n -E 'fromdateiso8601|fromdate\b' csi-spl-orc | grep -v 'TZ=UTC' | grep -v ':[0-9]*:[[:space:]]*#' | wc -l` -> 40 (excludes the comment at `csi-spl-orc/src/bash/tests/route-ci-overflow.tst.sh:151`)
 
 ### 2.2 Fake `Z` timestamp and local `date` / `strftime` in stored or sent output (Rule 1)

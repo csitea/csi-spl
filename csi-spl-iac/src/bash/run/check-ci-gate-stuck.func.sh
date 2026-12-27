@@ -65,9 +65,9 @@ do_check_ci_gate_stuck() { (
 # waits over <min> minutes: "<minutes>\t<name>\t<labels>"; exit 1 when none.
 _cgs_stuck_job() {
   gh api "repos/{owner}/{repo}/actions/runs/$1/jobs" --paginate 2>/dev/null |
-    jq -r --argjson now "$2" --argjson min "$3" '
+    TZ=UTC jq -r --argjson now "$2" --argjson min "$3" '
       .jobs[] | select(.status == "queued" and .created_at != null) |
-      (($now - (.created_at | fromdate)) / 60 | floor) as $age |
+      (($now - (.created_at | fromdate)) / 60 | floor) as $age | # TZ=UTC jq
       select($age > $min) | [$age, .name, ((.labels // []) | join(","))] | @tsv' 2>/dev/null |
     sort -t$'\t' -k1,1nr | sed -n 1p | grep .
 }

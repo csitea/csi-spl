@@ -196,8 +196,8 @@ func TestFleetLoadAgentKinds(t *testing.T) {
 	}
 	until := time.Now().Add(6 * time.Hour).UTC().Truncate(time.Second)
 	for _, bad := range []map[string]any{
-		{"kind": "agy", "until": time.Now().Add(-time.Minute).Format(time.RFC3339)},
-		{"kind": "agy", "until": time.Now().Add(9 * 24 * time.Hour).Format(time.RFC3339)},
+		{"kind": "agy", "until": time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)},
+		{"kind": "agy", "until": time.Now().Add(9 * 24 * time.Hour).UTC().Format(time.RFC3339)},
 		{"kind": "gpt", "until": until.Format(time.RFC3339)},
 		{"kind": "agy", "until": until.Format(time.RFC3339), "extra": 1},
 		{"kind": "agy", "until": until.Format(time.RFC3339), "restarted": 1},

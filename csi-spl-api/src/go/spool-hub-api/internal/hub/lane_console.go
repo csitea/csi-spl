@@ -309,7 +309,7 @@ func (s *Server) laneConsoleLane(ctx context.Context, x *session, f wire.Frame, 
 	if !ok {
 		return nil, &issueErr{http.StatusNotImplemented, "unsupported", "this hub's store keeps no lane console"}
 	}
-	ack := &wire.FileStreamsAckFrame{Type: "ack", LaneOp: f.LaneOp, At: now.Format(time.RFC3339)}
+	ack := &wire.FileStreamsAckFrame{Type: "ack", LaneOp: f.LaneOp, At: now.UTC().Format(time.RFC3339)}
 	if f.LaneOp == wire.FileStreamsConsoleDemandsOp {
 		if err := wire.DecodeFileStreamsGlobsPull(f.Lane); err != nil {
 			return nil, &issueErr{http.StatusBadRequest, "bad_file_stream", err.Error()}

@@ -42,12 +42,12 @@ type Store struct {
 	onRevokeRead func(path string)
 }
 
-// now reads s.clock, or time.Now when no clock is set.
+// now reads s.clock, or time.Now in UTC when no clock is set (spec 207 rule 1).
 func (s *Store) now() time.Time {
 	if s.clock != nil {
 		return s.clock()
 	}
-	return time.Now()
+	return time.Now().UTC()
 }
 
 // warnOut is s.warn, or os.Stderr when no writer is set.

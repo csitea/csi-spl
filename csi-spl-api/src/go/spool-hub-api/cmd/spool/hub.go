@@ -1174,7 +1174,7 @@ func cmdHubInvite(args []string) int {
 		}
 		return fail(err)
 	}
-	out := map[string]any{"tenant": *tenant, "role": rbac.Legacy(*role), "expires_at": in.ExpiresAt.Format(time.RFC3339), "status": "invited"}
+	out := map[string]any{"tenant": *tenant, "role": rbac.Legacy(*role), "expires_at": in.ExpiresAt.UTC().Format(time.RFC3339), "status": "invited"}
 	if in.OrderedBy != "" {
 		out["ordered_by"] = in.OrderedBy
 	}

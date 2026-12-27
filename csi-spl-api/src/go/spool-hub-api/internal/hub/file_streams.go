@@ -91,7 +91,7 @@ func (s *Server) fileStreamsAnnounce(ctx context.Context, fs store.FileStreamSto
 		s.o.Log.Error().Err(err).Str("tenant", x.tenant).Str("box", x.box).Msg("file streams glob report")
 		return nil, &issueErr{http.StatusInternalServerError, "internal", "file streams glob report not stored"}
 	}
-	return &wire.FileStreamsAckFrame{Type: "ack", LaneOp: wire.FileStreamsAnnounceOp, Streams: got, At: now.Format(time.RFC3339)}, nil
+	return &wire.FileStreamsAckFrame{Type: "ack", LaneOp: wire.FileStreamsAnnounceOp, Streams: got, At: now.UTC().Format(time.RFC3339)}, nil
 }
 
 func (s *Server) fileStreamsPush(ctx context.Context, fs store.FileStreamStore, x *session, f wire.Frame, now time.Time) (*wire.FileStreamsAckFrame, *issueErr) {
@@ -115,7 +115,7 @@ func (s *Server) fileStreamsPush(ctx context.Context, fs store.FileStreamStore, 
 		return nil, &issueErr{http.StatusInternalServerError, "internal", "file stream lines not stored"}
 	}
 	return &wire.FileStreamsAckFrame{Type: "ack", LaneOp: wire.FileStreamsPushOp, StreamKey: p.StreamKey,
-		Inserted: r.Inserted, AckedSeq: r.AckedSeq, Pruned: r.Pruned, At: now.Format(time.RFC3339)}, nil
+		Inserted: r.Inserted, AckedSeq: r.AckedSeq, Pruned: r.Pruned, At: now.UTC().Format(time.RFC3339)}, nil
 }
 
 // sweepFileStreams is the file streams retention pass (spec 160 3.7, row

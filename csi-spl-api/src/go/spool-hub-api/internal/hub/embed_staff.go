@@ -183,7 +183,7 @@ func (s *Server) embedTriageErr(v store.EmbedVisitor, err error) {
 // commitRow routes it to the boxes of the agents seated in #sales (SPL-8949:
 // it was always unsigned, and no box got it).
 func (s *Server) embedTriageLine(ctx context.Context, v store.EmbedVisitor, body string, now time.Time) error {
-	m := &msg.Message{V: s.writeVersion(), MsgID: uid.New(), TaskID: uid.New(), TS: now.Format(time.RFC3339),
+	m := &msg.Message{V: s.writeVersion(), MsgID: uid.New(), TaskID: uid.New(), TS: now.UTC().Format(time.RFC3339),
 		From: v.HumanID, To: BroadcastID, Kind: "note", Body: body, Files: []msg.Attachment{}}
 	if err := m.Validate(); err != nil {
 		return err

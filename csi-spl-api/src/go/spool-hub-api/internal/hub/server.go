@@ -456,7 +456,7 @@ func New(o Options) (*Server, error) {
 		return nil, fmt.Errorf("hub: tenant host pattern %q must start with %q", o.TenantHostPattern, "{tenant}.")
 	}
 	if o.Now == nil {
-		o.Now = time.Now
+		o.Now = func() time.Time { return time.Now().UTC() }
 	}
 	if o.Authorizer == nil {
 		o.Authorizer = defaultAuthorizer(o.Store)

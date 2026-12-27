@@ -234,12 +234,15 @@ const (
 
 // New returns a Client for cfg with production defaults.
 func New(cfg *config.Config) *Client {
-	return &Client{Cfg: cfg, Log: zerolog.Nop(), Now: time.Now, PinRefresh: defaultPinRefresh, ReadyTimeout: defaultReadyTimeout}
+	return &Client{Cfg: cfg, Log: zerolog.Nop(), Now: utcNow, PinRefresh: defaultPinRefresh, ReadyTimeout: defaultReadyTimeout}
 }
+
+// utcNow is the default clock: UTC on any box (spec 207 rule 1).
+func utcNow() time.Time { return time.Now().UTC() }
 
 func (c *Client) now() time.Time {
 	if c.Now == nil {
-		return time.Now()
+		return utcNow()
 	}
 	return c.Now()
 }

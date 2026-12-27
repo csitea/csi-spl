@@ -72,15 +72,15 @@ func (s *Store) BounceRetired(m *msg.Message) error {
 	from, _, _ := strings.Cut(m.From, "@")
 	body := fmt.Sprintf("%s retired at %s. Your %s (msg %s) was not delivered and does not queue: "+
 		"%s is quarantined until %s, then the number may name a new agent.",
-		m.To, at.Format(time.RFC3339), m.Kind, m.MsgID, m.To, until.Format(time.RFC3339))
+		m.To, at.UTC().Format(time.RFC3339), m.Kind, m.MsgID, m.To, until.UTC().Format(time.RFC3339))
 	rej, err := s.Compose(m.To, from, m.TaskID, "reject", body, nil)
 	if err != nil {
 		return err
 	}
 	if _, err := s.writeBox(rej, from, "inbox"); err != nil {
 		return fmt.Errorf("%w: %s retired at %s; the reject to %s was not written either: %w",
-			ErrRetiredRecipient, m.To, at.Format(time.RFC3339), from, err)
+			ErrRetiredRecipient, m.To, at.UTC().Format(time.RFC3339), from, err)
 	}
 	return fmt.Errorf("%w: %s retired at %s (quarantined until %s); nothing was delivered, a reject is in %s's inbox",
-		ErrRetiredRecipient, m.To, at.Format(time.RFC3339), until.Format(time.RFC3339), from)
+		ErrRetiredRecipient, m.To, at.UTC().Format(time.RFC3339), until.UTC().Format(time.RFC3339), from)
 }

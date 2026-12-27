@@ -228,9 +228,9 @@ func (s *Server) arRecipients(ctx context.Context, st store.AuthReplica, x *sess
 	out := wire.AuthReplicaRecipients{Kind: kind, Recipients: rc, Unenrolled: un}
 	switch b, err := st.GetAuthReplicaBlob(ctx, x.tenant, kind); {
 	case err == nil:
-		out.SealedTo, out.ExpiresAt = b.Recipients, b.ExpiresAt.Format(time.RFC3339)
+		out.SealedTo, out.ExpiresAt = b.Recipients, b.ExpiresAt.UTC().Format(time.RFC3339)
 		out.AccountLabel, out.PublishedBy = b.AccountLabel, b.PublishedBy
-		out.SigninGen, out.SignedInAt = b.SigninGen, b.SignedInAt.Format(time.RFC3339)
+		out.SigninGen, out.SignedInAt = b.SigninGen, b.SignedInAt.UTC().Format(time.RFC3339)
 	case !errors.Is(err, store.ErrNotFound):
 		s.o.Log.Error().Err(err).Str("tenant", x.tenant).Msg("auth_replica.blob_read")
 		return nil, &issueErr{http.StatusInternalServerError, "internal", "stored copy unavailable"}
@@ -392,8 +392,8 @@ func (s *Server) arGetCopy(ctx context.Context, st store.AuthReplica, tenant, bo
 		return nil, b.AccountLabel, &issueErr{http.StatusConflict, "stale_key", "the stored copy is not sealed to this box's desk key yet: its publisher re-seals it"}
 	}
 	return wire.AuthReplicaSealedCopy{Kind: kind, Sealed: b.Sealed, AccountLabel: b.AccountLabel,
-		ExpiresAt: b.ExpiresAt.Format(time.RFC3339), PublishedAt: b.PublishedAt.Format(time.RFC3339),
-		SigninGen: b.SigninGen, SignedInAt: b.SignedInAt.Format(time.RFC3339)}, b.AccountLabel, nil
+		ExpiresAt: b.ExpiresAt.UTC().Format(time.RFC3339), PublishedAt: b.PublishedAt.UTC().Format(time.RFC3339),
+		SigninGen: b.SigninGen, SignedInAt: b.SignedInAt.UTC().Format(time.RFC3339)}, b.AccountLabel, nil
 }
 
 // arAudit appends one audit row; a failure is logged, never the answer's.
@@ -471,9 +471,9 @@ func (s *Server) handleAuthReplica(w http.ResponseWriter, r *http.Request) {
 	}
 	bv := make([]authReplicaBoxView, 0, len(boxes))
 	for _, b := range boxes {
-		v := authReplicaBoxView{Box: b.Box, Role: b.Role, TrustedBy: b.TrustedBy, TrustedAt: b.TrustedAt.Format(time.RFC3339)}
+		v := authReplicaBoxView{Box: b.Box, Role: b.Role, TrustedBy: b.TrustedBy, TrustedAt: b.TrustedAt.UTC().Format(time.RFC3339)}
 		if !b.Live() {
-			v.RevokedAt = b.RevokedAt.Format(time.RFC3339)
+			v.RevokedAt = b.RevokedAt.UTC().Format(time.RFC3339)
 		}
 		rcpt, _ := s.arDeskRecipient(ctx, tenant, b)
 		v.Enrolled = rcpt != ""
@@ -482,16 +482,16 @@ func (s *Server) handleAuthReplica(w http.ResponseWriter, r *http.Request) {
 	blobs := []authReplicaBlobView{}
 	for _, k := range kinds {
 		if b, err := st.GetAuthReplicaBlob(ctx, tenant, k); err == nil {
-			blobs = append(blobs, authReplicaBlobView{Kind: k, AccountLabel: b.AccountLabel, ExpiresAt: b.ExpiresAt.Format(time.RFC3339),
-				PublishedBy: b.PublishedBy, PublishedAt: b.PublishedAt.Format(time.RFC3339), SealedTo: len(b.Recipients),
-				SigninGen: b.SigninGen, SignedInAt: b.SignedInAt.Format(time.RFC3339)})
+			blobs = append(blobs, authReplicaBlobView{Kind: k, AccountLabel: b.AccountLabel, ExpiresAt: b.ExpiresAt.UTC().Format(time.RFC3339),
+				PublishedBy: b.PublishedBy, PublishedAt: b.PublishedAt.UTC().Format(time.RFC3339), SealedTo: len(b.Recipients),
+				SigninGen: b.SigninGen, SignedInAt: b.SignedInAt.UTC().Format(time.RFC3339)})
 		}
 	}
 	sort.Slice(bv, func(i, j int) bool { return bv[i].Box < bv[j].Box })
 	av := make([]map[string]string, 0, len(audit))
 	for _, a := range audit {
 		av = append(av, map[string]string{"kind": a.Kind, "box": a.Box, "op": a.Op, "actor": a.Actor,
-			"result": a.Result, "account_label": a.AccountLabel, "at": a.At.Format(time.RFC3339)})
+			"result": a.Result, "account_label": a.AccountLabel, "at": a.At.UTC().Format(time.RFC3339)})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"kinds": kinds, "boxes": bv, "copies": blobs, "audit": av})
 }

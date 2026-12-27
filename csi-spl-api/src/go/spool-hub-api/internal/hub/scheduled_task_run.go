@@ -555,7 +555,7 @@ func taskMentions(rc taskRunCtx, acted []taskObject) []string {
 // makes a second post of the same note a no-op insert.
 func (s *Server) postTaskNote(ctx context.Context, tenant, task, id, body string, parent bool) error {
 	now := s.o.Now().UTC().Truncate(time.Second)
-	m := &msg.Message{V: 1, MsgID: id, TaskID: task, TS: now.Format(time.RFC3339), From: PublicNoticeFrom,
+	m := &msg.Message{V: 1, MsgID: id, TaskID: task, TS: now.UTC().Format(time.RFC3339), From: PublicNoticeFrom,
 		To: BroadcastID, Kind: "note", Body: body, Files: []msg.Attachment{}}
 	env, err := wire.NewEnvelopeIn(s.o.WUIKey, WUIBox, WUIBox, store.ChannelScheduledRuns, "", m)
 	if err != nil {

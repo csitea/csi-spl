@@ -193,8 +193,8 @@ func (s *Server) postPauseNotice(ctx context.Context, d topicPauseDo, at time.Ti
 	if !d.paused {
 		op = "resume"
 	}
-	id := uid.FromSeed("spool-topic-pause:" + d.tenant + ":" + d.task + ":" + op + ":" + at.Format(time.RFC3339Nano))
-	m := &msg.Message{V: s.writeVersion(), MsgID: id, TaskID: d.task, TS: at.Format(time.RFC3339),
+	id := uid.FromSeed("spool-topic-pause:" + d.tenant + ":" + d.task + ":" + op + ":" + at.UTC().Format(time.RFC3339Nano))
+	m := &msg.Message{V: s.writeVersion(), MsgID: id, TaskID: d.task, TS: at.UTC().Format(time.RFC3339),
 		From: d.by, To: BroadcastID, Kind: "note", Body: pauseNoticeText(d, at), Files: []msg.Attachment{}}
 	if err := m.Validate(); err != nil {
 		return err

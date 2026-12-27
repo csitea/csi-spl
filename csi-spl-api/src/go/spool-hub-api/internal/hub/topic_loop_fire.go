@@ -528,7 +528,7 @@ func (s *Server) loopCause(ctx context.Context, l store.TopicLoop, ev loopEvent,
 		}
 		return loopFireCause{"idle:" + l.IdlePost, "fired by no reply to msg:" + l.IdlePost, body} // "idle:" apart from the arming post's own fire (v0.8)
 	}
-	return loopFireCause{"due:" + loopDueClaimed(l, now).Format(time.RFC3339), "fired by its timer", s.latestPost(ctx, l, now)}
+	return loopFireCause{"due:" + loopDueClaimed(l, now).UTC().Format(time.RFC3339), "fired by its timer", s.latestPost(ctx, l, now)}
 }
 
 // loopFrom is the v:1 id a loop speaks as (7.1.1 "The author's two ids"):
@@ -570,7 +570,7 @@ func (s *Server) loopMessage(l store.TopicLoop, c loopFireCause, agent string, n
 		body = head + "\n" + topicLoopSilentHint(id) + "\n\n" + l.Prompt + "\n\n" + quoteBlock(c.quote)
 	}
 	return &msg.Message{V: s.writeVersion(), MsgID: id, TaskID: l.TaskID,
-		TS: now.Format(time.RFC3339), From: from, To: agent, Kind: "task", Body: body, Files: []msg.Attachment{}}
+		TS: now.UTC().Format(time.RFC3339), From: from, To: agent, Kind: "task", Body: body, Files: []msg.Attachment{}}
 }
 
 // loopPromptID is the prompt's msg id, derived from (loop, cause) (4.3 step 3).

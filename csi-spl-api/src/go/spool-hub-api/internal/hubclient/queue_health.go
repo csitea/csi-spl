@@ -97,7 +97,7 @@ func (c *Client) recordFlush(n int, ferr error) {
 // QueueHealth reads the fallback queue's state from disk.
 func (c *Client) QueueHealth() (QueueHealth, error) {
 	now := c.now().UTC()
-	h := QueueHealth{Box: c.Cfg.BoxID, At: now.Format(time.RFC3339), WarnAfterS: int64(c.QueueWarnAfter / time.Second)}
+	h := QueueHealth{Box: c.Cfg.BoxID, At: now.UTC().Format(time.RFC3339), WarnAfterS: int64(c.QueueWarnAfter / time.Second)}
 	list, err := c.Pending()
 	if err != nil {
 		return h, err

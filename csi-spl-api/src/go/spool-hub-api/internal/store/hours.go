@@ -554,7 +554,7 @@ func normalizeHoursMinutes(member string, ms []HoursMinute) ([]HoursMinute, erro
 		m.At = m.At.UTC().Truncate(time.Minute)
 		if m.At.IsZero() || !hoursMinuteTargetRE.MatchString(m.Target) || !auth.IsTimeZone(m.TZ) ||
 			(m.Src != HoursSrcPost && m.Src != HoursSrcTab) {
-			return nil, hoursBad("minute %s %q %q %q", m.At.Format(time.RFC3339), m.Target, m.Src, m.TZ)
+			return nil, hoursBad("minute %s %q %q %q", m.At.UTC().Format(time.RFC3339), m.Target, m.Src, m.TZ)
 		}
 		k := m.At.Unix()
 		if i, dup := at[k]; dup {

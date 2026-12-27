@@ -163,8 +163,8 @@ func freeNoticeText(f store.TopicFree, act string) string {
 // stores it once.
 func (s *Server) postFreeNotice(ctx context.Context, q topicPriorityReq, f store.TopicFree, act string) error {
 	at := f.RequestedAt
-	id := uid.FromSeed("spool-topic-free:" + q.t.ID + ":" + q.task + ":" + f.Scope + act + ":" + at.Format(time.RFC3339Nano))
-	m := &msg.Message{V: s.writeVersion(), MsgID: id, TaskID: q.task, TS: at.Format(time.RFC3339),
+	id := uid.FromSeed("spool-topic-free:" + q.t.ID + ":" + q.task + ":" + f.Scope + act + ":" + at.UTC().Format(time.RFC3339Nano))
+	m := &msg.Message{V: s.writeVersion(), MsgID: id, TaskID: q.task, TS: at.UTC().Format(time.RFC3339),
 		From: q.from, To: BroadcastID, Kind: "note", Body: freeNoticeText(f, act), Files: []msg.Attachment{}}
 	if err := m.Validate(); err != nil {
 		return err

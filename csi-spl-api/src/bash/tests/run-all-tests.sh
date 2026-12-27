@@ -84,6 +84,9 @@ if [ "${1:-}" = --coverage-floor ]; then # the check alone: run-all-tests.sh --c
 fi
 
 export GOTOOLCHAIN=local
+# Spec 207 rule 4 (SPL-7983): no test inherits the box's zone; one that needs
+# another zone names it.
+export TZ=UTC
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MOD="$HERE/../../go/spool-hub-api"

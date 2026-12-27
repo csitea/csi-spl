@@ -187,7 +187,7 @@ func (s *Server) fleetTokensPush(ctx context.Context, x *session, f wire.Frame) 
 		return nil, &issueErr{http.StatusInternalServerError, "internal", "fleet token samples not stored"}
 	}
 	s.checkFleetTokenSurge(ctx, ft, op, x.box, p.Samples)
-	return &wire.FleetTokensAckFrame{Type: "ack", LaneOp: wire.FleetBurnPushOp, Inserted: n, At: now.Format(time.RFC3339)}, nil
+	return &wire.FleetTokensAckFrame{Type: "ack", LaneOp: wire.FleetBurnPushOp, Inserted: n, At: now.UTC().Format(time.RFC3339)}, nil
 }
 
 // fleetSurgeState is one lane's alert state: the end minute of the surge it
@@ -407,7 +407,7 @@ func (s *Server) postFleetSurge(ctx context.Context, tenant string, sg fleetToke
 // second post of the same id is a no-op insert.
 func (s *Server) postFleetAlert(ctx context.Context, tenant, id, body string) error {
 	now := s.o.Now().UTC().Truncate(time.Second)
-	m := &msg.Message{V: 1, MsgID: id, TaskID: id, TS: now.Format(time.RFC3339), From: PublicNoticeFrom,
+	m := &msg.Message{V: 1, MsgID: id, TaskID: id, TS: now.UTC().Format(time.RFC3339), From: PublicNoticeFrom,
 		To: BroadcastID, Kind: "note", Body: body, Files: []msg.Attachment{}}
 	env, err := wire.NewEnvelopeIn(s.o.WUIKey, WUIBox, WUIBox, FleetAlertsChannel, "", m)
 	if err != nil {

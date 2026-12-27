@@ -79,7 +79,7 @@ func (s *Server) handleUseMinute(w http.ResponseWriter, r *http.Request) {
 	}
 	now := s.o.Now().UTC()
 	if s.readerIsActAsClone(r.Context(), t.ID, hum) {
-		writeJSON(w, http.StatusOK, map[string]any{"counted": false, "minute": now.Truncate(time.Minute).Format(time.RFC3339)})
+		writeJSON(w, http.StatusOK, map[string]any{"counted": false, "minute": now.Truncate(time.Minute).UTC().Format(time.RFC3339)})
 		return
 	}
 	c, err := us.RecordUseMinute(r.Context(), t.ID, hum, now)
@@ -88,7 +88,7 @@ func (s *Server) handleUseMinute(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, "unavailable", "the minute was not counted")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"counted": c.Workspace, "minute": now.Truncate(time.Minute).Format(time.RFC3339)})
+	writeJSON(w, http.StatusOK, map[string]any{"counted": c.Workspace, "minute": now.Truncate(time.Minute).UTC().Format(time.RFC3339)})
 }
 
 // useRange reads ?from=&to= (YYYY-MM-DD, UTC, inclusive); default the 30

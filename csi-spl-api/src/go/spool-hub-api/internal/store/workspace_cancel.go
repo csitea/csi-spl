@@ -106,7 +106,7 @@ func cancelAudit(c WorkspaceCancel) OperatorAudit {
 	}
 	return OperatorAudit{At: c.CancelledAt, TenantID: c.Tenant, ActorTenant: c.ActorTenant, ActorHum: c.ActorHum,
 		Action: AuditCancelWorkspace, Detail: map[string]any{"revoked_boxes": boxes,
-			"revoked_join_tokens": c.RevokedTokens, "purge_after": c.PurgeAfter.Format(time.RFC3339)}}
+			"revoked_join_tokens": c.RevokedTokens, "purge_after": c.PurgeAfter.UTC().Format(time.RFC3339)}}
 }
 
 func purgeAudit(tenant string, now time.Time) OperatorAudit {

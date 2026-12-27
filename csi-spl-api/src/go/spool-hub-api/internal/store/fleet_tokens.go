@@ -322,7 +322,7 @@ func (f *fleetTokenFold) agentRows() []wire.AgentTokenBurn {
 		}
 		l := ac.last
 		a := wire.AgentTokenBurn{AgentID: l.AgentID, Vendor: l.Vendor, Box: l.BoxTag, IsMetered: l.IsMetered,
-			Priced: l.Priced, LastActive: l.Minute.Format(time.RFC3339)}
+			Priced: l.Priced, LastActive: l.Minute.UTC().Format(time.RFC3339)}
 		if l.Model != "" {
 			m := l.Model
 			a.Model = &m
@@ -398,7 +398,7 @@ func (f *fleetTokenFold) vendorRows() []wire.VendorTokenBurn {
 func (f *fleetTokenFold) history() []wire.FleetTokenMinute {
 	out := []wire.FleetTokenMinute{}
 	for m := f.start; !m.After(f.nowMin); m = m.Add(time.Minute) {
-		h := wire.FleetTokenMinute{Minute: m.Format(time.RFC3339)}
+		h := wire.FleetTokenMinute{Minute: m.UTC().Format(time.RFC3339)}
 		if got := f.hist[m.Unix()]; got != nil {
 			h.Tokens, h.Fresh, h.Cost = got.Tokens, got.Fresh, money(got.Cost)
 		}
@@ -415,7 +415,7 @@ func FleetTokenSummarize(rows []FleetTokenBucket, window string, now time.Time) 
 	for _, r := range rows {
 		f.add(r)
 	}
-	out := wire.FleetTokenSummaryResponse{AsOf: now.Format(time.RFC3339), Window: window,
+	out := wire.FleetTokenSummaryResponse{AsOf: now.UTC().Format(time.RFC3339), Window: window,
 		ByAgent: f.agentRows(), ByVendor: f.vendorRows(), History: f.history()}
 	s := f.sum
 	if s.Currency == "" {

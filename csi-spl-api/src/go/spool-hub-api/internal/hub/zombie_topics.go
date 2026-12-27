@@ -117,6 +117,6 @@ func (s *Server) handleZombieTopics(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "internal", "idle topics unavailable")
 		return
 	}
-	writeJSON(w, http.StatusOK, zombieTopicsJSON{AsOf: now.Format(time.RFC3339), IdleDays: days, Limit: limit, Order: order, Scope: scope,
-		IdleBefore: before.Format(time.RFC3339), Topics: res.Topics, Expiring: res.Expiring, IssueTopic: res.IssueTopic})
+	writeJSON(w, http.StatusOK, zombieTopicsJSON{AsOf: now.UTC().Format(time.RFC3339), IdleDays: days, Limit: limit, Order: order, Scope: scope,
+		IdleBefore: before.UTC().Format(time.RFC3339), Topics: res.Topics, Expiring: res.Expiring, IssueTopic: res.IssueTopic})
 }

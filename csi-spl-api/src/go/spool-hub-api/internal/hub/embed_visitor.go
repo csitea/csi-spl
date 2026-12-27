@@ -243,7 +243,7 @@ func (s *Server) handleEmbedPost(w http.ResponseWriter, r *http.Request) {
 // the unsigned browser-only envelope otherwise.
 func (s *Server) embedPost(ctx context.Context, v store.EmbedVisitor, body string) (store.EmbedPost, *wire.Envelope, *msg.Message, error) {
 	now := s.o.Now().UTC().Truncate(time.Microsecond) // Postgres keeps µs
-	m := &msg.Message{V: s.writeVersion(), MsgID: uid.New(), TaskID: v.VisitorID, TS: now.Format(time.RFC3339),
+	m := &msg.Message{V: s.writeVersion(), MsgID: uid.New(), TaskID: v.VisitorID, TS: now.UTC().Format(time.RFC3339),
 		From: v.HumanID, To: BroadcastID, Kind: "note", Body: body, Files: []msg.Attachment{}}
 	if err := m.Validate(); err != nil {
 		return store.EmbedPost{}, nil, nil, err

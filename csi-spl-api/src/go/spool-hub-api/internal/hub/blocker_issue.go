@@ -495,7 +495,7 @@ func (s *Server) postHubNote(ctx context.Context, tenant, channel, task, id, bod
 		return nil
 	}
 	now := s.o.Now().UTC().Truncate(time.Second)
-	m := &msg.Message{V: 1, MsgID: id, TaskID: task, TS: now.Format(time.RFC3339), From: PublicNoticeFrom,
+	m := &msg.Message{V: 1, MsgID: id, TaskID: task, TS: now.UTC().Format(time.RFC3339), From: PublicNoticeFrom,
 		To: BroadcastID, Kind: "note", Body: body, Files: []msg.Attachment{}}
 	env, err := wire.NewEnvelopeIn(s.o.WUIKey, WUIBox, WUIBox, channel, "", m)
 	if err != nil {

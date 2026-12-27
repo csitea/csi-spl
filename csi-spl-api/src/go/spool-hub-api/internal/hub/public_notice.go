@@ -56,7 +56,7 @@ func (s *Server) postPublicNotice(ctx context.Context, tenant string) (bool, err
 	}
 	id := store.PublicNoticeID(tenant)
 	now := s.o.Now().UTC().Truncate(time.Second)
-	m := &msg.Message{V: 1, MsgID: id, TaskID: id, TS: now.Format(time.RFC3339), From: PublicNoticeFrom,
+	m := &msg.Message{V: 1, MsgID: id, TaskID: id, TS: now.UTC().Format(time.RFC3339), From: PublicNoticeFrom,
 		To: BroadcastID, Kind: "note", Body: store.PublicNoticeBody, Files: []msg.Attachment{}}
 	env, err := wire.NewEnvelopeIn(s.o.WUIKey, WUIBox, WUIBox, store.ChannelPublicID, "", m)
 	if err != nil {

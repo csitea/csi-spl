@@ -344,7 +344,7 @@ func (s *Server) fileStreamsGlobsPull(ctx context.Context, x *session, f wire.Fr
 			return nil, &issueErr{http.StatusInternalServerError, "internal", "file globs unavailable"}
 		}
 	}
-	return &wire.FileStreamsAckFrame{Type: "ack", LaneOp: wire.FileStreamsGlobsOp, Globs: &live, RemovedKeys: &removed, At: now.Format(time.RFC3339)}, nil
+	return &wire.FileStreamsAckFrame{Type: "ack", LaneOp: wire.FileStreamsGlobsOp, Globs: &live, RemovedKeys: &removed, At: now.UTC().Format(time.RFC3339)}, nil
 }
 
 // fileStreamsReport stores an announce's folders and glob states (3.8.5);

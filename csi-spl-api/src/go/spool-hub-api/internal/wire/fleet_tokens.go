@@ -142,7 +142,7 @@ func DecodeFleetTokensPush(raw json.RawMessage) (FleetTokensPushFrame, error) {
 		if why != "" {
 			return FleetTokensPushFrame{}, fmt.Errorf("%w: sample %d: %s", ErrBadSamples, i, why)
 		}
-		k := s.AgentID + "\x00" + s.Minute.Format(time.RFC3339)
+		k := s.AgentID + "\x00" + s.Minute.UTC().Format(time.RFC3339)
 		if seen[k] {
 			return FleetTokensPushFrame{}, fmt.Errorf("%w: sample %d: a second sample of the same agent_id and minute", ErrBadSamples, i)
 		}

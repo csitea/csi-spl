@@ -185,6 +185,17 @@ A deleted issue is not work left: the read skips an issue with `deleted_at` set,
 
 Why: on 2026-11-10 a customer archived the csi-rel topic 637bfd01 at 11:25:18Z (`PUT /v1/messages/<its opening card>/archive`, hub log `topic archive` archived=true) and put it back at 11:25:41Z (`DELETE` on the same card, archived=false). The follow-up had read the archive and posted its new discussion at 11:25:39Z, moving five open issues off a live discussion; the hub then refused the priority copy `source_not_archived`.
 
+## One read: a box's lanes whose issue is archived (SPL-9613)
+
+The hub's `lane_op archived_issues` (lane object `{"agent_box": "<b>"}`) answers, in one frame, the open lanes of that box whose own `issue_key` is archived: the row of `lane_op archived` plus `issue_status` and `issue_archived_at` (RFC 3339, UTC). It writes nothing. No box action calls it yet; part 4b of SPL-9613 puts it on the 10-second tick.
+
+- **A done issue is answered**, with its status: a landing closes and archives it, and the box decides (that lane waits for its ACCEPTED).
+- **A doubt answers no row**: no key, a live or deleted issue, a lane that is not open, a key of no workspace or of more than one. A key is a workspace's when it has its prefix and a number that workspace has handed out: workspaces that never set a prefix all share the default one, so the prefix alone would not tell them apart. A box of the operator workspace reads every workspace, archived ones included (an archived one keeps the numbers it handed out, so a key it shares stays a doubt), any other box its own only. A key is matched with a workspace's present prefix.
+- **A failed read refuses the whole frame**, never a short list. A hub older than this answers `bad_frame`, so "not there yet" is told apart from "no lane".
+- **Cost**: the workspaces' prefixes and last numbers once per frame, then one issue read per distinct key.
+
+Code: `internal/hub/box_lane_archived_issues.go`; tests `box_lane_archived_issues_test.go`.
+
 ## An archived discussion or issue leaves the queue; put back, it joins the back (SPL-7085)
 
 Owner HUM-10, t1 304a24f5, msg 0020748f: "once an issue is archvied ... it MUST be removed both from the queue and from the live status having lanes, and the resources it is occupying freed up, if un-archived, it would go at the back of the queue, based on it's prio". Before, a queued row of an archived topic stayed in line (and in Monitoring > Lanes as queued) until it reached the head, where the placer declined it for good; an archived issue changed nothing at all, since the hub's issue archive only stamps `archived_at`.

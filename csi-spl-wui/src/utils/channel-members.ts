@@ -4,7 +4,7 @@
 // channel dialogs and the rail menu, which load later, so they live here and
 // ride with those chunks. Import them from here, never re-export them from
 // spool-client.mjs (that would put them back in the initial JS).
-import { isPublicChannel, normalizeChannelId, rosterHumanIds } from '~/utils/spool-client.mjs'
+import { isPublicChannel, normalizeChannelId, rosterHumanIds } from '~/utils/channel-feed.mjs'
 import { isParticipantId } from '~/utils/agent-id.mjs'
 import { isoDateTime } from '~/utils/date-iso.mjs'
 

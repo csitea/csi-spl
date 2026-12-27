@@ -4,11 +4,7 @@
 
 
 declare module '~/utils/spool-client.mjs' {
-  export function sha256Hex(buf: ArrayBuffer): Promise<string>
   export function credentialsFor(door: string): 'include' | 'omit'
-  export function normalizeChannelId(channel: string): string
-  export function isPublicChannel(channel: string): boolean
-  export function rosterHumanIds(roster: Record<string, readonly string[]> | null | undefined): string[]
   export function createSpoolClient(opts?: {
     base?: string
     fetchFn?: typeof fetch
@@ -553,7 +549,6 @@ declare module '~/utils/channel-feed-core.mjs' {
   export type TopicReplyIndex = { rowOf: Map<unknown, unknown>, children: Map<unknown, number>, same: Map<unknown, unknown[]> }
   export type TopicTotal = { count: number, last_ts: string }
   export function topLevel<T extends { parent_task_id?: string | null, ts?: string }>(messages: T[]): T[]
-  export function parseMention(text: string): { to: string, toBox?: string, kind: string, body: string }
   export function displayName(id: string, box?: string): string
   export function personLabel(id: string, box: string | undefined, names: Record<string, string> | null | undefined): string
   export function namedRuns(text: string, names: Record<string, string> | null | undefined): { text: string, title?: string }[]
@@ -570,7 +565,6 @@ declare module '~/utils/channel-feed-core.mjs' {
   export function cursorTime(cursor: string): number
   export function catchUpQuery(rows: unknown[], sync?: string): { since: string, sinceAt: string, rx: string[] } | null
   export function mergeCatchUp<T>(rows: T[], incoming: T[], opts?: { delta?: boolean, goneTasks?: string[], goneMsgs?: string[], sinceAt?: string }): T[]
-  export function rowFromAck(ack: unknown, frame: unknown, who?: { from?: string, channel?: string | null }): Record<string, unknown>
   export function rootsByTask<T extends { task_id?: string }>(messages: T[]): T[]
   export function topicReplyIndex(messages: { task_id?: string, parent_task_id?: string | null }[]): TopicReplyIndex
   export function topicRepliesIn(index: TopicReplyIndex, taskId: string, total?: TopicTotal | null): number
@@ -594,6 +588,10 @@ declare module '~/utils/channel-feed-core.mjs' {
 }
 
 declare module '~/utils/channel-feed.mjs' {
+  export function sha256Hex(buf: ArrayBuffer): Promise<string>
+  export function normalizeChannelId(channel: string): string
+  export function isPublicChannel(channel: string): boolean
+  export function rosterHumanIds(roster: Record<string, readonly string[]> | null | undefined): string[]
   export function topLevel<T extends { parent_task_id?: string | null, ts?: string }>(messages: T[]): T[]
   export function topicOf<T extends { task_id?: string, parent_task_id?: string | null, ts?: string }>(
     messages: T[],

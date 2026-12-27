@@ -17,7 +17,8 @@ import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { parseMention } from '../../src/utils/channel-feed.mjs'
 import { fileURLToPath } from 'node:url'
-import { emptySendError, failureToken, isEmptySend, shouldAutoResend } from '../../src/utils/send-failure.mjs'
+import { emptySendError, isEmptySend, shouldAutoResend } from '../../src/utils/send-failure.mjs'
+import { failureToken } from '../../src/utils/failure-token.mjs'
 import { sendFailureKey } from '../../src/utils/send-failure-key.mjs'
 
 const WUI = join(dirname(fileURLToPath(import.meta.url)), '../..')

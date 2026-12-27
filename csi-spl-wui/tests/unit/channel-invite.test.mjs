@@ -4,7 +4,8 @@
 // Run: node tests/unit/channel-invite.test.mjs
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { createSpoolClient, isPublicChannel } from '../../src/utils/spool-client.mjs'
+import { createSpoolClient } from '../../src/utils/spool-client.mjs'
+import { isPublicChannel } from '../../src/utils/channel-feed.mjs'
 import { importTs } from './lib/load-ts.mjs'
 const { channelInviteCandidates, inviteErrorToken } = await importTs('src/utils/channel-members.ts')
 

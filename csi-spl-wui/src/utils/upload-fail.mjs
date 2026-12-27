@@ -22,7 +22,7 @@
    when a file uploads, so `/` does not preload it. */
 
 import { storageGet } from './prefs.mjs'
-import { sha256Hex } from './spool-client.mjs'
+import { sha256Hex } from './channel-feed.mjs'
 import { isUploadDoor, sessionExpiredError } from './upload-retry.mjs'
 
 /** The rejection for a hub the upload cannot reach (socket down, no answer). */

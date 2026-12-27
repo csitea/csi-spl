@@ -12,7 +12,7 @@
  * so the hub's de-dupe makes the replay safe. TopBar's Retry reuses the
  * msg_id of the send it repeats (retryWith / takeMsgId).
  */
-import { failureToken } from './send-failure.mjs'
+import { failureToken } from './failure-token.mjs'
 
 /** The browser says there is no network (navigator.onLine === false). */
 export function isOffline(nav = globalThis.navigator) {

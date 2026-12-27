@@ -6,13 +6,12 @@
  * `state` is the client's cloned mock data (mock-data.mjs); each function
  * reads or appends to it exactly as the inline branches did.
  */
-import { belongsTo } from './channel-feed.mjs'
+import { belongsTo, isPublicChannel, normalizeChannelId } from './channel-feed.mjs'
 import { mockDmPointers } from './dm-pointer.mjs'
 import { isAgentId } from './agent-id.mjs'
 import { topicMessages, topicsFromMessages } from './view-api.mjs'
 import { storageGetJson } from './prefs.mjs'
 import { mockReadFault } from './plain-error.mjs'
-import { isPublicChannel, normalizeChannelId } from './spool-client.mjs'
 import { mentionedIds } from './notify.mjs'
 import { mockBoxSendRefusal } from './box-lock.mjs'
 import { TOPIC_PRIORITY_DEFAULT } from './topic-list-order.mjs'

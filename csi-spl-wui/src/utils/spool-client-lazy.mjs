@@ -9,12 +9,12 @@
  * Only `lazySpoolMethods` is exported: Nuxt auto-imports every utils/ export
  * by name, and a name like createChannel would collide with other modules'.
  */
-import { channelSlug, parseMention } from './channel-feed.mjs'
+import { channelSlug, isPublicChannel, normalizeChannelId, parseMention, rosterHumanIds, sha256Hex } from './channel-feed.mjs'
 import { channelsFromView, normalizeViewMessage } from './view-api.mjs'
 import { dedupeByMsgId, mirrorFields } from './issue-comments.mjs'
 import { storageGet, storageGetJson, storageSetJson } from './prefs.mjs'
 import { CHANNEL_ORDER_MAX, MOCK_CHANNEL_ORDER_KEY, normalizeChannelOrder } from './channel-order.mjs'
-import { credentialsFor, isPublicChannel, normalizeChannelId, rosterHumanIds, sha256Hex } from './spool-client.mjs'
+import { credentialsFor } from './spool-client.mjs'
 import { FLOW_SEEN_KEY, flowEventKind, mockFlowCounts, mockFlowEvents, mockFlowKeys, parseFlowCounts, parseFlowKeys } from './flow-badge.mjs'
 import { MOCK_RELEASES, flowByNewest, foldFlowEvents, foldReleases, parseFlowLines } from './flow-fold.mjs'
 import { loadCursors } from './read-cursor.mjs'

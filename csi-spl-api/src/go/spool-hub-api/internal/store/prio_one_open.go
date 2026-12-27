@@ -52,7 +52,7 @@ func (s *Memory) PrioOneOpenIssues(_ context.Context, tenant string, all bool) (
 	s.iss.init()
 	out := []PrioOneIssue{}
 	for k, p := range s.topicPrio {
-		if p.Priority != TopicPriorityMin || (!all && k[0] != tenant) || k[1] == IssueDiscussionDefault(k[0]) || s.cardArchivedLocked(k[1]) {
+		if p.Priority != TopicPriorityMin || (!all && k[0] != tenant) || k[1] == IssueDiscussionDefault(k[0]) || s.cardArchivedLocked(k[1], tenant, all) {
 			continue
 		}
 		for tn, rows := range s.iss.rows { // an archived or deleted issue is not in rows
@@ -74,10 +74,12 @@ func (s *Memory) PrioOneOpenIssues(_ context.Context, tenant string, all bool) (
 	return out, nil
 }
 
-// cardArchivedLocked: the topic's opening message is archived; mu held.
-func (s *Memory) cardArchivedLocked(task string) bool {
+// cardArchivedLocked: the topic's opening message is archived in tenant, or
+// with all in any workspace (what row level security leaves Postgres to
+// read); mu held.
+func (s *Memory) cardArchivedLocked(task, tenant string, all bool) bool {
 	for k, m := range s.messages {
-		if k[1] == task && !m.ArchivedAt.IsZero() {
+		if k[1] == task && (all || k[0] == tenant) && !m.ArchivedAt.IsZero() {
 			return true
 		}
 	}
@@ -95,10 +97,18 @@ func linksTopic(ls []IssueDiscussion, task string) bool {
 
 // prioOneOpenSQL runs in the caller's scope: the workspace's own rows, or
 // every workspace's in the operator scope. The tenants join gives each probe
-// of issue_discussions its index (tenant_id, task_id).
+// of issue_discussions its index (tenant_id, task_id). gone is the archived
+// ones of those discussions, read once per discussion and workspace: asked in
+// the last WHERE it was read again for every issue link (SPL-9751,
+// TestPrioOneOpenReadsHeadsOncePerTopic).
 const prioOneOpenSQL = `WITH p AS MATERIALIZED (
 		SELECT tenant_id, task_id, set_by FROM topic_priorities
-		WHERE priority = 1 AND task_id <> issue_discussion_default(tenant_id))
+		WHERE priority = 1 AND task_id <> issue_discussion_default(tenant_id)),
+	gone AS MATERIALIZED (
+		SELECT h.task_id FROM (SELECT DISTINCT task_id FROM p) q
+		CROSS JOIN tenants a
+		JOIN topic_heads h ON h.tenant_id = a.tenant_id AND h.task_id = q.task_id
+		WHERE h.card_archived)
 	SELECT p.tenant_id, p.set_by, p.task_id::text, i.tenant_id,
 		COALESCE((SELECT c.prefix FROM issue_counters c WHERE c.tenant_id = i.tenant_id), 'SPL'), i.number
 	FROM p
@@ -106,8 +116,7 @@ const prioOneOpenSQL = `WITH p AS MATERIALIZED (
 	JOIN issue_discussions d ON d.tenant_id = t.tenant_id AND d.task_id = p.task_id AND d.origin_tenant IS NULL
 	JOIN issues i ON i.tenant_id = d.tenant_id AND i.number = d.number
 	WHERE i.status NOT IN ('done', 'diss') AND i.archived_at IS NULL AND i.deleted_at IS NULL
-	  AND NOT EXISTS (SELECT 1 FROM tenants a JOIN topic_heads h ON h.tenant_id = a.tenant_id
-		WHERE h.task_id = p.task_id AND h.card_archived)
+	  AND NOT EXISTS (SELECT 1 FROM gone WHERE gone.task_id = p.task_id)
 	ORDER BY 3, 1, 4, 6`
 
 // PrioOneOpenIssues implements PrioOneOpen on Postgres.

@@ -209,6 +209,11 @@ try {
   ok('1 row C (20 min, past the 10 cnf minutes) waits calmly', c?.state === 'wait', c)
   const d = await rowMark(p, D)
   ok('1 CONTROL row D (an agent answered) shows nothing', d === null, d)
+  /* SPL-9695: the mark is there before its lazy drawing paints (AwaitReply.vue): wait for the drawing, then read it */
+  await p.waitForFunction((rot) => {
+    const g = document.querySelector('[data-test=await-reply][data-state=spin] .await-reply__glyph')
+    return Boolean(g) && [g, ...g.querySelectorAll('*')].some((n) => rot.some((id) => getComputedStyle(n).animationName.startsWith(`await-${id}`)))
+  }, { timeout: 5000 }, ROTATION).catch(() => {})
   const name = await spinName(p)
   ok('1 the spinning glyph is animated', Array.isArray(name) && name.some(isDrawingAnim), name)
   await shot(p, '1-row-spins')
@@ -271,8 +276,13 @@ try {
     const names = g ? [g, ...g.querySelectorAll('*')].map((n) => getComputedStyle(n).animationName).filter((n) => n && n !== 'none') : null
     return el ? { width: innerWidth, pending: el.getAttribute('data-pending') === 'true', state: mark ? mark.getAttribute('data-state') : null, drawing: mark ? mark.getAttribute('data-anim') : null, anim: names } : null
   }, TEXT)
+  /* SPL-9695: the mark spins 8 to 47 ms before its drawing paints (each
+     drawing but the hourglass is a lazy component, AwaitReply.vue), and under
+     the fake clock the spin lasts only ~300 ms: read every 20 ms until the
+     stored post spins with its drawing running, stop once the spin is over */
+  const spinsDrawn = (s) => Boolean(s && !s.pending && s.state === 'spin' && s.anim?.some(isDrawingAnim))
   let s6 = null
-  for (let i = 0; i < 20 && !(s6 && s6.state); i++) { await sleep(150); s6 = await sent() }
+  for (const end = Date.now() + 3000; Date.now() < end && !spinsDrawn(s6) && !(s6?.state && s6.state !== 'spin');) { await sleep(20); s6 = await sent() }
   ok('6 phone 390 px: the just-sent post spins once the hub has it', s6?.width === 390 && !s6.pending && s6.state === 'spin' && s6.anim?.some(isDrawingAnim), s6)
   await shot(ph, '6-phone-spins')
   let s7 = s6

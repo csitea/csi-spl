@@ -1938,8 +1938,16 @@ jobs:
           poetry env use "$(command -v python3)"
           poetry install --no-root --no-interaction
 
+      # the checkpointer tests (SPL-9155) need a real Postgres: a throwaway one
       - name: pytest (100% branch coverage or fail)
-        run: poetry run pytest --cov=delivery_graph --cov-branch --cov-report=term-missing --cov-fail-under=100
+        run: |
+          set -euo pipefail
+          pg_sh="$GITHUB_WORKSPACE/csi-spl-orc/src/bash/scripts/delivery-graph-test-pg.sh"
+          pg="delivery-graph-test-pg-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          trap 'bash "$pg_sh" stop "$pg"' EXIT
+          DELIVERY_GRAPH_TEST_DSN="$(bash "$pg_sh" start "$pg")"
+          export DELIVERY_GRAPH_TEST_DSN
+          poetry run pytest --cov=delivery_graph --cov-branch --cov-report=term-missing --cov-fail-under=100
 
       - name: ruff, ruff format --check, mypy
         run: |

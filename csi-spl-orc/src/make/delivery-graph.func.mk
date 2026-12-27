@@ -4,7 +4,9 @@
 # the host.
 #
 #   make do-setup-delivery-graph       build and start the container, wait for its installed .venv
-#   make do-delivery-graph-test        pytest at 100% branch coverage, ruff, ruff format, mypy
+#   make do-delivery-graph-test        pytest at 100% branch coverage, ruff, ruff format, mypy;
+#                                      the checkpointer tests use a throwaway Postgres
+#                                      (src/bash/scripts/delivery-graph-test-pg.sh)
 #   make do-delivery-graph-export-dot  rewrite delivery_flow.dot and the generated parts of
 #                                      csi-spl-doc/doc/md/AGENTS_WORKFLOW.md, then render the DOT with dot -Tsvg
 #
@@ -32,7 +34,10 @@ do-setup-delivery-graph: do-create-network
 
 .PHONY: do-delivery-graph-test  ## @-> 03.02 delivery-graph: pytest (100% branch coverage), ruff, mypy
 do-delivery-graph-test:
-	docker exec -w $(DELIVERY_GRAPH_DIR) $(CON_DELIVERY_GRAPH) /bin/bash -c 'set -euo pipefail; \
+	@pg="$(CON_DELIVERY_GRAPH)-test-pg-$$$$"; \
+	trap 'bash src/bash/scripts/delivery-graph-test-pg.sh stop "$$pg"' EXIT; \
+	dsn="$$(bash src/bash/scripts/delivery-graph-test-pg.sh start "$$pg" $(CON_DELIVERY_GRAPH))" || exit 1; \
+	docker exec -e DELIVERY_GRAPH_TEST_DSN="$$dsn" -w $(DELIVERY_GRAPH_DIR) $(CON_DELIVERY_GRAPH) /bin/bash -c 'set -euo pipefail; \
 	  poetry run pytest --cov=delivery_graph --cov-branch --cov-report=term-missing --cov-fail-under=100; \
 	  poetry run ruff check .; \
 	  poetry run ruff format --check .; \

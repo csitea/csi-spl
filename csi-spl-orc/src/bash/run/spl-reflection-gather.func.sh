@@ -152,7 +152,7 @@ spl_reflection_discussion() {
   local night="$1" out t
   t="$(spl_reflection_topic_find "$night")" || return 1
   [[ -z "$t" ]] || { echo "$t"; return 0; }
-  out="$(DESK_CHANNEL=spool-hub-ops DESK_KIND=note DESK_BODY="**Reflection $night**: the review page of the night, linked here once written." \
+  out="$(DESK_CHANNEL=spool-hub-ops DESK_KIND=note DESK_BODY="**Reflection $night**: the night review comes here as one message card." \
     DESK_BODY_FILE="" DESK_FILES="" DESK_TYPED_BY="" DRY_RUN=0 do_spl_desk_post 2>&1)"
   t="$(grep '^{' <<<"$out" | tail -1 | jq -r '.send.task_id? // empty' 2>/dev/null)"
   [[ "$t" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] ||

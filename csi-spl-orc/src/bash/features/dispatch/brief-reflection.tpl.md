@@ -13,8 +13,8 @@ Queued by `do_spl_reflection_gather` (spec 166 row B8, section 3.3), placement
 slug `reflection-{NIGHT}`. Window: {SINCE} .. {UNTIL}, the last 24 h. Report
 to the CURRENT dispatch lease holder (`cd csi-spl-orc && LEASE_CMD=show ./run
 -a do_spl_dispatch_lease`) on task `dispatch-reflection-{NIGHT}`, kind result.
-Never post in an owner topic or a channel, except your own reflection topic
-(step 0): the one reply naming the page.
+Never post in an owner topic or a channel. What HUM-10 gets is one message
+card in your own reflection topic (steps 0 and 2), posted by the holder.
 
 <a id="ws-doc-ba8e3f78-6d5e-4e23-af77-5282b5dbd573"></a>
 ## Why
@@ -46,7 +46,8 @@ only the backlog topic (owner HUM-10, t1 ef94396b msg 61bf7791; SPL-5829).
 
 0. The night's own reflection topic is open: `{DISCUSSION}`, a
    `**Reflection {NIGHT}**` note in `#spool-hub-ops`, posted when this row was
-   made. Your issue is filed on it and links nothing else. Open no second
+   made. HUM-10 gets ONE message card there (step 2) and nothing else of
+   yours. Your issue is filed on it and links nothing else. Open no second
    topic, and never link an origin topic: an issue linked there shows on that
    topic's issue list and status card as unrelated work.
 1. Read the gathered file below (also on the queuing box at `{GATHER_FILE}`).
@@ -58,7 +59,8 @@ only the backlog topic (owner HUM-10, t1 ef94396b msg 61bf7791; SPL-5829).
    owner messages of the window on the hub, from any box), and a section
    past its cap ends with a "(N more line(s) not pasted ...)" line; those
    lines are in the whole file on the queuing box only.
-2. Write ONE Qto doc page in the workspace `system`, titled
+2. Two texts, the page first, then the card.
+   **The page** is the agents' own record. Write ONE Qto doc page in the workspace `system`, titled
    `Reflection {NIGHT}`, through `do_spl_desk_doctree` under your own seat
    in the operator workspace: `ENV=prd TENANT_ID=t1 DESK_AGENT=<you>
    DOCTREE_FS=repo` (the system docs are that tree; `TENANT_ID=system` has no
@@ -70,10 +72,30 @@ only the backlog topic (owner HUM-10, t1 ef94396b msg 61bf7791; SPL-5829).
    issues (its section 7: each key, its title and its last commit; nobody
    carries them, so the owner should not have to ask for their status), and
    at most 3 proposed rows. An origin topic is named on the page as a link
-   (`/t/<uuid>`) only. Once written, reply in your reflection topic (step 0)
-   with the page's doc id (`do_spl_desk_reply DESK_TASK={DISCUSSION} DESK_TO=HUM-10`: the topic
-   holds no human post, so name the human; with no seat, it joins the
-   command list).
+   (`/t/<uuid>`) only.
+   **The card** is what HUM-10 reads (owner HUM-10, t1 20199f5c msg 43cf96c4:
+   "Instead of an ND file, present a simple message card, a nicely formatted
+   one"). The whole review is in the message text, in plain English: no
+   attached file, no page id, no link to the page. At most 4 table rows and
+   at most 3 bullets, one line each, an issue linked as rule 24 of
+   `csi-spl-doc/doc/help/how-to-post.md` says. Its form:
+
+       **Night review, <day> <month>**
+
+       | What | Last 24 h |
+       |---|---|
+       | Corrections by HUM-10 | <n> |
+       | Corrections settled | <n> of <n> |
+       | Failed test runs | <n>, from <n> causes |
+
+       **What to remember**
+       - <one line, with its issue link>
+
+       checked: <what was read, and when, UTC>
+
+   Send its text to the dispatch holder with your result (step 5), who posts
+   it once (`do_spl_desk_reply DESK_TASK={DISCUSSION} DESK_TO=HUM-10`: the
+   topic holds no human post, so name the human).
 3. Each proposed row is refactor or bug, one small task, with its own
    `Class:`, `Epic: SPL-<n>` and `Spec: <spec folder on origin/master>` lines,
    and these two lines right after its heading, both naming the live topic it
@@ -94,8 +116,9 @@ only the backlog topic (owner HUM-10, t1 ef94396b msg 61bf7791; SPL-5829).
    `SPAWN_CLASS=refactor|bug`), so it runs the same night.
 4. **Never git**: no commit, no file in the repository, no branch. The owner's
    messages may carry private matter; quote ids, not text, outside the page.
-5. Result: the page's doc id and title, the counts per section, the stalled
-   wip keys (section 7), the rows sent.
+5. Result, to the dispatch holder only: the card's text, ready to post; then,
+   for the agents, the page's doc id and title, the counts per section, the
+   stalled wip keys (section 7), the rows sent.
    Nothing to land: end your issue with `LANE_ISSUE_OP=end` and the page id as
    the reason once the result is sent.
 

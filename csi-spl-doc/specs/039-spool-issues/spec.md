@@ -170,6 +170,9 @@ Tests: `tests/unit/issue-overdue.test.mjs`, `tests/e2e/issues-overdue-row.test.m
   sheet (SPL-1027) the arrows move a cell cursor: Up / Down between rows,
   Left / Right between cells; `Enter` edits the cell (opens the issue on the
   key cell), `Esc` cancels an edit, `Tab` moves on to the next control.
+  `Enter` goes to what the user moved to last (SPL-9437): on a focused button
+  or link it presses that control, on the phone too; after `J` / `K` (or Up /
+  Down) it opens the row again.
   The three parent pickers (Parent and the two level moves, SPL-4610) open a
   focused search box above the list: typing filters by key and title in any
   case, non-ASCII too; Up / Down, `Enter` and `Esc` work; "No epic" is the

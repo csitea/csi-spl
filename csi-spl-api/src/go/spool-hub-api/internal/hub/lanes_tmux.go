@@ -3,6 +3,7 @@ package hub
 import (
 	"cmp"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -40,6 +41,14 @@ type boxWindows struct {
 	ids   map[string]bool
 	full  bool
 	fresh bool
+	noID  []idlessAgent
+}
+
+// idlessAgent is a running agent CLI with no agent id, as its box names it
+// (the noid= field, spec 153 3.41.4, SPL-9721).
+type idlessAgent struct {
+	vendor, name string
+	window       bool
 }
 
 // fleetLaneBoxJSON is one box and the time of its newest window report, so
@@ -48,6 +57,7 @@ type fleetLaneBoxJSON struct {
 	Box        string `json:"box"`
 	ReportedAt string `json:"reported_at"`
 	Fresh      bool   `json:"fresh"`
+	noID       []idlessAgent
 }
 
 // laneBoxReports is each box's newest report of any age, from its live BOX-0
@@ -62,7 +72,7 @@ func laneBoxReports(ls []store.FleetLane) map[string]boxWindows {
 			continue
 		}
 		if ids, full, ok := laneBoxLiveIDs(l.Scope); ok {
-			out[l.AgentBox] = boxWindows{at: l.UpdatedAt, ids: ids, full: full, fresh: l.Age <= fleetLaneWindowsFresh}
+			out[l.AgentBox] = boxWindows{at: l.UpdatedAt, ids: ids, full: full, fresh: l.Age <= fleetLaneWindowsFresh, noID: laneBoxIdless(l.Scope)}
 		}
 	}
 	return out
@@ -85,7 +95,7 @@ func laneBoxRows(reports map[string]boxWindows) []fleetLaneBoxJSON {
 	out := []fleetLaneBoxJSON{}
 	for _, box := range slices.Sorted(maps.Keys(reports)) {
 		w := reports[box]
-		out = append(out, fleetLaneBoxJSON{Box: box, ReportedAt: w.at.UTC().Format(time.RFC3339), Fresh: w.fresh})
+		out = append(out, fleetLaneBoxJSON{Box: box, ReportedAt: w.at.UTC().Format(time.RFC3339), Fresh: w.fresh, noID: w.noID})
 	}
 	return out
 }
@@ -115,6 +125,51 @@ func laneBoxLiveIDs(scope string) (ids map[string]bool, full, ok bool) {
 		return ids, full, true
 	}
 	return nil, false, false
+}
+
+// laneIdlessRe is one agent of noid=: <vendor>:<name>:<w|n>, w = it has a
+// tmux window.
+var laneIdlessRe = regexp.MustCompile(`^([a-z]{1,16}):([A-Za-z0-9._-]{1,48}):([wn])$`)
+
+// laneBoxIdless reads a load row's noid= field; a malformed entry is dropped.
+func laneBoxIdless(scope string) []idlessAgent {
+	out := []idlessAgent{}
+	for _, f := range strings.Fields(scope) {
+		v, found := strings.CutPrefix(f, "noid=")
+		if !found {
+			continue
+		}
+		for _, e := range strings.Split(v, ",") {
+			if m := laneIdlessRe.FindStringSubmatch(e); m != nil {
+				out = append(out, idlessAgent{vendor: m[1], name: m[2], window: m[3] == "w"})
+			}
+		}
+	}
+	return out
+}
+
+// laneIdlessRows is each agent with no id of the boxes with a fresh report as
+// a view row (3.41.4): no agent id, its plain name in brief, no topic, no
+// issue, live in a window and no_window without one. It is shown only: no id,
+// so no console, no pause and no close reaches it.
+func laneIdlessRows(boxes []fleetLaneBoxJSON, now time.Time, tenant string, names map[string]string) []fleetLaneViewJSON {
+	out := []fleetLaneViewJSON{}
+	for _, b := range boxes {
+		at, err := time.Parse(time.RFC3339, b.ReportedAt)
+		if err != nil || !b.Fresh {
+			continue
+		}
+		for _, a := range b.noID {
+			l := store.FleetLane{AgentBox: b.Box, State: store.LaneLive, UpdatedAt: at, Age: now.Sub(at)}
+			if !a.window {
+				l.State = laneStateNoWindow
+			}
+			v := windowOnlyRow(l, nil, tenant, names)
+			v.Vendor, v.Brief = a.vendor, a.name
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // laneWindowState is a live lane row's state by its box's report: live when
@@ -176,6 +231,15 @@ func laneWindowsOnly(ls []store.FleetLane, wins map[string]boxWindows, now time.
 					UpdatedAt: w.at, Age: now.Sub(w.at), Files: []string{}})
 			}
 		}
+	}
+	return out
+}
+
+// windowOnlyRows is each window with no lane row as a view row (3.41).
+func windowOnlyRows(windows []store.FleetLane, burn map[[2]string]store.FleetTokenBucket, tenant string, names map[string]string) []fleetLaneViewJSON {
+	out := make([]fleetLaneViewJSON, 0, len(windows))
+	for _, l := range windows {
+		out = append(out, windowOnlyRow(l, burn, tenant, names))
 	}
 	return out
 }

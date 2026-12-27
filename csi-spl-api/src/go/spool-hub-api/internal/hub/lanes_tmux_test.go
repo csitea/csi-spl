@@ -30,6 +30,8 @@ type tmuxLaneRow struct {
 	WsName    string `json:"workspace_name"`
 	PrioLock  string `json:"prio_lock"`
 	UpdatedAt string `json:"updated_at"`
+	Brief     string `json:"brief"`
+	Vendor    string `json:"vendor"`
 }
 
 // tmuxLanes is the operator view's rows of box, "<id> <state>[ norow]" each.
@@ -253,5 +255,33 @@ func TestWorkspaceLanesNoBoxReports(t *testing.T) {
 	}
 	if got, _ := laneBoxes(t, r.fleetTokensRig, r.op, fleetLanesPath, r.admin); len(got) != 1 || !strings.HasPrefix(got[0], box+" ") {
 		t.Errorf("operator boxes %v, want %s only", got, box)
+	}
+}
+
+// C255, C256 (spec 153 3.41.4, SPL-9721): an agent with no id that a box
+// reports in noid= is its own row under its plain name: live in a window,
+// no_window without one, no agent id, no issue; a malformed entry and a stale
+// report add none. RED CONTROL (master 3ff4b00a5): no row.
+func TestFleetLanesTmuxIdlessAgents(t *testing.T) {
+	r := newFleetTokensRig(t)
+	now, box := time.Now(), r.opBox.id
+	boxReport(t, r, box, "mem_kb=1 noid=claude:ad-hoc:w,grok:grok:n,bad:entry,claude:x:z live=", now.Add(-time.Minute))
+	boxReport(t, r, "box-stale", "mem_kb=1 noid=claude:old:w live=", now.Add(-20*time.Minute))
+	by, keys := tmuxLanes(t, r, box)
+	want := []string{" live norow", " no_window norow"}
+	if got := slices.Sorted(slices.Values(keys)); !slices.Equal(got, want) {
+		t.Fatalf("C255 rows %q, want %q", got, want)
+	}
+	for _, l := range by[""] {
+		name, vendor := "ad-hoc", "claude"
+		if l.State == "no_window" {
+			name, vendor = "grok", "grok"
+		}
+		if l.Brief != name || l.Vendor != vendor || l.PrioLock != "no_discussion" || len(l.Issues) != 0 || l.Workspace != r.op {
+			t.Errorf("C255 %s: %+v", l.State, l)
+		}
+	}
+	if _, stale := tmuxLanes(t, r, "box-stale"); len(stale) != 0 {
+		t.Errorf("C256 a stale report's agent is listed: %q", stale)
 	}
 }

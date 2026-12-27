@@ -12,6 +12,8 @@
 #      jobs build different sets, so a shared entry would trim the other's)
 #   d. CONTROL: a copy with the restore moved after run-all-tests.sh, and one
 #      whose save runs on a pull request, are each reported
+#   e. its save cap is 1.2..1.5x today's trimmed save (SPL-9552), and
+#      ci-cache-save-cap.sh under it saves that size and refuses twice it
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -111,6 +113,31 @@ yaml.safe_dump(wf, open(sys.argv[2], "w"), sort_keys=False)
 PY
 [[ -n "$(hub_suite_problems "$T/c3.yml")" ]] && pass "CONTROL: hub-pg on the hub-suite key prefix is reported" \
   || fail "CONTROL: hub-pg sharing the hub-suite key prefix passed"
+
+# --- e: the save cap fits today's trimmed save (SPL-9552) ---------------------
+# The trimmed folder was 7581 MB on wf 10 run 52094331282 (2026-12-27), over
+# the old 7000 MB cap, so no entry was saved after 2026-12-23 and every run
+# restored that stale one (run 52068608785: 693 s stale, 488 s fresh). The cap
+# must sit >= 20% above that save, and still refuse a folder twice its size.
+SAVE_MB=7581
+CAPSH="$APP_ROOT/csi-spl-orc/src/bash/scripts/ci-cache-save-cap.sh"
+hcap=$(python3 -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))["jobs"]["hub-suite"]["env"]["CI_GO_HUB_SUITE_CACHE_SAVE_MAX_MB"])' "$f" 2>/dev/null)
+[[ "$hcap" =~ ^[0-9]+$ && $((hcap * 10)) -ge $((SAVE_MB * 12)) && $((hcap * 10)) -le $((SAVE_MB * 15)) ]] \
+  && pass "e. hub-suite cap $hcap MB is 1.2..1.5x the trimmed save of $SAVE_MB MB" \
+  || fail "e. hub-suite cap '$hcap' MB is not 1.2..1.5x the trimmed save of $SAVE_MB MB (run 52094331282)"
+
+# cap_says <folder MB> -> save=true|false from ci-cache-save-cap.sh under the
+# workflow's cap, with du stubbed to report that size
+cap_says() {
+  mkdir -p "$T/bin" "$T/gocache"
+  printf '#!/usr/bin/env bash\necho "%s\t${*: -1}"\n' "$1" >"$T/bin/du"
+  chmod +x "$T/bin/du"
+  PATH="$T/bin:$PATH" CI_CACHE_SAVE_MAX_MB="$hcap" GITHUB_OUTPUT='' bash "$CAPSH" "$T/gocache" 2>&1 | sed -n 's/^save=//p'
+}
+[[ "$(cap_says "$SAVE_MB")" == true ]] && pass "e. a $SAVE_MB MB folder is saved under cap $hcap" \
+  || fail "e. a $SAVE_MB MB folder is not saved under cap '$hcap'"
+[[ "$(cap_says $((SAVE_MB * 2)))" == false ]] && pass "CONTROL: a $((SAVE_MB * 2)) MB folder is still refused under cap $hcap" \
+  || fail "CONTROL: a $((SAVE_MB * 2)) MB folder was saved under cap '$hcap'"
 
 [[ "$fails" -eq 0 ]] && { echo "PASS: all $(basename "$0") assertions"; exit 0; }
 echo "FAIL: $fails assertion(s) in $(basename "$0")"; exit 1

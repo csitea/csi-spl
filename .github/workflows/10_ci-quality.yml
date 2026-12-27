@@ -376,8 +376,13 @@ jobs:
     # The Go build cache save cap of this job only (ci-cache-save-cap.sh):
     # its 4 cross targets, go vet and -race -coverprofile builds were 6.4 G
     # unpacked (wf10 run 44348184288), over the 4000 MB of hub-pg's cap.
+    # SPL-9552: they grew to 7581 MB trimmed (run 52094331282), over the old
+    # 7000, so nothing was saved after 2026-12-23 and every run restored that
+    # stale entry: run-all-tests.sh 693 s on it, 488 s on a fresh one (run
+    # 52068608785, same sha). 10000 is ~1.3x the save; twice it is refused.
+    # Gate: csi-spl-iac/src/bash/tests/ci-hub-suite-gocache.tst.sh (e).
     env:
-      CI_GO_HUB_SUITE_CACHE_SAVE_MAX_MB: "7000"
+      CI_GO_HUB_SUITE_CACHE_SAVE_MAX_MB: "10000"
     # actions: read for gate-fail-fast.sh (see wui-e2e): a red job elsewhere
     # in the run ends this one, so a red gate frees its slot.
     permissions:

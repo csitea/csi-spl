@@ -850,19 +850,39 @@ func (s *Session) request(ctx context.Context, f wire.Frame, want string, match 
 // type want that match accepts, or its refusal as a *HubError.
 func (s *Session) await(wctx context.Context, want string, match func(wire.Frame) bool) (wire.Frame, error) {
 	for {
-		select {
-		case r := <-s.replies:
-			if r.Type == wire.TError && (match == nil || match(r)) {
-				return r, &HubError{Token: r.Error, Status: r.Status, Detail: r.Detail, MsgID: r.MsgID}
-			}
-			if r.Type == want && (match == nil || match(r)) {
-				return r, nil
-			}
-		case <-s.done:
-			return wire.Frame{}, s.closedErr()
-		case <-wctx.Done():
-			return wire.Frame{}, fmt.Errorf("%w: no %s reply", ErrUnreachable, want)
+		r, err := s.nextReply(wctx, want)
+		if err != nil {
+			return wire.Frame{}, err
 		}
+		if r.Type == wire.TError && (match == nil || match(r)) {
+			return r, &HubError{Token: r.Error, Status: r.Status, Detail: r.Detail, MsgID: r.MsgID}
+		}
+		if r.Type == want && (match == nil || match(r)) {
+			return r, nil
+		}
+	}
+}
+
+// nextReply is the next frame the read loop queued. A queued frame goes before
+// the socket's end and before wctx's: the hub may write its last frames and
+// close at once, and a select over ready channels picks any of them, which
+// lost a reply that had arrived (SPL-9765). The read loop queues a frame
+// before it closes done, so an empty queue after done stays empty.
+func (s *Session) nextReply(wctx context.Context, want string) (wire.Frame, error) {
+	var ended error
+	select {
+	case r := <-s.replies:
+		return r, nil
+	case <-s.done:
+		ended = s.closedErr()
+	case <-wctx.Done():
+		ended = fmt.Errorf("%w: no %s reply", ErrUnreachable, want)
+	}
+	select {
+	case r := <-s.replies:
+		return r, nil
+	default:
+		return wire.Frame{}, ended
 	}
 }
 

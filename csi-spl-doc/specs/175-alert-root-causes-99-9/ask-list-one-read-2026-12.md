@@ -13,7 +13,9 @@ worked out over all of it. Now the CLI asks once with `stream`, the hub reads
 the book once and sends every page on that socket (`askFollow`,
 `internal/hub/box_ask_page.go`). Rows, order, positions and priorities are
 the store's own, from one moment. A socket that ends halfway asks on from the
-last page it got, on any instance: one more read. An older CLI or an older
+last page it got, on any instance: one more read. Pages that arrived
+together with the socket's end are taken first (`nextReply`,
+`internal/hubclient/hubclient.go`). An older CLI or an older
 hub pages as before, so a box gets the saving when both sides are new.
 
 | one `spool ask list --all` | reads before | reads after |
@@ -45,3 +47,5 @@ whole book to find one row.
 
 Test: `TestBoxAskListIsOneReadOfTheBook`
 (`internal/hub/box_ask_stream_test.go`) counts the store reads of one list.
+`TestAwaitTakesQueuedRepliesBeforeTheEnd` (`internal/hubclient/await_test.go`)
+holds that a reply already received is not lost to the socket's end.

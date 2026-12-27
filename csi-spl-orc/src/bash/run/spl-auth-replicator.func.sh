@@ -109,6 +109,7 @@ do_spl_auth_replicator() { _arn_locked _ar_run; }
 _ar_run() {
   local rc AR_TRIED=0
   _ar_tick; rc=$?
+  spl_ars_tick || rc=$((rc ? rc : 1))
   ((AR_TRIED)) || _ar_retry
   return "$rc"
 }
@@ -116,7 +117,7 @@ _ar_run() {
 # _ar_tick: one tick, the fetch to the resume. AR_TRIED=1 = the resume after
 # a renewal was tried in it.
 _ar_tick() {
-  local dry="${DRY_RUN:-1}" here st every last now d out rc fsha user before after aexp bid aid ch sw go tr
+  local dry="${DRY_RUN:-1}" here st every last now d out rc user
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
   user="$(spl_auth_replica_agent_user 2>&1)" || { _ar_say "$user"; return 2; }
   here="$(spl_box_key SPOOL_BOX_TAG)"
@@ -134,7 +135,20 @@ _ar_tick() {
   out="$(_ar_fetch "$d")"; rc=$?
   if ((rc != 0)); then rm -rf -- "$d"; _ar_refused "$out" "$now" "$st" "$dry"; return; fi
   _ar_say "fetched $(jq -r '"\(.account_label) expires \(.expires_at), published \(.published_at)"' <<<"$out" 2>/dev/null)"
-  _ar_strip_renewal "$d" || { rm -rf -- "$d"; return 1; }
+  _ar_install "$st" "$d" "$user" "$here" "$dry" "$out" "$now"
+}
+
+# _ar_install <state dir> <dir> <user> <tag> <dry> <fetch answer> [now]: the opened
+# copy in <dir> installed as this box's login (the tick's, and the stand-in's
+# after its renewal, SPL-9719): the strip of SPL-8436 (skipped when
+# AR_STANDIN_KEEP_TOKEN=1: a renewed copy the hub did not take keeps its
+# token, and no fetched.sha, so this box's publisher sends it), the sync,
+# fetched.sha (and <state>/replicator.last = [now], before the resume, so a
+# tick killed in it still skips the next fetch), then the resume. <dir> is
+# removed.
+_ar_install() {
+  local st="$1" d="$2" user="$3" here="$4" dry="$5" out="$6" rc fsha before after aexp bid aid ch sw go tr
+  if [[ "${AR_STANDIN_KEEP_TOKEN:-0}" != 1 ]]; then _ar_strip_renewal "$d" || { rm -rf -- "$d"; return 1; }; fi
   before="$(spl_auth_replica_cred "$user" stat 2>/dev/null | cut -d' ' -f1)"; bid="$(_ar_ident "$user")"
   fsha="$(sha256sum "$d/$(spl_auth_replica_files files | sed -n 1p)" 2>/dev/null | cut -c1-12)"
   sw="$(_arn_switch "$st" "$user" "$out" "$dry")"
@@ -144,8 +158,8 @@ _ar_tick() {
     CRED_REPLACE_ACCOUNT="$go" CRED_REPLACE_TRUSTED="$tr" ${AUTH_REPLICA_SYNC_CMD:-do_spl_agent_cred_sync}
   rc=$?
   rm -rf -- "$d"
-  ((dry == 0 && rc == 0)) && printf '%s\n' "$now" >"$st/replicator.last"
-  ((dry == 0 && rc == 0)) && [[ -n "$fsha" && "$(spl_auth_replica_cred "$user" stat 2>/dev/null | cut -d' ' -f1)" == "$fsha" ]] &&
+  ((dry == 0 && rc == 0)) && [[ -n "${7:-}" ]] && printf '%s\n' "$7" >"$st/replicator.last"
+  ((dry == 0 && rc == 0)) && [[ "${AR_STANDIN_KEEP_TOKEN:-0}" != 1 && -n "$fsha" && "$(spl_auth_replica_cred "$user" stat 2>/dev/null | cut -d' ' -f1)" == "$fsha" ]] &&
     printf '%s\n' "$fsha" >"$st/fetched.sha"
   ((rc == 0)) && _arn_fetched "$st" "$user" "$fsha" "$out" "$dry"
   ((dry == 0 && rc == 0)) || return "$rc"

@@ -2734,6 +2734,9 @@ select.issues-pctl { appearance: auto; }
     .issues-card--settle { transition: none; }
   }
   .issues-card__top, .issues-card__meta { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; font-size: 0.8125rem; }
+  /* SPL-9416: the corner the discussion link takes (IssueTopicLink.vue, card)
+     stays free: the tags wrap before it, the title ends above it */
+  .issues-card__meta { padding-inline-end: calc(var(--tap, 44px) - 4px); min-height: calc(var(--tap, 44px) - 12px); }
   .issues-card__status { display: inline-flex; align-items: center; gap: 4px; font-size: 0.75rem; }
   .issues-card__due { margin-inline-start: auto; }
   .issues-card__title { font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

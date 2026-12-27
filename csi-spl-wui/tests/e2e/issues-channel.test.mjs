@@ -12,6 +12,12 @@
 //      c  the row (desktop) / card (phone) link in Issues opens the topic
 //      d  the open issue's link opens the topic
 //      and Back returns to where the jump started
+//   P2c also (SPL-9416): in the list the link is the discussion icon alone, its
+//      words the tooltip and the accessible name, 24 px (row) / 44 px (card);
+//      an archived row carries it too; Enter on it opens the topic
+//   P2e (SPL-9416) on a phone card the link's box touches neither the title nor
+//      a tag: 390 and 360 px, left to right and right to left, with one line of
+//      tags, many tags, a long title and no tag
 //   P3 live, both ways, no reload: a comment in the issue shows in the open
 //      topic, a reply in the topic shows in the issue, an emoji in one shows
 //      in the other, and a rename changes the topic's opening line
@@ -141,6 +147,96 @@ async function p1(p, base, tag) {
   await shot(p, `issues-channel-list-${tag}`)
 }
 
+/* SPL-9416: what the list's link to an issue's discussion shows and says */
+const linkLook = (p, key) => p.evaluate((sel) => {
+  const a = [...document.querySelectorAll(sel)].find((x) => x.getBoundingClientRect().width > 0)
+  if (!a) return null
+  const r = a.getBoundingClientRect()
+  return { text: a.innerText.trim(), icon: a.querySelector('svg')?.dataset.icon, aria: a.getAttribute('aria-label'), title: a.title, w: Math.round(r.width), h: Math.round(r.height) }
+}, `${TOPIC_LINK}[data-issue-key="${key}"]`)
+const iconOnly = (l, key, min) => Boolean(l && l.text === '' && l.icon === 'messages'
+  && l.aria === `Open the discussion of ${key} in #issues` && l.title === l.aria && l.w >= min && l.h >= min)
+
+/* SPL-9416: the desktop list by keyboard, then an archived row */
+async function listLinkMore(p, base) {
+  const link = `${TOPIC_LINK}[data-issue-key="${KEY}"]`
+  await nav(p, `${base}/issues`)
+  await until(p, (sel) => !!document.querySelector(sel), link, NAV)
+  await p.keyboard.press('Tab')
+  await p.focus(link)
+  const ring = await p.$eval(link, (a) => a.matches(':focus-visible') && getComputedStyle(a).outlineStyle !== 'none')
+  await p.keyboard.press('Enter')
+  const opened = await until(p, (t) => location.pathname.endsWith('/channel/issues') && location.search.includes(`topic=${t}`), TASK)
+  ok('1440 P2c by keyboard: a visible focus ring, Enter opens the topic', ring && opened, { ring, at: await path(p) })
+
+  /* archived rows are listed per epic (SPL-7077), the owner's own view: file one there, archive it */
+  await nav(p, `${base}/issues?epic=SPL-1&view=list`)
+  await p.waitForSelector('[data-test=issues-new]', { visible: true, timeout: NAV })
+  await p.click('[data-test=issues-new]')
+  await p.waitForSelector('[data-test=issues-newrow-title]', { visible: true, timeout: 5000 })
+  await p.type('[data-test=issues-newrow-title]', 'an archived issue')
+  await p.keyboard.press('Enter')
+  const key = await p.waitForFunction(() => [...document.querySelectorAll('[data-test=issues-row]')]
+    .find((x) => x.querySelector('.issues-title')?.textContent.trim() === 'an archived issue')?.dataset.key, { timeout: 8000 }).then((h) => h.jsonValue())
+  const row = `[data-test=issues-row][data-key="${key}"]`
+  await p.click(row, { button: 'right' })
+  for (const sel of ['[data-test=issues-ctxmenu-archive]', '[data-testid=issues-cascade-confirm]']) {
+    await p.waitForSelector(sel, { visible: true, timeout: 5000 })
+    await p.click(sel)
+  }
+  const arch = `${row}[data-archived="true"] ${TOPIC_LINK}`
+  const shown = await until(p, (sel) => !!document.querySelector(sel), arch)
+  await shot(p, 'issues-list-topic-link-archived-1440')
+  const look = await linkLook(p, key)
+  const href = shown ? await p.$eval(arch, (a) => a.getAttribute('href') || '') : ''
+  ok('1440 P2c an archived row shows the same icon link', shown && iconOnly(look, key, 24) && href.includes('/channel/issues?topic='), { shown, look, href })
+}
+
+/* SPL-9416 P2e: the cards the mock tenant starts with, SPL-2.. in this order */
+const CORNER_CARDS = [
+  { title: 'epic, reviewer and label', epic: 'SPL-1', labels: ['bug'], mine: true },
+  { title: 'many tags', epic: 'SPL-1', labels: ['bug', 'needs-owner', 'regression', 'accessibility', 'phone'], mine: true },
+  { title: 'a long title that fills both of its lines on a phone card and then goes on a little further, so it is cut', epic: 'SPL-1', labels: ['bug'], mine: true },
+  { title: 'x'.repeat(120), labels: [], mine: true },
+  { title: 'no tag', labels: [], mine: true },
+]
+const CORNER_REVIEWERS = { 'SPL-2': 'HUM-1', 'SPL-3': 'HUM-1', 'SPL-4': 'HUM-1' }
+
+/* every card's link box against its title and each item of its tag row */
+const cornerHits = (p) => p.evaluate((sel) => [...document.querySelectorAll('.issues-card-li')].flatMap((li) => {
+  const link = li.querySelector(sel)?.getBoundingClientRect()
+  const card = li.querySelector('[data-test=issues-card]')
+  if (!link || !card) return []
+  const parts = [li.querySelector('.issues-card__title'), ...li.querySelectorAll('.issues-card__meta > *')]
+  const hits = parts.filter((el) => {
+    const r = el.getBoundingClientRect()
+    return r.left < link.right && r.right > link.left && r.top < link.bottom && r.bottom > link.top
+  }).map((el) => (el.matches('.issues-card__title') ? 'title' : el.textContent.trim()))
+  return [{ key: card.dataset.key, tags: parts.length - 1, w: Math.round(link.width), h: Math.round(link.height), hits }]
+}), TOPIC_LINK)
+
+async function p2e(browser, base, errors) {
+  for (const [w, lang, dir] of [[390, '', 'ltr'], [360, '', 'ltr'], [390, '/he', 'rtl'], [360, '/he', 'rtl']]) {
+    const ctx = await browser.createBrowserContext()
+    const p = await page(ctx, w, errors)
+    await p.evaluateOnNewDocument((due, rev) => {
+      localStorage.removeItem('spool.mock.issues-seed')
+      localStorage.setItem('spool.mock.issues-due', due)
+      localStorage.setItem('spool.mock.issues-reviewer', rev)
+    }, JSON.stringify(CORNER_CARDS), JSON.stringify(CORNER_REVIEWERS))
+    await nav(p, `${base}${lang}/issues`)
+    const shown = await until(p, (n) => document.querySelectorAll('.issues-card-li [data-test=issues-card]').length >= n, CORNER_CARDS.length, NAV)
+    await shot(p, `issues-card-corner-${w}-${dir}`)
+    const at = await p.evaluate(() => getComputedStyle(document.querySelector('.issues-cards') || document.body).direction)
+    const cards = await cornerHits(p)
+    /* epic, reviewer, label and the assignee: the card the review measured */
+    const full = cards.find((c) => c.key === 'SPL-2')
+    ok(`${w} P2e ${dir}: a card's discussion link touches neither its title nor a tag`, shown && at === dir && full?.tags === 4
+      && cards.length >= CORNER_CARDS.length && cards.every((c) => c.w >= 44 && c.h >= 44 && !c.hits.length), { at, cards: cards.length, full, hits: cards.filter((c) => c.hits.length) })
+    await ctx.close()
+  }
+}
+
 async function p2(p, base, tag) {
   /* a: the opening line in the channel's list of topics */
   await nav(p, `${base}/channel/issues`)
@@ -175,19 +271,24 @@ async function p2(p, base, tag) {
   }, rowLink, NAV)
   await shot(p, `issues-list-topic-link-${tag}`)
   const rowHref = hasRow ? await p.$eval(rowLink, (a) => a.getAttribute('href') || '') : ''
-  if (hasRow) {
-    await p.evaluate((sel) => [...document.querySelectorAll(sel)].find((x) => x.getBoundingClientRect().width > 0).click(), rowLink)
-  }
+  const look = await linkLook(p, KEY)
+  ok(`${tag} P2c in the list the link is the discussion icon alone, named for the mouse and a screen reader`, iconOnly(look, KEY, tag === '390' ? 44 : 24), look)
+  /* a real click at its centre: the row or card under it must not open the issue */
+  if (hasRow) await p.click(rowLink)
   const landedC = await until(p, (t) => location.search.includes(`topic=${t}`) && location.pathname.endsWith('/channel/issues'), TASK)
-  ok(`${tag} P2c the Issues list links each issue to its topic, no menu`, Boolean(hasRow && landedC && rowHref.includes(TASK)), { rowHref, at: await path(p) })
+  ok(`${tag} P2c the Issues list links each issue to its topic, no menu`, Boolean(hasRow && landedC && rowHref.includes(TASK) && !(await path(p)).includes('issue=')), { rowHref, at: await path(p) })
   const backC = await backTo(p, () => /\/issues$/.test(location.pathname) && !location.pathname.includes('/channel/') && !location.search.includes('issue='), null, tag === '390')
   ok(`${tag} P2c Back returns to Issues`, backC > 0, { backs: backC, at: await path(p) })
 
-  /* d: the open issue's link */
+  if (tag === '1440') await listLinkMore(p, base)
+
+  /* d: the open issue's link, icon and text */
   const issueOpen = await openIssue(p, base)
   const inIssue = `[data-testid=ui-dialog] ${TOPIC_LINK}, aside.issues-detail ${TOPIC_LINK}`
   const hasD = issueOpen && await until(p, (sel) => !!document.querySelector(sel), inIssue)
   await shot(p, `issue-open-topic-link-${tag}`)
+  const openText = hasD ? await p.$eval(inIssue, (a) => a.innerText.trim()) : ''
+  ok(`${tag} P2d the open issue's link keeps its text`, openText === 'Discussion', { openText })
   if (tag === '390') {
     /* the link has its own line: beside the five 44 px buttons it pushed Archive and Delete off the screen */
     const bar = await p.evaluate((sel) => {
@@ -327,6 +428,7 @@ try {
       await p6(p, server.base, tag)
     }
     await p.close()
+    if (tag === '390' && !process.env.E2E_ONLY_P3) await p2e(browser, server.base, errors)
     await p3(browser, server.base, tag, errors)
   }
 } catch (e) {

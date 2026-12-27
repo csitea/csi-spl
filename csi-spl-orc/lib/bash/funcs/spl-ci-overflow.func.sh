@@ -14,6 +14,8 @@
 #                    (cores; 0 = no count, the share rules)  default 0
 #   cap_pct          the box share, 20..30 (env 0 = no cap)  default 25
 #   enter_queue_min / exit_queue_min / hold_min              10 / 3 / 30
+#   no_runner_min    local, but no runner labelled spool-ci online that
+#                    long: back to hosted at once (SPL-9709)    default 10
 # The runner target is the repo variable SPOOL_CI_RUNNER (wf 10's runs-on):
 # CI_OVERFLOW_HOSTED_RUNNER on hosted, CI_OVERFLOW_LOCAL_RUNNER on local.
 #------------------------------------------------------------------------------
@@ -23,11 +25,11 @@ CI_OVERFLOW_HOSTED_RUNNER='"ubuntu-latest"'
 CI_OVERFLOW_LOCAL_RUNNER='["self-hosted","spool-ci"]'
 
 # spl_ci_overflow_settings <cnf> <hub fleet-load json or ""> <box> - sets
-# CIO_ENABLED (1/0), CIO_CPUS, CIO_CAP_PCT, CIO_ENTER, CIO_EXIT, CIO_HOLD and
-# CIO_SRC (where enabled and cpus came from); 1 + a FATAL on a bad value
+# CIO_ENABLED (1/0), CIO_CPUS, CIO_CAP_PCT, CIO_ENTER, CIO_EXIT, CIO_HOLD,
+# CIO_NO_RUNNER and CIO_SRC (where enabled and cpus came from); 1 + a FATAL on a bad value
 spl_ci_overflow_settings() {
   local cnf="$1" hub="$2" box="$3" k v ev src
-  local -A def=([enabled]=true [cpus]=0 [cap_pct]=25 [enter_queue_min]=10 [exit_queue_min]=3 [hold_min]=30) got
+  local -A def=([enabled]=true [cpus]=0 [cap_pct]=25 [enter_queue_min]=10 [exit_queue_min]=3 [hold_min]=30 [no_runner_min]=10) got
   for k in "${!def[@]}"; do
     ev="CI_OVERFLOW_${k^^}" v="${!ev:-}" src=env
     if [[ -z "$v" && -n "$hub" ]]; then
@@ -48,11 +50,12 @@ spl_ci_overflow_settings() {
     *) do_log "FATAL ci_overflow enabled must be true or false, got: '${got[enabled]}'"; return 1 ;; esac
   CIO_CPUS="${got[cpus]}" CIO_CAP_PCT="${got[cap_pct]}"
   CIO_ENTER="${got[enter_queue_min]}" CIO_EXIT="${got[exit_queue_min]}" CIO_HOLD="${got[hold_min]}"
+  CIO_NO_RUNNER="${got[no_runner_min]}"
   [[ "$CIO_CPUS" =~ ^(0|[1-9][0-9]{0,2})$ ]] || { do_log "FATAL ci_overflow cpus must be 0..999 cores, got: '$CIO_CPUS'"; return 1; }
   # 0 is the env's alone: no cap (the budget as before the overflow rule)
   [[ "$CIO_CAP_PCT" =~ ^(2[0-9]|30)$ || ( "$CIO_CAP_PCT" == 0 && "${got[cap_pct.src]}" == env ) ]] ||
     { do_log "FATAL ci_overflow cap_pct must be 20..30 (% of a box), got: '$CIO_CAP_PCT'"; return 1; }
-  for k in CIO_ENTER CIO_EXIT CIO_HOLD; do
+  for k in CIO_ENTER CIO_EXIT CIO_HOLD CIO_NO_RUNNER; do
     [[ "${!k}" =~ ^(0|[1-9][0-9]{0,3})$ ]] || { do_log "FATAL ci_overflow $k must be 0..9999 minutes, got: '${!k}'"; return 1; }
   done
   CIO_SRC="enabled from ${got[enabled.src]}, cpus from ${got[cpus.src]}"

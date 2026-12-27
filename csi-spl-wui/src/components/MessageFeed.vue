@@ -15,7 +15,7 @@
     <div v-if="channel.error" class="plain-err-slot">
       <LazyPlainErrorNotice :message="channel.error" :error="channel.errorCause" retry source="channel" test-id="channel-error" @retry="channel.refresh()" />
     </div>
-    <!-- spec 150 B6 (panel D1): a sort or New covers the loaded pages only; the line says so while an older page exists.
+    <!-- spec 150 B6 (panel D1): a sort (not Priority in a channel, SPL-9668) or New covers the loaded pages only; the line says so while an older page exists.
          SPL-6605 (owner, t1 0e00285a): a 1.5 s snackbar (fixed, so the list never shifts), not a permanent line. -->
     <UndoSnackbar
       v-if="windowFlash"
@@ -47,6 +47,7 @@
       :pin-ids="freshIds"
       :list-sort="channel.peer ? undefined : choice.sort.value"
       :ordered="ordered"
+      :older-at-end="Boolean(channel.hubDir) && choice.dir.value === 'asc'"
       always-topic
       clickable
       open-button
@@ -155,7 +156,8 @@ const windowLine = computed(() => {
   if (!channel.hasOlder) return ''
   const n = channel.newestFirst.length
   if (choice.filtered.value) return t('feed.topic_list.window_new', { n })
-  return choice.sorted.value ? t('feed.topic_list.window', { n }) : ''
+  /* SPL-9668: under Priority the hub sorts the whole channel, not the loaded pages */
+  return choice.sorted.value && !channel.hubDir ? t('feed.topic_list.window', { n }) : ''
 })
 /* SPL-6605: the line flashes for WINDOW_FLASH_MS on each change of the sort,
    the filter or the loaded count while it applies; gone at once under the defaults */

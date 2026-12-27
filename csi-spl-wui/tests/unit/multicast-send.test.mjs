@@ -40,7 +40,7 @@ const sock = {
     return { type: 'ack', msg_id: frame.msg_id, task_id: frame.task_id, received_at: new Date().toISOString() }
   },
 }
-const liveApi = { mock: false, configError: '' }
+const liveApi = { mock: false, configError: '', onTopicPriority() {}, topicPriorityOf() {} }
 Object.assign(globalThis, { ref, computed, shallowRef, useNuxtApp: () => ({ $i18n: { t: (k) => k } }) })
 globalThis.window ??= { addEventListener() {} }
 const channelMod = await importTsStubbed('src/stores/channel.ts', {

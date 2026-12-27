@@ -33,7 +33,7 @@ export function useSpoolEvents() {
     refreshRoster: () => roster.refresh(),
   })
   let timer: ReturnType<typeof setInterval> | null = null
-  const offs: LiveOffs = { message: null, edited: null, reaction: null, issue: null, reconnect: null }
+  const offs: LiveOffs = { message: null, edited: null, reaction: null, issue: null, topic: null, reconnect: null }
   let offSession: (() => void) | null = null
 
   /** Drops the socket frame handlers, in the order they were wired. */
@@ -88,10 +88,10 @@ export function useSpoolEvents() {
 }
 
 type Off = (() => unknown) | null
-const LIVE_FRAMES = ['message', 'edited', 'reaction', 'reconnect', 'issue'] as const
+const LIVE_FRAMES = ['message', 'edited', 'reaction', 'reconnect', 'issue', 'topic'] as const
 type LiveOffs = Record<(typeof LIVE_FRAMES)[number], Off>
 
-/** The frame listeners: a message, an edit, an emoji and an issue rename. */
+/** The frame listeners: a message, an edit, an emoji, an issue rename and a topic's priority. */
 function listenLive(live: ReturnType<typeof useLive>, channel: ReturnType<typeof useChannelStore>, emoji: ReturnType<typeof useMessageEmoji>, offs: LiveOffs) {
   if (!offs.message) offs.message = live.onMessage((m) => channel.ingestLive(m))
   /* an edit is a REPLACEMENT, so it takes its own frame and its
@@ -102,6 +102,8 @@ function listenLive(live: ReturnType<typeof useLive>, channel: ReturnType<typeof
   if (!offs.reaction) offs.reaction = live.onReaction((m) => emoji.applyEverywhere(m as unknown as ReactionUpdate))
   /* SPL-9232: a renamed issue's #issues topic opens with its new title, no reload */
   if (!offs.issue) offs.issue = live.onIssue((f) => { void renameIssueTopic(channel, f) })
+  /* SPL-9668: a changed priority moves the card in a list sorted by it */
+  if (!offs.topic) offs.topic = live.onTopic((f) => { if (f.type === 'topic_priority') channel.applyPriority(f) })
 }
 
 /**

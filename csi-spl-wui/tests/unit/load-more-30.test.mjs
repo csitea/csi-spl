@@ -54,9 +54,9 @@ describe('LiveFeed: a Load more button, not a scroll sentinel', () => {
   const feed = read('src/components/LiveFeed.vue')
 
   it('renders the button only while there is more, and it emits older', () => {
-    /* newest first: under the last row; newest last (topic c6994436): above the first */
-    assert.match(feed, /<div v-if="hasOlder && !newestLast" class="older-sentinel">/)
-    assert.match(feed, /<div v-if="newestLast && hasOlder" class="older-sentinel older-sentinel--top">/)
+    /* newest first: under the last row; newest last (topic c6994436): above the first, but for a Priority list with 1 at the top (SPL-9668) */
+    assert.match(feed, /<div v-if="hasOlder && !olderAbove" class="older-sentinel">/)
+    assert.match(feed, /<div v-if="olderAbove && hasOlder" class="older-sentinel older-sentinel--top">/)
     assert.equal(feed.match(/data-testid="load-more"/g).length, 2)
     assert.match(feed, /data-testid="load-more"/)
     assert.match(feed, /@click="\$emit\('older'\)"/)

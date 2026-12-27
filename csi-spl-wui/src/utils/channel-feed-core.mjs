@@ -447,10 +447,14 @@ function topicStarterCards(messages) {
  * reply stays in pane 3.
  *
  * `lobby` is accepted and ignored: #lobby uses this same rule.
+ *
+ * `rank` (SPL-9668): the list pages in priority order, so the window keeps
+ * the rows of the lowest rank, not the newest; one rank is newest first.
  */
-export function channelView(messages, { search = '', visible = 50 } = {}) {
-  const rows = topicStarterCards(messages).filter((m) => matchesSearch(m, search))
-  return windowed(newestActivityFirst(rows), visible)
+export function channelView(messages, { search = '', visible = 50, rank } = {}) {
+  const rows = newestActivityFirst(topicStarterCards(messages).filter((m) => matchesSearch(m, search)))
+  if (rank) rows.sort((a, b) => rank(a) - rank(b))
+  return windowed(rows, visible)
 }
 
 /**

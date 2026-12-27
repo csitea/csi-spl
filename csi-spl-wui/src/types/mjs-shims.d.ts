@@ -53,6 +53,8 @@ declare module '~/utils/spool-client.mjs' {
       rx?: string[]
       /** spec 196 2.4: only the channel topics carrying every one of these tags */
       tags?: string[]
+      /** SPL-9668: sort=priority over the whole list, 1 first (asc) or 5 first (desc) */
+      dir?: 'asc' | 'desc'
     }): Promise<{
       topics: Array<import('./spool').TopicRow & {
         inline?: { task_id: string, messages: import('./spool').SpoolMessage[], next: string | null }
@@ -202,6 +204,8 @@ declare module '~/utils/spool-client.mjs' {
       before?: string
       changedSince?: string
       rx?: string[]
+      /** SPL-9668: the topics in priority order over the whole channel */
+      dir?: 'asc' | 'desc'
     }): Promise<{ messages: import('./spool').SpoolMessage[], next: string | null, totals?: Record<string, { count: number, last_ts: string, priority?: number }>,
       delta?: boolean, goneTasks?: string[], goneMsgs?: string[], sync?: string }>
     listRoster(): Promise<unknown>
@@ -572,7 +576,7 @@ declare module '~/utils/channel-feed-core.mjs' {
   export function topicRepliesIn(index: TopicReplyIndex, taskId: string, total?: TopicTotal | null): number
   export function mergeTopicTotals(held: Record<string, TopicTotal> | null | undefined, incoming: Record<string, TopicTotal> | null | undefined): Record<string, TopicTotal>
   export function dropFromTotals<T extends Record<string, TopicTotal>>(totals: T, msg: unknown): T
-  export function channelView<T>(messages: T[], opts?: { search?: string, visible?: number, lobby?: boolean }): { rows: T[], hasOlder: boolean }
+  export function channelView<T>(messages: T[], opts?: { search?: string, visible?: number, lobby?: boolean, rank?: (row: T) => number }): { rows: T[], hasOlder: boolean }
   export function channelActivity(row: unknown, liveAt?: Record<string, string>): string
   export function orderChannels<T extends { channel_id?: string }>(rows: T[], liveAt?: Record<string, string>): T[]
   export function dmActivity(topics: unknown[], self?: string): Record<string, string>
@@ -641,7 +645,7 @@ declare module '~/utils/channel-feed.mjs' {
   export function topicRepliesIn(index: TopicReplyIndex, taskId: string, total?: TopicTotal | null): number
   export function mergeTopicTotals(held: Record<string, TopicTotal> | null | undefined, incoming: Record<string, TopicTotal> | null | undefined): Record<string, TopicTotal>
   export function dropFromTotals<T extends Record<string, TopicTotal>>(totals: T, msg: unknown): T
-  export function channelView<T>(messages: T[], opts?: { search?: string, visible?: number, lobby?: boolean }): { rows: T[], hasOlder: boolean }
+  export function channelView<T>(messages: T[], opts?: { search?: string, visible?: number, lobby?: boolean, rank?: (row: T) => number }): { rows: T[], hasOlder: boolean }
   export function rowsForRightPane<T>(topicRows: T[], held: T[], topicId: string): T[]
   export function topicCards<T extends { task_id?: string }>(messages: T[]): T[]
   export function channelActivity(row: unknown, liveAt?: Record<string, string>): string

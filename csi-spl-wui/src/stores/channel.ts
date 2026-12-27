@@ -113,7 +113,8 @@ function channelState() {
   /* SPL-1008: the hub's { count, last_ts } per topic, from every page read (topicReplies) */
   const totals = ref<Record<string, { count: number, last_ts: string }>>({})
   const loadingOlder = ref(false)
-  const view = computed(() => channelView(messages.value, { search: search.value, visible: visible.value }))
+  const prio = priorityState(api, active, peer, totals)
+  const view = computed(() => channelView(messages.value, { search: search.value, visible: visible.value, rank: prio.rank.value }))
   const newestFirst = computed(() => view.value.rows as FeedMessage[])
   /* SPL-6926: the short-list fill stopped at its page cap with a cursor left */
   const fillCapped = ref(false)
@@ -123,8 +124,33 @@ function channelState() {
   }))
   return {
     api, i18n, mentionPoke, channels, active, peer, messages, unread, loading, error, errorCause, offlineAt, liveAt, dmAt, dmSeed,
-    ordered, feed, search, visible, lastLive, olderCursor, totals, loadingOlder, view, newestFirst, hasOlder, fillCapped,
+    ordered, feed, search, visible, lastLive, olderCursor, totals, loadingOlder, view, newestFirst, hasOlder, fillCapped, ...prio,
   }
+}
+
+/**
+ * SPL-9668 (owner, t1 8359ccff msg 5efe624f): a channel's list sorted by
+ * Priority is paged by the hub in that order. `listDir` is the direction asked
+ * for ('' = another sort), `hubDir` the one the open feed reads in: a DM and
+ * #issues keep their own order, so there Priority sorts the loaded rows only.
+ */
+function priorityState(api: ReturnType<typeof useSpoolApi>, active: Ref<string | null>, peer: Ref<string | null>, totals: Ref<Record<string, { count: number, last_ts: string }>>) {
+  const listDir = ref<'asc' | 'desc' | ''>('')
+  const hubDir = computed(() => (!peer.value && active.value !== 'issues' && listDir.value) || undefined)
+  /* the client's kept value is not reactive: a set or a live frame counts here */
+  const noted = ref(0)
+  if (import.meta.client) api.onTopicPriority(() => { noted.value++ })
+  /* spec 150 B6: the hub's priority 1..5, the last one a read, a set or a live
+     frame gave; undefined when none did (the topic list reads 3) */
+  function priorityFor(taskId: string): number | undefined {
+    void noted.value
+    return api.topicPriorityOf(taskId) ?? (totals.value[taskId] as { priority?: number } | undefined)?.priority
+  }
+  const rank = computed(() => {
+    const sign = hubDir.value === 'desc' ? -1 : 1
+    return hubDir.value && ((m: FeedMessage) => sign * (priorityFor(String(m.task_id || '')) || 3))
+  })
+  return { listDir, hubDir, priorityFor, rank }
 }
 
 export type ChannelState = ReturnType<typeof channelState>
@@ -434,9 +460,25 @@ function pageSteps(s: ChannelState, d: Pick<Follow, 'follow'> & Pick<Outbox, 'qu
   return { selectChannel, selectDm, refresh, catchUp }
 }
 
+/**
+ * SPL-9668: the list is sorted by Priority (`dir`) or not (''). A cursor holds
+ * for one order only, so the open channel is read again from its first page.
+ */
+function orderStep(s: ChannelState, refresh: () => Promise<void>) {
+  const { active, visible, olderCursor, listDir, hubDir } = s
+  return async function setListDir(dir: 'asc' | 'desc' | '') {
+    const was = hubDir.value
+    listDir.value = dir
+    if (hubDir.value === was || !active.value) return
+    olderCursor.value = null
+    visible.value = currentPageSize()
+    await refresh()
+  }
+}
+
 /** Edits, reactions, deletes and live frames on the rows this feed holds. */
 function rowSteps(s: ChannelState, d: Pick<Follow, 'follow'>) {
-  const { active, peer, messages, totals, lastLive } = s
+  const { api, active, peer, messages, totals, lastLive, hubDir } = s
   const { follow } = d
   /**
    * a message this store holds was edited — here, or in another
@@ -469,9 +511,25 @@ function rowSteps(s: ChannelState, d: Pick<Follow, 'follow'>) {
     messages.value = mergeLive(before, m) as FeedMessage[]
     if (messages.value !== before) lastLive.value = m as unknown as FeedMessage
     follow()
+    placeTopic(String(m.task_id || ''))
   }
 
-  return { applyEdited, applyReactions, drop, ingestLive }
+  /** SPL-9668: under Priority a topic no page brought (new, or past the pages
+      read) is read on its own: its card and its priority put it in its place. */
+  function placeTopic(id: string) {
+    if (!hubDir.value || !id || totals.value[id]) return
+    void import('~/stores/channel-place').then((m) => m.placeTopic(s, id, follow))
+      .catch(() => { /* the chunk did not load: the topic's next message or frame asks again */ })
+  }
+
+  /** SPL-9668: a live `topic_priority` frame moves the topic's card, or brings it. */
+  function applyPriority(f: Record<string, unknown>) {
+    const id = String(f.task_id || '')
+    api.noteTopicPriority(id, f.priority)
+    if (belongsTo(f, { channel: active.value, peer: peer.value })) placeTopic(id)
+  }
+
+  return { applyEdited, applyReactions, drop, ingestLive, applyPriority }
 }
 
 /** Sends held for the network, and picked files turned into wire refs. */
@@ -603,13 +661,7 @@ function countSteps(s: ChannelState) {
   function unreadFor(taskId: string) {
     return useNotificationStore().topicUnread(taskId, repliesFor(taskId))
   }
-  /* spec 150 B6: the hub's priority 1..5 from the topic totals; undefined when
-     the hub sent none (the topic list reads 3) */
-  function priorityFor(taskId: string): number | undefined {
-    return (totals.value[taskId] as { priority?: number } | undefined)?.priority
-  }
-
-  return { repliesFor, unreadFor, priorityFor }
+  return { repliesFor, unreadFor }
 }
 
 export const useChannelStore = defineStore('channel', () => {
@@ -622,13 +674,14 @@ export const useChannelStore = defineStore('channel', () => {
   const page = pageSteps(s, { follow, queue, resetView, fillFirstPage })
   const sends = lazySendSteps(s, { follow, holdForNetwork, queue, mcHooks, sendNote: outbox.sendNote, repliesFor: counts.repliesFor, noteFresh, errToken })
   /* the steps share these; the store never exposed them */
-  const { api, i18n, mentionPoke, visible, olderCursor, totals, view: rowsView, fillCapped, ...state } = s
+  const { api, i18n, mentionPoke, visible, olderCursor, totals, view: rowsView, fillCapped, listDir, rank, ...state } = s
   return {
     ...state,
     ...live,
     ...outbox,
     ...view,
     ...page,
+    setListDir: orderStep(s, page.refresh),
     ...counts,
     ...sidebarSteps(s, page),
     ...rowSteps(s, { follow }),

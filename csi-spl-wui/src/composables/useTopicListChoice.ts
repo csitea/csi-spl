@@ -38,6 +38,7 @@ import {
 import { useViewPrefs } from '~/composables/useViewPrefs'
 import { useTopicSelectStore } from '~/stores/topicSelect'
 import { useSpoolApi } from '~/composables/useSpoolApi'
+import { useChannelStore } from '~/stores/channel'
 
 export type TopicListFilter = 'all' | 'new'
 export type TopicListSort = 'last' | 'messages' | 'priority' | 'created'
@@ -99,4 +100,30 @@ export function useTopicListChoice() {
   const titled = computed(() => titleIds.value !== null)
 
   return { filter, sort, dirs, dir, flipDir, setFilter, setSort, filtered, sorted, title, setTitle, titleIds, titled, titleOn }
+}
+
+/**
+ * SPL-9668 (spec 150 3.2): tells the channel store when the list is sorted by
+ * Priority, so the hub pages the whole channel in that order. Called in the
+ * channel page's setup BEFORE it opens the channel: until the page is mounted
+ * the choice is read from the browser's store (the shared state still holds
+ * the defaults the server painted), so the first read is already in order.
+ *
+ * Pages come in the drawn direction, top first, and Load more goes on at the
+ * bottom. One case turns: a person whose newest is last reads from the bottom,
+ * so a list drawn 5 to 1 is paged from its 1 end and Load more stays above.
+ */
+export function useTopicListPaging() {
+  const { sort, dir } = useTopicListChoice()
+  const { newestLast } = useViewPrefs()
+  const mounted = ref(!import.meta.client)
+  onMounted(() => { mounted.value = true })
+  const paging = computed<TopicListDir | ''>(() => {
+    const key = mounted.value ? sort.value : parseTopicListSort(storageGet(TOPIC_LIST_SORT_KEY))
+    if (key !== 'priority') return ''
+    const drawn = mounted.value ? dir.value : topicListDirs(storageGetJson(TOPIC_LIST_DIR_KEY, null), newestLast.value).priority
+    return newestLast.value ? 'asc' : drawn
+  })
+  const channel = useChannelStore()
+  watch(paging, (v) => { void channel.setListDir(v) }, { immediate: true })
 }

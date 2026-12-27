@@ -618,7 +618,7 @@ function topicList(mock, mk, live, noteTopic) {
      * returns. A hub without it ignores the parameter and rows carry no
      * `inline` (callers read those topics one by one, as before).
      */
-    async listTopics({ limit = 50, before, channel, dm, peer, agent, roots, perTopic = 0, dmCounts = false, dmRead = [], since, rx = [], tags = [] } = {}) {
+    async listTopics({ limit = 50, before, channel, dm, peer, agent, roots, perTopic = 0, dmCounts = false, dmRead = [], since, rx = [], tags = [], dir } = {}) {
       if (mock) {
         const page = (await mk.answers()).mockListTopics(mk.state, { limit, channel, dm, peer, tags })
         for (const row of page.topics) noteTopic(row.task_id, row)
@@ -627,6 +627,11 @@ function topicList(mock, mk, live, noteTopic) {
       const q = new URLSearchParams()
       if (limit) q.set('limit', String(limit))
       if (before) q.set('before', before)
+      /* SPL-9668: the whole list in priority order, 1 first (asc) or 5 first (desc) */
+      if (dir) {
+        q.set('sort', 'priority')
+        q.set('dir', dir)
+      }
       if (channel) q.set('channel', channel)
       if (dm) q.set('dm', 'true')
       if (peer) q.set('peer', peer)
@@ -849,19 +854,22 @@ function feedReads(api, mock, mk) {
      * window of topics, until `next` is null. Mock has no server pages.
      * `changedSince` + `rx` (R2-2, channel-feed catchUpQuery): only the topics
      * changed after that cursor; `delta` says whether the hub answered so.
+     * `dir` (SPL-9668, `asc` / `desc`): the topics in priority order over the
+     * whole channel (sort=priority); `next` goes on in that order. An older hub
+     * ignores it and pages by last update.
      */
-    async listMessages({ channel, peer, limit = 50, since, topics = 20, before, changedSince, rx } = {}) {
+    async listMessages({ channel, peer, limit = 50, since, topics = 20, before, changedSince, rx, dir } = {}) {
       if (mock) {
         /* SPL-2149: an offline browser reaches no hub - the mock's reads fail as a fetch would */
         if (isOffline()) throw offlineError()
-        return (await mk.answers()).mockListMessages(mk.state, { channel, peer, limit, since })
+        return (await mk.answers()).mockListMessages(mk.state, { channel, peer, limit, since, before, dir })
       }
       const filter = channel ? { channel } : peer ? { dm: true, peer: String(peer) } : {}
       /* CLE-34984 / T122: one request for the whole page where the hub
          inlines each topic's newest `limit` messages; a topic the answer
          carries no messages for is read on its own, as before. */
       const delta = changedSince && !before ? { since: changedSince, rx } : {}
-      const list = await api.listTopics({ limit: topics, before, perTopic: limit <= PER_TOPIC_MAX && channel !== 'issues' ? limit : 0, ...filter, ...delta })
+      const list = await api.listTopics({ limit: topics, before, perTopic: limit <= PER_TOPIC_MAX && channel !== 'issues' ? limit : 0, dir, ...filter, ...delta })
       /* A topic is read newest first, so one with more messages than `limit`
          loses its opening line - and with it the middle card, because every
          later line may be is_parent 0. Its card is read on its own then

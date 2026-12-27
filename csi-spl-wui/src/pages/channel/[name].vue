@@ -22,6 +22,7 @@ import { feedbackChannelCopy } from '~/utils/feedback-channel'
 import { useOmniboxTarget } from '~/stores/omnibox'
 import { useMobileStack } from '~/composables/useMobileStack'
 import { useSidePane } from '~/composables/useSidePane'
+import { useTopicListPaging } from '~/composables/useTopicListChoice'
 import { isParentFlag, omniboxReplyTaskId, startsNewTopic } from '~/utils/omnibox-topic.mjs'
 import { usePaneFocus } from '~/stores/pane-focus'
 import { paneTakesLine } from '~/utils/pane-focus'
@@ -72,6 +73,9 @@ const { releaseStaleTopic } = useTopicFeedClose({
   ready: () => topicFeedReady.value,
   messages: () => channel.messages,
 })
+
+/* SPL-9668: before the watch below opens the channel, so its first read is in the list's order */
+useTopicListPaging()
 
 /* the shell reads (channels + roster) belong to the plugin's createShellBootstrap
    (once per app). This page only selects the open feed: mock hydrates immediately,

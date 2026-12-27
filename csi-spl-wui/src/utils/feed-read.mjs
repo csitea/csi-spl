@@ -23,11 +23,13 @@ const generation = (s) => generations.get(s) || 0
 const newest = new WeakMap()
 
 /**
- * The feed a read is for: the open channel or the open DM peer.
- * @param {{ active: { value: string | null }, peer: { value: string | null } }} s
+ * The feed a read is for: the open channel or the open DM peer, and the
+ * priority order its pages come in (SPL-9668; undefined = last update).
+ * @param {{ active: { value: string | null }, peer: { value: string | null }, hubDir?: { value: 'asc' | 'desc' | undefined } }} s
  */
 export function openFeed(s) {
-  return { channel: s.active.value || undefined, peer: s.peer.value || undefined }
+  const dir = s.hubDir && s.hubDir.value
+  return { channel: s.active.value || undefined, peer: s.peer.value || undefined, ...(dir ? { dir } : {}) }
 }
 
 /**

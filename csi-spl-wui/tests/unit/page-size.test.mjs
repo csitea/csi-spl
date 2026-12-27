@@ -132,6 +132,8 @@ const chanApi = {
   mock: false, configError: '', tenant: 't',
   async listMessages(q) { chanReads.push({ limit: q.limit, before: q.before || null }); return { messages: cardRows(chanReads.length * 100, q.limit), next: `C${chanReads.length}` } },
   async listChannels() { return [] },
+  onTopicPriority() {},
+  topicPriorityOf() {},
 }
 let chanSize = 30
 Object.assign(globalThis, { ref, computed, shallowRef, useNuxtApp: () => ({ $i18n: { t: (k) => k } }) })

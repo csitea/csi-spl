@@ -22,7 +22,7 @@
     </div>
     <!-- Newest last (topic c6994436): Load more for older rows sits ABOVE the
          first row, where the older rows go. -->
-    <div v-if="newestLast && hasOlder" class="older-sentinel older-sentinel--top">
+    <div v-if="olderAbove && hasOlder" class="older-sentinel older-sentinel--top">
       <button
         class="btn ghost load-more"
         type="button"
@@ -132,7 +132,7 @@
         ↓ {{ t('feed.new_pill', { n: pill }) }}
       </button>
     </div>
-    <div v-if="hasOlder && !newestLast" class="older-sentinel">
+    <div v-if="hasOlder && !olderAbove" class="older-sentinel">
       <button
         class="btn ghost load-more"
         type="button"
@@ -278,6 +278,9 @@ const props = defineProps<{
       first), already in the chosen sort; neither the Message order nor the
       unread edge moves them. pinIds still go to the edge. */
   ordered?: boolean
+  /** SPL-9668: newest last, but the list goes on at its end (Priority, 1 at the top):
+      Load more stands under the last row and the list opens at its top. */
+  olderAtEnd?: boolean
 }>()
 const emit = defineEmits<{ older: [], 'clear-search': [], 'open-topic': [msg: SpoolMessage], edited: [msg: SpoolMessage], deleted: [msg: SpoolMessage], reacted: [update: ReactionUpdate] }>()
 
@@ -302,6 +305,8 @@ function clipModeFor() {
 }
 const root = ref<HTMLElement | null>(null)
 const { newestLast } = useViewPrefs()
+/* newest last: older rows and Load more stand above the first one, but for olderAtEnd (SPL-9668) */
+const olderAbove = computed(() => newestLast.value && !props.olderAtEnd)
 const { viewerId } = useMessageEdit()
 /* SPL-2422 / SPL-2506: a counted topic card's unseen opener and hub unread (the template and `shown` ask; before `shown`, which setup reads at once) */
 const cardNew = useTopicCardNew(() => props.unreadBoundary, viewerId, props)
@@ -337,7 +342,7 @@ const { pill, jump, hold } = useScrollAnchor(
   () => shown.value.map((m) => String(m.msg_id)),
   (id) => Boolean(props.rows.find((m) => m.msg_id === id)?.pending),
   () => props.holdScroll !== true || newestLast.value,
-  () => newestLast.value,
+  () => olderAbove.value,
 )
 /* perf r6 row 06 (SPL-2580): the cold load paints with no enter transition per row (#lobby
    lands in two batches: room task, then its topics); the CSS turns on 400 ms after rows settle. */

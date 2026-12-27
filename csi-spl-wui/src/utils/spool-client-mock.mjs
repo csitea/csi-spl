@@ -281,7 +281,7 @@ export function mockIssueCommentFeed(state, issue, { limit = 50 } = {}) {
 }
 
 /** The flat messages of a channel or a DM peer, oldest first; mock has no server pages. */
-export function mockListMessages(state, { channel, peer, limit = 50, since } = {}) {
+export function mockListMessages(state, { channel, peer, limit = 50, since, before, dir } = {}) {
   mockReadFault('list') // SPL-1839 e2e hook: `spool.mock.read-fault`
   /* the same test hook, read again: a line an e2e adds after boot is
      held as the hub would hold a reply its socket just delivered */
@@ -307,8 +307,35 @@ export function mockListMessages(state, { channel, peer, limit = 50, since } = {
     seenTask.add(m.task_id)
     if (isRoot(m)) openers.add(m)
   }
+  const hook = storageGetJson('spool.mock.topic-pages', null)
+  if (hook && channel) return mockTopicPage(rows, mockPriorities(state), { ...hook, before, dir })
   const cut = rows.length - limit
   return { messages: rows.filter((m, i) => i >= cut || openers.has(m)), next: null, ...seededTotals(rows) }
+}
+
+/**
+ * SPL-9668: the hub's paged channel list, under the e2e hook
+ * `spool.mock.topic-pages` = { size, old }: `size` topics a page, by last
+ * update, or with `dir` in priority order (view-v1 4.3 sort=priority; one
+ * priority newest first). A cursor of the other order is 400 bad_cursor.
+ * `old: true` = a hub that does not know `sort=`.
+ */
+export function mockTopicPage(rows, prio, { size, old, before, dir }) {
+  const by = old ? '' : dir || ''
+  const last = new Map()
+  for (const m of rows) if (m.task_id && !(last.get(m.task_id) >= m.ts)) last.set(m.task_id, m.ts)
+  const prioOf = (id) => prio[id] || TOPIC_PRIORITY_DEFAULT
+  const rank = (id) => (by ? prioOf(id) : 0) * (by === 'desc' ? -1 : 1)
+  const ids = [...last.keys()].sort((a, b) => rank(a) - rank(b) || last.get(b).localeCompare(last.get(a)) || b.localeCompare(a))
+  const [order, from] = String(before || `${by}|`).split('|')
+  if (order !== by) throw Object.assign(new Error('spool 400 bad_cursor'), { status: 400, token: 'bad_cursor' })
+  const start = from ? ids.indexOf(from) + 1 : 0
+  const page = ids.slice(start, start + size)
+  return {
+    messages: rows.filter((m) => page.includes(m.task_id)),
+    next: start + size < ids.length ? `${by}|${page[page.length - 1]}` : null,
+    totals: Object.fromEntries(page.map((id) => [id, { count: rows.filter((m) => m.task_id === id).length, last_ts: last.get(id), priority: prioOf(id) }])),
+  }
 }
 
 /** spec 189 B5: the e2e hook's priorities ride on the feed read as the hub's

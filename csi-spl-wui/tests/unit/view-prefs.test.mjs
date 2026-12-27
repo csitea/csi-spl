@@ -202,7 +202,7 @@ describe('newest-last scroll anchor', () => {
     assert.match(c, /else if \(top < lastTop - 1\) stuck = false/)
     assert.match(c, /anchorAfterPrepend\(\{/)
     const feed = read('src/components/LiveFeed.vue')
-    assert.match(feed, /\(\) => props\.holdScroll !== true \|\| newestLast\.value,\n\s+\(\) => newestLast\.value,/)
+    assert.match(feed, /\(\) => props\.holdScroll !== true \|\| newestLast\.value,\n\s+\(\) => olderAbove\.value,/)
     /* the pill points at the newest end */
     assert.match(feed, /↑ \{\{ t\('feed\.new_pill'/)
     assert.match(feed, /↓ \{\{ t\('feed\.new_pill'/)

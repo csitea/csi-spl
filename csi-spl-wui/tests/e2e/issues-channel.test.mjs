@@ -229,10 +229,13 @@ const phoneIssue = (p) => p.evaluate((aside, sel) => {
   const head = root?.querySelector('header')
   if (!link || !head) return null
   const a = box(link)
-  const btns = [...head.querySelectorAll('button')].filter((b) => b.offsetParent)
+  /* SPL-9793: Back leads the title's bar, a row of its own over these buttons */
+  const all = [...head.querySelectorAll('button')].filter((b) => b.offsetParent)
+  const btns = all.filter((b) => !b.closest('.topic-head__bar'))
   const others = [...btns, head.querySelector('[data-test=issues-detail-key]'), root.querySelector('[data-test=issues-detail-title]')]
   const hit = document.elementFromPoint((a.l + a.r) / 2, (a.t + a.b) / 2)
   return {
+    backs: all.filter((b) => b.matches('[data-test=issues-detail-back]')).map((b) => Boolean(b.closest('.topic-head__bar'))),
     buttons: btns.length,
     rows: new Set(btns.map((b) => Math.round(box(b).t))).size,
     onScreen: [link, ...others].every((el) => box(el).l >= 0 && box(el).r <= innerWidth),
@@ -269,7 +272,8 @@ async function p2dPhone(browser, base, errors) {
     /* the words are the locale's own: only that they are there and name the issue */
     const named = Boolean(look && look.text === '' && look.icon === 'messages' && look.aria.includes(LONG_KEY) && look.title === look.aria)
     ok(`${w} P2d ${dir}: a 4-digit key: the icon is 44 px, on the screen, over nothing, and the bar keeps one row`, has && named && look.w === 44 && look.h === 44
-      && at?.dir === dir && at.buttons === 6 && at.rows === 1 && at.onScreen && !at.hits && at.clear && at.atStart && !at.xScroll && at.glyph === look.glyph, { look, at })
+      && at?.dir === dir && at.buttons === 5 && at.rows === 1 && at.onScreen && !at.hits && at.clear && at.atStart && !at.xScroll && at.glyph === look.glyph, { look, at })
+    ok(`${w} P2d ${dir}: one Back, in the title's bar`, at?.backs.length === 1 && at.backs[0], { backs: at?.backs })
     if (w === 390 && !lang) {
       await p.click('[data-test=issues-detail-back]')
       await p.waitForSelector('[data-test=issues-new]', { visible: true, timeout: 5000 })

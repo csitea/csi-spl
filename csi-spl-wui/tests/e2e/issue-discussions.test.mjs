@@ -20,7 +20,7 @@
 //     channel's split view (replaced, not a 404, not the full page), and the
 //     chips of 6 sit in that split pane, above the topic's title
 //   9 (SPL-7853, owner HUM-10 t1 8a5df2c8 msg 32558baa: "The issues bar should
-//     be collapsible") the chips start folded to one line "1 issue (<k> open)",
+//     be collapsible") the chips start folded to one line "<k> in progress of 1 issue",
 //     a button with aria-expanded=false and no chip; a click expands them, a
 //     second folds them back; the choice survives a reload, both ways
 // CONTROL: before SPL-1593 the issue view had no [data-test=issue-discussions]
@@ -174,8 +174,8 @@ try {
     const open1 = await foldTo(p, true)
     await p.click(FOLD).catch(() => {})
     const folded1 = await foldTo(p, false)
-    ok(`9a ${W}: the chips start folded to one line "1 issue (k open)", a click expands them, a second folds them`,
-      folded0?.expanded === 'false' && folded0.chips === 0 && /^1 issue \([01] open\)$/.test(folded0.text) &&
+    ok(`9a ${W}: the chips start folded to one line "k in progress of 1 issue", a click expands them, a second folds them`,
+      folded0?.expanded === 'false' && folded0.chips === 0 && /^[01] in progress of 1 issue$/.test(folded0.text) &&
       open1?.expanded === 'true' && open1.chips === 1 && folded1?.expanded === 'false' && folded1.chips === 0, { folded0, open1, folded1 })
     await p.click(FOLD).catch(() => {})
     await foldTo(p, true)

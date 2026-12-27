@@ -5,27 +5,42 @@
 //
 // In a real browser on the mock tenant, desktop (1440 px) and phone (360 px),
 // the discussion TOPIC that three archived issues link (done, diss, todo):
-//   1 the row shows, folded: "3 issues (0 open)"
+//   1 the row shows, folded: "0 in progress of 3 issues"
 //   2 unfolded, all three chips, each with the word "Archived", in the
 //     aria-label too; the row does not make the page scroll sideways
 //   3 a click on an archived chip opens that issue
 //   4 with 40 open issues beside them (more than the Issues tab's page of 30):
-//     "43 issues (40 open)", 43 chips, the archived three last
+//     "0 in progress of 43 issues", 43 chips, the archived three last
 //   5 a first read that fails, a second that works: the row shows, the
 //     discussion not opened again
 //   6 (desktop) every try fails: 5 reads, then none; "online" brings the row
 //   7 a discussion no issue links still shows no row
 //   8 no page errors
+// SPL-9725 (owner HUM-10, msg 821eda01): "even if there are 8 issues which are
+// archived and 1 which is work in progress ... what I want to see is how many
+// are work in progress out of the total, and then drill down into how many have
+// been done. Or have been archived":
+//   9 his example, one wip and 8 archived (one of them still wip): "1 in
+//     progress of 9 issues", one line high; opened, the groups In progress 1
+//     and Done 8, no group without an issue
+//  10 every status beside archived ones: the three groups in their order, each
+//     issue in its own, the counts add up to the line's
+//  11 one issue: "1 in progress of 1 issue"
+//  12 (phone) in the longest language and in Hebrew the line is one line, not
+//     cut, and inside the screen
 // CONTROL: before SPL-9716 the read left archived issues out, so 1-3 find no
 // row and 4 counts 40; a failed read was final, so 5 and 6 find no row.
 //
 // A read fails here by the mock hub's own parse of the query: the page's
 // URLSearchParams throws a 503 for "discussion=<TOPIC>" while __failReads > 0,
 // so the same case runs on a bundle from before the fix.
+// CONTROL of 9-12: before SPL-9725 the line read "9 issues (1 open)" and the
+// opened list had no groups.
 //
 // Run:
 //   BASE_URL=<generated bundle> node tests/e2e/topic-issue-row-archived.test.mjs   # what CI does
 //   SHOTS=<dir> also writes the row folded and unfolded, per width
+import { readFileSync, readdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { startServer } from './lib/server.mjs'
@@ -39,7 +54,13 @@ const ROW = '[data-test=topic-issue-chips]'
 const FOLD = '[data-test=topic-issue-chips-toggle]'
 const CHIP = '[data-test=topic-issue-chip]'
 const PANE = '[data-test=topic-section] [data-test=topic-heading]'
+const GROUP = '[data-test=topic-issue-group]'
 const DUE = [{ title: 'ended well', status: 'done' }, { title: 'dropped', status: 'diss' }, { title: 'put away undone', status: 'todo' }]
+const many = (n, status) => Array.from({ length: n }, (_, k) => ({ title: `${status} ${k}`, status }))
+/* his example: the first is in progress, the 8 after it are archived */
+const HIS = [...many(1, 'wip'), ...many(6, 'done'), ...many(1, 'wip'), ...many(1, 'todo')]
+/* every status, then two archived */
+const EVERY = ['done', 'todo', 'wip', 'diss', 'blocked', 'onhold', 'qas', 'eval', 'wip', 'todo'].map((status, k) => ({ title: `every ${k}`, status }))
 
 const results = []
 const ok = (name, pass, ev) => {
@@ -57,19 +78,19 @@ async function launch() {
   })
 }
 
-/* a page of its own storage: `seed` more open issues, the three DUE ones archived, the first `fail` reads refused */
-async function newPage(browser, W, { seed = 0, fail = 0 } = {}) {
+/* a page of its own storage: `seed` more open issues, then the `due` ones, archived from the `live`-th on; the first `fail` reads refused */
+async function newPage(browser, W, { seed = 0, fail = 0, due = DUE, live = 0 } = {}) {
   const ctx = await browser.createBrowserContext()
   const p = await ctx.newPage()
   await setPageViewport(p, { width: W, height: W > 820 ? 900 : 780 })
   const errors = []
   p.on('pageerror', (e) => errors.push(String(e && e.message)))
-  await p.evaluateOnNewDocument((due, seed, fail, topic) => {
+  await p.evaluateOnNewDocument((due, live, seed, fail, topic) => {
     try {
       localStorage.setItem('spool.mock.session', JSON.stringify({ hum: 'HUM-1', email: 'dev@example.com', name: 'FirstName LastName', t: 't1' }))
       localStorage.setItem('spool.mock.issues-seed', String(seed))
       localStorage.setItem('spool.mock.issues-due', JSON.stringify(due))
-      localStorage.setItem('spool.mock.issues-archived', JSON.stringify(due.map((_, k) => `SPL-${seed + 2 + k}`)))
+      localStorage.setItem('spool.mock.issues-archived', JSON.stringify(due.map((_, k) => `SPL-${seed + 2 + k}`).slice(live)))
     } catch { /* private mode */ }
     window.__failReads = fail
     window.__reads = 0
@@ -86,12 +107,12 @@ async function newPage(browser, W, { seed = 0, fail = 0 } = {}) {
         super(init)
       }
     }
-  }, DUE, seed, fail, TOPIC)
+  }, due, live, seed, fail, TOPIC)
   return { p, errors, close: () => ctx.close() }
 }
 
-const openTopic = async (p, base, id) => {
-  await p.goto(`${base}/t/${id}`, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+const openTopic = async (p, base, id, locale = '') => {
+  await p.goto(`${base}${locale}/t/${id}`, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
   await p.waitForSelector(PANE, { visible: true, timeout: NAV_TIMEOUT })
 }
 const rowText = (p, timeout = 10000) => p.waitForSelector(FOLD, { visible: true, timeout })
@@ -101,6 +122,22 @@ const chipsOf = async (p) => {
   await p.waitForSelector(CHIP, { visible: true, timeout: 5000 }).catch(() => {})
   return p.$$eval(CHIP, (cs) => cs.map((c) => ({ key: c.dataset.key, text: c.textContent.replace(/\s+/g, ' ').trim(), aria: c.getAttribute('aria-label') })))
 }
+/* the opened row's groups: id, heading, the chips' keys */
+const groupsOf = (p) => p.$$eval(GROUP, (gs, chip) => gs.map((g) => ({
+  id: g.dataset.group,
+  head: g.querySelector('[data-test=topic-issue-group-head]').textContent.replace(/\s+/g, ' ').trim(),
+  seen: g.querySelector('[data-test=topic-issue-group-head]').getClientRects().length > 0,
+  keys: [...g.querySelectorAll(chip)].map((c) => c.dataset.key),
+})), CHIP)
+/* the folded line: lines of text, cut or not, inside the screen or not */
+const lineBox = (p) => p.$eval(FOLD, (b) => {
+  const span = b.querySelector('span:last-child')
+  const range = document.createRange()
+  range.selectNodeContents(span)
+  const r = b.getBoundingClientRect()
+  return { lines: new Set([...range.getClientRects()].map((c) => Math.round(c.top))).size, cut: span.scrollWidth > span.clientWidth, inside: r.left >= 0 && r.right <= innerWidth }
+}).catch(() => null)
+const fits = (b) => b?.lines === 1 && !b.cut && b.inside
 async function shot(p, name) {
   if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/${name}.png` })
 }
@@ -109,7 +146,7 @@ async function archivedRow(browser, base, W) {
   const { p, errors, close } = await newPage(browser, W)
   await openTopic(p, base, TOPIC)
   const line = await rowText(p)
-  ok(`1 ${W}: a discussion whose issues are all archived shows its row, none open`, line === '3 issues (0 open)', line)
+  ok(`1 ${W}: a discussion whose issues are all archived shows its row, none in progress`, line === '0 in progress of 3 issues', line)
   await shot(p, `row-folded-${W}`)
   const chips = await chipsOf(p)
   const wide = await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
@@ -137,7 +174,7 @@ async function manyIssues(browser, base, W) {
   const chips = await chipsOf(p)
   const last = chips.slice(-3).map((c) => c.key).sort()
   ok(`4 ${W}: 40 open and 3 archived issues: all 43 counted and drawn, the archived ones last`,
-    line === '43 issues (40 open)' && chips.length === 43 && last.join() === 'SPL-42,SPL-43,SPL-44' && chips.slice(0, 40).every((c) => !/Archived/.test(c.text)),
+    line === '0 in progress of 43 issues' && chips.length === 43 && last.join() === 'SPL-42,SPL-43,SPL-44' && chips.slice(0, 40).every((c) => !/Archived/.test(c.text)),
     { line, n: chips.length, last })
   await close()
 }
@@ -146,7 +183,7 @@ async function failedReads(browser, base, W) {
   const one = await newPage(browser, W, { fail: 1 })
   await openTopic(one.p, base, TOPIC)
   const line = await rowText(one.p)
-  ok(`5 ${W}: the first read fails, the row still comes, the discussion not opened again`, line === '3 issues (0 open)',
+  ok(`5 ${W}: the first read fails, the row still comes, the discussion not opened again`, line === '0 in progress of 3 issues',
     { line, reads: await one.p.evaluate(() => window.__reads) })
   await one.close()
   if (W < 821) return
@@ -159,8 +196,66 @@ async function failedReads(browser, base, W) {
   const before = await all.p.$(ROW)
   await all.p.evaluate(() => window.dispatchEvent(new Event('online')))
   const back = await rowText(all.p)
-  ok(`6 ${W}: every try fails: 5 reads and no more, then "online" brings the row`, tries === 5 && before === null && back === '3 issues (0 open)', { tries, back })
+  ok(`6 ${W}: every try fails: 5 reads and no more, then "online" brings the row`, tries === 5 && before === null && back === '0 in progress of 3 issues', { tries, back })
   await all.close()
+}
+
+async function groups(browser, base, W) {
+  const his = await newPage(browser, W, { due: HIS, live: 1 })
+  await openTopic(his.p, base, TOPIC)
+  const line = await rowText(his.p)
+  const box = await lineBox(his.p)
+  await shot(his.p, `his-folded-${W}`)
+  const chips = await chipsOf(his.p)
+  const g = await groupsOf(his.p)
+  await shot(his.p, `his-unfolded-${W}`)
+  ok(`9 ${W}: 1 in progress and 8 archived: the line says so on one line, opened In progress 1 and Done 8`,
+    line === '1 in progress of 9 issues' && fits(box) && g.map((x) => x.head).join() === 'In progress 1,Done 8' && g.every((x) => x.seen) &&
+    g[0].keys.join() === 'SPL-2' && g[1].keys.length === 8 && chips.filter((c) => / Archived$/.test(c.text)).length === 8, { line, box, g })
+  ok(`8 ${W}: no page errors with groups`, his.errors.length === 0, his.errors)
+  await his.close()
+
+  const every = await newPage(browser, W, { due: EVERY, live: 8 })
+  await openTopic(every.p, base, TOPIC)
+  const all = await rowText(every.p)
+  await chipsOf(every.p)
+  const e = await groupsOf(every.p)
+  await shot(every.p, `every-unfolded-${W}`)
+  /* the hub's order inside a group is not this row's: compare the sets */
+  const sets = e.map((x) => `${x.head}: ${[...x.keys].sort((a, b) => a.length - b.length || a.localeCompare(b)).join(' ')}`)
+  ok(`10 ${W}: every status in its group, the groups in their order, the counts add up`, all === '1 in progress of 10 issues' &&
+    sets.join('; ') === 'In progress 1: SPL-4; Not finished 5: SPL-3 SPL-6 SPL-7 SPL-8 SPL-9; Done 4: SPL-2 SPL-5 SPL-10 SPL-11', { all, sets })
+  await every.close()
+
+  const one = await newPage(browser, W, { due: many(1, 'wip'), live: 1 })
+  await openTopic(one.p, base, TOPIC)
+  const single = await rowText(one.p)
+  ok(`11 ${W}: one issue: the singular`, single === '1 in progress of 1 issue', single)
+  await one.close()
+}
+
+/* the locale whose folded line is the longest, by its own file */
+function longestLocale() {
+  const dir = new URL('../../i18n/locales/', import.meta.url)
+  return readdirSync(dir).map((f) => ({ id: f.replace('.json', ''), n: JSON.parse(readFileSync(new URL(f, dir), 'utf8')).topic.issue_chips_fold.split(' | ')[1].length }))
+    .sort((a, b) => b.n - a.n)[0].id
+}
+async function languages(browser, base, W) {
+  /* FIT_LOCALES="bg el ..." measures those instead */
+  for (const l of process.env.FIT_LOCALES?.split(' ') ?? [longestLocale(), 'he']) {
+    const { p, close } = await newPage(browser, W, { due: many(10, 'wip'), live: 10, seed: 30 })
+    await openTopic(p, base, TOPIC, l === 'en' ? '' : `/${l}`)
+    const line = await rowText(p)
+    const box = await lineBox(p)
+    const dir = await p.evaluate(() => document.documentElement.dir || 'ltr')
+    await chipsOf(p)
+    const heads = (await groupsOf(p)).map((g) => g.head)
+    const wide = await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+    await shot(p, `lang-${l}-${W}`)
+    ok(`12 ${W} ${l}: the line is one line, whole and on the screen`, line.includes('10') && line.includes('40') && fits(box) && heads.length === 2 && wide <= 0 &&
+      dir === (l === 'he' ? 'rtl' : 'ltr'), { line, box, dir, heads, wide })
+    await close()
+  }
 }
 
 const server = await startServer()
@@ -171,6 +266,8 @@ try {
     await archivedRow(browser, server.base, W)
     await manyIssues(browser, server.base, W)
     await failedReads(browser, server.base, W)
+    await groups(browser, server.base, W)
+    if (W < 821) await languages(browser, server.base, W)
   }
 } finally {
   await browser.close()

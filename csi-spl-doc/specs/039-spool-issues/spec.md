@@ -754,7 +754,7 @@ Owner HUM-10, t1 327bbab9, 2026-12-02:
   `csi-spl-wui/tests/unit/issues-archived-filter.test.mjs`,
   `tests/e2e/issues-views.test.mjs`.
 
-## A discussion's issues row (SPL-9716)
+## A discussion's issues row (SPL-9716, SPL-9725)
 
 Owner HUM-10, t1 96cccb6b, 2026-12-27 (msg ef2cbff5):
 
@@ -762,18 +762,38 @@ Owner HUM-10, t1 96cccb6b, 2026-12-27 (msg ef2cbff5):
 > having done issues , must not have an empty issues list in the issues slider
 > - they all should be there .
 
-The row above an open discussion, "<n> issues (<k> open)" (look and place:
-[spec 153](../153-monitoring-lanes-tab/spec.md) section 3.5):
+And on the same day, on what the row says (msg 821eda01, SPL-9725):
+
+> So even if there are 8 issues which are archived and 1 which is work in
+> progress, it should show "archive" and "done". From the point of view of this
+> interface, it is kind of the same thing, only from the point of view of this
+> interface. Because when I want to check a discussion, what I want to see is
+> how many are work in progress out of the total, and then drill down into how
+> many have been done. Or have been archived
+
+The row above an open discussion, "<k> in progress of <n> issues" (look and
+place: [spec 153](../153-monitoring-lanes-tab/spec.md) section 3.5):
 
 - **Every linked issue is there**: open, done, diss and archived. The row reads
   `GET /v1/view/issues?discussion=<task_id>&include_archived=1` with no
   `limit`, so one answer holds them all, never a page. Deleted issues are never
   listed. A discussion no issue links shows no row.
-- **Archived chips come last**, each with the word **Archived**
+- **Archived chips come last** in Done, each with the word **Archived**
   (`issues.archived_badge`) in the chip, its `aria-label` and its hover text;
   the dashed border is only an addition. A click opens the archived issue.
-- **The count** `n` is all of them. An archived issue never counts as open,
-  whatever its status.
+- **The counts**: `n` is all of them, archived ones too; `k` is those with
+  status `wip` that are not archived. One `wip` and 8 archived read
+  "1 in progress of 9 issues"; three archived ones "0 in progress of 3 issues".
+- **Opened, three groups**, each with its heading and count, in this order. An
+  empty group is not drawn, and the three counts always add up to `n`:
+
+  | group | holds |
+  |---|---|
+  | In progress | `wip` |
+  | Not finished | `eval`, `todo`, `blocked`, `onhold`, `qas` and any status not named in this table |
+  | Done | `done`, `diss` and every archived issue, whatever its status |
+
+- The folded line is one line at every width and in every language.
 - **A failed read is tried again** after 1, 2, 4 and 8 s, then once each time
   the connection returns or the page becomes visible. It never empties a row
   the same discussion already shows, and an answer for a discussion no longer
@@ -781,7 +801,7 @@ The row above an open discussion, "<n> issues (<k> open)" (look and place:
 - The hub's list without `include_archived` answers as before, and the mock hub
   follows the same filter (`utils/issues.mjs`).
 - Code: `csi-spl-wui/src/components/TopicIssueChips.vue`,
-  `utils/issue-chips-fold.mjs` (`chipsOf`, `chipsSummary`),
+  `utils/issue-chips-fold.mjs` (`chipsOf`, `chipGroups`, `chipsSummary`),
   `utils/issue-chips-read.mjs` (`chipsReader`). Tests:
   `tests/unit/issue-chips-fold.test.mjs`, `tests/unit/issue-chips-read.test.mjs`,
   `tests/e2e/topic-issue-row-archived.test.mjs`.

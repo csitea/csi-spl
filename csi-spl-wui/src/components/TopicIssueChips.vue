@@ -6,15 +6,20 @@
      so the page's initial chunk does not grow.
      SPL-7853 (owner HUM-10, t1 8a5df2c8 msg 32558baa): "The issues bar should
      be collapsible. It just takes too much screen area." The row starts folded
-     to one line, "<n> issues (<k> open)", a button with aria-expanded; a click
-     shows the chips, another folds them. The choice is kept on this device per
-     signed-in person (utils/issue-chips-fold.mjs). Which issues and their
-     order do not change.
+     to one line, a button with aria-expanded; a click shows the chips, another
+     folds them. The choice is kept on this device per signed-in person
+     (utils/issue-chips-fold.mjs).
      SPL-9716 (owner HUM-10, t1 96cccb6b msg ef2cbff5): "A long discussion with
      having done issues , must not have an empty issues list in the issues
      slider - they all should be there ." The read asks for the archived issues
      too: their chips come last, each with the word "Archived". A failed read is
-     tried again (utils/issue-chips-read.mjs). -->
+     tried again (utils/issue-chips-read.mjs).
+     SPL-9725 (owner HUM-10, t1 96cccb6b msg 821eda01): "what I want to see is
+     how many are work in progress out of the total, and then drill down into
+     how many have been done. Or have been archived". The line is "<k> in
+     progress of <n> issues"; opened, the chips stand in three groups, each
+     with its heading and count: In progress, Not finished, Done (done, diss
+     and every archived issue). An empty group is not drawn. -->
 <template>
   <nav
     v-if="topic.open && chips.length"
@@ -29,19 +34,24 @@
       :aria-expanded="open ? 'true' : 'false'"
       :aria-controls="open ? LIST_ID : undefined"
       @click="toggle"
-    ><UiIcon :name="open ? 'chevron-down' : 'chevron-right'" :size="14" /><span>{{ t('topic.issue_chips_fold', { n: summary.n, open: summary.open }, summary.n) }}</span></button>
+    ><UiIcon :name="open ? 'chevron-down' : 'chevron-right'" :size="14" /><span>{{ t('topic.issue_chips_fold', { n: summary.n, wip: summary.wip }, summary.n) }}</span></button>
     <div v-if="open" :id="LIST_ID" class="topic-issue-chips__list">
-      <NuxtLink
-        v-for="c in chips"
-        :key="c.key"
-        class="topic-issue-chip"
-        :class="{ 'is-archived': c.archived }"
-        data-test="topic-issue-chip"
-        :data-key="c.key"
-        :to="c.href"
-        :aria-label="t('topic.issue_chip_aria', { key: c.key, status: withArchived(c, c.status) })"
-        :title="withArchived(c, t(statusHintKey(c.status)))"
-      ><span class="topic-issue-chip__key">{{ c.key }}</span> <span class="topic-issue-chip__status">{{ c.status }}</span> <span v-if="c.archived" class="topic-issue-chip__archived" data-test="topic-issue-chip-archived">{{ t('issues.archived_badge') }}</span></NuxtLink>
+      <div v-for="g in groups" :key="g.id" class="topic-issue-group" role="group" data-test="topic-issue-group" :data-group="g.id" :aria-labelledby="`${LIST_ID}-${g.id}`">
+        <h3 :id="`${LIST_ID}-${g.id}`" class="topic-issue-group__head" data-test="topic-issue-group-head">{{ t(GROUP_LABEL[g.id]!) }} <span class="topic-issue-group__n">{{ g.chips.length }}</span></h3>
+        <div class="topic-issue-group__chips">
+          <NuxtLink
+            v-for="c in g.chips"
+            :key="c.key"
+            class="topic-issue-chip"
+            :class="{ 'is-archived': c.archived }"
+            data-test="topic-issue-chip"
+            :data-key="c.key"
+            :to="c.href"
+            :aria-label="t('topic.issue_chip_aria', { key: c.key, status: withArchived(c, c.status) })"
+            :title="withArchived(c, t(statusHintKey(c.status)))"
+          ><span class="topic-issue-chip__key">{{ c.key }}</span> <span class="topic-issue-chip__status">{{ c.status }}</span> <span v-if="c.archived" class="topic-issue-chip__archived" data-test="topic-issue-chip-archived">{{ t('issues.archived_badge') }}</span></NuxtLink>
+        </div>
+      </div>
     </div>
   </nav>
 </template>
@@ -53,7 +63,7 @@ import { useSpoolApi } from '~/composables/useSpoolApi'
 import { issueHref } from '~/utils/issue-key-links.mjs'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
 import { createMockIssues } from '~/utils/issues.mjs'
-import { chipsOf, chipsSummary, readChipsOpen, writeChipsOpen } from '~/utils/issue-chips-fold.mjs'
+import { chipGroups, chipsOf, chipsSummary, readChipsOpen, writeChipsOpen } from '~/utils/issue-chips-fold.mjs'
 import { chipsReader } from '~/utils/issue-chips-read.mjs'
 
 const props = defineProps<{ taskId: string }>()
@@ -74,6 +84,8 @@ const withArchived = (c: Chip, s: string) => (c.archived ? `${s}, ${t('issues.ar
 const statusHintKey = (s: string) => `issues.status_hint.${s}`
 const LIST_ID = 'topic-issue-chips-list'
 const summary = computed(() => chipsSummary(chips.value))
+const groups = computed(() => chipGroups(chips.value))
+const GROUP_LABEL: Record<string, string> = { wip: 'roadmap.state.in_progress', unfinished: 'topic.issue_chips_unfinished', done: 'roadmap.state.done' }
 
 /* who the choice belongs to, as the theme and locale preferences key it */
 const who = computed(() => String(session.claims?.hum || session.claims?.email || 'in'))
@@ -133,11 +145,34 @@ watch(() => props.taskId, (id) => { void reader.open(id) }, { immediate: true })
 .topic-issue-chips__toggle:hover {
   color: var(--color-fg);
 }
+/* one line at any width and in any language: without room it ends in an ellipsis */
+.topic-issue-chips__toggle {
+  max-width: 100%;
+  white-space: nowrap;
+}
+.topic-issue-chips__toggle > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .topic-issue-chips__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 2px;
+}
+.topic-issue-group__head {
+  margin: 0 0 4px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.topic-issue-group__n {
+  color: var(--color-muted);
+  font-weight: 400;
+}
+.topic-issue-group__chips {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding-bottom: 2px;
 }
 .topic-issue-chip {
   display: inline-flex;

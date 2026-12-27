@@ -27,8 +27,6 @@
 # The log carries counts and stores, never an object name: a doc's path is
 # customer content (section 3.5).
 
-SPL_WSGCS_STORES="050_files 050_tmp 051_edits 052_live 052_noncurrent 053_public 053_staging 053_latest"
-
 spl_workspace_gcs_inventory() { _spl_wsgcs_run inventory "$@"; }
 spl_workspace_gcs_purge() { _spl_wsgcs_run purge "$@"; }
 spl_workspace_gcs_recount() { _spl_wsgcs_run recount "$@"; }
@@ -222,10 +220,15 @@ _spl_wsgcs_prefixes() {
     "$3/pub.json" "$3/stg.json"
 }
 
+# _spl_wsgcs_stores: the keys of SPL_WSGCS_COUNT, in report order.
+_spl_wsgcs_stores() {
+  echo 050_files 050_tmp 051_edits 052_live 052_noncurrent 053_public 053_staging 053_latest
+}
+
 # _spl_wsgcs_report <label>: one line, counts only. Exit 3 when any is not 0.
 _spl_wsgcs_report() {
   local s line="" left=0
-  for s in $SPL_WSGCS_STORES; do
+  for s in $(_spl_wsgcs_stores); do
     line+=" $s=${SPL_WSGCS_COUNT[$s]:?}"
     left=$((left + SPL_WSGCS_COUNT[$s]))
   done
@@ -242,7 +245,7 @@ _spl_wsgcs_recount() {
   local s left=""
   _spl_wsgcs_collect "$@" || return 1
   _spl_wsgcs_report "re-count of $1" && return 0
-  for s in $SPL_WSGCS_STORES; do ((SPL_WSGCS_COUNT[$s] == 0)) || left+=" $s=${SPL_WSGCS_COUNT[$s]}"; done
+  for s in $(_spl_wsgcs_stores); do ((SPL_WSGCS_COUNT[$s] == 0)) || left+=" $s=${SPL_WSGCS_COUNT[$s]}"; done
   do_log "FATAL objects of $1 are left:$left"
   return 3
 }

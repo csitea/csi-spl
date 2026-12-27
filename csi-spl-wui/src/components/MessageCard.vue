@@ -2,7 +2,7 @@
   <article
     ref="rowEl"
     class="msg"
-    :class="{ selected, 'msg--ai': ai, 'msg--clickable': clickable, 'msg--movable': movable, 'msg--move-over': dropOver, 'msg--dragging': dragging, 'msg--swipe': swipeOn, 'msg--swiping': swipeDx !== 0, 'msg--swipe-armed': swipeArmed, 'msg--swipe-settle': swipeSettle, 'msg--selectable': topicSelect, 'msg--selecting': sel.selecting.value, 'msg--ticked': sel.ticked.value }"
+    :class="{ selected, 'msg--ai': ai, 'msg--clickable': clickable, 'msg--movable': movable, 'msg--move-over': dropOver, 'msg--dragging': dragging, 'msg--swipe': swipeOn, 'msg--swiping': swipeDx !== 0, 'msg--swipe-armed': swipeArmed, 'msg--swipe-settle': swipeSettle, 'msg--prio': prioBadge, 'msg--selectable': topicSelect, 'msg--selecting': sel.selecting.value, 'msg--ticked': sel.ticked.value }"
     :style="swipeDx !== 0 ? { '--swipe-dx': `${swipeDx}px`, '--swipe-w': `${Math.abs(swipeDx)}px` } : undefined"
     :data-swipe-archive="swipeArchive ? 'true' : undefined"
     :data-swipe-hide="swipeLeft === 'hide' ? 'true' : undefined"
@@ -95,6 +95,17 @@
         @pointerdown.stop
       >
     </label>
+    <!-- spec 150 B8b (SPL-9686): the discussion's priority, always, in the
+         checkbox's place; it gives way to the checkbox while that shows -->
+    <span v-if="prioBadge" class="msg-prio-at">
+      <span
+        class="msg-prio"
+        role="img"
+        data-testid="topic-priority-badge"
+        :data-priority="priority"
+        :aria-label="`${t('topic.priority.label')} ${t('topic.priority.badge', { n: priority })}`"
+      >{{ t('topic.priority.badge', { n: priority }) }}</span>
+    </span>
     <SpoolAvatar class="avatar" :id="author.id" :box="author.box" />
     <div class="msg-main">
       <!--
@@ -136,14 +147,6 @@
           <AgentBadge :id="recipient.id" :box="recipient.box || undefined" />
         </template>
         <KindBadge :kind="String(msg.kind)" :msg="msg" :readonly="mirrored" />
-        <!-- spec 150 B8: the topic's priority when it is not the default 3; B8a: always, in a list sorted by priority -->
-        <span
-          v-if="prioBadge"
-          class="msg-prio"
-          data-testid="topic-priority-badge"
-          :data-priority="priority"
-          :title="t('topic.priority.label')"
-        >{{ t('topic.priority.badge', { n: priority }) }}</span>
         <!-- spec 179 B6: the topic's agents are paused (who, when, why on hover) -->
         <LazyPausedBadge v-if="cardPaused" :task-id="String(msg.task_id || '')" :card="msg" />
         <!-- spec 189 D4 / C7: my own new topic, pinned at the list edge until I leave the channel -->
@@ -795,7 +798,7 @@ const unreadCount = computed(() => counts.value.unseen)
 const total = computed(() => counts.value.total)
 const edited = computed(() => isEdited(props.msg))
 /* spec 150 B8 (panel D11): a topic's opening card shows its priority as a
-   small badge, never the default 3. The client's last value for the topic
+   small badge. The client's last value for the topic
    (a list or topic read, a set, a live frame: topicPriorityOf, B7) first,
    else the hub's on the channel's topic totals (channel.priorityFor, B6). */
 const prioApi = useSpoolApi()
@@ -808,11 +811,12 @@ const priority = computed(() => {
   const id = String(props.msg.task_id || '')
   return id ? topicPriority(prioApi.topicPriorityOf(id) ?? prioChannel.priorityFor(id)) : TOPIC_PRIORITY_DEFAULT
 })
-/* SPL-9665 (owner, t1 8359ccff msg 5cbde351): a list sorted by priority shows every
-   opening card's label, the default 3 too, and no update time; Sending and the
-   awaited mark stay (they are no update time) */
+/* SPL-9665 (owner, t1 8359ccff msg 5cbde351): a list sorted by priority shows no
+   update time; Sending and the awaited mark stay (they are no update time).
+   B8b (SPL-9686, msg 5ee7ac63): the label is on every opening card, in every
+   sort, the default 3 too */
 const prioSorted = computed(() => props.listSort === 'priority' && props.msg.is_parent !== 0)
-const prioBadge = computed(() => props.msg.is_parent !== 0 && (prioSorted.value || priority.value !== TOPIC_PRIORITY_DEFAULT))
+const prioBadge = computed(() => props.msg.is_parent !== 0)
 /* spec 196 (row T5b): the tags of a middle-pane topic card, from the tag
    store (a /tag/ read, a write, a topic_tags frame); the channel pill on /tag/ only */
 /* SPL-9232 (spec 039): the derived opening of an #issues topic, "<KEY> <title>":
@@ -1035,22 +1039,24 @@ onMounted(() => {
    24 px (WCAG 2.2, 2.5.8): the box sits centred in a 24 px label
    (.msg-select-hit), which is what is placed, so "the box" in the rules
    above is that 24 px target; the card is at least 74 px tall. */
-.msg--selectable { position: relative; min-height: calc(8px + 36px + 4px + 24px + 2px); }
-.msg-select-hit {
+.msg--selectable,
+.msg--prio { position: relative; min-height: calc(8px + 36px + 4px + 24px + 2px); }
+/* spec 150 B8b (SPL-9686): the priority label's box is the checkbox's target,
+   so both have one centre; a wider label spills evenly over both sides */
+.msg-select-hit,
+.msg-prio-at {
   position: absolute;
   inset-block-start: max(50%, calc(8px + 36px + 4px + 12px));
   inset-inline-start: 12px;
   translate: 0 -50%;
-  z-index: 3;
   display: flex;
   align-items: center;
   justify-content: center;
   width: 24px;
   height: 24px;
-  cursor: pointer;
-  opacity: 0;
   pointer-events: none;
 }
+.msg-select-hit { z-index: 3; cursor: pointer; opacity: 0; }
 .msg-select-box {
   width: 16px;
   height: 16px;
@@ -1061,6 +1067,11 @@ onMounted(() => {
 .msg--selectable:hover .msg-select-hit,
 .msg--selectable:focus-within .msg-select-hit,
 .msg--selecting .msg-select-hit { opacity: 1; pointer-events: auto; }
+/* B8b: never both. Only a card that draws a checkbox swaps (a phone draws it
+   while selecting); opacity keeps the label for a screen reader */
+.msg--selectable:hover .msg-select-hit ~ .msg-prio-at,
+.msg--selectable:focus-within .msg-select-hit ~ .msg-prio-at,
+.msg--selecting .msg-select-hit ~ .msg-prio-at { opacity: 0; }
 .msg-select-box:focus-visible { opacity: 1; outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .msg--ticked { background: var(--color-selected); }
 /* t1 b921518d: the selected topic card has no left bracket bar. A 1px
@@ -1547,11 +1558,17 @@ onMounted(() => {
      not rendered while selecting). Not selecting, the card reads as before.
      W2: the card is then at least padding + avatar + gap + box + 2 px tall.
      SPL-6510: the 16 px box sits centred in that 32 px column, which stays
-     its tap target. */
+     its tap target.
+     Spec 150 B8b (SPL-9686): the priority label stands there before a
+     selection too, so its card has that column and height at all times and a
+     selection moves nothing. */
   .msg--selectable { min-height: 0; }
+  .msg--prio,
   .msg--selecting { min-height: calc(8px + 32px + 4px + 32px + 2px); }
+  .msg--prio .msg-main > :not(.msg-meta),
   .msg--selecting .msg-main > :not(.msg-meta) { grid-column: 2; }
-  .msg-select-hit {
+  .msg-select-hit,
+  .msg-prio-at {
     inset-block-start: max(50%, calc(8px + 32px + 4px + 16px));
     inset-inline-start: 4px;
     width: 32px;

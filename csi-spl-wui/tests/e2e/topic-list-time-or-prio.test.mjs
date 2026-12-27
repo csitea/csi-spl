@@ -5,11 +5,11 @@
 // are sorted by priority."). Real browser, mock tenant, phone 390 then desktop
 // 1440, a channel (#alerts) holding a priority 1 and a priority 3 discussion:
 //
-//   last      both cards show their update time; the P1 card its label, the
-//             P3 card none (spec 150 B8, unchanged)
+//   last      both cards show their update time and their label, the default
+//             P3 too (SPL-9686: the label is always there, B8b)
 //   priority  both cards show their label, P3 too, and no update time; the
 //             switch from Last update needs no reload (the same card node)
-//   back      Last update again: the times are back, the P3 label gone
+//   back      Last update again: the times are back, the labels stay
 //   open      the P3 discussion open under the priority sort: the messages of
 //             the open discussion keep their times (only the list changes)
 //
@@ -97,7 +97,7 @@ async function run(browser, width) {
     const last1 = await p.evaluate(card, P1)
     const last3 = await p.evaluate(card, P3)
     ok(`${tag}: last: both cards show their update time`, Boolean(last1?.time) && Boolean(last3?.time), { last1, last3 })
-    ok(`${tag}: last: the P1 card shows its label, the P3 card none`, last1?.prio === '1' && last3?.prio === '', { last1, last3 })
+    ok(`${tag}: last: both cards show their label`, last1?.prio === '1' && last3?.prio === '3', { last1, last3 })
 
     await p.evaluate((t) => { window.__card = [...document.querySelectorAll(`.feed-body article.msg[data-msg-id="${t}"]`)].find((e) => !e.closest('[data-test=topic-section]')) }, P3)
     await choose(p, 'priority')
@@ -111,7 +111,7 @@ async function run(browser, width) {
     await choose(p, 'last')
     const back1 = await p.evaluate(card, P1)
     const back3 = await p.evaluate(card, P3)
-    ok(`${tag}: back to last: the times are back, the P3 label gone`, Boolean(back1?.time) && Boolean(back3?.time) && back1?.prio === '1' && back3?.prio === '', { back1, back3 })
+    ok(`${tag}: back to last: the times are back, the labels stay`, Boolean(back1?.time) && Boolean(back3?.time) && back1?.prio === '1' && back3?.prio === '3', { back1, back3 })
 
     /* the open discussion keeps its times under the priority sort */
     await choose(p, 'priority')

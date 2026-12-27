@@ -81,8 +81,11 @@ const pointOf = (p, sel, part) => p.evaluate((sel, part) => {
   let node = walker.nextNode()
   while (node && !node.textContent.trim()) node = walker.nextNode()
   /* the SECOND word: the first starts under the card's 12 px move handle */
-  const word = /\S+\s+(\S+)/.exec(node.textContent)
-  const at = word.index + word[0].length - word[1].length
+  /* 'text' = the LAST word, on the second line: Chrome moves a touch within
+     about 24 px of a button onto it, and the kind icon is that near the first
+     line's middle, wherever the text starts (SPL-9686) */
+  const word = (part === 'text' ? /^[\s\S]*\s(\S+)\s*$/ : /\S+\s+(\S+)/).exec(node.textContent)
+  const at = node.textContent.indexOf(word[1], word.index + word[0].trimEnd().length - word[1].length)
   const range = document.createRange()
   range.setStart(node, at)
   range.setEnd(node, at + 4)

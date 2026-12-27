@@ -115,8 +115,9 @@ Two additions the same evening (relayed by CLE-001):
   zombie list of section 7, the channel loop's open topics, a count) took it as open:
   287 csitea heads read open where the WUI listed 63 (c-033's numbers). Now
   `card_archived` = the card probe OR `archived_rows > 0`; the lobby, whose archived
-  rows are archived lobby cards, is listed by the hub whatever its flags
-  (`store/view_topics_head.go` `headArchived`). 0376 rebuilds every head whose flag
+  rows are archived lobby cards, is listed by the hub whatever its flags, unless the
+  row whose msg_id is the lobby's own task id is archived (the card rule every list
+  has, SPL-9715; `store/view_topics_head.go` `headArchived`). 0376 rebuilds every head whose flag
   differs. Test: `TestTopicHeadOpenCountIsListed` (the heads not `card_archived` are
   the listed topics).
 - **Restored** by **Unarchive** (the card menu in the Archive view, or the row button),

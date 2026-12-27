@@ -89,7 +89,7 @@ states each one in plain SQL, and the walk equals it on every case (step 1).
 | `Agent` (+box), `Viewer` | some line under the message filters (**no door**) is from or to that id (on that box) | today's probes on `messages`, per walked head; `dm=true` + `Viewer` is answered from DM part ends (exact: below) |
 | `Roots`, `Parent` filter | the first line under the message filters (**no door**) has no parent / that parent | today's probes, per walked head; `parent=` keeps its `messages_parent` restriction |
 | `NoIssues` | no `issues` row for the topic | unchanged probe |
-| archived | hidden if the card (`msg_id = task_id`, in any topic) is archived, or any row of the topic is archived and the topic is not the lobby; **no expiry check** | head `card_archived`, `archived_rows` |
+| archived | hidden if the card (`msg_id = task_id`, in any topic) is archived, or any row of the topic is archived and the topic is not the lobby; **no expiry check** | head `card_archived`, `archived_rows`; the lobby: its card row, by primary key (5.2) |
 | `TaskIDs` (since=) | each listed topic on its own index range | unchanged in phase 1 (Q5) |
 
 **A part is all visible or all hidden** to a reader (agy-1 F6). Every line
@@ -272,7 +272,7 @@ Each event's head effect, and the case that proves it. E-ids are those of
 | move a line / a topic | `MoveMessage`, `MoveTopic` | rebuild old and new | E07..E09 |
 | merge / unmerge a topic (with a child) | `MergeTopic`, `UnmergeTopic` | rebuild both (A's head deleted when empty) | E10, E11, E38 |
 | promote / demote | `PromoteMessage`, `DemoteTopic` | rebuild both | E12, E12b |
-| archive / unarchive a card, a reply, the lobby | `SetArchived` (+ `archiveMirrorsTx`) | rebuild the row's topic and the topic `task_id = msg_id` | E13..E15, E35, E35b |
+| archive / unarchive a card, a reply, the lobby | `SetArchived` (+ `archiveMirrorsTx`) | rebuild the row's topic and the topic `task_id = msg_id` | E13..E15, E15b, E15c, E35, E35b |
 | archive a card that has left its topic | same | the card rule alone hides | E31 |
 | move an archived reply | `MoveMessage` | rebuild both | E39 |
 | edit a mirrored line | `applyEditTx` per copy | none | E36 |
@@ -353,9 +353,14 @@ same `TopicRow` columns.
   E28 pins it.
 - **Filters on the walked head:**
   - `valid_until > now` (a due head goes to 5.3);
-  - not archived: `NOT card_archived AND (archived_rows = 0 OR task_id::text
-    = lobby)`. The channel walk probes the topic row by PK for this
-    (claude-2 F10);
+  - not archived: `NOT card_archived AND archived_rows = 0`. The channel walk
+    probes the topic row by PK for this (claude-2 F10). The lobby is the one
+    exception: since rdb 0376 `card_archived` is also true when any row of
+    the topic is archived, which never hides the lobby. So the lobby is
+    listed unless the row `msg_id = task_id` itself is archived, read from
+    `messages` by PK for that one head (SPL-9715). From SPL-7775 until then
+    the head read kept the lobby whatever its card said, and the walk hid it:
+    E15b;
   - the door as an `EXISTS` over parts (section 2);
   - `Agent`, `Viewer`, `Roots`, `Parent`, `NoIssues` as today's per-topic
     probes;

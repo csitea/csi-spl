@@ -357,6 +357,13 @@ func headCases() []headCase {
 			expect: func(f *headFix, r map[string]TopicRow) string { return absent(f, r, "A") }},
 		{id: "E15", what: "archive a reply in the lobby", apply: func(f *headFix) { archive(f, "lobby1", true) },
 			expect: func(f *headFix, r map[string]TopicRow) string { return countIs(f, r, "lobby", 2) }},
+		{id: "E15b", what: "archive the lobby's own card (msg_id = task_id, SPL-9715)", apply: func(f *headFix) { archive(f, "lobby0", true) },
+			expect: func(f *headFix, r map[string]TopicRow) string { return absent(f, r, "lobby") }},
+		{id: "E15c", what: "unarchive the lobby's own card, a lobby reply still archived", apply: func(f *headFix) {
+			archive(f, "lobby1", true)
+			archive(f, "lobby0", true)
+			archive(f, "lobby0", false)
+		}, expect: func(f *headFix, r map[string]TopicRow) string { return countIs(f, r, "lobby", 2) }},
 		{id: "E16", what: "delete a line", apply: func(f *headFix) { f.must("delete", f.pg.DeleteMessage(ctx, f.tn, f.msg["a2"])) },
 			expect: func(f *headFix, r map[string]TopicRow) string { return countIs(f, r, "A", 2) }},
 		{id: "E17", what: "merge two lines", apply: func(f *headFix) {

@@ -16,6 +16,7 @@
 //
 // Run:
 //   BASE_URL=<generated bundle> pnpm run test:e2e blog-tables
+import { readdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { markdownToHtml } from '../../src/utils/markdown.mjs'
@@ -118,9 +119,9 @@ function checkPhone(label, m) {
 
 async function everyLanguage(p, index) {
   let scrolled = 0
-  for (const lang of Object.keys(index.locales)) {
-    const id = await postWithTable(index, lang)
-    if (!id) { ok(`${lang}: the build has a post with a table and section titles`, false); continue }
+  for (const lang of languages(index)) {
+    const id = await postToOpen(index, lang)
+    if (!id) { ok(`${lang}: the build has a post with a section title`, false, (index.locales[lang] ?? []).map((e) => e.id)); continue }
     await openPost(p, lang, id)
     for (const width of PHONES) {
       await p.setViewport({ width, height: 844 })
@@ -140,17 +141,33 @@ async function everyLanguage(p, index) {
   ok('the 5-column table was wider than the phone in some language', scrolled > 0, scrolled)
 }
 
-/** A post of `lang` whose copy holds a table and a section title. */
-async function postWithTable(index, lang) {
-  for (const e of index.locales[lang]) {
+/** The app's languages, with or without a post in this build, and the blog's own (de) once it has one. */
+function languages(index) {
+  const app = readdirSync(new URL('../../i18n/locales/', import.meta.url)).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5))
+  return [...new Set([...app, ...Object.keys(index.locales)])].sort()
+}
+
+/**
+ * A post of `lang` with a section title (openPost waits for one), one with a
+ * table of its own first. A build may hold none with a table: in CI's shallow
+ * clone every post counts on one day and the cap leaves most out; the tables
+ * openPost adds are then the ones measured. '' when no post has a title.
+ */
+async function postToOpen(index, lang) {
+  let titled = ''
+  for (const e of index.locales[lang] ?? []) {
     const html = await fetch(`${server.base}/blog-md/${lang}/${e.id}.html`).then((r) => (r.ok ? r.text() : ''), () => '')
-    if (/<table[\s>]/.test(html) && /<h[234][\s>]/.test(html)) return e.id
+    if (!/<h[234][\s>]/.test(html)) continue
+    if (/<table[\s>]/.test(html)) return e.id
+    titled ||= e.id
   }
-  return ''
+  return titled
 }
 
 async function everyTheme(p, index) {
-  await openPost(p, 'en', await postWithTable(index, 'en'))
+  const id = await postToOpen(index, 'en')
+  if (!id) { ok('themes: the build has an en post with a section title', false); return }
+  await openPost(p, 'en', id)
   await p.setViewport({ width: 390, height: 844 })
   for (const theme of THEME_IDS) {
     await p.evaluate((t) => { document.documentElement.dataset.theme = t }, theme)

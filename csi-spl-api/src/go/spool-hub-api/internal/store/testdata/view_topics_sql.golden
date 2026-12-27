@@ -1,14 +1,12 @@
 ## plain
 WITH RECURSIVE w (task_id, received_at, n) AS (
 			(SELECT l.task_id, l.received_at, 1 FROM messages l WHERE l.tenant_id = $1 AND l.expires_at > $2 AND l.loop_id IS NULL AND (SELECT x.msg_id = l.msg_id FROM messages x WHERE x.tenant_id = $1 AND x.expires_at > $2 AND x.loop_id IS NULL AND x.task_id = l.task_id
-			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $3))) ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1)
+			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $3 LIMIT 1) IS NULL ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1)
 			UNION ALL
 			SELECT s.task_id, s.received_at, w.n + 1 FROM w CROSS JOIN LATERAL (
 				SELECT l.task_id, l.received_at FROM messages l
 				WHERE l.tenant_id = $1 AND l.expires_at > $2 AND l.loop_id IS NULL AND (SELECT x.msg_id = l.msg_id FROM messages x WHERE x.tenant_id = $1 AND x.expires_at > $2 AND x.loop_id IS NULL AND x.task_id = l.task_id
-			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $3))) AND l.received_at <= w.received_at
+			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $3 LIMIT 1) IS NULL AND l.received_at <= w.received_at
 					AND (l.received_at, l.task_id::text) < (w.received_at, w.task_id::text) ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1
 			) s
 			WHERE w.n < $4
@@ -41,14 +39,12 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 ## channel
 WITH RECURSIVE w (task_id, received_at, n) AS (
 			(SELECT l.task_id, l.received_at, 1 FROM messages l WHERE l.tenant_id = $1 AND l.expires_at > $2 AND l.loop_id IS NULL AND l.channel = $3 AND (SELECT x.msg_id = l.msg_id FROM messages x WHERE x.tenant_id = $1 AND x.expires_at > $2 AND x.loop_id IS NULL AND x.channel = $4 AND x.task_id = l.task_id
-			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $5))) ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1)
+			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $5 LIMIT 1) IS NULL ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1)
 			UNION ALL
 			SELECT s.task_id, s.received_at, w.n + 1 FROM w CROSS JOIN LATERAL (
 				SELECT l.task_id, l.received_at FROM messages l
 				WHERE l.tenant_id = $1 AND l.expires_at > $2 AND l.loop_id IS NULL AND l.channel = $3 AND (SELECT x.msg_id = l.msg_id FROM messages x WHERE x.tenant_id = $1 AND x.expires_at > $2 AND x.loop_id IS NULL AND x.channel = $4 AND x.task_id = l.task_id
-			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $5))) AND l.received_at <= w.received_at
+			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $5 LIMIT 1) IS NULL AND l.received_at <= w.received_at
 					AND (l.received_at, l.task_id::text) < (w.received_at, w.task_id::text) ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1
 			) s
 			WHERE w.n < $6
@@ -81,14 +77,12 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 ## dm
 WITH RECURSIVE w (task_id, received_at, n) AS (
 			(SELECT l.task_id, l.received_at, 1 FROM messages l WHERE l.tenant_id = $1 AND l.expires_at > $2 AND l.loop_id IS NULL AND l.channel IS NULL AND (SELECT x.msg_id = l.msg_id FROM messages x WHERE x.tenant_id = $1 AND x.expires_at > $2 AND x.loop_id IS NULL AND x.channel IS NULL AND x.task_id = l.task_id
-			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $3))) ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1)
+			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $3 LIMIT 1) IS NULL ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1)
 			UNION ALL
 			SELECT s.task_id, s.received_at, w.n + 1 FROM w CROSS JOIN LATERAL (
 				SELECT l.task_id, l.received_at FROM messages l
 				WHERE l.tenant_id = $1 AND l.expires_at > $2 AND l.loop_id IS NULL AND l.channel IS NULL AND (SELECT x.msg_id = l.msg_id FROM messages x WHERE x.tenant_id = $1 AND x.expires_at > $2 AND x.loop_id IS NULL AND x.channel IS NULL AND x.task_id = l.task_id
-			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $3))) AND l.received_at <= w.received_at
+			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $3 LIMIT 1) IS NULL AND l.received_at <= w.received_at
 					AND (l.received_at, l.task_id::text) < (w.received_at, w.task_id::text) ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1
 			) s
 			WHERE w.n < $4
@@ -121,14 +115,12 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 ## before
 WITH RECURSIVE w (task_id, received_at, n) AS (
 			(SELECT l.task_id, l.received_at, 1 FROM messages l WHERE l.tenant_id = $1 AND l.expires_at > $2 AND l.loop_id IS NULL AND (SELECT x.msg_id = l.msg_id FROM messages x WHERE x.tenant_id = $1 AND x.expires_at > $2 AND x.loop_id IS NULL AND x.task_id = l.task_id
-			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND l.received_at <= $3 AND (l.received_at, l.task_id::text) < ($3, $4) AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $5))) ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1)
+			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND l.received_at <= $3 AND (l.received_at, l.task_id::text) < ($3, $4) AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $5 LIMIT 1) IS NULL ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1)
 			UNION ALL
 			SELECT s.task_id, s.received_at, w.n + 1 FROM w CROSS JOIN LATERAL (
 				SELECT l.task_id, l.received_at FROM messages l
 				WHERE l.tenant_id = $1 AND l.expires_at > $2 AND l.loop_id IS NULL AND (SELECT x.msg_id = l.msg_id FROM messages x WHERE x.tenant_id = $1 AND x.expires_at > $2 AND x.loop_id IS NULL AND x.task_id = l.task_id
-			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND l.received_at <= $3 AND (l.received_at, l.task_id::text) < ($3, $4) AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $5))) AND l.received_at <= w.received_at
+			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND l.received_at <= $3 AND (l.received_at, l.task_id::text) < ($3, $4) AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $5 LIMIT 1) IS NULL AND l.received_at <= w.received_at
 					AND (l.received_at, l.task_id::text) < (w.received_at, w.task_id::text) ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1
 			) s
 			WHERE w.n < $6
@@ -161,14 +153,12 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 ## agent
 WITH RECURSIVE w (task_id, received_at, n) AS (
 			(SELECT l.task_id, l.received_at, 1 FROM messages l WHERE l.tenant_id = $1 AND l.expires_at > $2 AND l.loop_id IS NULL AND (SELECT x.msg_id = l.msg_id FROM messages x WHERE x.tenant_id = $1 AND x.expires_at > $2 AND x.loop_id IS NULL AND x.task_id = l.task_id
-			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND (SELECT true FROM messages g WHERE g.tenant_id = $1 AND g.expires_at > $2 AND g.loop_id IS NULL AND g.task_id = l.task_id AND ((g.from_id = $3) OR (g.to_id = $3)) LIMIT 1) AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $4))) ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1)
+			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND (SELECT true FROM messages g WHERE g.tenant_id = $1 AND g.expires_at > $2 AND g.loop_id IS NULL AND g.task_id = l.task_id AND ((g.from_id = $3) OR (g.to_id = $3)) LIMIT 1) AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $4 LIMIT 1) IS NULL ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1)
 			UNION ALL
 			SELECT s.task_id, s.received_at, w.n + 1 FROM w CROSS JOIN LATERAL (
 				SELECT l.task_id, l.received_at FROM messages l
 				WHERE l.tenant_id = $1 AND l.expires_at > $2 AND l.loop_id IS NULL AND (SELECT x.msg_id = l.msg_id FROM messages x WHERE x.tenant_id = $1 AND x.expires_at > $2 AND x.loop_id IS NULL AND x.task_id = l.task_id
-			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND (SELECT true FROM messages g WHERE g.tenant_id = $1 AND g.expires_at > $2 AND g.loop_id IS NULL AND g.task_id = l.task_id AND ((g.from_id = $3) OR (g.to_id = $3)) LIMIT 1) AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $4))) AND l.received_at <= w.received_at
+			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND (SELECT true FROM messages g WHERE g.tenant_id = $1 AND g.expires_at > $2 AND g.loop_id IS NULL AND g.task_id = l.task_id AND ((g.from_id = $3) OR (g.to_id = $3)) LIMIT 1) AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $4 LIMIT 1) IS NULL AND l.received_at <= w.received_at
 					AND (l.received_at, l.task_id::text) < (w.received_at, w.task_id::text) ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1
 			) s
 			WHERE w.n < $5
@@ -201,14 +191,12 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 ## agent+box
 WITH RECURSIVE w (task_id, received_at, n) AS (
 			(SELECT l.task_id, l.received_at, 1 FROM messages l WHERE l.tenant_id = $1 AND l.expires_at > $2 AND l.loop_id IS NULL AND (SELECT x.msg_id = l.msg_id FROM messages x WHERE x.tenant_id = $1 AND x.expires_at > $2 AND x.loop_id IS NULL AND x.task_id = l.task_id
-			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND (SELECT true FROM messages g WHERE g.tenant_id = $1 AND g.expires_at > $2 AND g.loop_id IS NULL AND g.task_id = l.task_id AND ((g.from_id = $3 AND g.from_box = $4) OR (g.to_id = $3 AND g.to_box = $4)) LIMIT 1) AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $5))) ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1)
+			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND (SELECT true FROM messages g WHERE g.tenant_id = $1 AND g.expires_at > $2 AND g.loop_id IS NULL AND g.task_id = l.task_id AND ((g.from_id = $3 AND g.from_box = $4) OR (g.to_id = $3 AND g.to_box = $4)) LIMIT 1) AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $5 LIMIT 1) IS NULL ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1)
 			UNION ALL
 			SELECT s.task_id, s.received_at, w.n + 1 FROM w CROSS JOIN LATERAL (
 				SELECT l.task_id, l.received_at FROM messages l
 				WHERE l.tenant_id = $1 AND l.expires_at > $2 AND l.loop_id IS NULL AND (SELECT x.msg_id = l.msg_id FROM messages x WHERE x.tenant_id = $1 AND x.expires_at > $2 AND x.loop_id IS NULL AND x.task_id = l.task_id
-			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND (SELECT true FROM messages g WHERE g.tenant_id = $1 AND g.expires_at > $2 AND g.loop_id IS NULL AND g.task_id = l.task_id AND ((g.from_id = $3 AND g.from_box = $4) OR (g.to_id = $3 AND g.to_box = $4)) LIMIT 1) AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $5))) AND l.received_at <= w.received_at
+			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND (SELECT true FROM messages g WHERE g.tenant_id = $1 AND g.expires_at > $2 AND g.loop_id IS NULL AND g.task_id = l.task_id AND ((g.from_id = $3 AND g.from_box = $4) OR (g.to_id = $3 AND g.to_box = $4)) LIMIT 1) AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $5 LIMIT 1) IS NULL AND l.received_at <= w.received_at
 					AND (l.received_at, l.task_id::text) < (w.received_at, w.task_id::text) ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1
 			) s
 			WHERE w.n < $6
@@ -241,14 +229,12 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 ## viewer
 WITH RECURSIVE w (task_id, received_at, n) AS (
 			(SELECT l.task_id, l.received_at, 1 FROM messages l WHERE l.tenant_id = $1 AND l.expires_at > $2 AND l.loop_id IS NULL AND (SELECT x.msg_id = l.msg_id FROM messages x WHERE x.tenant_id = $1 AND x.expires_at > $2 AND x.loop_id IS NULL AND x.task_id = l.task_id
-			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND (SELECT true FROM messages v WHERE v.tenant_id = $1 AND v.expires_at > $2 AND v.loop_id IS NULL AND v.task_id = l.task_id AND (v.from_id = $3 OR v.to_id = $3) LIMIT 1) AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $4))) ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1)
+			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND (SELECT true FROM messages v WHERE v.tenant_id = $1 AND v.expires_at > $2 AND v.loop_id IS NULL AND v.task_id = l.task_id AND (v.from_id = $3 OR v.to_id = $3) LIMIT 1) AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $4 LIMIT 1) IS NULL ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1)
 			UNION ALL
 			SELECT s.task_id, s.received_at, w.n + 1 FROM w CROSS JOIN LATERAL (
 				SELECT l.task_id, l.received_at FROM messages l
 				WHERE l.tenant_id = $1 AND l.expires_at > $2 AND l.loop_id IS NULL AND (SELECT x.msg_id = l.msg_id FROM messages x WHERE x.tenant_id = $1 AND x.expires_at > $2 AND x.loop_id IS NULL AND x.task_id = l.task_id
-			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND (SELECT true FROM messages v WHERE v.tenant_id = $1 AND v.expires_at > $2 AND v.loop_id IS NULL AND v.task_id = l.task_id AND (v.from_id = $3 OR v.to_id = $3) LIMIT 1) AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $4))) AND l.received_at <= w.received_at
+			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND (SELECT true FROM messages v WHERE v.tenant_id = $1 AND v.expires_at > $2 AND v.loop_id IS NULL AND v.task_id = l.task_id AND (v.from_id = $3 OR v.to_id = $3) LIMIT 1) AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $4 LIMIT 1) IS NULL AND l.received_at <= w.received_at
 					AND (l.received_at, l.task_id::text) < (w.received_at, w.task_id::text) ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1
 			) s
 			WHERE w.n < $5
@@ -289,8 +275,7 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 		AND EXISTS (SELECT 1 FROM messages dp WHERE dp.tenant_id = d.tenant_id AND dp.task_id = d.task_id
 			AND dp.channel IS NULL
 			AND ((dp.from_id = da.a_id AND dp.from_box = da.a_box AND dp.to_id = da.b_id AND dp.to_box = da.b_box)
-				OR (dp.from_id = da.b_id AND dp.from_box = da.b_box AND dp.to_id = da.a_id AND dp.to_box = da.a_box)))))) LIMIT 1) AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $6))) ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1)
+				OR (dp.from_id = da.b_id AND dp.from_box = da.b_box AND dp.to_id = da.a_id AND dp.to_box = da.a_box)))))) LIMIT 1) AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $6 LIMIT 1) IS NULL ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1)
 			UNION ALL
 			SELECT s.task_id, s.received_at, w.n + 1 FROM w CROSS JOIN LATERAL (
 				SELECT l.task_id, l.received_at FROM messages l
@@ -303,8 +288,7 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 		AND EXISTS (SELECT 1 FROM messages dp WHERE dp.tenant_id = d.tenant_id AND dp.task_id = d.task_id
 			AND dp.channel IS NULL
 			AND ((dp.from_id = da.a_id AND dp.from_box = da.a_box AND dp.to_id = da.b_id AND dp.to_box = da.b_box)
-				OR (dp.from_id = da.b_id AND dp.from_box = da.b_box AND dp.to_id = da.a_id AND dp.to_box = da.a_box)))))) LIMIT 1) AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $6))) AND l.received_at <= w.received_at
+				OR (dp.from_id = da.b_id AND dp.from_box = da.b_box AND dp.to_id = da.a_id AND dp.to_box = da.a_box)))))) LIMIT 1) AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $6 LIMIT 1) IS NULL AND l.received_at <= w.received_at
 					AND (l.received_at, l.task_id::text) < (w.received_at, w.task_id::text) ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1
 			) s
 			WHERE w.n < $7
@@ -353,14 +337,12 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 ## roots
 WITH RECURSIVE w (task_id, received_at, n) AS (
 			(SELECT l.task_id, l.received_at, 1 FROM messages l WHERE l.tenant_id = $1 AND l.expires_at > $2 AND l.loop_id IS NULL AND (SELECT x.msg_id = l.msg_id FROM messages x WHERE x.tenant_id = $1 AND x.expires_at > $2 AND x.loop_id IS NULL AND x.task_id = l.task_id
-			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND (SELECT f.parent_task_id IS NULL FROM messages f WHERE f.tenant_id = $1 AND f.expires_at > $2 AND f.loop_id IS NULL AND f.task_id = l.task_id ORDER BY f.received_at, f.msg_id::text LIMIT 1) AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $3))) ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1)
+			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND (SELECT f.parent_task_id IS NULL FROM messages f WHERE f.tenant_id = $1 AND f.expires_at > $2 AND f.loop_id IS NULL AND f.task_id = l.task_id ORDER BY f.received_at, f.msg_id::text LIMIT 1) AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $3 LIMIT 1) IS NULL ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1)
 			UNION ALL
 			SELECT s.task_id, s.received_at, w.n + 1 FROM w CROSS JOIN LATERAL (
 				SELECT l.task_id, l.received_at FROM messages l
 				WHERE l.tenant_id = $1 AND l.expires_at > $2 AND l.loop_id IS NULL AND (SELECT x.msg_id = l.msg_id FROM messages x WHERE x.tenant_id = $1 AND x.expires_at > $2 AND x.loop_id IS NULL AND x.task_id = l.task_id
-			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND (SELECT f.parent_task_id IS NULL FROM messages f WHERE f.tenant_id = $1 AND f.expires_at > $2 AND f.loop_id IS NULL AND f.task_id = l.task_id ORDER BY f.received_at, f.msg_id::text LIMIT 1) AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $3))) AND l.received_at <= w.received_at
+			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND (SELECT f.parent_task_id IS NULL FROM messages f WHERE f.tenant_id = $1 AND f.expires_at > $2 AND f.loop_id IS NULL AND f.task_id = l.task_id ORDER BY f.received_at, f.msg_id::text LIMIT 1) AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $3 LIMIT 1) IS NULL AND l.received_at <= w.received_at
 					AND (l.received_at, l.task_id::text) < (w.received_at, w.task_id::text) ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1
 			) s
 			WHERE w.n < $4
@@ -393,14 +375,12 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 ## noissues
 WITH RECURSIVE w (task_id, received_at, n) AS (
 			(SELECT l.task_id, l.received_at, 1 FROM messages l WHERE l.tenant_id = $1 AND l.expires_at > $2 AND l.loop_id IS NULL AND (SELECT x.msg_id = l.msg_id FROM messages x WHERE x.tenant_id = $1 AND x.expires_at > $2 AND x.loop_id IS NULL AND x.task_id = l.task_id
-			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND (SELECT true FROM issues i WHERE i.tenant_id = $1 AND i.task_id = l.task_id LIMIT 1) IS NULL AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $3))) ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1)
+			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND (SELECT true FROM issues i WHERE i.tenant_id = $1 AND i.task_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $3 LIMIT 1) IS NULL ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1)
 			UNION ALL
 			SELECT s.task_id, s.received_at, w.n + 1 FROM w CROSS JOIN LATERAL (
 				SELECT l.task_id, l.received_at FROM messages l
 				WHERE l.tenant_id = $1 AND l.expires_at > $2 AND l.loop_id IS NULL AND (SELECT x.msg_id = l.msg_id FROM messages x WHERE x.tenant_id = $1 AND x.expires_at > $2 AND x.loop_id IS NULL AND x.task_id = l.task_id
-			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND (SELECT true FROM issues i WHERE i.tenant_id = $1 AND i.task_id = l.task_id LIMIT 1) IS NULL AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $3))) AND l.received_at <= w.received_at
+			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND (SELECT true FROM issues i WHERE i.tenant_id = $1 AND i.task_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $3 LIMIT 1) IS NULL AND l.received_at <= w.received_at
 					AND (l.received_at, l.task_id::text) < (w.received_at, w.task_id::text) ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1
 			) s
 			WHERE w.n < $4
@@ -433,14 +413,12 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 ## parent
 WITH RECURSIVE w (task_id, received_at, n) AS (
 			(SELECT l.task_id, l.received_at, 1 FROM messages l WHERE l.tenant_id = $1 AND l.expires_at > $2 AND l.loop_id IS NULL AND (SELECT x.msg_id = l.msg_id FROM messages x WHERE x.tenant_id = $1 AND x.expires_at > $2 AND x.loop_id IS NULL AND x.task_id = l.task_id
-			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND l.task_id IN (SELECT p.task_id FROM messages p WHERE p.tenant_id = $1 AND p.parent_task_id = $3::uuid) AND (SELECT f.parent_task_id IS NOT DISTINCT FROM $3::uuid FROM messages f WHERE f.tenant_id = $1 AND f.expires_at > $2 AND f.loop_id IS NULL AND f.task_id = l.task_id ORDER BY f.received_at, f.msg_id::text LIMIT 1) AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $4))) ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1)
+			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND l.task_id IN (SELECT p.task_id FROM messages p WHERE p.tenant_id = $1 AND p.parent_task_id = $3::uuid) AND (SELECT f.parent_task_id IS NOT DISTINCT FROM $3::uuid FROM messages f WHERE f.tenant_id = $1 AND f.expires_at > $2 AND f.loop_id IS NULL AND f.task_id = l.task_id ORDER BY f.received_at, f.msg_id::text LIMIT 1) AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $4 LIMIT 1) IS NULL ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1)
 			UNION ALL
 			SELECT s.task_id, s.received_at, w.n + 1 FROM w CROSS JOIN LATERAL (
 				SELECT l.task_id, l.received_at FROM messages l
 				WHERE l.tenant_id = $1 AND l.expires_at > $2 AND l.loop_id IS NULL AND (SELECT x.msg_id = l.msg_id FROM messages x WHERE x.tenant_id = $1 AND x.expires_at > $2 AND x.loop_id IS NULL AND x.task_id = l.task_id
-			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND l.task_id IN (SELECT p.task_id FROM messages p WHERE p.tenant_id = $1 AND p.parent_task_id = $3::uuid) AND (SELECT f.parent_task_id IS NOT DISTINCT FROM $3::uuid FROM messages f WHERE f.tenant_id = $1 AND f.expires_at > $2 AND f.loop_id IS NULL AND f.task_id = l.task_id ORDER BY f.received_at, f.msg_id::text LIMIT 1) AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $4))) AND l.received_at <= w.received_at
+			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND l.task_id IN (SELECT p.task_id FROM messages p WHERE p.tenant_id = $1 AND p.parent_task_id = $3::uuid) AND (SELECT f.parent_task_id IS NOT DISTINCT FROM $3::uuid FROM messages f WHERE f.tenant_id = $1 AND f.expires_at > $2 AND f.loop_id IS NULL AND f.task_id = l.task_id ORDER BY f.received_at, f.msg_id::text LIMIT 1) AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $4 LIMIT 1) IS NULL AND l.received_at <= w.received_at
 					AND (l.received_at, l.task_id::text) < (w.received_at, w.task_id::text) ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1
 			) s
 			WHERE w.n < $5
@@ -473,14 +451,12 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 ## lobby
 WITH RECURSIVE w (task_id, received_at, n) AS (
 			(SELECT l.task_id, l.received_at, 1 FROM messages l WHERE l.tenant_id = $1 AND l.expires_at > $2 AND l.loop_id IS NULL AND (SELECT x.msg_id = l.msg_id FROM messages x WHERE x.tenant_id = $1 AND x.expires_at > $2 AND x.loop_id IS NULL AND x.task_id = l.task_id
-			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $3))) ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1)
+			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $3 LIMIT 1) IS NULL ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1)
 			UNION ALL
 			SELECT s.task_id, s.received_at, w.n + 1 FROM w CROSS JOIN LATERAL (
 				SELECT l.task_id, l.received_at FROM messages l
 				WHERE l.tenant_id = $1 AND l.expires_at > $2 AND l.loop_id IS NULL AND (SELECT x.msg_id = l.msg_id FROM messages x WHERE x.tenant_id = $1 AND x.expires_at > $2 AND x.loop_id IS NULL AND x.task_id = l.task_id
-			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $3))) AND l.received_at <= w.received_at
+			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $3 LIMIT 1) IS NULL AND l.received_at <= w.received_at
 					AND (l.received_at, l.task_id::text) < (w.received_at, w.task_id::text) ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1
 			) s
 			WHERE w.n < $4
@@ -515,8 +491,7 @@ WITH w (task_id, received_at) AS (
 			SELECT l.task_id, l.received_at FROM unnest($6::uuid[]) AS t (id) CROSS JOIN LATERAL (
 				SELECT l.task_id, l.received_at FROM messages l
 				WHERE l.tenant_id = $1 AND l.expires_at > $2 AND l.loop_id IS NULL AND l.channel = $3 AND (SELECT x.msg_id = l.msg_id FROM messages x WHERE x.tenant_id = $1 AND x.expires_at > $2 AND x.loop_id IS NULL AND x.channel = $4 AND x.task_id = l.task_id
-			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $5))) AND l.task_id = t.id ORDER BY l.received_at DESC LIMIT 1
+			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $5 LIMIT 1) IS NULL AND l.task_id = t.id ORDER BY l.received_at DESC LIMIT 1
 			) l
 		)
 		SELECT w.task_id::text, f.channel, f.parent, f.first_at, w.received_at, a.n, a.kinds, a.parties, f.first_msg,
@@ -547,14 +522,12 @@ WITH w (task_id, received_at) AS (
 ## tags
 WITH RECURSIVE w (task_id, received_at, n) AS (
 			(SELECT l.task_id, l.received_at, 1 FROM messages l WHERE l.tenant_id = $1 AND l.expires_at > $2 AND l.loop_id IS NULL AND l.channel IS NOT NULL AND (SELECT x.msg_id = l.msg_id FROM messages x WHERE x.tenant_id = $1 AND x.expires_at > $2 AND x.loop_id IS NULL AND x.channel IS NOT NULL AND x.task_id = l.task_id
-			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND l.task_id IN (SELECT ttl.task_id FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id WHERE ttl.tenant_id = $1 AND ttl.kind = 'topic' AND tt.slug = ANY($3::text[]) GROUP BY ttl.task_id HAVING count(*) = $4) AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $5))) ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1)
+			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND l.task_id IN (SELECT ttl.task_id FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id WHERE ttl.tenant_id = $1 AND ttl.kind = 'topic' AND tt.slug = ANY($3::text[]) GROUP BY ttl.task_id HAVING count(*) = $4) AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $5 LIMIT 1) IS NULL ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1)
 			UNION ALL
 			SELECT s.task_id, s.received_at, w.n + 1 FROM w CROSS JOIN LATERAL (
 				SELECT l.task_id, l.received_at FROM messages l
 				WHERE l.tenant_id = $1 AND l.expires_at > $2 AND l.loop_id IS NULL AND l.channel IS NOT NULL AND (SELECT x.msg_id = l.msg_id FROM messages x WHERE x.tenant_id = $1 AND x.expires_at > $2 AND x.loop_id IS NULL AND x.channel IS NOT NULL AND x.task_id = l.task_id
-			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND l.task_id IN (SELECT ttl.task_id FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id WHERE ttl.tenant_id = $1 AND ttl.kind = 'topic' AND tt.slug = ANY($3::text[]) GROUP BY ttl.task_id HAVING count(*) = $4) AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $5))) AND l.received_at <= w.received_at
+			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND l.task_id IN (SELECT ttl.task_id FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id WHERE ttl.tenant_id = $1 AND ttl.kind = 'topic' AND tt.slug = ANY($3::text[]) GROUP BY ttl.task_id HAVING count(*) = $4) AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $5 LIMIT 1) IS NULL AND l.received_at <= w.received_at
 					AND (l.received_at, l.task_id::text) < (w.received_at, w.task_id::text) ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1
 			) s
 			WHERE w.n < $6
@@ -595,8 +568,7 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 		AND EXISTS (SELECT 1 FROM messages dp WHERE dp.tenant_id = d.tenant_id AND dp.task_id = d.task_id
 			AND dp.channel IS NULL
 			AND ((dp.from_id = da.a_id AND dp.from_box = da.a_box AND dp.to_id = da.b_id AND dp.to_box = da.b_box)
-				OR (dp.from_id = da.b_id AND dp.from_box = da.b_box AND dp.to_id = da.a_id AND dp.to_box = da.a_box)))))) LIMIT 1) AND l.task_id IN (SELECT ttl.task_id FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id WHERE ttl.tenant_id = $1 AND ttl.kind = 'topic' AND tt.slug = ANY($6::text[]) GROUP BY ttl.task_id HAVING count(*) = $7) AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $8))) ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1)
+				OR (dp.from_id = da.b_id AND dp.from_box = da.b_box AND dp.to_id = da.a_id AND dp.to_box = da.a_box)))))) LIMIT 1) AND l.task_id IN (SELECT ttl.task_id FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id WHERE ttl.tenant_id = $1 AND ttl.kind = 'topic' AND tt.slug = ANY($6::text[]) GROUP BY ttl.task_id HAVING count(*) = $7) AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $8 LIMIT 1) IS NULL ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1)
 			UNION ALL
 			SELECT s.task_id, s.received_at, w.n + 1 FROM w CROSS JOIN LATERAL (
 				SELECT l.task_id, l.received_at FROM messages l
@@ -609,8 +581,7 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 		AND EXISTS (SELECT 1 FROM messages dp WHERE dp.tenant_id = d.tenant_id AND dp.task_id = d.task_id
 			AND dp.channel IS NULL
 			AND ((dp.from_id = da.a_id AND dp.from_box = da.a_box AND dp.to_id = da.b_id AND dp.to_box = da.b_box)
-				OR (dp.from_id = da.b_id AND dp.from_box = da.b_box AND dp.to_id = da.a_id AND dp.to_box = da.a_box)))))) LIMIT 1) AND l.task_id IN (SELECT ttl.task_id FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id WHERE ttl.tenant_id = $1 AND ttl.kind = 'topic' AND tt.slug = ANY($6::text[]) GROUP BY ttl.task_id HAVING count(*) = $7) AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $8))) AND l.received_at <= w.received_at
+				OR (dp.from_id = da.b_id AND dp.from_box = da.b_box AND dp.to_id = da.a_id AND dp.to_box = da.a_box)))))) LIMIT 1) AND l.task_id IN (SELECT ttl.task_id FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id WHERE ttl.tenant_id = $1 AND ttl.kind = 'topic' AND tt.slug = ANY($6::text[]) GROUP BY ttl.task_id HAVING count(*) = $7) AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $8 LIMIT 1) IS NULL AND l.received_at <= w.received_at
 					AND (l.received_at, l.task_id::text) < (w.received_at, w.task_id::text) ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1
 			) s
 			WHERE w.n < $9
@@ -659,14 +630,12 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 ## tags+dm
 WITH RECURSIVE w (task_id, received_at, n) AS (
 			(SELECT l.task_id, l.received_at, 1 FROM messages l WHERE l.tenant_id = $1 AND l.expires_at > $2 AND l.loop_id IS NULL AND l.channel IS NULL AND l.channel IS NOT NULL AND (SELECT x.msg_id = l.msg_id FROM messages x WHERE x.tenant_id = $1 AND x.expires_at > $2 AND x.loop_id IS NULL AND x.channel IS NULL AND x.channel IS NOT NULL AND x.task_id = l.task_id
-			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND false AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $3))) ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1)
+			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND false AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $3 LIMIT 1) IS NULL ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1)
 			UNION ALL
 			SELECT s.task_id, s.received_at, w.n + 1 FROM w CROSS JOIN LATERAL (
 				SELECT l.task_id, l.received_at FROM messages l
 				WHERE l.tenant_id = $1 AND l.expires_at > $2 AND l.loop_id IS NULL AND l.channel IS NULL AND l.channel IS NOT NULL AND (SELECT x.msg_id = l.msg_id FROM messages x WHERE x.tenant_id = $1 AND x.expires_at > $2 AND x.loop_id IS NULL AND x.channel IS NULL AND x.channel IS NOT NULL AND x.task_id = l.task_id
-			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND false AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $3))) AND l.received_at <= w.received_at
+			ORDER BY x.received_at DESC, x.msg_id DESC LIMIT 1) AND false AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $3 LIMIT 1) IS NULL AND l.received_at <= w.received_at
 					AND (l.received_at, l.task_id::text) < (w.received_at, w.task_id::text) ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1
 			) s
 			WHERE w.n < $4
@@ -707,8 +676,7 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 		AND EXISTS (SELECT 1 FROM messages dp WHERE dp.tenant_id = d.tenant_id AND dp.task_id = d.task_id
 			AND dp.channel IS NULL
 			AND ((dp.from_id = da.a_id AND dp.from_box = da.a_box AND dp.to_id = da.b_id AND dp.to_box = da.b_box)
-				OR (dp.from_id = da.b_id AND dp.from_box = da.b_box AND dp.to_id = da.a_id AND dp.to_box = da.a_box)))))) LIMIT 1) AND (SELECT f.parent_task_id IS NULL FROM messages f WHERE f.tenant_id = $1 AND f.expires_at > $2 AND f.loop_id IS NULL AND f.channel = $16 AND f.channel IS NULL AND f.task_id = l.task_id ORDER BY f.received_at, f.msg_id::text LIMIT 1) AND (SELECT true FROM issues i WHERE i.tenant_id = $1 AND i.task_id = l.task_id LIMIT 1) IS NULL AND l.task_id IN (SELECT p.task_id FROM messages p WHERE p.tenant_id = $1 AND p.parent_task_id = $17::uuid) AND (SELECT f.parent_task_id IS NOT DISTINCT FROM $17::uuid FROM messages f WHERE f.tenant_id = $1 AND f.expires_at > $2 AND f.loop_id IS NULL AND f.channel = $18 AND f.channel IS NULL AND f.task_id = l.task_id ORDER BY f.received_at, f.msg_id::text LIMIT 1) AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $19))) ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1)
+				OR (dp.from_id = da.b_id AND dp.from_box = da.b_box AND dp.to_id = da.a_id AND dp.to_box = da.a_box)))))) LIMIT 1) AND (SELECT f.parent_task_id IS NULL FROM messages f WHERE f.tenant_id = $1 AND f.expires_at > $2 AND f.loop_id IS NULL AND f.channel = $16 AND f.channel IS NULL AND f.task_id = l.task_id ORDER BY f.received_at, f.msg_id::text LIMIT 1) AND (SELECT true FROM issues i WHERE i.tenant_id = $1 AND i.task_id = l.task_id LIMIT 1) IS NULL AND l.task_id IN (SELECT p.task_id FROM messages p WHERE p.tenant_id = $1 AND p.parent_task_id = $17::uuid) AND (SELECT f.parent_task_id IS NOT DISTINCT FROM $17::uuid FROM messages f WHERE f.tenant_id = $1 AND f.expires_at > $2 AND f.loop_id IS NULL AND f.channel = $18 AND f.channel IS NULL AND f.task_id = l.task_id ORDER BY f.received_at, f.msg_id::text LIMIT 1) AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $19 LIMIT 1) IS NULL ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1)
 			UNION ALL
 			SELECT s.task_id, s.received_at, w.n + 1 FROM w CROSS JOIN LATERAL (
 				SELECT l.task_id, l.received_at FROM messages l
@@ -721,8 +689,7 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 		AND EXISTS (SELECT 1 FROM messages dp WHERE dp.tenant_id = d.tenant_id AND dp.task_id = d.task_id
 			AND dp.channel IS NULL
 			AND ((dp.from_id = da.a_id AND dp.from_box = da.a_box AND dp.to_id = da.b_id AND dp.to_box = da.b_box)
-				OR (dp.from_id = da.b_id AND dp.from_box = da.b_box AND dp.to_id = da.a_id AND dp.to_box = da.a_box)))))) LIMIT 1) AND (SELECT f.parent_task_id IS NULL FROM messages f WHERE f.tenant_id = $1 AND f.expires_at > $2 AND f.loop_id IS NULL AND f.channel = $16 AND f.channel IS NULL AND f.task_id = l.task_id ORDER BY f.received_at, f.msg_id::text LIMIT 1) AND (SELECT true FROM issues i WHERE i.tenant_id = $1 AND i.task_id = l.task_id LIMIT 1) IS NULL AND l.task_id IN (SELECT p.task_id FROM messages p WHERE p.tenant_id = $1 AND p.parent_task_id = $17::uuid) AND (SELECT f.parent_task_id IS NOT DISTINCT FROM $17::uuid FROM messages f WHERE f.tenant_id = $1 AND f.expires_at > $2 AND f.loop_id IS NULL AND f.channel = $18 AND f.channel IS NULL AND f.task_id = l.task_id ORDER BY f.received_at, f.msg_id::text LIMIT 1) AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
-		AND (z.msg_id = l.task_id OR (z.task_id = l.task_id AND l.task_id::text <> $19))) AND l.received_at <= w.received_at
+				OR (dp.from_id = da.b_id AND dp.from_box = da.b_box AND dp.to_id = da.a_id AND dp.to_box = da.a_box)))))) LIMIT 1) AND (SELECT f.parent_task_id IS NULL FROM messages f WHERE f.tenant_id = $1 AND f.expires_at > $2 AND f.loop_id IS NULL AND f.channel = $16 AND f.channel IS NULL AND f.task_id = l.task_id ORDER BY f.received_at, f.msg_id::text LIMIT 1) AND (SELECT true FROM issues i WHERE i.tenant_id = $1 AND i.task_id = l.task_id LIMIT 1) IS NULL AND l.task_id IN (SELECT p.task_id FROM messages p WHERE p.tenant_id = $1 AND p.parent_task_id = $17::uuid) AND (SELECT f.parent_task_id IS NOT DISTINCT FROM $17::uuid FROM messages f WHERE f.tenant_id = $1 AND f.expires_at > $2 AND f.loop_id IS NULL AND f.channel = $18 AND f.channel IS NULL AND f.task_id = l.task_id ORDER BY f.received_at, f.msg_id::text LIMIT 1) AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.msg_id = l.task_id LIMIT 1) IS NULL AND (SELECT true FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL AND z.task_id = l.task_id AND l.task_id::text <> $19 LIMIT 1) IS NULL AND l.received_at <= w.received_at
 					AND (l.received_at, l.task_id::text) < (w.received_at, w.task_id::text) ORDER BY l.received_at DESC, l.task_id::text DESC LIMIT 1
 			) s
 			WHERE w.n < $20

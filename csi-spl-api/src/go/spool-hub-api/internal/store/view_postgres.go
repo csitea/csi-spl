@@ -233,7 +233,7 @@ func viewTopicsSQL(tenant string, q TopicQuery) (string, []any) {
 	b.tn, b.now = b.c.arg(tenant), b.c.arg(q.Now)
 	walk := b.walkLatest() + b.walkParties()
 	door, aggDoor := b.readerDoor()
-	walk += door + b.walkTree() + archivedTopicHideSQL("l", b.tn, b.c.arg(q.Lobby)) // specs/041
+	walk += door + b.walkTree() + b.walkArchived(b.c.arg(q.Lobby)) // specs/041
 	if len(q.TaskIDs) > 0 {
 		return b.listed(walk) + b.summary(aggDoor), b.c.args
 	}
@@ -337,6 +337,16 @@ func (b *topicsSQL) readerDoor() (walk, aggDoor string) {
 	aggDoor = " AND (m.channel = ANY(" + pub + "::text[]) OR m.channel = ANY(" + mine + "::text[]) OR " +
 		"(m.channel IS NULL AND (m.from_id = " + rd + " OR m.to_id = " + rd + ")) OR " + dmAgentDoorSQL("m", rd) + ")"
 	return walk, aggDoor
+}
+
+// walkArchived is archivedTopicHideSQL on l as two index probes. Its one OR
+// has no index range with bitmap scans off (pgScopeTenantNoJIT), so for every
+// topic Postgres read the tenant's whole messages_archived (SPL-9757: 421k of
+// a set priority band's 427k buffers, 5 400 archived cards).
+func (b *topicsSQL) walkArchived(lobby string) string {
+	z := " AND (SELECT true FROM messages z WHERE z.tenant_id = " + b.tn + " AND z.archived_at IS NOT NULL AND "
+	return z + "z.msg_id = l.task_id LIMIT 1) IS NULL" +
+		z + "z.task_id = l.task_id AND l.task_id::text <> " + lobby + " LIMIT 1) IS NULL"
 }
 
 // walkTree: roots only, no issue discussions (rdb 0047: a probe on the

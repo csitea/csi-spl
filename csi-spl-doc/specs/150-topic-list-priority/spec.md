@@ -532,7 +532,10 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
   (`TopicQuery.PriorityBand`, `hub/topics_sort.go`): a priority other than
   3 is the discussions of its `topic_priorities` rows, 3 is every other
   discussion, each read newest first on the existing walk or head read, so
-  the read rights and the archive rule are the list's own. Without `sort=`
+  the read rights and the archive rule are the list's own. The archive rule is
+  asked with two index probes a discussion (SPL-9757); as one `OR` it read
+  every archived message of the workspace for each discussion of the priority.
+  Without `sort=`
   (or with `sort=last`) the answer is byte for byte the one before. Measured
   on the test database (SPL-9668, see the commit): no new index.
   Messages and Created stay client sorts over the loaded pages: neither

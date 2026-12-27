@@ -60,6 +60,7 @@ _PPX_MAP=(
   "provision-052-entry-check.tst.sh csi-spl-orc/src/bash/run/spl-tenant-host-reconcile.func.sh csi-spl-orc/src/bash/run/tf-sweep-steps.func.sh csi-spl-orc/src/bash/run/spl-tenant-host-provision.func.sh csi-spl-orc/src/make/tf-tasks.func.mk"
   "gate10-fail-fast.tst.sh csi-spl-orc/src/bash/scripts/gate-fail-fast.sh"
   "ci-doc-only.tst.sh csi-spl-orc/src/bash/scripts/ci-doc-only.sh"
+  "ci-hub-suite-gocache.tst.sh csi-spl-orc/src/bash/scripts/ci-cache-save-cap.sh"
   "deploy-overlap-gate.tst.sh csi-spl-orc/src/bash/scripts/wui-catchup-target.sh csi-spl-orc/src/bash/scripts/hub-deploy-guard.sh"
   "golden-templates.tst.sh csi-spl-doc/doc/templates"
   "help-connect-agent.tst.sh csi-spl-doc/doc/help README.md"

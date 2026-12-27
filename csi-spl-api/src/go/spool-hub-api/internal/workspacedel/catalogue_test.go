@@ -43,6 +43,7 @@ type live struct {
 	tenant  map[string]bool // public tables with a tenant_id column
 	cols    map[string]bool // every column, as schema.table.column
 	named   []string        // text columns named after a tenant or a workspace, tenant_id aside
+	people  []string        // public text columns that hold a person's id or sign-in address
 	private []string        // the tables of the personal schema
 	fks     []fk
 }
@@ -86,6 +87,8 @@ func readLive(ctx context.Context, tx pgx.Tx) (live, error) {
 			l.tenant[table] = true
 		case r[3] == "true" && (strings.Contains(col, "tenant") || strings.Contains(col, "workspace")):
 			l.named = append(l.named, table+"."+col)
+		case r[0] == "public" && r[3] == "true" && (col == "human_id" || col == "subject"):
+			l.people = append(l.people, table+"."+col)
 		}
 	}
 	fks, err := queryRows(ctx, tx, `SELECT cn.nspname || '.' || c.relname,
@@ -168,7 +171,29 @@ func liveIssues(l live, cat []Entry) []string {
 			out = append(out, t+": does not cascade from humans, so deleting a person leaves its rows (D10)")
 		}
 	}
+	out = append(out, peopleIssues(l, refs, people)...)
 	sort.Strings(out)
+	return out
+}
+
+// peopleIssues: a hub-wide table with a person's rows is listed, unless they
+// cascade from humans or from a listed table (the mail tokens of a credential).
+func peopleIssues(l live, refs map[string]Entry, people map[string][]string) []string {
+	var out []string
+	listed := map[string]bool{"public.humans": true}
+	for _, e := range refs {
+		listed[tableOf(e)] = true
+	}
+	for _, c := range l.people {
+		t := c[:strings.LastIndex(c, ".")]
+		held := listed[t] || l.tenant[t] || people[t] != nil
+		for _, k := range l.fks {
+			held = held || (k.child == t && k.del == "c" && listed[k.parent])
+		}
+		if !held {
+			out = append(out, c+": names a person and does not cascade from humans, but"+classify)
+		}
+	}
 	return out
 }
 
@@ -438,6 +463,8 @@ func TestCatalogueGateRedControls(t *testing.T) {
 		{"cascade added", `ALTER TABLE lane_console ADD FOREIGN KEY (tenant_id) REFERENCES tenants ON DELETE CASCADE`,
 			"public.lane_console.tenant_id: classified delete-after but DELETE FROM tenants cascades into it", nil},
 		{"table dropped", `DROP TABLE lane_console`, "public.lane_console.tenant_id: in the catalogue but not in the schema", nil},
+		{"person's hub-wide table", `CREATE TABLE scratch_unmapped (human_id text)`,
+			"public.scratch_unmapped.human_id: names a person and does not cascade", scratch("human_id", Indirect, DeleteAfter)},
 		{"personal table", `CREATE TABLE personal.scratch (person_id text)`, "personal.scratch: does not cascade from humans", nil},
 	}
 	for _, c := range cases {

@@ -259,11 +259,28 @@ var wsDelAfter = []wsDelStep{
 	// days and purged_at is never before it.
 	{"private_workspace_invoices", `DELETE FROM private_workspace_invoices WHERE tenant_id = $1 AND paid_at IS NULL`},
 	{"payment_checkouts", `DELETE FROM payment_checkouts WHERE tenant_id = $1 AND status <> 'paid'`},
-	// D8 keeps the paid row, not the buyer: the email goes with the claim.
+	// D8 keeps the paid row, not the buyer (owner msg d4aa55c3): the email,
+	// language, org and app codes and root key go with the claim.
 	{"payment_checkouts", `UPDATE payment_checkouts SET sealed_root_key = NULL, claim_hash = NULL, mail_claim_hash = NULL,
-		email = NULL WHERE tenant_id = $1`},
+		email = NULL, buyer_locale = NULL, org = NULL, app = NULL, root_pubkey = NULL WHERE tenant_id = $1`},
 	{"workspace_cancellations", `DELETE FROM workspace_cancellations WHERE tenant_id = $1 AND NOT ` + wsPaid},
 	{"operator_audit", `DELETE FROM operator_audit WHERE tenant_id = $1`},
+}
+
+// wsDelPeople is D10; $1 = the solo accounts. The first two have no foreign key
+// to humans, and the credential is found through human_identities, so they go
+// before it. A credential is the account's by its password identity, or by a
+// verified address of it that no account that stays has: a sign-in with it
+// would have landed there (findHuman). The mail tokens cascade from it.
+var wsDelPeople = []wsDelStep{
+	{"password_credentials", `DELETE FROM password_credentials WHERE provider = 'password' AND subject IN (
+		SELECT i.subject FROM human_identities i WHERE i.human_id = ANY ($1) AND i.provider = 'password'
+		UNION ALL SELECT i.email FROM human_identities i WHERE i.human_id = ANY ($1) AND i.email_verified
+			AND NOT EXISTS (SELECT 1 FROM human_identities o WHERE o.human_id <> ALL ($1)
+				AND ((o.provider = 'password' AND o.subject = i.email) OR (o.email_verified AND o.email = i.email))))`},
+	{"hub_use_minutes", `DELETE FROM hub_use_minutes WHERE human_id = ANY ($1)`},
+	// and by cascade the personal realm and the sign-in rows
+	{"humans", `DELETE FROM humans WHERE human_id = ANY ($1)`},
 }
 
 // wsDelTombstone is D8's tombstone; $2 = now, $3, $4 = the actor.
@@ -517,13 +534,14 @@ func wsDelRows(ctx context.Context, tx pgx.Tx, tenant string, steps []wsDelStep)
 			return fmt.Errorf("store: workspace delete, %s: %w", step.name, err)
 		}
 	}
-	// D10: the account, and by cascade its personal realm and sign-in rows
-	tag, err := tx.Exec(ctx, `DELETE FROM humans WHERE human_id = ANY ($1)`, solo)
-	if err == nil && tag.RowsAffected() != int64(len(solo)) {
-		err = fmt.Errorf("%d of %d deleted", tag.RowsAffected(), len(solo))
-	}
-	if err != nil {
-		return fmt.Errorf("store: workspace delete, humans: %w", err)
+	for _, step := range wsDelPeople {
+		tag, err := tx.Exec(ctx, step.sql, solo)
+		if err == nil && step.name == "humans" && tag.RowsAffected() != int64(len(solo)) {
+			err = fmt.Errorf("%d of %d deleted", tag.RowsAffected(), len(solo))
+		}
+		if err != nil {
+			return fmt.Errorf("store: workspace delete, %s: %w", step.name, err)
+		}
 	}
 	return nil
 }

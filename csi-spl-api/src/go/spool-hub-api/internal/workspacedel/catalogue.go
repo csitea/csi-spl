@@ -154,7 +154,7 @@ var governanceTables = concat(
 	tenantTables(Governance, ByDecision,
 		"D8: the workspace's rows go, but for the counts-only 'delete_workspace' entry", "operator_audit"),
 	tenantTables(Governance, ByDecision,
-		"D8: completed checkouts stay when the workspace has paid billing, else all go", "payment_checkouts"),
+		"D8: completed checkouts stay when the workspace has paid billing, with no buyer value (email, language, org, app, keys), else all go", "payment_checkouts"),
 	tenantTables(Governance, ByDecision,
 		"D8: paid invoices stay for bookkeeping (rdb 0322), the others go", "private_workspace_invoices"),
 	tenantTables(Governance, ByDecision,
@@ -197,6 +197,11 @@ var indirectColumns = concat(
 		personal("profile", "primary_workspace_id", ClearBefore, "D10: the profile is its person's; only the reference goes"),
 		indirect("humans", "human_id", DeleteAfter,
 			"D10: the people whose only membership was this workspace, listed before the cascade; their personal.* rows cascade from here"),
+		indirect("password_credentials", "subject", DeleteAfter,
+			"D10: no foreign key; the logins of those people, found through human_identities before the humans row goes; the mail tokens cascade from here"),
+		indirect("hub_use_minutes", "human_id", DeleteAfter, "D10: no foreign key; the hub-wide use minutes of those people"),
+		indirect("native_login_failures", "subject", Keep,
+			"wrong password sign-ins by address, known or not; every new failure prunes the rows past the lockout window (rdb 0311)"),
 	},
 )
 

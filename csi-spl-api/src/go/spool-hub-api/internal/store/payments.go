@@ -67,7 +67,7 @@ type Checkout struct {
 	Currency      string
 	Status        string
 	Email         string
-	RootPubKey    ed25519.PublicKey
+	RootPubKey    ed25519.PublicKey // nil once the workspace is fully deleted (rdb 0431)
 	ClaimHash     []byte
 	MailClaimHash []byte    // nil until SetClaimLink
 	ClaimExpires  time.Time // zero = no expiry set yet

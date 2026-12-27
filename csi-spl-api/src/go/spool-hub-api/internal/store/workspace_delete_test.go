@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -412,9 +413,10 @@ func TestWorkspaceDeletePaidBilling(t *testing.T) {
 			if err := s.(Invoices).MarkInvoicePaid(ctx, p.a, month, invoiceNow); err != nil {
 				t.Fatal(err)
 			}
-			paid := p.seedPaidCheckout(t)
-			if c, err := s.(Payments).GetCheckout(ctx, paid); err != nil || c.Email == "" {
-				t.Fatalf("CONTROL: the paid checkout before the erase: %+v %v, want the buyer's email", c, err)
+			// the second buyer never named a language, nor org and app codes (rdb 0016: both or neither)
+			paid := []Checkout{p.seedCheckout(t, CheckoutPaid, "fi", "abc", "xyz"), p.seedCheckout(t, CheckoutPaid, "", "", "")}
+			if c := paid[0]; c.Email == "" || c.Locale == "" || c.Org == "" || c.App == "" || len(c.RootPubKey) != 32 || c.ClaimHash == nil {
+				t.Fatalf("CONTROL: the paid checkout before the erase: %+v, want every buyer value", c)
 			}
 			p.freeze(t)
 			p.erase(t)
@@ -425,20 +427,11 @@ func TestWorkspaceDeletePaidBilling(t *testing.T) {
 				t.Fatalf("verify: %+v %v, want verified_zero", v, err)
 			}
 			if v.Retained["private_workspace_invoices"] != 1 || v.Retained["workspace_cancellations"] != 1 ||
-				v.Retained["payment_checkouts"] != 1 {
-				t.Errorf("retained %v, want the paid invoice, the paid checkout and one tombstone", v.Retained)
+				v.Retained["payment_checkouts"] != 2 {
+				t.Errorf("retained %v, want the paid invoice, both paid checkouts and one tombstone", v.Retained)
 			}
-			// W1: D8 keeps the paid checkout, not the buyer's email
-			if c, err := s.(Payments).GetCheckout(ctx, paid); err != nil || c.Email != "" || c.ClaimHash != nil {
-				t.Errorf("the paid checkout after the erase: email %q claim %x %v, want kept with no email", c.Email, c.ClaimHash, err)
-			}
-			if pg, ok := s.(*Postgres); ok {
-				var null bool
-				if err := pg.asOperator(ctx, func(tx pgx.Tx) error {
-					return tx.QueryRow(ctx, `SELECT email IS NULL FROM payment_checkouts WHERE intent_id = $1`, paid).Scan(&null)
-				}); err != nil || !null {
-					t.Errorf("payment_checkouts.email after the erase: NULL=%v %v, want NULL", null, err)
-				}
+			for _, before := range paid {
+				p.checkBlankCheckout(t, before)
 			}
 			if _, err := s.(Invoices).Invoice(ctx, p.a, month); err != nil {
 				t.Errorf("the paid invoice: %v", err)
@@ -453,32 +446,79 @@ func TestWorkspaceDeletePaidBilling(t *testing.T) {
 	}
 }
 
-// seedPaidCheckout writes a paid checkout of A that carries a buyer's email
-// and a claim hash, straight into the store: HoldCheckout refuses a workspace
-// that exists already.
-func (p *wsdPair) seedPaidCheckout(t *testing.T) string {
+// checkBlankCheckout: of a kept paid checkout every buyer value is gone, every
+// other one is as it was, and the hub still reads the row.
+func (p *wsdPair) checkBlankCheckout(t *testing.T, before Checkout) {
 	t.Helper()
+	ctx, pay := context.Background(), p.s.(Payments)
+	want := before
+	want.Email, want.Locale, want.Org, want.App = "", "", "", ""
+	want.RootPubKey, want.ClaimHash, want.MailClaimHash = nil, nil, nil
+	if got, err := pay.GetCheckout(ctx, before.ID); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("the paid checkout after the erase: %v\n got %+v\nwant %+v", err, got, want)
+	}
+	if pg, ok := p.s.(*Postgres); ok {
+		var nulls int
+		if err := pg.asOperator(ctx, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT num_nulls(email, buyer_locale, org, app, root_pubkey, claim_hash, mail_claim_hash, sealed_root_key)
+				FROM payment_checkouts WHERE intent_id = $1`, before.ID).Scan(&nulls)
+		}); err != nil || nulls != 8 {
+			t.Errorf("the paid checkout after the erase: %d of the 8 buyer columns are NULL (%v)", nulls, err)
+		}
+	}
+	for kind, want := range map[string]string{PayEventPaid: PayOutcomeAlreadyPaid, PayEventRefund: PayOutcomeRefund} {
+		ev := PaymentEvent{Provider: "test", EventID: uid("ev-"), Kind: kind, CheckoutID: before.ID}
+		if got, err := pay.ApplyPayment(ctx, ev, p.now); err != nil || got != want {
+			t.Errorf("a late %s event on the blank checkout: %q %v, want %q", kind, got, err, want)
+		}
+	}
+	if _, err := pay.ClaimCheckout(ctx, before.ID, make([]byte, 32), p.now, pubkey()); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a claim of the blank checkout: %v, want ErrNotFound", err)
+	}
+}
+
+// seedCheckout writes a checkout of A with a buyer's email, claim hash and
+// root key straight into the store, since HoldCheckout refuses a workspace
+// that exists already, and answers it as the store reads it.
+func (p *wsdPair) seedCheckout(t *testing.T, status, locale, org, app string) Checkout {
+	t.Helper()
+	ctx := context.Background()
 	id, email, claim := uid("pi-wsd-"), uid("buyer-")+"@example.com", make([]byte, 32)
 	switch st := p.s.(type) {
 	case *Postgres:
-		if err := st.asOperator(context.Background(), func(tx pgx.Tx) error {
-			_, err := tx.Exec(context.Background(), `INSERT INTO payment_checkouts (intent_id, tenant_id, provider,
-				amount_cents, currency, status, root_pubkey, paid_at, email, claim_hash)
-				VALUES ($1, $2, 'test', 100, 'EUR', 'paid', $3, $4, $5, $6)`, id, p.a, []byte(pubkey()), p.now, email, claim)
-			return err
-		}); err != nil {
+		if _, err := st.asOperator2(ctx, `INSERT INTO payment_checkouts (intent_id, tenant_id, provider, amount_cents,
+			currency, status, root_pubkey, paid_at, email, claim_hash, buyer_locale, org, app)
+			VALUES ($1, $2, 'test', 100, 'EUR', $3, $4, $5, $6, $7, NULLIF($8, ''), NULLIF($9, ''), NULLIF($10, ''))`,
+			id, p.a, status, []byte(pubkey()), p.now, email, claim, locale, org, app); err != nil {
 			t.Fatal(err)
 		}
 	case *Memory:
 		st.mu.Lock()
 		st.pay.init()
-		st.pay.checkouts[id] = &Checkout{ID: id, TenantID: p.a, Provider: "test", AmountCents: 100, Currency: "EUR",
-			Status: CheckoutPaid, Email: email, RootPubKey: pubkey(), ClaimHash: claim, CreatedAt: p.now, PaidAt: p.now}
+		st.pay.checkouts[id] = &Checkout{ID: id, TenantID: p.a, Provider: "test", AmountCents: 100, Currency: "EUR", Status: status,
+			Email: email, RootPubKey: pubkey(), ClaimHash: claim, CreatedAt: p.now, PaidAt: p.now, Locale: locale, Org: org, App: app}
 		st.mu.Unlock()
-	default:
-		t.Fatalf("store %T", p.s)
 	}
-	return id
+	c, err := p.s.(Payments).GetCheckout(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// TestWorkspaceDeleteUnpaidCheckouts: a workspace that never paid keeps none.
+func TestWorkspaceDeleteUnpaidCheckouts(t *testing.T) {
+	for name, s := range drivers(t) {
+		t.Run(name, func(t *testing.T) {
+			p := newWsdPair(t, s)
+			c := p.seedCheckout(t, CheckoutCancelled, "fi", "abc", "xyz")
+			p.freeze(t)
+			d := p.erase(t)
+			if _, err := s.(Payments).GetCheckout(context.Background(), c.ID); !errors.Is(err, ErrNotFound) || d.After["payment_checkouts"] != 0 {
+				t.Errorf("the cancelled checkout: %v, %d left, want none", err, d.After["payment_checkouts"])
+			}
+		})
+	}
 }
 
 // TestWorkspaceDeletePreservesSibling is red control 1 (W5): workspace B and
@@ -599,6 +639,143 @@ func TestWorkspaceDeleteAccounts(t *testing.T) {
 				t.Errorf("suspended in A, nowhere else: %q %v, %d logins, want none of it", n, err, p.logins(t, gone))
 			}
 		})
+	}
+}
+
+// TestWorkspaceDeleteLoginAndUse: D10 on the rows no foreign key ties to
+// humans, password_credentials (rdb 0009) and hub_use_minutes (rdb 0289). They
+// go with a solo account; a member of two workspaces keeps both.
+func TestWorkspaceDeleteLoginAndUse(t *testing.T) {
+	ctx := context.Background()
+	for name, s := range drivers(t) {
+		t.Run(name, func(t *testing.T) {
+			p := newWsdPair(t, s)
+			use, day := s.(UseMinutes), p.now.Format("2006-01-02")
+			people := []string{p.solo, p.shared}
+			for _, hum := range people {
+				p.addPassword(t, hum)
+				if _, err := use.RecordUseMinute(ctx, p.a, hum, p.now); err != nil {
+					t.Fatal(err)
+				}
+			}
+			check := func(when string, solo int64) {
+				t.Helper()
+				hub, err := use.HubUseMinutesOf(ctx, people, day, day)
+				if err != nil || hub[p.solo] != solo || hub[p.shared] != 1 {
+					t.Errorf("%s: hub minutes %v %v, want %d of the solo account and 1 of the shared one", when, hub, err, solo)
+				}
+				if ws, err := use.WorkspaceUseMinutes(ctx, p.a, day, day); err != nil || ws[p.solo] != solo || ws[p.shared] != solo {
+					t.Errorf("%s: minutes in A %v %v, want %d of each account", when, ws, err, solo)
+				}
+				if a, b := p.passwords(t, p.solo), p.passwords(t, p.shared); a != solo || b != 1 {
+					t.Errorf("%s: %d password login(s) of the solo account, %d of the shared one, want %d and 1", when, a, b, solo)
+				}
+			}
+			check("CONTROL before the erase", 1)
+			p.freeze(t)
+			p.erase(t)
+			check("after the erase", 0)
+			p.hostRemoved(t)
+			p.erase(t)
+			check("after a second erase", 0)
+		})
+	}
+}
+
+// addPassword gives hum a password login, its subject made from the id.
+func (p *wsdPair) addPassword(t *testing.T, hum string) {
+	t.Helper()
+	subject := strings.ToLower(hum) + "-pw@example.com"
+	switch st := p.s.(type) {
+	case *Postgres:
+		wsdCredential(t, st, subject)
+		wsdIdentity(t, st, "password", subject, hum, subject, true)
+	case *Memory: // the store keeps no credentials, only the identity
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		st.hum.identities[[2]string{"password", subject}] = &memIdent{human: hum, email: subject, verified: true}
+	}
+}
+
+func (p *wsdPair) passwords(t *testing.T, hum string) (n int64) {
+	t.Helper()
+	subject := strings.ToLower(hum) + "-pw@example.com"
+	switch st := p.s.(type) {
+	case *Postgres:
+		n = wsdCredentials(t, st, subject)
+	case *Memory:
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		if st.hum.identities[[2]string{"password", subject}] != nil {
+			n = 1
+		}
+	}
+	return n
+}
+
+// wsdCredential writes one password credential with a reset token.
+func wsdCredential(t *testing.T, pg *Postgres, subject string) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := pg.pool.Exec(ctx, `INSERT INTO password_credentials (subject, password_hash) VALUES ($1, '$argon2id$fixture')`, subject); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pg.pool.Exec(ctx, `INSERT INTO password_reset_tokens (token_hash, provider, subject, expires_at)
+		VALUES (encode(sha256($1::text::bytea), 'hex'), 'password', $1, now())`, subject); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// wsdCredentials counts subject's credential, and fails on a token without one.
+func wsdCredentials(t *testing.T, pg *Postgres, subject string) (n int64) {
+	t.Helper()
+	var tokens int64
+	if err := pg.pool.QueryRow(context.Background(), `SELECT (SELECT count(*) FROM password_credentials WHERE subject = $1),
+		(SELECT count(*) FROM password_reset_tokens WHERE subject = $1)`, subject).Scan(&n, &tokens); err != nil {
+		t.Fatal(err)
+	}
+	if tokens != n {
+		t.Errorf("%d credential(s) with %d reset token(s), want the same", n, tokens)
+	}
+	return n
+}
+
+func wsdIdentity(t *testing.T, pg *Postgres, provider, subject, hum, email string, verified bool) {
+	t.Helper()
+	if _, err := pg.pool.Exec(context.Background(), `INSERT INTO human_identities (provider, subject, human_id, email, email_verified)
+		VALUES ($1, $2, $3, $4, $5)`, provider, subject, hum, email, verified); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestWorkspaceDeleteWhoseCredential: a credential goes when it is the solo
+// account's, by its password identity or a verified address of it nobody
+// else has; an address alone, unverified, takes nobody's login.
+func TestWorkspaceDeleteWhoseCredential(t *testing.T) {
+	pg := wsdPG(t)
+	p := newWsdPair(t, pg)
+	at := func(what string) string { return uid(what+"-") + "@example.com" }
+	verified, claimed, theirs, both := at("verified"), at("claimed"), at("theirs"), at("both")
+	for _, subject := range []string{verified, claimed, theirs, both} {
+		wsdCredential(t, pg, subject)
+		wsdIdentity(t, pg, "google", uid("sub-"), p.solo, subject, subject != claimed)
+	}
+	wsdIdentity(t, pg, "password", theirs, p.shared, theirs, true)
+	wsdIdentity(t, pg, "github", uid("sub-"), p.shared, both, true)
+	p.freeze(t)
+	p.erase(t)
+	for _, c := range []struct {
+		what, subject string
+		want          int64
+	}{
+		{"registered at the solo account's verified address, never used", verified, 0},
+		{"at an address the solo account only claims", claimed, 1},
+		{"the shared account's own", theirs, 1},
+		{"at a verified address of both accounts", both, 1},
+	} {
+		if n := wsdCredentials(t, pg, c.subject); n != c.want {
+			t.Errorf("the credential %s: %d left, want %d", c.what, n, c.want)
+		}
 	}
 }
 

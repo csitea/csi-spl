@@ -13,8 +13,8 @@ import (
 // unit tests and the hub's tests keep in a Memory: the maps memWsRows lists.
 // The one list serves the counts and the drop, so what is counted is what
 // goes. Drivers that keep their rows beside the store (auth replica, vendor
-// logins, calendar connections, marketing, file streams) are not in it: no
-// count names them. Postgres reads its tables from the catalogue.
+// logins, password credentials, calendar connections, marketing, file streams)
+// are not in it: no count names them. Postgres reads its tables from the catalogue.
 
 // memDeletions is each Memory's workspace_deletion_journal, oldest first,
 // guarded by the store's s.mu as memCancels is.
@@ -91,6 +91,7 @@ func (s *Memory) memWsRows(tenant string) []memWsRow {
 		memWsMap("lane_console", s.laneConsole, func(k laneConsoleKey, _ *LaneConsole) bool { return k.tenant == tenant }),
 		memWsMap("scheduled_tasks", s.tasksLocked(), func(_ string, t ScheduledTask) bool { return t.TenantID == tenant }),
 		memWs2("scheduled_task_runs", s.taskRunsLocked(), tenant),
+		memWs3("workspace_use_minutes", s.useLocked().ws, tenant),
 	}
 	return append(rows, s.memWsBilling(tenant)...)
 }
@@ -108,7 +109,8 @@ func (s *Memory) memWsBilling(tenant string) []memWsRow {
 		maps.DeleteFunc(s.pay.checkouts, func(_ string, c *Checkout) bool { return c.TenantID == tenant && c.Status != CheckoutPaid })
 		for _, c := range s.pay.checkouts {
 			if c.TenantID == tenant {
-				c.ClaimHash, c.MailClaimHash, c.Email = nil, nil, ""
+				c.ClaimHash, c.MailClaimHash, c.RootPubKey = nil, nil, nil
+				c.Email, c.Locale, c.Org, c.App = "", "", "", ""
 			}
 		}
 	}
@@ -331,13 +333,14 @@ func (s *Memory) memWsSolo(tenant string) []string {
 	return solo
 }
 
-// dropHuman is rdb's cascade from humans, for what Memory keeps of a person.
+// dropHuman is wsDelPeople on Memory: rdb's cascade from humans, and the use rows.
 func (s *Memory) dropHuman(hum string) {
 	delete(s.hum.humans, hum)
 	maps.DeleteFunc(s.hum.identities, func(_ [2]string, i *memIdent) bool { return i.human == hum })
 	maps.DeleteFunc(s.hum.pending, func(_ string, p memPending) bool { return p.human == hum })
 	maps.DeleteFunc(s.hum.links, func(k [2]string, _ string) bool { return k[0] == hum || k[1] == hum })
 	delete(s.revokedAt, hum)
+	maps.DeleteFunc(s.useLocked().hub, func(k [2]string, _ *memUseRow) bool { return k[0] == hum })
 	delete(s.realm.profiles, hum)
 	delete(s.realm.limits, hum)
 	delete(s.realm.receipts, hum)

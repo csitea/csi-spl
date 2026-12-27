@@ -277,6 +277,8 @@
 # generated mock bundle (local, 2026-12-27), until a refresh measures CI.
 # topic-issue-row-archived (spec 039, SPL-9716, SPL-9725) is new: 62 s, two runs side by side on a
 # generated mock bundle (n=2, 2026-12-27, on a box), until a refresh measures CI.
+# login-apex-workspace (SPL-9799) is new: 6 s, its one local runner line on a
+# generated mock bundle (n=1, 2026-12-28), until a refresh measures CI.
 tests/e2e/about-page.test.mjs 7
 tests/e2e/act-as.test.mjs 13
 tests/e2e/add-to-note.test.mjs 138
@@ -472,6 +474,7 @@ tests/e2e/link-preview.test.mjs 19
 tests/e2e/links-open-channel-view.test.mjs 91
 tests/e2e/live-feed-transition-gate.test.mjs 6
 tests/e2e/local-time.test.mjs 10
+tests/e2e/login-apex-workspace.test.mjs 6
 tests/e2e/login-bar-tenant.test.mjs 9
 tests/e2e/login-centred.test.mjs 30
 tests/e2e/login-demo-intro.test.mjs 16

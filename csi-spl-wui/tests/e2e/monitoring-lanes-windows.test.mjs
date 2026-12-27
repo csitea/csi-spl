@@ -9,6 +9,8 @@
 //   C227  c-502's empty discussion and issue cells read "No lane"; the role
 //         seat c-002 keeps "Role seat"; m-039, an ordinary lane with
 //         neither, keeps its dash
+//   C258  (SPL-9721) the two agents with no id read their plain names, one Live
+//         and one "No window", with no console button and no control
 //   C229  nothing scrolls the page sideways, no text is cut, no page error
 //   C238  the default address lists c-501 with the live lanes, State reads
 //         "Live, No window"; Live picked by hand, or ?state=live, drops it
@@ -92,6 +94,13 @@ async function run(browser, { tag, loc, vp }) {
   const both = (a, text) => cells[a].every((x) => x === text)
   ok(`C227 ${tag}: a window with no lane reads "${w.no_lane}" twice; a role seat and an ordinary lane keep theirs`,
     both('c-502', w.no_lane) && both('c-002', w.role_seat) && both('m-039', '—'), cells)
+
+  const noId = await p.$$eval('[data-test=lanes-row]:not([data-agent])', (els) => els.filter((e) => e.querySelector('[data-test=lanes-brief]') && !e.dataset.ask).map((e) => ({
+    name: e.querySelector('[data-test=lanes-brief]').innerText.trim(), box: e.querySelector('[data-test=lanes-box]').innerText.trim(),
+    state: e.querySelector('[data-test=lanes-state]').dataset.state, controls: e.querySelectorAll('button, select').length })))
+  ok(`C258 ${tag}: an agent with no id shows its plain name and machine, and nothing here ends it`,
+    JSON.stringify(noId.sort((a, b) => a.name.localeCompare(b.name))) === JSON.stringify([
+      { name: 'ad-hoc', box: 'box-a', state: 'live', controls: 0 }, { name: 'grok', box: 'box-a', state: 'no_window', controls: 0 }]), noId)
 
   const fit = await p.evaluate(() => ({ page: document.documentElement.scrollWidth - innerWidth,
     cut: [...document.querySelectorAll('[data-test=lanes-no-lane], [data-test=lanes-no-window] summary')]

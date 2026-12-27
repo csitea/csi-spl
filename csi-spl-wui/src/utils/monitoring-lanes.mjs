@@ -46,15 +46,16 @@ const prio = (v) => { const n = int(v); return n >= 1 && n <= 5 ? n : 0 }
 
 /**
  * The hub's answer as the page's view, in the hub's order. A row without an
- * agent id is dropped; an issue without a key is dropped. Every row keeps
+ * agent id is dropped (but a queued ask and a named agent with no id); an issue without a key is dropped. Every row keeps
  * the workspace it belongs to (spec 153 3.8: name, else id) and whether it
  * is a role seat (3.11).
  * @param {unknown} body
  */
 export function fleetLanesOf(body) {
   const b = body && typeof body === 'object' ? /** @type {Record<string, any>} */ (body) : {}
-  /* 3.31 (SPL-6817): a queued row has no agent yet; its ask id names it */
-  const named = (l) => str(l.agent_id) || (str(l.state) === 'queued' && str(l.ask_id))
+  /* 3.31 (SPL-6817): a queued row has no agent yet; its ask id names it.
+     3.41.4 (SPL-9721): an agent its box reports with no id has a plain name */
+  const named = (l) => str(l.agent_id) || (str(l.state) === 'queued' && str(l.ask_id)) || (l.no_lane_row === true && str(l.brief))
   const lanes = (Array.isArray(b.lanes) ? b.lanes : []).filter((l) => l && typeof l === 'object' && named(l)).map((l) => ({
     agentId: str(l.agent_id),
     workspace: str(l.workspace),
@@ -156,9 +157,10 @@ export function laneName(lane) {
   return lane.box ? lane.agentId + '@' + lane.box : lane.agentId
 }
 
-/** The id cell (3.8, SPL-8006): the agent, else a queued row's brief slug; '' = a dash. */
+/** The id cell (3.8, SPL-8006): the agent, else a queued row's brief slug or
+    the plain name of an agent with no id (3.41.4, SPL-9721); '' = a dash. */
 export function laneIdText(lane) {
-  return laneName(lane) || str(lane.brief)
+  return lane.agentId ? laneName(lane) : str(lane.brief) || laneName(lane)
 }
 
 /* ---- 3.31 (SPL-6817; owner HUM-10, t1 e3ea5f2a, msgs 8d7bc6e7, be086799,
@@ -172,8 +174,9 @@ const QUEUE_PRIO_LOCKS = Object.freeze(['no_discussion', 'other_workspace', 'not
 /** Where a queued row's prio comes from (store AskPrioOwn, AskPrioDiscussion, AskPrioDefault). */
 const QUEUE_PRIO_SOURCES = Object.freeze(['own', 'discussion', 'default'])
 
-/** A row's key in the table: a queued row's ask, a lane's id@box. */
+/** A row's key in the table: a queued row's ask, a lane's id@box, an id-less agent's name@box (3.41.4). */
 export function laneRowKey(lane) {
+  if (!lane.askId && !lane.agentId && lane.brief) return 'name:' + lane.brief + '@' + lane.box
   return lane.askId && !lane.agentId ? 'ask:' + lane.askId : lane.agentId + '@' + lane.box
 }
 
@@ -903,8 +906,9 @@ function mockLivePrioRows(ago, prios) {
 
 /**
  * 3.41 (SPL-9611): the windows mode's rows as the hub sends them: a lane
- * whose box reports no window for it, then two windows with no lane row, an
- * agent's and a role seat's (hub lanes_tmux.go, windowOnlyRow).
+ * whose box reports no window for it, two windows with no lane row, an
+ * agent's and a role seat's, then two agents with no id (hub lanes_tmux.go,
+ * windowOnlyRow, laneIdlessRows).
  * @param {(s: number) => string} ago
  */
 function mockWindowRows(ago) {
@@ -915,6 +919,9 @@ function mockWindowRows(ago) {
       issues: [{ key: 'SPL-9611', status: 'wip', priority: 1 }], priority: 1, priority_source: 'issue', updated_at: ago(7200), age_s: 7200 }),
     row({ agent_id: 'c-502', state: 'live', no_lane_row: true, prio_lock: 'no_discussion' }),
     row({ agent_id: 'c-002', state: 'live', no_lane_row: true, role_seat: true, priority: 1, priority_source: 'role', prio_lock: 'role_seat' }),
+    /* 3.41.4 (SPL-9721): two sessions with no agent id, a person's and one with no window */
+    row({ agent_id: '', brief: 'ad-hoc', state: 'live', no_lane_row: true, prio_lock: 'no_discussion' }),
+    row({ agent_id: '', brief: 'grok', vendor: 'grok', state: 'no_window', no_lane_row: true, prio_lock: 'no_discussion' }),
   ]
 }
 

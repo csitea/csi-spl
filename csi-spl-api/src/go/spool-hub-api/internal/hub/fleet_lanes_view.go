@@ -110,7 +110,8 @@ type fleetLaneViewJSON struct {
 	NoLaneRow bool `json:"no_lane_row,omitempty"`
 	// spec 153 3.8 (SPL-8006): a queued row's brief slug, the lane id it
 	// has before it has an agent; the operator route only (a box's name for
-	// its work, as the agent box: never on the workspace route, C40)
+	// its work, as the agent box: never on the workspace route, C40); and
+	// the plain name of a running agent with no id (3.41.4)
 	Brief string `json:"brief,omitempty"`
 	// what lanesInstancePrio reads, never sent: the lane's topic, its own
 	// key and the workspace whose issues that key numbers (its lane row's)
@@ -217,6 +218,7 @@ func (s *Server) fleetLanesView(ctx context.Context, tenant, fleet, reader strin
 	for _, l := range windows { // 3.41: a window with no lane row
 		out.Lanes = append(out.Lanes, windowOnlyRow(l, burn, tenant, names))
 	}
+	out.Lanes = append(out.Lanes, laneIdlessRows(out.Boxes, s.o.Now(), tenant, names)...) // 3.41.4
 	others, err := s.otherWorkspacesOwnLanes(ctx, tenant, fleet, burn, names)
 	if err != nil {
 		return out, err

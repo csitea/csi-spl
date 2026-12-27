@@ -245,6 +245,9 @@ ok "7. a failing send is tried LANE_END_TRIES times, then the holder is told onc
 fresh; lane c-907 SPL-17; ended c-907 diss x; run REPLY_RC=1 LANE_END_RETRY_MIN=10; run LANE_END_RETRY_MIN=10
 [[ "$(posts)" == 0 ]]; ok "7. the next try waits LANE_END_RETRY_MIN" $?
 
+fresh; lane c-907 SPL-17; ended c-907 diss x; for _ in 1 2 3; do run REPLY_RC=12 LANE_END_TRIES=2; done; night="$(posts)"; run
+[[ "$night" == 0 && "$(posts)" == 1 && "$(lines "$T/notes.log")" == 0 ]]; ok "7. the owner's quiet hours (exit 12) use up no try: the post goes after them" $?
+
 # --- the R7 findings ------------------------------------------------------------
 fresh; lane c-921 SPL-31; accepted c-921 "$S0..$S2"; run
 mkdir -p "$SP/.retired"; mv "$SP/c-921" "$SP/.retired/c-921.20261217T000000Z"; lane c-921 SPL-32; run; run

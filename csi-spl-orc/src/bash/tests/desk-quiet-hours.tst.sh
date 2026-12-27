@@ -20,6 +20,10 @@
 #      another person sent, @HUM-10 refused, a plain post sent, 07:31 sent
 #   7. SPOOL_TEST=1 with no SPL_QUIET_NOW: no check (no test hangs on the
 #      real hour); the cnf key is in all.env.yaml and both rendered json
+#   8. what the WUI draws (poll.mjs): an example form inside a longer fence
+#      sent, a real form after it refused, lone CR line ends refused
+#   9. a broken cnf: a form to another person sent, one to the owner refused
+#      at night (the rule's own hours) and sent by day; a zone never read as UTC
 # Red control: with the spl_desk_quiet_check calls cut out of the two action
 # files, every refusal case fails (the form is sent); outputs in the commit.
 #------------------------------------------------------------------------------
@@ -134,6 +138,25 @@ for e in dev prd; do
   v="$(jq -r '.env.owner.quiet_hours | [.human, .timezone, .start, .end] | join(" ")' "$APP_ROOT/csi-spl-cnf/csi-spl/$e.env.json")"
   if [[ "$v" == "HUM-10 Europe/Helsinki 23:30 07:30" ]]; then pass "7. cnf $e.env.json holds the window"; else fail "7. cnf $e.env.json: '$v'"; fi
 done
+
+# --- 8. the forms the WUI draws ----------------------------------------------------------
+EX=$'````text\n```poll\nWhich?\n(A) One\n(B) Two\n```\n````'
+reply 2026-12-27T21:31Z DESK_BODY="$EX"; sent "8. an example form inside a longer fence sent"
+reply 2026-12-27T21:31Z DESK_BODY="$EX"$'\n\n'"$P"; refused "8. a real form after a closed example refused" 23:31
+reply 2026-12-27T21:31Z DESK_BODY="${P//$'\n'/$'\r'}"; refused "8. a form with lone CR line ends refused" 23:31
+reply 2026-12-27T21:31Z DESK_BODY="${P//$'\n'/$'\r\n'}"; refused "8. a form with CRLF line ends refused" 23:31
+
+# --- 9. a broken cnf, a class of two words, a blank reason --------------------------------
+printf 'env: {owner: {quiet_hours: {timezone: Mars/Base, start: "25:00"}}}\n' >"$T/bad.yaml"
+for f in "$T/bad.yaml" "$T/absent.yaml"; do
+  reply 2026-12-27T21:31Z SPL_QUIET_CNF="$f" DESK_TO=HUM-7; sent "9. ${f##*/}: a form to another person sent"
+  reply 2026-12-27T21:31Z SPL_QUIET_CNF="$f"; refused "9. ${f##*/}: a form to the owner at night refused" 23:31
+  reply 2026-12-27T12:00Z SPL_QUIET_CNF="$f"; sent "9. ${f##*/}: a form to the owner by day sent"
+done
+reply 2026-12-27T21:31Z DESK_OWNER_GO_ONLY=1 DESK_OWNER_GO_CLASS='signin cloud' DESK_OWNER_GO_REASON='a sign-in only he can do'
+if (( rc == 1 )) && [[ ! -e "$T/sent" ]]; then pass "9. a class of two words refused"; else fail "9. two words (rc=$rc): $(cat "$T/o")"; fi
+reply 2026-12-27T21:31Z DESK_OWNER_GO_ONLY=1 DESK_OWNER_GO_CLASS=iam DESK_OWNER_GO_REASON='          '
+if (( rc == 1 )) && [[ ! -e "$T/sent" ]]; then pass "9. a reason of blanks refused"; else fail "9. blank reason (rc=$rc): $(cat "$T/o")"; fi
 
 echo "desk-quiet-hours: $fails failure(s)"
 ((fails == 0))

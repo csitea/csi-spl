@@ -23,7 +23,7 @@
 # @description The post goes to the newest person in the topic, else the first
 # @description HUM-<n> the brief names. A failed send is tried again, 10 min
 # @description apart, LANE_END_TRIES times; a topic where people talk to each
-# @description other (exit 9) is tried for LANE_END_WAIT_H hours. Every retry
+# @description other (exit 9) and the owner's quiet hours (exit 12) are waited out, up to LANE_END_WAIT_H hours. Every retry
 # @description first looks for its own poll in the topic, so a send whose answer
 # @description was lost is recorded, not repeated. A post given up or refused
 # @description for good (exit 6, 8, 10) sends the holder one note. No post, one
@@ -50,7 +50,7 @@
 # @param LANE_END_POST (optional) - 1 (default) or 0 (off)
 # @param LANE_END_TRIES (optional) - times a failing post or follow-up is tried, default 5
 # @param LANE_END_RETRY_MIN (optional) - minutes between two tries, default 10
-# @param LANE_END_WAIT_H (optional) - hours a post waits for a topic where people talk to each other, default 24
+# @param LANE_END_WAIT_H (optional) - hours a post waits for a topic where people talk to each other or for the owner's quiet hours to end, default 24
 # @param LANE_END_MAX_AGE_H (optional) - an end older than this many hours is never posted (a box that gets the lease back after days), default 72
 # @param LANE_END_SEND (optional) - the sender script, default spawn-agents/scripts/spool-send.sh (tests)
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
@@ -246,14 +246,14 @@ _spl_lane_end_send() {
 }
 
 # _spl_lane_end_failed LANE KEY REC TOPIC RC WHY: try again later, or give up
-# and tell the holder once. 9 (people talk to each other there) passes by
-# itself, so it waits by the clock; 6, 8 and 10 are refusals for good.
+# and tell the holder once. 9 (people talk to each other there) and 12 (the
+# owner's quiet hours, SPL-9687) pass by themselves, so they wait by the clock; 6, 8 and 10 are refusals for good.
 _spl_lane_end_failed() {
   local lane="$1" key="$2" rec="$3" topic="$4" rc="$5" why="$6" n="" act=refused since
   echo "$(( $(date +%s) + ${LANE_END_RETRY_MIN:-10} * 60 ))" >"$rec/next"
   case "$rc" in
     6|8|10) : ;;
-    9) since="$(date -d "$(cat "$rec/sending")" +%s)"
+    9|12) since="$(date -d "$(cat "$rec/sending")" +%s)"
        (( $(date +%s) - since < ${LANE_END_WAIT_H:-24} * 3600 )) && return 0
        act=gave-up ;;
     *) # a desk gate read the title or the reason as a claim: go without them

@@ -168,6 +168,18 @@ form "still has no answer". Each form to the owner therefore marks one option
 as recommended where we have one. What still waits for him: a sign-in only he
 can do, and the steps his own rules hold for his explicit go (cloud and IAM
 changes, `terraform apply`, spending, outgoing mail, a forced push to `master`).
+
+The desk holds the night rule in code (SPL-9687; owner, terminal,
+2026-12-26 21:40Z: "between 23:30 and 07:30 [...] do not ask me for forms ,
+but straight away take the recommended option - in this way not blocking the
+flow"). From 23:30 up to 07:30 the owner's time, `do_spl_desk_reply` and
+`do_spl_desk_post` refuse a `poll` form addressed to him (exit 12, nothing
+sent, one line that names the rule, the window and his time now): take the
+recommended option and post what was chosen. His time zone and the window are
+cnf `env.owner.quiet_hours` (`Europe/Helsinki`, `23:30`, `07:30`), never the
+box's clock zone. A form only he can answer (the steps above) passes with
+`DESK_OWNER_GO_ONLY=1`, `DESK_OWNER_GO_CLASS` and `DESK_OWNER_GO_REASON`:
+logged, and the post's first line tells him it was sent in his quiet hours.
 <!-- /fragment -->
 <!-- fragment spool-install/25-stay-in-your-lane -->
 > Generated from qto doc `01898f21-2562-4a5f-9907-086103c40eac`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.

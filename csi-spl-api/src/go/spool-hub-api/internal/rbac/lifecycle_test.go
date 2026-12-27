@@ -36,11 +36,13 @@ func frozenCells(t *testing.T) Cells {
 		for i := 0; i < len(letters); i++ {
 			c.set(a.ID, roleLetters[letters[i]], true)
 		}
+		// 025 §14: architect answers as developer today, visitor holds no cell.
+		c.set(a.ID, Architect, c.Get(a.ID, Developer))
 	}
 	return c
 }
 
-// countEqual is how many of the 312 cells two lists answer alike.
+// countEqual is how many of the 390 cells two lists answer alike.
 func countEqual(a, b Cells) int {
 	n := 0
 	for _, act := range Catalogue {
@@ -92,28 +94,29 @@ func TestCatalogueOrder(t *testing.T) {
 }
 
 // TestListDefaultIsToday (spec 152 3.6, R12, rbac half): the system grants
-// answer the frozen "today" table, 312 of 312, and its red control: one
+// answer the frozen "today" table, 390 of 390, and its red control: one
 // changed cell (developer, agents.start) turns exactly one cell red.
 func TestListDefaultIsToday(t *testing.T) {
 	frozen := frozenCells(t)
-	if n := countEqual(frozen, Today()); n != 312 {
-		t.Fatalf("today: %d of 312 equal: %v", n, Diff(frozen, Today()))
+	if n := countEqual(frozen, Today()); n != 390 {
+		t.Fatalf("today: %d of 390 equal: %v", n, Diff(frozen, Today()))
 	}
 	red := Today()
 	red.set(AgentsStart, Developer, false)
-	if n := countEqual(frozen, red); n != 311 {
-		t.Fatalf("red control: %d of 312 equal, want 311", n)
+	if n := countEqual(frozen, red); n != 389 {
+		t.Fatalf("red control: %d of 390 equal, want 389", n)
 	}
 	if d := Diff(frozen, red); !reflect.DeepEqual(d, []Cell{{AgentsStart, Developer}}) {
 		t.Errorf("red control diff: %v", d)
 	}
 }
 
-// TestPresetFills (spec 152 3.5): each preset fills all 39 x 8 cells, keeps
+// TestPresetFills (spec 152 3.5): each preset fills all 39 x 10 cells, keeps
 // the six locked cells true and the administer stage as today; agile is the
-// system grants and stores 0 rows, strict 68, corporate 43, move_fast 35.
+// system grants and stores 0 rows, strict 80, corporate 46, move_fast 39 (68,
+// 43 and 35 of the eight roles of spec 152, the rest the architect's).
 func TestPresetFills(t *testing.T) {
-	rows := map[string]int{PresetStrict: 68, PresetCorporate: 43, PresetAgile: 0, PresetMoveFast: 35}
+	rows := map[string]int{PresetStrict: 80, PresetCorporate: 46, PresetAgile: 0, PresetMoveFast: 39}
 	today := Today()
 	for _, id := range PresetIDs {
 		p, ok := Preset(id)
@@ -131,8 +134,8 @@ func TestPresetFills(t *testing.T) {
 				}
 			}
 		}
-		if filled != 312 || len(p) != 39 {
-			t.Errorf("%s fills %d cells in %d rows, want 312 in 39", id, filled, len(p))
+		if filled != 390 || len(p) != 39 {
+			t.Errorf("%s fills %d cells in %d rows, want 390 in 39", id, filled, len(p))
 		}
 		for _, c := range LockedCells() {
 			if !p.Get(c.Action, c.Role) {

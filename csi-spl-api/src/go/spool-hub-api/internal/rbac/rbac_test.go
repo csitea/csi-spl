@@ -44,7 +44,7 @@ func TestDefaultsMatrix(t *testing.T) {
 	// demo_user (specs/077), channel_guest (specs/121) and time_accountant
 	// (specs/107 T065; its invite is T047's) and the two accountant roles
 	// (specs/123 16, rdb 0276) are not in RoleIDs.
-	if len(roles) != 13 || len(RoleIDs) != len(roles)-5 {
+	if len(roles) != 15 || len(RoleIDs) != len(roles)-5 {
 		t.Fatalf("roles: %d", len(roles))
 	}
 	all := map[string]bool{}
@@ -117,8 +117,8 @@ func TestDefaultsMatrix(t *testing.T) {
 	// agents.command (spec 152 3.6, rdb 0223) and no issue id (R29).
 	for _, id := range RoleIDs {
 		for _, p := range []string{FilesWrite, TopicsManage, SelfKeys, ChannelsEdit} {
-			if !has(id, p) {
-				t.Errorf("%s lacks %s", id, p)
+			if has(id, p) == (id == Visitor) { // 025 §14: visitor holds none
+				t.Errorf("%s holds %s = %v", id, p, has(id, p))
 			}
 		}
 	}
@@ -206,7 +206,7 @@ func TestCostsReadEveryMemberRole(t *testing.T) {
 		for _, q := range r.Perms {
 			held = held || q == CostsRead
 		}
-		if want := r.ID != DemoUser && r.ID != ChannelGuest && r.ID != TimeAccountant; held != want {
+		if want := r.ID != DemoUser && r.ID != ChannelGuest && r.ID != TimeAccountant && r.ID != Visitor; held != want {
 			t.Errorf("%s costs.read = %v, want %v", r.ID, held, want)
 		}
 	}
@@ -215,7 +215,7 @@ func TestCostsReadEveryMemberRole(t *testing.T) {
 		role string
 		want bool
 	}{{BizOwner, true}, {Admin, true}, {ProductOwner, true}, {Developer, true}, {Tester, true},
-		{PureAgent, true}, {BizCustomer, true}, {RegularUser, true}, {DemoUser, false}, {TimeAccountant, false}} {
+		{PureAgent, true}, {BizCustomer, true}, {RegularUser, true}, {Architect, true}, {Visitor, false}, {DemoUser, false}, {TimeAccountant, false}} {
 		a, err := Fixed(c.role).Access(ctx, "HUM-1", "t1")
 		if err != nil {
 			t.Fatal(err)

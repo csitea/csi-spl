@@ -79,6 +79,21 @@ func (s *Server) allowed(ctx context.Context, hum, tenant, perm string) bool {
 	return err == nil && a.Can(perm)
 }
 
+// readOnlySeat reports whether hum is in tenant as a visitor alone (025 §14).
+// A failed lookup reads true: fail closed.
+func (s *Server) readOnlySeat(ctx context.Context, tenant, hum string) bool {
+	if hum == "" {
+		return false
+	}
+	a, err := s.access(ctx, hum, tenant)
+	return err != nil || a.ReadOnly()
+}
+
+// writeReadOnlySeat is the 403 of a write no permission names.
+func writeReadOnlySeat(w http.ResponseWriter) {
+	writeErr(w, http.StatusForbidden, "read_only", "the visitor role reads this workspace and changes nothing in it")
+}
+
 // forbiddenBody is a 403 that names the missing permission (025 FR-005).
 type forbiddenBody struct {
 	Error      string `json:"error"`

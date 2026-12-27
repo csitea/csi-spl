@@ -136,10 +136,10 @@ const (
 
 // inviteViewFor is how hum reads an invitee's address in tenant: hidden in
 // a name-only workspace to everyone, whatever their role (spec 154 section
-// 12.6); masked in the demo except to a members.invite holder (it lists
+// 12.6), and everywhere to a visitor (025 §14); masked in the demo except to a members.invite holder (it lists
 // invites); else shown, the rule of the member card.
 func (s *Server) inviteViewFor(ctx context.Context, tenant, hum string) inviteView {
-	if slices.Contains(s.o.MemberCardNameOnlyWorkspaces, tenant) {
+	if slices.Contains(s.o.MemberCardNameOnlyWorkspaces, tenant) || s.readOnlySeat(ctx, tenant, hum) {
 		return inviteHidden
 	}
 	demo := s.o.DemoWorkspace != "" && tenant == s.o.DemoWorkspace

@@ -285,9 +285,9 @@ func (s *Server) boxLockActor(w http.ResponseWriter, r *http.Request) (boxLockCa
 		writeErr(w, http.StatusForbidden, "forbidden", "a box lock needs a member session")
 		return boxLockCall{}, false
 	}
-	// A visitor role (demo_user, channel_guest) never owns a box: refused
-	// before any lookup (specs/077 FR-003).
-	if a, err := s.access(r.Context(), hum, t.ID); err != nil || rbac.Exclusive(a.Role) {
+	// A visitor role (demo_user, channel_guest, visitor alone) never owns a
+	// box: refused before any lookup (specs/077 FR-003, 025 §14).
+	if a, err := s.access(r.Context(), hum, t.ID); err != nil || rbac.Exclusive(a.Role) || a.ReadOnly() {
 		writeForbidden(w, "", "a visitor role cannot hold a box lock")
 		return boxLockCall{}, false
 	}

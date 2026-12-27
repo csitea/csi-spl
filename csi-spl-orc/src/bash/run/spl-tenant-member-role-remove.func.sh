@@ -18,7 +18,7 @@
 # @param HUMAN_ID (required) - e.g. HUM-4 (a member)
 # @param MEMBER_ROLE (required) - the role id to remove (biz_owner|
 # @param   product_owner|admin|developer|tester|pure_agent|biz_customer|
-# @param   regular_user; legacy owner|member map)
+# @param   regular_user|architect|visitor; legacy owner|member map)
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @example ENV=dev TENANT_ID=example-ws HUMAN_ID=HUM-4 MEMBER_ROLE=biz_owner DRY_RUN=0 ./run -a do_spl_tenant_member_role_remove
 #------------------------------------------------------------------------------

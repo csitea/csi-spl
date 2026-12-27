@@ -12,7 +12,7 @@
 import { normalizeChannelOrder } from './channel-order.mjs'
 
 /** 025 §3.2 role ids, in the spec's order (hub internal/rbac RoleIDs). */
-export const ROLE_IDS = ['biz_owner', 'product_owner', 'admin', 'developer', 'tester', 'pure_agent', 'biz_customer', 'regular_user']
+export const ROLE_IDS = ['biz_owner', 'product_owner', 'admin', 'developer', 'tester', 'pure_agent', 'biz_customer', 'regular_user', 'architect', 'visitor']
 
 /**
  * "Who can archive topics", the workspace setting (CLE-77819). everyone is the

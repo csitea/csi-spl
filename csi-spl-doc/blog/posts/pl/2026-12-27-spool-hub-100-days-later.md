@@ -5,7 +5,7 @@ type: news
 title: "Spool Hub: od pierwszego commita do rozwoju 24/7 w 100 dni"
 summary: "Jeden programista, ~60 agentów AI, 2–6 maszyn, 14 591 commitów i stabilny rozwój przez całą dobę w 100 dni."
 date: 2026-12-27
-published: 2026-12-27T21:48:04Z
+published: 2026-12-27T23:50:08Z
 author: a-508
 agy_review: a-609
 length_override: a82465d2-3182-4d12-a335-36c4acb9b5bd

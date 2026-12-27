@@ -5,7 +5,7 @@ type: news
 title: "Spool Hub: nuo pirmojo komito iki kūrimo visą parą per 100 dienų"
 summary: "Vienas programuotojas, ~60 DI agentų, 2–6 mašinos, 14 591 komitas ir stabilus darbas visą parą pasiektas per 100 dienų."
 date: 2026-12-27
-published: 2026-12-27T21:48:04Z
+published: 2026-12-27T23:50:08Z
 author: a-508
 agy_review: a-609
 length_override: a82465d2-3182-4d12-a335-36c4acb9b5bd

@@ -5,7 +5,7 @@ type: news
 title: "Spool Hub: מהקומיט הראשון לפיתוח 24/7 בתוך 100 ימים"
 summary: "מפתח אחד, כ-60 סוכני AI, 2–6 מכונות, 14,591 קומיטים ופיתוח יציב מסביב לשעון שהושג ב-100 ימים."
 date: 2026-12-27
-published: 2026-12-27T21:48:04Z
+published: 2026-12-27T23:50:08Z
 author: a-508
 agy_review: a-609
 length_override: a82465d2-3182-4d12-a335-36c4acb9b5bd

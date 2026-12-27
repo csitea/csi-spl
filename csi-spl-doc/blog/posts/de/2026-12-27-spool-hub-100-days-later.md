@@ -5,7 +5,7 @@ type: news
 title: "Spool Hub: vom ersten Commit zur 24/7-Entwicklung in 100 Tagen"
 summary: "Ein Entwickler, rund 60 KI-Agenten, 2–6 Maschinen, 14.591 Commits und stabile Entwicklung rund um die Uhr in 100 Tagen."
 date: 2026-12-27
-published: 2026-12-27T21:48:04Z
+published: 2026-12-27T23:50:08Z
 author: a-508
 agy_review: a-609
 length_override: a82465d2-3182-4d12-a335-36c4acb9b5bd

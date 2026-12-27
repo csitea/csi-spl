@@ -5,7 +5,7 @@ type: news
 title: "Spool Hub: van de eerste commit naar 24/7 ontwikkeling in 100 dagen"
 summary: "Eén ontwikkelaar, ~60 AI-agents, 2–6 machines, 14.591 commits en stabiele 24/7 ontwikkeling bereikt in 100 dagen."
 date: 2026-12-27
-published: 2026-12-27T21:48:04Z
+published: 2026-12-27T23:50:08Z
 author: a-508
 agy_review: a-609
 length_override: a82465d2-3182-4d12-a335-36c4acb9b5bd

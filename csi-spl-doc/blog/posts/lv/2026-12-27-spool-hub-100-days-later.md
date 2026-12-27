@@ -5,7 +5,7 @@ type: news
 title: "Spool Hub: no pirmā komita līdz 24/7 izstrādei 100 dienās"
 summary: "Viens izstrādātājs, ~60 MI aģenti, 2–6 mašīnas, 14 591 komits un stabila diennakts izstrāde, kas sasniegta 100 dienās."
 date: 2026-12-27
-published: 2026-12-27T21:48:04Z
+published: 2026-12-27T23:50:08Z
 author: a-508
 agy_review: a-609
 length_override: a82465d2-3182-4d12-a335-36c4acb9b5bd

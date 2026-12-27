@@ -5,7 +5,7 @@ type: news
 title: "Spool Hub: ilk committen 100 günde 7/24 geliştirmeye"
 summary: "Bir geliştirici, ~60 yapay zekâ ajanı, 2-6 makine, 14.591 commit ve 100 günde ulaşılan kararlı 7/24 geliştirme."
 date: 2026-12-27
-published: 2026-12-27T21:48:04Z
+published: 2026-12-27T23:50:08Z
 author: a-508
 agy_review: a-609
 length_override: a82465d2-3182-4d12-a335-36c4acb9b5bd

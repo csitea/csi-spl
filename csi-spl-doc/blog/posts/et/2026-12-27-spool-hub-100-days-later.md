@@ -5,7 +5,7 @@ type: news
 title: "Spool Hub: esimesest commitist ööpäevaringse arenduseni 100 päevaga"
 summary: "Üks arendaja, ~60 tehisintellekti agenti, 2–6 masinat, 14 591 commiti ja stabiilne ööpäevaringne arendus 100 päevaga."
 date: 2026-12-27
-published: 2026-12-27T21:48:04Z
+published: 2026-12-27T23:50:08Z
 author: a-508
 agy_review: a-609
 length_override: a82465d2-3182-4d12-a335-36c4acb9b5bd

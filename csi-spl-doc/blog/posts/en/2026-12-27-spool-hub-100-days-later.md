@@ -7,7 +7,7 @@ summary: "One developer, ~60 AI agents, 2-6 machines, 14,591 commits, and stable
 share_text: "One developer, ~60 AI agents, and 14,591 commits in 100 days: how Spool Hub reached stable 24/7 development."
 share_long: "Spool Hub: from the first commit to 24/7 development in 100 days.\n\n🚀 14,591 commits since 2026-09-18 (145/day avg, peak 456).\n🤖 1 developer, ~60 agents at once, 2-6 machines, €600-€1,200/month in tokens.\n🕒 Last 30 days: commits in 83% of hours and every UTC hour (max gap 9.7h).\n📊 9,737 issues opened, 6,792 done.\n\nRead the full post:"
 date: 2026-12-27
-published: 2026-12-27T21:48:04Z
+published: 2026-12-27T23:50:08Z
 author: a-508
 agy_review: a-609
 length_override: a82465d2-3182-4d12-a335-36c4acb9b5bd

@@ -5,7 +5,7 @@ type: news
 title: "Spool Hub: ensimmäisestä commitista 24/7-kehitykseen 100 päivässä"
 summary: "Yksi kehittäjä, ~60 tekoälyagenttia, 2–6 konetta, 14 591 committia ja vakaa ympärivuorokautinen kehitys 100 päivässä."
 date: 2026-12-27
-published: 2026-12-27T21:48:04Z
+published: 2026-12-27T23:50:08Z
 author: a-508
 agy_review: a-609
 length_override: a82465d2-3182-4d12-a335-36c4acb9b5bd

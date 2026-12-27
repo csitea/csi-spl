@@ -294,7 +294,8 @@ hub_groups() { # every hub group in the shared pool, each on its own database; a
 pids=()
 # channelmove: spec 169 T1, TestCatalogueSchemaMatchesPostgres proves the catalogue
 # gate's DDL reader against this migrated schema and EXPLAINs every predicate.
-for pkg in store wsdoc hub auth repodocs channelmove; do # repodocs: the repo-edit worker (spec 075 T10) on its own queue
+# workspacedel: spec 203 B2, its catalogue gate reads this migrated schema.
+for pkg in store wsdoc hub auth repodocs channelmove workspacedel; do # repodocs: the repo-edit worker (spec 075 T10) on its own queue
   db="spool_hub_$pkg" dir="$pkg"
   [ "$pkg" = wsdoc ] && dir=store
   group_db "$db" "$dir" # store and hub: the RLS and cross-tenant runs below; their groups make their own

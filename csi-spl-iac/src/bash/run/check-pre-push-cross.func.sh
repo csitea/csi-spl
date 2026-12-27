@@ -31,6 +31,7 @@
 # load ~5, n=1): every row under 2.2 s but gate10-fail-fast (81 s, selected
 # only by the script it drives).
 _PPX_MAP=(
+  "ci-build-once.tst.sh csi-spl-orc/src/bash/run/deploy-wui.func.sh csi-spl-orc/src/bash/run/wui-build.func.sh"
   "comment-refs-exist.tst.sh csi-spl-orc/src/bash csi-spl-orc/lib/bash *.sh"
   "gh-box-token-lib.tst.sh csi-spl-orc/lib/bash/funcs/gh-box-token.func.sh csi-spl-utl/lib/bash/funcs/gh-box-token.func.sh"
   "gcp-sm-secrets-dead.tst.sh csi-spl-orc/src/bash csi-spl-orc/lib/bash csi-spl-api/backend_api"

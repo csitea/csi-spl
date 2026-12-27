@@ -2443,6 +2443,10 @@ One tree with 35 posts, before and after: the mock bundle has 835 and 310
 prerendered pages, 85 and 43 MB; only files under `/blog/` are gone. The live
 build (mock off) writes the same 1,546 files outside `_nuxt/`, sorted list equal.
 
+On a hosted runner after the change (n = 1, run 52163360692): 250 pages in 13 s
+where 595 took 27 to 39 s, a step of 88 s, and an artifact of 9.2 MB where it
+was 14.6 MB. The bundling and the fixed 22 s of the prerenderer are not changed.
+
 ## 5. Open points for the panel and the owner
 
 1. F2's rc 2 (57 holds a week on one box, a reviewer of the author's vendor)

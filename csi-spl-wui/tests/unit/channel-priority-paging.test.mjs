@@ -14,6 +14,7 @@ import { computed, ref, shallowRef } from 'vue'
 import { createPinia, defineStore, setActivePinia } from 'pinia'
 import { importTsStubbed } from './lib/load-ts-stubbed.mjs'
 import { createSpoolClient } from '../../src/utils/spool-client.mjs'
+import { priorityOrder } from '../../src/utils/priority-place.mjs'
 import { mockTopicPage } from '../../src/utils/spool-client-mock.mjs'
 
 describe('spool-client: sort=priority&dir=', () => {
@@ -80,7 +81,7 @@ describe('stores/channel.ts: the list sorted by Priority', () => {
   })
 
   it('the first read is in order, and Load more goes on with next to the last topic', async () => {
-    await store.setListDir('asc')
+    await store.setListDir('asc', priorityOrder)
     assert.deepEqual(hub.reads, [], 'no channel open: nothing to read')
     await store.selectChannel('alpha')
     assert.equal(ids(store), 't1 t8 t7')
@@ -95,18 +96,18 @@ describe('stores/channel.ts: the list sorted by Priority', () => {
     await store.selectChannel('alpha')
     assert.equal(ids(store), 't8 t7 t6')
     await store.loadOlder()
-    await store.setListDir('asc')
+    await store.setListDir('asc', priorityOrder)
     assert.equal(ids(store), 't1 t8 t7')
-    await store.setListDir('asc')
-    await store.setListDir('desc')
+    await store.setListDir('asc', priorityOrder)
+    await store.setListDir('desc', priorityOrder)
     assert.equal(ids(store), 't2 t8 t7')
-    await store.setListDir('')
+    await store.setListDir('', priorityOrder)
     assert.equal(ids(store), 't8 t7 t6')
     assert.deepEqual(hub.reads.map((r) => r.slice(1, 3)), [['', ''], ['', '|t6'], ['asc', ''], ['desc', ''], ['', '']])
   })
 
   it('new discussions do not push priority 1 out of the window', async () => {
-    await store.setListDir('asc')
+    await store.setListDir('asc', priorityOrder)
     await store.selectChannel('alpha')
     for (const n of [20, 21, 22]) {
       const m = line(`n${n}`, n)
@@ -119,7 +120,7 @@ describe('stores/channel.ts: the list sorted by Priority', () => {
   })
 
   it('a message in a topic no page brought reads it once: its card stands by its own priority', async () => {
-    await store.setListDir('asc')
+    await store.setListDir('asc', priorityOrder)
     await store.selectChannel('alpha')
     size = 30
     store.setSearch('')
@@ -135,7 +136,7 @@ describe('stores/channel.ts: the list sorted by Priority', () => {
   })
 
   it('a topic_priority frame moves a held card, and brings one no page had', async () => {
-    await store.setListDir('asc')
+    await store.setListDir('asc', priorityOrder)
     await store.selectChannel('alpha')
     size = 30
     store.setSearch('')
@@ -167,7 +168,7 @@ describe('stores/channel.ts: the list sorted by Priority', () => {
   for (const { dir, far, p, page1, all } of ENDS) {
     const pages = [page1, all.slice(0, 17), all]
     it(`${dir}: a live reply past the loaded end waits; Load more brings every page in order`, async () => {
-      await store.setListDir(dir)
+      await store.setListDir(dir, priorityOrder)
       await store.selectChannel('alpha')
       reply(far, 30)
       await settle()
@@ -175,7 +176,7 @@ describe('stores/channel.ts: the list sorted by Priority', () => {
     })
 
     it(`${dir}: a priority that puts a discussion past the loaded end, loaded or not, waits for its page`, async () => {
-      await store.setListDir(dir)
+      await store.setListDir(dir, priorityOrder)
       await store.selectChannel('alpha')
       setPrio('t4', p) /* not loaded */
       setPrio('t8', p) /* loaded */
@@ -191,7 +192,7 @@ describe('stores/channel.ts: the list sorted by Priority', () => {
     })
 
     it(`${dir}: a page an archive made short draws no card past its end`, async () => {
-      await store.setListDir(dir)
+      await store.setListDir(dir, priorityOrder)
       await store.selectChannel('alpha')
       store.drop('m-t8')
       hub.rows = hub.rows.filter((m) => m.task_id !== 't8')
@@ -203,7 +204,7 @@ describe('stores/channel.ts: the list sorted by Priority', () => {
   }
 
   it('the last loaded card moves up: the end stays where the page ended', async () => {
-    await store.setListDir('asc')
+    await store.setListDir('asc', priorityOrder)
     await store.selectChannel('alpha')
     size = 30
     store.setSearch('')
@@ -222,7 +223,7 @@ describe('stores/channel.ts: the list sorted by Priority', () => {
   })
 
   it('a DM and #issues ask for no order; a catch-up keeps the cards in it', async () => {
-    await store.setListDir('asc')
+    await store.setListDir('asc', priorityOrder)
     await store.selectDm('c-004@box-a')
     assert.equal(store.hubDir, undefined)
     await store.selectChannel('issues')
@@ -238,7 +239,7 @@ describe('stores/channel.ts: the list sorted by Priority', () => {
 
   it('an older hub pages by last update: the loaded rows are sorted here, and paging reaches every topic', async () => {
     hub.old = true
-    await store.setListDir('asc')
+    await store.setListDir('asc', priorityOrder)
     await store.selectChannel('alpha')
     assert.equal(ids(store), 't8 t7 t6')
     await store.loadOlder()

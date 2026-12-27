@@ -448,14 +448,13 @@ function topicStarterCards(messages) {
  *
  * `lobby` is accepted and ignored: #lobby uses this same rule.
  *
- * `rank` (SPL-9668): the list pages in priority order, so the window keeps
- * the rows of the lowest rank, not the newest; one rank is newest first.
- * `loaded` holds back a row whose place is on a page not loaded yet; `waiting` = some are.
+ * `order` (SPL-9668, utils/priority-place.mjs): the list pages in priority
+ * order, so the window keeps the first rows of that order, not the newest, and
+ * a row whose place is on a page not loaded yet is held back; `waiting` = some are.
  */
-export function channelView(messages, { search = '', visible = 50, rank, loaded } = {}) {
+export function channelView(messages, { search = '', visible = 50, order } = {}) {
   const rows = newestActivityFirst(topicStarterCards(messages).filter((m) => matchesSearch(m, search)))
-  if (rank) rows.sort((a, b) => rank(a) - rank(b))
-  const here = loaded ? rows.filter(loaded) : rows
+  const here = order ? order(rows) : rows
   return { ...windowed(here, visible), waiting: here.length < rows.length }
 }
 

@@ -33,9 +33,8 @@ import { pendingRow, withoutMsg } from '~/utils/feed-core.mjs'
 import { applyEdit } from '~/utils/msg-apply.mjs'
 import { applyReactions as patchReactions } from '~/utils/emoji-core.mjs'
 import { withSessionRetry } from '~/utils/live-follow-core.mjs'
-import { fillShortList, moreToLoad, pageEnd, placedAfter, readFirstPage, readMore, sameFeed } from '~/utils/feed-read.mjs'
+import { fillShortList, moreToLoad, readFirstPage, readMore, sameFeed } from '~/utils/feed-read.mjs'
 import type { ChannelRow, FileRef, SpoolMessage } from '~/types/spool'
-import type { Place } from '~/utils/feed-read.mjs'
 import type { FreshEvent } from '~/utils/topic-list-order.mjs'
 
 export type { ChannelRow }
@@ -49,6 +48,9 @@ export type ChannelInfo = ChannelRow & {
 }
 
 export type FeedMessage = SpoolMessage & { count?: number, topic_row?: boolean }
+
+/** utils/priority-place.mjs, handed in by the channel page: the initial script does not carry it */
+type PriorityOrder = typeof import('~/utils/priority-place.mjs').priorityOrder
 
 /** One page of the Msgs list when the reader never picked a page size: the
     first paint and every Load more read currentPageSize() (SPL-6933). */
@@ -115,19 +117,16 @@ function channelState() {
   const totals = ref<Record<string, { count: number, last_ts: string }>>({})
   const loadingOlder = ref(false)
   const prio = priorityState(api, active, peer, totals)
-  /* SPL-9668: the place the loaded pages end at. While older pages are left, a card
-     past it (a live message, a changed priority) waits: Load more draws it in its page. */
-  const loadedEnd = shallowRef<Place | null>(null)
-  const loaded = computed(() => {
-    const [end, rank] = [olderCursor.value && loadedEnd.value, prio.rank.value]
-    if (!end || !rank) return undefined
-    return (m: FeedMessage & { last_ts?: string }) => {
-      const id = String(m.task_id || '')
-      /* the later of the held lines and the hub's own last update */
-      return [m.last_ts, totals.value[id]?.last_ts].some((ts) => !placedAfter([rank(m), ts, id], end))
-    }
+  /* SPL-9668: the topics of the pages read, as the hub gave them. While older pages are left, a card
+     past them (a live message, a changed priority) waits: Load more draws it in its page. */
+  const paged = shallowRef<Record<string, { count: number, last_ts: string }>>({})
+  const byPriority = shallowRef<PriorityOrder | null>(null)
+  const order = computed(() => {
+    const [dir, put] = [prio.hubDir.value, byPriority.value]
+    const o = { priorityFor: prio.priorityFor, totals: totals.value, paged: olderCursor.value ? paged.value : null }
+    return dir && put ? (rows: FeedMessage[]) => put(rows, { dir, ...o }) : undefined
   })
-  const view = computed(() => channelView(messages.value, { search: search.value, visible: visible.value, rank: prio.rank.value, loaded: loaded.value }))
+  const view = computed(() => channelView(messages.value, { search: search.value, visible: visible.value, order: order.value }))
   const newestFirst = computed(() => view.value.rows as FeedMessage[])
   /* SPL-6926: the short-list fill stopped at its page cap with a cursor left */
   const fillCapped = ref(false)
@@ -137,7 +136,7 @@ function channelState() {
   }))
   return {
     api, i18n, mentionPoke, channels, active, peer, messages, unread, loading, error, errorCause, offlineAt, liveAt, dmAt, dmSeed,
-    ordered, feed, search, visible, lastLive, olderCursor, loadedEnd, totals, loadingOlder, view, newestFirst, hasOlder, fillCapped, ...prio,
+    ordered, feed, search, visible, lastLive, olderCursor, paged, byPriority, totals, loadingOlder, view, newestFirst, hasOlder, fillCapped, ...prio,
   }
 }
 
@@ -159,11 +158,7 @@ function priorityState(api: ReturnType<typeof useSpoolApi>, active: Ref<string |
     void noted.value
     return api.topicPriorityOf(taskId) ?? (totals.value[taskId] as { priority?: number } | undefined)?.priority
   }
-  const rank = computed(() => {
-    const sign = hubDir.value === 'desc' ? -1 : 1
-    return hubDir.value && ((m: FeedMessage) => sign * (priorityFor(String(m.task_id || '')) || 3))
-  })
-  return { listDir, hubDir, priorityFor, rank }
+  return { listDir, hubDir, priorityFor }
 }
 
 export type ChannelState = ReturnType<typeof channelState>
@@ -308,7 +303,7 @@ function sidebarSteps(s: ChannelState, d: { selectChannel: (name: string) => Pro
 
 /** The Msgs window: search, and Load more over the held rows and older pages. */
 function viewSteps(s: ChannelState, d: Pick<Follow, 'follow'>) {
-  const { api, i18n, messages, totals, error, errorCause, search, visible, lastLive, olderCursor, loadedEnd, loadingOlder, view, fillCapped } = s
+  const { api, i18n, messages, totals, error, errorCause, search, visible, lastLive, olderCursor, paged, loadingOlder, view, fillCapped } = s
   const { follow } = d
   function resetView() {
     search.value = ''
@@ -344,7 +339,7 @@ function viewSteps(s: ChannelState, d: Pick<Follow, 'follow'>) {
           if (add.length) messages.value = [...messages.value, ...add]
           totals.value = mergeTopicTotals(totals.value, page.totals)
           olderCursor.value = page.next || null
-          loadedEnd.value = pageEnd(s, page, loadedEnd.value)
+          paged.value = { ...paged.value, ...page.totals }
           if (reveal) visible.value += currentPageSize()
           follow()
         },
@@ -479,8 +474,9 @@ function pageSteps(s: ChannelState, d: Pick<Follow, 'follow'> & Pick<Outbox, 'qu
  * for one order only, so the open channel is read again from its first page.
  */
 function orderStep(s: ChannelState, refresh: () => Promise<void>) {
-  const { active, visible, olderCursor, listDir, hubDir } = s
-  return async function setListDir(dir: 'asc' | 'desc' | '') {
+  const { active, visible, olderCursor, byPriority, listDir, hubDir } = s
+  return async function setListDir(dir: 'asc' | 'desc' | '', order: PriorityOrder) {
+    byPriority.value = order
     const was = hubDir.value
     listDir.value = dir
     if (hubDir.value === was || !active.value) return
@@ -688,7 +684,7 @@ export const useChannelStore = defineStore('channel', () => {
   const page = pageSteps(s, { follow, queue, resetView, fillFirstPage })
   const sends = lazySendSteps(s, { follow, holdForNetwork, queue, mcHooks, sendNote: outbox.sendNote, repliesFor: counts.repliesFor, noteFresh, errToken })
   /* the steps share these; the store never exposed them */
-  const { api, i18n, mentionPoke, visible, olderCursor, loadedEnd, totals, view: rowsView, fillCapped, listDir, rank, ...state } = s
+  const { api, i18n, mentionPoke, visible, olderCursor, paged, byPriority, totals, view: rowsView, fillCapped, listDir, ...state } = s
   return {
     ...state,
     ...live,

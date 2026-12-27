@@ -35,6 +35,7 @@ import {
   topicListDirs,
   topicListStartDir,
 } from '~/utils/topic-list-order.mjs'
+import { priorityOrder } from '~/utils/priority-place.mjs'
 import { useViewPrefs } from '~/composables/useViewPrefs'
 import { useTopicSelectStore } from '~/stores/topicSelect'
 import { useSpoolApi } from '~/composables/useSpoolApi'
@@ -125,5 +126,5 @@ export function useTopicListPaging() {
     return newestLast.value ? 'asc' : drawn
   })
   const channel = useChannelStore()
-  watch(paging, (v) => { void channel.setListDir(v) }, { immediate: true })
+  watch(paging, (v) => { void channel.setListDir(v, priorityOrder) }, { immediate: true })
 }

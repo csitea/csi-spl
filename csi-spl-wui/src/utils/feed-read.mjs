@@ -42,38 +42,6 @@ export function sameFeed(where, s) {
     (where.peer || undefined) === (s.peer.value || undefined)
 }
 
-/* a hub time without its Z, so "...00.12" sorts before "...00.123" */
-const bare = (ts) => String(ts || '').replace('Z', '')
-
-/**
- * SPL-9668: a topic's place in the priority order: rank, last update, task id
- * (the last two newest / highest first). True when `a` stands after `b`.
- * @typedef {[number, string | undefined, string]} Place
- * @param {Place} a @param {Place} b
- */
-export function placedAfter(a, b) {
-  if (a[0] !== b[0]) return a[0] > b[0]
-  const [x, y] = [bare(a[1]), bare(b[1])]
-  return x === y ? a[2] < b[2] : x < y
-}
-
-/**
- * SPL-9668: where the loaded pages end: the last place of this page's topics
- * (`held` = the end so far), as the hub read them. Later moves do not shift
- * it: the hub's cursor holds the same place.
- * @param {any} s @param {any} page @param {Place | null} [held]
- */
-export function pageEnd(s, page, held = null) {
-  const sign = s.hubDir && s.hubDir.value === 'desc' ? -1 : 1
-  let end = held
-  for (const [id, t] of Object.entries(page.totals || {})) {
-    /** @type {Place} */
-    const at = [sign * (t.priority || 3), t.last_ts, id]
-    if (!end || placedAfter(at, end)) end = at
-  }
-  return end
-}
-
 /**
  * Start a read of the open feed. `opening` (a foreground first-page read)
  * starts a new generation, so every read started before it goes stale.
@@ -122,7 +90,7 @@ async function firstPage(s, d, background) {
     s.messages.value = d.withHeld(page.messages || [])
     s.totals.value = page.totals || {}
     s.olderCursor.value = page.next || null
-    if (s.loadedEnd) s.loadedEnd.value = pageEnd(s, page)
+    if (s.paged) s.paged.value = page.totals || {}
     s.offlineAt.value = null
     d.keep(where, page)
     d.follow()

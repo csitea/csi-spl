@@ -148,7 +148,7 @@ wait_event 20 has x.out || fail "7: setup: x never gave its slot back"
 for i in 1 2 3 4 5; do echo "2026-12-25T00:00:0${i}Z x PART s3 PASS 1s tree=x HEAD=x tier=fast"; done >"$T/p50.log"
 S1_RED=1 PRE_PUSH_SLOT_SKIP_P50=30 P50_LOG="$T/p50.log" gate "s1 s3"
 check "7: s3 (p50 under the limit) runs after the FAIL" "BODY s3 held=" "$ev"
-check "7: and PASSes" "PART s3 PASS 0s" "$log"
+check "7: and PASSes" "PART s3 PASS " "$(grep -F " tree=$T/tree " <<<"$log")"  # any seconds; the planted p50 rows say tree=x
 touch "$T/h.go"
 
 [[ "$fails" -eq 0 ]] || { echo "check-pre-push-first-fail: $fails failure(s)"; exit 1; }

@@ -1010,9 +1010,20 @@ correctness parts. Three switches of `do_check_pre_push`:
   green on it. A schedule, a dispatch and a pull request always run it.
   Accepted risk: a test-only change outside store / auth / rdb that only
   fails on Postgres (an `internal/hub` `_test.go`, which wf 20 does not
-  build) is found by the 3-hourly run, up to 3 h later. The cost:
-  `classify`'s hub base stays on the last run where `hub-pg` was green.
-  Test: `ci-hub-pg-need.tst.sh`.
+  build) is found by the 3-hourly run, up to 3 h later.
+  **A rightly skipped `hub-pg` keeps the hub base** (SPL-9525): in
+  `ci-doc-only.sh --select`, a run whose other hub jobs passed and whose
+  `hub-pg` job was skipped is a hub base when `ci-hub-pg-need.sh --select`
+  on the same run list says `run_hub_pg=false` for this push, i.e. no
+  store, auth or rdb path (nor the gate's own inputs) changed since the last
+  run where `hub-pg` really passed. So a documents-only or web-only push
+  after such a run skips the hub part instead of repeating it. A cancelled
+  or failed hub job, a run whose only hub row is the skipped `hub-pg`, a
+  skip with a store change in its range (a skip by an error) and a failed
+  check keep the old rule: that run is no hub base. Before SPL-9525 the hub
+  base stayed on the last run where `hub-pg` was green (replay of the 42
+  finished pushes of 2026-12-24: 5 repeated the hub part for nothing).
+  Tests: `ci-hub-pg-need.tst.sh`, `ci-doc-only.tst.sh`.
 - `PRE_PUSH_REF=review|master|other` (default `other`) names the ref the run
   gates. Every PART line carries it with the lane, after `tier=`:
   `... tier=fast ref=review lane=c-338 <detail>`; the lane is `AGENT_ID`,

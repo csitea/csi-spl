@@ -296,13 +296,15 @@ SELECT q.cm, q.cr, q.cd, q.cc, q.cdm, q.um, q.ur, q.ud, q.uc, q.udm, q.rel,
 			(SELECT coalesce(jsonb_object_agg(k.key, k.n), '{}'::jsonb) FROM (SELECT x.key, count(*) AS n
 				FROM fc f2 CROSS JOIN LATERAL (VALUES (f2.place_key), (f2.topic_key)) x(key) WHERE f2.keyed GROUP BY x.key) k)
 		FROM fc) q(cm, cr, cd, cc, cdm, um, ur, ud, uc, udm, rel, keys)
--- @@stmt ch_counts sha256=ddaafb1bc01f275e0004dbd24b092fd0a31f5fca31858cf5e7fb2174f5046259 scope=tenant exec=:'t',now(),:'r'
+-- @@stmt ch_counts sha256=026adec9f74326111dca255054db63d08ae4373361c59f252824668def6699c2 scope=tenant exec=:'t',now(),:'r'
 -- @@scope SELECT set_config('app.tenant_id', $1, true)
 WITH c AS (
-			SELECT channel, count(*)::int AS n, max(received_at) AS last_at, count(DISTINCT from_id)::int AS posters,
-				count(*) FILTER (WHERE $3::text IS NULL OR from_id IS DISTINCT FROM $3)::int AS others
-			FROM messages WHERE tenant_id = $1 AND channel IS NOT NULL AND expires_at > $2 AND loop_id IS NULL
-			GROUP BY channel)
+			SELECT p.channel, sum(p.n)::int AS n, max(p.last_at) AS last_at, count(*)::int AS posters,
+				COALESCE(sum(p.n) FILTER (WHERE $3::text IS NULL OR p.from_id IS DISTINCT FROM $3), 0)::int AS others
+			FROM (SELECT channel, from_id, count(*) AS n, max(received_at) AS last_at FROM messages
+				WHERE tenant_id = $1 AND channel IS NOT NULL AND expires_at > $2 AND loop_id IS NULL
+				GROUP BY channel, from_id) p
+			GROUP BY p.channel)
 		SELECT c.channel, c.n, c.last_at, l.msg_id, c.posters, c.others FROM c
 		CROSS JOIN LATERAL (SELECT x.msg_id::text AS msg_id FROM messages x
 			WHERE x.tenant_id = $1 AND x.channel = c.channel AND x.expires_at > $2 AND x.received_at = c.last_at AND x.loop_id IS NULL

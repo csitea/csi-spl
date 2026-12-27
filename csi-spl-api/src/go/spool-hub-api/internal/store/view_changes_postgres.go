@@ -8,7 +8,9 @@ import (
 
 // viewChangesSQL is ViewChanges in one statement. Each branch is one signal
 // on its own index, never a scan of the tenant's messages:
-//   - new: messages_received (tenant_id, received_at) range;
+//   - new: messages_received (tenant_id, received_at) range, oldest first and
+//     cut at the answer's own limit: "new" sorts first, so the rows past it
+//     never reach the answer (SPL-9749);
 //   - edit: message_revisions (one row per edit; revision 1 is stamped with
 //     the message's received_at, so an old message's first edit is listed
 //     by its revision 2);
@@ -26,13 +28,19 @@ import (
 //     on an add AND on a remove (the link itself leaves no row behind),
 //     named the same way; one row per topic whose tags ever changed.
 //
-// The join keeps rows inside retention and reads where each row is now; a
-// loop prompt message (rdb 0301, spec 182 5.2) is no change of any topic.
+// The join is one primary key probe per change (LATERAL .. OFFSET 0): a plain
+// JOIN let the planner hash the tenant's whole messages table for a long gap
+// (SPL-9749: pg 16.15, 200k messages, a gap of 7168 new ones, JIT off:
+// 9071 -> 2538 buffers, 439..483 -> 9..10 ms). It keeps rows inside retention
+// and reads where each row is now; a loop prompt message (rdb 0301, spec 182
+// 5.2) is no change of any topic.
 const viewChangesSQL = `SELECT c.kind, m.msg_id::text, m.task_id::text, COALESCE(m.channel, ''), m.from_id, m.to_id,
 		CASE WHEN m.moved_at IS NULL THEN '' ELSE COALESCE(m.moved_from_channel, '') END,
 		COALESCE(m.moved_from_task::text, '')
 	FROM (
-		SELECT 1 AS o, 'new' AS kind, msg_id FROM messages WHERE tenant_id = $1 AND received_at > $2
+		SELECT 1 AS o, 'new' AS kind, n.msg_id FROM (SELECT msg_id FROM messages
+			WHERE tenant_id = $1 AND received_at > $2 AND expires_at > $5 AND loop_id IS NULL
+			ORDER BY received_at, msg_id LIMIT $6) n
 		UNION ALL SELECT 2, 'edit', msg_id FROM message_revisions WHERE tenant_id = $1 AND edited_at > $2 AND revision > 1
 		UNION ALL SELECT 3, 'kind', msg_id FROM message_kind_changes WHERE tenant_id = $1 AND set_at > $2
 		UNION ALL SELECT 4, 'move', msg_id FROM messages WHERE tenant_id = $1 AND moved_at > $2
@@ -52,7 +60,8 @@ const viewChangesSQL = `SELECT c.kind, m.msg_id::text, m.task_id::text, COALESCE
 			ORDER BY x.received_at, x.msg_id LIMIT 1)
 			FROM topic_tag_stamps g WHERE g.tenant_id = $1 AND g.updated_at > $2
 	) c
-	JOIN messages m ON m.tenant_id = $1 AND m.msg_id = c.msg_id AND m.expires_at > $5 AND m.loop_id IS NULL
+	CROSS JOIN LATERAL (SELECT x.msg_id, x.task_id, x.channel, x.from_id, x.to_id, x.moved_at, x.moved_from_channel, x.moved_from_task, x.received_at
+		FROM messages x WHERE x.tenant_id = $1 AND x.msg_id = c.msg_id AND x.expires_at > $5 AND x.loop_id IS NULL OFFSET 0) m
 	ORDER BY c.o, m.received_at, m.msg_id
 	LIMIT $6`
 

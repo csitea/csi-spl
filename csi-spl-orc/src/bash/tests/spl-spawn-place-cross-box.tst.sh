@@ -105,6 +105,9 @@
 #      review seat with box-b past the seats' mark never falls over to box-a;
 #      (e) CONTROL: the holder still launches the agy row of (a), queued on
 #      box-a, on the picked box-b, and a row pinned to box-b there
+#      (f) SPL-9730: box-b over its high mark, box-a under its band: a plain
+#      author row holds on box-b; a ci, a land, a takeover and a LAND-brief row
+#      do not, at the pin hold and at the last look (RED on 190a720f1f45)
 #------------------------------------------------------------------------------
 set -uo pipefail
 export SPOOL_TEST=1 SPAWN_PLACE_P1_OPEN='{"discussions":0,"issues":0,"topics":[],"keys":[]}'  # SPL-9515: no priority-1 discussion left
@@ -642,6 +645,7 @@ STUB
 cat >"$T/bin/pick15" <<'STUB'
 #!/usr/bin/env bash
 echo "BOX box-a  10%  band 50..75  lanes 1/40"
+[[ -z "${SPAWN_PLACE_PICK_FRESH:-}" || -z "${L15:-}" ]] || B15="$L15"  # L15: box-b's line at the last look only
 echo "BOX box-b  ${B15:-10%  band 50..75  lanes 1/40}"
 echo "pick=${PICK15:-box-a} reason=below its low mark"
 STUB
@@ -687,6 +691,30 @@ over15 hand-box-b-own-row; [[ "$(cat "$T/launch.log")" == "box-b box-b own-row" 
 sed -i 's/^echo "BOX box-a  10%  band 50..75/echo "BOX box-a  ${A15:-10%}  band 50..75/' "$T/bin/pick15"
 over15 over-row A15=60%; [[ "$(cat "$T/launch.log")" == "box-b box-b over-row" ]] && pass "15f CONTROL no other box under its band: it starts here, as before (free CPU decides)" || fail "15f no other: $out"
 over15 over-row "A15=10%  HW THROTTLE (cpu pressure 20 > 15): not picked"; [[ "$(cat "$T/launch.log")" == "box-b box-b over-row" ]] && pass "15f CONTROL the box under its band takes no lane: it starts here" || fail "15f held other: $out"
+
+# Only a plain author row is held: a ci, a land, a takeover and a LAND-brief row
+# start here. hold: over its mark when the tick reads the boxes (the pin hold);
+# look: only at the last look before the launch.
+kind15() {  # AT CLASS SLUG [HEADING]
+  local at=(B15="$O15"); [[ "$1" == hold ]] || at=(L15="$O15")
+  fresh15; queue15 box-b "$G1" claude "$3"
+  jq --arg c "$2" '.[0].class = $c' "$T/hub/main.json" >"$T/hub/new.json" && mv "$T/hub/new.json" "$T/hub/main.json"
+  [[ -z "${4:-}" ]] || sed -i "1s/.*/# $4/" "$T/box-b/briefs/$3.md"
+  out="$(tick box-b "${ENV15[@]}" "${at[@]}" 2>&1)"
+}
+O15="130%  band 70..80  lanes 1/40"
+for at15 in hold look; do
+  for k15 in "ci|ci-red-row|" "bug|some-fix-land-fe236be4|" "bug|some-fix-takeover-r1|" "bug|headed-row|Lane brief: LAND the fix"; do
+    IFS='|' read -r c15 s15 h15 <<<"$k15"
+    kind15 "$at15" "$c15" "$s15" "$h15"
+    [[ "$(cat "$T/launch.log")" == "box-b box-b $s15" ]] && pass "15f $at15: the $c15 row $s15 is not held, it starts here" || fail "15f $at15 $s15: $out | $(cat "$T/launch.log")"
+  done
+  kind15 "$at15" bug plain-row
+  [[ ! -s "$T/launch.log" && "$(field "$G1" state)" == queued && -n "$(waits15 box-b "over its high mark 80%, while box-a is under its band")" ]] &&
+    pass "15f $at15: CONTROL a plain author row is still held" || fail "15f $at15 plain: $out | $(cat "$T/launch.log")"
+done
+O15="10%  band 70..80  CORDONED until 12:00Z" kind15 hold ci ci-red-row
+[[ ! -s "$T/launch.log" && -n "$(waits15 box-b "is CORDONED")" ]] && pass "15f CONTROL a cordon still holds a ci row" || fail "15f ci cordon: $out | $(cat "$T/launch.log")"
 
 fresh15; queue15 box-b "$G1" claude hand-box-a-pin-row; queue15 box-b "$G2" claude next-row
 out="$(tick box-b "${ENV15[@]}" 2>&1)"

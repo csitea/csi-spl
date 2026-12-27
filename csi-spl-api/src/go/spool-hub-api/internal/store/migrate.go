@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -36,12 +37,13 @@ type MigrateOption int
 // of every applied file. It then runs the pending files, in filename order,
 // inside ONE transaction that it always rolls back, so a file that does not
 // parse or does not apply on this schema is reported by name. It creates no
-// ledger table and records nothing. Until the rollback, the pending DDL holds
+// ledger table and records nothing. A noTxMarker file is reported pending
+// but not tried (a transaction refuses it). Until the rollback, the pending DDL holds
 // the same table locks that a real run would take.
 const DryRun MigrateOption = 1
 
 // Migrate applies every *.sql file in dir to the database, in filename order,
-// each in its own transaction, recording (filename, sha256) in
+// each in its own transaction (a noTxMarker file outside one), recording (filename, sha256) in
 // spool_schema_migrations. An applied file whose bytes changed is a hard
 // error (forward-only). Re-running is a no-op. The SQL source of truth is
 // csi-spl-rdb/src/sql/postgres/spool-hub/, read at runtime (go:embed cannot
@@ -89,6 +91,8 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, dir string, opts ...Migrat
 		}
 		switch {
 		case a.Skipped:
+		case dryRun && strings.HasPrefix(raw, noTxMarker):
+			// Reported pending, not tried: it cannot run in the dry run's transaction.
 		case dryRun:
 			pending = append(pending, pendingFile{name: a.File, sql: raw})
 		default:
@@ -152,8 +156,28 @@ func checkMigrationPin(ctx context.Context, conn *pgxpool.Conn, ledger bool, pat
 	return a, string(raw), nil
 }
 
-// applyMigration applies one file and records it, in one transaction.
+// noTxMarker opens a file that runs outside a transaction: CREATE INDEX
+// CONCURRENTLY, which a transaction refuses, builds without blocking writes
+// (SPL-9749 part 3). Such a file holds ONE statement (several in one query
+// are one implicit transaction) and needs no tenant scope. A failed
+// concurrent build leaves an INVALID index that IF NOT EXISTS would skip on
+// the next run, so an invalid index the file names is dropped before the
+// statement and after a failure.
+const noTxMarker = "-- spool:migrate no-transaction"
+
+// applyMigration applies one file and records it, in one transaction, or for
+// a noTxMarker file the statement alone and then the record.
 func applyMigration(ctx context.Context, conn *pgxpool.Conn, scope string, a Applied, sql string) error {
+	if strings.HasPrefix(sql, noTxMarker) {
+		if err := dropInvalidIndexes(ctx, conn, sql); err != nil {
+			return err
+		}
+		if _, err := conn.Exec(ctx, sql); err != nil {
+			return errors.Join(fmt.Errorf("apply %s: %w", a.File, err), dropInvalidIndexes(ctx, conn, sql))
+		}
+		_, err := conn.Exec(ctx, `INSERT INTO spool_schema_migrations (filename, sha256) VALUES ($1, $2)`, a.File, a.SHA256)
+		return err
+	}
 	return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, scope); err != nil {
 			return err
@@ -164,6 +188,29 @@ func applyMigration(ctx context.Context, conn *pgxpool.Conn, scope string, a App
 		_, err := tx.Exec(ctx, `INSERT INTO spool_schema_migrations (filename, sha256) VALUES ($1, $2)`, a.File, a.SHA256)
 		return err
 	})
+}
+
+// dropInvalidIndexes drops each INVALID index of the public schema whose
+// name the file's SQL holds: what a failed CONCURRENTLY build of it left.
+func dropInvalidIndexes(ctx context.Context, conn *pgxpool.Conn, sql string) error {
+	rows, err := conn.Query(ctx, `SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+		JOIN pg_namespace n ON n.oid = c.relnamespace WHERE NOT i.indisvalid AND n.nspname = 'public'`)
+	if err != nil {
+		return err
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if !strings.Contains(sql, name) {
+			continue
+		}
+		if _, err := conn.Exec(ctx, `DROP INDEX CONCURRENTLY IF EXISTS public.`+pgx.Identifier{name}.Sanitize()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // pendingFile is one dry-run migration not yet in the ledger.

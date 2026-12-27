@@ -20,7 +20,8 @@
 #   6. runners labelled spool-ci (SPL-9709): none registered (repo + org)
 #      keeps hosted; registered but offline (parked) still switches; local
 #      with none online for no_runner_min -> hosted at once, the runs whose
-#      queued jobs ask for self-hosted logged; a failing runners query: no
+#      queued jobs ask for self-hosted (and only those) logged; an org 403
+#      counts 0, not as a failed query; a failing runners query: no
 #      switch to local, no change when local
 #   No real gh, crontab or hub: stubs.
 #------------------------------------------------------------------------------
@@ -59,6 +60,7 @@ case "$url" in
     [[ -s "$f" ]] || echo '{"runners":[{"id":1,"status":"online","labels":[{"name":"self-hosted"},{"name":"spool-ci"}]}]}' >"$f" ;;
   orgs/*/actions/runners*)
     [[ "${GH_ORG_FAIL:-0}" == 1 ]] && { echo "gh: boom (HTTP 500)"; exit 1; }
+    [[ "${GH_ORG_403:-0}" == 1 ]] && { echo "gh: Resource not accessible by personal access token (HTTP 403)" >&2; exit 1; }
     f="$T/fx/runners-org.json"; [[ -s "$f" ]] || { echo "gh: Not Found (HTTP 404)"; exit 1; } ;;
   *) exit 1 ;;
 esac
@@ -234,6 +236,10 @@ enter_fx; runners_fx repo
 out="$(route DRY_RUN=0 GH_ORG_FAIL=1)"; rc=$?
 [[ $rc -eq 0 && -z "$(setlog)" && "$out" == *'but the runners query failed: stay hosted'* ]] &&
   pass "the org runners query fails (HTTP 500, not 403/404): no switch to local" || fail "org fail (rc=$rc): $out"
+enter_fx; runners_fx repo
+out="$(route DRY_RUN=0 GH_ORG_403=1)"; rc=$?
+[[ $rc -eq 0 && -z "$(setlog)" && "$(cat "$T/var")" == "$HOSTED" && "$out" == *'but 0 runners labelled spool-ci are registered: stay hosted'* ]] &&
+  pass "none in the repo, the org answers HTTP 403 (the token may not): counted 0, not a failed query, stays hosted" || fail "org 403 (rc=$rc): $out"
 enter_fx
 out="$(route DRY_RUN=0 GH_RUNNERS_FAIL=1)"; rc=$?
 [[ $rc -eq 0 && -z "$(setlog)" && "$(cat "$T/var")" == "$HOSTED" && "$out" == *'a hosted job queued 11 min (>= 10) but the runners query failed: stay hosted'* ]] &&
@@ -252,8 +258,8 @@ echo $(($(date +%s) - 10 * 60)) >"$T/state/no-runner-since"
 out="$(route DRY_RUN=0)"; rc=$?
 [[ $rc -eq 0 && "$(cat "$T/var")" == "$HOSTED" && ! -e "$T/state/since" && ! -e "$T/state/no-runner-since" &&
   "$out" == *'local but no runner labelled spool-ci online for 10 min (>= 10, 1 registered): back to hosted at once'* &&
-  "$out" == *'WARN runs with a queued job still asking for self-hosted (rerun them): 91'* && "$(grep -c 'cancel\|rerun' "$T/gh.calls")" == 0 ]] &&
-  pass "local, 0 online for 10 min (held 5 of 30): back to hosted at once, run 91 logged, nothing cancelled" || fail "noon exit (rc=$rc): $out"
+  "$(grep '^WARN runs ' <<<"$out")" == 'WARN runs with a queued job still asking for self-hosted (rerun them): 91' && "$(grep -c 'cancel\|rerun' "$T/gh.calls")" == 0 ]] &&
+  pass "local, 0 online for 10 min (held 5 of 30): back to hosted at once, run 91 alone logged (92 queues only a hosted job), nothing cancelled" || fail "noon exit (rc=$rc): $out"
 local_fx; runners_fx repo; echo $(($(date +%s) - 12 * 60)) >"$T/state/no-runner-since"
 out="$(route DRY_RUN=1)"; rc=$?
 [[ $rc -eq 0 && "$(setlog)" == "set $HOSTED dry=1" && "$(cat "$T/var")" == "$LOCAL" && -s "$T/state/no-runner-since" && "$out" == *'for 12 min (>= 10, 0 registered)'* ]] &&

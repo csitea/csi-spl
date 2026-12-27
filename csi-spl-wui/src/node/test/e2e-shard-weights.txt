@@ -256,6 +256,8 @@
 # refresh measures CI.
 # message-tags-filter (spec 212 M3, SPL-9440) is new: 10 s with the R7 W1-W4 checks, its one runner line on a generated mock
 # bundle (n=1, 2026-12-24), until a refresh measures CI.
+# topic-select-read-first (SPL-9743) is new: 20 s, its local runs on a generated mock bundle
+# (n=2, 2026-12-28), until a refresh measures CI.
 # topic-mark-read (SPL-9447) is new: 27 s, its local runs on a generated mock bundle
 # (n=3, 2026-12-25), until a refresh measures CI.
 # issue-attach-phone (SPL-9505) is new: 47 s, its one run on a generated mock bundle
@@ -766,6 +768,7 @@ tests/e2e/topic-priority.test.mjs 6
 tests/e2e/topic-select-bulk.test.mjs 5
 tests/e2e/topic-select-issues.test.mjs 10
 tests/e2e/topic-select-phone.test.mjs 13
+tests/e2e/topic-select-read-first.test.mjs 20
 tests/e2e/topic-send-target.test.mjs 57
 tests/e2e/topic-tag-bulk.test.mjs 26
 tests/e2e/topic-tag-card-drop.test.mjs 6

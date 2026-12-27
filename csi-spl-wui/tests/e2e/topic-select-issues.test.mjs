@@ -5,7 +5,7 @@
 // lde mock (7 seeded issues, SPL-2..SPL-8), at 1280x800 and at 360x780 touch,
 // each in its own browser context:
 //   T  two #issues cards are ticked (desktop: their boxes; phone: the card
-//      menu's "Select", then a box); the bar offers Archive, Mark as read,
+//      menu's "Select", then a box); the bar offers Mark as read, Archive,
 //      Copy link, Delete and AI actions, the actions that run on an issue's
 //      discussion
 //   A  Archive on the two archives their issues: both cards leave #issues,
@@ -133,7 +133,7 @@ async function issuesTickArchive(p, w, phone) {
   const t = (await tick(p, T(2), phone)) && (await tick(p, T(3), phone))
   ok(`T ${w}: two #issues cards are ticked`, t && (await bar(p))?.count === 2, await bar(p))
   const b = await bar(p)
-  ok(`T ${w}: the bar offers Archive, Mark as read, Copy link, Delete, AI actions (no Multicast, Pause, Free up)`, JSON.stringify(b?.acts) === JSON.stringify(['archive', 'read', 'copy-link', 'delete', 'ai']), b)
+  ok(`T ${w}: the bar offers Mark as read, Archive, Copy link, Delete, AI actions (no Multicast, Pause, Free up)`, JSON.stringify(b?.acts) === JSON.stringify(['read', 'archive', 'copy-link', 'delete', 'ai']), b)
   await act(p, 'archive').catch(() => {})
   ok(`A ${w}: the snackbar reads "Archived: 2 of 2"`, await toastIs(p, 'Archived: 2 of 2'), await bar(p))
   ok(`A ${w}: both cards left #issues and the selection is empty`, (await gone(p, [T(2), T(3)])) && !(await bar(p)))

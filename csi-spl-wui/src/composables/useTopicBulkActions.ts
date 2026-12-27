@@ -184,7 +184,7 @@ export function useTopicBulkActions() {
   registerAction({ id: 'archive', icon: 'archive', labelKey: 'topic_select.bulk.archive', local: true, issues: true, run: () => each('topic_select.bulk.archived', archiveOne) })
   /* SPL-8280: Pause (Resume while every ticked topic is paused), after Archive */
   registerAction(useTopicBulkPause(api))
-  /* SPL-9447: Mark as read, after Pause */
+  /* SPL-9447: Mark as read; SPL-9743: shown first (`first`) */
   registerAction(useTopicBulkRead(api))
   registerAction({ id: 'copy-link', icon: 'copy', labelKey: 'topic_select.bulk.copy_link', local: true, issues: true, run: (sel) => copyLinks(sel) })
   registerAction({ id: 'delete', icon: 'delete', labelKey: 'topic_select.bulk.delete', local: true, issues: true, run: () => bulkDelete() })

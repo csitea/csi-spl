@@ -166,8 +166,12 @@ function useSelectByTitle(store: ReturnType<typeof useTopicSelectStore>) {
 }
 
 function useSelectRun(store: ReturnType<typeof useTopicSelectStore>) {
-  /** SPL-9430: the bar's buttons; one that cannot run on an issue's discussion is not offered while only those are ticked */
-  const offered = computed(() => (store.picks.length && store.picks.every(isIssuePick) ? store.actions.filter((a) => a.issues) : store.actions))
+  /** SPL-9430: the bar's buttons; one that cannot run on an issue's discussion is not offered while only those are ticked.
+      SPL-9743: a `first` one (Mark as read) leads, the others keep their registration order */
+  const offered = computed(() => {
+    const on = store.picks.length && store.picks.every(isIssuePick) ? store.actions.filter((a) => a.issues) : store.actions
+    return [...on.filter((a) => a.first), ...on.filter((a) => !a.first)]
+  })
   /** a bar button: its action runs on the selection; a finished one (run -> true) empties it. SPL-9430: an
       action without `issues` runs on the other topics only; the issue discussions stay ticked, counted as skipped. */
   async function runAction(a: TopicSelectAction) {

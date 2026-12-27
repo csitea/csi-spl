@@ -29,6 +29,8 @@ export type TopicSelectAction = {
   local?: boolean
   /** SPL-9430: the action runs on an issue's discussion too (its own path); without it the action leaves those out, counted as skipped */
   issues?: boolean
+  /** SPL-9743: shown before the others whatever the registration order, and on a phone never scrolled away (Mark as read) */
+  first?: boolean
   run: (selection: TopicPick[]) => unknown
 }
 

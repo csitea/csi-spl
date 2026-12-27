@@ -541,7 +541,8 @@ Attach | Send) are not touched.
   the move handle are off until the selection is empty (question H4).
 - **The selection bar** takes the header's place at the top, as the
   issues list's does on a phone (3.6): icon buttons, each name on
-  `aria-label` and `title`: the page box, the count, Multicast, Clear
+  `aria-label` and `title`: the page box, the count, the actions (Mark as
+  read first, always on screen, SPL-9743; then Multicast), Clear
   (the title search is in the Filter popover, SPL-6613).
 - **Moving between channels** (the Channels list, the left panel) keeps the
   selection (4.1, step 1 item 3); the bar shows on every channel page of
@@ -948,10 +949,15 @@ second topic multi-select (owner addendum `ae2caeb2`, 8.3).
   included: a filter change while topics are ticked keeps the selection,
   4.1 step 1 item 3; SPL-6613, holder GO `dc0fa0cb`), the page box (it
   ticks the topics listed), the count ("in k
-  channels" when k > 1), the registered actions in their
-  registration order, Clear; at 390 px it fits with no horizontal
-  overflow and Multicast on screen (`multicast-prompt.test.mjs` P); a progress line and a result line an action
-  fills, as on issues (3.6).
+  channels" when k > 1), the registered actions, Clear. The actions show
+  in their registration order, one registered with `first: true` before the
+  others (Mark as read, SPL-9743; `useTopicSelect` `offered`); the order is
+  the same on a desktop and a phone. At 390 px it fits with no horizontal
+  overflow and Multicast on screen (`multicast-prompt.test.mjs` P). On a
+  phone the actions are a strip that scrolls sideways, and the `first` one
+  stays at the strip's start while the others scroll under it; the bar is
+  one 44 px row, on Monitoring -> Topics too. A progress
+  line and a result line an action fills, as on issues (3.6).
 - **Actions.** `useTopicSelect().registerAction({ id, icon, labelKey,
   run(selection) })`; `run` gets the selection and returns when the action
   is done or cancelled; a finished action clears the selection. Multicast
@@ -1047,8 +1053,12 @@ list of all of the links whhich were selected into the clipboard" (msg
 - **Mark as read** (SPL-9447; owner HUM-10, t1 `5d3f3e22` msg `68d36b37`:
   "both the single action for a discussion and the multiple set action for
   marking the discussion as read - the same way the emails are marked as
-  read in gmail"). After Pause (`composables/useTopicBulkRead.ts`), also
-  `local`; on a phone the bar's strip scrolls sideways to it. It makes no call per topic: it writes the mark opening a topic
+  read in gmail"). The bar's first action on a desktop and a phone, and on
+  a phone always on screen without a swipe (`first`, 7.1.6; SPL-9743, owner
+  HUM-10, t1 `894d83a8` msg `089cac8a`: "First in the bar when discussions
+  are ticked, always visible without a swipe"; test
+  `tests/e2e/topic-select-read-first.test.mjs`, 390 and 360 px)
+  (`composables/useTopicBulkRead.ts`), also `local`. It makes no call per topic: it writes the mark opening a topic
   writes (`t:<task_id>`, its reply total; `utils/topic-mark-read.ts`) for all
   ticked topics at once and sends them with `PUT /v1/me/reads`, at most 200
   marks a write, one write after another (`utils/read-sync.mjs` `pushAll`).
@@ -1262,6 +1272,7 @@ the shared part; the priority action, its route and its tests are 153's.
 | v0.13 | SPL-7655 | 7.1.9: `Shift + F` runs Free up resources on the focused/selected live topic card (owner t1 `1d86cdd8` msg `0e42a9f1`), with `⇧F` menu hint and help list entry; `topic-free.mjs` stays off the first download |
 | v0.14 | SPL-9128 | 7.1.9: `Shift + F` in the right panel frees that panel's whole discussion, from a reply or with the panel selected (owner t1 `b03670ea` msg `134238fe`); the middle pane and every guard unchanged |
 | v0.15 | SPL-9447 | 7.1.8: Mark as read, on the bar and in the card menu (owner t1 `5d3f3e22` msg `68d36b37`) |
+| v0.16 | SPL-9743 | 7.1.6, 7.1.8, 4.6: Mark as read is the bar's first action and stays on screen on a phone (owner t1 `894d83a8` msg `089cac8a`) |
 
 ### 10.1 Changes in v0.6
 

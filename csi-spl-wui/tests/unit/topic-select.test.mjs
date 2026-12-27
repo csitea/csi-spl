@@ -490,6 +490,16 @@ describe('issue discussions in the selection (SPL-9430)', () => {
     sel.store.add([A[0]])
     assert.deepEqual(sel.offered.value.map((a) => a.id), ['mc', 'archive'])
   })
+  it('SPL-9743: a `first` action leads the bar whatever the registration order; the others keep theirs', () => {
+    sel.registerAction({ id: 'mc', icon: 'go', labelKey: 'x', run: () => true })
+    sel.registerAction({ id: 'archive', icon: 'archive', labelKey: 'x', issues: true, run: () => true })
+    sel.registerAction({ id: 'read', icon: 'check', labelKey: 'x', issues: true, first: true, run: () => true })
+    sel.store.add([A[0]])
+    assert.deepEqual(sel.offered.value.map((a) => a.id), ['read', 'mc', 'archive'])
+    sel.store.clear()
+    sel.store.add([I[0]])
+    assert.deepEqual(sel.offered.value.map((a) => a.id), ['read', 'archive'])
+  })
   it('"Select all N matching" in #issues reads the hub\'s issue topic list, 200 a read, to its end', async () => {
     hub.topics = (q) => (q.before ? { topics: [{ task_id: 'i3', subject: 'SPL-3 Three', issue_key: 'SPL-3' }], next: null } : { topics: [{ task_id: 'i2', subject: 'SPL-2 Two', issue_key: 'SPL-2' }], next: 'c1' })
     sel.store.setShown([I[0]])

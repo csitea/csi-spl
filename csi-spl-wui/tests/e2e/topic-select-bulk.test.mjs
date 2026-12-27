@@ -1,7 +1,7 @@
 // Spec 186 section 7.1.8 (SPL-6983; owner HUM-10, t1 7058517f, msgs
 // 0783271e, db6305d6 and 918addfb): the selection bar's Archive, Copy link
 // and Delete, against the lde mock (no hub), 1280x800 desktop.
-//   B  the bar's actions read Multicast, Archive, Copy link, Delete, AI actions, Free up
+//   B  the bar's actions read Mark as read, Multicast, Archive, Pause, Copy link, Delete, AI actions, Free up
 //      (spec 186 7.1.9, SPL-7064), in that order
 //   C  Copy link on 2 topics puts their 2 /t/<task_id> links on the clipboard,
 //      one per line; the selection empties and the snackbar reads "Copied 2 links"
@@ -126,7 +126,7 @@ async function copyLinks(d, base) {
   await d.waitForSelector(card(ts[1].msg_id), { visible: true, timeout: 10000 })
   ok('B: the header tick selects the 2 topics', await tickAll(d, 2), await bar(d))
   const b = await bar(d)
-  ok('B: the bar reads Multicast, Archive, Pause, Mark as read, Copy link, Delete, AI actions, Free up', JSON.stringify(b?.acts) === JSON.stringify(['multicast', 'archive', 'pause', 'read', 'copy-link', 'delete', 'ai', 'free']), b)
+  ok('B: the bar reads Mark as read, Multicast, Archive, Pause, Copy link, Delete, AI actions, Free up', JSON.stringify(b?.acts) === JSON.stringify(['read', 'multicast', 'archive', 'pause', 'copy-link', 'delete', 'ai', 'free']), b)
   await act(d, 'copy-link').catch(() => {})
   ok('C: Copy link empties the selection (no bar)', await until(d, () => !document.querySelector('[data-test=topic-select-bar]'), null, 4000), await bar(d))
   const clip = await d.evaluate(() => navigator.clipboard.readText()).catch((e) => `ERR ${e}`)

@@ -35,7 +35,10 @@
      SPL-9430 (owner HUM-10, t1 3d115ea5): #issues cards are ticked too; a
      button that cannot run on an issue's discussion is left out while only
      those are ticked (useTopicSelect offered), and "Select all N matching"
-     says when it stopped at its bound with more left. -->
+     says when it stopped at its bound with more left.
+     SPL-9743 (owner HUM-10, t1 894d83a8, msg 089cac8a): Mark as read is the
+     first action, and on a phone it stays at the start of the actions' strip
+     while the others scroll under it. -->
 <template>
   <component :is="inRow ? 'div' : 'header'" class="topic-select" :class="inRow ? 'topic-select--row' : 'feed-header'" role="toolbar" :aria-label="t('topic_select.label')" data-test="topic-select-bar" :data-count="store.count" :data-channels="store.channels">
     <span v-if="channelPage" class="topic-select__list"><LazyTopicListControl /></span>
@@ -57,6 +60,7 @@
         :key="a.id"
         type="button"
         class="btn ghost topic-select__btn"
+        :class="{ 'topic-select__btn--first': a.first }"
         :data-test="'topic-select-act-' + a.id"
         :disabled="store.busy"
         :aria-label="t(a.labelKey)"
@@ -152,8 +156,14 @@ onBeforeUnmount(() => {
   .topic-select { flex-wrap: wrap; gap: 0; padding: 0 2px; }
   .topic-select__n { flex: 1 1 auto; font-size: 0.8125rem; }
   /* SPL-6983: five actions and Clear pass 390 px: the actions scroll in their
-     own strip (Multicast first, on screen), so the row itself never overflows */
-  .topic-select__acts { flex: 0 1 auto; flex-wrap: nowrap; gap: 0; overflow-x: auto; scrollbar-width: none; }
+     own strip so the row itself never overflows. SPL-9743: Mark as read, the
+     first one, sticks to the strip's start, on the bar's own ground */
+  .topic-select__acts { flex: 0 1 auto; flex-wrap: nowrap; gap: 0; min-width: var(--tap, 44px); overflow-x: auto; scrollbar-width: none; scroll-padding-inline-start: var(--tap, 44px); }
+  /* a bar of its own (Monitoring -> Topics) is one row too: the strip takes what is left instead of a line of its own */
+  .topic-select:not(.topic-select--row) { min-height: var(--tap, 44px); }
+  .topic-select:not(.topic-select--row) .topic-select__n { flex: 0 1 auto; }
+  .topic-select:not(.topic-select--row) .topic-select__acts { flex: 1 1 0; }
+  .topic-select__acts .topic-select__btn--first { position: sticky; inset-inline-start: 0; z-index: 1; background: var(--color-selected); }
   .topic-select__btn { min-width: var(--tap, 44px); min-height: var(--tap, 44px); justify-content: center; padding: 0; }
   .topic-select__notes { padding: 0 10px 6px; }
   /* SPL-6815: row 2 of the phone header (min-height --tap), as IssuesBulkBar on a phone */

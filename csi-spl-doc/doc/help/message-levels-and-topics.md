@@ -198,13 +198,16 @@ once (**Multicast**).
   **Filter** and **Sort** icons (so you can still filter by title while topics
   are ticked), then the page checkbox (it selects the topics listed), the
   selection count (with `in k channels` when it spans several channels), the
-  bulk action buttons (such as **Multicast**), and **Clear**. Once the page
+  bulk action buttons (**Mark as read** first, then **Multicast** and the
+  others), and **Clear**. Once the page
   checkbox has ticked every topic listed, a line under the bar offers **Select
   all N matching**, which adds every matching topic of that list (under a
   title filter, all the topics the title matches; in **Monitoring → Topics**,
   only your current workspace's rows). On a phone, the bar uses icon buttons
   with tooltips and accessibility labels, as the issues list's selection bar
-  does: on a channel's topic list it takes the place of the header's second
+  does; **Mark as read** is always on screen, and you swipe the other buttons
+  sideways to reach the ones that do not fit. On a channel's topic list the
+  bar takes the place of the header's second
   row only, so the channel name and **Back** stay and the topics do not move
   when you tick the first one; the line under it lies over the list. The
   header's select tick and the bar's page checkbox are large touch targets.
@@ -242,14 +245,13 @@ once (**Multicast**).
   archived topic, one already paused, or one whose archive setting does not
   allow you) is left as it is and counted as skipped, never as a failure;
   each topic you paused shows the **Paused** badge.
-- **Mark as read**: clicking **Mark as read** in the selection bar, after
-  **Pause**, marks every selected topic as read without opening any, also the
+- **Mark as read**: clicking **Mark as read**, the first button in the
+  selection bar, marks every selected topic as read without opening any, also the
   ones **Select all N matching** added. The counts on the cards, in the left
   pane and on the Flow tab drop at once, stay so after a reload and follow you
   to your other devices; a message that comes later counts as new again. A
   topic with nothing new is left as it is and counted as skipped. For one
-  topic, use **Mark as read** in its card's menu. On a phone, swipe the
-  bar's buttons sideways to reach it.
+  topic, use **Mark as read** in its card's menu.
 - **Issue discussions** (`#issues`): a ticked issue discussion goes with its
   issue. **Archive** and **Delete** act on the issue itself, as on the
   **Issues** page (an epic or feature takes its sub-issues along), with the

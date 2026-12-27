@@ -2,13 +2,25 @@ import { useLiveFeed } from '~/stores/live'
 import { useTopicStore } from '~/stores/topic'
 import { openThreadRow } from '~/utils/pane-scroll.mjs'
 
-function focusMessage(msgId: string, tries = 30) {
-  const el = document.querySelector<HTMLElement>(`.live-pane [data-msg-id="${CSS.escape(msgId)}"]`)
+/**
+ * What a hit shown in the right pane does with the focus (SPL-8771).
+ * '' (the search panel): its message gets it. 'preview' (a view's click or key
+ * step): the message is only marked while the focus is in a list of hits, so
+ * the next key walks on. 'open' (Enter, a double-click, Open): its message, or
+ * for a topic's own hit a message of that topic, gets it.
+ */
+export type HitFocus = '' | 'preview' | 'open'
+
+/* `newest`: of the rows that match, the one at the pane's newest end */
+function focusRow(sel: string, how: HitFocus, newest = false, tries = 30) {
+  const rows = document.querySelectorAll<HTMLElement>(`.live-pane ${sel}`)
+  const el = newest && document.querySelector('.live-pane[data-order="newest-last"]') ? rows[rows.length - 1] : rows[0]
   if (!el) {
-    if (tries > 0) setTimeout(() => focusMessage(msgId, tries - 1), 100)
+    if (tries > 0) setTimeout(() => focusRow(sel, how, newest, tries - 1), 100)
     return
   }
-  openThreadRow(el)
+  /* asked now, not when the hit was chosen: the row can come up to 3 s later */
+  if (how !== 'preview' || !document.activeElement?.closest('.side-hits')) openThreadRow(el)
   el.classList.add('search-focus')
   setTimeout(() => el.classList.remove('search-focus'), 2400)
 }
@@ -22,10 +34,11 @@ export function useHitTopic() {
   const pane = useLiveFeed('pane')
   const topic = useTopicStore()
 
-  async function showTopic(taskId: string, focus = '') {
+  async function showTopic(taskId: string, focus = '', how: HitFocus = '') {
     topic.setTarget({ taskId, mode: 'task', rootMsgId: '', parentTaskId: '' }, null)
     await pane.open(taskId)
-    if (focus) focusMessage(focus)
+    if (focus) focusRow(`[data-msg-id="${CSS.escape(focus)}"]`, how)
+    else if (how === 'open') focusRow(`article[data-task-id="${CSS.escape(taskId)}"]`, how, true)
   }
   function closeTopic() {
     pane.close()

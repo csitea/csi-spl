@@ -76,7 +76,7 @@ import { NavigationFailureType, isNavigationFailure } from 'vue-router'
 import SideHitList from '~/components/SideHitList.vue'
 import { useCopyText } from '~/composables/useCopyText'
 import { useHitCycle } from '~/composables/useHitCycle'
-import { useHitTopic } from '~/composables/useHitTopic'
+import { type HitFocus, useHitTopic } from '~/composables/useHitTopic'
 import { useHumanNames } from '~/composables/useHumanNames'
 import { useLive } from '~/composables/useLive'
 import { useMobileStack } from '~/composables/useMobileStack'
@@ -147,25 +147,26 @@ async function keepInUrl(key: string) {
   const to = { query: { ...route.query, hit: key }, hash: route.hash }
   await (stack.isMobile.value || hitInUrl() ? router.replace(to) : router.push(to))
 }
-async function show(row: SearchRow) {
+async function show(row: SearchRow, how: HitFocus = '') {
   const to = searchTarget(row)
   if (to && 'topic' in to) {
     emit('preview', null)
-    return showTopic(to.topic, to.focus)
+    return showTopic(to.topic, to.focus, how)
   }
   const item = items.value.find((i) => i.key === row.key)
   closeTopic()
   if (item) emit('preview', { row, item, path: viewHitPath(row) })
 }
-async function preview(row: SearchRow) {
+/** A click or a key step: the focus stays in the list. A topic's open puts it in column 3 (SPL-8771). */
+async function preview(row: SearchRow, how: HitFocus = 'preview') {
   activeKey.value = row.key
   await keepInUrl(row.key)
-  if (activeKey.value === row.key) await show(row)
+  if (activeKey.value === row.key) await show(row, how)
 }
 /** Open for real: a topic in column 3, any other kind in its own section. */
 async function commit(row: SearchRow) {
   const to = searchTarget(row)
-  if (to && 'topic' in to) return preview(row)
+  if (to && 'topic' in to) return preview(row, 'open')
   activeKey.value = row.key
   await keepInUrl(row.key)
   const path = viewHitPath(row)

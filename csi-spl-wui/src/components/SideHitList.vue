@@ -40,7 +40,7 @@
         :data-msg-id="item.msgId || item.key"
         :title="item.title || undefined"
         @click="onClick($event, item)"
-        @dblclick="mode === 'search' && emit('commit', item.key)"
+        @dblclick="mode === 'search' && commit(item.key)"
         @contextmenu="emit('menu', item.key, $event)"
         @pointerdown="emit('press', item.key, $event)"
       >
@@ -58,7 +58,7 @@
             class="btn ghost side-hit__open"
             tabindex="-1"
             data-testid="search-hit-open"
-            @click.stop="emit('commit', item.key)"
+            @click.stop="commit(item.key)"
           >{{ $t('feed.msg_menu.open') }}</button>
           <!-- SPL-6937 (owner HUM-10, form 527e1073: "a visible menu button on
                each Flow line on a phone, same menu"): the row's menu, the one a
@@ -189,6 +189,12 @@ function keepFocus() {
 }
 onBeforeUnmount(() => releaseKeep?.())
 
+/* SPL-8771: an open puts the focus where it opens, so the keeper lets go first */
+function commit(key: string) {
+  releaseKeep?.()
+  emit('commit', key)
+}
+
 function onClick(ev: MouseEvent, item: SideHitItem) {
   emit('active', item.key)
   emit('open', item.key)
@@ -210,11 +216,11 @@ function onKey(ev: KeyboardEvent) {
   /* SPL-6675 (owner HUM-10, msg 22c8a872): Shift+O opens the chosen hit for real, as Enter does */
   if (props.mode === 'search' && ev.key === 'O' && ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !ev.altKey && activeIndex.value >= 0) {
     ev.preventDefault()
-    return void emit('commit', props.activeKey)
+    return commit(props.activeKey)
   }
   if (ev.key === 'Enter' && activeIndex.value >= 0) {
     ev.preventDefault()
-    if (props.mode === 'search') return void emit('commit', props.activeKey)
+    if (props.mode === 'search') return commit(props.activeKey)
     emit('open', props.activeKey)
     keepFocus()
     return

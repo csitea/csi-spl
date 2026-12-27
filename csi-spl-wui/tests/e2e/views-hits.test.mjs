@@ -11,13 +11,19 @@
 //         it again; a view that finds nothing says so; a failed search says so
 //         and Try again lists the hits; the Tags tab lists the tag over every
 //         kind, links to /views/t/, adds and removes a tag
+//   1440  SPL-8771, the focus: after a preview it stays in the list (one ArrowDown
+//         walks on, column 3 never takes it); one Enter, a double-click or the
+//         row's menu Open (mouse, keyboard) puts it on the message in column 3,
+//         still there 1 s later; Enter on a topic's own hit, on its message
 //   390   a tap opens the topic over the list, Back returns; a tap on the issue
 //         jumps, Back returns; the buttons are 44 px targets
 //
 // RED CONTROLS: on origin/master there is no view-hits: the first check fails
 // and the run stops there. Without `@cycle` on ViewHitList.vue's list no key
 // previews: the ArrowDown step fails. With `mode="flow"` there Enter does not jump. With a topics-only answer the issue and
-// document rows are missing.
+// document rows are missing. SPL-8771 on origin/master e242a008ec: column 3 takes the focus on a
+// preview, and Enter, the double-click and the topic's Enter leave it in the list (the keeper pulls
+// it back); with the old fix 1a858d5cc5 Enter and the double-click fail the same way.
 //
 //   BASE_URL=<generated mock bundle> node tests/e2e/views-hits.test.mjs
 import { startServer } from './lib/server.mjs'
@@ -32,6 +38,7 @@ const PREVIEW = id('view-preview')
 const SESSION = { hum: 'HUM-1', email: 'member@example.com', name: 'FirstName LastName', t: 't1' }
 const VIEW = '11111111-1111-4111-8111-000000000001'
 const NONE = '11111111-1111-4111-8111-000000000002'
+const GREEN = '11111111-1111-4111-8111-000000000003'
 const TOPIC = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const ISSUE_TASK = '00000000-0000-4000-8000-000000000001'
 const DOC = 'd0c00001-0000-4000-8000-000000000001'
@@ -42,6 +49,7 @@ const KEYS = { topic: `topics:${TOPIC}`, issue: 'issues:SPL-1', doc: `docs:${ROO
 const VIEWS = [
   { view_id: VIEW, name: 'Billing', q: 'tag:billing', sort: 'newest', types: null },
   { view_id: NONE, name: 'Nothing', q: 'tag:no-such-tag', sort: 'newest', types: null },
+  { view_id: GREEN, name: 'Green', q: 'green', sort: 'newest', types: null },
 ]
 const item = (i, parent, title, body) => ({ id: i, parent, ord: 1, title, body, attrs: {}, rev: 1 })
 const DOCTREE = {
@@ -155,6 +163,64 @@ async function cycling(browser, base) {
   return true
 }
 
+/* SPL-8771: who has the focus. A preview leaves it in the list, so one key press walks on;
+   an open (Enter, a double-click, the menu's Open) puts it on the message in column 3, to stay */
+const focused = (p) => p.evaluate((PANE) => {
+  const a = document.activeElement
+  return { inList: Boolean(a?.closest?.('[data-test=view-hit-list]')), onMsg: a?.matches?.(`${PANE} article`) ? a.dataset.msgId : '' }
+}, PANE)
+async function opened(p, name, msg, open) {
+  await open()
+  const first = await until(() => focused(p), (f) => f.onMsg === msg, 5000)
+  await sleep(1000)
+  const later = await focused(p)
+  return check(`1440: ${name}: the focus is on the message in column 3, and still 1 s later`, first.onMsg === msg && later.onMsg === msg, { first, later })
+}
+async function focusKept(browser, base) {
+  const { p, ctx } = await open(browser, base, `/views/v/${GREEN}`)
+  const [one, two] = (await at(p, (v) => v.keys.length === 2)).keys
+  const [msg, msg2] = await Promise.all([one, two].map((k) => p.$eval(row(k), (e) => e.dataset.msgId)))
+  /* every focus column 3 takes: a key pressed while it has it is lost, however short */
+  await p.evaluate((PANE) => {
+    window.__paneFocus = []
+    document.addEventListener('focusin', (e) => { if (e.target.closest?.(PANE)) window.__paneFocus.push(e.target.dataset?.msgId || e.target.tagName) }, true)
+  }, PANE)
+  await p.click(row(one))
+  await until(() => state(p), (v) => v.active === one, 3000)
+  await p.keyboard.press('ArrowDown')
+  const s = await until(() => state(p), (v) => v.active === two, 3000)
+  await until(() => p.$(`${PANE} article[data-msg-id="${msg2}"].search-focus`))
+  const took = await p.evaluate(() => window.__paneFocus)
+  check('1440: a click on a message hit, then one ArrowDown at once: the next hit is chosen, column 3 never took the focus', s.active === two && !took.length, { active: s.active, took })
+  const toOne = async (how) => {
+    await p.click(row(two))
+    await until(() => p.$(`${PANE} article[data-msg-id="${msg2}"].search-focus`))
+    if (how === 'key') await p.keyboard.press('ArrowDown')
+    else await p.click(row(one))
+    await until(() => p.$(`${PANE} article[data-msg-id="${msg}"]`))
+  }
+  await toOne('key')
+  check('1440: a preview of the message leaves the focus in the list', (await focused(p)).inList)
+  await opened(p, 'ArrowDown, then one Enter', msg, () => p.keyboard.press('Enter'))
+  await p.click(row(two))
+  await opened(p, 'a double-click', msg, () => p.click(row(one), { count: 2 }))
+  await toOne('click')
+  await p.click(`${row(one)} ${id('left-entry-menu')}`)
+  await until(() => shown(p, id('view-hit-menu')))
+  await opened(p, 'the row\'s menu, Open (mouse)', msg, () => p.click(`${id('view-hit-menu')} [role=menuitem]`))
+  await toOne('click')
+  await p.keyboard.press('ContextMenu')
+  await until(() => shown(p, id('view-hit-menu')))
+  await opened(p, 'the row\'s menu, Open (keyboard)', msg, () => p.keyboard.press('Enter'))
+  /* a topic's own hit has no message: its open focuses the topic's */
+  await p.goto(`${base}/views/v/${VIEW}`, { waitUntil: 'networkidle2', timeout: NAV })
+  await at(p, (v) => v.keys.length === 3)
+  await p.click(row(KEYS.topic))
+  await until(() => p.$(`${PANE} article[data-task-id="${TOPIC}"]`))
+  await opened(p, 'Enter on a topic hit', await p.$eval(`${PANE} article[data-task-id="${TOPIC}"]`, (e) => e.dataset.msgId), () => p.keyboard.press('Enter'))
+  await ctx.close()
+}
+
 async function tools(browser, base) {
   const { p, ctx } = await open(browser, base, `/views/v/${VIEW}`)
   await at(p, (v) => v.keys.length === 3)
@@ -262,6 +328,7 @@ const { base, stop } = await startServer()
 const browser = await puppeteer.launch({ headless: true, executablePath: process.env.CHROME_PATH || undefined, args: CHROME_LAUNCH_ARGS })
 try {
   if (await cycling(browser, base)) {
+    await focusKept(browser, base)
     await tools(browser, base)
     await tags(browser, base)
     await phone(browser, base)

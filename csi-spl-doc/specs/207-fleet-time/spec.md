@@ -43,6 +43,7 @@ On `jq-1.6` (boxes still on Debian 12 / `jq-1.6`), `fromdateiso8601` and `fromda
   `git grep -n 'TAX_SYNC_YEAR:-$(date +%Y)' csi-spl-orc | wc -l` -> 1
 - `tmux-sort-windows.sh` writes local `date +%T.%3N` to its debug log:
   `git grep -n 'date +%T\.%3N' csi-spl-orc | wc -l` -> 1
+  - T04 (SPL-7981) fixed these 4: `TZ=UTC printf`, `time.gmtime()`, `date -u +%Y` and `date -u +%FT%T.%3NZ`. Case 7 of `csi-spl-orc/src/bash/features/spawn-agents/tests/test-spool-notify-fallback-dedupe.sh` runs the drop under `TZ=Europe/Helsinki` and asserts a UTC `Z` stamp within 2 s of `date -u`.
 - `csi-spl-iac` scripts and actions use local `date` without `-u` for report dates, ISO stamps, backup filenames, and log prefixes:
   `git grep -n -E 'date (\+%F|-d "\$date -7 days" \+%F|-Is|"\+%Y%m%d_%H%M%S"|"\+%Y-%m-%d %H:%M:%S %Z")' csi-spl-iac/src/bash/run csi-spl-iac/src/bash/scripts csi-spl-iac/lib/bash/funcs | wc -l` -> 6
 - All four byte-identical `run.sh` copies format archive stamps, log timestamps, and log day filenames with local `printf %()T`, and `define-all-run-vars.func.sh` rotates `LOG_FILE` on local `date "+%Y%m%d"`:

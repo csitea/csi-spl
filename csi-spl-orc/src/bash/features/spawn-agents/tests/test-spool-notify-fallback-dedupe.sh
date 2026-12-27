@@ -110,7 +110,19 @@ held c-001 "a9999999-0000-4000-8000-000000000009" "$TA" >/dev/null
 check "a seen claim older than 7 days is pruned" test ! -d "$D/fallback-seen/old-post"
 check "...a fresh one stays" test -d "$D/fallback-seen/a9999999-0000-4000-8000-000000000009"
 
-# 7. CONTROLS.
+# 7. The drop log stamps UTC with its Z, whatever the box zone (SPL-7981,
+# spec 207 T04): under TZ=Europe/Helsinki the stamp is within 2 s of date -u.
+# Red before the fix: the local hour (UTC+2) under a literal Z.
+reset; : >"$D/fallback-dedupe.log"
+M7="a7777777-0000-4000-8000-000000000007"
+TZ=Europe/Helsinki held c-001 "$M7" "$TA" >/dev/null
+TZ=Europe/Helsinki held c-002 "$M7" "$TA" >/dev/null
+ts="$(grep -m1 "msg $M7" "$D/fallback-dedupe.log" | cut -d' ' -f1)"
+has "under TZ=Europe/Helsinki the drop log stamp ends in Z" "Z" "${ts: -1}"
+got="$(TZ=UTC date -d "${ts%Z}" +%s 2>/dev/null || echo 0)"; now="$(date -u +%s)"
+check "...and is UTC: within 2 s of date -u (stamp $ts)" test "$(( now - got ))" -ge 0 -a "$(( now - got ))" -le 2
+
+# 8. CONTROLS.
 reset
 mkdir -p "$SPOOL_ROOT/c-602/inbox"
 out="$(bash "$SN" --to c-602 --from HUM-10 --kind task --msg-id "f0000007-0000-4000-8000-000000000000" \

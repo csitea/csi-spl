@@ -131,7 +131,7 @@ SPOOL_ENV_NO_BINS=1 spool_env_resolve
 log() { [ "$VERBOSE" = 1 ] && echo "tmux-sort-windows: $*" >&2; return 0; }
 # Hooks run detached with nowhere to print, so a wrong bar is otherwise
 # unobservable. WINDOW_SORT_DEBUG=<file> makes every decision inspectable.
-dbg() { [ -n "${WINDOW_SORT_DEBUG:-}" ] && printf '%s [%s] %s\n' "$(date +%T.%3N)" "$$" "$*" >> "$WINDOW_SORT_DEBUG" 2>/dev/null; return 0; }
+dbg() { [ -n "${WINDOW_SORT_DEBUG:-}" ] && printf '%s [%s] %s\n' "$(date -u +%FT%T.%3NZ)" "$$" "$*" >> "$WINDOW_SORT_DEBUG" 2>/dev/null; return 0; }
 
 tw_socket "$SOCKET_ARG"
 tw_alive || { log "no tmux server at $TW_SOCK"; exit 0; }

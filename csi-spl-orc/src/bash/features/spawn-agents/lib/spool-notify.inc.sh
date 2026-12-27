@@ -552,7 +552,7 @@ spool_notify_held_dropped() {  # TO NOTEID WHY BODY
   local d f ts __id
   spool_notify_dispatch_dir_var d
   spool_notify_id __id "${2:-}"
-  printf -v ts '%(%Y-%m-%dT%H:%M:%SZ)T' -1
+  TZ=UTC printf -v ts '%(%Y-%m-%dT%H:%M:%SZ)T' -1
   for f in "${SPOOL_ROOT%/}/${1}/inbox/"*"--${__id:0:8}.json"; do
     [ -n "$__id" ] && [ -f "$f" ] || continue
     mkdir -p "${SPOOL_ROOT%/}/${1}/archive" 2>/dev/null

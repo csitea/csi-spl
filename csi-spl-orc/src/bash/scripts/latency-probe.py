@@ -266,9 +266,8 @@ def run_singles(ws, task, report, results):
     """Single sends, spaced: each one is an isolated round trip."""
     singles = []
     for i in range(N):
-        r = send_one(
-            ws, task, "latency-probe single %d %s" % (i, time.strftime("%H:%M:%S"))
-        )
+        at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        r = send_one(ws, task, "latency-probe single %d %s" % (i, at))
         singles.append(r)
         time.sleep(GAP)
     singles = [collect(r) for r in singles]

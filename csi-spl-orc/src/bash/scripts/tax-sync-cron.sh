@@ -68,7 +68,7 @@ if [[ " ${roles//,/ } " == *" finance-standby "* ]] || [[ -n "$primary" && "$pri
 fi
 
 data="${TAX_SYNC_DATA_DIR:-${VERO_DATA_DIR:-$HOME/var/csi-tax/vero}}"
-year="${TAX_SYNC_YEAR:-$(date +%Y)}"
+year="${TAX_SYNC_YEAR:-$(date -u +%Y)}"
 index="$data/$year/index.tsv"
 [ -r "$index" ] || { say "SKIP no readable tax index for $year on this box"; exit 0; }
 

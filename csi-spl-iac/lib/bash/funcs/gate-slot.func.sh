@@ -50,6 +50,15 @@
 # in the ticket's name only, so all waiters read one order: two that worked
 # out an age each on their own could each wait for the other.
 #
+# Past land turns (SPL-8277): land turns arrive back to back, so a check got no
+# freed slot inside its wait cap: on one box, 2026-12-16 (n=10), checks of 4
+# lanes failed SLOT-BUSY after 3600 s. So a non-land waiter past a second cut
+# (gate_slot_land_age_sec, default 1800; 0 = off) renames its ticket to
+# q-<seq>-aged-p1: it goes ahead of every land turn that joined after it and
+# of every other non-land ticket. The reserve still holds against it, and
+# while it does, a land waiter does not count it ahead. A tree with the lib
+# before it reads the ticket as a priority 1 one.
+#
 # Land slot reserve (SPL-8230): land-first orders the WAITING line only, and
 # a slot already held is never taken back, so N held review checks still
 # blocked every land: on one box all 3 slots were held by review runs, each a
@@ -367,17 +376,20 @@ _gs_is_p1() {
   return 1
 }
 
-# <dir> -> the age cut A in seconds (see "Ageing" above), first usable wins:
-# SPL_GATE_SLOT_AGE_SEC (never on the real slot dir), cnf
-# env.prepush.gate_slot_age_sec, 1800. 0 = off.
+# <dir> [land] -> the age cut in seconds (see "Ageing" above; land: "Past land
+# turns"), first usable wins: SPL_GATE_SLOT_AGE_SEC (never on the real slot
+# dir), cnf env.prepush.gate_slot_age_sec, 1800. 0 = off. With land:
+# SPL_GATE_SLOT_LAND_AGE_SEC and gate_slot_land_age_sec.
 _gs_age_sec() {
-  local a="${SPL_GATE_SLOT_AGE_SEC:-}" here
+  local a here v=SPL_GATE_SLOT_AGE_SEC k=gate_slot_age_sec
+  [[ "${2:-}" == land ]] && v=SPL_GATE_SLOT_LAND_AGE_SEC k=gate_slot_land_age_sec
+  a="${!v:-}"
   if [[ -n "$a" ]] && ! _gs_real_dir "$1"; then
     [[ "$a" =~ ^[0-9]{1,9}$ ]] && { echo "$((10#$a))"; return 0; }
-    echo "gate-slot: WARN SPL_GATE_SLOT_AGE_SEC is '$a', not a whole number of seconds -- ignored" >&2
+    echo "gate-slot: WARN $v is '$a', not a whole number of seconds -- ignored" >&2
   fi
   here="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && cd ../../../.. && pwd)"
-  a="$(_gs_cnf_key "${SPL_GATE_SLOT_CNF:-$here/csi-spl-cnf/csi-spl/all.env.yaml}" gate_slot_age_sec)"
+  a="$(_gs_cnf_key "${SPL_GATE_SLOT_CNF:-$here/csi-spl-cnf/csi-spl/all.env.yaml}" "$k")"
   [[ "$a" =~ ^[0-9]{1,9}$ ]] || a=1800
   echo "$((10#$a))"
 }
@@ -531,31 +543,44 @@ _gs_q_join() {  # <dir> <waiter pid> <land 0|1> [<p1 0|1>] -> the ticket path on
   tk="$1/q-$(printf '%012d' "$seq")$sfx"
   mv -f "$tmp" "$tk" && echo "$tk"
 }
-# <dir> <my ticket or ""> <land 0|1> [<p1 0|1>] -> "<ahead> <total>": the live
-# tickets served before mine (every one of a higher class, and the older ones
-# of my own; land 2, priority 1 1, the rest 0) and all live ones; drops the
-# dead ones (their waiter is gone)
+# <dir> <my ticket or ""> <land 0|1> [<p1 0|1>] [<n>] -> "<ahead> <total>": the
+# live tickets served before mine (every one of a higher class, and the older
+# ones of my own; land 2, priority 1 1, the rest 0) and all live ones; drops
+# the dead ones (their waiter is gone). An aged ticket (3) and a land one go
+# by arrival, but no land waiter waits for an aged ticket the reserve keeps out
 _gs_q_place() {
-  local f ahead=0 total=0 mine=0 me=0 c
+  local f ahead=0 total=0 mine=0 me=0 c kept=""
   (( ${4:-0} )) && me=1
+  [[ "$2" == *-aged-p1 ]] && me=3
   (( ${3:-0} )) && me=2
   for f in "$1"/q-[0-9]*; do
     [[ -e "$f" ]] || continue
     if [[ "$f" != "$2" ]] && ! _gs_holder_live "$(cat "$f" 2>/dev/null)"; then rm -f "$f"; continue; fi
     total=$((total + 1))
     if [[ "$f" == "$2" ]]; then mine=1; continue; fi
-    case "$f" in *-land) c=2 ;; *-p1) c=1 ;; *) c=0 ;; esac
+    case "$f" in *-land) c=2 ;; *-aged-p1) c=3 ;; *-p1) c=1 ;; *) c=0 ;; esac
+    if (( me == 2 && c == 3 && !mine )); then
+      [[ -n "$kept" ]] || { kept=0; _gs_reserve_full "$1" "${5:-0}" 0 && kept=1; }
+      (( kept )) && continue
+    fi
+    (( me >= 2 && c >= 2 )) && c="$me"
     if (( c > me || (c == me && !mine) )); then ahead=$((ahead + 1)); fi
   done
   echo "$ahead $total"
 }
 
 # Under the guard: an ordinary waiter past the age cut raises its own ticket
-# (see "Ageing" above). Reads the caller's land, age and moved (its arrival:
-# only a land waiter's moves on), reads and sets its tk and p1.
+# (see "Ageing" above), any non-land one past the land age cut too ("Past land
+# turns"). Reads the caller's land, age, lage and moved (its arrival: only a
+# land waiter's moves on), reads and sets its tk and p1.
 _gs_q_age() {
-  (( land || p1 || age == 0 )) && return 0
-  [[ -n "$tk" ]] && (( ${EPOCHREALTIME//[!0-9]/} - moved >= age * 1000000 )) || return 0
+  local waited=$(( ${EPOCHREALTIME//[!0-9]/} - moved )) to="${tk%-p1}-aged-p1"
+  (( land )) || [[ -z "$tk" || "$tk" == *-aged-p1 ]] && return 0
+  if (( lage > 0 && waited >= lage * 1000000 )); then
+    mv -f "$tk" "$to" 2>/dev/null && tk="$to" p1=1
+    return 0
+  fi
+  (( p1 || age == 0 || waited < age * 1000000 )) && return 0
   mv -f "$tk" "$tk-p1" 2>/dev/null && tk="$tk-p1" p1=1
   return 0
 }
@@ -565,7 +590,7 @@ _gs_q_age() {
 # tries before it takes a ticket, so a free box costs no ticket.
 _gs_poll() {  # <dir> <n>; reads the caller's land, reads and sets its tk, p1, place
   _gs_q_age
-  place="$(_gs_q_place "$1" "$tk" "$land" "$p1")"
+  place="$(_gs_q_place "$1" "$tk" "$land" "$p1" "$2")"
   if [[ "${place%% *}" == 0 ]] && _gs_try "$1" "$2"; then
     [[ -n "$tk" ]] && rm -f "$tk"; return 0
   fi
@@ -574,7 +599,7 @@ _gs_poll() {  # <dir> <n>; reads the caller's land, reads and sets its tk, p1, p
     # subshell's, which is gone at once
     local me="$BASHPID"
     tk="$(_gs_q_join "$1" "$me" "$land" "$p1")" || tk=""
-    place="$(_gs_q_place "$1" "$tk" "$land" "$p1")"
+    place="$(_gs_q_place "$1" "$tk" "$land" "$p1" "$2")"
   fi
   return 1
 }
@@ -582,7 +607,7 @@ _gs_poll() {  # <dir> <n>; reads the caller's land, reads and sets its tk, p1, p
 gate_slot_acquire() {  # <label>
   GATE_SLOT_FD="" GATE_SLOT_FILE="" GATE_SLOT_WAITED=0
   local _GS_LABEL="${1:-gate}" n dir real g t t0="$SECONDS" said=-1 max tk="" place="0 0" land=0
-  local moved="${EPOCHREALTIME//[!0-9]/}" now best=-1 c line last="" p1=0 age mark=""
+  local moved="${EPOCHREALTIME//[!0-9]/}" now best=-1 c line last="" p1=0 age lage mark=""
   # a short pre-push part skipped its slot (SPL-7705): its own suite takes
   # none, and the marker ends here, so a run that suite starts queues again
   [[ "${SPL_GATE_SLOT_HELD:-}" == skip ]] && { unset SPL_GATE_SLOT_HELD; return 0; }
@@ -599,7 +624,7 @@ gate_slot_acquire() {  # <label>
   max="${SPL_GATE_SLOT_WAIT_MAX:-3600}"
   if _gs_is_land; then land=1 _GS_LABEL+=" [land turn]"
   elif _gs_is_p1 "$dir"; then p1=1 mark=" [priority 1]"; fi
-  age="$(_gs_age_sec "$dir")"
+  age="$(_gs_age_sec "$dir")" lage="$(_gs_age_sec "$dir" land)"
   while :; do
     # the count of this poll, not of the arrival (SPL-8648)
     c="$(gate_slot_count 2>/dev/null)"; [[ "$c" =~ ^[1-9][0-9]*$ ]] && n="$c"

@@ -863,7 +863,8 @@ other branch clears it. A slot already held is never taken back: the land
 waits for the first part to end. A waiter from a tree that still has the old
 `gate-slot.func.sh` and is already at the head of the queue does not yield:
 it is still served before the land turn. Several land tickets can wait at
-once, so a non-land waiter's wait is bounded only by
+once; a non-land waiter's wait behind them ends at the land age cut (SPL-8277,
+below), and in any case at
 `SPL_GATE_SLOT_WAIT_MAX` (3600 s), after which the rule above applies
 (`SLOT-BUSY` for a pre-push part, no slot for a direct suite run). That
 wait max counts in microseconds (EPOCHREALTIME, SPL-8853), so a cap of N s
@@ -894,7 +895,19 @@ line it renames its own ticket to `q-<seq>-p1` and keeps its arrival number,
 so it goes ahead of every priority 1 ticket that joined after it, never of a
 land turn. A = cnf `env.prepush.gate_slot_age_sec` (1800 s when the row is
 absent; 0 = off; `SPL_GATE_SLOT_AGE_SEC` sets it in a test's own slot dir
-only). The line for the box's one `orc-features` lock keeps two classes, land
+only).
+
+Nor does it starve behind land turns that arrive back to back (SPL-8277): on
+one box, 2026-12-16 (n=10), checks of 4 lanes failed `SLOT-BUSY` after the full
+3600 s while land turns took every freed slot. Any non-land waiter past a
+second cut renames its ticket to `q-<seq>-aged-p1` and goes ahead of every land
+turn that joined after it, never of one that joined before it. The cut is cnf
+`env.prepush.gate_slot_land_age_sec` (1800 s when the row is absent; 0 = off;
+`SPL_GATE_SLOT_LAND_AGE_SEC` sets it in a test's own slot dir only). The land
+slot reserve (below) still holds against it, so on a box with more slots than
+the reserve a land turn keeps R slots; on a 1-slot box a later land turn waits
+for every aged check ahead of it. Test: `gate-slot-land-prio.tst.sh` cases
+11 to 13. The line for the box's one `orc-features` lock keeps two classes, land
 and the rest. Test: `csi-spl-iac/src/bash/tests/gate-slot-p1-prio.tst.sh`.
 
 Land-first orders only the waiting line, and a held slot is never taken
@@ -912,8 +925,8 @@ review check held back by the reserve waits like any busy wait (the same
 `all N gate slots ... busy` line, which then lists N - R holders) and counts
 toward `SPL_GATE_SLOT_WAIT_MAX`. A holder counts as a land turn by the
 `[land turn]` label in its `slot-<i>.who`. Test:
-`csi-spl-iac/src/bash/tests/gate-slot-land-prio.tst.sh` case 6 (red
-control: reserve 0, the review waiter takes the free slot) and case 7.
+`csi-spl-iac/src/bash/tests/gate-slot-land-prio.tst.sh` case 8 (red
+control 8c: reserve 0, the review waiter takes the free slot) and case 9.
 
 <a id="ws-doc-2a614fe9-783d-4d85-bc3f-8d6843822bcf"></a>
 The land slot (SPL-7602) is OFF by default since 2026-12-14 (owner order,

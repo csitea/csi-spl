@@ -41,18 +41,31 @@
 #      no lock held, with a folder missing, and with an unreadable folder that
 #      is no lane's; (e) N=3, R=2:
 #      one lent place per box, the next review waiter waits
+#  11. SPL-8277, a review check behind back-to-back land turns, N=1, a land
+#      waiter always queued: (a) past the land age cut (2 s) it goes ahead of
+#      the land turns that joined after it: at most 4 of 6 go first; (b) below
+#      the cut land still goes first; (c) CONTROL: cut 0 (off), all 6 go first;
+#      (d) it never passes a land turn that joined before it
+#  12. the same on N=2, R=1, both slots held by land turns: the aged review
+#      ticket r takes the first freed slot, ahead of the land waiter L; a second
+#      aged one, r2, then finds the reserve kept, so L takes the next freed
+#      slot at once, ahead of r2 (r L r2)
+#  13. the land age cut's source: SPL_GATE_SLOT_LAND_AGE_SEC (never on the real
+#      slot dir), else cnf env.prepush.gate_slot_land_age_sec, else 1800
 #   RED CONTROL: GATE_SLOT_LIB=<the lib before SPL-7731> -> 1 and 2 FAIL
 #   (the land waiter waits behind the three earlier tickets);
 #   GATE_SLOT_LIB=<the lib before SPL-8110> -> 6 FAILs (REFUSED at the cap).
 #   GATE_SLOT_LIB=<the lib before SPL-8230> -> 8 FAILs (r takes the free slot).
 #   GATE_SLOT_LIB=<the lib before SPL-8853> -> 7b FAILs (refused early).
 #   GATE_SLOT_LIB=<the lib before SPL-9526> -> 10a and 10e FAIL (never lent).
+#   GATE_SLOT_LIB=<the lib before this SPL-8277 rule> -> 11a, 12 and 13 FAIL.
 #   GATE_SLOT_LIB=<the lib of 55c806d22> -> the unreadable cases of 10d2 FAIL.
 #------------------------------------------------------------------------------
 # test-timeout: 180
 set -uo pipefail
 unset SPL_GATE_SLOT_HELD SPL_GATE_SLOTS GITHUB_ACTIONS SPL_GATE_SLOT_CNF SPL_GATE_SLOT_WAIT_MAX \
-  SPL_GATE_SLOT_PRIO SPL_PUSH_MASTER_TOKEN SPL_PUSH_MASTER_STATE SPL_GATE_SLOT_LAND_RESERVE
+  SPL_GATE_SLOT_PRIO SPL_PUSH_MASTER_TOKEN SPL_PUSH_MASTER_STATE SPL_GATE_SLOT_LAND_RESERVE \
+  SPL_GATE_SLOT_AGE_SEC SPL_GATE_SLOT_LAND_AGE_SEC
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 source "$TEST_DIR/test-lib.inc.sh"
 source "$APP_ROOT/csi-spl-orc/src/bash/tests/wait-event.inc.sh"
@@ -106,6 +119,19 @@ held() {
   pids+=("$!")
   wait_event 20 logs "$c-$name" 'busy' || fail "$c: waiter $name never queued: $(cat "$T/$c-$name.log")"
 }
+# keeper <case> <name> [VAR=value]...: as held, but on the slot it also
+# appends its name to order-<case>; it does not wait for the "busy" line
+keeper() {
+  local c="$1" name="$2"; shift 2
+  env "$@" LIB="$LIB" D="$T" N="$name" C="$c" SPOOL_AGENT_ID="x-$name" bash -c '
+    . "$LIB"
+    gate_slot_acquire "fake $N"
+    echo "$N" >>"$D/order-$C"; touch "$D/$C-$N.in"
+    while [[ ! -e "$D/$C-$N.go" ]]; do sleep 0.1; done
+    gate_slot_release' >"$T/$c-$name.log" 2>&1 &
+  pids+=("$!")
+}
+queued() { wait_event 20 logs "$1-$2" 'busy' || fail "$1: waiter $2 never queued: $(cat "$T/$1-$2.log")"; }
 # <t0 ms> <ms>: that much wall time has passed since t0 (the cap is time, so
 # is this event). EPOCHREALTIME, not SECONDS: SECONDS is whole seconds, so a
 # "3 s" step could be ~4 s against a cap that fires from ~4 s.
@@ -359,6 +385,79 @@ logs 10e-r '2 of 3 gate slots of this box are busy, 2 kept' && pass "10e: one le
 touch "$T/h10e.go" "$T/h10f.go"
 wait_event 20 count 10e 1 || fail "10e: r never got a slot"
 export SPL_GATE_SLOTS=1 SPL_GATE_SLOT_DIR="$T/slots"; unset SPL_GATE_SLOT_LANE_ROOT SPL_GATE_SLOT_LAND_RESERVE
+
+# 11. SPL-8277: land turns arrive back to back, so one always waits when the
+# slot is freed. stream <case> <cut s>: h holds the slot, the review check r
+# queues, then 6 land turns: each joins BEFORE the holder ends and holds the
+# slot >= 700 ms. Sets STREAM_N, the land turns served before r
+stream() {
+  local c="$1" cur=h i t
+  export SPL_GATE_SLOT_LAND_AGE_SEC="$2" SPL_GATE_SLOT_DIR="$T/slots$c"
+  keeper "$c" h "${LAND[@]}"; wait_event 20 has "$c-h.in" || fail "$c: h never got the slot"
+  waiter "$c" r
+  keeper "$c" L1 "${LAND[@]}"; queued "$c" L1
+  for i in 2 3 4 5 6 7; do
+    (( i > 6 )) || { keeper "$c" "L$i" "${LAND[@]}"; queued "$c" "L$i"; }
+    t="$(now_ms)"; wait_event 20 past "$t" 700 || true
+    touch "$T/$c-$cur.go"; cur="L$((i - 1))"
+    wait_event 20 has "$c-$cur.in" || fail "$c: $cur never got the slot: $(cat "$T/$c-$cur.log")"
+  done
+  touch "$T/$c-$cur.go"
+  wait_event 20 count "$c" 8 || fail "$c: not every waiter got the slot: $(order "$c")"
+  STREAM_N="$(order "$c" | tr ' ' '\n' | grep -v '^h$' | grep -nx r | cut -d: -f1)"
+  STREAM_N=$(( ${STREAM_N:-99} - 1 ))
+}
+stream 11a 2
+(( STREAM_N <= 4 )) && pass "11a: past the cut the review check went ahead of the later land turns, after $STREAM_N of 6 ($(order 11a))" \
+  || fail "11a: the review check waited behind $STREAM_N of 6 back-to-back land turns: $(order 11a)"
+stream 11c 0
+(( STREAM_N == 6 )) && pass "11c: control: cut 0 (off), the same stream held it behind all 6 (the defect)" \
+  || fail "11c: control: with the cut off it went after $STREAM_N land turns, want 6: $(order 11c)"
+# 11b: below the cut; 11d: a land turn that joined before it
+export SPL_GATE_SLOT_LAND_AGE_SEC=60 SPL_GATE_SLOT_DIR="$T/slots11b"
+holder h11b
+waiter 11b r
+waiter 11b L "${LAND[@]}"
+touch "$T/h11b.go"
+wait_event 20 count 11b 2 || true
+[[ "$(order 11b)" == "L r" ]] && pass "11b: below the cut the later land turn still goes first (L r)" || fail "11b: served $(order 11b), want L r"
+export SPL_GATE_SLOT_LAND_AGE_SEC=1 SPL_GATE_SLOT_DIR="$T/slots11d"
+holder h11d
+waiter 11d L0 "${LAND[@]}"
+waiter 11d r
+t="$(now_ms)"; wait_event 20 past "$t" 1500 || true
+waiter 11d L1 "${LAND[@]}"
+touch "$T/h11d.go"
+wait_event 20 count 11d 3 || true
+[[ "$(order 11d)" == L0* ]] && pass "11d: the aged review check stayed behind the older land turn ($(order 11d))" || fail "11d: served $(order 11d), want L0 first"
+
+# 12. two slots, one reserved, both held by land turns
+export SPL_GATE_SLOTS=2 SPL_GATE_SLOT_DIR="$T/slots12"
+keeper 12 H1 "${LAND[@]}"; keeper 12 H2 "${LAND[@]}"
+wait_event 20 count 12 2 || fail "12: the land holders never got the slots"
+rm -f "$T/order-12"
+keeper 12 r; queued 12 r
+keeper 12 r2; queued 12 r2
+t="$(now_ms)"; wait_event 20 past "$t" 1500 || true
+keeper 12 L "${LAND[@]}"; queued 12 L
+touch "$T/12-H1.go"; wait_event 20 count 12 1 || true
+[[ "$(order 12)" == r ]] && pass "12: the aged review check took the first freed slot, ahead of the later land turn" || fail "12: the first freed slot went to '$(order 12)', want r"
+touch "$T/12-H2.go"; wait_event 20 count 12 2 || true
+[[ "$(order 12)" == "r L" ]] && pass "12: the land turn took the next freed slot: the reserve keeps the second aged review check out (r L)" || fail "12: served '$(order 12)', want r L"
+touch "$T/12-r.go" "$T/12-L.go" "$T/12-r2.go"
+wait_event 20 count 12 3 && pass "12: nobody is stuck ($(order 12))" || fail "12: not every waiter got a slot: $(order 12)"
+export SPL_GATE_SLOTS=1 SPL_GATE_SLOT_DIR="$T/slots"; unset SPL_GATE_SLOT_LAND_AGE_SEC
+
+# 13. the land age cut's source
+cut_of() { env "$@" bash -c '. "$1"; _gs_age_sec "$2" land' _ "$LIB" "$SPL_GATE_SLOT_DIR" 2>"$T/13.err"; }
+printf 'env:\n  prepush:\n    gate_slot_age_sec: 5\n    gate_slot_land_age_sec: 600\n' >"$T/age.yaml"
+[[ "$(cut_of SPL_GATE_SLOT_CNF="$T/no-key.yaml")" == 1800 ]] && pass "13: a cnf without the key reads 1800 s" || fail "13: no key reads '$(cut_of SPL_GATE_SLOT_CNF="$T/no-key.yaml")'"
+[[ "$(cut_of SPL_GATE_SLOT_CNF="$T/age.yaml")" == 600 ]] && pass "13: a cnf row of 600 reads 600" || fail "13: the cnf row reads '$(cut_of SPL_GATE_SLOT_CNF="$T/age.yaml")'"
+[[ "$(cut_of SPL_GATE_SLOT_CNF="$T/age.yaml" SPL_GATE_SLOT_LAND_AGE_SEC=0)" == 0 ]] && pass "13: 0 (off) wins over the cnf" || fail "13: the env 0 did not win"
+[[ "$(cut_of SPL_GATE_SLOT_CNF="$T/age.yaml" SPL_GATE_SLOT_LAND_AGE_SEC=x)" == 600 ]] && grep -q WARN "$T/13.err" \
+  && pass "13: a bad value is ignored with a WARN" || fail "13: a bad value: $(cat "$T/13.err")"
+[[ "$(SPL_GATE_SLOT_CNF="$T/age.yaml" SPL_GATE_SLOT_LAND_AGE_SEC=1 bash -c '. "$1"; _gs_age_sec /var/tmp/csi-spl-gate-slots land' _ "$LIB")" == 600 ]] \
+  && pass "13: on the real slot dir a variable does not move a check past land turns early" || fail "13: the variable counted on the real slot dir"
 
 [[ "$fails" -eq 0 ]] || { echo "gate-slot-land-prio: $fails failure(s)"; exit 1; }
 echo "gate-slot-land-prio: all passed"

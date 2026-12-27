@@ -95,8 +95,9 @@ const measure = (p) => p.evaluate(() => {
     meta: meta.map(Math.round),
     titleTop: r(title).t, descTop: r(desc).t, panelTop: r(panel).t, panelLeft: r(panel).l, descRight: r(desc).r,
     titlePx: parseFloat(getComputedStyle(title).fontSize), labelPx: parseFloat(cs.fontSize),
-    titleH: Math.round(r(title).h),
-    /* where the title's text starts (box + border + padding) vs the description's label */
+    /* the title's tap box: its label (SPL-9793), else the field itself */
+    titleH: Math.round(r(title.closest('label') || title).h),
+    /* where the title's text starts (the field covers its box inside the border) vs the description's label */
     titleText: Math.round(r(title).l + parseFloat(getComputedStyle(title).borderLeftWidth) + parseFloat(getComputedStyle(title).paddingLeft)),
     descLabel: Math.round(r(desc.querySelector('.issue-desc__label')).l),
     taps,
@@ -148,9 +149,10 @@ try {
       ok(`3 ${tag}: 12 px between the property rows`, m.gaps.length > 0 && m.gaps.every((g) => Math.abs(g - 12) <= 0.5), m.gaps)
       ok(`4 ${tag}: created / updated lines start on the value edge`, m.meta.length > 0 && m.meta.every((l) => Math.abs(l - m.vLefts[0]) <= 1), { meta: m.meta, v: m.vLefts[0] })
       const order = W <= 820 ? m.titleTop < m.descTop && m.descTop < m.panelTop : m.titleTop < m.descTop && m.panelLeft >= m.descRight
-      ok(`5 ${tag}: title, then description, then the panel (${W <= 820 ? 'below' : 'beside'}); the title outranks the labels`, order && m.titlePx >= 20 && m.titlePx > m.labelPx, { titleTop: m.titleTop, descTop: m.descTop, panelTop: m.panelTop, titlePx: m.titlePx, labelPx: m.labelPx })
+      ok(`5 ${tag}: title, then description, then the panel (${W <= 820 ? 'below' : 'beside'}); the title outranks the labels`, order && m.titlePx >= (W <= 820 ? 15 : 20) && m.titlePx > m.labelPx, { titleTop: m.titleTop, descTop: m.descTop, panelTop: m.panelTop, titlePx: m.titlePx, labelPx: m.labelPx })
       ok(`6 ${tag}: no sideways scroll`, !m.xScroll)
-      ok(`10 ${tag}: the title's text starts on the description label's edge`, Math.abs(m.titleText - m.descLabel) <= 1, { titleText: m.titleText, descLabel: m.descLabel })
+      /* a phone's title stands beside Back in the stripe (SPL-9793, open-issue-title.test.mjs) */
+      if (W > 820) ok(`10 ${tag}: the title's text starts on the description label's edge`, Math.abs(m.titleText - m.descLabel) <= 1, { titleText: m.titleText, descLabel: m.descLabel })
       if (W <= 820) ok(`7 ${tag}: title and property controls are >= 44 px tall`, m.titleH >= 44 && m.taps.every(([, h]) => h >= 44), { titleH: m.titleH, taps: m.taps })
       const c = contrast(m.labelColor, m.bg)
       ok(`8 ${tag}: labels readable on the page (contrast >= 3)`, c >= 3, { c, label: m.labelColor, bg: m.bg })

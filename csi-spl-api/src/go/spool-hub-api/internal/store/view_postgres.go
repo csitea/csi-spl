@@ -229,13 +229,16 @@ func (s *Postgres) queryTenantUnder(ctx context.Context, scope, tenant, sql stri
 // is a probe on that one topic inside the walk step. The steps below ask for
 // their arguments in a fixed order, which is the $n numbering.
 func viewTopicsSQL(tenant string, q TopicQuery) (string, []any) {
-	b := &topicsSQL{c: &sqlc{}, q: q}
+	b := &topicsSQL{c: &sqlc{}, q: q, band: len(q.TaskIDs) == 0 && priorityDrives(q)}
 	b.tn, b.now = b.c.arg(tenant), b.c.arg(q.Now)
 	walk := b.walkLatest() + b.walkParties()
 	door, aggDoor := b.readerDoor()
 	walk += door + b.walkTree() + archivedTopicHideSQL("l", b.tn, b.c.arg(q.Lobby)) // specs/041
 	if len(q.TaskIDs) > 0 {
 		return b.listed(walk) + b.summary(aggDoor), b.c.args
+	}
+	if b.band {
+		return b.banded(walk) + b.summary(aggDoor), b.c.args
 	}
 	return b.statement(walk, aggDoor, b.c.arg(pgLimit(q.Limit))), b.c.args
 }
@@ -246,6 +249,7 @@ type topicsSQL struct {
 	c       *sqlc
 	q       TopicQuery
 	tn, now string
+	band    bool // a set priority band: banded() reads it, walkPriority adds no IN
 }
 
 // msgs is the message filters on alias a (each call binds the channel anew).
@@ -350,7 +354,54 @@ func (b *topicsSQL) walkTree() string {
 		walk += " AND l.task_id IN (SELECT p.task_id FROM messages p WHERE p.tenant_id = " + b.tn +
 			" AND p.parent_task_id = " + p + "::uuid)" + b.first("IS NOT DISTINCT FROM "+p+"::uuid")
 	}
-	return walk + b.walkTags()
+	return walk + b.walkTags() + b.walkPriority()
+}
+
+// walkPriority is the priority band (SPL-9668). The default band is every
+// topic with no topic_priorities row or a row of the default, a probe of the
+// primary key per topic inside the walk (or after the head sort). A set band
+// is read by banded() from its own rows; only the since= delta (TaskIDs)
+// takes it here, as an IN.
+func (b *topicsSQL) walkPriority() string {
+	switch p := b.q.PriorityBand; {
+	case p <= 0 || b.band:
+		return ""
+	case p == TopicPriorityDefault:
+		return " AND COALESCE((SELECT tp.priority FROM topic_priorities tp WHERE tp.tenant_id = " + b.tn +
+			" AND tp.task_id = l.task_id), " + topicPriorityDefaultSQL + ") = " + topicPriorityDefaultSQL
+	default:
+		return " AND l.task_id IN (SELECT tp.task_id FROM topic_priorities tp WHERE tp.tenant_id = " + b.tn +
+			" AND tp.priority = " + b.c.arg(p) + ")"
+	}
+}
+
+// banded is w for a set priority band (SPL-9668): each topic of the band's
+// topic_priorities rows, its latest message passing walk (the cursor
+// included) read on its own messages_task_received range, newest first, cut
+// to the page. Like listed() and viewTopicsDueSQL, the cost is one short
+// probe per row of the band, never a walk of the channel: measured on the
+// test database, 200k messages, a channel of ~5 000 topics, 45 of them in
+// the band, reader door on (TestTopicPriorityBandWalkMatchesHeads,
+// SPOOL_TEST_PERF=1, n=20): the walk with the band as a probe took p50
+// 103-157 ms, the head read 53-80 ms; banded() takes p50 6-7 ms (36-37
+// topics a band), the default band's walk 9 ms, its head read 12 ms.
+func (b *topicsSQL) banded(walk string) string {
+	return `WITH d (task_id, received_at) AS (
+			SELECT l.task_id, l.received_at FROM topic_priorities tp CROSS JOIN LATERAL (
+				SELECT l.task_id, l.received_at FROM messages l
+				WHERE ` + walk + ` AND l.task_id = tp.task_id ORDER BY l.received_at DESC LIMIT 1
+			) l
+			WHERE tp.tenant_id = ` + b.tn + ` AND tp.priority = ` + b.c.arg(b.q.PriorityBand) + `
+		), w (task_id, received_at) AS (
+			SELECT d.task_id, d.received_at FROM d
+			ORDER BY d.received_at DESC, d.task_id::text DESC LIMIT ` + b.c.arg(pgLimit(b.q.Limit)) + `
+		)`
+}
+
+// priorityDrives: the band is a set one (not the default), read by banded()
+// on the walk; the head read never serves it.
+func priorityDrives(q TopicQuery) bool {
+	return q.PriorityBand > 0 && q.PriorityBand != TopicPriorityDefault
 }
 
 // walkTags is the multi-tag AND filter (spec 196 2.4, #4B): the topic is one

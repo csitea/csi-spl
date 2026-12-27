@@ -49,7 +49,7 @@ func (s *Postgres) headTables(ctx context.Context) bool {
 
 // headsServe: q is answered from the heads, once its tenant is marked.
 func (s *Postgres) headsServe(ctx context.Context, q TopicQuery) bool {
-	return (s.heads.on.Load() || TopicHeadsTestAll) && len(q.TaskIDs) == 0 && s.headTables(ctx)
+	return (s.heads.on.Load() || TopicHeadsTestAll) && len(q.TaskIDs) == 0 && !priorityDrives(q) && s.headTables(ctx)
 }
 
 // pgScopeTenantHeads is the head read's own batch header (spec 5.2): the
@@ -236,7 +236,8 @@ func (s *Postgres) viewTopicsHeadsUnlessClone(ctx context.Context, tenant, reade
 // ViewTopicsShadow is the shadow's pair (spec 5.1): the walk and the head
 // read of q in ONE REPEATABLE READ READ ONLY transaction, so both see one
 // snapshot and a send committed between them is no mismatch. ok false = the
-// head read does not apply (no tables, no backfill mark, a since= delta):
+// head read does not apply (no tables, no backfill mark, a since= delta, a
+// set priority band):
 // head is then nil and walk is the answer alone.
 func (s *Postgres) ViewTopicsShadow(ctx context.Context, tenant string, q TopicQuery) (walk, head []TopicRow, ok bool, err error) {
 	if err := checkTenant(tenant); err != nil {
@@ -245,7 +246,7 @@ func (s *Postgres) ViewTopicsShadow(ctx context.Context, tenant string, q TopicQ
 	if q.Parent != "" && !canonUUIDRe.MatchString(q.Parent) {
 		return nil, nil, false, nil
 	}
-	if len(q.TaskIDs) > 0 || !s.headTables(ctx) {
+	if len(q.TaskIDs) > 0 || priorityDrives(q) || !s.headTables(ctx) {
 		walk, err = s.walkTopicRows(ctx, tenant, q)
 		return walk, nil, false, err
 	}

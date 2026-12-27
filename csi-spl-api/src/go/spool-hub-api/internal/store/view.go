@@ -68,9 +68,13 @@ type TopicQuery struct {
 	// topics only): their DM lines are left out as DM=true leaves out the
 	// channel lines. The hub normalises them (NormalizeTopicTag), dedups and
 	// caps them at TopicTagsMax; the store dedups again.
-	Tags  []string
-	Limit int
-	Now   time.Time
+	Tags []string
+	// PriorityBand, when 1..5, lists only the topics of that priority, a
+	// topic nobody set counting as TopicPriorityDefault (SPL-9668: the hub
+	// reads a priority-sorted list band by band, spec 150 3.2). 0 = any.
+	PriorityBand int
+	Limit        int
+	Now          time.Time
 }
 
 // TopicRow is one task_id's aggregate. Times are hub receive times.
@@ -315,6 +319,9 @@ func (s *Memory) ViewTopics(_ context.Context, tenant string, q TopicQuery) ([]T
 			continue
 		}
 		r.Priority = s.topicPriorityLocked(tenant, id)
+		if q.PriorityBand > 0 && r.Priority != q.PriorityBand {
+			continue
+		}
 		r.Pause = s.topicPauseLocked(tenant, id)
 		r.Tags = s.topicTagsLocked().slugs(tenant, strings.ToLower(id))
 		out = append(out, *r)

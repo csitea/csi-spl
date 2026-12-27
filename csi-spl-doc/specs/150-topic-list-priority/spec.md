@@ -1,6 +1,14 @@
 # 150 Topic-list controls and discussion priority
 
-Version v2.5 (2026-12-26, SPL-9666): a channel's discussion list follows the
+Version v2.6 (2026-12-27, SPL-9668): the hub sorts a channel's WHOLE
+discussion list by priority, not only the loaded pages: `GET
+/v1/view/topics?sort=priority&dir=asc|desc` pages every discussion of the
+channel in priority order (section 3.2 "Scope", D1; the owner, t1
+`8359ccff`, msg `5efe624f`: "if I have selected that I want priority
+ascending order, on the top should be: 1. the priority 1, 1, 1, 1 2. 2, 2,
+2 ..."). Part 1 of 2, the hub; the web page follows as its own lane.
+
+v2.5 (2026-12-26, SPL-9666): a channel's discussion list follows the
 chosen sort alone; a discussion with unread messages no longer jumps to the
 edge (section 3.2, D9, C208; the owner, t1 `8359ccff`, msg `7040e142`:
 "Before, we had the logic that whenever a topic had new messages, that should
@@ -486,7 +494,26 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
   posts go to (spec 189 `pinEdge`). The sidebar, the replies inside an open
   discussion, direct messages, `/tag/` and search keep unread at the edge
   (SPL-2506).
-- **Scope: the loaded pages** (panel D1). The feed holds the newest pages
+- **Scope: the whole list under Priority** (v2.6, SPL-9668, owner t1
+  `8359ccff`, msg `5efe624f`; it ends panel D1's limit for this sort). The
+  hub sorts: `GET /v1/view/topics?sort=priority&dir=asc|desc` (view-v1
+  section 4.3) lists every discussion of the channel, priority 1 first
+  (`asc`, the default) or 5 first (`desc`); a discussion nobody set is 3;
+  inside a priority the last updated is first, then `task_id`. Its `next`
+  cursor carries the priority it stopped in, so scrolling goes on in that
+  order with no gap and no repeat; a cursor of the other sort is refused
+  (`400 bad_cursor`). The hub reads the list priority by priority
+  (`TopicQuery.PriorityBand`, `hub/topics_sort.go`): a priority other than
+  3 is the discussions of its `topic_priorities` rows, 3 is every other
+  discussion, each read newest first on the existing walk or head read, so
+  the read rights and the archive rule are the list's own. Without `sort=`
+  (or with `sort=last`) the answer is byte for byte the one before. Measured
+  on the test database (SPL-9668, see the commit): no new index.
+  Messages and Created stay client sorts over the loaded pages: neither
+  splits into a few bands, so each would read every discussion of the
+  channel (D1's reason holds for them).
+- **Scope: the loaded pages** (panel D1), for Messages, Created and the New
+  filter. The feed holds the newest pages
   (20 topics each, more on scroll). A sort or the New filter covers what is
   loaded. When an older page exists, a snackbar says "Sorted: the N topics
   loaded"; under New it says "Showing new among the N topics loaded". It
@@ -2007,7 +2034,7 @@ is in panel.md section 3.
 
 | id | question | decision | reason (evidence on `25e1686d6`) |
 |---|---|---|---|
-| D1 (P1) | server sort or client sort | client sort and filter over the loaded pages for v1, with the "N topics loaded" line; no `sort=` on the API now | `topic_heads` has one index, `(tenant_id, last_at DESC, task_id DESC)` (`rdb/0144:78`); a sort by count or priority would read every topic of the channel, the walk spec 099 removed. A server sort is a later spec that starts with a measurement |
+| D1 (P1) | server sort or client sort | client sort and filter over the loaded pages for v1, with the "N topics loaded" line; no `sort=` on the API now. v2.6 (SPL-9668, owner msg `5efe624f`): Priority is a server sort, `sort=priority`, read band by band (section 3.2); Messages and Created stay client sorts | `topic_heads` has one index, `(tenant_id, last_at DESC, task_id DESC)` (`rdb/0144:78`); a sort by count or priority would read every topic of the channel, the walk spec 099 removed. A server sort is a later spec that starts with a measurement |
 | D2 (P2) | where priority is stored | own table `topic_priorities` (0214), read for the page's task ids only | only the head trigger writes `topic_heads` (spec 099 4.1); a page read on the primary key costs one index probe per page |
 | D3 (P3) | how an ask links its discussion | explicit `fleet_asks.discussion` (rdb 0241, planned as 0215), set by the hub at write | a read-time prefix lookup would run per queued row on every queue read; `TopicsByPrefix` (`store/issue_discussions.go:102-104`) already does the one lookup at write |
 | D4 (P4) | issue priority vs discussion priority | separate; nothing copies (replaced in v1.2 by the owner, msgs `ee3d6efc`, `f061e485`: the issue follows its discussion, section 3.4 item 4) | two copies of one value drift; the queue reads the discussion's through D3 |

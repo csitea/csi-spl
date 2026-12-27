@@ -269,7 +269,7 @@ Both rules are one rule: **make claims that carry their own check.**
 
 Corollary: a control that can only detect what someone guessed in advance — a `must_not_contain` ban list, a path filter, an allow-list — **cannot prove absence**. Any confident claim that something is NOT happening has to come from somewhere other than such a control.
 <!-- /fragment -->
-<!-- spool-install: end claude-md sha256=baf53430cfa03ebee7402e611e4bc0724d35075e1352a541afaeb901557a87e1 -->
+<!-- spool-install: end claude-md sha256=16d63b0b0f0384b66d315f6064bc96192247b2f55b633e2735121a0e588e72bd -->
 <!-- fragment org/55-personal -->
 ## Personal rule
 

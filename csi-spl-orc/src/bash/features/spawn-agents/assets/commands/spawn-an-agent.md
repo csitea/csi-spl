@@ -82,6 +82,13 @@ The backup vendor is tried next, and if it is also unavailable, the work goes to
   line, or `row N of <KEY>` / `review of <KEY>` in the heading; a lane placed on an
   existing issue (`Issue: <KEY>`) came from that one. Monitoring -> Lanes and the
   lane's own issue link it; a brief with none shows none (spec 153 3.12).
+- A coding brief (Kind `simple_coding`, `complex_coding` or `tests`) starts from the template
+  `csi-spl-orc/src/bash/run/assets/spl-brief-header-check/coding-brief-template.md`: its header lines
+  and five sections, Inputs, Outputs, Edge cases, Touched modules and Red test, each with a body
+  (empty, TBD or a bare none is missing; write `none (<why>)`). Check it before you queue it:
+  `BRIEF_FILE=<brief> ./run -a do_spl_brief_header_check`. The enqueue checks a new row the
+  same way (cnf `env.box.brief_contract`, `warn` until the dispatch holder sets `refuse`;
+  spec 208 section 1.2, SPL-9259); briefs written by code (review seats, landers, takeovers) are exempt.
 - Where it starts: a new lane goes where the fleet load target puts it
   (`./run -a do_spl_box_pick`: the first box in the hub's fill order below its
   high mark, load5 / cpus, default band 50..75 %). `pick=hold` means every box

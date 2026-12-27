@@ -46,8 +46,8 @@ def case(*a, **k):
     jobs.append((a, k))
 
 
-FILES = ("heartbeat.log", "hook.err")
-REST, ODD = "all but heartbeat.log", "a broken or deep JSON"
+FILES = ("heartbeat.json", "heartbeat.log", "hook.err")
+REST, ODD = "all but the heartbeat", "a broken or too deep JSON"
 FULL = '{"session_id": "s\\u00e9\\ud83d", "tool_name": "B\\"ash", "cwd": "/"}'
 OLD = '{"calls": [{"sig": "a"}], "v": 1, "x": 1.50, "session": "old", "state": "idle"}'
 HELD = [("peer/c-900/held", "m1 x\n\n \x1f m2\n"), ("c-900/heartbeat.log", "a\n" * 99)]
@@ -63,7 +63,7 @@ for event in "SessionStart UserPromptSubmit PreToolUse Stop".split():
         case(event, REST, pay, files=[("c-900/heartbeat.json", OLD)])
     for pay in ("{", "nope", '{"a":' * 2000, '{"a":' + "[" * 994 + "]" * 994 + "}"):
         case(event, ODD, pay)
-    case(event, REST, '{"session_id":' + "[" * 298 + "]" * 298 + "}")
+    case(event, REST, '{"a":' + "[" * 993 + "]" * 993 + "}")
     case(event, LOG, files=[("c-900/heartbeat.log", "a\n" * 4000)])
     case(event, LOG if os.getuid() else REST, mode=0o555)
     case(event, "nothing", SPOOL_AGENT_ID="")
@@ -73,7 +73,7 @@ for event in "SessionStart UserPromptSubmit PreToolUse Stop".split():
 for event in ("PostToolUse", "StopFailure", "Nope"):
     case(event, "this event")
 case("UserPromptSubmit", "the transcript", '{"transcript_path": "/x"}', "claude")
-case("PreToolUse", REST, '{"tool_name": 7}')
+case("PreToolUse", "a payload field that is no string", '{"tool_name": 7}')
 with concurrent.futures.ThreadPoolExecutor(4) as pool:
     done = list(pool.map(lambda j: run(*j[0], **j[1]), jobs))
 bad = [why for ok, why in done if not ok]

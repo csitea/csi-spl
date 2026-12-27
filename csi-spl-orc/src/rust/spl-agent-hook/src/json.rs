@@ -4,8 +4,8 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt::Write;
 
-/// Open arrays and objects at once: CPython 3.11's limit from the hook's `loads`.
-const MAX_DEPTH: usize = 995;
+/// Open arrays and objects at once: CPython 3.11's limit for a payload in the hook's `main`.
+const MAX_DEPTH: usize = 994;
 
 pub enum Value<'a> {
     /// null, true, false or a number, as Python prints it back.
@@ -16,9 +16,13 @@ pub enum Value<'a> {
     Obj(Vec<(Cow<'a, str>, Value<'a>)>),
 }
 
+/// str.strip() and str.split(): Unicode white space plus \x1c..\x1f
+pub fn space(c: char) -> bool {
+    c.is_whitespace() || ('\x1c'..='\x1f').contains(&c)
+}
+
 pub fn loads(text: &str) -> Option<Value<'_>> {
-    // str.strip(): Unicode white space plus \x1c..\x1f
-    let s = text.trim_matches(|c: char| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c));
+    let s = text.trim_matches(space);
     let mut p = Parser { s, i: 0 };
     let v = p.value(0)?;
     (p.i == s.len()).then_some(v)

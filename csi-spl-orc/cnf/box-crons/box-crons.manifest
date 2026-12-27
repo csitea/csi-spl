@@ -63,6 +63,9 @@ owner-digest      | 7 * * * *       | src/bash/scripts/owner-digest-cron.sh     
 issue-close-landed | */5 * * * *     | src/bash/scripts/issue-close-landed-cron.sh             | issue-close-landed/cron.log | | desk:rsp
 # spec 150 3.4 item 4 (SPL-4813): the discussions' priorities reach their issues and lanes; acts on the dispatch holder's box
 topic-prio-sync   | */5 * * * *     | src/bash/scripts/topic-prio-sync-cron.sh                | topic-prio-sync/cron.log | | desk | home
+# SPL-9726 (spec 034 FR-RI-005): the 10th issue of a discussion starts its re-incarnation; acts on the dispatch holder's box,
+# off until cnf env.box.discussion_over_limit.workspaces turns a workspace on
+discussion-over-limit | */5 * * * * | src/bash/scripts/discussion-over-limit-cron.sh          | discussion-over-limit/cron.log | | desk
 done-claim-check  | */5 * * * *     | src/bash/scripts/done-claim-check-cron.sh               | done-claim-check/cron.log |
 # spec 206 F2 row R05 (SPL-7812): a box off the dispatch lease verifies the R7 PASS lines whose reviewer or author is on it; one review-verified: note to the holder, as role seat 1
 review-verify     | */5 * * * *     | src/bash/scripts/review-verify-cron.sh                  | review-verify/cron.log | | desk

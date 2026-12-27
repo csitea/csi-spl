@@ -210,6 +210,58 @@ holder). Built as answered.
 | OQ-R4 | The old topic after the re-incarnation | B: it is archived (after the pointer line) |
 | OQ-R5 | Who may pick the action | A: anyone who may post in the topic; moving the issues needs issue-write rights |
 
+### The 10th issue starts it by itself (SPL-9726)
+
+The owner's words (HUM-10, t1 96cccb6b, 2026-12-27, verbatim):
+
+> Well, regardless of whether or not the issues are archived, they must be shown there, belonging to those discussions. (6cd4a2de)
+
+> And then, if there are more than 9 issues, kicks the logic for the discussion incarnation. (b3d3b7bb)
+
+> This is just done solely for the fact that humans cannot handle more than 10 items at once. (8d8c8267)
+
+`do_spl_discussion_over_limit` (csi-spl-orc) runs every 5 min on the box that
+holds the dispatch lease:
+
+- **What counts**: all issues linked to the discussion, archived ones too,
+  deleted ones not. `limit` is 9.
+- **What starts one**: an issue that was not there before joins a discussion
+  that then has more than 9. A discussion that was over 9 already starts one
+  only with its next new issue. An issue that is taken out and comes back is
+  not a new one.
+- **What starts**: the dispatch holder gets one task, the same text as the
+  menu action (`reincarnatePost`, run from the web page's own module). Nothing
+  is posted in the discussion. The seat's steps above do the rest: the open
+  issues move, the finished ones stay.
+- **More than 9 open issues**: a re-incarnation would carry them all along, so
+  the task names the split rule (spec 135 section 13) instead.
+- **How often**: at most one start per run (the oldest new link first, the
+  others wait for the next run) and one per discussion ever; the new
+  discussion is another one.
+- **Never for**: a paused or archived discussion, a direct message, an issue's
+  own discussion, the lobby, the system channels, the issue backlog, one
+  excluded in the cnf, one where a re-incarnation was already asked or such a
+  task is queued or running. Also left out, because an agent may not read or
+  answer there: a private scope, an encrypted workspace, a channel with AI
+  agents off. An issue that joins during a pause is recorded; after the
+  resume the next new issue starts one.
+- **The record**: `$SPOOL_ROOT/dispatch/discussion-over-limit-<env>.state` on
+  the box, and `.started.tsv` beside it. The first run, and a run whose state
+  is lost or damaged, records and starts nothing. When the lease moves, the
+  new box records first; it finds a start of the other box in the hub's copy
+  of the task (kept 90 days), so none is started twice in that time. An issue
+  that crosses the limit just before such a first run starts nothing; the next
+  one does.
+- **The switch**: cnf `env.box.discussion_over_limit` (`limit`, `workspaces`,
+  `excluded`). It ships off. A workspace that is off keeps no record.
+- **The report**: `ENV=prd ./run -a do_spl_discussion_over_limit` (the
+  default) lists every discussion over the limit and what a run would do. It
+  writes and sends nothing.
+
+To turn it on: read the report, set `workspaces: { t1: true }`, land it, then
+on each box that may hold the lease
+`cd csi-spl-orc && BOX_CRONS_ONLY=discussion-over-limit DRY_RUN=0 ./run -a do_install_box_crons`.
+
 ### Requirements
 
 | id | requirement | status |
@@ -218,5 +270,6 @@ holder). Built as answered.
 | FR-RI-002 | The pick posts the desk instruction with the new title `<old title> <yyyy-mm-dd UTC>` and the seat's six steps (the last: archive the old topic) | Implemented (SPL-8900): `reincarnateTitle`, `reincarnatePost` (same file); unit + e2e as above |
 | FR-RI-003 | `POST /v1/topics/{task_id}/issues/move` moves the open issues of the old topic to the new one in one transaction, then its loops, issue writers only; the agent op `move-open` (`spool issue move-open --from <old> --to <new>`) is the seat's door to the same rule | Implemented (SPL-8900): `internal/hub/topic_issue_move.go`, `internal/store/issue_discussion_move.go`; contract `../039-spool-issues/contracts/issues-v1.md` section 2.3; tests `topic_issue_move_test.go`, `issue_discussion_move_test.go` (Postgres, two writers), `topic_loop_move_test.go` |
 | FR-RI-004 | The gist links the old topic and copies no secret and no DM line | Partial (SPL-8900): stated in the seat's prompt (`reincarnatePost` step 3, unit-tested); what a seat writes is review only. The move itself checks that the new topic's opening post links `/t/<old>` |
+| FR-RI-005 | A new issue that takes a discussion over 9 issues (archived ones count) hands the dispatch holder one re-incarnate task by itself, or the split rule when more than 9 are open; one start per run, one per discussion ever, none for what was over before | Implemented, ships off (SPL-9726): `csi-spl-orc/src/bash/run/spl-discussion-over-limit.func.sh`, judged by `src/bash/scripts/discussion-over-limit.py`; test `src/bash/tests/discussion-over-limit.tst.sh` |
 
-<!-- version: 0.4.0 · updated: 2026-12-21 · last-edit: 2026-12-21T16:30:00Z -->
+<!-- version: 0.5.0 · updated: 2026-12-27 · last-edit: 2026-12-27T16:30:00Z -->

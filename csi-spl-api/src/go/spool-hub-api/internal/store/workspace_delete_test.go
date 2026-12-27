@@ -562,6 +562,82 @@ func (p *wsdPair) checkRefs(t *testing.T) {
 	}
 }
 
+// TestWorkspaceDeleteAccounts: D10 asks for a membership row, not an active
+// one. A member of A who is suspended in B keeps the account; one whose only
+// membership is a suspended one in A loses it, with every login it has.
+func TestWorkspaceDeleteAccounts(t *testing.T) {
+	ctx := context.Background()
+	for name, s := range drivers(t) {
+		t.Run(name, func(t *testing.T) {
+			p := newWsdPair(t, s)
+			inB, inA := uid("paused-b-")+"@example.com", uid("paused-a-")+"@example.com"
+			kept, gone := p.member(t, p.a, inB), p.member(t, p.a, inA)
+			p.member(t, p.b, inB)
+			off := s.(interface {
+				SetMemberDisabled(context.Context, string, string, bool, time.Time) error
+			})
+			if err := errors.Join(off.SetMemberDisabled(ctx, p.b, kept, true, p.now), off.SetMemberDisabled(ctx, p.a, gone, true, p.now)); err != nil {
+				t.Fatal(err)
+			}
+			for _, hum := range []string{kept, gone} {
+				p.addLogin(t, "google", hum)
+				p.addLogin(t, "github", hum)
+				if n := p.logins(t, hum); n < 2 {
+					t.Fatalf("CONTROL: %d logins before the erase, want both", n)
+				}
+			}
+			had := p.logins(t, kept)
+			p.freeze(t)
+			p.erase(t)
+			names := s.(interface {
+				DisplayName(context.Context, string) (string, error)
+			})
+			if n, err := names.DisplayName(ctx, kept); err != nil || n == "" || p.logins(t, kept) != had {
+				t.Errorf("suspended in B: %q %v, %d logins, want the account and its %d", n, err, p.logins(t, kept), had)
+			}
+			if n, err := names.DisplayName(ctx, gone); (err == nil && n != "") || p.logins(t, gone) != 0 {
+				t.Errorf("suspended in A, nowhere else: %q %v, %d logins, want none of it", n, err, p.logins(t, gone))
+			}
+		})
+	}
+}
+
+// addLogin ties one more sign-in identity to hum.
+func (p *wsdPair) addLogin(t *testing.T, provider, hum string) {
+	t.Helper()
+	subject := uid("sub-")
+	switch st := p.s.(type) {
+	case *Postgres:
+		if _, err := st.pool.Exec(context.Background(), `INSERT INTO human_identities (provider, subject, human_id, email)
+			VALUES ($1, $2, $3, $2 || '@example.com')`, provider, subject, hum); err != nil {
+			t.Fatal(err)
+		}
+	case *Memory:
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		st.hum.identities[[2]string{provider, subject}] = &memIdent{human: hum, email: subject + "@example.com"}
+	}
+}
+
+func (p *wsdPair) logins(t *testing.T, hum string) (n int) {
+	t.Helper()
+	switch st := p.s.(type) {
+	case *Postgres:
+		if err := st.pool.QueryRow(context.Background(), `SELECT count(*) FROM human_identities WHERE human_id = $1`, hum).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+	case *Memory:
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		for _, i := range st.hum.identities {
+			if i.human == hum {
+				n++
+			}
+		}
+	}
+	return n
+}
+
 // wsdWithout is the erase's steps less the ones named name.
 func wsdWithout(name string) []wsDelStep {
 	return slices.DeleteFunc(wsDelSteps(), func(s wsDelStep) bool { return s.name == name })

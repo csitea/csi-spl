@@ -249,7 +249,9 @@ holds the dispatch lease:
   the box, and `.started.tsv` beside it. The first run, and a run whose state
   is lost or damaged, records and starts nothing. When the lease moves, the
   new box records first; it finds a start of the other box in the hub's copy
-  of the task (kept 90 days), so none is started twice in that time. An issue
+  of the task (kept 90 days), so none is started twice in that time. So the
+  hub gets its copy first, and the holder's inbox only after the hub took it: a
+  task the hub refuses counts as not sent, and the next run tries again. An issue
   that crosses the limit just before such a first run starts nothing; the next
   one does.
 - **The switch**: cnf `env.box.discussion_over_limit` (`limit`, `workspaces`,
@@ -272,4 +274,4 @@ on each box that may hold the lease
 | FR-RI-004 | The gist links the old topic and copies no secret and no DM line | Partial (SPL-8900): stated in the seat's prompt (`reincarnatePost` step 3, unit-tested); what a seat writes is review only. The move itself checks that the new topic's opening post links `/t/<old>` |
 | FR-RI-005 | A new issue that takes a discussion over 9 issues (archived ones count) hands the dispatch holder one re-incarnate task by itself, or the split rule when more than 9 are open; one start per run, one per discussion ever, none for what was over before | Implemented, ships off (SPL-9726): `csi-spl-orc/src/bash/run/spl-discussion-over-limit.func.sh`, judged by `src/bash/scripts/discussion-over-limit.py`; test `src/bash/tests/discussion-over-limit.tst.sh` |
 
-<!-- version: 0.5.0 · updated: 2026-12-27 · last-edit: 2026-12-27T16:30:00Z -->
+<!-- version: 0.5.1 · updated: 2026-12-27 · last-edit: 2026-12-27T20:00:00Z -->

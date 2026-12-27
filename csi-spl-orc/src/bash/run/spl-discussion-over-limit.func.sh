@@ -70,8 +70,9 @@ spl_over_limit_cnf() {
 
 # spl_over_limit_run <tmp> <dry>: read, judge, then send one and record.
 spl_over_limit_run() {
-  local tmp="$1" dry="$2" py="$PROJ_PATH/src/bash/scripts/discussion-over-limit.py"
+  local tmp="$1" dry="$2" f py="$PROJ_PATH/src/bash/scripts/discussion-over-limit.py"
   local state="$LEASE_DIR/discussion-over-limit-$ENV.state" ledger="$LEASE_DIR/discussion-over-limit-$ENV.started.tsv"
+  if (( ! dry )); then for f in "$LEASE_DIR/discussion-over-limit-$ENV.send."*; do [[ ! -f "$f" ]] || spl_over_limit_finish "$f"; done; fi
   spl_over_limit_read "$tmp" || return 1
   python3 "$py" pick "$tmp/cnf.json" "$tmp/rows" "$state" "$ledger" "$tmp" || return 1
   spl_over_limit_evidence "$tmp" || return 1
@@ -99,106 +100,36 @@ spl_over_limit_text() {
 }
 
 # spl_over_limit_send <tmp> <ledger>: the ledger row first, so a run killed
-# after the send never sends it twice; taken out again when nothing was sent.
+# after the send never sends it twice; taken out again when the hub refused.
 spl_over_limit_send() {
-  local ws topic kind send="${SWEEP_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}" holder rc=0
+  local ws topic kind f
   IFS=$'\t' read -r ws topic kind < <(jq -r '[.ws, .topic, .kind] | @tsv' "$1/start.json")
-  holder="$(spl_sweep_holder)"
-  cp "$2" "$1/ledger.old" && printf '%s\t%s\t%s\t%s\n' "$ws" "$topic" "$(date -u +%FT%TZ)" "$kind" >>"$2" ||
-    { do_log "FATAL cannot write $2: nothing was sent"; return 1; }
-  SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" bash "$send" --from "$SWEEP_FROM" --to "$holder" --kind task \
-    --task "dispatch-${topic:0:8}" --body-file "$1/task.md" >"$1/send.out" 2>&1 9>&- || rc=$?
+  f="$LEASE_DIR/discussion-over-limit-$ENV.send.${topic:0:8}.$(</proc/sys/kernel/random/uuid)"
+  cp "$2" "$1/ledger.old" && printf '%s\t%s\t%s\t%s\n' "$ws" "$topic" "$(date -u +%FT%TZ)" "$kind" >>"$2" &&
+    cp "$1/task.md" "$f" || { do_log "FATAL cannot write $2 or $f: nothing was sent"; rm -f "$f"; return 1; }
+  echo "START $kind $ws $topic"
+  spl_over_limit_finish "$f" && return 0
+  (( $? == 1 )) && return 0
+  cat "$1/ledger.old" >"$2"; rm -f "$f"; return 1
+}
+
+# spl_over_limit_finish <file>: one task, <...>.send.<topic8>.<msg id>: first
+# the hub's record of it, WAITED for (spool-send.sh copies a same-box message to
+# the hub detached and drops the result, and --to-this-box never leaves the
+# box), then the holder's inbox and pane. The file goes last: a run that died
+# in between is finished by the next one; the hub keeps one row per msg id.
+# 0 delivered; 1 on the hub, not in the inbox yet; 2 not on the hub, not sent.
+# A record the desk answers `pending` for is signed and queued there: exit 0.
+spl_over_limit_finish() {
+  local dir="$PROJ_PATH/src/bash/features/spawn-agents/scripts" id="${1##*.}" task="${1%.*}" holder rc=0
+  local -a msg; task="dispatch-${task##*.}"; holder="$(spl_sweep_holder)"
+  msg=(--from "$SWEEP_FROM" --to "$holder" --kind task --task "$task"); export SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}"
+  bash "$dir/spool-record-forward.sh" "${msg[@]}" --msg-id "$id" --body "$(<"$1")" >/dev/null 2>&1 9>&- ||
+    { do_log "WARN discussion-over-limit: the hub did not take the task to $holder (exit $?), not sent: $SPOOL_ROOT/.record/forward.log"; return 2; }
+  SPOOL_RECORD_CMD=true bash "${SWEEP_SEND:-$dir/spool-send.sh}" "${msg[@]}" --body-file "$1" >/dev/null 2>&1 9>&- || rc=$?
   # 5, 6 and 7: in the inbox, only the pane was not rung
   case "$rc" in
-    0|5|6|7) echo "SENT $holder: $kind $ws $topic" ;;
-    *) cat "$1/ledger.old" >"$2"
-      do_log "WARN discussion-over-limit: the task to $holder was not sent (exit $rc): $(tail -1 "$1/send.out")"; return 1 ;;
+    0|5|6|7) rm -f "$1"; echo "SENT $holder: $task" ;;
+    *) do_log "WARN discussion-over-limit: $task is on the hub but did not reach $holder (exit $rc); the next run sends it"; return 1 ;;
   esac
-}
-
-# spl_over_limit_read <tmp>: <tmp>/rows from the hub (or the test's file).
-spl_over_limit_read() {
-  if [[ -n "${OVER_LIMIT_ROWS_FILE:-}" ]]; then cp "$OVER_LIMIT_ROWS_FILE" "$1/rows"; return; fi
-  do_require_bin psql && do_spl_cloud_cnf && do_gcp_pin_account "$SPL_CNF" &&
-    do_gcp_require_live_account "$GCP_ACCOUNT" || return 1
-  spl_via_proxy _spl_over_limit_rows "$1" || { do_log "FATAL could not read the discussions of $ENV: nothing starts"; return 1; }
-}
-
-# spl_over_limit_evidence <tmp>: <tmp>/evidence for the candidates; no hub
-# call without one.
-spl_over_limit_evidence() {
-  if [[ ! -s "$1/cand.tsv" ]]; then echo END >"$1/evidence"; return; fi
-  if [[ -n "${OVER_LIMIT_EVIDENCE_FILE:-}" ]]; then cp "$OVER_LIMIT_EVIDENCE_FILE" "$1/evidence"; return; fi
-  spl_via_proxy _spl_over_limit_evidence "$1" || { do_log "FATAL could not read the candidates of $ENV: nothing starts"; return 1; }
-}
-
-# _spl_over_limit_psql <out> [psql arg]...: stdin, in one read-only transaction.
-_spl_over_limit_psql() {
-  local out="$1"; shift
-  { echo "BEGIN READ ONLY; SET LOCAL app.rls_scope = 'operator'; SET LOCAL statement_timeout = '60s';"; cat; echo "COMMIT;"; } |
-    PGOPTIONS='-c default_transaction_read_only=on' spl_pg_env "$SPL_PROXY_DSN" \
-      psql -X -q -At -F $'\t' -v ON_ERROR_STOP=1 "$@" >"$out"
-}
-
-# The rows (discussion-over-limit.py says the columns). A link to another
-# workspace's topic is not counted. The state is asked over the limit only.
-_spl_over_limit_rows() {
-  _spl_over_limit_psql "$1/rows" -v lim="$(jq -r .limit "$1/cnf.json")" \
-    -v ws="$(jq -r '.workspaces | keys | join(",")' "$1/cnf.json")" <<SQL
-SELECT 'W', t.tenant_id, (SELECT count(*) FROM issue_discussions d WHERE d.tenant_id = t.tenant_id)
-  FROM tenants t WHERE t.tenant_id = ANY (string_to_array(:'ws', ','));
-WITH d AS MATERIALIZED (
-  SELECT d.tenant_id, d.task_id, count(*) AS n,
-         count(*) FILTER (WHERE i.archived_at IS NULL AND i.status NOT IN ('done', 'diss')) AS open,
-         string_agg(d.number || ':' || extract(epoch FROM d.linked_at)::bigint, ',' ORDER BY d.number) AS nums
-    FROM issue_discussions d JOIN issues i ON i.tenant_id = d.tenant_id AND i.number = d.number
-   WHERE d.tenant_id = ANY (string_to_array(:'ws', ',')) AND d.origin_tenant IS NULL AND i.deleted_at IS NULL
-   GROUP BY 1, 2)
-SELECT 'D', d.tenant_id, d.task_id, CASE WHEN d.n <= :lim THEN 'ok'
-         WHEN d.task_id = issue_discussion_default(d.tenant_id) THEN 'the issue backlog'
-         WHEN o.msg_id IS NULL THEN 'no message left'
-         WHEN o.channel IS NULL THEN 'direct message'
-         WHEN o.channel = 'issues' THEN 'an issue''s own discussion'
-         WHEN o.channel = 'lobby' THEN 'the lobby'
-         WHEN o.channel IN ('tasks', 'probe') THEN 'system channel'
-         WHEN c.archived_at IS NOT NULL OR c.deleted_at IS NOT NULL OR EXISTS (SELECT 1 FROM messages a
-               WHERE a.tenant_id = d.tenant_id AND a.task_id = d.task_id AND a.archived_at IS NOT NULL) THEN 'archived'
-         WHEN EXISTS (SELECT 1 FROM topic_pauses p WHERE p.tenant_id = d.tenant_id AND p.task_id = d.task_id) THEN 'paused'
-         WHEN $(_spl_sweep_private_sql o) THEN 'private'
-         WHEN coalesce(w.settings->'spool_enc' = 'true'::jsonb, false) THEN 'encrypted workspace'
-         WHEN c.humans_only_at IS NOT NULL
-              OR NOT coalesce(c.ai_agents, (w.settings->>'channel_ai_agents')::boolean, true) THEN 'AI agents are off'
-         ELSE 'ok' END, d.n, d.open, d.nums
-  FROM d JOIN tenants w ON w.tenant_id = d.tenant_id
-  LEFT JOIN LATERAL (SELECT f.tenant_id, f.msg_id, f.channel, f.is_private_scope FROM messages f
-         WHERE d.n > :lim AND f.tenant_id = d.tenant_id AND f.task_id = d.task_id
-         ORDER BY f.received_at, f.msg_id LIMIT 1) o ON true
-  LEFT JOIN channels c ON c.tenant_id = o.tenant_id AND c.channel_id = o.channel
- ORDER BY 2, 3;
-SELECT 'END';
-SQL
-}
-
-# Per candidate: why it is not started ('' = it may), and its opening post.
-# "started on another box" reads the hub's copy of the task this action sent
-# (spec 058 section 7), so a lease that moved starts no second one.
-_spl_over_limit_evidence() {
-  _spl_over_limit_psql "$1/evidence" -v cand="$(jq -Rsc 'split("\n") | map(select(. != "") | split("\t"))' "$1/cand.tsv")" <<'SQL'
-WITH k AS MATERIALIZED (SELECT e->>0 AS tenant_id, (e->>1)::uuid AS task_id, (e->>2)::uuid AS sent_on
-  FROM jsonb_array_elements(:'cand'::jsonb) e)
-SELECT k.tenant_id, k.task_id,
-       CASE WHEN EXISTS (SELECT 1 FROM messages r WHERE r.tenant_id = k.tenant_id AND r.task_id = k.task_id
-                AND r.body LIKE '**AI action: Re-incarnate discussion** (ai-action=reincarnate)%') THEN 'a re-incarnation was already asked there'
-            WHEN EXISTS (SELECT 1 FROM tenants t JOIN messages r ON r.tenant_id = t.tenant_id AND r.task_id = k.sent_on
-                WHERE strpos(r.body, 'discussion-over-limit ' || k.task_id) > 0) THEN 'started on another box'
-            WHEN EXISTS (SELECT 1 FROM fleet_asks f WHERE f.state IN ('open', 'acked', 'queued', 'needs_owner')
-                AND (f.discussion = k.task_id OR f.topic IN (k.task_id::text, 'dispatch-' || left(k.task_id::text, 8)))
-                AND concat_ws(' ', f.topic, f.placement, f.summary) ~* 're-?incarnat|issue.?split') THEN 'such a task is queued or running'
-            ELSE '' END,
-       translate(encode(convert_to(json_build_object('task_id', o.task_id, 'msg_id', o.msg_id, 'channel', o.channel,
-         'from', o.from_id, 'from_box', o.from_box, 'typed_by', o.typed_by, 'is_parent', 1, 'body', o.body)::text, 'UTF8'), 'base64'), E'\n', '')
-  FROM k JOIN LATERAL (SELECT m.* FROM messages m WHERE m.tenant_id = k.tenant_id AND m.task_id = k.task_id
-         ORDER BY m.received_at, m.msg_id LIMIT 1) o ON true;
-SELECT 'END';
-SQL
 }

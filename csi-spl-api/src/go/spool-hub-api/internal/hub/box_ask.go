@@ -24,6 +24,8 @@ import (
 //	                  discussion is the owner topic it works for (rdb 0241),
 //	                  else resolved from a topic dispatch-<topic8>
 //	ask_op list     - each ask carries its discussion's priority (1..5)
+//	ask_op list     - {page} answers one page, {page, stream} every page of one
+//	                  read as its own frame (box_ask_page.go)
 //	ask_op list     - the fleet's open asks to a role, oldest first (all: + closed week)
 //	                  a list of role orch (not all) also carries p1_open, the
 //	                  unfinished issues of the priority-1 discussions
@@ -152,6 +154,7 @@ type askUpdate struct {
 	Refuse        string `json:"refuse"` // role od release: the harness joins not_by
 	Page          bool   `json:"page"`   // list: answer one page, Next names the rest (SPL-4018)
 	After         string `json:"after"`  // list, page: the Next of the page before
+	Stream        bool   `json:"stream"` // list, page: send every page of this one read, unasked (SPL-9765)
 }
 
 // odEnqueue is an enqueue request's Ask object.
@@ -194,9 +197,13 @@ type askAnswer struct {
 	Category *AskCategoryRow `json:"category,omitempty"`
 	// list with page: the cursor of the next page; "" = this was the last
 	Next string `json:"next,omitempty"`
+	// list with stream: the page Next names follows on this socket, unasked
+	More bool `json:"more,omitempty"`
 	// list of the open orch asks, first page: what is left of the priority-1
 	// discussions (SPL-9515, fleet_prio_one_open.go); absent = not read
 	P1Open *prioOneOpenJSON `json:"p1_open,omitempty"`
+	// the answer sent after this one (More), from the same read
+	follow *askAnswer
 }
 
 func askTime(t time.Time) string {
@@ -245,12 +252,16 @@ func (s *Server) onAsk(ctx context.Context, x *session, f wire.Frame) {
 		x.fail(ctx, id, ae.token, ae.status, ae.detail)
 		return
 	}
-	raw, err := json.Marshal(out)
-	if err != nil {
-		x.fail(ctx, id, "internal", http.StatusInternalServerError, "reply does not encode")
-		return
+	for p := &out; p != nil; p = p.follow {
+		raw, err := json.Marshal(p)
+		if err != nil {
+			x.fail(ctx, id, "internal", http.StatusInternalServerError, "reply does not encode")
+			return
+		}
+		if x.write(ctx, wire.Frame{Type: wire.TAsk, MsgID: id, AskOp: f.AskOp, Fleet: f.Fleet, Ask: raw}) != nil {
+			return
+		}
 	}
-	x.write(ctx, wire.Frame{Type: wire.TAsk, MsgID: id, AskOp: f.AskOp, Fleet: f.Fleet, Ask: raw}) //nolint:errcheck
 }
 
 // boxAsk checks the frame and records, updates or lists the asks.
@@ -398,7 +409,9 @@ func (s *Server) askList(ctx context.Context, x *session, f wire.Frame) (askAnsw
 		return out, nil
 	}
 	var ae *issueErr
-	out.Asks, out.Next, ae = askPage(kept, in.After)
+	if out.Asks, out.Next, ae = askPage(kept, in.After); ae == nil && in.Stream {
+		ae = askFollow(&out, kept)
+	}
 	return out, ae
 }
 

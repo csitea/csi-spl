@@ -460,6 +460,9 @@ Manage structured Qto outline documents, folders, and content items via the hub 
 | `delete` | `<doc-id> [<item-id>] [--rev <n>]` | Delete an item subtree or an entire document |
 | `rename` | `<doc-id> --title <t> [--rev <n>]` | Rename document |
 | `export` | `<doc-id> [--item <id>] [--out <file>] [--from <read.json>]` | Export document outline to CommonMark |
+| `tags` | `<doc-id>` | List the document's tags |
+| `tag-add` | `<doc-id> <tag>` | Tag the document (at most 10 tags); a tag it already has changes nothing |
+| `tag-remove` | `<doc-id> <slug>` | Remove a tag from the document |
 
 ```bash
 spool doctree list

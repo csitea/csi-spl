@@ -44,6 +44,9 @@ import (
 //	doctree asset-put <doc> <path> --file f      a picture under its md-relative path (doctree_assets.go)
 //	doctree asset-get <doc> <path>               it back, as JSON with the bytes in base64
 //	doctree media-put <doc> --file f [--name n]  any file into the doc, kind by type (doctree_media.go)
+//	doctree tags <doc>                           the doc's tags (doctree_tags.go)
+//	doctree tag-add <doc> <tag>                  tag it; a tag it has changes nothing
+//	doctree tag-remove <doc> <slug>              untag it
 //
 // The item kinds of add (the WUI's model: an item is a heading; its body is
 // the paragraph text; its attrs carry one code block and one image):
@@ -76,7 +79,7 @@ const (
 	docTreeAPI      = "/v1/workspace/doctree"
 	docTreeRespMax  = 64 << 20 // a whole document of up to 20,000 items
 	docTreeImageMax = 5 << 20  // hub DocTreeImageMax
-	docTreeUsage    = "usage: spool doctree list|nodes|folder|folder-delete|create|head|read|add|edit|move|delete|rename|export|asset-put|asset-get|media-put ..."
+	docTreeUsage    = "usage: spool doctree list|nodes|folder|folder-delete|create|head|read|add|edit|move|delete|rename|export|asset-put|asset-get|media-put|tags|tag-add|tag-remove ..."
 )
 
 // dtItem is one item as the hub sends it.
@@ -212,6 +215,10 @@ func dtStatusError(status int, body []byte) error {
 		Detail string `json:"detail"`
 	}
 	_ = json.Unmarshal(body, &eb) //nolint:errcheck // non-JSON falls through to docStatusError
+	switch eb.Error {
+	case "bad_tag", "too_many_tags", "repo_docs_untaggable": // the tag routes' own codes
+		return fmt.Errorf("%d: %s (%s)", status, eb.Error, eb.Detail)
+	}
 	switch status {
 	case http.StatusPreconditionFailed:
 		return fmt.Errorf("412: stale rev, the document changed since it was read: read it again (%s)", eb.Detail)

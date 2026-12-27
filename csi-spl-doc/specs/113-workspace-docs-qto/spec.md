@@ -431,6 +431,9 @@ one its 404. `do_spl_desk_doctree` runs it as a writing verb (a dry run
 unless `DRY_RUN=0`). Tests: `go test -run TestDocTreeFolderDelete ./cmd/spool/`,
 `csi-spl-orc/src/bash/tests/doctree-folder-delete-verb.tst.sh`.
 
+`spool doctree tags <doc>`, `tag-add <doc> <tag>` and `tag-remove <doc>
+<slug>` (SPL-9483) read and write a document's tags: spec 196 section 9.4.
+
 ## 8. Rules
 
 - Distribution hygiene: no literal domains, hosts, or personal names; read

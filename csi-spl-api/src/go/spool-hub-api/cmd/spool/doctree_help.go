@@ -55,6 +55,12 @@ var docTreeVerbs = []dtVerb{
 		"usage: spool doctree asset-get <doc> <path>"},
 	{"media-put", dtMediaPut, "store any file in a document (pdf, office, svg, csv, ...); prints its stored name and kind",
 		"usage: spool doctree media-put <doc> --file f [--name n]"},
+	{"tags", dtTags, "list a document's tags",
+		"usage: spool doctree tags <doc>"},
+	{"tag-add", dtTagAdd, "tag a document (at most 10 tags); a tag it already has changes nothing",
+		"usage: spool doctree tag-add <doc> <tag>"},
+	{"tag-remove", dtTagRemove, "remove a tag from a document",
+		"usage: spool doctree tag-remove <doc> <slug>"},
 }
 
 func dtVerbByName(name string) (dtVerb, bool) {

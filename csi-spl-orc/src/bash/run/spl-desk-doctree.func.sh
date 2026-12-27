@@ -32,8 +32,8 @@
 # @description (SPL_WUI_URL); none, or an unmapped repo doc: a WARN, no link.
 # @description Post this link; never hand-build one.
 # @description The writing verbs (create add edit move delete rename folder folder-delete move-node
-# @description asset-put media-put) are a dry run unless DRY_RUN=0; the reads (list nodes
-# @description head read export asset-get) run as they are. A dry run still
+# @description asset-put media-put tag-add tag-remove) are a dry run unless DRY_RUN=0; the reads
+# @description (list nodes head read export asset-get tags) run as they are. A dry run still
 # @description has the installed spool parse the verb's flags and arguments
 # @description (`spool doctree --check`, no hub call) and fails on what it
 # @description refuses, so a dry run passes only a command that can run (SPL-2545).
@@ -41,7 +41,8 @@
 # @description --item --parent --under --after --folder --topic is refused for
 # @description every verb, dry run or not, no spool call: the hub resolves only
 # @description the full uuid and answers a short one 404, which the parse-only
-# @description --check never sees (SPL-5338).
+# @description --check never sees (SPL-5338). The tag of tag-add and tag-remove
+# @description (`tag-add <doc> 20261227`) is text, not an id, and is not refused.
 # @description A write with DRY_RUN=0 is also refused, no spool call, unless
 # @description DESK_AGENT is the caller itself: AGENT_ID, else SPOOL_AGENT_ID /
 # @description MCP_BOT_AGENT_ID, else the agent id of the tmux window $TMUX_PANE
@@ -79,8 +80,8 @@ do_spl_desk_doctree() {
   local verb="${args[0]}" fs="${DOCTREE_FS:-}"
   [[ "$fs" == "" || "$fs" == workspace || "$fs" == repo ]] ||
     { do_log "FATAL DOCTREE_FS is workspace or repo, not '$fs'"; return 1; }
-  [[ " list nodes folder folder-delete move-node create head read add edit move delete rename export asset-put asset-get media-put " == *" $verb "* ]] ||
-    { do_log "FATAL '$verb' is not a doctree verb (list nodes folder folder-delete move-node create head read add edit move delete rename export asset-put asset-get media-put)"; return 1; }
+  [[ " list nodes folder folder-delete move-node create head read add edit move delete rename export asset-put asset-get media-put tags tag-add tag-remove " == *" $verb "* ]] ||
+    { do_log "FATAL '$verb' is not a doctree verb (list nodes folder folder-delete move-node create head read add edit move delete rename export asset-put asset-get media-put tags tag-add tag-remove)"; return 1; }
   local in=""
   _spl_desk_doctree_in in || return 1
   _spl_desk_doctree_file_flags args "$in" || return 1
@@ -91,7 +92,7 @@ do_spl_desk_doctree() {
   _spl_desk_doctree_seated "$d" "$box" "$agent" "$tenant" || return 1
 
   local dry=0
-  if [[ " create add edit move delete rename folder folder-delete move-node asset-put media-put " == *" $verb "* ]]; then
+  if [[ " create add edit move delete rename folder folder-delete move-node asset-put media-put tag-add tag-remove " == *" $verb "* ]]; then
     dry=1
     if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi
   fi
@@ -102,7 +103,7 @@ do_spl_desk_doctree() {
     do_log "OK DRY_RUN nothing was written. Re-run with DRY_RUN=0 to run it."
     return 0
   fi
-  if [[ " create add edit move delete rename folder folder-delete move-node asset-put media-put " == *" $verb "* ]]; then
+  if [[ " create add edit move delete rename folder folder-delete move-node asset-put media-put tag-add tag-remove " == *" $verb "* ]]; then
     _spl_desk_doctree_caller_ok "$agent" || return 1
   fi
 
@@ -294,10 +295,11 @@ _spl_desk_doctree_file_flags() {
 # them up as given, so a short id is a 404 on the live run while `--check`,
 # which makes no hub call, passed it. The values of the other flags (--title,
 # --value, --rev ...) are text or numbers and stay unchecked. Every arg after
-# a bare `--` is a positional.
+# a bare `--` is a positional. The second positional of tag-add and tag-remove
+# is a tag, which may be 8 hex digits (20261227): text, unchecked.
 _spl_desk_doctree_full_ids() {
   local -n _dt_ids="$1"
-  local i a f short=() next="" ended=0
+  local i a f short=() next="" ended=0 pos=0
   local ids=" item parent under after folder topic " bools=" json dotted replace tight tight-end unnumbered "
   for ((i = 1; i < ${#_dt_ids[@]}; i++)); do
     a="${_dt_ids[$i]}"
@@ -315,6 +317,8 @@ _spl_desk_doctree_full_ids() {
       fi
       continue
     fi
+    pos=$((pos + 1))
+    [[ "${_dt_ids[0]}" == tag-* ]] && (( pos == 2 )) && continue
     [[ "$a" =~ ^[0-9a-fA-F]{8}$ ]] && short+=("$a")
   done
   (( ${#short[@]} == 0 )) && return 0

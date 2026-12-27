@@ -205,6 +205,7 @@ doctree-export-tenant-allow.tst.sh 1
 doctree-folder-delete-verb.tst.sh 2
 doctree-media-put-bulk.tst.sh 1
 doctree-move-node-verb.tst.sh 2
+doctree-tag-verbs.tst.sh 8
 doctree-wiki-map.tst.sh 3
 domain-verify.tst.sh 0
 enc-cache-writers.tst.sh 91

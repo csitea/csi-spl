@@ -28,6 +28,7 @@ type dtHub struct {
 	assets map[string][2]string
 	// media: "<doc>/<filename>" -> the Content-Type and bytes sent (SPL-7171)
 	media map[string][2]string
+	tags  map[string][]string // doc id -> its tag slugs (SPL-9483)
 }
 
 type dtDocRec struct {
@@ -41,7 +42,7 @@ const dtDocID = "11111111-1111-4111-8111-111111111111"
 
 func newDTHub(t *testing.T) *dtHub {
 	t.Helper()
-	h := &dtHub{docsHub: &docsHub{token: "tok", docs: map[string]docRec{}}, docs: map[string]*dtDocRec{}}
+	h := &dtHub{docsHub: &docsHub{token: "tok", docs: map[string]docRec{}}, docs: map[string]*dtDocRec{}, tags: map[string][]string{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/ws", h.wsHello)
 	mux.HandleFunc("/v1/workspace/doctree", h.serve)
@@ -113,6 +114,10 @@ func (h *dtHub) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(parts) == 2 && parts[1] == "media" && r.Method == http.MethodPost {
 		h.serveMedia(w, r, parts[0], b)
+		return
+	}
+	if len(parts) > 1 && parts[1] == "tags" {
+		h.serveTags(w, r, parts[0], parts[2:], b)
 		return
 	}
 	var in map[string]any

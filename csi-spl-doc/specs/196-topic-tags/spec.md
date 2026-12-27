@@ -822,6 +822,12 @@ named by the owner).
   404 for a locked document of another person and for another workspace's;
   a repo doc (`fs=repo`) carries none (403 `repo_docs_untaggable` on a read,
   the doc tree's `repo_docs_read_only` on a write). `hub/wsdoc_tags.go`.
+- An agent uses the same routes (SPL-9483): `spool doctree tags <doc>` reads,
+  `tag-add <doc> <tag>` and `tag-remove <doc> <slug>` write, each printing the
+  hub's JSON. A tag the document already has (or, on a remove, has not) is no
+  error and changes nothing; a refusal exits non-zero with the hub's status
+  and code (`400: too_many_tags`). `do_spl_desk_doctree` runs `tags` as a
+  read and the two writes as a dry run unless `DRY_RUN=0`.
 - Grammar 1.12: `tag:` applies to `doc` and `calendar` too; with no `type:`,
   a `tag:` query also searches the calendar (an opt-in section otherwise).
   Docs: `docLeaf` matches the root section of a document linked to the tag
@@ -875,6 +881,8 @@ Nothing is built until the answer.
 | `hub/object_tags_test.go` `TestDocTagsDoor` (Postgres) | the routes, the lock, the agent, another workspace, `tag:` in the docs section per reader | no routes on master |
 | `TestSearchTagFindsDocsAndEntries` (Memory + Postgres) | `tag:` reaches the calendar with no `type:`, private entries only for their people, rename | master: no calendars section |
 | `search/tag_test.go` | the 1.12 types | |
+| `cmd/spool/doctree_tags_test.go` `TestDocTreeTags`, `TestDocTreeTagsRefused` | the CLI verbs: add, add twice, remove, read back; a refusal's code and exit | master: unknown doctree verb |
+| `csi-spl-orc/src/bash/tests/doctree-tag-verbs.tst.sh` | the desk action: the read, a dry run writes nothing, another agent's seat refused | master: not a doctree verb |
 | WUI e2e `doc-tags.test.mjs` | add and remove a doc tag, the chip's `tag:` search hit, 1440 and 390 | |
 
 <!-- version: 0.6.1 · updated: 2026-12-18 · last-edit: 2026-12-18T17:00:00Z -->

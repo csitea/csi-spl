@@ -234,8 +234,8 @@ function galleryBad(meta, id) {
   return bad
 }
 
-/* where the deploy puts the decks (do_copy_blog_media) */
-const DECK_LINK_RE = /\/blog\/files\/([^\s)"'<>]*)/g
+/* where the deploy puts the decks (do_copy_blog_media); absolute URLs link existing decks */
+const DECK_LINK_RE = /(?:^|[\s("'<])\/blog\/files\/([^\s)"'<>]*)/g
 
 /**
  * The PDF deck a copy links (SPL-9279): `deck: <id>-deck-<lang>.pdf`, linked

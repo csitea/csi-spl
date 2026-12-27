@@ -56,6 +56,13 @@ function typingTarget(el: EventTarget | null) {
   if (tag === 'INPUT' && (el as HTMLInputElement).type === 'checkbox') return false
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable
 }
+/* SPL-9437: the focused control that answers Enter itself (a button, a link, a
+   menu item), else null. A row is role=button too, but its Enter is the list's. */
+const OWN_ENTER = 'button, a[href], summary, [role=button], [role=link], [role^=menuitem], [role=option], [role=tab]'
+function enterControl(el: EventTarget | null): HTMLElement | null {
+  const control = el instanceof HTMLElement ? el.closest<HTMLElement>(OWN_ENTER) : null
+  return control?.matches('[data-test=issues-row]') ? null : control
+}
 /* SPL-1027: the issue modal is the ONE open dialog and holds the issue */
 function issueModal(): HTMLElement | null {
   const open = document.querySelectorAll<HTMLElement>('[aria-modal="true"]')
@@ -157,12 +164,17 @@ function onDocKey(o: IssueKeysOpts, ev: KeyboardEvent) {
 
 function onListKey(o: IssueKeysOpts, ev: KeyboardEvent, k: string) {
   const key = ev.key
-  if (k === 'j' || key === 'ArrowDown') { void o.move(1).then(o.focusCell); ev.preventDefault(); return }
+  const control = enterControl(ev.target)
+  /* J / K move on to the rows: the button left behind gives up the focus, so
+     the next Enter opens the row (Enter goes to what the user moved to last) */
+  const step = (delta: number) => { control?.blur(); void o.move(delta).then(o.focusCell); ev.preventDefault() }
+  if (k === 'j' || key === 'ArrowDown') { step(1); return }
   /* Shift + K is the message kind menu (HUM-10 t1 ffc3b83c), not move-up. */
-  if ((k === 'k' && !ev.shiftKey) || key === 'ArrowUp') { void o.move(-1).then(o.focusCell); ev.preventDefault(); return }
+  if ((k === 'k' && !ev.shiftKey) || key === 'ArrowUp') { step(-1); return }
   /* SPL-1027: Left / Right move the cell cursor, Enter edits the cell */
   if (!o.phone.value && (key === 'ArrowRight' || key === 'ArrowLeft')) { o.stepCol(key === 'ArrowRight' ? 1 : -1); ev.preventDefault(); return }
   if (key === 'Enter') {
+    if (control) return
     const issue = o.flat.value.find((i) => i.key === o.cursorKey.value) || o.flat.value[0]
     if (issue && o.cursorCol.value && !o.phone.value) o.editCell(issue, o.cursorCol.value)
     else if (issue) o.choose(issue)

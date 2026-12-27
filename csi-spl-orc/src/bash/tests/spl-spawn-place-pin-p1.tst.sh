@@ -13,9 +13,10 @@
 #      mark"), the 3 behind it is not held, and the pause names G4 on x.
 #      RED on origin/master a8e642c29c: the 1 is not held, nothing is named
 #   2. the placer on y: the 1 waits on x, never moves, and the pause is
-#      asked for box x (PREEMPT_BOX = x), not for y; pausing a lane of
-#      another box is lane c003-pause-fleet-wide's; until it lands, the
-#      blocker names x
+#      asked for box x (PREEMPT_BOX = x), not for y: x is asked for the facts
+#      of its lanes (SPL-9735, spawn-remote.sh --preempt, stubbed); no answer
+#      yet: nothing is named, no blocker; x answers: G4 on x is named, never a
+#      lane of y
 #   3. every lane of x a 1: the 1 waits, nothing is named, one blocker,
 #      no fall-over to another box
 #   4. a priority 3 row pinned to x waits there too and asks no pause
@@ -25,6 +26,17 @@
 #      mark (200 %): not held; at 200 % it is
 #   7. a home placer (SPAWN_PLACE_ONLY_BOX) holds the pinned 1 but asks no
 #      pause, as at the head; a cordon on x holds it and asks no pause
+#   8. (N2 of the TESTS seat g-621) the other full-box holds of the pinned 1
+#      ask the pause on x too, one case each: NO ROOM, AT LANE CAP, WINDOWS,
+#      AGENTS (x at 50 %, under its high mark, so the hold is that reason).
+#      CONTROL: MEM (not a full box) holds it and asks no pause. RED: each
+#      reason dropped from spl_spawn_place_pin_p1's list, its case fails
+#   9. (N1) the class note of a launch: spl_spawn_place_landed of a ci row
+#      started on this box writes <spool>/<id>/lifetime/class = ci; a bug
+#      row, a ci row started on another box, nothing. The note is read back
+#      by spl_lane_preempt_class; a damaged note falls back to the brief's
+#      Class: line (ci, or bug), no brief: feature. RED: the note call
+#      removed from spl_spawn_place_landed fails the first check
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -54,7 +66,7 @@ rows() { printf '%s\n' "$@" | jq -s -c .; }
 hold() {
   local r="$1"; shift
   env "$@" ROWS="$r" SPOOL_ROOT="$T/spool" SPOOL_ASKS_DIR="$T/asks" PREEMPT_LANES_FILE="$T/lanes.json" T="$T" PROJ_PATH="$PROJ_ROOT" \
-    SPAWN_PLACE_BRIEF_DIR="$T/briefs" SPAWN_PREEMPT="${MODE:-dry}" SPAWN_AFTER_LANES_CMD=false SPAWN_PLACE_BOXES="x y" bash -c '
+    PREEMPT_REMOTE="$T/remote.sh" SPAWN_PLACE_BRIEF_DIR="$T/briefs" SPAWN_PREEMPT="${MODE:-dry}" SPAWN_AFTER_LANES_CMD=false SPAWN_PLACE_BOXES="x y" bash -c '
     do_log() { printf "%s\n" "$*"; }
     source "$PROJ_PATH/src/bash/features/spawn-agents/lib/spool-env.inc.sh"
     source "$PROJ_PATH/src/bash/features/spawn-agents/lib/spool-asks.inc.sh"
@@ -73,10 +85,18 @@ hold() {
     holder=c-001@$ASKS_BOX
     spl_spawn_place_pin_hold "$ROWS"' >"$T/left" 2>"$T/err"
 }
+# The other box (SPL-9735): $T/far.facts is what it answers; the calls in $T/far.calls
+cat >"$T/remote.sh" <<'FAREOF'
+#!/usr/bin/env bash
+echo "$*" >>"$T/far.calls"
+case "$1 ${6:-}" in "--preempt facts") echo "task facts" ;; "--preempt pause") echo "task pause" ;; *) cat "$T/far.$3" 2>/dev/null ;; esac
+FAREOF
+chmod +x "$T/remote.sh"
+far() { printf 'spawn-reply v1\nstatus: %s\n%s\n' "$2" "$3" >"$T/far.$1"; }
 left() { jq -r '[.[].ask_id] | join(" ")' "$T/left" 2>/dev/null; }
 fell() { jq -r '[.[] | select(._b) | "\(.ask_id)=\(._b)"] | join(" ")' "$T/left" 2>/dev/null; }
 named() { sed -n 's/.*would pause \([a-z]-[a-z0-9]*@[a-z0-9-]*\) .*/\1/p' "$T/err" | sed -n 1p; }
-reset() { rm -f "$T/wait" "$T/sent" "$T/asks/.place.preempt"; rm -rf "$T/spool/dispatch/.preempt.none"; }
+reset() { rm -f "$T/wait" "$T/sent" "$T/asks/.place.preempt" "$T/far."*; rm -rf "$T/spool/dispatch/.preempt.none" "$T/spool/dispatch/.preempt"; }
 
 P1="$(row a1000001 1 claude:hand-x-lane-p1)"; K3="$(row bbbb0003 3 claude:lane-k3)"
 lanes "$(lane c-a1 1 x)" "$(lane c-d2 2 x)" "$(lane c-g4 4 x)" "$(lane c-b1 1 y)" "$(lane c-e3 3 y)"
@@ -90,9 +110,12 @@ reset; hold "$(rows "$P1" "$K3")" ASKS_BOX=x
 
 # 2. the placer on y: the pause is asked for x --------------------------------------
 reset; hold "$(rows "$P1" "$K3")" ASKS_BOX=y
-[[ "$(left)" == bbbb0003 && -z "$(fell)" ]] && grep -q "waits on a capacity hold (pinned to x: box x at 90% is at or over its high mark (90%))" "$T/err" &&
-  grep -q "a1000001 waits on a capacity hold on x and no running lane can make room" "$T/sent" &&
-  pass "2. the placer on y: the 1 waits on x, is not moved, and the pause is asked for box x (PREEMPT_BOX = x)" || fail "2. y: left '$(left)' fell '$(fell)' / $(cat "$T/err")"
+[[ "$(left)" == bbbb0003 && -z "$(fell)" && ! -s "$T/sent" ]] && grep -q "waits on a capacity hold (pinned to x: box x at 90% is at or over its high mark (90%))" "$T/err" &&
+  grep -q -- "--preempt --box x --wait 0 facts c-d2 c-g4" "$T/far.calls" && ! grep -q -- "--box y" "$T/far.calls" && grep -q "would pause no lane yet (another box is asked)" "$T/err" &&
+  pass "2. the placer on y: the 1 waits on x, is not moved, box x is asked for its facts (PREEMPT_BOX = x), nothing named yet, no blocker" || fail "2. y: left '$(left)' fell '$(fell)' / $(cat "$T/err" "$T/far.calls" "$T/sent" 2>/dev/null)"
+rm -f "$T/asks/.place.preempt"; far facts ok 'facts: {"c-d2@x":{"protect":"","idle":true},"c-g4@x":{"protect":"","idle":true}}'
+hold "$(rows "$P1" "$K3")" ASKS_BOX=y
+[[ "$(named)" == c-g4@x ]] && pass "2. ... x answers: G4, the 4 on x, is named, not the 3 on y" || fail "2. y victim '$(named)' / $(cat "$T/err")"
 
 # 3. every lane of x a 1 -------------------------------------------------------------
 reset; lanes "$(lane c-a1 1 x)" "$(lane c-x1 1 x)" "$(lane c-z1 1 x)" "$(lane c-e3 3 y)"
@@ -137,5 +160,52 @@ reset; { box x 10% "  CORDONED (until 2026-12-27T23:00:00Z)"; box y 60%; } >"$T/
 hold "$(rows "$P1")" ASKS_BOX=x
 [[ -z "$(left)" ]] && grep -q "box x is CORDONED" "$T/err" && ! grep -q "pausing\|would pause" "$T/err" && pass "7. x cordoned: the 1 waits, no pause (not a full box)" || fail "7. cordon: left '$(left)' / $(cat "$T/err")"
 
+
+# 8. (N2) the other full-box holds ask the pause too; MEM does not -------------------
+for r in "NO ROOM|  NO ROOM (3 of 3 lanes busy): not picked|box x NO ROOM (3 of 3 lanes busy): not picked" \
+         "AT LANE CAP|  lanes 3/3 (claude), AT LANE CAP: not picked|box x lanes 3/3 (claude), AT LANE CAP: not picked" \
+         "WINDOWS|  WINDOWS 40 >= 40: not picked|box x WINDOWS 40 >= 40: not picked" \
+         "AGENTS|  AGENTS 12 >= 12: not picked|box x AGENTS 12 >= 12: not picked"; do
+  IFS='|' read -r what tail want <<<"$r"
+  reset; { box x 50% "$tail"; box y 60%; } >"$T/pick"
+  hold "$(rows "$P1")" ASKS_BOX=x
+  [[ -z "$(left)" && "$(named)" == c-g4@x ]] && grep -qF "is pinned to x: $want; it stays queued" "$T/err" &&
+    pass "8. $what on x: the pinned 1 waits on x and the pause names G4 on x" || fail "8. $what: left '$(left)' named '$(named)' / $(cat "$T/err")"
+done
+reset; { box x 50% "  MEM 2 GB < 4 GB: not picked"; box y 60%; } >"$T/pick"
+hold "$(rows "$P1")" ASKS_BOX=x
+[[ -z "$(left)" ]] && grep -q "is pinned to x: box x MEM 2 GB < 4 GB: not picked" "$T/err" && ! grep -q "pausing\|would pause" "$T/err" &&
+  pass "8. CONTROL MEM on x (not a full box): the 1 waits, no pause" || fail "8. mem: left '$(left)' / $(cat "$T/err")"
+
+# 9. (N1) the class note of a launch ---------------------------------------------------
+# landed ROW AGENT_OUT: spl_spawn_place_landed of a launch of ROW on box x that printed AGENT_OUT
+landed() {
+  local fly="$T/fly"; rm -rf "$fly"; mkdir -p "$fly"
+  printf '%s\0' 0 "" c-001@x "$1" claude lane-ci "$T/briefs/lane-ci.md" "" "" >"$fly/args"
+  echo 0 >"$fly/rc"; printf '%s\n' "$2" >"$fly/out"; : >"$fly/err"
+  env FLY="$fly" SPOOL_ROOT="$T/spool" SPOOL_ASKS_DIR="$T/asks" T="$T" PROJ_PATH="$PROJ_ROOT" ASKS_BOX=x bash -c '
+    do_log() { :; }
+    source "$PROJ_PATH/src/bash/features/spawn-agents/lib/spool-env.inc.sh"
+    source "$PROJ_PATH/src/bash/features/spawn-agents/lib/spool-asks.inc.sh"
+    source "$PROJ_PATH/src/bash/run/spl-spawn-place.func.sh"
+    for f in spl_spawn_place_launch_note spl_spawn_place_gap_arm spl_spawn_place_wait spl_spawn_place_dark_clear spl_spawn_place_failed_clear \
+      spl_spawn_placed_close spl_review_notify_placed spl_spawn_after_launched spl_spawn_place_review_fallthrough; do eval "$f() { :; }"; done
+    spl_spawn_place_landed "$FLY"' >/dev/null 2>&1
+}
+cls() { env SPOOL_ROOT="$T/spool" PROJ_PATH="$PROJ_ROOT" ID="$1" bash -c 'do_log() { :; }; source "$PROJ_PATH/src/bash/run/spl-lane-preempt.func.sh"; spl_lane_preempt_class "$ID"'; }
+rm -rf "$T/spool/c-901" "$T/spool/c-902" "$T/spool/c-903"
+landed "$(row dddd0001 1 claude:lane-ci ci)" "c-901"
+[[ "$(cat "$T/spool/c-901/lifetime/class" 2>/dev/null)" == ci ]] && pass "9. a ci row started on this box leaves lifetime/class = ci" || fail "9. note: '$(cat "$T/spool/c-901/lifetime/class" 2>/dev/null)'"
+landed "$(row dddd0002 2 claude:lane-bug bug)" "c-902"
+[[ ! -e "$T/spool/c-902/lifetime/class" ]] && pass "9. CONTROL a bug row: no note" || fail "9. bug note: $(cat "$T/spool/c-902/lifetime/class")"
+landed "$(row dddd0003 1 claude:lane-ci ci)" "c-903@y"
+[[ ! -e "$T/spool/c-903/lifetime/class" ]] && pass "9. CONTROL a ci row started on box y: no note here (y's own lane)" || fail "9. far note: $(ls -R "$T/spool/c-903")"
+[[ "$(cls c-901)" == ci ]] && pass "9. the note is read back: the lane's class is ci" || fail "9. read: $(cls c-901)"
+mkdir -p "$T/spool/c-904/lifetime"; printf '\x01\xffzz9!\n' >"$T/spool/c-904/lifetime/class"; printf 'Class: ci\n' >"$T/spool/c-904/lifetime/brief.md"
+[[ "$(cls c-904)" == ci ]] && pass "9. a damaged note falls back to the brief's Class: ci line" || fail "9. damaged ci: $(cls c-904)"
+printf 'Class: bug\n' >"$T/spool/c-904/lifetime/brief.md"
+[[ "$(cls c-904)" == bug ]] && pass "9. ... and to Class: bug, so a damaged note never makes a ci lane" || fail "9. damaged bug: $(cls c-904)"
+rm -f "$T/spool/c-904/lifetime/brief.md"
+[[ "$(cls c-904)" == feature ]] && pass "9. a damaged note and no brief: feature" || fail "9. damaged none: $(cls c-904)"
 echo "n=$((passes + fails)) checks"
 if (( fails == 0 )); then echo "ALL PASS"; else echo "FAILED: $fails"; exit 1; fi

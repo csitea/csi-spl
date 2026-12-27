@@ -1850,9 +1850,10 @@ and 5 — plus within-tier 4 and 5 picking — keep the 20–30% bands alive:
      calls the pause with that box named (`spl_spawn_place_pin_p1` ->
      `spl_spawn_place_preempt` with `PREEMPT_BOX = <pinned box>`), so a lane
      of that box makes room; at most one pause per tick and one per ask. A
-     home placer asks no pause, as at the head. Pausing a lane of a box other
-     than the placer's is the remote path of lane `c003-pause-fleet-wide`;
-     until it lands such a hold names the box in its one blocker. A load that
+     home placer asks no pause, as at the head. A lane of a box other than
+     the placer's is paused by its own box (SPL-9735: the far facts and
+     `spawn-remote.sh --preempt`); until that box answers, the lane is not
+     paused and the hold names the box in its one blocker. A load that
      cannot be read, or a box whose free CPU decides (`LOAD NOT JUDGED`, spec
      157 section 4.7), keeps today's behaviour. Review seats keep their own
      marks (the overflow mark, or `env.box.fleet_load.review_seat_overflow_pct`,
@@ -1869,12 +1870,16 @@ and 5 — plus within-tier 4 and 5 picking — keep the 20–30% bands alive:
    - **Eligible (SPL-9746; HUM-10, 2026-12-27, t1 `159bec58`, msgs `99ff7e78`, `d7f064e8`)**: with enough room for both, nothing is paused; when a queued priority 1 job finds no room on any machine, live worker lanes with effective priority **5, 4 or 3** are eligible, paused only as much as the job needs. Priority 1 and 2 work is **not** paused for it (replaces msg `98ac9978` for pausing). **Today**: `do_spl_lane_preempt` still names priority 2 lanes (`5 -> 4 -> 3 -> 2`, SPL-9584) and `SPAWN_PREEMPT` defaults to `dry`; `c003-prio-pause-rule-code` updates the code.
    - **Protected (never preempted)**:
      - Priority **1** lanes (`ci` lanes count as 1) and priority **2** lanes (SPL-9746; today the picker still names priority 2).
-       A running `ci` lane counts as 1 in the picker's `lprio` (SPL-9736):
-       its fleet-lanes row carries no class and its issue's priority (3 or
-       5 by default), so `spl_lane_preempt_ci` reads the class of each live
-       lane of the box, `<spool>/<id>/lifetime/class` (written by the
-       placer's launch of a `ci` row, `spl_spawn_place_class_note`), else its
-       brief's `Class:` line. Test: `spl-lane-preempt.tst.sh` case 11.
+       A running `ci` lane counts as 1 in the picker's `lprio` (SPL-9736),
+       on every box: its fleet-lanes row carries no class and its issue's
+       priority (3 or 5 by default), so the lane's own box reads its class
+       into its facts (`spl_lane_preempt_facts`: `ci: true` from
+       `<spool>/<id>/lifetime/class`, written by the placer's launch of a
+       `ci` row, `spl_spawn_place_class_note`, else its brief's `Class:`
+       line), and `spl_lane_preempt_ci` marks the lane from them. A lane of
+       another box is a `ci` lane by the facts that box sent; facts not read:
+       the lane is not paused, and the box asked to pause its own lane reads
+       its facts again first. Test: `spl-lane-preempt.tst.sh` case 12.
      - A lane a priority 1 row waits on (SPL-9674, owner msg `5eeda7af`): one of
        its issues, or its slug (its worktree's branch), is an `After:` target of
        that row or of its chain; the review, takeover, rewrite and LAND lanes of

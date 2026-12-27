@@ -100,7 +100,8 @@
 #      of the same expiry still warns. Controls: no key, or =1: both keys kept,
 #      the same bytes. put there: an input with no renewal token is refused, a
 #      value that is not 0 or 1 or a box.env that cannot be read writes
-#      nothing; quotes, export, a comment and the last line are read
+#      nothing; quotes, export, a comment and the last line are read. Another
+#      login lands there and its sha is answered: failed=1, never copied=1
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -183,7 +184,7 @@ tick() {
     LOGIN_AGENTS_CMD="cat '$T/agents'" LOGIN_CAPTURE_CMD="$T/bin/capture" LOGIN_TURN_CMD="$T/bin/turn" \
     LOGIN_KILL_CMD="$T/bin/kill" LOGIN_RESTORE_CMD="$T/bin/restore" LOGIN_SEND="$T/bin/send" \
     LOGIN_CRED_CMD="env LOGIN_CRED_FILE=$T/here/cred.json LOGIN_SUDO=${CRED_SU:-} bash $CRED" LOGIN_PROBE_CMD="$PROBE_HERE" \
-    LOGIN_PEER_CMD="$T/bin/peer" LOGIN_GONE_CMD="$T/bin/gone" LOGIN_PANECMD_CMD="$T/bin/panecmd" LOGIN_AGENT_HOME="$T/home" \
+    LOGIN_PEER_CMD="${PEER_CMD:-$T/bin/peer}" LOGIN_GONE_CMD="$T/bin/gone" LOGIN_PANECMD_CMD="$T/bin/panecmd" LOGIN_AGENT_HOME="$T/home" \
     LOGIN_PROBE_KICK_CMD="echo \"\$1\" >>'$T/kicks'" LOGIN_PROBE_EVERY="${EVERY:-0}" LOGIN_EXPIRY_WARN_MIN="${WARN_MIN:-0}" LOGIN_NOW="${NOW:-}" DRY_RUN="${DRY:-0}" 2>&1
 }
 acts() { grep -vcE '^(probe|peer [^ ]+ (stat|probe|ident))$' "$T/calls"; }
@@ -793,6 +794,16 @@ cmp -s "$T/here29" "$T/here/cred.json" && pass "29. the refresher keeps both key
 cred "$T/peer/cred.json" OTHER 5000; : >"$T/calls"; out="$(tick)"
 grep -q 'credentials differ .* with the same expiry: not copied' "$T/calls" && ! grep -q 'peer satellite put' "$T/calls" \
   && pass "29. control: another login of the same expiry still warns" || fail "29. other login ($out; $(cat "$T/calls"))"
+# a peer whose put lands another login and answers that file's own sha
+cat >"$T/bin/peer-wrong" <<EOF
+#!/bin/bash
+if [ "\$2" = put ]; then jq -c '.claudeAiOauth.accessToken = "at-WRONG"' | "$T/bin/peer" "\$@"; else exec "$T/bin/peer" "\$@"; fi
+EOF
+chmod +x "$T/bin/peer-wrong"
+fix29 $'SPOOL_LOGIN_RENEW=0\n'
+out="$(PEER_CMD="$T/bin/peer-wrong" tick)"
+[ "$(jq -r .claudeAiOauth.accessToken "$T/peer/cred.json")" = at-WRONG ] && grep -q 'copied=0 .*failed=1 ' <<<"$out" && grep -q 'FAILED to push the credential here -> sat' "$T/calls" \
+  && pass "29. the push lands another login there: copied=0 failed=1" || fail "29. another login landed ($out; $(cat "$T/calls"))"
 for v in '' $'SPOOL_LOGIN_RENEW=1\n'; do
   fix29 "$v"; out="$(tick)"
   cmp -s "$T/here/cred.json" "$T/peer/cred.json" && hasrt "$T/peer/cred.json" && grep -q 'copied=1 .*failed=0' <<<"$out" \

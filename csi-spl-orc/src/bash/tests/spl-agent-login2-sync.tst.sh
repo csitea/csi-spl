@@ -19,6 +19,8 @@
 #   L1-L4 (SPL-5695): the peer source, both directions by account label;
 #      newest wins within one label; another label never reaches a main
 #      login; no credential content or account id in any output
+#   L5 (SPL-9559): a borrower that does not renew gets no renewal token; a
+#      copy that lands another login and answers its sha is FAILED
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -146,6 +148,16 @@ out="$(prun LOGIN2_SYNC_SRC=peer:sat SPOOL_BOX_ENV="$T/l/here.env" LOGIN2_PEER_C
   cmp -s "$T/l5" "$PH/.claude/.credentials.json" && pass "L5. a borrower that does not renew: no renewal token in its second folder, not FAILED, the lender keeps it" || fail "L5. rc=$rc $out"
 out="$(prun LOGIN2_SYNC_SRC=peer:sat SPOOL_BOX_ENV="$T/l/here.env" LOGIN2_PEER_CMD="$P5" DRY_RUN=0)"; ALL+="$out"
 [[ "$(grep -c 'up to date' <<<"$out")" == 2 && "$out" != *WARN* ]] && pass "L5. the next run: up to date, no warning" || fail "L5. next run: $out"
+# the put here lands another login and answers that file's own sha
+cat > "$T/cred-wrong.sh" <<EOF
+#!/bin/bash
+if [[ "\$1" == put ]]; then jq -c '.claudeAiOauth.accessToken = "at-WRONG"' | bash "$CRED" "\$@"; else exec bash "$CRED" "\$@"; fi
+EOF
+cp -a "$T/l" "$T/l-keep"; mkcred "$PH/.claude" 1988150400000
+out="$(prun LOGIN2_SYNC_SRC=peer:sat SPOOL_BOX_ENV="$T/l/here.env" LOGIN2_CRED_CMD="$T/cred-wrong.sh" LOGIN2_PEER_CMD="$P5" DRY_RUN=0)"; rc=$?; ALL+="$out"
+[[ $rc == 1 && "$out" == *"[sat -> here]: FAILED the copy (copied $(lab uuid-swapped)"* ]] && grep -q at-WRONG "$H2/.credentials.json" &&
+  pass "L5. the copy lands another login in the second folder: FAILED the copy, exit 1" || fail "L5. another login: rc=$rc $out"
+rm -rf "$T/l"; mv "$T/l-keep" "$T/l"
 
 [[ "$ALL" != *"$SECRET"* && "$ALL" != *uuid-* ]] && pass "L4. no credential content and no account id in any output" || fail "L4. content leaked"
 

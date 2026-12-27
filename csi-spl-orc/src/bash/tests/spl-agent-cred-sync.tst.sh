@@ -58,7 +58,8 @@
 #      copy lands without the renewal token, is not FAILED and nothing is put
 #      back; slot 2 too; again: not newer, nothing copied; =1 or no key: the
 #      same bytes; a file that is no JSON: FAILED, the old one stays; agy is
-#      never touched; a source that serves the read ops alone is enough
+#      never touched; a source that serves the read ops alone is enough; the
+#      copy lands another login and answers its sha: FAILED, the old one back
 #   CONTROL (red): cases 1, 2, 3, 4, 5, 10, 11, 13, 14 and 16 each FAIL on a copy of the action with
 #   that guard taken out
 #------------------------------------------------------------------------------
@@ -280,6 +281,19 @@ c18_readonly() { local r="$1" out rc
   [[ $rc == 0 ]] && ! hasrt "$HH/.claude/.credentials.json" && cmp -s "$T/c18" "$PH/.claude/.credentials.json" &&
     ! grep -qvxE 'fstat|fget|facct|facctget|facctmail' "$T/peer-ops" || { echo "  rc=$rc out=$out ops=$(sort -u "$T/peer-ops" | tr '\n' ' ')"; return 1; }
 }
+# the target's fput lands another login and answers that file's own sha
+c18_wrong() { local r="$1" out rc
+  c18_fix SPOOL_LOGIN_RENEW=0; cp -p "$PH/.claude/.credentials.json" "$T/c18old"; rm -f "$T/c18landed"
+  cat > "$T/cred-wrong.sh" <<EOF
+#!/bin/bash
+[[ "\$1" == fput && "\$2" == */.credentials.json ]] || exec bash "$CRED" "\$@"
+jq -c '.claudeAiOauth.accessToken = "at-WRONG"' | bash "$CRED" "\$@"; rc=\$?
+cp "$PH/\$2" "$T/c18landed"; exit \$rc
+EOF
+  out="$($r CRED_VENDOR=claude CRED_SRC_BOX=box-a CRED_DST_BOX=box-b DRY_RUN=0 CRED_PEER_CMD="${PCMD/"bash $CRED"/"bash $T/cred-wrong.sh"}")"; rc=$?; ALL+="$out"; : > "$PENV"
+  [[ $rc == 1 && "$out" == *"FAILED the copy of file 1"*restored* ]] && grep -q at-WRONG "$T/c18landed" &&
+    cmp -s "$T/c18old" "$PH/.claude/.credentials.json" && [[ ! -s "$PLOG" ]] || { echo "  rc=$rc out=$out"; return 1; }
+}
 c5_quiet() { local all="$1"
   [[ -n "$all" && "$all" != *"$SECRET"* && "$all" != *"$T"* && "$all" != *uuid-* && "$all" != *antigravity* && "$all" != *credentials* &&
      "$all" != *auth.x.ai* && "$all" != *auth.json* ]] ||
@@ -414,6 +428,7 @@ chk c18_keep run && pass "18. a target with no key or =1: the same bytes, both k
 chk c18_agy run && pass "18. agy to such a target: its files as they are" || fail "18d. $(cat "$T/msg")"
 chk c18_fput run && pass "18. fput there: a cut login writes nothing, exit 1; a claude login under another name is stripped" || fail "18e. $(cat "$T/msg")"
 chk c18_readonly run && pass "18. such a target here, a source that serves the read ops alone: stripped, not FAILED" || fail "18f. $(cat "$T/msg")"
+chk c18_wrong run && pass "18. the copy lands another login: FAILED, exit 1, the old login is back, no proof" || fail "18g. $(cat "$T/msg")"
 
 chk c5_quiet "$ALL" && pass "5. every output: sha prefixes and labels only, no token, path or account id" || fail "5. $(cat "$T/msg")"
 

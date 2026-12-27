@@ -25,8 +25,9 @@
 #      -> wrong_user
 #   7. (n=1) the peer's probe fails -> failed=b, state=failed copy_failed
 #   8. (n=1) agy: its token and its other cnf file reach the peer
-#  19. (n=2) SPL-9559, a peer with SPOOL_LOGIN_RENEW=0: the fleet's login lands
-#      without its renewal token and is copied, a customer's own keeps it
+#  19. (n=3) SPL-9559, a peer with SPOOL_LOGIN_RENEW=0: the fleet's login lands
+#      without its renewal token and is copied, a customer's own keeps it; a
+#      copy that lands another login and answers its sha is failed=b
 #   9. (n=1) through the relay: SIGNIN_RELAY_OP=copy runs it (seam 3)
 #  10. (n=3) the helper alone: an operator box serves the fleet workspace as
 #      its agent user (slot 1) and refuses another workspace; slot 2 with
@@ -322,6 +323,17 @@ SNIP="unset WS_LOGIN_PEERS; do_spl_ws_login_copy" wlc DRY_RUN=0 "${OP[@]}"; rc=$
 if (( rc == 0 )) && [[ "$(report)" == "SIGNIN_RELAY state=copied peers=p account=acct-"* ]] && [[ -s "$PC" ]] && ! hasrt "$PC" && hasrt "$T/o1/home/.claude/.credentials.json"; then
   pass "19 the fleet's login on a peer that does not renew: no renewal token there, copied, the source keeps it"
 else fail "19 fleet: rc=$rc $(cat "$T/o")"; fi
+# a peer whose put lands another login and answers that file's own sha
+cat >"$T/bin/peer-wrong" <<EOF
+#!/bin/bash
+if [[ "\${!#}" == put ]]; then jq -c '.claudeAiOauth.accessToken = "at-WRONG"' | "$T/bin/peer" "\$@"; else exec "$T/bin/peer" "\$@"; fi
+EOF
+chmod +x "$T/bin/peer-wrong"
+fresh
+wlc DRY_RUN=0 SIGNIN_RELAY_PEERS=b WS_LOGIN_PEERS="b=b" WS_LOGIN_PEER_CMD="$T/bin/peer-wrong"; rc=$?
+if (( rc == 1 )) && grep -q at-WRONG "$BC" && grep -q "the copy to b failed ($(sha "$BC"))" "$T/o" && [[ "$(report)" == "SIGNIN_RELAY state=failed reason=copy_failed peers= account=$A1 failed=b" ]]; then
+  pass "19 the copy lands another login on b: the copy to b failed, failed=b"
+else fail "19 another login: rc=$rc $(cat "$T/o")"; fi
 fresh; echo SPOOL_LOGIN_RENEW=0 >>"$T/b/box.env"
 wlc DRY_RUN=0 SIGNIN_RELAY_PEERS=b WS_LOGIN_PEERS="b=b"; rc=$?
 if (( rc == 0 )) && hasrt "$BC" && [[ "$(sha "$BC")" == "$(sha "$T/a/rt/spool-claude/.credentials.json")" ]]; then

@@ -167,6 +167,17 @@ refreshed" (spec 058 section 9.1). So the replicator does not wait
 fetches, and the sync takes the copy as soon as it is newer. A box with no
 login file keeps the `every_min` wait.
 
+**A renewal is fetched at the next tick (SPL-9719).** A renewal revokes the
+old login at once, long before its end time (27 December: renewed 09:18:04Z,
+a replica read "OAuth token revoked" in its 09:18 tick, end time 11:20Z), so
+a box whose copy is not yet inside `expiry_lead_min` died until its next
+`every_min` fetch (that day about 09:40Z, fixed by hand with
+`AUTH_REPLICA_FORCE=1`). Inside `every_min` each tick already reads the hub
+(`_arn_hub_newer`, one `recipients` read); it now also fetches when the hub
+holds a copy of the same account that ends more than 60 s later than the
+login here. Test: case 10 of `spl-auth-replica-standin.tst.sh` (red control
+`STANDIN_RED=nogap`).
+
 The owner's test (HUM-10 t1 65548771 msg 717cace5),
 `csi-spl-orc/src/bash/tests/spl-auth-replica-heal.tst.sh`: two boxes and a
 stub hub with the hub's sealing rules, cron ticks only, no
@@ -639,6 +650,24 @@ the middle, also through login-check's own tick; (4) the stand-in dies in
 the middle (stale `BOX-1`: the next box renews; stale `BOX-2`: nobody);
 (5) the hub does not answer; (6) the publisher steps aside; (8) placeholders.
 
+**The hub does not answer** (`blocker_lead_min`, cnf, 75): the first box of
+the order sends ONE spool blocker to the dispatch lease holder (task
+`dispatch-auth-replica-standin`, one per login, `<state>/standin.blocked`)
+once its login ends within that many minutes: when it ends, and what a
+human does before then (bring the hub back, or `claude /login` as the fleet
+agent user on any trusted box). A stale `BOX-2` row sends one too. Every box
+also keeps login-check's own early warning at 60 min (`LOGIN_EXPIRY_WARN_MIN`).
+Test: case 9.
+
+**What remains of the gap** (brief item 4, not measured on a real box): the
+renewal revokes the old login at once; every other box runs on the revoked
+login until its next replicator tick fetches the new copy. Bounded in code
+by the cron period (5 min) plus the publish delay of the box that renewed
+(the stand-in publishes in its own run; the renewing box's publisher ticks
+every 5 min): up to about 10 min with the renewing box, about 5 with a
+stand-in. In the stub test it is one tick (n=1); the real gap is to be
+measured on the first real run (the test plan of the READY).
+
 **Still open:** a stand-in that dies holding `BOX-1` keeps the next box out
 for `lease_ttl_s` (600 s): with the defaults the next box can still act
 inside its own window only when the first died early in its own. A stale
@@ -716,7 +745,7 @@ of 4.1.
 | 5 | the owner signs in with ANOTHER account | on the source: stored (`store/auth_replica.go:77-78` refuses only an older copy of the same account). On a replica: the hub refuses `other_account` (`store/auth_replica.go:71-72`), and the sync never writes a main login with another label (`spl-agent-cred-sync.func.sh:210-211`) | the newest sign-in spreads to every trusted box, any account | **yes** | SPL-8158 |
 | 6 | a sign-in on a box that is not the source | same account, later expiry: not refused by `store/auth_replica.go:71-76`, so stored as a replica renewal (`:80`) and spread. Another account: row 5 | spreads, whichever box | **yes** (another account) | SPL-8158 |
 | 7 | source box down, off or asleep | until SPL-9719: the stored copy was still served, but no replica could refresh it, for SPL-8436 strips the renewal token from every replica (2.6); the login ended. Now (2.9): one box of cnf `standin.order` renews the hub copy inside its window under the hub's lease, publishes it and keeps no token; the source wakes, its early renew finds the lease or a newer copy, and its replicator fetches it | the fleet keeps one live login while the source is away; the source takes it on wake | **closed** (2.9), off until the order is set | SPL-9719 |
-| 8 | hub down | the fetch fails (`spl-auth-replicator.func.sh:64`, `130`) and `replicator.last` is not written, but the last good one stays: the next tick skips until `every_min` (30) has passed since it (`:58`), unless the login here is inside `expiry_lead_min` (then every tick tries); the publish fails the same way (`spl-auth-replica-publish.func.sh:66`). One line in the cron log, no alert. A box behind NAT misses every renewal until the hub is back | a failed fetch retried at the next tick, and the dispatch holder told after N failed ticks in a row | **yes** (no alert) | ER-4 |
+| 8 | hub down | the fetch fails (`spl-auth-replicator.func.sh:64`, `130`) and `replicator.last` is not written, but the last good one stays: the next tick skips until `every_min` (30) has passed since it (`:58`), unless the login here is inside `expiry_lead_min` (then every tick tries); the publish fails the same way (`spl-auth-replica-publish.func.sh:66`). One line in the cron log, no alert. A box behind NAT misses every renewal until the hub is back. Since SPL-9719 the first stand-in sends one blocker 75 min before the login ends (2.9) | a failed fetch retried at the next tick, and the dispatch holder told after N failed ticks in a row | **yes** (no alert per tick; one before the end) | ER-4; SPL-9719 |
 | 9 | clock skew between boxes | the hub's rules compare the vendor's `expiresAt` (server minted): skew does not move them. The lead windows compare it with the box clock (`spl-auth-replicator.func.sh:92`, `spl-agent-login-check.func.sh:371-372`): a clock 20 min off moves the early fetch past the refresh window. The box clock IS checked: cron row `rel-clock-sync` every 5 min (`box-crons.manifest:113`, `do_os_clock_sync_check`, `csi-spl-utl/src/bash/run/clock-sync-check.func.sh`: `NTPSynchronized`, states UNSYNCED / LOST, an alert at `:107`); but neither lead window reads its verdict | a box whose clock is not synced (as today) is not trusted with a lead window: it fetches at every tick. "Newest sign-in" (SPL-8158) is judged by the hub's clock or the vendor's expiry, never a box clock | **yes** | ER-6; SPL-8158 (design) |
 | 10 | two boxes publish at once | the stored row is read `FOR UPDATE` (`store/auth_replica_postgres.go:112-126`): the newer copy stays, whichever lands first (2.2) | as today | no | - |
 | 10b | two boxes renew one token at once | only a box with ssh peers renews early (row 2). With a stand-in order the renewing box and every stand-in renew only holding the hub's lease (2.9); two boxes that both name ssh peers are still unchecked | exactly one early renewer per fleet | **yes** (peers) | ER-5; SPL-9719 (the lease) |

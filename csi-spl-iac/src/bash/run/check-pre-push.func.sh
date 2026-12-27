@@ -615,6 +615,8 @@ _pp_key() {  # <tree> <part> <tier>
   local tree="$1" part="$2" tier="$3" p ids=""
   local -a paths; read -r -a paths <<< "$(_pp_paths "$part")"
   [[ "${#paths[@]}" -gt 0 ]] || return 0
+  # "new" depends on the merge-base, not on the file: never cached, it takes ms
+  [[ "$part" != lint-new-sh-cap ]] || return 0
   if [[ "$part" == lint-migration ]]; then
     paths+=("$_PPL_MIG_DIR")
     ids+="base=$(git -C "$tree" rev-parse -q --verify "${PRE_PUSH_BASE:-origin/master}:$_PPL_MIG_DIR" 2>/dev/null || echo -) "
@@ -684,7 +686,7 @@ _pp_gate_id() {
     "$_PP_SELF_DIR/check-pre-push-e2e.func.sh" "$_PP_SELF_DIR/check-pre-push-features.func.sh" \
     "$_PP_SELF_DIR/check-pre-push-cross.func.sh" "$_PP_SELF_DIR/check-pre-push-lang-review.func.sh" \
     "$_PP_SELF_DIR/check-pre-push-arch.func.sh" "$_PP_SELF_DIR/check-pre-push-carry-share.func.sh" \
-    "$_PP_SELF_DIR/check-pre-push-diff-cap.func.sh" \
+    "$_PP_SELF_DIR/check-pre-push-diff-cap.func.sh" "$_PP_SELF_DIR/check-new-sh-cap.func.sh" \
     2>/dev/null | sha1sum | cut -c1-40
 }
 _pp_tree_key() {  # <tree> <tier> <parts> <base>

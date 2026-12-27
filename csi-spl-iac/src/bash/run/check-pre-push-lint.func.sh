@@ -68,6 +68,8 @@
 # @description                    pre-existing lines never (SPL-8395, timing-assert-lint.py).
 # @description                    Wait on the event (wait_event) or scale the bound by load;
 # @description                    SPL_TIMING_ASSERT_OK=<file:line> allows one, logged
+# @description   lint-new-sh-cap  a NEW non-test .sh over 100 logic lines is refused; an
+# @description                    edit or a rename never (check-new-sh-cap.func.sh)
 # @description FULL tier only (too slow for the hook, CI owns them; measured
 # @description 2026-10-01 over the whole tree): lint-checkov (65, 65 s, when
 # @description a .tf is touched) and lint-gosec (62, >300 s). CodeQL (60) and DAST (68) need the whole
@@ -86,8 +88,10 @@
 # @example PRE_PUSH_MODE=full ./run -a do_check_pre_push_lint
 #------------------------------------------------------------------------------
 
-_PPL_FAST="lint-syntax-bash lint-syntax-yaml lint-syntax-json lint-syntax-toml lint-syntax-make lint-migration lint-compose lint-shellcheck lint-actionlint lint-hadolint lint-eslint lint-mdlinks lint-py lint-py-heredoc lint-tf lint-trufflehog lint-gitleaks lint-wui-syntax lint-wui-lock lint-semgrep lint-gomod lint-sigpipe lint-tmp-path lint-test-timing"
+_PPL_FAST="lint-syntax-bash lint-syntax-yaml lint-syntax-json lint-syntax-toml lint-syntax-make lint-migration lint-compose lint-shellcheck lint-actionlint lint-hadolint lint-eslint lint-mdlinks lint-py lint-py-heredoc lint-tf lint-trufflehog lint-gitleaks lint-wui-syntax lint-wui-lock lint-semgrep lint-gomod lint-sigpipe lint-tmp-path lint-test-timing lint-new-sh-cap"
 _PPL_SLOW="lint-checkov lint-gosec"
+declare -F do_check_new_sh_cap >/dev/null 2>&1 \
+  || . "$(dirname "${BASH_SOURCE[0]}")/check-new-sh-cap.func.sh"
 
 # ruff: syntax + pyflakes + the security codes with a zero baseline. Never
 # ruff's default set (0.16 widened it: 150 style findings).
@@ -175,6 +179,7 @@ _ppl_select() {  # <scanner> <changed> <tree>
         [[ "$f" == *.tst.sh || "$f" == *_test.go ]] && echo "$f"
         [[ "$f" == csi-spl-wui/tests/e2e/*.mjs && "$f" != csi-spl-wui/tests/e2e/*/* ]] && echo "$f" ;;
       lint-test-timing) [[ "$f" == *.tst.sh || "$f" == *_test.go || ( "$b" == test-*.sh ) ]] && echo "$f" ;;
+      lint-new-sh-cap) [[ "$f" == *.sh ]] && ! _nsc_is_test "$f" && echo "$f" ;;
     esac
   done <<<"$changed"
   return 0
@@ -220,8 +225,8 @@ _ppl_plan() {  # <changed> <mode> <tier> <tree>
       [[ "$sc" == lint-trufflehog ]] && sel="$(git -C "$tree" ls-files 2>/dev/null)"
       case "$sc" in
         lint-syntax-*|lint-mdlinks|lint-sigpipe|lint-compose|lint-wui-syntax|lint-py|lint-py-heredoc|lint-tf) sel="$(_ppl_select "$sc" "$(git -C "$tree" ls-files 2>/dev/null)" "$tree")" ;;
-        # added lines only: full mode checks the files that differ from the base too
-        lint-migration|lint-test-timing) sel="$(_ppl_select "$sc" "$(_pp_changed "$tree" "${PRE_PUSH_BASE:-origin/master}")" "$tree")" ;;
+        # added lines or files only: full mode checks the files that differ from the base too
+        lint-migration|lint-test-timing|lint-new-sh-cap) sel="$(_ppl_select "$sc" "$(_pp_changed "$tree" "${PRE_PUSH_BASE:-origin/master}")" "$tree")" ;;
       esac
     else
       sel="$(_ppl_select "$sc" "$changed" "$tree")"
@@ -284,6 +289,7 @@ _ppl_missing() {  # <scanner>
     lint-sigpipe)    _ppl_need awk ;;
     lint-tmp-path)   _ppl_need python3 ;;
     lint-test-timing) _ppl_need python3; _ppl_need git ;;
+    lint-new-sh-cap) _ppl_need git ;;
     lint-checkov)    _ppl_need checkov ;;
     lint-semgrep)    _ppl_need semgrep ;;
     lint-gosec)      _ppl_need gosec ;;
@@ -332,6 +338,7 @@ _ppl_repro() {  # <scanner>
       if [[ "$sel" == ALL ]]; then echo "cd csi-spl-iac && PRE_PUSH_MODE=full PRE_PUSH_LINT_ONLY=lint-tmp-path ./run -a do_check_pre_push_lint"; return 0; fi
       echo "python3 csi-spl-iac/src/bash/scripts/tmp-path-lint.py $(printf '%s\n' "$sel" | paste -sd' ' -)"; return 0 ;;
     lint-test-timing) echo "python3 csi-spl-iac/src/bash/scripts/timing-assert-lint.py --diff-base ${PRE_PUSH_BASE:-origin/master} $(printf '%s\n' "$sel" | paste -sd' ' -)"; return 0 ;;
+    lint-new-sh-cap) echo "cd csi-spl-iac && NEW_SH_CAP_BASE=${PRE_PUSH_BASE:-origin/master} ./run -a do_check_new_sh_cap"; return 0 ;;
     *) echo "cd csi-spl-iac && ./run -a do_check_pre_push_lint"; return 0 ;;
   esac
   if [[ -z "${var:-}" || "$sel" == ALL ]]; then echo "cd csi-spl-iac && ./run -a $act"; return 0; fi
@@ -593,6 +600,7 @@ _ppl_run_one() {  # <scanner> <tree>
       [[ ${#tf[@]} -eq 0 ]] && return 0
       ( cd "$tree" && python3 "$(_ppl_scripts)/tmp-path-lint.py" "${tf[@]}" ) || rc=1 ;;
     lint-test-timing) _ppl_test_timing "$tree" "$files" || rc=1 ;;
+    lint-new-sh-cap) [[ "$tree" != "${_PP_TOP:-}" ]] || NEW_SH_CAP_TREE="$tree" NEW_SH_CAP_BASE="" do_check_new_sh_cap || rc=1 ;;
     lint-checkov)    SEC_CHECKOV_ROOT="$tree" do_sec_checkov || rc=$? ;;
     lint-semgrep)
       if [[ "${_PPL_FILES[$sc]:-}" == ALL ]]; then SEC_SEMGREP_ROOT="$tree" do_sec_semgrep || rc=$?
@@ -804,6 +812,7 @@ _pp_part_lint_gosec()      { _ppl_run_timed lint-gosec "$1"; }
 _pp_part_lint_sigpipe()    { _ppl_run_timed lint-sigpipe "$1"; }
 _pp_part_lint_tmp_path()   { _ppl_run_timed lint-tmp-path "$1"; }
 _pp_part_lint_test_timing() { _ppl_run_timed lint-test-timing "$1"; }
+_pp_part_lint_new_sh_cap() { _ppl_run_timed lint-new-sh-cap "$1"; }
 
 # lint-test-timing (SPL-8395): the lines the push ADDS to its test files may
 # not assert a fixed wall-clock bound of <= 10 s. On the BASE tree there is no

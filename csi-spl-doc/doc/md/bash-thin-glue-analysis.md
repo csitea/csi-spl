@@ -12,7 +12,7 @@
 - **Owner decisions (D1-D7):** poll `2f33b041`, msg `beb7a309-1a02-4aa2-8d8d-2f7b9439bd4f`
   (HUM-10, t1 `61260ef8`, 2026-12-19 10:47Z), recorded in section 6.3.
 - **Status:** analysis only. No `.sh`, gate or workflow is changed by it; every
-  gate below is a proposal.
+  gate below was a proposal; built since: `lint-new-sh-cap` (section 5).
 - **Full table:** [bash-thin-glue-analysis.tsv](bash-thin-glue-analysis.tsv),
   one row per tracked `*.sh` (n = 2935), sorted by score.
 
@@ -290,12 +290,12 @@ What runs for shell today (`csi-spl-doc/doc/md/pre-push-gate.md`,
 | `lint-sigpipe` | no early-exit consumer under pipefail | hook |
 | `lint-py-heredoc` | python heredocs in `.sh` compile | hook |
 | `lint-tmp-path` | no fixed `/tmp/<name>` in tests | hook |
+| `lint-new-sh-cap` | a NEW non-test `.sh` holds at most 100 logic lines, counted as in section 1 (D7, SPL-9759, `check-new-sh-cap.func.sh`). New = added since the merge-base, not a rename and not an old file put back unchanged; the merge-base is the baseline, so there is no list of old files | hook, and CI 10 (`new-sh-cap`) |
 | `bash-cleancode.tst.sh` | a function is at most 75 lines (`MAX_LINES=75`, the `LONG` list only shrinks) | iac suite |
 | `action-header-tags.tst.sh`, `param-required.tst.sh` | header tags and the `(required)` form | iac suite |
 
 Not present: `shfmt` (no config and no tool; refactor round 5 plan:
-"one format wave over every live lane's files"), `perlcritic` (not installed),
-a per-file line cap.
+"one format wave over every live lane's files"), `perlcritic` (not installed).
 
 Proposed (each a lint part on touched files plus a baseline that only
 shrinks, the pattern the repo already uses; none is built by this lane):
@@ -305,14 +305,10 @@ shrinks, the pattern the repo already uses; none is built by this lane):
    hold a NEW `.sh` to zero findings at `-S warning`.
 2. **shfmt -d:** a part `lint-shfmt` on touched `.sh` only, `shfmt -i 2 -ci`;
    no repo-wide format wave (it would collide with every live lane).
-3. **new-`.sh` cap:** a part refusing a NEW non-test `.sh` over 100 logic
-   lines (decision D7); existing files sit on a baseline that only shrinks. It
-   does not replace the 75-line function cap of `bash-cleancode.tst.sh`: that
-   one limits a function, this one a file.
-4. **characterization suites (`*.tst.sh`, D2):** written in the repo's
+3. **characterization suites (`*.tst.sh`, D2):** written in the repo's
    `*.tst.sh` style in `<module>/src/bash/tests/`, run by the existing module
    test runner (`run-all-tests.sh` / push gate); no `.bats` and no `bats-core`.
-5. **Perl and Go (`spool`):** for every Perl-ported script, `perl -c`,
+4. **Perl and Go (`spool`):** for every Perl-ported script, `perl -c`,
    `perlcritic --severity 4` (with `use strict; use warnings;`) and its
    characterization suite; `perlcritic` and `YAML::XS` (`libyaml-libyaml-perl`,
    D6) are installed through `do_box_pkg_install` and CI setup. For every Go

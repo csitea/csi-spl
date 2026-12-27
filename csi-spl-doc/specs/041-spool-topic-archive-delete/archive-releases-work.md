@@ -187,7 +187,7 @@ Why: on 2026-11-10 a customer archived the csi-rel topic 637bfd01 at 11:25:18Z (
 
 ## One read: a box's lanes whose issue is archived (SPL-9613)
 
-The hub's `lane_op archived_issues` (lane object `{"agent_box": "<b>"}`) answers, in one frame, the open lanes of that box whose own `issue_key` is archived: the row of `lane_op archived` plus `issue_status` and `issue_archived_at` (RFC 3339, UTC). It writes nothing. No box action calls it yet; part 4b of SPL-9613 puts it on the 10-second tick.
+The hub's `lane_op archived_issues` (lane object `{"agent_box": "<b>"}`) answers, in one frame, the open lanes of that box whose own `issue_key` is archived: the row of `lane_op archived` plus `issue_status` and `issue_archived_at` (RFC 3339, UTC). It writes nothing. The CLI: `spool lane --fleet <f> --archived-issues --box <b>`. No box action calls it yet; part 4b of SPL-9613 puts it on the 10-second tick.
 
 - **A done issue is answered**, with its status: a landing closes and archives it, and the box decides (that lane waits for its ACCEPTED).
 - **A doubt answers no row**: no key, a live or deleted issue, a lane that is not open, a key of no workspace or of more than one. A key is a workspace's when it has its prefix and a number that workspace has handed out: workspaces that never set a prefix all share the default one, so the prefix alone would not tell them apart. A box of the operator workspace reads every workspace, archived ones included (an archived one keeps the numbers it handed out, so a key it shares stays a doubt), any other box its own only. A key is matched with a workspace's present prefix.

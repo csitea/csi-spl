@@ -42,6 +42,14 @@ func TestCLITopicPause(t *testing.T) {
 		}
 	})
 
+	t.Run("lane --archived-issues", func(t *testing.T) { // SPL-9613
+		h.reset(false)
+		rc, _, _ := fsRun(t, "lane", "--fleet", "main", "--archived-issues", "--box", "box-a")
+		if fr := h.seen(wire.TLane); rc != 0 || len(fr) != 1 || fr[0].LaneOp != "archived_issues" || !strings.Contains(string(fr[0].Lane), `"agent_box":"box-a"`) {
+			t.Fatalf("rc %d, frames %+v", rc, fr)
+		}
+	})
+
 	t.Run("the hub refuses", func(t *testing.T) {
 		fsRefused(t, h, [][]string{{"topic-pause", "--task", fsTask, "--as", "c-007", "--cause", fsMsg}})
 	})
@@ -53,6 +61,35 @@ func TestCLITopicPause(t *testing.T) {
 			{"topic-pause", "--task", fsTask, "--cause", fsMsg},
 			{"topic-pause", "--no-such-flag"},
 			{"lane", "--fleet", "main", "--paused", "--archived"},
+			{"lane", "--fleet", "main", "--archived-issues"},
 		})
+	})
+}
+
+// SPL-9613: --archived-issues goes with --fleet and --box only. Any other lane
+// flag that was given, an empty or default value included, is refused before
+// the hub is dialled; a read the hub refuses prints nothing on stdout.
+// RED CONTROL (529bea741c): --state, --files "" and the put flags answer rc 0.
+func TestCLILaneArchivedIssuesRefusals(t *testing.T) {
+	h := newOpsCLIHub(t)
+	read := []string{"lane", "--fleet", "main", "--archived-issues", "--box", "box-a"}
+	for _, extra := range [][]string{
+		{"--agent", "c-007"}, {"--agent", ""}, {"--topic", fsTask}, {"--topics", fsTask}, {"--archived"}, {"--paused"},
+		{"--state", "live"}, {"--state", "done"}, {"--repo", "csi-spl"}, {"--branch", "b"}, {"--scope", "s"},
+		{"--files", "a,b"}, {"--files", ""}, {"--issue", "SPL-1"}, {"--origin-issue", "SPL-1"}, {"--phase", "build"},
+	} {
+		t.Run(strings.Join(extra, "="), func(t *testing.T) {
+			h.reset(false)
+			rc, out, errOut := captureRun(t, append(read[:len(read):len(read)], extra...))
+			if fr := h.seen(""); rc == 0 || out != "" || len(fr) != 0 || !strings.Contains(errOut, "with --fleet and --box only") {
+				t.Errorf("rc %d stdout %q stderr %q frames %+v", rc, out, errOut, fr)
+			}
+		})
+	}
+	t.Run("the hub refuses", func(t *testing.T) {
+		h.reset(true)
+		if rc, out, errOut := captureRun(t, read); rc == 0 || out != "" || !strings.Contains(errOut, "forbidden") {
+			t.Errorf("rc %d stdout %q stderr %q", rc, out, errOut)
+		}
 	})
 }

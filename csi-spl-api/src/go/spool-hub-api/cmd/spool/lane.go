@@ -17,7 +17,8 @@ import (
 // topic's stamp (SPL-4955), and writes nothing. --paused is its twin for a
 // paused topic (spec 179 row B2): the live rows whose topic is paused, or with
 // --topic only that topic's pause. --topics a,b,c reads many topics' stamps or
-// pauses in one hub frame (perf round 24 row 01). A list given --state lists
+// pauses in one hub frame (perf round 24 row 01). --archived-issues --box B
+// lists B's open rows whose own issue is archived (SPL-9613). A list given --state lists
 // that state's rows only (SPL-4630); without it, every row.
 func cmdLane(cfg *config.Config, args []string) int {
 	fs := flag.NewFlagSet("lane", flag.ContinueOnError)
@@ -34,10 +35,14 @@ func cmdLane(cfg *config.Config, args []string) int {
 	state := fs.String("state", "live", "write: live or done; list: only the rows in that state, live = open (live and paused; spec 179 3.4), paused, done (default every row)")
 	phase := fs.String("phase", "", "write: build, wait-review, wait-go, wait-land or landed (rdb 0374, 0400, spec 206 R13); omit to keep the stored phase")
 	archived := fs.Bool("archived", false, "list the live rows whose topic is archived (with --box: that box's only)")
+	archivedIssues := fs.Bool("archived-issues", false, "with --box: list that box's open rows whose own issue is archived")
 	paused := fs.Bool("paused", false, "list the live rows whose topic is paused (with --box: that box's only)")
 	topics := fs.String("topics", "", "with --archived or --paused: the topics to read in one frame, comma-separated (1 to 200, full or 8-hex ids)")
 	if err := fs.Parse(args); err != nil {
 		return 1
+	}
+	if err := laneArchivedIssuesFlags(fs, *archivedIssues); err != nil {
+		return fail(err)
 	}
 	tl, err := laneTopicsFlag(fs, *topics, *topic)
 	if err != nil {
@@ -66,12 +71,23 @@ func cmdLane(cfg *config.Config, args []string) int {
 	ctx, stop := interruptible()
 	defer stop()
 	out, err := action.Lane(ctx, cfg, action.LaneArgs{Fleet: *fleet, Agent: *agent, Box: *agentBox, Repo: *repo,
-		Branch: *branch, Scope: *scope, Files: fl, Topic: *topic, Issue: *issue, OriginIssue: *origin, State: *state, Phase: *phase, Archived: *archived, Paused: *paused, ListState: listState, Topics: tl})
+		Branch: *branch, Scope: *scope, Files: fl, Topic: *topic, Issue: *issue, OriginIssue: *origin, State: *state, Phase: *phase, Archived: *archived, ArchivedIssues: *archivedIssues, Paused: *paused, ListState: listState, Topics: tl})
 	if err != nil {
 		return fail(err)
 	}
 	fmt.Println(string(out))
 	return 0
+}
+
+// laneArchivedIssuesFlags refuses, beside --archived-issues, every flag that
+// was given and that this read would drop, an empty or default value included.
+func laneArchivedIssuesFlags(fs *flag.FlagSet, on bool) (err error) {
+	fs.Visit(func(f *flag.Flag) {
+		if on && f.Name != "archived-issues" && f.Name != "fleet" && f.Name != "box" {
+			err = fmt.Errorf("lane: --archived-issues goes with --fleet and --box only, not with --%s", f.Name)
+		}
+	})
+	return err
 }
 
 // laneTopicsFlag is the --topics list, nil when the flag is not given; given,

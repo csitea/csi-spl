@@ -67,6 +67,11 @@ func TestLaneRefusals(t *testing.T) {
 		{"bad state", false, bad(func(a *LaneArgs) { a.State = "gone" }), "lane: state must be live or done"},
 		{"bad issue", false, bad(func(a *LaneArgs) { a.Issue = "spl one" }), "lane: issue_key must be an issue key like SPL-12"},
 		{"empty file", false, bad(func(a *LaneArgs) { a.Files = []string{""} }), "lane: each file must be a path of up to 300 bytes"},
+		{"archived issues, no box", false, LaneArgs{Fleet: "csi", ArchivedIssues: true}, "--archived-issues needs --box"},
+		{"archived issues, a state", false, LaneArgs{Fleet: "csi", Box: "b", ArchivedIssues: true, State: "done"}, "--fleet and --box only"},
+		{"archived issues, a list state", false, LaneArgs{Fleet: "csi", Box: "b", ArchivedIssues: true, ListState: "live"}, "--fleet and --box only"},
+		{"archived issues, an issue", false, LaneArgs{Fleet: "csi", Box: "b", ArchivedIssues: true, Issue: "SPL-1"}, "--fleet and --box only"},
+		{"archived issues, empty files", false, LaneArgs{Fleet: "csi", Box: "b", ArchivedIssues: true, Files: []string{}}, "--fleet and --box only"},
 		{"bad list state", false, LaneArgs{Fleet: "csi", ListState: "gone"}, "lane: --state must be live, paused or done"},
 	}
 	for _, c := range cases {
@@ -97,6 +102,7 @@ func TestLaneOps(t *testing.T) {
 		{"list live", "list", LaneArgs{Fleet: "csi", ListState: "live"}, map[string]any{"state": "live", "page": true}}, // SPL-4630
 		{"archived", "archived", LaneArgs{Fleet: "csi", Box: "box-b", Archived: true}, map[string]any{"agent_box": "box-b"}},
 		{"paused", "paused", LaneArgs{Fleet: "csi", Box: "box-b", Paused: true}, map[string]any{"agent_box": "box-b"}},
+		{"archived issues", "archived_issues", LaneArgs{Fleet: "csi", Box: "box-b", ArchivedIssues: true}, map[string]any{"agent_box": "box-b"}},
 		{"put", "put", LaneArgs{Fleet: "csi", Agent: "CLE-07", Box: "box-a", Repo: "csi-spl", Branch: "b", Topic: "t1", Issue: "SPL-1"},
 			map[string]any{"agent_id": "CLE-07", "agent_box": "box-a", "state": "live", "files": []any{}, "issue_key": "SPL-1"}},
 	}

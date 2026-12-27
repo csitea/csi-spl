@@ -29689,6 +29689,32 @@
               "type": "array"
             },
             "style": "form"
+          },
+          {
+            "description": "the list's order (SPL-9668): last (the default, by last update, newest first) or priority (1..5, a topic nobody set is 3; ties by last update, newest first, then task_id). sort=priority pages the WHOLE list in that order: its next cursor belongs to it, and a cursor of the other sort is 400 bad_cursor. Ignored with since= (a delta has no page). Another value is 400 bad_json. Contract: csi-spl-doc/specs/150-topic-list-priority/spec.md §3.2.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "enum": [
+                "last",
+                "priority"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "the direction of sort=priority: asc (the default, 1 first) or desc (5 first); inside a priority the last updated stays first. With sort=last only desc is allowed; another value is 400 bad_json. Contract: csi-spl-doc/specs/150-topic-list-priority/spec.md §3.2.",
+            "in": "query",
+            "name": "dir",
+            "required": false,
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            }
           }
         ],
         "responses": {

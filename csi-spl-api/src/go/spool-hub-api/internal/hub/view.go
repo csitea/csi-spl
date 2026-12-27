@@ -807,13 +807,10 @@ func (s *Server) listTopics(w http.ResponseWriter, r *http.Request, t store.Tena
 	if !ok {
 		return
 	}
-	if c := r.URL.Query().Get("before"); c != "" {
-		at, id, err := decCursor(c)
-		if err != nil {
-			writeErr(w, http.StatusBadRequest, "bad_cursor", "before is not a cursor from this API")
-			return
-		}
-		sq.BeforeAt, sq.BeforeTask = at, id
+	ts, ok := parseTopicSort(w, r) // SPL-9668: sort=priority covers the whole list
+	band := 0
+	if !ok || !listCursor(w, r, ts, &sq, &band) {
+		return
 	}
 	sq.Lobby = s.o.LobbyTaskID // specs/041: archived topics leave every list
 	body, ok := s.deltaScope(w, r, t, &sq)
@@ -821,7 +818,16 @@ func (s *Server) listTopics(w http.ResponseWriter, r *http.Request, t store.Tena
 		return
 	}
 	// read false: a delta with no change reads nothing
-	rows, clone, err := s.readTopics(r.Context(), t.ID, sq, cloneGate, body.Delta == nil || !*body.Delta || len(sq.TaskIDs) > 0)
+	var rows []store.TopicRow
+	var clone bool
+	var err error
+	next := lastNext
+	if ts.prio && body.Delta == nil { // a since= read is no page: the reader places each row
+		rows, clone, err = s.readTopicsByPriority(r.Context(), t.ID, sq, cloneGate, ts, band)
+		next = prioNext
+	} else {
+		rows, clone, err = s.readTopics(r.Context(), t.ID, sq, cloneGate, body.Delta == nil || !*body.Delta || len(sq.TaskIDs) > 0)
+	}
 	if err == nil && clone {
 		writeActAsNoDM(w)
 		return
@@ -830,7 +836,7 @@ func (s *Server) listTopics(w http.ResponseWriter, r *http.Request, t store.Tena
 		writeErr(w, http.StatusInternalServerError, "internal", "topics unavailable")
 		return
 	}
-	out, next := topicsPage(rows, sq.Limit)
+	out, nextCur := topicsPageBy(rows, sq.Limit, next)
 	lv, err := s.lockViewFor(r.Context(), t.ID, sq.Reader)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", "topics unavailable")
@@ -852,7 +858,7 @@ func (s *Server) listTopics(w http.ResponseWriter, r *http.Request, t store.Tena
 	if !s.attachDMPointers(w, r, t, sq, mod, &body) {
 		return
 	}
-	body.Topics, body.Next = out, next
+	body.Topics, body.Next = out, nextCur
 	writeJSON(w, http.StatusOK, body)
 }
 
@@ -882,10 +888,15 @@ func (s *Server) readTopics(ctx context.Context, tenant string, sq store.TopicQu
 // one past the page, so a full read cuts the extra row and names the next
 // page's cursor.
 func topicsPage(rows []store.TopicRow, limit int) ([]viewTopic, *string) {
+	return topicsPageBy(rows, limit, lastNext)
+}
+
+// topicsPageBy is topicsPage with the sort's cursor (SPL-9668).
+func topicsPageBy(rows []store.TopicRow, limit int, cursor func(store.TopicRow) string) ([]viewTopic, *string) {
 	var next *string
 	if len(rows) == limit {
 		rows = rows[:limit-1]
-		c := encCursor(rows[len(rows)-1].LastAt, rows[len(rows)-1].TaskID)
+		c := cursor(rows[len(rows)-1])
 		next = &c
 	}
 	out := make([]viewTopic, 0, len(rows))

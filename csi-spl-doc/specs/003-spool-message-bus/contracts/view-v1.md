@@ -276,7 +276,7 @@ for an empty channel). `description` is `""` for a default channel and for
 every channel created before rdb 0027. `read` (repeatable), `unread` and
 `members`: `./channels-v1.md` §5.2.
 
-### 4.3 `GET /v1/view/topics?limit=&before=&channel=&agent=&roots=&dm=&peer=`
+### 4.3 `GET /v1/view/topics?limit=&before=&channel=&agent=&roots=&dm=&peer=&sort=&dir=`
 
 ```json
 { "topics": [
@@ -289,6 +289,16 @@ every channel created before rdb 0027. `read` (repeatable), `unread` and
 ```
 
 Ordered by `last_ts` descending; `before` pages to older threads.
+
+- **`sort=priority`** (SPL-9668, spec 150 section 3.2): the whole list in
+  priority order, `dir=asc` (the default, 1 first) or `dir=desc` (5 first);
+  a topic nobody set is 3; inside one priority by `last_ts` descending,
+  then `task_id` descending. `next` is a cursor of this sort (it names the
+  priority it stopped in); `before=` with a cursor of the other sort is
+  `400 bad_cursor`. `sort=last` (or no `sort=`) is the order above, byte for
+  byte; `dir=asc` with it, or any other `sort=` / `dir=` value, is
+  `400 bad_json`. With `since=` the sort is ignored: a delta has no page.
+  `channel=issues` keeps its own order (issue_channel.go).
 `channel=` filters on `messages.channel` (`general` = `lobby`); `agent=` matches
 `from_id` or `to_id`. Only messages still in retention (`./limits.md`) are counted.
 

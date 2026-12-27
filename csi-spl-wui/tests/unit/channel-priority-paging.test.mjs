@@ -130,7 +130,7 @@ describe('stores/channel.ts: the list sorted by Priority', () => {
       store.ingestLive({ ...reply, msg_id: `r2-${id}` })
     }
     await settle()
-    assert.equal(ids(store), 't1 t3 t8 t7 t2')
+    assert.equal(ids(store), 't1 t3 t8 t7', 't2 (5) waits for its page')
     assert.deepEqual(hub.topicReads, ['t3', 't2'])
   })
 
@@ -142,14 +142,76 @@ describe('stores/channel.ts: the list sorted by Priority', () => {
     const frame = (id, priority) => { hub.prio[id] = priority; store.applyPriority({ type: 'topic_priority', task_id: id, priority, channel: 'alpha' }) }
     frame('t1', 4)
     await settle()
-    assert.equal(ids(store), 't8 t7 t1')
+    assert.equal(ids(store), 't8 t7', 't1 (4) waits for its page')
     assert.deepEqual(hub.topicReads, [])
     frame('t2', 1)
     await settle()
-    assert.equal(ids(store), 't2 t8 t7 t1')
+    assert.equal(ids(store), 't2 t8 t7')
     store.applyPriority({ type: 'topic_priority', task_id: 'x', priority: 1, channel: 'beta' })
     await settle()
     assert.deepEqual(hub.topicReads, ['t2'], 'another channel\'s topic is not read')
+  })
+
+  /* W1 (R7 round 1): a card past the loaded end waits for its page. n: the live reply's minute */
+  const reply = (id, n) => { const m = line(id, n, { msg_id: `r-${id}`, is_parent: 0 }); hub.rows.push(m); store.ingestLive(m) }
+  const setPrio = (id, priority) => { hub.prio[id] = priority; store.applyPriority({ type: 'topic_priority', task_id: id, priority, channel: 'alpha' }) }
+  const walk = async () => {
+    const seen = [ids(store)]
+    while (store.hasOlder && seen.length < 9) { await store.loadOlder(); seen.push(ids(store)) }
+    return seen
+  }
+  const ENDS = [
+    { dir: 'asc', far: 't2', p: 5, page1: 't1 t8 t7', all: 't1 t8 t7 t6 t5 t4 t3 t2' },
+    { dir: 'desc', far: 't1', p: 1, page1: 't2 t8 t7', all: 't2 t8 t7 t6 t5 t4 t3 t1' },
+  ]
+  for (const { dir, far, p, page1, all } of ENDS) {
+    const pages = [page1, all.slice(0, 17), all]
+    it(`${dir}: a live reply past the loaded end waits; Load more brings every page in order`, async () => {
+      await store.setListDir(dir)
+      await store.selectChannel('alpha')
+      reply(far, 30)
+      await settle()
+      assert.deepEqual(await walk(), pages)
+    })
+
+    it(`${dir}: a priority that puts a discussion past the loaded end, loaded or not, waits for its page`, async () => {
+      await store.setListDir(dir)
+      await store.selectChannel('alpha')
+      setPrio('t4', p) /* not loaded */
+      setPrio('t8', p) /* loaded */
+      await settle()
+      const three = `${page1.slice(0, 2)} t7`
+      assert.equal(ids(store), three)
+      const seen = await walk()
+      assert.equal(seen.at(-1), `${three} t6 t5 t3 t8 t4 ${far}`)
+      for (const l of seen) assert.ok(seen.at(-1).startsWith(l), `no card ahead of a page not loaded: ${l}`)
+      setPrio('t8', 3)
+      await settle()
+      assert.equal(ids(store), `${page1} t6 t5 t3 t4 ${far}`, 'all loaded: a change moves the card at once')
+    })
+
+    it(`${dir}: a page an archive made short draws no card past its end`, async () => {
+      await store.setListDir(dir)
+      await store.selectChannel('alpha')
+      store.drop('m-t8')
+      hub.rows = hub.rows.filter((m) => m.task_id !== 't8')
+      reply(far, 30)
+      await settle()
+      assert.equal(ids(store), page1.replace(' t8', ''))
+      assert.equal((await walk()).at(-1), all.replace(' t8', ''))
+    })
+  }
+
+  it('the last loaded card moves up: the end stays where the page ended', async () => {
+    await store.setListDir('asc')
+    await store.selectChannel('alpha')
+    size = 30
+    store.setSearch('')
+    setPrio('t7', 1)
+    setPrio('t6', 1)
+    setPrio('t4', 4)
+    await settle()
+    assert.equal(ids(store), 't7 t6 t1 t8')
   })
 
   it('under another sort a live message reads no topic', async () => {

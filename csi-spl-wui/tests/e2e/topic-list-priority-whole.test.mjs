@@ -15,6 +15,7 @@
 //   - a priority set to 1 on a topic not loaded brings its card to the top, one
 //     set on a loaded card moves it; a live reply in a topic not loaded puts it
 //     first of its priority; no reload;
+//   - a live reply in T57 (5), not loaded, draws no card; Load more skips no page;
 //   - the triangle: T57 (5) first;
 //   - newest last: 1 at the bottom, Load more above; 1 at the top, Load more below;
 //   - a hub that does not know sort=: the loaded rows are sorted, Load more
@@ -154,6 +155,13 @@ async function prioFrame(p, n, priority) {
   await store(p, 'channel', (s, f) => { s.applyPriority(f) }, { type: 'topic_priority', task_id: id(n), priority, channel: 'alerts' })
 }
 
+/* a reply someone posts now in topic `n`: the hub holds it, then its frame comes */
+async function liveReply(p, n) {
+  const reply = row(id(99).replace(/^9668/, '9669'), n, new Date().toISOString(), 0, 'live reply')
+  await p.evaluate((r) => localStorage.setItem('spool.mock.extra-messages', JSON.stringify([...JSON.parse(localStorage.getItem('spool.mock.extra-messages')), r])), reply)
+  await store(p, 'channel', (s, r) => { s.ingestLive(r) }, reply)
+}
+
 async function wholeRun(browser, vp) {
   const tag = `${vp.width}px`
   const { ctx, p, errors } = await open(browser, vp)
@@ -178,15 +186,43 @@ async function wholeRun(browser, vp) {
     const moved = await until(p, starts(57, 59, 3, 58, 0))
     ok(`${tag}: priority 2 set on a loaded one moves its card`, starts(57, 59, 3, 58, 0)(moved), moved)
     ok(`${tag}: T55 is not loaded yet (not vacuous)`, !moved.includes(55), moved)
-    const reply = row(id(99).replace(/^9668/, '9669'), 55, new Date().toISOString(), 0, 'live reply')
-    await p.evaluate((r) => localStorage.setItem('spool.mock.extra-messages', JSON.stringify([...JSON.parse(localStorage.getItem('spool.mock.extra-messages')), r])), reply)
-    await store(p, 'channel', (s, r) => { s.ingestLive(r) }, reply)
+    await liveReply(p, 55)
     const live = await until(p, starts(57, 59, 3, 58, 55, 0))
     ok(`${tag}: a live reply in a discussion not loaded puts it first of its priority`, starts(57, 59, 3, 58, 55, 0)(live), live)
     await prioFrame(p, 57, 5)
     await flip(p)
     const five = await until(p, starts(57, 55, 0, 1))
     ok(`${tag}: the other direction puts the 5 first`, starts(57, 55, 0, 1)(five) && !five.includes(59), five)
+    ok(`${tag}: no page error`, errors.length === 0, errors)
+  } finally {
+    await ctx.close()
+  }
+}
+
+/* W1: a live reply past the loaded end waits for its page; Load more goes on where the pages ended */
+async function pastEndRun(browser, vp) {
+  const tag = `${vp.width}px, past the end`
+  const { ctx, p, errors } = await open(browser, vp)
+  try {
+    await sortBy(p, 'priority')
+    await until(p, starts(59, 58, 0))
+    await moreAt(p)
+    const before = await drawn(p)
+    await liveReply(p, 57)
+    await p.waitForFunction((t) => document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$pinia._s.get('channel').priorityFor(t) === 5, { timeout: 8000 }, id(57))
+    await new Promise((r) => setTimeout(r, 300))
+    const after = await drawn(p)
+    ok(`${tag}: a live reply for the 5, not loaded, draws no card ahead of the pages left`, !before.includes(57) && after.join() === before.join(), after)
+    const whole = [59, 58, ...THREES, 57]
+    let inOrder = true
+    let clicks = 0
+    for (let n = after.length; clicks < 10 && await p.$('[data-testid=load-more]'); clicks++) {
+      await p.$eval('[data-testid=load-more]', (b) => b.click())
+      const list = await until(p, (l) => l.length > n)
+      n = list.length
+      inOrder &&= list.join() === whole.slice(0, n).join()
+    }
+    ok(`${tag}: each Load more (${clicks}) draws the next discussions, none skipped, the 5 last`, clicks > 0 && inOrder && (await drawn(p)).join() === whole.join(), await drawn(p))
     ok(`${tag}: no page error`, errors.length === 0, errors)
   } finally {
     await ctx.close()
@@ -231,8 +267,8 @@ async function oldHubRun(browser, vp) {
 const server = await startServer()
 const browser = await launch()
 try {
-  /* one browser profile per run, so the six run side by side */
-  await Promise.all([{ width: 1440, height: 900 }, { width: 390, height: 844 }].flatMap((vp) => [wholeRun, newestLastRun, oldHubRun].map((run) => run(browser, vp))))
+  /* one browser profile per run, so the eight run side by side */
+  await Promise.all([{ width: 1440, height: 900 }, { width: 390, height: 844 }].flatMap((vp) => [wholeRun, pastEndRun, newestLastRun, oldHubRun].map((run) => run(browser, vp))))
 } finally {
   await browser.close()
   await server.stop()

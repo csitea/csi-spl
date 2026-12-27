@@ -576,7 +576,7 @@ declare module '~/utils/channel-feed-core.mjs' {
   export function topicRepliesIn(index: TopicReplyIndex, taskId: string, total?: TopicTotal | null): number
   export function mergeTopicTotals(held: Record<string, TopicTotal> | null | undefined, incoming: Record<string, TopicTotal> | null | undefined): Record<string, TopicTotal>
   export function dropFromTotals<T extends Record<string, TopicTotal>>(totals: T, msg: unknown): T
-  export function channelView<T>(messages: T[], opts?: { search?: string, visible?: number, lobby?: boolean, rank?: (row: T) => number }): { rows: T[], hasOlder: boolean }
+  export function channelView<T>(messages: T[], opts?: { search?: string, visible?: number, lobby?: boolean, rank?: (row: T) => number, loaded?: (row: T) => boolean }): { rows: T[], hasOlder: boolean, waiting: boolean }
   export function channelActivity(row: unknown, liveAt?: Record<string, string>): string
   export function orderChannels<T extends { channel_id?: string }>(rows: T[], liveAt?: Record<string, string>): T[]
   export function dmActivity(topics: unknown[], self?: string): Record<string, string>
@@ -645,7 +645,7 @@ declare module '~/utils/channel-feed.mjs' {
   export function topicRepliesIn(index: TopicReplyIndex, taskId: string, total?: TopicTotal | null): number
   export function mergeTopicTotals(held: Record<string, TopicTotal> | null | undefined, incoming: Record<string, TopicTotal> | null | undefined): Record<string, TopicTotal>
   export function dropFromTotals<T extends Record<string, TopicTotal>>(totals: T, msg: unknown): T
-  export function channelView<T>(messages: T[], opts?: { search?: string, visible?: number, lobby?: boolean, rank?: (row: T) => number }): { rows: T[], hasOlder: boolean }
+  export function channelView<T>(messages: T[], opts?: { search?: string, visible?: number, lobby?: boolean, rank?: (row: T) => number, loaded?: (row: T) => boolean }): { rows: T[], hasOlder: boolean, waiting: boolean }
   export function rowsForRightPane<T>(topicRows: T[], held: T[], topicId: string): T[]
   export function topicCards<T extends { task_id?: string }>(messages: T[]): T[]
   export function channelActivity(row: unknown, liveAt?: Record<string, string>): string

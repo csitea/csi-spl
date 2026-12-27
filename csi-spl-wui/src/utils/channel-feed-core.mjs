@@ -450,11 +450,13 @@ function topicStarterCards(messages) {
  *
  * `rank` (SPL-9668): the list pages in priority order, so the window keeps
  * the rows of the lowest rank, not the newest; one rank is newest first.
+ * `loaded` holds back a row whose place is on a page not loaded yet; `waiting` = some are.
  */
-export function channelView(messages, { search = '', visible = 50, rank } = {}) {
+export function channelView(messages, { search = '', visible = 50, rank, loaded } = {}) {
   const rows = newestActivityFirst(topicStarterCards(messages).filter((m) => matchesSearch(m, search)))
   if (rank) rows.sort((a, b) => rank(a) - rank(b))
-  return windowed(rows, visible)
+  const here = loaded ? rows.filter(loaded) : rows
+  return { ...windowed(here, visible), waiting: here.length < rows.length }
 }
 
 /**

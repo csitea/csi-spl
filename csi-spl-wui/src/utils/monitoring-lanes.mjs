@@ -157,8 +157,10 @@ export function laneName(lane) {
   return lane.box ? lane.agentId + '@' + lane.box : lane.agentId
 }
 
-/** The id cell (3.8, SPL-8006): the agent, else a queued row's brief slug or
-    the plain name of an agent with no id (3.41.4, SPL-9721); '' = a dash. */
+/**
+ * The id cell (3.8, SPL-8006): the agent, else a queued row's brief slug or
+ * the plain name of an agent with no id (3.41.4, SPL-9721); '' = a dash.
+ */
 export function laneIdText(lane) {
   return lane.agentId ? laneName(lane) : str(lane.brief) || laneName(lane)
 }

@@ -103,6 +103,12 @@ Refined the same morning (binding where it differs from the first request):
   collapsed Attachments section opens when its own button stored a file (the
   stored choice stays). Tests: `tests/e2e/issue-attach-phone.test.mjs`,
   `tests/unit/issue-dock-files.test.mjs`, `tests/unit/issue-folds.test.mjs`.
+- **Create stays put on a phone (SPL-9548)**: the new-issue form's Discussions
+  block loads after the form, so it is the last thing in it, below **Create**
+  and the properties, and pushes nothing down when it arrives. When its script
+  does not load, the form goes on without it: the page does not reload, and the
+  issue is created with the workspace's default discussion. Test:
+  `tests/e2e/issue-create-steady-phone.test.mjs`.
 - **One object per opened issue (SPL-9244, part 1a)**: the comments, their files,
   their read, the live subscription and the places an Undo puts a comment back
   to belong to one object (`openIssueWindow` in `useIssueComments.ts`). It is

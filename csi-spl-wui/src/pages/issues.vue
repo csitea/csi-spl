@@ -802,7 +802,6 @@
             @submit="onDescriptionSubmit"
             @detached="onFilesDetached"
           />
-          <LazyIssueDiscussions v-if="creating && phone" v-model="draft.discussions" :default-discussion="defaultDiscussion" />
           <p v-if="saveError" class="issues-error" role="alert" data-test="issues-save-error">{{ t(saveError, { reason: saveReason }) }}</p>
           <button v-if="creating" type="button" class="btn issues-detail-create" data-test="issues-create" :disabled="busy || !draft.title.trim()" @click="createIssue">{{ busy ? t('issues.creating') : t('issues.create') }}</button>
         </div>
@@ -964,6 +963,10 @@
             <p v-if="form.updated_by" class="muted issues-meta">{{ t('issues.updated_by', { name: person(form.updated_by) }) }}</p>
           </div>
         </aside>
+        <!-- SPL-9548: last in a phone's new-issue form, under Create and the
+             panel: it loads after them, and above Create it moved the button
+             away from under a tap -->
+        <PhoneDraftDiscussions v-if="creating && phone" v-model="draft.discussions" :default-discussion="defaultDiscussion" />
         <!-- SPL-18: a level-2 issue's subtasks (left column on desktop, below the panel on a phone) -->
         <section v-if="!creating && form.kind === 'issue'" class="issues-subs issues-detail-subs" data-test="issues-subtasks">
           <!-- SPL-974: one plus+hierarchy icon; the subtask UI is a modal -->
@@ -1348,6 +1351,7 @@ import { useIssueDisplay } from '~/composables/useIssueDisplay'
 import { useIssueUnopened } from '~/composables/useIssueUnopened'
 import { COLW_MAX, colMin, colWidthClasses, colWidthVars } from '~/utils/issues-colw.mjs'
 import { ISSUE_STATUS_ARCHIVED, createMockIssues, isTopKind, issueByAgent, issueOverdue, normalizeIssue, normalizeLabel } from '~/utils/issues.mjs'
+import { quietChunk } from '~/utils/chunk-reload'
 import { useMinuteNow } from '~/composables/useMinuteNow'
 import { isNewIssue } from '~/utils/my-issues-count.mjs'
 import { epicCloseOpenCount, epicClosedKeys } from '~/utils/issue-epic-close.mjs'
@@ -1387,6 +1391,9 @@ const live = useLive()
    MessageCard menu, double-click and Delete key all follow this. */
 const { canEdit } = useMessageEdit()
 
+/* SPL-9548: the new-issue form goes on without this block. With Lazy, its
+   script failing to load reloaded the page and the typed issue was lost */
+const PhoneDraftDiscussions = defineAsyncComponent(async () => (await quietChunk(import('~/components/IssueDiscussions.vue')))?.default ?? { render: () => null })
 const issues = ref<Issue[]>([])
 const labels = ref<IssueLabel[]>([])
 const loading = ref(false)

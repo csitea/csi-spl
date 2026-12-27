@@ -263,6 +263,8 @@
 # views-default-unanswered-polls (spec 209 row E2, SPL-8772) is new: 5 s, its one runner line on a
 # generated mock bundle (n=1, 2026-12-27), until a refresh measures CI.
 # issues-bulk-fields (SPL-9423) is new: 6 s, its one runner line on a generated mock bundle (n=1, 2026-12-25, local), until a refresh measures CI.
+# issue-create-steady-phone (SPL-9548) is new: 29 s, its one local run on a generated mock bundle
+# (n=1, 2026-12-27, the red control), until a refresh measures CI.
 tests/e2e/about-page.test.mjs 7
 tests/e2e/act-as.test.mjs 13
 tests/e2e/add-to-note.test.mjs 138
@@ -407,6 +409,7 @@ tests/e2e/invited-inactive-member.test.mjs 8
 tests/e2e/issue-attach-phone.test.mjs 47
 tests/e2e/issue-attachments.test.mjs 20
 tests/e2e/issue-comment-edit.test.mjs 8
+tests/e2e/issue-create-steady-phone.test.mjs 29
 tests/e2e/issue-detail-layout.test.mjs 8
 tests/e2e/issue-dialog-collapse.test.mjs 22
 tests/e2e/issue-discussions.test.mjs 16

@@ -321,26 +321,29 @@ spl_lane_local_only_line() {
 # failed, and the map must not wait on it. LANE_ALERT_CMD (tests) replaces it,
 # in this shell: LANE_ALERT_OP=post|clear, LANE_ALERT_MSG the post id, the
 # text on stdin; a post prints the post id as its last line.
-spl_lane_hub_down_alert() {
-  local dir="${LANE_ALERT_DIR:-${SPOOL_ROOT:-/var/spool-hub}/dispatch}" gap="${LANE_ALERT_GAP_S:-900}" f last=0 msg="" now text who
-  f="$dir/lane-map.hub-down.$LANE_BOX"
+spl_lane_hub_down_alert() { spl_lane_alert_raise lane-map.hub-down "$(spl_lane_hub_down_text)"; }
+
+# spl_lane_alert_raise NAME TEXT: the one open alert NAME of this box, its
+# record <alert dir>/NAME.<box> (the hub-down alert, spl_lane_compare_tick's).
+spl_lane_alert_raise() {
+  local dir="${LANE_ALERT_DIR:-${SPOOL_ROOT:-/var/spool-hub}/dispatch}" gap="${LANE_ALERT_GAP_S:-900}" f last=0 msg="" now text="$2" who
+  f="$dir/$1.$LANE_BOX"
   now="$(date +%s)"
   [[ -r "$f" ]] && { IFS= read -r last; IFS= read -r msg; } <"$f"
   [[ "$last" =~ ^[0-9]+$ ]] || last=0
   if [[ -n "$msg" && "$msg" != unposted ]] || (( now - last < gap )); then
-    do_log "INFO the lane-map alert of $LANE_BOX is open since $(( now - last )) s ago (post ${msg:-pending}): no second one until it clears"
+    do_log "INFO the ${1%%.*} alert of $LANE_BOX is open since $(( now - last )) s ago (post ${msg:-pending}): no second one until it clears"
     return 0
   fi
   who="${LANE_ALERT_AGENT:-${LEASE_ORCH:-}}"
-  text="$(spl_lane_hub_down_text)"
   if ! { mkdir -p "$dir" && printf '%s\n\n%s\n%s\n' "$now" "$who" "$text" >"$f.tmp.$$" && mv -f "$f.tmp.$$" "$f"; } 2>/dev/null; then
     rm -f "$f.tmp.$$" 2>/dev/null
-    do_log "WARN cannot write $f: the lane-map alert is not raised"
+    do_log "WARN cannot write $f: the ${1%%.*} alert is not raised"
     return 0
   fi
   if [[ -n "${LANE_ALERT_CMD:-}" ]]; then
     # shellcheck disable=SC2086 # a command line, split on purpose
-    msg="$(LANE_ALERT_OP=post LANE_ALERT_MSG='' $LANE_ALERT_CMD <<<"$text" 2>/dev/null | tail -n 1)" || do_log "WARN the lane-map alert command failed"
+    msg="$(LANE_ALERT_OP=post LANE_ALERT_MSG='' $LANE_ALERT_CMD <<<"$text" 2>/dev/null | tail -n 1)" || do_log "WARN the ${1%%.*} alert command failed"
     spl_lane_alert_msg_put "$f" "$now" "${msg:-unposted}"
   elif [[ -n "${LANE_HUB_CMD:-}" || -z "$who" ]]; then
     do_log "ALERT (not posted: ${who:-no LEASE_ORCH}, ${LANE_HUB_CMD:+stub hub}): $text"
@@ -349,7 +352,7 @@ spl_lane_hub_down_alert() {
   else
     ( spl_lane_alert_post_bg "$f" "$now" "$who" "$text" 7>&- 8>&- & ) 2>/dev/null
   fi
-  do_log "ALERT the lane-map alert of $LANE_BOX is raised; it stays open, no second one, until a hub read clears it"
+  do_log "ALERT the ${1%%.*} alert of $LANE_BOX is raised; it stays open, no second one, until it clears"
 }
 
 # spl_lane_alert_post_bg <record> <epoch> <author> <text>: the #alerts post,
@@ -391,28 +394,31 @@ spl_lane_alert_msg_put() {
 # say it cleared and how long it was open, then its record goes. A post still
 # pending (no id yet, younger than its timeout) keeps the record for a later
 # read; one never posted just goes. The edit runs in the background.
-spl_lane_hub_up_clear() {
+spl_lane_hub_up_clear() { spl_lane_alert_clear lane-map.hub-down; }
+
+# spl_lane_alert_clear NAME: the open alert NAME of this box, cleared.
+spl_lane_alert_clear() {
   local dir="${LANE_ALERT_DIR:-${SPOOL_ROOT:-/var/spool-hub}/dispatch}" f at="" msg="" by="" text="" body now
-  f="$dir/lane-map.hub-down.$LANE_BOX"
+  f="$dir/$1.$LANE_BOX"
   [[ -s "$f" ]] || return 0
   { IFS= read -r at; IFS= read -r msg; IFS= read -r by; IFS= read -r text; } <"$f"
   [[ "$at" =~ ^[0-9]+$ ]] || at=0
   now="$(date +%s)"
   if [[ -z "$msg" && -n "$text" ]] && (( now - at < ${LANE_ALERT_TIMEOUT:-120} + 30 )); then
-    do_log "INFO the lane-map alert of $LANE_BOX is still being posted: cleared on a later read"
+    do_log "INFO the ${1%%.*} alert of $LANE_BOX is still being posted: cleared on a later read"
     return 0
   fi
   rm -f "$f"
-  [[ -n "$msg" && "$msg" != unposted ]] || { do_log "INFO the hub answers again; the lane-map alert of $LANE_BOX had no post to clear"; return 0; }
+  [[ -n "$msg" && "$msg" != unposted ]] || { do_log "INFO the ${1%%.*} alert of $LANE_BOX had no post to clear"; return 0; }
   body="Cleared $(date -u +%Y-%m-%dT%H:%M:%SZ) after $(( (now - at) / 60 )) min open, nothing to do. Was: $text"
   if [[ -n "${LANE_ALERT_CMD:-}" ]]; then
     # shellcheck disable=SC2086 # a command line, split on purpose
-    LANE_ALERT_OP=clear LANE_ALERT_MSG="$msg" $LANE_ALERT_CMD <<<"$body" >/dev/null 2>&1 || do_log "WARN the lane-map alert clear command failed"
+    LANE_ALERT_OP=clear LANE_ALERT_MSG="$msg" $LANE_ALERT_CMD <<<"$body" >/dev/null 2>&1 || do_log "WARN the ${1%%.*} alert clear command failed"
   else
     ( ENV="$LANE_ENV" TENANT_ID="$LANE_TENANT" DESK_BOX="$LANE_DESK_BOX" DESK_AGENT="$by" MSG_ID="$msg" DESK_BODY="$body" DRY_RUN=0 \
         timeout "${LANE_ALERT_TIMEOUT:-120}" "${PROJ_PATH:-.}/run" -a do_spl_desk_edit </dev/null >>"$dir/lane-map.hub-down.out" 2>&1 7>&- 8>&- & ) 2>/dev/null
   fi
-  do_log "OK the lane-map alert of $LANE_BOX cleared (post $msg edited, no new post)"
+  do_log "OK the ${1%%.*} alert of $LANE_BOX cleared (post $msg edited, no new post)"
 }
 
 # `spool lane <args>` as this machine's desk box, under a timeout.
@@ -940,8 +946,10 @@ spl_lane_box_report() {  # ROWS LIVE_HERE LOAD
 # LANE_BOX_ROW_MAX_S and read `(no live row)` on every other box, its live
 # lanes invisible. The box-stats cron calls this every 5 min: one hub read,
 # then spl_lane_box_report as the map writes it (same row, same LANE_BOX_ROW_S
-# rate limit). Needs spl_lane_init first. Best effort, always 0.
+# rate limit). Needs spl_lane_init first. Best effort, always 0. LANE_REFRESH_ROWS:
+# the rows it read, "" for none (spl_lane_compare_tick reads them).
 spl_lane_box_refresh() {  # LIVE_HERE (JSON array or null)
+  LANE_REFRESH_ROWS=""
   [[ "$LANE_MODE" == hub && "${1:-null}" != null ]] || return 0
   local hub_json rows
   # live rows only, as the map reads them (SPL-9286: every row is over 1 MiB)
@@ -949,6 +957,8 @@ spl_lane_box_refresh() {  # LIVE_HERE (JSON array or null)
     { do_log "INFO the hub did not answer: the BOX-0 row of $LANE_BOX was not refreshed" >&2; return 0; }
   LANE_HUB_STATE=ok
   rows="$(spl_lane_merge "$hub_json" '[]')" || return 0
+  # shellcheck disable=SC2034 # read by do_post_box_stats
+  LANE_REFRESH_ROWS="$rows"
   spl_lane_box_report "$rows" "$1" "$(spl_lane_load "$rows" "$1" "$(spl_lane_clis_here)")"
 }
 

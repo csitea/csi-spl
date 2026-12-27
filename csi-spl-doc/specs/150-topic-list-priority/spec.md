@@ -1778,8 +1778,11 @@ and 5 — plus within-tier 4 and 5 picking — keep the 20–30% bands alive:
      a head pinned to a box, the lanes of that box.
      - The hub's `fleet-lanes` view gives the lanes and priorities; the facts
        and the pause itself are asked of the lane's own box
-       (`spawn-remote.sh --preempt`). A box that does not know the request
-       never answers, so its lanes are never paused.
+       (`spawn-remote.sh --preempt ... facts|pause`), answered by its existing
+       every-minute receiver, `spawn-remote.sh --serve`
+       (`lib/spawn-remote-preempt.inc.sh`). Only the orch lease holder may
+       ask. A box that does not know the request never answers, so its lanes
+       are never paused.
      - The placer never waits inside a run: it asks, and a later run reads the
        answer. While the lane that would go first is on a box asked under
        3 min ago, nothing is paused; after that its lanes count as not read.

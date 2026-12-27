@@ -107,6 +107,7 @@
 #   spawn-remote.sh --restore --box <box> [--from <ID>] [--to <ID>] [--wait <secs>] <ID>
 #   "restore-request v1", served by the same tick, for the orch or the dispatch
 #   lease holder only. Contract and exits: lib/spawn-remote-restore.inc.sh.
+#   --preempt and --preempt-reply (SPL-9735): lib/spawn-remote-preempt.inc.sh.
 #
 # Test seams: SPAWN_REMOTE_WINDOW_CMD replaces "bash spawn-window.sh";
 # SPAWN_REMOTE_SEND_CMD replaces "bash spool-send.sh";
@@ -131,6 +132,8 @@ spool_env_resolve
 . "$HERE/../lib/spool-fleet.inc.sh"
 # shellcheck source=../lib/spawn-remote-restore.inc.sh
 . "$HERE/../lib/spawn-remote-restore.inc.sh"
+# shellcheck source=../lib/spawn-remote-preempt.inc.sh
+. "$HERE/../lib/spawn-remote-preempt.inc.sh"
 
 MAGIC_REQ="spawn-request v1"
 MAGIC_REP="spawn-reply v1"
@@ -835,9 +838,10 @@ serve() {
           "$MAGIC_REQ") handle "$me" "$f" </dev/null ;;
           "$MAGIC_ISSUE") handle_issue "$me" "$f" </dev/null ;;
           "$MAGIC_RESTORE") handle_restore "$me" "$f" </dev/null ;;
+          "$MAGIC_PREEMPT") handle_preempt "$me" "$f" </dev/null ;;
         esac
       done < <(find "$d" -maxdepth 1 -name '*.json' -mmin -1440 -print0 2>/dev/null |
-               xargs -0 -r grep -lF -e "$MAGIC_REQ" -e "$MAGIC_CANCEL" -e "$MAGIC_ISSUE" -e "$MAGIC_RESTORE" 2>/dev/null | sort)
+               xargs -0 -r grep -lF -e "$MAGIC_REQ" -e "$MAGIC_CANCEL" -e "$MAGIC_ISSUE" -e "$MAGIC_RESTORE" -e "$MAGIC_PREEMPT" 2>/dev/null | sort)
     done
   done
   return 0
@@ -878,6 +882,8 @@ case "${1:-}" in
   --issue) shift; issue_request "$@" ;;
   --issue-end) shift; issue_end_request "$@" ;;
   --restore) shift; restore_request "$@" ;;
+  --preempt) shift; preempt_request "$@" ;;
+  --preempt-reply) shift; preempt_reply "$@" ;;
   ""|-h|--help) usage ;;
   *) request "$@" ;;
 esac

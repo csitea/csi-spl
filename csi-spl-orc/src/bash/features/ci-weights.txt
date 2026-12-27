@@ -16,6 +16,7 @@ spawn-agents/test-tmux-close-window-windowless.sh 61
 spawn-agents/test-agent-top.sh 55
 spawn-agents/test-spawn-placement.sh 48
 spawn-agents/test-spawn-remote-restore.sh 48
+spawn-agents/test-spawn-remote-preempt.sh 20
 spawn-agents/test-agent-state-pipefail.sh 39
 spawn-agents/test-agy-fallback.sh 36
 spawn-agents/test-lane-rebase-tick.sh 36

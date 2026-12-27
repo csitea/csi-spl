@@ -1,6 +1,11 @@
 # 150 Topic-list controls and discussion priority
 
-Version v3.2 (2026-12-28, SPL-9801): row 1 of a conversation's, a channel's
+Version v3.3 (2026-12-28, SPL-9747 part 1 of 2): a reviewed landing of
+priority 2 or 3 starts while priority 1 jobs wait, as long as the boxes have
+room for all of them at once (section 3.4.1, "A reviewed landing"; the owner,
+t1 `d51bae23`, msgs `f60f6faa`, `97a923c5`).
+
+v3.2 (2026-12-28, SPL-9801): row 1 of a conversation's, a channel's
 and the lobby's header is one box in the colours of the open discussion's
 title, on a phone with its round Back and thin line (section 3.3; the owner,
 t1 `88cf7e74`, msgs `cb00cc4b`, `9a6c8314`).
@@ -24,8 +29,8 @@ priority 1 job finds no room on any machine, running work of priority 5, then
 paused), and a finished and reviewed priority 3 change may go to master while
 priority 1 or 2 jobs are only waiting in the queue (when a priority 1 or 2
 change is also ready, that one goes first). Today `do_spl_lane_preempt` still
-names priority 2, `SPAWN_PREEMPT` defaults to `dry`, and the barrier still
-holds priority 3 LAND rows (code follows in `c003-prio-pause-rule-code`).
+names priority 2 and `SPAWN_PREEMPT` defaults to `dry`. The landing is built
+since v3.3.
 
 v2.9 (2026-12-27, SPL-9713): on a phone Back stands in the open
 discussion's title stripe, at its left edge, and the pause / Archive row and
@@ -1375,12 +1380,52 @@ principle applies for bigger number having of prio jobs" (msg `9edd5141`).
 - **What stays.** The Q10 = C / Q12 = C grace time still lets a row past one
   held that long; a priority 1 row's `After:` prerequisites are never held;
   a review seat PRIO-01 lets pass (SPL-9429) is not held. A review seat,
-  takeover or LAND row waits like any row (SPL-9674, msg `a7adc444`).
+  takeover or LAND row waits like any row (SPL-9674, msg `a7adc444`), but for
+  a reviewed landing of priority 2 or 3 (SPL-9747, next).
 - **Where.** `held($b)` in `spl_spawn_place_held_jq` (priority 3 held while
   the barrier is 1 or 2), `spl_spawn_place_barrier_line`, the home placer
   (same tick code) and the hand claim (`spl_spawn_claim_barrier`, after
   PRIO-01 first): `claim refused ask <id8> is priority <N>: the priority
   barrier holds it`.
+
+**A reviewed landing may start while priority 1 jobs wait (SPL-9747).** Owner
+HUM-10, t1 `d51bae23`, 2026-12-27: "Prior 2 and prior 3 can complete only if
+and only if there is capacity to start the prior 1 at the same time" (msg
+`f60f6faa`); on form `d5118a4f`: "Yes, landing jobs of priority 2 and 3 no
+longer wait for priority 1. If both can go, priority 1 still goes first" (msg
+`97a923c5`).
+
+- **Which rows.** A queued LAND row (`spl_spawn_place_lander`'s test) of
+  priority 2 or 3 whose brief, on this box, states its PASS and its GO
+  (`GO <sha>`, `GO given`, or the holder's `HAND GO`, `holder GO`,
+  `GO by hand`): `spl_spawn_place_land_go`. Any other LAND row, one of
+  priority 4 or 5, and every author row wait as before.
+- **When.** It passes PRIO-01 first and the barrier while no priority 1 row
+  can start, or while the boxes have a free place for every priority 1 row
+  that can start and one more for it. It waits while a LAND row of a higher
+  priority that can start is queued; one that cannot start holds none.
+- **A free place** is one more start that keeps a box's load5 at or under the
+  high mark of its band, counted as the fill counts starts (spec 157 section
+  4.11), the starts still coming taken off, and under its agent ceiling. A box
+  the pick would not take (cordon, health, disk, memory, load governor, lane
+  cap, weekly mark of the vendor) has none; pinned rows count on their own box
+  only. A box pick that does not answer: no place. The pick prints a lane cap
+  only once it is reached, so a cap nearly reached is not in the count.
+- **Who starts first does not change.** A priority 1 row in the placer's line
+  goes before the landing, and a priority 2 row in line before a priority 3
+  landing (SPL-9674). A priority 1 row the placer does not start itself (a home
+  placer, a hand claim) and that has no hold but room goes first too: the
+  landing waits until it is started. One on another hold keeps its place free.
+  Every other hold (`After:`, pause, room, cordon, vendor, pin) still judges
+  the landing.
+- **Where.** `spl_spawn_place_land_pass`
+  (`csi-spl-orc/src/bash/run/spl-spawn-place-land-pass.func.sh`; the places:
+  `spl-spawn-place-land-places.func.sh`), read by
+  `spl_spawn_place_p1_hold` (row mark `_lp`), the barrier (`held($b)`) and the
+  hand claim (`spl_spawn_claim_land`, room read live). Log: `INFO landing
+  (SPL-9747): LAND row <id8> passes PRIO-01 first`, `LAND row(s) wait: <id8>:
+  <why>`, `INFO priority barrier: LAND row <id8> (priority 3) passes`.
+- **Test**: `spl-spawn-place-landers.tst.sh` case 8.
 - **Test**: `spl-spawn-place-p1-open.tst.sh` case 9 (red on origin/master
   `7ae06d9413`: 5 of its cases).
 
@@ -1444,8 +1489,7 @@ grace-exempt (defined below):
   t1 `159bec58`, msg `d7f064e8`), a finished and reviewed priority 3 change
   (LAND row) may go to master while priority 1 or 2 jobs are only waiting in
   the queue (when a priority 1 or 2 change is also ready, that one goes
-  first); today the barrier still holds priority 3 LAND rows
-  (`c003-prio-pause-rule-code` updates this).
+  first): built by SPL-9747, "A reviewed landing" above.
 - **Runtime launcher holds (`rc == 10`) honour the same barrier.** When
   `spl_spawn_place_take_next` (`orc/spl-spawn-place.func.sh:307-320`) gets a
   runtime `HOLD` (`rc == 10` from `spl_spawn_place_launch` `:1629-1647`:
@@ -1651,7 +1695,8 @@ stuck `After:` prerequisite:
   `a7adc444`: "prior 2 bypasses prior 3, prior 4, and prior 5. Prior 3 bypasses
   prio 4 and prio 5")**: a review seat, takeover or LAND row of any priority
   goes first only among the rows of its own priority and waits behind every
-  higher priority row that can start. Home: spec 157 section 4.5.
+  higher priority row that can start (a reviewed priority 2 or 3 landing:
+  SPL-9747, section 3.4.1 "A reviewed landing"). Home: spec 157 section 4.5.
 - **History, SPL-9120 (2026-12-22 to 2026-12-26)**: such a row of priority 2..5
   went before any author row of 2..5. Ended by SPL-9674.
 - **History, Q11 = B (msg `fd876ec6`)**: its wait of priority 4–5 seats holds
@@ -1715,7 +1760,7 @@ stuck `After:` prerequisite:
 |---|---|---|---|
 | **1** | Leads all rows (`ci` first among 1, then dragged `QueueRank`, class/flag, `EnqueuedAt`, `AskID`). | Taken immediately ahead of class bands and prio 2..5: `ci`, then review seats, takeovers, rewrites and LAND rows, then the rest, each oldest first (SPL-9532). | On a capacity hold (window ceiling or fleet load/overflow hold), triggers **preemption** (below) to pause a running prio 5, 4 or 3 lane (only as much as it needs; prio 1 and 2 are not paused; replaces msg `98ac9978` for pausing, HUM-10 t1 `159bec58`, msgs `99ff7e78`, `d7f064e8`, SPL-9746; today `do_spl_lane_preempt` still names prio 2 and `SPAWN_PREEMPT` defaults to `dry`), lowest priority first and a worker before a review seat only within one priority (SPL-9674), and launches immediately once a slot frees (skipping `SPAWN_PLACE_GAP_MIN`). Never preempts when enough room exists or for non-capacity holds (quota, missing CLI, `After:`, cordoned box); a held prio 1 ask blocks prio 4..5 (Q9 = B) until Q10 = C / Q12 = C grace expiry if held on a box cordon, vendor quota outage, silent/dark box, or stuck `After:` prerequisite. |
 | **2** | After 1, ahead of 3..5 (`QueueRank`, class/flag, `EnqueuedAt`, `AskID`). | Taken immediately ahead of class bands and ahead of every prio 3..5 row ("bypass others in the queue"). A priority 2 blocker, review seat, takeover or LAND row goes before the other prio 2 rows; one of prio 3..5 waits (SPL-9674). | Waits at the head behind any prio 1 row until resources free up. Never preempts running lanes. A held prio 2 ask blocks prio 4..5 (Q9 = B) until Q10 = C / Q12 = C grace expiry if held on a box cordon, vendor quota outage, silent/dark box, or stuck `After:` prerequisite. |
-| **3** | After 1..2, ahead of 4..5. **Strict queue order (Q6 = A)**: explicit `QueueRank` (admin/owner drag or Q7 resume front-of-tier), then `EnqueuedAt`, then `AskID` — `askBefore` (`store/fleet_ask.go:350-367`) skips `askQueueRank` (`:360-362`), so refactor/bug/feature rows never jump each other inside 3. | Taken only when zero launchable prio 1..2 rows are queued: a prio 3 blocker, review seat, takeover or LAND row first (SPL-9674), then strictly in queue `Position` order (`HEAD` directly — `spl_spawn_place_band` `:472-482` does **not** run class-band deficit sorting on prio 3; Q6 = A). Under SPL-9746 (msg `d7f064e8`), a finished and reviewed prio 3 change (LAND row) may go to master while prio 1 or 2 jobs are only waiting in the queue (when a prio 1 or 2 change is also ready, that one goes first); today the barrier still holds prio 3 LAND rows (`c003-prio-pause-rule-code`). | Waits in line. A held prio 3 ask blocks prio 4..5 (Q9 = B) until Q10 = C / Q12 = C grace expiry if held on a box cordon, vendor quota outage, silent/dark box, or stuck `After:` prerequisite. |
+| **3** | After 1..2, ahead of 4..5. **Strict queue order (Q6 = A)**: explicit `QueueRank` (admin/owner drag or Q7 resume front-of-tier), then `EnqueuedAt`, then `AskID` — `askBefore` (`store/fleet_ask.go:350-367`) skips `askQueueRank` (`:360-362`), so refactor/bug/feature rows never jump each other inside 3. | Taken only when zero launchable prio 1..2 rows are queued: a prio 3 blocker, review seat, takeover or LAND row first (SPL-9674), then strictly in queue `Position` order (`HEAD` directly — `spl_spawn_place_band` `:472-482` does **not** run class-band deficit sorting on prio 3; Q6 = A). Under SPL-9746 (msg `d7f064e8`), a finished and reviewed prio 3 change (LAND row) may go to master while prio 1 or 2 jobs are only waiting in the queue (when a prio 1 or 2 change is also ready, that one goes first); built by SPL-9747 ("A reviewed landing" above: only with room for every prio 1 row that can start and for it). | Waits in line. A held prio 3 ask blocks prio 4..5 (Q9 = B) until Q10 = C / Q12 = C grace expiry if held on a box cordon, vendor quota outage, silent/dark box, or stuck `After:` prerequisite. |
 | **4** | After 1..3, ahead of 5 (`QueueRank`, class/flag, `EnqueuedAt`, `AskID`). | Taken **only** when resources are free AND `effective_barrier_prio >= 4` — zero prio 1..3 rows in the unfiltered queue, or every queued prio 1..3 row is Q10 = C / Q12 = C grace-exempt (box cordon, vendor quota outage, silent/dark box, or stuck `After:` prerequisite held `>= unblock_grace_min`, default 120 min). Priority 4 logged review seats obey the same barrier (Q11 = B). Once unblocked, precedence within tier 4 is: launchable prio 4 logged review seat -> prio 4 `Resume-Lane:` ask -> class-band sorting (`:472-482`) strictly among launchable prio 4 rows. | Waits in line (prio 4 review seats may use `spl_spawn_place_seat_take` past CPU overflow only when `effective_barrier_prio >= 4`; Q11 = B). A held prio 4 ask blocks prio 5 until Q10 = C / Q12 = C grace expiry if held on one of the four qualifying holds. |
 | **5** | Last (`QueueRank`, class/flag, `EnqueuedAt`, `AskID`). | Taken **only** when resources are free AND `effective_barrier_prio == 5` — zero prio 1..4 rows in the unfiltered queue, or every queued prio 1..4 row is Q10 = C / Q12 = C grace-exempt (prio 1..3 per Q9 = B; prio 4 per table row 5, poll `32527755` Q1 = A, under Q9's definition of "queued"). Priority 5 logged review seats wait behind queued 1..3 (Q11 = B) and behind queued 4 (Q13 = A). Once unblocked, precedence within tier 5 is: launchable prio 5 logged review seat -> prio 5 `Resume-Lane:` ask -> class-band sorting (`:472-482`) strictly among launchable prio 5 rows. | Waits in line (prio 5 review seats may use `spl_spawn_place_seat_take` past CPU overflow only when `effective_barrier_prio == 5`; Q11 = B + Q13 = A). |
 

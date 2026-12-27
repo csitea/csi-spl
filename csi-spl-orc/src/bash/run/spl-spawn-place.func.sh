@@ -420,6 +420,8 @@ declare -F spl_spawn_place_clock >/dev/null || source "$(dirname "${BASH_SOURCE[
 declare -F spl_spawn_place_failed_hold >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-failed.func.sh"
 declare -F spl_spawn_place_acked_free >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-acked.func.sh"
+declare -F spl_spawn_place_land_pass >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-land-pass.func.sh"
+declare -F spl_spawn_place_land_fits >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-land-places.func.sh"
 
 do_spl_spawn_place() {
   spl_asks_init || return 1
@@ -705,9 +707,17 @@ spl_spawn_place_land_brief() {  # BRIEF
 # room hold, past it (spl_spawn_place_seat_take), never on a free place.
 # SPL-9581: an unfinished issue of a priority-1 discussion holds no row (the
 # owner withdrew SPL-9515, msg 1b1fa6c9); only the queue's rows do.
+# SPL-9747: a reviewed LAND row of priority 2 or 3 with room for it beside
+# every priority-1 row that can start (spl_spawn_place_land_pass) stays too,
+# marked _lp; the barrier lets it pass on the same mark. One INFO line names
+# those that pass, one why the others wait.
 spl_spawn_place_p1_hold() {  # ALL MARKED_ROWS
   local id row ahead held=() pass=() rc=0
   spl_spawn_q_p1_r "$1" || rc=$?
+  spl_spawn_place_land_pass "$1" "$2"
+  [[ -z "$SPAWN_PLACE_LAND_WHY" ]] || do_log "INFO landing (SPL-9747): LAND row(s) wait: $SPAWN_PLACE_LAND_WHY" >&2
+  # shellcheck disable=SC2086 # one ask id per word
+  set -- "$1" "$(jq -c --argjson l "$(spl_spawn_place_json_ids $SPAWN_PLACE_LAND_PASS)" 'map(del(._lp) | if (.ask_id as $i | $l | index($i)) != null then ._lp = true else . end)' <<<"$2")"
   [[ -z "$SPL_SPAWN_P1_STUCK" ]] ||
     do_log "INFO PRIO-01 first (SPL-8402): priority-1 row(s) that cannot start hold no row: ${SPL_SPAWN_P1_STUCK//$'\n'/; }" >&2
   if (( rc != 0 )); then
@@ -717,6 +727,8 @@ spl_spawn_place_p1_hold() {  # ALL MARKED_ROWS
   ahead="$REPLY"
   while IFS=$'\t' read -r id row; do
     spl_spawn_q_p1_holds "$row" || continue
+    [[ $'\n'"$SPAWN_PLACE_LAND_PASS"$'\n' != *$'\n'"$id"$'\n'* ]] ||
+      { do_log "INFO landing (SPL-9747): LAND row ${id:0:8} passes PRIO-01 first: a box has room for it beside every priority-1 row that can start: $ahead" >&2; continue; }
     if spl_spawn_q_p1_review_pass "$row"; then pass+=("$id"); continue; fi
     held+=("$id")
     spl_spawn_place_wait "$id" "PRIO-01 first: $SPL_SPAWN_P1_WHY"
@@ -790,11 +802,12 @@ spl_spawn_place_prio_jq() { printf '%s' 'def eprio: if (.class // "") == "ci" th
 # A review seat, takeover or LAND row is held like any row (SPL-9674; owner
 # HUM-10, t1 6d00fb7f, msg a7adc444: "prior 2 bypasses prior 3, prior 4, and
 # prior 5. Prior 3 bypasses prio 4 and prio 5"; it ends the pass of SPL-9120),
-# but for a review seat PRIO-01 let pass (_pp, SPL-9429).
+# but for a review seat PRIO-01 let pass (_pp, SPL-9429) and a reviewed
+# priority 2 or 3 landing (_lp, SPL-9747, spl_spawn_place_land_pass).
 spl_spawn_place_held_jq() {
   spl_spawn_place_prio_jq
   # shellcheck disable=SC2086 # one ask id per word
-  printf ' def p1pre: %s; def held($b): eprio as $p | (._pp | not) and (.ask_id as $i | p1pre | index($i) | not) and $p >= 3 and $p > $b;' \
+  printf ' def p1pre: %s; def held($b): eprio as $p | (._pp | not) and (._lp | not) and (.ask_id as $i | p1pre | index($i) | not) and $p >= 3 and $p > $b;' \
     "$(spl_spawn_place_json_ids ${SPAWN_PLACE_P1_EXEMPT:-})"
 }
 
@@ -882,6 +895,8 @@ spl_spawn_place_barrier_line() {  # LINE BAR ALL
   local bar="${2:-5}" low lim tiers blockers held
   [[ "$bar" =~ ^[1-5]$ ]] || bar=5
   held="$(spl_spawn_place_held_jq)"
+  low="$(jq -r --argjson b "$bar" "$held"' [.[] | select(._lp) | select(del(._lp) | held($b)) | "\(.ask_id[0:8]) (priority \(eprio))"] | join(", ")' <<<"$1")"
+  [[ -z "$low" ]] || do_log "INFO priority barrier: LAND row $low passes: a reviewed landing waits only for a landing of a higher priority (SPL-9747)" >&2
   low="$(jq -r --argjson b "$bar" "$held"' [.[] | select(held($b)) | eprio] | min // empty' <<<"$1")"
   [[ -n "$low" ]] || { printf '%s' "$1"; return 0; }
   lim=$((low - 1)) tiers="1..$((low - 1))"
@@ -1294,10 +1309,11 @@ spl_spawn_place_p1_pick() {  # ROWS [HOLDER]
 # GO, so holding it behind a band finishes nothing. The band calls it after
 # the review-seat pick (a lander waits on no review, but a review seat is the
 # step before some other lander) and before the resume pick and the tiers.
-# ROWS went through the PRIO-01 hold and the priority barrier: a waiting
-# priority 1 row still holds every lander; a lander the barrier holds is not
-# in ROWS. The room hold (no_room: windows, gap, load, cordon) runs before the
-# band: a lander never passes it. It still counts in its class's band share.
+# ROWS went through the PRIO-01 hold and the priority barrier: a lander they
+# hold is not in ROWS; a reviewed priority 2 or 3 one they let pass
+# (spl_spawn_place_land_pass, SPL-9747) goes after the higher rows in line. The
+# room hold (no_room: windows, gap, load, cordon) runs before the band: a lander
+# never passes it. It still counts in its class's band share.
 spl_spawn_place_lander() {  # ROWS
   jq -c "$(spl_spawn_place_review_row_jq)"'[.[] | select(.state == "queued" and ._l != false and landrow)]
     | sort_by(.position) | .[0] // empty' <<<"$1"

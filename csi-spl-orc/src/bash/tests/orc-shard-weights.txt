@@ -510,6 +510,7 @@ spl-calendar-event-change.tst.sh 28
 spl-calendar-event-update.tst.sh 18
 spl-calendar-import-outlook.tst.sh 12
 spl-calendar-outlook-tick.tst.sh 18
+spl-cancelled-login-drill.tst.sh 4
 spl-channel-create.tst.sh 18
 spl-channel-move-pickup-install-cron.tst.sh 2
 spl-channel-move-pickup.tst.sh 15

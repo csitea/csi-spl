@@ -28,22 +28,29 @@
 # @description DRY_RUN=0; DRY_RUN=cnf (the cron's) = 0 only when cnf
 # @description env.box.claude_account_moves.apply is true. Exit 0 done, 1 a
 # @description file failed, 2 a refusal (a bad parameter, no user named).
+# @description CLAUDE_MOVES_REPORT=1 (SPL-8393) only reads, whatever DRY_RUN
+# @description says: per user one line per trusted pair, held or missing, by
+# @description account label (acct-<8 hex>), then its counts.
+# @param CLAUDE_MOVES_REPORT (optional) - 1 = the read-only report of the held and the missing pairs; default 0
 # @param DRY_RUN (optional) - 1 (default), 0, or cnf: 0 only when cnf env.box.claude_account_moves.apply is true
 # @param CLAUDE_MOVES_USERS (optional) - comma list of OS users, default box.env SPOOL_AGENT_USER and SPOOL_UI_USER (unset: the running user)
 # @param CLAUDE_MOVES_FILES (optional, tests) - comma list of .claude.json paths of the running user, in place of the users
 # @param CLAUDE_MOVES_CNF (optional) - the cnf, default <checkout>/<org>-<app>-cnf/<org>-<app>/all.env.yaml
 # @param SPL_PRIVATE_CNF (optional) - the private overlay, default ~/.gcp/.csi/csi-spl-private.yaml
 # @example ./run -a do_spl_claude_account_moves
+# @example CLAUDE_MOVES_REPORT=1 ./run -a do_spl_claude_account_moves
 # @example DRY_RUN=0 ./run -a do_spl_claude_account_moves
 #------------------------------------------------------------------------------
 do_spl_claude_account_moves() {
-  local dry="${DRY_RUN:-1}" cnf trusted t mode rc=0 one added=0 n=0
+  local dry="${DRY_RUN:-1}" cnf trusted t mode rc=0 one l added=0 n=0
   cnf="$(_cam_cnf)"
   if [[ "$dry" == cnf ]]; then
     [[ "$(yq -r '.env.box.claude_account_moves.apply // false' "$cnf" 2>/dev/null)" == true ]] && dry=0 || dry=1
   fi
   [[ "$dry" == 0 || "$dry" == 1 ]] || { _cam_say "FATAL DRY_RUN must be 0, 1 or cnf, got: '$dry'"; return 2; }
+  [[ "${CLAUDE_MOVES_REPORT:-0}" =~ ^[01]$ ]] || { _cam_say "FATAL CLAUDE_MOVES_REPORT must be 0 or 1, got: '$CLAUDE_MOVES_REPORT'"; return 2; }
   mode=plan; ((dry == 0)) && mode=apply
+  [[ "${CLAUDE_MOVES_REPORT:-0}" == 0 ]] || { mode=pairs; dry=report; }
   trusted="$(_cam_trusted "$cnf")" || { _cam_say "FATAL the private overlay's section claude_trusted_accounts does not read"; return 2; }
   t="$(_cam_count "$trusted")"
   ((t > 0)) || { _cam_say "skip: the trusted list is empty on this box (private overlay, section claude_trusted_accounts)"; return 0; }
@@ -51,8 +58,8 @@ do_spl_claude_account_moves() {
     [[ -n "$u" ]] || continue
     n=$((n + 1))
     one="$(_cam_one "$u" "$f" "$mode" <<<"$trusted")" || rc=1
-    _cam_say "user=$u $one"
-    [[ "$one" =~ add=([0-9]+) ]] && added=$((added + BASH_REMATCH[1]))
+    while IFS= read -r l; do _cam_say "user=$u $l"; done <<<"$one"
+    [[ "$one" =~ (add|missing)=([0-9]+) ]] && added=$((added + BASH_REMATCH[2]))
     [[ "$one" =~ unseen=([1-9][0-9]*) ]] && _cam_say "unseen: ${BASH_REMATCH[1]} trusted account(s) never logged in here as $u; Claude Code records an account's uuid in knownAccounts at its first login on this box, the next run adds its pairs"
   done < <(_cam_targets)
   ((n > 0)) || { _cam_say "FATAL no user named: box.env SPOOL_AGENT_USER / SPOOL_UI_USER or CLAUDE_MOVES_USERS"; return 2; }
@@ -120,14 +127,14 @@ _cam_ui_user() {
   printf '%s' "$u"
 }
 
-# _cam_one <user> <file> <plan|apply>: the helper, as <user>; stdin the
-# trusted list. Prints its counts line (or why not).
+# _cam_one <user> <file> <plan|apply|pairs>: the helper, as <user>; stdin the
+# trusted list. Prints its counts line (pairs: every line), or why not.
 _cam_one() {
   local s="$PROJ_PATH/src/bash/scripts/claude-account-moves.sh" run=() out rc
   [[ "$1" == "$(id -un)" ]] || run=(sudo -n -u "$1" -H)
   out="$("${run[@]}" bash "$s" "$3" "$2" 2>&1)"; rc=$?
   case $rc in
-    0) printf '%s' "$(tail -n 1 <<<"$out")" ;;
+    0) if [[ "$3" == pairs ]]; then printf '%s' "$out"; else tail -n 1 <<<"$out"; fi ;;
     3) printf 'no .claude.json (never ran claude here): nothing to do'; return 0 ;;
     *) printf 'FAILED (exit %s): %s' "$rc" "$(tail -n 1 <<<"$out" | cut -c1-200)"; return 1 ;;
   esac

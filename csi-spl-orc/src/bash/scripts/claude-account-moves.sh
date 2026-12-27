@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# claude-account-moves.sh <plan|apply> <claude.json> - one user's half of
+# claude-account-moves.sh <plan|apply|pairs> <claude.json> - one user's half of
 # do_spl_claude_account_moves (SPL-8389, spec 058 "Claude account moves").
 # Run AS the user who owns the file (the action uses sudo -n -u <user> for
 # another user), so the file, its .bak and the replacement stay that user's.
@@ -36,10 +36,16 @@
 #   matched=<trusted addresses seen here> unseen=<trusted, not seen here>
 #   keys=<login keys of the matched> have=<approvedAccountMoves entries>
 #   add=<entries to add or set true> wrote=<0|1>
+# pairs (SPL-8393): reads only, takes no lock. One line per directed pair of
+# the matched accounts, "held <from>><to>" or "missing <from>><to>", then
+# "pairs= held= missing= other= unseen=" (other: entries already there that
+# are no such pair). An account is its label, acct-<8 hex> (the sha256 of its
+# uuid, as agent-login-cred.sh acct); one with several organizations is held
+# only when every one of its moves is. The uuids reach sha256sum on stdin.
 # Exit: 0 done (or nothing to do), 1 an error (named on stderr), 3 no file.
 set -uo pipefail
 mode="${1:-}"; f="${2:-}"
-[[ "$mode" == plan || "$mode" == apply ]] || { echo "FATAL mode must be plan or apply, got '$mode'" >&2; exit 1; }
+[[ "$mode" == plan || "$mode" == apply || "$mode" == pairs ]] || { echo "FATAL mode must be plan, apply or pairs, got '$mode'" >&2; exit 1; }
 [[ -n "$f" ]] || { echo "FATAL no file named" >&2; exit 1; }
 [[ -e "$f" ]] || exit 3
 [[ -f "$f" && ! -L "$f" ]] || { echo "FATAL $f is not a regular file" >&2; exit 1; }
@@ -47,7 +53,8 @@ command -v jq >/dev/null || { echo "FATAL no jq" >&2; exit 1; }
 trusted="$(tr -d '\r')"
 
 # The jq program: $tr is the trusted list; $out "counts" prints the counts
-# line, "doc" the new document.
+# line, "pairs" "<from uuid> <to uuid> <held 0|1>" lines and "other <n>",
+# "doc" the new document.
 read -r -d '' PROG <<'JQ'
 def ids: test("^[A-Za-z0-9-]+$");
 ($tr | ascii_downcase | split("\n") | map(gsub("^\\s+|\\s+$"; "")) | map(select(test("^[^@\\s]+@[^@\\s]+$"))) | unique) as $t
@@ -61,11 +68,33 @@ def ids: test("^[A-Za-z0-9-]+$");
 | ([ $pairs[] | select($have[.] != true) ]) as $add
 | if $out == "counts" then
     "known=\($ka | length) trusted=\($t | length) matched=\($seen | length) unseen=\(($t | length) - ($seen | length)) keys=\($keys | length) have=\($have | length) add=\($add | length)"
+  elif $out == "pairs" then
+    ($pairs[] | . as $p | (split(">") | map(split(":")[1]) | join(" ")) + (if $have[$p] == true then " 1" else " 0" end)),
+    "other \([ $have | keys[] | select(. as $k | any($pairs[]; . == $k) | not) ] | length)"
   else .approvedAccountMoves = ($have + ([ $add[] | {key: ., value: true} ] | from_entries)) end
 JQ
 
-# run_jq <counts|doc> <file>: the program on <file>.
+# run_jq <counts|pairs|doc> <file>: the program on <file>.
 run_jq() { jq -r --arg out "$1" --rawfile tr <(printf '%s\n' "$trusted") "$PROG" "$2"; }
+
+# pairs_report: the pairs mode's lines.
+pairs_report() {
+  local counts out x y h k other=0 held=0 missing=0
+  local -A lab=() ok=()
+  { counts="$(run_jq counts "$f")" && out="$(run_jq pairs "$f")"; } || { echo "FATAL $f does not read as a claude config" >&2; return 1; }
+  while read -r x y h; do
+    [[ "$x" != other ]] || { other="$y"; continue; }
+    for k in "$x" "$y"; do [[ -n "${lab[$k]:-}" ]] || lab[$k]="acct-$(printf '%s' "$k" | sha256sum | cut -c1-8)"; done
+    k="${lab[$x]}>${lab[$y]}"
+    [[ "$h" == 1 && "${ok[$k]:-1}" == 1 ]] && ok[$k]=1 || ok[$k]=0
+  done <<<"$out"
+  while read -r k; do
+    [[ -n "$k" ]] || continue
+    if [[ "${ok[$k]}" == 1 ]]; then held=$((held + 1)); echo "held $k"; else missing=$((missing + 1)); echo "missing $k"; fi
+  done < <(printf '%s\n' "${!ok[@]}" | sort)
+  [[ "$counts" =~ unseen=([0-9]+) ]]
+  echo "pairs=$((held + missing)) held=$held missing=$missing other=$other unseen=${BASH_REMATCH[1]}"
+}
 
 # lock_take: mkdir <file>.lock, Claude Code's lock; 1 = still held by a live
 # holder after CLAUDE_MOVES_LOCK_WAIT s. One "waiting" line on stderr.
@@ -97,6 +126,7 @@ cleanup() {
   if lock_ours; then rmdir -- "$lock" 2>/dev/null
   elif [[ -n "$held" ]]; then echo "WARN $lock is no longer the one this helper made: left to its holder" >&2; fi
 }
+if [[ "$mode" == pairs ]]; then pairs_report; exit; fi
 held="" t0="" tmp=""
 lock="$f.lock"
 hold_s="${CLAUDE_MOVES_LOCK_HOLD:-5}"

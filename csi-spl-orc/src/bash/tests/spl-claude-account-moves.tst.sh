@@ -29,6 +29,10 @@
 #      took over while the helper held it is neither written under nor
 #      removed; a TERM or HUP mid-build leaves no .claude.json.moves.* copy
 #      and no lock
+#  12. CLAUDE_MOVES_REPORT=1 (SPL-8393): every trusted pair held or missing by
+#      account label, also with DRY_RUN=0 nothing written; an account with two
+#      organizations is held only when all its moves are; a bad value (2); red
+#      control: a report that takes a false entry as held fails
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -324,5 +328,24 @@ for sig in TERM HUP; do
   find "$T/home" -maxdepth 1 -name '.claude.json.moves.*' -delete; rmdir "$F.lock" 2>/dev/null
 done
 rm -f "$T/jq.mode"
+
+# 12. the read-only report
+lab() { printf 'acct-%s' "$(printf '%s' "$1" | sha256sum | cut -c1-8)"; }
+L1="$(lab "$A1")" L2="$(lab "$A2")" L4="$(lab "$A4")"
+want_report() { printf '%s\n' "held $L1>$L2" "missing $L1>$L4" "missing $L2>$L1" "missing $L2>$L4" "missing $L4>$L1" "missing $L4>$L2" | sort; }
+got_report() { grep -oE '(held|missing) acct-.*' "$T/$1.log" | sort; }
+fixture; cp "$F" "$T/orig"; run report CLAUDE_MOVES_REPORT=1 DRY_RUN=0
+[[ "$(cat "$T/report.rc")" == 0 && "$(got_report report)" == "$(want_report)" ]] && untouched_f && [[ ! -e "$F.bak" && ! -e "$F.lock" ]] &&
+  grep -q 'pairs=6 held=1 missing=5 other=1 unseen=1' "$T/report.log" && ! grep -iE '@example|0000000000|kept-' "$T/report.log" >/dev/null &&
+  pass "12. the report: 1 pair held, 5 missing (a false one too), by label only; with DRY_RUN=0 nothing written" || fail "12. report: rc=$(cat "$T/report.rc") $(cat "$T/report.log")"
+jq --arg a "$A2" --arg o "$O3" '.knownAccounts[$a].organizations[$o] = {name: "o"}' "$T/orig" >"$F"; run twoorg CLAUDE_MOVES_REPORT=1
+grep -q "missing $L1>$L2\$" "$T/twoorg.log" && grep -q 'held=0 ' "$T/twoorg.log" &&
+  pass "12. an account with a second organization: its pair is missing until every move is there" || fail "12. two organizations: $(cat "$T/twoorg.log")"
+run badrep CLAUDE_MOVES_REPORT=yes
+[[ "$(cat "$T/badrep.rc")" == 2 ]] && pass "12. a bad CLAUDE_MOVES_REPORT: exit 2" || fail "12. bad value: $(cat "$T/badrep.log")"
+sed 's/if \$have\[\$p\] == true/if ($have | has($p))/' "$HELPER" >"$T/mut12.sh"; fixture
+MUT="$T/mut12.sh" run redrep CLAUDE_MOVES_REPORT=1
+if cmp -s "$HELPER" "$T/mut12.sh" || [[ "$(got_report redrep)" == "$(want_report)" ]]; then fail "12. red control passed"
+else pass "12. red control: a report that counts a false entry as held fails"; fi
 
 [[ $fails -eq 0 ]] && echo "ALL PASS" || { echo "$fails FAIL"; exit 1; }

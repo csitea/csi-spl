@@ -84,6 +84,14 @@ part: `csi-spl-orc/src/bash/scripts/claude-account-moves.sh`).
   invented. After its first login on that box as that user, the next run adds
   its pairs.
 - Exit: 0 done, 1 a file failed (named), 2 a refusal.
+- The report (SPL-8393): `CLAUDE_MOVES_REPORT=1 ./run -a do_spl_claude_account_moves`
+  only reads, also with `DRY_RUN=0`, and takes no lock. Per user, one line
+  per directed pair of the trusted accounts seen there, `held` or `missing`
+  `acct-<8 hex>>acct-<8 hex>` (the label the login sync prints), then
+  `pairs= held= missing= other= unseen=`. `other` counts the entries that are
+  no such pair. An account with several organizations has one line per pair,
+  `held` only when every one of its moves is. An unseen account has no uuid on
+  that box, so its pairs have no line: compare the labels of two boxes.
 
 ## 3. On every box
 
@@ -103,6 +111,11 @@ The cron runs `DRY_RUN=cnf`: it writes only while cnf
 `env.box.claude_account_moves.apply` is `true`. It lands `false`, so every
 box first logs its plan (the counts). The owner's go, after those counts,
 is the commit that sets it `true`.
+
+To undo the owner's go: set `apply` back to `false`, and the cron writes
+nothing more. The entries already written stay (the action never removes
+one); a box loses them by hand, by deleting the keys from
+`approvedAccountMoves`.
 
 ## 4. Tests
 
@@ -131,3 +144,13 @@ script on a fixture tree with a stub `./run`: `DRY_RUN=cnf`, the system PATH
 first, the log filter and time stamp, `CLAUDE_MOVES_CRON_DRY_RUN=1`, a failed
 action and a timeout named in the log, the worktree and missing `./run`
 refusals.
+Case 12 of the first test: the report.
+
+`csi-spl-orc/src/bash/tests/spl-cancelled-login-drill.tst.sh` (SPL-8393), the
+drill, made-up logins and a fixture pane only: a pane on a cancelled login is
+found, and one real tick of `do_spl_auth_replicator` installs the hub's newer
+login of another trusted account and resumes the pane's own session on it.
+With the moves approved no dialog shows and no key is sent; without them the
+resume answers the dialog in code (auth-replicator.md section 2.7). Red
+controls: no tick, the pane stays on the cancelled login; no approval and no
+answer, it stays on the dialog.

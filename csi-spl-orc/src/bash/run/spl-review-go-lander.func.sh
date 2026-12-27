@@ -26,9 +26,11 @@
 # commit's patch-id or subject and files is there: _spl_review_go_landed_match),
 # when a LANDER row names the sha or the patch-id, when a LANDER row of the
 # same issue names a sha not yet on origin/master (a live or queued lander),
-# or when a lander brief of the issue (`*<issue>-land*.md`, a hand-written one
-# too: _spl_lander_brief_sha; never a `-reviewer` brief) names the sha or a sha
-# not on master. For a change the lost check found (_spl_lander_lost set, spec
+# or when a lander brief of the issue names the sha or a sha not on master:
+# only a name `*<issue>-land.md` or `*<issue>-land-*.md` counts, never a
+# `-reviewer` brief (_spl_lander_brief_sha, a hand-written one too), so a word
+# after the key that only starts with land (`-lander-`, `-landing`) is none
+# (SPL-9482: c002-spl9461-lander-release-line-reviewer.md skipped a lander). For a change the lost check found (_spl_lander_lost set, spec
 # 206 section 2.18) only origin/master counts: that lander is gone; a second
 # lander row gets the slug suffix -again, and a missing Issue: or Class: is
 # read from the commit subject. A brief with no Issue:
@@ -136,7 +138,7 @@ _spl_lander_landed() {
 # _spl_lander_skip <repo> <sha> <k> <issue> <patch-id> <log>: 0 and the why
 # on stdout when no lander may be queued (see the file header).
 _spl_lander_skip() {
-  local repo="$1" sha="$2" k="$3" issue="$4" pid="$5" log="$6" rs f s
+  local repo="$1" sha="$2" k="$3" issue="$4" pid="$5" log="$6" rs f s d key
   _spl_lander_landed "$repo" "$sha" "$k" && { echo "on-master"; return 0; }
   [[ -z "${_spl_lander_lost:-}" ]] || return 1
   if grep -qE "^LANDER ([^ ]+ ){4}$sha " "$log" 2>/dev/null; then echo "lander-row-sha"; return 0; fi
@@ -144,7 +146,8 @@ _spl_lander_skip() {
   while read -r rs; do
     [[ -n "$rs" ]] && ! _spl_lander_landed "$repo" "$rs" 1 && { echo "live-lander-row:${rs:0:12}"; return 0; }
   done < <(awk -v i="$issue" '$1 == "LANDER" && $7 == i {print $6}' "$log" 2>/dev/null)
-  for f in "${SPAWN_PLACE_BRIEF_DIR:-$SPOOL_ROOT/dispatch/briefs}"/*"$(tr '[:upper:]' '[:lower:]' <<<"${issue//-/}")"-land*.md; do
+  d="${SPAWN_PLACE_BRIEF_DIR:-$SPOOL_ROOT/dispatch/briefs}" key="$(tr '[:upper:]' '[:lower:]' <<<"${issue//-/}")"
+  for f in "$d"/*"$key"-land.md "$d"/*"$key"-land-*.md; do
     [[ -f "$f" ]] && s="$(_spl_lander_brief_sha "$f")" || continue
     grep -q "$sha" "$f" && { echo "lander-brief:${f##*/}"; return 0; }
     if git -C "$repo" cat-file -e "$s^{commit}" 2>/dev/null && _spl_lander_landed "$repo" "$s" 1; then continue; fi

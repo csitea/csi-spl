@@ -1855,9 +1855,9 @@ dispatcher wrote a `*-land.md` brief and queued it by hand.
   - a LANDER row names the sha or its patch-id (one lander per patch-id);
   - a LANDER row of the same issue names a sha not yet on master (a live
     or queued lander);
-  - a lander brief of the issue (`*spl<n>-land*.md`, a hand-written one
-    too; what counts as one: section 2.18) names the sha or a sha not on
-    master.
+  - a lander brief of the issue (`*spl<n>-land.md` or `*spl<n>-land-*.md`,
+    a hand-written one too; what counts as one: section 2.18) names the sha
+    or a sha not on master.
 - **Holds.** An author brief with no `Issue:` or `Class:` line, no
   discussion (above), a sha that
   is no commit here, or a failed put or enqueue: one `LANDER HOLD` note to
@@ -1900,9 +1900,13 @@ lander was queued and no check looked, for 6 days.
   lander's brief carries the GO and says so. The map unread, or
   `REVIEW_GO_LANDER=0`: the GO is sent as before.
 - **What counts as a lander brief** (section 2.17, "No duplicate land"): its
+  name ends in `-land.md` or has `-land-` right after the issue key, its
   first heading or its slug (`-land[-<sha 8>]`) says LAND, and it names a head;
   never a `-reviewer` brief. SPL-9450's GO got no lander on 2026-12-25 because
-  its review brief is named `c003-spl9450-land-train-any-box-reviewer.md`.
+  its review brief is named `c003-spl9450-land-train-any-box-reviewer.md`. A
+  word after the key that only starts with land (`-lander-`, `-landing`) is
+  none (SPL-9482: on 2026-12-24 `c002-spl9461-lander-release-line-reviewer.md`
+  held back SPL-9461's lander).
 - **The check** (`csi-spl-orc/src/bash/run/spl-review-go-lost.func.sh`) runs on
   the review-go tick, at most once in 15 minutes, no cron of its own. It reads
   every PASS row, and every `GO <sha>` message in the role seats' outboxes on

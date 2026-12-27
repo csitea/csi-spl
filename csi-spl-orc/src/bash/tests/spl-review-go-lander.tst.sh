@@ -43,6 +43,10 @@
 #    14. the branch step 2 names, with a real id filled in, is read by the real
 #        dga_who (the pre-push hook's) as that id, no AGENT_ID set (SPL-9654);
 #        the head pushed for comparison goes to review/<your-id>-spl<n>-land
+#    15. the name of a lander brief (SPL-9482): <x>-spl<n>-land.md,
+#        <x>-spl<n>-land-<sha 8>.md and hand-<box>-<x>-spl<n>-land-<sha 8>.md
+#        stop the lander; -lander-*, -landing or a -reviewer brief never
+#        do, whatever its heading
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -300,7 +304,7 @@ OTHER=0123456789abcdef0123456789abcdef01234567
 brief13() {
   reset; printf '%s\n\nhead %s\n' "$2" "${5-$S6}" >"$T/s/dispatch/briefs/$1"
   run "$S6" review/c-222-dry
-  [[ $(rows) == "$3" && $(enq) == "$3" ]] && pass "13. $4 -> $3" || fail "13. $4: rows=$(rows) enq=$(enq) log=$(cat "$T/s/dispatch/automation.log")"
+  [[ $(rows) == "$3" && $(enq) == "$3" ]] && pass "${SEC:-13}. $4 -> $3" || fail "${SEC:-13}. $4: rows=$(rows) enq=$(enq) log=$(cat "$T/s/dispatch/automation.log")"
 }
 brief13 c003-spl77-land-train-any-box-reviewer.md '# Lane brief: R7 of SPL-77 (PRIO-01): the land train' 1 "RED CONTROL: SPL-9450's review brief is no lander brief"
 brief13 c003-spl77-land-train-any-box.md '# Lane brief: the land train takes changes of every box' 1 "RED CONTROL: the author brief of a land-train change is no lander brief"
@@ -308,6 +312,17 @@ brief13 c003-spl77-land-reviewer.md '# Lane brief: LAND SPL-77 review' 1 "a -rev
 brief13 c003-spl77-land.md '# Lane brief: LAND SPL-77' 1 "a LAND brief that names no head is none" ''
 brief13 c003-spl77-land-train.md '# Lane brief: LAND SPL-77 (hand lander)' 0 "control: a heading that says LAND, naming the head"
 brief13 hand-boxa-c003-spl77-land-01234567.md '# Lane brief: bring it to master' 0 "control: a slug that says -land-<sha 8>, another head not on master" "$OTHER"
+
+# --- 15. the name of a lander brief (SPL-9482) -------------------------------------
+# 2026-12-24T22:45Z: c002-spl9461-lander-release-line-reviewer.md (a REVIEW brief) skipped SPL-9461's lander
+SEC=15
+brief13 c002-spl77-lander-x-reviewer.md '# Lane brief: R7 of SPL-77: the lander' 1 "the case of 12-24: a review brief whose word after the key starts with land is none"
+brief13 c002-spl77-lander-release-line.md '# Lane brief: LAND SPL-77 release line' 1 "RED CONTROL: -lander- after the key is no lander brief, whatever its heading"
+brief13 c002-spl77-landing.md '# Lane brief: LAND SPL-77' 1 "RED CONTROL: -landing after the key is no lander brief"
+brief13 c002-spl77-land.md '# Lane brief: LAND SPL-77' 0 "control: <x>-spl<n>-land.md naming the head"
+brief13 "c003-spl77-land-${S6:0:8}.md" '# Lane brief: bring it to master' 0 "control: <x>-spl<n>-land-<sha 8>.md"
+brief13 "hand-boxa-c003-spl77-land-${S6:0:8}.md" '# Lane brief: bring it to master' 0 "control: hand-<box>-<x>-spl<n>-land-<sha 8>.md"
+SEC=13
 
 # --- 14. the branch the brief names proves who pushes (SPL-9654) -------------------
 # do_spl_push_master unsets AGENT_ID, so the hook's dga_who reads the seat id from the local branch name

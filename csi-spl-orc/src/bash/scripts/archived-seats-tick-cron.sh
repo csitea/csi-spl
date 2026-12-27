@@ -4,14 +4,16 @@
 # agents, and anything which is allocated to it must be closed"): the lanes of
 # THIS box whose discussion is archived are closed 30 s
 # (ARCHIVED_SEATS_SETTLE_SEC) after the archive, the ones the code cannot free
-# named in one blocker to the orchestrator. One start a minute from the box
+# named in one blocker to the orchestrator; then the lanes whose own issue is
+# archived, the same way (do_spl_archived_queue_park, its lanes pass only,
+# SPL-9613). One start a minute from the box
 # user's crontab ticks at 0, 10 .. 50 s and ends before the next start;
 # installed by do_install_box_crons as the row archived-seats-tick of
 # cnf/box-crons/box-crons.manifest (`# csi-spl:box-cron:archived-seats-tick`),
 # on every box. A tick that outlasts its minute (a slow close) made cron's next
 # start skip, so this run then covers that minute too. A failed tick is logged
 # and the loop goes on. A tick whose output is the last one's prints nothing.
-# <lock>.ok is touched by each clean tick: archived-seats-free-cron.sh frees the
+# <lock>.ok is touched by each tick whose discussion step ran clean: archived-seats-free-cron.sh frees the
 # lanes itself when it is old. A cron job reads no profile: the PATH is set here.
 #
 # Env: ARCHIVED_SEATS_TICK_S (default 10, 1..50), ARCHIVED_SEATS_DRY_RUN,
@@ -43,16 +45,17 @@ tmp="$(mktemp -d)" || { say "FATAL no temp dir"; exit 2; }
 trap 'rm -rf "$tmp"' EXIT
 : >"$tmp/last"
 
-# tick: one run of the action; its output goes to a file, not a pipe, so a
+# act: one action. tick: the discussions' lanes, then the issues'; their output goes to a file, not a pipe, so a
 # process a close leaves behind never holds the loop. fd 9 closed: nor the lock.
+act() { ( cd "$ORC" && SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" DRY_RUN="${ARCHIVED_SEATS_DRY_RUN:-0}" timeout 900 ./run -a "$1" ) 2>&1 </dev/null 9>&-; }
 tick() {
-  local rc
-  ( cd "$ORC" && SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" DRY_RUN="${ARCHIVED_SEATS_DRY_RUN:-0}" \
-      timeout 900 ./run -a do_spl_archived_seats_free ) >"$tmp/out" 2>&1 </dev/null 9>&-; rc=$?
-  if [ "$rc" != 0 ] || ! cmp -s "$tmp/out" "$tmp/last"; then cat "$tmp/out"; fi
+  local rc rl
+  act do_spl_archived_seats_free >"$tmp/out"; rc=$?
+  ARCHIVED_PARK_ONLY=lanes act do_spl_archived_queue_park >>"$tmp/out"; rl=$?
+  if [ "$rc$rl" != 00 ] || ! cmp -s "$tmp/out" "$tmp/last"; then cat "$tmp/out"; fi
   cp "$tmp/out" "$tmp/last"
-  if [ "$rc" = 0 ]; then touch "${lock%.lock}.ok"; else say "WARN archived-seats-tick: a tick failed rc=$rc, the loop goes on"; fi
-  return "$rc"
+  [ "$rc" != 0 ] || touch "${lock%.lock}.ok"
+  [ "$rc$rl" = 00 ] || { say "WARN archived-seats-tick: a tick failed rc=$rc (discussions) rc=$rl (issues), the loop goes on"; return 1; }
 }
 
 start="$(clock)" at=0 end=60 n=0 bad=0

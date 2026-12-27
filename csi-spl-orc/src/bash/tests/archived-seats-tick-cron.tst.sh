@@ -4,6 +4,7 @@
 # every 10 s, and archived-seats-free-cron.sh only where no tick ended clean. A
 # stubbed clock: $T/clk holds the seconds, the sleep stub adds to it, the ./run
 # stub logs its start and adds the tick's length ($T/len, one per tick, else 1).
+# The stub logs the lanes pass (ARCHIVED_PARK_ONLY=lanes, SPL-9613) to $T/lanes, no tick of its own.
 # No case waits. RED CONTROL: without the script every case fails; without
 # `end + 60` c stops at 50 s; without the flock e ticks.
 #------------------------------------------------------------------------------
@@ -18,6 +19,7 @@ printf '#!/bin/sh\ncat %q\n' "$T/clk" >"$T/bin/clock"
 printf '#!/bin/sh\necho $(($(cat %q) + $1)) >%q\n' "$T/clk" "$T/clk" >"$T/bin/nap"
 cat >"$TK/run" <<EOF
 #!/usr/bin/env bash
+[ "\${ARCHIVED_PARK_ONLY:-}" != lanes ] || { echo "\$2 after \$(wc -l <"$T/ticks")" >>"$T/lanes"; exit "\${LANES_RC:-0}"; }
 c=\$(cat "$T/clk"); echo "\$c" >>"$T/ticks"; echo "\$2" >>"$T/acts"
 n=\$(wc -l <"$T/ticks"); l=\$(sed -n "\${n}p" "$T/len" 2>/dev/null); echo \$((c + \${l:-1})) >"$T/clk"
 echo "the same line"
@@ -25,7 +27,7 @@ echo "the same line"
 EOF
 chmod +x "$TK/run" "$T/bin/clock" "$T/bin/nap"
 tick() { # <tick lengths> [env...]: a loop from second 0, its output in $out, its starts in $starts
-  printf '%s\n' $1 >"$T/len"; shift; echo 0 >"$T/clk"; : >"$T/ticks"; : >"$T/acts"
+  printf '%s\n' $1 >"$T/len"; shift; echo 0 >"$T/clk"; : >"$T/ticks"; : >"$T/acts"; : >"$T/lanes"
   out="$(env ARCHIVED_SEATS_CLOCK_CMD="$T/bin/clock" ARCHIVED_SEATS_SLEEP_CMD="$T/bin/nap" ARCHIVED_SEATS_TICK_LOCK="$T/tick.lock" \
     "$@" bash "$TK/src/bash/scripts/archived-seats-tick-cron.sh" 2>&1)"; rc=$?
   starts="$(paste -sd' ' "$T/ticks")"
@@ -41,6 +43,10 @@ slow >/dev/null
 [[ "$(paste -sd' ' "$T/acts")" == "do_spl_archived_followup do_spl_archived_queue_park" ]] && pass "b2 with a clean tick the slow job keeps its two steps only" || fail "b2: $(cat "$T/acts")"
 tick "1 1 1 1 1 20"
 [[ $rc -eq 0 && "$starts" == "0 10 20 30 40 50 70 80 90 100 110" ]] && pass "c a tick past its minute: the loop covers the minute whose start was skipped" || fail "c rc=$rc starts '$starts'"
+[[ "$(cat "$T/lanes")" == "$(for i in $(seq 11); do echo "do_spl_archived_queue_park after $i"; done)" ]] && pass "c2 each tick runs the issues' lanes pass, after the discussions' step" || fail "c2: $(cat "$T/lanes")"
+rm -f "$T/tick.ok"; tick "" LANES_RC=1
+[[ $rc -eq 1 && "$starts" == "0 10 20 30 40 50" && "$out" == *"rc=0 (discussions) rc=1 (issues)"* && -e "$T/tick.ok" ]] &&
+  pass "c3 a failed lanes pass is logged, the loop goes on, the slow job need not free the discussions' lanes" || fail "c3 rc=$rc starts '$starts': $out"
 tick "" FAIL_AT=2
 [[ $rc -eq 1 && "$starts" == "0 10 20 30 40 50" && "$out" == *"WARN archived-seats-tick: a tick failed rc=1"* && "$out" == *"ticks=6 failed=1"* ]] &&
   pass "d a failed tick is logged, the loop goes on, exit 1" || fail "d rc=$rc starts '$starts': $out"

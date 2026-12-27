@@ -31,8 +31,10 @@
 # @description the last of its priority band (the hub orders by priority,
 # @description class, time in line). Its own dragged rank is not carried.
 # @description The journal line turns restored and names the new ask.
-# @description LANES (every box): a live lane here whose open lane issue
-# @description (<spool root>/<id>/lifetime/issue, no issue-end) is archived is
+# @description LANES (every box; ARCHIVED_PARK_ONLY=lanes runs this pass alone, on the 10 s
+# @description tick archived-seats-tick-cron.sh): a live lane here whose open lane issue
+# @description (<spool root>/<id>/lifetime/issue, no issue-end) is archived, by ONE hub
+# @description read of this box (lane_op archived_issues; not known: one read per lane here, never on the tick), is
 # @description CLOSED once the archive held spl_park_settle_sec, its work saved first (SPL-9613),
 # @description unless that issue is done: a landing closed it and the epic's
 # @description auto-close archived it, the lane waits for its ACCEPTED (SPL-7106);
@@ -50,6 +52,7 @@
 # @description workspace (CSI-152 read as t1's archived 152 parked a live row).
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
+# @param ARCHIVED_PARK_ONLY (optional) - lanes = the LANES pass only; default all three
 # @param ARCHIVED_PARK_LOCK_WAIT (optional) - seconds to wait for the journal lock, default 30
 # @param ARCHIVED_PARK_SETTLE_SEC (optional) - seconds an issue's archive holds before its lane is closed, default 30
 # @param ARCHIVED_SEATS_CLOSE_CMD ARCHIVED_SEATS_SAVE_USER ARCHIVED_SEATS_STATE_DIR (optional) - as do_spl_archived_seats_free
@@ -64,13 +67,16 @@
 # @param LANE_PANES_CMD ARCHIVED_SEATS_DESKS_CMD (optional, tests) - as do_spl_archived_seats_free
 # @example ./run -a do_spl_archived_queue_park
 # @example DRY_RUN=0 ./run -a do_spl_archived_queue_park
+# @example ARCHIVED_PARK_ONLY=lanes ./run -a do_spl_archived_queue_park
 #------------------------------------------------------------------------------
 do_spl_archived_queue_park() {
   local dry=1 rows holder rc=0
   if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi
+  [[ "${ARCHIVED_PARK_ONLY:-lanes}" == lanes ]] || { do_log "FATAL ARCHIVED_PARK_ONLY must be lanes or empty, got $ARCHIVED_PARK_ONLY"; return 1; }
   spl_park_load || return 1
   spl_asks_init || return 1
   [[ "$LANE_MODE" == hub ]] || { do_log "INFO no fleet hub on this machine: nothing to park"; return 0; }
+  [[ -z "${ARCHIVED_PARK_ONLY:-}" ]] || { spl_park_lanes "$dry"; return; }
   holder="$(spl_asks_holder)"
   if [[ -n "$holder" && "${holder##*@}" == "$ASKS_BOX" ]]; then
     if rows="$(spl_spawn_q_rows)"; then
@@ -389,27 +395,60 @@ spl_park_lane_issue() {  # ROOT ID
 }
 
 # The one wait (s) an issue's archive holds before its lane is closed (SPL-9613;
-# the owner's 30 s). The pass runs in the 5-minute job: up to 5 min more.
+# the owner's 30 s). The pass runs on the 10 s tick: at most one tick more.
 spl_park_settle_sec() {
   local s="${ARCHIVED_PARK_SETTLE_SEC:-30}"
   [[ "$s" =~ ^(0|[1-9][0-9]{0,4})$ ]] || { do_log "FATAL ARCHIVED_PARK_SETTLE_SEC must be 0..99999 seconds, got $s" >&2; return 1; }
   echo "$s"
 }
 
-# LANES: the live lanes here whose open lane issue is archived are closed, once
-# the archive has held; one that cannot be closed is named in one blocker.
+# "<id>\t<key>\t<state>\t<at>", states as spl_park_key_state's, of the lanes of IDS
+# (lines): the archived ones by the hub's one answer. A hub or CLI that does not
+# know that read: one read per lane, not on the tick. rc 1: the read failed.
+spl_park_lane_rows() {  # ROOT IDS
+  local json id row
+  json="$(spl_lane_hub --fleet "$LANE_FLEET" --archived-issues --box "$LANE_BOX" 2>&1)"
+  if jq -e '.lanes | type == "array"' >/dev/null 2>&1 <<<"$json"; then
+    jq -r --arg ids "$2" '($ids | split("\n")) as $here | .lanes[] | select(.agent_id | IN($here[]))
+      | [.agent_id, .issue_key, (if .issue_status == "done" then "landed" else "archived" end), .issue_archived_at // ""] | @tsv' <<<"$json"
+    return
+  fi
+  if [[ "$json" != *"flag provided but not defined: -archived-issues"* && "$json" != *"lane_op must be "* ]]; then
+    do_log "WARN the hub did not answer the archived-issues read of $LANE_BOX: no lane closed. $(head -c 300 <<<"$json")" >&2; return 1
+  fi
+  do_log "INFO the hub or the spool CLI here does not know the archived-issues read: the 5-minute job reads each lane's issue" >&2
+  [[ -z "${ARCHIVED_PARK_ONLY:-}" ]] || return 0
+  while IFS= read -r id; do
+    [[ -n "$id" ]] && row="$(spl_park_lane_issue "$1" "$id")" && printf '%s\t%s\n' "$id" "$row"
+  done <<<"$2"
+  return 0
+}
+
+# LANES, one pass at a time on a box: the tick and the 5-minute job hold
+# different locks, and must not close the same lane at once.
 spl_park_lanes() {  # DRY
-  local root="${SPOOL_ROOT:-/var/spool-hub}" live id read key state at why settle named=""
+  local dir
   # shellcheck source=/dev/null # the one standing-seat rule (SPL-5577), as spl_gc_standing loads it
   declare -F spl_seat_standing >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-lane-rotate.func.sh"
   declare -F spl_seat_standing >/dev/null || { do_log "WARN the standing-seat rule could not be loaded: no lane is read"; return 1; }
+  dir="$(spool_asks_dir)" && [[ -n "$dir" ]] || { do_log "WARN no asks dir for the lanes lock: no lane is read"; return 1; }
+  (
+    flock -n 6 || { do_log "INFO another lanes pass runs on $LANE_BOX: this one closes nothing"; exit 0; }
+    spl_park_lanes_pass "$1"
+  ) 6>>"$dir/.lanes.$LANE_BOX.lock"
+}
+
+# The live lanes here whose open lane issue is archived are closed, once
+# the archive has held; one that cannot be closed is named in one blocker.
+spl_park_lanes_pass() {  # DRY
+  local root="${SPOOL_ROOT:-/var/spool-hub}" live id ids rows key state at why settle named=""
   settle="$(spl_park_settle_sec)" || return 1
   live="$(spl_lane_live_here)"
   [[ "$live" != null ]] || { do_log "INFO no tmux server to read on $LANE_BOX: no lane closed"; return 0; }
-  while IFS= read -r id; do
-    [[ -n "$id" ]] && ! spl_is_role_seat "$id" || continue
-    read="$(spl_park_lane_issue "$root" "$id")" || continue
-    IFS=$'\t' read -r key state at <<<"$read"
+  ids="$(jq -r '.[]' <<<"$live" | while IFS= read -r id; do spl_is_role_seat "$id" || echo "$id"; done)"
+  rows="$(spl_park_lane_rows "$root" "$ids")" || return 1
+  while IFS=$'\t' read -r id key state at; do
+    [[ -n "$id" && ! -e "$root/$id/lifetime/issue-end" ]] || continue
     case "$state" in
       archived) ;;
       landed) do_log "INFO $id: its issue $key is done and archived by its landing, it waits for its ACCEPTED: not closed"; continue ;;
@@ -420,7 +459,7 @@ spl_park_lanes() {  # DRY
       do_log "INFO $id: its issue $key is archived, but it answers a whole workspace or is a standing seat: never closed for it"; continue
     fi
     why="$(spl_park_lane_close "$root" "$id" "$key" "$at" "$settle" "$1")" || named+="$id"$'\t'"$key"$'\t'"$why"$'\n'
-  done < <(jq -r '.[]' <<<"$live")
+  done <<<"$rows"
   [[ -n "$named" ]] || { do_log "OK no live lane here is left open on an archived issue"; return 0; }
   spl_park_lanes_send "$(sort -u <<<"$named" | grep .)" "$1"
 }
@@ -428,22 +467,26 @@ spl_park_lanes() {  # DRY
 # One lane of issue KEY, archived AT, saved and closed as an archived topic's
 # lane, with no onhold. Under SETTLE s it waits (rc 0); rc 1 + why: stays open.
 # The save takes up to 300 s, so the issue is read again right before the close:
-# another key or stamp, put back, ended or unread = not closed (rc 0).
+# another key or stamp, put back, ended or unread = not closed (rc 0). Stamps
+# are compared in seconds: the list answers whole ones, the issue read fractions.
 spl_park_lane_close() {  # ROOT ID KEY AT SETTLE DRY
-  local at_s work
+  local at_s work key state at
   # date -d "" is today 00:00, so an empty stamp is asked first
   if [[ -z "$4" ]] || ! at_s="$(date -d "$4" +%s 2>/dev/null)"; then echo "the hub gives no time of the archive"; return 1; fi
   if (( $(date +%s) - at_s < $5 )); then
     do_log "INFO $2: its issue $3 was archived at $4, under $5 s ago: a later run closes it" >&2; return 0
   fi
+  key="$(head -1 "$1/$2/lifetime/issue" 2>/dev/null)"
+  [[ "$key" == "$3" ]] || { echo "the hub's lane row names $3, its own lifetime/issue names ${key:-no issue}"; return 1; }
   work="$(spl_archived_seat_work "$1" "$2")"
-  [[ "$work" != save* ]] || work="$(spl_archived_seat_save "$1" "$2" "$3" "${work#save$'\t'}" "$6")"
+  [[ "$work" != save* ]] || work="$(spl_archived_seat_save "$1" "$2" "$3" "${work#save$'\t'}" "$6" 6>&-)"
   [[ "$work" == free ]] || { echo "${work#keep$'\t'}"; return 1; }
   if (( $6 )); then do_log "WOULD close $2 (issue $3, archived $4): tmux-close-window.sh --agent $2 --retire" >&2; return 0; fi
-  if [[ "$(spl_park_lane_issue "$1" "$2")" != "$3"$'\t'"archived"$'\t'"$4" ]]; then
+  IFS=$'\t' read -r key state at <<<"$(spl_park_lane_issue "$1" "$2")"
+  if [[ "$key $state" != "$3 archived" || -z "$at" || "$(date -d "$at" +%s 2>/dev/null)" != "$at_s" ]]; then
     do_log "INFO $2: its issue $3 no longer reads archived at $4 right before the close: not closed, a later run decides" >&2; return 0
   fi
-  spl_archived_seat_close "$1" "$2" >&2 || { echo "tmux-close-window.sh --agent $2 --retire failed"; return 1; }
+  spl_archived_seat_close "$1" "$2" >&2 6>&- || { echo "tmux-close-window.sh --agent $2 --retire failed"; return 1; }
   do_log "CLOSED $2 (issue $3, archived $4)" >&2
 }
 
@@ -462,7 +505,7 @@ spl_park_lanes_send() {  # ROWS DRY
   if (( $2 )); then do_log "WOULD send the orchestrator this blocker:"$'\n'"$body"; return 0; fi
   send="${ARCHIVED_PARK_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}"
   if SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" bash "$send" --from "${ARCHIVED_PARK_FROM:-$(spl_role_seat 1)}" --to orchestrator \
-      --kind blocker --task archived-issue-lanes --body "$body" >/dev/null 2>&1 8>&- 9>&-; then
+      --kind blocker --task archived-issue-lanes --body "$body" >/dev/null 2>&1 6>&- 8>&- 9>&-; then
     mkdir -p "$dir" && { printf '%s\n' "$keys"; cat "$f" 2>/dev/null || true; } | sort -u >"$f.tmp" && mv "$f.tmp" "$f"
     do_log "SENT the orchestrator one blocker: $(grep -c . <<<"$new") lane(s) on an archived issue"
   else

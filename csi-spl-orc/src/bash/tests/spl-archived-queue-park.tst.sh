@@ -26,6 +26,8 @@
 #      title, the marker in the body; the rule not loaded: no lane is read.
 #      RACE: an issue put back, re-keyed, ended, re-archived or unreadable
 #      once the work is saved: not closed, the wip branch stays.
+#      ONE READ (part 4b): the lanes come from one hub call, $T/lanes.json (no
+#      such file: a CLI that does not know it, so the cases above read per lane).
 #   4. The placer's head decline of an archived topic journals the row
 #      parked too, so a put-back restores it.
 #   5. do_spl_archived_followup's row query skips a parked row.
@@ -75,6 +77,10 @@ cat >"$T/bin/hub" <<'STUB'
 #!/usr/bin/env python3
 import json, os, sys, time
 a = sys.argv[1:]
+if a[0] == "lane":
+    arch = os.environ["ARCH_DIR"]; open(arch + "/reads.log", "a").write(" ".join(a) + "\n")
+    if os.path.exists(arch + "/lanes.json"): print(open(arch + "/lanes.json").read()); sys.exit(0)
+    print("flag provided but not defined: -archived-issues\nUsage of lane:", file=sys.stderr); sys.exit(2)
 assert a[0] == "ask"; op = a[1]; kv = {}; i = 2
 while i < len(a):
     if a[i] == "--all": kv["all"] = True; i += 1
@@ -381,6 +387,36 @@ printf 'SPL-82\twip\tarchived\t%s\nSPL-83\twip\tarchived\t%s\n' "$(date -u +%Y-%
 out="$(park pc DRY_RUN=0 ARCHIVED_PARK_SETTLE_SEC=0 2>&1)"
 [[ "$(closed c-835)$(closed c-836)" == 10 ]] && pass "LANES: a wait of 0 closes at once, but not an archive stamped ahead of this box's clock" || fail "wait 0: $out"
 : >"$T/panes.txt"
+# ONE READ: c-851 goes; c-852 landed; c-853 young; the hub names another key for c-854; c-855 holds a secret; c-859 has no window
+hl() { printf '{"agent_id":"%s","issue_key":"%s","issue_status":"%s","issue_archived_at":"%s"}\n' "$@"; }
+hub() { jq -sc '{fleet: "main", lanes: .}' >"$T/lanes.json"; }
+tickpass() { park pc DRY_RUN=0 ARCHIVED_PARK_ONLY=lanes ARCHIVED_PARK_SETTLE_SEC=300 SEC_SCAN_GITLEAKS_BIN="$T/bin/gitleaks" "$@" 2>&1; }
+lane c-851 SPL-90; lane c-852 SPL-91; lane c-853 SPL-92; lane c-854 SPL-93; lane c-855 SPL-94; wt c-855; echo PLANTED-SECRET >"$T/wt/c-855/w.txt"
+for k in 90 93 94; do printf 'SPL-%s\twip\tarchived\t%s\n' "$k" "${OLD%Z}.015015Z"; done >>"$T/issues.tsv" # the issue read answers fractions
+{ hl c-851 SPL-90 wip "$OLD"; hl c-852 SPL-91 "done" "$OLD"; hl c-853 SPL-92 wip "$YOUNG"; hl c-854 SPL-95 wip "$OLD"; hl c-855 SPL-94 wip "$OLD"; hl c-859 SPL-90 wip "$OLD"; } | hub
+: >"$T/reads.log"; : >"$T/ws.log"; : >"$T/send.log"
+out="$(tickpass DRY_RUN=1)"
+[[ "$(cat "$T/reads.log")" == "lane --fleet main --archived-issues --box box-desk" && ! -s "$T/ws.log" && "$(closed c-851)" == 0 ]] && grep -q "WOULD close c-851" <<<"$out" && ! grep -q "queued row" <<<"$out" &&
+  pass "ONE READ: a pass over 5 lanes makes 1 hub call, and the queue passes do not run" || fail "one read: $(cat "$T/reads.log" "$T/ws.log") | $out"
+exec 7>>"$T/pc/spool/asks/.lanes.box-desk.lock"; flock -n 7; out="$(tickpass)"; exec 7>&-
+[[ "$(closed c-851)" == 0 ]] && grep -q "another lanes pass runs on box-desk" <<<"$out" && pass "ONE READ: a second pass at the same time closes nothing" || fail "lock: $out"
+out="$(tickpass)"
+[[ "$(closed c-851)$(closed c-852)$(closed c-853)$(closed c-854)$(closed c-855)$(closed c-859)" == 100000 && "$(cat "$T/ws.log")" == "SPL-90 lease" ]] &&
+  pass "ONE READ: only the lane whose archive held is closed, its issue read once more right before" || fail "list close: $out | $(cat "$T/ws.log")"
+[[ "$(grep -c . "$T/send.log")" == 1 ]] && grep -q -- "- c-854, issue SPL-95: the hub's lane row names SPL-95, its own lifetime/issue names SPL-93" "$T/send.log" && grep -q -- '- c-855, issue SPL-94: .*not saved' "$T/send.log" &&
+  pass "ONE READ: another key and a failed save keep the lane open, both named in one blocker" || fail "list named: $out | $(cat "$T/send.log")"
+{ hl c-854 SPL-95 wip "$OLD"; hl c-855 SPL-94 wip "$OLD"; } | hub # SPL-92 is put back inside the wait
+out="$(tickpass ARCHIVED_PARK_SETTLE_SEC=0)"
+[[ "$(grep -c . "$T/send.log")$(closed c-853)$(closed c-855)" == 100 ]] && pass "ONE READ: the next tick names them no more; an issue put back inside the wait closes nothing" || fail "list again: $out | $(cat "$T/send.log")"
+: >"$T/panes.txt"; lane c-856 SPL-90; echo "dial tcp: i/o timeout" >"$T/lanes.json"
+out="$(tickpass)"; rc=$?; out+="$(park pc DRY_RUN=0 2>&1)"
+[[ $rc -ne 0 && "$(closed c-856)" == 0 && "$(grep -c "WARN the hub did not answer the archived-issues read" <<<"$out")" == 2 ]] && pass "ONE READ: a failed read closes nothing, on the tick and in the 5-minute job" || fail "failed read rc $rc: $out"
+echo "hub refused: bad_frame (400): lane_op must be put, list, archived or paused" >"$T/lanes.json"
+out="$(tickpass)"; rc=$?
+[[ $rc -eq 0 && "$(closed c-856)" == 0 ]] && grep -q "does not know the archived-issues read" <<<"$out" && pass "FALLBACK: on the tick a hub that does not know the read closes nothing, no failure" || fail "old hub rc $rc: $out"
+out="$(park pc DRY_RUN=0 2>&1)"
+[[ "$(closed c-856)" == 1 ]] && pass "FALLBACK: the 5-minute job then reads each lane's issue and closes it" || fail "fallback: $out"
+rm "$T/lanes.json"; : >"$T/panes.txt"
 
 # 4. the placer's head decline journals the row parked ------------------------
 A5=a5a5a5a5-0000-4000-8000-000000007085

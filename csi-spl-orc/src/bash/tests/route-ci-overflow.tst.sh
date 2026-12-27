@@ -22,7 +22,9 @@
 #      with none online for no_runner_min -> hosted at once, the runs whose
 #      queued jobs ask for self-hosted (and only those) logged; an org 403
 #      counts 0, not as a failed query; a failing runners query: no
-#      switch to local, no change when local
+#      switch to local, no change when local; the no-runner clock runs on
+#      (its file keeps its bytes) while none is online, on a dry run and on
+#      a failing query
 #   No real gh, crontab or hub: stubs.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -254,24 +256,39 @@ local_fx; runners_fx repo "$(runner offline self-hosted spool-ci)"
 out="$(route DRY_RUN=0)"; rc=$?
 [[ $rc -eq 0 && -z "$(setlog)" && -s "$T/state/no-runner-since" && "$out" == *'stay local (0 of 1 runner(s) labelled spool-ci online)'* ]] &&
   pass "local, none online seen first: the no-runner clock starts, stays local" || fail "noon start (rc=$rc): $out"
+# a tick that must leave the state files alone: state_files = every name and byte
+state_files() { (cd "$T/state" && grep -H '' ./*); }
+echo $(($(date +%s) - 4 * 60)) >"$T/state/no-runner-since"; before="$(state_files)"
+for dry in 0 1; do
+  out="$(route DRY_RUN=$dry)"; rc=$?
+  [[ $rc -eq 0 && -z "$(setlog)" && "$before" == *no-runner-since:* && "$(state_files)" == "$before" && "$out" == *'stay local (0 of 1 runner(s)'* ]] &&
+    pass "local, still none online after 4 min (DRY_RUN=$dry): the no-runner clock runs on, both state files keep their bytes" || fail "noon runs on, dry $dry (rc=$rc): $out / before $before / after $(state_files)"
+done
+rm -f "$T/state/no-runner-since"; before="$(state_files)"
+out="$(route DRY_RUN=1)"; rc=$?
+[[ $rc -eq 0 && "$(state_files)" == "$before" && "$out" == *'stay local (0 of 1 runner(s)'* ]] &&
+  pass "dry run, none online seen first: starts no clock" || fail "noon dry start (rc=$rc): $out / $(state_files)"
 echo $(($(date +%s) - 10 * 60)) >"$T/state/no-runner-since"
 out="$(route DRY_RUN=0)"; rc=$?
 [[ $rc -eq 0 && "$(cat "$T/var")" == "$HOSTED" && ! -e "$T/state/since" && ! -e "$T/state/no-runner-since" &&
   "$out" == *'local but no runner labelled spool-ci online for 10 min (>= 10, 1 registered): back to hosted at once'* &&
   "$(grep '^WARN runs ' <<<"$out")" == 'WARN runs with a queued job still asking for self-hosted (rerun them): 91' && "$(grep -c 'cancel\|rerun' "$T/gh.calls")" == 0 ]] &&
   pass "local, 0 online for 10 min (held 5 of 30): back to hosted at once, run 91 alone logged (92 queues only a hosted job), nothing cancelled" || fail "noon exit (rc=$rc): $out"
-local_fx; runners_fx repo; echo $(($(date +%s) - 12 * 60)) >"$T/state/no-runner-since"
+local_fx; runners_fx repo; echo $(($(date +%s) - 12 * 60)) >"$T/state/no-runner-since"; before="$(state_files)"
 out="$(route DRY_RUN=1)"; rc=$?
-[[ $rc -eq 0 && "$(setlog)" == "set $HOSTED dry=1" && "$(cat "$T/var")" == "$LOCAL" && -s "$T/state/no-runner-since" && "$out" == *'for 12 min (>= 10, 0 registered)'* ]] &&
+[[ $rc -eq 0 && "$(setlog)" == "set $HOSTED dry=1" && "$(cat "$T/var")" == "$LOCAL" && "$(state_files)" == "$before" && "$out" == *'for 12 min (>= 10, 0 registered)'* ]] &&
   pass "dry run, 0 registered for 12 min: plans hosted, sets and removes nothing" || fail "noon dry (rc=$rc): $out"
-local_fx; echo $(($(date +%s) - 12 * 60)) >"$T/state/no-runner-since"
+local_fx; echo $(($(date +%s) - 12 * 60)) >"$T/state/no-runner-since"; before="$(state_files)"
+out="$(route DRY_RUN=1)"; rc=$?
+[[ $rc -eq 0 && "$(state_files)" == "$before" && "$out" == *'stay local (1 of 1 runner(s)'* ]] &&
+  pass "dry run, a runner online: the no-runner clock is not cleared" || fail "noon dry clear (rc=$rc): $out / $(state_files)"
 out="$(route DRY_RUN=0)"; rc=$?
 [[ $rc -eq 0 && -z "$(setlog)" && ! -e "$T/state/no-runner-since" && "$out" == *'stay local (1 of 1 runner(s)'* ]] &&
   pass "local, a runner online: the no-runner clock is cleared, stays local" || fail "noon clear (rc=$rc): $out"
 local_fx; echo $(($(date +%s) - 31 * 60)) >"$T/state/since"; echo $(($(date +%s) - 12 * 60)) >"$T/state/no-runner-since"
-jobs 92 ubuntu-latest completed 1
+jobs 92 ubuntu-latest completed 1; before="$(state_files)"
 out="$(route DRY_RUN=0 GH_RUNNERS_FAIL=1)"; rc=$?
-[[ $rc -eq 0 && -z "$(setlog)" && "$(cat "$T/var")" == "$LOCAL" && "$out" == *'local, the runners query failed: no change'* ]] &&
+[[ $rc -eq 0 && -z "$(setlog)" && "$(cat "$T/var")" == "$LOCAL" && "$(state_files)" == "$before" && "$out" == *'local, the runners query failed: no change'* ]] &&
   pass "local, the runners query fails: no change (even past hold_min and the no-runner time)" || fail "runners fail local (rc=$rc): $out"
 out="$(route CI_OVERFLOW_NO_RUNNER_MIN=x)"; rc=$?
 [[ $rc -ne 0 && "$out" == *'FATAL ci_overflow CIO_NO_RUNNER'* && -z "$(setlog)" ]] && pass "CI_OVERFLOW_NO_RUNNER_MIN=x is refused" || fail "no_runner_min bad (rc=$rc): $out"

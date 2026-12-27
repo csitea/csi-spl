@@ -120,7 +120,7 @@ async function poll(fn, pred, ms = 8000) {
   return s
 }
 
-/* the test's topics in drawn order (top first), with their unread mark and priority badge ('' = no badge, a 3) */
+/* the test's topics in drawn order (top first), with their unread mark and priority label (always there, SPL-9686: 3 when nobody set it) */
 function drawn(p) {
   return p.evaluate((names) => {
     const els = [...document.querySelectorAll('article.msg[data-msg-id]')].filter((el) => names[el.getAttribute('data-msg-id')] && !el.closest('[data-test=topic-section]'))
@@ -217,7 +217,7 @@ async function run(browser, vp, order) {
   try {
     ok(`${tag}: the five topics are drawn, U4 and U5 carry the unread mark (not vacuous)`, marks.length === 5 && marks.filter((c) => c.unread).map((c) => c.n).sort().join() === 'U4,U5', { list: marks })
     const badges = Object.fromEntries((await drawn(p)).map((c) => [c.n, c.prio]))
-    ok(`${tag}: the cards hold priority 1, 2, none set, 4 and 5`, ['R1', 'R2', 'N3', 'U4', 'U5'].map((n) => badges[n]).join() === '1,2,,4,5', { badges })
+    ok(`${tag}: the cards hold priority 1, 2, none set (shown as 3), 4 and 5`, ['R1', 'R2', 'N3', 'U4', 'U5'].map((n) => badges[n]).join() === '1,2,3,4,5', { badges })
     for (const sort of ['priority', 'last']) {
       await chooseSort(p, sort)
       const start = START[order][sort]

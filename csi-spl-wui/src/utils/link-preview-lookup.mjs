@@ -10,6 +10,7 @@
  *
  * Loaded only with LinkPreviews.vue, never on the first paint.
  */
+import { plainRows } from './plain-text.mjs'
 
 /** The most ids one request carries (the hub refuses more). */
 export const PREVIEW_ASK_MAX = 20
@@ -87,6 +88,7 @@ export function createPreviewLookup(opts) {
   return { want, get }
 }
 
+/* the hub's cut, after the markdown is gone (SPL-9574) */
 const TITLE_MAX = 100
 const LINE_MAX = 160
 const LINES = 3
@@ -96,18 +98,15 @@ function cut(s, n) {
   return r.length <= n ? s : r.slice(0, n - 1).join('') + '…'
 }
 
-function linesOf(body) {
-  return String(body ?? '').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('```'))
-}
-
 /**
  * The hub's text rule (view_previews.go): the title is the first non-empty
- * line (100 characters), the excerpt the next three (160 each).
+ * line (100 characters), the excerpt the next three (160 each), all as
+ * plain text: the markdown is removed before the cut.
  * @param {unknown} body
  * @returns {{ title: string, excerpt: string }}
  */
 export function previewText(body) {
-  const ls = linesOf(body)
+  const ls = plainRows(body)
   if (!ls.length) return { title: '', excerpt: '' }
   return { title: cut(ls[0], TITLE_MAX), excerpt: ls.slice(1, 1 + LINES).map((l) => cut(l, LINE_MAX)).join('\n') }
 }
@@ -140,7 +139,7 @@ export function mockPreviews(rows, ids) {
     const same = top && String(top.msg_id) === id
     out.push({ id, kind: 'message', task_id: task, msg_id: id, channel: m.channel || undefined, archived: false,
       title: top && !same ? previewText(top.body).title : own.title,
-      excerpt: top && !same ? linesOf(m.body).slice(0, LINES).map((l) => cut(l, LINE_MAX)).join('\n') : own.excerpt,
+      excerpt: top && !same ? plainRows(m.body).slice(0, LINES).map((l) => cut(l, LINE_MAX)).join('\n') : own.excerpt,
       from: String(m.from || ''), ts: at(m) })
   }
   return { previews: out }

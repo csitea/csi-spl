@@ -1,10 +1,10 @@
 /**
  * Pure helpers for the 003 read-only viewer API (specs/003 contracts/view-v1.md):
- * topic titles and the mock's grouping, and the rest from view-api-core.mjs.
+ * list row titles and the mock's grouping, and the rest from view-api-core.mjs.
  * Node tests import this file; the client and stores wrap it.
  */
 
-import { plainText } from './plain-text.mjs'
+import { TOPIC_TITLE_CHARS, plainText } from './plain-text.mjs'
 import { viewPeerLabel as label, subjectOf } from './view-api-core.mjs'
 
 export {
@@ -20,35 +20,6 @@ export {
   rosterFromView,
   subjectOf,
 } from './view-api-core.mjs'
-
-/** How much of the first message the topics list shows after "Topic:". */
-export const TOPIC_TITLE_CHARS = 100
-
-/**
- * The title of an open topic: the pinned root when the click was one
- * message, otherwise the oldest row (the starter). Empty when there is
- * no text yet.
- */
-export function topicTitleFromRows(rows, pinnedRoot) {
-  const pinned = pinnedRoot && String(pinnedRoot.body || '').trim()
-  if (pinned) return topicOpening(pinnedRoot.body)
-  const list = Array.isArray(rows) ? rows : []
-  let root = null
-  for (const m of list) {
-    if (!m) continue
-    if (!root || String(m.ts || '') < String(root.ts || '')) root = m
-  }
-  return topicOpening(root && root.body)
-}
-
-/** First 100 characters of a topic's first message, whitespace collapsed.
- *  A longer message keeps those 100 and ends with "...". */
-export function topicOpening(text) {
-  const flat = String(text || '').replace(/\s+/g, ' ').trim()
-  const chars = Array.from(flat)
-  if (chars.length <= TOPIC_TITLE_CHARS) return flat
-  return chars.slice(0, TOPIC_TITLE_CHARS).join('') + '...'
-}
 
 /**
  * A Topics list row title (spec 082 FR-001, FR-004): the topic's gist (034)

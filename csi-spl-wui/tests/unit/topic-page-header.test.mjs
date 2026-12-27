@@ -75,18 +75,21 @@ describe('the topic page is the thread alone', () => {
     assert.match(css, /\.topic\.selected,\n\.search-row\.active \{\n  background: var\(--color-selected\);\n  box-shadow: inset var\(--select-bar-w\) 0 0 var\(--focus-ring\);\n\}/)
   })
 
-  /* plainText from plain-text.mjs, not rowTitle: view-api.mjs is in the entry
+  /* topicTitleFromRows from plain-text.mjs (it strips, then cuts), not rowTitle: view-api.mjs is in the entry
      chunk, and a live rowTitle pulls plainText into the initial JS (+0.4 KB
-     gzip, over ci_initial_gzip_kb). topicTitleFromRows already cuts the
-     title to TOPIC_TITLE_CHARS. */
-  it('every topic header strips markdown from the title through plainText (SPL-1683)', () => {
+     gzip, over ci_initial_gzip_kb). No second plainText over the title: it
+     would eat an escaped mark (SPL-9574). */
+  it('every topic header strips markdown from the title before it is cut (SPL-1683, SPL-9574)', () => {
     const topicPane = read('src/components/TopicPane.vue')
-    assert.match(topicPane, /plainText\(subject\)/)
+    assert.match(topicPane, /return topicTitleFromRows\(/)
     const livePane = read('src/components/LiveTopicPane.vue')
-    assert.match(livePane, /plainText\(topicTitleFromRows\(pane\.messages, messageRooted\.value \? topic\.rootMsg : null\)\)\)/)
+    assert.match(livePane, /computed\(\(\) => topicTitleFromRows\(pane\.messages, messageRooted\.value \? topic\.rootMsg : null\)\)/)
     const dmPage = read('src/pages/dm/[peer].vue')
-    assert.match(dmPage, /plainText\(topicTitleFromRows\(data\.messages \|\| \[\], topic\.rootMsg\)\) : ''/)
-    for (const src of [topicPane, livePane, dmPage]) assert.doesNotMatch(src, /\browTitle\b/)
+    assert.match(dmPage, /topicTitleFromRows\(data\.messages \|\| \[\], topic\.rootMsg\) : ''/)
+    for (const src of [topicPane, livePane, dmPage]) {
+      assert.match(src, /import \{ topicTitleFromRows \} from '~\/utils\/plain-text\.mjs'/)
+      assert.doesNotMatch(src, /\browTitle\b|\bplainText\(/)
+    }
   })
 
   it('rowTitle with no gist strips each inline mark (e.g., **bold** -> bold)', () => {

@@ -49,8 +49,8 @@ import { useDmLineTarget } from '~/composables/useDmLineTarget'
 import { useTopicFeedClose } from '~/composables/useTopicRoute'
 import { useNotificationStore } from '~/stores/notification'
 import { dmPresence } from '~/utils/dm-presence.mjs'
-import { BROWSER_BOX, topicTitleFromRows } from '~/utils/view-api.mjs'
-import { plainText } from '~/utils/plain-text.mjs'
+import { topicTitleFromRows } from '~/utils/plain-text.mjs'
+import { BROWSER_BOX } from '~/utils/view-api.mjs'
 import { archiveStamp } from '~/utils/topic-archive.mjs'
 import { seatedAtFor } from '~/utils/seat-divider.mjs'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
@@ -153,7 +153,7 @@ watch(openTopicId, async (id) => {
     const data = await withSessionRetry(api, () => api.getTopic(id, { limit: 1 })) as { messages?: SpoolMessage[] }
     if (openTopicId.value !== id) return
     const at = archiveStamp(data)
-    openArchive.value = { at, title: at ? plainText(topicTitleFromRows(data.messages || [], topic.rootMsg)) : '' }
+    openArchive.value = { at, title: at ? topicTitleFromRows(data.messages || [], topic.rootMsg) : '' }
   } catch {
     /* no mark is the live rendering; the topic pane reports a failed read */
   }

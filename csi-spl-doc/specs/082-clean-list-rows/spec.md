@@ -58,6 +58,7 @@ Owner go: ea6330ff. The Topics list is the index a person scans; today its rows 
 | **FR-005** | (Phase 2) Flow row text uses `plainText` | Planned |
 | **FR-006** | Screen readers hear the same plain title (no "asterisk asterisk") | Planned |
 | **FR-007** | SPL-6897 (owner HUM-10, t1 f49c3367, msgs a9ac7e4e + 6f0de2a9): the selected card of a list whose cards alternate two shades is unmistakable and raised. Its fill is `--color-card-selected` (the theme accent mixed into the surface: at least 1.4:1 from both zebra shades, 1.25:1 from hover and 1.3:1 from the keyboard-focus fill `--color-selected`, text at least 4.5:1, per theme in `variables.css`) and it alone carries `--elev-card-selected`, a two-layer drop shadow with no ring and no inset bar. Focus keeps its ring and `--color-selected`, so a focused card never reads as the selected one while cycling with ArrowDown; hover keeps `--color-surface-hover` | Built |
+| **FR-008** | SPL-9574 (owner HUM-10, t1 2f8a4596, msg 23beaf9a): an open topic's title (pane headers, archived mark, a DM's topic line, the Move and Forward pickers, the PDF export) and a link preview card are plain text too. The markdown is removed first and the cut comes after; a mark left open at the start of a line, or a link cut before its `)`, is not shown; `2 ** 3` stays | Built |
 
 ## 6. Acceptance scenarios
 
@@ -70,6 +71,7 @@ Owner go: ea6330ff. The Topics list is the index a person scans; today its rows 
 | **AC5** | e2e (Phase 2): a Flow entry with `**bold**` shows `bold` | FR-005 |
 | **AC6** | existing tests asserting `list_title` (`topic-page-header`, `born-topics`, `sidebar-tabs`, `merge-topic`, `id-links`, `parent-level`, `move`) are updated only where they assert a Topics list row; the rest stay green unchanged | scope (Q2) |
 | **AC7** | unit (`theme-contrast`): the fill steps for all 7 themes, including the step from the focus fill; e2e (`selected-card-raised`, mock): dark, light and light-violet at 1440 and 390 px, the selected card's painted fill is at least 1.3:1 from both zebra shades and only it carries the elevation, after a click on the next card and after ArrowDown + Enter; between ArrowDown and Enter the focused (not selected) card's painted fill is at least 1.3:1 from the selected card's | FR-007 |
+| **AC8** | unit (`view-api`, `link-preview`, `move`, `forward-picker`), Go (`internal/plaintext`, `topicpdf`, `TestViewPreviewsPlainText`), e2e (`link-preview`, 1440 and 390 px): a bold opening of more than 100 characters and a link across the cut show neither `**` nor `](` in the header and the card | FR-008 |
 
 ## 7. Overlaps
 
@@ -100,5 +102,6 @@ Changing "3 >>" (owner SPL-982, see Q4). Page headers and pickers that use `topi
 | v0.1 | First spec from the consensus (L6): plain row titles, no `Topic:` prefix, dated row times, one builder, Flow rows; L7 returned to the owner (SPL-982) | c-245 |
 | v0.2 | FR-007 / AC7: the selected card is unmistakable against the alternate row shade and raised (SPL-6897, owner t1 f49c3367) | c-083 |
 | v0.3 | FR-007 / AC7: the selected fill also steps at least 1.3:1 from the keyboard-focus fill (R7 W1 of SPL-6897) | c-083 |
+| v0.4 | FR-008 / AC8: titles and link cards lose their markdown before the cut (SPL-9574, owner t1 2f8a4596) | c-946 |
 
 <!-- version: 0.2.0 · updated: 2026-11-30 · last-edit: 2026-11-30T16:30:00Z -->

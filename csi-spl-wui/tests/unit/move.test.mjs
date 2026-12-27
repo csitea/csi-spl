@@ -323,6 +323,8 @@ describe('notes, errors, redirect, picker rows', () => {
     assert.deepEqual(rows.map((r) => r.task_id), ['b', 'a'])
     assert.deepEqual(moveTopicChoices(topics, { channels, exclude: ['t1'], query: 'deploy' }).map((r) => r.task_id), ['a'])
     assert.deepEqual(moveTopicChoices(topics, { channels, query: '#alerts' }).map((r) => r.task_id), ['b'])
+    /* SPL-9574: no markdown in a picker row, of a held card or of the hub's cut subject */
+    assert.equal(moveTopicChoices([{ task_id: 'm', channel: 'ops', subject: '**Deploy [notes](https://example.com/n' }], { channels })[0].title, 'Deploy notes')
   })
 })
 

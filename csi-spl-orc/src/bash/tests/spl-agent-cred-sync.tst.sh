@@ -54,6 +54,11 @@
 #      run; a missing tag, a worktree, or a missing run -> exit 2; a failed
 #      sync or a missing timeout command -> exit 1 and the stub is not handed
 #      a login file. The stub is the action, so grok is never started.
+#  18. (SPL-9559) a claude target whose box.env says SPOOL_LOGIN_RENEW=0: the
+#      copy lands without the renewal token, is not FAILED and nothing is put
+#      back; slot 2 too; again: not newer, nothing copied; =1 or no key: the
+#      same bytes; a file that is no JSON: FAILED, the old one stays; agy is
+#      never touched; a source that serves the read ops alone is enough
 #   CONTROL (red): cases 1, 2, 3, 4, 5, 10, 11, 13, 14 and 16 each FAIL on a copy of the action with
 #   that guard taken out
 #------------------------------------------------------------------------------
@@ -79,7 +84,8 @@ reset() { local h b; rm -rf "$HH" "$PH" "$PLOG"; : > "$PLOG"
     printf '#!/bin/bash\necho "${PROBE_AT:-box-a}|${CLAUDE_CONFIG_DIR:-}|$*" >> %q\necho "${FAKE_PROOF_OUT:-ok}"\n' "$PLOG" > "$h/.local/bin/$b"; chmod +x "$h/.local/bin/$b"
   done; done; }
 P1='-p Reply with the single word ok.' 
-PCMD="f() { PROBE_AT=box-b LOGIN_AGENT_USER=$ME LOGIN_AGENT_HOME=$PH LOGIN_SUDO= bash $CRED \"\${@:2}\"; }; f"
+PENV="$T/peer-box.env"; : > "$PENV"
+PCMD="f() { echo \"\$2\" >> $T/peer-ops; LOGIN_BOX_ENV=$PENV PROBE_AT=box-b LOGIN_AGENT_USER=$ME LOGIN_AGENT_HOME=$PH LOGIN_SUDO= bash $CRED \"\${@:2}\"; }; f"
 # runner: PROJ (the orc tree) VAR=value...
 runner() { local p="$1"; shift; PROJ_ROOT="$p" SNIPPET='do_spl_agent_cred_sync' in_orc SPOOL_AGENT_USER="$ME" SPOOL_ROOT="$T/spool" \
   SPOOL_BOX_ENV="$T/spool/box.env" SPOOL_BOX_TAG=box-a CRED_PEERS=box-b=peer-dest CRED_PEER_CMD="$PCMD" CRED_AGENT_HOME="$HH" CRED_SUDO= \
@@ -229,6 +235,51 @@ c16_older() { local r="$1" out rc out2
   [[ $rc == 0 && "$out" == *"the source is not newer"*"nothing copied"* && "$out2" == *"up to date"* ]] && grep -q 2029 "$PH/.grok/auth.json" &&
     ! ls "$PH/.grok/auth.json".bak-cred-* >/dev/null 2>&1 && [[ ! -s "$PLOG" ]] || { echo "  rc=$rc out=$out / $out2"; return 1; }
 }
+hasrt() { jq -e '.claudeAiOauth | has("refreshToken") or has("refreshTokenExpiresAt")' "$1" >/dev/null; }
+c18_fix() { reset; mkclaude "$HH" .claude 1893456000000 uuid-a .claude.json; mkclaude "$PH" .claude 1861920000000 uuid-a .claude.json; echo "$1" > "$PENV"
+  jq -c '.claudeAiOauth += {accessToken: "at-new", refreshTokenExpiresAt: 1999999999999}' "$HH/.claude/.credentials.json" > "$T/c18" && cp "$T/c18" "$HH/.claude/.credentials.json"; }
+c18_strip() { local r="$1" out rc out2 rc2 n
+  c18_fix SPOOL_LOGIN_RENEW=0
+  out="$($r CRED_VENDOR=claude CRED_SRC_BOX=box-a CRED_DST_BOX=box-b DRY_RUN=0)"; rc=$?; ALL+="$out"
+  out2="$($r CRED_VENDOR=claude CRED_SRC_BOX=box-a CRED_DST_BOX=box-b DRY_RUN=0)"; rc2=$?; ALL+="$out2"; : > "$PENV"
+  n="$(find "$PH/.claude" -name '.credentials.json.bak-cred-*' | wc -l)"
+  [[ $rc == 0 && "$out" == *"copied "*"the claude -p proof is ok"* && "$out" != *FAILED* && $rc2 == 0 && "$out2" == *"nothing copied"* && "$n" == 1 ]] &&
+    ! hasrt "$PH/.claude/.credentials.json" && [[ "$(jq -r '.claudeAiOauth.accessToken' "$PH/.claude/.credentials.json")" == at-new ]] &&
+    [[ "$(stat -c %a "$PH/.claude/.credentials.json")" == 600 ]] && cmp -s "$T/c18" "$HH/.claude/.credentials.json" || { echo "  rc=$rc/$rc2 baks=$n out=$out / $out2"; return 1; }
+}
+c18_slot2() { local r="$1" out rc
+  c18_fix SPOOL_LOGIN_RENEW=0
+  out="$($r CRED_VENDOR=claude CRED_SLOT=2 CRED_SRC_BOX=box-a CRED_DST_BOX=box-b DRY_RUN=0)"; rc=$?; ALL+="$out"; : > "$PENV"
+  [[ $rc == 0 && "$out" != *FAILED* ]] && ! hasrt "$PH/.claude-2/.credentials.json" && grep -q at-new "$PH/.claude-2/.credentials.json" || { echo "  rc=$rc out=$out"; return 1; }
+}
+c18_keep() { local r="$1" out rc v
+  for v in '' SPOOL_LOGIN_RENEW=1; do
+    c18_fix "$v"; out="$($r CRED_VENDOR=claude CRED_SRC_BOX=box-a CRED_DST_BOX=box-b DRY_RUN=0)"; rc=$?; ALL+="$out"; : > "$PENV"
+    [[ $rc == 0 ]] && cmp -s "$T/c18" "$PH/.claude/.credentials.json" && hasrt "$PH/.claude/.credentials.json" || { echo "  '$v' rc=$rc out=$out"; return 1; }
+  done
+}
+c18_agy() { local r="$1" out rc
+  reset; mkagy "$HH" 2030-01-01T00:00:00Z; mkagy "$PH" 2029-01-01T00:00:00Z; echo SPOOL_LOGIN_RENEW=0 > "$PENV"
+  out="$($r CRED_VENDOR=agy CRED_SRC_BOX=box-a CRED_DST_BOX=box-b DRY_RUN=0)"; rc=$?; ALL+="$out"; : > "$PENV"
+  [[ $rc == 0 ]] && cmp -s "$HH/$AT" "$PH/$AT" && cmp -s "$HH/$AS" "$PH/$AS" || { echo "  rc=$rc out=$out"; return 1; }
+}
+# the helper's fput alone: a claude login by its name, or by its content
+c18_fput() { local out rc; c18_fix SPOOL_LOGIN_RENEW=0; cp -p "$PH/.claude/.credentials.json" "$T/c18old"
+  fp() { LOGIN_BOX_ENV="$PENV" LOGIN_AGENT_USER="$ME" LOGIN_AGENT_HOME="$PH" LOGIN_SUDO='' bash "$CRED" fput "$1" 20260101T000000Z 2>&1; }
+  out="$(head -c 40 "$T/c18" | fp .claude/.credentials.json)"; rc=$?
+  [[ $rc == 1 && "$out" == *"cannot be stripped"* ]] && cmp -s "$T/c18old" "$PH/.claude/.credentials.json" && [[ -z "$(find "$PH/.claude" -name '.cred-in*' -o -name '*.bak-cred-*')" ]] || { echo "  cut input rc=$rc out=$out"; return 1; }
+  fp other/login.json < "$T/c18" >/dev/null && ! hasrt "$PH/other/login.json" || { echo "  by content"; return 1; }
+  : > "$PENV"
+}
+# the source is the peer and serves the read ops alone (laptop-login-serve.sh);
+# the target is here, its box.env the one SPOOL_BOX_ENV names
+c18_readonly() { local r="$1" out rc
+  c18_fix SPOOL_LOGIN_RENEW=0; cp "$PENV" "$T/named-box.env"; : > "$PENV"; : > "$T/peer-ops"
+  cp "$T/c18" "$PH/.claude/.credentials.json"; mkclaude "$HH" .claude 1861920000000 uuid-a .claude.json
+  out="$($r CRED_VENDOR=claude CRED_SRC_BOX=box-b CRED_DST_BOX=box-a DRY_RUN=0 SPOOL_BOX_ENV="$T/named-box.env")"; rc=$?; ALL+="$out"
+  [[ $rc == 0 ]] && ! hasrt "$HH/.claude/.credentials.json" && cmp -s "$T/c18" "$PH/.claude/.credentials.json" &&
+    ! grep -qvxE 'fstat|fget|facct|facctget|facctmail' "$T/peer-ops" || { echo "  rc=$rc out=$out ops=$(sort -u "$T/peer-ops" | tr '\n' ' ')"; return 1; }
+}
 c5_quiet() { local all="$1"
   [[ -n "$all" && "$all" != *"$SECRET"* && "$all" != *"$T"* && "$all" != *uuid-* && "$all" != *antigravity* && "$all" != *credentials* &&
      "$all" != *auth.x.ai* && "$all" != *auth.json* ]] ||
@@ -356,6 +407,13 @@ out="$(env -u SPOOL_BOX_TAG -u SPOOL_LOGIN_PEERS SPOOL_BOX_ENV="$T/no-such-box.e
 : > "$GCLOG"
 out="$(GROK_SYNC_TIMEOUT_CMD="$T/no-such-timeout" gcronrun SPOOL_BOX_TAG=box-a 'SPOOL_LOGIN_PEERS=box-b=peer-b')"; rc=$?
 [[ $rc == 1 && ! -s "$GCLOG" ]] && pass "17. the cron, timeout command missing: exit 1, the stub is not run" || fail "17j. rc=$rc out=$out calls=$(cat "$GCLOG")"
+
+chk c18_strip run && pass "18. claude main to a target that does not renew: no renewal token there, not FAILED, nothing put back, no second copy" || fail "18a. $(cat "$T/msg")"
+chk c18_slot2 run && pass "18. claude slot 2 to such a target: no renewal token there" || fail "18b. $(cat "$T/msg")"
+chk c18_keep run && pass "18. a target with no key or =1: the same bytes, both keys" || fail "18c. $(cat "$T/msg")"
+chk c18_agy run && pass "18. agy to such a target: its files as they are" || fail "18d. $(cat "$T/msg")"
+chk c18_fput run && pass "18. fput there: a cut login writes nothing, exit 1; a claude login under another name is stripped" || fail "18e. $(cat "$T/msg")"
+chk c18_readonly run && pass "18. such a target here, a source that serves the read ops alone: stripped, not FAILED" || fail "18f. $(cat "$T/msg")"
 
 chk c5_quiet "$ALL" && pass "5. every output: sha prefixes and labels only, no token, path or account id" || fail "5. $(cat "$T/msg")"
 

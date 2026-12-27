@@ -170,7 +170,7 @@ _cs_user() {
 _cs_at() {
   local at="$1" helper="$PROJ_PATH/src/bash/scripts/agent-login-cred.sh" e=() a; shift
   if [[ "$at" == here ]]; then
-    e=(LOGIN_AGENT_USER="$CS_USER")
+    e=(LOGIN_AGENT_USER="$CS_USER" LOGIN_BOX_ENV="${LOGIN_BOX_ENV:-$(_l2_box_env)}")
     [[ -n "${CRED_AGENT_HOME:-}" ]] && e+=(LOGIN_AGENT_HOME="$CRED_AGENT_HOME")
     [[ -n "${CRED_SUDO+x}" ]] && e+=(LOGIN_SUDO="$CRED_SUDO")
     env "${e[@]}" bash "$helper" "$@"; return
@@ -279,6 +279,26 @@ _cs_swap_info() {
   _cs_say "INFO the source token expires earlier ($(_l2_utc $((CS_SEXP * 1000))), the target $(_l2_utc $((CS_DEXP * 1000)))): replaced anyway, the owner asked for the account, not the newer token"
 }
 
+# _cs_ident here|<dest> FILE: the renewal-blind id of the claude login FILE
+# there (the filter of agent-login-cred.sh ident), hashed here from its fget: a
+# source may serve the read ops alone (laptop-login-serve.sh). Exit 1 = no id.
+_cs_ident() {
+  local j
+  j="$(_cs_at "$1" fget "$2" 2>/dev/null | jq -S -c 'select(.claudeAiOauth | type == "object") | del(.claudeAiOauth.refreshToken, .claudeAiOauth.refreshTokenExpiresAt)' 2>/dev/null)"
+  [[ -n "$j" ]] || return 1
+  printf '%s' "$j" | sha256sum | cut -c1-12
+}
+
+# _cs_landed I GOT: 0 when the write of file I, which answered GOT, holds the
+# source's file: the same sha, or for a claude login the same id (SPL-9559: a
+# target with SPOOL_LOGIN_RENEW=0 drops the renewal token).
+_cs_landed() {
+  local s d
+  [[ "$2" == "${CS_SSHA[$1]}" ]] && return 0
+  [[ "$2" =~ ^[0-9a-f]{12}$ && "${CS_SFILES[$1]}" == */.credentials.json ]] || return 1
+  s="$(_cs_ident "$CS_SRC" "${CS_SFILES[$1]}")" && d="$(_cs_ident "$CS_DST" "${CS_FILES[$1]}")" && [[ "$s" == "$d" ]]
+}
+
 # Guard 3 and 4: every file over, then the proof on the target; not ok = restore.
 _cs_copy() {
   local what="$1" ts i got pv f
@@ -286,7 +306,7 @@ _cs_copy() {
   for i in "${!CS_FILES[@]}"; do
     [[ "${CS_SSHA[$i]}" == "${CS_DSHA[$i]}" && "$CS_RESAME" != 1 ]] && continue
     got="$(_cs_at "$CS_SRC" fget "${CS_SFILES[$i]}" 2>/dev/null | _cs_at "$CS_DST" fput "${CS_FILES[$i]}" "$ts" 2>/dev/null | tail -n 1)"
-    [[ "$got" == "${CS_SSHA[$i]}" ]] || { _cs_say "FAILED the copy of file $((i + 1)) ($what): $(_cs_restore "$ts" "$i")"; return 1; }
+    _cs_landed "$i" "$got" || { _cs_say "FAILED the copy of file $((i + 1)) ($what): $(_cs_restore "$ts" "$i")"; return 1; }
   done
   if [[ -n "$CS_ACCT" ]]; then
     got="$(_cs_at "$CS_SRC" facctget "$CS_SACCT" 2>/dev/null | _cs_at "$CS_DST" facctput "$CS_ACCT" "$ts" 2>/dev/null | tail -n 1)"

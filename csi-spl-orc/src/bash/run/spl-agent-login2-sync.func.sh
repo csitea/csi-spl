@@ -203,12 +203,21 @@ _l2_at() {
   local where="$1" op="$2" slot="$3" script
   if [[ "$where" == here ]]; then
     local helper="${LOGIN2_CRED_CMD:-$PROJ_PATH/src/bash/scripts/agent-login-cred.sh}"
-    LOGIN_AGENT_USER="$L2_USER" LOGIN_AGENT_HOME="$L2_HOME" LOGIN_CRED_DIR2="$L2_DIR2" bash "$helper" "$op" "$slot"
+    LOGIN_BOX_ENV="${LOGIN_BOX_ENV:-$(_l2_box_env)}" LOGIN_AGENT_USER="$L2_USER" LOGIN_AGENT_HOME="$L2_HOME" LOGIN_CRED_DIR2="$L2_DIR2" bash "$helper" "$op" "$slot"
     return
   fi
   if [[ -n "${LOGIN2_PEER_CMD:-}" ]]; then bash -c "$LOGIN2_PEER_CMD \"\$1\" \"\$2\" \"\$3\"" _ "$L2_DEST" "$op" "$slot"; return; fi
   script="$(cat "$PROJ_PATH/src/bash/scripts/agent-login-cred.sh")" || return 1
   ssh -o BatchMode=yes -o ConnectTimeout="${LOGIN_SSH_TIMEOUT:-30}" "$L2_DEST" "bash -c $(printf '%q' "$script") _ $op $slot"
+}
+
+# _l2_same AT SLOT AT2 SLOT2: 0 when both hold one login by its renewal-blind id
+# (SPL-9559: a box with SPOOL_LOGIN_RENEW=0 keeps no renewal token, so its
+# file sha is another one). An id that cannot be read = 1.
+_l2_same() {
+  local a b
+  a="$(_l2_at "$1" ident "$2" 2>/dev/null)"; b="$(_l2_at "$3" ident "$4" 2>/dev/null)"
+  [[ "$a" =~ ^[0-9a-f]{12}\ [0-9]+$ && "$a" == "$b" ]]
 }
 
 # One direction NAME: the lender L's main login (slot 1) -> the borrower B's
@@ -223,7 +232,7 @@ _l2_dir() {
   [[ "$bexp" =~ ^[0-9]+$ ]] || bexp=0
   if [[ "$blab" != "$llab" ]]; then
     _l2_put "$name" "$l" 1 "$b" 2 "$lsha" "replaced the stale account ${blab:-none} with $llab" acct
-  elif [[ "$lsha" == "$bsha" ]]; then echo "login2-sync[$name]: up to date ($llab, $lsha)"
+  elif [[ "$lsha" == "$bsha" ]] || { (( lexp == bexp )) && _l2_same "$l" 1 "$b" 2; }; then echo "login2-sync[$name]: up to date ($llab, $lsha)"
   elif (( lexp > bexp )); then _l2_put "$name" "$l" 1 "$b" 2 "$lsha" "copied $llab $lsha, expires $(_l2_utc "$lexp")"
   elif (( bexp > lexp )); then _l2_back "$name" "$l" "$b" "$llab" "$bsha" "$bexp"
   else echo "login2-sync[$name]: WARN $llab differs ($lsha, $bsha) with the same expiry: not copied"; fi
@@ -239,12 +248,13 @@ _l2_back() {
 }
 
 # Copy the credential FROM/FSLOT -> TO/TSLOT (and with "acct" the two
-# .claude.json fields); the put must print SHA. Dry run: the PLAN line.
+# .claude.json fields); the put must print SHA, or leave the same login there
+# by its id. Dry run: the PLAN line.
 _l2_put() {
   local name="$1" from="$2" fs="$3" to="$4" ts="$5" sha="$6" what="$7" acct="${8:-}" got
   [[ "$L2_DRY" == 1 ]] && { echo "login2-sync[$name]: PLAN $what (DRY_RUN)"; return 0; }
   got="$(_l2_at "$from" get "$fs" 2>/dev/null | _l2_at "$to" put "$ts" 2>/dev/null | tail -n 1)"
-  [[ "$got" == "$sha" ]] || { echo "login2-sync[$name]: FAILED the copy ($what)"; L2_RC=1; return 1; }
+  [[ "$got" == "$sha" ]] || { [[ "$got" =~ ^[0-9a-f]{12}$ ]] && _l2_same "$from" "$fs" "$to" "$ts"; } || { echo "login2-sync[$name]: FAILED the copy ($what)"; L2_RC=1; return 1; }
   if [[ -n "$acct" ]]; then
     got="$(_l2_at "$from" acctget "$fs" 2>/dev/null | _l2_at "$to" acctput "$ts" 2>/dev/null | tail -n 1)"
     [[ "$got" =~ ^acct- ]] || { echo "login2-sync[$name]: FAILED the account fields ($what)"; L2_RC=1; return 1; }

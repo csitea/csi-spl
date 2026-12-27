@@ -136,6 +136,17 @@ grep -q 1800000000000 "$H2/.credentials.json" && [[ "$(lab_of "$H2/.claude.json"
 out="$( exec 9>>"$T/lcstate/tick.lock"; flock 9; prun LOGIN2_SYNC_SRC=peer:sat DRY_RUN=0 )"; ALL+="$out"
 [[ "$out" == *"the login check tick holds"*"skipped"* && "$out" != *"[sat -> here]"* ]] && pass "L1. a held login check tick lock: the cron's peer sync skips" || fail "L1. lock: $out"
 
+# L5 (SPL-9559): the borrower's box.env says SPOOL_LOGIN_RENEW=0
+hasrt() { jq -e '.claudeAiOauth | has("refreshToken") or has("refreshTokenExpiresAt")' "$1" >/dev/null; }
+echo SPOOL_LOGIN_RENEW=0 > "$T/l/here.env"; : > "$T/l/peer.env"
+mkcred "$PH/.claude" 1956528000000; cp -p "$PH/.claude/.credentials.json" "$T/l5"
+P5="f() { LOGIN_BOX_ENV=$T/l/peer.env LOGIN_AGENT_USER=$(id -un) LOGIN_AGENT_HOME=$PH bash $CRED \"\$2\" \"\$3\"; }; f"
+out="$(prun LOGIN2_SYNC_SRC=peer:sat SPOOL_BOX_ENV="$T/l/here.env" LOGIN2_PEER_CMD="$P5" DRY_RUN=0)"; rc=$?; ALL+="$out"
+[[ $rc == 0 && "$out" == *"[sat -> here]: copied $(lab uuid-swapped)"* && "$out" != *FAILED* ]] && ! hasrt "$H2/.credentials.json" && grep -q 1956528000000 "$H2/.credentials.json" &&
+  cmp -s "$T/l5" "$PH/.claude/.credentials.json" && pass "L5. a borrower that does not renew: no renewal token in its second folder, not FAILED, the lender keeps it" || fail "L5. rc=$rc $out"
+out="$(prun LOGIN2_SYNC_SRC=peer:sat SPOOL_BOX_ENV="$T/l/here.env" LOGIN2_PEER_CMD="$P5" DRY_RUN=0)"; ALL+="$out"
+[[ "$(grep -c 'up to date' <<<"$out")" == 2 && "$out" != *WARN* ]] && pass "L5. the next run: up to date, no warning" || fail "L5. next run: $out"
+
 [[ "$ALL" != *"$SECRET"* && "$ALL" != *uuid-* ]] && pass "L4. no credential content and no account id in any output" || fail "L4. content leaked"
 
 (( fails == 0 )) && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

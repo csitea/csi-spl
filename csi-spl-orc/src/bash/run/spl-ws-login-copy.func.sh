@@ -171,6 +171,16 @@ _wlc_at() {
     "$(printf '%q ' env "${e[@]}")bash -c $(printf '%q' "$(cat "$helper")") _$a"
 }
 
+# _wlc_same <dest>: 0 when this box and <dest> hold one claude login by its
+# renewal-blind id (SPL-9559: the fleet's login on a peer with
+# SPOOL_LOGIN_RENEW=0 loses its renewal token, so its sha is another one).
+_wlc_same() {
+  local a b
+  [[ "$kind" == claude ]] || return 1
+  a="$(_wlc_at here "${envh[@]}" -- ident 2>/dev/null </dev/null)"; b="$(_wlc_at "$1" "${envp[@]}" -- ident 2>/dev/null </dev/null)"
+  [[ "$a" =~ ^[0-9a-f]{12}\ [0-9]+$ && "$a" == "$b" ]]
+}
+
 # _wlc_copy <dest> <sha12> [agy file...]: the login to one peer, then its
 # probe there. 0 = copied and ok there; 2 = ssh did not reach it; 1 = failed.
 _wlc_copy() {
@@ -178,7 +188,7 @@ _wlc_copy() {
   _wlc_at "$dest" "${envp[@]}" -- stat >/dev/null 2>&1 </dev/null; rc=$?
   (( rc != 255 )) || { do_log "WARN ssh does not reach $dest: unreached (a per-box sign-in serves it)"; return 2; }
   got="$(_wlc_at here "${envh[@]}" -- get 2>/dev/null </dev/null | _wlc_at "$dest" "${envp[@]}" -- put 2>/dev/null | tail -n 1)"
-  [[ "$got" == "$sha" ]] || { do_log "WARN the copy to $dest failed (${got:-no answer})"; return 1; }
+  [[ "$got" == "$sha" ]] || { [[ "$got" =~ ^[0-9a-f]{12}$ ]] && _wlc_same "$dest"; } || { do_log "WARN the copy to $dest failed (${got:-no answer})"; return 1; }
   if [[ "$kind" == claude ]]; then
     got="$(_wlc_at here "${envh[@]}" -- acctget 2>/dev/null </dev/null | _wlc_at "$dest" "${envp[@]}" -- acctput 2>/dev/null | tail -n 1)"
     [[ "$got" =~ ^acct- ]] || { do_log "WARN the account fields did not reach $dest"; return 1; }

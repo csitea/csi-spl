@@ -25,6 +25,8 @@
 #      -> wrong_user
 #   7. (n=1) the peer's probe fails -> failed=b, state=failed copy_failed
 #   8. (n=1) agy: its token and its other cnf file reach the peer
+#  19. (n=2) SPL-9559, a peer with SPOOL_LOGIN_RENEW=0: the fleet's login lands
+#      without its renewal token and is copied, a customer's own keeps it
 #   9. (n=1) through the relay: SIGNIN_RELAY_OP=copy runs it (seam 3)
 #  10. (n=3) the helper alone: an operator box serves the fleet workspace as
 #      its agent user (slot 1) and refuses another workspace; slot 2 with
@@ -312,6 +314,19 @@ out="$(SPOOL_TEST=0 SPOOL_ROOT="$T/a" LOGIN_TENANT=w1 LOGIN_WS_BASE="$T/a/ws" LO
 if (( rc == 1 )) && [[ "$out" == *"refused (bad_user)"* ]]; then pass "18 N4 LOGIN_WS_USER is ignored outside SPOOL_TEST=1 (the owner must be the workspace's own user)"
 else fail "18 N4 helper: rc=$rc $out"; fi
 
+# ---- 19. SPL-9559: a peer whose box.env says SPOOL_LOGIN_RENEW=0 ------------------
+hasrt() { jq -e '.claudeAiOauth | has("refreshToken")' "$1" >/dev/null; }
+OP=(TENANT_ID=opws SPL_WS_BASE="$T/none" SPOOL_ROOT="$T/desk" SPOOL_BOX_ENV="$T/fleet/box.env" LOGIN_AGENT_HOME="$T/o1/home" SIGNIN_RELAY_PEERS=p)
+rm -rf "$T/p/home/.claude"; mkdir -p "$T/p/home/.claude"; echo SPOOL_LOGIN_RENEW=0 >>"$T/p/box.env"; PC="$T/p/home/.claude/.credentials.json"
+SNIP="unset WS_LOGIN_PEERS; do_spl_ws_login_copy" wlc DRY_RUN=0 "${OP[@]}"; rc=$?
+if (( rc == 0 )) && [[ "$(report)" == "SIGNIN_RELAY state=copied peers=p account=acct-"* ]] && [[ -s "$PC" ]] && ! hasrt "$PC" && hasrt "$T/o1/home/.claude/.credentials.json"; then
+  pass "19 the fleet's login on a peer that does not renew: no renewal token there, copied, the source keeps it"
+else fail "19 fleet: rc=$rc $(cat "$T/o")"; fi
+fresh; echo SPOOL_LOGIN_RENEW=0 >>"$T/b/box.env"
+wlc DRY_RUN=0 SIGNIN_RELAY_PEERS=b WS_LOGIN_PEERS="b=b"; rc=$?
+if (( rc == 0 )) && hasrt "$BC" && [[ "$(sha "$BC")" == "$(sha "$T/a/rt/spool-claude/.credentials.json")" ]]; then
+  pass "19 a customer workspace's own login keeps it: no other box renews that login"
+else fail "19 customer: rc=$rc $(cat "$T/o")"; fi
 
 # ---- 11. nothing secret in any output ---------------------------------------------
 full="$(sha256sum "$BC" | cut -d' ' -f1)"

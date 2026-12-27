@@ -491,8 +491,9 @@ expiry, although the new file had landed at 01:00:09Z (n=1).
   have used the renewal token is the only one for its credential
   (`<state>/renew`): when it fails it warns, and the vendor's own refresh
   decides. One that did not use it is repeated each minute (9.4).
-- **Peers keep the refresh token.** A stripped copy is never re-read in
-  time (9.1, the third box).
+- **Peers keep the refresh token**, unless their box.env says
+  `SPOOL_LOGIN_RENEW=0` (9.4). A stripped copy was not re-read in time in 9.1
+  (the third box); the early renewal above is what gives it the time.
 - **Grok has a cnf slot (landed by SPL-8037).** `env.box.agent_cred_sync.grok.main`
   names `.grok/auth.json`, its expiry (the latest `expires_at`) and the
   `grok -p` proof, so `do_spl_agent_cred_sync` can copy a newer grok login
@@ -591,8 +592,13 @@ login's expiry back, which sends every live claude to refresh at once.
 
 **What it does not cover.** The lock is per box. A peer that still holds the
 renewal token (9.2) and gets a 401 before the push lands is a second refresher
-that this lock does not stop. A box with `SPOOL_LOGIN_RENEW=0` holds no
-renewal token once the Auth Replicator has stripped it. The lock is the CLI's
+that this lock does not stop. A box with `SPOOL_LOGIN_RENEW=0` is not one: it
+drops the renewal token at every write of the login (SPL-9559,
+[auth-replicator.md](auth-replicator.md) section 2.6), so also when the
+refresher pushes. Before, a push or a `do_spl_agent_cred_sync` left the token
+there until the replicator's next run (2026-12-25, n=1: 20 min on one box,
+over 27 min on another). A person who signs in by hand on such a box still
+leaves one there until that run. The lock is the CLI's
 internal one: a new CLI version may change it, then the race is back. A KILL
 of the job group in the middle of a renewal ends `renew` itself (the reclaim of
 `cron-no-stack.sh` sends one 10 s after its TERM, to a job past its cap): the

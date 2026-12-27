@@ -244,8 +244,34 @@ install over a stripped login is `changed=no`, and `fetched.sha` is the
 stripped file's sha: the publish never sends the stripped copy back to the
 hub. Set the key on every replica, never on the box that renews. Test:
 `spl-auth-replica.tst.sh` cases 11m to 11p.
-Without `CRED_ALWAYS` (an ssh sync by hand, the agy cron) the sync is
-unchanged.
+
+**The strip is on every write (SPL-9559).** The replicator was only one of
+the ways a login reaches a box. The login check's push and
+`do_spl_agent_cred_sync` wrote the whole file, so the token was back on a
+non-renewing box until the replicator's next run. Now the box that is written
+decides, in `agent-login-cred.sh`, whoever writes:
+
+- `put` and `fput` of a claude login read `SPOOL_LOGIN_RENEW` from that box's
+  own box.env (the script runs there as text over ssh, so it reads neither the
+  cnf nor a checkout). `0` = both keys are dropped in the temp file, before the
+  `mv`. No key or `1` = written as it came. Any other value, a box.env that
+  exists and cannot be read, or a failed strip = nothing written, exit 1.
+- `put` still refuses an input with no renewal token: that check runs before
+  the strip.
+- The sha the write answers is then not the source's. The callers
+  (`do_spl_agent_login_check`, `do_spl_agent_cred_sync`,
+  `do_spl_agent_login2_sync`, `do_spl_ws_login_copy`) then compare the
+  renewal-blind id of the two boxes; the login check and the login2 sync do so
+  too for two files with the same expiry, so one login in its two forms is "in
+  sync", with no "credentials differ" warning.
+- Not stripped: `renew` (the refresher's own write), and a customer
+  workspace's own login on its claimed box: no other box renews that one.
+
+Tests: `spl-agent-login-check.tst.sh` case 29, `spl-agent-cred-sync.tst.sh`
+case 18, `spl-agent-login2-sync.tst.sh` L5, `ws-login-copy.tst.sh` case 19.
+
+Without `CRED_ALWAYS` (an ssh sync by hand, the agy cron) the sync's own
+guards are unchanged.
 
 ### 2.7 The seats resume after an install (SPL-8156)
 

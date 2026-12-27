@@ -19,6 +19,9 @@
 #                               kept as <file>.bak-login-<UTC> (the newest
 #                               LOGIN_BAK_KEEP, default 5), written to a temp
 #                               file in the same dir, then mv; prints "<sha12>"
+#                               of the file written. A claude login on a box
+#                               whose box.env says SPOOL_LOGIN_RENEW=0 loses its
+#                               renewal token before the mv (SPL-9559, below)
 #   agent-login-cred.sh renew   slot 1 claude only: renewed now in a throwaway
 #                               copy (expiresAt set to now, the probe there)
 #                               under the CLI's own refresh lock, written as put
@@ -66,6 +69,7 @@
 #   agent-login-cred.sh fget     FILE       the file on stdout (only into a pipe)
 #   agent-login-cred.sh fput     FILE TS    stdin -> FILE as put does (temp + mv,
 #                                600, the old one kept as FILE.bak-cred-TS); "<sha12>"
+#                                (a claude login is stripped as put does)
 #   agent-login-cred.sh facct    FILE       the account label of a .claude.json FILE
 #   agent-login-cred.sh facctget FILE       its {oauthAccount, hasCompletedOnboarding}
 #   agent-login-cred.sh facctmail FILE      the sha256 (64 hex) of the account's email,
@@ -78,6 +82,15 @@
 #                                a marker of the login, SPL-7877), else "no"
 #   agent-login-cred.sh fprobe   BIN ENV ARG...  the probe with <home>/.local/bin/BIN
 #                                (else BIN on PATH), ENV "NAME=<dir under home>" or "-"
+# The renewal token (SPL-9559, spec 058 section 9.4): only one box renews the
+# fleet's Claude login. THIS box decides from its own box.env, whoever writes:
+# with SPOOL_LOGIN_RENEW=0, put and fput drop refreshToken and
+# refreshTokenExpiresAt in the temp file, before the mv; no key or 1 = the
+# input as it is; any other value, a box.env that cannot be read or a failed
+# strip = nothing written, exit 1. The sha12 printed is then not the source's:
+# a caller compares ident. Not stripped: renew (the refresher's own write) and
+# a customer workspace's own login (LOGIN_TENANT on its claim), which no other
+# box renews for it.
 # Every probe runs without the caller's agent-session env (SPOOL_*, CLAUDE*,
 # ANTHROPIC_*, TMUX*; SPL-8387): run from an agent's session, the spool hooks
 # answered that agent's inbox in the probe, and an API key proves no login.
@@ -108,7 +121,7 @@
 # usage's 200 line carries that 12-char prefix of the account id, never a
 # token or a token prefix.
 # Settings: SPOOL_ROOT or LOGIN_BOX_ENV (box.env: SPOOL_AGENT_USER,
-# SPOOL_FLEET_TENANT),
+# SPOOL_FLEET_TENANT, SPOOL_LOGIN_RENEW),
 # LOGIN_AGENT_USER, LOGIN_CLAUDE_BIN, LOGIN_KIND, LOGIN_TENANT,
 # LOGIN_WS_BASE, LOGIN_FLEET_WS_BASE, LOGIN_WS_USER_PREFIX, LOGIN_WS_USER,
 # LOGIN_WS_RUNTIME. Test seams: LOGIN_CRED_FILE (the slot 1 file),
@@ -263,7 +276,7 @@ lc_get() {
 }
 
 lc_put() {
-  local check=lc_is_claude_login
+  local check=lc_claude_in
   if [ "$LC_KIND" != claude ]; then check=lc_is_json_login; lc_mkparent "$LC_FILE" || return 1; fi
   lc_mkdir2 || { echo "put: cannot make ${LC_FILE%/*}" >&2; return 1; }
   lc_write "$LC_FILE" "$LC_BAK" "$(date -u +%Y%m%dT%H%M%SZ)" "$check"
@@ -280,9 +293,57 @@ lc_is_claude_login() {
   echo "put: refused: the input is no Claude login" >&2; return 1
 }
 
+# lc_login_renew: 0 or 1, box.env's SPOOL_LOGIN_RENEW (the key and default of
+# cnf env.box.auth_replicator.login_renew; the form spl_box_key reads: export,
+# quotes and a comment allowed, the last line wins). This file runs on a peer
+# as text over ssh, so it reads box.env itself. Exit 1 = it cannot be told.
+lc_login_renew() {
+  local env="${LOGIN_BOX_ENV:-${SPOOL_ROOT:-/var/spool-hub}/box.env}" txt="" v
+  # a test never reads the live box.env by default
+  if [ "${SPOOL_TEST:-}" = 1 ] && [ -z "${LOGIN_BOX_ENV:-}${SPOOL_ROOT:-}" ]; then echo 1; return 0; fi
+  if [ -r "$env" ]; then txt="$(cat "$env")" || return 1
+  elif ! txt="$(sudo -n cat "$env" 2>/dev/null)" && [ -e "$env" ]; then
+    echo "put: refused: box.env cannot be read, so SPOOL_LOGIN_RENEW is unknown" >&2; return 1
+  fi
+  v="$(printf '%s\n' "$txt" | sed -nE 's/^[[:space:]]*(export[[:space:]]+)?SPOOL_LOGIN_RENEW[[:space:]]*=(.*)$/\2/p' | tail -n 1 |
+    sed -E "s/\r\$//; s/[[:space:]]+#.*\$//; s/^[[:space:]]+//; s/[[:space:]]+\$//; s/^\"(.*)\"\$/\1/; s/^'(.*)'\$/\1/")"
+  case "${v:-1}" in
+    0 | 1) echo "${v:-1}" ;;
+    *) echo "put: refused: box.env SPOOL_LOGIN_RENEW must be 0 or 1" >&2; return 1 ;;
+  esac
+}
+
+# lc_strip_renewal TEMP: on a box that does not renew the login, TEMP loses the
+# renewal token (the same jq as the Auth Replicator's _ar_strip_renewal, so one
+# login has the same bytes from either).
+lc_strip_renewal() {
+  local renew
+  [ -z "$LC_WSDIR" ] || return 0
+  renew="$(lc_login_renew)" || return 1
+  [ "$renew" = 0 ] || return 0
+  # shellcheck disable=SC2016  # expanded by the inner shell
+  lc_as bash -c 'umask 077; jq -c "del(.claudeAiOauth.refreshToken, .claudeAiOauth.refreshTokenExpiresAt)" "$1" >"$1.strip" 2>/dev/null &&
+    test -s "$1.strip" && mv -f "$1.strip" "$1"' _ "$1" && return 0
+  lc_as rm -f "$1.strip"
+  echo "put: refused: SPOOL_LOGIN_RENEW=0 and the renewal token cannot be stripped (jq missing or failing): nothing written" >&2; return 1
+}
+
+# put's check of a claude login: the input as it came, then the strip
+lc_claude_in() { lc_is_claude_login "$1" && lc_strip_renewal "$1"; }
+
+# fput's check, for LC_FPUT: a claude login (by its file name, or by its
+# content under another name) is stripped; any other file stays as it is
+lc_fput_in() {
+  case "$LC_FPUT" in
+    */.credentials.json) ;;
+    *) lc_as grep -q '"claudeAiOauth"' "$1" || return 0 ;;
+  esac
+  lc_strip_renewal "$1"
+}
+
 # lc_write FILE BAK TS [CHECK]: stdin -> a temp file next to FILE; CHECK <temp>
-# must pass; mode 600; the old FILE kept as FILE.BAK-TS (the newest
-# LOGIN_BAK_KEEP); then mv. Prints "<sha12>".
+# must pass (it may rewrite <temp>); mode 600; the old FILE kept as
+# FILE.BAK-TS (the newest LOGIN_BAK_KEEP); then mv. Prints "<sha12>".
 lc_write() {
   local file="$1" bak="$2" ts="$3" check="${4:-}" tmp
   tmp="$(lc_as mktemp "${file%/*}/.cred-in.XXXXXX")" || { echo "put: cannot make a temp file" >&2; return 1; }
@@ -602,7 +663,7 @@ lc_usage() {
 case "${1:-}" in
   fstat) lc_fstat "$(lc_rel "${2:-}")" "${3:-}" ;;
   fget)  lc_as cat "$(lc_rel "${2:-}")" ;;
-  fput)  lc_ts "${3:-}"; f="$(lc_rel "${2:-}")"; lc_mkparent "$f" && lc_write "$f" bak-cred "$3" ;;
+  fput)  lc_ts "${3:-}"; f="$(lc_rel "${2:-}")"; LC_FPUT="$f"; lc_mkparent "$f" && lc_write "$f" bak-cred "$3" lc_fput_in ;;
   facct) LC_JSON="$(lc_rel "${2:-}")"; lc_acct ;;
   facctmail) LC_JSON="$(lc_rel "${2:-}")"; lc_acctmail ;;
   facctget) lc_as jq -c '{oauthAccount, hasCompletedOnboarding}' "$(lc_rel "${2:-}")" ;;

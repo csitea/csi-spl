@@ -94,6 +94,13 @@
 #  28. SPL-9360 the kick's real start through the real ./run, on a scratch
 #      tmux server: the probe claude runs in its own window renewal-probe@box1,
 #      never detached, and the window closes when it ends
+#  29. SPL-9559 a peer whose box.env says SPOOL_LOGIN_RENEW=0: the pushed login
+#      lands there without its renewal token (copied=1, failed=0), this box
+#      keeps it; the next tick copies nothing and warns nothing; another login
+#      of the same expiry still warns. Controls: no key, or =1: both keys kept,
+#      the same bytes. put there: an input with no renewal token is refused, a
+#      value that is not 0 or 1 or a box.env that cannot be read writes
+#      nothing; quotes, export, a comment and the last line are read
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -138,7 +145,7 @@ EOF
 cat >"$T/bin/peer" <<EOF
 #!/bin/sh
 echo "peer \$1 \$2" >>"$T/calls"
-LOGIN_CRED_FILE="$T/peer/cred.json" LOGIN_PROBE_CMD="cat '$T/peer/probe'" exec bash "$CRED" "\$2"
+LOGIN_BOX_ENV="$T/peer/box.env" LOGIN_CRED_FILE="$T/peer/cred.json" LOGIN_PROBE_CMD="cat '$T/peer/probe'" exec bash "$CRED" "\$2"
 EOF
 chmod +x "$T/bin/"*
 
@@ -158,7 +165,7 @@ rec() {
 }
 reset() {
   rm -rf "$T/spool" "$T/state" "$T/here" "$T/peer" "$T/calls" "$T/panes/"* "$T/turn/"* "$T/gone/"* "$T/panecmd/"* "${T:?}/wt" "${T:?}/home"
-  mkdir -p "$T/spool/dispatch" "$T/here" "$T/peer"; touch "$T/calls"
+  mkdir -p "$T/spool/dispatch" "$T/here" "$T/peer"; touch "$T/calls" "$T/peer/box.env"
   rec c-701; rec c-702
   echo "c-002@box1 1791742397" >"$T/spool/dispatch/lease"
   echo "LEASE_ORCH=c-001" >"$T/spool/dispatch/lease.conf"
@@ -179,7 +186,7 @@ tick() {
     LOGIN_PEER_CMD="$T/bin/peer" LOGIN_GONE_CMD="$T/bin/gone" LOGIN_PANECMD_CMD="$T/bin/panecmd" LOGIN_AGENT_HOME="$T/home" \
     LOGIN_PROBE_KICK_CMD="echo \"\$1\" >>'$T/kicks'" LOGIN_PROBE_EVERY="${EVERY:-0}" LOGIN_EXPIRY_WARN_MIN="${WARN_MIN:-0}" LOGIN_NOW="${NOW:-}" DRY_RUN="${DRY:-0}" 2>&1
 }
-acts() { grep -vcE '^(probe|peer [^ ]+ (stat|probe))$' "$T/calls"; }
+acts() { grep -vcE '^(probe|peer [^ ]+ (stat|probe|ident))$' "$T/calls"; }
 leaks() { grep -rlE 'rt-[A-Z]+-secret|at-[A-Z]+' "$@" 2>/dev/null | grep -v '/cred.json' | grep -vc 'bak-login'; }
 
 # 1. healthy
@@ -769,6 +776,56 @@ got="$(cat "$T/calls28" 2>/dev/null)"
   && ! tm28 list-windows -a -F '#{window_name}' | grep -q renewal-probe \
   && pass "28. the kick's probe claude runs in the tmux window renewal-probe@box1, which closes when it ends" \
   || fail "28. probe window (${got:-no claude ran}; $(tail -n 5 "$T/st28/post-renewal-probe.out" 2>/dev/null))"
+
+# 29. SPL-9559: the peer does not renew the login
+hasrt() { jq -e '.claudeAiOauth | has("refreshToken") or has("refreshTokenExpiresAt")' "$1" >/dev/null; }
+cred29() { cred "$1" "$2" "$3"; jq -c '.claudeAiOauth.refreshTokenExpiresAt = 9000' "$1" >"$1.n" && cat "$1.n" >"$1"; rm -f "$1.n"; }
+fix29() { reset; cred29 "$T/here/cred.json" GOOD 5000; cred "$T/peer/cred.json" OLD 2000; printf '%s' "$1" >"$T/peer/box.env"; cp -p "$T/here/cred.json" "$T/here29"; }
+fix29 $'SPOOL_LOGIN_RENEW=0\n'
+out="$(tick)"; rc=$?
+[ "$rc" = 0 ] && ! hasrt "$T/peer/cred.json" && [ "$(jq -r '.claudeAiOauth | .accessToken, .expiresAt' "$T/peer/cred.json" | tr '\n' ' ')" = "at-GOOD 5000 " ] \
+  && grep -q 'copied=1 stopped=0 restored=0 failed=0' <<<"$out" && [ "$(stat -c %a "$T/peer/cred.json")" = 600 ] && [ -z "$(find "$T/peer" -name '.cred-in*')" ] \
+  && pass "29. the push to a peer that does not renew: no renewal token there, copied=1 failed=0" || fail "29. push (rc $rc: $out; $(cat "$T/calls"))"
+cmp -s "$T/here29" "$T/here/cred.json" && pass "29. the refresher keeps both keys, the same bytes" || fail "29. the refresher's file changed"
+: >"$T/calls"; out="$(tick)"; rc=$?
+[ "$rc" = 0 ] && ! grep -qE 'peer satellite (get|put)|^send ' "$T/calls" && grep -q 'copied=0 .*failed=0 alerted=0' <<<"$out" && ! grep -q 'differ' <<<"$out" \
+  && pass "29. the next tick: no copy, no warning" || fail "29. next tick (rc $rc: $out; $(cat "$T/calls"))"
+cred "$T/peer/cred.json" OTHER 5000; : >"$T/calls"; out="$(tick)"
+grep -q 'credentials differ .* with the same expiry: not copied' "$T/calls" && ! grep -q 'peer satellite put' "$T/calls" \
+  && pass "29. control: another login of the same expiry still warns" || fail "29. other login ($out; $(cat "$T/calls"))"
+for v in '' $'SPOOL_LOGIN_RENEW=1\n'; do
+  fix29 "$v"; out="$(tick)"
+  cmp -s "$T/here/cred.json" "$T/peer/cred.json" && hasrt "$T/peer/cred.json" && grep -q 'copied=1 .*failed=0' <<<"$out" \
+    && pass "29. control: box.env '${v%$'\n'}': both keys kept" || fail "29. control '$v' ($out)"
+done
+put29() { "$T/bin/peer" satellite put 2>&1; }
+fix29 $'SPOOL_LOGIN_RENEW=0\n'
+out="$(jq -c 'del(.claudeAiOauth.refreshToken)' "$T/here/cred.json" | put29)"; rc=$?
+[ "$rc" = 1 ] && grep -q 'no Claude login' <<<"$out" && grep -q rt-OLD "$T/peer/cred.json" \
+  && pass "29. an input with no renewal token is still refused" || fail "29. tokenless (rc $rc: $out)"
+for v in SPOOL_LOGIN_RENEW=2 SPOOL_LOGIN_RENEW=no; do
+  fix29 "$v"; out="$(put29 <"$T/here/cred.json")"; rc=$?
+  [ "$rc" = 1 ] && grep -q 'must be 0 or 1' <<<"$out" && grep -q rt-OLD "$T/peer/cred.json" && [ -z "$(find "$T/peer" -name '.cred-in*' -o -name '*.bak-login-*')" ] \
+    && pass "29. $v: nothing written, exit 1" || fail "29. $v (rc $rc: $out)"
+done
+printf '#!/bin/sh\nexit 1\n' >"$T/bin/nosudo"; mkdir -p "$T/nosudo"; mv "$T/bin/nosudo" "$T/nosudo/sudo"; chmod +x "$T/nosudo/sudo"
+fix29 $'SPOOL_LOGIN_RENEW=0\n'; chmod 000 "$T/peer/box.env"
+# the helper puts the system dirs first on PATH: a copy without that line meets the stub
+sed '/^PATH=/d' "$CRED" >"$T/cred-nosudo.sh"
+if [ -r "$T/peer/box.env" ]; then echo "SKIP: 29. unreadable box.env (this user reads every file)"
+else
+  out="$(PATH="$T/nosudo:$PATH" LOGIN_SUDO='' LOGIN_BOX_ENV="$T/peer/box.env" LOGIN_CRED_FILE="$T/peer/cred.json" bash "$T/cred-nosudo.sh" put 2>&1 <"$T/here/cred.json")"; rc=$?
+  [ "$rc" = 1 ] && grep -q 'box.env cannot be read' <<<"$out" && grep -q rt-OLD "$T/peer/cred.json" \
+    && pass "29. a box.env that cannot be read: nothing written, exit 1" || fail "29. unreadable (rc $rc: $out)"
+fi
+n=0
+for v in 'SPOOL_LOGIN_RENEW="0"' "SPOOL_LOGIN_RENEW='0' # another box" 'export SPOOL_LOGIN_RENEW=0  # x' $'SPOOL_LOGIN_RENEW=1\nSPOOL_LOGIN_RENEW=0' $'SPOOL_LOGIN_RENEW=0\r\n'; do
+  fix29 "$v"; put29 <"$T/here/cred.json" >/dev/null; hasrt "$T/peer/cred.json" || n=$((n + 1))
+done
+for v in '#SPOOL_LOGIN_RENEW=0' 'XSPOOL_LOGIN_RENEW=0' 'SPOOL_LOGIN_RENEW_X=0' 'SPOOL_LOGIN_RENEW=' $'SPOOL_LOGIN_RENEW=0\nSPOOL_LOGIN_RENEW=1'; do
+  fix29 "$v"; put29 <"$T/here/cred.json" >/dev/null; hasrt "$T/peer/cred.json" && grep -q rt-GOOD "$T/peer/cred.json" && n=$((n + 1))
+done
+[ "$n" = 10 ] && pass "29. box.env's forms: 5 read as 0, 5 near misses keep the token" || fail "29. box.env forms ($n of 10)"
 
 echo "spl-agent-login-check: $fails failed"
 exit $(( fails > 0 ))

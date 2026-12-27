@@ -16,7 +16,9 @@
 # @description      peers is the ONE refresher. When its credential's sha
 # @description      prefix differs from a peer's and it probes ok here, it is
 # @description      pushed (temp + mv, the old one kept as .bak-login-<UTC>,
-# @description      mode 600). A peer's credential is never overwritten
+# @description      mode 600; a peer with SPOOL_LOGIN_RENEW=0 in its box.env
+# @description      drops the renewal token from it, SPL-9559, so the two are
+# @description      compared by the login's id). A peer's is never overwritten
 # @description      by an older one. The refresher PULLS a peer's differing
 # @description      credential that probes ok there, once per tick (the same
 # @description      temp + mv, .bak-login-<UTC>, mode 600), then re-probes,
@@ -334,7 +336,7 @@ spl_lc_login_ok_after() {
   (( at > t && at <= now && now - at <= ${WD_LOGIN_HEAL_GRACE:-900} ))
 }
 
-# One credential op on box DEST ("" = this box): stat | probe | get | put.
+# One credential op on box DEST ("" = this box): stat | ident | probe | get | put.
 _lc_cred_at() {
   local dest="$1" op="$2" script
   if [[ -z "$dest" ]]; then $LC_CRED "$op"; return; fi
@@ -363,10 +365,20 @@ _lc_peers() {
   done
 }
 
+# _lc_same_login DEST: 0 when this box and DEST hold one login by its
+# renewal-blind id (SPL-9559): a peer with SPOOL_LOGIN_RENEW=0 keeps no renewal
+# token, so its file sha is never the one here. An id that cannot be read = 1.
+_lc_same_login() {
+  local here there
+  here="$(_lc_cred_at "" ident 2>/dev/null)"; there="$(_lc_cred_at "$1" ident 2>/dev/null)"
+  [[ "$here" =~ ^[0-9a-f]{12}\ [0-9]+$ && "$here" == "$there" ]]
+}
+
 # Push this box's credential to peer TAG when their sha prefixes differ and
 # this one works (g-839 / owner 09e6331e: the box that names peers is the one
-# refresher). A peer whose credential is NEWER, or differs with the same
-# expiry, is never overwritten: a NEWER one that works there is pulled
+# refresher), unless they are one login by its id. A peer whose credential is
+# NEWER, or differs with the same expiry, is never overwritten: a NEWER one
+# that works there is pulled
 # (_lc_pull) while this box's login is ok, else reported (LC_WARN). When
 # this box's own login is expired, a live peer credential is pulled.
 _lc_peer_one() {
@@ -378,6 +390,7 @@ _lc_peer_one() {
     LC_WARN+=("peer $tag: no credential to compare (here ${lsha:-none}, there ${psha:-unreachable})"); LC_WKEY+=" peer-nocred:$tag"; return 1
   fi
   [[ "$lsha" == "$psha" ]] && return 0
+  (( pexp == lexp )) && _lc_same_login "$dest" && return 0
   if [[ "${_pv%% *}" == expired ]]; then why="own probe expired"
   elif [[ "${_pv%% *}" == ok ]] && (( pexp > lexp )); then why="the peer's is newer"; fi
   if [[ -n "$why" && "$LC_PULLED" == 0 ]]; then _lc_pull "$tag" "$dest" "$vname" "$lsha" "$psha" "$why" && return 0; fi
@@ -386,7 +399,7 @@ _lc_peer_one() {
   if [[ "${_pv%% *}" != ok ]]; then LC_WARN+=("peer $tag: this box's newer credential does not work (${_pv%% *}): not pushed"); return 1; fi
   if [[ "$LC_DRY" == 1 ]]; then LC_NOTE+=("PLAN push the credential here -> $tag ($lsha here, $psha there)"); return 0; fi
   got="$(_lc_cred_at "" get | _lc_cred_at "$dest" put 2>/dev/null | tail -n 1)"
-  if [[ "$got" == "$lsha" ]]; then
+  if [[ "$got" == "$lsha" ]] || { [[ "$got" =~ ^[0-9a-f]{12}$ ]] && _lc_same_login "$dest"; }; then
     LC_COPIED=$((LC_COPIED + 1)); LC_NOTE+=("pushed the credential here -> $tag (now $got there; was $psha)")
   else
     LC_FAILED=$((LC_FAILED + 1)); LC_NOTE+=("FAILED to push the credential here -> $tag")

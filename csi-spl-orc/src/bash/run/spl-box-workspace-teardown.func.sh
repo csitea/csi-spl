@@ -40,7 +40,7 @@ do_spl_box_workspace_teardown() {
   local tenant="${TENANT_ID:-}" dry=1 homes b u kind rc
   local -a cmds=()
   spl_wdel_refuse_protected "$tenant" || return 1
-  [[ "${ENV:-}" == dev || "${ENV:-}" == prd ]] || { do_log "FATAL ENV must be dev or prd, got: '${ENV:-}'"; return 1; }
+  spl_require_cloud_env || return 1
   if spl_dry_run; then :; else rc=$?; [[ $rc -eq 1 ]] || return 1; dry=0; fi
   (( dry )) || [[ "${CONFIRM_TENANT_ID:-}" == "$tenant" ]] ||
     { do_log "FATAL DRY_RUN=0 needs CONFIRM_TENANT_ID, the same slug as TENANT_ID; nothing was touched"; return 1; }

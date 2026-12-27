@@ -1742,6 +1742,29 @@ and 5 — plus within-tier 4 and 5 picking — keep the 20–30% bands alive:
      only when the launchable head has `priority == 1` (or `class == "ci"`)
      and `spl_spawn_place_no_room` holds on a **capacity** limit (window
      ceiling `SPOOL_AGENT_CEILING` or fleet load/overflow hold).
+   - **A row pinned to a full box (SPL-9736; HUM-10, t1 `6d00fb7f` msg
+     `271f815d`, t1 `50130074` msg `968a7a95` "the check to not OVERLOAD").**
+     A row hand-pinned to a box (`hand-<box>-<slug>`, `<box>hand-<slug>`)
+     that is no review seat waits there while the box is at or over the
+     **high mark** of its band (`spl_spawn_place_pin_full` with
+     `SPAWN_PLACE_PIN_HIGH=1`: `box <b> at N% is at or over its high mark
+     (H%)`); before, it waited only past the overflow mark (200 % of the high)
+     and started on a full box as one lane more (example 38 of SPL-9729). It
+     never moves to another box. When that row is at effective priority 1 and
+     the box is full (its high or overflow mark, `NO ROOM`, its lane cap or
+     its agent window ceiling; not a cordon, `DEGRADED`, `RECOVERING`,
+     `HW THROTTLE`, the disk, memory or a weekly quota), the holder's tick
+     calls the pause with that box named (`spl_spawn_place_pin_p1` ->
+     `spl_spawn_place_preempt` with `PREEMPT_BOX = <pinned box>`), so a lane
+     of that box makes room; at most one pause per tick and one per ask. A
+     home placer asks no pause, as at the head. Pausing a lane of a box other
+     than the placer's is the remote path of lane `c003-pause-fleet-wide`;
+     until it lands such a hold names the box in its one blocker. A load that
+     cannot be read, or a box whose free CPU decides (`LOAD NOT JUDGED`, spec
+     157 section 4.7), keeps today's behaviour. Review seats keep their own
+     marks (the overflow mark, or `env.box.fleet_load.review_seat_overflow_pct`,
+     SPL-6521, SPL-9529). Tests: `spl-spawn-place-pin-p1.tst.sh` (red on
+     origin/master `a8e642c29c`).
    - At most `SPAWN_PREEMPT_MAX_PER_TICK` (default `1`) lane is preempted per
      tick; at most one preemption per prio-1 ask; a resumed lane is immune
      for `SPAWN_PREEMPT_COOLDOWN_MIN` (default `5` min) after resume to
@@ -1753,6 +1776,12 @@ and 5 — plus within-tier 4 and 5 picking — keep the 20–30% bands alive:
    - **Eligible (SPL-9746; HUM-10, 2026-12-27, t1 `159bec58`, msgs `99ff7e78`, `d7f064e8`)**: with enough room for both, nothing is paused; when a queued priority 1 job finds no room on any machine, live worker lanes with effective priority **5, 4 or 3** are eligible, paused only as much as the job needs. Priority 1 and 2 work is **not** paused for it (replaces msg `98ac9978` for pausing). **Today**: `do_spl_lane_preempt` still names priority 2 lanes (`5 -> 4 -> 3 -> 2`, SPL-9584) and `SPAWN_PREEMPT` defaults to `dry`; `c003-prio-pause-rule-code` updates the code.
    - **Protected (never preempted)**:
      - Priority **1** lanes (`ci` lanes count as 1) and priority **2** lanes (SPL-9746; today the picker still names priority 2).
+       A running `ci` lane counts as 1 in the picker's `lprio` (SPL-9736):
+       its fleet-lanes row carries no class and its issue's priority (3 or
+       5 by default), so `spl_lane_preempt_ci` reads the class of each live
+       lane of the box, `<spool>/<id>/lifetime/class` (written by the
+       placer's launch of a `ci` row, `spl_spawn_place_class_note`), else its
+       brief's `Class:` line. Test: `spl-lane-preempt.tst.sh` case 11.
      - A lane a priority 1 row waits on (SPL-9674, owner msg `5eeda7af`): one of
        its issues, or its slug (its worktree's branch), is an `After:` target of
        that row or of its chain; the review, takeover, rewrite and LAND lanes of

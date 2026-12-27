@@ -78,6 +78,7 @@ do_spl_lane_preempt() {
   : "${SPOOL_ROOT:=/var/spool-hub}"
   local loads tries=0 id
   lanes="$(spl_lane_preempt_lanes)" || return 1
+  lanes="$(spl_lane_preempt_ci "$lanes")"
   facts="$(spl_lane_preempt_facts "$lanes")"
   facts="$(spl_lane_preempt_waited "$lanes" "$facts")" ||
     { do_log "WARN prio-1 preemption: the queue was not read, so a lane a priority 1 ask waits on cannot be told: nothing is paused for ask ${ask:0:8}"; return 1; }
@@ -331,7 +332,8 @@ spl_lane_preempt_vendor() {  # ID
 spl_lane_preempt_class() {  # ID
   local f="$SPOOL_ROOT/$1/brief.md" c
   [[ -r "$f" ]] || f="$SPOOL_ROOT/$1/lifetime/brief.md"
-  c="$(sed -nE 's/^[*]*Class[*]*: *[*]*([a-z]+).*/\1/p' "$f" 2>/dev/null | sed -n 1p)"
+  c="$(head -c 16 "$SPOOL_ROOT/$1/lifetime/class" 2>/dev/null | tr -cd 'a-z')"
+  [[ "$c" =~ ^(ci|refactor|bug|feature)$ ]] || c="$(sed -nE 's/^[*]*Class[*]*: *[*]*([a-z]+).*/\1/p' "$f" 2>/dev/null | sed -n 1p)"
   [[ "$c" =~ ^(ci|refactor|bug|feature)$ ]] || c=feature
   printf '%s' "$c"
 }
@@ -442,10 +444,24 @@ spl_lane_preempt_gate() {  # ID
   done
 }
 
-# The jq of the effective priority of a lane (none: 3) and its review flag
-# (a -reviewer slug, or an R7 row naming the issue it reviews).
+# SPL-9736: a running ci lane (a repair of a red master, placed first as a 1)
+# counts as priority 1 (lprio), so no priority 1 ask pauses it. Its class is
+# not on the hub's fleet-lanes row (its priority there is its issue's, its
+# topic's or 3), so it is read for each live lane of this box
+# (spl_lane_preempt_class: lifetime/class, written by the placer's launch of a
+# ci row, else its brief's Class: line) and set as .class = "ci".
+spl_lane_preempt_ci() {  # LANES
+  local id ci=()
+  while IFS= read -r id; do
+    [[ "$(spl_lane_preempt_class "$id")" != ci ]] || ci+=("$id")
+  done < <(jq -r --arg b "$(spl_lane_preempt_here)" '.[] | select(.state == "live" and .agent_box == $b and (.class // "") == "") | .agent_id' <<<"$1")
+  jq -c '[.[] | if (.agent_id as $i | $ARGS.positional | index([$i])) then .class = "ci" else . end]' --args "${ci[@]}" <<<"$1"
+}
+
+# The jq of the effective priority of a lane (none: 3; a ci lane: 1, SPL-9736)
+# and its review flag (a -reviewer slug, or an R7 row naming the issue it reviews).
 spl_lane_preempt_jq() {
-  printf '%s' 'def lprio: (.priority // 3) | if . < 1 or . > 5 then 3 else . end;
+  printf '%s' 'def lprio: if (.class // "") == "ci" then 1 else (.priority // 3) | if . < 1 or . > 5 then 3 else . end end;
   def review: (.agent_id | test("-reviewer$")) or ((.scope // "") | test("-reviewer$")) or any((.issues // [])[]; .review == true);'
 }
 

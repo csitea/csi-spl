@@ -687,7 +687,8 @@ over15 over-row
   pass "15f the home box at 130 %, over its high mark, box-a under its band: no author lane here, the wait line says why" || fail "15f over: $out | $(cat "$T/launch.log")"
 brief box-a over-row; out="$(tick box-a "${ENV15[@]}" 2>&1)"
 [[ "$(field "$G1" reason)" == "placed: a-281"* && "$(cat "$T/launch.log")" == "box-a "*" over-row" && "$(cat "$T/launch.log")" != *" box-b "* ]] && pass "15f the holder, with the brief, starts it" || fail "15f holder: $out | $(cat "$T/launch.log")"
-over15 hand-box-b-own-row; [[ "$(cat "$T/launch.log")" == "box-b box-b own-row" ]] && pass "15f CONTROL a row pinned to that box still starts there" || fail "15f pinned: $out"
+over15 hand-box-b-own-row; [[ ! -s "$T/launch.log" && -n "$(waits15 box-b "pinned to box-b: box box-b at 130% is at or over its high mark (80%)")" ]] &&
+  pass "15f a row hand-pinned to that box waits there too, at its high mark (SPL-9736; it started there before)" || fail "15f pinned: $out | $(cat "$T/launch.log")"
 sed -i 's/^echo "BOX box-a  10%  band 50..75/echo "BOX box-a  ${A15:-10%}  band 50..75/' "$T/bin/pick15"
 over15 over-row A15=60%; [[ "$(cat "$T/launch.log")" == "box-b box-b over-row" ]] && pass "15f CONTROL no other box under its band: it starts here, as before (free CPU decides)" || fail "15f no other: $out"
 over15 over-row "A15=10%  HW THROTTLE (cpu pressure 20 > 15): not picked"; [[ "$(cat "$T/launch.log")" == "box-b box-b over-row" ]] && pass "15f CONTROL the box under its band takes no lane: it starts here" || fail "15f held other: $out"

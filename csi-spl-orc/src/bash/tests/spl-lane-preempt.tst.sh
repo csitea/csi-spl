@@ -45,6 +45,13 @@
 #      why; its review lane too, another lane of the slug's issue not. Not
 #      protected any more: no priority 1 row waits, the prerequisite landed,
 #      only a priority 2 row waits. The queue not read: nothing is picked
+#  11. SPL-9736: a running ci lane (a repair of a red master; its fleet-lanes
+#      row carries its issue's priority, 5 here) counts as priority 1 and is
+#      never named: by the lifetime/class the placer wrote at its launch, or by
+#      its brief's Class: ci line; the priority 3 lane is named. Only ci lanes
+#      left: no victim, "priority 1" in the reason. CONTROL: the same lane with
+#      no class is named first. RED on origin/master a8e642c29c: the ci lane is
+#      named (lprio read only .priority).
 # RED controls: the picker with reviews last whatever their priority
 # (origin/master before SPL-9674) fails case 1; the picker at lprio >= 3 (origin/master before
 # SPL-9584) fails the priority 2 cases of case 1; the pause without do_spl_lane_wip_push, or without
@@ -501,6 +508,22 @@ run; [[ "$(victim)" == w5@boxa ]] && pass "10 CONTROL the priority 1 row is decl
 queue "$(q10 $P1ASK 1 one)"; gq -C "$T/repo" checkout -q master; gq -C "$T/repo" commit --allow-empty -m "fix(orc, SPL-50): done"; gq -C "$T/repo" push origin HEAD:master; gq -C "$T/repo" fetch origin
 run; [[ "$(victim)" == w5@boxa ]] && pass "10 CONTROL SPL-50 landed: the priority 5 lane is named again" || fail "10 landed: $(cat "$T/out")"
 touch "$T/queue-down"; run; [[ -z "$(victim)" ]] && grep -q "WARN prio-1 preemption: the queue was not read" "$T/out" && pass "10 the queue is not read: nothing is picked" || fail "10 down: $(cat "$T/out")"; rm -f "$T/queue-down"
+
+# 11. a ci lane counts as priority 1 (SPL-9736)
+reset; rm -f "$T/queue.json"
+for i in ci5 cb5 w3; do hb "$i" idle; done
+mkdir -p "$T/spool/ci5/lifetime" "$T/spool/cb5/lifetime"
+printf 'ci\n' >"$T/spool/ci5/lifetime/class"
+printf '# Lane brief: fix the red master\n\nClass: ci\nPriority: 5\n' >"$T/spool/cb5/lifetime/brief.md"
+lanes "$(lane ci5 5)" "$(lane w3 3)"
+run; [[ "$(victim)" == w3@boxa ]] && pass "11 a ci lane (lifetime/class ci, row priority 5) is never named: the priority 3 lane is" || fail "11 class file: $(cat "$T/out")"
+lanes "$(lane cb5 5)" "$(lane w3 3)"
+run; [[ "$(victim)" == w3@boxa ]] && pass "11 a ci lane by its brief's Class: ci line is never named either" || fail "11 brief: $(cat "$T/out")"
+lanes "$(lane ci5 5)" "$(lane cb5 5)"
+run; [[ -z "$(victim)" ]] && grep -q "no eligible prio 2..5 victim.*2 priority 1" "$T/out" && pass "11 only ci lanes run: no victim, they count as priority 1" || fail "11 none: $(cat "$T/out")"
+rm -f "$T/spool/ci5/lifetime/class"
+lanes "$(lane ci5 5)" "$(lane w3 3)"
+run; [[ "$(victim)" == ci5@boxa ]] && pass "11 CONTROL the same lane with no class: the priority 5 lane is named first" || fail "11 control: $(cat "$T/out")"
 
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }

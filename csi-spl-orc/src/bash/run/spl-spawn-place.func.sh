@@ -1860,7 +1860,10 @@ spl_spawn_place_preempt_take() {  # HOLDER HEAD ROWS WHY
 # priority 1 row waits on that can be launched, SPL-9674) and WHY
 # is a capacity hold (the agent window ceiling or the fleet load target; not
 # the gap, not an uncountable window list), pauses one running priority 2..5
-# lane of this box (do_spl_lane_preempt DRY_RUN=0, PREEMPT_BOX = this box),
+# lane of this box (do_spl_lane_preempt DRY_RUN=0, PREEMPT_BOX = this box);
+# with BOX, WHY is "pinned to BOX: box BOX ..." (spl_spawn_place_pin_p1,
+# SPL-9736): a row hand-pinned to BOX waits there because BOX is full, and the
+# lane paused is one of BOX (PREEMPT_BOX = BOX),
 # then the caller re-checks room with SPAWN_PLACE_GAP_MIN=0: the launch skips
 # the gap. At most ONE pause per ask, ever (spec 150 3.4.1 Trigger; <asks
 # dir>/.place.preempt "<ask_id>\t<epoch>"), so a load hold that outlives
@@ -1869,12 +1872,12 @@ spl_spawn_place_preempt_take() {  # HOLDER HEAD ROWS WHY
 # until the owner turns it live)
 # only names the victim, in the tick's output too; =off skips it. 0 when a lane was paused (its
 # "<id>@<box> (...)" in SPAWN_PLACE_PREEMPTED), 1 otherwise.
-spl_spawn_place_preempt() {  # HEAD WHY [HOLDER]
+spl_spawn_place_preempt() {  # HEAD WHY [HOLDER] [BOX]
   local ask f now last mode="${SPAWN_PREEMPT:-dry}" out rc=0
   SPAWN_PLACE_PREEMPTED=""
   [[ "$mode" == off ]] && return 1
   jq -e "$(spl_spawn_place_prio_jq)"' eprio == 1 and ((.counts_by != null and ._l == false) | not)' >/dev/null <<<"$1" || return 1
-  [[ "$2" == "agent windows "*" >= the ceiling "* || "$2" == "the fleet load target says "* ]] || return 1
+  [[ "$2" == "agent windows "*" >= the ceiling "* || "$2" == "the fleet load target says "* || ( -n "${4:-}" && "$2" == "pinned to $4: box $4 "* ) ]] || return 1
   ask="$(jq -r '.ask_id // ""' <<<"$1")"; [[ -n "$ask" ]] || return 1
   f="$(spool_asks_dir)/.place.preempt"; now="$(date +%s)"
   last="$(awk -F'\t' -v a="$ask" '$1 == a {e = $2} END {print e + 0}' "$f" 2>/dev/null || echo 0)"
@@ -1882,7 +1885,7 @@ spl_spawn_place_preempt() {  # HEAD WHY [HOLDER]
     do_log "INFO priority 1 head: ask ${ask:0:8} already paused a lane at $(date -u -d "@$last" +%FT%TZ); at most one pause per ask (spec 150 3.4.1)"; return 1
   fi
   do_log "INFO priority 1 head: ask ${ask:0:8} waits on a capacity hold ($2): pausing a priority 2..5 lane (spec 150 3.4.1, SPAWN_PREEMPT=$mode)"
-  out="$(PREEMPT_ASK="$ask" PREEMPT_BOX="$ASKS_BOX" PREEMPT_FROM="${3:-}" PREEMPT_TOPIC="$(jq -r '.discussion // .topic // ""' <<<"$1")" \
+  out="$(PREEMPT_ASK="$ask" PREEMPT_BOX="${4:-$ASKS_BOX}" PREEMPT_FROM="${3:-}" PREEMPT_TOPIC="$(jq -r '.discussion // .topic // ""' <<<"$1")" \
     DRY_RUN="$([[ "$mode" == live ]] && echo 0 || echo 1)" do_spl_lane_preempt)" || rc=$?
   if [[ "$mode" != live ]]; then
     do_log "INFO priority 1 head: ask ${ask:0:8} would pause $(awk -F'\t' '$1 == "preempt-victim" {print $2; exit}' <<<"$out" | grep . || echo 'no lane (none eligible)') (SPAWN_PREEMPT=$mode: nothing paused)"; return 1
@@ -2168,12 +2171,16 @@ spl_spawn_place_pin_unknown() {  # PLACEMENT
 # (spawn-window judges it). PICK_OUT is do_spl_box_pick's output when the caller
 # already read it. A box's own "review-seat overflow N%" on its line (a review
 # seat's pick only) is the mark judged, in place of BOX_PICK_OVERFLOW.
+# SPAWN_PLACE_PIN_HIGH=1 (a row hand-pinned to BOX, no review seat: SPL-9736)
+# judges the high mark of the box's band too: at or over it the row waits
+# ("box <b> at N% is at or over its high mark (H%)"). No load figure, or a box
+# whose free CPU decides (LOAD NOT JUDGED, spec 157 4.7): not judged, as before.
 spl_spawn_place_pin_full() {  # BOX [PICK_OUT]
   local line out="${2-}"
   [[ -n "$out" ]] || out="$(spl_spawn_place_pick_out)"
   line="$(grep -E "^BOX $1 " <<<"$out" | tail -1)"
   [[ -n "$line" ]] || return 1
-  awk -v b="$1" -v over="${BOX_PICK_OVERFLOW:-200}" '{
+  awk -v b="$1" -v over="${BOX_PICK_OVERFLOW:-200}" -v hm="${SPAWN_PLACE_PIN_HIGH:-}" '{
     for (i = 1; i <= NF; i++) {
       if (!seen && $i ~ /^[0-9]+%$/) { p = $i + 0; seen = 1 }
       if ($i == "band") { split($(i + 1), h, "[.][.]"); hi = h[2] + 0 }
@@ -2190,6 +2197,7 @@ spl_spawn_place_pin_full() {  # BOX [PICK_OUT]
     if (match($0, /  NO ROOM \(/)) { r = substr($0, RSTART + 2); printf "box %s %s", b, substr(r, 1, index(r, "): not picked") + 12); exit 0 }
     if (/AT CAP/) { printf "box %s is at its CI-busy agent cap", b; exit 0 }
     if (!/  LOAD NOT JUDGED/ && seen && hi > 0 && p >= hi * over / 100) { printf "box %s at %d%% is past its overflow mark (%d%%, %d%% of its high %d%%)", b, p, hi * over / 100, over, hi; exit 0 }
+    if (hm == 1 && !/  LOAD NOT JUDGED/ && seen && hi > 0 && p >= hi) { printf "box %s at %d%% is at or over its high mark (%d%%)", b, p, hi; exit 0 }
     exit 1 }' <<<"$line"
 }
 
@@ -3627,24 +3635,33 @@ spl_spawn_place_away_hold() {  # MARKED ROWS
 # fall-over cache, which is per vendor and box, not per brief. Every other
 # pinned row keeps its pin.
 # HW THROTTLE holds every pinned row, seat or not, and no seat falls over from it.
+# SPL-9736 (HUM-10, t1 6d00fb7f msg 271f815d; msg 968a7a95 "the check to not
+# OVERLOAD"): a row HAND-pinned to its box (hand-<box>-, <box>hand-; not a
+# home placer's own box) that is no review seat holds at the HIGH mark of the
+# box's band, not at the overflow mark (200 % of it): before, a priority 1 row
+# pinned to a full box started there as one lane more (example 38 of
+# SPL-9729). A review seat keeps its marks above. A priority 1 row held on its
+# box's load (spl_spawn_place_pin_p1) asks for a pause of a lane of that box.
 # Prints ROWS minus the held ones, the fallen-over ones with _b.
 spl_spawn_place_pin_hold() {  # MARKED ROWS
-  local id vendor slug box why kind seat rseat key ak held=() ps=() seats ovf alt stay to='{}'
+  local id vendor slug box why kind seat rseat key ak held=() ps=() seats ovf alt stay to='{}' high p1done=0
   local -A outs=() alts=()
   seats="$(spl_spawn_place_seats "$1" | jq -r '.[].ask_id')"
   while IFS=$'\t' read -r id vendor slug; do
     mapfile -t ps < <(spl_spawn_place_slug "$slug")
     box="${ps[0]}"
     [[ -n "$box" ]] || continue
-    seat=0; rseat=0; ovf=""
+    seat=0; rseat=0; ovf=""; high=0
+    [[ "${ps[1]}" == "$slug" ]] || high=1
     if spl_spawn_place_pin_seat "$seats" "$id" "$slug"; then
       seat=1; ovf="$(spl_spawn_place_seat_overflow)" && rseat=1
     fi
     [[ -n "$ovf" ]] || ovf="${BOX_PICK_OVERFLOW:-200}"
+    (( seat == 0 )) || high=0
     kind="$vendor"; [[ "$kind" == agy ]] && kind=""
     key="$kind:$seat"
     [[ -v "outs[$key]" ]] || outs[$key]="$(BOX_PICK_KIND="$kind" BOX_PICK_REVIEW_SEAT="$seat" spl_spawn_place_pick_out)"
-    why="$(BOX_PICK_OVERFLOW="$ovf" spl_spawn_place_pin_full "$box" "${outs[$key]}")" ||
+    why="$(BOX_PICK_OVERFLOW="$ovf" SPAWN_PLACE_PIN_HIGH="$high" spl_spawn_place_pin_full "$box" "${outs[$key]}")" ||
       why="$(spl_spawn_place_home_over "$(jq -c --arg i "$id" 'first(.[] | select(.ask_id == $i))' <<<"$1")" "$seat" "${outs[$key]}")" || continue
     stay=""
     (( rseat == 0 )) || [[ "$why" != *"past its overflow mark"* ]] || stay="$(spl_spawn_place_pin_stays "$slug")"
@@ -3663,10 +3680,31 @@ spl_spawn_place_pin_hold() {  # MARKED ROWS
     spl_spawn_place_wait "$id" "pinned to $box: $why"
     do_log "INFO hold: ask ${id:0:8} is pinned to $box: $why; it stays queued" >&2
     held+=("$id")
+    (( p1done == 1 )) || ! spl_spawn_place_pin_p1 "$1" "$id" "$box" "$why" || p1done=1
   done < <(jq -r '.[] | select(.state == "queued" and ._l) | "\(.ask_id)\t\(if (.placement | test(":")) then (.placement | sub(":.*$"; "")) else "" end)\t\(.placement | sub("^[^:]*:"; ""))"' <<<"$1")
   spl_spawn_place_wait_keep held "$(printf '%s\n' "${held[@]}")" "^pinned to [a-z0-9][a-z0-9-]*: "
   jq -c --argjson h "$(spl_spawn_place_json_ids "${held[@]}")" --argjson to "$to" \
     '[.[] | select(.ask_id as $i | $h | index($i) | not) | if $to[.ask_id] then ._b = $to[.ask_id] else . end]' <<<"$1"
+}
+
+# SPL-9736: the row ID of MARKED ROWS, held on its pinned BOX for WHY, is at
+# effective priority 1 and WHY says the box is full (its high or overflow mark,
+# NO ROOM, its lane cap, its agent window ceiling; not a cordon, DEGRADED,
+# RECOVERING, HW THROTTLE, the disk, memory or a weekly quota): the holder's tick asks
+# spl_spawn_place_preempt to pause a priority 2..5 lane OF THAT BOX, so the
+# row starts there, never on another box (HUM-10 msg 98ac9978: a new 1
+# "bypasses EVERYTHING and even pauses prio 2,3,4,5 lanes"). Every lane of the
+# box a 1 or protected: nothing is paused, the row waits with the one blocker
+# of do_spl_lane_preempt. A home placer asks no pause (as at the head). 0 = a
+# lane was paused (one per tick), 1 = none.
+spl_spawn_place_pin_p1() {  # MARKED ROWS ID BOX WHY
+  local row
+  [[ -z "${SPAWN_PLACE_ONLY_BOX:-}" ]] || return 1
+  [[ "$4" == *" is at or over its high mark ("* || "$4" == *" is past its overflow mark ("* || "$4" == "box $3 NO ROOM ("* \
+    || "$4" == *", AT LANE CAP: not picked" || "$4" == "box $3 WINDOWS "* || "$4" == "box $3 AGENTS "* ]] || return 1
+  row="$(jq -c --arg i "$2" 'first(.[] | select(.ask_id == $i)) // empty' <<<"$1")"
+  [[ -n "$row" ]] || return 1
+  spl_spawn_place_preempt "$row" "pinned to $3: $4" "${holder:-}" "$3" >&2
 }
 
 # Returns 0 when the row ID (pinned SLUG) is a logged review seat: its ask id
@@ -3857,6 +3895,21 @@ spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN] [TRIED]
   spl_spawn_place_flight_left "$fly" "$id" || spl_spawn_place_landed "$fly"
 }
 
+# SPL-9736: a ci ROW (a repair of a red master) launched as AGENT on this box
+# leaves its class in <spool root>/<id>/lifetime/class, so do_spl_lane_preempt
+# counts the running lane as priority 1 (spl_lane_preempt_class): the hub's
+# fleet-lanes row carries no class, and the brief's Class: line may name
+# another one (a ci review seat). Any other row, or a lane on another box:
+# nothing. Never fails the launch.
+spl_spawn_place_class_note() {  # ROW AGENT
+  local id="${2%@*}"
+  jq -e '(.class // "") == "ci"' >/dev/null <<<"$1" || return 0
+  [[ "$2" != *@* || "${2#*@}" == "${ASKS_BOX:-}" ]] || return 0
+  [[ "$id" =~ ^${SPOOL_AGENT_ID_NEW_RX}$ ]] || return 0
+  { mkdir -p "$SPOOL_ROOT/$id/lifetime" && printf 'ci\n' >"$SPOOL_ROOT/$id/lifetime/class"; } 2>/dev/null || :
+  return 0
+}
+
 # 4a. What follows a launch, once the launcher of FLIGHT ended: at once, or for
 # a start on another box when a later step lands it (SPL-9542).
 spl_spawn_place_landed() {  # FLIGHT
@@ -3872,6 +3925,7 @@ spl_spawn_place_landed() {  # FLIGHT
   if (( rc == 0 )) && [[ -n "$agent" ]]; then
     [[ "$agent" == *@* ]] || agent="$agent@$ASKS_BOX"
     printf '%s\n' "$agent" >"$(spool_asks_dir)/.place.agent"; spl_spawn_place_launch_note "$id" "$agent" "$out"
+    spl_spawn_place_class_note "$2" "$agent"
     spl_spawn_place_gap_arm; spl_spawn_place_wait "$id" ""; spl_spawn_place_dark_clear "${6:-}"; spl_spawn_place_failed_clear "$id" "${agent#*@}"
     spl_spawn_placed_close "$id" "$holder" "$agent"
     declare -F spl_review_notify_placed >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-review-notify.func.sh"

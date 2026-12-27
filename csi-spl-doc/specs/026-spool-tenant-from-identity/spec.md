@@ -64,6 +64,14 @@ check* during the transition (§5).
 - The session cookie's `t` claim is now the **active tenant**. It is bound
   at sign-in: the `?tenant=` of `/start` or native login; otherwise, when the
   human has **exactly one** membership at sign-in, that one.
+- The WUI's sign-in names a tenant only when the visitor named one: a
+  `?tenant=`, a tenant host, or the tab's remembered workspace. The main page
+  never names the apex tenant it only falls back to, for the social buttons
+  and the password form alike (SPL-9799: it named t1 for everyone, so the
+  hub refused every member of another workspace with `not_allowed`, 010
+  FR-008). Unnamed, the hub binds the one membership or the invited
+  workspace, and the tenant-host hop takes the reader there
+  (`signInTenantFor`, `csi-spl-wui/src/utils/login-workspace.mjs`).
 - `t` is a *selection*, never an authorisation (010 SEC-001 stands): on every
   request the hub re-checks `(human, t)` membership, so a removed member is
   out at once.

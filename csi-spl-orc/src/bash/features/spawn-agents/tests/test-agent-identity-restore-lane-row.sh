@@ -30,9 +30,14 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
 unset TMUX TMUX_PANE SPOOL_BOX_TAG BOX_TAG SPOOL_AGENT_ID MCP_BOT_AGENT_ID
-H="$T_TMP/home"; W="$T_TMP/wt"; A="$T_TMP/adapters"; F="$T_TMP/fake"
-mkdir -p "$H/.claude/sessions" "$W" "$A" "$SPOOL_ROOT/agents" "$F/scripts"
-export AI_TRANSCRIPT_HOME="$H" AI_OWNER_HOP=0 IDENTITY_RESTORE_ADAPTER_DIR="$A" IDENTITY_RESTORE_PAUSE=0 IDENTITY_RESTORE_SETTLE=1
+H="$T_TMP/home"; W="$T_TMP/wt"; A="$T_TMP/adapters"; F="$T_TMP/fake"; P="$T_TMP/proc"
+mkdir -p "$H/.claude/sessions" "$W" "$A" "$SPOOL_ROOT/agents" "$F/scripts" "$P"
+# The restore sees only this test's own processes (SPL-9555): on a box where a
+# real lane c-501 ran, it skipped the fixture c-501 as already running (deb,
+# 2026-12-25: 15 failed). Its proc root holds the box's uptime and boot time,
+# and each process the stub adapter starts links itself in.
+cp /proc/uptime /proc/stat "$P/"
+export AI_PROC_ROOT="$P" AI_TRANSCRIPT_HOME="$H" AI_OWNER_HOP=0 IDENTITY_RESTORE_ADAPTER_DIR="$A" IDENTITY_RESTORE_PAUSE=0 IDENTITY_RESTORE_SETTLE=1
 export IDENTITY_RESTORE_SINCE=2026-10-01T03:00:00Z IDENTITY_RESTORE_WINDOW=15 IDENTITY_RESTORE_SESSION=t
 export IDENTITY_RESTORE_LANE_ROW=1 IDENTITY_RESTORE_LANE_DIR="$F/scripts"
 . "$T_FEAT/lib/agent-identity.inc.sh"
@@ -44,6 +49,7 @@ OWN=0c2d08a2-b1c1-4bb7-983d-3237203a77ec       # SPL-502's and SPL-503's own dis
 cat > "$A/restore-claude.sh" <<EOF
 #!/usr/bin/env bash
 echo "\$1" >> "$T_TMP/started"
+ln -s /proc/\$\$ "$P/\$\$"
 cd "\$2" || exit 1
 export HOME="$H" SPOOL_AGENT_ID="\$1"
 st=\$(sed 's/^.*) //' /proc/\$\$/stat | cut -d' ' -f20)

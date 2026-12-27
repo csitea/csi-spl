@@ -5,7 +5,9 @@
 #          practice). A log line used to be 3x echo|cut, 2x date and a mkdir.
 #   Checks, for each run.sh:
 #   1. full log lines at RUN_LOG_EPOCH are the same bytes as the old
-#      echo|cut|date formatter (the date comes from that epoch)
+#      echo|cut|date formatter, its stamp in UTC ISO 8601 Z and the day file
+#      on the UTC day, under TZ=Europe/Helsinki at an epoch where the local
+#      day is already the next one (spec 207 T10, SPL-7987)
 #   2. compact stdout is still LEVEL msg, with DEBUG and framework banners
 #      dropped
 #   3. eight do_log calls fork cut 0, date 0, mkdir 1
@@ -31,7 +33,11 @@ fail() { echo "FAIL: $1 -- ${2:-}"; fails=$((fails + 1)); }
 
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
-EPOCH=1600000000
+# 2020-09-13T21:46:40Z = 2020-09-14 00:46:40 in Helsinki
+EPOCH=1600033600
+export TZ=Europe/Helsinki
+[[ "$(date -d "@$EPOCH" +%Y%m%d)" == 20200914 ]] && pass "CONTROL: the local day differs from the UTC day" \
+  || fail "CONTROL: no Europe/Helsinki zone data, the UTC checks are blind" "$(date -d "@$EPOCH")"
 
 extract() {
   local src="$1" name="$2" dest="$3"
@@ -106,7 +112,7 @@ for mod in orc iac utl; do
       rest_of_msg=$(echo $m | cut -d" " -f3-)
       display_type="${type_of_msg/WARNING/WARN}"
       type_padded=$(printf "%-7s" "[$display_type]")
-      ts=$(date -d "@$epoch" "+%Y-%m-%d %H:%M:%S %Z")
+      ts=2020-09-13T21:46:40Z
       if [[ "$action" == "START" || "$action" == "STOP" ]]; then
         formatted_action=$(printf "%-5s" "$action")
         exp=" $type_padded $ts [p][@h] [$$] $formatted_action $rest_of_msg"
@@ -126,7 +132,7 @@ ERROR Action failed with status 1
 FATAL action(s) requested: "do_no_such_action" NOT found !!!
 OK Resource imported successfully: a -> b
 MSGS
-    day=$(date -d "@$epoch" "+%Y%m%d")
+    day=20200913
     [[ -f "$LOG_DIR/p.$day.log" ]] || { echo "DAYFILE missing p.$day.log"; fail=1; }
     exit "$fail"
   ' _ "$lib" "$EPOCH" "$T/$mod" && pass "$mod: full lines match the old formatter at a fixed epoch" \

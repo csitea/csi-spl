@@ -22,6 +22,10 @@
 #      (bug round 15 row 03), so a second fleet user in that group appends to
 #      it instead of falling back to TMPDIR; the group is a supplementary one
 #      of the running user when it has one, read with stat
+#   7. under TZ=Europe/Helsinki the line's stamp is UTC ISO 8601 Z, the day
+#      file is the UTC day's and the tee logs' stamp is UTC (SPL-7987); the
+#      fixed epoch is already the next day in Helsinki
+#   8. define-all-run-vars.func.sh names LOG_FILE by the UTC day too
 # Each case runs against the orc, iac and utl run.sh (kept in lockstep), in a
 # throwaway tree with a probe action. A regular FILE in the way blocks a mkdir
 # even for root, so cases 1-2 hold under any user.
@@ -90,7 +94,7 @@ for m in csi-spl-orc csi-spl-iac csi-spl-utl; do
       pass "$m: read-only dat/log/bash falls back to TMPDIR" ||
       fail "$m: read-only dat/log/bash: rc=$rc $(grep -h FATAL "$T/out" "$T/err" | sed -n 1p)"
 
-    printf -v day '%(%Y%m%d)T' -1
+    TZ=UTC printf -v day '%(%Y%m%d)T' -1
     : >"$d/dat/log/bash/csi-x-orc.$day.log" && chmod 444 "$d/dat/log/bash/csi-x-orc.$day.log"
     tmp="$T/tmp-$m-rofile"
     mkdir -p "$tmp"
@@ -147,13 +151,46 @@ for m in csi-spl-orc csi-spl-iac csi-spl-utl; do
   (cd "$T/$m/csi-x/csi-x-orc" && umask 0022 && HOME="$T/home" VAR_DIR="$v" TMPDIR="$T/tmp-grp" ORG=csi APP=x \
     ./run -a do_log_probe </dev/null 2>"$T/grp-$m.err" >/dev/null)
   rc=$?
-  printf -v day '%(%Y%m%d)T' -1
+  TZ=UTC printf -v day '%(%Y%m%d)T' -1
   f="$v/csi/x/csi-x-orc/dat/log/bash/csi-x-orc.$day.log"
   got=$(stat -c '%g %A' "$f" 2>&1)
   [[ $rc == 0 && "$got" == "$grp -rw-rw-"* ]] && grep -q 'log probe line' "$f" &&
     pass "$m: the day's log file takes the dir's group $grp, group-writable" ||
     fail "$m: day file group/mode: rc=$rc, got '$got', want group $grp and g+w"
 done
+
+# 7. UTC stamps whatever the box zone: 2020-09-13T21:46:40Z is 2020-09-14 in Helsinki
+epoch=1600033600
+[[ "$(TZ=Europe/Helsinki date -d "@$epoch" +%Y%m%d)" == 20200914 ]] && pass "CONTROL: the local day differs from the UTC day" ||
+  fail "CONTROL: no Europe/Helsinki zone data, cases 7 and 8 are blind"
+for m in csi-spl-orc csi-spl-iac csi-spl-utl; do
+  h="$T/home-utc-$m" v="$T/var-utc-$m"
+  mkdir -p "$h"
+  from=$(date -u +%Y%m%d_%H%M%S)
+  (cd "$T/$m/csi-x/csi-x-orc" && TZ=Europe/Helsinki RUN_LOG_EPOCH="$epoch" HOME="$h" VAR_DIR="$v" TMPDIR="$T/tmp-utc" ORG=csi APP=x RUN_LOG=full \
+    ./run -a do_log_probe </dev/null 2>"$T/utc-$m.err" >"$T/utc-$m.out")
+  rc=$?
+  to=$(date -u +%Y%m%d_%H%M%S)
+  f="$v/csi/x/csi-x-orc/dat/log/bash/csi-x-orc.20200913.log"
+  [[ $rc == 0 ]] && grep -qs ' 2020-09-13T21:46:40Z \[csi-x-orc\].*log probe line' "$f" && grep -q ' 2020-09-13T21:46:40Z \[.*log probe line' "$T/utc-$m.out" &&
+    pass "$m: the line and the day file are UTC under TZ=Europe/Helsinki" ||
+    fail "$m: UTC line and day file: rc=$rc, files: $(ls "${f%/*}" 2>&1), out: $(grep 'log probe line' "$T/utc-$m.out")"
+  got=$(cd "$h/var/log/csi-x-orc" 2>/dev/null && ls -- *.out.log)
+  st=${got%.out.log} st=${st##*.}
+  [[ "$st" =~ ^[0-9]{8}_[0-9]{6}$ && ! "$st" < "$from" && ! "$st" > "$to" ]] &&
+    pass "$m: the tee log's stamp is UTC under TZ=Europe/Helsinki" ||
+    fail "$m: tee log stamp: got '$got', want $from..$to"
+done
+
+# 8. a date shim freezes the clock: -u decides the day in the name
+real_date=$(command -v date)
+mkdir -p "$T/clock"
+printf '#!/usr/bin/env bash\nexec %q -d @%s "$@"\n' "$real_date" "$epoch" >"$T/clock/date"
+chmod +x "$T/clock/date"
+got=$(cd "$T/csi-spl-orc/csi-x/csi-x-orc" && PATH="$T/clock:$PATH" TZ=Europe/Helsinki bash -c \
+  'source lib/bash/funcs/define-all-run-vars.func.sh && do_define_all_run_vars' 2>&1 | sed -n 's/^LOG_FILE=.*\///p')
+[[ "$got" == csi-x-orc.20200913.log ]] && pass "define-all-run-vars: LOG_FILE is the UTC day's" ||
+  fail "define-all-run-vars: LOG_FILE '$got', want csi-x-orc.20200913.log"
 
 echo "run-log: $fails failure(s)"
 (( fails == 0 ))

@@ -35,3 +35,17 @@ stdout or stderr. A token, password or DSN in any other shape is not masked.
 test, through all three `run.sh` copies and through the real
 `do_spl_tenant_create` with a stub spool CLI; the stdout keeps the key, no
 log does. Its control replaces the mask with `cat` and must see the leak.
+
+## 4. The stamps are UTC
+
+Every stamp `./run` writes is UTC, whatever the box zone or `TZ`
+([spec 207](../../specs/207-fleet-time/spec.md) rule 1, SPL-7987):
+
+- a full log line carries `2020-09-13T21:46:40Z` (ISO 8601, `Z`);
+- the day file `<proj>.<YYYYmmdd>.log` changes at 00:00 UTC, not at local
+  midnight;
+- the `<ts>` of the `.{out,err}.log` names (`YYYYmmdd_HHMMSS`) is UTC.
+
+Lines and files written before that change keep the box's local time. Proof:
+`csi-spl-orc/src/bash/tests/run-log.tst.sh` cases 7 and 8, and
+`csi-spl-iac/src/bash/tests/run-log-nofork.tst.sh` check 1.

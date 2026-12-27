@@ -409,7 +409,7 @@ main() {
   do_detect_log_mode
   [[ "${RUN_STDOUT_IS_DATA:-0}" == "1" || "$RUN_LOG_COMPACT" == "1" ]] || do_flush_screen
   do_set_vars "$@"
-  printf -v ts '%(%Y%m%d_%H%M%S)T' -1
+  TZ=UTC printf -v ts '%(%Y%m%d_%H%M%S)T' -1
   main_log_dir=~/var/log/${PROJ:-run.sh}/
   [[ -d $main_log_dir ]] || mkdir -p $main_log_dir
   # The two tees are named fds with known pids, so the exit can wait for them:
@@ -667,15 +667,15 @@ _do_log_split_words() {
 }
 
 # The full line into msg. RUN_LOG_EPOCH (seconds) freezes both stamps for a
-# byte-compare; unset means now. printf %()T matches date in the same TZ.
+# byte-compare; unset means now. Both are UTC whatever the box zone (spec 207).
 _do_log_format_line() {
   display_type="${type_of_msg/WARNING/WARN}"
   local type_padded
   type_padded=$(printf "%-7s" "[$display_type]")
 
   local _do_log_ts
-  printf -v _do_log_ts '%(%Y-%m-%d %H:%M:%S %Z)T' "${RUN_LOG_EPOCH:--1}"
-  printf -v _do_log_day '%(%Y%m%d)T' "${RUN_LOG_EPOCH:--1}"
+  TZ=UTC printf -v _do_log_ts '%(%Y-%m-%dT%H:%M:%SZ)T' "${RUN_LOG_EPOCH:--1}"
+  TZ=UTC printf -v _do_log_day '%(%Y%m%d)T' "${RUN_LOG_EPOCH:--1}"
 
   if [[ "$action" == "START" || "$action" == "STOP" ]]; then
     formatted_action=$(printf "%-5s" "$action")

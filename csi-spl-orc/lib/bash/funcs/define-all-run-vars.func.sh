@@ -53,7 +53,7 @@ do_define_all_run_vars() {
   mkdir -p "$LOG_DIR"
   
   export LOG_FILE
-  LOG_FILE="$LOG_DIR/${PROJ:-}.$(date "+%Y%m%d").log"
+  LOG_FILE="$LOG_DIR/${PROJ:-}.$(date -u "+%Y%m%d").log"
 
   # Change directory to project path
   cd "$PROJ_PATH" || exit 1

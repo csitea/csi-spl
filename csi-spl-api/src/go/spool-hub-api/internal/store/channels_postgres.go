@@ -411,7 +411,7 @@ func (cs *channelStats) channelsRead() tenantRead {
 func (cs *channelStats) countsRead(now time.Time, reader string) tenantRead {
 	// e908f41b lane B: one GROUP BY over the covering index messages_channel_stats
 	// (rdb 0080, (tenant_id, channel) INCLUDE received_at, from_id, expires_at) —
-	// count, max(received_at) and count(DISTINCT from_id) posters come from ONE
+	// count, max(received_at) and the posters come from ONE
 	// Index Only Scan, and the newest message by one index probe per channel at
 	// its max(received_at), ties by msg_id text DESC. It was SPL-1127's
 	// MATERIALIZED CTE scanned twice with a separate global DISTINCT that spilled
@@ -419,11 +419,18 @@ func (cs *channelStats) countsRead(now time.Time, reader string) tenantRead {
 	// rows out. Measured pg 16.14, owner under the tenant scope, t1 180k channel
 	// messages: 147 ms + Seq Scan 14059 buffers + temp 748 -> 96 ms + Index Only
 	// Scan 1340 buffers + no temp.
+	//
+	// SPL-9749: two GROUP BY steps, per poster and then per channel, in place of
+	// count(DISTINCT from_id), which sorted every channel line and, once the
+	// planner left the ordered index (loop_id is not in it), spilled to disk
+	// (pg 16.15, 200k messages, JIT off, n=4: 323..338 -> 204..221 ms, no temp).
 	return tenantRead{`WITH c AS (
-			SELECT channel, count(*)::int AS n, max(received_at) AS last_at, count(DISTINCT from_id)::int AS posters,
-				count(*) FILTER (WHERE $3::text IS NULL OR from_id IS DISTINCT FROM $3)::int AS others
-			FROM messages WHERE tenant_id = $1 AND channel IS NOT NULL AND expires_at > $2 AND loop_id IS NULL
-			GROUP BY channel)
+			SELECT p.channel, sum(p.n)::int AS n, max(p.last_at) AS last_at, count(*)::int AS posters,
+				COALESCE(sum(p.n) FILTER (WHERE $3::text IS NULL OR p.from_id IS DISTINCT FROM $3), 0)::int AS others
+			FROM (SELECT channel, from_id, count(*) AS n, max(received_at) AS last_at FROM messages
+				WHERE tenant_id = $1 AND channel IS NOT NULL AND expires_at > $2 AND loop_id IS NULL
+				GROUP BY channel, from_id) p
+			GROUP BY p.channel)
 		SELECT c.channel, c.n, c.last_at, l.msg_id, c.posters, c.others FROM c
 		CROSS JOIN LATERAL (SELECT x.msg_id::text AS msg_id FROM messages x
 			WHERE x.tenant_id = $1 AND x.channel = c.channel AND x.expires_at > $2 AND x.received_at = c.last_at AND x.loop_id IS NULL

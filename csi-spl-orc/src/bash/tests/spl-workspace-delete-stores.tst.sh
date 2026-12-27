@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2319 # ok reads the $? of the condition before it, on purpose
 #------------------------------------------------------------------------------
 # Purpose: the stores of a full workspace deletion that are neither Postgres
 #          nor GCS (spec 203 row B6, spl-workspace-delete-stores.func.sh),
@@ -18,7 +19,14 @@
 #      next one
 #   4. boxes: every box is tried, over ssh or here, a failed one is named; a
 #      value that is not plain never reaches a shell
-#   5. protected workspaces are refused by every step
+#   5. repo: the record (0600, live rows win, a gone workspace keeps it, none
+#      = refused); the erase only with DELETE_REPO=1, a 404 read after it, a
+#      second run is a no-op. RED CONTROL: csitea/csi-spl, this checkout's own
+#      repository, one the tracked files name, one another workspace has rows
+#      of, not primary, renamed, an unreadable check -> no DELETE is sent
+#   6. clones: a clone and its worktree go; one with a second remote, another
+#      repository and a protected slug stay
+#   7. protected workspaces are refused by every step
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -93,8 +101,17 @@ esac
 S
 printf '#!/bin/bash\necho token\n' >"$T/bin/gcloud"
 printf '#!/bin/bash\nwhile [[ "$1" == -o ]]; do shift 2; done\necho "ssh $*" >>"$STUB_LOG"; sed "s/^/script /" >>"$STUB_LOG"; [[ "$1" != "${STUB_SSH_BAD:-}" ]]\n' >"$T/bin/ssh"
+# gh: $T/gh/<owner>_<repo> holds a repository's full name; no file = 404
+cat >"$T/bin/gh" <<'S'
+#!/usr/bin/env bash
+echo "gh $*" >>"$STUB_LOG"
+[[ -z "${STUB_GH:-}" ]] || { echo "$STUB_GH" >&2; exit 1; }
+r=$(grep -oE 'repos/[^ ]+' <<<"$*"); f="$GH_DIR/$(tr / _ <<<"${r#repos/}")"
+[[ -e "$f" ]] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+if [[ "$*" == *"-X DELETE"* ]]; then [[ -n "${STUB_GH_KEEP:-}" ]] || rm -f "$f"; else cat "$f"; fi
+S
 chmod +x "$T/bin/"*
-export STUB_LOG="$T/calls.log" CD
+export STUB_LOG="$T/calls.log" CD GH_DIR="$T/gh"
 MAP="$T/var/dev.workspace-vms.json"
 P062='  # google_compute_instance.workspace["wsa"] will be destroyed
   # google_service_account.workspace["wsa"] will be destroyed
@@ -118,7 +135,10 @@ SPL_PROXY_DSN=x
 spl_via_proxy() { echo "proxy up"; "$@"; }
 _spl_th_tenant_exists() { echo "exists ${STUB_TENANT:-0}"; }
 _spl_th_mark_sql() { echo "mark $2" >>"$STUB_LOG"; echo "prev ready 1"; }
-spl_pg_env() { { echo "SQL $*"; cat; } >>"$STUB_LOG"; echo "left ${STUB_LEFT:-0}"; }
+spl_pg_env() {
+  local q; q="$(cat)"; printf 'SQL %s\n%s\n' "$*" "$q" >>"$STUB_LOG"
+  case "$q" in *wdel-shared*) echo "$STUB_SHARED" ;; *wdel-tenant*) echo "$STUB_REPOS" ;; *) echo "left ${STUB_LEFT:-0}" ;; esac
+}
 spl_th_cnf_push() { echo "push $1" >>"$STUB_LOG"; }
 eval "$SN"
 S
@@ -221,7 +241,7 @@ reset; sites STUB_STATE='Error acquiring the state lock'
 B='spl_wdel_boxes_down wsa box-a box-b'
 run "$B" DRY_RUN=0 CONFIRM_TENANT_ID=wsa BOX_SSH_BOX_A=op@box-a.example WDEL_DIR_BOX_B=/opt/x
 [[ $rc == 0 ]] && called '^ssh op@box-a.example bash -s$' && called '^ssh box-b bash -s$' &&
-  called '^script cd /srv/desk/csi-spl-orc && env ENV=dev TENANT_ID=wsa CONFIRM_TENANT_ID=wsa DRY_RUN=0 ./run -a do_spl_box_workspace_teardown </dev/null$' && called '^script cd /opt/x/csi-spl-orc '; ok "boxes: each box gets the teardown action over ssh" $?
+  called '^script cd /srv/desk/csi-spl-orc && env ENV=dev TENANT_ID=wsa REPO_SLUG= CONFIRM_TENANT_ID=wsa DRY_RUN=0 ./run -a do_spl_box_workspace_teardown </dev/null$' && called '^script cd /opt/x/csi-spl-orc '; ok "boxes: each box gets the teardown action over ssh" $?
 run "$B" STUB_SSH_BAD=box-a
 [[ $rc != 0 ]] && called '^ssh box-b' && called 'DRY_RUN=1 ' && grep -q 'not off these boxes: box-a$' <<<"$out"; ok "boxes: box-a fails, box-b is still tried, box-a is named; the default is a dry run" $?
 run "$B" 'CONFIRM_TENANT_ID=x; touch y'
@@ -231,9 +251,78 @@ run 'do_spl_box_workspace_teardown() { echo "here $TENANT_ID $DRY_RUN"; }; spl_w
 run 'spl_wdel_boxes_down wsa'
 [[ $rc != 0 ]] && grep -q 'no box named' <<<"$out"; ok "boxes: an empty box list is refused, not passed" $?
 
-# --- 5. protected -------------------------------------------------------------------------
+# --- 5. repo -------------------------------------------------------------------------------
+g remote set-url origin 'git@github.com:Fake-Org/hub.git'
+printf 'mirror: infra-org/tool.x\nother: fake-org/shop-web-extra\n' >"$FAKE/csi-spl-orc/refs.txt"; g add csi-spl-orc/refs.txt; g commit -q -m refs
+REC="$T/var/workspace-delete/dev-wsa.repos.json"; SENT="${REC%.repos.json}.repo-delete-sent"
+row() { printf 'wdel-repo {"slug":"%s","primary":%s,"provider":"%s","url":"%s"}\n' "$1" "${2:-true}" "${3:-github}" "${4:-https://github.com/$1}"; }
+shared() { printf 'wdel-seen 3\nwdel-shared workspace_repos %s\nwdel-shared release_notes %s\nwdel-shared estate_deploys %s\nwdel-shared commit_human_time %s\nwdel-end' "$@"; }
+NONE=$(shared 0 0 0 0)
+rec() { run 'spl_wdel_repos_record wsa' STUB_REPOS="$1"; }
+live() { printf 'wdel-tenant 1\n%s\nwdel-end' "$1"; }
+erase() { run 'spl_wdel_repo_down wsa' DRY_RUN=0 DELETE_REPO=1 STUB_SHARED="$NONE" "$@"; }
+sent() { called '-X DELETE'; }
+fresh() { rm -rf "${REC%/*}" "$GH_DIR"; mkdir -p "$GH_DIR"; echo Fake-Org/shop-web >"$GH_DIR/fake-org_shop-web"; rec "$(live "${1:-$(row fake-org/shop-web)}")"; }
+fresh
+[[ $rc == 0 && "$(jq -r '.[0].slug' "$REC")" == fake-org/shop-web && "$(stat -c %a "$REC")" == 600 ]] && called 'BEGIN READ ONLY'; ok "repo: the rows are recorded, mode 0600, read only" $?
+rec $'wdel-tenant 0\nwdel-end'
+[[ $rc == 0 && "$(jq length "$REC")" == 1 ]]; ok "repo: once the workspace is gone the record stays" $?
+rec "$(live "$(row fake-org/shop-new)")"
+[[ $rc == 0 && "$(jq -r '.[].slug' "$REC")" == fake-org/shop-new ]]; ok "repo: live rows replace an older record" $?
+rec $'wdel-tenant 1'
+[[ $rc != 0 && "$(jq -r '.[].slug' "$REC")" == fake-org/shop-new ]]; ok "repo: a read cut short is refused, the record unchanged" $?
+rm -f "$REC"; rec $'wdel-tenant 0\nwdel-end'
+[[ $rc != 0 && ! -e "$REC" ]]; ok "repo: a gone workspace with no record is refused" $?
+erase; [[ $rc != 0 ]] && ! sent; ok "repo: no record, no erase" $?
+
+fresh; run 'spl_wdel_repo_down wsa' DELETE_REPO=1 STUB_SHARED="$NONE"
+[[ $rc == 0 ]] && ! sent && [[ ! -e "$SENT" ]] && grep -q 'would erase https://github.com/fake-org/shop-web' <<<"$out"; ok "repo: the dry run sends no DELETE" $?
+erase DELETE_REPO=0; [[ $rc == 0 ]] && ! called '^gh'; ok "repo: without DELETE_REPO=1 it is kept" $?
+erase ENV=prd; [[ $rc != 0 && ! -s "$STUB_LOG" ]]; ok "repo: prd without OWNER_GO is refused" $?
+erase; [[ $rc == 0 && ! -e "$GH_DIR/fake-org_shop-web" ]] && called '^gh api -X DELETE repos/fake-org/shop-web$'; ok "repo: erased, 404 read" $?
+erase; [[ $rc == 0 ]] && ! sent; ok "repo: a second run sends nothing" $?
+fresh; erase STUB_GH_KEEP=1; [[ $rc != 0 ]] && sent && grep -q 'still answers' <<<"$out"; ok "repo: a repository that still answers after the erase fails" $?
+fresh "$(row fake-org/shop-web false)"; erase; [[ $rc != 0 ]] && ! sent; ok "check 4: not primary is refused" $?
+rec "$(live "")"; erase; [[ $rc == 0 ]] && ! called '^gh'; ok "repo: a workspace with no repository passes" $?
+for p in csitea/csi-spl fake-org/hub infra-org/tool.x; do
+  fresh "$(row "$p")"; echo "$p" >"$GH_DIR/${p/\//_}"
+  erase; [[ $rc != 0 ]] && ! sent && grep -q "$p is protected" <<<"$out"; ok "RED CONTROL check 1: $p is refused before the DELETE" $?
+done
+i=0
+for n in workspace_repos release_notes estate_deploys commit_human_time; do
+  c=(0 0 0 0); c[i++]=2; fresh
+  erase STUB_SHARED="$(shared "${c[@]}")"; [[ $rc != 0 ]] && ! sent && grep -q "is shared.*$n 2" <<<"$out"; ok "RED CONTROL checks 2, 3: another workspace's $n rows refuse" $?
+done
+fresh
+erase STUB_SHARED="${NONE/seen 3/seen 0}"; [[ $rc != 0 ]] && ! sent; ok "a sharing check that sees no row at all is refused" $?
+erase STUB_SHARED="${NONE%wdel-end}"; [[ $rc != 0 ]] && ! sent; ok "a sharing check cut short is refused" $?
+erase STUB_SHARED="$(grep -v estate_deploys <<<"$NONE")"; [[ $rc != 0 ]] && ! sent; ok "a sharing check with a table missing is refused" $?
+echo Fake-Org/renamed >"$GH_DIR/fake-org_shop-web"; erase; [[ $rc != 0 ]] && ! sent && grep -q 'answers as fake-org/renamed' <<<"$out"; ok "a renamed repository is refused" $?
+rm -f "$GH_DIR/fake-org_shop-web"; erase; [[ $rc != 0 ]] && ! sent; ok "a 404 before our own DELETE is refused" $?
+fresh; erase STUB_GH='gh: HTTP 403'; [[ $rc != 0 ]] && ! sent; ok "GitHub not readable is refused" $?
+fresh "$(row fake-org/shop-web true gitlab https://gitlab.com/fake-org/shop-web)"; erase; [[ $rc != 0 ]] && ! called '^gh'; ok "a repository that is not on GitHub is refused" $?
+
+# --- 6. clones --------------------------------------------------------------------------------
+O="$T/org" W="$T/wt"; mkdir -p "$O" "$W/lane"
+mk() { git init -q -b main "$1" && git -C "$1" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m x && git -C "$1" remote add origin "$2"; }
+mk "$O/shop-web" git@github.com:Fake-Org/shop-web.git
+git -C "$O/shop-web" worktree add -q "$W/lane/shop" 2>/dev/null
+mk "$O/two-remotes" https://github.com/fake-org/shop-web; git -C "$O/two-remotes" remote add up https://github.com/fake-org/other
+mk "$O/extra" https://github.com/fake-org/shop-web-extra.git
+mk "$O/hub" git@github.com:fake-org/hub.git
+clones() { run "$1" SPL_ORG_DIR="$O" SPL_WT_ROOT="$W" SPL_WT_ROOTS="$W" "${@:2}"; }
+clones 'spl_wdel_clones_down fake-org/shop-web'
+[[ $rc == 0 && -d "$O/shop-web" && -d "$W/lane/shop" && "$(grep -c "^    $T" <<<"$out")" == 2 ]]; ok "clones: the dry run lists the clone and its worktree" $?
+clones 'spl_wdel_clones_down fake-org/shop-web' DRY_RUN=0
+[[ $rc == 0 && ! -e "$O/shop-web" && ! -e "$W/lane/shop" && -d "$O/two-remotes" && -d "$O/extra" && -d "$O/hub" ]]; ok "clones: both are removed; two remotes, a longer name and another repository stay" $?
+clones 'spl_wdel_clones_down fake-org/hub' DRY_RUN=0
+[[ $rc != 0 && -d "$O/hub" ]]; ok "clones: a protected repository is refused" $?
+clones 'do_spl_box_workspace_teardown' TENANT_ID=wsa CONFIRM_TENANT_ID=wsa DRY_RUN=0 REPO_SLUG=fake-org/hub
+[[ $rc != 0 && -d "$O/hub" ]] && grep -q 'is protected' <<<"$out"; ok "clones: the box action refuses a protected REPO_SLUG first" $?
+
+# --- 7. protected -------------------------------------------------------------------------
 bad=""
-for fn in spl_wdel_vm_down spl_wdel_host_down "spl_wdel_boxes_down"; do
+for fn in spl_wdel_vm_down spl_wdel_host_down spl_wdel_boxes_down spl_wdel_repos_record spl_wdel_repo_down; do
   for t in t1 csitea system; do
     run "DRY_RUN=0 $fn $t box-a"
     [[ $rc != 0 && ! -s "$STUB_LOG" ]] && grep -q 'is protected' <<<"$out" || bad+=" $fn/$t"

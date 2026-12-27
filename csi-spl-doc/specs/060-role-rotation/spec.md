@@ -608,7 +608,9 @@ is never rewritten to swap `LEASE_MASTER` and `LEASE_FAILOVER`:
   rotation that is still in flight (FR-020). The orch ack takes at most
   15 min from `:05`, so in the worst case the dispatch rotation starts at
   about `:20`. Every FAIL and DONE of the dispatch run then reaches the new
-  orchestrator.
+  orchestrator. An orch state written before the box's last boot is of a
+  rotation the reboot cut off: it is not in flight, and it holds neither the
+  dispatch run nor the heal off (one `NOTE` line says so, SPL-9702).
 - **FR-052** No rotation within `ROTATE_BOOT_GRACE` (900 s) of boot, or of a
   session restore (the restore marker), while the panes are still churning.
 - **FR-053** The cron lines are installed on every machine. On a standby
@@ -1141,5 +1143,6 @@ seconds as SPAWN.
 | 1.10 | 2026-12-18 | SPL-8390 (C7, FR-044): the standby swap counts `S2 kind=login` out once login-check could not restore the seat, and a claude seat out goes to the grok standby, not to claude on the same login |
 | 1.11 | 2026-12-20 | SPL-8642 (FR-040): the dispatcher seed names the live orchestrator, not the one its brief was rendered with; a c-002 brief rendered while a-001 held the orch sent its retire reports to a-001's unread inbox |
 | 1.12 | 2026-12-21 | SPL-7818 (FR-017): notice strips start and respawn in the seat spool dir (`-c`, `SPOOL_NOTICE_PANE_V=9`); `orphan-process-reap.func.sh` spares non-test-fixture processes of a live seat by live tmux pane, live spool-dir args, or live `.pokes/notices.log` strip command line |
+| 1.13 | 2026-12-27 | SPL-9702 (FR-051): an orch state written before the box's last boot is not in flight; it holds neither the dispatch run nor the heal off |
 
 <!-- last-edit: 2026-10-02T04:40:00Z — CLE-77941 -->

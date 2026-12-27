@@ -223,12 +223,32 @@ spl_disp_rotate_auto() {
 # until the next orch rotation (20261002T1515Z GATE SKIP orch-busy)
 spl_disp_in_flight() { [[ -n "$1" && "$1" != DONE && "$1" != FAIL && "$1" != ABORT && "$1" != ALERT ]]; }
 
+# spl_disp_orch_phase RID STEP: DISP_ORCH_PH = the phase of the orch rotation
+# in flight on this machine, empty when there is none. A state written before
+# the box booted (its epoch < <proc>/stat btime) is of a rotation the reboot
+# cut off, so not in flight; one stdout line says so (20261227T0205Z-orch:
+# QUIESCE 02:05:17Z, reboot 02:05:27Z, the 02:45Z run SKIP orch-busy,
+# SPL-9702). No epoch or no btime readable: in flight, as the phase says.
+spl_disp_orch_phase() {
+  local orid="" ph="" ep="" bt
+  DISP_ORCH_PH=""
+  read -r orid ph ep _ 2>/dev/null < "$LEASE_DIR/rotate.orch.state" || true
+  spl_disp_in_flight "$ph" || return 0
+  bt="$(awk '$1 == "btime" {print $2}' "${LEASE_PROC_ROOT:-/proc}/stat" 2>/dev/null || true)"
+  if [[ "$ep" =~ ^[0-9]+$ && "$bt" =~ ^[0-9]+$ ]] && (( ep < bt )); then
+    printf '%s %s %s NOTE orch rotation %s at %s is not in flight: the box booted after it (btime %s > %s)\n' \
+      "$(date -u +%FT%TZ)" "$1" "$2" "$orid" "$ph" "$bt" "$ep"
+    return 0
+  fi
+  DISP_ORCH_PH="$ph"
+}
+
 # FR-051: an orch rotation of this machine in flight goes first.
 spl_disp_wait_orch() {
   local t0=$SECONDS ph
   while :; do
-    ph="$(cut -d' ' -f2 "$LEASE_DIR/rotate.orch.state" 2>/dev/null || true)"
-    spl_disp_in_flight "$ph" && [[ "$ph" != GATE ]] || return 0
+    spl_disp_orch_phase "$1" GATE; ph="$DISP_ORCH_PH"
+    [[ -n "$ph" && "$ph" != GATE ]] || return 0
     (( SECONDS - t0 >= ROTATE_SEQ_WAIT )) && { spl_rotate_log "$1" GATE SKIP "orch-busy (orch rotation at $ph)"; return 1; }
     sleep "$ROTATE_POLL"
   done
@@ -296,7 +316,8 @@ spl_disp_heal_only() {
   if [[ "${ROTATE_FORCE:-0}" != 1 ]] && (( $(spl_rotate_uptime) < ROTATE_BOOT_GRACE )); then
     spl_disp_heal_say "$rid" "boot ($(spl_rotate_uptime)s < ${ROTATE_BOOT_GRACE}s)"; return 0
   fi
-  if spl_disp_in_flight "$(cut -d' ' -f2 "$LEASE_DIR/rotate.orch.state" 2>/dev/null || true)"; then
+  spl_disp_orch_phase "$rid" HEAL
+  if [[ -n "$DISP_ORCH_PH" ]]; then
     spl_disp_heal_say "$rid" "orch-busy"; return 0
   fi
   spl_disp_heal_count; (( nm && nf )) && { spl_disp_heal_say "$rid" "both alive"; return 0; }

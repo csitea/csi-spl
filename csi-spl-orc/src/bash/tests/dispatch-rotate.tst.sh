@@ -34,6 +34,8 @@
 #  11. ROTATE_CMD=heal: dead -> healed (rotate.log, no rotation), alive or on
 #      a usage-limit pane -> untouched, back within the confirm window ->
 #      untouched, two at once -> one heal, gates (in flight, ROTATE_HEAL=0)
+#      2 + 11, SPL-9702: an orch QUIESCE state older than the box's btime
+#      holds neither the gate nor the heal; controls: a fresh one does
 #  12. RELEASE with the fleet lease on another machine -> SKIP standby, DONE,
 #      no alert, no resume; on this machine a wrong holder still FAILs and
 #      the alert names the new pid (20261006T1315Z-master on sat)
@@ -413,6 +415,21 @@ world; echo "20261002T1505Z-orch ALERT $(date +%s)" >"$D/rotate.orch.state"
 act >"$T/o" 2>&1
 ! grep -q 'orch-busy' "$T/o" && grep -q ' GATE PLAN pass' "$T/o" &&
   pass "2. an orch rotation that ended at ALERT does not hold the dispatchers off" || fail "2. ALERT: $(cat "$T/o")"
+# SPL-9702: a reboot cut the orch rotation off at QUIESCE and its state stayed
+# (20261227T0205Z-orch): written before the boot = not in flight, one line says so
+orch_state() {  # <state age s | -> <boot age s | ->: a QUIESCE state, the box's btime
+  local now; now="$(date +%s)"
+  if [[ "$1" == - ]]; then echo "20261227T0205Z-orch QUIESCE"; else echo "20261227T0205Z-orch QUIESCE $(( now - $1 ))"; fi >"$D/rotate.orch.state"
+  rm -f "$T/proc/stat"; [[ "$2" == - ]] || echo "btime $(( now - $2 ))" >"$T/proc/stat"
+}
+world; orch_state 2400 2390; act >"$T/o" 2>&1
+! grep -q 'orch-busy' "$T/o" && grep -q ' GATE PLAN pass' "$T/o" && ! grep -q ERRTRAP "$T/o" &&
+  [[ "$(grep -c ' GATE NOTE orch rotation 20261227T0205Z-orch at QUIESCE is not in flight: the box booted after it' "$T/o")" == 1 ]] &&
+  pass "2. an orch QUIESCE state from before the boot does not hold the dispatchers off, one line says so (SPL-9702)" || fail "2. preboot: $(cat "$T/o")"
+world; orch_state 60 2390; gate "orch-busy (orch rotation at QUIESCE)" "CONTROL: an orch QUIESCE state from after the boot: SKIP orch-busy"
+world; orch_state 2400 -; gate "orch-busy (orch rotation at QUIESCE)" "CONTROL: no btime readable: SKIP orch-busy"
+world; orch_state - 60; gate "orch-busy (orch rotation at QUIESCE)" "CONTROL: a state with no epoch: SKIP orch-busy"
+rm -f "$T/proc/stat"
 
 # --- 3. T-DISP-HAPPY ------------------------------------------------------------------------
 world; cp "$D/lease.conf" "$T/conf.before"
@@ -750,6 +767,13 @@ world; rm -rf "$T/proc/103"; printf 'ROTATE_RID=20261002T1100Z-master\nROTATE_PH
 heal >"$T/o" 2>&1
 [[ "$(nsetup)" == 0 ]] && grep -q ' HEAL SKIP rotation 20261002T1100Z-master in flight at ACK' "$T/o" &&
   pass "11. a rotation in flight (ctx): no heal" || fail "11. in flight: $(cat "$T/o")"
+# SPL-9702: the same stale orch state holds no heal off; a fresh one does
+world; rm -rf "$T/proc/103"; orch_state 2400 2390; heal >"$T/o" 2>&1
+[[ "$(nsetup)" == 1 ]] && grep -q ' HEAL NOTE orch rotation 20261227T0205Z-orch at QUIESCE is not in flight' "$T/o" && ! grep -q ERRTRAP "$T/o" &&
+  pass "11. an orch state from before the boot: the dead failover is healed (SPL-9702)" || fail "11. preboot: $(cat "$T/o")"
+world; rm -rf "$T/proc/103"; orch_state 60 2390; heal >"$T/o" 2>&1; rm -f "$T/proc/stat"
+[[ "$(nsetup)" == 0 ]] && grep -q ' HEAL SKIP orch-busy' "$T/o" &&
+  pass "11. CONTROL: an orch rotation in flight since the boot: no heal" || fail "11. orch in flight: $(cat "$T/o")"
 world; rm -rf "$T/proc/103"; echo 'ROTATE_HEAL=0' >"$D/rotate.conf"
 heal >"$T/o" 2>&1; rm -f "$D/rotate.conf"
 [[ "$(nsetup)" == 0 ]] && grep -q ' HEAL SKIP disabled' "$T/o" && pass "11. rotate.conf ROTATE_HEAL=0: off" || fail "11. off: $(cat "$T/o")"

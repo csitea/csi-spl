@@ -21,6 +21,9 @@
 #   B4. a re-run with TOKEN_RELABEL_EXPECT=0 matches 0 rows (idempotent)
 #   B5. CONTROLS: stripping `NOT priced` alone overwrites priced cost=0 row;
 #       stripping `cost_micros = 0` alone overwrites unpriced cost>0 row
+#   B6. SPL-7982: under PGTZ=Europe/Helsinki a 23:30Z event re-rolls into its
+#       UTC day, also with `SET LOCAL timezone = 'UTC'` stripped; CONTROL: the
+#       old `::timestamptz` day-boundary casts without that pin miss it
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -210,5 +213,56 @@ v9b="$(q "SELECT vendor || ':' || agent_id FROM fleet_token_burn_events WHERE id
 [[ "$v9b" == "agy:c-2b (agy)" ]] &&
   pass "B5b. CONTROL: without cost_micros = 0 alone, unpriced cost>0 row id=9 is overwritten" ||
   fail "B5b. CONTROL: id=9=$v9b ($(cat "$T/o"))"
+
+# B6. SPL-7982 (spec 207 T05): the day-boundary casts are UTC whatever the psql
+# session TimeZone. PGTZ=Europe/Helsinki (UTC+2 in November) runs each case; the
+# 23:30Z event belongs to UTC day 2026-11-07, which in Helsinki is already 11-08.
+# The real file also pins `SET LOCAL timezone = 'UTC'`, so B6b strips that pin to
+# prove the casts alone hold, and B6c (RED CONTROL) also puts the old
+# `::timestamptz` casts back: the event then falls outside the re-roll window.
+b6_seed() {
+  row "$1" c-7 claude gemini-3.8-flash 2026-11-07T23:30:00Z 700 70 0 0 0 false
+  row "$1" c-8 claude claude-opus-5-5 2026-11-07T10:00:00Z 800 80 0 0 5 true
+  q "INSERT INTO fleet_token_burn_daily (day_bucket, box_tag, agent_id, vendor, model, minutes,
+     tokens_in, tokens_out, cache_read, cache_write, cost_micros, currency, is_metered)
+     VALUES ('2026-11-07', '$1', 'c-7', 'claude', 'gemini-3.8-flash', 1, 700, 70, 0, 0, 0, 'USD', true)" >/dev/null
+}
+b6_days() { q "SELECT string_agg(agent_id || '=' || vendor || ':' || minutes || ':' || tokens_in, ',' ORDER BY agent_id) FROM fleet_token_burn_daily WHERE day_bucket = '2026-11-07' AND box_tag = '$1'"; }
+b6_run() {
+  PGTZ=Europe/Helsinki runp "$1" TOKEN_RELABEL_BOX="$2" TOKEN_RELABEL_FROM=2026-11-07T00:00:00Z TOKEN_RELABEL_EXPECT=1 DRY_RUN=0
+}
+b6_want_fn() { printf 'c-7 (agy)=agy:1:700,c-8=claude:1:800'; }
+mkdir -p "$T/tz/src/bash/run" "$T/tzr/src/bash/run"; ln -s "$PROJ_ROOT/lib" "$T/tz/lib"; ln -s "$PROJ_ROOT/lib" "$T/tzr/lib"
+python3 - "$FUNC" "$T/tz/src/bash/run/spl-token-burn-relabel-vendor.func.sh" "$T/tzr/src/bash/run/spl-token-burn-relabel-vendor.func.sh" <<'PY_CTL_TZ'
+import sys; s = open(sys.argv[1]).read()
+pin = "SET LOCAL timezone = 'UTC';\n"
+assert s.count(pin) == 2
+s = s.replace(pin, "")
+open(sys.argv[2], "w").write(s)
+fixed = {
+  "(d.day_bucket::timestamp AT TIME ZONE 'UTC')": "d.day_bucket::timestamptz",
+  "((d.day_bucket + 1)::timestamp AT TIME ZONE 'UTC')": "(d.day_bucket + 1)::timestamptz",
+  "((:'min_day')::date::timestamp AT TIME ZONE 'UTC')": "(:'min_day')::timestamptz",
+  "(((:'max_day')::date + 1)::timestamp AT TIME ZONE 'UTC')": "((:'max_day')::date + 1)::timestamptz",
+}
+n = 0
+for a, b in fixed.items():
+    n += s.count(a); s = s.replace(a, b)
+assert n == 6, n
+open(sys.argv[3], "w").write(s)
+PY_CTL_TZ
+
+b6_seed tz1; b6_run "$FUNC" tz1; rc=$?; d="$(b6_days tz1)"
+[[ $rc -eq 0 && "$d" == "$(b6_want_fn)" ]] &&
+  pass "B6a. PGTZ=Europe/Helsinki: the 23:30Z event re-rolls into UTC day 2026-11-07, orphaned c-7 row gone" ||
+  fail "B6a. rc=$rc days=$d $(cat "$T/o")"
+b6_seed tz2; b6_run "$T/tz/src/bash/run/spl-token-burn-relabel-vendor.func.sh" tz2; rc=$?; d="$(b6_days tz2)"
+[[ $rc -eq 0 && "$d" == "$(b6_want_fn)" ]] &&
+  pass "B6b. without SET LOCAL timezone, PGTZ=Europe/Helsinki: the AT TIME ZONE 'UTC' casts alone keep the 23:30Z event in its UTC day" ||
+  fail "B6b. rc=$rc days=$d $(cat "$T/o")"
+b6_seed tz3; b6_run "$T/tzr/src/bash/run/spl-token-burn-relabel-vendor.func.sh" tz3; d="$(b6_days tz3)"
+[[ "$d" == "c-8=claude:1:800" ]] &&
+  pass "B6c. CONTROL: old ::timestamptz casts without the pin, PGTZ=Europe/Helsinki: the 23:30Z event misses its UTC day re-roll (days=$d)" ||
+  fail "B6c. CONTROL: expected the c-7 (agy) daily row missing, got days=$d ($(cat "$T/o"))"
 
 (( fails == 0 )) && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

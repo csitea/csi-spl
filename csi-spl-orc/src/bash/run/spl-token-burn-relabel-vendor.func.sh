@@ -187,14 +187,14 @@ DELETE FROM fleet_token_burn_daily d
    AND (:'box' = '' OR d.box_tag = :'box')
    AND EXISTS (
      SELECT 1 FROM fleet_token_burn_events e0
-      WHERE e0.minute_bucket >= d.day_bucket::timestamptz
-        AND e0.minute_bucket < (d.day_bucket + 1)::timestamptz
+      WHERE e0.minute_bucket >= (d.day_bucket::timestamp AT TIME ZONE 'UTC')
+        AND e0.minute_bucket < ((d.day_bucket + 1)::timestamp AT TIME ZONE 'UTC')
         AND e0.box_tag = d.box_tag
    )
    AND NOT EXISTS (
      SELECT 1 FROM fleet_token_burn_events e
-      WHERE e.minute_bucket >= d.day_bucket::timestamptz
-        AND e.minute_bucket < (d.day_bucket + 1)::timestamptz
+      WHERE e.minute_bucket >= (d.day_bucket::timestamp AT TIME ZONE 'UTC')
+        AND e.minute_bucket < ((d.day_bucket + 1)::timestamp AT TIME ZONE 'UTC')
         AND e.box_tag = d.box_tag AND e.agent_id = d.agent_id
    );
 WITH roll AS (
@@ -206,8 +206,8 @@ WITH roll AS (
     coalesce(min(e.currency) FILTER (WHERE e.priced), min(e.currency)), bool_or(e.is_metered),
     (array_agg(e.work_tenant ORDER BY e.minute_bucket DESC))[1], now()
   FROM fleet_token_burn_events e
-  WHERE e.minute_bucket >= (:'min_day')::timestamptz
-    AND e.minute_bucket < ((:'max_day')::date + 1)::timestamptz
+  WHERE e.minute_bucket >= ((:'min_day')::date::timestamp AT TIME ZONE 'UTC')
+    AND e.minute_bucket < (((:'max_day')::date + 1)::timestamp AT TIME ZONE 'UTC')
   GROUP BY 1, 2, 3
   ON CONFLICT (day_bucket, box_tag, agent_id) DO UPDATE SET vendor = EXCLUDED.vendor, model = EXCLUDED.model,
     minutes = EXCLUDED.minutes, tokens_in = EXCLUDED.tokens_in, tokens_out = EXCLUDED.tokens_out,

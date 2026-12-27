@@ -30,31 +30,39 @@
 #      coloured, no stderr) gives its last stdout line. Red control: master's 2>/dev/null readers print
 #      the fixed "(not read: ...)" text, so the three cases fail there
 #  10. the lane mix gives no vendor fit for private data: nothing queued, rc 1,
-#      no stamp, and no topic opened (SPL-9395 W2)
-#  10b. nor is one opened when the night's date, the gathered file, the stale
-#      check, the brief template or the queue's hub fails: rc 1, no post, no
-#      queue op. Control: the same run with nothing broken posts once. Red
-#      control: 282f396924 opened the topic before all of them
+#      no stamp, nothing posted
+#  10b. nor is anything posted when the night's date, the gathered file, the
+#      stale check, the brief template or the queue's hub fails: rc 1, no
+#      post, no queue op. Control: the same run with nothing broken posts
+#      nothing and queues the lane (SPL-9733: no topic per night)
 #  11. the cron row: manifest row reflection every 15 min after zombie-topics,
 #      its script is executable, refuses a worktree, passes REFLECTION_DRY_RUN
 #      from lease.conf
-#  12. the brief names its discussion on a Discussion: line, the night's own
-#      reflection topic, so li_discussion_from_brief never picks a topic of
-#      the gathered owner messages (SPL-5646)
+#  12. the brief names its discussion on a Discussion: line, the ONE
+#      discussion of #reports in cnf env.rhythm.reflection_discussion
+#      (SPL-9733; owner HUM-10, t1 1b31d6b1 msg e80d9623), so
+#      li_discussion_from_brief never picks a topic of the gathered owner
+#      messages (SPL-5646), and nothing is posted: no topic per night. Red
+#      on origin/master 838d5659d5: it opened a topic per night (one post)
+#      and named that one (commit body)
 #  12b. the template's Discussion: line holds no fixed uuid. Red control: the
 #      old line back (the owner topic c0b0d572, archived 2026-11-04) renders
 #      a brief whose Discussion: is not the night's topic, and the template
 #      check names the uuid
-#  12c. no topic for the night (the topic list fails, the post fails or names
-#      no topic, the archive state of the night's topic is unread): one FATAL
-#      line, rc 1, no queue op, no stamp; a failed read gathers nothing either
-#  12d. neither all.env.yaml nor the gather names a fixed reflection topic
-#  12e. each night's row names a discussion the hub holds and lists as live
-#      (SPL-9395), on a fake hub: a topic fixed in the cnf that is gone, or
-#      archived, is never named; the night's topic is opened once: a retry
-#      takes the live one of that title, an archived one or another night's
-#      is not taken. Red control: origin/master's gather names the cnf topic
-#      in both cases (commit body)
+#  12c. the discussion is not usable (no key or no full uuid in the cnf, its
+#      archive state unread, the hub not answering whether it holds it, gone,
+#      archived and not opened again): one FATAL line, rc 1, nothing
+#      gathered, no queue op, no stamp, no post, and ONE blocker line to the
+#      dispatch holder; a second tick the same night sends none
+#  12d. all.env.yaml names the discussion of #reports; the gather names no
+#      fixed topic itself
+#  12e. on a fake hub that answers like the real one (SPL-9395, SPL-9316): a
+#      live discussion is named; an archived one is opened again once
+#      (do_spl_topic_archive MODE=unarchive) and named; a gone one is never
+#      named and no other is opened. A retry the same night posts nothing and
+#      puts the same ask. A second night in the same discussion is queued
+#      with its own slug, after a first night that is done, and while the
+#      first night's lane is still live (section 8 does not end its issue)
 #  13. the owner SQL on a real Postgres (rdb migrations, runtime login): an
 #      owner with role admin and a biz_owner are listed; a tester, a developer,
 #      an older post, another workspace are not. Red control: the old
@@ -225,6 +233,11 @@ cat >"$T/diss.json" <<'EOF'
  {"key": "SPL-800", "title": "an old one", "status": "diss", "canceled_at": "2026-01-10T12:00:00Z", "updated_at": "2026-01-10T12:00:00Z"}]}}
 EOF
 DISC=33333333-0000-4000-8000-000000000003
+NEWT=34343434-0000-4000-8000-000000000034
+printf 'env:\n  rhythm:\n    reflection_discussion: %s\n' "$DISC" >"$T/cnf.yaml"
+printf '#!/bin/bash\necho "send $*" >>"%s/calls.log"\n' "$T" >"$T/bin/send"
+printf '#!/bin/bash\necho "{\\"lanes\\": []}"\n' >"$T/bin/live"
+chmod +x "$T/bin/send" "$T/bin/live"
 echo '{"topics": [], "next": null}' >"$T/topics.json"
 LONG_TITLE="stalled: $(printf 'x%.0s' {1..100})"
 cat >"$T/wip.json" <<EOF
@@ -277,15 +290,18 @@ spl_spawn_q_resolve() { echo "$ASK_ID"; }
 spl_spawn_q_op() { echo "qop $*" >>"$STUB_LOG"; echo "{\"position\": 1, \"queue_len\": 1, \"summary\": \"x\"}"; }
 spl_spawn_q_reply() { :; }
 do_spl_topic_list() { echo "topics $CHANNEL as $DESK_AGENT dry=$DRY_RUN" >>"$STUB_LOG"; [[ "${TOPICS_FAIL:-0}" != 1 ]] || { do_log "FATAL no desk for $DESK_AGENT"; return 1; }; cat "$T/topics.json"; }
-do_spl_desk_post() { echo "post $DESK_CHANNEL as $DESK_AGENT dry=$DRY_RUN $DESK_BODY" >>"$STUB_LOG"
-  case "${POST_FAIL:-0}" in 1) do_log "FATAL $DESK_AGENT is not a member of #$DESK_CHANNEL"; return 1 ;; 2) echo "{\"send\": \"sent\"}" ;; *) echo "{\"send\": {\"task_id\": \"$DISC\"}}" ;; esac; }
+do_spl_desk_post() { echo "post $DESK_CHANNEL as $DESK_AGENT dry=$DRY_RUN $DESK_BODY" >>"$STUB_LOG"; echo "{\"send\": {\"task_id\": \"$NEWT\"}}"; }
+do_spl_topic_archive() { echo "unarchive $TOPIC mode=$MODE as $DESK_AGENT dry=$DRY_RUN" >>"$STUB_LOG"
+  [[ "${UNARCH_FAIL:-0}" != 1 ]] || { do_log "FATAL unarchive $TOPIC as $DESK_AGENT: not_allowed"; return 1; }
+: >"$T/unarchived.$TOPIC"; echo "{\"mode\": \"$MODE\", \"archive\": {\"task_id\": \"$TOPIC\", \"archived\": false}}"; }
 eval "${BREAK:-:}"
 do_spl_reflection_gather'
 
 # run NOW [VAR=value]...: the action, output in $T/out, rc in $rc.
 run() {
   local now="$1"; shift
-  SNIPPET="$STUBS" in_orc T="$T" DISC="$DISC" RHYTHM_NOW="$now" SPOOL_ROOT="$T/spool" SPOOL_BOX_TAG=box-a \
+  SNIPPET="$STUBS" in_orc T="$T" DISC="$DISC" NEWT="$NEWT" RHYTHM_NOW="$now" SPOOL_ROOT="$T/spool" SPOOL_BOX_TAG=box-a \
+    REFLECTION_CNF="$T/cnf.yaml" REFLECTION_SEND="$T/bin/send" SPAWN_PLACE_ARCHIVED_CMD="$T/bin/live" \
     REFLECTION_STATE="$T/stamp" REFLECTION_DIR="$T/spool/dispatch/reflection" SPAWN_PLACE_BRIEF_DIR="$T/briefs" \
     REFLECTION_REPO="$R" REFLECTION_ZOMBIE_LOG="$T/zombie.log" REFLECTION_MIX_CMD="$T/bin/mix" \
     LI_SPEC_REPO="$R" LI_SPEC_FETCH_TIMEOUT=5 ENV= TENANT_ID= DESK_AGENT= "$@" >"$T/out" 2>&1
@@ -320,13 +336,14 @@ grep -q "^qop queue .* c-001@box-a  claude:$SLUG refactor" "$T/calls.log" &&
   pass "2. one ask put on the hub, topic $SLUG; the vendor asked as specs_and_docs on private data" || fail "2. hub: $(cat "$T/calls.log")"
 [[ "$(jq -r '.asks[0].discussion' "$T/ask.json" 2>/dev/null)" == "$DISC" ]] &&
   pass "2c. the ask's hub row carries the reflection's discussion (SPL-9316)" || fail "2c. row: $(cat "$T/ask.json" 2>/dev/null)"
-# --- 12. the brief's discussion is its Discussion: line, the cnf topic ------------
+# --- 12. the brief's discussion is the cnf's one discussion of #reports -----------
 LIB="$PROJ_ROOT/src/bash/features/spawn-agents/lib/lane-issue.inc.sh"
 disc_of() { bash -c 'do_log() { :; }; . "$1"; li_discussion_from_brief "$2"' _ "$LIB" "$1" 2>/dev/null; }
 got="$(disc_of "$B")"
-[[ "$got" == "$DISC" ]] && grep -qx "Discussion: $DISC" "$B" &&
-  [[ "$(grep -c '^post ' "$T/calls.log")" == 1 ]] && grep -q "^post spool-hub-ops as c-002 dry=0 \*\*Reflection $NIGHT\*\*: " "$T/calls.log" &&
-  pass "12. the brief's discussion is the night's own topic, opened once in #spool-hub-ops (its Discussion: line)" || fail "12. discussion: '$got'"
+[[ "$got" == "$DISC" ]] && grep -qx "Discussion: $DISC" "$B" && grep -qx "Topic: $DISC" "$B" &&
+  ! grep -q '^post \|^topics \|^unarchive \|^send ' "$T/calls.log" &&
+  pass "12. the brief's discussion is the one discussion of #reports from the cnf; nothing posted, no topic opened (SPL-9733)" ||
+  fail "12. discussion: '$got' $(grep '^post\|^topics\|^unarchive\|^send' "$T/calls.log")"
 [[ "$(cat "$T/stamp" 2>/dev/null)" == "$NIGHT" ]] && pass "2. the night is stamped $NIGHT" || fail "2. stamp: $(cat "$T/stamp" 2>/dev/null)"
 [[ "$(snap)" == "$BEFORE" ]] && pass "3. nothing is written to git (fixture refs and status, this checkout's status)" ||
   fail "3. git changed: $(diff <(echo "$BEFORE") <(snap))"
@@ -342,50 +359,79 @@ got="$(disc_of "$T/briefs/$SLUG.md")"
   pass "12b. red control: the old Discussion: line renders '$got', not the night's topic, and the template check names it" ||
   fail "12b. red control did not go red: '$got'"
 
-# --- 12c. no topic for the night: one FATAL line, nothing queued --------------------
-printf '#!/bin/bash\necho "hub: 503"\n' >"$T/bin/unread"; chmod +x "$T/bin/unread"
-titled() { jq -nc --arg t "$2" --arg i "$1" '{topics: [{task_id: $i, subject: $t}], next: null}' >"$T/topics.json"; }
-for c in "TOPICS_FAIL=1|the topics of #spool-hub-ops were not read" "POST_FAIL=1|no topic was opened .*not a member" \
-  "POST_FAIL=2|no topic was opened" "SPAWN_PLACE_ARCHIVED_CMD=$T/bin/unread|the archive state of the night's topic $DISC was not read"; do
-  bad="${c%%|*}"; reset; [[ "$bad" != SPAWN_PLACE* ]] || titled "$DISC" "**Reflection $NIGHT**: the page"
-  run "$NIGHT_NOW" DRY_RUN=0 "$bad"
-  [[ $rc != 0 && ! -e "$T/stamp" && ! -e "$T/briefs/$SLUG.md" ]] && { [[ "$bad" == POST_FAIL* ]] || [[ ! -e "$GF" ]]; } &&
-    ! grep -q '^qop\|^hub' "$T/calls.log" && [[ "$(grep -c 'FATAL' "$T/out")" == 1 ]] && grep -q "FATAL reflection: ${c#*|}" "$T/out" && grep -q "no discussion for the night of $NIGHT" "$T/out" &&
-    pass "12c. ${bad##*/}: one FATAL line, no brief, no queue op, no stamp" ||
-    fail "12c. $bad: rc=$rc $(cat "$T/calls.log") $(cat "$T/out")"
-done
-echo '{"topics": [], "next": null}' >"$T/topics.json"
-# --- 12d. no fixed reflection topic is left in the cnf or the gather -----------------
-! grep -q 'reflection_discussion:' "$PROJ_ROOT/../csi-spl-cnf/csi-spl/all.env.yaml" &&
-  ! grep -qE '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' "$PROJ_ROOT/src/bash/run/spl-reflection-gather.func.sh" &&
-  pass "12d. neither all.env.yaml nor the gather names a fixed reflection topic" || fail "12d. a fixed reflection topic is named"
-# --- 12e. the row's discussion exists and is live (SPL-9395) ------------------------
-# The fake hub holds $DISC (live) and $OLD (archived), and as the real one
-# answers any other full uuid back with no archive stamp. REFLECTION_CNF is
-# read by origin/master's gather only: the red control.
+# --- 12c. the discussion is not usable: one FATAL line, one line to the holder ----
+# hub_fake: answers as the real hub does (SPL-9395, SPL-9316): any full uuid
+# back as its topic; an 8-hex prefix names $DISC or $OLD, nothing else; $OLD
+# is archived until the do_spl_topic_archive stub opens it again; HUB_DOWN=1
+# answers nothing readable.
 GONE=99999999-0000-4000-8000-000000000009
 OLD=aaaaaaaa-0000-4000-8000-00000000000a
 cat >"$T/bin/hub" <<EOF2
 #!/bin/bash
-[[ "\$1" == $OLD ]] && echo '{"lanes": [], "topic_archived_at": "2026-01-14T00:00:00Z"}' || echo '{"lanes": []}'
+echo "\$1" >>"$T/hub.log"
+[[ "\${HUB_DOWN:-0}" != 1 ]] || { echo 'hub: 503'; exit 1; }
+case "\$1" in
+  $OLD) [[ -e "$T/unarchived.$OLD" ]] && echo '{"lanes": [], "topic": "$OLD"}' || echo '{"lanes": [], "topic": "$OLD", "topic_archived_at": "2026-01-14T00:00:00Z"}' ;;
+  ${DISC:0:8}) echo '{"lanes": [], "topic": "$DISC"}' ;;
+  ${OLD:0:8}) echo '{"lanes": [], "topic": "$OLD"}' ;;
+  ????????) echo '{"lanes": []}' ;;
+  *) echo "{\"lanes\": [], \"topic\": \"\$1\"}" ;;
+esac
 EOF2
-chmod +x "$T/bin/hub"
-night_row() { : >"$T/calls.log"; run "$NIGHT_NOW" DRY_RUN=0 SPAWN_PLACE_ARCHIVED_CMD="$T/bin/hub" "$@"; got="$(disc_of "$T/briefs/$SLUG.md")"; posts="$(grep -c '^post ' "$T/calls.log")"; }
-for id in "$GONE" "$OLD"; do
-  reset; printf 'env:\n  rhythm:\n    reflection_discussion: %s\n' "$id" >"$T/cnf.yaml"
-  night_row REFLECTION_CNF="$T/cnf.yaml"
-  [[ $rc == 0 && "$got" == "$DISC" ]] && grep -q '^qop queue ' "$T/calls.log" &&
-    pass "12e. a cnf topic that is $([[ $id == "$OLD" ]] && echo archived || echo gone) is not named: the row names a live one" ||
-    fail "12e. rc=$rc the row names '$got' ($([[ $id == "$OLD" ]] && echo archived || echo missing)), not the live $DISC"
+printf '#!/bin/bash\n[[ "${TAIL_DOWN:-0}" != 1 ]] || { echo "dial: refused"; exit 1; }\necho "spool: no messages visible for %%s" "$1"; exit 1\n' >"$T/bin/tail"
+chmod +x "$T/bin/hub" "$T/bin/tail"
+cnf_id() { printf 'env:\n  rhythm:\n    reflection_discussion: %s\n' "$1" >"$T/cnf.yaml"; }
+# night_row [VAR=value]...: tonight's row on the fake hub; the brief's discussion in $got.
+night_row() { : >"$T/calls.log"; run "$NIGHT_NOW" DRY_RUN=0 SPAWN_PLACE_ARCHIVED_CMD="$T/bin/hub" SPAWN_LINKS_TAIL_CMD="$T/bin/tail" "$@"
+  got="$(disc_of "$T/briefs/$SLUG.md")"; posts="$(grep -c '^post \|^topics ' "$T/calls.log")"; }
+for c in "-|no full uuid: ..)" "1b31d6b1|no full uuid: .1b31d6b1.)" "$DISC HUB_DOWN=1|its archive state was not read" \
+  "$GONE TAIL_DOWN=1|the hub did not answer whether it holds it" "$GONE|the hub holds no message of it" \
+  "$OLD UNARCH_FAIL=1|archived at 2026-01-14T00:00:00Z, and not opened again: FATAL unarchive"; do
+  set -- ${c%%|*}; id="$1"; shift; reset; cnf_id "${id#-}"; [[ "$id" != - ]] || printf 'env:\n  rhythm: {}\n' >"$T/cnf.yaml"
+  night_row "$@"
+  [[ $rc != 0 && ! -e "$T/stamp" && ! -e "$T/briefs/$SLUG.md" && ! -e "$GF" && "$posts" == 0 ]] && ! grep -q '^qop\|^hub' "$T/calls.log" &&
+    [[ "$(grep -c 'FATAL reflection' "$T/out")" == 1 && "$(grep -c '^send ' "$T/calls.log")" == 1 ]] && grep -q "FATAL reflection: .*${c#*|}" "$T/out" &&
+    grep -q "no discussion for the night of $NIGHT" "$T/out" && grep -q "^send --from c-001 --to c-002@box-a --kind blocker --task dispatch-reflection-$NIGHT --body BLOCKED BY the reflection discussion .* IN #reports, BECAUSE " "$T/calls.log" &&
+    pass "12c. ${c%%|*}: one FATAL line, one blocker line to the holder, nothing gathered or queued, no post" ||
+    fail "12c. ${c%%|*}: rc=$rc posts=$posts $(cat "$T/calls.log") $(grep -v '^OK' "$T/out" | tail -3)"
+  : >"$T/calls.log"; run "$NIGHT_NOW" DRY_RUN=0 SPAWN_PLACE_ARCHIVED_CMD="$T/bin/hub" SPAWN_LINKS_TAIL_CMD="$T/bin/tail" "$@"
+  [[ $rc != 0 ]] && ! grep -q '^send ' "$T/calls.log" &&
+    pass "12c. ${c%%|*}: the next tick of the night tells the holder nothing again" || fail "12c. ${c%%|*}: second send $(cat "$T/calls.log")"
+  rm -f "$T/spool/dispatch/reflection/.discussion-told.$NIGHT"
 done
-reset; titled "$DISC" "**Reflection $NIGHT**: the review page of the night"
-night_row; [[ $rc == 0 && "$got" == "$DISC" && "$posts" == 0 ]] &&
-  pass "12e. a retry takes the night's live topic, no second one is opened" || fail "12e. retry: rc=$rc '$got' posts=$posts"
-for t in "$OLD|**Reflection $NIGHT**: archived" "$GONE|**Reflection 2026-01-14**: another night" "$GONE|re: the Reflection $NIGHT"; do
-  reset; titled "${t%%|*}" "${t#*|}"
-  night_row; [[ $rc == 0 && "$got" == "$DISC" && "$posts" == 1 ]] &&
-    pass "12e. '${t#*|}' is not taken: a new topic is opened" || fail "12e. '${t#*|}': rc=$rc '$got' posts=$posts"
-done
+cnf_id "$DISC"
+# --- 12d. the cnf names the discussion of #reports; the gather names none itself --
+[[ "$(yq -r '.env.rhythm.reflection_discussion' "$PROJ_ROOT/../csi-spl-cnf/csi-spl/all.env.yaml")" == 1b31d6b1-4303-4834-a417-9e3eb43c60ef ]] &&
+  ! grep -qE '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' "$PROJ_ROOT/src/bash/run/spl-reflection-gather.func.sh" &&
+  pass "12d. all.env.yaml names the discussion of #reports; the gather names no fixed topic itself" || fail "12d. cnf or gather"
+# --- 12e. live, archived (opened again), retry, the next nights -------------------
+reset; night_row
+[[ $rc == 0 && "$got" == "$DISC" && "$posts" == 0 ]] && grep -q '^qop queue ' "$T/calls.log" && ! grep -q '^unarchive \|^send ' "$T/calls.log" &&
+  pass "12e. a live discussion is named, nothing posted or reopened" || fail "12e. live: rc=$rc '$got' posts=$posts $(cat "$T/calls.log")"
+reset; rm -f "$T"/unarchived.*; cnf_id "$OLD"; night_row
+[[ $rc == 0 && "$got" == "$OLD" && "$posts" == 0 && "$(grep -c "^unarchive $OLD mode=unarchive as c-002 dry=0" "$T/calls.log")" == 1 ]] &&
+  grep -q '^qop queue ' "$T/calls.log" && ! grep -q '^send ' "$T/calls.log" && grep -q "OK reflection: the discussion $OLD of #reports was archived at 2026-01-14T00:00:00Z: opened again as c-002" "$T/out" &&
+  pass "12e. an archived discussion is opened again once and named" || fail "12e. archived: rc=$rc '$got' posts=$posts $(cat "$T/calls.log") $(tail -3 "$T/out")"
+cnf_id "$DISC"
+reset; night_row; id1="$(grep -o '^hub put .*--id [0-9a-f-]*' "$T/calls.log" | grep -o '[0-9a-f-]*$')"
+rm -f "$T/stamp"; night_row; id2="$(grep -o '^hub put .*--id [0-9a-f-]*' "$T/calls.log" | grep -o '[0-9a-f-]*$')"
+[[ $rc == 0 && "$got" == "$DISC" && "$posts" == 0 && -n "$id1" && "$id1" == "$id2" ]] &&
+  pass "12e. a retry the same night posts nothing and puts the same ask (${id1:0:8})" || fail "12e. retry: rc=$rc '$got' posts=$posts '$id1' '$id2'"
+NIGHT2=2026-01-16
+night2() { : >"$T/calls.log"; rm -f "$T/stamp"; run 2026-01-16T19:30Z DRY_RUN=0 SPAWN_PLACE_ARCHIVED_CMD="$T/bin/hub" SPAWN_LINKS_TAIL_CMD="$T/bin/tail" "$@"
+  got="$(disc_of "$T/briefs/reflection-$NIGHT2.md")"; posts="$(grep -c '^post \|^topics ' "$T/calls.log")"; }
+jq -c --arg d "$DISC" '.lanes += [{agent_id: "c-6", agent_box: "box-a", branch: "c-6-reflection-2026-01-15", scope: "reflection", issue_key: "SPL-950", topic: $d, state: "done"}]' "$T/lanes.json" >"$T/lanes-done.json"
+night2 LANES_JSON="$T/lanes-done.json"
+[[ $rc == 0 && "$got" == "$DISC" && "$posts" == 0 && "$(cat "$T/stamp")" == "$NIGHT2" ]] && grep -q "^qop queue .* claude:reflection-$NIGHT2 refactor" "$T/calls.log" &&
+  pass "12e. the next night, the first one done, is queued in the same discussion as reflection-$NIGHT2" || fail "12e. night 2: rc=$rc '$got' posts=$posts $(cat "$T/calls.log") $(tail -3 "$T/out")"
+jq -c '.result.issues += [{key: "SPL-950", title: "the night'"'"'s reflection, night of 2026-01-15 (refactor)", status: "wip"}]' "$T/wip.json" >"$T/wip.keep2" && cp "$T/wip.json" "$T/wip.orig" && cp "$T/wip.keep2" "$T/wip.json"
+jq -c '.lanes |= map(if .issue_key == "SPL-950" then .state = "live" else . end)' "$T/lanes-done.json" >"$T/lanes-live.json"
+night2 LANES_JSON="$T/lanes-live.json"
+[[ $rc == 0 && "$got" == "$DISC" ]] && grep -q "^qop queue .* claude:reflection-$NIGHT2 refactor" "$T/calls.log" &&
+  ! grep -q 'SPL-950' <(sed -n '/^## 8\./,$p' "$T/spool/dispatch/reflection/$NIGHT2.md") &&
+  pass "12e. the next night is queued while the first night's lane is live in the same discussion; section 8 leaves its issue" ||
+  fail "12e. night 2 beside a live lane: rc=$rc '$got' $(grep '^qop' "$T/calls.log") $(sed -n '/^## 8\./,$p' "$T/spool/dispatch/reflection/$NIGHT2.md")"
+cp "$T/wip.orig" "$T/wip.json"
 echo '{"topics": [], "next": null}' >"$T/topics.json"
 
 # --- 4. red control: the brief without its Spec: line is refused by the gate -------
@@ -410,7 +456,7 @@ run 2026-01-16T05:30Z DRY_RUN=0
 reset; run "$NIGHT_NOW"
 [[ $rc == 0 && -s "$GF" ]] && ! grep -q '^hub\|^qop\|^post' "$T/calls.log" && grep -q "PLAN reflection: would queue $SLUG" "$T/out" &&
   grep -qx 'Spec: csi-spl-doc/specs/166-orchestrator-daily-rhythm' "$T/out" && [[ ! -e "$T/briefs/$SLUG.md" ]] &&
-  pass "7. DRY_RUN=1: the gathered file and the brief, no topic opened, no ask, no queue op" || fail "7. dry: rc=$rc $(cat "$T/calls.log") $(cat "$T/out")"
+  pass "7. DRY_RUN=1: the gathered file and the brief, nothing posted, no ask, no queue op" || fail "7. dry: rc=$rc $(cat "$T/calls.log") $(cat "$T/out")"
 
 # --- 8. not the holder's box --------------------------------------------------------
 reset; run "$NIGHT_NOW" DRY_RUN=0 SPOOL_BOX_TAG=box-b
@@ -441,15 +487,15 @@ grep -qxF '(not read: the diss issues were not listed: 💣 [FATAL] no desk for 
 # --- 10. no vendor fit for private data ---------------------------------------------
 reset; run "$NIGHT_NOW" DRY_RUN=0 PICK=qwen
 [[ $rc != 0 && ! -e "$T/stamp" ]] && ! grep -q '^qop\|^hub\|^post' "$T/calls.log" && grep -q 'no vendor for private data' "$T/out" &&
-  pass "10. the mix picks qwen for private data: not queued, no topic opened, rc $rc, no stamp (agy may take it since SPL-7604)" || fail "10. vendor: rc=$rc $(grep '^post' "$T/calls.log") $(cat "$T/out")"
+  pass "10. the mix picks qwen for private data: not queued, nothing posted, rc $rc, no stamp (agy may take it since SPL-7604)" || fail "10. vendor: rc=$rc $(grep '^post' "$T/calls.log") $(cat "$T/out")"
 
-# --- 10b. every check runs before a topic is opened (SPL-9395 W2) -------------------
+# --- 10b. a run that fails posts nothing (SPL-9733: no topic per night) ------------
 # no_post NAME WHY [VAR=value]...: the run fails saying WHY, and posts nothing.
 no_post() {
   local name="$1" why="$2"; shift 2
   reset; run "$NIGHT_NOW" DRY_RUN=0 "$@"
   [[ $rc != 0 && ! -e "$T/stamp" ]] && ! grep -q '^qop\|^post' "$T/calls.log" && grep -q "$why" "$T/out" &&
-    pass "10b. $name: rc $rc, no topic opened, nothing queued" || fail "10b. $name: rc=$rc $(grep '^post\|^qop' "$T/calls.log") $(tail -3 "$T/out")"
+    pass "10b. $name: rc $rc, nothing posted, nothing queued" || fail "10b. $name: rc=$rc $(grep '^post\|^qop' "$T/calls.log") $(tail -3 "$T/out")"
 }
 no_post "a moment that is no date" 'RHYTHM_NOW is not a date' RHYTHM_NOW=soon BREAK='spl_zombie_night() { echo "$NIGHT"; }' REFLECTION_FORCE=1 NIGHT="$NIGHT"
 no_post "the gather fails" 'was not written' BREAK='spl_reflection_gather_md() { return 1; }'
@@ -457,8 +503,8 @@ no_post "the stale check fails" 'was not written' BREAK='spl_reflection_stale() 
 no_post "no brief template" 'OK reflection: gathered' REFLECTION_TPL="$T/no.tpl.md"
 no_post "no fleet hub for the queue" 'no fleet hub on this machine' BREAK='spl_spawn_q_init() { do_log "FATAL no fleet hub on this machine"; return 1; }'
 reset; run "$NIGHT_NOW" DRY_RUN=0 BREAK=:
-[[ $rc == 0 && "$(grep -c '^post ' "$T/calls.log")" == 1 ]] && grep -q '^qop queue ' "$T/calls.log" && ! grep -q 'opened with DRY_RUN=0' "$T/briefs/$SLUG.md" &&
-  pass "10b. control: nothing broken, one topic opened, the lane queued on it" || fail "10b. control: rc=$rc $(cat "$T/calls.log")"
+[[ $rc == 0 && "$(grep -c '^post ' "$T/calls.log")" == 0 ]] && grep -q '^qop queue ' "$T/calls.log" && grep -qx "Discussion: $DISC" "$T/briefs/$SLUG.md" &&
+  pass "10b. control: nothing broken, nothing posted, the lane queued on the discussion of #reports" || fail "10b. control: rc=$rc $(cat "$T/calls.log")"
 
 # --- 11. the cron row ---------------------------------------------------------------
 MF="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"
@@ -709,7 +755,7 @@ cp "$T/owner.tsv" "$T/owner.keep"; cp "$T/owner-origin.tsv" "$T/owner.tsv"
 # the two finds of that topic out of the log: its first line, and the queue's,
 # next to the enqueue's own read of it.
 titled "$DISC" "**Reflection $NIGHT**: the review page of the night"
-finds_out() { sed "1{/^$DISC\$/d}" "$T/archived.log" | uniq >"$T/archived.trim" && mv "$T/archived.trim" "$T/archived.log"; }
+finds_out() { awk -v d="$DISC" 'h == 0 && ($0 == d || $0 == substr(d, 1, 8)) { next } { h = 1; print }' "$T/archived.log" >"$T/archived.trim" && mv "$T/archived.trim" "$T/archived.log"; }
 reset; rm -f "$T/archived.log"; run "$NIGHT_NOW" DRY_RUN=0 SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived"; finds_out
 B="$T/briefs/$SLUG.md"
 [[ $rc == 0 && "$(origin_of "$B")" == "$LIVE_NEW $LIVE_OLD " ]] && grep -qx "Discussion: $DISC" "$B" &&
@@ -719,7 +765,7 @@ B="$T/briefs/$SLUG.md"
   pass "17. the night's own topic, the backlog and a relay hash are not even read for their archive state" || fail "17. archive reads: $(gather_reads)"
 grep -qx "(not read: 1 topic(s) whose archive state was not read (no answer, or past the cap of 20 reads): left out)" "$B" &&
   pass "17. an unread archive state is one (not read line even when topics are listed (R7 c-168 W2)" || fail "17. unread line: $(sed -n '/^## Origin topics$/,/^## Do$/p' "$B" 2>/dev/null)"
-grep -q "Never \`$DISC\`: it is this" "$B" && grep -q 'nor the backlog topic, whose$' "$B" &&
+grep -q "Never \`$DISC\`: it is the$" "$B" && grep -q 'nor the backlog topic, whose$' "$B" &&
   pass "17. the brief binds each row to its own topic, never the night's topic or the backlog" || fail "17. row rule missing"
 # 17e (SPL-7694): own_link_ok BRIEF: step 0 names the night's own reflection
 # topic, already open, as the lane's issue's only link; the origin
@@ -727,7 +773,7 @@ grep -q "Never \`$DISC\`: it is this" "$B" && grep -q 'nor the backlog topic, wh
 own_link_ok() {
   local d0
   d0="$(sed -n '/^0\. /,/^1\. /p' "$1")"
-  grep -q "reflection topic is open: \`$DISC\`" <<<"$d0" && grep -q 'filed on it and links nothing else' <<<"$d0" &&
+  grep -q 'ONE discussion of `#reports`:$' <<<"$d0" && grep -q "^   \`$DISC\` (cnf" <<<"$d0" && grep -q 'filed on it and links nothing else' <<<"$d0" &&
     grep -q 'never link an origin topic' <<<"$d0" && ! grep -q 'do_spl_desk_post' <<<"$d0" &&
     grep -q 'as a link$' "$1" && grep -q 'Your own$' "$1" &&
     ! grep -qiE 'link your (own )?issue to (every|each|the) origin topic' "$1" &&

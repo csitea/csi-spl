@@ -34,10 +34,16 @@
 # @description ONE lane (class refactor, kind specs_and_docs) whose brief,
 # @description rendered from features/dispatch/brief-reflection.tpl.md, carries
 # @description that file, its Epic: and Spec: lines, its Discussion: line (the
-# @description night's own reflection topic in #spool-hub-ops, found by its title
-# @description or opened as DESK_AGENT when the row is made, never a fixed id,
-# @description SPL-9395; opened last, after every check that can fail before the
-# @description row is written; none = one FATAL line, nothing queued),
+# @description ONE discussion of #reports every night's reflection goes into,
+# @description cnf env.rhythm.reflection_discussion, SPL-9733; owner HUM-10, t1
+# @description 1b31d6b1 msg e80d9623. No discussion per night is opened and the
+# @description gather posts nothing in it. A fixed id went dead twice (SPL-5646
+# @description archived, SPL-9395 its messages moved away), so with DRY_RUN=0 it
+# @description is read on the hub before anything is gathered: archived =
+# @description opened again as DESK_AGENT (do_spl_topic_archive MODE=unarchive);
+# @description gone or not read = one FATAL line, one blocker line to the
+# @description dispatch holder (once a night), nothing queued, never another
+# @description discussion),
 # @description its origin topics (the live topics of section 4 other than the
 # @description backlog, which the page names as links and each proposed row
 # @description names on its own Topic: and Discussion: lines: the commit-links
@@ -63,7 +69,7 @@
 # @description holder, and once a night (a stamp holding the night's date, as
 # @description row B6 names it: spl_zombie_night). REFLECTION_FORCE=1 skips
 # @description those three. DRY_RUN=1 (default) writes the gathered file,
-# @description prints the brief, opens no topic and queues nothing; switching it off on a box is
+# @description prints the brief, reads the cnf's discussion without the hub and queues nothing; switching it off on a box is
 # @description the orchestrator holder's call (REFLECTION_DRY_RUN=0 in the
 # @description dispatch lease.conf, read by reflection-cron.sh).
 # @param ENV (optional) - dev or prd; default the lease's LEASE_ENV, else prd
@@ -76,6 +82,8 @@
 # @param REFLECTION_REF (optional) - default origin/master (fetched first, unless REFLECTION_FETCH=0)
 # @param REFLECTION_ZOMBIE_LOG (optional) - default <SPL_VAR_APP_DIR>/zombie-topics/cron.log (spl_run_paths, as the cron that writes it)
 # @param REFLECTION_TPL (optional) - the brief template, default features/dispatch/brief-reflection.tpl.md
+# @param REFLECTION_CNF (optional) - the cnf file whose env.rhythm.reflection_discussion is read, default <APP_PATH>/<org-app>-cnf/<org-app>/all.env.yaml
+# @param REFLECTION_SEND (optional, tests) - the spool-send.sh that tells the dispatch holder a dead discussion
 # @param REFLECTION_BRIEF_GATHER_BYTES (optional) - the most of the gathered file the brief pastes whole, default 24000 B; over it the paste is bounded (spl_reflection_paste, SPL-6633)
 # @param REFLECTION_STALE_LOCK_WAIT (optional) - seconds section 8 waits for its flock, default 300
 # @param REFLECTION_MIX_CMD (optional, tests) - prints the lane mix (gets LANE_MIX_KIND, LANE_MIX_SENSITIVE)
@@ -107,7 +115,7 @@ do_spl_reflection_gather() {
   export ENV="${ENV:-$(spl_owner_digest_lease_conf "$root" LEASE_ENV prd)}"
   export TENANT_ID="${TENANT_ID:-$(spl_owner_digest_lease_conf "$root" LEASE_TENANT "")}"
   export DESK_AGENT="${DESK_AGENT:-${holder%@*}}"
-  ((dry)) || disc="$(spl_reflection_topic_find "$night")" || return 1
+  disc="$(spl_reflection_discussion "$night" "$dry" "$root" "$holder")" || return 1
   until="$(date -u -d "${RHYTHM_NOW:-now}" +%s)" || { do_log "FATAL reflection: RHYTHM_NOW is not a date"; return 1; }
   since=$((until - 86400))
   dir="${REFLECTION_DIR:-$root/dispatch/reflection}"
@@ -117,7 +125,7 @@ do_spl_reflection_gather() {
     { do_log "FATAL reflection: the gathered file $gather was not written"; return 1; }
   echo "OK reflection: gathered $gather ($(grep -c '^- ' "$gather") item line(s))"
   brief="$(mktemp)" || return 1
-  ORIGIN_TOPICS="$(spl_reflection_origin_topics "$gather" "$disc")" DISCUSSION="$(spl_reflection_topic_later "$night")" spl_reflection_brief "$night" "$gather" "$since" "$until" >"$brief" || { rm -f "$brief"; return 1; }
+  ORIGIN_TOPICS="$(spl_reflection_origin_topics "$gather" "$disc")" DISCUSSION="$disc" spl_reflection_brief "$night" "$gather" "$since" "$until" >"$brief" || { rm -f "$brief"; return 1; }
   local rc=0
   if ((dry)); then
     echo "PLAN reflection: would queue reflection-$night (refactor, specs_and_docs) with this brief:"
@@ -136,47 +144,90 @@ spl_reflection_state() {
   echo "${REFLECTION_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/csi-spl/reflection.last}"
 }
 
-# spl_reflection_topic_later <night>: what the brief says for the night's topic
-# until spl_reflection_queue puts the id there (and all a dry run ever says).
-spl_reflection_topic_later() { echo "<the reflection topic of $1, opened with DRY_RUN=0>"; }
-
-# spl_reflection_discussion <night>: the brief's discussion, the night's own
-# reflection topic in #spool-hub-ops (SPL-9395). A topic id fixed in the cnf
-# went dead twice: archived (SPL-5646), then its messages moved away; and the
-# workspace's backlog topic is archived too. So it is made with the row: the
-# live one (spl_reflection_topic_find: a retry opens no second one), else a new
-# one. Its full uuid on stdout, else one FATAL line, rc 1. Called last before
-# the row is written: a check that fails after it leaves an open topic no row
-# names.
+# spl_reflection_discussion <night> <dry> <root> <holder>: the ONE discussion
+# every night's reflection row names (SPL-9733; owner HUM-10, t1 1b31d6b1 msg
+# e80d9623: "configure hte loop which was triggering them into this
+# discussion"), cnf env.rhythm.reflection_discussion, on stdout. A fixed id
+# went dead twice (SPL-5646 archived, SPL-9395 its messages moved away), so
+# with DRY_RUN=0 it is read on the hub first: live = taken; archived = opened
+# again (spl_reflection_reopen: the owner's order keeps it alive); the hub
+# holds no message of it (spl_spawn_links_unknown, SPL-9316: the archive read
+# answers any full uuid back as live) or does not answer = one FATAL line, one
+# line to the dispatch holder (spl_reflection_tell), rc 1, and never another
+# discussion. DRY_RUN=1 reads the cnf only.
 spl_reflection_discussion() {
-  local night="$1" out t
-  t="$(spl_reflection_topic_find "$night")" || return 1
-  [[ -z "$t" ]] || { echo "$t"; return 0; }
-  out="$(DESK_CHANNEL=spool-hub-ops DESK_KIND=note DESK_BODY="**Reflection $night**: the review page of the night, linked here once written." \
-    DESK_BODY_FILE="" DESK_FILES="" DESK_TYPED_BY="" DRY_RUN=0 do_spl_desk_post 2>&1)"
-  t="$(grep '^{' <<<"$out" | tail -1 | jq -r '.send.task_id? // empty' 2>/dev/null)"
-  [[ "$t" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] ||
-    { do_log "FATAL reflection: no topic was opened in #spool-hub-ops as ${DESK_AGENT:-?}, no discussion for the night of $night: $(grep -m1 FATAL <<<"$out" | cut -c1-200)" >&2; return 1; }
-  echo "$t"
+  local night="$1" id rc at why
+  id="$(spl_reflection_cnf_discussion)" || { why="$id"; id=""; }
+  if [[ -n "$id" ]]; then
+    (($2 == 0)) || { echo "$id"; return 0; }
+    declare -F spl_spawn_links_unknown >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-links.func.sh"
+    spl_spawn_links_load >/dev/null 2>&1 || true
+    [[ -n "${LANE_FLEET:-}" ]] || spl_spawn_q_init >/dev/null 2>&1 || true
+    rc=0; at="$(spl_spawn_topic_archived "$id" 2>/dev/null)" || rc=$?
+    case "$rc" in
+      1) rc=0; spl_spawn_links_unknown "$id" >/dev/null 2>&1 || rc=$?
+         case "$rc" in
+           1) echo "$id"; return 0 ;;
+           0) why="the hub holds no message of it: gone, or its messages moved away" ;;
+           *) why="the hub did not answer whether it holds it" ;;
+         esac ;;
+      0) why="$(spl_reflection_reopen "$id" "$at")" && { echo "$id"; return 0; } ;;
+      *) why="its archive state was not read" ;;
+    esac
+  fi
+  do_log "FATAL reflection: the discussion ${id:-?} of #reports is not usable ($why), no discussion for the night of $night: nothing queued, no other one opened" >&2
+  (($2)) || spl_reflection_tell "$night" "$3" "$4" "${id:-?}" "$why"
+  return 1
 }
 
-# spl_reflection_topic_find <night>: the newest topic of #spool-hub-ops titled
-# "Reflection <night>" the hub lists as live, or nothing. Read-only. A list or
-# an archive state not read: one FATAL line, rc 1.
-spl_reflection_topic_find() {
-  local night="$1" out t rc
-  [[ -n "${LANE_FLEET:-}" ]] || spl_spawn_q_init >/dev/null 2>&1 || true
-  out="$(CHANNEL=spool-hub-ops TOPIC_LIMIT=100 TOPIC_ALL=0 TOPIC_BEFORE="" DRY_RUN=0 do_spl_topic_list 2>&1)" &&
-    out="$(grep '^{' <<<"$out" | tail -1)" && jq -e '.topics | type == "array"' >/dev/null 2>&1 <<<"$out" ||
-    { do_log "FATAL reflection: the topics of #spool-hub-ops were not read as ${DESK_AGENT:-?}, no discussion for the night of $night: $(grep -m1 FATAL <<<"$out" | cut -c1-200)" >&2; return 1; }
-  while read -r t; do
-    rc=0; spl_spawn_topic_archived "$t" >/dev/null 2>&1 || rc=$?
-    case "$rc" in
-      1) echo "$t"; return 0 ;;
-      0) ;;
-      *) do_log "FATAL reflection: the archive state of the night's topic $t was not read, no discussion for the night of $night" >&2; return 1 ;;
-    esac
-  done < <(jq -r --arg n "$night" '.topics[] | select((.subject // "") | test("^[#* ]*Reflection " + $n + "([^0-9]|$)")) | .task_id' <<<"$out")
+# spl_reflection_cnf_discussion: env.rhythm.reflection_discussion of the cnf
+# (REFLECTION_CNF, default <APP_PATH>/<org-app>-cnf/<org-app>/all.env.yaml), a
+# full lowercase uuid on stdout; else the reason on stdout, rc 1.
+spl_reflection_cnf_discussion() {
+  local oa="${SPL_ORG_APP:-$(basename "${PROJ_PATH:-csi-spl-orc}")}" cnf v
+  oa="${oa%-orc}"; cnf="${REFLECTION_CNF:-${APP_PATH:-.}/$oa-cnf/$oa/all.env.yaml}"
+  v="$(yq -r '.env.rhythm.reflection_discussion // ""' "$cnf" 2>/dev/null)"
+  [[ "$v" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] && { echo "$v"; return 0; }
+  echo "cnf env.rhythm.reflection_discussion in ${cnf##*/} is no full uuid: '${v:0:80}'"
+  return 1
+}
+
+# spl_reflection_reopen <id> <archived at>: the archived discussion opened
+# again as DESK_AGENT (do_spl_topic_archive MODE=unarchive, through the hub).
+# rc 0 when the hub answers it is no longer archived; else the reason on
+# stdout, rc 1.
+spl_reflection_reopen() {
+  local out
+  declare -F do_spl_topic_archive >/dev/null || source "$PROJ_PATH/src/bash/run/spl-topic-archive.func.sh"
+  out="$(TOPIC="$1" MODE=unarchive DRY_RUN=0 do_spl_topic_archive 2>&1)"
+  if grep '^{' <<<"$out" | tail -1 | jq -e '.archive.archived == false' >/dev/null 2>&1; then
+    do_log "OK reflection: the discussion $1 of #reports was archived${2:+ at $2}: opened again as ${DESK_AGENT:-?}" >&2
+    return 0
+  fi
+  echo "archived${2:+ at $2}, and not opened again: $(grep -m1 FATAL <<<"$out" | cut -c1-200)"
+  return 1
+}
+
+# spl_reflection_tell <night> <root> <holder> <id> <why>: ONE blocker line to
+# the dispatch holder, once a night (a mark under REFLECTION_DIR), from the
+# lease's orchestrator seat. A send that fails is one WARN line; the next tick
+# tries again.
+spl_reflection_tell() {
+  local dir="${REFLECTION_DIR:-$2/dispatch/reflection}" mark from send
+  [[ "$3" =~ ^[A-Za-z][A-Za-z0-9-]*(@[a-z0-9][a-z0-9-]*)?$ ]] ||
+    { do_log "WARN reflection: no dispatch holder in $2/dispatch/lease to tell" >&2; return 0; }
+  mark="$dir/.discussion-told.$1"
+  [[ ! -e "$mark" ]] || return 0
+  from="$(spl_owner_digest_lease_conf "$2" LEASE_ORCH c-001)"
+  send="${REFLECTION_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}"
+  if SPOOL_ROOT="$2" bash "$send" --from "$from" --to "$3" --kind blocker --task "dispatch-reflection-$1" \
+    --body "BLOCKED BY the reflection discussion $4 IN #reports, BECAUSE $5: the reflection of the night of $1 is not queued. Open it again, or name a live one in cnf env.rhythm.reflection_discussion (SPL-9733)." \
+    >/dev/null 2>&1 6>&- 8>&- 9>&-; then
+    mkdir -p "$dir" && : >"$mark"
+  else
+    do_log "WARN reflection: the line to the dispatch holder $3 was not sent; the next tick tries again" >&2
+  fi
+  return 0
 }
 
 # spl_reflection_origin_topics <gather file> <own topic>: the topics of the
@@ -756,16 +807,14 @@ spl_reflection_ask_id() {
 
 # spl_reflection_queue <night> <brief> <root> <discussion>: the brief file, the ask, the enqueue.
 # The brief is written 0660 like the other briefs: its source is a 0600 mktemp
-# file, and the placer reads it as another user of the group (SPL-5826). The
-# night's topic is opened here, after the hub and the vendor (SPL-9395 W2).
+# file, and the placer reads it as another user of the group (SPL-5826).
+# Every night's ask has its own id and slug in the one discussion (SPL-9733).
 spl_reflection_queue() {
-  local night="$1" slug="reflection-$1" dir vendor id from out disc
+  local night="$1" slug="reflection-$1" dir vendor id from out
   dir="${SPAWN_PLACE_BRIEF_DIR:-$3/dispatch/briefs}"
   spl_spawn_q_init || return 1
   vendor="$(spl_reflection_vendor)"
   [[ -n "$vendor" ]] || { do_log "WARN reflection: the lane mix gave no vendor for private data (claude, grok, mistral or agy): not queued"; return 1; }
-  disc="$(spl_reflection_discussion "$night")" || return 1
-  sed -i "s|$(spl_reflection_topic_later "$night")|$disc|g" "$2" || return 1
   { mkdir -p "$dir" && install -m 0660 "$2" "$dir/$slug.md"; } || { do_log "WARN reflection: the brief $dir/$slug.md was not written: not queued"; return 1; }
   id="$(spl_reflection_ask_id "$night")"
   from="$(spl_spawn_place_dispatch)"; from="${from:-$(spl_asks_holder)}"

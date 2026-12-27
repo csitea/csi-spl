@@ -366,13 +366,16 @@ eq "7. topic list: one hop, never a loop" "0" "$(hop6)"
 act7 do_spl_topic_list hop-h CHANNEL=alerts DRY_RUN=1 >/dev/null
 eq "7. topic list: the caller's own pinned desk: no hop" "0" "$(hop6)"
 # the nightly reflection as the box user, the agent user's root 0700 to it: its
-# read of the night's topic hops. RED: FATAL ... the topics were not read
+# reopen of the archived discussion of #reports hops (SPL-9733; until then its
+# read of the night's topic list did, SPL-9395). RED: FATAL ... no desk for
 chmod 000 "$T/hidden6"
-out="$(act7 'spl_spawn_q_init() { :; }; spl_reflection_topic_find 2026-01-15' hop-g AS_OUT='{"topics": []}' \
+out="$(act7 "spl_reflection_reopen $TOPIC6 2026-01-14T00:00:00Z" hop-g AS_OUT='{"archive": {"archived": false}}' \
   PATH="$T/stub6:$T/stub:$PATH" AS_HIDDEN="$T/hidden6" AS_SEEN="$DH")"
 chmod 755 "$T/hidden6"
-has "7. reflection: its topic list hops to the desk's user" "$PROJ_ROOT/run -a do_spl_topic_list" "$(cat "$T/as.log")"
-eq "7. reflection: the hopped list is read: no topic yet, no FATAL" "rc=0" "$out"
+log="$(cat "$T/as.log")"
+has "7. reflection: its reopen hops to the desk's user" "$PROJ_ROOT/run -a do_spl_topic_archive" "$log"
+has "7. reflection: the hop opens the discussion again" " MODE=unarchive" "$log"
+eq "7. reflection: the hopped reopen is read: opened again, no FATAL" "rc=0" "$(tail -1 <<<"$out")"
 
 # 8. do_spl_desk_poll_ack scans as the owner once the fleet desk moved (SPL-4985).
 # RED on 48dc6c573: no hop, the box user sees no moved workspace.

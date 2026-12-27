@@ -13,7 +13,7 @@ Queued by `do_spl_reflection_gather` (spec 166 row B8, section 3.3), placement
 slug `reflection-{NIGHT}`. Window: {SINCE} .. {UNTIL}, the last 24 h. Report
 to the CURRENT dispatch lease holder (`cd csi-spl-orc && LEASE_CMD=show ./run
 -a do_spl_dispatch_lease`) on task `dispatch-reflection-{NIGHT}`, kind result.
-Never post in an owner topic or a channel, except your own reflection topic
+Never post in an owner topic or a channel, except the reflection discussion
 (step 0): the one reply naming the page.
 
 <a id="ws-doc-ba8e3f78-6d5e-4e23-af77-5282b5dbd573"></a>
@@ -33,8 +33,8 @@ topics. They are for the page and the rows only: name them on the page as
 links, and on a proposed row's `Topic:` and `Discussion:` lines. Your own
 issue never links them (owner HUM-10, t1 8bdf63d0 msg 8eb8b0e9, SPL-7694:
 "the reflection links only its own page, never the topics it read").
-`Topic:` and `Discussion: {DISCUSSION}` above are the night's own reflection
-topic (step 0). The placer files your issue on the brief's first
+`Topic:` and `Discussion: {DISCUSSION}` above are the reflection discussion
+of `#reports` (step 0). The placer files your issue on the brief's first
 `topic <uuid>`, so the `Topic:` line keeps it off the topics of section 4
 below (SPL-7826). The commit-links gate refuses a commit whose issue links
 only the backlog topic (owner HUM-10, t1 ef94396b msg 61bf7791; SPL-5829).
@@ -44,10 +44,11 @@ only the backlog topic (owner HUM-10, t1 ef94396b msg 61bf7791; SPL-5829).
 <a id="ws-doc-44037f87-1cf8-4db4-b807-55e25b144998"></a>
 ## Do
 
-0. The night's own reflection topic is open: `{DISCUSSION}`, a
-   `**Reflection {NIGHT}**` note in `#spool-hub-ops`, posted when this row was
-   made. Your issue is filed on it and links nothing else. Open no second
-   topic, and never link an origin topic: an issue linked there shows on that
+0. Every night's reflection goes into ONE discussion of `#reports`:
+   `{DISCUSSION}` (cnf `env.rhythm.reflection_discussion`; owner HUM-10, t1
+   1b31d6b1 msg e80d9623). The earlier nights are there too; yours is the
+   night of {NIGHT}. Your issue is filed on it and links nothing else. Open no
+   other topic, and never link an origin topic: an issue linked there shows on that
    topic's issue list and status card as unrelated work.
 1. Read the gathered file below (also on the queuing box at `{GATHER_FILE}`).
    For each owner message id in its section 4, read the message
@@ -70,7 +71,7 @@ only the backlog topic (owner HUM-10, t1 ef94396b msg 61bf7791; SPL-5829).
    issues (its section 7: each key, its title and its last commit; nobody
    carries them, so the owner should not have to ask for their status), and
    at most 3 proposed rows. An origin topic is named on the page as a link
-   (`/t/<uuid>`) only. Once written, reply in your reflection topic (step 0)
+   (`/t/<uuid>`) only. Once written, reply in the reflection discussion (step 0)
    with the page's doc id (`do_spl_desk_reply DESK_TASK={DISCUSSION} DESK_TO=HUM-10`: the topic
    holds no human post, so name the human; with no seat, it joins the
    command list).
@@ -85,8 +86,8 @@ only the backlog topic (owner HUM-10, t1 ef94396b msg 61bf7791; SPL-5829).
 
    The placer files the lane's issue on the brief's first `Topic: <uuid>`
    (`spl_lane_issue_topic`; it never reads `Discussion:`), and the lane map
-   reads the first `Discussion:` line. Never `{DISCUSSION}`: it is this
-   night's page topic, not where a row came from; nor the backlog topic, whose
+   reads the first `Discussion:` line. Never `{DISCUSSION}`: it is the
+   reflection discussion, not where a row came from; nor the backlog topic, whose
    push would fail commit-links. A row with no such topic is not sent as a spawn request: name it on the page
    as a question for the holder.
    Send each to the dispatch holder as a spawn request (kind task); it goes

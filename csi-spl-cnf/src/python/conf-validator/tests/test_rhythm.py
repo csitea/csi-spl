@@ -47,9 +47,19 @@ class RhythmTest(unittest.TestCase):
         with self.assertRaises(ValidationError):
             Rhythm(night_end=24)
 
-    def test_all_env_yaml_fixes_no_reflection_topic(self):
-        # SPL-9395: the gather finds or opens the night's topic itself
-        self.assertNotIn("reflection_discussion:", ALL_ENV.read_text())
+    def test_all_env_yaml_names_the_reports_discussion(self):
+        # SPL-9733: every night's reflection goes into one discussion of
+        # #reports (owner HUM-10, t1 1b31d6b1 msg e80d9623)
+        r = AllEnv.parse_raw(ALL_ENV.read_text()).env.rhythm
+        self.assertEqual(
+            r.reflection_discussion, "1b31d6b1-4303-4834-a417-9e3eb43c60ef"
+        )
+
+    def test_reflection_discussion_not_a_full_uuid_is_refused(self):
+        for bad in ("1b31d6b1", "1B31D6B1-4303-4834-a417-9e3eb43c60ef", "t1"):
+            with self.assertRaises(ValidationError) as cm:
+                AllEnv.parse_obj(_all_env(reflection_discussion=bad))
+            self.assertIn("reflection_discussion", str(cm.exception))
 
     def test_all_env_yaml_carries_the_work_windows(self):
         # spec 166 rows B9 and B10: refactor and perf held Mon-Fri 08 to 20,

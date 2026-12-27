@@ -35,6 +35,14 @@
 //     nothing for good; paused, archived, the title whole
 //   K (390 px, both panes) a tap on Back leaves the discussion, the title is
 //     not opened by it; the title still opens on its own tap; dir=rtl mirrors
+//   B (360 px, each of the 7 themes), P (320 and 820 px, light and dark; the
+//     wait pane) both panes, a title of 1 and of 2 lines (SPL-9727, msgs
+//     91cd73f6, 857fabc0, 094b1de9): Back is a filled round button, neither
+//     the title's white nor the bar's colour, a thin line between it and the
+//     title; its edge on the bar and its arrow are 3:1 or more; pressed and
+//     keyboard-focused it is drawn differently; its 44 px take the tap to
+//     the corners; the bar is no higher than the title or 44 px; the same
+//     button in the wait pane; forced colours keep edge, arrow and line
 //   F (390, 1440 px) from the first painted title nothing in the header moves while
 //     its lazy parts mount
 //
@@ -135,7 +143,11 @@ const read = (p) => p.evaluate((sec) => {
   for (const [k, sel] of Object.entries(parts)) out[k] = box(sel)
   const all = [...(head?.querySelectorAll('*') ?? [])]
   const css = (sel) => { const e = head?.querySelector(sel); return e ? getComputedStyle(e) : {} }
-  out.paint = { bar: css(parts.bar).backgroundColor, title: css(parts.title).backgroundColor, titleFg: css(parts.title).color, back: css(parts.back).backgroundColor, backFg: css(parts.back).color, round: css(parts.bar).borderTopLeftRadius }
+  const disc = css(`${parts.back} > svg`)
+  out.disc = box(`${parts.back} > svg`)
+  out.paint = { bar: css(parts.bar).backgroundColor, title: css(parts.title).backgroundColor, titleFg: css(parts.title).color, disc: disc.backgroundColor, arrow: disc.color, edge: disc.borderTopColor, discRound: disc.borderTopLeftRadius, round: css(parts.bar).borderTopLeftRadius }
+  const line = head?.querySelector(parts.bar) ? getComputedStyle(head.querySelector(parts.bar), '::before') : {}
+  out.line = { content: line.content, h: parseFloat(line.height), w: parseFloat(line.borderInlineStartWidth), style: line.borderInlineStartStyle, color: line.borderInlineStartColor, before: parseFloat(line.marginInlineStart), after: parseFloat(line.marginInlineEnd) }
   out.order = ['issues', 'pause', 'archive', 'back', 'title', 'prio', 'add', 'clip'].filter((k) => out[k])
   out.inOrder = out.order.every((k, i) => !i || all.indexOf(head.querySelector(parts[out.order[i - 1]])) < all.indexOf(head.querySelector(parts[k])))
   return out
@@ -155,12 +167,28 @@ function rowsHold(tag, s, last) {
 }
 
 /* SPL-9713 (owner HUM-10, t1 96cccb6b msg f7fde9cb, verbatim in spec 150):
-   Back inside the bar at its start edge, one fill, the bar's text colour, the title right of it */
+   Back inside the bar at its start edge, the title right of it; SPL-9727: a round tinted button, then a thin line */
 function barHolds(tag, s, rtl = false) {
   const { bar: b, back: k, title: h, paint: c } = s
   ok(`${tag}: Back is in the title's bar at its ${rtl ? 'right' : 'left'} edge, 44 px, centred, the title beside it`,
     b && k && h && k.t >= b.t - 0.5 && k.b <= b.b + 0.5 && near(k.cy, b.cy) && k.w >= 43.5 && k.h >= 43.5 && (rtl ? near(k.r, b.r) && h.r <= k.l + 0.5 && near(h.l, b.l) : near(k.l, b.l) && h.l >= k.r - 0.5 && near(h.r, b.r)), { b, k, h })
-  ok(`${tag}: the bar and Back read as one band: one fill, one text colour, round ends`, c.bar === c.title && c.back === 'rgba(0, 0, 0, 0)' && c.backFg === c.titleFg && parseFloat(c.round) > 0, c)
+  ok(`${tag}: the bar is one band with round ends; Back is a filled round button, its fill neither the title's text colour nor the bar's`, c.bar === c.title && parseFloat(c.round) > 0 && discHolds(s), { c, disc: s.disc })
+  lineHolds(tag, s, rtl)
+}
+/** The drawn circle: its edge the title's text colour, its fill between that and the bar's, with room of the bar on every side. */
+function discHolds({ paint: c, disc: d, back: k }) {
+  return d && tinted(c.disc, c.titleFg, c.bar) && c.edge === c.titleFg && c.discRound === '50%' && near(d.w, d.h, 0.1) && d.w >= 30 &&
+    near(d.cy, k.cy, 0.6) && near(d.l + d.r, k.l + k.r) && d.t - k.t >= 2 && k.b - d.b >= 2 && d.l - k.l >= 2 && k.r - d.r >= 2
+}
+/** Seen beside the text's colour it is another one (1.1:1 or more), and nowhere near the bar's (2:1 or more). */
+const tinted = (fill, text, bar) => ratio(fill, text) >= 1.1 && ratio(fill, bar) >= 2
+/** SPL-9727 (msg 094b1de9: "one small vertical bar"): Back is at the bar's start and the title at its end
+    (barHolds), so what lies between them is the line and its room, and nothing else. */
+function lineHolds(tag, { bar: b, back: k, title: h, disc: d, line: l, paint: c }, rtl = false) {
+  const gap = rtl ? k.l - h.r : h.l - k.r
+  ok(`${tag}: a thin line stands between Back and the title, with room, no higher than the button, at most 5 px of the title's width`,
+    l.content === '""' && l.style === 'solid' && l.w === 1 && l.before > 0 && l.after > 0 && near(gap, l.before + l.w + l.after, 0.1) && gap <= 5 &&
+    l.h <= d.h && l.h >= d.h * 0.7 && l.h < b.h && ratio(l.color, c.bar) >= 1.5, { gap, l, disc: d.h, bar: c.bar })
 }
 
 /* SPL-9683 (owner HUM-10, t1 96cccb6b msg 977b4350; msg 6d307d4f: "the space between the +T and the draw box should be 3 mm.");
@@ -484,6 +512,115 @@ async function backTap() {
   }
 }
 
+/** WCAG contrast of two computed colours: rgb(), or a color-mix's color(srgb 0..1). */
+function ratio(a, b) {
+  const lum = (v) => {
+    const [r, g, b] = v.match(/[\d.]+/g).map((n) => Number(n) / (v.startsWith('color(') ? 1 : 255)).map((n) => (n <= 0.03928 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x)
+  return (hi + 0.05) / (lo + 0.05)
+}
+const THEMES = ['dark', 'light', 'light-violet', 'light-green', 'light-yellow', 'light-orange', 'light-red']
+const BACK = `${SEC} [data-testid=mobile-back]`
+/** Back held down, then left with the button still down, so no click: a mouse, as headless Chrome sets no :active on a CDP touch. */
+async function pressed(p, look) {
+  const { back: k, title: h } = await read(p)
+  await p.mouse.move((k.l + k.r) / 2, k.cy)
+  await p.mouse.down()
+  await frames(p)
+  const on = await p.$eval(BACK, (e) => e.matches(':active'))
+  const s = await read(p)
+  await look?.()
+  await p.mouse.move((h.l + h.r) / 2, h.b + 200)
+  await p.mouse.up()
+  await frames(p)
+  return { on, ...s }
+}
+/** Back focused from the keyboard, then left again: its ring. */
+async function focusRing(p, look) {
+  await p.keyboard.press('Tab') // a key was the last input: focus() is then :focus-visible
+  await p.focus(BACK)
+  await frames(p)
+  const s = await p.$eval(BACK, (e) => { const c = getComputedStyle(e); return { on: e.matches(':focus-visible'), style: c.outlineStyle, color: c.outlineColor, w: parseFloat(c.outlineWidth), off: parseFloat(c.outlineOffset) } })
+  await look?.()
+  await p.evaluate(() => document.activeElement?.blur())
+  return s
+}
+async function buttonThemes(tag, p, name, themes) {
+  for (const theme of themes) {
+    await p.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
+    await frames(p)
+    const s = await read(p)
+    const { paint: c } = s
+    const pic = (state) => (['light', 'dark'].includes(theme) ? () => shot(p, `button-${name}-${theme}-${state}`) : undefined)
+    await pic('rest')?.()
+    barHolds(`${tag} ${theme}`, s)
+    ok(`${tag} ${theme}: the arrow on the button and the button's edge on the bar are 3:1 or more`, ratio(c.arrow, c.disc) >= 3 && ratio(c.edge, c.bar) >= 3, c)
+    const d = await pressed(p, pic('pressed'))
+    ok(`${tag} ${theme}: pressed, it is drawn differently, its edge and arrow still 3:1`, d.on && d.paint.disc !== c.disc && d.paint.arrow !== c.arrow && d.disc.w < s.disc.w - 1 && ratio(d.paint.arrow, d.paint.disc) >= 3 && ratio(d.paint.edge, d.paint.bar) >= 3, { on: d.on, rest: c, pressed: d.paint, w: [s.disc.w, d.disc.w] })
+    const f = await focusRing(p, pic('focus'))
+    ok(`${tag} ${theme}: keyboard focus draws a ring on the bar, inside the target, 3:1`, f.on && f.style === 'solid' && f.w >= 2 && f.off + f.w <= 0 && ratio(f.color, c.bar) >= 3, { f, bar: c.bar })
+  }
+}
+/** Which of the target's corners (4 px in: it has the icon buttons' --radius-sm) and middle a tap reaches Back at. */
+const reached = (p) => p.$eval(BACK, (e) => {
+  const r = e.getBoundingClientRect()
+  return [[r.left + 4, r.top + 4], [r.right - 4, r.top + 4], [r.left + 4, r.bottom - 4], [r.right - 4, r.bottom - 4], [r.left + r.width / 2, r.top + r.height / 2]]
+    .map(([x, y]) => e.contains(document.elementFromPoint(x, y)))
+})
+async function forcedColours(tag, p) {
+  const cdp = await p.createCDPSession()
+  await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] })
+  await frames(p, 3)
+  const s = await read(p)
+  const on = await p.evaluate(() => matchMedia('(forced-colors: active)').matches)
+  ok(`${tag} forced colours: the button's edge and the line stand on the bar and the arrow on the button, 3:1 or more`, on && ratio(s.paint.edge, s.paint.bar) >= 3 && s.line.w === 1 && ratio(s.line.color, s.paint.bar) >= 3 && ratio(s.paint.arrow, s.paint.disc) >= 3, { on, c: s.paint, line: s.line })
+  const d = await pressed(p)
+  ok(`${tag} forced colours: pressed, it is smaller`, d.on && d.disc.w < s.disc.w - 1, [s.disc.w, d.disc.w])
+  await cdp.send('Emulation.setEmulatedMedia', { features: [] })
+  await cdp.detach()
+}
+/* B: Back reads as a button */
+async function backButton(width) {
+  for (const [name, to] of PANES) for (const lines of [2, 1]) {
+    const p = await open(browser, width, to)
+    await has(p, '[data-testid=topic-tag-add-btn]')
+    if (lines === 1) await p.$eval(`${SEC} [data-test=topic-heading]`, (e) => { e.textContent = 'Short' })
+    await frames(p, 3)
+    const tag = `B ${width} ${name} ${lines}-line title`
+    const s = await read(p)
+    ok(`${tag}: the bar is as high as the title or Back's 44 px, no higher; the title has the rest of it but the line's 5 px`, (await titleFacts(p)).lines === lines && near(s.bar.h, Math.max(44, s.title.h)) && s.bar.w - 44 - s.title.w <= 5.5 && s.noScroll, { bar: s.bar, title: s.title })
+    const hits = await reached(p)
+    ok(`${tag}: the 44 px target takes the tap to its corners, not the circle alone`, hits.every(Boolean), hits)
+    if (lines === 2) await buttonThemes(tag, p, `${width}-${name.split(' ')[0]}`, width === 360 ? THEMES : ['light', 'dark'])
+    else barHolds(tag, s)
+    if (lines === 2 && width === 360) await forcedColours(tag, p)
+    await p.done()
+  }
+}
+/* the pane's place while its chunk loads: the same button */
+async function waitButton() {
+  const p = await open(browser, 360, '')
+  await p.push('/lobby')
+  await p.setRequestInterception(true)
+  const held = []
+  p.on('request', (r) => { if (/\/_nuxt\/.*\.js$/.test(r.url())) held.push(r); else r.continue().catch(() => {}) })
+  await p.push(`/lobby?topic=${LONG}`)
+  const there = await p.waitForSelector('[data-testid=topic-pane-wait] [data-testid=mobile-back]', { timeout: 15000 }).then(() => true, () => false)
+  const c = there && await p.evaluate(() => {
+    const bar = document.querySelector('[data-testid=topic-pane-wait] .topic-head__bar')
+    const d = bar.querySelector('[data-testid=mobile-back] > svg')
+    const s = getComputedStyle(d)
+    const l = getComputedStyle(bar, '::before')
+    return { line: l.content === '""' && l.borderInlineStartWidth === '1px', text: getComputedStyle(bar.querySelector('.topic-heading__title')).color, bar: getComputedStyle(bar).backgroundColor, disc: s.backgroundColor, arrow: s.color, round: s.borderTopLeftRadius, w: d.getBoundingClientRect().width, barH: bar.getBoundingClientRect().height }
+  })
+  await shot(p, 'button-wait')
+  ok('B 360 wait pane: the same round button and line on the bar', c && c.line && tinted(c.disc, c.text, c.bar) && ratio(c.arrow, c.disc) >= 3 && c.round === '50%' && c.w >= 30 && near(c.barH, 44), c)
+  for (const r of held) await r.continue().catch(() => {})
+  await p.done()
+}
+
 /* every frame from the first painted title: each part's place, once drawn, is its last one */
 async function nothingJumps(width) {
   const p = await open(browser, width, '')
@@ -535,6 +672,8 @@ try {
     E: deskEdges,
     H: scrolled,
     K: backTap,
+    B: async () => { await backButton(360) },
+    P: async () => { for (const w of [320, 820]) await backButton(w); await waitButton() },
     F: async () => { for (const w of [390, 1440]) await nothingJumps(w) },
   }
   for (const [k, run] of Object.entries(groups)) if (!process.env.ONLY || process.env.ONLY.includes(k)) await run()

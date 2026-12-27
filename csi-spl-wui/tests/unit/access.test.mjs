@@ -23,7 +23,7 @@ ok('ownerAllows: no answer or a door-off guest fails open', ownerAllows(null) &&
 ok('C26b normalizeMe keeps roles', JSON.stringify(normalizeMe({ role: 'developer', roles: ['developer', 'admin'] }).roles) === '["developer","admin"]')
 ok('C26b roles: not sent = [], junk dropped', normalizeMe({ role: 'admin' }).roles.length === 0 && normalizeMe({ roles: ['admin', 3, '', null] }).roles.join() === 'admin')
 ok('junk permissions are dropped', normalizeMe({ permissions: ['a', 3, null] }).permissions.length === 1)
-ok('role keys for the eight roles', ROLE_IDS.length === 8 && ROLE_IDS.every((r) => roleLabelKey(r) === `role.${r}`))
+ok('role keys for the ten roles, architect and visitor (025 14) among them', ROLE_IDS.length === 10 && ROLE_IDS.includes('architect') && ROLE_IDS.includes('visitor') && ROLE_IDS.every((r) => roleLabelKey(r) === `role.${r}`))
 ok('unknown / empty role has no key', roleLabelKey('custom_x') === '' && roleLabelKey(null) === '')
 ok('the accountant roles have a label key (SPL-5359)', LABELLED_ADDON_ROLE_IDS.length === 2 && LABELLED_ADDON_ROLE_IDS.every((r) => roleLabelKey(r) === `role.${r}`) && roleLabelKey('time_accountant') === '')
 // CLE-77819: the workspace archive policy, defaulting to everyone.

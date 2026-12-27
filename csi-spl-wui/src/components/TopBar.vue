@@ -66,7 +66,7 @@
         global
         :placeholder="placeholder"
         :busy="busy"
-        :send-blocked="!omnibox.target && !noteLine && !multicastN"
+        :send-blocked="!access.can('notes.send') || (!omnibox.target && !noteLine && !multicastN)"
         :multicast="multicastN"
         :dock-target="dockTarget"
         :bottom="atBottom"
@@ -185,6 +185,7 @@ import ThemeToggle from '@/components/ThemeToggle.vue'
 import { useOmniboxStore } from '~/stores/omnibox'
 import { useSearchStore } from '~/stores/search'
 import { useEditModeStore } from '~/stores/editMode'
+import { useAccessStore } from '~/stores/access'
 import { noteTitleOf, omniboxMode, pageNoteLink, shouldLoadOperators } from '~/utils/search.mjs'
 import { slashFocusAction, slashFocusContext } from '~/utils/slash-focus.mjs'
 import { sendFailureKey, sendFailureParams } from '~/utils/send-failure-key.mjs'
@@ -224,6 +225,7 @@ const slashHintId = useId()
 const restoreEl = ref<HTMLElement | null>(null)
 /* topic c6994436: the Omnibox's place (Settings -> Behaviour), never on a phone */
 const editMode = useEditModeStore()
+const access = useAccessStore() // 025 §14: a member without notes.send (a visitor) reads and searches
 const atBottom = useOmniboxDock()
 const phone = usePhone()
 const stack = useMobileStack()

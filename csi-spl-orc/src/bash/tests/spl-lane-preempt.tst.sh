@@ -29,7 +29,7 @@
 #      paused. No victim at all: rc 2. The dry run writes nothing.
 #   7. the placer (spl_spawn_place_preempt_take): an effective priority 1
 #      head (priority 1, or a ci row) on a window-ceiling or load hold pauses
-#      ONE lane of this box (DRY_RUN=0, PREEMPT_BOX = this box) and is taken
+#      ONE lane of any box (DRY_RUN=0; a pinned head: of its box) and is taken
 #      at once with SPAWN_PLACE_GAP_MIN=0; a priority 2 head and a gap hold
 #      pause nothing; a second hold of the same ask inside the cooldown
 #      pauses no second lane, nor hours later (at most ONE pause per ask,
@@ -45,6 +45,12 @@
 #      why; its review lane too, another lane of the slug's issue not. Not
 #      protected any more: no priority 1 row waits, the prerequisite landed,
 #      only a priority 2 row waits. The queue not read: nothing is picked
+#  11. SPL-9735: the pick covers every box. A 4 here, a 5 on another box: the 5
+#      is named on the facts its own box sent; no answer yet: nothing is
+#      paused, then the lane here; a hold, or no facts: never picked. The far
+#      box pauses it (PREEMPT_LANE), only its own lane, only for a queued
+#      priority 1 ask; one pause per ask on every box (the hub's claim); a
+#      lane lowered to 5 before a 5 from the start; no ENV, no ASKS_BOX: runs
 # RED controls: the picker with reviews last whatever their priority
 # (origin/master before SPL-9674) fails case 1; the picker at lprio >= 3 (origin/master before
 # SPL-9584) fails the priority 2 cases of case 1; the pause without do_spl_lane_wip_push, or without
@@ -78,7 +84,7 @@ hb() { mkdir -p "$T/spool/$1"; printf '{"state":"%s"}' "$2" >"$T/spool/$1/heartb
 run() {
   env "$@" SPOOL_ROOT="$T/spool" ASKS_BOX=boxa PREEMPT_LANES_FILE="$T/lanes.json" PREEMPT_ASK="${ASK:-1a2b3c4d}" \
     PREEMPT_FUNC="$PREEMPT_FUNC" ROT="$PROJ_ROOT/src/bash/run/spl-rotate-lib.func.sh" T="$T" \
-    WIPF="$PROJ_ROOT/src/bash/run/spl-lane-wip-push.func.sh" PREEMPT_CLOSE="$T/close.sh" SPAWN_PREEMPT_GRACE_SEC="${GRACE:-0}" PREEMPT_POLL_SEC=0 \
+    WIPF="$PROJ_ROOT/src/bash/run/spl-lane-wip-push.func.sh" PREEMPT_CLOSE="$T/close.sh" PREEMPT_REMOTE="$T/remote.sh" SPAWN_PREEMPT_GRACE_SEC="${GRACE:-0}" PREEMPT_POLL_SEC=0 \
     WIP_GIT_NAME=t WIP_GIT_EMAIL=t@example.com PREEMPT_RUN="$T/run.sh" SPAWN_PLACE_BRIEF_DIR="$T/briefs" PROJ_PATH="$PROJ_ROOT" APP_PATH="$T/repo" \
     SPOOL_ASKS_DIR="$T/asks" SPAWN_AFTER_LANES_CMD=false SPAWN_PLACE_PAUSED_CMD="$T/paused.sh" bash -c '
     do_log() { printf "%s\n" "$*"; }
@@ -96,6 +102,7 @@ run() {
       return 0
     }
     spl_lane_preempt_issue() { printf "%s|%s\n" "$1" "$2" >>"$T/issue"; }
+    spl_asks_hub() { [[ "$1" == put ]] || return 0; [[ ! -e "$T/hub-down" ]] || return 1; local n=false; grep -qxF "$7" "$T/claims" 2>/dev/null || { n=true; echo "$7" >>"$T/claims"; }; echo "{\"created\":$n,\"asks\":[{}]}"; }
     spl_spawn_place_dispatch() { printf c-002@boxa; }
     spl_spawn_q_send() { printf "%s|%s|%s\n" "$2" "$3" "$5" >>"$T/sent"; }
     spl_spawn_q_rows() { [[ ! -e "$T/queue-down" ]] || return 1; [[ -s "$T/queue.json" ]] || { echo "[]"; return 0; }; sed "s/SELF/$(cat "$T/rask" 2>/dev/null)/g" "$T/queue.json"; }
@@ -105,7 +112,17 @@ run() {
   echo $? >"$T/rc"
 }
 victim() { awk -F'\t' '$1 == "preempt-victim" { print $2 }' "$T/out" | cut -d' ' -f1; }
-reset() { rm -rf "$T/spool"; mkdir -p "$T/spool/dispatch"; rm -f "$T/sent" "$T/gate"; }
+reset() { rm -rf "$T/spool"; mkdir -p "$T/spool/dispatch"; rm -f "$T/sent" "$T/gate" "$T/claims" "$T/far."*; }
+
+# The other box: $T/far.facts and $T/far.pause are what it answers (section 11).
+cat >"$T/remote.sh" <<'FAREOF'
+#!/usr/bin/env bash
+echo "$*" >>"$T/far.calls"
+[[ ! -e "$T/far.old" ]] || { echo "spawn-remote: usage" >&2; exit 2; }  # a checkout with no --preempt
+case "$1 ${6:-}" in "--preempt facts") echo "task facts" ;; "--preempt pause") echo "task pause" ;; *) cat "$T/far.$3" 2>/dev/null ;; esac
+FAREOF
+chmod +x "$T/remote.sh"; export T
+far() { printf 'spawn-reply v1\nstatus: %s\n%s\n' "$2" "$3" >"$T/far.$1"; }
 
 # 1. order
 reset
@@ -150,7 +167,7 @@ reset
 for i in p1 rs hh gt ac qd; do hb "$i" idle; done
 mkdir -p "$T/spool/ac/archive"; printf '{"v":1,"body":"ACCEPTED sha abc"}' >"$T/spool/ac/archive/m.json"
 printf '%s\n' "$(( $(date +%s) + 3600 ))" >"$T/spool/hh/.human-hold"
-echo gt >"$T/gate"
+echo gt >"$T/gate"; far facts ok "facts: {}"
 lanes "$(lane p1 1)" "$(lane rs 5 boxa 100 '{"role_seat":true}')" "$(lane hh 5)" "$(lane gt 5)" "$(lane ac 5)" \
   "$(lane ob 5 boxb)" "$(lane qd 5 boxa 100 '{"state":"queued"}')"
 run
@@ -158,7 +175,7 @@ if [[ -z "$(victim)" ]] && grep -q "INFO prio-1 preemption: no eligible prio 2..
   pass "2 priority 1, a role seat, a human hold, a gate, ACCEPTED, another box, a queued row: none picked"
 else fail "2 protected: $(cat "$T/out")"; fi
 grep -q "1 human hold for 60 min" "$T/out" && grep -q "1 mid-push or gate: git push" "$T/out" && grep -q "1 ACCEPTED" "$T/out" &&
-  grep -q "1 on another box" "$T/out" && grep -q "1 role seat" "$T/out" && grep -q "1 priority 1" "$T/out" &&
+  grep -q "1 the facts of boxb were not read" "$T/out" && grep -q "1 role seat" "$T/out" && grep -q "1 priority 1" "$T/out" &&
   pass "2 the INFO line counts each reason" || fail "2 why: $(cat "$T/out")"
 
 # 4. none eligible: one blocker per ask
@@ -175,10 +192,11 @@ run; [[ "$(victim)" == c5@boxa ]] && pass "3 idle before busy, then the youngest
 lanes "$(lane a5 5 boxa 10)"
 run; [[ "$(victim)" == a5@boxa ]] && grep -q busy "$T/out" && pass "3 a busy lane when it is the only one" || fail "3 busy: $(cat "$T/out")"
 lanes "$(lane c5 5 boxa 50)" "$(lane d5 5 boxb 50)"
-run PREEMPT_BOX=boxb; [[ -z "$(victim)" ]] && grep -q "1 on another box" "$T/out" && pass "3 PREEMPT_BOX=boxb: the boxb lane's facts are read on boxb only, nothing here" || fail "3 box b: $(cat "$T/out")"
+far facts ok "facts: {}"
+run PREEMPT_BOX=boxb; [[ -z "$(victim)" ]] && grep -q "1 the facts of boxb were not read" "$T/out" && pass "3 PREEMPT_BOX=boxb: boxb did not send its facts, nothing is picked" || fail "3 box b: $(cat "$T/out")"
 run PREEMPT_BOX=boxa; [[ "$(victim)" == c5@boxa ]] && pass "3 PREEMPT_BOX=boxa keeps to boxa" || fail "3 box a: $(cat "$T/out")"
 # the global load tie-break, through the picker with both boxes' facts
-F='{"c5":{"protect":"","idle":true},"d5":{"protect":"","idle":true}}'
+F='{"c5@boxa":{"protect":"","idle":true},"d5@boxb":{"protect":"","idle":true}}'
 got="$(PREEMPT_FUNC="$PREEMPT_FUNC" bash -c 'source "$PREEMPT_FUNC"; spl_lane_preempt_pick "$1" "$2" "" "$3"' _ "$(jq -c .lanes "$T/lanes.json")" "$F" '{"boxa":10,"boxb":40}' | cut -d' ' -f1)"
 [[ "$got" == d5@boxb ]] && pass "3 global hold: the box with the higher load first" || fail "3 load: $got"
 got="$(PREEMPT_FUNC="$PREEMPT_FUNC" bash -c 'source "$PREEMPT_FUNC"; spl_lane_preempt_pick "$1" "$2" "" "$3"' _ "$(jq -c .lanes "$T/lanes.json")" "$F" '{"boxa":90,"boxb":40}' | cut -d' ' -f1)"
@@ -279,7 +297,7 @@ ptake() {
     do_log() { printf "%s\n" "$*"; }
     source "$PROJ_PATH/src/bash/features/spawn-agents/lib/spool-asks.inc.sh"
     source "$PLACE_FUNC"
-    do_spl_lane_preempt() { echo "ask=$PREEMPT_ASK box=$PREEMPT_BOX topic=$PREEMPT_TOPIC dry=$DRY_RUN" >>"$T/pcalls"; [[ "$DRY_RUN" == 0 ]] && printf "preempt-paused\tw5@boxa (priority 5, worker, idle, age 1s)\n" || printf "preempt-victim\tw5@boxa (priority 5, worker, idle, age 1s)\n"; return 0; }
+    do_spl_lane_preempt() { echo "ask=$PREEMPT_ASK box=${PREEMPT_BOX:-any} topic=$PREEMPT_TOPIC dry=$DRY_RUN" >>"$T/pcalls"; [[ "$DRY_RUN" == 0 ]] && printf "preempt-paused\tw5@boxa (priority 5, worker, idle, age 1s)\n" || printf "preempt-victim\tw5@boxa (priority 5, worker, idle, age 1s)\n"; return 0; }
     spl_spawn_place_no_room() { [[ "${SPAWN_PLACE_GAP_MIN:-10}" == 0 ]] && return 1; printf "the last placement started under 10 min ago"; return 0; }
     spl_spawn_place_band() { printf "%s" "$1"; }
     spl_spawn_place_take_next() { jq -r .ask_id <<<"$2" >>"$T/taken"; }
@@ -289,8 +307,8 @@ ptake() {
 pre7() { rm -f "$T/pcalls" "$T/taken" "$T/asks/.place.preempt"; }
 CEIL="agent windows 40 >= the ceiling 40"
 pre7; ptake "$(prow a1111111 1)" "$CEIL" SPAWN_PREEMPT=live
-[[ "$(cat "$T/rc")" == 0 && "$(cat "$T/pcalls")" == "ask=a1111111 box=boxa topic=feedbeef-1 dry=0" && "$(cat "$T/taken")" == a1111111 ]] &&
-  pass "7 a priority 1 head on the window ceiling: one lane of this box paused, the head taken at once (gap skipped)" || fail "7 p1: $(cat "$T/rc") $(cat "$T/pcalls" "$T/out" 2>/dev/null)"
+[[ "$(cat "$T/rc")" == 0 && "$(cat "$T/pcalls")" == "ask=a1111111 box=any topic=feedbeef-1 dry=0" && "$(cat "$T/taken")" == a1111111 ]] &&
+  pass "7 a priority 1 head on the window ceiling: one lane of any box paused, the head taken at once (gap skipped)" || fail "7 p1: $(cat "$T/rc") $(cat "$T/pcalls" "$T/out" 2>/dev/null)"
 ptake "$(prow a1111111 1)" "the fleet load target says hold (load 9.1)" SPAWN_PREEMPT=live
 [[ "$(cat "$T/rc")" == 1 && "$(grep -c . "$T/pcalls")" == 1 ]] && grep -q "already paused a lane at .*; at most one pause per ask" "$T/out" &&
   pass "7 the same ask again on a load hold: no second lane" || fail "7 one per ask: $(cat "$T/pcalls" "$T/out")"
@@ -467,6 +485,57 @@ rm -f "$L"/paused.json*; resume x RESUME_LANE=c-905
 pj9; printf 'Resume-Lane: c-905\n' >"$T/rb.md"; resume 'STARTED c-905: x [%42]' RESUME_BRIEF="$T/rb.md" DRY_RUN=1
 [[ "$(cat "$T/rc")" == 0 && -e "$L/paused.json" && ! -s "$T/sent" ]] && grep -qP '^resume-mode\tc-905\tA$' "$T/out" &&
   pass "9d DRY_RUN=1 (the default) reads the id from the brief, plans A and changes nothing" || fail "9d dry: $(cat "$T/out")"
+
+# 11. every box (SPL-9735).
+sent_ago() { sed -i -E "s/^[0-9]+/$(( $(date +%s) - $2 ))/" "$T/spool/dispatch/.preempt/$1"; }
+FREE5='facts: {"z5@boxb":{"protect":"","idle":true}}'
+reset; hb x4 idle; lanes "$(lane x4 4)" "$(lane z5 5 boxb)"; far facts ok "$FREE5"
+run; [[ "$(victim)" == z5@boxb ]] && pass "11 a 4 on boxa, a 5 on boxb: the 5 is named" || fail "11 far: $(cat "$T/out")"
+reset; hb x4 idle; run
+[[ -z "$(victim)" ]] && grep -q "waits for the facts of boxb" "$T/out" && [[ ! -s "$T/sent" ]] && pass "11 boxb has not answered yet: nothing is named, no blocker" || fail "11 wait: $(cat "$T/out")"
+sent_ago facts.boxb 200; run; [[ "$(victim)" == x4@boxa ]] && pass "11 boxb never answers: its lane is not picked, the 4 is" || fail "11 unread: $(cat "$T/out")"
+reset; hb x4 idle; far facts ok 'facts: {"z5@boxb":{"protect":"human hold for 9 min","idle":true},"x4@boxa":{"protect":"forged"}}'
+run; [[ "$(victim)" == x4@boxa ]] && pass "11 a hold read on boxb protects its lane; boxb cannot speak for a lane of boxa" || fail "11 hold: $(cat "$T/out")"
+reset; far facts ok "$FREE5"; far pause ok "paused: z5@boxb (priority 5)"; run DRY_RUN=0
+grep -q "^preempt-paused	z5@boxb" "$T/out" && grep -q -- "--preempt --box boxb --wait 0 pause 1a2b3c4d z5" "$T/far.calls" && pass "11 live: boxb is asked to pause z5 and did" || fail "11 pause: $(cat "$T/out" "$T/far.calls")"
+reset6; wt x4; hb x4 idle; far facts ok "$FREE5"; run DRY_RUN=0
+[[ "$(cat "$T/rc")" == 3 && ! -e "$T/closed" ]] && pass "11 boxb pauses it now: this round pauses nothing else" || fail "11 pending: $(cat "$T/rc" "$T/out")"
+sent_ago pause.1a2b3c4d 400; run DRY_RUN=0
+grep -q "^preempt-paused	x4@boxa" "$T/out" && pass "11 boxb went away mid-pause: z5 counts as running, x4 is paused" || fail "11 gone: $(cat "$T/out")"
+reset6; wt x4; hb x4 idle; far facts ok "$FREE5"; far pause refused "reason: a gate runs"; run DRY_RUN=0
+grep -q "^preempt-paused	x4@boxa" "$T/out" && pass "11 boxb refuses: the next lane is paused" || fail "11 refused: $(cat "$T/out")"
+# live, and boxb never answers: its lane keeps running, no pause is asked of it, the 4 here is paused.
+# silent = the request left, nothing came back; old = its receiver does not know the request.
+for how in silent old; do
+  reset6; wt x4; hb x4 idle; [[ $how == silent ]] || touch "$T/far.old"
+  run DRY_RUN=0; first="$(cat "$T/rc")$(cat "$T/closed" 2>/dev/null)"; sent_ago facts.boxb 200; run DRY_RUN=0
+  [[ "$first" == 3 && "$(cat "$T/closed")" == "--agent x4" ]] && grep -q "^preempt-paused	x4@boxa" "$T/out" && ! grep -q "wait 0 pause" "$T/far.calls" &&
+    pass "11 live, boxb never answers ($how): z5 keeps running, nothing asks to pause it; x4 is paused" || fail "11 never answers ($how): $first $(cat "$T/out" "$T/far.calls")"
+done
+# the far side: PREEMPT_LANE
+AID=1a2b3c4d-0000-4000-8000-000000000001
+p1row() { printf '[{"ask_id":"%s","state":"%s","priority":%s,"placement":"claude:p","position":1}]' "$AID" "$1" "$2" >"$T/queue.json"; }
+reset6; wt x4; hb x4 idle; p1row queued 1
+ASK=$AID run DRY_RUN=0 PREEMPT_LANE=z5; [[ "$(cat "$T/rc")" == 1 && ! -e "$T/closed" ]] && grep -q "z5 is no live lane of boxa" "$T/out" && pass "11 a lane of another box is refused" || fail "11 not mine: $(cat "$T/out")"
+for q in "queued 2" "acked 1"; do p1row $q; ASK=$AID run DRY_RUN=0 PREEMPT_LANE=x4
+  [[ "$(cat "$T/rc")" == 1 && ! -e "$T/closed" ]] && grep -q "is no queued priority 1 ask" "$T/out" && pass "11 an ask that is $q is refused" || fail "11 ask $q: $(cat "$T/out")"; done
+p1row queued 1; ASK=$AID run DRY_RUN=0 PREEMPT_LANE=x4; grep -q "^preempt-paused	x4@boxa" "$T/out" && pass "11 its own lane for a queued priority 1 ask is paused" || fail "11 own: $(cat "$T/out")"
+# one pause per ask, whichever box
+reset6; wt x4; hb x4 idle; lanes "$(lane x4 4)"; run DRY_RUN=0; rm "$T/spool/x4/lifetime/paused.json" "$T/closed"; run DRY_RUN=0
+[[ ! -e "$T/closed" && ! -e "$T/spool/x4/lifetime/paused.json" ]] && grep -q "^preempt-paused	no second lane" "$T/out" && pass "11 the ask's pause is on the hub already: no second lane on any box" || fail "11 claim: $(cat "$T/out")"
+reset6; wt x4; hb x4 idle; touch "$T/hub-down"; run DRY_RUN=0; rm "$T/hub-down"
+[[ ! -e "$T/closed" ]] && pass "11 the hub does not take the claim: nothing is paused" || fail "11 hub down: $(cat "$T/out")"
+# lowered, ENV, ASKS_BOX
+reset; hb a5 working; hb b5 idle; printf 'Priority: 1\n' >"$T/spool/a5/brief.md"; printf 'Priority: 5\n' >"$T/spool/b5/brief.md"
+lanes "$(lane b5 5 boxa 10)" "$(lane a5 5 boxa 900)"; run; [[ "$(victim)" == a5@boxa ]] && pass "11 a lane lowered from 1 to 5 goes before a 5 from the start" || fail "11 lowered: $(cat "$T/out")"
+got="$(env -u ENV LANE_ENV=dev PREEMPT_FUNC="$PREEMPT_FUNC" T="$T" SPOOL_ROOT="$T/spool" SPOOL_DESK_BOX=boxa PREEMPT_ASK=1a2b3c4d bash -uc 'do_log() { :; }; source "$PREEMPT_FUNC"
+  spl_lane_preempt_lanes() { echo "env=$ENV box=$ASKS_BOX" >&2; return 1; }; do_spl_lane_preempt' 2>&1)"
+[[ "$got" == "env=dev box=boxa" ]] && pass "11 no ENV and no ASKS_BOX (cron, a hand run): the fleet's env and this box" || fail "11 env: $got"
+got="$(env -u GCP_ACCOUNT SPL_CNF=x PREEMPT_FUNC="$PREEMPT_FUNC" bash -uc 'do_log() { :; }; source "$PREEMPT_FUNC"; do_gcp_pin_account() { GCP_ACCOUNT=sa; }
+  spl_hub_operator_call() { SPL_HUB_OP_STATUS="$([[ "${GCP_ACCOUNT:-}" == sa ]] && echo 200 || echo 401)"; }; spl_lane_preempt_op PUT /x "{}" && echo done')"
+[[ "$got" == "done" ]] && pass "11 the resume ask's priority is set under a pinned account" || fail "11 account: $got"
+got="$(env -u ENV -u PREEMPT_ASK SPOOL_ROOT="$T/spool" LANE_BOX=boxa PREEMPT_FACTS=b5 "$PROJ_ROOT/run" -a do_spl_lane_preempt 2>&1)"
+grep -q '^preempt-facts	{"b5@boxa":{"protect":"","idle":true,"was":5' <<<"$got" && pass "11 the facts through the real ./run, with no ask, no ENV and no hub" || fail "11 ./run facts: $got"
 
 # 10. a running lane a priority 1 row waits on
 printf '#!/usr/bin/env bash\necho "{\\"lanes\\":[]}"\n' >"$T/paused.sh"; chmod +x "$T/paused.sh"

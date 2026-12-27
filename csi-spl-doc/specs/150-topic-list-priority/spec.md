@@ -1,6 +1,11 @@
 # 150 Topic-list controls and discussion priority
 
-Version v3.0 (2026-12-27, SPL-9727): on a phone Back in the open
+Version v3.1 (2026-12-27, SPL-9735): the pause for a waiting priority 1 job
+looks at the running lanes of every box, not only of the placer's own
+(section 3.4.1, "Every box"); a lane whose priority was lowered goes first
+within its new priority.
+
+v3.0 (2026-12-27, SPL-9727): on a phone Back in the open
 discussion's title stripe is a filled round button, a shade darker than the
 title's white and tinted with the stripe's colour, and a thin vertical line
 stands between it and the title (section 3.3; the owner, t1 `96cccb6b`, msgs
@@ -1767,9 +1772,29 @@ and 5 — plus within-tier 4 and 5 picking — keep the 20–30% bands alive:
      - Lanes mid-push or mid-pre-push gate (`ROTATE_LANE_GATE_RE`, SPL-4820)
        or running a terraform/apply step.
      - Lanes whose work was already `ACCEPTED` (already closing).
+     - A lane whose facts (hold, gate, `ACCEPTED`, idle) were not read: the
+       next one is taken (SPL-9735).
+   - **Every box (SPL-9735)**: the pick covers the live lanes of all boxes; for
+     a head pinned to a box, the lanes of that box.
+     - The hub's `fleet-lanes` view gives the lanes and priorities; the facts
+       and the pause itself are asked of the lane's own box
+       (`spawn-remote.sh --preempt`). A box that does not know the request
+       never answers, so its lanes are never paused.
+     - The placer never waits inside a run: it asks, and a later run reads the
+       answer. While the lane that would go first is on a box asked under
+       3 min ago, nothing is paused; after that its lanes count as not read.
+     - The other box checks for itself: it pauses only a live lane of its own,
+       only for an ask it reads as queued at priority 1 in the hub's queue, on
+       facts read again, and not for a request over 3 min old. No answer in
+       5 min: the lane counts as running and the next one is taken.
+     - One pause per ask on all boxes: just before `paused.json`, the pausing
+       box creates the ask's one row on the hub (role `preempt`, an id made
+       from the ask's); the hub creates it once, a second box pauses nothing.
+       No answer from the hub: nothing is paused.
+     - The priority 1 job starts on the paused lane's box, unless it is pinned.
    - **Victim selection order (SPL-9674: strict priority)**:
-     1. **Qualifying box**: for a per-box ceiling/load hold, only eligible
-        lanes on that box; for global overflow, eligible lanes on any box.
+     1. **Qualifying box**: eligible lanes on any box; for a pinned head,
+        only those of its box (SPL-9735).
      2. **Lowest priority first, then worker before review seat (SPL-9674, SPL-9746)**:
         **5**, then **4**, then **3** (priority 2 is not paused under SPL-9746;
         today `do_spl_lane_preempt` still names `5 -> 4 -> 3 -> 2`); only
@@ -1777,6 +1802,8 @@ and 5 — plus within-tier 4 and 5 picking — keep the 20–30% bands alive:
         a review seat (`-reviewer` slug, or an R7 row). Thus a priority 5
         review seat is paused before a priority 3 coding lane. Owner HUM-10, t1
         `6d00fb7f`, msgs `0fdfadef` and `a7adc444`; it replaces Q8 = A.
+        First of all within a priority goes a lane that was lowered to it
+        (its brief's `Priority:` is more urgent; HUM-10's example 42, SPL-9735).
      3. **Box load tie-break**: on a global overflow hold, within the same
         priority and kind (worker or review), prefer the box with the
         highest load holding a candidate.

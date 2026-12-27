@@ -12,14 +12,18 @@
 # @description   protected, never picked: priority 1, a role seat, a
 # @description     human hold (.human-hold, do_spl_wd_hold), a lane mid-push or
 # @description     mid pre-push gate (ROTATE_LANE_GATE_RE), a lane whose work
-# @description     was ACCEPTED, and a lane on another box (its hold, gate and
-# @description     ACCEPTED are read on its own box only); a lane whose issue
+# @description     was ACCEPTED, and a lane whose facts were not read (SPL-9735:
+# @description     a lane of another box has the facts that box sends, asked for
+# @description     through spawn-remote.sh --preempt; that box pauses it too);
+# @description     a lane whose issue
 # @description     or slug a priority 1 row waits on, directly or through a chain
 # @description     of After: lines, counts as priority 1 while it waits (SPL-9674,
 # @description     owner msg 5eeda7af). The queue not read: nothing is picked
 # @description   order (SPL-9674; owner HUM-10, t1 6d00fb7f, msgs 0fdfadef and
 # @description     a7adc444, replaces Q8 = A): the lowest priority first, 5 -> 4
-# @description     -> 3 -> 2; within one priority a worker before a review seat (a
+# @description     -> 3 -> 2; within one priority a lane lowered to it first (its
+# @description     brief's Priority: line is more urgent, SPL-9735, example 42),
+# @description     then a worker before a review seat (a
 # @description     -reviewer slug, or an R7 review row); with no BOX the box
 # @description     with the higher load first; an idle pane before a busy one;
 # @description     the youngest first
@@ -53,9 +57,16 @@
 # @description      it like any row (the priority barrier holds it) and
 # @description      spawn-window.sh restores the lane (do_spl_lane_resume).
 # @description A pause called off moves to the next victim (PREEMPT_TRIES, 3).
-# @param PREEMPT_ASK (required) - the priority 1 ask id (8+ hex) that waits
+# @description One pause per ask on all boxes (SPL-9735): just before paused.json
+# @description the box puts the ask's pause on the hub (role preempt, one id per
+# @description ask); a second put answers "not created" and pauses nothing.
+# @description rc 3 = another box is asked for facts or a pause: ask again later.
+# @param PREEMPT_ASK (optional) - the priority 1 ask id (8+ hex) that waits; needed but with PREEMPT_FACTS
 # @param PREEMPT_BOX (optional) - the box of a per-box hold; empty = global
-# @param ENV (required) - dev or prd, the hub whose GET /v1/operator/fleet-lanes is read
+# @param PREEMPT_LANE (optional) - the receiver's call: pause this lane of this box and no other, for a queued priority 1 ask
+# @param PREEMPT_FACTS (optional) - the receiver's call: "<id> ...", prints preempt-facts<TAB><json> of these lanes of this box
+# @param PREEMPT_REMOTE (optional, tests) - replaces spawn-remote.sh
+# @param ENV (optional) - dev or prd (default the fleet's, LEASE_ENV), the hub whose GET /v1/operator/fleet-lanes is read
 # @param PREEMPT_LANES_FILE (optional) - a fleet-lanes JSON to read instead of the hub (tests, replays)
 # @param PREEMPT_LOADS (optional) - "<box>=<load> ..." for the global tie-break; default this box's load5
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
@@ -71,31 +82,57 @@
 # @example ENV=prd PREEMPT_ASK=1a2b3c4d PREEMPT_BOX=sat DRY_RUN=0 ./run -a do_spl_lane_preempt
 #------------------------------------------------------------------------------
 do_spl_lane_preempt() {
-  local ask="${PREEMPT_ASK:-}" box="${PREEMPT_BOX:-}" lanes facts pick
+  local ask="${PREEMPT_ASK:-}" box="${PREEMPT_BOX:-}" only="${PREEMPT_LANE:-}" lanes facts pick rc=0 here
+  : "${SPOOL_ROOT:=/var/spool-hub}"
+  # cron and a hand run have neither ASKS_BOX nor ENV; the queue's init reads both (SPL-9735)
+  [[ -n "${LANE_FLEET:-}" ]] || ! declare -F spl_spawn_q_init >/dev/null || spl_spawn_q_init || [[ -n "${PREEMPT_FACTS:-}" ]] || return 1
+  here="$(spl_lane_preempt_here)"
+  local ASKS_BOX="$here" ENV="${ENV:-${LANE_ENV:-}}"
+  if [[ -n "${PREEMPT_FACTS:-}" ]]; then
+    lanes="$(jq -n -c --arg i "$PREEMPT_FACTS" --arg b "$ASKS_BOX" '$i | split(" ") | map({agent_id: ., agent_box: $b, state: "live"})')"
+    printf 'preempt-facts\t%s\n' "$(spl_lane_preempt_facts "$lanes")"; return 0
+  fi
   [[ "$ask" =~ ^[0-9a-f-]{8,36}$ ]] || { do_log "FATAL PREEMPT_ASK must be an ask id (8..36 hex), got: '$ask'"; return 1; }
   [[ -z "$box" || "$box" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { do_log "FATAL PREEMPT_BOX must be a box name, got: '$box'"; return 1; }
   [[ "${DRY_RUN:-1}" =~ ^[01]$ ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got '${DRY_RUN}'"; return 1; }
-  : "${SPOOL_ROOT:=/var/spool-hub}"
-  local loads tries=0 id
-  lanes="$(spl_lane_preempt_lanes)" || return 1
-  facts="$(spl_lane_preempt_facts "$lanes")"
+  if [[ -z "$only" && "${DRY_RUN:-1}" == 0 ]]; then spl_lane_preempt_far_pending "$ask" || rc=$?; (( rc == 1 )) || return "$rc"; fi
+  lanes="$(spl_lane_preempt_lanes)" || { do_log "WARN prio-1 preemption: the running lanes were not read: nothing is paused for ask ${ask:0:8}"; return 1; }
+  if [[ -n "$only" ]]; then spl_lane_preempt_only "$lanes" "$ask" "$only" || return 1; box="$ASKS_BOX" lanes="$REPLY"; fi
+  facts="$(spl_lane_preempt_far_facts "$lanes" "$(spl_lane_preempt_facts "$lanes")" "$ask" "$box")"
   facts="$(spl_lane_preempt_waited "$lanes" "$facts")" ||
     { do_log "WARN prio-1 preemption: the queue was not read, so a lane a priority 1 ask waits on cannot be told: nothing is paused for ask ${ask:0:8}"; return 1; }
-  jq -r --argjson f "$facts" '.[] | select(.state == "live") | $f[.agent_id].waited // empty | "INFO prio-1 preemption: " + .' <<<"$lanes" |
-    while IFS= read -r id; do do_log "$id"; done
+  jq -r --argjson f "$facts" "$(spl_lane_preempt_jq)"' .[] | select(.state == "live") | $f[k].waited // empty | "INFO prio-1 preemption: " + .' <<<"$lanes" |
+    while IFS= read -r pick; do do_log "$pick"; done
+  spl_lane_preempt_take "$ask" "$box" "$lanes" "$facts"
+}
+
+# Picks and, with DRY_RUN=0, pauses the first lane that lets itself be paused:
+# here, or on its own box. rc 0 named or paused, 2 none, 3 another box works.
+spl_lane_preempt_take() {  # ASK BOX LANES FACTS
+  local ask="$1" box="$2" lanes="$3" facts="$4" loads pick key id rc tries=0
   loads="$(spl_lane_preempt_loads)"
   while pick="$(spl_lane_preempt_pick "$lanes" "$facts" "$box" "$loads")"; [[ -n "$pick" ]]; do
+    key="${pick%% *}" id="${pick%%@*}" rc=0
+    if jq -e --arg k "$key" '.[$k].wait == true' >/dev/null <<<"$facts"; then
+      do_log "INFO prio-1 preemption: ask ${ask:0:8} waits for the facts of ${key#*@} ($key may be the one to pause): nothing is paused yet"; return 3
+    fi
     if [[ "${DRY_RUN:-1}" == 1 ]]; then
       do_log "INFO prio-1 preemption (DRY_RUN): ask ${ask:0:8} would pause $pick"
       printf 'preempt-victim\t%s\n' "$pick"; return 0
     fi
-    id="${pick%%@*}"
-    if spl_lane_preempt_pause "$ask" "$id" "$(jq -c --arg i "$id" 'first(.[] | select(.agent_id == $i))' <<<"$lanes")"; then
-      do_log "INFO prio-1 preemption: ask ${ask:0:8} paused $pick"
-      printf 'preempt-paused\t%s\n' "$pick"; return 0
+    if [[ "${key#*@}" == "$ASKS_BOX" ]]; then
+      spl_lane_preempt_pause "$ask" "$id" "$(jq -c --arg k "$key" "$(spl_lane_preempt_jq)"' first(.[] | select(k == $k))' <<<"$lanes")" || rc=$?
+      if (( rc == 0 )); then
+        do_log "INFO prio-1 preemption: ask ${ask:0:8} paused $pick"
+        printf 'preempt-paused\t%s\n' "$pick"; return 0
+      fi
+      (( rc != 2 )) || { do_log "INFO prio-1 preemption: $PREEMPT_WHY"; printf 'preempt-paused\tno second lane: %s\n' "$PREEMPT_WHY"; return 0; }
+    else
+      spl_lane_preempt_far_pause "$ask" "$key" || rc=$?
+      (( rc == 1 )) || return "$rc"
     fi
-    do_log "WARN prio-1 preemption: $id not paused: $PREEMPT_WHY"
-    facts="$(jq -c --arg i "$id" --arg w "pause called off ($PREEMPT_WHY)" '.[$i].protect = $w' <<<"$facts")"
+    do_log "WARN prio-1 preemption: $key not paused: $PREEMPT_WHY"
+    facts="$(jq -c --arg k "$key" --arg w "pause called off ($PREEMPT_WHY)" '.[$k].protect = $w' <<<"$facts")"
     tries=$((tries + 1)); (( tries < ${PREEMPT_TRIES:-3} )) || break
   done
   do_log "INFO prio-1 preemption: no eligible prio 2..5 victim for ask ${ask:0:8}${box:+ on $box} ($(spl_lane_preempt_why "$lanes" "$facts" "$box"))"
@@ -104,12 +141,98 @@ do_spl_lane_preempt() {
   return 0
 }
 
-# B16b. Pauses the lane ID for ASK; ROW its fleet-lanes row. 0 paused; 1
-# called off, the reason in PREEMPT_WHY, nothing of the lane changed but the
+# SPL-9735, the receiver's rule: REPLY = the live lane ID of this box, for an
+# ASK this box itself reads as queued at priority 1; else 1.
+spl_lane_preempt_only() {  # LANES ASK ID
+  local rows
+  REPLY="$(jq -c --arg i "$3" --arg b "$ASKS_BOX" '[.[] | select(.state == "live" and .agent_id == $i and .agent_box == $b)]' <<<"$1")"
+  [[ "$REPLY" != "[]" ]] || { do_log "FATAL $3 is no live lane of $ASKS_BOX"; return 1; }
+  rows="$(spl_lane_preempt_queue)" && jq -e --arg a "$2" 'any(.[]; .ask_id == $a and .state == "queued" and (if (.class // "") == "ci" then 1 else (.priority // 3) end) == 1)' >/dev/null <<<"$rows" ||
+    { do_log "FATAL ${2:0:8} is no queued priority 1 ask in the queue $ASKS_BOX reads"; return 1; }
+}
+
+# SPL-9735. spawn-remote.sh, the every-minute receiver of every box: the one
+# path to another box's lanes.
+spl_lane_preempt_remote() {  # ARGS...
+  bash "${PREEMPT_REMOTE:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spawn-remote.sh}" "$@" 8>&- 9>&-
+}
+
+# FACTS plus those of the lanes of every other box ("" or BOX), as each sent
+# them (asked again after 4 min). wait = asked under 3 min ago, no answer yet;
+# never answered: protected. A lane whose pause for ASK was called off stays so.
+spl_lane_preempt_far_facts() {  # LANES FACTS ASK BOX
+  local d="$SPOOL_ROOT/dispatch/.preempt" f="$2" b ids sent task got age
+  mkdir -p "$d"; find "$d" -type f -mmin +10080 -delete 2>/dev/null
+  while IFS=$'\t' read -r b ids; do
+    sent=0 task="" got=""
+    [[ ! -r "$d/facts.$b" ]] || read -r sent task <"$d/facts.$b"
+    age=$(( $(date +%s) - sent ))
+    [[ -z "$task" ]] || got="$(spl_lane_preempt_remote --preempt-reply --task "$task" 2>/dev/null)"
+    if (( age >= 900 )) || [[ -n "$got" && $age -ge 240 ]]; then
+      # shellcheck disable=SC2086 # one agent id per word
+      task="$(spl_lane_preempt_remote --preempt --box "$b" --wait 0 facts $ids 2>/dev/null)"; task="${task#task }"
+      printf '%s %s\n' "$(date +%s)" "$task" >"$d/facts.$b"; age=0
+      got="$(spl_lane_preempt_remote --preempt-reply --task "${task:-none-sent}" 2>/dev/null)"
+    fi
+    got="$(sed -n 's/^facts: //p' <<<"$got" | jq -c --arg b "@$b" 'with_entries(select(.key | endswith($b)))' 2>/dev/null)"
+    f="$(jq -c --arg b "$b" --arg ids "$ids" --argjson g "${got:-null}" --argjson w "$( (( age < 180 )) && echo true || echo false)" '
+      . as $f | reduce ($ids | split(" ")[] + "@" + $b) as $k ($f; .[$k] = ($g[$k]? //
+        if $w and $g == null then {protect: "", idle: true, wait: true} else {protect: "the facts of \($b) were not read"} end))' <<<"$f")"
+  done < <(jq -r --arg h "$ASKS_BOX" --arg b "$4" "$(spl_lane_preempt_jq)"' [.[] | select(.state == "live" and (.role_seat | not) and lprio >= 2 and .agent_box != $h and ($b == "" or .agent_box == $b))]
+    | group_by(.agent_box)[] | "\(.[0].agent_box)\t\(map(.agent_id) | join(" "))"' <<<"$1")
+  while read -r b; do f="$(jq -c --arg k "$b" '.[$k].protect = "its box called the pause off"' <<<"$f")"; done < <(cat "$d/off.${3:0:8}" 2>/dev/null)
+  printf '%s\n' "$f"
+}
+
+# Asks KEY's box to pause it for ASK. rc as spl_lane_preempt_far_pending.
+spl_lane_preempt_far_pause() {  # ASK KEY
+  local task
+  task="$(spl_lane_preempt_remote --preempt --box "${2#*@}" --wait 0 pause "$1" "${2%@*}" ${PREEMPT_TOPIC:+"$PREEMPT_TOPIC"} 2>/dev/null)" ||
+    { PREEMPT_WHY="the request to ${2#*@} did not leave"; return 1; }
+  printf '%s %s %s\n' "$(date +%s)" "${task#task }" "$2" >"$SPOOL_ROOT/dispatch/.preempt/pause.${1:0:8}"
+  spl_lane_preempt_far_pending "$1"
+}
+
+# The pause ASK asked of another box: 0 done (preempt-paused printed), 3 not
+# answered yet, 1 none asked, refused, or no answer in 5 min: its lane then
+# counts as running and is not asked again. Should it be paused after all, the
+# hub's claim stops the second pause.
+spl_lane_preempt_far_pending() {  # ASK
+  local d="$SPOOL_ROOT/dispatch/.preempt" sent task key got
+  read -r sent task key 2>/dev/null <"$d/pause.${1:0:8}" || return 1
+  got="$(spl_lane_preempt_remote --preempt-reply --task "$task" 2>/dev/null)"
+  if [[ -z "$got" ]] && (( $(date +%s) - sent < 300 )); then
+    do_log "INFO prio-1 preemption: ask ${1:0:8} waits for ${key#*@} to pause ${key%@*}"; return 3
+  fi
+  rm -f "$d/pause.${1:0:8}"
+  if grep -qx 'status: ok' <<<"$got"; then
+    do_log "INFO prio-1 preemption: ask ${1:0:8}: ${key#*@} paused $key"
+    sed -n 's/^paused: /preempt-paused\t/p' <<<"$got" | sed -n 1p; return 0
+  fi
+  printf '%s\n' "$key" >>"$d/off.${1:0:8}"
+  PREEMPT_WHY="$(sed -n 's/^reason: //p' <<<"$got" | sed -n 1p)"; PREEMPT_WHY="${PREEMPT_WHY:-${key#*@} did not answer in 5 min}"
+  return 1
+}
+
+# One pause per ask on every box: the hub creates the ask's pause row once.
+# 0 this pause is the one, 2 the ask has had its pause, 1 the hub did not say.
+spl_lane_preempt_claim() {  # ASK ID
+  local cid out from
+  from="${PREEMPT_FROM:-$(spl_spawn_place_dispatch 2>/dev/null)}"
+  cid="$(python3 -c 'import sys, uuid; print(uuid.uuid5(uuid.NAMESPACE_URL, "spl-lane-preempt:" + sys.argv[1]))' "${1:0:8}")" &&
+    out="$(spl_asks_hub put --fleet "${LANE_FLEET:-main}" --role preempt --id "$cid" --kind task --from "$from" --topic "lane-preempt-$2" \
+      --summary "the one pause for priority 1 ask ${1:0:8}: $2@$ASKS_BOX (spec 150 3.4.1)" 2>/dev/null)" && jq -e '.asks[0]' >/dev/null 2>&1 <<<"$out" ||
+    { PREEMPT_WHY="the hub did not take the pause of ask ${1:0:8}: nothing paused"; return 1; }
+  jq -e '.created == true' >/dev/null <<<"$out" || { PREEMPT_WHY="ask ${1:0:8} already paused a lane (one pause per ask, on every box)"; return 2; }
+  spl_asks_hub "done" --fleet "${LANE_FLEET:-main}" --id "$cid" --by "$from" --reason "paused $2@$ASKS_BOX" >/dev/null 2>&1 || true
+}
+
+# B16b. Pauses the lane ID for ASK; ROW its fleet-lanes row. 0 paused; 1 (2:
+# the ask has had its pause) called off, the reason in PREEMPT_WHY, nothing of the lane changed but the
 # note (and a wip ref, which loses nothing).
 spl_lane_preempt_pause() {  # ASK ID ROW
   local ask="$1" id="$2" row="$3" grace="${SPAWN_PREEMPT_GRACE_SEC:-60}" topic="${PREEMPT_TOPIC:-}" end g st
-  local life="$SPOOL_ROOT/$2/lifetime" task="lane-preempt-$2"
+  local life="$SPOOL_ROOT/$2/lifetime" task="lane-preempt-$2" rc=0
   PREEMPT_WHY=""
   [[ "$grace" =~ ^[0-9]+$ ]] || grace=60
   [[ ! -e "$life/paused.json" ]] || { PREEMPT_WHY="already paused ($life/paused.json)"; return 1; }
@@ -141,6 +264,8 @@ spl_lane_preempt_pause() {  # ASK ID ROW
     spl_lane_preempt_send "$id" "$task" "**Pause called off:** you started a push or gate ($g). Carry on."
     return 1
   fi
+  spl_lane_preempt_claim "$ask" "$id" || rc=$?
+  (( rc == 0 )) || { spl_lane_preempt_send "$id" "$task" "**Pause called off:** $PREEMPT_WHY. Carry on."; return "$rc"; }
   spl_lane_preempt_paused_json "$ask" "$id" "$row" "${w[wt]}" "${w[branch]}" || { PREEMPT_WHY="paused.json could not be written: nothing paused"; return 1; }
   spl_lane_preempt_close "$id" || do_log "WARN prio-1 preemption: the window of $id did not close; paused.json stays, the slot frees when it exits"
   spl_lane_preempt_resume_ask "$ask" "$id" "$row" ||
@@ -301,6 +426,8 @@ spl_lane_preempt_resume_front() {  # RASK P
 # B16c. One operator call; 0 on a 2xx, else 1 with PREEMPT_OP_WHY.
 spl_lane_preempt_op() {  # METHOD PATH BODY
   PREEMPT_OP_WHY=""
+  # the lanes read pinned the account in its own subshell (SPL-9735)
+  [[ -n "${GCP_ACCOUNT:-}" || -z "${SPL_CNF:-}" ]] || do_gcp_pin_account "$SPL_CNF" >&2 || { PREEMPT_OP_WHY="no account for $1 $2"; return 1; }
   spl_hub_operator_call "$1" "$2" "$3" || { PREEMPT_OP_WHY="the hub did not answer $1 $2"; return 1; }
   [[ "${SPL_HUB_OP_STATUS:-}" =~ ^2 ]] || { PREEMPT_OP_WHY="$1 $2 answered HTTP ${SPL_HUB_OP_STATUS:-?}: $(cut -c1-160 <<<"${SPL_HUB_OP_BODY:-}")"; return 1; }
 }
@@ -359,11 +486,11 @@ spl_lane_preempt_loads() {
   tr ' ' '\n' <<<"$l" | jq -R -s -c 'split("\n") | map(select(test("^[^=]+=[0-9.]+$")) | split("=") | {key: .[0], value: (.[1] | tonumber)}) | from_entries'
 }
 
-# The local facts of each live lane of this box, a JSON object keyed by
-# agent id: {protect: "<why>" | "", idle: bool}. A lane of another box is not
-# in it (spl_lane_preempt_pick protects it).
+# The facts of each live lane of this box, a JSON object keyed <id>@<box> (an
+# id can be on two boxes): {protect: "<why>" | "", idle: bool, was: the
+# Priority: of its brief or null, slug: its slug}.
 spl_lane_preempt_facts() {  # LANES
-  local id why st here
+  local id why st here was
   here="$(spl_lane_preempt_here)"
   while IFS= read -r id; do
     why="$(spl_rotate_human_hold "$id" 2>/dev/null || true)"
@@ -371,7 +498,9 @@ spl_lane_preempt_facts() {  # LANES
     [[ -n "$why" ]] || why="$(spl_lane_preempt_immune "$id")"
     grep -lsqE '"body": ?"ACCEPTED' "$SPOOL_ROOT/$id"/inbox/*.json "$SPOOL_ROOT/$id"/archive/*.json 2>/dev/null && why="${why:-ACCEPTED}"
     st="$(jq -r '.state // ""' "$SPOOL_ROOT/$id/heartbeat.json" 2>/dev/null || true)"
-    jq -n -c --arg i "$id" --arg w "$why" --arg s "$st" '{($i): {protect: $w, idle: ($s == "idle")}}'
+    was="$(cat "$SPOOL_ROOT/$id/brief.md" "$SPOOL_ROOT/$id/lifetime/brief.md" 2>/dev/null | sed -nE 's/^[*]*Priority[*]*: *([1-5])([^0-9].*)?$/\1/p' | sed -n 1p)"
+    jq -n -c --arg i "$id@$here" --arg w "$why" --arg s "$st" --argjson p "${was:-null}" --arg g "$(spl_lane_preempt_slug "$id")" \
+      '{($i): {protect: $w, idle: ($s == "idle"), was: $p, slug: $g}}'
   done < <(jq -r --arg b "$here" '.[] | select(.state == "live" and .agent_box == $b) | .agent_id' <<<"$1") | jq -s -c 'add // {}'
 }
 
@@ -381,39 +510,37 @@ spl_lane_preempt_facts() {  # LANES
 # is a review, takeover, rewrite or LAND lane of a target slug's issue
 # (spl_spawn_q_p1_links). waited = the log line. 1 = the queue was not read.
 spl_lane_preempt_waited() {  # LANES FACTS
-  local rows links slugs
+  local rows links
   rows="$(spl_lane_preempt_queue)" || return 1
   declare -F spl_spawn_q_p1_links >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-queue.func.sh"
   links="$(spl_spawn_q_p1_links "$rows" lanes | jq -R -s -c '[split("\n")[] | split("\t") | select(length == 3)]')"
   [[ "$links" != "[]" ]] || { printf '%s\n' "$2"; return 0; }
   spl_spawn_q_place_load
-  slugs="$(spl_lane_preempt_slugs "$2")"
-  jq -c --argjson f "$2" --argjson l "$links" --argjson g "$slugs" "$(spl_lane_preempt_jq) $(spl_spawn_place_review_row_jq)"'
+  jq -c --argjson f "$2" --argjson l "$links" "$(spl_lane_preempt_jq) $(spl_spawn_place_review_row_jq)"'
     reduce (.[] | select(.state == "live" and lprio >= 2)) as $n ($f;
-      ($n.agent_id) as $i | ($g[$i] // "") as $s
+      ($n | k) as $i | ($f[$i].slug // "") as $s
       | ([$n.origin_issue.key, ($n.issues // [])[].key] | map(select(. != null and . != ""))) as $k
       | (($n | review) or (($n.scope // "") | test("^LAND ")) or ({placement: $s} | revrow or rewriterow)) as $r
       | (first($l[] | select((.[0] == "key" and (.[1] as $t | $k | index($t) != null)) or (.[0] == "slug" and .[1] == $s and $s != "")
           or (.[0] == "rev" and $r and (.[1] as $t | $k | index($t) != null)))) // null) as $m
       | if $m == null or .[$i] == null or (.[$i].protect // "") != "" then . else
           .[$i].protect = "priority 1 ask \($m[2][0:8]) waits on it"
-          | .[$i].waited = "\($i)@\($n.agent_box) (priority \($n | lprio)) is protected, it counts as 1: priority 1 ask \($m[2][0:8]) waits on \($m[1])" end)' <<<"$1"
+          | .[$i].waited = "\($i) (priority \($n | lprio)) is protected, it counts as 1: priority 1 ask \($m[2][0:8]) waits on \($m[1])" end)' <<<"$1"
 }
 
-# {<id>: <slug>} of the lanes of FACTS (this box's), the hand pin left out: the
-# lane's worktree (registry.tsv) is on branch <id>-<slug>; a rotated lane
-# (<id>-rotate[-N]) has the slug it was placed on (.place.slugs). The hub's
-# lane view has no branch, and its scope is free text.
-spl_lane_preempt_slugs() {  # FACTS
-  local id wt s
-  while IFS= read -r id; do
-    wt="$(awk -F'\t' -v i="$id" '$1 == i { w = $4 } END { print w }' "$SPOOL_ROOT/registry.tsv" 2>/dev/null)"
-    s="$([[ -d "$wt" ]] && git -c safe.directory='*' -C "$wt" symbolic-ref -q --short HEAD 2>/dev/null)"
-    s="${s#"$id"-}"
-    [[ ! "$s" =~ ^rotate(-[0-9]+)?$ ]] || s="$(awk -F'\t' -v i="$id" -v b="$(spl_lane_preempt_here)" '$2 == i || $2 == i "@" b { s = $1 } END { print s }' "$(spool_asks_dir 2>/dev/null)/.place.slugs" 2>/dev/null)"
-    spl_spawn_place_pin_r "$s"
-    printf '%s\t%s\n' "$id" "$PIN_SLUG"
-  done < <(jq -r 'keys[]' <<<"$1") | jq -R -s -c '[split("\n")[] | split("\t") | select(length == 2 and .[1] != "") | {key: .[0], value: .[1]}] | from_entries'
+# The slug of lane ID of this box, the hand pin left out: its worktree
+# (registry.tsv) is on branch <id>-<slug>; a rotated lane (<id>-rotate[-N]) has
+# the slug it was placed on (.place.slugs). The hub's lane view has no branch,
+# and its scope is free text.
+spl_lane_preempt_slug() {  # ID
+  local id="$1" wt s
+  wt="$(awk -F'\t' -v i="$id" '$1 == i { w = $4 } END { print w }' "$SPOOL_ROOT/registry.tsv" 2>/dev/null)"
+  s="$([[ -d "$wt" ]] && git -c safe.directory='*' -C "$wt" symbolic-ref -q --short HEAD 2>/dev/null)"
+  s="${s#"$id"-}"
+  [[ ! "$s" =~ ^rotate(-[0-9]+)?$ ]] || s="$(awk -F'\t' -v i="$id" -v b="$(spl_lane_preempt_here)" '$2 == i || $2 == i "@" b { s = $1 } END { print s }' "$(spool_asks_dir 2>/dev/null)/.place.slugs" 2>/dev/null)"
+  declare -F spl_spawn_q_place_load >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-queue.func.sh"
+  spl_spawn_q_place_load; spl_spawn_place_pin_r "$s"
+  printf '%s' "$PIN_SLUG"
 }
 
 # "resumed N min ago" while the lane's <spool root>/<id>/lifetime/resumed
@@ -445,11 +572,11 @@ spl_lane_preempt_gate() {  # ID
 # The jq of the effective priority of a lane (none: 3) and its review flag
 # (a -reviewer slug, or an R7 row naming the issue it reviews).
 spl_lane_preempt_jq() {
-  printf '%s' 'def lprio: (.priority // 3) | if . < 1 or . > 5 then 3 else . end;
+  printf '%s' 'def k: "\(.agent_id)@\(.agent_box)"; def lprio: (.priority // 3) | if . < 1 or . > 5 then 3 else . end;
   def review: (.agent_id | test("-reviewer$")) or ((.scope // "") | test("-reviewer$")) or any((.issues // [])[]; .review == true);'
 }
 
-# The victim: "<agent_id>@<box> (priority P, review|worker, idle|busy, age Ns)",
+# The victim: "<agent_id>@<box> (priority P[ lowered from Q], review|worker, idle|busy, age Ns)",
 # nothing when none is eligible. LANES the fleet-lanes rows, FACTS
 # spl_lane_preempt_facts, BOX the hold's box ("" = any), LOADS {box: load}.
 spl_lane_preempt_pick() {  # LANES FACTS BOX LOADS
@@ -458,10 +585,10 @@ spl_lane_preempt_pick() {  # LANES FACTS BOX LOADS
   jq -r --argjson f "$2" --arg b "$3" --argjson l "$loads" "$(spl_lane_preempt_jq)"'
     [.[] | select(.state == "live" and (.role_seat | not) and lprio >= 2)
      | select($b == "" or .agent_box == $b)
-     | $f[.agent_id] as $x | select($x != null and ($x.protect // "") == "")
-     | . + {_r: (if review then 1 else 0 end), _p: lprio, _l: ($l[.agent_box] // 0), _i: (if $x.idle then 0 else 1 end)}]
-    | sort_by(-._p, ._r, (if $b == "" then -._l else 0 end), ._i, (.age_s // 0)) | .[0] // empty
-    | "\(.agent_id)@\(.agent_box) (priority \(._p), \(if ._r == 1 then "review seat" else "worker" end), \(if ._i == 0 then "idle" else "busy" end), age \(.age_s // 0)s)"' <<<"$1"
+     | $f[k] as $x | select($x != null and ($x.protect // "") == "")
+     | . + {_r: (if review then 1 else 0 end), _p: lprio, _l: ($l[.agent_box] // 0), _i: (if $x.idle then 0 else 1 end), _w: (if ($x.was // 5) < lprio then $x.was else null end)}]
+    | sort_by(-._p, ._w == null, ._r, (if $b == "" then -._l else 0 end), ._i, (.age_s // 0)) | .[0] // empty
+    | "\(.agent_id)@\(.agent_box) (priority \(._p)\(if ._w then " lowered from \(._w)" else "" end), \(if ._r == 1 then "review seat" else "worker" end), \(if ._i == 0 then "idle" else "busy" end), age \(.age_s // 0)s)"' <<<"$1"
 }
 
 # Why nothing is eligible, for the INFO line and the note: the count of live
@@ -470,7 +597,7 @@ spl_lane_preempt_why() {  # LANES FACTS BOX
   jq -r --argjson f "$2" --arg b "$3" "$(spl_lane_preempt_jq)"'
     [.[] | select(.state == "live") | select($b == "" or .agent_box == $b)
      | if .role_seat then "role seat" elif lprio < 2 then "priority \(lprio)"
-       elif $f[.agent_id] == null then "on another box" else $f[.agent_id].protect end]
+       else $f[k].protect // "facts not read" end]
     | group_by(.) | map("\(length) \(.[0])") | if length == 0 then "no live lane" else join(", ") end' <<<"$1"
 }
 

@@ -2193,6 +2193,28 @@ spl_spawn_place_pin_full() {  # BOX [PICK_OUT]
     exit 1 }' <<<"$line"
 }
 
+# SPL-9730: why a home placer leaves an author row with no pin of its own in line
+# (0), from PICK_OUT: its box is at or over the high mark of its band while
+# another one that can take the row is under its low mark. It starts lanes only
+# here (SPL-8809), so the orch holder's placer starts the row there. On
+# 2026-12-27 one had started such a lane at 130 % load. No other box under its
+# band, a review seat, a row pinned here, or the holder's tick: 1.
+spl_spawn_place_home_over() {  # SLUG SEAT PICK_OUT
+  [[ -n "${SPAWN_PLACE_ONLY_BOX:-}" && "$2" != 1 ]] || return 1
+  SPAWN_PLACE_ONLY_BOX="" spl_spawn_place_pin_r "$1"
+  [[ -z "$REPLY" ]] || return 1
+  awk -v b="$SPAWN_PLACE_ONLY_BOX" '$1 == "BOX" {
+    p = lo = hi = ""
+    for (i = 3; i <= NF; i++) {
+      if (p == "" && $i ~ /^[0-9]+%$/) p = $i + 0
+      if ($i == "band") { split($(i + 1), h, "[.][.]"); lo = h[1] + 0; hi = h[2] + 0 }
+    }
+    if (p == "" || hi == "") next
+    if ($2 == b) { if (p >= hi) over = p "% of its cores, over its high mark " hi "%" }
+    else if (p < lo && !/not picked|  CORDONED |  DEGRADED |  RECOVERING |AT CAP/ && under == "") under = $2 " is under its band (" p "% < " lo "%)"
+  } END { if (over == "" || under == "") exit 1; printf "box %s is at %s, while %s: the orch holder starts it there", b, over, under }' <<<"$3"
+}
+
 # What the load of BOX reads in PICK_OUT, for the launch line (SPL-9529): its
 # BOX line's load, band and idle and, for this box, the governor's kept reading
 # (spl_box_hwload_note).
@@ -2215,14 +2237,14 @@ spl_spawn_place_reading() {  # BOX PICK_OUT
 # started on a box cordoned in between. 0 = BOX takes no lane now
 # (spl_spawn_place_pin_full): the ask is back in line with the reason. 1 = go,
 # the load read in SPAWN_PLACE_READ. No BOX: 1, the launcher's own pick judges.
-spl_spawn_place_last_look() {  # HOLDER ID VENDOR SEAT OVF BOX
+spl_spawn_place_last_look() {  # HOLDER ID VENDOR SEAT OVF BOX [SLUG]
   local kind="$3" out why
   SPAWN_PLACE_READ=""
   [[ -n "$6" ]] || return 1
   [[ "$kind" != agy ]] || kind=""
   out="$(BOX_PICK_KIND="$kind" BOX_PICK_REVIEW_SEAT="$4" SPAWN_PLACE_PICK_FRESH=1 spl_spawn_place_pick_out)"
   SPAWN_PLACE_READ="$(date -u +%H:%M:%SZ) $(spl_spawn_place_reading "$6" "$out")"
-  if ! why="$(BOX_PICK_OVERFLOW="${5:-200}" spl_spawn_place_pin_full "$6" "$out")"; then
+  if ! why="$(BOX_PICK_OVERFLOW="${5:-200}" spl_spawn_place_pin_full "$6" "$out")" && ! why="$(spl_spawn_place_home_over "${7:-}" "$4" "$out")"; then
     # SPL-9542: a start by the fill, only while the box is still under its band
     [[ "${SPAWN_PLACE_FILL_NOW:-}" == "$6" ]] && ! spl_spawn_place_fill_judge "$6" "$out" || return 1
     why="${REPLY:-it is not under its load band any more, with the starts that are coming} (SPL-9542)"
@@ -3607,7 +3629,8 @@ spl_spawn_place_pin_hold() {  # MARKED ROWS
     kind="$vendor"; [[ "$kind" == agy ]] && kind=""
     key="$kind:$seat"
     [[ -v "outs[$key]" ]] || outs[$key]="$(BOX_PICK_KIND="$kind" BOX_PICK_REVIEW_SEAT="$seat" spl_spawn_place_pick_out)"
-    why="$(BOX_PICK_OVERFLOW="$ovf" spl_spawn_place_pin_full "$box" "${outs[$key]}")" || continue
+    why="$(BOX_PICK_OVERFLOW="$ovf" spl_spawn_place_pin_full "$box" "${outs[$key]}")" ||
+      why="$(spl_spawn_place_home_over "$slug" "$seat" "${outs[$key]}")" || continue
     stay=""
     (( rseat == 0 )) || [[ "$why" != *"past its overflow mark"* ]] || stay="$(spl_spawn_place_pin_stays "$slug")"
     [[ -z "$stay" ]] || why+="; no fall-over: $stay"
@@ -3789,7 +3812,7 @@ spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN] [TRIED]
     fi
   fi
   (( seat == 0 )) || ! spl_spawn_place_standing "$holder" "$2" "$3" "$4" "$5" || return 0
-  if spl_spawn_place_last_look "$holder" "$id" "$3" "$seat" "$ovf" "${6:-}" || spl_spawn_place_full_launch_hold "$holder" "$id" "${6:-}"; then return 10; fi  # SPL-9529, SPL-9352
+  if spl_spawn_place_last_look "$holder" "$id" "$3" "$seat" "$ovf" "${6:-}" "$(jq -r '.placement // "" | sub("^[^:]*:"; "")' <<<"$2")" || spl_spawn_place_full_launch_hold "$holder" "$id" "${6:-}"; then return 10; fi  # SPL-9529, SPL-9352
   # The lane row's topic (spec 153 3.4): the ask's topic, set once for both
   # launch lines, when it is a full hub uuid, or the 8 hex of a dispatch-<topic8>
   # task, which the hub resolves to the full uuid at put (3.12); any other

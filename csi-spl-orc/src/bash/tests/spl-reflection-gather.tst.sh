@@ -136,6 +136,12 @@
 #  17g. the reflection lane's own issue is filed on the template's Topic:
 #      line (the night's own topic), never on a topic of section 4 (SPL-7826); red
 #      control: master's template resolves to a section 4 topic.
+#  17h. HUM-10 gets one message card (SPL-9609, owner msg 43cf96c4: "Instead of
+#      an ND file, present a simple message card"): the rendered brief asks for
+#      the card (title, table, What to remember, checked:), its reply carries
+#      no page id, and it never says "linked here once written".
+#      Red controls: the card cut out of the template, and the old reply line
+#      put back, each fail the check
 #  18. section 6 reads the zombie sweep log under SPL_VAR_APP_DIR, as the
 #      cron that writes it (r65-01): REFLECTION_ZOMBIE_LOG unset and
 #      SPL_VAR_APP_DIR=$T/v gives the summary in $T/v/zombie-topics/cron.log;
@@ -909,6 +915,22 @@ got="$(issue_topic_of "$RB")"
   fail "17g. red control did not go red: issue topic '$got'"
 cp "$T/owner.keep" "$T/owner.tsv"
 echo '{"topics": [], "next": null}' >"$T/topics.json"
+
+# --- 17h. HUM-10 gets one message card, not a page or a file (SPL-9609) ----------
+card_ok() {
+  local want
+  for want in 'ONE message card' '**Night review, <day> <month>**' '|---|---|' '**What to remember**' 'checked: <' \
+    'At most 4 table rows' 'at most 3 bullets' 'attached file, no page id, no link to the page'; do
+    grep -qF -- "$want" "$1" || { echo "missing: $want"; return 1; }
+  done
+  ! grep -niE "linked here once written|reply naming the page|with the page's doc id" "$1"
+}
+reset; run "$NIGHT_NOW" DRY_RUN=0
+got="$(card_ok "$RB")" && pass "17h. the brief asks for one message card for HUM-10, no page id, no file (SPL-9609)" || fail "17h. card: rc=$rc $got"
+sed '/\*\*The card\*\* is what/,/checked: </d' "$TPL" >"$T/nocard.tpl.md"
+sed "s/^   (\`\/t\/<uuid>\`) only\.$/&  Reply with the page's doc id./" "$TPL" >"$T/oldreply.tpl.md"
+! card_ok "$T/nocard.tpl.md" >/dev/null && ! card_ok "$T/oldreply.tpl.md" >/dev/null && card_ok "$TPL" >/dev/null &&
+  pass "17h. red controls: no card, and the old reply with the page's doc id, each go red" || fail "17h. a red control did not go red"
 
 # --- 18. section 6: the zombie log under SPL_VAR_APP_DIR (r65-01) -------------------
 mkdir -p "$T/v/zombie-topics" "$T/b/csi/csi-spl/.git" "$T/var/csi/csi-spl/zombie-topics"

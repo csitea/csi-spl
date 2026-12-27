@@ -122,7 +122,7 @@ spl_ars_tick() {
   lead="$(spl_ars_cnf lead_min 12)"; step="$(spl_ars_cnf step_min 4)"
   [[ "$lead" =~ ^[0-9]+$ && "$step" =~ ^[0-9]+$ ]] || { _ars_say "FATAL cnf standin.lead_min and step_min must be minutes"; return 1; }
   now="${AUTH_REPLICA_NOW:-$(date +%s)}"
-  rcp="$(spl_auth_replica_spool recipients --kind claude 2>&1)" || { _ars_say "WARN the hub does not answer ($(tail -n 1 <<<"$rcp")): no stand-in renewal"; return 0; }
+  rcp="$(spl_auth_replica_spool recipients --kind claude 2>&1)" || { _ars_hub_down "$order" "$now" "$(tail -n 1 <<<"$rcp")"; return 0; }
   rcp="$(grep -m 1 '^{' <<<"$rcp")"
   # the box that published the hub's copy cannot open it (own_copy): the
   # others of the order move up one place
@@ -158,9 +158,41 @@ _ars_lease_or_say() {
     0) return 0 ;;
     1) _ars_say "the renewal is held by ${SPL_ARS_ROW%% *}: not renewed here" ;;
     2) _ars_say "WARN the hub does not answer the lease: not renewed here" ;;
-    3) _ars_say "WARN ${SPL_ARS_ROW%% *} began a renewal and went silent: its token may be spent, not renewed again" ;;
+    3) _ars_say "WARN ${SPL_ARS_ROW%% *} began a renewal and went silent: its token may be spent, not renewed again"
+       _ars_blocker "spent:${SPL_ARS_ROW%% *}" "BLOCKED BY a stand-in renewal of the Claude login that went silent (${SPL_ARS_ROW%% *}) IN the Auth Replicator, BECAUSE its renewal token may be spent and no box may use it again. A human: run claude /login as the fleet agent user on any trusted box before the login ends; the replicator spreads it." ;;
   esac
   return 1
+}
+
+# _ars_hub_down <order> <now> <why>: the hub does not answer. The first box
+# of the order sends ONE blocker per login (<state>/standin.blocked) once
+# the login here ends within cnf standin.blocker_lead_min (75) minutes.
+_ars_hub_down() {
+  local lead exp user left
+  _ars_say "WARN the hub does not answer ($3): no stand-in renewal"
+  [[ "$(spl_ars_rank "$1")" == 0 ]] || return 0
+  lead="$(spl_ars_cnf blocker_lead_min 75)"; [[ "$lead" =~ ^[0-9]+$ ]] || lead=75
+  user="$(spl_auth_replica_agent_user 2>/dev/null)" || return 0
+  read -r _ exp _ < <(spl_auth_replica_cred "$user" stat 2>/dev/null)
+  [[ "$exp" =~ ^[0-9]+$ ]] && left=$((exp / 1000 - $2)) && ((left < lead * 60)) || return 0
+  _ars_blocker "hub:$exp" "BLOCKED BY the hub not answering IN the Auth Replicator, BECAUSE the Claude login ends at $(_ar_utc "$exp") (in $((left / 60)) min) and no stand-in can renew it without the hub. A human, before then: bring the hub back, or run claude /login as the fleet agent user on any trusted box (the replicator spreads it once the hub answers)."
+}
+
+# _ars_blocker <key> <body>: one spool blocker to the dispatch lease holder
+# per key (<state>/standin.blocked); AUTH_REPLICA_SEND (tests) is the sender.
+_ars_blocker() {
+  local st to from tag
+  st="$(spl_auth_replica_state_dir 2>/dev/null)" || return 0
+  [[ "$(cat "$st/standin.blocked" 2>/dev/null)" == "$1" ]] && return 0
+  declare -F _lc_alert_to >/dev/null || source "$PROJ_PATH/src/bash/run/spl-agent-login-check.func.sh"
+  _lc_deps; SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}"; tag="$(spl_box_key SPOOL_BOX_TAG)"
+  to="$(LC_TAG="$tag" _lc_alert_to 2>/dev/null)"; from="$(_lc_alert_from 2>/dev/null)"
+  if [[ "${DRY_RUN:-1}" != 0 ]]; then _ars_say "PLAN blocker to ${to:-orchestrator}: $2"; return 0; fi
+  SPOOL_ROOT="$SPOOL_ROOT" SPOOL_ASKS=0 bash "${AUTH_REPLICA_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}" \
+    --from "${from:-orchestrator}" --to "${to:-orchestrator}" --kind blocker --task dispatch-auth-replica-standin --no-ask --body "$2" >/dev/null 2>&1 ||
+    { _ars_say "WARN the blocker to ${to:-orchestrator} was not sent"; return 0; }
+  printf '%s\n' "$1" >"$st/standin.blocked"
+  _ars_say "BLOCKER sent to ${to:-orchestrator}: $2"
 }
 
 # _ars_renew <state dir> <hub expiry s> <label>: fetch with the token, mark

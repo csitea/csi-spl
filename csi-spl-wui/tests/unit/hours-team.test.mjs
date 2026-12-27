@@ -120,6 +120,13 @@ ok('file name: none or a path falls back', hoursDownloadName('', 'f.csv') === 'f
   ok('mock export: Final only = the approved members\' lines', lines.length > 1 && lines.slice(1).every((l) => l.includes(',approved,') && !l.includes('HUM-2')), lines.slice(1, 3).join(' | '))
   ok('mock export: Final off adds the returned member', mockExportHours('2026-09-30', 'csv', false, today).bytes.includes('HUM-2'))
   ok('mock export: the T009 file name and types', csv.disposition.includes('hours-mock-2026-09-28-2026-10-04.csv') && csv.type.startsWith('text/csv') && mockExportHours('2026-09-30', 'xlsx', true, today).type.includes('spreadsheetml'))
+  // SPL-9561: the mock's XLSX is a real workbook (a stored zip), not CSV text under the XLSX type
+  const xl = mockExportHours('2026-09-30', 'xlsx', true, today)
+  const xb = xl.bytes instanceof Uint8Array ? xl.bytes : new TextEncoder().encode(String(xl.bytes))
+  const xs = new TextDecoder().decode(xb)
+  ok('mock xlsx: the bytes are a zip (PK\\x03\\x04)', xb[0] === 0x50 && xb[1] === 0x4b && xb[2] === 0x03 && xb[3] === 0x04)
+  ok('mock xlsx: xl/worksheets/sheet1.xml holds the header row', xs.includes('xl/worksheets/sheet1.xml') && xs.includes('<c r="A1" t="inlineStr"><is><t xml:space="preserve">date</t></is></c>') && xs.includes('<c r="H1" t="inlineStr"><is><t xml:space="preserve">minutes</t></is></c>'))
+  ok('mock xlsx: a minutes cell is numeric', /<c r="H2"><v>\d+<\/v><\/c>/.test(xs) && /<c r="I2"><v>[\d.]+<\/v><\/c>/.test(xs), (xs.match(/<row r="2">.*?<\/row>/) || [''])[0].slice(0, 200))
 }
 
 // the api module: the mock path and the hub path (a fake fetch)

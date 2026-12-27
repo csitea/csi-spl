@@ -9,6 +9,7 @@
 import { hoursAddDays } from './hours-calendar.mjs'
 import { HOURS_MOCK_TOPIC, HOURS_MOCK_TOPIC_2 } from './hours-calendar-mock.mjs'
 import { hoursTargetKind } from './hours-team.mjs'
+import { xlsxMinimal } from './xlsx-min.mjs'
 
 export const HOURS_TEAM_MOCK_MEMBERS = [
   { member_id: 'HUM-1', name: 'Member A' },
@@ -72,23 +73,29 @@ export function mockDecideHours(body, today) {
 const COLUMNS = ['date', 'member_id', 'member_name', 'target_type', 'target_id', 'target_name', 'issue_key', 'minutes', 'hours_decimal', 'suggested_minutes', 'note', 'period_state', 'approved_by', 'approved_at']
 const TYPES = { t: 'topic', ch: 'channel', dm: 'dm', cal: 'meeting', ws: 'other' }
 
-/** GET /v1/hours/export: the CSV of the spec's columns (6.2); the mock's XLSX is the same text under the XLSX type. */
+/**
+ * GET /v1/hours/export: the spec's columns (6.2). CSV is text; XLSX is a real
+ * one-sheet workbook as the hub's (`xlsx-min.mjs`): minutes, hours_decimal and
+ * suggested_minutes as numbers, the rest as text (SPL-9561).
+ */
 export function mockExportHours(day, format, final, today) {
   const view = mockTeamHours(day, today)
   const state = new Map(view.members.map((m) => [m.member_id, m.state]))
   const name = new Map(view.members.map((m) => [m.member_id, m.name]))
-  const lines = [COLUMNS.join(',')]
+  /** @type {Array<Array<string | number>>} */
+  const rows = []
   for (const e of view.entries) {
     const st = state.get(e.member_id)
     if (final && st !== 'approved') continue
     const kind = hoursTargetKind(e.target)
     const id = kind === 'ws' ? '' : e.target.slice(kind.length + 1)
-    lines.push([e.day, e.member_id, name.get(e.member_id), TYPES[kind], id, '', '', e.minutes, (Math.round(e.minutes * 100 / 60) / 100).toFixed(2), e.suggested_minutes, e.note || '', st, '', ''].join(','))
+    rows.push([e.day, e.member_id, name.get(e.member_id), TYPES[kind], id, '', '', e.minutes, Math.round(e.minutes * 100 / 60) / 100, e.suggested_minutes, e.note || '', st, '', ''])
   }
   const ext = format === 'xlsx' ? 'xlsx' : 'csv'
-  return {
-    bytes: `${lines.join('\r\n')}\r\n`,
-    type: ext === 'xlsx' ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'text/csv; charset=utf-8',
-    disposition: `attachment; filename="hours-mock-${view.period.start}-${view.period.end}.${ext}"`,
+  const disposition = `attachment; filename="hours-mock-${view.period.start}-${view.period.end}.${ext}"`
+  if (ext === 'xlsx') {
+    return { bytes: xlsxMinimal('hours', [COLUMNS, ...rows]), type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', disposition }
   }
+  const lines = [COLUMNS.join(','), ...rows.map((r) => r.map((v, i) => (i === 8 ? Number(v).toFixed(2) : v)).join(','))]
+  return { bytes: `${lines.join('\r\n')}\r\n`, type: 'text/csv; charset=utf-8', disposition }
 }

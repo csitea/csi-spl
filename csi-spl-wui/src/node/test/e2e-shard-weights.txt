@@ -771,6 +771,7 @@ tests/e2e/views-favorites.test.mjs 120
 tests/e2e/views-hits.test.mjs 60
 tests/e2e/views-phone.test.mjs 20
 tests/e2e/views-rail.test.mjs 90
+tests/e2e/views-section.test.mjs 30
 tests/e2e/views-unanswered-polls.test.mjs 60
 tests/e2e/workspace-doc-author-outline.test.mjs 2
 tests/e2e/workspace-doc-file-card.test.mjs 4

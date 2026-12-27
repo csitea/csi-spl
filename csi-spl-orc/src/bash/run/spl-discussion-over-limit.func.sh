@@ -165,7 +165,7 @@ SELECT 'D', d.tenant_id, d.task_id, CASE WHEN d.n <= :lim THEN 'ok'
                WHERE a.tenant_id = d.tenant_id AND a.task_id = d.task_id AND a.archived_at IS NOT NULL) THEN 'archived'
          WHEN EXISTS (SELECT 1 FROM topic_pauses p WHERE p.tenant_id = d.tenant_id AND p.task_id = d.task_id) THEN 'paused'
          WHEN $(_spl_sweep_private_sql o) THEN 'private'
-         WHEN coalesce(w.settings->'spool_enc' = 'true'::jsonb, false) THEN 'encrypted'
+         WHEN coalesce(w.settings->'spool_enc' = 'true'::jsonb, false) THEN 'encrypted workspace'
          WHEN c.humans_only_at IS NOT NULL
               OR NOT coalesce(c.ai_agents, (w.settings->>'channel_ai_agents')::boolean, true) THEN 'AI agents are off'
          ELSE 'ok' END, d.n, d.open, d.nums

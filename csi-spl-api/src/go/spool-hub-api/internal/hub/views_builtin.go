@@ -1,11 +1,14 @@
 package hub
 
-import "strings"
+import (
+	"net/http"
+	"strings"
+)
 
 // The built-in first view of every person's Favorites, "Unanswered polls"
 // (spec 209 4.9, Q8 = B, build row A5, SPL-8763). It is not a saved_views
 // row: the hub adds it on the wire only, so it takes no place under
-// store.ViewsCap.
+// store.ViewsCap and is never renamed, moved or deleted.
 
 // builtinViewID is its view_id, the same for every person in every workspace
 // (stored ids are minted by internal/uid).
@@ -20,3 +23,12 @@ func wireBuiltin() map[string]any {
 
 // hasBuiltin: a person has the built-in view, a box or a demo visitor not.
 func (q viewsReq) hasBuiltin() bool { return !q.demo && strings.HasPrefix(q.owner, "HUM-") }
+
+// refuseBuiltin answers 409 built_in_view when id is the built-in view's.
+func refuseBuiltin(w http.ResponseWriter, id string) bool {
+	if id != builtinViewID {
+		return false
+	}
+	writeErr(w, http.StatusConflict, "built_in_view", "the built-in Unanswered polls view cannot be renamed, edited or deleted")
+	return true
+}

@@ -16,6 +16,8 @@ import (
 //
 // RED CONTROLS (each run by hand, outputs in the commit body):
 //   - the built-in view counted against store.ViewsCap: TestViewsBuiltinCap;
+//   - refuseBuiltin dropped from PATCH or DELETE: TestViewsBuiltinRefusals;
+//   - the built-in id let through PUT /v1/views/order: TestViewsBuiltinRefusals;
 //   - hasBuiltin true for a box: TestViewsBuiltinNotForABox.
 
 const builtinID = "00000000-0000-4000-8000-000000000001"
@@ -92,6 +94,28 @@ func TestViewsBuiltinCap(t *testing.T) {
 	if code, out := r.call(t, "HUM-2", "POST", "/v1/views", map[string]any{"name": "one more", "q": "x"}); code != 409 || out["error"] != "views_cap" {
 		t.Fatalf("101st stored view: %d %v", code, out)
 	}
+}
+
+// PATCH and DELETE are 409 built_in_view, an order that names it is 400
+// bad_order, and nothing changes.
+func TestViewsBuiltinRefusals(t *testing.T) {
+	r := newViewsRig(t)
+	order := func(ids ...string) map[string]any { return map[string]any{"view_ids": ids} }
+	check := func(name, method, path string, body any, code int, token string) {
+		t.Helper()
+		if got, out := r.call(t, "HUM-2", method, path, body); got != code || out["error"] != token {
+			t.Errorf("%s: %d %v, want %d %s", name, got, out, code, token)
+		}
+	}
+	check("order of it alone, 0 stored", "PUT", "/v1/views/order", order(builtinID), 400, "bad_order")
+	a, b := r.save(t, "HUM-2", "A", "a"), r.save(t, "HUM-2", "B", "b")
+	check("rename", "PATCH", "/v1/views/"+builtinID, map[string]any{"name": "Mine"}, 409, "built_in_view")
+	check("edit", "PATCH", "/v1/views/"+builtinID, map[string]any{"q": "x"}, 409, "built_in_view")
+	check("delete", "DELETE", "/v1/views/"+builtinID, nil, 409, "built_in_view")
+	check("order with it first", "PUT", "/v1/views/order", order(builtinID, b, a), 400, "bad_order")
+	check("order with it in a stored view's place", "PUT", "/v1/views/order", order(builtinID, a), 400, "bad_order")
+	checkBuiltinFirst(t, r.raw(t, "HUM-2"))
+	eqLines(t, "the stored views kept", r.list(t, "HUM-2"), "A@0", "B@1")
 }
 
 // A box starts with an empty list and never gets the built-in view.

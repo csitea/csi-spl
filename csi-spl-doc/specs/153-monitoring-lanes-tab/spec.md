@@ -22,7 +22,8 @@ t1 `f11c6364`, msgs `73d32c18`, `ceea4411`, `1671fb0d`, `264924cf`. Cases
 C206-C212.
 
 Addendum (2026-12-27, SPL-9721): section 3.41.4 "An agent with no id is a row
-too". Owner HUM-10, t1 `f11c6364`, msg `18a45213`. Cases C255-C258.
+too" and 3.41.5 "The box compares windows, processes and lanes". Owner HUM-10,
+t1 `f11c6364`, msgs `18a45213`, `8e3659e2`. Cases C255-C258.
 
 Addendum (2026-12-15, SPL-8085): section 3.34.5 "The chain in the
 database": a topic's priority set moves, by a Postgres trigger (rdb 0390),
@@ -3953,6 +3954,27 @@ so neither `live=` nor a lane row named it.
 | C256 | a report 20 min old with `noid=` | no row | same | none (C) |
 | C257 | the two rows on the page's own reading | their names, a key each, no control | `monitoring-lanes-windows` (unit) | master: neither row read, the page drops a row with no id |
 | C258 | the two rows at 1440, 412 and 360 px | the name and box, Live and "No window", no button or select | same (e2e) | master: no such row |
+
+#### 3.41.5 The box compares windows, processes and lanes (SPL-9721)
+
+Owner HUM-10, t1 `f11c6364`, msg `8e3659e2`: "compare the amount of agents in
+the tmux and the processes and the lanes , it should be +-10% the same".
+
+The box-stats tick (`do_post_box_stats`, every 5 min) counts, on the rows it
+has just read, the agent ids with a live window, those with a vendor CLI
+process, and the box's lanes: live rows, and a paused one that still runs. An
+agent with no id (3.41.4) is a process and a lane, and a window when it has
+one. `spl_lane_compare_tick` raises ONE #alerts post naming each agent that is
+not in all three and what it lacks, when:
+
+- the numbers are at least 2 AND more than 10 % of the highest apart on two
+  readings in a row (at most 15 min between them), or
+- a live lane has had no window and no process for 30 min.
+
+A reading in order edits that post to Cleared. tmux, `/proc` or the hub not
+read = no reading, never a verdict. It stops no process, closes no window and
+writes no lane row. By hand, no alert: `./run -a do_spl_lane_compare`
+(csi-spl-orc). Test: `csi-spl-orc/src/bash/tests/spl-lane-compare.tst.sh`.
 
 ### 3.42 A restored lane writes its row (SPL-9013)
 

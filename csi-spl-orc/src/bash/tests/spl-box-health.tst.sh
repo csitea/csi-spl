@@ -99,8 +99,16 @@ h4="$(state box-a $((G1 + 60)))"
 [[ "$s4" == healthy && "$d4" == degraded && "$h4" == recovering ]] &&
   pass "4. hold 0: degraded inside the gap, healthy after it; the default hold (the pick and the lease): recovering" ||
   fail "4. hold 0: in gap $d4, after $s4; default hold $h4"
-grep -q 'spl_box_health_since)" 2>&1)")" || {' "$PROJ_ROOT/src/bash/run/spl-box-pick.func.sh" &&
-  pass "4. do_spl_box_pick reads the verdicts with the default hold (SPL-5138)" || fail "4. do_spl_box_pick passes its own hold"
+grep -q 'health_verdicts "$(<"$1/beats")" "" "$BH_GOOD_BEATS")" || {' "$PROJ_ROOT/src/bash/run/spl-box-pick.func.sh" &&
+  pass "4. do_spl_box_pick reads the verdicts with the default hold (SPL-5138), ended by good beats (SPL-9730)" || fail "4. do_spl_box_pick passes its own hold"
+# SPL-9730: 30 good beats after the gap (10 s apart) end the hold for the pick
+good() { spl_box_health_verdicts "$(rows "$1" "$(spl_box_health_since)")" "" "$2" | jq -r '.["box-a"] | "\(.state) \(.why)"'; }
+[[ "$BH_GOOD_BEATS" == 30 ]] && [[ "$(good $((G1 + 200)) 30)" == recovering* && "$(good $((G1 + 400)) 30)" == "healthy "*" good beats since it was bad" ]] &&
+  pass "4. 200 s after the gap: recovering; 400 s after it, past 30 good beats: healthy" || fail "4. good beats: $(good $((G1 + 200)) 30) / $(good $((G1 + 400)) 30)"
+[[ "$(good $((G1 + 400)) 0)" == recovering* && "$(good $((G0 + 150)) 30)" == degraded* ]] && pass "4. CONTROL good_beats 0: the whole hold; inside the gap: degraded, whatever came before" || fail "4. good beats control"
+slow="$(jq -nc --argjson n "$G1" '{rows: ([range(0; 150) | {box: "box-a", beat_at: ($n - 2000 + . * 2 | todate)}] + [range(1; 40) | {box: "box-a", beat_at: ($n + . * 25 | todate)}])}')"
+[[ "$(spl_box_health_verdicts "$slow" "" 30 | jq -r '.["box-a"].state')" != healthy ]] && pass "4. 39 beats 25 s apart, under half the pace: no end of the hold" || fail "4. slow beats"
+! grep -q 'BH_GOOD_BEATS' "$PROJ_ROOT/src/bash/run/spl-dispatch-lease.func.sh" && pass "4. the fleet lease keeps the whole hold" || fail "4. lease"
 
 # 5. a 10 s count dip: box-c beats every 10 s, then every 20 s from A (30 of
 # 30 in each 10-min window), one beat 10 s late at B+30 instead of B+20: the

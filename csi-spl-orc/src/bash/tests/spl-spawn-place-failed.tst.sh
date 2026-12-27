@@ -6,8 +6,9 @@
 #          box pick and the launcher are stubs.
 #   1. a launch that certainly started nothing: the row goes to the other box
 #      with room, at once or on the next run, the log names ask, box and exit
-#   2. a launch whose result is not known (killed, a broken send, a window that
-#      opened): the gap holds as before, the hold line names the ask and exit
+#   2. SPL-9730: a launch whose result is not known (killed, a broken send, a
+#      window that opened) holds its own row (claimed) and its box until that
+#      box answers; every other row goes on
 #   3. which exit is which (spl_spawn_place_failed_kind)
 #   4. edges: a silent box, three failures on three boxes, a failure here, only
 #      the failed box has room, a claim still held, a fault of every box
@@ -37,7 +38,7 @@ ago() { touch -d "@$(( $(date +%s) - $1 ))" "$2"; }
 boxes() { printf '%s\n' "$@" >"$T/boxes"; }
 cat >"$T/pick" <<'E2'
 p=""; while read -r b; do m=""; [[ " ${BOX_PICK_FULL:-} " != *" $b "* ]] || m="  WINDOWS at the ceiling 40 on this box: not picked"
-  l=19; [[ " ${UNDER:-} " != *" $b "* ]] || l=2
+  l=19; [[ " ${OVER:-} " != *" $b "* ]] || l=30; [[ " ${UNDER:-} " != *" $b "* ]] || l=2
   echo "BOX $b  load5 $l  cpus 25  $((l * 4))%  x  band 70..85 (box)$m  idle 60% mem 40 GB"; [[ -n "$m" || -n "$p" ]] || p="$b"; done <"$T/boxes"
 echo "pick=${p:-hold reason=every box is at its mark}"
 E2
@@ -64,7 +65,9 @@ run() {  # [env...]: one run of the placer; $T/sent = "<ask>@<box>" per launch s
     spl_asks_init() { LANE_MODE=hub; }; spl_asks_holder() { echo c-001@box-a; }; spl_box_cordon_publish() { :; }
     spl_spawn_q_send() { printf "%s|%s\n" "$3" "$5" >>"$T/told"; }
     spl_spawn_share() { return 1; }; spl_ww_state() { :; }; spl_spawn_group_feed() { :; }; spl_spawn_q_rows() { cat "$T/q.json"; }
-    spl_lane_spool() { echo "{\"rows\": [{\"box\": \"box-b\", \"at\": \"2026-01-01T00:00:00Z\", \"agents_live\": 5}, {\"box\": \"box-c\", \"at\": \"2026-01-01T00:00:00Z\", \"agents_live\": 5}]}"; }
+    spl_lane_spool() {
+      [[ "$1" != box-beat ]] || { jq -n -c --arg b "${BEAT:-}" "{rows: [{box: \$b, beat_at: (now + 60 | todate)}]}"; return; }
+      echo "{\"rows\": [{\"box\": \"box-b\", \"at\": \"2026-01-01T00:00:00Z\", \"agents_live\": 5}, {\"box\": \"box-c\", \"at\": \"2026-01-01T00:00:00Z\", \"agents_live\": 5}]}"; }
     set_q() { jq -c --arg i "$1" "map($2)" "$T/q.json" >"$T/q2" && mv "$T/q2" "$T/q.json"; }
     spl_spawn_q_op() {  # the hub: ack, queue; STUCK = asks whose claim it does not give back
       [[ "$1" != ack ]] || set_q "$2" "if .ask_id == \$i then . + {state: \"acked\", acked_by: \"c-001@box-a\", quiet_s: 0} else . end"
@@ -100,22 +103,37 @@ is "1 the row behind it may go to that box: only the failed row stays off it" "r
 reset; boxes box-b box-a; q "$(row r1 1)" "$(row r2 1)" "$(row r3 1)"; how @box-b "$(far box-b 14)"; run; run SPAWN_PLACE_GAP_MIN=0; run SPAWN_PLACE_GAP_MIN=0
 is "1 no DNS there (exit 14): every row stays off that box, one try, not one per row" "r1@box-b,r1@box-a,r2@box-a,r3@box-a"
 
-# 2. the result is not known ----------------------------------------------------------
-hold='^INFO hold: the last placement started under 3 min ago \(the floor\), its launch failed: ask r1 on box-b \(exit'
-reset; boxes box-b box-a; q "$(row r1 1)" "$(row r2 1)"; how r1@box-b 'kill -9 $PPID; exit 8'; run; in_gap r1@box-b
-[[ $? == 0 && "$(state r1)" == queued ]] && pass "2 a killed launcher: nothing starts on the next run" || fail "2 killed"
-said "2 the hold line names the ask and its box, not 'its lane'" "$hold 1\), its result is not known; ask r1 stays position 1"
-ago 300 "$A/.place.last"; sed -i "s/\t$(date +%s | cut -c1-6)[0-9]*\t/\t$(( $(date +%s) - 300 ))\t/" "$A/.place.failed"; in_gap r1@box-b
-said "2 the same past the 3 min floor" '^INFO hold: the last placement started under 10 min ago and its launch failed: ask r1 on box-b \(exit 1\), its result is not known'
-! grep -q 'its lane' "$T/out" && pass "2 no line speaks of a lane" || fail "2 lane"
-for c in "a timeout|exit 124|124" "a session stopped on a dialog|exit 11|11" "the same on the far box|$(far box-b 11)|8, there exit 11" "a far launcher that says nothing|$(far box-b 1)|8, there exit 1" \
-  "a request that may have left|{ echo 'spawn-remote: the request did not leave (rc=11): x'; echo 'spawn-window: the spawn on SPAWN_BOX=box-b did not start (spawn-remote exit 3)'; } >&2; exit 8|8"; do
-  IFS='|' read -r name sh code <<<"$c"
-  reset; boxes box-b box-a; q "$(row r1 1)" "$(row r2 1)"; how r1@box-b "$sh"; run
-  in_gap r1@box-b && grep -qE "$hold $code\), its result is not known" "$T/out" && pass "2 $name (exit $code): the gap holds" || fail "2 $name"
+reset; boxes box-b box-a; q "$(row r1 1)"; how r1@box-b "$(far box-b 10)"; run
+is "1 that box was cordoned in between (exit 10 there): the claim is given back at once, the row goes to the other box" "r1@box-b,r1@box-a"
+reset; boxes box-b box-a; q "$(row r1 1)"; how r1@box-b "$(far box-b 14)"; run OVER=box-a; run OVER=box-a
+[[ "$(sent)" == r1@box-b && "$(state r1)" == queued ]] && pass "1 the only other box is at 120 %, over its high mark: no fall-back there (SPL-9730), the row is back in line" || fail "1 over $(state r1)"
+run; is "1 CONTROL the same box in its band: it goes there" "r1@box-b,r1@box-a"
+
+# 2. the result is not known (SPL-9730) ------------------------------------------------
+reset; boxes box-b box-a; q "$(row r1 1)" "$(row r2 1)"; how r1@box-b 'kill -9 $PPID; exit 8'; run
+said "2 a killed launcher: the row stays claimed, the log names box, exit and what follows" '^WARN ask r1: .*: it stays claimed; on box-b \(exit 1\): its result is not known: the row starts again only when no lane of it is seen for 10 min; the other rows go on, none to box-b until it answers'
+said "2 the holder is told the same" '^blocker\|.*launch of ask r1 .*on box-b; its row stays claimed: its result is not known' told
+run
+is "2 the next run starts the next row on the other box, no gap; the unknown one is not started again" "r1@box-b,r2@box-a"
+[[ "$(state r1)" == acked ]] && pass "2 its row is claimed, not back in line" || fail "2 state $(state r1)"
+! grep -q 'the last placement started' "$T/out" && pass "2 no line speaks of a gap" || fail "2 gap line"
+LOW=SPAWN_PLACE_FILL_LOAD_PER_START=0.1  # the coming start alone must not reach the high mark here
+for c in "a timeout|exit 124" "a session stopped on a dialog|exit 11" "the same on the far box|$(far box-b 11)" "a far launcher that says nothing|$(far box-b 1)" "an exit 0 that names no lane|exit 0" \
+  "a request that may have left|{ echo 'spawn-remote: the request did not leave (rc=11): x'; echo 'spawn-window: the spawn on SPAWN_BOX=box-b did not start (spawn-remote exit 3)'; } >&2; exit 8"; do
+  reset; boxes box-b box-a; q "$(row r1 1)" "$(row r2 1)"; how r1@box-b "${c#*|}"; run BEAT=box-b "$LOW"; run BEAT=box-b "$LOW" SPAWN_PLACE_GAP_MIN=0
+  [[ "$(sent)" == r1@box-b,r2@box-* && "$(state r1)" == acked ]] && pass "2 ${c%%|*}: it holds its own row only" || fail "2 ${c%%|*}"
 done
-reset; boxes box-b box-a; q "$(row r1 1)" "$(row r2 1)"; how r1@box-b 'exit 11'; run UNDER="box-a box-b"
-in_gap r1@box-b UNDER="box-a box-b" && pass "2 nor does the fill start one on a box under its band" || fail "2 fill"
+reset; boxes box-b box-a; q "$(row r1 1)" "$(row r2 1 claude:hand-box-b-y)" "$(row r3 1)"; how r1@box-b 'exit 124'; run; run
+is "2 its box has not answered: a row pinned to it waits, the row behind goes to the other box" "r1@box-b,r3@box-a"
+said "2 and the pinned row's wait line says why" $'^r2\t.*it goes to box-b, which has not answered since a start there whose result is not known' asks/.place.wait
+run BEAT=box-b "$LOW" SPAWN_PLACE_GAP_MIN=0
+is "2 a beat after that start: the box takes rows again" "r1@box-b,r3@box-a,r2@box-b"
+reset; boxes box-a; q "$(row r1 1)" "$(row r2 1)"; how r1@box-a 'exit 11'; run "$LOW"; run "$LOW"
+is "2 on this box: it answers by itself, the next row goes on the next run" "r1@box-a,r2@box-a"
+reset; boxes box-a; q "$(row r1 1)" "$(row r2 1)"; how r1@box-a 'exit 11'; run; run
+is "2 CONTROL at 76 % with 2 cores coming one more would pass its high mark: the next row waits, on this box only" "r1@box-a"
+reset; boxes box-b box-a; q "$(row r1 1)" "$(row r2 1)" "$(row r3 1)" "$(row r4 1)" "$(row r5 1)" "$(row r6 1)"; how @box-a 'exit 11'; how @box-b 'exit 11'; for _ in 1 2 3 4 5 6; do run BEAT=box-b "$LOW"; done
+is "2 five in a row with none that worked: then the gap holds, as for any fault of the whole fleet" "r1@box-b,r2@box-b,r3@box-b,r4@box-b,r5@box-b"
 
 # 3. which exit is which ---------------------------------------------------------------
 kinds() {  # ERR RC...

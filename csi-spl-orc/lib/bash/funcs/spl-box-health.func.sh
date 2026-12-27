@@ -41,17 +41,23 @@
 # Thresholds (cnf env.box.health, env BOX_HEALTH_<KEY> overrides, these
 # defaults when neither reads): window_min 10, min_beat_pct 50 (30 of the 60
 # beats expected), beat_s 10 (the watchdog tick), max_gap_s 120 (box_down_min
-# 2, the fence's own limit), hold_min 30.
+# 2, the fence's own limit), hold_min 30, good_beats 30.
+# THE PICK LETS READINGS END THE HOLD (SPL-9730; owner HUM-10: "Never close a box
+# by the clock"): do_spl_box_pick passes GOOD = good_beats, and a RECOVERING box
+# is healthy again once GOOD beats came in after its last bad instant at no less
+# than min_beat_pct of the pace (30 beats: 5 min at 10 s). good_beats 0 = the
+# whole hold, as before. The lease passes none: a role that moves between boxes
+# costs more than a lane, so its bench keeps the hold.
 #------------------------------------------------------------------------------
 
 # spl_box_health_cnf [CNF]: sets BH_WINDOW_S BH_MIN_PCT BH_BEAT_S BH_MAX_GAP_S
-# BH_HOLD_S. CNF default BOX_HEALTH_CNF, else <app>/<org>-<app>-cnf/<org>-<app>/all.env.yaml.
+# BH_HOLD_S BH_GOOD_BEATS. CNF default BOX_HEALTH_CNF, else <app>/<org>-<app>-cnf/<org>-<app>/all.env.yaml.
 spl_box_health_cnf() {
   local cnf="${1:-${BOX_HEALTH_CNF:-}}" k v ev
   if [[ -z "$cnf" && "$(basename "${PROJ_PATH:-}")" =~ ^([a-z]+-[a-z]+)-orc$ ]]; then
     cnf="${APP_PATH:-$(dirname "$PROJ_PATH")}/${BASH_REMATCH[1]}-cnf/${BASH_REMATCH[1]}/all.env.yaml"
   fi
-  local -A def=([window_min]=10 [min_beat_pct]=50 [beat_s]=10 [max_gap_s]=120 [hold_min]=30) got=()
+  local -A def=([window_min]=10 [min_beat_pct]=50 [beat_s]=10 [max_gap_s]=120 [hold_min]=30 [good_beats]=30) got=()
   for k in "${!def[@]}"; do
     ev="BOX_HEALTH_${k^^}"
     v="${!ev:-}"
@@ -62,20 +68,23 @@ spl_box_health_cnf() {
   (( got[beat_s] >= 1 && got[window_min] >= 1 )) || { got[beat_s]=10; got[window_min]=10; }
   BH_WINDOW_S=$(( got[window_min] * 60 )) BH_MIN_PCT="${got[min_beat_pct]}" BH_BEAT_S="${got[beat_s]}"
   BH_MAX_GAP_S="${got[max_gap_s]}" BH_HOLD_S=$(( got[hold_min] * 60 ))
+  # shellcheck disable=SC2034 # the box pick reads it
+  BH_GOOD_BEATS="${got[good_beats]}"
 }
 
 # The read window for spl_box_health_verdicts: hold + window, as a duration.
 spl_box_health_since() { echo "$(( (BH_HOLD_S + BH_WINDOW_S) / 60 + 1 ))m"; }
 
-# spl_box_health_verdicts BEATS_JSON [HOLD_S] -> one JSON object,
+# spl_box_health_verdicts BEATS_JSON [HOLD_S] [GOOD] -> one JSON object,
 # {<box>: {state, n, need, age, why}}, from a `box-beat list` answer
 # ({rows: [{box, beat_at}]}). HOLD_S default BH_HOLD_S; 0 = judge now only.
+# GOOD: the beats in a row that end the hold (see the header), default 0 = none.
 # Fails (rc 1, no output) when the answer has no rows array.
 spl_box_health_verdicts() {
   # an empty answer is no answer: under -e jq 1.6 exits 0 on it, jq 1.7 exits 4 (SPL-8637)
   [[ "$1" == *[![:space:]]* ]] && jq -e 'type == "object" and (.rows | type == "array")' >/dev/null 2>&1 <<<"$1" || return 1
   jq -c --argjson w "$BH_WINDOW_S" --argjson pct "$BH_MIN_PCT" --argjson bs "$BH_BEAT_S" \
-    --argjson gap "$BH_MAX_GAP_S" --argjson hold "${2:-$BH_HOLD_S}" '
+    --argjson gap "$BH_MAX_GAP_S" --argjson hold "${2:-$BH_HOLD_S}" --argjson good "${3:-0}" '
     def epoch: sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | (try fromdateiso8601 catch null);
     ($w / $bs * $pct / 100) as $need
     # a degraded why prints a comparison only for the rule that fired (SPL-4200:
@@ -102,11 +111,16 @@ spl_box_health_verdicts() {
             | {c: $c, n: $n, age: (if $l == null then null else $c - $l end),
                badat: $badat, t: (if $badat then $c elif $sb != null then $sb else null end)}] as $cp
         | $cp[0] as $at
-        | ([$cp[] | .t | select(. != null)] | max) as $lb
+        | ([$cp[] | .t | select(. != null)] | max) as $bad
+        | ([$ts[] | select($bad != null and . > $bad)]) as $since
+        # the last GOOD of them came at min_beat_pct of the pace or better
+        | ($good > 0 and ($at.badat | not) and ($since | length) >= $good and $now - $since[-$good] <= $good * $bs * 100 / ([$pct, 1] | max)) as $ended
+        | (if $ended then null else $bad end) as $lb
         | .value = {n: $at.n, need: $need, age: $at.age,
             state: (if $at.badat then "degraded" elif $lb != null then "recovering" else "healthy" end),
             why: (if $at.badat then why_bad($at)
                   elif $lb != null then "healthy for \($now - $lb)s < hold \($hold)s"
+                  elif $ended then "\($since | length) good beats since it was bad"
                   else "\($at.n) beats in \($w / 60)m, last \($at.age)s ago" end)})
       end' <<<"$1"
 }

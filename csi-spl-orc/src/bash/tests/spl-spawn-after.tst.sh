@@ -939,6 +939,20 @@ tick SPAWN_BRIEF_FETCH_CMD="$T/bin/blob" >/dev/null
 [[ "$(launched row-far-plain)" == 1 ]] && pass "20. the brief comes with no After: line: placed" || fail "20. plain: launched $(launched row-far-plain)"
 printf '%s' "$HUB_KEEP" >"$T/hub/main.json"
 
+# 21. SPL-9730: one read of the trunk, one judgement a run -------------------------
+printf '# x\nAfter: SPL-9901\n' >"$T/briefs/memo-a.md"; C="$T/spool/asks/.place.closes"
+st21() { on "spl_asks_init; SPAWN_PLACE_RUN_DIR=$T/run21; SPAWN_AFTER_FETCH=0; $1" 2>/dev/null; }
+rm -rf "$T/run21" "$C"; mkdir "$T/run21"
+got="$(st21 "spl_spawn_after_state $T/briefs/memo-a.md; spl_spawn_after_judge() { echo 'free	judged again'; }; spl_spawn_after_state $T/briefs/memo-a.md")"
+[[ "$got" == $'held\twaiting on SPL-9901: not landed on origin/master\nheld\twaiting on SPL-9901: not landed on origin/master' ]] &&
+  pass "21. two reads of a prerequisite in one run: judged once" || fail "21. memo: $got"
+[[ "$(head -1 "$C")" == "$(git -C "$T/app" rev-parse origin/master)" ]] && pass "21. the trunk's closed keys are kept under its commit" || fail "21. closes $(head -1 "$C")"
+land "fix(orc, SPL-9901): the memo's prerequisite" 60; land "docs(orc, SPL-9902): names a key, closes none"; git -C "$T/app" fetch -q origin; rm -rf "$T/run21"; mkdir "$T/run21"
+[[ "$(st21 "spl_spawn_after_state $T/briefs/memo-a.md")" == $'free\tSPL-9901 landed '* ]] && pass "21. the trunk moved: the next run sees the key landed" || fail "21. landed"
+[[ -z "$(st21 "spl_spawn_after_landed SPL-9902")" && "$(st21 "spl_spawn_after_li; li_landed() { :; }; spl_spawn_after_landed SPL-9901")" =~ ^[0-9]+$ ]] &&
+  pass "21. a docs commit closes nothing; a key is read from the file, no history walk" || fail "21. file"
+rm -f "$C"; [[ "$(st21 "SPAWN_AFTER_READONLY=1; spl_spawn_after_landed SPL-9901")" =~ ^[0-9]+$ && ! -e "$C" ]] && pass "21. the read-only view answers the same and writes nothing" || fail "21. readonly"
+
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }
 echo "FAIL: $fails"

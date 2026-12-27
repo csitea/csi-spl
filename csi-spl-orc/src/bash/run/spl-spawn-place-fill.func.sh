@@ -13,7 +13,8 @@
 # (spl_spawn_place_fill_next); the box itself once more right before its launch
 # (spl_spawn_place_last_look).
 # A start takes minutes to show in load5, so every start of the last coming_min
-# (10) minutes counts load_per_start (2) cores on its box: a box gets a start
+# (10) minutes counts load_per_start (2) cores on its box, or what its last
+# 24 h measured when that is less (spl_spawn_place_per_start, SPL-9730): a box gets a start
 # only while its load5 plus that is under its low mark and one more start stays
 # at or under its high mark. Measured 2026-12-24/25 (24 h, box_stats every
 # 5 min against the asks closed "placed:", load5 change over 10 min per start,
@@ -56,7 +57,9 @@ spl_spawn_place_fill_ticks() {  # HOLDER [home]
   SPAWN_PLACE_FILL_MORE="" SPAWN_PLACE_FILL_SKIP='[]' SPAWN_PLACE_FILL_STARTS=0
   SPAWN_PLACE_RUN_DIR="$(spool_asks_dir)/.place.run"
   rm -rf "${SPAWN_PLACE_RUN_DIR:?}"; mkdir "$SPAWN_PLACE_RUN_DIR" || SPAWN_PLACE_RUN_DIR=""
+  spl_spawn_place_clock_start
   for ((i = 0; i <= max + held; i++)); do
+    spl_spawn_place_clock "the answers of starts in flight"
     spl_spawn_place_flight_collect "${2:-}"
     n="$SPAWN_PLACE_FILL_STARTS" SPAWN_PLACE_FILL_NOW="" SPAWN_PLACE_FILL_ROW="" SPAWN_PLACE_FILL_WAITS="" SPAWN_PLACE_FILL_OUT="" SPAWN_PLACE_FILL_WHY=""
     "$step" "$@"
@@ -65,12 +68,14 @@ spl_spawn_place_fill_ticks() {  # HOLDER [home]
       # SPL-9542: a start that failed with nothing started goes on to another box
       [[ "${SPAWN_PLACE_FAILED_ASK:-}" == "$SPAWN_PLACE_FILL_ROW" ]] || SPAWN_PLACE_FILL_SKIP="$(jq -c --arg i "$SPAWN_PLACE_FILL_ROW" '. + [$i]' <<<"$SPAWN_PLACE_FILL_SKIP")"
     fi
+    spl_spawn_place_clock "the box pick"
     (( SPAWN_PLACE_FILL_STARTS < max )) && spl_spawn_place_fill_any || break
     SPAWN_PLACE_FILL_MORE=1 step=spl_spawn_place_fill_next
   done
   spl_spawn_place_flight_collect "${2:-}"
   # a run that started a lane says nothing about a wait: the next one does
   [[ -n "${2:-}" ]] || (( max == 0 || SPAWN_PLACE_FILL_STARTS > 0 )) || spl_spawn_place_fill_alarm
+  spl_spawn_place_clock_end
 }
 
 # What a whole tick leaves for the later starts of its run: KEPT = the ROWS no
@@ -91,6 +96,7 @@ spl_spawn_place_fill_keep() {  # ALL ROWS
 spl_spawn_place_fill_next() {  # HOLDER [home]
   # shellcheck disable=SC2034 # read by the picks and spl_spawn_place_wait_keep
   local all rows SPAWN_PLACE_FULL_HERE="" SPAWN_PLACE_WAIT_ADD=1
+  spl_spawn_place_clock "the queue read"
   if [[ -n "$SPAWN_PLACE_FILL_KEPT" ]]; then
     spl_ww_state
     all="$(spl_spawn_q_rows)" || { do_log "WARN the hub did not answer: no further start this run"; return 0; }
@@ -99,6 +105,7 @@ spl_spawn_place_fill_next() {  # HOLDER [home]
   if [[ -z "$SPAWN_PLACE_FILL_KEPT" ]]; then SPAWN_PLACE_WAIT_ADD="" spl_spawn_place_tick "$@"; return; fi
   # shellcheck disable=SC2034 # read by spl_spawn_place_held_jq
   SPAWN_PLACE_P1_EXEMPT="$SPL_SPAWN_P1_EXEMPT"
+  spl_spawn_place_clock "the holds"
   spl_spawn_place_barrier_read "$all"
   rows="$(jq -c --slurpfile k <(printf '%s' "$SPAWN_PLACE_FILL_KEPT") '($k[0] | map({key: .ask_id, value: .}) | from_entries) as $k
     | [.[] | $k[.ask_id] as $o | select($o and .placement == $o._p)
@@ -119,9 +126,10 @@ spl_spawn_place_fill_next() {  # HOLDER [home]
 # box: its pin, else the box that acked it. SPAWN_PLACE_FILL_ACKED =
 # "<ask id>\t<box>" per row.
 spl_spawn_place_fill_acked() {  # ALL ROWS
-  local id slug by REPLY lines="" who
+  local id slug by REPLY lines="" who sure
+  sure=" $(spl_spawn_place_failed_unsure "" | tr '\n' ' ')"  # counted on the box they were sent to (SPL-9730)
   while IFS=$'\t' read -r id slug by; do
-    [[ -n "$id" && ! -s "$(spool_asks_dir)/.place.flight/$id/box" ]] || continue  # in flight: counted on its box
+    [[ -n "$id" && "$sure" != *" $id "* && ! -s "$(spool_asks_dir)/.place.flight/$id/box" ]] || continue  # in flight: counted on its box
     SPAWN_PLACE_ONLY_BOX="" spl_spawn_place_pin_r "$slug"
     lines+="$id"$'\t'"${REPLY:-${by##*@}}"$'\n'
   done < <(jq -r --slurpfile r <(printf '%s' "$2") --argjson s "$(( ${SPAWN_PLACE_FILL_CNF[coming_min]:-10} * 60 ))" '[$r[0][] | select(._h) | .ask_id] as $h
@@ -232,7 +240,7 @@ spl_spawn_place_fill_load() {  # BOX PICK_OUT
   line="$(grep -E "^BOX $1 " <<<"$2" | tail -1)"
   [[ "$line" =~ load5\ ([0-9.]+)\ +cpus\ ([1-9][0-9]*)\ .*\ band\ ([0-9]+)\.\.([0-9]+)\  ]] || return 1
   awk -v l="${BASH_REMATCH[1]}" -v c="${BASH_REMATCH[2]}" -v lo="${BASH_REMATCH[3]}" -v hi="${BASH_REMATCH[4]}" \
-    -v k="$(spl_spawn_place_fill_coming "$1")" -v p="${SPAWN_PLACE_FILL_CNF[load_per_start]:-2}" \
+    -v k="$(spl_spawn_place_fill_coming "$1")" -v p="$(spl_spawn_place_per_start "$1")" \
     'BEGIN { printf "%.1f %.1f %.1f %d %d %d", l * 100 / c, (l + k * p) * 100 / c, (l + (k + 1) * p) * 100 / c, lo, hi, k }'
 }
 
@@ -280,6 +288,7 @@ spl_spawn_place_fill_coming() {  # BOX
   d="$(spool_asks_dir)"; since=$(( $(date +%s) - min * 60 ))
   { awk -F'\t' -v b="$1" '$2 == b { print "ask " $1 }' <<<"${SPAWN_PLACE_FILL_ACKED:-}"
     spl_spawn_place_flight_on "$1"
+    spl_spawn_place_failed_unsure "$1" | sed 's/^/ask /'
     awk -F'\t' -v b="@$1" -v t="$since" '$1 >= t && substr($2, length($2) - length(b) + 1) == b { print $2 }' "$d/.place.starts" 2>/dev/null
     find "$d" -maxdepth 1 -name '*.json' -newermt "@$since" -print0 2>/dev/null | xargs -0 -r jq -r --arg b "$1" --argjson t "$since" '
       select(.state == "done" and ((.updated_at // "" | sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch 0) >= $t))

@@ -42,6 +42,24 @@ describe('plainText (082 AC1)', () => {
     assert.equal(plainText('a'.repeat(120)), 'a'.repeat(120))
   })
 
+  /* SPL-9798 (owner HUM-10, t1 88cf7e74 msg 47870c33): a title cut before its closing marks showed
+     `**Goal: when a discussion gets more than 9 issues, ...` */
+  it('drops an opening mark whose closing half was cut away (SPL-9798)', () => {
+    assert.equal(plainText('**Goal: when a discussion gets more than 9 issues, it goes on'), 'Goal: when a discussion gets more than 9 issues, it goes on')
+    assert.equal(plainText('__bold cut'), 'bold cut')
+    assert.equal(plainText('*italic cut'), 'italic cut')
+    assert.equal(plainText('see _italic cut'), 'see italic cut')
+    assert.equal(plainText('run `code cut'), 'run code cut')
+    assert.equal(plainText('~~struck cut'), 'struck cut')
+    assert.equal(plainText('**done** and (**more'), 'done and (more')
+  })
+
+  it('keeps a mark the words really contain (SPL-9798)', () => {
+    assert.equal(plainText('2 * 3 is 6, snake_case_name stays'), '2 * 3 is 6, snake_case_name stays')
+    assert.equal(plainText('a ~ b and x _ y'), 'a ~ b and x _ y')
+    assert.equal(plainText('\\*escaped stays'), '*escaped stays')
+  })
+
   it('treats null and undefined as empty', () => {
     assert.equal(plainText(null), '')
     assert.equal(plainText(undefined, 10), '')

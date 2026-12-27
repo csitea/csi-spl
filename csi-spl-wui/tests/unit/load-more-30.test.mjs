@@ -113,7 +113,7 @@ describe('TopicPane: the newest 30 replies, then older pages', () => {
 
   it('the heading still names the first message when the newest page does not reach it', () => {
     assert.match(reader, /api\.getTopic\(id, \{ limit: 1 \}\)/)
-    assert.match(pane, /topicTitleFromRows\(oldestRow\.value \? \[oldestRow\.value, \.\.\.rows\] : rows, topic\.rootMsg\)/)
+    assert.match(pane, /topicRootBody\(oldestRow\.value \? \[oldestRow\.value, \.\.\.rows\] : rows, topic\.rootMsg\)/)
   })
 })
 

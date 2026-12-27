@@ -871,6 +871,7 @@ declare module '~/utils/view-api.mjs' {
   export function topicOpening(text: string): string
   export function rowTitle(subject: string, gist?: string | null): string
   export function topicTitleFromRows(rows: unknown, pinnedRoot?: { body?: string, ts?: string } | null): string
+  export function topicRootBody(rows: unknown, pinnedRoot?: { body?: string, ts?: string } | null): string
   export function hubField(v: unknown): string | null
   export function channelReadQuery(read: Record<string, string>): string[]
   export function isDownloadable(file: { mode?: string, file_id?: string, sha256?: string }): boolean

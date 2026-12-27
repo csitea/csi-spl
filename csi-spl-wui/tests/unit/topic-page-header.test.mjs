@@ -77,15 +77,16 @@ describe('the topic page is the thread alone', () => {
 
   /* plainText from plain-text.mjs, not rowTitle: view-api.mjs is in the entry
      chunk, and a live rowTitle pulls plainText into the initial JS (+0.4 KB
-     gzip, over ci_initial_gzip_kb). topicTitleFromRows already cuts the
-     title to TOPIC_TITLE_CHARS. */
+     gzip, over ci_initial_gzip_kb). SPL-9798: plainText cuts the whole body
+     to TOPIC_TITLE_CHARS after the marks are gone, never before. */
   it('every topic header strips markdown from the title through plainText (SPL-1683)', () => {
     const topicPane = read('src/components/TopicPane.vue')
-    assert.match(topicPane, /plainText\(subject\)/)
+    assert.match(topicPane, /plainText\(body, TOPIC_TITLE_CHARS\)/)
     const livePane = read('src/components/LiveTopicPane.vue')
-    assert.match(livePane, /plainText\(topicTitleFromRows\(pane\.messages, messageRooted\.value \? topic\.rootMsg : null\)\)\)/)
+    assert.match(livePane, /plainText\(topicRootBody\(pane\.messages, messageRooted\.value \? topic\.rootMsg : null\), TOPIC_TITLE_CHARS\)\)/)
     const dmPage = read('src/pages/dm/[peer].vue')
-    assert.match(dmPage, /plainText\(topicTitleFromRows\(data\.messages \|\| \[\], topic\.rootMsg\)\) : ''/)
+    assert.match(dmPage, /plainText\(topicRootBody\(data\.messages \|\| \[\], topic\.rootMsg\), TOPIC_TITLE_CHARS\) : ''/)
+    for (const src of [topicPane, livePane, dmPage]) assert.doesNotMatch(src, /topicTitleFromRows/)
     for (const src of [topicPane, livePane, dmPage]) assert.doesNotMatch(src, /\browTitle\b/)
   })
 

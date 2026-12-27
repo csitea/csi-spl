@@ -25,20 +25,27 @@ export {
 export const TOPIC_TITLE_CHARS = 100
 
 /**
- * The title of an open topic: the pinned root when the click was one
- * message, otherwise the oldest row (the starter). Empty when there is
- * no text yet.
+ * The whole body an open topic is titled by: the pinned root when the click
+ * was one message, otherwise the oldest row (the starter). Empty when there
+ * is no text yet. SPL-9798: a header plains it before it cuts
+ * (`plainText(topicRootBody(...), TOPIC_TITLE_CHARS)`), so a cut never
+ * leaves half a pair of marks.
  */
-export function topicTitleFromRows(rows, pinnedRoot) {
+export function topicRootBody(rows, pinnedRoot) {
   const pinned = pinnedRoot && String(pinnedRoot.body || '').trim()
-  if (pinned) return topicOpening(pinnedRoot.body)
+  if (pinned) return String(pinnedRoot.body)
   const list = Array.isArray(rows) ? rows : []
   let root = null
   for (const m of list) {
     if (!m) continue
     if (!root || String(m.ts || '') < String(root.ts || '')) root = m
   }
-  return topicOpening(root && root.body)
+  return String((root && root.body) || '')
+}
+
+/** The raw opening of an open topic (topicRootBody, cut by topicOpening). */
+export function topicTitleFromRows(rows, pinnedRoot) {
+  return topicOpening(topicRootBody(rows, pinnedRoot))
 }
 
 /** First 100 characters of a topic's first message, whitespace collapsed.

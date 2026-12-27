@@ -95,7 +95,7 @@ import { useTopicStore } from '~/stores/topic'
 import { useNotificationStore } from '~/stores/notification'
 import { topicKey } from '~/utils/read-cursor.mjs'
 import { newestFirst } from '~/utils/feed.mjs'
-import { topicTitleFromRows } from '~/utils/view-api.mjs'
+import { TOPIC_TITLE_CHARS, topicRootBody } from '~/utils/view-api.mjs'
 import { plainText } from '~/utils/plain-text.mjs'
 import { useMessageEdit } from '~/composables/useMessageEdit'
 import { useViewPrefs } from '~/composables/useViewPrefs'
@@ -189,7 +189,7 @@ const issueKey = computed(() => {
   const op = rows.find((m) => m && m.opening && m.task_id === pane.taskId || '')
   return op ? String(op.issue_key || '') : ''
 })
-const titleText = computed(() => plainText(topicTitleFromRows(pane.messages, messageRooted.value ? topic.rootMsg : null)))
+const titleText = computed(() => plainText(topicRootBody(pane.messages, messageRooted.value ? topic.rootMsg : null), TOPIC_TITLE_CHARS))
 const heading = computed(() => (titleText.value ? t('topic.list_title', { text: titleText.value }) : t('topic.title')))
 /* SPL-7320, SPL-9331: the 2-line title shown whole after a tap or click; cut again for the next topic */
 const titleWhole = ref(false)

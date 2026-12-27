@@ -7,12 +7,15 @@ import {
   normalizeViewMessage,
   DEFAULT_DELIVERY,
   rowTitle,
+  TOPIC_TITLE_CHARS,
   rosterFromView,
   topicMessages,
   topicOpening,
+  topicRootBody,
   topicTitleFromRows,
   topicsFromMessages,
 } from '../../src/utils/view-api.mjs'
+import { plainText } from '../../src/utils/plain-text.mjs'
 import { createSpoolClient } from '../../src/utils/spool-client.mjs'
 import { sha256Hex } from '../../src/utils/channel-feed.mjs'
 // channel-feed's renderBody was bodyToHtml(src) and had no app caller; it went
@@ -82,6 +85,12 @@ describe('view-api helpers', () => {
     assert.equal(topicTitleFromRows([], null), '')
     assert.equal(topicTitleFromRows([{ ts: '2', body: 'later' }, { ts: '1', body: 'starter' }], null), 'starter')
     assert.equal(topicTitleFromRows([{ ts: '1', body: 'starter' }], { body: 'the pinned root' }), 'the pinned root')
+    /* SPL-9798: the whole body, so a header plains it before it cuts */
+    const long = '**' + 'w'.repeat(120) + '**'
+    assert.equal(topicRootBody([{ ts: '2', body: 'later' }, { ts: '1', body: long }], null), long)
+    assert.equal(topicRootBody([{ ts: '1', body: 'starter' }], { body: 'the pinned root' }), 'the pinned root')
+    assert.equal(topicRootBody([], null), '')
+    assert.equal(plainText(topicRootBody([{ ts: '1', body: long }], null), TOPIC_TITLE_CHARS), 'w'.repeat(100) + '…')
   })
 
   it('flattens a §4.4 envelope and drops sig', () => {

@@ -1,0 +1,34 @@
+{
+ "v": 1,
+ "engine": "gct",
+ "run_id": "20261227T083354Z-ba1d2972",
+ "created_at": "2026-12-27T08:33:54Z",
+ "api": "Cloud Translation v3 translateText",
+ "project": "csi-spl-dev",
+ "identity": "project-sa",
+ "base": "HEAD",
+ "base_sha": "cf85a907539f986126e646bf668eef4b3e4de290",
+ "files": [
+  "locales/de.json"
+ ],
+ "judge": "reference = fresh en -> lang translation; match = equal after NFC, casefold, whitespace collapse, trailing punctuation dropped; placeholder = the {tokens} differ from en (a failure)",
+ "rows": [
+  {
+   "file": "locales/de.json",
+   "lang": "de",
+   "key": "deck_link",
+   "why": "new",
+   "en": "Spool Hub in 12 slides (PDF)",
+   "text": "Spool Hub in 12 Folien (PDF)",
+   "reference": "Spulennabe in 12 Folien (PDF)",
+   "back": "Spool Hub in 12 slides (PDF)",
+   "mark": "differs"
+  }
+ ],
+ "summary": {
+  "match": 0,
+  "differs": 1,
+  "placeholder": 0,
+  "rows": 1
+ }
+}

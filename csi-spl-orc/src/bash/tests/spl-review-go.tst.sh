@@ -527,6 +527,7 @@ run() {
   env PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" SPOOL_ROOT="$S" SPL_STATE_DIR="$T/s/state" \
     REVIEW_GO_NOW="$NOW" REVIEW_GO_SEND="$T/send.sh" SEND_LOG="$T/s/sent.log" REVIEW_GO_REPO="$T/repo" \
     REVIEW_LINE_BOX=boxa DRY_RUN=0 REVIEW_GO_REMOTE_VERIFY=0 REVIEW_DEPTH_DOCS=full REVIEW_GO_LANDER=0 \
+    REVIEW_GO_PATHS_CNF="$APP_ROOT/csi-spl-cnf/csi-spl/all.env.yaml" \
     RG_SOURCES="$RG_SOURCES" RG_UNLISTED="$T/unlisted" "$@" bash -c '
     set -uo pipefail
     # the real do_log (run.sh) writes these globals; a caller local of the same name takes the write (b27-01)
@@ -3442,7 +3443,7 @@ grep -q sekret "$T/out" "$LOG" "$T/s/sent.log" && fail "70b. the fetch error put
 "${G[@]}" -C "$T/repo" push -q -f origin "$SHA0:refs/heads/review/c002-x"; SHA=$SHA0
 
 # --- 70c. W3: an unread tier says why and holds nothing --------------------------------------------------------
-reset; pass70 21; run REVIEW_GO_MSG="$f" RUN_PRE='yq() { return 127; }'
+reset; pass70 21; run REVIEW_GO_MSG="$f" RUN_PRE='yq() { [[ "$*" != *risk-tiers.yaml ]] || return 127; command yq "$@"; }'  # only the tier's read: with no yq at all check [4] holds (case 4)
 go70 "70c. RED CONTROL: no yq: GO, the reason logged" $? "is risk tier unread: .*yq is not installed"
 reset; pass70 22; run REVIEW_GO_MSG="$f" RISK_TIERS_CNF="$T/none.yaml"
 go70 "70c. RED CONTROL: a table that cannot be read: GO, the reason logged" $? "is risk tier unread: .*none.yaml"

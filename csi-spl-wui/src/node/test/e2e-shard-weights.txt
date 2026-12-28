@@ -278,6 +278,8 @@
 # (n=1, 2026-12-27, the red control), until a refresh measures CI.
 # issue-phone-folds (SPL-9794) is new: 10 s, its runner line on a generated mock bundle
 # (n=2, 2026-12-27, local), until a refresh measures CI.
+# issue-fields (SPL-9355) is new: 26 s, its runner line on a generated mock bundle
+# (n=2, 2026-12-29, local), until a refresh measures CI.
 # poll-answer-kept-topic (SPL-8687) is new: 13 s, its one local run on a generated mock
 # bundle (wall time incl. the mock serve start, n=1, 2026-12-20), until a refresh measures CI.
 # issues-unread-tags (spec 039, spec 079 FR-014, SPL-9453) is new: 5 s, its one runner line on a
@@ -448,6 +450,7 @@ tests/e2e/issue-detail-layout.test.mjs 8
 tests/e2e/issue-dialog-collapse.test.mjs 22
 tests/e2e/issue-discussions.test.mjs 16
 tests/e2e/issue-dock-comment.test.mjs 15
+tests/e2e/issue-fields.test.mjs 26
 tests/e2e/issue-mirrored-comments.test.mjs 6
 tests/e2e/issue-my-notes.test.mjs 4
 tests/e2e/issue-parent-search.test.mjs 7

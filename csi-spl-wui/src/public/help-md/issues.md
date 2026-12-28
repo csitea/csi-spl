@@ -84,6 +84,11 @@ ticked, and **Reverse** to flip the direction.
   does nothing. The **Epic** picker in the row or the issue's detail does the same.
 - **Open**: opening an issue shows its full detail, including the description — a
   modal on tablets and computers, a full screen on a phone.
+- **The fields under the description**: an open issue or subtask lists its five
+  required attributes and the six items of its Definition of Done, each with its
+  value or *To be defined*. They are read only there; section 7 says how a value
+  is given. On a phone they fold with the **Description**. An epic or a feature
+  has none.
 - **The title**: it stands in the same coloured band as the title of an open
   discussion, on two lines at most; on a phone the round **Back** button starts
   the band. Tap or click the title to read all of it and to change it; press

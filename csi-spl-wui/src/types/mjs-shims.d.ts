@@ -1880,7 +1880,11 @@ declare module '~/utils/issue-discussions.mjs' {
 
 declare module '~/utils/issues.mjs' {
   export type IssueStatus = 'eval' | 'todo' | 'wip' | 'diss' | 'blocked' | 'onhold' | 'qas' | 'done'
-  export interface Issue {
+  export type IssueField = `attr_${'context' | 'scope' | 'acceptance' | 'anchor' | 'type'}` | `dod_${'ac' | 'review' | 'go' | 'checks' | 'trace' | 'deploy'}`
+  export const ISSUE_FIELDS: IssueField[]
+  export function issueFieldText(value: unknown): string
+  /** SPL-9355: with the 11 fields ('' = the answer has none, e.g. a list row) */
+  export interface Issue extends Record<IssueField, string> {
     kind: 'epic' | 'feature' | 'issue' | 'subtask'
     epic: string
     key: string

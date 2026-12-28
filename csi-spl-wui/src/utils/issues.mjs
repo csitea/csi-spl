@@ -8,6 +8,8 @@
 
 import { ISSUE_CHANNEL } from './parent-section.mjs'
 import { isAiMessage } from './typed-by.mjs'
+import { ISSUE_FIELDS, pickIssueFields } from './issue-fields.mjs'
+export { ISSUE_FIELDS, issueFieldText } from './issue-fields.mjs'
 import { MOCK_DEFAULT_TOPIC, MOCK_GONE_TOPIC, mockCreateDiscussions, mockFullDiscussions, mockLinkDiscussion, mockUnlinkDiscussion, normalizeDiscussions } from './issue-discussions.mjs'
 /** issues-v1 §8: the tree's kinds. Level 1 = epic | feature. */
 export const ISSUE_KINDS = ['epic', 'feature', 'issue', 'subtask']
@@ -46,6 +48,8 @@ export function normalizeIssue(raw) {
     number: Number(r.number) || 0,
     title: String(r.title || ''),
     description: String(r.description || ''),
+    /* SPL-9355: the 11 fields; a list row carries none */
+    ...pickIssueFields(r),
     status: ISSUE_STATUSES.includes(normalizeStatus(r.status)) ? normalizeStatus(r.status) : 'eval',
     priority: Number(r.priority) || PRIO_DEFAULT,
     level: Number(r.level) || 0,
@@ -278,7 +282,7 @@ function mockSubtree(issues, key) {
 /** Issue i with patch b applied by `by`, stamped by `now`. */
 function mockApplyPatch(i, b, by, now) {
   const out = { ...i }
-  for (const k of ['title', 'description', 'status', 'priority', 'assignee', 'reviewer', 'labels', 'deadline']) {
+  for (const k of ['title', 'description', 'status', 'priority', 'assignee', 'reviewer', 'labels', 'deadline', ...ISSUE_FIELDS]) {
     if (b[k] !== undefined && b[k] !== null) out[k] = k === 'labels' ? b[k].slice() : b[k]
   }
   if (b.epic !== undefined || b.parent !== undefined) out.parent = String(b.epic ?? b.parent ?? '')
@@ -380,7 +384,7 @@ function mockNewIssue(body, n, me, at) {
 
 /** localStorage key: how many issues the mock tenant starts with beyond SPL-1. */
 /* rdb 0181: the fields an issue's History tab names, in the hub trigger's order */
-const HISTORY_FIELDS = ['title', 'description', 'status', 'priority', 'level', 'assignee', 'reviewer', 'kind', 'parent', 'deadline', 'labels']
+const HISTORY_FIELDS = ['title', 'description', 'status', 'priority', 'level', 'assignee', 'reviewer', 'kind', 'parent', 'deadline', 'labels', ...ISSUE_FIELDS]
 
 /** The mock twin of the rdb 0181 trigger: one `changed` event per field that moved. */
 function mockChanges(was, now) {
@@ -389,7 +393,7 @@ function mockChanges(was, now) {
     const o = Array.isArray(was[f]) ? was[f].join(',') : String(was[f] ?? '')
     const n = Array.isArray(now[f]) ? now[f].join(',') : String(now[f] ?? '')
     if (o === n) continue
-    const desc = f === 'description'
+    const desc = f === 'description' || ISSUE_FIELDS.includes(f) /* that it changed, not the text (rdb 0438) */
     out.push({ at: now.updated_at, actor: now.updated_by, event: 'changed', field: f, old: desc || o === '' ? null : o, new: desc || n === '' ? null : n })
   }
   return out
@@ -644,8 +648,8 @@ function mockListAnswer(ctx, query) {
   const counts = Object.fromEntries(ISSUE_STATUSES.map((st) => [st, matched.filter((i) => !i.archived_at && i.status === st).length]))
   if (wantArch) counts[ISSUE_STATUS_ARCHIVED] = matched.filter((i) => Boolean(i.archived_at)).length
   const { rows, next } = mockPage(matched, q)
-  /* P5-06: like the hub's sheet read, a listed row carries no description; the open issue is get(ref) */
-  return { prefix: 'SPL', statuses: ISSUE_STATUSES.slice(), counts, issues: rows.map((i) => ({ ...i, description: '' })), labels: ctx.labels.slice(), channel: ISSUE_CHANNEL, epics: mockSummaries(ctx.issues),
+  /* P5-06: like the hub's sheet read, a listed row carries no description and none of the 11 fields; the open issue is get(ref) */
+  return { prefix: 'SPL', statuses: ISSUE_STATUSES.slice(), counts, issues: rows.map((i) => ({ ...i, description: '', ...pickIssueFields() })), labels: ctx.labels.slice(), channel: ISSUE_CHANNEL, epics: mockSummaries(ctx.issues),
     total: matched.length, next_cursor: next, default_discussion: MOCK_DEFAULT_TOPIC, last_number: ctx.last }
 }
 

@@ -802,6 +802,8 @@
             @submit="onDescriptionSubmit"
             @detached="onFilesDetached"
           />
+          <!-- SPL-9355: the 11 fields, read only; on a phone they fold with the description -->
+          <LazyIssueFields v-if="detail && !creating && !isTopKind(detail.kind)" v-show="!phoneFolded.desc" :issue="detail" />
           <p v-if="saveError" class="issues-error" role="alert" data-test="issues-save-error">{{ t(saveError, { reason: saveReason }) }}</p>
           <button v-if="creating" type="button" class="btn issues-detail-create" data-test="issues-create" :disabled="busy || !draft.title.trim()" @click="createIssue">{{ busy ? t('issues.creating') : t('issues.create') }}</button>
         </div>

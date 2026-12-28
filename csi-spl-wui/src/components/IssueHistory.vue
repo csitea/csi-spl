@@ -25,7 +25,7 @@
       >
         <span class="issue-history__who" data-test="issues-history-actor">{{ name(e.actor) || e.actor }}</span>
         <span class="issue-history__what">{{ whatOf(e) }}</span>
-        <span v-if="e.event === 'changed' && e.field !== 'description'" class="issue-history__vals" data-test="issues-history-values">
+        <span v-if="e.event === 'changed' && !NO_VALUES.includes(e.field || '')" class="issue-history__vals" data-test="issues-history-values">
           <span class="issue-history__old">{{ valueOf(e.field, e.old) }}</span>
           <span aria-hidden="true">&nbsp;→&nbsp;</span>
           <span class="issue-history__new">{{ valueOf(e.field, e.new) }}</span>
@@ -44,7 +44,7 @@
 </template>
 
 <script setup lang="ts">
-import type { IssueEvent } from '~/utils/issues.mjs'
+import { ISSUE_FIELDS, type IssueEvent } from '~/utils/issues.mjs'
 import { statusLabel } from '~/utils/issues-view.mjs'
 import { ageParts } from '~/composables/errorJournal.mjs'
 import { browserTimeZone, isoDateTime, isoDateTimeSec, viewerTimeZone } from '~/utils/date-iso.mjs'
@@ -77,7 +77,10 @@ const FIELD_KEY: Record<string, string> = {
   priority: 'issues.field_priority', level: 'issues.field_level', assignee: 'issues.field_assignee',
   reviewer: 'issues.field_reviewer',
   kind: 'issues.field_kind', parent: 'issues.parent_issue', deadline: 'issues.field_deadline', labels: 'issues.field_labels',
+  ...Object.fromEntries(ISSUE_FIELDS.map((f) => [f, `issues.field_${f}`])),
 }
+/* the history says that these changed, not their text (SPL-9355, rdb 0438) */
+const NO_VALUES = ['description', ...ISSUE_FIELDS]
 
 let seq = 0
 async function load() {

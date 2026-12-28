@@ -1,6 +1,7 @@
 import { isoSeconds } from './iso-seconds.mjs'
 import { isoDate } from './date-iso.mjs'
 import { typedByAuthor } from './typed-by.mjs'
+import { issueFieldLines } from './issue-fields.mjs'
 import { HUB_WRITE_TIMEOUT_MS } from './fetch-timeouts.mjs'
 
 /**
@@ -100,7 +101,8 @@ export const AI_SUBJECT_KINDS = ['msg', 'topic', 'issue']
  *   home topic list); a pick opens the topic and runs on its opening message
  *   (composables/useAiListRun.ts runTopic), so it carries no body here.
  * - `issue` (an Issue of utils/issues.mjs, epic / feature too): title and
- *   description as the body, its author, its discussion topic (task_id) and
+ *   description as the body, then its set fields (SPL-9355; none on an
+ *   epic or a feature), its author, its discussion topic (task_id) and
  *   channel - a post lands in the issue's discussion; `ai_ref` / `ai_link`
  *   name it in the source line.
  * @param {string} kind
@@ -129,7 +131,7 @@ export function aiSubject(kind, card) {
       task_id: String(c.task_id || ''),
       channel: String(c.channel || ''),
       from: String(c.created_by || ''),
-      body: [title, description].filter(Boolean).join('\n\n'),
+      body: [title, description, top ? '' : issueFieldLines(c, description)].filter(Boolean).join('\n\n'),
     }
   }
   return null

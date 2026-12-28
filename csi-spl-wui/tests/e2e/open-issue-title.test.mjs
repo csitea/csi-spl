@@ -18,6 +18,12 @@
 //     keyboard ring; an archived issue
 //   N (390 px) a new issue: Back and an empty title with its placeholder; the
 //     browser's Back closes the issue
+//   W (360, 390 px, SPL-9841) scroll, by wheel and by touch: down, the bars and
+//     the row with the key and the buttons are not painted, Back and the title
+//     are at the top with their 4 px, no text above or beside them; up, all are
+//     back where they were; a short issue keeps everything; a focused button's
+//     row; the title in editing; a new and an archived issue; a notch; dir=rtl;
+//     Back; 1440 px: nothing changes
 //
 //   BASE_URL=<generated mock bundle> [OUT=<dir>] [ONLY=<groups, e.g. SE>] node tests/e2e/open-issue-title.test.mjs
 import { createRequire } from 'node:module'
@@ -362,6 +368,189 @@ async function fresh() {
   await p.done()
 }
 
+/** Text enough to scroll, to both edges of the screen, at the end of the open issue. */
+const pad = (p) => p.evaluate(() => {
+  const d = document.createElement('div')
+  d.setAttribute('data-e2e-pad', '')
+  d.style.cssText = 'flex: none; margin-inline: -12px; overflow-wrap: anywhere'
+  d.textContent = 'text '.repeat(3000)
+  document.querySelector('.issues-detail-in').append(d)
+})
+/** What is painted, where: a box is there only when its middle is hit. */
+const scene = (p) => p.evaluate((field) => {
+  const q = (s) => document.querySelector(s)
+  const pane = q('.issues-detail')
+  const head = q('.issues-detail__h')
+  const bar = q('.issues-detail .topic-head__bar')
+  const box = (e) => {
+    const r = e?.getBoundingClientRect()
+    if (!r?.width || getComputedStyle(e).visibility === 'hidden') return null
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+    return hit && (e.contains(hit) || hit.contains(e)) ? { t: Math.round(r.top * 10) / 10, l: Math.round(r.left * 10) / 10, h: Math.round(r.height * 10) / 10 } : null
+  }
+  const b = bar?.getBoundingClientRect()
+  /* every 9 px along the 4 px above and under the bar and down its two sides: the header, never the text */
+  const edge = []
+  if (b) {
+    for (let x = 1; x < innerWidth; x += 9) edge.push([x, b.top - 2], [x, b.bottom + 2])
+    for (let y = b.top; y < b.bottom; y += 9) edge.push([1, y], [innerWidth - 1.5, y])
+  }
+  return {
+    pane: Math.round(pane.getBoundingClientRect().top), y: Math.round(pane.scrollTop), scrolls: pane.scrollHeight > pane.clientHeight + 1,
+    logo: box(q('[data-test=top-bar-logo]')), strip: box(q('[data-testid=sidebar-rail]')), bar: box(bar), back: box(bar?.querySelector('.mobile-back')),
+    title: box(q(field)?.closest('label')), key: box(q('[data-test=issues-detail-key]')), acts: box(q('[data-test=issues-detail-actions]')),
+    leaks: edge.filter(([x, y]) => !head.contains(document.elementFromPoint(x, y))).length, edges: edge.length,
+    /* the text goes on right under the 4 px, and takes the tap there */
+    under: b ? !head.contains(document.elementFromPoint(innerWidth / 2, b.bottom + 12)) : null,
+    noScroll: document.documentElement.scrollWidth <= innerWidth,
+  }
+}, FIELD)
+/** The reader's own scroll in the middle of the issue; the wait is past the bars' quiet window (400 ms). */
+async function scroll(p, how, dy) {
+  const at = await p.$eval('.issues-detail', (e) => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height * 0.6 } })
+  if (how === 'wheel') {
+    await p.mouse.move(at.x, at.y)
+    /* in steps, as a reader's: the state takes the first one as its start */
+    for (let i = 0; i < 4; i++) { await p.mouse.wheel({ deltaY: dy / 4 }); await frames(p, 2) }
+  } else {
+    const cdp = await p.createCDPSession()
+    const send = (type, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: y === undefined ? [] : [{ x: at.x, y: Math.round(y), id: 1 }] })
+    await send('touchStart', at.y)
+    for (let i = 1; i <= 6; i++) { await send('touchMove', at.y - (dy * i) / 6); await frames(p, 1) }
+    /* the finger stops before it leaves: no fling, the scroll is as long as the swipe */
+    await p.evaluate(() => new Promise((r) => setTimeout(r, 150)))
+    await send('touchEnd')
+    await cdp.detach()
+  }
+  await p.evaluate(() => new Promise((r) => setTimeout(r, 700)))
+}
+const KEEPS = ['logo', 'strip', 'bar', 'back', 'title', 'key', 'acts']
+const sameScene = (a, b, keys = KEEPS) => keys.every((k) => !a[k] === !b[k] && (!a[k] || (near(a[k].t, b[k].t) && near(a[k].l, b[k].l) && near(a[k].h, b[k].h))))
+/** Scrolled down: only Back and the title, 4 px from the screen's top (and a notch). */
+const stuck = (tag, s, notch = 0) => ok(`${tag}: scrolled down, Back and the title are at the top, 4 px above and below, no text above or beside; the bars, the key and the buttons are not painted`,
+  s.y > 20 && s.pane === 0 && s.bar && near(s.bar.t, 4 + notch, 0.5) && s.back && s.title && !s.logo && !s.strip && !s.key && !s.acts && s.leaks === 0 && s.edges > 80 && s.under && s.noScroll, s)
+/** The whole issue passed under the header by code, 20 px a step: how often anything of it is painted over the header's box. */
+const covered = (p) => p.evaluate(() => {
+  const pane = document.querySelector('.issues-detail')
+  const head = document.querySelector('.issues-detail__h')
+  const from = pane.scrollTop
+  const b = head.querySelector('.topic-head__bar').getBoundingClientRect()
+  const over = new Set()
+  let steps = 0
+  for (let y = 0; y < 1400; y += 20, steps++) {
+    pane.scrollTop = y
+    for (let x = 2; x < innerWidth; x += 12) for (let v = b.top - 3; v < b.bottom + 4; v += 6) {
+      const hit = document.elementFromPoint(x, v)
+      if (!head.contains(hit)) over.add(`${hit?.tagName}.${hit?.className?.baseVal ?? hit?.className}`)
+    }
+  }
+  pane.scrollTop = from
+  return { steps, over: [...over] }
+})
+/** Down, then up a little: the whole of it is back at the same place. */
+async function downUp(p, tag, how, acts = true) {
+  const a = await scene(p)
+  ok(`${tag}: at rest all of it is painted, 4 px above the bar`, KEEPS.every((k) => a[k] || (k === 'acts' && !acts)) && near(a.bar.t - a.pane, 4, 0.5) && a.leaks === 0, a)
+  await scroll(p, how, 320)
+  const b = await scene(p)
+  stuck(tag, b)
+  await shot(p, `${tag.replace(/\W+/g, '-')}-down`)
+  await scroll(p, how, -120)
+  const c = await scene(p)
+  ok(`${tag}: scrolled up, all of it is painted where it was`, c.y > 20 && sameScene(a, c) && c.leaks === 0, { a, c })
+  await scroll(p, how, -2000)
+  const d = await scene(p)
+  ok(`${tag}: at the top again, the same`, d.y === 0 && sameScene(a, d), { a, d })
+}
+async function sticks(width) {
+  const p = await start(width)
+  await openNew(p, LONG)
+  await scroll(p, 'touch', 0)
+  await pad(p)
+  await shot(p, `W-${width}-rest`)
+  for (const how of ['wheel', 'touch']) await downUp(p, `W ${width} ${how}`, how)
+  const under = await covered(p)
+  ok(`W ${width}: nothing of the issue is painted over the bar, wherever it is scrolled to`, under.steps === 70 && !under.over.length, under)
+  /* the reader's focus in the row keeps it */
+  await p.focus('[data-test=issues-detail-actions] button')
+  await scroll(p, 'touch', 320)
+  const f = await scene(p)
+  ok(`W ${width}: a focused button's row stays under the title`, f.pane === 0 && f.bar && f.key && f.acts && !f.logo && f.leaks === 0, f)
+  await p.evaluate(() => document.activeElement.blur())
+  stuck(`W ${width} left`, await scene(p))
+  /* editing, the whole title, with the keyboard up (a page as high as what it leaves) */
+  await tapTitle(p)
+  await until(p, () => document.querySelector('.issue-title__box.is-whole'))
+  await p.setViewport({ width, height: 480, isMobile: true, hasTouch: true, deviceScaleFactor: 1 })
+  await frames(p)
+  await scroll(p, 'touch', 120)
+  const e = { ...await scene(p), ...(({ focus, cut, lines }) => ({ focus, cut, lines }))(await facts(p)) }
+  ok(`W ${width}: the title in editing, the keyboard up: the whole title stays at the top`, e.focus && !e.cut && e.lines > 2 && near(e.bar?.t - e.pane, 4, 0.5) && e.title && e.leaks === 0, e)
+  await shot(p, `W-${width}-editing`)
+  await p.setViewport({ width, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 1 })
+  await cutAgain(p)
+  await scroll(p, 'touch', -3000)
+  await scroll(p, 'touch', 320)
+  stuck(`W ${width} again`, await scene(p))
+  await p.tap(BACK)
+  ok(`W ${width}: Back, scrolled down, goes to the list with its bars`, await until(p, (b) => !document.querySelector(b) && !document.querySelector('.spool-shell[data-mobile-strip-hidden]'), BACK))
+  await p.done()
+}
+async function sticksToo() {
+  const p = await start(390)
+  const key = await openNew(p, 'Short')
+  await p.setViewport({ width: 390, height: 3000, isMobile: true, hasTouch: true, deviceScaleFactor: 1 })
+  const a = await scene(p)
+  await scroll(p, 'touch', 300)
+  await scroll(p, 'wheel', 300)
+  const b = await scene(p)
+  ok('W short: an issue with nothing to scroll keeps everything', !a.scrolls && KEEPS.every((k) => a[k]) && sameScene(a, b), { a, b })
+  await p.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 1 })
+  await pad(p)
+  await p.evaluate(() => { document.documentElement.dir = 'rtl' })
+  await frames(p)
+  await downUp(p, 'W rtl', 'touch')
+  await p.evaluate(() => { document.documentElement.dir = 'ltr' })
+  const cdp = await p.createCDPSession()
+  const notch = await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 47 } }).then(() => true, () => false)
+  if (notch) {
+    await scroll(p, 'touch', 320)
+    stuck('W notch', await scene(p), 47)
+    await shot(p, 'W-notch')
+    await scroll(p, 'touch', -2000)
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: {} })
+  } else console.log('  SKIP W notch: this Chrome has no setSafeAreaInsetsOverride')
+  await p.click('[data-test=issues-detail-archive]')
+  await until(p, () => !document.querySelector('[data-test=issues-detail]'))
+  await p.push('/issues')
+  await p.push(`/issues?issue=${key}`)
+  await p.waitForSelector('[data-test=issues-detail-archived]', { visible: true, timeout: 5000 })
+  await pad(p)
+  await downUp(p, 'W archived', 'touch')
+  await p.click(BACK)
+  await until(p, (b) => !document.querySelector(b), BACK)
+  await p.click('[data-test=issues-new]')
+  await p.waitForSelector(BACK, { visible: true, timeout: 5000 })
+  await cutAgain(p)
+  await pad(p)
+  await downUp(p, 'W new', 'touch', false)
+  await p.done()
+}
+async function sticksNot() {
+  const p = await start(1440)
+  await openNew(p, LONG)
+  await pad(p)
+  const read = () => p.evaluate(() => ({ head: Boolean(document.querySelector('.issues-detail__h')), logo: document.querySelector('[data-test=top-bar-logo]')?.getBoundingClientRect().top, acts: document.querySelector('[data-test=issues-detail-actions]')?.getBoundingClientRect().top, title: document.querySelector('.issues-detail-in .topic-heading__title').getBoundingClientRect().top }))
+  const a = await read()
+  const at = await p.$eval('.issues-detail-in', (e) => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: innerHeight / 2 } })
+  await p.mouse.move(at.x, at.y)
+  await p.mouse.wheel({ deltaY: 320 })
+  const moved = await until(p, (t) => document.querySelector('.issues-detail-in .topic-heading__title').getBoundingClientRect().top < t - 100, a.title)
+  const b = await read()
+  ok('W 1440: on a computer the title scrolls with the text and the header of the dialog stays, as before', !a.head && moved && a.logo === b.logo && a.acts === b.acts, { a, b })
+  await p.done()
+}
+
 const srv = await startServer()
 const browser = await launch()
 try {
@@ -371,6 +560,7 @@ try {
     D: [() => computer(1440), () => computer(1024)],
     E: [() => edit(390), () => edit(1440), () => archived(390), () => archived(1440)],
     N: [fresh],
+    W: [() => sticks(360), () => sticks(390), sticksToo, sticksNot],
   }
   for (const [k, runs] of Object.entries(groups)) {
     if (process.env.ONLY && !process.env.ONLY.includes(k)) continue

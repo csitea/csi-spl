@@ -1195,6 +1195,8 @@ html.pane-dragging * {
      switch that scrolls the page moves neither the tabs nor the control's
      box (issues-crud-modal K4). */
   .spool-shell[data-mobile-strip-hidden="1"] .issues-talk__actions > .card-clip-ctl:not(:focus-within) { visibility: hidden; }
+  /* SPL-9841: so does the open issue's row with the key and the buttons; Back and the title stay */
+  .spool-shell[data-mobile-strip-hidden="1"] .issues-detail__row2:not(:focus-within) { visibility: hidden; }
   /* a page's own level-3 panel (the open issue) starts under the strip: it
      is placed inside the page, not the screen */
   .spool-shell[data-mobile-section="1"] > .spool-main { position: relative; }

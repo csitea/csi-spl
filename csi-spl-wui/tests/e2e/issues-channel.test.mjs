@@ -241,7 +241,8 @@ const phoneIssue = (p) => p.evaluate((aside, sel) => {
     onScreen: [link, ...others].every((el) => box(el).l >= 0 && box(el).r <= innerWidth),
     hits: others.filter((el) => { const o = box(el); return o.l < a.r - 0.5 && o.r > a.l + 0.5 && o.t < a.b - 0.5 && o.b > a.t + 0.5 }).length,
     clear: Boolean(hit && link.contains(hit)),
-    atStart: Math.abs(getComputedStyle(root).direction === 'rtl' ? box(head).r - a.r : a.l - box(head).l) < 1,
+    /* where the key over it starts; the header itself goes to the screen's edges (SPL-9841) */
+    atStart: Math.abs(getComputedStyle(root).direction === 'rtl' ? box(others.at(-2)).r - a.r : a.l - box(others.at(-2)).l) < 1,
     dir: getComputedStyle(root).direction,
     xScroll: document.documentElement.scrollWidth > innerWidth,
     glyph: Math.round(box(head.querySelector('[data-test=issues-detail-copy] svg')).w),

@@ -767,14 +767,17 @@
       <div v-if="form" class="issues-detail-in" data-test="issues-detail" :data-modal="phone ? 'false' : 'true'" :data-fold-desc="partFolded.desc || undefined" :data-fold-fields="partFolded.fields || undefined" :data-fold-full="foldFull || undefined">
       <header v-if="phone" class="issues-detail__h">
         <!-- SPL-9793: Back and the title in one bar, the open discussion's (.topic-head__bar, main.css).
-             SPL-992: level 3 on a phone - Back goes to the list, like browser Back and a swipe right -->
+             SPL-992: level 3 on a phone - Back goes to the list, like browser Back and a swipe right.
+             SPL-9841: the header stays on top on scroll; its second row goes with the bars (main.css) -->
         <div class="topic-head__bar">
           <MobileBack class="issues-mback" data-test="issues-detail-back" />
           <IssueTitleField ref="titleEl" :value="detailTitleEdit ?? form.title" @input="onDraftInput($event, 'title')" @change="onTitle" />
         </div>
-        <span class="issues-key" :class="{ 'issues-key--bar': !creating }" data-test="issues-detail-key">{{ creating ? t('issues.new') : form.key }}</span>
-        <span class="issues-detail__hgap" />
-        <IssueDetailActions v-if="detail && !creating" tap :copied="copiedKey === detail.key" :note="detail" @copy="detailCopy" @archive="detailArchive" @delete="detailDelete" />
+        <div class="issues-detail__row2">
+          <span class="issues-key" :class="{ 'issues-key--bar': !creating }" data-test="issues-detail-key">{{ creating ? t('issues.new') : form.key }}</span>
+          <span class="issues-detail__hgap" />
+          <IssueDetailActions v-if="detail && !creating" tap :copied="copiedKey === detail.key" :note="detail" @copy="detailCopy" @archive="detailArchive" @delete="detailDelete" />
+        </div>
       </header>
       <IssueTopicLink v-if="phone && detail && !creating" variant="line" :task-id="detail.task_id" :issue-key="detail.key" />
       <!-- CLE-77806 (owner, topic 260d2cbb): two columns above 820 px - the
@@ -2760,8 +2763,20 @@ select.issues-pctl { appearance: auto; }
   .spool-shell[data-mobile-section="1"] .issues-detail { position: absolute; top: 0; }
   /* the bar of Back and the title is alone on its row, 1 mm from each screen edge as a discussion's
      (SPL-9793); under it the key and five 44 px buttons, on a second row when they do not fit, never off the screen */
-  .issues-detail__h { justify-content: flex-start; flex-wrap: wrap; gap: 0; }
-  .issues-detail__h > .topic-head__bar { flex-basis: calc(100% + 24px - 2mm); margin-inline: calc(1mm - 12px); }
+  /* SPL-9841 (owner HUM-10, t1 88cf7e74 msg 0eb1eee2): the header sticks to the top of the issue, 4 px above
+     and below the bar as a discussion's; ::after covers the text that passes under those edges. The header
+     itself is see-through and lets a tap through: scrolled down its second row is only not painted (main.css),
+     it keeps its height, so the text does not jump when it goes or comes back. z-index: over the fold
+     triangles, under the issue's own popups (--z-popover) */
+  .issues-detail { scroll-padding-top: calc(2 * var(--tap, 44px) + 16px); }
+  .issues-detail__h { position: sticky; top: 0; z-index: 10; flex-wrap: wrap; gap: 4px 0; margin: -12px -12px 0; padding: 4px 1mm 0; pointer-events: none; }
+  .issues-detail__h > * { pointer-events: auto; }
+  .issues-detail__h > .topic-head__bar { position: relative; }
+  .issues-detail__h > .topic-head__bar::after { content: ''; position: absolute; inset: -4px -1mm; z-index: -1; background: var(--color-bg); }
+  .issues-detail__row2 { display: flex; flex-wrap: wrap; align-items: center; flex: 0 0 calc(100% + 2mm); box-sizing: border-box; min-width: 0; margin-inline: -1mm; padding-inline: 12px; background: var(--color-bg); }
+  /* with the bars away nothing covers a notch (SPL-9798) */
+  .app-frame[data-mobile-bars-hidden="1"] .issues-detail__h { padding-top: calc(4px + env(safe-area-inset-top, 0px)); }
+  .app-frame[data-mobile-bars-hidden="1"] .issues-detail__h > .topic-head__bar::after { inset-block-start: calc(-4px - env(safe-area-inset-top, 0px)); }
   .issues-key--bar { font-size: 0.8125rem; }
   .issues-prop, .issues-pctl, .issues-pval, .issues-sub, .issues-sub-add { min-height: var(--tap, 44px); }
   .issues-sub-add { min-width: var(--tap, 44px); }

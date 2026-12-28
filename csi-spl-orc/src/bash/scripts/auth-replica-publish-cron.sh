@@ -19,6 +19,6 @@ esac
 [ -x "$ORC/run" ] || { say "FATAL $ORC/run not found or not executable"; exit 2; }
 
 ( cd "$ORC" && env SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" DRY_RUN="${AUTH_REPLICA_CRON_DRY_RUN:-0}" timeout 240 ./run -a do_spl_auth_replica_publish 2>&1 ) |
-  grep -E '^(auth-replica-publish|FATAL)' | sed "s/^/$(date -u +%Y-%m-%dT%H:%M:%SZ) /"
+  grep -E '^(auth-replica-(publish|lease|standin)|FATAL)' | sed "s/^/$(date -u +%Y-%m-%dT%H:%M:%SZ) /"
 rc="${PIPESTATUS[0]}"
 [ "$rc" = 0 ] || exit 1

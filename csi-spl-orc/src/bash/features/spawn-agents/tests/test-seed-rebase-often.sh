@@ -33,7 +33,7 @@ for k in claude grok agy qwen mistral; do
   id='c-079'; [ "$k" = grok ] && id='g-079'; [ "$k" = agy ] && id='a-079'
   [ "$k" = qwen ] && id='q-079'; [ "$k" = mistral ] && id='m-079'
   s="$(seed "$T_SCRIPTS" "$k" "$id" "$T_TMP/plan-$k")"
-  has "$k: INTEGRATION (3b) carries the rule, before (4)" "(3b) REBASE OFTEN: while this branch holds commits not on origin/master, rebase onto it every 5 min (git fetch --all -p, git pull --rebase, git rebase origin/master; identity of (6)); commit first, never stash; plain, never -i; no gate or push for it (at landing); a conflict: stop, git rebase --abort, post 'BLOCKED BY rebase conflict with <sha / lane> IN <your topic>, BECAUSE <files>', same line to the orchestrator. (4) Push only" "$s"
+  has "$k: INTEGRATION (3b) carries the rule, before (4)" "(3b) REBASE OFTEN: while this branch holds commits not on origin/master, rebase onto it every 5 min (git fetch --all -p, git pull --rebase, git rebase origin/master; identity of (6)); commit first, never stash; plain, never -i; no gate or push for it (at landing); a conflict: stop, git rebase --abort, post 'BLOCKED BY rebase conflict with <sha / lane> IN <your topic>, BECAUSE <files>', same line to the orchestrator. The pre-push hook refuses a push that does not hold origin/master (SPL-9517). (4) Push only" "$s"
   c="$(seed "$CTL/scripts" "$k" "$id" "$T_TMP/ctl-$k")"
   has "$k: control renders a seed" "Your spool agent id is ${id}" "$c"
   hasnt "$k: control (parent source): the rule is missing -> FAIL" "REBASE OFTEN" "$c"

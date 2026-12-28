@@ -507,3 +507,127 @@ worker answered (a load within 30 s of the last one, `public/sw.js`
 p50 and p75 of the whole (`all`) and of each part. Tenant settings,
 Performance, shows the p75 in a second table. Each column is a percentile of
 its own, so the parts of a row do not add up exactly.
+
+## 14. A release is judged by the time people wait (SPL-9763, owner HUM-10, t1 c5378883)
+
+Owner, msg b8a15534 (poll 8fee946c answer A): "By waiting time: build points 1
+and 2, then turn the size limit into a warning". Msg 6d88d83d: "we should not
+only stare at the actual absolute number but at the user experience."
+
+### 14.1 The comparison
+
+`cd csi-spl-orc && ENV=prd ./run -a do_spl_wui_wait` reads `wui_perf_samples`
+and `estate_deploys` (read only) and prints, phone and computer apart, the p75
+and n of `load_messages` (first, repeat and all visits), `switch_view`,
+`send_ack` and `type_next_paint` for the newest release and the one before
+(`WAIT_RELEASE` names another). The arithmetic is
+`src/bash/scripts/wui-wait.py`.
+
+- **Too few visits is never a verdict.** Both sides need the minimum n, in the
+  minimum number of tabs, of `csi-spl-orc/cnf/wui-wait/limits.json`.
+- **One release alone almost never has enough.** With some 15 releases a day
+  the best single release of the 14 days before 2026-12-28 had about 171 view
+  switches of the 200 needed. So a second table takes neighbouring releases
+  together, as few as reach the minimum on each side. Such a verdict names a
+  span: the cause is in it, but it does not say which release it was.
+- **A version number comes back** after about 1000 releases. A sample belongs
+  to the newest deploy of its number that was out when it arrived; that is why
+  the window stops at 20 days.
+- **People only.** Samples marked `auto` are left out. Rows from before rdb
+  0440 have no mark: phones are kept (no automated phone was seen), computers
+  are not, so the computer rows start on 2026-12-28.
+
+### 14.2 The limits and where they come from
+
+**Status: proposed. `approved_by` is empty, so no limit alerts anybody until
+HUM-10 has seen them; then his message id goes there.** "Slower than before"
+does not wait for that.
+
+`WAIT_CMD=propose` works them out. It draws whole tabs at random (one tab's
+timings are alike) to a size n, 1000 pairs per n, and takes the smallest n from
+which on 99 of 100 pairs of p75 differ by less than 1.5 times, else 2 times.
+That n is `min_n`, that factor is "clearly slower". `limit_ms` is the 99th
+percentile of those p75, or the worst p75 of `min_n` visits in a row when that
+is higher, so no limit is tighter than production today.
+
+prd, 2026-12-14T12:30Z to 2026-12-28T14:14Z, people only (1870 of 3150 tabs
+were `HeadlessChrome` in the request log and are out):
+
+| what | device | n | p75 ms | limit ms | min n | clearly slower |
+|---|---|---|---|---|---|---|
+| switch_view | phone | 1124 | 673 | 1100 | 200 | 1.5 x |
+| switch_view | desktop | 3554 | 520 | 780 | 200 | 1.5 x |
+| send_ack | phone | 340 | 348 | 540 | 120 | 2 x |
+| send_ack | desktop | 1564 | 424 | 810 | 200 | 2 x |
+| type_next_paint | phone | 712 | 25 | 32 | 200 | 1.5 x |
+| type_next_paint | desktop | 16623 | 26 | 42 | 800 | 2 x |
+| load_messages, all visits | phone | 281 | 6697 | 11000 | 120 | 2 x |
+| load_messages, all visits | desktop | 946 | 4326 | none | none | the spread is too wide |
+| load_messages, first / repeat | both | 3 to 9 | - | none | none | measured since 2026-12-28 only |
+
+- **The opening time has no first or repeat limit yet.** Run
+  `ENV=prd WAIT_CMD=propose ./run -a do_spl_wui_wait` again once there are a few
+  hundred visits of each: days for computers, about two weeks for phones.
+- The phone limit for all openings is loose: most of those samples are older
+  than the rule that drops hidden tabs (13.3).
+- A few people make most of the samples.
+
+### 14.3 One note per slowdown
+
+The box cron `wui-wait` (role `home`, every 30 minutes) runs the action for prd.
+Clearly slower than before, or over an approved limit, is one #alerts note with
+the metric, the device, both p75, both n and the releases. It is told once,
+again only after a later verdict said it was over; "too few visits" ends
+nothing. A note that failed to post is tried again. **It never stops or rolls
+back a deploy.** Replayed over the 206 releases of those 14 days, with the
+computers' cleaned samples, it would have sent 2 notes.
+
+### 14.4 The lab run before a release
+
+**Information only: its noise is larger than the change it would have to see.**
+It is not in a workflow and stops nothing.
+
+`LAB_BASE=<public> LAB_HEAD=<public> ./run -a do_spl_wui_wait_lab` serves two
+generated mock bundles from disk to one headless Chrome as a phone (390 x 844,
+CPU 4x slower, 150 ms round trip, 1.6 Mbit/s) and reads the samples the shipped
+collector posts. Each round is base, the same base again and head, in a turning
+order, one minute a round. The noise is what two random halves of the base
+rounds differ by, 99 times of 100.
+
+Measured 2026-12-28, 10 rounds, one agent box (25 CPUs, load 7 to 18), head =
+the same build with a planted slowdown (about 150 KB more to download, 400 ms
+at the start, 120 ms per page change, 25 ms per key):
+
+| what | base ms | base again | head ms | change | noise |
+|---|---|---|---|---|---|
+| load_messages, first | 9314 | 8512 | 10700 | +22 % | 16 % |
+| load_messages, repeat | 2433 | 3431 | 3812 | +22 % | 54 % |
+| switch_view | 601 | 592 | 993 | +68 % | 71 % |
+| send_ack | 1738 | 1737 | 2018 | +16 % | 11 % |
+| type_next_paint | 29 | 34 | 60 | +92 % | 44 % |
+
+- The change it must see is 10 % (`LAB_MUST_SEE`), about one second of a first
+  visit. No row's noise is under that. Three of the five planted slowdowns were
+  seen (first visit, send, typing); two were not.
+- The same build on both sides (5 rounds, same box): no row was called slower or
+  faster; noise 13 % to 78 %.
+- Comparing within a round instead of over all rounds did not help (10 % to
+  73 %, same samples).
+- A machine that runs nothing else, or more rounds, may bring it down; not
+  measured.
+- It cannot see the hub: the mock answers in the page.
+
+### 14.5 The size of the package
+
+- `ci_initial_gzip_kb` and `ci_home_gzip_kb` over their ceiling no longer fail
+  CI, the pre-push gate or `calendar.test.mjs`: they print a warning with the
+  size, the growth and the ten largest files. The other ceilings of
+  [perf-budgets.md](../027-spool-performance/contracts/perf-budgets.md) stay.
+- Workflow 30 measures the WHOLE package before each deploy (all files, the
+  blog pictures too: count and KB, and both first downloads) and stores it with
+  the deploy in `estate_deploys` (rdb 0442: `package_files`, `package_kb`, `first_gzip_kb`,
+  `home_gzip_kb`; empty on older rows).
+- The cron of 14.3 reads it: a first download over its ceiling, a first
+  download that grew by 2 KB or more, or a whole package that grew by 5 % or
+  more against the release before is a line in the same #alerts note. That is
+  how sudden growth reaches the dispatch holder.

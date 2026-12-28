@@ -7,6 +7,7 @@
 # answers "revoked" on a second use. No real login, hub or seat is touched.
 #   P* the renewing box "src" (login-check, then the publisher)
 #   S* the stand-ins "sat" and "deb" (the replicator's tick)
+#   R* every read of a file, the cnf or the hub fails once
 # Red controls: STANDIN_RED=off (no stand-in step, as before SPL-9719: S1 fails),
 # STANDIN_RED=nolease (the token used without the lease: S12 fails)
 #------------------------------------------------------------------------------
@@ -104,7 +105,8 @@ chmod +x "$T/hub" "$T/cred" "$T/send" "$T/peer"
 # ends then; sat and deb hold it without the token, src with it.
 fresh() {
   rm -rf "$HUB" "$T/sat" "$T/deb" "$T/src" "$T/spent" "$T/revoked" "$T/hub.log" "$T/sent" "$T/hold" "$T/go" "$T/in-claude" "$T/shm"/*
-  mkdir -p "$HUB/blob"; chmod 700 "$HUB/blob"; X=$((NOW + $1 * 60)); local b
+  # the scene's own start, not the file's: on a slow box a window opened early (S7b)
+  mkdir -p "$HUB/blob"; chmod 700 "$HUB/blob"; NOW="$(date +%s)"; X=$((NOW + $1 * 60)); local b
   login "$HUB/blob/.claude/.credentials.json" "${X}000" rt-0 hub
   printf '{"oauthAccount":{"accountUuid":"u-1"},"hasCompletedOnboarding":true}\n' >"$HUB/blob/.claude.json"
   echo "${X}000" >"$HUB/exp"; echo "${2:-src}" >"$HUB/publisher"
@@ -195,7 +197,9 @@ done
 
 # W2: the cnf cannot be read, is cut short, or names no order: that is not "off"
 printf 'env: {box: {auth_replicator: {every_min: 30}}}\n' >"$T/cut.yaml"
-for c in "$T/missing.yaml" "$T/cut.yaml"; do
+: >"$T/zero.yaml"; printf 'a: [\n' >"$T/broken.yaml"
+for c in string:'"sat"' map:'{"sat": 1}' null-entry:'[null]'; do yq ".env.box.auth_replicator.standin.order = ${c#*:}" "$CNF_OFF" >"$T/${c%%:*}.yaml"; done
+for c in "$T"/{missing,cut,zero,broken,string,map,null-entry}.yaml; do
   fresh 18; out="$(lc AUTH_REPLICA_CNF="$c")"
   ck "P12 the order cannot be read ($(basename "$c")): the token is not used, one line" "none old spent=0 revoked=0 sent=0 1" "$(st8) $(grep -c 'NOT tried .* cannot be read' <<<"$out")"
   out="$(lc)"; ck "P12b the next tick reads it: renewed" "BOX-2@src old spent=1 revoked=0 sent=0" "$(st8)"
@@ -301,6 +305,16 @@ ck "S10 a killed renewal's folder is swept, .cred-renew.* is not, the token is n
 fresh 11; mkdir "$T/elsewhere"; echo x >"$T/elsewhere/old"; ln -s "$T/elsewhere" "$T/sat/$K"; touch -h -d '10 minutes ago' "$T/sat/$K" "$T/elsewhere"; out="$(tick sat)"
 ck "S10b a symlink of that name is not followed: nothing removed, nothing renewed" "none old spent=0 revoked=0 sent=0 x" "$(st8) $(cat "$T/elsewhere/old")"
 
+# S10c the files of a folder: never written = swept, damaged = it stays, one line
+for c in 'rm old' 'rm .credentials.json' ': >.credentials.json' 'rm .credentials.json; : >old' 'echo {\"claudeAi >.credentials.json' ': >old'; do
+  fresh 11; lease BOX-2@sat 60; left; (cd "$T/sat/$K" && eval "$c"); touch -d '10 minutes ago' "$T/sat/$K"; out="$(tick sat)"
+  [[ "$c" == echo* || "$c" == ': >old' ]] && want="there 1" || want="gone 0"
+  ck "S10c killed, then '$c'" "BOX-2@sat old spent=0 revoked=0 sent=0 $want" "$(st8) $([[ -e "$T/sat/$K" ]] && echo there || echo gone) $(grep -c 'kept folder cannot be read' <<<"$out")"
+done
+# S17 box.env does not give this box's name in one tick: its own copy on the hub is not another box's
+fresh 11; out="$(tick sat PUB_DOWN=1; box sat 'spl_desk_box_default() { printf box-desk; }; do_spl_auth_replicator')"; r="$(kept sat)"; out+="$(tick sat)"
+ck "S17 the box's name cannot be read once: the login stays, the next tick publishes and installs it" "kept BOX-1@sat renewed spent=1 revoked=0 sent=1 installed clean" "$r $(st8) $(here sat) $(clean sat)"
+
 # W3 of the round 3 review: S16 the tick is ended inside the publish. It holds a
 # copy with the renewed token in the temp folder: none may outlive its tick.
 withtoken() { grep -ls refreshToken "$T/shm"/*/.claude/.credentials.json | wc -l; }
@@ -342,6 +356,125 @@ fresh 10; out="$(tick sat AUTH_REPLICA_CNF="$T/hidden.yaml" SPL_PRIVATE_CNF="$T/
 ck "S14 a box-hidden placeholder maps to its desk; no overlay = not in the order" "0 $OK1" "$r $(st8)"
 fresh 11; out="$(tick sat PUB_DOWN=1)"; echo "$((NOW + 40000))000" >"$HUB/exp"; echo src >"$HUB/publisher"; out="$(pub sat)"
 ck "S15 a human signed in meanwhile: the kept login is dropped, not sent" "src 40000 gone" "$(cat "$HUB/publisher") $(($(cat "$HUB/exp") / 1000 - NOW)) $([[ -e "$T/sat/$K" ]] && echo LEFT || echo gone)"
+
+# ---- R*: EACH read of a file, the cnf or the hub fails ONCE -------------------
+# shim <cmd> <args>: 0 = this call is the one that fails: call number $T/failn
+# of those whose "<cmd> <callers> | <args>" matches $T/fail. As exported
+# functions the reads carry it into agent-login-cred.sh and its inner shells.
+shim() {
+  local c="$1 ${FUNCNAME[*]:2} | ${*:2}" n
+  [[ "$0" != */claude && "$0" != */hub && "$0" != */send ]] || return 1
+  [[ ! -e "$T/rec" ]] || echo "${c//$'\n'/ }" >>"$T/rec"
+  [[ -s "$T/fail" && "$c" =~ $(<"$T/fail") ]] || return 1
+  n="$(<"$T/failn")"; echo $((n - 1)) >"$T/failn"
+  ((n == 1)) && rm "$T/fail"
+}
+for c in cat jq yq find tr sed grep sha256sum bash; do eval "$c() { shim $c \"\$@\" && return 1; command $c \"\$@\"; }"; done
+# the hub: "hub" = it is not reached, "lost" = it did it and the answer is lost
+hubf() { shim hub "$@" && return 1; "$T/hub" "$@" && ! shim lost "$@"; }
+# sandbox <name>: a T of its own, so the cases run side by side
+sandbox() {
+  mkdir -p "$T/$1/shm"; cp "$T"/{hub,cred,send,peer,all.env.yaml,off.env.yaml} "$T/$1/"
+  T="$T/$1"; HUB="$T/hub.d" CNF="$T/all.env.yaml" CNF_OFF="$T/off.env.yaml"; export T HUB
+  export -f shim hubf cat jq yq find tr sed grep sha256sum bash
+}
+# reads <case> <scene> <call number> <regex> [sent]: that read fails once in
+#   own   the renewal's own tick      late  a tick of sat 10 min after a failed publish
+#   lone  as late, its lease.copy lost   run   as late, the renewal still runs, its shell was killed
+#   src   login-check's own renewal   spub  the publisher after it, lease.copy 700 s old
+#   mark  login-check, its last try failed (no order: the lease does not stop it)
+#   tell  the publisher, a BOX-2 of 700 s: the blocker     lead  lead_min 5, 10 min left
+# then healthy ticks. Want: the token used once, nothing revoked, the renewal on the hub
+# and here, the lease given back, no folder and no lease.copy left; blockers sent: [0].
+reads() {
+  local id="$1" sc="$2" n="$3" re="$4" b=sat got want="hit BOX-1@sat renewed spent=1 revoked=0 sent=${5:-0} installed clean -"
+  sandbox "$id"; local -a hub=(AUTH_REPLICA_HUB_CMD=hubf)
+  case "$sc" in own) fresh 11 ;; src) fresh 18 ;; spub) fresh 18; lc >/dev/null; age 700 ;; mark) fresh 18; echo rt-0 >"$T/spent"; lc AUTH_REPLICA_CNF="$CNF_OFF" >/dev/null ;;
+    late | lone) fresh 11; tick sat PUB_DOWN=1 >/dev/null; age 700; touch -d '10 minutes ago' "$T/sat/$K"; [[ $sc == late ]] || { rm "$T/sat/st/lease.copy"; want="${want/BOX-1/BOX-3}"; } ;;
+    run) fresh 11; lease BOX-2@sat 60; left ;;
+    tell) fresh 18; lease BOX-2@src 700; echo "$X" >"$T/src/st/lease.copy" ;;
+    lead) fresh 10; yq -i '.env.box.auth_replicator.standin.lead_min = 5' "$CNF" ;;
+  esac
+  echo "$re" >"$T/fail"; echo "${n%\?}" >"$T/failn"
+  case "$sc" in own | late | lone | run | lead) tick sat "${hub[@]}" ;; src) lc "${hub[@]}" ;; spub | tell) pub src "${hub[@]}" ;; mark) lc AUTH_REPLICA_CNF="$CNF_OFF" "${hub[@]}" ;; esac >"$T/out" 2>&1
+  got="$([[ -e "$T/fail" ]] && echo NOT-REACHED || echo hit)"; [[ "$n" != *\? ]] || got=hit; rm -f "$T/fail"
+  case "$sc" in
+    mark) ck "$id $sc: $re" "hit spent=1 revoked=1" "$got spent=$(n spent) revoked=$(n revoked)"; return ;;
+    run) ck "$id $sc: $re" "hit there spent=0" "$got $([[ -d "$T/sat/$K" ]] && echo there || echo SWEPT) spent=$(n spent)"; return ;;
+    lead) ck "$id $sc: $re" "hit none old spent=0 revoked=0 sent=0" "$got $(st8)"; return ;;
+    tell) age 700; pub src >>"$T/out" 2>&1; ck "$id $sc: $re" "hit BOX-3@src old spent=0 revoked=0 sent=1" "$got $(st8)"; return ;;
+    src | spub) b=src; lc >>"$T/out" 2>&1; want="${want/@sat/@src}"; want="${want/clean/}" ;;
+  esac
+  { pub "$b"; [[ $b == src ]] || tick sat; } >>"$T/out" 2>&1; out="$(<"$T/out")"
+  ck "$id $sc: call $n of $re" "$want" "$got $(st8) $(here "$b") $([[ $b == src ]] || clean sat) $([[ -e "$T/$b/st/lease.copy" ]] && echo MARK || echo -)"
+}
+# a row: <case> <scene> <call number> <regex, ~ = a blank> [sent]. "4?" = a call only the
+# code before the round 4 review makes (its W1: C = R50, A = R51 and R52, B = R34 and R35)
+SR='bash~lc_as~lc_standin_read' OLD='^cat~.*standin/old$' JQ='^jq~.*standin/.credentials.json$'
+while read -r id sc n re sent; do
+  while (($(jobs -rp | wc -l) >= ${STANDIN_JOBS:-4})); do wait -n; done
+  (reads "$id" "$sc" "$n" "${re//\~/ }" "$sent") >"$T/r.$id" 2>&1 &
+done <<R
+R01 own 1 spl_arl_order~spl_ars_tick
+R02 own 1 spl_ars_tick.*box_env_key
+R03 own 1 spl_ars_tick.*lead_min
+R04 own 1 spl_ars_tick.*step_min
+R05 own 1 spl_arl_order~spl_ars_finish
+R06 own 1 $SR~lc_standin_state
+R07 own 1 ^hub.*spl_arl_hub~spl_ars_tick
+R08 own 1 ^hub.*_ar_fetch~spl_ars_tick
+R09 own 1 ^jq~spl_ars_tick.*-cs
+R10 own 1 ^jq~spl_ars_tick.*floor
+R11 own 1 ^hub.*_arl_row~spl_arl_take
+R12 own 1 ^lost.*_arl_row~spl_arl_take.*BOX-2
+R13 own 1 ^hub.*spl_arl_hub~spl_arl_take
+R14 own 1 ^jq~lc_standin_renew
+R15 own 1 $SR~lc_standin_renew
+R16 own 1 $OLD
+R17 own 1 $JQ
+R18 own 2 $SR~lc_standin_state
+R19 own 3 $OLD
+R20 own 3 $JQ
+R21 own 1 ^cat~lc_as~main.*cred-standin/.cred
+R22 own 1 ^jq~lc_as~main.*cred-standin/.claude.json
+R23 own 1 ^jq~lc_as~lc_acct~main.*cred-standin
+R24 own 1 ^hub.*spl_arl_hub~spl_ars_finish
+R25 own 1 ^lost.*spl_ars_finish.*publish
+R26 own 1 ^cat~spl_arl_settle
+R27 own 1 ^hub.*spl_arl_hub~spl_arl_settle
+R28 own 1 ^hub.*_arl_row~spl_arl_back
+R29 own 1 ^lost.*_arl_row~spl_arl_back.*BOX-1
+R30 own 1 ^cat~_arl_unmark
+R31 own 1 ^hub.*recipients
+R32 lone 1 spl_arl_order~spl_ars_finish 1
+R33 late 1 $SR~lc_standin_state 1
+R34 late 1 $OLD 1
+R35 late 1 $JQ 1
+R36 late 1 ^jq~lc_as~lc_acct~main.*cred-standin 1
+R37 late 1 ^hub.*spl_arl_hub~spl_ars_finish 1
+R38 run 1 ^find~.*-mmin
+R39 run 1 ^cat~.*standin/pid
+R40 run 1 $JQ
+R41 src 1 spl_arl_order~_lc_renew
+R42 src 1 ^hub.*_arl_row~spl_arl_take
+R43 src 1 ^jq~lc_as~lc_renew_keep
+R44 src 1 ^sha256sum~lc_as~lc_renew_keep
+R49 src 1 ^cat~lc_as~lc_renew_keep
+R45 mark 1 ^cat~_lc_renew
+R46 spub 1 ^cat~spl_arl_settle
+R47 spub 1 ^hub.*spl_arl_hub~spl_arl_settle
+R48 spub 1 ^lost.*_arl_row~spl_arl_back.*BOX-1
+R50 own 4? $JQ
+R51 late 2? $OLD 1
+R52 late 2? $JQ 1
+R53 tell 1 ^hub.*_arl_row~spl_arl_tell
+R54 tell 1 ^yq.*silent_after_s
+R55 tell 1 ^hub.*spl_arl_hub~spl_arl_tell
+R56 tell 1 ^lost.*_arl_row~spl_arl_tell.*BOX-3
+R57 lead 1 ^yq.*lead_min
+R
+wait
+for f in "$T"/r.*; do cat "$f"; grep -q '^FAIL' "$f" && fails=$((fails + 1)); grep -qE '^(PASS|FAIL)' "$f" || fail "${f##*/}: no verdict"; done
 
 echo "=== spl-auth-replica-standin: $fails failure(s) ==="
 exit $((fails > 0))

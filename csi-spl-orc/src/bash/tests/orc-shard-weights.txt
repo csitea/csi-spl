@@ -614,6 +614,7 @@ spl-landed-repo-put.tst.sh 18
 spl-land-lock.tst.sh 26
 spl-land-queue.tst.sh 10
 spl-land-slot.tst.sh 24
+spl-land-train-graph.tst.sh 170
 spl-land-train-phase.tst.sh 24
 spl-land-train.tst.sh 408
 spl-lane-behind.tst.sh 1

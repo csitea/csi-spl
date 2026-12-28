@@ -30,6 +30,18 @@
 #                               not started, the renewal token was not used: it
 #                               may be tried again; exit 1 = it may have been
 #                               used: never again with this login (SPL-9237)
+#   agent-login-cred.sh standin-renew  the stand-in's renewal (SPL-9719): stdin
+#                               {cred, acct} = the hub's copy with its token,
+#                               renewed in <home>/.cred-standin (700) as renew
+#                               does, never in the live file. A renewed login
+#                               stays there; any other end removes the folder
+#                               (EXIT trap). Exit 0 renewed, 3 / 1 as renew
+#   agent-login-cred.sh standin-state  "none", "renewed <expiresAt ms> <the
+#                               hub copy's, ms>", "a renewal still runs
+#                               here", or "swept": a killed one's leftover,
+#                               removed. A symlink of
+#                               that name is refused, exit 1
+#   agent-login-cred.sh standin-drop   removes that folder
 #   agent-login-cred.sh acct    the account label "acct-<8 hex>" (sha256 of
 #                               oauthAccount.accountUuid), or "none"
 #   agent-login-cred.sh acctget {oauthAccount, hasCompletedOnboarding} of the
@@ -524,6 +536,51 @@ lc_renew_keep() {
   printf '%s %s\n' "$(lc_as sha256sum "$LC_FILE" | cut -c1-12)" "$nexp"
 }
 
+# ---- the stand-in (SPL-9719): ONE folder, by its exact name ------------------
+LC_STANDIN="$LC_HOME/.cred-standin"
+
+# lc_standin_renewed: 0 when the folder holds a renewed login
+lc_standin_renewed() {
+  local o; o="$(lc_as cat "$LC_STANDIN/old" 2>/dev/null)"
+  [[ "$o" =~ ^[0-9]+$ ]] && lc_renewed "$LC_STANDIN" "$o"
+}
+
+# lc_standin_drop: rm takes a symlink itself, never what it points to
+lc_standin_drop() { lc_as rm -rf -- "$LC_STANDIN"; }
+
+lc_standin_state() {
+  local pid
+  if lc_as test -L "$LC_STANDIN"; then echo "refused: ${LC_STANDIN##*/} is a symlink" >&2; return 1; fi
+  lc_as test -d "$LC_STANDIN" || { echo none; return 0; }
+  if lc_standin_renewed; then echo "renewed $(lc_as jq -r .claudeAiOauth.expiresAt "$LC_STANDIN/.credentials.json") $(lc_as cat "$LC_STANDIN/old")"; return 0; fi
+  # its shell lives, or it is younger than the probe's own limit (120 + 10 s)
+  # can be: a killed shell may leave the claude that is renewing
+  pid="$(lc_as cat "$LC_STANDIN/pid" 2>/dev/null)"
+  if { [[ "$pid" =~ ^[0-9]+$ ]] && tr '\0' ' ' 2>/dev/null <"/proc/$pid/cmdline" | grep standin-renew >/dev/null; } ||
+    [ -n "$(lc_as find "$LC_STANDIN" -maxdepth 0 -mmin -5 2>/dev/null)" ]; then echo "a renewal still runs here"; return 0; fi
+  lc_standin_drop && echo swept
+}
+
+lc_standin_renew() {
+  local in old out d="$LC_STANDIN"
+  in="$(cat)"
+  old="$(printf '%s' "$in" | jq -r 'select((.cred.claudeAiOauth.refreshToken | strings | length > 0) and (.acct.oauthAccount.accountUuid | strings | length > 0)) | .cred.claudeAiOauth.expiresAt' 2>/dev/null)"
+  [[ "$old" =~ ^[0-9]+$ ]] || { echo "the hub's copy has no renewal token or no account"; return 3; }
+  trap '' TERM INT HUP PIPE # as renew: a cron time limit does not cut it off
+  lc_as mkdir -m 700 "$d" 2>/dev/null || { echo "the folder ${d##*/} is there or cannot be made"; return 3; }
+  trap 'lc_standin_renewed || lc_standin_drop' EXIT
+  # shellcheck disable=SC2016  # expanded by the inner shell
+  printf '%s' "$in" | lc_as bash -c 'umask 077; cat >"$1/in" && echo "$2" >"$1/old" && echo "$3" >"$1/pid" &&
+    jq -c ".cred | .claudeAiOauth.expiresAt = (now * 1000 | floor)" "$1/in" >"$1/.credentials.json" &&
+    jq -c .acct "$1/in" >"$1/.claude.json" && rm "$1/in"' _ "$d" "$old" "$$" || { echo "the copy cannot be made"; return 3; }
+  out="$(LC_DIR2="$d" LOGIN_RENEW_DIR="$d" lc_probe 2>/dev/null)"
+  lc_standin_renewed && return 0
+  echo "the copy was not renewed, the probe there said ${out%% *}"
+  # the CLI could not be started at all: nothing used the token
+  if [[ "$out" =~ ^unknown\ rc=12[67]\  ]]; then return 3; fi
+  return 1
+}
+
 # ---- the f-ops (SPL-6487) ----------------------------------------------------
 # lc_rel FILE: <home>/FILE for a relative path with no ".."; else usage, exit 2
 lc_rel() {
@@ -680,6 +737,9 @@ case "${1:-}" in
   get)   lc_get ;;
   put)   lc_put ;;
   renew) lc_renew ;;
+  standin-renew | standin-state | standin-drop)
+    [ "$LC_KIND" = claude ] && [ -z "$LC_DIR2" ] || { echo "usage: $1 is the fleet's claude slot 1 only" >&2; exit 2; }
+    fn="${1//-/_}"; "lc_$fn" ;;
   usage) lc_usage ;;
   acct | acctget | acctput)
     [ "$LC_KIND" = claude ] || { echo "usage: $1 is claude's only, LOGIN_KIND=$LC_KIND" >&2; exit 2; }
@@ -688,5 +748,5 @@ case "${1:-}" in
       acctget) lc_as jq -c '{oauthAccount, hasCompletedOnboarding}' "$LC_JSON" ;;
       *) lc_acctput ;;
     esac ;;
-  *) echo "usage: agent-login-cred.sh stat|ident|probe|get|put|renew|acct|acctget|acctput|usage [1|2], or an f-op (see the header)" >&2; exit 2 ;;
+  *) echo "usage: agent-login-cred.sh stat|ident|probe|get|put|renew|standin-renew|standin-state|standin-drop|acct|acctget|acctput|usage [1|2], or an f-op (see the header)" >&2; exit 2 ;;
 esac

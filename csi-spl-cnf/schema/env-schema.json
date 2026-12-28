@@ -29,7 +29,7 @@
       "type": "object"
     },
     "Box": {
-      "description": "env.box: agent_split_by_kind, agent_split_review and agent_model (spec 184) are modelled; the other keys pass through.",
+      "description": "env.box: agent_split_by_kind, agent_split_review, agent_model (spec 184) and review_go (spec 206) are modelled; the other keys pass through.",
       "properties": {
         "agent_model": {
           "anyOf": [
@@ -59,6 +59,16 @@
           "anyOf": [
             {
               "$ref": "#/definitions/ReviewSplit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "review_go": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ReviewGo"
             },
             {
               "type": "null"
@@ -604,6 +614,26 @@
         "backup"
       ],
       "title": "KindRow",
+      "type": "object"
+    },
+    "ReviewGo": {
+      "additionalProperties": false,
+      "description": "The owner-go paths of the automatic GO, one glob per line.",
+      "properties": {
+        "owner_go_paths": {
+          "items": {
+            "pattern": "^[A-Za-z0-9._/*-]+$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Owner Go Paths",
+          "type": "array"
+        }
+      },
+      "required": [
+        "owner_go_paths"
+      ],
+      "title": "ReviewGo",
       "type": "object"
     },
     "ReviewSplit": {

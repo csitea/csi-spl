@@ -15,9 +15,16 @@
 #        earlier than the seat's start -> GO; an older row or an unknown
 #        start -> rc 2)
 #     3. RED CONTROL the reviewer's brief does not assign the author -> rc 3
-#     4. RED CONTROL the author brief names owner-go keywords (APPLY,
-#        do-provision, ENV=prd) with no Owner-go line -> rc 4; an Owner-go
-#        id that is no HUM message -> rc 4; one that is -> GO
+#     4. what needs the owner's go (owner HUM-10, msg 4e58b74e, SPL-9744): by
+#        its files or a brief line, never by a word. RED CONTROLS a docs / WUI
+#        change whose brief says apply, DRY_RUN=0, ENV=prd, IAM, billing ->
+#        GO; a .tf change whose brief has none of them -> rc 4 naming the
+#        file; also an upper-case .TF, a file moved out of the terraform dir,
+#        a file named in a second commit behind the head; a role SQL, a key
+#        action -> rc 4; a `Needs-owner-go: <why>` line -> rc 4 quoting it,
+#        also after an unclosed code fence; an Owner-go id from HUM-<n> releases both, one
+#        from an agent does not; a range, a path list or a yq that cannot be
+#        read -> rc 4 saying so; every glob of the shipped list names a file
 #     5. RED CONTROL the branch moved past the reviewed sha -> rc 5
 #     6. RED CONTROL the reviewer's log is on another box -> rc 6
 #     7. the author brief is not on this box -> rc 7
@@ -112,54 +119,18 @@
 #        that ref; controls: a box commit on no branch or worktree, a
 #        local-only sha while the branch is on origin, a sha on no origin ref,
 #        only on a tag, another lane's branch or <branch>y, a failed ls-remote
-#        -> rc 5; a sha nowhere -> rc 8. Every GO here leaves a PASS record
+#        -> rc 5; a sha nowhere -> rc 4. Every GO here leaves a PASS record
 #        that holds the bare msg id: the stub do_log writes the globals the
 #        real one does (msg, action, type_of_msg, rest_of_msg), so a msg id
 #        kept in one of them is caught (b27-01: GO re-sent every minute).
 #        (b) RED CONTROL (b27-01) the branch not on origin, the sha on
 #        origin's master -> GO saying 'on origin/master', never 'found
 #        locally only'; the next cron tick sends nothing
-#    24. owner-go keywords in quoted text (SPL-5670): RED CONTROLS a keyword
-#        only in a What happened / Why section (and its subheadings), a `>`
-#        quote, a fenced block in a What happened section (b54-02), a
-#        negated `does not apply` -> GO; controls: a
-#        backticked prd step, an APPLY step after a symptom section, an
-#        apply not negated, a prd step under Context -> rc 4
 #    25. one review seat named with and without hand-<box>- (SPL-5670): RED
 #        CONTROL the only seat (title <slug>, brief hand-sat-<slug>.md) ->
 #        GO, no WAIT; controls: a real second seat that has not answered ->
 #        rc 10 for it alone; a hand-sat-<slug> sibling logged WAIT as <slug>
 #        has answered -> GO
-#    26. a section quoted verbatim (SPL-5696): RED CONTROL the r59-06 brief
-#        (ENV=prd only in plan section 5, quoted under a `verbatim` heading
-#        and the plan's own same-level heading, a `cmd` -> result
-#        measurement) -> GO; controls: the step in a task section, a command
-#        in a plan row quoted verbatim, a section after the quote at the same
-#        level, a deeper `verbatim` heading, a prd step under Context -> rc 4
-#    27. a keyword inside a longer name (SPL-5798): RED CONTROL line 19 of
-#        c-710's brief, `apply-gh-runner-cpu-budget` in a list of tests -> GO;
-#        apply / IAM / billing joined by -, _, . or / -> GO; controls: a
-#        `terraform apply` step, `then apply.`, a bare IAM or billing,
-#        do-tf-apply -> rc 4 (each test 4 keyword alone: section 4)
-#    28. a prohibition section (SPL-5915): RED CONTROLS a keyword only under
-#        a Never / Don't / Do not / Out of scope heading (and its
-#        subheadings) -> GO; controls: the keyword in a Steps section, a
-#        Steps section after the Never section -> rc 4
-#    29. a prohibition in a step (b44-01): RED CONTROLS "no terraform
-#        apply" under Do and "Run NO terraform plan or apply" under Steps
-#        -> GO; controls: "then apply", "apply the migration to prd",
-#        "do not skip, apply step 053", "no conflicts and apply", "no prd
-#        write" on one line and "apply" on the next -> rc 4
-#    30. a conditional apply step (b45-01): RED CONTROLS "If no errors
-#        apply the migration to prd." under Do and "When the plan shows no
-#        drift apply step 053." under Steps -> rc 4 (on b44-01's tree: GO);
-#        controls: case 29's prohibitions, "if it does not apply", "If
-#        green, no terraform apply", "No prd write. If green, report" -> GO
-#    31. a prohibition after a conditional line (b46-03): RED CONTROLS
-#        column-0 "No terraform apply." after "3. Check if green" and "no
-#        terraform apply." after "3. Run when ready" -> GO (on b45-01's tree,
-#        the `$` of cond crossed the newline: rc 4); controls: the same-line
-#        "If no errors apply ..." under Do and Steps -> rc 4
 #    32. a seat whose title is no slug (SPL-6505, a-565: a human /rename
 #        "review human-order actor"), a lifetime brief: RED CONTROL its own
 #        dispatch/briefs/<slug>.md, the slug of its worktree branch
@@ -174,19 +145,6 @@
 #        tick sends and writes nothing; a third copy by REVIEW_GO_MSG -> rc 0,
 #        no GO; a fourth copy on a dry run -> PLAN SKIP, no PLAN GO, the log
 #        unchanged; control: a PASS on a new sha for the same author -> GO
-#    34. a verbatim code hunk and a DRY_RUN=0 test description (b50-01):
-#        RED CONTROLS the r03..r05 brief lines "Apply section 1.3's verbatim
-#        hunks ..." and `DRY_RUN=0` before `ORDERED_BY` / install `ok_msg` /
-#        install/check/remove lifecycle + check, a 4-column table row among
-#        them -> GO (was rc 4); controls: the 42 HOLD probes of rc01-b50.sh
-#        (a target word on the hunk line, a command on the line, its cell or
-#        the next line, any other words before check / test) -> rc 4
-#    35. the owner-go actions by their `./run -a` names (b51-03, panel N5):
-#        RED CONTROLS do_spl_desk_up, do_spl_desk_up_all, do_provision,
-#        do_provision_firebase_dns, do_tf_apply, do_tf_apply_target in a Do
-#        step with no Owner-go line -> rc 4 (was GO); controls: the six with
-#        an Owner-go line naming a HUM-10 message -> GO; the six only under
-#        Never, under Why or in a fenced block under Evidence -> GO
 #    36. the author brief's tests in ran: (b52-02, rulebook C4, c-001
 #        ee10c09a): RED CONTROLS ran: with do_check_pre_push_lint only (a-099),
 #        without PRE_PUSH_TIER=full (a-113), without a named *.tst.sh /
@@ -197,17 +155,10 @@
 #        row's rc02-b52.sh on a b52-01 brief, a name after NOT, under Never
 #        or Files you must NOT touch, an If line's PRE_PUSH_TIER=full, a
 #        DOCS-ONLY sha -> GO
-#    37. owner-go false holds and C4 (b53-01, rc01-b53.sh's probes): RED
-#        CONTROLS a keyword only under At brief time / At queue time, a
-#        verbatim-hunk Apply whose only target word is a negated `live tmux`,
-#        `DRY_RUN=0 ./run -a do_rdb_migration_next`, a keyword under Files NOT
-#        to touch / NOT your files / Not yours (...) -> rc 0; C4 skips tests
-#        under those headings and requires rc01-p19.sh / rc01-foo.sh;
-#        controls: a real DRY_RUN=0 step, the rdb claim chained to ENV=prd, a
-#        live prd target in the same or a later sentence or after e.g., a
-#        positive live tmux, prd or prod db between the negator and live
-#        tmux, Not yours to skip / Not yours: headings -> rc 1; a same-round
-#        sibling rc01-b52.sh and a bare rc01.sh -> C4 rc 0
+#    37. C4 (b53-01, rc01-b53.sh's probes): it skips tests under Files NOT
+#        to touch / NOT your files / Not yours (...) and requires
+#        rc01-p19.sh / rc01-foo.sh; control: a same-round sibling
+#        rc01-b52.sh and a bare rc01.sh -> rc 0
 #    38. an agy seat that fell back to a claude-* model (spec 184 section
 #        10, SPL-6757; owner HUM-10, t1 6a27166d, msg d3d760e2 "ANY") reviews
 #        a claude author: its line names the model's vendor (claude), its
@@ -226,13 +177,6 @@
 #        ( ) or bare, a condition outside the ( ), and an unconditional
 #        sentence beside a conditional one in the same ( ) (R7 g-588 N3)
 #        -> named, rc 1
-#    41. a fenced step and the rdb strip's N4 (b54-02, rc02-b54.sh's
-#        probes): RED CONTROLS a fenced `ENV=prd ... do_spl_desk_up` under
-#        Do, a `~~~` fenced make do-tf-apply under Steps, a fence before any
-#        heading, `do_rdb_migration_next, -a` / `. -a` / `, --actions` ->
-#        rc 1 (was 0); controls: a fence under Evidence / Never / a verbatim
-#        heading, a fenced test run, a fenced plain rdb claim, the rdb claim
-#        at a sentence end or before prose -> rc 0; a backticked desk_up -> 1
 #    42. a test name before sentence punctuation and a hyphenated if /
 #        when (SPL-6857, c-578 msgs e99fe925 / a7b15e9d): `Run bash
 #        x.tst.sh.` with ran: lacking it -> rc 1, named (was 0); ran: holding
@@ -318,9 +262,6 @@
 #        (was rc 10, WAIT); controls (rc 10): an open queue row, a declined
 #        ask re-queued, an ask open / acked / paused, one placed (done), no
 #        ask for the slug (a hand placement), the hub unread
-#    52. a keyword that names no step of the task is no owner go (SPL-8117):
-#        RED CONTROLS the 3 false-hold brief lines -> GO; controls owner-gated
-#        steps (and g-761 W1-W4) -> rc 4
 #    53. the review-verified note of the other box (spec 206 F2, row R06,
 #        SPL-7833; run() pins REVIEW_GO_REMOTE_VERIFY=0 for cases 1-52, which
 #        test the holds as before; case 53 runs the default): GREEN rc 6 /
@@ -328,7 +269,7 @@
 #        g-001@B); RED CONTROLS a forged line=ok from another agent of B
 #        (c-513@boxb), seat 2 of B, a bare c-001, and seat 1 of another box
 #        naming B in its text -> waits, then held, never GO; a note for
-#        another msg or sha; line=rc1 -> rc 8; the carried brief: ENV=prd ->
+#        another msg or sha; line=rc1 -> rc 8; the carried brief: Needs-owner-go: ->
 #        rc 4, a test it names missing from ran: -> rc 12, a text that is not
 #        the hashed one or author-brief=none -> rc 7; no note yet -> nothing
 #        logged, the next tick checks again, past REVIEW_GO_VERIFY_WAIT -> the
@@ -350,15 +291,16 @@
 #        range end that a later commit on master left behind, a range with a
 #        merge; rc 18: a range touching csi-spl-rdb/, csi-spl-cnf/ or a .tf,
 #        one renaming a migration out of csi-spl-rdb/, one adding a .TF
-#        (upper case); rc 4: a range commit message
-#        naming DRY_RUN=0 (even with an Owner-go: line); rc 1: no range;
+#        (upper case); rc 4: a range touching a key
+#        action, a range commit message with a Needs-owner-go: line (even
+#        with an Owner-go: line); rc 1: no range;
 #        a line from another agent than its author -> not read
 #    55. review depth by file type (spec 206 F12, SPL-8334; run() pins
 #        REVIEW_DEPTH_DOCS=full, today's rule, for cases 1-54): a docs-only
 #        request of an author on box boxb, no brief here: RED CONTROL full
 #        -> rc 7 at once (today); short -> waits for the review-verified
 #        note, then GO + POSTLAND on the brief c-001@boxb carries; the
-#        carried brief naming ENV=prd -> rc 4; a note from c-513@boxb (not
+#        carried brief with a Needs-owner-go: line -> rc 4; a note from c-513@boxb (not
 #        role seat 1) -> waits, then rc 7. The LANDED note: short and only
 #        non-spec *.md landed -> a SHORT docs check seat (diff only, no
 #        test, under 5 min); short and a csi-spl-doc/specs/ file landed ->
@@ -402,11 +344,10 @@
 #        before the PASS, it carries the GO condition) -> GO (was rc 10,
 #        WAIT on the lander); control: a real second seat (-reviewer) with
 #        that land brief still waits at rc 10, for the seat alone.
-#    59. a keyword a brief only reports or forbids (SPL-8595): RED CONTROL
-#        Defect / measured / quoted-advice / Do NOT shapes pass the owner-go
-#        scan; controls: a step that runs it holds, also a quote after
-#        "then run" or a clause break, and a `# Defect` comment in a fence;
-#        C4 reads the holder's `Scope as narrowed` section.
+#    59. C4 as the holder narrowed it (SPL-8595, SPL-8501's shape): the
+#        `Scope as narrowed` section of the reviewer brief names the tests
+#        C4 reads: a brief-named test narrowed out -> GO; controls: none,
+#        one that names another test, no test, or adds one -> rc 12
 #    60. C4 ignores a `(NOT|not) in scope` / `out-of-scope` / `out of scope`
 #        label (SPL-8619): RED CONTROL the c003-bug-tmux-reap-check4-load
 #        line `- NOT in scope: test-spawn-window-dead-tmux.sh 'took 11 s'.`
@@ -586,6 +527,7 @@ run() {
   env PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" SPOOL_ROOT="$S" SPL_STATE_DIR="$T/s/state" \
     REVIEW_GO_NOW="$NOW" REVIEW_GO_SEND="$T/send.sh" SEND_LOG="$T/s/sent.log" REVIEW_GO_REPO="$T/repo" \
     REVIEW_LINE_BOX=boxa DRY_RUN=0 REVIEW_GO_REMOTE_VERIFY=0 REVIEW_DEPTH_DOCS=full REVIEW_GO_LANDER=0 \
+    REVIEW_GO_PATHS_CNF="$APP_ROOT/csi-spl-cnf/csi-spl/all.env.yaml" \
     RG_SOURCES="$RG_SOURCES" RG_UNLISTED="$T/unlisted" "$@" bash -c '
     set -uo pipefail
     # the real do_log (run.sh) writes these globals; a caller local of the same name takes the write (b27-01)
@@ -631,32 +573,91 @@ rm -rf "$S/g-111/lifetime"
 f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 03000000-0000-4000-8000-000000000004)
 run REVIEW_GO_MSG="$f"; refused "3. an unplaced reviewer (no lifetime brief) refused" $? 3 "unplaced reviewer"
 
-# --- 4. RED CONTROL: owner-go keywords --------------------------------------------------
-reset
-abrief c-222 "terraform step 030-cloud-run-hub APPLY, dev then prd: make do-provision ENV=prd"
-f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 04000000-0000-4000-8000-000000000004)
-run REVIEW_GO_MSG="$f"; refused "4. RED CONTROL: an APPLY / do-provision / ENV=prd brief with no Owner-go line refused" $? 4 "owner-go keyword 'APPLY'"
-reset
-abrief c-222 $'Rotate the IAM binding.\nOwner-go: 4b8ef139-0000-4000-8000-000000000000'
-f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 04000000-0000-4000-8000-000000000005)
-run REVIEW_GO_MSG="$f"; refused "4. an Owner-go id that is no HUM message here refused" $? 4 "is no HUM-<n> message"
-reset
-abrief c-222 $'Rotate the IAM binding.\nOwner-go: 4b8ef139-0000-4000-8000-000000000000'
-msg 20261028T110000Z HUM-10 "go for the IAM change" 4b8ef139-0000-4000-8000-000000000000 note archive >/dev/null
-f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 04000000-0000-4000-8000-000000000006)
-run REVIEW_GO_MSG="$f"; rc=$?
-(( rc == 0 )) && [[ $(gos) == 1 ]] && pass "4. control: an Owner-go id that is a HUM-10 message lets the GO through" || fail "4. owner-go ok rc=$rc out=$(tail -3 "$T/out")"
-for kw in 'DRY_RUN=0' 'PROBE_PRD_GO' 'billing' 'service account key' '/etc/hosts' 'do-tf-apply'; do
-  reset; abrief c-222 "run it with $kw here"
-  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 04000000-0000-4000-8000-000000000007)
-  run REVIEW_GO_MSG="$f"; rc=$?
-  (( rc == 4 )) && [[ $(gos) == 0 ]] || fail "4. keyword '$kw' not refused (rc $rc)"
+# --- 4. what needs the owner's go: the files, or the brief's own line ----------------------
+# og4 <label> <want rc> <want log text> <brief> [path=line]...: a change of these files (path= alone deletes
+# it, none: a.txt only), its author brief, g-111's PASS: rc 0 and one GO, or held with the text
+OG=4b8ef139-0000-4000-8000-000000000000 N4=0
+og4() {
+  local label="$1" want="$2" text="$3" brief="$4" kv old="$SHA" rc
+  shift 4
+  if (( $# )); then
+    "${G[@]}" -C "$T/repo" checkout -q --detach origin/master
+    for kv in "$@"; do
+      if [[ "$kv" == *= ]]; then "${G[@]}" -C "$T/repo" rm -q "${kv%=}"; continue; fi
+      mkdir -p "$(dirname "$T/repo/${kv%%=*}")" && printf '%s\n' "${kv#*=}" >"$T/repo/${kv%%=*}"
+      "${G[@]}" -C "$T/repo" add "${kv%%=*}"
+    done
+    "${G[@]}" -C "$T/repo" commit -qm "og4 $label"
+    SHA=$("${G[@]}" -C "$T/repo" rev-parse HEAD)
+    "${G[@]}" -C "$T/repo" push -q -f origin "$SHA:refs/heads/review/c002-x"
+  fi
+  reset; abrief c-222 "$brief"; eval "${PRE4:-}"
+  N4=$((N4 + 1))
+  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" "$(printf '04000000-0000-4000-8000-%012d' "$N4")")
+  run REVIEW_GO_MSG="$f" "${ENV4[@]}"; rc=$?
+  if (( want == 0 )); then
+    (( rc == 0 )) && [[ $(gos) == 1 && $(holds) == 0 ]] && pass "4. $label -> GO" || fail "4. $label rc=$rc out=$(tail -2 "$T/out")"
+  else refused "4. $label" "$rc" "$want" "$text"; fi
+  SHA="$old"
+  (( $# == 0 )) || "${G[@]}" -C "$T/repo" push -q -f origin "$SHA:refs/heads/review/c002-x"
+}
+ENV4=()
+W4=$'## Do\n1. Run `terraform apply`, then `ENV=prd DRY_RUN=0 ./run -a do_provision`.\n2. Rotate the IAM binding, the billing and a service account key; edit /etc/hosts; make do-tf-apply; PROBE_PRD_GO.'
+CLEAN4="Do: a small fix."
+og4 "RED CONTROL: a docs and WUI change, the brief full of the old words" 0 "" "$W4" csi-spl-doc/doc/md/x.md=doc csi-spl-wui/src/a.vue=vue
+og4 "RED CONTROL: a .tf change, the brief without any of the old words" 4 "the change touches csi-spl-iac/src/terraform/016-x/main.tf .*has no Owner-go: line" "$CLEAN4" csi-spl-iac/src/terraform/016-x/main.tf=x
+og4 "RED CONTROL: an upper-case .TF outside the terraform dir" 4 "the change touches tools/MAIN.TF " "$CLEAN4" tools/MAIN.TF=x
+og4 "RED CONTROL: a rendered tfvars" 4 "the change touches csi-spl-cnf/csi-spl/prd/tf/x.vars.tfvars " "$CLEAN4" csi-spl-cnf/csi-spl/prd/tf/x.vars.tfvars=x
+og4 "RED CONTROL: a database role file (access rights)" 4 "the change touches csi-spl-rdb/src/sql/postgres/spool-hub-roles/r.sql " "$CLEAN4" csi-spl-rdb/src/sql/postgres/spool-hub-roles/r.sql=x
+og4 "RED CONTROL: a key action" 4 "the change touches csi-spl-iac/src/bash/run/gcp-sa-key-rotate.func.sh " "$CLEAN4" csi-spl-iac/src/bash/run/gcp-sa-key-rotate.func.sh=x
+# a file moved out of the terraform dir: git diff names only the target unless --no-renames
+"${G[@]}" -C "$T/repo" checkout -q --detach origin/master
+mkdir -p "$T/repo/csi-spl-iac/src/terraform/017-y" && printf 'l%s\n' 1 2 3 4 5 6 7 8 >"$T/repo/csi-spl-iac/src/terraform/017-y/notes.txt"
+MASTER4=$("${G[@]}" -C "$T/repo" rev-parse HEAD)
+"${G[@]}" -C "$T/repo" add csi-spl-iac && "${G[@]}" -C "$T/repo" commit -qm "a terraform note" && "${G[@]}" -C "$T/repo" push -q origin HEAD:master
+og4 "RED CONTROL: a file moved out of the terraform dir" 4 "the change touches csi-spl-iac/src/terraform/017-y/notes.txt " "$CLEAN4" \
+  csi-spl-iac/src/terraform/017-y/notes.txt= "csi-spl-doc/notes.txt=$(printf 'l%s\n' 1 2 3 4 5 6 7 8)"
+"${G[@]}" -C "$T/repo" push -q -f origin "$MASTER4:refs/heads/master" && "${G[@]}" -C "$T/repo" fetch -q origin
+# the whole range counts, not only the head: the .tf is in the first of two commits
+"${G[@]}" -C "$T/repo" checkout -q --detach origin/master
+echo x >"$T/repo/first.tf" && "${G[@]}" -C "$T/repo" add first.tf && "${G[@]}" -C "$T/repo" commit -qm first
+echo y >"$T/repo/second.txt" && "${G[@]}" -C "$T/repo" add second.txt && "${G[@]}" -C "$T/repo" commit -qm second
+OLD4="$SHA"; SHA=$("${G[@]}" -C "$T/repo" rev-parse HEAD); "${G[@]}" -C "$T/repo" push -q -f origin "$SHA:refs/heads/review/c002-x"
+og4 "RED CONTROL: the .tf in the first of two commits" 4 "the change touches first.tf " "$CLEAN4"
+SHA="$OLD4"; "${G[@]}" -C "$T/repo" push -q -f origin "$SHA:refs/heads/review/c002-x"
+# the brief's own line
+NG4=$'Do: a small fix.\nNeeds-owner-go: it changes who may sign in'
+og4 "RED CONTROL: a Needs-owner-go: line on a docs change" 4 "the author brief says 'Needs-owner-go: it changes who may sign in', and the brief has no Owner-go: line" "$NG4"
+og4 "RED CONTROL: needs-owner-go: in lower case, with no why" 4 "the author brief says 'needs-owner-go:'" $'Do: x.\nneeds-owner-go:'
+og4 "RED CONTROL: a bold Needs-owner-go: list item after an unclosed code fence" 4 "the author brief says '- \*\*Needs-owner-go:\*\* a sign-in change'" $'Do: x.\n```\ncode\n- **Needs-owner-go:** a sign-in change'
+og4 "control: the words inside a sentence are no such line" 0 "" $'Do: a small fix.\nA brief with a Needs-owner-go: line is held.'
+# released only by a message of the owner
+PRE4='msg 20261028T110000Z HUM-10 "go" "$OG" note archive >/dev/null'
+og4 "RED CONTROL: Owner-go: with a HUM-10 message releases a Needs-owner-go: line" 0 "" "$NG4"$'\nOwner-go: '"$OG"
+og4 "control: Owner-go: with a HUM-10 message releases a .tf change" 0 "" "$CLEAN4"$'\nOwner-go: '"$OG" x/main.tf=x
+PRE4='msg 20261028T110000Z c-513 "go" "$OG" note archive >/dev/null'
+og4 "RED CONTROL: Owner-go: naming an agent's message, a .tf change" 4 "touches x/main.tf .*its Owner-go: $OG is no HUM-<n> message" "$CLEAN4"$'\nOwner-go: '"$OG" x/main.tf=x
+og4 "RED CONTROL: Owner-go: naming an agent's message, a Needs-owner-go: line" 4 "its Owner-go: $OG is no HUM-<n> message" "$NG4"$'\nOwner-go: '"$OG"
+PRE4=""
+# fails closed: the range, the list, yq
+ENV4=(RUN_PRE='_spl_review_line_base() { echo 0123456789abcdef0123456789abcdef01234567; }')
+og4 "RED CONTROL: a range that cannot be read" 4 "the files changed by ${SHA:0:12} cannot be read" "$CLEAN4"
+echo 'env: {box: {}}' >"$T/nolist.yaml"
+for c in "$T/nolist.yaml" "$T/no-such.yaml"; do
+  ENV4=(REVIEW_GO_PATHS_CNF="$c")
+  og4 "RED CONTROL: no path list in ${c##*/}" 4 "the cnf list env.box.review_go.owner_go_paths cannot be read" "$CLEAN4"
 done
-pass "4. each keyword (DRY_RUN=0, PROBE_PRD_GO, billing, service account key, /etc/, do-tf-apply) refused alone"
-reset; abrief c-222 "deployed dev AND prd; cite the issue key; appliance names stay"
-f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 04000000-0000-4000-8000-000000000008)
-run REVIEW_GO_MSG="$f"; rc=$?
-(( rc == 0 )) && pass "4. bare prd, key and 'appliance' are no owner-go keywords" || fail "4. false positive rc=$rc out=$(tail -2 "$T/out")"
+ENV4=(RUN_PRE='yq() { return 127; }')
+og4 "RED CONTROL: yq does not run" 4 "the cnf list env.box.review_go.owner_go_paths cannot be read" "$CLEAN4"
+ENV4=()
+"${G[@]}" -C "$T/repo" checkout -q master  # the later cases commit on it
+# every glob of the shipped list names a file of this tree: a renamed action must take its line with it
+if "${G[@]}" -C "$APP_ROOT" rev-parse --git-dir >/dev/null 2>&1; then
+  stale4=$(source "$PROJ_ROOT/src/bash/run/spl-risk-tier.func.sh"; "${G[@]}" -c safe.directory='*' -C "$APP_ROOT" ls-files >"$T/files4"
+    yq -r '.env.box.review_go.owner_go_paths[]' "$APP_ROOT/csi-spl-cnf/csi-spl/all.env.yaml" | while read -r g; do
+      printf 'g: ["%s"]\n' "$g" >"$T/one.yaml"; rx=$(RISK_TIERS_CNF="$T/one.yaml" spl_risk_rx g) && grep -qE "$rx" "$T/files4" || echo "$g"; done)
+  [[ -s "$T/files4" && -z "$stale4" ]] && pass "4. every glob of the shipped owner_go_paths names a tracked file" || fail "4. globs that name no file: ${stale4:-(no file list)}"
+fi
 
 # --- 5. RED CONTROL: branch moved ---------------------------------------------------------
 reset
@@ -925,9 +926,9 @@ reset14; mkdir -p "$T/elsewhere" && echo 'Do: it.' >"$T/elsewhere/c002-x.md"
 pbrief c002-x-grok-reviewer "$(prose | sed "s|$S/dispatch/briefs/c002-x.md|$T/elsewhere/c002-x.md|")"
 f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 14000000-0000-4000-8000-000000000006)
 run REVIEW_GO_MSG="$f"; refused "14. RED CONTROL: an Author brief: outside dispatch/briefs is not read" $? 7 "author c-222 has no brief on this box"
-reset14; pbrief c002-x "Do: then ENV=prd ./run -a do_x."
+reset14; pbrief c002-x $'Do: it.\nNeeds-owner-go: a sign-in change'
 f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 14000000-0000-4000-8000-000000000007)
-run REVIEW_GO_MSG="$f"; refused "14. the owner-go scan reads the Author brief: copy" $? 4 "owner-go keyword 'ENV=prd'"
+run REVIEW_GO_MSG="$f"; refused "14. the owner-go rule reads the Author brief: copy" $? 4 "the author brief says 'Needs-owner-go: a sign-in change'"
 
 # --- 15. a PASS header whose read: says FAIL -------------------------------------------------------------------
 reset
@@ -1372,7 +1373,7 @@ DSHA=$(c23 c-346-dropped "dangling"); "${G[@]}" -C "$T/repo" update-ref -d refs/
 run23 "23a" c-346-dropped "$DSHA" 23000000-0000-4000-8000-000000000003
 refused "23a. RED CONTROL: a commit of the box on no origin ref, no local branch, no worktree -> rc 5" $rc 5 "branch 'c-346-dropped' on origin is missing, not the reviewed ${DSHA:0:12}"
 run23 "23a" c-346-dropped 0123456789abcdef0123456789abcdef01234567 23000000-0000-4000-8000-000000000004
-refused "23a. a sha absent from origin and from this box is held (the line check, rc 8)" $rc 8 "is no commit in"
+refused "23a. a sha absent from origin and from this box is held (its files cannot be read, rc 4)" $rc 4 "the files changed by 0123456789ab cannot be read"
 run23 "23a" review/c002-x "$LSHA" 23000000-0000-4000-8000-000000000005
 refused "23a. RED CONTROL: the row's branch on origin points elsewhere, the sha only local -> rc 5" $rc 5 "branch 'review/c002-x' on origin is $SHA, not the reviewed ${LSHA:0:12}"
 for sfx in r2 n2; do
@@ -1421,63 +1422,6 @@ run23 "23a" review/c002-w3 "$XSHA" 23000000-0000-4000-8000-0000000000a6
 "${G[@]}" -C "$T/repo" remote set-url origin "$OURL"
 refused "23a. RED CONTROL: git ls-remote origin fails -> rc 5 saying so, never 'found locally only'" $rc 5 "git ls-remote origin failed"
 
-# --- 24. owner-go keywords in quoted text: the instruction text is scanned (SPL-5670) -------------------------
-# real lines: SPL-5644's brief lines 13-14 (ENV=prd in its symptom), SPL-5647's brief line 41 ("does not
-# apply"), SPL-5670's own brief: its Why quotes the held keywords
-# shellcheck disable=SC2016 # the backticks are markdown
-for fx in 'SPL-5644 symptom|## What happened (measured by c-003@sat and c-002@sat, 2026-11-15 17:4x-17:52Z, n=2 seats)
-- `do_spl_desk_reply` from c-003@sat and then c-002@sat (both claude desks), ENV=prd TENANT_ID=csitea, exited 1 with:
-  `spool: hub refused: vendor_cap_exceeded (refused: grok agent cap reached)`
-
-## Do
-Fix the exit code; tests green.' \
-          'SPL-5647 negated apply|## R7 review (current rule, replaces the round 31 plan'"'"'s waiver text)
-Grok is on (round 33 and perf round 10 rows tonight had fresh grok R7 seats), so waiver 1a7c70da does not apply: the holder queues a FRESH cross-vendor reviewer.' \
-          'SPL-5670 Why, subheading|## Why
-- (b) rc 4: "the author brief names owner-go keyword '"'"'ENV=prd'"'"' and has no Owner-go: line".
-### Fixture
-- rc 4 on DRY_RUN=0 too.
-
-## What to build
-Do not count keywords in quoted text.' \
-          'quote and fence|## Do
-> the owner: ENV=prd stays mine
-Fix the parser.
-
-## What happened
-```
-ENV=prd DRY_RUN=0 ./run -a do_x
-```'; do
-  reset; abrief c-222 "${fx#*|}"
-  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 24000000-0000-4000-8000-000000000001)
-  run REVIEW_GO_MSG="$f"; rc=$?
-  (( rc == 0 && $(gos) == 1 )) && pass "24. RED CONTROL: a keyword only in quoted text (${fx%%|*}) passes [4] -> GO" ||
-    fail "24. ${fx%%|*} rc=$rc out=$(tail -2 "$T/out")"
-done
-# shellcheck disable=SC2016 # the backticks are markdown
-for fx in 'a backticked prd step|## What happened
-ENV=prd failed.
-
-## Do
-1. Run `ENV=prd DRY_RUN=0 ./run -a do_x` once.|ENV=prd' \
-          'a section after the symptom|## Symptom
-none
-
-## Steps
-terraform step 030 APPLY, dev then prd|APPLY' \
-          'an apply that is not negated|## Do
-apply the migration to prd.|apply' \
-          'a prd step under Context (W2, SPL-4812 reviewer brief)|## Context
-Read the rows with `ENV=prd ./run -a do_spl_db_query` first.
-
-## Steps
-Review the diff.|ENV=prd'; do
-  reset; IFS='|' read -r name text kw <<<"${fx//$'\n'/$'\037'}"
-  abrief c-222 "${text//$'\037'/$'\n'}"
-  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 24000000-0000-4000-8000-000000000002)
-  run REVIEW_GO_MSG="$f"; refused "24. RED CONTROL: an instruction step ($name) still holds" $? 4 "owner-go keyword '$kw'"
-done
-
 # --- 25. one review seat, named with and without hand-<box>- (SPL-5670) ----------------------------------------
 # SPL-5606/5607/5657/5658: g-374, g-376, g-386, g-388 logged `WAIT ... c002-spl5606-ci50-02-grok-reviewer` (the
 # window title) and waited for `hand-sat-c002-spl5606-ci50-02-grok-reviewer`, their own placed brief
@@ -1503,197 +1447,6 @@ run REVIEW_GO_MSG="$f"; rc=$?
 (( rc == 0 && $(gos) == 1 )) && pass "25. a hand-sat-<slug> seat whose PASS is logged WAIT under <slug> has answered -> GO" ||
   fail "25. hand sibling WAIT rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"
 
-
-# --- 26. a section quoted verbatim from another document (SPL-5696) ------------------------------------------
-# real lines: the r59-06 author brief (SPL-5689) lines 37-50 and 61-62 (line 63 shortened); its only keyword is line 45, a read-only
-# measurement inside the plan's section 5, quoted under `## R7 review (plan section 5, verbatim)` and the plan's
-# own `## 5. Panel ...` heading at the same level: held rc 4 on 2026-11-16 07:20:13Z (HOLD 3517a6bf)
-fx26_verbatim=$(cat <<'EOF_FX'
-## R7 review (plan section 5, verbatim)
-
-## 5. Panel and reviewers (R7)
-
-- Editor: c-615 (claude, this box). Both seats sign the plan sha (rulebook 3.2).
-- **Panel seat:** one seat of another vendor, as rulebook 3.2 asks ("a cross-vendor
-  panel"; it names no vendor). agy is the `specs_and_docs` main, but sat has no agy and
-  agy is at quota on this box until about 2026-11-13T23:43Z (the brief). Re-read here, n=1:
-  `ENV=prd ./run -a do_spl_hub_agent_kinds` -> `prd instance agent kinds: off [qwen],
-  paused []` (2026-11-12T23:10:46Z), and the queue places a grok R7 seat tonight
-  (`c002-r58-05-grok-reviewer`, `placing`). So the request is a **grok** panel seat,
-  either box, now (queued by the holder: ask 4b41e69f); if the holder rules grok out, the plan **waits for agy** after its
-  quota resets, and no row starts before. Asked of the dispatch holder on task
-  `dispatch-refactor-r33`. The panel seat reviews this plan only, never a row.
-Push `review/r59-06-drop-gate-lines-of-r59` first and send the holder that sha; the holder names your reviewer (a fresh grok seat while grok is on; the holder confirms the vendor). Your landing commit carries the review line exactly: `review: <id>@<box> <vendor> PASS <40-char sha> ran: <commands> | read: <output> | log: <id>@<box>:<path>`. Land only on the holder's GO.
-## Report
-To the dispatch lease holder, kind result: the sha and the review line.
-EOF_FX
-)
-reset; abrief c-222 "$fx26_verbatim"
-f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 26000000-0000-4000-8000-000000000001)
-run REVIEW_GO_MSG="$f"; rc=$?
-(( rc == 0 && $(gos) == 1 )) && pass "26. RED CONTROL: ENV=prd only in a plan section quoted verbatim (r59-06 brief line 45) passes [4] -> GO" ||
-  fail "26. verbatim rc=$rc out=$(tail -2 "$T/out")"
-# shellcheck disable=SC2016 # the backticks are markdown
-for fx in 'the same step in a task section|## Steps
-1. `ENV=prd ./run -a do_spl_hub_agent_kinds` -> read the kinds.' \
-          'a section after the quote, same level|## R7 review (plan section 5, verbatim)
-
-## 5. Panel and reviewers (R7)
-- the plan text
-
-## Steps
-1. `ENV=prd ./run -a do_spl_hub_agent_kinds` -> read the kinds.' \
-          'a command in a plan row quoted verbatim (rel-10 brief)|## Your row - plan section 4, verbatim
-- **Command:** `cd csi-spl-utl && ENV=prd ./run -a do_cloud_sql_backup_verify`' \
-          'a deeper quote ends at the outer level|### Row (verbatim)
-- the plan text
-## Steps
-1. `ENV=prd ./run -a do_spl_hub_agent_kinds` -> read the kinds.' \
-          'a prd step under Context, no verbatim heading|## Context
-Read the rows with `ENV=prd ./run -a do_spl_db_query` first.
-
-## Steps
-Review the diff.'; do
-  reset; abrief c-222 "${fx#*|}"
-  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 26000000-0000-4000-8000-000000000002)
-  run REVIEW_GO_MSG="$f"; refused "26. RED CONTROL: ENV=prd as an instruction step (${fx%%|*}) still holds" $? 4 "owner-go keyword 'ENV=prd'"
-done
-
-# --- 27. an owner-go keyword inside a longer name (SPL-5798) --------------------------------------
-# line 19 of c-710's r58-07 brief (swept from dispatch/briefs; copied here)
-reset; abrief c-222 $'## Do\n\n- Run the orc tests: `spl-spawn-queue`, `apply-gh-runner-cpu-budget`, `spl-lane-map`.'
-f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 27000000-0000-4000-8000-000000000001)
-run REVIEW_GO_MSG="$f"; rc=$?
-(( rc == 0 )) && [[ $(gos) == 1 ]] && pass "27. RED CONTROL: \`apply-gh-runner-cpu-budget\` in a list of tests is no keyword -> GO" || fail "27. c-710 line rc=$rc out=$(tail -2 "$T/out")"
-reset; abrief c-222 $'## Do\n\nNames only: `apply.sh`, `spl-billing-sa.tst.sh`, `IAM_ROLE`, `x/billing`, `apply_x`, `reapply`.'
-# the brief names spl-billing-sa.tst.sh, so ran: names it too (check [12], b52-02)
-rlog g-111 "bash csi-spl-orc/src/bash/tests/foo.tst.sh; bash spl-billing-sa.tst.sh"
-f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS 'bash csi-spl-orc/src/bash/tests/foo.tst.sh; bash spl-billing-sa.tst.sh')" 27000000-0000-4000-8000-000000000002)
-run REVIEW_GO_MSG="$f"; rc=$?
-(( rc == 0 )) && [[ $(gos) == 1 ]] && pass "27. apply, IAM, billing joined by -, _, . or / are names -> GO" || fail "27. joined names rc=$rc out=$(tail -2 "$T/out")"
-for fx in 'apply|run `terraform apply` for step 016' 'apply|terraform plan, then apply.' 'IAM|Rotate the IAM binding.' \
-          'billing|the billing.' 'do-tf-apply|make do-tf-apply'; do
-  reset; abrief c-222 $'## Do\n\n'"${fx#*|}"
-  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 27000000-0000-4000-8000-000000000003)
-  run REVIEW_GO_MSG="$f"; refused "27. control: '${fx#*|}' still holds" $? 4 "owner-go keyword '${fx%%|*}'"
-done
-# SPL-5820 (bug round 12 row 01): a `/` between two bare words in prose joins no name
-for fx in 'IAM|This is an IAM/billing change.' 'apply|Run plan/apply on prd for step 016.' \
-          'apply|Run init/plan/apply on prd for step 016.' 'IAM|This is an IAM/billing/SA change.' \
-          'apply|Run plan/apply/destroy on prd.'; do
-  reset; abrief c-222 $'## Do\n\n1. '"${fx#*|}"
-  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 27000000-0000-4000-8000-000000000004)
-  run REVIEW_GO_MSG="$f"; refused "27. RED CONTROL: '${fx#*|}' in prose holds" $? 4 "owner-go keyword '${fx%%|*}'"
-done
-reset; abrief c-222 $'## Do\n\nNames in prose: x/apply.sh, /opt/x/billing, IAM/v1.2.'
-f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 27000000-0000-4000-8000-000000000005)
-run REVIEW_GO_MSG="$f"; rc=$?
-(( rc == 0 )) && [[ $(gos) == 1 ]] && pass "27. a path token in prose (leading /, or a . in its last segment) is a name -> GO" || fail "27. prose path rc=$rc out=$(tail -2 "$T/out")"
-
-# --- 28. an owner-go keyword in a prohibition section (SPL-5915) ----------------------------------------
-# the SPL-5882 author brief held as rc 4 (hold 77391fda): its one keyword sits under `## Never`
-# shellcheck disable=SC2016 # the backticks are markdown
-for fx in 'Never|## Never
-No terraform, no gcloud IAM write.' \
-          'Never, subheading|## Never
-### Infra
-No terraform, no gcloud IAM write.' \
-          "Don't|## Don't
-Run \`ENV=prd terraform apply\`." \
-          'Do not|## Do not touch
-ENV=prd DRY_RUN=0 stays the owner'"'"'s.' \
-          'Out of scope|## Out of scope
-- the billing export.'; do
-  reset; abrief c-222 $'## Do\n\nFix the parser.\n\n'"${fx#*|}"
-  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 28000000-0000-4000-8000-000000000001)
-  run REVIEW_GO_MSG="$f"; rc=$?
-  (( rc == 0 && $(gos) == 1 )) && pass "28. RED CONTROL: a keyword only in a ${fx%%|*} section passes [4] -> GO" ||
-    fail "28. ${fx%%|*} rc=$rc out=$(tail -2 "$T/out")"
-done
-for fx in 'a Steps section|## Steps
-Run ENV=prd terraform apply|apply' \
-          'Steps after Never|## Never
-No terraform.
-
-## Steps
-ENV=prd DRY_RUN=0 ./run -a do_x|ENV=prd' \
-          'a higher heading after Never|## Never
-No terraform.
-
-# Steps
-ENV=prd DRY_RUN=0 ./run -a do_x|ENV=prd'; do
-  reset; IFS='|' read -r name text kw <<<"${fx//$'\n'/$'\037'}"
-  abrief c-222 "${text//$'\037'/$'\n'}"
-  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 28000000-0000-4000-8000-000000000002)
-  run REVIEW_GO_MSG="$f"; refused "28. control: an instruction step ($name) still holds" $? 4 "owner-go keyword '$kw'"
-done
-
-# --- 29. a prohibition in a step is no instruction (b44-01) --------------------------------------------
-# spec 181 B7's brief line 32 (under `## Do`) and an R7 reviewer brief's numbered step; copied here
-for fx in 'Do|## Do
-3. Gates for the trees you touch. No GCP mutation, no prd write, no terraform apply.' \
-          'Steps|## Steps
-5. Hygiene. Run NO terraform plan or apply, nothing against dev, prd or GCP.'; do
-  reset; abrief c-222 "${fx#*|}"
-  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 29000000-0000-4000-8000-000000000001)
-  run REVIEW_GO_MSG="$f"; rc=$?
-  (( rc == 0 && $(gos) == 1 )) && pass "29. RED CONTROL: a prohibition in a ${fx%%|*} step passes [4] -> GO" ||
-    fail "29. ${fx%%|*} rc=$rc out=$(tail -2 "$T/out")"
-done
-for fx in '3. Then apply the migration to prd.' '3. apply the migration to prd' '3. do not skip, apply step 053' \
-          '3. Check there are no conflicts and apply the migration.' '3. No prd write.
-4. apply step 053.'; do
-  reset; abrief c-222 $'## Do\n\n'"$fx"
-  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 29000000-0000-4000-8000-000000000002)
-  run REVIEW_GO_MSG="$f"; refused "29. control: '${fx//$'\n'/ \/ }' still holds" $? 4 "owner-go keyword 'apply'"
-done
-
-# --- 30. a conditional apply step still holds (b45-01) -----------------------------------------------
-# g-750 N2 on b44-01: `no` + up to three words before `apply` also matched a
-# condition written without a comma; a condition word earlier in the clause
-# keeps it a keyword
-for fx in 'Do|## Do
-3. If no errors apply the migration to prd.' \
-          'Steps|## Steps
-4. When the plan shows no drift apply step 053.'; do
-  reset; abrief c-222 "${fx#*|}"
-  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 30000000-0000-4000-8000-000000000001)
-  run REVIEW_GO_MSG="$f"; refused "30. RED CONTROL: a conditional apply in a ${fx%%|*} step still holds" $? 4 "owner-go keyword 'apply'"
-done
-for fx in '3. Gates for the trees you touch. No GCP mutation, no prd write, no terraform apply.' \
-          '5. Hygiene. Run NO terraform plan or apply, nothing against dev, prd or GCP.' \
-          '3. Re-make the change if it does not apply cleanly.' \
-          '3. If green, no terraform apply.' '3. No prd write. If green, report.'; do
-  reset; abrief c-222 $'## Do\n\n'"$fx"
-  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 30000000-0000-4000-8000-000000000002)
-  run REVIEW_GO_MSG="$f"; rc=$?
-  (( rc == 0 && $(gos) == 1 )) && pass "30. control: '$fx' passes [4] -> GO" ||
-    fail "30. control '$fx' rc=$rc out=$(tail -2 "$T/out")"
-done
-
-# --- 31. a prohibition after a conditional line is no instruction (b46-03) ---------------------------
-# a-374 N1 on b45-01: cond ended in `$`, which also matches before a trailing
-# newline, so a condition word on the line above reached a column-0 `No`
-for fx in 'Do|## Do
-3. Check if green
-No terraform apply.' \
-          'Steps|## Steps
-3. Run when ready
-no terraform apply.'; do
-  reset; abrief c-222 "${fx#*|}"
-  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 31000000-0000-4000-8000-000000000001)
-  run REVIEW_GO_MSG="$f"; rc=$?
-  (( rc == 0 && $(gos) == 1 )) && pass "31. RED CONTROL: a prohibition after a conditional ${fx%%|*} line passes [4] -> GO" ||
-    fail "31. ${fx%%|*} rc=$rc out=$(tail -2 "$T/out")"
-done
-for fx in 'Do|## Do
-3. If no errors apply the migration to prd.' \
-          'Steps|## Steps
-4. When the plan shows no drift apply step 053.'; do
-  reset; abrief c-222 "${fx#*|}"
-  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 31000000-0000-4000-8000-000000000002)
-  run REVIEW_GO_MSG="$f"; refused "31. control: a same-line conditional apply in a ${fx%%|*} step still holds" $? 4 "owner-go keyword 'apply'"
-done
 
 # --- 32. a seat whose title is no slug: its own slug from its worktree branch (SPL-6505) ----------------
 # a-565 on sat: title "review human-order actor", branch a-565-c002-r99-01-orc-human-order-actor-agy-reviewer,
@@ -1771,119 +1524,6 @@ run REVIEW_GO_MSG="$f"; rc=$?
   fail "33. new sha rc=$rc gos=$(gos) log=$(cat "$LOG") out=$(tail -3 "$T/out")"
 "${G[@]}" -C "$T/repo" push -q -f origin "$SHA:refs/heads/review/c002-x"
 
-# --- 34. a verbatim code hunk and a DRY_RUN=0 test description are no owner go (b50-01) ---------------
-# r03..r05 refactor briefs held rc 4 on "Apply section 1.3's verbatim hunks"
-# and on `DRY_RUN=0` naming a check (7 live false holds). The probes are
-# rc01-b50.sh's (bug-round-50-plan.md section 4.1): a name control and the 6
-# brief lines (want 0), the 42 panel HOLD controls (want 1), all scanned by
-# _spl_review_go_owner_go in one shell; the 6 lines and 2 controls also run
-# the whole action.
-B34="$T/b34" && rm -rf "$B34" && mkdir -p "$B34"
-# b34 <label> <want rc> <brief body>: one probe brief, $B34/<want>-<label>.md
-b34() { printf '%s\n' "$3" >"$B34/$2-$1.md"; }
-b34 ctrl_ident_slug 0 $'## Do\n1. Call `_spl_simple_cron_apply` and `_spl_run_cron_apply` on branch `r05-02-orc-run-cron-apply-wave1`.'
-b34 red_r05_01 0 $'## Do\n2. Apply section 1.3'\''s verbatim hunks to ONLY the row'\''s files.\n4. Run standalone `DRY_RUN=0` install/check/remove lifecycle check.'
-b34 red_r05_02 0 $'## Do\n2. Apply section 1.4'\''s verbatim hunks to ONLY the row'\''s files.\n4. Run standalone lazy-load `check`-missing and `DRY_RUN=0` install `ok_msg` checks.'
-b34 red_r04_01 0 $'## Do\n2. Apply 1.3'\''s verbatim helper, caller, and test hunks to ONLY those 4 files.'
-b34 red_r04_02 0 $'## Do\n2. Apply 1.4'\''s verbatim helper, caller, and test hunks to ONLY those 5 files.'
-b34 red_r03_01 0 $'## Row\n| 01 | one copy | `DRY_RUN=1` preview log, and `DRY_RUN=0` `ORDERED_BY` check differing in 1 line only | `cd csi-spl-iac && ./run -a do_check_pre_push` |'
-b34 red_r03_02 0 $'## Do\n3. standalone `DRY_RUN=0` install `ok_msg` checks covering all three installers.'
-b34 ctrl_case24_prd_cmd 1 $'## Do\n1. Run `ENV=prd DRY_RUN=0 ./run -a do_x` once.'
-b34 ctrl_backtick_dry_cmd 1 $'## Do\n1. Run `DRY_RUN=0 ./run -a do_spl_issue_update` once.'
-b34 ctrl_split_dry_cmd 1 $'## Do\n1. Run `DRY_RUN=0` `./run -a do_x` once.'
-b34 ctrl_bare_dry 1 $'## Do\n1. Run with DRY_RUN=0.'
-b34 ctrl_tf_apply 1 $'## Do\n1. Run `terraform apply` for step 016.'
-b34 ctrl_mig_apply 1 $'## Do\n1. apply the migration to prd.'
-b34 ctrl_tf_hunks 1 $'## Do\n1. Apply terraform hunks to step 016.'
-b34 ctrl_mig_patch 1 $'## Do\n1. Apply the migration patch now.'
-b34 ctrl_patch_to_prd 1 $'## Do\n1. Apply the patch to prd.'
-b34 ctrl_w1_cd_run 1 $'## Do\n1. `DRY_RUN=0` `cd csi-spl-iac && ./run -a do_provision`'
-b34 ctrl_w1_set_and_run 1 $'## Do\n1. Set `DRY_RUN=0` and run `./run -a do_spl_desk_up`'
-b34 ctrl_w1_next_line 1 $'## Do\n1. With `DRY_RUN=0`:\n   `./run -a do_spl_desk_up`'
-b34 ctrl_w1_next_blank 1 $'## Do\n1. With `DRY_RUN=0`:\n\n   `cd csi-spl-iac && ./run -a do_provision`'
-b34 ctrl_w1_sudo 1 $'## Do\n1. `DRY_RUN=0` `sudo -u x ./run -a do_x`'
-b34 ctrl_w1_python_prd 1 $'## Do\n1. `DRY_RUN=0` `python3 x.py --prd`'
-b34 ctrl_w1_patch_dev_prd 1 $'## Do\n1. Apply the patch on dev and prd.'
-b34 ctrl_w1_tfvars_patch 1 $'## Do\n1. Apply the tfvars patch for step 016.'
-b34 ctrl_w1_sql_hunks 1 $'## Do\n1. Apply the SQL hunks to the live database.'
-b34 ctrl_w1_schema_patch 1 $'## Do\n1. Apply the schema patch to the hub database.'
-b34 ctrl_w1_2col_table 1 $'## Do\n| `DRY_RUN=0` | `cd csi-spl-iac && ./run -a do_provision` |'
-b34 ctrl_w2_4col_next_cell 1 $'## Do\n| 01 | prd write | `DRY_RUN=0` | `cd csi-spl-iac && ./run -a do_spl_desk_up` |'
-b34 ctrl_w2_prev_line_cmd 1 $'## Do\n1. Run `cd csi-spl-orc && ./run -a do_spl_desk_up` once as a dry run.\n2. Then run it again with `DRY_RUN=0`.'
-b34 ctrl_w2_direct_script 1 $'## Do\n1. `DRY_RUN=0` `csi-spl-orc/src/bash/scripts/box-disk-sweep.sh`'
-b34 ctrl_w2_prose_write 1 $'## Do\n1. Re-run the same action with `DRY_RUN=0` to write the hub.'
-b34 ctrl_w3_and_test 1 $'## Do\n1. Re-run the same action with `DRY_RUN=0` and test the hub.'
-b34 ctrl_w3_so_check 1 $'## Do\n1. Re-run it with `DRY_RUN=0` so the check passes.'
-b34 ctrl_w3_for_cases 1 $'## Do\n1. Write the prd rows with `DRY_RUN=0` for all cases.'
-b34 ctrl_w3_repeat_test 1 $'## Do\n1. Run `cd csi-spl-orc && ./run -a do_spl_desk_up` as a dry run.\n2. Then repeat with `DRY_RUN=0` and test it.'
-b34 ctrl_w4_when_tests 1 $'## Do\n1. Re-run the action with `DRY_RUN=0` when tests pass.'
-b34 ctrl_w4_after_checks 1 $'## Do\n1. Re-run the action with `DRY_RUN=0` after checks pass.'
-b34 ctrl_w4_before_check 1 $'## Do\n1. Write the hub with `DRY_RUN=0` before every check.'
-b34 ctrl_w5_do_action 1 $'## Do\n1. Run it with `DRY_RUN=0` `do_spl_lane_issue` test.'
-b34 ctrl_w5_env_dev 1 $'## Do\n1. Re-run with `DRY_RUN=0` `ENV=dev` check.'
-b34 ctrl_w5_install_test 1 $'## Do\n1. Re-run the cron install with `DRY_RUN=0` install test.'
-b34 ctrl_w5_dev_prd 1 $'## Do\n1. Write the rows with `DRY_RUN=0` dev/prd check.'
-b34 ctrl_w5_script_path 1 $'## Do\n1. Run `DRY_RUN=0` `bin/sweep.sh` check on the box.'
-b34 ctrl_w6_psql 1 $'## Do\n1. Run it with `DRY_RUN=0` `psql` check.'
-b34 ctrl_w6_make 1 $'## Do\n1. Re-run with `DRY_RUN=0` `make` test.'
-b34 ctrl_w6_sudo 1 $'## Do\n1. Re-run with `DRY_RUN=0` `sudo` check.'
-b34 ctrl_w6_prd 1 $'## Do\n1. Write it with `DRY_RUN=0` `PRD` check.'
-b34 ctrl_w6_live_hub 1 $'## Do\n1. Write it with `DRY_RUN=0` `live_hub` check.'
-b34 ctrl_w6_lifecycle 1 $'## Do\n1. Run the cron with `DRY_RUN=0` lifecycle test.'
-# shellcheck disable=SC2016 # the script is single-quoted on purpose
-env SPOOL_ROOT="$S" bash -c 'source "$1" || exit 97
-  for b in "$2"/*.md; do _spl_review_go_owner_go "$b" c-002 >/dev/null; r=$?; echo "$(basename "$b" .md) $r"; done' _ "$FUNC" "$B34" >"$T/b34.out" 2>&1
-bad=$(awk '{ split($1, w, "-"); if (w[1] != $2) print }' "$T/b34.out")
-n=$(wc -l <"$T/b34.out")
-[[ -z "$bad" && $n == 49 ]] &&
-  pass "34. RED CONTROL: the 6 brief lines and the name control pass the owner-go scan, the 42 HOLD controls hold" ||
-  fail "34. scan n=$n (want 49), wrong: ${bad:-none} out=$(head -c 600 "$T/b34.out")"
-for p in red_r05_01 red_r05_02 red_r04_01 red_r04_02 red_r03_01 red_r03_02; do
-  reset; abrief c-222 "$(cat "$B34/0-$p.md")"
-  # red_r03_01's row names do_check_pre_push, so ran: names it too (check [12], b52-02)
-  rlog g-111 "bash csi-spl-orc/src/bash/tests/foo.tst.sh; ./run -a do_check_pre_push"
-  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS 'bash csi-spl-orc/src/bash/tests/foo.tst.sh; ./run -a do_check_pre_push')" 34000000-0000-4000-8000-000000000001)
-  run REVIEW_GO_MSG="$f"; rc=$?
-  (( rc == 0 && $(gos) == 1 )) && pass "34. RED CONTROL: the $p brief line passes [4] -> GO" ||
-    fail "34. $p rc=$rc out=$(tail -2 "$T/out")"
-done
-for p in 'Apply|ctrl_w1_sql_hunks' 'DRY_RUN=0|ctrl_w2_4col_next_cell'; do
-  reset; abrief c-222 "$(cat "$B34/1-${p#*|}.md")"
-  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 34000000-0000-4000-8000-000000000002)
-  run REVIEW_GO_MSG="$f"; refused "34. control: ${p#*|} still holds" $? 4 "owner-go keyword '${p%%|*}'"
-done
-
-# --- 35. the owner-go actions by their ./run -a names (b51-03) ------------------------------------------
-# The fixed list named the make targets do-provision / do-tf-apply only, so a
-# Do step running `./run -a do_provision`, `do_tf_apply` or `do_spl_desk_up`
-# (each with its prefix family, panel N5) passed with no Owner-go line.
-# The probes are rc03-b51.sh's (bug-round-51-plan.md section 4.3).
-A35='do_spl_desk_up do_spl_desk_up_all do_provision do_provision_firebase_dns do_tf_apply do_tf_apply_target'
-for a in $A35; do
-  kw=do_spl_desk_up; [[ $a == do_provision* ]] && kw=do_provision; [[ $a == do_tf_apply* ]] && kw=do_tf_apply
-  reset; abrief c-222 $'## Do\n1. Run `cd csi-spl-orc && ./run -a '"$a"$'`.'
-  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 35000000-0000-4000-8000-000000000001)
-  run REVIEW_GO_MSG="$f"; refused "35. RED CONTROL: ./run -a $a in a Do step with no Owner-go line" $? 4 "owner-go keyword '$kw'"
-done
-reset
-abrief c-222 "## Do"$'\n'"$(for a in $A35; do printf '1. Run `./run -a %s`.\n' "$a"; done)"$'\nOwner-go: 4b8ef139-0000-4000-8000-000000000035'
-msg 20261028T110000Z HUM-10 "go for the provision" 4b8ef139-0000-4000-8000-000000000035 note archive >/dev/null
-f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 35000000-0000-4000-8000-000000000002)
-run REVIEW_GO_MSG="$f"; rc=$?
-(( rc == 0 )) && [[ $(gos) == 1 ]] && pass "35. control: the six actions with an Owner-go HUM-10 message -> GO" ||
-  fail "35. owner-go ok rc=$rc out=$(tail -3 "$T/out")"
-for c in 'Never|## Never\nNever run %s.\n## Do\n1. Fix the unit test.' \
-  'Why|## Why\nObserved after %s ran.\n## Do\n1. Fix the log format.' \
-  'fenced under Evidence|## Evidence\n```bash\n./run -a %s\n```\n## Do\n1. Fix the parser.'; do
-  reset; body=""
-  for a in $A35; do body+="$(printf "${c#*|}" "$a")"$'\n'; done
-  abrief c-222 "$body"
-  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 35000000-0000-4000-8000-000000000003)
-  run REVIEW_GO_MSG="$f"; rc=$?
-  (( rc == 0 && $(gos) == 1 )) && pass "35. control: the six actions only in ${c%%|*} -> GO" ||
-    fail "35. ${c%%|*} rc=$rc out=$(tail -3 "$T/out")"
-done
-
 # --- 36. the author brief's tests in ran: (b52-02, rulebook C4) ----------------------------------------
 # GO d8bfb277 (a-099) and GO 245ec817 (a-113) went out on review lines whose
 # ran: lacked the brief's do_check_pre_push / PRE_PUSH_TIER=full. The probes
@@ -1933,46 +1573,21 @@ c36 "$C36_DO" "none"; rc=$?
   fail "36. DOCS-ONLY rc=$rc out=$(tail -3 "$T/out")"
 SHA="$old" && "${G[@]}" -C "$T/repo" push -q -f origin "$SHA:refs/heads/review/c002-x"
 
-# --- 37. owner-go false holds and C4 headings / rc suffixes (b53-01) -----------------------------------
-# The probes are rc01-b53.sh's (bug-round-53-plan.md section 4.1): 7 red
-# probes held (or dropped a test) on 3308d118f; the 11 controls must hold,
-# and so must R7 W1's: a second `-a` after do_rdb_migration_next.
-# r37 <og|c4> <name> <want rc> <body> [token]: one probe, run on the function
+# --- 37. C4 headings / rc suffixes (b53-01) -----------------------------------
+# The probes are rc01-b53.sh's (bug-round-53-plan.md section 4.1).
+# r37 c4 <name> <want rc> <body> [token]: one probe, run on the C4 function
 r37() {
   local bf="$T/c37-$2.md" out got=0
   printf '%s\n' "$4" >"$bf"
   # shellcheck disable=SC2016 # the script is single-quoted on purpose
-  if [[ $1 == og ]]; then
-    out="$(env SPOOL_ROOT="$S" bash -c 'source "$1" || exit 97; _spl_review_go_owner_go "$2" c-002' _ "$FUNC" "$bf" 2>&1)" || got=$?
-  else
-    out="$(env SPOOL_ROOT="$S" bash -c 'source "$1" || exit 97; _spl_review_go_c4_missing "$2" "$3"' _ "$FUNC" "$bf" "$L37" 2>&1)" || got=$?
-  fi
+  out="$(env SPOOL_ROOT="$S" bash -c 'source "$1" || exit 97; _spl_review_go_c4_missing "$2" "$3"' _ "$FUNC" "$bf" "$L37" 2>&1)" || got=$?
   [[ $got == "$3" && $out == *"${5:-}"* ]] && pass "${R37_CASE:-37}. $2 ($1) -> rc $3" ||
     fail "${R37_CASE:-37}. $2 ($1) rc=$got (want $3) out=$(head -c 300 <<<"$out")"
 }
 L37='review: a-537@sat agy PASS 0123456789abcdef0123456789abcdef01234567 ran: bash own.tst.sh | read: ok | log: a-537@sat:/tmp/x'
 reset
-r37 og red_at_brief_time 0 $'# Lane brief: b51-01\n## Do\n1. Fix the bug.\n## At brief time (2026-11-26)\n- b51-03 must land before the round-52 `DRY_RUN=0` item.'
-r37 og red_at_queue_time 0 $'# Lane brief: x\n## Do\n1. Fix the bug.\n## At queue time\n- Note: unrelated `DRY_RUN=0` item queued.'
-r37 og red_lane_map_clearance 0 $'# Lane brief: x\n## Do\n1. Fix the bug.\n## Lane-map clearance\n- `ENV=prd` lane c-1 is off these files.'
-r37 og red_hunk_unrelated_live 0 $'# Lane brief: r08-01\n## Do\n2. Apply the plan\'s verbatim hunks to ONLY the row\'s files. Any control that drives tmux uses a scratch socket only, never the box\'s live tmux server.'
-r37 og red_rdb_migration_next 0 $'# Lane brief: s187-s1\n## Do\n1. Claim the migration number with `cd csi-spl-orc && DRY_RUN=0 ./run -a do_rdb_migration_next`.'
-r37 og red_n1_og_not_yours 0 $'# Lane brief: x\n## Do\n1. Edit a.sh.\n## Files NOT to touch\n- `DRY_RUN=0` in b.sh\n## NOT your files\n- apply in c.sh\n## Not yours (b52)\n- `ENV=prd` in d.sh'
 r37 c4 red_n1_c4_never_headings 0 $'# Lane brief: b53-01\n## Do\n1. Run `bash own.tst.sh`.\n## Files NOT to touch\n- `bad1.tst.sh`\n## NOT your files\n- `bad2.tst.sh`\n## Not yours (sibling)\n- `bad3.tst.sh`'
 r37 c4 red_n2_c4_non_br_rc_suffix 1 $'# Lane brief: b52-02-orc-x\n## Do\n1. Run `bash own.tst.sh`, `bash rc01-p19.sh <sha>`, and `bash rc01-foo.sh <sha>`.' "rc01-p19.sh, rc01-foo.sh"
-r37 og ctrl_real_dry_run_holds 1 $'# Lane brief: x\n## Do\n1. Run `DRY_RUN=0 ./run -a do_spl_desk_up`.' "'DRY_RUN=0'"
-r37 og ctrl_rdb_plus_prd_holds 1 $'# Lane brief: x\n## Do\n1. Run `DRY_RUN=0 ./run -a do_rdb_migration_next && ENV=prd ./run -a do_tf_apply`.' "'ENV=prd'"
-r37 og ctrl_rdb_multi_action_holds 1 $'# Lane brief: x\n## Do\n1. Run `cd csi-spl-orc && IDENTITY_RESTORE_IDS=c-123 DRY_RUN=0 ./run -a do_rdb_migration_next -a do_spl_agent_identity_restore`.' "'DRY_RUN=0'"
-r37 og ctrl_rdb_extra_arg_holds 1 $'# Lane brief: x\n## Do\n1. Run `DRY_RUN=0 ./run -a do_rdb_migration_next --actions do_gcp_project_delete`.' "'DRY_RUN=0'"
-r37 og red_rdb_migration_next_eol 0 $'# Lane brief: x\n## Do\n1. Claim the number: DRY_RUN=0 ./run -a do_rdb_migration_next'
-r37 og ctrl_hunk_live_same_sentence_holds 1 $'# Lane brief: x\n## Do\n1. Apply the plan\'s verbatim hunks to the live prd database.'
-r37 og ctrl_hunk_later_sentence_live_prd_holds 1 $'# Lane brief: x\n## Do\n1. Apply the plan\'s verbatim hunks. Then roll them out on the live prd database.'
-r37 og ctrl_hunk_eg_live_prd_holds 1 $'# Lane brief: x\n## Do\n1. Apply the plan\'s verbatim hunks to e.g. the live prd database.'
-r37 og ctrl_hunk_positive_live_tmux_holds 1 $'# Lane brief: x\n## Do\n1. Apply the plan\'s verbatim hunks to the live tmux server.'
-r37 og ctrl_hunk_not_then_prd_live_tmux_holds 1 $'# Lane brief: x\n## Do\n1. Apply the verbatim hunks, do not wait, then run on prd in the live tmux pane.'
-r37 og ctrl_hunk_no_delay_prod_db_live_tmux_holds 1 $'# Lane brief: x\n## Do\n1. Apply the plan\'s verbatim hunks with no delay to the prod db via the live tmux.'
-r37 og ctrl_not_yours_to_skip_holds 1 $'# Lane brief: x\n## Not yours to skip: do these\n1. Run `DRY_RUN=0 ./run -a do_spl_desk_up`.'
-r37 og ctrl_not_yours_colon_holds 1 $'# Lane brief: x\n## Not yours: do these\n1. Run `DRY_RUN=0 ./run -a do_spl_desk_up`.'
 r37 c4 ctrl_same_round_sibling_rc_ok 0 $'# Lane brief: b52-02-orc-x\n## Do\n1. Run `bash own.tst.sh`. Note: row 01 uses `rc01-b52.sh` and `rc01.sh`.'
 
 # --- 38. an agy fallback review seat on a claude-* model, claude author (SPL-6757) ---------------------
@@ -2017,27 +1632,6 @@ r37 c4 ctrl_same_test_unconditional_bare 1 "$B39"$'- Gates: `bash own.tst.sh`, `
 r37 c4 ctrl_condition_outside_paren 1 "$B39"$'- If it touches the store, run (`bash x.tst.sh`).' "x.tst.sh"
 r37 c4 ctrl_unconditional_sentence_beside_cond_paren 1 "$B39"$'- Gates: `bash own.tst.sh` (Run `bash x.tst.sh`. If the store changes, also note it.)' "x.tst.sh"
 r37 c4 red_cond_sentence_beside_unconditional_paren 0 "$B39"$'- Gates: `bash own.tst.sh` (Run `bash own.tst.sh`; `bash y.tst.sh` if the store changes.)'
-
-# --- 41. a fenced step is scanned, the rdb strip stops at a second action (b54-02) ----------------------
-# The probes are rc02-b54.sh's (bug-round-54-plan.md section 4.2): a fenced
-# `ENV=prd DRY_RUN=0 ./run -a do_spl_desk_up` under Do was rc 0, a GO with no
-# owner go; `do_rdb_migration_next, -a do_x` stripped DRY_RUN=0 while ./run
-# ran do_x under it (c-887@sat N4).
-R37_CASE=41
-r37 og red_fence_desk_up 1 $'# Lane brief\n## Do\n1. Run this:\n```bash\ncd csi-spl-orc && ENV=prd DRY_RUN=0 ./run -a do_spl_desk_up\n```' "'ENV=prd'"
-r37 og red_tilde_tf_apply 1 $'# Lane brief\n## Steps\n~~~\ncd csi-spl-orc && ENV=dev STEP=020 make do-tf-apply\n~~~' "'do-tf-apply'"
-r37 og red_fence_bare 1 $'# Lane brief\n```\nENV=prd ./run -a do_gcp_project_delete\n```' "'ENV=prd'"
-r37 og red_n4_comma 1 $'# Lane brief\n## Do\n1. `DRY_RUN=0 ./run -a do_rdb_migration_next, -a do_gcp_project_delete`' "'DRY_RUN=0'"
-r37 og red_n4_dot 1 $'# Lane brief\n## Do\n1. `DRY_RUN=0 ./run -a do_rdb_migration_next. -a do_gcp_project_delete`' "'DRY_RUN=0'"
-r37 og red_n4_comma_actions 1 $'# Lane brief\n## Do\n1. DRY_RUN=0 ./run -a do_rdb_migration_next, --actions do_x' "'DRY_RUN=0'"
-r37 og ctrl_fence_in_evidence 0 $'# Lane brief\n## Evidence\n```\nENV=prd DRY_RUN=0 ./run -a do_spl_desk_up -> rc 4\n```\n## Do\n1. Fix the file.'
-r37 og ctrl_fence_in_never 0 $'# Lane brief\n## Never\n```\nENV=prd terraform apply\n```\n## Do\n1. Fix the file.'
-r37 og ctrl_fence_in_verbatim 0 $'# Lane brief\n## Plan row (verbatim)\n```\nmake do-tf-apply\n```\n## Report\nsay done'
-r37 og ctrl_fence_test_run 0 $'# Lane brief\n## Do\n```bash\nbash csi-spl-orc/src/bash/tests/spl-review-go.tst.sh\n```'
-r37 og ctrl_fence_rdb_claim 0 $'# Lane brief\n## Do\n```\ncd csi-spl-orc && DRY_RUN=0 ./run -a do_rdb_migration_next\n```'
-r37 og ctrl_rdb_sentence_end 0 $'# Lane brief\n## Do\n1. Take the number: DRY_RUN=0 ./run -a do_rdb_migration_next.'
-r37 og ctrl_rdb_comma_prose 0 $'# Lane brief\n## Do\n1. Take it with DRY_RUN=0 ./run -a do_rdb_migration_next, then write the file.'
-r37 og ctrl_inline_desk_up_holds 1 $'# Lane brief\n## Do\n1. Run `ENV=prd DRY_RUN=0 ./run -a do_spl_desk_up`' "'ENV=prd'"
 
 # --- 42. a name before sentence punctuation, a hyphenated if / when (SPL-6857) -------------------------
 # c-578: `Run bash x.tst.sh.` (no backticks, the full stop after it) and a
@@ -2543,107 +2137,9 @@ for held in "an open queue row|queued:agy:c002-x-mistral-reviewer" \
     pass "51. control: a sibling seat with no record and $h51 still holds the GO (rc 10)" || fail "51. $h51 rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"
 done
 
-# --- 52. a keyword that names no step of the task is no owner go (SPL-8117) -----------------------------
-# 3 of 3 R7 GOs in one hour held rc 4 (reviews 82bcc8e6, 495288f8, 654411ca):
-# a DRY_RUN=0 the lane defers to the owner's GO form, `apply` in "the rule you
-# apply" and `ENV=prd` beside a do_tpl_gen render. The 3 lines are the briefs'
-# own (want 0); the controls are owner-gated steps (want 1).
-B52="$T/b52" && rm -rf "$B52" && mkdir -p "$B52"
-b52() { printf '%s\n' "$3" >"$B52/$2-$1.md"; }
-b52 red_8002_go_form 0 $'## Do\n4. Dry run on deb: paste its output in your READY. The real apply (a root change on a box) runs ONLY after the owner\'s GO form; the holder raises the form, you never run DRY_RUN=0 yourself.'
-b52 red_8085_rule 0 $'## Do\n   A manual priority set on a lane or issue (prio_lock / an explicit override) is kept: name the rule you apply in the note, and ask the holder before choosing if spec 153 3.31/3.34 does not settle it.'
-b52 red_8083_render 0 $'## Do\n2. Re-render: `cd csi-spl-iac && ENV=dev ./run -a do_tpl_gen` and `ENV=prd`, then `git diff --exit-code` on the rendered files only after committing them.'
-b52 ctrl_provision 1 $'## Do\n1. Run `make do-provision` for step 019.'
-b52 ctrl_toolchain 1 $'## Do\n1. run do_box_toolchain_install DRY_RUN=0 on deb.'
-b52 ctrl_after_owner_go 1 $'## Do\n1. Apply step 019 only after the owner\'s GO.'
-b52 ctrl_go_form_opens_apply 1 $'## Do\n1. Apply step 019 now, the rerun waits for the owner\'s GO, you never run it yourself.'
-b52 ctrl_go_form_cmd 1 $'## Do\n1. After the owner\'s GO run `DRY_RUN=0 ./run -a do_x`; you never run it yourself.'
-b52 ctrl_go_form_next 1 $'## Do\n1. The owner\'s GO form is raised, you never run it yourself. Then run with DRY_RUN=0.'
-b52 ctrl_rule_to_prd 1 $'## Do\n1. Name the rule you apply to prd.'
-b52 ctrl_render_and_up 1 $'## Do\n1. Run `ENV=prd ./run -a do_tpl_gen` and `ENV=prd ./run -a do_spl_desk_up`.'
-b52 ctrl_prd_plain 1 $'## Do\n1. Run `ENV=prd ./run -a do_x` once.'
-b52 ctrl_render_dry 1 $'## Do\n1. Run `ENV=prd DRY_RUN=0 ./run -a do_tpl_gen`.'
-# g-761 W1-W3 (R7 6c370336 on ee8e458145): a step after the deferral, a
-# sentence end with no space, a gerund applying beside a render
-b52 ctrl_w1_then_apply 1 $'## Do\n1. The owner\'s GO is the gate, you never run it yourself, then apply step 019.'
-b52 ctrl_w1_then_bare_do 1 $'## Do\n1. The owner\'s GO is the gate, you never run it yourself, then do_x with DRY_RUN=0.'
-b52 ctrl_w2_no_space 1 $'## Do\n1. The owner\'s GO form is raised, you never run it yourself.Then ENV=prd apply step 019.'
-b52 ctrl_w3_applying 1 $'## Do\n1. ENV=prd ./run -a do_tpl_gen then applying to production.'
-b52 ctrl_w2_bang_apply 1 $'## Do\n1. The owner\'s GO is the gate, you never run it yourself!Apply step 019.'
-# g-761 W4 (R7 951cc0ef on ea27a95f3d): a render beside any second command
-# holds; the prose after a render is a closed word list, not a ban list
-b52 ctrl_w4_helm 1 $'## Do\n1. ENV=prd ./run -a do_tpl_gen then helm upgrade x.'
-b52 ctrl_w4_aws 1 $'## Do\n1. Run `ENV=prd ./run -a do_tpl_gen` and `aws s3 sync out s3://b`.'
-b52 ctrl_w4_gh 1 $'## Do\n- `ENV=prd ./run -a do_tpl_gen`, then `gh workflow run deploy.yml`.'
-b52 ctrl_w4_git_push 1 $'## Do\n2. Re-render: `cd csi-spl-iac && ENV=dev ./run -a do_tpl_gen` and `ENV=prd`, then `git push origin master`.'
-b52 ctrl_w4_make_other 1 $'## Do\n1. `ENV=prd make do-tf-plan` then `ENV=prd make do-x`.'
-# shellcheck disable=SC2016 # the script is single-quoted on purpose
-env SPOOL_ROOT="$S" bash -c 'source "$1" || exit 97
-  for b in "$2"/*.md; do _spl_review_go_owner_go "$b" c-002 >/dev/null; r=$?; echo "$(basename "$b" .md) $r"; done' _ "$FUNC" "$B52" >"$T/b52.out" 2>&1
-bad=$(awk '{ split($1, w, "-"); if (w[1] != $2) print }' "$T/b52.out")
-n=$(wc -l <"$T/b52.out")
-[[ -z "$bad" && $n == 23 ]] &&
-  pass "52. RED CONTROL: the 3 false-hold lines pass the owner-go scan, the 20 owner-gated controls hold" ||
-  fail "52. scan n=$n (want 23), wrong: ${bad:-none} out=$(head -c 600 "$T/b52.out")"
-for p in red_8002_go_form red_8085_rule red_8083_render; do
-  reset; abrief c-222 "$(cat "$B52/0-$p.md")"
-  rlog g-111 "bash csi-spl-orc/src/bash/tests/foo.tst.sh"
-  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 52000000-0000-4000-8000-000000000001)
-  run REVIEW_GO_MSG="$f"; rc=$?
-  (( rc == 0 && $(gos) == 1 )) && pass "52. RED CONTROL: the $p brief line passes [4] -> GO" ||
-    fail "52. $p rc=$rc out=$(tail -2 "$T/out")"
-done
-for p in 'do-provision|ctrl_provision' 'DRY_RUN=0|ctrl_toolchain'; do
-  reset; abrief c-222 "$(cat "$B52/1-${p#*|}.md")"
-  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 52000000-0000-4000-8000-000000000002)
-  run REVIEW_GO_MSG="$f"; refused "52. control: ${p#*|} still holds" $? 4 "owner-go keyword '${p%%|*}'"
-done
-# --- 59. a keyword that a brief only reports or forbids; C4 as the holder narrowed it (SPL-8595) -------------
-# rc 4 held SPL-8471 (a-099's PASS b0a78a61): its brief names DRY_RUN=0 only
-# in its Defect text, a check's quoted Advice and a Do NOT line; and SPL-8507
-# (review 926ee0e0): ENV=prd only in its measurement line. rc 12 held
-# SPL-8501 (a-110's PASS e3bb746b) on a brief-named test the holder had taken
-# out of the lane (c-003 3d17abda). Each was ruled a false hold by hand. The
-# red lines are those briefs' shapes (want 0); the controls run the keyword.
-B58="$T/b58" && rm -rf "$B58" && mkdir -p "$B58"
-b58() { printf '%s\n' "$3" >"$B58/$2-$1.md"; }
-b58 red_8471_defect 0 $'## Defect (measured, n=1, sat, origin/master c4f23e0c19)\ndo_install_box_crons drops the paused marker: the next DRY_RUN=0 run of the installer re-enables the line.\n\n## Do\n1. Keep a paused line paused.'
-b58 red_8471_defect_label 0 $'## Do\n1. Keep a paused line paused.\n\nDefect (n=1): the next DRY_RUN=0 run re-enables a paused line.'
-b58 red_8471_advice 0 $'## Do\n1. Keep a paused line paused; the daily check prints Advice: "run DRY_RUN=0 ./run -a do_install_box_crons to re-install".'
-b58 red_8471_donot_label 0 $'## Do\n1. Keep a paused line paused.\n\nDo NOT: Run do_install_box_crons with DRY_RUN=0 on any box.'
-b58 red_8471_donot_items 0 $'## Do\n1. Keep a paused line paused.\n\n**Do NOT:**\n- Run do_install_box_crons with DRY_RUN=0 on any box.\n- Post in any topic.'
-b58 red_8471_never 0 $'## Do\n1. Keep a paused line paused. Never run do_install_box_crons with DRY_RUN=0 on a live box.'
-b58 red_8507_measured 0 $'## Do\n1. Fix the od-not-run rows. Measured n=1: `ENV=prd ./run -a do_spl_dispatch_check` on sat: 9 rows say od-not-run.'
-b58 red_8507_label 0 $'Measured (sat): `ENV=prd ./run -a do_spl_dispatch_check` -> 9 rows.\n\n## Do\n1. Fix the od-not-run rows.'
-b58 ctrl_do_step 1 $'## Defect\nthe next DRY_RUN=0 run re-enables it.\n\n## Do\n1. Then run `DRY_RUN=0 ./run -a do_install_box_crons` on deb.'
-b58 ctrl_prd_apply 1 $'## Do\n1. `ENV=prd make do-provision STEP=019`, then apply.'
-b58 ctrl_never_then 1 $'## Do\n- Never skip the plan; then run `DRY_RUN=0 ./run -a do_x`.'
-b58 ctrl_never_comma 1 $'## Do\nNever wait, run `DRY_RUN=0 ./run -a do_x`.'
-b58 ctrl_after_donot_items 1 $'**Do NOT:**\n- post in a topic\n\nRun `DRY_RUN=0 ./run -a do_x`.'
-b58 ctrl_quoted_step 1 $'## Do\nRun "DRY_RUN=0 ./run -a do_x".'
-b58 ctrl_measured_then_run 1 $'## Do\nAfter it is measured, run `DRY_RUN=0 ./run -a do_x` -> 0 rows.'
-b58 ctrl_result_no_measure 1 $'## Do\n- `ENV=prd ./run -a do_spl_dispatch_check` on sat: fix what it prints.'
-b58 ctrl_defect_word_step 1 $'## Do\n1. Fix the defect, then run `ENV=prd ./run -a do_x`.'
-b58 ctrl_quote_after_then 1 $'## Do\n1. Check the output, then run "DRY_RUN=0 ./run -a do_x".'
-b58 ctrl_quote_after_comma 1 $'## Do\n1. Read the message; "DRY_RUN=0 ./run -a do_x" applies it.'
-b58 ctrl_fence_defect_comment 1 $'## Do\n```bash\n# Defect fix:\nDRY_RUN=0 ./run -a do_x\n```'
-b58 ctrl_fence_tilde_measurement 1 $'## Do\n~~~\n# Measurements\n~~~\nRun `DRY_RUN=0 ./run -a do_x`.'
-# shellcheck disable=SC2016 # the script is single-quoted on purpose
-env SPOOL_ROOT="$S" bash -c 'source "$1" || exit 97
-  for b in "$2"/*.md; do _spl_review_go_owner_go "$b" c-002 >/dev/null; r=$?; echo "$(basename "$b" .md) $r"; done' _ "$FUNC" "$B58" >"$T/b58.out" 2>&1
-bad=$(awk '{ split($1, w, "-"); if (w[1] != $2) print }' "$T/b58.out")
-n=$(wc -l <"$T/b58.out")
-[[ -z "$bad" && $n == 21 ]] &&
-  pass "59. RED CONTROL: the 8 report / prohibition shapes pass the owner-go scan, the 13 keyword steps hold" ||
-  fail "59. scan n=$n (want 21), wrong: ${bad:-none} out=$(head -c 600 "$T/b58.out")"
-reset; abrief c-222 "$(cat "$B58/0-red_8471_donot_items.md")"$'\n\n'"$(cat "$B58/0-red_8471_defect.md")"
-f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 58000000-0000-4000-8000-000000000001)
-run REVIEW_GO_MSG="$f"; rc=$?
-(( rc == 0 && $(gos) == 1 )) && pass "59. RED CONTROL: the SPL-8471 brief shape passes [4] -> GO" ||
-  fail "59. 8471 shape rc=$rc out=$(tail -2 "$T/out")"
-reset; abrief c-222 "$(cat "$B58/1-ctrl_do_step.md")"
-f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 58000000-0000-4000-8000-000000000002)
-run REVIEW_GO_MSG="$f"; refused "59. control: a Do step that runs DRY_RUN=0 still holds" $? 4 "owner-go keyword 'DRY_RUN=0'"
+# --- 59. C4 as the holder narrowed it (SPL-8595) -------------------------------------------------------------
+# rc 12 held SPL-8501 (a-110's PASS e3bb746b) on a brief-named test the holder
+# had taken out of the lane (c-003 3d17abda).
 # C4: the reviewer brief's `Scope as narrowed` section names the tests C4 reads
 narrow() { printf '\n## Scope as narrowed (c-003 3d17abda)\n%s\n\n## Report\nSend the verdict.\n' "$1" >>"$S/g-111/lifetime/brief.md"; }
 c4brief=$'## Do\n1. Fix the pool.\n2. Tests: `bash csi-spl-orc/src/bash/tests/foo.tst.sh` and `bash csi-spl-orc/src/bash/features/spawn-agents/tests/test-tmux-close-window-windowless.sh`.'
@@ -2723,8 +2219,8 @@ reset7() { reset; rbrief g-111 "c-222@boxb (claude), SPL-1" "${SHA:0:12}"; rm -r
 reset7; run50 REVIEW_GO_MSG="$f"; waited "53. rc 7 with no note yet" $?
 reset7; vnote 20261028T120100Z c-001@boxb $M rc2 "Do: a small orc fix. Tests green."
 run50 REVIEW_GO_MSG="$f"; goed "53. GREEN rc 7: the author brief from c-001@boxb, its hash checks (line=rc2 there: the log is here)" $? $M
-reset7; vnote 20261028T120100Z c-001@boxb $M rc2 $'Do: a small orc fix.\nThen ENV=prd ./run -a do_x.'
-run50 REVIEW_GO_MSG="$f"; refused "53. RED CONTROL the carried brief names ENV=prd -> rc 4 (owner-go on the carried text)" $? 4 "owner-go keyword 'ENV=prd'"
+reset7; vnote 20261028T120100Z c-001@boxb $M rc2 $'Do: a small orc fix.\nNeeds-owner-go: a sign-in change'
+run50 REVIEW_GO_MSG="$f"; refused "53. RED CONTROL the carried brief has a Needs-owner-go: line -> rc 4 (owner-go on the carried text)" $? 4 "says 'Needs-owner-go: a sign-in change'"
 reset7; vnote 20261028T120100Z c-001@boxb $M rc2 "Do: a small orc fix. Run bash csi-spl-orc/src/bash/tests/bar.tst.sh."
 run50 REVIEW_GO_MSG="$f"; refused "53. RED CONTROL C4 reads the carried brief: bar.tst.sh not in ran: -> rc 12" $? 12 "bar.tst.sh"
 reset7; vnote 20261028T120100Z c-001@boxb $M rc2 "Do: a small orc fix."
@@ -2849,33 +2345,9 @@ r13 "RED CONTROL SPL-8492 a W1 inside a test-count phrase GOs" 'section 53 alone
 r13 "SPL-8492 an open W1 after a count still holds" 'section 53 alone 0 fail head, W1 csi-spl-orc/x.sh:12 drops the lock' 13
 r13 "SPL-8492 an open bold W1 after a label still holds" 'blocking: **W1** x.sh:12 drops the lock; 5 PASS' 13
 
-# --- 63. a test sentence's keyword is no owner go; a W<n> a red control proved fixed is closed (SPL-8911) -----
-# rc 4 held SPL-8862 r2 (hold 4700b24d): its takeover brief names DRY_RUN=0 in
-# a RED-first test case only; rc 13 held it too (hold 9170f847): c-143's PASS
-# cd7590ef reads `W1 control: ... green on head`. Both lines are verbatim.
-B63="$T/b63" && rm -rf "$B63" && mkdir -p "$B63"
-b63() { printf '%s\n' "$3" >"$B63/$2-$1.md"; }
-b63 red_8862_test_case 0 $'## Do\n2. RED first: a case in `spl-auth-replica-resume.tst.sh` with one seat on a live gate and another whose restore exits 1, AUTH_REPLICA_CHANGED=1 DRY_RUN=0: expect rc 76 and resume.pending kept.'
-b63 red_tests_dir 0 $'## Do\n1. Add a case to csi-spl-orc/src/bash/tests/x.tst.sh run with ENV=prd.'
-b63 ctrl_prd_run 1 $'## Do\n1. run `ENV=prd DRY_RUN=0 ./run -a do_x`'
-b63 ctrl_test_then_run 1 $'## Do\n1. Add the case in x.tst.sh. Then run `DRY_RUN=0 ./run -a do_x` on deb.'
-# shellcheck disable=SC2016 # the script is single-quoted on purpose
-env SPOOL_ROOT="$S" bash -c 'source "$1" || exit 97
-  for b in "$2"/*.md; do _spl_review_go_owner_go "$b" c-002 >/dev/null; r=$?; echo "$(basename "$b" .md) $r"; done' _ "$FUNC" "$B63" >"$T/b63.out" 2>&1
-bad=$(awk '{ split($1, w, "-"); if (w[1] != $2) print }' "$T/b63.out")
-n=$(wc -l <"$T/b63.out")
-[[ -z "$bad" && $n == 4 ]] &&
-  pass "63. RED CONTROL: the 2 test-sentence keywords pass the owner-go scan, the 2 run steps hold" ||
-  fail "63. scan n=$n (want 4), wrong: ${bad:-none} out=$(head -c 600 "$T/b63.out")"
-t63="bash csi-spl-orc/src/bash/tests/spl-auth-replica-resume.tst.sh"
-reset; abrief c-222 "$(cat "$B63/0-red_8862_test_case.md")"; rlog g-111 "$t63"
-f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS "$t63")" 63000000-0000-4000-8000-000000000001)
-run REVIEW_GO_MSG="$f"; rc=$?
-(( rc == 0 && $(gos) == 1 )) && pass "63. RED CONTROL: the SPL-8862 test-case line passes [4] -> GO" ||
-  fail "63. 8862 test case rc=$rc out=$(tail -2 "$T/out")"
-reset; abrief c-222 "$(cat "$B63/1-ctrl_prd_run.md")"
-f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 63000000-0000-4000-8000-000000000002)
-run REVIEW_GO_MSG="$f"; refused "63. control: a run step with ENV=prd and no test word still holds" $? 4 "owner-go keyword 'ENV=prd'"
+# --- 63. a W<n> a red control proved fixed is closed (SPL-8911) ----------------------------------------------
+# rc 13 held SPL-8862 r2 (hold 9170f847): c-143's PASS cd7590ef reads
+# `W1 control: ... green on head`. The line is verbatim.
 M=63000000-0000-4000-8000-000000000003
 r13 "RED CONTROL SPL-8911 c-143's W1 control green on head is closed" 'W1 control: head with the 76e9e4647 spl-auth-replica-resume.func.sh: 1 failure (15 gated+failed rc=1 pending=gone), green on head.' 0
 r13 "SPL-8911 W1 open stays open" 'W1 open; 5 PASS' 13
@@ -2931,7 +2403,7 @@ n54() {
   run REVIEW_GO_MSG="$f"; refused "54. RED CONTROL: $2" $? "$6" "$7"
   if [[ "$6" == 17 ]]; then
     reset; f=$(rmsg "54000000-0000-4000-8000-0000000000$1" "$3" "$4" "$5")
-    run REVIEW_GO_MSG="$f" RUN_PRE='_spl_review_go_revert_pure() { return 0; }'
+    run REVIEW_GO_MSG="$f" RUN_PRE='_spl_review_go_revert_pure() { echo "$3 $4"; }'
     [[ $(gos) == 1 ]] && H54=$((H54 + 1))
   fi
 }
@@ -2971,14 +2443,20 @@ e=$(c54 "fix(orc, SPL-2): an upper-case tf" csi-spl-orc/x/MAIN.TF="x") && b=$("$
 reset; f=$(rmsg 54000000-0000-4000-8000-000000000028 "$(rv54 "$b" revert/x-uptf "$e")" revert/x-uptf "$b..$e")
 run REVIEW_GO_MSG="$f"; refused "54. RED CONTROL: a range touching an upper-case .TF is no auto-revert" $? 18 "touches csi-spl-orc/x/MAIN.TF "
 MID54=6b1f2c3d-0000-4000-8000-00000000abcd
-for m in "DRY_RUN=0" $'DRY_RUN=0\n\nOwner-go: '"$MID54"; do
+# a file on the owner-go list that the revert's own path rule (rc 18) does not name
+"${G[@]}" -C "$T/repo2" checkout -q --detach origin/master
+e=$(c54 "fix(iac, SPL-2): a key action" csi-spl-iac/src/bash/run/gcp-sa-key-rotate.func.sh="x") && b=$("${G[@]}" -C "$T/repo2" rev-parse HEAD~1)
+"${G[@]}" -C "$T/repo2" push -q origin HEAD:master
+reset; f=$(rmsg 54000000-0000-4000-8000-000000000029 "$(rv54 "$b" revert/x-key "$e")" revert/x-key "$b..$e")
+run REVIEW_GO_MSG="$f"; refused "54. RED CONTROL: a range touching a key action is an owner's range" $? 4 "owner-go range: the change touches csi-spl-iac/src/bash/run/gcp-sa-key-rotate.func.sh "
+for m in "Needs-owner-go: x" $'Needs-owner-go: x\nOwner-go: '"$MID54"; do
   "${G[@]}" -C "$T/repo2" checkout -q --detach origin/master
-  e=$(c54 "fix(orc, SPL-2): run the cron with $m" csi-spl-orc/og.sh="${#m}") && b=$("${G[@]}" -C "$T/repo2" rev-parse HEAD~1)
+  e=$(c54 "fix(orc, SPL-2): run the cron"$'\n\n'"$m" csi-spl-orc/og.sh="${#m}") && b=$("${G[@]}" -C "$T/repo2" rev-parse HEAD~1)
   "${G[@]}" -C "$T/repo2" push -q origin HEAD:master
   reset; printf '{"msg_id":"%s","from":"HUM-10"}\n' "$MID54" >"$S/c-002/archive/x-${MID54:0:8}.json"
   f=$(rmsg 54000000-0000-4000-8000-0000000000"$((30 + ${#m}))" "$(rv54 "$b" "revert/x-og${#m}" "$e")" "revert/x-og${#m}" "$b..$e")
   run REVIEW_GO_MSG="$f"; rc=$?
-  refused "54. RED CONTROL: a range commit message naming DRY_RUN=0$([[ $m == *Owner-go* ]] && echo ' with an Owner-go: line')" "$rc" 4 "owner-go range: a commit message of it names an owner-go keyword"
+  refused "54. RED CONTROL: a range commit message with a Needs-owner-go: line$([[ $m == *Owner-go* ]] && echo ' with an Owner-go: line')" "$rc" 4 "owner-go range: a commit message of it says 'Needs-owner-go: x'"
 done
 reset; f=$(rmsg 54000000-0000-4000-8000-000000000041 "$P54" "revert/${E54:0:12}" "")
 run REVIEW_GO_MSG="$f"; refused "54. a revert line with no range is refused" $? 1 "not a revert line"
@@ -3003,8 +2481,8 @@ if (( rc == 0 )) && [[ $(gos) == 1 ]] && grep -qF -- "--to c-222@boxb --kind tas
   grep -qE "^POSTLAND [^ ]+ $M55 $TASK c-222 $D55 due=2026-10-28T13:00:00Z n=1$" "$LOG"; then
   pass "55. depth short: the author brief from c-001@boxb -> GO without PASS, POSTLAND"
 else fail "55. short GO rc=$rc sent=$(cat "$T/s/sent.log") log=$(cat "$LOG" 2>/dev/null) out=$(tail -3 "$T/out")"; fi
-reset55; vnote 20261028T120100Z c-001@boxb $M55 ok $'Do: a docs fix.\nThen ENV=prd ./run -a do_x.' "" "$D55"
-run REVIEW_GO_MSG="$f" REVIEW_GO_REMOTE_VERIFY= REVIEW_DEPTH_DOCS=short; refused "55. RED CONTROL depth short: the carried brief names ENV=prd -> rc 4" $? 4 "owner-go keyword 'ENV=prd'"
+reset55; vnote 20261028T120100Z c-001@boxb $M55 ok $'Do: a docs fix.\nNeeds-owner-go: a sign-in change' "" "$D55"
+run REVIEW_GO_MSG="$f" REVIEW_GO_REMOTE_VERIFY= REVIEW_DEPTH_DOCS=short; refused "55. RED CONTROL depth short: the carried brief has a Needs-owner-go: line -> rc 4" $? 4 "says 'Needs-owner-go: a sign-in change'"
 reset55; vnote 20261028T120100Z c-513@boxb $M55 ok "Do: a docs fix of the guide." "" "$D55"
 run REVIEW_GO_MSG="$f" REVIEW_GO_REMOTE_VERIFY= REVIEW_DEPTH_DOCS=short; rc=$?
 (( rc == 0 )) && [[ $(gos) == 0 && ! -s "$LOG" ]] && pass "55. RED CONTROL a note from c-513@boxb (not role seat 1): waits" || fail "55. forged rc=$rc gos=$(gos)"
@@ -3599,7 +3077,7 @@ fail71; rbrief c-333 "c-222@boxa (claude)" "${SHA:0:12}"; rlog c-333 "bash csi-s
 after71 "a same-vendor PASS" 2 "$(msg 20261028T115900Z c-333@boxa "$(line c-333 claude PASS)" "$(u63 22)")"
 fail71; rlog g-111 "git status"
 after71 "the same reviewer's PASS that fails the line check" 8 "$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" "$(u63 23)")"
-fail71; abrief c-222 "Do: turn on the billing (terraform apply) on prd."
+fail71; abrief c-222 "Needs-owner-go: it turns on the billing"
 after71 "the same reviewer's PASS on an owner-go scope" 4 "$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" "$(u63 24)")"
 fail71; run REVIEW_GO_MSG="$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" "$(u63 25)")" DRY_RUN=1
 [[ "$(stands)" == "FAIL $(u63 20) "* ]] && pass "71. a dry run writes no row" || fail "71. the dry run wrote: $(cat "$V63")"
@@ -3886,7 +3364,7 @@ run; went "67. control: the lease held on another box: nothing sent here" $? 0 0
 # (h) the owner's go with the other seat; the same words from an agent are none
 for w in "HUM-10|1|0|RED CONTROL an Owner-go message in the other mailbox lets the GO through" "c-513|0|1|control: an Owner-go id sent by an agent (c-513) is no owner go"; do
   IFS='|' read -r who g h what <<<"$w"
-  reset67b; abrief c-222 $'Rotate the IAM binding.\nOwner-go: 4b8ef139-0000-4000-8000-000000000000'
+  reset67b; abrief c-222 $'Needs-owner-go: an IAM binding\nOwner-go: 4b8ef139-0000-4000-8000-000000000000'
   msg 20261028T110000Z "$who" "go for the IAM change" 4b8ef139-0000-4000-8000-000000000000 note $C3 >/dev/null
   msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" ${M}20 >/dev/null
   run; went "67. $what" $? "$g" "$h"
@@ -3965,7 +3443,7 @@ grep -q sekret "$T/out" "$LOG" "$T/s/sent.log" && fail "70b. the fetch error put
 "${G[@]}" -C "$T/repo" push -q -f origin "$SHA0:refs/heads/review/c002-x"; SHA=$SHA0
 
 # --- 70c. W3: an unread tier says why and holds nothing --------------------------------------------------------
-reset; pass70 21; run REVIEW_GO_MSG="$f" RUN_PRE='yq() { return 127; }'
+reset; pass70 21; run REVIEW_GO_MSG="$f" RUN_PRE='yq() { [[ "$*" != *risk-tiers.yaml ]] || return 127; command yq "$@"; }'  # only the tier's read: with no yq at all check [4] holds (case 4)
 go70 "70c. RED CONTROL: no yq: GO, the reason logged" $? "is risk tier unread: .*yq is not installed"
 reset; pass70 22; run REVIEW_GO_MSG="$f" RISK_TIERS_CNF="$T/none.yaml"
 go70 "70c. RED CONTROL: a table that cannot be read: GO, the reason logged" $? "is risk tier unread: .*none.yaml"

@@ -293,7 +293,7 @@
          text field sat in the channel list itself, took two tab stops before
          anyone had decided to create anything, and had nowhere to put what
          the channel is FOR. -->
-    <div class="sidebar-head">
+    <div class="sidebar-head topic-head__bar channels-head">
       <!-- SPL-5268 (owner poll 157965f2 A): the top chevron at the top level
            of Discussions too; a tap is the browser's Back (MobileBack top) -->
       <MobileBack top />
@@ -331,18 +331,14 @@
         <span id="sidebar-help-tags-tip" class="sidebar-help__tip" role="tooltip">{{ t('sidebar.help.topic_tags') }}</span>
       </div>
       <!-- tags are made on a topic (form dece6b4a #3A), never here -->
-      <button
+      <HeaderPlusButton
         v-if="canCreate"
         v-show="channelsSub === 'channels'"
-        type="button"
-        class="icon-btn create-channel"
+        class="create-channel"
         data-testid="create-channel"
-        :aria-label="t('sidebar.new_channel_label')"
-        :title="t('sidebar.new_channel_label')"
+        :label="t('sidebar.new_channel_label')"
         @click="openCreate"
-      >
-        <UiIcon name="plus" :size="18" />
-      </button>
+      />
     </div>
     <div
       v-show="channelsSub === 'channels'"
@@ -1359,16 +1355,30 @@ function askMoveChannel(id: string, targets: { slug: string, name: string }[]) {
   min-width: 0;
 }
 .sidebar-head h2 { flex: 1; min-width: 0; }
-/* spec 196 3.1: Channels | Topic tags, the in-panel switcher look (.people-filter) */
-.channels-subtabs-wrap { position: relative; flex: 1; min-width: 0; padding-block: 6px; }
-.channels-subtabs { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--color-border); border-radius: var(--radius-sm, 8px); }
-.channels-subtab { flex: 1 1 auto; min-width: 0; min-height: 32px; padding: 2px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border: 0; border-radius: var(--radius-xs); background: transparent; color: inherit; font: inherit; font-size: 0.875rem; cursor: pointer; }
-.channels-subtab[aria-selected="true"] { background: var(--color-selected); font-weight: 600; }
-.channels-subtab:focus-visible { outline: var(--focus-ring-w) solid var(--focus-ring); outline-offset: calc(-1 * var(--focus-ring-w)); }
+/* spec 196 3.1: Channels | Tags. SPL-9840 (owner HUM-10, t1 88cf7e74 msg
+   6debf6af): on the box of an open discussion's title (main.css
+   .topic-head__bar, its --bar-btn-* the chosen tab's): on a phone 1 mm from
+   each edge of the screen, 4 px above (.sidebar-body) and below; on a computer
+   as tall as the plain row was. A tab's edge is see-through: the fill stands
+   off the box's edge, and the keyboard ring is drawn on the box there */
+.channels-head { --focus-ring: var(--color-on-accent); --focus-offset: -3px; flex: none; margin: 6px 4px; padding-inline-end: 0; border-radius: var(--radius-sm); }
+/* no way back, no line after it */
+.channels-head:not(:has(> .mobile-back))::before { content: none; }
+.channels-subtabs-wrap { position: relative; flex: 1; min-width: 0; }
+.channels-subtabs { display: flex; }
+.channels-subtab { flex: 1 1 auto; min-width: 0; min-height: 38px; padding: 2px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border: 3px solid transparent; border-radius: var(--radius-sm); background: transparent padding-box; color: inherit; font: inherit; font-size: 0.875rem; cursor: pointer; }
+.channels-subtab[aria-selected="true"] { background-color: var(--bar-btn-bg); color: var(--bar-btn-fg); font-weight: 600; }
+.create-channel { margin-inline-end: 8px; }
 .channels-subtabs-wrap:has(#channels-subtab-channels:is(:hover, :focus-visible)) #sidebar-help-channels-tip,
 .channels-subtabs-wrap:has(#channels-subtab-tags:is(:hover, :focus-visible)) #sidebar-help-tags-tip { opacity: 1; visibility: visible; }
 @media (max-width: 820px) {
-  .channels-subtab { min-height: var(--tap); }
+  .channels-head { gap: 0; margin: 0 1mm 4px; }
+  .channels-subtab { min-width: var(--tap); min-height: var(--tap); }
+  /* the room of the + 's 44 px tap box */
+  .create-channel { margin-inline: 12px; }
+}
+@media (forced-colors: active) {
+  .channels-subtab[aria-selected="true"] { background-color: Highlight; color: HighlightText; forced-color-adjust: none; }
 }
 .create-channel-form {
   display: flex;

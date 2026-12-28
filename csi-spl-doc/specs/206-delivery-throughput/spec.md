@@ -2501,6 +2501,14 @@ On a hosted runner after the change (n = 1, run 52163360692): 250 pages in 13 s
 where 595 took 27 to 39 s, a step of 88 s, and an artifact of 9.2 MB where it
 was 14.6 MB. The bundling and the fixed 22 s of the prerenderer are not changed.
 
+## 4k. The timer jobs of a box, measured line by line (SPL-8973, SPL-9691, SPL-9883)
+
+What each cron line of one box costs: [2026-12-23](sat-cron-cpu-20261223.md) and
+[2026-12-28](sat-cron-cpu-20261228.md). The second one repaired the costliest: the
+desk tick counted a dispatcher's unread messages with one `jq` per file, 77 to
+114 CPU-s a tick on 12,400 files; one process now reads them in 0.37. Both reports
+name what process accounting misses: a process under 10 ms counts as 0.
+
 ## 5. Open points for the panel and the owner
 
 1. F2's rc 2 (57 holds a week on one box, a reviewer of the author's vendor)

@@ -309,6 +309,29 @@ touch "$S/c-003/inbox/corrupt.json"
 rm -rf "$S/c-003/inbox"; mkdir -p "$S/c-003/inbox"
 for i in {1..21}; do inbox_msg "m$i" "dispatch-946827fa-$i" c-910; done
 gap "21 real messages are over the default max" 'c-003 unread \| 21 \| GAP over 20'; rm -rf "$S/c-003/inbox"
+# SPL-9883: the desk tick counts the inbox every 3 min; one jq per file was
+# 12.3k processes a tick. jq is counted by a shim, the real one behind it.
+mkdir -p "$T/jqbin" "$S/c-003/inbox"; : >"$T/jq.log"
+printf '#!/usr/bin/env bash\necho x >>"%s"\nexec "%s" "$@"\n' "$T/jq.log" "$(command -v jq)" >"$T/jqbin/jq"; chmod +x "$T/jqbin/jq"
+jq_row() { : >"$T/jq.log"; PATH="$T/jqbin:$PATH" unread_row >"$T/row"; wc -l <"$T/jq.log"; }
+PATH="$T/jqbin:$PATH" jq -n 1 >/dev/null; [[ "$(wc -l <"$T/jq.log")" == 1 ]] || fail "7. the jq shim does not count"
+for i in {1..60}; do inbox_msg "r$i" "dispatch-rotate-20261105T1645Z-$i" c-001; done
+inbox_msg real dispatch-946827fa c-910
+n="$(jq_row)"; [[ "$n" == 0 && "$(<"$T/row")" == '| c-003 unread | 1 | ok |' ]] &&
+  pass "7. an inbox of 61 files starts 0 jq" || fail "7. 61 files: $n jq, $(<"$T/row")"
+inbox_msg late dispatch-946827fa c-910; jq_row >/dev/null
+[[ "$(<"$T/row")" == '| c-003 unread | 2 | ok |' ]] &&
+  pass "7. a message that came since the last call counts at once (nothing cached)" || fail "7. late message: $(<"$T/row")"
+rm -f "$S/c-003/inbox/"*; odd=0
+for v in null '[]' '"s"' '{"from":null,"to":null}' '{"task_id":5,"from":"a","to":"a"}' '{"from":"a","to":"a"'; do
+  odd=$((odd + 1)); printf '%s' "$v" >"$S/c-003/inbox/odd$odd.json"
+done
+[[ "$(unread_row)" == '| c-003 unread | 6 | ok |' ]] &&
+  pass "7. a file that is no message counts as unread" || fail "7. odd files: $(grep unread "$T/o")"
+inbox_msg self x c-003
+n="$(. "$PROJ_ROOT/src/bash/run/spl-dispatch-check.func.sh"; python3() { return 1; }; jq() { return 1; }; SPOOL_ROOT="$S" spl_dispatch_unread c-003)"
+[[ "$n" == 7 ]] && pass "7. a reader that fails counts every file" || fail "7. failed reader: $n"
+rm -rf "$S/c-003/inbox"
 echo "c-002 $(( $(date +%s) - 500 ))" >"$S/dispatch/lease"; gap "stale lease" 'lease \| c-002, 50[0-9]s old \| GAP stale'
 echo "CLE-77 $(date +%s)" >"$S/dispatch/lease"; gap "holder not a dispatcher" 'GAP holder is not a dispatcher'
 echo "c-002 $(date +%s)" >"$S/dispatch/lease"

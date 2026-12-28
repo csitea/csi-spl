@@ -114,15 +114,31 @@ do_spl_dispatch_check() {
 
 # How many messages in seat <id>'s inbox someone must act on (SPL-5097). A
 # dispatch-rotate-* message and one the seat sent itself are rotation churn a
-# standby seat never archives; a file jq cannot judge counts as unread. The
+# standby seat never archives; a file that is no message counts as unread. The
 # from == to match is exact: c-003@sat writing to c-003 is a real message.
+# One process reads the whole inbox (SPL-9883): one jq per file was 12.3k
+# processes a tick on a 12k inbox, every 3 and 5 min. When it fails, every
+# file counts. Nothing is cached: each call reads the inbox as it is.
 spl_dispatch_unread() {
-  local id="$1" f n=0
-  while IFS= read -r -d '' f; do
-    jq -e '((.task_id // "") | startswith("dispatch-rotate-")) or (.from != null and .from == .to)' \
-      "$f" >/dev/null 2>&1 || n=$((n + 1))
-  done < <(find "${SPOOL_ROOT:-/var/spool-hub}/$id/inbox" -maxdepth 1 -type f -print0 2>/dev/null)
-  echo "$n"
+  local dir="${SPOOL_ROOT:-/var/spool-hub}/$1/inbox"
+  python3 - "$dir" <<'PY' || find "$dir" -maxdepth 1 -type f -printf . 2>/dev/null | wc -c
+import json, os, sys
+
+def churn(path):
+    try:
+        with open(path, encoding="utf-8-sig", errors="replace") as f:
+            m = json.load(f)
+        task, frm = m.get("task_id") or "", m.get("from")
+        return task.startswith("dispatch-rotate-") or (frm is not None and frm == m.get("to"))
+    except (OSError, ValueError, AttributeError, RecursionError):
+        return False
+
+try:
+    files = [e.path for e in os.scandir(sys.argv[1]) if e.is_file(follow_symlinks=False)]
+except OSError:
+    files = []
+print(sum(not churn(p) for p in files))
+PY
 }
 
 # The permission mode row of seat <id> (process <pid>, <vendor>): a claude

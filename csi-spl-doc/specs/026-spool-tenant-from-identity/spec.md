@@ -82,7 +82,9 @@ check* during the transition (§5).
   (`SPOOL_HUB_AUTH_BOOTSTRAP_OWNER`) the first sign-up on the main page owns
   the main workspace, and on an install whose main workspace has a member a
   person with no invite is not admitted and `t` stays empty. Never the demo
-  workspace. Two
+  workspace. The main workspace is `SPOOL_HUB_WUI_APEX_TENANT`, else
+  `SPOOL_HUB_AUTH_MAIN_TENANT` (the standalone compose stack sets it to
+  `SPOOL_TENANT`). Two
   sign-ins are already somewhere and stay there: one on a workspace's own
   address (a password reset there), and one on its way to a page of the main
   site (`redirect` is not `/` or `/lobby`, e.g. a topic link) by a member of

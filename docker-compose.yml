@@ -219,6 +219,10 @@ services:
       # becomes its owner; anywhere else nobody does (hub-init invites
       # SPOOL_OWNER_EMAIL instead). true / false force it.
       SPOOL_HUB_AUTH_BOOTSTRAP_OWNER: ${SPOOL_BOOTSTRAP_OWNER:-auto}
+      # the main page's workspace for sign-in (SPL-9799): a sign-in there that
+      # names none, by someone in no workspace, is offered this one, so the
+      # rule above can make the first person its owner
+      SPOOL_HUB_AUTH_MAIN_TENANT: ${SPOOL_TENANT:-main}
       SPOOL_PUBLIC_URL: ${SPOOL_PUBLIC_URL:-http://localhost:${SPOOL_HTTP_PORT:-8080}}
       SPOOL_BIND: ${SPOOL_BIND:-127.0.0.1}
       SPOOL_HUB_MAIL_TRANSPORT: ${SPOOL_MAIL_TRANSPORT:-log}

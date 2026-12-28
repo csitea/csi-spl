@@ -54,6 +54,20 @@ function normalizeRow(r) {
   }
 }
 
+/** The five parts of the opening time, in the order they happen (hub PerfPartsMs); `all` is the whole. */
+export const PERF_LOAD_PARTS = ['all', 'net', 'files', 'start', 'wait', 'show']
+
+/** One (device, visit) group of the opening time in parts; null when it is not one. */
+function normalizeParts(r) {
+  if (!r || typeof r !== 'object' || !r.p75 || typeof r.p75 !== 'object') return null
+  return {
+    device: r.device === 'phone' ? 'phone' : 'desktop',
+    visit: r.visit === 'first' || r.visit === 'repeat' ? r.visit : '',
+    n: count(r.n),
+    p75: Object.fromEntries(PERF_LOAD_PARTS.map((k) => [k, num(r.p75[k])])),
+  }
+}
+
 const rowsOf = (v) => (Array.isArray(v) ? v.map(normalizeRow).filter(Boolean) : [])
 
 /** The summary body with safe types; junk reads as an empty summary. */
@@ -66,6 +80,7 @@ export function normalizePerfSummary(body) {
     buildB: typeof b.build_b === 'string' ? b.build_b : '',
     rows: rowsOf(b.rows),
     rowsB: rowsOf(b.rows_b),
+    parts: Array.isArray(b.parts) ? b.parts.map(normalizeParts).filter(Boolean) : [],
   }
 }
 
@@ -102,12 +117,19 @@ const MOCK_ROWS = [
   { metric: 'type_next_paint', device: 'desktop', view: 'topic', n: 1204, p50: 18, p75: 26, p95: 48, failed: 0 },
 ]
 
+const MOCK_PARTS = [
+  { device: 'desktop', visit: 'first', n: 64, p75: { all: 1710, net: 120, files: 540, start: 260, wait: 610, show: 240 } },
+  { device: 'desktop', visit: 'repeat', n: 171, p75: { all: 1130, net: 110, files: 60, start: 230, wait: 560, show: 210 } },
+  { device: 'phone', visit: 'first', n: 58, p75: { all: 3980, net: 310, files: 1490, start: 880, wait: 820, show: 640 } },
+  { device: 'phone', visit: 'repeat', n: 154, p75: { all: 2460, net: 290, files: 140, start: 810, wait: 790, show: 600 } },
+]
+
 /** GET /v1/admin/perf/summary in the mock build: the canned rows; build B is 10 % faster. */
 export function mockPerfSummary({ days = 7, build = '', buildB = '' } = {}) {
   const d = daysOf(days)
   const f = d === 30 ? 4 : 1
   const rows = MOCK_ROWS.map((r) => ({ ...r, n: r.n * f }))
-  const body = { days: d, rows }
+  const body = { days: d, rows, parts: MOCK_PARTS.map((r) => ({ ...r, n: r.n * f })) }
   const a = perfBuildOf(build)
   const b = perfBuildOf(buildB)
   if (a) body.build = a

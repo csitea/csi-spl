@@ -519,6 +519,12 @@ try {
     perf7.every((r, i) => i === 0 || perf7[i - 1].p75 >= r.p75) && perf7.every((r) => r.label && !r.label.startsWith('tenant_settings.')), perf7)
   ok('16b n beside every percentile; p95 hidden under n = 50', perf7.every((r) => r.n > 0) &&
     perf7.filter((r) => r.n < 50).every((r) => r.p95 === '—') && perf7.filter((r) => r.n >= 50).every((r) => /^[0-9]+$/.test(r.p95)), perf7)
+  const perfParts = await p.$$eval('[data-test=tenant-perf-parts-row]', (els) => els.map((e) => ({
+    group: `${e.getAttribute('data-device')}/${e.getAttribute('data-visit')}`,
+    parts: [...e.querySelectorAll('[data-part]')].map((c) => `${c.getAttribute('data-part')}:${/^[0-9]+$/.test(c.textContent.trim())}`).join(),
+  })))
+  ok('16e the opening time in parts: phone and desktop apart, first and repeat visit apart', perfParts.map((r) => r.group).join() === 'desktop/first,desktop/repeat,phone/first,phone/repeat' &&
+    perfParts.every((r) => r.parts === 'all:true,net:true,files:true,start:true,wait:true,show:true'), perfParts)
   await p.select('[data-test=tenant-perf-days]', '30')
   await p.waitForFunction((n0) => Number(document.querySelector('[data-test=tenant-perf-n]')?.textContent) === n0 * 4, { timeout: 5000 }, perf7[0].n).catch(() => null)
   const perf30 = await perfRows()
@@ -542,7 +548,7 @@ try {
   await p.goto(server.base + '/tenant-settings/performance', { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
   await p.waitForSelector('[data-test=tenant-perf-row]', { visible: true, timeout: 10000 })
   const phonePerf = await p.evaluate(() => {
-    const rows = [...document.querySelectorAll('[data-test=tenant-perf-row]')]
+    const rows = [...document.querySelectorAll('[data-test=tenant-perf-row], [data-test=tenant-perf-parts-row]')]
     const head = document.querySelector('[data-test=tenant-perf-table] thead')
     return {
       rows: rows.length,
@@ -551,7 +557,7 @@ try {
       headHidden: !!head && getComputedStyle(head).display === 'none',
     }
   })
-  ok('14b phone: Performance shows one card per group, no sideways scroll', phonePerf.rows === 6 && phonePerf.fits && !phonePerf.pageScrollX && phonePerf.headHidden, phonePerf)
+  ok('14b phone: Performance shows one card per group, no sideways scroll', phonePerf.rows === 10 && phonePerf.fits && !phonePerf.pageScrollX && phonePerf.headHidden, phonePerf)
   // 6b. SPL-2244 (owner, phone, 17 members: "I cannot scroll the screen"):
   // Members scrolls by a finger swipe and by the wheel that start on a member
   // row, down to the last member, above the composer dock. The mock seeds 4

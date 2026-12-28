@@ -3,7 +3,8 @@
      GET /v1/admin/perf/summary, per (metric, device, view) n, p50, p75, p95,
      slowest first by p75. The window is 7 or 30 days; a second build turns
      the table into a build A / B compare. n stands beside every percentile
-     and p95 shows from n = 50 (section 8). tenant.settings. -->
+     and p95 shows from n = 50 (section 8). Under it, the opening time in parts
+     per device and visit, p75 (section 13). tenant.settings. -->
 <template>
   <SettingsSection id="tenant-performance" :title="t('tenant_settings.performance_title')" data-test="tenant-settings-performance">
     <p v-if="denied" class="muted" role="alert" data-test="tenant-section-forbidden">{{ t('tenant_settings.forbidden') }}</p>
@@ -66,6 +67,30 @@
           </tbody>
         </table>
       </div>
+      <template v-if="!loading && !loadError && summary && summary.parts.length">
+        <h3 class="pf-sub">{{ t('tenant_settings.performance_parts_title') }}</h3>
+        <p class="muted pf-hint">{{ t('tenant_settings.performance_parts_hint') }}</p>
+        <div class="pf-table-wrap">
+          <table class="pf-table" data-test="tenant-perf-parts">
+            <thead>
+              <tr>
+                <th scope="col">{{ t('tenant_settings.performance_col_device') }}</th>
+                <th scope="col">{{ t('tenant_settings.performance_col_visit') }}</th>
+                <th scope="col" class="pf-num">n</th>
+                <th v-for="k in PERF_LOAD_PARTS" :key="k" scope="col" class="pf-num">{{ t('tenant_settings.performance_part_' + k) }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="r in summary.parts" :key="r.device + r.visit" data-test="tenant-perf-parts-row" :data-device="r.device" :data-visit="r.visit">
+                <td class="pf-metric">{{ t('tenant_settings.performance_device_' + r.device) }}</td>
+                <td :data-label="t('tenant_settings.performance_col_visit')">{{ r.visit ? t('tenant_settings.performance_visit_' + r.visit) : '—' }}</td>
+                <td class="pf-num" data-label="n">{{ r.n }}</td>
+                <td v-for="k in PERF_LOAD_PARTS" :key="k" class="pf-num" :data-label="t('tenant_settings.performance_part_' + k)" :data-part="k">{{ ms(r.p75[k]) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
     </template>
   </SettingsSection>
 </template>
@@ -75,10 +100,11 @@ import SettingsSection from '~/components/SettingsSection.vue'
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useTenantSectionGate } from '~/composables/useTenantSectionGate'
 import { tenantSettingsErrorKey } from '~/utils/tenant-settings.mjs'
-import { normalizePerfSummary, perfBuildOf, perfCompareRows, perfMs, perfRowKey, PERF_DAYS_OPTIONS } from '~/utils/perf-summary.mjs'
+import { normalizePerfSummary, perfBuildOf, perfCompareRows, perfMs, perfRowKey, PERF_DAYS_OPTIONS, PERF_LOAD_PARTS } from '~/utils/perf-summary.mjs'
 
 interface PerfRow { metric: string, device: string, view: string, n: number, p50: number | null, p75: number | null, p95: number | null, failed: number }
-interface PerfSummary { off: boolean, days: number, build: string, buildB: string, rows: PerfRow[], rowsB: PerfRow[] }
+interface PerfParts { device: string, visit: string, n: number, p75: Record<string, number | null> }
+interface PerfSummary { off: boolean, days: number, build: string, buildB: string, rows: PerfRow[], rowsB: PerfRow[], parts: PerfParts[] }
 interface PerfLine { key: string, row: PerfRow, a: PerfRow | null, b: PerfRow | null, delta: number | null }
 
 const { t } = useI18n({ useScope: 'global' })
@@ -136,6 +162,7 @@ const { denied } = useTenantSectionGate('performance', () => { void load() })
 
 <style scoped>
 .pf-hint { margin: 0 0 10px; }
+.pf-sub { margin: 20px 0 4px; font-size: 1rem; }
 .pf-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-bottom: 6px; }
 .pf-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .pf-field input, .pf-field select {

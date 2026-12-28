@@ -12,7 +12,7 @@ import {
 const WUI = join(dirname(fileURLToPath(import.meta.url)), '../..')
 const read = (p) => readFileSync(join(WUI, p), 'utf8')
 const SID = '0f1e2d3c-4b5a-4987-8765-43210fedcba9'
-const WIRE = new Set(['session_id', 'metric', 'value_ms', 'ratio', 'device', 'view', 'cache', 'outcome', 'build', 'net', 'clock_err_ms', 'hidden_s'])
+const WIRE = new Set(['session_id', 'metric', 'value_ms', 'ratio', 'device', 'view', 'cache', 'outcome', 'build', 'net', 'clock_err_ms', 'hidden_s', 'visit', 'auto', 'net_ms', 'files_ms', 'start_ms', 'wait_ms', 'show_ms'])
 
 /* a manual clock: timers fire only when the test advances it */
 function clock() {

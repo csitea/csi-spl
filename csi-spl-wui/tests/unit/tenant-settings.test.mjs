@@ -152,6 +152,9 @@ ok('error words', tenantSettingsErrorKey({ token: 'channel_public' }) === 'tenan
   const only = perfCompareRows([], [{ metric: 'inp', device: 'phone', view: '', n: 1, p50: 1, p75: 1, p95: null, failed: 0 }])
   ok('066 L7 compare: a group only B has is kept, no delta', only.length === 1 && only[0].a === null && only[0].delta === null)
 }
+const partsIn = normalizePerfSummary({ rows: [], parts: [{ device: 'phone', visit: 'repeat', n: 3, p75: { all: 9, net: 1, files: 2, start: 3, wait: 'x' } }, { device: 'phone' }, null] }).parts
+ok('SPL-9762: the opening time in parts is read with safe types, junk rows left out', partsIn.length === 1 && partsIn[0].visit === 'repeat' && partsIn[0].p75.start === 3 && partsIn[0].p75.wait === null, JSON.stringify(partsIn))
+ok('SPL-9762 CONTROL: a hub that sends no parts reads as none', normalizePerfSummary({ rows: [] }).parts.length === 0)
 const perfPage = readFileSync(new URL('../../src/pages/tenant-settings/performance.vue', import.meta.url), 'utf8')
 ok('066 L7: the Performance page reads the summary and shows n beside the percentiles', perfPage.includes('api.getPerfSummary(') &&
   perfPage.includes('data-test="tenant-perf-n"') && perfPage.includes('data-test="tenant-perf-p95"') && perfPage.includes('data-test="tenant-perf-days"') &&

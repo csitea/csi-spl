@@ -34,16 +34,19 @@
 import { MOBILE_STACK_QUERY } from './mobile-stack.mjs'
 import { afterPaint, perfAttach, perfMark, perfMarkReset } from './perf-mark.mjs'
 import { perfWhenIdle } from './perf-idle.mjs'
+import { perfLoadFields } from './perf-load-parts.mjs'
 
 export { perfMark }
 
-/** The hub's sets (store/perf_samples.go, rdb 0106 CHECKs). */
+/** The hub's sets (store/perf_samples.go, rdb 0106 and 0435 CHECKs). */
 export const PERF_METRICS = Object.freeze(['load_rail', 'load_messages', 'send_ack', 'deliver_visible', 'switch_view', 'type_next_paint', 'inp', 'scroll_jank', 'reconnect_live'])
 export const PERF_VIEWS = Object.freeze(['topic', 'channel', 'dm', 'flow', 'search'])
 const PERF_CACHES = Object.freeze(['cold', 'warm'])
 const PERF_OUTCOMES = Object.freeze(['ok', 'fail', 'timeout'])
 const PERF_NETS = Object.freeze(['slow-2g', '2g', '3g', '4g'])
 const PERF_HIDDEN_S = Object.freeze(['30-300', '300-3600', '3600+'])
+const PERF_VISITS = Object.freeze(['first', 'repeat'])
+const PERF_PARTS = Object.freeze(['net', 'files', 'start', 'wait', 'show'])
 
 /** Limits (spec 4 transport and sampling, 4.0 rules). */
 export const PERF_BUFFER_MAX = 500
@@ -106,6 +109,11 @@ function perfNet(nav = globalThis.navigator) {
   }
 }
 
+/** A browser under automation (our tests, an agent): marked, so the summary leaves it out. */
+function perfAuto(nav = globalThis.navigator) {
+  return Boolean(nav && nav.webdriver === true)
+}
+
 const ms = (v) => {
   const n = Math.round(Number(v))
   return Number.isFinite(n) && n >= 0 && n <= PERF_VALUE_MAX_MS ? n : -1
@@ -122,11 +130,20 @@ export function perfSample(metric, valueMs, fields, ctx) {
   if (!PERF_METRICS.includes(metric) || value < 0) return null
   const outcome = f.outcome === undefined ? 'ok' : f.outcome
   if (!PERF_OUTCOMES.includes(outcome)) return null
-  if (!optIn(f.view, PERF_VIEWS) || !optIn(f.cache, PERF_CACHES) || !optIn(f.hiddenS, PERF_HIDDEN_S)) return null
+  if (!optIn(f.view, PERF_VIEWS) || !optIn(f.cache, PERF_CACHES) || !optIn(f.hiddenS, PERF_HIDDEN_S) || !optIn(f.visit, PERF_VISITS)) return null
   const s = { session_id: ctx.sessionId, metric, value_ms: value, device: ctx.device === 'phone' ? 'phone' : 'desktop', outcome, build: ctx.build }
   if (f.view) s.view = f.view
   if (f.cache) s.cache = f.cache
   if (f.hiddenS) s.hidden_s = f.hiddenS
+  if (f.visit) s.visit = f.visit
+  if (ctx.auto) s.auto = true
+  if (f.parts) {
+    for (const k of PERF_PARTS) {
+      const part = ms(f.parts[k])
+      if (part < 0) return null
+      s[`${k}_ms`] = part
+    }
+  }
   if (ctx.net) s.net = ctx.net
   if (f.ratio !== undefined && f.ratio !== null) {
     const r = Number(f.ratio)
@@ -184,6 +201,7 @@ function perfOptions(opts) {
     sessionId: UUID_RE.test(String(opts.sessionId || '')) ? String(opts.sessionId) : perfSessionId(),
     device: opts.device || perfDevice,
     net: opts.net || perfNet,
+    auto: opts.auto || perfAuto,
     build: BUILD_RE.test(build) ? build : '',
     ready: opts.ready || (() => true),
     now: opts.now || (() => Date.now()),
@@ -264,7 +282,7 @@ function perfMarkOne(c, metric, valueMs, fields) {
     const t = o.now()
     if (t - st.winStart >= HOUR_MS) { st.winStart = t; st.winCount = 0 }
     if (st.winCount >= PERF_HOUR_CAP) { stats.capped++; return false }
-    const s = perfSample(metric, valueMs, fields, { sessionId: o.sessionId, device: o.device(), net: o.net(), build: o.build })
+    const s = perfSample(metric, valueMs, fields, { sessionId: o.sessionId, device: o.device(), net: o.net(), auto: o.auto(), build: o.build })
     if (!s) { stats.invalid++; return false }
     st.winCount++
     buf.push(s)
@@ -335,7 +353,7 @@ function perfStop(c) {
  * @param {{
  *   send: (body: string, signal?: AbortSignal) => Promise<any>,
  *   beacon?: (body: string) => boolean,
- *   sessionId?: string, device?: () => string, net?: () => string, build?: string,
+ *   sessionId?: string, device?: () => string, net?: () => string, auto?: () => boolean, build?: string,
  *   ready?: () => boolean,
  *   now?: () => number, wallNow?: () => number,
  *   setTimer?: (fn: () => void, ms: number) => any, clearTimer?: (h: any) => void,
@@ -384,6 +402,15 @@ function startUiUsageIdle(url, opts) {
 }
 let usageStarted = false
 
+/** The collector's mark, with a page load's visit and parts read first; a load in a hidden tab is no sample. */
+function perfLoadMark(mark) {
+  return (metric, valueMs, fields) => {
+    if (metric !== 'load_messages' && metric !== 'load_rail') return mark(metric, valueMs, fields)
+    const more = perfLoadFields(metric, valueMs, fields)
+    return more ? mark(metric, valueMs, more) : false
+  }
+}
+
 /**
  * Start the tab's collector and wire its page events. One per tab; a second
  * call answers the first. Never throws: null when it does not start.
@@ -410,7 +437,7 @@ export function startPerfRum(opts) {
     const doc = win.document
     if (doc) doc.addEventListener('visibilitychange', () => { if (doc.visibilityState === 'hidden') c.final() })
     active = c
-    perfAttach({ mark: c.mark, deliver: c.deliver, feed: perfFeedPair })
+    perfAttach({ mark: perfLoadMark(c.mark), deliver: c.deliver, feed: perfFeedPair })
     unobserve = perfObserve(win, c.mark)
     return c
   } catch {

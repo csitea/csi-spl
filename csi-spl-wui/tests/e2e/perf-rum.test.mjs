@@ -47,7 +47,8 @@ const TYPED = 'perf-typed-secret-7'
 const OTHER = 'perf-other-secret-9'
 const SAMPLES_PATH = '/v1/perf/samples'
 const COUNTS_PATH = '/v1/perf/ui-counts'
-const FIELDS = new Set(['session_id', 'metric', 'value_ms', 'device', 'outcome', 'build', 'view', 'cache', 'hidden_s', 'net', 'ratio', 'clock_err_ms'])
+const FIELDS = new Set(['session_id', 'metric', 'value_ms', 'device', 'outcome', 'build', 'view', 'cache', 'hidden_s', 'net', 'ratio', 'clock_err_ms',
+  'visit', 'auto', 'net_ms', 'files_ms', 'start_ms', 'wait_ms', 'show_ms'])
 
 const results = []
 const ok = (name, pass, ev) => {
@@ -258,6 +259,12 @@ async function run(browser, base, phone) {
   const dv = by('deliver_visible')
   ok(`${tag}: the live message reached the feed`, delivered)
   ok(`${tag}: deliver_visible carries its clock error bound`, dv.length > 0 && dv.every((s) => Number.isInteger(s.clock_err_ms) && s.clock_err_ms <= 250), dv)
+  /* SPL-9762: the opening time in parts, from this Chrome's own timings; and
+     this browser is under automation, so every sample says so */
+  const partsOf = (s) => ['net_ms', 'files_ms', 'start_ms', 'wait_ms', 'show_ms'].map((k) => s[k])
+  ok(`${tag}: load_messages carries its five parts, which add up to it within 3 ms, and its visit`, by('load_messages').length === 1 && by('load_messages').every((s) =>
+    partsOf(s).every((v) => Number.isInteger(v) && v >= 0) && Math.abs(partsOf(s).reduce((a, b) => a + b, 0) - s.value_ms) <= 3 && s.files_ms > 0 && ['first', 'repeat'].includes(s.visit)), by('load_messages'))
+  ok(`${tag}: every sample of this automated browser is marked`, samples.length > 0 && samples.every((s) => s.auto === true))
   const extra = samples.filter((s) => Object.keys(s).some((k) => !FIELDS.has(k)))
   ok(`${tag}: every sample has only the allowed fields; bodies are {samples, dropped}`, shapeOk && extra.length === 0, extra.slice(0, 2))
   ok(`${tag}: every other beacon is the usage counter's: ${COUNTS_PATH}, body {counts} only`, strangers.length === 0, strangers.slice(0, 2))

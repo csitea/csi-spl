@@ -38,12 +38,19 @@
 //              where the list fits: they are back; a resize that leaves the
 //              list scrolling (the browser bar, the keyboard) keeps them away
 //              and a window widened past 820 px and back shows them again
+//   messages   (SPL-9899, owner t1 88cf7e74 msg cd4230ba) the title of Messages
+//              is on the box of the Channels tabs: same place, height, colours,
+//              Back and line in all 7 themes; a channel's title in weight, and in
+//              size on a phone (on a computer the tabs' size); long words in every language, rtl, a narrow sidebar,
+//              forced colours; its help opens by pointer, keyboard and tap,
+//              whole, and a tap elsewhere or a swipe over the list closes it;
+//              the bars go and come back over its list as over Channels
 //
 // The /tag/[slug] page is row T5b; until it lands this test adds a blank
 // route for /tag/:slug in the page's own router, so the shell (and this
 // sidebar) stays up on /tag/<a>,<b>. Once T5b's page is there, it is used.
 //
-//   BASE_URL=<generated mock bundle> [ONLY=list,box,keys,tips,scroll,turn] [SHOT_DIR=<dir>] node tests/e2e/topic-tags-sidebar.test.mjs
+//   BASE_URL=<generated mock bundle> [ONLY=list,box,keys,tips,scroll,turn,messages] [SHOT_DIR=<dir>] node tests/e2e/topic-tags-sidebar.test.mjs
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { startServer } from './lib/server.mjs'
@@ -437,7 +444,7 @@ async function tipsOnHover(browser, width) {
 }
 
 /** what is painted at the top of a phone's level 1 */
-const bars = (p, list) => p.evaluate((list, HEAD) => {
+const bars = (p, list, head = HEAD) => p.evaluate((list, HEAD) => {
   const painted = (e) => {
     if (!e) return false
     const r = e.getBoundingClientRect()
@@ -455,7 +462,7 @@ const bars = (p, list) => p.evaluate((list, HEAD) => {
     head: painted(q(HEAD)), headTop: top(q(HEAD)), listTop: Math.round(r.top), listH: Math.round(r.height), y: Math.round(sc.scrollTop),
     inert: Boolean(q(HEAD).closest('[inert]')), at: { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) },
   }
-}, list, HEAD)
+}, list, head)
 const wheel = async (p, at, dy) => {
   await p.mouse.move(at.x, at.y)
   for (let i = 0; i < 3; i++) { await p.mouse.wheel({ deltaY: dy / 3 }); await sleep(60) }
@@ -471,10 +478,10 @@ async function swipe(p, at, dy) {
 const away = (s) => !s.logo && !s.strip && s.head && s.headTop === 4 && !s.inert
 const back = (s, s0) => s.logo && s.strip && s.head && s.logoTop === s0.logoTop && s.stripTop === s0.stripTop && s.headTop === s0.headTop
 
-/* the mock has few channels: rows' worth of room under them, so the
-   Channels list is px longer than its box */
-const roomUnder = (p, px) => p.evaluate((px) => {
-  const list = document.querySelector('#channels-subpanel-channels')
+/* the mock has few channels and few people: rows' worth of room under them,
+   so the list is px longer than its box */
+const roomUnder = (p, px, sel = '#channels-subpanel-channels') => p.evaluate((px, sel) => {
+  const list = document.querySelector(sel)
   const d = list.querySelector('[data-e2e-room]') || list.appendChild(document.createElement('div'))
   d.dataset.e2eRoom = ''
   /* the reduced-motion rule leaves every element a 1e-05s transition: the height would count a frame late */
@@ -483,7 +490,7 @@ const roomUnder = (p, px) => p.evaluate((px) => {
   list.scrollTop = 0
   const rows = [...list.children].reduce((h, e) => h + e.getBoundingClientRect().height, 0)
   d.style.height = `${Math.max(0, list.clientHeight - rows + px)}px`
-}, px)
+}, px, sel)
 
 async function scrollHides(browser, width, motion) {
   const p = await open(browser, width, 740, MANY)
@@ -582,6 +589,192 @@ async function turned(browser) {
   await p.close()
 }
 
+const DM_HEAD = '#sidebar-panel-dm .sidebar-head'
+const DM_LIST = '#sidebar-panel-dm .sidebar-scroll'
+const DM_TITLE = '[data-testid=sidebar-help-dm]'
+const section = async (p, id) => {
+  await p.click(`[data-testid=sidebar-tab-${id}]`)
+  await p.waitForSelector(id === 'dm' ? DM_HEAD : HEAD, { visible: true, timeout: STEP })
+  await frames(p)
+}
+
+/** the head's box, the list under it, its title's words and their contrast */
+const titleFacts = (p, sel) => p.evaluate((sel, DM_TITLE) => {
+  const ctx = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true })
+  const lum = (c) => {
+    ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1)
+    const [r, g, b] = [...ctx.getImageData(0, 0, 1, 1).data].map((v) => { const s = v / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4 })
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+  const box = (r) => ({ l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height })
+  const head = document.querySelector(sel)
+  const c = getComputedStyle(head)
+  const list = [...head.parentElement.querySelectorAll('.sidebar-scroll')].find((e) => e.getClientRects().length)
+  const h = head.querySelector(DM_TITLE)
+  const back = head.querySelector('.mobile-back')
+  const words = h && document.createRange()
+  if (words) words.selectNode([...h.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim()))
+  const t = h && getComputedStyle(h)
+  const [x, y] = [lum(t ? t.color : c.color), lum(c.backgroundColor)].sort((m, n) => n - m)
+  return {
+    vw: innerWidth, head: box(head.getBoundingClientRect()), listTop: list.getBoundingClientRect().top, back: back && box(back.getBoundingClientRect()),
+    fill: c.backgroundColor, color: c.color, contrast: Math.round((x + 0.05) / (y + 0.05) * 100) / 100,
+    title: t && { ...box(h.getBoundingClientRect()), color: t.color, size: t.fontSize, weight: t.fontWeight, caps: t.textTransform, spacing: t.letterSpacing },
+    words: words && box(words.getBoundingClientRect()),
+    noScroll: document.documentElement.scrollWidth <= innerWidth && head.scrollWidth <= head.clientWidth,
+  }
+}, sel, DM_TITLE)
+/* the font's own box is up to 1 px taller than the tight line it stands in */
+const inside = (f) => f.words.l >= f.title.l && f.words.r <= f.title.r && f.words.t >= f.head.t - 1.5 && f.words.b <= f.head.b + 1.5
+
+async function messagesBox(browser, width) {
+  const phone = width < 821
+  const p = await open(browser, width, phone ? 844 : 900, TAGS)
+  await p.addStyleTag({ content: '*, *::before { transition: none !important; animation: none !important; }' })
+  const theme = async (t) => { await p.evaluate((t) => document.documentElement.setAttribute('data-theme', t), t); await frames(p) }
+  await push(p, '/channel/general')
+  const NAME = '[data-test=feed-header] h2'
+  await p.waitForSelector(NAME, { visible: true, timeout: STEP })
+  const name = await p.$eval(NAME, (e) => { const c = getComputedStyle(e); return [c.fontSize, c.fontWeight] })
+  await push(p, '/')
+  await p.waitForSelector(HEAD, { visible: true, timeout: STEP })
+  /* a phone keeps only the open section in the page: read the tabs while they are there */
+  const tab = await p.$eval('[data-testid=channels-subtab-channels]', (e) => getComputedStyle(e).fontSize)
+  for (const t of THEMES) {
+    await theme(t)
+    await section(p, 'channels')
+    const want = { look: await look(p, HEAD), f: await titleFacts(p, HEAD) }
+    await section(p, 'dm')
+    const mine = { look: await look(p, DM_HEAD), f: await titleFacts(p, DM_HEAD) }
+    const f = mine.f
+    check(`${width} ${t}: the box of Messages is the box of Channels: colours, Back, line`, JSON.stringify(mine.look) === JSON.stringify(want.look) && Boolean(mine.look.back) === phone && f.fill === want.f.fill && f.title.color === want.f.color, { mine, want })
+    check(`${width} ${t}: from one section to the other nothing moves`, ['l', 'r', 't', 'b'].every((k) => near(f.head[k], want.f.head[k], 0.1)) && near(f.listTop, want.f.listTop, 0.1), { mine: [f.head, f.listTop], want: [want.f.head, want.f.listTop] })
+    /* light: the title's own 3.16 (spec 150 3.3) */
+    check(`${width} ${t}: the title reads (>= ${t === 'light' ? 3 : 4.5}:1)`, f.contrast >= (t === 'light' ? 3 : 4.5), f.contrast)
+    if (['light', 'dark'].includes(t)) await shot(p, `messages-${width}-${t}`)
+  }
+  const f = await titleFacts(p, DM_HEAD)
+  check(`${width}: the size of ${phone ? "a channel's title" : 'the tabs'}, a channel's title in weight, no capitals`, f.title.size === (phone ? name[0] : tab) && f.title.weight === name[1] && f.title.caps === 'none' && f.title.spacing === 'normal', { f: f.title, name, tab })
+  if (phone) check(`${width}: 1 mm from each edge, Back and the title 44 px`, near(f.head.l, MM, 0.6) && near(f.vw - f.head.r, MM, 0.6) && f.back?.w >= 43.5 && f.back?.h >= 43.5 && f.title.h >= 43.5 && f.noScroll, f)
+  const say = (w) => p.$eval(DM_TITLE, (h, w) => { [...h.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim()).textContent = w }, w)
+  const words = phone ? ['Съобщения', 'Berichten', 'Повідомлення', 'Meddelanden', 'Nachrichtenübersicht'] : ['Лични съобщения', 'Yksityisviestit', 'Wiadomości bezpośrednie', 'Особисті повідомлення', 'Direktmeddelanden']
+  /* 180 px, the narrowest a sidebar is dragged to: a word wider than the box (pl, uk) breaks, and the box takes a third line */
+  const widths = phone ? [0] : [0, 200, 180]
+  for (const w of widths) {
+    if (w) await p.evaluate((w) => document.querySelector('.spool-shell').style.setProperty('--sidebar-w', `${w}px`), w)
+    for (const word of words) {
+      await say(word)
+      await frames(p)
+      const g = await titleFacts(p, DM_HEAD)
+      check(`${width}${w ? `, the sidebar ${w} px wide` : ''}: "${word}" whole in the box, ${w === 180 ? 'at most a line' : 'no'} taller`, inside(g) && g.head.h - f.head.h <= (w === 180 ? 18.5 : 0.1) && g.noScroll, g)
+    }
+    if (w) await shot(p, `messages-${width}-narrow`)
+  }
+  if (phone) {
+    await p.evaluate(() => { document.documentElement.dir = 'rtl' })
+    await say('הודעות')
+    await frames(p)
+    const g = await titleFacts(p, DM_HEAD)
+    check(`${width} rtl: Back at the right end, then the title`, near(g.back.r, g.head.r) && g.words.r <= g.back.l && g.back.l - g.words.r < 20 && g.noScroll, g)
+    await shot(p, `messages-${width}-rtl`)
+  }
+  await p.close()
+}
+
+/** the help of Messages: on screen, painted whole over the list */
+const helpFacts = (p) => p.evaluate((DM_TITLE, DM_HEAD) => {
+  const h = document.querySelector(DM_TITLE)
+  const t = document.getElementById('sidebar-help-dm-tip')
+  const [c, o] = [getComputedStyle(t), getComputedStyle(h)]
+  const r = t.getBoundingClientRect()
+  const at = (x, y) => { t.style.pointerEvents = 'auto'; const e = document.elementFromPoint(x, y); t.style.pointerEvents = ''; return e === t }
+  const open = c.visibility === 'visible' && c.opacity === '1'
+  return { open, whole: open && r.left >= 0 && r.right <= innerWidth && at(r.left + 4, r.top + 4) && at(r.right - 4, r.bottom - 4), size: c.fontSize, caps: c.textTransform, color: c.color, bg: c.backgroundColor, under: r.top >= document.querySelector(DM_HEAD).getBoundingClientRect().bottom, focus: document.activeElement === h, ring: [o.outlineStyle, o.outlineColor, o.outlineOffset], text: getComputedStyle(document.querySelector(DM_HEAD)).color }
+}, DM_TITLE, DM_HEAD)
+
+async function messagesHelp(browser, width) {
+  const p = await open(browser, width, 844, TAGS)
+  await section(p, 'dm')
+  const opens = async (how) => {
+    const s = await until(() => helpFacts(p), (s) => s.whole, 3000)
+    check(`${width}: the help opens by ${how}, whole and readable`, s.whole && s.under && s.color !== s.bg && s.caps === 'none', s)
+  }
+  const closes = async (how) => {
+    const s = await until(() => helpFacts(p), (s) => !s.open, 3000)
+    check(`${width}: ${how} closes the help`, !s.open, s)
+  }
+  check(`${width}: the help is closed at first`, !(await helpFacts(p)).open)
+  if (width < 821) {
+    const at = (await bars(p, DM_LIST, DM_HEAD)).at
+    await p.tap(DM_TITLE)
+    await opens('a tap')
+    await shot(p, `messages-${width}-help`)
+    /* the room under the last row: a tap there opens no conversation */
+    await roomUnder(p, 0, DM_LIST)
+    const low = await p.$eval(DM_LIST, (e) => e.getBoundingClientRect().bottom - 20)
+    await p.touchscreen.tap(at.x, low)
+    await closes('a tap elsewhere')
+    await p.tap(DM_TITLE)
+    await opens('a second tap')
+    await swipe(p, at, -60)
+    await closes('a swipe over a list too short to scroll')
+    await roomUnder(p, 1500, DM_LIST)
+    await p.tap(DM_TITLE)
+    await opens('a third tap')
+    await swipe(p, at, -300)
+    await closes('a scroll of the list')
+  } else {
+    await p.hover(DM_TITLE)
+    await opens('the pointer')
+    await p.mouse.move(width - 40, 500)
+    await closes('the pointer gone')
+  }
+  await p.keyboard.press('Shift')
+  await p.focus(DM_TITLE)
+  await opens('the keyboard')
+  await sleep(200)
+  const s = await helpFacts(p)
+  check(`${width}: the keyboard ring is drawn on the box in its text colour`, s.focus && s.ring[0] === 'solid' && s.ring[1] === s.text && s.ring[2] === '-3px', s)
+  const cdp = await p.createCDPSession()
+  await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] })
+  await frames(p)
+  const c = await titleFacts(p, DM_HEAD)
+  check(`${width} forced colours: the title reads`, c.contrast >= 4.5, [c.contrast, c.title.color, c.fill])
+  await p.close()
+}
+
+async function messagesScroll(browser, width, motion) {
+  const p = await open(browser, width, 740, TAGS)
+  await p.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: motion }])
+  await section(p, 'dm')
+  await roomUnder(p, 1500, DM_LIST)
+  await sleep(700)
+  const read = () => bars(p, DM_LIST, DM_HEAD)
+  const s0 = await read()
+  for (const [how, move] of [['wheel', (dy) => wheel(p, s0.at, -dy)], ['swipe', (dy) => swipe(p, s0.at, dy)]]) {
+    await move(-300)
+    const down = await until(read, away, 4000)
+    check(`${width} messages, ${how} down: the logo bar and the strip go, the box stays 4 px from the top, live, the list takes the room`, s0.level === '1' && away(down) && down.listTop === 4 + 44 + 4 && down.listH > s0.listH + 80, { s0, down })
+    if (how === 'wheel') await shot(p, `messages-${width}-scrolled`)
+    await sleep(600)
+    await move(120)
+    const up = await until(read, (s) => back(s, s0), 4000)
+    check(`${width} messages, ${how} up: both bars are back at the same place`, back(up, s0) && up.y > 0, { s0, up })
+    await sleep(600)
+    await p.$eval(DM_LIST, (e) => { e.scrollTop = 0 })
+    await sleep(700)
+  }
+  for (const px of [0, 60]) {
+    await roomUnder(p, px, DM_LIST)
+    await sleep(700)
+    await wheel(p, s0.at, 300)
+    await sleep(700)
+    const s = await read()
+    check(`${width} messages: a list ${px} px longer than its box hides nothing`, back(s, s0) && near(s.y, px, 2), { s0, s })
+  }
+  await p.close()
+}
+
 const runs = (group) => !process.env.ONLY || process.env.ONLY.split(',').includes(group)
 const server = await startServer()
 const browser = await launch()
@@ -613,6 +806,12 @@ try {
   }
   if (runs('scroll')) for (const [width, motion] of [[390, 'no-preference'], [360, 'reduce']]) await scrollHides(browser, width, motion)
   if (runs('turn')) await turned(browser)
+  if (runs('messages')) {
+    console.log('-- SPL-9899: the title of Messages')
+    for (const width of [390, 360, 1440]) await messagesBox(browser, width)
+    for (const width of [390, 1440]) await messagesHelp(browser, width)
+    for (const [width, motion] of [[390, 'no-preference'], [360, 'reduce']]) await messagesScroll(browser, width, motion)
+  }
 } finally {
   await browser.close()
   await server.stop()

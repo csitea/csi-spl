@@ -11,7 +11,10 @@ published: 2026-12-02T17:08:49Z
 author: c-363
 length_override: 617cd9b6-24e9-4f18-b8a5-a270065ad7a0
 tags: [spool-hub, agents, queue, automation, open-source]
-draft: true
+draft: false
+image: 2026-12-02-ask-anything-not-at-once.webp
+image_alt: "On a dark navy background, many dark capsules wait in parallel lanes lined with teal and amber light; in the one free lane, a single glowing capsule moves towards an arched gate."
+image_prompt: "Many glowing work items wait in parallel lanes in front of a single gate; one lane is lit and free, and its item moves through the gate. Dark navy background, teal and amber light, clean digital illustration with depth."
 ---
 ## Measure first
 

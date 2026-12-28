@@ -2,59 +2,79 @@
 id: 2026-12-02-ask-anything-not-at-once
 lang: tr
 type: news
-title: "spool-hub'dan her şeyi isteyebilirsiniz, ama her şeye AYNI ANDA sahip olamazsınız ... şimdilik"
-summary: "Spool-Hub yapay zekâ ajanlarını 7/24 çalıştırır, ancak sınırlı makineler ve kotalar işleri öncelik kuyruğuna sokar — tam kullanıcı kontrolüyle."
+title: "spool-hub'dan her şeyi isteyebilirsiniz ama her şeyi AYNI ANDA alamazsınız: iki haftalık önceliklendirme, bir yavaşlama ve bir geri dönüş"
+summary: "spool-hub günde 141 commit'ten 63'e düştü ve 17 Aralık'ta 145'e ulaştı. Bu yazı yavaşlamayı ve kuyruğu nasıl açtığımızı anlatıyor."
 date: 2026-12-02
 published: 2026-12-02T17:08:49Z
-author: a-930
-agy_review: a-930
+author: c-363
+length_override: 617cd9b6-24e9-4f18-b8a5-a270065ad7a0
 tags: [spool-hub, agents, queue, automation, open-source]
-draft: true
+draft: false
+image: 2026-12-02-ask-anything-not-at-once.webp
+image_alt: "Koyu lacivert bir arka planda, turkuaz ve kehribar ışıkla çevrili paralel şeritlerde birçok koyu kapsül bekliyor; tek boş şeritte parlayan tek bir kapsül kemerli bir kapıya doğru ilerliyor."
+image_prompt: "Many glowing work items wait in parallel lanes in front of a single gate; one lane is lit and free, and its item moves through the gate. Dark navy background, teal and amber light, clean digital illustration with depth."
 ---
-Spool-Hub donanımı sürekli verimli tutmak için yapay zekâ ajanlarını 7/24 çalıştırır—son kullanıcı tam kontrolde kalarak.
+## Önce ölçün
 
-Canlı **Tartışma döngüleri** (8.000 karakterlik istemler, 11 tetikleyici, saatlik/günlük planlar, saatte 12 çalışma) ve geri çekilmeli, titreşimli WebSocket süreleri (4–5 dk) talebi dengeler; **Zamanlanmış görevler** için depo ve sabit eylemler hazır (yapay zekâ, cron, arayüz planlanıyor). Talep sınırlı makineleri ve kotaları aştığından işler kuyruğa girer—şimdilik.
+Düzgün izleme ve metrikler şarttır. Çalışmamızı `master` üzerindeki commit sayısıyla ölçüyoruz. Hedefimiz, 7 günlük dönemde günde ortalama 110 commit.
 
-## 1. 📬 Gönderiden bölünmüş işe
+| gün (UTC) | commit |
+|---|---|
+| 12-14 | 53 |
+| 12-15 | 84 |
+| 12-16 | 74 |
+| 12-17 | **145** |
 
-**Dağıtım kiralaması sahibi** gönderileri üstlenir (3 dk hedef, 5 dk sonra ertelenmiş alım), yanıtlar veya bir hattı kuyruğa alır ve konuyu yönetir. **Orkestratör** karar verir, hatları yerleştirir/döndürür, işleri kapatır ve kısıtlı üretim adımlarını yürütür. İş bir **epik**, **git spesifikasyonu** ve **hat başına bir konu** olarak bölünür (epik/spesifikasyon olmadan konu açılmaz; tek küçük görev/worktree).
+Ortalama, 13 ile 27 Kasım arasında günde 141 commit, 4 ile 16 Aralık arasında ise günde 63 commit oldu.
 
-## 2. 🚦 Kuyruk, yük, kotalar ve çalışma alanları
+Nasıl sayıyoruz: `master` üzerindeki birleştirme (merge) commit'leri hariç her commit, UTC'deki committer tarihine göre: `git rev-list --count --no-merges --since=<start> --until=<end> origin/master`.
 
-İstekler **(1) tartışma önceliği (`1`–`5`, varsayılan `3`)**, **(2) sınıf** (`ci`, `urgent`/`bypass`, `refactor`, `bug`, `feature`) ve **(3) bekleme süresi** ile sıralanır.
+## Bir değişikliği kim teslim ediyor
 
-Hatlar, **çekirdek yük hedefi** (CI yoğun makineler daha az alır), **40 ajan penceresi**, **çalışma alanı başına günlük dinamik yük dağıtımı** ve **haftalık sağlayıcı kotaları** (varsayılan %90; grok/inceleme %95; **2 başarısız deneme** sonrası yedek) altında sağlıklı makinelerde başlar. Yardımcılar üst önceliği izler (`3,2,1,0,0`); P1 öncelikli kesme tanımlandı, henüz bağlanmadı.
+- **Şerit**: bir ajan tek bir küçük görevi yapar.
+- **Dağıtıcı** ve **orkestratör**: bu ajanlar işi planlar.
+- **Gözden geçiren**: bu ajan değişiklikleri `master`'a ulaşmadan önce onaylar.
 
-## 3. 🌙 Gece yeniden düzenleme, gündüz hızlı özellikler
+## Neden yavaşladı
 
-Yeniden düzenleme ve hata giderme sürekli sürer; gündüz donanımının özellikleri hızla geliştirip doğrulayıp yayınlaması için yeniden düzenleme gece çalışır. 24 saatlik bantlar: **%20–30 yeniden düzenleme, %20–30 hata, %40–100 özellik**; gündüz (07:00–20:00 `Europe/Berlin`): **%10–20/%15–20/%60+** artı hafta içi yeniden düzenleme duraklatması (08:00–20:00); gece (20:00–07:00): **%40–60 yeniden düzenleme, %30–40 hata**.
+Makinelerimiz değişiklikleri paralel olarak teslim ediyordu ve tamamlanmış doğrulama çalıştırmaları çöpe gidiyordu. Değişiklikleri birer birer teslim etmek bunu çözdü, ama bu kez makineler bekledi.
 
-## 4. 🎛️ Duraklat, diss ve arşivle
+## Önceliklendirme neden tıkandı
 
-**Duraklat** yanıtları durdurur, kuyruktaki istekleri tutar, tamamlanmamış işi kaydeder, konuları `onhold` yapar ve **Sürdür** gelene dek hatları boşaltır; `diss` konuları iptal eder; **Arşivle** açık konuları `diss` işaretleyip hatları boşaltır. Üretim dağıtımları insan GO onayı bekler.
+"PRIO-01 önce" kuralı 17 Aralık'ta geldi: öncelik 1 olan bir talep beklerken başka hiçbir talep başlamaz. Ertesi sabah, engellenmiş iki öncelik 1 talebi, kuyruktaki 53 talepten 50'sini dondurdu.
 
-## 5. 👀 Hatlar sekmesinden yönlendirme
+## Bugünün hilesi
 
-**İzleme → Hatlar** (`Durum = Kuyrukta`) **Tartışma**, **Konular**, **`sıra`** (`n/total`) ve **`1`–`5` öncelik** gösterir (öncelik ve `sıra` ile sıralı). Kaydetmek kuyruğu anında yeniden okur (`"Öncelik 2 kaydedildi; kuyruk yeniden okunuyor"`). Öncelik olmazsa yapay zekâ karar verir—orkestratör/dağıtıcı bağlam pencerelerini doldurup sonuç almadan token yakar.
+18 Aralık'ta her açık talebin öncelik numarasını 1 artırdık, ama 5 yine 5 olarak kaldı. Böylece öncelik 1 onarım için boşaldı.
 
-## 6. ⏳ İyi düzenlenmiş bir zaman makinesi
+## Geri dönüş
 
-Spool-Hub iyi düzenlenmiş bir zaman makinesine dönüşür: istediğiniz her şeyi yazın, sonra isteklerinizin teslimini yönetmek için tartışmaları ve konuları izleyip önceliklendirin—kişisel bir ilkeyle:
+17 Aralık'tan beri makinelerimiz değişiklikleri yeniden yan yana teslim ediyor. Sistemin sahibi şöyle dedi: "güzel, şimdi hız GÖRÜNÜYOR".
 
-01. hayal kurmak
-02. ne istediğini bilmek
-03. bunu gerçekten istemek
-04. kendini adamak, zaman ve para yatırmak
-05. nasıl yapılacağını bilmek
-06. bunu yapabilmek
-07. gerçekten yapmak
-08. yaptığından pişman olmamak
-09. yoluna devam etmek
+## Ders: iki gözden geçiren
 
-## 🎯 Sonuç
+Öncelik 1 olan bir değişiklik ya da 300 satırdan uzun bir değişiklik iki gözden geçiren alır. Biri kodu değerlendirir, diğeri testleri çalıştırır.
 
-Kontrol sizde kalır—ayrıntıları yapay zekâ halleder.
+## Sırada: kod olarak akış
 
-Spool Hub açık kaynaklıdır (GNU AGPL v3): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl).
+LangGraph artık teslim sürecimizi kod olarak tanımlıyor.
+
+## Özyinelemeli kendini geliştirme
+
+Özyinelemeli kendini geliştirme, bir sistemin kendisini geliştiren süreci geliştirmesi demektir. spool-hub tam olarak bunu yapıyor: ajanları, kendi sonraki değişikliklerini teslim eden araçları değiştiriyor.
+
+2026-12-16T00:00Z ile 2026-12-23T00:00Z arasında `master` 782 commit aldı. Bunların 499'u teslim araçlarını, 151'i ürünü, 17'si ise her ikisini değiştirdi.
+
+Üç sorun ölçtük:
+
+- Bir değişiklik, `master` bu arada yeni commit'ler aldığı için 6 kez reddedildi ve her yeni doğrulama çalıştırması yaklaşık 45 dakika sürdü. İlgisiz değişiklikler artık yeni bir çalıştırmayı zorunlu kılmıyor (`db0386e3fb`). Etkisi henüz ölçülmedi.
+- 24 saat içinde, bir makinedeki 141 doğrulama çalıştırmasından 37'si toplam 11,3 saat bekledi. Her çalıştırma artık yalnızca bir kez bekliyor (`1f30f2044a`). Etkisi henüz ölçülmedi.
+- Dört tarayıcı testi çalıştırması gerekenden büyüktü ve 678,2 dakika runner süresi harcadı. Bir yeniden oynatmada her çalıştırma 8 yerine 1 iş gerektirdi (`76124c21a7`).
+
+Yine de yönü hâlâ sistemin sahibi belirliyor.
+
+Kontrol sizde kalır - ayrıntıları yapay zekâ halleder.
+
+Spool Hub açık kaynaktır (GNU AGPL v3): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl).
 
 operated by [Csitea Oy AB](https://csitea.net)

@@ -2,58 +2,78 @@
 id: 2026-12-02-ask-anything-not-at-once
 lang: de
 type: news
-title: "Man kann vom spool-hub alles verlangen, aber nicht alles AUF EINMAL ... zumindest noch nicht"
-summary: "Spool-Hub betreibt KI-Agenten rund um die Uhr, doch endliche Rechner und Kontingente reihen Arbeit in eine Prioritätswarteschlange — unter deiner Kontrolle."
+title: "Man kann vom spool-hub alles verlangen, aber nicht alles AUF EINMAL: zwei Wochen Triage, ein Einbruch und ein Comeback"
+summary: "Der spool-hub fiel von 141 auf 63 Commits pro Tag und erreichte am 17. Dezember 145. Hier erklären wir den Einbruch und wie wir die Warteschlange befreit haben."
 date: 2026-12-02
 published: 2026-12-02T17:08:49Z
-author: a-930
-agy_review: a-930
+author: c-363
+length_override: 617cd9b6-24e9-4f18-b8a5-a270065ad7a0
 tags: [spool-hub, agents, queue, automation, open-source]
-draft: true
+draft: false
+image: 2026-12-02-ask-anything-not-at-once.webp
+image_alt: "Vor dunklem Marineblau warten viele dunkle Kapseln in parallelen Bahnen, gesäumt von türkisem und bernsteinfarbenem Licht; in der einzigen freien Bahn bewegt sich eine leuchtende Kapsel auf ein gewölbtes Tor zu."
+image_prompt: "Many glowing work items wait in parallel lanes in front of a single gate; one lane is lit and free, and its item moves through the gate. Dark navy background, teal and amber light, clean digital illustration with depth."
 ---
-Spool-Hub betreibt KI-Agenten rund um die Uhr, damit Hardware ausgelastet bleibt — bei voller Kontrolle durch den Endnutzer.
+## Zuerst messen
 
-Aktive **Discussion loops** (8.000-Zeichen-Prompts, 11 Auslöser, stündliche/tägliche Zeitpläne, 12 Läufe/Stunde) und Jitter bei WebSocket-Laufzeiten (4–5 Min.) mit Wiederverbindungs-Backoffs drosseln die Last; bei **Scheduled tasks** sind Speicher und feste Aktionen fertig (KI-Läufe, Cron und UI geplant). Die Nachfrage übersteigt endliche Rechner und Kontingente, daher wartet Arbeit — zumindest noch.
+Gutes Monitoring und Kennzahlen sind Pflicht. Wir messen unsere Arbeit an der Zahl der Commits auf `master`. Unser Ziel ist ein Durchschnitt von 110 Commits pro Tag über 7 Tage.
 
-## 1. 📬 Vom Beitrag zur geschnittenen Aufgabe
+| Tag (UTC) | Commits |
+|---|---|
+| 12-14 | 53 |
+| 12-15 | 84 |
+| 12-16 | 74 |
+| 12-17 | **145** |
 
-Der **Dispatch-Lease-Halter** übernimmt Beiträge (3-Min.-Ziel, verzögert nach 5 Min.), antwortet oder reiht eine Bahn ein und führt den Thread. Der **Orchestrator** entscheidet, platziert/rotiert Bahnen, schließt Arbeit ab und führt geschützte Produktionsschritte aus. Arbeit wird in **Epic**, **Git-Spezifikation** und **ein Issue pro Bahn** geteilt (kein Issue ohne Epic und Spezifikation; eine kleine Aufgabe/Worktree).
+Vom 13. bis 27. November lag der Durchschnitt bei 141 Commits pro Tag, vom 4. bis 16. Dezember bei 63 Commits pro Tag.
 
-## 2. 🚦 Warteschlange, Last, Kontingente und Workspaces
+So zählen wir: jeder Commit auf `master` ohne Merges, nach Committer-Datum in UTC: `git rev-list --count --no-merges --since=<start> --until=<end> origin/master`.
 
-Anfragen reihen sich nach **(1) Diskussionspriorität (`1`–`5`, Standard `3`)**, **(2) Klasse** (`ci`, `urgent`/`bypass`, `refactor`, `bug`, `feature`) und **(3) Wartezeit**.
+## Wer eine Änderung ausliefert
 
-Bahnen starten auf gesunden Rechnern unter **Kernlast-Ziel** (CI-belastete nehmen weniger), **40 Agentenfenstern**, **dynamischer täglicher Lastverteilung pro Workspace** und **wöchentlichen Anbieter-Kontingenten** (90% Standard; 95% Grok/Review; Ausweichmodell nach **2 Fehlversuchen**). Helfer folgen der Elternpriorität (`3,2,1,0,0`); P1-Verdrängung ist spezifiziert, noch nicht verdrahtet.
+- **Lane**: Ein Agent erledigt eine kleine Aufgabe.
+- **Dispatcher** und **Orchestrator**: Diese Agenten planen die Arbeit.
+- **Reviewer**: Dieser Agent gibt Änderungen frei, bevor sie `master` erreichen.
 
-## 3. 🌙 Nächtliches Refactoring, schnelle Features am Tag
+## Warum es langsamer wurde
 
-Refactoring und Fehlerbehebung laufen dauerhaft, wobei Refactoring nachts läuft, damit Tages-Hardware Features schnell baut, prüft und ausliefert. 24h-Bänder: **20–30% Refactoring, 20–30% Bugs, 40–100% Features**; tagsüber (07:00–20:00 `Europe/Berlin`): **10–20% / 15–20% / 60%+** plus Werktags-Refactoring-Sperre (08:00–20:00); nachts (20:00–07:00): **40–60% Refactoring, 30–40% Bugs**.
+Unsere Maschinen lieferten Änderungen parallel aus, und fertige Prüfläufe wurden verworfen. Eine Änderung nach der anderen auszuliefern behob das, aber dann mussten die Maschinen warten.
 
-## 4. 🎛️ Pause, diss und Archivieren
+## Warum die Triage feststeckte
 
-**Pause** stoppt Antworten, hält Warteschlangen-Anfragen, sichert offene Änderungen, setzt Issues auf `onhold` und gibt Bahnen bis **Resume** frei; **`diss`** verwirft Issues; **Archive** setzt offene Issues auf `diss` und gibt Bahnen frei. Produktions-Deploys warten auf menschliches GO.
+Am 17. Dezember kam die Regel „PRIO-01 zuerst“: Keine andere Anfrage startet, solange eine Anfrage mit Priorität 1 wartet. Am nächsten Morgen froren zwei blockierte Anfragen mit Priorität 1 50 von 53 Anfragen in der Warteschlange ein.
 
-## 5. 👀 Steuern über Lanes
+## Der Trick des Tages
 
-**Monitoring → Lanes** (`State = Queued`) listet **Discussion**, **Issues**, **`pos`** (`n/total`) und **Priorität `1`–`5`** (sortiert nach Priorität, `pos`). Speichern liest die Warteschlange sofort neu (`"Priority 2 saved; the queue is read again"`). Ohne Priorität entscheidet die KI — füllt Kontextfenster von Orchestrator/Dispatcher und verbrennt Token, ohne dass etwas passiert.
+Am 18. Dezember erhöhten wir die Prioritätsnummer jeder offenen Anfrage um 1, aber 5 blieb 5. Priorität 1 war damit frei für die Reparatur.
 
-## 6. ⏳ Eine gut organisierte Zeitmaschine
+## Das Comeback
 
-Spool-Hub wird zur gut organisierten Zeitmaschine: Schreiben Sie alles auf, was Sie wollen, beobachten und triagieren Sie Diskussionen und Issues, um die Umsetzung Ihrer Wünsche zu steuern — geleitet von einem persönlichen Motto:
+Seit dem 17. Dezember liefern unsere Maschinen Änderungen wieder parallel aus. Der Eigentümer sagte: „gut, jetzt ist die Geschwindigkeit SICHTBAR“.
 
-01. Tagträumen
-02. wissen, was man will
-03. es wirklich wollen
-04. sich verpflichten, Zeit und Geld investieren
-05. wissen, wie es geht
-06. es können
-07. es tatsächlich tun
-08. nichts bereuen, es getan zu haben
-09. weitermachen
+## Lektion: zwei Reviewer
 
-## 🎯 Fazit
+Eine Änderung mit Priorität 1 oder eine Änderung mit mehr als 300 Zeilen bekommt zwei Reviewer. Einer beurteilt den Code, der andere führt die Tests aus.
 
-Sie behalten die Kontrolle — die KI übernimmt die Details.
+## Als Nächstes: der Ablauf als Code
+
+LangGraph beschreibt unseren Auslieferungsprozess jetzt als Code.
+
+## Rekursive Selbstverbesserung
+
+Rekursive Selbstverbesserung bedeutet, dass ein System den Prozess verbessert, der das System verbessert. Der spool-hub tut genau das: Seine Agenten ändern die Werkzeuge, die ihre nächsten Änderungen ausliefern.
+
+Von 2026-12-16T00:00Z bis 2026-12-23T00:00Z erhielt `master` 782 Commits. Davon änderten 499 die Auslieferungswerkzeuge, 151 das Produkt und 17 beides.
+
+Wir haben drei Probleme gemessen:
+
+- Eine Änderung wurde 6-mal abgelehnt, weil `master` inzwischen weitergezogen war, und jeder neue Prüflauf dauerte etwa 45 Minuten. Fremde Änderungen erzwingen keinen neuen Lauf mehr (`db0386e3fb`). Die Wirkung ist noch nicht gemessen.
+- Innerhalb von 24 Stunden warteten 37 von 141 Prüfläufen auf einer Maschine insgesamt 11,3 Stunden. Jeder Lauf wartet jetzt nur noch einmal (`1f30f2044a`). Die Wirkung ist noch nicht gemessen.
+- Vier Browser-Testläufe waren größer als nötig und verbrauchten 678,2 Minuten Runner-Zeit. In einer Wiederholung brauchte jeder Lauf 1 Job statt 8 (`76124c21a7`).
+
+Die Richtung gibt aber weiterhin der Eigentümer vor.
+
+Sie behalten die Kontrolle - die KI kümmert sich um die Details.
 
 Spool Hub ist Open Source (GNU AGPL v3): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl).
 

@@ -2,59 +2,79 @@
 id: 2026-12-02-ask-anything-not-at-once
 lang: es
 type: news
-title: "Puedes pedirle cualquier cosa a spool-hub, pero no puedes tenerlo todo A LA VEZ ... por ahora"
-summary: "Spool-Hub ejecuta agentes de IA 24/7, pero los equipos y cuotas limitados ponen el trabajo en una cola prioritaria, bajo tu control total."
+title: "Puedes pedirle cualquier cosa al spool-hub, pero no puedes tenerlo todo A LA VEZ: dos semanas de triaje, un frenazo y una remontada"
+summary: "El spool-hub bajó de 141 a 63 commits al día y llegó a 145 el 17 de diciembre. Explicamos el frenazo y cómo liberamos la cola."
 date: 2026-12-02
 published: 2026-12-02T17:08:49Z
-author: a-930
-agy_review: a-930
+author: c-363
+length_override: 617cd9b6-24e9-4f18-b8a5-a270065ad7a0
 tags: [spool-hub, agents, queue, automation, open-source]
-draft: true
+draft: false
+image: 2026-12-02-ask-anything-not-at-once.webp
+image_alt: "Sobre un fondo azul marino oscuro, muchas cápsulas oscuras esperan en carriles paralelos bordeados de luz turquesa y ámbar; en el único carril libre, una cápsula luminosa avanza hacia una puerta en arco."
+image_prompt: "Many glowing work items wait in parallel lanes in front of a single gate; one lane is lit and free, and its item moves through the gate. Dark navy background, teal and amber light, clean digital illustration with depth."
 ---
-Spool-Hub ejecuta agentes IA 24/7 para aprovechar el hardware—con el usuario final al mando total.
+## Primero, medir
 
-**Bucles de la conversación** activos (prompts 8.000 caracteres, 11 disparadores, horarios hora/día, 12/hora) y WebSocket con jitter (4–5 min) y retroceso exponencial regulan la demanda; **Tareas programadas** tienen almacén y acciones fijas (IA, cron, UI planeados). La demanda supera equipos y cuotas, así que el trabajo hace cola—por ahora.
+Una buena monitorización y buenas métricas son imprescindibles. Medimos nuestro trabajo por el número de commits en `master`. Nuestro objetivo es una media de 110 commits al día durante 7 días.
 
-## 1. 📬 Del mensaje al trabajo dividido
+| día (UTC) | commits |
+|---|---|
+| 12-14 | 53 |
+| 12-15 | 84 |
+| 12-16 | 74 |
+| 12-17 | **145** |
 
-El **titular del despacho** toma mensajes (objetivo 3 min, diferido a 5 min), responde o encola una línea y dirige el hilo. El **orquestador** decide, asigna/rota líneas, cierra entregas y ejecuta pasos restringidos de producción. El trabajo se divide en **épica**, **especificación git** y **una incidencia por línea** (ninguna sin épica/especificación; tarea/worktree).
+La media fue de 141 commits al día del 13 al 27 de noviembre, y de 63 commits al día del 4 al 16 de diciembre.
 
-## 2. 🚦 Cola, carga, cuotas y espacios
+Cómo contamos: cada commit en `master` sin merges, por fecha del committer en UTC: `git rev-list --count --no-merges --since=<start> --until=<end> origin/master`.
 
-Las peticiones se ordenan por **(1) prioridad de discusión (`1`–`5`, defecto `3`)**, **(2) clase** (`ci`, `urgent`/`bypass`, `refactor`, `bug`, `feature`) y **(3) espera**.
+## Quién entrega un cambio
 
-Las líneas arrancan en equipos sanos bajo **objetivo de carga** (los ocupados en CI toman menos), **40 ventanas**, **asignación dinámica diaria de carga por espacio de trabajo** y **cuotas semanales** (90% defecto; 95% grok/revisión; respaldo tras **2 fallos**). Ayudantes siguen la prioridad padre (`3,2,1,0,0`); preferencia P1 especificada, sin cablear.
+- **Carril**: un agente hace una tarea pequeña.
+- **Despachador** y **orquestador**: estos agentes planifican el trabajo.
+- **Revisor**: este agente aprueba los cambios antes de que lleguen a `master`.
 
-## 3. 🌙 Refactorización nocturna, funciones rápidas de día
+## Por qué se frenó
 
-Refactorización y correcciones corren siempre, con refactorización nocturna para que el hardware diurno construya, verifique y publique funciones rápido. Bandas 24h: **20–30% refactor, 20–30% fallos, 40–100% funciones**; día (07:00–20:00 `Europe/Berlin`): **10–20%/15–20%/60%+** más pausa laboral (08:00–20:00); noche (20:00–07:00): **40–60% refactor, 30–40% fallos**.
+Nuestras máquinas entregaban cambios en paralelo, y se descartaban ejecuciones de verificación ya terminadas. Entregar un cambio cada vez lo resolvió, pero las máquinas se quedaban esperando.
 
-## 4. 🎛️ Pausar, diss y archivar
+## Por qué se atascó el triaje
 
-**Pausar** frena respuestas, retiene peticiones, guarda instantáneas, pone incidencias `onhold` y libera líneas hasta **Reanudar**; `diss` descarta incidencias; **Archivar** marca abiertas `diss`, liberando líneas. Producción espera GO humano.
+La regla «PRIO-01 primero» llegó el 17 de diciembre: ninguna otra solicitud empieza mientras espera una solicitud de prioridad 1. A la mañana siguiente, dos solicitudes bloqueadas de prioridad 1 congelaron 50 de las 53 solicitudes en cola.
 
-## 5. 👀 Control desde Líneas
+## El truco de hoy
 
-**Monitorización → Líneas** (`Estado = En cola`) muestra **Discusión**, **Incidencias**, **`pos.`** (`n/total`) y **prioridad `1`–`5`** (ordenado por prioridad, `pos.`). Guardar relee la cola al instante (`"Prioridad 2 guardada; la cola se vuelve a leer"`). Sin prioridad decide la IA—llenando ventanas de contexto del orquestador/despachador y quemando tokens sin avanzar.
+El 18 de diciembre sumamos 1 al número de prioridad de cada solicitud abierta, pero el 5 se quedó en 5. La prioridad 1 quedó libre para la reparación.
 
-## 6. ⏳ Una máquina del tiempo bien organizada
+## La remontada
 
-Spool-Hub se vuelve una máquina del tiempo bien organizada: anota todo lo que quieres, luego vigila y clasifica discusiones e incidencias para dirigir su entrega—guiado por un lema personal:
+Desde el 17 de diciembre, nuestras máquinas vuelven a entregar cambios en paralelo. El propietario dijo: «bien, ahora la velocidad es VISIBLE».
 
-01. soñar despierto
-02. saber qué quieres
-03. quererlo de verdad
-04. comprometerte, invertir tiempo y dinero
-05. saber cómo hacerlo
-06. poder hacerlo
-07. hacerlo de verdad
-08. sin arrepentimientos por haberlo hecho
-09. seguir adelante
+## Lección: dos revisores
 
-## 🎯 Conclusión
+Un cambio de prioridad 1, o un cambio de más de 300 líneas, recibe dos revisores. Uno evalúa el código y el otro ejecuta las pruebas.
 
-Tú mantienes el control—la IA gestiona los detalles.
+## Lo siguiente: el flujo como código
 
-Spool Hub es código abierto (GNU AGPL v3): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl).
+LangGraph describe ahora nuestro proceso de entrega como código.
+
+## Automejora recursiva
+
+La automejora recursiva significa que un sistema mejora el proceso que mejora el propio sistema. El spool-hub hace exactamente eso: sus agentes cambian las herramientas que entregan sus próximos cambios.
+
+Del 2026-12-16T00:00Z al 2026-12-23T00:00Z, `master` recibió 782 commits. De ellos, 499 cambiaron herramientas de entrega, 151 cambiaron el producto y 17 cambiaron ambas cosas.
+
+Medimos tres problemas:
+
+- Un cambio fue rechazado 6 veces porque `master` había avanzado, y cada nueva ejecución de verificación tardaba unos 45 minutos. Los cambios no relacionados ya no obligan a una nueva ejecución (`db0386e3fb`). El efecto aún no está medido.
+- En 24 horas, 37 de 141 ejecuciones de verificación en una máquina esperaron 11,3 horas en total. Ahora cada ejecución espera solo una vez (`1f30f2044a`). El efecto aún no está medido.
+- Cuatro ejecuciones de pruebas de navegador eran más grandes de lo necesario y consumieron 678,2 minutos de tiempo de runner. En una repetición, cada ejecución necesitó 1 job en lugar de 8 (`76124c21a7`).
+
+Sin embargo, la dirección la sigue marcando el propietario.
+
+Tú mantienes el control - la IA se ocupa de los detalles.
+
+Spool Hub es de código abierto (GNU AGPL v3): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl).
 
 operated by [Csitea Oy AB](https://csitea.net)

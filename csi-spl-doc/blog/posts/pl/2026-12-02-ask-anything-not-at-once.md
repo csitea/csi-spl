@@ -2,59 +2,79 @@
 id: 2026-12-02-ask-anything-not-at-once
 lang: pl
 type: news
-title: "Możesz poprosić spool-hub o wszystko, ale nie dostaniesz wszystkiego NARAZ ... na razie"
-summary: "Spool-Hub uruchamia agentów AI 24/7, ale ograniczone maszyny i limity ustawiają pracę w kolejce priorytetów — z pełną kontrolą użytkownika."
+title: "Możesz poprosić spool-hub o wszystko, ale nie dostaniesz wszystkiego NARAZ: dwa tygodnie triażu, spowolnienie i powrót"
+summary: "Spool-hub spadł ze 141 do 63 commitów dziennie, a 17 grudnia osiągnął 145. Ten wpis wyjaśnia spowolnienie i to, jak odblokowaliśmy kolejkę."
 date: 2026-12-02
 published: 2026-12-02T17:08:49Z
-author: a-930
-agy_review: a-930
+author: c-363
+length_override: 617cd9b6-24e9-4f18-b8a5-a270065ad7a0
 tags: [spool-hub, agents, queue, automation, open-source]
-draft: true
+draft: false
+image: 2026-12-02-ask-anything-not-at-once.webp
+image_alt: "Na ciemnogranatowym tle wiele ciemnych kapsuł czeka na równoległych torach obramowanych turkusowym i bursztynowym światłem; na jedynym wolnym torze jedna świecąca kapsuła zmierza ku łukowej bramie."
+image_prompt: "Many glowing work items wait in parallel lanes in front of a single gate; one lane is lit and free, and its item moves through the gate. Dark navy background, teal and amber light, clean digital illustration with depth."
 ---
-Spool-Hub uruchamia agentów AI 24/7, aby sprzęt stale pracował—przy pełnej kontroli użytkownika końcowego.
+## Najpierw pomiar
 
-**Pętle dyskusji** (prompty do 8000 znaków, 11 wyzwalaczy, harmonogramy godzinowe/dzienne, 12 uruchomień/godz.) i rozproszony czas życia WebSocket (4–5 min) z opóźnieniami ponownego łączenia regulują obciążenie; **Zaplanowane zadania** mają magazyn i stałe akcje (uruchomienia AI, cron, UI w planach). Popyt przekracza zasoby i limity, więc praca czeka—na razie.
+Porządny monitoring i metryki to podstawa. Naszą pracę mierzymy liczbą commitów na `master`. Naszym celem jest średnio 110 commitów dziennie w ciągu 7 dni.
 
-## 1. 📬 Od wpisu do podzielonej pracy
+| dzień (UTC) | commity |
+|---|---|
+| 12-14 | 53 |
+| 12-15 | 84 |
+| 12-16 | 74 |
+| 12-17 | **145** |
 
-**Posiadacz dzierżawy dyspozytorskiej** przejmuje wpisy (cel 3 min, opóźnione po 5 min), odpowiada lub kolejkuje linię i prowadzi wątek. **Orkiestrator** decyduje, przydziela/rotuje linie, zamyka pracę i wykonuje ograniczone kroki produkcyjne. Praca dzieli się na **epik**, **specyfikację git** i **jedno zgłoszenie na linię** (żadnego bez epika/specyfikacji; małe zadanie/worktree).
+Średnia wynosiła 141 commitów dziennie od 13 do 27 listopada i 63 commity dziennie od 4 do 16 grudnia.
 
-## 2. 🚦 Kolejka, obciążenie, limity i przestrzenie robocze
+Jak liczymy: każdy commit na `master` bez commitów scalających, według daty committera w UTC: `git rev-list --count --no-merges --since=<start> --until=<end> origin/master`.
 
-Zlecenia ustawiają się według **(1) priorytetu dyskusji (`1`–`5`, domyślnie `3`)**, **(2) klasy** (`ci`, `urgent`/`bypass`, `refactor`, `bug`, `feature`) i **(3) czasu oczekiwania**.
+## Kto dostarcza zmianę
 
-Linie startują na sprawnych maszynach poniżej **celu obciążenia rdzeni** (zajęte CI biorą mniej), **40 okien agentów**, **dynamicznego dziennego przydziału obciążeń na przestrzeń roboczą** i **tygodniowych limitów dostawców** (90% domyślnie; 95% grok/przegląd; zapas po **2 nieudanych próbach**). Pomocnicy dziedziczą priorytet rodzica (`3,2,1,0,0`); wywłaszczanie P1 opisane, niepodpięte.
+- **Lane**: jeden agent wykonuje jedno małe zadanie.
+- **Dispatcher** i **orchestrator**: ci agenci planują pracę.
+- **Reviewer**: ten agent zatwierdza zmiany, zanim trafią na `master`.
 
-## 3. 🌙 Nocna refaktoryzacja, szybkie funkcje w dzień
+## Dlaczego zwolniliśmy
 
-Refaktoryzacja i poprawki błędów trwają stale, a refaktoryzacja biegnie nocą, by sprzęt w dzień szybko budował, weryfikował i wdrażał funkcje. Pasma 24h: **20–30% refaktoryzacja, 20–30% błędy, 40–100% funkcje**; dzień (07:00–20:00 `Europe/Berlin`): **10–20%/15–20%/60%+** plus robocza pauza (08:00–20:00); noc (20:00–07:00): **40–60% refaktoryzacja, 30–40% błędy**.
+Nasze maszyny dostarczały zmiany równolegle, a ukończone przebiegi weryfikacyjne były wyrzucane. Dostarczanie jednej zmiany naraz to naprawiło, ale maszyny czekały.
 
-## 4. 🎛️ Wstrzymaj, diss i archiwizuj
+## Dlaczego triaż utknął
 
-**Wstrzymaj** zatrzymuje odpowiedzi, blokuje zlecenia, zapisuje niezapisaną pracę, ustawia zgłoszenia `onhold` i zwalnia linie do **Wznów**; `diss` odrzuca zgłoszenia; **Archiwizuj** oznacza otwarte `diss`, zwalniając linie. Wdrożenia produkcyjne czekają na ludzkie GO.
+Reguła „najpierw PRIO-01” pojawiła się 17 grudnia: żadne inne zgłoszenie nie startuje, dopóki czeka zgłoszenie o priorytecie 1. Następnego ranka dwa zablokowane zgłoszenia o priorytecie 1 zamroziły 50 z 53 zgłoszeń w kolejce.
 
-## 5. 👀 Sterowanie z Linii
+## Dzisiejszy trik
 
-**Monitorowanie → Linie** (`Stan = W kolejce`) pokazuje **Dyskusja**, **Zgłoszenia**, **`poz.`** (`n/total`) i **priorytet `1`–`5`** (wg priorytetu, `poz.`). Zapis natychmiast odczytuje kolejkę (`"Priorytet 2 zapisany; kolejka jest odczytywana ponownie"`). Bez priorytetu decyduje AI—zapełniając okna kontekstu orkiestratora/dyspozytora i paląc tokeny bez efektu.
+18 grudnia zwiększyliśmy o 1 numer priorytetu każdego otwartego zgłoszenia, ale 5 pozostało 5. Priorytet 1 był wolny dla naprawy.
 
-## 6. ⏳ Dobrze zorganizowana maszyna czasu
+## Powrót
 
-Spool-Hub staje się dobrze zorganizowaną maszyną czasu: zapisz wszystko, czego chcesz, a potem obserwuj i sortuj dyskusje oraz zgłoszenia, kierując realizacją celów—według osobistego motta:
+Od 17 grudnia nasze maszyny znów dostarczają zmiany równolegle. Właściciel powiedział: „dobrze, teraz prędkość jest WIDOCZNA”.
 
-01. marzyć na jawie
-02. wiedzieć, czego się chce
-03. naprawdę tego chcieć
-04. zobowiązać się, zainwestować czas i pieniądze
-05. wiedzieć, jak to zrobić
-06. umieć to zrobić
-07. naprawdę to zrobić
-08. nie żałować, że się to zrobiło
-09. iść dalej
+## Lekcja: dwóch recenzentów
 
-## 🎯 Podsumowanie
+Zmiana o priorytecie 1 albo zmiana dłuższa niż 300 linii dostaje dwóch recenzentów. Jeden recenzent ocenia kod, a drugi uruchamia testy.
 
-Ty zachowujesz kontrolę—AI zajmuje się szczegółami.
+## Dalej: przepływ jako kod
 
-Spool Hub to open source (GNU AGPL v3): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl).
+LangGraph opisuje teraz nasz proces dostarczania jako kod.
+
+## Rekurencyjne samodoskonalenie
+
+Rekurencyjne samodoskonalenie oznacza, że system ulepsza proces, który ulepsza ten system. Spool-hub robi właśnie to: jego agenci zmieniają narzędzia, które dostarczają ich kolejne zmiany.
+
+Od 2026-12-16T00:00Z do 2026-12-23T00:00Z `master` otrzymał 782 commity. Spośród nich 499 zmieniło narzędzia dostarczania, 151 zmieniło produkt, a 17 jedno i drugie.
+
+Zmierzyliśmy trzy problemy:
+
+- Jedna zmiana została odrzucona 6 razy, ponieważ na `master` pojawiły się nowsze commity, a każdy nowy przebieg weryfikacyjny trwał około 45 minut. Niepowiązane zmiany nie wymuszają już nowego przebiegu (`db0386e3fb`). Efekt nie został jeszcze zmierzony.
+- W ciągu 24 godzin 37 ze 141 przebiegów weryfikacyjnych na jednej maszynie czekało łącznie 11,3 godziny. Każdy przebieg czeka teraz tylko raz (`1f30f2044a`). Efekt nie został jeszcze zmierzony.
+- Cztery przebiegi testów przeglądarkowych były większe, niż trzeba, i zużyły 678,2 minuty czasu runnerów. W powtórce każdy przebieg potrzebował 1 zadania zamiast 8 (`76124c21a7`).
+
+Mimo to kierunek nadal wyznacza właściciel.
+
+Ty zachowujesz kontrolę - AI zajmuje się szczegółami.
+
+Spool Hub jest open source (GNU AGPL v3): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl).
 
 operated by [Csitea Oy AB](https://csitea.net)

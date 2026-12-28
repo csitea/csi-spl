@@ -2,58 +2,78 @@
 id: 2026-12-02-ask-anything-not-at-once
 lang: sk
 type: news
-title: "Od spool-hubu môžete chcieť čokoľvek, ale nemôžete mať všetko NARAZ ... zatiaľ"
-summary: "Spool-Hub spúšťa AI agentov 24/7, no obmedzené stroje a kvóty radia prácu do prioritného frontu — pod plnou kontrolou používateľa."
+title: "Od spool-hubu môžete chcieť čokoľvek, ale nemôžete mať všetko NARAZ: dva týždne triáže, spomalenie a návrat"
+summary: "Spool-hub klesol zo 141 na 63 commitov denne a 17. decembra dosiahol 145. Tento článok vysvetľuje spomalenie a ako sme uvoľnili frontu."
 date: 2026-12-02
 published: 2026-12-02T17:08:49Z
-author: a-930
-agy_review: a-930
+author: c-363
+length_override: 617cd9b6-24e9-4f18-b8a5-a270065ad7a0
 tags: [spool-hub, agents, queue, automation, open-source]
-draft: true
+draft: false
+image: 2026-12-02-ask-anything-not-at-once.webp
+image_alt: "Na tmavomodrom pozadí čaká veľa tmavých kapsúl v paralelných dráhach lemovaných tyrkysovým a jantárovým svetlom; v jedinej voľnej dráhe sa jedna žiariaca kapsula pohybuje k oblúkovej bráne."
+image_prompt: "Many glowing work items wait in parallel lanes in front of a single gate; one lane is lit and free, and its item moves through the gate. Dark navy background, teal and amber light, clean digital illustration with depth."
 ---
-Spool-Hub spúšťa AI agentov 24/7, aby hardvér zostal vyťažený—pod plnou kontrolou koncového používateľa.
+## Najprv merať
 
-**Slučky diskusie** (prompty do 8000 znakov, 11 spúšťačov, hodinové/denné plány, 12 spustení/hod.) a rozptýlená životnosť WebSocket (4–5 min) s oneskorením pripojenia vyrovnávajú záťaž; **Plánované úlohy** majú úložisko a pevné akcie (AI, cron, UI v pláne). Dopyt prevyšuje stroje a kvóty, takže práca čaká—zatiaľ.
+Poriadny monitoring a metriky sú nevyhnutnosť. Našu prácu meriame počtom commitov na `master`. Naším cieľom je priemerne 110 commitov denne za 7 dní.
 
-## 1. 📬 Od príspevku k rozdelenej práci
+| deň (UTC) | commity |
+|---|---|
+| 12-14 | 53 |
+| 12-15 | 84 |
+| 12-16 | 74 |
+| 12-17 | **145** |
 
-**Držiteľ dispečerského prenájmu** preberá príspevky (cieľ 3 min, odložené po 5 min), odpovedá alebo zaradí linku a vedie vlákno. **Orchestrátor** rozhoduje, umiestňuje/rotuje linky, uzatvára prácu a vykonáva obmedzené produkčné kroky. Práca sa krája na **epik**, **git špecifikáciu** a **úlohu na linku** (žiadna bez epiku/špecifikácie; jedna malá úloha/worktree).
+Priemer bol 141 commitov denne od 13. do 27. novembra a 63 commitov denne od 4. do 16. decembra.
 
-## 2. 🚦 Front, záťaž, kvóty a pracovné priestory
+Ako počítame: každý commit na `master` bez merge commitov, podľa dátumu committera v UTC: `git rev-list --count --no-merges --since=<start> --until=<end> origin/master`.
 
-Požiadavky sa radia podľa **(1) priority diskusie (`1`–`5`, predvolene `3`)**, **(2) triedy** (`ci`, `urgent`/`bypass`, `refactor`, `bug`, `feature`) a **(3) času v rade**.
+## Kto dodáva zmenu
 
-Linky štartujú na zdravých strojoch pod **cieľovou záťažou jadier** (CI-vyťažené berú menej), **40 okien agentov**, **dynamickým denným rozdelením záťaže na pracovný priestor** a **týždennými kvótami** (90% predvolene; 95% grok/kontrola; záložný po **2 neúspešných pokusoch**). Pomocníci dedia prioritu rodiča (`3,2,1,0,0`); prednosť P1 je špecifikovaná, nezapojená.
+- **Lane**: jeden agent robí jednu malú úlohu.
+- **Dispatcher** a **orchestrator**: títo agenti plánujú prácu.
+- **Reviewer**: tento agent schvaľuje zmeny skôr, ako sa dostanú na `master`.
 
-## 3. 🌙 Nočný refaktoring, rýchle denné funkcie
+## Prečo sme spomalili
 
-Refaktoring a opravy chýb bežia nepretržite, pričom refaktoring prebieha v noci, aby denný hardvér rýchlo staval, overoval a nasadzoval funkcie. 24h pásma: **20–30% refaktoring, 20–30% chyby, 40–100% funkcie**; cez deň (07:00–20:00 `Europe/Berlin`): **10–20%/15–20%/60%+** plus pracovnodňová pauza (08:00–20:00); v noci (20:00–07:00): **40–60% refaktoring, 30–40% chyby**.
+Naše stroje dodávali zmeny paralelne a dokončené overovacie behy sa zahadzovali. Dodávanie jednej zmeny naraz to vyriešilo, ale stroje čakali.
 
-## 4. 🎛️ Pozastaviť, diss a archivovať
+## Prečo sa triáž zasekla
 
-**Pozastaviť** zastaví odpovede, podrží čakajúce požiadavky, uloží rozpracovanú prácu, nastaví úlohy `onhold` a uvoľní linky do **Pokračovať**; `diss` ruší úlohy; **Archivovať** označí otvorené `diss`, uvoľňujúc linky. Produkcia čaká na ľudské GO.
+Pravidlo „najprv PRIO-01“ prišlo 17. decembra: žiadna iná požiadavka sa nespustí, kým čaká požiadavka s prioritou 1. Na druhý deň ráno dve zablokované požiadavky s prioritou 1 zmrazili 50 z 53 požiadaviek vo fronte.
 
-## 5. 👀 Riadenie z Liniek
+## Dnešný trik
 
-**Monitorovanie → Linky** (`Stav = V poradí`) zobrazuje **Diskusia**, **Úlohy**, **`poz.`** (`n/total`) a **prioritu `1`–`5`** (podľa priority, `poz.`). Uloženie okamžite znova načíta front (`"Priorita 2 uložená; front sa číta znova"`). Bez priority rozhoduje AI—zapĺňa kontextové okná orchestrátora/dispečera a spaľuje tokeny bez výsledku.
+18. decembra sme každej otvorenej požiadavke zvýšili číslo priority o 1, ale 5 zostala 5. Priorita 1 bola voľná na opravu.
 
-## 6. ⏳ Dobre zorganizovaný stroj času
+## Návrat
 
-Spool-Hub sa mení na dobre zorganizovaný stroj času: zapíšte všetko, čo chcete, potom sledujte a triedte diskusie a úlohy na riadenie doručenia—podľa osobného motta:
+Od 17. decembra naše stroje opäť dodávajú zmeny paralelne. Vlastník povedal: „dobre, teraz je rýchlosť VIDITEĽNÁ“.
 
-01. snívať
-02. vedieť, čo chceš
-03. naozaj to chcieť
-04. zaviazať sa, investovať čas a peniaze
-05. vedieť, ako na to
-06. dokázať to urobiť
-07. naozaj to urobiť
-08. neľutovať, že si to urobil
-09. ísť ďalej
+## Ponaučenie: dvaja revieweri
 
-## 🎯 Záver
+Zmena s prioritou 1 alebo zmena s viac ako 300 riadkami dostane dvoch reviewerov. Jeden reviewer posudzuje kód a druhý spúšťa testy.
 
-Vy máte kontrolu—AI sa postará o detaily.
+## Ďalej: tok ako kód
+
+LangGraph teraz opisuje náš proces dodávania ako kód.
+
+## Rekurzívne sebazlepšovanie
+
+Rekurzívne sebazlepšovanie znamená, že systém zlepšuje proces, ktorý zlepšuje tento systém. Spool-hub to robí: jeho agenti menia nástroje, ktoré dodávajú ich ďalšie zmeny.
+
+Od 2026-12-16T00:00Z do 2026-12-23T00:00Z dostal `master` 782 commitov. Z nich 499 zmenilo nástroje na dodávanie, 151 zmenilo produkt a 17 zmenilo oboje.
+
+Namerali sme tri problémy:
+
+- Jedna zmena bola 6-krát odmietnutá, pretože na `master` pribudli novšie commity, a každý nový overovací beh trval asi 45 minút. Nesúvisiace zmeny už nevynucujú nový beh (`db0386e3fb`). Účinok zatiaľ nie je zmeraný.
+- Za 24 hodín 37 zo 141 overovacích behov na jednom stroji čakalo spolu 11,3 hodiny. Každý beh teraz čaká iba raz (`1f30f2044a`). Účinok zatiaľ nie je zmeraný.
+- Štyri behy testov v prehliadači boli väčšie, než bolo treba, a spotrebovali 678,2 minúty času runnerov. Pri opakovanom prehraní potreboval každý beh 1 úlohu namiesto 8 (`76124c21a7`).
+
+Napriek tomu smer stále určuje vlastník.
+
+Vy máte kontrolu - AI sa stará o detaily.
 
 Spool Hub je open source (GNU AGPL v3): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl).
 

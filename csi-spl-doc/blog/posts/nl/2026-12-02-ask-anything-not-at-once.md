@@ -2,58 +2,78 @@
 id: 2026-12-02-ask-anything-not-at-once
 lang: nl
 type: news
-title: "Je kunt spool-hub alles vragen, maar je krijgt niet alles TEGELIJK ... voorlopig"
-summary: "Spool-Hub draait AI-agenten 24/7, maar beperkte machines en quota zetten werk in een prioriteitswachtrij — met de gebruiker volledig aan het stuur."
+title: "Je kunt de spool-hub alles vragen, maar je kunt niet alles TEGELIJK krijgen: twee weken triage, een vertraging en een comeback"
+summary: "De spool-hub zakte van 141 naar 63 commits per dag en haalde 145 op 17 december. Deze post legt de vertraging uit en hoe we de wachtrij vrijmaakten."
 date: 2026-12-02
 published: 2026-12-02T17:08:49Z
-author: a-930
-agy_review: a-930
+author: c-363
+length_override: 617cd9b6-24e9-4f18-b8a5-a270065ad7a0
 tags: [spool-hub, agents, queue, automation, open-source]
-draft: true
+draft: false
+image: 2026-12-02-ask-anything-not-at-once.webp
+image_alt: "Op een donker marineblauwe achtergrond wachten veel donkere capsules in parallelle banen met turquoise en amberkleurig licht; in de enige vrije baan beweegt één gloeiende capsule naar een gewelfde poort."
+image_prompt: "Many glowing work items wait in parallel lanes in front of a single gate; one lane is lit and free, and its item moves through the gate. Dark navy background, teal and amber light, clean digital illustration with depth."
 ---
-Spool-Hub draait AI-agenten 24/7 zodat hardware actief blijft—met de eindgebruiker aan het stuur.
+## Eerst meten
 
-Actieve **Discussielussen** (prompts tot 8.000 tekens, 11 triggers, uur-/dagschema's, 12 runs/uur) en jitter op WebSocket-verbindingen (4–5 min) met herverbindings-backoffs spreiden de vraag; **Geplande taken** hebben opslag en vaste acties klaar (AI-runs, cron, UI gepland). De vraag overstijgt machines en quota, dus werk gaat in de wachtrij—voorlopig.
+Goede monitoring en goede metrieken zijn een must. We meten ons werk aan het aantal commits op `master`. Ons doel is gemiddeld 110 commits per dag over 7 dagen.
 
-## 1. 📬 Van bericht naar opgedeeld werk
+| dag (UTC) | commits |
+|---|---|
+| 12-14 | 53 |
+| 12-15 | 84 |
+| 12-16 | 74 |
+| 12-17 | **145** |
 
-De **dispatch-leasehouder** pakt berichten op (3-min doel, uitgesteld na 5 min), antwoordt of zet een baan in de wachtrij en beheert de draad. De **orchestrator** beslist, plaatst/roteert banen, sluit werk af en draait beperkte productiestappen. Werk wordt opgedeeld in **epic**, **git-spec** en **één kwestie per baan** (geen kwestie zonder epic/spec; één kleine taak/worktree).
+Het gemiddelde was 141 commits per dag van 13 tot 27 november, en 63 commits per dag van 4 tot 16 december.
 
-## 2. 🚦 Wachtrij, belasting, quota en werkruimten
+Zo tellen we: elke commit op `master` zonder merges, op committerdatum in UTC: `git rev-list --count --no-merges --since=<start> --until=<end> origin/master`.
 
-Verzoeken staan op volgorde van **(1) besprekingsprioriteit (`1`–`5`, standaard `3`)**, **(2) klasse** (`ci`, `urgent`/`bypass`, `refactor`, `bug`, `feature`) en **(3) wachttijd**.
+## Wie levert een wijziging op
 
-Banen starten op gezonde machines onder **kernbelastingsdoel** (CI-drukke nemen minder), **40 agentvensters**, **dynamische dagelijkse belastingverdeling per werkruimte** en **wekelijkse aanbiederquota** (90% standaard; 95% grok/review; terugval na **2 mislukte pogingen**). Helpers volgen ouderprioriteit (`3,2,1,0,0`); P1-voorrang is gespecificeerd, nog niet gekoppeld.
+- **Lane**: één agent doet één kleine taak.
+- **Dispatcher** en **orchestrator**: deze agents plannen het werk.
+- **Reviewer**: deze agent keurt wijzigingen goed voordat ze `master` bereiken.
 
-## 3. 🌙 Nachtelijke refactoring, snelle functies overdag
+## Waarom het trager ging
 
-Refactoring en bugfixes draaien continu, met refactoring 's nachts zodat hardware overdag snel functies bouwt, verifieert en uitrolt. 24-uursbanden: **20–30% refactoring, 20–30% bugs, 40–100% functies**; overdag (07:00–20:00 `Europe/Berlin`): **10–20%/15–20%/60%+** plus werkdag-refactorstop (08:00–20:00); 's nachts (20:00–07:00): **40–60% refactoring, 30–40% bugs**.
+Onze machines leverden wijzigingen parallel op, en afgeronde verificatieruns werden weggegooid. Eén wijziging tegelijk opleveren loste dat op, maar de machines stonden te wachten.
 
-## 4. 🎛️ Pauzeren, diss en archiveren
+## Waarom de triage vastliep
 
-**Pauzeren** stopt antwoorden, houdt wachtrijverzoeken vast, maakt snapshots van open werk, zet kwesties `onhold` en maakt banen vrij tot **Hervatten**; `diss` verwerpt kwesties; **Archiveren** markeert open kwesties `diss` en maakt banen vrij. Productie-uitrollen wachten op menselijke GO.
+De regel „PRIO-01 eerst“ kwam op 17 december: geen enkel ander verzoek start zolang er een verzoek met prioriteit 1 wacht. De volgende ochtend hielden twee geblokkeerde verzoeken met prioriteit 1 in totaal 50 van de 53 wachtende verzoeken tegen.
 
-## 5. 👀 Sturen vanuit Banen
+## De truc van vandaag
 
-**Systeembewaking → Banen** (`Status = In wachtrij`) toont **Bespreking**, **Kwesties**, **`pos.`** (`n/total`) en **prioriteit `1`–`5`** (gesorteerd op prioriteit, `pos.`). Opslaan leest de wachtrij direct opnieuw (`"Prioriteit 2 opgeslagen; de wachtrij wordt opnieuw gelezen"`). Zonder prioriteit beslist de AI—contextvensters lopen vol en tokens verbranden zonder vooruitgang.
+Op 18 december verhoogden we het prioriteitsnummer van elk open verzoek met 1, maar 5 bleef 5. Prioriteit 1 was vrij voor de reparatie.
 
-## 6. ⏳ Een goed georganiseerde tijdmachine
+## De comeback
 
-Spool-Hub wordt een goed georganiseerde tijdmachine: schrijf alles op wat je wilt, volg en triageer besprekingen en kwesties om de levering te sturen—geleid door een persoonlijk motto:
+Sinds 17 december leveren onze machines weer wijzigingen naast elkaar op. De eigenaar zei: „goed, nu is de snelheid ZICHTBAAR“.
 
-01. dagdromen
-02. weten wat je wilt
-03. het echt willen
-04. je committeren, tijd en geld investeren
-05. weten hoe je het doet
-06. het kunnen doen
-07. het echt doen
-08. geen spijt hebben dat je het deed
-09. doorgaan
+## Les: twee reviewers
 
-## 🎯 Conclusie
+Een wijziging met prioriteit 1, of een wijziging van meer dan 300 regels, krijgt twee reviewers. De ene reviewer beoordeelt de code, de andere draait de tests.
 
-Jij houdt de controle—de AI regelt de details.
+## Volgende stap: de flow als code
+
+LangGraph beschrijft ons opleveringsproces nu als code.
+
+## Recursieve zelfverbetering
+
+Recursieve zelfverbetering betekent dat een systeem het proces verbetert dat het systeem verbetert. De spool-hub doet dat: zijn agents wijzigen de tools die hun volgende wijzigingen opleveren.
+
+Van 2026-12-16T00:00Z tot 2026-12-23T00:00Z ontving `master` 782 commits. Daarvan wijzigden 499 de opleveringstools, 151 het product en 17 allebei.
+
+We hebben drie problemen gemeten:
+
+- Eén wijziging werd 6 keer geweigerd omdat `master` intussen nieuwere commits had, en elke nieuwe verificatierun duurde ongeveer 45 minuten. Wijzigingen die er niets mee te maken hebben, dwingen niet langer een nieuwe run af (`db0386e3fb`). Het effect is nog niet gemeten.
+- In 24 uur wachtten 37 van de 141 verificatieruns op één machine in totaal 11,3 uur. Elke run wacht nu nog maar één keer (`1f30f2044a`). Het effect is nog niet gemeten.
+- Vier browsertestruns waren groter dan nodig en gebruikten 678,2 minuten runnertijd. In een herhaling had elke run 1 job nodig in plaats van 8 (`76124c21a7`).
+
+Toch bepaalt de eigenaar nog steeds de richting.
+
+Jij houdt de controle - de AI regelt de details.
 
 Spool Hub is open source (GNU AGPL v3): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl).
 

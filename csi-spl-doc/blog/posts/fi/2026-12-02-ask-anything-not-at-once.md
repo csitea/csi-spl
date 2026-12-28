@@ -2,58 +2,78 @@
 id: 2026-12-02-ask-anything-not-at-once
 lang: fi
 type: news
-title: "Voit pyytää spool-hubilta mitä tahansa, mutta et voi saada kaikkea KERRALLA ... ainakaan vielä"
-summary: "Spool-Hub ajaa tekoälyagentteja 24/7, mutta rajalliset koneet ja kiintiöt vievät työn prioriteettijonoon — käyttäjän täydessä hallinnassa."
+title: "Spool-hubilta voi pyytää mitä tahansa, mutta kaikkea ei saa KERRALLA: kaksi viikkoa priorisointia, hidastus ja paluu"
+summary: "Spool-hub putosi 141:stä 63 commitiin päivässä ja saavutti 145 commitia 17. joulukuuta. Kerromme, miksi vauhti hidastui ja miten vapautimme jonon."
 date: 2026-12-02
 published: 2026-12-02T17:08:49Z
-author: a-930
-agy_review: a-930
+author: c-363
+length_override: 617cd9b6-24e9-4f18-b8a5-a270065ad7a0
 tags: [spool-hub, agents, queue, automation, open-source]
-draft: true
+draft: false
+image: 2026-12-02-ask-anything-not-at-once.webp
+image_alt: "Tummansinisellä taustalla monta tummaa kapselia odottaa rinnakkaisilla kaistoilla, joita reunustaa turkoosi ja meripihkan värinen valo; ainoalla vapaalla kaistalla yksi hehkuva kapseli liikkuu kohti kaarevaa porttia."
+image_prompt: "Many glowing work items wait in parallel lanes in front of a single gate; one lane is lit and free, and its item moves through the gate. Dark navy background, teal and amber light, clean digital illustration with depth."
 ---
-Spool-Hub ajaa tekoälyagentteja 24/7, jotta laitteisto pysyy työssä — loppukäyttäjän täydessä hallinnassa.
+## Mittaa ensin
 
-Käytössä olevat **Keskustelusilmukat** (8 000 merkin kehotteet, 11 liipaisinta, tunti-/päiväaikataulut, 12 ajoa/tunti) ja hajautetut WebSocket-eliniät (4–5 min) uudelleenyhdistämisviiveineen tasaavat kysyntää; **Ajastetuissa tehtävissä** tallennus ja kiinteät toiminnot ovat valmiit (tekoälyajot, cron ja käyttöliittymä suunnitteilla). Kysyntä ylittää koneet ja kiintiöt, joten työ jonottaa — toistaiseksi.
+Kunnollinen seuranta ja mittarit ovat välttämättömiä. Mittaamme työtämme `master`-haaran committien määrällä. Tavoitteemme on keskimäärin 110 commitia päivässä 7 päivän jaksolla.
 
-## 1. 📬 Viestistä pilkotuksi työksi
+| päivä (UTC) | commitit |
+|---|---|
+| 12-14 | 53 |
+| 12-15 | 84 |
+| 12-16 | 74 |
+| 12-17 | **145** |
 
-**Jakeluvuokran haltija** ottaa viestit vastaan (3 min tavoite, viivästetty otto 5 min jälkeen), vastaa tai jonottaa kaistan ja vastaa ketjusta. **Orkestroija** päättää, sijoittaa/kierrättää kaistoja, sulkee työt ja ajaa rajatut tuotantovaiheet. Työ pilkotaan **epiciin**, **git-speksiin** ja **yhteen asiaan per kaista** (ei yhtään ilman epiciä ja speksiä; yksi pieni tehtävä/worktree).
+Keskiarvo oli 141 commitia päivässä 13.–27. marraskuuta ja 63 commitia päivässä 4.–16. joulukuuta.
 
-## 2. 🚦 Jono, kuorma, kiintiöt ja työtilat
+Laskutapa: jokainen `master`-haaran commit ilman yhdistämiscommiteja, committerin päivämäärän mukaan UTC-ajassa: `git rev-list --count --no-merges --since=<start> --until=<end> origin/master`.
 
-Pyynnöt jonottavat järjestyksessä **(1) keskustelun prioriteetti (`1`–`5`, oletus `3`)**, **(2) luokka** (`ci`, `urgent`/`bypass`, `refactor`, `bug`, `feature`) ja **(3) jonotusaika**.
+## Kuka toimittaa muutoksen
 
-Kaistat käynnistyvät terveillä koneilla **ydinkuormatavoitteen** (CI-kuormitetut ottavat vähemmän), **40 agentti-ikkunan**, **työtilakohtaisen päivittäisen dynaamisen kuormanjaon** ja **viikoittaisten toimittajakiintiöiden** rajoissa (90% oletus; 95% grok/katselmointi; varavaihtoehto **2 epäonnistuneen yrityksen** jälkeen). Apurit seuraavat vanhemman prioriteettia (`3,2,1,0,0`); P1-etuajo-oikeus on speksattu, ei vielä kytketty.
+- **Kaista**: yksi agentti tekee yhden pienen tehtävän.
+- **Välittäjä** ja **orkestroija**: nämä agentit suunnittelevat työn.
+- **Katselmoija**: tämä agentti hyväksyy muutokset ennen kuin ne päätyvät `master`-haaraan.
 
-## 3. 🌙 Yörefaktorointi, nopeat päiväominaisuudet
+## Miksi vauhti hidastui
 
-Refaktorointi ja virheenkorjaus pyörivät jatkuvasti, mutta refaktorointi ajetaan yöllä, jotta päivälaitteisto rakentaa, varmistaa ja julkaisee ominaisuuksia nopeasti. 24h-kaistat: **20–30% refaktorointi, 20–30% virheet, 40–100% ominaisuudet**; päivällä (07:00–20:00 `Europe/Berlin`): **10–20% / 15–20% / 60%+** sekä arkipäivien refaktorointitauko (08:00–20:00); yöllä (20:00–07:00): **40–60% refaktorointi, 30–40% virheet**.
+Koneemme toimittivat muutoksia rinnakkain, ja valmiit tarkistusajot heitettiin pois. Muutosten toimittaminen yksi kerrallaan korjasi tämän, mutta koneet joutuivat odottamaan.
 
-## 4. 🎛️ Keskeytä, diss ja arkistoi
+## Miksi priorisointi jumittui
 
-**Keskeytä** pysäyttää vastaukset, pidättää jonopyynnöt, taltioi keskeneräisen työn, merkitsee asiat `onhold`-tilaan ja vapauttaa kaistat **Jatka**-komentoon asti; `diss` hylkää asiat; **Arkistoi** merkitsee avoimet asiat `diss` ja vapauttaa kaistat. Tuotantoviennit odottavat ihmisen GO-lupaa.
+Sääntö ”PRIO-01 ensin” tuli voimaan 17. joulukuuta: mikään muu pyyntö ei käynnisty, kun prioriteetin 1 pyyntö odottaa. Seuraavana aamuna kaksi estynyttä prioriteetin 1 pyyntöä pysäytti 50 jonon 53 pyynnöstä.
 
-## 5. 👀 Ohjaus Kaistat-näkymästä
+## Päivän temppu
 
-**Valvonta → Kaistat** (`Tila = Jonossa`) listaa **Keskustelu**, **Asiat**, **`sij.`** (`n/total`) ja **prioriteetin `1`–`5`** (lajiteltu prioriteetin ja `sij.` mukaan). Tallennus lukee jonon heti uudelleen (`"Prioriteetti 2 tallennettu; jono luetaan uudelleen"`). Ilman prioriteettia tekoäly päättää — täyttäen orkestroijan/jakelijan konteksti-ikkunat ja polttaen tokeneita tuloksetta.
+18. joulukuuta kasvatimme jokaisen avoimen pyynnön prioriteettinumeroa 1:llä, mutta 5 pysyi 5:nä. Prioriteetti 1 vapautui korjausta varten.
 
-## 6. ⏳ Hyvin järjestetty aikakone
+## Paluu
 
-Spool-Hub muuttuu hyvin järjestetyksi aikakoneeksi: kirjoita ylös kaikki mitä haluat, seuraa ja priorisoi keskusteluja ja asioita ohjataksesi toiveidesi toteutumista — henkilökohtaisen moton ohjaamana:
+17. joulukuuta lähtien koneemme ovat taas toimittaneet muutoksia rinnakkain. Omistaja sanoi: ”hyvä, nyt nopeus on NÄKYVISSÄ”.
 
-01. haaveile
-02. tiedä mitä haluat
-03. halua sitä todella
-04. sitoudu tekemään se, sijoita aikaa ja rahaa
-05. tiedä miten se tehdään
-06. osaa tehdä se
-07. tee se oikeasti
-08. ei katumusta tehdystä
-09. jatka eteenpäin
+## Opetus: kaksi katselmoijaa
 
-## 🎯 Johtopäätös
+Prioriteetin 1 muutos tai yli 300 rivin muutos saa kaksi katselmoijaa. Toinen katselmoija arvioi koodin ja toinen ajaa testit.
 
-Sinä pidät ohjat käsissäsi — tekoäly hoitaa yksityiskohdat.
+## Seuraavaksi: prosessi koodina
+
+LangGraph kuvaa nyt toimitusprosessimme koodina.
+
+## Rekursiivinen itsensä parantaminen
+
+Rekursiivinen itsensä parantaminen tarkoittaa, että järjestelmä parantaa prosessia, joka parantaa järjestelmää. Spool-hub tekee juuri näin: sen agentit muuttavat työkaluja, joilla niiden seuraavat muutokset toimitetaan.
+
+Aikavälillä 2026-12-16T00:00Z – 2026-12-23T00:00Z `master` sai 782 commitia. Niistä 499 muutti toimitustyökaluja, 151 muutti tuotetta ja 17 muutti molempia.
+
+Mittasimme kolme ongelmaa:
+
+- Yksi muutos hylättiin 6 kertaa, koska `master` oli ehtinyt saada uusia committeja, ja jokainen uusi tarkistusajo kesti noin 45 minuuttia. Asiaan liittymättömät muutokset eivät enää pakota uuteen ajoon (`db0386e3fb`). Vaikutusta ei ole vielä mitattu.
+- 24 tunnin aikana 37 yhden koneen 141 tarkistusajosta odotti yhteensä 11,3 tuntia. Jokainen ajo odottaa nyt vain kerran (`1f30f2044a`). Vaikutusta ei ole vielä mitattu.
+- Neljä selaintestiajoa oli tarpeettoman suuria ja käytti 678,2 minuuttia CI-ajokoneiden aikaa. Toistossa jokainen ajo tarvitsi 1 työn 8:n sijaan (`76124c21a7`).
+
+Suunnan määrää kuitenkin yhä omistaja.
+
+Sinä pysyt ohjaimissa – tekoäly hoitaa yksityiskohdat.
 
 Spool Hub on avointa lähdekoodia (GNU AGPL v3): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl).
 

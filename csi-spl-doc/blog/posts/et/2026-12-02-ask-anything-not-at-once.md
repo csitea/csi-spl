@@ -2,58 +2,78 @@
 id: 2026-12-02-ask-anything-not-at-once
 lang: et
 type: news
-title: "Sa võid spool-hubilt kõike küsida, kuid ei saa kõike KORRAGA ... vähemalt praegu"
-summary: "Spool-Hub käitab tehisaru agente ööpäevaringselt, kuid piiratud masinad ja kvoodid panevad töö prioriteedijärjekorda — kasutaja täieliku kontrolli all."
+title: "spool-hubilt võib küsida kõike, aga kõike KORRAGA ei saa: kaks nädalat triaaži, aeglustumine ja tagasitulek"
+summary: "spool-hub langes 141-lt 63 commitile päevas ja jõudis 17. detsembril 145-ni. Selgitame aeglustumist ja seda, kuidas järjekorra vabastasime."
 date: 2026-12-02
 published: 2026-12-02T17:08:49Z
-author: a-930
-agy_review: a-930
+author: c-363
+length_override: 617cd9b6-24e9-4f18-b8a5-a270065ad7a0
 tags: [spool-hub, agents, queue, automation, open-source]
-draft: true
+draft: false
+image: 2026-12-02-ask-anything-not-at-once.webp
+image_alt: "Tumesinisel taustal ootavad paljud tumedad kapslid paralleelsetel radadel, mida ääristab türkiissinine ja merevaigukollane valgus; ainsal vabal rajal liigub üks helendav kapsel kaarja värava poole."
+image_prompt: "Many glowing work items wait in parallel lanes in front of a single gate; one lane is lit and free, and its item moves through the gate. Dark navy background, teal and amber light, clean digital illustration with depth."
 ---
-Spool-Hub käitab tehisaru agente 24/7, et riistvara püsiks töös — lõppkasutaja täieliku kontrolli all.
+## Kõigepealt mõõdame
 
-Aktiivsed **Arutelu tsüklid** (8000 tähemärgi päringud, 11 päästikut, tunni-/päevagraafikud, 12 käivitust/tunnis) ja hajutatud WebSocket-ühenduste kestused (4–5 min) koos taasühendamise ooteaegadega tasakaalustavad koormust; **Ajastatud ülesannetel** on salvestus ja fikseeritud toimingud valmis (tehisaru käivitused, cron ja kasutajaliides plaanis). Nõudlus ületab masinad ja kvoodid, seega läheb töö järjekorda — praegu.
+Korralik seire ja mõõdikud on hädavajalikud. Mõõdame oma tööd `master`-haru commitide arvuga. Meie eesmärk on keskmiselt 110 commitit päevas 7 päeva jooksul.
 
-## 1. 📬 Postitusest tükeldatud tööni
+| päev (UTC) | commitid |
+|---|---|
+| 12-14 | 53 |
+| 12-15 | 84 |
+| 12-16 | 74 |
+| 12-17 | **145** |
 
-**Jaotusrendi hoidja** võtab postitused vastu (3 min siht, viivitusega 5 min järel), vastab või paneb raja järjekorda ning juhib lõime. **Orkestreerija** otsustab, paigutab/roteerib radu, sulgeb töö ja teeb piiratud tootmissammud. Töö jagatakse **eeposeks**, **git-spetsifikatsiooniks** ja **üheks probleemiks raja kohta** (mitte ühtegi ilma eepose ja spetsifikatsioonita; üks väike ülesanne/worktree).
+Keskmine oli 13.–27. novembrini 141 commitit päevas ja 4.–16. detsembrini 63 commitit päevas.
 
-## 2. 🚦 Järjekord, koormus, kvoodid ja tööruumid
+Kuidas me loeme: iga commit `master`-harus ilma mergedeta, committeri kuupäeva järgi UTC-s: `git rev-list --count --no-merges --since=<start> --until=<end> origin/master`.
 
-Päringud järjestatakse **(1) arutelu prioriteedi (`1`–`5`, vaikeväärtus `3`)**, **(2) klassi** (`ci`, `urgent`/`bypass`, `refactor`, `bug`, `feature`) ja **(3) ooteaja** järgi.
+## Kes muudatuse kohale toimetab
 
-Rajad käivituvad tervetel masinatel **tuumakoormuse sihi** (CI-koormatud masinad võtavad vähem), **40 agendiakna**, **tööruumipõhise dünaamilise igapäevase koormusjaotuse** ja **nädalaste pakkujakvootide** piires (90% vaikeväärtus; 95% grok/ülevaatus; varuvariant pärast **2 ebaõnnestunud katset**). Abilised järgivad vanema prioriteeti (`3,2,1,0,0`); P1 eeliskäik on kirjeldatud, kuid veel ühendamata.
+- **Rada**: üks agent teeb ühe väikese ülesande.
+- **Dispetšer** ja **orkestreerija**: need agendid planeerivad tööd.
+- **Ülevaataja**: see agent kinnitab muudatused enne, kui need jõuavad `master`-harusse.
 
-## 3. 🌙 Öine refaktoreerimine, kiired päevased funktsioonid
+## Miks töö aeglustus
 
-Refaktoreerimine ja veaparandus käivad pidevalt, kusjuures refaktoreerimine toimub öösel, et päevane riistvara ehitaks, kontrolliks ja avaldaks funktsioone kiiresti. Ööpäevased vahemikud: **20–30% refaktoreerimine, 20–30% vead, 40–100% funktsioonid**; päeval (07:00–20:00 `Europe/Berlin`): **10–20% / 15–20% / 60%+** pluss tööpäevane refaktoreerimispaus (08:00–20:00); öösel (20:00–07:00): **40–60% refaktoreerimine, 30–40% vead**.
+Meie masinad toimetasid muudatusi kohale paralleelselt ja lõpetatud kontrollkäivitused visati minema. Ühe muudatuse korraga kohale toimetamine lahendas selle, aga masinad ootasid.
 
-## 4. 🎛️ Peata, diss ja arhiveerimine
+## Miks triaaž kinni jäi
 
-**Peata** peatab vastused, hoiab järjekorras päringuid, salvestab poolelioleva töö, märgib probleemid `onhold` ja vabastab rajad kuni **Jätka** käskluseni; `diss` loobub probleemidest; **Arhiveeri** märgib avatud probleemid `diss`, vabastades rajad. Tootmisjuurutused ootavad inimese GO-d.
+Reegel „PRIO-01 kõigepealt“ tuli 17. detsembril: ükski teine päring ei alga, kui ootel on prioriteediga 1 päring. Järgmisel hommikul külmutasid kaks blokeeritud prioriteediga 1 päringut 50 päringut järjekorra 53-st.
 
-## 5. 👀 Juhtimine vaatest Rajad
+## Tänane nipp
 
-**Seire → Rajad** (`Olek = Järjekorras`) näitab veerge **Arutelu**, **Probleemid**, **`koht`** (`n/total`) ja **prioriteet `1`–`5`** (järjestatud prioriteedi, `koht` järgi). Salvestamine loeb järjekorra kohe uuesti (`"Prioriteet 2 salvestatud; järjekord loetakse uuesti"`). Ilma prioriteedita otsustab tehisaru — täites orkestreerija/jaotaja kontekstiaknad ja põletades tokeneid tühja.
+18. detsembril suurendasime iga avatud päringu prioriteedinumbrit 1 võrra, kuid 5 jäi 5-ks. Prioriteet 1 jäi parandusele vabaks.
 
-## 6. ⏳ Hästi korraldatud ajamasin
+## Tagasitulek
 
-Spool-Hub muutub hästi korraldatud ajamasinaks: pane kirja kõik, mida soovid, jälgi ja sorteeri arutelusid ning probleeme oma soovide elluviimiseks — juhindudes isiklikust motost:
+Alates 17. detsembrist toimetavad meie masinad muudatusi jälle paralleelselt kohale. Omanik ütles: „hea, nüüd on kiirus NÄHTAV“.
 
-01. unista
-02. tea, mida tahad
-03. taha seda päriselt
-04. pühendu, investeeri aega ja raha
-05. tea, kuidas seda teha
-06. oska seda teha
-07. tee see päriselt ära
-08. ära kahetse tehtut
-09. liigu edasi
+## Õppetund: kaks ülevaatajat
 
-## 🎯 Kokkuvõte
+Prioriteediga 1 muudatus või üle 300 rea pikkune muudatus saab kaks ülevaatajat. Üks hindab koodi ja teine käivitab testid.
 
-Kontroll jääb sinule — tehisaru hoolitseb detailide eest.
+## Järgmiseks: töövoog koodina
+
+LangGraph kirjeldab nüüd meie tarneprotsessi koodina.
+
+## Rekursiivne enesetäiustamine
+
+Rekursiivne enesetäiustamine tähendab, et süsteem täiustab protsessi, mis süsteemi ennast täiustab. spool-hub teeb just seda: selle agendid muudavad tööriistu, mis nende järgmised muudatused kohale toimetavad.
+
+Ajavahemikus 2026-12-16T00:00Z kuni 2026-12-23T00:00Z sai `master` 782 commitit. Neist 499 muutsid tarnetööriistu, 151 muutsid toodet ja 17 muutsid mõlemat.
+
+Mõõtsime kolme probleemi:
+
+- Üks muudatus lükati 6 korda tagasi, sest `master` oli vahepeal edasi liikunud, ja iga uus kontrollkäivitus võttis umbes 45 minutit. Asjasse mittepuutuvad muudatused ei nõua enam uut käivitust (`db0386e3fb`). Mõju pole veel mõõdetud.
+- 24 tunni jooksul ootasid 37 kontrollkäivitust 141-st ühel masinal kokku 11,3 tundi. Nüüd ootab iga käivitus ainult ühe korra (`1f30f2044a`). Mõju pole veel mõõdetud.
+- Neli brauseritestide käivitust olid vajalikust suuremad ja kulutasid 678,2 minutit CI runnerite aega. Kordusel vajas iga käivitus 8 töö asemel 1 tööd (`76124c21a7`).
+
+Suuna määrab aga endiselt omanik.
+
+Kontroll jääb sinule - tehisintellekt hoolitseb üksikasjade eest.
 
 Spool Hub on avatud lähtekoodiga (GNU AGPL v3): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl).
 

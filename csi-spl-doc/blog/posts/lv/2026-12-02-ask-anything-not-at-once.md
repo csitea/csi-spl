@@ -2,59 +2,79 @@
 id: 2026-12-02-ask-anything-not-at-once
 lang: lv
 type: news
-title: "No spool-hub var prasīt jebko, bet nevar dabūt visu UZREIZ ... pagaidām"
-summary: "Spool-Hub darbina MI aģentus 24/7, bet ierobežoti datori un kvotas liek darbus prioritātes rindā — lietotāja pilnā kontrolē."
+title: "No spool-hub var lūgt jebko, bet visu VIENLAICĪGI dabūt nevar: divas nedēļas šķirošanas, palēnināšanās un atgriešanās"
+summary: "Spool-hub kritās no 141 līdz 63 komitiem dienā un 17. decembrī sasniedza 145. Rakstā skaidrojam palēnināšanos un to, kā atbrīvojām rindu."
 date: 2026-12-02
 published: 2026-12-02T17:08:49Z
-author: a-930
-agy_review: a-930
+author: c-363
+length_override: 617cd9b6-24e9-4f18-b8a5-a270065ad7a0
 tags: [spool-hub, agents, queue, automation, open-source]
-draft: true
+draft: false
+image: 2026-12-02-ask-anything-not-at-once.webp
+image_alt: "Tumši zilā fonā daudzas tumšas kapsulas gaida paralēlās joslās, ko apmalo zilganzaļa un dzintara gaisma; vienīgajā brīvajā joslā viena mirdzoša kapsula virzās uz arkveida vārtiem."
+image_prompt: "Many glowing work items wait in parallel lanes in front of a single gate; one lane is lit and free, and its item moves through the gate. Dark navy background, teal and amber light, clean digital illustration with depth."
 ---
-Spool-Hub darbina MI aģentus 24/7, lai aparatūra būtu noslogota — galalietotāja pilnā kontrolē.
+## Vispirms mēri
 
-Aktīvie **Diskusijas cikli** (8 000 rakstzīmju uzvednes, 11 trigeri, stundu/dienu grafiki, 12 palaišanas/stundā) un izkliedēti WebSocket ilgumi (4–5 min) ar pieaugošām pārslēgšanās pauzēm līdzsvaro pieprasījumu; **Plānotajiem uzdevumiem** glabātuve un fiksētās darbības jau ir gatavas (MI palaišanas, cron un saskarne plānā). Pieprasījums pārsniedz resursus un kvotas, tāpēc darbi stājas rindā — pagaidām.
+Pienācīga uzraudzība un metrikas ir obligātas. Savu darbu mērām pēc komitu skaita zarā `master`. Mūsu mērķis ir vidēji 110 komiti dienā 7 dienu periodā.
 
-## 1. 📬 No ziņas līdz sadalītam darbam
+| diena (UTC) | komiti |
+|---|---|
+| 12-14 | 53 |
+| 12-15 | 84 |
+| 12-16 | 74 |
+| 12-17 | **145** |
 
-**Sadales nomas turētājs** pārņem ziņas (3 min mērķis, atliktā pārņemšana pēc 5 min), atbild vai ieliek līniju rindā un vada pavedienu. **Orķestrators** lemj, izvieto/rotē līnijas, slēdz darbus un veic ierobežotus produkcijas soļus. Darbs dalās **epikā**, **git specifikācijā** un **vienā problēmā katrai līnijai** (nevienas bez epika un specifikācijas; viens mazs uzdevums/worktree).
+Vidējais rādītājs bija 141 komits dienā no 13. līdz 27. novembrim un 63 komiti dienā no 4. līdz 16. decembrim.
 
-## 2. 🚦 Rinda, slodze, kvotas un darbvietas
+Kā skaitām: katrs komits zarā `master` bez sapludināšanas komitiem, pēc komitētāja datuma UTC laikā: `git rev-list --count --no-merges --since=<start> --until=<end> origin/master`.
 
-Pieprasījumi kārtojas pēc **(1) diskusijas prioritātes (`1`–`5`, noklusējums `3`)**, **(2) klases** (`ci`, `urgent`/`bypass`, `refactor`, `bug`, `feature`) un **(3) gaidīšanas laika**.
+## Kas piegādā izmaiņas
 
-Līnijas startē veselos datoros zem **kodolu slodzes mērķa** (ar CI aizņemtie ņem mazāk), **40 aģentu logiem**, **dinamiskas ikdienas slodzes sadales pa darbvietām** un **nedēļas piegādātāju kvotām** (90% noklusējums; 95% grok/pārskats; rezerve pēc **2 neveiksmīgiem mēģinājumiem**). Palīgi seko vecāka prioritātei (`3,2,1,0,0`); P1 priekšroka ir aprakstīta, bet vēl nav pieslēgta.
+- **Josla**: viens aģents veic vienu nelielu uzdevumu.
+- **Dispečers** un **orķestrētājs**: šie aģenti plāno darbu.
+- **Recenzents**: šis aģents apstiprina izmaiņas, pirms tās nonāk `master`.
 
-## 3. 🌙 Nakts refaktorēšana, ātras dienas funkcijas
+## Kāpēc darbs palēninājās
 
-Refaktorēšana un kļūdu labošana notiek nepārtraukti, refaktorēšanu atstājot naktij, lai dienas aparatūra ātri būvētu, pārbaudītu un piegādātu funkcijas. 24h joslas: **20–30% refaktorēšana, 20–30% kļūdas, 40–100% funkcijas**; dienā (07:00–20:00 `Europe/Berlin`): **10–20% / 15–20% / 60%+** plus darbdienu refaktorēšanas pauze (08:00–20:00); naktī (20:00–07:00): **40–60% refaktorēšana, 30–40% kļūdas**.
+Mūsu mašīnas piegādāja izmaiņas paralēli, un pabeigtās pārbaudes palaišanas tika izmestas. Izmaiņu piegāde pa vienai to novērsa, taču mašīnām nācās gaidīt.
 
-## 4. 🎛️ Apturēt, diss un arhivēt
+## Kāpēc šķirošana iestrēga
 
-**Apturēt** aptur atbildes, aiztur rindas pieprasījumus, saglabā nepabeigtu darbu, atzīmē problēmas `onhold` un atbrīvo līnijas līdz **Atsākt**; `diss` atmet problēmas; **Arhivēt** atzīmē atvērtās problēmas `diss`, atbrīvojot līnijas. Produkcijas izvietošana gaida cilvēka GO.
+Noteikums „PRIO-01 vispirms” stājās spēkā 17. decembrī: neviens cits pieprasījums nesākas, kamēr gaida pieprasījums ar prioritāti 1. Nākamajā rītā divi bloķēti pieprasījumi ar prioritāti 1 iesaldēja 50 no 53 rindā gaidošajiem pieprasījumiem.
 
-## 5. 👀 Vadība no Līnijām
+## Šodienas triks
 
-**Pārraudzība → Līnijas** (`Stāvoklis = Rindā`) rāda **Diskusija**, **Problēmas**, **`vieta`** (`n/total`) un **prioritāti `1`–`5`** (kārtots pēc prioritātes, `vieta`). Saglabāšana uzreiz pārlasa rindu (`"Prioritāte 2 saglabāta; rinda tiek nolasīta vēlreiz"`). Bez prioritātes lemj MI — piepildot orķestratora/dispečera konteksta logus un dedzinot žetonus bez rezultāta.
+18. decembrī katra atvērtā pieprasījuma prioritātes numuram pieskaitījām 1, bet 5 palika 5. Prioritāte 1 atbrīvojās labojumam.
 
-## 6. ⏳ Labi sakārtota laika mašīna
+## Atgriešanās
 
-Spool-Hub kļūst par labi sakārtotu laika mašīnu: pierakstiet visu, ko vēlaties, tad uzraugiet un šķirojiet diskusijas un problēmas, lai vadītu vēlmju īstenošanu — pēc personīgā moto:
+Kopš 17. decembra mūsu mašīnas atkal piegādā izmaiņas paralēli. Īpašnieks teica: „labi, tagad ātrums ir REDZAMS”.
 
-01. sapņot
-02. zināt, ko vēlies
-03. patiesi to vēlēties
-04. apņemties, ieguldīt laiku un naudu
-05. zināt, kā to izdarīt
-06. prast to izdarīt
-07. tiešām to izdarīt
-08. nenožēlot izdarīto
-09. doties tālāk
+## Mācība: divi recenzenti
 
-## 🎯 Secinājums
+Izmaiņa ar prioritāti 1 vai izmaiņa, kas pārsniedz 300 rindiņas, saņem divus recenzentus. Viens recenzents vērtē kodu, bet otrs palaiž testus.
 
-Kontrole paliek jūsu rokās — MI parūpējas par detaļām.
+## Tālāk: process kā kods
 
-Spool Hub ir atvērtā koda (GNU AGPL v3): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl).
+LangGraph tagad apraksta mūsu piegādes procesu kā kodu.
+
+## Rekursīva sevis pilnveidošana
+
+Rekursīva sevis pilnveidošana nozīmē, ka sistēma uzlabo procesu, kas uzlabo pašu sistēmu. Spool-hub dara tieši to: tā aģenti maina rīkus, kas piegādā viņu nākamās izmaiņas.
+
+No 2026-12-16T00:00Z līdz 2026-12-23T00:00Z zars `master` saņēma 782 komitus. No tiem 499 mainīja piegādes rīkus, 151 mainīja produktu, bet 17 mainīja abus.
+
+Mēs izmērījām trīs problēmas:
+
+- Viena izmaiņa tika noraidīta 6 reizes, jo zarā `master` bija parādījušies jauni komiti, un katra jaunā pārbaudes palaišana ilga apmēram 45 minūtes. Nesaistītas izmaiņas vairs neliek palaist pārbaudi no jauna (`db0386e3fb`). Ietekme vēl nav izmērīta.
+- 24 stundu laikā 37 no 141 pārbaudes palaišanas vienā mašīnā kopā gaidīja 11,3 stundas. Tagad katra palaišana gaida tikai vienreiz (`1f30f2044a`). Ietekme vēl nav izmērīta.
+- Četras pārlūka testu palaišanas bija lielākas nekā nepieciešams un patērēja 678,2 minūtes CI izpildītāju laika. Atkārtojumā katrai palaišanai vajadzēja 1 darbu 8 vietā (`76124c21a7`).
+
+Tomēr virzienu joprojām nosaka īpašnieks.
+
+Jūs saglabājat kontroli – mākslīgais intelekts parūpējas par detaļām.
+
+Spool Hub ir atvērtā pirmkoda (GNU AGPL v3): [github.com/csitea/csi-spl](https://github.com/csitea/csi-spl).
 
 operated by [Csitea Oy AB](https://csitea.net)

@@ -1,6 +1,11 @@
 # 150 Topic-list controls and discussion priority
 
-Version v3.2 (2026-12-28, SPL-9801): row 1 of a conversation's, a channel's
+Version v3.3 (2026-12-28, SPL-9804): on a computer the X of an open
+discussion stands in the title's stripe as a round button, with a hover look
+and a very quick animation before the pane closes (section 3.3; the owner, t1
+`88cf7e74`, msgs `f3bd3264`, `a5ede306`, `46c385e4`).
+
+v3.2 (2026-12-28, SPL-9801): row 1 of a conversation's, a channel's
 and the lobby's header is one box in the colours of the open discussion's
 title, on a phone with its round Back and thin line (section 3.3; the owner,
 t1 `88cf7e74`, msgs `cb00cc4b`, `9a6c8314`).
@@ -675,13 +680,15 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
     | row | left to right |
     |---|---|
     | issues row (`.topic-band`, `TopicHeadBand.vue`, both panes) | the issues' line; at the right end pause, `3mm`, Archive, Archive last. The Paused and Archived badges take their button's place |
-    | title | the title and the pane's close X |
+    | title stripe (`.topic-head__bar`) | the close X at the chosen side (Mac: first, Windows: last), a thin line, the title; SPL-9804, below |
     | buttons (`.topic-head__row2`) | `prio:`, `3mm`, `+T`; at the right end the pane buttons and the height cells |
 
-    The issues row stays with no linked issue. With linked issues the
-    Mac-side X stands at its left end (SPL-9147, spec 153 section 3.5). With
-    newest last the header is at the pane's bottom (SPL-7335) and the issues
-    row stays at its top, with the X on it on either side: a Windows-side X
+    The issues row stays with no linked issue, and starts and ends at the
+    header's edges (SPL-9804; before, a Mac-side X stood at its left end,
+    SPL-9147). With newest last the header is at the pane's bottom (SPL-7335)
+    and the issues row stays at its top, with the X on it on either side: on
+    the Mac side the issues' line starts 1.5 x the X's width right of it
+    (spec 153 section 3.5), a Windows-side X
     is the corner and Archive ends `3mm` left of it. A row up to 560 px
     wide shows pause, or the Paused badge, as its icon and Archive with its
     word, up to 400 px both as icons (name and hover title stay); an issues'
@@ -692,6 +699,32 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
     the title line and the prio should be 0.5 cmd after it to the right"; the
     order is msg `f7279fac`: "A — The same as on the phone: prio, then +T".
     No Back button.
+
+    **The X in the title's stripe (SPL-9804, 2026-12-28).** Msg `f3bd3264`:
+    "on the desktop the x button should be in the stripe of the title with a
+    similar type of formatting how it is on mobile with the back button". The
+    title and the X stand on one fill, the X at the side of the person's
+    Mac / Windows choice, the phone's thin line (`24px` high) between them. One
+    CSS rule draws this X and the phone's Back (SPL-9727, below); here the
+    circle is `26px` in a `32px` target. The channel's pane and the lobby's
+    pane are the same. With newest last the stripe is at the pane's bottom, so
+    the X stays in the pane's top corner (SPL-7534) with the same round look,
+    its edge there in `--color-accent`.
+
+    | state | drawn |
+    |---|---|
+    | rest | as Back at rest |
+    | mouse over it (msg `a5ede306`: "add the onhover effects on the x button") | the fill 65% of the way from `--color-accent` to `--color-accent-pressed`, the X `--color-on-accent`, in `120ms`; not on a touch screen, so a tap leaves nothing behind |
+    | keyboard focus | as with the mouse over it, plus one ring in the target |
+    | pressed | as Back pressed: the full `--color-accent-pressed`, a tenth smaller |
+    | clicked (msg `46c385e4`: "a very quick one, on the click") | it shrinks and springs back while its fill flashes, `120ms`, then the pane closes |
+
+    Enter, Space and `Shift` + `W` play the same animation; Escape closes at
+    once. A timer closes the pane, not the animation's end
+    (`composables/useCloseFlash.ts`). A second click meanwhile does nothing
+    more, and a discussion opened meanwhile stays open. With "reduce motion"
+    there is no transition and the pane closes at once. The operator's pane
+    has no stripe and keeps its plain X.
   - **Phone (<= 820 px), three rows.**
 
     | row | left to right | his words |
@@ -741,7 +774,7 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
     every theme (the lowest is light: arrow 3.69, edge 3.16). The fill itself
     is 2.68 on the light theme's stripe: there white is only 3.16, so no
     visible tint reaches 3:1, and the edge is what holds it. The other pages'
-    Back and the desktop are unchanged.
+    Back is unchanged.
 
     **The buttons row's spacing (SPL-9683).** Msg `977b4350` (2026-12-26):
     "The prio label should be 0.5 cm after the back button. The prio drop box
@@ -775,6 +808,7 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
   - The DOM order is the drawn order, so keyboard and screen reader follow it.
 
   Tests: `tests/e2e/open-topic-title-rows.test.mjs`,
+  `tests/e2e/topic-close-x-bar.test.mjs` (the X, SPL-9804),
   `tests/e2e/topic-pane-title-fits.test.mjs`,
   `tests/e2e/phone-topic-head-compact.test.mjs`,
   `tests/unit/feed-header.test.mjs`. This replaces the selected card's

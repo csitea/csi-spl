@@ -194,40 +194,14 @@ watch(() => props.taskId, (id) => { void reader.open(id) }, { immediate: true })
 </style>
 
 <!-- SPL-9147 (owner HUM-10, t1 2bee88ce msgs 607c60bd, 22210afa; t1 0d1b3830
-     msg 67a3f197): "the x button for closing the topic's msg card pane should
-     be on the upper row of the open / close issues ... but the open close
-     issues should start 1,5 x the size of this control to the right on the
-     same line with it". While this row is drawn and the pane's X is at the
-     start (Mac style, the default), the X is drawn at this row's left end and
-     the "<n> issues" toggle starts 1.5 x the X's width to its right. The X
-     stays in the header's DOM (Tab order, aria-label, data-test unchanged),
-     as the newest-last rule of TopicPane.vue does (SPL-7534). Unscoped: the X
-     is TopicPane's; this file is lazy, so the rule loads with the row it
-     needs. A phone (<= 820 px) hides the X (Back instead) and keeps its row. -->
+     msg 67a3f197): "the open close issues should start 1,5 x the size of this
+     control to the right on the same line with it". SPL-9804 (t1 88cf7e74 msg
+     f3bd3264) moved the X into the title's bar; only newest last still draws
+     it on this row (TopicPane.vue), where the row is the pane's own child. -->
 <style>
 @media (min-width: 821px) {
-  .topic.live-pane[data-pane="topic"]:has(.topic-band > .topic-issue-chips) > header > .topic-close[data-close-side="start"] {
-    position: absolute;
-    inset-block-start: 7px;
-    inset-inline-start: 14px;
-    z-index: 5;
-    background: var(--color-surface);
-  }
-  .topic.live-pane[data-pane="topic"]:has(.topic-band > .topic-issue-chips) > header > .topic-close[data-close-side="start"]:is(:hover, :focus-visible) {
-    background: var(--color-surface-hover);
-  }
-  /* SPL-9364: this row is lazy, so the X leaves the title's line after the
-     title was painted. An empty box of the X's size (.icon-btn) keeps its
-     place there: the title has one left edge and width, row or no row. Newest
-     last draws the X out of that line from the first frame: no box. */
-  .topic.live-pane[data-pane="topic"]:not([data-order="newest-last"]):has(.topic-band > .topic-issue-chips):has(> header > .topic-close[data-close-side="start"]) > header::before {
-    content: "";
-    flex: none;
-    width: 32px;
-    height: 32px;
-  }
   /* the X (32 px, .icon-btn) at the row's start, then 1.5 x 32 px of space: the toggle starts 2.5 x 32 px in */
-  .topic.live-pane[data-pane="topic"]:has(> header > .topic-close[data-close-side="start"]) .topic-band > .topic-issue-chips.topic-issue-chips {
+  .topic:has(> header .topic-close[data-close-side="start"]) > .topic-band > .topic-issue-chips.topic-issue-chips {
     padding-inline-start: calc(32px * 2.5);
   }
 }

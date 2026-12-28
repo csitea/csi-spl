@@ -640,20 +640,20 @@ The view is empty of links while 207 of 212 rows carry no topic. So:
   read and write try/catch). Which issues show (all of them), the
   counts, the groups and the retry of a failed read: spec 039, "A discussion's
   issues row" (SPL-9716, SPL-9725).
-- The pane's close X sits on the chip row (SPL-9147, owner HUM-10, t1
+- The pane's close X and the chip row (SPL-9147, owner HUM-10, t1
   2bee88ce msgs 607c60bd, 22210afa; t1 0d1b3830 msg 67a3f197: "the x button
   for closing the topic's msg card pane should be on the upper row of the
   open / close issues ... but the open close issues should start 1,5 x the
-  size of this control to the right on the same line with it"). While the row
-  is drawn and the X is at the start (Mac style, the default), the X is drawn
-  at the row's left end and the `<n> issues` button starts 1.5 x the X's
-  width (32 px, so 48 px) to its right, on the same line. The X stays in the
-  header's DOM (Tab order, label, `data-test` unchanged); with the X at the
-  end (Windows style), with no linked issue, or on a phone (no X, Back
-  instead) nothing moves. The row is lazy and comes after the title, so an
-  empty box of the X's size keeps the X's place on the title's line: the
-  title has one left edge and width, row or no row (SPL-9364). CSS only, in `wui/components/TopicIssueChips.vue`;
-  proof `tests/e2e/topic-issue-row-close-x.test.mjs`.
+  size of this control to the right on the same line with it"). Since
+  SPL-9804 (t1 88cf7e74 msg f3bd3264) the X stands in the title's stripe
+  (spec 150 section 3.3) and this row starts at the header's edge. Only with
+  newest last, where the title is at the pane's bottom, is the X still drawn
+  on this row: at the start (Mac style, the default) the `<n> issues` button
+  starts 1.5 x the X's width (32 px, so 48 px) to its right. The X stays in the
+  header's DOM (Tab order, label, `data-test` unchanged). The title has one
+  left edge and width, row or no row (SPL-9364). CSS only, in
+  `wui/components/TopicIssueChips.vue`; proof
+  `tests/e2e/topic-issue-row-close-x.test.mjs`.
 - The lane row ALSO shows the issue keys (3.2), so the issue is one click
   away even before the topic chips land (decision P3).
 

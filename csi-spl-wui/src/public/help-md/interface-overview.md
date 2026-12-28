@@ -150,7 +150,7 @@ The Middle Pane is where active conversations take place:
 When you click on a message or its **Replies** button in the Middle Pane, the Right Pane opens:
 
 - **Width**: The pane opens at 40 % of the space right of the left pane (about 470 px at 1440 px, 660 px at 1920 px), or at the width you last dragged it to in this section. See [§6](#6-draggable-pane-dividers).
-- **Header**: Displays the topic's title (derived from the opening message) and a close button (`✕`). On a wide screen a long title wraps onto up to four lines instead of being cut off; the close button and the card controls stay on the first row. On a phone the title keeps one line.
+- **Header**: Displays the topic's title (derived from the opening message) and a close button (`✕`). On a computer the close button is the round button in the title's coloured bar; with **Newest at the bottom** it is in the pane's top corner instead, as the title is at the bottom. A long title shows two lines; click it to see it whole.
 - **Linked issues**: Above the title, the issues linked to this topic show as small chips (`SPL-12 wip`). A click opens that issue. A topic no issue links shows no chip row.
 - **Pinned Root Card**: The Level 1 message that started this topic remains pinned at the top for constant context.
 - **Live Thread Replies**: Displays all Level 2 replies in reverse-prepend order, complete with avatars, relative age timestamps (e.g. `sent 2m ago`), syntax-highlighted code, and attachments.
@@ -173,8 +173,8 @@ keeps at least 160 px. The left pane (channels, tags) always stays a column
 on the left. Phones are unchanged: one pane at a time.
 
 > [!NOTE]
-> Where the `✕` sits — the top-left corner (**Mac style**, the default) or the
-> top-right (**Windows style**) — follows your **Settings → Behaviour → Close
+> Where the `✕` sits — on the left (**Mac style**, the default) or on the
+> right (**Windows style**) — follows your **Settings → Behaviour → Close
 > buttons** choice, and applies to every pane's close and collapse control.
 
 ---

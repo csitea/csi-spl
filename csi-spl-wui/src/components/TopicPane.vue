@@ -21,15 +21,15 @@
     <header>
       <!-- SPL-9685: the issues row (issues, pause, Archive), every width -->
       <TopicHeadBand v-if="!bandOnTop" v-bind="band" @unarchived="archivedAt = ''" />
-      <!-- SPL-1133: the X at the chosen corner (Mac = here, the default) -->
       <!-- SPL-9331 (owner HUM-10, t1 96cccb6b msg 3948f4f5): the title is cut at 2 lines at every width; a tap or click (or Enter / Space when focused) shows it whole, a second cuts it again (main.css) -->
-      <UiCloseButton side="start" class="icon-btn topic-close" data-test="topic-pane-close" @click="topic.close()" />
-      <!-- SPL-9713 (owner HUM-10, t1 96cccb6b msg f7fde9cb, verbatim in spec 150): phone only (the X hides there, SPL-989); beside the title, never in it: the title is a button -->
+      <!-- SPL-9713 (owner HUM-10, t1 96cccb6b msg f7fde9cb, verbatim in spec 150): phone only (the X hides there, SPL-989); beside the title, never in it: the title is a button.
+           SPL-9804 (t1 88cf7e74 msg f3bd3264): a computer's X stands there too, at the chosen side (SPL-1133; Mac = start, the default) -->
       <div class="topic-head__bar">
+        <UiCloseButton side="start" class="icon-btn topic-close" :class="{ 'is-closing': closing }" data-test="topic-pane-close" @click="onClose" />
         <MobileBack />
         <strong class="topic-heading__title" :class="{ 'is-archived': archivedAt, 'is-whole': titleWhole }" data-test="topic-heading" data-selected="true" aria-current="true" :title="heading" tabindex="0" role="button" :aria-expanded="titleWhole" @click="titleWhole = !titleWhole" @keydown.enter.space.self.prevent="titleWhole = !titleWhole"><span v-if="titleText" class="topic-heading__label">{{ t('topic.list_title', { text: '' }) }}</span><NuxtLink v-if="issueKey && titleText" class="topic-heading__text topic-heading__issue" data-test="topic-heading-issue-link" :data-issue-key="issueKey" :to="localePath({ path: '/issues', query: { issue: issueKey } })" :aria-label="t('issues_channel.open_issue', { key: issueKey })" @click.stop>{{ titleText }}</NuxtLink><span v-else class="topic-heading__text">{{ titleText || t('topic.title') }}</span></strong>
+        <UiCloseButton side="end" class="icon-btn topic-close" :class="{ 'is-closing': closing }" data-test="topic-pane-close" @click="onClose" />
       </div>
-      <UiCloseButton side="end" class="icon-btn topic-close" data-test="topic-pane-close" @click="topic.close()" />
       <!-- SPL-5349 / SPL-7386: ONE control row under the title. SPL-9331 (owner HUM-10, t1 96cccb6b msgs
            e9774173, f7279fac): left to right the prio label + dropdown, 3 mm right of it +T (SPL-9685), and the replies' rows-per-view control at the far right.
            The open tags wrap onto a line of their own inside the row. .prio-slot__room holds the lazy
@@ -196,6 +196,7 @@ const heading = computed(() => (titleText.value ? t('topic.list_title', { text: 
 /* SPL-7320, SPL-9331: the 2-line title shown whole after a tap or click; cut again for the next topic */
 const titleWhole = ref(false)
 const phone = usePhone()
+const { closing, onClose } = useCloseFlash(() => String(topic.parentTaskId || ''), () => topic.close())
 const bandOnTop = computed(() => !phone.value && newestLast.value)
 const band = computed(() => ({ taskId: String(topic.parentTaskId || ''), card: headCard.value, pauseCard: openingCard.value, paused: paused.value, archivedAt: archivedAt.value, issues: true }))
 watch(() => topic.parentTaskId, () => { titleWhole.value = false })
@@ -318,18 +319,19 @@ if (import.meta.client && !api.mock) {
      stays in the header's DOM (Tab order, aria-label, title, Enter / Space
      unchanged) but is drawn in the pane's top corner, on the Win/Mac side.
      SPL-9685: the issues row (.topic-band) is the pane's first row there and
-     keeps the X's room at that side, so the X covers no reply. */
-  .topic[data-order="newest-last"] > header > .topic-close {
+     keeps the X's room at that side, so the X covers no reply.
+     SPL-9804: the title bar's round button there too; off the bar its edge
+     and its focus ring take colours that show on the pane. */
+  .topic[data-order="newest-last"] > header .topic-close {
+    --focus-ring: inherit;
     position: absolute;
     inset-block-start: 7px;
     z-index: 5;
-    background: var(--color-surface);
   }
-  .topic[data-order="newest-last"] > header > .topic-close:is(:hover, :focus-visible) {
-    background: var(--color-surface-hover);
-  }
-  .topic[data-order="newest-last"] > header > .topic-close[data-close-side="start"] { inset-inline-start: 14px; }
-  .topic[data-order="newest-last"] > header > .topic-close[data-close-side="end"] { inset-inline-end: 14px; }
+  .topic[data-order="newest-last"] > header .topic-close :deep(.ui-icon) { border-color: var(--color-accent); }
+  .topic[data-order="newest-last"] .topic-head__bar::before { display: none; }
+  .topic[data-order="newest-last"] > header .topic-close[data-close-side="start"] { inset-inline-start: 14px; }
+  .topic[data-order="newest-last"] > header .topic-close[data-close-side="end"] { inset-inline-end: 14px; }
 }
 /* SPL-7386: the lazy tag bar's holder adds no box of its own; its +T button
    sits right of the priority on row 2 and its chips/input wrap under row 2 only when opened. */

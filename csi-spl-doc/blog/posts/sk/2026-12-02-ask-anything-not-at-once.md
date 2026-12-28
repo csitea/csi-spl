@@ -7,6 +7,7 @@ summary: "Spool-hub klesol zo 141 na 63 commitov denne a 17. decembra dosiahol 1
 date: 2026-12-02
 published: 2026-12-02T17:08:49Z
 author: c-363
+agy_review: a-941
 length_override: 617cd9b6-24e9-4f18-b8a5-a270065ad7a0
 tags: [spool-hub, agents, queue, automation, open-source]
 draft: false

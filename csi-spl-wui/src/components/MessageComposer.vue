@@ -487,7 +487,8 @@ const route = useRoute()
 const docsHidden = computed(() => docked.value && isDockCollapsedPath(route.path) && !omniboxTargets.searchOpen)
 watch(() => omniboxTargets.searchAsk, () => {
   const line = omniboxTargets.searchLine
-  if (!searchMode.value) setText(text.value.trim() ? `${line}${text.value.trim()}` : line)
+  if (omniboxTargets.searchOver) setText(line)
+  else if (!searchMode.value) setText(text.value.trim() ? `${line}${text.value.trim()}` : line)
   void nextTick(focusInput)
 })
 watch(searchMode, (on) => { if (!on) omniboxTargets.closeSearch() })

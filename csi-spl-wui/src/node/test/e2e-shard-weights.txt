@@ -691,6 +691,7 @@ tests/e2e/search-budget-message.test.mjs 8
 tests/e2e/search-channel-name.test.mjs 10
 tests/e2e/search-content-marks.test.mjs 8
 tests/e2e/search-help-start.test.mjs 3
+tests/e2e/search-help-tap.test.mjs 92 # SPL-9802, new: one local run (n=1, 2026-12-28)
 tests/e2e/search-in-contacts.test.mjs 9
 tests/e2e/search-is-archived.test.mjs 23
 tests/e2e/search-is-paused.test.mjs 11

@@ -51,6 +51,14 @@ topic ea3ea4a3, msgs 6b9a0898 and 03ddd1e7, poll c3e059ea.
    search; Back has it again. A link's `&type=<kinds>` joins `q` as its
    `type:` term. The docs grid (`/workspace/docs?view=grid`) keeps `?q=` for
    its own row filter: there a search is not in the address.
+9. **The help** (SPL-9802, owner HUM-10, t1 88cf7e74, msg e8c2ed6f): a bare
+   `/search` shows two lists, the examples and the operators. Every row of
+   both runs its search with a tap, a click, `Enter` or `Space`, and the
+   search takes the place of whatever the Omnibox held. A row that is only a
+   pattern runs nothing: its start goes in the Omnibox with the cursor after
+   it. Today that is one row, `topic:<task id>`; the rule is a `<...>` part,
+   or an operator with no value. On a phone the help ends above the docked
+   Omnibox, so the cursor is in sight; the answer covers it as before.
 
 ## 2. Calendar hits
 
@@ -77,6 +85,7 @@ orders it (`csi-spl-wui/src/utils/search-calendar.ts`).
 | the `/search` address | `csi-spl-wui/src/pages/search.vue` (opens the panel, then `/?q=`) |
 
 Tests: `csi-spl-wui/tests/e2e/search-panel.test.mjs`, `search-url.test.mjs`,
+`search-help-tap.test.mjs`, `search-help-start.test.mjs`,
 `csi-spl-wui/tests/unit/search-url.test.mjs`,
 `csi-spl-wui/tests/unit/search-calendar.test.mjs`.
 

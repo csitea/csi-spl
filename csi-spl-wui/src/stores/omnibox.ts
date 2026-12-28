@@ -45,8 +45,11 @@ export const useOmniboxStore = defineStore('omnibox', () => {
   const searchAsk = ref(0)
   /** SPL-4901: the line openSearch() opens with, `/search ` or a section's prefill */
   const searchLine = ref(SEARCH_LINE)
-  function openSearch(line: string = SEARCH_LINE) {
+  /** SPL-9802: the line takes the place of whatever the box holds, never joined to it */
+  const searchOver = ref(false)
+  function openSearch(line: string = SEARCH_LINE, over = false) {
     searchLine.value = line
+    searchOver.value = over
     searchOpen.value = true
     searchAsk.value++
   }
@@ -95,7 +98,7 @@ export const useOmniboxStore = defineStore('omnibox', () => {
     if (target.value && target.value.owner === owner) target.value = null
   }
   return {
-    target, archivedTopic, focusResults, searchOpen, searchAsk, searchLine, calendarSearchAsk,
+    target, archivedTopic, focusResults, searchOpen, searchAsk, searchLine, searchOver, calendarSearchAsk,
     openSearch, openOwnSearch, openSectionSearch, closeSearch, register, unregister,
   }
 })

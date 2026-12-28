@@ -11,7 +11,7 @@
   <aside
     v-show="!search.asideFrom"
     class="search-panel"
-    :class="{ 'search-panel--phone': phone }"
+    :class="{ 'search-panel--phone': phone, 'search-panel--help': phone && !search.q }"
     :style="phone ? phoneTop : { width: width + 'px' }"
     data-testid="search-panel"
     :data-q="search.q"
@@ -143,4 +143,7 @@ function resetWidth() {
   width: auto;
   border: 0;
 }
+/* SPL-9802: the help is about the search box, and a tap on a pattern puts the
+   cursor in it: the help ends above the docked box instead of covering it */
+.search-panel--help { bottom: calc(var(--composer-dock-h, 0px) + var(--kb-inset, 0px)); }
 </style>

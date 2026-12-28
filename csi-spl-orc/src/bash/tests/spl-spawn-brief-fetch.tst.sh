@@ -329,6 +329,7 @@ grep -q "^box-b .*secret-row" "$T/launch.log" && pass "7. box-b's placer places 
 
 # 8.
 reset; row box-b "$(id 3)" quiet-row "$DQ"; row box-b "$(id 4)" topicless-row ""
+setf "$(id 4)" '{"discussion": ""}'  # the enqueue puts its brief's discussion on the row (SPL-9316): a row queued before that has none
 o1="$(tick box-a 2>&1)"; o2="$(tick box-a 2>&1)"
 [[ -z "$(ls "$T/box-a/briefs")" && "$(n "$T/hub/fetch.log")" == 0 && "$(grep -c "a lane whose workspace is unknown never runs on box-a" <<<"$o1$o2")" == 2 ]] &&
   pass "8. workspace unknown, or no topic id: refused, one line per row" || fail "8. $(ls "$T/box-a/briefs") $o1 -- $o2"
@@ -369,10 +370,19 @@ o1="$(tick box-a 2>&1)"
 [[ "$(field "$(id 21)" hold_reason)" == "on box-b: held: waiting on SPL-77 (SPL-77): not landed"*"its brief is kept off box-a: "* ]] &&
   pass "11. the refused row's After: hold stays on the hub" || fail "11. hold: $(field "$(id 21)" hold_reason)"
 reset; row box-a "$(id 25)" p1-here "$DA"; echo "After: SPL-78" >>"$T/box-a/briefs/p1-here.md"; setf "$(id 25)" '{"priority": 1}'
-row box-b "$(id 26)" pre-far "$DX"; setf "$(id 26)" '{"issue_key": "SPL-78"}'
+row box-b "$(id 26)" pre-far "$DX"; setf "$(id 26)" '{"issue_key": "SPL-78"}'; row box-b "$(id 27)" low-far "$DX"
+# It counts as priority 1 itself (SPL-9674), so the gate lets it through and holds low-far; where it does not (own: the
+# rows at their own priority), the exemption does.
 # shellcheck disable=SC2016 # expanded in the child shell
-o1="$(on box-a 'spl_asks_init >/dev/null; r="$(spl_spawn_q_rows)"; spl_spawn_brief_fetch "$r" 2>/dev/null; spl_spawn_q_p1_r "$r"; echo "ex=$SPL_SPAWN_P1_EXEMPT"' 2>&1)"
-[[ "$o1" == *"ex=$(id 26)"* && ! -e "$T/box-a/briefs/pre-far.md" ]] && pass "11. a refused prerequisite is exempt by its issue_key" || fail "11. exempt: $o1"
+o1="$(on box-a 'spl_asks_init >/dev/null; r="$(spl_spawn_q_rows)"; spl_spawn_brief_fetch "$r" 2>/dev/null
+  at() { jq -c --arg i "$1" ".[] | select(.ask_id == \$i)" <<<"$2"; }
+  gate() { spl_spawn_q_p1_r "$1"; for i in "$PRE" "$LOW"; do if spl_spawn_q_p1_holds "$(at "$i" "$1")"; then printf "held "; else printf "free "; fi; done; }
+  echo "counted=$(jq -r "\"\(.priority) \(.counts_by)\"" <<<"$(at "$PRE" "$r")") gate=$(gate "$r")"
+  own="$(jq -c "map(if .counts_by then .priority = .row_priority | del(.counts_by, .row_priority) else . end)" <<<"$r")"
+  spl_spawn_q_p1_r "$own"; echo "ex=$SPL_SPAWN_P1_EXEMPT"' PRE="$(id 26)" LOW="$(id 27)" 2>&1)"
+[[ "$o1" == *"counted=1 $(id 25) gate=free held "* ]] && pass "11. a refused prerequisite counts as priority 1 by its issue_key: not held, an unrelated row is" ||
+  fail "11. counted: $o1"
+[[ "$o1" == *"ex=$(id 26)" && ! -e "$T/box-a/briefs/pre-far.md" ]] && pass "11. a refused prerequisite is exempt by its issue_key" || fail "11. exempt: $o1"
 
 # 12.
 reset; row box-a "$(id 31)" own-row "$DX"; rm -f "$T/box-a/briefs/own-row.md"

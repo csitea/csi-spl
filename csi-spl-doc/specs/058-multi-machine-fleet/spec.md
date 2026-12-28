@@ -854,3 +854,128 @@ would break it.
 | `~/.spool/src`, `~/.spool/src-desk-cron` | crontabs and seeds of a box installed in a home | step 3 on that box |
 
 Test: `csi-spl-orc/src/bash/tests/spl-box-paths.tst.sh`.
+
+## 12. No agent works without a tmux window: database, API, two-hour check (SPL-9847)
+
+Owner HUM-10, t1 `10651d6b`, 2026-12-28 07:41Z to 07:42Z: msg `39045ac3`
+"Now let's codify this.", `f454ef01` "Enforce it both on the DB level and the
+API level.", `afe18fa7` "and at a bi-hourly check for the orchestrator".
+"This" is the hourly prompt of that discussion ("NO WINDOW. For every agent
+listed without a window, check its box. No process: close the record. A
+running process without a window: save its unpushed work on a wip/ branch,
+stop it, close the record."), and the rule behind it is SPL-8341 (2026-12-17):
+"anything which is not visible via tmux CANNOT RUN in the spool-hub". What the
+owner was told (msg `7970140b`): the database refuses a running record without
+machine and window; the API refuses an agent with no window, or one its machine
+does not report (no job, no messages, the refusal says why); the check runs
+every two hours; first report only, then refuse; the hourly prompt stays until
+the check has run well for a day.
+
+### 12.1 Where a running agent is recorded today
+
+Read on master `4aabd71d0`:
+
+| record | where | holds a window? |
+|---|---|---|
+| the identity record | `<spool root>/agents/<ID>.json` on its machine (`agent-identity.inc.sh`) | no: pid, process start, worktree, `alive` |
+| the registry | `<spool root>/registry.tsv` on its machine | no: id, window name at spawn, worktree |
+| the lane row | hub table `fleet_lanes` (rdb `0096`, state `live`/`paused`/`done`, rdb `0354`), one row per `<ID>@<box>`, put by `spool lane` (`onLane`, `internal/hub/box_lane.go`) | no column; `agent_box` is the machine |
+| the box's window report | the box's `BOX-0` lane row, scope `live=<ids>` (`spl_lane_box_report`, every 5 min), read by `internal/hub/lanes_tmux.go` (spec 153 3.41): fresh for 15 min | yes, per box, as a list of ids, cut at 500 characters |
+| the window | the tmux window name on the machine (`spool_id_of_window_var`) | the truth |
+
+The machine is in the lane row; the window is only in the box report, a
+different row, and only as an id in a list. Nothing joins the two in the
+database, so nothing there can refuse a running lane with no window.
+
+### 12.2 The one place: the lane row
+
+`fleet_lanes` gets two columns, written by the box with every put and by the
+box report tick for each of its live lanes:
+
+- `tmux_window text NOT NULL DEFAULT ''`: `<session>:<window index>` and the
+  window name, as the box read it, at most 200 characters.
+- `window_at timestamptz`: when the box last saw that window.
+
+and one more for the reasoned exceptions (12.5):
+`no_window_reason text NOT NULL DEFAULT '' CHECK (no_window_reason IN ('', 'desk_service', 'starting'))`.
+
+The constraint (slice 3, after slice 2 has filled the column):
+
+```sql
+ALTER TABLE fleet_lanes ADD CONSTRAINT fleet_lanes_live_has_window
+  CHECK (state <> 'live' OR agent_id LIKE 'BOX-%' OR tmux_window <> '' OR no_window_reason <> '')
+  NOT VALID;
+-- after a day with no violating row (12.6):
+ALTER TABLE fleet_lanes VALIDATE CONSTRAINT fleet_lanes_live_has_window;
+```
+
+`agent_box` is already `NOT NULL` with its pattern (rdb 0096), so "machine"
+needs no new check. A `paused` row needs no window: a pause stops the process;
+one that still runs is seen by the two-hour check as a process (12.4). The
+database cannot read a clock against `window_at`, so "how old" is the API's
+(12.3), and `starting` is allowed by the database and timed by the API.
+
+### 12.3 What the API refuses, and with which answer
+
+The box is proven by the authenticated hello (`x.box`, the same source as
+`writer_box`), never by the frame. "Its machine reports the window" means:
+the lane row of `<ID>@<box>` has `tmux_window <> ''` and `window_at` within
+**15 min** (three box ticks, the same limit as `fleetLaneWindowsFresh`), or
+the box's fresh `BOX-0` report lists the id.
+
+| call | refused when | answer |
+|---|---|---|
+| `spool lane` put (`onLane`), state `live` | no `tmux_window` and no `no_window_reason`, or `starting` older than 10 min | error frame `no_window`: "lane c-102@box-a has no tmux window: an agent runs only in a tmux window (SPL-8341); start it in one, or close the lane" |
+| a message send from an agent id (`onSend`) | the sender's own row has no fresh window (above) | error frame `no_window`, nothing stored: "c-102@box-a has no tmux window on box-a (last seen 08:15Z); it may not send (SPL-8341)" |
+| a message claim (`onClaim`, the peer claim of spec 068: how a seat takes work) | same | error frame `no_window`, no message handed out, same text |
+| none of these | a person's browser send (`wuiSend`); a role seat's send (it runs in tmux too, but a refusal would silence the dispatch) is logged, never refused, until slice 4 has run a day | |
+
+### 12.4 The two-hour check (slice 1, this lane)
+
+`cd csi-spl-orc && ./run -a do_spl_nowindow_check`, on each machine, about
+its own processes and windows only. An agent counts as in a window when a
+live pane's window name carries its id, or one of its processes runs under a
+pane (a renamed window). It looks twice, `NOWIN_LOOK_GAP_S` (90 s) apart, and
+names only the same pid without a window both times. Report: one `PLAN` line
+per agent. Enforce (`NOWIN_MODE=enforce DRY_RUN=0`): the existing close,
+`tmux-close-window.sh --agent <id> --retire`; when it refuses for unsaved
+work (rc 6), the existing `do_spl_lane_handover_wip` saves it on
+`wip/handover/<id>` and the close is asked once more. A second refusal leaves
+the agent `KEPT`: the close's own proofs stand, nothing is forced. The timer
+line is in code (`NOWIN_CMD=cron-line`, `23 */2 * * *`, dry run); no action
+installs it yet (slice 5).
+
+### 12.5 The exceptions, each with its reason
+
+| case | rule | why |
+|---|---|---|
+| a start in progress | `no_window_reason='starting'`, for 10 min (API); the check's second look | a start may put its lane row before its window is named (not measured yet: slice 2 reads the spawn, restore and fallback order); a start must not be refused by its own first put |
+| a rotation or restore | the id has a window when any of its processes has one | two processes, one window, for a moment |
+| a vendor's own short-lived process | the second look | seen on sat 07:26Z 2026-12-28: gone by itself within a minute |
+| a desk service (`SPL_DESK_AGENT_IDS`) | `no_window_reason='desk_service'`; the check skips it (`wls_id_refused`) | it has no window by design and runs no AI CLI |
+| a role seat 001..003 | has a window like any agent; the check skips it; the API logs, never refuses (12.3) | a refusal must not silence the dispatch; it is rotated, never closed this way |
+| a person's own session | a vendor CLI with no agent id is not an agent: the check skips it, the API never sees it as one | `do_spl_idless_process_close` is its own tool (SPL-8449) |
+| a machine whose report is late | a box report older than 15 min is no report: the API refuses only that box's agents that have no fresh row of their own, and says "box-a has not reported its windows since 08:15Z" | a late report must not silence the whole fleet; it silences only what it cannot vouch for, and says why |
+| a window of an agent that has left | not this rule: the lanes page shows it (spec 153 3.41) | a window with no process is visible, not hidden |
+
+### 12.6 The switch: report, then refuse, and the way back
+
+One switch per workspace, `tenant.settings.no_window` = `report` (default) or
+`refuse`, plus the box's `NOWIN_MODE` for the check. In `report` the API
+answers as before and writes one line per would-be refusal to the hub log
+(`no_window_report`), counted per workspace; the database constraint stays
+`NOT VALID`. `refuse` is set by the workspace admin after a day with zero
+would-be refusals that were wrong. The way back is one setting: `report`
+again; the constraint is dropped by a forward migration only if it ever
+refuses a right row. The hourly prompt of t1 `10651d6b` stays until the check
+has run well for a day.
+
+### 12.7 The slices
+
+| # | slice | about | red test first |
+|---|---|---|---|
+| 1 | the two-hour check, report by default (this lane) | `csi-spl-orc/src/bash/run/spl-nowindow-check.func.sh` | `csi-spl-orc/src/bash/tests/spl-nowindow-check.tst.sh`: an agent without a window is named; one in a window is not; one gone at the second look is not; a dry run stops nothing; unpushed work stops the close |
+| 2 | the columns and the box writing them | rdb migration (`tmux_window`, `window_at`, `no_window_reason`), `spool lane` and `spl_lane_box_report` | a Postgres store test: a put carries the window; the box tick refreshes `window_at` |
+| 3 | the constraint, `NOT VALID` | rdb migration | a store test: a live row with no window and no reason is refused; `BOX-0`, paused and done rows pass |
+| 4 | the API refusals behind the switch | `onLane`, `onSend`, `onClaim` | hub tests: report mode logs and passes; refuse mode answers `no_window` with the text above; a late box report refuses only rows with no fresh window of their own |
+| 5 | the timer and the day of report | the cron install action for `NOWIN_CMD=cron-line`; then `NOWIN_MODE=enforce` | an install test: one tagged line, idempotent; the switch to enforce after a day of clean reports, on the owner's go |

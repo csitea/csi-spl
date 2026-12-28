@@ -172,16 +172,21 @@ card_tail() {
 # ```poll fence, from no person) that no person answered: no person's post
 # opens with "Poll: <its msg id>" and holds an "Answer:" line (the format and
 # the reading of _spl_poll_ack_scan / _spl_poll_ack_topic in
-# spl-desk-poll-ack.func.sh). 1 when the topic cannot be read.
+# spl-desk-poll-ack.func.sh). A form past its end time (its line `Ends:
+# 2026-12-26T10:30Z`, SPL-9830, the test of search.PollEnded) is not open.
+# 1 when the topic cannot be read.
 card_open_forms() {
-  local nd
+  local nd now
+  now="$(TZ=UTC printf '%(%Y-%m-%dT%H:%M:%S)T' "${CARD_NOW:--1}")"
   nd="$(card_tail "$1")" || return 1
   nd="$(grep '^{' <<<"$nd")" || return 1
-  jq -s -e 'def person: (.from // "" | tostring | test("^(HUM|RSP|GST)-"));
+  jq -s -e --arg now "$now" 'def person: (.from // "" | tostring | test("^(HUM|RSP|GST)-"));
+    def ended: [capture("(^|\n)```poll[ \t\r]*\n([^`\n][^\n]*\n|\n)*?[ \t]*ends:[ \t]*(?<e>[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(:[0-9]{2})?)Z"; "i")
+      | .e | sub(" "; "T")] | length > 0 and .[0] <= $now;
     [.[] | select(person) | (.body // "" | tostring | split("\n")) as $l
       | select(any($l[1:][]; test("^Answer(\\s+[0-9]+)?:\\s+[A-Za-z0-9,]+")))
       | ($l[0] | capture("^Poll:\\s*(?<p>[0-9a-f-]{36})\\s*$")? | .p)] as $ans
-    | [.[] | select((person | not) and (.body // "" | tostring | contains("```poll"))) | .msg_id // empty]
+    | [.[] | select((person | not) and (.body // "" | tostring | contains("```poll") and (ended | not))) | .msg_id // empty]
     | unique | map(select(. as $i | $ans | index($i) | not)) | length' <<<"$nd" 2>/dev/null
 }
 

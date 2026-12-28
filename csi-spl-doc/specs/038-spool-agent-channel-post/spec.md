@@ -398,7 +398,8 @@ delivers again; a non-owner member is refused. Each gate removed turns it red.
   has ended and takes no answer (`pollEnded` in `csi-spl-wui/src/utils/poll.mjs`,
   `PollForm.vue`), and `is:unanswered`, so the **Unanswered polls** view, leaves
   it out (`search.PollEnded`, the same test in SQL in
-  `internal/store/search_unanswered.go`). A line that is no UTC time is
+  `internal/store/search_unanswered.go`), and so does the open forms count
+  of `topic-status-card.sh` (`card_open_forms`). A line that is no UTC time is
   refused by FR-047's rule. The hub does not refuse an answer that comes
   after the end by another way (a typed reply, an old open page). Proof:
   `csi-spl-wui/tests/unit/poll-control.test.mjs`,

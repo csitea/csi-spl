@@ -361,6 +361,14 @@ hasnt "one topic: no other topic printed" "## $T1" "$out"
 eq "one topic: the topic read once" "tail $T6" "$(cat "$T_TMP/tail.log")"
 eq "one topic: no hub post or edit" 0 "$(calls)"
 eq "one topic: no result post" 0 "$(wc -l <"$T_TMP/results.tsv" | tr -d ' ')"
+# SPL-9830: a form past its `Ends:` time is not open, one that ends later is.
+#   RED CONTROL: without the ended test the count is 4.
+cp "$T_TMP/src/tail.ndjson" "$T_TMP/src/tail.keep"
+n=3; for e in '2026-10-13T04:59Z' 'x: 2026-10-13T04:59Z' '2099-01-01 00:00:30Z'; do
+  printf '{"msg_id":"aaaaaaaa-0000-4000-8000-00000000000%s","from":"c-002@pc","to":"HUM-10","ts":"2026-10-13T03:02:00Z","body":"```poll\\nBy then?\\n(A) yes\\nEnds: %s\\n```"}\n' "$((n++))" "$e" >>"$T_TMP/src/tail.ndjson"
+done
+has "one topic: a form past its end time is not counted" "polls no person answered | 3 |" "$(tick --print --topic "$T6")"
+mv "$T_TMP/src/tail.keep" "$T_TMP/src/tail.ndjson"
 printf '#!/usr/bin/env bash\necho "{\\"asks\\":[]}"\n' >"$B/noasks"; chmod +x "$B/noasks"
 out="$(CARD_ASKS_CMD="$B/noasks" tick --print --topic "$T6")"
 has "red control: no queue read, 0 queued" "0 queued" "$out"

@@ -22,7 +22,8 @@
 //   9 (SPL-7853, owner HUM-10 t1 8a5df2c8 msg 32558baa: "The issues bar should
 //     be collapsible") the chips start folded to one line "<k> in progress of 1 issue",
 //     a button with aria-expanded=false and no chip; a click expands them, a
-//     second folds them back; the choice survives a reload, both ways
+//     second folds them back; a reload folds them (SPL-9810, owner HUM-10 t1
+//     88cf7e74 msg a0c67034: "it should be closed when one opens the topic by default")
 // CONTROL: before SPL-1593 the issue view had no [data-test=issue-discussions]
 // and no "no longer exists" note, so 1-4 fail. Before SPL-3354 the topic page
 // had no [data-test=topic-issue-chip], so 6 fails. Before SPL-7357 /t/<id>
@@ -180,8 +181,10 @@ try {
     await p.click(FOLD).catch(() => {})
     await foldTo(p, true)
     await p.reload({ waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
-    const kept = await foldTo(p, true)
-    ok(`9b ${W}: expanded stays expanded after a reload`, kept?.expanded === 'true' && kept.chips === 1, kept)
+    const again = await foldTo(p, false)
+    ok(`9b ${W}: expanded, then a reload: folded again`, again?.expanded === 'false' && again.chips === 0, again)
+    await p.click(FOLD).catch(() => {})
+    await foldTo(p, true)
     const chips = await p.waitForFunction((sel) => {
       const cs = [...document.querySelectorAll(sel)]
       return cs.length ? cs.map((c) => ({ key: c.dataset.key, href: c.getAttribute('href') || '', aria: c.getAttribute('aria-label') || '' })) : false
@@ -199,12 +202,6 @@ try {
     }, CHIPS)
     ok(`8 ${W}: /t/<id> lands in the channel's split view, the chips in that pane above the title`,
       /^\/channel\/[^/]+$/.test(landed.path) && landed.topic === LIVE && landed.inPane && landed.above && !landed.page, landed)
-    await p.click(FOLD).catch(() => {})
-    await foldTo(p, false)
-    await p.reload({ waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
-    const keptFolded = await foldTo(p, false)
-    ok(`9c ${W}: folded stays folded after a reload`, keptFolded?.expanded === 'false' && keptFolded.chips === 0, keptFolded)
-
     await p.goto(`${server.base}/t/${UNLINKED}`, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
     const shown = await p.waitForFunction(() => document.querySelector('[data-test=topic-section]'), { timeout: NAV_TIMEOUT }).then(() => true).catch(() => false)
     /* the chips read after mount: give that read its time before counting none */

@@ -1,12 +1,11 @@
-// SPL-7853: the linked-issue chips above a topic fold to one line, the choice
-// kept per person. CONTROL: before SPL-7853 src/utils/issue-chips-fold.mjs did
+// SPL-7853: the linked-issue chips above a topic fold to one line, closed each
+// time a discussion is opened (SPL-9810). CONTROL: before SPL-7853 src/utils/issue-chips-fold.mjs did
 // not exist, so every case fails at the import.
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { chipGroups, chipsOf, chipsSummary, chipsOpenKey, readChipsOpen, writeChipsOpen } from '../../src/utils/issue-chips-fold.mjs'
+import { chipGroups, chipsOf, chipsSummary } from '../../src/utils/issue-chips-fold.mjs'
 import { ISSUE_STATUSES } from '../../src/utils/issues.mjs'
-import { memoryStore } from '../../src/utils/prefs.mjs'
 
 const src = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8')
 
@@ -48,22 +47,12 @@ describe('issue chips fold (SPL-7853)', () => {
     assert.deepEqual(chipsSummary(chips.filter((c) => c.archived)), { n: 2, wip: 0 })
     assert.deepEqual(chipsOf(null, () => '/x'), [])
   })
-  it('folded by default; the choice is kept per person, both ways', () => {
-    const store = memoryStore()
-    assert.equal(readChipsOpen('HUM-1', store), false)
-    writeChipsOpen('HUM-1', true, store)
-    assert.equal(readChipsOpen('HUM-1', store), true)
-    assert.equal(readChipsOpen('HUM-2', store), false, 'another person keeps their own default')
-    writeChipsOpen('HUM-1', false, store)
-    assert.equal(readChipsOpen('HUM-1', store), false)
-    assert.equal(chipsOpenKey(''), 'spool.issue-chips-open.in')
-  })
-  it('a junk or unreadable value reads folded', () => {
-    assert.equal(readChipsOpen('HUM-1', memoryStore({ 'spool.issue-chips-open.HUM-1': '"yes"' })), false)
-    assert.equal(readChipsOpen('HUM-1', memoryStore({ 'spool.issue-chips-open.HUM-1': '{' })), false)
-    const broken = { getItem() { throw new Error('denied') }, setItem() { throw new Error('denied') } }
-    assert.equal(readChipsOpen('HUM-1', broken), false)
-    assert.equal(writeChipsOpen('HUM-1', true, broken), false)
+  /* SPL-9810. CONTROL: before it the choice was read from and written to localStorage, per person */
+  it('closed whenever a discussion is opened, and nothing is stored', () => {
+    const vue = src('src/components/TopicIssueChips.vue')
+    assert.match(vue, /const open = ref\(false\)/)
+    assert.match(vue, /watch\(\(\) => props\.taskId, \(id\) => \{\s*open\.value = false\s*void reader\.open\(id\)\s*\}, \{ immediate: true \}\)/)
+    for (const code of [vue, src('src/utils/issue-chips-fold.mjs')]) assert.doesNotMatch(code, /localStorage|storage[GS]et|ChipsOpen|issue-chips-open/)
   })
   it('the component folds with a button that carries aria-expanded, and every locale has the line', () => {
     const vue = src('src/components/TopicIssueChips.vue')

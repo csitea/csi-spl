@@ -1,15 +1,11 @@
 /* SPL-7853 (owner HUM-10, t1 8a5df2c8 msg 32558baa): "The issues bar should
    be collapsible. It just takes too much screen area." The linked-issue chips
-   above a topic (components/TopicIssueChips.vue) start folded to one line; the
-   reader's choice is kept on this device, per signed-in person, through the
-   try/catch helpers of utils/prefs.mjs.
+   above a topic (components/TopicIssueChips.vue) start folded to one line each
+   time a discussion is opened; nothing is stored (SPL-9810).
    SPL-9725 (owner HUM-10, t1 96cccb6b msg 821eda01): "what I want to see is how
    many are work in progress out of the total, and then drill down into how many
    have been done. Or have been archived". The line is "<k> in progress of <n>
    issues"; it opens into the groups of chipGroups. */
-import { storageGetJson, storageSetJson } from './prefs.mjs'
-
-const ISSUE_CHIPS_OPEN_KEY = 'spool.issue-chips-open'
 
 /* done and diss close an issue (utils/issues.mjs) */
 const CLOSED = new Set(['done', 'diss'])
@@ -56,19 +52,4 @@ export function chipGroups(chips) {
 export function chipsSummary(chips) {
   const list = Array.isArray(chips) ? chips : []
   return { n: list.length, wip: list.filter((c) => groupOf(c) === 'wip').length }
-}
-
-/** the storage key of one person's choice; 'in' when the session names nobody */
-export function chipsOpenKey(who) {
-  return `${ISSUE_CHIPS_OPEN_KEY}.${String(who || '') || 'in'}`
-}
-
-/** folded unless this person chose expanded: only the literal true opens */
-export function readChipsOpen(who, store) {
-  return storageGetJson(chipsOpenKey(who), false, store) === true
-}
-
-/** keep this person's choice; false when storage refuses it */
-export function writeChipsOpen(who, open, store) {
-  return storageSetJson(chipsOpenKey(who), open === true, store)
 }

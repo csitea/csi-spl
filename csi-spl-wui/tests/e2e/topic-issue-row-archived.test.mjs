@@ -28,6 +28,20 @@
 //  11 one issue: "1 in progress of 1 issue"
 //  12 (phone) in the longest language and in Hebrew the line is one line, not
 //     cut, and inside the screen
+// SPL-9810 (owner HUM-10, t1 88cf7e74 msg a0c67034): "now when one opens a
+// discussion the issues progress section opens as well, but it should be closed
+// when one opens the topic by default":
+//  13 discussion A opened, its row opened; B: closed; back to A (a link, Back,
+//     Forward, two opened fast one after the other, the pane closed and opened
+//     again): closed, and no frame of the newly opened one drew it open
+//  14 while A is on screen the row stays as the reader set it: a message sent
+//     into it, the connection back, the browser tab hidden and shown again
+//  15 Enter and Space on the button open and close it, aria-expanded says which
+//  16 a reload: closed; the value older versions stored as "open": closed, on
+//     the channel's address and on /t/<id>, and no frame drew it open
+//  17 a click stores nothing
+// CONTROL of 13, 16, 17: before SPL-9810 the choice was stored per person for
+// every discussion, so once opened the row was open in each one.
 // CONTROL: before SPL-9716 the read left archived issues out, so 1-3 find no
 // row and 4 counts 40; a failed read was final, so 5 and 6 find no row.
 //
@@ -258,6 +272,123 @@ async function languages(browser, base, W) {
   }
 }
 
+/* the row's button: aria-expanded with the chips to match, once the discussion's own row is there (`n` issues) */
+const rowIs = (p, n, open) => p.waitForFunction((fold, chip, n, open) => {
+  const b = document.querySelector(fold)
+  return Boolean(b) && new RegExp(` of ${n} issue`).test(b.textContent) && b.getAttribute('aria-expanded') === String(open) && document.querySelectorAll(chip).length === (open ? n : 0)
+}, { timeout: 8000 }, FOLD, CHIP, n, open).then(() => true).catch(() => false)
+/* every frame from now on: "<n of the row> <aria-expanded>", each change once */
+const record = (p) => p.evaluate((fold) => {
+  window.__rowFrames = []
+  if (window.__rowTick) return
+  window.__rowTick = () => {
+    const b = document.querySelector(fold)
+    const f = b ? `${/ of (\d+) issue/.exec(b.textContent)?.[1]} ${b.getAttribute('aria-expanded')}` : 'none'
+    if (window.__rowFrames.at(-1) !== f) window.__rowFrames.push(f)
+    requestAnimationFrame(window.__rowTick)
+  }
+  window.__rowTick()
+}, FOLD)
+const frames = (p) => p.evaluate(() => window.__rowFrames)
+const push = (p, id) => p.evaluate((to) => { void document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$router.push(to) }, `/channel/lobby?topic=${id}`)
+const storedChoice = (p) => p.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('spool.issue-chips-open')))
+
+/* A has 3 issues, B has 1: the count says whose row is drawn */
+const B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+async function closedOnOpen(browser, base, W) {
+  const { p, errors, close } = await newPage(browser, W)
+  await p.goto(`${base}/channel/lobby?topic=${TOPIC}`, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  const openRow = async (n) => (await rowIs(p, n, false)) && (await p.click(FOLD), await rowIs(p, n, true))
+  /* open the row of the discussion on screen, go on by `move`: the next one's row is closed and was never drawn open */
+  const step = async (name, from, to, move) => {
+    const opened = await openRow(from)
+    await record(p)
+    await move()
+    const closed = await rowIs(p, to, false)
+    const seen = await frames(p)
+    ok(`13 ${W}: ${name}: the row is closed, never drawn open`, opened && closed && !seen.includes(`${to} true`), { opened, closed, seen })
+    /* from here each step stands alone */
+    if (!closed && (await p.$eval(FOLD, (b) => b.getAttribute('aria-expanded')).catch(() => '')) === 'true') await p.click(FOLD)
+  }
+  await step('from A to B by a link', 3, 1, () => push(p, B))
+  await step('back to A by a link', 1, 3, () => push(p, TOPIC))
+  await step('Back to B', 3, 1, () => p.goBack())
+  await step('Forward to A', 1, 3, () => p.goForward())
+  await step('B, A and B opened fast one after the other', 3, 1, async () => { for (const id of [B, TOPIC, B]) await push(p, id) })
+  const opened = await openRow(1)
+  await p.evaluate(() => document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$pinia._s.get('topic').close())
+  await p.waitForFunction((row) => !document.querySelector(row), { timeout: 8000 }, ROW)
+  await record(p)
+  await p.evaluate((id) => document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$pinia._s.get('topic').openTopic(id), B)
+  const again = await rowIs(p, 1, false)
+  ok(`13 ${W}: the pane closed and the same discussion opened again: closed`, opened && again && !(await frames(p)).includes('1 true'), { opened, again, seen: await frames(p) })
+  ok(`8 ${W}: no page errors going from one to the other`, errors.length === 0, errors)
+  await close()
+}
+
+async function staysAsSet(browser, base, W) {
+  const { p, close } = await newPage(browser, W)
+  await p.goto(`${base}/channel/lobby?topic=${TOPIC}`, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  await rowIs(p, 3, false)
+  await p.focus(FOLD)
+  const keys = []
+  for (const [key, open] of [['Enter', true], ['Enter', false], ['Space', true], ['Space', false]]) {
+    await p.keyboard.press(key)
+    keys.push(await rowIs(p, 3, open))
+  }
+  ok(`15 ${W}: Enter and Space open and close the row, aria-expanded says which`, keys.every(Boolean), keys)
+  await p.click(FOLD)
+  await rowIs(p, 3, true)
+  await record(p)
+  const text = `a line sent at ${W}`
+  await p.type('form.composer.omnibox--global textarea', text)
+  await p.click('form.composer.omnibox--global [data-testid=send]')
+  const sent = await p.waitForFunction((text) => document.querySelector('[data-test=topic-section] .feed-body')?.textContent.includes(text), { timeout: 8000 }, text).then(() => true).catch(() => false)
+  await p.evaluate(() => {
+    window.dispatchEvent(new Event('offline'))
+    window.dispatchEvent(new Event('online'))
+    for (const state of ['hidden', 'visible']) {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+  })
+  await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+  const seen = await frames(p)
+  ok(`14 ${W}: a message, the connection back and the tab shown again leave the opened row open`, sent && seen.join() === '3 true' && await rowIs(p, 3, true), { sent, seen })
+  ok(`17 ${W}: nothing is stored`, (await storedChoice(p)).length === 0, await storedChoice(p))
+  await close()
+}
+
+async function closedOnReload(browser, base, W) {
+  const { p, close } = await newPage(browser, W)
+  await p.goto(`${base}/channel/lobby?topic=${TOPIC}`, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  await rowIs(p, 3, false)
+  await p.click(FOLD)
+  const opened = await rowIs(p, 3, true)
+  await p.reload({ waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  const closed = await rowIs(p, 3, false)
+  ok(`16 ${W}: a reload: closed`, opened && closed, { opened, closed })
+  await close()
+  for (const path of [`/channel/lobby?topic=${TOPIC}`, `/t/${TOPIC}`]) {
+    const old = await newPage(browser, W)
+    await old.p.evaluateOnNewDocument((fold) => {
+      try { for (const who of ['HUM-1', 'dev@example.com', 'in']) localStorage.setItem(`spool.issue-chips-open.${who}`, 'true') } catch { /* private mode */ }
+      window.__rowFrames = []
+      const tick = () => {
+        const e = document.querySelector(fold)?.getAttribute('aria-expanded')
+        if (e && window.__rowFrames.at(-1) !== e) window.__rowFrames.push(e)
+        requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+    }, FOLD)
+    await old.p.goto(`${base}${path}`, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+    const shut = await rowIs(old.p, 3, false)
+    const seen = await frames(old.p)
+    ok(`16 ${W}: ${path.split(/[?/]/)[1]}: the stored "open" of an older version: closed, never drawn open`, shut && seen.join() === 'false', { shut, seen })
+    await old.close()
+  }
+}
+
 const server = await startServer()
 const browser = await launch()
 try {
@@ -267,6 +398,9 @@ try {
     await manyIssues(browser, server.base, W)
     await failedReads(browser, server.base, W)
     await groups(browser, server.base, W)
+    await closedOnOpen(browser, server.base, W)
+    await staysAsSet(browser, server.base, W)
+    await closedOnReload(browser, server.base, W)
     if (W < 821) await languages(browser, server.base, W)
   }
 } finally {

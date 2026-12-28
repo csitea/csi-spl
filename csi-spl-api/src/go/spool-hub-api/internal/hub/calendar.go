@@ -192,7 +192,7 @@ func calendarGuestsJSON(e store.CalendarEvent, viewer string) ([]calendarGuestJS
 // deadlineJSON is an issue's deadline as a read-only grid item.
 func deadlineJSON(i store.Issue) calendarEventJSON {
 	at := rfc(*i.Deadline)
-	return calendarEventJSON{ID: i.Key(), Source: calendarSourceIssue, Title: i.Title, Description: i.Description,
+	return calendarEventJSON{ID: i.Key(), Source: calendarSourceIssue, Title: i.Title, Description: issueTextShown(i),
 		Kind: calendarKindDeadline, StartsAt: at, EndsAt: at, Audience: store.CalendarWorkspace, Mentions: []string{},
 		CreatorType: "human", CreatorID: i.CreatedBy, IssueKey: i.Key(), CreatedAt: rfc(i.CreatedAt), UpdatedAt: rfc(i.UpdatedAt),
 		TimeZone: store.CalendarUTC, Reminders: []calendarReminder{}, Guests: []calendarGuestJSON{}, Specs: []string{}, DoneLines: []string{},

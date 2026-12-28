@@ -43,6 +43,12 @@ func seedCopy(t *testing.T) cpFix {
 	f.human = m.MsgID
 	f.doc = seedMoveDoc(t, f.mvFix, "copied")
 	f.issues = seedMoveIssues(t, f.mvFix)
+	for _, col := range IssueFieldNames { // a link and a bare id in each field alone (SPL-9355 P2-03b)
+		if col != "attr_type" {
+			mvExec(t, f.pg, `UPDATE issues SET `+col+` = $3 WHERE tenant_id = $1 AND number = $2`, f.src, f.issues.child.Number,
+				"see https://"+cpSrcHost+"/t/"+f.tA+" and "+f.thread)
+		}
+	}
 	f.event = f.mvEvent(t)
 	mvExec(t, f.pg, `UPDATE calendar_events SET remind_at = now() + interval '1 day', props = '{"reminders":[{"amount":1,"unit":"hours"}]}' WHERE event_id = $1`, f.event)
 	f.mvHours(t, f.both)
@@ -211,6 +217,16 @@ func (f cpFix) checkIssues(t *testing.T, res ChannelCopyResult) {
 	}
 	if n := mvCount(t, f.pg, `SELECT count(*) FROM fleet_lanes WHERE tenant_id = $1 AND issue_key = ANY($2::text[])`, f.src, cpKeys(res.NewKeys)); n != 1 {
 		t.Errorf("a copy must leave <SRC>'s lane on its old key: %d", n)
+	}
+	for _, col := range IssueFieldNames {
+		want := "see https://" + cpDstHost + "/t/" + res.IDs[f.tA] + " and " + res.IDs[f.thread]
+		if col == "attr_type" {
+			want = IssueFieldUnset
+		}
+		var got string
+		if err := f.row(`SELECT `+col+` FROM issues WHERE tenant_id = $1 AND title = 'child'`, f.dst).Scan(&got); err != nil || got != want {
+			t.Errorf("%s in the copy: %q, want %q (%v)", col, got, want, err)
+		}
 	}
 }
 

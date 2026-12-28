@@ -159,9 +159,9 @@ var legacyCreateDefault = false
 
 // discussionsFor is a create's discussions, resolved and checked. The
 // `discussions` field is strict: every entry must resolve. Without it, the
-// /t/ links in the description (the spec 135 card's Source line, which a
-// `spool` binary older than SPL-1593 still sends) link the ones that
-// resolve, and those that do not are left out. None is a refusal.
+// /t/ links in the description and the set fields (the spec 135 card's Source
+// line, which a `spool` binary older than SPL-1593 still sends) link the ones
+// that resolve, and those that do not are left out. None is a refusal.
 func (s *Server) discussionsFor(ctx context.Context, tenant, actor string, q issueRequest) ([]string, *issueErr) {
 	out, ie := s.namedDiscussions(ctx, tenant, actor, q)
 	if ie != nil {
@@ -184,8 +184,8 @@ func (s *Server) discussionsFor(ctx context.Context, tenant, actor string, q iss
 }
 
 // namedDiscussions resolves the discussions a create names: the explicit
-// list, else the /t/<id> links in its description (an unreadable link there
-// is skipped, a store error is not).
+// list, else the /t/<id> links in its description and its set fields (an
+// unreadable link there is skipped, a store error is not).
 func (s *Server) namedDiscussions(ctx context.Context, tenant, actor string, q issueRequest) ([]string, *issueErr) {
 	out := []string{}
 	if q.Discussions != nil {
@@ -198,10 +198,9 @@ func (s *Server) namedDiscussions(ctx context.Context, tenant, actor string, q i
 		}
 		return out, nil
 	}
-	if q.Description == nil {
-		return out, nil
-	}
-	for _, m := range topicLinkRe.FindAllStringSubmatch(*q.Description, store.IssueDiscussionsMax) {
+	var i store.Issue
+	store.ApplyIssuePatch(&i, store.IssuePatch{Description: q.Description, Fields: store.IssueFieldsPatch(q.issueFieldsRequest)})
+	for _, m := range topicLinkRe.FindAllStringSubmatch(strings.Join(issueText(i), "\n"), store.IssueDiscussionsMax) {
 		id, ie := s.resolveDiscussion(ctx, tenant, actor, strings.ToLower(m[1]))
 		if ie != nil && ie.status == http.StatusInternalServerError {
 			return nil, ie

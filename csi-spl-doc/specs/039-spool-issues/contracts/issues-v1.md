@@ -78,8 +78,8 @@ A label: `{"id":"bug","name":"Bug","color":"#ff0000","created_by":"…","created
 row 6). The text comes with the single read `GET /v1/view/issues/{ref}`,
 which the WUI makes before it opens an issue, so an opened issue never shows
 a blank description. Everything else keeps the text: a live frame (§5), the
-agent list (§6), search (`type:issue`, or an issue-only operator such as `status:wip scans`, matches words in the description; a
-plain query, which searches issues since SPL-7188, matches key and title and
+agent list (§6), search (`type:issue`, or an issue-only operator such as `status:wip scans`, matches words in the description and in
+the set fields of §2.0.1; a plain query, which searches issues since SPL-7188, matches key and title and
 reads `ListIssueSheet`) and
 the hours export. Postgres reads the narrow projection
 (`ListIssueSheet`); the memory store has the one list read.
@@ -103,6 +103,12 @@ five required attributes and the six Definition of Done items, each a string.
 - `attrs` maps the five attributes' line names to the same values;
   `attrs["Type & Priority"]` is `<attr_type>, prio <priority>`. An epic or a
   feature has the fields and no `attrs`.
+- What reads `description` reads every set field too, and an unset one never
+  (row P2-03b): search of issues (§2), a scheduled task's scope, the `/t/`
+  links of a create (§3), and the copy of a channel, which rewrites the topic
+  ids and links in all of them. A calendar deadline's `description` is the
+  issue's, then a `Name: value` line for each set field that has no such line
+  there.
 
 ### 2.1 `unopened`: a new issue, not opened yet (SPL-1559, rdb 0184)
 
@@ -195,7 +201,8 @@ P2-03c). An `attr_type` outside its four values, or a field over 20000
 characters, is `bad_issue` 400. Create needs `title` and at least one discussion (§2.2):
 `discussions` is a list of topic ids, short ids or `/t/` links, each one
 resolved as an add is, `discussion_required` 400 for none. A create with no
-`discussions` field links the `/t/` links of its description that resolve (the
+`discussions` field links the `/t/` links of its description and of the
+fields of §2.0.1 that resolve (the
 spec 135 card's `Source` line, which an older `spool` binary sends); none
 of either is `discussion_required`. The list answer's `default_discussion`
 is the workspace's default (§2.2): the WUI starts a new issue linked to it.

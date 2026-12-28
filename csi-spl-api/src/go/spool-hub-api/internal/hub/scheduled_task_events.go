@@ -344,7 +344,7 @@ func (s *Server) taskEventIssue(ctx context.Context, tenant, on string, out stor
 			cause += "@" + out.UpdatedAt.UTC().Format(time.RFC3339Nano) + "#" + issueStateDigest(out)
 		}
 		_, epic := treeKind(out, s.issueGetterOne(ctx, tenant))
-		ent := search.Entity{Type: search.TypeIssue, Name: key + " " + out.Title, Text: []string{key, out.Title, out.Description},
+		ent := search.Entity{Type: search.TypeIssue, Name: key + " " + out.Title, Text: append([]string{key, out.Title}, issueText(out)...),
 			Status: out.Status, Priority: out.Priority, Assignee: out.Assignee, Labels: slices.Clone(out.Labels),
 			Key: key, Epic: epic, Changed: out.UpdatedAt}
 		i := out
@@ -355,7 +355,7 @@ func (s *Server) taskEventIssue(ctx context.Context, tenant, on string, out stor
 
 // issueStateDigest is 12 hex of the issue fields a task scope reads.
 func issueStateDigest(i store.Issue) string {
-	h := sha256.Sum256([]byte(strings.Join([]string{i.Title, i.Description, i.Status, strconv.Itoa(i.Priority),
+	h := sha256.Sum256([]byte(strings.Join([]string{i.Title, strings.Join(issueText(i), "\x00"), i.Status, strconv.Itoa(i.Priority),
 		i.Assignee, strconv.Itoa(i.Parent), strings.Join(i.Labels, "\x00")}, "\x01")))
 	return hex.EncodeToString(h[:6])
 }

@@ -872,7 +872,8 @@ func (s *Server) eventEntities(ctx context.Context, sq store.SearchQuery, add en
 // query (a default section, SPL-7188) matches the key and title only and
 // reads the list without descriptions where the store has it (P5-06: up to
 // 0.9 MB detoasted per read); type:issue, or a query whose operators narrow
-// it to issues alone ("status:wip scans"), also matches the description.
+// it to issues alone ("status:wip scans"), also matches the description and
+// the set fields (issueText).
 func issueEntities(ctx context.Context, is store.Issues, tenant string, q *search.Query, sq store.SearchQuery, add entityAdd) error {
 	list, withDesc := is.ListIssues, q.Explicit || q.IssuesOnly()
 	if ss, ok := is.(issueSheetStore); ok && !withDesc {
@@ -893,7 +894,7 @@ func issueEntities(ctx context.Context, is store.Issues, tenant string, q *searc
 		_, epic := treeKind(it, get) // epic: (spec 187 D23): the level-1 row above it
 		text := []string{key, it.Title}
 		if withDesc {
-			text = append(text, it.Description)
+			text = append(text, issueText(it)...)
 		}
 		add(search.Entity{Name: key + " " + it.Title, Text: text,
 			Status: it.Status, Priority: it.Priority, Assignee: it.Assignee, Labels: labels, Me: sq.Viewer,

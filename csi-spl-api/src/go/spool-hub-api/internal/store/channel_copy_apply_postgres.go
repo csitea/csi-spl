@@ -498,7 +498,12 @@ func (c *pgCopy) copyIssues() error {
 	if err != nil {
 		return err
 	}
-	return c.rewriteText("issues", "description", "text", `number = ANY(`+cpIntArray(c.newNums)+`)`)
+	for _, col := range append([]string{"description"}, IssueFieldNames[:]...) {
+		if err := c.rewriteText("issues", col, "text", `number = ANY(`+cpIntArray(c.newNums)+`)`); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // cpIntArray is a literal int[]: numbers the counter just gave, never input.

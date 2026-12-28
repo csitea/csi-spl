@@ -28,11 +28,10 @@
 #  11. two components: each one's best test is pinned, so BigPanel.vue's two
 #      higher-scoring tests cannot starve DockBox.vue's under MAX=2
 #  12. the bundle budget (SPL-4129): the part runs wf 10's perf-budget.py
-#      bundle on the bundle it built; over perf-budgets.json -> rc 1, the
-#      FAIL line, no file runs (check 7's small bundle prints PASS)
-#  18. the local margin (SPL-4978): a bundle under the ceiling but within 0.3 KB
-#      of it -> rc 1, wf 10's PASS and the margin FAIL, no file runs; 0.3 KB
-#      under the ceiling runs (the control: same bundle, the ceiling alone moved)
+#      bundle on the bundle it built; a route chunk over perf-budgets.json ->
+#      rc 1, the FAIL line, no file runs (check 7's small bundle prints PASS)
+#  18. the first download over its ceiling, or just under it, only warns
+#      (SPL-9763): rc 0, the WARNING with the largest files, the files run
 #  13. the shell's data-* state attributes (SPL-4139), on 46afd70ba's tree:
 #      A main.css alone selects a test reading one; B the 4 files of that
 #      commit score mobile-stack above master's 22; C still <= MAX files
@@ -123,7 +122,7 @@ printf 'node_modules\n.output\n' >"$R/.gitignore"
 # the real budget script, as wf 10 runs it; ceilings small enough for a stub
 mkdir -p "$R/csi-spl-orc/src/bash/scripts" "$R/csi-spl-doc/specs/027-spool-performance/contracts"
 cp "$PROJ_ROOT/../csi-spl-orc/src/bash/scripts/perf-budget.py" "$R/csi-spl-orc/src/bash/scripts/"
-echo '{"ceilings": {"ci_initial_gzip_kb": 2.0, "ci_home_gzip_kb": 2.0}}' \
+echo '{"ceilings": {"ci_initial_gzip_kb": 2.0, "ci_home_gzip_kb": 2.0, "ci_roadmap_route_gzip_kb": 2.0}}' \
   >"$R/csi-spl-doc/specs/027-spool-performance/contracts/perf-budgets.json"
 g init -q; g add -A; g commit -qm base
 
@@ -169,7 +168,7 @@ PRE_PUSH_E2E=0 _ppe_plan "csi-spl-wui/src/components/FooBar.vue" "$R" && fail "6
 cat >"$T/gen" <<'EOF'
 #!/bin/bash
 echo build >>"$PPE_T/builds"; mkdir -p .output/public/_nuxt
-head -c "${PPE_JS_BYTES:-64}" /dev/urandom | base64 >.output/public/_nuxt/entry.js
+{ head -c "${PPE_JS_BYTES:-64}" /dev/urandom | base64; echo '"roadmap-page"'; } >.output/public/_nuxt/entry.js
 for d in index 200; do echo '<script type="module" src="/_nuxt/entry.js"></script>' >".output/public/$d.html"; done
 EOF
 cat >"$T/run" <<'EOF'
@@ -259,38 +258,36 @@ C="$T/bundles17"; : >"$T/ran"; : >"$T/out15"
 ( export PPE_T="$T" PRE_PUSH_E2E_GENERATE="$T/gen" PRE_PUSH_E2E_RUNNER="$T/run" PRE_PUSH_E2E_BUNDLES="$T/bundles-big" \
     CHROME_PATH=/bin/true TMPDIR="$T" PPE_JS_BYTES=4096
   _ppe_plan "csi-spl-wui/src/components/FooBar.vue" "$R" && _pp_part_wui_e2e "$R" ) >>"$T/out" 2>&1; r=$?
-if [[ "$r" == 1 && ! -s "$T/ran" ]] && grep -q '^FAIL ci_initial_gzip_kb [0-9.]* > 2$' "$T/out" \
+if [[ "$r" == 1 && ! -s "$T/ran" ]] && grep -q '^FAIL ci_roadmap_route_gzip_kb [0-9.]* > 2$' "$T/out" \
    && grep -q '^FAIL: wui-e2e: the bundle is over perf-budgets.json' "$T/out"; then
-  pass "12. a bundle over perf-budgets.json: rc 1, $(grep -m1 '^FAIL ci_initial' "$T/out"), no file ran"
+  pass "12. a bundle over perf-budgets.json: rc 1, $(grep -m1 '^FAIL ci_' "$T/out"), no file ran"
 else
   fail "12. over budget: rc $r, ran '$(cat "$T/ran")'"; sed 's/^/    | /' "$T/out"
 fi
 
-# --- 18. the local margin ------------------------------------------------------------------
+# --- 18. the first download only warns -----------------------------------------------------
 budgets="$R/csi-spl-doc/specs/027-spool-performance/contracts/perf-budgets.json"
 budgets_kept="$(cat "$budgets")"
-reading="$(sed -n 's/^FAIL ci_initial_gzip_kb \([0-9.]*\) > 2$/\1/p' "$T/out" | sed -n 1p)"
-margin_run() {
+reading="$(sed -n 's/^WARN ci_initial_gzip_kb \([0-9.]*\) > 2$/\1/p' "$T/out" | sed -n 1p)"
+size_run() {
   python3 -c 'import sys; print("{\"ceilings\": {\"ci_initial_gzip_kb\": %.1f, \"ci_home_gzip_kb\": 999}}" % (float(sys.argv[1]) + float(sys.argv[2])))' \
-    "$reading" "$1" >"$budgets"
+    "${reading:-0}" "$1" >"$budgets"
   : >"$T/out"; : >"$T/ran"
   ( export PPE_T="$T" PRE_PUSH_E2E_GENERATE="$T/gen" PRE_PUSH_E2E_RUNNER="$T/run" PRE_PUSH_E2E_BUNDLES="$T/bundles-big" \
       CHROME_PATH=/bin/true TMPDIR="$T" PPE_JS_BYTES=4096
     _ppe_plan "csi-spl-wui/src/components/FooBar.vue" "$R" && _pp_part_wui_e2e "$R" ) >>"$T/out" 2>&1
 }
-margin_run 0.2; r=$?
-if [[ "$r" == 1 && ! -s "$T/ran" ]] && grep -q '^PASS ci_initial_gzip_kb ' "$T/out" \
-   && grep -q '^FAIL ci_initial_gzip_kb .* is within the local margin 0.3 of the ceiling' "$T/out" \
-   && grep -q '^FAIL: wui-e2e: the bundle is inside the local margin' "$T/out"; then
-  pass "18a. 0.2 KB under the ceiling: rc 1, wf 10's check passed, the margin refused, no file ran"
+size_run -1.0; r=$?
+if [[ -n "$reading" && "$r" == 0 && -s "$T/ran" ]] && grep -q '^WARNING package size: ci_initial_gzip_kb .* over .*Largest: entry.js ' "$T/out"; then
+  pass "18a. 1 KB over the ceiling: rc 0, the files ran, $(grep -m1 '^WARNING' "$T/out")"
 else
-  fail "18a. inside the margin: rc $r, ran '$(cat "$T/ran")'"; sed 's/^/    | /' "$T/out"
+  fail "18a. over the ceiling: rc $r, ran '$(cat "$T/ran")'"; sed 's/^/    | /' "$T/out"
 fi
-margin_run 0.3; r=$?
-if [[ "$r" == 0 && -s "$T/ran" ]] && ! grep -q 'local margin' "$T/out"; then
-  pass "18b. the control, 0.3 KB under the ceiling: rc 0, the files ran"
+size_run 0.2; r=$?
+if [[ "$r" == 0 && -s "$T/ran" ]] && ! grep -q 'WARN' "$T/out"; then
+  pass "18b. the control, 0.2 KB under the ceiling: rc 0, no warning, the files ran"
 else
-  fail "18b. outside the margin: rc $r, ran '$(cat "$T/ran")'"; sed 's/^/    | /' "$T/out"
+  fail "18b. under the ceiling: rc $r, ran '$(cat "$T/ran")'"; sed 's/^/    | /' "$T/out"
 fi
 printf '%s\n' "$budgets_kept" >"$budgets"
 

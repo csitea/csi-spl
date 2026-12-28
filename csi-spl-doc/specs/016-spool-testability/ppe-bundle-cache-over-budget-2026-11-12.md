@@ -9,7 +9,8 @@
 
 The pre-push part `wui-e2e` moved a freshly built mock bundle into its cache
 (`~/.cache/csi-spl/wui-e2e-bundle/<key>`) before it ran the bundle budget
-(`perf-budget.py bundle`, then the local margin). A bundle that failed the
+(`perf-budget.py bundle`, then the local margin; since SPL-9763 the margin is
+gone and only a route chunk over its ceiling fails). A bundle that failed the
 budget stayed cached under its key, and every later push of the same WUI tree
 re-used it (`wui-e2e: bundle re-used`) and failed the same way, never
 rebuilding. The build also ran under no lock, so two runs in one tree could

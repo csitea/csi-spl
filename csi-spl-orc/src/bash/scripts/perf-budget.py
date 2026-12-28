@@ -33,7 +33,9 @@ Three measurements, nothing else:
 ci_home_gzip_kb, and each route chunk budget the budgets file carries.
 `live` talks to the hosts it is given. `check` compares an already written
 report. A value greater than its ceiling, or a required value that was not
-measured, exits 1. The password, the session cookie and every response body
+measured, exits 1; ci_initial_gzip_kb and ci_home_gzip_kb over their ceiling
+only warn, with the growth and the ten largest files. `package` prints the
+size of the whole build as JSON, for the deploy record. The password, the session cookie and every response body
 stay out of the report and off stdout.
 
 Env for `live` (the action sets these): PERF_WUI_URL, PERF_API_URL,
@@ -78,6 +80,11 @@ CI_DOCS = (
     ("ci_home_gzip_kb", "index.html"),
 )
 CI_KEYS = tuple(key for key, _doc in CI_DOCS)
+# Over one of these two is a warning, never a failure (owner, msg b8a15534,
+# SPL-9763): a release is judged by the time people wait (wui-wait.py). A
+# value that was not measured still fails. Every other ceiling fails.
+WARN_KEYS = CI_KEYS
+TOP_FILES = 10
 # Each route chunk budget and the markers of its chunks: a chunk whose text
 # holds one of them is that route's (a quoted data-test value, as the
 # compiled template writes it). Gated when the budgets file has the key, so a
@@ -237,7 +244,9 @@ def check(metrics, ceilings, required):
             lines.append(f"FAIL {key} is not a number")
             ok = False
             continue
-        if got > cap:
+        if got > cap and key in WARN_KEYS:
+            lines.append(f"WARN {key} {got:g} > {cap:g}")
+        elif got > cap:
             lines.append(f"FAIL {key} {got:g} > {cap:g}")
             ok = False
         else:
@@ -645,6 +654,64 @@ def bundle_report(pub):
     return report
 
 
+def largest_files(pub, doc):
+    """The ten largest first-download files of a document: "name KB" each."""
+    nuxt = os.path.join(pub, "_nuxt")
+    with open(os.path.join(pub, doc), encoding="utf-8", errors="replace") as f:
+        names = initial_names(f.read())
+    sizes = []
+    for name in names:
+        path = os.path.join(nuxt, name)
+        if os.path.isfile(path):
+            with open(path, "rb") as f:
+                sizes.append((gzip_len(f.read()), name))
+    return [
+        f"{name} {kb_of(n):g} KB" for n, name in sorted(sizes, reverse=True)[:TOP_FILES]
+    ]
+
+
+def warn_sizes(pub, metrics, budgets):
+    """One visible warning per document over its ceiling: the size, the growth
+    since the recorded basis, the largest files. On GitHub also an annotation
+    and a line in the run's summary."""
+    with open(budgets, encoding="utf-8") as f:
+        whole = json.load(f)
+    basis = (whole.get("basis") or {}).get("metrics") or {}
+    for key, doc in CI_DOCS:
+        got, cap = metrics.get(key), whole["ceilings"].get(key)
+        if got is None or cap is None or got <= cap:
+            continue
+        text = f"{key} {got:g} KB is {got - cap:.1f} KB over {cap:g}"
+        if key in basis:
+            text += f", {got - basis[key]:+.1f} KB since the recorded {basis[key]:g}"
+        text += f" ({doc}). Largest: " + ", ".join(largest_files(pub, doc))
+        print(f"WARNING package size: {text}")
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            print(f"::warning title=package size::{text}")
+            summary = os.environ.get("GITHUB_STEP_SUMMARY")
+            if summary:
+                with open(summary, "a", encoding="utf-8") as f:
+                    f.write(f"**Package size warning:** {text}\n\n")
+
+
+def cmd_package(args):
+    """Every file of the build: count and KB, beside the two first downloads."""
+    try:
+        files = size = 0
+        for folder, _dirs, names in os.walk(args.pub):
+            for name in names:
+                files += 1
+                size += os.path.getsize(os.path.join(folder, name))
+        out = {"files": files, "kb": round(size / 1024.0)}
+        for key, (_metric, doc) in zip(("first_gzip_kb", "home_gzip_kb"), CI_DOCS):
+            out[key] = bundle_dir(args.pub, doc)[0]
+    except (OSError, ValueError) as err:
+        print(f"FAIL {err}", file=sys.stderr)
+        return 1
+    print(json.dumps(out))
+    return 0
+
+
 def cmd_bundle(args):
     try:
         report = bundle_report(args.pub)
@@ -658,7 +725,9 @@ def cmd_bundle(args):
         print(
             f"ROUTE {key} {row['chunks']} chunk(s) gzip {row['gzip_kb']:g} KB raw {row['raw_kb']:g} KB"
         )
-    return finish(report, ceilings, "ci", args.out)
+    rc = finish(report, ceilings, "ci", args.out)
+    warn_sizes(args.pub, report["metrics"], args.budgets)
+    return rc
 
 
 def cmd_check(args):
@@ -719,6 +788,10 @@ def main(argv):
     bundle.add_argument("--budgets", required=True)
     bundle.add_argument("--out")
     bundle.set_defaults(fn=cmd_bundle)
+
+    package = sub.add_parser("package")
+    package.add_argument("--pub", required=True)
+    package.set_defaults(fn=cmd_package)
 
     check_p = sub.add_parser("check")
     check_p.add_argument("--report", required=True)

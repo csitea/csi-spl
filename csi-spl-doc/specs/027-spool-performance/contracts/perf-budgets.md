@@ -25,7 +25,18 @@ p95 is interpolated, so it is not the maximum of a short run.
 A value greater than its ceiling exits 1. A required value that was not
 measured exits 1. A value equal to its ceiling passes.
 
-The CI gzip ceiling is 210 KB, tight enough that about 17 KB of initial JS fails it. The dev gzip ceiling is 1.10 times the live measurement, rounded up to 0.1 KB. View ceilings are reused-connection TTFB: the greater of twice the p95 and 1.25 times the slowest sample, rounded up. A new connection's DNS time is recorded on each sample and is not the fail line.
+**Two ceilings only warn: `ci_initial_gzip_kb` and `ci_home_gzip_kb`**
+(SPL-9763, owner HUM-10, t1 c5378883, msg b8a15534: "By waiting time: build
+points 1 and 2, then turn the size limit into a warning"). It replaces the
+older rule "no raise, cut first" for these two. Over the ceiling the check
+prints `WARN` and one `WARNING package size:` line with the size, the KB over
+the ceiling, the growth since `basis.metrics` and the ten largest files, and
+exits 0; in CI the line is also an annotation and part of the run's summary.
+Not measured still exits 1. Whether a release is good is decided by the time
+people wait: spec 066 section 14, which also says how growth reaches the
+dispatch holder.
+
+The ceilings in force are in `perf-budgets.json`. The dev gzip ceiling is 1.10 times the live measurement, rounded up to 0.1 KB. View ceilings are reused-connection TTFB: the greater of twice the p95 and 1.25 times the slowest sample, rounded up. A new connection's DNS time is recorded on each sample and is not the fail line.
 
 ## Basis
 
@@ -51,8 +62,10 @@ Reused-connection view TTFB, n=12, warmup=1, 2026-09-25T19:50:48Z, hub `143229e5
 ## Where it runs
 
 - Dev (or prd) numbers: `ENV=dev TENANT_ID=t1 DRY_RUN=0 ./run -a do_spl_perf_budget` from `csi-spl-orc`. Dry run makes no request. `PERF_REQUIRE=none` records without comparing.
-- CI: workflow 10, job `wui-e2e`, after the mock `nuxt generate`, runs `perf-budget.py bundle` and fails when `ci_initial_gzip_kb` is over 210. The quality gate stays offline, so the live timings are not part of that job.
-- Locally: the pre-push `wui-e2e` part runs the same `perf-budget.py bundle` and also refuses a reading within 0.3 KB under `ci_initial_gzip_kb` (`_ppe_budget_margin`, SPL-4978), since CI has read up to 0.3 KB above this box on one source. The ceiling stays as it is; only the local refusal comes early.
+- CI: workflow 10, job `wui-e2e`, after the mock `nuxt generate`, runs `perf-budget.py bundle`: a route chunk over its ceiling fails, the two first downloads over theirs warn. The quality gate stays offline, so the live timings are not part of that job.
+- Locally: the pre-push `wui-e2e` part runs the same `perf-budget.py bundle`, with the same warnings. The local refusal 0.3 KB under the ceiling (SPL-4978) is gone with SPL-9763.
+
+- Per release: `perf-budget.py package --pub <dir>` prints the count and KB of all files and both first downloads as JSON; workflow 30 stores it with the deploy (spec 066 section 14.5).
 
 ## Control
 

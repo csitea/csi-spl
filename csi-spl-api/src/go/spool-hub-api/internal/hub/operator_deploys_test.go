@@ -199,6 +199,49 @@ func TestOperatorDeploysIngest(t *testing.T) {
 	}
 }
 
+// TestOperatorDeploysPackage (SPL-9763 GATE): a WUI deploy carries the size of
+// its package and the stored row gives it back; a deploy without one has none.
+// RED CONTROL: a part missing, a zero, or a package on a hub deploy is 400 and
+// writes nothing.
+func TestOperatorDeploysPackage(t *testing.T) {
+	e, tid, ed, _ := deployEnv(t)
+	post := func(component, sha string, pkg map[string]any) (int, map[string]any) {
+		body := map[string]any{"env": "dev", "component": component, "version": "v2.0.8-c5", "commit_sha": sha}
+		if pkg != nil {
+			body["package"] = pkg
+		}
+		return opCall(t, e, tid, http.MethodPost, "/v1/operator/deploys", "good", body)
+	}
+	good := map[string]any{"files": 4211, "kb": 98765, "first_gzip_kb": 153.2, "home_gzip_kb": 347.1}
+	for name, c := range map[string]struct {
+		component string
+		pkg       map[string]any
+	}{
+		"a part missing":   {"wui", map[string]any{"files": 4211, "kb": 98765, "first_gzip_kb": 153.2}},
+		"zero files":       {"wui", map[string]any{"files": 0, "kb": 98765, "first_gzip_kb": 153.2, "home_gzip_kb": 347.1}},
+		"on a hub deploy":  {"hub", good},
+		"an unknown field": {"wui", map[string]any{"files": 1, "kb": 1, "first_gzip_kb": 1, "home_gzip_kb": 1, "x": 1}},
+	} {
+		if code, out := post(c.component, randSHA(t), c.pkg); code != http.StatusBadRequest {
+			t.Errorf("RED CONTROL %s: %d %v, want 400", name, code, out)
+		}
+	}
+	if r, ok, _ := ed.LatestEstateDeploy(context.Background(), tid, "dev", "wui"); ok {
+		t.Fatalf("a refused package wrote a row: %+v", r)
+	}
+	sha := randSHA(t)
+	if code, out := post("wui", sha, good); code != http.StatusOK {
+		t.Fatalf("GATE: %d %v", code, out)
+	}
+	want := store.DeployPackage{Files: 4211, KB: 98765, FirstGzipKB: 153.2, HomeGzipKB: 347.1}
+	if r, ok, err := ed.LatestEstateDeploy(context.Background(), tid, "dev", "wui"); err != nil || !ok || r.CommitSHA != sha || r.Package == nil || *r.Package != want {
+		t.Fatalf("GATE: the stored package: %+v %v %v", r.Package, ok, err)
+	}
+	if code, out := post("wui", randSHA(t), nil); code != http.StatusOK || out["deploy"].(map[string]any)["package"] != nil {
+		t.Fatalf("a deploy without a package: %d %v", code, out)
+	}
+}
+
 // TestOperatorDeploysOtherEnv (SPL-2848 GATE): the hub keeps the estate's
 // deploys, so the dev hub stores a prd deploy the workflow reports to it
 // (and the prd hub a dev one). RED CONTROL: before SPL-2848 the hub answered

@@ -9,10 +9,15 @@ d8e4385b): "An issue cannot be marked as done if it has not received their
 review PASS and GO and it is not deployeed", "UNLESS the change is actually
 deployed the issue cannot be marked as done".
 
-## 1. The block
+## 1. The six values
 
-Phase 1 keeps the Definition of Done in the issue's description, as
-`<name>: <value>` lines (owner msg 835e06b1). Later the lines get their own fields:
+Each value has its own field on the issue, and the field is the truth
+(SPL-9355, spec 135 section 14.4): `dod_ac`, `dod_review`, `dod_go`,
+`dod_checks`, `dod_trace` and `dod_deploy`, in the order of the lines below.
+The description may hold them too, as a block of `<name>: <value>` lines
+(owner msg 835e06b1). The hub copies a new or changed line into its field; a
+placeholder never replaces a value, and a removed line leaves its field as it
+is. A field nobody has filled reads as its line.
 
 ```
 Definition of Done:
@@ -24,7 +29,7 @@ Definition of Done:
 - Deployed: <sha on master, dev and prd deploy lag, docs path>
 ```
 
-- A line with no evidence holds `pending`. `pending`, an empty value, `-`,
+- A value with no evidence is `pending`. `pending`, an empty value, `-`,
   `tbd`, `todo`, `none` and a bare `n/a` are not evidence, and neither is a
   value whose first word is `pending`, `tbd`, `todo` or `none`
   (`pending prd`, `none yet`).
@@ -41,15 +46,15 @@ Definition of Done:
 
 | where | what it does |
 |---|---|
-| hub, `csi-spl-api/src/go/spool-hub-api/internal/hub/issue_dod.go` (`dodGate`, called from `updateIssue`) | a move to `done` of an issue whose description has the block is refused, `409 dod_incomplete`, naming the first line with no evidence and listing the rest; an edit that drops the block is refused, `409 dod_removed`. Epics and features are not gated: they close with their issues. Other moves (`wip`, `diss`, ...) are not gated. |
+| hub, `csi-spl-api/src/go/spool-hub-api/internal/hub/issue_dod.go` (`dodGate`, run by the store's `UpdateIssue` on the row it has locked) | An issue is gated when one of its six fields is set or its description has the block. A gated issue's move to `done` is refused, `409 dod_incomplete`, naming the first value with no evidence and listing the rest; it judges the fields as the request leaves them, so evidence and the move may come in one request. Dropping the block from the description is allowed: the fields keep its values. A request that clears fields so that no value and no block is left is refused, `409 dod_removed`; to withdraw the only evidence, write `pending`. Epics and features are not gated: they close with their issues. Other moves (`wip`, `diss`, ...) are not gated. |
 | orc, `do_spl_issue_dod` (`csi-spl-orc/src/bash/run/spl-issue-dod.func.sh`, parse `csi-spl-orc/src/bash/scripts/issue-dod.py`) | writes the lines from `DOD_AC`, `DOD_REVIEW`, `DOD_GO`, `DOD_CHECKS`, `DOD_TRACE` and `DOD_DEPLOY`, and appends the block when the issue has none. `DOD_DEPLOY_SHA=<sha>` proves the Deployed line instead of taking it as text: `do_check_deploy_lag` (`GRACE_MINUTES=0`) must read every component `current` on dev AND prd, else exit 3 and the line is not written. With `DOD_CLOSE=1` it moves the issue to done once every line has evidence; a line still pending is named and the exit code is 3. |
 | orc, the closer `do_spl_issue_close_landed` | when the citing commit lands, it writes the `Traceability complete` line from the sha before the move to done. If the hub refuses with `dod_incomplete`, it comments the missing lines and records a `dod-wait` ledger row: not a failure, and its cursor moves on. That sha never retries the move. The lane closes the issue with `do_spl_issue_dod DOD_CLOSE=1`. |
 
-Not gated yet: an issue with no block. That is every issue filed before
-SPL-8208, and every issue filed by a path that does not write the block yet.
-The filing paths write it once SPL-8203's `spl_issue_attrs_append` (orc
-`do_spl_issue_create`) is on master. Until then, `do_spl_issue_dod` adds the
-block to an issue.
+Not gated: an issue with no block and none of the six fields set. That is
+every issue filed before SPL-8208, and every issue filed by a path that does
+not write the block yet. The filing paths write it once SPL-8203's
+`spl_issue_attrs_append` (orc `do_spl_issue_create`) is on master. Until then,
+`do_spl_issue_dod` adds the block to an issue.
 
 ## 3. A lane's landed result
 
@@ -76,7 +81,10 @@ holder, t1 457d4cd2).
 - `csi-spl-api/src/go/spool-hub-api/internal/hub/issue_dod_test.go`
   (`TestIssueDoDGate`): the refusal names the line, a missing line counts as
   no evidence, `wip` and `diss` pass, evidence and the move in one patch pass,
-  dropping the block is refused, an issue with no block is not gated.
+  dropping the block is allowed and the issue stays gated, an issue with no
+  block is not gated. `TestIssueDoDGateFields`: the same rules on the fields,
+  through both doors. `TestIssueDoDGateTwoAtOnce`: a field cleared at the same
+  time as the move.
 - `csi-spl-api/src/go/spool-hub-api/internal/hub/issue_dod_parse_internal_test.go`
   (`TestDoDBlockParseEdges`): the parse edges, as a table (name neighbours,
   checkbox and bold, a colon in the evidence, empty, `n/a` with and without

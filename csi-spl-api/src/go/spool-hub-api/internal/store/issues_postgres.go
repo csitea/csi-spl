@@ -335,7 +335,9 @@ func (s *Postgres) UpdateIssue(ctx context.Context, tenant string, number int, p
 			return err
 		}
 		wasEpic, was, wasStatus, wasParent := cur.IsEpic(), cur.Level, cur.Status, cur.Parent
-		applyPatch(&cur, p, by, now)
+		if err := applyPatch(&cur, p, by, now); err != nil {
+			return err
+		}
 		if err := checkIssue(&cur); err != nil {
 			return err
 		}

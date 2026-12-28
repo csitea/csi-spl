@@ -285,9 +285,12 @@ func decodeIssueRequest(w http.ResponseWriter, r *http.Request) (issueRequest, b
 
 // storeIssueErr maps a store refusal.
 func storeIssueErr(err error) *issueErr {
+	var ie *issueErr
 	switch {
 	case err == nil:
 		return nil
+	case errors.As(err, &ie): // the patch's gate, dodGate
+		return ie
 	case errors.Is(err, store.ErrInvalidIssue):
 		return badIssue(strings.TrimPrefix(err.Error(), store.ErrInvalidIssue.Error()+": "))
 	case errors.Is(err, store.ErrUnknownLabel):
@@ -504,9 +507,7 @@ func (s *Server) updateIssue(ctx context.Context, tenant, actor string, number i
 	if ie != nil {
 		return store.Issue{}, ie
 	}
-	if ie := s.dodGate(ctx, is, tenant, number, p); ie != nil { // issue_dod.go, SPL-8208
-		return store.Issue{}, ie
-	}
+	p.Gate = dodGate(p.Fields)
 	loopBefore := s.topicLoopIssueBefore(ctx, tenant, number, p.Status != nil) // spec 182 4.2 step 12
 	out, err := is.UpdateIssue(ctx, tenant, number, p, actor, s.o.Now())
 	if ie := storeIssueErr(err); ie != nil {

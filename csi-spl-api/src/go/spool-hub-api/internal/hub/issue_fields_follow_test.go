@@ -42,7 +42,7 @@ func oldIssue(t *testing.T, e *env, tid, desc string) string {
 }
 
 func TestIssueFieldsFollowLines(t *testing.T) {
-	const gone = "no lines\n\nDefinition of Done:\n" // the head stays: dodGate refuses to drop the block
+	const gone = "no lines\n\nDefinition of Done:\n"
 	old, pend := fieldSet("l-", "Bug"), fieldSet("", "Task, prio 2")
 	for k := range pend {
 		if k != "attr_type" {

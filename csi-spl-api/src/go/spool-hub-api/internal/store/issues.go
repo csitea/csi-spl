@@ -449,6 +449,9 @@ type IssuePatch struct {
 	// and 3 of spec 135 section 14.4 (hub issueFollowLines). UpdateIssue runs
 	// it on the row it has locked, so two updates at once cannot mix.
 	Follow func(was Issue, i *Issue)
+	// Gate, when set, judges the row an update leaves, after Follow and on the
+	// same lock: its error refuses the update (the hub's dodGate).
+	Gate func(was, i Issue) error
 }
 
 // Empty reports a patch that changes nothing.
@@ -690,8 +693,9 @@ func ApplyIssuePatch(i *Issue, p IssuePatch) {
 	}
 }
 
-// applyPatch writes p onto i and restamps the status clocks.
-func applyPatch(i *Issue, p IssuePatch, by string, now time.Time) {
+// applyPatch writes p onto i, restamps the status clocks and asks p's gate.
+func applyPatch(i *Issue, p IssuePatch, by string, now time.Time) error {
+	was := *i
 	if p.Status != nil {
 		st := NormalizeIssueStatus(*p.Status)
 		p.Status = &st
@@ -702,6 +706,10 @@ func applyPatch(i *Issue, p IssuePatch, by string, now time.Time) {
 		stampStatus(i, now)
 	}
 	i.UpdatedBy, i.UpdatedAt = by, now
+	if p.Gate != nil {
+		return p.Gate(was, *i)
+	}
+	return nil
 }
 
 // epicTouched: an update checks the epic rule only when it changes the parent
@@ -930,7 +938,9 @@ func (s *Memory) UpdateIssue(_ context.Context, tenant string, number int, p Iss
 	old := copyIssue(row)
 	row = copyIssue(row)
 	wasEpic, was := row.IsEpic(), row.Level
-	applyPatch(&row, p, by, now)
+	if err := applyPatch(&row, p, by, now); err != nil {
+		return Issue{}, err
+	}
 	row.AutoClosed = false // a person's update ends the auto-close mark (SPL-2607)
 	if err := checkIssue(&row); err != nil {
 		return Issue{}, err

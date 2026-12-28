@@ -1,16 +1,15 @@
 package hub
 
-// The Definition of Done gate (SPL-8208, spec 135 section 9, owner HUM-10
-// t1 457d4cd2 msg 864d29bd). An issue whose description carries a
-// `Definition of Done:` block of six `- <line>: <evidence>` lines cannot move
-// to done while a line has no evidence; an edit that drops the block from such
-// an issue is refused too. An issue with no block (filed before SPL-8208, or
-// by a filer that does not write it yet) is not gated: phase 1 keeps the block
-// in the description (owner msg 835e06b1), its own fields come later.
+// The Definition of Done gate (SPL-8208, spec 135 sections 9 and 14.4, owner
+// HUM-10 t1 457d4cd2 msg 864d29bd). An issue is gated when one of its six
+// dod_* fields is set or its description carries a `Definition of Done:` block
+// of `- <line>: <evidence>` lines. A gated issue cannot move to done while a
+// field has no evidence, and no request may clear the last sign that it is
+// gated. An issue with neither (filed before SPL-8208, or by a filer that
+// writes none) is not gated.
 // The doc: csi-spl-doc/doc/md/issue-definition-of-done.md.
 
 import (
-	"context"
 	"net/http"
 	"regexp"
 	"strings"
@@ -93,7 +92,7 @@ func dodBlock(desc string) (map[string]string, bool) {
 	return ev, true
 }
 
-// dodMissing lists the lines of the block with no evidence, in block order.
+// dodMissing lists the lines of ev with no evidence, in block order.
 func dodMissing(ev map[string]string) []string {
 	var out []string
 	for _, l := range dodLines {
@@ -105,36 +104,51 @@ func dodMissing(ev map[string]string) []string {
 	return out
 }
 
-// dodGate refuses a move to done while a line of the block has no evidence
-// (409 dod_incomplete, naming the lines), and an edit that drops the block
-// (409 dod_removed). An epic or a feature is never gated: it closes with its
-// issues (SPL-1729). The description judged is the one the patch leaves.
-func (s *Server) dodGate(ctx context.Context, is store.Issues, tenant string, number int, p store.IssuePatch) *issueErr {
-	toDone := p.Status != nil && store.NormalizeIssueStatus(*p.Status) == store.IssueDone
-	if !toDone && p.Description == nil {
+// dodState is i's six dod_* values as a read shows them (an unset field reads
+// as its line, until P2-08b), keyed as dodBlock keys them, and whether i is
+// gated: a value is set, or the description has the block.
+func dodState(i store.Issue) (ev map[string]string, gated bool) {
+	_, gated = dodBlock(i.Description)
+	fs := issueFieldsOf(i)
+	ev = map[string]string{}
+	for _, l := range issueFieldLines {
+		if strings.HasPrefix(l.name, "dod_") {
+			v := *l.of(&fs)
+			ev[strings.ToLower(l.line)], gated = v, gated || !issueFieldUnset(v)
+		}
+	}
+	return ev, gated
+}
+
+// dodGate is the gate of an update that sends these fields, for
+// store.IssuePatch.Gate: it judges the locked row as the patch leaves it. It
+// refuses a gated issue's move to done while a value is no evidence (409
+// dod_incomplete, naming the lines), and a request whose dod_* fields would
+// leave a gated issue with no value and no block (409 dod_removed). An epic or
+// a feature is never gated: it closes with its issues (SPL-1729).
+func dodGate(sent store.IssueFieldsPatch) func(was, i store.Issue) error {
+	return func(was, i store.Issue) error {
+		if was.IsEpic() {
+			return nil
+		}
+		_, had := dodState(was)
+		ev, has := dodState(i)
+		if had && !has {
+			for n, l := range issueFieldLines {
+				if strings.HasPrefix(l.name, "dod_") && sent.Values()[n] != nil {
+					return &issueErr{http.StatusConflict, "dod_removed",
+						"a gated issue must keep a Definition of Done value or its block; to withdraw the only evidence write \"pending\" (SPL-8208)"}
+				}
+			}
+		}
+		if i.Status != store.IssueDone || was.Status == store.IssueDone || !had && !has {
+			return nil
+		}
+		if miss := dodMissing(ev); len(miss) > 0 {
+			return &issueErr{http.StatusConflict, "dod_incomplete",
+				"Definition of Done line \"" + miss[0] + "\" has no evidence; missing: " + strings.Join(miss, ", ") +
+					" (SPL-8208: write each with do_spl_issue_dod, then move it to done)"}
+		}
 		return nil
 	}
-	cur, err := is.GetIssue(ctx, tenant, number)
-	if err != nil || cur.IsEpic() {
-		return nil // the update itself answers a missing row
-	}
-	_, had := dodBlock(cur.Description)
-	desc := cur.Description
-	if p.Description != nil {
-		desc = *p.Description
-	}
-	ev, has := dodBlock(desc)
-	if had && !has {
-		return &issueErr{http.StatusConflict, "dod_removed",
-			"the description must keep its Definition of Done block (SPL-8208)"}
-	}
-	if !toDone || !has || cur.Status == store.IssueDone {
-		return nil
-	}
-	if miss := dodMissing(ev); len(miss) > 0 {
-		return &issueErr{http.StatusConflict, "dod_incomplete",
-			"Definition of Done line \"" + miss[0] + "\" has no evidence; missing: " + strings.Join(miss, ", ") +
-				" (SPL-8208: write each with do_spl_issue_dod, then move it to done)"}
-	}
-	return nil
 }

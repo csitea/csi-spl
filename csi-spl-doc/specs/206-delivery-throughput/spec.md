@@ -2571,9 +2571,10 @@ time): `box-stats` (`do_setup_box_stats_cron`), `go-cache-prune`
 found on the tree).
 
 Gate: `csi-spl-orc/src/bash/tests/install-box-crons.tst.sh` case 17, counted
-from the rendered crontab lines (on `origin/master` 17 rows share minute 0:
-red). Acceptance after the landing: `cron-peak-by-job.py` on sat for each of
-the five minutes; the highest is under 313 CPU-s. Not measured yet.
+from the rendered crontab lines (on `cd8dc9a7bf`, before this change, 17 rows
+share minute 0: red); 17e holds topic-status-card in minute 3. Acceptance
+after the landing: `cron-peak-by-job.py` on sat for each of the five minutes;
+the highest is under 313 CPU-s. Not measured yet.
 
 ## 5. Open points for the panel and the owner
 

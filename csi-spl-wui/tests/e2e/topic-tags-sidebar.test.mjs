@@ -26,6 +26,10 @@
 //              tab has Back's fill and sign; 1 mm to 1 mm, 4 px above and under;
 //              44 px targets, no sideways scroll at 360 px with long words, rtl;
 //              a computer: the same colours, no Back, no taller than it was (50 px)
+//   tips       (SPL-9913, owner t1 88cf7e74 msg c2e5e45a) a phone: a tap on a
+//              tab, on the chosen one too, and a scroll after it open no help
+//              though the browser keeps :hover on the tab; a computer: the
+//              pointer opens a tab's help, leaving closes it, also after a click
 //   scroll     a phone, a swipe and a wheel over both lists: down, the logo bar
 //              and the strip go and the box stays, 4 px from the top, live; up,
 //              all are back where they were; a scroll by code and a short list
@@ -39,7 +43,7 @@
 // route for /tag/:slug in the page's own router, so the shell (and this
 // sidebar) stays up on /tag/<a>,<b>. Once T5b's page is there, it is used.
 //
-//   BASE_URL=<generated mock bundle> [ONLY=list,box,keys,scroll,turn] [SHOT_DIR=<dir>] node tests/e2e/topic-tags-sidebar.test.mjs
+//   BASE_URL=<generated mock bundle> [ONLY=list,box,keys,tips,scroll,turn] [SHOT_DIR=<dir>] node tests/e2e/topic-tags-sidebar.test.mjs
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { startServer } from './lib/server.mjs'
@@ -375,6 +379,63 @@ async function focusAndTips(browser, width) {
   await p.close()
 }
 
+/** which of the two help texts show, and which tab the browser holds as hovered */
+const tips = (p) => p.evaluate(() => ({
+  open: ['channels', 'tags'].filter((t) => getComputedStyle(document.getElementById(`sidebar-help-${t}-tip`)).visibility !== 'hidden'),
+  hover: ['channels', 'tags'].filter((t) => document.getElementById(`channels-subtab-${t}`).matches(':hover')),
+  described: ['channels', 'tags'].every((t) => document.getElementById(document.getElementById(`channels-subtab-${t}`).getAttribute('aria-describedby'))?.textContent.trim()),
+  touch: matchMedia('(hover: none) and (pointer: coarse)').matches,
+}))
+const tipsAre = (p, ...want) => until(() => tips(p), (s) => s.open.join() === want.join(), 3000)
+
+/* SPL-9913: a touch browser keeps :hover on the tab last tapped, so the tap
+   that switches the list must not open the help over it. The kept :hover is
+   checked too: without it "no help" would prove nothing. */
+async function tipsOnTap(browser, width) {
+  const p = await open(browser, width, 740, MANY)
+  for (const dir of ['ltr', 'rtl']) {
+    await p.evaluate((dir) => { document.documentElement.dir = dir }, dir)
+    for (const tab of ['tags', 'channels', 'channels']) {
+      await p.tap(`[data-testid=channels-subtab-${tab}]`)
+      const kept = await until(() => tips(p), (s) => s.hover.join() === tab, 3000)
+      await sleep(300)
+      const s = await tips(p)
+      check(`${width} ${dir}: a tap on ${tab} selects it, keeps :hover on it and opens no help`, (await selected(p)).join() === `channels-subtab-${tab}` && kept.hover.join() === tab && s.touch && s.open.length === 0 && s.described, { kept, s })
+      if (dir === 'ltr') await shot(p, `${width}-${tab}-tapped`)
+    }
+  }
+  await p.tap('[data-testid=channels-subtab-tags]')
+  await until(() => tagOrder(p), (o) => o.length === 40)
+  const list = '#channels-subpanel-tags'
+  await swipe(p, (await bars(p, list)).at, -300)
+  const y = await until(() => p.$eval(list, (e) => e.scrollTop), (v) => v > 0, 4000)
+  await sleep(300)
+  const s = await tips(p)
+  check(`${width}: a tap on Tags, then a scroll of its list: no help`, y > 0 && s.open.length === 0, { y, s })
+  await p.keyboard.press('Home')
+  const k = await tipsAre(p, 'channels')
+  check(`${width}: a keyboard on the phone still opens the help of its tab`, k.open.join() === 'channels', k)
+  await p.close()
+}
+
+async function tipsOnHover(browser, width) {
+  const p = await open(browser, width, 900, TAGS)
+  const leave = () => p.mouse.move(width - 40, 860)
+  for (const tab of ['channels', 'tags']) {
+    await p.hover(`[data-testid=channels-subtab-${tab}]`)
+    const on = await tipsAre(p, tab)
+    check(`${width}: the pointer on ${tab} opens its help, and only it`, on.open.join() === tab && !on.touch, on)
+    await leave()
+    const off = await tipsAre(p)
+    check(`${width}: it goes when the pointer leaves ${tab}`, off.open.length === 0, off)
+    await p.click(`[data-testid=channels-subtab-${tab}]`)
+    await leave()
+    const clicked = await tipsAre(p)
+    check(`${width}: after a click on ${tab} nothing stays open once the pointer is away`, clicked.open.length === 0 && (await selected(p)).join() === `channels-subtab-${tab}`, clicked)
+  }
+  await p.close()
+}
+
 /** what is painted at the top of a phone's level 1 */
 const bars = (p, list) => p.evaluate((list, HEAD) => {
   const painted = (e) => {
@@ -546,6 +607,10 @@ try {
   console.log('-- SPL-9840: the box and the scroll')
   if (runs('box')) for (const width of [390, 360, 1440, 1024]) await boxLook(browser, width)
   if (runs('keys')) for (const width of [390, 1440]) await focusAndTips(browser, width)
+  if (runs('tips')) {
+    for (const width of [390, 360]) await tipsOnTap(browser, width)
+    for (const width of [1440, 1024]) await tipsOnHover(browser, width)
+  }
   if (runs('scroll')) for (const [width, motion] of [[390, 'no-preference'], [360, 'reduce']]) await scrollHides(browser, width, motion)
   if (runs('turn')) await turned(browser)
 } finally {

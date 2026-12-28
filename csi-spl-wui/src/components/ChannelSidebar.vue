@@ -1369,8 +1369,14 @@ function askMoveChannel(id: string, targets: { slug: string, name: string }[]) {
 .channels-subtab { flex: 1 1 auto; min-width: 0; min-height: 38px; padding: 2px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border: 3px solid transparent; border-radius: var(--radius-sm); background: transparent padding-box; color: inherit; font: inherit; font-size: 0.875rem; cursor: pointer; }
 .channels-subtab[aria-selected="true"] { background-color: var(--bar-btn-bg); color: var(--bar-btn-fg); font-weight: 600; }
 .create-channel { margin-inline-end: 8px; }
-.channels-subtabs-wrap:has(#channels-subtab-channels:is(:hover, :focus-visible)) #sidebar-help-channels-tip,
-.channels-subtabs-wrap:has(#channels-subtab-tags:is(:hover, :focus-visible)) #sidebar-help-tags-tip { opacity: 1; visibility: visible; }
+.channels-subtabs-wrap:has(#channels-subtab-channels:focus-visible) #sidebar-help-channels-tip,
+.channels-subtabs-wrap:has(#channels-subtab-tags:focus-visible) #sidebar-help-tags-tip { opacity: 1; visibility: visible; }
+/* SPL-9913: not on a touch screen, where a tap leaves :hover behind and the
+   help would stay over the list (the query: main.css, SPL-9804) */
+@media not all and (hover: none) and (pointer: coarse) {
+  .channels-subtabs-wrap:has(#channels-subtab-channels:hover) #sidebar-help-channels-tip,
+  .channels-subtabs-wrap:has(#channels-subtab-tags:hover) #sidebar-help-tags-tip { opacity: 1; visibility: visible; }
+}
 @media (max-width: 820px) {
   .channels-head { gap: 0; margin: 0 1mm 4px; }
   .channels-subtab { min-width: var(--tap); min-height: var(--tap); }

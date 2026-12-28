@@ -1,6 +1,10 @@
 # 150 Topic-list controls and discussion priority
 
-Version v3.6 (2026-12-28, SPL-9840): the row with the tabs Channels and Tags
+Version v3.8 (2026-12-28, SPL-9913): on a touch screen a tap on the tab
+Channels or Tags opens no help text over the list (section 3.3; the owner,
+t1 `88cf7e74`, msg `c2e5e45a`).
+
+v3.6 (2026-12-28, SPL-9840): the row with the tabs Channels and Tags
 over the channel list is the same box, and on a phone the logo bar and the
 section strip go while a list of level 1 is scrolled (section 3.3; the owner,
 t1 `88cf7e74`, msgs `6debf6af`, `870c3145`).
@@ -890,6 +894,12 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
     section at level 1 (`.sidebar-scroll`: Messages, People and the others). A
     tap on a tab or a filter over the list brings the bars back, as the list it
     shows may be too short to.
+  - **Help text of a tab (SPL-9913, msg `c2e5e45a`: "It should show only on
+    hover").** It opens while a mouse pointer rests on the tab or the keyboard's
+    focus is on it, and goes when either leaves. Not by a tap: a touch browser
+    keeps `:hover` on the element last tapped, so the hover rule is off where
+    the main pointer is a finger (`(hover: none) and (pointer: coarse)`, as for
+    the X above). A screen reader has the text always (`aria-describedby`).
   - The heads of the other sections look as before.
 
   Tests: `tests/e2e/topic-tags-sidebar.test.mjs`.

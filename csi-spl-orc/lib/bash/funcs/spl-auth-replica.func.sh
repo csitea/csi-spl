@@ -8,8 +8,12 @@
 # spl_auth_replica_spool <args...>: one `spool auth-replica <args>` as the
 #   desk; its stdout is the JSON answer, a refusal goes to stderr, exit != 0.
 #   AUTH_REPLICA_HUB_CMD (tests) stands in for the hub: it gets the args.
-spl_auth_replica_spool() {
-  if [[ -n "${AUTH_REPLICA_HUB_CMD:-}" ]]; then "$AUTH_REPLICA_HUB_CMD" auth-replica "$@"; return; fi
+spl_auth_replica_spool() { spl_auth_replica_hub auth-replica "$@"; }
+
+# spl_auth_replica_hub <verb> <args...>: one `spool <verb> <args>` as the
+#   desk: auth-replica, or lease (spl-auth-replica-lease.func.sh).
+spl_auth_replica_hub() {
+  if [[ -n "${AUTH_REPLICA_HUB_CMD:-}" ]]; then "$AUTH_REPLICA_HUB_CMD" "$@"; return; fi
   local env tenant box d
   read -r env tenant < <(spl_auth_replica_fleet)
   box="$(spl_desk_box_default)"
@@ -20,7 +24,7 @@ spl_auth_replica_spool() {
   d="$(ENV="$env" spl_desk_dir "$tenant" "$box" "$env" 2>/dev/null)"
   [[ -n "$d" && -d "$d/keys" ]] || { echo "auth-replica: no desk $tenant/$box in $env here" >&2; return 2; }
   timeout -k 1 "${AUTH_REPLICA_TIMEOUT:-60}" env SPOOL_ROOT="$d/spool" SPOOL_KEYS_DIR="$d/keys" SPOOL_BOX_ID="$box" \
-    SPOOL_HUB_URL="$SPL_HUB_URL" SPOOL_TENANT="$tenant" "$SPL_SPOOL" auth-replica "$@" </dev/null
+    SPOOL_HUB_URL="$SPL_HUB_URL" SPOOL_TENANT="$tenant" "$SPL_SPOOL" "$@" </dev/null
 }
 
 # spl_auth_replica_fleet: "<env> <tenant>" of the fleet desk both actions talk

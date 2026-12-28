@@ -405,4 +405,6 @@ Owner HUM-10 on topic `819d8610`, msgs `f23094d6` and `69fc0cbc`, verbatim:
 | v0.6.0 | 2026-10-30 | c-887 | FR-011 / AC-10: a sign-out on the Calendar lands on `/login`, not `/public-calendar` (HUM-24 `71e852ab`, SPL-4400). |
 | v0.6.1 | 2026-10-30 | c-947 | AC-10b: sign-out from every section and tab lands on `/login`, proven live page by page (HUM-10 `19d559a5`, SPL-4423). |
 
-<!-- version: 0.6.1 · updated: 2026-10-30 · last-edit: 2026-10-30T18:45:00Z -->
+| v0.6.2 | 2026-12-28 | c-703 | SPL-9800: on a computer, Day's period title in the tab strip has the open discussion's title colours (fill `--color-accent`, text `--color-on-accent`) at the size of its text, the strip no taller; 3 days, Week and Month keep a plain title (owner HUM-10, t1 88cf7e74 msg 2bde4c41). |
+
+<!-- version: 0.6.2 · updated: 2026-12-28 · last-edit: 2026-10-30T18:45:00Z -->

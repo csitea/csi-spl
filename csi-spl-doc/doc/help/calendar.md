@@ -36,7 +36,8 @@ left edge holds:
   day you click in the year strip becomes its middle day. In **Month**, a
   day's number opens that day in Day.
 - **Hours**, which shows or hides the hours panel on the right;
-- **Today**, the previous and next buttons and the shown dates;
+- **Today**, the previous and next buttons and the shown dates; in **Day**
+  the date stands out in the colours of an open discussion's title;
 - the **⋯** menu (the trash) at the bottom, and the close button at the top.
 
 The round **+** at the grid's bottom right adds an event. The time grid shows
@@ -48,6 +49,12 @@ The shown day and view are kept in the address (`/calendar?d=YYYY-MM-DD`, plus
 
 Events are **public** by default: everyone who can open the workspace sees
 them. Only the event's owner can make an event **private**.
+
+On a phone, in **Day**, the day's name at the top and its Back button sit in
+the same coloured box as an open discussion's title; a tap on the name still
+opens the month picker. In **Month**, the chosen day's name over its events
+is that box too, across the screen. Week, the month's name and Year keep
+their plain titles.
 
 <a id="ws-doc-bc7ebf91-bb60-4dc2-9614-723fe1e74d21"></a>
 ## Imported from Outlook

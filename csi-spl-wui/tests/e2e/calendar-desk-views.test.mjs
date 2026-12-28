@@ -24,6 +24,12 @@
 // block, the feed-header bar, no tab group) every check below but the
 // overlap one FAILS.
 //
+// SPL-9800 (owner HUM-10, t1 88cf7e74 msg 2bde4c41), dark and light: on Day
+//   the period title has the open discussion's title colours (fill and text
+//   = a probe of .topic-heading__title in the same page) at the size of its
+//   text, no taller than Month's one-line title; Week and Month keep theirs.
+//   Control: on origin/master 3cd032b100 Day's title has no fill, so the
+//   fill check FAILs.
 // Run: BASE_URL=<generated mock bundle> SHOT_DIR=/tmp/shots pnpm run test:e2e calendar-desk-views
 import { mkdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -33,6 +39,7 @@ import { E2E_TODAY, pinClock } from './lib/clock.mjs'
 import { startServer } from './lib/server.mjs'
 import { CHROME_LAUNCH_ARGS } from './lib/viewport.mjs'
 import { calAddDays, calWeekStart } from '../../src/utils/calendar-year.mjs'
+import { painted, stripeRefs } from './lib/title-stripe.mjs'
 
 const NAV_TIMEOUT = Number(process.env.NAV_TIMEOUT ?? 60000)
 const results = []
@@ -135,6 +142,17 @@ const cols = (p) => p.$$eval('[data-test=calendar-week-day]', (els) => els.map((
 const waitView = (p, v) => p.waitForFunction((v) => document.querySelector('[data-test=calendar-main]')?.getAttribute('data-view') === v && document.querySelector('[data-test=calendar-main]')?.getAttribute('data-state') === 'ready', { timeout: 10000 }, v).then(() => true, () => false)
 const tab = (v) => `[data-test=calendar-view-tabs] [data-test=calendar-view-${v}]`
 
+/* SPL-9800: the period title in the tab strip */
+const rangeLook = (p) => p.$eval('[data-test=calendar-range]', (el) => {
+  const b = el.getBoundingClientRect()
+  const strip = el.parentElement.getBoundingClientRect()
+  const cs = getComputedStyle(el)
+  const words = document.createRange()
+  words.selectNodeContents(el)
+  const textW = Math.round(words.getBoundingClientRect().width * 10) / 10
+  return { bg: cs.backgroundColor, fg: cs.color, w: Math.round(b.width * 10) / 10, h: Math.round(b.height * 10) / 10, textW, strip: Math.round(strip.width * 10) / 10, text: el.textContent.trim() }
+}).catch(() => null)
+
 async function run(browser, base, theme) {
   console.log(`-- 1440x900 ${theme}`)
   const p = await browser.newPage()
@@ -211,6 +229,11 @@ async function run(browser, base, theme) {
   const wd = await window8(p)
   ok(`(b) ${theme}: Day shows 8 hours from 09:00 too`, Boolean(wd && wd.hours >= 7.8 && wd.hours <= 8.3 && Math.abs(wd.top - 540) <= 5), wd)
   await shot(p, `day-${theme}`)
+  const ref = await stripeRefs(p)
+  const onDay = await rangeLook(p)
+  ok(`SPL-9800 ${theme}: Day's title has the discussion title's fill`, Boolean(onDay && painted(ref.titleBg) && onDay.bg === ref.titleBg), { got: onDay?.bg, want: ref.titleBg })
+  ok(`SPL-9800 ${theme}: and its text colour`, Boolean(onDay && onDay.fg === ref.titleColor), { got: onDay?.fg, want: ref.titleColor })
+  ok(`SPL-9800 ${theme}: the fill is the size of its text, not the strip`, Boolean(onDay && onDay.textW > 0 && onDay.w <= onDay.textW + 8), onDay)
   await p.click(tab('3day')).catch(() => {})
   ok(`(d) ${theme}: 3 days is yesterday, today, tomorrow`, await waitView(p, '3day') && (await cols(p)).join() === [calAddDays(today, -1), today, calAddDays(today, 1)].join(), await cols(p))
   await shot(p, `3day-${theme}`)
@@ -223,6 +246,9 @@ async function run(browser, base, theme) {
   const month = await waitView(p, 'month') && await p.$eval('[data-test=calendar-month-grid]', (el, d) => ({ cells: el.querySelectorAll('[data-test=calendar-month-cell]').length, today: Boolean(el.querySelector(`[data-test=calendar-month-cell][data-day="${d}"][aria-current=date]`)) }), today).catch((e) => String(e))
   ok(`(d) ${theme}: Month opens this month (42 days, today marked)`, Boolean(month && month.cells === 42 && month.today), month)
   ok(`(d) ${theme}: the month shows today's events`, Boolean(await p.$('[data-test=calendar-month-grid] [data-test=calendar-item][data-id="spl4060-short"]')))
+  const onMonth = await rangeLook(p)
+  ok(`SPL-9800 ${theme}: Month's title keeps no fill`, Boolean(onMonth && !painted(onMonth.bg)), onMonth?.bg)
+  ok(`SPL-9800 ${theme}: Day's title is no taller than Month's (one line each)`, Boolean(onDay && onMonth && onDay.h <= onMonth.h + 0.5), { day: onDay?.h, month: onMonth?.h })
   await shot(p, `month-${theme}`)
   await p.click(`[data-test=calendar-month-cell][data-day="${today}"] [data-test=calendar-month-day]`).catch(() => {})
   ok(`(d) ${theme}: a day number in the month opens that day`, await waitView(p, 'day') && (await cols(p)).join() === today, await cols(p))

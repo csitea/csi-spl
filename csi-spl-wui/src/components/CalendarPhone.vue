@@ -29,18 +29,23 @@
     :data-state="state"
   >
     <header class="calphone__head" data-test="calphone-head">
-      <MobileBack />
-      <button
-        type="button"
-        class="calphone__title"
-        data-test="calphone-title"
-        :aria-label="`${title} - ${t('calendar_phone.pick_month')}`"
-        :title="t('calendar_phone.pick_month')"
-        @click="openPanel('picker')"
-      >
-        <span class="calphone__title-text">{{ title }}</span>
-        <UiIcon name="chevron-down" :size="16" />
-      </button>
+      <!-- SPL-9800 (owner HUM-10, t1 88cf7e74 msg 2bde4c41: "In the calendar, this should be the title of the
+           day"): on Day, Back and the title stand in the open discussion's box (.topic-head__bar, main.css);
+           on Month and Week the wrapper draws nothing (display: contents) -->
+      <div class="calphone__titlebar" :class="{ 'topic-head__bar': view === 'day' }" data-test="calphone-title-bar">
+        <MobileBack />
+        <button
+          type="button"
+          class="calphone__title"
+          data-test="calphone-title"
+          :aria-label="`${title} - ${t('calendar_phone.pick_month')}`"
+          :title="t('calendar_phone.pick_month')"
+          @click="openPanel('picker')"
+        >
+          <span class="calphone__title-text">{{ title }}</span>
+          <UiIcon name="chevron-down" :size="16" />
+        </button>
+      </div>
       <button
         type="button"
         class="calphone__icon"
@@ -622,6 +627,16 @@ const { turning, moving, pages, isRtl, onTouchStart, onTouchMove, onTouchEnd, on
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* SPL-9800: Day's title box. The box, Back's round glyph and its line are the open discussion's
+   (.topic-head__bar, main.css); here only its place and its text. It fills the row beside the three
+   icon buttons, 1 mm from the edges; the day's name wraps inside it, cut at 2 lines as a discussion's
+   title is: a day's name fits them at 360 px in every locale, and two lines fit the 44 px row, so the
+   buttons keep their place and the header its one row (spec 106 H8) */
+.calphone__titlebar:not(.topic-head__bar) { display: contents; }
+.calphone__head:has(> .topic-head__bar) { padding-inline: 1mm; }
+.calphone__titlebar.topic-head__bar { flex: 1 1 0; min-height: var(--tap); }
+.calphone__titlebar.topic-head__bar > .calphone__title { padding-inline: 4px; color: var(--color-on-accent); line-height: 1.2; }
+.calphone__titlebar.topic-head__bar .calphone__title-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
 .calphone-menu-back { position: fixed; inset: 0; z-index: var(--z-modal); }
 .calphone-menu {
   position: absolute;

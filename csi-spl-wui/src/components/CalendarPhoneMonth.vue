@@ -59,7 +59,8 @@
     </div>
 
     <section v-if="interactive" class="calmonth__agenda" data-test="calphone-month-agenda" :data-day="day">
-      <h2 class="calmonth__agenda-title">{{ dayName(day) }}</h2>
+      <!-- SPL-9800 (owner HUM-10, t1 88cf7e74 msg 2bde4c41): the chosen day's title in the open discussion's box -->
+      <h2 class="calmonth__agenda-title topic-head__bar" data-test="calphone-month-agenda-title">{{ dayName(day) }}</h2>
       <CalendarHoursLine v-if="hoursLine(day)" class="calmonth__worked" compact :day="day" :data="calHours?.index.value.get(day)" @open="calHours?.open(day)" />
       <p v-if="state === 'failed'" class="calmonth__note">{{ t('calendar.load_failed') }}</p>
       <ul v-else-if="agenda.length" class="calmonth__list">
@@ -339,6 +340,17 @@ function onKey(e: KeyboardEvent) {
   font-weight: 600;
   color: var(--color-heading);
 }
+/* SPL-9800: the box is the open discussion's (.topic-head__bar, main.css), the whole width less 1 mm
+   each side (the page's 16 px padding given back); no Back here, so no line after it */
+.calmonth__agenda-title.topic-head__bar {
+  box-sizing: border-box;
+  min-height: 2rem;
+  margin-inline: calc(1mm - 16px);
+  padding: 2px 8px;
+  color: var(--color-on-accent);
+  overflow-wrap: anywhere;
+}
+.calmonth__agenda-title.topic-head__bar::before { content: none; }
 .calmonth__list {
   margin: 0;
   padding: 0;

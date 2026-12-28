@@ -25,6 +25,13 @@
 // Controls: a planted 2000 px scroller trips H3, a planted 30 px cell H7,
 // the dot-ring probe reads 'none' on a dot with box-shadow removed, and the
 // pre-fix look (opacity 1 on the other months' days) trips the dim check.
+// SPL-9800 (owner HUM-10, t1 88cf7e74 msg 2bde4c41), in the matrix: the
+//   chosen day's title over its list is a box of the open discussion's
+//   title colours (fill and text = a probe of .topic-head__bar and
+//   .topic-heading__title in the same page), the full width less 1 mm each
+//   side, no sideways scroll; the month's name in the header stays without
+//   a box. Control: on origin/master 3cd032b100 there is no
+//   [data-test=calphone-month-agenda-title], so every SPL-9800 check FAILs.
 //
 // Run:
 //   BASE_URL=<generated mock bundle> SHOT_DIR=/var/tmp/shots pnpm run test:e2e calendar-phone-month
@@ -36,6 +43,7 @@ import { E2E_TODAY, pinClock } from './lib/clock.mjs'
 import { startServer } from './lib/server.mjs'
 import { CHROME_LAUNCH_ARGS, applyViewport, setPageViewport } from './lib/viewport.mjs'
 import { calAddDays } from '../../src/utils/calendar-year.mjs'
+import { painted, stripeRefs } from './lib/title-stripe.mjs'
 import { calPhoneMonthGrid, calPhoneRange, calPhoneStep } from '../../src/utils/calendar-phone-nav.mjs'
 
 const NAV_TIMEOUT = Number(process.env.NAV_TIMEOUT ?? 60000)
@@ -342,6 +350,31 @@ const steadyCell = (p, iso) => p.evaluate((sel) => new Promise((res) => {
   requestAnimationFrame(f)
 }), cell(iso))
 
+/* SPL-9800: the chosen day's title, against the open discussion's colours */
+const MM = 96 / 25.4
+async function agendaTitleChecks(p, tag) {
+  const ref = await stripeRefs(p)
+  const a = await p.evaluate((m, r) => {
+    const el = document.querySelector(`${m} [data-test=calphone-month-agenda-title]`)
+    const bar = document.querySelector(`${r} [data-test=calphone-title-bar]`)
+    const b = el?.getBoundingClientRect()
+    return {
+      x: b ? Math.round(b.left * 10) / 10 : -1,
+      w: b ? Math.round(b.width * 10) / 10 : -1,
+      bg: el ? getComputedStyle(el).backgroundColor : '',
+      fg: el ? getComputedStyle(el).color : '',
+      text: el?.textContent?.trim() || '',
+      vw: document.documentElement.clientWidth,
+      headBox: bar ? getComputedStyle(bar).backgroundColor : 'none',
+    }
+  }, MONTH, ROOT)
+  ok(`SPL-9800 ${tag}: the chosen day's title has the discussion title's fill`, a.text.length > 0 && painted(ref.barBg) && a.bg === ref.barBg, { got: a.bg, want: ref.barBg })
+  ok(`SPL-9800 ${tag}: its text has the discussion title's colour`, a.text.length > 0 && a.fg === ref.titleColor, { got: a.fg, want: ref.titleColor })
+  ok(`SPL-9800 ${tag}: the full width less 1 mm each side`, Math.abs(a.x - MM) <= 1 && Math.abs(a.w - (a.vw - 2 * MM)) <= 1.5, { x: a.x, w: a.w, vw: a.vw })
+  ok(`SPL-9800 ${tag}: the month's name in the header has no box`, !painted(a.headBox), a.headBox)
+  ok(`SPL-9800 ${tag}: no sideways scroll`, flatOk(await sideways(p)), await sideways(p))
+}
+
 const server = await startServer()
 const browser = await launch()
 const PHONES = [{ width: 360, height: 780 }, { width: 390, height: 844 }, { width: 820, height: 1180 }]
@@ -358,6 +391,7 @@ try {
         const { p, ctx } = await open(browser, vp, { theme, level: lvl })
         ok(`${tag}: Month renders`, (await rootAttr(p, 'data-view')) === 'month' && Boolean(await p.$(MONTH)))
         await layoutChecks(p, `${tag} today`, lvl)
+        await agendaTitleChecks(p, tag)
         if (lvl === 3) {
           const rings = await dotRings(p)
           ok(`S4-8 ${tag}: dots ${theme === 'light' ? 'draw' : 'need no'} the --cal-dot-ring edge`, rings.length > 0 && rings.every((s) => ringDraws(s) === (theme === 'light')), rings)

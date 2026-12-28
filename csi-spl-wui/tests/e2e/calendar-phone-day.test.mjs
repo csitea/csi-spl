@@ -30,6 +30,17 @@
 //           Asia/Tokyo; a 22:00-02:00 event is marked as continuing
 // S4-6: in Europe/Helsinki 2026-10-25 has 25 rows, 03:00 twice; a tap on
 // the second 03:00 opens the add sheet at 2026-10-25T01:00:00Z.
+// SPL-9800 (owner HUM-10, t1 88cf7e74 msg 2bde4c41), in the matrix: the
+//   header's Back and title stand in a box of the open discussion's colours
+//   (fill, text, Back's round glyph = a probe of .topic-head__bar in the same
+//   page), 1 mm from the edges; Back, the title and the three icon buttons
+//   >= 44x44; at level 3 the three buttons stay beside the box (one header
+//   row) and the day's name is whole. Once per width: the buttons keep their
+//   colours of Week; a tap on the title still opens the month picker, its
+//   arrow inside the box. At 360 in lv (the longest weekday of the 20
+//   locales) and he (right to left): the name whole, one row, no sideways
+//   scroll. Control: on origin/master 3cd032b100 there is no
+//   [data-test=calphone-title-bar], so every SPL-9800 check FAILs.
 //
 // Controls: before T007 there is no [data-test=calphone-day], so every check
 // FAILs; in-run, a planted 30 px wide event trips the H7 width check.
@@ -44,6 +55,7 @@ import { E2E_TODAY, pinClock } from './lib/clock.mjs'
 import { startServer } from './lib/server.mjs'
 import { CHROME_LAUNCH_ARGS, applyViewport, setPageViewport } from './lib/viewport.mjs'
 import { calAddDays } from '../../src/utils/calendar-year.mjs'
+import { painted, stripeRefs } from './lib/title-stripe.mjs'
 
 const NAV_TIMEOUT = Number(process.env.NAV_TIMEOUT ?? 60000)
 const results = []
@@ -84,7 +96,7 @@ const ADDED_KEY = 'spool.mock.calendar-added'
 const SHEET_TITLE = '[data-test=calphone-sheet] [data-test=calphone-sheet-title]'
 
 /** a fresh page on Day: theme, level, zone and fixture events first */
-async function open(browser, vp, { theme = 'dark', level = 3, zone = 'UTC', day = '', added = [] } = {}) {
+async function open(browser, vp, { theme = 'dark', level = 3, zone = 'UTC', day = '', added = [], locale = '' } = {}) {
   const ctx = await browser.createBrowserContext()
   const p = await ctx.newPage()
   await pinClock(p, zone)
@@ -100,7 +112,7 @@ async function open(browser, vp, { theme = 'dark', level = 3, zone = 'UTC', day 
   }, { theme, level, added, key: ADDED_KEY })
   const spec = { ...vp, hasTouch: true }
   await setPageViewport(p, spec)
-  await p.goto(server.base + '/calendar' + (day ? `?d=${day}` : ''), { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  await p.goto(server.base + (locale ? `/${locale}` : '') + '/calendar' + (day ? `?d=${day}` : ''), { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
   await applyViewport(p, spec)
   await p.waitForSelector(DAY, { visible: true, timeout: 15000 }).catch(() => null)
   await p.waitForFunction((r) => document.querySelector(r)?.getAttribute('data-state') === 'ready', { timeout: 10000 }, ROOT).catch(() => {})
@@ -207,6 +219,57 @@ async function layoutChecks(p, tag, vp, lvl) {
   return b
 }
 
+/* SPL-9800: the header's title box as drawn */
+async function titleBox(p) {
+  return p.evaluate((r) => {
+    const box = (el) => {
+      if (!el) return null
+      const b = el.getBoundingClientRect()
+      return { x: Math.round(b.left * 10) / 10, y: Math.round(b.top), w: Math.round(b.width * 10) / 10, h: Math.round(b.height * 10) / 10, r: Math.round(b.right * 10) / 10 }
+    }
+    const q = (s) => document.querySelector(`${r} ${s}`)
+    const bar = q('[data-test=calphone-title-bar]')
+    const title = q('[data-test=calphone-title]')
+    const text = title?.querySelector('.calphone__title-text')
+    const glyph = bar?.querySelector('.mobile-back__glyph')
+    const icons = [...document.querySelectorAll(`${r} [data-test=calphone-head] .calphone__icon`)]
+    return {
+      bar: box(bar),
+      barBg: bar ? getComputedStyle(bar).backgroundColor : '',
+      titleColor: title ? getComputedStyle(title).color : '',
+      glyphBg: glyph ? getComputedStyle(glyph).backgroundColor : '',
+      back: box(bar?.querySelector('.mobile-back')),
+      title: box(title),
+      chev: box(title?.querySelector('svg')),
+      head: box(q('[data-test=calphone-head]')),
+      icons: icons.map((el) => ({ ...box(el), fg: getComputedStyle(el).color, bg: getComputedStyle(el).backgroundColor })),
+      cut: text ? text.scrollWidth > text.clientWidth + 1 || text.scrollHeight > text.clientHeight + 1 : true,
+      text: text?.textContent?.trim() || '',
+      vw: document.documentElement.clientWidth,
+      rtl: bar ? getComputedStyle(bar).direction === 'rtl' : false,
+    }
+  }, ROOT)
+}
+const MM = 96 / 25.4
+const besideBox = (t) => Boolean(t.bar) && t.icons.length === 3 && t.icons.every((i) => Math.abs(i.y + i.h / 2 - (t.bar.y + t.bar.h / 2)) < 2)
+
+async function stripeChecks(p, tag, lvl) {
+  const ref = await stripeRefs(p)
+  const t = await titleBox(p)
+  ok(`SPL-9800 ${tag}: Day's title box has the discussion title's fill`, Boolean(t.bar) && painted(ref.barBg) && t.barBg === ref.barBg, { got: t.barBg, want: ref.barBg })
+  ok(`SPL-9800 ${tag}: its text has the discussion title's colour`, Boolean(t.bar) && t.titleColor === ref.titleColor, { got: t.titleColor, want: ref.titleColor })
+  ok(`SPL-9800 ${tag}: Back's round glyph has the discussion's tint`, Boolean(t.back) && painted(ref.glyphBg) && t.glyphBg === ref.glyphBg, { got: t.glyphBg, want: ref.glyphBg })
+  const edge = t.bar ? Math.min(t.bar.x, t.vw - t.bar.r) : -1
+  ok(`SPL-9800 ${tag}: the box is 1 mm from the edge`, Math.abs(edge - MM) <= 1, { edge, rtl: t.rtl, mm: Math.round(MM * 10) / 10 })
+  const targets = [t.back, t.title, ...t.icons].filter(Boolean)
+  ok(`SPL-9800 ${tag}: Back, the title and the three buttons >= 44x44`, targets.length === 5 && targets.every(tapSize), targets.map((b) => [b.w, b.h]))
+  if (lvl === 3) {
+    ok(`SPL-9800 ${tag}: the three buttons stay beside the box, one header row`, besideBox(t) && t.head.h <= 48.5, { bar: t.bar, icons: t.icons.map((i) => i.y), head: t.head?.h })
+    ok(`SPL-9800 ${tag}: the day's name is whole`, Boolean(t.bar) && !t.cut && t.text.length > 0, t.text)
+  }
+  return t
+}
+
 /* a finger: down at `from`, `steps` moves to `to` (after `wait` ms still), then up */
 async function touch(p, from, to, { wait = 0, steps = 8, gap = 16 } = {}) {
   const cdp = await p.createCDPSession()
@@ -250,6 +313,7 @@ try {
         const { p, ctx } = await open(browser, vp, { theme, level: lvl })
         ok(`${tag}: opens on Day`, (await rootAttr(p, 'data-view')) === 'day', await rootAttr(p, 'data-view'))
         await layoutChecks(p, tag, vp, lvl)
+        await stripeChecks(p, tag, lvl)
         if (lvl === 3) {
           const now = await p.evaluate((d) => {
             const line = document.querySelector(`${d} [data-test=calday-now]`)
@@ -265,6 +329,37 @@ try {
         await ctx.close()
       }
     }
+  }
+
+  /* ---- SPL-9800: the title box, once per width (level 3, dark) ---- */
+  for (const vp of PHONES) {
+    const w = vp.width
+    const { p, ctx } = await open(browser, vp)
+    const onDay = await titleBox(p)
+    await p.click(`${ROOT} [data-test=calphone-view-week]`)
+    await p.waitForFunction((r) => document.querySelector(r)?.getAttribute('data-view') === 'week', { timeout: 5000 }, ROOT).catch(() => {})
+    const onWeek = await titleBox(p)
+    ok(`SPL-9800 ${w}: Week's title has no box`, !painted(onWeek.barBg) && onWeek.bar?.w === 0, { bg: onWeek.barBg, bar: onWeek.bar })
+    const same = onDay.icons.length === 3 && onDay.icons.every((i, n) => i.fg === onWeek.icons[n]?.fg && i.bg === onWeek.icons[n]?.bg)
+    ok(`SPL-9800 ${w}: the three buttons keep Week's colours on Day`, same, { day: onDay.icons.map((i) => [i.fg, i.bg]), week: onWeek.icons.map((i) => [i.fg, i.bg]) })
+    await p.click(`${ROOT} [data-test=calphone-view-day]`)
+    await p.waitForFunction((r) => document.querySelector(r)?.getAttribute('data-view') === 'day', { timeout: 5000 }, ROOT).catch(() => {})
+    const t = await titleBox(p)
+    ok(`SPL-9800 ${w}: the title's arrow shows inside the box`, Boolean(t.chev && t.bar && t.chev.w > 0 && t.chev.x >= t.bar.x && t.chev.r <= t.bar.r + 0.5), { chev: t.chev, bar: t.bar })
+    await p.click(`${ROOT} [data-test=calphone-title]`)
+    const picker = await p.waitForFunction((r) => document.querySelector(`${r} [data-test=calphone-panel]`)?.getAttribute('data-panel') === 'picker', { timeout: 5000 }, ROOT).then(() => true, () => false)
+    ok(`SPL-9800 ${w}: a tap on the title still opens the month picker`, picker, await panelAt(p))
+    if (w === 390 && shots) await shot(p, 'spl9800-picker')
+    await ctx.close()
+  }
+  for (const locale of ['lv', 'he']) {
+    const tag = `360 ${locale}`
+    const { p, ctx } = await open(browser, { width: 360, height: 780 }, { locale })
+    const t = await stripeChecks(p, tag, 3)
+    ok(`SPL-9800 ${tag}: no sideways scroll`, flatOk(await sideways(p)), await sideways(p))
+    if (locale === 'he') ok(`SPL-9800 ${tag}: the page is right to left`, t.rtl, t.rtl)
+    if (shots) await shot(p, `spl9800-360-${locale}`)
+    await ctx.close()
   }
 
   /* ---- the interactions, once per width (level 3, dark) ---- */

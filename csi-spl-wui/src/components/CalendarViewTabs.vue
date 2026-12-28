@@ -49,7 +49,8 @@
         <UiIcon name="chevron-right" :size="18" />
       </button>
     </div>
-    <h3 class="cal-tabs__range" data-test="calendar-range" aria-live="polite" dir="ltr">
+    <!-- SPL-9800 (owner HUM-10, t1 88cf7e74 msg 2bde4c41): on Day the title has the open discussion's title's colours -->
+    <h3 class="cal-tabs__range" :class="{ 'cal-tabs__range--day': view === 'day' }" data-test="calendar-range" aria-live="polite" dir="ltr">
       <span v-for="line in title" :key="line">{{ line }}</span>
     </h3>
     <span class="cal-tabs__spacer" />
@@ -147,6 +148,17 @@ function onKey(e: KeyboardEvent) {
   font-weight: 600;
   text-align: center;
   font-variant-numeric: tabular-nums;
+}
+/* SPL-9800: the open discussion's title on a computer (.topic-heading__title, main.css): its fill and
+   text tokens, at the size of the text; no block padding or border, so the strip grows no taller. The
+   fill may use the strip's 6 px sides, so a date stays on its one line */
+.cal-tabs__range--day {
+  align-self: center;
+  margin-inline: -6px;
+  padding-inline: 3px;
+  border-radius: var(--radius-sm);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
 }
 .cal-tabs__spacer { flex: 1 1 auto; }
 .cal-tabs__menu { align-self: center; }

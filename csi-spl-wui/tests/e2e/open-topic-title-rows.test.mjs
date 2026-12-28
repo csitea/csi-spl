@@ -243,7 +243,7 @@ const desk = (p) => p.evaluate((sec) => {
     noScroll: document.documentElement.scrollWidth <= innerWidth, pr: pane?.getBoundingClientRect().right,
     band: box('.topic-band'), issues: box('[data-test=topic-issue-chips-toggle]'), chip: box('[data-test=topic-issue-chip]'),
     pause: box(`${band} [data-testid=topic-pause-btn]`) || box(`${band} [data-testid=paused-badge]`), archive: box(`${band} [data-testid=topic-archive-btn]`) || box(`${band} [data-test=archived-badge]`),
-    title: box('[data-test=topic-heading]'), x: box('header > .topic-close'), prio: box('[data-testid=topic-priority-select]'), add: box('[data-testid=topic-tag-add-btn]'),
+    title: box('[data-test=topic-heading]'), x: box('header .topic-close'), bar: box('.topic-head__bar'), prio: box('[data-testid=topic-priority-select]'), add: box('[data-testid=topic-tag-add-btn]'),
     arrange: box('[data-test=pane-arrange-toggle]'), clip: box('[data-testid=card-clip-control]'), feed: box('.feed-body'),
     cut: [...(pane?.querySelectorAll('.topic-band :is(.topic-pause__label, .topic-archive__label)') ?? [])].some((e) => e.getClientRects().length && e.scrollWidth > e.clientWidth + 1),
   }
@@ -255,8 +255,9 @@ function deskHold(tag, s, { win = false, last = false } = {}) {
   ok(`${tag}: pause, 3 mm, Archive on the issues row, in that order`, s.band && s.pause && s.archive && row.every((b, i) => line(b) && (!i || b.l >= row[i - 1].r - 0.5)) && near(s.archive.l - s.pause.r, 3 * MM), s)
   const end = s.pr - 14
   ok(`${tag}: Archive is the last, at the row's right end${win && last ? ', 3 mm before the corner X' : ''}`, s.archive && near(s.archive.r, win && last ? s.x.l - 3 * MM : end), { archive: s.archive, x: s.x, end })
-  const xUp = last || (s.issues && !win)
-  ok(`${tag}: the title row has the title${xUp ? ', the X stands on the issues row' : ' and the X'}`, s.title && s.x && s.band && (last ? s.title.t > s.feed.b - 1 : s.title.t >= s.band.b - 1) && (xUp ? line(s.x) : s.x.t >= s.band.b - 1 && s.x.cy >= s.title.t && s.x.cy <= s.title.b) && near(win && !last ? s.x.r : s.title.r, end), s)
+  /* SPL-9804: the X is in the title's bar; newest last leaves it in the pane's top corner */
+  const inBar = (b) => b && b.l >= s.bar.l && b.r <= s.bar.r && b.t >= s.bar.t && b.b <= s.bar.b
+  ok(`${tag}: the title row has the title${last ? ', the X stands on the issues row' : ' and the X in one bar'}`, s.title && s.x && s.band && s.bar && inBar(s.title) && (last ? s.bar.t > s.feed.b - 1 : s.bar.t >= s.band.b - 1) && (last ? line(s.x) : inBar(s.x) && (win ? s.x.l >= s.title.r : s.x.r <= s.title.l)) && near(s.bar.r, end), s)
   const buttons = [s.prio, s.add, s.arrange, s.clip]
   ok(`${tag}: prio, 3 mm, +T, then the pane buttons and height cells at the right end, one row under the title`, buttons.every((b, i) => b && near(b.cy, s.prio.cy, 3) && b.t >= s.title.b - 1 && (!i || b.l >= buttons[i - 1].r - 0.5)) && near(s.add.l - s.prio.r, 3 * MM) && s.pr - s.clip.r <= 50, buttons)
   ok(`${tag}: no sideways scroll, no button's word cut`, s.noScroll && !s.cut, s.cut)

@@ -2,18 +2,19 @@
 // msg 67a3f197): "the x button for closing the topic's msg card pane should be
 // on the upper row of the open / close issues ... but the open close issues
 // should start 1,5 x the size of this control to the right on the same line
-// with it". With the topic's issues row drawn and the X at the start (Mac
-// style, the default), the X sits on that row, at its left end, and the
-// "<n> issues" toggle starts 1.5 x the X's width to its right.
+// with it". SPL-9804 (t1 88cf7e74 msg f3bd3264) moved the X into the title's
+// bar; with newest last, where that bar is at the pane's bottom, it still
+// stands on the issues row, and the rule above holds there.
 //
 // In a real browser on the mock tenant (topic bbbbbbbb-..., which SPL-1 links):
-//   1 (1440, both orders, mac) the X and the toggle share one row: their
+//   1 (1440, newest last, mac) the X and the toggle share one row: their
 //     vertical centres differ by <= 2 px, and the X lies inside the issues row
 //   2 (same) the gap from the X's right edge to the toggle's left edge is
 //     1.5 x the X's width (+/- 2 px), the X left of the toggle
-//   3 (same) the X is the top element at its centre, and a click closes the pane
-//   4 (1440, windows) the X stays at the header's end, the toggle starts at
-//     the row's own padding (<= 16 px in): the rule is Mac-side only
+//   3 (both orders, mac) the X is the top element at its centre, and a click
+//     closes the pane
+//   4 (1440, newest first, both sides) the X is under the issues row and the
+//     toggle starts at the row's own padding (<= 16 px in)
 //   5 (390) no X (Back instead, SPL-989), the toggle on screen, no
 //     horizontal scroll: neither the page nor the pane scrolls sideways (the
 //     pane is overflow-x: clip, so its scrollWidth alone is no scroll)
@@ -21,9 +22,8 @@
 //   7 (1440, both orders, mac; SPL-9364) from the first painted title until
 //     the late row is in, the title keeps one left edge and one width, and a
 //     topic with no linked issue has its title at that same left edge
-// CONTROL: on origin/master before SPL-9147 the X is on the title row under
-// the issues row, so 1 fails (centres ~40 px apart) and 2 fails (the toggle
-// starts left of the X's right edge).
+// CONTROL: on origin/master before SPL-9804 the X of newest first is on the
+// issues row and the toggle 80 px in, so 4 fails for mac.
 //
 //   node tests/e2e/topic-issue-row-close-x.test.mjs
 //   BASE_URL=<generated bundle> node tests/e2e/topic-issue-row-close-x.test.mjs
@@ -112,7 +112,7 @@ const geometry = (p) => p.evaluate((x, row, fold) => {
   const at = xb && document.elementFromPoint(xb.l + xb.w / 2, xb.cy)
   return {
     x: xb, side: xe?.getAttribute('data-close-side') || '',
-    inHeader: Boolean(xe && xe.parentElement?.tagName === 'HEADER'),
+    inHeader: Boolean(xe?.closest('header')),
     onTop: Boolean(at && xe.contains(at)),
     row: box(pane?.querySelector(row)), fold: box(pane?.querySelector(fold)),
     pane: box(pane), hScroll: pane ? (/^(auto|scroll)$/.test(getComputedStyle(pane).overflowX) && pane.scrollWidth > pane.clientWidth + 1) || document.documentElement.scrollWidth > innerWidth + 1 : true,
@@ -148,11 +148,15 @@ async function macCase(browser, server, order) {
   const { p, errors } = await openTopic(browser, server, DESKTOP, order, 'mac')
   try {
     const g = await geometry(p)
-    const same = Boolean(g.x && g.fold && g.row) && Math.abs(g.x.cy - g.fold.cy) <= 2 && g.x.t >= g.row.t - 1 && g.x.b <= g.row.b + 1
-    ok(`1 ${label}: the X and the issues toggle share one row, the X inside the issues row`, same, g)
-    const gap = g.x && g.fold ? g.fold.l - g.x.r : -1
-    const want = g.x ? 1.5 * g.x.w : -1
-    ok(`2 ${label}: the toggle starts 1.5 x the X's width (${want} px) right of the X`, g.x && Math.abs(gap - want) <= 2, { gap, want })
+    if (order === 'newest-last') {
+      const same = Boolean(g.x && g.fold && g.row) && Math.abs(g.x.cy - g.fold.cy) <= 2 && g.x.t >= g.row.t - 1 && g.x.b <= g.row.b + 1
+      ok(`1 ${label}: the X and the issues toggle share one row, the X inside the issues row`, same, g)
+      const gap = g.x && g.fold ? g.fold.l - g.x.r : -1
+      const want = g.x ? 1.5 * g.x.w : -1
+      ok(`2 ${label}: the toggle starts 1.5 x the X's width (${want} px) right of the X`, g.x && Math.abs(gap - want) <= 2, { gap, want })
+    } else {
+      ok(`4 ${label}: the X is under the issues row, the toggle at the row's own start`, g.fold && g.pane && g.fold.l - g.pane.l <= 16 && g.x && g.x.t >= g.row.b - 1, g)
+    }
     ok(`3a ${label}: the X stays in the header's DOM, start side, and is the top element at its centre`, g.inHeader && g.side === 'start' && g.onTop, g)
     await titleStays(p, label)
     await p.click(`[data-test=topic-section] ${X}[data-close-side=start]`).catch(() => {})

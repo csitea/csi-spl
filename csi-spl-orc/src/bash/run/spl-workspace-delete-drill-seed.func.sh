@@ -30,7 +30,7 @@ do_spl_workspace_delete_drill_seed() {
   spl_dry_run || rc=$?
   ((rc < 2)) || return 1
   if ((rc == 0)); then
-    do_log "INFO DRY_RUN would write to '$ws' (dev): rows in $(wc -w <<<"$SPL_WDDS_TABLES") tables, 1 file and 1 unfinished upload in 050, 1 doc edit in 051, 3 files and 1 old version in 052"
+    do_log "INFO DRY_RUN would write to '$ws' (dev): rows in $(_spl_wdds_tables | wc -l) tables, 1 file and 1 unfinished upload in 050, 1 doc edit in 051, 3 files and 1 old version in 052"
     [[ "${DRILL_DESK:-1}" == 0 ]] || do_log "INFO DRY_RUN would seat $agent on box-del-drill, with a sidecar on this box"
     do_log "OK DRY_RUN nothing was touched"
     return 0
@@ -48,15 +48,18 @@ do_spl_workspace_delete_drill_seed() {
   do_log "OK '$ws' (dev) is seeded. Next: ENV=dev TENANT_ID=$ws ./run -a do_spl_workspace_delete"
 }
 
-# the tables every seed must leave with a row, by the name the deletion counts
-# them under (spool_workspace_table_counts, rdb 0414)
-SPL_WDDS_TABLES="tenant_memberships tenant_member_roles rbac_roles channels messages message_reactions
-  message_revisions issues issue_labels issue_discussions workspace_doc workspace_doc_item
-  workspace_vendor_keys workspace_vendor_key_audit workspace_vendor_login_audit usage_events hours_changes
-  sql_query_audit demo_post_audit marketing_post_events marketing_metric_definitions marketing_metric_samples
-  auth_replica_audit message_revocations drive_upload_events fleet_token_burn_events.work_tenant
-  scheduled_tasks.instance_tenants public_export_workspace.workspace_id software_projects workspace_repos
-  repo_doc_edits"
+# _spl_wdds_tables: the tables every seed must leave with a row, by the name the
+# deletion counts them under (spool_workspace_table_counts, rdb 0414). In a
+# function, not a top-level value: the run loader then stubs this file.
+_spl_wdds_tables() {
+  echo "tenant_memberships tenant_member_roles rbac_roles channels messages message_reactions
+    message_revisions issues issue_labels issue_discussions workspace_doc workspace_doc_item
+    workspace_vendor_keys workspace_vendor_key_audit workspace_vendor_login_audit usage_events hours_changes
+    sql_query_audit demo_post_audit marketing_post_events marketing_metric_definitions marketing_metric_samples
+    auth_replica_audit message_revocations drive_upload_events fleet_token_burn_events.work_tenant
+    scheduled_tasks.instance_tenants public_export_workspace.workspace_id software_projects workspace_repos
+    repo_doc_edits" | xargs -n1
+}
 
 # _spl_wdds_inputs <workspace> <repo slug>: the refusals, before any call. prd
 # is the first one and nothing lifts it.
@@ -89,9 +92,9 @@ _spl_wdds_rows() {
     SELECT 'wdds-count ' || table_name || ' ' || row_count FROM spool_workspace_table_counts(:'t');
     COMMIT; SELECT 'wdds-end';")" ||
     { do_log "FATAL the rows of '$1' cannot be counted: $(tail -3 <<<"$out")"; return 1; }
-  for t in $SPL_WDDS_TABLES; do grep -E "^wdds-count $t [1-9][0-9]*\$" <<<"$out" >/dev/null || bad+=" $t"; done
+  for t in $(_spl_wdds_tables); do grep -E "^wdds-count $t [1-9][0-9]*\$" <<<"$out" >/dev/null || bad+=" $t"; done
   [[ -z "$bad" ]] || { do_log "FATAL no row of '$1' in:$bad"; return 1; }
-  do_log "OK rows of '$1' in all $(wc -w <<<"$SPL_WDDS_TABLES") tables of the drill"
+  do_log "OK rows of '$1' in all $(_spl_wdds_tables | wc -l) tables of the drill"
 }
 
 # _spl_wdds_psql <runtime|owner> <workspace> <repo slug> <sql>: the SQL with

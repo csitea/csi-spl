@@ -72,7 +72,7 @@ act() {
       case "$4" in *spool_workspace_table_counts*) what=counts ;; "INSERT INTO public_export_workspace"*) what=export ;; esac
       echo "CALL db $(spl_read_dsn) $what" >>"$LOG"
       [[ "$what" != "${BAD_DB:-}" ]] || { echo "ERROR: boom"; return 3; }
-      for t in $SPL_WDDS_TABLES; do echo "wdds-count $t $([[ "$t" == "${ZERO:-}" ]] && echo 0 || echo 10)"; done
+      for t in $(_spl_wdds_tables); do echo "wdds-count $t $([[ "$t" == "${ZERO:-}" ]] && echo 0 || echo 10)"; done
       echo wdds-end
     }
     do_spl_desk_up() { echo "CALL desk $TENANT_ID $DESK_BOX $DESK_AGENT $DESK_NOTIFY_CMD $DRY_RUN" >>"$LOG"; [[ -z "${BAD_DESK:-}" ]]; }

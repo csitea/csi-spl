@@ -439,6 +439,9 @@ _lc_pull() {
 # the renewal token (rc 3) drops the marker and is repeated (SPL-9237). With a
 # stand-in order (SPL-9719) it renews only holding the hub's lease
 # (spl_ars_renewer_gate): a stand-in that renews meanwhile is never raced.
+# A renewal that succeeded, or did not start, gives the lease back as BOX-1
+# (spl_ars_release, R7 g-963 W1); one that may have used the token keeps
+# BOX-2: no box renews that copy again.
 _lc_renew() {
   local lead="${LOGIN_RENEW_LEAD_MIN:-20}" now sha exp left out rc v
   [[ "$lead" =~ ^[0-9]+$ ]] || lead=20
@@ -464,8 +467,10 @@ _lc_renew() {
     LC_NOTE+=("renewed the credential $sha -> ${out%% *}, $((left / 60)) min before its expiry")
     # shellcheck disable=SC2034  # read by name in _lc_peers
     v="ok renewed"; _lc_peers v
+    spl_ars_release || _lc_renew_log "WARN the stand-in lease is not given back (BOX-2 stays)"
   elif [[ "$rc" == 3 ]]; then
     rm -f "$LC_STATE/renew"
+    spl_ars_release || _lc_renew_log "WARN the stand-in lease is not given back (BOX-2 stays)"
     _lc_renew_log "NOT started for $sha (${out:-no output}): tried again at the next tick"
     LC_WARN+=("renew of the credential $sha not started (${out:-no output}): tried again each minute"); LC_WKEY+=" renew-wait:$sha"
   else

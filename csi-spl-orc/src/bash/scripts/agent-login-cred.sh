@@ -35,8 +35,13 @@
 #                               (the hub copy); renewed in a throwaway folder
 #                               under the agent home as renew does, the renewed
 #                               login on stdout (only ever into a pipe); the
-#                               live file is never touched, the folder always
-#                               removed. Exit 3 / 1 as renew
+#                               live file is never touched, the folder
+#                               (.cred-renewfrom.XXXXXX) removed on every exit,
+#                               a signal's too (EXIT trap). Exit 3 / 1 as renew
+#   agent-login-cred.sh renewsweep  removes what a killed renewfrom (SIGKILL,
+#                               OOM) left: each folder .cred-renewfrom.XXXXXX
+#                               right under the agent home, by its own path;
+#                               prints the count, never a name or a file
 #   agent-login-cred.sh acct    the account label "acct-<8 hex>" (sha256 of
 #                               oauthAccount.accountUuid), or "none"
 #   agent-login-cred.sh acctget {oauthAccount, hasCompletedOnboarding} of the
@@ -533,9 +538,12 @@ lc_renew_keep() {
 
 # lc_renew_from: the stand-in's renewal (SPL-9719): the login on stdin, with
 # its renewal token, is renewed in a throwaway folder (700, under the agent
-# home, the probe there) and printed; nothing here keeps the token. 3 = not
-# started (no token in the input, no folder, the CLI did not start), 1 = it
-# may have been used.
+# home, the probe there) and printed; nothing here keeps the token: the EXIT
+# trap removes the folder on every exit, a fatal signal's too, and a KILL's
+# leftover is removed by renewsweep at the stand-in's next tick (R7 g-963
+# W3). 3 = not started (no token in the input, no folder, the CLI did not
+# start), 1 = it may have been used.
+LC_RF_DIR=""
 lc_renew_from() {
   local d in oexp out rc=1
   [ "$LC_KIND" = claude ] && [ -z "$LC_DIR2" ] || { echo "usage: renewfrom is the fleet's claude slot 1 only" >&2; exit 2; }
@@ -543,7 +551,9 @@ lc_renew_from() {
   oexp="$(jq -r '.claudeAiOauth | select((.refreshToken | strings | length) > 0) | .expiresAt' <<<"$in" 2>/dev/null)"
   [[ "$oexp" =~ ^[0-9]+$ ]] || { echo "renewfrom: the input carries no renewal token: not started" >&2; return 3; }
   trap '' TERM INT HUP PIPE
-  d="$(lc_as mktemp -d "$LC_HOME/.cred-renew.XXXXXX")" || { echo "renewfrom: no folder: not started" >&2; return 3; }
+  trap '[ -z "$LC_RF_DIR" ] || lc_as rm -rf -- "$LC_RF_DIR"' EXIT
+  d="$(lc_as mktemp -d "$LC_HOME/.cred-renewfrom.XXXXXX")" || { echo "renewfrom: no folder: not started" >&2; return 3; }
+  LC_RF_DIR="$d"
   # shellcheck disable=SC2016  # expanded by the inner shell
   if ! printf '%s' "$in" | lc_as bash -c 'umask 077; chmod 700 "$1" && jq -c ".claudeAiOauth.expiresAt = (now * 1000 | floor)" >"$1/.credentials.json" &&
       { jq -c "{oauthAccount, hasCompletedOnboarding}" "$2" 2>/dev/null || echo "{}"; } >"$1/.claude.json"' _ "$d" "$LC_JSON"; then
@@ -555,8 +565,22 @@ lc_renew_from() {
     echo "renewfrom: the copy was not renewed (the probe there said ${out%% *})" >&2
     [[ "$out" =~ ^unknown\ rc=12[67]\  ]] && rc=3
   fi
-  lc_as rm -rf "$d"
+  lc_as rm -rf "$d"; LC_RF_DIR=""
   return "$rc"
+}
+
+# lc_renew_sweep: renewsweep, the leftovers of a killed renewfrom (KILL or
+# OOM, where no trap runs): each folder named .cred-renewfrom.XXXXXX right
+# under the agent home, removed by its own path; prints the count only.
+# renew's own .cred-renew.* folders are not touched: one that renew keeps
+# holds a renewed login it could not write (exit 5).
+lc_renew_sweep() {
+  local p n=0
+  [ "$LC_KIND" = claude ] && [ -z "$LC_DIR2" ] || { echo "usage: renewsweep is the fleet's claude slot 1 only" >&2; exit 2; }
+  while IFS= read -r -d '' p; do
+    lc_as rm -rf -- "$p" && n=$((n + 1))
+  done < <(lc_as find "$LC_HOME" -mindepth 1 -maxdepth 1 -type d -name '.cred-renewfrom.??????' -print0 2>/dev/null)
+  echo "$n"
 }
 
 # ---- the f-ops (SPL-6487) ----------------------------------------------------
@@ -716,6 +740,7 @@ case "${1:-}" in
   put)   lc_put ;;
   renew) lc_renew ;;
   renewfrom) lc_renew_from ;;
+  renewsweep) lc_renew_sweep ;;
   usage) lc_usage ;;
   acct | acctget | acctput)
     [ "$LC_KIND" = claude ] || { echo "usage: $1 is claude's only, LOGIN_KIND=$LC_KIND" >&2; exit 2; }

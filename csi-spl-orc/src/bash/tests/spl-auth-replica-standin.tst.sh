@@ -24,6 +24,16 @@
 #     only while no stand-in may act (left >= lead_min).
 #   6 the box that published the hub's copy cannot open it: the next box of
 #     the order moves up and renews.
+#  11 (R7 g-963 W1) a renewal that succeeded gives the lease back as BOX-1:
+#     600 s later the renewing box's gate opens for the next copy and a
+#     second stand-in renews it; login-check's own renewal gives it back too.
+#  12 (W2) a stale BOX-2 sends its blocker once per hub copy, and none when
+#     the hub holds a later copy by then.
+#  13 (W3) a renewfrom killed in the middle leaves no folder: its EXIT trap
+#     on a signal, the next tick's sweep after a KILL (exactly those names).
+#  14 (g-964 W1) two stand-ins that may both renew in one minute: exactly one
+#     uses the token, the other sees the fresh BOX-2; RED control
+#     STANDIN_RED=nolease (the lease always won) shows the second use.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -87,7 +97,9 @@ fi
 case "$op" in
   enroll) echo '{"state":"unchanged"}' ;;
   recipients) jq -cn --arg e "$(iso "$(cat "$HUB/exp")")" --arg p "$(cat "$HUB/publisher")" \
-    '{kind:"claude", recipients:[{box:"x", recipient:"age1x"}], unenrolled:[], sealed_to:["age1x"], expires_at:$e, account_label:"acct-a24a7f55", published_by:$p, signin_gen:1}' ;;
+    '{kind:"claude", recipients:[{box:"x", recipient:"age1x"}], unenrolled:[], sealed_to:["age1x"], expires_at:$e, account_label:"acct-a24a7f55", published_by:$p, signin_gen:1}'
+    # exp.next: a later copy lands right after this read (another box published)
+    if [[ -f "$HUB/exp.next" ]]; then mv "$HUB/exp.next" "$HUB/exp"; fi ;;
   publish) [[ "$exp" -gt "$(cat "$HUB/exp")" ]] || { echo "spool: hub refused: not_newer" >&2; exit 1; }
     rm -rf "$HUB/blob"; cp -a "$dir" "$HUB/blob"; echo "$exp" >"$HUB/exp"; echo "$HUB_AS" >"$HUB/publisher"
     echo '{"kind":"claude","state":"published","sealed_to":["age1x"],"published_at":"2026-12-27T10:00:00Z","signin_gen":1}' ;;
@@ -132,8 +144,16 @@ box() {
 }
 standin() { local b="$1"; shift; box "$b" 'spl_ars_tick' DRY_RUN=0 "$@"; }
 hubexp() { cat "$HUB/exp"; }
-notoken() { ! jq -e '.claudeAiOauth.refreshToken' "$T/$1/.claude/.credentials.json" >/dev/null 2>&1 && [[ -z "$(ls -A "$T/shm")" ]] && ! ls -d "$T/$1"/.cred-renew.* >/dev/null 2>&1; }
+notoken() { ! jq -e '.claudeAiOauth.refreshToken' "$T/$1/.claude/.credentials.json" >/dev/null 2>&1 && [[ -z "$(ls -A "$T/shm")" ]] && ! ls -d "$T/$1"/.cred-renew* >/dev/null 2>&1; }
 lease() { printf '%s %s %s\n' "$1" 3 "$(($(date +%s) - $2))" >"$HUB/lease"; }
+# age <s>: the lease row as it is, taken <s> seconds ago
+age() { local h g; read -r h g _ <"$HUB/lease"; printf '%s %s %s\n' "$h" "$g" "$(($(date +%s) - $1))" >"$HUB/lease"; }
+# copy <minutes left>: the hub's copy (its token kept) now ends then
+copy() {
+  local e=$(((NOW + $1 * 60) * 1000))
+  jq -c --argjson e "$e" '.claudeAiOauth.expiresAt = $e' "$HUB/blob/.claude/.credentials.json" >"$T/c.json"
+  cat "$T/c.json" >"$HUB/blob/.claude/.credentials.json"; echo "$e" >"$HUB/exp"
+}
 
 # 1 the renewing box silent: nobody renews on master's path; the stand-in does
 fresh 10; e0="$(hubexp)"
@@ -240,6 +260,73 @@ sn='do_spl_auth_replicator'; [[ "${STANDIN_RED:-}" == nogap ]] && sn='_arn_hub_n
 o10="$(box deb "$sn" DRY_RUN=0)"
 [[ "$o10" == *"holds a renewal of acct-a24a7f55 that ends later"* ]] && (($(jq -r .claudeAiOauth.expiresAt "$T/deb/.claude/.credentials.json") == ne)) && notoken deb \
   && pass "10 the hub holds a later renewal: the next tick fetches it inside every_min, without the token" || fail "10 $(tr '\n' ' ' <<<"$o10")"
+
+# 11 (W1) a renewal that succeeded gives the lease back: 600 s later the
+# renewing box's gate opens for the next copy, and a second stand-in renews it
+fresh 10; o11="$(standin sat)"; h11="$(cut -d' ' -f1 "$HUB/lease")"
+age 700; o11b="$(box src 'spl_ars_renewer_gate 600 && echo GATE-OPEN')"
+lease "$h11" 700; copy 6
+o11c="$(standin deb)"
+[[ "$h11" == BOX-1@sat && "$o11b" == *GATE-OPEN* && "$(cat "$HUB/publisher")" == deb && ! -s "$T/revoked" && "$(wc -l <"$T/spent")" == 2 ]] \
+  && pass "11 a stand-in's renewal gives the lease back (BOX-1): 600 s on, the renewing box's gate opens and a second stand-in renews the next copy" \
+  || fail "11 lease after the renewal: $h11 | $(tr '\n' ' ' <<<"$o11") | gate: $o11b | $(tr '\n' ' ' <<<"$o11c")"
+fresh 10; o11d="$(lc)"
+[[ "$o11d" == *"renewed abcdef012345"* && "$(cut -d' ' -f1 "$HUB/lease")" == BOX-1@src ]] \
+  && pass "11b login-check's own renewal gives the lease back too (BOX-2@src -> BOX-1@src)" || fail "11b $(cat "$HUB/lease" 2>/dev/null) | $o11d"
+
+# 12 (W2) a stale BOX-2: one blocker per hub copy, none once the hub holds a
+# later copy
+fresh 6; rm -f "$T/sent"; lease BOX-2@sat 700
+standin deb AUTH_REPLICA_SEND="$T/send" >/dev/null
+copy 5; lease BOX-2@sat 700; o12="$(standin deb AUTH_REPLICA_SEND="$T/send")"
+copy 4; lease BOX-2@sat 700; echo $(((NOW + 8 * 3600) * 1000)) >"$HUB/exp.next"
+o12b="$(standin deb AUTH_REPLICA_SEND="$T/send")"
+[[ "$(wc -l <"$T/sent" 2>/dev/null)" == 2 && ! -s "$T/spent" && "$o12b" == *"hub holds a later copy"* ]] \
+  && pass "12 a stale BOX-2 sends one blocker per hub copy (a second silent renewal is told), none when the hub holds a later copy" \
+  || fail "12 sent: $(wc -l <"$T/sent" 2>/dev/null) | $o12 | $o12b"
+
+# 13 (W3) a renewfrom killed in the middle leaves no folder. A fatal signal:
+# the EXIT trap removes it. A KILL (no trap runs): the next tick's sweep
+# removes exactly those folders, nothing else under the agent home.
+fresh 10; mv "$T/sat/.local/bin/claude" "$T/sat/.local/bin/claude.real"
+cat >"$T/sat/.local/bin/claude" <<'C'
+#!/usr/bin/env bash
+touch "$T/in-claude"; n=300; while ((n-- > 0)) && [[ ! -e "$T/go" ]]; do sleep 0.1; done
+exec "$(dirname "$0")/claude.real" "$@"
+C
+chmod +x "$T/sat/.local/bin/claude"; rm -f "$T/in-claude" "$T/go"
+CRED_HOME="$T/sat" bash "$T/cred" renewfrom <"$HUB/blob/.claude/.credentials.json" >/dev/null 2>&1 & p13=$!
+wait_event 30 test -e "$T/in-claude"; ls -d "$T/sat"/.cred-renew* >/dev/null 2>&1 && m13=held || m13=none
+kill -USR1 "$p13"; wait "$p13" 2>/dev/null; touch "$T/go"
+ls -d "$T/sat"/.cred-renew* >/dev/null 2>&1 && l13=left || l13=gone
+mv -f "$T/sat/.local/bin/claude.real" "$T/sat/.local/bin/claude"
+fresh 10; mkdir -m 700 "$T/sat/.cred-renewfrom.Ab12Cd" "$T/sat/.cred-renew.keep01" "$T/sat/.cred-renewfrom.notthisname"
+echo "rt-left" >"$T/sat/.cred-renewfrom.Ab12Cd/.credentials.json"
+echo $(($(hubexp) / 1000)) >"$T/sat/st/standin.spent"
+o13="$(standin sat)"
+[[ "$m13" == held && "$l13" == gone && ! -e "$T/sat/.cred-renewfrom.Ab12Cd" && -d "$T/sat/.cred-renew.keep01" && -d "$T/sat/.cred-renewfrom.notthisname" \
+  && "$o13" == *"removed 1 folder"* && "$o13" != *rt-left* && ! -s "$T/spent" ]] \
+  && pass "13 a renewfrom killed in the middle leaves no folder: the EXIT trap on a signal, the next tick's sweep after a KILL (only .cred-renewfrom.XXXXXX)" \
+  || fail "13 during: $m13, after the signal: $l13 | $(ls -A "$T/sat" | tr '\n' ' ') | $o13"
+
+# 14 (g-964 W1) two stand-ins that may both renew in one minute (the copy
+# ends in 6 min: inside sat's 12 and deb's 8): sat holds the token in use
+# while deb ticks at the same AUTH_REPLICA_NOW; exactly one uses the token
+fresh 6; rm -f "$T/in-claude" "$T/go"; mv "$T/sat/.local/bin/claude" "$T/sat/.local/bin/claude.real"
+cat >"$T/sat/.local/bin/claude" <<'C'
+#!/usr/bin/env bash
+touch "$T/in-claude"; n=300; while ((n-- > 0)) && [[ ! -e "$T/go" ]]; do sleep 0.1; done
+exec "$(dirname "$0")/claude.real" "$@"
+C
+chmod +x "$T/sat/.local/bin/claude"
+sn14=spl_ars_tick; [[ "${STANDIN_RED:-}" == nolease ]] && sn14='spl_ars_take() { SPL_ARS_ROW="- 0 0 true"; return 0; }; spl_ars_tick'
+box sat "$sn14" DRY_RUN=0 AUTH_REPLICA_NOW="$NOW" >"$T/o14a" & p14=$!
+wait_event 30 test -e "$T/in-claude"
+o14b="$(box deb "$sn14" DRY_RUN=0 AUTH_REPLICA_NOW="$NOW")"
+touch "$T/go"; wait "$p14"
+[[ "$(wc -l <"$T/spent" 2>/dev/null)" == 1 && ! -s "$T/revoked" && "$(cat "$HUB/publisher")" == sat && "$o14b" == *"held by BOX-2@sat"* ]] \
+  && pass "14 two stand-ins in one minute: exactly one uses the token, the other sees its fresh BOX-2, nothing revoked" \
+  || fail "14 spent: $(wc -l <"$T/spent" 2>/dev/null), revoked: $(cat "$T/revoked" 2>/dev/null) | deb: $(tr '\n' ' ' <<<"$o14b") | sat: $(tr '\n' ' ' <"$T/o14a")"
 
 # dry run: a plan, no lease, no fetch
 fresh 10; : >"$T/hub.log"

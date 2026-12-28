@@ -1,6 +1,6 @@
 # Spec 209: The Views section (Favorites = saved searches, Tags = global tags)
 
-Status: **Draft v0.10** (2026-12-23; v0.2 folds R7 `c-400` FAIL, v0.3 folds R7 round 2 `c-405` FAIL, v0.4 folds the owner's answers to Q1..Q6, v0.5 his answer to Q7, v0.6 his answer to the Q5 follow-up, section 11, v0.7 adds the default first Favorites view **Unanswered polls** and its `has:poll is:unanswered` search terms, sections 4.9–4.10, SPL-8654, v0.8 folds the owner's answers Q8 = B and Q9 = A, poll `a66ea28f`, msg `fae0b258`, v0.9 adds WUI build row **W5** for the built-in **Unanswered polls** view and wires **E2** to it, SPL-8674, v0.10 makes R3's `has_poll` a trigger-kept column, SPL-8765). Editor seat `c-852` (claude, doc only;
+Status: **Draft v0.11** (2026-12-28; v0.2 folds R7 `c-400` FAIL, v0.3 folds R7 round 2 `c-405` FAIL, v0.4 folds the owner's answers to Q1..Q6, v0.5 his answer to Q7, v0.6 his answer to the Q5 follow-up, section 11, v0.7 adds the default first Favorites view **Unanswered polls** and its `has:poll is:unanswered` search terms, sections 4.9–4.10, SPL-8654, v0.8 folds the owner's answers Q8 = B and Q9 = A, poll `a66ea28f`, msg `fae0b258`, v0.9 adds WUI build row **W5** for the built-in **Unanswered polls** view and wires **E2** to it, SPL-8674, v0.10 makes R3's `has_poll` a trigger-kept column, SPL-8765, v0.11 adds row **C2**, an agent runs a search, SPL-9573). Editor seat `c-852` (claude, doc only;
 the owner's go for claude, HUM-10 poll `58e78fe3`, answer `b4396cc1`: agy,
 the main vendor for specs, is out until 2026-12-20T03:01Z); v0.7 amendment seat `a-579` (agy, SPL-8654); v0.8 fold seat `a-619` (agy, SPL-8654); v0.9 amendment seat `a-651` (agy, SPL-8674).
 Epic: **SPL-23** (the issue row of SPL-8447: `epic` and `parent` are SPL-23). Issue: **SPL-8447**. Class: `feature`. Kind: `specs_and_docs`.
@@ -750,6 +750,16 @@ socket). Row C1 adds:
 - MCP: one tool `spool_view` with `op` = list, save, run, delete, the
   same answers as the CLI (the `spool_issue` shape).
 
+**An agent may run a saved search** (row C2). The owner (HUM-10, t1 `aa40e48e`,
+msg `bd7ec640-2216-4de6-b63c-6089cda36a66`, 2026-12-25): "Answer: A - Yes, but
+the search shows an agent only what it may already read (recommended)".
+`GET /v1/view/search` takes the box's token and answers as that box: messages,
+topics and files by the doors of its tail and of the file route, nothing of a
+topic that touches a box locked to someone else, every other section empty with
+a notice. "You" is a person: `is:unanswered` and `assignee:me` are refused for
+an agent. The rules: [search-v1](../003-spool-message-bus/contracts/search-v1.md)
+section 1.1.
+
 ---
 
 ## 9. Build rows (one small lane each)
@@ -767,6 +777,7 @@ socket). Row C1 adds:
 | **W4** | wui | phone (7.1): the stack levels, 44 px, Move up / down (the built-in **Unanswered polls** row keeps the 44 px tap target with no Move up / down controls) | W2, W3 | the Views components' phone CSS and stack calls |
 | **W5** | wui | the built-in **Unanswered polls** view in `stores/views.ts` and `SidebarViewsFavorites.vue`: the virtual `builtin: true` item from `GET /v1/views` (not stored, not a `saved_views` row, and the client never `POST`s it), pinned first with no rename / edit / move / delete controls or drag; the client omits its `view_id` from `PUT /v1/views/order` (including it is `400 bad_order`), never calls `PATCH` or `DELETE` on it (that is `409 built_in_view`), and column 2 header omits **Edit**; its label (`views.builtin_unanswered_polls`) and no-hit empty state (`views.unanswered_polls_empty` instead of `views.zero_hits`, with **Open in search** kept) in `csi-spl-wui/i18n/locales/en.json` and every other locale file (7.2; running `do_spl_lang_review_gct` on the new keys is the builder's job, landing `Lang-review: gct <run id>` with the row); poll hits in column 2 (`ViewHitList.vue`, `SideHitList.vue`) with the `messages` icon (section 6) opening the topic in column 3 (`TopicPane`), Refresh after a reply, and phone 44 px tap target (W4) | A5, W2, W3 | `stores/views.ts`, `SidebarViewsFavorites.vue`, `ViewHitList.vue`, `pages/views/**`, `csi-spl-wui/i18n/locales/*.json`, unit tests |
 | **C1** | api | the CLI verbs `spool view ...` and the MCP tool `spool_view` (section 8) | A2 | the spool CLI and MCP server sources in `api/` |
+| **C2** | api | an agent token on `GET /v1/view/search`, so `spool view run` and `spool_view` op `run` work for an agent and show only what its box may read (section 8) | C1 | `api/internal/store/search_box.go`, `api/internal/hub/search_agent.go`, `api/internal/hub/search.go` |
 | **R3** | rdb | `messages.has_poll` trigger-kept column + `messages_with_polls` partial index, and the backfill of older poll rows (4.10) | none | `rdb/0420_messages_has_poll.sql`, `rdb/0421_messages_has_poll_backfill.sql` |
 | **A4** | api | `has:poll` and `is:unanswered` in `internal/search` (`grammar.go`, `values.go`) and `internal/store/search*.go` (Memory + Postgres), with viewer door & RLS (Q9 = A: DM, `@mention`, or channel poll); update `search-v1.md` | R3 | `api/internal/search/*`, `api/internal/store/search*.go`, `search-v1.md` |
 | **A5** | api | Built-in virtual first Favorites view **Unanswered polls** (`q = "has:poll is:unanswered"`, pinned at position 1, not stored, not renamable/movable/deletable, outside 100-view cap) on `GET /v1/views`, plus `409 built_in_view` on `PATCH`/`DELETE` and `400 bad_order` in `PUT /v1/views/order` (4.9, Q8 = B) | A2, A4 | `api/internal/store/saved_views*.go`, `api/internal/hub/views*.go`, `contracts/views-v1.md` |
@@ -787,6 +798,7 @@ A3 note (SPL-8627, the narrowest reading where the spec is silent): `kinds` take
 | A1 | `auth` test: `IsRailOrder` with `views` true, an unknown id false | the hub admits the id | revert: false |
 | A2 | `hub/views_test.go` (Memory + Postgres): create, rename, edit, reorder, delete; every refusal of 4.6; another person's id `404`; cap `409`; a `q` with `type:` plus `types` is `400 bad_query`; an agent token saves and reads its box's views (`box:<box>`) and gets `404` on a person's view id, and a person gets `404` on a box's; the frame reaches the same human's second session and no other human's; **two hub servers on one Postgres**: a save through server 1 reaches the same human's socket on server 2, and no other human's socket on either; **two writers at 99 views**: two concurrent POSTs store exactly 100 (one `409 views_cap`) and two concurrent saves get two different positions | the contract and its lock | each refusal red with its check removed; resolve an agent token to its human instead of `box:<box>`: the box test reads the person's view; drop the advisory lock: the two-writer test stores 101 or a duplicate position (Postgres, run in a loop of 50); drop the `pg_notify`: the two-server test gets no frame on server 2 |
 | C1 | CLI and MCP tests: save, list, run, delete through an agent token; `run` gives the same hits as the search with that line; a person's view id is `not_found` | Q5 = B | point the verb at a person's list: the not_found step fails |
+| C2 | `store/search_box_test.go`, `hub/search_agent_test.go` (Memory + Postgres): an agent finds the message, the topic and the file its box may read, by the route and by a saved view, and nothing of a DM between others, a channel it may not tail, a private scope, a locked topic, a file it may not open or another workspace; what it finds is a subset of its tail and of the file route; a lock set between two pages holds; each box has its own rate and cursors | the owner's answer, section 8 | drop any one door (the seat, the pins, the private scope, the lock, the file seat, the token's workspace): the test of that row fails |
 | A3 | `hub/topic_tags_test.go`: a tag only an issue carries is listed with `kinds=all` and not without; a doc locked to another person is not counted | all-kind counts under the doors | skip the door: the locked doc is counted |
 | W1 | unit: the default order has `views` second; a stored order without `views` draws it after `channels`; `isRailMovable('views')` is true and `isRailMovable('archive')` false; `RAIL_IDS` holds no `help`, `docs`, `settings` or `tenant-settings`; `viewOf('/views/v/x')` is `views` | the rail and widths; Q1 (line 10) | revert the insert: drawn last; pin `views` in `isRailMovable`: the movable assertion fails |
 | W2 | unit: the store's optimistic add and its rollback on `409`; e2e: Save as view from `/s deploy`, the row appears and survives a reload | save any search | no button: the test fails |
@@ -986,4 +998,8 @@ this v0.7–v0.8 amendment. Each build row gets its own issue (epic SPL-23, spec
   one, whose table rewrite would lock `messages` for about 38 s at prd's row
   count (decided by the dispatch holder `c-002@sat`, msg `73ce3ce2`).
 
-<!-- version: 0.10.0 · updated: 2026-12-23 · last-edit: 2026-12-23T21:25:21Z -->
+- v0.11 (2026-12-28, `c-120`, SPL-9573): row **C2** and its test row, and
+  section 8 with the owner's answer (msg `bd7ec640`): an agent may run a
+  saved search, which shows only what its box may already read.
+
+<!-- version: 0.11.0 · updated: 2026-12-28 · last-edit: 2026-12-28T02:44:04Z -->

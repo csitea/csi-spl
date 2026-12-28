@@ -121,20 +121,3 @@ func TestViewLine(t *testing.T) {
 		}
 	}
 }
-
-// Only the closed search door gets the plain words; any other error, and
-// none, pass as they are.
-func TestSearchRefusal(t *testing.T) {
-	v := hubclient.SavedView{Name: "D", Q: "deploy"}
-	door := &hubclient.HubError{Token: "view_door", Status: 401}
-	if err := searchRefusal(v, door); !errors.Is(err, door) || !strings.Contains(err.Error(), "not an agent yet") {
-		t.Errorf("the door: %v", err)
-	}
-	other := &hubclient.HubError{Token: "rate_limited", Status: 429}
-	if err := searchRefusal(v, other); err != error(other) {
-		t.Errorf("another refusal: %v", err)
-	}
-	if err := searchRefusal(v, nil); err != nil {
-		t.Errorf("no error: %v", err)
-	}
-}

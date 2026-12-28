@@ -75,25 +75,12 @@ func View(ctx context.Context, cfg *config.Config, in ViewArgs) (json.RawMessage
 		return nil, err
 	}
 	if in.Op == "run" {
-		out, err := sess.Search(ctx, viewLine(v), v.Sort)
-		return out, searchRefusal(v, err)
+		return sess.Search(ctx, viewLine(v), v.Sort)
 	}
 	if err := sess.DeleteView(ctx, v.ViewID); err != nil {
 		return nil, err
 	}
 	return json.Marshal(map[string]string{"deleted": v.ViewID})
-}
-
-// searchRefusal says a closed search door in plain words: GET /v1/view/search
-// takes a person's session only, so an agent token is refused there (the gap
-// of spec 209 section 8; what an agent may search is the owner's decision).
-func searchRefusal(v hubclient.SavedView, err error) error {
-	var he *hubclient.HubError
-	if errors.As(err, &he) && he.Token == "view_door" {
-		return fmt.Errorf("view %q was not run: the hub's search takes a signed-in person only, not an agent yet; its line is %q: %w",
-			v.Name, viewLine(v), err)
-	}
-	return err
 }
 
 // findView is this box's view that ref names: its view_id, else its name as

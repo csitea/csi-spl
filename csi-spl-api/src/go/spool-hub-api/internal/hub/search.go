@@ -56,7 +56,7 @@ func searchIndexOff() bool {
 func (s *Server) routeSearch(mux interface {
 	HandleFunc(string, func(http.ResponseWriter, *http.Request))
 }) {
-	mux.HandleFunc("GET /v1/view/search", s.viewHandler(s.handleSearch)) // a literal: demo_exfil_test.go reads the routes from the source
+	mux.HandleFunc("GET /v1/view/search", s.searchDoor(s.viewHandler(s.handleSearch))) // a literal: demo_exfil_test.go reads the routes from the source
 	mux.HandleFunc("GET /v1/view/search/operators", s.viewHandler(s.handleSearchOperators))
 }
 
@@ -117,13 +117,23 @@ type section struct {
 const noticeFileStreamsStaffOnly = "file_streams_staff_only"
 
 // searchReader is who is asking: the member HUM-* (also the DM filter), or
-// "" with the door off. ok=false fails closed: it returned ""
+// "" with the door off, or for an agent's box, which reads by SearchQuery.Box.
+// ok=false fails closed: it returned ""
 // on a lookup error, and "" searched the whole tenant, DMs included.
-func (s *Server) searchReader(r *http.Request, tenant string) (string, bool) {
+func (s *Server) searchReader(r *http.Request, tenant, box string) (string, bool) {
+	if box != "" {
+		return "", true
+	}
 	return s.readerID(r, tenant)
 }
 
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, t store.Tenant) {
+	s.runSearch(w, r, t, "")
+}
+
+// runSearch answers one search for the request's person, or, with box set,
+// for that agent's box (search_agent.go).
+func (s *Server) runSearch(w http.ResponseWriter, r *http.Request, t store.Tenant, box string) {
 	qs := r.URL.Query()
 	raw, sortBy := qs.Get("q"), qs.Get("sort")
 	switch sortBy {
@@ -134,20 +144,20 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, t store.Te
 		writeJSON(w, http.StatusBadRequest, badQuery{"bad_query", "sort must be newest or relevance", 0, sortBy})
 		return
 	}
-	reader, ok := s.searchReader(r, t.ID)
+	reader, ok := s.searchReader(r, t.ID, box)
 	if !ok {
 		writeErr(w, http.StatusInternalServerError, "internal", "search unavailable")
 		return
 	}
-	if !s.allowSearch(w, r, t.ID, reader) {
+	if !s.allowSearch(w, r, t.ID, reader+boxKey(box)) {
 		return
 	}
 	now := s.o.Now()
-	q, ok := parseSearch(w, raw, now)
+	q, ok := parseSearch(w, raw, now, box)
 	if !ok {
 		return
 	}
-	hash := queryHash(raw, sortBy)
+	hash := queryHash(raw, boxKey(box)+sortBy)
 	types, cur, ok := searchPage(q, qs.Get("cursor"), hash)
 	if !ok {
 		writeErr(w, http.StatusBadRequest, "bad_cursor", "cursor is not from this API for this q and sort")
@@ -160,7 +170,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, t store.Te
 	defer done()
 	// spec 154 2.3, 2.9; a failed act-as clone check is 503, never a silent
 	// missing contact section (SPL-5694).
-	types, person, err := s.searchContactTypes(r.WithContext(ctx), t.ID, reader, types) // under the budget left (SPL-9387)
+	types, person, err := s.searchContactTypes(r.WithContext(ctx), t.ID, reader, box, types) // under the budget left (SPL-9387)
 	if err != nil {
 		writeErr(w, http.StatusServiceUnavailable, "search_unavailable", "the contact check is unavailable")
 		return
@@ -172,7 +182,12 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, t store.Te
 		writeErr(w, http.StatusInternalServerError, "internal", "search unavailable")
 		return
 	}
-	base := store.SearchQuery{Q: q, Now: now, Viewer: reader, ViewerChannels: mine, Lobby: s.o.LobbyTaskID, // specs/041
+	sb, err := s.searchBoxOf(ctx, t.ID, box) // nil for a person
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "search unavailable")
+		return
+	}
+	base := store.SearchQuery{Q: q, Now: now, Viewer: reader, ViewerChannels: mine, Box: sb, Lobby: s.o.LobbyTaskID, // specs/041
 		Limit: limit + 1, Budget: s.o.SearchBudget, Relevance: sortBy == "relevance", ScanOnly: searchIndexOff(),
 		HideRelay: !q.Relay,  // agent-to-agent mail only when asked (t1 c9beaa77)
 		Archived:  q.Archive} // in:archive: archived topics only (SPL-7280)
@@ -193,9 +208,13 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, t store.Te
 		"warnings": warnings, "notices": notices, "groups": groups})
 }
 
-// parseSearch parses q; false has answered 400 with the bad token.
-func parseSearch(w http.ResponseWriter, raw string, now time.Time) (*search.Query, bool) {
+// parseSearch parses q for a person, or for an agent's box; false has answered
+// 400 with the bad token.
+func parseSearch(w http.ResponseWriter, raw string, now time.Time, box string) (*search.Query, bool) {
 	q, err := search.Parse(raw, now)
+	if err == nil && box != "" {
+		err = aboutYou(q.Root)
+	}
 	if err == nil {
 		return q, true
 	}
@@ -298,10 +317,13 @@ func (s *Server) searchSections(ctx context.Context, t store.Tenant, q *search.Q
 			return nil, nil, nil, err
 		}
 		sec.Results = mod.keepResults(sec.Results)
+		if base.Box != nil {
+			lv = lockView{} // agentSection has applied the box's own view of the locks
+		}
 		if sec.Results, err = s.lockKeepResults(ctx, t.ID, base.Viewer, lv, sec.Results); err != nil {
 			return nil, nil, nil, err
 		}
-		if sec.notice != "" {
+		if sec.notice != "" && !slices.Contains(notices, sec.notice) {
 			notices = append(notices, sec.notice)
 		}
 		groups[ty.Group()] = sec
@@ -323,6 +345,9 @@ func (s *Server) searchSection(ctx context.Context, t store.Tenant, q *search.Qu
 	se, ok := s.o.Store.(store.Searcher)
 	if !ok {
 		return section{Results: []any{}}, errors.New("store cannot search")
+	}
+	if sq.Box != nil {
+		return s.agentSection(ctx, se, t.ID, q, sq, c, limit)
 	}
 	switch c.T {
 	case search.TypeMessage:
@@ -518,8 +543,8 @@ type searchContactsKey struct{}
 // signed-in human session, no box token, and realmRefuses (no act-as clone,
 // no agent seat). A gate that fails, or errs, drops the section (fail
 // closed); the search still answers.
-func (s *Server) searchContactTypes(r *http.Request, tenant, reader string, types []search.Type) ([]search.Type, string, error) {
-	if !slices.Contains(types, search.TypeContact) {
+func (s *Server) searchContactTypes(r *http.Request, tenant, reader, box string, types []search.Type) ([]search.Type, string, error) {
+	if box != "" || !slices.Contains(types, search.TypeContact) { // an agent's is closed with a notice (agentSection)
 		return types, "", nil
 	}
 	person, err := s.searchContactsPerson(r, tenant, reader)

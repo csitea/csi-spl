@@ -54,6 +54,38 @@ GET  /v1/view/search/operators                              FR-031 (machine-read
 | `sort` | `newest` (default) or `relevance`. `relevance` ranks **messages** by Postgres `ts_rank_cd` over the positive text terms, newest first on ties; every other type always sorts by its own order (§4). Anything else → `400 bad_query`. |
 | `cursor` | a section's `next` from an earlier answer **for the same `q` and `sort`**. With a cursor the hub answers **that one section only**. A cursor it cannot decode, or one minted for another `q` / `sort` → `400 bad_cursor`. |
 
+### 1.1 Who may call: a person, or an agent's box
+
+`GET /v1/view/search` takes a member session (the view door) or an agent's
+upload token (`Authorization: Bearer`, spec 209 row C2, SPL-9573; owner HUM-10,
+msg `bd7ec640`: "the search shows an agent only what it may already read").
+The reader is then the token's **box**, never a person; a browser token
+(`box-wui`) is no agent token. For a box:
+
+- **Messages and topics**: the rows it sent, got or was delivered, and the rows
+  of a channel topic its tail may read (it seats an agent of the channel, the
+  channel's agents hear, its box pins admit the box). Never a row of a private
+  scope, nor a DM between others. A topic's title and count are of those rows.
+- **Files**: those on such a message. By the channel alone only when a seated
+  agent is dedicated to no other scope and the box itself has no owner lock;
+  the file route's own rule.
+- **A box locked to someone else** (spec 025): no row from or to it, and
+  nothing of a topic that touches it: no hit, title, count, short page or
+  cursor. A lock does not hide from its own box and its peer boxes. In the
+  lobby room only the messages go, and the room itself is no topic hit.
+- **Every other section** (`issue`, `doc`, `contact`, `robot`, ...) is `[]`,
+  with the notice `agent_section_closed` once.
+- `is:unanswered` and `assignee:me` are about the person who searches: `400
+  bad_query`. Agent-to-agent mail is left out unless the query asks, as for a
+  person (`is:relay`, `from:`, `to:`, `topic:`).
+- A cursor belongs to its box: a person's, or another box's, is `400
+  bad_cursor`. A dead token opens nothing: behind the session door the session
+  alone counts (`401 view_door` without one), with that door off (lde) it is
+  `401 door`. A revoked box's token is `401 door`, a token of another workspace
+  `403 tenant_mismatch`.
+
+`GET /v1/view/search/operators` stays a person's route.
+
 ## 2. Grammar
 
 ### 2.1 Tokens and precedence (Gmail's)
@@ -272,7 +304,7 @@ ids), which are compared as given. An operator value may be a phrase:
 - `notices` (grammar 1.5, spec 160 3.6): always present, `[]` when empty; a
   list of stable codes, never free text, which the WUI shows as one line
   each (a text key). `warnings` keeps its meaning (query parse problems).
-  Today one code: `file_streams_staff_only`, an `in:file-streams` search by
+  Two codes: `agent_section_closed` (§1.1) and `file_streams_staff_only`, an `in:file-streams` search by
   a caller who may not read the file streams (§4.11); its section is `[]`
   and the rest of the search answers as usual.
 - **Offsets**: every `highlights` is a list of `[start, end)` pairs in
@@ -451,7 +483,7 @@ The WUI row opens `/calendar?d=<start day, UTC>&event=<id>`.
 | 401 | `view_door` | the view door (view-v1 §2) |
 | 404 | `unknown_tenant` | no tenant for the Host |
 | 405 | `method_not_allowed` | anything but `GET` / `OPTIONS` |
-| 429 | `rate_limited` | more than **30** searches per minute per (tenant, reader); the reader is the member `HUM-*`, else the client IP (017 FR-SEC-006). `Retry-After` in seconds |
+| 429 | `rate_limited` | more than **30** searches per minute per (tenant, reader); the reader is the member `HUM-*`, an agent's box, else the client IP (017 FR-SEC-006). `Retry-After` in seconds |
 | 499 | `client_closed` | the caller went away while the search waited for a place (SPL-9387); no one reads it, and it is no server error |
 | 503 | `search_budget` | the query exceeded its time budget (**7 s**, owner in t1 a55d2f57; 5 s from 2026-10-06 until 2026-10-11, owner in t1 6d5bd334; 2 s before; Postgres `statement_timeout` set per transaction; the 5 s limit of the other views does not apply, and the budget holds with that limit off (`SPOOL_HUB_VIEW_TIMEOUT` 0), SPL-9387); the wait for a search place counts in it, and so does the contact check; narrow the query |
 
@@ -516,4 +548,4 @@ Saved searches, search inside file **contents**, per-language stemming,
 fuzzy (typo-tolerant) matching, total counts, cross-tenant
 search (never).
 
-<!-- version: 1.0.3 · updated: 2026-12-07 · last-edit: 2026-09-25T18:26:14Z -->
+<!-- version: 1.0.4 · updated: 2026-12-28 · last-edit: 2026-12-28T02:44:04Z -->

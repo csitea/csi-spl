@@ -5,10 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
-	"io"
-	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -101,8 +98,7 @@ func putViewMsg(t *testing.T, st *store.Memory, body string) string {
 }
 
 // Save, list, run and delete through the box's token; run answers byte for
-// byte what the search answers for that line, kinds and sort included. The
-// door is off here: see TestViewRunBehindTheSessionDoor.
+// byte what the search answers this box for that line, kinds and sort included.
 func TestViewSaveListRunDelete(t *testing.T) {
 	cfg, st := viewHub(t, hub.ViewDoorOff)
 	hit := putViewMsg(t, st, "deploy failed on the test box")
@@ -144,20 +140,19 @@ func TestViewSaveListRunDelete(t *testing.T) {
 	}
 }
 
-// searchAnswer is GET /v1/view/search asked directly.
+// searchAnswer is GET /v1/view/search asked directly, with this box's token.
 func searchAnswer(t *testing.T, cfg *config.Config, q, sort string) string {
 	t.Helper()
-	req, _ := http.NewRequest("GET", cfg.HubURL+"/v1/view/search?"+url.Values{"q": {q}, "sort": {sort}}.Encode(), nil)
-	resp, err := hubclient.New(cfg).HTTPClient().Do(req)
+	sess, err := hubclient.New(cfg).ViewsSession(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("search %q: %d %s", q, resp.StatusCode, b)
+	defer sess.Close()
+	out, err := sess.Search(context.Background(), q, sort)
+	if err != nil {
+		t.Fatalf("search %q: %v", q, err)
 	}
-	return string(b)
+	return string(out)
 }
 
 // A person's view (HUM-2's) is not_found by id and by name, is not listed,
@@ -181,21 +176,26 @@ func TestViewPersonsViewIsNotFound(t *testing.T) {
 	}
 }
 
-// Spec gap (SPL-8764): GET /v1/view/search takes a member session, never an
-// agent token, so behind a closed door run says so in plain words and exits 1,
-// while save and list work. The row that opens the search to boxes turns this
-// test.
+// Behind a closed door run answers this box's own token (SPL-9573): its own
+// message, not one between others.
 func TestViewRunBehindTheSessionDoor(t *testing.T) {
-	cfg, _ := viewHub(t, hub.ViewDoorToken)
+	cfg, st := viewHub(t, hub.ViewDoorToken)
+	mine := putViewMsg(t, st, "deploy failed")
+	other := store.Message{TenantID: "t1", MsgID: uid.New(), TaskID: uid.New(), TS: time.Now(), FromBox: "box-wui", FromID: "HUM-1",
+		ToBox: "box-wui", ToID: "HUM-2", Kind: "note", Body: "deploy secret", Files: []byte("[]"), Msg: []byte(`{"v":1}`), EnvSig: "sig",
+		Env: []byte("env-other"), ReceivedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)}
+	if _, err := st.InsertMessage(context.Background(), other); err != nil {
+		t.Fatal(err)
+	}
 	if rc, _, errOut := spoolView(t, cfg, "save", "--name", "D", "--q", "deploy"); rc != 0 {
 		t.Fatalf("save: rc %d %q", rc, errOut)
 	}
-	if got := viewNames(t, cfg); got != "D" {
-		t.Fatalf("list %q", got)
+	rc, out, errOut := spoolView(t, cfg, "run", "D")
+	if rc != 0 {
+		t.Fatalf("run: rc %d %q", rc, errOut)
 	}
-	if rc, _, errOut := spoolView(t, cfg, "run", "D"); rc != 1 || !strings.Contains(errOut, "view_door") ||
-		!strings.Contains(errOut, "takes a signed-in person only, not an agent yet") {
-		t.Fatalf("run: rc %d %q, want 1, view_door in plain words", rc, errOut)
+	if raw, _ := json.Marshal(out); !strings.Contains(string(raw), mine) || strings.Contains(string(raw), other.MsgID) {
+		t.Errorf("run: %s, want %s and never %s", raw, mine, other.MsgID)
 	}
 }
 

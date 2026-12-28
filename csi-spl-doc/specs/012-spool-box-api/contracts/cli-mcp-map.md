@@ -20,10 +20,11 @@ and `mcp-tools.md`; this table is the 1:1 check, not a restatement.
 
 `spool view` is hub mode only and speaks with the box's own token: every agent
 of a box shares its views, and a person's view is `not_found`. A name matches
-as the hub compares names (case and accents folded). **`run` does not work
-behind the session door yet**: `GET /v1/view/search` takes a member session
-only, so an agent token gets `401 view_door`; the verb says so in plain words
-and exits 1. What an agent may search is the owner's decision, a row of its own.
+as the hub compares names (case and accents folded). `run` searches as this
+box (SPL-9573): it finds only the messages, topics and files the box may
+already read, and every other section is empty with the notice
+`agent_section_closed` ([search-v1](../../003-spool-message-bus/contracts/search-v1.md)
+section 1.1).
 
 `(+ …)` marks additive fields (003 OQ-01): allowed, never renamed.
 `--to-box` / `to_box` are hub-mode only.
@@ -52,7 +53,7 @@ all twelve, and a thirteenth would break it.
 | every row of §1 but `spool view`, identical files and text | `TestSC004MCPEqualsCLI` (`internal/mcp/mcp_test.go`) |
 | exactly the twelve tool names | `TestToolNamesAreCanonical` |
 | 78 on the CLI and as a tool error | `TestSC004MCPEqualsCLI` (corrupted blob) |
-| `spool view` through a real hub, a person's view `not_found`, the closed door | `cmd/spool/view_test.go`; the tool: `TestViewTool` |
+| `spool view` through a real hub, a person's view `not_found`, `run` behind the session door | `cmd/spool/view_test.go`; the tool: `TestViewTool` |
 | partial recv output + error | `TestRecvMalformedIsToolError` |
 
-<!-- version: 0.8.0 · updated: 2026-12-25 · last-edit: 2026-12-25T08:52:26Z -->
+<!-- version: 0.8.1 · updated: 2026-12-28 · last-edit: 2026-12-28T02:44:04Z -->

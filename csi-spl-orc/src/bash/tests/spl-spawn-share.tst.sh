@@ -33,7 +33,8 @@
 #      about 4 per lane); (b) CONTROL the map is the expected JSON; (c)
 #      CONTROL no lane on the box -> {}, without a grep
 #  15. an R7 review seat (queued feature + bypass on the review-seat GO,
-#      SPL-5638) counts as its brief's class (bug round 36 row 01, SPL-6221;
+#      SPL-5638) has its brief's class in the lane list and counts in no share
+#      (SPL-9837) (bug round 36 row 01, SPL-6221;
 #      the cases of red control rc01): seat, a bug seat on this box -> bug;
 #      xbox, a refactor seat on the other box -> the queued brief's refactor
 #      (both red before the fix: feature); CONTROL an owner bypass stays
@@ -255,7 +256,7 @@ check "15 xbox: a refactor R7 seat on the other box -> its queued brief's refact
 check "15 ctrl: an owner bypass stays feature, a plain bug ask stays bug" "feature/bug" "$(c15 c-903@boxa)/$(c15 c-904@boxa)"
 check "15 a seat whose brief has no Class: line stays feature" "feature" "$(c15 g-905@boxb)"
 check "15 a seat slug with .. is never read (R7 W1): the brief outside dispatch/briefs says refactor, the lane stays feature" "feature" "$(c15 g-906@boxb)"
-check "15 the share: refactor 1, bug 2, feature 3" '{"refactor":1,"bug":2,"feature":3}' "$(jq -c '.by | map_values(.n)' <<<"$share15" 2>/dev/null)"
+check "15 the four review seats are in no share (SPL-9837): refactor 0, bug 1, feature 1, 4 finishing" '{"refactor":0,"bug":1,"feature":1} 4' "$(jq -r '"\(.by | map_values(.n) | tojson) \(.finishing)"' <<<"$share15" 2>/dev/null)"
 
 # 16. the review seats' map in one pass ----------------------------------------
 S16="$T/s16"; D16="$S16/spool/dispatch/briefs"; mkdir -p "$D16" "$S16/spool/outside" "$S16/stub"

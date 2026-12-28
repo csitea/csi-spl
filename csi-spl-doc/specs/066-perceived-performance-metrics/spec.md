@@ -147,6 +147,9 @@ re-checked when the lane starts), append-only, RLS by tenant like 0104 and
 | `net` | `navigator.connection.effectiveType` where the browser has it, else NULL |
 | `clock_err_ms` | M4 only: the offset error bound |
 | `hidden_s` | M8 only: bucket `30-300`, `300-3600`, `3600+` |
+| `net_ms`, `files_ms`, `start_ms`, `wait_ms`, `show_ms` | M2 only: the opening time in parts, all five or none (rdb 0440, section 13) |
+| `visit` | M1, M2: `first`, `repeat`, NULL (rdb 0440, section 13) |
+| `auto` | true = a browser under automation, left out of the summary; NULL = a row from before rdb 0440 |
 
 ### 4.2 No personal data
 
@@ -448,3 +451,59 @@ How to read it:
 
 Evidence (box-local, not in git): `/var/tmp/c106-ab/` holds `fl-{1,2,3}/first-load.json`,
 30 `bl-*/baseline.json`, `loads.log` (load average per run) and `pool.py`.
+
+## 13. The opening time in parts (SPL-9762, owner HUM-10, t1 c5378883, poll 8fee946c answer A)
+
+Owner, msg 6d88d83d: "we should not only stare at the actual absolute number
+but at the user experience." Point 2 of his answer: the opening time split
+into download, start of the app and waiting for our server.
+
+### 13.1 The five parts of `load_messages`
+
+Read afterwards, in the collector's late chunk
+(`csi-spl-wui/src/utils/perf-load-parts.mjs`), from the browser's navigation and
+resource timings: no new mark, nothing new in the first-screen files. Every
+instant from the navigation to the paint is in exactly one part:
+
+| part | what is happening |
+|---|---|
+| `net_ms` | until the document's first byte |
+| `files_ms` | an app file (`/_nuxt/`) is downloading |
+| `start_ms` | before the app's first read (`GET /v1/...`): no file and no hub request is open, so the browser runs the app |
+| `wait_ms` | a hub request is open. Before the first read a file download goes first (the session probe leaves with the document, beside the files); from the first read on the hub goes first |
+| `show_ms` | after the first read, nothing is open: the app works the answers in and paints |
+
+- **Error.** The parts add up exactly before rounding, within 3 ms as whole
+  numbers. The hub refuses a sample more than `store.PerfPartsErrMs` (5) apart.
+- **A request still open at the paint** was not waited for and counts nowhere.
+- **No parts** when the browser recorded no first byte, or its buffer of 250
+  resources filled up before the paint. The sample itself is kept.
+
+### 13.2 First and repeat visit
+
+`visit` is `repeat` when less than half of the app's file bytes came over the
+network. It is not `cache`: that column is about the page document alone, which
+Hosting revalidates on every load, so it reads `warm` only when the service
+worker answered (a load within 30 s of the last one, `public/sw.js`
+`FRESH_MS`). Most repeat visits are therefore in `cache=cold`.
+
+### 13.3 Hidden tabs and automated browsers
+
+- A page load (M1, M2) in a tab that was hidden at any time before the paint is
+  dropped in the browser. Chromium keeps that history; Safari and Firefox do
+  not, so there only a tab still hidden when the sample is read is dropped.
+- `auto` is `navigator.webdriver`, or `HeadlessChrome` in the User-Agent of the
+  request (the hub keeps the yes / no, never the string). An agent that drives
+  a normal Chrome window without the automation flag is not recognised.
+- Measured on prd before this change, 7 days to 2026-12-28, by joining the
+  sample times to the request log: 1124 of 1756 `load_messages` samples (64 %)
+  came from headless browsers, all of them desktop, none phone. Rows from before
+  rdb 0440 carry no mark and leave with the 30-day retention, so the desktop
+  numbers of a window that reaches back before the release still hold them.
+
+### 13.4 Where it shows
+
+`GET /v1/admin/perf/summary` answers `parts`: per (device, visit) `n` and the
+p50 and p75 of the whole (`all`) and of each part. Tenant settings,
+Performance, shows the p75 in a second table. Each column is a percentile of
+its own, so the parts of a row do not add up exactly.

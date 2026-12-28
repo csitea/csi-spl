@@ -1,7 +1,10 @@
 package hub_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"maps"
 	"net/http"
 	"testing"
 	"time"
@@ -117,6 +120,49 @@ func TestPerfSummary(t *testing.T) {
 		if code, body := call(t, e, tid, http.MethodGet, "/v1/admin/perf/summary"+q, admin, nil); code != http.StatusBadRequest || body["error"] != "bad_query" {
 			t.Fatalf("%s = %d %v", q, code, body)
 		}
+	}
+}
+
+// The opening time in parts reaches the admin's summary, and a sample from an
+// automated browser counts nowhere: marked by the tab itself, or by the
+// headless User-Agent of a tab that says nothing. CONTROL: the person's one.
+func TestPerfSummaryPartsAndAutomated(t *testing.T) {
+	e, tid, dev := perfEnv(t, nil)
+	admin := seat(t, e, tid, rbac.Admin)
+	load := func(more map[string]any) map[string]any {
+		s := map[string]any{"session_id": perfSession(), "metric": "load_messages", "value_ms": 1001, "device": "phone", "outcome": "ok", "build": "2.0.0",
+			"visit": "repeat", "net_ms": 100, "files_ms": 50, "start_ms": 450, "wait_ms": 300, "show_ms": 100}
+		maps.Copy(s, more)
+		return s
+	}
+	post := func(ua string, s map[string]any) {
+		t.Helper()
+		raw, _ := json.Marshal(map[string]any{"samples": []any{s}})
+		req, _ := http.NewRequest(http.MethodPost, e.url(tid)+"/v1/perf/samples", bytes.NewReader(raw))
+		req.Header.Set(memberHeader, dev)
+		req.Header.Set("User-Agent", ua)
+		resp, err := e.client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusAccepted {
+			t.Fatalf("%s: %d", ua, resp.StatusCode)
+		}
+	}
+	post("Mozilla/5.0 Chrome/159.0.0.0", load(nil))
+	post("Mozilla/5.0 Chrome/159.0.0.0", load(map[string]any{"auto": true}))
+	post("Mozilla/5.0 HeadlessChrome/159.0.0.0", load(nil))
+	perfRows(t, e, tid, 3)
+
+	code, body := call(t, e, tid, http.MethodGet, "/v1/admin/perf/summary", admin, nil)
+	rows, parts := summaryRows(t, body, "rows"), summaryRows(t, body, "parts")
+	if code != http.StatusOK || len(rows) != 1 || rows[0]["n"] != 1.0 || len(parts) != 1 || parts[0]["n"] != 1.0 {
+		t.Fatalf("one person's load: %d %v", code, body)
+	}
+	p75, _ := parts[0]["p75"].(map[string]any)
+	if parts[0]["device"] != "phone" || parts[0]["visit"] != "repeat" || p75["all"] != 1001.0 || p75["start"] != 450.0 || p75["show"] != 100.0 {
+		t.Fatalf("parts %v", parts[0])
 	}
 }
 

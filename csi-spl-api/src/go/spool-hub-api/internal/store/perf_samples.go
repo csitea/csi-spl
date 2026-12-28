@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"regexp"
 	"slices"
@@ -11,13 +12,13 @@ import (
 )
 
 // The perceived-performance samples of the WUI (spec 066 section 4.1, rdb
-// 0106): one row per timing a tab measured, in a table nothing else reads or
+// 0106, 0440): one row per timing a tab measured, in a table nothing else reads or
 // writes. No personal data (spec 4.2): the tenant and at come from the hub,
 // the session id is a random per-tab uuid, every other field is an enum, a
 // number or a version-shaped build token.
 
-// The allowed values; each is rdb 0106's CHECK on the column of the same name
-// (TestPerfSamplesPinRdbChecks).
+// The allowed values; each is the CHECK of rdb 0106 (PerfVisits: 0440) on the
+// column of the same name (TestPerfSamplesPinRdbChecks).
 var (
 	PerfMetrics  = []string{"load_rail", "load_messages", "send_ack", "deliver_visible", "switch_view", "type_next_paint", "inp", "scroll_jank", "reconnect_live"}
 	PerfDevices  = []string{"phone", "desktop"}
@@ -26,6 +27,7 @@ var (
 	PerfOutcomes = []string{"ok", "fail", "timeout"}
 	PerfNets     = []string{"slow-2g", "2g", "3g", "4g"}        // or "" = NULL
 	PerfHiddenS  = []string{"30-300", "300-3600", "3600+"}      // or "" = NULL
+	PerfVisits   = []string{"first", "repeat"}                  // or "" = NULL
 	perfBuildRe  = regexp.MustCompile(`^[0-9A-Za-z.+-]{0,40}$`) // rdb 0106 build CHECK
 	perfUUIDRe   = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 )
@@ -38,10 +40,49 @@ const (
 	PerfSampleRetention = 30 * 24 * time.Hour
 	PerfValueMaxMs      = 600000 // 10 min: a longer "timing" is a stuck tab
 	PerfBatchMax        = 500    // rows one insert takes at most
+	PerfPartsErrMs      = 5      // five rounded parts against one rounded whole
 )
 
-// PerfSample is one row of wui_perf_samples. "" is NULL for View, Cache,
-// Net and HiddenS; a nil pointer is NULL.
+// PerfParts is where a load_messages sample's time went (spec 066 section 13):
+// until the page's first byte, downloading files, starting the app, waiting
+// for the hub, showing. All five or none, and they add up to ValueMs.
+type PerfParts struct {
+	NetMs   *int `json:"net_ms,omitempty"`
+	FilesMs *int `json:"files_ms,omitempty"`
+	StartMs *int `json:"start_ms,omitempty"`
+	WaitMs  *int `json:"wait_ms,omitempty"`
+	ShowMs  *int `json:"show_ms,omitempty"`
+}
+
+func (p PerfParts) list() []*int { return []*int{p.NetMs, p.FilesMs, p.StartMs, p.WaitMs, p.ShowMs} }
+
+// check is why these parts cannot stand beside a metric of valueMs ("" = fine).
+func (p PerfParts) check(metric string, valueMs int) string {
+	n, sum := 0, 0
+	for _, v := range p.list() {
+		if v == nil {
+			continue
+		}
+		if *v < 0 || *v > PerfValueMaxMs {
+			return "a part is out of range"
+		}
+		n++
+		sum += *v
+	}
+	switch {
+	case n == 0:
+		return ""
+	case n != len(p.list()) || metric != "load_messages":
+		return "the parts are all five, on load_messages only"
+	case max(sum-valueMs, valueMs-sum) > PerfPartsErrMs:
+		return "the parts do not add up to value_ms"
+	}
+	return ""
+}
+
+// PerfSample is one row of wui_perf_samples. "" is NULL for View, Cache, Net,
+// HiddenS and Visit; a nil pointer is NULL. Auto: a browser under automation,
+// kept but left out of the summaries.
 type PerfSample struct {
 	At         time.Time `json:"at"`
 	SessionID  string    `json:"session_id"`
@@ -56,6 +97,9 @@ type PerfSample struct {
 	Net        string    `json:"net,omitempty"`
 	ClockErrMs *int      `json:"clock_err_ms,omitempty"`
 	HiddenS    string    `json:"hidden_s,omitempty"`
+	Visit      string    `json:"visit,omitempty"`
+	Auto       bool      `json:"auto,omitempty"`
+	PerfParts
 }
 
 // CheckPerfSample names the first field a sample may not carry ("" = fine):
@@ -89,8 +133,10 @@ func CheckPerfSample(p PerfSample) string {
 		return "clock_err_ms out of range"
 	case !optIn(p.HiddenS, PerfHiddenS):
 		return "hidden_s must be one of " + strings.Join(PerfHiddenS, ", ")
+	case !optIn(p.Visit, PerfVisits):
+		return "visit must be one of " + strings.Join(PerfVisits, ", ")
 	}
-	return ""
+	return p.PerfParts.check(p.Metric, p.ValueMs)
 }
 
 // PerfSummaryRow is one (metric, device, view) group of a window: n and the
@@ -107,6 +153,31 @@ type PerfSummaryRow struct {
 	Failed int      `json:"failed"`
 }
 
+// PerfPartsMs is one percentile of the whole opening time and of each part.
+// Each is that column's own percentile, so the parts of a row need not add up.
+type PerfPartsMs struct {
+	All   float64 `json:"all"`
+	Net   float64 `json:"net"`
+	Files float64 `json:"files"`
+	Start float64 `json:"start"`
+	Wait  float64 `json:"wait"`
+	Show  float64 `json:"show"`
+}
+
+func (m *PerfPartsMs) list() []*float64 {
+	return []*float64{&m.All, &m.Net, &m.Files, &m.Start, &m.Wait, &m.Show}
+}
+
+// PerfPartsRow is one (device, visit) group of the load_messages samples that
+// carry their parts.
+type PerfPartsRow struct {
+	Device string      `json:"device"`
+	Visit  string      `json:"visit"`
+	N      int         `json:"n"`
+	P50    PerfPartsMs `json:"p50"`
+	P75    PerfPartsMs `json:"p75"`
+}
+
 // PerfSamples is the store half of spec 066 section 4.1. Optional: the hub
 // skips the sweep, and its routes answer as off, on a store without it.
 type PerfSamples interface {
@@ -117,8 +188,12 @@ type PerfSamples interface {
 	// first, at most limit (capped at PerfBatchMax).
 	ListPerfSamples(ctx context.Context, tenantID string, since time.Time, limit int) ([]PerfSample, error)
 	// PerfSummary groups the tenant's samples at or after since (build ""
-	// = every build) per (metric, device, view), ordered by them.
+	// = every build) per (metric, device, view), ordered by them; samples of
+	// automated browsers are left out, here and in PerfLoadParts.
 	PerfSummary(ctx context.Context, tenantID string, since time.Time, build string) ([]PerfSummaryRow, error)
+	// PerfLoadParts is the opening time in parts per (device, visit), over the
+	// same window and builds, ordered by them.
+	PerfLoadParts(ctx context.Context, tenantID string, since time.Time, build string) ([]PerfPartsRow, error)
 	// PrunePerfSamples deletes every tenant's samples older than before (the
 	// hub's retention sweep) and counts them.
 	PrunePerfSamples(ctx context.Context, before time.Time) (int, error)
@@ -233,7 +308,42 @@ func (s *Memory) ListPerfSamples(_ context.Context, tenant string, since time.Ti
 }
 
 func (s *Memory) PerfSummary(_ context.Context, tenant string, since time.Time, build string) ([]PerfSummaryRow, error) {
-	return summarizePerf(s.memPerfSince(tenant, since, build)), nil
+	return summarizePerf(s.memPerfPeople(tenant, since, build)), nil
+}
+
+// memPerfPeople is memPerfSince without the automated browsers.
+func (s *Memory) memPerfPeople(tenant string, since time.Time, build string) []PerfSample {
+	return slices.DeleteFunc(s.memPerfSince(tenant, since, build), func(p PerfSample) bool { return p.Auto })
+}
+
+// PerfLoadParts is the Postgres statement in memory: same groups, same percentiles.
+func (s *Memory) PerfLoadParts(_ context.Context, tenant string, since time.Time, build string) ([]PerfPartsRow, error) {
+	groups := map[[2]string][][]int{} // the whole, then each part
+	for _, p := range s.memPerfPeople(tenant, since, build) {
+		if p.NetMs == nil || p.Outcome != "ok" {
+			continue
+		}
+		k := [2]string{p.Device, p.Visit}
+		if groups[k] == nil {
+			groups[k] = make([][]int, 1+len(p.list()))
+		}
+		for i, v := range append([]*int{&p.ValueMs}, p.list()...) {
+			groups[k][i] = append(groups[k][i], *v)
+		}
+	}
+	out := make([]PerfPartsRow, 0, len(groups))
+	for k, cols := range groups {
+		r := PerfPartsRow{Device: k[0], Visit: k[1], N: len(cols[0])}
+		for i, vals := range cols {
+			slices.Sort(vals)
+			*r.P50.list()[i], *r.P75.list()[i] = *percentileCont(vals, 0.5), *percentileCont(vals, 0.75)
+		}
+		out = append(out, r)
+	}
+	slices.SortFunc(out, func(a, b PerfPartsRow) int {
+		return cmp.Or(strings.Compare(a.Device, b.Device), strings.Compare(a.Visit, b.Visit))
+	})
+	return out, nil
 }
 
 func (s *Memory) PrunePerfSamples(_ context.Context, before time.Time) (int, error) {

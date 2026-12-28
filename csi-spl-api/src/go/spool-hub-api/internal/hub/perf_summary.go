@@ -21,6 +21,8 @@ import (
 // empty build is every build. rows is that window ranked by p75 descending
 // (the slowest group first). rows_b is the same window for build_b, and is
 // present only when build_b is set. p95 is omitted when n < 50 (section 8).
+// parts is the opening time in parts per (device, visit), for build (section 13).
+// Samples of automated browsers count nowhere here.
 
 const (
 	perfSummaryDaysDefault = 7
@@ -55,12 +57,13 @@ type perfSummaryRow struct {
 // perfSummaryBody is the summary. off is set when this hub's store keeps no
 // samples (the route answers as off, the same way the sweep skips).
 type perfSummaryBody struct {
-	Off    bool             `json:"off,omitempty"`
-	Days   int              `json:"days"`
-	Build  string           `json:"build,omitempty"`
-	BuildB string           `json:"build_b,omitempty"`
-	Rows   []perfSummaryRow `json:"rows"`
-	RowsB  []perfSummaryRow `json:"rows_b,omitempty"`
+	Off    bool                 `json:"off,omitempty"`
+	Days   int                  `json:"days"`
+	Build  string               `json:"build,omitempty"`
+	BuildB string               `json:"build_b,omitempty"`
+	Rows   []perfSummaryRow     `json:"rows"`
+	RowsB  []perfSummaryRow     `json:"rows_b,omitempty"`
+	Parts  []store.PerfPartsRow `json:"parts,omitempty"`
 }
 
 func (s *Server) handlePerfSummary(w http.ResponseWriter, r *http.Request) {
@@ -84,7 +87,13 @@ func (s *Server) handlePerfSummary(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "internal", "performance summary unavailable")
 		return
 	}
-	body := perfSummaryBody{Days: days, Build: build, Rows: rankPerfSummary(rows)}
+	parts, err := ps.PerfLoadParts(r.Context(), t.ID, since, build)
+	if err != nil {
+		s.o.Log.Error().Err(err).Str("tenant", t.ID).Msg("perf load parts")
+		writeErr(w, http.StatusInternalServerError, "internal", "performance summary unavailable")
+		return
+	}
+	body := perfSummaryBody{Days: days, Build: build, Rows: rankPerfSummary(rows), Parts: parts}
 	if buildB != "" {
 		var rowsB []store.PerfSummaryRow
 		rowsB, err = ps.PerfSummary(r.Context(), t.ID, since, buildB)

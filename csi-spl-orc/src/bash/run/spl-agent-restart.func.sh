@@ -30,7 +30,9 @@
 # @description              blocked: wait; done: finish); a brief.md nested
 # @description              in old seeds cut back to the real brief;
 # @description              a new lifetime/session.json
-# @description   SPAWN    - SPAWN_REUSE_ID=1; not started in WD_START_WAIT:
+# @description   SPAWN    - a harness of the id that came up since the gate:
+# @description              stop, it keeps the seat (spl_ars_late);
+# @description              SPAWN_REUSE_ID=1; not started in WD_START_WAIT:
 # @description              nothing runs, the watchdog's episode flag is
 # @description              cleared so the next tick retries; a claude
 # @description              parked on a known dialog (Settings Warning,
@@ -212,7 +214,8 @@ spl_ars_gate() {
       ARS_CODE=hard-end ARS_EV="session ${age}s old" ;;
     *) ARS_CODE="$cause" ARS_EV="${ARS_EV:-requested ($cause), no situation re-run}" ;;
   esac
-  [[ -z "$left" ]] || ARS_PID=""
+  ARS_LEFT=" "
+  [[ -z "$left" ]] || { ARS_PID=""; ARS_LEFT=" ${pids[*]} "; }
   ARS_WT="$(spl_rotate_workdir "$id")" || { spl_ars_refuse "$id" 4 "$(spl_rotate_workdir_why "$id")"; return; }
   # shellcheck disable=SC2034 # read by the takeover helpers (spl_wdt_section, spl_wdt_spawn)
   WDT_CODE="$ARS_CODE" WDT_EV="$ARS_EV" WDT_CTX="$ctx" WDT_PID="$ARS_PID" WDT_PANE="$ARS_PANE" WDT_SEAT=""
@@ -525,6 +528,27 @@ spl_ars_kill() {
   return 1
 }
 
+# spl_ars_late ID RID: the last look before the start (SPL-9824). 0 when the
+# gate saw no session of ID and a harness carries the id now: it came up while
+# the restart prepared (a-818: 5 s after). The restart stops, the harness is
+# named in rotate.log, and the watchdog's episode flag and a consumed rebirth
+# marker go back, so the next tick judges afresh. The jobs of an ended
+# session (ARS_LEFT, s3.sh left behind) are no harness. 1 = go on.
+spl_ars_late() {
+  local id="$1" rid="$2" p comm=""
+  [[ -z "$ARS_PID" ]] || return 1
+  for p in $(spl_peer_pids "$id"); do
+    [[ "$ARS_LEFT" != *" $p "* ]] || continue
+    { read -r comm < "${LEASE_PROC_ROOT:-/proc}/$p/comm"; } 2>/dev/null || true
+    ROTATE_ERR="a live harness of $id came up after the verdict: pid $p (${comm:-?})"
+    spl_ars_unconsume "$id"
+    rm -f "${WD_DIR:?}/${id:?}".ep.S*.takeover
+    spl_peer_rlog "$rid" RS-SPAWN SKIP "$ROTATE_ERR; it keeps the seat, nothing started"
+    return 0
+  done
+  return 1
+}
+
 # LANE: stop first.
 spl_ars_lane() {
   local id="$1" rid="$2" ts="$3" hand="$4" seed="$5"
@@ -543,6 +567,7 @@ spl_ars_lane() {
   spl_ars_wip "$id" "$rid"
   spl_ars_handoff "$id" "$rid" "$hand" || return 1
   spl_ars_seed "$id" "$rid" "$ts" "$hand" "$seed" || return 1
+  if spl_ars_late "$id" "$rid"; then return 1; fi
   if ! spl_ars_spawn lane "$id" "$seed"; then
     spl_peer_with_lib spl_rotate_restore "$id" "$ROTATE_OLD_PANE" "$ROTATE_NEW_PANE"
     if [[ -n "$ROTATE_NEW_PID" ]] && spl_peer_alive "$ROTATE_NEW_PID"; then spl_wdt_kill "$ROTATE_NEW_PID" || true; fi
@@ -565,6 +590,10 @@ spl_ars_seat() {
     spl_peer_rlog "$rid" RS-LOOP OK "the $id poll loop is stopped"
   fi
   if ! spl_ars_handoff "$id" "$rid" "$hand" || ! spl_ars_seed "$id" "$rid" "$ts" "$hand" "$seed"; then
+    if [[ -n "$WDT_SEAT" ]]; then spl_peer_loop_start "$id" "$rid"; fi
+    return 1
+  fi
+  if spl_ars_late "$id" "$rid"; then
     if [[ -n "$WDT_SEAT" ]]; then spl_peer_loop_start "$id" "$rid"; fi
     return 1
   fi

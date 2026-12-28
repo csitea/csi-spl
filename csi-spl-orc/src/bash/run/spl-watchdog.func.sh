@@ -58,7 +58,7 @@
 # @param WD_LOCK_WAIT (optional) - seconds a starting loop waits for its run.<inst>.lock (a peer's probe holds it for an instant), default 3
 # @param DRY_RUN (optional) - 1 (default): no key, ring, note or takeover; 0: act
 # @param WD_SCRIPT_TIMEOUT (optional) - seconds per situation script, default 5
-# @param WD_START_GRACE (optional) - seconds after a session start or a box resume with no situation, default 180
+# @param WD_START_GRACE (optional) - seconds after a session start, the opening of a pane with no harness yet, or a box resume with no situation, default 180
 # @param RESTART_MAX_PER_HOUR (optional) - restarts per id per rolling hour, default 3 (spec 102 6.1)
 # @param WD_TAKEOVER_MAX (optional) - do_spl_wd_takeover's own limit (a seat's request), default 2
 # @param WD_BOOT_S3_WAIT (optional) - seconds after a boot a takeover (S3 and the rest, not the boot pass's own) waits for the boot pass, default 3600
@@ -1197,6 +1197,19 @@ spl_wd_since() {
   return 0
 }
 
+# spl_wd_pane_age ID TICK: the age in s of the process <id>'s pane was opened
+# with (etimes of its pane_pid in the tick's ps dump), nothing when unknown.
+# It is the moment of a spawn or a restart: both open a new window. The
+# registry row is no such stamp: the launcher writes it seconds after the
+# window opens, and S3 hit a-818 in between (SPL-9824). It belongs to the
+# window, so a reused id never inherits an earlier life's.
+spl_wd_pane_age() {
+  awk -F'\t' -v i="$1" -v ps="$2/ps" -v ag="$2/agents" '
+    FILENAME == ps { split($0, a, " "); age[a[1]] = a[3]; next }
+    FILENAME == ag { if ($1 == i) pane = $3; next }
+    $1 == pane { print age[$2]; exit }' "$2/ps" "$2/agents" "$2/panes" 2>/dev/null || true
+}
+
 # Why <id> is out of the situations this tick (6.2); nothing when it is checked.
 spl_wd_skip() {
   local id="$1" pid="$2" now="$3" tick="$4" ctx="$5" hid ht r age st hbt
@@ -1214,6 +1227,12 @@ spl_wd_skip() {
   age="$(cat "$ctx/proc_age" 2>/dev/null || true)"
   if [[ "$age" =~ ^[0-9]+$ ]] && (( age < WD_START_GRACE )); then
     echo "start grace: session ${age}s old"; return 0
+  fi
+  if [[ -z "$pid" ]]; then
+    age="$(spl_wd_pane_age "$id" "$tick")"
+    if [[ "$age" =~ ^[0-9]+$ ]] && (( age < WD_START_GRACE )); then
+      echo "start grace: pane ${age}s old, no harness process yet"; return 0
+    fi
   fi
   st="$(jq -r '.state // empty' "$ctx/heartbeat" 2>/dev/null || true)"
   hbt="$(jq -r '.ts // empty' "$ctx/heartbeat" 2>/dev/null || true)"

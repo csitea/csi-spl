@@ -901,6 +901,7 @@ wd-situations-limits.tst.sh 45
 wd-situations-stuck.tst.sh 138
 wd-situations.tst.sh 67
 wd-snapshot-cnf.tst.sh 2
+wd-start-grace.tst.sh 16
 wd-start-race.tst.sh 19
 wd-takeover-starts-session.tst.sh 37
 wd-takeover.tst.sh 32

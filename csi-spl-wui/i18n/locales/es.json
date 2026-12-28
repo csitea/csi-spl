@@ -3827,6 +3827,21 @@
     "section_menu": {
       "label": "Acciones de la sección",
       "open": "Abrir"
+    },
+    "lock": {
+      "lock": "Bloquear para mí",
+      "unlock": "Desbloquear",
+      "title": "¿Bloquear este documento solo para ti?",
+      "note": "Nadie más en el espacio de trabajo, ningún administrador y ningún agente podrá leerlo hasta que lo desbloquees. También desaparece de su búsqueda y de su árbol.",
+      "sign": "Bloqueado para ti",
+      "locked": "Bloqueado para ti: ahora solo tú puedes leerlo",
+      "unlocked": "Desbloqueado: el espacio de trabajo puede volver a leerlo",
+      "err_human": "Solo tú, con tu propia sesión, puedes bloquear un documento: nunca un agente ni alguien que actúe como tú.",
+      "err_repo": "Un documento del repositorio pertenece a todos los espacios de trabajo y no se puede bloquear.",
+      "err_gone": "Este documento ya no existe o alguien más lo ha bloqueado.",
+      "err_forbidden": "No puedes cambiar el bloqueo de este documento.",
+      "err_stale": "El documento siguió cambiando mientras lo bloqueabas. Inténtalo de nuevo.",
+      "err_failed": "No se pudo cambiar el bloqueo. Inténtalo de nuevo."
     }
   },
   "hours_cal": {

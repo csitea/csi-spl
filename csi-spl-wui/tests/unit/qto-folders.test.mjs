@@ -85,7 +85,7 @@ describe('the mock tenant answers the folder routes as the hub does', () => {
     const m = await loadMock(MOCK)
     m.mockDocTree('POST', '/folders', { name: 'A' })
     const keys = m.mockDocTree('GET', '/nodes').body.nodes.map((x) => Object.keys(x).sort().join())
-    assert.ok(hub.length === 7, `hub fields: ${hub}`)
+    assert.ok(hub.length === 8, `hub fields: ${hub}`) /* SPL-9823 added restricted */
     for (const k of keys) assert.equal(k, hub.join())
   })
   it('CONTROL: a mock without the name check is caught', async () => {

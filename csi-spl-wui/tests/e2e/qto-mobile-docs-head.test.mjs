@@ -128,7 +128,8 @@ async function menuPick(p, id) {
 
 /* SPL-6139: Background… sits after Export to Markdown, in the doc view only */
 /* SPL-7119: Export to PDF right after Print */
-const VIEW_ITEMS = ['ws-doc-file-menu-print', 'ws-doc-file-menu-export_pdf', 'ws-doc-file-menu-export_md', 'ws-doc-file-menu-background', 'ws-doc-file-menu-view_doc', 'ws-doc-file-menu-view_grid']
+/* SPL-9823: then Lock to me (the mock's reader holds docs.write and acts as nobody) */
+const VIEW_ITEMS = ['ws-doc-file-menu-print', 'ws-doc-file-menu-export_pdf', 'ws-doc-file-menu-export_md', 'ws-doc-file-menu-background', 'ws-doc-file-menu-view_doc', 'ws-doc-file-menu-view_grid', 'ws-doc-file-menu-lock']
 
 const server = await startServer()
 const browser = await launch()
@@ -259,7 +260,7 @@ try {
     const inGrid = await p.evaluate(() => [...document.querySelectorAll('[data-test=ws-doc-file-menu] [role=menuitem]')]
       .map((e) => `${e.dataset.test}:${e.querySelector('[data-icon]')?.getAttribute('data-icon')}`))
     ok(`${vp.width}: Grid from the menu shows the grid, view=grid`, grid && new URL(p.url()).searchParams.get('view') === 'grid', p.url())
-    ok(`${vp.width}: ... its menu holds Print, Outline, Grid (checked)`, inGrid.join() === 'ws-doc-file-menu-print:file-text,ws-doc-file-menu-view_doc:list,ws-doc-file-menu-view_grid:check', inGrid)
+    ok(`${vp.width}: ... its menu holds Print, Outline, Grid (checked)`, inGrid.join() === 'ws-doc-file-menu-print:file-text,ws-doc-file-menu-view_doc:list,ws-doc-file-menu-view_grid:check,ws-doc-file-menu-lock:lock', inGrid)
     await p.keyboard.press('Escape')
     await menuPick(p, 'view_doc')
     ok(`${vp.width}: Outline from the menu brings the document back`, await p.waitForSelector('[data-test=ws-doc-view]', { visible: true, timeout: STEP }).then(Boolean, () => false))

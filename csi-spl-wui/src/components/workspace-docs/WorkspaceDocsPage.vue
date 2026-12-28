@@ -101,16 +101,18 @@
         @deleted="deletedInList"
         @new-doc="newOpen = true"
         @refresh="refreshDocs"
+        @locked="relock"
         @title="(v) => { drillTitle = v }"
       />
       <template v-if="session && root && !phoneList">
-        <WorkspaceDocView v-if="view === 'doc'" ref="docView" :key="'doc' + mount" :changed="changed" :session="session" :root="root" :title="docTitle" :docs="docs" :background="docBg" :read-only="docReadOnly" @print="printBranch" @list="openList" @open="openAt" @renamed="renamed" />
+        <WorkspaceDocView v-if="view === 'doc'" ref="docView" :key="'doc' + mount" :changed="changed" :session="session" :root="root" :title="docTitle" :docs="docs" :background="docBg" :read-only="docReadOnly" :locked="docLockedNow" @print="printBranch" @list="openList" @open="openAt" @renamed="renamed" />
         <WorkspaceGridView v-else :key="'grid' + mount" :session="session" :filter="String(route.query.q || '')" @print="printBranch" />
       </template>
     </div>
     <WorkspaceDocPrint :title="docTitle" :items="printItems" :toc="!printPdf" :doc="session?.doc ?? ''" :srcs="printSrcs" :media="printMedia" />
     <WorkspaceDocNewDialog v-model:open="newOpen" :create="createDoc" />
     <WorkspaceDocBackgroundDialog v-model:open="bgOpen" :model-value="docBg" @update:model-value="pickBg" />
+    <WorkspaceDocLock ref="lockDlg" :client="client" @done="onLocked" @failed="(key) => sayStatus(t(key))" />
   </div>
 </template>
 
@@ -125,6 +127,10 @@ import WorkspaceDocBackgroundDialog from './WorkspaceDocBackgroundDialog.vue'
 import { DOC_BG_DEFAULT, readDocBg, writeDocBg, type DocBg } from './-doc-background'
 import type { PointMenuItem } from '~/components/UiPointMenu.vue'
 import QtoFileTree from './QtoFileTree.vue'
+import WorkspaceDocLock from './WorkspaceDocLock.vue'
+import { docLockEntry, docLockItems, docLocked, type DocLockEntry } from './-doc-lock'
+import { canWriteDocs } from '~/utils/ws-docs.mjs'
+import { useAccessStore } from '~/stores/access'
 /* spec 196 section 9 (SPL-7830): the open document's tags, off the page's own chunk */
 const DocTagsBar = defineAsyncComponent(() => import('./DocTagsBar.vue'))
 import { createDocSession, DocTreeError, seedStarterDoc, useDocTree, useQtoFolder, type DocHead, type DocItem, type DocSession } from './-doctree-api'
@@ -136,6 +142,9 @@ import { useMobileStack } from '~/composables/useMobileStack'
 import { drillParent } from '~/utils/docs-drill-up.mjs'
 
 type View = 'doc' | 'grid'
+
+/* docKind (SPL-9823): the open document's node kind as the layout's tree read it ('folder' = a folder's page) */
+const props = defineProps<{ docKind?: (doc: string) => string }>()
 
 const { t } = useI18n({ useScope: 'global' })
 const route = useRoute()
@@ -172,9 +181,11 @@ const view = computed<View>(() => (route.query.view === 'grid' ? 'grid' : 'doc')
    hub's 200 most recently changed (docTreeListMax), so an older document is not
    in it and its title read "Untitled document" (prd csitea: 411 docs) */
 /* readOnly (SPL-8920): the hub's head said read_only, a prompt doc this reader may not write */
-const openHead = ref<{ id: string, title: string, readOnly?: boolean }>({ id: '', title: '' })
+/* locked (SPL-9823): the head's restricted_to_human, the open document is locked to the reader */
+const openHead = ref<{ id: string, title: string, readOnly?: boolean, locked?: boolean }>({ id: '', title: '' })
 const docTitle = computed(() => (openHead.value.id === docId.value ? openHead.value.title : ''))
 const docReadOnly = computed(() => openHead.value.id === docId.value && openHead.value.readOnly === true)
+const docLockedNow = computed(() => openHead.value.id === docId.value && openHead.value.locked === true)
 /* SPL-6083: a document on screen (not the phone's list): the header is its bar alone */
 const docOpen = computed(() => Boolean(docId.value) && !phoneList.value)
 /* the + makes a document: from a phone's list, with none yet, and (SPL-8073) with one open */
@@ -210,8 +221,14 @@ function setView(v: View) {
 }
 
 /* SPL-3233 / SPL-6083 / SPL-7119: the header's file menu (-doc-file-items.ts) */
-const fileItems = computed<PointMenuItem[]>(() => docFileItems(view.value, docView.value?.empty ?? true))
+/* SPL-9823: then Lock to me / Unlock, where the hub takes it (-doc-lock.ts) */
+const access = useAccessStore()
+const lockDlg = ref<{ run: (doc: string, entry: DocLockEntry) => void } | null>(null)
+const fileItems = computed<PointMenuItem[]>(() => [...docFileItems(view.value, docView.value?.empty ?? true), ...docLockItems(docLockEntry({
+  kind: props.docKind?.(docId.value) ?? 'doc', locked: docLockedNow.value, canWrite: canWriteDocs(access.me), actingAs: Boolean(access.me?.actAs),
+}))])
 function chooseFile(id: string) {
+  if (id === 'lock' || id === 'unlock') return lockDlg.value?.run(docId.value, id)
   if (id === 'print') void printBranch(null)
   else if (id === 'export_pdf') void printBranch(null, { pdf: true })
   else if (id === 'export_md') void docView.value?.exportDoc()
@@ -268,7 +285,7 @@ async function openDoc(id: string) {
   const h = await s.run(() => client.head(id))
   if (!h || id !== docId.value) return
   s.rev.value = h.rev
-  openHead.value = { id, title: h.title, readOnly: h.read_only === true }
+  openHead.value = { id, title: h.title, readOnly: h.read_only === true, locked: docLocked(h) }
   root.value = h.root
   session.value = s
   mount.value++
@@ -486,7 +503,18 @@ function sayStatus(text: string) {
   docView.value?.say(text)
 }
 
-defineExpose({ docs, docId, session, newOpen, pick, openAt, refreshDocs, docMoved, sayStatus, retitle })
+/** a document's lock changed (the file menu, the tree): the list and the open head show it */
+function relock(doc: string, locked: boolean) {
+  const to = locked ? access.me?.humanId || 'me' : ''
+  docs.value = docs.value.map((d) => (d.id === doc ? { ...d, restricted_to_human: to } : d))
+  if (openHead.value.id === doc) openHead.value = { ...openHead.value, locked }
+}
+function onLocked(doc: string, locked: boolean) {
+  relock(doc, locked)
+  sayStatus(t(locked ? 'ws_doctree.lock.locked' : 'ws_doctree.lock.unlocked'))
+}
+
+defineExpose({ docs, docId, session, newOpen, pick, openAt, refreshDocs, docMoved, sayStatus, retitle, relock })
 </script>
 
 <style scoped>

@@ -3827,6 +3827,21 @@
     "section_menu": {
       "label": "Bölüm işlemleri",
       "open": "Aç"
+    },
+    "lock": {
+      "lock": "Bana kilitle",
+      "unlock": "Kilidi aç",
+      "title": "Bu belge yalnızca size kilitlensin mi?",
+      "note": "Siz kilidi açana kadar çalışma alanındaki başka hiç kimse, hiçbir yönetici ve hiçbir ajan onu okuyamaz. Ayrıca onların aramasından ve ağacından da kaybolur.",
+      "sign": "Size kilitli",
+      "locked": "Size kilitli: artık yalnızca siz okuyabilirsiniz",
+      "unlocked": "Kilit açıldı: çalışma alanı onu yeniden okuyabilir",
+      "err_human": "Bir belgeyi yalnızca kendi adınızla oturum açmış olarak siz kilitleyebilirsiniz: asla bir ajan ya da sizin adınıza hareket eden biri değil.",
+      "err_repo": "Depodaki bir belge her çalışma alanına aittir ve kilitlenemez.",
+      "err_gone": "Bu belge artık yok ya da başka biri onu kilitledi.",
+      "err_forbidden": "Bu belgenin kilidini değiştiremezsiniz.",
+      "err_stale": "Siz kilitlerken belge değişmeye devam etti. Yeniden deneyin.",
+      "err_failed": "Kilit değiştirilemedi. Yeniden deneyin."
     }
   },
   "hours_cal": {

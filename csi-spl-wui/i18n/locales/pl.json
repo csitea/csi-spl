@@ -3827,6 +3827,21 @@
     "section_menu": {
       "label": "Działania na sekcji",
       "open": "Otwórz"
+    },
+    "lock": {
+      "lock": "Zablokuj dla mnie",
+      "unlock": "Odblokuj",
+      "title": "Zablokować ten dokument tylko dla Ciebie?",
+      "note": "Nikt inny w przestrzeni roboczej, żaden administrator ani agent nie przeczyta go, dopóki go nie odblokujesz. Znika też z ich wyszukiwania i drzewa.",
+      "sign": "Zablokowany dla Ciebie",
+      "locked": "Zablokowany dla Ciebie: teraz tylko Ty możesz go czytać",
+      "unlocked": "Odblokowany: przestrzeń robocza znów może go czytać",
+      "err_human": "Tylko Ty, zalogowany jako Ty, możesz zablokować dokument: nigdy agent ani ktoś działający w Twoim imieniu.",
+      "err_repo": "Dokument z repozytorium należy do każdej przestrzeni roboczej i nie można go zablokować.",
+      "err_gone": "Tego dokumentu już nie ma albo ktoś inny go zablokował.",
+      "err_forbidden": "Nie możesz zmienić blokady tego dokumentu.",
+      "err_stale": "Dokument zmieniał się, gdy go blokowałeś. Spróbuj ponownie.",
+      "err_failed": "Nie udało się zmienić blokady. Spróbuj ponownie."
     }
   },
   "hours_cal": {

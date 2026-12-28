@@ -73,6 +73,8 @@
     </div>
     <div v-else class="wsdoc__cols">
       <article class="wsdoc__doc" data-test="ws-doc-doc" @focusin="trackEdit" @focusout="editMode.setEditing(false)" @copy="scrollToNextStep" @click.capture="scrollToNextStep">
+        <!-- SPL-9823: a document locked to the reader shows a lock sign on its title line -->
+        <span v-if="locked" class="wsdoc__lock" role="img" :aria-label="t('ws_doctree.lock.sign')" :title="t('ws_doctree.lock.sign')" data-test="ws-doc-lock-sign"><UiIcon name="lock" :size="18" /></span>
         <h2
           ref="docTitleEl"
           class="wsdoc__doctitle"
@@ -407,7 +409,7 @@ import { useSearchContentMarks } from '~/composables/useSearchContentMarks'
 
 /* changed: the page counts a structural change made elsewhere (the tree's section drag, SPL-1892); each one reads the document again */
 /* readOnly (SPL-8920): the hub's head said read_only, a prompt doc this reader may not write */
-const props = defineProps<{ session: DocSession, root: string, title: string, docs: DocHead[], changed?: number, background?: DocBg, readOnly?: boolean }>()
+const props = defineProps<{ session: DocSession, root: string, title: string, docs: DocHead[], changed?: number, background?: DocBg, readOnly?: boolean, locked?: boolean }>()
 const emit = defineEmits<{ print: [item: DocItem | null], list: [outline: string], open: [doc: string, item: string], renamed: [title: string] }>()
 const { t } = useI18n({ useScope: 'global' })
 
@@ -778,6 +780,7 @@ defineExpose({ exportDoc, empty, say })
 /* the document: Qto's lft_body, one column of headings and paragraphs */
 .wsdoc__doc { padding: 16px clamp(12px, 6%, 64px) 40vh; min-width: 0; }
 .wsdoc__item { max-width: 52rem; }
+.wsdoc__lock { float: inline-end; margin: 0.75rem 0 0 8px; color: var(--color-muted); line-height: 0; }
 .wsdoc__doctitle {
   max-width: 52rem;
   margin: 0.5rem 0 0.25rem;

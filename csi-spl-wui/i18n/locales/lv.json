@@ -3827,6 +3827,21 @@
     "section_menu": {
       "label": "Sadaļas darbības",
       "open": "Atvērt"
+    },
+    "lock": {
+      "lock": "Bloķēt man",
+      "unlock": "Atbloķēt",
+      "title": "Vai bloķēt šo dokumentu tikai jums?",
+      "note": "Neviens cits darbvietā, neviens administrators un neviens aģents to nevarēs lasīt, kamēr jūs to neatbloķēsiet. Tas pazūd arī no viņu meklēšanas un koka.",
+      "sign": "Bloķēts jums",
+      "locked": "Bloķēts jums: tagad to varat lasīt tikai jūs",
+      "unlocked": "Atbloķēts: darbvieta to atkal var lasīt",
+      "err_human": "Dokumentu var bloķēt tikai jūs, pierakstījies savā vārdā: nekad aģents vai kāds, kas darbojas jūsu vārdā.",
+      "err_repo": "Repozitorija dokuments pieder katrai darbvietai, un to nevar bloķēt.",
+      "err_gone": "Šī dokumenta vairs nav, vai arī kāds cits to ir bloķējis.",
+      "err_forbidden": "Jums nav atļauts mainīt šī dokumenta bloķēšanu.",
+      "err_stale": "Dokuments mainījās, kamēr jūs to bloķējāt. Mēģiniet vēlreiz.",
+      "err_failed": "Bloķēšanu neizdevās mainīt. Mēģiniet vēlreiz."
     }
   },
   "hours_cal": {

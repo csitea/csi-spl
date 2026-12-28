@@ -3827,6 +3827,21 @@
     "section_menu": {
       "label": "Akcie sekcie",
       "open": "Otvoriť"
+    },
+    "lock": {
+      "lock": "Zamknúť pre mňa",
+      "unlock": "Odomknúť",
+      "title": "Zamknúť tento dokument len pre vás?",
+      "note": "Nikto iný v pracovnom priestore, žiadny správca ani agent ho nebude môcť čítať, kým ho neodomknete. Zmizne aj z ich vyhľadávania a stromu.",
+      "sign": "Zamknuté pre vás",
+      "locked": "Zamknuté pre vás: teraz ho môžete čítať len vy",
+      "unlocked": "Odomknuté: pracovný priestor ho môže znova čítať",
+      "err_human": "Dokument môžete zamknúť len vy, prihlásený za seba: nikdy agent ani niekto, kto koná vo vašom mene.",
+      "err_repo": "Dokument z repozitára patrí každému pracovnému priestoru a nedá sa zamknúť.",
+      "err_gone": "Tento dokument už neexistuje alebo ho zamkol niekto iný.",
+      "err_forbidden": "Zámok tohto dokumentu nesmiete meniť.",
+      "err_stale": "Dokument sa počas zamykania stále menil. Skúste to znova.",
+      "err_failed": "Zámok sa nepodarilo zmeniť. Skúste to znova."
     }
   },
   "hours_cal": {

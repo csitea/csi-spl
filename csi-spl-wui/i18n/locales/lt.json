@@ -3827,6 +3827,21 @@
     "section_menu": {
       "label": "Skyriaus veiksmai",
       "open": "Atidaryti"
+    },
+    "lock": {
+      "lock": "Užrakinti man",
+      "unlock": "Atrakinti",
+      "title": "Užrakinti šį dokumentą tik jums?",
+      "note": "Niekas kitas darbo erdvėje, joks administratorius ir joks agentas negalės jo skaityti, kol jo neatrakinsite. Jis taip pat dings iš jų paieškos ir medžio.",
+      "sign": "Užrakinta jums",
+      "locked": "Užrakinta jums: dabar jį skaityti galite tik jūs",
+      "unlocked": "Atrakinta: darbo erdvė vėl gali jį skaityti",
+      "err_human": "Dokumentą užrakinti galite tik jūs, prisijungę savo vardu: niekada agentas ar kas nors, veikiantis jūsų vardu.",
+      "err_repo": "Saugyklos dokumentas priklauso kiekvienai darbo erdvei ir jo užrakinti negalima.",
+      "err_gone": "Šio dokumento nebėra arba jį užrakino kažkas kitas.",
+      "err_forbidden": "Jums neleidžiama keisti šio dokumento užrakto.",
+      "err_stale": "Dokumentas nuolat keitėsi, kol jį rakinote. Bandykite dar kartą.",
+      "err_failed": "Nepavyko pakeisti užrakto. Bandykite dar kartą."
     }
   },
   "hours_cal": {

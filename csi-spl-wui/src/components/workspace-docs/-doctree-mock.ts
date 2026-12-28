@@ -14,7 +14,8 @@ import { DOC_MEDIA_DENY, DOC_MEDIA_MAX, DOC_MEDIA_TYPES, docMediaExt } from './-
 export type MockReply = { status: number, body: unknown }
 
 type Item = { id: string, parent: string, ord: number, title: string, body: string, attrs: Record<string, unknown>, rev: number }
-type Doc = { id: string, title: string, description: string, rev: number, root: string, items: Map<string, Item>, updated: string, tags?: string[] }
+/* locked (SPL-9823): locked to the mock's one reader, the hub's restricted_to_human */
+type Doc = { id: string, title: string, description: string, rev: number, root: string, items: Map<string, Item>, updated: string, tags?: string[], locked?: boolean }
 type Wire = { id: string, parent: string, ord: number, outline: string, depth: number, title: string, body: string, attrs: Record<string, unknown>, rev: number }
 type Body = Record<string, unknown>
 
@@ -101,7 +102,18 @@ function promptReadOnly(doc: string): boolean {
 
 function head(d: Doc) {
   const root = d.items.get(d.root)
-  return { id: d.id, title: d.title, description: d.description, rev: d.rev, items: d.items.size - 1, root: d.root, topic_id: String(root?.attrs.topic_id ?? ''), updated_at: d.updated }
+  return { id: d.id, title: d.title, description: d.description, rev: d.rev, items: d.items.size - 1, root: d.root, topic_id: String(root?.attrs.topic_id ?? ''), updated_at: d.updated, restricted_to_human: d.locked ? MOCK_HUMAN : '' }
+}
+
+/* the mock's reader: the hub names the lock's human; the mock tenant's admin is HUM-1 (tenant-users-mock) */
+const MOCK_HUMAN = 'HUM-1'
+
+/** PUT {doc}/lock (wsdoc_lock.go): lock to the reader or lift it under the doc rev */
+function lockDoc(d: Doc, b: Body): MockReply {
+  if (typeof b.restricted !== 'boolean') return fail(400, 'bad_request', 'restricted is true (lock to you) or false (lift)')
+  if (stale(d, num(b.rev))) return STALE()
+  d.locked = b.restricted
+  return { status: 200, body: { doc: d.id, rev: bump(d), restricted_to_human: d.locked ? MOCK_HUMAN : '' } }
 }
 
 /* the hub's list is its LIST_MAX most recently changed documents (docTreeListMax,
@@ -311,9 +323,9 @@ function nodes(parent: string): MockReply {
   if (bad) return bad
   const count = (id: string) => [...folders.values()].filter((f) => f.parent === id).length + [...docIn.values()].filter((p) => p === id).length
   const fs = [...folders.values()].filter((f) => f.parent === parent).sort((a, b) => placeOf(a.id) - placeOf(b.id))
-    .map((f) => ({ id: f.id, kind: 'folder', name: f.name, title: '', description: '', doc: '', child_count: count(f.id) }))
+    .map((f) => ({ id: f.id, kind: 'folder', name: f.name, title: '', description: '', doc: '', child_count: count(f.id), restricted: false }))
   const ds = [...docs.values()].filter((d) => (docIn.get(d.id) || '') === parent).sort((a, b) => placeOf(DOC_NODE + a.id) - placeOf(DOC_NODE + b.id))
-    .map((d) => ({ id: DOC_NODE + d.id, kind: 'doc', name: '', title: d.title, description: d.description, doc: d.id, child_count: 0 }))
+    .map((d) => ({ id: DOC_NODE + d.id, kind: 'doc', name: '', title: d.title, description: d.description, doc: d.id, child_count: 0, restricted: Boolean(d.locked) }))
   return { status: 200, body: { parent, nodes: [...fs, ...ds] } }
 }
 
@@ -634,6 +646,7 @@ function route(method: string, path: string, body: Body): MockReply {
   if (sub === 'tags') return docTags(d, method, decodeURIComponent(id), body)
   if (method === 'GET') return reads(d, sub, url.searchParams)
   if (!sub && method === 'PATCH') return rename(d, body)
+  if (sub === 'lock' && method === 'PUT') return lockDoc(d, body)
   if (!sub && method === 'DELETE') return removeDoc(d, Number(url.searchParams.get('rev') || 0))
   if (sub === 'items' && method === 'POST' && !id) return add(d, body)
   if (sub === 'items' && method === 'POST' && verb === 'move') return move(d, id, body)

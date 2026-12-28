@@ -3,9 +3,12 @@
 package plaintext
 
 import (
+	"encoding/json"
+	"os"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The cases of csi-spl-wui/tests/unit/plain-text.test.mjs, then SPL-9574's.
@@ -35,7 +38,7 @@ func TestLine(t *testing.T) {
 		{"**[the post](https://example.com/cut", "the post"},
 		{"2 ** 3", "2 ** 3"},
 		{"2 ** 3 ** 4", "2 ** 3 ** 4"},
-		{"x **y", "x **y"},
+		{"x **y", "x y"},
 		{"+1 for it", "+1 for it"},
 		{`\*\*not bold`, "**not bold"},
 	} {
@@ -52,5 +55,55 @@ func TestRows(t *testing.T) {
 	}
 	if got := Rows(strings.Repeat("\n", 3)); got != nil {
 		t.Errorf("Rows(blank) = %q, want none", got)
+	}
+}
+
+// The table csi-spl-wui/tests/unit/plain-text.test.mjs reads too: both sides
+// give the same rows, and the one-line form is those rows joined (SPL-9574).
+func TestSharedCases(t *testing.T) {
+	raw, err := os.ReadFile("testdata/plain-text-cases.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		In   string
+		Rows []string
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil || len(cases) == 0 {
+		t.Fatalf("%d cases, err %v", len(cases), err)
+	}
+	for _, c := range cases {
+		if got := Rows(c.In); !slices.Equal(got, c.Rows) {
+			t.Errorf("Rows(%q) = %q, want %q", c.In, got, c.Rows)
+		}
+		want := strings.Join(strings.FieldsFunc(strings.Join(c.Rows, " "), IsSpace), " ")
+		if got := Line(c.In); got != want {
+			t.Errorf("Line(%q) = %q, want %q", c.In, got, want)
+		}
+	}
+}
+
+// SPL-9574 W1: marks that never close cost one pass. 16 times the text takes
+// about 16 times as long, 100 and more when each mark reads to the end again.
+// The ratio is judged, never milliseconds, and the best of 5 tries counts.
+func TestUnclosedMarksTakeLinearTime(t *testing.T) {
+	took := func(s string) time.Duration {
+		start := time.Now()
+		Rows(s)
+		Line(s)
+		return time.Since(start)
+	}
+	for _, mark := range []string{"*a ", "**a ", "_a ", "++a ", "~~a ", "[a](", "[a](/x", "![", "`a ``b ", "<http:a", " "} {
+		best := 1e9
+		for range 5 {
+			small := took(strings.Repeat(mark, 3750/len(mark)) + "x")
+			best = min(best, float64(took(strings.Repeat(mark, 60000/len(mark))+"x"))/float64(small))
+			if best < 48 {
+				break
+			}
+		}
+		if best >= 48 {
+			t.Fatalf("60 KB of %q takes %.0f times as long as 3.75 KB, want about 16", mark, best)
+		}
 	}
 }

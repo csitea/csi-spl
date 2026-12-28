@@ -8,7 +8,6 @@ package plaintext
 
 import (
 	"regexp"
-	"slices"
 	"strings"
 	"unicode"
 )
@@ -24,12 +23,11 @@ var (
 	bulletRe  = regexp.MustCompile(`^[` + sp + `]*([-*+]|\d+[.)])[` + sp + `]+(\[[ xX]\][` + sp + `]+)?`)
 
 	escapeRe = regexp.MustCompile("\\\\[\\\\`*_{}[\\]()#+\\-.!>~|]")
-	imageRe  = regexp.MustCompile(`!\[([^\]]*)\]\([^)]*\)`)
-	linkRe   = regexp.MustCompile(`\[([^\]]+)\]\([^)]*\)`)
+	imageRe  = regexp.MustCompile(`!\[([^\]]*)\]\([^)\n]*\)`)
+	linkRe   = regexp.MustCompile(`\[([^\]]+)\]\([^)\n]*\)`)
 	autoRe   = regexp.MustCompile(`<((?:https?|mailto):[^>` + sp + `]+)>`)
 
 	halfLinkRe = regexp.MustCompile(`(?m)!?\[([^\]\n]+)\]\((?:https?:|mailto:|/)[^)\n]*$`)
-	halfMarkRe = regexp.MustCompile("(?m)^([ \\t]*)(?:\\*|_|~~|\\+\\+|`)+([^" + sp + "*_~+`])")
 )
 
 // park moves an escaped mark (`\*`) to a private-use character, so the
@@ -53,13 +51,14 @@ func Rows(md string) []string {
 	return out
 }
 
-// Line is md as plain text on one line, every whitespace run one space.
+// Line is md as plain text on one line, every whitespace run one space. The
+// line ends go last: a link cut before its ")" loses its own line's rest only.
 func Line(md string) string {
 	lines := strings.Split(md, "\n")
 	for i, l := range lines {
 		lines[i] = plainLine(l)
 	}
-	return strings.Join(strings.FieldsFunc(strip(strings.Join(lines, " ")), IsSpace), " ")
+	return strings.Join(strings.FieldsFunc(strip(strings.Join(lines, "\n")), IsSpace), " ")
 }
 
 // IsSpace is JavaScript's \s: unicode.IsSpace without U+0085, plus U+FEFF.
@@ -79,89 +78,144 @@ func plainLine(l string) string {
 }
 
 // strip drops the inline marks, then the halves a cut left: a link without
-// its ")" at a line's end, an opening mark at a line's start.
+// its ")" at a line's end, an opening mark at a word's start.
 func strip(s string) string {
 	s = escapeRe.ReplaceAllStringFunc(s, func(m string) string { return string(rune(park + int(m[1]))) })
 	s = imageRe.ReplaceAllString(s, "$1")
 	s = linkRe.ReplaceAllString(s, "$1")
 	s = autoRe.ReplaceAllString(s, "$1")
-	r := unwrap([]rune(s), codeMark)
-	r = unwrap(r, func(r []rune, i int) int { return max(pair(r, i, "**"), pair(r, i, "__")) })
-	r = unwrap(r, func(r []rune, i int) int { return single(r, i, '*') })
-	r = unwrap(r, func(r []rune, i int) int { return single(r, i, '_') })
-	r = unwrap(r, func(r []rune, i int) int { return pair(r, i, "++") })
-	r = unwrap(r, func(r []rune, i int) int { return pair(r, i, "~~") })
+	r := dropTicks([]rune(s))
+	for _, marks := range [][]string{{"**", "__"}, {"*"}, {"_"}, {"++"}, {"~~"}} {
+		r = dropPairs(r, marks...)
+	}
 	s = halfLinkRe.ReplaceAllString(string(r), "$1")
-	s = halfMarkRe.ReplaceAllString(s, "$1$2")
 	return strings.Map(func(c rune) rune {
 		if c >= park && c < park+0x80 {
 			return c - park
 		}
 		return c
-	}, s)
+	}, string(dropOpen([]rune(s))))
 }
 
-// unwrap drops each pair that size finds: size answers the length of the mark
-// that opens at i and closes later, 0 when none does.
-func unwrap(r []rune, size func(r []rune, i int) int) []rune {
+// finder answers the first place at or after from where hit holds, n when
+// there is none. Asked with a rising from, it reads the text once in all: a
+// mark that never closes costs one pass, not one per mark (SPL-9574).
+func finder(n int, hit func(i int) bool) func(from int) int {
+	at := -1
+	return func(from int) int {
+		if at < from {
+			for at = from; at < n && !hit(at); at++ {
+			}
+		}
+		return at
+	}
+}
+
+// dropTicks unwraps the code spans: the longest run of ticks that closes
+// later. A tick inside one is its text, so it is parked.
+func dropTicks(r []rune) []rune {
+	run := make([]int, len(r)+1)     // the ticks from i on
+	longest := make([]int, len(r)+1) // the longest run at or after i
+	for i := len(r) - 1; i >= 0; i-- {
+		if r[i] == '`' {
+			run[i] = run[i+1] + 1
+		}
+		longest[i] = max(run[i], longest[i+1])
+	}
 	out := make([]rune, 0, len(r))
 	for i := 0; i < len(r); {
-		n := size(r, i)
+		k := run[i]
+		inner := (k - 1) / 2 // a run closes itself around one tick or more
+		n := max(min(k, longest[i+k]), inner)
 		if n == 0 {
 			out = append(out, r[i])
 			i++
 			continue
 		}
-		end := closing(r, i, n)
-		out = append(out, r[i+n:end]...)
+		end := i + n + 1
+		if n > inner {
+			for end = i + k; run[end] < n; end++ {
+			}
+		}
+		for _, c := range r[i+n : end] {
+			if c == '`' {
+				c += park
+			}
+			out = append(out, c)
+		}
 		i = end + n
 	}
 	return out
 }
 
-// closing is where the n-long mark that opens at i closes, -1 when it does
-// not. Code ticks close anywhere; another mark only after a non-space, a
-// single * not before a second one, a single _ not before a word character.
-func closing(r []rune, i, n int) int {
-	mark := r[i : i+n]
-	for j := i + n + 1; j+n <= len(r); j++ {
-		if !slices.Equal(r[j:j+n], mark) || (mark[0] != '`' && IsSpace(r[j-1])) {
-			continue
-		}
-		if n == 1 && j+1 < len(r) && (mark[0] == '*' && r[j+1] == '*' || mark[0] == '_' && isWord(r[j+1])) {
-			continue
-		}
-		return j
+// dropPairs drops each of marks that opens and closes later, left to right.
+func dropPairs(r []rune, marks ...string) []rune {
+	next := make([]func(int) int, len(marks))
+	for k, m := range marks {
+		next[k] = finder(len(r), func(j int) bool { return closes(r, j, m) })
 	}
-	return -1
+	out := make([]rune, 0, len(r))
+scan:
+	for i := 0; i < len(r); {
+		for k, m := range marks {
+			if !opens(r, i, m) {
+				continue
+			}
+			if end := next[k](i + len(m) + 1); end < len(r) {
+				out = append(out, r[i+len(m):end]...)
+				i = end + len(m)
+				continue scan
+			}
+		}
+		out = append(out, r[i])
+		i++
+	}
+	return out
 }
 
-func codeMark(r []rune, i int) int {
-	n := 0
-	for i+n < len(r) && r[i+n] == '`' {
-		n++
-	}
-	for ; n > 0 && closing(r, i, n) < 0; n-- {
-	}
-	return n
+func markAt(r []rune, i int, mark string) bool {
+	return i+len(mark) <= len(r) && string(r[i:i+len(mark)]) == mark
 }
 
-func pair(r []rune, i int, mark string) int {
+// opens: a non-space follows the mark; a single one is not beside its twin,
+// nor after a word character.
+func opens(r []rune, i int, mark string) bool {
 	n := len(mark)
-	if i+n >= len(r) || string(r[i:i+n]) != mark || IsSpace(r[i+n]) || closing(r, i, n) < 0 {
-		return 0
+	if !markAt(r, i, mark) || i+n >= len(r) || IsSpace(r[i+n]) {
+		return false
 	}
-	return n
+	return n > 1 || !(i > 0 && (isWord(r[i-1]) || r[i-1] == r[i]) || r[i] == '*' && r[i+1] == '*')
 }
 
-func single(r []rune, i int, mark rune) int {
-	if r[i] != mark || i+1 >= len(r) || IsSpace(r[i+1]) || (i > 0 && (isWord(r[i-1]) || r[i-1] == mark)) {
-		return 0
+// closes: a non-space comes before the mark; a single * is not before a
+// second one, a single _ not before a word character.
+func closes(r []rune, j int, mark string) bool {
+	if !markAt(r, j, mark) || IsSpace(r[j-1]) {
+		return false
 	}
-	if (mark == '*' && r[i+1] == '*') || closing(r, i, 1) < 0 {
-		return 0
+	return len(mark) > 1 || j+1 >= len(r) || !(r[j] == '*' && r[j+1] == '*' || r[j] == '_' && isWord(r[j+1]))
+}
+
+// dropOpen drops the opening marks left at a word's start, their closing half
+// cut away or never typed (SPL-9798): `2 ** 3` and snake_case stay.
+func dropOpen(r []rune) []rune {
+	out := make([]rune, 0, len(r))
+	for i := 0; i < len(r); i++ {
+		if i == 0 || IsSpace(r[i-1]) || strings.ContainsRune(`([{"'`, r[i-1]) {
+			j := i
+			for j < len(r) && (strings.ContainsRune("*_`", r[j]) || markAt(r, j, "~~")) {
+				if r[j] == '~' {
+					j++
+				}
+				j++
+			}
+			if j < len(r) && r[j] != '~' && !IsSpace(r[j]) {
+				i = j
+			}
+		}
+		out = append(out, r[i])
 	}
-	return 1
+	return out
 }
 
 // isWord is JavaScript's \w.

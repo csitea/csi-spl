@@ -1,0 +1,14 @@
+[
+  {"in": "see [the post](https://example.com/cut\nand here is the rest", "rows": ["see the post", "and here is the rest"]},
+  {"in": "see [the post](https://example.com/cut\nand (here) is the rest", "rows": ["see the post", "and (here) is the rest"]},
+  {"in": "![chart](/c.png\n**next [x](/y", "rows": ["chart", "next x"]},
+  {"in": "b(😀\u2028*a\r\n**b", "rows": ["b(😀\u2028a", "b"]},
+  {"in": "x **y and (_z", "rows": ["x y and (z"]},
+  {"in": "**_both cut", "rows": ["both cut"]},
+  {"in": "2 ** 3", "rows": ["2 ** 3"]},
+  {"in": "2 ** 3 ** 4", "rows": ["2 ** 3 ** 4"]},
+  {"in": "~5 min, +1 for snake_case", "rows": ["~5 min, +1 for snake_case"]},
+  {"in": "`a b` and `` `c` `` and `````", "rows": ["a b and  `c`  and `"]},
+  {"in": "\\*\\*not bold", "rows": ["**not bold"]},
+  {"in": "[a [b](/c) <https://example.com/<d>", "rows": ["a [b https://example.com/<d"]}
+]

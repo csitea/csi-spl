@@ -119,7 +119,7 @@ raised above 512Mi.
 |---|---|---|
 | browser export | `csi-spl-wui/src/components/TopicExportPdf.vue:44-53`, `src/utils/msg-print-run.ts:101-128` | prints the cards the pane shows through `window.print()`; a person only |
 | file name | `csi-spl-wui/src/utils/msg-print.ts:17-37`, cases in `tests/unit/msg-print.test.mjs` | `printSlug(title)`, at most 60 characters, `topic` when empty |
-| title | `csi-spl-wui/src/utils/plain-text.mjs` (`topicTitleFromRows`, `topicOpening`), cases in `tests/unit/view-api.test.mjs` | the oldest row's body as plain text, whitespace collapsed, 100 characters then `...` |
+| title | `csi-spl-wui/src/utils/view-api.mjs` (`topicRootBody`), `plain-text.mjs` (`plainText`), cases in `tests/unit/view-api.test.mjs` | the oldest row's body as plain text, whitespace collapsed, 100 characters then `...` |
 | multipage fix | `review/c002-bug-wui-pdf-export-multipage` `01b8d3bef` (SPL-6023) | not on master at v0.1; browser only |
 | hub export route | `internal/hub/hours_export.go:273-274` | hours only, `csv` or `xlsx`; any other format is a 400 |
 | box REST with a box token | `GET /v1/files/{file_id}` (`internal/hub/server.go:479`), box bearer resolved by `bearerAny` (`internal/hub/resolve.go:207-216`), client `Session.rest` (`internal/hubclient/hubclient.go:1089`) as `FetchFile` uses it (`hubclient.go:1221-1230`) | a box calls a hub REST route with the token its session was issued |
@@ -162,7 +162,7 @@ raised above 512Mi.
 | door | box bearer (`resolve.go:207`), `canReadTopic`, `canReadMessage`, `BoxOperatorBound` | the route, the operator choice, `topicExportRows` |
 | link | `ParseLink`, desk order (`link.go:41,148`) | nothing |
 | render | the card layout of `MessagePrint.vue` as the model | a Go HTML template in the hub; the renderer service and the hub's call to it (7.1.5, 7.1.6) |
-| title, file name | `topicOpening` (`plain-text.mjs`), `printSlug` (`msg-print.ts:17`) | their Go ports, held to the same cases |
+| title, file name | `plainText` (`plain-text.mjs`), `printSlug` (`msg-print.ts:17`) | their Go ports, held to the same cases |
 | pictures | the blob store | the `data:` inline, each bounded as `msg-print-run.ts:56-59` does |
 | CLI to REST | `Session.rest` (`hubclient.go:1089`) | a streaming variant that writes the body to a file |
 | mail | none | 182 row L7 (not this spec) |
@@ -327,8 +327,8 @@ is cited.
   (`store/message_edit.go:37`) and fills it in both stores' read; P1 also
   makes P2's card use it (P2 landed without the field). Until then the
   card shows `FromID`.
-- Title, `topicpdf.Title(rows)`: the Go port of `topicTitleFromRows`
-  without a pinned root (`plain-text.mjs`): the oldest row's body as plain
+- Title, `topicpdf.Title(rows)`: the Go port of `topicRootBody`
+  without a pinned root (`view-api.mjs`): the oldest row's body as plain
   text, whitespace collapsed, 100 characters then `...` (the markdown goes
   before the cut, SPL-9574); `""` when no row has
   text, as the JS (`view-api.test.mjs:81`). The PDF's heading prints

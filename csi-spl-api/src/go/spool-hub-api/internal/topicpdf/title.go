@@ -8,14 +8,14 @@ import (
 )
 
 // TitleChars is how many characters of the opening a title keeps: the WUI's
-// TOPIC_TITLE_CHARS (csi-spl-wui/src/utils/plain-text.mjs).
+// TOPIC_TITLE_CHARS (csi-spl-wui/src/utils/view-api.mjs).
 const TitleChars = 100
 
 // titleRawMax is how much of a body a title reads: its first 100 visible
 // characters, never a whole long post.
 const titleRawMax = 4000
 
-// Opening is the Go port of the WUI's topicOpening (plain-text.mjs): the text
+// Opening is the WUI's title, plainText (plain-text.mjs) and its cut: the text
 // as plain text on one line; one longer than TitleChars characters keeps that
 // many and ends with "...". The markdown goes before the cut (SPL-9574).
 func Opening(text string) string {
@@ -31,7 +31,7 @@ func Opening(text string) string {
 }
 
 // Title is the PDF's title (spec 183 7.1.3): the Go port of the WUI's
-// topicTitleFromRows without a pinned root, the Opening of the oldest row's
+// topicRootBody without a pinned root, the Opening of the oldest row's
 // body (the first of equal times wins, as there); "" when there is no text,
 // as there (the PDF's heading then prints "topic", and Slug("") is "topic").
 func Title(rows []store.EditableMessage) string {

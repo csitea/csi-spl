@@ -10,7 +10,7 @@ import (
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 )
 
-// Every topicOpening case of csi-spl-wui/tests/unit/view-api.test.mjs.
+// The title cases of csi-spl-wui/tests/unit/view-api.test.mjs; a cut ends with "..." here.
 func TestOpeningMatchesTopicOpening(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"", ""},
@@ -34,9 +34,9 @@ func TestOpeningMatchesTopicOpening(t *testing.T) {
 	}
 }
 
-// The topicTitleFromRows cases without a pinned root: zero rows is "", as
-// view-api.test.mjs's topicTitleFromRows([], null) (spec 183 v0.4 7.1.3).
-func TestTitleMatchesTopicTitleFromRows(t *testing.T) {
+// The topicRootBody cases without a pinned root: zero rows is "", as
+// view-api.test.mjs's topicRootBody([], null) (spec 183 v0.4 7.1.3).
+func TestTitleMatchesTopicRootBody(t *testing.T) {
 	t1 := time.Date(2026, 11, 20, 8, 0, 0, 0, time.UTC)
 	rows := []store.EditableMessage{{TS: t1.Add(time.Minute), Body: "later"}, {TS: t1, Body: "starter"}}
 	if got := Title(rows); got != "starter" {

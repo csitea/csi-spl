@@ -354,10 +354,37 @@
         "type": "object"
       },
       "Issue": {
-        "description": "An issue; an unset deadline, parent, epic, completed_at or canceled_at reads \"\". Contract: csi-spl-doc/specs/039-spool-issues/contracts/issues-v1.md §2, §8.",
+        "description": "An issue; an unset deadline, parent, epic, completed_at or canceled_at reads \"\". The 11 attr_* and dod_* fields and attrs (the attr_* values by their line names) are on a single issue only, never on a list row; an unset one reads \"to be defined\"; an epic or a feature has no attrs. Contract: csi-spl-doc/specs/039-spool-issues/contracts/issues-v1.md §2, §8.",
         "properties": {
           "assignee": {
             "type": "string"
+          },
+          "attr_acceptance": {
+            "type": "string"
+          },
+          "attr_anchor": {
+            "type": "string"
+          },
+          "attr_context": {
+            "type": "string"
+          },
+          "attr_scope": {
+            "type": "string"
+          },
+          "attr_type": {
+            "enum": [
+              "Feature",
+              "Bug",
+              "Chore",
+              "to be defined"
+            ],
+            "type": "string"
+          },
+          "attrs": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
           },
           "canceled_at": {
             "type": "string"
@@ -382,6 +409,24 @@
             "type": "string"
           },
           "description": {
+            "type": "string"
+          },
+          "dod_ac": {
+            "type": "string"
+          },
+          "dod_checks": {
+            "type": "string"
+          },
+          "dod_deploy": {
+            "type": "string"
+          },
+          "dod_go": {
+            "type": "string"
+          },
+          "dod_review": {
+            "type": "string"
+          },
+          "dod_trace": {
             "type": "string"
           },
           "epic": {
@@ -528,15 +573,65 @@
       },
       "IssueWrite": {
         "additionalProperties": false,
-        "description": "Create (title required) or patch (absent or null = unchanged; \"\" / [] clear) body; unknown fields are 400 bad_json. Contract: csi-spl-doc/specs/039-spool-issues/contracts/issues-v1.md §3.",
+        "description": "Create (title required) or patch (absent or null = unchanged; \"\" / [] clear) body; unknown fields are 400 bad_json. A blank attr_* or dod_* field is stored as \"to be defined\". Contract: csi-spl-doc/specs/039-spool-issues/contracts/issues-v1.md §3.",
         "properties": {
           "assignee": {
+            "type": "string"
+          },
+          "attr_acceptance": {
+            "maxLength": 20000,
+            "type": "string"
+          },
+          "attr_anchor": {
+            "maxLength": 20000,
+            "type": "string"
+          },
+          "attr_context": {
+            "maxLength": 20000,
+            "type": "string"
+          },
+          "attr_scope": {
+            "maxLength": 20000,
+            "type": "string"
+          },
+          "attr_type": {
+            "enum": [
+              "Feature",
+              "Bug",
+              "Chore",
+              "to be defined",
+              ""
+            ],
             "type": "string"
           },
           "deadline": {
             "type": "string"
           },
           "description": {
+            "maxLength": 20000,
+            "type": "string"
+          },
+          "dod_ac": {
+            "maxLength": 20000,
+            "type": "string"
+          },
+          "dod_checks": {
+            "maxLength": 20000,
+            "type": "string"
+          },
+          "dod_deploy": {
+            "maxLength": 20000,
+            "type": "string"
+          },
+          "dod_go": {
+            "maxLength": 20000,
+            "type": "string"
+          },
+          "dod_review": {
+            "maxLength": 20000,
+            "type": "string"
+          },
+          "dod_trace": {
             "maxLength": 20000,
             "type": "string"
           },

@@ -84,6 +84,26 @@ reads `ListIssueSheet`) and
 the hours export. Postgres reads the narrow projection
 (`ListIssueSheet`); the memory store has the one list read.
 
+### 2.0.1 The 11 fields and `attrs` (SPL-9355, spec 135 section 14)
+
+`attr_context`, `attr_scope`, `attr_acceptance`, `attr_anchor`, `attr_type`,
+`dod_ac`, `dod_review`, `dod_go`, `dod_checks`, `dod_trace`, `dod_deploy`: the
+five required attributes and the six Definition of Done items, each a string.
+
+- Every single-issue answer, for a browser or an agent, and every live frame
+  carries all 11. A list row carries neither them nor `attrs`, in the browser
+  or for an agent.
+- A field nobody gave reads `to be defined`. Until the old issues are filled
+  (spec 135, row P2-08b) such a field reads as its line in `description`, when
+  that line has a value: `Context / Why: ...`, or `- AC verified: ...` in the
+  `Definition of Done:` block.
+- `attr_type` is `Feature`, `Bug`, `Chore` or `to be defined`. A
+  `Type & Priority` line counts only when its first word is one of the three,
+  in that spelling.
+- `attrs` maps the five attributes' line names to the same values;
+  `attrs["Type & Priority"]` is `<attr_type>, prio <priority>`. An epic or a
+  feature has the fields and no `attrs`.
+
 ### 2.1 `unopened`: a new issue, not opened yet (SPL-1559, rdb 0184)
 
 Owner HUM-10 (t1 7edebc75, msg 7d76ce22): "A new issue should be marked as a
@@ -167,8 +187,12 @@ description line only).
 ## 3. Create and patch body
 
 Any subset of `title, description, status, priority, level, assignee, reviewer, labels,
-deadline, parent, epic, kind, discussions`; unknown fields are refused
-(`bad_json`). Create needs `title` and at least one discussion (§2.2):
+deadline, parent, epic, kind, discussions` and the 11 fields of §2.0.1; unknown
+fields are refused (`bad_json`). A field in the request wins over its line in
+`description`, which stays as it is; a blank one is stored as `to be defined`,
+and then its line, if it has a value, is what a read shows (until spec 135 row
+P2-03c). An `attr_type` outside its four values, or a field over 20000
+characters, is `bad_issue` 400. Create needs `title` and at least one discussion (§2.2):
 `discussions` is a list of topic ids, short ids or `/t/` links, each one
 resolved as an add is, `discussion_required` 400 for none. A create with no
 `discussions` field links the `/t/` links of its description that resolve (the

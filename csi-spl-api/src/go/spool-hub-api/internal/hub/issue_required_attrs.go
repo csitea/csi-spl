@@ -2,10 +2,12 @@ package hub
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 )
@@ -28,8 +30,10 @@ import (
 // IssueAttrLines (the WUI template, csi-spl-wui/src/utils/issue-attrs.ts,
 // must list the same names; its unit test compares them), and, when a
 // present line is not enough (a value from a fixed set, an epic, a linked
-// discussion), append a check to issueAttrChecks. Phase 2 moves the values
-// into columns.
+// discussion), append a check to issueAttrChecks.
+//
+// Phase 2 (SPL-9355, spec 135 section 14) gives each attribute and each
+// Definition of Done item its own field: issueFieldLines below.
 
 // IssueAttrLines are the `Name: value` lines every new issue's description
 // carries, in the order the WUI template and the agents write them.
@@ -166,20 +170,127 @@ func issueAttrsFill(desc string, lines []string) string {
 	return strings.TrimRight(desc, "\n") + "\n\n" + strings.Join(add, "\n")
 }
 
+// issueFieldsJSON is store.IssueFields on the wire, left out of a list row;
+// issueFieldsRequest is store.IssueFieldsPatch. Both convert to the store's
+// type only while they name the same fields in the same order.
+type issueFieldsJSON struct {
+	AttrContext    string `json:"attr_context,omitempty"`
+	AttrScope      string `json:"attr_scope,omitempty"`
+	AttrAcceptance string `json:"attr_acceptance,omitempty"`
+	AttrAnchor     string `json:"attr_anchor,omitempty"`
+	AttrType       string `json:"attr_type,omitempty"`
+	DodAC          string `json:"dod_ac,omitempty"`
+	DodReview      string `json:"dod_review,omitempty"`
+	DodGo          string `json:"dod_go,omitempty"`
+	DodChecks      string `json:"dod_checks,omitempty"`
+	DodTrace       string `json:"dod_trace,omitempty"`
+	DodDeploy      string `json:"dod_deploy,omitempty"`
+}
+
+type issueFieldsRequest struct {
+	AttrContext    *string `json:"attr_context"`
+	AttrScope      *string `json:"attr_scope"`
+	AttrAcceptance *string `json:"attr_acceptance"`
+	AttrAnchor     *string `json:"attr_anchor"`
+	AttrType       *string `json:"attr_type"`
+	DodAC          *string `json:"dod_ac"`
+	DodReview      *string `json:"dod_review"`
+	DodGo          *string `json:"dod_go"`
+	DodChecks      *string `json:"dod_checks"`
+	DodTrace       *string `json:"dod_trace"`
+	DodDeploy      *string `json:"dod_deploy"`
+}
+
+// issueFieldLines pairs each field with the name of its line in description
+// (spec 135 section 14.1): an attribute line, or an item of the Definition of
+// Done block.
+var issueFieldLines = []struct {
+	name, line string
+	of         func(*store.IssueFields) *string
+}{
+	{"attr_context", "Context / Why", func(f *store.IssueFields) *string { return &f.AttrContext }},
+	{"attr_scope", "Scope & Non-Goals", func(f *store.IssueFields) *string { return &f.AttrScope }},
+	{"attr_acceptance", "Acceptance Criteria", func(f *store.IssueFields) *string { return &f.AttrAcceptance }},
+	{"attr_anchor", "Traceability anchor", func(f *store.IssueFields) *string { return &f.AttrAnchor }},
+	{"attr_type", "Type & Priority", func(f *store.IssueFields) *string { return &f.AttrType }},
+	{"dod_ac", "AC verified", func(f *store.IssueFields) *string { return &f.DodAC }},
+	{"dod_review", "Review passed", func(f *store.IssueFields) *string { return &f.DodReview }},
+	{"dod_go", "GO given", func(f *store.IssueFields) *string { return &f.DodGo }},
+	{"dod_checks", "Checks green", func(f *store.IssueFields) *string { return &f.DodChecks }},
+	{"dod_trace", "Traceability complete", func(f *store.IssueFields) *string { return &f.DodTrace }},
+	{"dod_deploy", "Deployed", func(f *store.IssueFields) *string { return &f.DodDeploy }},
+}
+
+// issueTypeRe is an attr_type at the start of a Type & Priority line: its
+// first word, in that spelling (`Bugfix` and `Feature/Bug` are none).
+var issueTypeRe = regexp.MustCompile(`^(Feature|Bug|Chore)(?:[\s,;:.(]|$)`)
+
+// fieldsPatch is q's fields for the store, each value checked (spec 135
+// section 14.4 rule 1); the store writes a blank one as IssueAttrDefault.
+func (q issueFieldsRequest) fieldsPatch() (store.IssueFieldsPatch, *issueErr) {
+	p := store.IssueFieldsPatch(q)
+	var i store.Issue
+	store.ApplyIssuePatch(&i, store.IssuePatch{Fields: p})
+	for _, l := range issueFieldLines {
+		if utf8.RuneCountInString(*l.of(&i.IssueFields)) > store.IssueDescriptionMax {
+			return p, badIssue(fmt.Sprintf("%s must be at most %d characters", l.name, store.IssueDescriptionMax))
+		}
+	}
+	switch i.AttrType {
+	case IssueAttrDefault, "Feature", "Bug", "Chore":
+		return p, nil
+	}
+	if strings.TrimSpace(i.AttrType) == "" {
+		return p, nil
+	}
+	return p, badIssue("attr_type must be Feature, Bug, Chore or " + IssueAttrDefault)
+}
+
+// issueFieldsOf is i's fields as a read shows them: one that is unset reads
+// as its line in the description (spec 135 section 14.4, until P2-08b), else
+// IssueAttrDefault.
+func issueFieldsOf(i store.Issue) store.IssueFields {
+	dod, _ := dodBlock(i.Description)
+	for _, l := range issueFieldLines {
+		f := l.of(&i.IssueFields)
+		if *f != "" && *f != IssueAttrDefault {
+			continue
+		}
+		v := dod[strings.ToLower(l.line)]
+		if strings.HasPrefix(l.name, "attr_") {
+			v, _ = IssueAttrValue(i.Description, l.line)
+		}
+		if l.name == "attr_type" {
+			m := issueTypeRe.FindStringSubmatch(v)
+			if v = ""; m != nil {
+				v = m[1]
+			}
+		}
+		if v == "" {
+			v = IssueAttrDefault
+		}
+		*f = v
+	}
+	return i.IssueFields
+}
+
 // issueAttrsOf is an issue's attrs as a read shows them: each of lines with
-// its value, IssueAttrDefault when the description has none (an issue filed
-// before its attribute, or edited without it); nil for an epic or a feature.
+// its field's value (issueFieldsOf), the type followed by the issue's
+// priority; nil for an epic or a feature.
 func issueAttrsOf(i store.Issue, lines []string) map[string]string {
 	if i.IsEpic() || contains(i.Labels, store.IssueEpicLabel) {
 		return nil
 	}
+	fs := issueFieldsOf(i)
 	m := make(map[string]string, len(lines))
-	for _, n := range lines {
-		v, ok := IssueAttrValue(i.Description, n)
-		if !ok {
-			v = IssueAttrDefault
+	for _, l := range issueFieldLines {
+		if !contains(lines, l.line) {
+			continue
 		}
-		m[n] = v
+		m[l.line] = *l.of(&fs)
+		if l.name == "attr_type" && fs.AttrType != IssueAttrDefault {
+			m[l.line] += fmt.Sprintf(", prio %d", i.Priority)
+		}
 	}
 	return m
 }

@@ -75,9 +75,11 @@ type issueJSON struct {
 	// archived issue sets them, both present; a live issue leaves them out.
 	Archived   *bool `json:"archived,omitempty"`
 	AutoClosed *bool `json:"auto_closed,omitempty"`
-	// Attrs (SPL-8205 defaults, issue_required_attrs.go): each required
-	// attribute's value from the description, IssueAttrDefault where it has
-	// none, so a read never shows one null; absent on an epic or a feature.
+	// The 11 fields and Attrs, the required attributes by their line names
+	// (issue_required_attrs.go): IssueAttrDefault where there is no value, so
+	// a read never shows one null. A list row has neither (SPL-9290), an epic
+	// or a feature no Attrs.
+	issueFieldsJSON
 	Attrs map[string]string `json:"attrs,omitempty"`
 }
 
@@ -137,7 +139,17 @@ func treeKind(i store.Issue, get issueGetter) (string, string) {
 	return "subtask", store.IssueKey(i.Prefix, p.Parent)
 }
 
+// toIssueJSON is a single issue's answer or live frame: its row, the 11
+// fields and attrs.
 func toIssueJSON(i store.Issue, get issueGetter) issueJSON {
+	j := issueRowJSON(i, get)
+	i.IssueFields = issueFieldsOf(i)
+	j.issueFieldsJSON, j.Attrs = issueFieldsJSON(i.IssueFields), issueAttrsOf(i, IssueAttrLines)
+	return j
+}
+
+// issueRowJSON is a list row.
+func issueRowJSON(i store.Issue, get issueGetter) issueJSON {
 	parent := ""
 	if i.Parent != 0 {
 		parent = store.IssueKey(i.Prefix, i.Parent)
@@ -150,8 +162,7 @@ func toIssueJSON(i store.Issue, get issueGetter) issueJSON {
 	return issueJSON{Key: i.Key(), Number: i.Number, Title: i.Title, Description: i.Description, Status: i.Status,
 		Priority: i.Priority, Level: i.Level, Assignee: i.Assignee, Reviewer: i.Reviewer, Labels: labels, Deadline: optRFC(i.Deadline),
 		Parent: parent, Kind: kind, Epic: epic, TaskID: i.TaskID, Channel: IssueChannel, CreatedBy: i.CreatedBy, CreatedAt: rfc(i.CreatedAt),
-		UpdatedBy: i.UpdatedBy, UpdatedAt: rfc(i.UpdatedAt), CompletedAt: optRFC(i.CompletedAt), CanceledAt: optRFC(i.CanceledAt), ArchivedAt: optRFC(i.ArchivedAt),
-		Attrs: issueAttrsOf(i, IssueAttrLines)}
+		UpdatedBy: i.UpdatedBy, UpdatedAt: rfc(i.UpdatedAt), CompletedAt: optRFC(i.CompletedAt), CanceledAt: optRFC(i.CanceledAt), ArchivedAt: optRFC(i.ArchivedAt)}
 }
 
 func toLabelJSON(l store.IssueLabel) issueLabelJSON {
@@ -182,7 +193,8 @@ type issueRequest struct {
 	// Discussions: a create's topic ids or /t/<id> links, at least one
 	// (SPL-1593). An update ignores it: POST / DELETE
 	// /v1/issues/{ref}/discussions change them.
-	Discussions *[]string `json:"discussions"`
+	Discussions        *[]string `json:"discussions"`
+	issueFieldsRequest           // the 11 fields, SPL-9355
 	// trusted: the hub itself files it (the blocker sweep): its discussion
 	// is the topic it read, not one the actor must be able to read.
 	trusted bool
@@ -254,7 +266,9 @@ func (q issueRequest) patch() (store.IssuePatch, *issueErr) {
 		}
 		p.Parent = &n
 	}
-	return p, nil
+	var ie *issueErr
+	p.Fields, ie = q.fieldsPatch()
+	return p, ie
 }
 
 func decodeIssueRequest(w http.ResponseWriter, r *http.Request) (issueRequest, bool) {
@@ -937,7 +951,7 @@ func (s *Server) listIssues(ctx context.Context, tenant string, f issueFilter) (
 	links := s.tenantDiscussionLinks(ctx, tenant)
 	out := make([]issueJSON, len(page))
 	for k, i := range page {
-		out[k] = toIssueJSON(i, get)
+		out[k] = issueRowJSON(i, get)
 		if links != nil {
 			out[k].Discussions = linksJSON(links[i.Number])
 		}

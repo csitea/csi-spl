@@ -158,8 +158,35 @@ func TestIssueRequiredAttrsOldIssueReads(t *testing.T) {
 		if v := toIssueJSON(store.Issue{TenantID: "t1", Number: 7, Description: old}, none).Attrs[name]; v != IssueAttrDefault {
 			t.Errorf("%s of an old issue = %q, want %q", name, v, IssueAttrDefault)
 		}
-		if v := toIssueJSON(store.Issue{TenantID: "t1", Number: 7, Description: old + name + ": given\n"}, none).Attrs[name]; v != "given" {
-			t.Errorf("%s given = %q", name, v)
+	}
+	if v := toIssueJSON(store.Issue{TenantID: "t1", Number: 7, Description: old + "Traceability anchor: given\n"}, none).Attrs["Traceability anchor"]; v != "given" {
+		t.Errorf("anchor given = %q", v)
+	}
+}
+
+// SPL-9355, spec 135 section 14.4: what an unset field reads from its line.
+func TestIssueFieldsFallback(t *testing.T) {
+	const dod = "Definition of Done:\r\n- [x] **GO given**: "
+	for _, c := range []struct {
+		desc string
+		of   func(store.IssueFields) string
+		want string
+	}{
+		{"Type & Priority: Feature", func(f store.IssueFields) string { return f.AttrType }, "Feature"},
+		{"Type & Priority: Bug, prio 2\r\nx", func(f store.IssueFields) string { return f.AttrType }, "Bug"},
+		{"**Type & Priority**: Chore (a note)", func(f store.IssueFields) string { return f.AttrType }, "Chore"},
+		{"Type & Priority: feature, prio 2", func(f store.IssueFields) string { return f.AttrType }, IssueAttrDefault},
+		{"Type & Priority: Bugfix", func(f store.IssueFields) string { return f.AttrType }, IssueAttrDefault},
+		{"Type & Priority: Feature/Bug", func(f store.IssueFields) string { return f.AttrType }, IssueAttrDefault},
+		{"Type & Priority: a Bug", func(f store.IssueFields) string { return f.AttrType }, IssueAttrDefault},
+		{"Context / Why:\nContext / Why: b\nContext / Why: c", func(f store.IssueFields) string { return f.AttrContext }, "b"},
+		{"GO given: no block", func(f store.IssueFields) string { return f.DodGo }, IssueAttrDefault},
+		{dod + "a\r\n- GO given: b\r\n", func(f store.IssueFields) string { return f.DodGo }, "b"},
+		{dod + "pending\r\n", func(f store.IssueFields) string { return f.DodGo }, "pending"},
+		{dod + "\r\n", func(f store.IssueFields) string { return f.DodGo }, IssueAttrDefault},
+	} {
+		if got := c.of(issueFieldsOf(store.Issue{Description: c.desc})); got != c.want {
+			t.Errorf("%q reads %q, want %q", c.desc, got, c.want)
 		}
 	}
 }

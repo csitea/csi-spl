@@ -1,80 +1,196 @@
 package hub_test
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
-	"reflect"
-	"sort"
+	"strings"
 	"testing"
 
-	"github.com/csitea/csi-spl/spool-hub-api/internal/rbac"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/action"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/hubclient"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/wire"
 )
 
-// SPL-9355 row P2-02 (spec 135 section 14.6): the store reads and writes the
-// 11 issue fields, but no door of the hub takes or answers them yet (P2-03).
-// A create, a PATCH, the open issue and the list answer the keys they
-// answered before the fields existed. (A request that names a field is still
-// refused bad_json by the strict decoder, as before.)
-//
-// Red control: give issueJSON a field from store.IssueFields (e.g.
-// `AttrContext string `json:"attr_context"``) and the key sets differ.
+// SPL-9355 row P2-03 (spec 135 sections 14.4 and 14.6): the browser door and
+// the agent door take the 11 issue fields and answer them on a single issue,
+// never on a list row. RED CONTROLS: swap two json tags of issueFieldsRequest,
+// of issueFieldsJSON, or of both (the store read below); drop the fallback of
+// issueFieldsOf (an old issue's attr_context reads unset).
 
-// issueAnswerKeys are the keys each door answered before P2-02 (origin/master
-// 71c1b00ff2 with this test: the same sets).
-var issueAnswerKeys = map[string][]string{
-	"create": {"assignee", "attrs", "canceled_at", "channel", "completed_at", "created_at", "created_by", "deadline",
-		"description", "discussions", "epic", "key", "kind", "labels", "level", "number", "parent", "priority", "reviewer",
-		"status", "task_id", "title", "updated_at", "updated_by"},
-	"patch": {"assignee", "attrs", "canceled_at", "channel", "completed_at", "created_at", "created_by", "deadline",
-		"description", "epic", "key", "kind", "labels", "level", "number", "parent", "priority", "reviewer",
-		"status", "task_id", "title", "updated_at", "updated_by"},
-	"get": {"assignee", "attrs", "canceled_at", "channel", "completed_at", "created_at", "created_by", "deadline",
-		"description", "discussions", "epic", "key", "kind", "labels", "level", "number", "parent", "priority", "reviewer",
-		"status", "task_id", "title", "unopened", "updated_at", "updated_by"},
-}
+type obj = map[string]any
 
-func answerKeys(m map[string]any) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
-}
+// issueDoor is one door: op is create, update, get or list; tok is its refusal.
+type issueDoor func(op, ref string, body obj) (out obj, tok string)
 
-func TestIssueFieldsNotAnswered(t *testing.T) {
-	e := rbacEnv(t)
-	tid, _ := e.tenant()
-	dev := seat(t, e, tid, rbac.Developer)
-	code, out := call(t, e, tid, http.MethodPost, "/v1/issues", dev, map[string]any{"title": "Fields"})
-	if code != http.StatusCreated {
-		t.Fatalf("create: %d %v", code, out)
-	}
-	key, _ := issueOf(t, out)["key"].(string)
-	answers := map[string]map[string]any{"create": issueOf(t, out)}
-	code, out = call(t, e, tid, http.MethodPatch, "/v1/issues/"+key, dev, map[string]any{"title": "Fields 2"})
-	if code != http.StatusOK {
-		t.Fatalf("patch: %d %v", code, out)
-	}
-	answers["patch"] = issueOf(t, out)
-	code, out = call(t, e, tid, http.MethodGet, "/v1/view/issues/"+key, dev, nil)
-	if code != http.StatusOK {
-		t.Fatalf("get: %d %v", code, out)
-	}
-	answers["get"] = issueOf(t, out)
-	for door, m := range answers {
-		if got := answerKeys(m); !reflect.DeepEqual(got, issueAnswerKeys[door]) {
-			t.Errorf("%s answers keys %v, want %v", door, got, issueAnswerKeys[door])
+func eachIssueDoor(t *testing.T, run func(t *testing.T, e *env, tid string, do issueDoor)) {
+	browser := func(t *testing.T, e *env, tid string) issueDoor {
+		return func(op, ref string, body obj) (obj, string) {
+			m, path := http.MethodGet, "/v1/view/issues/"+ref
+			switch op {
+			case "create":
+				m, path = http.MethodPost, "/v1/issues"
+			case "update":
+				m, path = http.MethodPatch, "/v1/issues/"+ref
+			case "list":
+				path = "/v1/view/issues"
+			}
+			_, out := call(t, e, tid, m, path, "HUM-1", body)
+			tok, _ := out["error"].(string)
+			return out, tok
 		}
 	}
-	code, out = call(t, e, tid, http.MethodGet, "/v1/view/issues", dev, nil)
-	rows, _ := out["issues"].([]any)
-	if code != http.StatusOK || len(rows) != 1 {
-		t.Fatalf("list: %d %v", code, out)
-	}
-	for _, f := range store.IssueFieldNames {
-		if _, ok := rows[0].(map[string]any)[f]; ok {
-			t.Errorf("list row answers %s", f)
+	agent := func(t *testing.T, e *env, tid string) issueDoor {
+		a := e.box(tid, "box-a", "CLE-07")
+		e.pin(tid, a)
+		s, err := a.c.Dial(context.Background(), wire.RoleBox)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { closeWait(s) })
+		return func(op, ref string, body obj) (obj, string) {
+			in := action.IssueArgs{Op: op, As: "CLE-07", Ref: ref, Hub: a.c}
+			if body != nil {
+				raw, _ := json.Marshal(body)
+				in.Issue = withDefaultDiscussion(tid, op, raw)
+			}
+			raw, err := action.Issue(context.Background(), a.cfg, in)
+			var he *hubclient.HubError
+			if errors.As(err, &he) {
+				return nil, he.Token
+			}
+			out := obj{}
+			if err != nil || json.Unmarshal(raw, &out) != nil {
+				t.Fatalf("%s: %v %s", op, err, raw)
+			}
+			return out, ""
 		}
 	}
+	for name, open := range map[string]func(*testing.T, *env, string) issueDoor{"browser": browser, "agent": agent} {
+		t.Run(name, func(t *testing.T) {
+			e := followEnv(t)
+			tid, _ := e.tenant()
+			run(t, e, tid, open(t, e, tid))
+		})
+	}
+}
+
+// fieldSet is a different value for each field, typ for attr_type.
+func fieldSet(pre, typ string) obj {
+	return obj{"attr_context": pre + "context", "attr_scope": pre + "scope", "attr_acceptance": pre + "acceptance",
+		"attr_anchor": pre + "anchor", "attr_type": typ, "dod_ac": pre + "ac", "dod_review": pre + "review", "dod_go": pre + "go",
+		"dod_checks": pre + "checks", "dod_trace": pre + "trace", "dod_deploy": pre + "deploy"}
+}
+
+func wantFields(t *testing.T, what string, got, want obj) {
+	t.Helper()
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s: %s = %v, want %q", what, k, got[k], v)
+		}
+	}
+}
+
+// storedFields reads the row's columns, each named here: two tags swapped in the
+// request and in the answer alike would cancel out on the wire.
+func storedFields(t *testing.T, e *env, tid string) obj {
+	t.Helper()
+	i, err := e.st.(store.Issues).GetIssue(context.Background(), tid, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return obj{"attr_context": i.AttrContext, "attr_scope": i.AttrScope, "attr_acceptance": i.AttrAcceptance,
+		"attr_anchor": i.AttrAnchor, "attr_type": i.AttrType, "dod_ac": i.DodAC, "dod_review": i.DodReview, "dod_go": i.DodGo,
+		"dod_checks": i.DodChecks, "dod_trace": i.DodTrace, "dod_deploy": i.DodDeploy}
+}
+
+func TestIssueFieldsSetAndBlank(t *testing.T) {
+	eachIssueDoor(t, func(t *testing.T, e *env, tid string, do issueDoor) {
+		for _, step := range []struct {
+			op   string
+			want obj
+		}{{"create", fieldSet("c-", "Bug")}, {"update", fieldSet("u-", "Chore")}} {
+			body := obj{"title": "Fields", "priority": 2}
+			for k, v := range step.want {
+				body[k] = v
+			}
+			out, tok := do(step.op, "SPL-1", body)
+			if tok != "" {
+				t.Fatalf("%s: %s", step.op, tok)
+			}
+			wantFields(t, step.op, issueOf(t, out), step.want)
+			wantFields(t, step.op+", stored", storedFields(t, e, tid), step.want)
+			out, _ = do("get", "SPL-1", nil)
+			got := issueOf(t, out)
+			wantFields(t, "get after "+step.op, got, step.want)
+			wantFields(t, "attrs after "+step.op, got["attrs"].(obj), obj{"Context / Why": step.want["attr_context"],
+				"Scope & Non-Goals": step.want["attr_scope"], "Acceptance Criteria": step.want["attr_acceptance"],
+				"Traceability anchor": step.want["attr_anchor"], "Type & Priority": step.want["attr_type"].(string) + ", prio 2"})
+		}
+		want := fieldSet("u-", store.IssueFieldUnset)
+		want["attr_scope"], want["dod_go"] = store.IssueFieldUnset, store.IssueFieldUnset
+		out, tok := do("update", "SPL-1", obj{"attr_scope": "", "dod_go": " \n", "attr_type": ""})
+		if tok != "" {
+			t.Fatalf("blank: %s", tok)
+		}
+		wantFields(t, "blank", issueOf(t, out), want)
+		wantFields(t, "blank attrs", issueOf(t, out)["attrs"].(obj), obj{"Type & Priority": store.IssueFieldUnset})
+	})
+}
+
+func TestIssueFieldsRefused(t *testing.T) {
+	eachIssueDoor(t, func(t *testing.T, e *env, tid string, do issueDoor) {
+		full := strings.Repeat("ä", store.IssueDescriptionMax)
+		if _, tok := do("create", "", obj{"title": "x", "dod_trace": full, "attr_type": "Feature"}); tok != "" {
+			t.Fatalf("%d characters: %s", store.IssueDescriptionMax, tok)
+		}
+		for _, bad := range []obj{{"attr_type": "bug"}, {"attr_type": "Task"}, {"attr_type": "Bug, prio 2"},
+			{"attr_context": full + "x"}, {"dod_deploy": full + "x"}} {
+			for _, op := range []string{"create", "update"} {
+				bad["title"] = "y"
+				if _, tok := do(op, "SPL-1", bad); tok != "bad_issue" {
+					t.Errorf("%s %.60v: %q, want bad_issue", op, bad, tok)
+				}
+			}
+		}
+		wantFields(t, "after the refusals", storedFields(t, e, tid), obj{"attr_type": "Feature", "dod_trace": full, "attr_context": store.IssueFieldUnset})
+	})
+}
+
+func TestIssueFieldsOldIssueAndList(t *testing.T) {
+	desc := "Context / Why: l-context\nScope & Non-Goals: l-scope\nAcceptance Criteria: l-acceptance\n" +
+		"Traceability anchor: l-anchor\nType & Priority: Bug, prio 1\n\nDefinition of Done:\n- AC verified: l-ac\n" +
+		"- Review passed: l-review\n- GO given: l-go\n- Checks green: l-checks\n- Traceability complete: l-trace\n- Deployed: l-deploy\n"
+	eachIssueDoor(t, func(t *testing.T, e *env, tid string, do issueDoor) {
+		if _, tok := do("create", "", obj{"title": "old", "description": desc}); tok != "" {
+			t.Fatal(tok)
+		}
+		if _, tok := do("create", "", obj{"title": "epic", "kind": "epic"}); tok != "" {
+			t.Fatal(tok)
+		}
+		want := fieldSet("l-", "Bug")
+		out, _ := do("get", "SPL-1", nil)
+		wantFields(t, "lines only", issueOf(t, out), want)
+		want["dod_review"] = "the field"
+		out, _ = do("update", "SPL-1", obj{"dod_review": "the field"})
+		wantFields(t, "a field over its line", issueOf(t, out), want)
+		out, _ = do("get", "SPL-2", nil)
+		if ep := issueOf(t, out); ep["attr_context"] != store.IssueFieldUnset || ep["attrs"] != nil {
+			t.Errorf("an epic answers attr_context %v, attrs %v", ep["attr_context"], ep["attrs"])
+		}
+		out, _ = do("list", "", nil)
+		rows, _ := out["issues"].([]any)
+		if len(rows) != 2 {
+			t.Fatalf("list: %v", out)
+		}
+		for _, r := range rows {
+			for _, f := range append(store.IssueFieldNames[:], "attrs") {
+				if v, ok := r.(obj)[f]; ok {
+					t.Errorf("list row %v answers %s = %v", r.(obj)["key"], f, v)
+				}
+			}
+		}
+	})
 }

@@ -478,3 +478,97 @@ names one; adding it is one cnf entry.
 Org-neutral: no personal names, user names or host names; the boxes are
 "box 1" and "box 2". Every count above carries its command, its time and the
 tree it ran on (n=1 each).
+
+## 9. Plan: nightly reflection as a web-app loop (SPL-9734)
+
+Owner HUM-10, t1 `1b31d6b1` (2026-12-27, msgs `e80d9623`, `7cbe74d0`): move the
+nightly reflection trigger from the box cron (`reflection-cron.sh`, row B8)
+into a discussion loop the owner sees and edits in the web app (discussion,
+hour, prompt text, on/off) with no program change.
+
+### 9.1 Can a loop start the gathering program?
+
+**No.** A discussion loop only stores a hidden `task` message (`messages.loop_id`)
+and delivers it to an agent's box inbox; it never executes a shell command or
+`./run` action.
+
+Code read on `origin/master`:
+
+- `csi-spl-api/src/go/spool-hub-api/internal/hub/topic_loop_fire.go`:
+  `runTopicLoopTimer` ticks every 60 s (`topicLoopTimerEvery`) and calls
+  `TopicLoopTickOnce` -> `ls.ClaimDueTopicLoops` (`internal/store/topic_loop_postgres.go`).
+  For each due `on` loop (`loopEventTime`), `loopSend` picks a target agent
+  (`loopTarget`: `ownSeats`, then `loopPromptAgents` from `@`-mentions in
+  `l.Prompt`, then `topicAgents`), enforces the hourly cap (`CountTopicLoopFire`),
+  builds a `msg.Message` (`Kind: "task"`, body starting `"Loop prompt (background; ..."`)
+  in `loopMessage`, and stores it via `loopStorePrompt` (`commitRowTyped`,
+  signed as `box-wui`). On the box, `spool-notify.inc.sh` (`spool_notify_is_loop_prompt`)
+  wakes the target agent's session with that prompt.
+- `csi-spl-api/src/go/spool-hub-api/internal/hub/topic_loop.go`: `loopWriter`
+  requires a signed-in member session with `"Who can archive topics"` permission
+  (`priorityCaller` + `mayArchiveByPolicy`) for `POST/PUT/DELETE /v1/topics/{task_id}/loops...`.
+  Agents cannot create or resume loops (`do_spl_topic_loop_set` in
+  `csi-spl-orc/src/bash/run/spl-topic-loop-set.func.sh` only pauses via DB).
+
+### 9.2 Options, cost, and recommendation
+
+The mechanical gathering (`do_spl_reflection_gather` in
+`csi-spl-orc/src/bash/run/spl-reflection-gather.func.sh`: CI reds, reverts,
+`diss` issues, owner msg ids, class share, zombie count, stalled `wip` issues,
+stale reflection cleanup) stays a zero-token program; the queued `refactor`
+lane writes only the Qto review page and at most 3 proposed rows.
+
+| option | how it works | cost / trade-offs |
+|---|---|---|
+| **1. Topic loop (`daily_at`) on `#reports` discussion (Recommended)** | One `topic_loops` row (`daily_at`, `daily_tz`) in the reflection discussion `@`-mentions the orchestrator/dispatch seat (`@c-001`). The seat runs `do_spl_reflection_gather` with `DISCUSSION=<topic_id>` and queues `reflection-<night>`. | **Lowest cost** (~3 small steps, no new DB table or hub endpoint). Reuses `topic_loops` and `TopicLoopsDialog.vue` as-is: hour, text, on/off, and moving to another discussion all happen in the web app. |
+| **2. Channel loop (`channel_loops`) on `#reports`** | One `channel_loops` row with `daily_at` on `#reports`. | **Wrong fit**: fires on *every* open topic in `#reports` instead of once per night for the channel. |
+| **3. Box-side schedule sync** | A box cron polls `topic_loops` from the hub/DB and runs `do_spl_reflection_gather` directly. | **High cost**: duplicates `ClaimDueTopicLoops` / `daily_at` / DST logic on the box, adds a new read path, and keeps a box cron. |
+
+### 9.3 Reliability: never lost, never runs twice
+
+- **Never runs twice**: `ClaimDueTopicLoops` (`topic_loop_postgres.go`)
+  atomically claims due rows in one `UPDATE` and advances `daily_due_at` by one
+  local day in `daily_tz`; `loopPromptID` (`uid.FromSeed("topic-loop:" + LoopID + ":due:" + dueAt)`)
+  deduplicates replays. On the box, `do_spl_reflection_gather` keeps its
+  per-night stamp (`spl_reflection_state`, `reflection.last`) and deterministic
+  ask id (`spl_reflection_ask_id "$night"`), so a duplicate trigger in the same
+  night is a no-op.
+- **Discussion archived or paused**: Archiving a topic calls `pauseTopicLoops`
+  (`topic_loop.go`), and `loopTopicHeld` (`topic_loop_fire.go`) skips archived
+  or paused topics. To prevent accidental auto-archiving, the zombie sweep
+  (`do_spl_zombie_topics`, B5/B6) must exclude topics with an `on` `topic_loops`
+  row (Step 2). If the owner pauses the loop or topic in the web app, that is
+  an intentional off.
+- **Holder's box down**: `loopTarget` tries `@`-mentioned candidates in order.
+  Naming both boxes' orchestrator/dispatch seats (or an unpinned `@c-001` plus
+  fallback) lets the hub route to a live seat; if the target box is down when
+  `daily_at` fires, the hub holds the `task` message in `messages` and delivers
+  it when the box reconnects (delayed, not lost).
+
+### 9.4 Removing the old timer and rolling back
+
+- **Remove in the same change (Step 3)**: delete row `reflection` from
+  `csi-spl-orc/cnf/box-crons/box-crons.manifest`, remove
+  `csi-spl-orc/src/bash/scripts/reflection-cron.sh`, update
+  `install-box-crons.tst.sh` and `spl-reflection-gather.tst.sh`, and run
+  `DRY_RUN=0 ./run -a do_install_box_crons` on each box to drop `# csi-spl:box-cron:reflection`.
+  `REFLECTION_DRY_RUN=0` in `lease.conf` is retired.
+- **Rollback**: (1) pause the reflection loop in the web app; (2) `git revert`
+  Step 3's commit; (3) run `DRY_RUN=0 ./run -a do_install_box_crons` on the boxes
+  with `REFLECTION_DRY_RUN=0` in `lease.conf`.
+
+### 9.5 Build steps (<= 200 changed lines each) and owner action
+
+| step | scope & files (<= 200 lines) | red test & red control |
+|---|---|---|
+| **1. `s166-l1-reflection-loop-entry`** | `csi-spl-orc/src/bash/run/spl-reflection-gather.func.sh`, `spl-reflection-gather.tst.sh`: accept `DISCUSSION=<uuid>` override (so moving the loop to another discussion in the WUI needs no cnf/code edit) and allow loop-triggered runs outside the 15-min cron gate while preserving the `reflection.last` once-per-night guard. | `DISCUSSION=<custom>` puts `<custom>` in the brief and ask; second run the same night is a no-op. **Red**: without the override, `all.env.yaml`'s uuid is used. |
+| **2. `s166-l2-zombie-keep-on-loops`** | `csi-spl-api/src/go/spool-hub-api/internal/store/zombie_topics_postgres.go` + `zombie_topics_test.go` (or `spl-zombie-topics.func.sh` + `.tst.sh`): exclude topics with an `on` `topic_loops` row from zombie archiving. | Topic idle >7 days with an `on` loop is not listed/archived. **Red**: without the exclusion, the idle topic is listed/archived. |
+| **3. `s166-l3-retire-reflection-cron`** | Remove `reflection` row from `box-crons.manifest`, remove `reflection-cron.sh`, update `install-box-crons.tst.sh`, `spl-reflection-gather.tst.sh`, `runbook-dispatcher.md`. | `do_install_box_crons` emits no `box-cron:reflection` line. **Red**: with the row in `box-crons.manifest`, the check fails. |
+
+**Owner action (HUM-10, required because agents cannot create loops)**: sign
+into the web app, open the `#reports` reflection discussion, open
+**"Discussion loops…"**, and add one loop: trigger **Daily at** (`20:00`,
+`Europe/Berlin`), prompt addressing `@c-001` (with fallback seat) to run
+`ENV=prd TENANT_ID=t1 DISCUSSION=<topic_id> DRY_RUN=0 ./run -a do_spl_reflection_gather`
+in `csi-spl-orc` and handle the queued `reflection-<night>` lane. After Step 3
+lands, approve `DRY_RUN=0 ./run -a do_install_box_crons` on the boxes.

@@ -30,6 +30,34 @@ _ars_rank() {
   return 1
 }
 
+# _ars_tmp_parent: where spl_auth_replica_tmpdir makes its folders too.
+_ars_tmp_parent() {
+  if [[ -n "${AUTH_REPLICA_TMP:-}" ]]; then echo "$AUTH_REPLICA_TMP"
+  elif [[ -d /dev/shm && -w /dev/shm ]]; then echo /dev/shm; else echo "${TMPDIR:-/tmp}"; fi
+}
+
+# _ars_tmpdir: ARS_TMP = a fresh 0700 folder for a copy WITH its token, under a
+# name only this step uses. An EXIT trap, before any trap already set, removes
+# it when the cron's time limit (TERM) ends the tick; after a KILL _ars_sweep.
+_ars_tmpdir() {
+  local cur; local -a old=()
+  ARS_TMP="$(umask 077; mktemp -d "$(_ars_tmp_parent)/spl-auth-standin.XXXXXXXX")" || return 1
+  cur="$(trap -p EXIT)"; [[ "$cur" != *ARS_TMP* ]] || return 0
+  eval "old=($cur)" # trap -- <the body already set> EXIT
+  # shellcheck disable=SC2064  # the old body is expanded now
+  trap "rm -rf -- \"\$ARS_TMP\"${old[2]:+; ${old[2]}}" EXIT
+}
+
+# _ars_sweep: the folders of that name a killed tick left. Under the tick lock
+# only: there every one of them is a leftover.
+_ars_sweep() {
+  local d
+  for d in "$(_ars_tmp_parent)"/spl-auth-standin.????????; do
+    if [[ -d "$d" && ! -L "$d" && -O "$d" ]]; then rm -rf -- "$d" && _ars_say "WARN removed the folder of a tick that was cut off"; fi
+  done
+  return 0
+}
+
 # spl_ars_tick: the stand-in step of a replicator tick. A box that renews
 # itself (box.env login_renew key not 0) is never a stand-in.
 spl_ars_tick() {
@@ -43,8 +71,8 @@ spl_ars_tick() {
   ((x > 0 && left < win * 60)) || return 0
   _ars_say "the hub's login $label ends in $((left / 60)) min and nobody renewed it: this box is stand-in $((rank + 1))"
   [[ "${DRY_RUN:-1}" == 0 ]] || { _ars_say "PLAN take the lease, renew the hub's copy, publish it (DRY_RUN)"; return 0; }
-  d="$(spl_auth_replica_tmpdir)" || return 1
-  f="$d/$(spl_auth_replica_files files | sed -n 1p)"
+  _ars_tmpdir || return 1
+  d="$ARS_TMP"; f="$d/$(spl_auth_replica_files files | sed -n 1p)"
   why="$(_ar_fetch "$d")" && in="$(jq -cs '{cred: .[0], acct: .[1]}' "$f" "$d/$(spl_auth_replica_files account)" 2>/dev/null)"; rc=$?
   rm -rf -- "$d"
   ((rc == 0)) || { _ars_say "not renewed: the hub's copy cannot be opened (${why:0:120})"; return 0; }
@@ -61,14 +89,18 @@ spl_ars_tick() {
 
 # spl_ars_finish: a renewed login this box keeps goes to the hub, then onto
 # this box, then its folder and the lease go. rc 1 = none kept, none running.
+# First, also with no order: the sweep of what a killed tick left.
 spl_ars_finish() {
   local st user s new x exp by hl label d n me why
-  st="$(spl_auth_replica_state_dir 2>/dev/null)" && [[ "${DRY_RUN:-1}" == 0 && ( -n "$(spl_arl_order)" || -s "$st/lease.copy" ) ]] || return 1
+  st="$(spl_auth_replica_state_dir 2>/dev/null)" && [[ "${DRY_RUN:-1}" == 0 ]] || return 1
+  [[ ! -d "$st" ]] || _ars_sweep # no state directory = no tick lock
+  [[ -n "$(spl_arl_order)" || -s "$st/lease.copy" ]] || return 1
   user="$(spl_auth_replica_agent_user 2>/dev/null)" || return 1
   s="$(spl_auth_replica_cred "$user" standin-state 2>&1)"
   case "$s" in none) return 1 ;; swept) _ars_say "WARN removed the folder of a renewal that was cut off"; return 1 ;; renewed\ *) read -r _ new x <<<"$s"; x=$((x / 1000)) ;; *) _ars_say "$s"; return 0 ;; esac
   me="$(spl_desk_box_default)"
-  d="$(spl_auth_replica_tmpdir)" || return 0
+  _ars_tmpdir || return 0
+  d="$ARS_TMP"
   mkdir -p "$d/.claude" && (umask 077; spl_auth_replica_cred "$user" fget .cred-standin/.credentials.json >"$d/$(spl_auth_replica_files files | sed -n 1p)" &&
     spl_auth_replica_cred "$user" facctget .cred-standin/.claude.json >"$d/$(spl_auth_replica_files account)") || { rm -rf -- "$d"; _ars_say "WARN the kept login cannot be read"; return 0; }
   label="$(spl_auth_replica_cred "$user" facct .cred-standin/.claude.json)"

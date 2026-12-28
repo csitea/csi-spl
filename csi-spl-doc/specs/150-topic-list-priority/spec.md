@@ -1,6 +1,11 @@
 # 150 Topic-list controls and discussion priority
 
-Version v3.1 (2026-12-27, SPL-9735): the pause for a waiting priority 1 job
+Version v3.2 (2026-12-28, SPL-9801): row 1 of a conversation's, a channel's
+and the lobby's header is one box in the colours of the open discussion's
+title, on a phone with its round Back and thin line (section 3.3; the owner,
+t1 `88cf7e74`, msgs `cb00cc4b`, `9a6c8314`).
+
+v3.1 (2026-12-27, SPL-9735): the pause for a waiting priority 1 job
 looks at the running lanes of every box, not only of the placer's own
 (section 3.4.1, "Every box"); a lane whose priority was lowered goes first
 within its new priority.
@@ -770,6 +775,40 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
   `tests/e2e/phone-topic-head-compact.test.mjs`,
   `tests/unit/feed-header.test.mjs`. This replaces the selected card's
   background (msg `539c1caf`), SPL-9150's band and `+T` on the title's line.
+- **The same box in the header of a conversation and a channel (SPL-9801,
+  owner HUM-10, t1 `88cf7e74`, 2026-12-27).** Msg `0f227804`: "I like the new
+  style of the title of the topics: this type of three colors, one dark,
+  white, and then slightly darker than white. This is the style to be applied
+  to the core elements of the UI." Msg `cb00cc4b`: "In the messages, this
+  should be the name of the agent or the person to whom one is messaging."
+  Msg `9a6c8314`: "Also, the channel title should have the same stripe and
+  back button as the topic title in this view." Row 1 of `FeedHeader.vue` is
+  `.topic-head__bar.feed-header__bar`; the colours are main.css's, with the
+  discussion's title, and exist once.
+
+  | header | in the box, left to right (mirrored right to left) |
+  |---|---|
+  | conversation (`/dm/<peer>`) | Back and the line (phone only), the presence dot, the name; the status words under the name on a phone, beside it on a computer; on a computer with an archived discussion open, its title and the Archived badge at the right end |
+  | channel | Back and the line (phone only), `#channel`, the round + |
+  | `#lobby` | as a channel, with its connection dot and no +: it stands in the list of channels as one of them |
+  | tag listing (`/tag/<a>,<b>`) | no box, the plain row as before |
+
+  - **Phone:** `1mm` to `1mm` of the screen edges, 44 px high with a name of
+    one line; a longer name wraps and the box grows (SPL-5349). **Computer:**
+    no Back, the header's height unchanged; the box reaches 8 px past the
+    words, so they stay where they were.
+  - **The presence** keeps its fills, rings and words. The dot has a rim in
+    the text's colour, a manual status' ring one on both its sides: fill,
+    ring, rim and box are each at least 3:1 on the next in every theme (the
+    lowest is light: ring 3.06, rim 3.16). Forced colours keep the dot's own.
+  - **The words and the Archived badge** have the title's text colour, so its
+    contrasts above; the light theme's is 3.16, under the 4.5:1 of its size.
+  - **The +** has the look of Back's button (the `--bar-btn-*` properties of
+    `.topic-head__bar`: fill, sign, edge), its size and its 44 px tap box as
+    before. The docs page's +, on no box, keeps its lighter accent.
+  - Row 2 (filter, sort, select, card height) is unchanged, under the box.
+
+  Tests: `tests/e2e/feed-header-title-bar.test.mjs`.
 - **The phone's compact header (SPL-7320, owner HUM-10, t1 `2c9c1224`
   "mobile view", msgs `e2a819c3`, `bb5adf55`, `24f7aff9`).** "The title
   should be on top. The pause agent should be just the pause button, no
@@ -785,8 +824,8 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
   the app's top bars above it already take 119 px of a 390 x 844 phone, so
   its bottom edge cannot be. The tag adder
   (`TopicTagsBar.vue`, phone and desktop) reads "+T", no word ("Add tag" is
-  its name), a pill 1.125rem tall in the new-topic (+) button's fill, text
-  colour, shadow and hover (`FeedHeader.vue` `.feed-header__new-topic`, SPL-6883);
+  its name), a pill 1.125rem tall in the fill, text colour, shadow and hover
+  of the + of a header without a box (`HeaderPlusButton.vue`, SPL-6883);
   on a phone its 44 px tap box is an invisible `::before`.
 - **Size (v1.5).** The bar is the card-size control's size (section 3.1):
   cells 26 x 16 px on the desktop, so 132 x 18; 35 x 30 on a phone, so

@@ -371,7 +371,8 @@ Issue **SPL-6883** (epic SPL-2403), lane `c-019`.
 
 `tests/e2e/channel-title-new-topic.test.mjs` (desktop 1280x800 and phone
 390x844 on the generated mock bundle): the plus on the name's line, 12 +-3 px
-after it, above row 2; half the Issues + and a lighter fill; the glyph
+after it, above row 2; half the Issues +, its fill >= 3:1 on the title's box
+(spec 150 3.3, SPL-9801; a lighter accent before); the glyph
 >= 3:1 on the fill at rest and on hover in each of the 7 themes; the dialog
 560 px wide (`md`); Esc and the cross create nothing; a send creates exactly
 one topic whose first message is the typed text; on a phone the 44 px tap

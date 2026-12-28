@@ -40,40 +40,47 @@
      Docs and Calendar (CalendarMainView.vue .cal-main__new: 2.5rem, icon 22),
      the same round shape in a lighter accent, sits ~3 mm (12 px) right of
      the channel name's end on row 1, above the filter / sort / select row;
-     it opens the new-topic dialog (spec 189 section 9). -->
+     it opens the new-topic dialog (spec 189 section 9).
+     SPL-9801 (owner HUM-10, t1 88cf7e74, msgs cb00cc4b and 9a6c8314): row 1 of
+     a conversation, a channel and the lobby (a channel in the list) is one box
+     in the colours of an open discussion's title, on a phone with its round
+     Back and thin line (main.css .topic-head__bar). A tag listing keeps the
+     plain row. -->
 <template>
   <LazyTopicSelectBar v-if="selectOn && topicSelect.active && !phone" />
   <header v-else class="feed-header feed-header--pane" data-test="feed-header" :aria-label="t('pane.msgs')">
-    <MobileBack />
-    <span
-      v-if="status"
-      class="dot"
-      :class="[{ on: status === 'on' }, ring ? 'dot--' + ring : '']"
-      :title="statusText"
-      :data-status="ring || undefined"
-      data-test="feed-header-status"
-    />
-    <div class="feed-header__who" :class="{ 'feed-header__who--status': statusText && statusShown }">
-      <h2 class="feed-header__title" :title="titleTip || title">{{ title }}</h2>
-      <HeaderPlusButton
-        v-if="newTopicOn"
-        class="feed-header__new-topic"
-        data-test="feed-header-new-topic"
-        :label="issuesChannel ? t('issues.new') : t('new_topic.button', { channel: title })"
-        @click="onNewTopic"
+    <div :class="barOn ? 'topic-head__bar feed-header__bar' : 'feed-header__plain'" data-test="feed-header-bar">
+      <MobileBack />
+      <span
+        v-if="status"
+        class="dot"
+        :class="[{ on: status === 'on' }, ring ? 'dot--' + ring : '']"
+        :title="statusText"
+        :data-status="ring || undefined"
+        data-test="feed-header-status"
       />
-      <span v-if="statusText && statusShown" class="feed-header__status" data-test="feed-header-status-text">{{ statusText }}</span>
-      <span v-else-if="statusText" class="sr-only">{{ statusText }}</span>
+      <div class="feed-header__who" :class="{ 'feed-header__who--status': statusText && statusShown }">
+        <h2 class="feed-header__title" :title="titleTip || title">{{ title }}</h2>
+        <HeaderPlusButton
+          v-if="newTopicOn"
+          class="feed-header__new-topic"
+          data-test="feed-header-new-topic"
+          :label="issuesChannel ? t('issues.new') : t('new_topic.button', { channel: title })"
+          @click="onNewTopic"
+        />
+        <span v-if="statusText && statusShown" class="feed-header__status" data-test="feed-header-status-text">{{ statusText }}</span>
+        <span v-else-if="statusText" class="sr-only">{{ statusText }}</span>
+      </div>
+      <span
+        v-if="archivedAt"
+        class="feed-header__topic is-archived"
+        data-test="feed-header-archived"
+        :title="topicTitle || undefined"
+      >
+        <span v-if="topicTitle" class="feed-header__topic-title">{{ topicTitle }}</span>
+        <ArchivedBadge :at="archivedAt" :task-id="topicId" @unarchived="emit('unarchived')" />
+      </span>
     </div>
-    <span
-      v-if="archivedAt"
-      class="feed-header__topic is-archived"
-      data-test="feed-header-archived"
-      :title="topicTitle || undefined"
-    >
-      <span v-if="topicTitle" class="feed-header__topic-title">{{ topicTitle }}</span>
-      <ArchivedBadge :at="archivedAt" :task-id="topicId" @unarchived="emit('unarchived')" />
-    </span>
     <LazyTopicSelectBar v-if="barInRow" phone in-row />
     <div v-else class="feed-header__row2" data-test="feed-header-row2">
       <span class="topic-list-slot"><LazyTopicListControl /></span>
@@ -126,6 +133,8 @@ const { t } = useI18n({ useScope: 'global' })
 /* spec 186 (row M3): a channel's, the lobby's or a tag's topic list (SPL-8048) carries the select phase */
 const route = useRoute()
 const selectOn = computed(() => /\/(?:channel\/[^/]+|lobby|tag\/[^/]+)\/?$/.test(route.path))
+/* SPL-9801: every page of this header but a tag listing */
+const barOn = computed(() => !/\/tag\/[^/]+\/?$/.test(route.path))
 /* SPL-6883 (owner HUM-10, t1 0dc58c29): a channel's title row carries the
    small plus that opens the new-topic dialog (NewTopicDialog.vue, lazy) */
 const newTopicOn = computed(() => /\/channel\/[^/]+\/?$/.test(route.path))
@@ -159,6 +168,43 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.feed-header__plain { display: contents; }
+/* SPL-9801: row 1's box. On a computer it reaches 8 px past the words, so they
+   stay where they were, and its margins take back its padding: no taller */
+.feed-header__bar {
+  --focus-ring: var(--color-on-accent);
+  display: flex;
+  flex: 0 0 calc(100% + 16px);
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  margin: -5px -8px -1px;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+}
+.feed-header__bar .feed-header__title,
+.feed-header__bar .feed-header__status,
+.feed-header__bar .feed-header__topic,
+.feed-header__bar .archived-badge { color: inherit; border-color: currentColor; }
+/* a rim in the text's colour sets the presence, and a manual status' ring,
+   off the box; forced colours would drop the dot's fill and its rim */
+.feed-header__bar .dot { box-shadow: 0 0 0 2px var(--color-on-accent); forced-color-adjust: none; }
+.feed-header__bar .dot--busy { box-shadow: 0 0 0 1px var(--color-on-accent), 0 0 0 3px var(--color-warn), 0 0 0 5px var(--color-on-accent); }
+.feed-header__bar .dot--unavailable { box-shadow: 0 0 0 1px var(--color-on-accent), 0 0 0 3px var(--color-danger), 0 0 0 5px var(--color-on-accent); }
+.feed-header__bar .feed-header__topic { max-width: 50%; }
+@media (max-width: 820px) {
+  /* the header's padding is 4 px and 12 px here: 1 mm from each edge of the screen */
+  .feed-header__bar {
+    flex-basis: calc(100% + 16px - 2mm);
+    gap: 0;
+    min-height: var(--tap);
+    margin: 0 calc(1mm - 12px) 0 calc(1mm - 4px);
+    padding: 0;
+    padding-inline-end: 12px;
+  }
+  .feed-header__bar .dot { margin-inline: 8px 6px; }
+  .feed-header__bar .feed-header__who { padding-inline-start: 4px; }
+}
 /* SPL-5349: row 2 under the full name (main.css: .feed-header--pane) */
 .feed-header__row2 {
   display: flex;

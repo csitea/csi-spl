@@ -182,7 +182,9 @@ async function run(browser, viewport) {
   await p.goto(`${server.base}/channel/alerts`, { waitUntil: 'networkidle2', timeout: NAV })
   await p.waitForSelector('[data-test=feed-header-new-topic]', { visible: true, timeout: STEP }).catch(() => null)
   const topic = await look(p, '[data-test=feed-header-new-topic]')
-  check(`${at} look: the plus is the new-topic plus, same size`, topic && JSON.stringify(mine) === JSON.stringify(topic), { mine, topic })
+  /* SPL-9801: the channel's stands on a coloured bar and has that bar's button colours */
+  const shape = (l) => l && JSON.stringify([l.w, l.h, l.icon, l.radius, l.shadow])
+  check(`${at} look: the plus is the new-topic plus, same size and shape`, topic && shape(mine) === shape(topic), { mine, topic })
   check(`${at} no page error`, errors.length === 0, errors)
   await p.close()
 }

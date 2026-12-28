@@ -70,7 +70,7 @@ const read = (p, row) => p.evaluate((row) => {
     hidden: shell?.getAttribute('data-mobile-strip-hidden') ?? null,
     row: Boolean(el) && [...el.querySelectorAll('button, select, .card-clip-ctl__opt')].some(paints),
     /* SPL-9713: Back is in the title's bar, never on this row */
-    back: paints(document.querySelector('.topic-head__bar > .mobile-back')),
+    back: paints(document.querySelector('[data-test=topic-section] .topic-head__bar > .mobile-back')),
     rowTop: el && el.getClientRects().length ? Math.round(el.getBoundingClientRect().top) : null,
     focusIn: Boolean(el?.contains(document.activeElement)),
     controls: el ? el.querySelectorAll('button, input').length : 0,

@@ -9,9 +9,11 @@
 # note, and the 24 h refactor share stayed at 5.5% of the rows (g-705 SPL-8724,
 # 2026-12-19/20: all 18 refactor rows filed by hand).
 #   The source: open `todo` issues of kind issue labelled `refactor` on the
-#   hub, under an epic (`epic`) and naming a spec folder in their description
+#   hub, under an epic (`epic`) and naming a spec folder in their text
 #   (the restart card's `- spec:` line, else the first
-#   `csi-spl-doc/specs/<NNN-slug>`), not needs-owner / blocker / epic, not
+#   `csi-spl-doc/specs/<NNN-slug>`; the text is the description and the 11
+#   fields, from one `issue get` each, best first, until there are enough; a
+#   failed get is not queued, SPL-9355), not needs-owner / blocker / epic, not
 #   assigned to a person (HUM-*) or a live lane, and named by no queued or
 #   live row (a live lane's key, an ask summary, the `Issue:` line of a queued
 #   or placing row's brief). Order: priority (1 first, none last), then the
@@ -41,9 +43,9 @@ spl_spawn_supply_enqueue() {  # HOLDER ROWS SHARE
   issues="$(spl_spawn_supply_issues)" || { SPAWN_SUPPLY_WHY="the backlog's refactor issues could not be read"; return 1; }
   held='{"lanes": [], "keys": []}'
   jq -e '(.result.issues // []) | length > 0' >/dev/null <<<"$issues" && held="$(spl_spawn_supply_held "$2" "$3")"
-  chosen="$(spl_spawn_supply_choose "$issues" "$held" "$max")"
+  chosen="$(spl_spawn_fill_read "$(spl_spawn_supply_choose "$issues" "$held")" "$max" "$(spl_spawn_supply_spec)")"
   if [[ "$(jq 'length' <<<"$chosen")" == 0 ]]; then
-    SPAWN_SUPPLY_WHY="the backlog has no refactor issue to queue (todo, labelled refactor, under an epic, naming a spec folder, named by no queued or live row)"
+    SPAWN_SUPPLY_WHY="the backlog has no refactor issue to queue (todo, labelled refactor, under an epic, naming a spec folder, named by no queued or live row, its issue get answered)"
     return 1
   fi
   from="$(spl_spawn_place_dispatch)"; from="${from:-$1}"
@@ -81,25 +83,29 @@ spl_spawn_supply_held() {  # ROWS SHARE
   jq -c --arg k "$keys" '.keys = (.keys + ($k | split(" ") | map(select(length > 0))) | unique)' <<<"$base"
 }
 
-# The issues to queue, best first, at most N, as a JSON array of
-# {key, title, description, priority, created_at, discussions, epic, spec, class, sensitive}.
-spl_spawn_supply_choose() {  # ISSUES HELD N
-  jq -c --argjson held "$2" --argjson n "$3" '
+# The jq step of spl_spawn_fill_read: a row gets the spec its text names, one
+# that names none is dropped.
+spl_spawn_supply_spec() {
+  cat <<'JQ'
+(.description | ([capture("(?m)^\\s*-\\s*spec:\\s*`?(?<s>csi-spl-doc/specs/[0-9]{3}-[a-z0-9][a-z0-9-]*)").s] + [match("csi-spl-doc/specs/[0-9]{3}-[a-z0-9][a-z0-9-]*"; "g").string]) | first // "") as $s | select($s != "") | .spec = $s
+JQ
+}
+
+# The issues that may be queued, best first, as a JSON array of
+# {key, title, priority, created_at, discussions, epic, class}.
+spl_spawn_supply_choose() {  # ISSUES HELD
+  jq -c --argjson held "$2" '
     def lbl: [.labels[]? | if type == "object" then (.id // .name) else . end];
-    def secret: test("secret|credential|password|passphrase|private key|api[ _-]?key|access token|personal data|customer data|\\bpii\\b|key-[a-z0-9-]+\\.json"; "i");
-    def spec: ([capture("(?m)^\\s*-\\s*spec:\\s*`?(?<s>csi-spl-doc/specs/[0-9]{3}-[a-z0-9][a-z0-9-]*)").s] + [match("csi-spl-doc/specs/[0-9]{3}-[a-z0-9][a-z0-9-]*"; "g").string]) | first // "";
     [.result.issues[]? | select((.kind // "issue") == "issue" and .status == "todo")
      | lbl as $l
      | select(($l | index("refactor")) and ($l | index("needs-owner") | not) and ($l | index("blocker") | not) and ($l | index("epic") | not))
      | select((.assignee // "") as $a | ($a | startswith("HUM-") | not) and ($held.lanes | index($a) | not))
      | select(.key as $k | $held.keys | index($k) | not)
-     | ((.description // "") | spec) as $s
-     | select((.epic // "") != "" and $s != "")
-     | {key, title, description: (.description // ""), priority: (.priority // 0), created_at, discussions: (.discussions // []),
-        epic, spec: $s, class: "refactor",
-        sensitive: (((.title // "") + " " + (.description // "")) | secret),
+     | select((.epic // "") != "")
+     | {key, title, priority: (.priority // 0), created_at, discussions: (.discussions // []),
+        epic, class: "refactor",
         _p: (if (.priority // 0) < 1 then 9 else .priority end)}]
-    | sort_by(._p, .created_at) | .[0:$n] | map(del(._p))' <<<"$1"
+    | sort_by(._p, .created_at) | map(del(._p))' <<<"$1"
 }
 
 # The ask id of KEY: a UUID from its sha1, so a replay is the same ask.

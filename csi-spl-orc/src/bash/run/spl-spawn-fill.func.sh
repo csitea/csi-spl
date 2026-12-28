@@ -26,7 +26,10 @@
 # @description      a human assignee (HUM-*), a live lane's assignee or lane key,
 # @description      a key an ask names (open, queued or closed this week).
 # @description      Order: todo before eval, then priority (1 urgent first, none
-# @description      last), then the oldest
+# @description      last), then the oldest. The list picks; the text (description and
+# @description      the 11 fields), so the brief and the secret-word check, comes
+# @description      from one `issue get` each, best first, until enough are read
+# @description      (SPL-9355); an issue whose get fails is not queued
 # @description   5. VENDOR - do_spl_lane_mix, kind SPAWN_FILL_KIND (default
 # @description      complex_coding: an unattended issue needs judgement). Data
 # @description      rule: an issue whose text names a secret or personal data
@@ -60,6 +63,7 @@
 # @param SPAWN_PLACE_BRIEF_DIR (optional) - where the briefs go, default <spool root>/dispatch/briefs
 # @param ENV TENANT_ID DESK_AGENT DESK_BOX (optional) - the issue desk, default the lease's (as do_spl_lane_issue)
 # @param SPAWN_FILL_PICK_CMD SPAWN_FILL_ISSUES_CMD SPAWN_FILL_MIX_CMD (optional, tests) - print the box pick / the issue list JSON / the lane mix (gets LANE_MIX_KIND, LANE_MIX_SENSITIVE)
+# @param SPAWN_FILL_GET_CMD (optional, tests) - gets an issue key, prints that issue as `issue get` answers it (one JSON object); the refactor supply reads through it too
 # @param SPAWN_FILL_HUB_CMD (optional, tests) - gets the spool arguments of the topic note (send ...) and the issue link (issue link ...)
 # @param SPAWN_SHARE_LANES_CMD ASKS_FLEET ASKS_ENV ASKS_TENANT ASKS_DESK_BOX ASKS_HUB_CMD ASKS_HOLDER (optional) - as do_spl_spawn_place
 # @example ./run -a do_spl_spawn_fill
@@ -94,9 +98,10 @@ do_spl_spawn_fill() {
   [[ -n "$classes" ]] || { do_log "INFO every class the filler takes by $phase ($(spl_spawn_fill_phase_classes "$phase")) is over its band ($(spl_spawn_share_line "$share")): nothing to fill"; return 0; }
   do_log "INFO $(jq -r '.why' <<<"$pick"): $n lane(s) this tick (${SPAWN_FILL_CORES_PER_LANE:-1} core(s) a lane, at most $(spl_spawn_fill_max)); $phase, classes in order: $classes ($(spl_spawn_share_line "$share"))"
   issues="$(spl_spawn_fill_issues)" || { do_log "WARN the open issues could not be read: no fill this tick"; return 0; }
-  chosen="$(spl_spawn_fill_choose "$issues" "$classes" "$(spl_spawn_fill_held "$share")" "$n" "$set_only")"
+  chosen="$(spl_spawn_fill_choose "$issues" "$classes" "$(spl_spawn_fill_held "$share")" "$set_only")"
+  chosen="$(spl_spawn_fill_read "$chosen" "$n")"
   [[ "$(jq 'length' <<<"$chosen")" -gt 0 ]] ||
-    { do_log "INFO no open $classes issue is free (labelled, not needs-owner / blocker / epic, not held by a lane or an ask$( ((set_only)) && printf '; with a queue: priority 1 or 2 set by a person')): nothing to fill"; return 0; }
+    { do_log "INFO no open $classes issue is free (labelled, not needs-owner / blocker / epic, not held by a lane or an ask, its text read$( ((set_only)) && printf '; with a queue: priority 1 or 2 set by a person')): nothing to fill"; return 0; }
   spl_spawn_fill_queue "$chosen" "$pick" "$holder" "$on"
 }
 
@@ -251,17 +256,17 @@ spl_spawn_fill_issues() {
   return "$rc"
 }
 
-# The issues to queue, best first, at most N, as a JSON array of
-# {key, title, description, status, priority, created_at, discussions, class, sensitive}.
+# The issues that may be queued, best first, as a JSON array of
+# {key, title, status, priority, created_at, discussions, class}: no text, that
+# is spl_spawn_fill_read's.
 # SET_ONLY=1 (the queue is not empty; spec 153 Q8, owner H4 A "Only a priority
 # a person set"): only an issue at priority 1 or 2 that is not its class
 # default. The issue list carries no "set by", so a priority equal to the
 # class default (issue_prio_default.go: alert 1, bug and refactor 2) reads as
 # the default and does not pass, even when a person set that same value.
-spl_spawn_fill_choose() {  # ISSUES CLASSES HELD N [SET_ONLY]
-  jq -c --arg cl "$2" --argjson held "$3" --argjson n "$4" --arg st "${SPAWN_FILL_STATUS:-todo,eval}" --arg so "${5:-0}" '
+spl_spawn_fill_choose() {  # ISSUES CLASSES HELD [SET_ONLY]
+  jq -c --arg cl "$2" --argjson held "$3" --arg st "${SPAWN_FILL_STATUS:-todo,eval}" --arg so "${4:-0}" '
     def lbl: [.labels[]? | if type == "object" then (.id // .name) else . end];
-    def secret: test("secret|credential|password|passphrase|private key|api[ _-]?key|access token|personal data|customer data|\\bpii\\b|key-[a-z0-9-]+\\.json"; "i");
     def classdef($l): [$l[] | {alert: 1, bug: 2, refactor: 2}[.] // empty] | min // 0;
     ($cl | split(" ")) as $order | ($st | split(",")) as $sts
     | [.result.issues[]? | select((.kind // "issue") == "issue") | select(.status as $s | $sts | index($s))
@@ -272,10 +277,38 @@ spl_spawn_fill_choose() {  # ISSUES CLASSES HELD N [SET_ONLY]
        | select($c != "" and ($order | index($c)))
        | select((.assignee // "") as $a | ($a | startswith("HUM-") | not) and ($held.lanes | index($a) | not))
        | select(.key as $k | $held.keys | index($k) | not)
-       | {key, title, description: (.description // ""), status, priority: (.priority // 0), created_at, discussions: (.discussions // []), class: $c,
-          sensitive: (((.title // "") + " " + (.description // "")) | secret),
+       | {key, title, status, priority: (.priority // 0), created_at, discussions: (.discussions // []), class: $c,
           _o: ($order | index($c)), _s: (.status as $s | $sts | index($s)), _p: (if (.priority // 0) < 1 then 9 else .priority end)}]
-    | sort_by(._o, ._s, ._p, .created_at) | .[0:$n] | map(del(._o, ._s, ._p))' <<<"$1"
+    | sort_by(._o, ._s, ._p, .created_at) | map(del(._o, ._s, ._p))' <<<"$1"
+}
+
+# The text of issue KEY from the hub's issue get (spl_spawn_q_issue_text); rc 1
+# when the read fails. In a subshell: the enqueue file it may load stays there.
+spl_spawn_fill_text() (  # KEY
+  declare -F spl_spawn_q_issue_text >/dev/null || . "$PROJ_PATH/src/bash/run/spl-spawn-enqueue.func.sh" || exit 1
+  if [[ -n "${SPAWN_FILL_GET_CMD:-}" ]]; then
+    "$SPAWN_FILL_GET_CMD" "$1" 2>/dev/null </dev/null
+  else
+    spl_spawn_q_issue_get "$1" </dev/null
+  fi | spl_spawn_q_issue_text "$1"
+)
+
+# The first N of CANDIDATES (a JSON array, best first) whose issue get answers,
+# each with its description (the whole text) and sensitive (a secret word in
+# title or text) from that answer (SPL-9355, spec 135 14.5). JQ, when given,
+# changes the row or drops it, and a dropped row does not count to N. A failed
+# get is one WARN line and the issue is left out.
+spl_spawn_fill_read() {  # CANDIDATES N [JQ]
+  local row key text n=0
+  while ((n < $2)) && IFS= read -r row; do
+    key="$(jq -r .key <<<"$row")"
+    text="$(spl_spawn_fill_text "$key")" || { do_log "WARN $key: its issue get failed: not queued" >&2; continue; }
+    row="$(printf '%s' "$text" | jq -Rsc --argjson r "$row" '
+      def secret: test("secret|credential|password|passphrase|private key|api[ _-]?key|access token|personal data|customer data|\\bpii\\b|key-[a-z0-9-]+\\.json"; "i");
+      . as $t | $r + {description: $t, sensitive: ((($r.title // "") + " " + $t) | secret)} | '"${3:-.}")"
+    [[ -n "$row" ]] || continue
+    printf '%s\n' "$row"; n=$((n + 1))
+  done < <(jq -c '.[]' <<<"$1") | jq -sc .
 }
 
 # The vendor of one issue: "<vendor>" or nothing (hold, or the data rule).

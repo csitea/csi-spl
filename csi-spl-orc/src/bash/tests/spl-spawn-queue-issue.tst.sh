@@ -36,6 +36,8 @@
 #      when there is none here; CONTROLS: a row whose brief brought its key,
 #      and a park (spl_park_decline), end nothing; a work group's decline
 #      ends it too
+#  14. the card of an issue (spl_spawn_q_issue_card) is its description plus
+#      its set fields (SPL-9355, spec 135 14.5); a failed get is no card
 # The idle filler's read of issue_key: spl-spawn-fill.tst.sh case 14.
 #   PLACE_PROJ_ROOT=<csi-spl-orc of another tree> runs it on that code.
 #------------------------------------------------------------------------------
@@ -401,6 +403,20 @@ on box-a 'source "$PROJ_PATH/src/bash/run/spl-archived-queue-park.func.sh"; spl_
 on box-a 'source "$PROJ_PATH/src/bash/run/spl-spawn-group-put.func.sh"; spl_asks_init || exit 9; spl_spawn_group_drop_issue "$(spl_spawn_q_op decline "$ROW" c-001@box-a "work group SPL-8: done")" c-001@box-a "work group SPL-8: done"' ROW="$(id 21)" >"$T/grp.out" 2>&1
 [[ "$(cat "$T/drop.log")" == "c-001 claude:grp SPL-9004 work group SPL-8: done" ]] &&
   pass "13. a work group's decline (the hub's answer row) ends the row's enqueue-filed issue too" || fail "13e. drop=$(cat "$T/drop.log") $(cat "$T/grp.out")"
+
+# 14. the card carries the fields (SPL-9355) ----------------------------------------------
+card14() {  # ISSUE-JSON -> the card, the hub's issue get stubbed
+  # shellcheck disable=SC2016 # expanded in the child shell
+  env -u LI_HUB_CARD_CMD PROJ_PATH="$PROJ_ROOT" J="$1" bash -c 'do_log() { :; }
+    source "$PROJ_PATH/src/bash/run/spl-spawn-enqueue.func.sh"
+    spl_spawn_q_issue_get() { [[ -n "$J" ]] && printf "%s\n" "$J"; }
+    spl_spawn_q_issue_card SPL-1'
+}
+got="$(card14 '{"key":"SPL-1","description":"- scope: the topic","attr_anchor":"epic SPL-2","dod_ac":"to be defined"}')"
+[[ "$got" == "- scope: the topic"*$'\nTraceability anchor: epic SPL-2' && "$got" != *"to be defined"* ]] &&
+  [[ "$(card14 '{"key":"SPL-1","description":"","attr_context":"why"}')" == *"Context / Why: why" ]] &&
+  ! card14 '{"key":"SPL-1","description":""}' >/dev/null && ! card14 '' >/dev/null &&
+  pass "14. the card is the description plus the set fields; no text or a failed get is no card" || fail "14. card: $got"
 
 echo "spl-spawn-queue-issue: $fails failure(s)"
 (( fails == 0 ))

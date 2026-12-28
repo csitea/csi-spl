@@ -605,9 +605,10 @@ spl_spawn_q_enqueue_shared() {  # ID BRIEF
   do_log "INFO ask ${1:0:8}: $key is not this lane's own issue (a docs lane on it): Issue-Role: shared written into $brief (SPL-6167)" >&2
 }
 
-# spl_spawn_q_issue_card KEY -> the description (the card) of issue KEY on the
-# hub, through the lease's desk as do_spl_issue_status reads it; rc 1 when the
-# read fails or has no description. The test seam LI_HUB_CARD_CMD <key>
+# spl_spawn_q_issue_card KEY -> the text (the card) of issue KEY on the hub,
+# its description plus its set fields (spl_spawn_q_issue_text), through the
+# lease's desk as do_spl_issue_status reads it; rc 1 when the read fails or
+# has no text. The test seam LI_HUB_CARD_CMD <key>
 # prints it, the twin of li_hub_read's LI_HUB_STATUS_CMD; under SPOOL_TEST=1
 # without the seam nothing is read (rc 1).
 spl_spawn_q_issue_card() {  # KEY
@@ -615,10 +616,31 @@ spl_spawn_q_issue_card() {  # KEY
   if [[ -n "${LI_HUB_CARD_CMD:-}" ]]; then
     out="$(timeout "${LI_HUB_TIMEOUT:-20}" "$LI_HUB_CARD_CMD" "$1" 2>/dev/null </dev/null)" || return 1
   else
-    out="$(spl_spawn_q_issue_get "$1" | jq -er '.description // empty' 2>/dev/null)" || return 1
+    out="$(spl_spawn_q_issue_get "$1" | spl_spawn_q_issue_text "$1")" || return 1
   fi
   [[ -n "$out" ]] || return 1
   printf '%s\n' "$out"
+}
+
+# spl_spawn_q_issue_text KEY: stdin = issue KEY as the hub's issue get answers
+# it; prints its text: the description, then each of its 11 fields (SPL-9355,
+# spec 135 14.5) as `Name: value`. Left out: a field that is unset (blank or
+# `to be defined`) and one whose line in the description says the same, as the
+# hub keeps the two in step (14.4). rc 1 when stdin is not issue KEY.
+spl_spawn_q_issue_text() {  # KEY
+  jq -er --arg k "$1" '
+    def bare: sub("^[\\s*]+"; "") | sub("\\s+$"; "");
+    select(type == "object" and .key == $k) | . as $i | (.description // "") as $d
+    | [["attr_context", "Context / Why"], ["attr_scope", "Scope & Non-Goals"], ["attr_acceptance", "Acceptance Criteria"],
+       ["attr_anchor", "Traceability anchor"], ["attr_type", "Type & Priority"], ["dod_ac", "AC verified"], ["dod_review", "Review passed"],
+       ["dod_go", "GO given"], ["dod_checks", "Checks green"], ["dod_trace", "Traceability complete"], ["dod_deploy", "Deployed"]]
+    | map(. as [$f, $name] | ($i[$f] // "" | bare) as $v
+        | select($v != "" and ($v | ascii_downcase) != "to be defined")
+        | ("^\\s*([-*]\\s+)?(\\[[ xX]\\]\\s+)?\\**" + $name + "\\**\\s*:") as $rx
+        | select(any($d | split("\n")[] | select(test($rx; "i")) | sub($rx; ""; "i") | bare;
+            . == $v or ($f == "attr_type" and test("^" + $v + "([\\s,;:.(]|$)"))) | not)
+        | "\($name): \($v)")
+    | if length == 0 then $d else ([$d | select(. != "")] + ["The fields of the issue (a field wins over its line above):"] + .) | join("\n\n") end' 2>/dev/null
 }
 
 # spl_spawn_q_issue_get KEY -> issue KEY as the hub's agent issue get answers

@@ -43,6 +43,12 @@
 #      its class default 2 (or an alert at 1) none, a bug raised to 1 one;
 #      still one a tick and still behind the box pick; an empty queue fills
 #      a priority 3 issue as before
+#  16. the text comes from `issue get` (SPL-9355, spec 135 14.5): the list
+#      stub carries no text, only the get stub (SPAWN_FILL_GET_CMD) does. A
+#      secret word only in attr_context asks the mix sensitive; the brief has
+#      each set field once, none that is "to be defined", and no field twice
+#      that its line already says; a failed get, or one that answers another
+#      issue, queues nothing and the next issue takes its place
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -116,7 +122,17 @@ chmod +x "$T/bin/send"
   printf '#!/usr/bin/env bash\necho "$LANE_MIX_KIND $LANE_MIX_SENSITIVE" >>"$MIX_LOG"\nif [ "$LANE_MIX_SENSITIVE" = 1 ]; then echo "pick=${MIX_SECRET:-qwen} launcher=/x-spawn"; else echo "pick=claude launcher=/claude-spawn kind=$LANE_MIX_KIND reason=main"; fi\n' >"$T/bin/mix"
   printf '#!/usr/bin/env bash\ncat "%s/issues.json"\n' "$T" >"$T/bin/issues"
 }
-chmod +x "$T/bin/lanes" "$T/bin/pick" "$T/bin/mix" "$T/bin/issues"
+# The get stub: $T/get/<KEY>.json, else the issue as the tick's list has it;
+# GET_FAIL=<KEY> refuses that key. Each key read goes to $T/get.log.
+cat >"$T/bin/get" <<'STUB'
+#!/usr/bin/env bash
+echo "$1" >>"$GET_DIR.log"
+[[ "${GET_FAIL:-}" != "$1" ]] || { echo "hub refused: timeout" >&2; exit 1; }
+[[ -r "$GET_DIR/$1.json" ]] && { cat "$GET_DIR/$1.json"; exit 0; }
+"$SPAWN_FILL_ISSUES_CMD" | jq -ec --arg k "$1" '.result.issues[] | select(.key == $k)'
+STUB
+mkdir -p "$T/get"
+chmod +x "$T/bin/lanes" "$T/bin/pick" "$T/bin/mix" "$T/bin/issues" "$T/bin/get"
 printf 'LEASE_ORCH=c-001\nLEASE_FLEET=main\n' >"$T/spool/dispatch/lease.conf"
 
 iss() {  # KEY STATUS PRIORITY LABELS(json) [ASSIGNEE] [KIND] [DESC] [CREATED]
@@ -154,7 +170,7 @@ fill() {  # [env...]
   env SPOOL_ROOT="$T/spool" SPOOL_DESK_BOX=box-desk ASKS_HUB_CMD="$T/bin/hub" HUB_DIR="$T/hub" SPOOL_ORCHESTRATOR_ID=c-001 \
     SPOOL_FLEET_RELAY=0 ASKS_HOLDER=c-001@box-desk SPAWN_QUEUE_SEND="$T/bin/send" SEND_LOG="$T/send.log" SPOOL_AGENT_ID= \
     SPAWN_SHARE_LANES_CMD="$T/bin/lanes" SPAWN_SHARE_DISPATCH=c-002@box-desk SPAWN_FILL_PICK_CMD="$T/bin/pick" \
-    SPAWN_FILL_ISSUES_CMD="$T/bin/issues" SPAWN_FILL_MIX_CMD="$T/bin/mix" MIX_LOG="$T/mix.log" SPAWN_PLACE_BRIEF_DIR="$T/briefs" \
+    SPAWN_FILL_ISSUES_CMD="$T/bin/issues" SPAWN_FILL_GET_CMD="$T/bin/get" GET_DIR="$T/get" SPAWN_FILL_MIX_CMD="$T/bin/mix" MIX_LOG="$T/mix.log" SPAWN_PLACE_BRIEF_DIR="$T/briefs" \
     SPAWN_FILL_CNF="$T/none.yaml" EPIC_STALL=off LANES="$LANES_OVER" PROJ_PATH="$PROJ_ROOT" APP_PATH="$T" \
     RHYTHM_NOW="$DAY" RHYTHM_CNF= ENV=prd TENANT_ID=t1 DESK_AGENT=c-002 DESK_BOX=box-desk \
     SPAWN_FILL_HUB_CMD="$T/bin/spoolhub" SPOOL_HUB_LOG="$T/spoolhub.log" "$@" bash -c '
@@ -430,6 +446,32 @@ got="$(q15 PICK="$ROOM" PCT=92)"
 [[ "$got" == "0 0 " ]] && pass "15e. no CPU figure on the line: the load (92%) decides, none" || fail "15e. no idle: '$got' $(cat "$T/out15.1")"
 n1="$(fill SPAWN_FILL_MAX=10 HUB_DIR="$T/hub-13-empty" PICK="$ROOM" IDLE=73 PCT=92 LOAD5=14.79 | grep -c '4 lane(s) this tick')"
 [[ "$n1" == 1 ]] && pass "15f. how many: 16 cpus from 27% busy to 50% = 4 lanes" || fail "15f. count: $n1"
+
+# 16. the text comes from issue get (SPL-9355, spec 135 14.5) ------------------------
+{ iss SPL-60 todo 1 '["bug"]'; iss SPL-61 todo 2 '["bug"]'; } | jq -s '{result: {issues: map(del(.description))}}' >"$T/issues-16.json"
+printf '#!/usr/bin/env bash\ncat "%s/issues-16.json"\n' "$T" >"$T/bin/issues-16"; chmod +x "$T/bin/issues-16"
+jq -n '{key: "SPL-60", description: "Intro.\n- **Scope & Non-Goals:** only the relay\nType & Priority: Bug, prio 1\n\nDefinition of Done:\n- [ ] AC verified: pending\n",
+  attr_context: "rotate the api key", attr_scope: "only the relay", attr_acceptance: "To be defined", attr_anchor: " ", attr_type: "Bug",
+  dod_ac: "pending", dod_review: "PASS of round 2", dod_go: "to be defined"}' >"$T/get/SPL-60.json"
+f16() { : >"$T/mix.log"; : >"$T/get.log"; rm -rf "$T/hub-16" "$T/briefs"; mkdir -p "$T/hub-16" "$T/briefs"
+  fill SPAWN_FILL=on DRY_RUN=0 SPAWN_FILL_ISSUES_CMD="$T/bin/issues-16" HUB_DIR="$T/hub-16" LANES="$LANES_B4" "$@"; }
+q16() { jq -r '[.[] | select(.state == "queued") | .placement] | join(" ")' "$T/hub-16/main.json" 2>/dev/null; }
+out="$(f16)"
+[[ -z "$(q16)" ]] && grep -qx 'complex_coding 1' "$T/mix.log" && grep -q 'INFO skip SPL-60: no vendor (it names a secret' <<<"$out" &&
+  pass "16. a secret word only in attr_context makes the issue sensitive: a qwen pick is skipped" || fail "16. secret: $(q16) $(cat "$T/mix.log") $out"
+out="$(f16 MIX_SECRET=claude)"; b="$T/briefs/fill-spl-60.md"
+[[ "$(q16)" == claude:fill-spl-60 && "$(tr '\n' ' ' <"$T/get.log")" == "SPL-60 " ]] && grep -qx 'Context / Why: rotate the api key' "$b" && grep -qx 'Review passed: PASS of round 2' "$b" &&
+  pass "16. the brief has the description and the set fields; only the issue it queues is read" || fail "16. brief: $(q16) $(cat "$T/get.log" "$b") $out"
+[[ "$(grep -c 'only the relay' "$b")" == 1 && "$(grep -c 'Type & Priority' "$b")" == 1 && "$(grep -c 'AC verified' "$b")" == 1 ]] &&
+  ! grep -qi 'to be defined\|Traceability anchor\|GO given' "$b" &&
+  pass "16. a field its line already says is not there twice, an unset one not at all" || fail "16. double: $(cat "$b")"
+out="$(f16 GET_FAIL=SPL-60)"
+[[ "$(q16)" == claude:fill-spl-61 && ! -e "$b" ]] && grep -q 'WARN SPL-60: its issue get failed: not queued' <<<"$out" &&
+  pass "16. a failed get is not queued, the next issue takes its place" || fail "16. get fails: $(q16) $out"
+jq -c '.key = "SPL-99"' "$T/get/SPL-60.json" >"$T/get/SPL-61.json"
+out="$(f16 GET_FAIL=SPL-60)"
+[[ -z "$(q16)" ]] && grep -q 'WARN SPL-61: its issue get failed' <<<"$out" &&
+  pass "16. every get fails (one answers another issue): nothing is queued" || fail "16. all fail: $(q16) $out"
 
 # 7. the cron installer ------------------------------------------------------------
 SRC="$T/shared"; mkdir -p "$SRC/csi-spl-orc"; printf '#!/bin/sh\n' >"$SRC/csi-spl-orc/run"; chmod +x "$SRC/csi-spl-orc/run"

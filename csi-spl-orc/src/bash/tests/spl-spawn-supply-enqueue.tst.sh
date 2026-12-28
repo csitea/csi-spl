@@ -29,6 +29,10 @@
 #      kept, no queued row) writes no ENQ line; the stamp aged past the gap ->
 #      2 enqueues again (R7 g-748 W1; red with the touch after
 #      spl_spawn_supply_enqueue deleted)
+#  10. the text comes from `issue get` (SPL-9355, spec 135 14.5): the list
+#      carries none. A spec only in attr_anchor is found; an issue without one
+#      does not use up the cap; a secret word only in attr_context asks the
+#      mix sensitive; a failed get queues nothing
 # Red control: SPAWN_PLACE_FUNC=<origin/master's spl-spawn-place.func.sh>.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -61,18 +65,28 @@ iss() {
       description: (if $s == "" then "no spec named" else "Restart card\n- spec: \($s)\n- next: do it" end)}'
 }
 # issues LINE...: the issue list document.
-issues() { printf '%s\n' "$@" | jq -s -c '{result: {issues: .}}' >"$T/issues.json"; }
+# The hub's list carries no text, its get does (case 10).
+issues() { printf '%s\n' "$@" | jq -s -c '{result: {issues: .}}' >"$T/full.json"
+  jq -c '.result.issues |= map(del(.description, .attr_context, .attr_anchor))' "$T/full.json" >"$T/issues.json"; }
+# The get stub: the issue as $T/full.json has it (issues() writes it); GET_FAIL=1 refuses.
+cat >"$T/get" <<'STUB'
+#!/usr/bin/env bash
+[[ -z "${GET_FAIL:-}" ]] || exit 1
+jq -ec --arg k "$1" '.result.issues[] | select(.key == $k)' "$GET_JSON"
+STUB
+printf '#!/usr/bin/env bash\necho "$LANE_MIX_SENSITIVE" >>"%s/mix.log"\necho pick=claude\n' "$T" >"$T/mix"
+chmod +x "$T/get" "$T/mix"
 asks() { printf '%s' "${1:-[]}" | jq -c '{asks: .}' >"$T/asks.json"; }
 # tick NOW [ENV...]: one supply check; notes -> send.log, enqueues ->
 # enq.log, ask puts -> put.log, log lines -> out. KEEP_STAMP=1 keeps the
 # .share.* stamps of the call before (case 9).
 tick() {
   local now="$1"; shift
-  : >"$T/send.log"; : >"$T/enq.log"; : >"$T/put.log"; rm -f "$T/briefs"/supply-*
+  : >"$T/send.log"; : >"$T/enq.log"; : >"$T/put.log"; : >"$T/mix.log"; rm -f "$T/briefs"/supply-*
   [[ -n "${KEEP_STAMP:-}" ]] || rm -f "$T/asks"/.share.*
   env SPOOL_ROOT="$T/spool" SPOOL_ASKS_DIR="$T/asks" PROJ_PATH="$PROJ_ROOT" APP_PATH="$T" SPAWN_SHARE_DISPATCH=c-002@sat \
     WORK_WINDOW_FORCE="${WW:-open}" RHYTHM_NOW="$now" SHARE="$T/share.json" SEND_LOG="$T/send.log" PLACE_FUNC="$PLACE_FUNC" \
-    SPAWN_SUPPLY_ISSUES_CMD="cat $T/issues.json" SPAWN_FILL_MIX_CMD="echo pick=claude" SPAWN_PLACE_BRIEF_DIR="$T/briefs" \
+    SPAWN_SUPPLY_ISSUES_CMD="cat $T/issues.json" SPAWN_FILL_MIX_CMD="$T/mix" SPAWN_FILL_GET_CMD="$T/get" GET_JSON="$T/full.json" SPAWN_PLACE_BRIEF_DIR="$T/briefs" \
     ASKS_JSON="$T/asks.json" ENQ_LOG="$T/enq.log" PUT_LOG="$T/put.log" LANE_FLEET=f1 ASKS_BOX=sat "$@" bash -c '
     do_log() { printf "%s\n" "$*"; }
     source "$1/src/bash/features/spawn-agents/lib/spool-asks.inc.sh"
@@ -178,6 +192,20 @@ rows; KEEP_STAMP=1 tick "$NOON"
   pass "9 a second call inside SPAWN_SHARE_SUPPLY_MIN, stamp kept, no queued row: no ENQ line" || fail "9 second call: $(seen)"
 touch -d '-2 hours' "$T/asks/.share.refactor.last"; rows; KEEP_STAMP=1 tick "$NOON"
 [[ "$(nenq)" == 2 ]] && pass "9 the stamp aged past the gap: 2 queued again" || fail "9 aged stamp: $(seen)"
+
+# 10. the text comes from issue get (SPL-9355) -------------------------------------------------------
+rows
+issues "$(iss SPL-41 1 2026-12-01T00:00:00Z '["refactor"]' SPL-7966 '')" \
+  "$(iss SPL-42 2 2026-12-01T00:00:00Z '["refactor"]' SPL-7966 '' | jq -c '.attr_anchor = "epic SPL-7966, spec csi-spl-doc/specs/071-box-runtime"')" \
+  "$(iss SPL-43 3 2026-12-01T00:00:00Z | jq -c '.attr_context = "the relay password"')"
+tick "$NOON"
+[[ "$(enqd)" == "spl-42 spl-43" ]] && grep -qx 'Spec: csi-spl-doc/specs/071-box-runtime' "$T/briefs/supply-spl-42.md" &&
+  pass "10 a spec only in attr_anchor is found; SPL-41 without a spec does not use up the cap of 2" || fail "10 anchor: $(seen)"
+[[ "$(paste -sd' ' "$T/mix.log")" == "0 1" ]] && grep -qx 'Context / Why: the relay password' "$T/briefs/supply-spl-43.md" &&
+  pass "10 a secret word only in attr_context is sensitive, and its text is in the brief" || fail "10 secret: mix $(paste -sd' ' "$T/mix.log") | $(seen)"
+tick "$NOON" GET_FAIL=1
+[[ "$(nenq)" == 0 && "$(nsend)" == 1 ]] && grep -q 'WARN SPL-42: its issue get failed: not queued' "$T/out" &&
+  pass "10 a failed get queues nothing" || fail "10 get fails: $(seen)"
 
 echo
 ((fails == 0)) && { echo "spl-spawn-supply-enqueue: all passed"; exit 0; }

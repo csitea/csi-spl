@@ -8,7 +8,9 @@
 # @description 24 h mechanically, no tokens:
 # @description   1. CI reds per job (csi-spl-iac do_report_ci_gate, its failed
 # @description      runs created in the window); a job stopped by the gate's
-# @description      fail-fast is counted on one line, not listed,
+# @description      fail-fast is counted on one line, not listed; then the
+# @description      failed and timed-out master runs of every other workflow,
+# @description      a scheduled one with how many were red in a row (SPL-9831),
 # @description   2. reverts on master (subject Revert ... or revert(<scope>): ...),
 # @description   3. lanes that ended without landing (issues ended diss), each
 # @description      with who set the diss when the issue list can tell,
@@ -289,6 +291,8 @@ spl_reflection_gather_md() {
   printf '# Reflection gather, night of %s\n\nWindow: %s .. %s (the last 24 h). Gathered by do_spl_reflection_gather (spec 166 row B8); never git.\n' "$3" "$si" "$ui"
   printf '\n## 1. CI reds per job (failed runs created in the window)\n\n'
   if out="$(spl_reflection_ci_report 2>&1)"; then spl_reflection_ci_reds "$si" "$ui" <<<"$out"; else echo "(not read: do_report_ci_gate failed: $(tail -1 <<<"$out" | cut -c1-200))"; fi
+  printf '\nOther workflows, failed or timed-out runs on master:\n\n'
+  spl_reflection_other_runs "$si" "$ui"
   printf '\n## 2. Reverts on master\n\n'
   spl_reflection_reverts "$si" "$ui"
   printf '\n## 3. Lanes ended without landing (issues ended diss)\n\n'
@@ -583,6 +587,98 @@ spl_reflection_ci_reds() {
       sub(/^ +/, ""); print "- run " $0; n++
     }
     END { if (!n) print "(none)"; if (st) print st " stopped by fail-fast, not listed" }'
+}
+
+# spl_reflection_gh <gh api args>: one GitHub read in the checkout's own repo.
+spl_reflection_gh() { (cd "${APP_PATH:-.}" && timeout 60 gh api "$@" </dev/null); }
+
+# spl_reflection_other_runs <since iso> <until iso>: section 1's second list
+# (SPL-9831), newest first: one line per failed or timed-out run on master of
+# every workflow but the quality gate (the first list has it). A job that hit
+# its timeout-minutes concludes "cancelled" on GitHub, and so does its run, so
+# the cancelled runs are read too and listed only with such a job. A pull
+# request's run is left out: a fork's branch may be called master. On
+# 2026-12-27 the gate's list alone left out 2 failed scheduled runs, one of
+# them red 13 nights in a row.
+spl_reflection_other_runs() {
+  local err st page rows="" id concl at sha wf ev wid jobs n=0 unread=0
+  err="$(mktemp)" || { echo "(not read: no temp file)"; return 0; }
+  for st in failure timed_out startup_failure cancelled; do
+    page="$(spl_reflection_gh "repos/{owner}/{repo}/actions/runs?branch=master&status=$st&created=$1..$2&per_page=100" --paginate --jq '
+      .workflow_runs[] | (.path | sub("@.*$"; "") | sub("^.*/"; "")) as $wf
+      | select($wf != "10_ci-quality.yml" and (.event | startswith("pull_request") | not))
+      | [.id, .conclusion, .created_at, .head_sha[0:8], $wf, .event, .workflow_id] | @tsv' 2>"$err")" ||
+      { echo "(not read: the $st runs were not listed: $(spl_reflection_why "$err"))"; rm -f "$err"; return 0; }
+    rows+="$page"$'\n'
+  done
+  while IFS=$'\t' read -r id concl at sha wf ev wid; do
+    [[ -n "$id" && "$at" < "$2" ]] || continue
+    if ! jobs="$(spl_reflection_red_jobs "$id" 2>"$err")"; then
+      [[ "$concl" != cancelled ]] || { unread=$((unread + 1)); continue; }
+      jobs="(failed job not read: $(spl_reflection_why "$err"))"
+    fi
+    [[ -n "$jobs" || "$concl" != cancelled ]] || continue
+    [[ "$ev" != schedule ]] || ev="schedule, $(spl_reflection_red_row "$wid" "$at")"
+    echo "- run $id  $at  $sha  $wf ($ev)  ${jobs:-(no failed job: $concl)}"
+    n=$((n + 1))
+  done < <(sort -t$'\t' -k3,3r <<<"$rows")
+  ((unread == 0)) || echo "(not read: the jobs of $unread cancelled run(s): a timeout among them is not listed)"
+  ((n + unread)) || echo "(none)"
+  rm -f "$err"
+}
+
+# spl_reflection_red_jobs <run id>: the names of the run's failed and
+# timed-out jobs, joined with "; "; rc 1 when they could not be read. A
+# cancelled job is a timeout when its annotation says so, as
+# do_report_ci_gate tells it (_rcg_run_jobs).
+spl_reflection_red_jobs() {
+  local all jid concl name msg out=""
+  all="$(spl_reflection_gh "repos/{owner}/{repo}/actions/runs/$1/jobs?per_page=100" --paginate \
+    --jq '.jobs[] | [.id, (.conclusion // "running"), .name] | @tsv')" || return 1
+  while IFS=$'\t' read -r jid concl name; do
+    case "$concl" in
+      failure | startup_failure) ;;
+      timed_out) name+=" (timeout)" ;;
+      cancelled)
+        msg="$(spl_reflection_gh "repos/{owner}/{repo}/check-runs/$jid/annotations" --jq '.[].message')" || return 1
+        case "$msg" in
+          *"exceeded the maximum execution time"*) name+=" (timeout)" ;;
+          *"lost communication with the server"*) name+=" (runner-lost)" ;;
+          *) continue ;;
+        esac ;;
+      *) continue ;;
+    esac
+    out+="${out:+; }$name"
+  done <<<"$all"
+  printf '%s' "$out"
+}
+
+# spl_reflection_red_row <workflow id> <created iso>: "<n> red in a row", the
+# workflow's scheduled master runs from that one back to the last green one.
+# A run with no verdict (cancelled with no timeout, skipped, still running)
+# neither counts nor ends the row. No green in the 100 runs read: "at least".
+spl_reflection_red_row() {
+  local all id concl jobs n=0 seen=0 err why
+  err="$(mktemp)" || { echo "row not read: no temp file"; return 0; }
+  if ! all="$(spl_reflection_gh "repos/{owner}/{repo}/actions/workflows/$1/runs?branch=master&event=schedule&created=%3C%3D$2&per_page=100" \
+    --jq '.workflow_runs[] | [.id, (.conclusion // "running")] | @tsv' 2>"$err")"; then
+    why="$(spl_reflection_why "$err")"; rm -f "$err"; echo "row not read: $why"; return 0
+  fi
+  while IFS=$'\t' read -r id concl; do
+    [[ -n "$id" ]] || continue
+    seen=$((seen + 1))
+    case "$concl" in
+      success) seen=0; break ;;
+      failure | timed_out | startup_failure) n=$((n + 1)) ;;
+      cancelled)
+        jobs="$(spl_reflection_red_jobs "$id" 2>"$err")" ||
+          { why="$(spl_reflection_why "$err")"; rm -f "$err"; echo "row not read: $why"; return 0; }
+        [[ -z "$jobs" ]] || n=$((n + 1)) ;;
+    esac
+  done <<<"$all"
+  rm -f "$err"
+  ((seen < 100)) || printf 'at least '
+  echo "$n red in a row"
 }
 
 # spl_reflection_reverts <since iso> <until iso>: the reverts on REFLECTION_REF,

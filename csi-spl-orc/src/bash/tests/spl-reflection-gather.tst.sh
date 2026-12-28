@@ -180,6 +180,16 @@
 #      nothing; two gathers at once end each once (the flock). Red controls:
 #      the same two gathers without the flock comment SPL-7977 twice;
 #      origin/master's gather (no section 8) ends none (commit body)
+#  24. section 1 lists the failed and timed-out master runs of every other
+#      workflow too (SPL-9831), on a stubbed gh whose --jq runs for real: a
+#      scheduled one with its red row (a cancelled run with no timeout neither
+#      counts nor ends it, a timed-out one counts, a green one ends it), a push
+#      one, one that timed out (GitHub concludes it cancelled); not the gate's
+#      own, a superseded run's, a pull request's or one at the window's end.
+#      24b. no such run: (none). 24c. a run list, a run's jobs, a cancelled
+#      run's jobs or the row's history not read says so with gh's reason. 24d.
+#      100 scheduled runs and no green: "at least". Red control:
+#      origin/master's gather lists none of them (commit body)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -264,6 +274,28 @@ cat >"$T/asks.json" <<'EOF'
  {"ask_id": "a2", "state": "done", "summary": "SPL-708 placed long ago", "topic": "dispatch-y", "placement": "claude:y"}]}
 EOF
 echo "2026-01-15T19:01:00Z OK zombie sweep, night of 2026-01-15 (DRY_RUN=1, cap 500, idle 7 d): 3 candidate(s); would archive 1" >"$T/zombie.log"
+
+# gh, a stub: a read answers from $T/gh/<runs-<status>|jobs-<run>|ann-<job>|
+# hist-<workflow>>.json through the caller's own --jq; an unknown list is empty,
+# and a url that matches $GH_FAIL fails as gh does.
+mkdir -p "$T/stub" "$T/gh"
+cat >"$T/stub/gh" <<'EOF'
+#!/bin/bash
+url="$2"; shift 2; q=.
+while (($#)); do [[ "$1" != --jq ]] || { q="$2"; shift; }; shift; done
+echo "$url" >>"$T/gh.log"
+[[ -z "${GH_FAIL:-}" || ! "$url" =~ $GH_FAIL ]] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
+case "$url" in
+  *"/actions/runs?branch=master&status="*) f="${url#*status=}"; f="runs-${f%%&*}" ;;
+  */actions/runs/*/jobs*) f="${url#*/actions/runs/}"; f="jobs-${f%%/*}" ;;
+  */check-runs/*/annotations) f="${url#*/check-runs/}"; f="ann-${f%%/*}" ;;
+  */actions/workflows/*"/runs?branch=master&event=schedule&"*) f="${url#*/workflows/}"; f="hist-${f%%/*}" ;;
+  *) echo "gh stub: $url" >&2; exit 1 ;;
+esac
+d='{"workflow_runs": [], "jobs": []}'; [[ "$f" != ann-* ]] || d='[]'
+if [[ -f "$T/gh/$f.json" ]]; then cat "$T/gh/$f.json"; else echo "$d"; fi | jq -r "$q"
+EOF
+chmod +x "$T/stub/gh"
 
 # The hub and the readers, replaced (SNIPPET of in_orc): calls land in
 # $T/calls.log. The real do_spl_spawn_enqueue and its gate run.
@@ -1199,6 +1231,54 @@ sed 's|^    flock -w .*$|    :|' "$PROJ_ROOT/src/bash/run/spl-reflection-gather.
 got="$(two23 "source $T/nolock.func.sh;")"
 ! grep -q 'flock -w' "$T/nolock.func.sh" && [[ "$(grep -c '^comment SPL-7977$' "$T/writes.log")" == 2 ]] &&
   pass "23d. red control: without the flock both gathers comment and end SPL-7977" || fail "23d. red control: writes='$got'"
+
+# --- 24. section 1: the other workflows' failed and timed-out runs (SPL-9831) ---
+# ghr <id> <conclusion> <created> <workflow file> <event> <workflow id>
+ghr() { printf '{"id": %s, "conclusion": "%s", "created_at": "%s", "head_sha": "abcdef0123456789", "path": ".github/workflows/%s", "event": "%s", "workflow_id": %s}' "$@"; }
+runs() { local IFS=,; echo "{\"workflow_runs\": [$*]}"; }
+sec1() { sed -n '/^## 1/,/^## 2/p' "$GF" 2>/dev/null; }
+D=2026-01-15T
+runs "$(ghr 501 failure ${D}03:22:40Z 45_db-backup.yml schedule 45)" "$(ghr 502 failure ${D}12:00:00Z 30_wui.yml push 30)" \
+  "$(ghr 503 failure ${D}11:00:00Z 10_ci-quality.yml push 10)" "$(ghr 504 failure ${D}11:30:00Z 50_oss.yml pull_request 50)" \
+  "$(ghr 505 failure ${D}19:30:00Z 30_wui.yml push 30)" >"$T/gh/runs-failure.json"
+runs "$(ghr 506 cancelled ${D}08:00:00Z 16_push.yml push 16)" "$(ghr 507 cancelled ${D}09:00:00Z 16_push.yml push 16)" >"$T/gh/runs-cancelled.json"
+echo '{"jobs": [{"id": 1, "conclusion": "failure", "name": "topic heads: long run"}, {"id": 2, "conclusion": "success", "name": "backup dev"}]}' >"$T/gh/jobs-501.json"
+echo '{"jobs": [{"id": 3, "conclusion": "failure", "name": "Deploy to dev"}, {"id": 4, "conclusion": "failure", "name": "Deploy to prd"}]}' >"$T/gh/jobs-502.json"
+echo '{"jobs": [{"id": 5, "conclusion": "cancelled", "name": "commit links"}]}' >"$T/gh/jobs-506.json"
+echo '{"jobs": [{"id": 6, "conclusion": "cancelled", "name": "superseded"}]}' >"$T/gh/jobs-507.json"
+echo '{"jobs": [{"id": 5, "conclusion": "cancelled", "name": "an old timeout"}]}' >"$T/gh/jobs-499.json"
+echo '{"jobs": [{"id": 6, "conclusion": "cancelled", "name": "superseded"}]}' >"$T/gh/jobs-498.json"
+echo '[{"message": "The job has exceeded the maximum execution time of 5m0s"}]' >"$T/gh/ann-5.json"
+echo '[{"message": "The operation was canceled."}]' >"$T/gh/ann-6.json"
+h() { ghr "$1" "$2" 2026-01-14T03:00:00Z 45_db-backup.yml schedule 45; }
+runs "$(h 501 failure)" "$(h 500 failure)" "$(h 499 cancelled)" "$(h 498 cancelled)" "$(h 497 failure)" "$(h 496 success)" "$(h 495 failure)" >"$T/gh/hist-45.json"
+OTHER="- run 502  ${D}12:00:00Z  abcdef01  30_wui.yml (push)  Deploy to dev; Deploy to prd
+- run 506  ${D}08:00:00Z  abcdef01  16_push.yml (push)  commit links (timeout)
+- run 501  ${D}03:22:40Z  abcdef01  45_db-backup.yml (schedule, 4 red in a row)  topic heads: long run"
+oth() { sec1 | sed -n '/^Other workflows, failed or timed-out runs on master:$/,$p' | grep -E '^(- |\()'; }
+
+reset; : >"$T/gh.log"; run "$NIGHT_NOW"
+[[ $rc == 0 && "$(oth)" == "$OTHER" ]] && grep -q '^- run 9001 .* wui-e2e' <<<"$(sec1)" &&
+  pass "24. section 1 lists the other workflows' failed and timed-out master runs, a scheduled one with its red row" || fail "24. rc=$rc $(sec1)"
+grep -q "status=failure&created=2026-01-14T19:30:00Z\.\.${D}19:30:00Z&" "$T/gh.log" && grep -q "workflows/45/runs.*created=%3C%3D${D}03:22:40Z&" "$T/gh.log" &&
+  pass "24. it asks GitHub for the window only, and for the row up to that run" || fail "24. asked: $(cat "$T/gh.log")"
+
+reset; run "$NIGHT_NOW" GH_FAIL='status=cancelled'
+[[ $rc == 0 && "$(oth)" == "(not read: the cancelled runs were not listed: gh: Server Error (HTTP 502))" ]] &&
+  pass "24c. a run list not read is one (not read: why) line, never a short list" || fail "24c. list: rc=$rc $(sec1)"
+reset; run "$NIGHT_NOW" GH_FAIL='runs/50[16]/jobs|workflows/45/'
+[[ $rc == 0 ]] && grep -qxF -- "- run 501  ${D}03:22:40Z  abcdef01  45_db-backup.yml (schedule, row not read: gh: Server Error (HTTP 502))  (failed job not read: gh: Server Error (HTTP 502))" <<<"$(oth)" &&
+  grep -qxF "(not read: the jobs of 1 cancelled run(s): a timeout among them is not listed)" <<<"$(oth)" && ! grep -q 'run 506' <<<"$(oth)" &&
+  pass "24c. a run's jobs, a cancelled run's jobs and the row not read each say so; the run stays listed" || fail "24c. jobs: rc=$rc $(sec1)"
+
+mapfile -t HUNDRED < <(for i in $(seq 501 -1 402); do h "$i" failure; echo; done)
+runs "${HUNDRED[@]}" >"$T/gh/hist-45.json"
+reset; run "$NIGHT_NOW"
+grep -qF '45_db-backup.yml (schedule, at least 100 red in a row)' <<<"$(oth)" &&
+  pass "24d. no green among the 100 runs read: at least 100 red in a row" || fail "24d. $(sec1)"
+
+rm -f "$T/gh/"*; reset; run "$NIGHT_NOW"
+[[ $rc == 0 && "$(oth)" == "(none)" ]] && pass "24b. no other failed run: (none)" || fail "24b. rc=$rc $(sec1)"
 
 echo "---"
 [[ $fails == 0 ]] && echo "spl-reflection-gather: all passed" || echo "spl-reflection-gather: $fails FAILED"

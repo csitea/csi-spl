@@ -84,6 +84,21 @@ spl_box_cordon_publish() {
   return 0
 }
 
+# The two hold sentences that name a box, and their one reader (SPL-9887): the
+# launcher (spawn-window.sh) and the placer's pin hold write them, the hub
+# carries them to every box, and the PRIO-01 rule asks which box is meant
+# (spl_spawn_q_p1_hold_r). A sentence and its reader change here together.
+spl_box_cordon_says() { printf '%s is CORDONED (do_spl_box_cordon)' "$1"; }  # BOX
+# A cordoned box that could not read the lane map does not know whether another
+# box has room: a retry, never a cordon hold.
+spl_box_map_unread_says() { printf '%s could not read the lane map, so it picked no other box' "$1"; }  # BOX
+# REPLY = the box the hold line WHY names in one of them, else "" ("every box
+# with a sample is CORDONED (a b)" names no one box).
+spl_box_hold_box_r() {  # WHY
+  REPLY=""
+  [[ ! "$1" =~ (^|[[:space:]])([a-z0-9][a-z0-9-]{0,31})\ (is\ CORDONED\ \(do_spl_box_cordon\)|could\ not\ read\ the\ lane\ map,) ]] || REPLY="${BASH_REMATCH[2]}"
+}
+
 # The cordon markers' directory.
 spl_box_cordon_dir() { printf '%s/dispatch/cordon\n' "${SPOOL_ROOT:-/var/spool-hub}"; }
 

@@ -2992,6 +2992,36 @@ got="$(on pc 'spl_asks_init; f="$(spool_asks_dir)/.place.wait"; rm -f "$f"; spl_
   pass "49c. gap 3: this box's .place.wait line (a silent box, no hub reason yet) counts too" || fail "49c. gap 3 local line: got '$got'"
 on pc 'spl_asks_init; rm -f "$(spool_asks_dir)/.place.wait"' >/dev/null 2>&1
 
+# 49i. SPL-9887: a cordon hold another box sent the hub counts on that box and for a row pinned
+# to it. On sat, which may start the priority 1 row (its brief is here), the priority 2 row waits.
+# RED on 497ac11d0d: a, a-home and the old text let it start; the map case froze a home placer.
+printf '%s\n' "$ES" >"$T/briefs/g4-p1.md"
+CORD9887="box-b is CORDONED (do_spl_box_cordon) and there is no lane map load to place elsewhere"
+MAP9887="box-b could not read the lane map, so it picked no other box, and it starts nothing new itself (a cordon): tried again next tick"
+g4() {  # HOLD_REASON [PLACEMENT] [WRITER_BOX] [env...] -> the ids sat leaves in line
+  local r; r="$(jq -n -c --arg h "$1" --arg p "${2:-claude:g4-p1}" --arg w "${3:-box-b}" '[{ask_id: "9887d001", state: "queued", priority: 1, placement: $p, writer_box: $w, enqueued_at: "2026-12-28T12:57:00Z", hold_reason: $h},
+    {ask_id: "9887d002", state: "queued", priority: 2, placement: "claude:g4-two", writer_box: "sat"}]')"
+  on sat 'spl_asks_init; SPAWN_PLACE_ONLY_BOX="${G4_HOME:-}"; spl_spawn_place_p1_hold "$G4" "$G4" | jq -r "[.[].ask_id] | join(\" \")"' G4="$r" SPAWN_PLACE_BOXES=sat,box-b "${@:4}" 2>/dev/null
+}
+g4_is() {  # WANT(hold|free) WHAT GOT
+  local w=9887d001; [[ "$1" == hold ]] || w="9887d001 9887d002"
+  [[ "$3" == "$w" ]] && pass "49i. $2" || fail "49i. $2: got '$3'"
+}
+g4_is hold "a priority 1 row held by box-b's cordon, asked on sat, which has its brief: the priority 2 row is not started" "$(g4 "$CORD9887")"
+g4_is hold "the same on sat's home placer, the row queued from sat" "$(g4 "$CORD9887" "" sat G4_HOME=sat)"
+g4_is hold "pinned to sat, the hold names box-b: it holds" "$(g4 "$CORD9887" claude:hand-sat-g4-p1)"
+g4_is free "sat's home placer, the row queued from box-b: only the orch holder starts it, it holds nothing there" "$(g4 "$CORD9887" "" box-b G4_HOME=sat)"
+g4_is free "CONTROL pinned to the cordoned box-b: holds no row" "$(g4 "pinned to box-b: box box-b is CORDONED (do_spl_box_cordon)" claude:hand-box-b-g4-p1)"
+g4_is free "CONTROL no brief of it on sat: holds no row" "$(g4 "$CORD9887" claude:g4-elsewhere)"
+g4_is free "CONTROL the cordon is sat's own: holds no row" "$(g4 "${CORD9887/box-b/sat}")"
+g4_is free "CONTROL every box cordoned: holds no row, as before" "$(g4 "every box with a sample is CORDONED (sat box-b)")"
+for h in "no reply from box-b since 2026-12-28T09:00Z" "agy on box-b is at its quota limit until 2026-12-29T00:00Z" "pinned to box-b: box box-b claude weekly 97% >= 95%: not picked"; do
+  g4_is free "CONTROL held on \"${h:0:34}...\": holds no row, as before" "$(g4 "$h")"
+done
+g4_is hold "the lane map box-b could not read is a retry: the row can start, it holds" "$(g4 "$MAP9887")"
+g4_is free "the same on sat's home placer, the row queued from box-b: holds nothing there" "$(g4 "$MAP9887" "" box-b G4_HOME=sat)"
+rm -f "$T/briefs/g4-p1.md"
+
 # 50. SPL-8525: DRY_RUN=1 writes nothing (the orchestrator ran it on 10 rows on
 # 2026-12-19 and the hub took every write). The hub stub behind a logger: a
 # dry run asks it only for the list, its row stays open with no discussion,

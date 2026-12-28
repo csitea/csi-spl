@@ -534,11 +534,41 @@ spl_spawn_q_place_load() {
 # holder's map; the far box's own reason). The tick's PRIO-01 read comes
 # before its holds, so it reads the last tick's: a hold that just ended
 # counts one tick more, then the row holds again.
+# SPL-9887: the hub's line is another box's word. A cordon counts on the box it
+# names and for a row pinned to that box; where this box may start the row
+# (spl_spawn_q_p1_here) it holds the line. On 2026-12-28 one box's cordon let a
+# priority 2 job start on another box, past a priority 1 job that box could start. A
+# cordon that names no one box (every box cordoned) counts everywhere, as before.
+# "lane map unread" is a retry: the row can start, but for a home placer that
+# may never start it.
 spl_spawn_q_p1_hold_r() {  # ROW
-  local why cls
+  local why cls box
   spl_spawn_q_p1_why_r "$1"; why="$REPLY" REPLY=""
   cls="$(spl_spawn_q_p1_hold_class "$why")"
-  [[ -z "$cls" ]] || REPLY="$cls: ${why:0:120}"
+  case "$cls" in
+    "box cordoned")
+      declare -F spl_box_hold_box_r >/dev/null || source "$PROJ_PATH/src/bash/run/spl-box-cordon.func.sh"
+      spl_box_hold_box_r "$why"; box="$REPLY"
+      [[ -z "$box" || -z "${ASKS_BOX:-}" || "$box" == "$ASKS_BOX" ]] || ! spl_spawn_q_p1_here "$1" "$box" || cls="" ;;
+    "lane map unread")
+      [[ -n "${SPAWN_PLACE_ONLY_BOX:-}" ]] && ! spl_spawn_q_p1_here "$1" || cls="" ;;
+  esac
+  REPLY="${cls:+$cls: ${why:0:120}}"
+}
+
+# 0 = this box's placer may start ROW: its brief is here and it is not pinned to
+# the box NOT; a home placer (SPAWN_PLACE_ONLY_BOX) starts only rows queued from
+# this box (spl_spawn_place_home_rows) with no pin to another one
+# (spl_spawn_place_home_hold), so it never waits for the orch holder's rows.
+spl_spawn_q_p1_here() {  # ROW [NOT]
+  local slug wb pin REPLY
+  IFS=$'\x1f' read -r slug wb < <(jq -r '[((.placement // "") | sub("^[^:]*:"; "")), (.writer_box // "")] | join("\u001f")' <<<"$1" 2>/dev/null)
+  [[ -n "$slug" ]] || return 1
+  SPAWN_PLACE_ONLY_BOX="" spl_spawn_place_pin_r "$slug"; pin="$REPLY"
+  [[ -z "$pin" || "$pin" != "${2:-}" ]] || return 1
+  [[ -z "${SPAWN_PLACE_ONLY_BOX:-}" ]] || [[ "$wb" == "$SPAWN_PLACE_ONLY_BOX" && "${pin:-$wb}" == "$wb" ]] || return 1
+  spl_spawn_place_brief_r "$slug"
+  [[ -n "$REPLY" ]]
 }
 
 # REPLY = ROW's last hold line (this box's, else the hub's), "" when none.
@@ -600,11 +630,13 @@ spl_spawn_q_p1_review_pass() {  # ROW
 # not startable, nothing for every other: "agy" (agy out of quota, its
 # program or login missing, on any box or the target box), "vendor quota"
 # (a pinned box past its vendor's weekly mark), "box cordoned", "silent
-# box", "failed start" (no box takes it for some minutes). A room hold ("no room: ", gap 4) is everyone's, never the row's.
+# box", "failed start" (no box takes it for some minutes), "lane map unread" (a
+# cordoned box's retry); spl_spawn_q_p1_hold_r says where the cordon and map ones count. A room hold ("no room: ", gap 4) is everyone's, never the row's.
 spl_spawn_q_p1_hold_class() {  # WHY
   case "$1" in
     "no room: "*) ;;
     *CORDONED*) echo "box cordoned" ;;
+    *" could not read the lane map,"*) echo "lane map unread" ;;  # SPL-9887
     *"no reply from "*) echo "silent box" ;;
     "its start failed on "*) echo "failed start" ;;  # SPL-9542
     "placed as agy, and "*|*"stays cross-vendor (SPL-2942), and "*|*"agy on "*" quota limit"*|*"agy is out of quota"*|*"agy program or its login is missing"*) echo "agy" ;;

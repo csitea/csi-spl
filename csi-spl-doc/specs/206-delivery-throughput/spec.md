@@ -1322,7 +1322,10 @@ bypassing means".
   keys (SPL-8374, SPL-8235); the last land was at 08:51Z, until the two
   rows were set to priority 2 by hand. A row acked off the queue, held on
   another box, pinned, or without a placement still counts as able to
-  start and holds every lower row, as before.
+  start and holds every lower row, as before. A cordon hold stops a row only
+  on the box it names, for a row pinned to it, and on a box that may not
+  start the row; a lane map a cordoned box could not read is a retry, no
+  cordon hold (SPL-9887, [held-markers.md](held-markers.md) section 5, 6).
 - **One exception, reviews only** (SPL-9429, owner msg b6af3cf9): a review
   seat may start while every priority 1 row that holds the line waits for a
   box with room; [spec 157](../157-dispatch-automation/spec.md) section 4.6.

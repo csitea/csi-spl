@@ -399,13 +399,20 @@ sw_cordoned() {  # BOX
   [[ "$m" == *[![:space:]]* ]] && jq -e --arg b "$1" 'has($b)' >/dev/null 2>&1 <<<"$m"
 }
 sw_hold_cordon() {  # BOX WHY
-  echo "spawn-window: HOLD ${TITLE}: $1 is CORDONED (do_spl_box_cordon) and $2. Queue it; nothing was spawned." >&2
+  echo "spawn-window: HOLD ${TITLE}: $(spl_box_cordon_says "$1") and $2. Queue it; nothing was spawned." >&2
+  return 10
+}
+# The lane map did not come (a timeout, the hub down) and this box is cordoned:
+# exit 10, the ask stays queued and the next tick tries again. Not a cordon hold
+# (SPL-9887): a priority 1 job held as CORDONED let lower ones start before it.
+sw_hold_map_unread() {  # BOX
+  echo "spawn-window: HOLD ${TITLE}: $(spl_box_map_unread_says "$1"), and it starts nothing new itself (a cordon): tried again next tick. Queue it; nothing was spawned." >&2
   return 10
 }
 # A NEW named id on a cordoned box (CORDON above, SPL-4380 W4): refused, exit
 # 10 so the placer puts it back in line; a respawn (SPAWN_REUSE_ID=1) never gets here.
 sw_refuse_cordon_named() {  # BOX
-  echo "spawn-window: REFUSED ${TITLE}: $1 is CORDONED (do_spl_box_cordon), a new id never starts there; lift it with BOX=$1 CORDON_CMD=off DRY_RUN=0 ./run -a do_spl_box_cordon, or place it with SPAWN_BOX=<another box>. Queue it; nothing was spawned." >&2
+  echo "spawn-window: REFUSED ${TITLE}: $(spl_box_cordon_says "$1"), a new id never starts there; lift it with BOX=$1 CORDON_CMD=off DRY_RUN=0 ./run -a do_spl_box_cordon, or place it with SPAWN_BOX=<another box>. Queue it; nothing was spawned." >&2
   return 10
 }
 # Withdraw a remote request this process filed and will not use. OUT is
@@ -491,7 +498,7 @@ sw_place_by_busy() {  # HERE
   # an empty map is no map: under -e jq 1.6 exits 0 on it, jq 1.7 exits 4 (SPL-8637)
   { [[ "${SW_MAP:-}" == *[![:space:]]* ]] && jq -e '.load | type == "array"' >/dev/null 2>&1 <<<"$SW_MAP"; } || {
     ! sw_lacks_kind "$here" || { sw_refuse_kind "$here" "no lane map load and this box has no ${KIND} CLI"; return; }
-    ! sw_cordoned "$here" || { sw_hold_cordon "$here" "there is no lane map load to place elsewhere"; return; }
+    ! sw_cordoned "$here" || { sw_hold_map_unread "$here"; return; }
     echo "spawn-window: WARN no lane map load (hub or lane map down): starting here" >&2; return 0; }
   floor="${SPAWN_MEM_FLOOR_MB:-4096}"
   [[ "$floor" =~ ^[0-9]+$ ]] || { echo "spawn-window: SPAWN_MEM_FLOOR_MB must be a number of MB, got '$floor'" >&2; return 2; }

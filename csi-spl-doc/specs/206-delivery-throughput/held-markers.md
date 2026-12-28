@@ -57,7 +57,7 @@ takes a `ci` row before the priority-1 rows (SPL-9532). While a fleet P1 row is 
 `c:74`). One that cannot start (`q_p1_stuck`: `After:` held, its work window 
 (SPL-9271, `spl_ww_ask_held_r`: from the window itself), topic paused, or its last hold agy, 
 vendor quota, cordon or silent box, `q_p1_hold_r`: this box's `.place.wait`, else the hub reason; 
-gap 3) holds nothing; its prerequisites stay exempt. A hub `paused` P1 row is outside the set 
+gap 3; a cordon only where it applies, gap 6) holds nothing; its prerequisites stay exempt. A hub `paused` P1 row is outside the set 
 (`q_p1_r` `q:242` selects `queued`/`acked`). A P1 head may preempt.
 ## 5. Gaps (SPL-8402)
 1. `ci` = eprio 1 (barrier, preempt `p:570`); PRIO-01 read `.priority` (`q:242`). Done in eb3c9dedf.
@@ -73,4 +73,13 @@ op replaces the whole map (`askPlanHolds`), so the later send wipes the other's 
 only the named asks change, an empty reason clears one, the rest keep theirs; `holds` unchanged 
 (`store.AskHolds.Merge`; tests `hub/fleet_ask_holds_merge_test.go`). Part 2 OPEN: the orc switch, 
 `home_p1_send` uses `holds_merge`, the whole map on a hub without it (live on dev and prd first).
-
+6. A cordon hold counted on every box: one box, cordoned and too slow to read the lane map, wrote 
+`CORDONED` to the hub, and another box started a priority 2 row past a P1 row it could start itself 
+(2026-12-28, n=2). Done in SPL-9887. The two sentences that name a box, and their one reader, are in 
+`spl-box-cordon.func.sh` (`spl_box_cordon_says`, `spl_box_map_unread_says`, `spl_box_hold_box_r`).
+   - A cordon hold is "cannot start" on the box it names, for a row pinned to it, and on a box that 
+may not start the row (`q_p1_here`: no brief here, or a home placer and the row is queued from or 
+pinned to another box: the orch holder starts it). Else the row holds the line.
+   - An unread lane map on a cordoned box is a retry (`<box> could not read the lane map, ...`): the 
+row can start and holds the line, but not on a home placer that may not start it.
+   - "every box with a sample is CORDONED" names no one box: cannot start anywhere, as before.

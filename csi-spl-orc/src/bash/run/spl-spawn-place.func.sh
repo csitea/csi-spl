@@ -2250,12 +2250,13 @@ spl_spawn_place_pin_full() {  # BOX [PICK_OUT]
   [[ -n "$out" ]] || out="$(spl_spawn_place_pick_out)"
   line="$(grep -E "^BOX $1 " <<<"$out" | tail -1)"
   [[ -n "$line" ]] || return 1
-  awk -v b="$1" -v over="${BOX_PICK_OVERFLOW:-200}" -v hm="${SPAWN_PLACE_PIN_HIGH:-}" '{
+  declare -F spl_box_cordon_says >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-box-cordon.func.sh"
+  awk -v b="$1" -v cord="$(spl_box_cordon_says "$1")" -v over="${BOX_PICK_OVERFLOW:-200}" -v hm="${SPAWN_PLACE_PIN_HIGH:-}" '{
     for (i = 1; i <= NF; i++) {
       if (!seen && $i ~ /^[0-9]+%$/) { p = $i + 0; seen = 1 }
       if ($i == "band") { split($(i + 1), h, "[.][.]"); hi = h[2] + 0 }
     }
-    if (/  CORDONED /) { printf "box %s is CORDONED (do_spl_box_cordon)", b; exit 0 }
+    if (/  CORDONED /) { printf "box %s", cord; exit 0 }
     if (/DEGRADED/) { printf "box %s is DEGRADED", b; exit 0 }
     if (match($0, /RECOVERING \([^)]*\)/)) { printf "box %s is %s: no new lanes until its hold ends", b, substr($0, RSTART, RLENGTH); exit 0 }
     if (match($0, /DISK [^ ]+ [0-9]+% >= [0-9]+%: not picked/)) { printf "box %s %s", b, substr($0, RSTART, RLENGTH); exit 0 }

@@ -443,7 +443,14 @@ check "16. CONTROL path 1: no lane map load, no cordon: starts here with a WARN"
   bash -c '[ "$1" = 5 ] && [[ "$2" == *"WARN no lane map load"* ]]' _ "$RC" "$OUT"
 cordon "$HERE_BOX"
 spawn_k claude "${nopick[@]}" "SPAWN_PLACE_MAP_CMD=echo {}"
-check "16. path 1: no lane map load, this box cordoned: exit 10, not started here" held "$HERE_BOX"
+# SPL-9887: a retry, never a CORDONED hold (the placer sends the text to the hub, where it let
+# lower priorities start before a priority 1 job). RED on 497ac11d0d: "... is CORDONED (...) and there is no lane map load".
+check "16. path 1: no lane map load, this box cordoned: exit 10, not started here, no CORDONED hold, the text says the map was not read" \
+  bash -c '[ "$1" = 10 ] && [[ "$2" == *"HOLD auto: $3 could not read the lane map, so it picked no other box"*"tried again next tick. Queue it; nothing was spawned."* ]] &&
+    [[ "$2" != *CORDONED* && "$2" != *"no tmux session"* ]]' _ "$RC" "$OUT" "$HERE_BOX"
+spawn_k claude "${nopick[@]}" "SPAWN_PLACE_MAP_CMD=false"
+check "16. path 1: the map command fails, this box cordoned: the same retry" \
+  bash -c '[ "$1" = 10 ] && [[ "$2" == *"could not read the lane map"* && "$2" != *CORDONED* ]]' _ "$RC" "$OUT"
 uncordon
 echo "c-001@$OTHER 1" > "$SPOOL_ROOT/dispatch/lease.orch"
 spawn; check "16. CONTROL path 2: the orch lease on another box, no cordon: stays here" went_here

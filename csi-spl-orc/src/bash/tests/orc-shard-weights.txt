@@ -611,6 +611,7 @@ spl-issue-stale-sweep.tst.sh 3
 spl-issue-status.tst.sh 6
 spl-kdbx-get.tst.sh 2
 spl-landed-repo-put.tst.sh 18
+spl-land-hold.tst.sh 40
 spl-land-lock.tst.sh 26
 spl-land-queue.tst.sh 10
 spl-land-slot.tst.sh 24

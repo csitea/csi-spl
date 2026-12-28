@@ -214,7 +214,7 @@ _pp_gate() {  # <PRE_PUSH_ONLY> <PRE_PUSH_SKIP_PASSED>
     case "${r:-}" in
       refs/heads/master|refs/heads/main|master|main) ref=master ;;
       refs/heads/review/?*) rv=1 ;;
-      ""|refs/heads/wip/?*|refs/rdb-claims/*|refs/land-slot/*) ;;
+      ""|refs/heads/wip/?*|refs/rdb-claims/*|refs/land-slot/*|refs/land-gate/*) ;;
       *) ro=1 ;;
     esac
   done <<<"$_pp_refs"
@@ -325,13 +325,14 @@ fi
 # SPL-5515), is skipped the same way: an empty-tree commit, no file to gate.
 # So is a land slot claim or release, refs/land-slot/NNNNNN[-done]
 # (do_spl_land_slot, SPL-7602), and its delete when old pairs are pruned.
+# So is a final-gate record, refs/land-gate/NNNNNN (spl-land-hold.func.sh, SPL-9916).
 # A land queue entry or release, refs/land-queue/NNNNNN[-done], is skipped
 # only once spl_land_queue_hook passed it above (_pp_lq=1, SPL-7859).
 _pp_wip=0
 if [ "$_pp_read_rc" != 0 ] || [ -n "$_pp_refs" ]; then _pp_wip=2; fi
 while read -r _pp_lref _ _pp_rref _; do
   [ -n "${_pp_lref:-}" ] || continue
-  case "${_pp_rref:-}" in refs/heads/wip/?*|refs/rdb-claims/[0-9][0-9][0-9][0-9]|refs/land-slot/[0-9][0-9][0-9][0-9][0-9][0-9]|refs/land-slot/[0-9][0-9][0-9][0-9][0-9][0-9]-done) _pp_wip=1 ;;
+  case "${_pp_rref:-}" in refs/heads/wip/?*|refs/rdb-claims/[0-9][0-9][0-9][0-9]|refs/land-slot/[0-9][0-9][0-9][0-9][0-9][0-9]|refs/land-slot/[0-9][0-9][0-9][0-9][0-9][0-9]-done|refs/land-gate/[0-9][0-9][0-9][0-9][0-9][0-9]) _pp_wip=1 ;;
     refs/land-queue/*) if [ "$_pp_lq" = 1 ]; then _pp_wip=1; else _pp_wip=2; break; fi ;;
     *) _pp_wip=2; break ;; esac
 done <<<"$_pp_refs"

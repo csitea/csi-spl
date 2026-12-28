@@ -641,6 +641,20 @@ _spl_push_master_gate_or_carry() {
   _spl_push_master_pregate "$1" "$2"
 }
 
+# _spl_push_master_held_gate <remote> <branch> <sha> <base> - the gate (or its
+# carry) between the two reads of the land hold (SPL-9916, spl-land-hold.func.sh):
+# a land on master waits before its gate, and again before its push, for one
+# that started its gate earlier on the same files. 3 = it waited: fetch and
+# rebase again (a gated sha keeps its pass if it may be carried); 1 = ended.
+_spl_push_master_held_gate() {
+  local lib; lib="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/spl-land-hold.func.sh"
+  # shellcheck source=/dev/null
+  [[ "$2" == master ]] && source "$lib" || { _spl_push_master_gate_or_carry "$2" "$3" "$4"; return; }
+  _spl_land_hold "$1" "$4" "$3" start || return 3
+  _spl_push_master_gate_or_carry "$2" "$3" "$4" || return 1
+  _spl_land_hold "$1" "$4" "$3" push || { PUSH_CARRY_FROM="$4 $3"; return 3; }
+}
+
 # _spl_push_master_carried <refs> - for the pre-push hook: 0 when this push
 # is the worker's own marked push (_spl_push_master_marked) of the sha its
 # <state>/carry names, HEAD is that sha, and every master or main ref line
@@ -738,7 +752,8 @@ _spl_push_master_worker() {
       _spl_push_master_end "NOTHING-TO-PUSH $sha
 0 commits ahead of $onto after the rebase: nothing landed (SPL-2312). Are your commits on this branch, in this worktree?"; return 0
     fi
-    _spl_push_master_gate_or_carry "$branch" "$sha" "$base" || return 1
+    rc=0; _spl_push_master_held_gate "$remote" "$branch" "$sha" "$base" || rc=$?
+    (( rc == 3 )) && { max=$((max + 1)); continue; }; (( rc == 0 )) || return 1
     echo "$(date -u +%TZ) try $try/$max: push $sha -> $remote $branch"
     rc=0; _spl_push_master_git_push "$remote" "$branch" "$out" "$sha" || rc=$?
     if (( rc == 0 )); then

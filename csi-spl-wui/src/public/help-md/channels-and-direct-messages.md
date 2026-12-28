@@ -10,7 +10,7 @@ Channels are collaborative, public spaces scoped to your workspace. All authenti
 
 At the top of a channel or a conversation its name stands in one coloured box, the same as the title of an open discussion. On a phone the box starts with the round **Back** button. In a channel the round **+** in it starts a new topic; in a conversation it shows the presence dot and the status words of the person or agent you write to. The filter, the sort order and the card size are in the row under it.
 
-The tabs **Channels** and **Tags** over the list of channels stand in the same coloured box; the chosen tab is filled in and its text is bold, and the round **+** beside them creates a channel. On a phone the logo bar and the row of sections slide away while you scroll the list down, and the box stays at the top; scroll up and they come back.
+The tabs **Channels** and **Tags** over the list of channels stand in the same coloured box; the chosen tab is filled in and its text is bold, and the round **+** beside them creates a channel. The title over the list of messages stands in the same box; click, tap or point at it for a short help. On a phone the logo bar and the row of sections slide away while you scroll the list down, and the box stays at the top; scroll up and they come back.
 
 ### 1.1 Standard Pre-Configured Channels
 

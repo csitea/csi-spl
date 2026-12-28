@@ -1,6 +1,10 @@
 # 150 Topic-list controls and discussion priority
 
-Version v3.6 (2026-12-28, SPL-9840): the row with the tabs Channels and Tags
+Version v3.7 (2026-12-28, SPL-9899): the title over the Messages list is the
+same box as the row with the tabs Channels and Tags (section 3.3; the owner,
+t1 `88cf7e74`, msgs `cd4230ba`, `96c21aff`).
+
+v3.6 (2026-12-28, SPL-9840): the row with the tabs Channels and Tags
 over the channel list is the same box, and on a phone the logo bar and the
 section strip go while a list of level 1 is scrolled (section 3.3; the owner,
 t1 `88cf7e74`, msgs `6debf6af`, `870c3145`).
@@ -867,7 +871,7 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
   `88cf7e74`, 2026-12-28).** Msg `6debf6af`: "Also the control of the tabs in
   the chanels must have the same design as the topics title". Msg `870c3145`:
   "And the same behaviour on scroll". The row of the tabs Channels and Tags
-  (`ChannelSidebar.vue`, `.sidebar-head.topic-head__bar.channels-head`) is the
+  (`ChannelSidebar.vue`, `.sidebar-head.topic-head__bar.list-head`) is the
   discussion title's box; its colours are main.css's and exist once.
   - **In the box:** Back and the line (phone only, and only while there is a
     way back), the two tabs, the round + of a channel's header
@@ -890,6 +894,16 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
     section at level 1 (`.sidebar-scroll`: Messages, People and the others). A
     tap on a tab or a filter over the list brings the bars back, as the list it
     shows may be too short to.
+  - **Messages (SPL-9899).** Msg `cd4230ba`, with a phone screenshot of that
+    section: "Add the same element in this view." The title over its list is
+    in the same box by the same rules (`.list-head`), in the weight of a
+    channel's title in its bar, no small capitals; its size is that title's on
+    a phone and the tabs' on a computer, where two lines fit in the box's
+    height. From one section to the other nothing moves. Only a sidebar
+    dragged under about 200 px breaks the longest words (Polish, Ukrainian)
+    onto a third line, and the box grows by it. The title's
+    help opens on hover, on keyboard focus and on a tap; on a phone a tap
+    elsewhere or a swipe over the list closes it.
   - The heads of the other sections look as before.
 
   Tests: `tests/e2e/topic-tags-sidebar.test.mjs`.

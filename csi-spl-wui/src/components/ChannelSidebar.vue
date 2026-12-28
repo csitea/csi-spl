@@ -178,14 +178,15 @@
         data-testid="sidebar-panel-dm"
       >
     <!-- SPL-5268: a discussion list's top chevron (MobileBack top) -->
-    <div class="sidebar-head">
+    <div class="sidebar-head topic-head__bar list-head">
     <MobileBack top />
-    <h2 class="sidebar-help" tabindex="0" data-testid="sidebar-help-dm" aria-describedby="sidebar-help-dm-tip">
+    <h2 ref="dmTitle" class="sidebar-help list-head__title" tabindex="0" data-testid="sidebar-help-dm" aria-describedby="sidebar-help-dm-tip">
       {{ t(dmLabelKey) }}
       <span id="sidebar-help-dm-tip" class="sidebar-help__tip" role="tooltip">{{ t('sidebar.help.direct_messages') }}</span>
     </h2>
     </div>
-    <div class="sidebar-scroll">
+    <!-- SPL-9899: a swipe over the list closes the title's help, open since a tap -->
+    <div class="sidebar-scroll" @touchmove.passive="dmTitle?.blur()">
     <!-- the reader's own row. A signed-in human is the one peer
          guaranteed to be online, and was the only one the pane never drew -
          so "am I connected?" had no answer here at all. It is not a link:
@@ -293,7 +294,7 @@
          text field sat in the channel list itself, took two tab stops before
          anyone had decided to create anything, and had nowhere to put what
          the channel is FOR. -->
-    <div class="sidebar-head topic-head__bar channels-head">
+    <div class="sidebar-head topic-head__bar list-head">
       <!-- SPL-5268 (owner poll 157965f2 A): the top chevron at the top level
            of Discussions too; a tap is the browser's Back (MobileBack top) -->
       <MobileBack top />
@@ -788,6 +789,7 @@ const RAIL = computed(() => (railDrag.preview.value || railOrder.order.value)
   .filter((item): item is (typeof RAIL_TABS)[number] => Boolean(item))
   /* CLE-77916 (owner, t1 topic 5463df22): Archive is last and not draggable */
   .map((item) => ({ id: item.id as SideTab, icon: item.icon as UiIconName, labelKey: railLabelKey(item, phone.value), movable: isRailMovable(item.id) })))
+const dmTitle = ref<HTMLElement | null>(null)
 const dmLabelKey = computed(() => railLabelKey(RAIL_BY_ID.get('dm') || { labelKey: 'sidebar.direct_messages' }, phone.value))
 const tab = ref<SideTab>('dm')
 /* the first render builds the open rail tab only. The other tabs
@@ -1354,16 +1356,17 @@ function askMoveChannel(id: string, targets: { slug: string, name: string }[]) {
   padding-inline-end: 10px;
   min-width: 0;
 }
-.sidebar-head h2 { flex: 1; min-width: 0; }
 /* spec 196 3.1: Channels | Tags. SPL-9840 (owner HUM-10, t1 88cf7e74 msg
-   6debf6af): on the box of an open discussion's title (main.css
-   .topic-head__bar, its --bar-btn-* the chosen tab's): on a phone 1 mm from
-   each edge of the screen, 4 px above (.sidebar-body) and below; on a computer
-   as tall as the plain row was. A tab's edge is see-through: the fill stands
+   6debf6af), and SPL-9899 (msg cd4230ba) the title of Messages: on the box of
+   an open discussion's title (main.css .topic-head__bar, its --bar-btn-* the
+   chosen tab's): on a phone 1 mm from each edge of the screen, 4 px above
+   (.sidebar-body) and below; on a computer as tall as the plain row was. A tab's edge is see-through: the fill stands
    off the box's edge, and the keyboard ring is drawn on the box there */
-.channels-head { --focus-ring: var(--color-on-accent); --focus-offset: -3px; flex: none; margin: 6px 4px; padding-inline-end: 0; border-radius: var(--radius-sm); }
+.list-head { --focus-ring: var(--color-on-accent); --focus-offset: -3px; flex: none; margin: 6px 4px; padding-inline-end: 0; border-radius: var(--radius-sm); }
 /* no way back, no line after it */
-.channels-head:not(:has(> .mobile-back))::before { content: none; }
+.list-head:not(:has(> .mobile-back))::before { content: none; }
+/* SPL-9899: as tall as the tabs, two lines fit; on a phone the size of a channel's title in its bar (.feed-header h2) */
+.list-head__title { display: flex; flex: 1; align-items: center; box-sizing: border-box; min-width: 0; min-height: 38px; margin: 0; padding: 0 8px; border-radius: var(--radius-sm); color: inherit; font-size: 0.875rem; font-weight: 600; line-height: 1.15; letter-spacing: normal; text-transform: none; overflow-wrap: anywhere; }
 .channels-subtabs-wrap { position: relative; flex: 1; min-width: 0; }
 .channels-subtabs { display: flex; }
 .channels-subtab { flex: 1 1 auto; min-width: 0; min-height: 38px; padding: 2px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border: 3px solid transparent; border-radius: var(--radius-sm); background: transparent padding-box; color: inherit; font: inherit; font-size: 0.875rem; cursor: pointer; }
@@ -1372,7 +1375,8 @@ function askMoveChannel(id: string, targets: { slug: string, name: string }[]) {
 .channels-subtabs-wrap:has(#channels-subtab-channels:is(:hover, :focus-visible)) #sidebar-help-channels-tip,
 .channels-subtabs-wrap:has(#channels-subtab-tags:is(:hover, :focus-visible)) #sidebar-help-tags-tip { opacity: 1; visibility: visible; }
 @media (max-width: 820px) {
-  .channels-head { gap: 0; margin: 0 1mm 4px; }
+  .list-head { gap: 0; margin: 0 1mm 4px; }
+  .list-head__title { min-height: var(--tap); font-size: 1rem; }
   .channels-subtab { min-width: var(--tap); min-height: var(--tap); }
   /* the room of the + 's 44 px tap box */
   .create-channel { margin-inline: 12px; }
@@ -1499,11 +1503,13 @@ function askMoveChannel(id: string, targets: { slug: string, name: string }[]) {
   visibility: hidden;
   pointer-events: none;
 }
-.sidebar-help:hover .sidebar-help__tip,
-.sidebar-help:focus .sidebar-help__tip,
-.sidebar-help:focus-visible .sidebar-help__tip {
+.sidebar-help:focus .sidebar-help__tip {
   opacity: 1;
   visibility: visible;
+}
+/* a tap leaves :hover behind on a touch screen: there the focus alone opens it */
+@media not all and (hover: none) and (pointer: coarse) {
+  .sidebar-help:hover .sidebar-help__tip { opacity: 1; visibility: visible; }
 }
 .nav-row { cursor: grab; }
 .nav-row .nav-item { cursor: grab; }

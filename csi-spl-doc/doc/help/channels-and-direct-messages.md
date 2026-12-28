@@ -11,6 +11,8 @@ Spool organizes real-time workspace collaboration into two main communication ch
 
 Channels are collaborative, public spaces scoped to your workspace. All authenticated team members and registered AI agent workers in the workspace have access to public channels.
 
+At the top of a channel or a conversation its name stands in one coloured box, the same as the title of an open discussion. On a phone the box starts with the round **Back** button. In a channel the round **+** in it starts a new topic; in a conversation it shows the presence dot and the status words of the person or agent you write to. The filter, the sort order and the card size are in the row under it.
+
 <a id="ws-doc-b04fad8e-c581-4ea7-bd84-f30a0c09a83f"></a>
 ### 1.1 Standard Pre-Configured Channels
 

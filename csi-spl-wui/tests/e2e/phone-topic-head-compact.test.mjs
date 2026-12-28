@@ -21,8 +21,8 @@
 //                   the tag adder reads "T"
 //                   and keeps "Add tag" as its name; no sideways scroll
 //   desktop 1440    the title at most 2 lines, the same toggle (SPL-9331), Pause agents, then Archive with its text, on the issues row (SPL-9685);
-//                   in a channel (/channel/lobby, where the + shows) the tag
-//                   adder has the new-topic (+) button's fill, text colour,
+//                   in a channel (/channel/lobby) the tag adder has the
+//                   round + button's (the docs page's, SPL-9801) fill, text colour,
 //                   shadow and round ends, and is less tall than it
 //
 //   BASE_URL=<generated bundle> node tests/e2e/phone-topic-head-compact.test.mjs
@@ -227,14 +227,17 @@ async function desktop(browser, base) {
   await p.close()
   const c = await openLong(browser, base, 1440, 900, `/channel/lobby?topic=${LONG}`)
   const cs = await c.evaluate(read)
+  /* the docs page's +, the same component: a channel's has its title box's colours (SPL-9801) */
+  await c.goto(`${base}/workspace/docs`, { waitUntil: 'load' })
+  await c.waitForSelector('[data-test=ws-docs-new]', { visible: true, timeout: 15000 }).catch(() => null)
   const plus = await c.evaluate(() => {
-    const e = document.querySelector('[data-test=feed-header-new-topic]')
+    const e = document.querySelector('[data-test=ws-docs-new]')
     if (!e) return null
     const s = getComputedStyle(e)
     return { bg: s.backgroundColor, color: s.color, shadow: s.boxShadow, radius: s.borderRadius, border: s.borderTopStyle, h: e.getBoundingClientRect().height }
   })
   const a = cs.addStyle
-  check(`${tag}: the tag adder has the new-topic button's fill, text colour and shadow`, plus && a && a.bg === plus.bg && a.color === plus.color && a.shadow === plus.shadow, { add: a, plus })
+  check(`${tag}: the tag adder has the round + button's fill, text colour and shadow`, plus && a && a.bg === plus.bg && a.color === plus.color && a.shadow === plus.shadow, { add: a, plus })
   check(`${tag}: the tag adder has round ends and no border, as the new-topic button`, a && parseFloat(a.radius) >= cs.add.h / 2 && a.border === 'none', { add: a, h: cs.add?.h })
   check(`${tag}: the tag adder is less tall than the new-topic button`, plus && cs.add && cs.add.h < plus.h, { add: cs.add?.h, plus: plus?.h })
   await c.close()

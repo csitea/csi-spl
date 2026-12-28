@@ -60,6 +60,8 @@
 # bundle (run-e2e-tests.mjs timing, n=1, 2026-12-22), until a refresh measures CI.
 # phone-topic-title-gap (spec 043, SPL-9798) is new: 43 s, its one local run on a generated mock
 # bundle (run-e2e-tests.mjs timing, n=1, 2026-12-27, a loaded box), until a refresh measures CI.
+# feed-header-title-bar (spec 150 3.3, SPL-9801) is new: 28 s, its one local run on a generated mock
+# bundle (wall time, n=1, 2026-12-28), until a refresh measures CI.
 # issues-overdue-row (spec 039 deadline row, SPL-8739) is new: 21 s, its one local run on
 # a generated mock bundle (`date` around the file, n=1, 2026-12-20), until a refresh measures CI.
 # topic-tag-bulk (spec 196 3.3, SPL-8048) is new: 26 s, its one local run on a generated mock
@@ -394,6 +396,7 @@ tests/e2e/emoji-picker.test.mjs 7
 tests/e2e/events-clear-log-mobile.test.mjs 6
 tests/e2e/events-log-scope.test.mjs 28
 tests/e2e/events-monitoring-tab.test.mjs 53
+tests/e2e/feed-header-title-bar.test.mjs 28
 tests/e2e/feed-virtual-rows.test.mjs 6
 tests/e2e/first-run.test.mjs 8
 tests/e2e/fleet-load.test.mjs 59

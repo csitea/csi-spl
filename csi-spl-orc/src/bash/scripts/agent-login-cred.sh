@@ -34,13 +34,15 @@
 #                               {cred, acct} = the hub's copy with its token,
 #                               renewed in <home>/.cred-standin (700) as renew
 #                               does, never in the live file. A renewed login
-#                               stays there; any other end removes the folder
-#                               (EXIT trap). Exit 0 renewed, 3 / 1 as renew
+#                               stays there; one that was read and is not
+#                               renewed goes (EXIT trap). Exit 0 renewed, 3 / 1
+#                               as renew, 4 = it cannot be read: it stays
 #   agent-login-cred.sh standin-state  "none", "renewed <expiresAt ms> <the
 #                               hub copy's, ms>", "a renewal still runs
-#                               here", or "swept": a killed one's leftover,
-#                               removed. A symlink of
-#                               that name is refused, exit 1
+#                               here", "swept": a killed one's leftover,
+#                               removed, or a WARN line: it cannot be read
+#                               and stays. A symlink of that name is
+#                               refused, exit 1
 #   agent-login-cred.sh standin-drop   removes that folder
 #   agent-login-cred.sh acct    the account label "acct-<8 hex>" (sha256 of
 #                               oauthAccount.accountUuid), or "none"
@@ -523,42 +525,76 @@ lc_renew_wait() {
 # "<sha12> <expiresAt ms>". 4 = the live one is newer: it stays, the renewed
 # one is a .bak-login-<UTC>. 5 = not written: DIR must stay.
 lc_renew_keep() {
-  local ts lexp nexp
+  local ts lexp nexp n
   ts="$(date -u +%Y%m%dT%H%M%SZ)"
-  read -r _ lexp _ <<<"$(lc_stat)"
+  # 0 or none = could not read, or no login: read again before it is written over
+  for _ in 1 2 3; do read -r _ lexp _ <<<"$(lc_stat)"; [[ "$lexp" =~ ^[1-9][0-9]*$ ]] && break; done
   if [[ "$lexp" =~ ^[0-9]+$ ]] && ((lexp > $2)); then
     lc_as cp -p "$1/.credentials.json" "$LC_FILE.$LC_BAK-$ts" || { echo "renew: NOT saved, the renewed login stays in ${1##*/}" >&2; return 5; }
     echo "renew: a newer login was written meanwhile: it stays, the renewed one is kept as $LC_BAK-$ts" >&2; return 4
   fi
   nexp="$(lc_as jq -r .claudeAiOauth.expiresAt "$1/.credentials.json")"
-  lc_as cat "$1/.credentials.json" | lc_write "$LC_FILE" "$LC_BAK" "$ts" lc_is_claude_login >/dev/null ||
-    { echo "renew: NOT written, the renewed login stays in ${1##*/}" >&2; return 5; }
+  # nothing reads that folder later: a read or write that fails once is done again
+  for n in 1 2 3; do
+    lc_as cat "$1/.credentials.json" | lc_write "$LC_FILE" "$LC_BAK" "$ts" lc_is_claude_login >/dev/null && break
+    ((n < 3)) || { echo "renew: NOT written, the renewed login stays in ${1##*/}" >&2; return 5; }
+  done
   printf '%s %s\n' "$(lc_as sha256sum "$LC_FILE" | cut -c1-12)" "$nexp"
 }
 
 # ---- the stand-in (SPL-9719): ONE folder, by its exact name ------------------
 LC_STANDIN="$LC_HOME/.cred-standin"
 
-# lc_standin_renewed: 0 when the folder holds a renewed login
-lc_standin_renewed() {
-  local o; o="$(lc_as cat "$LC_STANDIN/old" 2>/dev/null)"
-  [[ "$o" =~ ^[0-9]+$ ]] && lc_renewed "$LC_STANDIN" "$o"
+# lc_standin_read: what the folder holds, one word: none, link, no (not renewed:
+# also when `old` or the login file was never written), "yes <expiresAt ms> <the
+# hub copy's>", or unread: could not read, never a "no". The word is printed by
+# the shell that read the files, so a failed sudo, fork, cat or jq is no answer.
+lc_standin_read() {
+  local r
+  # shellcheck disable=SC2016  # expanded by the inner shell
+  r="$(lc_as bash -c '[ ! -L "$1" ] || { echo link; exit 0; }
+    [ -d "$1" ] || { echo none; exit 0; }
+    [ -e "$1/old" ] && [ -s "$1/.credentials.json" ] || { echo no; exit 0; }
+    o="$(cat "$1/old")" && [[ "$o" =~ ^[1-9][0-9]{12}$ ]] || exit 1
+    jq -r --argjson o "$o" "if type != \"object\" then error(\"no login\") else .claudeAiOauth end |
+      if type == \"object\" and (.refreshToken | type == \"string\" and length > 0) and (.expiresAt | type == \"number\" and . > \$o)
+      then \"yes \(.expiresAt | floor) \(\$o)\" else \"no\" end" "$1/.credentials.json"' _ "$LC_STANDIN" 2>/dev/null)" || r=""
+  [[ "$r" =~ ^(none|link|no|yes\ [1-9][0-9]{12}\ [1-9][0-9]{12})$ ]] && echo "$r" || echo unread
+}
+
+# lc_standin_idle: what an unrenewed folder is: "past" (over 5 min old, longer
+# than the probe's own limit of 120 + 10 s can be: a killed shell may leave the
+# claude that is renewing), "busy" (younger, or its shell lives), or unread
+lc_standin_idle() {
+  local r pid cmd
+  # shellcheck disable=SC2016  # expanded by the inner shell
+  r="$(lc_as bash -c 'p=""; [ ! -e "$1/pid" ] || p="$(cat "$1/pid")" || exit 1
+    a="$(find "$1" -maxdepth 0 \( -mmin -5 -printf busy -o -printf past \))" && echo "$a $p"' _ "$LC_STANDIN" 2>/dev/null)" || r=""
+  [[ "$r" =~ ^(past|busy)\ ([0-9]*)$ ]] || { echo unread; return 0; }
+  r="${BASH_REMATCH[1]}" pid="${BASH_REMATCH[2]}"
+  if [ "$r" = past ] && [ -n "$pid" ] && [ -d "/proc/$pid" ]; then
+    if cmd="$(tr '\0' ' ' 2>/dev/null <"/proc/$pid/cmdline")"; then [[ "$cmd" != *standin-renew* ]] || r=busy
+    elif [ -d "/proc/$pid" ]; then r=unread; fi
+  fi
+  echo "$r"
 }
 
 # lc_standin_drop: rm takes a symlink itself, never what it points to
 lc_standin_drop() { lc_as rm -rf -- "$LC_STANDIN"; }
 
 lc_standin_state() {
-  local pid
-  if lc_as test -L "$LC_STANDIN"; then echo "refused: ${LC_STANDIN##*/} is a symlink" >&2; return 1; fi
-  lc_as test -d "$LC_STANDIN" || { echo none; return 0; }
-  if lc_standin_renewed; then echo "renewed $(lc_as jq -r .claudeAiOauth.expiresAt "$LC_STANDIN/.credentials.json") $(lc_as cat "$LC_STANDIN/old")"; return 0; fi
-  # its shell lives, or it is younger than the probe's own limit (120 + 10 s)
-  # can be: a killed shell may leave the claude that is renewing
-  pid="$(lc_as cat "$LC_STANDIN/pid" 2>/dev/null)"
-  if { [[ "$pid" =~ ^[0-9]+$ ]] && tr '\0' ' ' 2>/dev/null <"/proc/$pid/cmdline" | grep standin-renew >/dev/null; } ||
-    [ -n "$(lc_as find "$LC_STANDIN" -maxdepth 0 -mmin -5 2>/dev/null)" ]; then echo "a renewal still runs here"; return 0; fi
-  lc_standin_drop && echo swept
+  local r; r="$(lc_standin_read)"
+  case "$r" in
+    link) echo "refused: ${LC_STANDIN##*/} is a symlink" >&2; return 1 ;;
+    none) echo none; return 0 ;;
+    yes\ *) echo "renewed ${r#yes }"; return 0 ;;
+    no) r="$(lc_standin_idle)" ;;
+  esac
+  case "$r" in
+    past) lc_standin_drop && echo swept ;;
+    busy) echo "a renewal still runs here" ;;
+    *) echo "WARN the kept folder cannot be read: it stays, tried again at the next tick" ;;
+  esac
 }
 
 lc_standin_renew() {
@@ -568,13 +604,13 @@ lc_standin_renew() {
   [[ "$old" =~ ^[0-9]+$ ]] || { echo "the hub's copy has no renewal token or no account"; return 3; }
   trap '' TERM INT HUP PIPE # as renew: a cron time limit does not cut it off
   lc_as mkdir -m 700 "$d" 2>/dev/null || { echo "the folder ${d##*/} is there or cannot be made"; return 3; }
-  trap 'lc_standin_renewed || lc_standin_drop' EXIT
+  trap '[ "$(lc_standin_read)" != no ] || lc_standin_drop' EXIT
   # shellcheck disable=SC2016  # expanded by the inner shell
   printf '%s' "$in" | lc_as bash -c 'umask 077; cat >"$1/in" && echo "$2" >"$1/old" && echo "$3" >"$1/pid" &&
     jq -c ".cred | .claudeAiOauth.expiresAt = (now * 1000 | floor)" "$1/in" >"$1/.credentials.json" &&
     jq -c .acct "$1/in" >"$1/.claude.json" && rm "$1/in"' _ "$d" "$old" "$$" || { echo "the copy cannot be made"; return 3; }
   out="$(LC_DIR2="$d" LOGIN_RENEW_DIR="$d" lc_probe 2>/dev/null)"
-  lc_standin_renewed && return 0
+  case "$(lc_standin_read)" in yes\ *) return 0 ;; no) ;; *) echo "the renewed login cannot be read"; return 4 ;; esac
   echo "the copy was not renewed, the probe there said ${out%% *}"
   # the CLI could not be started at all: nothing used the token
   if [[ "$out" =~ ^unknown\ rc=12[67]\  ]]; then return 3; fi

@@ -12,13 +12,32 @@
 # <state>/lease.copy names the copy this box took. Off while cnf
 # standin.order is empty: then no lease is read or taken.
 
-# spl_arl_order: cnf standin.order, comma joined; "" = off. rc 1 = the cnf was
-# not read, or has no such list: whoever would use the token does not (a cnf
-# that fails for one tick is never "off").
+# Every read here has three answers: yes, no, could not read. The last changes
+# nothing: one line, BOX-2 and a kept login stay, the next tick reads again.
+
+# spl_arl_order: cnf standin.order, comma joined; "" = off. rc 1 = could not
+# read: no cnf, no such list, or an entry that is no box name (a cnf cut short
+# is never "off"). The parentheses and the <> matter: yq 4.43.1 (the pinned
+# one) joins nothing to "read:" without them, and an empty entry to "".
 spl_arl_order() {
-  local v
-  v="$(spl_auth_replica_cnf 'standin.order | select(tag == "!!seq") | "read:" + join(",")' "")"
-  [[ "$v" == read:* ]] && printf '%s' "${v#read:}"
+  local v re='^read:(<[a-z0-9][a-z0-9-]*>(,<[a-z0-9][a-z0-9-]*>)*)?$'
+  v="$(spl_auth_replica_cnf 'standin.order | select(tag == "!!seq") | ("read:" + (map("<" + . + ">") | join(",")))' "")"
+  [[ "$v" =~ $re ]] || return 1
+  v="${v#read:}"; v="${v//</}"; printf '%s' "${v//>/}"
+}
+
+# spl_arl_num <key>: the whole number at cnf standin.<key>; rc 1 = could not
+# read. No default: one would pass for the cnf's own value.
+spl_arl_num() {
+  local v; v="$(spl_auth_replica_cnf "standin.$1" "")"
+  [[ "$v" =~ ^[0-9]{1,6}$ ]] && printf '%s' "$v"
+}
+
+# spl_arl_me: this box's desk name; rc 1 = could not read (box-desk is only the
+# default of a box.env that is not there or names none).
+spl_arl_me() {
+  local v; v="$(spl_desk_box_default)"
+  [[ -n "$v" && "$v" != box-desk ]] && printf '%s' "$v"
 }
 
 # spl_arl_hub: the hub's copy, "<expiry s> <published by|-> <label|->"; rc 1 = silent.
@@ -46,12 +65,13 @@ _arl_unmark() {
 # copy there = the token of <copy> is no longer the one to use. rc 1 = not
 # taken, the token must not be used; why on stdout.
 spl_arl_take() {
-  local st h g won exp
+  local st h g won exp me
   [[ "$1" =~ ^[1-9][0-9]{9}$ ]] || { echo "the login names no expiry"; return 1; }
+  me="$(spl_arl_me)" || { echo "this box's name cannot be read from box.env"; return 1; }
   read -r h g _ < <(_arl_row "$1") && [[ "$g" =~ ^[0-9]+$ ]] || { echo "the hub does not answer the lease"; return 1; }
   [[ "$h" == - || "$h" == BOX-1@* ]] || { echo "the renewal is held by $h"; return 1; }
   st="$(spl_auth_replica_state_dir)" && mkdir -p "$st" && echo "$1" >"$st/lease.copy" || { echo "the state directory cannot be written"; return 1; }
-  read -r _ _ _ won < <(_arl_row "$1" --holder "BOX-2@$(spl_desk_box_default)" --if-gen "$g")
+  read -r _ _ _ won < <(_arl_row "$1" --holder "BOX-2@$me" --if-gen "$g")
   [[ "$won" != false ]] || { _arl_unmark "$1"; echo "another box took the renewal first"; return 1; }
   read -r exp _ < <(spl_arl_hub)
   [[ "$won" != true ]] || ! [[ "$exp" =~ ^[0-9]+$ ]] || ((exp > $1)) || return 0
@@ -61,9 +81,11 @@ spl_arl_take() {
 
 # spl_arl_back <copy>: this box's BOX-2 (or 3) back to BOX-1. ONLY when the
 # token was provably not used, or the hub was read back and holds the renewal.
+# BOX-1 already = given back before, only the answer or the unmark failed.
 spl_arl_back() {
-  local h g won me; me="$(spl_desk_box_default)"
+  local h g won me; me="$(spl_arl_me)" || return 1
   read -r h g _ < <(_arl_row "$1")
+  [[ "$h" != "BOX-1@$me" ]] || { _arl_unmark "$1"; return 0; }
   [[ "$h" == "BOX-2@$me" || "$h" == "BOX-3@$me" ]] || return 1
   read -r _ _ _ won < <(_arl_row "$1" --holder "BOX-1@$me" --if-gen "$g")
   [[ "$won" == true ]] && _arl_unmark "$1"
@@ -75,11 +97,13 @@ spl_arl_back() {
 # without one is never published): given back. Published by another box: that
 # BOX-2 has ended. No later copy: BOX-2 stays, spl_arl_tell.
 spl_arl_settle() {
-  local st x exp by
-  st="$(spl_auth_replica_state_dir)" && x="$(cat "$st/lease.copy" 2>/dev/null)" && [[ "${DRY_RUN:-1}" == 0 ]] || return 0
+  local st x exp by me
+  st="$(spl_auth_replica_state_dir)" && [[ -e "$st/lease.copy" && "${DRY_RUN:-1}" == 0 ]] || return 0
+  x="$(cat "$st/lease.copy" 2>/dev/null)"; [[ "$x" =~ ^[1-9][0-9]{9}$ ]] && me="$(spl_arl_me)" ||
+    { echo "auth-replica-lease: WARN lease.copy or this box's name cannot be read: BOX-2 stays"; return 0; }
   read -r exp by _ < <(spl_arl_hub) || { echo "auth-replica-lease: WARN the hub does not answer: BOX-2 stays"; return 0; }
   ((exp > x)) || { spl_arl_tell "$x"; return 0; }
-  if [[ "$by" != "$(spl_desk_box_default)" ]]; then _arl_unmark "$x"; echo "auth-replica-lease: the hub holds a later copy of another box: done"
+  if [[ "$by" != "$me" ]]; then _arl_unmark "$x"; echo "auth-replica-lease: the hub holds a later copy of another box: done"
   elif spl_arl_back "$x"; then echo "auth-replica-lease: the hub holds the renewed login: the lease is given back"
   else echo "auth-replica-lease: WARN the lease is not given back: tried again at the next tick"; fi
 }
@@ -87,15 +111,19 @@ spl_arl_settle() {
 # spl_arl_tell <copy> [now]: ONE blocker per copy, from whichever box sees it
 # first: its BOX-2 is older than cnf standin.silent_after_s (or "now": this
 # box knows the renewal failed) and the hub holds no later copy. The write to
-# BOX-3 picks the sender; a send that fails puts BOX-2 back for the next tick.
+# BOX-3 picks the sender; a send that fails, or an answer to that write that
+# cannot be read, puts BOX-2 back: tried again once that row is as old again.
 spl_arl_tell() {
   local h g age won exp max to from
-  max="$(spl_auth_replica_cnf standin.silent_after_s 600)"
-  read -r h g age _ < <(_arl_row "$1")
-  [[ "$h" == BOX-2@* ]] && { [[ "${2:-}" == now ]] || ((age >= max)); } || return 0
+  read -r h g age _ < <(_arl_row "$1") && [[ "$h" == BOX-2@* ]] || return 0
+  if [[ "${2:-}" != now ]]; then
+    max="$(spl_arl_num silent_after_s)" || { echo "auth-replica-lease: WARN silent_after_s cannot be read from the cnf: no blocker in this tick"; return 0; }
+    ((age >= max)) || return 0
+  fi
   read -r exp _ < <(spl_arl_hub) && ((exp <= $1)) || return 0
   read -r _ _ _ won < <(_arl_row "$1" --holder "BOX-3@${h#*@}" --if-gen "$g")
-  [[ "$won" == true ]] || return 0
+  [[ "$won" != false ]] || return 0
+  [[ "$won" == true ]] || { _arl_row "$1" --holder "$h" --if-gen "$((g + 1))" >/dev/null; echo "auth-replica-lease: WARN the hub's answer cannot be read, no blocker sent: BOX-2 put back, tried again once it is silent_after_s old"; return 0; }
   declare -F _lc_alert_to >/dev/null || source "$PROJ_PATH/src/bash/run/spl-agent-login-check.func.sh"
   _lc_deps; local SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}"
   to="$(LC_TAG="$(spl_box_key SPOOL_BOX_TAG)" _lc_alert_to 2>/dev/null)"; from="$(_lc_alert_from 2>/dev/null)"
@@ -103,5 +131,5 @@ spl_arl_tell() {
     --from "${from:-orchestrator}" --to "${to:-orchestrator}" --kind blocker --task dispatch-auth-replica-standin --no-ask \
     --body "BLOCKED BY a renewal of the Claude login on ${h#*@} that is not on the hub IN the Auth Replicator, BECAUSE its renewal token may be used and no box may use it again. The login ends $(date -u -d "@$1" +%FT%TZ), or has ended already. A human: bring ${h#*@} back (it publishes a renewal it kept), or run claude /login as the fleet agent user on any trusted box; the replicator spreads it." >/dev/null 2>&1
   then echo "auth-replica-lease: BLOCKER sent to ${to:-orchestrator}: the renewal on ${h#*@} is not on the hub"
-  else _arl_row "$1" --holder "$h" --if-gen "$((g + 1))" >/dev/null; echo "auth-replica-lease: WARN the blocker was not sent: tried again at the next tick"; fi
+  else _arl_row "$1" --holder "$h" --if-gen "$((g + 1))" >/dev/null; echo "auth-replica-lease: WARN the blocker was not sent: BOX-2 put back, tried again once it is silent_after_s old"; fi
 }

@@ -152,6 +152,12 @@ standards](csi-spl-doc/doc/md/developer-guide.md#ws-doc-5396f07f-c552-4cc4-a2e1-
   [AGENTS_WORKFLOW.md](csi-spl-doc/doc/md/AGENTS_WORKFLOW.md), generated from
   the delivery graph (spec 211); never edit its version line, dot block or
   table by hand: `cd csi-spl-orc && ./run -a do_delivery_graph_export`.
+- **A Chromium window signed in as the owner stays open and signed in**
+  (owner, 2026-12-28, msgs `43701d51`, `12b1f2bc`): no agent signs out of it,
+  closes it, restarts it or replaces its profile, also when its own task ends;
+  it stays for the next agent as long as its box is up. Before a site needs
+  the owner's sign-in, look for the running signed-in window and attach to it;
+  ask the owner to sign in only when there is none.
 - **Every fleet rule source and its one home:**
   [fleet-rules-index.md](csi-spl-doc/doc/md/fleet-rules-index.md). A rule lives
   in one place, the others point to it; `./run -a do_check_fleet_rules_drift`

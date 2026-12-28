@@ -35,6 +35,8 @@
 #  15. SPL-9201: a desk the cnf trusts in the Auth Replicator needs its two
 #      rows with no role named by hand; check fails when one is missing
 #  16. install adds no row BOX_CRONS_SKIP names; one already there is kept
+#  17. SPL-9918: the 5-minute rows start spread over minutes 0..4, at most
+#      SPREAD_MAX per minute; each still runs 12 times an hour
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -88,7 +90,7 @@ out="$(SNIPPET='do_install_box_crons' in_orc BOX_CRONS_CRONTAB="$T/fake-crontab"
   && [ -x "$PROJ_ROOT/src/bash/scripts/agy-cred-sync-cron.sh" ] \
   && grep -q "^  +\* \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/grok-cred-sync/grok-cred-sync.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/grok-cred-sync-cron.sh' >> '$V/grok-cred-sync/cron.log' 2>&1 # csi-spl:box-cron:grok-cred-sync$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/grok-cred-sync-cron.sh" ] \
-  && grep -q "^  +\*/5 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/main-checkout-ff/main-checkout-ff.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/main-checkout-ff-cron.sh' >> '$V/main-checkout-ff/cron.log' 2>&1 # csi-spl:box-cron:main-checkout-ff$" <<<"$out" \
+  && grep -q "^  +4-59/5 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/main-checkout-ff/main-checkout-ff.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/main-checkout-ff-cron.sh' >> '$V/main-checkout-ff/cron.log' 2>&1 # csi-spl:box-cron:main-checkout-ff$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/main-checkout-ff-cron.sh" ] \
   && grep -q "^  +\* \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/lane-rebase/lane-rebase.cron.lock /bin/bash '$PROJ_ROOT/src/bash/features/spawn-agents/scripts/lane-rebase-tick.sh' >> '$V/lane-rebase/cron.log' 2>&1 # csi-spl:box-cron:lane-rebase$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/features/spawn-agents/scripts/lane-rebase-tick.sh" ] \
@@ -115,7 +117,7 @@ out="$(SNIPPET='do_install_box_crons' in_orc BOX_CRONS_CRONTAB="$T/fake-crontab"
   && [ -x "$PROJ_ROOT/src/bash/scripts/qas-ci-accept-cron.sh" ] \
   && grep -q "^  +7 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/owner-digest/owner-digest.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/owner-digest-cron.sh' >> '$V/owner-digest/cron.log' 2>&1 # csi-spl:box-cron:owner-digest$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/owner-digest-cron.sh" ] \
-  && grep -q "^  +\*/5 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/issue-close-landed/issue-close-landed.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/issue-close-landed-cron.sh' >> '$V/issue-close-landed/cron.log' 2>&1 # csi-spl:box-cron:issue-close-landed$" <<<"$out" \
+  && grep -q "^  +1-59/5 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/issue-close-landed/issue-close-landed.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/issue-close-landed-cron.sh' >> '$V/issue-close-landed/cron.log' 2>&1 # csi-spl:box-cron:issue-close-landed$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/issue-close-landed-cron.sh" ] \
   && grep -q "^  +53 6 \* \* 1 $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/issue-key-rate/issue-key-rate.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/issue-key-rate-cron.sh' >> '$V/issue-key-rate/cron.log' 2>&1 # csi-spl:box-cron:issue-key-rate$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/issue-key-rate-cron.sh" ] \
@@ -137,11 +139,11 @@ out="$(SNIPPET='do_install_box_crons' in_orc BOX_CRONS_CRONTAB="$T/fake-crontab"
   && [ -x "$PROJ_ROOT/src/bash/scripts/push-orphan-check-cron.sh" ] \
   && grep -q "^  +7,37 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/restore-drill-red-note/restore-drill-red-note.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/restore-drill-red-note-cron.sh' >> '$V/restore-drill-red-note/cron.log' 2>&1 # csi-spl:box-cron:restore-drill-red-note$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/restore-drill-red-note-cron.sh" ] \
-  && grep -q "^  +\*/5 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/login2-sync/login2-sync.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/login2-sync-cron.sh' >> '$V/login2-sync/cron.log' 2>&1 # csi-spl:box-cron:login2-sync$" <<<"$out" \
+  && grep -q "^  +1-59/5 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/login2-sync/login2-sync.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/login2-sync-cron.sh' >> '$V/login2-sync/cron.log' 2>&1 # csi-spl:box-cron:login2-sync$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/login2-sync-cron.sh" ] \
-  && grep -q "^  +\*/5 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/weekly-limit-alert/weekly-limit-alert.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/weekly-limit-alert-cron.sh' >> '$V/weekly-limit-alert/cron.log' 2>&1 # csi-spl:box-cron:weekly-limit-alert$" <<<"$out" \
+  && grep -q "^  +4-59/5 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/weekly-limit-alert/weekly-limit-alert.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/weekly-limit-alert-cron.sh' >> '$V/weekly-limit-alert/cron.log' 2>&1 # csi-spl:box-cron:weekly-limit-alert$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/weekly-limit-alert-cron.sh" ] \
-  && grep -q "^  +\*/5 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/archived-seats-free/archived-seats-free.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/archived-seats-free-cron.sh' >> '$V/archived-seats-free/cron.log' 2>&1 # csi-spl:box-cron:archived-seats-free$" <<<"$out" \
+  && grep -q "^  +3-59/5 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/archived-seats-free/archived-seats-free.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/archived-seats-free-cron.sh' >> '$V/archived-seats-free/cron.log' 2>&1 # csi-spl:box-cron:archived-seats-free$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/archived-seats-free-cron.sh" ] \
   && grep -q "^  +\* \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/archived-seats-tick/archived-seats-tick.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/archived-seats-tick-cron.sh' >> '$V/archived-seats-tick/cron.log' 2>&1 # csi-spl:box-cron:archived-seats-tick$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/archived-seats-tick-cron.sh" ] \
@@ -165,9 +167,9 @@ out="$(SNIPPET='do_install_box_crons' in_orc BOX_CRONS_CRONTAB="$T/fake-crontab"
   && [ -x "$PROJ_ROOT/src/bash/scripts/box-link-watch-cron.sh" ] \
   && grep -q "^  +0,30 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/outlook-import/outlook-import.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/outlook-import-cron.sh' >> '$V/outlook-import/cron.log' 2>&1 # csi-spl:box-cron:outlook-import$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/outlook-import-cron.sh" ] \
-  && grep -q "^  +\*/5 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/topic-prio-sync/topic-prio-sync.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/topic-prio-sync-cron.sh' >> '$V/topic-prio-sync/cron.log' 2>&1 # csi-spl:box-cron:topic-prio-sync$" <<<"$out" \
+  && grep -q "^  +1-59/5 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/topic-prio-sync/topic-prio-sync.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/topic-prio-sync-cron.sh' >> '$V/topic-prio-sync/cron.log' 2>&1 # csi-spl:box-cron:topic-prio-sync$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/topic-prio-sync-cron.sh" ] \
-  && grep -q "^  +\*/5 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/review-verify/review-verify.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/review-verify-cron.sh' >> '$V/review-verify/cron.log' 2>&1 # csi-spl:box-cron:review-verify$" <<<"$out" \
+  && grep -q "^  +4-59/5 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/review-verify/review-verify.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/review-verify-cron.sh' >> '$V/review-verify/cron.log' 2>&1 # csi-spl:box-cron:review-verify$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/review-verify-cron.sh" ] \
   && pass "1. the real manifest plans C1..C4, the daily msg-unreadable run, the nightly box state backup, the CI red note, the login self-heal, the every-agent rotation, the uplink probe, the hourly qas CI accept, the hourly owner digest, the hourly landed-fix close, the weekly issue key rate, the GC agent start, the reverse tunnel, the token burn collector, the 5-min topic status card, the daily exchange rates fetch and the weekly tax index sync (spec 143 S5, SPL-6899) and the every-minute push orphan check, the half-hourly restore drill red note and the 5-min second login sync and the every-minute box file follower (spec 160 B1) and the 5-min weekly limit alert (SPL-3849) and the 5-min archived-discussion seat free (SPL-3983) and the every-minute paused-discussion seat free (spec 179 B5) and the 2-min lane self-check (spec 179 11, SPL-7331) and the 15-min night zombie-topic sweep (spec 166 B6) and the 15-min night reflection (spec 166 B8) and the half-hourly next-part check (SPL-9829) and the every-minute agent steps log (SPL-4693) and the every-minute box link 7-min watcher (SPL-4816) and the half-hourly Outlook sync tick (SPL-5784) and the 5-min discussion priority sync (SPL-4813) and the hourly event-log reader (spec 162 T7, SPL-5882) and the hourly prompts-sys export tick (SPL-7088) and the daily box OS check (SPL-7330) and the every-minute CPU guard (SPL-7426) and the daily agent model audit (SPL-7759) and the 5-min review-line verifier (spec 206 R05, SPL-7812) and the every-minute agy login push (SPL-7877) and the every-minute grok login push (SPL-8611) and the two 5-min Auth Replicator rows (SPL-7854) and the 5-min Claude account moves (SPL-8389) and the 5-min main checkout fast-forward (SPL-8010) and the every-minute lane rebase tick (SPL-8237) and the every-minute scheduled prompts (SPL-9915) and the Monday cost check poke (SPL-8833) and the 5-min issue limit of a discussion (SPL-9726) from this checkout (the reliability round rows: reliability-checks-cron.tst.sh)" || fail "1. real manifest (rc $rc: $out)"
 
@@ -239,7 +241,7 @@ out="$(dinst)"; rc=$?
   && pass "8. the dry run plans both crontabs and writes neither" || fail "8. dry run (rc $rc: $out)"
 out="$(dinst DRY_RUN=0)"; rc=$?
 [ "$rc" -eq 0 ] && [ -n "$DU" ] && ! grep -q 'csi-spl:box-cron:issue-close-landed$' "$CT" \
-  && grep -q "^\*/5 \* \* \* \* .*issue-close-landed-cron.sh' >> '$T/state/issue-close-landed/cron.log' 2>&1 # csi-spl:box-cron:issue-close-landed$" "$DCT" \
+  && grep -q "^1-59/5 \* \* \* \* .*issue-close-landed-cron.sh' >> '$T/state/issue-close-landed/cron.log' 2>&1 # csi-spl:box-cron:issue-close-landed$" "$DCT" \
   && pass "8. DRY_RUN=0: issue-close-landed left the box user's crontab for the desk user's ($DU)" || fail "8. move (rc $rc: $out; box: $(grep -c box-cron "$CT"); desk: $(cat "$DCT"))"
 [ "$(grep -c ' # csi-spl:box-cron:' "$DCT")" = "$ndesk" ] && [ "$(grep -c ' # csi-spl:box-cron:' "$CT")" = $((nall - ndesk)) ] \
   && [ "$(grep -vc ' # csi-spl:box-cron:' "$DCT")" = 0 ] && grep -q "installed ($nall row(s), $ndesk as $DU)" <<<"$out" \
@@ -700,6 +702,41 @@ grep -q 'box-cron:owner-digest$' "$CT" && pass "16b. BOX_CRONS_ONLY names it: in
 i16 DRY_RUN=0 >/dev/null
 grep -q 'box-cron:owner-digest$' "$CT" && ! grep -q 'box-cron:gc$' "$CT" \
   && pass "16c. a skipped row already there is kept, the other one is not added" || fail "16c. kept: $(cat "$CT")"
+
+# 17. SPL-9918 (spec 206): the 5-minute rows start spread over the five
+# minutes (`N-59/5`), so the costly ones never share a start minute. Counted
+# from the rendered crontab lines, not the manifest text. The cap is
+# SPREAD_MAX rows per start minute (17 on 2026-12-28, all at minute 0).
+SPREAD_MAX=4
+spread() { # spread <manifest>: one line per 5-min row, "<start> <runs/hour> <name>"
+  : >"$CT"
+  inst BOX_CRONS_MANIFEST="$1" | awk '
+    /^  \+[^@].* # csi-spl:box-cron:[a-z0-9-]+$/ {
+      if ($2 != "*" || $3 != "*" || $4 != "*" || $5 != "*") next
+      m = substr($1, 2); s = -1
+      if (m == "*/5") s = 0; else if (m ~ /^[0-9]+-59\/5$/) s = m + 0; else next
+      n = 0; for (x = s; x < 60; x += 5) n++
+      name = $NF; sub(/^csi-spl:box-cron:/, "", name)
+      print s, n, name }'
+}
+s17="$(spread "$PROJ_ROOT/cnf/box-crons/box-crons.manifest")"
+worst="$(awk '{ c[$1]++ } END { w = 0; for (k in c) if (c[k] > w) w = c[k]; print w }' <<<"$s17")"
+heavy="$(awk '$3 ~ /^(issue-close-landed|done-claim-check|archived-seats-free|weekly-limit-alert)$/ { print $1 }' <<<"$s17" | sort -u | wc -l)"
+at() { awk -v j="$1" '$3 == j { print $1 }' <<<"$s17"; }
+[ "$(wc -l <<<"$s17")" -ge 17 ] && [ "$worst" -le "$SPREAD_MAX" ] && [ "$heavy" = 4 ] \
+  && pass "17a. $(wc -l <<<"$s17") 5-min rows, at most $worst share a start minute (cap $SPREAD_MAX); the 4 costly ones start in 4 minutes" \
+  || fail "17a. spread: worst $worst, costly minutes $heavy: $(tr '\n' ';' <<<"$s17")"
+[ -z "$(awk '$2 != 12' <<<"$s17")" ] && pass "17b. control: every 5-min row still runs 12 times an hour" \
+  || fail "17b. runs/hour: $(awk '$2 != 12' <<<"$s17")"
+[ -n "$(at auth-replicator)" ] && [ "$(at auth-replica-pub)" = "$(at auth-replicator)" ] \
+  && [ "$(at claude-account-moves)" = "$(( $(at auth-replicator) + 2 ))" ] \
+  && pass "17c. the Auth Replicator pair shares its minute, the account moves run 2 min after it" \
+  || fail "17c. auth order: pub $(at auth-replica-pub) fetch $(at auth-replicator) moves $(at claude-account-moves)"
+sed -E 's/^([a-z0-9-]+ *\| *)[0-4]-59\/5 /\1*\/5 /' "$PROJ_ROOT/cnf/box-crons/box-crons.manifest" >"$T/all-at-0.manifest"
+s17="$(spread "$T/all-at-0.manifest")"
+worst="$(awk '{ c[$1]++ } END { w = 0; for (k in c) if (c[k] > w) w = c[k]; print w }' <<<"$s17")"
+[ "$worst" -gt "$SPREAD_MAX" ] && pass "17d. red control: every 5-min row back at minute 0 is caught ($worst in one minute)" \
+  || fail "17d. red control not caught (worst $worst)"
 
 echo "install-box-crons: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

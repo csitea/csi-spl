@@ -186,7 +186,7 @@ out="$(CRON_LOG="$T/cron.log" SPOOL_ROOT="$T/root11" ISSUE_CLOSE_STATE_DIR="$T/e
   pass "11. the cron runs do_spl_issue_close_landed in holder mode (ISSUE_CLOSE_HOLDER=1) on a box with no cursor too" ||
   fail "11. cron (rc $rc: $out // $(cat "$T/cron.log" 2>/dev/null))"
 
-grep -qE '^issue-close-landed +\| \*/5 \* \* \* \* +\| src/bash/scripts/issue-close-landed-cron.sh ' "$PROJ_ROOT/cnf/box-crons/box-crons.manifest" &&
+grep -qE '^issue-close-landed +\| 1-59/5 \* \* \* \* +\| src/bash/scripts/issue-close-landed-cron.sh ' "$PROJ_ROOT/cnf/box-crons/box-crons.manifest" &&
   pass "12. the box-crons manifest carries the 5-minute issue-close-landed row" || fail "12. no issue-close-landed row in box-crons.manifest"
 
 # 13. SPL-2508: the move closes the issue's epic with it (SPL-1729: its last

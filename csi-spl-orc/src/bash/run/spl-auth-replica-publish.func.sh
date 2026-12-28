@@ -58,10 +58,11 @@
 #------------------------------------------------------------------------------
 do_spl_auth_replica_publish() { _arn_locked _arp_run; }
 
-# _arp_run: one publish tick, then the renewal lease this box holds, if any,
+# _arp_run: a renewed login a stand-in still keeps, one publish tick, then the renewal lease this box holds, if any,
 # against the hub read back (spec 058 auth-replicator.md 2.9).
 _arp_run() {
   local rc=0
+  spl_ars_finish
   _arp_tick || rc=$?
   spl_arl_settle
   return "$rc"

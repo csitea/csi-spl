@@ -47,6 +47,59 @@ A channel or DM row with a draft shows a pencil mark; a topic card or Topics row
 
 While the box holds text, a chip at its start names the destination, in both omnibox positions: `#feedback`, `@HUM-3`, `Reply · <topic title>`, or `New topic · #lobby`. It updates live when the pane focus changes the target. In search mode it is hidden. The placeholder goes back to being a hint. The chip text comes from the same target that `send` uses, so it cannot name one place while the send goes to another.
 
+#### 3.3.1 The text keeps its room (SPL-9878)
+
+The chip, "Draft saved" and the multicast line all take their width from the text. In a narrow column they left it 0 px, and every letter stood on its own row (HUM-24, csitea ce02d5ba). Off the phone dock one rule in `MessageComposer.vue` (CSS only) now shares the field:
+
+1. the text keeps at least **8rem** (128 px at the default font size), on one line beside the chip;
+2. the chip shortens first, with an ellipsis, down to 4rem; its full name stays in its title;
+3. then the notes give way: they share what is left, at most 12rem ("Draft saved") and 11rem (multicast). In a short "Draft saved" the words go first, then the tick. Clear stays; at 821 px with both notes a long word for it is cut at the edge (n=1, spare width: "Clear" 4 px, "Изчисти" -4 px, "Εκκαθάριση" -27 px) and can still be clicked.
+
+Measured on the mock bundle, Chrome, DejaVu Sans, n=1 per cell, before -> after: the text's content width in px while the box holds "Здравейте". **Bold** = broken: 0 px, 9 rows of one letter; every other cell is one row. 22 of 160 cells were broken, 0 are now; the narrowest text is 144 px. "Long" is a 120-character name. While topics are ticked the chip reads "2 topics", so the name does not matter there. Text in a channel, DM or topic always keeps the draft note's room, so "no note" and "multicast" alone were measured with that room switched off.
+
+| position, width | side panel | name | no note | draft note | multicast | both |
+|---|---|---|---|---|---|---|
+| bottom, 1440 | closed | short | 941 -> 941 | 725 -> 725 | 715 -> 709 | 493 -> 493 |
+| bottom, 1440 | closed | long | 573 -> 573 | 357 -> 357 | 715 -> 709 | 493 -> 493 |
+| bottom, 1440 | open | short | 394 -> 394 | 178 -> 178 | 239 -> 233 | 99 -> 144 |
+| bottom, 1440 | open | long | 268 -> 268 | 303 -> 150 | 239 -> 233 | 99 -> 144 |
+| bottom, 1280 | closed | short | 781 -> 781 | 565 -> 565 | 555 -> 549 | 333 -> 333 |
+| bottom, 1280 | closed | long | 477 -> 477 | 261 -> 261 | 555 -> 549 | 333 -> 333 |
+| bottom, 1280 | open | short | 298 -> 298 | 207 -> 150 | 143 -> 144 | **0** -> 144 |
+| bottom, 1280 | open | long | 210 -> 210 | **0** -> 150 | 143 -> 144 | **0** -> 144 |
+| bottom, 1024 | closed | short | 525 -> 525 | 309 -> 309 | 299 -> 293 | 159 -> 144 |
+| bottom, 1024 | closed | long | 324 -> 324 | 108 -> 170 | 299 -> 293 | 159 -> 144 |
+| bottom, 1024 | open | short | 454 -> 454 | 238 -> 238 | 299 -> 293 | 159 -> 144 |
+| bottom, 1024 | open | long | 304 -> 304 | 363 -> 150 | 299 -> 293 | 159 -> 144 |
+| bottom, 900 | closed | short | 401 -> 401 | 185 -> 194 | 175 -> 169 | **0** -> 144 |
+| bottom, 900 | closed | long | 249 -> 249 | 239 -> 170 | 175 -> 169 | **0** -> 144 |
+| bottom, 900 | open | short | 330 -> 330 | 114 -> 150 | 175 -> 169 | **0** -> 144 |
+| bottom, 900 | open | long | 229 -> 229 | 239 -> 150 | 175 -> 169 | **0** -> 144 |
+| bottom, 821 | closed | short | 322 -> 322 | 106 -> 194 | 96 -> 144 | **0** -> 144 |
+| bottom, 821 | closed | long | 202 -> 202 | **0** -> 170 | 96 -> 144 | **0** -> 144 |
+| bottom, 821 | open | short | 251 -> 251 | 160 -> 150 | 96 -> 144 | **0** -> 144 |
+| bottom, 821 | open | long | 182 -> 182 | **0** -> 150 | 96 -> 144 | **0** -> 144 |
+| top, 1440 | closed | short | 760 -> 760 | 544 -> 544 | 534 -> 528 | 312 -> 312 |
+| top, 1440 | closed | long | 465 -> 465 | 249 -> 249 | 534 -> 528 | 312 -> 312 |
+| top, 1440 | open | short | 689 -> 689 | 473 -> 473 | 534 -> 528 | 312 -> 312 |
+| top, 1440 | open | long | 445 -> 445 | 229 -> 229 | 534 -> 528 | 312 -> 312 |
+| top, 1280 | closed | short | 760 -> 760 | 544 -> 544 | 534 -> 528 | 312 -> 312 |
+| top, 1280 | closed | long | 465 -> 465 | 249 -> 249 | 534 -> 528 | 312 -> 312 |
+| top, 1280 | open | short | 689 -> 689 | 473 -> 473 | 534 -> 528 | 312 -> 312 |
+| top, 1280 | open | long | 445 -> 445 | 229 -> 229 | 534 -> 528 | 312 -> 312 |
+| top, 1024 | closed | short | 563 -> 563 | 347 -> 347 | 337 -> 331 | 115 -> 144 |
+| top, 1024 | closed | long | 347 -> 347 | 131 -> 170 | 337 -> 331 | 115 -> 144 |
+| top, 1024 | open | short | 492 -> 492 | 276 -> 276 | 337 -> 331 | 115 -> 144 |
+| top, 1024 | open | long | 327 -> 327 | 111 -> 150 | 337 -> 331 | 115 -> 144 |
+| top, 900 | closed | short | 439 -> 439 | 223 -> 223 | 213 -> 207 | **0** -> 144 |
+| top, 900 | closed | long | 272 -> 272 | 277 -> 170 | 213 -> 207 | **0** -> 144 |
+| top, 900 | open | short | 368 -> 368 | 152 -> 152 | 213 -> 207 | **0** -> 144 |
+| top, 900 | open | long | 252 -> 252 | 277 -> 150 | 213 -> 207 | **0** -> 144 |
+| top, 821 | closed | short | 360 -> 360 | 144 -> 194 | 134 -> 144 | **0** -> 144 |
+| top, 821 | closed | long | 225 -> 225 | 198 -> 170 | 134 -> 144 | **0** -> 144 |
+| top, 821 | open | short | 289 -> 289 | 198 -> 150 | 134 -> 144 | **0** -> 144 |
+| top, 821 | open | long | 205 -> 205 | **0** -> 150 | 134 -> 144 | **0** -> 144 |
+
 ### 3.4 Wipe on sign-out
 
 `logout()` removes the member's drafts. A second member signing in on the same browser never sees the first one's drafts (keyed by human id).
@@ -80,6 +133,7 @@ From the mobile list §3.3. A send that fails for network reasons stays as a pen
 | **FR-009** | (Phase 3, also mobile) a network-failed send is kept as pending and resent with the same `msg_id` on reconnect; Retry reuses the `msg_id` | Planned |
 | **FR-010** | Help `omnibox-and-navigation.md` gains a "Drafts and the target chip" section | Planned |
 | **FR-011** | (SPL-2143) While the top-bar box holds its place's stored draft, "Draft saved", with **Clear**, sits inside the field at its end, before the "?" (the phone dock: a line under the text), so the top bar stays one line (<= 50 px, `composer-mode-cue`): it empties the box and removes the stored draft, no confirm (the app asks none for text actions). Not in search mode; its strings load on demand (second catalogue) | Built |
+| **FR-012** | (SPL-9878) Off the phone dock the text beside the chip and the notes keeps at least 8rem; the chip shortens first, then the notes (3.3.1) | Built |
 
 ## 6. Acceptance scenarios
 
@@ -94,6 +148,7 @@ From the mobile list §3.3. A send that fails for network reasons stays as a pen
 | **AC7** | e2e: draft on `#feedback`, sign out -> `localStorage['spool.drafts']` has no entry for that human | FR-008 |
 | **AC8** | e2e (Phase 3): set the page offline (CDP `Network.emulateNetworkConditions`), send `q` -> row shows "waiting for network"; go online -> exactly one message `q` arrives (same `msg_id`) | FR-009 |
 | **AC9** | e2e (SPL-2143): on `#feedback` type `keep me` -> "Draft saved" shows; reload -> the text is back and the line shows; Clear -> box empty, reload -> still empty, no line, no `ch:feedback` draft; the field stays <= 50 px while the line shows | FR-011 |
+| **AC10** | e2e (`composer-text-room`): a 120-character title with the draft note at 1280 px beside an open topic, and both notes at 821 px -> the text is at least 128 px wide and "Здравейте" stands on one row; nothing overlaps | FR-012 |
 
 ## 7. Overlaps
 
@@ -124,5 +179,6 @@ Server-side drafts (synced across devices): Q1. A "Drafts" list view. Attachment
 | v0.1 | First spec from the consensus (L4): per-place drafts, draft marks, target chip, wipe on sign-out, offline send queue (also mobile) | c-245 |
 | v0.2 | FR-011 / AC9: the "Draft saved" line and its Clear (SPL-2143, owner t1 1061f05f msg 4d63f24c, suggestion 7) | c-638 |
 | v0.3 | FR-011 / AC9: the line sits inside the one-line field, not a row under it (wf 10 run 39061203828 red: field 72 px) | c-638 |
+| v0.4 | 3.3.1, FR-012 / AC10: the text keeps a minimum width beside the chip and the notes (SPL-9878, HUM-24 csitea msg 9925b44c) | c-073 |
 
-<!-- version: 0.2.0 · updated: 2026-10-17 -->
+<!-- version: 0.4.0 · updated: 2026-12-28 -->

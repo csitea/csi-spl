@@ -969,7 +969,8 @@ textarea.in-code {
   z-index: 1;
   top: 9px;
   inset-inline-start: 8px;
-  max-width: 40%;
+  /* SPL-9878: at most 40%, and shorter first when the text runs out of room */
+  max-width: min(40%, max(var(--chip-min), var(--chip-room)));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1263,9 +1264,29 @@ textarea.in-code {
   /* t1 e142d4a0: a multi-line draft keeps clear of the Search button too */
   .composer.composer--dock.composer--dock .omnibox-field.is-multiline textarea { width: calc(100% - var(--tap) + 8px); }
 }
+/* SPL-9878 (HUM-24, csitea ce02d5ba: "the writing field puts the letters one
+   on top of the other"): the chip and the notes below all take their width
+   from the text, and in a narrow column they left it 0 px, one letter per
+   row. The text keeps --text-min: the chip shortens first, to --chip-min
+   (its full name is its title), then the notes share what is left.
+   --field-w is the field's content width in each element's own percentages:
+   the text's are of that, an absolute box's also of the 2 x 8 px padding.
+   --fixed-w: the "?" (28), the glyph and the gaps round the chip (26), the
+   gap between two notes (6); a multicast draws no glyph (20). */
+.composer.omnibox--global .omnibox-field { --text-min: 8rem; --chip-min: 4rem; --draft-max: 0rem; --mc-max: 0rem; --notes-n: 1; --fixed-w: 60px; }
+.composer.omnibox--global .omnibox-field.has-draft-inline { --draft-max: 12rem; }
+.composer.omnibox--global .omnibox-field.has-multicast-inline { --mc-max: 11rem; --fixed-w: 40px; }
+.composer.omnibox--global .omnibox-field.has-multicast-inline.has-draft-inline { --notes-n: 2; }
+.composer.omnibox--global .omnibox-field :deep(:is(textarea, .composer-target-chip, .composer-draft-state, .composer-multicast)) {
+  --field-w: 100%;
+  --note-room: calc(max(0px, var(--field-w) - var(--fixed-w) - var(--text-min) - var(--chip-min)) / var(--notes-n));
+  --draft-inline-w: min(var(--draft-max), var(--note-room));
+  --mc-inline-w: min(var(--mc-max), var(--note-room));
+  --chip-room: calc(var(--field-w) - var(--fixed-w) - var(--text-min) - var(--draft-inline-w) - var(--mc-inline-w));
+}
+.composer.omnibox--global .omnibox-field :deep(:is(.composer-target-chip, .composer-draft-state, .composer-multicast)) { --field-w: calc(100% - 16px); }
 /* SPL-2143: the "Draft saved" line inside the field, before the "?" - never
    a second row in the bar. The text keeps clear of it. */
-.composer.omnibox--global .omnibox-field.has-draft-inline { --draft-inline-w: 12rem; }
 .composer.omnibox--global .omnibox-field.has-draft-inline textarea {
   padding-inline-end: calc(28px + var(--draft-inline-w));
 }
@@ -1276,14 +1297,17 @@ textarea.in-code {
   inset-inline-end: 30px;
   height: 22px;
   max-width: var(--draft-inline-w);
+  overflow: hidden;
   margin: 0;
   padding: 0 4px;
   white-space: nowrap;
 }
 .omnibox--bottom.omnibox--global .omnibox-field.has-draft-inline :deep(.composer-draft-state) { top: 16px; }
+/* SPL-9878: in a short note the words go first, then the tick, Clear last */
+.composer.omnibox--global .omnibox-field.has-draft-inline :deep(.composer-draft-state__saved) { flex-shrink: 999; }
+.composer.omnibox--global .omnibox-field.has-draft-inline :deep(.composer-draft-state > svg) { flex: 0 1 auto; min-width: 0; }
 /* SPL-7796: off the phone dock the multicast line is inside the field, before
    the "?" (and before "Draft saved" when both show); the text keeps clear */
-.composer.omnibox--global .omnibox-field.has-multicast-inline { --mc-inline-w: 11rem; }
 .composer.omnibox--global .omnibox-field.has-multicast-inline textarea {
   padding-inline-end: calc(28px + var(--mc-inline-w));
 }
@@ -1300,6 +1324,7 @@ textarea.in-code {
   inset-inline-end: 30px;
   height: 22px;
   max-width: var(--mc-inline-w);
+  overflow: hidden;
   margin: 0;
   padding: 0 0 0 6px;
   box-sizing: border-box;

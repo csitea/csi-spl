@@ -40,6 +40,9 @@
 //  16 a reload: closed; the value older versions stored as "open": closed, on
 //     the channel's address and on /t/<id>, and no frame drew it open
 //  17 a click stores nothing
+//  18 the pane closed and the same discussion clicked again before the address
+//     has dropped ?topic=: it opens and stays open
+// CONTROL of 18: the late drop closed the pane the click had just opened.
 // CONTROL of 13, 16, 17: before SPL-9810 the choice was stored per person for
 // every discussion, so once opened the row was open in each one.
 // CONTROL: before SPL-9716 the read left archived issues out, so 1-3 find no
@@ -295,6 +298,57 @@ const storedChoice = (p) => p.evaluate(() => Object.keys(localStorage).filter((k
 
 /* A has 3 issues, B has 1: the count says whose row is drawn */
 const B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+const CARD = `article[data-task-id="${B}"]`
+/* out of the pane as a person goes: the X, on a phone Back (SPL-989) */
+const LEAVE = (W) => (W > 820 ? '[data-test=topic-pane-close]' : '[data-test=topic-section] [data-testid=mobile-back]')
+/* a click on B's card in the list, as soon as a finger could reach it */
+const clickCard = (p) => p.waitForFunction((sel) => {
+  const card = document.querySelector(sel)
+  const r = card?.getBoundingClientRect()
+  const hit = r && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+  if (!hit || !card.contains(hit)) return false
+  hit.click()
+  return true
+}, { timeout: 8000 }, CARD).then(() => true).catch(() => false)
+
+/* B is on screen: closed and opened again; then the same at once, the click
+   made while the address still drops ?topic= (held until the click is in) */
+async function closedAndOpenedAgain(p, W, openRow) {
+  const opened = await openRow(1)
+  await p.click(LEAVE(W))
+  await p.waitForFunction((row) => !document.querySelector(row), { timeout: 8000 }, ROW)
+  await record(p)
+  const clicked = await clickCard(p)
+  const again = await rowIs(p, 1, false)
+  const seen = await frames(p)
+  ok(`13 ${W}: the pane closed and the same discussion opened again: closed`, opened && clicked && again && !seen.includes('1 true'), { opened, clicked, again, seen })
+
+  await p.evaluate(() => {
+    const { $router } = document.querySelector('#__nuxt').__vue_app__.config.globalProperties
+    window.__drop = { held: 0, ended: 0 }
+    const off = $router.beforeEach((to) => {
+      if (to.query.topic) return
+      window.__drop.held++
+      return new Promise((go) => { window.__drop.go = go })
+    })
+    const offAfter = $router.afterEach((to) => {
+      if (to.query.topic) return
+      window.__drop.ended++
+      off()
+      offAfter()
+    })
+  })
+  await p.click(LEAVE(W))
+  const held = await p.waitForFunction(() => window.__drop.held === 1, { timeout: 8000 }).then(() => true).catch(() => false)
+  const clickedAtOnce = await clickCard(p)
+  await p.evaluate(() => window.__drop.go?.())
+  await p.waitForFunction(() => window.__drop.ended === 1, { timeout: 8000 }).catch(() => {})
+  await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+  const stays = await rowIs(p, 1, false)
+  const address = await p.evaluate(() => new URLSearchParams(location.search).get('topic'))
+  ok(`18 ${W}: closed and opened again at once: the pane stays, the row closed, the address names it`, held && clickedAtOnce && stays && address === B, { held, clickedAtOnce, stays, address })
+}
+
 async function closedOnOpen(browser, base, W) {
   const { p, errors, close } = await newPage(browser, W)
   await p.goto(`${base}/channel/lobby?topic=${TOPIC}`, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
@@ -315,13 +369,7 @@ async function closedOnOpen(browser, base, W) {
   await step('Back to B', 3, 1, () => p.goBack())
   await step('Forward to A', 1, 3, () => p.goForward())
   await step('B, A and B opened fast one after the other', 3, 1, async () => { for (const id of [B, TOPIC, B]) await push(p, id) })
-  const opened = await openRow(1)
-  await p.evaluate(() => document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$pinia._s.get('topic').close())
-  await p.waitForFunction((row) => !document.querySelector(row), { timeout: 8000 }, ROW)
-  await record(p)
-  await p.evaluate((id) => document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$pinia._s.get('topic').openTopic(id), B)
-  const again = await rowIs(p, 1, false)
-  ok(`13 ${W}: the pane closed and the same discussion opened again: closed`, opened && again && !(await frames(p)).includes('1 true'), { opened, again, seen: await frames(p) })
+  await closedAndOpenedAgain(p, W, openRow)
   ok(`8 ${W}: no page errors going from one to the other`, errors.length === 0, errors)
   await close()
 }

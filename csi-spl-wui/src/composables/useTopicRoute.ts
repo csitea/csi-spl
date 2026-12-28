@@ -33,6 +33,9 @@ export function useTopicRoute(opts: {
     void opts.open(want, (opts.rowFor && opts.rowFor(want.rootMsgId)) || null)
   }, { immediate: true })
 
+  /* the last write below, until vue-router has settled it */
+  let writing: ReturnType<typeof queryWithTopic> | null = null
+
   /* pane -> URL. Only while this page IS the current route: during a
      navigation Nuxt keeps the old page mounted until the new one is ready,
      and the new page closing the topic would otherwise make the OLD page
@@ -50,10 +53,17 @@ export function useTopicRoute(opts: {
        what the pane shows, and a write of this page's older query over it
        lost its other parameters (a phone's Back to a search lost ?q=) */
     const entry = router.resolve(router.options.history.location)
-    if (entry.fullPath !== router.currentRoute.value.fullPath && sameTarget(targetFromQuery(entry.query), t)) return
+    const popped = entry.fullPath !== router.currentRoute.value.fullPath
+    if (popped && sameTarget(targetFromQuery(entry.query), t)) return
     const query = queryWithTopic(route.query, t)
-    if (sameQuery(query, route.query)) return
-    void router.replace({ query })
+    /* SPL-9810: a discussion closed and opened again at once. route.query still
+       names it while the drop of ?topic= (the write of the X, a phone's Back)
+       is under way; that drop then closed the pane just opened. Writing the
+       same query again, forced, cancels it. */
+    const undone = writing ? !sameQuery(writing, query) : Boolean(t) && popped
+    if (sameQuery(query, route.query) && !undone) return
+    writing = query
+    void router.replace({ query, force: true }).finally(() => { if (writing === query) writing = null })
   })
 
   /** A clicked row: which topic that is, then open it. */

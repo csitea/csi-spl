@@ -862,7 +862,8 @@ place: [spec 153](../153-monitoring-lanes-tab/spec.md) section 3.5):
   click, Enter or Space opens it, another closes it; a new message, a
   reconnect or a switch of the browser tab leaves it as it is. Nothing is
   stored: a value an older version kept (`spool.issue-chips-open.<hum>`) has no
-  effect.
+  effect. A discussion closed and clicked again at once opens and stays open:
+  the late drop of `?topic=` is cancelled (`useTopicRoute.ts`).
 - The folded line is one line at every width and in every language.
 - **A failed read is tried again** after 1, 2, 4 and 8 s, then once each time
   the connection returns or the page becomes visible. It never empties a row

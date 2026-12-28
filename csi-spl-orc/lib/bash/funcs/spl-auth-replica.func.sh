@@ -67,6 +67,35 @@ spl_auth_replica_tmpdir() {
   (umask 077 && mktemp -d "$p/spl-auth-replica.XXXXXXXX")
 }
 
+# The stand-in's own temp folders (spl-auth-replica-standin.func.sh):
+# _ars_tmp_parent: where spl_auth_replica_tmpdir makes its folders too.
+_ars_tmp_parent() {
+  if [[ -n "${AUTH_REPLICA_TMP:-}" ]]; then echo "$AUTH_REPLICA_TMP"
+  elif [[ -d /dev/shm && -w /dev/shm ]]; then echo /dev/shm; else echo "${TMPDIR:-/tmp}"; fi
+}
+
+# _ars_tmpdir: ARS_TMP = a fresh 0700 folder for a copy WITH its token, under a
+# name only this step uses. An EXIT trap, before any trap already set, removes
+# it when the cron's time limit (TERM) ends the tick; after a KILL _ars_sweep.
+_ars_tmpdir() {
+  local cur; local -a old=()
+  ARS_TMP="$(umask 077; mktemp -d "$(_ars_tmp_parent)/spl-auth-standin.XXXXXXXX")" || return 1
+  cur="$(trap -p EXIT)"; [[ "$cur" != *ARS_TMP* ]] || return 0
+  eval "old=($cur)" # trap -- <the body already set> EXIT
+  # shellcheck disable=SC2064  # the old body is expanded now
+  trap "rm -rf -- \"\$ARS_TMP\"${old[2]:+; ${old[2]}}" EXIT
+}
+
+# _ars_sweep: the folders of that name a killed tick left. Under the tick lock
+# only: there every one of them is a leftover.
+_ars_sweep() {
+  local d
+  for d in "$(_ars_tmp_parent)"/spl-auth-standin.????????; do
+    if [[ -d "$d" && ! -L "$d" && -O "$d" ]]; then rm -rf -- "$d" && _ars_say "WARN removed the folder of a tick that was cut off"; fi
+  done
+  return 0
+}
+
 # spl_auth_replica_state_dir: where the two actions keep their last run:
 # AUTH_REPLICA_STATE_DIR, else <var app dir>/auth-replica (spl_run_paths, so
 # the cron, which reads no profile, and a run by hand share one dir). No dir

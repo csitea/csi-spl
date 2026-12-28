@@ -11,63 +11,42 @@
 
 _ars_say() { echo "auth-replica-standin: $*"; }
 
-# _ars_rank <skip>: this box's place in the cnf order (0 = first), box <skip>
-# left out (it published the hub's copy and cannot open it); rc 1 = not in it.
+# _ars_rank <order> <skip>: this box's place in it (0 = first), box <skip>
+# left out (it published the hub's copy and cannot open it); rc 1 = not in it,
+# 2 = could not read this box's name or the overlay of a hidden one.
 _ars_rank() {
-  local list me i=0 b
-  me="$(spl_desk_box_default)"; list="$(spl_arl_order)"
+  local list="$1" me i=0 b
+  me="$(spl_arl_me)" || return 2
   if [[ "$list" =~ (^|,)box-hidden- ]]; then
     declare -F _spl_auth_replica_unhide >/dev/null || source "$PROJ_PATH/src/bash/run/spl-auth-replica-trust.func.sh"
     # shellcheck source=/dev/null
     declare -F spl_private_cnf_path >/dev/null || source "$PROJ_PATH/../$(basename "$PROJ_PATH" -orc)-iac/lib/bash/funcs/spl-private-cnf.func.sh" 2>/dev/null
-    list="$(_spl_auth_replica_unhide "$list" 2>/dev/null)" || return 1
+    list="$(_spl_auth_replica_unhide "$list" 2>/dev/null)" && [[ -n "$list" ]] || return 2
   fi
   for b in ${list//,/ }; do
-    [[ "$b" == "$1" ]] && continue
+    [[ "$b" == "$2" ]] && continue
     [[ "$b" == "$me" ]] && { echo "$i"; return 0; }
     i=$((i + 1))
   done
   return 1
 }
 
-# _ars_tmp_parent: where spl_auth_replica_tmpdir makes its folders too.
-_ars_tmp_parent() {
-  if [[ -n "${AUTH_REPLICA_TMP:-}" ]]; then echo "$AUTH_REPLICA_TMP"
-  elif [[ -d /dev/shm && -w /dev/shm ]]; then echo /dev/shm; else echo "${TMPDIR:-/tmp}"; fi
-}
-
-# _ars_tmpdir: ARS_TMP = a fresh 0700 folder for a copy WITH its token, under a
-# name only this step uses. An EXIT trap, before any trap already set, removes
-# it when the cron's time limit (TERM) ends the tick; after a KILL _ars_sweep.
-_ars_tmpdir() {
-  local cur; local -a old=()
-  ARS_TMP="$(umask 077; mktemp -d "$(_ars_tmp_parent)/spl-auth-standin.XXXXXXXX")" || return 1
-  cur="$(trap -p EXIT)"; [[ "$cur" != *ARS_TMP* ]] || return 0
-  eval "old=($cur)" # trap -- <the body already set> EXIT
-  # shellcheck disable=SC2064  # the old body is expanded now
-  trap "rm -rf -- \"\$ARS_TMP\"${old[2]:+; ${old[2]}}" EXIT
-}
-
-# _ars_sweep: the folders of that name a killed tick left. Under the tick lock
-# only: there every one of them is a leftover.
-_ars_sweep() {
-  local d
-  for d in "$(_ars_tmp_parent)"/spl-auth-standin.????????; do
-    if [[ -d "$d" && ! -L "$d" && -O "$d" ]]; then rm -rf -- "$d" && _ars_say "WARN removed the folder of a tick that was cut off"; fi
-  done
-  return 0
-}
-
 # spl_ars_tick: the stand-in step of a replicator tick. A box that renews
 # itself (box.env login_renew key not 0) is never a stand-in.
 spl_ars_tick() {
-  local user x by label rank win left d f in why rc
-  [[ -n "$(spl_arl_order)" && "$(spl_box_key "$(spl_auth_replica_cnf login_renew.box_env_key SPOOL_LOGIN_RENEW)")" == 0 ]] || return 0
+  local order key lead step user x by label rank win left d f in why rc
+  order="$(spl_arl_order)" || { _ars_say "WARN the order cannot be read from the cnf: nothing done"; return 0; }
+  [[ -n "$order" ]] || return 0
+  key="$(spl_auth_replica_cnf login_renew.box_env_key "")"; lead="$(spl_arl_num lead_min)" && step="$(spl_arl_num step_min)" && [[ "$key" =~ ^[A-Z_][A-Z0-9_]*$ ]] ||
+    { _ars_say "WARN lead_min, step_min or login_renew cannot be read from the cnf: nothing done"; return 0; }
+  [[ "$(spl_box_key "$key")" == 0 ]] || return 0
   spl_ars_finish && return 0
   user="$(spl_auth_replica_agent_user 2>/dev/null)" || return 0
   read -r x by label < <(spl_arl_hub) || { _ars_say "WARN the hub does not answer: nothing renewed"; return 0; }
-  rank="$(_ars_rank "$by")" || return 0
-  win=$(($(spl_auth_replica_cnf standin.lead_min 12) - rank * $(spl_auth_replica_cnf standin.step_min 4))) left=$((x - $(date +%s)))
+  rank="$(_ars_rank "$order" "$by")"; rc=$?
+  ((rc < 2)) || _ars_say "WARN this box's name or the private overlay cannot be read: nothing renewed"
+  ((rc == 0)) || return 0
+  win=$((lead - rank * step)) left=$((x - $(date +%s)))
   ((x > 0 && left < win * 60)) || return 0
   _ars_say "the hub's login $label ends in $((left / 60)) min and nobody renewed it: this box is stand-in $((rank + 1))"
   [[ "${DRY_RUN:-1}" == 0 ]] || { _ars_say "PLAN take the lease, renew the hub's copy, publish it (DRY_RUN)"; return 0; }
@@ -82,28 +61,36 @@ spl_ars_tick() {
   case "$rc" in
     0) spl_ars_finish ;;
     3) spl_arl_back "$x" || _ars_say "WARN the lease is not given back"; _ars_say "not started ($why): the token was not used, tried again at the next tick" ;;
+    4) _ars_say "WARN $why: it stays, BOX-2 stays, the next tick reads it again" ;;
     *) _ars_say "FAILED the renewal ($why): its token may be used, no box tries it again"; spl_arl_tell "$x" now ;;
   esac
   return 0
 }
 
 # spl_ars_finish: a renewed login this box keeps goes to the hub, then onto
-# this box, then its folder and the lease go. rc 1 = none kept, none running.
+# this box, then its folder and the lease go. The folder goes only on facts that
+# were read. rc 1 = none kept, none running; 0 = done, or could not read.
 # First, also with no order: the sweep of what a killed tick left.
 spl_ars_finish() {
   local st user s new x exp by hl label d n me why
-  st="$(spl_auth_replica_state_dir 2>/dev/null)" && [[ "${DRY_RUN:-1}" == 0 ]] || return 1
+  [[ "${DRY_RUN:-1}" == 0 ]] || return 1
+  st="$(spl_auth_replica_state_dir 2>/dev/null)" || { _ars_say "WARN no state directory: nothing done"; return 0; }
   [[ ! -d "$st" ]] || _ars_sweep # no state directory = no tick lock
-  [[ -n "$(spl_arl_order)" || -s "$st/lease.copy" ]] || return 1
-  user="$(spl_auth_replica_agent_user 2>/dev/null)" || return 1
+  if [[ ! -s "$st/lease.copy" ]]; then
+    s="$(spl_arl_order)" || { _ars_say "WARN the order cannot be read from the cnf: a kept login is looked for at the next tick"; return 0; }
+    [[ -n "$s" ]] || return 1
+  fi
+  user="$(spl_auth_replica_agent_user 2>/dev/null)" && me="$(spl_arl_me)" || { _ars_say "WARN the agent user or this box's name cannot be read from box.env: nothing done"; return 0; }
   s="$(spl_auth_replica_cred "$user" standin-state 2>&1)"
-  case "$s" in none) return 1 ;; swept) _ars_say "WARN removed the folder of a renewal that was cut off"; return 1 ;; renewed\ *) read -r _ new x <<<"$s"; x=$((x / 1000)) ;; *) _ars_say "$s"; return 0 ;; esac
-  me="$(spl_desk_box_default)"
+  case "$s" in none) return 1 ;; swept) _ars_say "WARN removed the folder of a renewal that was cut off"; return 1 ;; esac
+  [[ "$s" =~ ^renewed\ ([1-9][0-9]{12})\ ([1-9][0-9]{12})$ ]] || { _ars_say "${s:-WARN the kept folder cannot be read: it stays}"; return 0; }
+  new="${BASH_REMATCH[1]}" x=$((BASH_REMATCH[2] / 1000))
   _ars_tmpdir || return 0
   d="$ARS_TMP"
   mkdir -p "$d/.claude" && (umask 077; spl_auth_replica_cred "$user" fget .cred-standin/.credentials.json >"$d/$(spl_auth_replica_files files | sed -n 1p)" &&
     spl_auth_replica_cred "$user" facctget .cred-standin/.claude.json >"$d/$(spl_auth_replica_files account)") || { rm -rf -- "$d"; _ars_say "WARN the kept login cannot be read"; return 0; }
   label="$(spl_auth_replica_cred "$user" facct .cred-standin/.claude.json)"
+  [[ "$label" =~ ^acct-[0-9a-f]{8}$ ]] || { rm -rf -- "$d"; _ars_say "WARN the kept login's account cannot be read: it stays"; return 0; }
   for n in 1 2 3 4; do
     read -r exp by hl < <(spl_arl_hub) || exp=""
     [[ "$exp $by $hl" == "$((new / 1000)) $me $label" ]] && break

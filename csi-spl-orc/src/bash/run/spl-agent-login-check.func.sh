@@ -449,7 +449,10 @@ _lc_renew() {
   [[ "$sha" =~ ^[0-9a-f]{12}$ && "$exp" =~ ^[0-9]+$ ]] || return 0
   left=$(( exp / 1000 - now ))
   (( left > 0 && left < lead * 60 )) || return 0
-  [[ "$(cat "$LC_STATE/renew" 2>/dev/null)" == "$sha" ]] && return 0
+  if [[ -f "$LC_STATE/renew" ]]; then # anything else there fails the write below, with its alert
+    v="$(cat "$LC_STATE/renew" 2>/dev/null)" || { _lc_renew_log "NOT tried for $sha: the marker of the last try cannot be read, tried again at the next tick"; return 0; }
+    [[ "$v" != "$sha" ]] || return 0
+  fi
   if [[ "$LC_DRY" == 1 ]]; then LC_NOTE+=("PLAN renew the credential $sha here ($((left / 60)) min left), then push it to the peers"); return 0; fi
   order="$(spl_arl_order)" || { _lc_renew_log "NOT tried for $sha: the stand-in order cannot be read from the cnf, tried again at the next tick"; return 0; }
   if [[ -n "$order" ]] && ! out="$(spl_arl_take "$((exp / 1000))")"; then
@@ -462,7 +465,8 @@ _lc_renew() {
   fi
   _lc_renew_log "try for $sha, $((left / 60)) min before its expiry"
   out="$($LC_CRED renew 2>&1)"; rc=$?; out="$(tail -n 1 <<<"$out")"
-  if [[ "$rc" == 0 && "$out" =~ ^[0-9a-f]{12}\ [0-9]+$ ]]; then
+  if [[ "$rc" == 0 ]]; then # renewed, also when its new id could not be read
+    [[ "$out" =~ ^[0-9a-f]{12}\ [0-9]*$ ]] || out="unread"
     _lc_renew_log "renewed $sha -> ${out%% *}, $((left / 60)) min before its expiry"
     LC_NOTE+=("renewed the credential $sha -> ${out%% *}, $((left / 60)) min before its expiry")
     # shellcheck disable=SC2034  # read by name in _lc_peers

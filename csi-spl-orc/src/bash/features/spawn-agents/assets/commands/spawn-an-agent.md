@@ -88,8 +88,12 @@ The backup vendor is tried next, and if it is also unavailable, the work goes to
   is full: the launcher exits 10 and spawns nothing, so queue the lane and say
   so. With no pick (hub down) it falls back to the box with the fewest busy
   agents (the lane map's `BOX` header lines). `SPAWN_BOX=local` or
-  `SPAWN_BOX=<box>` pins it. The band and order are the hub's instance setting;
-  only the operator workspace's admin changes them (`PATCH /v1/operator/fleet-load`).
+  `SPAWN_BOX=<box>` pins it. Pin a review seat to a box only for a stated
+  reason (e.g., a box-local file or test), never by habit; never pin a routine
+  priority-1 row (e.g., the 2-hourly triage) to a cordoned box, and re-pin at
+  once if its pinned box is cordoned. The band and order are the hub's instance
+  setting; only the operator workspace's admin changes them
+  (`PATCH /v1/operator/fleet-load`).
 
 <a id="ws-doc-c9e32938-8042-4048-853d-00ec7c3ac594"></a>
 ## 4. Spawn

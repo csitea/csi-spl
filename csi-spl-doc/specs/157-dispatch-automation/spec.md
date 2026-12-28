@@ -674,6 +674,24 @@ Origin: owner HUM-10, csitea topic `dfe850d9`, msg `01e9793b` (2026-11-18): "aut
 - **A held seat says what it is** (SPL-6219; owner HUM-10, msgs b8f1b546 and c97d462d, 2026-11-21: "what is the issue, which reviewers, what is the thing"): each seat line of the review-seat alarm, in the #alerts post and in the holder's blocker, ends with `reviews: <Issue: key> "<brief heading>"; seat: <placement vendor>[; author: <Author: lane>]` (`spl_spawn_place_seat_what`), and `reviews: brief not on this box` when the brief cannot be read here. The #alerts post still never carries the slug or the hold line, only the hold's class. Test: case 40m of `csi-spl-orc/src/bash/tests/spl-spawn-queue.tst.sh`.
 - **Code**: `csi-spl-orc/src/bash/run/spl-spawn-after.func.sh`, called from `spl-spawn-enqueue.func.sh`, `spl-spawn-place.func.sh` and `spl-spawn-queue.func.sh`. **Test**: `csi-spl-orc/src/bash/tests/spl-spawn-after.tst.sh` (red on origin/master `8de44d393`: rc 1, 20 FAIL lines (19 failed checks + the `FAIL: 19` summary) and 2 PASS; green on the lane's tree: rc 0, 20 PASS lines + `PASS: all`; n=3 each, the R7 by c-434@sat measured the same). SPL-5897 cases 8..11 (N1, N2, W1 diss and hand-copied line, W1 held-age): red on origin/master `a58cc3434`, rc 1, 5 FAIL checks; green on the lane's tree, rc 0, `PASS: all`. SPL-6261 case 12 (the row's own review commits): red on origin/master `bbc56e5e5`, rc 1, 6 FAIL checks (the held row placed on the split fix's key); green on the lane's tree, rc 0, 45 PASS lines incl. `PASS: all`.
 
+### 4.2a Review-seat holds: intended vs. actionable alerts (SPL-9930)
+
+Origin: HUM-10, 2026-12-28 (t1 `#alerts` `d6d26697`, msgs `e6c61900`, `acffa90f`, `65be26ca`), on repeated `SPAWN QUEUE: N review seat(s) held 30 min or more` posts. Measured in `#alerts` over 48 h (`2026-12-26T20:45Z`..`2026-12-28T20:45Z`, `do_spl_topic_list` + `spool hub-tail`): 5 review-seat `#alerts` posts naming 8 asks (4 `box cordoned`, 4 `other`).
+
+An `#alerts` post is raised **only when somebody has to act**; an intended hold raises a holder note or stays silent:
+
+| hold class (`spl_spawn_place_hold_class`) | intended by standing rule? | `#alerts` post? | after how long | who acts & by when |
+|---|---|---|---|---|
+| `After: prerequisite` | yes (4.2) | no | — | holder only if prereq is `diss`/unknown or >= `SPAWN_AFTER_ALARM_MIN` (1440 min) |
+| `PRIO-01 first` (P1 row ahead can start) | yes (HUM-10; `SPL-9429` passes reviews only when P1 has no room) | no | — | nobody; clears when P1 starts or loses room |
+| `PRIO-01 first` (P1 row itself **cannot** start, e.g. pinned to a cordoned box, ask `32b77d59` on 2026-12-28) | **no** | **yes** (blocker to holder naming that P1 row & cause) | at once (first tick, <= 15 min) | dispatch holder (`c-002`/`c-003`): unpin/re-pin P1 row at once (<= 15 min) |
+| `box cordoned` | **no** (unless brief states a box-local need) | **yes** | 30 min | dispatch holder: re-pin/unpin (<= 15 min); `c-001`/owner if box-local pin |
+| `no free capacity` / `CPU overflow` / `lane cap` / `window ceiling` / `hardware load` / `box limits` / `CI cap` | yes while fleet is busy | only if stuck >= 60 min | 60 min | dispatch holder: unpin if pinned, else `do_spl_lane_preempt` / wait |
+| `agy quota` / `weekly quota` | yes for that vendor | **yes** (if another allowed vendor can review) | 30 min | dispatch holder: re-queue on another allowed vendor (<= 30 min) |
+| `silent box` / `box health` / `disk` / `vendor CLI missing` / `brief on another box` | **no** | **yes** | 30 min | `c-001` (box health/disk/CLI) or dispatch holder (re-place/fetch) (<= 30 min) |
+
+**Rule for `PRIO-01 first`:** the priority-1-first rule (SPL-8310) stays unchanged. A review seat held behind a startable priority-1 row is normal and raises no `#alerts` post. A priority-1 row that itself cannot start (cordoned pin, missing brief, `After:`, paused) is **not** normal: it must not hold lower rows (`spl_spawn_q_p1_stuck`, SPL-8402) and must raise an alert naming **that priority-1 row and its cause** to the dispatch holder at once.
+
 ### 4.3 One ask, one seat: a box's spawn-reply ends the placing row (v0.13, SPL-8624)
 
 Origin: c-001@box2, 2026-12-19 (msgs `7eb02d65`, `49a988e5`): ask `865e7630` was placed twice, `c-294@sat` by spawn-remote (its reply `status: ok` at 16:40Z) and a second seat by the box2 placer, whose close was refused `ask_closed (already done by c-001@box2: placed: c-294@sat)` (box2 `cron.out` 186852-186854). The same hour four rows stayed `placing` after their box had answered, until a hand close (`845cbb50`, `97fdb10b`, `ef61f25f`, `865e7630`).

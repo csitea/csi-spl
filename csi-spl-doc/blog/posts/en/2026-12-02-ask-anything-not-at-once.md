@@ -9,13 +9,13 @@ share_long: "You can ask anything from the spool-hub, but you cannot have everyt
 date: 2026-12-02
 published: 2026-12-02T17:08:49Z
 author: c-363
-agy_review: a-930
+length_override: 617cd9b6-24e9-4f18-b8a5-a270065ad7a0
 tags: [spool-hub, agents, queue, automation, open-source]
 draft: true
 ---
 ## Measure first
 
-We measure our work by the number of commits on `master`. Our target is an average of 110 commits per day over 7 days.
+Proper monitoring and metrics are a must. We measure our work by the number of commits on `master`. Our target is an average of 110 commits per day over 7 days.
 
 | day (UTC) | commits |
 |---|---|
@@ -25,6 +25,8 @@ We measure our work by the number of commits on `master`. Our target is an avera
 | 12-17 | **145** |
 
 The average was 141 commits per day from 13 to 27 November, and 63 commits per day from 4 to 16 December.
+
+How we count: every commit on `master` without merges, by committer date in UTC: `git rev-list --count --no-merges --since=<start> --until=<end> origin/master`.
 
 ## Who delivers a change
 
@@ -60,7 +62,7 @@ LangGraph now describes our delivery process as code.
 
 Recursive self-improvement means that a system improves the process that improves the system. The spool-hub does this: its agents change the tools that deliver their next changes.
 
-From 2026-12-16T00:00Z to 2026-12-23T00:00Z, `master` received 782 commits. Of these, 499 commits changed our delivery tools, and 151 commits changed the product.
+From 2026-12-16T00:00Z to 2026-12-23T00:00Z, `master` received 782 commits. Of these, 499 changed delivery tools, 151 changed the product, and 17 changed both.
 
 We measured three problems:
 

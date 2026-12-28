@@ -26,6 +26,9 @@ type docTreeNode struct {
 	Description string `json:"description"`
 	Doc         string `json:"doc"`
 	ChildCount  int    `json:"child_count"`
+	// Restricted: the document is locked to the caller (spec 125 B8,
+	// SPL-9823); another human's locked document is never listed.
+	Restricted bool `json:"restricted"`
 }
 
 // handleDocTreeNodes lists ?parent= (none = the workspace's root): the
@@ -44,7 +47,7 @@ func (s *Server) handleDocTreeNodes(w http.ResponseWriter, r *http.Request) {
 	out := make([]docTreeNode, 0, len(nodes))
 	for _, n := range nodes {
 		out = append(out, docTreeNode{ID: n.ID, Kind: n.Kind, Name: n.Name, Title: n.Title,
-			Description: n.Description, Doc: n.DocID, ChildCount: n.Children})
+			Description: n.Description, Doc: n.DocID, ChildCount: n.Children, Restricted: n.Restricted})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"parent": parent, "nodes": out})
 }

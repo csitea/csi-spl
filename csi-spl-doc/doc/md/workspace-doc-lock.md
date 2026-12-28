@@ -42,6 +42,10 @@ An agent token or an act-as clone gets `403 restricted_needs_human`. A repo
 doc (`fs=repo`) gets `403 repo_docs_unlockable`. Anyone else asking about a
 locked document gets `404`. The head (`GET .../doctree/{doc}`) carries
 `restricted_to_human`, which only the lock's human ever reads as non-empty.
+The folder tree (`GET .../doctree/nodes`) marks each listed node with
+`restricted` (SPL-9823): true for a document locked to the caller, so the web
+app draws its lock sign without a head read per document. Another member's
+tree neither lists that document nor carries any node marked restricted.
 
 ## 3. Limits
 
@@ -59,4 +63,6 @@ gate part `api-pg`): the owner reads every path, and another admin, an
 act-as clone and an agent token get 404 / 0 rows and cannot write. Red
 controls: drop `human_lock` on `workspace_doc_item` and the doctree search
 leaks; drop it on `workspace_doc` and the reads leak; remove the
-`docNodeSelect` filter and the folder tree leaks.
+`docNodeSelect` filter and the folder tree leaks. Its `treeFlags` step checks
+the tree's `restricted` mark: true on the owner's locked node only, absent
+for everyone else (red before SPL-9823: the node had no such field).

@@ -83,6 +83,10 @@ main-checkout-ff  | */5 * * * *     | src/bash/scripts/main-checkout-ff-cron.sh 
 # SPL-8237 (owner HUM-10, t1 e30beab4): every cnf env.box.lane_rebase_every_min minutes (5) fetch --all --prune, rebase each lane
 # with unlanded commits onto origin/master (never mid-check or mid-push; a conflict aborted + noted), note other lanes' overlapping branches
 lane-rebase       | * * * * *       | src/bash/features/spawn-agents/scripts/lane-rebase-tick.sh | lane-rebase/cron.log | | desk
+# SPL-9915 (owner HUM-10, t1 b6081470, msg db71d01b): sends the due prompts of cnf/box-crons/scheduled-prompts.list to the
+# box's running agents; the first line asks every 5 min "did you rebase?". Every minute, so an agent whose last test runs is
+# asked right after it. It took over the hand line `# csi-spl:lane-behind` (do_spl_lane_behind_install_cron removes that one)
+scheduled-prompts | * * * * *       | src/bash/features/spawn-agents/scripts/scheduled-prompts.sh | scheduled-prompts/cron.log |
 # spec 206 F3 (SPL-7813): the land train's schedule; do_spl_land_train runs only on the dispatch lease holder's box and leaves
 # by its own rule (2+ queued, or the oldest waited cnf env.land_train.wait_s); off: LAND_TRAIN_CRON=0 in the dispatch lease.conf.
 # desk:any (spec 206 F4 row R14b): a send-back writes the lane phase through the lane map, which reaches a moved desk by

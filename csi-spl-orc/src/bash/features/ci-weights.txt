@@ -76,7 +76,8 @@ spawn-agents/test-agent-id-retire-worktree.sh 7
 spawn-agents/test-agent-identity-restore-grok.sh 7
 spawn-agents/test-agent-identity.sh 7
 spawn-agents/test-fixture-reap.sh 7
-spawn-agents/test-lane-behind-report.sh 7
+spawn-agents/test-lane-behind-report.sh 3
+spawn-agents/test-scheduled-prompts.sh 40
 spawn-agents/test-seed-box-pkg.sh 7
 spawn-agents/test-strip-agy-optin.sh 7
 mcp-bot/test-profiles-relaunch.sh 6

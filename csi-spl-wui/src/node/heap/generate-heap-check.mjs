@@ -5,7 +5,7 @@
 //
 // Before SPL-8854 every render's app stayed reachable from a module-level
 // listener set (composables/useLive.ts), ~6.5 MB per page, and a full
-// generate sat at the edge of its 6144 MB heap. Two limits, both counted
+// generate sat at the edge of its heap, 6144 MB then. Two limits, both counted
 // after a forced full GC:
 //   - appsHeld at the end: renders not yet collected (<= MAX_HELD, default 10;
 //     a few renders are still in flight when the last route lands);
@@ -37,7 +37,7 @@ function runGenerate(limit) {
     stdio: ["ignore", "ignore", "inherit"],
     env: {
       ...process.env,
-      NODE_OPTIONS: "--max-old-space-size=6144 --expose-gc",
+      NODE_OPTIONS: "--max-old-space-size=3072 --expose-gc",
       WUI_HEAP_PROBE: out, WUI_HEAP_PROBE_LIMIT: String(limit), WUI_HEAP_PROBE_EVERY: "20",
     },
   })

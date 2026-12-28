@@ -36,8 +36,8 @@ ARG SPOOL_DEFAULT_LOCALE=en
 # SPL-4782: node sizes its default heap from the container's memory, so a
 # Docker host with 8 GiB or less (a Docker Desktop VM) gets ~2 GB and the
 # generate died with "JavaScript heap out of memory". Unset, the generate
-# script's own default applies (package.json, SPL-4793: 6144 MiB, since 710
-# routes reached 4 GB); an empty NODE_OPTIONS counts as unset there. A host
+# script's own default applies (package.json, SPL-9770: 3072 MiB, measured
+# with 875 routes); an empty NODE_OPTIONS counts as unset there. A host
 # that needs another limit: docker build --build-arg WUI_BUILD_HEAP_MB=<MiB>.
 ARG WUI_BUILD_HEAP_MB=
 # No NUXT_PUBLIC_API_BASE / TENANT / LOBBY: one bundle for every origin.

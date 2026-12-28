@@ -46,11 +46,15 @@ const seen = (heapArg) => execFileSync('sh', ['-c',
   `WUI_BUILD_HEAP_MB='${heapArg}'; NODE_OPTIONS="${word[1]}"; printf %s "${scriptDefault[1]}"`,
 ], { encoding: 'utf8' })
 if (word && scriptDefault) {
-  // 6144 is a floor, the package.json generate default (SPL-4793): lowering
-  // that default on purpose means lowering this literal too
+  // 3072 is a floor, the package.json generate default (SPL-9770, measured in
+  // spec 016 generate-heap-per-page-2026-12-21.md section 5): lowering that
+  // default on purpose means a new measurement and lowering this literal too
   const def = seen('').match(/--max-old-space-size=(\d+)/)
-  check(def && Number(def[1]) >= 6144, 'ARG unset: generate gets the script default (>= 6144 MiB)', seen(''))
-  check(seen('3072') === '--max-old-space-size=3072', 'ARG 3072: generate gets --max-old-space-size=3072', seen('3072'))
+  check(def && Number(def[1]) >= 3072, 'ARG unset: generate gets the script default (>= 3072 MiB)', seen(''))
+  // a value other than the default, or an ignored ARG would pass too
+  check(seen('4096') === '--max-old-space-size=4096', 'ARG 4096: generate gets --max-old-space-size=4096', seen('4096'))
+  const heapCheck = readFileSync(join(WUI, 'src/node/heap/generate-heap-check.mjs'), 'utf8').match(/NODE_OPTIONS: "--max-old-space-size=(\d+) --expose-gc"/)
+  check(def && heapCheck && heapCheck[1] === def[1], 'check:generate-heap builds at the same limit as generate', heapCheck && heapCheck[1])
 }
 
 if (failed) {

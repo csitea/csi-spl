@@ -84,3 +84,24 @@ Before: about 6.5 MB more live heap per page, linear (1558 MB at 100 pages,
 limit for 28 min, run 2 died. After: the live heap stays flat at 0.5..0.93 GB
 over the whole run (the held count goes up and down as renders finish and
 are collected), so master has about 5 GB of room at 6144 MB.
+
+## 5. The limit is 3072 MB since SPL-9770
+
+A lane slows down when its scope reaches its 8 GB soft memory limit (spec 071
+section 11). With the leak gone, 6144 MB only let V8 keep garbage for longer.
+Full `pnpm run generate`, Node 22.23.5, one build at a time in a lane scope at
+8 GB on a 16-CPU, 62 GB box, 2026-12-28, n=2 per limit, every run rc 0. Highest
+anon and file (the latter with shared memory) from `memory.stat` every 0.5 s.
+Tree 10e90d0a35, 875 routes, `nice -n 19`; the first 6144 run is on an older
+tree (855 routes) at normal priority.
+
+| limit | wall | anon at most | file at most | file refaults | `memory.peak` | memory stall | box load (avg) |
+|---|---|---|---|---|---|---|---|
+| 6144 MB | 288 / 459 s | 6.0 / 6.2 GB | 0.7 / 0.7 GB | 15010 / 5583 | 6.9 / 7.1 GB | 0 / 0.4 s | 13 / 27 |
+| 3072 MB | 283 / 257 s | 4.7 / 4.8 GB | 0.7 / 1.8 GB | 3007 / 22096 | 5.6 / 6.8 GB | 0 / 0 s | 15 / 12 |
+| 2048 MB | 477 / 369 s | 3.9 / 4.3 GB | 0.6 / 2.0 GB | 16384 / 7104 | 4.6 / 6.5 GB | 0.1 / 0 s | 26 / 14 |
+
+3072 MB is the lowest limit that surely costs no more than a quarter of wall
+time: at like load it is no slower than 6144 MB, while 2048 MB took 4 % more at
+load 26 and 28 % more at load 14 (n=1 each). The load moves the wall times as
+much as the limit does; the anon figures barely depend on it.

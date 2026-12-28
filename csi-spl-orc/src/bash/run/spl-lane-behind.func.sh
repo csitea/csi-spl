@@ -7,11 +7,13 @@
 # @description (DUE at 10 or more behind, or behind for 5 min or more), then
 # @description `lanes= due= median_behind= max_behind=`. Fetches origin master
 # @description once per repository first. Dry run (report only) unless
-# @description DRY_RUN=0, which also sends each DUE lane one spool note
-# @description "REBASE-DUE: ..." (at most one per hour per lane). It never
-# @description rebases a lane: the lane does. The code:
-# @description features/spawn-agents/scripts/lane-behind-report.sh.
-# @param DRY_RUN (optional) - 1 (default) reports only, 0 also nudges
+# @description DRY_RUN=0, which runs the box's scheduled prompts now in place of
+# @description the report (cnf/box-crons/scheduled-prompts.list, SPL-9915: each
+# @description agent whose interval has passed; the box cron does it every
+# @description minute). It never rebases a lane: the lane does. The code:
+# @description features/spawn-agents/scripts/lane-behind-report.sh and
+# @description scheduled-prompts.sh.
+# @param DRY_RUN (optional) - 1 (default) reports only, 0 runs the scheduled prompts
 # @param LANE_BEHIND_FETCH (optional) - 1 (default) fetches first, 0 uses the refs on disk
 # @param LANE_BEHIND_MAX (optional) - commits behind that make a lane due, default 10
 # @param LANE_BEHIND_MIN (optional) - minutes behind that make a lane due, default 5
@@ -25,6 +27,6 @@ do_spl_lane_behind() {
   if [[ "$dry" == 1 ]]; then
     LANE_BEHIND_FETCH="${LANE_BEHIND_FETCH:-1}" bash "$s"
   else
-    LANE_BEHIND_FETCH="${LANE_BEHIND_FETCH:-1}" bash "$s" --nudge
+    bash "$s" --nudge
   fi
 }

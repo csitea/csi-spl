@@ -3,8 +3,8 @@
 #   INTEGRATION (3b)): per live lane with unlanded work, how many commits it is
 #   behind origin/master and for how long; DUE at 10 behind or 5 min behind;
 #   the summary median and max; lanes with no work, role seats and torn-down
-#   worktrees left out; --nudge sends one note per DUE lane and holds it for an
-#   hour. Red on the parent: the script does not exist there.
+#   worktrees left out. --nudge runs scheduled-prompts.sh (SPL-9915), proven in
+#   test-scheduled-prompts.sh.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
@@ -43,59 +43,15 @@ lanes=4 due=3 median_behind=3 max_behind=15" "$out"
 hasnt "a lane with no unlanded commit is left out" "c-054" "$out"
 hasnt "a role seat is left out" "c-002" "$out"
 hasnt "a rundir that is no git tree is left out" "c-055" "$out"
+# the seats of 2026-12-28: a-192 by its brief, a-193 by its slug
+for i in a-192 a-193; do lane $i 5 1; printf '%s\tagy\t%%9\t%s\t20261216T090000Z\n' $i "$W/$i" >>"$SPOOL_ROOT/registry.tsv"; done
+mkdir -p "$SPOOL_ROOT/a-192/lifetime"; printf '# Lane brief: x\n\nReview-Half: CODE\n' >"$SPOOL_ROOT/a-192/lifetime/brief.md"
+git -C "$W/a-193" checkout -q -b a-193-spl1-r2-tests-reviewer
+hasnt "a review seat is left out: a Review-Half brief, a -reviewer slug (red on master)" "a-19" "$(LANE_BEHIND_NOW="$now" bash "$R")"
 eq "the thresholds are settable" "c-052 ahead=2 behind=2 behind_min=5 ok" \
   "$(LANE_BEHIND_NOW="$now" LANE_BEHIND_MIN=60 bash "$R" | grep c-052)"
 eq "a bad threshold is refused" 64 "$(LANE_BEHIND_MAX=x bash "$R" >/dev/null 2>&1; echo $?)"
 eq "an unknown argument is refused" 64 "$(bash "$R" --nope >/dev/null 2>&1; echo $?)"
-
-# --nudge: a stub sender records each call. The nudge cases pin
-# LANE_BEHIND_MIN=60 so c-052 (5 min behind) stays the ok lane.
-cat >"$T_TMP/send" <<'SH'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >>"${0%/*}/sent.log"
-SH
-chmod +x "$T_TMP/send"
-nud() { LANE_BEHIND_NOW="$1" LANE_BEHIND_MIN=60 LANE_BEHIND_SEND="$T_TMP/send" LANE_BEHIND_FROM=c-001 bash "$R" --nudge 2>&1; }
-o1="$(nud "$now")"
-eq "nudge: one note to each DUE lane" "2" "$(grep -c . "$T_TMP/sent.log")"
-has "nudge: the note goes to c-050 from the orchestrator" "--from c-001 --to c-050 --kind note --no-ask --body REBASE-DUE: your branch is 15 commits behind origin/master" "$(cat "$T_TMP/sent.log")"
-has "nudge: c-051 too" "--to c-051 " "$(cat "$T_TMP/sent.log")"
-hasnt "nudge: an ok lane gets none" "--to c-052 " "$(cat "$T_TMP/sent.log")"
-has "nudge: says whom it nudged" "NUDGED c-050" "$o1"
-eq "nudge: the stamp holds the time" "$now" "$(cat "$SPOOL_ROOT/c-050/lifetime/rebase-due")"
-o2="$(nud "$((now + 600))")"
-eq "nudge: held within the hour" "2" "$(grep -c . "$T_TMP/sent.log")"
-has "nudge: says it held" "HELD c-050 nudged 10 min ago" "$o2"
-nud "$((now + 3700))" >/dev/null
-eq "nudge: again after the hour, and c-052 now 66 min behind is due too" "5" "$(grep -c . "$T_TMP/sent.log")"
-# Two --nudge runs at once send one note per DUE lane, not two: a slow stub
-# sender keeps the first run inside its send while the second starts.
-cat >"$T_TMP/slow" <<'SH'
-#!/usr/bin/env bash
-sleep 1; printf '%s\n' "$*" >>"${0%/*}/slow.log"
-SH
-chmod +x "$T_TMP/slow"
-slow() { LANE_BEHIND_NOW="$((now + 7400))" LANE_BEHIND_MIN=60 LANE_BEHIND_SEND="$T_TMP/slow" LANE_BEHIND_FROM=c-001 bash "$R" --nudge >/dev/null 2>&1; }
-slow & slow & wait
-eq "nudge: two runs at once send each DUE lane one note (parent: 6)" "3" "$(grep -c . "$T_TMP/slow.log")"
-# spool-send.sh exits 5, 6 or 7 AFTER delivering (no window, unsent text at
-# the prompt, agent exited): that note counts and is held for the hour; any
-# other failure is not stamped.
-cat >"$T_TMP/rc" <<'SH'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >>"${0%/*}/rc.log"; exit "${STUB_RC:-6}"
-SH
-chmod +x "$T_TMP/rc"
-rcn() { STUB_RC="$2" LANE_BEHIND_NOW="$1" LANE_BEHIND_MIN=60 LANE_BEHIND_SEND="$T_TMP/rc" LANE_BEHIND_FROM=c-001 bash "$R" --nudge 2>&1; }
-o6="$(rcn "$((now + 11200))" 6)"
-has "nudge: exit 6 (delivered, pane not poked) counts as sent" "NUDGED c-050" "$o6"
-rcn "$((now + 11800))" 6 >/dev/null
-eq "nudge: exit 6 is held for the hour, not re-sent (parent: 6)" "3" "$(grep -c . "$T_TMP/rc.log")"
-o1="$(rcn "$((now + 15000))" 1)"
-has "nudge: exit 1 (nothing sent) warns" "WARN nudge to c-050 failed (rc 1)" "$o1"
-rcn "$((now + 15060))" 1 >/dev/null
-eq "nudge: exit 1 is not stamped, so the next run tries again" "9" "$(grep -c . "$T_TMP/rc.log")"
-check "a report without --nudge sends nothing" sh -c "LANE_BEHIND_NOW=$((now + 9000)) LANE_BEHIND_MIN=60 LANE_BEHIND_SEND='$T_TMP/send' bash '$R' >/dev/null; [ \$(grep -c . '$T_TMP/sent.log') -eq 5 ]"
 
 # LANE_BEHIND_FETCH=1: a commit that reached origin after the clones counts.
 "${G[@]}" -C "$M" commit -q --allow-empty -m m21 && git -C "$M" push -q origin master

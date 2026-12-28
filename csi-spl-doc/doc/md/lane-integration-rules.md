@@ -88,9 +88,11 @@ conflict the lane stops: `git rebase --abort`, then it posts `BLOCKED BY rebase
 conflict with <sha / lane> IN <your topic>, BECAUSE <files>` and sends the same
 line to the orchestrator (owner msg 4fd9909e, 2026-12-17 08:55Z); it never
 resolves the conflict by dropping someone else's commit.
-`lane-behind-report.sh` marks a lane 5 min behind DUE (`LANE_BEHIND_MIN`), and
-the box cron row `lane-rebase` (`lane-rebase-tick.sh`, SPL-8237) rebases a
-clean lane itself.
+`lane-behind-report.sh` marks a lane 5 min behind DUE (`LANE_BEHIND_MIN`). The
+box cron row `scheduled-prompts` (`scheduled-prompts.sh`, SPL-9915) asks each
+agent with unlanded commits every 5 min whether it rebased, and the row
+`lane-rebase` (`lane-rebase-tick.sh`, SPL-8237) rebases the clean lane of an
+agent that is gone.
 
 <a id="ws-doc-f5d76ef1-437f-47c3-81f3-13d13194f468"></a>
 ### 2.1 Mode-only churn

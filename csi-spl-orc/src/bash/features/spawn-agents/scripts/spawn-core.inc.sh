@@ -714,8 +714,8 @@ if [ -n "$WORKTREE_DIR" ]; then
   # REBASE_OFTEN: the ONE home of the rebase-often rule (its why:
   # lane-integration-rules.md rule (3b); owner HUM-10, t1 feb11733, msgs ef52136a, aa85a2c3, SPL-8224;
   # one box 2026-12-16: 27 of 84 worktrees held unlanded work, median 29
-  # commits behind, max 220). lane-behind-report.sh counts it and nudges a
-  # lane over it. Guard: tests/test-seed-rebase-often.sh.
+  # commits behind, max 220). lane-behind-report.sh counts it; every
+  # 5 min scheduled-prompts.sh asks the lane. Guard: tests/test-seed-rebase-often.sh.
   REBASE_OFTEN="REBASE OFTEN: while this branch holds commits not on origin/${DEFBRANCH}, rebase onto it every 5 min (git fetch --all -p, git pull --rebase, git rebase origin/${DEFBRANCH}; identity of (6)); commit first, never stash; plain, never -i; no gate or push for it (at landing); a conflict: stop, git rebase --abort, post 'BLOCKED BY rebase conflict with <sha / lane> IN <your topic>, BECAUSE <files>', same line to the orchestrator."
   REBASE_OFTEN+=" The pre-push hook refuses a push that does not hold origin/${DEFBRANCH} (SPL-9517)."
   # LAND_RULE: the ONE home of the no-master-before-R7 rule (SPL-8463; owner

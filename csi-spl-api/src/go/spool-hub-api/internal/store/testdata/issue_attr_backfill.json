@@ -1,0 +1,19 @@
+[
+{"name": "no lines", "desc": "just text\nContext / Why\nmy Context / Why: no", "want": {}},
+{"name": "empty description", "desc": "", "want": {}},
+{"name": "all five", "desc": "Context / Why: a\nScope & Non-Goals: b\nAcceptance Criteria: c: d\nTraceability anchor: /t/1\nType & Priority: Bug, prio 2", "want": {"attr_context": "a", "attr_scope": "b", "attr_acceptance": "c: d", "attr_anchor": "/t/1", "attr_type": "Bug"}},
+{"name": "double, the first empty", "desc": "Context / Why:   \nContext / Why: one\nContext / Why: two", "want": {"attr_context": "one"}},
+{"name": "crlf", "desc": "Context / Why:\r\nScope & Non-Goals: b \r\nDefinition of Done:\r\n\r\n- GO given: g \r\n- Deployed:\r\n", "want": {"attr_scope": "b", "dod_go": "g"}},
+{"name": "bold, bullets, case", "desc": "**Context / Why:** a\n - **scope & non-goals**: b\n* Acceptance criteria :** c\n** Traceability anchor: no", "want": {"attr_context": "a", "attr_scope": "b", "attr_acceptance": "c"}},
+{"name": "no-break spaces", "desc": "Context / Why: \u00a0a\u00a0\nScope & Non-Goals: \u00a0\nScope & Non-Goals: late\nDefinition of Done:\n\u00a0\n- \u00a0GO given\u00a0: \u00a0g\u00a0\n- AC verified: x\n- AC verified: \u00a0", "want": {"attr_context": "a", "dod_go": "\u00a0g\u00a0"}},
+{"name": "placeholders", "desc": "Context / Why: tbd\nScope & Non-Goals: To Be Defined\nDefinition of Done:\n- AC verified: pending\n- Review passed: n/a\n- GO given: to be defined", "want": {"attr_context": "tbd", "attr_scope": "To Be Defined", "dod_ac": "pending", "dod_review": "n/a", "dod_go": "to be defined"}},
+{"name": "type, another spelling", "desc": "Type & Priority: feature, prio 2\nType & Priority: Bug", "want": {}},
+{"name": "type, a longer word", "desc": "Type & Priority: Bugfix", "want": {}},
+{"name": "type, alone", "desc": "Type & Priority: Chore", "want": {"attr_type": "Chore"}},
+{"name": "block: checkbox, bold, double", "desc": "## **Definition of Done**\n- [x] **AC verified**: first\n- [ ] Review passed: r\n* Checks green : c: d\n- **Deployed:** 1a2b\n- AC verified: last\n- Traceability complete: t", "want": {"dod_ac": "last", "dod_review": "r", "dod_checks": "c: d", "dod_deploy": "** 1a2b", "dod_trace": "t"}},
+{"name": "block: the last one empty", "desc": "Definition of Done:\n- AC verified: first\n- AC verified:", "want": {}},
+{"name": "two blocks", "desc": "Definition of Done:\n- AC verified: one\n\nDefinition of Done:\n- AC verified: two\n- GO given: two", "want": {"dod_ac": "one"}},
+{"name": "text after a block", "desc": "Definition of Done:\n\n- AC verified: one\ntext\n- GO given: late\n- Deployed: late", "want": {"dod_ac": "one"}},
+{"name": "text before the items", "desc": "Definition of Done:\ntext\n- AC verified: one\nDefinition of Done:\n- GO given: two", "want": {}},
+{"name": "neighbours of a name", "desc": "Definition of Done: see below\n- AC verified: no\nDefinition of Done\n- Not Deployed: no\n- Deployedx: no\n- GO given yes\n- GO given: late", "want": {}}
+]

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -110,6 +111,13 @@ func (pi *perfIngest) handle(w http.ResponseWriter, r *http.Request) {
 	if why != "" {
 		writeErr(w, http.StatusBadRequest, "bad_json", why)
 		return
+	}
+	/* a headless browser says so in its User-Agent, also one that runs an older
+	   bundle or hides navigator.webdriver; only the yes/no is kept */
+	if strings.Contains(r.UserAgent(), "HeadlessChrome") {
+		for i := range rows {
+			rows[i].Auto = true
+		}
 	}
 	pi.dropClient.Add(int64(dropped))
 	if pi.ps == nil {

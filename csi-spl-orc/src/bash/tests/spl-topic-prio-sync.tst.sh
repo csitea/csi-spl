@@ -91,7 +91,7 @@ mv "$T/answer.ok" "$T/answer.json"
 # --- 6. the cron row --------------------------------------------------------------
 M="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"
 CRON="$PROJ_ROOT/src/bash/scripts/topic-prio-sync-cron.sh"
-grep -qE '^topic-prio-sync +\| \*/5 \* \* \* \* +\| src/bash/scripts/topic-prio-sync-cron.sh +\| topic-prio-sync/cron.log' "$M" &&
+grep -qE '^topic-prio-sync +\| 1-59/5 \* \* \* \* +\| src/bash/scripts/topic-prio-sync-cron.sh +\| topic-prio-sync/cron.log' "$M" &&
   pass "6. manifest row topic-prio-sync runs topic-prio-sync-cron.sh every 5 min" || fail "6. no manifest row"
 [[ -x "$CRON" ]] && pass "6. the cron script is executable" || fail "6. $CRON not executable"
 mkdir -p "$T/x-wt/c-1/csi-spl-orc/src/bash/scripts"; cp "$CRON" "$T/x-wt/c-1/csi-spl-orc/src/bash/scripts/"

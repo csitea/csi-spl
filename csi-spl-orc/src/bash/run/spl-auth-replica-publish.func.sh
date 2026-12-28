@@ -132,12 +132,14 @@ _arp_keep() { [[ "$4" == 0 ]] && printf '%s %s\n' "$2" "$3" >"$1/publish.last"; 
 
 # _arp_publish <sha> <expiresAt ms> <label>: probe, copy into a 0700 dir, publish.
 _arp_publish() {
-  local d pv out rc f acct files
+  local d pv out rc f acct files tok
   ARP_RESULT=""; ARP_OUT=""
   umask 077 # every file of the login lands 0600 in the 0700 directory
-  # a stand-in's stripped copy, on the hub, would leave no box able to renew
-  _arp_cred get 2>/dev/null | jq -e '.claudeAiOauth.refreshToken | strings | length > 0' >/dev/null 2>&1 ||
-    { _arp_say "nothing published: the login here has no renewal token (another box renews it)"; return 0; }
+  # a stand-in's stripped copy, on the hub, would leave no box able to renew.
+  # Only a login that WAS read says "no": a failed read or jq is tried again.
+  tok="$(_arp_cred get 2>/dev/null | jq -r '.claudeAiOauth | objects | if (.refreshToken | type == "string" and length > 0) then "yes" else "no" end' 2>/dev/null)"
+  [[ "$tok" != no ]] || { _arp_say "nothing published: the login here has no renewal token (another box renews it)"; return 0; }
+  [[ "$tok" == yes ]] || { _arp_say "FAILED reading the login's renewal token: nothing published, tried again at the next tick"; return 1; }
   pv="$(_arp_cred probe 2>/dev/null | sed -n 1p)"
   [[ "${pv%% *}" == ok ]] || { _arp_say "REFUSED the login here does not probe ok (${pv%% *}): nothing published"; return 1; }
   mapfile -t files < <(spl_auth_replica_files files)

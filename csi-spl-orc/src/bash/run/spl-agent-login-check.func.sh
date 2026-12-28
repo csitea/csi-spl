@@ -438,9 +438,10 @@ _lc_pull() {
 # before the try, so a killed one is not repeated); only a try that did not use
 # the renewal token (rc 3) drops the marker and is repeated (SPL-9237). With a
 # stand-in order (SPL-9719) it first takes the hub's lease of this login and
-# gives it back only on rc 3; after a renewal the publisher does that.
+# gives it back only on rc 3; after a renewal the publisher does that. The
+# order is read once per try; a cnf that is not read = not tried in this tick.
 _lc_renew() {
-  local lead="${LOGIN_RENEW_LEAD_MIN:-20}" now sha exp left out rc v
+  local lead="${LOGIN_RENEW_LEAD_MIN:-20}" now sha exp left out rc v order
   [[ "$lead" =~ ^[0-9]+$ ]] || lead=20
   (( lead > 0 )) && [[ -n "$(_lc_peer_list)" ]] || return 0
   now="${LOGIN_NOW:-$(date +%s)}"
@@ -450,11 +451,12 @@ _lc_renew() {
   (( left > 0 && left < lead * 60 )) || return 0
   [[ "$(cat "$LC_STATE/renew" 2>/dev/null)" == "$sha" ]] && return 0
   if [[ "$LC_DRY" == 1 ]]; then LC_NOTE+=("PLAN renew the credential $sha here ($((left / 60)) min left), then push it to the peers"); return 0; fi
-  if [[ -n "$(spl_arl_order)" ]] && ! out="$(spl_arl_take "$((exp / 1000))")"; then
+  order="$(spl_arl_order)" || { _lc_renew_log "NOT tried for $sha: the stand-in order cannot be read from the cnf, tried again at the next tick"; return 0; }
+  if [[ -n "$order" ]] && ! out="$(spl_arl_take "$((exp / 1000))")"; then
     _lc_renew_log "NOT tried for $sha: $(tail -n 1 <<<"$out")"; return 0
   fi
   if ! printf '%s' "$sha" 2>/dev/null >"$LC_STATE/renew"; then
-    [[ -z "$(spl_arl_order)" ]] || spl_arl_back "$((exp / 1000))" || true
+    [[ -z "$order" ]] || spl_arl_back "$((exp / 1000))" || true
     _lc_renew_log "NOT tried for $sha: its marker cannot be written"
     LC_WARN+=("renew of the credential $sha not tried: its marker cannot be written"); LC_WKEY+=" renew-marker:$sha"; return 0
   fi
@@ -467,11 +469,12 @@ _lc_renew() {
     v="ok renewed"; _lc_peers v
   elif [[ "$rc" == 3 ]]; then
     rm -f "$LC_STATE/renew"
-    [[ -z "$(spl_arl_order)" ]] || spl_arl_back "$((exp / 1000))" || _lc_renew_log "WARN the lease is not given back"
+    [[ -z "$order" ]] || spl_arl_back "$((exp / 1000))" || _lc_renew_log "WARN the lease is not given back"
     _lc_renew_log "NOT started for $sha (${out:-no output}): tried again at the next tick"
     LC_WARN+=("renew of the credential $sha not started (${out:-no output}): tried again each minute"); LC_WKEY+=" renew-wait:$sha"
   else
     _lc_renew_log "FAILED for $sha (${out:-no output}): its renewal token may be used, not tried again"
+    [[ -z "$order" ]] || { v="$(spl_arl_tell "$((exp / 1000))" now)"; [[ -z "$v" ]] || _lc_renew_log "$v"; }
     LC_WARN+=("renew of the credential $sha failed (${out:-no output}): the vendor's own refresh decides, as before"); LC_WKEY+=" renew:$sha"
   fi
 }

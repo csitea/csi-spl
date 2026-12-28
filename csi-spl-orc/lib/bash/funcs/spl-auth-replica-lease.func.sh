@@ -12,8 +12,14 @@
 # <state>/lease.copy names the copy this box took. Off while cnf
 # standin.order is empty: then no lease is read or taken.
 
-# spl_arl_order: cnf standin.order, comma joined; "" = off.
-spl_arl_order() { spl_auth_replica_cnf 'standin.order // [] | join(",")' ""; }
+# spl_arl_order: cnf standin.order, comma joined; "" = off. rc 1 = the cnf was
+# not read, or has no such list: whoever would use the token does not (a cnf
+# that fails for one tick is never "off").
+spl_arl_order() {
+  local v
+  v="$(spl_auth_replica_cnf 'standin.order | select(tag == "!!seq") | "read:" + join(",")' "")"
+  [[ "$v" == read:* ]] && printf '%s' "${v#read:}"
+}
 
 # spl_arl_hub: the hub's copy, "<expiry s> <published by|-> <label|->"; rc 1 = silent.
 spl_arl_hub() {

@@ -42,11 +42,7 @@ func (s *Server) channelCarryDoor(ctx context.Context, x *session, task string) 
 	if err != nil {
 		return "", false
 	}
-	ch = store.NormalizeChannel(ch)
-	if ch == "" || store.ChannelHidden(ch) || !s.channelAgentsHear(ctx, x.tenant, ch) {
-		return "", false
-	}
-	if allowed, err := s.channelBoxAllowed(ctx, x.tenant, ch, x.box); err != nil || !allowed {
+	if ch = store.NormalizeChannel(ch); !s.boxCarriesChannel(ctx, x.tenant, x.box, ch) {
 		return "", false
 	}
 	ds, ok := s.o.Store.(store.DedicatedStore)
@@ -55,6 +51,30 @@ func (s *Server) channelCarryDoor(ctx context.Context, x *session, task string) 
 	}
 	private, err := ds.IsPrivateScope(ctx, x.tenant, store.ScopeTopic, task)
 	return ch, err == nil && !private
+}
+
+// boxCarriesChannel is the door's channel half: not a DM, not hidden, its
+// agents hear and its box pins admit box. The agent search asks it too
+// (searchBoxOf).
+func (s *Server) boxCarriesChannel(ctx context.Context, tenant, box, ch string) bool {
+	if ch == "" || store.ChannelHidden(ch) || !s.channelAgentsHear(ctx, tenant, ch) {
+		return false
+	}
+	allowed, err := s.channelBoxAllowed(ctx, tenant, ch, box)
+	return err == nil && allowed
+}
+
+// boxSeats is the agents box seats in channel ch: none for the browsers' box
+// or when the members cannot be read.
+func (s *Server) boxSeats(ctx context.Context, tenant, box, ch string) []string {
+	if box == WUIBox {
+		return nil
+	}
+	members, err := s.o.Store.ChannelMembers(ctx, tenant, ch)
+	if err != nil {
+		return nil
+	}
+	return members[box]
 }
 
 // tailChannelDoor is the channel whose rows of task x's box may tail beyond
@@ -73,8 +93,7 @@ func (s *Server) tailChannelDoor(ctx context.Context, x *session, task string) s
 	if !open {
 		return ""
 	}
-	members, err := s.o.Store.ChannelMembers(ctx, x.tenant, ch)
-	if err != nil || len(members[x.box]) == 0 {
+	if len(s.boxSeats(ctx, x.tenant, x.box, ch)) == 0 {
 		return ""
 	}
 	return ch

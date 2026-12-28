@@ -193,6 +193,16 @@ func (s *Server) seatReadsTopic(ctx context.Context, tenant, box, as, task, ch s
 	if private, err := ds.IsPrivateScope(ctx, tenant, store.ScopeTopic, task); err != nil || private {
 		return false
 	}
+	return s.seatServesChannel(ctx, tenant, box, as, ch)
+}
+
+// seatServesChannel: agent as on box is dedicated to no scope but channel ch.
+// The agent search asks it for a channel's files (searchBoxOf).
+func (s *Server) seatServesChannel(ctx context.Context, tenant, box, as, ch string) bool {
+	ds, ok := s.o.Store.(store.DedicatedStore)
+	if !ok {
+		return false
+	}
 	b, err := ds.GetDedicatedBinding(ctx, tenant, as, box)
 	if errors.Is(err, store.ErrNotFound) {
 		return true

@@ -143,14 +143,8 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, t store.Te
 		return
 	}
 	now := s.o.Now()
-	q, err := search.Parse(raw, now)
-	if err != nil {
-		var pe *search.Error
-		if errors.As(err, &pe) {
-			writeJSON(w, http.StatusBadRequest, badQuery{"bad_query", pe.Detail, pe.Pos, pe.Token})
-			return
-		}
-		writeErr(w, http.StatusInternalServerError, "internal", "search unavailable")
+	q, ok := parseSearch(w, raw, now)
+	if !ok {
 		return
 	}
 	hash := queryHash(raw, sortBy)
@@ -197,6 +191,21 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, t store.Te
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"query": raw, "sort": sortBy, "types": names,
 		"warnings": warnings, "notices": notices, "groups": groups})
+}
+
+// parseSearch parses q; false has answered 400 with the bad token.
+func parseSearch(w http.ResponseWriter, raw string, now time.Time) (*search.Query, bool) {
+	q, err := search.Parse(raw, now)
+	if err == nil {
+		return q, true
+	}
+	var pe *search.Error
+	if errors.As(err, &pe) {
+		writeJSON(w, http.StatusBadRequest, badQuery{"bad_query", pe.Detail, pe.Pos, pe.Token})
+		return nil, false
+	}
+	writeErr(w, http.StatusInternalServerError, "internal", "search unavailable")
+	return nil, false
 }
 
 // allowSearch applies the per-reader (or, without one, per-IP) search rate;

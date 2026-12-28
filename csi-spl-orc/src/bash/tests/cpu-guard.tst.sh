@@ -212,6 +212,7 @@ declare -A KEEP=(
   [rel-box-beat-cron.sh]="the box's beat: without it the box reads dead"
   [agent-login-check-cron.sh]="the Claude login is renewed in its last 20 min only: shed then, the whole fleet's login ends (SPL-9237)"
   [archived-seats-tick-cron.sh]="closing an archived discussion's agents, 30 s after the archive, is what lowers the load (SPL-9614)"
+  [scheduled-prompts.sh]="the owner's 5-min rebase order; a run with nothing due sends nothing, and it wakes at most 8 agents (SPL-9915)"
   [orch-watch-cron.sh]="an overloaded box still has to see that no orchestrator runs"
 )
 man="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"; cnfd="$APP_ROOT/csi-spl-cnf/csi-spl"

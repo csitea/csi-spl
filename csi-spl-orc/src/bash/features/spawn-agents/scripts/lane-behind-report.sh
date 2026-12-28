@@ -15,37 +15,35 @@
 # then one summary line, the measurement the rule is judged by:
 #   lanes=<n> due=<n> median_behind=<m> max_behind=<x>
 # A lane is live as in lane-age-report.sh (its latest registry.tsv row, the
-# rundir exists, its pane too when tmux answers); role seats are left out, as
-# is a lane with no unlanded commit (nothing to rebase).
-# --nudge: each DUE lane gets one spool note "REBASE-DUE: ..." from
-# LANE_BEHIND_FROM (the orchestrator id), at most once per
-# LANE_BEHIND_NUDGE_EVERY minutes (60), stamped in <ID>/lifetime/rebase-due.
-# One --nudge run at a time (flock on $SPOOL_ROOT/.lane-behind-nudge.lock).
-# It never rebases a lane itself: the lane does, and a conflict is the lane's.
+# rundir exists, its pane too when tmux answers); role seats and review
+# seats (a fixed commit, lib/review-seat.inc.sh) are left out, as is a lane
+# with no unlanded commit (nothing to rebase).
+# It only reports. Since SPL-9915 the reminder is the `rebase` line of
+# cnf/box-crons/scheduled-prompts.list: --nudge, which the older cron line
+# `# csi-spl:lane-behind` still calls, runs scheduled-prompts.sh in its place.
 # LANE_BEHIND_FETCH=1 fetches origin <trunk> once per repository first;
 # otherwise the refs on disk are used (a lane's FETCH keeps them fresh).
 #
 # Usage: lane-behind-report.sh [--nudge]
 # Env: SPOOL_ROOT, SPOOL_TMUX_SOCKET, LANE_BEHIND_MAX (10), LANE_BEHIND_MIN
 #      (5), LANE_BEHIND_BRANCH (master), LANE_BEHIND_FETCH (0),
-#      LANE_BEHIND_NUDGE_EVERY (60), LANE_BEHIND_FROM (the orchestrator id),
-#      LANE_BEHIND_NOW (epoch seconds, default now; for tests),
-#      LANE_BEHIND_SEND (the sender, default spool-send.sh; for tests).
+#      LANE_BEHIND_NOW (epoch seconds, default now; for tests).
 set -euo pipefail
 
 _here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 # shellcheck source=../lib/spool-env.inc.sh
 . "$_here/../lib/spool-env.inc.sh"
 spool_env_resolve
+# shellcheck source=../lib/review-seat.inc.sh
+. "$_here/../lib/review-seat.inc.sh"
 
 R="$SPOOL_ROOT"
-max="${LANE_BEHIND_MAX:-10}"; min="${LANE_BEHIND_MIN:-5}"; every="${LANE_BEHIND_NUDGE_EVERY:-60}"
+max="${LANE_BEHIND_MAX:-10}"; min="${LANE_BEHIND_MIN:-5}"
 now="${LANE_BEHIND_NOW:-$(date +%s)}"; br="${LANE_BEHIND_BRANCH:-master}"
-nudge=0
-case "${1:-}" in --nudge) nudge=1 ;; "") ;; *) echo "usage: lane-behind-report.sh [--nudge]" >&2; exit 64 ;; esac
-for v in "$max" "$min" "$every" "$now"; do
+case "${1:-}" in --nudge) exec bash "$_here/scheduled-prompts.sh" ;; "") ;; *) echo "usage: lane-behind-report.sh [--nudge]" >&2; exit 64 ;; esac
+for v in "$max" "$min" "$now"; do
   [[ "$v" =~ ^[0-9]+$ ]] ||
-    { echo "lane-behind-report.sh: LANE_BEHIND_MAX, _MIN, _NUDGE_EVERY and _NOW must be integers" >&2; exit 64; }
+    { echo "lane-behind-report.sh: LANE_BEHIND_MAX, _MIN and _NOW must be integers" >&2; exit 64; }
 done
 [[ "$br" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "lane-behind-report.sh: bad LANE_BEHIND_BRANCH '$br'" >&2; exit 64; }
 [ -r "$R/registry.tsv" ] || { echo "lane-behind-report.sh: no $R/registry.tsv" >&2; exit 1; }
@@ -66,6 +64,7 @@ live_lanes() {
     [ -d "$rundir" ] || continue
     [ -z "$panes" ] || grep -qxF -- "$pane" <<<"$panes" || continue
     git -C "$rundir" rev-parse --verify -q "origin/$br" >/dev/null 2>&1 || continue
+    spl_is_review_seat "$id" "$rundir" && continue
     printf '%s\t%s\n' "$id" "$rundir"
   done
 }
@@ -89,27 +88,6 @@ measure() {
   if [ "$b" -eq 0 ]; then echo "$a 0 -"; return; fi
   old="$(git -C "$d" log --format=%ct "HEAD..origin/$br" | awk 'NR == 1 || $1 < m { m = $1 } END { print m }')"
   echo "$a $b $(((now - old) / 60))"
-}
-
-# send_nudge ID AHEAD BEHIND BMIN: one note per LANE_BEHIND_NUDGE_EVERY minutes.
-send_nudge() {
-  local id="$1" stamp="$R/$1/lifetime/rebase-due" last body
-  last="$(cat "$stamp" 2>/dev/null || true)"
-  [[ "$last" =~ ^[0-9]+$ ]] && [ $(((now - last) / 60)) -lt "$every" ] && { echo "HELD $id nudged $(((now - last) / 60)) min ago"; return 0; }
-  body="REBASE-DUE: your branch is $3 commits behind origin/$br (behind for $4 min) and holds $2 unlanded. Commit first (never git stash), then git fetch --all -p, git pull --rebase and rebase onto origin/$br now (every 5 min), plain rebase with your commit identity, never -i; no gate and no push for it; a conflict: stop, git rebase --abort, post BLOCKED BY rebase conflict with <sha / lane> IN <your topic>, BECAUSE <files> and send the same line to the orchestrator (seed INTEGRATION (3b), owner HUM-10 t1 feb11733, SPL-8224)."
-  local send=(bash "$_here/spool-send.sh")
-  [ -z "${LANE_BEHIND_SEND:-}" ] || send=("$LANE_BEHIND_SEND")
-  # spool-send.sh exits 5, 6 and 7 AFTER delivering (no live window, unsent
-  # text at the prompt, agent exited): the note is in the inbox, so it counts
-  # and is stamped, or the next run sends it again (R7 c-233 W1). 9>&-: a
-  # child the sender detaches must not keep the nudge lock.
-  local rc=0
-  "${send[@]}" --from "${LANE_BEHIND_FROM:-${SPOOL_ORCHESTRATOR_ID:-$(spl_role_seat 1)}}" \
-    --to "$id" --kind note --no-ask --body "$body" >/dev/null 2>&1 9>&- || rc=$?
-  case "$rc" in
-    0|5|6|7) mkdir -p "$R/$id/lifetime" && echo "$now" >"$stamp"; echo "NUDGED $id" ;;
-    *) echo "WARN nudge to $id failed (rc $rc)" >&2 ;;
-  esac
 }
 
 lanes="$(live_lanes)"
@@ -137,12 +115,3 @@ printf '%s\n' "$bs" | awk -v n="$n" -v d="$due" '
   NF { b[++i] = $1 }
   END { med = n ? (n % 2 ? b[(n + 1) / 2] : int((b[n / 2] + b[n / 2 + 1]) / 2)) : 0
         printf "lanes=%d due=%d median_behind=%d max_behind=%d\n", n, d, med, n ? b[n] : 0 }'
-[ "$nudge" = 1 ] || exit 0
-# One nudge run at a time per spool root: two runs that read the same stamps
-# before either wrote one would both send (R7 c-215 N1).
-exec 9>"$R/.lane-behind-nudge.lock"
-flock -w 120 9 || { echo "WARN $R/.lane-behind-nudge.lock stayed locked; no nudge sent" >&2; exit 0; }
-while read -r id a b bm st; do
-  [ "$st" = DUE ] || continue
-  send_nudge "$id" "${a#ahead=}" "${b#behind=}" "${bm#behind_min=}"
-done <<<"$rows"

@@ -1,0 +1,24 @@
+# scheduled-prompts.list - the prompts every box sends to its running agents on
+# a schedule (SPL-9915; owner HUM-10, t1 b6081470, msg db71d01b: "a scheduled
+# multicast call, which could be triggered via cron to prompt the running
+# agents with anything"). Sent by the box-crons.manifest row
+# `scheduled-prompts` (features/spawn-agents/scripts/scheduled-prompts.sh).
+# A new prompt = one more line. A broken line is skipped and reported to the
+# orchestrator; the other lines still run.
+#
+# Fields separated by `|` (blanks around a field trimmed):
+#   name     - [a-z0-9-]+, at most 32, unique; the spool task is prompt-<name>
+#   every    - minutes between two asks of one agent, 5..10080
+#   audience - all: every running agent of the box, of every vendor
+#              unlanded: only agents whose branch holds commits not on
+#              origin/master; never a review seat (its commit is fixed)
+#              add +seats for the role seats too (001-003): they get no
+#              prompt without it
+#   boxes    - all, or box roles (box.env BOX_CRONS_ROLES), comma-separated:
+#              the line is for the boxes with one of them (no box name here)
+#   text     - one line, the last field (it may hold `|`). With unlanded,
+#              {branch} {ahead} {behind} are filled in per agent. Keep it
+#              under 600 characters: the line typed at a prompt is cut there
+#
+# name | every | audience | boxes | text
+rebase | 5     | unlanded | all   | HUM-10's order: did you rebase during the last 5 minutes? If not, rebase now. Your branch {branch} is {behind} commits behind origin/master and holds {ahead} not on it. Commit first (never git stash), git fetch --all -p, then a plain git rebase origin/master with your commit identity (never -i); no test run, no push for it. A conflict: git rebase --abort, post BLOCKED BY rebase conflict with <sha / lane> IN <your topic>, BECAUSE <files>, and send the same line to the orchestrator.

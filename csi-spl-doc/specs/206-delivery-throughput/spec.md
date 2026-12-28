@@ -793,27 +793,47 @@ the tick skips a rebase in progress.
    BECAUSE <files>` and sends the same line to the orchestrator (owner msg
    4fd9909e, 2026-12-17 08:55Z).
 2. The count: `spawn-agents/scripts/lane-behind-report.sh`
-   (`cd csi-spl-orc && ./run -a do_spl_lane_behind`), per live lane with
+   (`cd csi-spl-orc && ./run -a do_spl_lane_behind`), per live lane, no
+   role or review seat, with
    unlanded work `<ID> ahead= behind= behind_min= DUE|ok` (DUE at 10 behind
    or 5 min behind, `LANE_BEHIND_MIN`), then `lanes= due= median_behind= max_behind=`.
-3. The nudge: `DRY_RUN=0 ./run -a do_spl_lane_behind` sends each DUE lane
-   one spool note `REBASE-DUE: ...` from the orchestrator id, at most one
-   per hour per lane (stamp `<ID>/lifetime/rebase-due`). It never rebases a
-   lane itself. Its cron line, every 15 min:
-   `DRY_RUN=0 ./run -a do_spl_lane_behind_install_cron` from the main
-   checkout (tag `# csi-spl:lane-behind`).
+3. The prompt (SPL-9915; owner HUM-10, t1 b6081470, 2026-12-28, msg
+   db71d01b: "a scheduled multicast call, which could be triggered via cron
+   to prompt the running agents with anything. The first prompt will be to
+   rebase every 5 minutes"; it replaces the hourly nudge): the list
+   `csi-spl-orc/cnf/box-crons/scheduled-prompts.list` holds one line per
+   prompt, `name | every | audience | boxes | text`; a new prompt is one more
+   line. The box cron row `scheduled-prompts` runs
+   `spawn-agents/scripts/scheduled-prompts.sh` every minute on every box. It
+   sends each running agent, of every vendor, what is due as one spool note
+   from the orchestrator id on the task `prompt-<name>`. The first line,
+   `rebase`, asks every agent with commits not on origin/master every 5 min.
+   - Not asked: a role seat (unless the line says `+seats`), for `unlanded` a
+     review seat or a rebase in progress, an agent whose pane is gone, at its
+     shell or retiring, and a new agent in its first interval.
+   - An agent whose pre-push gate, `do_spl_review_ready` or push worker runs
+     is asked by the first run after it ends (a minute later at most).
+   - An agent that has not read the last copy gets no second one; the log
+     shows how many asks the copy stands for. A paused agent finds one copy.
+   - At most 8 agents are woken per run (`PROMPTS_WAKE_MAX`).
+   - The log, `scheduled-prompts/cron.log`, ends each run with `prompt=
+     asked= unread= failed= later= bad=`. A broken line is skipped, the
+     others run; it, and a run in which every send failed (exit 1), is one
+     note to the orchestrator.
+   It never rebases a lane itself. By hand: `scheduled-prompts.sh --dry-run`.
+   The older hand line `# csi-spl:lane-behind` runs the same program until
+   `DRY_RUN=0 ./run -a do_spl_lane_behind_install_cron` removes it.
 
 **Keeps.** No gate slot, no push and no change to `do_spl_push_master`, the
 land queue or the train (F3): the rebase is the lane's own, in its own
 worktree.
 
 **Measure.** `median_behind` and `max_behind` of `do_spl_lane_behind` on
-one box, before and 2 h after the cron line is installed, with n (`lanes=`).
+one box, before and 2 h after the cron row is installed, with n (`lanes=`).
 Target: every lane with work at most 5 min or 10 commits behind (`due=0`
 between nudges).
 
-**Undo.** `LANE_BEHIND_CRON_ACTION=remove DRY_RUN=0 ./run -a
-do_spl_lane_behind_install_cron`; the seed line is one revert.
+**Undo.** Take the `rebase` line out of the list; the seed line is one revert.
 
 ### 2.10 F10: lane shares instead of the gate-slot count (SPL-8315)
 

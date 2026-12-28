@@ -181,7 +181,7 @@ on the left. Phones are unchanged: one pane at a time.
 
 ## 6. Draggable Pane Dividers
 
-The vertical borders separating Pane 1, Pane 2, and Pane 3 are interactive, accessible splitters (`PaneDivider`):
+The vertical borders separating Pane 1, Pane 2, and Pane 3 are interactive, accessible splitters (`PaneDivider`). Between the topic list and the open discussion a thin dark line with a soft shadow marks the border; you grab it just beside that line:
 
 ### 6.1 Mouse & Touch Controls
 - **Hover**: Hovering over the seam reveals a subtle highlight bar and a horizontal resize cursor (`col-resize`).

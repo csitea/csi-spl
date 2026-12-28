@@ -793,6 +793,21 @@ html.pane-dragging * {
   /* 050: anchor for the bottom-corner collapse triangle */
   position: relative;
 }
+/* SPL-9805, spec 078 3.7 (owner HUM-10, t1 88cf7e74, msg 9f792a89): beside
+   the list the edge is one device pixel in the muted tone, with a soft
+   shadow onto the list: the text colour thinned, so in a dark theme, where a
+   dark shadow does not show, it is a faint light one. Stacked, the divider's
+   accent line casts it. Up here, before the shared focus section, whose
+   shadows may only name the ring's tokens (focus-tokens.test.mjs). */
+@media (min-width: 821px) {
+  .topic { --pane-shade: -2px; border-left: 0; border-inline-start: 0.5px solid var(--color-muted); }
+  [dir="rtl"] .topic { --pane-shade: 2px; }
+}
+@media screen and (min-width: 821px) {
+  .topic { box-shadow: var(--pane-shade) 0 6px color-mix(in srgb, var(--color-fg) 24%, transparent); }
+  .spool-shell[data-pane-arrange="stacked"] > .pane-divider[data-pane="topic"]::after { box-shadow: 0 -2px 6px color-mix(in srgb, var(--color-fg) 24%, transparent); }
+  .spool-shell[data-pane-stack="topic-top"] > .pane-divider[data-pane="topic"]::after { box-shadow: 0 2px 6px color-mix(in srgb, var(--color-fg) 24%, transparent); }
+}
 /* Owner 2026-09-26 (prd topic b8cbfbe1): the thread header - Close first,
    then the title. SPL-1133: Close is first in Mac style (the default) and
    last in Windows style (UiCloseButton). SPL-5349 (owner HUM-10, t1
@@ -1386,6 +1401,13 @@ html.pane-dragging * {
   }
   .pane-divider[data-pane="topic"] { display: none; }
   .pane-divider[data-pane="issue"] { display: none; }
+}
+/* SPL-9805: the overlay sits at the right edge in both directions, so its
+   line is on its left in both */
+@media (min-width: 821px) and (max-width: 1100px) {
+  .spool-shell > .live-pane { border-inline-start: 0; border-left: 0.5px solid var(--color-muted); }
+}
+@media (max-width: 1100px) {
   /* SPL-6894: a thread pane collapsed to its strip (spec 050) leaves the
      overlay and sits in the row like the other strips, so it never covers
      the channels strip (RTL) or runs past the window edge */
@@ -1843,6 +1865,7 @@ form.composer.omnibox--called .omnibox-field { animation: omnibox-called-field 1
   .spool-shell[data-collapse-threads="1"] > .topic {
     border-inline: 1px solid var(--color-border);
   }
+  .spool-shell[data-collapse-threads="1"] > .topic { box-shadow: none; }
   /* 80e40aca: when two strips sit side by side (the hidden divider leaves them
      flush) put a real 6px gap between them so each is its own clearly separate,
      easy-to-hit control — not one 32px sliver. The filler pane gives up the 6px. */
@@ -2067,7 +2090,7 @@ form.composer.omnibox--called .omnibox-field { animation: omnibox-called-field 1
     inset: auto;
     width: auto;
     height: var(--topic-h, 50%);
-    border-left: 0;
+    border-inline: 0;
     border-top: 1px solid var(--color-border);
     box-shadow: none;
     z-index: auto;

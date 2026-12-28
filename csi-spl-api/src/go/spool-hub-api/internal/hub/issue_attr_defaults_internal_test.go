@@ -99,6 +99,7 @@ func TestIssueAttrsOf(t *testing.T) {
 // default lines into it).
 func TestIssueAttrDefaultsCreate(t *testing.T) {
 	r := newTaskRig(t)
+	r.s.o.IssueAttrs = IssueAttrsRequired // the switch under which the hub wrote the default lines; TestMain lowers it
 	ctx := context.Background()
 	for _, desc := range []string{"", "## Source\nx\n\nContext / Why: \nScope & Non-Goals: \n"} {
 		title, ds := "bare", []string{r.post(t, "ops", "", "HUM-1", "a discussion")}

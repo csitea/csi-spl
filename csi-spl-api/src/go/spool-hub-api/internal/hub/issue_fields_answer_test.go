@@ -159,6 +159,52 @@ func TestIssueFieldsRefused(t *testing.T) {
 	})
 }
 
+// A cleared field writes "to be defined" over its line's value; when that takes
+// the description past the limit the update is refused and the row stays as it
+// was. RED CONTROL: skip the length check of description in store checkIssue; on
+// Postgres also drop issues_description_check, which refuses it on its own.
+func TestIssueFieldsClearPastMax(t *testing.T) {
+	eachIssueDoor(t, func(t *testing.T, e *env, tid string, do issueDoor) {
+		head := "Context / Why: why\n\nDefinition of Done:\n- Review passed: ok\n"
+		// The clear of "ok" passes the limit by one character.
+		grow := len(store.IssueFieldUnset) - len("ok")
+		fit := head + strings.Repeat("ä", store.IssueDescriptionMax-grow-len(head))
+		desc := fit + "ä"
+		if _, tok := do("create", "", obj{"title": "x", "description": desc}); tok != "" {
+			t.Fatalf("create: %s", tok)
+		}
+		kept := func(what, desc string, want obj) {
+			t.Helper()
+			i, err := e.st.(store.Issues).GetIssue(context.Background(), tid, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if i.Description != desc {
+				t.Errorf("%s: the stored description changed: %d bytes, want %d", what, len(i.Description), len(desc))
+			}
+			wantFields(t, what, storedFields(t, e, tid, 1), want)
+		}
+		was := obj{"attr_context": "why", "dod_review": "ok"}
+		if _, tok := do("update", "SPL-1", obj{"dod_review": ""}); tok != "bad_issue" {
+			t.Errorf("clear past the limit: %q, want bad_issue", tok)
+		}
+		kept("after the refusal", desc, was)
+		if st, out := call(t, e, tid, http.MethodPatch, "/v1/issues/SPL-1", "HUM-1", obj{"dod_review": ""}); st != http.StatusBadRequest || out["error"] != "bad_issue" {
+			t.Errorf("clear past the limit: %d %v, want 400 bad_issue", st, out["error"])
+		}
+		kept("after the 400", desc, was)
+		// One character less and the same clear fits exactly.
+		if _, tok := do("update", "SPL-1", obj{"description": fit}); tok != "" {
+			t.Fatalf("shorten: %s", tok)
+		}
+		if _, tok := do("update", "SPL-1", obj{"dod_review": ""}); tok != "" {
+			t.Errorf("clear up to the limit: %s", tok)
+		}
+		kept("cleared at the limit", strings.Replace(fit, "passed: ok", "passed: "+store.IssueFieldUnset, 1),
+			obj{"attr_context": "why", "dod_review": store.IssueFieldUnset})
+	})
+}
+
 func TestIssueFieldsOldIssueAndList(t *testing.T) {
 	eachIssueDoor(t, func(t *testing.T, e *env, tid string, do issueDoor) {
 		oldIssue(t, e, tid, linesOf(fieldSet("l-", "Bug, prio 1")))

@@ -22,7 +22,7 @@ import (
 // tax_snapshots row. Each count line reads docs/vendor_keys/netvisor/tax:
 //   (1a) a plain operator_scope count reads 1/0/0/0;
 //   (1b) the counter role with its permissive USING (true) policy ONLY (the
-//        14 restrictive policies put back as they were before 0414, in a
+//        15 restrictive policies, 0414's 14 and rdb 0443's, put back as before, in a
 //        rolled-back transaction) still reads 1/1/0/0, and the door refuses
 //        to count there rather than read it;
 //   (1c) with 0414's ALTER POLICY terms, spool_workspace_table_counts reads
@@ -200,8 +200,8 @@ func TestWorkspaceDeleteCounterReadsBlindRows(t *testing.T) {
 			return err
 		}
 		t.Logf("1b counter, permissive only (%d terms undone): %s", n, line)
-		if n != 14 || line != "1/1/0/0" {
-			t.Errorf("1b: %d terms undone, counter reads %s; want 14 and 1/1/0/0", n, line)
+		if n != 15 || line != "1/1/0/0" {
+			t.Errorf("1b: %d terms undone, counter reads %s; want 15 and 1/1/0/0", n, line)
 		}
 		if _, err := tx.Exec(ctx, `RESET ROLE`); err != nil {
 			return err
@@ -277,8 +277,8 @@ func TestWorkspaceDeleteCounterDoorRefuses(t *testing.T) {
 
 // TestWorkspaceDeleteCounterCatalogue pins 0414's door: the function's
 // owner is a NOLOGIN NOBYPASSRLS role this login does not inherit, PUBLIC
-// has no EXECUTE, the role has no write grant, and exactly 14 restrictive
-// policies name it.
+// has no EXECUTE, the role has no write grant, and exactly 15 restrictive
+// policies name it (0414's 14 and rdb 0443's account_transactions.owner_scope).
 func TestWorkspaceDeleteCounterCatalogue(t *testing.T) {
 	pg := wsdPG(t)
 	ctx := context.Background()
@@ -294,10 +294,10 @@ func TestWorkspaceDeleteCounterCatalogue(t *testing.T) {
 				WHERE p.proname = 'spool_workspace_table_counts' AND a.grantee = 0)`},
 		{"no write grant", `SELECT NOT EXISTS (SELECT 1 FROM information_schema.role_table_grants
 				WHERE grantee = 'spool_workspace_counter' AND privilege_type <> 'SELECT')`},
-		{"14 restrictive policies name the counter", `SELECT count(*) = 14 FROM pg_policy p
+		{"15 restrictive policies name the counter", `SELECT count(*) = 15 FROM pg_policy p
 				WHERE NOT p.polpermissive AND pg_get_expr(p.polqual, p.polrelid) LIKE '%spool_workspace_counter%'`},
-		{"a permissive counter policy on exactly the 8 tables no operator_scope read covers", `SELECT array_agg(c.relname::text ORDER BY c.relname) =
-				ARRAY['netvisor_card_cost_lines', 'netvisor_forecast_items', 'netvisor_settings', 'netvisor_snapshots',
+		{"a permissive counter policy on exactly the 9 tables no operator_scope read covers", `SELECT array_agg(c.relname::text ORDER BY c.relname) =
+				ARRAY['account_transactions', 'netvisor_card_cost_lines', 'netvisor_forecast_items', 'netvisor_settings', 'netvisor_snapshots',
 				      'saved_views', 'tax_documents', 'tax_snapshots', 'workspace_vendor_keys']
 			FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid WHERE p.polname = 'workspace_counter_read'`},
 		{"the journal: forced RLS, operator_scope only", `SELECT c.relrowsecurity AND c.relforcerowsecurity

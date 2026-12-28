@@ -813,6 +813,14 @@ func seedTenantAll(t *testing.T, pg *Postgres) crossSeed {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// account_transactions (rdb 0443, spec 125 section 12, SPL-9927): one
+	// invented row of atOwner, raw in the owner's scope (no store API).
+	if err := crossScope(ctx, pg, "account_transactions", s.tenant, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, atInsert, s.tenant, atOwner, s.marker)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	// drive_uploads, drive_upload_events (rdb 0428, spec 194 B3, SPL-9141):
 	// one queued upload of an invented file, through the store API (it
 	// writes the queue event too).
@@ -1013,6 +1021,10 @@ var taxTables = map[string]bool{"tax_snapshots": true, "tax_documents": true}
 // them in the scope of svOwner, the owner seedTenantAll files them under.
 var viewOwnerTables = map[string]bool{"saved_views": true}
 
+// humanOwnerTables show a row to the human named on it alone (rdb 0443
+// account_transactions): the census reads and writes them as atOwner.
+var humanOwnerTables = map[string]bool{"account_transactions": true}
+
 // nvsOwnerOf is tenant's Netvisor owner, read in the ingest scope.
 func nvsOwnerOf(ctx context.Context, pg *Postgres, tenant string) (owner string, err error) {
 	err = pg.inNetvisorIngest(ctx, tenant, func(tx pgx.Tx) error {
@@ -1035,6 +1047,14 @@ func crossScope(ctx context.Context, pg *Postgres, tb, tenant string, fn func(pg
 			return fn(tx)
 		})
 	}
+	if humanOwnerTables[tb] {
+		return pgx.BeginFunc(ctx, pg.pool, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, atScopeHuman, tenant, atOwner); err != nil {
+				return err
+			}
+			return fn(tx)
+		})
+	}
 	if !ownerScopedTables[tb] {
 		return pg.inTenant(ctx, tenant, fn)
 	}
@@ -1051,7 +1071,7 @@ func countOf(t *testing.T, pg *Postgres, tb, tenant string) int {
 	t.Helper()
 	var n int
 	run := pg.asOperator
-	if operatorBlindTables[tb] || ownerScopedTables[tb] || taxTables[tb] || viewOwnerTables[tb] {
+	if operatorBlindTables[tb] || ownerScopedTables[tb] || taxTables[tb] || viewOwnerTables[tb] || humanOwnerTables[tb] {
 		run = func(ctx context.Context, fn func(pgx.Tx) error) error { return crossScope(ctx, pg, tb, tenant, fn) }
 	}
 	if err := run(context.Background(), func(tx pgx.Tx) error {

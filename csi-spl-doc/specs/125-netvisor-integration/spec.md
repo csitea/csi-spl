@@ -918,3 +918,26 @@ The dispatcher asks them as one form. Each has a recommendation.
 | Q7 | How do the tables change? | **A** new tables, filled again by the next sync, the old ones dropped after (F1, F5); **B** `ALTER TABLE ... RENAME` in place; **C** new tables plus a copy of the rows | **A**: the snapshots are derived and the source is Netvisor; B breaks the hub revision still serving during the rollout |
 | Q8 | Where does this spec go? | **A** spec 125 and the Netvisor docs move to `csi-int-nvs-doc`; csi-spl gets a short connector spec; **B** spec 125 stays in csi-spl | **A**: it follows `msg:8ab39b9d` |
 | Q9 | The connector line against the other lines of the same person, component and month? | **A** a hand-typed line wins (the connector line is skipped and counted); a `computed:` line is replaced by the connector line; **B** the connector line replaces both; **C** the connector line replaces neither (the `computed:` line stays and the month counts twice) | **A**: nobody's typed work is overwritten, and nothing counts twice (spec 123 16.4) |
+
+## 12. Bank account transactions (`account_transactions`, rdb `0443`, `SPL-9927`)
+
+The table `account_transactions` holds one row per bank transaction of a
+workspace, as the bank's own web page shows it: the company's account and
+card and the owner's private account and card (`holder`, `source_kind`;
+a card keeps only its last 4 digits), with every field the bank shows in
+`details`. The owner asked for it so he need not sign in to the bank each
+time (`HUM-10`, `csitea` topic `d60edc91`, `msg:ca7e2e00`). Each load sets
+`last_refreshed_at` on every row of the account, so `max(last_refreshed_at)`
+is when the data was last refreshed (`msg:a297f5ae`), also when a load
+brings no new row. The data comes from the bank page through a CSV kept on
+the owner's main box, loaded from there; no row is seeded by a migration. Access
+is the `0255` shape: the workspace's `tenant_scope` plus a RESTRICTIVE
+`owner_scope`, so only the human named in `owner_human_id` reads or writes
+a row; another member, a scope with no human, another workspace and the
+operator scope read and write 0 rows (`account_transactions_test.go`); the
+workspace delete's counting door (rdb `0414`) counts its rows, no more. The
+first creation, on prd, was by hand on the owner's order (`msg:097e37b8`:
+"just appl the table to the db ad-hoc , add the sql code with the proper
+commit on the lane later one"); `0443` carries the same DDL, so on prd it
+changes no column or row and on dev it builds the table, plus the counting
+door's grant and policy, which the hand DDL lacked.

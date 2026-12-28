@@ -128,7 +128,7 @@ var cascadeTables = concat(
 		"hours_entry_spans", "hours_holidays", "hours_jobs", "hours_member_pins", "hours_minutes", "hours_ops",
 		"hours_periods", "hours_plan", "hours_standard_days", "hours_terminals"),
 	cascade("costs, income, tax, plans and marketing",
-		"cost_lines", "income_invoices", "marketing_channels", "marketing_drafts", "marketing_posts",
+		"account_transactions", "cost_lines", "income_invoices", "marketing_channels", "marketing_drafts", "marketing_posts",
 		"netvisor_card_cost_lines", "netvisor_forecast_items", "netvisor_settings", "netvisor_snapshots",
 		"price_plan_lines", "price_plans", "tax_documents", "tax_snapshots", "tenant_seat_periods",
 		"token_budgets", "workspace_orders"),

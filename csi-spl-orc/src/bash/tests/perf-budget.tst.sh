@@ -98,7 +98,7 @@ PY
 
 printf '%s\n' '{"ceilings":{"ci_initial_gzip_kb":0,"ci_home_gzip_kb":99999}}' >"$T/over.json"
 printf '%s\n' '{"ceilings":{"ci_initial_gzip_kb":99999,"ci_home_gzip_kb":99999}}' >"$T/under.json"
-python3 "$PY" bundle --pub "$T/pub" --budgets "$T/over.json" >"$T/bout" 2>&1
+env -u GITHUB_ACTIONS python3 "$PY" bundle --pub "$T/pub" --budgets "$T/over.json" >"$T/bout" 2>&1
 rc=$?
 [[ $rc -eq 0 ]] && grep -q '^WARN ci_initial_gzip_kb ' "$T/bout" && grep -q '^WARNING package size: ci_initial_gzip_kb .*Largest: .*\.js .* KB' "$T/bout" \
   && ! grep -q '^::warning' "$T/bout" \

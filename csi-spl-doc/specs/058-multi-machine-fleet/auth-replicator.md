@@ -211,8 +211,16 @@ replaces a main login only while it is still that account. The sync checks the
 label at its own read, and the helper checks it again on the target box, with
 the sha of the token file, directly before each write; anything else (another
 sign-in, a renewal in between, no label) is REFUSED, exit 2, and a login signed
-in meanwhile stays, also when the proof fails. The check and the `mv` are two
-steps: a sign-in in the short gap between them is not seen.
+in meanwhile stays, also when the proof fails, but for three cases. The check
+and the `mv` are two steps, in the write and in the put back: a sign-in in the
+short gap between them is not seen. After a failed proof a changed token beside
+the source's label counts as the proof's own renewal, so the put back also
+undoes a sign-in that has written only its token file by then, and a new sign-in
+to the source's own account. The helper writes only what the source had when it
+was read: a source that answers nothing, a part or another login writes nothing.
+When the answer of a write is lost, the put back knows the copy by its
+renewal-blind id; a file it cannot read is a put back that FAILED, never another
+login.
 `LOGIN_CLAUDE_BIN=<absolute path on the target box>`: the proof runs exactly
 that program, whatever the PATH holds; no executable file there is a FATAL,
 exit 1, before anything is written. The replicator sets neither. Tests:

@@ -67,6 +67,9 @@
 #      another label or none at the first read -> REFUSED, exit 2; the named
 #      account -> replaced though older, proven; its own failed proof -> put
 #      back; another form, no go or slot 2 -> FATAL, exit 1
+#  19f. every step of the copy and the put back fails once (c19_fault), with
+#      CRED_REPLACE_ONLY set and unset, the target here and a peer: both files are
+#      byte for byte the old ones, or the put back says FAILED and the .bak is there
 #  20. (SPL-9889) LOGIN_CLAUDE_BIN: a failing claude first in the system part of
 #      the PATH is started 0 times, the named one proves; no executable file ->
 #      FATAL, exit 1, nothing written
@@ -308,9 +311,9 @@ EOF
   [[ $rc == 1 && "$out" == *"FAILED the copy of file 1"*restored* ]] && grep -q at-WRONG "$T/c18landed" &&
     cmp -s "$T/c18old" "$PH/.claude/.credentials.json" && [[ ! -s "$PLOG" ]] || { echo "  rc=$rc out=$out"; return 1; }
 }
-# 19: signin DIR both|cred|gone: what another person's sign-in leaves in DIR
+# 19: signin DIR both|cred|json|gone: what another person's sign-in leaves in DIR
 signin() { [[ "$2" == gone ]] && { rm -f "$1/.claude/.credentials.json"; return; }
-  cp "$T/new/.claude/.credentials.json" "$1/.claude/.credentials.json"; [[ "$2" == cred ]] || cp "$T/new/.claude.json" "$1/.claude.json"; }
+  [[ "$2" == json ]] || cp "$T/new/.claude/.credentials.json" "$1/.claude/.credentials.json"; [[ "$2" == cred ]] || cp "$T/new/.claude.json" "$1/.claude.json"; }
 export -f signin
 same() { cmp -s "$1/.claude/.credentials.json" "$2/.claude/.credentials.json" && cmp -s "$1/.claude.json" "$2/.claude.json"; }
 # c19_fix DIR: DIR holds uuid-b's login (kept in $T/old), the other home an older one of uuid-a
@@ -322,7 +325,7 @@ c19_run() { local r="$1" d="$2" s=box-a t=box-b h="$3"; shift 3; [[ "$d" == "$HH
   "$r" CRED_VENDOR=claude CRED_SRC_BOX=$s CRED_DST_BOX=$t DRY_RUN=0 CRED_REPLACE_ACCOUNT="$GO" CRED_REPLACE_ONLY="$(lab uuid-b)" \
     CRED_PEER_CMD="h() { [[ \"\$2\" != ${h% *} ]] || signin $d ${h#* }; $PCMD \"\$@\"; }; h" "$@"; }
 c19_race() { local r="$1" out rc v d op what want
-  for v in "$HH fget both" "$HH fget cred" "$HH fget gone" "$HH facctget both" "$PH fput both" "$PH facctput both"; do
+  for v in "$HH fget both" "$HH fget cred" "$HH fget gone" "$HH fget json" "$HH facctget both" "$HH facctget json" "$PH fput both" "$PH fput json" "$PH facctput both" "$PH facctput json"; do
     read -r d op what <<<"$v"; c19_fix "$d"; want="$T/new"
     [[ "$what" == both ]] || { want="$T/want"; rm -rf "$want"; cp -r "$T/old" "$want"; signin "$want" "$what"; }
     out="$(c19_run "$r" "$d" "$op $what")"; rc=$?; ALL+="$out"
@@ -352,10 +355,70 @@ c19_named() { local r="$1" out rc d
   done
 }
 c19_form() { local r="$1" out rc v
-  for v in CRED_REPLACE_ONLY=uuid-b "CRED_REPLACE_ONLY=$(lab uuid-b)0" CRED_REPLACE_ACCOUNT= CRED_SLOT=2; do
-    c19_fix "$HH"; out="$(c19_run "$r" "$HH" "- -" "$v")"; rc=$?; ALL+="$out"
+  for v in CRED_REPLACE_ONLY=uuid-b "CRED_REPLACE_ONLY=$(lab uuid-b)0" CRED_REPLACE_ACCOUNT= CRED_SLOT=2 "CRED_SLOT=2 CRED_SRC_BOX= CRED_DST_BOX="; do
+    # shellcheck disable=SC2086  # one or more VAR=value
+    c19_fix "$HH"; out="$(c19_run "$r" "$HH" "- -" $v)"; rc=$?; ALL+="$out"
     [[ $rc == 1 && "$out" == *"FATAL CRED_REPLACE_ONLY must be"* ]] && same "$T/old" "$HH" || { echo "  $v rc=$rc out=$out"; return 1; }
   done
+}
+# 19f: a tree whose helper is $T/flt.sh, here and as the peer's. It fails call N of
+# OP at the source (S) or the target (T), FLT="<S|T> OP N HOW": none = not run, no
+# answer; lost = run, the answer lost; cut = half the answer; other = another
+# account's; nosu = no command as the agent user runs; nomv = its mv fails; late =
+# lost, then another sign-in. $T/fired = the fault was met.
+flt_make() { local d="$T/flt/csi-spl-orc"; mkdir -p "$d/src/bash/scripts"; ln -sfn "$PROJ_ROOT/lib" "$d/lib"; ln -sfn "$PROJ_ROOT/src/bash/run" "$d/src/bash/run"
+  printf '#!/bin/bash\n[[ "$1" == mv ]] && exit 1\nexec "$@"\n' > "$T/nomv"; chmod +x "$T/nomv"
+  cat > "$T/flt.sh" <<EOF
+read -r at op n how <<<"\${FLT:-- - 0 -}"; me=S; [[ "\$LOGIN_AGENT_HOME" == "\$FLT_DIR" ]] && me=T
+[[ "\$me \$1" == "\$at \$op" ]] && { echo x >> "$T/calls"; [[ "\$n" == all || \$(wc -l < "$T/calls") == "\$n" ]]; } || exec bash "$CRED" "\$@"
+echo "\$FLT" >> "$T/fired"
+case "\$how" in
+  none) exit 255 ;;
+  lost) bash "$CRED" "\$@" >/dev/null; exit 255 ;;
+  late) bash "$CRED" "\$@" >/dev/null; signin "\$FLT_DIR" both; exit 255 ;;
+  cut) bash "$CRED" "\$@" | head -c 40 ;;
+  other) echo '{"oauthAccount":{"accountUuid":"uuid-d"},"hasCompletedOnboarding":true}' ;;
+  nosu) LOGIN_SUDO=false exec bash "$CRED" "\$@" ;;
+  nomv) LOGIN_SUDO="$T/nomv" exec bash "$CRED" "\$@" ;;
+esac
+EOF
+  cp "$T/flt.sh" "$d/src/bash/scripts/agent-login-cred.sh"; }
+frun() { IN_ORC_RUN="spl-agent-cred-sync spl-agent-login2-sync" runner "$T/flt/csi-spl-orc" "$@"; }
+# c19_flt DIR set|"" RENEW FLT [VAR=value...]: one sync into DIR with that fault: out, rc
+c19_flt() { local d="$1" only="$2" renew="$3" flt="$4"; shift 4
+  c19_fix "$d"; rm -f "$T/calls" "$T/fired"; echo "SPOOL_LOGIN_RENEW=$renew" | tee "$T/spool/box.env" > "$PENV"; [[ "$only" == set ]] && only="$(lab uuid-b)"
+  out="$(PCMD="${PCMD/"bash $CRED"/"bash $T/flt.sh"}" c19_run frun "$d" "- -" CRED_REPLACE_ONLY="$only" FLT="$flt" FLT_DIR="$d" "$@")"; rc=$?; ALL+="$out"
+  : > "$PENV"; : > "$T/spool/box.env"; }
+# flt_lane HH|PH set|"": every fault for that target, in a temp tree of its own
+flt_lane() { local out rc only="$2" d f n="$T/lane-$1-$2" bad=0; mkdir -p "$n/spool"
+  PCMD="${PCMD//"$T/"/"$n/"}"; T="$n" HH="$n/h" PH="$n/p" PLOG="$n/probe.log" PENV="$n/peer-box.env"; d="${!1}"; ALL=""; flt_make
+  # the old login stays, or is back
+  for f in "1 S fstat 1 none" "1 T fstat 1 none" "1 S facct 1 none" "1 T facct 1 none" "1 S fget 1 none" "1 S fget 1 cut" "1 S fget 2 none" "1 S fget 2 cut" "1 S fget all none" "0 S fget 1 none" "0 S fget 2 none" \
+    "1 T fput 1 none" "0 T fput 1 lost" "1 T fput 1 lost" "1 T fput 1 nosu" "1 T fput 1 nomv" "1 S facctget 1 none" "1 S facctget 1 cut" "1 S facctget 1 other" \
+    "0 T facctput 1 none" "0 T facctput 1 lost" "1 T facctput 1 nosu" "1 T facctput 1 nomv" "0 T fprobe 1 none" "1 T fprobe 1 lost"; do
+    # unset: one source read, and the account fields as they came, as before
+    [[ -z "$only" && "$f" =~ ^1\ S\ (fget\ 2|.*other) ]] && continue
+    c19_flt "$d" "$only" "${f%% *}" "${f#* }"
+    [[ -s "$T/fired" && $rc != 0 && "$out" != *"put-back FAILED"* ]] && same "$T/old" "$d" && [[ -z "$(find "$d" -name '.cred-in*' -o -name '.acct-in*')" ]] ||
+      { echo "  $1 only='$only' $f rc=$rc out=$out"; bad=1; }
+  done
+  # the put back itself fails: said, and the old file is in its .bak
+  for f in "1 none" "1 nosu" "1 nomv" "2 none" "2 nomv"; do
+    [[ -z "$only" && "$f" == *nosu ]] && continue # unset: answers "kept", as before
+    c19_flt "$d" "$only" 1 "T frestore $f" FAKE_PROOF_OUT='please run /login'
+    [[ -s "$T/fired" && $rc == 1 && "$out" == *"put-back FAILED"* ]] &&
+      if [[ "$f" == 1* ]]; then cmp -s "$T/old/.claude/.credentials.json" "$d"/.claude/.credentials.json.bak-cred-*; else cmp -s "$T/old/.claude.json" "$d"/.claude.json.bak-cred-*; fi ||
+      { echo "  $1 only='$only' frestore $f rc=$rc out=$out"; bad=1; }
+  done
+  # the answer is lost, then another sign-in: that one stays
+  [[ -z "$only" ]] || for f in fput facctput; do c19_flt "$d" set 0 "T $f 1 late"
+    [[ $rc == 1 && "$out" == *left* ]] && same "$T/new" "$d" || { echo "  $1 $f late rc=$rc out=$out"; bad=1; }; done
+  printf '%s' "$ALL" > "$T/all"; return $bad
+}
+c19_fault() { local d o p=() bad=0
+  for d in HH PH; do for o in set ''; do (flt_lane $d "$o") > "$T/lane-$d-$o.msg" & p+=($!); done; done
+  for o in "${p[@]}"; do wait "$o" || bad=1; done
+  cat "$T"/lane-*.msg; ALL+="$(cat "$T"/lane-*/all)"; return $bad
 }
 # 20: a copy of the tree whose helper has $T/sys first in the system part of its PATH
 c20_bin() { local run="$1" out rc d="$T/my bin" v
@@ -510,6 +573,7 @@ chk c19_proof run && pass "19. another sign-in during a proof that fails: it sta
 chk c19_label run && pass "19. another label, or none, at the first read: REFUSED, exit 2, nothing written" || fail "19c. $(cat "$T/msg")"
 chk c19_named run && pass "19. the named account: replaced though older, proven; a failed proof: put back" || fail "19d. $(cat "$T/msg")"
 chk c19_form run && pass "19. CRED_REPLACE_ONLY of another form, without the go or for slot 2: FATAL, exit 1" || fail "19e. $(cat "$T/msg")"
+chk c19_fault run && pass "19. each step of the copy and the put back fails once: the old login stays or is back, or the put back says FAILED" || fail "19f. $(cat "$T/msg")"
 chk c20_bin run && pass "20. LOGIN_CLAUDE_BIN: that program alone proves, the failing claude of the PATH starts 0 times; no executable: FATAL" || fail "20. $(cat "$T/msg")"
 
 chk c5_quiet "$ALL" && pass "5. every output: sha prefixes and labels only, no token, path or account id" || fail "5. $(cat "$T/msg")"

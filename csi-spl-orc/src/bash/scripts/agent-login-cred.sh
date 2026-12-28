@@ -70,10 +70,13 @@
 #   agent-login-cred.sh fput     FILE TS    stdin -> FILE as put does (temp + mv,
 #                                600, the old one kept as FILE.bak-cred-TS); "<sha12>"
 #                                (a claude login is stripped as put does)
-#   fput and facctput take four more args, LABEL JSON CRED SHA (SPL-9889): written
+#   fput and facctput take five more args, LABEL JSON CRED SHA IN (SPL-9889): written
 #                                only while JSON's account label is LABEL and CRED's
 #                                sha12 is SHA ("none" = no file), read directly before
-#                                the mv; else "refused", exit 1, nothing written
+#                                the mv; else "refused", exit 1, nothing written. IN is
+#                                the input's sha12 (fput) or label (facctput): a source
+#                                that answered nothing, half or another login writes
+#                                nothing, exit 1 (fput: "unread")
 #   agent-login-cred.sh facct    FILE       the account label of a .claude.json FILE
 #   agent-login-cred.sh facctget FILE       its {oauthAccount, hasCompletedOnboarding}
 #   agent-login-cred.sh facctmail FILE      the sha256 (64 hex) of the account's email,
@@ -82,8 +85,9 @@
 #   agent-login-cred.sh frestore FILE TS [new]  FILE.bak-cred-TS back to FILE; with
 #                                no .bak and "new" (the copy made FILE) it is removed,
 #                                else kept; prints "restored|removed|kept". With "-" or
-#                                new, then SHA LABEL JSON (SPL-9889): only while FILE's
-#                                sha12 is SHA or JSON's label is LABEL, else "left"
+#                                new, then SHA LABEL JSON ID (SPL-9889): only while FILE's
+#                                sha12 is SHA, its ident ID or JSON's label LABEL ("-" =
+#                                not asked), else "left"; not readable = exit 1
 #   agent-login-cred.sh fhas     FILE       "yes" when FILE exists (an empty one too:
 #                                a marker of the login, SPL-7877), else "no"
 #   agent-login-cred.sh fprobe   BIN ENV ARG...  the probe with <home>/.local/bin/BIN
@@ -350,12 +354,12 @@ lc_fput_in() {
   lc_strip_renewal "$1"
 }
 
-# lc_guard_set [LABEL JSON CRED SHA]: what lc_guard asks for; no args = nothing
+# lc_guard_set [LABEL JSON CRED SHA IN]: what lc_guard asks for; no args = nothing
 LC_GUARD=()
 lc_guard_set() {
   [ $# = 0 ] && return 0
-  [[ $# == 4 && "$1" =~ ^acct-[0-9a-f]{8}$ && "$4" =~ ^(none|[0-9a-f]{12})$ ]] || { echo "usage: the guard is LABEL JSON CRED SHA" >&2; exit 2; }
-  LC_GUARD=("$1" "$(lc_rel "$2")" "$(lc_rel "$3")" "$4")
+  [[ $# == 5 && "$1" =~ ^acct-[0-9a-f]{8}$ && "$4" =~ ^(none|[0-9a-f]{12})$ && -n "$5" ]] || { echo "usage: the guard is LABEL JSON CRED SHA IN" >&2; exit 2; }
+  LC_GUARD=("$1" "$(lc_rel "$2")" "$(lc_rel "$3")" "$4" "$5")
 }
 
 # lc_guard: 0 while the login here is still the one the caller read (SPL-9889).
@@ -365,7 +369,10 @@ lc_guard() {
   [ "$(LC_JSON="${LC_GUARD[1]}" lc_acct)" = "${LC_GUARD[0]}" ] && [ "$(lc_sha12 "${LC_GUARD[2]}")" = "${LC_GUARD[3]}" ]
 }
 
-lc_sha12() { if lc_as test -s "$1"; then lc_as sha256sum "$1" | cut -c1-12; else echo none; fi; }
+# lc_sha12 FILE: "<sha12>", "none" (no or an empty file), or nothing when it cannot
+# be read: one command as the agent user, so a failed one never reads as "none"
+# shellcheck disable=SC2016  # expanded by the inner shell
+lc_sha12() { lc_as bash -c 'if test -s "$1"; then sha256sum "$1"; else echo none; fi' _ "$1" 2>/dev/null | cut -c1-12 | awk '{ print $1 }'; }
 
 # lc_write FILE BAK TS [CHECK]: stdin -> a temp file next to FILE; CHECK <temp>
 # must pass (it may rewrite <temp>); mode 600; the old FILE kept as
@@ -375,11 +382,12 @@ lc_write() {
   tmp="$(lc_as mktemp "${file%/*}/.cred-in.XXXXXX")" || { echo "put: cannot make a temp file" >&2; return 1; }
   # shellcheck disable=SC2016  # expanded by the inner shell
   lc_as bash -c 'umask 077; cat > "$1"' _ "$tmp" || { lc_as rm -f "$tmp"; return 1; }
+  if [ ${#LC_GUARD[@]} != 0 ] && [ "$(lc_sha12 "$tmp")" != "${LC_GUARD[4]}" ]; then lc_as rm -f "$tmp"; echo unread; return 1; fi
   if [ -n "$check" ] && ! "$check" "$tmp"; then lc_as rm -f "$tmp"; return 1; fi
   lc_as chmod 600 "$tmp" || { lc_as rm -f "$tmp"; return 1; }
-  if lc_as test -e "$file"; then lc_as cp -p "$file" "$file.$bak-$ts" || { lc_as rm -f "$tmp"; return 1; }; fi
   # guarded: the sha of what is written, never of a login that came right after
-  [ ${#LC_GUARD[@]} = 0 ] || sha="$(lc_sha12 "$tmp")"
+  [ ${#LC_GUARD[@]} = 0 ] || { sha="$(lc_sha12 "$tmp")"; [ -n "$sha" ]; } || { lc_as rm -f "$tmp"; return 1; }
+  if lc_as test -e "$file"; then lc_as cp -p "$file" "$file.$bak-$ts" || { lc_as rm -f "$tmp"; return 1; }; fi
   lc_guard || { lc_as rm -f "$tmp" "$file.$bak-$ts"; echo refused; return 1; }
   lc_as mv -f "$tmp" "$file" || { lc_as rm -f "$tmp"; return 1; }
   lc_prune "$file" "$bak"
@@ -397,10 +405,11 @@ lc_mkdir2() {
 }
 
 # The account label of the slot's .claude.json: "acct-<8 hex>", or "none".
+lc_label() { printf 'acct-%s\n' "$(printf '%s' "$1" | sha256sum | cut -c1-8)"; }
 lc_acct() {
   local u
   u="$(lc_as jq -r '.oauthAccount.accountUuid // empty' "$LC_JSON" 2>/dev/null)"
-  if [ -n "$u" ]; then printf 'acct-%s\n' "$(printf '%s' "$u" | sha256sum | cut -c1-8)"; else echo none; fi
+  if [ -n "$u" ]; then lc_label "$u"; else echo none; fi
 }
 
 # lc_acctmail: the sha256 of the account's lowercased email, or "none"; the
@@ -418,6 +427,8 @@ lc_acctput() {
   in="$(jq -c '{oauthAccount, hasCompletedOnboarding}' 2>/dev/null)"
   jq -e '.oauthAccount.accountUuid | strings | length > 0' >/dev/null 2>&1 <<<"$in" ||
     { echo "acctput: refused: the input names no account" >&2; return 1; }
+  [ ${#LC_GUARD[@]} = 0 ] || [ "$(lc_label "$(jq -r .oauthAccount.accountUuid <<<"$in")")" = "${LC_GUARD[4]}" ] ||
+    { echo "acctput: refused: the input names another account" >&2; return 1; }
   lc_mkdir2 || return 1
   tmp="$(lc_as mktemp "${LC_JSON%/*}/.acct-in.XXXXXX")" || return 1
   # shellcheck disable=SC2016  # expanded by the inner shell
@@ -579,15 +590,32 @@ lc_fstat() {
   printf '%s %s\n' "$sha" "$exp"
 }
 
-# lc_frestore FILE TS [new]: FILE.bak-cred-TS back; with none, "new" (the
-# copy made FILE) removes it, else FILE is left as it is. SHA LABEL JSON: a
-# FILE that is neither the copy's nor LABEL's is a later sign-in: "left"
-lc_frestore() {
-  local f="$1" ts="$2" new="${3:-}" j
-  if [ $# = 6 ] && [ "$(lc_sha12 "$f")" != "$4" ]; then
-    j="$(lc_rel "$6")"
-    [ "$(LC_JSON="$j" lc_acct)" = "$5" ] || { echo left; return 0; }
+# lc_is_copy FILE SHA LABEL JSON ID: 0 = FILE is what the copy wrote: its sha12
+# is SHA, or its renewal-blind id is ID (the write's answer was lost, and the
+# renewal token may have been stripped), or JSON's label is LABEL. 1 = it is
+# not. 2 = it cannot be read, so it cannot be told. "-" = not asked.
+lc_is_copy() {
+  local sha id j
+  sha="$(lc_sha12 "$1")"; [ -n "$sha" ] || return 2
+  [ "$sha" != "$2" ] || return 0
+  if [ "$5" != - ]; then
+    id="$(LC_FILE="$1" lc_ident 2>/dev/null)" || return 2
+    [ "${id%% *}" != "$5" ] || return 0
   fi
+  [ "$3" != - ] || return 1
+  j="$(lc_rel "$4")"
+  if lc_as test -e "$j"; then lc_as jq -e . "$j" >/dev/null 2>&1 || return 2; fi
+  [ "$(LC_JSON="$j" lc_acct)" = "$3" ]
+}
+
+# lc_frestore FILE TS [new]: FILE.bak-cred-TS back; with none, "new" (the
+# copy made FILE) removes it, else FILE is left as it is. SHA LABEL JSON ID: a
+# FILE that is not the copy's (lc_is_copy) is a later sign-in: "left". As in
+# lc_write the check and the mv are two steps: a sign-in between them is lost.
+lc_frestore() {
+  local f="$1" ts="$2" new="${3:-}" rc=0
+  if [ $# -gt 3 ]; then lc_is_copy "$f" "${@:4}" || rc=$?; fi
+  case "$rc" in 0) ;; 1) echo left; return 0 ;; *) echo "frestore: the file cannot be read: nothing put back" >&2; return 1 ;; esac
   if lc_as test -e "$f.bak-cred-$ts"; then lc_as mv -f "$f.bak-cred-$ts" "$f" && echo restored
   elif [ "$new" = new ]; then lc_as rm -f "$f" && echo removed
   else echo kept; fi

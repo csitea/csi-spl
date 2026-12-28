@@ -63,7 +63,8 @@
 # @description      only while the target is still that account: read here, and
 # @description      again on the target box directly before each write, with
 # @description      the token file's sha; else REFUSED, exit 2, and a login
-# @description      signed in meanwhile stays, also when the proof fails.
+# @description      signed in meanwhile stays, also when the proof fails (two
+# @description      sign-ins the put back cannot tell: spec 058 auth-replicator 2.6).
 # @description      LOGIN_CLAUDE_BIN names the claude of the proof.
 # @description Prints only sha prefixes, the account label and the expiry: never
 # @description content. CRED_VENDOR=claude CRED_SLOT=2 with no box is the
@@ -99,6 +100,7 @@ do_spl_agent_cred_sync() {
   local vendor="${CRED_VENDOR:-}" slot="${CRED_SLOT:-main}" dry="${DRY_RUN:-1}"
   _cs_deps
   if [[ "$vendor" == claude && "$slot" == 2 && -z "${CRED_SRC_BOX:-}${CRED_DST_BOX:-}" ]]; then
+    [[ -z "${CRED_REPLACE_ONLY:-}" ]] || { do_log "FATAL CRED_REPLACE_ONLY must be acct-<8 hex>, with CRED_REPLACE_ACCOUNT and slot main: nothing copied"; return 1; }
     _l2_sync; return
   fi
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
@@ -314,23 +316,27 @@ _cs_landed() {
   s="$(_cs_ident "$CS_SRC" "${CS_SFILES[$1]}")" && d="$(_cs_ident "$CS_DST" "${CS_FILES[$1]}")" && [[ "$s" == "$d" ]]
 }
 
-# _cs_guard SHA: CS_G, the helper's guard args of a write (guard 6)
-_cs_guard() { CS_G=(); [[ -z "$CS_ONLY" ]] || CS_G=("$CS_ONLY" "$CS_ACCT" "${CS_FILES[0]}" "$1"); }
+# _cs_guard SHA IN: CS_G, the helper's guard args of a write (guard 6); IN is
+# the sha or the label the source had when it was read
+_cs_guard() { CS_G=(); [[ -z "$CS_ONLY" ]] || CS_G=("$CS_ONLY" "$CS_ACCT" "${CS_FILES[0]}" "$1" "$2"); }
 
 # Guard 3 and 4: every file over, then the proof on the target; not ok = restore.
 _cs_copy() {
   local what="$1" ts i got pv f
-  ts="$(date -u +%Y%m%dT%H%M%SZ)"; CS_MMADE=(); CS_WSHA="${CS_DSHA[0]}"; CS_PROVED=""
+  ts="$(date -u +%Y%m%dT%H%M%SZ)"; CS_MMADE=(); CS_WSHA="${CS_DSHA[0]}"; CS_PROVED=""; CS_SID=-
+  # the id the put back knows the copy by when the write's answer is lost
+  [[ -z "$CS_ONLY" ]] || CS_SID="$(_cs_ident "$CS_SRC" "${CS_SFILES[0]}")" || { _cs_say "REFUSED the source's login cannot be read: nothing copied"; return 2; }
   for i in "${!CS_FILES[@]}"; do
     [[ "${CS_SSHA[$i]}" == "${CS_DSHA[$i]}" && "$CS_RESAME" != 1 ]] && continue
-    _cs_guard "$CS_WSHA"
+    _cs_guard "$CS_WSHA" "${CS_SSHA[$i]}"
     got="$(_cs_at "$CS_SRC" fget "${CS_SFILES[$i]}" 2>/dev/null | _cs_at "$CS_DST" fput "${CS_FILES[$i]}" "$ts" "${CS_G[@]}" 2>/dev/null | tail -n 1)"
-    [[ -n "$CS_ONLY" && "$got" == refused ]] && { _cs_say "REFUSED the target's login changed since it was read, by another sign-in or a renewal of $CS_ONLY: nothing copied"; return 2; }
+    [[ -n "$CS_ONLY" && "$got" == refused ]] && { _cs_say "REFUSED the target's login changed since it was read, by another sign-in or a renewal of $CS_ONLY, or cannot be read again: nothing copied"; return 2; }
+    [[ -n "$CS_ONLY" && "$got" == unread ]] && { _cs_say "FAILED the source's login changed since it was read, or did not come whole: nothing copied"; return 1; }
     if ((i == 0)); then CS_WSHA="${CS_SSHA[0]}"; [[ "$got" =~ ^[0-9a-f]{12}$ ]] && CS_WSHA="$got"; fi
     _cs_landed "$i" "$got" || { _cs_say "FAILED the copy of file $((i + 1)) ($what): $(_cs_restore "$ts" "$i")"; return 1; }
   done
   if [[ -n "$CS_ACCT" ]]; then
-    _cs_guard "$CS_WSHA"
+    _cs_guard "$CS_WSHA" "$CS_SLAB"
     got="$(_cs_at "$CS_SRC" facctget "$CS_SACCT" 2>/dev/null | _cs_at "$CS_DST" facctput "$CS_ACCT" "$ts" "${CS_G[@]}" 2>/dev/null | tail -n 1)"
     [[ -n "$CS_ONLY" && "$got" == refused ]] && { _cs_say "REFUSED another login was signed in on the target during the copy, it stays: $(_cs_restore "$ts" "${#CS_FILES[@]}")"; return 2; }
     [[ "$got" =~ ^acct- ]] || { _cs_say "FAILED the account fields ($what): $(_cs_restore "$ts" "${#CS_FILES[@]}" acct)"; return 1; }
@@ -355,19 +361,20 @@ _cs_copy() {
 # _cs_restore TS N [acct]: files 0..N (and the account file) back from
 # .bak-cred-TS, the markers the copy made removed; a put-back that did not
 # answer restored|removed|kept is named. With CRED_REPLACE_ONLY a file goes back
-# only while it is the copy's, or (after the proof, which may renew the token,
-# and for the account file) the source's account: a later sign-in is "left".
+# only while it is the copy's (its sha, or its id when the write's answer was
+# lost), or (after the proof, which may renew the token, and for the account
+# file) the source's account: a later sign-in is "left".
 _cs_restore() {
   local ts="$1" n="$2" i new got out=() bad=()
   for ((i = 0; i <= n && i < ${#CS_FILES[@]}; i++)); do
     new=(); [[ "${CS_DNEW[$i]}" == 1 ]] && new=(new)
-    [[ -z "$CS_ONLY" ]] || new=("${new[0]:--}" "$CS_WSHA" "$([[ -n "$CS_PROVED" ]] && echo "$CS_SLAB" || echo -)" "$CS_ACCT")
+    [[ -z "$CS_ONLY" ]] || new=("${new[0]:--}" "$CS_WSHA" "$([[ -n "$CS_PROVED" ]] && echo "$CS_SLAB" || echo -)" "$CS_ACCT" "$CS_SID")
     got="$(_cs_at "$CS_DST" frestore "${CS_FILES[$i]}" "$ts" "${new[@]}" 2>/dev/null)"
     out+=("${got:-?}"); [[ "$got" =~ ^(restored|removed|kept|left)$ ]] || bad+=("file $((i + 1))")
   done
   if [[ -n "${3:-}" && -n "$CS_ACCT" ]]; then
     new=(); [[ "$CS_ANEW" == 1 ]] && new=(new)
-    [[ -z "$CS_ONLY" ]] || new=("${new[0]:--}" - "$CS_SLAB" "$CS_ACCT")
+    [[ -z "$CS_ONLY" ]] || new=("${new[0]:--}" - "$CS_SLAB" "$CS_ACCT" -)
     got="$(_cs_at "$CS_DST" frestore "$CS_ACCT" "$ts" "${new[@]}" 2>/dev/null)"
     out+=("${got:-?}"); [[ "$got" =~ ^(restored|removed|kept|left)$ ]] || bad+=(account)
   fi

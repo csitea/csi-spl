@@ -153,6 +153,8 @@
 # mock bundle (n=1, 2026-11-26), until a refresh measures CI.
 # topic-title-filter (SPL-6613) is new: 11 s, its one runner line on a generated
 # mock bundle (n=1, 2026-11-26), until a refresh measures CI.
+# composer-text-room (SPL-9878) is new: 5 s, its one local run on a generated
+# mock bundle (n=1, 2026-12-28), until a refresh measures CI.
 # composer-wrap-font-change (SPL-6654) is new: 32 s, its one local run (the mock
 # serve's start included) on a generated mock bundle (n=1, 2026-11-27), until a refresh measures CI.
 # channel-workspace-move (spec 169 T19, SPL-6730) is new: 4 s, its one runner line on a
@@ -373,6 +375,7 @@ tests/e2e/composer-multi-file-drop.test.mjs 28
 tests/e2e/composer-new-topic-hint.test.mjs 10
 tests/e2e/composer-notice-close.test.mjs 18
 tests/e2e/composer-target-chip.test.mjs 7
+tests/e2e/composer-text-room.test.mjs 5
 tests/e2e/composer-wrap-font-change.test.mjs 32
 tests/e2e/connect-agent.test.mjs 5
 tests/e2e/console-errors.test.mjs 24

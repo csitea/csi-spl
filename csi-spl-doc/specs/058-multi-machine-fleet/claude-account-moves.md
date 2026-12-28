@@ -108,9 +108,12 @@ and the script exits 1; it refuses an agent worktree and a missing `./run`
 (exit 2).
 
 The cron runs `DRY_RUN=cnf`: it writes only while cnf
-`env.box.claude_account_moves.apply` is `true`. It lands `false`, so every
-box first logs its plan (the counts). The owner's go, after those counts,
-is the commit that sets it `true`.
+`env.box.claude_account_moves.apply` is `true`. It landed `false` (SPL-8389),
+so every box first logged its plan (the counts). It is `true` since SPL-9718,
+on the owner's go for all machines (HUM-10, 2026-12-27, msg
+31534bf7-d28b-465c-87f7-71fbeb2b3d96). The first tick after a box's checkout
+has the new value writes that box's missing pairs; every later tick writes
+only when a pair is missing, e.g. after an account's first login there.
 
 To undo the owner's go: set `apply` back to `false`, and the cron writes
 nothing more. The entries already written stay (the action never removes

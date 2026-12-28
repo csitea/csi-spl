@@ -848,6 +848,14 @@ place: [spec 153](../153-monitoring-lanes-tab/spec.md) section 3.5):
   | Not finished | `eval`, `todo`, `blocked`, `onhold`, `qas` and any status not named in this table |
   | Done | `done`, `diss` and every archived issue, whatever its status |
 
+- **Closed each time a discussion is opened** (SPL-9810, owner HUM-10, t1
+  88cf7e74 msg a0c67034: "now when one opens a discussion the issues progress
+  section opens as well, but it should be closed when one opens the topic by
+  default"): from the list, by a link, by Back or Forward, after a reload. A
+  click, Enter or Space opens it, another closes it; a new message, a
+  reconnect or a switch of the browser tab leaves it as it is. Nothing is
+  stored: a value an older version kept (`spool.issue-chips-open.<hum>`) has no
+  effect.
 - The folded line is one line at every width and in every language.
 - **A failed read is tried again** after 1, 2, 4 and 8 s, then once each time
   the connection returns or the page becomes visible. It never empties a row

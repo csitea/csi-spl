@@ -7,8 +7,10 @@
      SPL-7853 (owner HUM-10, t1 8a5df2c8 msg 32558baa): "The issues bar should
      be collapsible. It just takes too much screen area." The row starts folded
      to one line, a button with aria-expanded; a click shows the chips, another
-     folds them. The choice is kept on this device per signed-in person
-     (utils/issue-chips-fold.mjs).
+     folds them.
+     SPL-9810 (owner HUM-10, t1 88cf7e74 msg a0c67034): "it should be closed
+     when one opens the topic by default". Closed each time a discussion is
+     opened, also when only taskId changes; nothing is stored.
      SPL-9716 (owner HUM-10, t1 96cccb6b msg ef2cbff5): "A long discussion with
      having done issues , must not have an empty issues list in the issues
      slider - they all should be there ." The read asks for the archived issues
@@ -58,12 +60,11 @@
 
 <script setup lang="ts">
 import { useTopicStore } from '~/stores/topic'
-import { useSessionStore } from '~/stores/session'
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { issueHref } from '~/utils/issue-key-links.mjs'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
 import { createMockIssues } from '~/utils/issues.mjs'
-import { chipGroups, chipsOf, chipsSummary, readChipsOpen, writeChipsOpen } from '~/utils/issue-chips-fold.mjs'
+import { chipGroups, chipsOf, chipsSummary } from '~/utils/issue-chips-fold.mjs'
 import { chipsReader } from '~/utils/issue-chips-read.mjs'
 
 const props = defineProps<{ taskId: string }>()
@@ -72,7 +73,6 @@ const { t } = useI18n({ useScope: 'global' })
 const localePath = useLocalePath()
 const api = useSpoolApi()
 const topic = useTopicStore()
-const session = useSessionStore()
 /* the mock hub's issues are bound by whoever reads them first (as pages/issues.vue):
    a deep link to /t/<id> reads them here before the issues page ever loads */
 if (api.mock) api.bindIssuesMock((me: string) => createMockIssues({ me }))
@@ -87,15 +87,8 @@ const summary = computed(() => chipsSummary(chips.value))
 const groups = computed(() => chipGroups(chips.value))
 const GROUP_LABEL: Record<string, string> = { wip: 'roadmap.state.in_progress', unfinished: 'topic.issue_chips_unfinished', done: 'roadmap.state.done' }
 
-/* who the choice belongs to, as the theme and locale preferences key it */
-const who = computed(() => String(session.claims?.hum || session.claims?.email || 'in'))
 const open = ref(false)
-function toggle() {
-  open.value = !open.value
-  writeChipsOpen(who.value, open.value)
-}
-onMounted(() => { open.value = readChipsOpen(who.value) })
-watch(who, (w) => { open.value = readChipsOpen(w) })
+function toggle() { open.value = !open.value }
 
 /* no limit = every linked issue in one answer, never a page (hub issues_page.go) */
 const reader = chipsReader({
@@ -113,7 +106,11 @@ onBeforeUnmount(() => {
   reader.stop()
 })
 
-watch(() => props.taskId, (id) => { void reader.open(id) }, { immediate: true })
+/* before the next draw: another discussion's row is never drawn open (SPL-9810) */
+watch(() => props.taskId, (id) => {
+  open.value = false
+  void reader.open(id)
+}, { immediate: true })
 </script>
 
 <style scoped>

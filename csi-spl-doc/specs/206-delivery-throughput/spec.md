@@ -2474,6 +2474,23 @@ be read in one pass, the tick says so in one WARN and reads key by key.
 Gate: `csi-spl-orc/src/bash/tests/topic-status-card-process-count.tst.sh` (on
 `origin/master`'s script 4 of 11 fail: the three counts and the WARN).
 
+**A place in line that moves alone waits up to 30 min (SPL-9917).** The card's
+"queue" column shows the place in line, and every row that enters or leaves the
+queue moves it on every card with a queued ask, so those cards were edited on
+nearly every tick, one desk action each. On the lease box on 2026-12-28 the last
+40 ticks edited 14.5 cards and took 105 s on average (the dispatch holder's
+reading of the job's log). Now:
+
+- the work moving (a state, a lane, a landed sha, dev / prd, a new or ended
+  row, queued -> placing -> placed) edits the card on the next tick, as before;
+- the place moving alone edits it only when its last edit is 30 min old
+  (`CARD_PLACE_EVERY_S`); any other edit refreshes the place too;
+- the place says from when it is: `12/90 (17:20Z)`, UTC;
+- the job starts at minute 3 of each 5 (`3-59/5`), away from the `*/5` rows.
+
+The first tick after the landing edits each card with a queued ask once. The
+effect on the live tick is not measured yet. Gate: the cases 6 of the same test.
+
 ## 4j. The browser-test bundle leaves out the blog posts no test opens (SPL-9772)
 
 wf 10's `wui-generate` job builds one mock bundle for the e2e shards, and the

@@ -93,7 +93,7 @@ land-train        | * * * * *       | src/bash/scripts/land-train-cron.sh       
 gc                | * * * * *       | src/bash/scripts/gc-cron.sh                             | gc/cron.log           |
 reverse-tunnel    | * * * * *       | src/bash/scripts/reverse-tunnel-cron.sh                 | reverse-tunnel/cron.log | | | tunnel
 token-burn        | * * * * *       | src/bash/scripts/token-burn-collect-cron.sh             | token-burn/cron.log   | | desk
-topic-status-card | */5 * * * *    | src/bash/scripts/topic-status-card-cron.sh             | topic-status-card/cron.log | | desk
+topic-status-card | 3-59/5 * * * * | src/bash/scripts/topic-status-card-cron.sh             | topic-status-card/cron.log | | desk
 fx-rates-fetch    | 37 16 * * *     | src/bash/scripts/fx-rates-fetch-cron.sh                 | fx-rates-fetch/cron.log |
 # spec 143 taxes-tab.md S5 (SPL-6899): the weekly tax index sync, Wednesday early, the night after the Tuesday 15:30 Helsinki tax check; SKIPs on a box with no tax index
 # SPL-9637: one UTC time on every box, Wednesday 04:43Z: the script goes on in the UTC hour 04 only; a finance-standby box runs it only while the primary box is off

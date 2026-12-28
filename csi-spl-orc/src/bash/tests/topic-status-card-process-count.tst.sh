@@ -13,6 +13,9 @@
 #      new landing and a new lane state are each acted on by the very next tick
 #   5. a trunk that cannot be read in one pass is said in a WARN and read key by
 #      key; the next tick reads it in one pass again
+#   6. SPL-9917: a place in line that moves alone edits no card within 30 min of
+#      its last edit and each such card once after that; the place says from when
+#      it is; work that moved is still edited on the very next tick
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -107,6 +110,41 @@ grep -q 'WARN the trunk could not be read in one pass' "$T/o" && grep -q "^SPL-8
   pass "5. a failed pass: one WARN, the landing is found key by key" || fail "5. failed pass: $(cat "$T/o")"
 mv "$T/python3" "$T/shim/python3"; tick
 ! grep -q WARN "$T/o" && [[ "$(grep -c python3 "$T/count")" == 1 ]] && pass "5. the next tick reads the trunk in one pass again" || fail "5. after a failure: $(cat "$T/o")"
+
+# --- the place in line moves alone (SPL-9917) -----------------------------------
+# place POS LEN [STATE] [OTHER_POS]: topic 2's spawn ask in line at POS of LEN;
+# topic 3 has two queue rows of no ask, the first at OTHER_POS, the second before it.
+place() {
+  local t2 t3 o="${4:-$(( $1 + 1 ))}"; t2="$(topic 2)"; t3="$(topic 3)"
+  echo "{\"asks\":[{\"ask_id\":\"a2\",\"kind\":\"task\",\"discussion\":\"$t2\",\"state\":\"${3:-queued}\",\"position\":$1,\"queue_len\":$2,\"enqueued_at\":\"2026-10-16T03:00:00Z\",\"summary\":\"ask 2\",\"created_at\":\"2026-10-16T01:00:00Z\",\"updated_at\":\"2026-10-16T03:00:00Z\"}]}" >"$T/asks"
+  echo "{\"queue\":[{\"ask_id\":\"q1\",\"position\":$o,\"queue_len\":$2,\"state\":\"queued\",\"topic\":\"${t3:0:8}\",\"summary\":\"row 1\"},{\"ask_id\":\"q2\",\"position\":$(( o + 1 )),\"queue_len\":$2,\"state\":\"queued\",\"topic\":\"${t3:0:8}\",\"summary\":\"row 2\"}]}" >"$T/queue"
+}
+at() { CARD_NOW=$(( t0 + $1 )); tick; }  # a tick that many seconds after t0
+edits() { sort "$T/calls" | paste -sd,; }
+t0="$CARD_NOW"; e2="edit $(card_of 2)"; e3="edit $(card_of 3)"
+fixture 4 2; place 12 90; at 0; at 0
+[[ -z "$(edits)" ]] && PATH="$T/shim:$PATH" bash "$CARD" --print >"$T/o" 2>&1; grep -q '| ask 2 | queued | - | 12/90 (04:00Z) |' "$T/o" && grep -q '| row 1 | queued | - | 13/90 (04:00Z) |' "$T/o" &&
+  pass "6. both printers say from when the place is" || fail "6. place text: $(edits) $(cat "$T/o")"
+place 11 95; at 300
+[[ -z "$(edits)" ]] && pass "6. 5 min later only the place moved: 0 edits" || fail "6. 5 min later: $(edits)"
+# the two queue rows of topic 3 change places with each other
+place 9 91; jq -c '.queue |= reverse | .queue[0].position = 10 | .queue[1].position = 11' "$T/queue" >"$T/q2"; mv "$T/q2" "$T/queue"; at 1799
+[[ -z "$(edits)" ]] && pass "6. 1799 s later, two rows swapped: still 0 edits" || fail "6. 1799 s later: $(edits)"
+CARD_EDIT_CMD=false at 1800; grep -q 'could not be edited; retried next tick' "$T/o"; failed=$?
+at 1801
+[[ $failed == 0 && "$(edits)" == "$e2,$e3" ]] && pass "6. 30 min later: each card once, a failed edit retried on the next tick" || fail "6. 30 min later: $failed $(edits)"
+place 8 80; at 2100
+[[ -z "$(edits)" ]] && pass "6. the next shift waits 30 min again" || fail "6. next shift: $(edits)"
+sed -i 's/"key":"SPL-3","kind":"issue","status":"wip"/"key":"SPL-3","kind":"issue","status":"blocked"/' "$T/issues"; at 2400
+[[ "$(edits)" == "$e2" ]] && grep -q '| ask 2 | queued | - | 8/80 (04:40Z) |' "$T/body" && pass "6. a changed status: edited at once, with the place as of now" || fail "6. status: $(edits) $(cat "$T/body")"
+place 0 80 acked 9; at 2700
+[[ "$(edits)" == "$e2" ]] && grep -q '| ask 2 | acked | - | placing |' "$T/body" && pass "6. queued -> placing: edited at once" || fail "6. placing: $(edits)"
+place 1 80 queued 9; at 3000
+[[ "$(edits)" == "$e2" ]] && pass "6. placing -> back in line: edited at once" || fail "6. back in line: $(edits)"
+# a card file from before SPL-9917: 3 lines, the hash of the whole card
+printf '%s\n%s\n%s\n' "$(card_of 2)" c-002 0ldhash >"$T/state/$(topic 2).card"; at 3001; first="$(edits)"; at 3002
+[[ "$first" == "$e2" && -z "$(edits)" ]] && pass "6. an older card file: one edit, then none" || fail "6. older card file: $first then $(edits)"
+CARD_NOW="$t0"
 
 echo "---"; [[ $fails == 0 ]] && echo "ALL PASS" || echo "$fails FAILED"
 exit $(( fails > 0 ))

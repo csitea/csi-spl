@@ -125,7 +125,7 @@ out="$(SNIPPET='do_install_box_crons' in_orc BOX_CRONS_CRONTAB="$T/fake-crontab"
   && [ -x "$PROJ_ROOT/src/bash/scripts/token-burn-collect-cron.sh" ] \
   && grep -q "^  +\* \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/file-streams/file-streams.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/file-stream-follow-cron.sh' >> '$V/file-streams/cron.log' 2>&1 # csi-spl:box-cron:file-streams$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/file-stream-follow-cron.sh" ] \
-  && grep -q "^  +\*/5 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/topic-status-card/topic-status-card.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/topic-status-card-cron.sh' >> '$V/topic-status-card/cron.log' 2>&1 # csi-spl:box-cron:topic-status-card$" <<<"$out" \
+  && grep -q "^  +3-59/5 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/topic-status-card/topic-status-card.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/topic-status-card-cron.sh' >> '$V/topic-status-card/cron.log' 2>&1 # csi-spl:box-cron:topic-status-card$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/topic-status-card-cron.sh" ] \
   && grep -q "^  +37 16 \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/fx-rates-fetch/fx-rates-fetch.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/fx-rates-fetch-cron.sh' >> '$V/fx-rates-fetch/cron.log' 2>&1 # csi-spl:box-cron:fx-rates-fetch$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/fx-rates-fetch-cron.sh" ] \

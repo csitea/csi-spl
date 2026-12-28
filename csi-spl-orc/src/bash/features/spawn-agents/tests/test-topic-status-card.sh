@@ -115,7 +115,7 @@ card="$(tick --print)"
 has "card: the issue and its state" "| SPL-11 | Lane brief: row 07 | wip | c-601@pc (live) |" "$card"
 has "card: a lane from this box's lifetime/issue" "| SPL-12 | Lane brief: row 09 | wip | c-777@pc |" "$card"
 has "card: a test-only commit lands nothing" "| c-777@pc | - | - | - | - |" "$card"
-has "card: the queued ask of the topic, its place in line" "| - | Lane brief: row 10 | queued | - | 2/3 |" "$card"
+has "card: the queued ask of the topic, its place in line" "| - | Lane brief: row 10 | queued | - | 2/3 (04:00Z) |" "$card"
 
 # 4. A tick with nothing changed calls the hub not at all.
 : >"$L"
@@ -239,7 +239,7 @@ eq "ask-only topic: one card posted there" 1 "$(grep -c "$T3" "$L")"
 hasnt "ask-only: an ask with no move in the window adds no card" "$TOLD" "$(cat "$L")"
 hasnt "ask-only: an ask of the default discussion adds no card" "$DEF" "$(cat "$L")"
 hasnt "ask-only: a blocker ask adds no card" "99999999" "$(cat "$L")"
-has "ask-only card: the queued ask, its place in line" "| - | carry over: row 11 | queued | - | 1/2 | - | - | - |" "$(tick --print)"
+has "ask-only card: the queued ask, its place in line" "| - | carry over: row 11 | queued | - | 1/2 (04:00Z) | - | - | - |" "$(tick --print)"
 id3="$(sed -n 1p "$CARD_STATE_DIR/$T3.card")"
 printf '{"lanes":[{"agent_id":"c-888","agent_box":"pc","scope":"x","issue_key":"SPL-15","state":"live","updated_at":"2026-10-16T03:40:00Z"}]}\n' >"$T_TMP/src/lanes.json"
 put_asks 'done' 'placed: c-888@pc'; : >"$L"
@@ -353,7 +353,7 @@ out="$(tick --print --topic "$T6")"; rc=$?
 eq "one topic: exits 0" 0 "$rc"
 has "one topic: its card, whatever its age" "## $T6" "$out"
 has "one topic: the old done issue" "| SPL-31 | Lane brief: old and done | done |" "$out"
-has "one topic: the queued ask, its place in line" "| - | carry over: row 11 | queued | - | 1/2 |" "$out"
+has "one topic: the queued ask, its place in line" "| - | carry over: row 11 | queued | - | 1/2 (04:00Z) |" "$out"
 has "one topic: the open forms row (one of two polls unanswered)" "| - | open forms: polls no person answered | 1 |" "$out"
 has "one topic: the Waits line" "**Waits**: 0 open issues, 0 live lanes, 1 queued asks, 1 open forms." "$out"
 has "one topic: not resolved" "Not resolved" "$out"
@@ -380,7 +380,7 @@ eq "--topic needs --print" 64 "$(bash "$R" --once --topic "$T6" >/dev/null 2>&1;
 eq "--topic needs a uuid" 64 "$(bash "$R" --print --topic 7132e969 >/dev/null 2>&1; echo $?)"
 
 # 14b. SPL-7621, the desk reply's Waits-0 gate (a-276's R7 of 7de804e037):
-#   W2: --print takes no lock, so a */5 tick holding <state>/.lock no longer
+#   W2: --print takes no lock, so a cron tick holding <state>/.lock no longer
 #   turns it away with no Waits line; --once still yields to that tick.
 #   W4: --print --waits-only --topic prints the Waits line alone and reads
 #   no landed sha and no deploy probe (SPL-31 lands here, so the full print

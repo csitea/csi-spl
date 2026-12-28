@@ -27,7 +27,11 @@
 #      then on EDITS that same message in place (do_spl_desk_edit, the pattern
 #      of spl_asks_alert_clear in spl-asks-tick.func.sh): no new message row,
 #      the old text kept as a revision. An unchanged card calls the hub not
-#      at all;
+#      at all. The work moving (a state, a lane, a sha, dev / prd, a row, queued
+#      -> placing) edits it at once; the place in line moving ALONE at most
+#      once every CARD_PLACE_EVERY_S after its last edit (SPL-9917: every row
+#      that entered or left the queue edited every card with a queued ask,
+#      14.5 edits a tick), so the place says from when it is: "12/90 (17:20Z)";
 #   4. per issue of such a topic that turned done inside the window and has
 #      landed, ONE new result post (SPL-6433): "<key> done: landed <sha> on
 #      master; live on dev / prd: yes or not yet", posted once
@@ -44,7 +48,8 @@
 # A DM topic gets no card (SPL-2584): the hub refuses the post (the desk
 # reply's exit 6) and <topic>.dm keeps the topic skipped from then on.
 # State: <CARD_STATE_DIR>/<topic>.card = msg id, author, sha256 of the card
-# without its "as of" line (time alone never edits it); landed.tsv caches
+# without its "as of" line and its places in line (time alone never edits it),
+# the places, the epoch of its last edit; landed.tsv caches
 # "<key>\t<sha>" once a key landed, served.tsv "<sha>\t<env>" once that env
 # serves the sha. Only the box that posted a
 # message can edit it: a lease that moves to another box starts that box's
@@ -59,7 +64,7 @@
 # keeps the card file and is retried next tick, never re-posted; a deploy
 # probe that cannot tell shows "?" and is asked again next tick.
 #
-# Trigger: the box-crons.manifest row topic-status-card (*/5, --once through
+# Trigger: the box-crons.manifest row topic-status-card (3-59/5, --once through
 # src/bash/scripts/topic-status-card-cron.sh, SPL-2117), installed by
 # do_install_box_crons.
 #
@@ -74,7 +79,7 @@
 # the polls; 5 still had spawn asks in line, and it posted 21 corrections.
 #
 # --print takes no lock (SPL-7621 W2): it writes no card, so it never waits on
-# or is turned away by a */5 tick that holds <state>/.lock (the desk reply's
+# or is turned away by a cron tick that holds <state>/.lock (the desk reply's
 # Waits-0 gate ran it while a tick held the lock and got no Waits line).
 # --print --waits-only --topic <uuid> (SPL-7621 W4, the desk reply's gate):
 # the Waits line and its verdict line only; no git fetch, no landed sha, no
@@ -111,6 +116,8 @@ CARD_DIR="${CARD_STATE_DIR:-$SPOOL_ROOT/topic-status-card}"
 CARD_GIT="${CARD_GIT_DIR:-$(cd "$CARD_ORC/.." && pwd)}"
 # shellcheck disable=SC2031 # spool_env_resolve set it in this shell
 CARD_HERE="${SPOOL_DESK_BOX:-${SPOOL_BOX_TAG:-}}"
+# A place in line that moved alone edits a card at most this often (SPL-9917).
+CARD_PLACE_EVERY_S=1800
 CARD_UUID='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 
 say() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
@@ -304,13 +311,13 @@ card_ask_rows() {
       [ -n "$sha" ] && { landed="\`${sha:0:12}\`"; dev="$(card_served dev "$sha")"; prd="$(card_served prd "$sha")"; }
     fi
     printf '| %s | %s | %s | %s | %s | %s | %s | %s |\n' "$key" "${sum:0:60}" "$st" "$lane" "$q" "$landed" "$dev" "$prd"
-  done < <(jq -r --arg t "$1" --argjson n "${CARD_CLOSED_MAX:-10}" '[.[] | select(.discussion == $t)] | sort_by(.created_at)
+  done < <(jq -r --arg t "$1" --arg at "$CARD_PLACE_AT" --argjson n "${CARD_CLOSED_MAX:-10}" '[.[] | select(.discussion == $t)] | sort_by(.created_at)
     | ([.[] | select(.state | IN("done", "declined", "dead"))] | .[0:(length - $n | if . < 0 then 0 else . end)] | map(.ask_id)) as $old
     | .[] | select(.ask_id as $k | $old | index($k) | not)
     | [ (if .state == "done" and (.reason | startswith("placed: ")) then "placed" else .state end),
         (.summary | gsub("[\t\n|]"; " ")),
         ([.reason | capture("^placed: (?<a>[A-Za-z0-9-]+@[a-z0-9-]+)") | .a][0] // "-"),
-        (if .state == "queued" and (.position // 0) > 0 then "\(.position)/\(.queue_len)"
+        (if .state == "queued" and (.position // 0) > 0 then "\(.position)/\(.queue_len) (\($at))"
          elif .state == "acked" and .enqueued_at != "" then "placing" else "-" end) ] | @tsv' <<<"${CARD_ASKS_OF[$1]:-[]}")
   jq -r --arg t "$1" --argjson n "${CARD_CLOSED_MAX:-10}" '[.[] | select(.discussion == $t and (.state | IN("done", "declined", "dead")))]
     | length - $n | select(. > 0) | "| +\(.) | older closed spawn asks not shown | | | | | | |"' <<<"${CARD_ASKS_OF[$1]:-[]}"
@@ -355,9 +362,9 @@ card_body() {
     | length - $n | select(. > 0) | "| +\(.) | older done/diss issues not shown | | | | | | |"' <<<"$CARD_ROWS"
   card_ask_rows "$1"
   ids="$(jq -c --arg t "$1" '[.[] | select(.discussion == $t) | .ask_id]' <<<"${CARD_ASKS_OF[$1]:-[]}")"
-  jq -r --arg t "$1" --argjson ids "$ids" '.queue[]? | select((.ask_id // "") as $i | $ids | index($i) | not)
-    | select((.topic // "") as $q | $q != "" and ($t | startswith($q[0:8])))
-    | "| - | \(.summary // "" | gsub("[\t\n|]"; " ") | .[0:60]) | queued | - | \(if .state == "acked" then "placing" else "\(.position)/\(.queue_len)" end) | - | - | - |"' <<<"$CARD_QUEUE"
+  jq -r --arg t "$1" --arg at "$CARD_PLACE_AT" --argjson ids "$ids" '[.queue[]? | select((.ask_id // "") as $i | $ids | index($i) | not)
+    | select((.topic // "") as $q | $q != "" and ($t | startswith($q[0:8])))] | sort_by(.ask_id // "", .summary // "") | .[]
+    | "| - | \(.summary // "" | gsub("[\t\n|]"; " ") | .[0:60]) | queued | - | \(if .state == "acked" then "placing" else "\(.position)/\(.queue_len) (\($at))" end) | - | - | - |"' <<<"$CARD_QUEUE"
 }
 
 # CARD_REFLECTION_RX: the title of a night-reflection lane's issue (SPL-7538).
@@ -405,6 +412,25 @@ card_edit() {
   _card_run $(_card_desk) "DESK_AGENT=$1" "MSG_ID=$2" "DESK_BODY_FILE=$3" DRY_RUN=0 do_spl_desk_edit >/dev/null
 }
 
+# _card_places BODY_FILE -> CARD_WORK, the card with every place in line
+# blanked, and CARD_PLACES, those places without their time. No process: it
+# runs for every topic on every tick.
+_card_places() {
+  local rx='\| ([0-9]+/[0-9]+) \([0-9]{2}:[0-9]{2}Z\) \|'
+  CARD_WORK="$(<"$1")" CARD_PLACES=""
+  while [[ "$CARD_WORK" =~ $rx ]]; do
+    CARD_PLACES+="${BASH_REMATCH[1]} "
+    CARD_WORK="${CARD_WORK/"${BASH_REMATCH[0]}"/| in line |}"
+  done
+}
+
+# _card_now -> the epoch now (CARD_NOW in tests).
+_card_now() { printf '%(%s)T' "${CARD_NOW:--1}"; }
+
+# _card_record TOPIC MSG AUTHOR HASH: the card file of a post or an edit that
+# just went through, with CARD_PLACES and the time of it.
+_card_record() { printf '%s\n%s\n%s\n%s\n%s\n' "$2" "$3" "$4" "$CARD_PLACES" "$(_card_now)" >"$CARD_DIR/$1.card"; }
+
 # _card_post_new TOPIC BODY_FILE HASH VERB: post a new card as CARD_AUTHOR
 # and record it. A topic the hub refuses the card in as a DM (exit 6,
 # dm_not_blocker: a card is no blocker, SPL-2584) gets <topic>.dm and no card
@@ -418,19 +444,26 @@ _card_post_new() {
     say "INFO card ${1:0:8} is a DM topic: no status card there (how-to-post.md rule 18)"; return 0
   fi
   [[ "$msg" =~ $CARD_UUID ]] || { say "WARN card ${1:0:8} did not post (rc $rc${why:+: $why}); retried next tick"; return 1; }
-  printf '%s\n%s\n%s\n' "$msg" "$CARD_AUTHOR" "$3" >"$CARD_DIR/$1.card"
+  _card_record "$1" "$msg" "$CARD_AUTHOR" "$3"
   say "OK card ${1:0:8} $4 as $msg"
 }
 
-# card_sync TOPIC BODY_FILE: post once, else edit when the card changed; a
-# card whose earlier author can no longer edit it is re-posted by the holder.
+# card_sync TOPIC BODY_FILE: post once, else edit when the work on the card
+# changed, or when only its places in line did and its last edit is
+# CARD_PLACE_EVERY_S old; a card whose earlier author can no longer edit it is
+# re-posted by the holder. A card file from before SPL-9917 has no places and
+# no time: a card with a place in line is edited once.
 card_sync() {
-  local f="$CARD_DIR/$1.card" hash msg by old
-  hash="$(sha256sum <"$2" | cut -c1-64)"
+  local f="$CARD_DIR/$1.card" hash msg by old places="" at=""
+  _card_places "$2"
+  hash="$(sha256sum <<<"$CARD_WORK" | cut -c1-64)"
   printf '\n_as of %s_\n' "$(date -u +%Y-%m-%dT%H:%MZ)" >>"$2"
   [ -s "$f" ] || { _card_post_new "$1" "$2" "$hash" posted; return; }
-  { IFS= read -r msg; IFS= read -r by; IFS= read -r old; } <"$f"
-  [ "$hash" = "$old" ] && return 0
+  { IFS= read -r msg; IFS= read -r by; IFS= read -r old; IFS= read -r places; IFS= read -r at; } <"$f"
+  if [ "$hash" = "$old" ]; then
+    [ "$CARD_PLACES" = "$places" ] && return 0
+    [ $(( $(_card_now) - ${at:-0} )) -ge "$CARD_PLACE_EVERY_S" ] || return 0
+  fi
   if ! card_edit "$by" "$msg" "$2"; then
     if [ "$by" != "$CARD_AUTHOR" ]; then
       say "INFO card ${1:0:8} ($msg): its author $by can no longer edit it; $CARD_AUTHOR holds the lease now"
@@ -438,7 +471,7 @@ card_sync() {
     fi
     say "WARN card ${1:0:8} ($msg) could not be edited; retried next tick, never re-posted"; return 1
   fi
-  printf '%s\n%s\n%s\n' "$msg" "$by" "$hash" >"$f"
+  _card_record "$1" "$msg" "$by" "$hash"
   say "OK card ${1:0:8} edited in place ($msg, no new message)"
 }
 
@@ -467,6 +500,8 @@ card_sources() {
   _card_array "$issues" .result.issues "the issue list" || return 1
   CARD_LANES="$(card_lanes)" || CARD_LANES=""
   _card_array "$CARD_LANES" .lanes "the lane map" || return 1
+  # the places are as of this moment, before the queue is read: never newer
+  CARD_PLACE_AT="$(TZ=UTC printf '%(%H:%MZ)T' "${CARD_NOW:--1}")"
   CARD_QUEUE="$(card_queue)" || CARD_QUEUE=""
   _card_array "$CARD_QUEUE" .queue "the spawn queue" || return 1
   CARD_ASKS="$(card_asks)" || CARD_ASKS=""

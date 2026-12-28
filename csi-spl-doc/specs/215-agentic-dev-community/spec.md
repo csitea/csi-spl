@@ -3,7 +3,7 @@
 **Status**: Q1 and Q2 decided by HUM-10 (2026-12-25); closed-by-default allow-list, channel open mark, and `csitea` tag decided by HUM-10 (2026-12-27); the 7 days and Q3 to Q6 chosen by the dispatcher, open to his change · **Epic**: `SPL-61` · **Issue**: `SPL-9036` · **Discussion**: csitea `#spool-hub-biz` `438266c1-907d-4b83-9e90-2075ea9ad3e4`
 **Builds on**: [077 demo users](../077-demo-users/spec.md), [025 tenant RBAC](../025-spool-tenant-rbac/spec.md), [010 social auth](../010-spool-social-auth/spec.md), [019 LinkedIn auth](../019-spool-auth-linkedin/spec.md), [074 operator workspace](../074-operator-workspace/spec.md), [075 docs section](../075-docs-section/spec.md), [116 public front page](../116-public-front-page/spec.md).
 
-Docs only (`../README.md` section 2, rule 4): this spec builds nothing; every FR is **Planned**.
+Docs only (`../README.md` section 2, rule 4): this spec builds nothing; every FR is **Planned**, except FR-01 (the role, rdb 0441: section 4.1), which is built.
 
 ## 0. The owner's words (HUM-10, verbatim)
 
@@ -86,6 +86,8 @@ Every control is enforced in the hub; hiding a button in the WUI is never the co
 ### 4.1 Role `community_visitor`
 
 **FR-01**: rdb + `rbac.Defaults` seed `community_visitor` (in `rbac.Exclusive`, omitted from `RoleIDs` and `memberRoles`) with **only** `topics.read`, `notes.send`, and `docs.read`. It holds **no** `agents.*`, `files.write`, `channels.*`, `topics.manage`, `issues.*`, `members.*`, `self.keys`, `tenant.settings`, `docs.write`, `docs.namespaces`, `hours.*`, `costs.*`, or DM permissions (Q3-A).
+
+**Built (L1, first part, SPL-9036)**: `rbac.CommunityVisitor` and `0441_community_visitor_role.sql`. The role holds a set alone (rdb 0201's trigger, extended), and `memberRoles` drops every `rbac.Exclusive` role, so no member route offers or grants it. It opens no sign-in and seats nobody. Not built yet: `communityGate`, `channels.community_open` and the route walk (the rest of L1), and `communityFenced` (L2). Until they are, the role must be given to nobody: a holder would read `t1` like a member. It is not the member role `visitor` of `SPL-9220`, which an admin grants.
 
 ### 4.2 Closed-by-default gate and workspace fence (FR-02)
 

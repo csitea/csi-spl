@@ -55,15 +55,17 @@ func (s *Server) tokenMayWriteFiles(w http.ResponseWriter, r *http.Request, tena
 	return s.permit(w, r, tenant, t.member, rbac.FilesWrite)
 }
 
-// memberRoles is roles without demo_user and channel_guest: no member route
-// offers or grants either (only the open demo admission grants demo_user,
-// T007; only the visitor mint channel_guest, specs/121 T102). channel_guest
-// holds no permission, so every role would otherwise cover it. A copy: roles
-// may be the authorizer's cached map.
+// memberRoles is roles without the exclusive ones (rbac.Exclusive): no member
+// route offers or grants a visitor role (only the open demo admission grants
+// demo_user, T007; only the visitor mint channel_guest, specs/121 T102; nothing
+// yet community_visitor, specs/215). channel_guest holds no permission and
+// community_visitor three that every member role but a few holds, so most
+// roles would otherwise cover them. A copy: roles may be the authorizer's
+// cached map.
 func memberRoles(roles map[string]rbac.Role) map[string]rbac.Role {
 	out := make(map[string]rbac.Role, len(roles))
 	for id, r := range roles {
-		if id != rbac.DemoUser && id != rbac.ChannelGuest {
+		if !rbac.Exclusive(id) {
 			out[id] = r
 		}
 	}

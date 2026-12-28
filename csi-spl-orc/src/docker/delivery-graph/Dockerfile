@@ -23,9 +23,10 @@ ENV ORG_APP=$ORG_APP
 ENV PS1='`date "+%F %T"` \u@\h  \w \n\n  '
 # STOP  ::: vars
 
-# START ::: OS utils; graphviz gives `dot` (owner, spec 211 section 4 item 3)
+# START ::: OS utils; graphviz gives `dot` (owner, spec 211 section 4 item 3),
+# git and procps run the land train of tests/test_land_train_e2e.py
 RUN apt-get update && apt-get install -y --no-install-recommends \
-  graphviz make perl sudo \
+  git graphviz make perl procps sudo \
   && rm -rf /var/lib/apt/lists/*
 # STOP  ::: OS utils
 

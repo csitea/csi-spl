@@ -34,6 +34,9 @@
 # @description released, none sent back (SPL-9450). Every send-back writes the lane's
 # @description phase build again (spl_lane_phase_set, spec 206 F4 row R14b):
 # @description it works again, so the box pick counts it. The why: csi-spl-doc/specs/016-spool-testability/land-train.md.
+# @description With LAND_TRAIN_LANGGRAPH=dev the same steps run as a LangGraph
+# @description graph (spl-land-train-graph.func.sh, SPL-9156), and a killed
+# @description train resumes after its last finished step.
 # @description LAND_TRAIN_CMD=show (default) prints the queue and what a train
 # @description would take; run is a dry run (the plan, nothing pushed, sent or
 # @description released) unless DRY_RUN=0.
@@ -41,6 +44,10 @@
 # @param LAND_TRAIN_MAX (optional) - the most lanes in one train; default cnf env.land_train.max, else 4
 # @param LAND_TRAIN_WAIT_S (optional) - a single entry leaves after this wait; default cnf env.land_train.wait_s, else 300
 # @param LAND_TRAIN_RETRIES (optional) - pushes refused by a moved master, each a rebuilt train; default cnf env.land_train.retries, else 3
+# @param LAND_TRAIN_LANGGRAPH (optional) - none, or dev / prd: the train runs as a LangGraph graph with its checkpoints in that hub's Postgres; default cnf env.land_train.langgraph, else none
+# @param LAND_TRAIN_GRAPH_CMD (optional) - with LAND_TRAIN_LANGGRAPH: the graph's process, run as `<cmd> <run id> <tries>`, its DSN from LAND_TRAIN_GRAPH_DSN (tests); default delivery_graph.land_train in the container
+# @param LAND_TRAIN_GRAPH_STARTS (optional) - a graph run started this often without an end is dropped; default 4
+# @param CON_DELIVERY_GRAPH (optional) - that container; default con-csi-csi-spl-delivery-graph
 # @param LAND_TRAIN_REMOTE (optional) - default origin
 # @param LAND_TRAIN_STATE (optional) - the lock and gate logs; default <SPOOL_ROOT>/dispatch/land-train
 # @param LAND_TRAIN_GATE_CMD (optional) - the gate, run as `<cmd> <worktree> <sha>` in the scratch worktree; default do_check_pre_push, tier auto, ref master
@@ -84,7 +91,9 @@ _spl_land_train_libs() {
   local d="${BASH_SOURCE[0]%/*}" f
   declare -F do_log >/dev/null || do_log() { echo "$*" >&2; }
   for f in spl-land-queue:_spl_land_queue_verify spl-accepted-close:_spl_accepted_close_patches \
-    spl-done-claim-check:spl_done_claim_patch_id spl-push-master:_spl_push_master_moved spl-lane-phase:spl_lane_phase_set; do
+    spl-done-claim-check:spl_done_claim_patch_id spl-push-master:_spl_push_master_moved spl-lane-phase:spl_lane_phase_set \
+    spl-land-train-graph:_spl_land_train_graph spl-land-train-steps:_spl_land_train_step \
+    spl-land-train-dsn:_spl_land_train_graph_dsn spl-langgraph-checkpointer:spl_langgraph_proxy_start; do
     declare -F "${f#*:}" >/dev/null && continue
     # shellcheck source=/dev/null
     source "$d/${f%%:*}.func.sh" || { echo "FATAL LAND-TRAIN: cannot read $d/${f%%:*}.func.sh"; return 1; }
@@ -94,8 +103,8 @@ _spl_land_train_libs() {
   _spl_land_queue_libs
 }
 
-# _spl_land_train_knobs <dir> - LT_MAX, LT_WAIT, LT_RETRIES: the env, else the
-# cnf env.land_train (SPL_CNF, else the checkout's all.env.yaml), else 4 / 300 / 3.
+# _spl_land_train_knobs <dir> - LT_MAX, LT_WAIT, LT_RETRIES, LT_GRAPH: the env, else
+# the cnf env.land_train (SPL_CNF, else the checkout's all.env.yaml), else 4 / 300 / 3 / none.
 _spl_land_train_knobs() {
   local cnf="${SPL_CNF:-}" k v ev
   [[ -r "$cnf" ]] || cnf="$1/csi-spl-cnf/csi-spl/all.env.yaml"
@@ -108,6 +117,10 @@ _spl_land_train_knobs() {
     got[$k]="$v"
   done
   LT_MAX="${got[max]}" LT_WAIT="${got[wait_s]}" LT_RETRIES="${got[retries]}"
+  # shellcheck disable=SC2034 # LT_GRAPH_CON is read by spl-land-train-graph.func.sh
+  LT_GRAPH="${LAND_TRAIN_LANGGRAPH:-}" LT_GRAPH_CON="${CON_DELIVERY_GRAPH:-con-csi-csi-spl-delivery-graph}"
+  [[ -z "$LT_GRAPH" && -r "$cnf" ]] && command -v yq >/dev/null && LT_GRAPH="$(yq '.env.land_train.langgraph // ""' "$cnf" 2>/dev/null)"
+  [[ "${LT_GRAPH:=none}" =~ ^(none|dev|prd)$ ]] || { echo "FATAL LAND-TRAIN: LAND_TRAIN_LANGGRAPH (or cnf env.land_train.langgraph) must be none, dev or prd, got '$LT_GRAPH'"; return 1; }
 }
 
 _spl_land_train_now() { echo "${LAND_TRAIN_NOW:-$(date +%s)}"; }
@@ -147,10 +160,12 @@ _spl_land_train_holder() {
 # _spl_land_train_run <dir> <remote> <state> <dry> - one pass, under the lock
 # (the holder check ran before the fetch: LT_HOLDER). A journal a killed run
 # left is replayed even when no train leaves now: its lanes wait for the word.
+# So is a graph run it left; with the switch off that run is dropped, its stack is old.
 _spl_land_train_run() {
-  local dir="$1" remote="$2" state="$3" dry="$4" me seq rc=0 leave=1
+  local dir="$1" remote="$2" state="$3" dry="$4" me seq rc=0 leave=1 left=0
   _spl_land_train_plan "$dir" || leave=0
-  (( leave )) || [[ "$dry" == 0 && -s "$state/landing" ]] || return 0
+  [[ -s "$state/landing" || ( "$LT_GRAPH" != none && -s "$state/graph-run" ) ]] && left=1
+  (( leave )) || [[ "$dry" == 0 && "$left" == 1 ]] || return 0
   if (( dry )); then
     _spl_land_train_order "$dir" | sed 's/^/DRY_RUN would take /'
     echo "DRY_RUN nothing pushed, sent back or released; DRY_RUN=0 to run the train"; return 0
@@ -159,11 +174,14 @@ _spl_land_train_run() {
   seq="$(_spl_land_slot_claim "$dir" "$remote" "$me" "$(git -C "$dir" rev-parse HEAD)")" ||
     { echo "GAVE-UP LAND-TRAIN: cannot claim the land slot on $remote"; return 1; }
   _spl_land_train_log "claimed the land slot $seq as the train's lock"
-  if _spl_land_slot_wait "$dir" "$remote" "$me"; then
+  if ! _spl_land_slot_wait "$dir" "$remote" "$me"; then
+    echo "GAVE-UP LAND-TRAIN: refs/land-slot/* unreadable; nothing pushed"; rc=1
+  elif [[ "$LT_GRAPH" != none ]]; then
+    _spl_land_train_graph "$dir" "$remote" "$state" "$leave" || rc=$?
+  else
+    rm -f "$state/graph-run"
     _spl_land_train_replay "$dir" "$remote" "$state" || rc=$?
     (( rc || ! leave )) || _spl_land_train_go "$dir" "$remote" "$state" || rc=$?
-  else
-    echo "GAVE-UP LAND-TRAIN: refs/land-slot/* unreadable; nothing pushed"; rc=1
   fi
   _spl_land_slot_release "$dir" "$remote" "$seq" train | sed "s/^/$(date -u +%TZ) /"
   return "$rc"
@@ -244,7 +262,7 @@ _spl_land_train_land() {
     (( LT_N )) || { echo "land train: nothing left to land"; return 0; }
     _spl_land_train_gate "${LT_TOP[$LT_N]}" && break
     _spl_land_train_bisect; c="$LT_CULPRIT"
-    _spl_land_train_sendback "${LT_ENTRY[$c]}" "the train's gate is red with your range on $(git -C "$LT_WT" rev-parse --short "${LT_TOP[$((c - 1))]}") and green without it ($(_spl_land_train_fails "${LT_TOP[$c]}"))"
+    _spl_land_train_sendback "${LT_ENTRY[$c]}" "$(_spl_land_train_red_why "${LT_TOP[$((c - 1))]}" "${LT_TOP[$c]}")"
     rest=()
     for ((i = 1; i <= LT_N; i++)); do
       (( i == c )) || rest+=("${LT_ENTRY[$i]}")
@@ -252,6 +270,11 @@ _spl_land_train_land() {
     _spl_land_train_log "rebuild without ${LT_SEQ[$c]}: ${#rest[@]} entries, gated again before any push"
   done
   _spl_land_train_push "$remote"
+}
+
+# _spl_land_train_red_why <the top below it> <its top> - why the culprit goes back.
+_spl_land_train_red_why() {
+  echo "the train's gate is red with your range on $(git -C "$LT_WT" rev-parse --short "$1") and green without it ($(_spl_land_train_fails "$2"))"
 }
 
 # _spl_land_train_stack <entry>... - rebuilds the stack from master: LT_N
@@ -408,11 +431,25 @@ _spl_land_train_bisect() {
   _spl_land_train_log "bisect: the first red entry is ${LT_SEQ[$hi]} ($LT_N stacked)"
 }
 
-# _spl_land_train_push <remote> - one push of the gated top to master, never
-# forced. 0 landed (each lane's range recorded, its entry released); 9 master
-# moved; 1 any other refusal (the entries stay queued).
+# _spl_land_train_push <remote> - the push, then each lane's range recorded and
+# its entry released. 0 landed; 9 master moved; 1 any other refusal.
 _spl_land_train_push() {
-  local remote="$1" n=$LT_N top out="$LT_STATE/push.out" i left=0
+  local remote="$1" n=$LT_N top="${LT_TOP[$LT_N]}" i left=0
+  _spl_land_train_push_master "$remote" || return $?
+  for ((i = 1; i <= n; i++)); do
+    _spl_land_train_record "${LT_ENTRY[$i]}" "${LT_TOP[$((i - 1))]}" "${LT_TOP[$i]}"
+    _spl_land_queue_release "$LT_WT" "$remote" "${LT_SEQ[$i]}" "landed-${top:0:12}" "${LT_TOP[$((i - 1))]}..${LT_TOP[$i]}" | sed "s/^/$(date -u +%TZ) /" || left=1
+  done
+  # an entry whose release failed keeps the journal: the next pass finishes it
+  (( left )) || rm -f "$LT_STATE/landing"
+  echo "LANDED LAND-TRAIN: $top on $remote/master, $n lanes: ${LT_SEQ[*]}"
+}
+
+# _spl_land_train_push_master <remote> - one push of the gated top to master,
+# journaled first, never forced. 0 on master; 9 master moved; 1 any other
+# refusal (the entries stay queued).
+_spl_land_train_push_master() {
+  local remote="$1" n=$LT_N top out="$LT_STATE/push.out" i
   top="${LT_TOP[$n]}"
   [[ "${LT_GATED[$(git -C "$LT_WT" rev-parse "$top^{tree}")]:-1}" == 0 ]] ||
     { echo "GAVE-UP LAND-TRAIN: ${top:0:12} has no passed gate on its tree: not pushed"; return 1; }
@@ -429,16 +466,9 @@ _spl_land_train_push() {
   git -C "$LT_WT" fetch -q "$remote" "+refs/heads/master:$LT_MASTER_REF" 2>/dev/null
   git -C "$LT_WT" merge-base --is-ancestor "$top" "$LT_MASTER_REF" 2>/dev/null ||
     { echo "GAVE-UP LAND-TRAIN: the push exited 0 but ${top:0:12} is not on $remote/master after a fetch"; return 1; }
-  for ((i = 1; i <= n; i++)); do
-    _spl_land_train_record "${LT_ENTRY[$i]}" "${LT_TOP[$((i - 1))]}" "${LT_TOP[$i]}"
-    _spl_land_queue_release "$LT_WT" "$remote" "${LT_SEQ[$i]}" "landed-${top:0:12}" "${LT_TOP[$((i - 1))]}..${LT_TOP[$i]}" | sed "s/^/$(date -u +%TZ) /" || left=1
-  done
-  # an entry whose release failed keeps the journal: the next pass finishes it
-  (( left )) || rm -f "$LT_STATE/landing"
-  echo "LANDED LAND-TRAIN: $top on $remote/master, $n lanes: ${LT_SEQ[*]}"
 }
 
-# _spl_land_train_replay <dir> <remote> <state> - the journal a run killed
+# _spl_land_train_replay <dir> <remote> <state> [<who>] - the journal a run killed
 # between its push and its releases left (<state>/landing: `top <sha>`, then
 # `<seq> <lane> <sha> <go> <base> <top>` per entry). Its top on master: the
 # push landed, so each entry not yet released gets its range recorded and is
@@ -454,7 +484,7 @@ _spl_land_train_replay() {
   top="$(awk '$1 == "top" { print $2; exit }' "$j")"
   git -C "$dir" fetch -q "$remote" "+refs/heads/master:$LT_MASTER_REF" || { echo "GAVE-UP LAND-TRAIN: cannot fetch $remote master to read $j"; return 1; }
   if [[ "$top" =~ ^[0-9a-f]{40}$ ]] && git -C "$dir" merge-base --is-ancestor "$top" "$LT_MASTER_REF" 2>/dev/null; then
-    _spl_land_train_log "a killed run pushed ${top:0:12}, on $remote/master: its entries are landed"
+    _spl_land_train_log "${4:-a killed run} pushed ${top:0:12}, on $remote/master: its entries are landed"
     _spl_land_queue_fetch "$dir" "$remote" || { echo "GAVE-UP LAND-TRAIN: cannot fetch the land queue from $remote to finish $j"; return 1; }
     while read -r seq lane sha go base new; do
       [[ "$seq" != top ]] || continue

@@ -652,9 +652,20 @@ counts as one without a token: a failed read is a failed tick, nothing is
 kept as published, and the next tick tries again.
 
 Cnf `env.box.auth_replicator.standin.order` empty (as it is) = no lease is
-read or taken, everything renews as before. A cnf that cannot be read, or
-has no such list, is not "empty": login-check then does not use the token in
-that tick, logs one line and tries again at the next; a stand-in does nothing.
+read or taken, everything renews as before. A cnf that cannot be read, is cut
+short, or has no such list of box names is not "empty": login-check then does
+not use the token in that tick, logs one line and tries again at the next; a
+stand-in does nothing.
+
+**Yes, no, could not read.** Every read of a file, the cnf or the hub in these
+steps has three answers, and a failed read is never taken for one of the first
+two. "Could not read" changes nothing: `BOX-2` and a kept login stay, no blocker
+is sent for it alone, and the next tick reads again. A default is not an
+answer either: with `lead_min`, `step_min`, `silent_after_s` or the box's own
+name (`SPOOL_DESK_BOX`) unread, a stand-in does nothing. One read is repeated
+at once instead, because no later tick looks at its folder: `renew` writing the
+renewed login of `.cred-renew.*` over the live one (3 tries). The cases R* of
+the test make each read fail once and then run healthy ticks.
 
 **The stand-in** (`spl-auth-replica-standin.func.sh`, the last step of a
 replicator tick, never on a box that renews itself). Box n of the order
@@ -672,9 +683,13 @@ box has it installed, stripped as in 2.6; then the folder goes. The strip of
 SPL-9559 does not reach it: it is on writes of the live login. Each tick of
 the replicator and of the publisher first finishes a login kept there
 (`spl_ars_finish`), so a cron time limit, a reboot or a silent hub loses
-nothing. An EXIT trap removes a folder with no renewed login. After a KILL
-the next tick does, once the folder is over 5 minutes old and its process is
-gone (the probe ends at 130 s). Only that exact name is removed, never
+nothing. The folder goes only on facts that were read: the hub was read and
+holds this renewal or a later login, or the folder was read and its login is
+not renewed (also when a KILL came before its files were written). In the last
+case the EXIT trap removes it; after a KILL the next tick does, once the folder
+is over 5 minutes old and its process is gone (the probe ends at 130 s). A
+folder that cannot be read stays, with one line per tick; one whose files are
+damaged stays until a person removes it. Only that exact name is removed, never
 `.cred-renew.*`; a symlink of that name is refused.
 
 **The copy it sends.** To open the hub's copy, and to publish the kept login,
@@ -692,19 +707,22 @@ box, S a stand-in.
 | the end | the lease after it | who is told | case |
 |---|---|---|---|
 | the lease is another box's, or the hub does not answer it | not taken, the token is not used | a line in the log | P4, P6, S2, S6, S11, S12 |
+| a read fails once, before, in or after the renewal | as if that tick had not come: the row of what was done so far, then `BOX-1` once a later tick has published | a line in the log | R01 to R57, P11, S17 |
 | the renewing box cannot read the order from the cnf | not read, the token is not used, tried again at the next tick | a line in the log | P12, P12b, S11b |
 | the hub holds a later copy | `BOX-1` (not used) | - | P7 |
 | not started (`renew` exit 3) | `BOX-1` (not used), tried again at the next tick | login-check's note, as before; a stand-in: the log | P5, S7 |
 | renewed, published, read back | `BOX-1` | - | P1, P1b, S1 |
 | the publish answers an error, the hub has it | `BOX-1` (read back) | - | P3, S5 |
-| renewed, the publish fails | `BOX-2`; the renewed login keeps its token (the live login of the renewing box, the folder of a stand-in), each tick tries again, then `BOX-1`; the same when a read of the login fails once or the tick is ended inside the publish | one blocker: at once from a stand-in, for the renewing box once the row is `silent_after_s` (600) old | P2 to P2c, P11, S4 to S4d, S16, S16b |
+| renewed, the publish fails | `BOX-2`; the renewed login keeps its token (the live login of the renewing box, the folder of a stand-in), each tick tries again, then `BOX-1`; the same when the tick is ended inside the publish | one blocker: at once from a stand-in, for the renewing box once the row is `silent_after_s` (600) old | P2 to P2c, P11, S4 to S4d, S16, S16b |
 | the hub silent after the renewal | `BOX-2`, then as the row above | the blocker once the hub answers, if it still holds no later copy after that tick's publish | P4b, P4c, S6b to S6d |
 | the tick is killed, the renewal runs on | `BOX-2`; the next ticks wait, then publish it | - | S9, S9b |
 | the renewal fails, or is killed too | `BOX-2` for good: the token may be used | one blocker: at once from the box that saw it fail (a stand-in's tick, or login-check on the renewing box), else at 600 s | P13 to P13c, S8, S10 |
 | the box goes off after it took `BOX-2` | `BOX-2` until it is back and publishes | one blocker at 600 s, from any box that ticks inside its window | P2b, S2b, S2c, S3 |
 | a human signs in meanwhile | that `BOX-2` has ended; a login kept is dropped | - | S2d, S15 |
 
-A blocker that cannot be sent puts `BOX-2` back and is tried again (P10).
+A blocker that cannot be sent, or whose `BOX-3` write gets no readable answer,
+puts `BOX-2` back and is tried again once that row is `silent_after_s` old
+(P10, R56).
 
 **What this does not cover.**
 

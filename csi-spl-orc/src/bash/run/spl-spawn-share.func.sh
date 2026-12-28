@@ -25,8 +25,14 @@
 # @description differ (SPL-6993, spec 166 row B9: a hand-placed feature seat
 # @description on a reused id read as an old refactor row and was paused).
 # @description An R7 review seat (queued as a feature + bypass on the review-seat
-# @description GO, SPL-5638) counts as its brief's class: its own brief, else the
+# @description GO, SPL-5638) has its brief's class: its own brief, else the
 # @description queued brief in <spool root>/dispatch/briefs (SPL-6221).
+# @description A landing lane and a review seat finish work, they start none:
+# @description they are listed with their class but count in no share, live or
+# @description 24 h (SPL-9837). The report also prints the refactor floor
+# @description (cnf env.box.spawn_share.refactor_floor: enabled, pct): under it
+# @description the placer takes a refactor row first in its priority
+# @description (spl_spawn_place_floor_pick, spec 157 section 4.18).
 # @description Bands by phase (spec 166 row B2; owner HUM-10, t1 c0b0d572 msg
 # @description 421e479a, poll d102c775 Q2 B): do_spl_rhythm_phase says day or
 # @description night, and the live lanes are judged against that phase's bands
@@ -39,6 +45,7 @@
 # @param SPAWN_SHARE_FORMAT (optional) - md (default), line (one line, the GC summary's) or json
 # @param SPAWN_SHARE_BYPASS_HOURS (optional) - the bypasses listed: those of the last N hours, a whole number, default 24
 # @param SPAWN_SHARE_SAMPLE_MIN (optional) - minutes between two 24 h samples, default 10
+# @param SPAWN_SHARE_REFACTOR_FLOOR_PCT (optional) - the refactor floor in %, overrides cnf env.box.spawn_share.refactor_floor.pct; 0 = off
 # @param RHYTHM_NOW RHYTHM_CNF (optional) - as do_spl_rhythm_phase (the phase, and the samples' clock)
 # @param SPAWN_SHARE_BANDS (optional, tests) - one bands JSON for every phase, in place of SPL_SPAWN_BANDS_DAY / _NIGHT
 # @param SPAWN_SHARE_LANES_CMD (optional, tests) - prints the lane map's JSON ({lanes: [...]}) instead of do_spl_lane_map
@@ -131,6 +138,21 @@ spl_spawn_share_hist() {
     | select(.t > $since and .t <= $now)]' "$f"
 }
 
+# The refactor floor (SPL-9837) as JSON {enabled, pct, now, under}: the cnf's
+# setting, the last 24 h share of refactor in the samples of HIST_FILE (default
+# the samples file, no live read; null without samples) and whether it is under
+# the floor. A pct that is no whole 0..100: a WARN and off, never a guess.
+spl_spawn_share_floor() {  # [HIST_FILE]
+  local cnf="${SPAWN_PLACE_CNF:-$APP_PATH/csi-spl-cnf/csi-spl/all.env.yaml}" on="" pct="" env="${SPAWN_SHARE_REFACTOR_FLOOR_PCT:-}"
+  [[ ! -r "$cnf" ]] || read -r on pct < <(yq -r '.env.box.spawn_share.refactor_floor | [.enabled, .pct] | map(tostring) | join(" ")' "$cnf" 2>/dev/null)
+  [[ -z "$env" ]] || on=true pct="$env"
+  on="${on/null/}" pct="${pct/null/}"; on="${on:-true}" pct="${pct:-10}"
+  [[ "$pct" =~ ^(0|[1-9][0-9]?|100)$ ]] || { do_log "WARN the refactor floor '$pct' is not a whole % 0..100: off (SPL-9837)" >&2; pct=0; }
+  jq -c --arg on "$on" --argjson p "$pct" '(map(.known) | add // 0) as $k
+    | {enabled: ($on == "true" and $p > 0), pct: $p, now: (if $k > 0 then (map(.refactor) | add) * 100 / $k | floor else null end)}
+    | .under = (.enabled and .now != null and .now < .pct)' < <(if [[ -n "${1:-}" ]]; then cat "$1"; else spl_spawn_share_hist; fi)
+}
+
 # Appends the share in FILE to the 24 h samples when the last sample is
 # SPAWN_SHARE_SAMPLE_MIN old or more and the share has lanes with a class;
 # keeps the last 24 h. A sample that cannot be written is skipped.
@@ -166,6 +188,9 @@ spl_spawn_share_sample_due() {
 # lane placed by a review seat (a key of seats.json, SPL-6221) takes its
 # brief's class first: its own brief on this box, else the queued brief its
 # ask names, else the ask's class (feature, as queued).
+# A lane that finishes work has fin true and counts in no share (SPL-9837): its
+# ask's slug is a LAND row or a review seat (spl_spawn_place_review_row_jq; a
+# panel seat only as a key of seats.json), or its title says LAND.
 # A bypass log line's ask is looked up in an index of the asks built once,
 # keyed by the id's tojson (a null id is a key too, as == matches it), the
 # first row kept (perf round 23 row 02): no scan of the asks per log line.
@@ -177,10 +202,12 @@ spl_spawn_share_jq() {  # DIR
   [[ -s "$1/hist.json" ]] || spl_spawn_share_hist >"$1/hist.json" || printf '[]' >"$1/hist.json"
   [[ -s "$1/seats.json" ]] || printf '{}' >"$1/seats.json"
   [[ -s "$1/titles.json" ]] || printf '{}' >"$1/titles.json"
-  jq -e -c -n --slurpfile lanes "$1/lanes.json" --slurpfile asks "$1/asks.json" --argjson bands "$bands" \
+  declare -F spl_spawn_place_review_row_jq >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place.func.sh"
+  jq -e -c -n --argjson floor "$(spl_spawn_share_floor "$1/hist.json")" --slurpfile lanes "$1/lanes.json" --slurpfile asks "$1/asks.json" --argjson bands "$bands" \
     --arg phase "$phase" --argjson owner "$SPL_SPAWN_BANDS" --slurpfile hist "$1/hist.json" \
     --slurpfile briefs "$1/briefs.json" --slurpfile log "$1/log.json" --slurpfile seats "$1/seats.json" \
-    --slurpfile titles "$1/titles.json" --arg held "$(spl_spawn_share_held)" --arg since "$since" --argjson hours "$hours" '
+    --slurpfile titles "$1/titles.json" --arg held "$(spl_spawn_share_held)" --arg since "$since" --argjson hours "$hours" "$(spl_spawn_place_review_row_jq)"'
+    def fins: landrow or (seatrow and (rslug | test("-panel-seat") | not));
     def cls: if . == "ci" then "bug" else . end;
     def verdict($none; $p; $b): if $none then "no data" elif $p < $b[0] then "UNDER" elif $p > $b[1] then "OVER" else "ok" end;
     $lanes[0] as $lanes | $asks[0] as $asks | $briefs[0] as $briefs | $log[0] as $log | $hist[0] as $hist
@@ -191,14 +218,16 @@ spl_spawn_share_jq() {  # DIR
         | .value = {pct: $p, lo: $b[0], hi: $b[1], verdict: verdict($hk == 0; $p; $b)}))} as $h24
     | ([$asks.asks[] | select(.state == "done" and ((.reason // "") | test("^placed: ")) and (.class // "") != "")]
       | sort_by(.updated_at // "")
-      | map({key: (.reason | sub("^placed: "; "") | split(" ")[0]), value: {c: (.class | cls), t: ($titles[.ask_id // ""] // "")}})
+      | map({key: (.reason | sub("^placed: "; "") | split(" ")[0]), value: {c: (.class | cls), f: fins, t: ($titles[.ask_id // ""] // "")}})
       | from_entries) as $placedrow
     | [$lanes[] | (.agent_id + "@" + .agent_box) as $id | (.scope // "") as $scope
-       | ($placedrow[$id] | if . == null or (.t != "" and $scope != "" and .t[0:80] != $scope[0:80]) then null else .c end) as $p
+       | ($placedrow[$id] | if . == null or (.t != "" and $scope != "" and .t[0:80] != $scope[0:80]) then null else . end) as $r | $r.c as $p
        | (if $seats | has($id) then $briefs[$id] // $seats[$id] // $p else $p // $briefs[$id] end) as $c
-       | {id: $id, class: ($c // "" | cls | if . == "" then "unknown" else . end)}] as $l
+       | {id: $id, class: ($c // "" | cls | if . == "" then "unknown" else . end)}
+         + (if $r.f or ($seats | has($id)) or ($scope | test("^(Lane brief: +LAND( |$)|LAND SPL-)")) then {fin: true} else {} end)] as $all
+    | [$all[] | select(.fin | not)] as $l
     | ([$l[] | select(.class != "unknown")] | length) as $known
-    | {phase: $phase, known: $known, unknown: ([$l[] | select(.class == "unknown")] | length), lanes: $l, h24: $h24,
+    | {phase: $phase, known: $known, unknown: ([$l[] | select(.class == "unknown")] | length), finishing: (($all | length) - ($l | length)), floor: $floor, lanes: $all, h24: $h24,
        by: ($bands | with_entries(.key as $c | .value as $b
             | ([$l[] | select(.class == $c)] | length) as $n
             | (if $known > 0 then ($n * 100 / $known | floor) else 0 end) as $p
@@ -356,19 +385,24 @@ spl_spawn_share_bypass_record() {
   printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$(tr '\t\n' '  ' <<<"$5" | cut -c1-200)" >>"$d/bypass.tsv"
 }
 
+# floorsay: the refactor floor in words, for both reports.
+SPL_SPAWN_SHARE_FLOOR_JQ='def floorsay: if .enabled then "\(.pct)% of the last 24 h, now \(if .now == null then "no data" else "\(.now)%" end)\(if .under then ": a refactor row goes first in its priority" else "" end)" else "off" end; '
+
 # One line for the queue view and the logs.
 spl_spawn_share_line() {  # SHARE
-  jq -r '"share of \(.known) known live lanes (\(.unknown) unknown, left out): "
+  jq -r "$SPL_SPAWN_SHARE_FLOOR_JQ"'"share of \(.known) known live lanes (\(.unknown) unknown, left out): "
     + ([.by | to_entries[] | "\(.key) \(.value.n) \(.value.pct)% (band \(.value.lo)-\(if .value.hi >= 100 then "" else "\(.value.hi)" end)%: \(.value.verdict)\(if .value.capped then ", 24 h top reached" else "" end)\(if .value.held then ", held: \(.value.held)" else "" end))"] | join(", "))
     + "; \(.bypass_total // (.bypasses | length)) bypass(es)"
     + (if .phase then "; phase \(.phase); last 24 h (\(.h24.samples) sample(s)): "
          + ([.h24.by | to_entries[] | "\(.key) \(if .value.pct == null then "-" else "\(.value.pct)%" end) (band \(.value.lo)-\(if .value.hi >= 100 then "" else "\(.value.hi)" end)%: \(.value.verdict))"] | join(", "))
-       else "" end)' <<<"$1"
+       else "" end)
+    + (if .finishing then "; \(.finishing) landing or review lane(s) not counted" else "" end)
+    + (if .floor then "; refactor floor \(.floor | floorsay)" else "" end)' <<<"$1"
 }
 
 # The owner's report, markdown (how-to-post.md: no fence).
 spl_spawn_share_md() {  # SHARE
-  jq -r '
+  jq -r "$SPL_SPAWN_SHARE_FLOOR_JQ"'
     def band: "\(.lo)-\(if .hi >= 100 then "" else "\(.hi)" end)%";
     "**Work share of the live lanes** (\(.known) with a class, \(.unknown) placed before the class existed, left out; phase **\(.phase // "day")**\(if .phase == "unknown" then " (unread: the day bands)" else ", its bands" end); rule: fleet-rules-index.md, owner msg 8cb6cc7d, spec 166); \(.bypass_total) bypass(es) of all time\n",
     "| class | live lanes | share | band | verdict |", "|---|---|---|---|---|",
@@ -378,7 +412,8 @@ spl_spawn_share_md() {  # SHARE
       "| class | 24 h share | band | verdict |", "|---|---|---|---|",
       (.h24.by | to_entries[] | "| \(.key) | \(if .value.pct == null then "-" else "\(.value.pct)%" end) | \(.value | band) | \(.value.verdict) |"), ""
      else empty end),
-    (if .unknown == 0 then "**No class:** none." else "**No class** (placed before the class existed, or outside the queue: an unrecorded placement once the old lanes are gone): \([.lanes[] | select(.class == "unknown") | .id] | join(", "))." end),
+    (if .floor then "**Refactor floor:** \(.floor | floorsay). **Not counted:** \(.finishing) landing or review lane(s), they finish work (SPL-9837).", "" else empty end),
+    (if .unknown == 0 then "**No class:** none." else "**No class** (placed before the class existed, or outside the queue: an unrecorded placement once the old lanes are gone): \([.lanes[] | select(.class == "unknown" and (.fin | not)) | .id] | join(", "))." end),
     "",
     "\(.bypass_total) of all time; more: SPAWN_SHARE_BYPASS_HOURS=<hours>" as $of
     | (if .bypass_total == 0 then "**Bypasses:** none recorded."

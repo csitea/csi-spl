@@ -295,7 +295,7 @@
 # @description         ahead of the resume pick, the tiers and the bands. The
 # @description         PRIO-01 hold and the priority barrier stay above it, the
 # @description         room hold (windows, gap, load, cordon) before it; it still
-# @description         counts in its class's band share.
+# @description         counts in no class's share (SPL-9837).
 # @description      CATEGORY (spec 143 4.4, SPL-2790): before a launch (4a) the
 # @description         brief's "Kind:" and "Category: <path>" are recorded on
 # @description         the request (fleet_asks work_kind, category_path) for
@@ -387,7 +387,8 @@
 # @param SPOOL_TMUX_SOCKET (optional) - the box's tmux server, whose agent windows are counted, else box.env's, else /tmp/tmux-<uid of the box user>/default
 # @param SPAWN_PLACE_WINDOWS_CMD SPAWN_PLACE_PICK_CMD SPAWN_PLACE_LAUNCH_CMD (optional, tests) - print the window count / the box pick / run the launch
 # @param SPAWN_SHARE_SUPPLY_MIN (optional) - minutes between two supply blockers of one class, default 60
-# @param SPAWN_SHARE_HELD_REPEAT_MIN (optional) - minutes between two supply blockers of one class naming the same held rows (After:), default 360
+# @param SPAWN_SHARE_HELD_REPEAT_MIN (optional) - minutes between two supply blockers of bug naming the same held rows (After:), default 360
+# @param SPAWN_SHARE_REFACTOR_NOTE_MIN (optional) - minutes between two notes that no refactor row waits (SPL-9837), default 1440
 # @param SPAWN_SUPPLY_LEAD_MIN (optional) - minutes before the night the supply lead asks for its refactor rows, default 120; 0 = no lead
 # @param SPAWN_SUPPLY_ENQUEUE_MAX (optional) - refactor rows the supply check queues itself from todo refactor issues when the refactor 24 h share is under its floor (SPL-8808), 0..10, default 2; 0 = off (the note only)
 # @param SPAWN_SUPPLY_KIND (optional) - the do_spl_lane_mix kind of those rows, default complex_coding
@@ -417,6 +418,7 @@ declare -F spl_spawn_place_gap_skip >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-gap-skip.func.sh"
 declare -F spl_spawn_place_fill >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-fill.func.sh"
+declare -F spl_spawn_place_floor_pick >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-floor.func.sh"
 declare -F spl_spawn_place_flight_left >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-flight.func.sh"
 declare -F spl_spawn_place_clock >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-round.func.sh"
 declare -F spl_spawn_place_failed_hold >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-failed.func.sh"
@@ -1183,12 +1185,12 @@ spl_spawn_place_supply() {  # HOLDER ROWS
     fi
     if spl_spawn_place_supply_quiet "$d" "$c" "$ids" "$now"; then
       touch "$d/.share.$c.last"  # the next check waits SPAWN_SHARE_SUPPLY_MIN (R7 W1)
-      do_log "INFO supply: $line; told within SPAWN_SHARE_HELD_REPEAT_MIN, same held set: not repeated"; continue
+      do_log "INFO supply: $line; told within $([[ "$c" == refactor ]] && echo SPAWN_SHARE_REFACTOR_NOTE_MIN || echo "SPAWN_SHARE_HELD_REPEAT_MIN, same held set"): not repeated"; continue
     fi
     to="$(spl_spawn_place_dispatch)"
     [[ -n "$to" ]] || { do_log "WARN $line, and nobody holds the dispatch lease: not told"; continue; }
     if spl_spawn_q_send "$1" "$to" note spawn-share "**SPAWN SHARE: $line.** Request the next $c rows (a $c round / its rows) and queue them with \`SPAWN_CLASS=$c ./run -a do_spl_spawn_enqueue\`. The bands: fleet-rules-index.md (owner msg 8cb6cc7d); the report: \`./run -a do_spl_spawn_share\`.$why"; then
-      touch "$d/.share.$c.last"
+      touch "$d/.share.$c.last" "$d/.share.$c.told"
       if [[ -n "$ids" ]]; then printf '%s\n' "$ids" >"$d/.share.$c.held"; else rm -f "$d/.share.$c.held"; fi
       do_log "OK supply: $line; $to told"
     fi
@@ -1216,7 +1218,12 @@ spl_spawn_place_supply_held() {  # ROWS UNHELD CLASS
 # 360) minutes before NOW. A new or released held row, or none, is told at the
 # SPAWN_SHARE_SUPPLY_MIN cadence. The caller touches .share.<c>.last on a quiet
 # skip, so the share is not read again every tick (R7 W1).
+# Refactor is told once per SPAWN_SHARE_REFACTOR_NOTE_MIN (default 1440, one line a
+# day, SPL-9837; <asks dir>/.share.refactor.told), whatever is held.
 spl_spawn_place_supply_quiet() {  # ASKS_DIR CLASS IDS NOW
+  if [[ "$2" == refactor ]]; then
+    (( $4 - $(stat -c %Y "$1/.share.refactor.told" 2>/dev/null || echo 0) < ${SPAWN_SHARE_REFACTOR_NOTE_MIN:-1440} * 60 )); return
+  fi
   [[ -n "$3" && "$(cat "$1/.share.$2.held" 2>/dev/null)" == "$3" ]] || return 1
   (( $4 - $(stat -c %Y "$1/.share.$2.held" 2>/dev/null || echo 0) < ${SPAWN_SHARE_HELD_REPEAT_MIN:-360} * 60 ))
 }
@@ -1333,6 +1340,8 @@ spl_spawn_place_band() {  # HEAD ROWS [HOLDER]
     do_log "INFO resume pick: ask $(jq -r '"\(.ask_id[0:8]) (\(.class // "") \(.placement), priority \(.priority // 3), queue position \(.position))"' <<<"$pick") resumes a lane a priority 1 ask paused: after any review seat, ahead of the bands of its priority (spec 150 3.4.1, row B16c)" >&2
     printf '%s' "$pick"; return 0
   fi
+  pick="$(spl_spawn_place_floor_pick "$1" "$2")"  # SPL-9837
+  [[ -z "$pick" ]] || { printf '%s' "$pick"; return 0; }
   spl_spawn_place_band_tier "$1" && return 0
   share="${SPAWN_PLACE_SHARE:-}"
   [[ -n "$share" ]] || share="$(spl_spawn_place_fill_share)" || { do_log "WARN the live share could not be read: the queue's order holds" >&2; printf '%s' "$1"; return 0; }
@@ -1409,7 +1418,7 @@ spl_spawn_place_p1_pick() {  # ROWS [HOLDER]
 # hold is not in ROWS; a reviewed priority 2 or 3 one they let pass
 # (spl_spawn_place_land_pass, SPL-9747) goes after the higher rows in line. The
 # room hold (no_room: windows, gap, load, cordon) runs before the band: a lander
-# never passes it. It still counts in its class's band share.
+# never passes it. It counts in no class's share (SPL-9837).
 spl_spawn_place_lander() {  # ROWS
   jq -c "$(spl_spawn_place_review_row_jq)"'[.[] | select(.state == "queued" and ._l != false and landrow)]
     | sort_by(.position) | .[0] // empty' <<<"$1"
@@ -1494,7 +1503,8 @@ spl_spawn_place_resume_pick() {  # HEAD ROWS
 # 3b. The tiers of spec 150 section 3.4.1 (row B15b): a priority 2 HEAD
 # ("bypass others in the queue", msg d744269f) and a priority 3 HEAD (strict
 # queue order, poll 42eb27c6 Q6 = A: "do not bypass the queue") are taken as
-# they are; prints HEAD and returns 0. A priority 4 or 5 head returns 1: the
+# they are, but for a refactor row under its 24 h floor (SPL-9837,
+# spl_spawn_place_floor_pick, asked before); prints HEAD and returns 0. A priority 4 or 5 head returns 1: the
 # bands pick, only among the rows of its own priority.
 spl_spawn_place_band_tier() {  # HEAD
   local p

@@ -48,6 +48,10 @@
 #   6b. SPL-6500: the pushed cnf commit carries the six release-note trailers
 #      and passes CI's own check (_rn_commit of check-release-note); the log
 #      line stays the subject only
+#   6c. SPL-8978: a removal's commit names the commit that added the host
+#      (Undoes: <sha>, found by the file's content), so the REAL stale-tree
+#      part passes it; CONTROLS: the same commit without the line is refused,
+#      an add writes no line, a shallow clone gets one WARN and still lands
 #   7. deprovision refuses while the tenant row exists; the proxy's log line
 #      on stdout never reads as "still exists" (SPL-1811)
 #   8. do_spl_tenant_create chains the host only when cnf wui_tenant_hosts is on
@@ -769,6 +773,60 @@ out=$(SNIPPET='do_spl_cloud_cnf; unset AGENT_ID; AGENT_ID=c-test; spl_th_cnf_pus
 [[ $rc == 0 && "$(cat "$T/hook.log")" == "AGENT_ID=c-test" ]] && grep -q 'hk\]' <<<"$(git -C "$G/origin.git" show master:csi-spl-cnf/csi-spl/dev.env.yaml)" &&
   pass "the cnf push hands the caller's AGENT_ID (even unexported) to the pre-push hook, and lands" || fail "AGENT_ID pass-through rc=$rc hook=[$(cat "$T/hook.log")] :: $out"
 rm -f "$HOOK"
+# --- 6c. SPL-8978: a removal names the commit it undoes ------------------------------
+U="$T/undo"; UC="$U/wc/csi-spl-cnf/csi-spl"; mkdir -p "$U"
+git init -q --bare -b master "$U/origin.git"; git clone -q "$U/origin.git" "$U/wc" 2>/dev/null; mkdir -p "$UC/dev/tf"; echo zone >"$UC/dev/tf/025-gcp-dns-zone.vars.tfvars"
+uset() { # <hosts, comma separated>: the env yaml and its rendered twins list them
+  sed -e "s/^    mapped_tenants: .*/    mapped_tenants: [$1]/" -e "/052-gcs/,/053-gcs/s/^      workspaces: .*/      workspaces: [$1]/" "$ORIG" >"$UC/dev.env.yaml"
+  echo "{\"hosts\": \"$1\"}" >"$UC/dev.env.json"
+  for f in 019-firebase-static-site 052-gcs-workspace-docs; do echo "hosts = \"$1\"" >"$UC/dev/tf/$f.vars.tfvars"; done
+}
+ucommit() { # <hosts> <subject> -> the landed sha
+  uset "$1"; git -C "$U/wc" add csi-spl-cnf
+  git -C "$U/wc" -c user.name="FirstName LastName" -c user.email=owner@example.test commit -qm "$2" && git -C "$U/wc" push -q origin master && git -C "$U/wc" rev-parse HEAD
+}
+upush() { # <hosts> [VAR=value]...: the real push of that edit; sets out, rc, undo
+  uset "$1"; shift
+  out=$(SNIPPET='do_spl_cloud_cnf; spl_th_cnf_publish 024 "dev tenant hosts edit"' in_orc REAL_PUSH=1 SPL_TH_PUSH_BACKOFF=0 APP_PATH="$U/wc" "$@" 2>&1); rc=$?
+  undo=$(git -C "$U/origin.git" log -1 --format=%B master | grep '^Undoes:' | paste -sd,)
+}
+stale() { # the real gate part on the last commit of <repo>
+  bash -c 'do_log() { echo "$*"; }; source "$1"; STALE_TREE_TREE="$2" STALE_TREE_RANGE=HEAD~1..HEAD do_check_pre_push_stale_tree' _ "$PROJ_ROOT/../csi-spl-iac/src/bash/run/check-pre-push-stale-tree.func.sh" "$1" 2>&1
+}
+ucommit t1 seed >/dev/null
+c1=$(ucommit "t1, gone" "an add whose subject names no host")
+upush t1
+[[ $rc == 0 && "$undo" == "Undoes: $c1" ]] && pass "6c. a removal's body names the commit that added the host" || fail "6c. rc=$rc undo=[$undo] want $c1 :: $out"
+rn=$(bash -c 'source "$1"; _rn_commit "$2" master' _ "$PROJ_ROOT/../csi-spl-iac/src/bash/run/check-release-note.func.sh" "$U/origin.git")
+[[ "$rn" == full ]] && pass "6c. the release note stays the last paragraph" || fail "6c. release-note verdict: [$rn]"
+g_out=$(stale "$U/origin.git"); rc=$?
+[[ $rc == 0 && -n "$undo" ]] && pass "6c. the removal passes stale-tree" || fail "6c. stale-tree rc=$rc: $g_out"
+git clone -q "$U/origin.git" "$U/bare-msg" 2>/dev/null
+git -C "$U/bare-msg" -c user.name=t -c user.email=t@example.test commit -q --amend -m "$(git -C "$U/bare-msg" log -1 --format=%B | sed '/^Undoes:/d')"
+g_out=$(stale "$U/bare-msg"); rc=$?
+[[ $rc != 0 ]] && grep -q 'REFUSED .* undoes 4 paths' <<<"$g_out" && pass "6c. CONTROL: the same commit without the line is refused by stale-tree" || fail "6c. control rc=$rc: $g_out"
+# added again; then other commits change the same list line, one with a
+# look-alike host and one whose subject claims the add
+c2=$(ucommit "t1, gone" "back again")
+ucommit "t1, gone, gone-2" "another host" >/dev/null; c3=$(ucommit "t1, gone, gone-2, x1, x2" "dev tenant host +gone")
+upush "t1, gone-2, x1, x2"
+[[ $rc == 0 && "$undo" == "Undoes: $c2" ]] && pass "6c. CONTROL: the newest add is named, not an older one, a look-alike host or a later commit that claims it" || fail "6c. rc=$rc undo=[$undo] want $c2 :: $out"
+upush "t1, gone-2, new1"
+[[ $rc == 0 && "$undo" == "Undoes: $c3" ]] && pass "6c. two hosts added by one commit give one line, the add beside them none" || fail "6c. rc=$rc undo=[$undo] want $c3 :: $out"
+upush "t1, gone-2, new1, new2"
+[[ $rc == 0 && -z "$undo" ]] && ! grep -q 'no commit found' <<<"$out" && pass "6c. CONTROL: an add writes no Undoes line" || fail "6c. add rc=$rc undo=[$undo] :: $out"
+# a hidden workspace: its placeholder in the cnf, its slug only in the overlay
+printf 'workspaces:\n  ws-hidden-07: zq-hush\n' >"$T/ovl-undo.yaml"
+c4=$(ucommit "t1, ws-hidden-07" "a hidden one"); uset t1
+out=$(SNIPPET='do_spl_cloud_cnf; spl_th_cnf_publish orc "dev tenant host -zq-hush (workspace deletion)"' in_orc REAL_PUSH=1 APP_PATH="$U/wc" SPL_PRIVATE_CNF="$T/ovl-undo.yaml" 2>&1); rc=$?
+body=$(git -C "$U/origin.git" log -1 --format=%B master)
+[[ $rc == 0 ]] && grep -qx "Undoes: $c4" <<<"$body" && ! grep -q zq-hush <<<"$body$out" && pass "6c. a hidden workspace: the line is there, its name in neither the message nor the log" || fail "6c. hidden rc=$rc: $body :: $out"
+# a shallow clone whose first commit already lists the host: that is no add
+ucommit "t1, ws-hidden-07" "listed again" >/dev/null; ucommit "t1, ws-hidden-07, x3" "the shallow tip" >/dev/null
+rm -rf "$U/wc"; git clone -q --depth 1 "file://$U/origin.git" "$U/wc" 2>/dev/null
+upush "t1, x3" SPL_PRIVATE_CNF="$T/ovl-undo.yaml"
+[[ $rc == 0 && -z "$undo" && "$(git -C "$U/origin.git" log -1 --format=%s master)" == *'hosts edit' && "$(grep -c 'WARN CNF push: no commit found that added: ws-hidden-07;' <<<"$out")" == 1 ]] && ! grep -q zq-hush <<<"$out" &&
+  pass "6c. a shallow clone: no line, one WARN, the push still lands" || fail "6c. shallow rc=$rc undo=[$undo] :: $out"
 # provision: a push that does not land fails the run and marks the tenant failed, no apply
 reset
 out=$(SNIPPET='do_spl_tenant_host_provision' in_orc TENANT_ID=newt DRY_RUN=0 STUB_PUSH_RC=1 STUB_PLAN_019="$P_ADD" 2>&1); rc=$?

@@ -84,6 +84,11 @@ Then:
 | 7 | erases its own GitHub repository |
 | 8 | counts every store again |
 
+The commit of phase 6 that takes the address out of the cnf names the commit
+that added it (`Undoes: <sha>`), so the push gate's `stale-tree` part lets the
+deletion of a young workspace land. `WARN CNF push: no commit found that added`
+means it has no such line, and the gate may refuse it.
+
 `DELETE_REPO=0` keeps the repository and its clones, `BOX_CLEANUP=0` leaves the
 boxes alone. What you skip stays, and phase 8 does not count skipped boxes.
 

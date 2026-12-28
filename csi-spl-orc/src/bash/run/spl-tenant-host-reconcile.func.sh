@@ -453,10 +453,11 @@ NOTE
 
 # _spl_th_push_in <tmp> <br> <message> <root> [agent]: commit + push from
 # <tmp>/wt as AGENT_ID=<agent>, up to 5 tries; the push's own output is shown
-# when the last one fails. <message> is the subject; the body is the release
-# note (spl_th_cnf_note); the log line names the subject only.
+# when the last one fails. <message> is the subject; the body is, for a removal,
+# the "Undoes: <sha>" lines (_spl_th_undoes), then the release note
+# (spl_th_cnf_note); the log line names the subject only.
 _spl_th_push_in() {
-  local tmp="$1" br="$2" th_msg="$3" root="$4" agent="${5:-}" wt="$1/wt" name email i
+  local tmp="$1" br="$2" th_msg="$3" root="$4" agent="${5:-}" wt="$1/wt" name email i undoes=""
   local -a penv=(env)
   [[ -n "$agent" ]] && penv+=("AGENT_ID=$agent")
   name="$(git -C "$wt" log -1 --no-mailmap --format=%an -- "$SPL_ORG_APP-cnf")"
@@ -469,7 +470,8 @@ _spl_th_push_in() {
     if git -C "$wt" diff --cached --quiet; then
       do_log "OK cnf already on origin/$br: nothing to push"; return 0
     fi
-    git -C "$wt" "${id[@]}" commit -q -m "$th_msg" -m "$(spl_th_cnf_note)" || { do_log "FATAL CNF push: commit failed"; return 1; }
+    (( i > 1 )) || undoes="$(_spl_th_undoes "$wt")"
+    git -C "$wt" "${id[@]}" commit -q -m "$th_msg" ${undoes:+-m "$undoes"} -m "$(spl_th_cnf_note)" || { do_log "FATAL CNF push: commit failed"; return 1; }
     "${penv[@]}" git -C "$wt" push origin "HEAD:$br" >"$tmp/push.out" 2>&1
     git -C "$wt" fetch -q origin "$br"
     if git -C "$wt" merge-base --is-ancestor HEAD "origin/$br"; then
@@ -483,6 +485,57 @@ _spl_th_push_in() {
   done
   do_log "FATAL CNF push: the $ENV cnf commit did not land on $br after 5 tries (the edit is still uncommitted in $root): $(tail -5 "$tmp/push.out" | tr '\n' ' ')"
   return 1
+}
+
+# _spl_th_undoes <wt> -> one "Undoes: <full sha>" line per commit that added a
+# host <wt>'s edit takes out of its HEAD, to mapped_tenants or to the 052 list
+# (SPL-8978). Taking out a workspace made a few commits ago sets the cnf files
+# back to what they held before it, which the pre-push part stale-tree refuses
+# unless the body names the undone commit. An add prints nothing. An add commit
+# that cannot be found is one WARN (stderr), no line: the push goes on.
+_spl_th_undoes() {
+  local wt="$1" y q t sha head work out="" miss=""
+  read -r y < <(spl_th_cnf_paths)
+  for q in '.env.dns.mapped_tenants' '.env.steps."052-gcs-workspace-docs".workspaces'; do
+    head="$(_spl_th_list_at "$wt" HEAD "$y" "$q")" && work="$(yq -r "($q // [])[]" "$wt/$y")" || { miss+=" (unread list)"; continue; }
+    for t in $head; do
+      grep -qxF -- "$t" <<<"$work" && continue
+      if sha="$(_spl_th_add_commit "$wt" "$y" "$q" "$t")"; then out+="Undoes: $sha"$'\n'; elif [[ "$miss " != *" $t "* ]]; then miss+=" $t"; fi
+    done
+  done
+  [[ -z "$miss" ]] || do_log "WARN $(spl_th_mask "CNF push: no commit found that added:$miss; the commit gets no Undoes line for it, and the pre-push part stale-tree may refuse it")" >&2
+  [[ -z "$out" ]] || sort -u <<<"${out%$'\n'}"
+}
+
+# _spl_th_add_commit <wt> <yaml> <yq path> <host> -> the newest commit of HEAD's
+# history whose <yaml> lists <host> while its parent's does not. Read from the
+# file's content, never the subject; -G only narrows the walk to commits with
+# <host> on a changed line. rc 1: none, or unreadable (the first commit of a
+# shallow clone has no parent to compare with).
+_spl_th_add_commit() {
+  local wt="$1" y="$2" q="$3" t="$4" shas c l
+  shas="$(git -C "$wt" log --format=%H -G"(^|[^a-z0-9-])$t([^a-z0-9-]|\$)" HEAD -- "$y" 2>/dev/null)" || return 1
+  for c in $shas; do
+    l="$(_spl_th_list_at "$wt" "$c" "$y" "$q")" || return 1
+    grep -qxF -- "$t" <<<"$l" || continue
+    if git -C "$wt" rev-parse -q --verify "$c^" >/dev/null 2>&1; then
+      l="$(_spl_th_list_at "$wt" "$c^" "$y" "$q")" || return 1
+      grep -qxF -- "$t" <<<"$l" && continue
+    elif [[ "$(git -C "$wt" rev-parse --is-shallow-repository)" != false ]]; then return 1
+    fi
+    printf '%s\n' "$c"; return 0
+  done
+  return 1
+}
+
+# _spl_th_list_at <wt> <rev> <yaml> <yq path> -> the list in <yaml> at <rev>,
+# one per line; nothing when <rev> has no such file; non-zero when unreadable
+_spl_th_list_at() {
+  local f
+  f="$(git -C "$1" ls-tree --name-only "$2" -- "$3" 2>/dev/null)" || return 1
+  [[ -n "$f" ]] || return 0
+  f="$(git -C "$1" show "$2:$3" 2>/dev/null)" || return 1
+  yq -r "($4 // [])[]" <<<"$f" 2>/dev/null
 }
 
 # _spl_th_wt_apply <tmp> <root>: in <tmp>/wt, at origin/<br>: the env yaml

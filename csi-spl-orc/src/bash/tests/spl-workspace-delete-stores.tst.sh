@@ -12,6 +12,7 @@
 #      included; else 052, 019, 025, the cnf push, the row, in that order; a
 #      second run pushes nothing. GATE: another workspace's address in 052, 019
 #      or 025 -> refused before that step's apply, the row kept
+#      SPL-8978: the real push of the removal names the commit that added wsn
 #   3. 021: the release disabled first, then the cnf entry, the state rm, the
 #      plan, the apply; a sub-host site too, a look-alike name not. GATE: a
 #      foreign address, a create -> no apply. A site that still answers stops
@@ -139,7 +140,7 @@ spl_pg_env() {
   local q; q="$(cat)"; printf 'SQL %s\n%s\n' "$*" "$q" >>"$STUB_LOG"
   case "$q" in *wdel-shared*) echo "$STUB_SHARED" ;; *wdel-tenant*) echo "$STUB_REPOS" ;; *) echo "left ${STUB_LEFT:-0}" ;; esac
 }
-spl_th_cnf_push() { echo "push $1" >>"$STUB_LOG"; }
+[[ "${REAL_PUSH:-0}" == 1 ]] || spl_th_cnf_push() { echo "push $1" >>"$STUB_LOG"; }
 eval "$SN"
 S
 # run <snippet> [VAR=value]...: the libs and only the run files it needs, the
@@ -203,6 +204,12 @@ g add csi-spl-cnf; g commit -q -m removed; g push -q origin master
 host STUB_PLAN_052= STUB_PLAN_019= STUB_PLAN_025=
 [[ $rc == 0 ]] && ! called 'push|do-provision|curl'; ok "host: a second run applies and pushes nothing" $?
 g reset -q --hard HEAD~1; g push -q -f origin master
+reset; sed -i 's/, wsb\]/, wsb, wsn]/' "$CD/dev.env.yaml"; echo '{}' >"$CD/dev.env.json"
+for f in 019-firebase-static-site 025-gcp-dns-zone 052-gcs-workspace-docs; do echo "x = 1" >"$TF/$f.vars.tfvars"; done
+g add csi-spl-cnf; g commit -q -m 'a new workspace'; g push -q origin master; made=$(g rev-parse HEAD)
+run 'do_spl_cloud_cnf; spl_th_tenant_set "$CD/dev.env.yaml" del wsn && spl_wdel_host_publish wsn' REAL_PUSH=1 SPL_TH_PUSH_BACKOFF=0
+[[ $rc == 0 && "$(git -C "$T/origin.git" log -1 --format=%B master | grep '^Undoes:')" == "Undoes: $made" ]] && ! grep -q wsn "$CD/dev.env.yaml"; ok "host: the pushed removal names the commit that added the workspace" $?
+g reset -q --hard "$made~1"; g push -q -f origin master
 reset; host STUB_LEFT=1
 [[ $rc != 0 ]] && grep -q "still holds 'wsa'" <<<"$out"; ok "host: a tenant_hosts row left behind fails" $?
 gate_host() { # <step> <plan>: wsb's address planned next to wsa's

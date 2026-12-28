@@ -7,6 +7,7 @@ from pydantic import BaseModel, Extra, conint, root_validator, validator
 
 from .agent_model import AgentModel
 from .agy_fallback import AgyFallback
+from .review_go import ReviewGo
 
 # codex: spec 161, SPL-5454 (never secret-class: SECRET_VENDORS below)
 VENDORS = ("agy", "mistral", "claude", "grok", "qwen", "codex")
@@ -86,11 +87,12 @@ class ReviewSplit(BaseModel, extra=Extra.forbid):
 
 
 class Box(BaseModel, extra=Extra.allow):
-    """env.box: agent_split_by_kind, agent_split_review and agent_model (spec 184) are modelled; the other keys pass through."""
+    """env.box: agent_split_by_kind, agent_split_review, agent_model (spec 184) and review_go (spec 206) are modelled; the other keys pass through."""
 
     agent_split_by_kind: Optional[Dict[str, KindRow]]
     agent_split_review: Optional[ReviewSplit]
     agent_model: Optional[AgentModel]
+    review_go: Optional[ReviewGo]
 
     @root_validator(skip_on_failure=True)
     def mistral_writes_no_code(cls, values):

@@ -29,10 +29,10 @@ _spl_review_go_lost_brief() {
 # review-go reads: rc 10, and the WAIT row, so the other half's GO counts this
 # PASS); and it needs the owner's message
 # (REVIEW_GO_OWNER_MSG, a HUM-<n> message here) for a same-vendor review [2]
-# and an owner-go task [4]. rc as do_spl_review_go's checks.
+# and a change in owner-go scope [4]. rc as do_spl_review_go's checks.
 spl_review_go_hand() {
   # shellcheck disable=SC2034 # fails is set by _spl_review_go_other_seats
-  local mid task from line rx tmp rid sha author="" abox="" branch="" rtask="" brief="" why="" here mbox abrief own_slug p_brief fails omsg="${REVIEW_GO_OWNER_MSG:-}" ok=0
+  local mid task from line rx rid sha author="" abox="" branch="" rtask="" brief="" why="" here mbox abrief own_slug p_brief fails omsg="${REVIEW_GO_OWNER_MSG:-}" ok=0
   [[ -n "${REVIEW_GO_HAND:-}" ]] || { do_log "FATAL REVIEW_GO_OWNER_MSG goes with REVIEW_GO_HAND=<why this GO is by hand>"; return 1; }
   IFS=$'\t' read -r mid task from _ line < <(_spl_review_go_scan 1 "$2")
   rx='^review: ([acgmq]-[0-9]{3,})@([A-Za-z0-9._-]+) ([a-z]+) PASS ([0-9a-f]{40}) '
@@ -52,14 +52,11 @@ spl_review_go_hand() {
     [[ "$(_spl_review_go_tip "$branch")" == "$sha" ]] || { do_log "FATAL hand GO: the reviewed branch $branch does not end at ${sha:0:12} on origin: re-review"; return 5; }
   else branch="$(git -C "$(_spl_review_go_repo)" ls-remote origin 'refs/heads/review/*' 2>/dev/null | awk -v s="$sha" '$1 == s {sub("refs/heads/", "", $2); print $2; exit}')"; fi
   [[ -n "$branch" ]] || { do_log "FATAL hand GO: no origin review branch ends at ${sha:0:12}: re-review"; return 5; }
-  # the one check of an owner message id, asked with a brief that needs one
-  tmp="$(mktemp)" && printf 'Do: ENV=prd\nOwner-go: %s\n' "$omsg" >"$tmp"
-  [[ -z "$omsg" ]] || { _spl_review_go_owner_go "$tmp" "$1" >/dev/null && ok=1; }
-  rm -f "$tmp"
+  [[ -z "$omsg" ]] || { _spl_review_go_human_msg "$omsg" "$1" && ok=1; }
   [[ -z "$omsg" || "$ok" == 1 ]] || { do_log "FATAL hand GO: REVIEW_GO_OWNER_MSG $omsg is no HUM-<n> message on this box"; return 4; }
   [[ "${author%%-*}" != "${rid%%-*}" || "$ok" == 1 ]] || { do_log "FATAL hand GO: reviewer $rid shares the vendor of author $author: REVIEW_GO_OWNER_MSG=<his msg id> is needed"; return 2; }
   abrief="$(_spl_review_go_abrief "$author" "${brief:-/dev/null}" "$abox" "$branch" "$sha")" || abrief="$(_spl_review_go_lost_brief "$branch" "$sha")"
-  why="$(_spl_review_go_owner_go "$abrief" "$1")" || [[ "$ok" == 1 ]] || { do_log "FATAL hand GO: $why: REVIEW_GO_OWNER_MSG=<his msg id> is needed"; return 4; }
+  _spl_review_go_owner_scope "$abrief" "$1" "$sha" "$branch" || [[ "$ok" == 1 ]] || { do_log "FATAL hand GO: $why: REVIEW_GO_OWNER_MSG=<his msg id> is needed"; return 4; }
   _spl_review_go_other_seats "$1" "$mid" "$task" "$line" "$3" "$4"
   [[ -z "$why" ]] || {
     do_log "FATAL hand GO: ${sha:0:12} waits for another review seat, which no hand GO waives: $why"

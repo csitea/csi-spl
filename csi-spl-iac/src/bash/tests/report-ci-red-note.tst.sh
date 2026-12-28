@@ -63,11 +63,13 @@
 #      after_min 5 / land_min 25: the branch, "fix within 20 min"
 #  21. the range adds a csi-spl-rdb/ migration (S8): no branch, the holder
 #      told "fix forward"
-#  22. the lane's brief says DRY_RUN=0: no branch (owner-go range)
-#  23. the brief says DRY_RUN=0 with an Owner-go: line naming a real HUM-10
-#      message (review-go's classifier passes it: rc 0, checked): still no
+#  22. the lane's brief has a Needs-owner-go: line: no branch (owner-go range)
+#  23. that brief with an Owner-go: line naming a real HUM-10
+#      message (review-go's rule passes it: rc 0, checked): still no
 #      branch
-#  24. a commit message of the range says DRY_RUN=0: no branch
+#  24. a commit message of the range has a Needs-owner-go: line: no branch
+#  24a. the range touches a key action (cnf env.box.review_go.owner_go_paths): no
+#      branch; 24b. a brief and a message that only say DRY_RUN=0: the branch
 #  25. the range is two lanes': no branch, "names 2 lanes"
 #  26. CI_RED_REVERT=0: no branch, the red note still sent
 #  27. a fix(orc) commit on master whose run is still running: no branch
@@ -519,18 +521,23 @@ refused() {
 }
 mk c21 c-713 csi-spl-rdb/src/sql/postgres/spool-hub/0999_x.sql "feat(rdb): a migration"; brief c-713 "$CLEAN"; fresh; rvtick
 refused "21. the range adds a csi-spl-rdb/ migration: no branch, the holder told 'fix forward'" 'touches csi-spl-rdb/.*fix forward'
-mk c22 c-714 csi-spl-orc/a "fix(orc): lane change"; brief c-714 $'## Do\n1. Run with DRY_RUN=0.'; fresh; rvtick
-refused "22. the lane's brief says DRY_RUN=0: no branch (owner-go range)" 'owner-go range: the brief of c-714'
+mk c22 c-714 csi-spl-orc/a "fix(orc): lane change"; brief c-714 $'## Do\n1. Fix it.\nNeeds-owner-go: a sign-in change'; fresh; rvtick
+refused "22. the lane's brief has a Needs-owner-go: line: no branch (owner-go range)" "owner-go range: the brief of c-714 .*Needs-owner-go: a sign-in change"
 MID=6b1f2c3d-0000-4000-8000-00000000abcd
 mkdir -p "$T/spool/c-900/archive"
 printf '{"msg_id":"%s","from":"HUM-10"}\n' "$MID" >"$T/spool/c-900/archive/x-${MID:0:8}.json"
-mk c23 c-715 csi-spl-orc/a "fix(orc): lane change"; brief c-715 $'## Do\n1. Run with DRY_RUN=0.\n\nOwner-go: '"$MID"; fresh; rvtick
-OGO=$(cd "$PROJ_ROOT/.." && SPOOL_ROOT="$T/spool" bash -c 'source csi-spl-orc/src/bash/run/spl-review-go.func.sh; _spl_review_go_owner_go "$1" c-900 >/dev/null; echo $?' _ "$T/spool/c-715/lifetime/brief.md")
-[[ "$OGO" == 0 ]] && pass "23a. review-go's classifier passes that brief (rc 0: a valid Owner-go: HUM-10 message)" \
-  || fail "23a. the classifier did not pass the Owner-go brief (rc $OGO): 23 proves nothing"
-refused "23. DRY_RUN=0 with a valid Owner-go: line: still no branch (the keyword refuses)" 'owner-go range: the brief of c-715'
-mk c24 c-716 csi-spl-orc/a "fix(orc): run the cron with DRY_RUN=0"; brief c-716 "$CLEAN"; fresh; rvtick
-refused "24. a commit message says DRY_RUN=0: no branch" 'its commit messages name an owner-go keyword'
+mk c23 c-715 csi-spl-orc/a "fix(orc): lane change"; brief c-715 $'## Do\n1. Fix it.\nNeeds-owner-go: a sign-in change\nOwner-go: '"$MID"; fresh; rvtick
+OGO=$(cd "$PROJ_ROOT/.." && SPOOL_ROOT="$T/spool" bash -c 'source csi-spl-orc/src/bash/run/spl-review-go.func.sh; _spl_review_go_owner_go "$1" c-900 "$2" "$3" "$4" >/dev/null; echo $?' _ "$T/spool/c-715/lifetime/brief.md" "$RV_D" "$RV_G" "$RV_H")
+[[ "$OGO" == 0 ]] && pass "23a. review-go's rule passes that brief (rc 0: a valid Owner-go: HUM-10 message)" \
+  || fail "23a. the rule did not pass the Owner-go brief (rc $OGO): 23 proves nothing"
+refused "23. a Needs-owner-go: line with a valid Owner-go: line: still no branch" 'owner-go range: the brief of c-715'
+mk c24 c-716 csi-spl-orc/a $'fix(orc): lane change\n\nNeeds-owner-go: a sign-in change'; brief c-716 "$CLEAN"; fresh; rvtick
+refused "24. a commit message has a Needs-owner-go: line: no branch" "owner-go range: a commit message says 'Needs-owner-go: a sign-in change'"
+mk c24a c-722 csi-spl-iac/src/bash/run/gcp-sa-key-rotate.func.sh "fix(iac): lane change"; brief c-722 "$CLEAN"; fresh; rvtick
+refused "24a. the range touches a key action (the cnf path list): no branch" 'owner-go range: the change touches csi-spl-iac/src/bash/run/gcp-sa-key-rotate.func.sh'
+mk c24b c-723 csi-spl-orc/a "fix(orc): run the cron with DRY_RUN=0"; brief c-723 $'## Do\n1. Run with DRY_RUN=0, then apply.'; fresh; rvtick
+[[ -n "$(rvbr)" ]] && pass "24b. RED CONTROL: a brief and a commit message that only say DRY_RUN=0 / apply hold nothing: the branch" \
+  || { fail "24b. words alone: no branch"; sed 's/^/    | /' "$CRN_SENT" "$T/out"; }
 mk c25 c-717 csi-spl-orc/a "fix(orc): one" c-718 csi-spl-orc/b "fix(orc): two"; brief c-717 "$CLEAN"; brief c-718 "$CLEAN"; fresh; rvtick
 refused "25. the range is two lanes': no branch" 'names 2 lanes (c-717,c-718)'
 

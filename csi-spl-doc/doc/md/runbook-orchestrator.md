@@ -241,16 +241,18 @@ streak:
   is ONE commit (no merge) on the first red with the tree of the range's
   parent, the first red is still master's head (a later land on master =
   the normal R7), the range touches no `csi-spl-rdb/`, `csi-spl-cnf/` or
-  terraform path (any case, either side of a rename) and its
-  commit messages name no owner-go keyword; it logs POSTLAND, and the
+  terraform path (any case, either side of a rename) and nothing in
+  owner-go scope (spec 206 section 2.19: its files, or a `Needs-owner-go:`
+  line in its commit messages); it logs POSTLAND, and the
   post-land R7 is due within 1 h as for a docs-only land. Anything else is
   held (rc 17: not a pure inverse; rc 18 or rc 4: an owner's range) and
   takes the normal R7. The job's first green run deletes the branch from
   origin.
 - **`no revert branch: <why>`**: nothing was prepared. The range touches
   `csi-spl-rdb/` (a migration is never reverted, S8), `csi-spl-cnf/` or a
-  terraform step. Or review-go's owner-go classifier found an owner-go
-  keyword in the range's commit messages or the lane's brief. A valid
+  terraform step. Or it touches a file on the owner-go path list, or the
+  range's commit messages or the lane's brief have a `Needs-owner-go:` line
+  (spec 206 section 2.19). A valid
   `Owner-go:` line does not change this: that range is the owner's. Or the
   range has commits of two lanes, or of a lane this box cannot name. Fix
   forward with a lane (the row "a red on trunk" above). For an owner-go

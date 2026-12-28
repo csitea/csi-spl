@@ -75,7 +75,7 @@ them is not done.
 | id | rule | where it lives today |
 |---|---|---|
 | S1 | No unreviewed code on master: every commit that lands has a verified cross-vendor R7 PASS on its patch-id, or is a docs-only land with its post-land R7 due in 1 h | `orc/run/spl-review-go.func.sh` (Rule 1, rc 1..12), `orc/run/spl-accepted-close.func.sh:290` (Rule 2: "unreviewed extra commit landed on master", rc 3; the patch-id match is `_spl_accepted_close_patches`, `:267-303`) |
-| S2 | Owner-go scopes: apply, provision, `DRY_RUN=0`, `ENV=prd`, IAM, billing, keys, `/etc/` never move without the owner's message id | `spl-review-go.func.sh:939` (`_spl_review_go_owner_go`, rc 4); the gate's `owner-orders` part (`iac/run/check-pre-push.func.sh:14-19`) |
+| S2 | Owner-go scopes: a change to terraform, access rights or keys (section 2.19), and running an apply, a provision or any other prd or GCP change, never move without the owner's message id | `_spl_review_go_owner_go` in `spl-review-go.func.sh` (rc 4, the GO of a commit); the gate's `owner-orders` part (`iac/run/check-pre-push.func.sh:14-19`) |
 | S3 | The data rule: secrets and personal data go only to claude / grok / mistral lanes, never into an issue line, a post or a log | global CLAUDE.md "Spawn an agent", `do_spl_lane_mix` |
 | S4 | Dev before prd: dev equals or leads prd | [fleet-rules-index.md](../../doc/md/fleet-rules-index.md) section 2 |
 | S5 | No force-push, no delete of master, no `SPL_PREPUSH_OVERRIDE` by an agent | ruleset `master-no-force`; `orc/features/spawn-agents/hooks/pre-push` |
@@ -211,7 +211,7 @@ grouped by reason (n = refusal lines, one per review message; one box only):
 | 6 | 53 | the reviewer's log is on the other box: "run the check there (never fetched)" | **mechanical** |
 | 7 | 26 | the author's brief is on the other box | **mechanical** |
 | 3 | 16 | the reviewer's brief / placement not found here (9 of them: on the other box) | mostly **mechanical** |
-| 4 | 17 | owner-go keyword in the author brief | S2: stays a hold |
+| 4 | 17 | owner-go keyword in the author brief | S2: stays a hold (by files and a brief line since SPL-9744, section 2.19) |
 | 12 | 15 | `ran:` misses a brief-named test (C4) | F6 removes most |
 | 5 | 5 | the branch moved since the review | real: re-review |
 
@@ -544,16 +544,12 @@ that. The analysis section 7: 20 red episodes, 45.2 h of 167 h; two of
    patch-ids with the GO'd range. (git patch-id has no negation, so a
    patch-id compare is not used.)
 3. **Owner-go ranges are never auto-reverted.** Before it prepares the
-   branch, the watcher runs review-go's own owner-go classifier
-   (`_spl_review_go_owner_go`, `spl-review-go.func.sh:939-967`, sourced,
-   not copied) on the brief of every lane whose commit is in the range, and
-   on the range's commit messages (written to a temp file first: the
-   classifier reads a file, `$1`). The classifier returns 0 in two cases:
-   no owner-go keyword (`:946`), and a keyword together with a valid
-   `Owner-go:` HUM message (`:951`). Only the first is an ordinary revert.
-   The watcher therefore refuses on the **keyword**, whatever the
-   `Owner-go:` line says: rc 1, and rc 0 after a keyword was found (the
-   keyword match of `:944-945`, read the same way, sourced), both stop it.
+   branch, the watcher runs review-go's own owner-go rule (section 2.19,
+   `_spl_review_go_owner_go`, sourced, not copied) on the range's files, on
+   the brief of every lane whose commit is in the range, and on the range's
+   commit messages (written to a temp file first: the rule reads a file).
+   It reads them without their `Owner-go:` lines, so a file on the path list
+   or a `Needs-owner-go:` line stops it whatever an `Owner-go:` line says.
    An owner-approved owner-go range is the owner's: reverting it would
    undo, and deploy, an owner-go change with no new owner message. It also
    refuses a range that touches `csi-spl-rdb/` (S8), `csi-spl-cnf/` or a
@@ -568,7 +564,7 @@ that. The analysis section 7: 20 red episodes, 45.2 h of 167 h; two of
 
 **Keeps.** S1 (a revert restores reviewed code; its post-land R7 still runs),
 S8 (a range with an rdb migration is never reverted: the watcher refuses
-and says "fix forward"), S2 (target 3: the same owner-go classifier as
+and says "fix forward"), S2 (target 3: the same owner-go rule as
 review-go, plus `csi-spl-cnf/` and terraform paths; never auto-reverted, the
 holder is told), S6 (the
 escalation's red control runs on a temp origin, never on master).
@@ -1530,8 +1526,8 @@ first; the "today" lines below are what the tree and the log show, read
      seats and pair are untouched for everything else.
 - **Keeps.** S1 is narrowed by the owner's order to "no unreviewed code":
   docs and tests on this list run no product code on master; S2 (the
-  `owner-orders` part still reads every diff, and an owner-go keyword in a
-  doc still holds); S3 (`hygiene`, gitleaks); S6 (a test that drops an
+  `owner-orders` part still reads every diff, and the owner-go rule of
+  section 2.19 still reads its files and its brief); S3 (`hygiene`, gitleaks); S6 (a test that drops an
   assertion is not on this path). A test file runs on the CI runner, so
   the self-hosted runner's rule set is unchanged by it (wf 10 runs every
   push the same).
@@ -1889,7 +1885,7 @@ lander was queued and no check looked, for 6 days.
   do_spl_review_go` writes the PASS row, a `review-go <msg> action=hand
   sha=<sha> owner_msg=<id|-> why=<why>` row and queues the lander of section
   2.17. `REVIEW_GO_OWNER_MSG=<uuid>`, a HUM-<n> message on this box, is needed
-  for a same-vendor review and an owner-go task. Never waived: a FAIL, an open
+  for a same-vendor review and a change in owner-go scope (section 2.19). Never waived: a FAIL, an open
   W, a standing FAIL of the sha, a reviewed branch that no longer ends at the
   sha on origin, and another review seat of the sha whose PASS is missing or
   whose FAIL is in the holder's spool: the same check as on every PASS (rc
@@ -1946,6 +1942,61 @@ lander was queued and no check looked, for 6 days.
 - **Test.** `csi-spl-orc/src/bash/tests/spl-review-go-lost.tst.sh` (case 1 is
   SPL-8528's state of 2026-12-23) and case 13 of `spl-review-go-lander.tst.sh`.
 - **Undo.** `REVIEW_GO_LOST=0` in the review-go cron's env stops the check.
+
+### 2.19 F19: the owner's go is asked by the files, not by a word (SPL-9744)
+
+Owner HUM-10, 2026-12-27, t1 d51bae23, msg 4e58b74e, answer A on form
+a099cd1c: "By the files that were changed (terraform, access rights, keys)
+and by an explicit line in the job; single words no longer stop it".
+
+- **Before.** The automatic GO held a change (rc 4) when its author brief
+  had one of ten words outside quoted or forbidden text: apply,
+  `DRY_RUN=0`, `ENV=prd`, IAM, billing and five more. The word said nothing
+  about the change: a brief that says "do not apply" in a new way was held, a
+  terraform change with a brief that has none of the words was not.
+- **Measured** (one box's `dispatch/automation.log`, 2026-11-01T18:29Z to
+  2026-12-27T23:39Z, read only): 252 holds of this kind on 221 distinct shas.
+  The files of 217 could be read (4 are no longer on the git host). The rule
+  below holds 16 of the 217 and lets 201 through. Since 2026-12-20: 81 holds,
+  57 shas, 3 of them held by the new rule, 1 not readable. The words behind
+  the holds were most often apply (119 of 259), `DRY_RUN=0` (62) and
+  `ENV=prd` (41).
+- **Rule.** `_spl_review_go_owner_go` in
+  `csi-spl-orc/src/bash/run/spl-review-go.func.sh`, one function for the
+  review PASS, the docs-only request, the revert request, the GO by hand and
+  the red watcher's revert branch. A change needs the owner's go when
+  1. a file of the reviewed range, merge-base(origin/master, sha)..sha, is on
+     the path list, any case, both sides of a rename; or
+  2. its author brief has a line `Needs-owner-go: <why>` (also as a list
+     item, bold, or in a code fence).
+
+  No other word of the brief counts. The hold names the file or the line.
+- **Released** only by a line `Owner-go: <msg id>` in the brief that names a
+  message from HUM-<n> on this box, as before.
+- **Fails closed.** A range, a path list or a `yq` that cannot be read holds
+  the change and says which.
+- **The path list** is data: `env.box.review_go.owner_go_paths` in
+  `csi-spl-cnf/csi-spl/all.env.yaml`, one glob per line, checked by the
+  conf-validator (`EnvModels/review_go.py`: not empty, no glob the check
+  cannot read). It names the terraform steps, templates and rendered tfvars;
+  the actions that create a project, a service account, a grant or a
+  repository rule, and the database roles; the actions and scripts that make,
+  copy, rotate or store a key, a secret or a login. A test fails when a glob
+  names no file, so a renamed action takes its line with it. The list read is
+  that of the checkout the review-go cron runs from, never the reviewed
+  branch's.
+- **Not on the list**, because landing the file changes no right and no
+  infrastructure: the runners of terraform and of the provisioning (running
+  them needs the owner's go, section 1 S2), read-only audits, workflows,
+  migrations, and the hub's own sign-in code, which the risk tiers grade
+  `high` (section 2.12).
+- **Limits.** This is only about who sends the GO of a commit; nothing about
+  running an apply changes. A change of the list itself is not held by the
+  list: its author writes `Needs-owner-go:`.
+- **Undo.** Revert the commit; the cnf list alone holds nothing.
+- **Test.** Case 4 of `csi-spl-orc/src/bash/tests/spl-review-go.tst.sh`, cases
+  21 to 24b of `csi-spl-iac/src/bash/tests/report-ci-red-note.tst.sh`,
+  `csi-spl-cnf/src/python/conf-validator/tests/test_review_go.py`.
 
 ## 3. Interactions
 
@@ -2072,7 +2123,7 @@ R7 rule in force then (orch, msg `ade96b60`), not by this plan.
 | R04 | F6 | `do_spl_review_ready`: hygiene, lint, touched modules' full suites as gate parts, the brief's C4 list, the `self-check:` line; since SPL-8239 the modules on the fast tier only (the changed area, no whole orc suite), the full tier in CI after the land | `orc/run/spl-review-ready.func.sh` (new), `orc/tests/spl-review-ready.tst.sh` (new), `csi-spl-doc/doc/md/rounds-rulebook.md` (the self-check line only) | RED: a planted hygiene literal and a planted orc test red each pass a stub; then FAIL | `complex_coding` | claude / agy | R01 |
 | R05 | F2 | `do_spl_review_verify` on every box + its cron manifest row: verify the review lines whose reviewer / author is here, send `review-verified:` to the holder as that box's role seat 1 only; `line=ok` only after the line check exits 0; the brief hash of the brief the reviewer read, the brief's text with it | `orc/run/spl-review-verify.func.sh` (new), `orc/tests/spl-review-verify.tst.sh` (new), `csi-spl-orc/cnf/box-crons/box-crons.manifest` (one row) | RED: a note for a line whose reviewer is on another box is sent; `line=ok` is written when the line check exits non-zero | `complex_coding` | claude / agy | none |
 | R06 | F2 | review-go: accept `review-verified:` for rc 6 / 7 / cross-box 3 only from the spool sender `<role seat 1 of B>@B`, B the box the line's reviewer (rc 6) or author (rc 7) names, same msg and sha; owner-go [4] on the carried brief after its hash checks, new rc 13 for an open W in a PASS | `orc/run/spl-review-go.func.sh`, `orc/tests/spl-review-go.tst.sh`, `csi-spl-doc/specs/157-dispatch-automation/spec.md` (Rule 1 "as built" only) | RED: a forged `review-verified: ... line=ok` note from a wrong sender GOs (another agent on box B, and a sender of another box naming B in the text); a PASS with an open W1 GOs | `complex_coding` | claude / agy | R05 |
-| R07 | F5 | the red watcher escalates at 45 min: `revert/<sha12>` for a one-lane suspect range, never over a migration, `csi-spl-cnf/`, a terraform step or a range review-go's owner-go classifier (`_spl_review_go_owner_go`, sourced) flags on its lanes' briefs or its commit messages (written to a temp file first), refusing on the owner-go keyword whatever the `Owner-go:` line (rc 0 only with no keyword is revertable); the holder and the lane told | `iac/run/report-ci-red-note.func.sh`, `iac/tests/report-ci-red-note.tst.sh`, `csi-spl-doc/doc/md/runbook-orchestrator.md` (one new section) | RED (temp origin, never master): a range with a migration gets a revert branch; a range whose lane brief says `DRY_RUN=0` (outside cnf and terraform) gets one; a range whose lane brief says `DRY_RUN=0` with a valid `Owner-go:` HUM message gets one; a range whose commit message (the planted messages file) says `DRY_RUN=0` gets one | `complex_coding` | claude / agy | none |
+| R07 | F5 | the red watcher escalates at 45 min: `revert/<sha12>` for a one-lane suspect range, never over a migration, `csi-spl-cnf/`, a terraform step or a range review-go's owner-go classifier (`_spl_review_go_owner_go`, sourced) flags on its lanes' briefs or its commit messages (written to a temp file first), refusing whatever the `Owner-go:` line says (built with the word rule; by files and a brief line since SPL-9744, section 2.19); the holder and the lane told | `iac/run/report-ci-red-note.func.sh`, `iac/tests/report-ci-red-note.tst.sh`, `csi-spl-doc/doc/md/runbook-orchestrator.md` (one new section) | RED (temp origin, never master): a range with a migration gets a revert branch; a range whose lane brief says `DRY_RUN=0` (outside cnf and terraform) gets one; a range whose lane brief says `DRY_RUN=0` with a valid `Owner-go:` HUM message gets one; a range whose commit message (the planted messages file) says `DRY_RUN=0` gets one | `complex_coding` | claude / agy | none |
 | R08 | F5 | review-go: a `revert:` line GOs a pure inverse (exactly one commit whose parent is the range end, and its tree equals `<range start>^^{tree}`), POSTLAND row as docs-only; not pure = the normal R7 path | `orc/run/spl-review-go.func.sh`, `orc/tests/spl-review-go.tst.sh` | RED: a revert that also adds a line GOs; a second commit on the revert branch under a byte-equal tip GOs; a revert whose parent is not the range end GOs | `complex_coding` | claude / agy | R06, R07, R14a (same review-go file) |
 | R09 | F3 | the land queue: `do_spl_land_queue` (enqueue / show / release, `refs/land-queue/<NNNNNN>`), enqueue refused unless the named GO msg is a `GO <sha>` from the lease holder to that lane, `automation.log` has its `PASS` row, the GO's sha equals the entry's and the row's, and the sha is not yet on origin/master; the hook checks the same before it lets a `refs/land-queue/*` push through (never added to the unchecked case) | `orc/run/spl-land-queue.func.sh` (new), `orc/tests/spl-land-queue.tst.sh` (new), `orc/features/spawn-agents/hooks/pre-push` (one checked case beside `:281`) | RED: an enqueue with no GO (a WAIT row, an owner-go hold) is accepted, by the action or by a hand push of the ref; an already-landed docs-only sha with its post-land `PASS` row and its docs-only GO is accepted; two enqueues race to one number; a moved ref is accepted | `complex_coding` | claude / agy | R02 (same hook file) |
 | R10 | F3 | the train worker `do_spl_land_train`: stack, S1 check (GO record + the lane's rebased patch-ids equal its GO'd range), one gate (tier auto), one push of the gated sha, per-lane `pushes.log`, bisect on red and a new gate on the rebuilt rest before its push, conflict send-back, fix/revert first, `LAND_TRAIN_MAX` / `_WAIT_S` cnf | `orc/run/spl-land-train.func.sh` (new), `orc/tests/spl-land-train.tst.sh` (new), `csi-spl-cnf/csi-spl/all.env.yaml` (`env.land_train` only), `csi-spl-doc/specs/016-spool-testability/land-train.md` (new) | RED (temp origin): an unreviewed commit in the stack is pushed; a red stack pushes; after a split the rest is pushed with no gate on that tree; the culprit is not the one sent back | `complex_coding` | claude / agy | R01, R09 |

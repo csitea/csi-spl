@@ -56,10 +56,11 @@
 # @description Refused, and the holder told why ("fix forward or ask the
 # @description owner"), when the range touches csi-spl-rdb/ (S8),
 # @description csi-spl-cnf/ or a terraform step, or when review-go's owner-go
-# @description classifier (_spl_review_go_owner_go, sourced from orc, run with
-# @description the Owner-go: lines removed) finds an owner-go keyword in the
-# @description range's commit messages or the lane's brief: a valid Owner-go:
-# @description line does not make it revertable. A fix or revert commit of the
+# @description rule (_spl_review_go_owner_go, sourced from orc, run with the
+# @description Owner-go: lines removed) holds it: a file on the cnf list
+# @description env.box.review_go.owner_go_paths, or a Needs-owner-go: line in
+# @description the range's commit messages or the lane's brief: a valid
+# @description Owner-go: line does not make it revertable. A fix or revert commit of the
 # @description job's tree on master whose run has not finished holds it. The
 # @description holder and the lane are told: "fix within land_min - after_min
 # @description min or this revert lands". The push skips the deploy gate
@@ -652,34 +653,36 @@ _crn_revert_check() {
 
 # _crn_revert_scope <tmp> <top> <last green> <first red> <lane> <holder> - 0
 # when the range is no owner's: no csi-spl-rdb/ (S8), csi-spl-cnf/ or
-# terraform path, and no owner-go keyword in its commit messages or the
-# lane's brief; else 1 and the why.
+# terraform path, and nothing review-go's owner-go rule holds (its files, a
+# Needs-owner-go: line of a commit message or the lane's brief); else 1 and
+# the why.
 _crn_revert_scope() {
   local tmp="$1" top="$2" p b nb=0
   p="$(git -C "$top" diff --name-only "$3" "$4" | grep -E '^(csi-spl-rdb/|csi-spl-cnf/|csi-spl-iac/src/terraform/)|\.tf$|\.tfvars$')"
   p="${p%%$'\n'*}"
   [[ -z "$p" ]] || { echo "the range touches $p (a migration, the cnf or a terraform step): fix forward"; return 1; }
   git -C "$top" log --format=%B "$3..$4" >"$tmp/rv-msgs"
-  _crn_revert_owner_go "$tmp/rv-msgs" "$6" "$top" || { echo "owner-go range: its commit messages name an owner-go keyword"; return 1; }
+  p="$(_crn_revert_owner_go "$tmp/rv-msgs" "$6" "$top" "$3" "$4")" || { echo "owner-go range: ${p/the author brief says/a commit message says}"; return 1; }
   while IFS= read -r b; do
     nb=$((nb + 1))
-    _crn_revert_owner_go "$b" "$6" "$top" || { echo "owner-go range: the brief of $5 names an owner-go keyword ($b)"; return 1; }
+    p="$(_crn_revert_owner_go "$b" "$6" "$top" "$3" "$4")" || { echo "owner-go range: the brief of $5 ($b): $p"; return 1; }
   done < <(_crn_revert_briefs "$5" "$top")
   (( nb )) || { echo "no brief of $5 to classify"; return 1; }
 }
 
-# _crn_revert_owner_go <file> <holder> <top> - 0 only when review-go's own
-# classifier (_spl_review_go_owner_go, sourced, never copied) finds NO
-# owner-go keyword: it runs on a copy without the Owner-go: lines, so a
-# keyword is rc 1 even when a valid Owner-go: HUM message names it.
+# _crn_revert_owner_go <file> <holder> <top> <last green> <first red> - 0 only
+# when review-go's own rule (_spl_review_go_owner_go, sourced, never copied)
+# finds nothing of the owner's in the range's files or the file's
+# Needs-owner-go: line: it runs on a copy without the Owner-go: lines, so a
+# hit is rc 1, the why on stdout, even when a valid Owner-go: message names it.
 _crn_revert_owner_go() {
   local lib="$3/csi-spl-orc/src/bash/run/spl-review-go.func.sh" c="$1.no-owner-go"
   [[ -r "$lib" ]] || lib="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)/csi-spl-orc/src/bash/run/spl-review-go.func.sh"
-  [[ -r "$lib" ]] || return 1
+  [[ -r "$lib" ]] || { echo "review-go's owner-go rule is not readable ($lib)"; return 1; }
   grep -v '^Owner-go:' "$1" >"$c"
   # shellcheck source=/dev/null
   ( export SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}"; source "$lib" >/dev/null 2>&1 || exit 1
-    _spl_review_go_owner_go "$c" "$2" >/dev/null 2>&1 )
+    _spl_review_go_owner_go "$c" "$2" "$3" "$4" "$5" 2>/dev/null )
 }
 
 # _crn_revert_briefs <lane> <top> - the lane's briefs: <SPOOL_ROOT>/<lane>/

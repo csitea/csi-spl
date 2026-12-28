@@ -67,23 +67,17 @@
 # @description       row's review/<slug> branch, or naming that branch or
 # @description       the sha; never the task, a shared topic) is
 # @description       on this box (unread = not verified)
-# @description   [4] that brief names no owner-go keyword (apply, do-provision,
-# @description       do-tf-apply, PROBE_PRD_GO, DRY_RUN=0, ENV=prd, IAM,
-# @description       billing, service account key, /etc/; spec 7.1.2) in
-# @description       its instruction text (not in a Why / What happened /
-# @description       Symptom / Evidence / Background / Context / History /
-# @description       Trace / Observed / Measured section, a Never / Don't /
-# @description       Do not / Out of scope section, SPL-5915, a `>` quote or
-# @description       a negated `does not apply`, SPL-5670; a fenced block
-# @description       is dropped only inside such a section, b54-02,
-# @description       or a prohibition `no [w [w [w]]] apply`, b44-01,
-# @description       not after a condition word in its clause: `If no
-# @description       errors apply` still counts, b45-01;
-# @description       not a `cmd` -> result measurement in a section whose
-# @description       heading says `verbatim`, SPL-5696),
-# @description       or it carries `Owner-go: <msg id>` and a message with
+# @description   [4] the change needs no go of the owner: no file of its range
+# @description       (merge-base(origin/master, sha)..sha, both sides of a
+# @description       rename, case-blind) is on the cnf list
+# @description       env.box.review_go.owner_go_paths (terraform, access
+# @description       rights, keys), and that brief has no line
+# @description       `Needs-owner-go: <why>`; or the
+# @description       brief carries `Owner-go: <msg id>` and a message with
 # @description       that id from HUM-<n> is in a dispatch seat's spool or desk
-# @description       spools
+# @description       spools. A range or a list that cannot be read holds. The
+# @description       words of the brief hold nothing (owner HUM-10, msg
+# @description       4e58b74e; spec 206 section 2.19, SPL-9744)
 # @description   [6] the reviewer's log is on this box (do_spl_review_line_check
 # @description       exit 2: never fetched), [8] and that check passes: every
 # @description       module test named in ran: is a command in the log (a
@@ -177,8 +171,8 @@
 # @description owner HUM-10, t1 d14b7820, poll c31f5a38 "A - Yes") is a line
 # @description `docs-only: <author>@<box> <40-hex sha> review/<slug>` sent by
 # @description that author: GO without a PASS when the author brief is here
-# @description [7], names no owner-go keyword [4], the sha is a commit here
-# @description (fetched from the branch once) [16], the sha's change set
+# @description [7], the sha is a commit here (fetched from the branch once)
+# @description [16], it needs no go of the owner or has it [4], its change set
 # @description touches only regular *.md files, no .sh under csi-spl-doc/,
 # @description no symlink or gitlink [13], every commit subject in it is
 # @description docs(<area>, SPL-<n>), an area before the key [15], it signs
@@ -221,16 +215,17 @@
 # @description revert/<x> <last green>..<range end>` sent by that author (the
 # @description revert branch do_report_ci_red_note prepares, row R07): GO
 # @description without a PASS, as the docs-only path, when the author brief
-# @description is here [7], names no owner-go keyword [4], the sha is a commit
-# @description here [16] and a pure inverse of the range [17]: the range is
+# @description is here [7], the sha is a commit here [16] and a pure inverse of the
+# @description range [17]: the range is
 # @description linear and on origin's master, the sha is ONE commit whose
 # @description parent is the range end (`git rev-list --count <end>..<sha>`
 # @description is 1, `<sha>^` is <end>) and its tree is the tree of <range
 # @description start>^ (tree equality: a second commit under a byte-equal tip,
 # @description or a line the revert adds or keeps, fails); the range is no
 # @description owner's: no csi-spl-rdb/ (S8), csi-spl-cnf/ or terraform path
-# @description [18], no owner-go keyword in its commit messages, read without
-# @description their Owner-go: lines [4]; and the branch is still the sha [5].
+# @description [18], and nothing the owner-go rule holds in its files or its
+# @description commit messages, read without their Owner-go: lines [4]; the
+# @description revert's own brief passes [4]; the branch is still the sha [5].
 # @description Then the POSTLAND row (n=1) and the post-land R7, as docs-only.
 # @description Not pure: held, the normal R7 path.
 # @description REVIEW_GO_REPORT=postland reads automation.log only (no lease
@@ -297,7 +292,7 @@
 # @param REVIEW_GO_MAX_AGE (optional) - minutes; older messages are not read, default 60
 # @param REVIEW_GO_REPORT (optional) - postland: print the weekly post-land verdict count and return, nothing sent; lost: print the approved changes nobody lands (PLAN LOST lines) from this machine's records and return, nothing sent, no lease needed
 # @param REVIEW_GO_HAND (optional) - why the holder gives this GO by hand: with REVIEW_GO_MSG, the GO of a PASS that a check held, its PASS row and its lander; check [10], the other review seats, still holds it (spec 206 section 2.18)
-# @param REVIEW_GO_OWNER_MSG (optional) - with REVIEW_GO_HAND: the owner's message id that allows it, needed for a same-vendor review and an owner-go task
+# @param REVIEW_GO_OWNER_MSG (optional) - with REVIEW_GO_HAND: the owner's message id that allows it, needed for a same-vendor review and a change that needs the owner's go [4]
 # @param REVIEW_GO_AUTHOR (optional) - with REVIEW_GO_HAND: the author, <id>@<box>, when the reviewer's brief names none
 # @param REVIEW_GO_LOST (optional) - 1 (default) runs the lost GO check on the tick; 0 does not
 # @param REVIEW_GO_LOST_EVERY / REVIEW_GO_LOST_HOURS / REVIEW_GO_LOST_DAYS (optional) - minutes between two checks, default 15; the age of a GO it reads, from hours (2) to days (14)
@@ -308,6 +303,7 @@
 # @param REVIEW_GO_FROM (optional) - the hold note's sender, default lease.conf LEASE_ORCH, else role seat 1
 # @param REVIEW_GO_REMOTE_VERIFY (optional) - 1 (default) reads the review-verified notes of the other box; 0 holds rc 3 / 6 / 7 at once, as before spec 206 R06
 # @param REVIEW_GO_VERIFY_WAIT (optional) - minutes a cross-box check waits for its review-verified note before the hold, default 20, below REVIEW_GO_MAX_AGE
+# @param REVIEW_GO_PATHS_CNF (optional, tests) - the cnf file whose env.box.review_go.owner_go_paths check [4] reads, default csi-spl-cnf/csi-spl/all.env.yaml of this checkout
 # @param REVIEW_DEPTH_DOCS (optional) - short or full: the docs-only review depth for this run, default the cnf env.box.review_depth.docs_only, else full
 # @param REVIEW_DEPTH_CNF (optional) - the cnf file read for it, default csi-spl-cnf/csi-spl/all.env.yaml (tests)
 # @param REVIEW_GO_SEND (optional) - the sender script, default spawn-agents/scripts/spool-send.sh (tests)
@@ -1513,318 +1509,56 @@ _spl_review_go_unplaced() {
   fi
 }
 
-# _spl_review_go_instr <brief>: the brief's instruction text, what the
-# owner-go scan reads (SPL-5670): without the sections whose heading opens
-# with Why, What happened, Symptom(s), Evidence, Background, History, Trace,
-# Observed, Measured, At brief time, At queue time or Lane-map clearance
-# (their subheadings too: they say what went wrong or what was true when the
-# brief was written, not what to run; not Context: a brief's Context can hold
-# a step to run), without the sections whose heading opens with Never, Don't,
-# Do not, Out of scope, Files (you) (must) not (to) touch, Must not touch,
-# Owned elsewhere, or is exactly Not yours / Not your files, optionally with a
-# `(...)` after it (SPL-5915, b53-01: they forbid an action, `## Never` + "no
-# terraform"; `## Not yours to skip: do these` is still scanned; their
-# subheadings too, up to the next heading at their level or higher), without
-# `>` quote lines, and without a negated `apply`
-# (`does not apply`, `never apply`, and a prohibition: `no` and up to three
-# words on its line, none of them and / then / but / so, before it: `no
-# terraform apply`, `Run NO terraform plan or apply`; b44-01; unless a
-# condition word, if / when / unless / once / while / after / until, stands
-# before it in the same clause, since the last . ; : , ! ? or line start:
-# `If no errors apply the migration` is a step, b45-01). Backticked
-# spans stay: a command the lane is told to run is written in backticks.
-# A fenced block is dropped only with the section it stands in (a skipped
-# section above, or a verbatim quote below); elsewhere its lines are scanned
-# like backticked ones (b54-02: a fenced `ENV=prd DRY_RUN=0 ./run -a
-# do_spl_desk_up` under `## Do` was a GO with no owner go). A section whose heading names
-# `verbatim` (any case) quotes another document (SPL-5696): in it, and only
-# there, a measurement (a backticked command followed by `->`, its result)
-# is dropped; the rest of the quote is still scanned, since a quoted plan row
-# or request holds the steps the lane runs. The quote runs to the next
-# heading at its level or higher. A heading right after it (only blank lines
-# between) is the quoted document's own: it opens the quote, and the quote
-# ends at the next heading at the higher of the two levels or above
-# (`## R7 review (plan section 5, verbatim)` + `## 5. Panel ...` runs until
-# `## Report`).
-# Three narrow false holds are dropped too (b50-01, b53-01), each per line:
-# `apply` whose object is a verbatim code hunk or patch (`Apply section 1.3's
-# verbatim hunks to ...`: `verbatim` within 4 words after it, `hunk(s)` /
-# `patch(es)` within 6 after that) when the line names no target or infra
-# word (prd, dev, live, database, db, schema, sql, migration, step,
-# terraform, tf, tfvars, gcp, cloud, iam, billing, infra, provision, ...),
-# where a `live` right before `tmux` does not count when never / not / no
-# stands 0..4 plain words (none a target word, no punctuation) before it
-# (`never the box's live tmux server`); the read-only migration-number claim
-# `DRY_RUN=0 ./run -a do_rdb_migration_next` as the whole `./run` (a git
-# ref, no prd write; a second `-a` or any other argument still holds, also
-# after a `,` or `.` (`do_rdb_migration_next, -a do_x`, `. --actions do_x`,
-# b54-02: ./run skips the unknown name and runs do_x under DRY_RUN=0), as
-# does a chained `&& ENV=prd ...`); and the exact backticked `DRY_RUN=0`
-# when one of three literal test
-# descriptions follows it, `ORDERED_BY`, install `ok_msg` or
-# install/check/remove lifecycle, then check / test / case, and neither its
-# line (its own cell, in a markdown table of 4 or more columns) nor the
-# next non-blank line holds a command (`./run`, `&&`, `-a do_`, terraform,
-# gcloud, sudo, make, cd, ...). Any other shape still holds: a new real test
-# description is a false hold to clear by hand, never a false go. A fenced
-# line that opens with `#` (a shell comment) comes out indented one space, so
-# _spl_review_go_not_said never reads it as a Defect heading (SPL-8595 W2).
-_spl_review_go_instr() {
-  python3 - "$1" <<'EOF_PY'
-import re, sys
-NARR = re.compile(r"(?i)^(why|what happened|symptoms?|evidence|background|history|trace|observed|measured|at (?:queue|brief) time|lane-map clearance)\b")
-NEVER = re.compile(r"(?i)^(?:(?:never|don['\u2019]t|do not|out of scope|files\s+(?:you\s+)?(?:must\s+)?not\s+(?:to\s+)?touch|must not touch|owned elsewhere)\b|not\s+your(?:s|\s+files)\s*(?:\(|$))")
-try:
-    lines = open(sys.argv[1], encoding="utf-8", errors="replace").read().split("\n")
-except OSError:
-    sys.exit(1)
-out, quote, skip, fence, verb, lead = [], [], 0, False, 0, False
-for l in lines:
-    if re.match(r"\s*(```|~~~)", l):
-        fence, lead = not fence, False
-        continue
-    h = None if fence else re.match(r"(#{1,6})\s+(.*)", l)
-    if verb:
-        if h and lead:
-            verb, lead = min(verb, len(h.group(1))), False
-            continue
-        if not h or len(h.group(1)) > verb:
-            lead = lead and not l.strip()
-            if not fence and not re.match(r"\s*>", l):
-                quote.append(l)
-            continue
-        verb = 0
-    if h:
-        if skip and len(h.group(1)) > skip:
-            continue
-        if re.search(r"(?i)verbatim", h.group(2)):
-            verb, lead, skip = len(h.group(1)), True, 0
-            continue
-        t = h.group(2).strip()
-        skip = len(h.group(1)) if NARR.match(t) or NEVER.match(t) else 0
-    elif skip or re.match(r"\s*>", l):
-        continue
-    out.append(" " + l if fence and l.startswith("#") else l)
-neg = r"(?i)\b(?:(?:(?:does|do|did|will|would|should|shall|may|might|can|could|must)\s+not|doesn't|don't|didn't|won't|cannot|can't|never)\s+|no(?:[^\S\n]+(?!(?:and|then|but|so)\b)\w[\w-]*){0,3}[^\S\n]+)apply\b"
-out += [re.sub(r"`[^`]*`\s*->", "", "\n".join(quote))]
-txt = "\n".join(out)
-cond = re.compile(r"(?i)\b(?:if|when|unless|once|while|after|until)\b[^.;:,!?\n]*\Z")
-def unneg(m):
-    if m.group(0)[:2].lower() == "no" and cond.search(txt, 0, m.start()):
-        return m.group(0)
-    return ""
-txt = re.sub(neg, unneg, txt)
-TGT = re.compile(r"(?i)\b(?:prd|prod|production|dev|live|database|db|schema|sql|migrations?|steps?|terraform|tf|tfvars|gcp|cloud|iam|billing|infra|provision)\b")
-HUNK = re.compile(r"(?i)\bapply(?=(?:[^\S\n]+[A-Za-z0-9._,'\u2019-]+){0,4}[^\S\n]+verbatim(?:[^\S\n]+[A-Za-z0-9._,'\u2019-]+){0,6}[^\S\n]+(?:hunks?|patch(?:es)?)\b)")
-CMD = re.compile(r"(?i)(?:\./run|&&|-a\s+do_|--(?:prd|prod)\b|\b(?:terraform|gcloud)\b|(?<!\.)\b(?:make|sudo|python[0-9]*|bash|sh|perl|node|psql|kubectl|docker|curl|ssh|cd)\s|\bdo_(?:provision|tf_|gcp_|spl_desk_up|spl_issue_|spl_topic_|spl_private_|spl_tenant_))")
-DRY = re.compile(r"(?<!`)`DRY_RUN=0`(?!`)(?=[^\S\n]+(?:`ORDERED_BY`|install[^\S\n]+`ok_msg`|install/check/remove[^\S\n]+lifecycle)[^\S\n]+(?i:checks?|tests?|cases?)\b)")
-NEG_LIVE_TMUX = re.compile(r"(?i)(\b(?:never|not|no)\b(?:[^\S\n]+(?!(?:prd|prod|production|dev|live|database|db|schema|sql|migrations?|steps?|terraform|tf|tfvars|gcp|cloud|iam|billing|infra|provision)\b)[\w'\u2019-]+){0,4}?)[^\S\n]+live(?=[^\S\n]+tmux\b)")
-RDB = re.compile(r"\bDRY_RUN=0(?=[^\S\n]+\./run[^\S\n]+-a[^\S\n]+do_rdb_migration_next\b[^\S\n]*(?:`|&&|\|\||;|[.,]?(?![^\S\n]*(?:-a|--actions)\b)[^\S\n]*$|[.,](?![^\S\n]*(?:-a|--actions)\b)[^\S\n]))")
-ls = txt.split("\n")
-for i, l in enumerate(ls):
-    if HUNK.search(l) and not TGT.search(NEG_LIVE_TMUX.sub(r"\1", l)):
-        l = HUNK.sub("", l)
-    if RDB.search(l):
-        l = RDB.sub("", l)
-    if DRY.search(l):
-        nxt = next((ls[j] for j in range(i + 1, len(ls)) if ls[j].strip()), "")
-        if l.lstrip().startswith("|") and l.count("|") >= 5 and not CMD.search(nxt):
-            l = "|".join(DRY.sub("", c) if not CMD.search(c) else c for c in l.split("|"))
-        elif not CMD.search(l) and not CMD.search(nxt):
-            l = DRY.sub("", l)
-    ls[i] = l
-print("\n".join(ls))
-EOF_PY
+# _spl_review_go_owner_path <repo> <base> <head>: 0, the reason on stdout,
+# when the change <base>..<head> needs the owner's go by its files: the first
+# path (both sides of a rename, case-blind) that a glob of the cnf list
+# env.box.review_go.owner_go_paths names. Fails closed: 0 too when the files
+# or the list cannot be read. Else 1. LC_ALL=C: a path that is no UTF-8 is
+# still matched. No PROJ_PATH here: do_report_ci_red_note (iac) sources this
+# file too.
+_spl_review_go_owner_path() {
+  local files rx p here="${BASH_SOURCE[0]%/*}"; local -x LC_ALL=C
+  files="$(set -o pipefail; git -C "$1" diff --no-renames --name-only -z "$2" "$3" -- 2>/dev/null | tr '\0' '\n')" ||
+    { echo "the files changed by ${3:0:12} cannot be read${RG_WHY:+ ($RG_WHY)}"; return 0; }
+  declare -F spl_risk_rx >/dev/null || source "$here/spl-risk-tier.func.sh"
+  rx="$(RISK_TIERS_CNF="${REVIEW_GO_PATHS_CNF:-$here/../../../../csi-spl-cnf/csi-spl/all.env.yaml}" spl_risk_rx env.box.review_go.owner_go_paths 2>/dev/null)" ||
+    { echo "the cnf list env.box.review_go.owner_go_paths cannot be read (or yq is not installed)"; return 0; }
+  p="$(grep -aiE "$rx" <<<"$files")" || return 1
+  echo "the change touches ${p%%$'\n'*} (cnf env.box.review_go.owner_go_paths)"
 }
 
-# _spl_review_go_prose_slash: stdin to stdout, each `/` of a prose token made a
-# space, so `IAM/billing` reads as two words. Kept as written: a backticked
-# span (per line; an unclosed backtick is prose) and a path token, one that
-# (less its leading `(`/quotes and trailing punctuation) starts with `/` or
-# `./`, or whose last segment holds a `.` (`/etc/hosts`, `IAM/v1.2`);
-# `init/plan/apply` and `x.y/apply` are prose.
-_spl_review_go_prose_slash() {
-  python3 -c '
-import re, sys
-def tok(m):
-    w = m.group(0); c = w.lstrip("([{\"*").rstrip(".,;:!?)]}\"*")
-    path = c.startswith(("/", "./")) or "." in c.rsplit("/", 1)[-1]
-    return w if path else w.replace("/", " ")
-for l in sys.stdin.read().split("\n"):
-    p = l.split("`")
-    print("`".join(s if i % 2 and i < len(p) - 1 else re.sub(r"\S+", tok, s) for i, s in enumerate(p)))
-'
-}
-
-# _spl_review_go_not_task: stdin to stdout, each sentence (one line cut after
-# a `.` `!` `?` before a space or a capital, backtick or bracket) less a
-# keyword that names no step of the task (SPL-8117; 3 of 3 R7 GOs in one hour
-# held rc 4 on one): (1) in a sentence that names the owner's GO and holds a
-# clause that is only `you never run ... yourself`, with no command (./run,
-# make, terraform, a bare do_x, ...) anywhere in it, the clauses (cut at
-# `,` `;` `:`) that name the owner's GO and hold no DRY_RUN=0 / ENV=prd, and
-# that `you never run ... yourself` clause, are dropped; a clause that opens
-# with apply / run / set / write / install (after then / and / so / now /
-# next) is kept, and so is every other clause (`..., then apply step 019`);
-# (2) `apply` after a rule word and you / we / they (`the rule you apply`)
-# when the sentence names no target (prd, dev, db, step, terraform, IAM, ...);
-# (3) `ENV=prd` in a sentence that names a render or a plan (do_tpl_gen,
-# do-generate-config-for-step, do_tf_plan / do-tf-plan) and holds nothing
-# else: once its render commands (`[cd <dir> &&] [ENV=.. STEP=..] ./run -a
-# <render>` or `make <render>`), bare ENV=dev / ENV=prd and `git diff
-# [--flags]` are cut, every word left is on a closed list of prose words
-# (and, then, re-render, the files, only after committing them, ...), so a
-# second command (`then helm upgrade x`, `git push origin master`) holds.
-# Any other shape still holds.
-_spl_review_go_not_task() {
-  python3 -c '
-import re, sys
-OWNER = re.compile(r"(?i)\bowner(?:\x27s|\u2019s)?\s+GO\b")
-SELF = re.compile(r"(?i)^\s*(?:(?:and|but|so)\s+)?you\s+(?:never|do\s+not|don\x27t|must\s+not)\s+run\b[^.!?]*\byourself\W*$")
-OPEN = re.compile(r"(?i)^[\s*>|-]*(?:[0-9]+[.)]\s*)?(?:(?:then|and|so|now|next)\s+)?`?(?:apply|run|re-run|set|write|install)\b")
-CMD = re.compile(r"(?i)(?:\./run|&&|-a\s+do_|\bdo[-_][\w-]+|\b(?:terraform|gcloud|make|sudo|psql|kubectl|docker|curl|ssh)\b)")
-KEY = re.compile(r"DRY_RUN=0|ENV=prd")
-TGT = re.compile(r"(?i)\b(?:prd|prod|production|dev|live|database|db|schema|sql|migrations?|steps?|terraform|tf|tfvars|gcp|cloud|iam|billing|infra|provision)\b")
-RULE = re.compile(r"(?i)(\b(?:rules?|criteria|criterion|heuristics?|polic(?:y|ies)|logic|conventions?)\s+(?:you|we|they)\s+)apply\b")
-RENDER = r"(?:do_tpl_gen|do[-_]generate[-_]config[-_]for[-_]step|do[-_]tf[-_]plan)(?![\w-])"
-SAFE = re.compile(r"(?:\bcd\s+[\w./-]+\s+&&\s+)?(?:\b(?:ENV=(?:dev|prd)|STEP=[\w-]+)\s+)*(?:\./run\s+-a\s+|\bmake\s+)" + RENDER
-                  + r"|\bENV=(?:dev|prd)\b|\bgit\s+diff(?:\s+--[\w-]+)*")
-WORDS = {"and", "or", "then", "re-render", "rerender", "render", "renders", "rendered", "rendering", "the", "a", "an",
-         "file", "files", "only", "after", "before", "committing", "committed", "them", "it", "its", "on", "in", "of",
-         "for", "both", "with", "check", "output", "-"}
-def render_only(s):
-    if not re.search(RENDER, s):
-        return False
-    rest = SAFE.sub(" ", s)
-    return all(w.lower() in WORDS for w in re.findall(r"[^\s`.,;:()!?*>\d]+", rest))
-def defer(c):
-    if OPEN.match(c):
-        return False
-    return bool(SELF.match(c)) or (bool(OWNER.search(c)) and not KEY.search(c))
-def one(s):
-    cl = re.split(r"(?<=[,;:])(?=\s)", s)
-    if OWNER.search(s) and any(SELF.match(c.rstrip(",;:")) for c in cl) and not CMD.search(s):
-        s = "".join(" " if defer(c.rstrip(",;:")) else c for c in cl)
-    if not TGT.search(RULE.sub(r"\1", s)):
-        s = RULE.sub(r"\1", s)
-    if render_only(s):
-        s = s.replace("ENV=prd", "")
-    return s
-for l in sys.stdin.read().split("\n"):
-    print("".join(one(s) for s in re.split(r"(?<=[.!?])(?=\s|[A-Z`(\[])", l)))
-'
-}
-
-# _spl_review_go_not_said: stdin to stdout, the instruction text less what
-# only reports or forbids a keyword (SPL-8595; rc 4 held the SPL-8471 and
-# SPL-8507 GOs, each ruled a false hold by hand): (1) a section whose heading
-# opens with Defect(s) or Measurement(s) (its subheadings too, up to the next
-# heading at its level or higher), as Measured / Observed already are; (2) a
-# line whose label, after list or quote marks and `**`, is Defect(s),
-# Measured, Measurement(s), Observed, Symptom(s) or Evidence, then `:` or a
-# `(...)` and `:`; (3) in a line that names measured / measurement / observed
-# or `n=<digit>`, a backticked span after that word, not right after run /
-# re-run / then / apply / execute / do, and followed by `->`, `→` or
-# `on <box>:` (a command and its result); (4) a `"..."` or `“...”` quote after Advice,
-# prints, printed, output, message, shows, warns or suggests in the same
-# line (a check's text quoted, not a step), unless a `,` `;` `:` `—` or
-# then / but / instead / otherwise / run / re-run / apply / execute / do sits
-# between that word (and its own label colon) and the quote; (5) a
-# prohibition: a sentence that opens (after marks) with Do not, Don't or Never
-# loses its words up to the first `,` `;` `:` (a colon right after the
-# opening word is its label), `—`, or then / but / instead / otherwise; what
-# follows still counts (`Never skip the plan; then run ...`). A line that is
-# only a `Do NOT:` / `Never:` label drops the list items right under it, up
-# to a blank or non-item line. A `#` line inside a ``` or ~~~ fence is no
-# heading (a bash comment `# Defect fix:` starts no Defect section). Any
-# other shape still holds.
-_spl_review_go_not_said() {
-  python3 -c '
-import re, sys
-MARK = r"^[\s>*|-]*(?:[0-9]+[.)]\s*)?(?:\*\*)?"
-HEAD = re.compile(r"(?i)^(?:defects?|measurements?)\b")
-LABEL = re.compile(MARK + r"(?i:defects?|measured|measurements?|observed|symptoms?|evidence)(?:\*\*)?\s*(?:\([^)]*\))?\s*(?:\*\*)?:")
-MEAS = re.compile(r"(?i)\b(?:measured|measurements?|observed)\b|\bn=[0-9]")
-RES = re.compile(r"`[^`\n]*`(?=\s*(?:->|→|on\s+[\w.@-]+:))")
-SAYS = r"\b(?:advice|prints?|printed|output|message|shows|warns|suggests)\b"
-QUOTE = re.compile(r"(?i)(" + SAYS + r"\s*:?)((?:(?!" + SAYS + r")[^\"“\n])*)(?:\"[^\"\n]*\"|“[^”\n]*”)")
-DOES = re.compile(r"(?i)[,;:—]|\b(?:then|but|instead|otherwise|run|re-run|apply|execute|do)\b")
-FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
-NEG = re.compile(MARK + r"(?i:do\s+not|don[\x27\u2019]t|never)\b\s*(?::\s*)?")
-CUT = re.compile(r"(?i)[,;:—]|\b(?:then|but|instead|otherwise)\b")
-ITEM = re.compile(r"^\s*(?:[-*+]|[0-9]+[.)])\s")
-STEP = re.compile(r"(?i)\b(?:run|re-run|then|apply|execute|do)\s+\Z")
-def neg(s):
-    m = NEG.match(s)
-    if not m:
-        return s
-    c = CUT.search(s, m.end())
-    return s[:m.start()] + (s[c.start():] if c else "")
-out, skip, items, fence = [], 0, False, ""
-for l in sys.stdin.read().split("\n"):
-    f = FENCE.match(l)
-    if f and (not fence or f.group(1)[0] == fence[0] and len(f.group(1)) >= len(fence)):
-        fence = "" if fence else f.group(1)
-    h = not fence and not f and re.match(r"(#{1,6})\s+(.*)", l)
-    if h and not (skip and len(h.group(1)) > skip):
-        skip = len(h.group(1)) if HEAD.match(h.group(2).strip()) else 0
-    if skip or LABEL.match(l):
-        continue
-    if items and ITEM.match(l):
-        continue
-    items = bool(re.fullmatch(MARK + r"(?i:do\s+not|don[\x27\u2019]t|never)(?:\*\*)?\s*:?\s*(?:\*\*)?\s*", l))
-    m = MEAS.search(l)
-    if m:
-        l = RES.sub(lambda r: r.group(0) if r.start() < m.start() or STEP.search(l, 0, r.start()) else "", l)
-    l = QUOTE.sub(lambda q: q.group(0) if DOES.search(q.group(2)) else q.group(1) + q.group(2), l)
-    out.append("".join(neg(s) for s in re.split(r"(?<=[.!?])(?=\s)", l)))
-print("\n".join(out))
-'
-}
-
-# _spl_review_go_not_test: stdin to stdout, each sentence (cut as in
-# _spl_review_go_not_task) that names a test made a space (SPL-8911; rc 4 held
-# SPL-8862 r2 on a RED-first test case: `a case in <name>.tst.sh ... DRY_RUN=0: expect rc
-# 76`): a `*.tst.sh` or `tests/` path, `expect rc`, `RED first`, `red on` or
-# `a case in`. A sentence that names no test keeps its keywords.
-_spl_review_go_not_test() {
-  python3 -c '
-import re, sys
-TEST = re.compile(r"(?i)\.tst\.sh\b|(?:^|[\s`(\x27\x22/])tests/|\bexpect(?:s|ed)?\s+rc\b|\bred\s+first\b|\bred\s+on\b|\ba\s+case\s+in\b")
-for l in sys.stdin.read().split("\n"):
-    print("".join(" " if TEST.search(s) else s for s in re.split(r"(?<=[.!?])(?=\s|[A-Z`(\[])", l)))
-'
-}
-
-# _spl_review_go_owner_go <author brief> <holder>: 0 when the brief's
-# instruction text (_spl_review_go_instr) names no owner-go keyword, or its
-# `Owner-go: <msg id>` names a message from HUM-<n> found in a dispatch
-# seat's spool (_spl_review_go_vseats) or its desk spools; 1 (the why on
-# stdout) otherwise. A bare `apply`,
-# `IAM` or `billing` counts only when it is no part of a longer name
-# (SPL-5798): no letter, digit or `_` next to it, and no `-`, `.` or `/` that
-# joins it to one (`apply-gh-runner-cpu-budget`, `IAM_ROLE`, `` `x/billing` ``);
-# a sentence's full stop (`then apply.`) still counts. A `/` joins only inside
-# a backticked span or a path token (_spl_review_go_prose_slash, SPL-5820):
-# `IAM/billing` and `plan/apply` in prose still hold. The owner-go actions
-# count by name as make target and `./run -a` action alike, with their
-# prefix family (b51-03): do-provision / do_provision*, do-tf-apply /
-# do_tf_apply* and do_spl_desk_up*, which the `_`-joined `apply` rule misses.
+# _spl_review_go_owner_go <author brief> <holder> <repo> <base> <head>: the
+# owner-go rule, one for every caller (owner HUM-10, msg 4e58b74e, SPL-9744).
+# 0 when the change needs no go of the owner, or its brief's
+# `Owner-go: <msg id>` names a message from HUM-<n> found in a dispatch seat's
+# spool (_spl_review_go_vseats) or its desk spools; 1, the why on stdout,
+# otherwise. It needs one when the brief has a line `Needs-owner-go: <why>`,
+# also as a list item, bold or in a code fence (an unclosed fence must not hide
+# it), or by its files (_spl_review_go_owner_path). No other word counts.
 _spl_review_go_owner_go() {
-  local kw id text b='(^|[^-_./[:alnum:]]|(^|[^_[:alnum:]])[-./])' a='([^-_./[:alnum:]]|$|[-./]([^_[:alnum:]]|$))'
-  local fixed='do-provision|do_provision|do-tf-apply|do_tf_apply|do_spl_desk_up|PROBE_PRD_GO|DRY_RUN=0|ENV=prd|service account key|/etc/'
-  text="$(_spl_review_go_instr "$1")" || text="$(cat "$1")"
-  text="$(_spl_review_go_not_said <<<"$text" | _spl_review_go_not_test | _spl_review_go_not_task | _spl_review_go_prose_slash)"
-  kw="$(grep -oiE "${b}apply${a}" <<<"$text" | grep -oiE 'apply')"
-  [[ -n "$kw" ]] || kw="$(grep -oE "${fixed}|${b}(IAM|billing)${a}" <<<"$text" | grep -oE "${fixed}|IAM|billing")"
-  [[ -n "$kw" ]] || return 0
-  kw="${kw%%$'\n'*}"
+  local what id
+  what="$(LC_ALL=C grep -aiE '^[[:space:]>*-]*Needs-owner-go[*[:space:]]*:' "$1" | tr -d '\r')"
+  if [[ -n "$what" ]]; then what="the author brief says '${what%%$'\n'*}'"
+  else what="$(_spl_review_go_owner_path "$3" "$4" "$5")" || return 0; fi
   id="$(sed -n 's/^Owner-go:[[:space:]]*\([0-9a-f-]\{8,36\}\)[[:space:]]*$/\1/p' "$1")"
   id="${id%%$'\n'*}"
-  [[ -n "$id" ]] || { echo "the author brief names owner-go keyword '$kw' and has no Owner-go: line"; return 1; }
+  [[ -n "$id" ]] || { echo "$what, and the brief has no Owner-go: line"; return 1; }
   _spl_review_go_human_msg "$id" "$2" && return 0
-  echo "the author brief names owner-go keyword '$kw'; its Owner-go: $id is no HUM-<n> message on this box"
+  echo "$what; its Owner-go: $id is no HUM-<n> message on this box"
   return 1
+}
+
+# _spl_review_go_owner_scope <author brief> <holder> <sha> <branch>: the
+# owner-go rule on a reviewed change, merge-base(origin/master, sha)..sha: its
+# rc, the reason in the caller's why. Not in a subshell: the fetch is once per
+# run (RG_MASTER). A failed fetch leaves an older origin/master, whose range
+# only holds more files, never fewer.
+_spl_review_go_owner_scope() {
+  local repo base
+  _spl_review_go_fetch "$3" "$4"
+  repo="$(_spl_review_go_repo)"
+  base="$(_SPL_RLC_MASTER=refs/remotes/origin/master _spl_review_line_base "$repo" "$3")"
+  why="$(_spl_review_go_owner_go "$1" "$2" "$repo" "$base" "$3")"
 }
 
 # _spl_review_go_human_msg <msg id | its first 8+> <holder> [<sha> <task>
@@ -2128,7 +1862,7 @@ _spl_review_go_one() {
     abrief="$(_spl_review_go_xbox_abrief "$author" "$abox" "$rid" "$mbox" "$sha" "$task" "$xh")" ||
       { _spl_review_go_xbox 7 "$abox" "$why" "$@" || return $?; abrief="$VN_FILE"; }
   fi
-  why="$(_spl_review_go_owner_go "$abrief" "$holder")" ||
+  _spl_review_go_owner_scope "$abrief" "$holder" "$sha" "$branch" ||
     { _spl_review_go_hold "$@" 4 "task touches owner-go scope: $why"; return 4; }
   why="$(REVIEW_LINE="$line" REVIEW_LINE_REPO="${REVIEW_GO_REPO:-}" do_spl_review_line_check 2>&1)"; rc=$?
   if (( rc == 2 )); then
@@ -2284,10 +2018,9 @@ _spl_review_go_other_seats() {
 # _spl_review_go_docs <holder> <msg> <task> <line> <log> <dry> <from>: a
 # docs-only land request (rounds-rulebook 2.7.3, SPL-6924), sent by its
 # author: `docs-only: <author>@<box> <40-hex sha> review/<slug>`. GO without
-# a PASS when the author brief is here [7] and names no owner-go keyword [4],
-# the sha is a commit here [16], its change set touches only regular `*.md`
-# files [13] (the review
-# line check's own test, _spl_review_line_docs_only, then
+# a PASS when the author brief is here [7], the sha is a commit here [16], the
+# change needs no go of the owner or has it [4], its change set touches only
+# regular `*.md` files [13] (the review line check's own test, _spl_review_line_docs_only, then
 # _spl_review_go_docs_paths), every commit subject in it is `docs(<area>,
 # SPL-<n>)` [15] (_spl_review_go_docs_subject), it signs no spec or plan [14]
 # (_spl_review_go_signoff) and the branch is still the sha [5].
@@ -2312,11 +2045,11 @@ _spl_review_go_docs() {
     _spl_review_go_xbox 7 "$abox" "$why" "$@" || return $?
     abrief="$VN_FILE"
   fi
-  why="$(_spl_review_go_owner_go "$abrief" "$1")" || { _spl_review_go_hold "$@" 4 "task touches owner-go scope: $why"; return 4; }
   repo="$(_spl_review_go_repo)"
   git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null || timeout 120 git -C "$repo" fetch --quiet origin "$branch" >/dev/null 2>&1
   git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null ||
     { _spl_review_go_hold "$@" 16 "${sha:0:12} is no commit here (not fetched from $branch): resend once it is pushed"; return 16; }
+  _spl_review_go_owner_scope "$abrief" "$1" "$sha" "$branch" || { _spl_review_go_hold "$@" 4 "task touches owner-go scope: $why"; return 4; }
   REVIEW_LINE_REPO="$repo" _spl_review_line_docs_only " PASS $sha " >/dev/null 2>&1 ||
     { _spl_review_go_hold "$@" 13 "${sha:0:12} has a change set that touches a path outside *.md and csi-spl-doc/: it needs its R7 PASS before the land"; return 13; }
   why="$(_spl_review_go_docs_paths "$repo" "$sha")" ||
@@ -2391,9 +2124,10 @@ _spl_review_go_signoff() {
 # revert land request (spec 206 F5 target 2, row R08, SPL-8186), sent by its
 # author: `revert: <author>@<box> <40-hex sha> revert/<x> <last green>..<range
 # end>`. GO without a PASS, as the docs-only path, when the author brief is
-# here [7] and names no owner-go keyword [4], the sha is a commit here [16],
+# here [7], the sha is a commit here [16],
 # it is a pure inverse of the range [17] (_spl_review_go_revert_pure), the
-# range is no owner's [18] / [4] (_spl_review_go_revert_scope) and the branch
+# range is no owner's [18] / [4] (_spl_review_go_revert_scope), the change
+# needs no go of the owner or has it [4] and the branch
 # is still the sha [5]. Then the POSTLAND row, n=1; its post-land R7 follows
 # as for docs-only. Not pure: held, the normal R7 path.
 _spl_review_go_revert() {
@@ -2405,7 +2139,6 @@ _spl_review_go_revert() {
   _spl_review_go_postland "$author" "$sha" "$log" && { _spl_review_go_dedup "$mid" "$log" "$dry" "$author" "$sha"; return 11; }
   abrief="$(_spl_review_go_abrief "$author" /dev/null "$abox" "$branch" "$sha")"; rc=$?
   (( rc == 0 )) || { _spl_review_go_hold "$@" 7 "revert author $author@$abox has no brief on this box tied to $branch or ${sha:0:12}${abrief:+ ($abrief)}: not verified"; return 7; }
-  why="$(_spl_review_go_owner_go "$abrief" "$1")" || { _spl_review_go_hold "$@" 4 "task touches owner-go scope: $why"; return 4; }
   repo="$(_spl_review_go_repo)"
   git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null || timeout 120 git -C "$repo" fetch --quiet origin "$branch" >/dev/null 2>&1
   git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null ||
@@ -2415,6 +2148,7 @@ _spl_review_go_revert() {
   read -r base end <<<"$why"
   why="$(_spl_review_go_revert_scope "$repo" "$base" "$end" "$1")"; rc=$?
   (( rc == 0 )) || { _spl_review_go_hold "$@" "$rc" "${sha:0:12} reverts ${base:0:12}..${end:0:12}: $why"; return "$rc"; }
+  _spl_review_go_owner_scope "$abrief" "$1" "$sha" "$branch" || { _spl_review_go_hold "$@" 4 "task touches owner-go scope: $why"; return 4; }
   why="$(_spl_review_go_tip "$branch")"
   [[ "$why" == "$sha" ]] || { _spl_review_go_hold "$@" 5 "branch '$branch' on origin is ${why:-missing}, not the revert ${sha:0:12}"; return 5; }
   _spl_review_go_postland_send "$1" "$mid" "$3" "$author" "$abox" "$sha" 1 "$log" "$dry" "revert: a pure inverse of ${base:0:12}..${end:0:12}"
@@ -2453,10 +2187,11 @@ _spl_review_go_revert_pure() {
 # reverted range is no owner's (spec 206 F5 target 3, S2, S8): it touches no
 # csi-spl-rdb/ (a migration is never reverted), csi-spl-cnf/ or terraform
 # path, matched case-blind on both sides of a rename (--no-renames: a move
-# out of csi-spl-rdb/ still names its source) (else rc 18), and review-go's owner-go classifier finds no keyword in
-# its commit messages read without their Owner-go: lines (else rc 4: an
-# owner-approved range is the owner's, so a keyword holds whatever that line
-# says, as the watcher refuses it). The why on stdout.
+# out of csi-spl-rdb/ still names its source) (else rc 18), and the owner-go
+# rule (_spl_review_go_owner_go) finds nothing in its files and its commit
+# messages, read without their Owner-go: lines (else rc 4: an owner-approved
+# range is the owner's, so it holds whatever that line says, as the watcher
+# refuses it). The why on stdout.
 _spl_review_go_revert_scope() {
   local p f rc=0
   p="$(git -C "$1" diff --no-renames --name-only "$2" "$3" |
@@ -2464,9 +2199,9 @@ _spl_review_go_revert_scope() {
   [[ -z "$p" ]] || { echo "the range touches $p (a migration, the cnf or a terraform step): fix forward or ask the owner"; return 18; }
   f="$(mktemp)" || return 4
   git -C "$1" log --format=%B "$2..$3" | grep -v '^Owner-go:' >"$f"
-  _spl_review_go_owner_go "$f" "$4" >/dev/null 2>&1 || rc=$?
+  p="$(_spl_review_go_owner_go "$f" "$4" "$1" "$2" "$3")" || rc=$?
   rm -f "$f"
-  (( rc == 0 )) || { echo "owner-go range: a commit message of it names an owner-go keyword: fix forward or ask the owner"; return 4; }
+  (( rc == 0 )) || { echo "owner-go range: ${p/the author brief says/a commit message of it says}: fix forward or ask the owner"; return 4; }
 }
 
 # _spl_review_go_postland_send <holder> <msg> <task> <author> <author box>
@@ -2902,7 +2637,7 @@ print("\n".join(src[:1] + [TEST.sub(cut, l) for l in src[1:]] + ["Scope as narro
 # `x.tst.sh./y`) it is none. A ( ) sentence is conditional only on a
 # standalone if / when / unless, not one inside `when-ready` or
 # `--only-if-changed` (SPL-6857). The
-# narrative and never sections it skips match _spl_review_go_instr's, plus
+# narrative and never sections it skips are NARR and NEVER below, plus
 # `(not in scope | out-of-scope)` headings and inline labels (SPL-8619:
 # PAREN/SCOPE_LBL strips `(...)` or `<label>[, note]: ...` up to `;`, a
 # sentence-ending `.`, or `)`).
@@ -2915,7 +2650,7 @@ print("\n".join(src[:1] + [TEST.sub(cut, l) for l in src[1:]] + ["Scope as narro
 # Postgres tests from the diff): a line with pg-tests=run|none has it, and so
 # has an older one with PRE_PUSH_TIER=full.
 # A fenced block is dropped only with the section it stands in; elsewhere its
-# lines are read like prose (b55-02, as b54-02 made it for owner-go: a test
+# lines are read like prose (b55-02: a test
 # the brief names only in a fenced block under `## Do` is required).
 _spl_review_go_c4_missing() {
   python3 - <(_spl_review_go_c4_lines "$1" | _spl_review_go_c4_narrow "${3:-}") "$2" <<'EOF_PY'

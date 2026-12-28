@@ -13,7 +13,10 @@
 #   2. the next slot part of the same run is refused at once, no second wait
 #   3. CONTROL: PRE_PUSH_SLOT_ON_MAX=run keeps the old unslotted run
 #   4. a run budget of 2 s cuts a part whose own budget is 60 s: the part is
-#      killed at ~2 s and the TIMED OUT note names the run budget
+#      killed at ~2 s and the TIMED OUT note names the run budget. The clock
+#      the budget is read on stands still (SPL-9822: a second that passed
+#      before the part started rightly cut it at 1 s, and the test was red on
+#      a busy box); 0, 1 and 2 s already spent leave 2 s, 1 s and no run
 #   5. a run that spent its budget starts no part: verdict RUN-BUDGET
 #   6. queue waits do not count against the run budget
 #   7. CONTROL: PRE_PUSH_RUN_BUDGET=0 = no run budget, the part runs whole
@@ -67,14 +70,14 @@ _PP_TIER=fast
 _mark() { touch "$T/ran.$1"; }
 _pm1() { _mark 1; }; _pm2() { _mark 2; }; _pm3() { _mark 3; }
 _pm5() { _mark 5; }; _pm6() { _mark 6; }
-_slow() { timeout -k 1 "$(_pp_budget _slow)" sleep 30; }
+_slow() { timeout -k 1 "$(_pp_budget _slow)" sleep 30 && _mark "4.$e"; }
 _nap() { sleep 1; _mark 7; }
 
-# run <label> <fn> <part> -> its log, then "RESULT <failed>|<stat>|<secs>"
+# run <label> <fn> <part> -> its log, then "RESULT <failed>|<stat>"
 run() {
-  local -a _PP_NAMES=() _PP_STAT=() _PP_SECS=(); local _PP_FAILED=0 _PP_BASE_WT="" t0="$SECONDS"
+  local -a _PP_NAMES=() _PP_STAT=() _PP_SECS=(); local _PP_FAILED=0 _PP_BASE_WT=""
   _pp_run "$1" "$2" "$T/tree" nobase "$3" 2>&1
-  echo "RESULT $_PP_FAILED|${_PP_STAT[0]:-}|$((SECONDS - t0))"
+  echo "RESULT $_PP_FAILED|${_PP_STAT[0]:-}"
 }
 mkdir -p "$T/tree"
 
@@ -101,8 +104,8 @@ check "1: the log says box load, not your break" "box load, not your break" "$p1
 [[ ! -e "$T/cache" ]] && pass "1: nothing cached" || fail "1: cached: $(cat "$T/cache")"
 [[ ! -e "$T/ran.2" ]] && pass "2: the next slot part was not run" || fail "2: it ran: $p2"
 check "2: refused too" "VERDICT stub2 SLOT-BUSY" "$p2"
-s2="$(sed -n 's/^RESULT .*|//p' <<<"$p2")"
-[[ "${s2:-99}" -lt 2 ]] && pass "2: refused at once (${s2}s), no second wait" || fail "2: it waited ${s2:-?}s again"
+# a part that joins the slot queue prints a "gate-slot:" line, one refused at once none
+[[ "$p1" == *"gate-slot:"* && "$p2" != *"gate-slot:"* ]] && pass "2: refused at once, no second wait" || fail "2: it queued again: $p2"
 check "9: the second refusal names the earlier part" "an earlier part of this run got no gate slot" "$p2"
 [[ "$p2" != *"after 0s"* ]] && pass "9: no 'after 0s' note" || fail "9: 'after 0s' in: $p2"
 l1="$(grep ' PART stub SLOT-BUSY ' "$T/pre-push.log")"
@@ -114,8 +117,7 @@ lu="$(grep ' PART untouched SKIP-untouched ' "$T/pre-push.log")"
 # 10. a spent run budget, the slot still held: refused at once, no queue
 out="$(_PP_T0=$((SECONDS - 10)) _PP_SLOT_REFUSED="" PRE_PUSH_RUN_BUDGET=5 SPL_GATE_SLOT_WAIT_MAX=3 run stub _pm5 stub)"
 check "10: verdict RUN-BUDGET, not SLOT-BUSY" "VERDICT stub RUN-BUDGET 0 run-budget=5s" "$out"
-s10="$(sed -n 's/^RESULT .*|//p' <<<"$out")"
-[[ "${s10:-99}" -lt 2 ]] && pass "10: refused in ${s10}s, it never queued" || fail "10: took ${s10:-?}s (queued for the slot)"
+[[ "$out" != *"gate-slot:"* ]] && pass "10: refused, it never queued" || fail "10: it queued for the slot: $out"
 [[ ! -e "$T/ran.5" ]] && pass "10: not run" || fail "10: it ran: $out"
 
 # 3. CONTROL: the old behaviour on request
@@ -124,20 +126,29 @@ out="$(_PP_T0="$SECONDS" SPL_GATE_SLOT_WAIT_MAX=1 PRE_PUSH_SLOT_ON_MAX=run run s
 touch "$T/h.go"
 
 # 4. the run budget cuts a part's own budget
-out="$(_PP_T0="$SECONDS" PRE_PUSH_RUN_BUDGET=2 PRE_PUSH_PART_TIMEOUT=60 run slow _slow "")"
-check "4: the part times out" "RESULT 1|FAIL" "$out"
-check "4: at the run budget's 2 s, not its own 60 s" "TIMED OUT after 2s" "$out"
-check "4: the note names the run budget" "PRE_PUSH_RUN_BUDGET" "$out"
-s4="$(sed -n 's/^RESULT .*|//p' <<<"$out")"
-[[ "${s4:-99}" -lt 10 ]] && pass "4: killed in ${s4}s" || fail "4: ran ${s4:-?}s"
+# spent <s>: the slow part with <s> of the 2 s run budget gone. SECONDS loses its
+# clock when it is unset: here it is a plain number that stands still.
+spent() ( unset SECONDS; SECONDS=1000
+  _PP_T0=$((SECONDS - $1)) PRE_PUSH_RUN_BUDGET=2 PRE_PUSH_PART_TIMEOUT=60 run slow _slow "" )
+for e in 0 1; do
+  out="$(spent "$e")"; left=$((2 - e))
+  check "4: ${e}s spent: the part times out" "RESULT 1|FAIL" "$out"
+  check "4: ${e}s spent: at the run budget's ${left}s left, not its own 60 s" "TIMED OUT after ${left}s (the run budget's ${left}s left of 2s" "$out"
+  check "4: ${e}s spent: the note names the run budget" "PRE_PUSH_RUN_BUDGET" "$out"
+  [[ ! -e "$T/ran.4.$e" ]] && pass "4: ${e}s spent: killed before its end" || fail "4: ${e}s spent: it ran to its end"
+done
+out="$(spent 2)"
+check "4: 2s spent: the part is refused" "RUN-BUDGET slow" "$out"
+[[ "$out" != *"==> slow"* ]] && pass "4: 2s spent: it never started" || fail "4: 2s spent: it started: $out"
 
 # 5. a spent run budget starts no part
 out="$(_PP_T0=$((SECONDS - 10)) PRE_PUSH_RUN_BUDGET=5 run stub _pm5 stub)"
 [[ ! -e "$T/ran.5" ]] && pass "5: a spent run budget starts no part" || fail "5: it ran: $out"
 check "5: verdict RUN-BUDGET" "VERDICT stub RUN-BUDGET 0 run-budget=5s" "$out"
 
-# 6. queue waits are not part time: 10 s since the start, 9 of them queued
-out="$(_PP_T0=$((SECONDS - 10)) _PP_WAIT_SUM=9 PRE_PUSH_RUN_BUDGET=5 run stub _pm6 stub)"
+# 6. queue waits are not part time: 1000 s since the start, 999 of them queued
+# (499 s left, so a slow start does not spend it)
+out="$(_PP_T0=$((SECONDS - 1000)) _PP_WAIT_SUM=999 PRE_PUSH_RUN_BUDGET=500 run stub _pm6 stub)"
 [[ -e "$T/ran.6" ]] && pass "6: queue waits do not spend the run budget" || fail "6: not run: $out"
 
 # 7. CONTROL: no run budget

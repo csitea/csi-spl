@@ -604,6 +604,70 @@ tests `internal/store/auth_replica_guard_test.go`,
 `internal/hub/auth_replica_newest_test.go`,
 `csi-spl-orc/src/bash/tests/spl-auth-replica-newest.tst.sh`.
 
+### 2.9 Who may use the renewal token (SPL-9719)
+
+Owner HUM-10, t1 0bb05176 (msgs 1f788c5b, c32a0e2e, 27 December): "use the
+god damin Auth Replicator", answering a form that asked for a hand sign-in
+because the renewing box was off. Since SPL-8436 (2.6) only that box holds
+the renewal token, so while it is away nobody renews.
+
+**The rules.**
+
+1. A renewal token is used at most once in the fleet. A second use revokes
+   the whole sign-in.
+2. A box takes `BOX-2` ("I am using the token") before it uses the token. It
+   gives the lease back in exactly two cases: the token was provably not
+   used, or the hub was read back and holds the renewed copy with its
+   renewal token. Every other end leaves `BOX-2`.
+3. No one takes a stale `BOX-2`, whatever its age. It ends when the hub
+   holds a later copy, or a human acts.
+4. A renewed login that could not be published is not lost, and a copy
+   without the token is never published as the renewal.
+5. While rule 2 leaves `BOX-2`, one blocker per hub copy goes to the dispatch
+   holder; none when the hub already holds a later copy.
+6. The renewing box's own early renewal follows the same rules: the
+   publisher gives the lease back, not login-check.
+7. Of two boxes in one minute exactly one uses the token.
+
+**The lease** (`spl-auth-replica-lease.func.sh`) is the hub's fleet lease
+(rdb 0094, `spool lease`: a compare-and-set row), fleet `auth-replica`, one
+role per login copy: `claude-login-<the copy's expiry, epoch s>`. A later
+copy has another role, so rule 3 needs no clock and no age: nothing ever
+takes a `BOX-2`.
+
+| row | means |
+|---|---|
+| none, `BOX-1@<desk>` | free (`BOX-1`: given back) |
+| `BOX-2@<desk>` | that box uses, or may have used, the token |
+| `BOX-3@<desk>` | the same, and the dispatch holder was told (rule 5: the write to `BOX-3` picks the one sender) |
+
+After it took `BOX-2` a box reads the hub's copy once more: a later copy
+there, or no answer, and it gives the lease back without using the token.
+`<state>/lease.copy` names the copy whose lease this box holds. The
+publisher's last step (`spl_arl_settle`) compares it with the hub. A box
+cannot open the copy it published itself (`own_copy`, 2.1), so the token in
+it is proven at the other end: the publisher sends no login that has no
+renewal token (always on, also with no order).
+
+Cnf `env.box.auth_replicator.standin.order` empty (as it is) = no lease is
+read or taken, everything renews as before. The boxes of the order take the
+renewal over in the second part of SPL-9719, which is not built yet: until
+then the order stays empty and row 7 of section 4 stays open.
+
+**Every way a renewal can end.** The renewing box; the case is that of
+`csi-spl-orc/src/bash/tests/spl-auth-replica-standin.tst.sh`.
+
+| the end | the lease after it | who is told | case |
+|---|---|---|---|
+| the lease is another box's, or the hub does not answer it | not taken, the token is not used | a line in the log | P4, P6 |
+| the hub holds a later copy | `BOX-1` (not used) | - | P7 |
+| not started (`renew` exit 3) | `BOX-1` (not used) | login-check's note, as before | P5 |
+| renewed, published, read back | `BOX-1` | - | P1, P1b |
+| the publish answers an error, the hub has it | `BOX-1` (read back) | - | P3 |
+| renewed, the publish fails or the login is refused | `BOX-2`; the live login keeps its token, each publisher tick tries again, then `BOX-1` | one blocker once the row is `silent_after_s` (600) old | P2 to P2c |
+| the hub silent after the renewal | `BOX-2`, then as the row above | the blocker once the hub answers and still holds no later copy | P4b, P4c |
+| failed, killed, or the box goes off | `BOX-2` | the same blocker | P2b, P10 |
+
 ## 3. Switching it on (the owner's go)
 
 Nothing replicates until a box is trusted. The provisioning script is

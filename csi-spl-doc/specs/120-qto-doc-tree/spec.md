@@ -411,7 +411,7 @@ Under the existing `/v1/workspace/doctree` prefix, with the same caller rule
 
 | route | body / query | answers |
 |---|---|---|
-| `GET /v1/workspace/doctree/nodes` | `?parent=` (none = root), `?order=name` (default) or `tree`, keyset `?after=`, limit 200 | one folder's children: `{id, kind, name, title, description, doc, child_count}` (for a document, its `workspace_doc` title and description) (`child_count` from the parent_id index); the explorer's only list call (F2) |
+| `GET /v1/workspace/doctree/nodes` | `?parent=` (none = root), `?order=name` (default) or `tree`, keyset `?after=`, limit 200 | one folder's children: `{id, kind, name, title, description, doc, child_count, restricted}` (`restricted`: the document is locked to the caller, SPL-9823) (for a document, its `workspace_doc` title and description) (`child_count` from the parent_id index); the explorer's only list call (F2) |
 | `GET /v1/workspace/doctree/nodes/{node}/path` | | the ancestors (`lft < n.lft AND rgt > n.rgt ORDER BY lft`): the breadcrumb, and opening a document deep in the tree |
 | `GET /v1/workspace/doctree/nodes/{node}/subtree` | `?limit=` | the whole subtree in `lft` order, one range scan |
 | `POST /v1/workspace/doctree` | gains optional `parent` | 201; 409 `doc_cap_reached` |

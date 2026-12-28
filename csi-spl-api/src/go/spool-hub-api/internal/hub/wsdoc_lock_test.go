@@ -125,6 +125,7 @@ func TestWorkspaceDocRestrictedToHuman(t *testing.T) {
 		t.Run(v.name, func(t *testing.T) {
 			r.reads(t, v)
 			r.lists(t, v)
+			r.treeFlags(t, v)
 			if !v.sees {
 				r.writes(t, v)
 			}
@@ -182,6 +183,32 @@ func (r *docLockRig) lists(t *testing.T, v docLockViewer) {
 		if got[r.locked] != v.sees || !got[r.open] {
 			t.Fatalf("%s: locked shown=%v (want %v), open shown=%v (want true)", name, got[r.locked], v.sees, got[r.open])
 		}
+	}
+}
+
+// treeFlags (SPL-9823): the folder tree marks the owner's locked document
+// restricted, so the web app can draw its lock sign without a head read per
+// document; the open one is not marked. Another caller's tree carries
+// neither the locked document nor any restricted node, so not even a hint.
+func (r *docLockRig) treeFlags(t *testing.T, v docLockViewer) {
+	t.Helper()
+	code, out := v.do(t, r.e, r.tid, http.MethodGet, docTreeAPI+"/nodes", nil)
+	if code != 200 {
+		t.Fatalf("GET nodes: %d %v", code, out)
+	}
+	flags := map[string]bool{}
+	for _, n := range dtList(out, "nodes") {
+		on, _ := n["restricted"].(bool)
+		if on && dtStr(n, "doc") != r.locked {
+			t.Fatalf("node %v is marked restricted, only the owner's locked doc may be", n)
+		}
+		flags[dtStr(n, "doc")] = on
+	}
+	if flags[r.locked] != v.sees {
+		t.Fatalf("tree: locked doc restricted=%v, want %v (nodes %v)", flags[r.locked], v.sees, out["nodes"])
+	}
+	if on, listed := flags[r.open]; !listed || on {
+		t.Fatalf("CONTROL tree: open doc listed=%v restricted=%v, want listed and not restricted", listed, on)
 	}
 }
 

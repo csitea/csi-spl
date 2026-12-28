@@ -71,6 +71,9 @@ type DocNode struct {
 	Description string
 	DocID       string
 	Children    int
+	// Restricted: a document locked to one human (rdb 0256). Only that
+	// human's listing ever holds the node, so true means "locked to you".
+	Restricted bool
 }
 
 // DocFolder is a new folder's fields; Parent "" is the root of Namespace
@@ -260,16 +263,17 @@ func docFolderCreateTx(ctx context.Context, tx pgx.Tx, tenant string, f DocFolde
 // by title. A document node whose document the reader cannot see (rdb
 // 0256's human_lock: another human's restricted document) is not listed and
 // not counted: the node table has no such policy (its nested set needs every
-// row), so the join to workspace_doc, which has, decides.
+// row), so the join to workspace_doc, which has, decides. The last column
+// marks a listed document locked: the reader's own (SPL-9823).
 const docNodeSelect = `SELECT n.id::text, n.kind, n.name, n.title, n.description, coalesce(n.doc_id::text, ''),
 		coalesce(d.title, ''), coalesce(d.description, ''),
 		(SELECT count(*) FROM workspace_doc_node c WHERE c.tenant_id = n.tenant_id AND c.parent_id = n.id
 			AND (c.doc_id IS NULL OR c.doc_id IN (SELECT v.id FROM workspace_doc v)))::integer,
-		n.lft
+		n.lft, d.restricted_to_human IS NOT NULL
 	FROM workspace_doc_node n LEFT JOIN workspace_doc d ON d.id = n.doc_id
 	WHERE n.tenant_id = $1 AND n.parent_id = $2 AND (n.doc_id IS NULL OR d.id IS NOT NULL)
 	UNION ALL
-	SELECT '', 'doc', '', '', '', d.id::text, d.title, d.description, 0, NULL
+	SELECT '', 'doc', '', '', '', d.id::text, d.title, d.description, 0, NULL, d.restricted_to_human IS NOT NULL
 	FROM workspace_doc d
 	WHERE $3 AND d.tenant_id = $1 AND d.namespace_id = $5::uuid
 	  AND NOT EXISTS (SELECT 1 FROM workspace_doc_node x WHERE x.doc_id = d.id)
@@ -331,7 +335,7 @@ func (s *Postgres) DocNodesIn(ctx context.Context, tenant, nsID, parent string) 
 			var n DocNode
 			var docTitle, docDesc string
 			var lft *int
-			err := r.Scan(&n.ID, &n.Kind, &n.Name, &n.Title, &n.Description, &n.DocID, &docTitle, &docDesc, &n.Children, &lft)
+			err := r.Scan(&n.ID, &n.Kind, &n.Name, &n.Title, &n.Description, &n.DocID, &docTitle, &docDesc, &n.Children, &lft, &n.Restricted)
 			if n.Kind == "doc" {
 				n.Title, n.Description = docTitle, docDesc
 			}

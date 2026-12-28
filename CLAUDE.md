@@ -56,6 +56,13 @@ standards](csi-spl-doc/doc/md/developer-guide.md#ws-doc-5396f07f-c552-4cc4-a2e1-
 
 ## Rules specific to this repo
 
+- **Rebase every 5 minutes until merged** (owner, 2026-12-28, msg `f02ac0f0`:
+  "Rebase must happen every 5 minutes for every branch, rebase from the master").
+  Every branch with commits not on master, working, waiting, in review, on hold
+  or paused, is rebased onto origin/master every 5 minutes UNTIL IT IS MERGED,
+  and once more right before every push: a plain rebase, no test run and no push
+  because of it; on a conflict, abort and report. Full text:
+  [29-rebase-every-5-min.md](csi-spl-orc/src/bash/features/spool-install/assets/claude/claude-md/29-rebase-every-5-min.md).
 - **Nothing mutates GCP without the owner.** `gcloud projects create`, a
   billing link, an IAM change and `terraform apply` each need an explicit go.
   The gcp-000..004 bootstrap is a dry run unless `DRY_RUN=0`. The destructive

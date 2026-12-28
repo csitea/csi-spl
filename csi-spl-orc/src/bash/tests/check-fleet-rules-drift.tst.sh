@@ -10,7 +10,8 @@
 #          the CLAUDE.md dir table, a constitution block that differs from
 #          the developer guide, a pause row in fleet-rules-index.md that cites
 #          a path or action not on the tree or a spool topic-pause / lane
-#          --paused flag the CLI reference and the code disagree on), in the
+#          --paused flag the CLI reference and the code disagree on, a rebase
+#          rule missing from the repo CLAUDE.md or with another interval), in the
 #          tree and in a box's installed copies. Every
 #          control names the fact that broke. The sources are copied into a
 #          throwaway tree; nothing outside it is written.
@@ -265,6 +266,14 @@ run "$T/p"; rc=$?; control "14f pause-rule topic-pause flags" "pause-rule: $CLIR
 # 14g. the reference drops the lane --paused row.
 plant; sed -i '/^| `--paused` |/d' "$T/p/$CLIREF"
 run "$T/p"; rc=$?; control "14g pause-rule lane --paused" "pause-rule: \`spool lane --paused\` is not both defined"
+
+# 15. rebase-rule (SPL-9914): the repo CLAUDE.md lost the rule, or either copy says another interval.
+plant; sed -i '/^- \*\*Rebase every 5 minutes until merged/,/29-rebase-every-5-min.md)\.$/d' "$T/p/CLAUDE.md"
+run "$T/p"; rc=$?; control "15a rebase-rule missing" "rebase-rule: CLAUDE.md does not say"
+plant; sed -i 's/every 5 minutes UNTIL IT IS MERGED/every 30 minutes UNTIL IT IS MERGED/' "$T/p/CLAUDE.md"
+run "$T/p"; rc=$?; control "15b rebase-rule CLAUDE.md interval" "rebase-rule: CLAUDE.md says '.* every 30 minutes"
+plant; sed -i 's/every 5 minutes UNTIL IT IS MERGED/every 30 minutes UNTIL IT IS MERGED/' "$T/p/$FRAG/29-rebase-every-5-min.md"
+run "$T/p"; rc=$?; control "15c rebase-rule home interval" "rebase-rule: CLAUDE.md says '.* every 5 minutes .*the home says '.* every 30 minutes"
 
 echo "== $passes/$((passes + fails)) passed"
 exit "$fails"

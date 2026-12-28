@@ -49,6 +49,10 @@
 #                     documents `spool topic-pause` with exactly the flags of
 #                     cmd/spool/topic_pause.go and the `--paused` read of
 #                     `spool lane` that cmd/spool/lane.go defines
+#  11 rebase-rule     the home (claude-md/29-rebase-every-5-min.md) and the repo
+#                     CLAUDE.md both say "rebased onto origin/master every N
+#                     minutes UNTIL IT IS MERGED, and once more right before
+#                     every push", with the same N
 #   It runs in the pre-push hygiene part (do_check_pre_push) and in the orc
 #   suite (tests/check-fleet-rules-drift.tst.sh). Read-only.
 # @param FLEET_RULES_TREE (optional) - default: $APP_PATH, the checkout to read
@@ -74,12 +78,13 @@ do_check_fleet_rules_drift() {
   _frd_repo_refs "$tree" || rc=1
   _frd_constitution "$tree" || rc=1
   _frd_pause_rule "$tree" || rc=1
+  _frd_rebase_rule "$tree" || rc=1
 
   if (( rc )); then
     _frd_log "FAIL fleet rules drift: two sources disagree, or an agent doc names what is not on the tree (above); fix the copy that is not the home named in fleet-rules-index.md"
     return 1
   fi
-  _frd_log "OK fleet rules: no drift over 10 pinned facts in $tree${home:+ and the installed copies under $home/.claude}"
+  _frd_log "OK fleet rules: no drift over 11 pinned facts in $tree${home:+ and the installed copies under $home/.claude}"
 }
 
 _frd_log() { if declare -F do_log >/dev/null; then do_log "$*"; else echo "$*"; fi; }
@@ -254,6 +259,18 @@ _frd_commit_address() {  # <tree>
     [[ "$ae" == "$addr" ]] || { _frd_log "FAIL commit-address: a commit by that author name uses <$ae>, CLAUDE.md says <$addr>"; bad=1; }
   done < <(git -C "$t" log -"${FLEET_RULES_HISTORY:-50}" --no-merges --no-mailmap --format='%an|%ae' 2>/dev/null | sort -u)
   (( bad )) || _frd_log "OK commit-address: CLAUDE.md = the recent commits by that author ($n distinct identities read)"
+  return "$bad"
+}
+
+_frd_rebase_rule() {  # <tree>
+  local t="$1" f got want="" bad=0
+  for f in "$_FRD_FRAG/29-rebase-every-5-min.md" CLAUDE.md; do  # the home first; join the wrapped lines, drop the backticks
+    got="$(tr -d '`' 2>/dev/null <"$t/$f" | tr -s '\n ' '  ' | grep -oE 'rebased onto origin/master every [0-9]+ minutes UNTIL IT IS MERGED, and once more right before every push' | sort -u)"
+    [[ -n "$want" ]] || want="$got"
+    [[ -n "$got" ]] || { _frd_log "FAIL rebase-rule: $f does not say 'rebased onto origin/master every N minutes UNTIL IT IS MERGED, and once more right before every push'"; bad=1; continue; }
+    [[ "$got" == "$want" ]] || { _frd_log "FAIL rebase-rule: $f says '$got', the home says '$want'"; bad=1; }
+  done
+  (( bad )) || _frd_log "OK rebase-rule: the home and CLAUDE.md say '$want'"
   return "$bad"
 }
 

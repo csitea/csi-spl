@@ -138,8 +138,47 @@ Exit 0 means every **counted** store reads 0. Not counted:
 - The records of the workspace kept by decision, printed as `RETAINED`.
 - Members' own computers.
 
-## 7. Tests
+## 7. The drill on dev
+
+Before the first run on `prd`, delete a throwaway workspace on `dev` (spec 203
+section 4.1). `<D>` is `e2e-del-<8 hex>`, a new one each time. Making and
+deleting it applies terraform on `dev`, so the owner's go comes first. From
+`csi-spl-orc` of the main checkout, one after the other:
+
+```bash
+(umask 077; ENV=dev TENANT_ID=<D> TH_ISSUE=<issue key> DRY_RUN=0 ./run -a do_spl_tenant_create --json >"$HOME/<D>.json")
+```
+
+```bash
+ENV=dev TENANT_ID=<D> ROOT_KEY_JSON="$HOME/<D>.json" DRY_RUN=0 ./run -a do_spl_workspace_delete_drill_seed
+```
+
+```bash
+ENV=dev TENANT_ID=<D> DELETE_REPO=0 ./run -a do_spl_workspace_delete
+```
+
+```bash
+ENV=dev TENANT_ID=<D> CONFIRM_TENANT_ID=<D> TH_ISSUE=<issue key> DELETE_REPO=0 DRY_RUN=0 ./run -a do_spl_workspace_delete
+```
+
+The seeder writes one of everything, all of it made up, counts it with the
+deletion's own counters and fails when a store reads 0. It takes no other
+workspace name and refuses `ENV=prd`, always. It does not make a private
+machine, a hosted site, a public dataset export or a GitHub repository. It
+writes only the repository's row, which is why the drill keeps
+`DELETE_REPO=0`: a repository that does not exist is a refusal.
+
+The desk is on the box that ran the seeder. If that box is not one of the
+fleet's desk boxes, add `WDEL_BOXES=local` to both deletion commands.
+
+Also check: the dry-run counts of another `dev` workspace are the same before
+and after, and `t1`, `csitea` and `system` are refused with exit 2. Remove
+`$HOME/<D>.json` at the end.
+
+## 8. Tests
 
 `csi-spl-orc/src/bash/tests/spl-workspace-delete.tst.sh` runs the action end to
 end with stubs; `spl-workspace-delete-facts-pg.tst.sh` runs its database read
-on a real Postgres.
+on a real Postgres. The seeder has the same pair:
+`spl-workspace-delete-drill-seed.tst.sh` and
+`spl-workspace-delete-drill-seed-pg.tst.sh`.

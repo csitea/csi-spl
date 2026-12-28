@@ -479,3 +479,126 @@ names one; adding it is one cnf entry.
 Org-neutral: no personal names, user names or host names; the boxes are
 "box 1" and "box 2". Every count above carries its command, its time and the
 tree it ran on (n=1 each).
+
+## 9. Plan: the nightly reflection as a loop the owner sees and changes (SPL-9734)
+
+A plan; nothing in it is built. Owner HUM-10, t1 `1b31d6b1`, msg `e80d9623`:
+"configure hte loop which was triggering them into this discussion". Goal: the
+discussion, the hour, the text and the on/off switch are his in the web app.
+"Today" = read on `origin/master` `eb5e244227`. `hub/` and `store/` are under
+`csi-spl-api/src/go/spool-hub-api/internal/`, `run/` is `csi-spl-orc/src/bash/run/`.
+
+### 9.1 Can a loop start the gathering program?
+
+**No.** A due loop only stores one hidden `task` message for one agent
+(`loopSend`, `hub/topic_loop_fire.go`); that agent must run
+`do_spl_reflection_gather`. Only a signed-in member can add or resume a loop
+(`loopWriter`, `hub/topic_loop.go`).
+
+| way | cost | verdict |
+|---|---|---|
+| **A. A daily loop in the reflection discussion asks the dispatch seat to run the program** | six small steps, one turn of that seat a night | **recommended**: the only way where all four settings are the loop's own |
+| B. A daily channel loop on `#reports` | more than A: the hub stores channel loops (`store/channel_loop.go`) but has no code that fires them | no: it is meant for every open topic of the channel, not once a night |
+| C. The box timer stays and reads its hour from the loop | a new box read of `topic_loops` | no: the timer never goes away |
+
+The gathering stays a program; one lane writes the review, as today.
+
+### 9.2 A night can be lost, and who is told
+
+The hub moves the loop's due time on (`ClaimDueTopicLoops`,
+`store/topic_loop_postgres.go`) before it picks a seat, and never tries again.
+The night is lost when no seat can be reached (`loopSend` only logs `topic
+loop: not fired`), when the discussion is archived or paused (archiving pauses
+the loop, reopening does not resume it), when the loop's author lost the right
+to set loops, or when the seat does not run the command to its end before 07:00.
+
+**Today nobody is told**; the owner digest does not look for a reflection.
+Step 5 adds the check. A night runs from 07:00 to 07:00 (`spl_zombie_night`),
+so just after 07:00 the last one is over, whatever hour the owner chose. If its
+`reflection-<night>` ask was never queued, the dispatch holder gets one line
+with the state of the ask and the catch-up command (`RHYTHM_NOW` = 06:59 of
+that morning, so the lost night is gathered, not the new one). While the owner
+keeps the loop off, that line comes every morning.
+
+### 9.3 The prompt can reach the wrong seat
+
+`loopTarget` first tries `ownSeats`, any announced agent of the discussion that
+is no role seat, such as last night's lane; then the seats the prompt names.
+And `@c-001` may sit on another box than the dispatch lease. One rule for all:
+**only the dispatch lease holder runs the program, every other seat forwards.**
+The prompt says it (9.5), so every receiver reads it. `brief-reflection.tpl.md`
+does not, and a lane's seed tells it to refuse a second task: step 3 adds the
+rule to the brief. The program keeps its lease check, and for a loop run step 2
+turns its quiet exit 0 into an error naming the holder. A seat that still does
+not forward costs the night, and the check of 9.2 reports it.
+
+### 9.4 Never twice, the first night, the owner's hour
+
+**Today's guard.** The stamp `reflection.last` is per OS user and box, so it
+stops no other box. The hub does: the ask id comes from the night's date
+(`spl_reflection_ask_id`) and is inserted `ON CONFLICT ... DO NOTHING`
+(`store/fleet_ask_postgres.go`), so a night has one row. But
+`do_spl_spawn_enqueue` refuses a second run only when the ask is closed (its
+lane was placed). A waiting row is queued again with the second run's brief; a
+row the placer has just taken goes back in line (`applyAskOp`), so a second
+lane is possible for a moment (read in the code, not seen). Before that, the
+second run has already gathered the file and run the judge that ends old
+reflection issues.
+
+**Step 1 moves the guard to the front.** Before gathering, a `DRY_RUN=0` run
+puts a *claim*, an ask with an id made from `reflection-claim:<night>`, and
+closes it at once. The hub answers `created: true` to one run only; any other
+stops with one OK line, before the file and the judge. Exception: a claim 60
+minutes old whose night was never queued belongs to a failed run, and the new
+run goes on (today a failed run is tried again after 15 minutes).
+
+**The first night, timer and loop both live.** The claim prevents two gathers:
+it is one insert on the hub, so it holds in the same minute, on two boxes and
+for two OS users. `REFLECTION_DRY_RUN=1` for the timer would not: a dry run
+gathers too. The loop is set to 19:45, before the timer's 20:00 tick, so the
+loop is really tried and the timer is still there if no seat ran it.
+
+**The owner's hour wins.** Today `spl_reflection_gate` wants the night phase
+(20:00 to 07:00 Europe/Berlin), the lease's box and no stamp. Step 2's
+`REFLECTION_LOOP=1` skips the phase and neither reads nor writes the stamp (a
+dry run writes it too); the lease check and the claim stay. So every hour
+works; only a second fire in the same 07:00 to 07:00 night, after he moved the
+hour, does nothing. `REFLECTION_FORCE=1` is not used: it skips the lease check.
+On workdays the review lane itself waits for 20:00, like all refactor work (7.1).
+
+### 9.5 Rollout and the way back
+
+1. Steps 1 to 5 land. The holder runs the prompt's command with `DRY_RUN=1`:
+   every source the timer could read is read (no new `(not read: ...)` line).
+2. **The owner**, signed in (no agent can): in the reflection discussion,
+   **Discussion loops…**, **Add loop**, **Every day at** 19:45 Europe/Berlin:
+
+   ```text
+   @c-003 @c-002 @c-001 Start tonight's reflection. Only the dispatch lease holder runs it; to see who that is: cd csi-spl-orc && LEASE_CMD=show ./run -a do_spl_dispatch_lease
+   You are the holder: run this now. If it fails, repair the cause and run it again after 60 minutes, before 07:00:
+   cd csi-spl-orc && REFLECTION_LOOP=1 REFLECTION_DISCUSSION=1b31d6b1-4303-4834-a417-9e3eb43c60ef DRY_RUN=0 ./run -a do_spl_reflection_gather
+   You are anyone else, also a lane of this discussion: do not run it and do not refuse it. Send this whole text to the holder with spool-send.sh, kind task, then go on with your own work.
+   ```
+
+   For another discussion he adds the loop there, with that id in the text.
+3. One night is seen where the loop's run made the claim and queued the lane.
+4. Only then step 6 lands: removed earlier, the timer would leave nights with no
+   trigger. With the owner's go, `DRY_RUN=0 ./run -a do_install_box_crons` on
+   each box drops its line, and `REFLECTION_DRY_RUN` leaves `lease.conf`.
+
+**Way back**: revert step 6, put `REFLECTION_DRY_RUN=0` back, install the box
+crons, then the owner pauses the loop. The claim covers the overlap.
+
+### 9.6 Build steps
+
+At most 200 changed lines each, one red test each, harmless alone. Order: 2
+after 1, 6 after point 3 of 9.5. Tests: `csi-spl-orc/src/bash/tests/`.
+
+| step | change | red test |
+|---|---|---|
+| **1 `s166-l1-reflection-night-claim`** | `run/spl-reflection-gather.func.sh`: the claim, after the discussion is read, before the gathering | `spl-reflection-gather.tst.sh`: a second run with another `REFLECTION_STATE` queues nothing and gathers nothing. Today it does both |
+| **2 `s166-l2-reflection-loop-run`** | same file: `REFLECTION_LOOP=1`, and `REFLECTION_DISCUSSION` in place of the cnf key, checked on the hub the same way | same test: a loop run at 15:00 with a stamp queues the row in the given discussion. Today: exit 0, nothing queued |
+| **3 `s166-l3-reflection-forward-rule`** | `brief-reflection.tpl.md`, edited in its Qto document and exported: a message starting `Loop prompt (background;` goes unchanged to the dispatch holder | same test: the rendered brief holds the rule. Today it does not |
+| **4 `s166-l4-zombie-keeps-loops`** | `zombieTopicsWhere` (`store/zombie_topics_postgres.go`): a topic with an `on` loop is no zombie, so the sweep does not archive it | `hub/zombie_topics_test.go`: an idle topic with an `on` loop is not listed, with a paused one it is. Today both are |
+| **5 `s166-l5-reflection-night-check`** | new `run/spl-reflection-check.func.sh`, an hourly script, its `box-crons.manifest` row, runbook 6.2: on the dispatch holder's box, once a night, after 07:00. A hub that does not answer is no missing night: the next hour asks again | new `spl-reflection-check.tst.sh`: a night without the ask gives one line to the dispatch holder, a night with it none. Today there is no such action |
+| **6 `s166-l6-reflection-timer-off`** | remove the manifest row `reflection` and `reflection-cron.sh`; correct the header of `spl-reflection-gather.func.sh`, case 11 of its test, 3.3 and row B8 here, runbook 6.2, the row in `bash-thin-glue-analysis.tsv` | `install-box-crons.tst.sh`: the plan has no `box-cron:reflection` line. Today it has |

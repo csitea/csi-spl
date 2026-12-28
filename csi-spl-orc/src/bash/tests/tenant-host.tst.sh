@@ -211,6 +211,8 @@ SNIPPET='spl_th_tenant_set "$C" add newh && spl_th_cnf_has "$C" newh && spl_th_d
   pass "2b. a new tenant goes into the cnf as its placeholder, its slug only into the overlay" || fail "2b. hidden add rc=$rc: $(cat "$T/o")"
 out=$(SNIPPET='spl_th_mask "cnf(orc): dev tenant host +newh"' in_orc TENANT_VISIBLE=0 SPL_PRIVATE_CNF="$T/ovl.yaml" 2>&1)
 [[ "$out" == "cnf(orc): dev tenant host +ws-hidden-02" ]] && pass "2b. the commit message names the placeholder" || fail "2b. mask: $out"
+out=$(SNIPPET='spl_th_mask "cnf(orc): dev tenant host -newh (workspace deletion) shop-newh newh-2"' in_orc TENANT_VISIBLE=0 SPL_PRIVATE_CNF="$T/ovl.yaml" 2>&1)
+[[ "$out" == "cnf(orc): dev tenant host -ws-hidden-02 (workspace deletion) shop-newh newh-2" ]] && pass "2b. a removal's -<slug> is masked too, a longer name is not" || fail "2b. mask of a removal: $out"
 SNIPPET='spl_th_tenant_set "$C" del newh' in_orc C="$CNF" TENANT_VISIBLE=0 SPL_PRIVATE_CNF="$T/ovl.yaml" >/dev/null 2>&1
 cmp -s "$ORIG" "$CNF" && pass "2b. del by slug removes the placeholder" || fail "2b. del: $(diff "$ORIG" "$CNF")"
 out=$(SNIPPET='spl_th_cnf_set "$C" add newci' in_orc C="$CNF" TENANT_VISIBLE=0 GITHUB_ACTIONS=true SPL_PRIVATE_CNF="$T/ovl.yaml" 2>&1); rc=$?

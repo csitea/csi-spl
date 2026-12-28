@@ -232,13 +232,14 @@ spl_th_overlay_box_ok() {
 }
 
 # spl_th_mask <text> -> the text with every hidden slug as its placeholder
-# (commit messages and logs that reach the public trunk)
+# (commit messages and logs that reach the public trunk); the "-<slug>" of a
+# removal's subject too, but not a longer name that ends in it (shop-<slug>)
 spl_th_mask() {
   local txt="$1" k v
   spl_th_private_lib || return 1
   [[ -s "$(spl_private_cnf_path)" ]] || { printf '%s\n' "$txt"; return 0; }
   while IFS=$'\t' read -r k v; do
-    [[ -n "$v" ]] && txt="$(sed -E "s/(^|[^a-z0-9-])$v([^a-z0-9-]|\$)/\1$k\2/g" <<<"$txt")"
+    [[ -n "$v" ]] && txt="$(sed -E "s/((^|[^a-z0-9-])-?)$v([^a-z0-9-]|\$)/\1$k\3/g" <<<"$txt")"
   done < <(spl_private_map)
   printf '%s\n' "$txt"
 }

@@ -234,7 +234,7 @@ run DRY_RUN=0 DONE_CLAIM_REPO_DIRS="$T/nope"; rc=$?
   pass "7. a missing clone refuses the run (no note)" || fail "7. missing repo (rc $rc): $(cat "$T/o")"
 
 # 8. the cron row and its script
-grep -qE '^done-claim-check +\| \*/5 \* \* \* \* +\| src/bash/scripts/done-claim-check-cron.sh +\|' "$PROJ_ROOT/cnf/box-crons/box-crons.manifest" &&
+grep -qE '^done-claim-check +\| 2-59/5 \* \* \* \* +\| src/bash/scripts/done-claim-check-cron.sh +\|' "$PROJ_ROOT/cnf/box-crons/box-crons.manifest" &&
   [ -x "$PROJ_ROOT/src/bash/scripts/done-claim-check-cron.sh" ] && bash -n "$PROJ_ROOT/src/bash/scripts/done-claim-check-cron.sh" &&
   pass "8. the box-crons manifest runs done-claim-check-cron.sh every 5 min" || fail "8. cron row or script missing"
 

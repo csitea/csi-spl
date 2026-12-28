@@ -177,6 +177,6 @@ on_box box-b; is "and box B then starts none" "$rc $(got b)" "0 0"
 # --- the shipped cnf row and the cron row
 out="$(yq -o=json '.env.box.discussion_over_limit' "$APP_ROOT/csi-spl-cnf/csi-spl/all.env.yaml" | jq -c '[.limit, (.workspaces | has("t1")), (.excluded | length)]')"
 is "the shipped row: limit 9, t1, two excluded" "$out" "[9,true,2]"
-grep -qE '^discussion-over-limit \| \*/5 \* \* \* \* \| src/bash/scripts/discussion-over-limit-cron.sh ' "$PROJ_ROOT/cnf/box-crons/box-crons.manifest" &&
+grep -qE '^discussion-over-limit \| 2-59/5 \* \* \* \* \| src/bash/scripts/discussion-over-limit-cron.sh ' "$PROJ_ROOT/cnf/box-crons/box-crons.manifest" &&
   [[ -x "$PROJ_ROOT/src/bash/scripts/discussion-over-limit-cron.sh" ]] && pass "the cron row and its script" || fail "no cron row or script"
 echo; if ((fails)); then echo "$fails FAILED"; exit 1; fi; echo "ALL PASS"

@@ -283,7 +283,7 @@ tick "claude:95@$FUT" WEEKLY_ALERT_KINDS=claude SPL_CNF= APP_PATH="$T/app14" >/d
   pass "14. RED (90%+ weekly_max_pct before) no SPL_CNF -> the box pick cnf's own mark" || fail "14. no SPL_CNF ($(n): $(cat "$T/posts"))"
 
 # 8. the cron row
-grep -qE "^weekly-limit-alert +\| \*/5 \* \* \* \* +\| src/bash/scripts/weekly-limit-alert-cron.sh +\| weekly-limit-alert/cron.log" "$PROJ_ROOT/cnf/box-crons/box-crons.manifest" \
+grep -qE "^weekly-limit-alert +\| 4-59/5 \* \* \* \* +\| src/bash/scripts/weekly-limit-alert-cron.sh +\| weekly-limit-alert/cron.log" "$PROJ_ROOT/cnf/box-crons/box-crons.manifest" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/weekly-limit-alert-cron.sh" ] \
   && pass "8. the manifest row runs weekly-limit-alert-cron.sh every 5 min" || fail "8. manifest row"
 # Outside a worktree (CI) the script would run the real action against the

@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { plainText } from '../../src/utils/plain-text.mjs'
+import { readFileSync } from 'node:fs'
+import { plainRows, plainText } from '../../src/utils/plain-text.mjs'
 
 // spec 082 AC1: a list row shows the text, never the markdown marks
 describe('plainText (082 AC1)', () => {
@@ -63,5 +64,37 @@ describe('plainText (082 AC1)', () => {
   it('treats null and undefined as empty', () => {
     assert.equal(plainText(null), '')
     assert.equal(plainText(undefined, 10), '')
+  })
+
+  /* the table internal/plaintext/plaintext_test.go reads too: the hub's cards and the app's titles agree */
+  it('gives the rows and the one-line text the hub gives (SPL-9574)', () => {
+    const table = new URL('../../../csi-spl-api/src/go/spool-hub-api/internal/plaintext/testdata/plain-text-cases.json', import.meta.url)
+    const cases = JSON.parse(readFileSync(table, 'utf8'))
+    assert.ok(cases.length > 0)
+    for (const c of cases) {
+      assert.deepEqual(plainRows(c.in), c.rows, JSON.stringify(c.in))
+      assert.equal(plainText(c.in), c.rows.join(' ').replace(/\s+/g, ' ').trim(), JSON.stringify(c.in))
+    }
+  })
+
+  /* 16 times the text takes about 16 times as long, 100 and more when each mark reads to the end again.
+     The ratio is judged, never milliseconds; the best of 5 tries counts. */
+  it('takes linear time on marks that never close (SPL-9574)', () => {
+    const took = (s) => {
+      const start = performance.now()
+      plainRows(s)
+      plainText(s)
+      return performance.now() - start
+    }
+    for (const mark of ['*a ', '**a ', '_a ', '++a ', '~~a ', '[a](', '[a](/x', '![', '[', '`a ``b ', '<http:a', ' ']) {
+      const text = (n) => mark.repeat(n / mark.length) + 'x'
+      for (let i = 0; i < 20; i++) took(text(3750)) /* compiled first: a cold run is no measure */
+      let best = Infinity
+      for (let i = 0; i < 5 && best >= 48; i++) {
+        const small = Math.min(took(text(3750)), took(text(3750)), took(text(3750)))
+        best = Math.min(best, took(text(60000)) / small)
+      }
+      assert.ok(best < 48, `60 KB of ${JSON.stringify(mark)} takes ${best.toFixed(0)} times as long as 3.75 KB, want about 16`)
+    }
   })
 })

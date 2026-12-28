@@ -5,7 +5,8 @@
 // the card then shows no header, never a guess.
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
-import { topicTitleFromRows } from '~/utils/view-api.mjs'
+import { plainText } from '~/utils/plain-text.mjs'
+import { TOPIC_TITLE_CHARS, topicRootBody } from '~/utils/view-api.mjs'
 import type { SpoolMessage } from '~/types/spool'
 
 export type DmRef = { channel: string, title: string }
@@ -21,7 +22,7 @@ export function useDmRef() {
       const rows = ((data as { messages?: SpoolMessage[] }).messages || [])
       const root = rows.find((m) => String(m.task_id || '') === id) || rows[0]
       const channel = String((root && root.channel) || '').replace(/^#/, '')
-      if (channel) out.value = { channel, title: topicTitleFromRows(rows, null) }
+      if (channel) out.value = { channel, title: plainText(topicRootBody(rows, null), TOPIC_TITLE_CHARS) }
     } catch {
       cache.delete(id) /* a later card may retry; none shows meanwhile */
     }

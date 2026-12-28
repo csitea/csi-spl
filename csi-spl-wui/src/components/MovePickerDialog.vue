@@ -52,7 +52,6 @@ import { useMove } from '~/composables/useMove'
 import { useChannelStore } from '~/stores/channel'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
 import { moveChannelTargets, moveTopicChoices } from '~/utils/move-apply.mjs'
-import { topicOpening } from '~/utils/view-api.mjs'
 import type { SpoolMessage } from '~/types/spool'
 
 type Row = { id: string, label: string, hint: string }
@@ -83,7 +82,7 @@ const title = computed(() => t(props.mode === 'channel' ? 'feed.move.channel_tit
 const heldCards = computed(() => channel.newestFirst.map((m) => ({
   task_id: String(m.task_id || ''),
   channel: m.channel || channel.active || '',
-  subject: topicOpening(String(m.body || '')),
+  subject: String(m.body || ''),
   last_ts: String((m as { last_ts?: string }).last_ts || m.received_at || m.ts || ''),
 })))
 

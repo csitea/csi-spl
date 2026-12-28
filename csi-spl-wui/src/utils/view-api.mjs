@@ -43,20 +43,6 @@ export function topicRootBody(rows, pinnedRoot) {
   return String((root && root.body) || '')
 }
 
-/** The raw opening of an open topic (topicRootBody, cut by topicOpening). */
-export function topicTitleFromRows(rows, pinnedRoot) {
-  return topicOpening(topicRootBody(rows, pinnedRoot))
-}
-
-/** First 100 characters of a topic's first message, whitespace collapsed.
- *  A longer message keeps those 100 and ends with "...". */
-export function topicOpening(text) {
-  const flat = String(text || '').replace(/\s+/g, ' ').trim()
-  const chars = Array.from(flat)
-  if (chars.length <= TOPIC_TITLE_CHARS) return flat
-  return chars.slice(0, TOPIC_TITLE_CHARS).join('') + '...'
-}
-
 /**
  * A Topics list row title (spec 082 FR-001, FR-004): the topic's gist (034)
  * when it has one, else its opening as plain text, cut at 100 characters.

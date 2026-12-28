@@ -19,6 +19,10 @@
 // preview. CONTROL: "rows: text + previews fit the 5-row box" fails on a
 // tree that draws the previews under the clip box (e37f117e4).
 //
+// SPL-9574: a topic whose first line is bold for more than the title's 100
+// characters, and which links one like it: neither the topic's header nor the
+// card shows a raw `**` or `](`.
+//
 // The extra rows ride the e2e hook localStorage `spool.mock.extra-messages`;
 // the signed-in person (and their setting) `spool.mock.session`.
 //
@@ -50,6 +54,11 @@ const ID_MSG = 'fe400000-0000-4000-8000-00000000000e'
 const ID_BODY = `the fix is in topic ${FAR_TOPIC}\nthe proof is ${FAR_REPLY}\nthis topic is ${ID_TASK}`
 const BODY = `the plan is [here](/t/${FAR_TOPIC})\nthe proof is /t/${FAR_TOPIC}#${FAR_REPLY} -> [reply](/t/${FAR_TOPIC}#${FAR_REPLY})\nnothing at [this one](/t/${UNKNOWN})`
 
+const MD_FAR = 'fc000000-0000-4000-8000-00000000000a'
+const MD_TASK = 'fc000000-0000-4000-8000-00000000000b'
+const MD_LINE = 'Bug types across the channel, the one discussion for the ask to analyse all of the reports and sort them by their kind'
+const MD_BODY = `**${MD_LINE}.**\n**Nothing here has started since [the last post](https://example.com/${'p'.repeat(150)}), and the order changed.**`
+
 const results = []
 const ok = (name, pass, ev) => {
   results.push({ name, ok: pass })
@@ -63,6 +72,11 @@ const extra = [
   { ...base, msg_id: FAR_REPLY, task_id: 'fb300000-0000-4000-8000-00000000000c', parent_task_id: FAR_TOPIC, is_parent: 0, channel: 'feedback', from: 'HUM-3', from_box: 'box-wui', to: '@channel', to_box: 'box-wui', body: 'the reply that proves it', ts: '2026-09-10T08:01:00Z' },
   { ...base, msg_id: ID_MSG, task_id: ID_TASK, channel: null, from: 'CLE-07', from_box: 'box-a', to: 'HUM-1', to_box: 'box-wui', body: ID_BODY, ts: '2026-12-31T23:58:00Z' },
   { ...base, msg_id: DM_MSG, task_id: DM_TASK, channel: null, from: 'CLE-07', from_box: 'box-a', to: 'HUM-1', to_box: 'box-wui', body: BODY, ts: '2026-12-31T23:59:00Z' },
+]
+
+const mdRows = [
+  { ...base, msg_id: 'fc100000-0000-4000-8000-00000000000a', task_id: MD_FAR, channel: 'feedback', from: 'HUM-2', from_box: 'box-wui', to: '@channel', to_box: 'box-wui', body: MD_BODY, ts: '2026-09-10T08:00:00Z' },
+  { ...base, msg_id: 'fc100000-0000-4000-8000-00000000000b', task_id: MD_TASK, channel: null, from: 'CLE-07', from_box: 'box-a', to: 'HUM-1', to_box: 'box-wui', body: `${MD_BODY}\nsee /t/${MD_FAR}`, ts: '2026-12-31T23:59:00Z' },
 ]
 
 async function launch() {
@@ -85,7 +99,7 @@ async function launch() {
 
 /* `clip` = the message list's stored height mode (titles | rows | full);
    `topic: false` opens the list alone, with no thread pane beside it */
-async function openDm(p, srvBase, linkPreviews, { clip = '', topic = true } = {}) {
+async function openDm(p, srvBase, linkPreviews, { clip = '', topic = true, rows = extra, task = DM_TASK } = {}) {
   const errors = []
   p.on('pageerror', (e) => errors.push(String(e).slice(0, 300)))
   await p.evaluateOnNewDocument((rows, lp, mode) => {
@@ -96,10 +110,10 @@ async function openDm(p, srvBase, linkPreviews, { clip = '', topic = true } = {}
       }))
       if (mode) localStorage.setItem('spool-card-clip-default', mode)
     } catch { /* private mode */ }
-  }, extra, linkPreviews, clip)
+  }, rows, linkPreviews, clip)
   let shell = false
   for (let attempt = 0; attempt < 2 && !shell; attempt++) {
-    await p.goto(`${srvBase}/dm/${encodeURIComponent(PEER)}${topic ? `?topic=${DM_TASK}` : ''}`, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT })
+    await p.goto(`${srvBase}/dm/${encodeURIComponent(PEER)}${topic ? `?topic=${task}` : ''}`, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT })
     shell = await p.waitForSelector('.spool-shell', { timeout: attempt === 0 ? 20000 : NAV_TIMEOUT }).then(() => true, () => false)
   }
   if (!shell) throw new Error('no shell ' + JSON.stringify({ url: p.url(), errors: errors.slice(0, 4) }))
@@ -240,6 +254,21 @@ try {
     const after = await look(q).catch(() => off)
     ok(`${label} setting off: the links stay links and no card is shown`, !!(after && after.topicLink && after.cards.length === 0), after)
     await q.close()
+  }
+
+  for (const [label, vp] of [['1440px', { width: 1440, height: 900 }], ['390px', { width: 390, height: 844, isMobile: true, hasTouch: true }]]) {
+    const m = await browser.newPage()
+    m.setDefaultNavigationTimeout(NAV_TIMEOUT)
+    await m.setViewport(vp)
+    await openDm(m, srv.base, null, { rows: mdRows, task: MD_TASK })
+    const s = await waitFor(m, (x) => x && x.cards.some((c) => c.id === MD_FAR && c.seen))
+    const card = s && s.cards.find((c) => c.id === MD_FAR && c.seen)
+    const head = await m.evaluate(() => [...document.querySelectorAll('.topic-heading__text')].find((e) => e.getBoundingClientRect().width > 0)?.textContent.trim() || '')
+    ok(`${label} markdown: the header shows the first 100 plain characters`, head === MD_LINE.slice(0, 100) + '…', head)
+    ok(`${label} markdown: the card's title is plain, cut after the marks are gone`, !!card && card.title === MD_LINE.slice(0, 99) + '…', card)
+    ok(`${label} markdown: the card's text is plain, its link its words`, !!card && card.excerpt === 'Nothing here has started since the last post, and the order changed.', card)
+    if (SHOT_DIR) await m.screenshot({ path: join(SHOT_DIR, `link-preview-markdown-${label}.png`) })
+    await m.close()
   }
 
   /* owner t1 c7ddbf83: the message list in "5 rows" and in "Titles only" */

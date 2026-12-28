@@ -7,6 +7,11 @@
 // lights up) is utils/move.mjs.
 
 import { moveBlocked as blocked, moveChan as chan } from './move.mjs'
+import { plainText } from './plain-text.mjs'
+import { TOPIC_TITLE_CHARS } from './view-api.mjs'
+
+/* a held card brings its whole body: a title reads no more of it than this */
+const TITLE_RAW_MAX = 4000
 
 /**
  * The channels a topic may be moved into, in the order given: those listed
@@ -336,7 +341,7 @@ export function moveTopicChoices(topics, { channels = [], exclude = [], query = 
     const task = String((t && t.task_id) || '')
     const c = chan(t && t.channel)
     if (!task || seen.has(task) || skip.has(task) || !allowed.has(c)) continue
-    const title = String((t && (t.subject || t.title)) || '').trim()
+    const title = plainText(String((t && (t.subject || t.title)) || '').slice(0, TITLE_RAW_MAX), TOPIC_TITLE_CHARS)
     if (q && !title.toLowerCase().includes(q) && !`#${c}`.includes(q)) continue
     seen.add(task)
     out.push({ task_id: task, channel: c, title, last_ts: String((t && (t.last_ts || t.first_ts)) || '') })

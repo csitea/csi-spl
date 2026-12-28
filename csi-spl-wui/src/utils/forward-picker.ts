@@ -9,6 +9,8 @@
 // A .ts, not a .mjs: the mjs shim count may only fall (mjs-shims-exist).
 
 import { moveTopicChoices } from '~/utils/move-apply.mjs'
+import { plainText } from '~/utils/plain-text.mjs'
+import { TOPIC_TITLE_CHARS } from '~/utils/view-api.mjs'
 import { isPublicChannel } from '~/utils/channel-feed.mjs'
 
 /** One picker row: a channel topic or a DM topic. */
@@ -90,7 +92,7 @@ function dmRows(dmTopics: unknown[], self: string, seen: Set<string>, name: (pee
     if (!id || seen.has(id) || t.channel) continue
     seen.add(id)
     const peer = forwardPeerOf(t.participants, self)
-    const label = String(t.subject || t.title || '').trim() || id
+    const label = plainText(String(t.subject || t.title || ''), TOPIC_TITLE_CHARS) || id
     out.push({ kind: 'dm', id, label, hint: peer ? String(name(peer)) : '', channel: '', peer, at: String(t.last_ts || t.first_ts || '') })
   }
   return out

@@ -869,9 +869,7 @@ declare module '~/utils/view-api.mjs' {
   export const TOPIC_TITLE_CHARS: number
   export function rosterFromView(data: unknown): { roster: Record<string, string[]>, online: string[], owners: string[], idle: string[] }
   export function subjectOf(body: string): string
-  export function topicOpening(text: string): string
   export function rowTitle(subject: string, gist?: string | null): string
-  export function topicTitleFromRows(rows: unknown, pinnedRoot?: { body?: string, ts?: string } | null): string
   export function topicRootBody(rows: unknown, pinnedRoot?: { body?: string, ts?: string } | null): string
   export function hubField(v: unknown): string | null
   export function channelReadQuery(read: Record<string, string>): string[]

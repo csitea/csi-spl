@@ -10,9 +10,7 @@ import {
   TOPIC_TITLE_CHARS,
   rosterFromView,
   topicMessages,
-  topicOpening,
   topicRootBody,
-  topicTitleFromRows,
   topicsFromMessages,
 } from '../../src/utils/view-api.mjs'
 import { plainText } from '../../src/utils/plain-text.mjs'
@@ -77,14 +75,13 @@ describe('view-api helpers', () => {
   })
 
   it('a topic title is the first 100 characters of the first message', () => {
-    assert.equal(topicOpening(''), '')
-    assert.equal(topicOpening('  hello\nworld  '), 'hello world')
-    assert.equal(topicOpening('ä'.repeat(101)), 'ä'.repeat(100) + '...')
-    assert.equal(topicOpening('a'.repeat(100)), 'a'.repeat(100))
-    assert.equal(topicOpening('a'.repeat(101)), 'a'.repeat(100) + '...')
-    assert.equal(topicTitleFromRows([], null), '')
-    assert.equal(topicTitleFromRows([{ ts: '2', body: 'later' }, { ts: '1', body: 'starter' }], null), 'starter')
-    assert.equal(topicTitleFromRows([{ ts: '1', body: 'starter' }], { body: 'the pinned root' }), 'the pinned root')
+    const opening = (body) => plainText(topicRootBody([{ ts: '1', body }], null), TOPIC_TITLE_CHARS)
+    assert.equal(opening(''), '')
+    assert.equal(opening('  hello\nworld  '), 'hello world')
+    assert.equal(opening('ä'.repeat(101)), 'ä'.repeat(100) + '…')
+    assert.equal(opening('a'.repeat(100)), 'a'.repeat(100))
+    assert.equal(opening('a'.repeat(101)), 'a'.repeat(100) + '…')
+    assert.equal(topicRootBody([{ ts: '2', body: 'later' }, { ts: '1', body: 'starter' }], null), 'starter')
     /* SPL-9798: the whole body, so a header plains it before it cuts */
     const long = '**' + 'w'.repeat(120) + '**'
     assert.equal(topicRootBody([{ ts: '2', body: 'later' }, { ts: '1', body: long }], null), long)

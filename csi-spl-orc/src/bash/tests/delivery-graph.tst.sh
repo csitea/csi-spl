@@ -67,6 +67,7 @@ for f in pyproject.toml poetry.lock poetry.toml README.md \
   delivery_graph/delivery_flow.dot delivery_graph/adhoc_flow.dot \
   delivery_graph/protocol.py delivery_graph/checkpointer.py \
   tests/test_checkpointer.py tests/checkpoint_worker.py \
+  delivery_graph/land_train.py tests/test_land_train.py tests/test_land_train_e2e.py \
   delivery_graph/workflow_md.py tests/test_graph_transitions.py \
   tests/test_export_dot.py tests/test_workflow_md.py tests/test_units.py \
   tests/conftest.py; do

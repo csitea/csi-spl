@@ -6,12 +6,16 @@
     data-testid="poll-form"
     :data-poll-kind="form.multi ? 'checkbox' : 'radio'"
     :data-poll-id="msgId || undefined"
+    :data-poll-ended="ended ? 'true' : undefined"
     @submit.prevent="lockIn"
     @click.stop
     @dblclick.stop
     @pointerdown.stop
     @keydown.stop
   >
+    <!-- SPL-9830: the form's end time, on the reader's clock; first, so a card cut to its
+         height still shows it -->
+    <p v-if="form.ends" class="poll-ends" :class="{ 'poll-ends--over': ended }" role="status" data-testid="poll-ends">{{ t(ended ? 'poll.ended' : 'poll.answer_by', { time: isoDateTime(form.ends) }) }}</p>
     <fieldset v-for="(q, qi) in form.questions" :key="qi" class="poll-q" :disabled="!canAnswer" data-testid="poll-question">
       <legend v-if="q.text" class="poll-q__text">
         <template v-for="(part, pi) in pollTextParts(q.text)" :key="pi">
@@ -105,10 +109,11 @@ import { usePollTopic } from '~/composables/usePollTopic'
 import { dmPeerOf, shownPerson } from '~/utils/channel-feed.mjs'
 import { COMPOSER_FOCUS_EVENT } from '~/utils/touch-ui'
 import { POLL_HOST, POLL_ROWS } from '~/utils/poll-fence.mjs'
-import { answerBody, answerMode, chatBody, formState, lockSeconds, locksWhenComplete, pollAnswers } from '~/utils/poll.mjs'
+import { answerBody, answerMode, chatBody, formState, lockSeconds, locksWhenComplete, pollAnswers, pollEnded } from '~/utils/poll.mjs'
 import { adoptPollDraft, heldPollDraft, ownNewest, savePollDraft, settlePollDraft } from '~/utils/poll-draft.mjs'
 import { scrollerOf } from '~/utils/scroll-anchor.mjs'
 import { pollTextParts } from '~/utils/poll-links.mjs'
+import { isoDateTime } from '~/utils/date-iso.mjs'
 import { NEW_TAB_REL } from '~/utils/link-target.mjs'
 import type { PollShape } from '~/components/PollBody.vue'
 import type { SpoolMessage } from '~/types/spool'
@@ -139,7 +144,19 @@ const msgId = computed(() => String(msg.value?.msg_id || ''))
 const omnibox = useOmniboxStore()
 /* SPL-4954: a poll in an archived topic shows its answers and takes no new one */
 const inArchived = computed(() => Boolean(omnibox.archivedTopic) && [msgId.value, String(msg.value?.task_id || '')].includes(omnibox.archivedTopic))
-const canAnswer = computed(() => Boolean(msgId.value && msg.value?.task_id) && !inArchived.value)
+/* SPL-9830: from its end time on the form takes no answer; the timer turns an
+   open page over (a timer holds at most 2^31 ms, so a far end is armed again) */
+const ended = ref(pollEnded(props.form))
+let endTimer: ReturnType<typeof setTimeout> | null = null
+function watchEnd() {
+  if (endTimer) clearTimeout(endTimer)
+  endTimer = null
+  ended.value = pollEnded(props.form)
+  if (props.form.ends && !ended.value) endTimer = setTimeout(watchEnd, Math.min(Date.parse(props.form.ends) - Date.now(), 2 ** 31 - 1))
+}
+onMounted(watchEnd)
+watch(() => props.form.ends, watchEnd)
+const canAnswer = computed(() => Boolean(msgId.value && msg.value?.task_id) && !inArchived.value && !ended.value)
 
 const channel = useChannelStore()
 const pane = useLiveFeed('pane')
@@ -176,7 +193,8 @@ const shared = computed(() => (msgId.value ? formState(props.form, rows.value, m
    remount and a reload (utils/poll-draft.mjs) */
 type Click = { at: number, seen: number }
 type Draft = { picks: Record<number, Click & { keys: string[] }>, chats: Record<number, Click>, deadline: number, failed: boolean }
-const draft = computed(() => heldPollDraft(me.value, msgId.value).value as Draft | null)
+/* SPL-9830: an ended form shows the posted answers only, never a click that was not sent */
+const draft = computed(() => (ended.value ? null : heldPollDraft(me.value, msgId.value).value as Draft | null))
 function keep(change: (d: Draft) => Draft, who = me.value, id = msgId.value) {
   savePollDraft(who, id, change((heldPollDraft(who, id).value as Draft | null) || { picks: {}, chats: {}, deadline: 0, failed: false }))
 }
@@ -210,6 +228,8 @@ const shownState = computed(() => state.value || (draft.value?.failed ? 'failed'
 const sending = ref(0)
 async function post(qi = -1) {
   const m = msg.value
+  /* a page that slept past the end has not run its timer yet */
+  if (pollEnded(props.form)) watchEnd()
   if (!m || !canAnswer.value) return
   const [who, id, sent] = [me.value, msgId.value, draft.value?.picks || {}]
   const text = answerBody(props.form, outgoing.value, id)
@@ -285,6 +305,7 @@ const deadline = computed(() => draft.value?.deadline || 0)
 const pending = computed(() => deadline.value > 0)
 const left = computed(() => Math.max(0, Math.ceil((deadline.value - now.value) / 1000)))
 const canSend = computed(() => Object.keys(draft.value?.picks || {}).length > 0 && !sending.value)
+const END_MARGIN_MS = 3000
 let armedHere = false
 let timer: ReturnType<typeof setInterval> | null = null
 function tick() {
@@ -308,12 +329,15 @@ function arm() {
   armedHere = true
   if (pending.value) return
   now.value = Date.now()
-  keep((d) => ({ ...d, deadline: now.value + lockSeconds(props.form.questions.length) * 1000 }))
+  /* SPL-9830: picks made near the end go out before it */
+  const last = props.form.ends ? Date.parse(props.form.ends) - END_MARGIN_MS : Infinity
+  keep((d) => ({ ...d, deadline: Math.min(now.value + lockSeconds(props.form.questions.length) * 1000, last) }))
 }
 /* a card that leaves the screen with its picks waiting still sends them */
 onBeforeUnmount(() => {
   if (armedHere && pending.value) lockIn()
   if (timer) clearInterval(timer)
+  if (endTimer) clearTimeout(endTimer)
 })
 
 /* a Go button is done once the reader's answer holds its key; a second
@@ -434,6 +458,8 @@ function picksText(p: Record<number, string[]>) {
   cursor: pointer;
 }
 .poll-opt--chat { color: var(--color-muted); font-style: italic; }
+.poll-ends { margin: 0 0 4px; font-size: 0.75rem; color: var(--color-muted); overflow-wrap: anywhere; }
+.poll-ends--over { font-weight: 600; }
 .poll-foot {
   display: flex;
   align-items: center;

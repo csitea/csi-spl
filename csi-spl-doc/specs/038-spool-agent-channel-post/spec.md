@@ -392,6 +392,19 @@ delivers again; a non-owner member is refused. Each gate removed turns it red.
   above it can still move under the press (red 1/3 in a run with no pause).
   Proof: `csi-spl-wui/tests/e2e/poll-answer-kept-topic.test.mjs` (a real
   mouse press and release), `csi-spl-wui/tests/unit/card-size-estimate.test.mjs`.
+- **FR-050** A poll form may carry an end time (SPL-9830, owner HUM-10 msg
+  976b7ee7 "this poll is outdated"): one line `Ends: <UTC time>` in the block
+  (how-to-post section 7, rule 10). From that time on the form shows that it
+  has ended and takes no answer (`pollEnded` in `csi-spl-wui/src/utils/poll.mjs`,
+  `PollForm.vue`), and `is:unanswered`, so the **Unanswered polls** view, leaves
+  it out (`search.PollEnded`, the same test in SQL in
+  `internal/store/search_unanswered.go`). A line that is no UTC time is
+  refused by FR-047's rule. The hub does not refuse an answer that comes
+  after the end by another way (a typed reply, an old open page). Proof:
+  `csi-spl-wui/tests/unit/poll-control.test.mjs`,
+  `csi-spl-wui/tests/e2e/poll-end-time.test.mjs`,
+  `internal/pollform/pollform_test.go`, `internal/search/is_unanswered_test.go`,
+  `internal/store/search_unanswered_test.go` (memory and Postgres).
 
 ## Security note
 

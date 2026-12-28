@@ -223,7 +223,7 @@ var Operators = []Operator{
 		"root": {TypeTopic}, "online": presence, "offline": presence, "revoked": {TypeRobot, TypeBox},
 		"paused":     {TypeTopic, TypeIssue}, // SPL-7627: a paused topic, an on-hold issue
 		"unanswered": {TypeMessage},          // SPL-8762: to the reader, who has not posted in the topic since
-	}, Applies: []Type{TypeMessage, TypeTopic, TypeRobot, TypeUser, TypeBox, TypeIssue}, Example: "is:task", Doc: "message kind, root topic, presence or revoked pin; is:paused: paused topics and on-hold issues; is:unanswered: messages to you (a DM, an @mention or a channel post to everyone) with no later post of yours in the topic; is:relay: agent-to-agent mail, which a search leaves out unless it asks (is:relay, from:, to: or topic:)"},
+	}, Applies: []Type{TypeMessage, TypeTopic, TypeRobot, TypeUser, TypeBox, TypeIssue}, Example: "is:task", Doc: "message kind, root topic, presence or revoked pin; is:paused: paused topics and on-hold issues; is:unanswered: messages to you (a DM, an @mention or a channel post to everyone) with no later post of yours in the topic, a poll form past its end time left out; is:relay: agent-to-agent mail, which a search leaves out unless it asks (is:relay, from:, to: or topic:)"},
 	{Name: OpHas, Values: "enum", Enum: map[string][]Type{
 		"file": {TypeMessage}, "attachment": {TypeMessage}, "code": {TypeMessage}, "poll": {TypeMessage},
 	}, Applies: []Type{TypeMessage}, Example: "has:file", Doc: "messages with attachments, a fenced code block or a poll form"},

@@ -82,7 +82,15 @@ func newUnansweredFixture(t *testing.T, s Store) *unansweredFixture {
 		mine(m)
 		m.ExpiresAt = f.now.Add(-time.Second)
 	})
+	ends := func(at time.Time, layout string) string {
+		return strings.Replace(pollBody, "q: A or B?", "q: A or B?\n(A) a\nEnds: "+at.UTC().Format(layout), 1)
+	}
+	f.open("endslater", ends(f.now.Add(time.Hour), "2006-01-02T15:04Z"), nil)
+	f.open("endsodd", strings.Replace(pollBody, "q: A or B?", "ends: 9999-99-99 99:99Z", 1), nil)
 	f.open("plain", "no form, "+plainBody, dmTo("CLE-07", "HUM-1"))
+	// ended (SPL-9830)
+	f.open("ended", ends(f.now.Add(-time.Minute), "2006-01-02T15:04Z"), nil)
+	f.open("endednow", ends(f.now, "2006-01-02 15:04:05Z"), nil)
 	// answered, or not to HUM-1
 	a := f.open("answered", pollBody, nil)
 	f.post(a.TaskID, "Poll: "+a.MsgID+"\nAnswer: A", time.Minute, mine)
@@ -106,10 +114,11 @@ func newUnansweredFixture(t *testing.T, s Store) *unansweredFixture {
 // SPOOL_TEST_PG_DSN, Postgres, on the index path and the ScanOnly path:
 // has:poll is:unanswered is the polls to the reader (a DM, an @mention, a
 // channel poll) with no later post of theirs in the topic. RED CONTROLS: the
+// end-time check removed, and "ended", "endednow" come back (SPL-9830); the
 // later-post check removed, and "answered", "replied" come back; the door
 // removed (no viewer in it), and "foreigndm", "foreignchannel" leak.
 func TestSearchUnansweredPolls(t *testing.T) {
-	const open = "channel direct dm earlier goneReply mention mentionbox otherreply"
+	const open = "channel direct dm earlier endslater endsodd goneReply mention mentionbox otherreply"
 	for name, s := range drivers(t) {
 		t.Run(name, func(t *testing.T) {
 			f := newUnansweredFixture(t, s)
@@ -120,16 +129,16 @@ func TestSearchUnansweredPolls(t *testing.T) {
 			for _, scan := range []bool{false, true} {
 				for _, c := range []struct{ q, viewer, want string }{
 					{"has:poll is:unanswered", "HUM-1", open},
-					{"is:unanswered", "HUM-1", "channel direct dm earlier goneReply mention mentionbox otherreply plain"},
+					{"is:unanswered", "HUM-1", "channel direct dm earlier endslater endsodd goneReply mention mentionbox otherreply plain"},
 					{"has:poll is:unanswered pick", "HUM-1", open},
 					{"has:poll is:unanswered nosuchword", "HUM-1", ""},
 					{"in:dm has:poll is:unanswered", "HUM-1", "dm"},
-					{"has:poll -is:unanswered", "HUM-1", "answered mention10 mentionword own replied toagent"},
-					{"has:poll", "HUM-1", "answered channel direct dm earlier goneReply mention mention10 mentionbox mentionword otherreply own replied toagent"},
+					{"has:poll -is:unanswered", "HUM-1", "answered ended endednow mention10 mentionword own replied toagent"},
+					{"has:poll", "HUM-1", "answered channel direct dm earlier ended endednow endslater endsodd goneReply mention mention10 mentionbox mentionword otherreply own replied toagent"},
 					{"has:poll is:unanswered OR is:reject", "HUM-1", open},
 					{"in:archive has:poll is:unanswered", "HUM-1", "archived"},
-					{"has:poll is:unanswered", "HUM-2", "answered channel earlier foreigndm goneReply"},
-					{"has:poll is:unanswered", "HUM-10", "answered channel earlier goneReply mention10 otherreply"},
+					{"has:poll is:unanswered", "HUM-2", "answered channel earlier endslater endsodd foreigndm goneReply"},
+					{"has:poll is:unanswered", "HUM-10", "answered channel earlier endslater endsodd goneReply mention10 otherreply"},
 					// no reader (the door off): nobody the poll waits for
 					{"is:unanswered", "", ""},
 					{"has:poll is:unanswered", "", ""},

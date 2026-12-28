@@ -4074,7 +4074,9 @@
     "sent": "Odpowiedź wysłana",
     "failed": "Nie wysłano: kliknij ponownie",
     "none": "brak",
-    "you": "ty"
+    "you": "ty",
+    "answer_by": "Odpowiedz do {time}",
+    "ended": "Zakończono {time}. Odpowiedzi nie są już przyjmowane."
   },
   "blog": {
     "share": "Udostępnij",

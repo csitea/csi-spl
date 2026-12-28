@@ -4074,7 +4074,9 @@
     "sent": "Vastaus lähetetty",
     "failed": "Ei lähetetty: napsauta uudelleen",
     "none": "ei mitään",
-    "you": "sinä"
+    "you": "sinä",
+    "answer_by": "Vastaa viimeistään {time}",
+    "ended": "Päättyi {time}. Vastauksia ei enää oteta vastaan."
   },
   "blog": {
     "share": "Jaa",

@@ -4074,7 +4074,9 @@
     "sent": "Yanıt gönderildi",
     "failed": "Gönderilmedi: yeniden tıklayın",
     "none": "hiçbiri",
-    "you": "siz"
+    "you": "siz",
+    "answer_by": "Son yanıt zamanı: {time}",
+    "ended": "{time} tarihinde sona erdi. Artık yanıt kabul edilmiyor."
   },
   "blog": {
     "share": "Paylaş",

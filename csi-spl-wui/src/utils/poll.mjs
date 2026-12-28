@@ -17,6 +17,10 @@
  * form and stays a code block. An old client shows the fence as text, which
  * still reads as questions with lettered options.
  *
+ * One optional line `Ends: 2026-12-26T10:30Z` (SPL-9830, UTC, anywhere in the
+ * fence) is the form's end time: from then on it shows that it ended and
+ * takes no answer.
+ *
  * The answer is a normal reply in the poll's topic, posted by the click
  * (a radio form of ONE question, fire and forget, owner msg 87b56449) or when
  * the form locks in (45 s per question after the first click, or its Send;
@@ -50,6 +54,9 @@ const CLOSE_RE = /^(`{3,})[ \t]*$/
 const KEY = '[A-Za-z0-9]{1,8}'
 const OPTION_RE = new RegExp(String.raw`^(?:[-*][ \t]+)?(?:\[[ xX]?\][ \t]+(?=[([][ \t]*${KEY}[ \t]*[)\]][ \t]+\S))?([([])[ \t]*(${KEY})[ \t]*([)\]])[ \t]+(\S.*)$`)
 const CHAT_RE = /^chat about this\.?$/i
+/* SPL-9830: the form's end time, `Ends: 2026-12-26T10:30Z` */
+const ENDS_RE = /^ends:[ \t]*(.*)$/i
+const END_TIME_RE = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(:\d{2})?Z$/
 /* a line that tries to be an option but is none (`A) x`, `(A] x`, `A. x`): named in pollProblems' reason */
 const NEAR_OPTION_RE = new RegExp(String.raw`^(?:[-*][ \t]+)?(?:\[[ xX]?\][ \t]+)?[([]?[ \t]*${KEY}[ \t]*[)\].:][ \t]+\S`)
 const KEYS_SRC = String.raw`(${KEY}(?:[ \t]*,[ \t]*${KEY})*|none)\b`
@@ -63,12 +70,26 @@ const MARKER_POLL_RE = /^Poll:[ \t]*([0-9A-Za-z-]{8,})[ \t]*$/im
 
 export { mayHavePoll } from './poll-fence.mjs'
 
+/* the UTC time of an Ends line as ISO, '' when it is none (30 February too) */
+function endTime(text) {
+  const m = END_TIME_RE.exec(text)
+  const iso = m ? `${m[1]}T${m[2]}${m[3] || ':00'}.000Z` : ''
+  const ms = Date.parse(iso)
+  return Number.isFinite(ms) && new Date(ms).toISOString() === iso ? iso : ''
+}
+
+/** SPL-9830: has the form's end time come? Never for a form without one. */
+export function pollEnded(poll, now = Date.now()) {
+  return Boolean(poll?.ends) && now >= Date.parse(poll.ends)
+}
+
 /**
  * One form fence's text -> { multi, questions: [{ text, kind, options: [{ key, text }] }] },
  * kind 'radio' | 'check' | 'button' (a radio question with one option),
  * or null when it is not a form (a question with no option, an option before
  * any question is fine, radios and checkboxes mixed, a key twice in one
- * question). An author's own "Chat about this" option is dropped: the
+ * question, an Ends line that is no UTC time or comes twice). `ends` (ISO) is
+ * there only when the form has an Ends line. An author's own "Chat about this" option is dropped: the
  * renderer always adds it.
  */
 export function parsePoll(text) {
@@ -79,10 +100,18 @@ export function parsePoll(text) {
 function readPoll(text) {
   const questions = []
   let shape = ''
+  let ends = ''
   let q = null
   for (const raw of String(text || '').split('\n')) {
     const line = raw.trim()
     if (!line) continue
+    const end = ENDS_RE.exec(line)
+    if (end) {
+      if (ends) return { poll: null, why: `a second end time ("${line}")` }
+      ends = endTime(end[1])
+      if (!ends) return { poll: null, why: `not a UTC end time: "${line}"; write \`Ends: 2026-12-26T10:30Z\`` }
+      continue
+    }
     const m = OPTION_RE.exec(line)
     const opt = m && (m[1] === '(' ? m[3] === ')' : m[3] === ']')
     if (!opt) {
@@ -109,7 +138,7 @@ function readPoll(text) {
   /* SPL-1654 (owner d16ba428): a radio question with ONE option is a Go
      button; a checkbox question keeps its box (an opt-in, not a go) */
   const kindOf = (options) => (shape === 'check' ? 'check' : options.length === 1 ? 'button' : 'radio')
-  return { poll: { multi: shape === 'check', questions: questions.map(({ text, options }) => ({ text, kind: kindOf(options), options })) } }
+  return { poll: { multi: shape === 'check', questions: questions.map(({ text, options }) => ({ text, kind: kindOf(options), options })), ...(ends && { ends }) } }
 }
 
 /**

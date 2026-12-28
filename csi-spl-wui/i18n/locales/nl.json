@@ -4074,7 +4074,9 @@
     "sent": "Antwoord verzonden",
     "failed": "Niet verzonden: klik opnieuw",
     "none": "geen",
-    "you": "jij"
+    "you": "jij",
+    "answer_by": "Antwoord uiterlijk {time}",
+    "ended": "Beëindigd op {time}. Antwoorden is niet meer mogelijk."
   },
   "blog": {
     "share": "Delen",

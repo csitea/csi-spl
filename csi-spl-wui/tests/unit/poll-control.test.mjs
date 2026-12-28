@@ -8,7 +8,7 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import {
-  answerBody, answerMode, chatBody, chatPicks, formState, lockSeconds, locksWhenComplete, mayHavePoll, parseAnswer, parsePoll, pollAnswers, pollProblems, splitPolls,
+  answerBody, answerMode, chatBody, chatPicks, formState, lockSeconds, locksWhenComplete, mayHavePoll, parseAnswer, parsePoll, pollAnswers, pollEnded, pollProblems, splitPolls,
 } from '../../src/utils/poll.mjs'
 import { clearPollTopics, heldTopic } from '../../src/utils/poll-topic.mjs'
 
@@ -350,5 +350,31 @@ describe('SPL-3202: option keys of up to 8 letters or digits', () => {
   it('control: a key of 9 characters is no option', () => {
     assert.equal(parsePoll('Q?\n(ABCDEFGHI) nine'), null)
     assert.equal(parsePoll('Q?\n(ABCDEFGH) eight').questions[0].options[0].key, 'ABCDEFGH')
+  })
+})
+
+describe('SPL-9830: a form carries an end time', () => {
+  const END = '2026-12-26T10:30:00.000Z'
+  it('an Ends line anywhere in the fence is the end time, not a question', () => {
+    for (const body of [`${RADIO}\nEnds: 2026-12-26T10:30Z`, `ends: 2026-12-26 10:30:00Z\n${RADIO}`, RADIO.replace('\n', '\nEnds: 2026-12-26T10:30Z\n')]) {
+      assert.deepEqual(parsePoll(body), { ...parsePoll(RADIO), ends: END }, body)
+    }
+    assert.equal(parsePoll(`${CHECK}\nEnds: 2026-12-26T10:30Z`).ends, END)
+  })
+  it('control: a form without the line is as before: no `ends`, never ended', () => {
+    assert.equal('ends' in parsePoll(RADIO), false)
+    assert.equal(pollEnded(parsePoll(RADIO), Infinity), false)
+    assert.equal(pollEnded(null), false)
+  })
+  it('it ends at the time itself, not before', () => {
+    const poll = parsePoll(`${RADIO}\nEnds: 2026-12-26T10:30Z`)
+    assert.equal(pollEnded(poll, Date.parse(END) - 1), false)
+    assert.equal(pollEnded(poll, Date.parse(END)), true)
+    assert.equal(pollEnded(poll, Date.parse(END) + 1), true)
+  })
+  it('every case the hub checks gives the same problem lines here', () => {
+    const { cases } = JSON.parse(readFileSync(join(WUI, '../csi-spl-api/src/go/spool-hub-api/internal/pollform/testdata/poll-form-cases.json'), 'utf8'))
+    assert.ok(cases.filter((c) => c.name.startsWith('SPL-9830')).length > 10)
+    for (const c of cases) assert.deepEqual(pollProblems(c.body), c.problems, c.name)
   })
 })

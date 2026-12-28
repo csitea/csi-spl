@@ -4074,7 +4074,9 @@
     "sent": "Odpoveď odoslaná",
     "failed": "Neodoslané: kliknite znova",
     "none": "nič",
-    "you": "vy"
+    "you": "vy",
+    "answer_by": "Odpovedzte do {time}",
+    "ended": "Skončilo sa {time}. Odpovede sa už neprijímajú."
   },
   "blog": {
     "share": "Zdieľať",

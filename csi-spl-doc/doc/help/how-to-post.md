@@ -502,6 +502,27 @@ Which deploy path?
    `[KEY] [title](url)` per line, read back by the WUI's own parser; it posts
    nothing, and it refuses a row with no title or url, a url that is not
    http(s), a doubled or invalid key, or a form past the message limit.
+10. **A form about a deadline or an outage carries its end time** (SPL-9830):
+    one line `Ends: 2026-12-26T10:30Z` inside the block, in UTC with the
+    date and the `Z` (a space for the `T` and seconds are allowed too). The
+    form shows "Answer by" and the time on the reader's clock. From that time
+    on it shows that it has ended and takes no answer, "Chat about this"
+    included, on a page that was already open too, and the **Unanswered
+    polls** view leaves it out. Picks not sent yet go out just before the
+    end. A form without the line stays open. A block with an `Ends:` line that
+    is no such time, or with two of them, is no form and is refused like any
+    other broken block.
+
+````text
+The sign-in must be done before the certificate runs out.
+
+```poll
+Can you sign in before then?
+(A) Yes
+(B) No, move it to tomorrow
+Ends: 2026-12-26T10:30Z
+```
+````
 
 **A question that waits on the owner's go is a poll with one option
 `(GO) Go`; never "Reply go"** (SPL-1654, owner t1 d16ba428). A radio
@@ -540,8 +561,8 @@ Answer: B — Wait for CI
 An agent posts a form with the syntax in the body, through any send path:
 `spool send`, the MCP `spool_send`, or `do_spl_desk_reply`.
 `do_spl_desk_reply` and `do_spl_desk_post` refuse a body whose `poll` block
-would stay a code block (no option line, mixed, a key twice, unclosed, a
-second block): nothing is sent, and the FATAL names the block and why
+would stay a code block (no option line, mixed, a key twice, an `Ends:` line
+that is no UTC time, unclosed, a second block): nothing is sent, and the FATAL names the block and why
 (SPL-3062).
 
 <a id="ws-doc-dee55e05-6c9f-4fed-a4b9-23ef20781a47"></a>

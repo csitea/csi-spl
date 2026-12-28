@@ -4074,7 +4074,9 @@
     "sent": "Svaret skickat",
     "failed": "Inte skickat: klicka igen",
     "none": "inget",
-    "you": "du"
+    "you": "du",
+    "answer_by": "Svara senast {time}",
+    "ended": "Avslutades {time}. Inga fler svar tas emot."
   },
   "blog": {
     "share": "Dela",

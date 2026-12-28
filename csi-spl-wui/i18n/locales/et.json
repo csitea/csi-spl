@@ -4074,7 +4074,9 @@
     "sent": "Vastus saadetud",
     "failed": "Ei saadetud: klõpsa uuesti",
     "none": "mitte ükski",
-    "you": "sina"
+    "you": "sina",
+    "answer_by": "Vasta hiljemalt {time}",
+    "ended": "Lõppes {time}. Vastuseid enam vastu ei võeta."
   },
   "blog": {
     "share": "Jaga",

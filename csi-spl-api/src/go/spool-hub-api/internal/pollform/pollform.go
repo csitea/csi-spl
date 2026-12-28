@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -32,6 +33,8 @@ var (
 	taskRE   = regexp.MustCompile(`^(?:[-*][ \t]+)?\[[ xX]?\][ \t]+([([])[ \t]*(` + key + `)[ \t]*([)\]])[ \t]+(\S.*)$`)
 	nearRE   = regexp.MustCompile(`^(?:[-*][ \t]+)?(?:\[[ xX]?\][ \t]+)?[([]?[ \t]*` + key + `[ \t]*[)\].:][ \t]+\S`)
 	chatRE   = regexp.MustCompile(`(?i)^chat about this\.?$`)
+	// endsRE is ENDS_RE: the form's end time in UTC (SPL-9830).
+	endsRE = regexp.MustCompile(`(?i)^ends:[ \t]*(.*)$`)
 )
 
 type question struct {
@@ -56,10 +59,17 @@ func option(line string) (kind, k, text string, ok bool) {
 func Why(text string) string {
 	var qs []*question
 	var q *question
-	shape := ""
+	shape, ends := "", false
 	for _, raw := range strings.Split(text, "\n") {
 		line := trim(raw)
 		if line == "" {
+			continue
+		}
+		if m := endsRE.FindStringSubmatch(line); m != nil {
+			if why := endWhy(line, m[1], ends); why != "" {
+				return why
+			}
+			ends = true
 			continue
 		}
 		kind, k, otext, ok := option(line)
@@ -86,6 +96,20 @@ func Why(text string) string {
 		q.keys = append(q.keys, k)
 	}
 	return bareWhy(qs)
+}
+
+// endWhy is why an Ends line (its time at, had: the form has one already) is
+// no end time, "" when it is one.
+func endWhy(line, at string, had bool) string {
+	if had {
+		return fmt.Sprintf("a second end time (%s)", jsQuote(line))
+	}
+	for _, layout := range []string{"2006-01-02T15:04Z", "2006-01-02 15:04Z", "2006-01-02T15:04:05Z", "2006-01-02 15:04:05Z"} {
+		if _, err := time.Parse(layout, at); err == nil && len(at) == len(layout) {
+			return ""
+		}
+	}
+	return fmt.Sprintf("not a UTC end time: %s; write `Ends: 2026-12-26T10:30Z`", jsQuote(line))
 }
 
 // textLine is a line that is no option: it continues a question that has no

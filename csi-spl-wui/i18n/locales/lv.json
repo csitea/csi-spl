@@ -4074,7 +4074,9 @@
     "sent": "Atbilde nosūtīta",
     "failed": "Nav nosūtīts: noklikšķiniet vēlreiz",
     "none": "neviena",
-    "you": "jūs"
+    "you": "jūs",
+    "answer_by": "Atbildiet līdz {time}",
+    "ended": "Beidzās {time}. Atbildes vairs netiek pieņemtas."
   },
   "blog": {
     "share": "Kopīgot",

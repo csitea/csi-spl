@@ -4074,7 +4074,9 @@
     "sent": "Răspuns trimis",
     "failed": "Netrimis: dați clic din nou",
     "none": "niciunul",
-    "you": "tu"
+    "you": "tu",
+    "answer_by": "Răspunde până la {time}",
+    "ended": "S-a încheiat la {time}. Nu se mai acceptă răspunsuri."
   },
   "blog": {
     "share": "Distribuie",

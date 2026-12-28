@@ -4074,7 +4074,9 @@
     "sent": "Respuesta enviada",
     "failed": "No enviada: haz clic de nuevo",
     "none": "ninguna",
-    "you": "tú"
+    "you": "tú",
+    "answer_by": "Responde antes del {time}",
+    "ended": "Finalizó el {time}. Ya no se admiten respuestas."
   },
   "blog": {
     "share": "Compartir",

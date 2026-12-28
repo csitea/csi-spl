@@ -4074,7 +4074,9 @@
     "sent": "Answer sent",
     "failed": "Not sent: click again",
     "none": "none",
-    "you": "you"
+    "you": "you",
+    "answer_by": "Answer by {time}",
+    "ended": "Ended {time}. No more answers."
   },
   "blog": {
     "share": "Share",

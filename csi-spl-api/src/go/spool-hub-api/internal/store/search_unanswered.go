@@ -11,7 +11,8 @@ import (
 // reader (Q9 = A: a DM, an @mention, or a channel post to everyone) after
 // which the reader has not posted in its topic. A poll answer ("Poll: <id>")
 // is such a post, so no text is read for it. The read door is not here: it
-// is every search's own (readable, priv). With no reader nothing matches.
+// is every search's own (readable, priv). With no reader nothing matches. A
+// poll form past its end time waits for nobody (SPL-9830).
 
 // unanswered answers is:unanswered on the live messages of the tenant.
 func (q SearchQuery) unanswered(live []*Message) func(*Message) bool {
@@ -22,7 +23,8 @@ func (q SearchQuery) unanswered(live []*Message) func(*Message) bool {
 		}
 	}
 	return func(m *Message) bool {
-		return q.Viewer != "" && m.FromID != q.Viewer && addressedTo(m, q.Viewer) && !last[m.TaskID].After(m.ReceivedAt)
+		return q.Viewer != "" && m.FromID != q.Viewer && addressedTo(m, q.Viewer) && !last[m.TaskID].After(m.ReceivedAt) &&
+			!search.PollEnded(m.Body, q.Now)
 	}
 }
 
@@ -46,7 +48,9 @@ func (c *sqlc) unanswered() string {
 		to += " OR m.body ~ " + c.arg("@"+c.who+"(?![0-9A-Za-z_])")
 	}
 	return "m.from_id <> " + c.viewer + " AND (" + to + ") AND NOT EXISTS (SELECT 1 FROM messages r WHERE r.tenant_id = " + c.tn +
-		" AND r.task_id = m.task_id AND r.received_at > m.received_at AND r.from_id = " + c.viewer + " AND r.expires_at > " + c.now + ")"
+		" AND r.task_id = m.task_id AND r.received_at > m.received_at AND r.from_id = " + c.viewer + " AND r.expires_at > " + c.now + ")" +
+		" AND NOT (m.has_poll AND COALESCE(replace(substring(m.body from " + c.arg(search.PollEndsRE) + "), ' ', 'T') COLLATE \"C\" <= " +
+		"to_char(" + c.now + "::timestamptz AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS'), false))"
 }
 
 // pollScope repeats a top-level has:poll as the bare column: the planner

@@ -4074,7 +4074,9 @@
     "sent": "Atsakymas išsiųstas",
     "failed": "Neišsiųsta: spustelėkite dar kartą",
     "none": "nė vieno",
-    "you": "jūs"
+    "you": "jūs",
+    "answer_by": "Atsakykite iki {time}",
+    "ended": "Baigėsi {time}. Atsakymai nebepriimami."
   },
   "blog": {
     "share": "Bendrinti",

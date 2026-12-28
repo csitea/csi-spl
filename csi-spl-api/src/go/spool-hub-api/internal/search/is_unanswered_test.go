@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Grammar 1.14 (spec 209 section 4.10, row A4, SPL-8762): has:poll and
@@ -64,6 +65,33 @@ func TestHasPoll(t *testing.T) {
 	} {
 		if got := HasPoll(body); got != want {
 			t.Errorf("HasPoll(%q) = %v, want %v", body, got, want)
+		}
+	}
+}
+
+// SPL-9830: a form's end time. RED CONTROL: PollEnded always false.
+func TestPollEnded(t *testing.T) {
+	at := time.Date(2026, 12, 26, 10, 30, 0, 0, time.UTC)
+	form := func(end string) string { return "x\n```poll\nq?\n(A) a\n" + end + "\n```" }
+	for _, c := range []struct {
+		body string
+		now  time.Time
+		want bool
+	}{
+		{form("Ends: 2026-12-26T10:30Z"), at.Add(-time.Second), false},
+		{form("Ends: 2026-12-26T10:30Z"), at, true},
+		{form("ends: 2026-12-26 10:30:05Z"), at, false},
+		{form("ENDS:2026-12-26 10:30:05Z\r"), at.Add(5 * time.Second), true},
+		{form("Ends: 2026-12-26T10:30Z"), at.In(time.FixedZone("", 7200)), true},
+		{"```poll\nEnds: 2026-12-26T10:30Z\nq?\n\n(A) a\n```", at, true},
+		{form(""), at, false},
+		{form("Ends: 2026-12-26T10:30"), at, false},
+		{form("The month ends: 2026-12-26T10:30Z"), at, false},
+		{form("") + "\nEnds: 2026-12-26T10:30Z", at, false},
+		{"Ends: 2026-12-26T10:30Z", at, false},
+	} {
+		if got := PollEnded(c.body, c.now); got != c.want {
+			t.Errorf("PollEnded(%q, %s) = %v, want %v", c.body, c.now, got, c.want)
 		}
 	}
 }

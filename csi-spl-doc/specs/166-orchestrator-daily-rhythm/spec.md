@@ -526,49 +526,81 @@ lane writes only the Qto review page and at most 3 proposed rows.
 
 ### 9.3 Reliability: never lost, never runs twice
 
-- **Never runs twice**: `ClaimDueTopicLoops` (`topic_loop_postgres.go`)
+- **Never runs twice**: `ClaimDueTopicLoops` (`csi-spl-api/src/go/spool-hub-api/internal/store/topic_loop_postgres.go`)
   atomically claims due rows in one `UPDATE` and advances `daily_due_at` by one
-  local day in `daily_tz`; `loopPromptID` (`uid.FromSeed("topic-loop:" + LoopID + ":due:" + dueAt)`)
-  deduplicates replays. On the box, `do_spl_reflection_gather` keeps its
-  per-night stamp (`spl_reflection_state`, `reflection.last`) and deterministic
-  ask id (`spl_reflection_ask_id "$night"`), so a duplicate trigger in the same
-  night is a no-op.
+  local day in `daily_tz`; `loopPromptID` (`csi-spl-api/src/go/spool-hub-api/internal/hub/topic_loop_fire.go`)
+  deduplicates replays. On the box, `do_spl_reflection_gather` (`csi-spl-orc/src/bash/run/spl-reflection-gather.func.sh`)
+  keeps its per-night stamp (`spl_reflection_state`, `reflection.last`) and
+  deterministic ask id (`spl_reflection_ask_id`), so a duplicate trigger in the
+  same night is a no-op.
 - **Discussion archived or paused**: Archiving a topic calls `pauseTopicLoops`
-  (`topic_loop.go`), and `loopTopicHeld` (`topic_loop_fire.go`) skips archived
-  or paused topics. To prevent accidental auto-archiving, the zombie sweep
-  (`do_spl_zombie_topics`, B5/B6) must exclude topics with an `on` `topic_loops`
-  row (Step 2). If the owner pauses the loop or topic in the web app, that is
-  an intentional off.
-- **Holder's box down**: `loopTarget` tries `@`-mentioned candidates in order.
-  Naming both boxes' orchestrator/dispatch seats (or an unpinned `@c-001` plus
-  fallback) lets the hub route to a live seat; if the target box is down when
-  `daily_at` fires, the hub holds the `task` message in `messages` and delivers
-  it when the box reconnects (delayed, not lost).
+  (`csi-spl-api/src/go/spool-hub-api/internal/hub/topic_loop.go`), and
+  `loopTopicHeld` (`topic_loop_fire.go`) skips archived or paused topics. To
+  prevent accidental auto-archiving, the zombie sweep (Step 2) excludes topics
+  with an `on` `topic_loops` row. If the owner pauses the loop or topic in the
+  web app, that is an intentional off.
+- **Three delivery failure cases and how each is handled**:
+  1. **Lingering `reflection-<night>` lane (`ownSeats`)**: `loopTarget`
+     (`topic_loop_fire.go`) tries `ownSeats` (the topic's announced non-role
+     seats) before `loopPromptAgents`. Because each night's reflection lane
+     replies in this same discussion (`brief-reflection.tpl.md`), if yesterday's
+     lane is still announced when the loop fires, it receives the prompt instead
+     of the `@`-mentioned role seat and forwards it to `c-001`.
+  2. **Orch vs dispatch lease split (`roleNumbers` / `spl_reflection_gate`)**:
+     A bare `@c-001` routes via `roleNumbers` and `narrow`
+     (`csi-spl-api/src/go/spool-hub-api/internal/hub/role_group.go`) to the
+     **orch** lease box, whereas `spl_reflection_gate` (`spl-reflection-gather.func.sh`)
+     exits 0 as a no-op unless the box holds the **dispatch** lease. **Fix**:
+     the loop prompt addresses `@c-002 @c-003 @c-001` (dispatch seats first),
+     and Step 1 (`REFLECTION_LOOP=1`) skips the dispatch-lease-box check so
+     whichever box receives the prompt runs the gather.
+  3. **No live candidate (`unknown_agent` / `ambiguous_to_box`)**: If every
+     candidate fails `dispatchCheckIn` (`csi-spl-api/src/go/spool-hub-api/internal/hub/dispatch.go`
+     — retired/renamed `unknown_agent`, or a stale lease leaving a role seat
+     on both boxes, `ambiguous_to_box`), `loopSend` (`topic_loop_fire.go`) logs
+     `"no announced agent in the topic"` and returns without storing a message
+     after `ClaimDueTopicLoops` already advanced `daily_due_at`. Nothing
+     retries automatically, so **that night's trigger is lost**. **How the owner
+     sees it and catch-up**: `do_spl_owner_digest_post` (`csi-spl-orc/src/bash/run/spl-owner-digest-post.func.sh`) checks whether `reflection-<night>` exists and flags a
+     missing reflection in the morning digest; the dispatch holder (or owner)
+     runs `do_spl_reflection_gather` once for that night as catch-up.
 
-### 9.4 Removing the old timer and rolling back
+### 9.4 Removing the old timer, rollout order, and rolling back
 
-- **Remove in the same change (Step 3)**: delete row `reflection` from
-  `csi-spl-orc/cnf/box-crons/box-crons.manifest`, remove
-  `csi-spl-orc/src/bash/scripts/reflection-cron.sh`, update
-  `install-box-crons.tst.sh` and `spl-reflection-gather.tst.sh`, and run
-  `DRY_RUN=0 ./run -a do_install_box_crons` on each box to drop `# csi-spl:box-cron:reflection`.
-  `REFLECTION_DRY_RUN=0` in `lease.conf` is retired.
+- **Rollout order** (so no night is left without a trigger): (1) land Steps 1
+  and 2; (2) the owner creates the `daily_at` loop in the web app; (3) wait
+  until the **first loop fire is seen** on its own; (4) land Step 3; (5) run
+  `DRY_RUN=0 ./run -a do_install_box_crons` on each box (with the owner's go)
+  to drop `# csi-spl:box-cron:reflection` and retire `REFLECTION_DRY_RUN=0` in
+  `lease.conf`.
+- **Step 3 scope (every hit of `reflection-cron` / `box-cron:reflection`)**:
+  remove row `reflection` from `csi-spl-orc/cnf/box-crons/box-crons.manifest`;
+  remove `csi-spl-orc/src/bash/scripts/reflection-cron.sh`; update
+  `csi-spl-orc/src/bash/run/spl-reflection-gather.func.sh` (header note on
+  `REFLECTION_DRY_RUN` / `reflection-cron.sh`),
+  `csi-spl-orc/src/bash/tests/install-box-crons.tst.sh`,
+  `csi-spl-orc/src/bash/tests/spl-reflection-gather.tst.sh`,
+  `csi-spl-doc/doc/md/runbook-dispatcher.md`, `spec.md` (this file, row B8),
+  and `csi-spl-doc/doc/md/bash-thin-glue-analysis.tsv`.
 - **Rollback**: (1) pause the reflection loop in the web app; (2) `git revert`
-  Step 3's commit; (3) run `DRY_RUN=0 ./run -a do_install_box_crons` on the boxes
-  with `REFLECTION_DRY_RUN=0` in `lease.conf`.
+  Step 3's commit; (3) run `DRY_RUN=0 ./run -a do_install_box_crons` on the
+  boxes with `REFLECTION_DRY_RUN=0` in `lease.conf`.
 
 ### 9.5 Build steps (<= 200 changed lines each) and owner action
 
 | step | scope & files (<= 200 lines) | red test & red control |
 |---|---|---|
-| **1. `s166-l1-reflection-loop-entry`** | `csi-spl-orc/src/bash/run/spl-reflection-gather.func.sh`, `spl-reflection-gather.tst.sh`: accept `DISCUSSION=<uuid>` override (so moving the loop to another discussion in the WUI needs no cnf/code edit) and allow loop-triggered runs outside the 15-min cron gate while preserving the `reflection.last` once-per-night guard. | `DISCUSSION=<custom>` puts `<custom>` in the brief and ask; second run the same night is a no-op. **Red**: without the override, `all.env.yaml`'s uuid is used. |
-| **2. `s166-l2-zombie-keep-on-loops`** | `csi-spl-api/src/go/spool-hub-api/internal/store/zombie_topics_postgres.go` + `zombie_topics_test.go` (or `spl-zombie-topics.func.sh` + `.tst.sh`): exclude topics with an `on` `topic_loops` row from zombie archiving. | Topic idle >7 days with an `on` loop is not listed/archived. **Red**: without the exclusion, the idle topic is listed/archived. |
-| **3. `s166-l3-retire-reflection-cron`** | Remove `reflection` row from `box-crons.manifest`, remove `reflection-cron.sh`, update `install-box-crons.tst.sh`, `spl-reflection-gather.tst.sh`, `runbook-dispatcher.md`. | `do_install_box_crons` emits no `box-cron:reflection` line. **Red**: with the row in `box-crons.manifest`, the check fails. |
+| **1. `s166-l1-reflection-loop-entry`** | `csi-spl-orc/src/bash/run/spl-reflection-gather.func.sh`, `csi-spl-orc/src/bash/tests/spl-reflection-gather.tst.sh`: accept `DISCUSSION=<uuid>` override (moving the loop in the WUI needs no cnf/code edit) and `REFLECTION_LOOP=1`. In `spl_reflection_gate`, `REFLECTION_LOOP=1` skips the night-phase check (`do_spl_rhythm_phase` vs `env.rhythm` `night_start`/`night_end`) so the web-app hour always wins, skips the dispatch-lease-box check, and **keeps** the `reflection.last` once-per-night stamp (unlike `REFLECTION_FORCE=1`, which skips all three). | `DISCUSSION=<custom>` puts `<custom>` in the brief and ask; `REFLECTION_LOOP=1` during day phase runs once and a second run the same night is a no-op. **Red**: without `REFLECTION_LOOP=1`, day-phase `spl_reflection_gate` exits 0 as a no-op; without `DISCUSSION`, `all.env.yaml`'s uuid is used. |
+| **2. `s166-l2-zombie-keep-on-loops`** | `csi-spl-api/src/go/spool-hub-api/internal/store/zombie_topics_postgres.go` (`zombieTopicsWhere`), `csi-spl-api/src/go/spool-hub-api/internal/hub/zombie_topics_test.go`: exclude topics with an `on` `topic_loops` row in `zombieTopicsWhere` (chosen over bash filtering because `zombieTopicsWhere` already holds the SQL keep/issue exclusions in one query). | Topic idle >7 days with an `on` loop is not returned by `/v1/operator/zombie-topics` (paused loop still returned). **Red**: without the `topic_loops` exclusion in `zombieTopicsWhere`, the idle topic is listed. |
+| **3. `s166-l3-retire-reflection-cron`** | Remove `reflection` from `box-crons.manifest` and `reflection-cron.sh`; update `spl-reflection-gather.func.sh` header, `install-box-crons.tst.sh`, `spl-reflection-gather.tst.sh`, `runbook-dispatcher.md`, `spec.md` row B8, and `bash-thin-glue-analysis.tsv` (only after the owner loop has fired once on its own). | `do_install_box_crons` emits no `box-cron:reflection` line. **Red**: with the row in `box-crons.manifest`, the check fails. |
 
 **Owner action (HUM-10, required because agents cannot create loops)**: sign
-into the web app, open the `#reports` reflection discussion, open
-**"Discussion loops…"**, and add one loop: trigger **Daily at** (`20:00`,
-`Europe/Berlin`), prompt addressing `@c-001` (with fallback seat) to run
-`ENV=prd TENANT_ID=t1 DISCUSSION=<topic_id> DRY_RUN=0 ./run -a do_spl_reflection_gather`
-in `csi-spl-orc` and handle the queued `reflection-<night>` lane. After Step 3
-lands, approve `DRY_RUN=0 ./run -a do_install_box_crons` on the boxes.
+into the web app, open the `#reports` reflection discussion
+(`1b31d6b1-4303-4834-a417-9e3eb43c60ef`), open **"Discussion loops…"**, and
+add one **Daily at** loop (`20:00`, `Europe/Berlin`) with this ready-to-paste
+prompt (naming every seat it addresses):
+
+`@c-002 @c-003 @c-001 Run: cd csi-spl-orc && ENV=prd TENANT_ID=t1 DISCUSSION=1b31d6b1-4303-4834-a417-9e3eb43c60ef REFLECTION_LOOP=1 DRY_RUN=0 ./run -a do_spl_reflection_gather, then enqueue the queued reflection-<night> lane's rows.`
+
+Wait for the first loop fire to be seen, then land Step 3 and approve
+`DRY_RUN=0 ./run -a do_install_box_crons` on the boxes.

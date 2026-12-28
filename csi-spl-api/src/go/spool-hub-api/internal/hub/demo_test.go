@@ -114,12 +114,14 @@ func TestDemoOnlyInDemoWorkspace(t *testing.T) {
 
 // 3.2: no member route grants demo_user (only the open admission of T007
 // will), and the Users page does not offer it. The same for channel_guest
-// (specs/121 4.2): it holds no permission, so every role would cover it.
+// (specs/121 4.2): it holds no permission, so every role would cover it; and
+// for community_visitor (specs/215 4.1), which an admin covers. That one is
+// spelled out, so the test compiles and is red on a tree without the role.
 func TestDemoUserNotGrantable(t *testing.T) {
 	e, demo := demoEnv(t)
 	admin := seat(t, e, demo, rbac.Admin)
 	victim := seat(t, e, demo, rbac.Tester)
-	for _, role := range []string{rbac.DemoUser, rbac.ChannelGuest} {
+	for _, role := range []string{rbac.DemoUser, rbac.ChannelGuest, "community_visitor"} {
 		if code, body := call(t, e, demo, http.MethodPost, "/v1/members/invites", admin,
 			map[string]string{"email": "v@example.com", "role": role}); code != http.StatusBadRequest || body["error"] != "bad_role" {
 			t.Fatalf("invite as %s: %d %v", role, code, body)

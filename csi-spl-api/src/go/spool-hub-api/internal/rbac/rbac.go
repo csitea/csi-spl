@@ -169,6 +169,10 @@ const (
 	// visitor path authorizes by its bearer token under the channel scope.
 	// Not in RoleIDs.
 	ChannelGuest = "channel_guest"
+	// CommunityVisitor is anybody from the Internet in the public community
+	// (specs/215 4.1, rdb 0441): exactly topics.read, notes.send and docs.read.
+	// Not in RoleIDs, and no member route grants it (hub memberRoles).
+	CommunityVisitor = "community_visitor"
 	// TimeAccountant is 107's separation-of-duties role (FR-20, rdb 0222):
 	// hours.read and hours.rates only, without the four permissions every
 	// member role holds and without topics.read (FR-21's external seat). It
@@ -189,9 +193,12 @@ const (
 )
 
 // Exclusive reports a role that holds a set alone (025 §10.2 rule 3, rdb
-// 0201 trigger): demo_user and channel_guest. Every check on those two reads
-// the primary role and stays correct with several roles per member.
-func Exclusive(role string) bool { return role == DemoUser || role == ChannelGuest }
+// 0201 trigger, rdb 0441): the visitor roles demo_user, channel_guest and
+// community_visitor. Every check on those reads the primary role and stays
+// correct with several roles per member.
+func Exclusive(role string) bool {
+	return role == DemoUser || role == ChannelGuest || role == CommunityVisitor
+}
 
 // RoleIDs is every system role id, in the spec's order.
 var RoleIDs = []string{BizOwner, ProductOwner, Admin, Developer, Tester, PureAgent, BizCustomer, RegularUser, Architect, Visitor}
@@ -319,7 +326,8 @@ var Defaults = []Role{
 		ResultsAccept, ShipApprove, DocsNamespaces)...)},
 	{ID: Visitor, Perms: sorted(TopicsRead, DocsRead)},
 	{ID: DemoUser, Perms: sorted(withAgents(TopicsRead, NotesSend, AgentsCommand, DocsRead)...)},
-	{ID: ChannelGuest, Perms: []string{}}, // empty, not nil: the store reads '{}'
+	{ID: ChannelGuest, Perms: []string{}},                                  // empty, not nil: the store reads '{}'
+	{ID: CommunityVisitor, Perms: sorted(TopicsRead, NotesSend, DocsRead)}, // rdb 0441
 	{ID: TimeAccountant, Perms: sorted(HoursRead, HoursRates)},
 	{ID: InternalAccountant, Perms: sorted(CostsRead, CostsWrite, TopicsRead)},
 	{ID: ExternalAccountant, Perms: sorted(CostsRead, CostsWrite)},

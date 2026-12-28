@@ -380,8 +380,9 @@ Measured by c-001 on prd, n=1, and re-read in the code here:
    the set is a `tenant_owner` role.
 2. One role of the set is the **primary**: `tenant_memberships.role`, kept as
    a column. It is shown first and is what the exclusive-role code reads.
-3. `demo_user` and `channel_guest` are **exclusive**: a set holding one holds
-   nothing else (trigger, data-model §2.3). So every check on those two
+3. `demo_user`, `channel_guest` and `community_visitor` (spec 215, rdb 0441)
+   are **exclusive**: a set holding one holds nothing else (trigger,
+   data-model §2.3). So every check on those three
    (§10.4 list B) stays correct unchanged.
 4. **No escalation over sets** (§3.4 extended): an actor may give a set S only
    when `perms(⋃S) ⊆ perms(actor)`, and may change or remove a member whose

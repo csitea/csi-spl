@@ -83,9 +83,9 @@ migration: one row per existing membership and per existing invite,
    `tenant_memberships.role` with `psql` (074 T007): they cannot break the
    invariant.
 2. **Exclusive roles** (R1; `BEFORE INSERT ON tenant_member_roles` and
-   `tenant_invite_roles`): a set holding `demo_user` or `channel_guest` holds
-   nothing else. A violation raises SQLSTATE `23514`; the store answers
-   `400 bad_role`.
+   `tenant_invite_roles`): a set holding `demo_user`, `channel_guest` or
+   `community_visitor` (rdb 0441) holds nothing else. A violation raises
+   SQLSTATE `23514`; the store answers `400 bad_role`.
 3. **Operator-only roles** (R3, once `rbac_roles.operator_only` exists): a
    row naming an `operator_only` role in a workspace that is not the
    `tenants.is_operator` row raises `23514`; the store answers

@@ -43,8 +43,9 @@ func TestDefaultsMatrix(t *testing.T) {
 	}
 	// demo_user (specs/077), channel_guest (specs/121) and time_accountant
 	// (specs/107 T065; its invite is T047's) and the two accountant roles
-	// (specs/123 16, rdb 0276) are not in RoleIDs.
-	if len(roles) != 15 || len(RoleIDs) != len(roles)-5 {
+	// (specs/123 16, rdb 0276) are not in RoleIDs, nor is community_visitor
+	// (specs/215 4.1).
+	if len(roles) != 16 || len(RoleIDs) != len(roles)-6 {
 		t.Fatalf("roles: %d", len(roles))
 	}
 	all := map[string]bool{}
@@ -196,7 +197,8 @@ func TestHoursPermissionsBizOwnerOnly(t *testing.T) {
 }
 
 // specs/140 3.10 (owner t1 f3ed0eed msg 1bb1f74b, rdb 0229): costs.read is
-// every member role's; demo_user, channel_guest and time_accountant lack it.
+// every member role's; the Exclusive roles (demo_user, channel_guest,
+// community_visitor), time_accountant and the member role visitor lack it.
 // It is its own permission, not billing.manage: the admin holds costs.read
 // without billing.manage. CONTROL: the Fixed seam answers the same, so a
 // demo_user is denied.
@@ -206,7 +208,7 @@ func TestCostsReadEveryMemberRole(t *testing.T) {
 		for _, q := range r.Perms {
 			held = held || q == CostsRead
 		}
-		if want := r.ID != DemoUser && r.ID != ChannelGuest && r.ID != TimeAccountant && r.ID != Visitor; held != want {
+		if want := !Exclusive(r.ID) && r.ID != TimeAccountant && r.ID != Visitor; held != want {
 			t.Errorf("%s costs.read = %v, want %v", r.ID, held, want)
 		}
 	}

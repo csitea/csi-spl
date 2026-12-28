@@ -214,5 +214,6 @@ To prevent recovery drift ("a backup that has never been restored is not a backu
 - [DEPLOY.md](../../../DEPLOY.md) — Deployment paths, configuration, and application rollback procedures.
 - [Incident runbook](guides/incident-runbook.md) — Incident severity levels, on-call roles, and first-response remediation actions.
 - [Spec 029: DB health and off-instance backup](../../specs/029-spool-db-backup-health/spec.md) — Architectural specification for database backup and health monitoring.
+- [Runbook: delete a workspace for good](runbook-workspace-delete.md) — its journal lists the workspaces to delete again after an old backup is restored.
 - [Box-state backup setup](box-state-backup.md) — Architecture and specification for box-only state backups.
 - [Developer guide](developer-guide.md) — Trunk workflow, pre-push verification gates, and branch lifecycle.

@@ -149,7 +149,8 @@ Test: `csi-spl-orc/src/bash/tests/spl-box-workspace-teardown.tst.sh`.
 ## 7. The other stores of a deleted workspace
 
 `csi-spl-orc/lib/bash/funcs/spl-workspace-delete-stores.func.sh` holds the
-steps the full deletion (spec 203, row B7) calls. Each is a dry run unless
+steps the full deletion (spec 203, row B7; its
+[runbook](runbook-workspace-delete.md)) calls. Each is a dry run unless
 `DRY_RUN=0`, refuses the protected workspaces, needs `OWNER_GO` on prd, and can
 run again after a failure:
 

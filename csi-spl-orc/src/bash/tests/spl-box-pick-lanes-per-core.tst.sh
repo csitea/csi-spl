@@ -11,7 +11,7 @@
 #          3. Every box at cap: pick=hold naming every box's live/cap count
 #             and lanes_per_core.
 #          4. Fractional env.box.lanes_per_core (0.5) from cnf, plus live cnf
-#             all.env.yaml / dev.env.json / prd.env.json parity check.
+#             all.env.yaml / dev.env.json / prd.env.json parity check (by value).
 #          5. BOX_PICK_LANES_PER_CORE override (0 disables; bad value FATAL).
 #          6. Review seat bypass (BOX_PICK_REVIEW_SEAT=1 + review_seat_overflow_pct):
 #             passes the per-core lane cap and keeps the CPU overflow bypass.
@@ -156,15 +156,33 @@ if [[ "$(pick_of "$out")" == box-a ]]; then
 else
   fail "4b. cnf 0.5 under: $out"
 fi
-cnf_all="$(yq -r '.env.box.lanes_per_core // ""' "$REPO_ROOT/csi-spl-cnf/csi-spl/all.env.yaml")"
-cnf_dev="$(jq -r '.env.box.lanes_per_core // ""' "$REPO_ROOT/csi-spl-cnf/csi-spl/dev.env.json")"
-cnf_prd="$(jq -r '.env.box.lanes_per_core // ""' "$REPO_ROOT/csi-spl-cnf/csi-spl/prd.env.json")"
-if [[ "$cnf_all" == "1.0" && "$cnf_dev" == "1" && "$cnf_prd" == "1" ]] \
-  || [[ "$cnf_all" == "1.0" && "$cnf_dev" == "1.0" && "$cnf_prd" == "1.0" ]]; then
-  pass "4c. live cnf all.env.yaml ($cnf_all) and rendered dev ($cnf_dev) / prd ($cnf_prd) carry env.box.lanes_per_core"
+# 4c. The three cnf files hold the number 1, compared by value: the yq that renders
+#     <env>.env.json may print 1.0 as 1. Empty, null, text or another number fails.
+cnf_lanes_ok() { # CNF_DIR -> rc 0 when all three are 1; prints the raw values
+  local all dev prd v
+  all="$(yq -r '.env.box.lanes_per_core // ""' "$1/all.env.yaml")"
+  dev="$(jq -r '.env.box.lanes_per_core // ""' "$1/dev.env.json")"
+  prd="$(jq -r '.env.box.lanes_per_core // ""' "$1/prd.env.json")"
+  echo "all=$all dev=$dev prd=$prd"
+  for v in "$all" "$dev" "$prd"; do
+    [[ "$v" =~ ^[0-9]+(\.[0-9]+)?$ ]] && jq -en "$v == 1" >/dev/null || return 1
+  done
+}
+CNF_LIVE="$REPO_ROOT/csi-spl-cnf/csi-spl"
+if vals="$(cnf_lanes_ok "$CNF_LIVE")"; then
+  pass "4c. live cnf all.env.yaml and rendered dev / prd carry env.box.lanes_per_core 1 ($vals)"
 else
-  fail "4c. cnf values: all=$cnf_all dev=$cnf_dev prd=$cnf_prd"
+  fail "4c. cnf values: $vals"
 fi
+# 4d. The same check on a copy of the cnf with another dev value: 1, 1.0, 1.00 pass, the rest fail
+mkdir -p "$T/cnf4"
+cp "$CNF_LIVE/all.env.yaml" "$CNF_LIVE/prd.env.json" "$T/cnf4/"
+for c in 1:ok 1.0:ok 1.00:ok 0.5:bad 2:bad 10:bad '"":bad' null:bad '"null":bad' '"one":bad' missing:bad; do
+  v="${c%:*}"; got=bad
+  if [[ "$v" == missing ]]; then echo '{"env":{"box":{}}}'; else echo "{\"env\":{\"box\":{\"lanes_per_core\":$v}}}"; fi >"$T/cnf4/dev.env.json"
+  vals="$(cnf_lanes_ok "$T/cnf4")" && got=ok
+  if [[ "$got" == "${c##*:}" ]]; then pass "4d. dev lanes_per_core $v -> $got"; else fail "4d. dev lanes_per_core $v -> $got: $vals"; fi
+done
 
 # 5. BOX_PICK_LANES_PER_CORE override (0 disables; invalid refused)
 make_lanes 4 8

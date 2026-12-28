@@ -55,31 +55,42 @@ func dodNoEvidenceValue(v string) bool {
 	return strings.HasPrefix(v, "n/a") && !strings.Contains(v, "(")
 }
 
-// dodBlock returns the evidence of each line of the description's block,
-// keyed by the line's lower-case name, and whether the description has one.
-func dodBlock(desc string) (map[string]string, bool) {
-	rows := strings.Split(strings.ReplaceAll(desc, "\r\n", "\n"), "\n")
+// dodBlockItems walks desc's rows (split at "\n") and gives, for each
+// Definition of Done block, the row numbers of its items: the rows after its
+// head, up to a row that is no item or a blank one after the first item.
+func dodBlockItems(rows []string) [][]int {
+	var blocks [][]int
+	open := false
 	for n, row := range rows {
-		if !dodHeadRx.MatchString(row) {
-			continue
-		}
-		ev := map[string]string{}
-		for _, item := range rows[n+1:] {
-			if strings.TrimSpace(item) == "" {
-				if len(ev) > 0 {
-					break
-				}
-				continue
+		last := len(blocks) - 1
+		switch {
+		case open && strings.TrimSpace(row) == "":
+			open = len(blocks[last]) == 0
+		case open && dodItemRx.MatchString(row):
+			blocks[last] = append(blocks[last], n)
+		default:
+			if open = dodHeadRx.MatchString(row); open {
+				blocks = append(blocks, nil)
 			}
-			m := dodItemRx.FindStringSubmatch(item)
-			if m == nil {
-				break
-			}
-			ev[strings.ToLower(strings.TrimSpace(m[1]))] = m[2]
 		}
-		return ev, true
 	}
-	return nil, false
+	return blocks
+}
+
+// dodBlock returns the evidence of each line of the description's first
+// block, keyed by the line's lower-case name, and whether it has a block.
+func dodBlock(desc string) (map[string]string, bool) {
+	rows := strings.Split(desc, "\n")
+	blocks := dodBlockItems(rows)
+	if len(blocks) == 0 {
+		return nil, false
+	}
+	ev := map[string]string{}
+	for _, n := range blocks[0] {
+		m := dodItemRx.FindStringSubmatch(rows[n])
+		ev[strings.ToLower(strings.TrimSpace(m[1]))] = m[2]
+	}
+	return ev, true
 }
 
 // dodMissing lists the lines of the block with no evidence, in block order.

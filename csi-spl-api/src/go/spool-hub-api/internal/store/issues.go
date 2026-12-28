@@ -219,13 +219,14 @@ type IssueFieldsPatch struct {
 	DodAC, DodReview, DodGo, DodChecks, DodTrace, DodDeploy      *string
 }
 
-func (p IssueFieldsPatch) values() [11]*string {
+// Values are p's fields in the order of IssueFieldNames; nil = not in the patch.
+func (p IssueFieldsPatch) Values() [11]*string {
 	return [11]*string{p.AttrContext, p.AttrScope, p.AttrAcceptance, p.AttrAnchor, p.AttrType,
 		p.DodAC, p.DodReview, p.DodGo, p.DodChecks, p.DodTrace, p.DodDeploy}
 }
 
 func (p IssueFieldsPatch) empty() bool {
-	for _, v := range p.values() {
+	for _, v := range p.Values() {
 		if v != nil {
 			return false
 		}
@@ -444,6 +445,10 @@ type IssuePatch struct {
 	// stamps priority_set_at (rdb 0273, spec 150 3.4 item 4, SPL-5223).
 	PriorityOwn bool
 	Fields      IssueFieldsPatch // rdb 0434
+	// Follow, when set, runs last, with the row as it was: the hub's rules 2
+	// and 3 of spec 135 section 14.4 (hub issueFollowLines). UpdateIssue runs
+	// it on the row it has locked, so two updates at once cannot mix.
+	Follow func(was Issue, i *Issue)
 }
 
 // Empty reports a patch that changes nothing.
@@ -641,6 +646,7 @@ func normLabels(in []string) ([]string, error) {
 // ApplyIssuePatch writes p's fields onto i and nothing else (no clocks, no
 // actor): the hub builds a create from the same request shape as a PATCH.
 func ApplyIssuePatch(i *Issue, p IssuePatch) {
+	was := *i
 	if p.Kind != nil {
 		i.Kind = *p.Kind
 	}
@@ -674,10 +680,13 @@ func ApplyIssuePatch(i *Issue, p IssuePatch) {
 	if p.Parent != nil {
 		i.Parent = *p.Parent
 	}
-	for n, v := range p.Fields.values() {
+	for n, v := range p.Fields.Values() {
 		if v != nil {
 			*i.IssueFields.ptrs()[n] = *v
 		}
+	}
+	if p.Follow != nil {
+		p.Follow(was, i)
 	}
 }
 

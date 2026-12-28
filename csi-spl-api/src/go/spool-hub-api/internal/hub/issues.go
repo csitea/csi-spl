@@ -268,6 +268,7 @@ func (q issueRequest) patch() (store.IssuePatch, *issueErr) {
 	}
 	var ie *issueErr
 	p.Fields, ie = q.fieldsPatch()
+	p.Follow = func(was store.Issue, i *store.Issue) { issueFollowLines(p.Fields, was.Description, i) }
 	return p, ie
 }
 
@@ -422,9 +423,6 @@ func (s *Server) createIssueOn(ctx context.Context, tenant, actor, task string, 
 	}
 	p.Status = nil // the create sets it, with its clock, in the store
 	store.ApplyIssuePatch(&in, p)
-	if issueAttrsOn(s.o.IssueAttrs, issueAttrsDefault) && !issueRequestIsEpic(q) { // SPL-8205: a missing required attribute gets its default line
-		in.Description = issueAttrsFill(in.Description, IssueAttrLines)
-	}
 	if ie := s.checkAssigneeBy(ctx, tenant, actor, in.Assignee); ie != nil {
 		return store.Issue{}, ie
 	}

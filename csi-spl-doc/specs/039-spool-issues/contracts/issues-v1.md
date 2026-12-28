@@ -196,8 +196,10 @@ Any subset of `title, description, status, priority, level, assignee, reviewer, 
 deadline, parent, epic, kind, discussions` and the 11 fields of §2.0.1; unknown
 fields are refused (`bad_json`). A field in the request wins over its line in
 `description`, which stays as it is; a blank one is stored as `to be defined`,
-and then its line, if it has a value, is what a read shows (until spec 135 row
-P2-03c). An `attr_type` outside its four values, or a field over 20000
+and so is the value of its line. A field not in the request follows its line:
+it takes a new or changed value, keeps its own when the line goes, and never
+takes a placeholder (`to be defined`, `pending`) over a value (spec 135 section
+14.4). An `attr_type` outside its four values, or a field over 20000
 characters, is `bad_issue` 400. Create needs `title` and at least one discussion (§2.2):
 `discussions` is a list of topic ids, short ids or `/t/` links, each one
 resolved as an add is, `discussion_required` 400 for none. A create with no

@@ -505,26 +505,25 @@ Owner HUM-10, t1 3bd6710e, msg ba32ca1c (2026-12-23): "make sure to add
 some default values for the newly required attributes to enforce the
 certain non null values".
 
-The default value of every line of `IssueAttrLines` (Context / Why,
-Scope & Non-Goals, Acceptance Criteria, Traceability anchor, Type & Priority) is `to be defined`
+The default value of every attribute (Context / Why, Scope & Non-Goals,
+Acceptance Criteria, Traceability anchor, Type & Priority) is `to be defined`
 (`IssueAttrDefault`, `api/internal/hub/issue_required_attrs.go`). It is
 applied in the hub, the one place every create passes (the browser and agent
 doors, the CLI, every orc filer, the blocker sweep and the epic cascade), so
 no filer needs its own default:
 
-- **Create** (`createIssueOn` -> `issueAttrsFill`): a new issue (not an
-  epic or a feature) whose description has no value for a line gets it: an
-  empty line (`Acceptance Criteria: `, the WUI template left blank) is filled
-  in place, a missing one is appended as `Name: to be defined` after a blank
-  line. A given value is never changed. Off when `Options.IssueAttrs` is
-  `optional`.
-- **Read** (`toIssueJSON` -> `issueAttrsOf`): every issue (not an epic or a
-  feature) carries `attrs`, `{name: value}` for each line, `to be defined`
-  where the description has none: an issue filed before its line, or edited
-  without it. So existing issues need no backfill and no read shows one null.
-- **rdb:** no column and no migration: phase 1 keeps the values as lines in
-  `description` (owner msg 835e06b1); the NOT NULL + DEFAULT comes with
-  phase 2's own columns.
+- **Create:** the default is in the attribute's own field (section 14, rdb
+  0434: NOT NULL, `to be defined`), never in `description`, which is stored as
+  it was sent. Until P2-03c the hub wrote a missing line into it.
+- **Lines and fields in step** (`issueFollowLines`, rules 2 and 3 of 14.4): a
+  create takes the value of each line whose field the request does not name;
+  an update takes a changed one, and a placeholder never replaces a value. A
+  field that is still unset counts as the value its old line had, for a
+  changed line as for a removed one, which is what it holds once P2-08 has
+  run. A field cleared by a request has its line set to `to be defined`.
+- **Read** (`toIssueJSON` -> `issueAttrsOf`): a single issue (not an epic or a
+  feature) carries `attrs`, `{name: value}` for each attribute, `to be
+  defined` where neither the field nor its line has a value.
 - **Definition of Done (SPL-8208)** gets no default: it is a done-gate whose
   lines must carry evidence, and a default would be fake evidence; an issue
   without its block stays ungated, as SPL-8208 defines (phase 2 moves these
@@ -532,8 +531,9 @@ no filer needs its own default:
   `csi-spl-doc/doc/md/issue-definition-of-done.md`: see section 14).
 
 Tests: `api/internal/hub/issue_attr_defaults_internal_test.go`
-(`TestIssueAttrsFill`, `TestIssueAttrsOf`, `TestIssueAttrDefaultsCreate`,
-`TestIssueRequiredAttrsOldIssueReads`).
+(`TestIssueFollowLines`, `TestIssueAttrsOf`, `TestIssueAttrDefaultsCreate`,
+`TestIssueRequiredAttrsOldIssueReads`) and `issue_fields_follow_test.go`
+(`TestIssueFieldsFollowLines`, `TestIssueFieldsFollowTwoAtOnce`).
 
 ### 12.5 Traceability anchor (SPL-8206)
 

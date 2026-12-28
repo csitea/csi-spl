@@ -125,50 +125,15 @@ func issueAttrLineRe(name string) *regexp.Regexp {
 	return re
 }
 
-// IssueAttrDefault is the value a required attribute takes when nobody gave
-// one (SPL-8205 owner add-on, HUM-10, t1 3bd6710e msg ba32ca1c: "make sure
-// to add some default values for the newly required attributes to enforce
-// the certain non null values"): a new issue created without its line gets
-// `Name: to be defined` appended (issueAttrsFill), and a read of an issue
-// filed without it shows that value in attrs (issueAttrsOf). Spec 135
-// section 12.4.
+// IssueAttrDefault is the value of a required attribute nobody gave (SPL-8205
+// owner add-on, HUM-10, t1 3bd6710e msg ba32ca1c: "make sure to add some
+// default values for the newly required attributes to enforce the certain non
+// null values"): its field stores it and a read shows it. Spec 135 12.4.
 const IssueAttrDefault = "to be defined"
 
 // issueAttrRes caches each name's compiled line pattern: a list read runs it
 // per issue and per attribute.
 var issueAttrRes sync.Map
-
-// issueAttrEmptyRe matches name's line with no value (the WUI template's
-// `Name: `): group 1 the line up to its colon, group 2 a CR.
-func issueAttrEmptyRe(name string) *regexp.Regexp {
-	return regexp.MustCompile(`(?im)^([ \t]*(?:[-*][ \t]+)?(?:\*\*)?` + regexp.QuoteMeta(name) +
-		`(?:\*\*)?[ \t]*:(?:\*\*)?)[ \t]*(\r?)$`)
-}
-
-// issueAttrsFill gives each of lines desc has no non-empty value for the
-// value IssueAttrDefault: its first empty line (`Name: `) is filled in
-// place, else `Name: to be defined` is appended after a blank line; desc
-// unchanged when it has all.
-func issueAttrsFill(desc string, lines []string) string {
-	var add []string
-	for _, n := range lines {
-		if _, ok := IssueAttrValue(desc, n); ok {
-			continue
-		}
-		if loc := issueAttrEmptyRe(n).FindStringSubmatchIndex(desc); loc != nil {
-			desc = desc[:loc[3]] + " " + IssueAttrDefault + desc[loc[4]:]
-			continue
-		}
-		add = append(add, n+": "+IssueAttrDefault)
-	}
-	if len(add) == 0 {
-		return desc
-	}
-	if strings.TrimSpace(desc) == "" {
-		return strings.Join(add, "\n")
-	}
-	return strings.TrimRight(desc, "\n") + "\n\n" + strings.Join(add, "\n")
-}
 
 // issueFieldsJSON is store.IssueFields on the wire, left out of a list row;
 // issueFieldsRequest is store.IssueFieldsPatch. Both convert to the store's
@@ -246,32 +211,99 @@ func (q issueFieldsRequest) fieldsPatch() (store.IssueFieldsPatch, *issueErr) {
 	return p, badIssue("attr_type must be Feature, Bug, Chore or " + IssueAttrDefault)
 }
 
+// issueLineValues are the values of desc's lines, in the order of
+// issueFieldLines; "" where a line is absent, empty or, for attr_type, starts
+// with none of the three types.
+func issueLineValues(desc string) (vs [len(store.IssueFieldNames)]string) {
+	dod, _ := dodBlock(desc)
+	for n, l := range issueFieldLines {
+		if !strings.HasPrefix(l.name, "attr_") {
+			vs[n] = dod[strings.ToLower(l.line)]
+			continue
+		}
+		vs[n], _ = IssueAttrValue(desc, l.line)
+		if l.name == "attr_type" {
+			m := issueTypeRe.FindStringSubmatch(vs[n])
+			if vs[n] = ""; m != nil {
+				vs[n] = m[1]
+			}
+		}
+	}
+	return vs
+}
+
 // issueFieldsOf is i's fields as a read shows them: one that is unset reads
 // as its line in the description (spec 135 section 14.4, until P2-08b), else
 // IssueAttrDefault.
 func issueFieldsOf(i store.Issue) store.IssueFields {
-	dod, _ := dodBlock(i.Description)
-	for _, l := range issueFieldLines {
-		f := l.of(&i.IssueFields)
-		if *f != "" && *f != IssueAttrDefault {
-			continue
-		}
-		v := dod[strings.ToLower(l.line)]
-		if strings.HasPrefix(l.name, "attr_") {
-			v, _ = IssueAttrValue(i.Description, l.line)
-		}
-		if l.name == "attr_type" {
-			m := issueTypeRe.FindStringSubmatch(v)
-			if v = ""; m != nil {
-				v = m[1]
+	lines := issueLineValues(i.Description)
+	for n, l := range issueFieldLines {
+		if f := l.of(&i.IssueFields); issueFieldUnset(*f) {
+			if *f = lines[n]; *f == "" {
+				*f = IssueAttrDefault
 			}
 		}
-		if v == "" {
-			v = IssueAttrDefault
-		}
-		*f = v
 	}
 	return i.IssueFields
+}
+
+func issueFieldUnset(v string) bool {
+	v = strings.TrimSpace(v)
+	return v == "" || strings.EqualFold(v, IssueAttrDefault)
+}
+
+// issueFollowLines keeps i's fields and the lines of its description in step
+// (spec 135 section 14.4, rules 2 and 3), after a create or an update was
+// applied to i; was is the description before it, "" on a create.
+//   - A field of the request that is unset clears its line (until P2-08b).
+//   - A field not in the request takes its line's new value, but a placeholder
+//     never replaces a value. An unset one counts as the value its old line
+//     had, as the read shows it and P2-08 will store it (until P2-08b).
+func issueFollowLines(sent store.IssueFieldsPatch, was string, i *store.Issue) {
+	old, now := issueLineValues(was), issueLineValues(i.Description)
+	for n, l := range issueFieldLines {
+		f := l.of(&i.IssueFields)
+		none := func(v string) bool {
+			return issueFieldUnset(v) || strings.HasPrefix(l.name, "dod_") && dodNoEvidenceValue(v)
+		}
+		if sent.Values()[n] != nil {
+			if issueFieldUnset(*f) {
+				*f, i.Description = IssueAttrDefault, issueLineClear(i.Description, l.name, l.line)
+			}
+			continue
+		}
+		if now[n] == old[n] {
+			continue
+		}
+		if issueFieldUnset(*f) {
+			*f = old[n]
+		}
+		if now[n] != "" && (none(*f) || !none(now[n])) {
+			*f = now[n]
+		}
+	}
+}
+
+// issueLineClear writes IssueAttrDefault as the value of every line of a
+// field that has one: each attribute line, or the item in each Definition of
+// Done block. The rest of desc stays as it is.
+func issueLineClear(desc, name, line string) string {
+	if strings.HasPrefix(name, "attr_") {
+		return issueAttrLineRe(line).ReplaceAllStringFunc(desc, func(m string) string {
+			v := issueAttrLineRe(line).FindStringSubmatch(m)[1]
+			return strings.TrimSuffix(m, v) + IssueAttrDefault + v[len(strings.TrimRight(v, " \t\r")):]
+		})
+	}
+	rows := strings.Split(desc, "\n")
+	for _, items := range dodBlockItems(rows) {
+		for _, n := range items {
+			m := dodItemRx.FindStringSubmatchIndex(rows[n])
+			if m[4] < m[5] && strings.EqualFold(strings.TrimSpace(rows[n][m[2]:m[3]]), line) {
+				rows[n] = rows[n][:m[4]] + IssueAttrDefault + rows[n][m[5]:]
+			}
+		}
+	}
+	return strings.Join(rows, "\n")
 }
 
 // issueAttrsOf is an issue's attrs as a read shows them: each of lines with

@@ -95,9 +95,9 @@ func wantFields(t *testing.T, what string, got, want obj) {
 
 // storedFields reads the row's columns, each named here: two tags swapped in the
 // request and in the answer alike would cancel out on the wire.
-func storedFields(t *testing.T, e *env, tid string) obj {
+func storedFields(t *testing.T, e *env, tid string, n int) obj {
 	t.Helper()
-	i, err := e.st.(store.Issues).GetIssue(context.Background(), tid, 1)
+	i, err := e.st.(store.Issues).GetIssue(context.Background(), tid, n)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestIssueFieldsSetAndBlank(t *testing.T) {
 				t.Fatalf("%s: %s", step.op, tok)
 			}
 			wantFields(t, step.op, issueOf(t, out), step.want)
-			wantFields(t, step.op+", stored", storedFields(t, e, tid), step.want)
+			wantFields(t, step.op+", stored", storedFields(t, e, tid, 1), step.want)
 			out, _ = do("get", "SPL-1", nil)
 			got := issueOf(t, out)
 			wantFields(t, "get after "+step.op, got, step.want)
@@ -155,18 +155,13 @@ func TestIssueFieldsRefused(t *testing.T) {
 				}
 			}
 		}
-		wantFields(t, "after the refusals", storedFields(t, e, tid), obj{"attr_type": "Feature", "dod_trace": full, "attr_context": store.IssueFieldUnset})
+		wantFields(t, "after the refusals", storedFields(t, e, tid, 1), obj{"attr_type": "Feature", "dod_trace": full, "attr_context": store.IssueFieldUnset})
 	})
 }
 
 func TestIssueFieldsOldIssueAndList(t *testing.T) {
-	desc := "Context / Why: l-context\nScope & Non-Goals: l-scope\nAcceptance Criteria: l-acceptance\n" +
-		"Traceability anchor: l-anchor\nType & Priority: Bug, prio 1\n\nDefinition of Done:\n- AC verified: l-ac\n" +
-		"- Review passed: l-review\n- GO given: l-go\n- Checks green: l-checks\n- Traceability complete: l-trace\n- Deployed: l-deploy\n"
 	eachIssueDoor(t, func(t *testing.T, e *env, tid string, do issueDoor) {
-		if _, tok := do("create", "", obj{"title": "old", "description": desc}); tok != "" {
-			t.Fatal(tok)
-		}
+		oldIssue(t, e, tid, linesOf(fieldSet("l-", "Bug, prio 1")))
 		if _, tok := do("create", "", obj{"title": "epic", "kind": "epic"}); tok != "" {
 			t.Fatal(tok)
 		}

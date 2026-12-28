@@ -147,8 +147,14 @@ Type & Priority: Feature, prio 2
 - Epics and features, subtasks, and issues Spool files itself do not need
   the lines. Issues created before the rule, and edits, are not affected.
 - Create does not refuse a missing line yet; once it does, this page says so.
-- A line you leave empty or leave out is saved as `Name: to be defined`, so
-  every issue shows a value for each attribute; replace it when you know.
+- Spool also keeps each value apart from the Description. When you change a
+  line, the kept value changes with it; when you delete a line, the kept value
+  stays. The words `to be defined`, or a `pending` in the Definition of Done,
+  never replace a value that is already there.
+- A line you leave empty or leave out stays as you wrote it; its value reads
+  `to be defined` until you give one.
+- When an agent or a script empties a kept value, its line in the Description
+  changes to `to be defined` too, so the old value does not come back.
 
 ---
 

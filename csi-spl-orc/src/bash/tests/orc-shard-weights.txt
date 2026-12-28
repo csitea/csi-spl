@@ -38,6 +38,7 @@ alert-issue-tick.tst.sh 79
 apply-gh-runner-cpu-budget.tst.sh 34
 asks.tst.sh 83
 auth-idp-secret-seed.tst.sh 22
+auth-replica-member.tst.sh 17
 auth-secrets-seed.tst.sh 7
 awk-no-intervals.tst.sh 2
 backfill-probe.tst.sh 11

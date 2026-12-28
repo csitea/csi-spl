@@ -1,10 +1,10 @@
 <!-- spec 143 3.6 (T033, SPL-2789): the Reporting SQL tab. Owner HUM-10
      (t1 af25a1f3, msg 581d5d66): "nothing too fancey, just a simple
      functionality to be able to run sql queries and get up to 2000 rows in
-     a generic alternative colouring result set table"; workspace admins
-     only, read only. The hub (POST /v1/reporting/sql) is the control: it
+     a generic alternative colouring result set table"; the workspace's
+     owner and its admins (SPL-9870), read only. The hub (POST /v1/reporting/sql) is the control: it
      refuses anything but one read of this workspace's tables and answers
-     403 to anyone but an admin. Copy / .csv / .json export the rows held
+     403 to anyone else. Copy / .csv / .json export the rows held
      here (at most 2,000), never a second query (utils/reporting-sql.ts). -->
 <template>
   <div class="reporting-sql" data-test="reporting-sql">

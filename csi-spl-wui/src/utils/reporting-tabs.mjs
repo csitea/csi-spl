@@ -15,8 +15,10 @@ export const REPORTING_TABS = Object.freeze([
   /* spec 143 2: every signed-in member (its page is spec 143 row 3; the
      shell holds a placeholder there) */
   Object.freeze({ id: 'releases', path: '/reporting/releases', labelKey: 'reporting.tab.releases', adminOnly: false, operatorsOnly: false, ready: true }),
-  /* spec 143 3: workspace admins only; its page landed with T033 (SPL-2789) */
-  Object.freeze({ id: 'sql', path: '/reporting/sql', labelKey: 'reporting.tab.sql', adminOnly: true, operatorsOnly: false, ready: true }),
+  /* spec 143 3 (T033, SPL-2789; SPL-9870, owner HUM-10, msg b9cf9781): the
+     workspace's owner and its admins (`staff`); an operator admin too, also
+     while /v1/view/me has not answered (`operatorToo`) */
+  Object.freeze({ id: 'sql', path: '/reporting/sql', labelKey: 'reporting.tab.sql', adminOnly: false, operatorsOnly: false, staff: true, operatorToo: true, ready: true }),
   /* spec 143 costs-redesign.md 3.2, slice S1 (SPL-3798, owner HUM-10, t1
      1be0e370, msg 3f1c7128, answer 6 A): Costs replaces the reserved Tokens
      tab, four pages under /reporting/costs (utils/reporting-costs.mjs), for
@@ -50,7 +52,8 @@ export const REPORTING_DEFAULT_PATH = REPORTING_TABS[0].path
  * for a workspace admin (an operator admin is one); an operator-only one for
  * an admin of the operator workspace only (`who.operator`), never for a
  * workspace admin as such; a `staff` one for the workspace's owner or an
- * admin (`who.staff`, monitoring-tabs.mjs monitoringStaff); an `owner` one
+ * admin (`who.staff`, monitoring-tabs.mjs monitoringStaff), with
+ * `operatorToo` for `who.operator` as well; an `owner` one
  * for the workspace's owner only (`who.owner`, read-gates.mjs
  * reportingOwner); a tab naming a `perm` only when `who.can` grants it; a
  * `netvisorReader` one only when `who.netvisorReader` (the hub answered the
@@ -65,14 +68,14 @@ export function visibleReportingTabs(who = {}) {
 /**
  * visibleReportingTabs' rule for one tab (the tests run it on a reserved tab
  * with `ready` forced on).
- * @param {{ ready: boolean, adminOnly?: boolean, operatorsOnly?: boolean, staff?: boolean, owner?: boolean, netvisorReader?: boolean, perm?: string }} tab
+ * @param {{ ready: boolean, adminOnly?: boolean, operatorsOnly?: boolean, staff?: boolean, operatorToo?: boolean, owner?: boolean, netvisorReader?: boolean, perm?: string }} tab
  * @param {{ admin?: boolean, operator?: boolean, staff?: boolean, owner?: boolean, netvisorReader?: boolean, can?: (perm: string) => boolean }} who
  */
 export function reportingTabShows(tab, who) {
   return tab.ready
     && (!tab.operatorsOnly || who.operator === true)
     && (!tab.adminOnly || who.admin === true || who.operator === true)
-    && (!tab.staff || who.staff === true)
+    && (!tab.staff || who.staff === true || (tab.operatorToo === true && who.operator === true))
     && (!tab.owner || who.owner === true)
     && (!tab.netvisorReader || who.netvisorReader === true)
     && (!tab.perm || (typeof who.can === 'function' && who.can(tab.perm) === true))

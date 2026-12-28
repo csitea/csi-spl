@@ -659,7 +659,7 @@ func (s *Server) routeSections(mux *http.ServeMux) {
 	s.routeUseMinutes(mux)      // SPL-5709, rdb 0289: hours of use per person and workspace, use_minutes.go
 	s.routeFleetDesks(mux)      // spec 158 4.2.2, rdb 0230: PUT/DELETE /v1/operator/fleet-desks/{box}, operator_fleet_desks.go
 	s.routeFleet(mux)           // spec 158 4.2.3-4, rdb 0243: GET /v1/fleet/workspaces, POST /v1/fleet/enrol, fleet_workspaces.go
-	s.routeReportingSQL(mux)    // spec 143 3: POST /v1/reporting/sql, workspace admins, reporting_sql.go
+	s.routeReportingSQL(mux)    // spec 143 3: POST /v1/reporting/sql, the owner and admins, reporting_sql.go
 	s.routeCategories(mux)      // spec 143 4.5, rdb 0204: activity categories + token rollup, categories.go
 	s.routeEmbedVisitor(mux)    // specs/121 T104: /v1/embed/{embed_id}/*, off unless EmbedEnabled
 	s.routeEmbedPow(mux)        // specs/121 T105: /v1/embed/{embed_id}/challenge, off unless EmbedEnabled

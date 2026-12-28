@@ -13,6 +13,8 @@
 //     NULL cells marked; a write is refused with the read-only message and
 //     no table (spec 3.2);
 //   - for a member who is not an admin the bar has no SQL tab;
+//   - SPL-9870: the workspace's owner, who is no admin, has the SQL tab in the
+//     bar and a click opens its editor. CONTROL: 88b96ad69a has no such tab;
 //   - spec 163 B1 (SPL-4250, Q8): an admin's bar shows the Marketing tab;
 //     /reporting/marketing draws the seven empty stage cards in the
 //     overview's order and the Q7 attribution line (last touch, 28 days);
@@ -94,7 +96,7 @@ async function launch() {
 const MOCK_ME_KEY = 'spool.mock.me'
 const ADMIN = { role: 'admin', permissions: [] }
 const MEMBER = { role: 'member', permissions: [] }
-const OWNER = { role: 'biz_owner', permissions: [] }
+const OWNER = { role: 'biz_owner', permissions: [], tenant_owner: true }
 const pathOf = (p) => new URL(p.url()).pathname
 const at = (p, want) => p.waitForFunction((w) => location.pathname === w, { timeout: 15000 }, want).then(() => true, () => false)
 const waitFor = (p, sel) => p.waitForSelector(sel, { visible: true, timeout: 20000 }).then(() => true, () => false)
@@ -234,6 +236,16 @@ async function sql(p, base, tag) {
   ok(`${tag}: a write is refused with the error line`, await waitFor(p, '[data-test=reporting-sql-error]'))
   ok(`${tag}: a refused write shows no table`, !(await p.$('[data-test=reporting-sql-table]')))
   ok(`${tag}: no sideways scroll`, await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1))
+}
+
+/** SPL-9870: the owner opens Reporting and has the SQL tab. */
+async function ownerSql(p, base, tag) {
+  await p.goto(base + '/reporting/releases', { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  const shown = await waitFor(p, '[data-test=reporting-tab-sql]')
+  ok(`${tag}: the owner's bar shows the SQL tab (SPL-9870)`, shown, await tabIds(p))
+  if (!shown) return
+  await p.click('[data-test=reporting-tab-sql]')
+  ok(`${tag}: and it opens the editor`, await waitFor(p, '[data-test=reporting-sql-query]'), pathOf(p))
 }
 
 async function nonAdmin(p, base, tag) {
@@ -542,6 +554,7 @@ try {
     ok(`${tag}: a member on /reporting/incomes sends 0 refused reads`, (await p.evaluate(() => globalThis.SPOOL_MOCK_403 || [])).length === 0)
     await ctx.close();
     ({ ctx, p } = await reportingPage(browser, server.base, size, OWNER))
+    await ownerSql(p, server.base, tag)
     await incomes(p, server.base, tag)
     await ctx.close();
     ({ ctx, p } = await reportingPage(browser, server.base, size, null, OPERATOR))

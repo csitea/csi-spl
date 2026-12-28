@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/hub"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/rbac"
@@ -152,22 +153,59 @@ func TestReportingSQLRoute(t *testing.T) {
 	}
 }
 
+// TestReportingSQLOwner (SPL-9870): A's owner, who is no admin, runs the tab
+// as an admin does: 200, A's rows only, one clean audit row. The same person
+// is a developer in B: 403 there, audited in B.
+// RED CONTROL (88b96ad69a): the owner got 403 admin_required.
+func TestReportingSQLOwner(t *testing.T) {
+	x := newSQLEnv(t)
+	h, now := x.e.st.(store.Humans), time.Now()
+	who := store.Identity{Provider: "google", Subject: "s-" + x.a, Email: x.a + "@example.com"}
+	var owner string
+	for tid, role := range map[string]string{x.a: rbac.BizOwner, x.b: rbac.Developer} {
+		if err := h.PutInvite(context.Background(), store.Invite{TenantID: tid, Email: who.Email, Role: role,
+			InvitedBy: store.AdmittedOperator, ExpiresAt: now.Add(time.Hour)}, now); err != nil {
+			t.Fatal(err)
+		}
+		hum, err := h.Admit(context.Background(), who, tid, store.AdmitPolicy{}, now)
+		if err != nil || (owner != "" && hum != owner) {
+			t.Fatalf("admit to %s: %q %v, want one human in both", tid, hum, err)
+		}
+		owner = hum
+	}
+	q := map[string]any{"query": "SELECT DISTINCT tenant_id FROM tenants"}
+	code, body := call(t, x.e, x.a, http.MethodPost, sqlPath, owner, q)
+	if rows, _ := body["rows"].([]any); code != http.StatusOK || len(rows) != 1 || rows[0].([]any)[0] != x.a {
+		t.Errorf("A's owner: %d %v, want 200 and only %s", code, body, x.a)
+	}
+	if got := x.auditRows(x.a, owner); len(got) != 1 || got[0] != "" {
+		t.Errorf("A's audit of the owner's run: %v, want one clean row", got)
+	}
+	if code, body := call(t, x.e, x.b, http.MethodPost, sqlPath, owner, q); code != http.StatusForbidden || body["error"] != "admin_required" {
+		t.Errorf("A's owner as B's developer: %d %v, want 403 admin_required", code, body)
+	}
+	if got := x.auditRows(x.b, owner); len(got) != 1 || got[0] != "admin_required" {
+		t.Errorf("B's audit of the refusal: %v, want one admin_required row", got)
+	}
+}
+
 // TestReportingSQLNonAdmin (T032 RED CONTROL, spec red control
-// "non-admin"): every role of A but admin gets 403 admin_required, and the
-// attempt is audited; no session is refused before any audit.
+// "non-admin"): every role of A but admin and the owner (SPL-9870) gets 403
+// admin_required, and the attempt is audited; no session is refused before
+// any audit.
 func TestReportingSQLNonAdmin(t *testing.T) {
 	x := newSQLEnv(t)
 	q := map[string]any{"query": "SELECT 1"}
 	for _, role := range rbac.RoleIDs {
 		code, body := call(t, x.e, x.a, http.MethodPost, sqlPath, x.whoA[role], q)
 		want := http.StatusForbidden
-		if role == rbac.Admin {
+		if role == rbac.Admin || role == rbac.BizOwner {
 			want = http.StatusOK
 		}
 		if code != want || (want == http.StatusForbidden && body["error"] != "admin_required") {
 			t.Errorf("%s: %d %v, want %d", role, code, body, want)
 		}
-		if role == rbac.Admin {
+		if want == http.StatusOK {
 			continue
 		}
 		if got := x.auditRows(x.a, x.whoA[role]); len(got) != 1 || got[0] != "admin_required" {

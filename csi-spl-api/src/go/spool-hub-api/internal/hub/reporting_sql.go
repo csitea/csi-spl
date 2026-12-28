@@ -15,7 +15,8 @@ import (
 // The Reporting SQL tab (spec 143 section 3, tasks T030 + T032, SPL-2789).
 // Owner HUM-10 (t1 af25a1f3): "a simple sql tab, which provides a small
 // 'run sql, get result set' functionality", for workspace admins (poll
-// e804e13a), "read only" (msg 2295cba5).
+// e804e13a) and the workspace's owner (SPL-9870, msg b9cf9781), "read only"
+// (msg 2295cba5).
 //
 //	POST /v1/reporting/sql  {"query": "SELECT ..."}
 //	  200 {"columns": [{name, type}], "rows": [[text|null]], "row_count",
@@ -23,7 +24,7 @@ import (
 //	  400 read_only_violation | single_statement_only | forbidden_function |
 //	      forbidden_relation | syntax_error | query_error | bad_query |
 //	      result_too_large
-//	  403 admin_required      a member who is not an admin of the workspace
+//	  403 admin_required      a member who is neither the workspace's owner nor an admin
 //	  408 query_timeout       past the 10 s statement budget
 //
 // Every attempt by a member, refused ones included, is one sql_query_audit
@@ -330,7 +331,7 @@ func (s *Server) handleReportingSQL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rs, hasSQL := s.o.Store.(store.ReportingSQLStore)
-	if !a.Has(rbac.Admin) {
+	if !(a.TenantOwner || a.Has(rbac.Admin)) {
 		s.refuseReportingSQL(w, r, rs, hasSQL, store.ReportingSQLAudit{Tenant: t.ID, Human: a.HumanID, At: s.o.Now(), ClientIP: s.edge.ClientIP(r)})
 		return
 	}
@@ -362,8 +363,8 @@ func (s *Server) handleReportingSQL(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// refuseReportingSQL answers a member who is not an admin: 403
-// admin_required, the attempt audited with the query it sent (best effort:
+// refuseReportingSQL answers a member who is neither owner nor admin: 403
+// admin_required (the token the page maps), the attempt audited with the query it sent (best effort:
 // a body that does not decode is audited empty; nothing is withheld).
 func (s *Server) refuseReportingSQL(w http.ResponseWriter, r *http.Request, rs store.ReportingSQLStore, hasSQL bool, a store.ReportingSQLAudit) {
 	if hasSQL {
@@ -376,7 +377,7 @@ func (s *Server) refuseReportingSQL(w http.ResponseWriter, r *http.Request, rs s
 			s.o.Log.Error().Err(err).Str("tenant", a.Tenant).Str("by", a.Human).Msg("reporting.sql audit of a refusal failed")
 		}
 	}
-	writeErr(w, http.StatusForbidden, "admin_required", "the SQL tab is for the workspace's admins")
+	writeErr(w, http.StatusForbidden, "admin_required", "the SQL tab is for the workspace's owner and its admins")
 }
 
 // answerReportingSQL writes the audit row, then the answer; no audit row,

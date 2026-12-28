@@ -2723,7 +2723,7 @@ function mockOwnLanes(ml) {
 /**
  * Spec 143 3.7 (SPL-2789): POST /v1/reporting/sql {query}, the Reporting SQL
  * tab's one call: a read-only query in this workspace, at most 2,000 rows
- * (403 admin_required for anyone but a workspace admin; 400 names a refused
+ * (403 admin_required for anyone but the workspace's owner or an admin; 400 names a refused
  * query's reason). The mock answers from reporting-sql.ts, which loads only
  * here and on the SQL page.
  */

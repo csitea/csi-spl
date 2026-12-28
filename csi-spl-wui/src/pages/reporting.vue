@@ -47,7 +47,7 @@ const access = useAccessStore()
 /* an admin-only tab shows once /v1/view/me answered with role admin; an
    operator-only one (Lanes) only to an operator admin; a permission one
    (Costs: costs.read) once me answered and grants it; a staff one
-   (Marketing, spec 163 Q8) to the workspace's owner or an admin; an owner
+   (SQL, SPL-9870; Marketing, spec 163 Q8) to the workspace's owner or an admin; an owner
    one (Incomes, SPL-4697) to the workspace's owner alone. Hiding
    only: the hub's 403 is the control. The Finance tab (spec 125 B7) shows
    to every person of the Netvisor workspace (C7 as rewritten, SPL-4792):

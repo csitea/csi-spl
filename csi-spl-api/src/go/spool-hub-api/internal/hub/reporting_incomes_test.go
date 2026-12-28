@@ -103,10 +103,12 @@ func TestReportingIncomesNotInSQLTab(t *testing.T) {
 		t.Errorf("admin's owner read: %d %v, want 403", code, got)
 	}
 	q := map[string]any{"query": "SELECT invoice_no, payer, total FROM income_invoices"}
-	if code, got := call(t, e, other, http.MethodPost, sqlPath, whoOther[rbac.Admin], q); code != http.StatusBadRequest || got["error"] != "forbidden_relation" {
-		t.Errorf("admin's SQL-tab read of income_invoices: %d %v, want 400 forbidden_relation", code, got)
-	}
-	if code, got := call(t, e, other, http.MethodPost, sqlPath, whoOther[rbac.Admin], map[string]any{"query": "SELECT 1"}); code != http.StatusOK {
-		t.Errorf("CONTROL admin's SQL tab: %d %v, want 200", code, got)
+	for _, role := range []string{rbac.Admin, rbac.BizOwner} { // the owner too (SPL-9870): these rows have their own route
+		if code, got := call(t, e, other, http.MethodPost, sqlPath, whoOther[role], q); code != http.StatusBadRequest || got["error"] != "forbidden_relation" {
+			t.Errorf("%s's SQL-tab read of income_invoices: %d %v, want 400 forbidden_relation", role, code, got)
+		}
+		if code, got := call(t, e, other, http.MethodPost, sqlPath, whoOther[role], map[string]any{"query": "SELECT 1"}); code != http.StatusOK {
+			t.Errorf("CONTROL %s's SQL tab: %d %v, want 200", role, code, got)
+		}
 	}
 }

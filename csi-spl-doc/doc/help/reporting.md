@@ -16,7 +16,7 @@ the tabs you opened. Opening `/reporting` on its own goes to the Releases tab.
 | Tab | Address | Who sees it | Description |
 |---|---|---|---|
 | **Releases** | `/reporting/releases` | every member | Delivery report over the release notes: KPI summary, filter bar (range, kinds, areas, search), and daily commit list with release notes. |
-| **SQL** | `/reporting/sql` | workspace admins | Read-only SQL query editor for workspace tables returning up to 2,000 rows, with Copy, CSV and JSON export. |
+| **SQL** | `/reporting/sql` | the workspace owner and its admins | Read-only SQL query editor for workspace tables returning up to 2,000 rows, with Copy, CSV and JSON export. |
 | **Costs** | `/reporting/costs` | workspace owners and admins (permission to read costs) | What the workspace costs: five labels, Project cost (the default), Total, Persons, Cloud and Tokens, under one period and currency header (below). |
 | **Marketing** | `/reporting/marketing` | the workspace owner and its admins | One card per marketing stage; its numbers appear once a source is connected. Attribution: last touch, 28 days. |
 | **Incomes** | `/reporting/incomes` | the workspace owner only | The chosen year's income from invoices: one row per month, the year's totals per currency below. |

@@ -134,7 +134,7 @@ func TestReportingSQLRedControls(t *testing.T) {
 
 	t.Run("non_admin", func(t *testing.T) {
 		for _, role := range rbac.RoleIDs {
-			if role == rbac.Admin {
+			if role == rbac.Admin || role == rbac.BizOwner { // SPL-9870
 				continue
 			}
 			x.sqlRefused(t, x.whoA[role], "SELECT 1", http.StatusForbidden, "admin_required")

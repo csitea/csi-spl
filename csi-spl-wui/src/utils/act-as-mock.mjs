@@ -66,8 +66,10 @@ const MOCK_ME_HANG_KEY = 'spool.mock.me.hang'
 /** The opt-in mock { role, permissions }, or null. */
 export function mockMeGet(store) {
   const v = storageGetJson(MOCK_ME_KEY, null, store)
+  /* SPL-9870: tenant_owner, as the live hub sends it for a biz_owner */
   /* spec 154 C24f: an e2e plays the contacts switch of GET /v1/view/me; SPL-5420 its expenses_reader */
-  return v && Array.isArray(v.permissions) ? { role: String(v.role || ''), permissions: v.permissions.map(String), ...(typeof v.contacts === 'boolean' ? { contacts: v.contacts } : {}),
+  return v && Array.isArray(v.permissions) ? { role: String(v.role || ''), permissions: v.permissions.map(String), ...(v.tenant_owner === true ? { tenant_owner: true } : {}),
+    ...(typeof v.contacts === 'boolean' ? { contacts: v.contacts } : {}),
     ...(typeof v.expenses_reader === 'boolean' ? { expenses_reader: v.expenses_reader } : {}) } : null
 }
 

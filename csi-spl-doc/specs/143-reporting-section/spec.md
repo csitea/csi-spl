@@ -74,7 +74,7 @@ What they bind:
   - Statement timeout: hard limit of **10 seconds** (`statement_timeout = '10s'`).
   - Single statement only: multi-statement payloads separated by semicolons are refused before execution.
   - Session and privilege manipulation (SET, RESET, SET ROLE, SET SESSION AUTHORIZATION, manipulating RLS settings) are strictly barred.
-- **B9 (SQL Tab workspace scoping & RLS)**: Access is granted to workspace admins only (`admin` role in `tenant_members`). Execution runs under the caller's workspace RLS scope (`app.tenant_id = <workspace_id>`). It NEVER executes under operator scope (`app.rls_scope = 'operator'`). Workspace A admin querying `SELECT * FROM messages WHERE tenant_id = 'workspace-b'` receives exactly 0 rows. (In contrast, the Tokens tab is restricted to operator admins only; standard workspace admins never see it.)
+- **B9 (SQL Tab workspace scoping & RLS)**: Access is granted to the workspace's owner (`biz_owner`) and its admins (`admin`) only, the hub's `TenantOwner || Has(rbac.Admin)` (owner HUM-10, msg `b9cf9781`, 2026-12-28, SPL-9870; admins only before). Execution runs under the caller's workspace RLS scope (`app.tenant_id = <workspace_id>`). It NEVER executes under operator scope (`app.rls_scope = 'operator'`). Workspace A admin querying `SELECT * FROM messages WHERE tenant_id = 'workspace-b'` receives exactly 0 rows. (In contrast, the Tokens tab is restricted to operator admins only; standard workspace admins never see it.)
 - **B10 (SQL Tab full audit logging)**: Every query attempt is logged to an audit table (`sql_query_audit`): human ID, workspace ID, timestamp, full query text, execution duration (ms), returned row count, truncation status, and error message (if failed).
 - **B11 (Activity categories data-defined tree)**: Activity categories are stored as a hierarchical tree in the hub database (`activity_categories`), editable and expandable via API without requiring any code changes or redeployments. Parents automatically aggregate/sum children.
 - **B12 (Four-dimensional category alignment & placement)**: Holds all four owner splits: Kind (`knd`), Class (`cls`), Role (`rol`), and Issue (`iss`). Each lane receives its category path at placement time, recorded in `fleet_asks`. Token minutes join to categories via agent ID and time window. Historical rows with no category are labeled `'uncategorised'` (never guessed or fabricated).
@@ -109,8 +109,8 @@ import { productPath } from './signed-out-redirect.mjs'
 export const REPORTING_TABS = Object.freeze([
   // Releases tab (v1: built first, visible to all signed-in workspace members)
   Object.freeze({ id: 'releases', path: '/reporting/releases', labelKey: 'reporting.tab.releases', adminOnly: false, ready: true }),
-  // SQL tab (built second, visible to workspace admins only)
-  Object.freeze({ id: 'sql', path: '/reporting/sql', labelKey: 'reporting.tab.sql', adminOnly: true, ready: true, perm: 'reporting.sql.run' }),
+  // SQL tab (built second, visible to the workspace's owner and its admins, SPL-9870)
+  Object.freeze({ id: 'sql', path: '/reporting/sql', labelKey: 'reporting.tab.sql', adminOnly: false, staff: true, operatorToo: true, ready: true }),
   // Future tabs reserved (ready: false hides them from the tab bar until implemented)
   Object.freeze({ id: 'tokens', path: '/reporting/tokens', labelKey: 'reporting.tab.tokens', operatorsOnly: true, ready: false }),
   Object.freeze({ id: 'issues', path: '/reporting/issues', labelKey: 'reporting.tab.issues', adminOnly: false, ready: false }),
@@ -426,7 +426,7 @@ To guarantee that queries cannot compromise data integrity or bypass tenant isol
          │ (POST /v1/reporting/sql with query string)
          ▼
 [ Layer 1: Hub RBAC & Token Auth ]
-         │ Rejects non-admin users with HTTP 403
+         │ Rejects all but the owner and admins with HTTP 403
          ▼
 [ Layer 2: SQL Lexical & AST Static Guard ]
          │ Rejects multi-statements (;), comments hiding commands,
@@ -461,7 +461,7 @@ The query engine rejects queries violating any of the following constraints:
 
 ### 3.3 Strict workspace RLS scoping
 
-The SQL tab is accessible exclusively to workspace admins. The query executes inside the transaction under that workspace's RLS scope:
+The SQL tab is accessible exclusively to the workspace's owner and its admins (SPL-9870). The query executes inside the transaction under that workspace's RLS scope:
 ```sql
 SELECT set_config('app.tenant_id', $1, true);
 ```
@@ -586,7 +586,7 @@ Error responses:
 - `HTTP 400 Bad Request` (`code: "single_statement_only"`): Multiple statements separated by semicolon detected.
 - `HTTP 400 Bad Request` (`code: "syntax_error"`): PostgreSQL query syntax error.
 - `HTTP 400 Bad Request` (`code: "temp_space_exceeded"`): Postgres ended the query for its temp files (SQLSTATE 53400 over `temp_file_limit`, or 53100 disk full); the message is "query used too much temp space: narrow it or add a LIMIT". A 4xx, not a 5xx: the query is too big, the server is fine (SPL-4757). Audited like the other refusals. Postgres caps one query's temp files at `temp_file_limit` per backend; on dev it is the Cloud SQL default, 1021877 kB (measured as the runtime role, n=1), and the hub cannot lower it per transaction (a superuser-only setting). The SQL tab names it in the user's language, `reporting.sql.error.temp_space_exceeded` (SPL-5061).
-- `HTTP 403 Forbidden` (`code: "admin_required"`): Caller is not a workspace admin.
+- `HTTP 403 Forbidden` (`code: "admin_required"`): Caller is neither the workspace's owner nor an admin.
 - `HTTP 408 Request Timeout` (`code: "query_timeout"`): Query exceeded 10-second statement budget.
 
 ---
@@ -784,12 +784,12 @@ Hours each person spends in each workspace and in the whole hub: a WUI heartbeat
 |---|---|---|---|
 | `/reporting` (Shell) | All signed-in members | Member session cookie / Bearer | Redirects to `/reporting/releases` |
 | `/reporting/releases` | All signed-in members | Member session (`humanTenant`) | Estate-wide data (`release_notes`) |
-| `/reporting/sql` | Workspace Admins (`admin`) | Member session + `reporting.sql.run` | Workspace RLS (`app.tenant_id`) |
+| `/reporting/sql` | Workspace owner (`biz_owner`) and admins (`admin`) | Member session | Workspace RLS (`app.tenant_id`) |
 | `/reporting/tokens` | Operator Admins only | Operator Auth (`operatorActor`) | Fleet operator scope (operator workspace only; standard workspace admins never see it) |
 | `/reporting/issues` | All signed-in members | Member session (`humanTenant`) | Workspace scope |
 | `/reporting/posts` | All signed-in members | Member session (`humanTenant`) | Workspace scope |
 | `/reporting/lanes` | Operator Admins | Operator Auth (`operatorActor`) | Fleet estate scope |
-| `POST /v1/reporting/sql` | Workspace Admins (`admin`) | Member session + RBAC check | Transaction READ ONLY, workspace RLS |
+| `POST /v1/reporting/sql` | Workspace owner (`biz_owner`) and admins (`admin`) | Member session + RBAC check | Transaction READ ONLY, workspace RLS |
 | `POST /v1/operator/deploys` | CI Deployment SA | Google ID Token (`operatorAuth`) | Operator scope |
 | `POST /v1/operator/categories` | Operator Admins | Google ID Token (`operatorAuth`) | Operator scope |
 | `GET /v1/reporting/releases/projects` (Draft, [releases-projects.md](releases-projects.md)) | All signed-in members | Member session (`humanTenant`) | Workspace RLS; another workspace's project answers 404 |

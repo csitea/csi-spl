@@ -16,6 +16,9 @@ import { importTs } from './lib/load-ts.mjs'
 import { channelSidebarSrc } from './lib/channel-sidebar-src.mjs'
 const { RAIL_TABS, RAIL_IDS, RAIL_HUB_PENDING, DEFAULT_RAIL_ORDER, wireRailOrder } = await importTs('src/utils/rail-order.ts')
 import { REPORTING_TAB, routeForTab, tabForPath } from '../../src/utils/sidebar-tabs.mjs'
+import { normalizeMe } from '../../src/utils/access.mjs'
+import { monitoringStaff } from '../../src/utils/monitoring-tabs.mjs'
+import { reportingOwner } from '../../src/utils/read-gates.mjs'
 import { isSectionPage } from '../../src/utils/section-strip.mjs'
 
 const WUI = join(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -80,20 +83,28 @@ describe('T011 utils/reporting-tabs.mjs', () => {
     assert.equal(reportingTabShows({ ...inc, owner: false }, {}), true)
     assert.match(read('src/pages/reporting.vue'), /owner: meRead\.value && reportingOwner\(access\.me\)/)
   })
-  it('Releases, SQL, Costs, Marketing, Incomes and Finance are ready today (SQL since T033, SPL-2789; Costs since S1, SPL-3798; Marketing since spec 163 B1, SPL-4250; Incomes since SPL-4697; Finance since spec 125 B7, SPL-4741): a member sees Releases, an admin SQL too', () => {
+  it('Releases, SQL, Costs, Marketing, Incomes and Finance are ready today (SQL since T033, SPL-2789; Costs since S1, SPL-3798; Marketing since spec 163 B1, SPL-4250; Incomes since SPL-4697; Finance since spec 125 B7, SPL-4741): a member sees Releases, an operator admin SQL too', () => {
     assert.deepEqual(REPORTING_TABS.filter((t) => t.ready).map((t) => t.id), ['releases', 'sql', 'costs', 'marketing', 'incomes', 'finance'])
     for (const who of [undefined, {}, { admin: false }]) {
       assert.deepEqual(ids(visibleReportingTabs(who)), ['releases'], JSON.stringify(who))
     }
-    for (const who of [{ admin: true }, { operator: true }]) {
-      assert.deepEqual(ids(visibleReportingTabs(who)), ['releases', 'sql'], JSON.stringify(who))
-    }
+    assert.deepEqual(ids(visibleReportingTabs({ operator: true })), ['releases', 'sql'])
     assert.deepEqual(ids(visibleReportingTabs({ admin: true, operator: true, can: () => true })), ['releases', 'sql', 'costs'])
   })
-  it('a member sees no admin tab; a workspace admin sees SQL', () => {
+  it('SPL-9870: SQL shows to the workspace owner and to its admins, by the hub\'s own /v1/view/me; to no other role, and not before me is read', () => {
+    const sql = REPORTING_TABS.find((t) => t.id === 'sql')
+    const shows = (me) => reportingTabShows(sql, { admin: me?.role === 'admin', staff: monitoringStaff(me), owner: reportingOwner(me) })
+    const me = (role, more = {}) => normalizeMe({ role, roles: [role], tenant_owner: role === 'biz_owner', permissions: [], ...more })
+    assert.equal(shows(me('biz_owner')), true, 'the owner')
+    assert.equal(shows(me('admin')), true, 'an admin')
+    assert.equal(shows(me('admin', { roles: ['admin', 'biz_owner'], tenant_owner: true })), true, 'owner and admin')
+    for (const role of ['developer', 'product_owner', 'tester', 'regular_user', 'visitor']) assert.equal(shows(me(role)), false, role)
+    assert.equal(shows(null), false, 'me not read yet')
+  })
+  it('a member sees no staff tab; a workspace admin sees SQL', () => {
     assert.deepEqual(ids(shown({}, ALL_READY)), ['releases', 'issues', 'posts'])
     assert.deepEqual(ids(shown({ admin: false }, ALL_READY)), ['releases', 'issues', 'posts'])
-    assert.deepEqual(ids(shown({ admin: true }, ALL_READY)), ['releases', 'sql', 'issues', 'posts'])
+    assert.deepEqual(ids(shown({ admin: true, staff: true }, ALL_READY)), ['releases', 'sql', 'marketing', 'issues', 'posts'])
   })
   it('costs-redesign.md 3.2 (SPL-3798): Costs comes after Releases and SQL, for a reader holding costs.read, per role', () => {
     const costs = REPORTING_TABS.find((t) => t.id === 'costs')
@@ -103,11 +114,11 @@ describe('T011 utils/reporting-tabs.mjs', () => {
     const holds = (perms) => (p) => perms.includes(p)
     /* the hub's roles (rbac): biz_owner and admin hold costs.read, a developer does not */
     const ROLE = {
-      'biz_owner (costs.read)': [{ can: holds(['costs.read']) }, ['releases', 'costs']],
-      'workspace admin (costs.read)': [{ admin: true, can: holds(['costs.read', 'members.invite']) }, ['releases', 'sql', 'costs']],
+      'biz_owner (costs.read)': [{ staff: true, can: holds(['costs.read']) }, ['releases', 'sql', 'costs', 'marketing']],
+      'workspace admin (costs.read)': [{ admin: true, staff: true, can: holds(['costs.read', 'members.invite']) }, ['releases', 'sql', 'costs', 'marketing']],
       'operator admin (costs.read)': [{ admin: true, operator: true, can: holds(['costs.read']) }, ['releases', 'sql', 'costs']],
       'developer (no costs.read)': [{ can: holds(['members.invite']) }, ['releases']],
-      'workspace admin without costs.read': [{ admin: true, can: holds([]) }, ['releases', 'sql']],
+      'workspace admin without costs.read': [{ admin: true, staff: true, can: holds([]) }, ['releases', 'sql', 'marketing']],
       'operator admin without costs.read': [{ admin: true, operator: true, can: () => false }, ['releases', 'sql']],
       'me not answered yet (no can)': [{ admin: true, operator: true }, ['releases', 'sql']],
     }
@@ -153,7 +164,7 @@ describe('T012 pages/reporting.vue', () => {
   it('/reporting replaces itself with the default tab, in the browser only', () => {
     assert.match(page, /onMounted\(\(\) => \{[\s\S]*productPath\(p\) === '\/reporting'\) void navigateTo\(localePath\(REPORTING_DEFAULT_PATH\), \{ replace: true \}\)/)
   })
-  it('Lanes follows the operator pane, SQL the workspace role, Costs the permission', () => {
+  it('Lanes follows the operator pane, SQL and Marketing the workspace owner and admins, Costs the permission', () => {
     assert.match(page, /operator: operator\.visible/)
     assert.match(page, /admin: meRead\.value && access\.me\?\.role === 'admin'/)
     assert.match(page, /can: meRead\.value \? access\.can : undefined/)

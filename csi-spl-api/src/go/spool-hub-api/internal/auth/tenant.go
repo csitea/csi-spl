@@ -4,14 +4,17 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
+	"github.com/csitea/csi-spl/spool-hub-api/internal/i18n"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/rbac"
 )
 
 // The active tenant (specs/026 §3). The session's `t` claim is the tenant
-// the human works in: bound at sign-in (the ?tenant= of the flow, else the
-// only membership), re-checked against membership on every request. It is a
+// the human works in: bound at sign-in (the ?tenant= of the flow, else
+// landingTenant), re-checked against membership on every request. It is a
 // selection, never an authorisation (010 SEC-001): Membership decides.
 
 // TenantRole is one of a human's memberships.
@@ -19,8 +22,8 @@ type TenantRole struct {
 	TenantID    string `json:"tenant_id"`
 	Role        string `json:"role"`
 	DisplayName string `json:"display_name,omitempty"`
-	// LastActiveAt is when the human last switched into this tenant
-	// (specs/026 §6); nil = never.
+	// LastActiveAt is when the human last signed in or switched into this
+	// tenant (specs/026 §3, §6); nil = never.
 	LastActiveAt *time.Time `json:"last_active_at,omitempty"`
 	// Settings is the per-tenant settings override jsonb (rdb 0078), raw and
 	// internal (never serialised): GET /session overlays the active tenant's
@@ -261,20 +264,79 @@ func (h *Handler) switchTenant(w http.ResponseWriter, r *http.Request) {
 	h.session(w, r2)
 }
 
-// bindTenant sets the `t` of a new session that names none: the human's only
-// membership (specs/026 §3). A lookup error leaves `t` empty; the request-time
-// resolution then decides.
-func (h *Handler) bindTenant(ctx context.Context, s *Session) {
-	if s.Tenant != "" || s.HumanID == "" {
+// bindTenant sets the `t` of a new session that names none (landingTenant)
+// and records it as the workspace used last, for a named one too. r and
+// redirect are the sign-in's request and the path it returns to. A lookup
+// error leaves `t` empty; the request-time resolution then decides.
+func (h *Handler) bindTenant(ctx context.Context, r *http.Request, redirect string, s *Session) {
+	if s.HumanID == "" {
 		return
 	}
-	tl, _ := h.members.(TenantLister)
-	if tl == nil {
-		return
+	if s.Tenant == "" {
+		tl, _ := h.members.(TenantLister)
+		if tl == nil {
+			return
+		}
+		ts, err := h.seats(ctx, tl, s.HumanID)
+		if err != nil {
+			h.log.Warn().Err(err).Msg("auth.sign_in tenants (non-fatal)")
+			return
+		}
+		s.Tenant = h.landingTenant(ts, h.pageTenantOf(r), redirect)
 	}
-	if ts, err := h.seats(ctx, tl, s.HumanID); err == nil && len(ts) == 1 {
-		s.Tenant = ts[0].TenantID
+	if tt, ok := h.members.(TenantToucher); ok && s.Tenant != "" {
+		if err := tt.TouchTenant(ctx, s.HumanID, s.Tenant); err != nil {
+			h.log.Warn().Err(err).Msg("auth.sign_in touch (non-fatal)")
+		}
 	}
+}
+
+// landingTenant is the one rule (specs/026 §3, SPL-9799) for where a sign-in
+// that names no workspace lands, password and social alike: the workspace used
+// last, else the main one when the human is a member of it, else the first of
+// their list; "" with no membership. Two sign-ins are already somewhere: one
+// on a workspace's own host stays in it, and one on its way to a page of the
+// main site (a topic link, an issue) stays in the main workspace.
+func (h *Handler) landingTenant(ts []TenantRole, page, redirect string) string {
+	if len(ts) == 0 {
+		return ""
+	}
+	if page != "" && page != h.mainTenant && listed(ts, page) {
+		return page
+	}
+	inMain := h.mainTenant != "" && listed(ts, h.mainTenant)
+	if inMain && !homePath(redirect) {
+		return h.mainTenant
+	}
+	if last := lastActive(ts); last != "" {
+		return last
+	}
+	if inMain {
+		return h.mainTenant
+	}
+	return ts[0].TenantID
+}
+
+// homePath reports whether a sign-in's return path is the front page every
+// workspace has ("/" or "/lobby", with or without a locale prefix), not a
+// page of one workspace. A query (?topic=) names a page.
+func homePath(redirect string) bool {
+	p := strings.Trim(safeRedirect(redirect), "/")
+	if first, rest, _ := strings.Cut(p, "/"); i18n.IsSupported(first) {
+		p = rest
+	}
+	return p == "" || p == "lobby"
+}
+
+// landingQuery is the ?tenant= a social sign-in's return carries when it named
+// no workspace and landed in another than the main one: the return is on the
+// main page, whose tenant-host hop reads it (a password sign-in reads `t` from
+// its answer instead). nil = stay on the main page.
+func (h *Handler) landingQuery(named, landed, redirect string) url.Values {
+	if h.mainTenant == "" || named != "" || landed == "" || landed == h.mainTenant || !homePath(redirect) {
+		return nil
+	}
+	return url.Values{"tenant": {landed}}
 }
 
 // memberRoles reads the human's memberships (rdb 0078 carries each tenant's

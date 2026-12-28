@@ -12,6 +12,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
+	"github.com/csitea/csi-spl/spool-hub-api/internal/auth/fakeidp"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/hub"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/wire"
@@ -148,7 +149,15 @@ func TestCrossTenantIdentityActiveTenantSelection(t *testing.T) {
 	a, _ := r.e.tenant()
 	b, _ := r.e.tenant()
 	hs := r.e.st.(store.Humans)
-	alice := store.Identity{Provider: "google", Subject: "alice-sub", Email: "alice@example.com"}
+	// Her own person: a sign-in binds the tenant used last (SPL-9799), and the
+	// Postgres run shares alice-sub across tests. Signed in before the first
+	// seat, her session names no tenant while she then has two.
+	sub := "selector-" + a
+	alice := store.Identity{Provider: "google", Subject: sub, Email: sub + "@example.com"}
+	r.fake.Set(fakeidp.Person{Subject: sub, Email: alice.Email, EmailVerified: true, Name: "FirstName LastName"}, false)
+	if landed := r.signIn(t, ""); strings.Contains(landed, "auth_error") {
+		t.Fatalf("sign-in: %s", landed)
+	}
 	for _, tn := range []string{a, b} {
 		if _, err := hs.Admit(context.Background(), alice, tn, store.AdmitPolicy{BootstrapOwner: true}, time.Now()); err != nil {
 			t.Fatal(err)
@@ -156,12 +165,7 @@ func TestCrossTenantIdentityActiveTenantSelection(t *testing.T) {
 	}
 	aOther := ownedByInvite(t, r.e, a, "other-in-a")
 
-	// Signed in with no tenant: two memberships, none bound.
-	if landed := r.signIn(t, ""); strings.Contains(landed, "auth_error") {
-		t.Fatalf("sign-in: %s", landed)
-	}
-	sv := r.sessionView(t)
-	// >= 2: on the Postgres run other tests seat the same fake person too.
+	sv := r.sessionView(t) // two memberships, none bound
 	has := map[string]bool{}
 	for _, m := range sv.Tenants {
 		has[m.TenantID] = true

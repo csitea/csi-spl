@@ -105,4 +105,9 @@ describe('switchPath', () => {
     const src = readFileSync(new URL('../../src/composables/useTenantSwitch.ts', import.meta.url), 'utf8')
     assert.match(src, /tenantHostUrl\(want, switchPath\(window\.location\.pathname\)\)/)
   })
+  it('SPL-9799: a switch to another host tells the hub first, so "used last" is true', async () => {
+    const { readFileSync } = await import('node:fs')
+    const src = readFileSync(new URL('../../src/composables/useTenantSwitch.ts', import.meta.url), 'utf8')
+    assert.match(src, /if \(hostUrl\) \{\s+await Promise\.race\(\[\s+authClient\.switchTenant\(want\)\.catch\(\(\) => null\),[\s\S]{0,120}REMEMBER_MS\)[\s\S]{0,20}\]\)\s+window\.location\.assign\(hostUrl\)/)
+  })
 })

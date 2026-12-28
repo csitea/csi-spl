@@ -647,10 +647,14 @@ there, or no answer, and it gives the lease back without using the token.
 publisher's last step (`spl_arl_settle`) compares it with the hub. A box
 cannot open the copy it published itself (`own_copy`, 2.1), so the token in
 it is proven at the other end: the publisher sends no login that has no
-renewal token (always on, also with no order).
+renewal token (always on, also with no order). Only a login that was read
+counts as one without a token: a failed read is a failed tick, nothing is
+kept as published, and the next tick tries again.
 
 Cnf `env.box.auth_replicator.standin.order` empty (as it is) = no lease is
-read or taken, everything renews as before.
+read or taken, everything renews as before. A cnf that cannot be read, or
+has no such list, is not "empty": login-check then does not use the token in
+that tick, logs one line and tries again at the next; a stand-in does nothing.
 
 **The stand-in** (`spl-auth-replica-standin.func.sh`, the last step of a
 replicator tick, never on a box that renews itself). Box n of the order
@@ -673,6 +677,14 @@ the next tick does, once the folder is over 5 minutes old and its process is
 gone (the probe ends at 130 s). Only that exact name is removed, never
 `.cred-renew.*`; a symlink of that name is refused.
 
+**The copy it sends.** To open the hub's copy, and to publish the kept login,
+the stand-in puts a copy with the token into a fresh 0700 folder
+`spl-auth-standin.<random>` on `/dev/shm`, a name only this step uses. The
+folder goes when the step is done, and by an EXIT trap when the cron's time
+limit ends the tick. After a KILL the next publisher tick (every 5 min, also
+with no order) or stand-in tick removes it, under the tick lock. The folders
+of the other actions (`spl-auth-replica.*`) are not touched.
+
 **Every way a renewal can end.** The case is that of
 `csi-spl-orc/src/bash/tests/spl-auth-replica-standin.tst.sh`: P the renewing
 box, S a stand-in.
@@ -680,14 +692,15 @@ box, S a stand-in.
 | the end | the lease after it | who is told | case |
 |---|---|---|---|
 | the lease is another box's, or the hub does not answer it | not taken, the token is not used | a line in the log | P4, P6, S2, S6, S11, S12 |
+| the renewing box cannot read the order from the cnf | not read, the token is not used, tried again at the next tick | a line in the log | P12, P12b, S11b |
 | the hub holds a later copy | `BOX-1` (not used) | - | P7 |
 | not started (`renew` exit 3) | `BOX-1` (not used), tried again at the next tick | login-check's note, as before; a stand-in: the log | P5, S7 |
 | renewed, published, read back | `BOX-1` | - | P1, P1b, S1 |
 | the publish answers an error, the hub has it | `BOX-1` (read back) | - | P3, S5 |
-| renewed, the publish fails | `BOX-2`; the renewed login keeps its token (the live login of the renewing box, the folder of a stand-in), each tick tries again, then `BOX-1` | one blocker: at once from a stand-in, for the renewing box once the row is `silent_after_s` (600) old | P2 to P2c, S4 to S4d |
+| renewed, the publish fails | `BOX-2`; the renewed login keeps its token (the live login of the renewing box, the folder of a stand-in), each tick tries again, then `BOX-1`; the same when a read of the login fails once or the tick is ended inside the publish | one blocker: at once from a stand-in, for the renewing box once the row is `silent_after_s` (600) old | P2 to P2c, P11, S4 to S4d, S16, S16b |
 | the hub silent after the renewal | `BOX-2`, then as the row above | the blocker once the hub answers, if it still holds no later copy after that tick's publish | P4b, P4c, S6b to S6d |
 | the tick is killed, the renewal runs on | `BOX-2`; the next ticks wait, then publish it | - | S9, S9b |
-| the renewal fails, or is killed too | `BOX-2` for good: the token may be used | one blocker: at once from the box that saw it fail, else at 600 s | S8, S10 |
+| the renewal fails, or is killed too | `BOX-2` for good: the token may be used | one blocker: at once from the box that saw it fail (a stand-in's tick, or login-check on the renewing box), else at 600 s | P13 to P13c, S8, S10 |
 | the box goes off after it took `BOX-2` | `BOX-2` until it is back and publishes | one blocker at 600 s, from any box that ticks inside its window | P2b, S2b, S2c, S3 |
 | a human signs in meanwhile | that `BOX-2` has ended; a login kept is dropped | - | S2d, S15 |
 
@@ -703,6 +716,12 @@ A blocker that cannot be sent puts `BOX-2` back and is tried again (P10).
   section 9.1, not tried). Decide this before an order is set: for
   example the renewing box holds no token either and renews only from the
   hub's copy, as a stand-in does.
+- **The other order**: a claude on the renewing box refreshes by itself and
+  the box goes off before its publisher ran. The stand-in then finds a free
+  lease and uses the spent token, a second use (by reading, not tried).
+- **One stand-in alone renews once.** It cannot open the copy it published
+  itself (`own_copy`), so when the renewing box stays away nobody renews the
+  second time and the login ends about 8 hours later. Name two or more.
 - With the hub silent for the last 20 minutes no box renews early (rule 2),
   and no blocker leaves; login-check's own warning at 60 minutes and its
   `expired` alert do.

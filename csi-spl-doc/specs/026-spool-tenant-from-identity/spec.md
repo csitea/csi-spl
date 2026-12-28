@@ -62,8 +62,38 @@ check* during the transition (§5).
 ## 3. Human sessions: the active tenant (FR-005)
 
 - The session cookie's `t` claim is now the **active tenant**. It is bound
-  at sign-in: the `?tenant=` of `/start` or native login; otherwise, when the
-  human has **exactly one** membership at sign-in, that one.
+  at sign-in: the `?tenant=` of `/start` or native login; otherwise the
+  workspace the landing rule below gives.
+- **The landing rule** (SPL-9799), one for the password form and the social
+  buttons (`landingTenant`, `internal/auth/tenant.go`). A sign-in that names
+  no workspace lands in:
+  1. the workspace the address is invited to, when an invite is waiting
+     (SPL-1230);
+  2. else the workspace the person **used last** (`last_active_at`, §6),
+     while they are still a member of it;
+  3. else the **main workspace** (the one of the main page,
+     `SPOOL_HUB_WUI_APEX_TENANT`), when they are a member of it;
+  4. else the first of their workspaces, in the order of the drop box.
+
+  With one membership that is that one; with none, `t` stays empty. Two
+  sign-ins are already somewhere and stay there: one on a workspace's own
+  address (a password reset there), and one on its way to a page of the main
+  site (`redirect` is not `/` or `/lobby`, e.g. a topic link) by a member of
+  the main workspace. A hub with no main workspace configured (workspace
+  addresses off) skips step 3.
+  The person is then taken there: the WUI follows `t` of a password sign-in's
+  answer, and a social sign-in's return carries `?tenant=<t>` when it is not
+  the main workspace. The cases:
+  `internal/auth/testdata/sign_in_landing.json`, read by the hub test and the
+  browser test.
+- The WUI's sign-in names a tenant only when the visitor named one: a
+  `?tenant=`, a tenant host, or the tab's remembered workspace. The main page
+  never names the apex tenant it only falls back to, for the social buttons
+  and the password form alike (SPL-9799: it named t1 for everyone, so the
+  hub refused every member of another workspace with `not_allowed`, 010
+  FR-008). Unnamed, the hub applies the landing rule, and the tenant-host hop
+  takes the reader there
+  (`signInTenantFor`, `csi-spl-wui/src/utils/login-workspace.mjs`).
 - `t` is a *selection*, never an authorisation (010 SEC-001 stands): on every
   request the hub re-checks `(human, t)` membership, so a removed member is
   out at once.
@@ -113,7 +143,10 @@ check* during the transition (§5).
   keeps its expiry; an unknown tenant is `403 not_member` like a foreign one.
   Check: `TestWorkspaceSwitch` (memory + `hub-pg.tst.sh`).
 - "Last used": the hub records `last_active_at` per membership on the
-  switch; a session without `t` and with several memberships then gets the
+  switch and at every sign-in that binds a tenant (SPL-9799). With workspace
+  addresses on, a switch is a page load of the other address; the WUI calls
+  the switch endpoint first, for at most 1.5 s, so the hub still hears of it.
+  A session without `t` and with several memberships then gets the
   most recent one instead of 409. **Implemented**: rdb 0044
   `tenant_memberships.last_active_at` (applied dev + prd 2026-09-25 via
   `do_spl_db_bootstrap`), `fallbackTenant` -> `lastActive`. A legacy Host

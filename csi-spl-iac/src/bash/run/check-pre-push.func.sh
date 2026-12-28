@@ -947,7 +947,8 @@ _pp_carry_ext() {  # <part>
     wui) echo "csi-spl-cnf/csi-spl example.env.yaml" ;;
     wui-e2e) echo "csi-spl-cnf/csi-spl csi-spl-doc/blog csi-spl-doc/specs $orc/run/spl-spec-progress.func.sh" \
       "$orc/scripts/wui-e2e-fonts.conf $orc/scripts/perf-budget.py $orc/scripts/render-wui-firebase-json.sh" \
-      "csi-spl-api/src/go/spool-hub-api/internal/hub/openapi.json" ;;
+      "csi-spl-api/src/go/spool-hub-api/internal/hub/openapi.json" \
+      "csi-spl-api/src/go/spool-hub-api/internal/auth/testdata/sign_in_landing.json" ;;
   esac
 }
 # <tree> <part> <record base> <file> -> rc 0 when a test of the part scans

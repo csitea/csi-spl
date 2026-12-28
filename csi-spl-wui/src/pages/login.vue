@@ -127,6 +127,7 @@ import { takeEarlyLoginFlag } from '~/utils/signed-out-hint.mjs'
 import { loadDemo } from '~/utils/demo-info.mjs'
 import { ENDED_QUERY, markSignedIn } from '~/utils/session-recover.mjs'
 import { siteHostOf } from '~/utils/tenant-host-core.mjs'
+import { signInTenantFor } from '~/utils/login-workspace.mjs'
 
 /* .login-front: the layout draws look A's field instead of the wallpaper */
 definePageMeta({ layout: 'login' })
@@ -181,8 +182,10 @@ const ended = computed(() => endedQ.value.value === '1' && session.state !== 'in
 /* said once: a later visit to a bare /login on this browser is not an ending */
 watch(ended, (on) => { if (on) markSignedIn(false) }, { immediate: true })
 const redirect = computed(() => safeRedirect(redirectQ.value.value || '/'))
-/* auth-v1 §1: tenant is optional on start; send the one the viewer reads from */
-const tenant = computed(() => tenantQ.value.value || useSpoolApi().tenant || '')
+/* auth-v1 §1: tenant is optional on start. SPL-9799: never the apex tenant the
+   main page only falls back to: the hub then lands a member of another
+   workspace in it, by social and password sign-in alike */
+const tenant = computed(() => signInTenantFor(tenantQ.value.value, useSpoolApi().tenant, useRuntimeConfig().public.tenant))
 /* SPL-959: the OAuth callback lands on the apex (its registered host). From a
    tenant host, the return path carries ?tenant=<t> so the apex hops back
    there (plugins/tenant-host.client.ts). Native sign-in stays on this host. */

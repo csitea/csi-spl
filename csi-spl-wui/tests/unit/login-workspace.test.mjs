@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { isLoginRoute, LOGIN_APEX_LABEL, loginTabName, loginWorkspaceLabel } from '../../src/utils/login-workspace.mjs'
+import { isLoginRoute, LOGIN_APEX_LABEL, loginTabName, loginWorkspaceLabel, signInTenantFor } from '../../src/utils/login-workspace.mjs'
 
 const WUI = join(dirname(fileURLToPath(import.meta.url)), '../..')
 const layout = readFileSync(join(WUI, 'src/layouts/login.vue'), 'utf8')
@@ -73,5 +73,37 @@ describe('the sign-in tab title (R7 W1)', () => {
   })
   it('app.vue uses it on /login, never the session there', () => {
     assert.match(app, /const tabName = computed\(\(\) => isLoginRoute\(route\.name\)\n\s+\? loginTabName\(loginWorkspaceLabel\([^\n]*\)\)\n\s+: tenantTabName\(session\.claims/)
+  })
+})
+
+// SPL-9799: the main page named the apex tenant (t1) on every sign-in, so the
+// hub refused a member of any other workspace ("no access here yet"). The
+// main page names none now; a named or a page workspace is still sent.
+describe('signInTenantFor', () => {
+  it('names no tenant on the main page when nothing was asked', () => {
+    assert.equal(signInTenantFor('', 't1', 't1'), '')
+    assert.equal(signInTenantFor(undefined, 't1', 't1'), '')
+    assert.equal(signInTenantFor('', '', 't1'), '')
+  })
+  it('sends an explicit ?tenant=, the apex one included', () => {
+    assert.equal(signInTenantFor('globex', 't1', 't1'), 'globex')
+    assert.equal(signInTenantFor('t1', 't1', 't1'), 't1')
+  })
+  it('sends the page workspace of a tenant host or a remembered one', () => {
+    assert.equal(signInTenantFor('', 'acme', 't1'), 'acme')
+  })
+  it('never sends a value that is not a workspace id', () => {
+    assert.equal(signInTenantFor('Bad Name!', 't1', 't1'), '')
+    assert.equal(signInTenantFor('', '-x-', 't1'), '')
+    assert.equal(signInTenantFor(['globex', 'acme'], 't1', 't1'), '')
+  })
+  it('reads an upper-case ?tenant= as the workspace id it is', () => {
+    assert.equal(signInTenantFor(' GLOBEX ', 't1', 't1'), 'globex')
+  })
+  it('the sign-in page passes it to both ways', () => {
+    const page = readFileSync(join(WUI, 'src/pages/login.vue'), 'utf8')
+    assert.match(page, /const tenant = computed\(\(\) => signInTenantFor\(/)
+    assert.match(page, /<SocialAuthButtons [^>]*:tenant="tenant"/)
+    assert.match(page, /<NativeAuthForm [^>]*:tenant="tenant"/)
   })
 })

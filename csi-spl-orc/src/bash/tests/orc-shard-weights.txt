@@ -603,6 +603,7 @@ spl-issue-epic-close-probe.tst.sh 4
 spl-issue-key-rate.tst.sh 2
 spl-issue-lane-orphans.tst.sh 5
 spl-issue-link.tst.sh 12
+spl-issue-next-part.tst.sh 12
 spl-issue-origin-link.tst.sh 8
 spl-issue-owner-question-diss.tst.sh 6
 spl-issue-ref-rewrite.tst.sh 7

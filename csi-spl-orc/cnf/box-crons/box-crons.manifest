@@ -130,6 +130,8 @@ outlook-import      | 0,30 * * * *    | src/bash/scripts/outlook-import-cron.sh 
 zombie-topics     | */15 * * * *    | src/bash/scripts/zombie-topics-cron.sh                  | zombie-topics/cron.log | | desk
 # spec 166 row B8: the night's reflection, gathered and queued once a night on the dispatch holder's box
 reflection        | */15 * * * *    | src/bash/scripts/reflection-cron.sh                     | reflection/cron.log   | | desk
+# spec 157 4.17 (SPL-9829): wip issues with a part on master and nobody on the next one, one note to the dispatch holder; acts on its box
+issue-next-part   | 11,41 * * * *   | src/bash/scripts/issue-next-part-cron.sh                | issue-next-part/cron.log | | desk
 # SPL-4988 (spec 065 L15): a master commit older than the limit has no release note row; posts from the dispatch holder's box
 release-notes-lag-alarm | */15 * * * * | src/bash/scripts/release-notes-lag-alarm-cron.sh | release-notes-lag-alarm/cron.log | | desk
 # SPL-7426 (owner HUM-10 2026-12-08: a box must not overreach its CPU band): over its band high the every-minute crons of

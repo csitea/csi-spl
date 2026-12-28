@@ -340,12 +340,14 @@ spl_reflection_zombie() {
   echo "${out:-(no zombie sweep summary in the log)}"
 }
 
-# spl_reflection_stalled <until epoch> <stderr file>: section 7. A source that
+# spl_reflection_stalled <until epoch> <stderr file> [hours]: section 7. A
+# commit on REFLECTION_REF keeps an issue off the list for [hours], default 72;
+# do_spl_issue_next_part asks with 0 (SPL-9829). A source that
 # cannot be read is one "(not read: ...)" line and the section stops there: a
 # list judged on part of its sources would name live work as stalled. A judge
 # that fails is one more such line, never an empty section (b14-01).
 spl_reflection_stalled() {
-  local u="$1" err="$2" w out why=""
+  local u="$1" err="$2" h="${3:-72}" w out why=""
   w="$(mktemp -d)" || { echo "(not read: no temp dir)"; return 0; }
   if ! spl_reflection_wip_read >"$w/issues.json" 2>"$err" ||
     ! jq -e '((.result // .).issues // null) | type == "array"' "$w/issues.json" >/dev/null 2>&1; then
@@ -363,7 +365,7 @@ spl_reflection_stalled() {
   fi
   if [[ -n "$why" ]]; then
     echo "(not read: $why)"
-  elif out="$(spl_reflection_stalled_judge "$w" "$((u - 72 * 3600))" 2>"$err")"; then
+  elif out="$(spl_reflection_stalled_judge "$w" "$((u - h * 3600))" 2>"$err")"; then
     printf '%s\n' "$out"
   else
     echo "(not read: the judge failed: $(spl_reflection_why "$err"))"
@@ -494,6 +496,8 @@ spl_reflection_review_msgs() {
 # spl12 (a slug), never as the start of SPL-123. A wip epic is never listed:
 # briefs file under spec epics and their child issues carry them (SPL-7285,
 # ruling c-001 d71a1645); one line after the list counts the epics left out.
+# A review branch commit whose subject is on REFLECTION_REF has landed (the land
+# rebases it to a new sha): it is not waiting and keeps nothing off (SPL-9829).
 spl_reflection_stalled_judge() {
   python3 - "$1" "$2" <<'PY'
 import json, re, sys
@@ -507,15 +511,18 @@ issues = [i for i in issues if i.get("kind") != "epic"]
 lanes = [l for l in load("lanes").get("lanes") or [] if l.get("state", "live") == "live"]
 live = {"open", "acked", "queued", "placing", "needs_owner"}
 asks = [a for a in load("asks").get("asks") or [] if a.get("state") in live]
-subj = []
-for f in ("messages", "review"):
+recs = {"messages": [], "review": []}
+for f in recs:
     for rec in open(f"{w}/{f}.z", encoding="utf-8", errors="replace").read().split("\0"):
         at, _, s = rec.lstrip("\n").partition("\t")
         try:
-            subj.append((datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp(), at, s))
+            recs[f].append((datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp(), at, s))
         except ValueError:
             continue
-subj.sort(key=lambda e: -e[0])
+subj = sorted(recs["messages"], key=lambda e: -e[0])
+head = lambda s: s.lstrip("\n").partition("\n")[0].strip()
+landed = {head(s) for _, _, s in subj}
+waiting = [s for _, _, s in recs["review"] if head(s) not in landed]
 def rx(key):
     p, _, n = key.partition("-")
     return re.compile(r"(?<![A-Za-z0-9])" + re.escape(p) + r"-?" + re.escape(n) + r"(?![0-9])", re.I)
@@ -525,7 +532,7 @@ num = lambda k: int(re.sub(r"\D", "", k) or 0)
 n = 0
 for i in sorted(issues, key=lambda i: num(i["key"])):
     r = rx(i["key"])
-    if any(r.search(t) for t in lane_text) or any(r.search(t) for t in ask_text):
+    if any(r.search(t) for text in (lane_text, ask_text, waiting) for t in text):
         continue
     last = next(((e, at) for e, at, s in subj if r.search(s)), None)
     if last and last[0] >= cut:

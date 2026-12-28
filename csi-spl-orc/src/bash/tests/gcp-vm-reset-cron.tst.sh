@@ -55,7 +55,7 @@ fi
 
 # 4
 row=$(grep -E '^gcp-vm-reset ' "$ORC/cnf/box-crons/box-crons.manifest" | tr -s ' ')
-[[ "$row" == "gcp-vm-reset | */5 * * * * | src/bash/scripts/gcp-vm-reset-cron.sh | gcp-vm-reset/cron.log | | desk | home" && -x "$SCRIPT" ]] \
+[[ "$row" == "gcp-vm-reset | 3-59/5 * * * * | src/bash/scripts/gcp-vm-reset-cron.sh | gcp-vm-reset/cron.log | | desk | home" && -x "$SCRIPT" ]] \
   && pass "4. the manifest row: every 5 min, desk, home; the script is executable" || fail "4. manifest row: '$row'"
 
 # 5

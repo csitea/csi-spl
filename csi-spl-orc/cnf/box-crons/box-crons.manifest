@@ -5,6 +5,10 @@
 # One row per job, fields separated by `|` (blanks around a field trimmed):
 #   name     - the tag suffix, [a-z0-9-]+, unique
 #   schedule - the five cron fields, or @reboot
+#              A 5-minute row names its start minute, `N-59/5` with N 0..4,
+#              so the 5-minute jobs do not all start in one minute (SPL-9918,
+#              spec 206 section 4l; install-box-crons.tst.sh case 17 caps a
+#              minute). Leave the auth-replica pair together, account moves 2 later.
 #   script   - relative to csi-spl-orc; run with /bin/bash
 #   log      - relative to BOX_CRONS_STATE_DIR (default /var/csi/csi-spl);
 #              stdout and stderr are appended to it
@@ -60,16 +64,16 @@ lane-rotate       | * * * * *       | src/bash/scripts/lane-rotate-cron.sh      
 uplink-probe      | * * * * *       | src/bash/scripts/uplink-probe-cron.sh                   | uplink-probe/cron.log |
 qas-ci-accept     | 23 * * * *      | src/bash/scripts/qas-ci-accept-cron.sh                  | qas-ci-accept/cron.log | | desk
 owner-digest      | 7 * * * *       | src/bash/scripts/owner-digest-cron.sh                   | owner-digest/cron.log | | desk
-issue-close-landed | */5 * * * *     | src/bash/scripts/issue-close-landed-cron.sh             | issue-close-landed/cron.log | | desk:rsp
+issue-close-landed | 1-59/5 * * * *  | src/bash/scripts/issue-close-landed-cron.sh             | issue-close-landed/cron.log | | desk:rsp
 # spec 150 3.4 item 4 (SPL-4813): the discussions' priorities reach their issues and lanes; acts on the dispatch holder's box
-topic-prio-sync   | */5 * * * *     | src/bash/scripts/topic-prio-sync-cron.sh                | topic-prio-sync/cron.log | | desk | home
+topic-prio-sync   | 1-59/5 * * * *  | src/bash/scripts/topic-prio-sync-cron.sh                | topic-prio-sync/cron.log | | desk | home
 # SPL-9726 (spec 034 FR-RI-005): the 10th issue of a discussion starts its re-incarnation; acts on the dispatch holder's box,
 # off until cnf env.box.discussion_over_limit.workspaces turns a workspace on
-discussion-over-limit | */5 * * * * | src/bash/scripts/discussion-over-limit-cron.sh          | discussion-over-limit/cron.log |
-done-claim-check  | */5 * * * *     | src/bash/scripts/done-claim-check-cron.sh               | done-claim-check/cron.log |
+discussion-over-limit | 2-59/5 * * * * | src/bash/scripts/discussion-over-limit-cron.sh          | discussion-over-limit/cron.log |
+done-claim-check  | 2-59/5 * * * *  | src/bash/scripts/done-claim-check-cron.sh               | done-claim-check/cron.log |
 # spec 206 F2 row R05 (SPL-7812): a box off the dispatch lease verifies the R7 PASS lines whose reviewer or author is on it; one review-verified: note to the holder, as role seat 1
-review-verify     | */5 * * * *     | src/bash/scripts/review-verify-cron.sh                  | review-verify/cron.log | | desk
-archived-seats-free | */5 * * * *   | src/bash/scripts/archived-seats-free-cron.sh            | archived-seats-free/cron.log | | desk
+review-verify     | 4-59/5 * * * *  | src/bash/scripts/review-verify-cron.sh                  | review-verify/cron.log | | desk
+archived-seats-free | 3-59/5 * * * * | src/bash/scripts/archived-seats-free-cron.sh            | archived-seats-free/cron.log | | desk
 # SPL-9614 (owner msg 0818a9e4): the lanes of an archived discussion are closed 30 s after the archive; ticks every 10 s inside its minute
 archived-seats-tick | * * * * *     | src/bash/scripts/archived-seats-tick-cron.sh            | archived-seats-tick/cron.log | | desk
 # spec 179 row B5: a paused discussion's lanes end at a safe point (no need to stand by); its Resume re-enqueues them
@@ -79,7 +83,7 @@ lane-self-check   | */2 * * * *     | src/bash/scripts/lane-self-check-cron.sh  
 issue-key-rate    | 53 6 * * 1      | src/bash/scripts/issue-key-rate-cron.sh                 | issue-key-rate/cron.log | | | home
 # SPL-8010: the main checkout every other row (and ~25 more lines) runs from follows trunk on its own, not only on a spawn;
 # fast-forward only: a dirty, off-trunk or diverged checkout is reported once and left as it is
-main-checkout-ff  | */5 * * * *     | src/bash/scripts/main-checkout-ff-cron.sh               | main-checkout-ff/cron.log |
+main-checkout-ff  | 4-59/5 * * * *  | src/bash/scripts/main-checkout-ff-cron.sh               | main-checkout-ff/cron.log |
 # SPL-8237 (owner HUM-10, t1 e30beab4): every cnf env.box.lane_rebase_every_min minutes (5) fetch --all --prune, rebase each lane
 # with unlanded commits onto origin/master (never mid-check or mid-push; a conflict aborted + noted), note other lanes' overlapping branches
 lane-rebase       | * * * * *       | src/bash/features/spawn-agents/scripts/lane-rebase-tick.sh | lane-rebase/cron.log | | desk
@@ -104,7 +108,7 @@ fx-rates-fetch    | 37 16 * * *     | src/bash/scripts/fx-rates-fetch-cron.sh   
 tax-sync          | 43 4-7 * * 3    | src/bash/scripts/tax-sync-cron.sh                       | tax-sync/cron.log     | | | finance,finance-standby
 push-orphan-check | * * * * *       | src/bash/scripts/push-orphan-check-cron.sh              | push-orphan-check/cron.log |
 restore-drill-red-note | 7,37 * * * *  | src/bash/scripts/restore-drill-red-note-cron.sh         | restore-drill-red-note/cron.log |
-login2-sync       | */5 * * * *     | src/bash/scripts/login2-sync-cron.sh                    | login2-sync/cron.log  |
+login2-sync       | 1-59/5 * * * *  | src/bash/scripts/login2-sync-cron.sh                    | login2-sync/cron.log  |
 # SPL-7877: this box's agy login, newer only, to each SPOOL_LOGIN_PEERS tag (only the refresher box names peers)
 # No roles: installed everywhere, a no-op without peers; the cron snitch, missing, calls it MISSING only where box.env
 # names SPOOL_LOGIN_PEERS (SKIPPED reason=acts elsewhere, SPL-8474)
@@ -122,10 +126,10 @@ auth-replicator   | */5 * * * *     | src/bash/scripts/auth-replicator-cron.sh  
 # agent user's and the UI user's ~/.claude.json gets every move between the owner's trusted accounts, 2 min after the replicator.
 claude-account-moves | 2-59/5 * * * * | src/bash/scripts/claude-account-moves-cron.sh          | claude-account-moves/cron.log |
 file-streams      | * * * * *       | src/bash/scripts/file-stream-follow-cron.sh             | file-streams/cron.log | | desk:any
-weekly-limit-alert | */5 * * * *    | src/bash/scripts/weekly-limit-alert-cron.sh             | weekly-limit-alert/cron.log | | desk
+weekly-limit-alert | 4-59/5 * * * * | src/bash/scripts/weekly-limit-alert-cron.sh             | weekly-limit-alert/cron.log | | desk
 agent-model-audit | 17 6 * * *    | src/bash/scripts/agent-model-audit-cron.sh              | agent-model-audit/cron.log | | desk
 # SPL-4964: the queue waits, the boxes are idle, nothing landed: one post naming the hold (spec 146)
-fleet-stopped-alarm | */5 * * * *   | src/bash/scripts/fleet-stopped-alarm-cron.sh            | fleet-stopped-alarm/cron.log | | desk
+fleet-stopped-alarm | 4-59/5 * * * * | src/bash/scripts/fleet-stopped-alarm-cron.sh            | fleet-stopped-alarm/cron.log | | desk
 # SPL-4816: a box relay link stuck > 7 min alerts the box topic's seat (owner msg 7e8d02b4)
 box-link-watch      | * * * * *       | src/bash/scripts/box-link-watch-cron.sh                   | box-link-watch/cron.log | | desk
 # spec 180 FR-10 (SPL-5784): the Outlook calendar sync tick; the action keeps the 06:30-20:30 Europe/Helsinki Mon-Fri window
@@ -143,7 +147,7 @@ release-notes-lag-alarm | */15 * * * * | src/bash/scripts/release-notes-lag-alar
 cpu-guard           | * * * * *          | src/bash/scripts/cpu-guard-cron.sh | cpu-guard/cron.log | | | cpu-guard
 # reliability round (spec 146, SPL-4064): one row per box check; row 10 runs
 # in workflow 45_db-backup.yml. Cadences: csi-spl-doc/specs/146-reliability-round/tasks.md section 4.
-rel-systemd-unit    | */5 * * * *        | src/bash/scripts/rel-systemd-unit-cron.sh | rel/systemd-unit.log |
+rel-systemd-unit    | 1-59/5 * * * *     | src/bash/scripts/rel-systemd-unit-cron.sh | rel/systemd-unit.log |
 rel-reboot-required | 7 4 * * *          | src/bash/scripts/rel-reboot-required-cron.sh | rel/reboot-required.log |
 rel-cert-expiry     | 13 6 * * *         | src/bash/scripts/rel-cert-expiry-cron.sh | rel/cert-expiry.log |
 rel-external-api    | * * * * *          | src/bash/scripts/rel-external-api-cron.sh | rel/external-api.log |
@@ -151,7 +155,7 @@ rel-tmux-health     | * * * * *          | src/bash/scripts/rel-tmux-health-cron
 rel-orphan-process  | 11,41 * * * *      | src/bash/scripts/rel-orphan-process-cron.sh | rel/orphan-process.log |
 rel-docker-prune    | 29 * * * *         | src/bash/scripts/rel-docker-prune-cron.sh | rel/docker-prune.log |
 rel-gh-runner       | 3,18,33,48 * * * * | src/bash/scripts/rel-gh-runner-cron.sh | rel/gh-runner.log |
-rel-clock-sync      | */5 * * * *        | src/bash/scripts/rel-clock-sync-cron.sh | rel/clock-sync.log |
+rel-clock-sync      | 2-59/5 * * * *     | src/bash/scripts/rel-clock-sync-cron.sh | rel/clock-sync.log |
 rel-cron-snitch     | */5 * * * *        | src/bash/scripts/rel-cron-snitch-cron.sh | rel/cron-snitch.log |
 rel-box-beat        | * * * * *          | src/bash/scripts/rel-box-beat-cron.sh | rel/box-beat.log |
 # reliability round row 13 (SPL-7330, spec 071): the daily read-only box OS check (baseline drift + seat start checks); a note to the orchestrator per new set of findings
@@ -163,7 +167,7 @@ agent-steps-log    | * * * * *          | src/bash/scripts/agent-steps-log-cron.
 evlog-read         | 43 * * * *         | src/bash/scripts/evlog-read-cron.sh | evlog-read/cron.log | | desk | home
 # SPL-8043 (owner t1 382888cb, poll answer ca44ba1d item 3): a GCP VM box benched >= 20 min whose ssh probe fails is reset (csi-spl-iac
 # do_gcp_vm_reset_if_benched, once per 60 min per box, as the VM project's SA); off until cnf env.box.vm_reset.enabled (prd.env.yaml)
-gcp-vm-reset       | */5 * * * *        | src/bash/scripts/gcp-vm-reset-cron.sh | gcp-vm-reset/cron.log | | desk | home
+gcp-vm-reset       | 3-59/5 * * * *     | src/bash/scripts/gcp-vm-reset-cron.sh | gcp-vm-reset/cron.log | | desk | home
 # TEMPORARY (SPL-7089, owner t1 a344d18a msg 3cb3d632): every 2 h the orch lease holder's box sends the Qto prompt doc
 # "Orchestrator: 2-hourly spawn-queue review" to the holder; replaced by spec 187 scheduled tasks firing a prompt (SPL-2398)
 orch-prompt-tick   | 13 */2 * * *       | src/bash/scripts/orch-prompt-tick-cron.sh | orch-prompt-tick/cron.log | | desk

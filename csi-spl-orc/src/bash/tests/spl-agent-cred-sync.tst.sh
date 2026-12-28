@@ -60,6 +60,16 @@
 #      same bytes; a file that is no JSON: FAILED, the old one stays; agy is
 #      never touched; a source that serves the read ops alone is enough; the
 #      copy lands another login and answers its sha: FAILED, the old one back
+#  19. (SPL-9889) CRED_REPLACE_ONLY=<label>: a sign-in of another account between
+#      the sync's read and its write (whole, its token file alone, the token file
+#      gone; the target here or a peer), or between the two writes -> REFUSED,
+#      exit 2, the new login untouched; one during a proof that fails stays;
+#      another label or none at the first read -> REFUSED, exit 2; the named
+#      account -> replaced though older, proven; its own failed proof -> put
+#      back; another form, no go or slot 2 -> FATAL, exit 1
+#  20. (SPL-9889) LOGIN_CLAUDE_BIN: a failing claude first in the system part of
+#      the PATH is started 0 times, the named one proves; no executable file ->
+#      FATAL, exit 1, nothing written
 #   CONTROL (red): cases 1, 2, 3, 4, 5, 10, 11, 13, 14 and 16 each FAIL on a copy of the action with
 #   that guard taken out
 #------------------------------------------------------------------------------
@@ -67,6 +77,10 @@ set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 source "$TEST_DIR/test-lib.inc.sh"
 fails=0
+# no login and no claude of this box: HOME is an empty dir, getent knows no other.
+# A function, for the helper puts the system dirs first on its PATH.
+export HOME="$T/nohome" T; mkdir -p "$HOME"
+getent() { echo "x:x:1:1::$T/nohome:/bin/sh"; }; export -f getent
 
 SECRET="fake-refresh-token-$$"
 ME="$(id -un)"; CRED="$PROJ_ROOT/src/bash/scripts/agent-login-cred.sh"
@@ -294,6 +308,67 @@ EOF
   [[ $rc == 1 && "$out" == *"FAILED the copy of file 1"*restored* ]] && grep -q at-WRONG "$T/c18landed" &&
     cmp -s "$T/c18old" "$PH/.claude/.credentials.json" && [[ ! -s "$PLOG" ]] || { echo "  rc=$rc out=$out"; return 1; }
 }
+# 19: signin DIR both|cred|gone: what another person's sign-in leaves in DIR
+signin() { [[ "$2" == gone ]] && { rm -f "$1/.claude/.credentials.json"; return; }
+  cp "$T/new/.claude/.credentials.json" "$1/.claude/.credentials.json"; [[ "$2" == cred ]] || cp "$T/new/.claude.json" "$1/.claude.json"; }
+export -f signin
+same() { cmp -s "$1/.claude/.credentials.json" "$2/.claude/.credentials.json" && cmp -s "$1/.claude.json" "$2/.claude.json"; }
+# c19_fix DIR: DIR holds uuid-b's login (kept in $T/old), the other home an older one of uuid-a
+c19_fix() { local src="$HH"; [[ "$1" == "$HH" ]] && src="$PH"; reset; rm -rf "$T/new" "$T/old"
+  mkclaude "$src" .claude 1861920000000 uuid-a .claude.json; mkclaude "$T/new" .claude 1900000000000 uuid-c .claude.json
+  mkclaude "$1" .claude 1893456000000 uuid-b .claude.json; mkclaude "$T/old" .claude 1893456000000 uuid-b .claude.json; }
+# c19_run R DIR HOOK [VAR=value...]: the sync into DIR; HOOK "<op> <what>" signs in when the peer gets <op>
+c19_run() { local r="$1" d="$2" s=box-a t=box-b h="$3"; shift 3; [[ "$d" == "$HH" ]] && { s=box-b; t=box-a; }
+  "$r" CRED_VENDOR=claude CRED_SRC_BOX=$s CRED_DST_BOX=$t DRY_RUN=0 CRED_REPLACE_ACCOUNT="$GO" CRED_REPLACE_ONLY="$(lab uuid-b)" \
+    CRED_PEER_CMD="h() { [[ \"\$2\" != ${h% *} ]] || signin $d ${h#* }; $PCMD \"\$@\"; }; h" "$@"; }
+c19_race() { local r="$1" out rc v d op what want
+  for v in "$HH fget both" "$HH fget cred" "$HH fget gone" "$HH facctget both" "$PH fput both" "$PH facctput both"; do
+    read -r d op what <<<"$v"; c19_fix "$d"; want="$T/new"
+    [[ "$what" == both ]] || { want="$T/want"; rm -rf "$want"; cp -r "$T/old" "$want"; signin "$want" "$what"; }
+    out="$(c19_run "$r" "$d" "$op $what")"; rc=$?; ALL+="$out"
+    [[ $rc == 2 && "$out" == *REFUSED* && ! -s "$PLOG" && -z "$(find "$d" -name '.cred-in*' -o -name '.acct-in*' -o -name '.claude.json.bak*')" ]] &&
+      { same "$want" "$d" || [[ "$what" == gone && ! -e "$d/.claude/.credentials.json" ]]; } || { echo "  ${v#*/h } rc=$rc out=$out"; return 1; }
+  done
+}
+c19_proof() { local r="$1" out rc
+  c19_fix "$HH"; printf '#!/bin/bash\nsignin %q both\necho please run /login\n' "$HH" > "$HH/.local/bin/claude"
+  out="$(c19_run "$r" "$HH" "- -")"; rc=$?; ALL+="$out"
+  [[ $rc == 1 && "$out" == *"FAILED the claude -p proof"*"(left left)"* ]] && same "$T/new" "$HH" || { echo "  rc=$rc out=$out"; return 1; }
+}
+c19_label() { local r="$1" out rc v
+  for v in uuid-c none; do
+    c19_fix "$HH"; if [[ $v == none ]]; then echo '{}' > "$HH/.claude.json"; else signin "$HH" both; fi
+    rm -rf "$T/was"; cp -r "$HH" "$T/was"; out="$(c19_run "$r" "$HH" "- -")"; rc=$?; ALL+="$out"
+    [[ $rc == 2 && "$out" == *"REFUSED the target's main login ("*"is not the account named"* && ! -s "$PLOG" ]] && diff -r "$T/was" "$HH" || { echo "  $v rc=$rc out=$out"; return 1; }
+  done
+}
+c19_named() { local r="$1" out rc d
+  for d in "$HH" "$PH"; do
+    c19_fix "$d"; out="$(c19_run "$r" "$d" "- -")"; rc=$?; ALL+="$out"
+    [[ $rc == 0 && "$out" == *"replaced the account $(lab uuid-b) with $(lab uuid-a)"*"proof is ok"* && "$(jq -r .oauthAccount.accountUuid "$d/.claude.json")" == uuid-a ]] &&
+      grep -q 1861920000000 "$d/.claude/.credentials.json" || { echo "  rc=$rc out=$out"; return 1; }
+    c19_fix "$d"; out="$(c19_run "$r" "$d" "- -" FAKE_PROOF_OUT='please run /login')"; rc=$?; ALL+="$out"
+    [[ $rc == 1 && "$out" == *"(restored restored)"* ]] && same "$T/old" "$d" || { echo "  put back rc=$rc out=$out"; return 1; }
+  done
+}
+c19_form() { local r="$1" out rc v
+  for v in CRED_REPLACE_ONLY=uuid-b "CRED_REPLACE_ONLY=$(lab uuid-b)0" CRED_REPLACE_ACCOUNT= CRED_SLOT=2; do
+    c19_fix "$HH"; out="$(c19_run "$r" "$HH" "- -" "$v")"; rc=$?; ALL+="$out"
+    [[ $rc == 1 && "$out" == *"FATAL CRED_REPLACE_ONLY must be"* ]] && same "$T/old" "$HH" || { echo "  $v rc=$rc out=$out"; return 1; }
+  done
+}
+# 20: a copy of the tree whose helper has $T/sys first in the system part of its PATH
+c20_bin() { local run="$1" out rc d="$T/my bin" v
+  sed "s|^PATH=\"/usr/local/sbin|PATH=\"$T/sys:/usr/local/sbin|" "$CRED" > "$T/cred-sys.sh"; grep -q "^PATH=\"$T/sys:" "$T/cred-sys.sh" || return 1; mkdir -p "$T/sys" "$d"
+  printf '#!/bin/bash\necho sys >> %q\necho please run /login\n' "$T/sys.log" > "$T/sys/claude"
+  printf '#!/bin/bash\necho named >> %q\necho ok\n' "$T/sys.log" > "$d/claude"; chmod +x "$T/sys/claude" "$d/claude"; : > "$d/plain"
+  for v in "$d/claude" "$d/plain" "$d/none" "$d" claude; do
+    c19_fix "$PH"; rm "$PH/.local/bin/claude"; : > "$T/sys.log"
+    out="$($run CRED_VENDOR=claude CRED_SRC_BOX=box-a CRED_DST_BOX=box-b DRY_RUN=0 CRED_REPLACE_ACCOUNT="$GO" LOGIN_CLAUDE_BIN="$v" CRED_PEER_CMD="${PCMD/"bash $CRED"/"bash $T/cred-sys.sh"}")"; rc=$?; ALL+="$out"
+    if [[ "$v" == "$d/claude" ]]; then [[ $rc == 0 && "$out" == *"proof is ok"* && "$(cat "$T/sys.log")" == named ]]
+    else [[ $rc == 1 && "$out" == *"FATAL LOGIN_CLAUDE_BIN"* && ! -s "$T/sys.log" ]] && same "$T/old" "$PH"; fi || { echo "  ${v##*/} rc=$rc started=$(tr '\n' ' ' < "$T/sys.log") out=$out"; return 1; }
+  done
+}
 c5_quiet() { local all="$1"
   [[ -n "$all" && "$all" != *"$SECRET"* && "$all" != *"$T"* && "$all" != *uuid-* && "$all" != *antigravity* && "$all" != *credentials* &&
      "$all" != *auth.x.ai* && "$all" != *auth.json* ]] ||
@@ -429,6 +504,13 @@ chk c18_agy run && pass "18. agy to such a target: its files as they are" || fai
 chk c18_fput run && pass "18. fput there: a cut login writes nothing, exit 1; a claude login under another name is stripped" || fail "18e. $(cat "$T/msg")"
 chk c18_readonly run && pass "18. such a target here, a source that serves the read ops alone: stripped, not FAILED" || fail "18f. $(cat "$T/msg")"
 chk c18_wrong run && pass "18. the copy lands another login: FAILED, exit 1, the old login is back, no proof" || fail "18g. $(cat "$T/msg")"
+
+chk c19_race run && pass "19. another sign-in between the read and a write: REFUSED, exit 2, the new login untouched" || fail "19a. $(cat "$T/msg")"
+chk c19_proof run && pass "19. another sign-in during a proof that fails: it stays" || fail "19b. $(cat "$T/msg")"
+chk c19_label run && pass "19. another label, or none, at the first read: REFUSED, exit 2, nothing written" || fail "19c. $(cat "$T/msg")"
+chk c19_named run && pass "19. the named account: replaced though older, proven; a failed proof: put back" || fail "19d. $(cat "$T/msg")"
+chk c19_form run && pass "19. CRED_REPLACE_ONLY of another form, without the go or for slot 2: FATAL, exit 1" || fail "19e. $(cat "$T/msg")"
+chk c20_bin run && pass "20. LOGIN_CLAUDE_BIN: that program alone proves, the failing claude of the PATH starts 0 times; no executable: FATAL" || fail "20. $(cat "$T/msg")"
 
 chk c5_quiet "$ALL" && pass "5. every output: sha prefixes and labels only, no token, path or account id" || fail "5. $(cat "$T/msg")"
 

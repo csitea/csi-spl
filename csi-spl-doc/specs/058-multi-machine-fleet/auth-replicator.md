@@ -205,6 +205,19 @@ account pairs `login:<account uuid>:<org uuid>><same>` -> true, beside
 `knownAccounts`), which its "another account" dialog keeps; the replicator
 does not write that key.
 
+A caller that asks a person first (SPL-9889) names two more parameters of the
+sync. `CRED_REPLACE_ONLY=acct-<8 hex>`, with `CRED_REPLACE_ACCOUNT`: the go
+replaces a main login only while it is still that account. The sync checks the
+label at its own read, and the helper checks it again on the target box, with
+the sha of the token file, directly before each write; anything else (another
+sign-in, a renewal in between, no label) is REFUSED, exit 2, and a login signed
+in meanwhile stays, also when the proof fails. The check and the `mv` are two
+steps: a sign-in in the short gap between them is not seen.
+`LOGIN_CLAUDE_BIN=<absolute path on the target box>`: the proof runs exactly
+that program, whatever the PATH holds; no executable file there is a FATAL,
+exit 1, before anything is written. The replicator sets neither. Tests:
+`spl-agent-cred-sync.tst.sh` cases 19 and 20.
+
 A proof that answers `limited` (the login signs in, its usage limit is spent)
 keeps the copy under `CRED_ALWAYS`; `expired` or `unknown` still puts the old
 files back. Every run logs one line, sha prefixes and the expiry only:

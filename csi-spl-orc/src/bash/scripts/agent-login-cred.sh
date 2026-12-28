@@ -70,6 +70,10 @@
 #   agent-login-cred.sh fput     FILE TS    stdin -> FILE as put does (temp + mv,
 #                                600, the old one kept as FILE.bak-cred-TS); "<sha12>"
 #                                (a claude login is stripped as put does)
+#   fput and facctput take four more args, LABEL JSON CRED SHA (SPL-9889): written
+#                                only while JSON's account label is LABEL and CRED's
+#                                sha12 is SHA ("none" = no file), read directly before
+#                                the mv; else "refused", exit 1, nothing written
 #   agent-login-cred.sh facct    FILE       the account label of a .claude.json FILE
 #   agent-login-cred.sh facctget FILE       its {oauthAccount, hasCompletedOnboarding}
 #   agent-login-cred.sh facctmail FILE      the sha256 (64 hex) of the account's email,
@@ -77,11 +81,16 @@
 #   agent-login-cred.sh facctput FILE TS    acctput into FILE, kept first as .bak-cred-TS
 #   agent-login-cred.sh frestore FILE TS [new]  FILE.bak-cred-TS back to FILE; with
 #                                no .bak and "new" (the copy made FILE) it is removed,
-#                                else kept; prints "restored|removed|kept"
+#                                else kept; prints "restored|removed|kept". With "-" or
+#                                new, then SHA LABEL JSON (SPL-9889): only while FILE's
+#                                sha12 is SHA or JSON's label is LABEL, else "left"
 #   agent-login-cred.sh fhas     FILE       "yes" when FILE exists (an empty one too:
 #                                a marker of the login, SPL-7877), else "no"
 #   agent-login-cred.sh fprobe   BIN ENV ARG...  the probe with <home>/.local/bin/BIN
-#                                (else BIN on PATH), ENV "NAME=<dir under home>" or "-"
+#                                (else BIN on PATH), ENV "NAME=<dir under home>" or "-";
+#                                a BIN that starts with / is run as it is (SPL-9889)
+#   agent-login-cred.sh fexec    BIN        "yes" when BIN is an absolute path of a file
+#                                the agent user may execute, else "no"
 # The renewal token (SPL-9559, spec 058 section 9.4): only one box renews the
 # fleet's Claude login. THIS box decides from its own box.env, whoever writes:
 # with SPOOL_LOGIN_RENEW=0, put and fput drop refreshToken and
@@ -341,20 +350,40 @@ lc_fput_in() {
   lc_strip_renewal "$1"
 }
 
+# lc_guard_set [LABEL JSON CRED SHA]: what lc_guard asks for; no args = nothing
+LC_GUARD=()
+lc_guard_set() {
+  [ $# = 0 ] && return 0
+  [[ $# == 4 && "$1" =~ ^acct-[0-9a-f]{8}$ && "$4" =~ ^(none|[0-9a-f]{12})$ ]] || { echo "usage: the guard is LABEL JSON CRED SHA" >&2; exit 2; }
+  LC_GUARD=("$1" "$(lc_rel "$2")" "$(lc_rel "$3")" "$4")
+}
+
+# lc_guard: 0 while the login here is still the one the caller read (SPL-9889).
+# Both files count: a sign-in writes them one after the other.
+lc_guard() {
+  [ ${#LC_GUARD[@]} = 0 ] && return 0
+  [ "$(LC_JSON="${LC_GUARD[1]}" lc_acct)" = "${LC_GUARD[0]}" ] && [ "$(lc_sha12 "${LC_GUARD[2]}")" = "${LC_GUARD[3]}" ]
+}
+
+lc_sha12() { if lc_as test -s "$1"; then lc_as sha256sum "$1" | cut -c1-12; else echo none; fi; }
+
 # lc_write FILE BAK TS [CHECK]: stdin -> a temp file next to FILE; CHECK <temp>
 # must pass (it may rewrite <temp>); mode 600; the old FILE kept as
 # FILE.BAK-TS (the newest LOGIN_BAK_KEEP); then mv. Prints "<sha12>".
 lc_write() {
-  local file="$1" bak="$2" ts="$3" check="${4:-}" tmp
+  local file="$1" bak="$2" ts="$3" check="${4:-}" tmp sha=""
   tmp="$(lc_as mktemp "${file%/*}/.cred-in.XXXXXX")" || { echo "put: cannot make a temp file" >&2; return 1; }
   # shellcheck disable=SC2016  # expanded by the inner shell
   lc_as bash -c 'umask 077; cat > "$1"' _ "$tmp" || { lc_as rm -f "$tmp"; return 1; }
   if [ -n "$check" ] && ! "$check" "$tmp"; then lc_as rm -f "$tmp"; return 1; fi
   lc_as chmod 600 "$tmp" || { lc_as rm -f "$tmp"; return 1; }
   if lc_as test -e "$file"; then lc_as cp -p "$file" "$file.$bak-$ts" || { lc_as rm -f "$tmp"; return 1; }; fi
+  # guarded: the sha of what is written, never of a login that came right after
+  [ ${#LC_GUARD[@]} = 0 ] || sha="$(lc_sha12 "$tmp")"
+  lc_guard || { lc_as rm -f "$tmp" "$file.$bak-$ts"; echo refused; return 1; }
   lc_as mv -f "$tmp" "$file" || { lc_as rm -f "$tmp"; return 1; }
   lc_prune "$file" "$bak"
-  lc_as sha256sum "$file" | cut -c1-12
+  if [ -n "$sha" ]; then echo "$sha"; else lc_as sha256sum "$file" | cut -c1-12; fi
 }
 
 # lc_prune FILE BAK: keep the newest LOGIN_BAK_KEEP (default 5) FILE.BAK-*
@@ -393,7 +422,7 @@ lc_acctput() {
   tmp="$(lc_as mktemp "${LC_JSON%/*}/.acct-in.XXXXXX")" || return 1
   # shellcheck disable=SC2016  # expanded by the inner shell
   if ! lc_as bash -c 'umask 077; { cat "$2" 2>/dev/null || echo "{}"; } | jq -c --argjson a "$3" ". + \$a" > "$1"' _ "$tmp" "$LC_JSON" "$in" ||
-     ! lc_as chmod 600 "$tmp" || ! lc_as mv -f "$tmp" "$LC_JSON"; then
+     ! lc_as chmod 600 "$tmp" || { ! lc_guard && echo refused; } || ! lc_as mv -f "$tmp" "$LC_JSON"; then
     lc_as rm -f "$tmp"; return 1
   fi
   lc_acct
@@ -551,9 +580,14 @@ lc_fstat() {
 }
 
 # lc_frestore FILE TS [new]: FILE.bak-cred-TS back; with none, "new" (the
-# copy made FILE) removes it, else FILE is left as it is
+# copy made FILE) removes it, else FILE is left as it is. SHA LABEL JSON: a
+# FILE that is neither the copy's nor LABEL's is a later sign-in: "left"
 lc_frestore() {
-  local f="$1" ts="$2" new="${3:-}"
+  local f="$1" ts="$2" new="${3:-}" j
+  if [ $# = 6 ] && [ "$(lc_sha12 "$f")" != "$4" ]; then
+    j="$(lc_rel "$6")"
+    [ "$(LC_JSON="$j" lc_acct)" = "$5" ] || { echo left; return 0; }
+  fi
   if lc_as test -e "$f.bak-cred-$ts"; then lc_as mv -f "$f.bak-cred-$ts" "$f" && echo restored
   elif [ "$new" = new ]; then lc_as rm -f "$f" && echo removed
   else echo kept; fi
@@ -562,9 +596,10 @@ lc_frestore() {
 # lc_fprobe BIN ENV ARG...: the probe line with that CLI, as the agent user
 lc_fprobe() {
   local bin="$1" ev="$2" a; shift 2
-  [[ "$bin" =~ ^[a-z0-9-]+$ ]] || { echo "usage: BIN is a CLI name, got: '$bin'" >&2; exit 2; }
+  [[ "$bin" =~ ^[a-z0-9-]+$ || "$bin" == /* ]] || { echo "usage: BIN is a CLI name, got: '$bin'" >&2; exit 2; }
   for a in "$@"; do [[ "$a" =~ ^[A-Za-z0-9._=-]+$ ]] || { echo "usage: a probe arg, got: '$a'" >&2; exit 2; }; done
-  lc_as test -x "$LC_HOME/.local/bin/$bin" && bin="$LC_HOME/.local/bin/$bin"
+  if [[ "$bin" == /* ]]; then bin="$(printf '%q' "$bin")"; unset LOGIN_PROBE_CMD
+  elif lc_as test -x "$LC_HOME/.local/bin/$bin"; then bin="$LC_HOME/.local/bin/$bin"; fi
   case "$ev" in
     -) ev="" ;;
     *) [[ "$ev" =~ ^[A-Z_][A-Z0-9_]*=[A-Za-z0-9._/-]+$ ]] || { echo "usage: ENV is NAME=<dir> or -, got: '$ev'" >&2; exit 2; }
@@ -663,15 +698,18 @@ lc_usage() {
 case "${1:-}" in
   fstat) lc_fstat "$(lc_rel "${2:-}")" "${3:-}" ;;
   fget)  lc_as cat "$(lc_rel "${2:-}")" ;;
-  fput)  lc_ts "${3:-}"; f="$(lc_rel "${2:-}")"; LC_FPUT="$f"; lc_mkparent "$f" && lc_write "$f" bak-cred "$3" lc_fput_in ;;
+  fput)  lc_ts "${3:-}"; f="$(lc_rel "${2:-}")"; LC_FPUT="$f"; lc_guard_set "${@:4}"; lc_mkparent "$f" && lc_write "$f" bak-cred "$3" lc_fput_in ;;
   facct) LC_JSON="$(lc_rel "${2:-}")"; lc_acct ;;
   facctmail) LC_JSON="$(lc_rel "${2:-}")"; lc_acctmail ;;
   facctget) lc_as jq -c '{oauthAccount, hasCompletedOnboarding}' "$(lc_rel "${2:-}")" ;;
-  facctput) lc_ts "${3:-}"; LC_JSON="$(lc_rel "${2:-}")"
+  facctput) lc_ts "${3:-}"; LC_JSON="$(lc_rel "${2:-}")"; lc_guard_set "${@:4}"
             if lc_as test -e "$LC_JSON"; then lc_as cp -p "$LC_JSON" "$LC_JSON.bak-cred-$3" || exit 1; fi
-            lc_mkparent "$LC_JSON" && lc_acctput && lc_prune "$LC_JSON" bak-cred ;;
+            lc_mkparent "$LC_JSON" || exit 1
+            lc_acctput || { [ ${#LC_GUARD[@]} = 0 ] || lc_as rm -f "$LC_JSON.bak-cred-$3"; exit 1; }
+            lc_prune "$LC_JSON" bak-cred ;;
   fhas)  if lc_as test -e "$(lc_rel "${2:-}")"; then echo yes; else echo no; fi ;;
-  frestore) lc_ts "${3:-}"; lc_frestore "$(lc_rel "${2:-}")" "$3" "${4:-}" ;;
+  frestore) lc_ts "${3:-}"; lc_frestore "$(lc_rel "${2:-}")" "${@:3}" ;;
+  fexec) if [[ "${2:-}" == /* ]] && lc_as test -f "$2" && lc_as test -x "$2"; then echo yes; else echo no; fi ;;
   fprobe) shift; lc_fprobe "${1:-}" "${2:--}" "${@:3}" ;;
   stat)  lc_stat ;;
   ident) [ "$LC_KIND" = claude ] || { echo "usage: ident is claude's only, LOGIN_KIND=$LC_KIND" >&2; exit 2; }

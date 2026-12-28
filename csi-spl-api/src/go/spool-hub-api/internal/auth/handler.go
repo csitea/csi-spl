@@ -431,7 +431,37 @@ func (h *Handler) registerLanding(ctx context.Context, id Identity, tenant strin
 		}
 	}
 	hum, err := h.reg.Register(ctx, id, tenant)
-	return hum, tenant, err
+	if err != nil || tenant != "" {
+		return hum, tenant, err
+	}
+	if t := h.mainClaim(ctx, id, hum); t != "" {
+		return t, h.mainTenant, nil
+	}
+	return hum, tenant, nil
+}
+
+// mainClaim gives a sign-in that named no workspace, and left the human in
+// none, one admission to the main workspace (SPL-9799): the login page stopped
+// naming it, so the bootstrap-owner rule (the first human of a workspace with
+// no member owns it, store.AdmitPolicy) never fired, and the first sign-up of a
+// fresh install owned nothing. The store's policy decides as it did when the
+// page named the main workspace; a refusal writes nothing and the sign-in stays
+// without a workspace. It answers the human id, "" when not admitted. Never
+// the demo workspace, whose open rule would seat anyone.
+func (h *Handler) mainClaim(ctx context.Context, id Identity, hum string) string {
+	tl, _ := h.members.(TenantLister)
+	if hum == "" || tl == nil || !validTenant(h.mainTenant) || h.mainTenant == h.demoWS {
+		return ""
+	}
+	if ts, err := h.seats(ctx, tl, hum); err != nil || len(ts) > 0 {
+		return ""
+	}
+	got, err := h.reg.Register(ctx, id, h.mainTenant)
+	if err != nil {
+		return ""
+	}
+	h.log.Info().Str("tenant", h.mainTenant).Msg("auth.main_claim")
+	return got
 }
 
 // registrarRefusal is the ?auth_error= code (and log reason) for a

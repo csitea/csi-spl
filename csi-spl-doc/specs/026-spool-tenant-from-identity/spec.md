@@ -75,7 +75,14 @@ check* during the transition (§5).
      `SPOOL_HUB_WUI_APEX_TENANT`), when they are a member of it;
   4. else the first of their workspaces, in the order of the drop box.
 
-  With one membership that is that one; with none, `t` stays empty. Two
+  With one membership that is that one. With none, the hub asks once to
+  admit the person to the main workspace (`mainClaim`,
+  `internal/auth/handler.go`): the store's policy decides as it did when the
+  page named it, so on a fresh install with the bootstrap-owner rule on
+  (`SPOOL_HUB_AUTH_BOOTSTRAP_OWNER`) the first sign-up on the main page owns
+  the main workspace, and on an install whose main workspace has a member a
+  person with no invite is not admitted and `t` stays empty. Never the demo
+  workspace. Two
   sign-ins are already somewhere and stay there: one on a workspace's own
   address (a password reset there), and one on its way to a page of the main
   site (`redirect` is not `/` or `/lobby`, e.g. a topic link) by a member of

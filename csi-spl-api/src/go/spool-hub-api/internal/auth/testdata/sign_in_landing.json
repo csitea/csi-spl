@@ -1,5 +1,5 @@
 {
-  "about": "Where a sign-in on the main page that names no workspace lands (specs/026 section 3, SPL-9799). Read by internal/auth/sign_in_landing_test.go, which holds the hub to it for password and social sign-in, and by csi-spl-wui/tests/e2e/login-landing.test.mjs, which feeds these answers to the page. main = the main page's workspace; alpha sorts before beta before main. used = the workspace used last; left = seats held and then lost; invited = a live invite not yet accepted. lands '' = signed in with no workspace.",
+  "about": "Where a sign-in on the main page that names no workspace lands (specs/026 section 3, SPL-9799). Read by internal/auth/sign_in_landing_test.go, which holds the hub to it for password and social sign-in, and by csi-spl-wui/tests/e2e/login-landing.test.mjs, which feeds these answers to the page. main = the main page's workspace; alpha sorts before beta before main. used = the workspace used last; left = seats held and then lost; invited = a live invite not yet accepted. lands '' = signed in with no workspace. first_owner = the bootstrap-owner rule is on (a fresh install: the first person of a workspace with no member owns it); main_taken = another person is already a member of the main one.",
   "cases": [
     { "name": "one workspace, not the main one", "seats": ["beta"], "lands": "beta" },
     { "name": "one workspace, not the main one, used before", "seats": ["beta"], "used": "beta", "lands": "beta" },
@@ -11,6 +11,9 @@
     { "name": "the workspace used last was left, the main one remains", "seats": ["main", "alpha"], "left": ["beta"], "used": "beta", "lands": "main" },
     { "name": "the workspace used last was left, two others remain", "seats": ["alpha", "gamma"], "left": ["beta"], "used": "beta", "lands": "alpha" },
     { "name": "no membership", "seats": [], "lands": "" },
+    { "name": "a fresh install, the first sign-up on the main page", "seats": [], "first_owner": true, "lands": "main" },
+    { "name": "no membership, on an install whose main one has a member", "seats": [], "first_owner": true, "main_taken": true, "lands": "" },
+    { "name": "a member of another workspace, on a fresh install", "seats": ["beta"], "first_owner": true, "lands": "beta" },
     { "name": "a first sign-in, invited to one workspace", "seats": [], "invited": "beta", "lands": "beta" },
     { "name": "a member of the main one, invited to another", "seats": ["main"], "invited": "beta", "lands": "beta" },
     { "name": "on the way to a topic of the main site, another used last", "seats": ["main", "beta"], "used": "beta", "redirect": "/t/0b8a6a52-6c1e-4f5e-9d1e-2c7b7f5e8a11", "lands": "main" },

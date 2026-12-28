@@ -31,6 +31,10 @@ type landingCase struct {
 	Invited  string   `json:"invited"`
 	Redirect string   `json:"redirect"`
 	Lands    string   `json:"lands"`
+	// FirstOwner turns the bootstrap-owner rule on (store.AdmitPolicy, a
+	// fresh install); MainTaken seats another person in the main one first.
+	FirstOwner bool `json:"first_owner"`
+	MainTaken  bool `json:"main_taken"`
 }
 
 func landingCases(t *testing.T) []landingCase {
@@ -106,11 +110,23 @@ func (w landingWorld) seed(t *testing.T, c landingCase, who store.Identity) {
 	if c.Invited != "" {
 		w.invite(t, c.Invited, who.Email)
 	}
+	if c.MainTaken {
+		other := "owner-" + w.run + "@example.com"
+		w.invite(t, "main", other)
+		if _, err := w.st.hum.Admit(ctx, store.Identity{Provider: auth.ProviderPassword, Subject: other, Email: other},
+			w.id("main"), store.AdmitPolicy{}, time.Now()); err != nil {
+			t.Fatalf("admit the other person to main: %v", err)
+		}
+	}
 }
 
-// options is the hub's auth wiring of the case's world.
-func (w landingWorld) options() auth.Options {
+// options is the hub's auth wiring of the case's world; c turns the
+// bootstrap-owner rule on or off (cases without it: off).
+func (w landingWorld) options(c ...landingCase) auth.Options {
 	hooks := store.AuthHooks{H: w.st.hum}
+	if len(c) > 0 {
+		hooks.Policy.BootstrapOwner = c[0].FirstOwner
+	}
 	return auth.Options{Registrar: hooks, Membership: hooks,
 		MainTenant: w.id("main"),
 	}
@@ -131,7 +147,7 @@ func TestSignInLandingPassword(t *testing.T) {
 		email := "p-" + w.run + "@example.com"
 		w.seed(t, c, store.Identity{Provider: auth.ProviderPassword, Subject: email, Email: email})
 		seedCredential(t, w.st, email, pw)
-		h := apexLoginHandlerWith(t, w.st, w.options())
+		h := apexLoginHandlerWith(t, w.st, w.options(c))
 		code, raw, body := apexLoginTo(t, h, email, pw, "", c.Redirect)
 		got, _ := body["t"].(string)
 		if code != http.StatusOK || got != w.id(c.Lands) {
@@ -145,7 +161,7 @@ func TestSignInLandingSocial(t *testing.T) {
 		sub := "s-" + w.run
 		who := store.Identity{Provider: auth.ProviderGoogle, Subject: sub, Email: sub + "@example.com"}
 		w.seed(t, c, who)
-		r := newRigWith(t, w.options())
+		r := newRigWith(t, w.options(c))
 		r.fake.Set(fakeidp.Person{Subject: sub, Email: who.Email, EmailVerified: true, Name: "FirstName LastName"}, false)
 		b := browser(t)
 		back := signIn(t, b, r, auth.ProviderGoogle, "?redirect="+url.QueryEscape(c.Redirect))

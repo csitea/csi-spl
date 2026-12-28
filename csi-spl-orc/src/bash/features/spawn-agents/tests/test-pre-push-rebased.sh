@@ -21,6 +21,16 @@
 #      logged; a wrong expected sha -> git refuses (stale info); another
 #      lane's review/c-902-*, a branch no lane owns, master by full ref ->
 #      REFUSED; the same rewrite from a tree that is not a lane's -> not asked
+#  13. a review seat (a detached worktree at the reviewed sha, master moved on)
+#      is not blocked: nothing to push, a delete, a gate verdict ref -> pass;
+#      only a new branch at that behind sha -> REFUSED
+#  14. the cron loops' pushes from a behind tree -> pass: the watchdog's leased
+#      wip rewrite, a wip/handover, the land queue's and land slot's refs, the
+#      gate carry ref, a prune's --atomic delete of two branches
+#  15. a detached HEAD: behind -> REFUSED, named by its remote branch; after
+#      git rebase origin/master -> passes
+#  16. a branch with no commit of its own, behind master -> passes; the first
+#      push of a new branch that holds master -> passes
 # PPR_HOOK=<path> runs the cases against another hook (origin/master's, for the red).
 set -uo pipefail
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_COMMON_DIR GIT_PREFIX 2>/dev/null || true
@@ -146,6 +156,47 @@ git -C "$W" fetch -q origin; wpush -- "--force-with-lease=refs/heads/master:$bef
 eq "12. ... master unchanged" "$before" "$(rtip master)"
 git -C "$A" checkout -q -B c-ctl12 "$(git -C "$W" rev-parse HEAD)"
 push "$NEW" -- --force HEAD:refs/heads/feat-w; eq "12. the same rewrite from a tree that is no lane's -> not asked, exit 0" 0 "$?"
+
+# 13. a review seat: detached at the reviewed sha, master moved on since
+git -C "$A" fetch -q origin; git -C "$A" checkout -q -B c-903-r origin/master; c "$A" r1; R="$(git -C "$A" rev-parse HEAD)"
+push "$NEW" -- HEAD:refs/heads/review/c-903-r HEAD:refs/heads/c-903-tmp HEAD:refs/heads/c-903-tmp2
+git -C "$B" pull -q --rebase origin master 2>/dev/null; c "$B" m13; git -C "$B" push -q origin master 2>/dev/null
+V="$ROOT/wt/c-904"; git -C "$A" worktree add -q --detach "$V" "$R" 2>/dev/null
+vpush() { git -C "$V" -c core.hooksPath="$NEW" push -q origin "$@" 2>"$ROOT/err"; }
+eq "13. (the reviewed sha is behind master)" 1 "$(git -C "$ROOT/remote.git" rev-list --count "$R..master")"
+vpush HEAD:refs/heads/review/c-903-r; eq "13. a review seat, the reviewed branch as it is -> exit 0" 0 "$?"
+vpush HEAD:refs/gate-verdict/c-904; eq "13. ... a non-branch ref at the reviewed sha -> exit 0" 0 "$?"
+vpush --delete c-903-tmp2; eq "13. ... a delete -> exit 0" 0 "$?"
+vpush HEAD:refs/heads/ci/c-904; eq "13. CONTROL: a new branch at that sha -> refused" 1 "$(( $? != 0 ))"
+
+# 14. the cron loops, from the same behind tree
+vpush HEAD:refs/heads/wip/c-904-x; w0="$(rtip wip/c-904-x)"
+git -C "$V" -c core.hooksPath=/dev/null commit -q --amend --allow-empty -m r1-wip
+vpush "--force-with-lease=refs/heads/wip/c-904-x:$w0" HEAD:refs/heads/wip/c-904-x; eq "14. the watchdog's leased wip rewrite, behind -> exit 0" 0 "$?"
+eq "14. ... rewritten" "$(git -C "$V" rev-parse HEAD)" "$(rtip wip/c-904-x)"
+vpush HEAD:refs/heads/wip/handover/c-904; eq "14. a wip/handover, behind -> exit 0" 0 "$?"
+for r in refs/land-slot/000001 refs/gate-carry/box-0a1b2c3d refs/rdb-claims/9999; do
+  vpush "HEAD:$r"; eq "14. $r, behind -> exit 0" 0 "$?"
+done
+# The hook's own land-queue check refuses an entry in this fixture tree (no
+# spl-land-queue.func.sh): only this part's verdict is asked here.
+vpush HEAD:refs/land-queue/000001
+has "14. refs/land-queue/*, behind -> passed by this part" 'PASS behind-master refs/land-queue/000001 -- not-a-branch' "$SPL_PREPUSH_LOG_DIR/pre-push.log"
+vpush --atomic --delete c-903-tmp wip/c-904-x; eq "14. a prune's atomic delete -> exit 0" 0 "$?"
+eq "14. ... deleted" "" "$(rtip c-903-tmp)$(rtip wip/c-904-x)"
+
+# 15. a detached HEAD
+vpush HEAD:refs/heads/review/c-904-d; eq "15. a detached HEAD behind master -> refused" 1 "$(( $? != 0 ))"
+has "15. ... names the remote branch and the repair" 'behind origin/master: review/c-904-d .* is 1 commit\(s\) behind .*git fetch origin && git rebase origin/master' "$ROOT/err"
+git -C "$V" fetch -q origin && git -C "$V" rebase -q origin/master 2>/dev/null
+vpush HEAD:refs/heads/review/c-904-d; eq "15. ... after the named command -> exit 0" 0 "$?"
+
+# 16. no commit of its own; a first push
+git -C "$A" fetch -q origin; git -C "$A" branch -q -f c-905-none origin/master~1
+push "$NEW" -- c-905-none; eq "16. a behind branch with no commit of its own -> exit 0" 0 "$?"
+has "16. ... on-master" 'PASS behind-master refs/heads/c-905-none .* on-master' "$SPL_PREPUSH_LOG_DIR/pre-push.log"
+git -C "$A" checkout -q -B c-905-first origin/master; c "$A" n1
+push "$NEW" -- c-905-first; eq "16. the first push of a new branch that holds master -> exit 0" 0 "$?"
 
 echo "-- test-pre-push-rebased.sh: $fails failed"
 [ "$fails" -eq 0 ]

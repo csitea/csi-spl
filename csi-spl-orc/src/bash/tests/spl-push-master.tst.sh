@@ -141,6 +141,11 @@
 #      did not rebase, master moved: the worker rebases onto origin/master
 #      (never onto the ref) and leases its own ref -> PUSHED, holds master.
 #      A tip commit HEAD lacks (pushed by someone else) -> REFUSED, would drop.
+#  24. master moves between the worker's rebase and its push (SPL-9517): the
+#      hook here moves master once, then runs the REAL ppr_behind_check. The
+#      land worker (master) and a review/ branch: the refusal is read as a
+#      moved master -> rebased, PUSHED on try 2, the other commit kept.
+#      The fetch of master failing in the hook is no race -> REFUSED at try 1.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -739,6 +744,41 @@ run23 PUSH_BRANCH="$R23-r2"
   && [ "$(git --git-dir="$B" rev-parse "refs/heads/$R23-r2")" = "$x23" ] \
   && pass "23. its own ref whose tip holds a commit HEAD lacks -> REFUSED, would drop it, ref unchanged" \
   || fail "23. drop check (rc $vrc: $v)"
+
+# 24 master moves between the rebase and the push: the real behind-master part refuses, the worker rebases
+C24="$T/clone24" S24="$T/state24"
+git "${G[@]}" clone -q "$B" "$C24" 2>/dev/null
+git -C "$C24" config user.name lane; git -C "$C24" config user.email "$EM"; git -C "$C24" config core.hooksPath "$T/hooks24"
+mkdir -p "$T/hooks24"
+cat >"$T/hooks24/pre-push" <<EOF
+#!/bin/bash
+refs="\$(cat)"
+if [ -e "$T/race24" ]; then
+  rm -f "$T/race24"
+  git -C "$O" pull -q --rebase origin master 2>/dev/null
+  git -C "$O" ${G[*]} commit -q --allow-empty -m "race24 \$(date +%s%N)"
+  git -C "$O" push -q --no-verify origin HEAD:master || { echo "STUB: the other push failed"; exit 1; }
+fi
+[ -e "$T/offline24" ] && timeout() { return 124; }
+. "$PROJ_ROOT/src/bash/features/spawn-agents/lib/pre-push-rebased.inc.sh"
+ppr_behind_check "\$1" : <<<"\$refs"
+EOF
+chmod +x "$T/hooks24/pre-push"
+run24() { S23="$S24" W23="$C24" run23 "$@"; }
+for b24 in master review/c-999-s24; do
+  c23 "$C24" "r24-${b24##*/}"; touch "$T/race24"
+  run24 PUSH_BRANCH="$b24"; h24="$(git -C "$C24" rev-parse HEAD)"; m24="$(git --git-dir="$B" log --format=%H --grep='^race24 ' -n 1 master)"
+  [ "$vrc" -eq 0 ] && grep -qx "PUSHED $h24" <<<"$v" && grep -qx 'tries=2' <<<"$v" && [ -n "$m24" ] \
+    && [ "$(git --git-dir="$B" rev-parse "refs/heads/$b24")" = "$h24" ] && git --git-dir="$B" merge-base --is-ancestor "$m24" "$h24" \
+    && grep -q 'REFUSED -- behind origin/master: ' "$S24/log" \
+    && pass "24. $b24: master moved after the rebase -> the hook's behind-master refusal is retried: PUSHED on try 2, the other commit kept" \
+    || fail "24. $b24 race (rc $vrc: $v | log: $(tail -n 8 "$S24/log" | tr '\n' ' '))"
+done
+c23 "$C24" r24-off; touch "$T/offline24"; before="$(git --git-dir="$B" rev-parse master)"
+run24 PUSH_BRANCH=master; rm -f "$T/offline24"
+[ "$vrc" -eq 1 ] && grep -q '^REFUSED push of ' <<<"$v" && grep -q 'cannot tell, the fetch of origin master failed' <<<"$v" \
+  && [ "$(git --git-dir="$B" rev-parse master)" = "$before" ] \
+  && pass "24. the hook's fetch fails -> REFUSED, not taken for a moved master, origin unchanged" || fail "24. offline (rc $vrc: $v)"
 
 echo "spl-push-master: $fails failure(s)"
 [ "$fails" -eq 0 ]

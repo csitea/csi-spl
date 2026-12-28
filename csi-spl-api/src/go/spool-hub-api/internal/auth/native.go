@@ -486,7 +486,7 @@ func (n *native) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if validTenant(req.Tenant) {
 		sess.Tenant = req.Tenant
 	}
-	if !n.registerLogin(ctx, w, cred, &sess) {
+	if !n.registerLogin(ctx, w, r, req.Redirect, cred, &sess) {
 		return
 	}
 	tok, err := signToken(n.h.sessionKey, sess)
@@ -614,7 +614,7 @@ func (n *native) unverifiedLogin(ctx context.Context, w http.ResponseWriter, r *
 // Registrar and binds the session's tenant. The Registrar treats
 // Identity.Email as verified and matches invites on it, so an unverified
 // credential never reaches it (FR-004). false has written the refusal.
-func (n *native) registerLogin(ctx context.Context, w http.ResponseWriter, cred Credential, sess *Session) bool {
+func (n *native) registerLogin(ctx context.Context, w http.ResponseWriter, r *http.Request, redirect string, cred Credential, sess *Session) bool {
 	if n.h.reg == nil || !cred.Verified() {
 		return true
 	}
@@ -636,7 +636,7 @@ func (n *native) registerLogin(ctx context.Context, w http.ResponseWriter, cred 
 		return false
 	}
 	sess.HumanID, sess.Tenant = hum, landed
-	n.h.bindTenant(ctx, sess)
+	n.h.bindTenant(ctx, r, redirect, sess)
 	return true
 }
 
@@ -644,8 +644,8 @@ func (n *native) registerLogin(ctx context.Context, w http.ResponseWriter, cred 
 // the credential's name, as every other claim of it) and carries the
 // person's preferences.
 func (n *native) loginAnswer(ctx context.Context, sess Session, redirect string) loginResp {
-	// The login binds sess.Tenant (the ?tenant= of the flow, else the sole
-	// membership), so the answer carries THAT tenant's per-tenant settings
+	// The login binds sess.Tenant (the ?tenant= of the flow, else
+	// landingTenant), so the answer carries THAT tenant's per-tenant settings
 	// (rdb 0078) with no second probe. Cold path: read the override directly.
 	override := n.h.membershipOverride(ctx, sess.HumanID, sess.Tenant)
 	ctx = n.h.withSettings(ctx, sess, override) // one settings read for the whole answer (SPL-1100)
@@ -818,7 +818,7 @@ func (n *native) signIn(ctx context.Context, w http.ResponseWriter, r *http.Requ
 			return false
 		}
 		sess.HumanID, sess.Tenant = hum, landed
-		n.h.bindTenant(ctx, &sess)
+		n.h.bindTenant(ctx, r, "/", &sess)
 	}
 	if revoke {
 		if err := n.h.RevokeSessions(ctx, sess.HumanID, now); err != nil {

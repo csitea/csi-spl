@@ -26,6 +26,11 @@ func TestWorkspaceSwitch(t *testing.T) {
 	sub := "switcher-" + a
 	r.fake.Set(fakeidp.Person{Subject: sub, Email: sub + "@example.com", EmailVerified: true, Name: "FirstName LastName"}, false)
 	hs := r.e.st.(store.Humans)
+	// Signed in before the first seat: the one way a session names no tenant
+	// while its human has several (a sign-in binds one, SPL-9799).
+	if landed := r.signIn(t, ""); strings.Contains(landed, "auth_error") {
+		t.Fatalf("sign-in: %s", landed)
+	}
 	for _, tn := range []string{a, b} {
 		if _, err := hs.Admit(context.Background(), store.Identity{Provider: "google", Subject: sub, Email: sub + "@example.com"},
 			tn, store.AdmitPolicy{BootstrapOwner: true}, time.Now()); err != nil {
@@ -50,12 +55,12 @@ func TestWorkspaceSwitch(t *testing.T) {
 	}
 
 	// CONTROL: no session, no switch.
+	jar := r.browser.Jar
+	r.browser.Jar = nil
 	if code, body := switchTo(a, nil); code != http.StatusUnauthorized {
 		t.Fatalf("anonymous switch: %d %s", code, body)
 	}
-	if landed := r.signIn(t, ""); strings.Contains(landed, "auth_error") {
-		t.Fatalf("sign-in: %s", landed)
-	}
+	r.browser.Jar = jar
 	if code, body := roster(); code != http.StatusConflict || errToken([]byte(body)) != "tenant_required" {
 		t.Fatalf("unbound, never switched: %d %s", code, body)
 	}
@@ -100,10 +105,10 @@ func TestWorkspaceSwitch(t *testing.T) {
 		t.Fatalf("second sign-in: %s", landed)
 	}
 	sv = r.sessionView(t)
-	if sv.Tenant != "" || sv.ActiveTenant == nil || *sv.ActiveTenant != a {
-		t.Fatalf("unbound session after switches: %+v, want active %s", sv, a)
+	if sv.Tenant != a || sv.ActiveTenant == nil || *sv.ActiveTenant != a {
+		t.Fatalf("session after switches: %+v, want bound to %s", sv, a)
 	}
 	if code, body := roster(); code != http.StatusOK || !strings.Contains(body, aOther) {
-		t.Fatalf("unbound api host after switches: %d %s", code, body)
+		t.Fatalf("api host after switches: %d %s", code, body)
 	}
 }

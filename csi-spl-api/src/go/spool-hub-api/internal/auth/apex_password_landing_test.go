@@ -87,27 +87,39 @@ func seedPasswordMember(t *testing.T, st landingStores, pw string, tenants, seat
 			t.Fatalf("admit to %s: %v", tid, err)
 		}
 	}
+	seedCredential(t, st, email, pw)
+	return email
+}
+
+// seedCredential stores a verified password credential for email.
+func seedCredential(t *testing.T, st landingStores, email, pw string) {
+	t.Helper()
+	now := time.Now()
 	hash, err := auth.HashPassword(pw, auth.Argon2Params{MemoryKiB: 64, Iterations: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.creds.CreateCredential(ctx, auth.Credential{Subject: email, PasswordHash: hash,
+	if _, err := st.creds.CreateCredential(context.Background(), auth.Credential{Subject: email, PasswordHash: hash,
 		EmailVerifiedAt: &now, CreatedAt: now}, now); err != nil {
 		t.Fatal(err)
 	}
-	return email
 }
 
 // apexLoginHandler is a store-backed hub auth handler with native sign-in.
 func apexLoginHandler(t *testing.T, st landingStores) http.Handler {
+	t.Helper()
+	hooks := store.AuthHooks{H: st.hum}
+	return apexLoginHandlerWith(t, st, auth.Options{Registrar: hooks, Membership: hooks})
+}
+
+func apexLoginHandlerWith(t *testing.T, st landingStores, o auth.Options) http.Handler {
 	t.Helper()
 	cfg, err := auth.LoadFrom("lde", map[string]string{"SPOOL_HUB_AUTH_SESSION_KEY": strings.Repeat("k", 32),
 		"SPOOL_HUB_AUTH_APP_URL": "http://app.example.test", "SPOOL_HUB_AUTH_COOKIE_SECURE": "false"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	hooks := store.AuthHooks{H: st.hum}
-	h := auth.New(cfg, zerolog.Nop(), auth.Options{Registrar: hooks, Membership: hooks})
+	h := auth.New(cfg, zerolog.Nop(), o)
 	nc, err := auth.LoadNativeFrom("lde", nativeBase)
 	if err != nil {
 		t.Fatal(err)
@@ -124,7 +136,12 @@ var landingIP atomic.Int32
 // its own address, so the per-IP ceiling never interferes.
 func apexLogin(t *testing.T, h http.Handler, email, pw, tenant string) (int, string, map[string]any) {
 	t.Helper()
-	body := map[string]string{"email": email, "password": pw}
+	return apexLoginTo(t, h, email, pw, tenant, "")
+}
+
+func apexLoginTo(t *testing.T, h http.Handler, email, pw, tenant, redirect string) (int, string, map[string]any) {
+	t.Helper()
+	body := map[string]string{"email": email, "password": pw, "redirect": redirect}
 	if tenant != "" {
 		body["tenant"] = tenant
 	}
@@ -161,24 +178,6 @@ func TestApexPasswordLoginLandsInOwnWorkspace(t *testing.T) {
 			}
 			if code, raw, body = apexLogin(t, h, email, pw, own); code != http.StatusOK || body["t"] != own {
 				t.Fatalf("named own workspace: %d %s", code, raw)
-			}
-		})
-	}
-}
-
-// Two workspaces, neither the main page's: signed in and never "no access";
-// no workspace is bound at sign-in (the hub picks the last used one per
-// request, spec 026 section 6).
-func TestApexPasswordLoginTwoWorkspaces(t *testing.T) {
-	const pw = "right-password-9799"
-	for name, st := range apexLandingStores(t) {
-		t.Run(name, func(t *testing.T) {
-			apex, a, b := "t"+landingID(), "t"+landingID(), "t"+landingID()
-			email := seedPasswordMember(t, st, pw, []string{apex, a, b}, []string{a, b})
-			h := apexLoginHandler(t, st)
-			code, raw, body := apexLogin(t, h, email, pw, "")
-			if code != http.StatusOK || body["t"] == apex {
-				t.Fatalf("two workspaces, no tenant: %d %s, want 200 and never the apex", code, raw)
 			}
 		})
 	}

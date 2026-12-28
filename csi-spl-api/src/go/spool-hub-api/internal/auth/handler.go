@@ -210,6 +210,7 @@ type Handler struct {
 	now        func() time.Time
 	pageTenant func(*http.Request) string // SPL-959; nil = off
 	demoWS     string                     // specs/077 open demo workspace; "" = the demo is off
+	mainTenant string                     // the main page's workspace; "" = none configured
 	audit      ActivityRecorder           // CLE-77799 auth events; nil = off
 	hops       int                        // trusted proxy hops, for the audit's client IP
 	revoked    *revocations               // per-human session cut-offs (revoke.go)
@@ -238,6 +239,10 @@ type Options struct {
 	// PageTenant names the tenant of the WUI page a request comes from (its
 	// tenant host, SPL-959); nil or "" = the session's `t` decides, as before.
 	PageTenant func(*http.Request) string
+	// MainTenant is the workspace of the WUI's main page (the apex); "" = none
+	// is configured (tenant hosts off). A sign-in that names no workspace
+	// lands there when none was used before (landingTenant).
+	MainTenant string
 	// DemoWorkspace is the open demo workspace (specs/077, hub
 	// Options.DemoWorkspace); "" = the demo is off. A demo_user seat in any
 	// other workspace is fenced: never listed, never switched into (§3.8).
@@ -264,7 +269,7 @@ func New(cfg *Config, log zerolog.Logger, o Options) *Handler {
 		cfg: cfg, idps: map[string]IdP{}, log: log.With().Str("component", "auth").Logger(),
 		reg: o.Registrar, members: o.Membership, unlink: o.Unlinker, avatars: o.Avatars, prefs: o.Preferences,
 		federated: o.Federated, now: o.Now, imp: o.Impersonation,
-		defLocale: o.DefaultLocale, pageTenant: o.PageTenant, demoWS: o.DemoWorkspace,
+		defLocale: o.DefaultLocale, pageTenant: o.PageTenant, mainTenant: o.MainTenant, demoWS: o.DemoWorkspace,
 		audit: o.Audit, hops: o.TrustedProxyHops, revoked: newRevocations(o.Revocations, cfg.SessionTTL),
 	}
 	if h.now == nil {
@@ -507,7 +512,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		sess.HumanID, sess.Tenant = hum, landed
-		h.bindTenant(r.Context(), &sess)
+		h.bindTenant(r.Context(), r, st.Redirect, &sess)
 	}
 	tok, err := signToken(h.sessionKey, sess)
 	if err != nil {
@@ -519,7 +524,8 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 		Msg("auth.login_ok")
 	// CLE-77799: the durable sign-in event for the Activity log (method = the IdP).
 	h.recordAuth(r, sess.Tenant, sess.HumanID, "sign_in", p)
-	http.Redirect(w, r, h.appURL(st.Redirect, nil), http.StatusFound)
+	// nosemgrep: go.lang.security.injection.open-redirect.open-redirect -- the host is cfg.AppURL, the path went through safeRedirect, and the one query value is an encoded workspace id the store named (landingQuery). SPL-9799.
+	http.Redirect(w, r, h.appURL(st.Redirect, h.landingQuery(st.Tenant, sess.Tenant, st.Redirect)), http.StatusFound)
 }
 
 // sessionResp is the session claims plus the signed-in human's settings,

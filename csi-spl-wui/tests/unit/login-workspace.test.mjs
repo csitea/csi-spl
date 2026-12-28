@@ -95,6 +95,10 @@ describe('signInTenantFor', () => {
   it('never sends a value that is not a workspace id', () => {
     assert.equal(signInTenantFor('Bad Name!', 't1', 't1'), '')
     assert.equal(signInTenantFor('', '-x-', 't1'), '')
+    assert.equal(signInTenantFor(['globex', 'acme'], 't1', 't1'), '')
+  })
+  it('reads an upper-case ?tenant= as the workspace id it is', () => {
+    assert.equal(signInTenantFor(' GLOBEX ', 't1', 't1'), 'globex')
   })
   it('the sign-in page passes it to both ways', () => {
     const page = readFileSync(join(WUI, 'src/pages/login.vue'), 'utf8')

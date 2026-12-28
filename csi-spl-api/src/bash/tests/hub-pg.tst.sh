@@ -223,6 +223,18 @@ pg_go_test() { # <db> <dir> <cover tag> [go test selection]: one go test process
       CGO_ENABLED=1 go test -race -count=1 -timeout "$GO_TEST_TIMEOUT" "${sel[@]}" "./internal/$dir/" 2>&1 ) |
     tee "$WORK/go-$tag.out"
 }
+# SPL-9770: every group is its own go test process, and two that start on a
+# changed package each compile it: go shares a FINISHED compile through the
+# build cache, never one in flight. So each package is compiled once, before
+# its first group, with the flags of pg_go_test (another flag is another
+# compile); the numbers: specs/071-box-runtime/spec.md section 11.2.
+pg_compile() { # <dir>: build its race test package into the build cache, run no test
+  local t0="$SECONDS" flags=()
+  if [ -n "${SPL_COVER_DIR:-}" ]; then flags+=(-coverprofile "$WORK/compile-$1.cover"); fi
+  if ( cd "$MOD" && CGO_ENABLED=1 go test -race -count=1 -run '^$' "${flags[@]}" "./internal/$1/" 2>&1 ); then
+    echo "ok   - internal/$1 compiled once for its groups: $((SECONDS - t0)) s"
+  else echo "FAIL - internal/$1 does not build, or its empty test run failed"; return 1; fi
+}
 # SPL-7270: a go test that hits -timeout panics "panic: test timed out after
 # ..." and exits 1, not 124, so the pre-push gate read a loaded box's timeout
 # as "a NEW failure your commits introduce" (c-606 and a-627, 2026-12-04:
@@ -288,9 +300,11 @@ hub_group() { # <g>: one hub group on its own fresh database, its ok/FAIL line w
 }
 hub_groups() { # every hub group in the shared pool, each on its own database; a red group does not stop the next
   local g
+  pg_compile hub || return 1 # beside the store groups, which are past their compile by now
   for g in "${HUB_PG_GROUPS[@]}"; do pg_pool_run hub_group "$g"; done
   pg_pool_wait
 }
+pg_compile store || { echo "FAIL - Postgres package suites"; exit 1; } # the store groups and wsdoc start together
 pids=()
 # channelmove: spec 169 T1, TestCatalogueSchemaMatchesPostgres proves the catalogue
 # gate's DDL reader against this migrated schema and EXPLAINs every predicate.

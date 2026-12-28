@@ -29,6 +29,19 @@ describe('icon buttons (Close = x, Open = square-arrow-out-up-right)', () => {
     assert.match(css, /outline:\s*2px solid var\(--color-accent\)/)
   })
 
+  /* SPL-9804 (owner HUM-10, t1 88cf7e74 msg f3bd3264): one rule, never a copy */
+  it("a computer's X in the title's bar and a phone's Back take their round look from one rule", () => {
+    const css = read('src/assets/css/main.css')
+    const both = /\n\.topic-head__bar > :is\(\.mobile-back, \.topic-close\)( > \.ui-icon|:active > \.ui-icon|\.icon-btn|:focus-visible) \{/g
+    assert.deepEqual([...css.matchAll(both)].map((m) => m[1]).sort(), ['.icon-btn', ' > .ui-icon', ':active > .ui-icon', ':focus-visible'].sort())
+    for (const f of ['TopicPane', 'LiveTopicPane']) {
+      const src = read(`src/components/${f}.vue`)
+      const bar = src.slice(src.indexOf('<div class="topic-head__bar">'), src.indexOf('<div class="topic-head__row2"'))
+      assert.equal(bar.split('<UiCloseButton').length, 3, `${f}: both X placements in the bar`)
+      assert.equal(src.split('<UiCloseButton').length, 3, f)
+    }
+  })
+
   it('topic panes and message cards keep i18n names on aria-label + title, not as visible text', () => {
     const live = read('src/components/LiveTopicPane.vue')
     const topic = read('src/components/TopicPane.vue')

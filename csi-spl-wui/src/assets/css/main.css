@@ -957,7 +957,7 @@ html.pane-dragging * {
    line (the close X's height). A wide pane has the buttons' words, the usual
    one pause's icon and Archive's word, a narrow one the icons alone; an
    issues' line without room ends in an ellipsis.
-   order: before the X's box (header::before, TopicIssueChips.vue). */
+   SPL-9804: the X left it for the title's bar, but with newest last. */
 @media (min-width: 821px) {
   .topic-band {
     order: -1;
@@ -969,7 +969,7 @@ html.pane-dragging * {
   }
   /* newest last: the pane's own first row, inset as the header is */
   .topic > .topic-band { flex: none; padding: 7px 14px; }
-  .topic:has(> header > .topic-close[data-close-side="end"]) > .topic-band { padding-inline-end: calc(14px + 32px + 3mm); }
+  .topic:has(> header .topic-close[data-close-side="end"]) > .topic-band { padding-inline-end: calc(14px + 32px + 3mm); }
   .topic-band > .topic-issue-chips.topic-issue-chips { padding: 0; }
   .topic-band > .topic-issue-chips.topic-issue-chips > .topic-issue-chips__toggle { min-height: 32px; max-width: 100%; white-space: nowrap; }
   .topic-issue-chips__toggle > span { overflow: hidden; text-overflow: ellipsis; }
@@ -996,14 +996,69 @@ html.pane-dragging * {
 @media (max-width: 359px) {
   .topic-head__row2 > .clip-slot { min-width: calc(3 * 29px + 4px); }
 }
-/* SPL-9713: the phone's box of Back and the title (below, max-width 820px);
-   no box on a computer, so the header there is as without it. The colours and
-   edge of a round button on it: Back's glyph, a channel's + (SPL-9801) */
+/* SPL-9713: the open title's bar, with a phone's Back in it; SPL-9804 (owner
+   HUM-10, t1 88cf7e74 msg f3bd3264: the X in the title's bar on a desktop,
+   "with a similar type of formatting how it is on mobile with the back
+   button"): and a computer's close X. One look for both.
+   SPL-9727 (owner HUM-10, t1 96cccb6b msgs 91cd73f6, 857fabc0: "actually make
+   it clear that this is a button"; 094b1de9: "not ... exactly white ... a
+   slightly darker color than the white within the same scheme", "one small
+   vertical bar"): the button's own box (44 px, the X's 32 px) stays and is
+   see-through; its glyph is the round button, the title's text colour tinted
+   with the bar's. No visible tint is 3:1 on the light theme's bar, so the edge
+   keeps the text's colour and the arrow is the darker accent. The focus ring
+   is drawn on the bar, so it has the text's colour. forced-color-adjust: an
+   svg keeps its own colours there by default. ::before is the line, placed
+   by order; a border, as forced colours drop a fill */
 .topic-head__bar {
+  /* the colours and edge of a round button on it: Back, the X, a channel's + (SPL-9801) */
   --bar-btn-bg: color-mix(in srgb, var(--color-accent) 15%, var(--color-on-accent));
   --bar-btn-fg: var(--color-accent-pressed);
   --bar-btn-edge: 2px;
-  display: contents;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  flex: 0 0 100%;
+  min-width: 0;
+  border-radius: var(--radius-sm);
+  background: var(--color-accent);
+}
+.topic-head__bar > :is(.mobile-back, .topic-close).icon-btn { --focus-ring: var(--color-on-accent); --focus-offset: -3px; order: -1; border-color: transparent; background: none; }
+.topic-head__bar > :is(.mobile-back, .topic-close):focus-visible { border-radius: 50%; }
+.topic-head__bar > :is(.mobile-back, .topic-close) > .ui-icon { box-sizing: border-box; border: var(--bar-btn-edge) solid var(--color-on-accent); border-radius: 50%; background: var(--bar-btn-bg); color: var(--bar-btn-fg); forced-color-adjust: auto; }
+.topic-head__bar::before { content: ''; flex: none; height: 30px; margin-inline: 1px 2px; border-inline-start: 1px solid color-mix(in srgb, var(--color-accent) 30%, var(--color-on-accent)); }
+/* SPL-9804: the X: 26 px round in its 32 px box. Hover (msg a5ede306) and
+   keyboard focus go most of the way to the pressed colours; not on a touch
+   screen, where a tap would leave it behind (a browser that sees no mouse at
+   all, as over some remote desktops, still has it). .is-closing is the click's
+   120 ms (msg 46c385e4; composables/useCloseFlash.ts) */
+.topic-head__bar > .topic-close > .ui-icon { width: 26px; height: 26px; padding: 3px; }
+@media not all and (hover: none) and (pointer: coarse) {
+  .topic-head__bar > .topic-close:hover > .ui-icon { background: color-mix(in srgb, var(--color-accent-pressed) 65%, var(--color-accent)); color: var(--color-on-accent); }
+}
+.topic-head__bar > .topic-close:focus-visible > .ui-icon { background: color-mix(in srgb, var(--color-accent-pressed) 65%, var(--color-accent)); color: var(--color-on-accent); }
+.topic-head__bar > :is(.mobile-back, .topic-close):active > .ui-icon { background: var(--color-accent-pressed); color: var(--color-on-accent); scale: .9; }
+@media (prefers-reduced-motion: no-preference) {
+  .topic-head__bar > .topic-close > .ui-icon { transition: background-color .12s ease, color .12s ease, scale .06s ease; }
+  .topic-head__bar > .topic-close.is-closing > .ui-icon { animation: topic-close-flash .12s ease-out both; }
+}
+@keyframes topic-close-flash {
+  40% { scale: .75; background: var(--color-on-accent); color: var(--color-accent-pressed); }
+}
+@media (min-width: 821px) {
+  /* the title's own edge goes round the whole bar, as an outline, which takes
+     no room; the title keeps its size. Edge and line only in an open
+     discussion: another header's bar has no button here */
+  .topic header > .topic-head__bar { outline: 1px solid var(--color-border); outline-offset: -1px; }
+  .topic-head__bar:not(:has(> .topic-close))::before { display: none; }
+  .topic-head__bar > .topic-heading__title { border-color: transparent; }
+  .topic-head__bar::before { height: 24px; }
+  .topic-head__bar > .topic-close.icon-btn { --focus-offset: -2px; }
+  .topic-head__bar > .topic-close.icon-btn[data-close-side="end"] { order: 2; }
+  .topic-head__bar:has(> [data-close-side="end"])::before { order: 1; margin-inline: 2px 1px; }
+}
+@media (forced-colors: active) {
+  .topic-head__bar > .topic-close:is(:hover, :focus-visible) > .ui-icon { border-color: Highlight; }
 }
 /* SPL-5349 (owner HUM-10, t1 2fafde5c: "the full title of the topic will
    be visible"): the title wraps, never cut */
@@ -1237,7 +1292,7 @@ html.pane-dragging * {
   }
   .mobile-back { min-width: var(--tap); min-height: var(--tap); flex-shrink: 0; }
   .topic header > .icon-btn { min-width: var(--tap); min-height: var(--tap); }
-  .topic header > .topic-close { display: none; }
+  .topic header .topic-close { display: none; }
   /* SPL-9331 (owner HUM-10, t1 96cccb6b msg 82ee21f2: "the title should cover the whole width of the mobile
      screen, minus 1 mm from the left and the right"): the title's bar is alone on its row, 1 mm from each
      edge; SPL-9713 (msg f7fde9cb): Back at its start */
@@ -1247,19 +1302,7 @@ html.pane-dragging * {
      the bars away nothing covers a notch, so the safe area comes on top of the 4 px there */
   .topic:not(.operator-pane) > header { padding: 4px 1mm; }
   .app-frame[data-mobile-bars-hidden="1"] .topic:not(.operator-pane) > header { padding-top: calc(4px + env(safe-area-inset-top, 0px)); }
-  .topic-head__bar { display: flex; align-items: center; flex: 0 0 100%; min-width: 0; border-radius: var(--radius-sm); background: var(--color-accent); }
-  /* SPL-9727 (owner HUM-10, t1 96cccb6b msgs 91cd73f6, 857fabc0: "actually make it clear that this is a
-     button"; 094b1de9: "not ... exactly white ... a slightly darker color than the white within the same
-     scheme", "one small vertical bar"): the 44 px target stays and is see-through; its glyph is the round
-     button, the title's text colour tinted with the bar's. No visible tint is 3:1 on the light theme's
-     bar, so the edge keeps the text's colour and the arrow is the darker accent. The focus ring is drawn
-     on the bar, so it has the text's colour. forced-color-adjust: an svg keeps its own colours there by
-     default. ::before is the line, placed after Back by order; a border, as forced colours drop a fill */
-  .topic-head__bar > .mobile-back.icon-btn { --focus-ring: var(--color-on-accent); --focus-offset: -3px; order: -1; border-color: transparent; background: none; }
-  .topic-head__bar > .mobile-back:focus-visible { border-radius: 50%; }
-  .topic-head__bar .mobile-back__glyph { box-sizing: border-box; width: 34px; height: 34px; padding: 4px; border: var(--bar-btn-edge) solid var(--color-on-accent); border-radius: 50%; background: var(--bar-btn-bg); color: var(--bar-btn-fg); forced-color-adjust: auto; }
-  .topic-head__bar > .mobile-back:active > .mobile-back__glyph { background: var(--color-accent-pressed); color: var(--color-on-accent); scale: .9; }
-  .topic-head__bar::before { content: ''; flex: none; height: 30px; margin-inline: 1px 2px; border-inline-start: 1px solid color-mix(in srgb, var(--color-accent) 30%, var(--color-on-accent)); }
+  .topic-head__bar .mobile-back__glyph { width: 34px; height: 34px; padding: 4px; }
   .feed-header { padding: 4px 12px 4px 4px; gap: 6px; min-height: calc(var(--tap) + 8px); }
   .spool-shell[data-mobile-section-page="1"] .monitoring-tabrow { display: flex; align-items: flex-end; gap: 4px; min-width: 0; padding: 0 16px; box-shadow: inset 0 -1px 0 var(--color-border); } /* spec 153 (SPL-3157): the header dissolves here (CLE-77886 above, no heading), so the bar is its own row again, its own bottom line under the underline; 3.16 (SPL-4730): a tab's actions at its right end */
   .spool-shell[data-mobile-section-page="1"] .monitoring-tabs { flex: 1 1 auto; margin: 0; padding: 4px 0 0; }

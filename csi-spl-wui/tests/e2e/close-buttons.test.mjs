@@ -133,7 +133,6 @@ try {
       left: xr.left + xr.width / 2 < hr.left + hr.width / 2,
       beforeTitle: xr.right <= tr.left + 1,
       afterTitle: xr.left >= tr.right - 1,
-      aboveTitle: xr.bottom <= tr.top + 1,
       sameRow: xr.top < tr.bottom && tr.top < xr.bottom,
       /* document order = Tab order */
       domFirst: Boolean(xs[0].compareDocumentPosition(tEl) & Node.DOCUMENT_POSITION_FOLLOWING),
@@ -187,12 +186,8 @@ try {
   ok('D2 open thread pane', (await openThread()) === 'ok')
   await p.waitForSelector('[data-test=topic-section] [data-test=topic-issue-chips]', { visible: true, timeout: 5000 }).catch(() => {})
   g = await geometry(...THREAD)
-  const onRow = await p.evaluate((x) => {
-    const pane = document.querySelector('[data-test=topic-section]')
-    const [pr, rr, xr] = [pane, pane.querySelector('[data-test=topic-issue-chips]'), pane.querySelector(x)].map((e) => e?.getBoundingClientRect())
-    return Boolean(rr && xr) && xr.top >= rr.top - 1 && xr.bottom <= rr.bottom + 1 && xr.left - pr.left <= 16 && xr.top - pr.top <= 16
-  }, THREAD[2])
-  ok('D3 1440 thread pane with an issues row: the X is top left on that row, above the title, first in the DOM', g.found && g.visible && g.left && g.aboveTitle && g.domFirst && onRow, { ...g, onRow })
+  /* SPL-9804: with linked issues or none, the X stands in the title's bar */
+  ok('D3 1440 thread pane with an issues row: the X is left, before the title on its row, first in the DOM', g.found && g.visible && g.left && g.beforeTitle && g.sameRow && g.domFirst, g)
   await shot('1440-mac-thread')
   await load(DESKTOP, '/channel/lobby')
   await openThread(TASK_NO_ISSUE)

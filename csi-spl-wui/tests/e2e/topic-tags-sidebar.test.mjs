@@ -20,12 +20,22 @@
 //              Home / End on the rows; Space toggles; Enter opens
 //   route      a /tag/ page selects Tags, a channel selects Channels
 //   empty      no tagged topic: the empty line
+//   box        (SPL-9840, owner t1 88cf7e74 msgs 6debf6af, 870c3145) the row of
+//              the tabs is the box of an open discussion's title: its colours,
+//              Back and line in all 7 themes, read in the same page; the chosen
+//              tab has Back's fill and sign; 1 mm to 1 mm, 4 px above and under;
+//              44 px targets, no sideways scroll at 360 px with long words, rtl;
+//              a computer: the same colours, no Back, no taller than it was (50 px)
+//   scroll     a phone, a swipe and a wheel over both lists: down, the logo bar
+//              and the strip go and the box stays, 4 px from the top, live; up,
+//              all are back where they were; a scroll by code and a short list
+//              move nothing; a tab tapped while they are away brings them back
 //
 // The /tag/[slug] page is row T5b; until it lands this test adds a blank
 // route for /tag/:slug in the page's own router, so the shell (and this
 // sidebar) stays up on /tag/<a>,<b>. Once T5b's page is there, it is used.
 //
-//   BASE_URL=<generated mock bundle> node tests/e2e/topic-tags-sidebar.test.mjs
+//   BASE_URL=<generated mock bundle> [ONLY=list,box,keys,scroll] [SHOT_DIR=<dir>] node tests/e2e/topic-tags-sidebar.test.mjs
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { startServer } from './lib/server.mjs'
@@ -216,25 +226,272 @@ async function phone(browser) {
   await p.close()
 }
 
+const MM = 96 / 25.4
+const THEMES = ['dark', 'light', 'light-violet', 'light-green', 'light-yellow', 'light-orange', 'light-red']
+const TOPIC = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+const MANY = { [TOPIC]: Array.from({ length: 40 }, (_, i) => `tag-${String(i).padStart(2, '0')}`) }
+const HEAD = '#sidebar-panel-channels .sidebar-head'
+const TALK = '[data-test=topic-section] .topic-head__bar'
+const TITLE = '[data-test=topic-section] [data-test=topic-heading]'
+const near = (a, b, tol = 1) => Number.isFinite(a) && Math.abs(a - b) <= tol
+const frames = (p) => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))))
+const shot = (p, name) => (process.env.SHOT_DIR ? p.screenshot({ path: `${process.env.SHOT_DIR}/channels-head-${name}.png` }) : null)
+
+/** the computed look of a title box: its fill, Back's button, the line */
+const look = (p, sel) => p.evaluate((sel) => {
+  const pick = (e, props, pseudo) => { const c = e && getComputedStyle(e, pseudo); return c ? props.map((k) => c[k]) : null }
+  const bar = document.querySelector(sel)
+  const back = bar?.querySelector('.mobile-back')
+  return {
+    bar: pick(bar, ['display', 'alignItems', 'backgroundColor', 'borderRadius']),
+    back: pick(back, ['width', 'height', 'backgroundColor', 'borderColor', 'order']),
+    glyph: pick(back?.querySelector('svg'), ['width', 'height', 'border', 'borderRadius', 'backgroundColor', 'color']),
+    line: pick(bar, ['content', 'height', 'marginInline', 'borderInlineStart'], '::before'),
+  }
+}, sel)
+
+/** boxes, colours and WCAG contrasts of the tabs' row, painted by the browser */
+const headFacts = (p) => p.evaluate((HEAD) => {
+  const ctx = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true })
+  const lum = (c) => {
+    ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = '#000'; ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1)
+    const [r, g, b] = [...ctx.getImageData(0, 0, 1, 1).data].map((v) => { const s = v / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4 })
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+  const cr = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return Math.round((x + 0.05) / (y + 0.05) * 100) / 100 }
+  const box = (e) => { const r = e?.getBoundingClientRect(); return r && r.width ? { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height } : null }
+  const head = document.querySelector(HEAD)
+  const plus = head.querySelector('[data-testid=create-channel]')
+  const tap = plus && getComputedStyle(plus, '::before')
+  const tabs = [...head.querySelectorAll('[role=tab]')].map((e) => {
+    const c = getComputedStyle(e)
+    return { on: e.ariaSelected === 'true', box: box(e), color: c.color, fill: c.backgroundColor, weight: c.fontWeight, cut: e.scrollWidth > e.clientWidth }
+  })
+  const fill = getComputedStyle(head).backgroundColor
+  const on = tabs.find((t) => t.on)
+  const off = tabs.find((t) => !t.on)
+  const list = [...document.querySelectorAll('#sidebar-panel-channels .sidebar-scroll')].find((e) => e.getClientRects().length)
+  return {
+    vw: innerWidth, head: box(head), back: box(head.querySelector('.mobile-back')), plus: box(plus), list: box(list), fill, on, off,
+    tap: tap && tap.content !== 'none' ? Math.min(parseFloat(tap.width), parseFloat(tap.height)) : 0,
+    text: { on: cr(on.color, on.fill), off: cr(off.color, fill) },
+    sign: plus && box(plus) ? { edge: cr(getComputedStyle(plus).borderTopColor, fill), glyph: cr(getComputedStyle(plus).color, getComputedStyle(plus).backgroundColor) } : null,
+    noScroll: document.documentElement.scrollWidth <= innerWidth && head.scrollWidth <= head.clientWidth,
+  }
+}, HEAD)
+
+/** the page with a discussion open, then the channel list with a way back (Back is drawn) */
+async function talkThenList(p, seen) {
+  await push(p, `/lobby?topic=${TOPIC}`)
+  await p.waitForSelector(TITLE, { visible: true, timeout: STEP })
+  const talk = {}
+  for (const t of THEMES) { await seen(t); talk[t] = { look: await look(p, TALK), text: await p.$eval(TITLE, (e) => [getComputedStyle(e).color, getComputedStyle(e).backgroundColor]) } }
+  await push(p, '/')
+  await p.waitForSelector(HEAD, { visible: true, timeout: STEP })
+  await frames(p)
+  return talk
+}
+
+async function boxLook(browser, width) {
+  const phone = width < 821
+  const p = await open(browser, width, phone ? 844 : 900, TAGS)
+  await p.addStyleTag({ content: '*, *::before { transition: none !important; animation: none !important; }' })
+  const theme = async (t) => { await p.evaluate((t) => document.documentElement.setAttribute('data-theme', t), t); await frames(p) }
+  const talk = await talkThenList(p, theme)
+  for (const t of THEMES) {
+    await theme(t)
+    const f = await headFacts(p)
+    const mine = await look(p, HEAD)
+    const want = talk[t]
+    check(`${width} ${t}: the box and the unchosen tab have an open discussion's title colours`, f.fill === want.text[1] && f.off.color === want.text[0] && f.off.fill === 'rgba(0, 0, 0, 0)', { f: [f.fill, f.off.color, f.off.fill], want: want.text })
+    if (phone) {
+      check(`${width} ${t}: the box, Back and the line look as an open discussion's`, Boolean(mine.back) && JSON.stringify(mine) === JSON.stringify(want.look), { mine, want: want.look })
+      check(`${width} ${t}: the chosen tab has the fill and the sign colour of Back's button`, f.on.fill === want.look.glyph[4] && f.on.color === want.look.glyph[5], { on: f.on, glyph: want.look.glyph })
+    }
+    /* light: the title's own 3.16 (spec 150 3.3), the same colours by the owner's word */
+    const floor = t === 'light' ? 3 : 4.5
+    check(`${width} ${t}: the words of both tabs read (>= ${floor}:1), the + 's edge and sign >= 3:1`, f.text.on >= floor && f.text.off >= floor && f.sign?.edge >= 3 && f.sign?.glyph >= 3, { ...f.text, ...f.sign })
+    if (['light', 'dark'].includes(t)) await shot(p, `${width}-${t}`)
+  }
+  const f = await headFacts(p)
+  check(`${width}: the chosen tab is bolder too`, Number(f.on.weight) >= 600 && Number(f.off.weight) < 600, [f.on.weight, f.off.weight])
+  if (phone) await phoneBox(p, width, f)
+  else check(`${width}: no Back, no line, the row no taller than it was (50 px with its margins)`, !f.back && (await look(p, HEAD)).line[0] === 'none' && f.head.h <= 38.5 && f.noScroll, f)
+  await p.close()
+}
+
+async function phoneBox(p, width, f) {
+  const strip = await p.$eval('[data-testid=sidebar-rail]', (e) => e.getBoundingClientRect().bottom)
+  const targets = (f) => f.back.h >= 43.5 && f.back.w >= 43.5 && [f.on, f.off].every((t) => t.box.w >= 43.5 && t.box.h >= 43.5) && (!f.plus || f.tap >= 43.5)
+  check(`${width}: 1 mm from each edge, 4 px above and under`, near(f.head.l, MM, 0.6) && near(f.vw - f.head.r, MM, 0.6) && near(f.head.t - strip, 4) && near(f.list.t - f.head.b, 4), { strip, ...f })
+  check(`${width}: Back, both tabs and the + are 44 px targets, no sideways scroll`, targets(f) && f.noScroll && f.plus.l - f.off.box.r >= 11.5, f)
+  await p.tap('[data-testid=channels-subtab-tags]')
+  await until(() => tagOrder(p), (o) => o.length === 3)
+  const g = await headFacts(p)
+  check(`${width}: on Tags no +, the tabs take its room`, !g.plus && near(g.on.box.r, g.head.r) && g.on.box.r > f.off.box.r + 30, g)
+  await shot(p, `${width}-tags`)
+  for (const [lang, a, b] of [['de', 'Kanäle', 'Schlagwörter'], ['bg', 'Канали', 'Етикети'], ['fi', 'Kanavat', 'Tunnisteet'], ['long', 'Kommunikationskanäle', 'Themenschlagwörter']]) {
+    await p.tap('[data-testid=channels-subtab-channels]')
+    await p.evaluate((a, b) => { const t = document.querySelectorAll('[data-testid=channels-subtabs] [role=tab]'); t[0].textContent = a; t[1].textContent = b }, a, b)
+    await frames(p)
+    const w = await headFacts(p)
+    check(`${width} ${lang}: long words: 44 px targets, no sideways scroll${lang === 'long' ? '' : ', no word cut'}`, targets(w) && w.noScroll && (lang === 'long' || (!w.on.cut && !w.off.cut)), w)
+  }
+  await p.evaluate(() => { document.documentElement.dir = 'rtl' })
+  await frames(p)
+  const r = await headFacts(p)
+  check(`${width} rtl: Back at the right end, then the tabs, the + at the left end`, near(r.back.r, r.head.r) && r.on.box.r <= r.back.l && r.off.box.r <= r.on.box.l + 1 && r.plus.r <= r.off.box.l && r.noScroll, r)
+  await shot(p, `${width}-rtl`)
+}
+
+async function focusAndTips(browser, width) {
+  const p = await open(browser, width, 844, TAGS)
+  await p.keyboard.press('Shift')
+  for (const [tab, tip] of [['channels', 'channels'], ['tags', 'tags']]) {
+    await p.click(`[data-testid=channels-subtab-${tab}]`)
+    await p.keyboard.press(tab === 'tags' ? 'End' : 'Home')
+    await until(() => focused(p), (f) => f === `channels-subtab-${tab}`)
+    await sleep(200)
+    const s = await p.evaluate((tab, tip, HEAD) => {
+      const e = document.getElementById(`channels-subtab-${tab}`)
+      const c = getComputedStyle(e)
+      const t = document.getElementById(`sidebar-help-${tip}-tip`)
+      const r = t.getBoundingClientRect()
+      const at = (x, y) => { t.style.pointerEvents = 'auto'; const h = document.elementFromPoint(x, y); t.style.pointerEvents = ''; return h === t }
+      return { ring: [c.outlineStyle, c.outlineColor, c.outlineOffset], text: getComputedStyle(document.querySelector(HEAD)).color, seen: getComputedStyle(t).visibility, whole: at(r.left + 4, r.top + 4) && at(r.right - 4, r.bottom - 4), color: getComputedStyle(t).color, bg: getComputedStyle(t).backgroundColor }
+    }, tab, tip, HEAD)
+    check(`${width} ${tab}: the keyboard ring is drawn on the box in its text colour`, s.ring[0] === 'solid' && s.ring[1] === s.text && s.ring[2] === '-3px', s)
+    check(`${width} ${tab}: its help is on screen, whole`, s.seen === 'visible' && s.whole && s.color !== s.bg, s)
+  }
+  const cdp = await p.createCDPSession()
+  await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] })
+  await frames(p)
+  const c = await headFacts(p)
+  check(`${width} forced colours: the chosen tab stands out, both read`, c.on.fill !== c.fill && c.text.on >= 4.5 && c.text.off >= 4.5, { on: c.on, off: c.off, fill: c.fill })
+  await p.close()
+}
+
+/** what is painted at the top of a phone's level 1 */
+const bars = (p, list) => p.evaluate((list, HEAD) => {
+  const painted = (e) => {
+    if (!e) return false
+    const r = e.getBoundingClientRect()
+    if (getComputedStyle(e).visibility === 'hidden' || r.bottom <= 0 || !r.width) return false
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+    return Boolean(hit) && (e.contains(hit) || hit.contains(e))
+  }
+  const q = (s) => document.querySelector(s)
+  const top = (e) => Math.round(e.getBoundingClientRect().top)
+  const sc = q(list)
+  const r = sc.getBoundingClientRect()
+  return {
+    level: q('.spool-shell').dataset.mobileLevel, logo: painted(q('[data-test=top-bar-logo]')), logoTop: top(q('[data-test=top-bar-logo]')),
+    strip: painted(q('[data-testid=sidebar-rail]')), stripTop: top(q('[data-testid=sidebar-rail]')),
+    head: painted(q(HEAD)), headTop: top(q(HEAD)), listTop: Math.round(r.top), listH: Math.round(r.height), y: Math.round(sc.scrollTop),
+    inert: Boolean(q(HEAD).closest('[inert]')), at: { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) },
+  }
+}, list, HEAD)
+const wheel = async (p, at, dy) => {
+  await p.mouse.move(at.x, at.y)
+  for (let i = 0; i < 3; i++) { await p.mouse.wheel({ deltaY: dy / 3 }); await sleep(60) }
+}
+async function swipe(p, at, dy) {
+  const cdp = await p.createCDPSession()
+  const pt = (y) => [{ x: at.x, y: Math.round(y), id: 1 }]
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pt(at.y) })
+  for (let i = 1; i <= 6; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: pt(at.y + (dy * i) / 6) }); await sleep(16) }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  await cdp.detach().catch(() => {})
+}
+const away = (s) => !s.logo && !s.strip && s.head && s.headTop === 4 && !s.inert
+const back = (s, s0) => s.logo && s.strip && s.head && s.logoTop === s0.logoTop && s.stripTop === s0.stripTop && s.headTop === s0.headTop
+
+async function scrollHides(browser, width, motion) {
+  const p = await open(browser, width, 740, MANY)
+  await p.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: motion }])
+  /* the mock has few channels: rows' worth of room under them */
+  const room = (px) => p.evaluate((px) => {
+    const list = document.querySelector('#channels-subpanel-channels')
+    const d = list.querySelector('[data-e2e-room]') || list.appendChild(document.createElement('div'))
+    d.dataset.e2eRoom = ''
+    /* the reduced-motion rule leaves every element a 1e-05s transition: the height would count a frame late */
+    d.style.setProperty('transition', 'none', 'important')
+    d.style.height = '0px'
+    list.scrollTop = 0
+    const rows = [...list.children].reduce((h, e) => h + e.getBoundingClientRect().height, 0)
+    d.style.height = `${Math.max(0, list.clientHeight - rows + px)}px`
+  }, px)
+  for (const tab of ['channels', 'tags']) {
+    const list = `#channels-subpanel-${tab}`
+    await p.tap(`[data-testid=channels-subtab-${tab}]`)
+    if (tab === 'channels') await room(1500)
+    else await until(() => tagOrder(p), (o) => o.length === 40)
+    const s0 = await bars(p, list)
+    await p.$eval(list, (e) => { e.scrollTop = 150 })
+    await sleep(500)
+    const code = await bars(p, list)
+    check(`${width} ${tab}: a scroll by code moves nothing`, code.y === 150 && back(code, s0), { s0, code })
+    await p.$eval(list, (e) => { e.scrollTop = 0 })
+    await sleep(700)
+    for (const [how, move] of [['wheel', (dy) => wheel(p, s0.at, -dy)], ['swipe', (dy) => swipe(p, s0.at, dy)]]) {
+      await move(-300)
+      const down = await until(() => bars(p, list), away, 4000)
+      check(`${width} ${tab}, ${how} down: the logo bar and the strip go, the box stays 4 px from the top, live, the list takes the room`, s0.level === '1' && away(down) && down.listTop === 4 + 44 + 4 && down.listH > s0.listH + 80, { s0, down })
+      if (how === 'wheel') await shot(p, `${width}-${tab}-scrolled`)
+      await sleep(600)
+      await move(120)
+      const up = await until(() => bars(p, list), (s) => back(s, s0), 4000)
+      check(`${width} ${tab}, ${how} up: both bars are back at the same place`, back(up, s0) && up.y > 0, { s0, up })
+      await sleep(600)
+      await p.$eval(list, (e) => { e.scrollTop = 0 })
+      await sleep(700)
+    }
+  }
+  await p.tap('[data-testid=channels-subtab-channels]')
+  const s0 = await bars(p, '#channels-subpanel-channels')
+  await wheel(p, s0.at, 300)
+  await until(() => bars(p, '#channels-subpanel-channels'), away, 4000)
+  await p.tap('[data-testid=channels-subtab-tags]')
+  const other = await until(() => bars(p, '#channels-subpanel-tags'), (s) => back(s, s0), 4000)
+  check(`${width}: the other tab tapped while the bars are away brings them back (its list may be too short to)`, back(other, s0), { s0, other })
+  await p.tap('[data-testid=channels-subtab-channels]')
+  for (const px of [0, 60, 120]) {
+    await room(px)
+    await sleep(700)
+    await wheel(p, s0.at, 300)
+    await sleep(700)
+    const s = await bars(p, '#channels-subpanel-channels')
+    check(`${width}: a list ${px} px longer than its box, too short to bring the bars back, hides nothing`, back(s, s0) && near(s.y, px, 2), { s0, s })
+  }
+  await p.close()
+}
+
+const runs = (group) => !process.env.ONLY || process.env.ONLY.split(',').includes(group)
 const server = await startServer()
 const browser = await launch()
 try {
-  console.log('-- 1440x900')
-  const d = await open(browser, 1440, 900, TAGS)
-  await tabsAndOrder(d)
-  if (process.env.SHOT_DIR) await d.screenshot({ path: `${process.env.SHOT_DIR}/topic-tags-sidebar-1440.png` })
-  await andFilter(d, browser)
-  await keys(d)
-  await d.close()
+  if (runs('list')) {
+    console.log('-- 1440x900')
+    const d = await open(browser, 1440, 900, TAGS)
+    await tabsAndOrder(d)
+    if (process.env.SHOT_DIR) await d.screenshot({ path: `${process.env.SHOT_DIR}/topic-tags-sidebar-1440.png` })
+    await andFilter(d, browser)
+    await keys(d)
+    await d.close()
 
-  console.log('-- 1440x900, no tagged topic')
-  const e = await open(browser, 1440, 900, {})
-  await e.click('[data-testid=channels-subtab-tags]')
-  check('empty: the empty line, no rows', Boolean(await e.waitForSelector('[data-testid=topic-tags-empty]', { visible: true, timeout: STEP }).catch(() => null)) && (await tagOrder(e)).length === 0)
-  await e.close()
+    console.log('-- 1440x900, no tagged topic')
+    const e = await open(browser, 1440, 900, {})
+    await e.click('[data-testid=channels-subtab-tags]')
+    check('empty: the empty line, no rows', Boolean(await e.waitForSelector('[data-testid=topic-tags-empty]', { visible: true, timeout: STEP }).catch(() => null)) && (await tagOrder(e)).length === 0)
+    await e.close()
 
-  console.log('-- 390x740 phone')
-  await phone(browser)
+    console.log('-- 390x740 phone')
+    await phone(browser)
+  }
+  console.log('-- SPL-9840: the box and the scroll')
+  if (runs('box')) for (const width of [390, 360, 1440, 1024]) await boxLook(browser, width)
+  if (runs('keys')) for (const width of [390, 1440]) await focusAndTips(browser, width)
+  if (runs('scroll')) for (const [width, motion] of [[390, 'no-preference'], [360, 'reduce']]) await scrollHides(browser, width, motion)
 } finally {
   await browser.close()
   await server.stop()

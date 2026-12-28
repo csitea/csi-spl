@@ -40,17 +40,16 @@ describe('the + control next to the Channels heading', () => {
     /* SPL-5268: the phone's top chevron (MobileBack top) may lead the row.
        Spec 196 row T5a (SPL-6936): the heading is now the Channels | Topic
        tags tab list, its first tab named Channels */
-    assert.match(sidebar, /<div class="sidebar-head">\s*(?:<!--[\s\S]*?-->\s*)?(?:<MobileBack top \/>\s*)?(?:<!--[\s\S]*?-->\s*)?<div class="channels-subtabs-wrap"[^>]*>\s*<div class="channels-subtabs" role="tablist"[^>]*>\s*<button[^>]*role="tab"[^>]*>\{\{ t\('sidebar\.channels'\) \}\}<\/button>/)
-    assert.match(sidebar, /type="button"[\s\S]{0,200}data-testid="create-channel"/)
-    assert.match(sidebar, /<UiIcon name="plus"/)
+    assert.match(sidebar, /<div class="sidebar-head topic-head__bar channels-head">\s*(?:<!--[\s\S]*?-->\s*)?(?:<MobileBack top \/>\s*)?(?:<!--[\s\S]*?-->\s*)?<div class="channels-subtabs-wrap"[^>]*>\s*<div class="channels-subtabs" role="tablist"[^>]*>\s*<button[^>]*role="tab"[^>]*>\{\{ t\('sidebar\.channels'\) \}\}<\/button>/)
+    assert.match(sidebar, /<HeaderPlusButton[\s\S]{0,200}data-testid="create-channel"/)
+    assert.match(src('src/components/HeaderPlusButton.vue'), /<button type="button" class="header-plus" :aria-label="label" :title="label">\s*<UiIcon name="plus"/)
     /* the old always-open row is gone from the markup AND from the stylesheet */
     assert.doesNotMatch(sidebar, /class="create-row"/)
     assert.doesNotMatch(src('src/assets/css/main.css'), /\.create-row/)
   })
 
   it('carries its name on aria-label + title, never as visible text', () => {
-    assert.match(sidebar, /:aria-label="t\('sidebar\.new_channel_label'\)"/)
-    assert.match(sidebar, /:title="t\('sidebar\.new_channel_label'\)"/)
+    assert.match(sidebar, / :label="t\('sidebar\.new_channel_label'\)"/)
   })
 
   it('SPL-989: no 72px rail any more - a phone shows the full-width list, heading and + included', () => {

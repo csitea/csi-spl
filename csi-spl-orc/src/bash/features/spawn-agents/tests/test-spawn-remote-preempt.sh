@@ -66,7 +66,7 @@ for bad in "op: pause|ids: c-101|ask: " "op: pause|ids: c-101 c-102|ask: $ASK" "
 done
 on "$B" sat bash "$SR" --preempt --box home --wait 0 pause "" c-101 >/dev/null 2>&1; eq "7. a pause that names no ask does not leave: exit 2" 2 "$?"
 RUN="" asked facts c-101 c-102
-has "8. the real ./run answers, as the tick calls it" 'facts: {"c-101@home":{"protect":"","idle":false,"was":null,"slug":""},"c-102@home":' "$OUT"
+has "8. the real ./run answers, as the tick calls it" 'facts: {"c-101@home":{"protect":"","idle":false,"was":null,"slug":"","ci":false},"c-102@home":' "$OUT"
 RUN="" asked pause "$ASK" c-101
 has "8. ... and refuses a pause it cannot check (no hub here), saying why" "reason: FATAL no fleet hub" "$OUT"
 t_done

@@ -108,6 +108,13 @@
 #      (f) SPL-9730: box-b over its high mark, box-a under its band: a plain
 #      author row holds on box-b; a ci, a land, a takeover and a LAND-brief row
 #      do not, at the pin hold and at the last look (RED on 190a720f1f45)
+#  17. SPL-9867: case 16's lost race made certain: the other box acks a row
+#      right before this box's ack (ask_held). (a) the first row: this box, the
+#      holder or the home placer, starts the next rows in the same round, never
+#      the lost one (RED on 88b96ad69a: nothing started); (b) every row lost:
+#      the round ends, at most SPAWN_PLACE_HOLD_TRIES acks; (c) the lost row is
+#      the only one: the round ends; (d) CONTROL: another refusal of the ack,
+#      or no answer, ends the round as before
 #------------------------------------------------------------------------------
 set -uo pipefail
 export SPOOL_TEST=1 SPAWN_PLACE_P1_OPEN='{"discussions":0,"issues":0,"topics":[],"keys":[]}'  # SPL-9515: no priority-1 discussion left
@@ -131,7 +138,9 @@ export LI_SPEC_REPO="$T/specs"
 
 # The hub stub (spl-spawn-place-archived-brief.tst.sh's, trimmed), plus the
 # ack's compare-and-set: an acked row another holder acked -> ask_held (409).
-# RACE_ACK_BY: that holder acks a queued row just before this ack lands.
+# RACE_ACK_BY: that holder acks a queued row just before this ack lands, with
+# RACE_ACK_ID only the row of that id. ACK_SAY_ID: the ack of that row fails
+# with the words ACK_SAY.
 cat >"$T/bin/hub" <<'STUB'
 #!/usr/bin/env python3
 import json, os, sys, time
@@ -190,7 +199,8 @@ for r in rows:
         print("hub refused: ask_closed (409): already %s by %s: %s" % (r["state"], r["closed_by"], r["reason"]), file=sys.stderr); sys.exit(1)
     if op == "ack":
         race = os.environ.get("RACE_ACK_BY", "")
-        if race and r["state"] == "queued": r["state"], r["acked_by"] = "acked", race; save()
+        if r["ask_id"].startswith(os.environ.get("ACK_SAY_ID", "-")): print(os.environ["ACK_SAY"], file=sys.stderr); sys.exit(1)
+        if race and r["state"] == "queued" and r["ask_id"].startswith(os.environ.get("RACE_ACK_ID", "")): r["state"], r["acked_by"] = "acked", race; save()
         if r["state"] == "acked" and r["acked_by"] != kv["by"]:
             print("hub refused: ask_held (409): acked by %s" % r["acked_by"], file=sys.stderr); sys.exit(1)
         r["state"], r["acked_by"], r["u"] = "acked", kv["by"], now
@@ -754,6 +764,32 @@ tick box-a LAUNCH_ID=c-961 "${E16[@]}" >"$T/16a" 2>&1 & tick box-b LAUNCH_ID=c-9
 n="$(awk '{ print $NF }' "$T/launch.log" | sort | uniq -c | awk '{ print $1 }' | sort -u)"
 [[ "$n" == 1 && "$(grep -c '^box-a ' "$T/launch.log")" -gt 0 && "$(grep -c '^box-b ' "$T/launch.log")" -gt 0 && "$(grep -c . "$T/launch.log")" -gt 2 ]] &&
   pass "16 two placers fill at once from the same five rows: both start lanes, no row twice" || fail "16: $(cat "$T/launch.log") | $(tail -5 "$T/16a") | $(tail -5 "$T/16b")"
+
+# 17. SPL-9867: a lost race costs one row, not the round -------------------------
+race17() {  # BOX ROWS [env...]: one round of BOX on ROWS rows, no start left over from an earlier case
+  local b="$1" i n="$2" x; shift 2
+  echo '[]' >"$T/hub/main.json"; : >"$T/launch.log"
+  rm -f "$T"/box-?/spool/asks/.place.{wait,last,agent,starts,filled} "$T"/box-?/spool/asks/*.json
+  for ((i = 1; i <= n; i++)); do for x in box-a box-b; do brief "$x" "race-$i"; done; queue box-b "9867170$i-0000-4000-8000-000000000001" "race-$i" 3600; done
+  out="$(tick "$b" LAUNCH_ID=c-971 "${E16[@]}" "$@" 2>&1)"
+  got="$(awk '{ print $NF }' "$T/launch.log" | paste -sd' ')"
+}
+lost17() { grep -c "another placer took it first: skipped, the next row goes (SPL-9867)" <<<"$out"; }
+for b in box-a box-b; do
+  o=box-b; [[ "$b" == box-a ]] || o=box-a
+  race17 "$b" 5 RACE_ACK_BY="c-001@$o" RACE_ACK_ID=98671701
+  [[ "$got" == "race-2 race-3 race-4" && "$(lost17)" == 1 && "$(field 98671701-0000-4000-8000-000000000001 acked_by)" == "c-001@$o" ]] &&
+    grep -q "WARN the hub did not take the ack of ask 98671701: hub refused: ask_held" <<<"$out" &&
+    pass "17a $b loses the first row to $o: it starts the next three in the same round, never the lost one" || fail "17a $b: started '$got' | $out"
+  race17 "$b" 5 RACE_ACK_BY="c-001@$o" SPAWN_PLACE_HOLD_TRIES=3
+  [[ -z "$got" && "$(lost17)" == 3 ]] && pass "17b $b loses every row to $o: nothing started, the round ends after SPAWN_PLACE_HOLD_TRIES (3) acks" || fail "17b $b: started '$got' | $out"
+done
+race17 box-b 1 RACE_ACK_BY=c-001@box-a
+[[ -z "$got" && "$(lost17)" == 1 ]] && pass "17c the lost row is the only one: nothing started, the round ends" || fail "17c: started '$got' | $out"
+for say in "hub refused: bad_frame (400): ask_op" "hub refused: ask_closed (409): already done by c-001@box-a: placed: c-972@box-a" "dial tcp: i/o timeout"; do
+  race17 box-b 3 ACK_SAY_ID=98671701 ACK_SAY="$say"
+  [[ -z "$got" && "$(lost17)" == 0 ]] && grep -qF "$say" <<<"$out" && pass "17d CONTROL the ack fails with '${say%%(*}': the round ends as before" || fail "17d $say: started '$got' | $out"
+done
 
 echo "spl-spawn-place-cross-box: $fails failure(s)"
 (( fails == 0 ))

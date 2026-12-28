@@ -1392,6 +1392,13 @@ priority 1 row waiting it held 119 rows while the boxes stood at 12 % to
   picked: `INFO ci head`, `INFO ci row` or `INFO priority 1 head: ...`. A home
   placer runs the same pick on its own rows; the claim judges one row and does
   not order priority 1 rows. Test: `spl-spawn-place-review-rows.tst.sh` case 6.
+- **A lost race costs one row, not the round** (SPL-9867). Two placers may pick
+  the same row at the same moment; the hub gives it to the first ack and refuses
+  the other (`ask_held`). The one refused skips that row and takes the next one
+  in the same round, in the order above, up to `SPAWN_PLACE_HOLD_TRIES` (5)
+  rows; before, its round ended with nothing started. Any other refusal of the
+  ack, or no answer of the hub, still ends the step (`spl_spawn_place_ack`).
+  Test: `spl-spawn-place-cross-box.tst.sh` cases 16 and 17.
 - **Tests**: `csi-spl-orc/src/bash/tests/spl-spawn-place-p1-open.tst.sh`
   (cases 1 to 8), `TestPrioOneOpenIssues` (store), `TestAskListPrioOneOpen` (hub).
 

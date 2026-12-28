@@ -99,7 +99,8 @@
 # @description      home: csi-spl-doc/doc/md/fleet-rules-index.md
 # @description   4. TAKE - the ask is read again first: claimed since the tick
 # @description      read the queue (a hand placement), closed or paused since
-# @description      -> skipped, the next row goes (SPL-7908, SPL-9542). Else
+# @description      -> skipped, the next row goes (SPL-7908, SPL-9542); so is
+# @description      one whose ack the hub refuses as ask_held (SPL-9867). Else
 # @description      the row is acked by the orch holder (placing) and read
 # @description      again: no longer its, or a box's spawn-reply "ok" names
 # @description      its seat (then closed as placed, also at each tick's
@@ -2382,7 +2383,7 @@ spl_spawn_place_take() {  # HOLDER HEAD
   [[ -n "$closed" || -z "$place" || -z "$brief" ]] || closed="$(spl_spawn_place_origin_closed "$brief")"
   [[ -n "$closed" || -z "$place" || -z "$brief" ]] || closed="$(spl_spawn_place_no_links "$2" "$brief")"
   spl_spawn_place_unclaimed "$id" || return $?
-  spl_spawn_q_op ack "$id" "$holder" >/dev/null || return 0
+  spl_spawn_place_ack "$id" "$holder" || { rc=$?; (( rc == 10 )) || rc=0; return "$rc"; }
   spl_spawn_place_still_ours "$holder" "$id" || return $?
   if [[ -n "$place" && -n "$brief" && -z "$closed" ]] && ! vendor="$(spl_spawn_place_vendor "${place%%:*}" "$brief" "$id")"; then
     spl_spawn_place_hand "$holder" "$2" "$vendor"
@@ -2424,6 +2425,21 @@ spl_spawn_place_unclaimed() {  # ASK_ID
     acked) do_log "INFO ask ${1:0:8} is claimed by $by since this tick read the queue: not placed a second time (SPL-7908)"; return 10 ;;
   esac
   do_log "INFO ask ${1:0:8} left the queue since this tick read it: not placed ($state, SPL-7908)"
+  return 10
+}
+
+# 4. The placer's ack of ask ID (SPL-9867). 0 = taken; 10 = ask_held, another
+# placer acked it between the read above and this ack: that one starts it, so
+# only this row is skipped, the next row goes, up to SPAWN_PLACE_HOLD_TRIES as
+# after a HOLD; before, a lost race ended the whole round with nothing started.
+# 1 = any other refusal, or no answer: the step ends, as before.
+spl_spawn_place_ack() {  # ASK_ID HOLDER
+  local said rc=0
+  said="$(spl_spawn_q_op ack "$1" "$2" 2>&1 >/dev/null)" || rc=$?
+  [[ -z "$said" ]] || printf '%s\n' "$said" >&2
+  (( rc != 0 )) || return 0
+  [[ "$said" == *"hub refused: ask_held"* ]] || return 1
+  do_log "INFO ask ${1:0:8}: another placer took it first: skipped, the next row goes (SPL-9867)"
   return 10
 }
 

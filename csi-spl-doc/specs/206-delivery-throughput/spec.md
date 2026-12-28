@@ -2554,6 +2554,42 @@ desk tick counted a dispatcher's unread messages with one `jq` per file, 77 to
 114 CPU-s a tick on 12,400 files; one process now reads them in 0.37. Both reports
 name what process accounting misses: a process under 10 ms counts as 0.
 
+## 4l. A landing waits by itself for an earlier one on the same files (SPL-9916)
+
+Owner HUM-10, t1 b6081470, msg a5d18249 (2026-12-28, form 269fdb8a, answer A):
+"while a change is in its last test, a change to the same files waits, and all
+others go on." SPL-9220 had lost three passed land runs of 71 to 75 minutes each
+to other changes of its files (form 269fdb8a, measured by c-002@sat).
+
+- **Where:** `do_spl_push_master`, the path landings take: on 2026-12-28 origin
+  held 232 `refs/land-slot/*` refs, the newest minutes old, and no
+  `refs/land-queue/*`; the land train is off (`env.land_train.enqueue` unset) and does not hold.
+- **The record:** `refs/land-gate/<NNNNNN>` on origin, one per landing in its
+  final gate: its lane, start and paths (both names of a renamed file). The land
+  slot could not serve: its claim comes before the wait in line, names no path,
+  and ends at 60 min. Creating the ref takes the number, so the number is the
+  start order and no box's clock decides it. A child of the push worker deletes
+  the record when the worker ends or is killed.
+- **The rule:** before its gate, and again before its push, a landing reads the
+  records. One with a lower number and a path in common: it waits, gives its place
+  in its box's land line to the next, then fetches, rebases and computes its paths
+  anew. Only the higher number waits, so two never wait for each other. One that
+  still waits has no record and holds nobody.
+- **Never held:** a range with a `fix(ci)` or revert commit, and a lane whose brief says `Class: ci` (trunk red).
+- **The end:** the other one landed, failed or died, or `env.land_hold.max_s`
+  (5400 s, over the 75 min gate) passed: it goes on with one WARN line. If a whole
+  box dies, its record stays: it counts until it is 2 x `max_s` old, and is then
+  deleted by the next reader. Origin silent: one WARN line, no wait.
+- **Seen in:** the push log, so `PUSH_CMD=status`, and `do_spl_land_slot`: who
+  waits, for whom, on which files, since when that gate runs.
+- **Paths that do not count** (`env.land_hold.skip_paths`): no file is in nearly
+  every change. `e2e-shard-weights.txt`, one line per new browser test, leads
+  each of the last three windows of 200 commits (22, 19 and 15); the next ones are
+  written by hand (18, 19 and 15) and count. Two landings that share only the list
+  go side by side, but the later one gates again, as the carry of 4f counts every path.
+
+Test: `orc/tests/spl-land-hold.tst.sh`; red with `LAND_HOLD_RUN_DIR` on the code before it.
+
 ## 5. Open points for the panel and the owner
 
 1. F2's rc 2 (57 holds a week on one box, a reviewer of the author's vendor)

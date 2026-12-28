@@ -215,6 +215,12 @@ _spl_land_slot_mine() {
 _spl_land_slot_show() {
   local now rows; now="$(_spl_land_slot_now)"
   rows="$(_spl_land_slot_rows "$1" | _spl_land_slot_schedule "$now" | awk '$5 != "ended"')"
+  # who waits by the land hold (SPL-9916): its released claim says for whom, while that gate runs
+  local ref obj a rest gates; gates="$(git -C "$1" ls-remote "${LAND_SLOT_REMOTE:-origin}" 'refs/land-gate/*' 2>/dev/null)"
+  while read -r ref _ _ _ obj a rest; do
+    grep -q "^$obj" <<<"$gates" || continue
+    echo "land hold: $(_spl_land_slot_shown "$(_spl_land_slot_field "$1" "${ref%-done}" agent)") waits for $(_spl_land_slot_shown "$a") $rest"
+  done < <(git -C "$1" for-each-ref --format='%(refname) %(contents:body)' 'refs/land-slot/*-done' | grep ' why: land hold ')
   [[ -n "$rows" ]] || { echo "land slot: free"; return 0; }
   local seq start end who st
   while read -r seq start end who st; do

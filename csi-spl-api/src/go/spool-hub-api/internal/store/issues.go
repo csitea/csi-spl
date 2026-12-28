@@ -189,6 +189,57 @@ type Issue struct {
 	// Discussions are the topic ids a create links (rdb 0194, SPL-1593): at
 	// least one. Reads leave it nil; IssueDiscussions reads the links.
 	Discussions []string
+	IssueFields
+}
+
+// IssueFieldUnset is the value of an issue field nobody gave: rdb 0434's
+// column default, the hub's IssueAttrDefault. A blank value is stored as it.
+const IssueFieldUnset = "to be defined"
+
+// IssueFields are an issue's five attributes and six Definition of Done
+// items, each in its own column (rdb 0434; SPL-9355, spec 135 section 14).
+// description keeps its text as it is (owner HUM-10, msg 1b3a8f12).
+type IssueFields struct {
+	AttrContext, AttrScope, AttrAcceptance, AttrAnchor, AttrType string
+	DodAC, DodReview, DodGo, DodChecks, DodTrace, DodDeploy      string
+}
+
+// IssueFieldNames are the fields' columns, in the order of ptrs.
+var IssueFieldNames = [11]string{"attr_context", "attr_scope", "attr_acceptance", "attr_anchor", "attr_type",
+	"dod_ac", "dod_review", "dod_go", "dod_checks", "dod_trace", "dod_deploy"}
+
+func (f *IssueFields) ptrs() [11]*string {
+	return [11]*string{&f.AttrContext, &f.AttrScope, &f.AttrAcceptance, &f.AttrAnchor, &f.AttrType,
+		&f.DodAC, &f.DodReview, &f.DodGo, &f.DodChecks, &f.DodTrace, &f.DodDeploy}
+}
+
+// IssueFieldsPatch is the fields of an IssuePatch: nil leaves one as it is.
+type IssueFieldsPatch struct {
+	AttrContext, AttrScope, AttrAcceptance, AttrAnchor, AttrType *string
+	DodAC, DodReview, DodGo, DodChecks, DodTrace, DodDeploy      *string
+}
+
+func (p IssueFieldsPatch) values() [11]*string {
+	return [11]*string{p.AttrContext, p.AttrScope, p.AttrAcceptance, p.AttrAnchor, p.AttrType,
+		p.DodAC, p.DodReview, p.DodGo, p.DodChecks, p.DodTrace, p.DodDeploy}
+}
+
+func (p IssueFieldsPatch) empty() bool {
+	for _, v := range p.values() {
+		if v != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// fillIssueFields stores a blank field as IssueFieldUnset (spec 135 14.4 rule 1).
+func fillIssueFields(f *IssueFields) {
+	for _, v := range f.ptrs() {
+		if strings.TrimSpace(*v) == "" {
+			*v = IssueFieldUnset
+		}
+	}
 }
 
 // ClosesEpic is the one rule of SPL-1643 (owner HUM-10, t1 1ccf3a20, msgs
@@ -392,12 +443,14 @@ type IssuePatch struct {
 	// path), not one it took from its discussions: a changed priority
 	// stamps priority_set_at (rdb 0273, spec 150 3.4 item 4, SPL-5223).
 	PriorityOwn bool
+	Fields      IssueFieldsPatch // rdb 0434
 }
 
 // Empty reports a patch that changes nothing.
 func (p IssuePatch) Empty() bool {
 	return p.Title == nil && p.Description == nil && p.Status == nil && p.Priority == nil && p.Level == nil &&
-		p.Assignee == nil && p.Reviewer == nil && p.Labels == nil && !p.DeadlineSet && p.Parent == nil && p.Kind == nil
+		p.Assignee == nil && p.Reviewer == nil && p.Labels == nil && !p.DeadlineSet && p.Parent == nil && p.Kind == nil &&
+		p.Fields.empty()
 }
 
 // ValidIssueReviewer reports "" or one member id HUM-<n> (rdb 0422, SPL-9229;
@@ -512,6 +565,7 @@ func LabelSlug(name string) string {
 // checkIssue validates the stored fields both drivers write (rdb 0047's
 // checks, answered before the database has to).
 func checkIssue(i *Issue) error {
+	fillIssueFields(&i.IssueFields)
 	i.Status = NormalizeIssueStatus(i.Status)
 	if i.Priority == 0 { // unset, or a row written before rdb 0055
 		i.Priority = IssuePriorityDefault
@@ -619,6 +673,11 @@ func ApplyIssuePatch(i *Issue, p IssuePatch) {
 	}
 	if p.Parent != nil {
 		i.Parent = *p.Parent
+	}
+	for n, v := range p.Fields.values() {
+		if v != nil {
+			*i.IssueFields.ptrs()[n] = *v
+		}
 	}
 }
 

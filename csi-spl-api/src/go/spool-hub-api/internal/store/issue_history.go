@@ -143,6 +143,12 @@ func issueChanges(was, now Issue) []IssueEvent {
 			strings.Join(was.Labels, ",") != strings.Join(now.Labels, ",")},
 		{"reviewer", str(was.Reviewer), str(now.Reviewer), was.Reviewer != now.Reviewer}, // rdb 0347
 	}
+	// the 11 fields (rdb 0434), like description: that one changed and who
+	// changed it, not the text (spec 135 14.2, the trigger of P2-01b)
+	wf, nf := was.IssueFields.ptrs(), now.IssueFields.ptrs()
+	for n, c := range IssueFieldNames {
+		ds = append(ds, diff{c, nil, nil, *wf[n] != *nf[n]})
+	}
 	var out []IssueEvent
 	for _, d := range ds {
 		if d.changed {

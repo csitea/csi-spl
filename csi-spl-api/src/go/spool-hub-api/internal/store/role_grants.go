@@ -54,7 +54,7 @@ type RoleGrants interface {
 	// cell of the set wins over an earlier one with the same action and role.
 	SetRoleCells(ctx context.Context, tenant, setBy string, cells []RoleCell, now time.Time) error
 	// ApplyRolePreset drops the tenant's rows and writes the preset's
-	// difference from today (strict 68 rows, corporate 43, move_fast 35, agile 0).
+	// difference from today (strict 80 rows, corporate 46, move_fast 39, agile 0).
 	ApplyRolePreset(ctx context.Context, tenant, setBy, preset string, now time.Time) error
 }
 

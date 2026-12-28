@@ -68,6 +68,7 @@
     "tasks.run_agent": "Agent: {agent} - et, nl, pl, ro, sk, sv spell Agent like en, the correct word (GCT reference, run 20261209T005918Z-7db4bb43 (spec 187 S8, SPL-7559))",
     "tasks.cond.status": "nl, pl, sv spell Status like en, the correct word (GCT reference, run 20261209T005918Z-7db4bb43 (spec 187 S8, SPL-7559))",
     "tasks.cond.label": "nl spells Label like en, the correct word (GCT reference, run 20261209T005918Z-7db4bb43 (spec 187 S8, SPL-7559))",
-    "tasks.editor.label": "nl spells Label like en, the correct word, as tasks.cond.label (GCT reference, run 20261209T005918Z-7db4bb43 (spec 187 S8, SPL-7559))"
+    "tasks.editor.label": "nl spells Label like en, the correct word, as tasks.cond.label (GCT reference, run 20261209T005918Z-7db4bb43 (spec 187 S8, SPL-7559))",
+    "role.architect": "nl spells Architect like en, the correct word (GCT reference, run 20261223T130455Z-0de2bf64 (specs/025 section 14, SPL-9220))"
   }
 }

@@ -119,6 +119,10 @@ func (s *Server) taskCaller(w http.ResponseWriter, r *http.Request, write bool) 
 		writeErr(w, http.StatusForbidden, "demo_read_only", "a demo visit reads scheduled tasks but does not change them")
 		return taskReq{}, false
 	}
+	if write && a.ReadOnly() {
+		writeReadOnlySeat(w)
+		return taskReq{}, false
+	}
 	return taskReq{t: t, hum: hum, admin: a.Can(rbac.TenantSettings), ts: ts}, true
 }
 

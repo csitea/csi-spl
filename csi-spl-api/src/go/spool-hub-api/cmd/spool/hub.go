@@ -358,7 +358,7 @@ func authOptions(hc *config.Hub, log zerolog.Logger, st store.Store, bs blob.Sto
 	// preferred_locale lives on the human (rdb 0017); the default
 	// locale is cnf, validated by LoadHub.
 	return auth.Options{Registrar: hooks, Membership: hooks, Unlinker: hooks, Avatars: hooks,
-		Preferences: hooks, Federated: hooks, DefaultLocale: hc.DefaultLocale, PageTenant: originTenant.Request,
+		Preferences: hooks, Federated: hooks, DefaultLocale: hc.DefaultLocale, PageTenant: originTenant.Request, MainTenant: hc.WUIApexTenant,
 		DemoWorkspace: hc.DemoTenant(),          // specs/077 §3.8: fenced demo seats name no tenant
 		Impersonation: hub.NewActAs(st, 0, nil), // specs/054 act-as; nil under the memory store
 		// CLE-77799: record sign-in / sign-out to member_activity for the

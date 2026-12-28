@@ -1,0 +1,20 @@
+{
+  "about": "Where a sign-in on the main page that names no workspace lands (specs/026 section 3, SPL-9799). Read by internal/auth/sign_in_landing_test.go, which holds the hub to it for password and social sign-in, and by csi-spl-wui/tests/e2e/login-landing.test.mjs, which feeds these answers to the page. main = the main page's workspace; alpha sorts before beta before main. used = the workspace used last; left = seats held and then lost; invited = a live invite not yet accepted. lands '' = signed in with no workspace.",
+  "cases": [
+    { "name": "one workspace, not the main one", "seats": ["beta"], "lands": "beta" },
+    { "name": "one workspace, not the main one, used before", "seats": ["beta"], "used": "beta", "lands": "beta" },
+    { "name": "the main one and another, none used before", "seats": ["main", "alpha"], "lands": "main" },
+    { "name": "the main one and another, the other used last", "seats": ["main", "beta"], "used": "beta", "lands": "beta" },
+    { "name": "the main one and another, the main one used last", "seats": ["main", "alpha"], "used": "main", "lands": "main" },
+    { "name": "two workspaces, neither the main one, none used before", "seats": ["beta", "alpha"], "lands": "alpha" },
+    { "name": "two workspaces, neither the main one, the second used last", "seats": ["alpha", "beta"], "used": "beta", "lands": "beta" },
+    { "name": "the workspace used last was left, the main one remains", "seats": ["main", "alpha"], "left": ["beta"], "used": "beta", "lands": "main" },
+    { "name": "the workspace used last was left, two others remain", "seats": ["alpha", "gamma"], "left": ["beta"], "used": "beta", "lands": "alpha" },
+    { "name": "no membership", "seats": [], "lands": "" },
+    { "name": "a first sign-in, invited to one workspace", "seats": [], "invited": "beta", "lands": "beta" },
+    { "name": "a member of the main one, invited to another", "seats": ["main"], "invited": "beta", "lands": "beta" },
+    { "name": "on the way to a topic of the main site, another used last", "seats": ["main", "beta"], "used": "beta", "redirect": "/t/0b8a6a52-6c1e-4f5e-9d1e-2c7b7f5e8a11", "lands": "main" },
+    { "name": "on the way to a topic by query, another used last", "seats": ["main", "beta"], "used": "beta", "redirect": "/?topic=0b8a6a52-6c1e-4f5e-9d1e-2c7b7f5e8a11", "lands": "main" },
+    { "name": "on the way to the lobby in another language, another used last", "seats": ["main", "beta"], "used": "beta", "redirect": "/bg/lobby", "lands": "beta" }
+  ]
+}

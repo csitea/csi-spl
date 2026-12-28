@@ -36,6 +36,12 @@ function endSwitchOnReturn(switching: { value: boolean }) {
   }
 }
 
+/* SPL-9799: a switch between workspace hosts is a plain page load, so the hub
+   never heard which workspace was used last, and the next sign-in on the main
+   page went by an old one. Told before leaving, for at most this long: a slow
+   or refused answer never holds the switch back. */
+const REMEMBER_MS = 1500
+
 export function useTenantSwitch() {
   const session = useSessionStore()
   const api = useSpoolApi()
@@ -80,6 +86,10 @@ export function useTenantSwitch() {
        (CLE-35057: switchPath sends those to the home page). */
     const hostUrl = await tenantHostUrl(want, switchPath(window.location.pathname))
     if (hostUrl) {
+      await Promise.race([
+        authClient.switchTenant(want).catch(() => null),
+        new Promise((done) => { setTimeout(done, REMEMBER_MS) }),
+      ])
       window.location.assign(hostUrl)
       return true
     }

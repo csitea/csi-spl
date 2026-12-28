@@ -327,7 +327,7 @@ eq "16p. ... GATED" gated "$(gated16 "$L")"
 # 16q. a land slot claim and its release (do_spl_land_slot, SPL-7602) are
 # not gated; a land-slot ref beside a lane ref, or misnamed, is
 J16="$(git -C "$R16/c" commit-tree "$(git -C "$R16/c" mktree </dev/null)" -m "land-slot 000007")"
-L="$ROOT/l16q"; push16 "$HOOK" "$L" "$J16:refs/land-slot/000007" "$K16:refs/land-slot/000007-done"; eq "16q. claim + release push -> pushed" 0 "$?"
+L="$ROOT/l16q"; push16 "$HOOK" "$L" "$J16:refs/land-slot/000007" "$K16:refs/land-slot/000007-done" "$J16:refs/land-gate/000001"; eq "16q. claim + release + final-gate record push -> pushed" 0 "$?"
 eq "16q. ... not gated" no "$(gated16 "$L")"; eq "16q. ... SKIP-WIP" 1 "$(logged16 "$L" ' SKIP-WIP ')"
 L="$ROOT/l16q2"; push16 "$HOOK" "$L" ":refs/land-slot/000007-done" ":refs/land-slot/000007"; eq "16q. the prune's delete of a claim + release -> pushed" 0 "$?"
 eq "16q. ... not gated" no "$(gated16 "$L")"

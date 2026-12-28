@@ -35,8 +35,6 @@
 # @example NOWIN_CMD=cron-line ./run -a do_spl_nowindow_check
 #------------------------------------------------------------------------------
 
-NOWIN_CRON_TAG="csi-spl:nowindow-check"
-
 do_spl_nowindow_check() {
   local cmd="${NOWIN_CMD:-check}" mode="${NOWIN_MODE:-report}" dry="${DRY_RUN:-1}" gap="${NOWIN_LOOK_GAP_S:-90}"
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got '$dry'"; return 1; }
@@ -147,5 +145,5 @@ nwc_enforce() {  # ID PID
 # The timer line, in code; no action here installs it (spec 058 12.7).
 nwc_cron_line() {
   local root="${SPOOL_ROOT:-/var/spool-hub}"
-  echo "23 */2 * * * cd $PROJ_PATH && flock -n $root/.nowindow/check.lock env DRY_RUN=1 ./run -a do_spl_nowindow_check >> $root/.nowindow/check.log 2>&1 # $NOWIN_CRON_TAG"
+  echo "23 */2 * * * cd $PROJ_PATH && flock -n $root/.nowindow/check.lock env DRY_RUN=1 ./run -a do_spl_nowindow_check >> $root/.nowindow/check.log 2>&1 # csi-spl:nowindow-check"
 }

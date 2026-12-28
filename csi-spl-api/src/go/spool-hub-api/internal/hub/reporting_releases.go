@@ -32,7 +32,11 @@ import (
 // unknown_project / unknown_repo, the same whether it does not exist or is
 // another workspace's (section 6.2). from / to are an RFC3339 time or a
 // YYYY-MM-DD day (a `to` day includes the whole day); the default window is
-// the last 30 days. kind and area are comma lists. Every signed-in member of
+// the last 30 days, the longest 400 days. since=day0 (SPL-9811, the "Since
+// day 0" range) asks for the whole history instead: from is then the UTC
+// midnight of the first commit of the read repos, found here
+// (store.ReleaseFirstCommit), today's when they hold none, with no day
+// limit; a from beside it is 400. kind and area are comma lists. Every signed-in member of
 // the workspace reads (spec 6.1, section 6.4); a reader with no login does
 // not. A store without the report answers as off.
 
@@ -41,6 +45,8 @@ const (
 	releaseReportDefaultDays = 30
 	releaseReportMaxDays     = 400
 	releaseReportOffsetMax   = 1_000_000
+	// releaseSinceDayZero is the one value of the since param.
+	releaseSinceDayZero = "day0"
 )
 
 // The project and repo param shapes, rdb 0266's slug CHECKs; a bad shape is
@@ -75,32 +81,80 @@ func (s *Server) releaseReportReader(w http.ResponseWriter, r *http.Request) (st
 	return rr, t.ID, true
 }
 
-// releaseReportFilter reads the shared query parameters.
-func (s *Server) releaseReportFilter(tenant string, q url.Values) (store.ReleaseReportFilter, error) {
+// releaseReportFilter reads the shared query parameters. dayZero: since=day0,
+// From is a placeholder until releaseDayZero sets it from the repos.
+func (s *Server) releaseReportFilter(tenant string, q url.Values) (f store.ReleaseReportFilter, dayZero bool, err error) {
 	now := s.o.Now().UTC()
-	f := store.ReleaseReportFilter{Tenant: tenant, From: now.AddDate(0, 0, -releaseReportDefaultDays), To: now, Search: q.Get("search")}
+	f = store.ReleaseReportFilter{Tenant: tenant, From: now.AddDate(0, 0, -releaseReportDefaultDays), To: now, Search: q.Get("search")}
+	switch v := q.Get("since"); {
+	case v == "":
+	case v != releaseSinceDayZero:
+		return f, false, errors.New("since must be " + releaseSinceDayZero)
+	case q.Get("from") != "":
+		return f, false, errors.New("since=" + releaseSinceDayZero + " takes no from")
+	default:
+		dayZero = true
+	}
+	err = s.releaseReportWindow(&f, q, dayZero)
+	if err == nil {
+		err = releaseReportParams(&f, q)
+	}
+	return f, dayZero, err
+}
+
+// releaseReportWindow reads from and to; a window over releaseReportMaxDays
+// is refused unless it is the since=day0 one.
+func (s *Server) releaseReportWindow(f *store.ReleaseReportFilter, q url.Values, dayZero bool) error {
 	var err error
 	if v := q.Get("from"); v != "" {
 		if f.From, err = parseReportTime(v, false); err != nil {
-			return f, errors.New("from must be an RFC3339 time or a YYYY-MM-DD day")
+			return errors.New("from must be an RFC3339 time or a YYYY-MM-DD day")
 		}
 	}
 	if v := q.Get("to"); v != "" {
 		if f.To, err = parseReportTime(v, true); err != nil {
-			return f, errors.New("to must be an RFC3339 time or a YYYY-MM-DD day")
+			return errors.New("to must be an RFC3339 time or a YYYY-MM-DD day")
 		}
 	}
-	if f.To.Sub(f.From) > releaseReportMaxDays*24*time.Hour {
-		return f, errors.New("the window may span at most " + strconv.Itoa(releaseReportMaxDays) + " days")
+	if dayZero {
+		f.From = releaseDayStart(f.To)
+	} else if f.To.Sub(f.From) > releaseReportMaxDays*24*time.Hour {
+		return errors.New("the window may span at most " + strconv.Itoa(releaseReportMaxDays) + " days")
 	}
+	return nil
+}
+
+// releaseReportParams reads the project, repo, kind and area params.
+func releaseReportParams(f *store.ReleaseReportFilter, q url.Values) error {
 	if v := q.Get("project"); v != "" && !releaseProjectParamRe.MatchString(v) {
-		return f, errors.New("project must be a project slug")
+		return errors.New("project must be a project slug")
 	}
 	if v := q.Get("repo"); v != "" && !releaseRepoParamRe.MatchString(v) {
-		return f, errors.New("repo must be an owner/name slug")
+		return errors.New("repo must be an owner/name slug")
 	}
 	f.Kinds, f.Areas = commaList(q.Get("kind")), commaList(q.Get("area"))
-	return f, store.CheckReleaseReportQuery(f)
+	return store.CheckReleaseReportQuery(*f)
+}
+
+// releaseDayStart is the UTC midnight of the last instant before to: the
+// first day of a window that ends at to, so From is always before To.
+func releaseDayStart(to time.Time) time.Time {
+	return to.Add(-time.Nanosecond).UTC().Truncate(24 * time.Hour)
+}
+
+// releaseDayZero sets f.From to the UTC midnight of the first commit of
+// f.Repos before f.To (SPL-9811), or writes the error. No commit keeps the
+// placeholder, the day of To.
+func releaseDayZero(w http.ResponseWriter, r *http.Request, rr store.ReleaseReports, f *store.ReleaseReportFilter) bool {
+	first, found, err := rr.ReleaseFirstCommit(r.Context(), f.Tenant, f.Repos, f.To)
+	if err != nil {
+		writeErrCause(w, http.StatusServiceUnavailable, "internal", "the releases report is not available", err)
+		return false
+	}
+	if found {
+		f.From = first.UTC().Truncate(24 * time.Hour)
+	}
+	return true
 }
 
 // releaseReportScope resolves the project and repo params into f.Repos
@@ -228,7 +282,7 @@ func (s *Server) handleReleasesDaily(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	f, err := s.releaseReportFilter(tenant, r.URL.Query())
+	f, dayZero, err := s.releaseReportFilter(tenant, r.URL.Query())
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "bad_query", err.Error())
 		return
@@ -240,9 +294,10 @@ func (s *Server) handleReleasesDaily(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, ok := releaseReportScope(w, r, rr, &f)
-	if !ok {
+	if !ok || p != nil && dayZero && !releaseDayZero(w, r, rr, &f) {
 		return
 	}
+	body.From = f.From
 	if p != nil {
 		body.Configured, body.Project, body.Repos = true, &releaseProjectRef{Slug: p.Slug, Name: p.Name}, p.Repos
 		if body.ReleaseDaily, err = rr.ReleaseDaily(r.Context(), f); err != nil {
@@ -268,7 +323,7 @@ func (s *Server) handleReleasesCommits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	f, err := s.releaseReportFilter(tenant, q)
+	f, dayZero, err := s.releaseReportFilter(tenant, q)
 	if err == nil {
 		f.Limit, f.Offset, err = releasePage(q)
 	}
@@ -285,7 +340,7 @@ func (s *Server) handleReleasesCommits(w http.ResponseWriter, r *http.Request) {
 	var notes []store.ReleaseNote
 	var total int
 	p, ok := releaseReportScope(w, r, rr, &f)
-	if !ok {
+	if !ok || p != nil && dayZero && !releaseDayZero(w, r, rr, &f) {
 		return
 	}
 	if p != nil {

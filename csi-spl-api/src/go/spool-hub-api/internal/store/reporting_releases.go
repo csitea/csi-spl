@@ -98,6 +98,19 @@ type ReleaseReports interface {
 	// ReleaseProjects is the workspace's software projects that have at
 	// least one repo, default first, then by name (release_projects.go).
 	ReleaseProjects(ctx context.Context, tenant string) ([]ReleaseProject, error)
+	// ReleaseFirstCommit is day 0 of repos (SPL-9811): the earliest
+	// committed_at of their commits in [ReleaseDayZeroFloor, before);
+	// found is false when they hold none.
+	ReleaseFirstCommit(ctx context.Context, tenant string, repos []string, before time.Time) (first time.Time, found bool, err error)
+}
+
+// ReleaseDayZeroFloor: a commit dated before it carries a broken clock (a
+// 1970 epoch, a zero date) and is never day 0 of the "Since day 0" range.
+var ReleaseDayZeroFloor = time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// checkReleaseFirstCommit names the first thing a day 0 query may not carry.
+func checkReleaseFirstCommit(tenant string, repos []string) error {
+	return CheckReleaseReportFilter(ReleaseReportFilter{Tenant: tenant, From: ReleaseDayZeroFloor, To: ReleaseDayZeroFloor.Add(time.Second), Repos: repos})
 }
 
 // ReleaseArea is a note's area as the report groups it: the first word of
@@ -310,6 +323,24 @@ func (s *Postgres) ReleaseCommits(ctx context.Context, f ReleaseReportFilter) ([
 	return out, total, err
 }
 
+// ReleaseFirstCommit is ReleaseReports.ReleaseFirstCommit: per repo the
+// oldest commit by release_notes_tenant_repo_time (an index-only first row
+// each), then the earliest of them.
+func (s *Postgres) ReleaseFirstCommit(ctx context.Context, tenant string, repos []string, before time.Time) (time.Time, bool, error) {
+	if err := checkReleaseFirstCommit(tenant, repos); err != nil {
+		return time.Time{}, false, err
+	}
+	var first *time.Time
+	err := s.queryRowTenant(ctx, tenant, `SELECT min(x.committed_at) FROM unnest($2::text[]) AS r(slug)
+		CROSS JOIN LATERAL (SELECT committed_at FROM release_notes WHERE tenant_id = $1 AND repo_slug = r.slug
+			AND committed_at >= $3 AND committed_at < $4 ORDER BY committed_at LIMIT 1) AS x`,
+		[]any{tenant, repos, ReleaseDayZeroFloor, before.UTC()}, &first)
+	if err != nil || first == nil {
+		return time.Time{}, false, err
+	}
+	return first.UTC(), true, nil
+}
+
 // releaseReportLimit is a page size, 0 = the default.
 func releaseReportLimit(n int) int {
 	if n <= 0 {
@@ -374,4 +405,24 @@ func (s *Memory) ReleaseCommits(_ context.Context, f ReleaseReportFilter) ([]Rel
 	})
 	lo := min(f.Offset, len(hit))
 	return hit[lo:min(lo+releaseReportLimit(f.Limit), len(hit))], len(hit), nil
+}
+
+// ReleaseFirstCommit is ReleaseReports.ReleaseFirstCommit over the memory notes.
+func (s *Memory) ReleaseFirstCommit(_ context.Context, tenant string, repos []string, before time.Time) (time.Time, bool, error) {
+	if err := checkReleaseFirstCommit(tenant, repos); err != nil {
+		return time.Time{}, false, err
+	}
+	var first time.Time
+	memReleaseMu.Lock()
+	defer memReleaseMu.Unlock()
+	for _, n := range s.tenantReleases(tenant) {
+		at := n.CommittedAt
+		if !slices.Contains(repos, n.RepoSlug) || at.Before(ReleaseDayZeroFloor) || !at.Before(before) {
+			continue
+		}
+		if first.IsZero() || at.Before(first) {
+			first = at
+		}
+	}
+	return first.UTC(), !first.IsZero(), nil
 }

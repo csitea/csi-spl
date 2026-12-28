@@ -346,6 +346,7 @@ A background ticker inside the hub periodically probes served environments to re
   - `to`: RFC3339 date/time (default: now).
   - `kind`: Comma-separated kinds filter.
   - `area`: Comma-separated areas filter.
+  - `since=day0` (SPL-9811, owner HUM-10, t1 88cf7e74, msg ef6a5070: "since day 0, aka since the whole history of the project"): in place of `from`, the whole history. The hub finds day 0, the first commit of the read repos (the project's, or the one `repo`), with `store.ReleaseFirstCommit` (one index-only first row per repo on `release_notes_tenant_repo_time`), and reads from that day's UTC midnight to `to`. A `from` / `to` window still spans at most 400 days; this one has no limit. A commit dated before 1980-01-01 (a 1970 clock) or at / after `to` (a future date) is never day 0. Repos with no commit read from the UTC day of `to`, with no rows. `since` with `from`, or any other `since` value, is 400 `bad_query`. The answer's `from` is the resolved day 0, so the browser divides by its days. (`reporting_releases.go`, tests `reporting_releases_day0_test.go` in `internal/hub` and `internal/store`.)
 
 Response payload:
 ```json
@@ -371,6 +372,7 @@ Response payload:
 - **Access**: Any signed-in workspace member.
 - **Query parameters**:
   - `from`, `to`, `kind`, `area`, `search`: String filters.
+  - `since=day0`: the whole history, as in 2.4.1; day 0 is found again for each page.
   - `limit`: Integer (1..200, default: 50).
   - `offset`: Integer (default: 0).
 

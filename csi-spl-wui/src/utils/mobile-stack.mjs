@@ -14,7 +14,8 @@
  * Back still walks 3 -> 2 -> 1 inside the app. 600..820 px tablets get the
  * same ONE panel (decision: a 600 px topic beside a 220 px feed reads worse
  * than two full screens), plus a 60 px channel strip beside levels 2 and 3
- * (SPL-2145, TabletStrip). Above 820 px the shell writes no history entry.
+ * (SPL-2145, TabletStrip). Above 820 px the shell writes one history entry:
+ * an open discussion over its list (SPL-9872, deskOpenPlan).
  */
 
 /** Widest viewport that gets the one-panel shell. 821 px and up is desktop. */
@@ -272,6 +273,45 @@ export function mobileDiscussionStack(href, level, below, chat) {
   const out = [{ level: 1, below: 0, url: list }, { level: 2, below: 1, url: list }]
   if (level === 3) out.push({ level: 3, below: 2, url: here })
   return out
+}
+
+/** SPL-9872: set (above 820 px) on an entry the shell pushed over its own list of discussions. */
+export const DESK_LIST_KEY = 'splList'
+
+/** The entry was pushed over its list (DESK_LIST_KEY). */
+const deskOverList = (state) => Boolean(state && typeof state === 'object' && state[DESK_LIST_KEY])
+const deskNamesTopic = (href) => mobileStaleTopicUrl(href, 2) !== null
+
+/**
+ * SPL-9872: above 820 px a discussion opened in its list replaced the list's
+ * entry, so on a tab that began there Back left the app. The entry to push
+ * when a discussion opens, so that Back shows its channel's list first
+ * (mobilePushPlan's shape), or null when none is due:
+ *   - not a discussion page, or its list is under this entry already
+ *     (another discussion opened, or this one closed and one opened again)
+ *   - a link from inside the app (Issues, search, an alert): its URL names
+ *     the discussion and an app entry is before it, where Back returns
+ * @param {string} href the current URL
+ * @param {unknown} state the current history.state
+ * @param {boolean} chat the page is a discussion (section-strip chatKind)
+ */
+export function deskOpenPlan(href, state, chat) {
+  if (!chat || deskOverList(state) || (deskNamesTopic(href) && mobileHasPrev(state))) return null
+  const plan = mobilePushPlan(href, state, 3, 2)
+  return { ...plan, state: { ...plan.state, [DESK_LIST_KEY]: true } }
+}
+
+/**
+ * SPL-9872: a discussion closed by its X leaves its entry showing the list,
+ * over the list's own entry. Back between the two would look dead: true when
+ * the popstate came down that step, so the shell takes one more.
+ * @param {{ href: string, state: unknown }} from the entry left
+ * @param {{ href: string, state: unknown }} to the entry landed on
+ */
+export function deskPopIsDead(from, to) {
+  const path = (h) => new URL(h).pathname
+  return deskOverList(from.state) && !deskNamesTopic(from.href) && !deskOverList(to.state) &&
+    mobileStatePosition(from.state) === mobileStatePosition(to.state) && path(from.href) === path(to.href)
 }
 
 /**

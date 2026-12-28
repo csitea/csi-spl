@@ -81,6 +81,23 @@ Measured on origin/master `09f137d40`, mock bundle, n = 1 per cell at 360 and 39
 
 **The top of another section opened from a topic.** Owner HUM-10, t1 `acfc125c` (poll `e70d1a05`, answer A, 2026-11-24, SPL-6356): "Back to that exact topic, like the browser's Back". A section reached from inside a topic (its control in the strip, which stays on top at level 3: Docs, Help, Workspace settings, Issues, Notes, Archive, Calendar, Monitoring, Reporting) and Back pressed at that section's top lands on that exact topic (the channel and the topic, level 3), by every in-app Back the section draws (the head's chevron, the dock's Back, a swipe) and by browser Back. In code it is the section rule above: outside a discussion an entry of ours below is `history.back()` (`mobileBackStep`, the section page's entry has the topic's level-3 entry below it). Docs keeps it after a walk down and back up its own levels (a folder, a document). Measured on origin/master `aea828942` (the tree prd serves for the WUI), mock bundle, n = 1 per cell at 360 and 390: every cell already lands on the topic, entries the store open, a tap on the topic's card, a fresh tab at `?topic=` and a notification open. The gate: `phone-back-section-top`.
 
+### 3.5 On a computer: Back in an open discussion shows its list (SPL-9872)
+
+A member's report: "With the Back arrow I leave the app completely", in an open discussion. Above 820 px a discussion opened beside its list replaced the list's history entry, so on a tab that began there nothing of the app was under it.
+
+The rule: an open discussion is one history entry over its channel's list, so Back shows the list and the next Back does what it did before the discussion opened. One entry, however many discussions are opened in a row; one closed by its X costs no extra Back; Forward opens the discussion again. A discussion opened by a link from inside the app (Issues, search, an alert) still returns to where the link was. In code: `deskOpenPlan` and `deskPopIsDead` (`src/utils/mobile-stack.mjs`), applied by `useMobileStack`, the only writer of this history.
+
+Measured on origin/master `497ac11d0d` and with the fix, mock bundle, 1440x900, a tab that began at about:blank, n = 1 per cell; each cell is where the first and the second Back land:
+
+| the discussion was opened by | before | with the fix |
+|---|---|---|
+| a click in the channel's list; the same from `/`; two opened in a row; one closed by its X and another opened | out of the app | the list, then out |
+| a link with `?topic=`; `/m/<msg_id>`; `/t/<task_id>`; a reload in the open discussion; a `?topic=` link with no stored sign-in | out of the app | the list, then out |
+| Issues, then the channel's list, then a click | Issues, then out | the list, then Issues |
+| a link from Issues; an alert opened inside the app | that page, then out | the same |
+
+At 820 and 390 px no entry left the app from an open discussion, before or after (9 entries each). The cold start that restores the last place (§3.3) is not built, so it has no row. Not measured: Chrome's own Back button may pass over an entry that a page added before the reader first clicked or typed in it, so on a `?topic=` link that nobody touched it can still leave at once; the test's Back does not apply that rule. The gate: `tests/e2e/discussion-back-to-list.test.mjs`.
+
 ## 4. User stories
 
 | ID | Priority | Role | Story | Benefit |
@@ -100,7 +117,7 @@ Measured on origin/master `09f137d40`, mock bundle, n = 1 per cell at 360 and 39
 | **FR-004** | A cold start at bare `/` within 12 h of `ts` opens the stored place with the stack rebuilt under it (history entries tagged 1 and 2 below a level-3 place) and scrolls to `anchor` | Planned |
 | **FR-005** | A deep link, a query or hash, a notification open (`/m/<id>`, `notify-open`) or a `?settings=` route skips the restore | Planned |
 | **FR-006** | Sign-out deletes the member's `spool.lastPlace` entry; a stored place that fails to load falls back to level 1 with no error notice | Planned |
-| **FR-007** | Above 820 px no restore runs and Back is unchanged | Planned |
+| **FR-007** | Above 820 px no restore runs; Back is unchanged except from an open discussion, where it shows the channel's list first (§3.5) | Partial (§3.5 done, SPL-9872) |
 | **FR-009** | In a discussion every in-app Back (chevron, dock, swipe) moves one level (§3.4): the topic to its topics, the topics to the channel list, never to an entry of another section; at level 1 the dock's Back and the top chevron (drawn only then, SPL-5268) are browser Back while an app entry is before it. At the top of another section opened from inside a topic, every in-app Back returns to that exact topic, as browser Back does (SPL-6356). Browser Back walks the same levels, however the discussion was entered (a deep link, a link from another section): the topic to its topics, the topics to the channel list, and only the channel list leaves Discussions (SPL-6379) | Done (SPL-5232, SPL-5268, SPL-6356, SPL-6379) |
 | **FR-008** | Help `interface-overview.md` §8 says the app reopens where you left off on a phone, and how to start fresh (the section chooser) | Planned |
 
@@ -152,5 +169,6 @@ Restoring on a desktop. Syncing the last place across devices. Changing the 043 
 | v0.3 | §3.4 and FR-009: the top chevron at level 1 of Discussions, as browser Back (owner t1 90194aeb, poll 157965f2 A, SPL-5268) | c-455 |
 | v0.4 | §3.4 and FR-009: Back at the top of another section opened from a topic returns to that exact topic (owner t1 acfc125c, poll e70d1a05 A, SPL-6356) | c-680 |
 | v0.5 | §3.4 and FR-009: browser Back and the chevron from a channel's topics go to the channel list, the only place that leaves Discussions (owner t1 acfc125c, msgs 6d7f4f27, 64154494, d911deb2, SPL-6379) | c-087 |
+| v0.6 | §3.5 and FR-007: on a computer, Back in an open discussion shows its channel's list (SPL-9872) | c-063 |
 
-<!-- version: 0.5.0 · updated: 2026-11-24 · last-edit: 2026-11-24T12:25:00Z -->
+<!-- version: 0.6.0 · updated: 2026-12-28 · last-edit: 2026-12-28T15:30:00Z -->

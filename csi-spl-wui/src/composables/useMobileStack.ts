@@ -2,6 +2,8 @@ import { computed, getCurrentScope, onScopeDispose, ref, shallowRef, toValue, wa
 import { isNavigationFailure, NavigationFailureType } from 'vue-router'
 import {
   MOBILE_STACK_QUERY,
+  deskOpenPlan,
+  deskPopIsDead,
   isMobileBackSwipe,
   isStaleLoginStep,
   mobileAfterNavStep,
@@ -112,6 +114,15 @@ function pushLevel(next: MobileLevel, tagged: MobileLevel | null) {
   window.history.pushState(plan.state, '', plan.url)
 }
 
+/** SPL-9872: above 820 px a discussion opened over its list is an entry of its own (utils deskOpenPlan). */
+function deskOpened() {
+  const plan = deskOpenPlan(window.location.href, window.history.state, chatKind(window.location.pathname) !== '')
+  if (!plan) return
+  if (plan.under) window.history.replaceState(mobileTagState(window.history.state, 2), '', plan.under)
+  window.history.pushState(plan.state, '', plan.url)
+  moved()
+}
+
 /** Show `lv` without touching history (a popstate already moved it). */
 function applyLevel(lv: MobileLevel) {
   if (lv < 3 && topicOpen.value) closeTopic()
@@ -167,7 +178,9 @@ function enqueue(op: () => void | Promise<void>): Promise<void> {
 
 const statePosition = () => mobileStatePosition(window.history.state)
 /* the current entry changed (a route navigation, a popstate): note where we are */
-const moved = () => { lastPos = statePosition(); syncPrev() }
+const entryNow = () => ({ href: window.location.href, state: window.history.state as unknown })
+let lastEntry: ReturnType<typeof entryNow> | null = null
+const moved = () => { lastPos = statePosition(); lastEntry = entryNow(); syncPrev() }
 
 /** history.go(-n), resolved when its popstate has been handled (or after a timeout). */
 function stepBack(n: number): Promise<void> {
@@ -391,7 +404,9 @@ function popFailureKind(failure: unknown): 'aborted' | 'cancelled' | 'duplicated
 /** browser Back / Forward, and pop() -> history.back() */
 function listenPopState(router: ReturnType<typeof useRouter>) {
   window.addEventListener('popstate', (e) => {
+    const from = lastEntry
     moved()
+    if (!isMobile.value && from && deskPopIsDead(from, entryNow())) return window.history.back()
     inPlaceUntil = 0
     if (isMobile.value) backs.value++
     /* SPL-5254: before the untagged return, so any newer popstate ends a level still waiting */
@@ -460,7 +475,7 @@ function install(opts: { topicOpen: Ref<boolean>, closeTopic: () => void }) {
     replaceState(data, unused, url)
     snapTop()
   }
-  lastPos = statePosition()
+  moved()
   const routerPush = router.push.bind(router)
   router.push = ((to) => {
     if (historyIdle()) return routerPush(to)
@@ -493,7 +508,7 @@ function install(opts: { topicOpen: Ref<boolean>, closeTopic: () => void }) {
 
   /* the level moved without a popstate: record it so Back comes down again */
   watch(level, (next) => {
-    if (!isMobile.value) return
+    if (!isMobile.value) return next === 3 ? deskOpened() : undefined
     const record = () => {
       const tagged = mobileTaggedLevel(window.history.state)
       const { step, clearInPlace } = mobileRecordStep(tagged, next, inPlaceUntil > Date.now())

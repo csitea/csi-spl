@@ -11,6 +11,7 @@ import { keepsArchivedTopic, queryWithTopic, sameQuery, sameTarget, targetFromQu
  * writes the URL, and the URL — a deep link, a reload, Back / Forward —
  * opens the pane. `replace` rather than `push`, so reading five messages in a
  * row does not bury the page the reader came from under five history entries.
+ * The one entry of an open discussion over its list is useMobileStack's (SPL-9872).
  */
 export function useTopicRoute(opts: {
   /** open this target; `root` is the clicked row when there was one */

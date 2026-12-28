@@ -3,6 +3,9 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
+  DESK_LIST_KEY,
+  deskOpenPlan,
+  deskPopIsDead,
   MOBILE_STACK_MAX_PX,
   MOBILE_STACK_QUERY,
   MOBILE_LEVEL_KEY,
@@ -302,6 +305,31 @@ describe('SPL-6379: a discussion entry gets its levels built under it', () => {
     assert.equal(mobileDiscussionStack(`${X}/channel/lobby?topic=${T}`, 2, 2, true), null, 'level 2 on a topic URL: the topic is opening')
     assert.equal(mobileDiscussionStack(`${X}/channel/lobby?settings=notifications`, 2, null, true), null, 'a modal over the page (?settings=)')
     assert.equal(mobileDiscussionStack('not a url', 2, null, true), null)
+  })
+})
+
+describe('SPL-9872: above 820 px an open discussion is an entry over its list', () => {
+  const X = 'https://x.example.com/channel/lobby'
+  const T = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+  const over = { position: 3, [DESK_LIST_KEY]: true }
+  it('a click in the list, and a first page that names the discussion, get an entry over the list', () => {
+    const click = deskOpenPlan(X, { back: '/issues', position: 3 }, true)
+    assert.deepEqual([click.under, click.url, click.state[DESK_LIST_KEY], click.state.position], [null, undefined, true, 3])
+    const cold = deskOpenPlan(`${X}?q=a&topic=${T}`, { back: null, position: 0 }, true)
+    assert.deepEqual([cold.under, cold.url], ['/channel/lobby?q=a', `${X}?q=a&topic=${T}`])
+  })
+  it('CONTROL: none for a link from inside the app, over the list already, or off a discussion page', () => {
+    assert.equal(deskOpenPlan(`${X}?topic=${T}`, { back: '/issues' }, true), null)
+    assert.equal(deskOpenPlan(X, over, true), null)
+    assert.equal(deskOpenPlan(X, {}, false), null)
+  })
+  it('only the step from a closed discussion down to its own list is dead', () => {
+    const list = { href: X, state: { position: 3 } }
+    assert.equal(deskPopIsDead({ href: X, state: over }, list), true)
+    assert.equal(deskPopIsDead({ href: `${X}?topic=${T}`, state: over }, list), false, 'the discussion is open')
+    assert.equal(deskPopIsDead(list, { href: X, state: over }), false, 'Forward')
+    assert.equal(deskPopIsDead({ href: X, state: over }, { href: X, state: { position: 2 } }), false, 'another entry')
+    assert.equal(deskPopIsDead({ href: X, state: over }, { href: 'https://x.example.com/issues', state: { position: 3 } }), false)
   })
 })
 

@@ -125,8 +125,8 @@ for k in claude grok agy qwen mistral; do
   # 11050: +550 for LAND_RULE: push the branch, never master before R7 PASS + GO, READY, exit (owner order 67117faf, SPL-8463; mistral 11030)
   # 11150: +100 for the review-seat exit sentence, PASS landed or ACCEPTED IN ADVANCE (SPL-8241; mistral 11140, box user sized as 3 chars)
   # 11300: +150 for DEPLOY-GATE (f) gate rc 42 = circuit breaker, stop retrying (spec 208 part 6, owner 878600e1 B, SPL-9253; mistral 11260)
-  # 11400: +100 for the (3b) line that the pre-push hook refuses a push not holding origin/master (SPL-9517; mistral 11367)
-  check "$k: seed is at most 11400 bytes at the live paths (got $n)" [ "$n" -le 11400 ]
+  # 11500: +200 for the (3b) line that the pre-push hook refuses a push not holding origin/master, and the NO FORCE-PUSH own-branch lease line (owner msgs eede29f4, 1e08fba6, SPL-9517; mistral 11468)
+  check "$k: seed is at most 11500 bytes at the live paths (got $n)" [ "$n" -le 11500 ]
   # Every vendor's seed asks for the BLOCKED line (SPL-7494), in its shared spool block.
   has "$k: the seed asks for the BLOCKED line" "'BLOCKED BY <X> IN <channel / discussion / issue>, BECAUSE <explanation>'; send the same line --to orchestrator." "$prompt"
   has "$k: the sized seed carries STEP 0" "STEP 0, before any edit" "$prompt"

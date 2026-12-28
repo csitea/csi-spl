@@ -533,6 +533,8 @@ const stripHidden = ref(false)
    on screen, so only it goes (main.css): the list and its head stay, live */
 const stripAway = computed(() => stack.isMobile.value && stripHidden.value)
 const stripAnchor = new WeakMap<object, number>()
+/* SPL-9840 W1: the list the bars went away over; a resize may leave it unable to scroll */
+let stripEl: Element | null = null
 let stripInputAt = -Infinity
 let stripQuietTill = 0
 let stripTouch: '' | 'down' | 'swipe' | 'hold' = ''
@@ -563,6 +565,7 @@ function onStripScroll(e: Event) {
      not a pane; hiding the bars there hid the sheet with its header */
   if (!el || el.closest('[aria-modal="true"]')) return
   if (stack.level.value === 1 ? !el.matches('.spool-shell > .sidebar .sidebar-scroll') : el.closest('.spool-shell > .sidebar')) return
+  stripEl = el
   const y = el.scrollTop
   const next = stripScroll(stripAnchor.get(el) ?? y, y, stripHidden.value)
   stripAnchor.set(el, next.anchor)
@@ -579,16 +582,26 @@ function onStripScroll(e: Event) {
 function onStripFocus(e: Event) {
   if (e.target instanceof Element && e.target.closest(`${STRIP}, .spool-shell > .sidebar :is([role="tab"], [aria-pressed])`)) stripHidden.value = false
 }
+/* SPL-9840 W1: a phone turned (or any resize) can leave the list the bars went
+   away over unable to scroll, and only a scroll brings them back: then the
+   resize does. A phone also fires resize when its own address bar slides away
+   or its keyboard opens, in the middle of a scroll: a list that still scrolls
+   keeps the bars as they are, so only a list that cannot scroll at all counts */
+function onStripResize() {
+  if (stripHidden.value && stripEl && stripEl.scrollHeight - stripEl.clientHeight <= 1) stripHidden.value = false
+}
 const STRIP_INPUTS = ['wheel', 'keydown'] as const
 const STRIP_BACK = ['focusin', 'click'] as const
 onMounted(() => {
   document.addEventListener('scroll', onStripScroll, { capture: true, passive: true })
+  window.addEventListener('resize', onStripResize)
   for (const t of STRIP_BACK) document.addEventListener(t, onStripFocus)
   for (const t of STRIP_INPUTS) document.addEventListener(t, stripInput, { capture: true, passive: true })
   for (const [t, f] of STRIP_TOUCH) document.addEventListener(t, f, { capture: true, passive: true })
 })
 onUnmounted(() => {
   document.removeEventListener('scroll', onStripScroll, { capture: true })
+  window.removeEventListener('resize', onStripResize)
   for (const t of STRIP_BACK) document.removeEventListener(t, onStripFocus)
   for (const t of STRIP_INPUTS) document.removeEventListener(t, stripInput, { capture: true })
   for (const [t, f] of STRIP_TOUCH) document.removeEventListener(t, f, { capture: true })

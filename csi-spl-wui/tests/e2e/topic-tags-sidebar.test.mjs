@@ -30,12 +30,16 @@
 //              and the strip go and the box stays, 4 px from the top, live; up,
 //              all are back where they were; a scroll by code and a short list
 //              move nothing; a tab tapped while they are away brings them back
+//   turn       (W1) the bars away in landscape, the phone turned to portrait
+//              where the list fits: they are back; a resize that leaves the
+//              list scrolling (the browser bar, the keyboard) keeps them away
+//              and a window widened past 820 px and back shows them again
 //
 // The /tag/[slug] page is row T5b; until it lands this test adds a blank
 // route for /tag/:slug in the page's own router, so the shell (and this
 // sidebar) stays up on /tag/<a>,<b>. Once T5b's page is there, it is used.
 //
-//   BASE_URL=<generated mock bundle> [ONLY=list,box,keys,scroll] [SHOT_DIR=<dir>] node tests/e2e/topic-tags-sidebar.test.mjs
+//   BASE_URL=<generated mock bundle> [ONLY=list,box,keys,scroll,turn] [SHOT_DIR=<dir>] node tests/e2e/topic-tags-sidebar.test.mjs
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { startServer } from './lib/server.mjs'
@@ -406,21 +410,24 @@ async function swipe(p, at, dy) {
 const away = (s) => !s.logo && !s.strip && s.head && s.headTop === 4 && !s.inert
 const back = (s, s0) => s.logo && s.strip && s.head && s.logoTop === s0.logoTop && s.stripTop === s0.stripTop && s.headTop === s0.headTop
 
+/* the mock has few channels: rows' worth of room under them, so the
+   Channels list is px longer than its box */
+const roomUnder = (p, px) => p.evaluate((px) => {
+  const list = document.querySelector('#channels-subpanel-channels')
+  const d = list.querySelector('[data-e2e-room]') || list.appendChild(document.createElement('div'))
+  d.dataset.e2eRoom = ''
+  /* the reduced-motion rule leaves every element a 1e-05s transition: the height would count a frame late */
+  d.style.setProperty('transition', 'none', 'important')
+  d.style.height = '0px'
+  list.scrollTop = 0
+  const rows = [...list.children].reduce((h, e) => h + e.getBoundingClientRect().height, 0)
+  d.style.height = `${Math.max(0, list.clientHeight - rows + px)}px`
+}, px)
+
 async function scrollHides(browser, width, motion) {
   const p = await open(browser, width, 740, MANY)
   await p.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: motion }])
-  /* the mock has few channels: rows' worth of room under them */
-  const room = (px) => p.evaluate((px) => {
-    const list = document.querySelector('#channels-subpanel-channels')
-    const d = list.querySelector('[data-e2e-room]') || list.appendChild(document.createElement('div'))
-    d.dataset.e2eRoom = ''
-    /* the reduced-motion rule leaves every element a 1e-05s transition: the height would count a frame late */
-    d.style.setProperty('transition', 'none', 'important')
-    d.style.height = '0px'
-    list.scrollTop = 0
-    const rows = [...list.children].reduce((h, e) => h + e.getBoundingClientRect().height, 0)
-    d.style.height = `${Math.max(0, list.clientHeight - rows + px)}px`
-  }, px)
+  const room = (px) => roomUnder(p, px)
   for (const tab of ['channels', 'tags']) {
     const list = `#channels-subpanel-${tab}`
     await p.tap(`[data-testid=channels-subtab-${tab}]`)
@@ -466,6 +473,54 @@ async function scrollHides(browser, width, motion) {
   await p.close()
 }
 
+/* SPL-9840 W1: the bars away over a list in landscape (740x390), the phone
+   turned to portrait (390x740) where that list fits: it cannot scroll, so no
+   scroll could bring them back, and the turn does. A resize while the list
+   still scrolls (the browser's own bar sliding away, the keyboard) leaves
+   them away. */
+async function turned(browser) {
+  const p = await open(browser, 740, 390, MANY)
+  const list = '#channels-subpanel-channels'
+  const viewport = (width, height) => p.setViewport({ width, height, isMobile: true, hasTouch: true })
+  await p.tap('[data-testid=channels-subtab-channels]')
+  await roomUnder(p, 1500)
+  await sleep(700)
+  const s0 = await bars(p, list)
+  await wheel(p, s0.at, 300)
+  const away0 = await until(() => bars(p, list), away, 4000)
+  /* a person turns the phone well after the last wheel or swipe: past STRIP_INPUT_MS */
+  await sleep(1000)
+  await viewport(740, 330)
+  await sleep(700)
+  const tall = await bars(p, list)
+  check('740x390: a long list scrolled down, then a resize that leaves it scrolling (the browser bar, the keyboard): the bars stay away', away(away0) && !tall.logo && !tall.strip, { away0, tall })
+  await viewport(740, 390)
+  await roomUnder(p, 200)
+  await sleep(700)
+  const s1 = await bars(p, list)
+  await wheel(p, s1.at, 300)
+  const away1 = await until(() => bars(p, list), away, 4000)
+  await sleep(1000)
+  await viewport(390, 740)
+  const turn = await until(() => bars(p, list), (s) => s.logo && s.strip, 4000)
+  const fits = await p.$eval(list, (e) => e.scrollHeight - e.clientHeight)
+  check('740x390 turned to 390x740: the list that hid the bars fits and cannot scroll, the bars are back', away(away1) && fits <= 1 && turn.logo && turn.strip && turn.head && !turn.inert, { away1, fits, turn })
+  /* a phone stays a phone; a window widened past 820 px is a computer, and
+     narrowed again the bars it had are on screen, though the list still scrolls */
+  await roomUnder(p, 1500)
+  await sleep(700)
+  const s2 = await bars(p, list)
+  await wheel(p, s2.at, 300)
+  const away2 = await until(() => bars(p, list), away, 4000)
+  await sleep(1000)
+  await viewport(1024, 740)
+  await sleep(700)
+  await viewport(390, 740)
+  const wide = await until(() => bars(p, list), (s) => s.logo && s.strip, 4000)
+  check('390x740, the bars away, widened to 1024 and back to 390: the bars are on screen', away(away2) && wide.logo && wide.strip && wide.head && !wide.inert, { away2, wide })
+  await p.close()
+}
+
 const runs = (group) => !process.env.ONLY || process.env.ONLY.split(',').includes(group)
 const server = await startServer()
 const browser = await launch()
@@ -492,6 +547,7 @@ try {
   if (runs('box')) for (const width of [390, 360, 1440, 1024]) await boxLook(browser, width)
   if (runs('keys')) for (const width of [390, 1440]) await focusAndTips(browser, width)
   if (runs('scroll')) for (const [width, motion] of [[390, 'no-preference'], [360, 'reduce']]) await scrollHides(browser, width, motion)
+  if (runs('turn')) await turned(browser)
 } finally {
   await browser.close()
   await server.stop()

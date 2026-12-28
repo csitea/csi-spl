@@ -26,6 +26,9 @@
 // before it moves (a hold-drag) changes nothing.
 // SPL-5407: the browser pulling a pane back to its new end (the bars' room
 // given to it) late, under load, leaves both bars away.
+// SPL-9840 W1: at 390 px, a level-2 list, a level-3 topic and the Qto doc
+// view scrolled down in landscape (740x390), then the phone turned to
+// portrait (390x844) where the pane cannot scroll: the bars are back.
 //
 //   BASE_URL=<generated mock bundle> node tests/e2e/section-strip-scroll-hide.test.mjs
 import { createRequire } from 'node:module'
@@ -345,6 +348,54 @@ try {
       ok(`${tag} a tapped help page (${href}) scrolled down: away; then Back: the strip is painted`, Boolean(h2.pane) && away.hidden === '1' && back.painted && back.hidden === null, { away: away.hidden, ...back })
       ok(`${tag} a tapped help page scrolled down: the logo bar away; then Back: the logo is painted`, away.barsHidden === '1' && !away.logo && back.logo && back.barsHidden === null, { away: away.barsHidden, awayLogo: away.logo, back: back.barsHidden, backLogo: back.logo })
     })()
+    /* SPL-9840 W1: a level-2 list, a level-3 topic and the Qto doc view, each
+       scrolled down in landscape (740x390), its pane planted 450 px longer than
+       its box; turned to portrait (390x844) that pane cannot scroll, so no
+       scroll could bring the bars back: the turn does */
+    if (width === 390) {
+      for (const route of ['/channel/lobby', `/channel/lobby?topic=${TOPIC}`, '/workspace/docs']) {
+        await p.setViewport({ width: 740, height: 390, isMobile: true, hasTouch: true })
+        const rNav = await nav(p, `${srv.base}${route}`)
+        if (!step(`${tag} turn ${route}`, rNav)) continue
+        if (!step(`${tag} turn ${route}`, '', await settle(p))) continue
+        const at = await p.evaluate(() => {
+          const panes = [...document.querySelectorAll('.spool-shell > .spool-main *, .spool-shell > .topic *')].filter((e) => {
+            const oy = getComputedStyle(e).overflowY
+            return e.getClientRects().length && !e.closest('[role=dialog], dialog') && (oy === 'auto' || oy === 'scroll') && e.clientHeight >= 60
+          })
+          const sc = panes.sort((a, b) => b.clientHeight - a.clientHeight)[0]
+          if (!sc) return null
+          document.querySelectorAll('[data-e2e-scroller]').forEach((e) => e.removeAttribute('data-e2e-scroller'))
+          sc.setAttribute('data-e2e-scroller', '1')
+          for (const c of sc.children) c.style.setProperty('display', 'none', 'important')
+          const d = document.createElement('div')
+          d.style.height = `${sc.clientHeight + 450}px`
+          sc.append(d)
+          /* the pane's own padding counts too: the range is 450 px, no more */
+          d.style.height = `${sc.clientHeight + 450 - (sc.scrollHeight - sc.clientHeight - 450)}px`
+          sc.scrollTop = 0
+          /* landscape is short: the docked composer covers the pane's middle, so
+             the wheel goes to the first point of the pane it paints itself */
+          const r = sc.getBoundingClientRect()
+          const x = Math.round(r.left + r.width / 2)
+          for (let y = Math.round(r.top) + 10; y < r.bottom; y += 10) if (sc.contains(document.elementFromPoint(x, y))) return { x, y }
+          return null
+        }).catch(() => null)
+        if (!at) { ok(`${tag} turn ${route}: a pane to plant`, false); continue }
+        await sleep(700)
+        await wheel(p, at, 300)
+        const tAway = await readAway(p)
+        /* a person turns the phone well after the last wheel: past STRIP_INPUT_MS */
+        await sleep(1000)
+        await p.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+        let tBack = await readSafe(p, true)
+        for (let i = 0; i < 20 && !(tBack.painted && tBack.logo); i++) { await sleep(200); tBack = await readSafe(p, true) }
+        const range = await p.evaluate(() => { const sc = document.querySelector('[data-e2e-scroller]'); return sc ? sc.scrollHeight - sc.clientHeight : null }).catch(() => null)
+        ok(`${tag} turn ${route}: the bars away in landscape, turned to portrait where its pane cannot scroll: the bars are back`,
+          tAway.hidden === '1' && tAway.barsHidden === '1' && range !== null && range <= 1 && tBack.painted && tBack.logo && tBack.hidden === null && tBack.barsHidden === null,
+          { level: tAway.level, away: tAway.hidden, bars: tAway.barsHidden, range, back: { painted: tBack.painted, logo: tBack.logo, hidden: tBack.hidden, bars: tBack.barsHidden, level: tBack.level } })
+      }
+    }
     await p.close()
   })().catch((e) => ok(`${width}px ${scheme} motion=${motion}: the run completes`, false, { error: String(e?.message ?? e).split('\n')[0] }))))
 } finally {

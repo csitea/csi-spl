@@ -100,8 +100,20 @@ printf '%s\n' '{"ceilings":{"ci_initial_gzip_kb":0,"ci_home_gzip_kb":99999}}' >"
 printf '%s\n' '{"ceilings":{"ci_initial_gzip_kb":99999,"ci_home_gzip_kb":99999}}' >"$T/under.json"
 python3 "$PY" bundle --pub "$T/pub" --budgets "$T/over.json" >"$T/bout" 2>&1
 rc=$?
-[[ $rc -eq 1 ]] && grep -q '^FAIL ci_initial_gzip_kb ' "$T/bout" \
-  && pass "CONTROL: initial gzip over the ceiling exits 1" || fail "CONTROL over: rc=$rc $(cat "$T/bout")"
+[[ $rc -eq 0 ]] && grep -q '^WARN ci_initial_gzip_kb ' "$T/bout" && grep -q '^WARNING package size: ci_initial_gzip_kb .*Largest: .*\.js .* KB' "$T/bout" \
+  && ! grep -q '^::warning' "$T/bout" \
+  && pass "initial gzip over the ceiling warns with its largest files and exits 0 (SPL-9763)" || fail "over: rc=$rc $(cat "$T/bout")"
+printf '%s\n' '{"ceilings":{"ci_initial_gzip_kb":0,"ci_home_gzip_kb":99999},"basis":{"metrics":{"ci_initial_gzip_kb":0.1}}}' >"$T/grown.json"
+: >"$T/sum"
+GITHUB_ACTIONS=true GITHUB_STEP_SUMMARY="$T/sum" python3 "$PY" bundle --pub "$T/pub" --budgets "$T/grown.json" >"$T/bout" 2>&1
+rc=$?
+[[ $rc -eq 0 ]] && grep -q '^::warning title=package size::ci_initial_gzip_kb .* KB since the recorded 0.1' "$T/bout" && grep -q 'Package size warning' "$T/sum" \
+  && pass "on GitHub the warning is an annotation and a summary line, with the growth" || fail "annotation: rc=$rc $(cat "$T/bout" "$T/sum")"
+pkg="$(python3 "$PY" package --pub "$T/pub")"; rc=$?
+[[ $rc -eq 0 && "$(jq -r .files <<<"$pkg")" == "$(find "$T/pub" -type f | wc -l)" ]] && jq -e '.kb > 0 and .first_gzip_kb > 0 and .home_gzip_kb > 0' <<<"$pkg" >/dev/null \
+  && pass "package: every file of the build, its KB and both first downloads" || fail "package: rc=$rc $pkg"
+python3 "$PY" package --pub "$T" >"$T/bout" 2>&1 && fail "CONTROL: a folder that is no build gave a size: $(cat "$T/bout")" \
+  || pass "CONTROL: package of a folder that is no build exits 1"
 python3 "$PY" bundle --pub "$T/pub" --budgets "$T/under.json" >"$T/bout" 2>&1
 rc=$?
 [[ $rc -eq 0 ]] && grep -q '^PASS ci_initial_gzip_kb ' "$T/bout" \
@@ -147,8 +159,9 @@ home_kb="$(python3 "$PY" bundle --pub "$T/pub" --budgets "$T/under.json" | sed -
 printf '{"ceilings":{"ci_initial_gzip_kb":99999,"ci_home_gzip_kb":%s}}\n' "${home_kb:-0}" >"$T/homecap.json"
 python3 "$PY" bundle --pub "$T/home" --budgets "$T/homecap.json" >"$T/bout" 2>&1
 rc=$?
-[[ $rc -eq 1 ]] && grep -q '^FAIL ci_home_gzip_kb ' "$T/bout" && grep -q '^PASS ci_initial_gzip_kb ' "$T/bout" \
-  && pass "CONTROL: index.html over ci_home_gzip_kb exits 1 while 200.html passes" || fail "CONTROL home cap: rc=$rc $(cat "$T/bout")"
+[[ $rc -eq 0 ]] && grep -q '^WARN ci_home_gzip_kb ' "$T/bout" && grep -q '^PASS ci_initial_gzip_kb ' "$T/bout" \
+  && grep -q '^WARNING package size: ci_home_gzip_kb .*Largest: big.js ' "$T/bout" \
+  && pass "index.html over ci_home_gzip_kb warns, naming the big file, while 200.html passes" || fail "CONTROL home cap: rc=$rc $(cat "$T/bout")"
 python3 "$PY" bundle --pub "$T/pub" --budgets "$T/homecap.json" >"$T/bout" 2>&1
 rc=$?
 [[ $rc -eq 0 ]] && grep -q '^PASS ci_home_gzip_kb ' "$T/bout" && grep -q '^DOC index.html 2 chunk' "$T/bout" \
@@ -260,7 +273,7 @@ rc=$?
 printf '%s\n' '{"metrics":{"ci_initial_gzip_kb":9.1,"ci_home_gzip_kb":9}}' >"$T/eqrep.json"
 python3 "$PY" check --report "$T/eqrep.json" --budgets "$T/eqbud.json" --require ci >"$T/bout" 2>&1
 rc=$?
-[[ $rc -eq 1 ]] && grep -q '^FAIL ci_initial_gzip_kb 9.1 > 9$' "$T/bout" \
+[[ $rc -eq 0 ]] && grep -q '^WARN ci_initial_gzip_kb 9.1 > 9$' "$T/bout" \
   && pass "CONTROL: 0.1 over the ceiling exits 1" || fail "CONTROL 0.1: rc=$rc $(cat "$T/bout")"
 printf '%s\n' '{"metrics":{"ci_initial_gzip_kb":1}}' >"$T/rep.json"
 printf '%s\n' '{"ceilings":{"ci_initial_gzip_kb":5,"dev_initial_gzip_kb":5,"view_me_p95_ms":5,"view_channels_p95_ms":5,"view_roster_p95_ms":5}}' >"$T/both.json"

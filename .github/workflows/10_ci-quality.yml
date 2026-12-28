@@ -886,6 +886,8 @@ jobs:
           retention-days: 1
           include-hidden-files: true
 
+      # The first download over its ceiling is a warning (annotation + summary),
+      # not a red run (SPL-9763, 027 perf-budgets.json); a route chunk still fails.
       - name: Initial JS gzip stays within the performance budget
         run: |
           set -euo pipefail

@@ -25,6 +25,7 @@
 # @param DEPLOY_SHA (optional) - the deployed commit, default $GITHUB_SHA, else HEAD
 # @param DEPLOY_STATUS (optional) - success (default) or failed
 # @param DEPLOY_RUN_ID (optional) - the workflow run id, default $GITHUB_RUN_ID
+# @param DEPLOY_PACKAGE_FILE (optional) - the WUI build's size, as `perf-budget.py package` prints it; no such file = not recorded
 # @param DRY_RUN (optional) - 1 (default): print the request body, call nothing; 0: POST it
 # @param GCP_ACCOUNT (optional) - pinned via do_gcp_pin_account
 # @example ENV=dev DEPLOY_COMPONENT=hub DEPLOY_VERSION=3.2.5 ./run -a do_spl_deploy_record
@@ -47,9 +48,14 @@ do_spl_deploy_record() {
   [[ -n "$sha" ]] || sha="$(git -C "${APP_PATH:-.}" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)"
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { do_log "FATAL DEPLOY_SHA must be a full 40-character sha, got: '$sha'"; return 1; }
 
-  local body
-  body="$(jq -cn --arg env "$denv" --arg c "$component" --arg v "$version" --arg sha "$sha" --arg st "$status" --arg run "$run_id" \
-    '{env: $env, component: $c, version: $v, commit_sha: $sha, status: $st} + (if $run != "" then {workflow_run_id: $run} else {} end)')" || return 1
+  local body pkg=null
+  if [[ -n "${DEPLOY_PACKAGE_FILE:-}" ]]; then
+    pkg="$(jq -ce 'select(.files > 0 and .kb > 0)' "$DEPLOY_PACKAGE_FILE" 2>/dev/null)" ||
+      { pkg=null; do_log "WARN no package size in '$DEPLOY_PACKAGE_FILE': the deploy is recorded without it" >&2; }
+  fi
+  body="$(jq -cn --argjson pkg "$pkg" --arg env "$denv" --arg c "$component" --arg v "$version" --arg sha "$sha" --arg st "$status" --arg run "$run_id" \
+    '{env: $env, component: $c, version: $v, commit_sha: $sha, status: $st} + (if $run != "" then {workflow_run_id: $run} else {} end)
+      + (if $pkg != null then {package: $pkg} else {} end)')" || return 1
   if [[ "$dry" != 0 ]]; then
     printf '%s\n' "$body"
     do_log "INFO DRY_RUN: the $denv $component deploy of ${sha:0:8} not reported to the $ENV hub (DRY_RUN=0 posts it)" >&2
@@ -62,6 +68,10 @@ do_spl_deploy_record() {
   do_gcp_pin_account "$SPL_CNF" || return 1
   do_gcp_require_live_account "$GCP_ACCOUNT" || return 1
   spl_hub_operator_call POST /v1/operator/deploys "$body" || return 1
+  if [[ "$SPL_HUB_OP_STATUS" == 400 && "$pkg" != null && "$SPL_HUB_OP_BODY" == *'unknown field'*package* ]]; then
+    do_log "WARN the $ENV hub is older than rdb 0442: recorded without the package size" >&2
+    spl_hub_operator_call POST /v1/operator/deploys "$(jq -c 'del(.package)' <<<"$body")" || return 1
+  fi
   [[ "$SPL_HUB_OP_STATUS" == 200 ]] ||
     { do_log "FATAL POST /v1/operator/deploys answered HTTP $SPL_HUB_OP_STATUS: $(jq -r '.message // .error // empty' <<<"$SPL_HUB_OP_BODY" 2>/dev/null)"; return 1; }
   jq -c '{env: .deploy.env, component: .deploy.component, version: .deploy.version, sha: .deploy.commit_sha,

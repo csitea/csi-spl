@@ -161,6 +161,8 @@ out="$(SNIPPET='do_install_box_crons' in_orc BOX_CRONS_CRONTAB="$T/fake-crontab"
   && [ -x "$PROJ_ROOT/src/bash/scripts/agent-steps-log-cron.sh" ] \
   && grep -q "^  +43 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/evlog-read/evlog-read.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/evlog-read-cron.sh' >> '$V/evlog-read/cron.log' 2>&1 # csi-spl:box-cron:evlog-read$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/evlog-read-cron.sh" ] \
+  && grep -q "^  +11,41 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/wui-wait/wui-wait.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/wui-wait-cron.sh' >> '$V/wui-wait/cron.log' 2>&1 # csi-spl:box-cron:wui-wait$" <<<"$out" \
+  && [ -x "$PROJ_ROOT/src/bash/scripts/wui-wait-cron.sh" ] \
   && grep -q "^  +\* \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/box-link-watch/box-link-watch.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/box-link-watch-cron.sh' >> '$V/box-link-watch/cron.log' 2>&1 # csi-spl:box-cron:box-link-watch$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/box-link-watch-cron.sh" ] \
   && grep -q "^  +0,30 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/outlook-import/outlook-import.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/outlook-import-cron.sh' >> '$V/outlook-import/cron.log' 2>&1 # csi-spl:box-cron:outlook-import$" <<<"$out" \
@@ -398,7 +400,7 @@ want_11h=$'desk#1|a # b|tag#1|desk#1|a # b|desk#1|paused-seats-free|\ndesk#1|a #
 # none of the role rows and says SKIP for each, keeps a line of one already
 # there, and check does not call them missing; BOX_CRONS_ONLY still installs
 # cpu-guard (SPL-7524); box.env BOX_CRONS_ROLES=finance takes tax-sync only.
-ROLE_ROWS="graft-index-refresh graft-index-final box-state-backup topic-prio-sync issue-key-rate reverse-tunnel tax-sync outlook-import cpu-guard agent-steps-log evlog-read orch-watch seat-wake-3a2fc7b5-csi229 seat-wake-3a2fc7b5-csi230 seat-wake-3a2fc7b5-csi226-228 seat-wake-3a2fc7b5-csi225 seat-wake-daily-4e841f17-gig cost-check-poke"
+ROLE_ROWS="graft-index-refresh graft-index-final box-state-backup topic-prio-sync issue-key-rate reverse-tunnel tax-sync outlook-import cpu-guard agent-steps-log evlog-read orch-watch seat-wake-3a2fc7b5-csi229 seat-wake-3a2fc7b5-csi230 seat-wake-3a2fc7b5-csi226-228 seat-wake-3a2fc7b5-csi225 seat-wake-daily-4e841f17-gig cost-check-poke wui-wait"
 cp "$T/crontab.orig" "$CT"
 out="$(inst BOX_CRONS_ROLES=)"; rc=$?
 bad=""; for r in $ROLE_ROWS; do
@@ -406,7 +408,7 @@ bad=""; for r in $ROLE_ROWS; do
   grep -q "^SKIP box-cron:$r (roles [a-z,-]*; this box's BOX_CRONS_ROLES: none): not this box's row" <<<"$out" || bad+=" noskip:$r"
 done
 [ "$rc" -eq 0 ] && [ -z "$bad" ] && grep -q '^  +.* # csi-spl:box-cron:ci-red-note$' <<<"$out" \
-  && pass "12a. a box with no roles: a plain install plans none of the 18 role rows (one SKIP each), the plain rows still" \
+  && pass "12a. a box with no roles: a plain install plans none of the 19 role rows (one SKIP each), the plain rows still" \
   || fail "12a. roles install (rc $rc:$bad)"
 cp "$T/crontab.orig" "$CT"; echo "43 5 * * 3 /bin/bash '/x/tax-sync-cron.sh' >> '/x/cron.log' 2>&1 # csi-spl:box-cron:tax-sync" >>"$CT"
 out="$(inst BOX_CRONS_ROLES= DRY_RUN=0)"; rc=$?

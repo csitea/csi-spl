@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"math"
 	"regexp"
 	"slices"
 	"time"
@@ -37,6 +38,31 @@ type EstateDeploy struct {
 	Source        string    `json:"source"`
 	WorkflowRunID string    `json:"workflow_run_id"`
 	DeployedBy    string    `json:"deployed_by"`
+	// Package is the size of a web UI deploy (rdb 0442); nil = not recorded.
+	Package *DeployPackage `json:"package,omitempty"`
+}
+
+// DeployPackage is what one web UI deploy ships: every file of the build, and
+// the gzipped first download of 200.html and of the home page.
+type DeployPackage struct {
+	Files       int     `json:"files"`
+	KB          int     `json:"kb"`
+	FirstGzipKB float64 `json:"first_gzip_kb"`
+	HomeGzipKB  float64 `json:"home_gzip_kb"`
+}
+
+// ok is rdb 0442's CHECKs.
+func (p *DeployPackage) ok() bool {
+	fits := func(kb float64) bool { return kb > 0 && kb < 1000000 }
+	return p.Files > 0 && p.Files <= math.MaxInt32 && p.KB > 0 && p.KB <= math.MaxInt32 && fits(p.FirstGzipKB) && fits(p.HomeGzipKB)
+}
+
+// cols is the four columns, all NULL without a package.
+func (p *DeployPackage) cols() []any {
+	if p == nil {
+		return []any{nil, nil, nil, nil}
+	}
+	return []any{p.Files, p.KB, p.FirstGzipKB, p.HomeGzipKB}
 }
 
 // The values rdb 0202's CHECKs allow.
@@ -87,6 +113,8 @@ func CheckEstateDeploy(d EstateDeploy) string {
 		return "commit_sha must be a full 40-character lowercase sha"
 	case !slices.Contains(EstateDeployStatuses, d.Status):
 		return "status must be success or failed"
+	case d.Package != nil && (d.Component != "wui" || !d.Package.ok()):
+		return "package is {files, kb, first_gzip_kb, home_gzip_kb}, each above 0, on a wui deploy only"
 	case len(d.WorkflowRunID) > 64 || hasControl(d.WorkflowRunID):
 		return "workflow_run_id must be one line of up to 64 bytes"
 	case len(d.DeployedBy) > 128 || hasControl(d.DeployedBy):
@@ -97,7 +125,8 @@ func CheckEstateDeploy(d EstateDeploy) string {
 
 var _ EstateDeploys = (*Postgres)(nil)
 
-const estateDeployCols = `tenant_id, repo_slug, deploy_id, env, component, version, commit_sha, deployed_at, status, source, workflow_run_id, deployed_by`
+const estateDeployCols = `tenant_id, repo_slug, deploy_id, env, component, version, commit_sha, deployed_at, status, source, workflow_run_id, deployed_by,
+	package_files, package_kb, first_gzip_kb, home_gzip_kb`
 
 // estateDeployPut inserts the ci row unless the same run already reported
 // it; the second SELECT returns the earlier row then.
@@ -107,8 +136,9 @@ const estateDeployPut = `WITH hit AS (
 		AND status = $6 AND workflow_run_id = $7
 	ORDER BY deployed_at LIMIT 1
 ), ins AS (
-	INSERT INTO estate_deploys (tenant_id, repo_slug, deploy_id, env, component, version, commit_sha, status, source, workflow_run_id, deployed_by)
-	SELECT $9, $10, $1, $2, $3, $4, $5, $6, 'ci', $7, $8 WHERE NOT EXISTS (SELECT 1 FROM hit)
+	INSERT INTO estate_deploys (tenant_id, repo_slug, deploy_id, env, component, version, commit_sha, status, source, workflow_run_id, deployed_by,
+		package_files, package_kb, first_gzip_kb, home_gzip_kb)
+	SELECT $9, $10, $1, $2, $3, $4, $5, $6, 'ci', $7, $8, $11::int, $12::int, $13::float8, $14::float8 WHERE NOT EXISTS (SELECT 1 FROM hit)
 	RETURNING ` + estateDeployCols + `, true AS stored
 )
 SELECT ` + estateDeployCols + `, stored FROM ins UNION ALL SELECT ` + estateDeployCols + `, stored FROM hit`
@@ -121,8 +151,13 @@ WHERE (SELECT commit_sha FROM estate_deploys WHERE tenant_id = $8 AND env = $2 A
 
 func scanEstateDeploy(row pgx.Row, extra ...any) (EstateDeploy, error) {
 	var d EstateDeploy
+	var files, kb *int
+	var first, home *float64
 	err := row.Scan(append([]any{&d.TenantID, &d.RepoSlug, &d.DeployID, &d.Env, &d.Component, &d.Version, &d.CommitSHA, &d.DeployedAt,
-		&d.Status, &d.Source, &d.WorkflowRunID, &d.DeployedBy}, extra...)...)
+		&d.Status, &d.Source, &d.WorkflowRunID, &d.DeployedBy, &files, &kb, &first, &home}, extra...)...)
+	if files != nil && kb != nil && first != nil && home != nil {
+		d.Package = &DeployPackage{Files: *files, KB: *kb, FirstGzipKB: *first, HomeGzipKB: *home}
+	}
 	return d, err
 }
 
@@ -138,8 +173,9 @@ func (s *Postgres) PutEstateDeploy(ctx context.Context, d EstateDeploy) (EstateD
 	var stored bool
 	err := s.asOperator(ctx, func(tx pgx.Tx) error {
 		var err error
-		row, err = scanEstateDeploy(tx.QueryRow(ctx, estateDeployPut, uuid.NewString(), d.Env, d.Component,
-			d.Version, d.CommitSHA, d.Status, d.WorkflowRunID, d.DeployedBy, d.TenantID, d.RepoSlug), &stored)
+		args := append([]any{uuid.NewString(), d.Env, d.Component, d.Version, d.CommitSHA, d.Status,
+			d.WorkflowRunID, d.DeployedBy, d.TenantID, d.RepoSlug}, d.Package.cols()...)
+		row, err = scanEstateDeploy(tx.QueryRow(ctx, estateDeployPut, args...), &stored)
 		return err
 	})
 	if err != nil {

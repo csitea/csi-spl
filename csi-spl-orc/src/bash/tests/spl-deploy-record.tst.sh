@@ -40,6 +40,9 @@ act() {
     do_gcp_require_live_account() { :; }
     spl_hub_operator_call() {
       echo "$1 $2" >>"$CALLS"; printf "%s\n" "$3" >>"$BODIES"
+      if [[ -n "${STUB_OLD_HUB:-}" && "$3" == *package* ]]; then
+        SPL_HUB_OP_STATUS=400 SPL_HUB_OP_BODY="{\"message\":\"json: unknown field \\\"package\\\"\"}"; return 0
+      fi
       SPL_HUB_OP_STATUS="${STUB_CODE:-200}"
       SPL_HUB_OP_BODY="$(jq -c "{deploy: (. + {deploy_id: \"d-1\", source: \"ci\"}), stored: true}" <<<"$3")"
     }
@@ -68,6 +71,23 @@ else fail "post: rc $rc calls '$(cat "$CALLS")' err '$(cat "$T/err")'"; fi
 out=$(act ENV=dev DRY_RUN=0 DEPLOY_COMPONENT=hub DEPLOY_VERSION=3.2.5 DEPLOY_SHA=$SHA STUB_CODE=403); rc=$?
 [[ $rc == 1 ]] && grep -q 'FATAL POST /v1/operator/deploys answered HTTP 403' "$T/err" &&
   pass "hub HTTP 403 -> FATAL, rc 1 (the workflow step's continue-on-error keeps the deploy green)" || fail "403: rc $rc err '$(cat "$T/err")'"
+
+# --- 2b. the size of the package (SPL-9763) ----------------------------------
+echo '{"files": 4211, "kb": 98765, "first_gzip_kb": 153.2, "home_gzip_kb": 347.1}' >"$T/pkg.json"
+out=$(act ENV=dev DEPLOY_COMPONENT=wui DEPLOY_VERSION=3.2.5 DEPLOY_SHA=$SHA DEPLOY_PACKAGE_FILE="$T/pkg.json"); rc=$?
+[[ $rc == 0 && "$(jq -c .package <<<"$out")" == '{"files":4211,"kb":98765,"first_gzip_kb":153.2,"home_gzip_kb":347.1}' ]] &&
+  pass "DEPLOY_PACKAGE_FILE -> the body carries the package" || fail "package: rc $rc '$out' err '$(cat "$T/err")'"
+for f in "$T/absent.json" "$T/err0"; do
+  [[ "$f" == "$T/absent.json" ]] || echo 'FAIL no 200.html' >"$f"
+  out=$(act ENV=dev DEPLOY_COMPONENT=wui DEPLOY_VERSION=3.2.5 DEPLOY_SHA=$SHA DEPLOY_PACKAGE_FILE="$f"); rc=$?
+  [[ $rc == 0 && "$(jq 'has("package")' <<<"$out")" == false ]] && grep -q '^WARN no package size' "$T/err" &&
+    pass "a missing or unreadable size (${f##*/}): a WARN, the deploy is recorded without it" || fail "${f##*/}: rc $rc '$out'"
+done
+# a hub from before rdb 0442 refuses the field: the row is sent again without it
+: >"$CALLS"; : >"$BODIES"
+out=$(act ENV=prd DRY_RUN=0 DEPLOY_COMPONENT=wui DEPLOY_VERSION=3.2.5 DEPLOY_SHA=$SHA DEPLOY_PACKAGE_FILE="$T/pkg.json" STUB_OLD_HUB=1); rc=$?
+[[ $rc == 0 && "$(wc -l <"$CALLS")" == 2 && "$(sed -n 2p "$BODIES" | jq 'has("package")')" == false ]] &&
+  pass "an older hub: a second POST without the package, rc 0" || fail "old hub: rc $rc '$(cat "$BODIES")' err '$(cat "$T/err")'"
 
 # --- 3. argument validation -------------------------------------------------
 : >"$CALLS"

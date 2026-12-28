@@ -7,7 +7,8 @@
 # answers "revoked" on a second use. No real login, hub or seat is touched.
 #   P* the renewing box "src" (login-check, then the publisher)
 #   S* the stand-ins "sat" and "deb" (the replicator's tick)
-# Red controls: STANDIN_RED=<name> replays a gap; see the case that names it.
+# Red controls: STANDIN_RED=off (no stand-in step, as before SPL-9719: S1 fails),
+# STANDIN_RED=nolease (the token used without the lease: S12 fails)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -174,6 +175,106 @@ fresh 18; out="$(lc AUTH_REPLICA_CNF="$CNF_OFF"; pub src AUTH_REPLICA_CNF="$CNF_
 ck "P9 no stand-in order: renewed and published as before, no lease call" "none renewed spent=1 calls=0" "$(row) $(hubis renewed && echo renewed) spent=$(n spent) calls=$(grep -c ' lease ' "$T/hub.log")"
 fresh 18; lease BOX-2@src 700; echo "$X" >"$T/src/st/lease.copy"; out="$(pub src SEND_DOWN=1)"; r="$(row)"; age 700; out="$(pub src)"
 ck "P10 a blocker that cannot be sent is sent at the next tick" "BOX-2@src BOX-3@src 1" "$r $(row) $(n sent)"
+
+# ---- the stand-ins ----------------------------------------------------------
+tick() { local b="$1"; shift; box "$b" do_spl_auth_replicator "$@"; }
+K=.cred-standin
+# clean <box>: nothing of a renewal is left there, and its live login has no token
+clean() {
+  [[ ! -e "$T/$1/$K" && -z "$(ls -A "$T/shm")" ]] && ! jq -e '.claudeAiOauth.refreshToken' "$T/$1/.claude/.credentials.json" >/dev/null && echo clean || echo LEFT
+}
+kept() { jq -e '.claudeAiOauth | (.refreshToken | length > 0) and (.accessToken | endswith("-renewed"))' "$T/$1/$K/.credentials.json" >/dev/null 2>&1 && echo kept || echo LOST; }
+here() { [[ "$(jq -r .claudeAiOauth.expiresAt "$T/$1/.claude/.credentials.json")" == "$(cat "$HUB/exp")" ]] && echo installed || echo not-installed; }
+OK1="BOX-1@sat renewed spent=1 revoked=0 sent=0"
+
+fresh 10; sn=do_spl_auth_replicator; [[ "${STANDIN_RED:-}" == off ]] && sn='spl_ars_tick() { return 0; }; do_spl_auth_replicator'
+out="$(box sat "$sn")"
+ck "S1 the renewing box is silent: the stand-in renews once, publishes, installs, keeps no token" "$OK1 sat installed clean" "$(st8) $(cat "$HUB/publisher") $(here sat) $(clean sat)"
+[[ "$out$(cat "$T/hub.log")$(cat "$T/sent" 2>/dev/null)" != *rt-* && "$out" != *"$SECRET"* ]] && pass "S1b no token in any output or hub call" || fail "S1b a token leaked"
+out="$(tick deb; tick sat; lc)"
+ck "S1c every later tick of every box, the renewing one awake again: no second use" "spent=1 revoked=0 sent=0" "spent=$(n spent) revoked=$(n revoked) sent=$(n sent)"
+fresh 10; out="$(tick sat AUTH_REPLICA_CNF="$CNF_OFF")"
+ck "S1d no order: nothing renewed, no lease call" "none old spent=0 0" "$(row) $(hubis old && echo old) spent=$(n spent) $(grep -c ' lease ' "$T/hub.log")"
+fresh 14; out="$(tick sat)"; fresh 10; out+="$(tick deb; tick src)"
+ck "S1e outside its window, or not in the order: nothing" "none old spent=0 revoked=0 sent=0" "$(st8)"
+fresh 10; out="$(tick sat DRY_RUN=1)"
+ck "S1f a dry run: a plan, no lease, no token use" "none old spent=0 revoked=0 sent=0 1" "$(st8) $(grep -c 'PLAN take the lease' <<<"$out")"
+
+fresh 10; lease BOX-2@src 60; out="$(tick sat)"
+ck "S2 the renewing box renews right now: not renewed, no blocker" "BOX-2@src old spent=0 revoked=0 sent=0" "$(st8)"
+age 99999; out="$(tick sat; tick sat; tick deb)"
+ck "S2b its BOX-2 is old: still nobody takes it, one blocker from all of them" "BOX-3@src old spent=0 revoked=0 sent=1" "$(st8)"
+fresh 10; lease BOX-2@src 60; age 700; out="$(tick sat)"
+ck "S2c a lone stand-in sends it" "BOX-3@src old spent=0 revoked=0 sent=1" "$(st8)"
+fresh 10; lease BOX-2@src 700; echo "$((NOW + 28800))000" >"$HUB/exp"; out="$(box sat "spl_arl_tell $X")"
+ck "S2d none when the hub holds a later copy" "BOX-2@src sent=0" "$(row) sent=$(n sent)"
+
+# B of the round 2 review: login-check renews, the box goes off before its publisher
+# (a window of 25 min stands for the 700 s that pass)
+yq '.env.box.auth_replicator.standin.lead_min = 25' "$CNF" >"$T/early.yaml"
+fresh 19; out="$(lc)"; age 700; out+="$(tick sat AUTH_REPLICA_CNF="$T/early.yaml")"
+ck "S3 the renewing box renewed and went off before the publish: the stand-in does not use the token again" "BOX-3@src old spent=1 revoked=0 sent=1" "$(st8)"
+
+fresh 11; out="$(tick sat PUB_DOWN=1)"
+ck "S4 the publish fails, the lease answers: BOX-2 stays, one blocker, the login is kept with its token" "BOX-3@sat old spent=1 revoked=0 sent=1 kept" "$(st8) $(kept sat)"
+age 700; out="$(tick deb PUB_DOWN=1; tick sat PUB_DOWN=1; pub sat PUB_DOWN=1)"
+ck "S4b 700 s later every box ticks: rt-0 used once, no second blocker" "BOX-3@sat old spent=1 revoked=0 sent=1 kept" "$(st8) $(kept sat)"
+cp -a "$HUB" "$T/hub.s4"; cp -a "$T/sat" "$T/sat.s4"
+out="$(pub sat)"
+ck "S4c the hub answers again, the publisher's tick: renewed, with its token, given back, nothing left" "BOX-1@sat renewed spent=1 revoked=0 sent=1 installed clean" "$(st8) $(here sat) $(clean sat)"
+rm -rf "$HUB" "$T/sat"; mv "$T/hub.s4" "$HUB"; mv "$T/sat.s4" "$T/sat"; out="$(rm "$T/sat/st/lease.copy"; tick sat)"
+ck "S4d the same by the replicator's tick, its lease.copy lost: not dropped" "renewed installed clean" "$(hubis renewed && echo renewed) $(here sat) $(clean sat)"
+fresh 11; out="$(tick sat PUB_LOST=1)"
+ck "S5 the publish answers an error, the hub took it: read back" "$OK1 installed clean" "$(st8) $(here sat) $(clean sat)"
+
+fresh 11; out="$(tick sat HUB_DOWN=1)"
+ck "S6 the hub is silent: nothing used" "none old spent=0 revoked=0 sent=0" "$(st8)"
+# goes silent, or the box goes off, between the renewal and the publish
+fresh 11; out="$(box sat 'spl_auth_replica_hub() { [[ -s "$T/spent" ]] && return 1; "$T/hub" "$@"; }; do_spl_auth_replicator')"
+ck "S6b silent for both after the renewal: BOX-2 stays, the login is kept" "BOX-2@sat old spent=1 revoked=0 sent=0 kept" "$(st8) $(kept sat)"
+out="$(tick deb)"; ck "S6c another stand-in in that time: not used" "BOX-2@sat old spent=1 revoked=0 sent=0" "$(st8)"
+out="$(tick sat)"; ck "S6d it answers again: published, given back, no blocker" "$OK1 installed clean" "$(st8) $(here sat) $(clean sat)"
+
+fresh 11; rm "$T/sat/.local/bin/claude"; out="$(tick sat)"
+ck "S7 not started: given back, the folder gone" "BOX-1@sat old spent=0 revoked=0 sent=0 clean" "$(st8) $(clean sat)"
+out="$(tick deb)"; ck "S7b the next stand-in's window is not open yet" "BOX-1@sat old spent=0 revoked=0 sent=0" "$(st8)"
+fresh 11; echo rt-0 >"$T/spent"; out="$(tick sat; tick sat)"
+ck "S8 the renewal fails: BOX-2 stays, one blocker, no second try" "BOX-3@sat old spent=1 revoked=1 sent=1 clean" "$(st8) $(clean sat)"
+
+# S9 the cron's time limit (TERM to the whole group) ends the tick while the
+# renewal runs; the next ticks see it run, then publish what it left
+fresh 6; touch "$T/hold"
+setsid bash -c 'exec "$@"' _ env T="$T" bash -c "$(declare -f box tick in_orc); ME=$ME CNF=$CNF PROJ_ROOT=$PROJ_ROOT APP_ROOT=$APP_ROOT CNF_OFF=$CNF_OFF; export IN_ORC_RUN='$IN_ORC_RUN'; tick sat" >"$T/o9" 2>&1 & p9=$!
+wait_event 30 test -e "$T/in-claude"; kill -TERM -- "-$p9"; wait "$p9" 2>/dev/null
+out="$(tick sat; tick deb)"
+ck "S9 the tick is killed while the renewal runs: it runs on, the next ticks leave it alone" "BOX-2@sat old spent=0 revoked=0 sent=0 1" "$(st8) $(grep -c 'a renewal still runs here' <<<"$out")"
+touch "$T/go"; wait_event 30 test -s "$T/spent"; wait_event 10 eval '[[ "$(kept sat)" == kept ]]'; out="$(tick sat)"
+ck "S9b the tick after it ended publishes it" "$OK1 installed clean" "$(st8) $(here sat) $(clean sat)"
+
+# S10 a KILL: no trap ran, the folder with the unrenewed copy is left
+left() { mkdir -m 700 "$T/sat/$K"; cp "$HUB/blob/.claude/.credentials.json" "$HUB/blob/.claude.json" "$T/sat/$K/"; echo "${X}000" >"$T/sat/$K/old"; echo 999999999 >"$T/sat/$K/pid"; echo "$X" >"$T/sat/st/lease.copy"; }
+fresh 11; lease BOX-2@sat 700; left; mkdir "$T/sat/.cred-renew.keep01"; touch -d '10 minutes ago' "$T/sat/$K"; out="$(tick sat)"
+ck "S10 a killed renewal's folder is swept, .cred-renew.* is not, the token is not used again" "BOX-3@sat old spent=0 revoked=0 sent=1 clean there" "$(st8) $(clean sat) $([[ -d "$T/sat/.cred-renew.keep01" ]] && echo there)"
+fresh 11; mkdir "$T/elsewhere"; echo x >"$T/elsewhere/old"; ln -s "$T/elsewhere" "$T/sat/$K"; touch -h -d '10 minutes ago' "$T/sat/$K" "$T/elsewhere"; out="$(tick sat)"
+ck "S10b a symlink of that name is not followed: nothing removed, nothing renewed" "none old spent=0 revoked=0 sent=0 x" "$(st8) $(cat "$T/elsewhere/old")"
+
+# S11 the renewing box wakes up in that minute; S12 two stand-ins in one minute
+for c in S11 S12; do
+  fresh 6; touch "$T/hold"; sn=do_spl_auth_replicator
+  [[ "${STANDIN_RED:-}" == nolease ]] && sn='spl_arl_take() { return 0; }; do_spl_auth_replicator'
+  box sat "$sn" >"$T/oa" & pa=$!; wait_event 30 test -e "$T/in-claude"; rm "$T/in-claude"
+  if [[ $c == S11 ]]; then out="$(lc)"; else box deb "$sn" >"$T/ob" & pb=$!; if [[ "$sn" == do* ]]; then wait "$pb"; else wait_event 30 test -e "$T/in-claude"; fi; fi
+  touch "$T/go"; wait "$pa"; wait; out+="$(cat "$T/oa")"
+  ck "$c $([[ $c == S11 ]] && echo 'the renewing box wakes up' || echo 'a second stand-in ticks') while the token is in use: one use" "$OK1" "$(st8)"
+done
+
+fresh 10 sat; out="$(tick sat)"; r="$(n spent)"; fresh 10 sat; out+="$(tick deb)"
+ck "S13 the box that published the hub's copy steps aside, the next one moves up" "0 BOX-1@deb renewed spent=1 revoked=0 sent=0" "$r $(st8)"
+yq '.env.box.auth_replicator.standin.order = ["box-hidden-07"]' "$CNF_OFF" >"$T/hidden.yaml"; printf 'boxes:\n  box-hidden-07: sat\n' >"$T/private.yaml"
+fresh 10; out="$(tick sat AUTH_REPLICA_CNF="$T/hidden.yaml" SPL_PRIVATE_CNF="$T/none.yaml")"; r="$(n spent)"; out="$(tick sat AUTH_REPLICA_CNF="$T/hidden.yaml" SPL_PRIVATE_CNF="$T/private.yaml")"
+ck "S14 a box-hidden placeholder maps to its desk; no overlay = not in the order" "0 $OK1" "$r $(st8)"
+fresh 11; out="$(tick sat PUB_DOWN=1)"; echo "$((NOW + 40000))000" >"$HUB/exp"; echo src >"$HUB/publisher"; out="$(pub sat)"
+ck "S15 a human signed in meanwhile: the kept login is dropped, not sent" "src 40000 gone" "$(cat "$HUB/publisher") $(($(cat "$HUB/exp") / 1000 - NOW)) $([[ -e "$T/sat/$K" ]] && echo LEFT || echo gone)"
 
 echo "=== spl-auth-replica-standin: $fails failure(s) ==="
 exit $((fails > 0))

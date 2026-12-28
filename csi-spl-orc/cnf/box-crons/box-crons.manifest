@@ -183,3 +183,5 @@ seat-wake-daily-4e841f17-gig  | */10 5-20 * * *  | src/bash/scripts/seat-wake-cr
 # cost check C1 (doc fc2f4260). Cron reads the box clock: the hours span 05:00Z at a box offset of UTC+0..+2 and the
 # script sends only in the UTC hour 05. Role finance: the box whose seat keeps the owner's books.
 cost-check-poke    | 0 5-7 * * 1        | src/bash/scripts/cost-check-poke-cron.sh | cost-check-poke/cron.log | | | finance
+# spec 066 section 14 (SPL-9763, owner t1 c5378883): is the newest prd web UI release slower for people than the one before; one #alerts note per slowdown
+wui-wait           | 11,41 * * * *      | src/bash/scripts/wui-wait-cron.sh | wui-wait/cron.log | | desk | home

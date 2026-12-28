@@ -14,8 +14,8 @@
 # @description DRY_RUN=0: the dry run names the hosts and makes no request.
 # @description CI does not call this action. The quality gate's wui-e2e job
 # @description runs `perf-budget.py bundle` on the mock nuxt generate output,
-# @description which is the check that fails a push when the initial JS gzip
-# @description exceeds ci_initial_gzip_kb. This action is the dev measurement.
+# @description which only warns when the initial JS gzip exceeds
+# @description ci_initial_gzip_kb (SPL-9763). This action is the dev measurement.
 # @param ENV (required) - dev or prd
 # @param TENANT_ID (required) - the tenant the member signs in to
 # @param PERF_N (optional) - scored samples, 8..40, default 12

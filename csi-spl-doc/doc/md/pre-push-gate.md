@@ -155,7 +155,8 @@ header says `# pre-push-tier: slow` (terraform validate, tpl-gen renders).
   still cannot run all 31 data-mobile-level tests within the cap; the 4
   tests that went red after 46afd70ba stay CI-only; panel 3.4 is only partly
   fixed. The part also checks the bundle it builds against
-  `perf-budgets.json`, as wf 10 does (SPL-4129). The mock bundle is cached
+  `perf-budgets.json`, as wf 10 does (SPL-4129): a route chunk over its
+  ceiling fails, the first download over its ceiling is a warning (SPL-9763). The mock bundle is cached
   by the WUI tree without e2e contents: measured 2026-10-12 on the first
   box, 152 s cold (113 s build), 31 s warm, n=1 each, for 2 files. Print a
   selection:

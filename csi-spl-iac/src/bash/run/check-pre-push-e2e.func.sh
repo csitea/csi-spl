@@ -295,35 +295,14 @@ _ppe_generate() {
     "$(_pp_pnpm)" run generate
 }
 
-# _ppe_budget_margin <report> <budgets> - refuse a bundle this box reads within
-# 0.3 KB under ci_initial_gzip_kb. Not a ceiling edit: CI's ceiling stays, this
-# only stops a tree that passes here and reddens trunk. CI read 155.1 on a source
-# this box read 154.8 (n=1, SPL-4978), so a reading of 154.8 is refused and 154.7
-# passes. Tenths, as perf-budget.py rounds them.
-_ppe_budget_margin() {
-  python3 - "$1" "$2" <<'PY'
-import json
-import sys
-
-MARGIN_TENTHS = 3
-with open(sys.argv[1], encoding="utf-8") as f:
-    got = json.load(f)["metrics"]["ci_initial_gzip_kb"]
-with open(sys.argv[2], encoding="utf-8") as f:
-    cap = json.load(f)["ceilings"]["ci_initial_gzip_kb"]
-if round(got * 10) + MARGIN_TENTHS > round(cap * 10):
-    print(f"FAIL ci_initial_gzip_kb {got:g} is within the local margin {MARGIN_TENTHS / 10:g} of the ceiling {cap:g}: CI reads above this box")
-    sys.exit(1)
-PY
-}
-
-# _ppe_budget <tree> <public> <report> - wf 10's perf-budget.py bundle check,
-# then the local margin, on the bundle at <public>.
+# _ppe_budget <tree> <public> <report> - wf 10's perf-budget.py bundle check on
+# the bundle at <public>. The first download over its ceiling is a WARNING line
+# in this part's output, never a refusal (SPL-9763); a route chunk over its own
+# ceiling still fails.
 _ppe_budget() {
   local budgets="$1/csi-spl-doc/specs/027-spool-performance/contracts/perf-budgets.json"
   python3 "$1/csi-spl-orc/src/bash/scripts/perf-budget.py" bundle --pub "$2" --budgets "$budgets" --out "$3" ||
     { echo "FAIL: wui-e2e: the bundle is over perf-budgets.json (wf 10 measures the same)"; return 1; }
-  _ppe_budget_margin "$3" "$budgets" ||
-    { echo "FAIL: wui-e2e: the bundle is inside the local margin under perf-budgets.json"; return 1; }
 }
 
 # _ppe_tree_lock <wui> - an exclusive flock on <git dir>/ppe-tree.lock, held
@@ -423,7 +402,7 @@ _pp_part_wui_e2e() {
   [[ -n "$files" ]] || { echo "wui-e2e: no selected e2e file is on this tree, nothing to run"; return 1; }
   echo "wui-e2e: runs $(wc -w <<<"$files") file(s): $files"
   [[ -n "${_PPE_CUT:-}" ]] && echo "wui-e2e: left to CI by the cap or the budget (PRE_PUSH_E2E_MAX / _BUDGET): $(paste -sd' ' <<<"$_PPE_CUT")"
-  export -f _pp_pnpm _pp_wui_tree_id _ppe_bundle_key _ppe_generate _ppe_keep_heal _ppe_bundle_hold _ppe_bundle_prune _ppe_budget_margin _ppe_budget _ppe_tree_lock _ppe_bundle_drop _ppe_bundle_reuse
+  export -f _pp_pnpm _pp_wui_tree_id _ppe_bundle_key _ppe_generate _ppe_keep_heal _ppe_bundle_hold _ppe_bundle_prune _ppe_budget _ppe_tree_lock _ppe_bundle_drop _ppe_bundle_reuse
   timeout -k 10 "$(_pp_budget _pp_part_wui_e2e)" bash -c '
     set -uo pipefail
     tree="$1" files="$2"

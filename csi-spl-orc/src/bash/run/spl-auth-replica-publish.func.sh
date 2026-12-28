@@ -56,7 +56,16 @@
 # @example ./run -a do_spl_auth_replica_publish
 # @example DRY_RUN=0 ./run -a do_spl_auth_replica_publish
 #------------------------------------------------------------------------------
-do_spl_auth_replica_publish() { _arn_locked _arp_tick; }
+do_spl_auth_replica_publish() { _arn_locked _arp_run; }
+
+# _arp_run: one publish tick, then the renewal lease this box holds, if any,
+# against the hub read back (spec 058 auth-replicator.md 2.9).
+_arp_run() {
+  local rc=0
+  _arp_tick || rc=$?
+  spl_arl_settle
+  return "$rc"
+}
 
 # _arp_tick: one publish tick, under the Auth Replicator tick lock.
 _arp_tick() {
@@ -125,6 +134,9 @@ _arp_publish() {
   local d pv out rc f acct files
   ARP_RESULT=""; ARP_OUT=""
   umask 077 # every file of the login lands 0600 in the 0700 directory
+  # a stand-in's stripped copy, on the hub, would leave no box able to renew
+  _arp_cred get 2>/dev/null | jq -e '.claudeAiOauth.refreshToken | strings | length > 0' >/dev/null 2>&1 ||
+    { _arp_say "nothing published: the login here has no renewal token (another box renews it)"; return 0; }
   pv="$(_arp_cred probe 2>/dev/null | sed -n 1p)"
   [[ "${pv%% *}" == ok ]] || { _arp_say "REFUSED the login here does not probe ok (${pv%% *}): nothing published"; return 1; }
   mapfile -t files < <(spl_auth_replica_files files)

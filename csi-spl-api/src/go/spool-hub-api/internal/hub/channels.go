@@ -275,6 +275,20 @@ func pinsAllow(pins []string, box string) bool {
 	return len(pins) == 0 || box == WUIBox || slices.Contains(pins, box)
 }
 
+// pinnedMembers is members (box -> agents) minus the boxes pins do not list.
+// Every reader of a pinned channel's members takes them from here BEFORE it
+// asks who holds a role (roleSeats.seated): a lease holder on an unlisted box
+// hears nothing, so it must not silence the role on a listed one (SPL-9880).
+func pinnedMembers(members map[string][]string, pins []string) map[string][]string {
+	out := make(map[string][]string, len(members))
+	for box, agents := range members {
+		if pinsAllow(pins, box) {
+			out[box] = agents
+		}
+	}
+	return out
+}
+
 // channelBoxAllowed reports whether box may receive or post in channel;
 // false with the error when the pins are unreadable.
 func (s *Server) channelBoxAllowed(ctx context.Context, tenant, channel, box string) (bool, error) {
@@ -350,7 +364,8 @@ func withoutAgent(agents []string, id string) []string {
 // a no-op insert and only the recv frame's agents list changes.
 //
 // A role agent (spec 059 S5, role_group.go) counts only on the box holding
-// its role's fleet lease, so a role seated on two machines gets the post once.
+// its role's fleet lease, so a role seated on two machines gets the post once;
+// in a pinned channel a holder on an unlisted box does not count.
 func (s *Server) routeChannel(ctx context.Context, tenant, channel string, env *wire.Envelope, m *msg.Message, canon []byte) {
 	if channel == "" || env.Sig == "" {
 		return
@@ -368,12 +383,13 @@ func (s *Server) routeChannel(ctx context.Context, tenant, channel string, env *
 		s.o.Log.Error().Err(err).Str("msg_id", m.MsgID).Str("channel", channel).Msg("channel box pins lookup failed; fan-out dropped")
 		return
 	}
+	members = pinnedMembers(members, pins) // spec 164 5.1: a listed box only
 	fromBrowser := env.FromBox == WUIBox
 	agentPost := !fromBrowser && env.Channel != ""
 	seats := s.roleSeats(ctx, tenant).seated(members)
 	now := s.o.Now()
 	for box, agents := range members {
-		if box == WUIBox || (!fromBrowser && box == env.ToBox) || !pinsAllow(pins, box) { // spec 164 5.1: a listed box only
+		if box == WUIBox || (!fromBrowser && box == env.ToBox) {
 			continue
 		}
 		if box == env.FromBox {
@@ -416,7 +432,8 @@ func (s *Server) recvAgents(ctx context.Context, x *session, raw []byte) ([]stri
 	// spec 164 5.1: a pinned channel's row on an unlisted box is dropped, its
 	// own to_box leg too (queued before the pin, or a leg a refusal missed);
 	// unreadable pins drop it as well.
-	if ok, err := s.channelBoxAllowed(ctx, x.tenant, store.NormalizeChannel(e.Channel), x.box); !ok {
+	pins, err := s.channelBoxPins(ctx, x.tenant, e.Channel)
+	if err != nil || !pinsAllow(pins, x.box) {
 		if err != nil {
 			s.o.Log.Error().Err(err).Str("tenant", x.tenant).Str("box", x.box).Msg("channel box pins lookup failed; delivery dropped")
 		}
@@ -429,6 +446,7 @@ func (s *Server) recvAgents(ctx context.Context, x *session, raw []byte) ([]stri
 	if err != nil {
 		return nil, own
 	}
+	members = pinnedMembers(members, pins)
 	mine := members[x.box]
 	if e.FromBox == x.box { // specs/038: an agent never receives its own post
 		if m, err := e.Inner(); err == nil {

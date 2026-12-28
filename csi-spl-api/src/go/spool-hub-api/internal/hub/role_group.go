@@ -2,9 +2,11 @@ package hub
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/agentid"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/msg"
 )
 
 // The role consumer group (spec 059 §11.1 S5, with CLE-77911's fleet lease).
@@ -34,8 +36,9 @@ import (
 //   - a stalled holder: a lease not renewed for RoleLeaseStale (the loops'
 //     LEASE_STALE, 180 s) is ignored and the post fans out to every member
 //     box as before, so a dead holder never swallows a post. So does a lease
-//     whose holder box seats none of the role's agents in that channel, and a
-//     lease the store cannot read.
+//     whose holder box seats none of the role's agents in that channel, or is
+//     not in the channel's box pins (spec 164 5.1), and a lease the store
+//     cannot read.
 
 // roleNumbers is the reserved agent numbers of each fleet lease role.
 var roleNumbers = map[string][]string{"orch": {"001"}, "dispatch": {"002", "003"}}
@@ -113,9 +116,19 @@ func (r roleSeats) filter(box string, agents []string) []string {
 // narrow keeps the boxes that hold id's role, so a bare role id a browser
 // tags (@c-001, seated on every box) goes to the lease holder (owner
 // 2026-10-05, t1 dc6d5e3f) instead of ambiguous_to_box. No live lease for
-// that role, or none of boxes holds it: boxes unchanged.
-func (r roleSeats) narrow(id string, boxes []string) []string {
+// that role, or none of boxes holds it: boxes unchanged. In a channel pinned
+// to pins only the listed boxes count (SPL-9880), so a holder off the list
+// leaves the listed ones; with none listed the lease alone decides, and the
+// caller refuses that box with channel_box_mismatch.
+func (r roleSeats) narrow(id string, boxes, pins []string) []string {
 	held := r[roleNumber(id)]
+	if held == nil {
+		return boxes
+	}
+	off := func(b string) bool { return !pinsAllow(pins, b) }
+	if listed := slices.DeleteFunc(slices.Clone(boxes), off); len(listed) > 0 {
+		boxes = listed
+	}
 	var out []string
 	for _, b := range boxes {
 		if held[b] {
@@ -126,6 +139,21 @@ func (r roleSeats) narrow(id string, boxes []string) []string {
 		return boxes
 	}
 	return out
+}
+
+// roleTagBoxes is narrow for a bare tag m.To in channel ("" = the channel of
+// m's topic). Unreadable pins narrow by the lease alone: dispatchCheckIn's
+// own pin check runs next and refuses (fail closed).
+func (s *Server) roleTagBoxes(ctx context.Context, tenant, channel string, m *msg.Message, boxes []string) []string {
+	seats := s.roleSeats(ctx, tenant)
+	if seats[roleNumber(m.To)] == nil {
+		return boxes
+	}
+	if channel == "" {
+		channel, _ = s.o.Store.TopicChannel(ctx, tenant, m.TaskID) //nolint:errcheck // read again, and refused, by dispatchCheckIn
+	}
+	pins, _ := s.channelBoxPins(ctx, tenant, channel) //nolint:errcheck // as above
+	return seats.narrow(m.To, boxes, pins)
 }
 
 // roleNumber is an agent id's number ("" for a non-agent participant).

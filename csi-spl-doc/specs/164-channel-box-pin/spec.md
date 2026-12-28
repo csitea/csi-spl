@@ -1,6 +1,6 @@
 # 164 Channel Box Pin: Pin a Channel to Chosen Boxes (Default: Any Box of the Fleet)
 
-Version: v1.4.0 (2026-12-23).
+Version: v1.4.1 (2026-12-28).
 Status: **Draft v1.3**, rows B1 (SPL-4438), B2 (SPL-4866), B3 (SPL-4899), B4 (SPL-5559) and B6 (SPL-5560) built, B5, B7 and B8 planned; section 11 (discussion pins, rows D1..D6, SPL-9040) planned (Placement slug `c003-channel-box-pin-spec`, Issue SPL-4171, Epic SPL-2398).
 Class: feature.
 Kind: specs_and_docs.
@@ -197,6 +197,7 @@ As built (B4, SPL-5559): the verb is lane op `channel_pins_get` `{channel}` on t
       // ... the existing filters, enqueue and push
   }
   ```
+- **Role leases** (SPL-9880, with spec 059 S5): the pins are applied to the member boxes before the role leases are, so a role's lease holder counts in a pinned channel only when the pin lists its box; with the holder off the list, the role agents on the listed boxes hear the post, at the fan-out, at the push (`recvAgents`) and for a bare `@c-001` tag (`dispatchCheckIn`).
 - **Direct leg, both doors** (the same check, one helper `channelBoxRefusal(tenant, channel, toBox)`): a frame on a pinned channel whose `to_box` is not in the list is refused, `403 channel_box_mismatch` (the box is pinned to the workspace; the channel refuses it); a lookup error refuses it too (`503 channel_pins_unavailable`). `to_box = box-wui` is never refused.
   - **Agent frames**: a new `sendChannelBoxRefusal` in the `onSend` chain right after `sendRouteRefusal` (`hub/ws.go:632`), so the refusal comes before `commitRow` stores or queues anything.
   - **Browser frames**: the same check in `dispatchCheck` (`hub/dispatch.go:125-168`).
@@ -453,5 +454,6 @@ Decided here, no owner question (a later spec may reverse each):
 | v1.3.10 | Section 5.5 (SPL-8884): a box's own limits take `never_workspaces`; the brief's workspaces go to the pick (`BOX_PICK_WORKSPACES`) and `spawn-window.sh` holds a launch on a box that lists one. Owner rule c-001 ruling `f90ad39b` (no csitea row on one named box), evidence a-769, c-774, c-800 on 2026-12-21. |
 | v1.3.11 | Section 5.5 items 4 and 5 (SPL-8884, R7 W1): the fallback that starts a lane here after the spawn on the picked box did not start checks this box's `never_workspaces` too. |
 | v1.4.0 | Section 11, discussion pins (SPL-9040, owner HUM-10 msg `7fa8874d`: "add the right click and pin to box for a discussion"): a topic's own box list and its effective list over the channel's, table `topic_box_pins`, one hub helper at every reader, `PUT /v1/topics/{task_id}/box-pins`, `spool channel-pins --topic`, the placer after B5, the WUI right-click / long-press / card-menu item, dialog and badge; build rows D1..D6, all planned; owner questions QD1 and QD2 in one form. The change log is now section 12. |
+| v1.4.1 | Bug SPL-9880: a post in a channel pinned to one box reached no agent while the role lease was held on another box (the pin dropped the holder's box, the lease dropped the role agent on the listed one). 5.1 says the order: pins first, then leases (`pinnedMembers` in `hub/channels.go`, `narrow` in `hub/role_group.go`). |
 
-<!-- version: 1.4.0 · updated: 2026-12-23 -->
+<!-- version: 1.4.1 · updated: 2026-12-28 -->

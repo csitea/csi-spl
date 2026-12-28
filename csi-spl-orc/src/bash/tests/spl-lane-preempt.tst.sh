@@ -62,6 +62,15 @@
 #      lanes gives no victim, and the box asked to pause its own ci lane
 #      (PREEMPT_LANE) refuses it. CONTROL: the same far facts without ci: the
 #      far 5 is named. The facts of a ci lane carry ci: true.
+#  13. SPL-9747 (HUM-10, t1 159bec58 msg 99ff7e78, t1 d51bae23 msg f60f6faa):
+#      no room on any box: 5, then 4, then 3, then 2, never 1 (guards). The
+#      placer (spl_spawn_place_preempt) names nothing when the box pick names
+#      a box with room ("room on <box>"), when it does not answer or a box sent
+#      no load sample (one WARN), or on a load hold a pause cannot lift
+#      (cordon, disk, recovering, weekly quota); it names a victim on a lane
+#      cap hold, at its own ceiling with the other boxes held, and for a job
+#      pinned to a full box whatever the other boxes say. RED on origin/master
+#      2320262aec: the 9 cases that name nothing (the victim was named).
 # RED controls: the picker with reviews last whatever their priority
 # (origin/master before SPL-9674) fails case 1; the picker at lprio >= 3 (origin/master before
 # SPL-9584) fails the priority 2 cases of case 1; the pause without do_spl_lane_wip_push, or without
@@ -315,6 +324,12 @@ ptake() {
     spl_spawn_place_preempt_take c-002@boxa "$1" "[$1]" "$2"' _ "$h" "$w" >"$T/out" 2>&1
   echo $? >"$T/rc"
 }
+# The box pick the placer reads (SPL-9747): $T/pick.out; by default every box
+# is at its lane cap, so no box has room and a pause may be named.
+LANECAP='pick=hold reason=every box with a sample is at its per-core lane cap (boxa 8/8, boxb 8/8; lanes_per_core 1): queue the lane, spawn nothing'
+pickout() { printf '%s\n' "$@" >"$T/pick.out"; }
+pickout "BOX boxa  load5 9" "BOX boxb  load5 9" "$LANECAP"
+export SPAWN_PLACE_PICK_CMD="cat $T/pick.out"
 pre7() { rm -f "$T/pcalls" "$T/taken" "$T/asks/.place.preempt"; }
 CEIL="agent windows 40 >= the ceiling 40"
 pre7; ptake "$(prow a1111111 1)" "$CEIL" SPAWN_PREEMPT=live
@@ -614,6 +629,70 @@ ASK=$AID run DRY_RUN=0 PREEMPT_LANE=x4
 [[ ! -e "$T/closed" && ! -e "$T/spool/x4/lifetime/paused.json" ]] && ! grep -q "^preempt-paused	x4" "$T/out" && pass "12 the box asked to pause its own ci lane refuses: it reads the class again" || fail "12 far own ci: $(cat "$T/out")"
 rm -f "$T/spool/x4/lifetime/class"; ASK=$AID run DRY_RUN=0 PREEMPT_LANE=x4
 grep -q "^preempt-paused	x4@boxa" "$T/out" && pass "12 CONTROL the same lane with no class: it is paused" || fail "12 far own control: $(cat "$T/out")"
+
+# 13. SPL-9747 (HUM-10, t1 159bec58 msg 99ff7e78, t1 d51bae23 msg f60f6faa):
+# no room on any box -> 5, then 4, then 3, then 2; room on a box -> nothing.
+# 13a the order, one picker run per step (guards: green on origin/master too)
+reset; for i in w5 w4 w3 q2 p1; do hb "$i" idle; done
+lanes "$(lane q2 2)" "$(lane w3 3)" "$(lane p1 1)" "$(lane w4 4)" "$(lane w5 5)"
+run; [[ "$(victim)" == w5@boxa ]] && pass "13 no room anywhere: the priority 5 lane first" || fail "13 order 5: $(cat "$T/out")"
+lanes "$(lane q2 2)" "$(lane w3 3)" "$(lane p1 1)" "$(lane w4 4)"
+run; [[ "$(victim)" == w4@boxa ]] && pass "13 then the priority 4 lane" || fail "13 order 4: $(cat "$T/out")"
+lanes "$(lane q2 2)" "$(lane w3 3)" "$(lane p1 1)"
+run; [[ "$(victim)" == w3@boxa ]] && pass "13 then the priority 3 lane, the 2 not yet" || fail "13 order 3: $(cat "$T/out")"
+lanes "$(lane q2 2)" "$(lane p1 1)"
+run; [[ "$(victim)" == q2@boxa ]] && pass "13 a priority 2 lane only when no 5, 4 or 3 lane is left" || fail "13 order 2: $(cat "$T/out")"
+lanes "$(lane p1 1)"
+run; [[ -z "$(victim)" ]] && grep -q "no eligible prio 2..5 victim.*1 priority 1" "$T/out" && pass "13 a priority 1 lane is never named" || fail "13 p1: $(cat "$T/out")"
+# 13b the placer asks the box pick first. proom HEAD WHY [BOX] [VAR=val...]:
+# spl_spawn_place_preempt, do_spl_lane_preempt stubbed as in 7.
+proom() {
+  local h="$1" w="$2" b="${3:-}"; shift 3
+  env "$@" SPOOL_ROOT="$T/spool" SPOOL_ASKS_DIR="$T/asks" ASKS_BOX=boxa PROJ_PATH="$PROJ_ROOT" APP_PATH="$T/none" T="$T" \
+    PLACE_FUNC="$PROJ_ROOT/src/bash/run/spl-spawn-place.func.sh" bash -c '
+    do_log() { printf "%s\n" "$*"; }
+    source "$PROJ_PATH/src/bash/features/spawn-agents/lib/spool-asks.inc.sh"
+    source "$PLACE_FUNC"
+    do_spl_lane_preempt() { echo "ask=$PREEMPT_ASK box=${PREEMPT_BOX:-any} dry=$DRY_RUN" >>"$T/pcalls"; printf "preempt-victim\tw5@boxa (priority 5, worker, idle, age 1s)\n"; return 0; }
+    spl_spawn_place_preempt "$1" "$2" c-002@boxa "$3"' _ "$h" "$w" "$b" >"$T/out" 2>&1
+  echo $? >"$T/rc"
+}
+P1="$(prow a1111111 1)"
+pre7; pickout "BOX boxb  load5 1" "pick=boxb reason=boxb is the first box in order below its low mark (10% < 30%)"
+proom "$P1" "$CEIL" ""
+[[ "$(cat "$T/rc")" == 1 && ! -e "$T/pcalls" ]] && grep -q "ask a1111111 would pause no lane: room on boxb (SPAWN_PREEMPT=dry: nothing paused)" "$T/out" &&
+  pass "13 this box at its ceiling, boxb has room: nothing named, the line says room on boxb" || fail "13 room on boxb: $(cat "$T/pcalls" "$T/out" 2>/dev/null)"
+pre7; proom "$P1" "$CEIL" "" SPAWN_PREEMPT=live
+[[ "$(cat "$T/rc")" == 1 && ! -e "$T/pcalls" && ! -s "$T/asks/.place.preempt" ]] && grep -q "ask a1111111 paused no lane: room on boxb" "$T/out" &&
+  pass "13 live, room on boxb: nothing paused, no pause recorded for the ask" || fail "13 live room: $(cat "$T/pcalls" "$T/out" 2>/dev/null)"
+pre7; proom "$P1" "the fleet load target says hold reason=every box at its high mark" ""
+[[ ! -e "$T/pcalls" ]] && grep -q "would pause no lane: room on boxb" "$T/out" &&
+  pass "13 a load hold the fresh pick no longer gives: room on boxb, nothing named" || fail "13 load room: $(cat "$T/pcalls" "$T/out" 2>/dev/null)"
+pre7; pickout "WARN hub not read"
+proom "$P1" "$CEIL" ""
+[[ ! -e "$T/pcalls" && "$(grep -c '^WARN' "$T/out")" == 1 ]] && grep -q "WARN priority 1 head: the box pick did not answer: nothing is paused" "$T/out" &&
+  pass "13 the box pick does not answer: nothing named, one WARN" || fail "13 no pick: $(cat "$T/pcalls" "$T/out" 2>/dev/null)"
+pre7; pickout "BOX boxa  load5 9" "WARN box boxc: no load sample in the last 10m, skipped" "$LANECAP"
+proom "$P1" "the fleet load target says hold reason=every box with a sample is at its per-core lane cap" ""
+[[ ! -e "$T/pcalls" && "$(grep -c '^WARN' "$T/out")" == 1 ]] && grep -q "WARN priority 1 head: box boxc sent no load sample (it may have room): nothing is paused" "$T/out" &&
+  pass "13 a box does not answer (no load sample): nothing named, one WARN" || fail "13 no sample: $(cat "$T/pcalls" "$T/out" 2>/dev/null)"
+for h in "pick=hold reason=every box with a sample is CORDONED (boxa boxb): queue the lane, spawn nothing" \
+  "pick=hold reason=every box with a sample is at or over the disk headroom mark 90% (boxa / 95%): queue the lane, spawn nothing" \
+  "pick=hold reason=every box that could take this lane is in its recovering hold (boxa stall): queue the lane, spawn nothing" \
+  "pick=hold reason=waiting: claude weekly >= 95% on boxa, boxb [boxa 97%]: queue the lane, spawn nothing"; do
+  pre7; pickout "$h"; proom "$P1" "the fleet load target says ${h#pick=}" ""
+  [[ ! -e "$T/pcalls" ]] && grep -q "would pause no lane: the hold is not one of room" "$T/out" &&
+    pass "13 a hold a pause cannot lift pauses nothing: ${h:17:48}" || fail "13 not room ${h:17:40}: $(cat "$T/pcalls" "$T/out" 2>/dev/null)"
+done
+pre7; pickout "BOX boxa  load5 9" "$LANECAP"; proom "$P1" "the fleet load target says ${LANECAP#pick=}" ""
+[[ "$(cat "$T/pcalls" 2>/dev/null)" == "ask=a1111111 box=any dry=1" ]] && pass "13 guard: every box at its lane cap, no room anywhere: the victim is named" || fail "13 lane cap: $(cat "$T/pcalls" "$T/out" 2>/dev/null)"
+pre7; pickout "pick=hold reason=every box with a sample is CORDONED (boxb): queue the lane, spawn nothing"; proom "$P1" "$CEIL" ""
+[[ "$(cat "$T/pcalls" 2>/dev/null)" == "ask=a1111111 box=any dry=1" ]] && pass "13 guard: this box at its ceiling and the other boxes held: a pause here lets it start, the victim is named" || fail "13 ceil hold: $(cat "$T/pcalls" "$T/out" 2>/dev/null)"
+pre7; pickout "pick=nokind reason=no box with room has a claude CLI for the agent user: spawn nothing"; proom "$P1" "$CEIL" ""
+[[ -s "$T/pcalls" ]] && pass "13 guard: this box at its ceiling, no other box with the CLI: the victim is named" || fail "13 nokind: $(cat "$T/out")"
+pre7; pickout "BOX boxb  load5 1" "pick=boxb reason=boxb is the first box in order below its low mark (10% < 30%)"
+proom "$(prow a1111111 1 | jq -c '.placement = "claude:hand-boxa-x"')" "pinned to boxa: box boxa NO ROOM (40/40)" boxa
+[[ "$(cat "$T/pcalls" 2>/dev/null)" == "ask=a1111111 box=boxa dry=1" ]] && pass "13 guard: a job pinned to full boxa counts boxa only (SPL-9736): room on boxb changes nothing" || fail "13 pinned: $(cat "$T/pcalls" "$T/out" 2>/dev/null)"
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }
 echo "FAIL: $fails"

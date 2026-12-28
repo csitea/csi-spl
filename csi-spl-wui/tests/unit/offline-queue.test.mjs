@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createSendQueue, isNetworkFailure, isOffline, offlineError, retryWith, takeMsgId } from '../../src/utils/offline-queue.mjs'
+import { createSendQueue, isNetworkFailure, isOffline, offlineError, retryWith, secondTry, takeMsgId } from '../../src/utils/offline-queue.mjs'
 
 const WUI = join(dirname(fileURLToPath(import.meta.url)), '../..')
 const src = (rel) => readFileSync(join(WUI, rel), 'utf8')
@@ -115,6 +115,63 @@ describe('createSendQueue: held sends go again on drain', () => {
       assert.equal(q.has('m1'), offline)
       assert.deepEqual(failed, offline ? [] : ['m1'])
     }
+  })
+})
+
+/* SPL-9724: the send path's chunk could not load because the network was gone */
+describe('secondTry: one more try, once the connection is back', () => {
+  const drop = () => new TypeError('Failed to fetch dynamically imported module')
+  const isNetwork = (e) => e instanceof TypeError
+  const o = (ask) => ({ ask, waitMs: 1 })
+
+  it('the load is repeated once, after the site answered', async () => {
+    let asks = 0
+    let loads = 0
+    const ask = async () => { if (++asks < 3) throw drop() }
+    assert.equal(await secondTry(async () => { loads++; return 'steps' }, isNetwork, o(ask)), 'steps')
+    assert.deepEqual([asks, loads], [3, 1])
+  })
+
+  it('a second network failure is reported once, with a code, and not tried again', async () => {
+    let loads = 0
+    const failed = []
+    const q = createSendQueue({ stillOffline: () => true, onFail: (id, e) => failed.push([id, e.token]) })
+    q.hold('m1', () => secondTry(async () => { loads++; throw drop() }, isNetwork, o(async () => {})))
+    await q.drain()
+    await q.drain()
+    assert.equal(loads, 1)
+    assert.deepEqual(failed, [['m1', 'closed']])
+  })
+
+  it('no connection: no load, one error; the send behind it stays held', async () => {
+    const failed = []
+    const load = async () => assert.fail('loaded with no connection')
+    const q = createSendQueue({ stillOffline: () => true, onFail: (id, e) => failed.push([id, e.token]) })
+    for (const id of ['m1', 'm2']) q.hold(id, () => secondTry(load, isNetwork, { ...o(async () => { throw drop() }), tries: 2 }))
+    await q.drain()
+    assert.deepEqual(failed, [['m1', 'closed']])
+    assert.deepEqual([q.has('m1'), q.has('m2')], [false, true])
+  })
+
+  it('an error that is not the network is thrown as it is, not repeated', async () => {
+    let loads = 0
+    const bug = new RangeError('bug')
+    await assert.rejects(secondTry(async () => { loads++; throw bug }, isNetwork, o(async () => {})), (e) => e === bug && !e.token)
+    assert.equal(loads, 1)
+  })
+
+  it('a send held while a drain runs is sent by that drain', async () => {
+    const sent = []
+    const q = createSendQueue()
+    q.hold('m1', async () => { q.hold('m2', async () => { sent.push('m2') }); sent.push('m1') })
+    await q.drain()
+    assert.deepEqual(sent, ['m1', 'm2'])
+  })
+
+  it('channel.send: only a failed chunk load is held, its Retry keeps the msg_id', () => {
+    const s = src('src/stores/channel.ts')
+    assert.match(s, /try \{ st = await load\(true\) \} catch \(e\) \{\s*if \(!isChunkLoadError\(e\)\) throw e\s*const msgId = heldMsgId\(text\)/)
+    assert.match(s, /await secondTry\(load, isChunkLoadError\)/)
   })
 })
 

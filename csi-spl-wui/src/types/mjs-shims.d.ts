@@ -2426,6 +2426,9 @@ declare module '~/utils/offline-queue.mjs' {
   export function createSendQueue(opts?: { stillOffline?: (err: unknown) => boolean, onFail?: (msgId: string, err: unknown) => void }): SendQueue
   export function retryWith(msgId: string, text?: string): void
   export function takeMsgId(text: string, fresh: string): string
+  export function askSite(): Promise<Response>
+  export function heldMsgId(text: string): string
+  export function secondTry<T>(load: () => Promise<T>, isNetwork: (err: unknown) => boolean, opts?: { ask?: () => Promise<unknown>, tries?: number, waitMs?: number }): Promise<T>
 }
 
 declare module '~/utils/vim-nav.mjs' {

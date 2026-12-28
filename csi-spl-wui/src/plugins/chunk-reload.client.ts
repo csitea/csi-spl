@@ -3,6 +3,7 @@
 // Client-only by file suffix: Nuxt loads a *.client.ts plugin only in the
 // client bundle, so an import.meta.client guard here is dead.
 import { armChunkReloadDecision, markChunkReloaded, onPreloadError, onUnhandledChunkError, reloadUnlessQuiet, shouldReload } from '~/utils/chunk-reload'
+import { askSite } from '~/utils/offline-queue.mjs'
 
 const KEY = 'spool.chunk-reload-at'
 
@@ -11,7 +12,12 @@ function readLast(): number {
 }
 
 export default defineNuxtPlugin((nuxtApp) => {
+  /* SPL-9724: "online" is not a network. A reload the site cannot answer
+     leaves the browser's error page, so only a site that answers is reloaded. */
   function reloadOnce() {
+    if (navigator.onLine !== false) askSite().then(reloadNow, () => { /* no network: keep the tab */ })
+  }
+  function reloadNow() {
     const last = readLast()
     /* 080 T006: offline, a failed chunk is the network, not a stale build -
        and a reload with no network blanks the tab, with any send held for

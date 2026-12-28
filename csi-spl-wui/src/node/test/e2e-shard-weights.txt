@@ -707,6 +707,7 @@ tests/e2e/section-strip-mobile.test.mjs 54
 tests/e2e/section-strip-scroll-hide.test.mjs 215
 tests/e2e/selected-card-raised.test.mjs 18
 tests/e2e/selected-topic-card.test.mjs 6
+tests/e2e/send-network-drop.test.mjs 47
 tests/e2e/send-survives-max-life.test.mjs 3
 tests/e2e/settings-calendar-google.test.mjs 14
 tests/e2e/settings-contacts-mobile.test.mjs 12

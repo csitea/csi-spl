@@ -98,8 +98,11 @@ describe('the note follows chunk-reload\'s reload decision (behaviour)', () => {
   const store = new Map()
   const reloads = []
   let online = true
+  /* SPL-9724: chunk-reload asks the site before it reloads */
+  let siteAnswers = true
   let win
   Object.assign(globalThis, {
+    fetch: async () => { if (!siteAnswers) throw new TypeError('Failed to fetch'); return { ok: true } },
     defineNuxtPlugin: (fn) => fn,
     sessionStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) },
   })
@@ -146,7 +149,7 @@ describe('the note follows chunk-reload\'s reload decision (behaviour)', () => {
   const settle = () => new Promise((r) => setTimeout(r, 50))
   const sources = () => getErrors().map((r) => r.source)
 
-  beforeEach(() => { resetErrorJournal(); store.clear(); reloads.length = 0; online = true })
+  beforeEach(() => { resetErrorJournal(); store.clear(); reloads.length = 0; online = true; siteAnswers = true })
 
   it('a stale chunk that reloads the tab is the note, even though the reload wrote its key first', async () => {
     const vueError = await pageLoad()
@@ -183,6 +186,18 @@ describe('the note follows chunk-reload\'s reload decision (behaviour)', () => {
     await settle()
     assert.equal(reloads.length, 0)
     assert.deepEqual(sources(), ['vue'])
+  })
+
+  it('SPL-9724: online, but the site does not answer: no reload into the browser\'s error page', async () => {
+    siteAnswers = false
+    await pageLoad()
+    preloadError()
+    await settle()
+    assert.equal(reloads.length, 0)
+    siteAnswers = true
+    preloadError()
+    await settle()
+    assert.equal(reloads.length, 1, 'control: the same failure reloads once the site answers')
   })
 
   // SPL-5742 (F1): prd 2026-11-03..17 kept 19 promise + 9 app + 1 error-page

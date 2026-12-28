@@ -143,7 +143,7 @@ describe('the send path cannot lose text silently any more', () => {
 
   it('the composer can be handed its text back', () => {
     const s = src('src/components/MessageComposer.vue')
-    assert.match(s, /function restore\(body: string, files\?: File\[\]\)/)
+    assert.match(s, /function restore\(body: string, files\?: File\[\], onlyIfEmpty = false\)/)
     assert.match(s, /defineExpose\(\{ setText, focus: focusInput, restore[,} ]/)
   })
 

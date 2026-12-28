@@ -553,7 +553,8 @@ function clearDraftText() {
    and there is nothing to await. That is fine as long as a caller whose send
    FAILED can put the text back - otherwise the only copy of what the human
    wrote is gone, which is exactly how the owner lost a message. */
-function restore(body: string, files?: File[]) {
+function restore(body: string, files?: File[], onlyIfEmpty = false) {
+  if (onlyIfEmpty && text.value.trim()) return
   text.value = mp.decode(body)
   if (files && files.length) picked.value = [...files]
   focusInput()

@@ -421,7 +421,8 @@ watch(() => channelStore.queueFailure, (f) => {
   if (!f) return
   channelStore.queueFailure = null
   sendError.value = { key: sendFailureKey(f.err), err: f.err, text: f.text, files: [], topicId: f.topicId, channelId: f.channelId, msgId: f.msgId }
-  composer.value?.restore(f.text, [])
+  /* SPL-9724: it comes back seconds later; a next line typed meanwhile stays, Retry holds this one */
+  composer.value?.restore(f.text, [], true)
 })
 
 /* the reader edited the text, or moved on: the old failure is not about what

@@ -42,10 +42,11 @@ describe('the channel store\'s send path is out of the initial JS (SPL-7333)', (
     assert.equal(count(store, SEND_MARKERS), 0)
   })
 
-  it('channel.ts makes 14 static imports, none of the send path\'s own modules', () => {
+  it('channel.ts makes 15 static imports, none of the send path\'s own modules', () => {
     const mods = staticImports(store)
     for (const m of ['~/stores/channel-send', '~/utils/send-failure.mjs', '~/utils/upload-retry.mjs']) assert.ok(!mods.includes(m), m)
-    assert.equal(mods.length, 14, mods.join(' '))
+    /* 14 -> 15 (SPL-9724): chunk-reload.ts, on the initial script already through its plugin */
+    assert.equal(mods.length, 15, mods.join(' '))
   })
 
   it('channel.ts loads channel-send.ts only with import(), once, read as a member', () => {

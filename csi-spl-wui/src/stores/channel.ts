@@ -3,7 +3,8 @@ import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useLive } from '~/composables/useLive'
 import { useMentionPoke } from '~/composables/useMentionPoke'
 import { currentPageSize } from '~/composables/usePageSize'
-import { createSendQueue, isNetworkFailure, isOffline, offlineError, retryWith } from '~/utils/offline-queue.mjs'
+import { createSendQueue, isNetworkFailure, isOffline, offlineError, heldMsgId, retryWith, secondTry } from '~/utils/offline-queue.mjs'
+import { isChunkLoadError, quietChunk } from '~/utils/chunk-reload'
 import {
   applyChannelFrame,
   belongsTo,
@@ -625,20 +626,31 @@ type SendSteps = ReturnType<typeof import('~/stores/channel-send').channelSendSt
  * again on the next call. A send whose chunk did not load (offline before
  * its prefetch landed, a deploy in between) is held in the outbox queue as a
  * waiting row and sent under that msg_id once the chunk loads (080 T006).
+ * SPL-9724: the first failure is quiet (a reload with no network loses the
+ * row); the second try, once the site answers, is not, so a tab whose chunk a
+ * deploy removed still reloads. The first load that works sends what is held.
  */
 function lazySendSteps(s: ChannelState, d: SendDeps) {
   let steps: Promise<SendSteps> | null = null
-  const load = () => (steps ||= import('~/stores/channel-send').then((m) => m.channelSendSteps(s, d), (e) => { steps = null; throw e }))
+  const load = (quiet = false) => {
+    if (!steps) {
+      steps = import('~/stores/channel-send').then((m) => m.channelSendSteps(s, d), (e) => { steps = null; throw e })
+      if (quiet) void quietChunk(steps)
+      steps.then(() => d.queue.drain(), () => { /* the caller has the error */ })
+    }
+    return steps
+  }
   return {
     send: async (...a: Parameters<SendSteps['send']>) => {
       const [text, topicId, , channelId, isParent] = a
       let st: SendSteps
-      try { st = await load() } catch {
-        const msgId = globalThis.crypto?.randomUUID?.() || `m${Date.now()}`
+      try { st = await load(true) } catch (e) {
+        if (!isChunkLoadError(e)) throw e
+        const msgId = heldMsgId(text)
         const row = pendingRow({ msg_id: msgId, task_id: topicId || msgId, from: useLive().identity.value, to: '@channel', body: text, channel: channelId || s.active.value, is_parent: isParent === 0 ? 0 : 1 }) as unknown as FeedMessage
         d.holdForNetwork(msgId, !channelId || channelId === s.active.value ? row : null, { text, topicId, channelId }, async () => {
           if (isOffline()) throw offlineError()
-          const again = await load()
+          const again = await secondTry(load, isChunkLoadError)
           retryWith(msgId, text)
           /* SPL-7333 W1: a send that answered `waiting` held this msg_id
              again; it stays held (and its text kept) for the next reconnect */

@@ -131,6 +131,8 @@ function resolve(): void {
     message: props.message,
     error: props.error,
     errorId: id,
+    /* said here already: the snackbar does not say it again (SPL-1833, SPL-9724) */
+    inline: true,
   })
 }
 

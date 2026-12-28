@@ -133,7 +133,7 @@ describe('reporting-releases helpers', () => {
   })
 
   it('SPL-8658: the first pill is Last 24h, the 24 hours before now (CONTROL: not since UTC midnight)', () => {
-    assert.deepEqual([...R.RELEASE_RANGES], ['24h', '7d', '30d', '90d'])
+    assert.deepEqual([...R.RELEASE_RANGES].slice(0, 4), ['24h', '7d', '30d', '90d'])
     assert.equal(en.reporting.releases.range_24h, 'Last 24h')
     assert.deepEqual(R.releaseWindow('24h', NOW), { from: '2026-10-20T15:30:12Z', to: '2026-10-21T15:30:13Z', days: 1 })
     assert.notEqual(R.releaseWindow('24h', NOW).from, '2026-10-21T00:00:00Z', 'the window is not since the UTC midnight')
@@ -146,6 +146,51 @@ describe('reporting-releases helpers', () => {
     const d = R.mockReleaseReport('/v1/reporting/releases/daily' + R.releaseQuery(R.releaseWindow('24h', NOW)), NOW)
     assert.equal(d.total_commits, 47, 'the mock commits every half hour from the hour: 47 since 15:30:12 yesterday')
     assert.equal(R.releaseSummary(d, R.releaseWindow('24h', NOW).days).perDay, 47, 'per day divides by one day')
+  })
+
+  it('SPL-9811: the fifth pill is Since day 0; the hub finds day 0, the browser sends no from', () => {
+    assert.deepEqual([...R.RELEASE_RANGES], ['24h', '7d', '30d', '90d', 'day0'], 'after 90 days, the other pills unchanged')
+    assert.equal(en.reporting.releases.range_day0, 'Since day 0')
+    assert.equal(R.RELEASE_RANGE_DEFAULT, '7d', 'the default stays')
+    assert.equal(R.releaseRangeOf('day0'), 'day0')
+    const w = R.releaseWindow('day0', NOW)
+    assert.deepEqual(w, { from: '', to: '2026-10-21T15:30:13Z', days: 0, since: 'day0' })
+    assert.equal(R.releaseQuery({ ...w, project: 'p', kinds: ['fix'] }), '?project=p&since=day0&to=2026-10-21T15%3A30%3A13Z&kind=fix', 'since in place of from')
+    assert.equal(R.releaseQuery(R.releaseWindow('90d', NOW)).includes('since'), false, 'a day pill sends no since')
+  })
+
+  it('SPL-9811: per day divides by the days from day 0 to today, both ends counted, never by 0', () => {
+    const to = '2026-10-21T15:30:13Z'
+    assert.equal(R.releaseDaySpan('2026-10-21T00:00:00Z', to), 1, 'a commit of today only: one day')
+    assert.equal(R.releaseDaySpan('2026-10-20T00:00:00Z', to), 2)
+    assert.equal(R.releaseDaySpan('2025-10-21T00:00:00Z', to), 366, 'a year back, both ends counted')
+    assert.equal(R.releaseDaySpan('2026-10-21T00:00:00Z', '2026-10-21T00:00:00Z'), 1, 'never below one day')
+    assert.equal(R.releaseDaySpan('2026-10-21T00:00:00Z', '2026-10-22T00:00:01Z'), 2, 'to is a second past now: now\'s day is the last')
+    assert.equal(R.releaseDaySpan(undefined, to), 0, 'no from: 0 days')
+    assert.equal(R.releaseSummary({ days: [], total_commits: 0, total_versions: 0 }, 0).perDay, null, '0 days: a dash, not NaN')
+    assert.equal(R.releaseSummary({ days: [], total_commits: 0, total_versions: 0 }, 1).perDay, 0, 'an empty project: 0 per day')
+  })
+
+  it('SPL-9811: the mock answers since=day0 from its first commit\'s day, filters and search kept', () => {
+    const w = R.releaseWindow('day0', NOW)
+    const d = R.mockReleaseReport('/v1/reporting/releases/daily' + R.releaseQuery(w), NOW)
+    const first = Math.min(...R.mockReleaseReport('/v1/reporting/releases/commits' + R.releaseQuery({ ...w, limit: 100000 }), NOW).notes.map((n) => Date.parse(n.committed_at)))
+    assert.equal(d.from, new Date(Math.floor(first / 86400000) * 86400000).toISOString().replace('.000Z', 'Z'), 'from is the UTC midnight of the first commit')
+    assert.equal(d.total_commits, 4800, 'every mock commit (100 days, two an hour)')
+    assert.ok(d.total_commits > R.mockReleaseReport('/v1/reporting/releases/daily' + R.releaseQuery(R.releaseWindow('90d', NOW)), NOW).total_commits, 'more than 90 days')
+    const days = R.releaseDaySpan(d.from, w.to)
+    assert.equal(days, 101)
+    assert.equal(R.releaseSummary(d, days).perDay, Math.round((4800 / 101) * 10) / 10)
+    const fix = R.mockReleaseReport('/v1/reporting/releases/daily' + R.releaseQuery({ ...w, kinds: ['fix'], search: 'mock' }), NOW)
+    assert.ok(fix.total_commits > 0 && fix.total_commits < d.total_commits && fix.from === d.from, 'a kind and a search keep day 0')
+    const shop = R.mockReleaseReport('/v1/reporting/releases/daily' + R.releaseQuery({ ...w, project: 'web-shop', repo: 'example/web-shop-wui' }), NOW)
+    assert.ok(shop.total_commits > 0 && Date.parse(shop.from) >= Date.parse(d.from), 'per repo')
+  })
+
+  it('SPL-9811: the range stands in the URL, the default and an unknown one leave it clean', () => {
+    assert.deepEqual(R.releaseRangeQuery({ project: 'p', range: '30d' }, 'day0'), { project: 'p', range: 'day0' })
+    assert.deepEqual(R.releaseRangeQuery({ project: 'p', range: 'day0' }, '7d'), { project: 'p' })
+    assert.deepEqual(R.releaseRangeQuery({ range: 'day0' }, 'nonsense'), {}, 'an unknown range is the default')
   })
 
   it('the query carries only what is set', () => {

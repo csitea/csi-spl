@@ -4678,6 +4678,7 @@
       "range_7d": "Pēdējās 7 dienas",
       "range_30d": "Pēdējās 30 dienas",
       "range_90d": "Pēdējās 90 dienas",
+      "range_day0": "Kopš 0. dienas",
       "kind_label": "Veids",
       "area_label": "Joma",
       "search_label": "Meklēt",

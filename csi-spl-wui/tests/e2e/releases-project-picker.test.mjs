@@ -12,6 +12,15 @@
 //   P6 a stale ?project= or ?repo= falls back to the default, no error;
 //   P7 the label cloud after a switch with a kind picked shows the NEW
 //      project's counts (equal to a fresh read with no pick), not the old.
+//   P8 SPL-9811 (owner t1 88cf7e74, "since day 0"): the fifth pill, Since
+//      day 0, reads every mock commit (100 days, 4800) where 90 days reads
+//      fewer, per day = 4800 / 101 days (day 0 and today counted), the list
+//      keeps its page of 100; ?range=day0 in the URL, reload keeps it, Back
+//      returns to 90 days, an unknown ?range= falls back to 7 days;
+//   P9 at 360x740 in every locale the five range pills fit the width and
+//      the Since day 0 pill's text is not clipped, no sideways scroll.
+// RED CONTROL (SPL-9811): the bundle of origin/master has no day0 pill and
+// fails P8 and P9.
 // RED CONTROL (row B-7): drop project and repo from the cloud's cache key
 // in pages/reporting/releases.vue (`const key = base + ...` without the
 // project): P7 fails, the cloud keeps the old project's counts.
@@ -142,6 +151,76 @@ async function run(p, base, tag) {
   }
 
   await cloudAfterSwitch(p, page, tag)
+  await rangeDay0(p, page, tag)
+}
+
+/* the KPI figures and the range as the reader sees them */
+const kpi = (p) => p.evaluate(() => {
+  const n = (s) => Number((document.querySelector(`[data-test=releases-kpi-${s}-value]`)?.textContent || '').replace(/[^0-9.]/g, ''))
+  return {
+    commits: n('commits'), perDay: n('per-day'), range: new URLSearchParams(location.search).get('range'),
+    on: [...document.querySelectorAll('[data-test^=releases-range-][aria-pressed=true]')].map((e) => e.getAttribute('data-test').slice('releases-range-'.length)),
+    rows: document.querySelectorAll('[data-test=releases-commit]').length,
+    error: !!document.querySelector('[data-test=releases-error]'),
+  }
+})
+const rangeShown = (p, range, more) => until(p, ([r, m]) => {
+  const n = Number((document.querySelector('[data-test=releases-kpi-commits-value]')?.textContent || '').replace(/[^0-9.]/g, ''))
+  return (new URLSearchParams(location.search).get('range') || '7d') === r && n > m && document.querySelector(`[data-test=releases-range-${r}]`)?.getAttribute('aria-pressed') === 'true'
+}, [range, more])
+
+/* P8 (SPL-9811): the Since day 0 pill, its figures, the URL, reload and Back */
+async function rangeDay0(p, page, tag) {
+  await goto(p, page)
+  await rangeShown(p, '7d', 0)
+  const k7 = await kpi(p)
+  await p.click('[data-test=releases-range-90d]')
+  await rangeShown(p, '90d', k7.commits)
+  const k90 = await kpi(p)
+  await p.click('[data-test=releases-range-day0]')
+  const shown = await rangeShown(p, 'day0', k90.commits)
+  await settle(p)
+  const kd = await kpi(p)
+  ok(`P8 ${tag}: Since day 0 is the fifth pill, after 90 days`, await p.evaluate(() => [...document.querySelectorAll('[data-test^=releases-range-]')].map((e) => e.getAttribute('data-test').slice(15)).join()) === '24h,7d,30d,90d,day0')
+  ok(`P8 ${tag}: it reads every commit, more than 90 days`, shown && kd.commits === 4800 && k90.commits < 4800 && kd.on.join() === 'day0' && !kd.error, { k7, k90, kd })
+  ok(`P8 ${tag}: per day divides by the 101 days since day 0`, kd.perDay === Math.round((4800 / 101) * 10) / 10, kd.perDay)
+  ok(`P8 ${tag}: the list keeps its page of 100`, kd.rows === 100, kd.rows)
+  ok(`P8 ${tag}: the pick stands in the URL`, kd.range === 'day0', kd.range)
+  await goto(p, p.url())
+  await rangeShown(p, 'day0', 0)
+  const kr = await kpi(p)
+  ok(`P8 ${tag}: reload keeps Since day 0`, kr.range === 'day0' && kr.commits === 4800 && kr.on.join() === 'day0', kr)
+  await p.goBack()
+  const back = await until(p, (n) => new URLSearchParams(location.search).get('range') === '90d'
+    && Number((document.querySelector('[data-test=releases-kpi-commits-value]')?.textContent || '').replace(/[^0-9.]/g, '')) === n, k90.commits)
+  ok(`P8 ${tag}: Back returns to 90 days`, back, await kpi(p))
+  await goto(p, page + '?range=since-forever')
+  const fell = await until(p, (n) => !new URLSearchParams(location.search).get('range')
+    && document.querySelector('[data-test=releases-range-7d]')?.getAttribute('aria-pressed') === 'true'
+    && Number((document.querySelector('[data-test=releases-kpi-commits-value]')?.textContent || '').replace(/[^0-9.]/g, '')) === n, k7.commits)
+  ok(`P8 ${tag}: an unknown range falls back to 7 days and leaves the URL`, fell, await kpi(p))
+}
+
+const LOCALES = ['en', 'bg', 'el', 'es', 'et', 'fi', 'he', 'lt', 'lv', 'mk', 'nl', 'pl', 'ro', 'ru', 'sk', 'sr', 'sv', 'tr', 'uk']
+
+/* P9 (SPL-9811): 360 px, every locale: the range pills fit, the new one is not clipped */
+async function narrowLocales(browser, base) {
+  const { ctx, p } = await open(browser, base, { width: 360, height: 740, touch: true })
+  const widest = { locale: '', width: 0 }
+  for (const l of LOCALES) {
+    await goto(p, base + (l === 'en' ? '' : '/' + l) + '/reporting/releases?range=day0')
+    await rangeShown(p, 'day0', 0)
+    const m = await p.evaluate(() => {
+      const pill = document.querySelector('[data-test=releases-range-day0]')
+      const r = pill.getBoundingClientRect()
+      const out = [...document.querySelectorAll('[data-test^=releases-range-]')].filter((e) => { const b = e.getBoundingClientRect(); return b.left < 0 || b.right > innerWidth })
+      return { text: pill.textContent.trim(), width: Math.round(r.width), clipped: pill.scrollWidth > pill.clientWidth, outside: out.length, wide: document.scrollingElement.scrollWidth - document.scrollingElement.clientWidth }
+    })
+    if (m.width > widest.width) Object.assign(widest, { locale: l, width: m.width, text: m.text })
+    ok(`P9 360px ${l}: the five range pills fit, "${m.text}" not clipped, no sideways scroll`, m.outside === 0 && !m.clipped && m.wide <= 0, m)
+  }
+  console.log(`  the widest Since day 0 pill at 360 px: ${JSON.stringify(widest)}`)
+  await ctx.close()
 }
 
 /* P7: the row's red control: the cloud's counts after a switch with a kind picked */
@@ -173,6 +252,7 @@ try {
     await run(p, server.base, `${size.width}px`)
     await ctx.close()
   }
+  await narrowLocales(browser, server.base)
 } catch (e) {
   console.error(e)
   code = 1

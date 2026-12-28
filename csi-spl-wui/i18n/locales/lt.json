@@ -4678,6 +4678,7 @@
       "range_7d": "Paskutinės 7 dienos",
       "range_30d": "Paskutinės 30 dienų",
       "range_90d": "Paskutinės 90 dienų",
+      "range_day0": "Nuo 0 dienos",
       "kind_label": "Rūšis",
       "area_label": "Sritis",
       "search_label": "Paieška",

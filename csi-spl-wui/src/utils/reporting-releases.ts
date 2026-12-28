@@ -26,7 +26,7 @@ import { withSessionRetry } from '~/utils/live-follow.mjs'
 
 export type ReleaseDeploy = { env: string, component: string, version: string, commit_sha?: string, deployed_at: string, status: string, source?: string, repo_slug?: string }
 export type ReleaseDay = { date: string, commits_count: number, kinds: Record<string, number>, areas: Record<string, number>, repos?: Record<string, number>, deploys: ReleaseDeploy[] }
-export type ReleaseDaily = { days: ReleaseDay[], total_commits: number, total_versions: number, unreleased_commits?: number, configured?: boolean }
+export type ReleaseDaily = { days: ReleaseDay[], total_commits: number, total_versions: number, unreleased_commits?: number, configured?: boolean, from?: string, to?: string }
 export type ReleaseProjectRepo = { slug: string, web_url?: string, commit_path?: string, trunk_branch?: string, sync_status?: string, last_synced_at?: string | null }
 export type ReleaseProject = { slug: string, name: string, is_default: boolean, repos: ReleaseProjectRepo[] }
 export type ReleaseProjects = { configured: boolean, default: string, projects: ReleaseProject[] }
@@ -50,6 +50,8 @@ export type ReleaseSummary = { releases: number | null, commits: number | null, 
 export type ReleaseQuery = {
   from: string, to: string, kinds?: readonly string[], areas?: readonly string[], search?: string, limit?: number, offset?: number,
   project?: string, repo?: string,
+  /* SPL-9811: 'day0' asks the hub for the whole history; from is then not sent */
+  since?: string,
 }
 export type DeployChip = { env: string, component: string, version: string, time: string, failed: boolean, repo: string }
 type ReportApi = Parameters<typeof withSessionRetry>[0] & { mock?: boolean, base?: string, token?: string, credentials?: RequestCredentials }
@@ -58,13 +60,18 @@ type ReportApi = Parameters<typeof withSessionRetry>[0] & { mock?: boolean, base
  * The range pills in display order, and the default. '24h' (SPL-8658, owner
  * t1 9905b668: "Last 24h", "from the click aka now") is a rolling window,
  * the 24 hours before the click; the day pills start at a UTC midnight.
+ * 'day0' (SPL-9811, owner t1 88cf7e74: "since day 0, aka since the whole
+ * history of the project") starts at the first commit's day, which only the
+ * hub knows: the read sends since=day0, and its answer's from is day 0.
  */
-export const RELEASE_RANGES = Object.freeze(['24h', '7d', '30d', '90d'] as const)
+export const RELEASE_RANGES = Object.freeze(['24h', '7d', '30d', '90d', 'day0'] as const)
 export type ReleaseRange = typeof RELEASE_RANGES[number]
 export const RELEASE_RANGE_DEFAULT: ReleaseRange = '7d'
 /** The rolling pill: a click on it while it is on reads again with a new now. */
 export const RELEASE_RANGE_ROLLING: ReleaseRange = '24h'
-const RANGE_DAYS: Record<ReleaseRange, number> = { '24h': 1, '7d': 7, '30d': 30, '90d': 90 }
+/** The whole-history pill: its days are counted from the hub's answer. */
+const RELEASE_RANGE_DAY0: ReleaseRange = 'day0'
+const RANGE_DAYS: Record<ReleaseRange, number> = { '24h': 1, '7d': 7, '30d': 30, '90d': 90, day0: 0 }
 
 /** A range id as the pills know it: the old 'today' is the 24h pill now. */
 export function releaseRangeOf(range: unknown): ReleaseRange {
@@ -88,13 +95,36 @@ const isoS = (ms: number): string => isoSeconds(new Date(ms))
  * The window of a range pill, to now (a second past, so a commit of this
  * second is in). 24h is rolling: from now less 24 hours, one day for the
  * per-day figure. A day pill starts at the UTC midnight of its first day:
- * 7d is today and the six days before it.
+ * 7d is today and the six days before it. day0 has no from and 0 days:
+ * since=day0 asks the hub, and releaseDaySpan counts its answer's days.
  */
-export function releaseWindow(range: string, now: number): { from: string, to: string, days: number } {
+export function releaseWindow(range: string, now: number): { from: string, to: string, days: number, since?: string } {
   const r = releaseRangeOf(range)
   const days = RANGE_DAYS[r]
+  if (r === RELEASE_RANGE_DAY0) return { from: '', to: isoS(now + 1000), days, since: 'day0' }
   const start = r === RELEASE_RANGE_ROLLING ? now - DAY_MS : Math.floor(now / DAY_MS) * DAY_MS - (days - 1) * DAY_MS
   return { from: isoS(start), to: isoS(now + 1000), days }
+}
+
+/**
+ * The days of a since=day0 answer, both ends counted: from the UTC day of
+ * its from (day 0) to the UTC day of the window's last second. A commit of
+ * today only is one day; 0 when from is none (the per-day card is a dash).
+ */
+export function releaseDaySpan(from: unknown, to: unknown): number {
+  const a = Date.parse(String(from || ''))
+  const b = Date.parse(String(to || ''))
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return 0
+  return Math.max(1, Math.floor((b - 1000) / DAY_MS) - Math.floor(a / DAY_MS) + 1)
+}
+
+/** The URL query of a range: the other params kept, ?range= only when it is not the default. */
+export function releaseRangeQuery(query: Record<string, unknown>, range: string): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...query }
+  delete out.range
+  const r = releaseRangeOf(range)
+  if (r !== RELEASE_RANGE_DEFAULT) out.range = r
+  return out
 }
 
 /** The query string of one report read. */
@@ -102,7 +132,8 @@ export function releaseQuery(q: ReleaseQuery): string {
   const p = new URLSearchParams()
   if (q.project) p.set('project', q.project)
   if (q.repo) p.set('repo', q.repo)
-  p.set('from', q.from)
+  if (q.since) p.set('since', q.since)
+  else p.set('from', q.from)
   p.set('to', q.to)
   if (q.kinds?.length) p.set('kind', q.kinds.join(','))
   if (q.areas?.length) p.set('area', q.areas.join(','))
@@ -506,12 +537,12 @@ export function mockReleaseReport(path: string, now: number): ReleaseDaily | Rel
   if (u.pathname.endsWith('/projects')) return MOCK_PROJECTS
   const q = u.searchParams
   const scope = mockScope(q)
-  const from = Date.parse(q.get('from') || '') || now - 30 * DAY_MS
   const to = Date.parse(q.get('to') || '') || now
   const kinds = (q.get('kind') || '').split(',').filter(Boolean)
   const areas = (q.get('area') || '').split(',').filter(Boolean)
   const search = (q.get('search') || '').toLowerCase()
   const all = scope.project.slug === MOCK_PROJECTS.default ? mockCommits(now) : mockShopCommits(now)
+  const from = q.get('since') === 'day0' ? mockDayZero(all, scope.repos, to) : Date.parse(q.get('from') || '') || now - 30 * DAY_MS
   const hit = all.filter((n) => {
     const at = Date.parse(n.committed_at)
     if (at < from || at >= to) return false
@@ -526,5 +557,12 @@ export function mockReleaseReport(path: string, now: number): ReleaseDaily | Rel
     const offset = Number(q.get('offset')) || 0
     return { total: hit.length, limit, offset, notes: hit.slice(offset, offset + limit) }
   }
-  return { configured: true, ...mockDaily(hit, mockDeploys(from, to, scope.repos)) }
+  return { configured: true, ...mockDaily(hit, mockDeploys(from, to, scope.repos)), from: isoS(from), to: isoS(to) }
+}
+
+/** Day 0 as the hub finds it: the UTC midnight of the scope's first commit before to, to's day when there is none. */
+function mockDayZero(all: readonly ReleaseCommit[], repos: readonly string[], to: number): number {
+  const times = all.filter((n) => repos.includes(n.repo_slug || '')).map((n) => Date.parse(n.committed_at)).filter((t) => t < to)
+  const first = times.length ? Math.min(...times) : to - 1
+  return Math.floor(first / DAY_MS) * DAY_MS
 }

@@ -13,7 +13,12 @@
      (?project=&repo=, router.push, so Back undoes a pick), a stale one falls
      back to the default with router.replace, and the label cloud's cache key
      holds project and repo too, so a switch never shows the last project's
-     counts. A workspace with no project shows the empty state, no filter bar. -->
+     counts. A workspace with no project shows the empty state, no filter bar.
+     SPL-9811 (owner t1 88cf7e74, "since day 0"): the range lives in the URL
+     too (?range=, none for the default 7d, router.push, so Back undoes a
+     pick; an unknown value is replaced by the default). The day0 pill sends
+     since=day0 and counts its per-day figure over the days of the answer's
+     from (day 0, found by the hub) to now. -->
 <template>
   <div class="reporting-releases" data-test="reporting-releases">
     <ReportingReleasesSummary :summary="summary" />
@@ -48,8 +53,8 @@ import ReportingReleasesSummary from '~/components/reporting/ReportingReleasesSu
 import ReleasesFilterBar from '~/components/reporting/ReleasesFilterBar.vue'
 import ReleasesDailyList from '~/components/reporting/ReleasesDailyList.vue'
 import {
-  labelCounts, mergeCommitPages, RELEASE_PAGE, RELEASE_RANGE_DEFAULT, RELEASE_RANGE_ROLLING, releaseDayGroups, releasePickOf, releasePickQuery, releaseProjectOf,
-  releaseProjectsRead, releaseQuery, releaseReportRead, releaseSummary, releaseWindow,
+  labelCounts, mergeCommitPages, RELEASE_PAGE, RELEASE_RANGE_DEFAULT, RELEASE_RANGE_ROLLING, releaseDayGroups, releaseDaySpan, releasePickOf, releasePickQuery, releaseProjectOf,
+  releaseProjectsRead, releaseQuery, releaseRangeOf, releaseRangeQuery, releaseReportRead, releaseSummary, releaseWindow,
   type ReleaseCommit, type ReleaseCommits, type ReleaseDaily, type ReleasePick, type ReleaseProjects,
 } from '~/utils/reporting-releases'
 
@@ -88,7 +93,7 @@ const groups = computed(() => releaseDayGroups(daily.value?.days, notes.value))
 /* the window is fixed per load, so "Load more" pages the same commits */
 let win = releaseWindow(RELEASE_RANGE_DEFAULT, Date.now())
 const filter = () => ({
-  from: win.from, to: win.to, kinds: kinds.value, areas: areas.value, search: search.value, project: pick.value.project, repo: pick.value.repo,
+  from: win.from, to: win.to, since: win.since, kinds: kinds.value, areas: areas.value, search: search.value, project: pick.value.project, repo: pick.value.repo,
 })
 
 /* a pick goes into the URL (router.push), the route watch below loads it */
@@ -105,7 +110,15 @@ const pickRepo = (repo: string) => go({ project: pick.value.project, repo })
    on the Last 24h pill while it is on reads again, the 24 h before this click */
 function pickRange(r: string) {
   if (r === range.value && r === RELEASE_RANGE_ROLLING) void load()
-  else range.value = r
+  else if (r !== range.value) void router.push({ query: releaseRangeQuery(route.query, r) as Record<string, string> })
+}
+
+/* the URL's range (SPL-9811); an unknown one is the default, and leaves the URL */
+function syncRange() {
+  const q = route.query.range
+  const next = releaseRangeOf(q ?? RELEASE_RANGE_DEFAULT)
+  if (next !== range.value) range.value = next
+  if (q !== undefined && q !== next) void router.replace({ query: releaseRangeQuery(route.query, next) as Record<string, string> })
 }
 
 /* the URL's pick, checked against the list; a stale one is replaced by the default */
@@ -158,7 +171,7 @@ async function load() {
       repoKey = rKey
     }
     daily.value = d
-    days.value = win.days
+    days.value = win.since ? releaseDaySpan(d?.from, win.to) : win.days
     notes.value = Array.isArray(c?.notes) ? c.notes : []
     total.value = typeof c?.total === 'number' ? c.total : notes.value.length
     state.value = 'ok'
@@ -196,7 +209,9 @@ onMounted(async () => {
     return
   }
   syncPick()
+  syncRange()
   watch(() => [route.query.project, route.query.repo], syncPick)
+  watch(() => route.query.range, syncRange)
   watch([range, kinds, areas, search, pick], () => { void load() }, { immediate: true })
 })
 onBeforeUnmount(() => { seq++ })

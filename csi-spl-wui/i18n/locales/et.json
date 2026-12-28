@@ -4678,6 +4678,7 @@
       "range_7d": "Viimased 7 päeva",
       "range_30d": "Viimased 30 päeva",
       "range_90d": "Viimased 90 päeva",
+      "range_day0": "Alates päevast 0",
       "kind_label": "Liik",
       "area_label": "Valdkond",
       "search_label": "Otsi",

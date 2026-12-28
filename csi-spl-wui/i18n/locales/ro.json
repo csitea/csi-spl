@@ -4678,6 +4678,7 @@
       "range_7d": "Ultimele 7 zile",
       "range_30d": "Ultimele 30 de zile",
       "range_90d": "Ultimele 90 de zile",
+      "range_day0": "Din ziua 0",
       "kind_label": "Tip",
       "area_label": "Zonă",
       "search_label": "Caută",

@@ -4678,6 +4678,7 @@
       "range_7d": "Senaste 7 dagarna",
       "range_30d": "Senaste 30 dagarna",
       "range_90d": "Senaste 90 dagarna",
+      "range_day0": "Sedan dag 0",
       "kind_label": "Typ",
       "area_label": "Område",
       "search_label": "Sök",

@@ -196,7 +196,8 @@ The Releases tab features three integrated UI sections:
    - Deploys count (`dev` vs `prd`).
    - SPL-4811 (owner HUM-10, t1 c7c44497, msg 60441a88: "one row only - aka first the value space space - space space - WHAT it is"): each card is one line, the value first, then `"  -  "` (`white-space: pre`, hidden from screen readers), then the label: `215  -  Releases`, `252 on dev, 252 on prd  -  Deploys`. A card is as wide as its line; the cards wrap as whole cards. A card wider than the page (a long locale on a narrow phone, e.g. Finnish at 320 px: `3 dev-ympäristössä, 3 prd-ympäristössä  -  Käyttöönotot`) wraps inside itself and keeps its label inside its border (R7 c-137 W1). The dash, like the title row's `>>`, is `user-select: none`, so a copy reads `3 on dev, 3 on prd Deploys` (R7 W2). (`ReportingReleasesSummary.vue`, e2e `reporting.test.mjs` T6, T6 `320px fi`). Monitoring -> Tokens has summary cards of this kind (`MonitoringTokensSummary.vue`, label above value, a sub line); they keep their shape.
 2. **Filter & Time Range Control Bar**:
-   - **Time Range Selector**: `Last 24h`, `Last 7 Days` (default), `Last 30 Days`, `Last 90 Days`, `Custom Range`.
+   - **Time Range Selector**: `Last 24h`, `Last 7 Days` (default), `Last 30 Days`, `Last 90 Days`, `Since day 0`, `Custom Range`.
+   - SPL-9811 (owner HUM-10, t1 88cf7e74, msg ef6a5070: "the label for since day 0, aka since the whole history of the project"): the fifth pill, `Since day 0` (id `day0`, key `reporting.releases.range_day0`), reads the whole history of the picked project, or of its one picked repo. Day 0 is that history's first commit, found by the hub (2.4.1 `since=day0`), never a date in the code or guessed in the browser. Releases, Commits, Unreleased and Deploys count over it; Commits per day divides by the days from day 0 to today, both counted (`releaseDaySpan`: a commit of today only is one day; an empty project shows 0 per day). The list keeps its pages of 100. The day list draws one header per day that has a commit or a deploy, newest first, with the loaded commits under their days, as for the other ranges: for a year of history up to 366 headers, the first page of 100 commits under the newest ones. The range stands in the URL for every pill (`?range=`, none for the default `7d`; `releaseRangeQuery`, `router.push`, so Back undoes a pick and a reload keeps it); an unknown `?range=` is the default and leaves the URL (`router.replace`). Kinds, areas, repo and search filter it as they filter the other ranges. (`reporting-releases.ts`, `pages/reporting/releases.vue`, unit `reporting-releases.test.mjs`, e2e `releases-project-picker.test.mjs` P8 and P9: every locale at 360 px, the widest pill is Finnish, 152 px.)
    - SPL-8658 (owner HUM-10, t1 9905b668, msgs af8062e1, 07db6e7d, 5d652fa5: "It should read Last 24h", "it should fetch the readings for the last 24h from the click aka now"): the first pill, `Last 24h` (id `24h`; the old id `today` maps to it), is a rolling window, the 24 hours before the click, not the UTC day since 00:00Z. The window is taken at the click and read fresh from the hub; a click on the pill while it is on reads again with a new now. Commits per day divides by one day. The day pills keep their UTC-midnight start. (`releaseWindow` in `reporting-releases.ts`, `pickRange` in `pages/reporting/releases.vue`, `reporting-releases.test.mjs`.)
    - **Kind Selector**: Multi-select pills (`feat`, `fix`, `docs`, `chore`, `perf`, `refactor`, `ci`, `test`).
    - **Area Selector**: Multi-select pills (`orc`, `api`, `wui`, `iac`, `cnf`, `doc`, `rdb`).
@@ -950,11 +951,12 @@ Currency costs strictly follow the S3 paid-AI month read architecture (`cost_ai_
 ### 8.5 Label Cloud Presentation & Time Windows
 
 1. **Preset Time Ranges**:
-   The Releases tab supports four preset ranges (`RELEASE_RANGES = ['24h', '7d', '30d', '90d']` in `reporting-releases.ts`):
+   The Releases tab supports five preset ranges (`RELEASE_RANGES = ['24h', '7d', '30d', '90d', 'day0']` in `reporting-releases.ts`):
    - `Last 24h` (rolling, the 24 hours before the click, SPL-8658; it spans two UTC days: tokens live, the currency of the day not yet closed unpriced until day close)
    - `Last 7 Days` (default)
    - `Last 30 Days`
    - `Last 90 Days`
+   - `Since day 0` (SPL-9811: from the UTC midnight of the first commit, found by the hub with `since=day0`, section 2.2)
 
 2. **Pill Visual Formatting**:
    In `ReleasesFilterBar.vue`, each Kind and Area pill renders a structured composite badge:

@@ -4678,6 +4678,7 @@
       "range_7d": "Últimos 7 días",
       "range_30d": "Últimos 30 días",
       "range_90d": "Últimos 90 días",
+      "range_day0": "Desde el día 0",
       "kind_label": "Tipo",
       "area_label": "Área",
       "search_label": "Buscar",

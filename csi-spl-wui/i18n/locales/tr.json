@@ -4678,6 +4678,7 @@
       "range_7d": "Son 7 gün",
       "range_30d": "Son 30 gün",
       "range_90d": "Son 90 gün",
+      "range_day0": "0. günden beri",
       "kind_label": "Tür",
       "area_label": "Alan",
       "search_label": "Ara",

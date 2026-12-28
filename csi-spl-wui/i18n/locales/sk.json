@@ -4678,6 +4678,7 @@
       "range_7d": "Posledných 7 dní",
       "range_30d": "Posledných 30 dní",
       "range_90d": "Posledných 90 dní",
+      "range_day0": "Od dňa 0",
       "kind_label": "Druh",
       "area_label": "Oblasť",
       "search_label": "Hľadať",

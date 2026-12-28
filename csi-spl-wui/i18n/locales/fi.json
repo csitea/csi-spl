@@ -4678,6 +4678,7 @@
       "range_7d": "Viimeiset 7 päivää",
       "range_30d": "Viimeiset 30 päivää",
       "range_90d": "Viimeiset 90 päivää",
+      "range_day0": "Päivästä 0 lähtien",
       "kind_label": "Laji",
       "area_label": "Alue",
       "search_label": "Haku",

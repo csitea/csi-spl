@@ -4678,6 +4678,7 @@
       "range_7d": "Laatste 7 dagen",
       "range_30d": "Laatste 30 dagen",
       "range_90d": "Laatste 90 dagen",
+      "range_day0": "Sinds dag 0",
       "kind_label": "Soort",
       "area_label": "Gebied",
       "search_label": "Zoeken",

@@ -2,7 +2,8 @@
 
 The csi-spl delivery flow as a LangGraph state machine, and its diagram.
 The contract is [spec 211](../../../../csi-spl-doc/specs/211-delivery-graph/spec.md).
-This is a model: no runner is wired to a real lane.
+`graph.py` is a model: no runner is wired to a real lane. `land_train.py` is the
+land train and lands for real when its switch is on.
 
 | file | holds |
 |---|---|
@@ -15,6 +16,7 @@ This is a model: no runner is wired to a real lane.
 | `delivery_graph/protocol.py` | who runs each node, its entry and exit criteria (the prose columns of AGENTS_WORKFLOW.md) |
 | `delivery_graph/workflow_md.py` | writes the version line, dot block and node table of `csi-spl-doc/doc/md/AGENTS_WORKFLOW.md` |
 | `delivery_graph/checkpointer.py` | the Postgres checkpointer (spec 157 section 4.16): `setup()` as the schema owner, `opened()` for `build_graph(checkpointer=...)`; pass `durability=DURABILITY` to `invoke()` |
+| `delivery_graph/land_train.py` | the land train's graph (spec 157 section 4.17): the flow, the checkpoints and the lock per run id; `spl-land-train-graph.func.sh` starts it and does its steps on the box |
 | `tests/` | every path with mocked runners, the DOT export and its drift check; `risk_tier_paths.tsv`: the paths and tiers that `risk.py` and the bash classifier must both give (a new glob needs a row) |
 
 Everything runs in the `delivery-graph` container (service of

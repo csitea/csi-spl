@@ -207,10 +207,11 @@ conflict itself.
 | `max` | `LAND_TRAIN_MAX` | 4 | the most lanes in one train |
 | `wait_s` | `LAND_TRAIN_WAIT_S` | 300 | a single entry leaves after this wait |
 | `retries` | `LAND_TRAIN_RETRIES` | 3 | rebuilds after a push refused by a moved master |
+| `langgraph` | `LAND_TRAIN_LANGGRAPH` | none | `dev`: the same pass as a LangGraph graph that resumes after a kill ([spec 157 section 4.17](../157-dispatch-automation/spec.md), SPL-9156) |
 
 `max` and `wait_s` are the spec's proposals (open point 3); the report of
 row R00 measures them. The cnf is read from `SPL_CNF`, else the checkout's
-`all.env.yaml`; a value that is not a positive integer is FATAL.
+`all.env.yaml`; a value that is not a positive integer (`langgraph`: not none, dev or prd) is FATAL.
 
 ## 3. The test and its red controls
 

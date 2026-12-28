@@ -284,6 +284,7 @@
 # topic-issue-row-archived (spec 039, SPL-9716, SPL-9725) is new: 62 s, two runs side by side on a
 # generated mock bundle (n=2, 2026-12-27, on a box), until a refresh measures CI.
 # issues-enter-on-buttons (SPL-9437) is new: 15 s, its one runner line on a generated mock bundle (n=1, 2026-12-27, local), until a refresh measures CI.
+# qto-doc-lock (SPL-9823) is new: 6 s, its one runner line on a generated mock bundle (n=1, 2026-12-28, local), until a refresh measures CI.
 tests/e2e/about-page.test.mjs 7
 tests/e2e/act-as.test.mjs 13
 tests/e2e/add-to-note.test.mjs 138
@@ -640,6 +641,7 @@ tests/e2e/qto-copy-text-md.test.mjs 10
 tests/e2e/qto-doc-background.test.mjs 10
 tests/e2e/qto-doc-export-pdf-markdown.test.mjs 16
 tests/e2e/qto-doc-export-pdf.test.mjs 11
+tests/e2e/qto-doc-lock.test.mjs 6
 tests/e2e/qto-doc-mobile-layout.test.mjs 18
 tests/e2e/qto-doc-sheet.test.mjs 23
 tests/e2e/qto-doc-title.test.mjs 40

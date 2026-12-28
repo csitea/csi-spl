@@ -26,7 +26,8 @@ echo "\$2 facts=\${PREEMPT_FACTS:-} ask=\${PREEMPT_ASK:-} lane=\${PREEMPT_LANE:-
 cat "$T_TMP/says"
 EOF
 chmod +x "$T_TMP/hub" "$T_TMP/run"
-on() { env SPOOL_ROOT="$1" FAKE_FROM_BOX="$2" SPOOL_FLEET_RELAY_CMD="$T_TMP/hub" SPAWN_REMOTE_PREEMPT_RUN="${RUN-$T_TMP/run}" "${@:3}"; }
+mkdir "$T_TMP/proc"  # no process: a real c-101 of this box, mid-push, is not the lane of case 8
+on() { env SPOOL_ROOT="$1" FAKE_FROM_BOX="$2" LEASE_PROC_ROOT="$T_TMP/proc" SPOOL_FLEET_RELAY_CMD="$T_TMP/hub" SPAWN_REMOTE_PREEMPT_RUN="${RUN-$T_TMP/run}" "${@:3}"; }
 # asked ARGS...: B sends, A serves once, OUT is what B then reads.
 asked() {
   rm -f "$T_TMP/ran"; local t; t="$(on "$B" sat bash "$SR" --preempt --box home --wait 0 "$@")"; t="${t#task }"

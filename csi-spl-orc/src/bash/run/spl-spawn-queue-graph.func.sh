@@ -26,6 +26,7 @@ do_spl_spawn_queue_graph() {
   declare -F spl_spawn_after_lanes >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-after.func.sh"
   declare -F spl_spawn_fill_issues >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-fill.func.sh"
   declare -F spl_ww_ask_held_r >/dev/null || source "$PROJ_PATH/src/bash/run/spl-work-windows.func.sh"
+  declare -F spl_spawn_qg_text_jq >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-queue-graph-jq.func.sh"
   spl_spawn_after_li
   d="$(mktemp -d)" || return 1
   at="$(date -u +'%Y-%m-%d %H:%MZ')"
@@ -43,7 +44,7 @@ do_spl_spawn_queue_graph() {
   if [[ -z "$bad" ]]; then
     waits="$(cat "$d"/w?)"
     out="$(jq -n -r --arg at "$at" --arg full "${GRAPH_FULL:-0}" --arg waits "$waits" --slurpfile q "$d/0" --slurpfile l "$d/1" --slurpfile s "$d/2" \
-      "$(spl_spawn_place_prio_jq) $(spl_spawn_place_review_row_jq) $(spl_spawn_qg_nodes_jq) $(spl_spawn_qg_print_jq)")" || rc=1
+      "$(spl_spawn_place_prio_jq) $(spl_spawn_place_review_row_jq) $(spl_spawn_qg_rows_jq) $(spl_spawn_qg_links_jq) $(spl_spawn_qg_tree_jq) $(spl_spawn_qg_text_jq)")" || rc=1
   fi
   rm -rf "$d"
   [[ -z "$bad" ]] || { do_log "FATAL the hub did not answer ($bad): no graph"; return 1; }
@@ -93,37 +94,23 @@ spl_spawn_qg_waits() {  # ROWS
   done < <(jq -r 'to_entries[] | [.key, .value.ask_id, (.value.placement // "" | sub("^[^:]*:"; "")), (.value.hold_reason // "" | gsub("[\u001f\n]"; " "))] | join("\u001f")' <<<"$1")
 }
 
-# jq: $N = the graph's nodes by id: the rows ({p, up: the node it waits on,
-# why}) and the targets that are not in the queue; lab(n; p) = a node's name.
-spl_spawn_qg_nodes_jq() {
+# jq: $I = the open issues by key, $W = the waits by ask id, $Q = the queued rows
+# in start order. The program goes on in spl_spawn_qg_links_jq (the helper file),
+# spl_spawn_qg_tree_jq (below) and spl_spawn_qg_text_jq (the helper file).
+spl_spawn_qg_rows_jq() {
   cat <<'JQ'
-  def asc: gsub("[\u2013\u2014]"; "-") | gsub("[^ -~]+"; "?");
-  def cut($n): if length > $n then .[0:$n - 3] + "..." else . end;
-  def pad($n): . + ([range($n - length) | " "] | join(""));
-  def short: sub("^c[0-9]+-"; "") | sub("^spl-?[0-9]+-"; "");
   ($s[0].result.issues | map({key: .key, value: .}) | from_entries) as $I
   | ($waits | split("\n") | map(select(. != "") | split("\u001f") | {key: .[0], value: .}) | from_entries) as $W
   | [$q[0][] | $W[.ask_id] as $w | {id: .ask_id, key: (.issue_key // ""), slug: $w[1], tk: $w[2], ts: $w[3], rk: $w[4], p: eprio,
       why: (if $I[.issue_key // ""].status == "onhold" then "its issue is on hold" else $w[5] end),
       room: ($w[5] | startswith("no room now")), starting: (.state == "acked"), rank: [eprio, (.state != "acked"), .class != "ci", (revrow | not), .position // 0]}]
   | sort_by(.rank) as $Q
-  | [$Q[] | . as $r | select(.tk + .ts != "")
-     | ([$Q[] | select(($r.ts != "" and .slug == $r.ts) or ($r.tk != "" and .key == $r.tk)) | .id] | (map(select(. != $r.id)) + .)[0]
-        // "x:" + $r.tk + $r.ts) as $u | {key: $r.id, value: $u}] | from_entries as $U
-  | [$Q[] | . + {up: $U[.id]}] as $R
-  | ($R
-     + ([$R[] | select($U[.id] // "" | startswith("x:")) | {id: $U[.id], key: (if .tk != "" then .tk else .rk end), slug: .ts, why: ""}] | unique_by(.id)
-        | map(if $I[.key].status == "onhold" then .why = "its issue is on hold" else . end))
-     | map({key: .id, value: .}) | from_entries) as $N
-  | ([$N[].key] | group_by(.) | map({key: .[0], value: length}) | from_entries) as $C
-  | def lab($n; $p): $N[$n] | (if .key == "" then .slug | short elif $C[.key] > 1 and .slug != "" then .key + " " + (.slug | short | cut(14)) else .key end | cut(25))
-      + (if .p and .p != $p then " P\(.p)" else "" end);
 JQ
 }
 
-# jq: the text. A tree too wide for a line is cut at a node (" > ..."), and
+# jq: the trees. One too wide for a line is cut at a node (" > ..."), and
 # that node starts a line of its own below.
-spl_spawn_qg_print_jq() {
+spl_spawn_qg_tree_jq() {
   cat <<'JQ'
   def ups($n): [limit(($R | length) + 1; $n | recurse($N[.].up | values))];
   (reduce ($R[] | select(.id as $i | ups($i)[1:] | index($i)) | .id) as $i ({}; .[$i] = true)) as $O
@@ -136,30 +123,5 @@ spl_spawn_qg_print_jq() {
   def at($d): if $d == 0 then select(kids(.) != []) else kids(.)[] | at($d - 1) end;
   def show($p): . as $n | ([range(9; 0; -1) | select(all(tree($n; $p; .)[]; length < 72))] | .[0] // 1) as $d
     | (tree($n; $p; $d)[] | " " + . | cut(72)), (at($d) | show($p));
-  def low($n): [$n | recurse(kids(.)[]) | $N[.] | select(.up) | .p] | min;
-  def title($k): $I[$k].title // "" | sub("^(Lane|Seat) brief: *"; "") | asc;
-  def ring: ups(.) as $u | .  as $n | $u[0:($u[1:] | index($n)) + 2];
-  ([$R[] | select(.up == null and (.why == "" or .room))]) as $go
-  | ([$N[] | select((.up == null or $O[.id]) and kids(.id) != []) | {id, p: low(.id)}]) as $T
-  | "QUEUE GRAPH, read \($at)", "A > B: B starts only when A has landed", "RUNNING NOW",
-    ([$l[0].lanes[] | select(.state == "live" and (.scope // "" | test("^role |^$") | not))
-      | (.issue_key // "" | if test("^[A-Z]") then . else "(no issue)" end) as $k
-      | (.agent_box // "" | cut(16)) as $b | (54 - ($b | length)) as $w
-      | " P\($I[$k].priority // "-")  \($k | pad(10)) \(($I[$k].title // (.scope // "")) | sub("^(Lane|Seat) brief: *"; "") | asc | cut($w) | pad($w)) \($b)"]
-     | if . == [] then " nothing" else sort[] end),
-    (if $R == [] then "The queue is empty." else empty end),
-    (range(1; 6) as $p | [$R[] | select(.p == $p)] as $m | [$go[] | select(.p == $p)] as $g | ([$go[].p | select(. < $p)] | max) as $b
-     | [$m[] | select(.up != null or (.why != "" and (.room | not)))] as $h
-     | (if $g == [] then empty else "P\($p)  \($g | length) CAN START" + (if $b then ", after the P\($b) that can start" else "" end) + ", in this order",
-          (if $p < 3 or $b == null or $full == "1" then $g | to_entries[] | .key as $i | .value
-             | " \($i + 1 | tostring | (" " * 2 + .)[-3:]). \(lab(.id; $p) | pad(10)) \(if .starting then "(starting) " else "" end)\(title(.key))" | cut(72)
-           else " a count only, GRAPH_FULL=1 lists them" end), ($g[] | select(.room) | " \(lab(.id; $p)): \(.why | asc)" | cut(72)) end),
-       (if $h == [] then empty else "P\($p)  \($h | length) WAIT" end),
-       ([$h[] | select(.why != "")] | group_by(.why)[] | (.[0].why | asc) as $w
-         | if $p > 2 and length > 3 and $full != "1" then " \(length) jobs: \($w)" else .[] | " \(lab(.id; $p))  \($w)" end | cut(72)),
-       ([$N[] | select(.p == null and .why != "")] | .[] | select(.id as $i | any($T[]; .id == $i and .p == $p)) | " \(lab(.id; $p))  \(.why)" | cut(72)),
-       ([$R[] | select($O[.id]) | .id | ring | select(([.[] | $N[.].p] | min) == $p)] | unique_by(sort | unique)[]
-         | " waits in a circle: " + (map(lab(.; $p)) | join(" > ")) | cut(72)),
-       ($T[] | select(.p == $p) | .id | show($p)))
 JQ
 }

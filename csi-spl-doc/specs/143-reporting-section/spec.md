@@ -325,6 +325,10 @@ Request payload:
 }
 ```
 
+A `wui` deploy may also carry `"package": {"files", "kb", "first_gzip_kb",
+"home_gzip_kb"}`, the size of the whole build (rdb 0442, SPL-9763, spec 066
+section 14.5): all four or none, 400 `bad_deploy` otherwise.
+
 ##### 2. Fallback: Hub periodic deploy reconciliation check
 A background ticker inside the hub periodically probes served environments to reconcile any missed deployment events (e.g. CI webhook timeout, network interruption, or manual rollouts):
 - **How often**: Runs on a background ticker every **2 minutes**.

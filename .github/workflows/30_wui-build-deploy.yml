@@ -604,6 +604,16 @@ jobs:
           fi
           echo "ok=$ok" >> "$GITHUB_OUTPUT"
 
+      # SPL-9763 (spec 066 section 14.5): the size of the WHOLE package, kept
+      # with the deploy record below. A measurement: it never holds a deploy.
+      - name: Measure the package (perf-budget.py package)
+        if: steps.ver.outputs.stale != 'true' && steps.fwd.outputs.ok == 'true'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          python3 csi-spl-orc/src/bash/scripts/perf-budget.py package --pub csi-spl-wui/.output/public > "$RUNNER_TEMP/wui-package.json"
+          echo "package: $(cat "$RUNNER_TEMP/wui-package.json")" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: firebase deploy --only hosting
         id: deploy
         if: steps.ver.outputs.stale != 'true' && steps.fwd.outputs.ok == 'true'
@@ -683,6 +693,7 @@ jobs:
           ENV: ${{ matrix.environment }}
           DEPLOY_VERSION: ${{ steps.ver.outputs.version }}
           DEPLOY_STATUS: ${{ job.status == 'success' && 'success' || 'failed' }}
+          DEPLOY_PACKAGE_FILE: ${{ runner.temp }}/wui-package.json
         run: DRY_RUN=0 GCP_SA_KEY_FILE="$GOOGLE_APPLICATION_CREDENTIALS" DEPLOY_COMPONENT=wui ./csi-spl-orc/run -a do_spl_deploy_record
 
       # SPL-2848: each hub keeps both envs' deploys (spec 143 section 2.4.1),
@@ -715,6 +726,7 @@ jobs:
           DEPLOY_ENV: ${{ matrix.environment }}
           DEPLOY_VERSION: ${{ steps.ver.outputs.version }}
           DEPLOY_STATUS: ${{ job.status == 'success' && 'success' || 'failed' }}
+          DEPLOY_PACKAGE_FILE: ${{ runner.temp }}/wui-package.json
           OTHER_KEY_FILE: ${{ steps.auth_other.outputs.credentials_file_path }}
         run: CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE="$OTHER_KEY_FILE" GOOGLE_APPLICATION_CREDENTIALS="$OTHER_KEY_FILE" DRY_RUN=0 GCP_ACCOUNT='' GCP_SA_KEY_FILE="$OTHER_KEY_FILE" DEPLOY_COMPONENT=wui ./csi-spl-orc/run -a do_spl_deploy_record
 

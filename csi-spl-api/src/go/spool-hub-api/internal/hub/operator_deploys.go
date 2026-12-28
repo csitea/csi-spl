@@ -19,7 +19,7 @@ import (
 // a hub check every 2 minutes fills in a missed one, marked as filled in.
 //
 //	POST /v1/operator/deploys   {env, component, version, commit_sha, status?,
-//	                             workflow_run_id?, deployed_by?} -> the row
+//	                             workflow_run_id?, deployed_by?, package?} -> the row
 //
 // Operator auth only (operatorAuth: the env's project SA id token), as every
 // /v1/operator write; the workflows call it through do_spl_deploy_record.
@@ -52,6 +52,8 @@ type operatorDeployBody struct {
 	Status        string `json:"status"`
 	WorkflowRunID string `json:"workflow_run_id"`
 	DeployedBy    string `json:"deployed_by"`
+
+	Package *store.DeployPackage `json:"package"`
 }
 
 func (s *Server) routeOperatorDeploys(mux *http.ServeMux) {
@@ -92,7 +94,7 @@ func (s *Server) handleOperatorDeploy(w http.ResponseWriter, r *http.Request) {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, operatorDeployMax))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&body); err != nil {
-		writeErr(w, http.StatusBadRequest, "bad_json", "body must be {env, component, version, commit_sha, status?, workflow_run_id?, deployed_by?}: "+err.Error())
+		writeErr(w, http.StatusBadRequest, "bad_json", "body must be {env, component, version, commit_sha, status?, workflow_run_id?, deployed_by?, package?}: "+err.Error())
 		return
 	}
 	tenant, repo, ok := s.ingestScope(w, r, body.Tenant, body.RepoSlug)
@@ -102,7 +104,7 @@ func (s *Server) handleOperatorDeploy(w http.ResponseWriter, r *http.Request) {
 	d := store.EstateDeploy{TenantID: tenant, RepoSlug: repo, Env: strings.TrimSpace(body.Env), Component: strings.TrimSpace(body.Component),
 		Version: strings.TrimSpace(body.Version), CommitSHA: strings.TrimSpace(body.CommitSHA),
 		Status: strings.TrimSpace(body.Status), WorkflowRunID: strings.TrimSpace(body.WorkflowRunID),
-		DeployedBy: strings.TrimSpace(body.DeployedBy)}
+		DeployedBy: strings.TrimSpace(body.DeployedBy), Package: body.Package}
 	if d.Status == "" {
 		d.Status = "success"
 	}

@@ -1,0 +1,142 @@
+{
+  "approved_by": "",
+  "source": "prd wui_perf_samples, 2026-12-14T12:30Z to 2026-12-28T14:14Z, people only: a tab whose requests came from HeadlessChrome in the request log, or that the browser marked as automated, is left out. slower_factor is the smallest change the noise allows (99 of 100 pairs of draws of min_n of these same visits stay under it). limit_ms is the 99th percentile of the p75 of such draws, or the worst p75 of min_n visits in a row when that is higher, so it is not tighter than production is today. null = the spread of these visits supports no limit yet. The first and repeat marks exist since 2026-12-28 only; most of 'all visits' is older than the rule that drops hidden tabs, so its phone limit is loose. How to work them out again: spec 066 section 14.2",
+  "limits": {
+    "load_messages phone, first visits": {
+      "limit_ms": null,
+      "min_n": null,
+      "seen": {
+        "n": 3,
+        "tabs": 3,
+        "p75_ms": 169060
+      }
+    },
+    "load_messages desktop, first visits": {
+      "limit_ms": null,
+      "min_n": null,
+      "seen": {
+        "n": 4,
+        "tabs": 4,
+        "p75_ms": 3090
+      }
+    },
+    "load_messages phone, repeat visits": {
+      "limit_ms": null,
+      "min_n": null,
+      "seen": {
+        "n": 3,
+        "tabs": 3,
+        "p75_ms": 8189
+      }
+    },
+    "load_messages desktop, repeat visits": {
+      "limit_ms": null,
+      "min_n": null,
+      "seen": {
+        "n": 9,
+        "tabs": 9,
+        "p75_ms": 1832
+      }
+    },
+    "load_messages phone, all visits": {
+      "limit_ms": 11000,
+      "min_n": 120,
+      "seen": {
+        "n": 281,
+        "tabs": 281,
+        "p75_ms": 6697,
+        "worst_p75_ms": 9180
+      },
+      "min_sessions": 120,
+      "slower_factor": 2.0,
+      "noise": 1.96
+    },
+    "load_messages desktop, all visits": {
+      "limit_ms": null,
+      "min_n": null,
+      "seen": {
+        "n": 946,
+        "tabs": 946,
+        "p75_ms": 4326
+      }
+    },
+    "switch_view phone": {
+      "limit_ms": 1100,
+      "min_n": 200,
+      "seen": {
+        "n": 1124,
+        "tabs": 216,
+        "p75_ms": 673,
+        "worst_p75_ms": 1006
+      },
+      "min_sessions": 31,
+      "slower_factor": 1.5,
+      "noise": 1.4
+    },
+    "switch_view desktop": {
+      "limit_ms": 780,
+      "min_n": 200,
+      "seen": {
+        "n": 3554,
+        "tabs": 496,
+        "p75_ms": 520,
+        "worst_p75_ms": 776
+      },
+      "min_sessions": 21,
+      "slower_factor": 1.5,
+      "noise": 1.4
+    },
+    "send_ack phone": {
+      "limit_ms": 540,
+      "min_n": 120,
+      "seen": {
+        "n": 340,
+        "tabs": 100,
+        "p75_ms": 348,
+        "worst_p75_ms": 374
+      },
+      "min_sessions": 29,
+      "slower_factor": 2.0,
+      "noise": 1.96
+    },
+    "send_ack desktop": {
+      "limit_ms": 810,
+      "min_n": 200,
+      "seen": {
+        "n": 1564,
+        "tabs": 343,
+        "p75_ms": 424,
+        "worst_p75_ms": 804
+      },
+      "min_sessions": 37,
+      "slower_factor": 2.0,
+      "noise": 1.96
+    },
+    "type_next_paint phone": {
+      "limit_ms": 32,
+      "min_n": 200,
+      "seen": {
+        "n": 712,
+        "tabs": 103,
+        "p75_ms": 25,
+        "worst_p75_ms": 32
+      },
+      "min_sessions": 16,
+      "slower_factor": 1.5,
+      "noise": 1.37
+    },
+    "type_next_paint desktop": {
+      "limit_ms": 42,
+      "min_n": 800,
+      "seen": {
+        "n": 16623,
+        "tabs": 369,
+        "p75_ms": 26,
+        "worst_p75_ms": 42
+      },
+      "min_sessions": 13,
+      "slower_factor": 2.0,
+      "noise": 1.92
+    }
+  }
+}

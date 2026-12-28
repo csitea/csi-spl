@@ -206,7 +206,7 @@ func TestCachedRetention(t *testing.T) {
 				t.Fatalf("read %d bytes, want %d", len(got), len(b))
 			}
 			for i := 1; i < tc.keeps; i++ {
-				c.keep(key, b)
+				c.keep(key, b, c.gen)
 			}
 			if int64(len(c.items)) != tc.wantItems || c.size != tc.wantLen || int64(c.order.Len()) != tc.wantItems {
 				t.Fatalf("cache %d objects (%d in order) %d bytes; want %d, %d",
@@ -236,5 +236,70 @@ func TestCachedOverBudgetKeepsOthers(t *testing.T) {
 	readAll(t, c, ks)
 	if inner.gets != before || c.size != 500 {
 		t.Fatalf("small object re-read from the store (%d reads), cache %d bytes; want 0 reads, 500 bytes", inner.gets-before, c.size)
+	}
+}
+
+// Objects deleted past the cache (a workspace delete purges the bucket
+// itself, spec 203 2.11) are served from memory until ForgetPrefix.
+func TestCachedForgetPrefix(t *testing.T) {
+	ctx := context.Background()
+	dir := Dir{Root: t.TempDir()}
+	c := NewCached(dir, 1<<20, 1<<10, time.Hour)
+	b := []byte("picture")
+	gone, _ := Key("ws-a", sha(b))
+	near, _ := Key("ws-ab", sha(b)) // a workspace whose id starts the same
+	for _, k := range []string{gone, near} {
+		if err := c.Put(ctx, k, b); err != nil {
+			t.Fatal(err)
+		}
+		readAll(t, c, k)
+		if err := dir.Delete(ctx, k); err != nil {
+			t.Fatal(err)
+		}
+		readAll(t, c, k) // CONTROL: the store has no such object, the cache still answers
+	}
+	if n := c.ForgetPrefix("t/ws-a/"); n != 1 {
+		t.Errorf("ForgetPrefix dropped %d objects, want 1", n)
+	}
+	if _, err := c.Get(ctx, gone); !errors.Is(err, ErrNotFound) {
+		t.Errorf("after ForgetPrefix: %v, want ErrNotFound", err)
+	}
+	if got := readAll(t, c, near); !bytes.Equal(got, b) {
+		t.Errorf("another workspace's object: %q", got)
+	}
+	if c.size != int64(len(b)) || c.order.Len() != 1 {
+		t.Errorf("size = %d, entries = %d, want %d and 1", c.size, c.order.Len(), len(b))
+	}
+}
+
+// forgettingStore runs a ForgetPrefix while a read of the store is under way.
+type forgettingStore struct {
+	Store
+	c *Cached
+}
+
+func (f *forgettingStore) Get(ctx context.Context, key string) (io.ReadCloser, error) {
+	rc, err := f.Store.Get(ctx, key)
+	f.c.ForgetPrefix("t/ws-a/")
+	return rc, err
+}
+
+// A read that began before ForgetPrefix does not put the object back.
+func TestCachedForgetPrefixDuringRead(t *testing.T) {
+	ctx := context.Background()
+	dir := Dir{Root: t.TempDir()}
+	f := &forgettingStore{Store: dir}
+	c := NewCached(f, 1<<20, 1<<10, time.Hour)
+	f.c = c
+	b := []byte("picture")
+	key, _ := Key("ws-a", sha(b))
+	if err := dir.Put(ctx, key, b); err != nil {
+		t.Fatal(err)
+	}
+	if got := readAll(t, c, key); !bytes.Equal(got, b) {
+		t.Fatalf("read = %q", got)
+	}
+	if len(c.items) != 0 {
+		t.Error("the read under way put the forgotten object back into the cache")
 	}
 }

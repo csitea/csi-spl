@@ -31,6 +31,7 @@ type Cached struct {
 	now              func() time.Time
 
 	mu    sync.Mutex
+	gen   int64 // counts the ForgetPrefix calls: a read begun before one is not kept
 	size  int64
 	order *list.List // front = most recently used
 	items map[string]*list.Element
@@ -65,6 +66,7 @@ func (c *Cached) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 	if b, ok := c.lookup(key); ok {
 		return io.NopCloser(bytes.NewReader(b)), nil
 	}
+	gen := c.generation()
 	rc, err := c.Store.Get(ctx, key)
 	if err != nil {
 		return nil, err
@@ -85,7 +87,7 @@ func (c *Cached) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 	}
 	rc.Close()
 	b := buf.Bytes()
-	c.keep(key, b)
+	c.keep(key, b, gen)
 	return io.NopCloser(bytes.NewReader(b)), nil
 }
 
@@ -105,12 +107,23 @@ func (c *Cached) lookup(key string) ([]byte, bool) {
 	return o.b, true
 }
 
-func (c *Cached) keep(key string, b []byte) {
+func (c *Cached) generation() int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.gen
+}
+
+// keep caches b, read since generation gen; not when a ForgetPrefix ran in
+// between, or the read would put back what it dropped.
+func (c *Cached) keep(key string, b []byte, gen int64) {
 	if int64(len(b)) > c.maxBytes {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if gen != c.gen {
+		return
+	}
 	if e, ok := c.items[key]; ok {
 		c.drop(e)
 	}
@@ -137,6 +150,23 @@ func (c *Cached) evict(keys ...string) {
 			c.drop(e)
 		}
 	}
+}
+
+// ForgetPrefix drops every cached object whose key starts with prefix and
+// returns how many. It is for objects deleted past this Store: a workspace
+// delete purges the bucket directly (spec 203 2.11), so nothing here evicts.
+func (c *Cached) ForgetPrefix(prefix string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.gen++
+	n := 0
+	for key, e := range c.items {
+		if strings.HasPrefix(key, prefix) {
+			c.drop(e)
+			n++
+		}
+	}
+	return n
 }
 
 func (c *Cached) Put(ctx context.Context, key string, data []byte) error {

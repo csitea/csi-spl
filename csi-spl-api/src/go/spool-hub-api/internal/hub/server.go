@@ -685,6 +685,7 @@ func (s *Server) routeSections(mux *http.ServeMux) {
 	// spec 158 10.8 row V1: GET /v1/operator/workspaces/{id}/readiness, operator_readiness.go
 	s.routeOperatorReadiness(mux)
 	s.routeWorkspaceCancel(mux)  // spec 181 B9: POST /v1/operator/workspaces/{id}/cancel, workspace_cancel.go
+	s.routeWorkspaceDelete(mux)  // spec 203 B4: delete-inventory, freeze, delete, delete-verify, workspace_delete.go
 	s.routeOperatorInvoices(mux) // spec 181 B13: the overdue invoices and mark paid, operator_invoices.go
 	s.routeTasks(mux)            // spec 187 S7: /v1/tasks, the workspace scheduled tasks, tasks_routes.go
 	s.routeOperatorTasks(mux)    // spec 187 S6: /v1/operator/task*, the instance level, operator_tasks.go
@@ -746,6 +747,54 @@ func (s *Server) Shutdown() {
 		}(x)
 	}
 	wg.Wait()
+}
+
+// closeTenantBoxes closes every live box socket of tenant (both roles) with
+// 4401 unpinned_box; it returns how many. They leave the live maps at once, so
+// nothing more is routed to them and their end announces no presence. Each
+// close runs on its own: a silent peer holds its Close for up to 5 s.
+func (s *Server) closeTenantBoxes(tenant string) int {
+	var gone []*session
+	s.mu.Lock()
+	for x := range s.sessions {
+		if x.tenant == tenant {
+			gone = append(gone, x)
+			delete(s.sessions, x)
+		}
+	}
+	for k := range s.boxes {
+		if k[0] == tenant {
+			delete(s.boxes, k)
+		}
+	}
+	s.mu.Unlock()
+	for _, x := range gone {
+		go x.close(wire.CloseUnauthorized, "unpinned_box")
+	}
+	return len(gone)
+}
+
+// closeTenantWUI is closeTenantBoxes for tenant's browser sockets, closed
+// with 4401 reason.
+func (s *Server) closeTenantWUI(tenant, reason string) int {
+	var gone []*wuiConn
+	s.mu.Lock()
+	for c := range s.wui {
+		if c.tenant == tenant {
+			gone = append(gone, c)
+			delete(s.wui, c)
+		}
+	}
+	for k := range s.online {
+		if k[0] == tenant {
+			delete(s.online, k)
+		}
+	}
+	s.mu.Unlock()
+	for _, c := range gone {
+		go c.close(wire.CloseUnauthorized, reason)
+	}
+	return len(gone)
 }
 
 // keepalive pings conn every PingInterval until ctx ends; a missed pong within
@@ -870,6 +919,22 @@ func (s *Server) mintToken(tenant, box, member string) (string, time.Time) {
 	}
 	s.tokens[tok] = uploadToken{tenant: tenant, box: box, member: member, expires: exp}
 	return tok, exp
+}
+
+// dropTenantTokens forgets every upload token of tenant this process minted
+// into its map; it returns how many. A signed token (UploadTokenKey) is in no
+// map: loadTenant refuses it, the workspace being suspended or gone.
+func (s *Server) dropTenantTokens(tenant string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for k, t := range s.tokens {
+		if t.tenant == tenant {
+			delete(s.tokens, k)
+			n++
+		}
+	}
+	return n
 }
 
 // tokenSweepEvery bounds how often a mint walks the token map.

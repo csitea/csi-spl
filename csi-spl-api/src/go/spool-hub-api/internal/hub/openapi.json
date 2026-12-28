@@ -20325,6 +20325,157 @@
         "x-role": "operator"
       }
     },
+    "/v1/operator/workspaces/{id}/delete": {
+      "post": {
+        "operationId": "postOperatorWorkspacesDelete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Spec 203 B4, Phase 5: deletes every row of the workspace in one transaction, then closes its sockets here and drops its upload tokens, cached files and other per-workspace state. Answers counts only: {workspace_id, deletion_id, status: in_progress, started_at, finished_at: null, offsite_scrub_due_at, before, after, retained, leftover, evicted: {closed_box_sockets, closed_wui_sockets, dropped_upload_tokens, evicted_cached_files}}. The tenant_hosts row stays until its host is removed: call delete again then, it clears what is left and keeps the first deletion_id. Body {workspace_id, confirm_workspace_id, owner_go}: both ids must equal the URL's byte for byte (400 workspace_id_mismatch); owner_go is the id of the owner's go message, a UUID or its first 8 characters, optional only on lde and dev (400 owner_go_required). operatorAuth: a Google id token of the env's service account. 403 protected_workspace: t1, csitea, system, the operator, apex and instance admin workspaces are never deleted."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "workspace_not_frozen: call freeze first; workspace_roles_shared: another workspace uses a custom role of this one."
+          }
+        },
+        "summary": "Erase a frozen workspace",
+        "tags": [
+          "operator"
+        ],
+        "x-role": "operator"
+      }
+    },
+    "/v1/operator/workspaces/{id}/delete-inventory": {
+      "get": {
+        "operationId": "getOperatorWorkspacesDeleteInventory",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Spec 203 B4, Phase 1: changes nothing. Answers counts only: {workspace_id, exists, suspended_at, counts, retained, provenance, solo_accounts, shared_accounts, role_refs}; counts is rows per table, retained the part a delete keeps (paid billing), role_refs above 0 makes the delete refuse. A workspace that is gone is exists: false, not 404. operatorAuth: a Google id token of the env's service account. 403 protected_workspace: t1, csitea, system, the operator, apex and instance admin workspaces are never deleted."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "summary": "Count what a workspace delete would find",
+        "tags": [
+          "operator"
+        ],
+        "x-role": "operator"
+      }
+    },
+    "/v1/operator/workspaces/{id}/delete-verify": {
+      "get": {
+        "operationId": "getOperatorWorkspacesDeleteVerify",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Spec 203 B4, Phase 8: counts again and writes the verdict to the deletion journal. Answers as delete, without evicted; status is verified_zero, or incomplete with the tables that are not empty in leftover. 404: no delete of this workspace was journaled. operatorAuth: a Google id token of the env's service account. 403 protected_workspace: t1, csitea, system, the operator, apex and instance admin workspaces are never deleted."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "summary": "Count again after a workspace delete",
+        "tags": [
+          "operator"
+        ],
+        "x-role": "operator"
+      }
+    },
+    "/v1/operator/workspaces/{id}/freeze": {
+      "post": {
+        "operationId": "postOperatorWorkspacesFreeze",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Spec 203 B4, Phase 2: suspends the workspace, revokes every pin and open join token, turns its box joins off, closes its box and browser sockets here and drops its upload tokens. Answers counts only: {workspace_id, suspended_at, revoked_boxes, revoked_join_tokens, closed_box_sockets, closed_wui_sockets, dropped_upload_tokens, evicted_cached_files}. Run again, it keeps the first suspended_at. Body {workspace_id, confirm_workspace_id, owner_go}: both ids must equal the URL's byte for byte (400 workspace_id_mismatch); owner_go is the id of the owner's go message, a UUID or its first 8 characters, optional only on lde and dev (400 owner_go_required). operatorAuth: a Google id token of the env's service account. 403 protected_workspace: t1, csitea, system, the operator, apex and instance admin workspaces are never deleted."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "summary": "Freeze a workspace before its delete",
+        "tags": [
+          "operator"
+        ],
+        "x-role": "operator"
+      }
+    },
     "/v1/operator/workspaces/{id}/join-tokens": {
       "post": {
         "operationId": "postOperatorWorkspacesJoinTokens",

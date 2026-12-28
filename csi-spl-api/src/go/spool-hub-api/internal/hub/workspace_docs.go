@@ -93,6 +93,18 @@ func (d *WorkspaceDocs) Store(ctx context.Context, tenant string) (blob.Store, e
 	return s, nil
 }
 
+// Forget closes and drops tenant's store; the next Store call opens it again.
+func (d *WorkspaceDocs) Forget(tenant string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	s, ok := d.stores[tenant]
+	if !ok {
+		return nil
+	}
+	delete(d.stores, tenant)
+	return s.Close()
+}
+
 // Close closes every opened store.
 func (d *WorkspaceDocs) Close() error {
 	d.mu.Lock()

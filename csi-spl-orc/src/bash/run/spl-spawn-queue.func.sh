@@ -237,8 +237,8 @@ spl_spawn_q_rows_of() {  # RAW [any]
   local now open rows
   now="$(date -u +%s)"
   open="$(spl_spawn_q_p1_open_of "$1")"
-  rows="$(jq -e -c --argjson now "$now" --argjson o "$open" --arg any "${2:-}" '
-    def secs: if . == null or . == "" then null else (sub("\\.[0-9]+"; "") | fromdateiso8601) end;
+  rows="$(TZ=UTC jq -e -c --argjson now "$now" --argjson o "$open" --arg any "${2:-}" '
+    def secs: if . == null or . == "" then null else (sub("\\.[0-9]+"; "") | fromdateiso8601) end; # TZ=UTC jq
     [.asks[] | select($any == "any" or .state == "queued" or (.state == "acked" and (.enqueued_at // "") != ""))
      | . + {wait_s: ((.enqueued_at | secs) as $e | if $e == null then null else $now - $e end),
             p1_open: ($o | if . == null then null else {discussions, issues} end)}]
@@ -336,7 +336,7 @@ spl_spawn_q_p1_links() {  # ROWS [lanes]
     spl_spawn_place_pin_r "$slug"
     ids[i]="$id" revs[i]="$rev" owns[i]="$own" slugs[i]="$PIN_SLUG" keys[i]="$key" holds[i]="$hold" afters[i]="$t" root[i]=""
     [[ "$prio" != 1 ]] || { root[i]="$w"; [[ -z "$t" ]] || todo+=("$i"); }
-  done < <(jq -r --argjson lock "$(spl_spawn_q_p1_lock)" "$(spl_spawn_q_eprio_jq) $(spl_spawn_q_p1_jq) $(spl_spawn_place_review_row_jq)"'
+  done < <(TZ=UTC jq -r --argjson lock "$(spl_spawn_q_p1_lock)" "$(spl_spawn_q_eprio_jq) $(spl_spawn_q_p1_jq) $(spl_spawn_place_review_row_jq)"'
     [.[] | select(.state == "queued" or (.state == "acked" and (.enqueued_at // "") != "" and spl_p1_placing($lock)))]
     | sort_by((if eprio == 1 then 0 else 1 end), .position // 0) | .[]
     | (if (revrow and (rslug | test("-panel-seat-no-") | not)) or rewriterow then 1 else 0 end) as $r
@@ -439,7 +439,7 @@ spl_spawn_q_p1_r() {  # ROWS
   spl_spawn_q_place_load
   jq -e 'type == "array"' >/dev/null 2>&1 <<<"$1" ||
     { do_log "WARN PRIO-01 first (SPL-8310): the queue rows could not be read: every row below priority 1 holds" >&2; REPLY="the queue rows could not be read"; return 0; }
-  lines="$(jq -r --argjson lock "$(spl_spawn_q_p1_lock)" "$(spl_spawn_q_eprio_jq) $(spl_spawn_q_p1_jq)"'[.[] | select(eprio == 1 and (.state == "queued" or (.state == "acked" and (.enqueued_at // "") != "" and spl_p1_placing($lock))))]
+  lines="$(TZ=UTC jq -r --argjson lock "$(spl_spawn_q_p1_lock)" "$(spl_spawn_q_eprio_jq) $(spl_spawn_q_p1_jq)"'[.[] | select(eprio == 1 and (.state == "queued" or (.state == "acked" and (.enqueued_at // "") != "" and spl_p1_placing($lock))))]
     | sort_by(.enqueued_at // "", .position // 0) | .[] | [.ask_id, (.placement // ""), tojson] | join("\u001f")' <<<"$1" 2>/dev/null)" ||
     { do_log "WARN PRIO-01 first (SPL-8310): a queue row could not be read: every row below priority 1 holds" >&2; REPLY="a queue row could not be read"; return 0; }
   while IFS=$'\x1f' read -r id slug row; do  # not a tab: IFS whitespace folds an empty placement
@@ -656,7 +656,7 @@ spl_spawn_q_p1_lock() {
 # last write (updated_at, else raised_at) is under LOCK seconds old; a row
 # with neither time is still placing (the gate fails closed).
 spl_spawn_q_p1_jq() {
-  printf '%s' 'def spl_p1_placing($l): ([.updated_at, .raised_at] | map(select(. != null and . != "") | sub("\\.[0-9]+"; "") | fromdateiso8601) | max) as $u | ($u == null or (now - $u) < $l); '
+  printf '%s' 'def spl_p1_placing($l): ([.updated_at, .raised_at] | map(select(. != null and . != "") | sub("\\.[0-9]+"; "") | fromdateiso8601) | max) as $u | ($u == null or (now - $u) < $l); ' # TZ=UTC jq
 }
 
 # SPL_SPAWN_P1_EXEMPT = the ask ids of ROWS below priority 1 that a
@@ -686,7 +686,7 @@ spl_spawn_q_p1_pre() {  # ROWS
     spl_spawn_place_pin_r "$slug"
     if [[ "$prio" == 1 ]]; then read -r -a tt <<<"$t"; todo+=("${tt[@]}"); continue; fi
     ids+=("$id") slugs+=("${PIN_SLUG}") keys+=("$key") afters+=("$t")
-  done < <(jq -r --argjson lock "$(spl_spawn_q_p1_lock)" "$(spl_spawn_q_eprio_jq) $(spl_spawn_q_p1_jq)"'.[] | select(.state == "queued" or (.state == "acked" and (.enqueued_at // "") != "" and spl_p1_placing($lock)))
+  done < <(TZ=UTC jq -r --argjson lock "$(spl_spawn_q_p1_lock)" "$(spl_spawn_q_eprio_jq) $(spl_spawn_q_p1_jq)"'.[] | select(.state == "queued" or (.state == "acked" and (.enqueued_at // "") != "" and spl_p1_placing($lock)))
     | [.ask_id, (eprio | tostring), ((.placement // "") | sub("^[^:]*:"; "")), (.issue_key // ""), (.hold_reason // "" | gsub("[\u001f\n]"; " "))] | join("\u001f")' <<<"$1" 2>/dev/null)
   for (( n = 0; n < ${#todo[@]} && n < 64; n++ )); do
     t="${todo[n]}"

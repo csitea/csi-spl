@@ -87,8 +87,8 @@ lane_backfill_window_only() {
   local ids id wt br repo scope root="${SPOOL_ROOT:-/var/spool-hub}" grace="${LANE_DONE_GRACE_S:-900}"
   if [[ -n "${LANE_BACKFILL_LIVE_IDS+x}" ]]; then ids="$LANE_BACKFILL_LIVE_IDS"; else ids="$(spl_lane_live_here | jq -r '.[]?' 2>/dev/null)"; fi
   for id in $ids; do
-    jq -e --arg i "$id" --arg b "$LANE_BOX" --argjson g "$grace" '[.lanes[]? | select(.agent_id == $i and .agent_box == $b)
-      | select(.state == "live" or ((.updated_at // "" | sub("\\.[0-9]+"; "") | fromdateiso8601? // now) > now - $g))] | length == 0' <<<"$1" >/dev/null 2>&1 || continue
+    TZ=UTC jq -e --arg i "$id" --arg b "$LANE_BOX" --argjson g "$grace" '[.lanes[]? | select(.agent_id == $i and .agent_box == $b)
+      | select(.state == "live" or ((.updated_at // "" | sub("\\.[0-9]+"; "") | fromdateiso8601? // now) > now - $g))] | length == 0' <<<"$1" >/dev/null 2>&1 || continue # TZ=UTC jq
     wt="$(awk -F'\t' -v i="$id" '$1 == i {w = $4} END {print w}' "$root/registry.tsv" 2>/dev/null)" br="" repo=""
     if [[ -d "$wt" ]]; then
       br="$(git -c safe.directory='*' -C "$wt" rev-parse --abbrev-ref HEAD 2>/dev/null)"

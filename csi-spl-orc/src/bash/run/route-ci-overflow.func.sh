@@ -60,16 +60,16 @@ _rco_hosted_wait() {
   # a job queued 24 h, so it holds no queued job. Ghost runs stuck "queued"
   # with 0 jobs (15 since 11-11) cost one jobs call each, every tick.
   for st in queued in_progress; do
-    t="$(_rco_gh api "repos/{owner}/{repo}/actions/runs?status=$st&per_page=100" --jq '.workflow_runs[]
-      | select((.run_started_at // .created_at // "") as $s | $s == "" or ($s | sub("\\.[0-9]+Z$";"Z") | fromdate) > (now - 86400)) | .id' 2>/dev/null)" || return 1
+    t="$(TZ=UTC _rco_gh api "repos/{owner}/{repo}/actions/runs?status=$st&per_page=100" --jq '.workflow_runs[]
+      | select((.run_started_at // .created_at // "") as $s | $s == "" or ($s | sub("\\.[0-9]+Z$";"Z") | fromdate) > (now - 86400)) | .id' 2>/dev/null)" || return 1 # TZ=UTC jq
     ids+="$t"$'\n'
   done
   while read -r id; do
     [[ "$id" =~ ^[0-9]+$ ]] || continue
     ((n++ >= max)) && break
-    t="$(_rco_gh api "repos/{owner}/{repo}/actions/runs/$id/jobs?per_page=100" --jq '[.jobs[] | select(.status == "queued")]
+    t="$(TZ=UTC _rco_gh api "repos/{owner}/{repo}/actions/runs/$id/jobs?per_page=100" --jq '[.jobs[] | select(.status == "queued")]
       | ([.[] | select((.labels // []) | index("self-hosted") | not)
-        | (.created_at // .started_at) | sub("\\.[0-9]+Z$";"Z") | fromdate] | min // "") as $m
+        | (.created_at // .started_at) | sub("\\.[0-9]+Z$";"Z") | fromdate] | min // "") as $m # TZ=UTC jq
       | ([.[] | select((.labels // []) | index("self-hosted"))] | length) as $s
       | "\($m)|\($s)"' 2>/dev/null)" || return 1
     IFS='|' read -r t s <<<"$t"

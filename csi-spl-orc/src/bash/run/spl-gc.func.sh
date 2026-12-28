@@ -521,7 +521,7 @@ spl_gc_frozen() {
   line="$(grep -m1 '^LAND FREEZE' "$b" 2>/dev/null)" || return 1
   t0="$(stat -c %Y "$b" 2>/dev/null || echo 0)"
   while IFS= read -r f; do
-    jq -e --argjson t0 "$t0" '(.from | test("^[acgmoq]-00[23](@|$)")) and (.ts | sub("[.][0-9]+"; "") | fromdateiso8601) >= $t0
+    TZ=UTC jq -e --argjson t0 "$t0" '(.from | test("^[acgmoq]-00[23](@|$)")) and (.ts | sub("[.][0-9]+"; "") | fromdateiso8601) >= $t0
       and (.body | test("^([acgmoq]-00[23][@ ,(][^:]*: *)?RELEASE(?! (ORDER|NOTES))([ ,.:(]|$)"))' "$f" >/dev/null 2>&1 && return 1
   done < <(grep -rlsw --include='*.json' RELEASE "$d/inbox" "$d/archive" || true)
   printf '%s\n' "${line:0:160}"

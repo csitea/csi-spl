@@ -61,8 +61,8 @@ spl_wd_grok_read() {
     [ -n "$sid" ] && [ -f "$d/$sid/events.jsonl" ] && f="$d/$sid/events.jsonl"
     [ -n "$f" ] || f="$(find "$d" -mindepth 2 -maxdepth 2 -name events.jsonl -printf "%T@ %p\n" 2>/dev/null | sort -n | tail -1 | cut -d" " -f2-)"
     [ -n "$f" ] && [ -r "$f" ] || exit 0
-    tail -n "$4" "$f" | jq -Rrn "
-      def ep: (.ts // \"\") | sub(\"\\\\.[0-9]+\"; \"\") | (try fromdateiso8601 catch null);
+    tail -n "$4" "$f" | TZ=UTC jq -Rrn "
+      def ep: (.ts // \"\") | sub(\"\\\\.[0-9]+\"; \"\") | (try fromdateiso8601 catch null); # TZ=UTC jq
       reduce (inputs | fromjson? // empty | select(type == \"object\")) as \$e ({p: [], e: null};
         if \$e.type == \"permission_requested\" then .p += [{t: (\$e | ep), tool: (\$e.tool_name // \"-\")}]
         elif \$e.type == \"permission_resolved\" then

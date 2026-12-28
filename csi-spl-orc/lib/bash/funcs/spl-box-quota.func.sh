@@ -205,12 +205,12 @@ spl_box_quota_probe_at() {
 spl_box_quota_cache_read() {
   local now="${1:-$(date +%s)}" max="${LANE_QUOTA_CACHE_MAX_S:-21600}"
   [[ "$max" =~ ^[0-9]+$ ]] || max=21600
-  jq -r --argjson now "$now" --argjson max "$max" '
+  TZ=UTC jq -r --argjson now "$now" --argjson max "$max" '
     (.cachedUsageUtilization // {}) as $c | ($c.utilization.seven_day // {}) as $w
     | select($c.accountUuid != null and $c.accountUuid == .oauthAccount.accountUuid)
     | select(($c.fetchedAtMs | type) == "number" and ($now - $c.fetchedAtMs / 1000) < $max)
     | select(($w.utilization | type) == "number" and ($w.resets_at | type) == "string")
-    | ($w.resets_at | sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601) as $at
+    | ($w.resets_at | sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601) as $at # TZ=UTC jq
     | select($at > $now)
     | "\([$w.utilization | floor, 100] | min)@\($at)"' 2>/dev/null |
     if [[ "${BOX_QUOTA_RESET:-0}" == 1 ]]; then cat; else sed 's/@.*//'; fi
@@ -355,8 +355,8 @@ spl_box_quota_usage_fetch() {
   read -r code ra _ <<<"$(tail -n 1 <<<"$out")"
   [[ "${code:-}" =~ ^[0-9]{3}$ ]] || code=000
   [[ "${ra:-}" =~ ^[0-9]+$ ]] || ra=-
-  v="$(sed '$d' <<<"$out" | jq -r '.seven_day // {} | select((.utilization | type) == "number" and (.resets_at | type) == "string")
-    | "\([[.utilization | floor, 100] | min, 0] | max)@\(.resets_at | sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601)"' 2>/dev/null)"
+  v="$(sed '$d' <<<"$out" | TZ=UTC jq -r '.seven_day // {} | select((.utilization | type) == "number" and (.resets_at | type) == "string")
+    | "\([[.utilization | floor, 100] | min, 0] | max)@\(.resets_at | sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601)"' 2>/dev/null)" # TZ=UTC jq
   [[ "$v" =~ ^[0-9]+@[0-9]+$ ]] || v=-
   echo "$ak $code $ra $v"
 }
@@ -500,8 +500,8 @@ spl_box_quota_borrow() {
 spl_box_quota_grok_read() {
   local now="${1:-$(date +%s)}" max="${LANE_QUOTA_GROK_LOG_MAX_S:-$(spl_box_quota_lapse_s)}"
   [[ "$max" =~ ^[0-9]+$ ]] || max="$(spl_box_quota_lapse_s)"
-  { grep -F '"billing: fetched credits config"' || true; } | tail -n 1 | jq -r --argjson now "$now" --argjson max "$max" '
-    def ep: sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601;
+  { grep -F '"billing: fetched credits config"' || true; } | tail -n 1 | TZ=UTC jq -r --argjson now "$now" --argjson max "$max" '
+    def ep: sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601; # TZ=UTC jq
     (.ctx.config // {}) as $c
     | (if ($c.creditUsagePercent | type) == "number" then $c.creditUsagePercent
        elif $c.creditUsagePercent == null and (($c.currentPeriod.start // "") | type) == "string"

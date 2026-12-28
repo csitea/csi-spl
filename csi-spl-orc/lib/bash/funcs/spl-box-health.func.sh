@@ -83,9 +83,9 @@ spl_box_health_since() { echo "$(( (BH_HOLD_S + BH_WINDOW_S) / 60 + 1 ))m"; }
 spl_box_health_verdicts() {
   # an empty answer is no answer: under -e jq 1.6 exits 0 on it, jq 1.7 exits 4 (SPL-8637)
   [[ "$1" == *[![:space:]]* ]] && jq -e 'type == "object" and (.rows | type == "array")' >/dev/null 2>&1 <<<"$1" || return 1
-  jq -c --argjson w "$BH_WINDOW_S" --argjson pct "$BH_MIN_PCT" --argjson bs "$BH_BEAT_S" \
+  TZ=UTC jq -c --argjson w "$BH_WINDOW_S" --argjson pct "$BH_MIN_PCT" --argjson bs "$BH_BEAT_S" \
     --argjson gap "$BH_MAX_GAP_S" --argjson hold "${2:-$BH_HOLD_S}" --argjson good "${3:-0}" '
-    def epoch: sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | (try fromdateiso8601 catch null);
+    def epoch: sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | (try fromdateiso8601 catch null); # TZ=UTC jq
     ($w / $bs * $pct / 100) as $need
     # a degraded why prints a comparison only for the rule that fired (SPL-4200:
     # "47 beats in 10m < 30" was the gap rule, worded as the count rule)

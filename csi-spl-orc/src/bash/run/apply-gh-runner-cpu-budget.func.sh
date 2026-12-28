@@ -223,8 +223,8 @@ ghrb_gate() {
   [[ "$GHRB_GATE_FLOOR" == 0 && "$GHRB_RESERVE" == 0 && "$GHRB_CI_WEIGHT" == 0 ]] && return 0
   got="$(cd "$(dirname "${BASH_SOURCE[0]}")" && timeout 20 ${CPU_BUDGET_GH:-gh} api \
     "repos/{owner}/{repo}/actions/workflows/$wf/runs?branch=$br&event=push&per_page=100" 2>/dev/null |
-    jq -r '[.workflow_runs[]] | "\([.[] | select(.conclusion == "success" or .conclusion == "failure")
-      | .updated_at | fromdate] | max // 0) \([.[] | select(.status != "completed")] | length)"' 2>/dev/null)"
+    TZ=UTC jq -r '[.workflow_runs[]] | "\([.[] | select(.conclusion == "success" or .conclusion == "failure")
+      | .updated_at | fromdate] | max // 0) \([.[] | select(.status != "completed")] | length)"' 2>/dev/null)" # TZ=UTC jq
   [[ "$got" =~ ^([0-9]+)\ ([0-9]+)$ ]] || { echo "WARN gate $wf on $br: the runs query failed, no gate floor"; return 0; }
   last="${BASH_REMATCH[1]}" wait="${BASH_REMATCH[2]}" GHRB_GATE_WAIT="${BASH_REMATCH[2]}"
   age=never

@@ -75,7 +75,7 @@ spl_spawn_place_learn() {
 
 # "<box>\t<ISO time>\t<load5, or s for a start>" lines on stdin -> the fit.
 spl_spawn_place_learn_fit() {
-  jq -R -s -r '[split("\n")[] | select(length > 0) | split("\t") | {b: .[0], t: (.[1] | sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | try fromdateiso8601 catch null), v: .[2]} | select(.t != null)]
+  TZ=UTC jq -R -s -r '[split("\n")[] | select(length > 0) | split("\t") | {b: .[0], t: (.[1] | sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | try fromdateiso8601 catch null), v: .[2]} | select(.t != null)]
     | group_by(.b)[] | .[0].b as $b
     | ([.[] | select(.v != "s")] | sort_by(.t)) as $l | ([.[] | select(.v == "s") | .t]) as $s
     | [range(0; $l | length) as $i | $l[$i] as $a | (first($l[$i + 1:$i + 6][] | select(.t - $a.t >= 540 and .t - $a.t <= 780)) // empty) as $z

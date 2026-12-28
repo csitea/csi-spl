@@ -290,8 +290,8 @@ spl_spawn_place_fill_coming() {  # BOX
     spl_spawn_place_flight_on "$1"
     spl_spawn_place_failed_unsure "$1" | sed 's/^/ask /'
     awk -F'\t' -v b="@$1" -v t="$since" '$1 >= t && substr($2, length($2) - length(b) + 1) == b { print $2 }' "$d/.place.starts" 2>/dev/null
-    find "$d" -maxdepth 1 -name '*.json' -newermt "@$since" -print0 2>/dev/null | xargs -0 -r jq -r --arg b "$1" --argjson t "$since" '
-      select(.state == "done" and ((.updated_at // "" | sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch 0) >= $t))
+    find "$d" -maxdepth 1 -name '*.json' -newermt "@$since" -print0 2>/dev/null | TZ=UTC xargs -0 -r jq -r --arg b "$1" --argjson t "$since" '
+      select(.state == "done" and ((.updated_at // "" | sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch 0) >= $t)) # TZ=UTC jq
       | .reason // "" | capture("^placed: (?<a>[a-z]-[0-9]{3})@(?<b>[a-z0-9-]+)") | select(.b == $b) | "\(.a)@\(.b)"' 2>/dev/null
   } | sort -u | grep -c .
   return 0

@@ -3571,10 +3571,10 @@ spl_spawn_place_agy_recs() {  # SINCE NOW
     [[ -e "$f" ]] && files+=("$f")
   done
   (( ${#files[@]} )) || return 0
-  jq -r --arg here "$here" --argjson since "$1" --argjson now "$2" '
+  TZ=UTC jq -r --arg here "$here" --argjson since "$1" --argjson now "$2" '
     (.body // "" | capture("^WATCHDOG \\(093 S2 kind=limit\\): (?<id>a-[0-9]+) is on its usage limit until (?<u>[0-9T:-]+Z).* box (?<b>[a-z0-9-]+),")) as $c
-    | select($c.b != $here and ($c.u | fromdate) > $now and ((.ts // "") | try fromdate catch 0) > $since)
-    | "\($c.id)\t\($c.b)\t\($c.u | fromdate)\t\(.msg_id // "" | .[0:8])\t\((.ts // "") | try fromdate catch 0)"' "${files[@]}" 2>/dev/null | sort -u
+    | select($c.b != $here and ($c.u | fromdate) > $now and ((.ts // "") | try fromdate catch 0) > $since) # TZ=UTC jq
+    | "\($c.id)\t\($c.b)\t\($c.u | fromdate)\t\(.msg_id // "" | .[0:8])\t\((.ts // "") | try fromdate catch 0)"' "${files[@]}" 2>/dev/null | sort -u # TZ=UTC jq
 }
 
 # The other boxes whose agy login is on its limit (SPL-4020), one

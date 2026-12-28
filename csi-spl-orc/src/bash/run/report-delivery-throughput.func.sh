@@ -139,8 +139,9 @@ _dt_events() {
   _dt_git_tsv "$lo" "$u" >"$t/git.tsv" && _dt_git_events "$lo" "$u" <"$t/git.tsv" >>"$t/events" \
     || echo DT_GIT_LOG >>"$t/missing"
   if [[ -r "${DT_ISSUE_LINES:-}" ]]; then
-    jq -R -r 'split("\t") | select(length >= 2 and (.[1] | test("^SPL-[0-9]+$")))
-      | "\(.[0] | sub("\\.[0-9]+"; "") | fromdateiso8601? // empty) \(.[1]) iline -"' \
+    TZ=UTC jq -R -r 'split("\t") | select(length >= 2 and (.[1] | test("^SPL-[0-9]+$")))
+      | "\(.[0] | sub("\\.[0-9]+"; "") | fromdateiso8601? // empty) \(.[1]) iline -" # TZ=UTC jq
+        ' \
       <"$DT_ISSUE_LINES" >>"$t/events"
   else echo DT_ISSUE_LINES >>"$t/missing"; fi
 }
@@ -158,13 +159,13 @@ _dt_jq_keys() {
   printf '%s' 'def keys_of($t): ([(.body // "") | scan("SPL-[0-9]+")] | unique) as $k
   | if ($k | length) > 2 then [] elif ($k | length) > 0 then $k
     else [($t // "") | ascii_downcase | scan("spl-?([0-9]+)") | "SPL-\(.[0])"] | unique | .[0:1] end;
-  def ep: sub("\\.[0-9]+"; "") | fromdateiso8601? // empty;'
+  def ep: sub("\\.[0-9]+"; "") | fromdateiso8601? // empty;' # TZ=UTC jq
 }
 
 # _dt_msg_events <lo> <until> - stdin spool messages -> pass / go / accepted /
 # seat / instr events, each msg_id once.
 _dt_msg_events() {
-  jq -n -r --argjson lo "$1" --argjson u "$2" "$(_dt_jq_keys)"'
+  TZ=UTC jq -n -r --argjson lo "$1" --argjson u "$2" "$(_dt_jq_keys)"'
     [inputs | objects | (.ts // "" | ep) as $e | select($e != null and $e >= $lo and $e < $u) | . + {e: $e}]
     | unique_by(.msg_id // tostring) | .[]
     | . as $m | ((.body // "") | ltrimstr(" ") | split(" ")[0] | gsub("[:,.]$"; "")) as $w
@@ -179,7 +180,7 @@ _dt_msg_events() {
 # _dt_ask_events <lo> <until> - stdin asks book rows -> ask (created_at) and
 # placed (updated_at of an ask done with reason "placed: ...") events.
 _dt_ask_events() {
-  jq -n -r --argjson lo "$1" --argjson u "$2" "$(_dt_jq_keys)"'
+  TZ=UTC jq -n -r --argjson lo "$1" --argjson u "$2" "$(_dt_jq_keys)"'
     [inputs | objects | select(.ask_id != null)] | unique_by(.ask_id) | .[]
     | . + {body: (.summary // "")} | . as $a | keys_of($a.topic)[] as $k
     | ((.created_at // "" | ep) as $e | select($e != null and $e >= $lo and $e < $u) | "\($e) \($k) ask -"),
@@ -281,8 +282,9 @@ _dt_red() {
       --json updatedAt,status,conclusion) >"$runs" 2>/dev/null || rm -f "$runs"
   fi
   [[ -s "$runs" ]] || { _dt_na "F5 red" DT_CI_RUNS; return 0; }
-  jq -r '.[] | select(.status == "completed" and (.conclusion == "success" or .conclusion == "failure"))
-    | "\(.updatedAt | sub("\\.[0-9]+"; "") | fromdateiso8601) \(.conclusion)"' "$runs" | sort -n \
+  TZ=UTC jq -r '.[] | select(.status == "completed" and (.conclusion == "success" or .conclusion == "failure"))
+    | "\(.updatedAt | sub("\\.[0-9]+"; "") | fromdateiso8601) \(.conclusion)" # TZ=UTC jq
+      ' "$runs" | sort -n \
     | awk -v s="$2" -v u="$3" '
       function close_ep(e) { if (e > u) e = u; a = st > s ? st : s; if (e > a) { h += e - a; ep++; if (e - st > 3600) long++ } red = 0 }
       $1 >= u { next }

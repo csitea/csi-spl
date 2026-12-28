@@ -62,8 +62,8 @@ run() {
     bash -c 'source "$FUNC"; do_spl_token_burn_grok_backfill' 2>&1
 }
 # b <agent> -> "<minute offset from M> in out cache_read cache_write" per bucket, ';'-joined
-b() { jq -r --arg a "$1" --argjson m "$M" '.samples[] | select(.agent_id == $a) |
-  "\((.minute | fromdate) - $m) \(.tokens_in) \(.tokens_out) \(.cache_read) \(.cache_write)"' "$S"/backfill/frame-*.json | paste -sd';'; }
+b() { TZ=UTC jq -r --arg a "$1" --argjson m "$M" '.samples[] | select(.agent_id == $a) |
+  "\((.minute | fromdate) - $m) \(.tokens_in) \(.tokens_out) \(.cache_read) \(.cache_write)"' "$S"/backfill/frame-*.json | paste -sd';'; } # TZ=UTC jq
 
 out="$(run)"; rc=$?
 # g-401: the turns at M+5 and M+20 share minute M, s2's at M+30 too: one bucket

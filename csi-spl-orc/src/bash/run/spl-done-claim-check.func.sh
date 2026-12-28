@@ -328,8 +328,8 @@ spl_done_claim_results() {
   find "$root" -mindepth 3 -maxdepth 3 \( -path '*/inbox/*' -o -path '*/archive/*' -o -path '*/outbox/*' \) \
     -name '*.json' -mmin "-$mins" -print0 2>/dev/null |
     xargs -0 -r grep -lZE '"kind": *"result"' 2>/dev/null |
-    xargs -0 -r jq -r 'select(.kind == "result" and (.msg_id | type) == "string" and (.from | type) == "string")
-      | [.msg_id, .from, (((.ts // "") | sub("\\.[0-9]+"; "") | fromdateiso8601?) // 0 | tostring),
+    TZ=UTC xargs -0 -r jq -r 'select(.kind == "result" and (.msg_id | type) == "string" and (.from | type) == "string")
+      | [.msg_id, .from, (((.ts // "") | sub("\\.[0-9]+"; "") | fromdateiso8601?) // 0 | tostring), # TZ=UTC jq
          (.ts // ""), (.task_id // ""), ((.body // "") | gsub("[\t\r]"; " ") | gsub("\n"; "\u001f")), ((.to // "") | tostring)] | @tsv' 2>/dev/null |
     awk -F'\t' -v lo="$lo" -v hi="$hi" -v box="$box" -v seen="$seen" '
       BEGIN { while ((getline l < seen) > 0) done[l] = 1 }

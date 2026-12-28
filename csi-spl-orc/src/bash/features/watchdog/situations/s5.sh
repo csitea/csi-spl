@@ -11,8 +11,8 @@ if [[ "$0" == */* ]]; then WD_SDIR="${0%/*}"; else WD_SDIR=.; fi
 # shellcheck source=lib.inc.sh
 . "${WD_SDIR:-/}/lib.inc.sh"
 [[ -n "$WD_PID" ]] && wd_has heartbeat || exit 0
-jq -r --argjson n "${WD_LOOP_N:-5}" '
-  def ep: try (sub("\\.[0-9]+"; "") | fromdateiso8601) catch null;
+TZ=UTC jq -r --argjson n "${WD_LOOP_N:-5}" '
+  def ep: try (sub("\\.[0-9]+"; "") | fromdateiso8601) catch null; # TZ=UTC jq
   ((.turn_since // "") | ep) as $t
   | [(.calls // [])[-8:][] | select(type == "object")
       | select($t == null or ((.ts // "") | ep) == null or ((.ts // "") | ep) >= $t)] as $c

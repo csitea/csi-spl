@@ -215,8 +215,8 @@ spl_asks_rows() {
   fi
   # the hub's book goes in on stdin, never as an argument: past ARG_MAX (or
   # 128 KiB in one argument) exec fails with "Argument list too long"
-  jq -c --argjson ok "$ok" --arg role "${ASKS_ROLE:-orch}" --argjson now "$now" --slurpfile loc <(spool_ask_journal_list) '
-    def secs: if . == null or . == "" then null else (sub("\\.[0-9]+"; "") | fromdateiso8601) end;
+  TZ=UTC jq -c --argjson ok "$ok" --arg role "${ASKS_ROLE:-orch}" --argjson now "$now" --slurpfile loc <(spool_ask_journal_list) '
+    def secs: if . == null or . == "" then null else (sub("\\.[0-9]+"; "") | fromdateiso8601) end; # TZ=UTC jq
     def shut: .state == "done" or .state == "declined" or .state == "dead";
     ([ $loc[] | select(type == "object" and (.ask_id | type) == "string" and .synced == false and shut) | {key: .ask_id, value: .} ] | from_entries) as $closed
     | map(. + {src: "hub"} | ($closed[.ask_id] // null) as $j

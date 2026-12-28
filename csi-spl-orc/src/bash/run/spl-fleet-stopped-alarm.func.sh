@@ -137,8 +137,8 @@ spl_fsa_land() {
 spl_fsa_loads() {
   local fresh="${FLEET_STOPPED_SAMPLE_MIN:-15}" out
   out="$(spl_lane_spool box-stats list --since "${fresh}m" 2>/dev/null)" || return 1
-  jq -e -c --argjson now "$FSA_NOW" --argjson max "$(( fresh * 60 ))" '
-    [.rows[] | . + {t: (.at | sub("\\.[0-9]+"; "") | fromdateiso8601)}
+  TZ=UTC jq -e -c --argjson now "$FSA_NOW" --argjson max "$(( fresh * 60 ))" '
+    [.rows[] | . + {t: (.at | sub("\\.[0-9]+"; "") | fromdateiso8601)} # TZ=UTC jq
      | select(.cpus > 0 and $now - .t <= $max and .t <= $now)]
     | group_by(.box) | map(max_by(.t) | {box, pct: (.load5 * 100 / .cpus)})
     | select(length > 0)' <<<"$out" 2>/dev/null
@@ -198,8 +198,9 @@ spl_fsa_told() {  # CHAN
   [[ -n "$FSA_WHO" ]] || return 2
   out="$(spl_lane_spool topics --as "$FSA_WHO" --channel "$1" --limit 100 --json 2>/dev/null)" || return 2
   jq -e '.topics | type == "array"' >/dev/null 2>&1 <<<"$out" || return 2
-  jq -e --argjson mark "$mark" 'any(.topics[];
-      (.subject | capture("^\\*\\*FLEET STOPPED\\*\\* at (?<t>[^ ]+Z):")? | .t | try fromdateiso8601 catch 0) > $mark)' \
+  TZ=UTC jq -e --argjson mark "$mark" 'any(.topics[];
+      (.subject | capture("^\\*\\*FLEET STOPPED\\*\\* at (?<t>[^ ]+Z):")? | .t | try fromdateiso8601 catch 0) > $mark) # TZ=UTC jq
+      ' \
     >/dev/null 2>&1 <<<"$out"
 }
 

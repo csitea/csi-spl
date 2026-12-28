@@ -44,8 +44,8 @@ login_stale() {
 }
 # the epoch of the transcript's last claude assistant entry (wd_last_turn's)
 last_turn_ts() {
-  jq -Rrn '
-    def ts: (.timestamp // "") | sub("\\.[0-9]+"; "") | (try fromdateiso8601 catch null);
+  TZ=UTC jq -Rrn '
+    def ts: (.timestamp // "") | sub("\\.[0-9]+"; "") | (try fromdateiso8601 catch null); # TZ=UTC jq
     [inputs | fromjson? // empty | select(type == "object" and .type == "assistant" and .grok == null and .agy == null)]
     | last // empty | ts // empty | floor' "$WD_CTX/transcript" 2>/dev/null
   return 0

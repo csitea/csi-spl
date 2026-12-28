@@ -382,11 +382,11 @@ CARD_REFLECTION_RX="^Lane brief: the night.s reflection"
 # left out: a topic where only such an issue moved gets no card change.
 card_rows() {
   local now="${CARD_NOW:-$(date +%s)}" win="${CARD_WINDOW_H:-24}"
-  jq -c --argjson since "$(( now - win * 3600 ))" --argjson asked "${2:-[]}" --arg rx "$CARD_REFLECTION_RX" '.result as $r
+  TZ=UTC jq -c --argjson since "$(( now - win * 3600 ))" --argjson asked "${2:-[]}" --arg rx "$CARD_REFLECTION_RX" '.result as $r
     | [$r.issues[]? | select((.kind // "issue") == "issue" and ((.title // "") | test($rx) | not)) | . as $i
        | (.discussions // [])[] | select(.task_id != ($r.default_discussion // ""))
        | {topic: .task_id, key: $i.key, status: $i.status, title: ($i.title // "" | gsub("[\t\n|]"; " ")),
-          at: (($i.updated_at // "") | sub("\\.[0-9]+"; "") | (fromdateiso8601? // 0))}]
+          at: (($i.updated_at // "") | sub("\\.[0-9]+"; "") | (fromdateiso8601? // 0))}] # TZ=UTC jq
     | ([.[] | select(.at >= $since) | .topic] + $asked | unique) as $moved
     | [.[] | select(.topic as $t | $moved | index($t))]
     | sort_by(.key | ltrimstr("SPL-") | tonumber? // 0)' <<<"$1"
@@ -487,8 +487,8 @@ _card_array() {
 # moved inside the window, the default discussion left out, as a JSON array.
 card_ask_topics() {
   local now="${CARD_NOW:-$(date +%s)}" win="${CARD_WINDOW_H:-24}"
-  jq -c --argjson since "$(( now - win * 3600 ))" --arg dflt "$(jq -r '.result.default_discussion // ""' <<<"$1")" \
-    '[.[] | select(.discussion != $dflt and ((.updated_at | sub("\\.[0-9]+"; "") | fromdateiso8601? // 0) >= $since))
+  TZ=UTC jq -c --argjson since "$(( now - win * 3600 ))" --arg dflt "$(jq -r '.result.default_discussion // ""' <<<"$1")" \
+    '[.[] | select(.discussion != $dflt and ((.updated_at | sub("\\.[0-9]+"; "") | fromdateiso8601? // 0) >= $since)) # TZ=UTC jq
       | .discussion] | unique' <<<"$CARD_ASKS"
 }
 

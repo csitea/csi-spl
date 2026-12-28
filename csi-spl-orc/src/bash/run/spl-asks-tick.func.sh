@@ -377,10 +377,10 @@ spl_asks_fallback_body() {  # HOLDER DUE N
 spl_asks_fallback_alert() {  # HOLDER ROWS FALLBACK_SEATS
   local holder="$1" stuck n=0 text="" none=false
   [[ -z "$3" ]] && none=true
-  stuck="$(jq -c --argjson m "$(( ${ASKS_ALERT_MIN:-${ASKS_OWNER_MIN:-60}} * 60 ))" --argjson o "$(( ${ASKS_OWNER_MIN:-60} * 60 ))" --argjson none "$none" '
+  stuck="$(TZ=UTC jq -c --argjson m "$(( ${ASKS_ALERT_MIN:-${ASKS_OWNER_MIN:-60}} * 60 ))" --argjson o "$(( ${ASKS_OWNER_MIN:-60} * 60 ))" --argjson none "$none" '
     [.[] | select(.state == "open")
-      | ((.created_at // "") | try fromdateiso8601 catch 0) as $c | ($c + (.age_s // 0)) as $t
-      | ((.escalated_at // "") | if . == "" then null else (try fromdateiso8601 catch null) end) as $e
+      | ((.created_at // "") | try fromdateiso8601 catch 0) as $c | ($c + (.age_s // 0)) as $t # TZ=UTC jq
+      | ((.escalated_at // "") | if . == "" then null else (try fromdateiso8601 catch null) end) as $e # TZ=UTC jq
       | select(($e != null and $c > 0 and $t - $e >= $m) or ($none and .age_s >= $o))]' <<<"$2")"
   n="$(jq length <<<"$stuck")"
   if (( n > 0 )); then

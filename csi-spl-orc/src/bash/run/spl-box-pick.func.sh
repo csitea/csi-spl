@@ -524,7 +524,7 @@ spl_box_pick_lane_cap_jq() {
 # another one that may take it is under its band (SPL-9730).
 spl_box_pick_decide() {
   local lc="${18:-}" rm="${19:-null}"; [[ -n "$lc" ]] || lc='{"lpc":0,"lpc_str":"0","seat":false,"counts":{}}'
-  jq -r --argjson seed "$3" --arg since "$4" --argjson over "${5:-200}" --argjson hl "${6:-{\}}" --argjson ci "${7:-{\}}" \
+  TZ=UTC jq -r --argjson seed "$3" --arg since "$4" --argjson over "${5:-200}" --argjson hl "${6:-{\}}" --argjson ci "${7:-{\}}" \
     --argjson cc "${8:-{\"max_agents\":12,\"low\":25,\"high\":50\}}" --argjson nk "${9:-[]}" --arg kind "${10:-}" \
     --argjson wq "${11:-{\}}" --argjson wmax "${12:-90}" --argjson cd "${13:-{\}}" --argjson dk "${14:-{\}}" \
     --argjson dmax "${15:-$SPL_BOX_DISK_HIGH_PCT}" --argjson wy "${16:-{\}}" --argjson ws "${17:-false}" \

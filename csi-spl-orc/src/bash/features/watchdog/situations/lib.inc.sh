@@ -136,8 +136,8 @@ wd_spin_moving() {
 # seat's transcript is its own session (spl_lease_transcript_tail, SPL-1696).
 wd_transcript_progress() {
   wd_has transcript || return 0
-  jq -Rrn '
-    def ts: (.timestamp // "") | sub("\\.[0-9]+"; "") | (try fromdateiso8601 catch null);
+  TZ=UTC jq -Rrn '
+    def ts: (.timestamp // "") | sub("\\.[0-9]+"; "") | (try fromdateiso8601 catch null); # TZ=UTC jq
     [inputs | fromjson? // empty | select(type == "object")
       | select((.type == "assistant" and .isApiErrorMessage != true)
         or (.type == "user" and (.message.content | type) == "array"
@@ -159,8 +159,8 @@ wd_transcript_progress() {
 # (c-269@sat 2026-12-21, wd.log: heartbeat 2076 s old, progress 79 s ago).
 wd_open_tool_since() {
   wd_has transcript || return 0
-  jq -Rrn '
-    def ts: (.timestamp // "") | sub("\\.[0-9]+"; "") | (try fromdateiso8601 catch null);
+  TZ=UTC jq -Rrn '
+    def ts: (.timestamp // "") | sub("\\.[0-9]+"; "") | (try fromdateiso8601 catch null); # TZ=UTC jq
     [inputs | fromjson? // empty | select(type == "object" and (.message.content | type) == "array")] as $e
     | [$e[] | select(.type == "user") | .message.content[] | select(type == "object" and .type == "tool_result") | .tool_use_id] as $done
     | if any($e[]; .type == "assistant") | not then empty

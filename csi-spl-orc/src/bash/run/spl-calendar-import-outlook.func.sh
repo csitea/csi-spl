@@ -71,7 +71,7 @@ _spl_outlook_import_answer() {
 _spl_outlook_import_check() {
   local f="$1" why
   [[ -n "$f" && -f "$f" && -r "$f" ]] || { echo "FATAL IMPORT_FILE is not a readable file: '$f'"; return 1; }
-  why="$(jq -r '
+  why="$(TZ=UTC jq -r '
     def rfc: type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$");
     def day: type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$");
     def bad(e): if (e.source_id // "" | tostring | gsub("\\s"; "")) == "" then "source_id is empty"
@@ -79,7 +79,7 @@ _spl_outlook_import_check() {
         else "an all-day event has day <= end_day, each YYYY-MM-DD" end)
       elif (e.starts_at | rfc | not) then "starts_at is not an RFC 3339 time"
       elif (e.ends_at | rfc | not) then "ends_at is not an RFC 3339 time"
-      elif (e.ends_at | fromdateiso8601? // 0) <= (e.starts_at | fromdateiso8601? // 0) and (e.starts_at | endswith("Z")) and (e.ends_at | endswith("Z"))
+      elif (e.ends_at | fromdateiso8601? // 0) <= (e.starts_at | fromdateiso8601? // 0) and (e.starts_at | endswith("Z")) and (e.ends_at | endswith("Z")) # TZ=UTC jq
         then "ends_at must be after starts_at" else empty end;
     if .format != "spool-hub-outlook-export/1" then "format must be spool-hub-outlook-export/1"
     elif (.from | rfc | not) or (.to | rfc | not) or .from > .to then "from and to must be RFC 3339 times, from <= to"

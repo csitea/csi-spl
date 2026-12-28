@@ -39,8 +39,8 @@ do_spl_evlog_groups() {
   local groups done_at
   groups="$(_spl_evlog_groups_fetch "$kind")" || return 1
   done_at="$(_spl_evlog_groups_done_at "$groups" "$chk")" || return 1
-  jq -nr --argjson g "$groups" --argjson d "$done_at" --arg since "$since" --arg env "$ENV" '
-    def t: if . == null or . == "" then 0 else sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601 end;
+  TZ=UTC jq -nr --argjson g "$groups" --argjson d "$done_at" --arg since "$since" --arg env "$ENV" '
+    def t: if . == null or . == "" then 0 else sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601 end; # TZ=UTC jq
     def growing($d): .issue_key != "" and ((.n > 2 * .issue_n and .n - .issue_n >= 10)
       or (($d[.issue_key] // "") as $c | $c != "" and (.at | t) > ($c | t)));
     (now - 7 * 86400) as $wk

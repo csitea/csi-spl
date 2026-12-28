@@ -161,9 +161,9 @@ spl_spawn_claim_by_slug() {  # ROWS SLUG
     *) echo "claim none several open asks carry slug $2 ($(cut -c1-8 <<<"$open" | tr '\n' ' ')): pass SPAWN_ASK_ID to claim one"; return 0 ;;
   esac
   local last
-  last="$(jq -c --arg s "$2" --argjson since "$(( $(date -u +%s) - mins * 60 ))" "$sel"' |
+  last="$(TZ=UTC jq -c --arg s "$2" --argjson since "$(( $(date -u +%s) - mins * 60 ))" "$sel"' |
     map(select(.state == "done" and ((.reason // "") | startswith("placed: "))
-      and ((.updated_at // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) >= $since)))
+      and ((.updated_at // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) >= $since))) # TZ=UTC jq
     | sort_by(.updated_at) | last // empty' <<<"$1")"
   [[ -z "$last" ]] || ! spl_spawn_claim_seat_gone "$last" || return 0
   if [[ -n "$last" ]]; then
@@ -226,7 +226,7 @@ spl_spawn_claim_seat_gone() {  # ROW
   seat="$(jq -r '.reason // ""' <<<"$1" | sed -n 's/^placed: \([a-z]-[0-9][0-9]*\)@\([a-z0-9][a-z0-9-]*\)\b.*$/\1@\2/p')"
   [[ -n "$seat" ]] || return 1
   id="${seat%@*}" box="${seat#*@}"
-  at="$(jq -r '.updated_at // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0' <<<"$1")"
+  at="$(TZ=UTC jq -r '.updated_at // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0' <<<"$1")"
   [[ "$at" =~ ^[0-9]+$ ]] && (( at > 0 )) || return 1
   if [[ "$box" == "${ASKS_BOX:-}" ]]; then
     ret="$(awk -F'\t' -v i="$id" '$1 == i && $6 ~ /^[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z$/ { print $6 }' "$SPOOL_ROOT/registry.retired.tsv" 2>/dev/null | sort | tail -1)"
@@ -236,10 +236,10 @@ spl_spawn_claim_seat_gone() {  # ROW
     fi
   fi
   if [[ -z "$ev" ]] && lanes="$(spl_lane_hub --fleet "$LANE_FLEET" 2>/dev/null)"; then
-    ev="$(jq -r --arg i "$id" --arg b "$box" --argjson at "$at" '
+    ev="$(TZ=UTC jq -r --arg i "$id" --arg b "$box" --argjson at "$at" '
       [.lanes[]? | select(.agent_id == $i and .agent_box == $b)] as $r
       | if any($r[]; .state != "done") then empty else
-        ($r | map(select(.state == "done" and ((.updated_at // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) >= $at)))
+        ($r | map(select(.state == "done" and ((.updated_at // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) >= $at))) # TZ=UTC jq
         | sort_by(.updated_at) | last // empty | "its hub lane row is done since \(.updated_at)") end' <<<"$lanes" 2>/dev/null)"
   fi
   [[ -n "$ev" ]] || return 1

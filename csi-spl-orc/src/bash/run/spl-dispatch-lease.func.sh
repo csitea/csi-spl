@@ -1631,8 +1631,8 @@ spl_fleet_hub_stalled() {
 spl_fleet_stall_gaps() {
   local b
   b="$(spl_fleet_beats --since "$(spl_box_health_since)" 2>/dev/null)" || return 1
-  jq -er --argjson v "$1" --argjson now "$2" --argjson gap "$BH_MAX_GAP_S" '
-    def epoch: sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | (try fromdateiso8601 catch null);
+  TZ=UTC jq -er --argjson v "$1" --argjson now "$2" --argjson gap "$BH_MAX_GAP_S" '
+    def epoch: sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | (try fromdateiso8601 catch null); # TZ=UTC jq
     [(.rows // [])[] | select(type == "object" and (.box | type) == "string")
       | {box, t: (.beat_at | tostring | epoch)} | select(.t != null)]
     | (group_by(.box) | map({key: .[0].box, value: (map(.t) | sort)}) | from_entries) as $ts
@@ -2376,8 +2376,8 @@ spl_lease_activity() {
   local pid="$1"
   # shellcheck disable=SC2086 # a command line, split on purpose
   [[ -n "${LEASE_ACTIVITY_CMD:-}" ]] && { $LEASE_ACTIVITY_CMD "$pid"; return; }
-  spl_lease_transcript_tail "$pid" | jq -Rrn '
-    def ts: (.timestamp // "") | sub("\\.[0-9]+"; "") | (try fromdateiso8601 catch null);
+  spl_lease_transcript_tail "$pid" | TZ=UTC jq -Rrn '
+    def ts: (.timestamp // "") | sub("\\.[0-9]+"; "") | (try fromdateiso8601 catch null); # TZ=UTC jq
     [inputs | fromjson? // empty | select(type == "object")] as $e
     | ([$e[] | select((.type == "assistant" and .isApiErrorMessage != true)
         or (.type == "user" and (.message.content | type) == "array"

@@ -86,7 +86,7 @@ spl_box_room_jq() {
     def gbs: if . == null then "unknown" else "\(. * 10 | floor / 10) GB" end;
     def ipct: if . < 0 then 0 else floor end;
     def room_cpu($rm; $r):
-      ($r.at // "" | sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch null) as $t
+      ($r.at // "" | sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch null) as $t # TZ=UTC jq
       | if $t == null or now - $t > $rm.cpu_max_age_s then null else $r.cpu_pct end;
     def room_cap($rm; $lc; $b; $r; $max):
       if $rm == null or room_cpu($rm; $r) == null then lane_cap($lc; $b; $r.cpus; $max)

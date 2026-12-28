@@ -130,9 +130,9 @@ spl_spawn_group_ask_id() {  # FLEET EPIC SLUG
 # lists go to jq as files, never argv: one argument holds at most 128 KiB
 # (MAX_ARG_STRLEN), and the real asks list is larger (SPL-2428).
 spl_spawn_group_state() {  # GROUP ASKS ISSUES LANES
-  jq -c --slurpfile asks <(printf '%s' "$2") --slurpfile issues <(printf '%s' "$3") --slurpfile lanes <(printf '%s' "$4") \
+  TZ=UTC jq -c --slurpfile asks <(printf '%s' "$2") --slurpfile issues <(printf '%s' "$3") --slurpfile lanes <(printf '%s' "$4") \
     --argjson now "${SPAWN_GROUP_NOW:-$(date -u +%s)}" --argjson grace "$(( ${SPAWN_GROUP_GRACE_MIN:-15} * 60 ))" '
-    def secs: if . == null or . == "" then null else (sub("\\.[0-9]+"; "") | fromdateiso8601) end;
+    def secs: if . == null or . == "" then null else (sub("\\.[0-9]+"; "") | fromdateiso8601) end; # TZ=UTC jq
     ($asks[0] // []) as $asks | $issues[0] as $issues | $lanes[0] as $lanes
     | ($asks | map({key: .ask_id, value: .}) | from_entries) as $a
     | (if $issues == null then null else ($issues | map({key: .key, value: .status}) | from_entries) end) as $is

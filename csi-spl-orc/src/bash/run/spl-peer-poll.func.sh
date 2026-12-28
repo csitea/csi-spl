@@ -225,7 +225,7 @@ spl_peer_hb() {
   local id="$1" pid="$2" now="$3" f="${SPOOL_ROOT:-/var/spool-hub}/$1/heartbeat.json" st=busy prog=0 since=0 err=0 tool=- s r
   PEER_HB=able PEER_ANCHOR_AGE=0 PEER_STATE=busy PEER_READY=""
   if [[ -s "$f" ]]; then
-    read -r st prog since err tool < <(jq -r 'def ep: (. // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) | floor;
+    read -r st prog since err tool < <(TZ=UTC jq -r 'def ep: (. // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) | floor;
         "\(.state // "-") \(.progress_ts | ep) \(.tool_since | ep) \(if .api_error then 1 else 0 end) \(.tool // "-")"' "$f" 2>/dev/null)
     [[ "$prog" =~ ^[0-9]+$ && "$since" =~ ^[0-9]+$ ]] || { prog=0 since=0; }
     [[ "$st" == idle ]] && PEER_STATE=idle
@@ -287,7 +287,7 @@ spl_peer_able() {
 # epoch> <wait_token>" ("-" for none; a row without claim_state is 068's
 # owned lock). Non-zero when the answer is no array.
 spl_peer_held_rows() {
-  jq -er 'def ep: (. // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) | floor;
+  TZ=UTC jq -er 'def ep: (. // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) | floor;
       if type != "array" then error("not an array") else
         (.[] | "\(.msg_id) \(.responsible_gen // 0) \(.claim_state // "owned") \(.touched_at | ep) \((.wait_token // "") | if . == "" then "-" else gsub("\\s"; "") end)"),
         "" end' <<<"$1" 2>/dev/null | grep -E '^([A-Za-z0-9-]+ [0-9]+ [a-z]+ [0-9]+ [^ ]+)?$'
@@ -297,7 +297,7 @@ spl_peer_held_rows() {
 # offer_set names <seat>, else 0> <offer_until epoch>" or "D <msg_id>" for a
 # row the poll closed dead. Non-zero when the answer is no array.
 spl_peer_offer_rows() {
-  jq -er --arg me "$1" 'def ep: (. // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) | floor;
+  TZ=UTC jq -er --arg me "$1" 'def ep: (. // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) | floor;
       if type != "array" then error("not an array") else
         (.[] | if .dead == true then "D \(.msg_id)"
                else "O \(.msg_id) \(.round // 0) \(if (.offer_set // []) | index($me) then 1 else 0 end) \(.offer_until | ep)" end),
@@ -369,8 +369,9 @@ spl_peer_reconcile() {
     if [[ "$why" == accepted ]]; then jq -c '.accepted = true' "$f" > "$root/$id/archive/${f##*/}"
     else jq -c --arg w "$why" '.lost = $w' "$f" > "$root/$id/archive/${f##*/}"; fi && rm -f "$f"
     spl_peer_log "$id STUB-ARCHIVED $mid round $n ($why)"
-  done < <(jq -r --arg me "$id" 'select(.round != null and .to == $me)
-      | "\(input_filename) \(.msg_id) \(.round) \(.offer_until // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0 | floor)"' \
+  done < <(TZ=UTC jq -r --arg me "$id" 'select(.round != null and .to == $me)
+      | "\(input_filename) \(.msg_id) \(.round) \(.offer_until // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0 | floor)" # TZ=UTC jq
+      ' \
       "$root/$id"/inbox/*-r[0-9]*.json 2>/dev/null)
   return 0
 }

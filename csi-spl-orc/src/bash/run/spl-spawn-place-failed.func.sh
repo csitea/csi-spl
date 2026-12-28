@@ -130,7 +130,7 @@ spl_spawn_place_failed_silent() {
   while IFS=$'\t' read -r b at; do
     [[ -n "$b" && "$b" != "${ASKS_BOX:-}" ]] || continue
     (( asked )) || { asked=1; beats="$(spl_lane_spool box-beat list --since 15m 2>/dev/null)"; }
-    jq -e --arg b "$b" --argjson t "$at" '[.rows[]? | select(.box == $b) | (.beat_at // "" | sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | try fromdateiso8601 catch 0)] | (max // 0) > $t' \
+    TZ=UTC jq -e --arg b "$b" --argjson t "$at" '[.rows[]? | select(.box == $b) | (.beat_at // "" | sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | try fromdateiso8601 catch 0)] | (max // 0) > $t' \
       >/dev/null 2>&1 <<<"${beats:-{\}}" || out+="${out:+ }$b"
   done < <({ awk -F'\t' '$5 == "unknown" { print $2 "\t" $3 }' "$d/.place.failed" 2>/dev/null; awk -F'\t' -v t="$(( $(date +%s) - ${SPAWN_PLACE_DARK_RETRY_MIN:-30} * 60 ))" '$4 > t { print $2 "\t" $4 }' "$d/.place.dark" 2>/dev/null; } |
     awk -F'\t' -v t="$(( $(date +%s) - 3600 ))" '$2 >= t && $2 > m[$1] { m[$1] = $2 } END { for (b in m) print b "\t" m[b] }')

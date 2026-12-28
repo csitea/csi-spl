@@ -55,14 +55,14 @@ spl_orch_load_msgs() {
   for d in "$1/inbox" "$1/archive"; do [[ -d "$d" ]] && dirs+=("$d/"); done
   (( ${#dirs[@]} )) || return 0
   find "${dirs[@]}" -maxdepth 1 -type f -name '*.json' -print0 2>/dev/null \
-    | xargs -0 -r cat | jq -n -r --arg s "$2" --arg u "$3" '
+    | xargs -0 -r cat | TZ=UTC jq -n -r --arg s "$2" --arg u "$3" '
       def kind_of: if test("^(c|CLE)-001(@|$)") then "orch"
         elif test("^(c|CLE)-00[23](@|$)") then "dispatcher"
         elif test("^([acgmoqu]-[0-9]{3}|(CLE|GRK|AGY|QWN)-[0-9]+)(@|$)") then "lane"
         else "other" end;
       [inputs | objects | select((.ts // "") >= $s and (.ts // "") < $u)]
       | unique_by(.msg_id // tostring) | .[]
-      | "\(.ts | sub("\\.[0-9]+"; "") | fromdateiso8601) \(.from // "" | kind_of) \(.kind // "none")"'
+      | "\(.ts | sub("\\.[0-9]+"; "") | fromdateiso8601) \(.from // "" | kind_of) \(.kind // "none")"' # TZ=UTC jq
 }
 
 # spl_orch_load_msgs_lines <since epoch> <until epoch> - the E6 lines from
@@ -96,8 +96,8 @@ spl_orch_load_msgs_lines() {
 spl_orch_load_asks() {
   [[ -d "$1" ]] || return 0
   find "$1/" -maxdepth 1 -type f -name '*.json' -print0 2>/dev/null \
-    | xargs -0 -r cat | jq -n -r --arg s "$2" --arg u "$3" '
-      def ep: sub("\\.[0-9]+"; "") | fromdateiso8601;
+    | xargs -0 -r cat | TZ=UTC jq -n -r --arg s "$2" --arg u "$3" '
+      def ep: sub("\\.[0-9]+"; "") | fromdateiso8601; # TZ=UTC jq
       [inputs | objects | select((.created_at // "") >= $s and (.created_at // "") < $u)]
       | unique_by(.ask_id // tostring) | .[]
       | "\(.state // "none") \(if (.from // "") | test("^(c|CLE)-00[23](@|$)") then 1 else 0 end) \(

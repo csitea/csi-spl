@@ -84,10 +84,10 @@ spl_orch_inbox_msgs() {
 # whose ask is closed. Moved only with ORCH_INBOX_ARCHIVE=1.
 spl_orch_inbox_archive() {
   local dir="$1" files n f moved=0
-  files="$(jq -r --slurpfile asks <(printf '%s' "$3") --argjson keep "$(( ${ORCH_INBOX_KEEP_MIN:-60} * 60 ))" --argjson now "$(date -u +%s)" '
+  files="$(TZ=UTC jq -r --slurpfile asks <(printf '%s' "$3") --argjson keep "$(( ${ORCH_INBOX_KEEP_MIN:-60} * 60 ))" --argjson now "$(date -u +%s)" '
     (($asks[0] // []) | map({key: .ask_id, value: .state}) | from_entries) as $st
     | .[] | select(
-        (.kind != "blocker" and .kind != "task" and ($now - ((.ts | sub("\\.[0-9]+"; "") | fromdateiso8601? ) // $now)) >= $keep)
+        (.kind != "blocker" and .kind != "task" and ($now - ((.ts | sub("\\.[0-9]+"; "") | fromdateiso8601? ) // $now)) >= $keep) # TZ=UTC jq
         or (($st[.msg_id] // "") | IN("done", "declined", "dead")))
     | .file' <<<"$2")"
   n="$(grep -c . <<<"$files")"

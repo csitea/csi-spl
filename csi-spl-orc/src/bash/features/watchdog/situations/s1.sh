@@ -124,8 +124,8 @@ s1_wave() {
   fs=("$SPOOL_ROOT"/*/inbox/*"${BASH_REMATCH[1]}"????????.json "$SPOOL_ROOT"/*/archive/*"${BASH_REMATCH[1]}"????????.json)
   shopt -u nullglob
   (( ${#fs[@]} >= 5 )) || return 1
-  n="$(jq -r --slurpfile me "$me" --arg f "$1" '
-    def sent: .[0:16] | strptime("%Y%m%dT%H%M%SZ") | mktime;
+  n="$(TZ=UTC jq -r --slurpfile me "$me" --arg f "$1" '
+    def sent: .[0:16] | strptime("%Y%m%dT%H%M%SZ") | mktime; # TZ=UTC jq
     def msg: [.from, .kind, .task_id, .body, .files, .accepts, .ref_task_id];
     (input_filename | split("/")) as $p
     | select(msg == ($me[0] | msg))

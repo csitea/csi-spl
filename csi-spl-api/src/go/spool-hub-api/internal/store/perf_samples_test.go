@@ -164,7 +164,8 @@ func TestPerfSamplesRdbChecks(t *testing.T) {
 	}
 	for _, bad := range []string{`metric = 'ttfb'`, `device = 'tablet'`, `view = 'msg-123'`, `cache = 'hot'`,
 		`outcome = 'meh'`, `net = 'wifi'`, `hidden_s = '1'`, `value_ms = -1`, `value_ms = 600001`, `ratio = 1.5`,
-		`clock_err_ms = -1`, `build = 'a user@example.com'`, `build = repeat('1', 41)`} {
+		`clock_err_ms = -1`, `build = 'a user@example.com'`, `build = repeat('1', 41)`,
+		`visit = 'again'`, `net_ms = 5`, `net_ms = 1, files_ms = 1, start_ms = 1, wait_ms = 1, show_ms = -1`} {
 		if err := ins(bad); err == nil {
 			t.Errorf("rdb took %s", bad)
 		}
@@ -176,6 +177,87 @@ func TestPerfSamplesRdbChecks(t *testing.T) {
 	})
 	if err == nil {
 		t.Error("RLS took a row for another tenant")
+	}
+}
+
+func perfPartsOf(net, files, start, wait, show int) PerfParts {
+	return PerfParts{NetMs: &net, FilesMs: &files, StartMs: &start, WaitMs: &wait, ShowMs: &show}
+}
+
+// rdb 0435's visit CHECK is PerfVisits.
+func TestPerfVisitsPinRdbCheck(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(sqlDir(t), "0435_wui_perf_load_parts.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "visit IN ('" + strings.Join(PerfVisits, "', '") + "')"; !strings.Contains(string(raw), want) {
+		t.Errorf("0435 has no CHECK (%s)", want)
+	}
+}
+
+// The opening time in parts (spec 066 section 13), per device and visit, on
+// memory and Postgres. CONTROLS: an automated browser's sample, a row from
+// before the parts and another tenant's are in no group, and the automated
+// one is out of the summary too.
+func TestPerfLoadParts(t *testing.T) {
+	ctx := context.Background()
+	for name, st := range drivers(t) {
+		t.Run(name, func(t *testing.T) {
+			ps := st.(PerfSamples)
+			tid, other := newTenant(t, st), newTenant(t, st)
+			at := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+			load := func(device, visit string, auto bool, p PerfParts) PerfSample {
+				s := perfOK(at, "load_messages", device, "", 0)
+				for _, v := range p.list() {
+					if v != nil {
+						s.ValueMs += *v
+					}
+				}
+				s.Visit, s.Auto, s.PerfParts = visit, auto, p
+				if why := CheckPerfSample(s); why != "" {
+					t.Fatalf("fixture: %s", why)
+				}
+				return s
+			}
+			batch := []PerfSample{
+				load("phone", "repeat", false, perfPartsOf(100, 0, 500, 300, 100)),
+				load("phone", "repeat", false, perfPartsOf(200, 40, 700, 500, 200)),
+				load("phone", "first", false, perfPartsOf(100, 900, 500, 300, 100)),
+				load("desktop", "", false, perfPartsOf(1, 2, 3, 4, 5)),
+				load("phone", "repeat", true, perfPartsOf(9000, 9000, 9000, 9000, 9000)),
+				load("phone", "repeat", false, PerfParts{}),
+			}
+			if err := ps.InsertPerfSamples(ctx, tid, batch); err != nil {
+				t.Fatal(err)
+			}
+			if err := ps.InsertPerfSamples(ctx, other, []PerfSample{load("phone", "first", false, perfPartsOf(7, 7, 7, 7, 7))}); err != nil {
+				t.Fatal(err)
+			}
+			got, err := ps.PerfLoadParts(ctx, tid, at, "")
+			if err != nil || len(got) != 3 {
+				t.Fatalf("parts %+v: %v", got, err)
+			}
+			want := PerfPartsRow{Device: "phone", Visit: "repeat", N: 2,
+				P50: PerfPartsMs{All: 1320, Net: 150, Files: 20, Start: 600, Wait: 400, Show: 150},
+				P75: PerfPartsMs{All: 1480, Net: 175, Files: 30, Start: 650, Wait: 450, Show: 175}}
+			if got[2] != want {
+				t.Errorf("phone repeat %+v, want %+v", got[2], want)
+			}
+			if got[0].Device != "desktop" || got[0].Visit != "" || got[1].Visit != "first" || got[1].P75.Files != 900 {
+				t.Errorf("groups %+v", got[:2])
+			}
+			if none, err := ps.PerfLoadParts(ctx, tid, at, "9.9.9"); err != nil || len(none) != 0 {
+				t.Errorf("another build %+v: %v", none, err)
+			}
+			sum, err := ps.PerfSummary(ctx, tid, at, "")
+			if err != nil || len(sum) != 2 || sum[1].N != 4 {
+				t.Errorf("the summary counts the automated browser: %+v: %v", sum, err)
+			}
+			rows, err := ps.ListPerfSamples(ctx, tid, at, 0)
+			if err != nil || len(rows) != 6 || !rows[4].Auto || rows[0].Auto || rows[0].Visit != "repeat" || *rows[1].FilesMs != 40 || rows[5].NetMs != nil {
+				t.Errorf("round trip %+v: %v", rows, err)
+			}
+		})
 	}
 }
 
@@ -199,6 +281,13 @@ func TestCheckPerfSample(t *testing.T) {
 		"net":          func(p *PerfSample) { p.Net = "wifi" },
 		"clock_err_ms": func(p *PerfSample) { p.ClockErrMs = &big },
 		"hidden_s":     func(p *PerfSample) { p.HiddenS = "45" },
+		"visit":        func(p *PerfSample) { p.Visit = "again" },
+		"parts metric": func(p *PerfSample) { p.PerfParts = perfPartsOf(2, 2, 2, 2, 2) },
+		"parts sum":    func(p *PerfSample) { p.Metric, p.PerfParts = "load_messages", perfPartsOf(2, 2, 2, 2, 8) },
+		"parts range":  func(p *PerfSample) { p.Metric, p.PerfParts = "load_messages", perfPartsOf(12, -2, 0, 0, 0) },
+		"parts some": func(p *PerfSample) {
+			p.Metric, p.PerfParts = "load_messages", PerfParts{NetMs: p.PerfParts.NetMs, ShowMs: new(int)}
+		},
 	} {
 		p := good
 		mut(&p)

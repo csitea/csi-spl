@@ -27,7 +27,7 @@ esac
 [ -x "$ORC/run" ] || { say "FATAL $ORC/run not found or not executable"; exit 2; }
 
 ( cd "$ORC" && env SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" DRY_RUN="${AUTH_REPLICA_CRON_DRY_RUN:-0}" timeout 240 ./run -a do_spl_auth_replicator 2>&1 ) |
-  grep -E '^(auth-replicator: |cred-sync\[[^]]*\]: |FATAL )' |
+  grep -E '^(auth-replicator: |auth-replica-(lease|standin): |cred-sync\[[^]]*\]: |FATAL )' |
   sed -E -e 's/[[:alnum:]._%+-]+@[[:alnum:].-]+\.[[:alpha:]]{2,}/<redacted>/g' \
     -e 's/sk-ant-[[:alnum:]_-]+/<redacted>/g' -e 's/[[:alnum:]_+=]{32,}/<redacted>/g' \
     -e "s/^/$(date -u +%Y-%m-%dT%H:%M:%SZ) /"

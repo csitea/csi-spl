@@ -101,7 +101,7 @@ SECRET="fake-oauth-token-$$"
 ME="$(id -un)"; CRED="$PROJ_ROOT/src/bash/scripts/agent-login-cred.sh"; PEER="$PROJ_ROOT/src/bash/scripts/auth-replica-peer.sh"
 CNF="$APP_ROOT/csi-spl-cnf/csi-spl/all.env.yaml"
 HH="$T/here"; SH="$T/src"; PLOG="$T/probe.log"; HLOG="$T/hub.log"
-mkclaude() { mkdir -p "$1/.claude"; printf '{"claudeAiOauth":{"accessToken":"%s-%s","expiresAt":%s}}\n' "$SECRET" "$2" "$2" >"$1/.claude/.credentials.json"
+mkclaude() { mkdir -p "$1/.claude"; printf '{"claudeAiOauth":{"accessToken":"%s-%s","refreshToken":"%s-rt","expiresAt":%s}}\n' "$SECRET" "$2" "$SECRET" "$2" >"$1/.claude/.credentials.json"
   printf '{"oauthAccount":{"accountUuid":"%s"%s},"hasCompletedOnboarding":true,"projects":{"p":1}}\n' "$3" "${4:+,\"emailAddress\":\"$4\"}" >"$1/.claude.json"; chmod 600 "$1/.claude/.credentials.json" "$1/.claude.json"; }
 lab() { printf 'acct-%s' "$(printf '%s' "$1" | sha256sum | cut -c1-8)"; }
 reset() { rm -rf "$HH" "$SH" "$T/st" "$T/shm" "$T/pub"; mkdir -p "$HH/.local/bin" "$T/st" "$T/shm"; : >"$PLOG"; : >"$HLOG"

@@ -29,6 +29,14 @@
 #      line, else a NOTE to run the line again. A re-paste of the same line
 #      after the join changes nothing (the box is seated, the spent token is
 #      never used again).
+#   4. SPL-9882: a machine already seated on the workspace keeps its name
+#      whatever line is pasted (another token, another --box, or none): the
+#      hub is asked with the machine's own key (spool box-presence), the token
+#      is not spent, and what is missing (the service, the tools) is added. A
+#      seat an admin revoked joins again with the new line. A machine whose
+#      claim names ANOTHER workspace is refused by spool join (one box = one
+#      workspace, spec 108 3.5) before the hub is called: exit 4, no token
+#      spent, but ~/.spool/env names the new workspace by then.
 # A second run changes nothing and says so. --dry-run prints the plan and
 # changes nothing.
 #
@@ -377,9 +385,58 @@ claim_base() {
 }
 
 SEATED=0; PENDING=0
+KEYS_DIR="${SPOOL_KEYS_DIR:-$HOME/.spool/keys}"
+
+# key_names: the box ids this machine holds a key for, newest first
+key_names() {
+  local f
+  # shellcheck disable=SC2012 # the names are box ids; the order is the point
+  ls -t "$KEYS_DIR" 2>/dev/null | while IFS= read -r f; do
+    [[ "$f" =~ ^box-([a-z0-9][a-z0-9-]*)\.key(\.enc)?$ ]] && printf '%s\n' "${BASH_REMATCH[1]}"
+  done
+}
+
+# seat_state <box>: yes (the hub takes this machine's key for that box on
+# $TENANT), no (it has no such seat, or it was revoked), or the error
+seat_state() {
+  local out
+  if out="$(BOX="$1"; spool_env box-presence 2>&1)"; then echo yes; return; fi
+  case "$out" in *unpinned_box*|*bad_sig*) echo no ;; *) printf '%s\n' "${out:-no answer}" ;; esac
+}
+
+# keep_seat: SPL-9882. A machine seated on $TENANT keeps its name: BOX becomes
+# it and SEATED=1, so no token is spent. A hub that does not answer keeps the
+# seat this script made; a seat it cannot confirm stops the run (exit 4)
+# rather than join a second time under a new name.
+keep_seat() {
+  local mark="$SP_HOME/seated" asked="$BOX" mbox="" at="" b st note=""
+  if [ -z "$HUB" ] || [ -z "$TENANT" ]; then return 0; fi
+  read -r mbox at 2>/dev/null <"$mark"
+  [ "$at" = "$TENANT $HUB" ] || mbox=""
+  if [ "$DRY" = 1 ]; then
+    if [ -n "$mbox" ]; then BOX="$mbox"; SEATED=1; keep "box $BOX is seated on $TENANT: it keeps its name"
+    elif [ -n "$(key_names)" ]; then plan "ask the hub whether this machine is seated on $TENANT already ($(key_names | tr '\n' ' ')); if so keep that name and use no token"; fi
+    return 0
+  fi
+  for b in $mbox $(key_names | grep -vxF -- "$mbox"); do
+    st="$(seat_state "$b")"
+    [ "$st" != no ] || continue
+    if [ "$st" != yes ] && [ "$b" != "$mbox" ]; then
+      [ -f "$SP_HOME/root/pins/box-$b.pub" ] || continue
+      die 4 "could not ask $HUB whether this machine is seated as $b ($st): no seat made, no token used; run the same line again"
+    fi
+    BOX="$b"; SEATED=1
+    printf '%s\n' "$BOX $TENANT $HUB" >"$mark" || die 4 "could not write $mark"
+    [ "$b" = "$asked" ] || note=", so it keeps that name (not $asked)"
+    [ -z "$TOKEN" ] || note="$note; the join token is not used"
+    keep "this machine is seated on $TENANT as $BOX$note"
+    return 0
+  done
+}
+
 seat_box() {
   local mark="$SP_HOME/seated" want="$BOX $TENANT $HUB" how
-  if [ "$(cat "$mark" 2>/dev/null)" = "$want" ]; then SEATED=1; keep "box $BOX is seated on $TENANT at $HUB"; return 0; fi
+  [ "$SEATED" = 0 ] || return 0
   if [ -z "$HUB" ] || [ -z "$TENANT" ] || { [ -z "$TOKEN" ] && [ -z "$ROOT_KEY" ]; }; then
     PENDING=1
     say "SEAT pending: run this again with --hub <hub address> and --join <token> (Workspace settings -> Agents -> Join tokens) or --root-key <file>"
@@ -517,8 +574,9 @@ main() {
   go_need
   install_go
   build_spool
-  write_env
   make_mailbox
+  keep_seat
+  write_env
   seat_box
   start_hub_run
   install_claude

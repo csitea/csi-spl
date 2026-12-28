@@ -108,6 +108,29 @@ Then, inside tmux: `spool-agent claude`. `--dry-run` prints the plan;
   RE-seat of an agent already on the box (the reconcile tick re-seats every
   agent); a `DESK_BOX_POKE` that differs from the live one restarts it on any
   call, because that flag is only read at exec. Both say why in the log.
+- **FR-009** One line connects a member's computer (SPL-9882). Settings ->
+  Agents (a new join token) and Settings -> Keys (Connect my computer) show the
+  same complete line, built by one function (`myBoxLine`): it runs the site's
+  `agent-install.sh` with the token in the environment, never in a URL. A token
+  bound to no machine id makes a line with no `--box`; the installer then uses
+  the name in `~/.spool/env`, else `box-<hostname>`. The API's `join_line` stays
+  the short `spool join` line; the panel falls back to it only where the
+  installer cannot run (a plain-http hub that is not localhost).
+- **FR-010** A machine already seated on the workspace keeps its name
+  (SPL-9882). Before it joins, `agent-install.sh` asks the hub, with each box
+  key the machine holds, whether that seat is live (`spool box-presence`):
+  - live: the name stays, the token is not used, the missing service and tools
+    are added, and one line says so;
+  - refused (`unpinned_box`, `bad_sig`: never joined, or revoked by an admin):
+    the line joins as it says;
+  - no answer: a seat the installer made itself (`~/.spool/seated`) is kept; a
+    machine that `spool join` seated by hand stops with exit 4, so it never
+    joins a second time under another name.
+
+  A line for another workspace joins as before: on a machine whose claim names
+  a workspace, `spool join` refuses before it calls the hub (one box = one
+  workspace, spec 108 3.5), the token stays unused and the installer ends with
+  exit 4; `~/.spool/env` already names the new workspace by then.
 
 ## Components
 
@@ -119,6 +142,8 @@ Then, inside tmux: `spool-agent claude`. `--dry-run` prints the plan;
 | `csi-spl-orc/src/bash/tests/desk-pin.tst.sh` | the action's suite |
 | `csi-spl-orc/src/bash/run/spl-desk-up.func.sh` | `do_spl_desk_up`: seat an agent, one `hub-run` sidecar per box (`spl_desk_sidecar_recycle`: when it restarts) |
 | `csi-spl-orc/src/bash/tests/desk-up-seat-no-restart.tst.sh` | FR-008 on a sandbox desk: a new seat keeps the sidecar, a re-seat or a box-poke change restarts it |
+| `csi-spl-wui/src/public/agent-install.sh` | the one-line installer of a member's computer (FR-009, FR-010); its suite is `csi-spl-orc/src/bash/tests/agent-install.tst.sh` |
+| `csi-spl-wui/src/utils/my-box-install.mjs` | `myBoxLine`: the line both settings pages show |
 | `csi-spl-orc/src/bash/tests/spool-install.tst.sh` | runs the installer suite in the orc CI job |
 
 ## Known limits

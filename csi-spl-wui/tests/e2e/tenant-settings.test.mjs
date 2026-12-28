@@ -188,7 +188,7 @@ try {
   await p.waitForSelector('[data-test=join-token-line]', { visible: true, timeout: 5000 }).catch(() => null)
   const line = await text(p, '[data-test=join-token-line]')
   const count = await text(p, '[data-test=join-token-countdown]')
-  ok('8h mint shows the join line once, with a countdown', /^SPOOL_JOIN_TOKEN=spj1\.\S+ spool join \S+$/.test(line) && /[0-9]:[0-9]{2}/.test(count), { line, count })
+  ok('8h mint shows the join line once, with a countdown', /^curl -fsSL \S+\/agent-install\.sh \| SPOOL_JOIN_TOKEN='spj1\.\S+' bash -s -- --hub \S+$/.test(line) && /[0-9]:[0-9]{2}/.test(count), { line, count })
   await p.click('[data-test=join-token-copy]')
   await p.waitForSelector('[data-test=join-token-copied]', { visible: true, timeout: 5000 }).catch(() => null)
   ok('8i copy confirms', Boolean(await p.$('[data-test=join-token-copied]')), await text(p, '[data-test=join-token-copied]'))

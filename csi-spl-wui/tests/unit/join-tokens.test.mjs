@@ -12,6 +12,7 @@ import {
   AGENTS_JOIN, canJoinAgents, joinCountdown, joinEnabled, joinMemberOptions, joinMintBody, joinTokenRows, seatedBoxes,
 } from '../../src/utils/join-tokens.mjs'
 import { createMockJoinTokens } from '../../src/utils/join-tokens-mock.mjs'
+import { myBoxLine } from '../../src/utils/my-box-install.mjs'
 
 const WUI = join(dirname(fileURLToPath(import.meta.url)), '../..')
 const src = (rel) => readFileSync(join(WUI, rel), 'utf8')
@@ -100,6 +101,23 @@ describe('mock hub join tokens', () => {
     const m = createMockJoinTokens()
     assert.throws(() => m.mint({ box_id: 'box-wui' }), (e) => e.token === 'reserved_box')
     assert.throws(() => m.revokeSeat('box-wui'), (e) => e.token === 'reserved_box')
+  })
+})
+
+// SPL-9882: the panel shows the complete line of Connect my computer
+describe('the minted line', () => {
+  const at = { origin: 'https://acme.example.com', hub: 'https://api.example.com' }
+  for (const box_id of ['debian13', '']) {
+    it(`runs agent-install.sh with the token in the environment (machine id ${box_id || 'none'})`, () => {
+      const r = createMockJoinTokens().mint({ box_id })
+      assert.equal(myBoxLine({ ...at, token: r.token, box: r.box_id }),
+        `curl -fsSL https://acme.example.com/agent-install.sh | SPOOL_JOIN_TOKEN='${r.token}' bash -s -- --hub https://api.example.com${box_id ? ' --box debian13' : ''}`)
+    })
+  }
+  it('the panel builds it with myBoxLine from the mint answer, and the page hands it the hub', () => {
+    assert.match(src('src/components/JoinTokensPanel.vue'),
+      /myBoxLine\(\{ origin: window\.location\.origin, hub: props\.hubUrl, token: r\.token, box: r\.box_id \}\)/)
+    assert.match(src('src/pages/tenant-settings/agents.vue'), /<JoinTokensPanel [^>]*:hub-url="hubUrl"/)
   })
 })
 

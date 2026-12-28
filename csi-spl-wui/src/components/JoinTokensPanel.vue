@@ -3,6 +3,7 @@
      list with Revoke, and per seated box Revoke seat with a confirm naming
      the box. agents.vue renders it only when the session holds agents.join,
      and loads it on demand. The token is shown once, from the mint answer,
+     in the one line that installs, joins and stays connected (myBoxLine),
      and Close drops it from memory. With spec 108's switch off for the
      workspace (section 3.8, the list's `enabled`) the new-token part is
      replaced by one line; open tokens and seats stay, to revoke. -->
@@ -85,8 +86,9 @@
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { writeClipboard } from '~/utils/clipboard.mjs'
 import { joinCountdown, joinEnabled, joinMemberOptions, joinMintBody, joinTokenRows, seatedBoxes } from '~/utils/join-tokens.mjs'
+import { myBoxLine } from '~/utils/my-box-install.mjs'
 
-const props = defineProps<{ seats: Array<{ box: string }> }>()
+const props = defineProps<{ seats: Array<{ box: string }>, hubUrl: string }>()
 const emit = defineEmits<{ revoked: [box: string] }>()
 const { t } = useI18n({ useScope: 'global' })
 const api = useSpoolApi()
@@ -149,7 +151,10 @@ async function mint() {
   error.value = ''
   try {
     const r = await api.mintJoinToken(joinMintBody({ label: label.value, boxId: boxId.value, forHuman: forHuman.value }))
-    minted.value = { line: r.join_line || `SPOOL_JOIN_TOKEN=${r.token} spool join`, expiresAt: r.expires_at }
+    /* SPL-9882: the complete line of Connect my computer; the hub's short line
+       only where the installer cannot run (a plain-http hub that is not localhost) */
+    const line = myBoxLine({ origin: window.location.origin, hub: props.hubUrl, token: r.token, box: r.box_id })
+    minted.value = { line: line || r.join_line, expiresAt: r.expires_at }
     formOpen.value = false
     label.value = ''
     boxId.value = ''

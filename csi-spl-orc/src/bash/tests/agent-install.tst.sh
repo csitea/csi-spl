@@ -36,6 +36,16 @@
 #  13. SPL-7851: no tmux and no passwordless sudo (a stock desktop) does not
 #      stop the run: nothing on this path uses tmux; its row says optional
 #      (CONTROL: a missing git still stops, case 1)
+#  14. SPL-9882: a machine seated as box A by a plain `spool join` (no service,
+#      no mark), then a line with a new token for box B, or for no box: the
+#      name stays A, no join call, the token not used, the service and the
+#      claude tools added. CONTROLS: --dry-run changes nothing; the first join
+#      still joins (cases 6, 10, 11)
+#  15. a seat the admin revoked joins again with the new line, under the same
+#      name and under a new one; a key whose join never reached the hub joins
+#  16. the hub does not answer: a machine with the installer's own mark keeps
+#      its seat; one without it stops (rc 4), no join under a second name
+#  17. a line for ANOTHER workspace goes to spool join, as before
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -103,7 +113,14 @@ cat >"\$3" <<'SPOOL'
 #!/usr/bin/env bash
 case "\$1" in
   keygen) echo "ed25519:STUBPUB" ;;
-  join) echo "spool join \$* env-join=\${SPOOL_JOIN_TOKEN:-none} tenant=\$SPOOL_TENANT" >>"\$STUB_LOG"
+  box-presence) # the hub's answer: \$HOME/.stub-seats lists its live seats
+        [ ! -f "\$HOME/.stub-hub-down" ] || { echo "spool: hub unreachable: dial" >&2; exit 75; }
+        [ -f "\$HOME/.spool/keys/box-\$SPOOL_BOX_ID.key" ] && grep -qxF "\$SPOOL_BOX_ID \$SPOOL_TENANT" "\$HOME/.stub-seats" ||
+          { echo "spool: hub refused: unpinned_box" >&2; exit 78; }
+        echo "{}" ;;
+  join) mkdir -p "\$HOME/.spool/keys" "\$SPOOL_ROOT/pins"; b="\$3"
+        touch "\$HOME/.spool/keys/box-\$b.key" "\$SPOOL_ROOT/pins/box-\$b.pub"; echo "\$b \$SPOOL_TENANT" >>"\$HOME/.stub-seats"
+        echo "spool join \$* env-join=\${SPOOL_JOIN_TOKEN:-none} tenant=\$SPOOL_TENANT" >>"\$STUB_LOG"
         echo "claim base=\${SPL_WS_BASE:-unset} names=\$(cat "\${SPL_WS_BASE:-/nonexistent}/claim" 2>/dev/null || echo none)" >>"\$STUB_LOG"; echo "seated" ;;
   hub-pin) echo "spool hub-pin \$*" >>"\$STUB_LOG" ;;
   hub-run) echo "spool hub-run" >>"\$STUB_LOG"; exec sleep 300 ;;
@@ -382,6 +399,80 @@ out=$(env -i HOME="$T/h13" PATH="$STUBS:$NOTMUX" STUB_LOG="$STUB_LOG" LC_ALL=C \
 [ "$rc" = 0 ] && pass "13 rc 0 without tmux" || fail "13 rc $rc: $out"
 has "$out" "tmux     optional" "13 the tmux row says optional"
 hasnt "$out" "FATAL missing tmux" "13 no stop for tmux"
+
+echo "--- 14. seated by a plain spool join, then a line with another token and name (SPL-9882)"
+# sysrun <home> [args...]: run with the systemd user session of case 11
+sysrun() {
+  local h="$1"; shift
+  env -i HOME="$h" PATH="$SYSD:$STUBS:$TOOLS" STUB_LOG="$STUB_LOG" LC_ALL=C \
+    SPOOL_AGENT_INSTALL_REPO="file://$REPO" SPOOL_AGENT_INSTALL_GO_URL="file://$GOFX" \
+    SPOOL_AGENT_INSTALL_GO_JSON="file://$GOFX/list.json" SPOOL_AGENT_INSTALL_SUDO="$STUBS/sudo" \
+    SPOOL_AGENT_INSTALL_CLAUDE_URL="file://$T/none" SPOOL_AGENT_INSTALL_WS_CLAIM="$T/nosys/claim" \
+    ${JOIN_FIX:+SPOOL_JOIN_TOKEN="$JOIN_FIX"} bash -s -- "$@" <"$SCRIPT" 2>&1
+}
+# seated <home>: installed with no token, then `spool join --box box-a` by hand
+seated() {
+  newlog "$(basename "$1").0"
+  sysrun "$1" --cli none >/dev/null
+  env -i HOME="$1" PATH="$STUBS:$TOOLS" STUB_LOG="$STUB_LOG" SPOOL_ROOT="$1/.spool/root" SPOOL_TENANT=acme \
+    SPOOL_JOIN_TOKEN=spj1.acme.first "$1/.local/bin/spool" join --box box-a https://hub.example.com >/dev/null
+}
+unit() { cat "$1/.config/systemd/user/spool-hub-run.service" 2>/dev/null; }
+joins() { grep -c '^spool join' "$STUB_LOG"; }
+HUBL="--hub https://hub.example.com"
+for c in "h14 box-b" "h14n "; do
+  read -r h b <<<"$c"; h="$T/$h"
+  seated "$h"; newlog "$(basename "$h")"
+  # shellcheck disable=SC2086 # HUBL is words to split
+  out=$(JOIN_FIX=spj1.acme.second sysrun "$h" --cli claude $HUBL ${b:+--box "$b"}); rc=$?
+  w="14 --box ${b:-none}:"
+  [ "$rc" = 0 ] && pass "$w rc 0" || fail "$w rc $rc: $out"
+  [ "$(joins)" = 0 ] && pass "$w no join call, the token is not spent" || fail "$w joined: $(grep '^spool join' "$STUB_LOG")"
+  has "$(unit "$h")" "Environment=SPOOL_BOX_ID=box-a" "$w the service is there and runs as box-a"
+  has "$(cat "$h/.spool/env")" "SPOOL_BOX_ID='box-a'" "$w ~/.spool/env names box-a"
+  [ "$(grep -c "this machine is seated on acme as box-a, so it keeps that name (not .*); the join token is not used" <<<"$out")" = 1 ] &&
+    pass "$w one line says so" || fail "$w message: $out"
+  grep -q '^claude mcp add' "$STUB_LOG" && pass "$w the claude tools are added" || fail "$w no claude tools"
+  hasnt "$out$(unit "$h")$(cat "$h/.spool/env")" "spj1." "$w the token is nowhere in the output, the unit or the env file"
+done
+seated "$T/h14d"; before=$(cd "$T/h14d" && ls -laR .spool/env .spool/root .spool/keys .config 2>&1); newlog 14d
+# shellcheck disable=SC2086
+out=$(JOIN_FIX=spj1.acme.second sysrun "$T/h14d" --cli claude $HUBL --box box-b --dry-run); rc=$?
+[ "$rc" = 0 ] && [ "$(joins)" = 0 ] && [ "$before" = "$(cd "$T/h14d" && ls -laR .spool/env .spool/root .spool/keys .config 2>&1)" ] &&
+  pass "14 CONTROL: --dry-run joins nothing and changes nothing" || fail "14 dry run rc $rc: $out"
+
+echo "--- 15. a revoked seat, and a join that never reached the hub, join again (SPL-9882)"
+for b in box-a box-b; do
+  # the installer's own mark is there too: h14 was seated above
+  : >"$T/h14/.stub-seats"; newlog "15.$b"
+  # shellcheck disable=SC2086
+  out=$(JOIN_FIX=spj1.acme.third sysrun "$T/h14" --cli none $HUBL --box "$b"); rc=$?
+  [ "$rc" = 0 ] && [ "$(joins)" = 1 ] && grep -q "^spool join join --box $b .*env-join=spj1.acme.third" "$STUB_LOG" &&
+    pass "15 revoked: the new line joins again as $b" || fail "15 revoked $b rc $rc joins $(joins): $out"
+  has "$(unit "$T/h14")" "Environment=SPOOL_BOX_ID=$b" "15 the service runs as $b"
+done
+seated "$T/h15"; : >"$T/h15/.stub-seats"; rm -f "$T/h15/.spool/root/pins/box-a.pub"; newlog 15h
+# shellcheck disable=SC2086
+out=$(JOIN_FIX=spj1.acme.second sysrun "$T/h15" --cli none $HUBL --box box-b); rc=$?
+[ "$rc" = 0 ] && [ "$(joins)" = 1 ] && pass "15 half-finished join: the line joins" || fail "15 half-finished rc $rc: $out"
+
+echo "--- 16. the hub does not answer (SPL-9882)"
+touch "$T/h15/.stub-hub-down"; newlog 16
+# shellcheck disable=SC2086
+out=$(JOIN_FIX=spj1.acme.third sysrun "$T/h15" --cli none $HUBL --box box-c); rc=$?
+[ "$rc" = 0 ] && [ "$(joins)" = 0 ] && grep -q "SPOOL_BOX_ID='box-b'" "$T/h15/.spool/env" &&
+  pass "16 a machine this installer seated keeps its seat" || fail "16 marked rc $rc: $out"
+seated "$T/h16"; touch "$T/h16/.stub-hub-down"; newlog 16b
+# shellcheck disable=SC2086
+out=$(JOIN_FIX=spj1.acme.second sysrun "$T/h16" --cli none $HUBL --box box-b); rc=$?
+[ "$rc" = 4 ] && [ "$(joins)" = 0 ] && pass "16 no mark: rc 4, no second name" || fail "16 no mark rc $rc: $out"
+has "$out" "no seat made, no token used; run the same line again" "16 it says what to do"
+
+echo "--- 17. a line for another workspace goes to spool join, as before"
+newlog 17
+# shellcheck disable=SC2086
+out=$(JOIN_FIX=spj1.other.second sysrun "$T/h14n" --cli none $HUBL --box box-z); rc=$?
+grep -q "^spool join join --box box-z .*tenant=other" "$STUB_LOG" && pass "17 spool join is asked, with the new workspace" || fail "17 rc $rc: $out"
 
 echo "agent-install: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

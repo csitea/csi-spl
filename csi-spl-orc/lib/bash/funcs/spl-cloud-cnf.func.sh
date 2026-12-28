@@ -794,31 +794,54 @@ do_db_proxy_start_none() {
 }
 
 # do_db_proxy_start_gcp -> the Cloud SQL Auth Proxy on 127.0.0.1:$SPL_PROXY_PORT
-# (default: a free port) for $SPL_SQL_CONN, as $GCP_ACCOUNT. The access token
-# goes through the environment (CSQL_PROXY_TOKEN), never argv. A cloud-sql-proxy
-# binary on PATH wins; otherwise the cnf image runs in docker on the host net.
-# "Up" means a listener on the port AND our proxy still alive: a proxy that
-# lost the port to a concurrent run dies on bind, and its listener is not ours
-# (2026-10-04: the fixed 55499 let one env's DSN meet another run's instance).
+# for $SPL_SQL_CONN, as $GCP_ACCOUNT. A port the CALLER set is used as given and
+# fails at once when it is taken. Without one, each start picks a free port,
+# also when an earlier start left its own pick in SPL_PROXY_PORT: that proxy may
+# still be up (do_spl_tenant_create keeps one while spl_th_mark_one starts the
+# next, SPL-8978). A picked port that turns out taken is replaced, 3 tries.
 # Stop it with spl_sql_proxy_stop.
 do_db_proxy_start_gcp() {
-  SPL_PROXY_PORT="${SPL_PROXY_PORT:-$(spl_free_port)}"
-  [[ "$SPL_PROXY_PORT" =~ ^[0-9]+$ ]] || { do_log "FATAL no free local port for the Cloud SQL proxy"; return 1; }
+  local try tries=1 rc why tail_txt
+  [[ -n "${SPL_PROXY_PORT:-}" && "$SPL_PROXY_PORT" != "${_SPL_PROXY_PICKED:-}" ]] || tries=3
+  for ((try = 1; ; try++)); do
+    if ((tries > 1)); then SPL_PROXY_PORT="$(spl_free_port)"; _SPL_PROXY_PICKED="$SPL_PROXY_PORT"; fi
+    rc=0 why="" tail_txt=""
+    _spl_db_proxy_try_gcp || rc=$?
+    ((rc != 0)) || return 0
+    ((rc == 2 && try < tries)) || break
+    do_log "INFO 127.0.0.1:$SPL_PROXY_PORT was taken, picking another port for the Cloud SQL proxy (try $((try + 1)) of $tries)"
+  done
+  do_log "FATAL $why"
+  [[ -z "$tail_txt" ]] || printf '%s\n' "$tail_txt"
+  return 1
+}
+
+# _spl_db_proxy_try_gcp -> one start on $SPL_PROXY_PORT: 0 up, 2 the port is
+# taken, 1 any other failure; the reason goes to the caller's why and tail_txt.
+# The access token goes through the environment (CSQL_PROXY_TOKEN), never argv.
+# A cloud-sql-proxy binary on PATH wins; otherwise the cnf image runs in docker
+# on the host net, its name unique per port (a nested or retried start has the
+# same $$). "Up" means a listener on the port AND our proxy still alive: a proxy
+# that lost the port to a concurrent run dies on bind, and its listener is not
+# ours (2026-10-04: the fixed 55499 let one env's DSN meet another run's instance).
+_spl_db_proxy_try_gcp() {
+  local log="$SPL_STATE_DIR/sql-proxy.log"
+  [[ "$SPL_PROXY_PORT" =~ ^[0-9]+$ ]] || { why="no free local port for the Cloud SQL proxy"; return 1; }
   _SPL_PROXY_PID="" _SPL_PROXY_CON=""
   if (exec 3<>"/dev/tcp/127.0.0.1/$SPL_PROXY_PORT") 2>/dev/null; then
-    do_log "FATAL 127.0.0.1:$SPL_PROXY_PORT is already in use (set SPL_PROXY_PORT)"; return 1
+    why="127.0.0.1:$SPL_PROXY_PORT is already in use (set SPL_PROXY_PORT)"; return 2
   fi
   CSQL_PROXY_TOKEN="$(gcloud auth print-access-token --account="$GCP_ACCOUNT" 2>/dev/null)"
-  [[ -n "$CSQL_PROXY_TOKEN" ]] || { do_log "FATAL no access token for $GCP_ACCOUNT"; return 1; }
+  [[ -n "$CSQL_PROXY_TOKEN" ]] || { why="no access token for $GCP_ACCOUNT"; return 1; }
   export CSQL_PROXY_TOKEN
   if command -v cloud-sql-proxy >/dev/null; then
-    cloud-sql-proxy --address 127.0.0.1 --port "$SPL_PROXY_PORT" "$SPL_SQL_CONN" >"$SPL_STATE_DIR/sql-proxy.log" 2>&1 &
+    cloud-sql-proxy --address 127.0.0.1 --port "$SPL_PROXY_PORT" "$SPL_SQL_CONN" >"$log" 2>&1 &
     _SPL_PROXY_PID=$!
   else
-    _SPL_PROXY_CON="$SPL_ORG_APP-$ENV-sql-proxy-$$"
+    _SPL_PROXY_CON="$SPL_ORG_APP-$ENV-sql-proxy-$$-$SPL_PROXY_PORT"
     docker run -d --rm --name "$_SPL_PROXY_CON" --network host -e CSQL_PROXY_TOKEN "$SPL_SQL_PROXY_IMAGE" \
       --address 127.0.0.1 --port "$SPL_PROXY_PORT" "$SPL_SQL_CONN" >/dev/null ||
-      { unset CSQL_PROXY_TOKEN; do_log "FATAL could not start $SPL_SQL_PROXY_IMAGE"; return 1; }
+      { unset CSQL_PROXY_TOKEN; why="could not start $SPL_SQL_PROXY_IMAGE"; return 1; }
   fi
   unset CSQL_PROXY_TOKEN
   for _ in $(seq 1 60); do
@@ -830,14 +853,18 @@ do_db_proxy_start_gcp() {
     fi
     sleep 0.5
   done
-  if ! spl_sql_proxy_alive; then
-    do_log "FATAL the Cloud SQL proxy on 127.0.0.1:$SPL_PROXY_PORT exited (port taken by another run?); not using its listener. Proxy log tail:"
-    if [[ -n "$_SPL_PROXY_PID" ]]; then tail -n 5 "$SPL_STATE_DIR/sql-proxy.log" 2>/dev/null
-    else docker logs --tail 5 "$_SPL_PROXY_CON" 2>&1; fi
+  if spl_sql_proxy_alive; then
+    why="the Cloud SQL proxy did not listen on 127.0.0.1:$SPL_PROXY_PORT"
     spl_sql_proxy_stop; return 1
   fi
-  do_log "FATAL the Cloud SQL proxy did not listen on 127.0.0.1:$SPL_PROXY_PORT"
-  spl_sql_proxy_stop; return 1
+  why="the Cloud SQL proxy on 127.0.0.1:$SPL_PROXY_PORT exited (port taken by another run?); not using its listener. Proxy log tail:"
+  if [[ -n "$_SPL_PROXY_PID" ]]; then tail_txt="$(tail -n 5 "$log" 2>/dev/null)"
+  else tail_txt="$(docker logs --tail 5 "$_SPL_PROXY_CON" 2>&1)"; fi
+  spl_sql_proxy_stop
+  # lost on bind: its log says so, or (a --rm container leaves no log) the port has a listener
+  [[ "$tail_txt" != *"address already in use"* ]] || return 2
+  ! (exec 3<>"/dev/tcp/127.0.0.1/$SPL_PROXY_PORT") 2>/dev/null || return 2
+  return 1
 }
 
 spl_sql_proxy_stop() {

@@ -734,6 +734,8 @@ at() { awk -v j="$1" '$3 == j { print $1 }' <<<"$s17"; }
   && [ "$(at claude-account-moves)" = "$(( $(at auth-replicator) + 2 ))" ] \
   && pass "17c. the Auth Replicator pair shares its minute, the account moves run 2 min after it" \
   || fail "17c. auth order: pub $(at auth-replica-pub) fetch $(at auth-replicator) moves $(at claude-account-moves)"
+[ "$(at topic-status-card)" = 3 ] && pass "17e. topic-status-card starts in minute 3 (SPL-9917)" \
+  || fail "17e. topic-status-card starts in minute '$(at topic-status-card)', not 3"
 sed -E 's/^([a-z0-9-]+ *\| *)[0-4]-59\/5 /\1*\/5 /' "$PROJ_ROOT/cnf/box-crons/box-crons.manifest" >"$T/all-at-0.manifest"
 s17="$(spread "$T/all-at-0.manifest")"
 worst="$(awk '{ c[$1]++ } END { w = 0; for (k in c) if (c[k] > w) w = c[k]; print w }' <<<"$s17")"

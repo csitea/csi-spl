@@ -1839,13 +1839,17 @@ The defaults, from the measurement of 2026-12-15 on a 64 GB, 16-CPU box:
 | an idle lane (claude and its MCP children) | 0.45-0.83 GB anon, page cache 0-11.7 GB (n=28 lanes) | `memory.stat` anon / file of each `session-*.scope` |
 | a claude CLI alone | 348 MB RSS on average, 484 MB max (n=28) | `ps -o rss` of every `claude` |
 | the csi-spl-api gate (`run-all-tests.sh`, tier full, `go test -race ./...`) | 4.7 GB anon at most, 12.2 GB `memory.peak` with page cache, rc 0 (n=1; anon sampled every 0.5 s from the test phase on, so the build phase's anon is not in it) | the gate in its own `systemd-run --user --scope` |
+| the web build (`pnpm run generate` at its 3072 MB heap limit, SPL-9770; measured 2026-12-28 on a 62 GB box) | 4.7 / 4.8 GB anon at most, 5.6 / 6.8 GB `memory.peak` with page cache, no memory stall, rc 0 (n=2); 6.0 / 6.2 GB anon at the old 6144 MB | `memory.stat` every 0.5 s in a lane scope at 8G; [heap note](../016-spool-testability/generate-heap-per-page-2026-12-21.md) section 5 |
 | the busiest lane sessions of that day | 3.7-4.4 GB `memory.peak` with page cache | `memory.peak` of each `session-*.scope` |
 
 So `memory_high: 8G` (a lane and a full gate run under it; page cache over
 it is reclaimed first), `memory_max: 12G` (only a runaway reaches it),
 `swap_max: 2G`, `fleet_max: 85%` (on 64 GB about 9.6 GB stays for the rest
-of the box). The web UI e2e gate was not measured in a scope: its lanes'
-session peaks are in the last row.
+of the box). A whole push gate with the Go and Postgres parts, run at 16G on a
+tree with `pg_compile`, held at most 6.3 GB of anon and shared memory together,
+with no memory stall (n=1, 2026-12-28, load 27; its store group a ran into go
+test's 20 min limit, the other 7 groups passed). The web UI e2e tests were not
+measured in a scope: their lanes' session peaks are in the last row.
 
 ### 11.3 No delegation: no limit, with a WARN
 

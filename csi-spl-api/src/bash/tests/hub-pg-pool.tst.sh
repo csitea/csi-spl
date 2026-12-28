@@ -12,6 +12,9 @@
 # number >= 1 is refused. SPL-7270: a group whose go test panicked "test
 # timed out" says TIMED OUT and names SPOOL_TEST_GO_TIMEOUT in its FAIL line
 # (the pre-push gate reads that line); a plain red group (hub b) does not.
+# SPL-9770: a package is compiled once, before its first group, with the
+# flags its groups use (else every group compiles it again, side by side), and
+# a hub package that does not build is red without starting a group.
 # CONTROL (the commit body): run against the
 # pre-pool hub-pg.tst.sh (HUB_PG_TST=<its path>) it reads peak 2 at cap 3.
 # Usage: bash csi-spl-api/src/bash/tests/hub-pg-pool.tst.sh
@@ -41,6 +44,7 @@ fi
 eval "$fns"
 
 group_db() { :; }
+pg_compile() { stub_log "C $1"; [ "$1" != "${STUB_NOBUILD:-}" ]; } # <dir>
 stub_log() { # <line>: append under the lock, so the log order is the event order
   ( flock 8; echo "$1" >>"$T/run/log" ) 8>"$T/run/lock"
 }
@@ -105,6 +109,30 @@ if [ "$rc" -ne 0 ] && grep -q '^FAIL - store group a after [0-9]* s: go test TIM
   echo "ok   - a group whose go test timed out (store a) says TIMED OUT and names SPOOL_TEST_GO_TIMEOUT"
 else fail "timed-out store a: rc=$rc $out"; fi
 grep -q 'TIMED OUT' <<<"$(STUB_FAIL=hub-b launch 3)" && fail "a plain red group (hub b) read TIMED OUT"
+
+# SPL-9770: one compile per package, before its groups.
+out="$(launch 3)"
+if [ "$(grep -c '^C hub$' "$T/run/log")" -eq 1 ] && [ "$(grep -m1 -E '^(C|S) hub' "$T/run/log")" = "C hub" ]; then
+  echo "ok   - the hub package is compiled once, before its first group"
+else fail "hub compile: $(grep hub "$T/run/log" | tr '\n' ' ')"; fi
+out="$(STUB_NOBUILD=hub launch 3)"; rc=$?
+if [ "$rc" -ne 0 ] && ! grep -q '^S hub' "$T/run/log"; then echo "ok   - a hub package that does not build is red and starts no hub group"
+else fail "hub does not build: rc=$rc $(tr '\n' ' ' <"$T/run/log")"; fi
+c_at="$(grep -nE '^pg_compile store( |$)' "$HUB_PG_TST" | cut -d: -f1)" l_at="$(grep -nE '^for pkg in store wsdoc ' "$HUB_PG_TST" | cut -d: -f1)"
+if [ -n "$c_at" ] && [ -n "$l_at" ] && [ "$c_at" -lt "$l_at" ]; then echo "ok   - the store package is compiled before the package loop starts its groups"
+else fail "pg_compile store (line '$c_at') is not before the package loop (line '$l_at')"; fi
+build_flags() { # <cover dir or ''> <function> <arg...>: its go test flags that name a compile, by a stub go
+  ( eval "$(awk '/^pg_(compile|go_test)\(\) \{/ { on = 1 } on { print } on && /^\}/ { on = 0 }' "$HUB_PG_TST")"
+    app_dsn() { :; }; rt_dsn() { :; }; login_dsn() { :; }
+    go() { echo "cgo=$CGO_ENABLED $*" >"$T/go.args"; }
+    export MOD="$T" SQL_DIR="$T" SPL_COVER_DIR="$1"; shift; "$@" >/dev/null
+    sed -E 's/ -(count|timeout)[= ][^ ]+| -(run|skip) [^ ]+//g; s/(-coverprofile) [^ ]+/\1/' "$T/go.args" )
+}
+for cov in '' "$T"; do
+  a="$(build_flags "$cov" pg_compile hub)" b="$(build_flags "$cov" pg_go_test db hub hub-a -run '^TestA')"
+  if [ -n "$a" ] && [ "$a" = "$b" ]; then echo "ok   - the compile and a group build alike${cov:+, with coverage}: $a"
+  else fail "the compile builds '$a', a group '$b': the group compiles again"; fi
+done
 
 for bad in 0 x 03 ''; do
   rm -rf "$T/run" && mkdir -p "$T/run"

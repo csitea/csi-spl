@@ -1841,6 +1841,24 @@ The defaults, from the measurement of 2026-12-15 on a 64 GB, 16-CPU box:
 | the csi-spl-api gate (`run-all-tests.sh`, tier full, `go test -race ./...`) | 4.7 GB anon at most, 12.2 GB `memory.peak` with page cache, rc 0 (n=1; anon sampled every 0.5 s from the test phase on, so the build phase's anon is not in it) | the gate in its own `systemd-run --user --scope` |
 | the busiest lane sessions of that day | 3.7-4.4 GB `memory.peak` with page cache | `memory.peak` of each `session-*.scope` |
 
+A changed store or hub package broke that (SPL-9770): each Postgres test group
+of `hub-pg.tst.sh` is its own `go test` process, and go does not share a compile
+that is still running, so every group compiled the package again. Measured
+2026-12-28 at 8G on a 16-CPU, 62 GB box, `-race` with coverage, after a change
+to `internal/store`; "groups" is `hub-pg.tst.sh` up to its package suites with
+every test filtered out (database set-up, compile and link only):
+
+| what | anon at most | wall | box load (avg) |
+|---|---|---|---|
+| one compile of `internal/store` tests | 2.2 / 2.1 GB | 66 / 86 s | 8 / 12 at the end |
+| one compile of `internal/hub` tests | 4.5 / 4.5 GB | 157 / 231 s | 9 / 17 at the end |
+| groups, each compiling for itself (n=1) | 8.1 GB, at the limit: 5 store compiles at once, 7.7 million file refaults | not finished after 14 min, stopped | 43 at the stop |
+| groups, each package compiled once first (`pg_compile`) | 4.7 / 4.5 GB, 0 and 0.3 s of memory stall | 479 / 475 s | 16 / 16 |
+
+The fast tier needs no such step (n=1 each, same change): `go vet ./...` 2.1 GB
+anon, 36 s, load 10; every test package compiled by one `go test ./...` 4.9 GB
+anon, 102 s, load 18.
+
 So `memory_high: 8G` (a lane and a full gate run under it; page cache over
 it is reclaimed first), `memory_max: 12G` (only a runaway reaches it),
 `swap_max: 2G`, `fleet_max: 85%` (on 64 GB about 9.6 GB stays for the rest

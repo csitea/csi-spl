@@ -355,7 +355,7 @@
 # @param SPAWN_PLACE_CLAIM_MIN (optional) - minutes an acked row whose lane the fleet lane map does not show holds the line before it goes back in line (SPL-9543), default 10
 # @param SPAWN_PLACE_MAP_CMD (optional) - replaces `lane-map.sh --json` for the acked-row read (tests)
 # @param SPAWN_PLACE_GAP_MIN (optional) - minutes between two placements at most (the ceiling), default 10
-# @param SPAWN_PREEMPT (optional) - dry (default, until the owner turns it live; the resume, row B16c, re-queues a paused lane): only names the victim; live: a priority 1 head on a window-ceiling or load hold pauses one priority 2..5 lane of this box (spec 150 3.4.1, row B16b); off: neither
+# @param SPAWN_PREEMPT (optional) - dry (default, until the owner turns it live; the resume, row B16c, re-queues a paused lane): only names the victim; live: a priority 1 head on a window-ceiling or load hold pauses one priority 5, 4, 3, then 2 lane, only while the box pick names no box with room (spec 150 3.4.1, row B16b, SPL-9747); off: neither
 # @param SPAWN_PREEMPT_COOLDOWN_MIN (optional) - minutes a resumed lane (<spool>/<id>/lifetime/resumed, written by the resume, row B16c) cannot be paused again, default 5; one priority 1 ask pauses at most one lane, ever
 # @param SPAWN_PLACE_HOLD_TRIES (optional) - rows one tick tries while the launcher answers HOLD (SPL-4265), default 5
 # @param SPAWN_PLACE_SLOW_S (optional) - seconds one run may take before a WARN line names its slowest steps (SPL-9730), default 60
@@ -1886,7 +1886,8 @@ spl_spawn_place_preempt_take() {  # HOLDER HEAD ROWS WHY
 # (spl_spawn_place_pin_p1, SPL-9736): a row hand-pinned to BOX waits there
 # because BOX is full, and the lane paused is one of BOX (PREEMPT_BOX = BOX),
 # then the caller re-checks room with SPAWN_PLACE_GAP_MIN=0: the launch skips
-# the gap. At most ONE pause per ask, ever (spec 150 3.4.1 Trigger; <asks
+# the gap. Only while no box that may take HEAD has room, by the box pick's
+# own answer (spl_spawn_place_preempt_room, SPL-9747). At most ONE pause per ask, ever (spec 150 3.4.1 Trigger; <asks
 # dir>/.place.preempt "<ask_id>\t<epoch>"), so a load hold that outlives
 # the pause never takes a second lane for the same ask. The pause queues the
 # lane's resume ask (row B16c), sent as HOLDER. SPAWN_PREEMPT=dry (the default
@@ -1905,6 +1906,9 @@ spl_spawn_place_preempt() {  # HEAD WHY [HOLDER] [BOX]
   if (( last > 0 )); then
     do_log "INFO priority 1 head: ask ${ask:0:8} already paused a lane at $(date -u -d "@$last" +%FT%TZ); at most one pause per ask (spec 150 3.4.1)"; return 1
   fi
+  if ! spl_spawn_place_preempt_room "$2" "${4:-}"; then
+    do_log "INFO priority 1 head: ask ${ask:0:8} $([[ "$mode" == live ]] && echo paused || echo would pause) no lane: $REPLY (SPAWN_PREEMPT=$mode: nothing paused)"; return 1
+  fi
   do_log "INFO priority 1 head: ask ${ask:0:8} waits on a capacity hold ($2): pausing a priority 2..5 lane (spec 150 3.4.1, SPAWN_PREEMPT=$mode)"
   spl_spawn_place_pin_r "$(jq -r '.placement // "" | sub("^[^:]*:"; "")' <<<"$1")"
   out="$(PREEMPT_ASK="$ask" PREEMPT_BOX="${4:-$REPLY}" PREEMPT_LOADS="$(spl_spawn_place_preempt_loads)" PREEMPT_FROM="${3:-}" PREEMPT_TOPIC="$(jq -r '.discussion // .topic // ""' <<<"$1")" \
@@ -1917,6 +1921,42 @@ spl_spawn_place_preempt() {  # HEAD WHY [HOLDER] [BOX]
   { awk -F'\t' -v a="$ask" '$1 != a' "$f" 2>/dev/null; printf '%s\t%s\n' "$ask" "$now"; } >"$f.$$" && mv -f "$f.$$" "$f"
   SPAWN_PLACE_PREEMPTED="$(awk -F'\t' '$1 == "preempt-paused" {print $2; exit}' <<<"$out")"
   do_log "INFO priority 1 head: ask ${ask:0:8} paused $SPAWN_PLACE_PREEMPTED; placing it now, the gap skipped"
+  return 0
+}
+
+# SPL-9747 (HUM-10, t1 159bec58 msg 99ff7e78 "If you have enough resources,
+# you don't have anything to pause"; t1 d51bae23 msg f60f6faa): 0 = the hold
+# WHY of a priority 1 head leaves no box that may take it with room, by the
+# box pick's own answer, and a pause lets it start; 1 = nothing is paused,
+# REPLY says why. A pinned head (BOX, SPL-9736) counts its own box only: 0.
+# On the window ceiling the pick is read with this box left out
+# (spl_spawn_place_no_room's own read, kept for the run): another box named
+# = "room on <box>"; a hold or nokind there = only this box can take it, and
+# a pause here does. On the fleet load target a hold a pause cannot lift (all
+# boxes CORDONED, past the disk headroom mark, recovering, or out of weekly
+# quota) pauses nothing. The pick with no answer, or a box with no load
+# sample (it may have room): nothing is paused, one WARN.
+spl_spawn_place_preempt_room() {  # WHY [BOX]
+  local out pick miss full="${SPAWN_PLACE_FULL_HERE:-}"
+  REPLY=""
+  [[ -z "${2:-}" ]] || return 0
+  [[ "$1" != "agent windows "* ]] || full="${ASKS_BOX:-}"
+  out="$(SPAWN_PLACE_FULL_HERE="$full" spl_spawn_place_pick_out 2>/dev/null)"
+  pick="$(sed -n 's/^pick=//p' <<<"$out" | tail -1)"
+  miss="$(sed -n 's/^WARN box \([^:]*\): no load sample.*/\1/p' <<<"$out" | paste -sd' ' -)"
+  if [[ -z "$pick" || -n "$miss" ]]; then
+    REPLY="$([[ -z "$pick" ]] && echo "the box pick did not answer" || echo "box $miss sent no load sample (it may have room)")"
+    do_log "WARN priority 1 head: $REPLY: nothing is paused (spec 150 3.4.1, SPL-9747)"; return 1
+  fi
+  if [[ "$pick" != hold* && "$pick" != nokind* ]]; then
+    [[ "$1" == "agent windows "* && "${pick%% *}" == "${ASKS_BOX:-}" ]] && return 0
+    REPLY="room on ${pick%% *}"; return 1
+  fi
+  [[ "$1" == "agent windows "* ]] && return 0
+  case "$pick" in
+    *"is CORDONED ("*|*"over the disk headroom mark"*|*"in its recovering hold"*|"hold reason=waiting: "*)
+      REPLY="the hold is not one of room, a pause does not let it start (${pick:0:120})"; return 1 ;;
+  esac
   return 0
 }
 

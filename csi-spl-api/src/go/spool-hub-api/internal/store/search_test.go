@@ -580,8 +580,10 @@ func TestSearchTopicsSQLIds(t *testing.T) {
 		t.Fatalf("ids did not filter topicCandidates:\n%s", narrow)
 	}
 	n, _ := strconv.Atoi(m[1])
+	// and the archive test: a probe per row for the few topics of the ids (SPL-9692)
+	narrow = strings.Replace(narrow, archivedScopeSQL("messages", "$1", "$3", false), archivedSetSQL("messages", "$1", "$3", false), 1)
 	if got := renumber(strings.Replace(narrow, m[0], ")", 1), n); got != plain || len(nargs) != len(pargs)+1 {
-		t.Fatalf("ids changed more than the filter:\n%s\nvs\n%s", got, plain)
+		t.Fatalf("ids changed more than the filter and the archive test:\n%s\nvs\n%s", got, plain)
 	}
 	if fmt.Sprint(nargs[n-1]) != fmt.Sprint(ids) {
 		t.Fatalf("ids arg %v", nargs[n-1])

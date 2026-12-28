@@ -1,5 +1,6 @@
 # 100 Search index: a message search that stays fast as a workspace grows
 
+Version v1.4 (2026-12-28): section 5.2, below the cap the archive test stays a probe per row (SPL-9692).
 Version v1.3 (2026-12-27): section 5.2, the topic section above the cap (SPL-9692).
 Version v1.2 (2026-11-22): section 15 adds the calendar entries (SPL-6251).
 Version v1.1 (2026-10-25): section 14 adds the Qto documents (SPL-3337).
@@ -336,7 +337,10 @@ statement (n=2, the Postgres log). Now:
 - the word is matched in the one scan of the reader's messages, and a topic
   goes on only when its FIRST message matches (`topicFirstHit`): the title is
   that message's first line;
-- the archived rows are read once, as hashed sets (`archivedSetSQL`);
+- the archived rows are read once, as hashed sets (`archivedSetSQL`). Only when
+  the probe gave no ids: with ids (at or below the cap) the statement keeps the
+  probe per row of the other searches (`archivedScopeSQL`), since reading the
+  whole archive for a few topics made a rare word slower (v1.4);
 - the title and the row are read by primary key, on a `uuid` that is never
   cast: a cast is not leakproof, so under RLS it turns the lookup into a scan;
 - a top-level `in:` channel still narrows the topics by its index.
@@ -346,7 +350,21 @@ in 42 224), warm, a word in a fifth of the messages: 717 118 -> 56 593 buffers,
 1.7-3.0 s -> 0.4-0.5 s (n=3), the same rows in the same order for 22 query
 forms, 13 of them with rows. `in:` a small channel costs more: 12 393 -> 30 194 buffers, 35 -> 148 ms
 (n=1). Cold reads were not measured. `TestSearchTopicsCommonWordBuffers`
-counts the buffers.
+and `TestSearchTopicsRareWordBuffers` count the buffers.
+
+Buffers on the tests' 6 000 messages in 300 topics, a sixth archived, jit off
+(v1.4, n=1 each), the same rows in the same order:
+
+| search | before SPL-9692 | v1.3 | v1.4 |
+|---|---|---|---|
+| a word in 1 message | 153 | 1 234 | 162 |
+| a word in 300 messages (below the cap) | 41 336 | 6 391 | 56 383 |
+| a word in every message (above the cap) | 54 313 | 5 492 | 5 492 |
+| `in:` a channel of 2 topics | 313 | 1 539 | 1 539 |
+
+Two rows are still above the old statement: a word just below the cap (the
+planner runs the topic filter after the archive probes) and `in:` a small
+channel (no ids, so the set).
 
 **The budget is per request, not per statement** (r2 2.5,
 `hub/search.go`). `statement_timeout` is 5 s per section, and the sections
@@ -496,6 +514,8 @@ before P1 is applied.
 
 ## 13. Changes
 
+- v1.4 (2026-12-28, c-826, SPL-9692): section 5.2, with the probe's ids the
+  archive test is a probe per row again.
 - v1.3 (2026-12-27, c-949, SPL-9692): section 5.2, the topic section above the
   cap: one scan, the first message decides, the title by primary key.
 - v1.2 (2026-11-22, c-496, SPL-6251): section 15, the calendar entries:

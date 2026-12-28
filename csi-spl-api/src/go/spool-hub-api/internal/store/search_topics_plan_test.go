@@ -8,19 +8,16 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/csitea/csi-spl/spool-hub-api/internal/search"
 )
 
-// TestSearchTopicsCommonWordBuffers (SPL-9692): a word above the probe's cap
-// (searchIndexCap) must not make the topic section look things up once per
-// message. It did: four archive probes and one "does this topic hold the word"
-// probe for every message the reader may see, 717k buffers over 204k messages
-// (2.4 s warm; two searches on prd ran past their 7 s). A count, not a wall
-// clock, as the runtime login (RLS binds it).
-func TestSearchTopicsCommonWordBuffers(t *testing.T) {
-	const n = 6000
-	own, rt, tid, now := tagPlanRig(t, n) // "line" is in every message, and in every title
+// topicPlanRig is tagPlanRig in prd's shape, for its plan: rows of about 1.6 KB,
+// a sixth of them archived. "line" is in every message and every title.
+func topicPlanRig(t *testing.T, n int) (rt *Postgres, tid string, now time.Time) {
+	t.Helper()
+	own, rt, tid, now := tagPlanRig(t, n)
 	ctx := context.Background()
-	// prd's shape, for its plan: rows of about 1.6 KB, a sixth of them archived
 	if err := own.inTenant(ctx, tid, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE messages SET body = body || E'\n' || (SELECT string_agg(md5(msg_id::text || i), ' ') FROM generate_series(1, 20) i),
 			archived_at = CASE WHEN received_at < $2::timestamptz - interval '51 days' THEN now() END WHERE tenant_id = $1`, tid, now)
@@ -31,9 +28,27 @@ func TestSearchTopicsCommonWordBuffers(t *testing.T) {
 	if _, err := own.pool.Exec(ctx, "VACUUM ANALYZE messages"); err != nil {
 		t.Fatal(err)
 	}
-	q := sq(t, "line ", now)
+	return rt, tid, now
+}
+
+// topicPlanQuery is the reader's topic search for text over topicPlanRig.
+func topicPlanQuery(t *testing.T, text string, now time.Time) SearchQuery {
+	q := sq(t, text, now)
 	q.Viewer, q.ViewerChannels, q.Limit, q.HideRelay, q.Budget = "HUM-1", []string{"lobby"}, 6, true, 20*time.Second
-	ids, err := rt.searchCandidates(ctx, tid, q, searchIndexCap, "text", "title")
+	return q
+}
+
+// TestSearchTopicsCommonWordBuffers (SPL-9692): a word above the probe's cap
+// (searchIndexCap) must not make the topic section look things up once per
+// message. It did: four archive probes and one "does this topic hold the word"
+// probe for every message the reader may see, 717k buffers over 204k messages
+// (2.4 s warm; two searches on prd ran past their 7 s). A count, not a wall
+// clock, as the runtime login (RLS binds it).
+func TestSearchTopicsCommonWordBuffers(t *testing.T) {
+	const n = 6000
+	rt, tid, now := topicPlanRig(t, n)
+	ctx, q := context.Background(), topicPlanQuery(t, "line ", now)
+	ids, err := rt.searchCandidates(ctx, tid, q, searchIndexCap, search.OpText, search.OpTitle)
 	if err != nil || ids != nil {
 		t.Fatalf("the word must be above the cap: %d ids, %v", len(ids), err)
 	}
@@ -46,6 +61,27 @@ func TestSearchTopicsCommonWordBuffers(t *testing.T) {
 	t.Logf("topic section over %d messages: %d buffers", n, got)
 	if got > 2*n { // the statement before SPL-9692 reads 54 120, this one about 3 500
 		t.Fatalf("topic section read %d buffers for %d messages: it probes an index per message again", got, n)
+	}
+}
+
+// TestSearchTopicsRareWordBuffers (SPL-9692): with the probe's ids the topic
+// section reads those topics only, never every archived message.
+func TestSearchTopicsRareWordBuffers(t *testing.T) {
+	rt, tid, now := topicPlanRig(t, 6000)
+	ctx, q := context.Background(), topicPlanQuery(t, "5900 ", now) // the first message of one live lobby topic
+	ids, err := rt.searchCandidates(ctx, tid, q, searchIndexCap, search.OpText, search.OpTitle)
+	if err != nil || len(ids) != 1 {
+		t.Fatalf("the word must be in one message: %d ids, %v", len(ids), err)
+	}
+	rows, err := rt.SearchTopics(ctx, tid, q)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("control: %d topics, want 1, %v", len(rows), err)
+	}
+	sql, args := searchTopicsSQL(tid, q, rt.hasSearchSig(ctx), ids)
+	got := explainBuffers(t, rt, tid, sql, args)
+	t.Logf("topic section for one id: %d buffers", got)
+	if got > 400 { // the archived set reads about 1 230, a probe per row about 160
+		t.Fatalf("topic section read %d buffers for one id: it reads the whole archive", got)
 	}
 }
 

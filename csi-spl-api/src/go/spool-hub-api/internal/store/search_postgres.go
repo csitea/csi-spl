@@ -227,10 +227,10 @@ func archivedScopeSQL(a, tenant, lobby string, archived bool) string {
 }
 
 // archivedSetSQL is archivedScopeSQL for a statement that tests MANY rows (the
-// topic aggregate): the workspace's archived rows are read once, as hashed
-// sets, where archivedHideSQL's four-way OR is four index probes per row
-// (SPL-9692: 485k of 717k buffers). TestArchivedSetEqualsScope holds the two to
-// the same rows.
+// topic aggregate without the probe's ids): the workspace's archived rows are
+// read once, as hashed sets, where archivedHideSQL's four-way OR is four index
+// probes per row (SPL-9692: 485k of 717k buffers). TestArchivedSetEqualsScope
+// holds the two to the same rows.
 func archivedSetSQL(a, tenant, lobby string, archived bool) string {
 	in := func(col, of string) string {
 		return a + "." + col + " IN (SELECT z." + of + " FROM messages z WHERE z.tenant_id = " + tenant + " AND z.archived_at IS NOT NULL)"
@@ -688,7 +688,11 @@ func searchTopicsSQL(tenant string, q SearchQuery, sig bool, ids []string) (stri
 		door = " AND ((channel IS NULL AND (from_id = " + v + " OR to_id = " + v + "))" +
 			" OR channel = ANY(" + pub + "::text[]) OR channel = ANY(" + mine + "::text[]))"
 	}
-	door += archivedSetSQL("messages", t, c.arg(q.Lobby), q.Archived) // specs/041
+	archive := archivedSetSQL // specs/041: many rows, so read the archived ones once
+	if ids != nil {
+		archive = archivedScopeSQL // the few topics of the probe's ids: a probe per row is cheaper
+	}
+	door += archive("messages", t, c.arg(q.Lobby), q.Archived)
 	door += relayHideSQL(q, "")
 	hit := c.topicFirstHit(q.Q.Root)
 	door += c.topicCandidates(q.Q.Root, t, now, ids)

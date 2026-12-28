@@ -18,15 +18,15 @@
     <header>
       <!-- SPL-9685: the issues row (pause, Archive), every width -->
       <TopicHeadBand :task-id="pane.taskId" :card="openingCard" :pause-card="openingCard" :paused="paused" :archived-at="pane.archivedAt" @unarchived="pane.archivedAt = ''" />
-      <!-- SPL-1133: the X at the chosen corner (Mac = here, the default) -->
       <!-- SPL-9331 (owner HUM-10, t1 96cccb6b msg 3948f4f5): the title is cut at 2 lines at every width; a tap or click (or Enter / Space when focused) shows it whole, a second cuts it again (main.css) -->
-      <UiCloseButton side="start" class="icon-btn topic-close" data-test="live-topic-close" @click="close()" />
-      <!-- SPL-9713 (owner HUM-10, t1 96cccb6b msg f7fde9cb, verbatim in spec 150): phone only (the X hides there, SPL-989); beside the title, never in it: the title is a button -->
+      <!-- SPL-9713 (owner HUM-10, t1 96cccb6b msg f7fde9cb, verbatim in spec 150): phone only (the X hides there, SPL-989); beside the title, never in it: the title is a button.
+           SPL-9804 (t1 88cf7e74 msg f3bd3264): a computer's X stands there too, at the chosen side (SPL-1133; Mac = start, the default) -->
       <div class="topic-head__bar">
+        <UiCloseButton side="start" class="icon-btn topic-close" :class="{ 'is-closing': closing }" data-test="live-topic-close" @click="onClose" />
         <MobileBack />
         <strong class="topic-heading__title" :class="{ 'is-archived': pane.archivedAt, 'is-whole': titleWhole }" data-test="topic-heading" data-selected="true" aria-current="true" :title="heading" tabindex="0" role="button" :aria-expanded="titleWhole" @click="titleWhole = !titleWhole" @keydown.enter.space.self.prevent="titleWhole = !titleWhole"><span v-if="titleText" class="topic-heading__label">{{ t('topic.list_title', { text: '' }) }}</span><NuxtLink v-if="issueKey && titleText" class="topic-heading__text topic-heading__issue" data-test="topic-heading-issue-link" :data-issue-key="issueKey" :to="localePath({ path: '/issues', query: { issue: issueKey } })" :aria-label="t('issues_channel.open_issue', { key: issueKey })" @click.stop>{{ titleText }}</NuxtLink><span v-else class="topic-heading__text">{{ titleText || t('topic.title') }}</span></strong>
+        <UiCloseButton side="end" class="icon-btn topic-close" :class="{ 'is-closing': closing }" data-test="live-topic-close" @click="onClose" />
       </div>
-      <UiCloseButton side="end" class="icon-btn topic-close" data-test="live-topic-close" @click="close()" />
       <!-- SPL-5349 / SPL-7386: ONE control row under the title. SPL-9331 (owner HUM-10, t1 96cccb6b msgs
            e9774173, f7279fac): left to right the prio label + dropdown, 3 mm right of it +T (SPL-9685), and the replies' rows-per-view control at the far right.
            The open tags wrap onto a line of their own inside the row. .prio-slot__room holds the lazy
@@ -219,10 +219,10 @@ function onEdited(row: SpoolMessage) {
    channel (a lobby thread never: utils/move.mjs) */
 const moveCtx = computed(() => ({ channel: '', opener: String(target.value?.rootMsgId || ''), topic: String(pane.taskId || '') }))
 
-function close() {
+const { closing, onClose } = useCloseFlash(() => `${pane.taskId} ${topic.parentTaskId}`, () => {
   pane.close()
   topic.close()
-}
+})
 </script>
 <style scoped>
 /* SPL-7386: the lazy tag bar's holder adds no box of its own; its +T button

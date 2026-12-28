@@ -130,12 +130,17 @@
 #  23. a review/ ref is never rebased onto (SPL-8526, c-452 / c-462 / c-486):
 #      a lane pushes review/<x> = R (one commit on master M1), master moves
 #      to M3, the lane rebases locally onto M3 (head H) and pushes the same
-#      PUSH_BRANCH again -> REFUSED: origin/review/<x> is not an ancestor of
-#      H, a force-with-lease push of that ref is needed and the dispatch
-#      holder decides; the ref stays R, the local branch stays H. The red
-#      before the fix: PUSHED, the ref = R + M2..M3 re-picked, the local
-#      branch reset to it. A new name -> PUSHED H itself; a next commit to
-#      that ref (an ancestor) -> PUSHED, one commit on H, master unchanged.
+#      PUSH_BRANCH again. With no lane id (no AGENT_ID, the tree is not named
+#      for a lane) or another lane's AGENT_ID -> REFUSED, not its own branch;
+#      the ref stays R, the local branch stays H. The red before SPL-8526:
+#      PUSHED, the ref = R + M2..M3 re-picked. AGENT_ID=c-999 (its own
+#      review/c-999-s23) -> PUSHED H itself with --force-with-lease=<ref>:R
+#      (owner msg 1e08fba6, SPL-9517; the red on origin/master: REFUSED).
+#      A new name -> PUSHED H itself; a next commit to that ref (an
+#      ancestor) -> PUSHED, one commit on H, master unchanged. A lane that
+#      did not rebase, master moved: the worker rebases onto origin/master
+#      (never onto the ref) and leases its own ref -> PUSHED, holds master.
+#      A tip commit HEAD lacks (pushed by someone else) -> REFUSED, would drop.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -667,37 +672,73 @@ flock -n "$S/lock" true; lrc=$?; idle22 'phase: c-999 -> landed'; for _ in $(seq
   || fail "22. lock held by the landed writer (vrc $vrc, flock -n rc $lrc, calls: $(cat "$T/phase22.calls"))"
 rm -f "$T/phase22.slow" "$S/phase-landed"
 
-# 23 a review/ ref the local head left (rebased onto a moved master) is never rebased onto
-L23="$T/lane23" R23=review/c-999-s23 S23="$T/state23"
-git "${G[@]}" clone -q "$B" "$L23" 2>/dev/null
-git -C "$L23" config user.name lane; git -C "$L23" config user.email "$EM"; git -C "$L23" config core.hooksPath "$T/hooks"
-echo ok >"$T/hook.mode"; git -C "$L23" switch -q -c lane23
-run23() { run PUSH_WORKTREE="$L23" PUSH_STATE_DIR="$S23" "$@" >/dev/null; v="$(verdict23)"; vrc=$?; }
+# 23 a review/ ref the local head left (rebased onto a moved master) is never rebased onto;
+# its own lane leases it (owner msg 1e08fba6, SPL-9517). The lane is a linked worktree named c-999.
+C23="$T/clone23" R23=review/c-999-s23 S23="$T/state23" L23="$T/wt23/c-999" N23="$T/wt23/plain23"
+git "${G[@]}" clone -q "$B" "$C23" 2>/dev/null
+git -C "$C23" config user.name lane; git -C "$C23" config user.email "$EM"; git -C "$C23" config core.hooksPath "$T/hooks"
+mkdir -p "$T/wt23"; git -C "$C23" worktree add -q -b c-999-s23 "$L23" origin/master 2>/dev/null
+echo ok >"$T/hook.mode"
+run23() { run PUSH_WORKTREE="${W23:-$L23}" PUSH_STATE_DIR="$S23" "$@" >"$T/run23.out"; v="$(verdict23)"; vrc=$?; }
 verdict23() { local out rc; for _ in $(seq 1 60); do out="$(run PUSH_STATE_DIR="$S23" PUSH_CMD=status)"; rc=$?; [ "$rc" -ne 3 ] && { printf '%s\n' "$out"; return "$rc"; }; sleep 0.5; done; printf 'TIMEOUT\n%s\n' "$out"; return 9; }
-printf 'r23\n' >"$L23/r23.txt"; git -C "$L23" add r23.txt && git -C "$L23" "${G[@]}" commit -qm 'r23'
+c23() { printf '%s\n' "$2" >"$1/$2.txt"; git -C "$1" add "$2.txt" && git -C "$1" "${G[@]}" commit -qm "$2"; }
+m23() { git -C "$O" switch -q master && git -C "$O" pull -q --rebase origin master 2>/dev/null; c23 "$O" "$1" && git -C "$O" push -q origin HEAD:master; }
+c23 "$L23" r23
 run23 PUSH_BRANCH="$R23"; r23="$(git -C "$L23" rev-parse HEAD)"
 [ "$vrc" -eq 0 ] && [ "$(git --git-dir="$B" rev-parse "refs/heads/$R23" 2>/dev/null)" = "$r23" ] \
   && pass "23. the first push of $R23 -> PUSHED R" || fail "23. first push (rc $vrc: $v)"
-git -C "$O" switch -q master && git -C "$O" pull -q --rebase origin master 2>/dev/null
-for n in 2 3; do printf '%s\n' "$n" >"$O/m23-$n.txt"; git -C "$O" add "m23-$n.txt" && git -C "$O" "${G[@]}" commit -qm "m23-$n"; done
-git -C "$O" push -q origin HEAD:master; m23="$(git --git-dir="$B" rev-parse master)"
+m23 m23-2; m23 m23-3; m23="$(git --git-dir="$B" rev-parse master)"
 git -C "$L23" fetch -q origin && git -C "$L23" "${G[@]}" rebase -q origin/master; h23="$(git -C "$L23" rev-parse HEAD)"
-run23 PUSH_BRANCH="$R23"
-[ "$vrc" -eq 1 ] && grep -q "^REFUSED origin/$R23 .* is not an ancestor of HEAD" <<<"$v" && grep -q 'force-with-lease' <<<"$v" \
-  && grep -q 'dispatch holder decides' <<<"$v" \
-  && [ "$(git --git-dir="$B" rev-parse "refs/heads/$R23")" = "$r23" ] && [ "$(git -C "$L23" rev-parse HEAD)" = "$h23" ] \
+# not a lane tree, no AGENT_ID: the owner of the push cannot be read
+git -C "$C23" worktree add -q -b plain23 "$N23" "$h23" 2>/dev/null
+W23="$N23" run23 PUSH_BRANCH="$R23"
+[ "$vrc" -eq 1 ] && grep -q "^REFUSED origin/$R23 .* is not an ancestor of HEAD .* is not this lane.s own branch" <<<"$v" \
+  && [ "$(git --git-dir="$B" rev-parse "refs/heads/$R23")" = "$r23" ] && [ "$(git -C "$N23" rev-parse HEAD)" = "$h23" ] \
   && [ "$(git --git-dir="$B" rev-parse master)" = "$m23" ] \
-  && pass "23. the same review/ ref again after a local rebase onto a moved master -> REFUSED, ref and local branch unchanged, nothing re-picked" \
-  || fail "23. review ref re-picked (rc $vrc: $(head -n 2 <<<"$v" | tr '\n' ' ') | ref $(git --git-dir="$B" rev-list --count "$r23..refs/heads/$R23") commits past R | local $(git -C "$L23" rev-parse --short HEAD) want $(git -C "$L23" rev-parse --short "$h23"))"
+  && pass "23. the same review/ ref after a local rebase, from no lane tree -> REFUSED not its own branch, ref and local branch unchanged, nothing re-picked" \
+  || fail "23. no lane id (rc $vrc: $(head -n 2 <<<"$v" | tr '\n' ' ') | run: $(tr '\n' ' ' <"$T/run23.out") | ref $(git --git-dir="$B" rev-list --count "$r23..refs/heads/$R23") commits past R)"
+# another lane's review/ ref
+git -C "$C23" push -q --no-verify origin "$r23:refs/heads/review/c-998-s23"
+run23 PUSH_BRANCH=review/c-998-s23
+[ "$vrc" -eq 1 ] && grep -q "^REFUSED origin/review/c-998-s23 .* is not c-999.s own branch" <<<"$v" \
+  && [ "$(git --git-dir="$B" rev-parse refs/heads/review/c-998-s23)" = "$r23" ] \
+  && pass "23. another lane's review/ ref (review/c-998-s23) from c-999 -> REFUSED, ref unchanged" \
+  || fail "23. other lane (rc $vrc: $(head -n 2 <<<"$v" | tr '\n' ' '))"
+# its own: leased, H itself, nothing re-picked
+run23 PUSH_BRANCH="$R23" AGENT_ID=c-999
+[ "$vrc" -eq 0 ] && grep -qx "PUSHED $h23" <<<"$v" && [ "$(git --git-dir="$B" rev-parse "refs/heads/$R23")" = "$h23" ] \
+  && [ "$(git -C "$L23" rev-parse HEAD)" = "$h23" ] && [ "$(git --git-dir="$B" rev-parse master)" = "$m23" ] \
+  && grep -q -- "--force-with-lease=refs/heads/$R23:$r23 (owner msg 1e08fba6" "$S23/log" \
+  && pass "23. its own review/ ref (AGENT_ID=c-999) -> PUSHED H itself with --force-with-lease=<ref>:R, nothing re-picked" \
+  || fail "23. own lease (rc $vrc: $(head -n 2 <<<"$v" | tr '\n' ' ') | ref $(git --git-dir="$B" rev-parse --short "refs/heads/$R23") want $(git -C "$L23" rev-parse --short "$h23") | log: $(tail -n 4 "$S23/log" | tr '\n' ' '))"
 run23 PUSH_BRANCH="$R23-r2"
 [ "$vrc" -eq 0 ] && grep -qx "PUSHED $h23" <<<"$v" && [ "$(git --git-dir="$B" rev-parse "refs/heads/$R23-r2")" = "$h23" ] \
   && pass "23. a new review/ name -> PUSHED the rebased head itself" || fail "23. new name (rc $vrc: $v)"
-printf 'r23b\n' >"$L23/r23b.txt"; git -C "$L23" add r23b.txt && git -C "$L23" "${G[@]}" commit -qm 'r23b'
+c23 "$L23" r23b
 run23 PUSH_BRANCH="$R23-r2"; s23="$(git -C "$L23" rev-parse HEAD)"
 [ "$vrc" -eq 0 ] && grep -qx "PUSHED $s23" <<<"$v" && [ "$(git --git-dir="$B" rev-parse "$s23^")" = "$h23" ] \
-  && [ "$(git --git-dir="$B" rev-parse master)" = "$m23" ] \
-  && pass "23. a next commit on a review/ ref it builds on -> PUSHED, one commit on it, master unchanged" \
+  && [ "$(git --git-dir="$B" rev-parse master)" = "$m23" ] && ! grep -q -- --force-with-lease "$S23/log" \
+  && pass "23. a next commit on a review/ ref it builds on -> PUSHED, one commit on it, no lease, master unchanged" \
   || fail "23. ancestor push (rc $vrc: $v)"
+# a lane that did not rebase: master moves, the lane commits on its old base
+m23 m23-4; m23b="$(git --git-dir="$B" rev-parse master)"
+c23 "$L23" r23c
+run23 PUSH_BRANCH="$R23-r2"; t23="$(git -C "$L23" rev-parse HEAD)"
+[ "$vrc" -eq 0 ] && grep -qx "PUSHED $t23" <<<"$v" && [ "$(git --git-dir="$B" rev-parse "refs/heads/$R23-r2")" = "$t23" ] \
+  && git --git-dir="$B" merge-base --is-ancestor "$m23b" "$t23" && [ "$(git --git-dir="$B" rev-list --count "$m23b..$t23")" = 3 ] \
+  && grep -q -- "--force-with-lease=refs/heads/$R23-r2:$s23" "$S23/log" \
+  && pass "23. its own ref, lane not rebased, master moved -> rebased onto origin/master (never the ref), leased: PUSHED, holds master, its 3 commits on top" \
+  || fail "23. not-rebased own ref (rc $vrc: $v | log: $(tail -n 4 "$S23/log" | tr '\n' ' '))"
+# the tip holds a commit HEAD lacks: the lease would drop it
+O23="$T/other23"; git "${G[@]}" clone -q "$B" "$O23" 2>/dev/null
+git -C "$O23" switch -q "$R23-r2" && c23 "$O23" x23 && git -C "$O23" push -q --no-verify origin "HEAD:refs/heads/$R23-r2"
+x23="$(git -C "$O23" rev-parse HEAD)"
+m23 m23-5; c23 "$L23" r23d
+run23 PUSH_BRANCH="$R23-r2"
+[ "$vrc" -eq 1 ] && grep -q "^REFUSED a force-with-lease of $R23-r2 would drop 1 commit(s) of its tip ${x23:0:10}" <<<"$v" \
+  && [ "$(git --git-dir="$B" rev-parse "refs/heads/$R23-r2")" = "$x23" ] \
+  && pass "23. its own ref whose tip holds a commit HEAD lacks -> REFUSED, would drop it, ref unchanged" \
+  || fail "23. drop check (rc $vrc: $v)"
 
 echo "spl-push-master: $fails failure(s)"
 [ "$fails" -eq 0 ]

@@ -50,7 +50,7 @@
         @touchstart.passive="stack.swipe.onTouchStart"
         @touchend.passive="stack.swipe.onTouchEnd"
       >
-        <ChannelSidebar v-if="sidebarIn" :inert="stripAway || undefined" />
+        <ChannelSidebar v-if="sidebarIn" :inert="(stripAway && sectionStrip) || undefined" />
         <div v-else-if="!shellIn" class="shell-late" aria-hidden="true" :style="{ flex: `0 0 var(${collapse.collapsed.channels ? '--pane-strip-w' : '--sidebar-w'})` }" />
         <!-- 050: a collapsed panel is a strip, so resizing it makes no sense -
              hide the divider that would grow it (also while the middle is a
@@ -527,8 +527,11 @@ const STRIP_HOLD_MS = 250
 const stripHidden = ref(false)
 /* SPL-8659 (owner HUM-10, t1 dfa6d90c msg 2ea9d305): the Qto doc view
    (/workspace/docs) slides the bars away on scroll like a topic does; it
-   replaces SPL-7384's persistent bars there */
-const stripAway = computed(() => sectionStrip.value && stripHidden.value)
+   replaces SPL-7384's persistent bars there.
+   SPL-9840 (owner HUM-10, t1 88cf7e74 msg 870c3145): at level 1 too, over any
+   section's list (.sidebar-scroll). There the strip is one part of the sidebar
+   on screen, so only it goes (main.css): the list and its head stay, live */
+const stripAway = computed(() => stack.isMobile.value && stripHidden.value)
 const stripAnchor = new WeakMap<object, number>()
 let stripInputAt = -Infinity
 let stripQuietTill = 0
@@ -548,40 +551,45 @@ const stripByReader = (now: number) => stripTouch === 'swipe' || (stripTouch ===
 /* SPL-9713: what goes away gives its height to the pane. A list no longer than
    that (16 px: the rows' gaps) would stop scrolling, and no scroll could
    bring the bars and an open topic's rows back: they stay. */
-const STRIP_GOES = '.app-frame > header.top-bar, .spool-shell > .sidebar, .feed-header__row2, .topic-band, .topic-head__row2'
+const STRIP = '.spool-shell > .sidebar .sidebar-rail'
+const STRIP_GOES = `.app-frame > header.top-bar, ${STRIP}, .feed-header__row2, .topic-band, .topic-head__row2`
 const stripFits = (el: Element) => el.scrollHeight - el.clientHeight
   <= [...document.querySelectorAll<HTMLElement>(STRIP_GOES)].reduce((h, e) => h + e.offsetHeight, 16)
 function onStripScroll(e: Event) {
-  if (!sectionStrip.value) return
+  if (!stack.isMobile.value) return
   const el = e.target instanceof Element ? e.target : document.scrollingElement
   /* SPL-6106 (owner HUM-10 t1 b08c3fa8, "as soon as I scroll, the dropdown
      list disappears"): a modal's own list (the top bar's tenant sheet) is
      not a pane; hiding the bars there hid the sheet with its header */
-  if (!el || el.closest('.spool-shell > .sidebar, [aria-modal="true"]')) return
+  if (!el || el.closest('[aria-modal="true"]')) return
+  if (stack.level.value === 1 ? !el.matches('.spool-shell > .sidebar .sidebar-scroll') : el.closest('.spool-shell > .sidebar')) return
   const y = el.scrollTop
   const next = stripScroll(stripAnchor.get(el) ?? y, y, stripHidden.value)
   stripAnchor.set(el, next.anchor)
   const now = performance.now()
   if (next.hidden === stripHidden.value || now < stripQuietTill || !stripByReader(now)) return
   if (next.hidden ? stripFits(el) : y > 0 && y >= el.scrollHeight - el.clientHeight - 1) return
-  const strip = document.querySelector<HTMLElement>('.spool-shell > .sidebar')
-  if (next.hidden && strip) strip.style.setProperty('--mobile-strip-h', `${strip.offsetHeight}px`)
+  const strip = document.querySelector<HTMLElement>(STRIP)
+  if (next.hidden && strip) strip.closest<HTMLElement>('.sidebar')?.style.setProperty('--mobile-strip-h', `${strip.offsetHeight}px`)
   stripHidden.value = next.hidden
   stripQuietTill = now + STRIP_QUIET_MS
 }
-function onStripFocus(e: FocusEvent) {
-  if (e.target instanceof Element && e.target.closest('.spool-shell > .sidebar')) stripHidden.value = false
+/* SPL-9840: a tab or a filter over a level-1 list too (Channels | Tags, People):
+   the list it shows may be too short to scroll the bars back */
+function onStripFocus(e: Event) {
+  if (e.target instanceof Element && e.target.closest(`${STRIP}, .spool-shell > .sidebar :is([role="tab"], [aria-pressed])`)) stripHidden.value = false
 }
 const STRIP_INPUTS = ['wheel', 'keydown'] as const
+const STRIP_BACK = ['focusin', 'click'] as const
 onMounted(() => {
   document.addEventListener('scroll', onStripScroll, { capture: true, passive: true })
-  document.addEventListener('focusin', onStripFocus)
+  for (const t of STRIP_BACK) document.addEventListener(t, onStripFocus)
   for (const t of STRIP_INPUTS) document.addEventListener(t, stripInput, { capture: true, passive: true })
   for (const [t, f] of STRIP_TOUCH) document.addEventListener(t, f, { capture: true, passive: true })
 })
 onUnmounted(() => {
   document.removeEventListener('scroll', onStripScroll, { capture: true })
-  document.removeEventListener('focusin', onStripFocus)
+  for (const t of STRIP_BACK) document.removeEventListener(t, onStripFocus)
   for (const t of STRIP_INPUTS) document.removeEventListener(t, stripInput, { capture: true })
   for (const [t, f] of STRIP_TOUCH) document.removeEventListener(t, f, { capture: true })
 })

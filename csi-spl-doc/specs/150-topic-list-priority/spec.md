@@ -1,6 +1,11 @@
 # 150 Topic-list controls and discussion priority
 
-Version v3.3 (2026-12-28, SPL-9747 part 1 of 2): a reviewed landing of
+Version v3.5 (2026-12-28, SPL-9840): the row with the tabs Channels and Tags
+over the channel list is the same box, and on a phone the logo bar and the
+section strip go while a list of level 1 is scrolled (section 3.3; the owner,
+t1 `88cf7e74`, msgs `6debf6af`, `870c3145`).
+
+v3.3 (2026-12-28, SPL-9747 part 1 of 2): a reviewed landing of
 priority 2 or 3 starts while priority 1 jobs wait, as long as the boxes have
 room for all of them at once (section 3.4.1, "A reviewed landing"; the owner,
 t1 `d51bae23`, msgs `f60f6faa`, `97a923c5`).
@@ -818,6 +823,36 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
   - Row 2 (filter, sort, select, card height) is unchanged, under the box.
 
   Tests: `tests/e2e/feed-header-title-bar.test.mjs`.
+- **The same box over the channel list (SPL-9840, owner HUM-10, t1
+  `88cf7e74`, 2026-12-28).** Msg `6debf6af`: "Also the control of the tabs in
+  the chanels must have the same design as the topics title". Msg `870c3145`:
+  "And the same behaviour on scroll". The row of the tabs Channels and Tags
+  (`ChannelSidebar.vue`, `.sidebar-head.topic-head__bar.channels-head`) is the
+  discussion title's box; its colours are main.css's and exist once.
+  - **In the box:** Back and the line (phone only, and only while there is a
+    way back), the two tabs, the round + of a channel's header
+    (`HeaderPlusButton.vue`). The + is not there on Tags, nor for a reader who
+    may not create a channel; the tabs then take its room.
+  - **The chosen tab** has the fill and the sign colour of Back's button
+    (`--bar-btn-bg`, `--bar-btn-fg`) and is bolder; the other has the title's
+    text colour and no fill. The outline round the two tabs is gone. The
+    keyboard ring is in the title's text colour. In forced colours the chosen
+    tab has the system's highlight. The contrasts are the title's: the light
+    theme's are under 4.5:1 (3.16 and 3.69), every other theme's above.
+  - **Phone:** `1mm` to `1mm` of the screen edges, 4 px above and under, 44 px
+    targets. **Computer:** no Back, the row's height unchanged.
+  - **Scroll, phone, level 1:** a scroll down of the list hides the logo bar
+    and the section strip, a scroll up brings both back. It is the one state of
+    the other levels (`stripAway` in `layouts/default.vue`), with its
+    reader-only and short-list rules. Only the strip goes, not the sidebar it
+    is a part of: the list and its box stay, take the room and stay live, 4 px
+    from the top plus the safe area. The rule holds for the list of every
+    section at level 1 (`.sidebar-scroll`: Messages, People and the others). A
+    tap on a tab or a filter over the list brings the bars back, as the list it
+    shows may be too short to.
+  - The heads of the other sections look as before.
+
+  Tests: `tests/e2e/topic-tags-sidebar.test.mjs`.
 - **The phone's compact header (SPL-7320, owner HUM-10, t1 `2c9c1224`
   "mobile view", msgs `e2a819c3`, `bb5adf55`, `24f7aff9`).** "The title
   should be on top. The pause agent should be just the pause button, no

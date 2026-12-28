@@ -1132,10 +1132,15 @@ html.pane-dragging * {
   /* SPL-3785 slice 6: a scroll down slides the strip up and away and gives
      its room to the pane (layouts/default, data-mobile-strip-hidden); a
      scroll up brings it back. --mobile-strip-h is its height, measured as it
-     goes. It is invisible only once the slide is over. */
+     goes. It is invisible only once the slide is over.
+     SPL-9840: at level 1 the strip alone goes; the list under it stays and
+     keeps clear of a notch */
+  .spool-shell[data-mobile-level="1"] .sidebar-rail,
   .spool-shell[data-mobile-section="1"] > .sidebar {
     transition: margin-top .2s ease-out, opacity .2s ease-out, visibility 0s;
   }
+  .spool-shell[data-mobile-level="1"][data-mobile-strip-hidden="1"] .sidebar-body { padding-top: calc(4px + env(safe-area-inset-top, 0px)); }
+  .spool-shell[data-mobile-level="1"][data-mobile-strip-hidden="1"] .sidebar-rail,
   .spool-shell[data-mobile-section="1"][data-mobile-strip-hidden="1"] > .sidebar {
     margin-top: calc(-1 * var(--mobile-strip-h, 61px));
     opacity: 0;
@@ -1272,7 +1277,7 @@ html.pane-dragging * {
   .spool-shell > .spool-main,
   .spool-shell > .topic { animation: none !important; }
   /* SPL-3785 slice 6: the strip goes and comes at once, no slide */
-  .spool-shell > .sidebar { transition: none !important; }
+  .spool-shell > .sidebar, .spool-shell .sidebar-rail { transition: none !important; }
   /* SPL-4264: so does the logo bar */
   .app-frame > header.top-bar,
   .app-frame > header.top-bar > * { transition: none !important; }
@@ -1608,9 +1613,10 @@ form.composer.omnibox--called .omnibox-field { animation: omnibox-called-field 1
    and white link on a lighter box than now: the medium purple of the unread
    badges, and each theme's own such colour"): .badge-unread's two tokens.
    SPL-9801 (owner HUM-10, t1 88cf7e74 msgs cb00cc4b, 9a6c8314): row 1 of a
-   conversation's and a channel's header (FeedHeader.vue) has them too. */
+   conversation's and a channel's header (FeedHeader.vue) has them too;
+   SPL-9840 (msg 6debf6af): the head of the channel list (ChannelSidebar.vue). */
 .topic-heading__label { display: none; }
-.feed-header__bar, .topic-heading__title {
+.feed-header__bar, .channels-head, .topic-heading__title {
   background: var(--color-accent);
   color: var(--color-on-accent);
 }

@@ -37,8 +37,8 @@
       <ul v-if="search.result && search.result.notices && search.result.notices.length" class="side-search__notes" data-test="search-notices">
         <li v-for="n in search.result.notices" :key="n" class="muted">{{ te('search.notice.' + n) ? t('search.notice.' + n) : n }}</li>
       </ul>
-      <!-- a bare /search: how to search, each example one click -->
-      <LazySearchPanelHelp v-if="!search.q" @search="(q: string) => search.openPanel(q)" />
+      <!-- a bare /search: how to search, each example one click; a pattern's start goes in the box, over what it held -->
+      <LazySearchPanelHelp v-if="!search.q" @search="(q: string) => search.openPanel(q)" @begin="(start: string) => omnibox.openSearch(SEARCH_LINE + start, true)" />
       <p v-else-if="search.loading" class="muted side-search__note" data-test="side-search-loading" aria-live="polite">{{ t('search.loading') }}</p>
       <template v-else-if="search.error">
         <ViewTokenForm v-if="search.error.status === 401" :detail="search.error.detail" @saved="search.run(search.q)" />
@@ -116,6 +116,7 @@ import { useHitCycle } from '~/composables/useHitCycle'
 import { useHitTopic } from '~/composables/useHitTopic'
 import { useHumanNames } from '~/composables/useHumanNames'
 import { createLongPress } from '~/utils/touch-ui'
+import { SEARCH_LINE } from '~/utils/section-search.mjs'
 import { useCopyText } from '~/composables/useCopyText'
 import { useAccessStore } from '~/stores/access'
 import { useRosterStore } from '~/stores/roster'

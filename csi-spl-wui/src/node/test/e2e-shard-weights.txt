@@ -277,6 +277,8 @@
 # generated mock bundle (local, 2026-12-27), until a refresh measures CI.
 # topic-issue-row-archived (spec 039, SPL-9716, SPL-9725) is new: 62 s, two runs side by side on a
 # generated mock bundle (n=2, 2026-12-27, on a box), until a refresh measures CI.
+# search-help-tap (SPL-9802) is new: 92 s, one local run on a generated mock
+# bundle (n=1, 2026-12-28), until a refresh measures CI.
 tests/e2e/about-page.test.mjs 7
 tests/e2e/act-as.test.mjs 13
 tests/e2e/add-to-note.test.mjs 138
@@ -679,6 +681,7 @@ tests/e2e/search-budget-message.test.mjs 8
 tests/e2e/search-channel-name.test.mjs 10
 tests/e2e/search-content-marks.test.mjs 8
 tests/e2e/search-help-start.test.mjs 3
+tests/e2e/search-help-tap.test.mjs 92
 tests/e2e/search-in-contacts.test.mjs 9
 tests/e2e/search-is-archived.test.mjs 23
 tests/e2e/search-is-paused.test.mjs 11

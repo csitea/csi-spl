@@ -2534,6 +2534,47 @@ desk tick counted a dispatcher's unread messages with one `jq` per file, 77 to
 114 CPU-s a tick on 12,400 files; one process now reads them in 0.37. Both reports
 name what process accounting misses: a process under 10 ms counts as 0.
 
+## 4l. The 5-minute jobs start spread over the five minutes (SPL-9918)
+
+On sat on 2026-12-28 at 17:22Z, 21 crontab lines started at `*/5`, all in the
+same minute, on top of 27 that start every minute. cron.service then peaked at
+8.1 to 10.4 of 16 cores, and at 17:15Z the peak set the box's HW THROTTLE
+(cpu pressure 54.8) while 2 lanes worked. The minute of 17:20Z cost 313 CPU-s;
+its costliest rows: issue-close-landed 15.9, done-claim-check 12.1,
+archived-seats-free 8.2, weekly-limit-alert 4.4 (the others under 3.2 or not
+named).
+
+Each `*/5` row of `csi-spl-orc/cnf/box-crons/box-crons.manifest` now carries a
+fixed start minute, `N-59/5`: still every 5 minutes, 12 runs an hour, nothing
+else changed. No sleep and no random delay in a script: the minute stands in
+the manifest.
+
+| start | rows |
+|---|---|
+| 0 | auth-replica-pub, auth-replicator (left where they were: the Claude login), rel-cron-snitch |
+| 1 | issue-close-landed, topic-prio-sync, login2-sync (after the replicator), rel-systemd-unit |
+| 2 | done-claim-check, discussion-over-limit, rel-clock-sync, claude-account-moves (2 min after the replicator, as before) |
+| 3 | archived-seats-free, gcp-vm-reset, topic-status-card (SPL-9917, section 4i) |
+| 4 | weekly-limit-alert, main-checkout-ff, review-verify, fleet-stopped-alarm |
+
+The four costly rows start in four different minutes; at most 4 rows share
+one. The cron snitch reads a beat's age against the period (300 s), not a
+minute, so it sees no change.
+
+Not from the manifest, and not changed here (the `*/5` lines read on sat, same
+time): `box-stats` (`do_setup_box_stats_cron`), `go-cache-prune`
+(`do_setup_go_cache_prune_cron`), `box-restart`
+(`do_spl_box_restart_install_cron`), `channel-move-pickup`
+(`do_spl_channel_move_pickup_install_cron`), `lane-behind`
+(`do_spl_lane_behind_install_cron`, taken over by SPL-9915) and
+`box-proc-sample` (csi-spl-utl `do_box_proc_sample`, no installer action
+found on the tree).
+
+Gate: `csi-spl-orc/src/bash/tests/install-box-crons.tst.sh` case 17, counted
+from the rendered crontab lines (on `origin/master` 17 rows share minute 0:
+red). Acceptance after the landing: `cron-peak-by-job.py` on sat for each of
+the five minutes; the highest is under 313 CPU-s. Not measured yet.
+
 ## 5. Open points for the panel and the owner
 
 1. F2's rc 2 (57 holds a week on one box, a reviewer of the author's vendor)

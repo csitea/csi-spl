@@ -291,7 +291,7 @@ out="$(tick 2026-11-06T12:05:00Z OPS_ALARM_CNF="$T/empty.yaml")"; rc=$?
   && pass "14. no limits in the cnf: FATAL, nothing posted" || fail "14. (rc=$rc $(n): $out)"
 
 # 15. the wiring
-grep -qE '^fleet-stopped-alarm +\| \*/5 \* \* \* \* +\| src/bash/scripts/fleet-stopped-alarm-cron.sh +\| fleet-stopped-alarm/cron.log +\| +\| desk$' "$PROJ_ROOT/cnf/box-crons/box-crons.manifest" \
+grep -qE '^fleet-stopped-alarm +\| 4-59/5 \* \* \* \* +\| src/bash/scripts/fleet-stopped-alarm-cron.sh +\| fleet-stopped-alarm/cron.log +\| +\| desk$' "$PROJ_ROOT/cnf/box-crons/box-crons.manifest" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/fleet-stopped-alarm-cron.sh" ] && pass "15. the manifest row runs the cron script every 5 min" || fail "15. manifest"
 [ "$(yq -r '.env.ops_alarms.channel' "$APP_ROOT/csi-spl-cnf/csi-spl/all.env.yaml")" = alerts ] && pass "15. the real cnf posts in #alerts" || fail "15. channel"
 

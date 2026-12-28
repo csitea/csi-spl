@@ -645,6 +645,92 @@ The first source tick after step 1 publishes; each replica takes it within
 The ssh copy of the home box's login (`SPOOL_LOGIN_PEERS`) stays until the
 owner drops it.
 
+### 3.1 A member's computer the owner trusts (SPL-9889)
+
+Owner HUM-10, t1 1dfda844 (98a0c23a, a2117861, c6afe591): a member's computer
+gets the fleet's Claude login without a sign-in there. It joined with
+`agent-install.sh`: no fleet agent user, no root, no `box.env`, and often no
+working Claude login. It runs the same replicator and the same sync, with all
+their guards, from its own checkout, started by
+`csi-spl-orc/src/bash/scripts/auth-replica-member.sh`. **Its user runs these
+steps in a plain terminal, not an agent.**
+
+**Before (the operator).** The desk is a replica in the prd cnf under a
+placeholder (`box-hidden-03`). Add its line, `  box-hidden-03: <desk id>`, to
+the section `boxes:` of the private overlay, on the master box and then on
+every box by `do_spl_private_overlay_pull`: without it the trust action is a
+FATAL, and a box that is not in the list warns that it cannot tell its role.
+Then the trust, section 3 step 1.
+
+**On the computer, in this order:**
+
+1. Ask its user first. Whoever can use that OS account, or administers the
+   computer, can read and use the login, and shares its weekly limit.
+2. The user pastes this one line and types `yes`:
+
+   ```bash
+   d=~/.spool/auth-replica/src; git clone -q --depth 1 https://github.com/csitea/csi-spl "$d" 2>/dev/null || git -C "$d" pull -q --ff-only; bash "$d/csi-spl-orc/src/bash/scripts/auth-replica-member.sh"
+   ```
+
+   It can be pasted again at any time. It needs `claude`, `git`, `curl` and
+   `flock`; a missing `yq` or `jq` is put into `~/.local/bin`, its sha256
+   checked. The timer uses the same tools: the `PATH` of the paste is kept in
+   `~/.spool/auth-replica/path`. When `claude` moves (another node version),
+   paste the line again.
+3. The proof: `claude -p 'say ok'` answers. The install ran the same proof.
+
+| the login there before | what happens |
+|---|---|
+| none, or a dead one (`claude -p` says expired or not signed in) | the old file is kept beside the new one as `.credentials.json.own-<UTC>` (and `.claude.json.own-<UTC>`), the fleet's is installed: mode 600, the installed file without the renewal token (`SPOOL_LOGIN_RENEW=0`) |
+| the one this script installed, and the fleet has since signed in with another of its accounts | the timer replaces it with the hub's newer sign-in, also when the old one has expired; nobody types anything. The proof runs, and a failed one puts the old login back |
+| a live one of another account, or one that cannot be judged (no network) | refused, exit 2, untouched, no timer. The user signs out first (`claude auth logout`) and pastes the line again |
+| the user signs in with their own account later | every tick refuses; their login is never overwritten |
+| the box is not trusted, or its trust is revoked | one line, exit 0, nothing written |
+| just trusted: the copy is not sealed to this box yet (`stale_key`) | exit 0; the timer installs it within about 20 minutes |
+| the proof fails | the old login is put back, exit 1 |
+
+**The timer** ticks every 5 minutes: the user unit `spool-login.timer`, or one
+crontab line without a systemd user session. The log is
+`~/.spool/auth-replica/replicator.log`. A computer that was off when the login
+changed holds an expired one: `claude` asks for a sign-in until the next tick,
+at most about 5 minutes after the user logs in. Wait; do not sign in.
+
+**The way back:** `bash ~/.spool/auth-replica/src/csi-spl-orc/src/bash/scripts/auth-replica-member.sh off`
+stops the timer, removes the fleet's login and its `.bak-cred-*` copies and
+puts the old login back. A login the user made since stays. The checkout, the
+log, `~/var/log/csi-spl-orc` and a `yq` or `jq` it installed stay; no login is
+in them.
+
+**Revoke (the operator):** `AUTH_REPLICA_OP=revoke AUTH_REPLICA_BOX=<desk>`
+(section 3), and take the placeholder out of the cnf, or the next trust run
+trusts it again. The next fetch is refused. The access token already on the
+computer works until it expires (hours).
+
+**A revoke alone does not end the access of a computer that is no longer
+trusted.** Only the installed login has no renewal token. The hub's sealed copy
+carries it, and the computer opens that copy with its own key, for a moment, on
+tmpfs, before the token is removed. Whoever administers the computer holds the
+key, so they can fetch the copy and keep the renewal token. With it they can
+renew the login after the revoke, and using it can rotate it under the fleet
+([spec.md](spec.md) section 9.1). So after such a revoke the fleet's sign-in
+itself has to be ended or renewed: sign its account out, or in anew. What either
+does at the vendor to a token already taken was not measured. Keeping the token out of the sealed copy
+is a separate change, not built. **The owner reads this before the trust runs.**
+
+**Fetch only, and its limit.** The script is the replicator's hub command
+there: it passes `enroll`, `recipients` and `fetch`, refuses `publish`, and
+installs no publish timer. That holds against a mistake, not against the
+computer's administrator, who holds its key and can call the hub without the
+script. **The hub does not refuse it today**: `auth_replica_put` is open to
+every live trusted box (2.1), and a sign-in claim may carry any account (2.2).
+Such a copy would replace the stored one; the other boxes' syncs refuse an
+account that is not trusted, but get no renewal until the source signs in
+again. To refuse it in the hub: a third role `reader` (a migration that widens
+the CHECK on `auth_replica_boxes.role`), `arPut` answering `read_only` to it,
+and `do_spl_auth_replica_trust` reading a cnf list `trust.readers`.
+
+Test: `csi-spl-orc/src/bash/tests/auth-replica-member.tst.sh`.
+
 ## 4. Edge cases (SPL-8157)
 
 Owner HUM-10, t1 45c362c9: "all of the edge cases - and not only the happy

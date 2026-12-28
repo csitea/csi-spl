@@ -43,6 +43,7 @@
           @deleted="deletedFromTree"
           @new-doc="page.newOpen = true"
           @refresh="page.refreshDocs()"
+          @locked="(doc, locked) => page?.relock(doc, locked)"
         />
       </div>
       <button
@@ -69,7 +70,7 @@
       @reset="tree.reset"
     />
     <WorkspaceRepoDoc v-if="repoPath" :path="repoPath" class="wsdocs-layout__page" />
-    <WorkspaceDocsPage v-show="!repoPath" ref="page" class="wsdocs-layout__page" />
+    <WorkspaceDocsPage v-show="!repoPath" ref="page" class="wsdocs-layout__page" :doc-kind="(doc) => treeView?.kindOf(doc) ?? 'doc'" />
   </div>
 </template>
 

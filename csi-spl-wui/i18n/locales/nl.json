@@ -3814,6 +3814,21 @@
     "section_menu": {
       "label": "Sectieacties",
       "open": "Openen"
+    },
+    "lock": {
+      "lock": "Vergrendelen voor mij",
+      "unlock": "Ontgrendelen",
+      "title": "Dit document alleen voor jou vergrendelen?",
+      "note": "Niemand anders in de werkruimte, geen beheerder en geen agent kan het lezen tot je het ontgrendelt. Het verdwijnt ook uit hun zoekresultaten en boom.",
+      "sign": "Vergrendeld voor jou",
+      "locked": "Vergrendeld voor jou: nu kun alleen jij het lezen",
+      "unlocked": "Ontgrendeld: de werkruimte kan het weer lezen",
+      "err_human": "Alleen jij, aangemeld als jezelf, kunt een document vergrendelen: nooit een agent of iemand die namens jou handelt.",
+      "err_repo": "Een repositorydocument hoort bij elke werkruimte en kan niet worden vergrendeld.",
+      "err_gone": "Dit document bestaat niet meer, of iemand anders heeft het vergrendeld.",
+      "err_forbidden": "Je mag de vergrendeling van dit document niet wijzigen.",
+      "err_stale": "Het document bleef veranderen terwijl je het vergrendelde. Probeer het opnieuw.",
+      "err_failed": "De vergrendeling kon niet worden gewijzigd. Probeer het opnieuw."
     }
   },
   "hours_cal": {

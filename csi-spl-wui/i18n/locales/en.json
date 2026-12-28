@@ -3814,6 +3814,21 @@
     "section_menu": {
       "label": "Section actions",
       "open": "Open"
+    },
+    "lock": {
+      "lock": "Lock to me",
+      "unlock": "Unlock",
+      "title": "Lock this document to you?",
+      "note": "Nobody else in the workspace, no admin and no agent can read it until you unlock it. It also disappears from their search and tree.",
+      "sign": "Locked to you",
+      "locked": "Locked to you: only you can read it now",
+      "unlocked": "Unlocked: the workspace can read it again",
+      "err_human": "Only you, signed in as yourself, can lock a document: never an agent or someone acting as you.",
+      "err_repo": "A repository document belongs to every workspace and cannot be locked.",
+      "err_gone": "This document is gone, or someone else has locked it.",
+      "err_forbidden": "You may not change the lock of this document.",
+      "err_stale": "The document kept changing while you locked it. Try again.",
+      "err_failed": "The lock could not be changed. Try again."
     }
   },
   "hours_cal": {

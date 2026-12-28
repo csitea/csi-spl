@@ -70,7 +70,12 @@
      items/{item}/move {rev, parent, ord} under the rev the tree read; a
      stale rev (412) reads the document again and says so, it never
      overwrites. `moved` tells the page, so the open document shows the
-     new order and numbers. -->
+     new order and numbers.
+     Lock (SPL-9823, owner t1 82af69da): a document row's menu has "Lock to
+     me", or "Unlock" when it is locked (WorkspaceDocLock); a locked row shows
+     a lock sign. Not for a folder's page (its row is a folder's), a reader
+     without docs.write or an act-as session (-doc-lock.ts). `locked` tells
+     the page. -->
 <template>
   <nav class="qto-tree" :class="{ 'qto-tree--sub': Boolean(props.drill && !props.drill.startsWith('f:')) }" data-test="qto-file-tree" :aria-label="t('ws_doctree.title')">
     <WorkspaceDocNewDialog v-model:open="folderOpen" folder :create="makeFolder" />
@@ -132,6 +137,7 @@
       <p>{{ t('ws_doctree.folder_menu.delete_body', { name: dropping?.name ?? '' }) }}</p>
       <p v-if="dropping?.held" data-test="qto-folder-delete-held">{{ t('ws_doctree.folder_menu.delete_held', { folders: dropping.held.folders, documents: dropping.held.documents }) }}</p>
     </UiConfirm>
+    <WorkspaceDocLock ref="lockDlg" :client="props.client" @done="onLocked" @failed="say" />
     <p class="qto-tree__status" role="status" data-test="qto-tree-status">{{ status }}</p>
   </nav>
 </template>
@@ -153,9 +159,13 @@ import { useQtoTreeRepo } from '~/composables/useQtoTreeRepo'
 import { useQtoTreeEdits } from '~/composables/useQtoTreeEdits'
 import { useMsgShortcutsOn } from '~/composables/useMsgShortcuts'
 import { copyWorkspaceDoc, type QtoCopyKind } from './-doctree-copy'
+import WorkspaceDocLock from './WorkspaceDocLock.vue'
+import { docLockEntry, docLockItems, docLocked, type DocLockEntry } from './-doc-lock'
+import { canWriteDocs } from '~/utils/ws-docs.mjs'
+import { useAccessStore } from '~/stores/access'
 
 const props = defineProps<{ docs: DocHead[], active: string, rev: number, client: DocTreeClient, drill?: string | null, repo?: string }>()
-const emit = defineEmits<{ open: [doc: string, item: string], moved: [doc: string, rev: number], renamed: [doc: string, title: string, rev: number], deleted: [doc: string], drill: [key: string], title: [path: string], newDoc: [], refresh: [], repo: [path: string] }>()
+const emit = defineEmits<{ locked: [doc: string, locked: boolean], open: [doc: string, item: string], moved: [doc: string, rev: number], renamed: [doc: string, title: string, rev: number], deleted: [doc: string], drill: [key: string], title: [path: string], newDoc: [], refresh: [], repo: [path: string] }>()
 const { t } = useI18n({ useScope: 'global' })
 
 /* row keys (useQtoTreeFolders): / the root, f:<node> a folder, d:<doc> a document, i:<doc>:<item> a section;
@@ -198,7 +208,8 @@ function sectionRow(doc: string, it: DocItem, m: Map<string, DocItem[]>, depth: 
 
 function docRow(d: DocHead, depth = 0): FileTreeRow {
   const m = kids.value[d.id]
-  return { key: docKey(d.id), depth, name: docName(d), icon: 'file-text', kind: 'doc', menu: true, drag: Boolean(nodeOfDoc(d.id)), into: true, expandable: !m || (m.get(d.root) || []).length > 0, open: opened.value.has(docKey(d.id)), active: d.id === props.active && !activeItem.value && !folderPicked.value }
+  const badge = lockedOf(d.id) ? { icon: 'lock' as const, label: t('ws_doctree.lock.sign') } : undefined
+  return { key: docKey(d.id), depth, name: docName(d), icon: 'file-text', kind: 'doc', badge, menu: true, drag: Boolean(nodeOfDoc(d.id)), into: true, expandable: !m || (m.get(d.root) || []).length > 0, open: opened.value.has(docKey(d.id)), active: d.id === props.active && !activeItem.value && !folderPicked.value }
 }
 
 /* the folders and the expanded rows (useQtoTreeFolders) */
@@ -215,6 +226,17 @@ function headOf(n: DocNode): DocHead {
 function nodeByDoc(doc: string): DocNode | undefined {
   for (const list of Object.values(nodesAt.value)) for (const n of list) if (n.doc === doc) return n
   return undefined
+}
+
+/** a document is locked to the reader: the list's head says so, else its node (SPL-9823; an older hub: neither) */
+function lockedOf(doc: string): boolean {
+  const h = props.docs.find((d) => d.id === doc)
+  return h ? docLocked(h) : docLocked(nodeByDoc(doc))
+}
+
+/** a document's node kind: 'folder' for a folder's page, else 'doc' */
+function kindOf(doc: string): string {
+  return nodeByDoc(doc)?.kind ?? 'doc'
 }
 
 /** a document's head by id: the list's, else its folder node's; null when neither has it */
@@ -445,12 +467,27 @@ const docHints: Partial<Record<string, string>> = { copy_text: '⇧T', copy_md: 
 const menu = ref<{ kind: MenuKind, key: string, x: number, y: number } | null>(null)
 const menuItems = computed(() => {
   if (menu.value?.kind === 'root' && nodesOff.value) return [NEW_DOC]
-  const list = MENUS[menu.value?.kind ?? 'doc']
+  const list = menu.value?.kind === 'doc' ? withLock(MENUS.doc, menu.value.key.slice(2)) : MENUS[menu.value?.kind ?? 'doc']
   if (menu.value?.kind !== 'doc' || !keysOn.value) return list
   return list.map((it) => (docHints[it.id] ? { ...it, keyHint: docHints[it.id] } : it))
 })
 let statusTimer: ReturnType<typeof setTimeout> | undefined
 const router = useRouter()
+
+/* SPL-9823: Lock to me / Unlock, before Delete, where the hub takes it */
+const access = useAccessStore()
+const lockDlg = ref<{ run: (doc: string, entry: DocLockEntry) => void } | null>(null)
+function withLock(list: PointMenuItem[], doc: string): PointMenuItem[] {
+  const entry = docLockEntry({ kind: kindOf(doc), locked: lockedOf(doc), canWrite: canWriteDocs(access.me), actingAs: Boolean(access.me?.actAs) })
+  return [...list.slice(0, -1), ...docLockItems(entry), ...list.slice(-1)]
+}
+/** the lock changed: the node shows it now, the page updates its list and the open head */
+function onLocked(doc: string, locked: boolean) {
+  const n = nodeByDoc(doc)
+  if (n) n.restricted = locked
+  emit('locked', doc, locked)
+  say(locked ? 'ws_doctree.lock.locked' : 'ws_doctree.lock.unlocked')
+}
 
 function openMenu(key: string, x: number, y: number) {
   clearDrillTap()
@@ -495,6 +532,7 @@ async function choose(id: string) {
   else if (id === 'copy_link') await copied(docHref(doc, item), 'ws_doctree.doc_menu.link_copied')
   else if (id === 'copy_text' || id === 'copy_md') await copyDoc(doc, id)
   else if (id === 'new_tab') window.open(docHref(doc, item), '_blank', 'noopener')
+  else if (id === 'lock' || id === 'unlock') lockDlg.value?.run(doc, id)
   else if (id === 'delete') {
     deleteError.value = ''
     deleting.value = doc
@@ -535,7 +573,7 @@ onBeforeUnmount(() => {
   clearTimeout(timer)
   clearTimeout(statusTimer)
 })
-defineExpose({ say })
+defineExpose({ say, kindOf })
 </script>
 
 <style scoped>

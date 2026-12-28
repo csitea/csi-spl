@@ -3814,6 +3814,21 @@
     "section_menu": {
       "label": "Avsnittsåtgärder",
       "open": "Öppna"
+    },
+    "lock": {
+      "lock": "Lås för mig",
+      "unlock": "Lås upp",
+      "title": "Låsa dokumentet så att bara du kan läsa det?",
+      "note": "Ingen annan i arbetsytan, ingen administratör och ingen agent kan läsa det förrän du låser upp det. Det försvinner också från deras sökning och träd.",
+      "sign": "Låst för dig",
+      "locked": "Låst för dig: nu kan bara du läsa det",
+      "unlocked": "Upplåst: arbetsytan kan läsa det igen",
+      "err_human": "Bara du, inloggad som dig själv, kan låsa ett dokument: aldrig en agent eller någon som agerar som du.",
+      "err_repo": "Ett dokument från förrådet tillhör varje arbetsyta och kan inte låsas.",
+      "err_gone": "Dokumentet finns inte längre, eller så har någon annan låst det.",
+      "err_forbidden": "Du får inte ändra låset på det här dokumentet.",
+      "err_stale": "Dokumentet ändrades hela tiden medan du låste det. Försök igen.",
+      "err_failed": "Låset kunde inte ändras. Försök igen."
     }
   },
   "hours_cal": {

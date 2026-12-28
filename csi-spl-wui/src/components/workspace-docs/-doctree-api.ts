@@ -12,14 +12,16 @@ import { docMediaQuery, type DocMediaKind } from './-doc-media'
 
 export { DOC_MEDIA_DENY, DOC_MEDIA_MAX, DOC_MEDIA_TYPES, docMediaCheck, docMediaExecutable, type DocMediaKind } from './-doc-media'
 
-export type DocHead = { id: string, title: string, description?: string, rev: number, items: number, root: string, topic_id: string, updated_at: string, read_only?: boolean }
+/* restricted_to_human (spec 125 B8): the one human who reads it, '' = the workspace's; only that human ever reads it non-empty */
+export type DocHead = { id: string, title: string, description?: string, rev: number, items: number, root: string, topic_id: string, updated_at: string, read_only?: boolean, restricted_to_human?: string }
 export type DocItem = { id: string, parent: string, ord: number, outline: string, depth: number, title: string, body: string, attrs: Record<string, unknown>, rev: number }
 export type DocChildren = { doc: string, rev: number, parent: string, path: number[], outline: string, items: DocItem[] }
 export type DocGrid = { doc: string, rev: number, total: number, items: DocItem[], facets?: Record<string, string[]> }
 /** the grid's narrowing (SPL-7509): cols = contains per column (f.<col>), picks = equal values (level, a.<key>), facets = the keys whose present values to list */
 export type GridFilters = { cols?: Record<string, string>, picks?: Record<string, string>, facets?: string[] }
 /** one row of the Qto tree (spec 120): a folder, or a document (doc = its id; id '' = a document an older hub made without a node) */
-export type DocNode = { id: string, kind: 'folder' | 'doc', name: string, title: string, description: string, doc: string, child_count: number }
+/* restricted (SPL-9823): the document is locked to the reader; an older hub sends none (= not locked) */
+export type DocNode = { id: string, kind: 'folder' | 'doc', name: string, title: string, description: string, doc: string, child_count: number, restricted?: boolean }
 export type DocHit = { doc: string, item: string, title: string, rank: number }
 export type DocWhere = 'sibling' | 'parent' | 'child'
 export type DocMoveKind = 'indent' | 'outdent' | 'up' | 'down'
@@ -211,6 +213,8 @@ export function useDocTree() {
     mediaUrl,
     /** rename the document under the doc rev read; '' gives the default title */
     rename: (doc: string, rev: number, title: string) => call<{ rev: number, title: string }>('PATCH', `/${enc(doc)}`, { title, rev }),
+    /** lock the document to the reader (true) or lift the lock (false), under the doc rev read (SPL-9823) */
+    lock: (doc: string, rev: number, restricted: boolean) => call<{ doc: string, rev: number, restricted_to_human: string }>('PUT', `/${enc(doc)}/lock`, { restricted, rev }),
     /** delete the whole document under the doc rev read: its items and rev log go with it */
     removeDoc: (doc: string, rev: number) => call<{ rev: number, doc: string, deleted: boolean }>('DELETE', `/${enc(doc)}?rev=${rev}`),
     list: () => call<{ docs: DocHead[] }>('GET', '').then((r) => r.docs),

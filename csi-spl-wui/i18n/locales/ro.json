@@ -3814,6 +3814,21 @@
     "section_menu": {
       "label": "Acțiuni pentru secțiune",
       "open": "Deschide"
+    },
+    "lock": {
+      "lock": "Blochează pentru mine",
+      "unlock": "Deblochează",
+      "title": "Blocați acest document doar pentru dvs.?",
+      "note": "Nimeni altcineva din spațiul de lucru, niciun administrator și niciun agent nu îl poate citi până nu îl deblocați. Dispare și din căutarea și arborele lor.",
+      "sign": "Blocat pentru dvs.",
+      "locked": "Blocat pentru dvs.: acum doar dvs. îl puteți citi",
+      "unlocked": "Deblocat: spațiul de lucru îl poate citi din nou",
+      "err_human": "Doar dvs., conectat cu propriul cont, puteți bloca un document: niciodată un agent sau cineva care acționează în numele dvs.",
+      "err_repo": "Un document din depozit aparține fiecărui spațiu de lucru și nu poate fi blocat.",
+      "err_gone": "Acest document nu mai există sau altcineva l-a blocat.",
+      "err_forbidden": "Nu aveți voie să schimbați blocarea acestui document.",
+      "err_stale": "Documentul s-a tot schimbat în timp ce îl blocați. Încercați din nou.",
+      "err_failed": "Blocarea nu a putut fi schimbată. Încercați din nou."
     }
   },
   "hours_cal": {

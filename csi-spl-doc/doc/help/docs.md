@@ -30,10 +30,17 @@ A document's address stays stable, so a link to it keeps working. A link inside
 a document that points at another markdown file opens that file here. A link
 that points at some other file opens it in the public repository.
 
+To keep one of your Qto documents to yourself, right-click it in the explorer
+(or open the document's menu) and choose **Lock to me**: nobody else in the
+workspace, no admin and no agent can read it, it leaves their search and tree,
+and a lock sign marks it for you in the tree and on its title line. **Unlock**
+in the same menu gives it back to the workspace; an agent, or a session acting
+as you, cannot set or lift the lock.
+
 <a id="ws-doc-a2465fab-41e7-4a25-a2bd-d67a1086aa2a"></a>
 ## On a phone
 
 One column. **Folders** shows or hides the explorer above the document.
 **Back** (the chevron, a swipe right or the browser's Back) leaves Docs.
 
-<!-- version: 1.1.0 · updated: 2026-10-14 -->
+<!-- version: 1.2.0 · updated: 2026-12-28 -->

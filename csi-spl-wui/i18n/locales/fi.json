@@ -3814,6 +3814,21 @@
     "section_menu": {
       "label": "Osion toiminnot",
       "open": "Avaa"
+    },
+    "lock": {
+      "lock": "Lukitse itselleni",
+      "unlock": "Avaa lukitus",
+      "title": "Lukitaanko tämä asiakirja vain sinulle?",
+      "note": "Kukaan muu työtilassa, ei ylläpitäjä eikä agentti voi lukea sitä ennen kuin avaat lukituksen. Se katoaa myös heidän hausta ja puusta.",
+      "sign": "Lukittu sinulle",
+      "locked": "Lukittu sinulle: nyt vain sinä voit lukea sen",
+      "unlocked": "Lukitus avattu: työtila voi taas lukea sen",
+      "err_human": "Vain sinä, omilla tunnuksillasi kirjautuneena, voit lukita asiakirjan: ei koskaan agentti eikä kukaan, joka toimii sinun nimissäsi.",
+      "err_repo": "Repositorion asiakirja kuuluu jokaiselle työtilalle, eikä sitä voi lukita.",
+      "err_gone": "Tätä asiakirjaa ei enää ole, tai joku muu on lukinnut sen.",
+      "err_forbidden": "Et saa muuttaa tämän asiakirjan lukitusta.",
+      "err_stale": "Asiakirja muuttui jatkuvasti lukitessasi. Yritä uudelleen.",
+      "err_failed": "Lukitusta ei voitu muuttaa. Yritä uudelleen."
     }
   },
   "hours_cal": {

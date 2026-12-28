@@ -3814,6 +3814,21 @@
     "section_menu": {
       "label": "Jaotise toimingud",
       "open": "Ava"
+    },
+    "lock": {
+      "lock": "Lukusta minule",
+      "unlock": "Ava lukust",
+      "title": "Kas lukustada see dokument ainult sinule?",
+      "note": "Keegi teine tööruumis, ükski administraator ega agent ei saa seda lugeda enne, kui sa selle lukust avad. See kaob ka nende otsingust ja puust.",
+      "sign": "Sinule lukustatud",
+      "locked": "Sinule lukustatud: nüüd saad seda lugeda ainult sina",
+      "unlocked": "Lukust avatud: tööruum saab seda jälle lugeda",
+      "err_human": "Dokumendi saad lukustada ainult sina, oma nimega sisse logituna: mitte kunagi agent ega keegi, kes tegutseb sinu nimel.",
+      "err_repo": "Hoidla dokument kuulub igale tööruumile ja seda ei saa lukustada.",
+      "err_gone": "Seda dokumenti enam ei ole või keegi teine on selle lukustanud.",
+      "err_forbidden": "Sul ei ole lubatud selle dokumendi lukku muuta.",
+      "err_stale": "Dokument muutus lukustamise ajal pidevalt. Proovi uuesti.",
+      "err_failed": "Lukku ei õnnestunud muuta. Proovi uuesti."
     }
   },
   "hours_cal": {

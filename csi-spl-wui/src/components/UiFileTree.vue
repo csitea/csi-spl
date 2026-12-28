@@ -57,6 +57,7 @@
       </span>
       <UiIcon :name="row.icon" :size="16" class="ftree__icon" />
       <span class="ftree__name">{{ row.name }}</span>
+      <span v-if="row.badge" class="ftree__badge" data-test="file-tree-badge"><UiIcon :name="row.badge.icon" :size="14" /><span class="sr-only">{{ row.badge.label }}</span></span>
     </li>
   </ul>
 </template>
@@ -84,6 +85,8 @@ export type FileTreeRow = {
   drag?: boolean
   /** a dragged row may drop into this one (a folder) */
   into?: boolean
+  /** a sign after the name (SPL-9823: a locked document), its text for screen readers */
+  badge?: { icon: UiIconName, label: string }
 }
 
 export type FileTreeDrop = 'before' | 'after' | 'into'
@@ -282,6 +285,7 @@ function onKey(e: KeyboardEvent) {
 .ftree__chev { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; }
 .ftree__icon { flex: none; color: var(--color-muted); }
 .ftree__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ftree__badge { flex: 0 0 auto; display: inline-flex; margin-inline-start: 4px; color: var(--color-muted); }
 :global([dir="rtl"]) .ftree__chev [data-icon="chevron-right"] { transform: scaleX(-1); }
 @media (max-width: 820px) {
   .ftree__row { min-height: 44px; }

@@ -91,8 +91,12 @@ Refined the same morning (binding where it differs from the first request):
     that leaves it reaches the control it was made on. Leaving or `Enter` saves
     (`Enter` keeps the focus); `Esc` closes the dialog and drops what was
     typed, or leaves the title on a phone, both as before. A title stays one line of text: pasted line breaks become spaces.
+  - On a phone it stays at the top while the issue scrolls, as a discussion's
+    does (SPL-9841, owner HUM-10, t1 88cf7e74, msg 0eb1eee2): a scroll down
+    takes away the logo bar, the section strip and the row with the key and the
+    buttons, a scroll up brings them back.
   - Test: `tests/e2e/open-issue-title.test.mjs`, which compares the computed
-    look with a discussion's in every theme.
+    look with a discussion's in every theme and scrolls it on a phone.
 - **The dialog's parts collapse (SPL-9230)**, owner HUM-10 (csitea CSI-193,
   msg 7dfc72d0): "make the descrption collapsable and the right pane fo the
   form and the buttons also , and wehn it collapses the discussion should get

@@ -43,6 +43,22 @@
 #  13. the other readers of the blob (spl_spawn_q_issue_reuse, _drop, the
 #      back-fill) read no byte of a refused row's brief (CONTROL: with no list
 #      each one reads it)
+# SPL-9986: do_spl_spawn_brief_fetch, the every-minute run of the cron brief-fetch:
+#  14. a local file with an old checksum on a box that did not write the row is
+#      replaced by the blob (RED on 651e3f8a6d: no such action, the file stays),
+#      the old text kept as .old; a missing one is fetched; a second run and a
+#      file that only gained the placer's key lines change nothing
+#  15. CONTROLS, the file stays: a blob with a wrong hash; the box that wrote
+#      it (one line names it); an acked row; the placer holds its lock
+#  16. the holder's note: from the second run on, once per row; again after a
+#      failed send; a row with no blob is named by its writer's box only; a row
+#      pinned to a box that may not hold it
+#  17. two rows, one slug: the newest row's brief, and it stays
+#  18. off by default, the hub down, a bad cnf: one line each, nothing written;
+#      DRY_RUN=1 lists; the cron script refuses a worktree and is silent when off
+#  19. a brief edited after its enqueue and copied to box-a by hand: the hub's
+#      copy wins there (the edit kept as .old), the writer's box keeps the edit
+#      and names it; queued again, the edit reaches box-a (RED as 14)
 #------------------------------------------------------------------------------
 set -uo pipefail
 export SPOOL_TEST=1 SPAWN_PLACE_P1_OPEN='{"discussions":0,"issues":0,"topics":[],"keys":[]}'  # SPL-9515: no priority-1 discussion left
@@ -407,6 +423,71 @@ readers() {  # CNF -> the blob reads of each caller
 c1="$(readers other.yaml)"; c2="$(readers list.yaml)"
 [[ "$c1" == "1 1 1" ]] && pass "13. CONTROL: with no list each other reader reads the blob" || fail "13. control: $c1 $(cat "$T/readers.out")"
 [[ "$c2" == "0 0 0" ]] && pass "13. refused: none of them reads it" || fail "13. refused: $c2 $(cat "$T/readers.out")"
+
+# SPL-9986 --------------------------------------------------------------------
+printf 'env:\n  box:\n    brief_fetch: {boxes: [box-a]}\n' >"$T/on.yaml"; printf 'env:\n  box:\n    brief_fetch: {boxes: 7}\n' >"$T/bad-on.yaml"; printf 'env:\n  box:\n    brief_fetch: {boxes: [all]}\n' >"$T/all.yaml"
+export BOX_PICK_CNF="$T/other.yaml"
+bf() { local b="$1"; shift; on "$b" do_spl_spawn_brief_fetch BRIEF_FETCH_CNF="$T/on.yaml" DRY_RUN=0 "$@" 2>&1; }
+A="$T/box-a/briefs" B="$T/box-b/briefs"
+notes() { grep -c ' note brief-fetch ' "$T/send.log"; }
+
+# 14.
+reset; : >"$T/send.log"; row box-b "$(id 51)" old-sum "$DA"; row box-b "$(id 52)" not-here "$DA"
+echo "an old text" >"$A/old-sum.md"; o1="$(bf box-a)"
+cmp -s "$A/old-sum.md" "$B/old-sum.md" && [[ "$(stat -c %a "$A/old-sum.md")" == 660 && "$(cat "$A/old-sum.md.old")" == "an old text" ]] &&
+  pass "14. a local file with an old checksum is replaced by the blob, mode 0660, the old text kept" || fail "14. $(ls -la "$A") $o1"
+cmp -s "$A/not-here.md" "$B/not-here.md" && pass "14. a missing one is fetched" || fail "14. missing: $o1"
+printf '\nAsk-Topic: %s\n' "$DA" >>"$A/old-sum.md"; rm -f "$T/hub/fetch.log"; bf box-a >/dev/null; o2="$(bf box-a)"
+[[ "$(tail -1 "$A/old-sum.md")" == "Ask-Topic: $DA" && "$(n "$T/hub/fetch.log")" == 0 && -z "$o2" && "$(notes)" == 0 ]] &&
+  pass "14. run again: nothing read, written or sent, the placer's key line stays" || fail "14. again: $(n "$T/hub/fetch.log") reads, $(notes) notes, $o2"
+
+# 15.
+reset; : >"$T/send.log"; for i in 1 2 3 4; do row box-b "$(id "6$i")" "keep-$i" "$DA"; echo mine >"$A/keep-$i.md"; done
+echo tampered >"$T/hub/blobs/$(field "$(id 61)" brief_sha)"; setf "$(id 62)" '{"writer_box": "box-a"}'; setf "$(id 63)" '{"state": "acked", "acked_by": "c-001@box-a"}'
+exec 8>>"$T/box-a/spool/asks/.place.lock"; flock 8; o1="$(bf box-a BRIEF_FETCH_LOCK_S=0)"; o2="$(cat "$A"/keep-?.md | sort -u)"; flock -u 8
+[[ "$o2" == mine ]] && pass "15. a wrong hash, the writer's own box, an acked row, the placer's lock: each file stays" || fail "15. $(head -1 "$A"/keep-?.md) $o1"
+o1="$(bf box-a)"; cmp -s "$A/keep-4.md" "$B/keep-4.md" && [[ "$(cat "$A/keep-1.md" "$A/keep-2.md" "$A/keep-3.md" | sort -u)" == mine && -z "$(find "$A" -name '.*.new*')" ]] &&
+  pass "15. the lock free again: that one is replaced, no temp file is left" || fail "15. after: $(ls -A "$A") $o1"
+[[ "$(notes)" == 1 && "$(grep -o 'WARN ask' "$T/send.log" | wc -l)" == 2 ]] && grep -q "^c-001 c-002 note brief-fetch .*keep-1.md .*the bytes hash to.*keep-2.md on box-a, the box that wrote it, .*kept" "$T/send.log" &&
+  pass "15. the wrong hash and the writer's file: a line each, in one note to the holder" || fail "15. note: $(cat "$T/send.log")"
+
+# 16.
+bf box-a >/dev/null; [[ "$(notes)" == 1 ]] && pass "16. a third run sends nothing again" || fail "16. again: $(cat "$T/send.log")"
+reset; : >"$T/send.log"; rm -f "$T"/box-?/spool/asks/.brief-fetch.told; row box-a "$(id 71)" no-blob "$DA"; setf "$(id 71)" '{"brief_sha": ""}'
+row box-b "$(id 72)" far-no-blob "$DA"; setf "$(id 72)" '{"brief_sha": ""}'; row box-b "$(id 73)" hand-box-a-kept-off "$DX"
+bf box-a BOX_PICK_CNF="$T/list.yaml" >/dev/null; a="$(notes)"; o1="$(bf box-a BOX_PICK_CNF="$T/list.yaml" SPAWN_QUEUE_SEND=/bin/false SPAWN_SHARE_DISPATCH=none@box-a)"; b="$(notes)"
+bf box-a BOX_PICK_CNF="$T/list.yaml" >/dev/null
+[[ "$a$b$(notes)" == 001 && "$o1" == *"did not reach the dispatch holder"* ]] && pass "16. not on the first run; a send that failed is tried again, then sent once" || fail "16. $a $b $(notes): $o1"
+grep -q " no-blob.md is not on the hub" "$T/send.log" && grep -q "pinned to box-a, which may not hold its brief" "$T/send.log" && ! grep -q far-no-blob "$T/send.log" &&
+  pass "16. no blob: named by its writer's box; a pin to a box that may not hold it is named" || fail "16. lines: $(cat "$T/send.log")"
+
+# 17.
+reset; row box-b "$(id 81)" twin "$DA"; echo "newer text" >>"$B/twin.md"; DISC="$DA" queue box-b "$(id 82)" twin 60
+bf box-a >/dev/null; a="$(tail -1 "$A/twin.md")"; echo old >"$A/twin.md"; bf box-a >/dev/null
+[[ "$(tail -1 "$A/twin.md")" == "newer text" ]] && pass "17. two rows with one slug: the newest row's brief (first run: ${a:0:20})" || fail "17. $a / $(cat "$A/twin.md")"
+
+# 18.
+reset; row box-b "$(id 91)" off-row "$DA"; echo old >"$A/off-row.md"
+o1="$(bf box-a BRIEF_FETCH_CNF="$PROJ_ROOT/../csi-spl-cnf/csi-spl/all.env.yaml")"; o2="$(bf box-a BRIEF_FETCH_CNF="$T/bad-on.yaml")"
+touch "$T/hub/down"; o3="$(bf box-a)"; rm -f "$T/hub/down"; o4="$(bf box-a DRY_RUN=1)"
+[[ "$o1" == "INFO brief-fetch: off on box-a"* && "$o2" == "FATAL brief-fetch: env.box.brief_fetch.boxes"* && "$o3" == *"brief-fetch: the hub did not answer"* &&
+  "$o4" == "WOULD REPLACE 93860091 off-row.md"* && "$(cat "$A/off-row.md")" == old ]] && pass "18. off as shipped, a bad cnf, the hub down, a dry run: one line each, nothing written" || fail "18. $o1 | $o2 | $o3 | $o4"
+C="$T/x-wt/orc"; mkdir -p "$C/src/bash/scripts"; cp "$PROJ_ROOT/src/bash/scripts/brief-fetch-cron.sh" "$C/src/bash/scripts/"
+# shellcheck disable=SC2016 # expanded by the stub, not here
+printf '#!/bin/sh\necho "${SAY:-INFO brief-fetch: off on x}"\n' >"$C/run"; chmod +x "$C/run"
+o1="$(bash "$C/src/bash/scripts/brief-fetch-cron.sh")"; a=$?; o2="$(BRIEF_FETCH_ALLOW_WORKTREE=1 bash "$C/src/bash/scripts/brief-fetch-cron.sh")"
+o3="$(BRIEF_FETCH_ALLOW_WORKTREE=1 SAY="WARN ask x" bash "$C/src/bash/scripts/brief-fetch-cron.sh")"
+[[ "$a" == 2 && "$o1" == *FATAL* && -z "$o2" && "$o3" == *"WARN ask x" ]] && pass "18. the cron script refuses a worktree, is silent when off, passes a WARN on" || fail "18. cron: $a $o1 | $o2 | $o3"
+
+# 19.
+reset; : >"$T/send.log"; row box-b "$(id 92)" edited "$DA"; cp "$B/edited.md" "$T/queued.md"
+echo "an edit after the enqueue" >>"$B/edited.md"; cp "$B/edited.md" "$A/edited.md"; cp "$B/edited.md" "$T/edit.md"
+bf box-a >/dev/null; for i in 1 2; do bf box-b BRIEF_FETCH_CNF="$T/all.yaml" >/dev/null; done
+cmp -s "$A/edited.md" "$T/queued.md" && cmp -s "$A/edited.md.old" "$T/edit.md" && cmp -s "$B/edited.md" "$T/edit.md" && [[ "$(notes)" == 1 ]] &&
+  grep -q "edited.md on box-b, the box that wrote it, .*queue the same ask again" "$T/send.log" &&
+  pass "19. edited after the enqueue: the hub's copy wins on box-a, box-b keeps the edit and names it" || fail "19. $(tail -1 "$A/edited.md") / $(tail -1 "$B/edited.md") / $(cat "$T/send.log")"
+DISC="$DA" queue box-b "$(id 92)" edited 0; bf box-a >/dev/null
+cmp -s "$A/edited.md" "$B/edited.md" && [[ "$(tail -1 "$A/edited.md")" == "an edit after the enqueue" ]] && pass "19. the same ask queued again: the edit reaches box-a" || fail "19. again: $(tail -1 "$A/edited.md") $(cat "$T/enq.out")"
 
 echo "spl-spawn-brief-fetch: $fails failure(s)"
 (( fails == 0 ))

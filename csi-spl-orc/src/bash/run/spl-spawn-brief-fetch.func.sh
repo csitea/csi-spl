@@ -22,6 +22,128 @@
 # here) and none is listed; an unknown workspace is refused too. A refused row
 # stays queued and holds here only (spl_spawn_place_away_hold), with no
 # BRIEF-MISSING line. A box with no list reads its limits and asks no hub.
+#
+#------------------------------------------------------------------------------
+# @description Every queued row's brief on this box is the one the hub holds
+# @description (SPL-9986, queued-row-brief-blob.md section 2.2): fetches a missing
+# @description one, replaces one that is not the row's brief_sha, and tells the
+# @description dispatch holder once per row what it could not do. The cron row
+# @description brief-fetch runs it every minute on every box; it acts only on a
+# @description box that cnf env.box.brief_fetch.boxes names ("all" = every box).
+# @param DRY_RUN (optional) - 1 (default) lists, also where it is off; 0 writes and sends
+# @param BRIEF_FETCH_CNF (optional) - the cnf file, default <app>-cnf/<app>/all.env.yaml
+# @param SPAWN_PLACE_BRIEF_DIR (optional) - the briefs dir, default <spool root>/dispatch/briefs
+# @example ./run -a do_spl_spawn_brief_fetch
+# @example DRY_RUN=0 ./run -a do_spl_spawn_brief_fetch
+#------------------------------------------------------------------------------
+do_spl_spawn_brief_fetch() {
+  local dry="${DRY_RUN:-1}" rows on app="${PROJ_PATH##*/}"; app="${app%-orc}"
+  local cnf="${BRIEF_FETCH_CNF:-$PROJ_PATH/../$app-cnf/$app/all.env.yaml}"
+  [[ "$dry" == [01] ]] || { do_log "FATAL brief-fetch: DRY_RUN must be 0 or 1, got '$dry'"; return 1; }
+  spl_asks_init || return 1
+  [[ "$LANE_MODE" == hub ]] || { do_log "WARN brief-fetch: no fleet hub is configured on $ASKS_BOX: nothing fetched"; return 0; }
+  on="$(yq -o=json -I=0 '.env.box.brief_fetch.boxes' "$cnf" 2>/dev/null | jq -r --arg b "$ASKS_BOX" 'if type == "array" then any(.[]; . == $b or . == "all") else error("list") end' 2>/dev/null)" ||
+    { do_log "FATAL brief-fetch: env.box.brief_fetch.boxes is not a list in $cnf"; return 1; }
+  [[ "$dry" == 1 || "$on" == true ]] || { do_log "INFO brief-fetch: off on $ASKS_BOX (cnf env.box.brief_fetch.boxes)"; return 0; }
+  rows="$(spl_spawn_q_rows)" || { do_log "WARN brief-fetch: the hub did not answer the queue read: nothing fetched"; return 1; }
+  declare -F spl_spawn_place_brief_r >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-place.func.sh"
+  (( dry )) || spl_spawn_brief_fetch "$rows"
+  spl_spawn_brief_refresh "$rows" "$dry"
+}
+
+# Each queued slug of ROWS, its newest row: the brief here is the hub's, or it
+# is replaced, or a line goes to the holder. A slug with an acked row is left
+# alone: its launch may be reading and writing the file.
+spl_spawn_brief_refresh() {  # ROWS DRY
+  local d="${SPAWN_PLACE_BRIEF_DIR:-$SPOOL_ROOT/dispatch/briefs}" id slug sha wb from row why
+  local -a tell=()
+  local -A skip=()
+  while IFS=$'\t' read -r id why; do skip[$id]="$why"; done < <(spl_spawn_brief_skipped)
+  while IFS=$'\x1f' read -r id slug sha wb from row; do
+    [[ "$slug" =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]] || continue
+    if [[ ! "$sha" =~ ^[0-9a-f]{64}$ ]]; then
+      [[ "$wb" != "$ASKS_BOX" ]] || tell+=("$id nosha its brief $slug.md is not on the hub: queue the same ask again from $wb")
+      continue
+    fi
+    spl_spawn_place_brief_r "$slug"
+    if [[ -z "$REPLY" ]]; then
+      if (( $2 )); then echo "WOULD ${skip[$id]+NOT }FETCH ${id:0:8} $slug.md (${sha:0:12})${skip[$id]+: ${skip[$id]}}"
+      elif [[ -z "${skip[$id]-}" ]]; then tell+=("$id $sha its brief $slug.md is not on $ASKS_BOX and the hub blob ${sha:0:12} did not come")
+      else
+        why="${skip[$id]}"; spl_spawn_place_pin_r "$slug"
+        [[ "$REPLY" != "$ASKS_BOX" || "$why" == *"not read from the hub yet"* ]] || tell+=("$id pin it is pinned to $ASKS_BOX, which may not hold its brief: $why")
+      fi
+      continue
+    fi
+    ! spl_spawn_brief_same "$REPLY" "$sha" || continue
+    if [[ "$wb" == "$ASKS_BOX" || "$from" == "$ASKS_BOX" ]]; then
+      tell+=("$id $sha its brief $slug.md on $ASKS_BOX, the box that wrote it, is not the hub's ${sha:0:12}: kept; queue the same ask again to send it")
+    elif (( $2 )); then echo "WOULD REPLACE ${id:0:8} $slug.md (${sha:0:12})"
+    elif spl_spawn_brief_refused "$row"; then
+      tell+=("$id refused its brief here is not the hub's, and is not fetched: $REPLY")
+    elif why="$(spl_spawn_brief_replace "$sha" "$d/$slug.md")"; then
+      do_log "INFO brief-fetch: ask ${id:0:8}: $slug.md was not the row's brief: replaced by the hub's ${sha:0:12}, the old text is in $slug.md.old"
+    else tell+=("$id $sha its brief $slug.md on $ASKS_BOX is not the hub's ${sha:0:12} and was not replaced: $why")
+    fi
+  done < <(jq -r '[.[]? | select((.placement // "") != "") | . + {s: (.placement | sub("^[^:]*:"; ""))}] | group_by(.s)[]
+    | select(all(.[]; .state == "queued")) | max_by(.enqueued_at // "")
+    | [.ask_id, .s, (.brief_sha // ""), (.writer_box // ""), (.from // "" | sub("^[^@]*@?"; "")), ({ask_id, topic, discussion} | tojson)] | join("\u001f")' <<<"$1" 2>/dev/null)
+  spl_spawn_brief_tell "$2" "${tell[@]}"
+}
+
+# 0 = FILE is the brief SHA, or that brief plus the key lines a placer adds at
+# its end (Issue:, Issue-Filed:, Ask-Topic:). Without this a row whose launch
+# failed would be replaced and written again on every run.
+spl_spawn_brief_same() {  # FILE SHA
+  local t h
+  h="$(sha256sum <"$1")"; [[ "${h%% *}" != "$2" ]] || return 0
+  t="$(<"$1")"
+  while [[ "${t##*$'\n'}" =~ ^((Issue|Issue-Filed|Ask-Topic):.*)?$ && "$t" == *$'\n'* ]]; do
+    t="${t%$'\n'*}"
+    [[ -n "${t##*$'\n'}" ]] || continue
+    for h in "$(printf '%s\n' "$t" | sha256sum)" "$(printf '%s' "$t" | sha256sum)"; do [[ "${h%% *}" != "$2" ]] || return 0; done
+  done
+  return 1
+}
+
+# The hub's blob SHA in place of DEST, the old text kept as DEST.old. The swap
+# waits for the placer's lock and is dropped when DEST changed since it was
+# read: a launch writes into the brief. On failure prints why, returns 1.
+spl_spawn_brief_replace() {  # SHA DEST
+  local was new="${2%/*}/.${2##*/}.new" rc=0
+  was="$(sha256sum "$2" 2>/dev/null)"; rm -f "$new"
+  spl_spawn_brief_fetch_one "$1" "$new" || return 1
+  ( flock -w "${BRIEF_FETCH_LOCK_S:-20}" 6 || { echo "the placer kept its lock"; exit 1; }
+    [[ "$(sha256sum "$2" 2>/dev/null)" == "$was" ]] || { echo "it changed meanwhile"; exit 1; }
+    [[ ! -e "$2" ]] || cp -f "$2" "$2.old" || { echo "the old text could not be kept"; exit 1; }
+    mv -f "$new" "$2" ) 6>>"$(spool_asks_dir)/.place.lock" || rc=1
+  rm -f "$new"
+  return "$rc"
+}
+
+# The lines ("<ask_id> <key> <text>") to the dispatch holder, one note a run,
+# each line once: <asks dir>/.brief-fetch.told holds "<ask_id> <key> <told>". A
+# line is sent when two runs in a row see it, so a hub hiccup or a writer about
+# to queue again sends none; a send that failed is tried again.
+spl_spawn_brief_tell() {  # DRY [LINE...]
+  local f l id key text t to body="" now="" old=""; f="$(spool_asks_dir)/.brief-fetch.told"
+  local dry="$1"; shift
+  if (( dry )); then (( $# == 0 )) || printf 'WOULD TELL %s\n' "$@"; return 0; fi
+  [[ ! -r "$f" ]] || old=$'\n'"$(<"$f")"$'\n'
+  for l in "$@"; do
+    read -r id key text <<<"$l"; t=0
+    if [[ "$old" == *$'\n'"$id $key 1"$'\n'* ]]; then t=1
+    elif [[ "$old" == *$'\n'"$id $key 0"$'\n'* ]]; then t=new; body+="WARN ask ${id:0:8}: $text"$'\n'; fi
+    now+="$id $key $t"$'\n'
+  done
+  if [[ -n "$body" ]]; then
+    do_log "${body%$'\n'}"
+    to="$(spl_spawn_place_dispatch)"
+    if [[ -n "$to" && -n "${LEASE_ORCH:-}" ]] && spl_spawn_q_send "$LEASE_ORCH" "$to" note brief-fetch "**brief-fetch on $ASKS_BOX**"$'\n'"$body"; then now="${now// new$'\n'/ 1$'\n'}"
+    else do_log "WARN brief-fetch: the lines above did not reach the dispatch holder (${to:-none}): tried again next run"; fi
+  fi
+  printf '%s' "${now// new$'\n'/ 0$'\n'}" >"$f.$$" && mv -f "$f.$$" "$f"
+}
 
 # spl_spawn_brief_fetch ROWS: for each queued or acked row of ROWS
 # (spl_spawn_q_rows) with a placement and a brief_sha whose brief is not
@@ -164,6 +286,8 @@ spl_spawn_brief_fetch_one() {  # SHA DEST
   if [[ "$got" != "$1" ]]; then
     rm -f "$tmp"; echo "the bytes hash to ${got:0:12}, not the row's brief_sha"; return 1
   fi
+  # another fetch of this minute brought it first, and a launch may have written into it since
+  if [[ -s "$2" ]]; then rm -f "$tmp"; return 0; fi
   chmod 0660 "$tmp" && mv -f "$tmp" "$2"
 }
 

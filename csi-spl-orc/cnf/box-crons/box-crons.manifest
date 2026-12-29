@@ -103,6 +103,8 @@ land-train        | * * * * *       | src/bash/scripts/land-train-cron.sh       
 # SPL-9987 (spec 157 Rule 2): sends the ACCEPTED of a landed lane (holder's box) and closes a seat 180 s after its ACCEPTED (every
 # box); off until cnf env.box.accepted_close.enabled, or SPOOL_BOX_ACCEPTED_CLOSE=1 in one box's box.env
 accepted-close    | * * * * *       | src/bash/scripts/accepted-close-cron.sh                 | accepted-close/cron.log | | desk
+# SPL-9986 (spec 157): each queued row's brief on this box is the one on the hub; acts only on a box of cnf env.box.brief_fetch.boxes
+brief-fetch       | * * * * *       | src/bash/scripts/brief-fetch-cron.sh                    | brief-fetch/cron.log  | | desk:any
 gc                | * * * * *       | src/bash/scripts/gc-cron.sh                             | gc/cron.log           |
 reverse-tunnel    | * * * * *       | src/bash/scripts/reverse-tunnel-cron.sh                 | reverse-tunnel/cron.log | | | tunnel
 token-burn        | * * * * *       | src/bash/scripts/token-burn-collect-cron.sh             | token-burn/cron.log   | | desk

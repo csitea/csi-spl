@@ -9,7 +9,10 @@
 #   3. no index / no post with a picture: rc 0; BLOG_SITE_URL unset: refused
 #   4. CONTROL: a copy of the action whose type check accepts any 200 lets
 #      the HTML picture through (red)
-#   5. wf 30 runs it after the deploy probe, on the deployed site
+#   5. wf 30 runs it after the deploy probe, on the deployed site, under a step
+#      limit (SPL-7765): the full hub wait, this limit and the rest of the job
+#      fit the job's limit, and every retry wait fits the step's. CONTROL: a
+#      copy with no step limit, a longer or a too short one (red)
 #   6. SPL-7737: a wrong answer is retried, 5 rounds, 5/10/15/20/25 s, each
 #      retry with a cache-busting query, each answer logged with its time,
 #      host and CDN node (SPL-4968). Wrong once then right: rc 0, the retry
@@ -511,6 +514,32 @@ if command -v yq >/dev/null; then
   run=$(yq -r '.jobs.deploy.steps[] | select(.name == "Check the served blog pictures (do_check_blog_media_served)") | .run' "$W30")
   grep -q 'BLOG_SITE_URL="https://${SITE}.web.app" ./csi-spl-orc/run -a do_check_blog_media_served' <<<"$run" &&
     pass "wf 30: the step checks the deployed site" || fail "wf 30 run line: '$run'"
+  # SPL-7765: retries that all time out take ~49 min (75 s of waits + 144 asks x
+  # 20 s), so the job's 50 min limit could cancel the deploy, its record too.
+  # REST: the other steps, each at its longest of 80 legs (2026-12-30), 14.3 min.
+  REST=15
+  dflt() { sed -n "s/.*\${$1:-\([0-9]*\)}.*/\1/p;T;q" "$ACTION"; }
+  # step_fits <workflow>: rc 0 when the step's limit is set and fits; $why says
+  step_fits() {
+    local job step hub tries wait waits
+    job=$(yq -r '.jobs.deploy."timeout-minutes"' "$1")
+    step=$(yq -r '.jobs.deploy.steps[] | select(.name == "Check the served blog pictures (do_check_blog_media_served)") | ."timeout-minutes"' "$1")
+    hub=$(yq -r '.jobs.deploy.steps[] | select(.id == "hubwait") | .env.TIMEOUT_S' "$1")
+    tries=$(dflt BLOG_SERVED_RETRIES) wait=$(dflt BLOG_SERVED_RETRY_WAIT)
+    why="job=$job step=$step hub=${hub}s rest=$REST tries=$tries wait=$wait"
+    [[ "$job" =~ ^[0-9]+$ && "$step" =~ ^[0-9]+$ && "$hub" =~ ^[0-9]+$ && -n "$tries" && -n "$wait" ]] || return 1
+    # both retry phases, the index and the pictures, + 60 s of asks (41 s at most measured)
+    waits=$((2 * wait * tries * (tries + 1) / 2 + 60))
+    ((hub + (step + REST) * 60 <= job * 60 && waits <= step * 60))
+  }
+  step_fits "$W30" && pass "wf 30: the blog check's step limit fits the job's, and the retry waits fit it ($why)" || fail "wf 30 step limit: $why"
+  n=$(grep -nF 'name: Check the served blog pictures' "$W30" | cut -d: -f1)
+  for lim in none 10 2; do
+    sed "$n,\$ { /^        timeout-minutes: 5\$/ { $([[ $lim == none ]] && echo d || echo "s/5/$lim/"); }; }" "$W30" >"$T/w30-$lim.yml"
+    if cmp -s "$W30" "$T/w30-$lim.yml"; then fail "CONTROL step limit $lim: the sed changed nothing"
+    elif step_fits "$T/w30-$lim.yml"; then fail "CONTROL step limit $lim: still fits ($why)"
+    else pass "CONTROL: a wf 30 copy with step limit $lim does not fit ($why) (red)"; fi
+  done
 else fail "yq is required"; fi
 
 ((fails == 0)) && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

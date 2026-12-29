@@ -526,8 +526,15 @@ page with a `<script` in a post body, an `on*=` attribute or a
   most the 75 s of waits plus 12 x 12 asks of up to 20 s each, and before that,
   for the index, 75 s plus 11 asks. Only a CDN that answers every ask just
   under the limit comes near it; wrong answers that come at once end in about
-  the waits. A 404 or 410 index is still "no blog" when it is the first answer,
-  asked once; one seen only on a retry is a wrong answer.
+  the waits. In wf 30 the step has its own limit, `timeout-minutes: 5`
+  (SPL-7765): the retries alone could take about 49 min, and the job's limit is
+  50. A check cut off there fails the deploy leg as a wrong picture does, and
+  the deploy record after it still runs. The full 30 min hub wait, these 5 min
+  and 15 min for the other steps (14.3 min with each at its longest of 80 legs,
+  2026-12-30) are the job's 50; a leg that also generates the bundle again
+  (199 s) or waits long for the test suite can still pass it. The two rounds of
+  waits (150 s) fit in the 5 min. A 404 or 410 index is still "no blog" when it
+  is the first answer, asked once; one seen only on a retry is a wrong answer.
   An index body that is empty or has no `.locales` object is "not the blog
   index" (plain `jq` read an empty body as a valid index with no posts).
 - **A missing picture is a 404** (SPL-5012). A path that ends in a media type

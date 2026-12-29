@@ -348,7 +348,7 @@ func (s *Server) handleReportingSQL(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	var res store.ReportingSQLResult
 	if err == nil {
-		res, err = rs.RunReportingSQL(r.Context(), t.ID, run)
+		res, err = rs.RunReportingSQL(r.Context(), t.ID, a.HumanID, run) // the session's human, never the body's
 	}
 	audit.Duration, audit.Rows, audit.Truncated = time.Since(start), len(res.Rows), res.Truncated
 	if err != nil {

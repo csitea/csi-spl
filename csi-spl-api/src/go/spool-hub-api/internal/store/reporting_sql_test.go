@@ -25,9 +25,12 @@ func sqlTwoTenants(t *testing.T) (*Postgres, string, string) {
 	return pg, a, b
 }
 
+// sqlTabHuman is the signed-in human runSQL runs as (invented).
+const sqlTabHuman = "HUM-7"
+
 func runSQL(t *testing.T, pg *Postgres, tenant, q string) (ReportingSQLResult, error) {
 	t.Helper()
-	return pg.RunReportingSQL(context.Background(), tenant, q)
+	return pg.RunReportingSQL(context.Background(), tenant, sqlTabHuman, q)
 }
 
 // one reads a single-cell answer.
@@ -70,7 +73,7 @@ func TestSQLExecutorOperatorScopeControl(t *testing.T) {
 	const lift = `SELECT set_config('app.rls_scope', 'operator', true), (SELECT count(*) FROM messages)`
 	var scope string
 	var n int64
-	err := pg.reportingSQLTx(ctx, a, func(tx pgx.Tx) error { return tx.QueryRow(ctx, lift).Scan(&scope, &n) })
+	err := pg.reportingSQLTx(ctx, a, sqlTabHuman, func(tx pgx.Tx) error { return tx.QueryRow(ctx, lift).Scan(&scope, &n) })
 	if err != nil || n < 2 {
 		t.Fatalf("control: bypassed envelope read %d messages (%v); want both tenants', or this test proves nothing", n, err)
 	}
@@ -94,7 +97,7 @@ func TestSQLExecutorReadOnlyAtDatabase(t *testing.T) {
 		`CREATE TABLE sql_tab_probe (x int)`,
 		`ALTER TABLE messages NO FORCE ROW LEVEL SECURITY`,
 	} {
-		err := pg.reportingSQLTx(ctx, a, func(tx pgx.Tx) error { _, err := tx.Exec(ctx, q); return err })
+		err := pg.reportingSQLTx(ctx, a, sqlTabHuman, func(tx pgx.Tx) error { _, err := tx.Exec(ctx, q); return err })
 		if !errors.Is(reportingSQLErr(err), ErrReportingSQLReadOnly) {
 			t.Errorf("bypassed envelope %q: %v, want the read-only refusal", q, err)
 		}
@@ -256,7 +259,7 @@ func TestSQLExecutorErrors(t *testing.T) {
 	if _, err := runSQL(t, pg, a, `SELECT 1/0`); !errors.As(err, &qe) || qe.Code != "query_error" {
 		t.Errorf("1/0: %v, want query_error", err)
 	}
-	if _, err := pg.RunReportingSQL(context.Background(), "", `SELECT 1`); !errors.Is(err, ErrNoTenant) {
+	if _, err := pg.RunReportingSQL(context.Background(), "", sqlTabHuman, `SELECT 1`); !errors.Is(err, ErrNoTenant) {
 		t.Errorf("no tenant: %v, want ErrNoTenant", err)
 	}
 }
@@ -274,20 +277,98 @@ func TestSQLAuditScoped(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	count := func(tenant string) (n int) {
-		err := pg.queryRowTenant(ctx, tenant, `SELECT count(*) FROM sql_query_audit WHERE human_id = 'HUM-7'`, nil, &n)
+	count := func(tenant string) string {
+		r, err := runSQL(t, pg, tenant, `SELECT count(*) FROM sql_query_audit WHERE human_id = 'HUM-7'`)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return n
+		return one(t, r)
 	}
-	if na, nb := count(a), count(b); na != 2 || nb != 0 {
-		t.Fatalf("audit rows A=%d B=%d, want 2 and 0", na, nb)
+	if na, nb := count(a), count(b); na != "2" || nb != "0" {
+		t.Fatalf("audit rows A=%s B=%s, want 2 and 0", na, nb)
 	}
 	if err := pg.AuditReportingSQL(ctx, ReportingSQLAudit{Tenant: "", Human: "HUM-7", Query: "x", At: at}); !errors.Is(err, ErrNoTenant) {
 		t.Errorf("audit without a tenant: %v, want ErrNoTenant", err)
 	}
 	if got := clip("aé", 2); got != "a" {
 		t.Errorf("clip inside a rune: %q, want a", got)
+	}
+}
+
+// TestSQLAuditAuthorOnly (SPL-9928, rdb 0445; owner HUM-10 msg 1addb33c):
+// through the tab each human reads only their own audit rows, all columns,
+// also through a CTE and a join; no human set reads 0; the operator scope
+// still reads every row; the setting does not stay on a pooled connection.
+// RED CONTROL: on master (no 0445) HUM-8 and the empty human read HUM-7's rows.
+func TestSQLAuditAuthorOnly(t *testing.T) {
+	pg, a, b := sqlTwoTenants(t)
+	ctx := context.Background()
+	for _, w := range []struct{ tenant, human, q string }{{a, "HUM-7", "SELECT 'mark-7a'"}, {a, "HUM-8", "SELECT 'mark-8'"}, {b, "HUM-7", "x"}} {
+		if err := pg.AuditReportingSQL(ctx, ReportingSQLAudit{Tenant: w.tenant, Human: w.human, Query: w.q, At: time.Now(), Error: "e"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	as := func(human, q string) [][]*string {
+		r, err := pg.RunReportingSQL(ctx, a, human, q)
+		if err != nil {
+			t.Fatalf("%s: %q: %v", human, q, err)
+		}
+		return r.Rows
+	}
+	own := as("HUM-7", `SELECT audit_id, tenant_id, human_id, query_text, executed_at, duration_ms, row_count, truncated, error_message, client_ip FROM sql_query_audit`)
+	if len(own) != 1 || *own[0][2] != "HUM-7" || *own[0][3] != "SELECT 'mark-7a'" || *own[0][8] != "e" {
+		t.Errorf("HUM-7 reads %d rows, want its own one with every column", len(own))
+	}
+	for human, want := range map[string]string{"HUM-8": "1", "HUM-9": "0", "": "0"} {
+		for _, q := range []string{`SELECT count(*) FROM sql_query_audit WHERE query_text LIKE '%mark%'`,
+			`WITH q AS (SELECT human_id FROM sql_query_audit) SELECT count(*) FROM q JOIN tenants t ON true`} {
+			if got := *as(human, q)[0][0]; got != want {
+				t.Errorf("human %q: %q reads %s rows, want %s", human, q, got, want)
+			}
+		}
+	}
+	if n, err := pg.asOperator2(ctx, `SELECT 1 FROM sql_query_audit WHERE tenant_id = $1`, a); err != nil || n != 2 {
+		t.Errorf("operator reads %d of A's rows (%v), want 2", n, err)
+	}
+	for i := 0; i < 8; i++ {
+		var h string
+		if err := pg.queryRowTenant(ctx, a, `SELECT coalesce(current_setting('app.human_id', true), '')`, nil, &h); err != nil || h != "" {
+			t.Fatalf("a pooled connection kept app.human_id %q (%v)", h, err)
+		}
+	}
+}
+
+// TestSQLAuditOpenInPublicOnly (SPL-9928): the tab opens sql_query_audit
+// and no other per-human table; a same-named table in another schema with
+// a per-human policy stays closed.
+func TestSQLAuditOpenInPublicOnly(t *testing.T) {
+	pg, a, _ := sqlTwoTenants(t)
+	ctx := context.Background()
+	err := pg.reportingSQLTx(ctx, a, sqlTabHuman, func(tx pgx.Tx) error {
+		open, err := reportingSQLRelations(ctx, tx)
+		if err != nil || !open["sql_query_audit"] || open["account_transactions"] || open["netvisor_settings"] {
+			t.Errorf("open: audit %v, account_transactions %v, netvisor_settings %v (%v); want true, false, false",
+				open["sql_query_audit"], open["account_transactions"], open["netvisor_settings"], err)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pg.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	for _, q := range []string{`CREATE SCHEMA spl9928_x`, `CREATE TABLE spl9928_x.sql_query_audit (tenant_id text, human_id text)`,
+		`ALTER TABLE spl9928_x.sql_query_audit ENABLE ROW LEVEL SECURITY`, `ALTER TABLE spl9928_x.sql_query_audit FORCE ROW LEVEL SECURITY`,
+		`CREATE POLICY p ON spl9928_x.sql_query_audit USING (tenant_id = current_setting('app.tenant_id', true) AND human_id = current_setting('app.human_id', true))`,
+		`SET LOCAL search_path = spl9928_x, public`} {
+		if _, err := tx.Exec(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	if open, err := reportingSQLRelations(ctx, tx); err != nil || open["sql_query_audit"] {
+		t.Errorf("spl9928_x.sql_query_audit open %v (%v), want closed", open["sql_query_audit"], err)
 	}
 }

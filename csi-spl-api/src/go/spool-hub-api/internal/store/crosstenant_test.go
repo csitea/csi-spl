@@ -1025,6 +1025,10 @@ var viewOwnerTables = map[string]bool{"saved_views": true}
 // account_transactions): the census reads and writes them as atOwner.
 var humanOwnerTables = map[string]bool{"account_transactions": true}
 
+// humanReadTables show a row to its author alone, the operator reads all
+// (rdb 0445 sql_query_audit): the census reads them as the author it seeds.
+var humanReadTables = map[string]string{"sql_query_audit": "HUM-1"}
+
 // nvsOwnerOf is tenant's Netvisor owner, read in the ingest scope.
 func nvsOwnerOf(ctx context.Context, pg *Postgres, tenant string) (owner string, err error) {
 	err = pg.inNetvisorIngest(ctx, tenant, func(tx pgx.Tx) error {
@@ -1047,9 +1051,12 @@ func crossScope(ctx context.Context, pg *Postgres, tb, tenant string, fn func(pg
 			return fn(tx)
 		})
 	}
-	if humanOwnerTables[tb] {
+	if h, ok := humanReadTables[tb]; ok || humanOwnerTables[tb] {
+		if !ok {
+			h = atOwner
+		}
 		return pgx.BeginFunc(ctx, pg.pool, func(tx pgx.Tx) error {
-			if _, err := tx.Exec(ctx, atScopeHuman, tenant, atOwner); err != nil {
+			if _, err := tx.Exec(ctx, atScopeHuman, tenant, h); err != nil {
 				return err
 			}
 			return fn(tx)

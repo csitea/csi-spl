@@ -538,6 +538,8 @@ CREATE TRIGGER append_only BEFORE UPDATE OR DELETE ON sql_query_audit
     FOR EACH ROW EXECUTE FUNCTION sql_query_audit_append_only();
 ```
 
+**Each human reads only their own queries (SPL-9928, rdb 0445).** Owner HUM-10 (msg 1addb33c, form e59d88fe): "Everyone sees only their own queries in the log, enforced by person as for the bank transactions; no guessing from the text". `0445_sql_query_audit_author_read.sql` adds a RESTRICTIVE `author_read` policy, FOR SELECT only: a row is read when `human_id = NULLIF(current_setting('app.human_id', true), '')`, so no human set reads 0 rows. The SQL tab's read-only transaction sets `app.human_id` to the signed-in human from the session (`set_config(..., true)`, transaction-local, never from the query or the body), and the tab opens `sql_query_audit` as its one per-human table (`reportingSQLHumanScoped`, matched in the `public` schema only). A second admin, the owner and every other member of the workspace read none of an admin's rows. The write is unchanged (the workspace scope, no human needed), so an older hub keeps auditing. Who still reads all rows: the operator scope (backups, the channel move of rdb 0251, the workspace delete) and the workspace delete's counting role `spool_workspace_counter` (rdb 0414), which the policy names.
+
 ### 3.6 User interface: `pages/reporting/sql.vue`
 
 The UI consists of:

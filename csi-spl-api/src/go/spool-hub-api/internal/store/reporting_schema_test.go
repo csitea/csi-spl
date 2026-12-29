@@ -122,8 +122,21 @@ func TestSQLQueryAuditSchema(t *testing.T) {
 		return n, err
 	}
 	scopesA, scopesB := reportingScopes(pg, a), reportingScopes(pg, b)
-	if n, err := count(scopesA["workspace"]); err != nil || n != 1 {
-		t.Fatalf("CONTROL: A reads %d of its rows (%v), want 1", n, err)
+	// rdb 0445: the row is read by its author (HUM-1) alone; the write
+	// above ran in the workspace scope with no human, as an older hub's does.
+	author := func(fn func(pgx.Tx) error) error {
+		return pgx.BeginFunc(ctx, pg.pool, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true), set_config('app.human_id', 'HUM-1', true)`, a); err != nil {
+				return err
+			}
+			return fn(tx)
+		})
+	}
+	if n, err := count(author); err != nil || n != 1 {
+		t.Fatalf("CONTROL: A's author reads %d of its rows (%v), want 1", n, err)
+	}
+	if n, err := count(scopesA["workspace"]); err != nil || n != 0 {
+		t.Errorf("A with no human reads %d rows (%v), want 0 (rdb 0445)", n, err)
 	}
 	if n, err := pg.asOperator2(ctx, `SELECT 1 FROM sql_query_audit WHERE tenant_id = $1`, a); err != nil || n != 1 {
 		t.Fatalf("CONTROL: the operator reads %d (%v), want 1", n, err)
@@ -137,7 +150,7 @@ func TestSQLQueryAuditSchema(t *testing.T) {
 		}
 	}
 	for _, w := range []string{`UPDATE sql_query_audit SET row_count = 9 WHERE tenant_id = $1`, `DELETE FROM sql_query_audit WHERE tenant_id = $1`} {
-		if err := execIn(scopesA["workspace"], w, a); err == nil || !strings.Contains(err.Error(), "append-only") {
+		if err := execIn(author, w, a); err == nil || !strings.Contains(err.Error(), "append-only") {
 			t.Errorf("A: %s: %v, want the append-only refusal", w, err)
 		}
 		if _, err := pg.asOperator2(ctx, w, a); err == nil || !strings.Contains(err.Error(), "append-only") {
@@ -145,7 +158,7 @@ func TestSQLQueryAuditSchema(t *testing.T) {
 		}
 	}
 	var id string
-	if err := pg.inTenant(ctx, a, func(tx pgx.Tx) error {
+	if err := author(func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT audit_id FROM sql_query_audit WHERE tenant_id = $1`, a).Scan(&id)
 	}); err != nil {
 		t.Fatal(err)

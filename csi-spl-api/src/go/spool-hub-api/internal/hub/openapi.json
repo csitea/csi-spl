@@ -29872,6 +29872,27 @@
                           },
                           "slug": {
                             "type": "string"
+                          },
+                          "topics": {
+                            "description": "the counted topics, by task_id, each with its line count (live channel lines the reader may read); absent with kinds=all, where a row counts objects of every kind. Contract: csi-spl-doc/specs/196-topic-tags/spec.md §3.1.",
+                            "items": {
+                              "properties": {
+                                "count": {
+                                  "minimum": 1,
+                                  "type": "integer"
+                                },
+                                "task_id": {
+                                  "format": "uuid",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "count",
+                                "task_id"
+                              ],
+                              "type": "object"
+                            },
+                            "type": "array"
                           }
                         },
                         "required": [

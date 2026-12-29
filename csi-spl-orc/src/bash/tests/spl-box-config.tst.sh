@@ -42,6 +42,16 @@ printf 'SPOOL_BOX_TAG=box-b\nBOX_CRONS_ROLES=login-replica\n' >"$BE"
 is "1. a role named by hand as well is not doubled" "login-replica" "$(lib spl_box_roles)"
 printf 'SPOOL_DESK_BOX=box-h\n' >"$BE"
 is "1. a box-hidden placeholder resolves through the private overlay" "login-replica" "$(lib spl_box_roles)"
+# SPL-9889: the repo's prd cnf trusts a third replica. Its box takes the role
+# unnamed; a box trusted before keeps it, with no WARN, on an overlay that
+# lacks the new line (its login never stops for a line another box needs)
+PRD="$PROJ_ROOT/../csi-spl-cnf/csi-spl/prd.env.json"
+printf 'boxes:\n  box-hidden-03: box-pc\n' >"$T/pc.yaml"; printf 'boxes:\n  box-hidden-02: box-h\n' >"$T/old.yaml"
+printf 'SPOOL_DESK_BOX=box-pc\n' >"$BE"
+is "1. the prd cnf's third replica takes login-replica without naming it" "login-replica" "$(lib spl_box_roles SPL_BOX_CNF_JSON="$PRD" SPL_PRIVATE_CNF="$T/pc.yaml")"
+printf 'SPOOL_DESK_BOX=box-h\n' >"$BE"
+is "1. an overlay without the third line: a box trusted before keeps its role" "login-replica" "$(lib spl_box_roles SPL_BOX_CNF_JSON="$PRD" SPL_PRIVATE_CNF="$T/old.yaml")"
+[[ ! -s "$T/err" ]] && pass "1. and no WARN there" || fail "1. a WARN on a box trusted before: $(cat "$T/err")"
 printf 'SPOOL_DESK_BOX=box-x\nBOX_CRONS_ROLES=tunnel\n' >"$BE"
 is "1. an untrusted box: its own roles only" "tunnel" "$(lib spl_box_roles)"
 [[ ! -s "$T/err" ]] && pass "1. and no WARN" || fail "1. a WARN on a known answer: $(cat "$T/err")"

@@ -563,14 +563,15 @@ spl_spawn_q_p1_hold_r() {  # ROW
 # 0 = this box's placer may start ROW: its brief is here and it is not pinned to
 # the box NOT; a home placer (SPAWN_PLACE_ONLY_BOX) starts only rows queued from
 # this box (spl_spawn_place_home_rows) with no pin to another one
-# (spl_spawn_place_home_hold), so it never waits for the orch holder's rows.
+# (spl_spawn_place_home_hold), so it never waits for the orch holder's rows;
+# with SPAWN_PLACE_ANY_ROW (SPL-9989) it starts the rows of any box.
 spl_spawn_q_p1_here() {  # ROW [NOT]
   local slug wb pin REPLY
   IFS=$'\x1f' read -r slug wb < <(jq -r '[((.placement // "") | sub("^[^:]*:"; "")), (.writer_box // "")] | join("\u001f")' <<<"$1" 2>/dev/null)
   [[ -n "$slug" ]] || return 1
   SPAWN_PLACE_ONLY_BOX="" spl_spawn_place_pin_r "$slug"; pin="$REPLY"
   [[ -z "$pin" || "$pin" != "${2:-}" ]] || return 1
-  [[ -z "${SPAWN_PLACE_ONLY_BOX:-}" ]] || [[ "$wb" == "$SPAWN_PLACE_ONLY_BOX" && "${pin:-$wb}" == "$wb" ]] || return 1
+  [[ -z "${SPAWN_PLACE_ONLY_BOX:-}" ]] || [[ ( -n "${SPAWN_PLACE_ANY_ROW:-}" || "$wb" == "$SPAWN_PLACE_ONLY_BOX" ) && "${pin:-$SPAWN_PLACE_ONLY_BOX}" == "$SPAWN_PLACE_ONLY_BOX" ]] || return 1
   spl_spawn_place_brief_r "$slug"
   [[ -n "$REPLY" ]]
 }

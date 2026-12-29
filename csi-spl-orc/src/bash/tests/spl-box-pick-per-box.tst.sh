@@ -143,6 +143,12 @@ cnf; a="$(run)"; cnf '{box-z: {max_lanes: 1, min_free_gb: 99, disk_mounts: [/hom
 [[ "$a" == "$out" ]] && grep -q '^pick=box-a ' <<<"$out" && ! grep -qE 'MEM|LIMITS|/box' <<<"$out" &&
   pass "5. CONTROL box-a with no per-box value (1 GB free, /home 87%, 9 lanes): same output, picked as before" || fail "5. control: $a // $out"
 
+# 5b. SPL-9989: a box whose own run is on is left out of the holder's pick; any_row is no limit of the box
+stats 1 60000000 "$ROOT"; lanes 2 0; cnf '{box-a: {any_row: true}}'
+out="$(run)"; want "5b. CONTROL any_row alone changes no pick" box-a
+out="$(run BOX_PICK_OWN_RUNS=box-a)"; want "5b. BOX_PICK_OWN_RUNS=box-a -> box-b" box-b '^BOX box-a .*  OWN RUN takes its rows itself: not picked'
+cnf '{box-a: {any_row: maybe}}'; out="$(run)"; want "5b. a bad any_row is a bad limit: not picked" box-b 'any_row is not true or false'
+
 # 6. the private overlay
 stats 1 60000000 "$ROOT"; lanes 2 0
 ov() { printf 'workspaces:\n  ws-hidden-01: plant-slug\nbox_pick:\n%s\n' "$1" >"$T/ov.yaml"; }

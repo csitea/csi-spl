@@ -46,8 +46,9 @@ import (
 // the prio of the issue MUST not reflect to a change of the prio of the
 // discussoin"): it moves none of its discussions, their other issues or
 // their lanes (v1.3's spread, SPL-5223, is gone). An issue whose own change
-// (issues.priority_set_at, rdb 0273) is as new as every set row of its
-// discussions that may order it, or newer, is never moved by them.
+// (issues.priority_set_at, rdb 0273; unstamped, its creation at a chosen
+// priority, rdb 0446) is as new as every set row of its discussions that may
+// order it, or newer, is never moved by them.
 
 // prioChangeJSON is one issue moved (or, on a dry run, to move): its
 // workspace and key, the discussion whose priority it takes, the old and the
@@ -83,12 +84,14 @@ type prioRun struct {
 
 // prioView is what one run reads: its issues, their links, the set rows of
 // the linked discussions that order the run's issues (the newest per topic;
-// order: SPL-5933) and the issues' own stamps.
+// order: SPL-5933), the issues' own stamps and, for the unstamped ones
+// created at a chosen priority, their creation (born, rdb 0446, SPL-8291).
 type prioView struct {
 	links  map[int][]store.IssueDiscussion
 	order  map[string]store.TopicPriority
 	issues []store.Issue
 	own    map[int]time.Time
+	born   map[int]time.Time
 }
 
 // ownNewerThan: issue n's own change is as new as every row of rows on its
@@ -97,6 +100,9 @@ type prioView struct {
 // reopens an older one over its own change (SPL-5933, R7 W1).
 func (v prioView) ownNewerThan(n int, rows map[string]store.TopicPriority) bool {
 	at, ok := v.own[n]
+	if !ok {
+		at, ok = v.born[n]
+	}
 	if !ok {
 		return false
 	}
@@ -131,7 +137,12 @@ func (s *Server) readPrioView(ctx context.Context, run prioRun) (prioView, error
 	if v.issues, err = followIssues(ctx, is, run.tenant, run.numbers); err != nil {
 		return v, err
 	}
-	v.own, err = os.IssuePrioritySetAt(ctx, run.tenant, run.numbers)
+	if v.own, err = os.IssuePrioritySetAt(ctx, run.tenant, run.numbers); err != nil {
+		return v, err
+	}
+	if bs, ok := s.o.Store.(store.IssuePriorityBorns); ok {
+		v.born, err = bs.IssuePriorityBornAt(ctx, run.tenant, run.numbers)
+	}
 	return v, err
 }
 

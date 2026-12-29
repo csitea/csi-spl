@@ -124,12 +124,16 @@ spl_spawn_share_hist() {
 # The refactor floor (SPL-9837) as JSON {enabled, pct, now, under}: the cnf's
 # setting, the last 24 h share of refactor in the samples of HIST_FILE (default
 # the samples file, no live read; null without samples) and whether it is under
-# the floor. A pct that is no whole 0..100: a WARN and off, never a guess.
+# the floor. On only when the setting says so: no file, no key, an unreadable
+# file, an enabled that is no true or false, or a pct that is no whole 0..100
+# is one WARN and off, never a guess.
 spl_spawn_share_floor() {  # [HIST_FILE]
   local cnf="${SPAWN_PLACE_CNF:-$APP_PATH/csi-spl-cnf/csi-spl/all.env.yaml}" on="" pct="" env="${SPAWN_SHARE_REFACTOR_FLOOR_PCT:-}"
   [[ ! -r "$cnf" ]] || read -r on pct < <(yq -r '.env.box.spawn_share.refactor_floor | [.enabled, .pct] | map(tostring) | join(" ")' "$cnf" 2>/dev/null)
   [[ -z "$env" ]] || on=true pct="$env"
-  on="${on/null/}" pct="${pct/null/}"; on="${on:-true}" pct="${pct:-10}"
+  if [[ "$on" != true && "$on" != false ]]; then
+    do_log "WARN the refactor floor has no enabled: true or false in ${cnf##*/} (env.box.spawn_share.refactor_floor), or it cannot be read: off (SPL-9837)" >&2; on=false pct=0
+  fi
   [[ "$pct" =~ ^(0|[1-9][0-9]?|100)$ ]] || { do_log "WARN the refactor floor '$pct' is not a whole % 0..100: off (SPL-9837)" >&2; pct=0; }
   jq -c --arg on "$on" --argjson p "$pct" '(map(.known) | add // 0) as $k
     | {enabled: ($on == "true" and $p > 0), pct: $p, now: (if $k > 0 then (map(.refactor) | add) * 100 / $k | floor else null end)}
@@ -168,12 +172,14 @@ spl_spawn_share_sample_due() {
 # it placed an earlier lane of a reused id: its queued brief's title
 # (titles.json, by ask id) and the lane's hub scope are both known and their
 # first 80 characters differ (SPL-6993). A
-# lane placed by a review seat (a key of seats.json, SPL-6221) takes its
+# lane placed by a review seat (that ask is on the review-seat GO and the id is
+# a key of seats.json, SPL-6221) takes its
 # brief's class first: its own brief on this box, else the queued brief its
-# ask names, else the ask's class (feature, as queued).
+# ask names, else the ask's class (feature, as queued). seats.json holds a week
+# of ids, so an older seat of a reused id says nothing (SPL-9837).
 # A lane that finishes work has fin true and counts in no share (SPL-9837): its
 # ask's slug is a LAND row or a review seat (spl_spawn_place_review_row_jq; a
-# panel seat only as a key of seats.json), or its title says LAND.
+# panel seat only on the review-seat GO), or its title says LAND.
 # A bypass log line's ask is looked up in an index of the asks built once,
 # keyed by the id's tojson (a null id is a key too, as == matches it), the
 # first row kept (perf round 23 row 02): no scan of the asks per log line.
@@ -184,11 +190,13 @@ spl_spawn_share_jq() {  # DIR
   [[ -s "$1/seats.json" ]] || printf '{}' >"$1/seats.json"
   [[ -s "$1/titles.json" ]] || printf '{}' >"$1/titles.json"
   declare -F spl_spawn_place_review_row_jq >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place.func.sh"
-  jq -e -c -n --argjson floor "$(spl_spawn_share_floor "$1/hist.json")" --slurpfile lanes "$1/lanes.json" --slurpfile asks "$1/asks.json" --argjson bands "$bands" \
+  declare -F spl_spawn_q_review_seat_go >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-enqueue.func.sh"
+  jq -e -c -n --arg go "$SPL_SPAWN_REVIEW_SEAT_GO" --argjson floor "$(spl_spawn_share_floor "$1/hist.json")" --slurpfile lanes "$1/lanes.json" --slurpfile asks "$1/asks.json" --argjson bands "$bands" \
     --arg phase "$phase" --argjson owner "$SPL_SPAWN_BANDS" --slurpfile hist "$1/hist.json" \
     --slurpfile briefs "$1/briefs.json" --slurpfile log "$1/log.json" --slurpfile seats "$1/seats.json" \
     --slurpfile titles "$1/titles.json" "$(spl_spawn_place_review_row_jq)"'
     def fins: landrow or (seatrow and (rslug | test("-panel-seat") | not));
+    def goseat: seatrow and .flag == "bypass" and .flag_msg == $go;
     def cls: if . == "ci" then "bug" else . end;
     def verdict($none; $p; $b): if $none then "no data" elif $p < $b[0] then "UNDER" elif $p > $b[1] then "OVER" else "ok" end;
     $lanes[0] as $lanes | $asks[0] as $asks | $briefs[0] as $briefs | $log[0] as $log | $hist[0] as $hist
@@ -197,15 +205,16 @@ spl_spawn_share_jq() {  # DIR
     | {samples: ($hist | length), by: ($owner | with_entries(.key as $c | .value as $b
         | (if $hk > 0 then (($hist | map(.[$c]) | add) * 100 / $hk | floor) else null end) as $p
         | .value = {pct: $p, lo: $b[0], hi: $b[1], verdict: verdict($hk == 0; $p; $b)}))} as $h24
-    | ([$asks.asks[] | select(.state == "done" and ((.reason // "") | test("^placed: ")) and (.class // "") != "")]
+    | ([$asks.asks[] | select(.state == "done" and ((.reason // "") | test("^placed: ")))]
       | sort_by(.updated_at // "")
-      | map({key: (.reason | sub("^placed: "; "") | split(" ")[0]), value: {c: (.class | cls), f: fins, t: ($titles[.ask_id // ""] // "")}})
+      | map({key: (.reason | sub("^placed: "; "") | split(" ")[0]), value: {c: (.class // "" | if . == "" then null else cls end), f: fins, g: goseat, t: ($titles[.ask_id // ""] // "")}})
       | from_entries) as $placedrow
     | [$lanes[] | (.agent_id + "@" + .agent_box) as $id | (.scope // "") as $scope
        | ($placedrow[$id] | if . == null or (.t != "" and $scope != "" and .t[0:80] != $scope[0:80]) then null else . end) as $r | $r.c as $p
-       | (if $seats | has($id) then $briefs[$id] // $seats[$id] // $p else $p // $briefs[$id] end) as $c
+       | ($r.g and ($seats | has($id))) as $seat
+       | (if $seat then $briefs[$id] // $seats[$id] // $p else $p // $briefs[$id] end) as $c
        | {id: $id, class: ($c // "" | cls | if . == "" then "unknown" else . end)}
-         + (if $r.f or ($seats | has($id)) or ($scope | test("^(Lane brief: +LAND( |$)|LAND SPL-)")) then {fin: true} else {} end)] as $all
+         + (if $r.f or $seat or ($scope | test("^(Lane brief: +LAND( |$)|LAND SPL-)")) then {fin: true} else {} end)] as $all
     | [$all[] | select(.fin | not)] as $l
     | ([$l[] | select(.class != "unknown")] | length) as $known
     | {phase: $phase, known: $known, unknown: ([$l[] | select(.class == "unknown")] | length), finishing: (($all | length) - ($l | length)), floor: $floor, lanes: $all, h24: $h24,
@@ -335,7 +344,7 @@ spl_spawn_share_titles() {  # ASKS_FILE LANES_FILE
     [[ -n "${seen[$f]:-}" ]] || { seen[$f]=1; briefs+=("$f"); }
     pairs+="$ask"$'\t'"$f"$'\n'
   done < <(jq -r --slurpfile l "$2" '($l[0] | map(.agent_id + "@" + .agent_box) | map({(.): 1}) | add // {}) as $live
-    | [.asks[]? | select(.state == "done" and ((.reason // "") | test("^placed: ")) and (.class // "") != "")
+    | [.asks[]? | select(.state == "done" and ((.reason // "") | test("^placed: ")))
        | . + {lane: (.reason | sub("^placed: "; "") | split(" ")[0])} | select($live[.lane])]
     | sort_by(.updated_at // "") | group_by(.lane)[] | last
     | select((.ask_id // "") != "") | [.ask_id, (.placement // "")] | @tsv' "$1" 2>/dev/null)

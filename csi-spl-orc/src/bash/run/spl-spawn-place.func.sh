@@ -648,6 +648,8 @@ spl_spawn_place_take_next() {  # HOLDER HEAD LINE
   while :; do
     rc=0 SPAWN_PLACE_FAILED_ASK=""
     spl_spawn_place_take "$1" "$(jq -c 'del(._l, ._h, ._k, ._r, ._d)' <<<"$head")" || rc=$?
+    # shellcheck disable=SC2034 # read by spl_spawn_place_floor_pick
+    (( rc != 10 )) || [[ "$head" != *'"_f":true'* ]] || SPAWN_PLACE_FLOOR_HELD=1  # SPL-9837
     (( rc == 10 && n < ${SPAWN_PLACE_HOLD_TRIES:-5} )) || return 0
     [[ -z "$SPAWN_PLACE_FAILED_ASK" || -z "${SPAWN_PLACE_GAP_PICK:-}" ]] || return 0
     rows="$(jq -c --arg i "$(jq -r '.ask_id' <<<"$head")" --arg f "$SPAWN_PLACE_FAILED_ASK" '[.[] | select(._l and (.ask_id != $i or $i == $f))]' <<<"$rows")"

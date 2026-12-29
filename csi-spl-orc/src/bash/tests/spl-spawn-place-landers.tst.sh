@@ -52,6 +52,7 @@ command -v jq >/dev/null || { echo "FAIL: jq is required"; exit 1; }
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 export SPOOL_TEST=1
+export SPAWN_QUEUE_AGE_STEP_H=0  # the rows' fixed dates must not age (SPL-9908)
 GO=994f2257-8ad1-4010-88c8-4f0a16230937
 SEAT4=44000000-0000-4000-8000-000000000004
 mkdir -p "$T/asks" "$T/spool" "$T/briefs"

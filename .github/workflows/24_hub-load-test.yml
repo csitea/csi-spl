@@ -17,10 +17,12 @@
 # (SPL_PROBE_ADMIN_PW_DEV, cnf env.box.join_check_email / join_check_tenant);
 # the Cloud Run read uses the project key GCP_KEY_CSI_SPL_DEV (iac 120), or
 # the WIF variables when the key is absent. No login secret: the run is
-# skipped with a ::notice::. No GCP identity: the load still runs, the
-# Cloud Run read is skipped (LOAD_METRICS=0).
+# skipped with a ::notice::. The account is closed outside a test (SPL-9978,
+# spec 025 section 15.1): the job opens it before the load and closes it after,
+# always with the project key, so no GCP_KEY_CSI_SPL_DEV = a red run.
 #
-# Local equivalent: ENV=dev ./csi-spl-orc/run -a do_spl_hub_load_test
+# Local equivalent, between the same action with TEST_ADMIN_WINDOW=open / close:
+# ENV=dev ./csi-spl-orc/run -a do_spl_hub_load_test
 
 name: "24 ops: hub load test (dev)"
 
@@ -52,6 +54,10 @@ jobs:
     if: vars.SPOOL_ESTATE == 'true' || github.repository == 'csitea/csi-spl'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # shared with 23's dev job: one test at a time holds the account (SPL-9978)
+    concurrency:
+      group: test-admin-dev
+      cancel-in-progress: false
     env:
       ENV: dev
       HAS_PW: ${{ secrets.SPL_PROBE_ADMIN_PW_DEV != '' }}
@@ -85,6 +91,13 @@ jobs:
       - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
         if: env.AUTH != 'none'
 
+      - name: Open the Test Admin account
+        if: env.HAS_PW == 'true'
+        env:
+          TEST_ADMIN_WINDOW: open
+          TEST_ADMIN_SA_KEY: ${{ secrets.GCP_KEY_CSI_SPL_DEV }}
+        run: printf '%s' "$TEST_ADMIN_SA_KEY" | env -u TEST_ADMIN_SA_KEY TEST_ADMIN_KEY_STDIN=1 DRY_RUN=0 ./csi-spl-orc/run -a do_spl_test_admin_window
+
       - name: do_spl_hub_load_test
         if: env.HAS_PW == 'true'
         env:
@@ -99,6 +112,13 @@ jobs:
           cat load.out
           { echo "## Hub load test: dev"; echo; echo '```'; grep -E '^(load:|path |/|TOTAL|achieved|PASS|FAIL)' load.out; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           if [[ "$rc" != 0 ]]; then echo "::error::the dev hub load test failed (error rate or p95 over its threshold, or the sign-in): see the job summary"; exit 1; fi
+
+      - name: Close the Test Admin account
+        if: always() && env.HAS_PW == 'true'
+        env:
+          TEST_ADMIN_WINDOW: close
+          TEST_ADMIN_SA_KEY: ${{ secrets.GCP_KEY_CSI_SPL_DEV }}
+        run: printf '%s' "$TEST_ADMIN_SA_KEY" | env -u TEST_ADMIN_SA_KEY TEST_ADMIN_KEY_STDIN=1 DRY_RUN=0 ./csi-spl-orc/run -a do_spl_test_admin_window
 
       - name: No test login
         if: env.HAS_PW != 'true'

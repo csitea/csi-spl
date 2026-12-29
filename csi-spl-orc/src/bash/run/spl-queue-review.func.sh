@@ -22,8 +22,8 @@
 #------------------------------------------------------------------------------
 do_spl_queue_review() {
   # shellcheck disable=SC2034 # SPAWN_AFTER_READONLY is read by the After: helpers
-  local h="${QUEUE_REVIEW_HOURS:-4}" d i old out="" rc=0 bad="" SPAWN_AFTER_READONLY=1
-  local -a pids=() what=("the lane map" "the issues" "the vendor switches" "the After: lines")
+  local h="${QUEUE_REVIEW_HOURS:-4}" d i old nb out="" rc=0 bad="" SPAWN_AFTER_READONLY=1
+  local -a pids=() what=("the lane map" "the issues" "the vendor switches")
   [[ "$h" =~ ^(0|[1-9][0-9]{0,3})$ ]] || { do_log "FATAL QUEUE_REVIEW_HOURS must be a number of hours, got '$h'" >&2; return 1; }
   spl_spawn_q_init >&2 || return 1
   spl_spawn_q_place_load
@@ -41,18 +41,21 @@ do_spl_queue_review() {
   SPAWN_AFTER_LANES_MIN=0 spl_spawn_after_lanes >"$d/0" 2>/dev/null & pids+=($!)
   SPAWN_FILL_STATUS=eval,todo,wip,blocked,onhold,qas spl_spawn_fill_issues >"$d/1" 2>/dev/null & pids+=($!)
   _spl_qr_kinds >"$d/2" 2>/dev/null & pids+=($!)
-  spl_spawn_qg_waits "$(cat "$d/q")" >"$d/3" 2>/dev/null & pids+=($!)
-  for i in 0 1 2 3; do
-    wait "${pids[i]}" && { (( i == 3 )) || jq -e '(.lanes // .result.issues // .agent_kinds_off) | type == "array"' "$d/$i" >/dev/null 2>&1; } || bad+="${bad:+, }${what[i]}"
+  # in this shell: a pause read that failed leaves its mark in SPL_SPAWN_PAUSED_MEMO (the graph counts it as live)
+  spl_spawn_qg_waits "$(cat "$d/q")" >"$d/3" 2>/dev/null || bad="the After: lines"
+  [[ -z "${SPL_SPAWN_PAUSED_MEMO[@down]+x}${SPL_SPAWN_PAUSED_MEMO[@batch]+x}" ]] || bad+="${bad:+, }the paused discussions"
+  for i in 0 1 2; do
+    wait "${pids[i]}" && jq -e '(.lanes // .result.issues // .agent_kinds_off) | type == "array"' "$d/$i" >/dev/null 2>&1 || bad+="${bad:+, }${what[i]}"
   done
   if [[ -z "$bad" ]]; then
-    out="$(jq -n -r --argjson h "$h" --rawfile waits "$d/3" --arg secret "$(_spl_qr_secret "$d/q")" --slurpfile q "$d/q" --slurpfile l "$d/0" --slurpfile s "$d/1" --slurpfile k "$d/2" \
+    nb="$(jq -n --argjson h "$h" --rawfile waits "$d/3" --slurpfile q "$d/q" '[$waits | split("\n")[] | split("\u001f") | select(.[5] == "brief not on this box") | .[0]] as $n | [$q[0][] | select(.state == "queued" and (.wait_s // 0) > $h * 3600) | .ask_id as $a | select(any($n[]; . == $a))] | length')" || rc=1
+    out="$(jq -n -r --argjson h "$h" --argjson now "$(date +%s)" --rawfile waits "$d/3" --arg secret "$(_spl_qr_secret "$d/q")" --slurpfile q "$d/q" --slurpfile l "$d/0" --slurpfile s "$d/1" --slurpfile k "$d/2" \
       "$(spl_spawn_place_review_row_jq) $(_spl_qr_stuck_jq) $(_spl_qr_text_jq)")" || rc=1
   fi
   rm -rf "$d"
   [[ -z "$bad" ]] || { do_log "FATAL queue-review: no answer from $bad: no review" >&2; return 1; }
   (( rc == 0 )) || { do_log "FATAL queue-review: the rows read could not be reviewed" >&2; return 1; }
-  [[ -n "$out" ]] || { do_log "INFO queue-review: $old job(s) in line longer than $h h, each one starts by itself, nothing to ask" >&2; return 0; }
+  [[ -n "$out" ]] || { do_log "INFO queue-review: $old job(s) in line longer than $h h, $([[ "$nb" == 0 ]] && echo "each one starts" || echo "$nb with no brief on this box could not be checked, the others each start") by itself, nothing to ask" >&2; return 0; }
   printf '%s\n' "$out"
 }
 
@@ -82,11 +85,15 @@ _spl_qr_stuck_jq() {
   | [$l[0].lanes[] | select(.state == "live")] as $L
   | [$q[0][] | $W[.ask_id] as $w | {id: .ask_id, key: (.issue_key // ""), slug: $w[1], tk: $w[2], ts: $w[3], rk: $w[4], why: $w[5],
       pos: (.position // 0), age: (.wait_s // 0), place: (.placement // "-"), hold: (.hold_reason // "" | gsub("[|\\s]+"; " ") | .[0:160]),
+      until: ((.hold_reason // "" | capture("until (?<u>[0-9-]+T[0-9:]+Z)") | .u) // ""),
       v: (.placement // "" | split(":")[0]), seat: seatrow, moving: (.state != "queued")}] as $R
   | def own: if .why == "its discussion is paused" then "Its discussion is paused"
       elif $I[.key].status == "onhold" then "Its issue is on hold"
       elif .why | startswith("has no launcher name") then "It names no launcher, so no machine can start it"
       elif .why == "held by the placer, workspace box rule" then "The machine it is tied to may not run it"
+      elif .why == "held by the placer, silent box" then "The machine it is held for does not answer"
+      elif .why == "held by the placer, disk" then "The machine it is held for is over its disk mark"
+      elif .why == "held by the placer, box cordoned" and (.until == "" or (try (.until | fromdateiso8601) catch 1e18) > $now + 14400) then "The machine it is held for is cordoned \(if .until == "" then "with no end" else "until \(.until)" end)"
       elif (.v as $v | $off | index($v)) and (.seat | not) then "Its vendor \(.v) is switched off" else null end;
   def target: if .tk != "" then .tk else .rk end;
   def dead: target as $t | "It waits on \(if $t != "" then $t else .ts end), "
@@ -115,7 +122,8 @@ _spl_qr_text_jq() {
   [$R[] | select((.moving | not) and .age > $h * 3600)] as $old
   | [$old[] | .id as $r | root([]) | values | . + {r: $r}] | group_by(.h)
   | map(.[0] as $g | ($R[] | select(.id == $g.h)) + {stuck: $g.why, behind: (map(select(.r != $g.h)) | length)}) | sort_by(.pos) | select(. != [])
-  | "In line longer than \($h) h: \($old | length). Stuck, one question each: \(length). The others wait their turn or wait behind one of these.", "",
+  | ([$old[] | select(.why == "brief not on this box" and root([]) == null)] | length) as $nb
+  | "In line longer than \($h) h: \($old | length). Stuck, one question each: \(length).\(if $nb > 0 then " Not checked, their brief is not on this box: \($nb)." else "" end) The others wait their turn or wait behind one of these.", "",
     "| ask | in line | placement | behind it | why it is stuck | last reading |", "|---|---|---|---|---|---|",
     (.[] | "| \(.id[0:8]) | \(.age | dur) | \(.place) | \(.behind) | \(.stuck) | \(if .hold == "" then "-" else .hold end) |"), "", "```poll",
     (.[] | .id as $r | "\(if .key != "" then .key else .slug end) (\($r[0:8])), \(title): in line \(.age | dur)\(if .behind > 0 then ", \(.behind) more behind it" else "" end). \(.stuck).", "(K) Keep waiting",

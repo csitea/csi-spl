@@ -865,6 +865,25 @@ _lane_vendor_procs() {  # ROOT
   (( seen ))
 }
 
+# How long, in seconds, a test's stand-in or the login check's probe is excused
+# here and in the alert of spec 058 12.8 (nowindow-alert.inc.sh, SPL-10042).
+LANE_STANDIN_MAX_S=3600
+
+# "<start ticks> <whole seconds it has run, - when that cannot be read>" of a
+# process, both - when its stat file cannot be read. Its name, the text up to
+# the last ")", may hold blanks, brackets and newlines.
+_lane_proc_age() {  # ROOT PID
+  local up="" hz s="" age=-
+  local -a st=()
+  { s="$(<"$1/$2/stat")"; } 2>/dev/null || true
+  read -r -a st <<<"${s##*) }"
+  [[ "${st[19]:-}" =~ ^[0-9]+$ ]] || { echo "- -"; return 0; }
+  { read -r up _ <"$1/uptime"; } 2>/dev/null || true
+  up="${up%%.*}" hz="$(getconf CLK_TCK)"
+  if [[ "$up" =~ ^[0-9]+$ && "$hz" =~ ^[1-9][0-9]*$ ]] && (( up >= st[19] / hz )); then age=$(( up - st[19] / hz )); fi
+  echo "${st[19]} $age"
+}
+
 # The agents on THIS box with NO agent id (SPL-9721; owner HUM-10, t1 f11c6364
 # msg 18a45213: no agent's work is hidden), as a JSON array of
 # {name, vendor, window}: a vendor CLI process with no id in --name nor in
@@ -874,11 +893,12 @@ _lane_vendor_procs() {  # ROOT
 # ended. null when the panes or the processes cannot be read. An environ that
 # cannot be read proves no missing id: that process is left out, one INFO line.
 # Left out too: the login check's probe, a process with SPL_LOGIN_PROBE=1, no id
-# and no window (SPL-10042). Anything that sets it is hidden; only lc_probe and
-# lc_fprobe of agent-login-cred.sh do, on the CLI itself, not on its shell.
+# and no window (SPL-10042), while it has run for LANE_STANDIN_MAX_S or less; an
+# age that cannot be read excuses nothing. Anything that sets it is hidden that
+# long; only lc_probe and lc_fprobe of agent-login-cred.sh do, on the CLI alone.
 # LANE_PANE_PIDS_CMD ("<pane pid> <window name>" lines) replaces tmux (tests).
 spl_lane_idless_here() {
-  local root="${LANE_PROC_ROOT:-/proc}" procs panes pid cli name id up win
+  local root="${LANE_PROC_ROOT:-/proc}" procs panes pid cli name id up win age
   local -A at=() cliof=() has=() used=()
   _lane_proc_libs
   [[ -n "${LANE_PANES_CMD:-}" && ( -z "${LANE_PROC_ROOT:-}" || -z "${LANE_PANE_PIDS_CMD:-}" ) ]] && { echo null; return 0; }
@@ -901,7 +921,11 @@ spl_lane_idless_here() {
       [[ ! -d "$root/$pid" ]] || do_log "INFO the environment of $cli (pid $pid) cannot be read: not said to have no agent id" >&2
       continue
     fi
-    [[ -n "$win" || "$(spool_proc_env_get "$root" SPL_LOGIN_PROBE "$pid")" != "$pid 1" ]] || continue
+    if [[ -z "$win" && "$(spool_proc_env_get "$root" SPL_LOGIN_PROBE "$pid")" == "$pid 1" ]]; then
+      read -r _ age < <(_lane_proc_age "$root" "$pid")
+      [[ -d "$root/$pid" ]] || continue  # it ended meanwhile
+      [[ "$age" == - ]] || (( age > LANE_STANDIN_MAX_S )) || continue
+    fi
     name="${name%%@*}"; [[ "$name" != - && -n "$name" ]] || name="${win%%@*}"
     name="${name:-$cli}"; name="${name//[^A-Za-z0-9._-]/-}"; name="${name:0:40}"
     used[$name]=$(( ${used[$name]:-0} + 1 )); (( used[$name] == 1 )) || name+="-${used[$name]}"

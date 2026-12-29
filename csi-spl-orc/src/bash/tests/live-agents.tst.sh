@@ -153,14 +153,37 @@ n="$(noid 2>"$T/noid.err")"
   pass "2b agents with no id: by --name, by window, by CLI, a second of one name; one with an id and its child are not listed" || fail "2b: $n"
 grep -q 'environment of codex (pid 67) cannot be read' "$T/noid.err" && pass "2b an unreadable environ is no proof of a missing id: left out, said so" || fail "2b unreadable: $(cat "$T/noid.err")"
 # 2c the login check's probe (SPL-10042): its marker hides it, and only it
+# ran PID SECONDS NAME: its stat file, for the uptime of 3660 s
+ran() { { printf '%s (%s) S 1' "$1" "$3"; printf ' 0%.0s' {1..17}; echo " $(( (3660 - $2) * $(getconf CLK_TCK) )) 0"; } >"$N/$1/stat"; }
 mark() { printf 'SPL_LOGIN_PROBE=1\0' >>"$N/$1/environ"; }
 nproc_ 68 1 X=1 claude -p ok; nproc_ 69 1 SPOOL_AGENT_ID=c-308 claude; nproc_ 71 50 X=1 codex
 before="$(noid 2>/dev/null)"; ids="$(on spl_lane_procs_here LANE_PROC_ROOT="$N" 2>/dev/null)"
-mark 68; mark 69; mark 71; after="$(noid 2>/dev/null)"
+mark 68; mark 69; mark 71; echo '3660.50 1.00' >"$N/uptime"; ran 68 3600 'claude'; after="$(noid 2>/dev/null)"
 [[ "$(jq -c 'map(.name)' <<<"$before")" == '["ad-hoc","my-qwen","grok","grok-2","claude","sudo"]' && "$(jq -c 'map(.name)' <<<"$after")" == '["ad-hoc","my-qwen","grok","grok-2","sudo"]' ]] &&
   pass "2c the login probe (marker, no id, no window) is not listed; without the marker it is; one in a window still is" || fail "2c: $before / $after"
 [[ "$ids" == *c-308* && "$(on spl_lane_procs_here LANE_PROC_ROOT="$N" 2>/dev/null)" == "$ids" ]] && pass "2c the marker with an agent id changes nothing" || fail "2c ids: $ids"
-rm -rf "$N/68" "$N/69" "$N/71"
+# 2c, the limit: the marker excuses the first 60 minutes, by a readable age only
+base='["ad-hoc","my-qwen","grok","grok-2"'
+is() { local got; got="$(noid 2>/dev/null | jq -c 'map(.name)')"; [[ "$got" == "$2" ]] && pass "2c $1" || fail "2c $1: $got"; }
+rm -rf "$N/69" "$N/71"
+is "a marked process of exactly 3600 s is not listed" "$base]"
+ran 68 3601 claude; is "one of 3601 s is listed" "$base,\"claude\"]"
+ran 68 3600 'a) S (b c'; is "a name with blanks and brackets, 3600 s: not listed" "$base]"
+ran 68 3601 'a) S (b c'; is "the same name, 3601 s: listed" "$base,\"claude\"]"
+rm "$N/68/stat"; is "no stat file: the age is unread, listed" "$base,\"claude\"]"
+echo '68 (claude) S 1' >"$N/68/stat"; is "a stat file cut short: listed" "$base,\"claude\"]"
+ran 68 10 claude; rm "$N/uptime"; is "no uptime file: listed" "$base,\"claude\"]"
+echo x >"$N/uptime"; is "an uptime that is no number: listed" "$base,\"claude\"]"
+echo '3660.50 1.00' >"$N/uptime"
+nproc_ 71 50 X=1 codex; mark 71; ran 71 10 codex; is "a young marked one in a window is listed" "$base,\"sudo\"]"
+nproc_ 69 1 SPOOL_AGENT_ID=c-308 claude; mark 69; ran 69 3601 claude
+is "an old marked one with an agent id is no agent without one" "$base,\"sudo\"]"
+[[ "$(on spl_lane_procs_here LANE_PROC_ROOT="$N" 2>/dev/null)" == *c-308* ]] && pass "2c it is counted by its id, as before" || fail "2c id"
+# a marked one that ends while its age is read is not listed
+ran 68 3601 claude
+gone="$(on "_lane_proc_age() { rm -rf \"\$1/\$2\"; echo '- -'; }; spl_lane_idless_here" LANE_PROC_ROOT="$N" LANE_PANE_PIDS_CMD="cat $T/pane-pids" 2>/dev/null | jq -c 'map(.name)')"
+[[ "$gone" == "$base,\"sudo\"]" && ! -d "$N/68" ]] && pass "2c one that ended meanwhile is not listed" || fail "2c ended: $gone"
+rm -rf "$N/68" "$N/69" "$N/71" "$N/uptime"
 [[ "$(noid LANE_PANE_PIDS_CMD=false 2>/dev/null)" == null && "$(noid LANE_PANE_PIDS_CMD= 2>/dev/null)" == null && "$(noid LANE_PROC_ROOT="$T/none" 2>/dev/null)" == null ]] &&
   pass "2b tmux or /proc not read: null, never 'none'" || fail "2b null"
 printf '#!/usr/bin/env bash\n[[ " $* " != *" --agent "* ]] || printf "%%s\\n" "$@" >>%q\nexec %q "$@"\n' "$T/put" "$T/bin/hub" >"$T/bin/hub-put"; chmod +x "$T/bin/hub-put"

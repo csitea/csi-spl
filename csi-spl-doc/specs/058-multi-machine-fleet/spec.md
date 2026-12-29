@@ -611,9 +611,9 @@ agent home: nothing writes it into the live file, and no alert names it.
 The login check starts a vendor CLI from cron, for at most 120 s, with no agent id and no window. Seen on one box on 2026-12-29: four in 16 minutes, one at a time; one box report or alert look in such a second counts it as an agent.
 
 - **The marker**: `SPL_LOGIN_PROBE=1` in the environment of the CLI. Only `agent-login-cred.sh` sets it (`lc_probe`, `lc_fprobe`): the probe of every vendor, of both slots, and of a renewal in its copy folder. It is set behind `sudo`, which drops the caller's environment, and on the CLI alone: another program started from the probe's shell does not have it.
-- **The list of agents with no id** (`spl_lane_idless_here`, spec 153 section 3.41.4) leaves out a process with the marker, no agent id and no tmux window. With an id or in a window it is counted as before.
-- **The alert** (12.8) would find a probe that hangs: its limit is 120 s, the two looks are 90 s apart. With the marker and no agent id it is named in the log only, for its first 60 minutes; after that it is alerted.
-- **The limit of this**: anything that sets the marker is hidden in the same way. No other code may set it.
+- **The list of agents with no id** (`spl_lane_idless_here`, spec 153 section 3.41.4) leaves out a process with the marker, no agent id and no tmux window, while it has run for 3600 s or less (the uptime minus its start time). After that it is counted, and so is one whose age cannot be read. With an id or in a window it is counted as before.
+- **The alert** (12.8) would find a probe that hangs: its limit is 120 s, the two looks are 90 s apart. With the marker and no agent id it is named in the log only, for its first 60 minutes; after that it is alerted. Both read the age and the limit from one place, `_lane_proc_age` and `LANE_STANDIN_MAX_S` in `spl-lane-map.func.sh`.
+- **The limit of this**: anything that sets or inherits the marker is hidden in the same way, for its first 60 minutes and no longer. No other code may set it.
 - **Tests**: `live-agents.tst.sh` (2c), `spl-nowindow-alert.tst.sh` (4), `spl-agent-login-check.tst.sh` (31).
 
 ## 10. A desk reads its channel's topics (SPL-7917)

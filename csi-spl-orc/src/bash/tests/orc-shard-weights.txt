@@ -658,6 +658,7 @@ spl-native-lockout-clear.tst.sh 0
 spl-n-notes-queue.tst.sh 1
 spl-numbered-id-check.tst.sh 5
 spl-offsite.tst.sh 10
+spl-orch-inbox-archive.tst.sh 4
 spl-orch-prompt-tick.tst.sh 1
 spl-orch-watch.tst.sh 0
 spl-owner-ask-sweep-enqueue.tst.sh 2

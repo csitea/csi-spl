@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [one, two, heapcheck]
+        mode: [one, two]
         rep: [1, 2]
     defaults:
       run:

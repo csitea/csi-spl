@@ -1248,7 +1248,7 @@ spl_spawn_place_band() {  # HEAD ROWS [HOLDER]
      | (if ($b.capped // false) and $t0 < 2 then 2 else $t0 end) as $t
      | . + {_t: $t, _o: ({"refactor": 0, "bug": 1, "feature": 2}[$c]), _c: $c, _p: $b.pct,
             _s: (if $t == 0 then ($b.lo - $b.pct) / $b.lo elif $t == 1 and $c != "feature" then ($b.hi - $b.pct) / $b.hi else 0 end)}]
-    | sort_by(._t, -._s, ._o, .position) | .[0] // empty' <<<"$2")"
+    | sort_by(.filed_priority != null, ._t, -._s, ._o, .position) | .[0] // empty' <<<"$2")"  # an aged row after those filed at this number (SPL-9908)
   [[ -n "$pick" ]] || { printf '%s' "$1"; return 0; }
   do_log "INFO band pick: ask $(jq -r '"\(.ask_id[0:8]) (\(._c) at \(._p)%, queue position \(.position))"' <<<"$pick") of $(spl_spawn_share_line "$share")" >&2
   jq -c 'del(._t, ._o, ._c, ._p, ._s)' <<<"$pick"

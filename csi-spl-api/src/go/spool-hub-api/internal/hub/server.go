@@ -264,6 +264,12 @@ type Options struct {
 	// demo.go); "" = the demo is off (SPOOL_HUB_DEMO_ENABLED false, the
 	// default): a demo_user membership grants nothing and GET /v1/demo is 404.
 	DemoWorkspace string
+	// CommunityWorkspace is the main workspace (t1), the one a
+	// community_visitor sits in (specs/215, community_gate.go); "" or
+	// CommunityEnabled false (no setting feeds it yet) = such a seat is no
+	// membership anywhere.
+	CommunityWorkspace string
+	CommunityEnabled   bool
 	// MarketingWorkspaces is the outer marketing allow-list (spec 090,
 	// marketing_switch.go): workspace ids, or the one entry "all". A
 	// workspace outside it gets 404 on every /v1/marketing route; inside it,

@@ -83,6 +83,7 @@ func (s *Postgres) hasAccessUntil(ctx context.Context) bool {
 	}, s.now())
 }
 
+// EndedHuman implements MemberAccess.
 func (s *Memory) EndedHuman(_ context.Context, tenant, provider, subject string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -94,6 +95,7 @@ func (s *Memory) EndedHuman(_ context.Context, tenant, provider, subject string)
 	return id.human, nil
 }
 
+// EndedHuman implements MemberAccess.
 func (s *Postgres) EndedHuman(ctx context.Context, tenant, provider, subject string) (hum string, err error) {
 	if !s.hasAccessUntil(ctx) {
 		return "", nil

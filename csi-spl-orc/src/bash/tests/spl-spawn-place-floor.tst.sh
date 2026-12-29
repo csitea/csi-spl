@@ -9,10 +9,16 @@
 #   2. a box in its band or over it: no floor pick; two boxes: the start goes to
 #      the one under its band; a pin to the box in its band: none
 #   3. never past a higher priority; the oldest refactor row goes; a head a
-#      priority 1 row waits on is not passed; a review seat still goes before
+#      priority 1 row waits on is not passed; a review seat still goes before;
+#      a refactor row no box takes leaves the turn to the next one; its failed
+#      boxes and its hold box are kept; after one row the launcher held, the
+#      tick goes on in the queue's order (R7 W2), also on the fill's path
 #   4. a LAND lane and a review seat change no share, live or 24 h sample, and
-#      keep their class in the lane list; CONTROL: an author lane does
-#   5. the settings: cnf, enabled: false, a bad value, the env, the report
+#      keep their class in the lane list; CONTROL: an author lane does; the
+#      newest placed row of a reused id decides, never an older one (R7 W1); a
+#      panel seat only on the review-seat GO
+#   5. the settings: cnf, enabled: false, a bad value, the env, the report; no
+#      file, key or enabled, or a file that is no YAML: off, one WARN (R7 W3)
 #   6. no refactor row waits: one note a day, however often the check runs
 # RED control: RUN_DIR=<a src/bash/run of origin/master>.
 #------------------------------------------------------------------------------
@@ -57,11 +63,19 @@ run() {
     for f in seat_alarm dark_alarm band_sample; do eval "spl_spawn_place_$f() { :; }"; done; spl_spawn_after_alarm() { :; }
     spl_spawn_place_mark() { jq -c "[.[] | . + {_l: true, _h: false, _k: false}]" <<<"$1"; }
     for f in paused_hold work_window_hold agy_hold away_hold pin_hold agy_box_hold dark_hold after_hold; do eval "spl_spawn_place_$f() { printf %s \"\$1\"; }"; done
-    spl_spawn_place_take() { jq -r "\"\(.ask_id) \(._b // \"-\")\"" <<<"$2" >>"$T/took"; }
+    spl_spawn_place_take() {
+      jq -r "\"\(.ask_id) \(._b // \"-\")\"" <<<"$2" >>"$T/took"
+      [[ -z "${HOLDS:-}" || "$(jq -r .class <<<"$2")" != "$HOLDS" ]] || return 10
+      SPAWN_PLACE_FILL_STARTS=$(( ${SPAWN_PLACE_FILL_STARTS:-0} + 1 ))
+    }
     eval "$2"' _ "$PROJ_ROOT" "$1" >"$T/out" 2>"$T/err"
 }
 # tick ROWS [ENV...]: what one whole tick starts, "<ask> <box>".
 tick() { printf '%s' "$1" >"$T/q.json"; shift; : >"$T/took"; run "$@" -- 'spl_spawn_place_supply() { :; }; spl_spawn_place_tick c-001@box-a'; paste -sd, "$T/took"; }
+
+mkdir -p "$T/csi-spl-cnf/csi-spl"; Y="$T/csi-spl-cnf/csi-spl/all.env.yaml"
+cnf() { printf 'env:\n  box:\n    spawn_share:\n      refactor_floor: %s\n' "$1" >"$Y"; }
+cnf '{enabled: true, pct: 10}'
 
 P1="$(row p1 1 feature 3)"; F3="$(row f3 3 feature 2)"; R3="$(row r3 3 refactor 1)"
 # 1. the order -------------------------------------------------------------------
@@ -93,6 +107,35 @@ check "3 a review seat of the same priority still goes before" "s3 -" "$(tick "$
 run SPAWN_PLACE_P1_EXEMPT=f3 -- "spl_spawn_place_floor_pick '$(jq -c '.[0]' <<<"$rows")' '$rows'"
 check "3 a head a priority 1 row waits on is not passed" "" "$(cat "$T/out")"
 
+R9="$(row r9 3 refactor 7)"
+picks "$(box box-a 19)" "$(box box-b 2)"
+check "3 the oldest refactor row is pinned to a box in its band: the next one starts" "r9 box-b" \
+  "$(tick "$(q "$F3" "$(row r4 3 refactor 1 claude:hand-box-a-x)" "$R9")" SPAWN_PLACE_BOXES="box-a box-b")"
+picks "$(box box-a 2)" "$(box box-b 2)"
+fbox() { run -- "spl_spawn_place_floor_box '$1'"; cat "$T/out"; }
+check "3 CONTROL the load pick's box first" "box-a" "$(fbox "$R3")"
+check "3 a box its start failed on is left out" "box-b" "$(fbox "$(jq -c '._x = ["box-a"]' <<<"$R3")")"
+check "3 its hold box, not the load pick's" "box-b" "$(fbox "$(jq -c '._b = "box-b"' <<<"$R3")")"
+check "3 its hold box is one its start failed on: none" "" "$(fbox "$(jq -c '._b = "box-b" | ._x = ["box-b"]' <<<"$R3")")"
+picks "$(box box-a 2)"
+held="$(q "$F3" "$R3" "$(row r4 3 refactor 2)" "$(row r5 3 refactor 3)" "$(row r6 3 refactor 4)" "$(row r14 3 refactor 5)" "$(row r8 3 refactor 6)")"
+check "3 six refactor rows the launcher holds: one try, then the queue's order" "r3 box-a,f3 -" "$(tick "$held" HOLDS=refactor)"
+printf '%s' "$held" >"$T/q.json"; : >"$T/took"
+run HOLDS=refactor SPAWN_PLACE_WINDOWS_CMD="echo 3" -- 'spl_spawn_place_supply() { :; }; spl_spawn_place_no_room() { echo "the gap"; }
+  spl_spawn_place_gap_skip() { return 1; }; spl_spawn_place_fill_alarm() { :; }; spl_spawn_place_fill_ticks c-001@box-a'
+check "3 the same on the fill's path, one run" "r3 box-a,f3 box-a" "$(head -2 "$T/took" | paste -sd,)"
+grep -q "INFO fill: ask r3 .*refactor floor pick" "$T/err" && pass "3 and the fill's log says it was the floor" || fail "3 fill log: $(grep fill: "$T/err")"
+
+flown() {  # MARK: a start of r3 on another box, held there, landed at the run's start
+  mkdir -p "$T/asks/.place.flight/r3"; printf '%s\0' 0 "" c-001@box-a "{\"ask_id\":\"r3\"$1}" >"$T/asks/.place.flight/r3/args"
+  echo 10 >"$T/asks/.place.flight/r3/rc"; echo box-b >"$T/asks/.place.flight/r3/box"; : >"$T/took"
+  run SPAWN_PLACE_WINDOWS_CMD="echo 3" -- 'spl_spawn_place_supply() { :; }; spl_spawn_place_no_room() { return 1; }
+    spl_spawn_place_landed() { rm -rf "${1:?}"; return 10; }; spl_spawn_place_fill_alarm() { :; }; spl_spawn_place_fill_ticks c-001@box-a'
+  head -1 "$T/took"
+}
+check "3 a floor row another box held: the next run goes on in the queue's order" "f3 -" "$(flown ',"_f":true')"
+check "3 CONTROL a held row that was no floor pick changes nothing" "r3 box-a" "$(flown '')"
+
 # 4. work that finishes counts in no share -------------------------------------------
 mkdir -p "$T/fx"
 printf '[]' >"$T/fx/log.json"; printf '{}' >"$T/fx/briefs.json"
@@ -113,18 +156,48 @@ run -- 'spl_spawn_share_sample "$T/s.json"'
 check "4 the 24 h sample leaves them out too" "2 1 0 1" "$(cut -f3-6 "$T/asks/share.24h.tsv" | tr '\t' ' ')"
 share 6; check "4 CONTROL one more author lane does change it" "3 0 3 33 0 66" "$(jq -r "$nums" "$T/out")"
 
+# reused SEATS ROWS: the share of one feature lane c-102 and c-101, whose placed rows are ROWS.
+GO="$(sed -n 's/^SPL_SPAWN_REVIEW_SEAT_GO=//p' "$RUN_DIR/spl-spawn-enqueue.func.sh")"
+reused() {
+  printf '%s' "$1" >"$T/fx/seats.json"
+  printf '[{"agent_id": "c-101", "agent_box": "box-a"}, {"agent_id": "c-102", "agent_box": "box-a"}]' >"$T/fx/lanes.json"
+  jq -n -c --arg go "$GO" "$2"' | {asks: (map(. + {state: "done", reason: "placed: c-101@box-a"}) + [{ask_id: "z", state: "done", reason: "placed: c-102@box-a", class: "feature", placement: "claude:f"}])}' >"$T/fx/asks.json"
+  run -- 'd="$(mktemp -d)"; cp "$T"/fx/*.json "$d/"; spl_spawn_share_jq "$d"; rm -rf "$d"'
+  jq -r '"\(.known) \(.finishing // 0) \(.lanes[0] | "\(.class) \(.fin // false)")"' "$T/out"
+}
+seat='{class: "feature", flag: "bypass", flag_msg: $go'
+check "4 an old review seat, now an author lane: it counts, with its own class" "2 0 refactor false" \
+  "$(reused '{"c-101@box-a": "bug"}' "[$seat, updated_at: \"1\", placement: \"grok:x-r7-reviewer\"}, {class: \"refactor\", updated_at: \"2\", placement: \"claude:tidy\"}]")"
+check "4 the same when the newer row has no class" "1 0 unknown false" \
+  "$(reused '{"c-101@box-a": "bug"}' "[$seat, updated_at: \"1\", placement: \"grok:x-r7-reviewer\"}, {updated_at: \"2\", placement: \"claude:tidy\"}]")"
+check "4 an old author lane, now a review seat: it does not count" "1 1 bug true" \
+  "$(reused '{"c-101@box-a": "bug"}' "[$seat, updated_at: \"2\", placement: \"grok:x-r7-reviewer\"}, {class: \"refactor\", updated_at: \"1\", placement: \"claude:tidy\"}]")"
+check "4 a live panel seat on the review-seat GO does not count" "1 1 bug true" \
+  "$(reused '{"c-101@box-a": "bug"}' "[$seat, updated_at: \"1\", placement: \"grok:x-panel-seat-2\"}]")"
+check "4 a panel slug without the GO is author work and counts" "2 0 feature false" \
+  "$(reused '{}' '[{class: "feature", updated_at: "1", placement: "claude:x-panel-seat-no-ui-swap"}]')"
+rm -f "$T/fx/seats.json"
+
 # 5. the settings ------------------------------------------------------------------
-hist 9; mkdir -p "$T/csi-spl-cnf/csi-spl"; Y="$T/csi-spl-cnf/csi-spl/all.env.yaml"
+hist 9
 floor() { run "$@" -- spl_spawn_share_floor; cat "$T/out"; }
-cnf() { printf 'env:\n  box:\n    spawn_share:\n      refactor_floor: %s\n' "$1" >"$Y"; }
 cnf '{enabled: true, pct: 8}'; check "5 cnf pct 8: 9 % is not under it" '{"enabled":true,"pct":8,"now":9,"under":false}' "$(floor A=1)"
 cnf '{enabled: false, pct: 12}'; check "5 cnf enabled: false" '{"enabled":false,"pct":12,"now":9,"under":false}' "$(floor A=1)"
 check "5 the env wins" '{"enabled":true,"pct":12,"now":9,"under":true}' "$(floor SPAWN_SHARE_REFACTOR_FLOOR_PCT=12)"
-cnf '{}'; check "5 no keys: on, 10 %" '{"enabled":true,"pct":10,"now":9,"under":true}' "$(floor A=1)"
+off() { check "5 $1: off, one WARN" 'false false 1' "$(floor A=1 | jq -r '"\(.enabled) \(.under)"') $(grep -c "WARN the refactor floor" "$T/err")"; }
+grep -q WARN "$T/err" && fail "5 a good setting warns: $(cat "$T/err")" || pass "5 CONTROL a good setting: no WARN"
+cnf '{}'; off "no keys"
+cnf '{pct: 10}'; off "no enabled"
+cnf '{enabled: true}'; off "no pct"
+cnf '{enabled: maybe, pct: 10}'; off "an enabled that is no true or false"
+printf 'env: {}\n' >"$Y"; off "no refactor_floor"
+printf 'env: [broken\n  x: "\n' >"$Y"; off "a file that is no YAML"
+rm -f "$Y"; off "no file"
+check "5 no file, but the env: on" '{"enabled":true,"pct":12,"now":9,"under":true}' "$(floor SPAWN_SHARE_REFACTOR_FLOOR_PCT=12)"
 cnf '{enabled: true, pct: ten}'; check "5 a bad value is off" 'false' "$(floor A=1 | jq -c .under)"
 grep -q "WARN the refactor floor 'ten'" "$T/err" && pass "5 with a WARN" || fail "5 WARN: $(cat "$T/err")"
 check "5 the repo's cnf: on, 10 %" "true 10" "$(yq -r '.env.box.spawn_share.refactor_floor | "\(.enabled) \(.pct)"' "$PROJ_ROOT/../csi-spl-cnf/csi-spl/all.env.yaml")"
-rm -f "$Y"; share 5; cp "$T/out" "$T/s.json"
+cnf '{enabled: true, pct: 10}'; share 5; cp "$T/out" "$T/s.json"
 run -- 'spl_spawn_share_line "$(cat "$T/s.json")"; spl_spawn_share_md "$(cat "$T/s.json")"'
 [[ "$(grep -c "10% of the last 24 h, now 9%: a refactor row goes first in its priority" "$T/out")" == 2 && "$(grep -c "3 landing or review lane(s)" "$T/out")" == 2 ]] &&
   pass "5 the line and the report show the floor and the lanes not counted" || fail "5 report: $(cat "$T/out" "$T/err")"

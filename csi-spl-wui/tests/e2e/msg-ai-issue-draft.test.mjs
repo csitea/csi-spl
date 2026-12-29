@@ -9,8 +9,9 @@
 //     the message's first line, the address naming no ?issue=
 //   - the draft links the message's topic as its discussion
 //   - no issue row carries that title before Create (nothing was created)
-//   - Create makes the one issue; its description opens with the required
-//     attribute lines (utils/issue-attrs.ts), then the message and its source
+//   - Create makes the one issue; its description is the message and its
+//     source, with no attribute line, and the message's link is its
+//     Traceability anchor field (SPL-9355)
 //
 // Red control: restore the direct create in utils/msg-ai-run.ts doAiAction
 // (api.createIssue(...) then the ?issue=<key> route): the pick opens the
@@ -146,8 +147,10 @@ try {
   if (keys[0]) await p.click(`[data-test=issues-row][data-key="${keys[0]}"] .issues-c-key`)
   const desc = await p.waitForSelector('[data-test=issues-detail-rendered]', { visible: true, timeout: 8000 })
     .then(() => p.$eval('[data-test=issues-detail-rendered]', (e) => e.textContent.replace(/\s+/g, ' ').trim()), () => '')
-  ok('its description has the attribute lines, then the message and its source',
-    /^Context \/ Why:/.test(desc) && desc.includes('for the auditors, every first Monday') && desc.includes(`msg ${HUMAN}`), desc.slice(0, 400))
+  ok('its description is the message and its source, with no attribute line',
+    desc.startsWith(TITLE) && !desc.includes('Context / Why') && desc.includes('for the auditors, every first Monday') && desc.includes(`msg ${HUMAN}`), desc.slice(0, 400))
+  const anchor = await p.waitForSelector('[data-test=issues-fields] [data-field=attr_anchor] a', { timeout: 8000 }).then((e) => e.evaluate((d) => d.href), () => '')
+  ok('its Traceability anchor is the message\'s link', anchor.includes(TASK) && anchor.includes(HUMAN), anchor)
 
   const benign = (e) => /Failed to fetch dynamically imported module/.test(e)
   ok('no unexpected page errors', errors.filter((e) => !benign(e)).length === 0, errors)

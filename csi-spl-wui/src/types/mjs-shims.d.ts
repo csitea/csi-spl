@@ -948,8 +948,7 @@ declare module '~/utils/msg-ai-actions.mjs' {
   export function withAiItems<T extends { id: string }>(base: T[], msg: unknown, opts?: { sheet?: boolean, only?: boolean }): (T | { id: string, icon: import('~/utils/uiIcons').UiIconName, labelKey: string, groupKey?: string })[]
   export function aiPostTarget(msg: unknown): { taskId: string, channel: string }
   export function aiActionPost(msg: unknown, actionId: string, where?: { workspace?: string, link?: string }, prompt?: AiPrompt | null): string
-  export const TRACE_ATTR: string
-  export function aiIssueDraft(msg: unknown, where?: { workspace?: string, link?: string }, attrs?: readonly string[]): { title: string, description: string, discussions: string[] }
+  export function aiIssueDraft(msg: unknown, where?: { workspace?: string, link?: string }): { title: string, description: string, discussions: string[], attrs: { attr_anchor: string } }
   export function aiIssueDraftRoute(): { path: string, query: Record<string, string> }
   export interface AiEventBody { title: string, description: string, starts_at: string, ends_at: string, topic_id: string }
   export function aiEventBody(msg: unknown, where?: { workspace?: string, link?: string }, nowMs?: number): AiEventBody

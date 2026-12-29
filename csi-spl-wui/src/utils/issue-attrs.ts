@@ -1,23 +1,19 @@
 /**
- * The required issue attributes, phase 1 (SPL-8203..8207, spec 135 section
- * 12): every new issue carries these `Name: value` lines in its description;
- * the hub checks a create for them (hub/issue_required_attrs.go,
- * IssueAttrLines). The names are a format the hub parses, the same in every
- * locale, so they are not translation keys.
+ * The five required attributes of an issue (spec 135 section 14, SPL-9355),
+ * each a field of its own beside the description: the new-issue form has one
+ * input per attribute (IssueAttrInput.vue) and the create sends the filled ones.
  */
-export const ISSUE_ATTR_LINES: readonly string[] = Object.freeze([
-  'Context / Why', /* SPL-8203 */
-  'Scope & Non-Goals', /* SPL-8204; for a bug: reproduction, expected vs actual */
-  'Acceptance Criteria', /* SPL-8205; what must be true for it to be done */
-  'Traceability anchor', /* SPL-8206; its epic, spec and discussion */
-  'Type & Priority', /* SPL-8207; Feature, Bug or Chore, then its priority, e.g. `Bug, prio 2` */
-])
+export const ISSUE_ATTRS = ['attr_context', 'attr_scope', 'attr_acceptance', 'attr_anchor', 'attr_type'] as const
+export type IssueAttrs = Record<typeof ISSUE_ATTRS[number], string>
 
-/**
- * The new-issue draft's description: one empty `Name: ` line per attribute,
- * for the person to fill in. Once the doors call the check (step 2), the hub
- * refuses one left empty and names each.
- */
-export function issueAttrsTemplate(): string {
-  return ISSUE_ATTR_LINES.map((n) => `${n}: `).join('\n') + '\n'
+/** The values the hub takes for attr_type, in its spelling (hub/issue_required_attrs.go). */
+export const ISSUE_TYPES = ['Feature', 'Bug', 'Chore']
+
+export function emptyIssueAttrs(): IssueAttrs {
+  return { attr_context: '', attr_scope: '', attr_acceptance: '', attr_anchor: '', attr_type: '' }
+}
+
+/** The filled ones; the hub keeps one that is not sent as `to be defined`. */
+export function filledIssueAttrs(attrs: IssueAttrs): Partial<IssueAttrs> {
+  return Object.fromEntries(ISSUE_ATTRS.filter((f) => attrs[f].trim()).map((f) => [f, attrs[f]]))
 }

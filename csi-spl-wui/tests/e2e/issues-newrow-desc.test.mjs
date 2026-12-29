@@ -1,21 +1,16 @@
-// SPL-8976 (spec 135 section 12): above 820 px the new issue is the sheet's
-// top row (SPL-1027); its description, with the required attribute lines
-// (SPL-8203, utils/issue-attrs.ts) or the "Turn into an issue" text
-// (SPL-8212), is shown and edited in that row before Create. What Create
-// sends is what the row shows: once the hub's doors enforce
-// issue_attrs_required, a description the person cannot see or fill would
-// refuse every desktop create.
+// SPL-8976 / SPL-9355 (spec 135 section 14.6, row P2-06b): the new-issue form
+// - the sheet's top row above 820 px, the full screen on a phone - shows the
+// description and one input per required attribute before Create, and Create
+// sends each as its own field, with no `Name: value` line in the description.
 //
-// Against the lde mock (no hub):
-//   D1 1280x800: + opens the new row with a description editor holding the
-//      `Context / Why: ` line, before anything is created
-//   D2 1280x800: the text typed there is the created issue's description
-//   P1 390x844 (control): the phone form keeps its own description editor
-//      and has no new-row description
+// Against the lde mock (no hub), at 1280 and 360 px:
+//   1 the description is empty and the five inputs are there, by name
+//   2 @ in a field opens the people list; nothing scrolls the page sideways
+//   3 an epic and a feature have no such inputs; back on an issue the text is kept
+//   4 the created issue has the typed description and fields, the rest unset
 //
-// Red control: on origin/master before SPL-8976 the new row has no
-// description, so D1 and D2 FAIL ("the new row shows the description ..."
-// {"shown":false}).
+// Red control: on origin/master before row P2-06b the form has no such input
+// and the description holds the `Context / Why: ` lines.
 //
 // Run:
 //   BASE_URL=<generated bundle> pnpm run test:e2e issues-newrow-desc
@@ -25,9 +20,8 @@ import { startServer } from './lib/server.mjs'
 import { CHROME_LAUNCH_ARGS } from './lib/viewport.mjs'
 
 const NAV_TIMEOUT = Number(process.env.NAV_TIMEOUT ?? 60000)
-const TITLE = 'Desktop row description'
-const DESC = 'Context / Why: typed in the new row before Create'
-const ROW_DESC = '[data-test=issues-newrow-description] [data-test=issues-detail-body]'
+const TITLE = 'New issue with its fields'
+const DESC = 'Only the description'
 
 const results = []
 const ok = (name, pass, ev) => {
@@ -56,7 +50,7 @@ async function launch() {
 async function openNew(browser, base, width, height) {
   const p = await browser.newPage()
   p.setDefaultNavigationTimeout(NAV_TIMEOUT)
-  await p.setViewport({ width, height, isMobile: false, hasTouch: false, deviceScaleFactor: 1 })
+  await p.setViewport({ width, height, isMobile: width < 800, hasTouch: width < 800, deviceScaleFactor: 1 })
   const resp = await p.goto(`${base}/issues`, { waitUntil: 'networkidle2' })
   if (!resp?.ok()) throw new Error(`goto /issues: HTTP ${resp?.status() ?? 'no response'}`)
   await p.waitForSelector('[data-test=issues-new]', { visible: true, timeout: NAV_TIMEOUT })
@@ -68,41 +62,59 @@ async function openNew(browser, base, width, height) {
 const rowsTitled = (title) => [...document.querySelectorAll('[data-test=issues-row]')]
   .filter((r) => r.querySelector('.issues-title')?.textContent.trim() === title).map((r) => r.getAttribute('data-key'))
 
+const NAMES = ['Context / Why', 'Scope & Non-Goals', 'Acceptance Criteria', 'Traceability anchor', 'Type']
+const formOf = () => ({
+  names: [...document.querySelectorAll('[data-test^=issues-new-attr_]')].filter((e) => e.getClientRects().length).map((e) => e.labels[0]?.textContent.trim()),
+  desc: document.querySelector('[data-test=issues-detail-body]')?.value,
+  context: document.querySelector('[data-test=issues-new-attr_context]')?.value,
+  xScroll: document.documentElement.scrollWidth > window.innerWidth,
+})
+
+async function formCase(browser, base, width, height) {
+  const phone = width < 800
+  const p = await openNew(browser, base, width, height)
+  await p.waitForSelector('[data-test=issues-detail-body]', { visible: true, timeout: 8000 })
+  const f = await p.evaluate(formOf)
+  ok(`1 ${width}: an empty description and the five inputs, by name`, f.desc === '' && f.names.join() === NAMES.join(), f)
+  if (f.names.length) {
+    await p.type('[data-test=issues-new-attr_scope]', 'ask @')
+    const list = await p.waitForSelector('[data-test=mention-list]', { visible: true, timeout: 5000 }).then(() => true, () => false)
+    await p.keyboard.press('Enter')
+    const scope = await p.$eval('[data-test=issues-new-attr_scope]', (e) => e.value)
+    ok(`2 ${width}: @ in a field picks a person, no sideways scroll`, list && /^ask @\S/.test(scope) && !f.xScroll, { list, scope, xScroll: f.xScroll })
+    await p.type('[data-test=issues-new-attr_context]', 'typed why')
+    await p.select('[data-test=issues-new-attr_type]', 'Bug')
+    const seen = []
+    for (let i = 0; i < 3; i++) {
+      await p.click('[data-test=issues-kind]')
+      await p.waitForNetworkIdle({ idleTime: 200 })
+      seen.push(await p.evaluate(formOf))
+    }
+    ok(`3 ${width}: none on an epic or a feature; back on an issue the text is kept`, seen.map((s) => s.names.length).join() === '0,0,5' && seen[2].context === 'typed why', seen)
+  }
+  await p.$eval('[data-test=issues-detail-body]', (el) => { el.focus(); el.select() })
+  await p.type('[data-test=issues-detail-body]', DESC)
+  await p.type(phone ? '[data-test=issues-detail-title]' : '[data-test=issues-newrow-title]', TITLE)
+  await p.click('[data-test=issues-create]')
+  if (!phone) {
+    await p.waitForFunction((t) => [...document.querySelectorAll('[data-test=issues-row] .issues-title')].some((e) => e.textContent.trim() === t), { timeout: 10000 }, TITLE)
+    await p.click(`[data-test=issues-row][data-key="${(await p.evaluate(rowsTitled, TITLE))[0]}"] .issues-c-key`)
+  }
+  await p.waitForSelector('[data-test=issues-fields]', { timeout: 10000 })
+  const made = await p.evaluate(() => ({
+    desc: document.querySelector('[data-test=issues-detail-rendered]').textContent.trim(),
+    fields: [...document.querySelectorAll('[data-test=issues-fields] [data-field^=attr_] dd')].map((e) => e.textContent.trim()),
+  }))
+  ok(`4 ${width}: the created issue has the typed description and fields, the rest unset`, made.desc === DESC && made.fields[0] === 'typed why'
+    && made.fields[1].startsWith('ask @') && made.fields.slice(2).join() === 'To be defined,To be defined,Bug', made)
+  await p.close()
+}
+
 const srv = await startServer()
 const browser = await launch()
 try {
-  /* ---- D: desktop, the new row ---- */
-  const p = await openNew(browser, srv.base, 1280, 800)
-  await p.waitForSelector('[data-test=issues-newrow-title]', { visible: true, timeout: 5000 })
-  const shown = await p.waitForSelector(ROW_DESC, { visible: true, timeout: 5000 }).then(() => true, () => false)
-  const tpl = shown ? await p.$eval(ROW_DESC, (el) => el.value) : ''
-  const before = await p.evaluate(rowsTitled, TITLE)
-  ok('D1 the new row shows the description with the `Context / Why: ` line before Create', shown && tpl.startsWith('Context / Why: ') && before.length === 0, { shown, tpl, before })
-
-  await p.type('[data-test=issues-newrow-title]', TITLE)
-  if (shown) {
-    await p.$eval(ROW_DESC, (el) => { el.focus(); el.select() })
-    await p.type(ROW_DESC, DESC)
-  }
-  await p.click('[data-test=issues-newrow] [data-test=issues-create]')
-  await p.waitForFunction(rowsTitled, { timeout: 10000 }, TITLE).catch(() => {})
-  const keys = await p.evaluate(rowsTitled, TITLE)
-  let desc = ''
-  if (keys[0]) {
-    await p.click(`[data-test=issues-row][data-key="${keys[0]}"] .issues-c-key`)
-    desc = await p.waitForSelector('[data-test=issues-detail-rendered]', { visible: true, timeout: 8000 })
-      .then(() => p.$eval('[data-test=issues-detail-rendered]', (e) => e.textContent.replace(/\s+/g, ' ').trim()), () => '')
-  }
-  ok('D2 the description typed in the new row is the created issue\'s description', keys.length === 1 && desc === DESC, { keys, desc })
-  await p.close()
-
-  /* ---- P: phone control, the full-screen form is unchanged ---- */
-  const m = await openNew(browser, srv.base, 390, 844)
-  const phoneDesc = await m.waitForSelector('[data-test=issues-detail] [data-test=issues-detail-body]', { visible: true, timeout: 5000 })
-    .then(() => m.$eval('[data-test=issues-detail] [data-test=issues-detail-body]', (el) => el.value), () => null)
-  const phoneRow = await m.evaluate(() => Boolean(document.querySelector('[data-test=issues-newrow-description]')))
-  ok('P1 control: the phone form keeps its description editor with the template, no new-row description', typeof phoneDesc === 'string' && phoneDesc.startsWith('Context / Why: ') && !phoneRow, { phoneDesc, phoneRow })
-  await m.close()
+  await formCase(browser, srv.base, 1280, 800)
+  await formCase(browser, srv.base, 360, 780)
 } finally {
   await browser.close()
   await srv.stop()

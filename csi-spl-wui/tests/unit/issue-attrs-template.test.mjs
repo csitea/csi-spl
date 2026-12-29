@@ -1,54 +1,66 @@
-// SPL-8203, phase 1: the new-issue draft opens with the required attribute
-// lines (Context / Why; Scope & Non-Goals, SPL-8204; Acceptance Criteria,
-// SPL-8205; Traceability anchor, SPL-8206; Type & Priority, SPL-8207) as a template in
-// Description, in the hub's order and
-// spelling (hub/issue_required_attrs.go IssueAttrLines), each value empty
-// for the person to fill in, and the issue form uses it.
+// SPL-9355 (spec 135 section 14.6, row P2-06b): a new issue has one input per
+// required attribute, beside its description. The create sends each filled one
+// as its own field and no `Name: value` line in the description; an epic and a
+// feature send none; a mention in a field is told as one in the description is.
 //
 // Run: node --test tests/unit/issue-attrs-template.test.mjs
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import { importTs } from './lib/load-ts.mjs'
+import * as vue from 'vue'
+import { importTsStubbed } from './lib/load-ts-stubbed.mjs'
 
-/* via importTs: the unit suite also runs on node 20, which cannot load .ts */
-const { ISSUE_ATTR_LINES, issueAttrsTemplate } = await importTs('src/utils/issue-attrs.ts')
+Object.assign(globalThis, { ref: vue.ref, reactive: vue.reactive, computed: vue.computed, watch: vue.watch })
+const { useIssueDetailForm } = await importTsStubbed('src/composables/useIssueDetailForm.ts', {
+  '~/utils/live-follow.mjs': { withSessionRetry: (_api, fn) => fn() },
+})
 
-const root = fileURLToPath(new URL('../../', import.meta.url))
+function openForm() {
+  const sent = []
+  const pokes = []
+  const f = vue.effectScope().run(() => useIssueDetailForm({
+    api: { createIssue: async (body) => { sent.push(body); return { issue: { key: 'SPL-2', ...body } } } },
+    phone: vue.computed(() => false), detail: vue.ref(null), creating: vue.ref(true), busy: vue.ref(false),
+    saveError: vue.ref(''), saveReason: vue.ref(''), epics: vue.ref([]), epicF: vue.computed(() => ''),
+    defaultDiscussion: vue.ref('d1'), failKey: String, save: async () => {}, hold: () => {}, created: () => {},
+    poke: (p) => pokes.push(p), openIssueKey: async () => {},
+  }))
+  f.resetDraft()
+  f.draft.title = 'T'
+  return { ...f, sent, pokes }
+}
+const attrsOf = (body) => Object.fromEntries(Object.entries(body).filter(([k]) => k.startsWith('attr_')))
 
-describe('issueAttrsTemplate', () => {
-  it('starts with Context / Why, each line an empty "Name: " value', () => {
-    assert.equal(ISSUE_ATTR_LINES[0], 'Context / Why')
-    assert.equal(issueAttrsTemplate(), ISSUE_ATTR_LINES.map((n) => `${n}: \n`).join(''))
-    assert.ok(issueAttrsTemplate().startsWith('Context / Why: \n'))
+describe('the new-issue form: one input per attribute (SPL-9355)', () => {
+  it('a new draft has an empty description and the five attributes, empty', () => {
+    const { draft, resetDraft } = openForm()
+    assert.equal(draft.description, '')
+    const empty = { attr_context: '', attr_scope: '', attr_acceptance: '', attr_anchor: '', attr_type: '' }
+    assert.deepEqual({ ...draft.attrs }, empty)
+    draft.attrs.attr_scope = 'x'
+    resetDraft()
+    assert.deepEqual({ ...draft.attrs }, empty)
   })
-  it('has Scope & Non-Goals as its second line (SPL-8204)', () => {
-    assert.equal(ISSUE_ATTR_LINES[1], 'Scope & Non-Goals')
-    assert.ok(issueAttrsTemplate().startsWith('Context / Why: \nScope & Non-Goals: \n'))
+  it('the create sends the filled ones as fields, a blank one not at all, no line in the description', async () => {
+    const f = openForm()
+    f.draft.description = 'Text'
+    Object.assign(f.draft.attrs || {}, { attr_context: 'why', attr_scope: ' \n', attr_type: 'Bug' })
+    await f.createIssue()
+    assert.equal(f.sent[0].description, 'Text')
+    assert.deepEqual(attrsOf(f.sent[0]), { attr_context: 'why', attr_type: 'Bug' })
   })
-  it('has Acceptance Criteria as its third line (SPL-8205)', () => {
-    assert.equal(ISSUE_ATTR_LINES[2], 'Acceptance Criteria')
-    assert.ok(issueAttrsTemplate().startsWith('Context / Why: \nScope & Non-Goals: \nAcceptance Criteria: \n'))
+  it('an epic and a feature send none', async () => {
+    for (const kind of ['epic', 'feature']) {
+      const f = openForm()
+      Object.assign(f.draft, { kind, attrs: { ...f.draft.attrs, attr_context: 'why' } })
+      await f.createIssue()
+      assert.deepEqual([f.sent[0].description, attrsOf(f.sent[0]), f.pokes[0].text.includes('why')], ['', {}, false], kind)
+    }
   })
-  it('has Traceability anchor as its fourth line (SPL-8206)', () => {
-    assert.equal(ISSUE_ATTR_LINES[3], 'Traceability anchor')
-    assert.ok(issueAttrsTemplate().includes('\nAcceptance Criteria: \nTraceability anchor: \n'))
-  })
-  it('has Type & Priority as its fifth line (SPL-8207)', () => {
-    assert.equal(ISSUE_ATTR_LINES[4], 'Type & Priority')
-    assert.ok(issueAttrsTemplate().includes('\nTraceability anchor: \nType & Priority: \n'))
-  })
-  it('names exactly the hub\'s IssueAttrLines', () => {
-    const go = readFileSync(`${root}../csi-spl-api/src/go/spool-hub-api/internal/hub/issue_required_attrs.go`, 'utf8')
-    const m = go.match(/var IssueAttrLines = \[\]string\{([^}]*)\}/)
-    assert.ok(m, 'IssueAttrLines not found in the hub')
-    const hub = [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1])
-    assert.deepEqual([...ISSUE_ATTR_LINES], hub)
-  })
-  it('is what a new draft starts with (useIssueDetailForm newDraft)', () => {
-    const src = readFileSync(`${root}src/composables/useIssueDetailForm.ts`, 'utf8')
-    const draft = src.slice(src.indexOf('function newDraft()'), src.indexOf('/* what the form shows'))
-    assert.match(draft, /description: issueAttrsTemplate\(\)/)
+  it('a mention in a field is in the text that notifies', async () => {
+    const f = openForm()
+    f.draft.description = 'Text'
+    Object.assign(f.draft.attrs || {}, { attr_acceptance: 'ask @c-002@box-a' })
+    await f.createIssue()
+    assert.equal(f.pokes[0].text, 'T\nText\nask @c-002@box-a')
   })
 })

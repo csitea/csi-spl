@@ -126,20 +126,22 @@ ticked, and **Reverse** to flip the direction.
 ## 7. Required attributes
 
 Every new issue says why it exists, what it covers, when it is done, what it
-belongs to and what kind of work it is, so anyone who opens it understands it without asking. For now each required attribute is a line in the
-**Description**, written `Name: value`:
+belongs to and what kind of work it is, so anyone who opens it understands it without asking. The form of a new issue has one input for each,
+beside the **Description**. An agent, a script or an edit can still write them as lines in the Description, `Name: value`:
 
 ```
 Context / Why: the owner cannot trace agents' work back to its discussion
 Scope & Non-Goals: in scope: the issue's own lines; out of scope: new fields
-Acceptance Criteria: a new issue opens with every line to fill in
+Acceptance Criteria: a new issue opens with every input to fill in
 Traceability anchor: epic SPL-2383, spec 135, the discussion it came from
 Type & Priority: Feature, prio 2
 ```
 
-- A new issue opens with the lines already in its Description; fill in each
-  value after the colon.
-- Today the lines are **Context / Why**, **Scope & Non-Goals** (what is
+- Fill in the inputs before you press **Create**; type `@` in one to mention
+  somebody. One you leave empty reads *To be defined*. **Type** is a pick:
+  Feature, Bug or Chore. **Turn into an issue** on a message puts the
+  message's link into **Traceability anchor**.
+- The lines are **Context / Why**, **Scope & Non-Goals** (what is
   in and what is left out), **Acceptance Criteria** (what must be true
   for the issue to be done), **Traceability anchor** (the epic, the spec
   and the discussion the issue belongs to; the issue also needs that epic
@@ -148,10 +150,9 @@ Type & Priority: Feature, prio 2
   change the issue's Priority field, set that too). For a bug, Scope & Non-Goals says how to
   reproduce it and the expected versus the actual result, and Acceptance
   Criteria says the reproduction now gives the expected result.
-  Later each moves into a field of its own.
 - Epics and features, subtasks, and issues Spool files itself do not need
-  the lines. Issues created before the rule, and edits, are not affected.
-- Create does not refuse a missing line yet; once it does, this page says so.
+  them. Issues created before the rule, and edits, are not affected.
+- Create does not refuse a missing one yet; once it does, this page says so.
 - Spool also keeps each value apart from the Description. When you change a
   line, the kept value changes with it; when you delete a line, the kept value
   stays. The words `to be defined`, or a `pending` in the Definition of Done,

@@ -71,6 +71,7 @@ describe('every @ field stores the tag', () => {
     'components/IssueSubtaskDialog.vue': /mp\.encode\(/,
     'composables/useSidebarChannelCreate.ts': /descMp\.encode\(/, // ChannelSidebar's New channel (r13-04)
     'composables/useCardEdit.ts': /editMp\.encode\(/,
+    'components/IssueAttrInput.vue': /mp\.encode\(/,
     'components/IssueDescription.vue': /mp\.encode\(/,
   }
   /* r17-05: MessageComposer's send path, its encode included, is useComposerSend */

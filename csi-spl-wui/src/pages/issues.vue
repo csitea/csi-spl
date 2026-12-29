@@ -336,9 +336,9 @@
                 </span>
               </td>
             </tr>
-            <!-- SPL-8976: the description, with the required attribute lines
-                 (SPL-8203) or the "Turn into an issue" text (SPL-8212), is
-                 shown and edited here before Create; what is sent is what is seen -->
+            <!-- SPL-8976: the description, or the "Turn into an issue" text
+                 (SPL-8212), and the required attributes (SPL-9355) are shown
+                 and edited here before Create; what is sent is what is seen -->
             <tr class="issues-newrow issues-newrow--desc" data-test="issues-newrow-description">
               <td colspan="11">
                 <IssueDescription
@@ -349,6 +349,9 @@
                   @draft="onDescriptionDraft"
                   @submit="onDescriptionSubmit"
                 />
+                <div v-if="!isTopKind(draft.kind)" class="issues-new-attrs">
+                  <IssueAttrInput v-for="f in ISSUE_ATTRS" :key="f + newSeq" v-model="draft.attrs[f]" :field="f" @submit="onDescriptionSubmit" />
+                </div>
               </td>
             </tr>
             <!-- SPL-1593: a new issue links at least one discussion -->
@@ -802,6 +805,9 @@
             @submit="onDescriptionSubmit"
             @detached="onFilesDetached"
           />
+          <div v-if="creating && !isTopKind(draft.kind)" class="issues-new-attrs">
+            <IssueAttrInput v-for="f in ISSUE_ATTRS" :key="f + newSeq" v-model="draft.attrs[f]" :field="f" @submit="onDescriptionSubmit" />
+          </div>
           <!-- SPL-9355: the 11 fields, read only; on a phone they fold with the description -->
           <LazyIssueFields v-if="detail && !creating && !isTopKind(detail.kind)" v-show="!phoneFolded.desc" :issue="detail" />
           <p v-if="saveError" class="issues-error" role="alert" data-test="issues-save-error">{{ t(saveError, { reason: saveReason }) }}</p>
@@ -1350,6 +1356,7 @@ import { useIssueKeys } from '~/composables/useIssueKeys'
 import { useIssueFilters } from '~/composables/useIssueFilters'
 import { useIssueDetailForm } from '~/composables/useIssueDetailForm'
 import { useIssueDraftEntry } from '~/composables/useIssueDraftEntry'
+import { ISSUE_ATTRS } from '~/utils/issue-attrs'
 import { TALK_TABS, useIssueTalkTabs } from '~/composables/useIssueTalkTabs'
 import { useIssueDisplay } from '~/composables/useIssueDisplay'
 import { useIssueUnopened } from '~/composables/useIssueUnopened'
@@ -2306,6 +2313,8 @@ select.issues-cell-select.issues-prio { display: inline-block; min-width: 3.25re
 .issues-detail-desc { min-height: 6.5rem; }
 .issues-detail-desc[data-folded] { min-height: 0; }
 .issues-detail-create { align-self: flex-start; }
+.issues-new-attrs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 8px 12px; min-width: 0; }
+.issues-newrow .issues-new-attrs { margin-top: 8px; }
 /* the property panel: one property per row, label | control aligned in a grid.
    Every row uses the same track sizes, so the label edges and the control left
    edges line up down the panel (owner: "vertically aligned").

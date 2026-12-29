@@ -223,7 +223,9 @@ zone and is stored UTC. Refusals: `bad_issue` (shape / range, the detail names
 the field), `unknown_label`, `unknown_parent` (absent or a cycle),
 `bad_assignee` (not a member, not a roster agent), `bad_reviewer` (not one
 agent id or `<ID>@<box>`, the roster is not asked, SPL-7177; nor a member
-`HUM-<n>` of this tenant, SPL-9229), and the epic rule (§8):
+`HUM-<n>` of this tenant, SPL-9229), `issue_attrs_required` 400 (a create
+without one of the five `attr_*` values, an epic or a discussion; the detail
+names every missing one; spec 135 section 12), and the epic rule (§8):
 `bad_epic` 400, `epic_has_issues` 409 (`epic_required` is no longer sent since
 W16).
 A PATCH also takes `cascade: true`, the confirmation of an epic close (§9);

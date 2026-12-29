@@ -22,7 +22,7 @@ const ctxDesc = "## Source\n/t/457d4cd2-7ab5-4bc4-915f-d6f13cafef69\n\n" +
 	"Scope & Non-Goals: in scope: a required Context / Why value.\n" +
 	"Acceptance Criteria: a create without the line is named missing.\n" +
 	"Traceability anchor: epic SPL-2383, spec csi-spl-doc/specs/135-work-process, discussion /t/457d4cd2-7ab5-4bc4-915f-d6f13cafef69\n" +
-	"Type & Priority: feature, prio 2\n"
+	"Type & Priority: Feature, prio 2\n"
 
 func sp(v string) *string { return &v }
 
@@ -168,24 +168,22 @@ func TestIssueRequiredAttrsAnchor(t *testing.T) {
 	}
 }
 
-// SPL-8207: the live list carries Type & Priority last, and the live check
-// names a value that is no Feature, Bug or Chore, or a priority out of 1..5.
+// SPL-8207: the live list carries Type & Priority last. Its field holds the
+// line's first word when that is one of the three types, in that spelling;
+// the line's priority is not judged (SPL-9355, spec 135 section 14.1).
 func TestIssueRequiredAttrsTypePriority(t *testing.T) {
 	const name = "Type & Priority"
 	if len(IssueAttrLines) < 5 || IssueAttrLines[4] != name {
 		t.Fatalf("IssueAttrLines[4] must be %s: %q", name, IssueAttrLines)
 	}
-	const bad = name + " (Feature, Bug or Chore, prio 1..5)"
+	const bad = name + " (Feature, Bug or Chore)"
 	for v, want := range map[string]string{
-		"Feature, prio 2": "", "Bug, prio 1": "", "chore, prio 5": "", "BUG": "", "Bug, 2": "", "Bug prio 2": "", "Bug, prio 2\r": "",
-		"Feature, prio 5 (the default; a priority set on the discussion wins)": "",
-		"": name, " ": name,
-		"Other": bad, "Other, prio 2": bad, "Bugfix, prio 2": bad, "Bug-fix": bad, "A Bug": bad, "prio 2": bad, "Feature|Bug": bad,
-		"Bug, prio 0": bad, "Bug, prio 6": bad, "Bug, prio 12": bad, "Bug, prio": bad, "Bug, prio 2 or so": bad, "Bug2": bad,
-		IssueAttrDefault: bad, // the hub's own default, never an answer a create may give
+		"Feature, prio 2": "", "Bug": "", "Chore, prio 5\r": "", "Bug prio 2": "", "Bug, prio 9": "",
+		"": bad, " ": bad, "Other, prio 2": bad, "BUG": bad, "chore, prio 5": bad, "Bugfix, prio 2": bad, "A Bug": bad,
+		"prio 2": bad, "Feature|Bug": bad, IssueAttrDefault: bad,
 	} {
 		q := issueRequest{Title: sp("t"), Description: sp(name + ": " + v + "\nnext line\n")}
-		if got := strings.Join(missingIssueAttrs(q, IssueAttrLines[4:5], []issueAttrCheck{issueTypePriority}), "|"); got != want {
+		if got := strings.Join(missingIssueAttrs(q, IssueAttrLines[4:5], nil), "|"); got != want {
 			t.Errorf("%q: missing %q, want %q", v, got, want)
 		}
 	}
@@ -195,7 +193,7 @@ func TestIssueRequiredAttrsTypePriority(t *testing.T) {
 	if ie := s.checkIssueAttrs(context.Background(), "t1", q); ie != nil {
 		t.Errorf("the reference is refused: %v", ie)
 	}
-	q.Description = sp(strings.Replace(ctxDesc, "feature, prio 2", "Other, prio 2", 1))
+	q.Description = sp(strings.Replace(ctxDesc, "Feature, prio 2", "Other, prio 2", 1))
 	if ie := s.checkIssueAttrs(context.Background(), "t1", q); ie == nil || !strings.Contains(ie.detail, "missing: "+bad+".") {
 		t.Errorf("type Other: %v", ie)
 	}

@@ -140,7 +140,7 @@ Type & Priority: Feature, prio 2
 ```
 
 - Fill in the inputs before you press **Create**; type `@` in one to mention
-  somebody. One you leave empty reads *To be defined*. **Type** is a pick:
+  somebody. **Type** is a pick:
   Feature, Bug or Chore. **Turn into an issue** on a message puts the
   message's link into **Traceability anchor**.
 - The lines are **Context / Why**, **Scope & Non-Goals** (what is
@@ -154,13 +154,18 @@ Type & Priority: Feature, prio 2
   Criteria says the reproduction now gives the expected result.
 - Epics and features, subtasks, and issues Spool files itself do not need
   them. Issues created before the rule, and edits, are not affected.
-- Create does not refuse a missing one yet; once it does, this page says so.
+- Create refuses a new issue that lacks one, for people and for agents, and
+  names every missing one: a value left empty, `to be defined`, no epic or no
+  linked discussion. A link to the discussion in **Traceability anchor** or in
+  the Description counts when none is linked otherwise. In a line, the type is
+  written `Feature`, `Bug` or `Chore`, in that spelling. A missing Definition
+  of Done refuses nothing.
 - Spool also keeps each value apart from the Description. When you change a
   line, the kept value changes with it; when you delete a line, the kept value
   stays. The words `to be defined`, or a `pending` in the Definition of Done,
   never replace a value that is already there.
-- A line you leave empty or leave out stays as you wrote it; its value reads
-  `to be defined` until you give one.
+- On an issue that has no value for one, it reads `to be defined` until you
+  give one.
 - When an agent or a script empties a kept value, its line in the Description
   changes to `to be defined` too, so the old value does not come back.
 

@@ -1158,6 +1158,10 @@ func (s *Server) handleCreateIssue(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if ie := s.checkIssueAttrs(r.Context(), t.ID, q); ie != nil {
+		writeIssueErr(w, ie)
+		return
+	}
 	i, ie := s.createIssue(r.Context(), t.ID, actor, q)
 	if ie != nil {
 		writeIssueErr(w, ie)

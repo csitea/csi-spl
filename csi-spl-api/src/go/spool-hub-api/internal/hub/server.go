@@ -67,7 +67,7 @@ type Options struct {
 	// IssueAttrs: "required" (and "", the production default) makes
 	// checkIssueAttrs refuse a new issue without its required attributes,
 	// IssueAttrLines (SPL-8203, issue_required_attrs.go); "optional" lets it
-	// through. No create door calls the check yet (step 2).
+	// through.
 	IssueAttrs string
 	// WUIApexTenant is the workspace served at the bare <fqdn>; "" = none.
 	WUIApexTenant string

@@ -397,13 +397,13 @@ not touched. Each attribute has its own issue (SPL-8203..8207) and lane.
 Rollout (holder c-003 msg cde281a5): the writers (WUI template, agents'
 filing) and the check's code land first, with the check not yet called; the
 two doors call it in a second push, once every box's filing checkout
-carries the writers. Until then nothing is refused.
+carries the writers. That push is P2-07 (14.6): since then a create is refused.
 
 The one check (SPL-8203), `api/internal/hub/issue_required_attrs.go`: a new
 issue created through the browser (`POST /v1/issues`) or by an agent
 (`spool issue create`) is refused with HTTP 400 `issue_attrs_required` when
-its description lacks a non-empty line of `IssueAttrLines`, or a check of
-`issueAttrChecks` names a field. One error names every missing field. Not
+one of its five `attr_*` fields is unset after it followed its line (14.4), or
+a check of `issueAttrChecks` names a field. One error names every missing field. Not
 checked: epics and features (they are the anchor), subtasks (their parent, a
 level-2 issue, carries the lines), issues the hub files itself (the blocker
 sweep, the epic-cascade bug) and every update. The hub option
@@ -547,7 +547,7 @@ Tests: `api/internal/hub/issue_attr_defaults_internal_test.go`
   with it: `issueAnchorEpic` names `epic` when the create carries no `epic`
   or `parent` (`parent_number`), `issueAnchorDiscussion` names `discussions`
   when it links none (an empty list, or no list and no `/t/<id>` link in the
-  description). As with every line, the doors do not call them yet.
+  description or in `attr_anchor`).
 - **WUI:** the new-issue template's fourth line, `Traceability anchor: `;
   "Turn into an issue" (12.1) fills it with the message's link.
 - **Agents:** `do_spl_lane_issue` writes it from `LANE_ISSUE_ANCHOR`, else
@@ -567,11 +567,9 @@ Tests: `api/internal/hub/issue_attr_defaults_internal_test.go`
   `Feature, prio <N>`: the hub does not guess a type nobody chose, and the
   priority is never null anyway, it has its own field (`priority`, 1..5,
   default 5), which this line repeats and does not set.
-- **Check:** `issueTypePriority` names the line when its value does not
-  start with one of the three types (any case) or carries a priority out of
-  1..5; the priority may be left out, a note in parentheses may follow. A
-  create that writes `to be defined` itself fails it. As with every line, the
-  doors do not call it yet.
+- **Check:** the refusal names it, with the three types, when `attr_type` is
+  unset. A line counts when its first word is one of the three in that
+  spelling (14.1); its priority is not judged.
 - **WUI:** the new-issue template's fifth line, `Type & Priority: `.
 - **Agents:** `do_spl_lane_issue` writes it from `LANE_ISSUE_TYPE_PRIO`, else
   the brief's own `Type & Priority:` line, else from the brief: `Class: bug`

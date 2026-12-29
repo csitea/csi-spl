@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/action"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/hub"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/hubclient"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/wire"
@@ -25,7 +26,7 @@ type obj = map[string]any
 // issueDoor is one door: op is create, update, get or list; tok is its refusal.
 type issueDoor func(op, ref string, body obj) (out obj, tok string)
 
-func eachIssueDoor(t *testing.T, run func(t *testing.T, e *env, tid string, do issueDoor)) {
+func eachIssueDoor(t *testing.T, run func(t *testing.T, e *env, tid string, do issueDoor), mut ...func(*hub.Options)) {
 	browser := func(t *testing.T, e *env, tid string) issueDoor {
 		return func(op, ref string, body obj) (obj, string) {
 			m, path := http.MethodGet, "/v1/view/issues/"+ref
@@ -59,7 +60,7 @@ func eachIssueDoor(t *testing.T, run func(t *testing.T, e *env, tid string, do i
 			raw, err := action.Issue(context.Background(), a.cfg, in)
 			var he *hubclient.HubError
 			if errors.As(err, &he) {
-				return nil, he.Token
+				return obj{"detail": he.Detail}, he.Token
 			}
 			out := obj{}
 			if err != nil || json.Unmarshal(raw, &out) != nil {
@@ -70,7 +71,7 @@ func eachIssueDoor(t *testing.T, run func(t *testing.T, e *env, tid string, do i
 	}
 	for name, open := range map[string]func(*testing.T, *env, string) issueDoor{"browser": browser, "agent": agent} {
 		t.Run(name, func(t *testing.T) {
-			e := followEnv(t)
+			e := followEnv(t, mut...)
 			tid, _ := e.tenant()
 			run(t, e, tid, open(t, e, tid))
 		})

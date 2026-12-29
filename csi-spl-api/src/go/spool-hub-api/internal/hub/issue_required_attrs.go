@@ -12,31 +12,26 @@ import (
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 )
 
-// The required issue attributes, phase 1 (SPL-8203..8207, spec 135 section
-// 12; owner HUM-10, t1 457d4cd2, msgs 83fedc09 and 835e06b1: "At creation:
-// every new issue", first as "<attribute-name>: <attribute-value>" in the
-// Description, later in their own fields).
+// The required issue attributes (SPL-8203..8207, SPL-9355; spec 135 sections
+// 12 and 14; owner HUM-10, t1 457d4cd2, msgs 83fedc09 and 835e06b1: "At
+// creation: every new issue"), each in its own attr_* field or, as before, a
+// `Name: value` line of the description, which the field follows.
 //
 // This file is the one check every attribute plugs into. A new issue created
 // through a door (the browser POST /v1/issues, the agent issue create) is
 // refused, in ONE 400 issue_attrs_required naming every missing field, when
-// its description lacks a non-empty line of IssueAttrLines or a check of
-// issueAttrChecks names a field. Epics and features (the anchors themselves),
+// a field of IssueAttrLines is unset once it followed its line, or a check of
+// issueAttrChecks names one. Epics and features (the anchors themselves),
 // subtasks (their parent, a level-2 issue, carries the lines) and issues the
 // hub files itself (the blocker sweep, the epic cascade bug: they pass no
 // door) are not checked. Updates and existing issues are not touched.
 //
-// To add an attribute (the lanes of SPL-8204..8207): append its line name to
-// IssueAttrLines (the WUI template, csi-spl-wui/src/utils/issue-attrs.ts,
-// must list the same names; its unit test compares them), and, when a
-// present line is not enough (a value from a fixed set, an epic, a linked
-// discussion), append a check to issueAttrChecks.
-//
-// Phase 2 (SPL-9355, spec 135 section 14) gives each attribute and each
-// Definition of Done item its own field: issueFieldLines below.
+// A check goes in issueAttrChecks when a value alone is not enough (an epic,
+// a linked discussion). issueFieldLines below pairs each attribute and each
+// Definition of Done item with its field.
 
-// IssueAttrLines are the `Name: value` lines every new issue's description
-// carries, in the order the WUI template and the agents write them.
+// IssueAttrLines are the names of the attributes every new issue carries, in
+// the order the WUI form and the refusal show them.
 var IssueAttrLines = []string{
 	"Context / Why",       // SPL-8203
 	"Scope & Non-Goals",   // SPL-8204; for a bug: reproduction, expected vs actual
@@ -45,15 +40,14 @@ var IssueAttrLines = []string{
 	"Type & Priority",     // SPL-8207; Feature, Bug or Chore, then its priority
 }
 
-// issueAttrCheck looks at a create beyond its lines: the field to name in
+// issueAttrCheck looks at a create beyond its attributes: the field to name in
 // the refusal when q fails it, else "". desc is q's description ("" if none).
 type issueAttrCheck func(q issueRequest, desc string) string
 
-// issueAttrChecks are the extra checks, run after the lines, in order.
+// issueAttrChecks are the extra checks, run after the attributes, in order.
 var issueAttrChecks = []issueAttrCheck{
 	issueAnchorEpic,       // SPL-8206
 	issueAnchorDiscussion, // SPL-8206
-	issueTypePriority,     // SPL-8207
 }
 
 // issueAnchorEpic: the anchor is real only with a parent (parent_number):
@@ -70,11 +64,11 @@ func issueAnchorEpic(q issueRequest, _ string) string {
 
 // issueAnchorDiscussion: and with at least one linked discussion: the
 // discussions list, else, when the create sends none, a /t/<id> link of the
-// description (as namedDiscussions reads them; whether it resolves is
-// discussionsFor's check).
+// description or of attr_anchor (namedDiscussions reads them too; whether it
+// resolves is discussionsFor's check).
 func issueAnchorDiscussion(q issueRequest, desc string) string {
 	if q.Discussions == nil {
-		if topicLinkRe.MatchString(desc) {
+		if topicLinkRe.MatchString(desc) || q.AttrAnchor != nil && topicLinkRe.MatchString(*q.AttrAnchor) {
 			return ""
 		}
 		return "discussions"
@@ -85,21 +79,6 @@ func issueAnchorDiscussion(q issueRequest, desc string) string {
 		}
 	}
 	return "discussions"
-}
-
-// issueTypePrioRe is a whole Type & Priority value: Feature, Bug or Chore in
-// any case, then optionally the priority 1..5 (`, prio 2`, `, 2`), then
-// optionally a note in parentheses.
-var issueTypePrioRe = regexp.MustCompile(`(?i)^(?:feature|bug|chore)(?:(?:[ \t]*,[ \t]*|[ \t]+)(?:prio[ \t]+)?[1-5])?(?:[ \t]*\(.*\))?$`)
-
-// issueTypePriority names the line when its value is no known type or its
-// priority is not 1..5. A missing line is named by the line check, and the
-// priority field itself is ranged by the store.
-func issueTypePriority(_ issueRequest, desc string) string {
-	if v, ok := IssueAttrValue(desc, "Type & Priority"); ok && !issueTypePrioRe.MatchString(v) {
-		return "Type & Priority (Feature, Bug or Chore, prio 1..5)"
-	}
-	return ""
 }
 
 // The switch of Options.IssueAttrs.
@@ -347,9 +326,10 @@ func issueAttrsOn(opt, def string) bool {
 	return opt != IssueAttrsOptional
 }
 
-// missingIssueAttrs lists each field q lacks, by lines then checks; nil when
-// it is complete or is an epic or a feature.
-func missingIssueAttrs(q issueRequest, lines []string, checks []issueAttrCheck) []string {
+// missingIssueAttrs lists each attribute of names whose field is unset in the
+// issue q makes (a field of q, else its line: issueFollowLines), then what
+// checks name; nil when q is complete or is an epic or a feature.
+func missingIssueAttrs(q issueRequest, names []string, checks []issueAttrCheck) []string {
 	if issueRequestIsEpic(q) {
 		return nil
 	}
@@ -357,11 +337,18 @@ func missingIssueAttrs(q issueRequest, lines []string, checks []issueAttrCheck) 
 	if q.Description != nil {
 		desc = *q.Description
 	}
+	sent, i := store.IssueFieldsPatch(q.issueFieldsRequest), store.Issue{}
+	store.ApplyIssuePatch(&i, store.IssuePatch{Description: &desc, Fields: sent})
+	issueFollowLines(sent, "", &i)
 	var miss []string
-	for _, n := range lines {
-		if _, ok := IssueAttrValue(desc, n); !ok {
-			miss = append(miss, n)
+	for _, l := range issueFieldLines {
+		if !contains(names, l.line) || !issueFieldUnset(*l.of(&i.IssueFields)) {
+			continue
 		}
+		if l.name == "attr_type" {
+			l.line += " (Feature, Bug or Chore)"
+		}
+		miss = append(miss, l.line)
 	}
 	for _, c := range checks {
 		if f := c(q, desc); f != "" {
@@ -402,6 +389,7 @@ func (s *Server) checkIssueAttrs(ctx context.Context, tenant string, q issueRequ
 		return nil
 	}
 	return &issueErr{http.StatusBadRequest, "issue_attrs_required", "a new issue needs every required attribute; missing: " +
-		strings.Join(miss, "; ") + ". Write each as a `Name: value` line in the description, e.g. `" +
+		strings.Join(miss, "; ") + ". Send each in its own field (attr_context, attr_scope, attr_acceptance, attr_anchor, attr_type; " +
+		"spool issue create: --context, --scope, --acceptance, --anchor, --type) or as a `Name: value` line in the description, e.g. `" +
 		IssueAttrLines[0] + ": <why this issue exists>` (csi-spl-doc/doc/help/issues.md section 7)"}
 }

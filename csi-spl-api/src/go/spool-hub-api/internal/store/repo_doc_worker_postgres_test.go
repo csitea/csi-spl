@@ -32,11 +32,10 @@ func TestRepoDocWorkerLockIsExclusive(t *testing.T) {
 }
 
 // lockOnceReleased takes the worker lock that a just-closed session held.
-// Close sends Terminate and returns at once (pgx does not wait for the
-// server); the server frees a session lock only when the backend ends, so
-// the next try may still be refused for a moment: CI run 43322857652, and
-// 13/400 locally with the server's CPU starved (SPL-5406). A lock that Close
-// never frees still fails here, after repoDocLockWait.
+// Close unlocks before it closes (closeUnlocked, SPL-9492); the wait is for a
+// Close whose unlock failed, where the server frees the lock only when the
+// backend ends (SPL-5406). A lock that Close never frees still fails here,
+// after repoDocLockWait.
 func lockOnceReleased(t *testing.T, pg *Postgres) *RepoDocWorkerSession {
 	t.Helper()
 	deadline := time.Now().Add(repoDocLockWait)

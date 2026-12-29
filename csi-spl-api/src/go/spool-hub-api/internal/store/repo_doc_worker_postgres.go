@@ -57,9 +57,9 @@ func (w *RepoDocWorkerSession) Wait(ctx context.Context, d time.Duration) error 
 	return err
 }
 
-// Close releases the lock with its connection.
+// Close releases the lock, then closes its connection.
 func (w *RepoDocWorkerSession) Close() error {
-	return w.conn.Close(context.Background())
+	return closeUnlocked(w.conn, repoDocWorkerLockKey)
 }
 
 // RepoDocEditStatuses is the status of each edit of ids that has a row, of

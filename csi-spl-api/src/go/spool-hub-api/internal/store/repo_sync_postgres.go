@@ -88,19 +88,38 @@ func (s *Postgres) SetReleaseVersions(ctx context.Context, tenant, repo string, 
 	return int(set), err
 }
 
+// repoSyncLockKey names the advisory lock of the repo slug $1.
+const repoSyncLockKey = `hashtextextended('repo-sync/' || $1, 143)`
+
 // TryRepoSyncLock takes a session advisory lock on one extra connection
 // outside the pool, as LockRepoDocWorker: the hub runs on several
-// instances, and one repo is synced by one of them at a time.
+// instances, and one repo is synced by one of them at a time. The lock is
+// free when release returns (closeUnlocked).
 func (s *Postgres) TryRepoSyncLock(ctx context.Context, slug string) (func(), bool, error) {
 	conn, err := pgx.ConnectConfig(ctx, s.pool.Config().ConnConfig.Copy())
 	if err != nil {
 		return nil, false, err
 	}
 	var got bool
-	err = conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended('repo-sync/' || $1, 143))`, slug).Scan(&got)
+	err = conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(`+repoSyncLockKey+`)`, slug).Scan(&got)
 	if err != nil || !got {
 		_ = conn.Close(context.Background())
 		return nil, false, err
 	}
-	return func() { _ = conn.Close(context.Background()) }, true, nil
+	return func() { _ = closeUnlocked(conn, repoSyncLockKey, slug) }, true, nil
+}
+
+// sessionUnlockMax bounds closeUnlocked: a dead database must not hang it.
+const sessionUnlockMax = 5 * time.Second
+
+// closeUnlocked frees the session advisory lock key and then closes conn.
+// Close alone does not wait for the server, which frees the lock only when
+// the backend ends, so the next try could still be refused (SPL-9492). It
+// takes no caller's context, which may be cancelled by now; when the unlock
+// fails the close still ends the session and the lock with it.
+func closeUnlocked(conn *pgx.Conn, key string, args ...any) error {
+	ctx, cancel := context.WithTimeout(context.Background(), sessionUnlockMax)
+	defer cancel()
+	_, _ = conn.Exec(ctx, `SELECT pg_advisory_unlock(`+key+`)`, args...)
+	return conn.Close(ctx)
 }

@@ -308,9 +308,11 @@ sync exit 0):
   the agent user, in its checkout, under a flock (`<state>/checker.lock`;
   held = skipped, the resume stays pending, below). Its prompt is fixed: run
   `AUTH_REPLICA_CHANGED=1 DRY_RUN=0 ./run -a do_spl_auth_replica_resume`,
-  send that action's last line as one spool note to the dispatch lease
-  holder (task `dispatch-auth-replica-resume`), answer `RESUME-DONE <rc>`,
-  stop. That claude is also the proof the new login works. When it does not
+  answer that action's last line and `RESUME-DONE <rc>`, stop. The
+  replicator sends that line as one spool note to the dispatch lease holder
+  (task `dispatch-auth-replica-resume`, `_ar_note`), from its own cron
+  process as login-check does: the checker's window has no agent id, and
+  `spool-send.sh` refuses a send from there with exit 10 (SPL-9904). That claude is also the proof the new login works. When it does not
   start, fails, times out (`AUTH_REPLICA_CHECKER_TIMEOUT`, 900 s) or never
   answers `RESUME-DONE`, the replicator logs a WARN and runs the same action
   itself: no model is needed for the restart, so a spent limit still heals.
@@ -348,6 +350,25 @@ sync exit 0):
   whatever `AUTH_REPLICA_CHANGED` says; a marked seat that runs again loses
   its mark. Test: `spl-auth-replica-resume.tst.sh` case 15 (red control
   `RESUME_RED=nostopped`).
+- **A stopped seat that did not start is tried again at the next tick**
+  (SPL-9904). `RESUME-DONE 1` ends the renewal's resume, but a seat whose
+  restore failed keeps its `stopped.<id>` mark, now with its count of tries.
+  While such a mark stands, every tick that ran no resume of its own runs
+  the shell action with `AUTH_REPLICA_CHANGED=0` (`_ar_left`), also a tick
+  inside `every_min`. After `AUTH_REPLICA_RESUME_TRIES` (3) tries, or when
+  the seat cannot be restored at all, it is started no more: one note to the
+  dispatch lease holder names it, and the mark goes when that note is sent
+  (a note that fails is sent by the next tick). A seat that runs again (the
+  watchdog, a rotation) loses its mark with no note. A held seat
+  (`<id>/lifetime/heldout`) is not started while the hold stands.
+  Test: case 19, and case 16 of `spl-auth-replica.tst.sh`.
+- **The seat's own notice strip is no start coming up** (SPL-9904). The
+  restore skips a seat while a young launcher runs in its window. A poke
+  redraws the notice strip, so a strip can be seconds old: the re-check now
+  passes over a pane whose `@spool_notices` is that id (`_ai_is_strip`). A
+  strip of another id, or a mark that cannot be read, still counts as a
+  start, so no seat is started twice. Test:
+  `test-agent-identity-restore-once.sh` cases 10 and 11.
 - `changed=no` (the same login, with or without its renewal token, or
   nothing taken): the shell action alone,
   with `AUTH_REPLICA_CHANGED=0`. It restarts only seats stuck on the login
@@ -455,8 +476,8 @@ hand restart, a login-check restore, a seat left alone by its cool-down) is
 picked up on every run of the action, `changed=0` included. The action runs
 only when a replicator tick reaches a resume: after a sync that installed the
 login (`_ar_resume 0`, or the checker's resume after a renewal), or when a
-resume is still pending from an earlier tick (`_ar_retry`, called by `_ar_run`
-at `:103` after every tick that tried none). **The pass does NOT run** on a
+resume is still pending from an earlier tick, or a seat is still marked stopped
+(`_ar_retry`, called by `_ar_run` after every tick that tried none). **The pass does NOT run** on a
 tick of `do_spl_auth_replicator`
 (`csi-spl-orc/src/bash/run/spl-auth-replicator.func.sh`) that returns from
 `_ar_tick` before its resume at `:147`, unless a resume is pending and the

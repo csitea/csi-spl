@@ -36,11 +36,19 @@
 #   9. control: the same with a claude child carrying SPOOL_AGENT_ID=c-902
 #      (the plan made before the child existed): "SKIP ... a live window
 #      already carries it", nothing started
-#   Red control: IR_FUNC=<the file before the fix> -> 1, 2 and 3 fail;
+#   10. a young notice strip of the id (SPL-9904, a poke redraws it) is no
+#      start coming up: alone in the window, or beside the seat's dead pane,
+#      the seat is started, by two ticks at once still only once
+#   11. controls, all SKIPped: a young launcher beside the strip; a young strip
+#      of ANOTHER id; a strip whose pane option cannot be read
+#   Red control: IR_FUNC=<the file before SPL-9904> -> 10 fails;
+#   IR_FUNC=<the file before the fix> -> 1, 2 and 3 fail;
 #   IR_FUNC=<the file before SPL-4007> -> 8 fails ("SKIP c-901: a live window
 #   already carries it").
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
+# shellcheck source=../../../tests/wait-event.inc.sh
+. "$T_REPO/csi-spl-orc/src/bash/tests/wait-event.inc.sh"
 t_sandbox
 unset TMUX TMUX_PANE SPOOL_BOX_TAG BOX_TAG SPOOL_AGENT_ID MCP_BOT_AGENT_ID
 W="$T_TMP/wt"; A="$T_TMP/adapters"; BIN="$T_TMP/bin"
@@ -210,5 +218,32 @@ hasnt "8. ... never SKIPped as a live window" "SKIP    c-901" "$out8"
 eq "8. ... and one window carries c-901, not two" 1 "$(tmux -S "$SPOOL_TMUX_SOCKET" list-windows -a -F '#{window_name}' | grep -c '^c-901')"
 eq "9. c-902, its claude carrying the id, is not started" 0 "$(starts c-902)"
 has "9. ... named as carried by a live window" "SKIP    c-902: a live window already carries it (c-902 lane 02, $p902)" "$out8"
+
+# --- 10 + 11 a young notice strip is no start (SPL-9904) -------------------------
+strip() { tmux -S "$SPOOL_TMUX_SOCKET" set-option -p -t "$1" @spool_notices "$2"; }  # PANE ID
+split() { tmux -S "$SPOOL_TMUX_SOCKET" split-window -d -t "$1" -P -F '#{pane_id}' "sleep 600; :"; }  # PANE
+for i in 10 11 12 13 14; do mkdir -p "$W/m-8$i"; record "m-8$i" "$W/m-8$i"; done
+p810="$(t_window "m-810 lane 10" "sleep 600; :")"; strip "$p810" m-810
+act DRY_RUN=0 IDENTITY_RESTORE_IDS=m-810 >"$T_TMP/o10a" 2>&1 & a10=$!
+act DRY_RUN=0 IDENTITY_RESTORE_IDS=m-810 >"$T_TMP/o10b" 2>&1 & b10=$!
+wait "$a10" "$b10"
+eq "10. m-810, only its young strip left, two ticks at once: started once" 1 "$(starts m-810)"
+has "10. ... in the strip's pane" "STARTED m-810: mistral session - in $W/m-810 [$p810] in place" "$(cat "$T_TMP/o10a" "$T_TMP/o10b")"
+p811="$(t_window "m-811 lane 11" "bash --norc")"; s811="$(split "$p811")"; strip "$s811" m-811
+wait_event 10 eval '[ "$(tmux -S "$SPOOL_TMUX_SOCKET" display-message -p -t "$p811" "#{pane_current_command}")" = bash ]'
+has "10. m-811, a dead pane beside its young strip, is started in the dead pane" "STARTED m-811: mistral session - in $W/m-811 [$p811] in place" "$(act DRY_RUN=0 IDENTITY_RESTORE_IDS=m-811)"
+skips() {  # LABEL ID
+  local out; out="$(act DRY_RUN=0 IDENTITY_RESTORE_IDS="$2")"
+  has "11. $1: SKIP" "SKIP    $2: a start is still coming up in its window" "$out"
+  eq "11. ... $2 is not started" 0 "$(starts "$2")"
+}
+p812="$(t_window "m-812 lane 12" "sleep 600; :")"; strip "$(split "$p812")" m-812
+skips "a young launcher beside the strip" m-812
+p813="$(t_window "m-813 lane 13" "sleep 600; :")"; strip "$p813" m-812
+skips "a young strip of another id" m-813
+p814="$(t_window "m-814 lane 14" "sleep 600; :")"; strip "$p814" m-814
+printf '#!/bin/sh\ncase " $* " in *" display-message "*) exit 1 ;; esac\nexec "%s" "$@"\n' "$(command -v tmux)" >"$BIN/tmux"; chmod +x "$BIN/tmux"
+skips "a strip whose option cannot be read" m-814
+rm -f "$BIN/tmux"
 
 t_done

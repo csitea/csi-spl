@@ -99,7 +99,7 @@ mkdir -p "$T/spool"; : >"$T/spool/box.env"
 trust() { printf 'claude_trusted_accounts:\n' >"$T/overlay.yaml"; local a; for a in "$@"; do printf '  - %s@example.com\n' "$a" >>"$T/overlay.yaml"; done; }
 trust u-a u-b
 common=(SPL_PRIVATE_CNF="$T/overlay.yaml" SPOOL_ROOT="$T/spool" SPOOL_BOX_ENV="$T/spool/box.env" SPOOL_BOX_TAG=box-a SPOOL_AGENT_USER="$ME" AUTH_REPLICA_CRED_CMD="$T/cred"
-  AUTH_REPLICA_HUB_CMD="$T/hub" AUTH_REPLICA_STATE_DIR="$T/st" AUTH_REPLICA_TMP="$T/shm" AUTH_REPLICA_CNF="$CNF")
+  AUTH_REPLICA_HUB_CMD="$T/hub" AUTH_REPLICA_STATE_DIR="$T/st" AUTH_REPLICA_TMP="$T/shm" AUTH_REPLICA_CNF="$CNF" LOGIN_STATE_DIR="$T/lc" LOGIN_SEND=true)
 publ() { SNIPPET="${RED:-}do_spl_auth_replica_publish" in_orc "${common[@]}" CRED_HOME="$HH" "$@" 2>&1; }
 RED=""
 # the red control: no account is trusted (the trusted-pair rule of SPL-8387 refuses every switch)

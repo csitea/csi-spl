@@ -86,7 +86,7 @@ box() {
     AUTH_REPLICA_HUB_CMD="$T/hub" AUTH_REPLICA_STATE_DIR="$h/st" AUTH_REPLICA_TMP="$T/shm" AUTH_REPLICA_CNF="$CNF" \
     AUTH_REPLICA_CHECKER_CMD="echo RESUME-DONE 0 #" AUTH_REPLICA_RESUME_CMD=true \
     AUTH_REPLICA_CRED_CMD="$T/cred" CRED_HOME="$h" CRED_AGENT_HOME="$h" CRED_SUDO= CRED_SYNC_CNF="$CNF" \
-    LOGIN_AGENT_HOME="$h" LOGIN_SUDO= "$@" 2>&1
+    LOGIN_AGENT_HOME="$h" LOGIN_SUDO= LOGIN_STATE_DIR="$h/lc" LOGIN_SEND=true "$@" 2>&1
 }
 # the login helper as the agent user of the box whose home CRED_HOME names
 cat >"$T/cred" <<C

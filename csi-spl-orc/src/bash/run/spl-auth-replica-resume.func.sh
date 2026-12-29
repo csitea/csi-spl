@@ -46,7 +46,13 @@
 # @description between (the checker claude at its time limit, the tick
 # @description killed) leaves the seat stopped with no claude and no pane,
 # @description so the next run restores every marked seat that is not
-# @description running, without a stop (SPL-8361 N3).
+# @description running, without a stop (SPL-8361 N3). A seat whose restore did
+# @description not start it keeps the mark, with its count of tries, for the next
+# @description run (the replicator's next tick, SPL-9904); after
+# @description AUTH_REPLICA_RESUME_TRIES tries, or when it cannot be restored, it
+# @description is tried no more: one spool note to the dispatch holder, and the
+# @description mark goes once that note is sent. A held seat
+# @description (<id>/lifetime/heldout) is not started while the hold stands.
 # @description It holds login-check's tick lock (one per box), so two ticks
 # @description never restart at once. Held: it waits up to cnf
 # @description env.box.auth_replicator.resume_lock_wait_s (60) s. Still held,
@@ -63,6 +69,7 @@
 # @param AUTH_REPLICA_CHANGED (optional) - 1: the login's bytes changed, every running claude seat is restarted; default 0, the stuck ones only
 # @param AUTH_REPLICA_SINCE (optional) - epoch; with AUTH_REPLICA_CHANGED=1 a seat restarted or started at or after it already runs on the new login and is left alone (a retry goes on where the last one stopped)
 # @param AUTH_REPLICA_RESUME_LOCK_WAIT (optional) - s to wait for login-check's tick lock, default cnf env.box.auth_replicator.resume_lock_wait_s, else 60
+# @param AUTH_REPLICA_RESUME_TRIES (optional) - how often a stopped seat is started before it is given up with one note, default 3
 # @param AUTH_REPLICA_READY_WAIT (optional) - s a resumed seat gets to draw its input box, default 60
 # @param AUTH_REPLICA_KEYS_CMD (optional, tests) - stands in for tmux send-keys: gets <pane> <key>, one key a call
 # @param SPL_PRIVATE_CNF (optional) - the private overlay, default ~/.gcp/.csi/csi-spl-private.yaml
@@ -183,20 +190,54 @@ _arr_each() {
 # leaves a mark for _arr_stopped (SPL-8361 N3).
 _arr_mark() { date +%s >"$LC_STATE/stopped.$1" 2>/dev/null || LC_WARN+=("cannot write $LC_STATE/stopped.$1: a run cut off now leaves $1 stopped"); return 0; }
 
+# _arr_tries <id>: how often the start of a stopped seat failed (the second
+# word of its mark, "<epoch> <tries>"; none = 0).
+_arr_tries() {
+  local n; read -r _ n _ 2>/dev/null <"$LC_STATE/stopped.$1"
+  [[ "${n:-}" =~ ^[0-9]{1,4}$ ]] || n=0
+  echo "$n"
+}
+_arr_max() { local m="${AUTH_REPLICA_RESUME_TRIES:-3}"; [[ "$m" =~ ^[1-9][0-9]{0,3}$ ]] || m=3; echo "$m"; }
+
+# _arr_failed <id>: one more failed start on its mark; the last one tells.
+_arr_failed() {
+  local n; n=$(($(_arr_tries "$1") + 1))
+  echo "$(date +%s) $n" >"$LC_STATE/stopped.$1" 2>/dev/null || LC_WARN+=("cannot write $LC_STATE/stopped.$1: no later run tries $1 again")
+  ((n < $(_arr_max))) || _arr_lost "$1" "$n tries did not start it"
+}
+
+# _arr_lost <id> <why>: a stopped seat no run starts again: one note to the
+# dispatch lease holder. The mark goes only when the note is sent (from the
+# checker's window it is refused, SPL-7850: the next tick's shell sends it).
+# A seat that runs by now (the watchdog, a rotation) needs none.
+_arr_lost() {
+  local to send="${LOGIN_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}"
+  if [[ $'\n'"$(_lc_agents)" == *$'\n'"$1 "* ]]; then rm -f -- "$LC_STATE/stopped.$1"; LC_NOTE+=("$1 runs again"); return 0; fi
+  to="$(_lc_alert_to)"
+  SPOOL_ROOT="$SPOOL_ROOT" SPOOL_ASKS=0 bash "$send" --from "$(_lc_alert_from)" --to "$to" --kind note \
+    --task dispatch-auth-replica-resume --no-ask \
+    --body "**auth-replica-resume@${LC_TAG:-box}**: agent $1 was stopped for a login renewal and is still down: $2. It is not tried again. Restore it by hand: \`IDENTITY_RESTORE_IDS=$1 DRY_RUN=0 ./run -a do_spl_agent_identity_restore\`" >/dev/null 2>&1 ||
+    { LC_WARN+=("the note that $1 is down was not sent to $to; the next run sends it"); return 0; }
+  rm -f -- "$LC_STATE/stopped.$1"
+  LC_WARN+=("$1 is given up ($2): $to was told")
+}
+
 # _arr_stopped <"id pid pane" lines>: the seats an earlier run stopped and
 # never brought back (their stopped.<id> mark, _arr_mark). Such a seat runs
 # no claude and has no pane, so no list of this run holds it: it is restored
 # here, without a stop, whatever AUTH_REPLICA_CHANGED says. A seat that runs
-# again (on the list) loses its mark; one that can no longer be restored too,
-# named.
+# again (on the list) loses its mark; a held one waits, its mark kept; one
+# that can no longer be restored, or is out of tries, is told (_arr_lost).
 _arr_stopped() {
   local f id w
   for f in "$LC_STATE"/stopped.*; do
     [[ -e "$f" ]] || continue
     id="${f##*/stopped.}"
     if ! [[ "$id" =~ ^[A-Za-z0-9._-]+$ ]] || [[ $'\n'"$1" == *$'\n'"$id "* ]]; then rm -f -- "$f"; continue; fi
-    if ! w="$(_lc_restorable "$id")"; then LC_WARN+=("$id was stopped by an earlier run and cannot be restored: $w"); rm -f -- "$f"; continue; fi
+    if [[ -e "$SPOOL_ROOT/$id/lifetime/heldout" ]]; then LC_NOTE+=("$id stays stopped: held out until the admin clears it"); continue; fi
+    if ! w="$(_lc_restorable "$id")"; then LC_WARN+=("$id was stopped by an earlier run and cannot be restored: $w"); [[ "$LC_DRY" == 1 ]] || _arr_lost "$id" "it cannot be restored: $w"; continue; fi
     if [[ "$LC_DRY" == 1 ]]; then LC_NOTE+=("PLAN resume $id: an earlier run stopped it and did not bring it back"); continue; fi
+    if (($(_arr_tries "$id") >= $(_arr_max))); then _arr_lost "$id" "$(_arr_tries "$id") tries did not start it"; continue; fi
     LC_NOTE+=("$id: an earlier run stopped it and did not bring it back; resumed now")
     _arr_restore "$id"
     date +%s >"$LC_STATE/restored.$id" 2>/dev/null || true
@@ -226,7 +267,7 @@ _arr_restore() {
   printf '%s\n' "$out" | sed 's/^/  restore: /'
   pane="$(sed -n "s/^STARTED $id: .*\[\(%[0-9][0-9]*\)\].*/\1/p" <<<"$out" | tail -n 1)"
   if ((rc != 0)) || [[ -z "$pane" ]]; then
-    LC_FAILED=$((LC_FAILED + 1)); LC_WARN+=("the resume of $id did not start it in a pane (exit $rc)"); return 1
+    LC_FAILED=$((LC_FAILED + 1)); LC_WARN+=("the resume of $id did not start it in a pane (exit $rc)"); _arr_failed "$id"; return 1
   fi
   LC_RESTORED=$((LC_RESTORED + 1)); rm -f -- "$LC_STATE/stopped.$id"
   _arr_ready "$id" "$pane"

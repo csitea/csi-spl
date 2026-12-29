@@ -88,6 +88,11 @@
 #      of the box's tmux server (a scratch one), closed when it ends; no
 #      server = no claude at all, the shell resume runs. Red on master: the
 #      claude ran with no window.
+#   15. SPL-9904: the note about the resume is sent by the replicator, not from
+#      the checker's window, which has no agent id; its line is the resume's own
+#   16. SPL-9904: RESUME-DONE 1 with stopped.<id> left -> the next tick, inside
+#      every_min, runs the resume again (changed=0), once a tick; no mark left =
+#      no run; a dry run plans it. Red on master: 15 and 16
 #   CONTROL (red): case 3's copy check fails when the replicator's sync runs
 #   against a directory with an older login (nothing copied)
 #------------------------------------------------------------------------------
@@ -135,7 +140,9 @@ export T HLOG
 
 common=(SPL_PRIVATE_CNF="$T/overlay.yaml" SPOOL_ROOT="$T/spool" SPOOL_BOX_ENV="$T/spool/box.env" SPOOL_BOX_TAG=box-a SPOOL_AGENT_USER="$ME"
   AUTH_REPLICA_HUB_CMD="$T/hub" AUTH_REPLICA_STATE_DIR="$T/st" AUTH_REPLICA_TMP="$T/shm" AUTH_REPLICA_CNF="$CNF"
-  AUTH_REPLICA_CHECKER_CMD="echo RESUME-DONE 0 #" AUTH_REPLICA_RESUME_CMD=true)
+  AUTH_REPLICA_CHECKER_CMD="echo RESUME-DONE 0 #" AUTH_REPLICA_RESUME_CMD=true LOGIN_STATE_DIR="$T/lc" LOGIN_SEND="$T/send")
+# the note's send: its caller's tmux pane and its arguments, one line
+printf '#!/bin/bash\necho "pane=${TMUX_PANE:-none} $*" >>%q\n' "$T/sent" >"$T/send"; chmod +x "$T/send"
 repl() { SNIPPET=do_spl_auth_replicator in_orc "${common[@]}" AUTH_REPLICA_CRED_CMD="$T/cred" CRED_HOME="$HH" CRED_AGENT_HOME="$HH" CRED_SUDO= CRED_SYNC_CNF="$CNF" FETCH_HOME="$SH" "$@" 2>&1; }
 # the source's login helper: the real one on $SH, the probe answers FAKE_PROBE
 cat >"$T/cred" <<C
@@ -545,7 +552,8 @@ sk14="$T/tm14.sock"; h14="$T/h14"; mkdir -p "$h14/bin"; printf 'PATH="%s/bin:$PA
 cat >"$h14/bin/claude" <<STUB
 #!/bin/bash
 w=none; [[ -z "\${TMUX_PANE:-}" ]] || w="\$(tmux display-message -p -t "\$TMUX_PANE" '#{window_name}')"
-echo "claude window=\$w" >>"$T/calls14"
+echo "claude window=\$w" >>"$T/calls14"; printf '%s\n' "\$*" >"$T/prompt14"
+echo "auth-replica-resume@box-a: changed=1 seats=2 failed=1"
 echo "RESUME-DONE 0"
 STUB
 chmod +x "$h14/bin/claude"
@@ -554,12 +562,22 @@ r14() { rm -f "$T/calls14"; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 180
   r11 AUTH_REPLICA_CHECKER_CMD= TMUX= TMUX_PANE= HOME="$h14" SPOOL_TEST=1 SPOOL_TMUX_SOCKET="$sk14"; }
 trap 'tm14 kill-server 2>/dev/null; rm -rf "$T"' EXIT
 tm14 new-session -d -s s14 'exec sleep 600'
-reset; o="$(r14)"; rc=$?; ALL+="$o"; w="$(tm14 list-windows -a -F '#{window_name}' | tr '\n' '|')"
+reset; rm -f "$T/sent"; o="$(r14)"; rc=$?; ALL+="$o"; w="$(tm14 list-windows -a -F '#{window_name}' | tr '\n' '|')"
 [[ $rc == 0 && "$(cat "$T/calls14" 2>/dev/null)" == "claude window=login-checker@box-a" && "$o" == *"claude ran the resume, RESUME-DONE 0"* && -z "$(alog)" && "$w" != *login-checker* ]] \
   && pass "14a the checker claude runs in its own window login-checker@box-a, closed when it ends" || { fail "14a window rc=$rc calls=$(cat "$T/calls14" 2>/dev/null) windows=$w"; echo "$o"; }
+[[ "$(cat "$T/sent" 2>/dev/null)" == "pane=none --from "*" --to orchestrator --kind note --task dispatch-auth-replica-resume --no-ask --body auth-replica-resume@box-a: changed=1 seats=2 failed=1 (exit 0)" \
+  && "$(cat "$T/prompt14")" != *spool-send* ]] \
+  && pass "15 one note about the resume, sent outside the checker's window" || { fail "15 note: $(cat "$T/sent" 2>/dev/null)"; cat "$T/prompt14"; }
 tm14 kill-server; reset; o="$(r14)"; rc=$?; ALL+="$o"
 [[ $rc == 0 && ! -e "$T/calls14" && "$o" == *"no claude started: no tmux session on socket $sk14"*"the shell resume runs instead"* && "$(alog)" == "resume changed=1 dry=0" ]] \
   && pass "14b no tmux server: no claude is started, the shell resume runs" || { fail "14b no server rc=$rc log=$(alog) calls=$(cat "$T/calls14" 2>/dev/null)"; echo "$o"; }
+# 16 (SPL-9904): c-701 is still marked stopped after RESUME-DONE 1
+new12; mkdir -p "$T/lc"; echo "1 1" >"$T/lc/stopped.c-701"; echo 1 >"$T/checker.rc"; o1="$(r11)"; l1="$(alog)"
+o2="$(t12 DRY_RUN=1)"; l2="$(alog)"; o3="$(t12)"; l3="$(alog)"; o4="$(r11)"; l4="$(alog)"; rm "$T/lc/stopped.c-701"; o5="$(t12)"; l5="$(alog)"; ALL+="$o1$o2$o3$o4$o5"
+[[ "$l1" == checker && -z "$l2" && "$o2" == *"PLAN run the resume again for the seats still stopped: c-701"* && "$o3" == *"skip: the last fetch was"*"still stopped after a resume: c-701"* \
+  && "$l3" == "resume changed=0 dry=0" && "$l4" == "resume changed=0 dry=0" && -z "$l5" ]] \
+  && pass "16 a seat still stopped after RESUME-DONE 1: tried again by each next tick, once a tick, until its mark is gone" || { fail "16 left log=$l1/$l2/$l3/$l4/$l5"; echo "$o2"; echo "$o3"; }
+rm -f "$T/checker.rc"
 [[ "$ALL" != *"$SECRET"* ]] && pass "no output line carries the token" || fail "an output line carries the token"
 echo "=== spl-auth-replica: $fails failure(s) ==="
 ((fails == 0))

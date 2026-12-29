@@ -344,7 +344,8 @@ _ai_restore_head() {  # SINCE UNTIL AGENT-USER TAG
 # would run it in another cwd. Else a line: already started by this run, a
 # harness process that carries the id (named by its window when one is named
 # for the id), or a window of the id whose start is still coming up
-# (_ai_pane_coming_up). A window is live only through its harness (SPL-4007,
+# (_ai_pane_coming_up; the id's own notice strip, which a poke redraws, is
+# none: SPL-9904). A window is live only through its harness (SPL-4007,
 # orch panel row B1): a pane whose process is "not a plain shell" (a launcher
 # with nothing under it, 5 of 9 dead seats on 2026-10-27) is not, and the
 # start reuses it (_ai_dead_pane).
@@ -358,6 +359,7 @@ _ai_restore_recheck() {  # ID WORKTREE STARTED-IDS
     spool_id_of_window_var wid "$name"
     [[ "$wid" == "$id" ]] || continue
     [[ -n "$hp" ]] && { echo "a live window already carries it ($name, $pane)"; return 0; }
+    _ai_is_strip "$id" "$pane" && continue
     _ai_pane_coming_up "$ppid" && { echo "a start is still coming up in its window ($name, $pane)"; return 0; }
   done < <(ai_panes)
   [[ -z "$hp" ]] || echo "already running (pid $hp)"
@@ -374,6 +376,12 @@ _ai_harness_pid() {  # ID
   printf '%s' "$pid"
 }
 
+# 0 when PANE is ID's own notice strip. Another id's strip, or a mark that
+# cannot be read, is not: such a pane is judged like any other.
+_ai_is_strip() {  # ID PANE
+  [[ "$(ai_tmux display-message -p -t "$2" '#{@spool_notices}' 2>/dev/null)" == "$1" ]]
+}
+
 # The first pane of a window named for ID that is not its notice strip, else
 # the strip (its window lost the agent's own pane); nothing when none. Called once the
 # re-check found no harness carrying ID: that pane is dead whatever it runs,
@@ -384,7 +392,7 @@ _ai_dead_pane() {  # ID
   while IFS=$'\t' read -r _ _ pane ppid name; do
     spool_id_of_window_var wid "$name"
     [[ "$wid" == "$1" ]] || continue
-    [[ "$(ai_tmux display-message -p -t "$pane" '#{@spool_notices}' 2>/dev/null)" == "$1" ]] || { echo "$pane"; return 0; }
+    _ai_is_strip "$1" "$pane" || { echo "$pane"; return 0; }
     strip="${strip:-$pane}"
   done < <(ai_panes)
   [[ -z "$strip" ]] || echo "$strip"

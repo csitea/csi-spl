@@ -56,9 +56,10 @@
 # @description agent user (a flock, <state>/checker.lock: one at a time) with
 # @description a fixed prompt: run do_spl_auth_replica_resume with
 # @description AUTH_REPLICA_CHANGED=1 (every running claude seat resumes its
-# @description own session), send its last line as one spool note to the
-# @description dispatch lease holder, answer RESUME-DONE <rc>, exit; that
-# @description claude is also the proof the new login works. When it does not
+# @description own session), answer its last line and RESUME-DONE <rc>, exit;
+# @description the replicator sends that line as one spool note to the dispatch
+# @description lease holder (the claude's window has no agent id, so a send from
+# @description there is refused, SPL-9904); that claude is also the proof the new login works. When it does not
 # @description start, fails or never answers RESUME-DONE, the replicator logs
 # @description it and runs the same action itself (no model in that path, so
 # @description a spent limit still heals). changed=no runs the shell action
@@ -71,7 +72,10 @@
 # @description tick of this cron, also one that skips or fails its fetch, runs
 # @description the shell resume again with AUTH_REPLICA_SINCE=<that epoch>: a
 # @description seat restarted since then is left alone, so a retry cut off by
-# @description the cron's time limit goes on where it stopped.
+# @description the cron's time limit goes on where it stopped. A seat still marked
+# @description stopped (login-check's state dir, stopped.<id>) after a resume that
+# @description ran is tried again by each next tick (SPL-9904), until the resume
+# @description starts it or gives it up with one note.
 # @description Prints names, the account label and
 # @description times only, never a byte of the sign-in. The login is the fleet
 # @description agent user's (box.env SPOOL_AGENT_USER, passed to the sync as
@@ -107,7 +111,7 @@ do_spl_auth_replicator() { _arn_locked _ar_run; }
 # _ar_run: one tick, then the resume still pending from an earlier one; the
 # tick's exit. The Auth Replicator tick lock (_arn_locked) goes around both.
 _ar_run() {
-  local rc AR_TRIED=0
+  local rc AR_TRIED=0 AR_RAN=0
   _ar_tick; rc=$?
   ((AR_TRIED)) || _ar_retry
   return "$rc"
@@ -200,7 +204,7 @@ _ar_utc() { [[ "$1" =~ ^[0-9]+$ ]] && date -u -d "@$(($1 / 1000))" +%FT%TZ || ec
 # indented; its exit is reported, never the replicator's, and settles the
 # pending mark of a changed login. Seats restarted since <since> stay.
 _ar_resume() {
-  local rc
+  local rc; AR_RAN=1
   [[ -n "${AUTH_REPLICA_RESUME_CMD:-}" ]] || declare -F do_spl_auth_replica_resume >/dev/null ||
     source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/spl-auth-replica-resume.func.sh"
   AUTH_REPLICA_CHANGED="$1" AUTH_REPLICA_SINCE="${3:-}" DRY_RUN=0 ${AUTH_REPLICA_RESUME_CMD:-do_spl_auth_replica_resume} 2>&1 | sed 's/^/  /'
@@ -226,9 +230,10 @@ _ar_settle() {
 
 # _ar_retry: the resume still pending from an earlier tick, by the shell
 # alone: no second checker claude for one renewal. In a dry run a plan only.
+# None pending: the seats a resume left stopped (_ar_left).
 _ar_retry() {
   local st at
-  st="$(spl_auth_replica_state_dir 2>/dev/null)" && [[ -e "$st/resume.pending" ]] || return 0
+  st="$(spl_auth_replica_state_dir 2>/dev/null)" && [[ -e "$st/resume.pending" ]] || { _ar_left; return 0; }
   at="$(cat "$st/resume.pending" 2>/dev/null)"
   if ! [[ "$at" =~ ^[0-9]{1,12}$ ]]; then
     at="$(date +%s)"; [[ "${DRY_RUN:-1}" != 0 ]] || echo "$at" >"$st/resume.pending"
@@ -236,6 +241,20 @@ _ar_retry() {
   [[ "${DRY_RUN:-1}" == 0 ]] || { _ar_say "PLAN run the resume that is pending since $(date -u -d "@$at" +%FT%TZ)"; return 0; }
   _ar_say "the resume after a renewal is pending since $(date -u -d "@$at" +%FT%TZ): trying it again"
   _ar_resume 1 "$st" "$at"
+}
+
+# _ar_left: the resume for the seats still marked stopped (SPL-9904), unless
+# one ran in this tick; it counts the tries and gives a seat up, not this.
+_ar_left() {
+  local d f ids=""
+  ((${AR_RAN:-0})) && return 0
+  declare -F _lc_state_dir >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/spl-agent-login-check.func.sh"
+  d="$(_lc_state_dir 2>/dev/null)" || return 0
+  for f in "$d"/stopped.*; do [[ -e "$f" ]] && ids+=" ${f##*/stopped.}"; done
+  [[ -n "$ids" ]] || return 0
+  [[ "${DRY_RUN:-1}" == 0 ]] || { _ar_say "PLAN run the resume again for the seats still stopped:$ids"; return 0; }
+  _ar_say "still stopped after a resume:$ids: trying again"
+  _ar_resume 0
 }
 
 # _ar_checker <state dir> <user> <tag>: ONE plain claude after a renewal
@@ -255,6 +274,7 @@ _ar_checker() {
   exec 7>&-
   n="$(sed -nE 's/^RESUME-DONE ([0-9]+)$/\1/p' <<<"$out" | tail -n 1)"
   if ((rc == 0)); then
+    [[ ! "$n" =~ ^(0|1|75)$ ]] || _ar_note "$3" "$n" "$out"
     case "$n" in
       0 | 1) _ar_say "checker: claude ran the resume, RESUME-DONE $n"; _ar_settle "$1" "$n" "$at"; return 0 ;;
       75) _ar_settle "$1" 75 "$at"; return 0 ;;
@@ -286,17 +306,28 @@ _ar_claude() {
   return "$CW_RC"
 }
 
-# _ar_prompt <tag>: the checker's fixed prompt.
-_ar_prompt() {
-  local send="$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh" to from
+# _ar_note <tag> <rc> <the checker's answer>: the resume's last line as one
+# note to the dispatch lease holder, as login-check sends its own (_lc_alert):
+# from this cron job, not from the checker's window, which has no agent id
+# (spool-send.sh exits 10 there, SPL-9904).
+_ar_note() {
+  local to line send="${LOGIN_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}"
   declare -F _lc_alert_to >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/spl-agent-login-check.func.sh"
   _lc_deps
   SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}"
-  to="$(LC_TAG="$1" _lc_alert_to 2>/dev/null)"; from="$(_lc_alert_from 2>/dev/null)"
+  line="$(sed -nE 's/^.*(auth-replica-resume@[a-z0-9-]+: .{1,400}).*$/\1/p' <<<"$3" | tail -n 1)"
+  to="$(LC_TAG="$1" _lc_alert_to)"
+  SPOOL_ROOT="$SPOOL_ROOT" SPOOL_ASKS=0 bash "$send" --from "$(_lc_alert_from)" --to "$to" --kind note \
+    --task dispatch-auth-replica-resume --no-ask \
+    --body "${line:-auth-replica-resume@$1: the checker named no result line} (exit $2)" >/dev/null 2>&1 ||
+    _ar_say "WARN the note about the resume to $to was not sent"
+}
+
+# _ar_prompt <tag>: the checker's fixed prompt.
+_ar_prompt() {
   printf '%s\n' "You are the Auth Replicator's checker on box $1: a new Claude login was just installed here. Do exactly these steps, nothing else:" \
     "1. Run: cd $PROJ_PATH && AUTH_REPLICA_CHANGED=1 DRY_RUN=0 ./run -a do_spl_auth_replica_resume ; echo RC=\$?" \
-    "2. Run: SPOOL_ROOT=$SPOOL_ROOT bash $send --from ${from:-orchestrator} --to ${to:-orchestrator} --kind note --task dispatch-auth-replica-resume --no-ask --body '<the auth-replica-resume@ line of step 1>'" \
-    "3. Answer with one line, exactly: RESUME-DONE <the RC of step 1>. Then stop."
+    "2. Answer with two lines, exactly: the auth-replica-resume@ line of step 1, unchanged; then RESUME-DONE <the RC of step 1>. Then stop."
 }
 
 _ar_say() { echo "auth-replicator: $*"; }

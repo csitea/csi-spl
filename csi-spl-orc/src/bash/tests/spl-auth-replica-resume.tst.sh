@@ -74,6 +74,11 @@
 #      the footer below the box says "Not logged in"; a half drawn screen is
 #      read again; at most 3 answers; a seat stopped by a cut-off run that was
 #      the only pane is brought back with no tmux server
+#  19. SPL-9904: a stopped seat whose restore fails is tried again by each next
+#      tick (_ar_retry), 3 times in all, then ONE note and no more tries; a
+#      note that is not sent is sent by the next tick; a held seat is not
+#      started; one the watchdog brought back is neither started nor reported.
+#      Red on master: no second try, no note
 #   RED control: RESUME_RED=nosince replays a retry that starts over (case 13
 #   fails), RESUME_RED=all replays "restart every seat whatever"
 #   (case 2 fails, 1 and 3 with it), RESUME_RED=nolock replays "no box lock"
@@ -520,6 +525,22 @@ out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0 LOGIN_CAPTURE_CMD="env CUT=4 $T/bin/
 reset; dialog $u1 $u2 | tee "$T/loop" >"$T/panes/%12"; second $u1 $u2 >"$T/second"; out="$(run DRY_RUN=0)"; rc=$?
 [[ $rc == 1 && "$(keys | tr '|' '\n' | grep -c Enter)" == 3 && "$out" == *"failed=1 parked=1"* ]] \
   && pass "18 two screens that follow each other without end: 3 answers in all, failed" || { fail "18 loop rc=$rc"; echo "$out"; cat "$T/calls"; }
+
+# 19: c-702's restore starts nothing; its first run is the renewal's own
+printf '#!/bin/sh\ncase " $IDENTITY_RESTORE_IDS " in *" c-702 "*) echo "restore c-702" >>"%s/calls"; echo "SKIP    c-702: x"; exit 0 ;; esac\nexec "%s/bin/restore"\n' "$T" "$T" >"$T/bin/restore19"
+printf '#!/bin/sh\n[ -e "%s/nosend" ] && exit 10\nexec "%s/bin/send" "$@"\n' "$T" "$T" >"$T/bin/send19"; chmod +x "$T/bin/"*19
+r19() { run DRY_RUN=0 LOGIN_RESTORE_CMD="$T/bin/restore19" LOGIN_SEND="$T/bin/send19" AUTH_REPLICA_STATE_DIR="$T/arst" "$@"; }
+tick19() { RUN_SN=_ar_retry r19; }
+down19() { reset; rm -f "$T/arst/resume.pending" "$T/nosend"; r19 AUTH_REPLICA_CHANGED=1 >/dev/null; sed -i /^c-702/d "$T/agents"; }
+down19; m1="$(n '^restore c-702')"; o="$(tick19)"; m2="$(n '^restore c-702')$(grep -c . "$T/sent")"
+touch "$T/nosend"; o3="$(tick19)"; m3="$(n '^restore c-702')$(grep -c . "$T/sent")"; rm "$T/nosend"; tick19 >/dev/null; tick19 >/dev/null
+[[ "$m1/$m2/$m3" == 1/20/30 && "$o3" == *"was not sent to c-001; the next run sends it"* && "$(n '^restore c-702')" == 3 && "$(grep -c . "$T/sent")" == 1 && ! -e "$T/state/stopped.c-702" ]] \
+  && grep -q -- '--from c-009 --to c-001 --kind note .*agent c-702 was stopped for a login renewal and is still down: 3 tries' "$T/sent" \
+  && pass "19 a seat that does not start: tried by each next tick, 3 times in all, then one note" || { fail "19 tries $m1/$m2/$m3/$(n '^restore c-702')"; echo "$o"; echo "$o3"; cat "$T/sent"; }
+down19; mkdir -p "$T/spool/c-702/lifetime"; touch "$T/spool/c-702/lifetime/heldout"; o="$(tick19)"
+[[ "$(n '^restore c-702')" == 1 && "$o" == *"c-702 stays stopped: held out"* && ! -s "$T/sent" ]] && pass "19 a held seat is not started" || { fail "19 held"; echo "$o"; }
+down19; echo 'c-702 999999712 %12' >>"$T/agents"; tick19 >/dev/null
+[[ "$(n '^restore c-702')" == 1 && ! -s "$T/sent" && ! -e "$T/state/stopped.c-702" ]] && pass "19 a seat the watchdog brought back: not started again, no note" || { fail "19 back"; cat "$T/calls" "$T/sent"; }
 
 echo "=== spl-auth-replica-resume${RESUME_RED:+ (RED control $RESUME_RED)}: $fails failure(s) ==="
 ((fails == 0))

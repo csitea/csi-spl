@@ -48,11 +48,13 @@ func TestViewTopicsDMCountsRules(t *testing.T) {
 			mark := line(cur, 2*time.Second, "CLE-08", "HUM-1", "", "")
 			line(cur, 2*time.Second, "CLE-08", "HUM-1", "", "")
 			line(cur, 3*time.Second, "CLE-08", "HUM-1", "", "")
-			// CLE-77873: times compare as strings - a whole second sorts after
-			// its own .5 (new), .4 and .49 sort before it (read).
+			// SPL-10011: times compare as instants, not as the trimmed strings
+			// the hub sends - with the cursor at .1234 s, the whole second and
+			// .12 are older (read), though "00Z" and ".12Z" sort after
+			// ".1234Z"; .5 is newer (new).
 			line(str, 0, "CLE-09", "HUM-1", "", "")
-			line(str, 400*time.Millisecond, "CLE-09", "HUM-1", "", "")
-			line(str, 490*time.Millisecond, "CLE-09", "HUM-1", "", "")
+			line(str, 120*time.Millisecond, "CLE-09", "HUM-1", "", "")
+			line(str, 500*time.Millisecond, "CLE-09", "HUM-1", "", "")
 			// CLE-77845: a channel row in a DM topic is on the page but no DM;
 			// a broadcast end is never a peer.
 			line(place, 1*time.Second, "CLE-10", "HUM-1", "", "")
@@ -64,7 +66,7 @@ func TestViewTopicsDMCountsRules(t *testing.T) {
 
 			reads := map[string]DMRead{
 				"CLE-08@box-a": {TS: base.Add(2 * time.Second).Format(time.RFC3339Nano), MsgID: mark.MsgID},
-				"CLE-09@box-a": {TS: "2026-09-19T09:00:00.5Z"},
+				"CLE-09@box-a": {TS: "2026-09-19T09:00:00.1234Z"},
 				"CLE-11@box-a": {},
 			}
 			q := TopicsMsgQuery{TaskIDs: []string{own, cur, str, place, empty, uuid4()}, PerTopic: 50, Reader: "HUM-1",

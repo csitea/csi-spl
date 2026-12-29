@@ -156,12 +156,6 @@ type TopicsDMCounter interface {
 
 var _ TopicsDMCounter = (*Postgres)(nil)
 
-// dmTS is a received_at as the hub sends it (time.RFC3339Nano in UTC: no
-// trailing zero, no dot on a whole second), so the read cursor compares to
-// it as the WUI's string did. to_json prints ISO 8601 whatever the session
-// DateStyle; Postgres holds microseconds.
-const dmTS = `((to_json(l.received_at AT TIME ZONE 'UTC') #>> '{}') || 'Z')`
-
 // dmEnd is dmPeerOf's label of one end (id, box) when it is not us ($S),
 // not empty and not the broadcast id.
 func dmEnd(id, box string) string {
@@ -173,7 +167,7 @@ func dmEnd(id, box string) string {
 // GROUP BY per (topic, peer) in one round trip, so the hub reads ~24 rows
 // instead of every line's metadata. The rules are DMPageCounts' line for
 // line: own lines and own terminal lines (CLE-77889) are never new, a
-// channel row is no DM, the cursor compares as strings (CLE-77873), and the
+// channel row is no DM, the cursor compares as an instant (SPL-10011), and the
 // total counts every DM line under its peer (CLE-77845).
 func (s *Postgres) ViewTopicsDMCounts(ctx context.Context, tenant string, q TopicsMsgQuery, reads map[string]DMRead) (map[string]TopicDMCounts, error) {
 	out := map[string]TopicDMCounts{}
@@ -188,13 +182,13 @@ func (s *Postgres) ViewTopicsDMCounts(ctx context.Context, tenant string, q Topi
 	}
 	door, args := topicsDoor(q, []any{tenant, tasks, q.Now, pgLimit(q.PerTopic)})
 	peers := make([]string, 0, len(reads))
-	tss := make([]string, 0, len(reads))
+	ats := make([]*time.Time, 0, len(reads))
 	ids := make([]string, 0, len(reads))
 	for p, c := range reads {
-		peers, tss, ids = append(peers, p), append(tss, c.TS), append(ids, c.MsgID)
+		peers, ats, ids = append(peers, p), append(ats, c.at()), append(ids, c.MsgID)
 	}
 	n := len(args)
-	args = append(args, q.Reader, peers, tss, ids)
+	args = append(args, q.Reader, peers, ats, ids)
 	arg := func(i int) string { return "$" + strconv.Itoa(n+i) }
 	// The page is MATERIALIZED so the cursors join it once, not once per
 	// topic inside the LATERAL loop (1.6 -> 1.0 ms local, 24 topics).
@@ -213,12 +207,11 @@ func (s *Postgres) ViewTopicsDMCounts(ctx context.Context, tenant string, q Topi
 				AND NOT (split_part($S, '@', 1) <> '' AND (split_part(l.from_id, '@', 1) = split_part($S, '@', 1)
 					OR (l.typed_by IS NOT NULL AND split_part(l.typed_by, '@', 1) ~ '^HUM-[0-9]+$'
 						AND split_part(l.typed_by, '@', 1) = split_part($S, '@', 1))))
-				AND (r.ts IS NULL OR r.ts = '' OR CASE WHEN ` + dmTS + ` <> r.ts
-					THEN ` + dmTS + ` COLLATE "C" > r.ts COLLATE "C" ELSE l.msg_id::text <> r.id END)),
+				AND (r.at IS NULL OR l.received_at > r.at OR (l.received_at = r.at AND l.msg_id::text <> r.id))),
 			count(*) FILTER (WHERE l.channel IS NULL AND l.peer <> ''),
 			count(*)
 		FROM l
-		LEFT JOIN unnest(` + arg(2) + `::text[], ` + arg(3) + `::text[], ` + arg(4) + `::text[]) AS r(peer, ts, id) ON r.peer = l.peer
+		LEFT JOIN unnest(` + arg(2) + `::text[], ` + arg(3) + `::timestamptz[], ` + arg(4) + `::text[]) AS r(peer, at, id) ON r.peer = l.peer
 		GROUP BY l.task_id, l.peer`)
 	err := s.queryTenant(ctx, tenant, sql, args, func(rows pgx.Rows) error {
 		var task, peer string

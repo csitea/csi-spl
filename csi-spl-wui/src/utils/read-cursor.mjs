@@ -14,6 +14,16 @@ export function when(msg) {
   return String((msg && (msg.received_at || msg.ts)) || '')
 }
 
+/**
+ * A hub time as a key whose string order is its time order (SPL-10011): the
+ * hub trims trailing zeros, so as sent ".12Z" sorts after ".1234Z" and
+ * "00Z" after "00.5Z". Anything that is no UTC time is returned as it is.
+ */
+function timeKey(ts) {
+  const m = /^(.+:\d\d)(?:\.(\d+))?Z$/.exec(String(ts || ''))
+  return m ? `${m[1]}.${(m[2] || '').padEnd(9, '0')}Z` : String(ts || '')
+}
+
 export function loadCursors(store) {
   const v = storageGetJson(CURSOR_KEY, {}, store)
   return v && typeof v === 'object' && !Array.isArray(v) ? { ...v } : {}
@@ -46,9 +56,10 @@ export function clearCursors(store) {
 
 export function isUnread(msg, cursor) {
   if (!cursor || !cursor.ts) return true
-  const ts = when(msg)
-  if (ts > cursor.ts) return true
-  if (ts < cursor.ts) return false
+  const ts = timeKey(when(msg))
+  const at = timeKey(cursor.ts)
+  if (ts > at) return true
+  if (ts < at) return false
   return String((msg && msg.msg_id) || '') !== String(cursor.id || '')
 }
 
@@ -60,8 +71,8 @@ export function advanceCursor(cursor, msg) {
   const ts = when(msg)
   const id = String((msg && msg.msg_id) || '')
   if (!ts) return cursor || null
-  if (!cursor || !cursor.ts || ts > cursor.ts) return withHub({ ts, id }, msg)
-  if (ts === cursor.ts && id) return withHub({ ts, id }, msg)
+  if (!cursor || !cursor.ts || timeKey(ts) > timeKey(cursor.ts)) return withHub({ ts, id }, msg)
+  if (timeKey(ts) === timeKey(cursor.ts) && id) return withHub({ ts, id }, msg)
   return cursor
 }
 
@@ -145,7 +156,7 @@ export function ownReplyReadAt(cursors, taskId, msg) {
   if (!c || !Number.isFinite(c.count) || !id) return cursors
   const own = Array.isArray(c.own) ? c.own.map(String) : []
   if (own.includes(id)) return cursors
-  if (c.ts && when(msg) && when(msg) <= c.ts) return cursors
+  if (c.ts && when(msg) && timeKey(when(msg)) <= timeKey(c.ts)) return cursors
   return { ...cursors, [key]: { ...c, count: Number(c.count) + 1, own: withOwn(own, id) } }
 }
 
@@ -204,7 +215,7 @@ export function firstUnreadId(messages, cursor, selfId = '') {
        nor one they typed at an agent's terminal (CLE-77889) */
     if (isViewersOwn(m, selfId)) continue
     if (!isUnread(m, cursor)) continue
-    const ts = when(m)
+    const ts = timeKey(when(m))
     const id = String((m && m.msg_id) || '')
     if (!best || ts < best.ts || (ts === best.ts && id < best.id)) best = { ts, id }
   }

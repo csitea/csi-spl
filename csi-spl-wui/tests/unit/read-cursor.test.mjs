@@ -50,6 +50,18 @@ describe('local read cursors', () => {
     assert.equal(clearCursors(boom), false)
   })
 
+  it('SPL-10011: times order as instants, though the hub trims trailing zeros', () => {
+    const at = (frac, id) => ({ received_at: `2026-09-19T05:00:00${frac}Z`, msg_id: id })
+    const cursor = { ts: '2026-09-19T05:00:00.1234Z', id: 'b' }
+    assert.equal(isUnread(at('', 'z'), cursor), false)
+    assert.equal(isUnread(at('.12', 'a'), cursor), false)
+    assert.equal(isUnread(at('.1234', 'b'), cursor), false)
+    assert.equal(isUnread(at('.5', 'c'), cursor), true)
+    assert.deepEqual(advanceCursor({ ts: '2026-09-19T05:00:00.12Z', id: 'a' }, at('.1234', 'b')), cursor)
+    assert.equal(advanceCursor(cursor, at('.12', 'a')), cursor)
+    assert.equal(firstUnreadId([at('.1234', 'b'), at('.12', 'a')], { ts: '2026-09-19T04:00:00Z', id: '' }), 'a')
+  })
+
   it('treats missing cursor as unread and equal ts+id as read', () => {
     const m = { ts: '2026-09-19T05:00:00Z', msg_id: 'a' }
     assert.equal(isUnread(m, null), true)

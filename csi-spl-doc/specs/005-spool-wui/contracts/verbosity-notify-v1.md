@@ -76,6 +76,9 @@ counting muted channels.
 M3 stores last-read `{ ts, id }` per key in `localStorage`
 `spool.read-cursors` (JSON object, try/catch). Opening a channel or DM, or
 receiving a message while that key is the active route, advances the cursor.
+Times compare as instants, in the browser and in the hub's `dm_counts`, never
+as the strings sent: the hub trims trailing zeros, so `.12Z` sorts after
+`.1234Z` and a read line counted as new (SPL-10011).
 Hub-stored per-human cursors are OQ-W5 (b) / OQ-CH2 (b), later. Passing
 `read=` into `GET /v1/view/channels` is phase-3 WUI wiring (not this slice).
 

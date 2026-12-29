@@ -23,6 +23,15 @@ type TopicMsgMeta struct {
 // { ts, id }, the ts as the WUI holds it (a string).
 type DMRead struct{ TS, MsgID string }
 
+// at is the cursor's instant; nil (no time, or not a time) = nothing read.
+func (c DMRead) at() *time.Time {
+	t, err := time.Parse(time.RFC3339Nano, c.TS)
+	if err != nil {
+		return nil
+	}
+	return &t
+}
+
 // TopicDMCounts is one topic's DM counts over its newest page of lines.
 type TopicDMCounts struct {
 	Page   int            // lines on the page, channel rows included
@@ -38,7 +47,8 @@ type TopicDMCounts struct {
 //   - unread: an incoming DM line newer than the reader's cursor for that
 //     peer. Our own lines - and one we typed at the agent's terminal
 //     (typed_by, CLE-77889) - are never new; a channel row is not a DM. The
-//     times compare as strings, as the WUI's did (CLE-77873).
+//     times compare as instants, the order the lists are in (SPL-10011: as
+//     strings ".12Z" sorted after ".1234Z", so a read line counted as new).
 //   - total (CLE-77845): every DM line under its peer.
 func DMPageCounts(msgs []TopicMsgMeta, self string, reads map[string]DMRead) TopicDMCounts {
 	out := TopicDMCounts{Page: len(msgs), Unread: map[string]int{}, Total: map[string]int{}}
@@ -51,8 +61,7 @@ func DMPageCounts(msgs []TopicMsgMeta, self string, reads map[string]DMRead) Top
 		if m.FromID == "" || isViewersOwn(m, self) {
 			continue
 		}
-		c, ok := reads[peer]
-		if dmUnread(m, c, ok) {
+		if dmUnread(m, reads[peer]) {
 			out.Unread[peer]++
 		}
 	}
@@ -93,15 +102,12 @@ func dmPeerOf(m TopicMsgMeta, self string) string {
 }
 
 // dmUnread is utils/read-cursor.mjs isUnread over the view's received_at.
-func dmUnread(m TopicMsgMeta, c DMRead, ok bool) bool {
-	if !ok || c.TS == "" {
+func dmUnread(m TopicMsgMeta, c DMRead) bool {
+	at := c.at()
+	if at == nil || m.ReceivedAt.After(*at) {
 		return true
 	}
-	ts := m.ReceivedAt.UTC().Format(time.RFC3339Nano)
-	if ts != c.TS {
-		return ts > c.TS
-	}
-	return m.MsgID != c.MsgID
+	return m.ReceivedAt.Equal(*at) && m.MsgID != c.MsgID
 }
 
 var _ TopicsDMCounter = (*Memory)(nil)

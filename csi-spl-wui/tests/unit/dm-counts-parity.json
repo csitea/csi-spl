@@ -38,7 +38,7 @@
       }
     },
     {
-      "name": "cursors: older read, exact (ts, id) read, same ts other id new, empty ts all new, someone else typing is not own; strings compare as the WUI does, so '09:00:00Z' sorts after '09:00:00.5Z'",
+      "name": "cursors: older read, exact (ts, id) read, same ts other id new, empty ts all new, someone else typing is not own; times compare as instants, so '09:00:00Z' is before '09:00:00.5Z' and read",
       "self": "HUM-4",
       "cursors": {
         "dm:EZB-1@box-e2e-b": { "ts": "2026-09-19T10:30:00Z", "id": "" },
@@ -65,7 +65,7 @@
         ] }
       ],
       "expect": {
-        "unread": { "dm:EZB-1@box-e2e-b": 1, "dm:EZA-1@box-e2e-a": 1, "dm:EZC-1@box-e2e-c": 1, "dm:CLE-07@box-desk": 1 },
+        "unread": { "dm:EZB-1@box-e2e-b": 1, "dm:EZA-1@box-e2e-a": 1, "dm:EZC-1@box-e2e-c": 1 },
         "total": { "dm:EZB-1@box-e2e-b": 3, "dm:EZA-1@box-e2e-a": 2, "dm:EZC-1@box-e2e-c": 1, "dm:CLE-07@box-desk": 2 }
       }
     },

@@ -130,6 +130,14 @@ mk_overlay "  $SRC: desk-x"
 refuse "a replica placeholder the overlay does not map (A4)" AUTH_REPLICA_OP=trust TRUST_BY=HUM-10 DRY_RUN=0
 grep -qF "does not resolve the cnf trust list: $H2" "$T/out" && ! grep -q 'desk-x' "$T/out" \
   && pass "A4. the FATAL names the placeholder, not a desk" || fail "A4. unmapped: $(cat "$T/out")"
+# SPL-9889: the third replica, a member's PC the owner trusts. An overlay from
+# before its line is a FATAL that names it, before any call
+H3="$(grep -E "^box-hidden-" <<<"${REPS//,/$'\n'}" | sed -n 2p)"
+[[ -n "$H3" && "$(tr ',' '\n' <<<"$REPS" | sort -u | wc -l)" == 3 ]] && pass "A4. the prd trust names three replicas" || fail "A4. the prd trust does not name three replicas: $REPS"
+mk_overlay "  $SRC: desk-x" "  $H2: desk-y"
+refuse "the third replica's line missing in the overlay (A4)" AUTH_REPLICA_OP=trust TRUST_BY=HUM-10 DRY_RUN=0
+[[ -n "$H3" ]] && grep -qF "does not resolve the cnf trust list: $H3" "$T/out" && ! grep -q 'desk-[xy]' "$T/out" \
+  && pass "A4. the FATAL names the third placeholder, not a desk" || fail "A4. third unmapped: $(cat "$T/out")"
 mk_overlay "  $SRC: desk-x" "  $H2: desk-x"
 refuse "two placeholders on one desk (A4)" AUTH_REPLICA_OP=trust TRUST_BY=HUM-10 DRY_RUN=0
 mk_overlay "  $SRC: Desk_X" "  $H2: desk-y"

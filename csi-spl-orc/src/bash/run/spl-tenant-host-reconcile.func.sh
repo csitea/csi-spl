@@ -542,16 +542,18 @@ _spl_th_list_at() {
 # gets the same mapped_tenants and 052 workspaces adds / dels the root tree has
 # against its HEAD (spl_th_cnf_set, so a tenant the trunk gained meanwhile is
 # kept and nobody else's uncommitted line rides along); the rendered files are
-# root's when the two yamls are now byte-equal (same render input), else root's
-# render diff applied 3-way. A conflict FAILS: render again from an up-to-date
-# checkout.
+# root's when BOTH render inputs, the env yaml and all.env.yaml, are now
+# byte-equal, else root's render diff applied 3-way. (With only the env yaml
+# compared, a trunk whose all.env.yaml had moved got root's older json: the
+# pre-push gate refused it as a stale render, SPL-10047.) A conflict FAILS:
+# render again from an up-to-date checkout.
 _spl_th_wt_apply() {
-  local tmp="$1" root="$2" wt="$1/wt" y
+  local tmp="$1" root="$2" wt="$1/wt" y all="$SPL_ORG_APP-cnf/$SPL_ORG_APP/all.env.yaml"
   local -a paths; mapfile -t paths < <(spl_th_cnf_paths)
   y="${paths[0]}"
   _spl_th_wt_replay "$root" "$wt" "$y" mapped '.env.dns.mapped_tenants' || return 1
   _spl_th_wt_replay "$root" "$wt" "$y" docs '.env.steps."052-gcs-workspace-docs".workspaces' || return 1
-  if cmp -s "$wt/$y" "$root/$y"; then
+  if cmp -s "$wt/$y" "$root/$y" && { [[ ! -e "$wt/$all" && ! -e "$root/$all" ]] || cmp -s "$wt/$all" "$root/$all"; }; then
     for t in "${paths[@]:1}"; do [[ -f "$root/$t" ]] && cp "$root/$t" "$wt/$t"; done
   elif [[ -s "$tmp/render.patch" ]]; then
     git -C "$wt" apply --3way "$tmp/render.patch" 2>"$tmp/err" ||

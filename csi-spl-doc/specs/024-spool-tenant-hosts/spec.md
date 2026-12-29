@@ -169,6 +169,9 @@ cancelled:
 3. Otherwise: tpl-gen at the pin, `make do-setup-app-inf`, then the reconcile
    with `DRY_RUN=0 CNF_PUSH=1` and `TH_ISSUE` = cnf `env.hub.tenant_host_issue`,
    a standing issue for these automatic commits (SPL-5877).
+   The push takes the rendered files as they are only while the env yaml and
+   `all.env.yaml` both equal the trunk's; else it merges the render's diff
+   onto the trunk's files (SPL-10047).
 4. A pushed cnf change dispatches `30_wui-build-deploy.yml` for that env,
    because the WUI CSP lists the tenant hosts from `env.json`, and a
    GITHUB_TOKEN push starts no workflow.

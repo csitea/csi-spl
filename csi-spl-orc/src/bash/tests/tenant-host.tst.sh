@@ -759,6 +759,20 @@ git -C "$G/wc" add csi-spl-cnf/csi-spl/dev.env.yaml && git -C "$G/wc" -c user.na
 out=$(push); rc=$?
 [[ $rc != 0 ]] && grep -q 'local commit(s) of the dev cnf that origin/master lacks' <<<"$out" &&
   pass "CONTROL: an unpushed local cnf commit (the ws-d hour) is refused loudly" || fail "local commit rc=$rc :: $out"
+# --- 6c. SPL-10047: <env>.env.json also renders from all.env.yaml. The trunk
+# changed it (and re-rendered the json) after this tree's HEAD while the env
+# yaml stayed equal: the push must keep the trunk's json lines, or the pre-push
+# gate refuses it as a stale render (tpl-gen render dev)
+git clone -q "$G/origin.git" "$G/wc2" 2>/dev/null; git -C "$G/peer" pull -q origin master
+A=csi-spl-cnf/csi-spl; peer_push() { git -C "$G/peer" add "$A" && git -C "$G/peer" -c user.name="FirstName LastName" -c user.email=owner@example.test commit -qm "$1" && git -C "$G/peer" push -q origin master; }
+echo 'a: 1' >"$G/peer/$A/all.env.yaml"; seq 20 | jq -s '{a: 1, pad: ., hosts: ["t1"]}' >"$G/peer/$A/dev.env.json"
+peer_push "json base"; git -C "$G/wc2" pull -q origin master
+echo 'a: 2' >"$G/peer/$A/all.env.yaml"; sed -i 's/"a": 1,/"a": 2,/' "$G/peer/$A/dev.env.json"; peer_push "all.env.yaml moved"
+sed -i 's/^    mapped_tenants: \[\(.*\)\]$/    mapped_tenants: [\1, allm]/' "$G/wc2/$A/dev.env.yaml"
+sed -i 's/"t1"/"t1",\n    "allm"/' "$G/wc2/$A/dev.env.json"
+out=$(SNIPPET='do_spl_cloud_cnf; spl_th_cnf_push "cnf(024): dev tenant hosts +allm"' in_orc REAL_PUSH=1 SPL_TH_PUSH_BACKOFF=0 APP_PATH="$G/wc2" 2>&1); rc=$?
+got=$(git -C "$G/origin.git" show "master:$A/dev.env.json" | jq -c '[.a, .hosts]')
+[[ $rc == 0 && "$got" == '[2,["t1","allm"]]' ]] && pass "6c. all.env.yaml moved on the trunk: the pushed json holds the trunk's value and the new host" || fail "6c. rc=$rc json=$got :: $out"
 # --- 6a. SPL-1811: the push runs as the caller's AGENT_ID, never as $USER ---------
 git -C "$G/wc" reset -q --hard origin/master
 sed -i 's/^    mapped_tenants: \[\(.*\)\]$/    mapped_tenants: [\1, hk]/' "$G/wc/csi-spl-cnf/csi-spl/dev.env.yaml"

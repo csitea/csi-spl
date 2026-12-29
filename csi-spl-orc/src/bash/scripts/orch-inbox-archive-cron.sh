@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # orch-inbox-archive-cron.sh - do_spl_orch_inbox with ORCH_INBOX_ARCHIVE=1 and
-# ORCH_INBOX_CRON=1, hourly (spec 157 section 4.20, SPL-9997): the handled
+# ORCH_INBOX_CRON=1, hourly (spec 157 section 4.22, SPL-9997): the handled
 # messages leave the orchestrator's inbox. The action holds the switch and the
 # box rule. The box-crons row orch-inbox-archive; a cron job reads no profile.
 # Exit: 0 ran, 1 the action failed (the next tick retries), 2 a refusal.

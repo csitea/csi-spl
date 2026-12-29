@@ -1063,6 +1063,23 @@ It takes jobs again in the first round that reads everything under its mark. Bet
 
 The hub already locks the row for the claim and refuses a second box (`ask_held`, `fleet_ask_od.go`). One gap: a second claim by the **same** id is accepted, so a hand start by the box's orchestrator and its round can both take a row. The claim gets the condition "only while queued" (J6), and the two extra reads around it go.
 
+**J6 as built (SPL-9991).** The ask book's `ack` takes `only_queued: true` (`spool ask ack --only-queued`). With it the hub takes the row only while its state is `queued`; the gate (`askGate`) runs on the row read `FOR UPDATE` on Postgres and under the store's lock in memory, so of two claims at the same moment one wins:
+
+| row | ack with `only_queued` | ack without it (today's callers) |
+|---|---|---|
+| queued | acked by the caller | acked by the caller |
+| acked, by anyone, the caller's own id too | 409 `ask_held`, "held by `<ID>@<box>`" | another holder: 409 `ask_held`; the same id: acked again |
+| open (never queued), paused | 409 `ask_op_refused` | open: acked; paused: 409 `ask_op_refused` |
+| closed | 409 `ask_closed` | 409 `ask_closed` |
+
+The field goes with `ack` only. On any other op (`list`, `put`, `enqueue`, `lock-next`, `pool`, `category`, `holds`, `holds_merge`, `position`, a seat `release` with no `ask_id`, and every op that changes one row) the CLI refuses `--only-queued` and the hub answers 400 `bad_frame` "only_queued goes with an ack only", in both before the op is dispatched (`askBody`, `boxAsk`). A call without the field, a frame with no ask body and a body that is no object answer as before.
+
+*An older hub ignores the field in silence.* A hub from before SPL-9991 decodes the ask object without refusing unknown fields, so it drops `only_queued` and takes the call as an ordinary `ack`: a second claim, by the same id or after a lost answer, is accepted while the caller believes J6 holds. The hub with this change must therefore be live on the environment (dev, then prd; `/version` at or past the release that carries SPL-9991) before any caller is switched over to `--only-queued`.
+
+*A retry after a lost answer and a second start are refused alike*: both find the row acked by the caller's id, and the hub keeps nothing that tells them apart (no claim token; that would be a schema change). The caller that gets `ask_held` naming its own id never starts: if its first claim did take the row and nothing started, the row is "claimed and never started" (4.19.3 row 36) and goes back in line by that rule (J12), so the cost of a lost answer is a delay, never a second lane.
+
+*What the caller passes (N3 of the plan's review).* Today the placer acks the row (`spl_spawn_place_ack`) and then starts `spawn-window.sh` without `SPAWN_ASK_CLAIM=0`; `spawn-window.sh` claims again by the same id (`sw_ask_claim`, `do_spl_spawn_claim`). That second claim is accepted only because neither passes the condition. A placer that sets `--only-queued` must start the launcher with `SPAWN_ASK_CLAIM=0`, as `spawn-remote.sh` already does for a served start (`claim: 0`): its own claim is the one, and the launcher's would refuse the box's own start. `TestFleetAskClaimOnce` (memory and Postgres) shows that refusal. No bash caller passes the condition yet: switching the placer is its own change.
+
 | case | what happens |
 |---|---|
 | nobody holds the orch or dispatch role | every box goes on taking jobs. New supply, alarms and hand-offs wait |
@@ -1127,7 +1144,7 @@ Each lands alone, at most about 200 changed lines, and has its own switch in cnf
 | J3 | order per box: a row that cannot start here holds nothing here, in the placer and at the claim | priority 1 `After:` not landed, priority 2 pinned elsewhere, priority 3 free: 3 starts. Priority 1 that can start here and one place: it goes first | `order_here: false` |
 | J4 | the round writes its line and the reason of every row it did not start, from the cron; the session watch ends | one row each with `After:`, a pin, a missing login, no room: each has its own reason, none says "none-seen"; no agent session: the line is still there | `reasons: false` |
 | J5 | the orchestrator's stop (10 min, own box); a cordon from another box no longer holds; login ended or ending is a test per vendor | a stop of 11 min old holds nothing; login ended: a claude row waits, an agy row starts; good again: starts with no hand step | `own_stop: false` |
-| J6 | hub: the claim takes a row only while it is queued | two claims with one id at once: master accepts both | the field left out of the call |
+| J6 | hub: the claim takes a row only while it is queued (built, SPL-9991: `ack` `only_queued`, 4.19.6); a placer that sets it starts the launcher with `SPAWN_ASK_CLAIM=0`; an older hub ignores the field in silence and takes a plain ack, so the new hub is live before any caller switches | two claims with one id at once: master accepts both | the field left out of the call |
 | J7 | hub and rdb: the four fields of 4.19.7 | a put with an unknown workspace is refused; the four read back | fields unused |
 | J8 | the 5-minute round: fill to the low mark in one run, no gap, no cap of 3; it logs the time of each start | 25 cores at 6 %, 20 rows: 8 or more starts booked in two rounds; none once the coming load is at the low mark | `round: false` |
 | J9 | the limits in one function, with heat | one case per limit just over and just under; no sensor: said, not stopped | `limits: old` |

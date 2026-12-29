@@ -31,6 +31,9 @@ import (
 //	                  unfinished issues of the priority-1 discussions
 //	                  (SPL-9515, fleet_prio_one_open.go)
 //	ask_op ack      - in progress, by <ID>@<box>
+//	                  {only_queued: true} takes only a queued row: a
+//	                  second claim, by the same id too, is 409 ask_held
+//	                  (SPL-9991); without it an ack by the holder repeats
 //	ask_op done     - closed, reason optional
 //	ask_op decline  - closed, reason required
 //	ask_op raise    - the lease tick re-raised it (raised_n + 1)
@@ -155,6 +158,9 @@ type askUpdate struct {
 	Page          bool   `json:"page"`   // list: answer one page, Next names the rest (SPL-4018)
 	After         string `json:"after"`  // list, page: the Next of the page before
 	Stream        bool   `json:"stream"` // list, page: send every page of this one read, unasked (SPL-9765)
+	// ack: take the row only while it is queued; a second claim, by the same id
+	// too, is 409 ask_held (SPL-9991, spec 157 4.19.6 J6). Absent = as before
+	OnlyQueued bool `json:"only_queued"`
 }
 
 // odEnqueue is an enqueue request's Ask object.
@@ -269,6 +275,9 @@ func (s *Server) boxAsk(ctx context.Context, x *session, f wire.Frame) (askAnswe
 	if !store.FleetNameRe.MatchString(f.Fleet) {
 		return askAnswer{}, &issueErr{http.StatusBadRequest, "bad_frame", "fleet must be a lowercase slug ([a-z0-9-], up to 32)"}
 	}
+	if f.AskOp != store.AskAck && askOnlyQueued(f.Ask) {
+		return askAnswer{}, &issueErr{http.StatusBadRequest, "bad_frame", "only_queued goes with an ack only"}
+	}
 	switch f.AskOp {
 	case "put":
 		return s.askPut(ctx, x, f)
@@ -289,6 +298,21 @@ func (s *Server) boxAsk(ctx context.Context, x *session, f wire.Frame) (askAnswe
 	default:
 		return s.askUpdate(ctx, x, f)
 	}
+}
+
+// askOnlyQueued reports whether an ask object sets only_queued (SPL-9991,
+// spec 157 4.19.6). The condition goes with an ack only, so boxAsk refuses it
+// on every other op before the op is dispatched. A missing body, one that is
+// no object, or a field that is no bool reads false: the op's own check then
+// answers as it always did.
+func askOnlyQueued(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var in struct {
+		OnlyQueued bool `json:"only_queued"`
+	}
+	return json.Unmarshal(raw, &in) == nil && in.OnlyQueued
 }
 
 func (s *Server) askPut(ctx context.Context, x *session, f wire.Frame) (askAnswer, *issueErr) {
@@ -457,7 +481,7 @@ func (s *Server) askUpdate(ctx context.Context, x *session, f wire.Frame) (askAn
 		}
 	}
 	u := store.AskUpdate{Fleet: f.Fleet, AskID: in.AskID, Op: f.AskOp, By: in.By, Reason: in.Reason, Placement: in.Placement,
-		Class: in.Class, Flag: in.Flag, FlagMsg: in.FlagMsg, IssueKey: in.IssueKey, BriefSHA: in.BriefSHA, BriefPriority: in.BriefPriority, Gen: in.Gen, Refuse: in.Refuse}
+		Class: in.Class, Flag: in.Flag, FlagMsg: in.FlagMsg, IssueKey: in.IssueKey, BriefSHA: in.BriefSHA, BriefPriority: in.BriefPriority, Gen: in.Gen, Refuse: in.Refuse, OnlyQueued: in.OnlyQueued}
 	got, err := s.o.Store.UpdateFleetAsk(ctx, x.tenant, u, x.box, s.o.Now())
 	switch {
 	case errors.Is(err, store.ErrNotFound):

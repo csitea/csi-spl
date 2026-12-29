@@ -344,6 +344,9 @@ spl_asks_fallback() {  # HOLDER ROWS FALLBACK_SEATS
       | select(.maxed or (.age_s >= $m and ((.escalated_at // "") == "")))]' <<<"$2")"
   n="$(jq length <<<"$due")"
   (( n > 0 )) || return 0
+  due="$(spl_asks_still_open "$due")"  # SPL-9996: queued or closed since the tick read the book = not dead-lettered
+  n="$(jq length <<<"$due")"
+  (( n > 0 )) || return 0
   if [[ -z "$seats" ]]; then
     do_log "WARN $n ask(s) due for the fallback and no DO seat besides $holder: the owner alert decides"
     tail="no DO seat to tell"

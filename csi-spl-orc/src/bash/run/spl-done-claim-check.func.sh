@@ -586,9 +586,11 @@ spl_done_claim_common() {
 # spl_done_claim_stale <stale file> <from>: "own repo <top> not fetched,
 # judged on its last fetched <trunk>" when the lane's own repo failed its fetch;
 # a workspace clone reads "a workspace repo" (spl_landed_repo_shown, SPL-10019).
+# The path ends at the LAST blank: it may hold one, the trunk never does.
 spl_done_claim_stale() {
-  local top ref
-  read -r top ref < <(awk -F'\t' -v id="${2%@*}" '$1 == id { print $2; exit }' "$1") || return 0
+  local line top ref
+  read -r line < <(awk -F'\t' -v id="${2%@*}" '$1 == id { print $2; exit }' "$1" 2>/dev/null) || return 0
+  top="${line% *}" ref="${line#"$top"}" ref="${ref# }"
   echo "own repo $(spl_landed_repo_shown "$top" "$top") not fetched, judged on its last fetched $ref"
 }
 
@@ -1240,11 +1242,13 @@ spl_done_claim_note() {
 # spl_done_claim_on <repos file> [suffix]: "<top> <trunk>, ..." as a note
 # shows it ([suffix] in place of " <trunk>"); a workspace clone (box map or
 # box-side row) reads "a workspace repo" (spl_landed_repo_shown, SPL-10019).
-# The repos file keeps the raw path: every git -C needs it.
+# The repos file keeps the raw path: every git -C needs it. The path ends at
+# the LAST blank, as in spl_done_claim_stale; a last line needs no newline.
 spl_done_claim_on() {
-  local top ref txt=""
+  local line top ref txt=""
   [[ -r "$1" ]] || return 0
-  while read -r top ref; do
+  while read -r line || [[ -n "$line" ]]; do
+    top="${line% *}" ref="${line#"$top"}" ref="${ref# }"
     [[ -n "$top" ]] && txt+="${txt:+, }$(spl_landed_repo_shown "$top" "$top")${2- $ref}"
   done <"$1"
   printf '%s' "$txt"

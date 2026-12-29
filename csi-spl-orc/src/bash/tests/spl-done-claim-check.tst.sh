@@ -1234,6 +1234,22 @@ SNIPPET='spl_done_claim_lane_repos "$SP" "$T/due34" "$T/repos34b" "$T/unchk34" >
   grep -qx "R	$T/wsb34	git fetch failed in a workspace repo" "$T/unchk34" && ! grep -q "$T/wsb34" "$T/o" &&
   pass "34. SPL-10019: a lane's own repo that is a map clone: the repos file keeps its path, its WARN, R row and stale text read 'a workspace repo'" ||
   fail "34. lane own map clone: $(cat "$T/o") // $(cat "$T/repos34b") // $(cat "$T/unchk34")"
+# Text only, no clone needed: the last line has no newline; a path holds a blank.
+row34 c "$T/my repo34" 3 >"$T/blank34-map.tsv"
+printf '%s origin/master' "$T/pub34" >"$T/on34a"
+printf '%s origin/master\n%s origin/main' "$T/my repo34" "$T/pub34" >"$T/on34b"
+printf 'c-953\t%s origin/master\n' "$T/my repo34" >"$T/stale34c"
+txt34() { SNIPPET="$1" in_orc SPOOL_TEST=1 T="$T" SPOOL_WORKSPACE_REPOS_MAP="$T/blank34-map.tsv" 2>&1; }
+v="$(txt34 'spl_done_claim_on "$T/on34a"')"
+[ "$v" = "$T/pub34 origin/master" ] &&
+  pass "34. SPL-10019: a last repos line without a newline is printed" || fail "34. no last newline: '$v'"
+v="$(txt34 'spl_done_claim_on "$T/on34b"; echo; spl_done_claim_stale "$T/stale34c" c-953@box-a')"
+[ "$v" = "a workspace repo origin/master, $T/pub34 origin/main
+own repo a workspace repo not fetched, judged on its last fetched origin/master" ] &&
+  pass "34. SPL-10019: a map clone at a path with a blank is 'a workspace repo' in the on: and the stale text" ||
+  fail "34. path with a blank: '$v'"
+v="$(txt34 'spl_done_claim_stale "$T/no-such-stale34" c-953; echo "rc=$?"')"
+[ "$v" = "rc=0" ] && pass "34. SPL-10019: a missing stale file prints nothing, rc 0" || fail "34. missing stale file: '$v'"
 
 # 29. SPL-6934 (c-752's results a3370ef8, 278dc427 and e1125d65 of 11-30, n=3,
 # alerted "not an object in any repository"): a run-on-box command id

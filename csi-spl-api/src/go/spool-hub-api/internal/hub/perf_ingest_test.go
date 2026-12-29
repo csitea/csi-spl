@@ -24,17 +24,8 @@ import (
 // perfInsertFn replaces InsertPerfSamples; next is the real insert.
 type perfInsertFn func(ctx context.Context, next func() error) error
 
-// perfMem / perfPG swap the perf insert and keep every other interface of the
-// concrete store.
-type perfMem struct {
-	*store.Memory
-	fn perfInsertFn
-}
-
-func (p perfMem) InsertPerfSamples(ctx context.Context, tenant string, b []store.PerfSample) error {
-	return p.fn(ctx, func() error { return p.Memory.InsertPerfSamples(ctx, tenant, b) })
-}
-
+// perfPG swaps the perf insert and keeps every other interface of the
+// concrete store (on the memory store: fakeMemory).
 type perfPG struct {
 	*store.Postgres
 	fn perfInsertFn
@@ -54,7 +45,9 @@ func perfEnv(t *testing.T, fn perfInsertFn) (*env, string, string) {
 		}
 		switch st := o.Store.(type) {
 		case *store.Memory:
-			o.Store = perfMem{st, fn}
+			o.Store = &fakeMemory{Memory: st, insertPerfSamples: func(ctx context.Context, tenant string, b []store.PerfSample) error {
+				return fn(ctx, func() error { return st.InsertPerfSamples(ctx, tenant, b) })
+			}}
 		case *store.Postgres:
 			o.Store = perfPG{st, fn}
 		default:

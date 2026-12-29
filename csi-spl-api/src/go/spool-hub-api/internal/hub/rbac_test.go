@@ -254,16 +254,15 @@ func TestRBACMembersAPI(t *testing.T) {
 
 // failingCopy is a store whose receipt copy always fails (specs/119 T-R2);
 // every other method is the real store's.
-type failingCopyMem struct{ *store.Memory }
 type failingCopyPG struct{ *store.Postgres }
 
 var errStubCopy = fmt.Errorf("%w: stubbed", store.ErrRealmCopy)
 
-func (failingCopyMem) CopyRealmReceipts(context.Context, string, string, string, time.Time) (int, error) {
+func failingCopy(context.Context, string, string, string, time.Time) (int, error) {
 	return 0, errStubCopy
 }
-func (failingCopyPG) CopyRealmReceipts(context.Context, string, string, string, time.Time) (int, error) {
-	return 0, errStubCopy
+func (failingCopyPG) CopyRealmReceipts(ctx context.Context, tenant, person, reason string, now time.Time) (int, error) {
+	return failingCopy(ctx, tenant, person, reason, now)
 }
 
 // receiptHours gives hum one approved topic entry today in tid, with a note.
@@ -353,7 +352,7 @@ func TestRBACRemovalReceiptFailedKeepsMember(t *testing.T) {
 	e := rbacEnv(t, func(o *hub.Options) {
 		switch st := o.Store.(type) {
 		case *store.Memory:
-			o.Store = failingCopyMem{st}
+			o.Store = &fakeMemory{Memory: st, copyRealmReceipts: failingCopy}
 		case *store.Postgres:
 			o.Store = failingCopyPG{st}
 		}
@@ -384,14 +383,10 @@ func TestRBACRemovalReceiptFailedKeepsMember(t *testing.T) {
 
 // failingLog is a store whose Workspace log write always fails (C23); every
 // other method is the real store's.
-type failingLogMem struct{ *store.Memory }
 type failingLogPG struct{ *store.Postgres }
 
 var errStubLog = errors.New("workspace log: stubbed")
 
-func (failingLogMem) AddWorkspaceEvent(context.Context, string, store.LogEvent, time.Time) (store.LogEvent, error) {
-	return store.LogEvent{}, errStubLog
-}
 func (failingLogPG) AddWorkspaceEvent(context.Context, string, store.LogEvent, time.Time) (store.LogEvent, error) {
 	return store.LogEvent{}, errStubLog
 }
@@ -399,7 +394,9 @@ func (failingLogPG) AddWorkspaceEvent(context.Context, string, store.LogEvent, t
 func failingLog(o *hub.Options) {
 	switch st := o.Store.(type) {
 	case *store.Memory:
-		o.Store = failingLogMem{st}
+		o.Store = &fakeMemory{Memory: st, addWorkspaceEvent: func(context.Context, string, store.LogEvent, time.Time) (store.LogEvent, error) {
+			return store.LogEvent{}, errStubLog
+		}}
 	case *store.Postgres:
 		o.Store = failingLogPG{st}
 	}

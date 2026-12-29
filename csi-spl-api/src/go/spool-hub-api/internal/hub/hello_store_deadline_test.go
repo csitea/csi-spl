@@ -12,19 +12,14 @@ import (
 	"github.com/csitea/csi-spl/spool-hub-api/internal/wire"
 )
 
-// stuckRosterStore never seats a roster: SetRoster waits for its ctx, as a
-// pool acquire did on an exhausted pool (SPL-2238).
-type stuckRosterStore struct{ *store.Memory }
-
-func (stuckRosterStore) SetRoster(ctx context.Context, _, _ string, _ []string, _ time.Time) error {
-	<-ctx.Done()
-	return ctx.Err()
-}
-
 // SPL-2238: a hello whose store work is stuck ends at HelloStoreTimeout
 // instead of waiting forever; the box sees the socket close, no welcome.
 func TestHelloStoreDeadline(t *testing.T) {
-	st := stuckRosterStore{store.NewMemory()}
+	// SetRoster waits for its ctx, as a pool acquire did on an exhausted pool.
+	st := &fakeMemory{Memory: store.NewMemory(), setRoster: func(ctx context.Context, _, _ string, _ []string, _ time.Time) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}}
 	e := newEnv(t, func(o *hub.Options) { o.Store = st; o.HelloStoreTimeout = 300 * time.Millisecond })
 	e.st = st
 	tid, _ := e.tenant()

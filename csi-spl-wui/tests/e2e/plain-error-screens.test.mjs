@@ -163,6 +163,8 @@ try {
       ok(`${tag}: the sentence stays the same with the Debug pane on`, n.msg === LOAD, n.msg)
       if (techShown) await shot(page, `plain-${s.name}-${width}-after-debug`)
 
+      /* on a phone the open Debug pane covers the button once it lists 3 errors (SPL-9968) */
+      if (on) await page.click('[data-test=debug-panel-toggle]')
       await setFault(page, null)
       await page.click(`[data-test=${s.test}-retry]`).catch(() => null)
       const cleared = await page.waitForFunction((id) => !document.querySelector(`[data-test=${id}]`), { timeout: 15000 }, s.test)

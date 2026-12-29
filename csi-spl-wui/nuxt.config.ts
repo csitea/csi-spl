@@ -21,6 +21,7 @@ import { STATIC_PUBLIC_PAGES, buildRobotsTxt, buildSitemapXml, injectPublicHead,
 import { plainStatics, writeSplitCatalogues } from "./src/node/i18n/split-catalogue.mjs"
 import { writePublicCalendar } from "./src/node/pubcal/public-calendar-data.mjs"
 import { blogExtraLocales } from "./src/node/blog/sync-blog.mjs"
+import { appFrameGroups } from "./src/node/chunks/app-frame-groups.mjs"
 import { prerenderHeapProbeModule } from "./src/node/heap/prerender-heap-probe.mjs"
 import { testBuildWritesBlog, testPagesOnly } from "./src/node/test/test-build-pages.mjs"
 import { oneEntryCssPlugin } from "./src/node/css/one-entry-css.mjs"
@@ -940,10 +941,13 @@ export default defineNuxtConfig({
             // SPL-5070). Keep the two vendor chunks, and put every other
             // module the entry loads statically into one chunk, like Rollup's
             // entry chunk under Nuxt 3. Lazy chunks keep automatic splitting.
+            // The app frame (bars, channel list) is one file, and what also runs
+            // without it two more: src/node/chunks/app-frame-groups.mjs (SPL-9968).
             codeSplitting: {
               groups: [
-                { name: (id: string) => vendorChunk(id) ?? null, priority: 2 },
-                { name: "app-initial", tags: ["$initial"], test: (id: string) => !BARREL_ONLY_INITIAL.test(id), priority: 1 },
+                { name: (id: string) => vendorChunk(id) ?? null, priority: 4 },
+                { name: "app-initial", tags: ["$initial"], test: (id: string) => !BARREL_ONLY_INITIAL.test(id), priority: 3 },
+                ...appFrameGroups(),
               ],
             },
           },

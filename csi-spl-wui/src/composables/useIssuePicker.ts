@@ -4,6 +4,7 @@ import { ISSUE_STATUSES, type EpicSummary, type Issue, type IssueLabel } from '~
 import { ISSUE_LEVELS, ISSUE_PRIORITIES, applyLabelFrame, levelKey, statusHintKey, statusLabel } from '~/utils/issues-view.mjs'
 import { BULK_LEVELS } from '~/utils/issues-bulk'
 import type { IssuePickerMenu, IssueSave, IssuesApi } from '~/composables/issuesPageTypes'
+import type { IssueAttrs } from '~/utils/issue-attrs'
 
 /**
  * The page's one picker (status, priority, assignee, reviewer, label, epic, level,
@@ -13,7 +14,7 @@ import type { IssuePickerMenu, IssueSave, IssuesApi } from '~/composables/issues
 export type IssueDraft = {
   title: string, description: string, status: string, priority: number,
   assignee: string, reviewer: string, labels: string[], deadlineLocal: string,
-  epic: string, kind: 'issue' | 'epic' | 'feature', discussions: string[],
+  epic: string, kind: 'issue' | 'epic' | 'feature', discussions: string[], attrs: IssueAttrs,
 }
 export type IssuePickerOpts = {
   api: IssuesApi

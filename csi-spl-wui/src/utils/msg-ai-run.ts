@@ -23,7 +23,6 @@ import type { Router } from 'vue-router'
 import {
   aiAction, aiActionPost, aiCalendarRoute, aiEventBody, aiIssueDraft, aiIssueDraftRoute, aiPostTarget, createCalendarEvent, offersAiActions,
 } from '~/utils/msg-ai-actions.mjs'
-import { ISSUE_ATTR_LINES } from '~/utils/issue-attrs'
 import { holdIssueDraft } from '~/utils/issue-draft-handoff'
 import type { AiPrompt } from '~/utils/msg-ai-actions.mjs'
 import { fixedTenantOption } from '~/utils/tenant-switcher.mjs'
@@ -85,7 +84,7 @@ export async function doAiAction(id: string, msg: unknown, deps: Omit<AiRunDeps,
   }
   if (action.mode === 'calendar') return aiCalendarRoute(await createCalendarEvent(deps.api, aiEventBody(msg, where)))
   /* SPL-8212: a draft for the member to Create, never a direct create */
-  holdIssueDraft(aiIssueDraft(msg, where, ISSUE_ATTR_LINES))
+  holdIssueDraft(aiIssueDraft(msg, where))
   return aiIssueDraftRoute()
 }
 

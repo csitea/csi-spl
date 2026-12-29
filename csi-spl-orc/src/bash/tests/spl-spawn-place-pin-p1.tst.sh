@@ -37,6 +37,13 @@
 #      by spl_lane_preempt_class; a damaged note falls back to the brief's
 #      Class: line (ci, or bug), no brief: feature. RED: the note call
 #      removed from spl_spawn_place_landed fails the first check
+#  10. SPL-9930 (spec 157 4.2a): the waiting-review alarm by hold class, the
+#      real spl_spawn_q_p1_r and spl_spawn_place_seat_alarm on planted rows and
+#      hold lines, no hub, no send. A seat behind a priority 1 row that can
+#      start: silent; a priority 1 row that cannot: one alarm that names it and
+#      its cause within 15 min, past the gap of a seat alarm; an After: line
+#      and a pause: silent; capacity 60 min; a quota only when another vendor
+#      can review; the rest 30 min. RED on origin/master c8d6619b14
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -207,5 +214,81 @@ printf 'Class: bug\n' >"$T/spool/c-904/lifetime/brief.md"
 [[ "$(cls c-904)" == bug ]] && pass "9. ... and to Class: bug, so a damaged note never makes a ci lane" || fail "9. damaged bug: $(cls c-904)"
 rm -f "$T/spool/c-904/lifetime/brief.md"
 [[ "$(cls c-904)" == feature ]] && pass "9. a damaged note and no brief: feature" || fail "9. damaged none: $(cls c-904)"
+
+# 10. SPL-9930: which hold alarms, and when -------------------------------------------
+ar() { jq -n -c --arg i "$1" --argjson p "$2" --arg pl "$3" --argjson m "$4" '{ask_id: $i, state: "queued", _l: true, priority: $p, placement: $pl, class: "feature", wait_s: ($m * 60), enqueued_at: "2026-01-15T10:00:00Z", position: 1}'; }
+held() { printf '%s\t1765000000\t%s\n' "$1" "$2" >>"$T/asks/.place.wait"; }  # ASK WHY: a hold line of the last tick
+al() {  # ROWS [VAR=val...]: one alarm step; OUT = the vendors that are out, ROOM = the fleet's hold
+  local r="$1"; shift
+  env "$@" ROWS="$r" SPOOL_ROOT="$T/spool" SPOOL_ASKS_DIR="$T/asks" T="$T" PROJ_PATH="$PROJ_ROOT" APP_PATH="$T" ASKS_BOX=x \
+    SPAWN_PLACE_BRIEF_DIR="$T/briefs" SPAWN_PLACE_BOXES="x y" bash -c '
+    do_log() { printf "%s\n" "$*"; }
+    for f in "$PROJ_PATH"/src/bash/features/spawn-agents/lib/{spool-env,spool-asks}.inc.sh "$PROJ_PATH"/src/bash/run/spl-{spawn-queue,spawn-place}.func.sh; do source "$f"; done
+    spl_spawn_place_pick_out() { cat "$T/pick"; echo "pick=hold reason=test"; }
+    spl_spawn_place_seats() { jq -c "[.[] | select(.placement | endswith(\"-reviewer\"))]" <<<"$1"; }
+    spl_spawn_place_no_room() { [[ -n "${ROOM:-}" ]] && printf %s "$ROOM"; }; spl_spawn_place_seat_past() { return 1; }
+    spl_spawn_place_vendor_out() { [[ " ${OUT:-} " != *" $1 "* ]] || echo "$1 out"; }
+    spl_spawn_after_state() { grep -q "^After:" "$1" && printf "held\twaiting on SPL-7: not landed"; }
+    spl_spawn_topic_paused() { [[ "$1" == "${PAUSED:-}" ]] || return 1; printf "HUM-1\t2026-01-15T10:00:00Z\t"; }
+    spl_spawn_place_dispatch() { printf c-002@x; }
+    spl_spawn_q_send() { printf "blocker %s\n" "$(tr "\\n" " " <<<"$5")" >>"$T/alarm"; }
+    spl_asks_alert_post() { printf "post %s\n" "$(tr "\\n" " " <<<"$2")" >>"$T/alarm"; }
+    spl_spawn_q_p1_r "$ROWS" || :
+    SPAWN_PLACE_BARRIER=5 spl_spawn_place_seat_alarm c-001@x "$ROWS"' >"$T/out" 2>"$T/err"
+}
+fresh() { rm -f "$T/alarm" "$T/asks/".place.*; { box x 50%; box y 60%; } >"$T/pick"; }
+said() { grep -c "^blocker " "$T/alarm" 2>/dev/null; }  # how many alarms went out
+quiet() { [[ ! -s "$T/alarm" ]] && pass "10. $1: no alarm" || fail "10. $1: $(cat "$T/alarm") / $(cat "$T/err")"; }
+fires() {  # NAME BLOCKER_RX POST_RX
+  [[ "$(said)" == 1 ]] && grep -qE "^blocker .*$2" "$T/alarm" && grep -qE "^post .*$3" "$T/alarm" && pass "10. $1" || fail "10. $1: $(cat "$T/alarm" 2>/dev/null) / $(cat "$T/out" "$T/err")"
+}
+for s in lane-p1 weekly-disk-p1 hand-x-lane-p1 s-reviewer; do printf '# Lane brief: review of a change\nIssue: SPL-1\n' >"$T/briefs/$s.md"; done
+printf '# Lane brief: waits\nAfter: SPL-7\n' >"$T/briefs/after-p1.md"
+TP=7c0de153-0000-4000-8000-000000009930; printf '# Lane brief: paused\nTopic: %s\n' "$TP" >"$T/briefs/paused-p1.md"
+A1=aaaaaaaa-0000-4000-8000-000000000001 B1=bbbbbbbb-0000-4000-8000-000000000001 S2=cccccccc-0000-4000-8000-000000000002
+CORD="pinned to x: box x is CORDONED (do_spl_box_cordon): not picked"
+seat() { ar $S2 2 claude:s-reviewer "$1"; }
+cord() { { box x 10% "  CORDONED (until 2030-01-15T23:00:00Z)"; box y 60%; } >"$T/pick"; }
+
+fresh; held $S2 "PRIO-01 first: priority-1 row(s) not started: aaaaaaaa (claude:weekly-disk-p1) (SPL-8310)"
+al "$(rows "$(ar $A1 1 claude:weekly-disk-p1 40)" "$(seat 40)")"
+quiet "a priority 2 seat 40 min in line behind a priority 1 row that can start (its slug names two classes)"
+fresh; held $A1 "$CORD"; cord; al "$(rows "$(ar $A1 1 claude:hand-x-lane-p1 16)")"
+fires "a priority 1 row pinned to a cordoned box, no seat behind it: one alarm names it and the cordon" \
+  "aaaaaaaa \(claude:hand-x-lane-p1\), 16 min in line, cannot start: box cordoned: pinned to x: box x is CORDONED" "aaaaaaaa, 16 min in line, cannot start: box cordoned; row: SPL-1 "
+[[ "$(sed -n '/^post/p' "$T/alarm")" == post* && "$(sed -n '/^post/p' "$T/alarm")" != *@(hand-x|box x)* ]] && pass "10. ... its #alerts post carries neither the slug nor the box" || fail "10. post: $(cat "$T/alarm")"
+al "$(rows "$(ar $A1 1 claude:hand-x-lane-p1 17)")"
+[[ "$(said)" == 1 ]] && pass "10. CONTROL a second tick sends nothing new for the same ask" || fail "10. second: $(cat "$T/alarm")"
+held $B1 "$CORD"; al "$(rows "$(ar $A1 1 claude:hand-x-lane-p1 18)" "$(ar $B1 1 claude:hand-x-lane-p1 18)")"
+[[ "$(said)" == 2 ]] && grep -q '1 priority 1 row.*bbbbbbbb' <<<"$(sed -n '/^blocker/p' "$T/alarm" | tail -1)" && pass "10. a second stuck priority 1 row 1 min later: its own alarm, alone" || fail "10. two: $(cat "$T/alarm")"
+fresh; cord; held $A1 "$CORD"; held $B1 "$CORD"; al "$(rows "$(ar $A1 1 claude:hand-x-lane-p1 16)" "$(ar $B1 1 claude:hand-x-lane-p1 16)")"
+fires "two stuck priority 1 rows in one tick: one alarm names both" "2 priority 1 row.*aaaaaaaa.*bbbbbbbb" "aaaaaaaa.*bbbbbbbb"
+fresh; cord; held $A1 "$CORD"; al "$(rows "$(ar $A1 1 claude:hand-x-lane-p1 14)")"; quiet "the same row 14 min in line"
+fresh; held $A1 "$CORD"; al "$(rows "$(ar $A1 1 claude:hand-x-lane-p1 90)")"; quiet "the cordon ended after the last tick wrote its line"
+fresh; cord; held $A1 "$CORD"; touch "$T/asks/.place.seat-alarm.last"
+al "$(rows "$(ar $A1 1 claude:hand-x-lane-p1 16)")"
+[[ "$(said)" == 1 ]] && pass "10. a stuck priority 1 row inside the gap of a seat alarm: it alarms" || fail "10. gap: $(cat "$T/alarm" "$T/err" 2>/dev/null)"
+fresh; al "$(rows "$(ar $A1 1 claude:after-p1 90)")"; quiet "a priority 1 row its After: line holds (section 4.2 alarms)"
+fresh; al "$(rows "$(ar $A1 1 claude:paused-p1 90)")" PAUSED=$TP; quiet "a priority 1 row of a paused topic"
+fresh; al "$(rows "$(ar $A1 1 claude:lane-p1 90)")"; quiet "a priority 1 row with no hold"
+fresh; held $A1 "pinned to x: box x DISK / 97%: not picked"; al "$(rows "$(ar $A1 1 claude:hand-x-lane-p1 16)")"
+fires "a priority 1 row held by its box's full disk, which holds the queue: it alarms" "cannot start: pinned to x: box x DISK" "cannot start: disk;"
+fresh; held $A1 "pinned to x: box x WINDOWS 40 >= 40, agent windows 40: not picked"; al "$(rows "$(ar $A1 1 claude:hand-x-lane-p1 59)")"; quiet "a priority 1 row on a full pinned box, 59 min"
+
+fresh; held $S2 "no reply from y since 10:00"; al "$(rows "$(seat 31)")"
+fires "CONTROL a seat on a silent box alarms after 30 min" "cccccccc \(claude:s-reviewer\), 31 min in line: no reply from y" "held by: silent box;"
+fresh; held $S2 "no reply from y since 10:00"; al "$(rows "$(seat 29)")"; quiet "CONTROL the same seat at 29 min"
+fresh; al "$(rows "$(seat 40)")" ROOM="agent windows 40 >= the ceiling 40"; quiet "a full fleet at 40 min"
+fresh; al "$(rows "$(seat 61)")" ROOM="agent windows 40 >= the ceiling 40"
+fires "CONTROL a full fleet at 61 min alarms" "61 min in line: agent windows 40" "held by: window ceiling;"
+W="waiting: claude weekly >= 90% on box x"
+fresh; held $S2 "$W"; al "$(rows "$(seat 90)")" OUT="agy grok"; quiet "a seat out of quota, every other vendor out too"
+fresh; held $S2 "$W"; al "$(rows "$(seat 31)")" OUT="agy"
+fires "a seat out of quota while grok can review: 30 min" "waiting: claude weekly" "held by: weekly quota;"
+fresh; held $S2 "placed as agy, and the agy program or its login is missing on x"; al "$(rows "$(seat 31)")" OUT="agy grok claude"
+fires "a missing agy program is no quota: it alarms whoever else is out" "agy program" "held by: vendor CLI missing;"
+printf 'env:\n  box:\n    seat_alarm: {capacity_min: 20, other_min: soon}\n' >"$T/cnf.yaml"
+fresh; al "$(rows "$(seat 21)")" ROOM="agent windows 40 >= the ceiling 40" SPAWN_PLACE_CNF="$T/cnf.yaml"
+[[ "$(said)" == 1 ]] && grep -q "WARN env.box.seat_alarm.other_min 'soon' is not a whole number of minutes: 30" "$T/err" && pass "10. the times are read from cnf env.box.seat_alarm, a bad one warns and keeps its default" || fail "10. cnf: $(cat "$T/alarm" "$T/err" 2>/dev/null)"
 echo "n=$((passes + fails)) checks"
 if (( fails == 0 )); then echo "ALL PASS"; else echo "FAILED: $fails"; exit 1; fi

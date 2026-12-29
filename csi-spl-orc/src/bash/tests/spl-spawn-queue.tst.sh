@@ -1740,15 +1740,15 @@ fall_q() {  # ASK VENDOR SLUG MIN HEADING: brief SLUG, queued pinned as VENDOR:h
   jq --arg i "$1" --argjson t "$(( $(date +%s) - $4 * 60 ))" 'map(if .ask_id == $i then .q = $t else . end)' "$T/hub/main.json" >"$T/h.$$" && mv "$T/h.$$" "$T/hub/main.json"
 }
 tick41h() { : >"$T/launch.log"; tick40 SPAWN_PLACE_PICK_CMD="$T/bin/pick-fall" SPAWN_PLACE_SEAT_OVERFLOW=300 SPAWN_PLACE_LOAD_CMD="$T/bin/load" LOAD_JSON='{"hub":"ok","load":[]}' "$@"; }
-seat_clear; fall_q "$K1" agy p41h-reviewer 31 "R7 reviewer for SPL-6617, review only"
+seat_clear; fall_q "$K1" agy p41h-reviewer 61 "R7 reviewer for SPL-6617, review only"
 out="$(tick41h LAUNCH_ID=a-591)"; cp "$T/launch.log" "$T/launch41h.1"
 out+="$(tick41h LAUNCH_ID=a-593)"
 grep -qx "agy auto $T $T/briefs/p41h-reviewer.md p41h-reviewer SPAWN_BOX=box-b" "$T/launch41h.1" && [[ ! -s "$T/launch.log" ]] &&
   [[ "$(alarms)" == 0 && "$(posts)" == 0 && "$(jq -r .reason <<<"$(hubrow "$K1")")" == "placed: a-591@box-desk" ]] &&
   grep -q "ask ${K1:0:8} is a review seat pinned to sat: box sat at 296% is past its overflow mark (270%.*; it falls over to box-b" <<<"$out" &&
-  pass "41h. PROOF an agy review seat pinned to sat at 296% (past its 270%), 31 min in line, box-b at 237% with agy: placed on box-b, 0 alarms" ||
+  pass "41h. PROOF an agy review seat pinned to sat at 296% (past its 270%), 61 min in line, box-b at 237% with agy: placed on box-b, 0 alarms" ||
   fail "41h. fall-over: launch=$(cat "$T/launch41h.1") then $(cat "$T/launch.log") alarms=$(alarms) | $(hubrow "$K1") | $out"
-seat_clear; fall_q "$K1" agy p41h-reviewer 31 "R7 reviewer for SPL-6617, review only"
+seat_clear; fall_q "$K1" agy p41h-reviewer 61 "R7 reviewer for SPL-6617, review only"
 out="$(tick41h TNK_AGY=0)"
 out+="$(tick41h TNK_AGY=0)"
 [[ ! -s "$T/launch.log" && "$(alarms)" == 1 && "$(jq -r .state <<<"$(hubrow "$K1")")" == queued ]] &&
@@ -1761,7 +1761,7 @@ out="$(tick41h)"
   grep -q "ask ${K2:0:8} is pinned to sat: box sat at 296% is past its overflow mark (180%" <<<"$out" && ! grep -q 'falls over' <<<"$out" &&
   pass "41j. CONTROL a non-review row pinned to sat at 296%, box-b with room: keeps its pin, held" ||
   fail "41j. plain pinned: launch=$(cat "$T/launch.log") | $(hubrow "$K2") | $out"
-seat_clear; fall_q "$K1" claude p41k-reviewer 31 "R7 reviewer for SPL-6617, review only"
+seat_clear; fall_q "$K1" claude p41k-reviewer 61 "R7 reviewer for SPL-6617, review only"
 out="$(tick41h LAUNCH_ID=c-592)"
 grep -qx "claude auto $T $T/briefs/p41k-reviewer.md p41k-reviewer SPAWN_BOX=box-b" "$T/launch.log" && [[ "$(alarms)" == 0 ]] &&
   grep -q "review seat past the CPU overflow hold: ask ${K1:0:8} .*(pick box-b)" <<<"$out" &&

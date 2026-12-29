@@ -292,7 +292,7 @@ section 3.2, section 7 item 3). All three asks are in the bypass log:
   `biz_customer`), a slug can name a customer, and a hold line can hold the slug, a
   brief path or a box, so neither goes there. The gap between launches is a pace,
   no hold. At most one alarm per 30 min; a seat due meanwhile
-  goes in the next. `SPAWN_PLACE_SEAT_ALARM_MIN`, `SPAWN_PLACE_SEAT_ALARM_GAP_MIN`.
+  goes in the next. `SPAWN_PLACE_SEAT_ALARM_GAP_MIN`; the minutes per hold class: spec 157 section 4.2a.
 - **Limit of the alarm**: it needs the placer's tick, so it runs on the box
   holding the orch role, and the bypass log is local to the box where the seat was
   queued: a seat queued on another box is no logged seat here, neither for the

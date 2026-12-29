@@ -32,6 +32,14 @@
 # @description not checked. Its cnf mode is its own switch, apart from
 # @description SPAWN_HEADER_CHECK: warn (default) one WARN line, rc 0; refuse one
 # @description FATAL line, rc 1; off. BRIEF_HEADER_QUEUE=1 counts no_contract.
+# @description Spec 157 J7.1 (SPL-9995): with cnf env.box.brief_text.mode refuse the
+# @description text itself is checked too, one FATAL line, rc 1: a body under 200
+# @description bytes, no task section, a credential or key-file path, private work
+# @description together with a push to csi-spl, no NOT-touch line, no Done line.
+# @description Not read as an instruction: a "do not" or "never" clause or section,
+# @description a `>` quote, a fault or finding section. A slug of exempt_slugs is
+# @description held to the path and private checks only. off (the cnf value): one
+# @description INFO line, nothing checked; a cnf without the key: silent.
 # @description The template: src/bash/run/assets/spl-brief-header-check/coding-brief-template.md.
 # @param BRIEF_FILE (optional) - the brief to check (a path); one of BRIEF_FILE, BRIEF_SLUG or BRIEF_HEADER_QUEUE=1 is needed
 # @param BRIEF_SLUG (optional) - a placement slug: its brief is found as the placer finds it (SPAWN_PLACE_BRIEF_DIR)
@@ -39,6 +47,7 @@
 # @param BRIEF_HEADER_CNF (optional) - the cnf to read the kinds from, default <checkout>/csi-spl-cnf/csi-spl/all.env.yaml
 # @param BRIEF_HEADER_ROWS_FILE (optional, tests) - a JSON array of queue rows instead of reading the hub
 # @param BRIEF_CONTRACT_CHECK (optional) - warn, refuse or off: overrides cnf env.box.brief_contract.mode (default warn) for this run
+# @param BRIEF_TEXT_CHECK (optional) - off or refuse: overrides cnf env.box.brief_text.mode for this run
 # @example BRIEF_FILE=/var/spool-hub/dispatch/briefs/c001-x.md ./run -a do_spl_brief_header_check
 # @example BRIEF_SLUG=c001-s193-b7-orch-actions-brief-header ./run -a do_spl_brief_header_check
 # @example BRIEF_HEADER_QUEUE=1 ./run -a do_spl_brief_header_check
@@ -61,6 +70,7 @@ do_spl_brief_header_check() {
   spl_brief_header_refuse "$brief" "$cnf" || return 1
   do_log "OK brief $brief carries Issue, Epic, Spec, Kind and Topic"
   spl_brief_contract_gate "$brief" "$cnf" "brief contract refused" || return 1
+  spl_brief_text_gate "$brief" "$cnf" "brief text refused" || return 1
 }
 
 spl_brief_header_cnf() {
@@ -256,4 +266,69 @@ spl_brief_contract_gate() {  # BRIEF CNF [WHAT]
   out="$(spl_brief_contract_missing "$1" "$2")" && return 0
   [[ "$mode" != refuse ]] || { do_log "FATAL ${3:-brief contract refused}: brief $1: $out" >&2; return 1; }
   do_log "WARN brief contract (spec 208 1.2, mode warn): brief $1: $out" >&2
+}
+
+# Spec 157 J7.1 (SPL-9995): what BRIEF tells the lane to do, one clause per
+# line. Left out: a heading, a `>` quote, the Issue-Note: title, a section
+# (with its deeper headings) of prohibitions, faults or findings, the part of
+# a clause after a not / never / nothing, and "<path> is gone".
+spl_brief_text_clauses() {  # BRIEF
+  awk '/^[ \t]*```/ { fence = !fence; next }
+    !fence && /^#+ / { match($0, /^#+/); d = RLENGTH; h = tolower($0)
+      if (skip && d > skip) next
+      skip = (h ~ /do not|never|not yours|not in this|out of scope|fault|finding|^#+ [wn][0-9]/) ? d : 0; next }
+    skip || /^[ \t]*>/ || /^Issue-Note:/ { next }
+    { n = split($0, c, /; |\. /)
+      for (i = 1; i <= n; i++) { l = tolower(c[i])
+        if (l ~ /(is|are|was|were) (gone|removed|deleted)/) continue
+        if (match(l, /(^|[^a-z])(never|not|no|nothing|nor|without|cannot)([^a-z]|$)/)) c[i] = substr(c[i], 1, RSTART)
+        print c[i] } }' "$1"
+}
+
+# Every fault of BRIEF's text, one per line (none: nothing).
+spl_brief_text_faults() {  # BRIEF CNF
+  local b="$1" cl body m slug rx exempt=""
+  local home='(~|\$\{?HOME\}?|/home/[a-z0-9_-]+|/root)'
+  local cred="$home/(\.gcp/|\.ssh/id_|\.aws/credentials|\.netrc|\.config/gcloud/|\.claude/\.credentials|\.gnupg/)[^ \`]*"
+  cred+='|\bkey-csi-[a-z<][a-z<>-]*\.json|\bid_(rsa|ed25519)\b|/[^ `]+\.(pem|p12)\b'
+  local priv='\bprivate (customer|client|data|work|code|repo|project|spec|content|material)\b|\b(is|are|keep it|stays?) private\b'
+  local push='\b(push|commit|land|spec|publish|write)[a-z]*\b.*(csi-spl|origin|master|review branch|review/)'
+  [[ -r "$b" ]] || { echo "brief: unreadable"; return 0; }
+  cl="$(spl_brief_text_clauses "$b")"
+  m="$(grep -m1 -oE "$cred" <<<"$cl")"; m="${m%%$'\n'*}"
+  [[ -z "$m" ]] || echo "Credential path: names '${m:0:60}' (say which login, never its path)"
+  m="$(grep -m1 -oiE "$priv" <<<"$cl")"; m="${m%%$'\n'*}"
+  if [[ -n "$m" ]] && grep -qiE "$push" <<<"$(grep -v '^Spec:' <<<"$cl")"; then
+    echo "Private: '$m' together with a push to csi-spl, a public repo (say 'push nothing to csi-spl' and give a work dir)"
+  fi
+  slug="${b##*/}"; slug="${slug%.md}"
+  while IFS= read -r rx; do [[ -n "$rx" && "$slug" =~ $rx ]] && exempt=1; done < <(yq -r '.env.box.brief_contract.exempt_slugs // [] | .[]' "$2" 2>/dev/null)
+  [[ -z "$exempt" ]] || return 0
+  # the body: all but the title and the `<Name>: <value>` lines above the first ## heading
+  body="$(awk '/^## / { b = 1 } !b && (/^# / || /^[-*_ ]*[A-Z][A-Za-z-]*( [a-z]+)?[*_]*:/) { next } NF' "$b")"
+  (( $(LC_ALL=C; echo "${#body}") >= 200 )) || echo "Body: under 200 bytes"
+  local task='([0-9.]+ )?(your |the )?(do|task|scope|goal|work|job|build|cut|what to (do|build|check))'
+  grep -qiE "^#+ ${task}\b|^[-*_ ]*${task}[*_ ]*:" <<<"$(grep -viE 'do not' "$b")" ||
+    echo "Task: no task section (a '## Do' section)"
+  grep -qiE "not[- ]touch|\b(do|does|must|may) not\b|\bnever\b|not yours|not in this row|out of scope|read[- ]only|change nothing|(touch|edit) only|only these files|^#+ .*\bonly\b" "$b" ||
+    echo "NOT-touch: no line that says what the lane must not touch (a '## Do NOT' section)"
+  grep -qiE "^#+ .*\b(done|proof|verdict|result|finish|hand-?over|ready|report|tests?|acceptance)\b|\bdone( when)?\b.*:|\b(READY|verdict|ACCEPTED|exit-clean|result to)\b|\bsend .*\b(result|report)\b|^[-*0-9. ]+(result|report)\b" "$b" ||
+    echo "Done: no line that says how it is proven done (a '## Done' section)"
+}
+
+# The gate (its own cnf switch): refuse logs one FATAL naming every fault and
+# fails; off logs one INFO; a cnf without the key checks nothing, silent.
+spl_brief_text_gate() {  # BRIEF CNF [WHAT]
+  local mode="${BRIEF_TEXT_CHECK:-}" out
+  [[ -n "$mode" ]] || mode="$(yq -r '.env.box.brief_text.mode // ""' "$2" 2>/dev/null)"
+  case "$mode" in
+    "") return 0 ;;
+    off) do_log "INFO brief text not checked: env.box.brief_text.mode (or BRIEF_TEXT_CHECK) is off" >&2; return 0 ;;
+    refuse) ;;
+    *) do_log "FATAL env.box.brief_text.mode (or BRIEF_TEXT_CHECK) must be off or refuse, got '$mode'" >&2; return 1 ;;
+  esac
+  out="$(spl_brief_text_faults "$1" "$2")"
+  [[ -n "$out" ]] || return 0
+  do_log "FATAL ${3:-brief text refused}: brief $1: $(paste -sd'|' <<<"$out" | sed 's/|/; /g')" >&2
+  return 1
 }

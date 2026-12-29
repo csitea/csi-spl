@@ -12,6 +12,7 @@ them.
 | `csi-spl-orc` | Local dev orchestration (`lde`), the terraform infra stack (`make do-setup-app-inf`: `con-csi-csi-spl-{tf-runner,tpl-gen,conf-validator}`) and its `make do-tf-*` targets, test DB, test dispatch |
 | `csi-spl-cnf` | `csi-spl/<env>.env.yaml`, the single source of truth; tpl-gen renders `csi-spl/<env>/tf/*.tfvars` from it |
 | `csi-spl-doc` | `doc/md/csi-spl.feature.md` — start there |
+| `csi-spl-polyglot` | the language-learning tables page (Vue 3 + Vite, static, to be served at `/polyglot`): `csi-spl-doc/specs/213-polyglot-app/spec.md`; tests: `pnpm test` |
 | `csi-spl-rdb` | the hub's Postgres schema: ordered, forward-only DDL in `csi-spl-rdb/src/sql/postgres/spool-hub/` |
 | `csi-spl-utl` | box upkeep `./run` actions (`src/bash/run/`): disk sweep and guard (`do_sweep_workdirs`), health checks, log rotation, orphan and container reaping |
 | `csi-spl-dat` | README only, until it has content |

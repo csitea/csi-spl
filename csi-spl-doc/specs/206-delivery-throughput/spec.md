@@ -2006,7 +2006,12 @@ and by an explicit line in the job; single words no longer stop it".
   cannot read). It names the terraform steps, templates and rendered tfvars;
   the actions that create a project, a service account, a grant or a
   repository rule, and the database roles; the actions and scripts that make,
-  copy, rotate or store a key, a secret or a login. A test fails when a glob
+  copy, rotate or store a key, a secret or a login. Of the `*-seed` actions it
+  holds only those (SPL-9912, owner HUM-10, msg 10d04332): every
+  `*secret*-seed` and `*key*-seed` by name, and `spl-release-note-bans-seed`,
+  which writes a Secret Manager slot, by its path; a seed of test data or
+  contacts is free. A new seed that stores a key or a secret under a name that
+  says neither adds its own line. A test fails when a glob
   names no file, so a renamed action takes its line with it. The list read is
   that of the checkout the review-go cron runs from, never the reviewed
   branch's.

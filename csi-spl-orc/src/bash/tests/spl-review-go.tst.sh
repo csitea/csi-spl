@@ -610,6 +610,21 @@ og4 "RED CONTROL: an upper-case .TF outside the terraform dir" 4 "the change tou
 og4 "RED CONTROL: a rendered tfvars" 4 "the change touches csi-spl-cnf/csi-spl/prd/tf/x.vars.tfvars " "$CLEAN4" csi-spl-cnf/csi-spl/prd/tf/x.vars.tfvars=x
 og4 "RED CONTROL: a database role file (access rights)" 4 "the change touches csi-spl-rdb/src/sql/postgres/spool-hub-roles/r.sql " "$CLEAN4" csi-spl-rdb/src/sql/postgres/spool-hub-roles/r.sql=x
 og4 "RED CONTROL: a key action" 4 "the change touches csi-spl-iac/src/bash/run/gcp-sa-key-rotate.func.sh " "$CLEAN4" csi-spl-iac/src/bash/run/gcp-sa-key-rotate.func.sh=x
+# the *-seed actions (SPL-9912, owner msg 10d04332): only one that makes or stores a key or a secret is held
+R4=csi-spl-orc/src/bash/run
+og4 "RED CONTROL: a new secret seed action" 4 "the change touches $R4/spl-foo-secret-seed.func.sh " "$CLEAN4" $R4/spl-foo-secret-seed.func.sh=x
+og4 "a seed action of test data only" 0 "" "$CLEAN4" $R4/spl-workspace-delete-drill-seed.func.sh=x
+rx4=$(source "$PROJ_ROOT/src/bash/run/spl-risk-tier.func.sh"; RISK_TIERS_CNF="$APP_ROOT/csi-spl-cnf/csi-spl/all.env.yaml" spl_risk_rx env.box.review_go.owner_go_paths)
+seed4() { # <held|free> <name>...: how the shipped list grades $R4/<name>-seed.func.sh
+  local want="$1" n got; shift
+  for n in "$@"; do
+    got=free; [[ -n "$rx4" ]] && grep -qiE "$rx4" <<<"$R4/$n-seed.func.sh" && got=held
+    [[ -n "$rx4" && "$got" == "$want" ]] && pass "4. $n-seed is $want" || fail "4. $n-seed is $got, want $want"
+  done
+}
+seed4 held spl-auth-idp-secret spl-auth-secrets spl-mail-secret spl-payment-secret spl-public-export-secret spl-wui-key \
+  spl-release-note-bans spl-foo-secret spl-foo-key foo-secrets-bar foo-keys
+seed4 free spl-search spl-contacts spl-channel-move-rehearsal spl-workspace-delete-drill
 # a file moved out of the terraform dir: git diff names only the target unless --no-renames
 "${G[@]}" -C "$T/repo" checkout -q --detach origin/master
 mkdir -p "$T/repo/csi-spl-iac/src/terraform/017-y" && printf 'l%s\n' 1 2 3 4 5 6 7 8 >"$T/repo/csi-spl-iac/src/terraform/017-y/notes.txt"

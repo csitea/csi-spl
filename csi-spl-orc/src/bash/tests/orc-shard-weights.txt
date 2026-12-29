@@ -490,6 +490,7 @@ spl-box-leave.tst.sh 18
 spl-box-lock.tst.sh 13
 spl-box-login-provision.tst.sh 2
 spl-box-mesh.tst.sh 4
+spl-box-pick-gate-line.tst.sh 10
 spl-box-pick-hwload.tst.sh 24
 spl-box-pick-lanes-per-core.tst.sh 6
 spl-box-pick-never-ws.tst.sh 4

@@ -463,14 +463,15 @@ async function printBranch(item: DocItem | null, o: { pdf?: boolean } = {}) {
   printMedia.value = media
   printItems.value = r.items
   printPdf.value = Boolean(o.pdf)
+  await nextTick()
+  /* SPL-7692: the print waits for its markdown, its Graphviz diagrams and its pictures, as the read view shows them (bounded) */
+  await printSettled(document.querySelector('[data-test=ws-doc-print]'), r.items.reduce((n, it) => n + dotBlockCount(it.body), 0))
+  /* after the last wait: a head update in between would put the page title back (SPL-9968) */
   if (o.pdf) {
     const { printFileName } = await import('~/utils/msg-print')
     if (!restoreTitle) restoreTitle = document.title
     document.title = printFileName(docTitle.value || t('ws_doctree.untitled'))
   }
-  await nextTick()
-  /* SPL-7692: the print waits for its markdown, its Graphviz diagrams and its pictures, as the read view shows them (bounded) */
-  await printSettled(document.querySelector('[data-test=ws-doc-print]'), r.items.reduce((n, it) => n + dotBlockCount(it.body), 0))
   document.documentElement.classList.add('ws-doc-printing')
   armAfterPrint()
   window.print()

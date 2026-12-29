@@ -79,7 +79,7 @@ Each job lands alone, at most about 200 changed lines, with its red test. "Old J
 - **Rule**: FYI, closed asks and scheduled prompts older than the newest are archived by a cron on the orch holder's box.
 - **Case**: `ls <spool root>/c-001/inbox | wc -l` -> 744 on 2026-12-29 about 10:30Z; the 05:05Z handoff reports 365 unread (its line 99).
 - **Copies**: RBO:51, RBO:211, FR:1035-1037.
-- **State**: built, off in the cnf ([spec.md](spec.md) section 4.20). Before it: the action existed (`grep -c ORCH_INBOX_ARCHIVE csi-spl-orc/src/bash/run/spl-orch-inbox.func.sh` -> 6); no manifest row (`git grep -n ORCH_INBOX origin/master -- csi-spl-orc/cnf/box-crons/box-crons.manifest` -> no output).
+- **State**: built, off in the cnf ([spec.md](spec.md) section 4.22). Before it: the action existed (`grep -c ORCH_INBOX_ARCHIVE csi-spl-orc/src/bash/run/spl-orch-inbox.func.sh` -> 6); no manifest row (`git grep -n ORCH_INBOX origin/master -- csi-spl-orc/cnf/box-crons/box-crons.manifest` -> no output).
 
 ### 2.11 SPL-9999: the search for agents outside tmux runs by a timer (idea H, no old J row)
 - **Rule**: no agent of any vendor runs outside a tmux window; one found is reported at once with box, pid, user, vendor and id, by a cron, not by a loop of the owner.

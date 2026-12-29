@@ -692,10 +692,11 @@ owner drops it.
 The same two cron rows on one more box, no new program. `box-hidden-03` is
 that box in the prd trust list. It is in the workspace through `spool join`
 (`~/.spool`), so it has a pinned key but no desk directory, no box.env and no
-checkout; the steps make those three. Steps 1 to 7 and 9 to 11 run in ONE
-shell on the PC, as its agent user (cnf
-`env.steps.060-gcp-vm-satellite.box_agent_user`, with sudo). Step 8 runs on
-the box that runs the trust. None of this was run on such a PC yet.
+checkout; the steps make those three. Steps 1 to 6 run in ONE shell on the
+PC, as its agent user (cnf `env.steps.060-gcp-vm-satellite.box_agent_user`,
+with sudo); steps 7, 9, 11 and 12 also work in a new shell of that user, and
+step 10 follows step 9 in its shell. Step 8 runs on the box that runs the
+trust. None of this was run on such a PC yet.
 
 1. What the PC has: `t1`, one box id, one `box-<id>.key`. Stop if the key ends
    in `.key.enc` (sealed), or `/var/spool-hub/box.env` or `/opt/csi/csi-spl`
@@ -722,7 +723,7 @@ the box that runs the trust. None of this was run on such a PC yet.
    user only, never printed. The X25519 key is not copied: step 6 makes one.
    Not `do_spl_desk_up`: it starts a second `hub-run` for the box.
    ```bash
-   D="$HOME/.local/share/csi-spl/cloud/prd/desk/t1/$BOX"; (umask 077; mkdir -p "$D/keys" "$D/spool/.hub"; sudo cat "$H/.spool/keys/box-$BOX.key" >"$D/keys/box-$BOX.key"); ls -l "$D/keys"
+   : "${H:?run step 1 first}" "${BOX:?run step 1 first}"; D="$HOME/.local/share/csi-spl/cloud/prd/desk/t1/$BOX"; (umask 077; mkdir -p "$D/keys" "$D/spool/.hub"; sudo cat "$H/.spool/keys/box-$BOX.key" >"$D/keys/box-$BOX.key"); ls -l "$D/keys"
    ```
 6. One real run BEFORE the trust: it builds the spool (minutes, once), makes
    the box's own X25519 key and asks the hub, which hands an untrusted box
@@ -736,9 +737,9 @@ the box that runs the trust. None of this was run on such a PC yet.
    Claude closed, move `~/.claude/.credentials.json` away and delete
    `oauthAccount` from `~/.claude.json`, both. One of the two is not enough.
    ```bash
-   bash src/bash/scripts/agent-login-cred.sh acct
+   cd /opt/csi/csi-spl/csi-spl-orc && bash src/bash/scripts/agent-login-cred.sh acct
    ```
-8. On the trust box, with the owner's go: the overlay line
+8. On the trust box, in its `csi-spl-orc`, with the owner's go: the overlay line
    `  box-hidden-03: <desk id>` under `boxes:`, then the plan, the same with
    `DRY_RUN=0`, and the list. Proof: one `trusted | <desk> | replica` line.
    ```bash
@@ -748,7 +749,7 @@ the box that runs the trust. None of this was run on such a PC yet.
    `not yet: the hub answers stale_key`; run it again after the source's
    recheck (up to 15 min): `copied acct-...; the claude -p proof is ok`.
    ```bash
-   AUTH_REPLICA_FORCE=1 DRY_RUN=0 ./run -a do_spl_auth_replicator
+   cd /opt/csi/csi-spl/csi-spl-orc && AUTH_REPLICA_FORCE=1 DRY_RUN=0 ./run -a do_spl_auth_replicator
    ```
 10. The two rows, and only these: without `BOX_CRONS_ONLY` every row with no
     role is installed too (58 rows, n=1). So never run
@@ -760,14 +761,25 @@ the box that runs the trust. None of this was run on such a PC yet.
 11. The proof, 35 min later: a fetch by the cron, `ok`, and `false` (no
     renewal token).
     ```bash
-    tail -n 5 /var/csi/csi-spl/auth-replica/replicator.log; bash src/bash/scripts/agent-login-cred.sh probe; jq '.claudeAiOauth | has("refreshToken")' ~/.claude/.credentials.json
+    cd /opt/csi/csi-spl/csi-spl-orc && tail -n 5 /var/csi/csi-spl/auth-replica/replicator.log; bash src/bash/scripts/agent-login-cred.sh probe; jq '.claudeAiOauth | has("refreshToken")' ~/.claude/.credentials.json
     ```
 12. The way back. First on the trust box `AUTH_REPLICA_OP=revoke
     AUTH_REPLICA_BOX=<desk id>` (section 3), and the placeholder out of the
     cnf: a later trust run renews a revoked box that is still listed. Then on
-    the PC; the login it held works until its access token expires.
+    the PC, in a new shell of its agent user; the login it held works until its
+    access token expires. Proof: the last line starts with `GONE`. Without that
+    line the key or the login is still there.
     ```bash
-    BOX_CRONS_ACTION=remove BOX_CRONS_ONLY=auth-replica-pub,auth-replicator DRY_RUN=0 ./run -a do_install_box_crons && rm -rf -- "$D" && rm -f ~/.claude/.credentials.json*
+    (
+      set -e; cd /opt/csi/csi-spl/csi-spl-orc; SPOOL_DESK_BOX=; . /var/spool-hub/box.env
+      BOX="${SPOOL_DESK_BOX:?is empty in box.env: stop, nothing removed}"
+      [ "$(id -un)" = "$SPOOL_AGENT_USER" ] || { echo "STOP: run this as $SPOOL_AGENT_USER, nothing removed"; exit 1; }
+      D="$HOME/.local/share/csi-spl/cloud/prd/desk/t1/$BOX"
+      BOX_CRONS_ACTION=remove BOX_CRONS_ONLY=auth-replica-pub,auth-replicator DRY_RUN=0 ./run -a do_install_box_crons
+      rm -rf -- "$D"; rm -f ~/.claude/.credentials.json*
+      if ls -d "$D" ~/.claude/.credentials.json* 2>/dev/null; then echo "STILL THERE: the paths above"; exit 1; fi
+      echo "GONE: $D and ~/.claude/.credentials.json*"
+    )
     ```
 
 What to know:
@@ -781,7 +793,8 @@ What to know:
   has no `claude_trusted_accounts`; step 7 (both files), then the next fetch.
   Do not give it an overlay with that section alone: `do_spl_cloud_cnf` then
   fails on the unmapped `ws-hidden-NN` and the replicator stops.
-- **The box joins again with a new key:** repeat step 5.
+- **The box joins again with a new key:** step 1's command (it sets `H` and
+  `BOX`; its stop rule is for the first time only), then step 5 in that shell.
 - **An overlay without the new line** stops only `AUTH_REPLICA_OP=trust`
   (FATAL, before any call). No cron row runs it; publish and fetch never read
   the list, and a box trusted before keeps its role.

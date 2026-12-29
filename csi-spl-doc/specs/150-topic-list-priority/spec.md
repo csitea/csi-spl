@@ -1483,6 +1483,11 @@ principle applies for bigger number having of prio jobs" (msg `9edd5141`).
   pass it (`spl_spawn_place_top`), and at the head it goes to the holder in the
   same round a lower row starts (`spl_spawn_place_head_hand`). A row on a
   room hold, a far box's hold, box health or disk still holds.
+- **A pinned row holds on its own box only (SPL-9956).** A row hand-pinned to
+  one box that can start, priority 1 included, holds the lower priorities on
+  that box and on no other, whether the box has room or not
+  (`spl_spawn_place_pin_mark`): a lower row with no pin starts on another box,
+  one pinned to the same box waits, and the hand claim refuses the same rows.
 - **What stays.** The Q10 = C / Q12 = C grace time still lets a row past one
   held that long; a priority 1 row's `After:` prerequisites are never held;
   a review seat PRIO-01 lets pass (SPL-9429) is not held. A review seat,

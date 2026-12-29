@@ -151,6 +151,9 @@ reflection        | */15 * * * *    | src/bash/scripts/reflection-cron.sh       
 issue-next-part   | 11,41 * * * *   | src/bash/scripts/issue-next-part-cron.sh                | issue-next-part/cron.log | | desk
 # SPL-4988 (spec 065 L15): a master commit older than the limit has no release note row; posts from the dispatch holder's box
 release-notes-lag-alarm | */15 * * * * | src/bash/scripts/release-notes-lag-alarm-cron.sh | release-notes-lag-alarm/cron.log | | desk
+# SPL-9999 (spec 058 section 12.8): an agent program outside tmux is one note to the orchestrator; off until cnf
+# env.box.nowindow_alert.enabled
+nowindow-alert      | 0-59/5 * * * *     | src/bash/scripts/nowindow-alert-cron.sh | nowindow-alert/cron.log |
 # SPL-7426 (owner HUM-10 2026-12-08: a box must not overreach its CPU band): over its band high the every-minute crons of
 # cnf env.box.cpu_guard.shed_jobs skip (the switch cron-no-stack.sh reads), the box is cordoned, one note; undone below
 cpu-guard           | * * * * *          | src/bash/scripts/cpu-guard-cron.sh | cpu-guard/cron.log | | | cpu-guard

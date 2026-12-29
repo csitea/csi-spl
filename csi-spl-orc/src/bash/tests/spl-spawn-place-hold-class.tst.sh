@@ -36,7 +36,7 @@ STUB
 # the real pick on the planted samples: the placer's own call hands it the BOX_PICK_* env
 cat >"$T/bin/pick" <<'STUB'
 #!/usr/bin/env bash
-export SPOOL_DESK_BOX=box-a LANE_BOX=box-a LANE_FLEET=main LANE_HUB_CMD="$T/bin/hub" BOX_PICK_CNF="$T/cnf.yaml" LOGIN_STATE_DIR="$T/login"
+export SPOOL_ROOT="$T/spool" SPOOL_DESK_BOX=box-a LANE_BOX=box-a LANE_FLEET=main LANE_HUB_CMD="$T/bin/hub" BOX_PICK_CNF="$T/cnf.yaml" LOGIN_STATE_DIR="$T/login"
 export SPL_PRIVATE_CNF="$T/none.yaml" SPL_PRIVATE_WARN=0 LANE_CI_CMD="echo 0" LANE_QUOTA_CMD="echo" PROJ_PATH=/x/csi-spl-orc APP_PATH=/x
 do_log() { echo "$*"; }; do_require_bin() { command -v "$1" >/dev/null; }
 source "$PROJ_ROOT/src/bash/run/spl-box-pick.func.sh"; do_spl_box_pick

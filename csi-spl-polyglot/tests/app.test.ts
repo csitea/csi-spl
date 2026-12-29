@@ -29,6 +29,16 @@ test('first visit is en>nl; a pick and the swap turn both halves and are remembe
   expect(open().langs()).toEqual(['nl', 'bg'])
 })
 
+test('the table picker shows the other table', async () => {
+  const { el } = open()
+  expect(el.querySelector('td')!.textContent).toContain('I am')
+  const select = el.querySelector('select')!
+  select.value = '01-to-have'
+  select.dispatchEvent(new Event('change'))
+  await nextTick()
+  expect(el.querySelector('td')!.textContent).toContain('I have')
+})
+
 test('blocked storage does not stop the page', async () => {
   const blocked = vi.fn(() => { throw new Error('blocked') })
   vi.stubGlobal('localStorage', { getItem: blocked, setItem: blocked })

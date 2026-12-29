@@ -34,7 +34,7 @@ function faults(t: any, file: string): string[] {
 const files = readdirSync(DIR).filter(f => f.endsWith('.json'))
 const load = (f: string) => JSON.parse(readFileSync(new URL(f, DIR), 'utf8'))
 
-test('the first table is there', () => expect(files).toContain('01-to-be.json'))
+test('the two first tables are there', () => expect(files).toEqual(expect.arrayContaining(['01-to-be.json', '01-to-have.json'])))
 test.each(files)('%s is complete', f => expect(faults(load(f), f)).toEqual([]))
 test('a missing, an empty and a doubled cell are found', () => {
   const t = load('01-to-be.json')

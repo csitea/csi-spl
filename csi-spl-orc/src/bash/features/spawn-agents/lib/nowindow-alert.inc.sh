@@ -7,45 +7,53 @@
 # Outside = no parent of the process is a tmux pane. Not its agent id: what an
 # agent starts detached inherits the id of the agent, which has a window. A
 # program under another vendor program (an MCP server, a sub-agent) belongs to
-# that one. Test stand-ins (SPOOL_TEST=1, or a program below /tmp or /var/tmp)
-# are named in the log, never alerted.
+# that one. A test's stand-in (SPOOL_TEST=1 AND a program file below /tmp or
+# /var/tmp, one sign is not enough) is named in the log only, for its first hour.
 #
 # State: $SPOOL_ROOT/.nowindow/alerts.tsv, "<pid>:<start ticks> <who told:
 # alert|watchdog> <facts>", tab-separated; a row leaves it when the process does.
 
+# shellcheck source=/dev/null
+source "$(dirname "${BASH_SOURCE[0]}")/nowindow-procs.inc.sh" || return 1
+
 # "<pid>:<start ticks><TAB><facts>" per program outside tmux; 1 when the panes
 # or the processes cannot be read (no pane at all proves nothing either).
 nwa_look() {
-  local root="${LANE_PROC_ROOT:-/proc}" LANE_VENDOR_CLIS="$LANE_VENDOR_CLIS vibe-rs"
-  local panes procs pid cli name id up btime hz stand=""
+  local root="${LANE_PROC_ROOT:-/proc}"
+  local panes procs pid cli name file id up btime hz age signs stand=""
   local -a st=() pids=()
-  local -A at=() known=() cliof=() idof=() fake=()
+  local -A at=() known=() cliof=() idof=() tmp=() fake=()
   panes="$(nwc_panes)" && [[ -n "$panes" ]] || return 1
-  procs="$(_lane_vendor_procs "$root")" || return 1
+  procs="$(nwa_procs "$root")" || return 1
   while read -r pid _; do at[$pid]=1 known[$pid]=1; done <<<"$panes"
-  while read -r pid cli name; do
+  while read -r pid cli name file; do
     [[ -n "$pid" ]] || continue
     # shellcheck disable=SC2034  # known is read through the nameref of nwc_under_pane
     pids+=("$pid") known[$pid]=1 cliof[$pid]="$cli"
     ! spl_is_agent_id "${name%%@*}" 2>/dev/null || idof[$pid]="${name%%@*}"
-    ! tr '\0' '\n' 2>/dev/null <"$root/$pid/cmdline" | awk 'NR <= 2 && /^\/(var\/)?tmp\// { f = 1 } END { exit !f }' || fake[$pid]=1
+    [[ "$file" != /tmp/* && "$file" != /var/tmp/* ]] || tmp[$pid]=1
   done <<<"$procs"
   (( ${#pids[@]} )) || return 0
   while read -r pid id; do [[ -n "${idof[$pid]:-}" ]] || idof[$pid]="$id"; done < <(spool_proc_env_get "$root" SPOOL_AGENT_ID "${pids[@]}")
-  while read -r pid id; do [[ "$id" != 1 ]] || fake[$pid]=1; done < <(spool_proc_env_get "$root" SPOOL_TEST "${pids[@]}")
+  while read -r pid id; do [[ "$id" != 1 || -z "${tmp[$pid]:-}" ]] || fake[$pid]=1; done < <(spool_proc_env_get "$root" SPOOL_TEST "${pids[@]}")
   btime="$(awk '$1 == "btime" { print $2 }' "$root/stat")" hz="$(getconf CLK_TCK)"
+  age="$(cut -d. -f1 "$root/uptime" 2>/dev/null)"
   for pid in "${pids[@]}"; do
     up="$(awk '/^PPid:/ { print $2; exit }' "$root/$pid/status" 2>/dev/null)"
     [[ -n "$up" && -z "${at[$pid]:-}" ]] && ! nwc_under_pane "$root" "$up" known || continue
-    [[ -z "${fake[$pid]:-}" ]] || { stand+=" $pid"; continue; }
     read -r -a st < <(sed 's/^.*) //' "$root/$pid/stat" 2>/dev/null)
     [[ "${st[19]:-}" =~ ^[0-9]+$ ]] || continue  # it ended meanwhile
+    signs=""
+    if [[ -n "${fake[$pid]:-}" ]]; then  # an age that cannot be read excuses nothing
+      if [[ "$age" =~ ^[0-9]+$ ]] && (( age - st[19] / hz <= 3600 )); then stand+=" $pid"; continue; fi
+      signs=", carries the signs of a test but has run for more than 60 minutes"
+    fi
     cli="${cliof[$pid]}"
     case "$cli" in antigravity) cli=agy ;; vibe | vibe-rs | Vibe-CLI) cli=mistral ;; esac
     id="${idof[$pid]:-}"
-    printf '%s:%s\tpid %s, %s, %s, user %s, started %s%s\n' "$pid" "${st[19]}" "$pid" "$cli" "${id:+agent id }${id:-no agent id}" \
+    printf '%s:%s\tpid %s, %s, %s, user %s, started %s%s%s\n' "$pid" "${st[19]}" "$pid" "$cli" "${id:+agent id }${id:-no agent id}" \
       "$(stat -c %U "$root/$pid" 2>/dev/null)" "$(date -u -d "@$(( btime + st[19] / hz ))" +%FT%TZ)" \
-      "$(! grep -qE 'docker|containerd|kubepods|libpod|lxc' "$root/$pid/cgroup" 2>/dev/null || echo ', in a container')"
+      "$(! grep -qE 'docker|containerd|kubepods|libpod|lxc' "$root/$pid/cgroup" 2>/dev/null || echo ', in a container')" "$signs"
   done
   [[ -z "$stand" ]] || echo "INFO stand-ins of a test, not alerted: pid$stand" >&2
 }

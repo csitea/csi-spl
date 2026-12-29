@@ -29,7 +29,7 @@ echo x >>"$LOOKS"; n="$(wc -l <"$LOOKS")"
 cat "$PANES"
 S
 chmod +x "$T/send" "$T/panes"
-world() { rm -rf "$P" "$T/spool/.nowindow" "$L"/wd/*; mkdir -p "$P"; echo 'btime 1798500000' >"$P/stat"; : >"$T/sent"
+world() { rm -rf "$P" "$T/spool/.nowindow" "$L"/wd/*; mkdir -p "$P"; echo 'btime 1798500000' >"$P/stat"; echo '3660.50 1.00' >"$P/uptime"; : >"$T/sent"
   echo '500 c-101 lane' >"$T/panes.txt"; proc 500 1 X=1 bash; proc 501 500 SPOOL_AGENT_ID=c-101 claude --name c-101@box-a; }
 proc() { local pid="$1" ppid="$2" env="$3"; shift 3; mkdir -p "$P/$pid"; printf 'PPid:\t%s\n' "$ppid" >"$P/$pid/status"
   { printf '%s (x y) S %s' "$pid" "$ppid"; printf ' 0%.0s' {1..17}; echo " $(( ${START_S:-60} * $(getconf CLK_TCK) )) 0"; } >"$P/$pid/stat"
@@ -55,8 +55,33 @@ ok "2. the same pid with another start time is a new process: a new alert, the o
 world; n=600; for v in vibe vibe-rs grok agy codex qwen; do proc $((n++)) 1 X=1 "/opt/bin/$v"; done; proc 610 1 X=1 node /opt/lib/codex; run
 ok "3. every vendor, with no id, behind node too" '[[ $(all) == 7 && $(sent ", mistral,") == 2 && $(sent ", codex,") == 2 ]]'
 world; proc 510 501 SPOOL_AGENT_ID=c-101 claude -p x; proc 502 1 X=1 claude; proc 503 502 X=1 grok
-proc 504 1 SPOOL_TEST=1 claude; proc 505 1 X=1 node /tmp/t.x/claude; proc 506 1 X=1 bash; run
-ok "4. children belong to their agent; a test's stand-in is named in the log only" '[[ $(all) == 1 && $(sent "pid 502,") == 1 ]] && grep -q "not alerted.*504 505" "$T/out"'
+proc 504 1 SPOOL_TEST=1 /tmp/t.x/claude; proc 505 1 SPOOL_TEST=1 node /var/tmp/t.x/claude; proc 506 1 X=1 bash; run
+ok "4. children belong to their agent; a test's stand-in (both signs, 60 minutes old) is named in the log only" '[[ $(all) == 1 && $(sent "pid 502,") == 1 ]] && grep -q "not alerted.*504 505" "$T/out"'
+echo '3720.00 1.00' >"$P/uptime"; run
+ok "4. both signs, 61 minutes old: alerted, the line says it carries the signs" '[[ $(all) == 3 && $(sent "pid 50[45],.*carries the signs of a test") == 2 ]]'
+world; proc 504 1 SPOOL_TEST=1 claude /tmp/x; proc 505 1 X=1 node /tmp/t.x/claude; run
+ok "4. one sign alone (the variable, or the path) excuses nothing" '[[ $(all) == 2 && $(sent "pid 504,") == 1 && $(sent "pid 505,") == 1 && $(sent signs) == 0 ]]'
+M=/h/lib/node_modules; n=700
+while read -r v a; do  # vendor, then the command line
+  world; read -r -a c <<<"$a"; proc $((++n)) 1 X=1 "${c[@]}"; run
+  ok "11. $a: ${v/none/no alert}" 'if [[ $v == none ]]; then [[ $rc == 0 && $(all) == 0 ]]; else [[ $(all) == 1 && $(sent "pid $n, $v,") == 1 ]]; fi'
+done <<E
+codex node $M/@openai/codex/bin/codex.js
+qwen node $M/@qwen-code/qwen-code/cli-entry.js
+claude node --max-old-space-size=4096 --require x.js /opt/bin/claude
+mistral python3 -u -W ignore -m vibe
+claude env -u B VAR=1 claude -p x
+claude /h/.local/share/claude/versions/2.1.357 -p x
+grok /h/.grok/downloads/grok-1.0.122-linux-x86_64
+none vim claude.md
+none node server.js
+none node /srv/app/cli-entry.js
+none node $M/@qwen-code/qwen-code/node_modules/x/server.js
+none grep claude x
+none bash -c exec claude -p x
+none python3 -m http.server vibe
+none node
+E
 world; proc 502 1 SPOOL_AGENT_ID=c-101 claude -p x; CG=docker-1f.scope proc 503 1 X=1 claude; run
 ok "5. started detached by an agent that has a window: alerted, with that id; in a container: said" '[[ $(sent "pid 502, claude, agent id c-101") == 1 && $(sent "pid 503.*in a container") == 1 ]]'
 

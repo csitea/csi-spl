@@ -16,6 +16,7 @@
 #   6. the room holds (spl_spawn_place_no_room)
 #   7. the wait behind a pinned row of a higher priority (SPL-9956)
 # No hub, no send. RED: every check marked W1 on 09cdb900b3 (PLACE_PROJ_ROOT).
+# RED: the two SPL-8101 checks on 445481bd08.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -164,6 +165,11 @@ WINDOWS=40 room SPAWN_PLACE_ONLY_BOX=box-a; is "6. every window taken" "window c
 WINDOWS=x room; is "6. the windows could not be counted: a fault, no full box" other 15 30 "could not be counted"
 stats '{"load5": 60}' '{"load5": 60}'; room; is "6. every box past its overflow mark" "CPU overflow" 60 60 "overflow mark"
 stats '{}' '{"agents_live": 45}'; room BOX_PICK_KIND=claude SPAWN_PLACE_LEAVE_OUT=box-a; is "6. every box held by its own limits" "box limits" 60 60 "per-box limits"
+cnf '{per_box: {box-a: {max_lanes: 0}, box-b: {max_lanes: 0}}}'; stats '{}'; room
+is "6. every box at its own lane cap (SPL-8101)" "lane cap" 60 60 "at its lane cap (box-a 0/0 (cap 0/box), box-b 0/0 (cap 0/box))"
+got="$(place 'spl_spawn_place_seat_hold "$L" && echo may-pass; spl_spawn_place_seat() { jq -c ".[0]" <<<"$1"; }; spl_spawn_place_seat_past() { echo box-b; }
+  spl_spawn_place_take() { :; }; spl_spawn_place_seat_take c-001@box-a "$R" "$L"' L="$L" R="$(row claude:r7-x)" 2>&1)"
+[[ "$got" == may-pass$'\n'"INFO review seat past the lane cap hold: "* ]] && pass "6. a review seat may pass that hold, and its log line names the lane cap (SPL-8101)" || fail "6. seat past the lane cap: $got"; cnf
 
 # 7. the queue's own order: behind a pinned row of a higher priority (SPL-9956)
 stats '{}'; wrote 'spl_spawn_place_failed_silent() { :; }; spl_spawn_place_failed_hold "$R"' R="$(row claude:hand-box-b-lane '{"_pb": ["box-b"]}')"

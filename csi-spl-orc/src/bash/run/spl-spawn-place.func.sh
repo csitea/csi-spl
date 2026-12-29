@@ -1679,7 +1679,7 @@ spl_spawn_place_seat_past() {  # PLACEMENT WHY [BOX]
 # 0 = the hold WHY is one a review seat may pass: the load pick's overflow,
 # lane-cap or free-capacity hold; not the gap, the window ceiling, a cordon.
 spl_spawn_place_seat_hold() {  # WHY
-  [[ "$1" == "the fleet load target says hold"*"overflow mark"* || "$1" == "the fleet load target says hold"*"per-core lane cap"* \
+  [[ "$1" == "the fleet load target says hold"*"overflow mark"* || "$1" == "the fleet load target says hold"*"lane cap"* \
     || "$1" == "the fleet load target says hold"*"has free capacity"* ]]
 }
 
@@ -1762,7 +1762,7 @@ spl_spawn_place_seat_take() {  # HOLDER ROWS WHY
   pick="$(spl_spawn_place_seat_past "$(jq -r '.placement' <<<"$seat")" "$3" "$box")" || return 1
   [[ -z "$box" ]] || seat="$(jq -c --arg b "$pick" '._b = $b' <<<"$seat")"
   local what="CPU overflow"
-  [[ "$3" == *"per-core lane cap"* && "$3" != *"overflow mark"* ]] && what="per-core lane cap"
+  [[ "$3" == *"lane cap"* && "$3" != *"overflow mark"* ]] && what="lane cap"
   [[ "$3" == *"has free capacity"* ]] && what="no free capacity"
   do_log "INFO review seat past the $what hold: ask $(jq -r '.ask_id[0:8]' <<<"$seat") launches on the review seats' overflow mark $(spl_spawn_place_seat_overflow)% (pick $pick); every other row holds: $3$(jq -r 'if ._pp then "; it passes priority-1 row(s) \(._pp), no box has room for them (SPL-9429)" else "" end' <<<"$seat")"
   spl_spawn_place_take "$1" "$(jq -c 'del(._l, ._h, ._k, ._r, ._d, ._pp)' <<<"$seat")" || :
@@ -1800,7 +1800,7 @@ spl_spawn_place_hold_class() {  # WHY
     *DEGRADED*|*RECOVERING*|*"recovering hold"*) echo "box health" ;;
     *"has free capacity"*|*"NO ROOM ("*|*" in flight to "*) echo "no free capacity" ;;
     *"overflow mark"*|*"load mark"*|*"over its high mark"*|*"not under its load band"*) echo "CPU overflow" ;;
-    *"per-core lane cap"*|*"AT LANE CAP"*) echo "lane cap" ;;
+    *"lane cap"*|*"AT LANE CAP"*) echo "lane cap" ;;
     *"CI-busy"*|*", AT CAP"*) echo "CI cap" ;;
     *) echo "other" ;;
   esac

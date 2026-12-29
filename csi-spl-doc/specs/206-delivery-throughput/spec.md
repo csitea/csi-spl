@@ -410,10 +410,11 @@ sees the lane's files. Who writes it:
   315.8 lane-h live after the last citing commit (per box 141.0, 131.2 and
   43.6), ~1.9 slots held across the fleet.
 
-The pick counts `phase == build` only, in both caps: the per-core count
-(`counts`) and, since SPL-8319, the box's own `max_lanes` count (`now`, the
-BOX-0 row's running ids, SPL-8040), which subtracts each id whose open row on
-that box has another phase (the busiest box hits its `max_lanes` first). The CPU band and
+The pick counts `phase == build` only, in both caps. Both are judged by `now`,
+the BOX-0 row's running ids (`max_lanes` since SPL-8040, the per-core cap since
+SPL-8101), which since SPL-8319 subtracts each id whose open row on that box
+has another phase (the busiest box hits its `max_lanes` first); `counts`, the
+rows under 2 h, is used only for a box with no fresh BOX-0 row. The CPU band and
 its overflow mark (`spl-box-pick.func.sh` header) stay the real ceiling, for
 review seats too since SPL-9529.
 

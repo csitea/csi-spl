@@ -20,8 +20,11 @@
 #             the seat's own mark is the one judged, the hold class is named.
 #          8. the live cnf files carry env.box.pick.per_box as a map.
 #          9. max_lanes counts the lanes RUNNING (the box's BOX-0 row), however
-#             old their rows are; the per-core cap keeps its own count (SPL-8040).
+#             old their rows are (SPL-8040), and so does the per-core cap (SPL-8101).
 #         10. the live cnf's values for sat hold it at its cap and its floor.
+#         11. a live= list cut at 500 characters loses no lane of the count, and a
+#             stale row adds none (SPL-8101 N2).
+#         12. a hold names the cap that binds: per box, per core or both (N3).
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -94,7 +97,7 @@ cnf '{box-a: {max_lanes: 4}}'; lanes 4 0; out="$(run BOX_PICK_LANES_PER_CORE=0)"
 want "1d. the per-core cap off: max_lanes still holds" box-b 'lanes 4/4 \(cap 4/box\)'
 out="$(run BOX_PICK_REVIEW_SEAT=1)"; want "1e. a review seat keeps its lane-cap bypass" box-a
 lanes 4 32; out="$(run)"
-want "1f. every box at its cap -> hold naming both counts" hold '^pick=hold reason=every box .*lane cap \(box-a 4/4, box-b 32/32'
+want "1f. every box at its cap -> hold naming both counts and each one's cap (SPL-8101 N3)" hold '^pick=hold reason=every box with a sample is at its lane cap \(box-a 4/4 \(cap 4/box\), box-b 32/32 \(cap 1\.0/core\)\): queue'
 cnf '{box-a: {max_lanes: 0}}'; lanes 0 0; out="$(run)"; want "1g. max_lanes 0 takes no lane" box-b 'lanes 0/0 \(cap 0/box\)'
 
 # 2. min_free_gb
@@ -224,7 +227,46 @@ old 4 60 '[{"agent_id":"c-400","agent_box":"box-a","state":"live","age_s":500000
 want "9f. a stale live row the box no longer runs does not count -> picked" box-a
 cnf '{box-a: {max_lanes: 4}}'; old 4 7200; out="$(run)"
 want "9g. a BOX-0 row over 1 h old is not trusted: the rows under 2 h count, as before" box-a
-cnf; old 40; out="$(run)"; want "9h. CONTROL no own cap: the per-core cap (32) keeps its count of rows under 2 h" box-a
+cnf; old 40; out="$(run)"; want "9h. no own cap: 40 running lanes with rows 11 h old are over the per-core cap (32) too -> box-b (SPL-8101 N1)" box-b '^BOX box-a .*lanes 40/32 \(cap 1\.0/core\), AT LANE CAP: not picked'
+old 31; out="$(run)"; want "9i. CONTROL 31 running of 32 -> picked" box-a
+old 40 7200; out="$(run)"; want "9j. no fresh BOX-0 row: the per-core cap falls back to the rows under 2 h" box-a
+
+# 11. a live= list cut at 500 characters (SPL-8101 N2). cut N AGENTS [MORE]:
+# box-a runs N lanes, rows 11 h old, its BOX-0 scope cut as the box cuts it;
+# (a long prefix, so 30 lanes are enough); its load sample reports AGENTS
+# running agents, the seats included (under the 40-window ceiling)
+cut() {
+  jq -nc --argjson n "$1" --argjson more "${3:-[]}" '
+    def row($i; $a; $sc): {agent_id: $i, agent_box: "box-a", state: "live", age_s: $a, scope: $sc};
+    [range($n) | "c-\(100 + .)"] as $ids
+    | {fleet: "main", lanes: ([$ids[] | row(.; 40000; "Lane brief: x")] + [row("c-001"; 40000; "role c-001"), row("a-061"; 40000; "seat a-061 (restart x)"),
+        row("BOX-0"; 60; ("mem_kb=1 cli=claude wk=\("x" * 360) live=\(["a-061", "c-001"] + $ids | join(","))" | .[:500]))] + $more)}' >"$T/lanes.json"
+  jq -c --argjson a "$2" '.rows[0].agents_live = $a' "$T/stats.json" >"$T/s2.json" && mv "$T/s2.json" "$T/stats.json"
+}
+cut 30 32
+[[ "$(jq '[.lanes[] | select(.agent_id == "BOX-0") | .scope | length][0]' "$T/lanes.json")" == 500 ]] && pass "11. the fixture's BOX-0 scope is cut at 500" || fail "11. the fixture is not cut"
+cnf '{box-a: {max_lanes: 30}}'; out="$(run BOX_PICK_LANES_PER_CORE=0)"
+want "11a. 30 running lanes, the list cut at 500 -> 30/30, not picked" box-b '^BOX box-a .*lanes 30/30 \(cap 30/box\), AT LANE CAP: not picked'
+cut 29 31 '[{"agent_id":"c-900","agent_box":"box-a","state":"live","age_s":5000000,"scope":"Lane brief: z"}]'; out="$(run BOX_PICK_LANES_PER_CORE=0)"
+want "11b. 29 running and a stale live row: never more than the sample's agents -> picked" box-a
+cut 31 null; out="$(run BOX_PICK_LANES_PER_CORE=0)"
+want "11c. no agents_live in the sample: only rows under 2 h are added -> picked" box-a
+cut 30 32; out="$(run BOX_PICK_LANES_PER_CORE=0 BOX_PICK_REVIEW_SEAT=1)"; want "11d. a review seat keeps its bypass" box-a
+stats 1 60000000 "$ROOT"
+
+# 12. the hold names the cap that binds (SPL-8101 N3)
+cnf '{box-a: {max_lanes: 4}, box-b: {max_lanes: 2}}'; lanes 4 2; out="$(run)"
+want "12a. both at their own cap" hold '^pick=hold reason=every box with a sample is at its lane cap \(box-a 4/4 \(cap 4/box\), box-b 2/2 \(cap 2/box\)\): queue'
+cnf '{box-a: {max_lanes: 4}}'
+stats 1 60000000 "$ROOT" 60; lanes 4 0; out="$(run)"
+want "12b. mixed with a box past its overflow mark" hold 'overflow mark .* or under its lane cap \(box-a 4/4 \(cap 4/box\)\): queue'
+cnf; stats 1 60000000 "$ROOT"; lanes 32 32; out="$(run)"
+want "12c. CONTROL the per-core cap binds on both" hold 'at its per-core lane cap \(box-a 32/32, box-b 32/32; lanes_per_core 1\.0\): queue'
+got="$(bash -c '
+  source "'"$PROJ_ROOT"'/src/bash/run/spl-spawn-place.func.sh"
+  w="the fleet load target says hold reason=every box with a sample is at its lane cap (box-a 4/4 (cap 4/box)): queue the lane, spawn nothing"
+  spl_spawn_place_hold_class "$w"; spl_spawn_place_seat_hold "$w" && echo seat-may-pass' 2>&1)"
+[[ "$got" == $'lane cap\nseat-may-pass' ]] && pass "12d. the placer reads it as a lane-cap hold a review seat may pass" || fail "12d. $got"
 
 # 10. the live cnf's own values hold sat, whatever they are: at its cap and under its floor
 LC="$REPO_ROOT/csi-spl-cnf/csi-spl/all.env.yaml"

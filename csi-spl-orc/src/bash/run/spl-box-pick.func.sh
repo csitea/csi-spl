@@ -127,9 +127,10 @@
 # @description cnf env.box.pick.per_box.<box>, or the private overlay's box_pick
 # @description section for a box id this repo may not name); a box with none is
 # @description judged as above. max_lanes: its lane cap when tighter than the
-# @description per-core one ("lanes 4/4 (cap 4/box), AT LANE CAP"), judged by
-# @description the live ids of its BOX-0 row, however old a lane is (SPL-8040;
-# @description the per-core count sees rows under 2 h only). min_free_gb:
+# @description per-core one ("lanes 4/4 (cap 4/box), AT LANE CAP"). Both caps
+# @description are judged by the lanes the box runs, however old they are: the
+# @description live ids of its BOX-0 row (SPL-8040, SPL-8101); a hold names the
+# @description cap that binds. min_free_gb:
 # @description under it, or with no memory reading, nothing is placed there,
 # @description review seats and the degraded fallback included ("MEM 5.9 GB free
 # @description < 6 GB: not picked"). disk_mounts: each listed mount is judged by
@@ -296,7 +297,7 @@ spl_box_pick_run() {  # DIR
     "$(jq -r .max_age_s <<<"$cicnf")" "$LANE_BOX" "$(spl_box_ci_jobs)")"
   own="$(spl_box_limits "$cnf")" || return 1
   room="$(spl_box_room "$cnf")" || return 1
-  lcap="$(spl_box_pick_lane_cap "$cnf" "$rows")" && lcap="$(jq -c --argjson o "$own" --argjson h "$(spl_box_hwload_pick_held "$cnf" "$stats" "$rows" "$(spl_box_pick_full "$stats" "$(spl_box_pick_held "$stats" "$own")")")" --argjson u "$(spl_box_pick_agents_unk "$stats")" '. + {own: $o, held: $h, agents_unk: $u}' <<<"$lcap")" || return 1
+  lcap="$(spl_box_pick_lane_cap "$cnf" "$rows" "$stats")" && lcap="$(jq -c --argjson o "$own" --argjson h "$(spl_box_hwload_pick_held "$cnf" "$stats" "$rows" "$(spl_box_pick_full "$stats" "$(spl_box_pick_held "$stats" "$own")")")" --argjson u "$(spl_box_pick_agents_unk "$stats")" '. + {own: $o, held: $h, agents_unk: $u}' <<<"$lcap")" || return 1
   spl_box_pick_decide "$target" "$stats" "$seed" "$since" "$overflow" "$health" "$ci" "$cicnf" \
     "$(spl_box_pick_kept "$1" spl_box_pick_nokind "$rows" "${BOX_PICK_KIND:-}")" "${BOX_PICK_KIND:-}" \
     "$(spl_box_pick_kept "$1" spl_box_pick_quota "$rows" "${BOX_PICK_KIND:-}")" \
@@ -306,7 +307,7 @@ spl_box_pick_run() {  # DIR
     "$([[ -n "$(spl_box_quota_vendor_max "$cnf" "${BOX_PICK_KIND:-}")" ]] && echo true || echo false)" "$lcap" "$room"
 }
 
-# spl_box_pick_lane_cap CNF ROWS -> {"lpc": N, "lpc_str": "...", "seat": bool,
+# spl_box_pick_lane_cap CNF ROWS [STATS] -> {"lpc": N, "lpc_str": "...", "seat": bool,
 # "counts": {"<box>": live_lanes}} for the per-core lane cap (SPL-7641).
 # BOX_PICK_LANES_PER_CORE overrides cnf env.box.lanes_per_core (default 1.0;
 # 0 = off). Live task lanes come from the hub registry ROWS, excluding BOX-0,
@@ -320,7 +321,8 @@ spl_box_pick_run() {  # DIR
 # BOX_PICK_COUNT_PHASE (build | all) overrides cnf env.box.lane_cap_counts
 # (default build); all is the undo, every live lane counts again. The object
 # also carries "count": the mode used. The phase filter applies to "counts".
-# "now" is the count a box's OWN max_lanes is judged by (SPL-8040): a lane's row
+# "now" is the count both caps are judged by (SPL-8040 max_lanes, SPL-8101 the
+# per-core one; "counts" only for a box with no entry in it): a lane's row
 # is written when it starts, not while it works, so "counts" loses a lane after
 # 2 h (2026-12-15: 1 counted on a box with 20 running). It reads the box's fresh
 # BOX-0 row as spl_lane_load does: its live= ids, plus the rows written live
@@ -328,8 +330,14 @@ spl_box_pick_run() {  # DIR
 # open row on that box has a phase other than build (SPL-8319: max_lanes, the
 # cap a box hits first, counted landed and waiting lanes). No fresh BOX-0 row:
 # no entry, "counts" is used.
+# A BOX-0 scope is cut at 500 characters (spl_lane_box_report), so a long live=
+# loses ids (SPL-8101 N2). For a cut one (500 long, no clean= after live=) the
+# last id, which may be a part of one, is dropped, and the box's other live task
+# rows of any age are added, at most as many as its latest STATS sample's
+# agents_live (a plain number, never cut) has over the ids read: a stale row
+# never lifts the count past what runs. No agents_live: only rows under 2 h.
 spl_box_pick_lane_cap() {
-  local lpc="${BOX_PICK_LANES_PER_CORE-}" seat=false counts now role_rx cnt="${BOX_PICK_COUNT_PHASE-}"
+  local lpc="${BOX_PICK_LANES_PER_CORE-}" seat=false counts now run role_rx cnt="${BOX_PICK_COUNT_PHASE-}"
   [[ -n "${SPL_ROLE_SEAT_RX:-}" ]] ||
     source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh"
   role_rx="^(${SPL_ROLE_SEAT_RX}|(CLE|GRK|AGY|QWN)-00[1-3])$"
@@ -350,17 +358,24 @@ spl_box_pick_lane_cap() {
     | group_by(.agent_box)
     | map({key: .[0].agent_box, value: ([.[].agent_id] | unique | length)})
     | from_entries' <<<"${2:-{\}}" 2>/dev/null || echo '{}')"
-  now="$(jq -c --arg id "$LANE_BOX_ROW_ID" --arg role "$role_rx" --argjson max "${LANE_BOX_ROW_MAX_S:-3600}" --arg cnt "$cnt" '
+  run="$(jq -c '[(.rows // [])[] | select((.box // "") != "")] | group_by(.box) | map(max_by(.at) | {key: .box, value: .agents_live}) | from_entries' <<<"${3:-{\}}" 2>/dev/null)"
+  now="$(jq -c --arg id "$LANE_BOX_ROW_ID" --arg role "$role_rx" --argjson max "${LANE_BOX_ROW_MAX_S:-3600}" --arg cnt "$cnt" \
+    --argjson run "${run:-{\}}" --argjson recent "${LANE_RECENT_S:-7200}" '
     [(.lanes // [])[] | select((.agent_id // "") != "" and (.agent_box // "") != "" and .age_s != null and .age_s >= 0)] as $l
     | [$l[] | select(.agent_id == $id and .state == "live" and .age_s < $max)] | group_by(.agent_box) | map(min_by(.age_s)
       | . as $rep | [$l[] | select(.agent_box == $rep.agent_box and .agent_id != $id)] as $rows
       | [$rows[] | select(.age_s < $rep.age_s)] as $since
       | [$rows[] | select((.scope // "") | test("^(role |seat |seat brief:)"; "i")) | .agent_id] as $standing
       | [$rows[] | select($cnt == "build" and .state == "live" and (.phase // "build") != "build") | .agent_id] as $waits
-      | ([($rep.scope // "") | capture("(^| )live=(?<v>[^ ]*)")][0].v) as $live | select($live != null)
-      | {key: .agent_box, value: ((($live | split(",") | map(select(length > 0)))
-          + [$since[] | select(.state == "live") | .agent_id] - [$since[] | select(.state == "done") | .agent_id] - $standing - $waits)
-          | unique | map(select(test($role) | not)) | length)})
+      | ($rep.scope // "") as $sc | (($sc | length) >= 500 and ($sc | test(" clean=") | not)) as $cut
+      | ([$sc | capture("(^| )live=(?<v>[^ ]*)")][0].v // (if $cut then "" else null end)) as $live | select($live != null)
+      | ($live | split(",") | if $cut then .[:-1] else . end | map(select(length > 0)) | unique) as $ids
+      | $run[$rep.agent_box] as $up
+      | ([$rows[] | select($cut and .state == "live" and .age_s >= $rep.age_s and ($up != null or .age_s < $recent)) | .agent_id]
+          - $ids - $standing - $waits | unique | map(select(test($role) | not)) | length) as $lost
+      | {key: .agent_box, value: (($ids + [$since[] | select(.state == "live") | .agent_id] - [$since[] | select(.state == "done") | .agent_id] - $standing - $waits
+          | unique | map(select(test($role) | not)) | length)
+          + (if $up == null then $lost else [$lost, ([$up - ($ids | length), 0] | max)] | min end))})
     | from_entries' <<<"${2:-{\}}" 2>/dev/null || echo '{}')"
   jq -nc --argjson lpc "$lpc" --arg lpc_str "$lpc" --argjson seat "$seat" --arg cnt "$cnt" --argjson counts "$counts" --argjson now "$now" \
     '{lpc: $lpc, lpc_str: $lpc_str, seat: $seat, count: $cnt, counts: $counts, now: $now}'
@@ -483,14 +498,20 @@ spl_box_pick_nokind() {
 }
 
 # spl_box_pick_lane_cap_jq -> the jq def lane_cap($lc; box; cpus; max_lanes) ->
-# {n, cap, src}: of the per-core cap (by "counts") and the box's own max_lanes
-# (by "now", else "counts"), the one with the least room left. cap null: no cap.
+# {n, cap, src}: of the per-core cap and the box's own max_lanes (both by "now",
+# else "counts"), the one with the least room left. cap null: no cap. And
+# lane_cap_say(tail): the capped boxes of its input in words, by the cap
+# that binds each (SPL-8101 N3): "per-core lane cap (a 4/4TAIL)" when it is the
+# per-core one on all, else "lane cap (a 4/4 (cap 4/box), ...)".
 spl_box_pick_lane_cap_jq() {
   printf '%s' 'def lane_cap($lc; $b; $cpus; $max):
-    ($lc.counts[$b] // 0) as $n
+    (($lc.now // {})[$b] // $lc.counts[$b] // 0) as $n
     | (if $lc.lpc > 0 then (($lc.lpc * $cpus) | floor | if . < 1 then 1 else . end) else null end) as $core
-    | [{n: $n, cap: $core, src: "\($lc.lpc_str)/core"}, {n: (($lc.now // {})[$b] // $n), cap: $max, src: "\($max)/box"}
-        | select(.cap != null)] | min_by(.cap - .n) // {n: $n, cap: null, src: ""};'
+    | [{n: $n, cap: $core, src: "\($lc.lpc_str)/core"}, {n: $n, cap: $max, src: "\($max)/box"}
+        | select(.cap != null)] | min_by(.cap - .n) // {n: $n, cap: null, src: ""};
+  def lane_cap_say($tail): map(select(.lcapped)) | if all(.[]; .capsrc | endswith("/core"))
+    then "per-core lane cap (\(map("\(.box) \(.lanes)/\(.lcap)") | join(", "))\($tail))"
+    else "lane cap (\(map("\(.box) \(.lanes)/\(.lcap) (cap \(.capsrc))") | join(", ")))" end;'
 }
 
 # spl_box_pick_decide TARGET STATS SEED SINCE [OVERFLOW] [HEALTH] [CI] [CICNF] [NOKIND] [KIND] [QUOTA] [WKMAX] [CORDON] [DISK] [DISKMAX] [WKWHY] [WKSTRICT]
@@ -586,9 +607,9 @@ spl_box_pick_decide() {
          "pick=hold reason=waiting: \($kind) weekly >= \($wmax // 100)%\(if $ws and any($kinded[]; .wk == null) then " or unknown" else "" end) on \([$kinded[].box] | join(", ")) [\([$kinded[] | "\(.box) \(if .wk == null and $wy[.box].until != null then "\($kind) weekly \(unk(.box))" elif .wk == null then "unknown (no reading)" else "\(.wk)% \(if $wy[.box] != null then "\($wy[.box].src) read \($wy[.box].at | ago) ago" else "source not stated" end)" end)"] | join("; "))]: queue the lane, spawn nothing"
        elif $pick == null and $rm != null and ($seen | length) > 0 and any($seen[]; .noroom) and all($seen[]; .noroom or .lcapped or (.ovr < 100 and .cpuover)) then room_hold($seen)
        elif $pick == null and ($seen | length) > 0 and all($seen[]; .lcapped) then
-         "pick=hold reason=every box with a sample is at its per-core lane cap (\([$seen[] | "\(.box) \(.lanes)/\(.lcap)"] | join(", ")); lanes_per_core \($lc.lpc_str))\(if any($seen[]; .cpuover) then "; also past overflow mark (\($over)% of high): \([$seen[] | select(.cpuover) | "\(.box) \(.pct | floor)% >= \(.band.high * .ovr / 100 | floor)%"] | join(", "))" else "" end): queue the lane, spawn nothing"
+         "pick=hold reason=every box with a sample is at its \($seen | lane_cap_say("; lanes_per_core \($lc.lpc_str)"))\(if any($seen[]; .cpuover) then "; also past overflow mark (\($over)% of high): \([$seen[] | select(.cpuover) | "\(.box) \(.pct | floor)% >= \(.band.high * .ovr / 100 | floor)%"] | join(", "))" else "" end): queue the lane, spawn nothing"
        elif $pick == null then
-         "pick=hold reason=no box with a sample is below its overflow mark (\($over)% of its high\([$all[] | select(.ovr != $over) | ", \(.box) at its own \(.ovr)%"] | add // ""))\(if any($all[]; .capped) then " or under its CI-busy agent cap" else "" end)\(if any($seen[]; .lcapped) then " or under its per-core lane cap (\([$seen[] | select(.lcapped) | "\(.box) \(.lanes)/\(.lcap)"] | join(", ")))" else "" end): queue the lane, spawn nothing"
+         "pick=hold reason=no box with a sample is below its overflow mark (\($over)% of its high\([$all[] | select(.ovr != $over) | ", \(.box) at its own \(.ovr)%"] | add // ""))\(if any($all[]; .capped) then " or under its CI-busy agent cap" else "" end)\(if any($seen[]; .lcapped) then " or under its \($seen | lane_cap_say(""))" else "" end): queue the lane, spawn nothing"
        elif $pick.why == "over" then
          "pick=\($pick.box) reason=every box is at or above its high mark; \($pick.box) is the least past its band (\($pick.pct | floor)% on high \($pick.band.high)%, overflow \($pick.band.high * $pick.ovr / 100 | floor)%)"
        elif $pick.why == "room" then ($pick | room_why) elif $pick.why == "aim" then

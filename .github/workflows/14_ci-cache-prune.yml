@@ -1,64 +1,56 @@
-# ci: weekly prune of this repo's GitHub Actions caches (SPL-4790)
-#
-# Owner HUM-10, t1 4b50446f (poll 57648404): "A weekly prune of old Actions
-# caches". On 2026-11-04 one Go race cache of wf 10 held 6.26 GiB of the
-# repo's 10 GB cache store, and its restore filled a hosted runner's disk
-# (run 41794536858, "No space left on device"). This deletes the caches not
-# used for CACHE_PRUNE_DAYS, then the least recently used until the store
-# holds at most CACHE_PRUNE_MAX_GB, and logs each one. A deleted cache
-# regenerates on the next run that misses it: one cold build, never a red.
-#
-# The schedule deletes (DRY_RUN=0, dispatch holder c-002 on the owner's
-# weekly-prune answer); a hand dispatch is a dry run unless `dry_run` is
-# false. The decision is a named action with its own test (fake gh):
-# csi-spl-iac/src/bash/run/gh-prune-actions-caches.func.sh,
-# csi-spl-iac/src/bash/tests/gh-prune-actions-caches.tst.sh.
-#
-# Local equivalent (dry run): cd csi-spl-iac && ./run -a do_gh_prune_actions_caches
+# THROWAWAY measurement branch (SPL-9921), never merged: memory and CPU of one
+# e2e shard, of two at once, and of check:generate-heap, on a clean runner.
 name: "14 ci: weekly Actions cache prune"
 on:
-  # Monday 02:19 UTC: an odd minute, clear of the other schedules here.
-  schedule:
-    - cron: "19 2 * * 1"
   workflow_dispatch:
-    inputs:
-      dry_run:
-        description: "true: list what would go, delete nothing"
-        type: boolean
-        default: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-cache-prune
+  group: measure-spl-9921-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  prune:
-    name: Prune old and oversize Actions caches
+  measure:
+    name: "measure ${{ matrix.mode }} run ${{ matrix.rep }}"
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      actions: write   # DELETE /repos/{repo}/actions/caches/{id}
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [one, two, heapcheck]
+        rep: [1, 2]
+    defaults:
+      run:
+        working-directory: csi-spl-wui
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: do_gh_prune_actions_caches
-        working-directory: csi-spl-iac
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          package_json_file: csi-spl-wui/package.json
+          dest: ${{ runner.temp }}/setup-pnpm
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - run: pnpm install --frozen-lockfile
+      - name: nuxt generate (mock tenant)
+        if: ${{ matrix.mode != 'heapcheck' }}
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_CACHE_PRUNE_REPO: ${{ github.repository }}
-          CACHE_PRUNE_DAYS: "7"
-          CACHE_PRUNE_MAX_GB: "8"
-          # Only the schedule, or a dispatch with dry_run false, deletes: on any
-          # other event inputs.dry_run is null, and null == false is true.
-          DRY_RUN: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == false)) && '0' || '1' }}
-        run: |
-          set -euo pipefail
-          out="$(./run -a do_gh_prune_actions_caches 2>&1)" || rc=$?
-          echo "$out"
-          { echo "## Actions cache prune (DRY_RUN=$DRY_RUN)"; echo
-            echo '```'; grep -E 'delete|deleted|kept|ERROR|FATAL' <<<"$out" || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          exit "${rc:-0}"
+          NUXT_PUBLIC_USE_MOCK: "1"
+          NUXT_PUBLIC_DEFAULT_LOCALE: "en"
+          NUXT_PUBLIC_REPO_WEB_URL: "https://git.example.org/acme/spool"
+          NUXT_PUBLIC_REPO_COMMIT_PATH: "/commit/"
+          NUXT_PUBLIC_REPO_CLONE_URL: "https://git.example.org/acme/spool"
+          NUXT_PUBLIC_REPO_HELP_PATH: "/blob/master/csi-spl-doc/doc/help/"
+          WUI_TEST_PAGES: "1"
+        run: pnpm run generate >"$RUNNER_TEMP/generate.log" 2>&1
+      - name: Measure
+        env:
+          MODE: ${{ matrix.mode }}
+          REP: ${{ matrix.rep }}
+          CHROME_PATH: /usr/bin/google-chrome
+          FONTCONFIG_FILE: ${{ github.workspace }}/csi-spl-orc/src/bash/scripts/wui-e2e-fonts.conf
+        run: bash ../measure-spl-9921.sh

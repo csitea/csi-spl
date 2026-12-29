@@ -12,7 +12,8 @@
 #          a path or action not on the tree or a spool topic-pause / lane
 #          --paused flag the CLI reference and the code disagree on, a rebase
 #          rule missing from the repo CLAUDE.md or with another interval), in the
-#          tree and in a box's installed copies. Every
+#          tree and in a box's installed copies. The feature page's spec
+#          count (case 16) only WARNS: exit 0, no line within the cnf lag. Every
 #          control names the fact that broke. The sources are copied into a
 #          throwaway tree; nothing outside it is written.
 #------------------------------------------------------------------------------
@@ -274,6 +275,38 @@ plant; sed -i 's/every 5 minutes UNTIL IT IS MERGED/every 30 minutes UNTIL IT IS
 run "$T/p"; rc=$?; control "15b rebase-rule CLAUDE.md interval" "rebase-rule: CLAUDE.md says '.* every 30 minutes"
 plant; sed -i 's/every 5 minutes UNTIL IT IS MERGED/every 30 minutes UNTIL IT IS MERGED/' "$T/p/$FRAG/29-rebase-every-5-min.md"
 run "$T/p"; rc=$?; control "15c rebase-rule home interval" "rebase-rule: CLAUDE.md says '.* every 5 minutes .*the home says '.* every 30 minutes"
+
+# 16. feature-page (SPL-9910): the page's spec count against the numbered spec
+# folders. A WARN only: the exit code stays 0, and within the cnf lag nothing.
+FP=csi-spl-doc/doc/md/csi-spl.feature.md
+fp_tree() {  # <stated count or "none"> <folders>: the base plus a page and that many numbered spec
+  # folders; the base's stub spec folders (the agent docs name them) stay and count
+  plant; mkdir -p "$T/p/csi-spl-doc/specs" "$(dirname "$T/p/$FP")"
+  local i=900
+  while (( $(compgen -G "$T/p/csi-spl-doc/specs/[0-9][0-9][0-9]-*" | wc -l) < $2 )); do mkdir -p "$T/p/csi-spl-doc/specs/$i-s"; i=$((i + 1)); done
+  touch "$T/p/csi-spl-doc/specs/README.md"; mkdir -p "$T/p/csi-spl-doc/specs/not-numbered"
+  if [[ "$1" == none ]]; then echo "| **Total** | no count here |" >"$T/p/$FP"
+  else echo "| **Total cataloged features** | Across **1** feature specs (= all **$1** folders in \`csi-spl-doc/specs/\`) | **1** |" >"$T/p/$FP"; fi
+}
+# the base's own numbered spec folders; the cases below sit on top of them
+K="$(compgen -G "$T/base/csi-spl-doc/specs/[0-9][0-9][0-9]-*" | wc -l)"
+# fp_case <label> <want: none|warn> <warn fragment>
+fp_case() {
+  local n; n="$(grep -c 'WARN feature-page' "$T/out")"
+  if [[ $rc -ne 0 ]]; then fail "16 $1: exit $rc, want 0"; sed 's/^/    /' "$T/out"
+  elif [[ "$2" == none && "$n" == 0 ]]; then pass "16 $1: exit 0, no feature-page line"
+  elif [[ "$2" == warn && "$n" == 1 ]] && grep -q "WARN feature-page: $3" "$T/out"; then pass "16 $1: exit 0, $(grep -m1 'WARN feature-page' "$T/out")"
+  else fail "16 $1: want $2 '$3', got $n feature-page lines"; sed 's/^/    /' "$T/out"; fi
+}
+fp_tree "$((K + 20))" "$((K + 20))"; run "$T/p"; rc=$?; fp_case "a equal" none
+fp_tree "$((K + 20))" "$((K + 30))"; run "$T/p"; rc=$?; fp_case "b 10 behind" none
+fp_tree "$((K + 20))" "$((K + 31))"; run "$T/p"; rc=$?; fp_case "c 11 behind" warn "$FP counts $((K + 20)) spec folders, csi-spl-doc/specs has $((K + 31)) (11 behind, more than 10)"
+fp_tree none "$K"; run "$T/p"; rc=$?; fp_case "d no count" warn "$FP states no spec folder count"
+: >"$T/p/$FP"; run "$T/p"; rc=$?; fp_case "e empty page" warn "$FP states no spec folder count"
+# f. the cnf lag wins over the default, the env var over the cnf.
+fp_tree "$((K + 20))" "$((K + 23))"; mkdir -p "$T/p/csi-spl-cnf/csi-spl"; printf 'env:\n  docs:\n    feature_page_spec_lag_max: 2\n' >"$T/p/csi-spl-cnf/csi-spl/all.env.yaml"
+run "$T/p"; rc=$?; fp_case "f cnf lag 2" warn "$FP counts $((K + 20)) spec folders, csi-spl-doc/specs has $((K + 23)) (3 behind, more than 2)"
+FLEET_RULES_SPEC_LAG_MAX=3 run "$T/p"; rc=$?; fp_case "g env lag 3" none
 
 echo "== $passes/$((passes + fails)) passed"
 exit "$fails"

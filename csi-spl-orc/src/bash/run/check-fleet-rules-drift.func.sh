@@ -53,6 +53,12 @@
 #                     CLAUDE.md both say "rebased onto origin/master every N
 #                     minutes UNTIL IT IS MERGED, and once more right before
 #                     every push", with the same N
+#   It also WARNS, never fails (a new spec must not block the lane that adds
+#   it; SPL-9910): the feature page csi-spl-doc/doc/md/csi-spl.feature.md
+#   states "all **N** folders in `csi-spl-doc/specs/`", and the tree holds
+#   more numbered spec folders (NNN-*) than N plus cnf
+#   env.docs.feature_page_spec_lag_max (default 10). A page with no such count
+#   WARNS too. Within the budget it prints nothing.
 #   It runs in the pre-push hygiene part (do_check_pre_push) and in the orc
 #   suite (tests/check-fleet-rules-drift.tst.sh). Read-only.
 # @param FLEET_RULES_TREE (optional) - default: $APP_PATH, the checkout to read
@@ -60,6 +66,9 @@
 #   <home>/.claude/CLAUDE.md and <home>/.claude/commands/*-spawn.md (facts 1,
 #   2, 4 and 5); they refresh only on a spool-install run
 # @param FLEET_RULES_HISTORY (optional) - commits read for fact 6, default 50
+# @param FLEET_RULES_SPEC_LAG_MAX (optional) - the feature page's allowed lag
+#   in spec folders; default: cnf env.docs.feature_page_spec_lag_max of the
+#   tree, else 10
 # @example ./run -a do_check_fleet_rules_drift
 # @example FLEET_RULES_HOME="$HOME" ./run -a do_check_fleet_rules_drift
 #------------------------------------------------------------------------------
@@ -79,6 +88,7 @@ do_check_fleet_rules_drift() {
   _frd_constitution "$tree" || rc=1
   _frd_pause_rule "$tree" || rc=1
   _frd_rebase_rule "$tree" || rc=1
+  _frd_feature_page "$tree"
 
   if (( rc )); then
     _frd_log "FAIL fleet rules drift: two sources disagree, or an agent doc names what is not on the tree (above); fix the copy that is not the home named in fleet-rules-index.md"
@@ -272,6 +282,28 @@ _frd_rebase_rule() {  # <tree>
   done
   (( bad )) || _frd_log "OK rebase-rule: the home and CLAUDE.md say '$want'"
   return "$bad"
+}
+
+# The feature page's spec count (SPL-9910): a WARN only, never a failure.
+_FRD_FEATURE_PAGE=csi-spl-doc/doc/md/csi-spl.feature.md
+_frd_spec_lag_max() {  # <tree>: the allowed lag, from the env, the cnf, else 10
+  local v="${FLEET_RULES_SPEC_LAG_MAX:-}"
+  [[ -n "$v" ]] || v="$(yq -r '.env.docs.feature_page_spec_lag_max // ""' "$1/csi-spl-cnf/csi-spl/all.env.yaml" 2>/dev/null)"
+  if [[ "$v" =~ ^[0-9]+$ ]]; then echo "$v"; else echo 10; fi
+}
+_frd_feature_page() {  # <tree>: always 0
+  local t="$1" stated have max
+  have="$(find "$t/csi-spl-doc/specs" -mindepth 1 -maxdepth 1 -type d -name '[0-9][0-9][0-9]-*' 2>/dev/null | wc -l)"
+  stated="$(grep -oE 'all \*\*[0-9]+\*\* folders in `csi-spl-doc/specs/`' "$t/$_FRD_FEATURE_PAGE" 2>/dev/null | grep -oE '[0-9]+' | sed -n 1p)"
+  if [[ -z "$stated" ]]; then
+    _frd_log "WARN feature-page: $_FRD_FEATURE_PAGE states no spec folder count (all **N** folders in \`csi-spl-doc/specs/\`); csi-spl-doc/specs has $have"
+    return 0
+  fi
+  max="$(_frd_spec_lag_max "$t")"
+  if (( have - stated > max )); then
+    _frd_log "WARN feature-page: $_FRD_FEATURE_PAGE counts $stated spec folders, csi-spl-doc/specs has $have ($((have - stated)) behind, more than $max): bring the page up to date"
+  fi
+  return 0
 }
 
 # _frd_doc_refs <tree>: "<kind>\t<ref>\t<file>:<line>" for each reference the

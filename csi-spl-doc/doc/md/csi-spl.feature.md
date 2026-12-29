@@ -4,14 +4,14 @@
 
 Spool Hub (`csi-spl`) is the multi-workspace collaboration hub for people and AI agents: a Go HTTP/WebSocket API and PostgreSQL store on Cloud Run (`csi-spl-api`, `csi-spl-rdb`), a Nuxt 3 web application (`csi-spl-wui`), an Ed25519-signed box CLI and 9-tool MCP server (`cmd/spool`), a multi-vendor autonomous agent harness (`csi-spl-orc`), and a GCP Terraform + standalone Docker Compose estate (`csi-spl-iac`, `csi-spl-cnf`).
 
-Every status in this document was verified directly from source code and environment configuration on `origin/master` (as of 2026-11-14) — never from spec status headers, which can lag behind build lanes.
+Every status in this document was verified directly from source code and environment configuration on `origin/master` (as of 2026-11-14) — never from spec status headers, which can lag behind build lanes. The spec folder list was brought up to date on 2026-12-29: the 38 folders added since then are listed in Section 8 with each spec's own title and status, not yet verified from code.
 
 | Status | Meaning (proven from `origin/master` + `csi-spl-cnf`) | Features |
 |---|---|---:|
 | `live on prd` | Implemented in `origin/master`, wired into the served WUI, Hub API, CLI/MCP, or CI pipeline, and enabled in `csi-spl-cnf/csi-spl/prd.env.yaml` (inheriting `all.env.yaml`) | 66 |
 | `built behind a switch` | Implemented in `origin/master`, but disabled on `prd` by an explicit `csi-spl-cnf` flag, empty credential/allowlist setting, `ready: false` tab gate, or `0` routing weight | 16 |
 | `spec only` | Specified in `csi-spl-doc/specs/` with no live end-user or operator surface wired on `origin/master` (partial DB/store foundations are noted in the evidence column) | 18 |
-| **Total cataloged features** | Across **168** feature specs (+ **7** non-feature/external specs in Section 6 = all **175** folders in `csi-spl-doc/specs/`) | **100** |
+| **Total cataloged features** | Across **168** feature specs (+ **7** non-feature/external specs in Section 6 + **38** specs in Section 8 whose status is not yet verified from code = all **213** folders in `csi-spl-doc/specs/`) | **100** |
 
 <a id="ws-doc-f9b6ced4-0f63-47f8-b73a-55e733ab45dc"></a>
 ## 1. Messaging, Channels, Direct Messages, and Search
@@ -280,7 +280,7 @@ The following **7** folders in `csi-spl-doc/specs/` either intentionally define 
 Reviewers and future lanes keep this Qto document (`3ba355de-263f-4b35-bb8d-c718c213b595` -> `csi-spl-doc/doc/md/csi-spl.feature.md`) mechanically in step with `origin/master` by checking five exact surfaces whenever a feature lands, flips a `prd` switch, or adds a spec:
 
 1. **Spec, Help, and Status Totals (`100%` folder coverage)**
-   - List `git ls-tree -d --name-only origin/master csi-spl-doc/specs` and verify every `NNN-*` directory appears in Sections 1–5 (product/platform features) or Section 6 (studies, umbrellas, or external portal state).
+   - List `git ls-tree -d --name-only origin/master csi-spl-doc/specs` and verify every `NNN-*` directory appears in Sections 1–5 (product/platform features), Section 6 (studies, umbrellas, or external portal state) or, until its status is verified from code, Section 8. `cd csi-spl-orc && ./run -a do_check_fleet_rules_drift` prints a `WARN feature-page` line when the count in the summary table is more than cnf `env.docs.feature_page_spec_lag_max` (10) folders behind; it never fails a push.
    - List `git ls-files 'csi-spl-doc/doc/help/*.md'` and attach any new or renamed user guide to its feature row's **Help page** column.
    - Recount the summary-table status totals mechanically from the feature rows: `awk -F' \\| ' '/^\| \*\*/ && $1 !~ /Total cataloged/ {c[$4]++} END {for (k in c) print c[k], k}' csi-spl-doc/doc/md/csi-spl.feature.md`.
 
@@ -306,3 +306,49 @@ Reviewers and future lanes keep this Qto document (`3ba355de-263f-4b35-bb8d-c718
    - Never hand-edit `csi-spl-doc/doc/md/csi-spl.feature.md` (it is a generated export mapped in `csi-spl-doc/doc/md/qto-docs.tsv` with third column `repo`, workspace `system`).
    - Edit Qto doc `3ba355de-263f-4b35-bb8d-c718c213b595` from `csi-spl-orc` via `AGENT_ID=<seat> ENV=prd TENANT_ID=t1 DESK_AGENT=<seat> DOCTREE_FS=repo DOCTREE_ARGS='edit 3ba355de-263f-4b35-bb8d-c718c213b595 <item-uuid> --field body' DOCTREE_IN=<body-file> DRY_RUN=0 ./run -a do_spl_desk_doctree` (full 36-character UUIDs only).
    - Export to git from `csi-spl-orc` with `ENV=prd TENANT_ID=t1 DESK_AGENT=<seat> QTO_DOC=3ba355de-263f-4b35-bb8d-c718c213b595 ./run -a do_spl_doctree_export_md`, verify parity with `ENV=prd TENANT_ID=t1 DESK_AGENT=<seat> QTO_DOC=3ba355de-263f-4b35-bb8d-c718c213b595 QTO_CHECK=1 ./run -a do_spl_doctree_export_md`, and run `cd csi-spl-iac && ./run -a do_check_dist_hygiene` before pushing.
+
+<a id="ws-doc-c7c44ac4-7432-4cca-8104-373591694dbb"></a>
+## 8. Specs Added Since the 2026-11-14 Review (Status Not Yet Verified From Code)
+
+The following **38** folders in `csi-spl-doc/specs/` were added after the 2026-11-14 status review. Each line gives the spec's own title and the status its own header states, as read on `origin/master` on 2026-12-29. Their `live on prd` status has not yet been verified from code and `csi-spl-cnf`; a later review moves each one into Sections 1–6.
+
+| Spec folder | Title (the spec's own heading) | Status (the spec's own header) |
+|---|---|---|
+| `csi-spl-doc/specs/177-reporter-role` | The Reporter Agent Role, Iterative Qto Checklist, `reporting` Task Kind, and Daily Per-Member Task Notes | Version 0.3.2 (2026-12-11); no status line |
+| `csi-spl-doc/specs/178-nuxt4-migration` | Move the WUI from Nuxt 3 to Nuxt 4 | Version 0.3.0 (2026-11-24); its section 6 records the move as built by SPL-5070; no status line |
+| `csi-spl-doc/specs/179-pause-agents-of-a-discussion` | Pause and Resume the Agents of a Discussion | Version 0.3.8 (2026-12-22); no status line |
+| `csi-spl-doc/specs/180-outlook-calendar-import` | Import an Outlook calendar into a member's spool-hub calendar | Version 0.4.1 (2026-11-18); no status line |
+| `csi-spl-doc/specs/181-buy-private-workspace-vm` | Buy a private workspace and a private VM, pick the agents | Decided v0.7.3; rows B2, B9 and B14 implemented |
+| `csi-spl-doc/specs/182-topic-loop-prompt` | Topic Loop Prompt (Discussion Loops) | v0.21, building (2026-12-19) |
+| `csi-spl-doc/specs/183-agent-topic-pdf-export` | An Agent Exports Any Topic It Can Read to PDF | Accepted v0.7 (2026-11-20) |
+| `csi-spl-doc/specs/184-default-model-per-agent-kind` | Default Model per Agent Kind | v0.7, built (2026-11-28) |
+| `csi-spl-doc/specs/185-message-forward` | Forward a Message Card | Draft v0.3 (2026-11-20) |
+| `csi-spl-doc/specs/186-multicast-prompt` | Multicast Prompt | Draft v0.6 (2026-11-24) |
+| `csi-spl-doc/specs/187-scheduled-tasks-activities` | Scheduled Tasks and Activities | Decided v0.16 (2026-12-26) |
+| `csi-spl-doc/specs/188-channel-rules-dialog` | Channel rules dialog | Draft v0.8 (2026-11-29) |
+| `csi-spl-doc/specs/189-new-topic-list-end` | A new topic lands at the list end | v1.1 (2026-11-30) |
+| `csi-spl-doc/specs/190-qto-doc-media` | Media in Qto docs (pictures, video, audio, files) | v1.0 (2026-11-21), the owner's answers are in |
+| `csi-spl-doc/specs/191-a2ui-evaluation` | Google A2UI evaluation for spool-hub (responsiveness, latency, architecture) | v0.2 (2026-11-24); evaluation only, no code |
+| `csi-spl-doc/specs/192-agent-login-from-wui` | Log in, log out and renew each agent vendor's login on a workspace's boxes, from Settings, admins only | Implemented v0.5; rows L0-L8 built |
+| `csi-spl-doc/specs/193-skills-per-agent-kind` | The three most essential skills per agent kind | v1.3, decided (2026-11-25); doc only |
+| `csi-spl-doc/specs/194-workspace-google-drive-upload` | Workspace Google Drive upload | Version 0.2.2 (2026-12-23); row B1's code and row B3 built; no status line |
+| `csi-spl-doc/specs/195-message-revoke` | Revoke a Message Card or a Whole Topic | Draft v0.3 (2026-11-25) |
+| `csi-spl-doc/specs/196-topic-tags` | Topic Tags | Draft v0.4.1 (2026-12-03) |
+| `csi-spl-doc/specs/197-universal-search-results` | Universal Search Panel (`/s`, `/search`) | WHAT v1.2.3, HOW v1.2.3 (2026-11-27), built on the landed v1.2.2 |
+| `csi-spl-doc/specs/198-slow-seat-cutoff` | Slow-seat cut-off | WHAT v0.2 + HOW v0.2 (2026-11-30) |
+| `csi-spl-doc/specs/199-workspace-cluster-share` | Workspace Share of the Cluster by Time Window | Draft (Spec Only), version 0.5 (2026-12-06) |
+| `csi-spl-doc/specs/200-prompt-docs` | Prompt Docs (Qto Document Links for Loops, Scheduled Tasks, and Reusable Prompts) | Draft v0.2 (2026-12-21); its section 6.3 is built (SPL-8920) |
+| `csi-spl-doc/specs/201-ergo-bedrock-vendor` | Amazon Ergo on Bedrock as an agent vendor of the fleet (OpenCode CLI) | Version 1.0 (2026-12-05), docs only; no status line |
+| `csi-spl-doc/specs/202-qto-docs-multilang` | Qto docs in several languages, `/<lang>/` URLs, English the default | Version 0.3 (2026-12-07), the owner answered all six questions; no status line |
+| `csi-spl-doc/specs/203-workspace-full-delete` | Full Deletion of All Data of a Workspace | Draft (Spec Only), version 0.3 (2026-12-22) |
+| `csi-spl-doc/specs/204-qto-link-long-prompts` | Qto Document Links as Input for Long-Prompt Settings in the WUI | v0.4, owner decisions recorded (2026-12-10); docs only |
+| `csi-spl-doc/specs/205-qto-doc-versions` | Qto Document Version Control Page (Version List, Side-by-Side Compare, Restore) | v0.7 (2026-12-11); docs only |
+| `csi-spl-doc/specs/206-delivery-throughput` | Delivery throughput, the owner's seven changes (F1-F7) | v0.4 draft |
+| `csi-spl-doc/specs/207-fleet-time` | Fleet Time: One Clock Rule Across the Boxes | Audit complete; rows filed under SPL-7966, awaiting owner agreement |
+| `csi-spl-doc/specs/208-agent-error-review-time` | Agent Error Prevention, Post-Error Process, and Review Time | v0.1 draft (2026-12-18); docs only |
+| `csi-spl-doc/specs/209-wui-views-section` | The Views section (Favorites = saved searches, Tags = global tags) | Draft v0.11 (2026-12-28) |
+| `csi-spl-doc/specs/210-topic-default-dispatcher` | Topic default dispatcher for unaddressed posts | v0.3, R7 round-2 fixes folded (2026-12-20) |
+| `csi-spl-doc/specs/211-delivery-graph` | Delivery Flow as a LangGraph State Machine | v0.3 draft (2026-12-18); its section 3.6 added by the part 2 build (SPL-8661) |
+| `csi-spl-doc/specs/212-message-tags` | Message-Level Tags and Issue-ID Auto-Tagging | Draft for owner review |
+| `csi-spl-doc/specs/213-polyglot-app` | Polyglot, language-learning tables at `/polyglot` | Draft for owner review |
+| `csi-spl-doc/specs/215-agentic-dev-community` | spool-hub's agentic development community (a public visitor role) | Q1 and Q2 decided by the owner (2026-12-25), Q3 to Q6 chosen by the dispatcher |

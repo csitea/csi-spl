@@ -761,7 +761,8 @@ func TestChannelMoveAuditDoorControls(t *testing.T) {
 			t.Errorf("%s: a DELETE without the setting: %v", table, err)
 		}
 		err = f.pg.inTenant(ctx, f.src, func(tx pgx.Tx) error {
-			if _, e := tx.Exec(ctx, on); e != nil {
+			// as the rows' human, so rdb 0445's author_read shows the audit row
+			if _, e := tx.Exec(ctx, on+`, set_config('app.human_id', $1, true)`, f.both); e != nil {
 				return e
 			}
 			_, e := tx.Exec(ctx, del, f.src)

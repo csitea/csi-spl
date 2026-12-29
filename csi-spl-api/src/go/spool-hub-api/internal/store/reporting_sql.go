@@ -21,7 +21,9 @@ import (
 //
 //  1. one transaction, BEGIN READ ONLY: Postgres refuses any write or DDL;
 //  2. the workspace scope only (app.tenant_id), app.rls_scope cleared,
-//     never the operator scope; statement_timeout 10 s;
+//     never the operator scope; app.human_id is the signed-in human, from
+//     the session (rdb 0445: the query log shows each human their own
+//     rows); all three are transaction-local; statement_timeout 10 s;
 //  3. the text goes to Postgres through the extended protocol only, which
 //     refuses more than one statement in it;
 //  4. EXPLAIN first: every relation the plan reads must be a FORCE-RLS
@@ -47,9 +49,9 @@ const (
 )
 
 // pgScopeReportingSQL is the workspace scope, the operator scope cleared,
-// and the budget, in one statement.
+// the signed-in human and the budget, in one statement.
 const pgScopeReportingSQL = `SELECT set_config('app.tenant_id', $1, true), set_config('app.rls_scope', '', true),
-	set_config('statement_timeout', $2, true)`
+	set_config('statement_timeout', $2, true), set_config('app.human_id', $3, true)`
 
 // reportingSQLSecretColumn names the columns that keep a credential or a
 // secret's derivative: a table holding one stays out of the SQL tab whole.
@@ -63,10 +65,16 @@ const reportingSQLSecretColumn = `(hash|cipher|secret|passw|sealed|private_key)`
 // (spec 107 21.6, 21.7).
 var reportingSQLOwnerOnly = []string{"income_invoices", "commit_human_time"}
 
+// reportingSQLHumanScoped are the per-human tables the tab opens anyway,
+// because it sets app.human_id to the signed-in human: rdb 0445's query log,
+// each human reads their own rows (SPL-9928). Matched in the hub's schema
+// only, so a same-named table in another schema stays closed.
+var reportingSQLHumanScoped = []string{"sql_query_audit"}
+
 // pgReportingSQLRelations lists the relations the tab may read: FORCE-RLS
 // tables of the hub's schema with a tenant_id, minus those holding a secret
 // column, the owner-only ones ($2) and those with a per-member, per-person
-// or per-human policy (rdb 0176's hours tables read every member's rows when
+// or per-human policy, but the per-human tables of $3 (rdb 0176's hours tables read every member's rows when
 // no member is set; rdb 0255's Netvisor tables belong to one human, C7). A
 // table must also read through app.tenant_id: a table whose read policy is
 // USING (true) shows every workspace's rows (estate_deploys from rdb 0267
@@ -78,8 +86,8 @@ const pgReportingSQLRelations = `SELECT c.relname FROM pg_class c
 	  AND EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped)
 	  AND EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid AND pg_get_expr(p.polqual, p.polrelid) ~ 'app\.tenant_id')
 	  AND NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped AND a.attname ~* $1)
-	  AND NOT EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid
-	        AND coalesce(pg_get_expr(p.polqual, p.polrelid), '') || coalesce(pg_get_expr(p.polwithcheck, p.polrelid), '') ~ 'app\.(member_id|person_id|human_id)')`
+	  AND ((n.nspname = 'public' AND c.relname = ANY($3::text[])) OR NOT EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid
+	        AND coalesce(pg_get_expr(p.polqual, p.polrelid), '') || coalesce(pg_get_expr(p.polwithcheck, p.polrelid), '') ~ 'app\.(member_id|person_id|human_id)'))`
 
 // The SQL tab's refusals, each one a 4xx the admin reads.
 var (
@@ -138,7 +146,7 @@ type ReportingSQLAudit struct {
 // ReportingSQLStore is the store side of POST /v1/reporting/sql; only the
 // Postgres store has it (the memory store answers 501 through the hub).
 type ReportingSQLStore interface {
-	RunReportingSQL(ctx context.Context, tenant, query string) (ReportingSQLResult, error)
+	RunReportingSQL(ctx context.Context, tenant, human, query string) (ReportingSQLResult, error)
 	AuditReportingSQL(ctx context.Context, a ReportingSQLAudit) error
 }
 
@@ -148,10 +156,10 @@ var _ ReportingSQLStore = (*Postgres)(nil)
 // shortens it; ReportingSQLTimeout is the product's).
 var reportingSQLBudget = ReportingSQLTimeout
 
-// RunReportingSQL runs one admin query in tenant's scope, read only.
-func (s *Postgres) RunReportingSQL(ctx context.Context, tenant, query string) (ReportingSQLResult, error) {
+// RunReportingSQL runs one admin query in tenant's scope as human, read only.
+func (s *Postgres) RunReportingSQL(ctx context.Context, tenant, human, query string) (ReportingSQLResult, error) {
 	var out ReportingSQLResult
-	err := s.reportingSQLTx(ctx, tenant, func(tx pgx.Tx) error {
+	err := s.reportingSQLTx(ctx, tenant, human, func(tx pgx.Tx) error {
 		if err := reportingSQLPlanCheck(ctx, tx, query); err != nil {
 			return err
 		}
@@ -163,8 +171,8 @@ func (s *Postgres) RunReportingSQL(ctx context.Context, tenant, query string) (R
 }
 
 // reportingSQLTx is the envelope: a READ ONLY transaction in tenant's scope
-// alone, under the budget, always rolled back.
-func (s *Postgres) reportingSQLTx(ctx context.Context, tenant string, fn func(pgx.Tx) error) error {
+// alone, as human, under the budget, always rolled back.
+func (s *Postgres) reportingSQLTx(ctx context.Context, tenant, human string, fn func(pgx.Tx) error) error {
 	if err := checkTenant(tenant); err != nil {
 		return err
 	}
@@ -174,7 +182,7 @@ func (s *Postgres) reportingSQLTx(ctx context.Context, tenant string, fn func(pg
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	budget := strconv.FormatInt(max(reportingSQLBudget.Milliseconds(), 1), 10)
-	if _, err := tx.Exec(ctx, pgScopeReportingSQL, tenant, budget); err != nil {
+	if _, err := tx.Exec(ctx, pgScopeReportingSQL, tenant, budget, human); err != nil {
 		return err
 	}
 	return fn(tx)
@@ -228,7 +236,7 @@ func reportingSQLPlanCheck(ctx context.Context, tx pgx.Tx, query string) error {
 // from the catalogue in the query's own transaction.
 func reportingSQLRelations(ctx context.Context, tx pgx.Tx) (map[string]bool, error) {
 	open := map[string]bool{}
-	err := eachRow(ctx, tx, pgReportingSQLRelations, []any{reportingSQLSecretColumn, reportingSQLOwnerOnly}, func(r pgx.Rows) error {
+	err := eachRow(ctx, tx, pgReportingSQLRelations, []any{reportingSQLSecretColumn, reportingSQLOwnerOnly, reportingSQLHumanScoped}, func(r pgx.Rows) error {
 		var name string
 		if err := r.Scan(&name); err != nil {
 			return err

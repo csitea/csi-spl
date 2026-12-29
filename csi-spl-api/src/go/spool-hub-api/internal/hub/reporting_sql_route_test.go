@@ -31,7 +31,7 @@ type sqlStub struct {
 	failNext bool
 }
 
-func (s *sqlStub) RunReportingSQL(_ context.Context, tenant, _ string) (store.ReportingSQLResult, error) {
+func (s *sqlStub) RunReportingSQL(_ context.Context, tenant, _, _ string) (store.ReportingSQLResult, error) {
 	v := tenant
 	return store.ReportingSQLResult{Columns: []store.ReportingSQLColumn{{Name: "tenant_id", Type: "text"}},
 		Rows: [][]*string{{&v}}}, nil
@@ -98,13 +98,13 @@ func (x sqlEnv) stubAudits(tenant, human string) []string {
 	return out
 }
 
-// pgAudits reads the audit rows in tenant's own scope, oldest first.
+// pgAudits reads human's audit rows in tenant's scope as human (rdb 0445), oldest first.
 func pgAudits(t *testing.T, pg *store.Postgres, tenant, human string) []string {
 	t.Helper()
 	var out []string
 	ctx := context.Background()
 	err := pgx.BeginFunc(ctx, pg.Pool(), func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, tenant); err != nil {
+		if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true), set_config('app.human_id', $2, true)`, tenant, human); err != nil {
 			return err
 		}
 		rows, err := tx.Query(ctx, `SELECT error_message FROM sql_query_audit WHERE human_id = $1 ORDER BY executed_at, audit_id`, human)
@@ -258,5 +258,37 @@ func TestReportingSQLAuditFirst(t *testing.T) {
 	code, body := call(t, x.e, x.a, http.MethodPost, sqlPath, x.whoA[rbac.Admin], map[string]any{"query": "SELECT 1"})
 	if code != http.StatusInternalServerError || body["error"] != "audit_failed" || body["rows"] != nil {
 		t.Fatalf("audit down: %d %v, want 500 audit_failed and no rows", code, body)
+	}
+}
+
+// TestReportingSQLOwnQueries (SPL-9928, rdb 0445; owner HUM-10 msg
+// 1addb33c): admin A runs a query with a marker; a second admin B and the
+// owner C of the same workspace read sql_query_audit through the route and
+// see none of A's rows; A reads its own row, every column.
+// RED CONTROL: on master B and C read A's row.
+func TestReportingSQLOwnQueries(t *testing.T) {
+	x := newSQLEnv(t)
+	if x.stub != nil {
+		t.Skip("the stand-in runs no SQL; Postgres (hub-pg.tst.sh) runs this")
+	}
+	adminA, adminB, ownerC := x.whoA[rbac.Admin], seat(t, x.e, x.a, rbac.Admin), x.whoA[rbac.BizOwner]
+	marker := "SELECT 'spl9928-" + x.a + "'"
+	if code, body := call(t, x.e, x.a, http.MethodPost, sqlPath, adminA, map[string]any{"query": marker}); code != http.StatusOK {
+		t.Fatalf("A's marker run: %d %v", code, body)
+	}
+	read := `SELECT human_id, query_text, error_message, row_count FROM sql_query_audit WHERE query_text LIKE '%spl9928-%'`
+	for who, h := range map[string]string{"admin B": adminB, "owner C": ownerC} {
+		code, body := call(t, x.e, x.a, http.MethodPost, sqlPath, h, map[string]any{"query": read})
+		if rows, _ := body["rows"].([]any); code != http.StatusOK || len(rows) != 0 {
+			t.Errorf("%s reads %d of A's rows (%d %v), want 200 and none", who, len(rows), code, body)
+		}
+	}
+	code, body := call(t, x.e, x.a, http.MethodPost, sqlPath, adminA, map[string]any{"query": read})
+	rows, _ := body["rows"].([]any)
+	if code != http.StatusOK || len(rows) != 1 {
+		t.Fatalf("A reads its own row: %d %v, want 200 and one row", code, body)
+	}
+	if r := rows[0].([]any); r[0] != adminA || r[1] != marker || r[2] != "" || r[3] != "1" {
+		t.Errorf("A's own row %v, want %s, the marker, no error, 1 row", r, adminA)
 	}
 }

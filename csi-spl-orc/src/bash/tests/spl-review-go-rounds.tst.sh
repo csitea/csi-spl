@@ -18,10 +18,11 @@ reset() {
   rm -rf "$S"; mkdir -p "$B" "$S/c-002/"{inbox,archive}
   printf 'c-002@boxa %s\n' "$(date +%s)" >"$S/dispatch/lease"
   printf 'LEASE_ORCH=c-001\nLEASE_MACHINE=boxa\nLEASE_ENV=prd\n' >"$S/dispatch/lease.conf"
-  printf 'Issue: SPL-7\nEpic: SPL-1\nSpec: csi-spl-doc/specs/x\nClass: bug\nKind: simple_coding\nPriority: 2\nDiscussion: %s\n' "$D" >"$B/author.md"
+  printf 'Issue: SPL-7\nEpic: SPL-1\nSpec: csi-spl-doc/specs/157-dispatch-automation\nClass: bug\nKind: simple_coding\nPriority: 2\nDiscussion: %s\n' "$D" >"$B/author.md"
 }
 # round <k>: the briefs of round k's two halves; fail <k> <n> [reviewer] [verdict]: message n of round k
-round() { local h; for h in r7 tests; do printf 'Issue: SPL-7\nAuthor brief: %s\nTask: t-r%s\n' "$B/author.md" "$1" >"$B/r$1-$h-reviewer.md"; done; }
+# AB = the author brief named, RP = a pin of the reviewer slugs, RX = more reviewer lines
+round() { local h; for h in r7 tests; do printf 'Issue: SPL-7\nAuthor brief: %s\nTask: t-r%s\n%b' "${AB:-$B/author.md}" "$1" "${RX:-}" >"$B/${RP:-}r$1-$h-reviewer.md"; done; }
 failmsg() {
   local id="0${2}000000-0000-4000-8000-000000000000" who="${3:-g-111}" sha; sha=$(printf "$1%.0s" {1..40})
   jq -n --arg b "review: $who@boxa grok ${4:-FAIL} $sha ran: x | read: y | log: $who@boxa:/l"$'\n'"W1 a.sh:$2 is wrong"$'\nIssue: SPL-666' --arg i "$id" --arg f "$who@boxa" --arg t "t-r$1" --arg ts "2026-10-28T11:5$2:00Z" \
@@ -35,6 +36,7 @@ run() {
     for f in $RG_SOURCES; do source "$PROJ_PATH/$f.func.sh"; done
     do_spl_review_line_check() { [[ -z "${BAD:-}" || "$REVIEW_LINE" != *"$BAD"* ]]; }
     spl_spawn_q_init() { return "${QRC:-0}"; }; spl_spawn_q_rows() { echo "${QROWS:-[]}"; }
+    [[ -z "${NOTMP:-}" ]] || mktemp() { [[ "${FUNCNAME[1]}" != _spl_rounds_one ]] && command mktemp "$@"; }
     do_spl_ask_put() { :; }; do_spl_spawn_enqueue() { echo "$SPAWN_PLACE $SPAWN_CLASS $ASK_DISCUSSION" >>"$CALLS"; }
     do_spl_review_go' >"$T/out" 2>&1
 }
@@ -43,7 +45,7 @@ want() {
   local q n; q=$(cat "$S/calls" 2>/dev/null | wc -l) n=$(grep -c 'FAIL ROUNDS' "$S/sent")
   [[ $q == "$2" && $n == "$3" ]] && grep -q -- "${4:-}" "$S/sent" && pass "$1" || fail "$1: queued $q lines $n: $(grep -h 'FAIL ROUNDS' "$S/sent") $(cat "$L" 2>&1) $(tail -3 "$T/out")"
 }
-two() { reset; round 1; round 2; failmsg 1 1; failmsg 2 2; }
+two() { reset; [[ -z "${AX:-}" ]] || printf '%b' "$AX" >>"$B/author.md"; [[ -z "${AM:-}" ]] || mv "$B/author.md" "$AM"; round 1; round 2; failmsg 1 1; failmsg 2 2; }
 reset; round 1; failmsg 1 1; run; want "1. round 1: the hold note only" 0 0 "REVIEW-GO HOLD"
 two; failmsg 2 3 a-222; mv "$S"/c-002/inbox/*--3.json "$S/c-002/archive/"; run; run; F="$B/spl7-rewrite-r2.md"
 want "2. round 2, both halves in one tick, read twice: one rewrite row" 1 1 "rewrite spl7-rewrite-r2 is queued"
@@ -59,5 +61,19 @@ two; run BAD=a.sh:1; want "6. a FAIL whose line check failed counts for nothing"
 two; run QROWS='[{"placement":"claude:c003-spl7-rewrite","issue_key":"SPL-7"}]'; want "7. a rewrite in the queue: no second one" 0 1 "c003-spl7-rewrite is in the queue already"
 two; run; round 3; failmsg 3 4; echo "VERDICT 2026-10-28T11:59:00Z 09 t-r2 g-111@boxa PASS $(printf '2%.0s' {1..40}) pass" >>"$S/dispatch/verdicts.log"; run
 want "7. a FAIL withdrawn after the rewrite: no second one, told" 1 2 "a FAIL was withdrawn"
+# W1 (SPL-9993 takeover r1): the bounds of the work stay; W2: no silent end
+AM="$B/hand-boxa-author.md" AB="$B/hand-boxa-author.md" AX='Box: boxa ONLY\n' two; run; F="$B/hand-boxa-spl7-rewrite-r2.md"
+want "8a. the author's pin and Box: line stay" 1 1 "rewrite hand-boxa-spl7-rewrite-r2 is queued"
+[[ "$(cat "$S/calls")" == "claude:hand-boxa-spl7-rewrite-r2 bug $D" ]] && grep -qx 'Box: boxa ONLY' "$F" && pass "8a. its row and brief" || fail "8a. $(cat "$S/calls" "$F")"
+(cd "$PROJ_ROOT" && BRIEF_FILE="$F" bash ./run -a do_spl_brief_header_check >"$T/hc" 2>&1) && pass "8a. the pinned brief passes do_spl_brief_header_check" || fail "8a. header check: $(tail -3 "$T/hc")"
+RP=hand-boxa- RX='Kind: secret\nData: secret\nData rule: claude only\n' two; run; F="$B/hand-boxa-spl7-rewrite-r2.md"
+want "8b. the reviewer's pin stays" 1 1 "rewrite hand-boxa-spl7-rewrite-r2 is queued"
+grep -qx 'Kind: secret' "$F" && grep -qx 'Data: secret' "$F" && grep -qx 'Data rule: claude only' "$F" && pass "8b/c. Data lines stay, Kind: secret wins" || fail "8b. $(cat "$F")"
+AB="$B/gone.md" RX="Class: bug\nKind: orchestration\nDiscussion: $D\n" two; run
+want "8c. no author brief: one row" 1 1 "rewrite spl7-rewrite-r2 is queued"; grep -qx 'Kind: orchestration' "$B/spl7-rewrite-r2.md" && pass "8c. Kind: orchestration of the reviewer wins" || fail "8c. $(cat "$B/spl7-rewrite-r2.md")"
+AX='Box: boxc ONLY\n' two; run; want "8d. bound to a box, no pin: told, nothing queued" 0 1 "no placement slug pins a box"
+AB="$B/gone.md" RX="Class: bug\nDiscussion: $D\nData: customer code\n" two; run; want "8d. customer work, no author brief: told" 0 1 "its author brief cannot be read"
+AM="$B/hand-boxa-author.md" AB="$B/hand-boxa-author.md" RP=hand-boxb- two; run; want "8e. two pins: told, nothing queued" 0 1 "its briefs pin two boxes (boxa boxb)"
+two; run NOTMP=1; run NOTMP=1; want "9. mktemp refused: one line per FAIL, not every tick" 0 2 "no temp file (mktemp failed)"
 if [[ "$fails" -eq 0 ]]; then echo "ALL PASS: spl-review-go-rounds"; exit 0; fi
 echo "FAILED: $fails"; exit 1

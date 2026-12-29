@@ -22,6 +22,7 @@ _spl_review_go_rounds() {
   [[ "$2" == 0 && "$(yq -r '.env.box.review_go.fail_rounds_act' "$cnf" 2>/dev/null)" == true ]] || return 0
   declare -F do_spl_review_fail_rounds >/dev/null || source "$PROJ_PATH/src/bash/run/spl-review-fail-rounds.func.sh"
   declare -F _spl_lander_note >/dev/null || source "$PROJ_PATH/src/bash/run/spl-review-go-lander.func.sh"
+  declare -F _spl_rounds_brief >/dev/null || source "$PROJ_PATH/src/bash/run/spl-review-go-rounds-brief.func.sh"
   while IFS=$'\t' read -r -u 6 mid task _ _ line; do
     awk -v m="$mid" '$1 == "VERDICT" && $3 == m && $6 == "FAIL" { f = 1 } END { exit !f }' "$RR_V" 2>/dev/null || continue
     grep -q "^[^ ]* $mid " "$RR_LOG" 2>/dev/null || _spl_rounds_one
@@ -52,8 +53,9 @@ _spl_rounds_one() {
   (( rc == 0 || rc == 2 )) || { _spl_rounds_rec - - no-line "this FAIL counts for nothing, its line check failed (rc $rc): $(tail -n1 <<<"$why")"; return; }
   issue="$(_spl_review_fail_rounds_map "$RR_B" | awk -v t="$task" '$1 == t { print $2 }' | sort -u)"
   [[ "$issue" =~ ^[A-Z][A-Z0-9]*-[0-9]+$ ]] || { _spl_rounds_rec - - told "its FAIL rounds are not counted: the briefs here name no single issue for the task"; return; }
-  tmp="$(mktemp)" || return
-  awk 'FILENAME == ARGV[1] { if ($6 == "no-line") bad[$2]; next } !($3 in bad)' <(cat "$RR_LOG" 2>/dev/null) "$RR_V" >"$tmp"
+  tmp="$(mktemp)" || { _spl_rounds_rec "$issue" - told "its FAIL rounds are not counted: no temp file (mktemp failed)"; return; }
+  awk 'FILENAME == ARGV[1] { if ($6 == "no-line") bad[$2]; next } !($3 in bad)' <(cat "$RR_LOG" 2>/dev/null) "$RR_V" >"$tmp" ||
+    { rm -f "$tmp"; _spl_rounds_rec "$issue" - told "its FAIL rounds are not counted: $RR_V cannot be read"; return; }
   rc=0; out="$(REVIEW_VERDICTS_LOG="$tmp" REVIEW_BRIEFS_DIR="$RR_B" do_spl_review_fail_rounds "$issue" 2>&1)" || rc=$?
   n="${out%%$'\n'*}"
   if (( rc != 0 )) || [[ ! "$n" =~ ^[0-9]+$ ]]; then
@@ -82,7 +84,7 @@ _spl_rounds_unseen() {
 # _spl_rounds_rewrite: the one rewrite row of this issue and number (the
 # caller's issue, n, out, tmp), else one line to the holder
 _spl_rounds_rewrite() {
-  local slug rb ab disc cls ask rows live old
+  local slug rb ab disc cls ask rows live old pin
   slug="$(tr '[:upper:]' '[:lower:]' <<<"${issue//-/}")-rewrite-r$n"
   old="$(awk -v i="$issue" -v n="$n" '$4 == i && $5 == n && $6 == "rewrite" { print $3; exit }' "$RR_LOG" 2>/dev/null)"
   [[ "$old" != "$task" ]] || { _spl_rounds_rec "$issue" "$n" same; return; }
@@ -90,36 +92,24 @@ _spl_rounds_rewrite() {
   rb="$(grep -lsE "^Task:[[:space:]]*${task}[[:space:]]*\$" "$RR_B"/*.md | sed -n 1p)"
   ab="$(sed -nE 's/^Author brief:[[:space:]]*([^[:space:]]+).*/\1/p' "$rb" | sed -n 1p)"
   [[ -r "$ab" ]] || ab="$rb"
+  declare -F spl_spawn_q_rows >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-queue.func.sh"
+  declare -F spl_spawn_place_review_row_jq >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-place.func.sh"
+  _spl_rounds_bounds || return 0
   cls="$(_spl_lander_field "$ab" Class '(ci|refactor|bug|feature)')"
   disc="$(_spl_lander_disc "$ab" "$rb" "$task")"
   [[ -n "$cls" && "$disc" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] ||
     { _spl_rounds_rec "$issue" "$n" told "$issue has $n FAIL rounds; its rewrite is not queued: ${ab##*/} names no Class: or no whole Discussion: uuid. Queue it by hand"; return; }
-  declare -F spl_spawn_q_rows >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-queue.func.sh"
-  declare -F spl_spawn_place_review_row_jq >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-place.func.sh"
   rows="$(spl_spawn_q_init >/dev/null 2>&1 && spl_spawn_q_rows 2>/dev/null)" &&
     live="$(jq -r --arg i "$issue" --arg k "${slug%%-*}" "$(spl_spawn_place_review_row_jq)"'
       [.[] | select(rewriterow and (.issue_key == $i or (rslug | test("(^|-)" + $k + "-")))) | rslug][0] // ""' <<<"$rows" 2>/dev/null)" ||
     { _spl_rounds_rec "$issue" "$n" told "$issue has $n FAIL rounds; its rewrite is not queued: the spawn queue cannot be read. Queue it by hand"; return; }
   [[ -z "$live" ]] || { _spl_rounds_rec "$issue" "$n" rewrite "$issue has $n FAIL rounds; its rewrite $live is in the queue already, no second one"; return; }
-  ask="$(python3 -c 'import sys, uuid; print(uuid.uuid5(uuid.NAMESPACE_URL, "spl-review-go-rounds:" + sys.argv[1]))' "$slug")"
-  if _spl_rounds_brief >"$RR_B/$slug.md.tmp" && mv -f "$RR_B/$slug.md.tmp" "$RR_B/$slug.md" &&
-    ASK_ID="$ask" ASK_KIND=task ASK_FROM="$holder@$(_spl_review_go_here)" ASK_TOPIC="dispatch-$slug" ASK_DISCUSSION="$disc" ASK_SUMMARY="REWRITE $issue after $n FAIL rounds" do_spl_ask_put &&
+  ask="$(python3 -c 'import sys, uuid; print(uuid.uuid5(uuid.NAMESPACE_URL, "spl-review-go-rounds:" + sys.argv[1]))' "$slug")" || ask=
+  slug="${pin:+hand-$pin-}$slug" # a pin stays (W1); the ask id and the queue search go by the bare slug
+  { _spl_rounds_brief >"$RR_B/$slug.md.tmp" && mv -f "$RR_B/$slug.md.tmp" "$RR_B/$slug.md"; } ||
+    { _spl_rounds_rec "$issue" "$n" told "$issue has $n FAIL rounds; its rewrite $slug is not queued: its brief $RR_B/$slug.md cannot be written. Queue it by hand"; return; }
+  if [[ -n "$ask" ]] && ASK_ID="$ask" ASK_KIND=task ASK_FROM="$holder@$(_spl_review_go_here)" ASK_TOPIC="dispatch-$slug" ASK_DISCUSSION="$disc" ASK_SUMMARY="REWRITE $issue after $n FAIL rounds" do_spl_ask_put &&
     ASK_ID="$ask" SPAWN_CLASS="$cls" SPAWN_PLACE="claude:$slug" ASK_DISCUSSION="$disc" do_spl_spawn_enqueue; then
     _spl_rounds_rec "$issue" "$n" rewrite "$issue has $n FAIL rounds: its rewrite $slug is queued (ask $ask, brief $RR_B/$slug.md). Queue no takeover"
   else _spl_rounds_rec "$issue" "$n" told "$issue has $n FAIL rounds; its rewrite $slug was not queued (ask $ask). Queue it by hand"; fi
-}
-
-# _spl_rounds_brief: the brief; quoted, no line of a finding reads as its header
-_spl_rounds_brief() {
-  local f m kind; kind="$([[ "$ab" == "$rb" ]] || _spl_lander_field "$ab" Kind '[a-z0-9_]+')"
-  printf '# Lane brief: REWRITE of %s after %s failed review rounds\n\nIssue: %s\nIssue-Role: own\n' "$issue" "$n" "$issue"
-  for f in Epic Spec Priority Topic; do grep -m1 "^$f:" "$ab"; done
-  printf 'Class: %s\nKind: %s\nDiscussion: %s\nTask: dispatch-%s\n' "$cls" "${kind:-complex_coding}" "$disc" "$slug"
-  printf 'Report to: the CURRENT dispatch lease holder (LEASE_CMD=show ./run -a do_spl_dispatch_lease), kind result, on the Task above.\n\n'
-  printf '## Do\nWrite the change anew from origin/master on a NEW branch. The old branch and the findings below are input only: never patch, rebase or push the old branch. Spec 208 rules: at most about 200 changed lines, tests included (more: send the holder a split), the 5-line Author-Summary, the red test first.\n\n'
-  printf '## Inputs, Outputs, Edge cases, Touched modules, Red test\nThose of the first brief, %s; every finding below is an edge case with its own test.\n\n## The failed rounds\n' "$ab"
-  sed -n '2,$p' <<<"$out"
-  while read -r m; do printf '\nReview msg %s:\n' "$m"; { _spl_rounds_body "$m" | grep . || echo '(not on this box)'; } | sed 's/^/> /'; done < <(
-    awk 'FNR == NR { if ($1 == "round") t[substr($3, 6)]; else if ($1 == "withdrawn:") w[$4]; next } $6 == "FAIL" && ($4 in t) && !($3 in w) && !d[$3]++ { print $3 }' <(printf '%s\n' "$out") "$tmp")
-  printf '\n## Hand-over\nPush your review branch only, do_spl_review_ready, READY to the holder, then /exit-clean.\n\n## Do NOT\nPush master; force-push; post in any topic; edit a prompt or a Qto doc.\n'
 }

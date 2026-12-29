@@ -1,6 +1,6 @@
 import type { ComputedRef, Ref } from 'vue'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
-import { ISSUE_STATUSES, PRIO_DEFAULT, isTopKind, normalizeIssue, type EpicSummary, type Issue } from '~/utils/issues.mjs'
+import { ISSUE_STATUSES, PRIO_DEFAULT, isTopKind, normalizeIssue, type EpicSummary, type Issue, type IssueField } from '~/utils/issues.mjs'
 import { deadlineToLocalInput, localInputToDeadline } from '~/utils/issues-view.mjs'
 import { ISSUE_ATTRS, emptyIssueAttrs, filledIssueAttrs } from '~/utils/issue-attrs'
 import { deadlineOverdue, issueCalendarHref } from '~/utils/issue-calendar-link.mjs'
@@ -126,7 +126,14 @@ function useTextInputs(o: IssueDetailFormOpts, draft: IssueDraft, createIssue: (
     if (!o.saveError.value) void o.poke({ text: value, before, where: { issue: true, issueKey: key } })
     return !o.saveError.value
   }
-  return { detailTitleEdit, onDraftInput, onTitle, onDescriptionSubmit, onDescriptionDraft, saveDescription }
+  /* SPL-9355: one of the open issue's 11 fields, alone; '' clears it. By key: the
+     issue may be closed over a text still being typed */
+  async function saveField(key: string, field: IssueField, value: string, before: string) {
+    const stored = await o.save(key, { [field]: value })
+    if (stored) void o.poke({ text: value, before, where: { issue: true, issueKey: key } })
+    return stored
+  }
+  return { detailTitleEdit, onDraftInput, onTitle, onDescriptionSubmit, onDescriptionDraft, saveDescription, saveField }
 }
 
 /* the kind, priority, labels and deadline inputs */

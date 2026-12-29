@@ -9,4 +9,5 @@ export type IssuesApi = ReturnType<typeof useSpoolApi>
 export type IssuesLive = ReturnType<typeof useLive>
 /* the open picker: which list, on which row (bulk: every checked row) */
 export type IssuePickerMenu = { kind: string, key: string, bulk?: boolean }
-export type IssueSave = (key: string, body: Record<string, unknown>) => Promise<void>
+/* resolves true when the hub stored it */
+export type IssueSave = (key: string, body: Record<string, unknown>) => Promise<boolean>

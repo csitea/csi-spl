@@ -9,7 +9,7 @@ import { useMsgShortcutsOn } from '~/composables/useMsgShortcuts'
 import { useIssueMenu, type IssueMenuTarget } from '~/composables/useIssueMenu'
 import { issueTarget } from '~/composables/useIssueActConfirm'
 import type { IssueMenuItem } from '~/components/IssueRowMenu.vue'
-import type { IssuesApi } from '~/composables/issuesPageTypes'
+import type { IssueSave, IssuesApi } from '~/composables/issuesPageTypes'
 import { useScheduledTasksDialog } from '~/composables/useAddToNote'
 
 /**
@@ -35,7 +35,7 @@ export type IssueCtxMenuOpts = {
   openMenu: (kind: string, issue: Issue, ev?: Event) => void
   askAction: (action: 'archive' | 'delete', tg: IssueMenuTarget) => void
   askDelete: (issue: Issue) => void
-  save: (key: string, body: Record<string, unknown>) => Promise<void>
+  save: IssueSave
   loadComments: (issue: Issue | null) => Promise<void>
   sendToDiscussion: (issue: Issue, text: string) => Promise<void>
 }

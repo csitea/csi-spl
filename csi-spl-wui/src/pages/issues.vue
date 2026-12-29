@@ -808,8 +808,8 @@
           <div v-if="creating && !isTopKind(draft.kind)" class="issues-new-attrs">
             <IssueAttrInput v-for="f in ISSUE_ATTRS" :key="f + newSeq" v-model="draft.attrs[f]" :field="f" @submit="onDescriptionSubmit" />
           </div>
-          <!-- SPL-9355: the 11 fields, read only; on a phone they fold with the description -->
-          <LazyIssueFields v-if="detail && !creating && !isTopKind(detail.kind)" v-show="!phoneFolded.desc" :issue="detail" />
+          <!-- SPL-9355: the 11 fields, each edited in place; on a phone they fold with the description -->
+          <LazyIssueFields v-if="detail && !creating && !isTopKind(detail.kind)" v-show="!phoneFolded.desc" :key="detail.key" :issue="detail" :save="saveField" @failed="showPart('desc')" />
           <p v-if="saveError" class="issues-error" role="alert" data-test="issues-save-error">{{ t(saveError, { reason: saveReason }) }}</p>
           <button v-if="creating" type="button" class="btn issues-detail-create" data-test="issues-create" :disabled="busy || !draft.title.trim()" @click="createIssue">{{ busy ? t('issues.creating') : t('issues.create') }}</button>
         </div>
@@ -1482,7 +1482,7 @@ const {
 /* the issue form's inputs and the new-issue draft: composables/useIssueDetailForm */
 const {
   draft, activeAssignee, activeReviewer, activeLabels, form, parentDiscussions, detailCalendarHref, detailOverdue, detailOrDraft, createIssue, resetDraft,
-  detailTitleEdit, onDraftInput, onTitle, onDescriptionSubmit, onDescriptionDraft, saveDescription,
+  detailTitleEdit, onDraftInput, onTitle, onDescriptionSubmit, onDescriptionDraft, saveDescription, saveField,
   toggleKind, editKind, onDetailPriority, applyDeadline, removeLabel, removeLastLabel,
   subtasks, subtaskOpen, loadSubtasks, onSubtaskCreated, openParent,
 } = useIssueDetailForm({
@@ -1641,7 +1641,6 @@ function hold(issue: Issue) {
   refreshEpics()
   if (detail.value && detail.value.key === issue.key) detail.value = issue
 }
-
 async function save(key: string, body: Record<string, unknown>) {
   busy.value = true
   saveError.value = ''
@@ -1650,11 +1649,13 @@ async function save(key: string, body: Record<string, unknown>) {
     keepOrDrop(key, data)
     /* SPL-2034: a calendar open in this tab reads its deadlines again */
     if ('deadline' in body) window.dispatchEvent(new Event(CALENDAR_CHANGED_EVENT))
+    return true
   } catch (e) {
     /* SPL-1643: an epic with open issues closes only once confirmed */
     const open = epicCloseOpenCount(e)
     if (open !== null) epicClose.value = { key, body, count: open }
     else saveError.value = failKey(e)
+    return false
   } finally {
     busy.value = false
   }

@@ -86,9 +86,11 @@ ticked, and **Reverse** to flip the direction.
   modal on tablets and computers, a full screen on a phone.
 - **The fields under the description**: an open issue or subtask lists its five
   required attributes and the six items of its Definition of Done, each with its
-  value or *To be defined*. They are read only there; section 7 says how a value
-  is given. On a phone they fold with the **Description**. An epic or a feature
-  has none.
+  value or *To be defined*. Click or tap a value to change it, and leave it to
+  save: each is saved alone, and one you empty reads *To be defined* again.
+  **Type** is a pick. If a save fails, your text stays. An archived issue, or a
+  role that may not edit issues, only shows them. On a phone they fold with the
+  **Description**. An epic or a feature has none.
 - **The title**: it stands in the same coloured band as the title of an open
   discussion, on two lines at most; on a phone the round **Back** button starts
   the band. Tap or click the title to read all of it and to change it; press

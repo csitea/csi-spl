@@ -3,7 +3,7 @@
 **Status**: Q1 and Q2 decided by HUM-10 (2026-12-25); closed-by-default allow-list, channel open mark, `csitea` tag, one visitor channel and one community agent decided by HUM-10 (2026-12-27); the 7 days, the agent's limits and model key, and Q3 to Q6 chosen by the dispatcher, open to his change · **Epic**: `SPL-61` · **Issue**: `SPL-9036` · **Discussion**: csitea `#spool-hub-biz` `438266c1-907d-4b83-9e90-2075ea9ad3e4`
 **Builds on**: [077 demo users](../077-demo-users/spec.md), [025 tenant RBAC](../025-spool-tenant-rbac/spec.md), [010 social auth](../010-spool-social-auth/spec.md), [019 LinkedIn auth](../019-spool-auth-linkedin/spec.md), [074 operator workspace](../074-operator-workspace/spec.md), [075 docs section](../075-docs-section/spec.md), [116 public front page](../116-public-front-page/spec.md).
 
-Docs only (`../README.md` section 2, rule 4): this spec builds nothing; every FR is **Planned**, except FR-01 (the role, rdb 0441: section 4.1), which is built.
+Docs only (`../README.md` section 2, rule 4): this spec builds nothing; every FR is **Planned**, except FR-01 (the role, rdb 0441: section 4.1) and the gate and fence of FR-02 (section 4.2, points 1 and 2), which are built.
 
 ## 0. The owner's words (HUM-10, verbatim)
 
@@ -94,7 +94,7 @@ Every control is enforced in the hub; hiding a button in the WUI is never the co
 
 **FR-01**: rdb + `rbac.Defaults` seed `community_visitor` (in `rbac.Exclusive`, omitted from `RoleIDs` and `memberRoles`) with **only** `topics.read`, `notes.send`, and `docs.read`. It holds **no** `agents.*`, `files.write`, `channels.*`, `topics.manage`, `issues.*`, `members.*`, `self.keys`, `tenant.settings`, `docs.write`, `docs.namespaces`, `hours.*`, `costs.*`, or DM permissions (Q3-A).
 
-**Built (L1, first part, SPL-9036)**: `rbac.CommunityVisitor` and `0441_community_visitor_role.sql`. The role holds a set alone (rdb 0201's trigger, extended), and `memberRoles` drops every `rbac.Exclusive` role, so no member route offers or grants it. It opens no sign-in and seats nobody. Not built yet: `communityGate`, `channels.community_open` and the route walk (the rest of L1), and `communityFenced` (L2). Until they are, the role must be given to nobody: a holder would read `t1` like a member. It is not the member role `visitor` of `SPL-9220`, which an admin grants.
+**Built (L1, first part, SPL-9036)**: `rbac.CommunityVisitor` and `0441_community_visitor_role.sql`. The role holds a set alone (rdb 0201's trigger, extended), and `memberRoles` drops every `rbac.Exclusive` role, so no member route offers or grants it. It opens no sign-in and seats nobody. The gate and the fence are built too (section 4.2, point 4). Not built yet: `channels.community_open` and the route walk (the rest of L1). Until L2 and L3 are built, the role must be given to nobody. It is not the member role `visitor` of `SPL-9220`, which an admin grants.
 
 ### 4.2 Closed-by-default gate and workspace fence (FR-02)
 
@@ -109,6 +109,13 @@ Every control is enforced in the hub; hiding a button in the WUI is never the co
    - **CLI / box socket (`GET /v1/ws`, `internal/hub/ws.go:137`, `cmd/spool/main.go`)**: requires a box key or `self.keys`; it is not on the allow-list, so a visitor's session gets the one 404 refusal from `communityGate` before the socket's own 401/403 could answer.
    - **MCP (`internal/mcp/mcp.go`)**: stdio/box-key door; `community_visitor` has no box key and cannot open it.
    - **Embed (`internal/hub/embed_visitor.go:26-34`)**: requires `auth.EmbedBearer`; the `/v1/embed/*` routes are not on the allow-list, so a `community_visitor` cookie session gets the one 404 refusal.
+
+4. **Built (L1, second part, SPL-9036)**, `internal/hub/community_gate.go`:
+   - `communityGate` wraps the mux; `communityAllowedRoutes` holds the health, version, sign-in, sign-out, own profile and own avatar rows of section 4.3 and nothing else. `GET /api/v1/auth/session` and `PUT /api/v1/auth/preferences` stay off it until their answers stop naming closed features (`issues_view`, `hours_reading`); every `t1` reading route stays off it until its filter is built (L2, L3).
+   - The gate asks for the caller's role in the main workspace (`authMainTenant`, `t1`), whatever workspace the request names.
+   - **The fence is a second wall.** On a route that is not listed, `access()` (`communityFenced`) and `store.AuthHooks.Member` treat a `community_visitor` seat as no membership. The gate may hold "no seat" for up to 5 s after a seat was granted on another hub instance; in that window the visitor gets the route's own non-member refusal (401 or 403), not the one 404, and no data. The seat is also no membership outside `t1`, and anywhere while the community is off: `Options.CommunityEnabled` is false, and no cnf key feeds it yet.
+   - **A role read that fails** answers 503 to a signed-in caller on a route that is not listed, a member included, for that request; the web page keeps its state on a 503. The listed routes, box keys and signed-out callers do not depend on the read.
+   - **Cost**: no database read for a member while the store's 5 s membership cache is warm. A cold entry costs one read, which a view route then reuses and a write route does not. "No seat" is kept 5 s per person.
 
 ### 4.2a HUM-10's two gates: the one open channel and the `csitea` deny tag (FR-02a)
 

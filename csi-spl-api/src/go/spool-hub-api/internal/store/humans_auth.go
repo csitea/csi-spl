@@ -10,6 +10,7 @@ import (
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/auth"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/blob"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/rbac"
 )
 
 // AuthHooks adapts Humans to the sign-in package's hooks (010 T012/T013):
@@ -246,10 +247,11 @@ func (a AuthHooks) OwnAvatar(ctx context.Context, humanID string) ([]byte, error
 	return b, nil
 }
 
-// Member reports membership; any lookup error fails the door closed.
+// Member reports membership; any lookup error fails the door closed. A
+// community_visitor is a member on the routes listed for it only (specs/215).
 func (a AuthHooks) Member(ctx context.Context, humanID, tenant string) (bool, error) {
-	_, err := a.H.MemberRole(ctx, humanID, tenant)
-	if errors.Is(err, ErrNotFound) {
+	role, err := a.H.MemberRole(ctx, humanID, tenant)
+	if errors.Is(err, ErrNotFound) || (err == nil && role == rbac.CommunityVisitor && !rbac.CommunityRoute(ctx)) {
 		return false, nil
 	}
 	return err == nil, err

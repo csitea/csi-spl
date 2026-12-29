@@ -1,7 +1,7 @@
 # Spec 157: Dispatch Automation — Deterministic Execution of Mechanical Dispatch Procedures
 
 **Feature ID**: `157-dispatch-automation` · **Status**: Draft v0.8 · **Epic**: SPL-2398 · **Issue**: SPL-3392  
-**Created**: 2026-10-25 · **Updated**: 2026-12-28 (v0.28: section 4.17, an issue whose next part nobody queued is named to the dispatch holder, SPL-9829; v0.27: section 4.16, the LangGraph checkpointer in the hub's Postgres, SPL-9155; v0.26: section 4.15, no author lane on a box over its high mark while another is under its band, SPL-9730; v0.25: section 4.15, no box stays under its band while a row can start: shorter rounds, an unknown start holds only its row and its box, SPL-9730; v0.24: section 4.5, a job a priority 1 row waits on counts as priority 1, SPL-9674; v0.23: section 4.14, a start that failed does not hold the queue, SPL-9542; v0.22: section 4.13, starts on another box go side by side, SPL-9542; v0.21: section 4.5, strict priority order for every row, SPL-9674; v0.20: section 4.11, one run reads the slow parts once and starts several lanes from it, and an acked row holds only itself, SPL-9542; v0.19: section 4.12, a discussion past 9 messages of its requester has an agreed goal, SPL-9594; v0.18: section 4.11, a box under its load band is filled, several starts a run with no gap, SPL-9542; v0.17: section 4.10, a box at its window ceiling stops only its own rows, and no box gets a 41st window, SPL-9352 part 2; v0.16: section 4.9, a row whose lane already runs never holds the spawn queue, SPL-9543; v0.15: section 4.7, free CPU decides, not the load average, SPL-9353; section 4.8, an ordinary row skips the launch gap on a box measured idle, SPL-9352; 2026-12-24 v0.14: section 4.2, a row that cannot be judged is held, SPL-9342; v0.13 2026-12-20: section 4.3, a spawn-reply ends a placing row, the take re-reads its ask after the ack, SPL-8624; 2026-11-28 v0.12: section 4.2, the key never releases a shared row, never placed = held, a far lane = held until its review branch lands, SPL-6735; v0.11: section 4.2, a shared-issue row is judged by its own pushes, SPL-6721; v0.10: section 4.1 retired, spec 150 section 3.4.2 row B14, SPL-6622; v0.9: section 4.2, a held row alarms and is no supply, SPL-5897; v0.8: section 4.2, the dependent queue row, SPL-5874; v0.7 2026-11-14: section 4.1, the owner's prio word, SPL-5524; v0.6 2026-10-25: cross-vendor review feedback from `c-220@sat` resolving Z1–Z3) · **Lead**: a-213 · **Placement slug**: `c002-spec-157-dispatch-automation`  
+**Created**: 2026-10-25 · **Updated**: 2026-12-29 (v0.29: section 4.19, the plan that every box takes its own jobs every 5 minutes, in code, SPL-9977; v0.28: section 4.17, an issue whose next part nobody queued is named to the dispatch holder, SPL-9829; v0.27: section 4.16, the LangGraph checkpointer in the hub's Postgres, SPL-9155; v0.26: section 4.15, no author lane on a box over its high mark while another is under its band, SPL-9730; v0.25: section 4.15, no box stays under its band while a row can start: shorter rounds, an unknown start holds only its row and its box, SPL-9730; v0.24: section 4.5, a job a priority 1 row waits on counts as priority 1, SPL-9674; v0.23: section 4.14, a start that failed does not hold the queue, SPL-9542; v0.22: section 4.13, starts on another box go side by side, SPL-9542; v0.21: section 4.5, strict priority order for every row, SPL-9674; v0.20: section 4.11, one run reads the slow parts once and starts several lanes from it, and an acked row holds only itself, SPL-9542; v0.19: section 4.12, a discussion past 9 messages of its requester has an agreed goal, SPL-9594; v0.18: section 4.11, a box under its load band is filled, several starts a run with no gap, SPL-9542; v0.17: section 4.10, a box at its window ceiling stops only its own rows, and no box gets a 41st window, SPL-9352 part 2; v0.16: section 4.9, a row whose lane already runs never holds the spawn queue, SPL-9543; v0.15: section 4.7, free CPU decides, not the load average, SPL-9353; section 4.8, an ordinary row skips the launch gap on a box measured idle, SPL-9352; 2026-12-24 v0.14: section 4.2, a row that cannot be judged is held, SPL-9342; v0.13 2026-12-20: section 4.3, a spawn-reply ends a placing row, the take re-reads its ask after the ack, SPL-8624; 2026-11-28 v0.12: section 4.2, the key never releases a shared row, never placed = held, a far lane = held until its review branch lands, SPL-6735; v0.11: section 4.2, a shared-issue row is judged by its own pushes, SPL-6721; v0.10: section 4.1 retired, spec 150 section 3.4.2 row B14, SPL-6622; v0.9: section 4.2, a held row alarms and is no supply, SPL-5897; v0.8: section 4.2, the dependent queue row, SPL-5874; v0.7 2026-11-14: section 4.1, the owner's prio word, SPL-5524; v0.6 2026-10-25: cross-vendor review feedback from `c-220@sat` resolving Z1–Z3) · **Lead**: a-213 · **Placement slug**: `c002-spec-157-dispatch-automation`  
 **Related Specs & Docs**:  
 - [SPEC-spool-fleet-roles.md](../../doc/md/SPEC-spool-fleet-roles.md) (Fleet roles, 3-minute SLA, routing rules, lease failover, owner go gates, and asks ledger)  
 - [spec 060 Role Rotation](../060-role-rotation/spec.md) (Hourly rotation, standby states, handoff files)  
@@ -949,6 +949,218 @@ Asked for by the reflection of 2026-12-27 (SPL-9787, row 2): SPL-9602 had part 1
 - **Off until switched on**: the cron runs dry (the list in its log) until the dispatch `lease.conf` says `NEXT_PART_DRY_RUN=0`, the orchestrator holder's call. A dry run writes no state, so the first note comes 2 h after the switch.
 - **Not covered**: the state is the box's own, so after the lease moves the new box waits its 2 h and may name an issue again the same day. A review branch given up under a subject that never landed hides its issue for up to 72 h. An issue whose last part landed without closing it is named too: its status is wrong.
 - **Tests**: `spl-issue-next-part.tst.sh`; the reflection's list `spl-reflection-gather.tst.sh` sections 16 to 16d; the cron row `install-box-crons.tst.sh`.
+
+### 4.19 PLAN: every box takes its own jobs every 5 minutes, in code (SPL-9977)
+
+**Status**: a plan, nothing of it is built. The owner (HUM-10, t1 `b6081470`, 2026-12-29) sees it first. His words: "new jobs MUST BE TAKEN EVERY 5 MIN , BUT THERE SHOULD BE A GUARD / GATE WHICH prevents the boxes from overloading" (`9663bc2b`); "must done in code and NOT as prompt" (`4d820663`); "the guard should be the box'es orchestrator" (`bb4f766e`); the start program "works on every machine with a box orchestrator role" (`55967088`); "we MUST REFACTOR THE TAKING IN OF NEW JOBS" (`8b271164`).
+
+File and line numbers are those of master `ad737f6135`. `<box-a>`, `<box-b>` and `<box-c>` are the three boxes of today, `<box-d>` the fourth one that is to join.
+
+#### 4.19.1 The target in six rules
+
+1. Every 5 minutes each box looks at itself and takes jobs from the one queue on the hub until the load that is coming reaches the low mark of its band.
+2. It takes any row it may run, whoever queued it and wherever. No role is needed to start a job.
+3. Priority decides the order. A row that cannot start on this box holds nothing back on this box.
+4. Fixed limits stop new starts in code: load, memory, disk, heat, windows. No agent can lift them.
+5. The box's own orchestrator can stop new starts on its own box, for 10 minutes at a time. It picks nothing and starts nothing.
+6. One claim on the hub decides who has a row.
+
+Today one box, the holder of the orch role, starts jobs for all; the others start only what was queued on them (`spl-spawn-place:475`).
+
+#### 4.19.2 Two defects that would defeat the plan
+
+- **One box cannot start anything from its own queue run.** The placer counts agent windows on `/tmp/tmux-<its own uid>/default` (`spl-spawn-place:2095`) and not on the box's configured tmux server (`SPOOL_TMUX_SOCKET`, `spool-env.inc.sh:602`). On `<box-b>` the placer's user and the owner of the tmux server are two users, so the count fails and the run ends with "the agent windows could not be counted" (`spl-spawn-place:1775`). In its log all 36 room holds are this one, 29 of them on 2026-12-29 from 08:08Z to 08:36Z, while that box held the orch role and so was the one that had to start jobs for the whole fleet. Row J1 comes first for this reason.
+- **There is no heat check.** `grep -rliE 'temperature|thermal|coretemp' csi-spl-orc/src csi-spl-orc/lib csi-spl-api/src csi-spl-utl/src --include=*.sh --include=*.go` finds no file. "HW THROTTLE" is load and pressure, not degrees. Row J9 adds it.
+
+#### 4.19.3 Every reason a queued row does not start now
+
+"Stays" = one test in the new `can_run_here`; "limit" = a fixed limit of the box; "guard" = the orchestrator's stop; "dropped" = the rule goes.
+
+| # | reason | where | who clears it today | in the plan |
+|---|---|---|---|---|
+| 1 | nobody holds the orch role | `spl-spawn-place:427` | the lease, or an agent | dropped |
+| 2 | the holder's box is off or logged out | same | an agent moves the role | dropped |
+| 3 | the row was queued on another box, or here under 10 min ago | `spl-spawn-place:475` | the holder's box | dropped |
+| 4 | a start on a far box is refused: the sender is no longer the holder | `spawn-remote.sh:423` | nobody, it is sent again | dropped: no far starts |
+| 5 | an earlier run is still going | `spl-spawn-place:427` | code | stays: one run a box |
+| 6 | windows could not be counted | `spl-spawn-place:1775` | nobody | fixed (J1) |
+| 7 | 40 agent windows | `spl-spawn-place:1827` | code | limit |
+| 8 | the wait after the last start | `spl-spawn-place:1983` | code | dropped: the coming load counts instead |
+| 9 | 3 starts a run, 3 in flight a box | cnf `fleet_load.fill` | code | dropped: the coming load counts instead |
+| 10 | load over the high mark, or in the band | `spl-spawn-place:2248`, `do_spl_box_pick` | code | limit |
+| 11 | CPU idle under 15 %, lanes per core, `max_lanes` | cnf `pick.room`, `lanes_per_core` | code | dropped: one load rule |
+| 12 | memory or disk too low | `spl-spawn-place:2248` | code | limit |
+| 13 | HW THROTTLE | `spl-box-hwload.func.sh` | code, 2 good readings | memory pressure is a limit; CPU pressure is dropped |
+| 14 | box DEGRADED, RECOVERING or silent | `spl-spawn-place:2248`, `spl-spawn-place:4177` | code | dropped: a box that runs its round is up |
+| 15 | CORDONED | `spl-box-cordon:32` | the agent on the box that wrote it: `off` removes a local file only | guard, 10 min, own box only |
+| 16 | the cordon of the CPU guard | `cpu-guard-cron.sh` | code | limit (the same load mark) |
+| 17 | the box is leaving (`box.leave`) | `spawn-window.sh:379` | a person | stays |
+| 18 | PRIO-01 first | `spl-spawn-place:715`, again at the claim `spl-spawn-claim:89` | code, when the row starts | dropped as a hold; it is the order |
+| 19 | the priority barrier and its 120 min grace | `spl-spawn-place:895`, `spl-spawn-claim:138` | code | dropped as a hold; it is the order |
+| 20 | a review or landing may pass, or not | `spl-spawn-place-land-pass`, `-land-places`, `spl-spawn-place:1611` | code | dropped: nothing left to pass |
+| 21 | the class shares (bands) pick another row | `spl-spawn-place:1196` | code | dropped as a gate, stays in the share report |
+| 22 | `After:` not landed | `spl-spawn-after:453` | code; for a shared issue only the box that ran the lane can tell (`spl-spawn-after:380`) | stays, read from master and the hub only |
+| 23 | pinned to another box (`hand-<box>-` in the slug) | `spl-spawn-place:3744` | an agent queues it anew | stays, as a field of the row |
+| 24 | the brief is not on this box | `spl-spawn-place:3681` | code, or an agent copies it | dropped: the brief is always on the hub |
+| 25 | no brief or no placement: handed to the holder | `spl-spawn-place:618` | an agent | dropped: refused at the enqueue |
+| 26 | the workspace is not known, or never runs on this box | `spl-spawn-place:3950` | an agent edits the brief | stays, as a field; unknown is refused at the enqueue |
+| 27 | vendor out of quota, or its CLI missing | `spl-spawn-place:2248`, `spl-spawn-place:3641` | code | stays, per vendor |
+| 28 | a review by the author's own vendor | `spl-spawn-place:3143` | code (next vendor) | stays |
+| 29 | secret work and the vendor | `spl-spawn-place:3290` | code | stays, never relaxed |
+| 30 | the login ended | the login check sets no hold; on 2026-12-29 an agent wrote a cordon | an agent | stays, in code, per vendor |
+| 31 | the discussion is paused | `spl-spawn-place:2755` | a person | stays |
+| 32 | the work window of refactor rows | `spl-work-windows:301` | code | stays |
+| 33 | archived topic, closed epic, closed issue | `spl-spawn-place:2790`, `spl-spawn-place:2897`, `spl-spawn-place:2909` | code declines it | stays, read once before the claim |
+| 34 | the start failed here | `spl-spawn-place-failed:164` | code, 10 min | stays: this row, this box |
+| 35 | 5 starts failed in a row | `spl-spawn-place-failed:71` | code, 10 min | stays: this box takes nothing for one round |
+| 36 | claimed and never started | `spl-spawn-place-acked:54`, `spl-spawn-place:1746` | code | stays, simpler (4.19.6) |
+| 37 | the hub is silent | `spl-spawn-place:517` | code | stays |
+
+At 09:30Z that day 49 of the 50 queued rows carried reason 18 for one single priority 1 row, which had started by then.
+
+**What agents do by hand today**: name the pin in the slug; write the `After:` line; set and lift cordons; copy briefs; queue again a row that was refused; hand over the role. After the plan two are left: queueing a row (code checks it and fills its fields) and the 10-minute stop.
+
+#### 4.19.4 The round of one box
+
+A box cron, every 5 minutes, a different minute on each box, under one lock. It needs no agent, no session and no login. Today the 5-minute check is a job inside an agent's session and stops with it: on `<box-b>` 240 of 553 slots from 2026-12-27 11:30Z to 2026-12-29 09:32Z have no line of it (count by that box's orchestrator). A round starts no new job after its 4th minute; the rest waits for the next round.
+
+1. **Stop?** A valid stop of this box's orchestrator: write the line, end.
+2. **Limits.** Read load, memory, disk, heat, windows. One is over: write which, end. An unreadable load, memory, disk or window count ends the round too, and is told as a defect.
+3. **Room.** Starts allowed = (low mark - load now - load already coming) / load of one start, rounded up. One start counts as 2 of load5 for 10 minutes (cnf `load_per_start`, `coming_min`; measured 0.76 to 2.21, 4.11).
+4. **Queue.** One read of the hub. No answer: end, nothing starts.
+5. **Order.** Priority first (a row that a priority 1 row waits on counts as 1); in one priority trunk red, landing, review, takeover, then new work; then a place given by hand; then the oldest. Trunk red counts as priority 1 and is its first.
+6. **For each row, until the room is used:** `can_run_here` answers yes, or the first reason that says no; a no is written down and the next row goes. Yes: claim, read the limits again, start here, write the result to the row.
+7. **Report.** One line in the box's decision log and on the hub: load, room, started, and **for every row not started the reason on this box**. It is written also when the round ended at step 1, 2 or 4. The queue view shows it per box. Today 274 of 312 lines "under the band, a job waits" on `<box-b>` say "none-seen", because only the placer's own log knows the reason.
+
+`can_run_here` is one function with one list of tests, the "stays" rows of 4.19.3. A new rule is a new line in that list, never a new hold.
+
+#### 4.19.5 The guard
+
+**In code, no agent can lift it** (per box in cnf or the hub's fleet load setting):
+
+| input | takes nothing when |
+|---|---|
+| load5 in % of the cores | over the box's upper mark: 80, 85 and 90 % on `<box-a>`, `<box-b>`, `<box-c>` |
+| free memory | under `min_avail_gb` (8 GB, a box may set more), or memory pressure over 5 (`psi_mem_max`) |
+| free disk | under the box's `min_free_gb` |
+| heat | hottest core within 10 °C (a proposal) of the critical value its chip reports; no sensor = not judged, said in the report |
+| agent windows | 40 |
+
+It takes jobs again in the first round that reads everything under its mark. Between the low and the upper mark it starts nothing and is not "stopped".
+
+**The orchestrator's stop**: `BOX_STOP_CMD=on|off|show`, on its own box only, at most 10 minutes, a reason required, renewed by calling it again. It ends by itself, so a silent, logged-out or out-of-quota orchestrator never keeps a box empty. No other box can set or needs to lift it. A stop renewed for over 30 minutes is told to the dispatch holder.
+
+**Load that is already running**: the CPU guard (`cpu-guard-cron.sh`, a cron, every minute) stays the one that sheds. It sets and lifts its own marker from the load; no agent asks another box to. Two things are added (J14, J15):
+
+- **Test slots follow the load.** Over the upper mark: 1 slot, in the same minute. Under the low mark for 30 minutes: one more, up to the box's maximum. After two stops in an hour the wait is 60 minutes. The gate reads the number the guard wrote; `SPOOL_BOX_GATE_SLOTS` becomes the maximum. On its own this controls little: 10 of 28 raises on `<box-b>` were followed by a stop within 30 minutes.
+- **All heavy work takes a slot**, not only the gate: WUI builds, Go test runs, browser runs, started through one wrapper. 7 of 38 stops on `<box-b>` came with the slots already at 1, and 14 name a WUI build. Heavy work started past the wrapper is found by its process name, named in the guard's line and counted as a used slot; it is not killed.
+
+**What the intake cannot do**: it limits starts only. On 2026-12-29 `<box-a>` went from 59 to 166 % of its cores in 5 minutes with 5 agents and no more. That is work of running lanes (test runs); the CPU guard sheds it, no intake rule can.
+
+#### 4.19.6 One row, one box; and what happens when something is gone
+
+The hub already locks the row for the claim and refuses a second box (`ask_held`, `fleet_ask_od.go`). One gap: a second claim by the **same** id is accepted, so a hand start by the box's orchestrator and its round can both take a row. The claim gets the condition "only while queued" (J6), and the two extra reads around it go.
+
+| case | what happens |
+|---|---|
+| nobody holds the orch or dispatch role | every box goes on taking jobs. New supply, alarms and hand-offs wait |
+| a box is off | the others go on. Rows that may run only there wait and are named after 60 min; nothing moves them silently |
+| a box dies between claim and start | its row goes back in line after 30 min without a beat, when the hub has no lane for it. Risk: a box cut off from the hub, not dead, may have started it: then two lanes run; the hub refuses the second "placed", the lane has to be ended |
+| a login ended, or ends within 20 min | rows of that vendor do not start on that box; rows of the others do; the box starts again in the first round after the login reads good. No hand step |
+| every vendor of a box is out | the box stays empty and says so |
+| the hub is silent | nothing starts, because nothing can be claimed. Running lanes go on |
+| the box's orchestrator is gone | nothing changes for starts |
+
+#### 4.19.7 Where a job may run is a field of the row
+
+| field | values | set by |
+|---|---|---|
+| `only_box` | empty (any), or one box with a reason | the enqueue |
+| `workspaces` | names the hub knows; unknown = refused at the enqueue | the enqueue, from the discussion |
+| `data_class` | `none`, `personal`, `secret` | the enqueue, from the kind and the markers of the data rule |
+| `after` | issue keys | the enqueue, slugs resolved to keys |
+
+Today the workspace is parsed from free text: of the 400 briefs of the last 3 days that were read, 18 gave a word that is no workspace, alone or beside a real one (`context` 13, `deletion` 4, `topic` 1). A wrong word can keep a row off a box, or hide that it must stay off.
+
+**Never relaxed, and closed when in doubt**: a row of a workspace on a box's `never_workspaces` never runs there; an unknown workspace runs on no box with such a list; secret work never goes to agy or qwen, on any box, in any fallback; a box with an allow list (`<box-d>`) runs only what is on it.
+
+**Review, landing, trunk red** are ordinary rows with a place in the order (4.19.4, step 5). The rules of a review (another vendor than the author's, two seats for a priority 1 change) stay as they are; they decide what is queued, not when it starts.
+
+#### 4.19.8 What goes
+
+| part | lines now | estimate after |
+|---|---|---|
+| `spl-spawn-place*.func.sh` (11 files) | 5647 | about 1300 |
+| `spl-spawn-claim`, `-after`, `-brief-fetch`, `-brief-missing` | 1189 | about 450 |
+| together | 6836 | about 1750 |
+
+Gone: the holder's fleet run and the home placer as two ways; far starts and their flights; the gap, its skip and its report; PRIO-01 and the barrier as holds, the grace, the exemptions, the passes for reviews and landings and the count of free places; the pin in the slug; the cordon set for another box. `spawn-remote.sh` keeps issue, pause and restore requests and loses the queue's starts. The "after" figures are an estimate, no code was written to test them. Supply, work groups and alarms move out of the placer to the holder's own cron; about 400 of the lines move and do not vanish.
+
+#### 4.19.9 The morning of 2026-12-29 on the plan, on paper
+
+Load5 in % of the cores, from the hub's box samples (one per 5 min); low mark 70 % on all three as the assumption. 50 to 65 rows were queued all morning; how many of them each box might run was not recorded, so the starts are upper bounds.
+
+| UTC | what was | what the plan would have done |
+|---|---|---|
+| 05:55 | `<box-b>` 39 %, `<box-a>` 52 %, `<box-c>` off since 05:54 | `<box-b>` takes 4, `<box-a>` 2 |
+| 06:00 to 06:50 | `<box-b>` 52 to 63 %; `<box-a>` 51 to 74 %, over 80 % from 06:35 | `<box-b>` 1 to 3 a round while under 70 %; `<box-a>` 1 or 2 when under 70 %, none from 06:30 (in its band, then over its mark) |
+| 06:55 to 07:10 | `<box-b>` falls from 35 to 20 %; pressure flag 07:00 to 07:02, cordon by hand 07:08 | 5 to 7 a round until the login has under 20 min left (07:11) |
+| 07:11 to 07:40 | `<box-b>` 15 to 26 %, its Claude login ends 07:31 | **no Claude job starts**; only rows of other vendors, few in this queue. `<box-a>`, over its mark until 07:25, takes 1 or 2 from 07:30 if its login was good then (not known) |
+| 07:40 to 08:33 | `<box-b>` 5 to 12 %; `<box-a>` up to 169 %, then 28 to 51 % from 08:10; `<box-c>` off | **`<box-b>` stands empty also on the plan**, and so does `<box-a>` from 08:10: the login was read good again only at 08:33 and 08:40 |
+| 08:33 to 08:40 | login good on `<box-a>` 08:33, `<box-b>` 08:40; `<box-c>` back at 35 % | `<box-a>` takes 4, `<box-c>` 3, `<box-b>` 8, in the first round after each |
+| 08:40 to 09:25 | `<box-b>` 6 to 15 % until 09:20, cordon lifted by hand 08:52, 3 starts refused, lower rows held for rows pinned elsewhere | `<box-b>` fills up to its low mark in two or three rounds, by about 08:55 instead of not at all by 09:30 (45 %) |
+
+So the plan wins the time before 07:11 and after 08:40. **It does not win 07:40 to 08:40 on `<box-b>`**: with no login there is nothing to start. That hour needs the login to be copied or renewed before it ends (SPL-9889, being landed), and is the second thing to finish. The low mark itself was missed in all 49 samples of `<box-b>` from 05:30Z to 09:30Z, also before the cordon.
+
+Not known: how long one start takes on the box itself. The serve log shows starts under a minute apart, so 8 starts may need two rounds; J8 measures it.
+
+#### 4.19.10 Build rows
+
+Each lands alone, at most about 200 changed lines, and has its own switch in cnf `env.box.intake` (per box), so going back is one value. SPL-9956 rule 1 (a pinned row holds on its own box only) is taken as given.
+
+| row | what | red test (fails on master) | back |
+|---|---|---|---|
+| J1 | the window count reads the box's configured tmux server | placer user and tmux owner differ, 3 windows: master says "could not be counted" | revert |
+| J2 | **every box's run takes any row it may run**, not only rows queued on it; the holder sends no start to a box whose own run is on | a row queued on box A, holder on A, room on B: B starts it, once; two boxes at once: one start | `any_row: false` |
+| J3 | order per box: a row that cannot start here holds nothing here, in the placer and at the claim | priority 1 `After:` not landed, priority 2 pinned elsewhere, priority 3 free: 3 starts. Priority 1 that can start here and one place: it goes first | `order_here: false` |
+| J4 | the round writes its line and the reason of every row it did not start, from the cron; the session watch ends | one row each with `After:`, a pin, a missing login, no room: each has its own reason, none says "none-seen"; no agent session: the line is still there | `reasons: false` |
+| J5 | the orchestrator's stop (10 min, own box); a cordon from another box no longer holds; login ended or ending is a test per vendor | a stop of 11 min old holds nothing; login ended: a claude row waits, an agy row starts; good again: starts with no hand step | `own_stop: false` |
+| J6 | hub: the claim takes a row only while it is queued | two claims with one id at once: master accepts both | the field left out of the call |
+| J7 | hub and rdb: the four fields of 4.19.7 | a put with an unknown workspace is refused; the four read back | fields unused |
+| J8 | the 5-minute round: fill to the low mark in one run, no gap, no cap of 3; it logs the time of each start | 25 cores at 6 %, 20 rows: 8 or more starts booked in two rounds; none once the coming load is at the low mark | `round: false` |
+| J9 | the limits in one function, with heat | one case per limit just over and just under; no sensor: said, not stopped | `limits: old` |
+| J10 | the enqueue fills the fields; old rows are read from their slug and brief until they are gone | "topic #x" in a Topic line gives no workspace `topic`; no brief on the hub: refused | `fields: false` |
+| J11 | `can_run_here` reads the fields; data rules as tests | the full table of box x workspace x data class x vendor; every forbidden pair is a no with each other switch on and off | `fields: false` |
+| J12 | a claim of a dead box goes back in line; supply, groups and alarms leave the placer | claim, no beat for 31 min, no lane: back; a beat or a lane: kept | revert |
+| J13 | an alarm in code: a box under its low mark for 15 min with room and a row it may run | such a box: one line that names the cause; none while its login is out, that has its own line | off |
+| J14 | the CPU guard sets the test slots from the load | one minute over the mark: 1 slot; 29 min under: unchanged, 31: one more; two stops in an hour: 60 min | `slots_by_load: false` |
+| J15 | one wrapper: builds, Go tests and browser runs take a slot | a build and a gate at once with 1 slot: the second waits; a build past the wrapper: named and counted | `heavy_slots: false` |
+| J16 | `<box-d>` joins (4.19.11) | a row outside its allow list never starts there | its `any_row: false` |
+| D1 to D8 | delete what 4.19.8 lists, one rule with its tests a row, 7 days after its replacement is on everywhere | the tests of J1 to J15 stay green | revert |
+
+D rows only delete, so they may pass 200 lines: about 5000 with nothing new to judge. That is a wish against the brief's limit, stated here. J1 to J5 give the owner most of what he asked for; J1 and J2 first. J14 and J15 touch other files than the rest and can be built beside them.
+
+**Risk of the half-built state**: between J2 and D1 the old and the new way run side by side. The claim keeps one row to one lane; what may happen is one start too many on a box when both count the same room.
+
+**Not in this plan**, named by the orchestrators' analysis of 2026-12-29: raising a lane's memory limit by rule, offering a pinned row to another box, ending left-over processes, cheaper timer jobs. Each needs its own issue.
+
+#### 4.19.11 What the fourth box needs first
+
+It is another person's PC. In this order: that person's yes; its join (it is in no `LEASE_PRIORITY*` list of `lease.conf`, and need not be: starting jobs takes no role); its own login or the login copy (SPL-9889); a box orchestrator in a tmux window; a band and an upper mark, low at first; J11 with its **allow list**. Which workspaces it may work for is the owner's answer. Until he gives it: t1 rows with `data_class` `none` at most, never a customer's workspace, nothing secret.
+
+#### 4.19.12 Earlier orders of the owner that this changes
+
+For a form, before J3 is built. The recommended answer to each is yes.
+
+| order | what it says | in the plan |
+|---|---|---|
+| 2026-12-17, relayed in `f8f86835`, `774bda5a` | nothing below priority 1 starts while a priority 1 row is not started | **changed**: only on a box where that priority 1 row can start. There it goes first, then others if there is still room |
+| `4097729f`, `9b05df65` | no priority 3 while a 1 or 2 is queued | **changed** the same way; `d02b43dd` and `9edd5141` already say so for a row that cannot start |
+| `fd876ec6`, `877622f3` | after 120 min a stuck row no longer holds the others | **not needed**: it never holds them |
+| `b6af3cf9`, `f60f6faa`, `97a923c5` | when a review or a landing may pass a priority 1 row | **not needed**: with room all start, the priority 1 row first; without room none does |
+| poll `7e32770e` | a wait between two starts on one box | **changed**: no wait, the load that is coming is counted |
+
+Kept: trunk red first (`53e2a77c`), reviews and takeovers before new work of the same priority (`67117faf`, `a7adc444`), a blocker counts as priority 1 (`5eeda7af`), what may be paused for a priority 1 row (`98ac9978` and SPL-9746), the data rules.
 
 ---
 

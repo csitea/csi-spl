@@ -84,6 +84,7 @@ spl_spawn_place_fill_ticks() {  # HOLDER [home]
 # judged those.
 spl_spawn_place_fill_keep() {  # ALL ROWS
   SPAWN_PLACE_FILL_KEPT_P1="${SPL_SPAWN_P1_AHEAD:-}"
+  [[ -z "${SPAWN_PLACE_ORDER_HERE:-}" ]] || SPAWN_PLACE_FILL_KEPT_P1=""  # SPL-9990: every row was judged
   SPAWN_PLACE_FILL_KEPT="$(jq -c --slurpfile a <(printf '%s' "$1") '($a[0] | map({key: .ask_id, value: .placement}) | from_entries) as $p
     | map(._p = $p[.ask_id])' <<<"$2")"
 }

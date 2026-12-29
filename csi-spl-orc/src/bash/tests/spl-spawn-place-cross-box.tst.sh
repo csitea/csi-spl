@@ -827,6 +827,12 @@ one18 a-row; touch "$T/hub/down"; out="$(tick box-b "${E18[@]}" 2>&1)"; rm "$T/h
 [[ ! -s "$T/launch.log" ]] && pass "18g the hub is silent: nothing starts" || fail "18g: $out | $(got18)"
 cnf18 ''; printf 'box_pick:\n  - box-b any_row=true\n' >"$T/ov18.yaml"; one18 a-row; out="$(tick box-b "${E18[@]}" SPL_PRIVATE_CNF="$T/ov18.yaml" 2>&1)"
 [[ "$(got18)" == "box-b box-b a-row" ]] && pass "18j the switch in the private overlay's box_pick item counts too" || fail "18j: $out | $(got18)"
+for c18 in true false; do  # 18k SPL-9990: the switch order_here, a priority 1 row whose brief is on box-a only
+  cnf18 "box-b: {any_row: true, order_here: $c18}"; one18 a-row; rm "$T/box-b/briefs/a-row.md"; queue15 box-a "$G2" claude low-row; brief box-b low-row
+  jq -c --arg i "$G1" 'map(.priority = (if .ask_id == $i then 1 else 3 end))' "$T/hub/main.json" >"$T/h18" && mv "$T/h18" "$T/hub/main.json"
+  out="$(tick box-b "${E18[@]}" 2>&1)"; want="box-b box-b low-row"; [[ "$c18" == true ]] || want=""
+  [[ "$(got18)" == "$want" ]] && pass "18k order_here $c18: box-b starts '${want##* }' past a priority 1 row it cannot start" || fail "18k $c18: $out | $(got18)"
+done
 cnf18 'box-a: {any_row: true}, box-b: {any_row: true}'; one18 a-row
 tick box-a "${E18[@]}" >"$T/18a" 2>&1 & tick box-b "${E18[@]}" >"$T/18b" 2>&1 & wait
 [[ "$(grep -c . "$T/launch.log")" == 1 && "$(field "$G1" state)" == "done" ]] && pass "18h both boxes at once: one start" || fail "18h: $(got18) | $(tail -4 "$T/18a") | $(tail -4 "$T/18b")"

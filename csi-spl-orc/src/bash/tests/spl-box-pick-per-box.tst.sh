@@ -148,6 +148,8 @@ stats 1 60000000 "$ROOT"; lanes 2 0; cnf '{box-a: {any_row: true}}'
 out="$(run)"; want "5b. CONTROL any_row alone changes no pick" box-a
 out="$(run BOX_PICK_OWN_RUNS=box-a)"; want "5b. BOX_PICK_OWN_RUNS=box-a -> box-b" box-b '^BOX box-a .*  OWN RUN takes its rows itself: not picked'
 cnf '{box-a: {any_row: maybe}}'; out="$(run)"; want "5b. a bad any_row is a bad limit: not picked" box-b 'any_row is not true or false'
+cnf '{box-a: {order_here: true}}'; out="$(run)"; want "5b. CONTROL order_here changes no pick (SPL-9990)" box-a
+cnf '{box-a: {order_here: maybe}}'; out="$(run)"; want "5b. a bad order_here is a bad limit" box-b 'order_here is not true or false'
 
 # 6. the private overlay
 stats 1 60000000 "$ROOT"; lanes 2 0

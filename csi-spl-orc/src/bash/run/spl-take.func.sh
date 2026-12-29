@@ -63,6 +63,11 @@
 # @description line, now or deferred: TAKE-PAUSED, exit 0, nothing in take.log
 # @description and no TAKE_NOTIFY note. A deferred run that wakes to a pause
 # @description stops the same way. A pause that cannot be read takes as before.
+# @description Only a seat that holds its role takes (SPL-9992, cnf
+# @description env.box.role_holder_gate, spl_role_holder_gate): a role seat
+# @description (001-003) that no fresh lease names on this box is refused, one
+# @description FATAL line naming the holder, nothing posted. A deferred run was
+# @description checked when it was started.
 # @param ENV (required) - dev, prd or self (passed on to do_spl_desk_reply)
 # @param TENANT_ID (required) - the workspace of the topic
 # @param DESK_AGENT (required) - the taker's agent id (its desk)
@@ -86,6 +91,9 @@ do_spl_take() {
   # spec 165 3.3 (SPL-4344): a watcher seat is read-only, read from the chain
   declare -F spl_watcher_refuse >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh"
   spl_watcher_refuse do_spl_take || return 1
+  declare -F spl_role_holder_gate >/dev/null || source "$PROJ_PATH/lib/bash/funcs/spl-desk-lease-gate.func.sh" || return 1
+  declare -F spl_asks_proven_id >/dev/null || source "$PROJ_PATH/src/bash/run/spl-asks-open.func.sh" || return 1
+  spl_role_holder_gate do_spl_take || return 1  # SPL-9992
   spl_lease_init || return 1
   local agent="${DESK_AGENT:-}" to="${DESK_TO:-}" task="${DESK_TASK:-}" plan="${TAKE_PLAN:-}"
   local box="${TAKE_BOX:-$(spl_desk_box_default)}" f="$LEASE_DIR/take.log"

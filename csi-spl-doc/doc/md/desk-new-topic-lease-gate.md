@@ -87,6 +87,28 @@ human-to-human gate (exit 9), and it is independent of the first-reply rules:
 - The read is the seat's own desk box (`hub-tail --json`), so another
   machine's seat's answer is not seen (section 3).
 
+### 2.2 Starting jobs and taking posts: only the seat that holds its role (SPL-9992)
+
+Owner HUM-10, t1 75e345ae, answer 2e63ead1. `do_spl_spawn_enqueue` and
+`do_spl_take` call `spl_role_holder_gate` first. The switch is cnf
+`env.box.role_holder_gate`, `off` until it is turned on for the fleet.
+
+| caller, with no lease that names it on this box and is at most 180 s old | enqueue | take |
+|---|---|---|
+| dispatcher (002, 003) | refused | refused |
+| orchestrator (001), a row pinned to no box or to its own | passes | refused |
+| orchestrator (001), a row pinned to another box | refused | refused |
+| a lane, a human, a cron job (review GO, land train, placer) | not asked | not asked |
+
+- The caller is its proven id, the tmux window it runs in, never `ASK_BY` or
+  `DESK_AGENT`. The dispatch and the orch lease both count.
+- A refusal is one FATAL line that names the holder and the age of the lease;
+  nothing is queued or posted. Switch off, or no lease file: one INFO line.
+- The lease is read once, at the start: a role that moves during the call, or
+  before a deferred take line is posted, does not stop it.
+- Not covered: `do_spl_spawn_group_put`, which queues through its own path.
+- Test: `csi-spl-orc/src/bash/tests/spl-role-holder-gate.tst.sh`.
+
 ## 3. Edges
 
 - The topic is read from the seat's own desk box (`spool hub-tail`), and the

@@ -117,6 +117,12 @@
 # @description when the discussion has no priority, and by the less urgent of
 # @description the two when both are set, so a brief never ranks a row above
 # @description its discussion and a P2 brief in a P1 discussion is not a P1.
+# @description Only the seat that holds its role queues (SPL-9992, cnf
+# @description env.box.role_holder_gate, spl_role_holder_gate): a dispatcher
+# @description (002, 003) without the dispatch lease is refused, and an
+# @description orchestrator (001) without the orch lease for a row pinned to
+# @description another box (one FATAL line naming the holder, nothing queued). A
+# @description lane, a human and a cron job are not asked.
 # @param DRY_RUN (optional) - 1 prints what it would queue and writes nothing; unset (the default) or 0 queues
 # @param SPAWN_CLASS (required) - ci (a CI-red fix on trunk), refactor, bug or feature; no default, never guessed
 # @param SPAWN_URGENT (optional) - 1: a bug placed even over its band (owner-reported prd breakage; the dispatcher's call)
@@ -158,6 +164,7 @@ do_spl_spawn_enqueue() {
     *) do_log "FATAL DRY_RUN must be 1 (print only) or 0 (unset = 0), got '$DRY_RUN'"; return 1 ;;
   esac
   spl_spawn_q_init || return 1
+  spl_spawn_q_role_ok || return 1  # SPL-9992: before any read or write of the hub
   spl_asks_discussion_ok || return 1
   by="$(spl_asks_by)" || return 1
   id="$(spl_spawn_q_resolve)" || return 1
@@ -180,6 +187,21 @@ do_spl_spawn_enqueue() {
     SPAWN_ENQUEUE_TOLD=0
     do_log "WARN ask ${id:0:8} is queued but its sender was not told"
   fi
+}
+
+# SPL-9992: a role seat queues only while it holds its role
+# (spl_role_holder_gate). A row its slug pins to no box, or to this one, is a
+# row of this box: an orchestrator queues it without the orch lease too.
+spl_spawn_q_role_ok() {
+  # shellcheck disable=SC2034 # set by spl_spawn_place_pin_r, kept off the caller
+  local own=own REPLY="" PIN_SLUG="" PIN_KNOWN=""
+  declare -F spl_role_holder_gate >/dev/null || source "$PROJ_PATH/lib/bash/funcs/spl-desk-lease-gate.func.sh" || return 1
+  if [[ -n "${SPAWN_PLACE:-}" ]]; then
+    declare -F spl_spawn_place_pin_r >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-place.func.sh"
+    SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" SPAWN_PLACE_ONLY_BOX="" spl_spawn_place_pin_r "${SPAWN_PLACE#*:}"
+    [[ -z "$REPLY" || "$REPLY" == "$ASKS_BOX" ]] || own=""
+  fi
+  spl_role_holder_gate do_spl_spawn_enqueue "$own"
 }
 
 # SPL-9234: SPAWN_BOX is no field of the queue: the placer starts a row on

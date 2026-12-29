@@ -278,6 +278,41 @@ spl_desk_lease_is() {
   [[ "${h##*@}" == "${me:-$(spl_desk_box_default)}" ]]
 }
 
+# spl_role_holder_gate <action> [own]: SPL-9992 (owner HUM-10, t1 75e345ae
+# answer 2e63ead1): 0 when the caller may start jobs with <action>, else 1 and
+# one FATAL line that names the holder. Only a role seat (001-003, any vendor)
+# is asked, by its PROVEN id (spl_asks_proven_id, its tmux window): a lane, a
+# human or a cron job proves none. It passes while a lease (dispatch or orch)
+# names it on this box and is at most LEASE_STALE (180) s old; with "own" (the
+# job is for this box) an orchestrator (001) passes without one: it runs its
+# own box all the time (runbook-orchestrator.md 4). Read once, at the start: a
+# role that moves during the call does not stop it. No lease file: not asked.
+# The switch is cnf env.box.role_holder_gate, on or off.
+spl_role_holder_gate() {
+  local dir="${SPOOL_ROOT:-/var/spool-hub}/dispatch" stale="${LEASE_STALE:-180}" seat mode f h at age own=lease say=""
+  declare -F spl_asks_proven_id >/dev/null || # the action loads it (spl-asks-open)
+    { do_log "FATAL $1 refused: spl_asks_proven_id is not loaded, the caller is unknown (SPL-9992)" >&2; return 1; }
+  seat="$(spl_asks_proven_id)"
+  spl_is_role_seat "$seat" || return 0
+  mode="$(spl_box_ws_cnf role_holder_gate)"
+  case "$mode" in
+    on) ;;
+    off) do_log "INFO role holder gate: off (cnf env.box.role_holder_gate), $seat not checked for $1" >&2; return 0 ;;
+    *) do_log "WARN role holder gate: cnf env.box.role_holder_gate is '$mode', not on or off: $seat not checked for $1" >&2; return 0 ;;
+  esac
+  [[ "$seat" != *-001 ]] || own=lease.orch
+  [[ -s "$dir/$own" ]] || { do_log "INFO role holder gate: no lease file $dir/$own, $seat not checked for $1" >&2; return 0; }
+  for f in lease lease.orch; do
+    h="" at=""; [[ ! -s "$dir/$f" ]] || read -r h at _ <"$dir/$f"
+    [[ "$at" =~ ^[0-9]+$ ]] && age=$(( ${LEASE_NOW:-$(date +%s)} - at )) || age=""
+    [[ -n "$age" ]] && (( age <= stale )) && spl_desk_lease_is "$seat" "$h" "$dir" && return 0
+    [[ "$f" != "$own" ]] || say="${h:-nobody}, written ${age:-?} s old (at most $stale s counts)"
+  done
+  [[ "$own" == lease.orch && "${2:-}" == own ]] && return 0
+  do_log "FATAL $1 refused, nothing was done: $seat does not hold its role on this box; $dir/$own names $say. Leave it to the holder, or send it your request with spool-send.sh (SPL-9992)" >&2
+  return 1
+}
+
 # spl_desk_lease_topic_verdict <agent>, the topic's hub-tail NDJSON on stdin:
 # "replied" when an agent already posted in it (not a HUM-* person, not an
 # RSP-* responder), "addressed" when a person's post is a DM to <agent> or

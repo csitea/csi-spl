@@ -133,8 +133,10 @@ be undone.
 
 Exit 0 means every **counted** store reads 0. Not counted:
 
-- Backups of the database and the off-site copy of the files. They age out by
-  themselves; `offsite_scrub_due_at` in the journal is the date for the files.
+- Backups of the database. They age out by themselves.
+- The off-site copy of the files. `do_spl_workspace_offsite_scrub` erases it 30
+  days after the deletion (`offsite_scrub_due_at` in the hub's journal), section
+  6.1. Google can still restore an erased copy for 30 more days (soft delete).
 - Names lists of public dataset candidates that do not export the workspace.
   They may hold its name until the candidate is published or the staging
   bucket's lifecycle rule removes it.
@@ -142,6 +144,32 @@ Exit 0 means every **counted** store reads 0. Not counted:
   they end by their own expiry.
 - The records of the workspace kept by decision, printed as `RETAINED`.
 - Members' own computers.
+
+### 6.1 The off-site copy, 30 days later
+
+```bash
+ENV=<env> ./run -a do_spl_workspace_offsite_scrub
+```
+
+This counts what is due and changes nothing; `DRY_RUN=0` erases every version
+of the files, counts again, and sets `offsite_scrubbed_at` only at 0. It takes
+every deletion that is due, so it asks for no workspace. The box needs the
+service account keys of the environment and of the backup project.
+
+The daily run is the row `workspace-offsite-scrub` of the box cron manifest. It
+is **not installed**: a box takes it once its `box.env` `BOX_CRONS_ROLES` names
+`offsite-scrub` and `do_install_box_crons` ran there, after the owner's go.
+Until then run the command by hand.
+
+A live run that did not finish posts one note in #alerts with the
+`deletion_id`, never the workspace's name:
+
+| the note says | do |
+|---|---|
+| versions are left | nothing: the bucket keeps a file 30 days, the next run tries again. The same note for days: read the log |
+| a workspace with the same id exists now | ask the owner: the old and the new files are in one place. The old ones age out by themselves |
+| the id is empty, malformed or protected | look at that journal row; it is never erased by the action |
+| the bucket cannot be read | check the backup project's key on that box |
 
 ## 7. The drill on dev
 
@@ -186,4 +214,5 @@ and after, and `t1`, `csitea` and `system` are refused with exit 2. Remove
 end with stubs; `spl-workspace-delete-facts-pg.tst.sh` runs its database read
 on a real Postgres. The seeder has the same pair:
 `spl-workspace-delete-drill-seed.tst.sh` and
-`spl-workspace-delete-drill-seed-pg.tst.sh`.
+`spl-workspace-delete-drill-seed-pg.tst.sh`. So has the off-site scrub:
+`spl-workspace-offsite-scrub.tst.sh` and `spl-workspace-offsite-scrub-pg.tst.sh`.

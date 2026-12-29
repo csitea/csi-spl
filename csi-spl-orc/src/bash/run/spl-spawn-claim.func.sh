@@ -133,14 +133,15 @@ spl_spawn_claim_land() {  # ROWS ROW
 # spl_spawn_place_held_jq) on ROWS: the same barrier, stuck priority-1 rows,
 # this box's grace exemptions and priority-1 prerequisites; a queued row
 # that can start holds every higher number (msgs d02b43dd, 9edd5141: one
-# that cannot, spl_spawn_place_tier_stuck, holds none). In the caller's
+# that cannot, spl_spawn_place_tier_stuck, holds none). A pinned row that can
+# start refuses only a row pinned to its box (SPL-9956). In the caller's
 # shell, after spl_spawn_q_p1_r.
 spl_spawn_claim_barrier() {  # ROWS ROW
   # shellcheck disable=SC2034 # read by spl_spawn_place_held_jq and spl_spawn_place_p1_stuck_ids, in this scope
-  local bar SPAWN_PLACE_P1_EXEMPT="$SPL_SPAWN_P1_EXEMPT" SPL_SPAWN_TIER_STUCK_IDS
+  local bar SPAWN_PLACE_P1_EXEMPT="$SPL_SPAWN_P1_EXEMPT" SPL_SPAWN_TIER_STUCK_IDS SPL_SPAWN_TIER_PINS
   spl_spawn_place_tier_stuck "$1"
   bar="$(spl_spawn_place_barrier "$1" "$(spl_spawn_place_p1_stuck_ids "$1" "$(spl_spawn_place_prio_exempt)")")"
-  jq -e --argjson b "$bar" "$(spl_spawn_place_held_jq)"' held($b)' >/dev/null 2>&1 <<<"$2" || return 0
+  jq -e --argjson b "$bar" "$(spl_spawn_place_held_jq)"' .[0] | held($b)' >/dev/null 2>&1 < <(spl_spawn_place_pin_mark "[$2]") || return 0
   echo "claim refused ask $(jq -r "$(spl_spawn_place_prio_jq)"' "\(.ask_id[0:8]) is priority \(eprio)"' <<<"$2"): the priority barrier holds it, a higher priority ask is queued (spec 150 3.4.1; a row that cannot start holds none, SPL-9581)"
   return 1
 }

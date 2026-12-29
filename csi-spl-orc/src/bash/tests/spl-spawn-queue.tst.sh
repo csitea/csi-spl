@@ -3009,7 +3009,8 @@ g4_is() {  # WANT(hold|free) WHAT GOT
 }
 g4_is hold "a priority 1 row held by box-b's cordon, asked on sat, which has its brief: the priority 2 row is not started" "$(g4 "$CORD9887")"
 g4_is hold "the same on sat's home placer, the row queued from sat" "$(g4 "$CORD9887" "" sat G4_HOME=sat)"
-g4_is hold "pinned to sat, the hold names box-b: it holds" "$(g4 "$CORD9887" claude:hand-sat-g4-p1)"
+got="$(on sat 'spl_asks_init; spl_spawn_q_p1_r "$G4"; spl_spawn_place_pin_mark "$G4" | jq -c "map(._pb)"' G4="$(jq -n -c --arg h "$CORD9887" '[{ask_id: "9887d001", state: "queued", priority: 1, placement: "claude:hand-sat-g4-p1", hold_reason: $h}, {ask_id: "9887d002", state: "queued", priority: 2, placement: "claude:g4-two"}]')" SPAWN_PLACE_BOXES=sat,box-b 2>/dev/null)"
+[[ "$got" == '[null,["sat"]]' ]] && pass "49i. pinned to sat, the hold names box-b: it holds, on sat only (SPL-9956)" || fail "49i. pinned to sat: got '$got'"
 g4_is free "sat's home placer, the row queued from box-b: only the orch holder starts it, it holds nothing there" "$(g4 "$CORD9887" "" box-b G4_HOME=sat)"
 g4_is free "CONTROL pinned to the cordoned box-b: holds no row" "$(g4 "pinned to box-b: box box-b is CORDONED (do_spl_box_cordon)" claude:hand-box-b-g4-p1)"
 g4_is free "CONTROL no brief of it on sat: holds no row" "$(g4 "$CORD9887" claude:g4-elsewhere)"

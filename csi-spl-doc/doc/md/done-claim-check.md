@@ -357,6 +357,47 @@ so the `pending` rule of section 1.1 did not hold them.
   an amend of the message only) goes with it: `pending`, or on the review
   branch "(same patch as <sha>)".
 
+### 1.6 Jobs that commit nothing, and the question to the lane (SPL-9988)
+
+467 of 523 notes to the dispatch holder in 48 h only said "names no sha"
+(owner HUM-10, t1 75e345ae), also for jobs that commit nothing. With
+the switch on, a result that would become a note is first judged by the brief
+of the lane that sent it: `lifetime/brief.md` of the generation of that id
+which was running at the message's time (`registry.tsv` column 5, else
+`$SPOOL_ROOT/.retired/<id>.<spawned-utc>`), since ids are reused.
+
+| the result | verdict | who hears of it |
+|---|---|---|
+| a review seat's brief (`spl_is_review_seat`), sha or not | `no-code` | nobody, one ledger line |
+| no sha, first word a review verdict (`PASS`, `FAIL`, `review: ... PASS`) | `no-code` | nobody, one ledger line |
+| no sha, a `Kind:` outside cnf `env.box.brief_contract.kinds` | `no-code` | nobody, one ledger line |
+| no sha, a coding `Kind:`, the lane is still registered | `asked` | the lane, one note on its own task |
+| the same on the next run, answered | `answered` | nobody, one ledger line |
+| the same on the next run, not answered | `alert` | the holder |
+| no sha, a coding lane that left, or a `BLOCKED` result | `alert` | the holder at once |
+| no brief, or no known `Kind:` | `alert` | the holder, and one WARN names the lane or file |
+| a sha on no trunk, any other lane | as sections 1 to 1.5 | the holder |
+
+- **An answer** is a `result` of the lane on the same task, sent after the
+  question, that names a sha or has a line starting `no commit` (`no commit:
+  <why>`). Its sha is judged like any other.
+- The question is recorded in `asked.tsv` (beside `seen.tsv`) before it is
+  sent, so a lane is asked once per task; when the send fails, the holder gets
+  the note on the next run. A second result on the task in the same run shares
+  the question.
+- The brief's `Class:` line decides nothing: every class has coding lanes.
+- **The cost:** a `secret`, `specs_and_docs` or `orchestration` lane that
+  committed something and names no sha is `no-code`. One that names a sha which
+  is on no trunk is still a note.
+- **The switch**, off by default: `SPOOL_DONE_CLAIM_QUIET=on` in the box's
+  `box.env`, else cnf `env.box.done_claim_quiet.enabled` for every box. `off`
+  in `box.env` beats the cnf. A value that is neither, or a cnf that cannot be
+  read, is one WARN and every note goes to the holder as before.
+
+Measured 2026-12-29 on one box, 48 h, dry run, empty ledger, n=1: 23 results
+with no sha would have alerted; 21 came from `secret` (5) and
+`orchestration` (16) lanes, 2 from coding lanes.
+
 ## 2. Standing
 
 The box cron `done-claim-check`, every 5 min (row in
@@ -436,3 +477,10 @@ paths, not the patch-id (`git cherry` no match), as c-845's pair did; a
 trunk sha beside a sha on no branch in prose (w1a) or on a sha line (w1b),
 beside another change's review head (w1c), and a sha line with a pre-rebase
 head (w1d) all note (red on round 2's code: all four were landed).
+SPL-9988 (case 33): a docs lane, a `PASS`, a review seat naming the sha it
+judged and an id's older mail job are `no-code`, with no note; a live coding
+lane is asked once on its own task and the holder is not told; the next run
+closes an answered question and tells the holder of a silent one; a sha on no
+trunk, no brief, no known `Kind:`, a blocker and a lane that left reach the
+holder; switched off, every one does (red on the code before: 33a, 33b, 33c
+and 33e).

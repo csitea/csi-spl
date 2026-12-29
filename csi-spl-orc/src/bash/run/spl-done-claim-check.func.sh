@@ -197,9 +197,19 @@
 # @description     paths; or marked "<old> -> <trunk sha>"), never under a
 # @description     claim line; any other one still notes, a trunk sha beside
 # @description     it or not
+# @description   - SPL-9988 (467 of 523 notes in 48 h only said "names no sha"), with
+# @description     the switch on: before a note goes to the holder the lane's brief
+# @description     (of the generation that sent the result) is read. A review seat's
+# @description     brief, or with no sha a verdict as first word or a Kind: that is
+# @description     no coding kind (cnf env.box.brief_contract.kinds), is verdict
+# @description     no-code: ledger, no note. A live coding lane with no sha is asked
+# @description     itself, once, on its own task (asked, in asked.tsv); the holder is
+# @description     told on the next run unless the lane sent a result there with a
+# @description     sha or a line "no commit: <why>" (answered). No brief, no known
+# @description     Kind:, a BLOCKED result, a lane that left: the holder, as before
 # @description Standing: the box cron done-claim-check (every 5 min). Prints one
 # @description TSV row per decided message (msg_id, lane, landed | rewritten |
-# @description seat | pending | unchecked | review | doc | alert | would-alert, shas or no-sha). DRY_RUN=1 (default) reads and
+# @description seat | pending | unchecked | review | doc | no-code | asked | would-ask | answered | alert | would-alert, shas or no-sha). DRY_RUN=1 (default) reads and
 # @description fetches but sends nothing and writes no ledger.
 # @param DRY_RUN (optional) - 0 sends the notes and writes the ledger; default 1
 # @param DONE_CLAIM_AGE_MIN (optional) - minutes after the result before it is judged, default 15
@@ -214,6 +224,7 @@
 # @param DONE_CLAIM_SEND (optional) - the sender script (the tests stub it), default spool-send.sh
 # @param DONE_CLAIM_NOW (optional) - an epoch for the clock (tests)
 # @param DONE_CLAIM_REG_WAIT (optional) - seconds to wait for registry.tsv.lock before the run judges nothing, default 30
+# @param SPOOL_DONE_CLAIM_QUIET (optional) - on or off, also in box.env: the SPL-9988 rule on this box; default cnf env.box.done_claim_quiet.enabled
 # @example DRY_RUN=1 ./run -a do_spl_done_claim_check
 #------------------------------------------------------------------------------
 # spl_role_seat: the role seat ids in their live vendor letter (SPL-1695)
@@ -246,7 +257,7 @@ do_spl_done_claim_check() {
   if [[ "$dry" == 0 ]]; then to="$(spl_done_claim_to)" || { rm -rf "$tmp"; return 1; }; fi
   spl_done_claim_seats "$root" "$tmp/repos" >"$tmp/seats"
   awk -F'\t' '$1 ~ /^[cmagq]-[0-9]+$/ { print $1 }' "$tmp/reg/registry.tsv" 2>/dev/null >"$tmp/live"
-  local id from ts task body shas bad unchk rv verdict stale n_alert=0 n_ok=0 n_seat=0 n_wait=0 n_rew=0 n_unchk=0 n_rev=0 n_doc=0
+  local id from ts task body shas bad unchk rv verdict stale n_alert=0 n_ok=0 n_seat=0 n_wait=0 n_rew=0 n_unchk=0 n_rev=0 n_doc=0 n_quiet=0
   while IFS=$'\t' read -r id from ts task body; do
     spl_done_claim_named "$body" "$tmp/repos" "$tmp/gh" >"$tmp/named"
     cat "$tmp/repos" "$tmp/named" >"$tmp/r" && awk '!seen[$1]++' "$tmp/listed" "$tmp/named" >"$tmp/nofetch"
@@ -269,6 +280,9 @@ do_spl_done_claim_check() {
     elif rv="$(spl_done_claim_on_review "$tmp/r" "$bad")" && [[ -n "$rv" && "$(cut -f1 <<<"$rv" | xargs)" == "$bad" ]] &&
       spl_done_claim_unlanded "$body"; then
       verdict=review; n_rev=$((n_rev + 1))
+    elif verdict="$(spl_done_claim_quiet "$tmp" "$root" "$state" "$dry" "$id" "$from" "$ts" "$task" "$body" "$bad")" && [[ -n "$verdict" ]]; then
+      [[ "$verdict" != failed ]] || { rc=1; continue; }
+      n_quiet=$((n_quiet + 1))
     elif [[ "$dry" == 1 ]]; then
       verdict=would-alert; n_alert=$((n_alert + 1))
     else
@@ -280,18 +294,15 @@ do_spl_done_claim_check() {
     [[ -n "$unchk" ]] && stale="$(spl_done_claim_unchk_text "$unchk")${stale:+; $stale}"
     [[ "$verdict" == review ]] && stale="$(spl_done_claim_review_text "$rv")${stale:+; $stale}"
     printf '%s\t%s\t%s\t%s%s\n' "$id" "$from" "$verdict" "${shas:-no-sha}" "${stale:+$'\t'$stale}"
-    if [[ "$dry" == 0 && "$verdict" != pending && "$verdict" != unchecked ]]; then
+    if [[ "$dry" == 0 && ! "$verdict" =~ ^(pending|unchecked|asked)$ ]]; then
       { mkdir -p "$state" && printf '%s\t%s\t%s\n' "$id" "$verdict" "$now" >>"$state/seen.tsv"; } || rc=1
     fi
   done <"$tmp/due"
-  if [[ "$dry" == 0 ]]; then
-    spl_done_claim_prune "$state/seen.tsv" "$((now - 2 * hours * 3600))"
-    echo "OK done-claim-check: $n_ok landed, $n_rew rewritten, $n_seat seat, $n_wait pending, $n_unchk not checked, $n_alert alerted to $to, $n_rev on a review branch, $n_doc doc-store"
-  else
-    echo "OK done-claim-check: $n_ok landed, $n_rew rewritten, $n_seat seat, $n_wait pending, $n_unchk not checked, $n_alert would alert, $n_rev on a review branch, $n_doc doc-store (DRY_RUN=1: nothing sent, no ledger)"
-  fi
-  rm -rf "$tmp"
-  return $rc
+  local told="alerted to $to" tail=""
+  if [[ "$dry" == 1 ]]; then told="would alert" tail=" (DRY_RUN=1: nothing sent, no ledger)"
+  else for v in seen asked; do spl_done_claim_prune "$state/$v.tsv" "$((now - 2 * hours * 3600))"; done; fi
+  echo "OK done-claim-check: $n_ok landed, $n_rew rewritten, $n_seat seat, $n_wait pending, $n_unchk not checked, $n_alert $told, $n_rev on a review branch, $n_doc doc-store, $n_quiet no-code or asked$tail"
+  rm -rf "$tmp"; return $rc
 }
 
 # spl_done_claim_registry <root> <dir>: SPL-7639. <dir> becomes a registry
@@ -1097,6 +1108,88 @@ spl_done_claim_review_text() {
     END { for (i = 1; i <= n; i++) printf "%s%s: %s", (i > 1 ? "; " : ""), o[i], s[o[i]] }' <<<"$1"
 }
 
+# spl_done_claim_quiet_cnf: the coding kinds ("C <kind>") and every known kind
+# ("K <kind>") when the SPL-9988 rule is on for this box, else nothing. A switch
+# or a list that cannot be read is one WARN and the rule is off.
+spl_done_claim_quiet_cnf() {
+  local cnf on code known
+  declare -F spl_brief_header_kinds >/dev/null || source "$PROJ_PATH/src/bash/run/spl-brief-header-check.func.sh"
+  cnf="$(spl_brief_header_cnf)"
+  on="$(spl_box_key SPOOL_DONE_CLAIM_QUIET)"
+  [[ -n "$on" ]] || on="$(yq -r '.env.box.done_claim_quiet.enabled' "$cnf" 2>/dev/null)"
+  [[ "$on" =~ ^(off|false)$ ]] && return 0
+  [[ "$on" =~ ^(on|true)$ ]] || { do_log "WARN SPOOL_DONE_CLAIM_QUIET / env.box.done_claim_quiet.enabled of $cnf is '$on', not on or off: every note goes to the holder" >&2; return 0; }
+  code="$(yq -r '.env.box.brief_contract.kinds // [] | .[]' "$cnf" 2>/dev/null)"
+  known="$(spl_brief_header_kinds "$cnf")"
+  [[ -n "$code" && -n "$known" ]] || { do_log "WARN no brief_contract.kinds or agent_split_by_kind in $cnf: every note goes to the holder" >&2; return 0; }
+  sed 's/^/C /' <<<"$code"
+  printf 'K %s\n' $known review reviews code_review answer
+}
+
+# spl_done_claim_life <root> <registry dir> <lane id> <ts>: the lifetime dir of
+# the generation of <lane id> that sent a message at <ts> (ids are reused): the
+# live one (registry.tsv col 5, its spawn, not after <ts>), else the newest
+# <root>/.retired/<id>.<spawned-utc>[.<n>] spawned by then; else nothing.
+spl_done_claim_life() {
+  local at g s
+  at="${4%%.*}"; at="${at//[:-]/}"; at="${at%Z}Z"
+  awk -F'\t' -v id="$3" -v at="$at" '$1 == id && ($5 "") <= (at "") { f = 1 } END { exit !f }' "$2/registry.tsv" 2>/dev/null &&
+    { echo "$1/$3/lifetime"; return 0; }
+  for g in "$1/.retired/$3".*; do
+    s="${g##*/"$3".}"; s="${s%%.*}"
+    [[ ! -d "$g/lifetime" || "$s" > "$at" ]] || printf '%s\t%s\n' "$s" "$g/lifetime"
+  done | LC_ALL=C sort | tail -1 | cut -f2
+}
+
+# spl_done_claim_quiet <tmp> <root> <state> <dry> <msg id> <from> <ts> <task>
+# <body> <missing shas>: SPL-9988, the verdict of a result that would alert:
+# no-code, asked (would-ask in a dry run), answered, failed (retried next run);
+# nothing = the note to the holder, as before the rule.
+spl_done_claim_quiet() {
+  local lane="${6%@*}" life gen kind first at asked="$3/asked.tsv" now="${DONE_CLAIM_NOW:-$(date +%s)}"
+  [[ -f "$1/quiet" ]] || spl_done_claim_quiet_cnf >"$1/quiet"
+  [[ -s "$1/quiet" ]] || return 0
+  life="$(spl_done_claim_life "$2" "$1/reg" "$lane" "$7")"
+  [[ -n "$life" && -r "$life/brief.md" ]] || { do_log "WARN no brief found for $lane's result $5: judged as before" >&2; return 0; }
+  gen="${life%/lifetime}"
+  declare -F spl_is_review_seat >/dev/null || source "$PROJ_PATH/src/bash/features/spawn-agents/lib/review-seat.inc.sh"
+  SPOOL_ROOT="${gen%/*}" spl_is_review_seat "${gen##*/}" /nonexistent && { echo no-code; return 0; }
+  [[ -z "${10}" ]] || return 0
+  first="$(awk 'NF { print; exit }' <<<"${9//$'\037'/$'\n'}")"
+  [[ "$first" =~ ^[^A-Za-z0-9]*((review|verdict)[*_]*:(.*[^A-Za-z])?)?(PASS|FAIL)([^A-Za-z]|$) ]] && { echo no-code; return 0; }
+  declare -F spl_lane_mix_brief_kind >/dev/null || source "$PROJ_PATH/src/bash/run/spl-lane-mix.func.sh"
+  kind="$(spl_lane_mix_brief_kind "$life/brief.md")"
+  grep -qxF -- "K $kind" "$1/quiet" || { do_log "WARN $life/brief.md has no known Kind: ('$kind'), result $5: judged as before" >&2; return 0; }
+  grep -qxF -- "C $kind" "$1/quiet" || { echo no-code; return 0; }
+  [[ "$gen" == "$2/$lane" && ! "$first" =~ ^[^A-Za-z0-9]*BLOCKED([^A-Za-z]|$) ]] || return 0
+  at="$(awk -F'\t' -v id="$5" -v l="$lane $8" '$1 == id || $2 == l { e = $3 } $1 == id { exit } END { print e }' "$asked" 2>/dev/null)"
+  if grep -qxF -- "$lane $8" "$1/asks" 2>/dev/null; then # a second result on the task in this run shares the ask
+    printf '%s\t%s\t%s\n' "$5" "$lane $8" "$now" >>"$asked"; echo asked
+  elif [[ -n "$at" ]]; then
+    at="$(date -u -d "@$at" +%Y-%m-%dT%H:%M:%SZ)"; [[ "$7" > "$at" ]] && at="$7"
+    spl_done_claim_answered "$gen/outbox" "$8" "$at" && echo answered
+  elif [[ "$4" == 1 ]]; then echo would-ask
+  else
+    # recorded first: a failed send is then the holder's note next run, never a second ask
+    { mkdir -p "$3" && printf '%s\t%s\t%s\n' "$5" "$lane $8" "$now" >>"$asked" && echo "$lane $8" >>"$1/asks"; } || { echo failed; return 0; }
+    printf 'done-claim check: your result %s (%s) names no sha\n\n- answer with a result on this task: `sha: <9-12 or 40 hex>` of what landed, or a line `no commit: <why>`\n- with neither by the next check (5 min) the dispatch holder is told (SPL-9988)\n' "$5" "$7" >"$1/ask"
+    if spl_done_claim_send "$lane" "$1/ask" "$8" >&2; then echo asked; else echo failed; fi
+  fi
+  return 0
+}
+
+# spl_done_claim_answered <outbox> <task> <ts>: true when the lane sent a result
+# on <task> at or after <ts> with a sha or a line that starts "no commit".
+spl_done_claim_answered() {
+  local b
+  while IFS= read -r b; do
+    grep -qiE '^[^A-Za-z0-9]*no commit([^A-Za-z]|$)' <<<"${b//$'\037'/$'\n'}" && return 0
+    [[ -z "$(spl_done_claim_tokens <<<"$b")" ]] || return 0
+  done < <(find "$1" -maxdepth 1 -name '*.json' -newermt "$3 - 1 minute" -exec jq -r --arg t "$2" --arg at "$3" \
+    'select(.kind == "result" and (.task_id // "") == $t and .ts >= $at) | .body // "" | gsub("\n"; "\u001f")' {} + 2>/dev/null)
+  return 1
+}
+
 # The recipient: DONE_CLAIM_TO, else the dispatch lease holder as the lease
 # names it (<id>@<box> on a fleet), else LEASE_ORCH from lease.conf.
 spl_done_claim_to() {
@@ -1140,11 +1233,11 @@ spl_done_claim_note() {
   printf -- '- rule: a lane result names a sha on the trunk (SPL-2265); one note per message\n'
 }
 
-# spl_done_claim_send <to> <body file>: one spool note on task done-claim-check.
+# spl_done_claim_send <to> <body file> [task]: one spool note on task done-claim-check.
 spl_done_claim_send() {
   local send="${DONE_CLAIM_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}"
   SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" bash "$send" --from "${DONE_CLAIM_FROM:-$(spl_role_seat 1)}" --to "$1" \
-    --kind note --task done-claim-check --body-file "$2" >/dev/null 2>&1 8>&- 9>&- ||
+    --kind note --task "${3:-done-claim-check}" --body-file "$2" >/dev/null 2>&1 8>&- 9>&- ||
     { do_log "WARN could not send the done-claim note to $1"; return 1; }
 }
 

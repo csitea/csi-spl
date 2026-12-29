@@ -768,44 +768,44 @@ seat_clear; seat_q "$K2" k2-plain-fix 45
 tick40 LAUNCH_HOLD_SLUG=k2-plain-fix >/dev/null; tick40 LAUNCH_HOLD_SLUG=k2-plain-fix >/dev/null
 [[ "$(alarms)" == 0 ]] && pass "40e. CONTROL a row that is no logged seat, held 45 min: no alarm" || fail "40e. plain: $(sends)"
 
-seat_clear; seat_q "$K1" k1-reviewer 31
+seat_clear; seat_q "$K1" k1-reviewer 61
 out="$(tick40 WINDOWS=40)"
 [[ "$(alarms)" == 1 ]] && grep -q 'agent windows 40 >= the ceiling 40' "$T/send.log" && pass "40f. no launcher line, the window ceiling holds it: the alarm names the ceiling" || fail "40f. $(sends) | $out"
-seat_clear; seat_q "$K1" k1-reviewer 31
+seat_clear; seat_q "$K1" k1-reviewer 61
 touch "$Q40/.place.last"
 out="$(tick40 SPAWN_PLACE_GAP_MIN=10)"
 [[ "$(alarms)" == 0 ]] && grep -q 'hold: the last placement started' <<<"$out" && pass "40g. CONTROL only the gap between launches holds it: a pace, no alarm" || fail "40g. $(sends) | $out"
 
-seat_clear; seat_q "$K1" k1-reviewer 31; seat_q "$K3" k3-reviewer 33
+seat_clear; seat_q "$K1" k1-reviewer 61; seat_q "$K3" k3-reviewer 63
 tick40 WINDOWS=40 >/dev/null
 [[ "$(alarms)" == 1 ]] && grep -q 'SPAWN QUEUE: 2 review seat(s) held' "$T/send.log" && pass "40h. two seats due in one tick: one alarm naming both" || fail "40h. $(sends)"
-seat_clear; seat_q "$K1" k1-reviewer 31
+seat_clear; seat_q "$K1" k1-reviewer 61
 tick40 WINDOWS=40 >/dev/null
-seat_q "$K3" k3-reviewer 33
+seat_q "$K3" k3-reviewer 63
 tick40 WINDOWS=40 >/dev/null
 [[ "$(alarms)" == 1 ]] && pass "40i. a seat due inside the alarm gap waits for the next alarm" || fail "40i. $(sends)"
 touch -d '31 minutes ago' "$Q40/.place.seat-alarm.last"
 tick40 WINDOWS=40 >/dev/null
 [[ "$(alarms)" == 2 ]] && grep -q "SPAWN QUEUE: 1 review seat(s) held.*ask ${K3:0:8}" "$T/send.log" && pass "40i. past the gap: it alarms, alone" || fail "40i. next: $(sends)"
 
-seat_clear; seat_q "$K1" k1-reviewer 31
+seat_clear; seat_q "$K1" k1-reviewer 61
 tick40 WINDOWS=40 SPAWN_QUEUE_SEND="$T/bin/send-no" ASKS_ALERT_CMD="$T/bin/alert-no" >/dev/null
 [[ ! -s "$Q40/.place.seat-alarm" ]] && pass "40j. neither channel took it: not recorded" || fail "40j. $(cat "$Q40/.place.seat-alarm")"
 tick40 WINDOWS=40 >/dev/null
 [[ "$(alarms)" == 1 ]] && pass "40j. ... and the next tick retries it" || fail "40j. retry: $(sends)"
-seat_clear; seat_q "$K1" k1-reviewer 31
+seat_clear; seat_q "$K1" k1-reviewer 61
 tick40 WINDOWS=40 SPAWN_QUEUE_SEND="$T/bin/send-no" >/dev/null
 [[ "$(posts)" == 1 && -s "$Q40/.place.seat-alarm" ]] && pass "40k. the blocker failed, #alerts took it: fired, recorded" || fail "40k. $(cat "$AS" 2>/dev/null)"
-seat_clear; seat_q "$K1" k1-reviewer 31
+seat_clear; seat_q "$K1" k1-reviewer 61
 out="$(tick40 WINDOWS=40 ASKS_ALERT_CMD="$T/bin/alert-no")"
 [[ "$(alarms)" == 1 ]] && grep -q 'WARN the review-seat alarm did not post in #alerts' <<<"$out" && pass "40k. #alerts failed, the blocker went: fired, with a WARN" || fail "40k. alert: $(sends) | $out"
 # A customer-style slug, and a hold line that names it, its brief path and a box:
 # the blocker has them, the post has none. The post's seat lines are an allow-list:
 # a ban list only finds what it guessed.
-seat_clear; seat_q "$K1" acme-corp-portal-reviewer 31
+seat_clear; seat_q "$K1" acme-corp-portal-reviewer 61
 printf '%s\t%s\t%s\n' "$K1" "$(date +%s)" "the launcher says acme-corp-portal-reviewer.md under /briefs/acme is held on box-acme" >"$Q40/.place.wait"
 tick40 WINDOWS=40 >/dev/null
-[[ "$(alarms)" == 1 && "$(posts)" == 1 ]] && grep -q "(claude:acme-corp-portal-reviewer), 3[0-9] min in line: the launcher says acme-corp-portal-reviewer.md under /briefs/acme" "$T/send.log" &&
+[[ "$(alarms)" == 1 && "$(posts)" == 1 ]] && grep -q "(claude:acme-corp-portal-reviewer), 6[0-9] min in line: the launcher says acme-corp-portal-reviewer.md under /briefs/acme" "$T/send.log" &&
   pass "40l. a customer-style slug and a hold line naming it reach the blocker" || fail "40l. blocker: $(sends)"
 if grep -qiE 'acme|box-|/briefs' "$AS"; then fail "40l. the #alerts post carries the slug or the hold: $(cat "$AS")"
 elif [[ "$(grep '^- ' "$AS" | grep -cvE "^- ask ${K1:0:8}, [0-9]+ min in line, held by: ($HOLD_CLASSES); reviews: no Issue: line \"R7 reviewer, review only\"; seat: claude$")" != 0 || "$(grep -c '^- ' "$AS")" != 1 ]]; then fail "40l. a seat line of the post is more than id8, minutes, a hold class and the brief's issue, heading, vendor, author: $(cat "$AS")"
@@ -814,18 +814,18 @@ else pass "40l. ... and not the #alerts post: its seat line is id8, minutes, a c
 # #alerts post says what the seat reviews: the brief's Issue: key and heading, the
 # seat's vendor, the author lane when an Author: line names one. A brief this box
 # cannot read says so. RED on origin/master f074057b5: its line ends at the hold class.
-seat_clear; seat_q "$K1" k1-reviewer 31 "R7 reviewer for SPL-6213 (a signalled pre-push run ends INTERRUPTED), grok, code review only"
+seat_clear; seat_q "$K1" k1-reviewer 61 "R7 reviewer for SPL-6213 (a signalled pre-push run ends INTERRUPTED), grok, code review only"
 printf 'Issue: SPL-6213\nIssue-Role: shared\nAuthor: c-982@box-b (claude)\n' >>"$T/briefs/k1-reviewer.md"
-seat_q "$K3" k3-reviewer 33 "R7 reviewer, no author line"
+seat_q "$K3" k3-reviewer 63 "R7 reviewer, no author line"
 printf 'Issue: SPL-6214\n' >>"$T/briefs/k3-reviewer.md"
 tick40 WINDOWS=40 >/dev/null
 L1="- ask ${K1:0:8}, N min in line, held by: window ceiling; reviews: SPL-6213 \"R7 reviewer for SPL-6213 (a signalled pre-push run ends INTERRUPTED), grok, code review only\"; seat: claude; author: c-982@box-b"
 L3="- ask ${K3:0:8}, N min in line, held by: window ceiling; reviews: SPL-6214 \"R7 reviewer, no author line\"; seat: claude"
-seatlines() { sed -E 's/^(- ask [0-9a-f]{8}), 3[0-9] min in line/\1, N min in line/' "$AS" 2>/dev/null; }
+seatlines() { sed -E 's/^(- ask [0-9a-f]{8}), 6[0-9] min in line/\1, N min in line/' "$AS" 2>/dev/null; }
 [[ "$(posts)" == 1 ]] && grep -qxF -e "$L1" <(seatlines) && grep -qxF -e "$L3" <(seatlines) &&
   pass "40m. PROOF the #alerts seat lines name the issue key, the brief's heading, the seat's vendor and the author (none when no Author: line)" ||
   fail "40m. post: $(cat "$AS" 2>/dev/null)"
-seat_clear; seat_q "$K1" k1-reviewer 31
+seat_clear; seat_q "$K1" k1-reviewer 61
 rm -f "$T/briefs/k1-reviewer.md"
 tick40 WINDOWS=40 >/dev/null
 [[ "$(posts)" == 1 ]] && grep -qxF -e "- ask ${K1:0:8}, N min in line, held by: window ceiling; reviews: brief not on this box; seat: claude" <(seatlines) &&
@@ -849,45 +849,64 @@ STUB
 chmod +x "$T/bin/pick-ovf"
 tick41() { rm -f "$PL" "$T/launch.log.ovf"; : >"$T/launch.log"; tick40 SPAWN_PLACE_PICK_CMD="$T/bin/pick-ovf" PICK_LOG="$PL" PICK_ROOM_AT=300 "$@"; }
 
-seat_clear; seat_q "$K1" k1-reviewer 31
+seat_clear; seat_q "$K1" k1-reviewer 61
 out="$(tick41 SPAWN_PLACE_SEAT_OVERFLOW=300 LAUNCH_ID=c-561)"
 grep -q 'k1-reviewer$' "$T/launch.log" && grep -q '^k1-reviewer BOX_PICK_OVERFLOW=300$' "$T/launch.log.ovf" &&
   [[ "$(alarms)" == 0 && "$(posts)" == 0 ]] && grep -q "review seat past the CPU overflow hold: ask ${K1:0:8} launches on the review seats' overflow mark 300%" <<<"$out" &&
-  pass "41a. PROOF a logged review seat 31 min in line under the CPU overflow hold: placed on its own mark 300%, the launch carries it, 0 review-seat alarms" ||
+  pass "41a. PROOF a logged review seat 61 min in line under the CPU overflow hold: placed on its own mark 300%, the launch carries it, 0 review-seat alarms" ||
   fail "41a. alarms=$(alarms) posts=$(posts) launch=$(cat "$T/launch.log") ovf=$(cat "$T/launch.log.ovf" 2>/dev/null) | $out"
 seat_clear; seat_q "$K2" k2-plain-fix 31
 out="$(tick41 SPAWN_PLACE_SEAT_OVERFLOW=300 LAUNCH_ID=c-562)"
 [[ ! -s "$T/launch.log" ]] && grep -q 'INFO hold: the fleet load target says hold reason=no box with a sample is below its overflow mark (200%' <<<"$out" &&
   pass "41b. CONTROL a row that is no logged seat, same hold: still held at the overflow mark" || fail "41b. $(cat "$T/launch.log") | $out"
-seat_clear; seat_q "$K1" k1-reviewer 31; seat_q "$K2" k2-plain-fix 40
+seat_clear; seat_q "$K1" k1-reviewer 61; seat_q "$K2" k2-plain-fix 40
 out="$(tick41 SPAWN_PLACE_SEAT_OVERFLOW=300 LAUNCH_ID=c-563)"
 [[ "$(grep -c . "$T/launch.log")" == 1 ]] && grep -q 'k1-reviewer$' "$T/launch.log" && [[ "$(jq -r .state <<<"$(hubrow "$K2")")" == queued ]] &&
   pass "41b. the seat behind a plain row is taken past the hold, the plain row stays queued" || fail "41b. behind: $(cat "$T/launch.log") | $(hubrow "$K2") | $out"
-seat_clear; seat_q "$K1" k1-reviewer 31
+seat_clear; seat_q "$K1" k1-reviewer 61
 out="$(tick41 SPAWN_PLACE_SEAT_OVERFLOW=300 PICK_ROOM_AT=400)"
-[[ ! -s "$T/launch.log" && "$(alarms)" == 1 && "$(posts)" == 1 ]] && grep -q "^- ask ${K1:0:8}, 3[0-9] min in line, held by: CPU overflow; reviews: no Issue: line \"R7 reviewer, review only\"; seat: claude$" "$AS" &&
-  grep -q "ask ${K1:0:8} (claude:k1-reviewer), 3[0-9] min in line: the fleet load target says hold" "$T/send.log" &&
+[[ ! -s "$T/launch.log" && "$(alarms)" == 1 && "$(posts)" == 1 ]] && grep -q "^- ask ${K1:0:8}, 6[0-9] min in line, held by: CPU overflow; reviews: no Issue: line \"R7 reviewer, review only\"; seat: claude$" "$AS" &&
+  grep -q "ask ${K1:0:8} (claude:k1-reviewer), 6[0-9] min in line: the fleet load target says hold" "$T/send.log" &&
   pass "41c. every box past the seats' own mark too: held, one alarm, its #alerts line names the hold class CPU overflow" || fail "41c. $(sends) | $(cat "$AS" 2>/dev/null) | $out"
-seat_clear; seat_q "$K1" k1-reviewer 31
+seat_clear; seat_q "$K1" k1-reviewer 61
 out="$(tick41 LAUNCH_ID=c-564)"
 [[ ! -s "$T/launch.log" && "$(alarms)" == 1 ]] && ! grep -q 'BOX_PICK_OVERFLOW=300' "$PL" &&
   pass "41d. CONTROL no seat mark set (no cnf, no env): held as before, the pick never re-run" || fail "41d. $(cat "$T/launch.log") | $(cat "$PL") | $out"
-seat_clear; seat_q "$K1" k1-reviewer 31
+seat_clear; seat_q "$K1" k1-reviewer 61
 out="$(tick41 SPAWN_PLACE_SEAT_OVERFLOW=150)"
 [[ ! -s "$T/launch.log" ]] && grep -q "WARN the review seats' overflow mark '150' is not a whole % above the overflow mark 200: no pass" <<<"$out" &&
   pass "41d. a seat mark not above the overflow mark: no pass, one WARN" || fail "41d. low: $(cat "$T/launch.log") | $out"
 seat_clear; seat_q "$K1" k1-parser-reviewer 31 "fix the parser, commit and push"
 out="$(tick41 SPAWN_PLACE_SEAT_OVERFLOW=300)"
 [[ ! -s "$T/launch.log" ]] && pass "41e. a coding lane named -reviewer (no review heading): held at the overflow mark" || fail "41e. $(cat "$T/launch.log") | $out"
-seat_clear; seat_q "$K1" k1-reviewer 31
+seat_clear; seat_q "$K1" k1-reviewer 61
 printf 'env:\n  box:\n    fleet_load:\n      review_seat_overflow_pct: 300\n' >"$T/cnf41.yaml"
 out="$(tick41 SPAWN_PLACE_CNF="$T/cnf41.yaml" LAUNCH_ID=c-565)"
 grep -q 'k1-reviewer$' "$T/launch.log" && grep -q '^k1-reviewer BOX_PICK_OVERFLOW=300$' "$T/launch.log.ovf" &&
   pass "41f. the mark read from cnf env.box.fleet_load.review_seat_overflow_pct" || fail "41f. $(cat "$T/launch.log") | $out"
-seat_clear; seat_q "$K1" k1-reviewer 31
+seat_clear; seat_q "$K1" k1-reviewer 61
 out="$(tick41 SPAWN_PLACE_SEAT_OVERFLOW=300 WINDOWS=40)"
 [[ ! -s "$T/launch.log" && "$(alarms)" == 1 ]] && grep -q "held by: window ceiling; reviews: no Issue: line \"R7 reviewer, review only\"; seat: claude$" "$AS" &&
   pass "41g. CONTROL the window ceiling still holds a seat; its #alerts line says window ceiling" || fail "41g. $(cat "$T/launch.log") | $(cat "$AS" 2>/dev/null) | $out"
+# 42. SPL-9930 (spec 157 4.2a) through the whole tick: a review seat behind a
+# priority 1 row that can start raises nothing, and a priority 1 row pinned to a
+# cordoned box raises one alarm that names it. The rest: case 10 of
+# spl-spawn-place-pin-p1.tst.sh. RED on origin/master c8d6619b14: 42a alarms as
+# "other", 42b sends nothing.
+P42='{"42000000-0000-4000-8000-000000000001":1,"42000000-0000-4000-8000-000000000002":2}'
+prio42() { jq --arg i "$1" --arg d "42000000-0000-4000-8000-00000000000$2" --arg s "${3:-queued}" 'map(if .ask_id == $i then .discussion = $d | .state = $s | (if $s == "acked" then .acked_by = "c-001@box-desk" | .u = now else . end) else . end)' "$T/hub/main.json" >"$T/h.$$" && mv "$T/h.$$" "$T/hub/main.json"; }
+seat_clear; seat_q "$K1" k1-reviewer 40; seat_q "$K2" k2-p1-fix 5 "the priority 1 fix"
+prio42 "$K1" 2; prio42 "$K2" 1 acked
+tick40 HUB_PRIOS="$P42" >/dev/null; out="$(tick40 HUB_PRIOS="$P42")"
+grep -q "^$K1"$'\t'".*PRIO-01 first: " "$Q40/.place.wait" && [[ "$(sends | grep -c 'SPAWN QUEUE: ')" == 0 && "$(posts)" == 0 ]] &&
+  pass "42a. a priority 2 seat 40 min in line behind a priority 1 row that is being placed: held, no alarm" || fail "42a. $(sends) | $(cat "$Q40/.place.wait") | $out"
+seat_clear; seat_q "$K2" hand-box-a-k2-p1-fix 16 "the priority 1 fix"; prio42 "$K2" 1
+printf '#!/usr/bin/env bash\necho "BOX box-a  load5 1  cpus 10  10%%  x  band 85..90 (box)  CORDONED (until 2030-01-15T23:00:00Z)"; echo "pick=box-desk reason=room"\n' >"$T/bin/pick-cord"; chmod +x "$T/bin/pick-cord"
+tick42() { tick40 HUB_PRIOS="$P42" SPAWN_PLACE_BOXES="box-a box-desk" SPAWN_PLACE_PICK_CMD="$T/bin/pick-cord"; }
+tick42 >/dev/null; out="$(tick42)"; tick42 >/dev/null
+[[ "$(sends | grep -c 'priority 1 row(s) cannot start')" == 1 && "$(grep -c 'priority 1 row(s) cannot start' "$AS")" == 1 ]] &&
+  grep -q "ask ${K2:0:8} (claude:hand-box-a-k2-p1-fix), 1[0-9] min in line, cannot start: box cordoned: pinned to box-a: box box-a is CORDONED" "$T/send.log" &&
+  pass "42b. a priority 1 row pinned to a cordoned box, no seat behind it: one alarm in 3 ticks, it names the row and the cordon" || fail "42b. $(sends) | $(cat "$AS" "$Q40/.place.wait" 2>/dev/null) | $out"
 seat_clear
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }

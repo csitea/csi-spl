@@ -478,6 +478,7 @@ spl-auth-replica.tst.sh 60
 spl-await-anims-reset.tst.sh 4
 spl-backfill-delivery-repair.tst.sh 38
 spl-bench-page.tst.sh 2
+spl-blocked-tick.tst.sh 5
 spl-box-bootstrap.tst.sh 4
 spl-box-clean-tree.tst.sh 1
 spl-box-config-apply.tst.sh 20

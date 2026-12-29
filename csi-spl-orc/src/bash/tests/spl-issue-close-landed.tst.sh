@@ -638,11 +638,12 @@ grep -q ' STOP issue-close-landed workspace acme rc=1 why: FATAL hub unreachable
   pass "25. through the cron: a red workspace run's STOP why is the real FATAL, not the wrapper's 'failed at line' line" ||
   fail "25. STOP why (rc $rc): $(cat "$T/o23")"
 
-# 26. SPL-8208, the Definition of Done: an issue with a DoD block gets its
-# Traceability line from the landed sha before the move; a move the hub
+# 26. SPL-8208, the Definition of Done: an issue with a DoD block gets the
+# landed sha in dod_trace before the move, its block stays as it is (RED before
+# SPL-9355 P2-05f: the line was written into the description); a move the hub
 # refuses for a line with no evidence (dod_incomplete) is a dod-wait row in
 # the ledger with one comment naming the lines, not a failure that holds the
-# cursor. An issue with no block gets no description write.
+# cursor. An issue with no block and no field gets no write but the move.
 BASE26=$(g rev-parse HEAD)
 S40=$(commit "fix(orc, SPL-40): every line but trace has evidence")
 S41=$(commit "fix(orc, SPL-41): review still pending")
@@ -676,18 +677,18 @@ SNIPPET="${STUBS26}
 do_spl_issue_close_landed" in_orc APP_PATH="$R" LIST="$T/list26.json" TENANT_ID=t1 DESK_AGENT=c-684 \
   ISSUE_CLOSE_REF=master ISSUE_CLOSE_FETCH=0 ISSUE_CLOSE_STATE_DIR="$ST26" ISSUE_CLOSE_WUI_URL=https://wui.example.com \
   ISSUE_CLOSE_SINCE="$BASE26" DRY_RUN=0 >"$T/o" 2>&1; rc=$?
-[ "$rc" = 0 ] && [ "$(row SPL-40)" = moved ] && grep -q "^- Traceability complete: ${S40:0:12} cites SPL-40, landed on origin/master" "$T/desc-SPL-40" &&
+[ "$rc" = 0 ] && [ "$(row SPL-40)" = moved ] && grep -q "^hub update SPL-40 --dod-trace ${S40:0:12} cites SPL-40, landed on origin/master" "$T/calls.log" &&
   grep -q '^hub update SPL-40 --status done' "$T/calls.log" &&
   [ "$(row SPL-41)" = dod-wait ] && grep -qx "SPL-41	$S41	dod-wait" "$ST26/closed.tsv" &&
   grep -q '^hub comment SPL-41 .*' "$T/calls.log" && [ "$(grep -c '^hub comment SPL-41' "$T/calls.log")" = 2 ] &&
-  [ "$(row SPL-42)" = moved ] && [ ! -e "$T/desc-SPL-42" ] && [ "$(cat "$ST26/cursor")" = "$S42" ] &&
-  pass "26. SPL-8208: the closer writes the Traceability line, a dod_incomplete refusal is a dod-wait ledger row with a comment (the cursor moves on), no block = no description write" ||
+  [ "$(row SPL-42)" = moved ] && ! ls "$T"/desc-SPL-4[0-2] >/dev/null 2>&1 && ! grep -q 'SPL-42 --dod' "$T/calls.log" && [ "$(cat "$ST26/cursor")" = "$S42" ] &&
+  pass "26. SPL-8208: the closer writes dod_trace and no description, a dod_incomplete refusal is a dod-wait ledger row with a comment (the cursor moves on), an ungated issue gets no write" ||
   fail "26. DoD (rc $rc): $(cat "$T/o") // $(cat "$T/calls.log")"
 
 # 27. SPL-9355 (spec 135 section 14.4): the closer reads "is it gated" from the
 # dod_* fields of the get. SPL-43 has no block, only fields: its trace goes out
 # as --dod-trace and it closes (RED before: dod-wait). SPL-44 has every field
-# unset: no write but the move. SPL-45 has a block: the line and the flag.
+# unset: no write but the move. SPL-45 has a block too: only the flag goes out.
 # SPL-46: its get fails, so nothing is written on it and the cursor stays.
 S43=$(commit "fix(orc, SPL-43): gated by its fields only")
 commit "fix(orc, SPL-44): not gated" >/dev/null
@@ -713,7 +714,7 @@ spl_desk_issue_run() {
   [[ -n "${OLD_SPOOL:-}" && "$*" == *--dod-trace* ]] && return 1
   [[ "$op" == update && "$*" == *"cites $key"* ]] && : >"$d/traced-$key"
   [[ "${4:-}" == --description-file ]] && cp "$5" "$d/desc-$key" && : >"$d/traced-$key"
-  if [[ "$key ${4:-}" == "SPL-43 --status" && ! -e "$d/traced-$key" ]]; then
+  if [[ "$key ${4:-}" == SPL-4[35]" --status" && ! -e "$d/traced-$key" ]]; then
     echo "FATAL hub refused: dod_incomplete (missing: Traceability complete (SPL-8208))" >&2; return 1
   fi
   return 0
@@ -736,12 +737,13 @@ run27 "SPL-43 SPL-44 SPL-45"; rc=$?
   fail "27. fields only (rc $rc): $(cat "$T/o") // $(cat "$T/calls.log")"
 [ "$(row SPL-44)" = moved ] && [ "$(grep '^hub update --ref SPL-44' "$T/calls.log")" = "hub update --ref SPL-44 --status done" ] &&
   pass "27. every field unset and no block: not gated, the move is its only update" || fail "27. ungated: $(cat "$T/calls.log")"
-[ "$(row SPL-45)" = moved ] && grep -q "^- Traceability complete: ${S45:0:12} cites SPL-45" "$T/desc-SPL-45" &&
-  grep -q "^hub update --ref SPL-45 --description-file .* --dod-trace ${S45:0:12} cites SPL-45" "$T/calls.log" &&
-  pass "27. a block: the line and the field are written in one update" || fail "27. block: $(cat "$T/calls.log")"
+[ "$(row SPL-45)" = moved ] && [ ! -e "$T/desc-SPL-45" ] &&
+  grep -q "^hub update --ref SPL-45 --dod-trace ${S45:0:12} cites SPL-45" "$T/calls.log" &&
+  pass "27. a block: only the field is written, the block stays as it is" || fail "27. block: $(cat "$T/calls.log")"
 run27 "SPL-43 SPL-45" OLD_SPOOL=1; rc=$?
-[ "$rc" = 0 ] && [ "$(row SPL-43)" = dod-wait ] && [ "$(row SPL-45)" = moved ] && grep -q "^- Traceability complete: ${S45:0:12} cites" "$T/desc-SPL-45" &&
-  pass "27. a spool program without --dod-trace: the block still gets its line and closes; fields only is a dod-wait, as before" ||
+[ "$rc" = 0 ] && [ "$(row SPL-43)" = dod-wait ] && [ "$(row SPL-45)" = dod-wait ] && [ ! -e "$T/desc-SPL-45" ] &&
+  [ "$(grep -c 'its Traceability evidence was not written' "$T/o")" = 2 ] &&
+  pass "27. a refused --dod-trace (an old spool program): a WARN, no description written, both wait as dod-wait" ||
   fail "27. old spool (rc $rc): $(cat "$T/o") // $(cat "$T/calls.log")"
 run27 "SPL-46 SPL-44"; rc=$?
 [ "$rc" -ne 0 ] && [ "$(row SPL-46)" = failed ] && [ "$(row SPL-44)" = moved ] && ! grep -q 'hub [cu].* SPL-46' "$T/calls.log" &&

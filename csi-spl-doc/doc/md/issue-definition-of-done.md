@@ -15,7 +15,8 @@ Each value has its own field on the issue, and the field is the truth
 (SPL-9355, spec 135 section 14.4): `dod_ac`, `dod_review`, `dod_go`,
 `dod_checks`, `dod_trace` and `dod_deploy`, in the order of the lines below.
 The description may hold them too, as a block of `<name>: <value>` lines
-(owner msg 835e06b1). The hub copies a new or changed line into its field; a
+(owner msg 835e06b1); our scripts write the fields only and leave the block as
+it is. The hub copies a new or changed line into its field; a
 placeholder never replaces a value, and a removed line leaves its field as it
 is. A field nobody has filled reads as its line.
 
@@ -47,14 +48,12 @@ Definition of Done:
 | where | what it does |
 |---|---|
 | hub, `csi-spl-api/src/go/spool-hub-api/internal/hub/issue_dod.go` (`dodGate`, run by the store's `UpdateIssue` on the row it has locked) | An issue is gated when one of its six fields is set or its description has the block. A gated issue's move to `done` is refused, `409 dod_incomplete`, naming the first value with no evidence and listing the rest; it judges the fields as the request leaves them, so evidence and the move may come in one request. Dropping the block from the description is allowed: the fields keep its values. A request that clears fields so that no value and no block is left is refused, `409 dod_removed`; to withdraw the only evidence, write `pending`. Epics and features are not gated: they close with their issues. Other moves (`wip`, `diss`, ...) are not gated. |
-| orc, `do_spl_issue_dod` (`csi-spl-orc/src/bash/run/spl-issue-dod.func.sh`, parse `csi-spl-orc/src/bash/scripts/issue-dod.py`) | writes the lines from `DOD_AC`, `DOD_REVIEW`, `DOD_GO`, `DOD_CHECKS`, `DOD_TRACE` and `DOD_DEPLOY`, and appends the block when the issue has none (a line it was not given is `pending` there; the field keeps its value). `DOD_DEPLOY_SHA=<sha>` proves the Deployed line instead of taking it as text: `do_check_deploy_lag` (`GRACE_MINUTES=0`) must read every component `current` on dev AND prd, else exit 3 and the line is not written. With `DOD_CLOSE=1` it reads the issue again and moves it to done once every field has evidence (the block decides only when no field is set); a value with none is named and the exit code is 3. On an issue gated by its fields, `DOD_CLOSE=1` alone writes no block. A read that fails closes nothing. |
-| orc, the closer `do_spl_issue_close_landed` | when the citing commit lands, it writes the sha of a gated issue into `dod_trace` (`spool issue update --dod-trace`), and into the `Traceability complete` line where there is a block, before the move to done. An issue that is not gated gets no such write. An issue it cannot read gets no comment and no move; the next run tries again. If the hub refuses with `dod_incomplete`, it comments the missing lines and records a `dod-wait` ledger row: not a failure, and its cursor moves on. That sha never retries the move. The lane closes the issue with `do_spl_issue_dod DOD_CLOSE=1`. |
+| orc, `do_spl_issue_dod` (`csi-spl-orc/src/bash/run/spl-issue-dod.func.sh`, parse `csi-spl-orc/src/bash/scripts/issue-dod.py`) | writes `DOD_AC`, `DOD_REVIEW`, `DOD_GO`, `DOD_CHECKS`, `DOD_TRACE` and `DOD_DEPLOY` into the fields, all in one update; a field it was not given, or given blank, keeps its value. The description is never written: no block is added, an old one stays as it is. If the hub refuses the write, nothing is closed. `DOD_DEPLOY_SHA=<sha>` proves the Deployed value instead of taking it as text: `do_check_deploy_lag` (`GRACE_MINUTES=0`) must read every component `current` on dev AND prd, else exit 3 and nothing is written. With `DOD_CLOSE=1` it reads the issue again and moves it to done once every field has evidence (the block decides only when no field is set); a value with none is named and the exit code is 3. `DOD_CLOSE=1` alone writes nothing but the move; on an issue with no field set and no block it names all six and exits 3. A read that fails closes nothing. |
+| orc, the closer `do_spl_issue_close_landed` | when the citing commit lands, it writes the sha of a gated issue into `dod_trace` (`spool issue update --dod-trace`) before the move to done; it does not write the description. An issue that is not gated gets no such write. An issue it cannot read gets no comment and no move; the next run tries again. If the hub refuses with `dod_incomplete`, it comments the missing lines and records a `dod-wait` ledger row: not a failure, and its cursor moves on. That sha never retries the move. The lane closes the issue with `do_spl_issue_dod DOD_CLOSE=1`. |
 
 Not gated: an issue with no block and none of the six fields set. That is
-every issue filed before SPL-8208, and every issue filed by a path that does
-not write the block yet. The filing paths write it once SPL-8203's
-`spl_issue_attrs_append` (orc `do_spl_issue_create`) is on master. Until then,
-`do_spl_issue_dod` adds the block to an issue.
+every issue filed before SPL-8208, and every issue filed without a Definition
+of Done value. The first value `do_spl_issue_dod` writes gates the issue.
 
 ## 3. A lane's landed result
 
@@ -69,11 +68,12 @@ cd csi-spl-orc && ISSUE_REF=SPL-<n> \
   DOD_CLOSE=1 DRY_RUN=0 ./run -a do_spl_issue_dod
 ```
 
-A dry run (`DRY_RUN=1`, the default) prints the new block and writes nothing.
+A dry run (`DRY_RUN=1`, the default) prints the six values as they would be and
+writes nothing.
 
 Until the owner rules on docs-only lands (no deploy, so no deploy lag to
 read), such an issue writes `DOD_DEPLOY='n/a (docs-only push, no deploy)'`.
-Issues with no block are not gated until the owner decides on them (dispatch
+Issues that are not gated stay so until the owner decides on them (dispatch
 holder, t1 457d4cd2).
 
 ## 4. Tests
@@ -90,13 +90,14 @@ holder, t1 457d4cd2).
   checkbox and bold, a colon in the evidence, empty, `n/a` with and without
   its why, a placeholder word, `to be defined`, CRLF, a heading, a head with text after it, a
   line after the block ends).
-- `csi-spl-orc/src/bash/tests/spl-issue-dod.tst.sh`: append, set, close only
+- `csi-spl-orc/src/bash/tests/spl-issue-dod.tst.sh`: a value goes into its
+  field and the description is not sent, a refused write closes nothing, close only
   with full evidence (rc 3 otherwise), a bare `n/a` is no evidence, a dry run
-  writes nothing, `DOD_DEPLOY_SHA` writes the Deployed line only when dev and
+  writes nothing, `DOD_DEPLOY_SHA` writes `dod_deploy` only when dev and
   prd both read `current` (cases 8, 9). Case 7 checks that the hub and the script list the same lines;
   case 10 runs the hub's parse-edge table on the script; cases 11 to 14 are the
   fields: gated by fields only, a field and a line that differ, a failed read.
 - `csi-spl-orc/src/bash/tests/spl-issue-close-landed.tst.sh` case 26: the
-  Traceability line, the `dod-wait` row, and no write for an issue with no block.
-  Case 27: the same by the fields, a failed read, and a `spool` program that
-  does not know `--dod-trace` yet (the line is still written).
+  sha in `dod_trace`, the `dod-wait` row, and no write for an ungated issue.
+  Case 27: the same by the fields, a failed read, and a refused `--dod-trace`
+  (a warning, and the issue waits as `dod-wait`).

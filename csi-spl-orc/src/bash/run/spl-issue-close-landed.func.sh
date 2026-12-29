@@ -474,27 +474,23 @@ Reopen it if it is not done: the same commit never closes it again."
 
 # spl_icl_trace KEY SHAS: an issue gated by its Definition of Done (SPL-8208: a
 # dod_* field is set, or its description has the block; spec 135 section 14.4)
-# gets the landed sha(s) in dod_trace, and in the block's Traceability line
-# where there is a block. An ungated issue gets no write. 1 = the issue was not
-# read. A `spool` older than --dod-trace refuses the flag: the line goes alone.
+# gets the landed sha(s) in dod_trace; its description is not written. An
+# ungated issue gets no write. 1 = the issue was not read. A refused write is a
+# WARN: the hub then refuses the move, and the issue waits as dod-wait.
 spl_icl_trace() {
-  local key="$1" shas="$2" cur new vals s text="" rc=0 dod="$PROJ_PATH/src/bash/scripts/issue-dod.py"
-  local -a up=()
+  local key="$1" shas="$2" cur vals s text="" rc=0
   declare -F spl_issue_dod_get >/dev/null || source "$PROJ_PATH/src/bash/run/spl-issue-dod.func.sh"
   for s in ${shas//,/ }; do text+="${text:+, }${s:0:12}"; done
   text+=" cites $key, landed on ${ICL_WS_REF:-origin/master} (do_spl_issue_close_landed)"
-  cur="$(mktemp)"; new="$(mktemp)"; vals="$(mktemp)"
+  cur="$(mktemp)"; vals="$(mktemp)"
   if ! spl_issue_dod_get "$key" "$cur" "$vals" >&2; then
     rc=1
-  elif [[ -s "$vals" ]] || python3 "$dod" show "$cur" >/dev/null; then
-    python3 "$dod" fill "$cur" --if-block "trace=$text" >"$new" && ! cmp -s "$cur" "$new" && up=(--description-file "$new")
-    if (( ${#up[@]} )) || ! grep -qxF -- "- Traceability complete: $text" "$vals"; then
-      spl_desk_issue_run update --ref "$key" "${up[@]}" --dod-trace "$text" >/dev/null ||
-        { (( ${#up[@]} )) && spl_desk_issue_run update --ref "$key" "${up[@]}" >/dev/null; } ||
-        do_log "WARN $key: its Traceability evidence was not written" >&2
-    fi
+  elif [[ -s "$vals" ]] || python3 "$PROJ_PATH/src/bash/scripts/issue-dod.py" show "$cur" >/dev/null; then
+    grep -qxF -- "- Traceability complete: $text" "$vals" ||
+      spl_desk_issue_run update --ref "$key" --dod-trace "$text" >/dev/null ||
+      do_log "WARN $key: its Traceability evidence was not written" >&2
   fi
-  rm -f "$cur" "$new" "$vals"
+  rm -f "$cur" "$vals"
   return $rc
 }
 

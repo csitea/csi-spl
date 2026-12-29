@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #------------------------------------------------------------------------------
 # Purpose: do_spl_issue_dod (SPL-8208) writes the Definition of Done evidence
-# on an issue against a stub desk (no network): a block is appended when the
-# issue has none, a set line replaces its evidence, DOD_CLOSE=1 moves the
+# on an issue against a stub desk (no network): each var goes out as its
+# field's flag, never the description (SPL-9355), DOD_CLOSE=1 moves the
 # issue to done only when every line has evidence (else rc 3, no move), a dry
 # run writes nothing, and no DOD_* var at all is refused. Also the block parse
 # of scripts/issue-dod.py: a bare n/a is no evidence, `n/a (<why>)` is.
@@ -14,11 +14,19 @@ fails=0
 
 STUBS='spl_lane_issue_desk() { :; }
 spl_desk_issue_run() {
-  echo "$1 $3 ${4:-}" >>"$STUB_LOG"
+  echo "$1 ${*:3}" >>"$STUB_LOG"
   case "$1" in
     get) [[ "$(grep -c "^get" "$STUB_LOG")" != "${GET_FAIL:-0}" ]] || return 1
-      python3 -c "import json,sys; print(json.dumps({\"result\":{\"issue\":dict(json.loads(sys.argv[2]), description=open(sys.argv[1]).read())}}))" "$DESC" "${FIELDS:-{\}}" ;;
-    update) [[ "${4:-}" == --description-file ]] && cp "$5" "$DESC"; return 0 ;;
+      python3 -c "import json,sys; print(json.dumps({\"result\":{\"issue\":dict(json.loads(sys.argv[2]), description=open(sys.argv[1]).read())}}))" "$DESC" "$(cat "$FLD")" ;;
+    update) shift 3
+      [[ -z "${UPD_FAIL:-}" || "$1" != --dod-* ]] || return 1
+      while (( $# > 1 )); do
+        case "$1" in
+          --description-file) cp "$2" "$DESC" ;;
+          --dod-*) jq -c --arg k "dod_${1#--dod-}" --arg v "$2" ".[\$k] = \$v" "$FLD" >"$FLD.n" && mv "$FLD.n" "$FLD" ;;
+        esac
+        shift 2
+      done ;;
   esac
 }
 do_check_deploy_lag() {
@@ -28,22 +36,23 @@ do_check_deploy_lag() {
   [[ "$v" == lagging ]] && return 3; return 0
 }
 '
-run() {
+run() { # FIELDS='<json>' sets the issue's fields first; else they stay as the last run left them
   : >"$T/calls.log"
-  SNIPPET="${STUBS}do_spl_issue_dod" in_orc IN_ORC_RUN=spl-issue-dod ISSUE_REF=SPL-7 DESC="$T/desc" "$@" >"$T/o" 2>&1
+  case "$1" in FIELDS=*) printf '%s\n' "${1#FIELDS=}" >"$T/fields"; shift ;; esac
+  SNIPPET="${STUBS}do_spl_issue_dod" in_orc IN_ORC_RUN=spl-issue-dod ISSUE_REF=SPL-7 DESC="$T/desc" FLD="$T/fields" "$@" >"$T/o" 2>&1
 }
 
-# 1. no block yet: one is appended, AC set, the other five pending; no move
-printf 'Context / Why: x\n\nTraceability anchor: y\n' >"$T/desc"
-run DOD_AC='go test ok' DRY_RUN=0; rc=$?
-[ "$rc" = 0 ] && grep -qx -- '- AC verified: go test ok' "$T/desc" && [ "$(grep -c ': pending$' "$T/desc")" = 5 ] &&
-  grep -q '^Context / Why: x$' "$T/desc" && ! grep -q -- '--status' "$T/calls.log" &&
-  pass "1. a block is appended with the set line, the others pending, nothing moved" || fail "1. append (rc $rc): $(cat "$T/o") // $(cat "$T/desc")"
+# 1. SPL-9355 (P2-05f): DOD_AC sets dod_ac, the description is not sent.
+# RED before: a block was appended to the description
+printf 'Context / Why: x\n\nTraceability anchor: y\n' >"$T/desc"; cp "$T/desc" "$T/before"
+run FIELDS='{}' DOD_AC='go test ok' DRY_RUN=0; rc=$?
+[ "$rc" = 0 ] && [ "$(grep '^update' "$T/calls.log")" = 'update SPL-7 --dod-ac go test ok' ] && cmp -s "$T/desc" "$T/before" &&
+  pass "1. DOD_AC sets dod_ac in the only update: no block, no description, nothing moved" || fail "1. append (rc $rc): $(cat "$T/o") // $(cat "$T/desc")"
 
 # 2. DOD_CLOSE=1 with lines still pending: rc 3, names them, no move
 run DOD_REVIEW='R7 PASS g-1 msg aa' DOD_CLOSE=1 DRY_RUN=0; rc=$?
 [ "$rc" = 3 ] && grep -q 'GO given' "$T/o" && grep -q 'Deployed' "$T/o" && ! grep -q -- '--status' "$T/calls.log" &&
-  grep -qx -- '- Review passed: R7 PASS g-1 msg aa' "$T/desc" &&
+  grep -qx 'update SPL-7 --dod-review R7 PASS g-1 msg aa' "$T/calls.log" &&
   pass "2. DOD_CLOSE=1 with pending lines: rc 3, the lines named, no move" || fail "2. pending close (rc $rc): $(cat "$T/o")"
 
 # 3. a bare n/a is no evidence; n/a with its reason is
@@ -53,8 +62,8 @@ run DOD_GO=ok DOD_CHECKS='ci 1' DOD_TRACE='abc cites SPL-7' DOD_DEPLOY='n/a' DOD
 
 # 4. every line has evidence: done
 run DOD_DEPLOY='n/a (docs-only push, no deploy)' DOD_CLOSE=1 DRY_RUN=0; rc=$?
-[ "$rc" = 0 ] && grep -q '^update SPL-7 --status' "$T/calls.log" && [ "$(grep -c '^- ' "$T/desc")" = 6 ] &&
-  pass "4. every line has evidence: the issue moves to done; still one block of 6 lines" || fail "4. close (rc $rc): $(cat "$T/o") // $(cat "$T/calls.log")"
+[ "$rc" = 0 ] && [ "$(tail -n 1 "$T/calls.log")" = 'update SPL-7 --status done' ] && cmp -s "$T/desc" "$T/before" &&
+  pass "4. every value has evidence: the issue moves to done; the description is as it was" || fail "4. close (rc $rc): $(cat "$T/o") // $(cat "$T/calls.log")"
 
 # 5. dry run: prints the block, writes nothing
 cp "$T/desc" "$T/before"
@@ -66,6 +75,8 @@ run DOD_AC='changed' DRY_RUN=1; rc=$?
 run DRY_RUN=0; rc=$?
 [ "$rc" != 0 ] && grep -q 'DOD_AC' "$T/o" && [ ! -s "$T/calls.log" ] &&
   pass "6. no DOD_* and no DOD_CLOSE: refused, no hub call" || fail "6. empty (rc $rc): $(cat "$T/o")"
+run DOD_AC=' ' DRY_RUN=0; rc=$?
+[ "$rc" != 0 ] && [ ! -s "$T/calls.log" ] && pass "6. a blank DOD_AC is no value: it clears nothing" || fail "6. blank (rc $rc): $(cat "$T/calls.log")"
 
 # 7. red control of the parse: the hub's line list and the script's agree
 go_lines="$(sed -n 's/^var dodLines = \[\]string{\(.*\)}$/\1/p' "$PROJ_ROOT/../csi-spl-api/src/go/spool-hub-api/internal/hub/issue_dod.go")"
@@ -76,19 +87,21 @@ for n in ast.parse(open(sys.argv[1]).read()).body:
 [ -n "$go_lines" ] && [ "$go_lines" = "$py_lines" ] &&
   pass "7. the hub (issue_dod.go) and issue-dod.py name the same lines in the same order" || fail "7. line lists differ: go '$go_lines' py '$py_lines'"
 
-# 8. DOD_DEPLOY_SHA: prd still lagging (or pending): rc 3, Deployed untouched, no move
-printf 'Definition of Done:\n- AC verified: a\n- Review passed: b\n- GO given: c\n- Checks green: d\n- Traceability complete: e\n- Deployed: pending\n' >"$T/desc"
+# 8. DOD_DEPLOY_SHA: prd still lagging (or pending): rc 3, Deployed untouched, no move.
+# An old issue: the fields hold what its block says, as the hub answers them
+echo '{"dod_ac":"a","dod_review":"b","dod_go":"c","dod_checks":"d","dod_trace":"e","dod_deploy":"pending"}' >"$T/fields"
+printf 'Definition of Done:\n- AC verified: a\n- Review passed: b\n- GO given: c\n- Checks green: d\n- Traceability complete: e\n- Deployed: pending\n' >"$T/desc"; cp "$T/desc" "$T/before"
 for v in lagging pending; do
   run DOD_DEPLOY_SHA=1a2b3c4d5e6f7 DOD_CLOSE=1 PRD_LAG=$v DRY_RUN=0; rc=$?
-  [ "$rc" = 3 ] && grep -qx -- '- Deployed: pending' "$T/desc" && ! grep -q '^update' "$T/calls.log" &&
+  [ "$rc" = 3 ] && ! grep -q '^update' "$T/calls.log" &&
     grep -q '^lag dev 1a2b3c4d5e6f7 0$' "$T/calls.log" && grep -q '^lag prd 1a2b3c4d5e6f7 0$' "$T/calls.log" &&
     pass "8. prd $v: rc 3, the Deployed line stays pending, no move; both envs asked with no grace" || fail "8. prd $v (rc $rc): $(cat "$T/o") // $(cat "$T/calls.log")"
 done
 
 # 9. served on dev and prd: the Deployed line says so (+ DOD_DEPLOY), then done
 run DOD_DEPLOY_SHA=1a2b3c4d5e6f7 DOD_DEPLOY='docs csi-spl-doc/x.md' DOD_CLOSE=1 DRY_RUN=0; rc=$?
-[ "$rc" = 0 ] && grep -qx -- '- Deployed: 1a2b3c4d5e6f served on dev and prd (do_check_deploy_lag: current); docs csi-spl-doc/x.md' "$T/desc" &&
-  grep -q '^update SPL-7 --status' "$T/calls.log" &&
+[ "$rc" = 0 ] && grep -qx 'update SPL-7 --dod-deploy 1a2b3c4d5e6f served on dev and prd (do_check_deploy_lag: current); docs csi-spl-doc/x.md' "$T/calls.log" &&
+  grep -q '^update SPL-7 --status' "$T/calls.log" && cmp -s "$T/desc" "$T/before" &&
   pass "9. served on dev and prd: the Deployed line names the sha and the check, the issue moves to done" || fail "9. served (rc $rc): $(cat "$T/o") // $(cat "$T/desc")"
 run DOD_DEPLOY_SHA='not-a-sha' DRY_RUN=0; rc=$?
 [ "$rc" = 1 ] && ! grep -q '^lag' "$T/calls.log" && pass "9b. a DOD_DEPLOY_SHA that is no sha is refused, no lag read" || fail "9b. bad sha (rc $rc): $(cat "$T/o")"
@@ -139,7 +152,7 @@ flds() { # REVIEW TRACE: the six fields as the hub answers them
 }
 printf 'Context / Why: x\n' >"$T/desc"; cp "$T/desc" "$T/before"
 run FIELDS="$(flds PASS 'abc cites SPL-7')" DOD_CLOSE=1 DRY_RUN=0; rc=$?
-[ "$rc" = 0 ] && cmp -s "$T/desc" "$T/before" && [ "$(grep '^update' "$T/calls.log")" = 'update SPL-7 --status' ] &&
+[ "$rc" = 0 ] && cmp -s "$T/desc" "$T/before" && [ "$(grep '^update' "$T/calls.log")" = 'update SPL-7 --status done' ] &&
   pass "11. gated only by its fields, all with evidence: closed, no block written" || fail "11. fields only (rc $rc): $(cat "$T/o") // $(cat "$T/desc")"
 run FIELDS="$(flds PASS 'to be defined')" DOD_CLOSE=1 DRY_RUN=0; rc=$?
 [ "$rc" = 3 ] && grep -q 'no evidence: Traceability complete$' "$T/o" && ! grep -q '^update' "$T/calls.log" &&
@@ -158,15 +171,25 @@ run FIELDS="$(flds PASS e)" DOD_CLOSE=1 DRY_RUN=0; rc=$?
 [ "$rc" = 0 ] && grep -q '^update SPL-7 --status' "$T/calls.log" &&
   pass "12. the field has evidence, the line is pending: closed" || fail "12. line pending (rc $rc): $(cat "$T/o")"
 
-# 13. a get that fails closes nothing: the first one, and the one before the move
-for n in 1 2; do
-  run FIELDS="$(flds PASS e)" GET_FAIL=$n DOD_CLOSE=1 DRY_RUN=0; rc=$?
-  [ "$rc" = 1 ] && ! grep -q -- '--status' "$T/calls.log" && pass "13. get $n fails: rc 1, no move" || fail "13. get $n (rc $rc): $(cat "$T/o")"
+# 13. a get that fails closes nothing: on a close alone, and after a write
+for n in '' DOD_AC=new; do
+  run FIELDS="$(flds PASS e)" GET_FAIL=1 $n DOD_CLOSE=1 DRY_RUN=0; rc=$?
+  [ "$rc" = 1 ] && ! grep -q -- '--status' "$T/calls.log" && pass "13. ${n:-close only}, the get fails: rc 1, no move" || fail "13. '$n' (rc $rc): $(cat "$T/o")"
 done
-# 14. not gated: DOD_CLOSE=1 still asks for evidence first, as before
+# 14. not gated: DOD_CLOSE=1 still asks for evidence first, and writes nothing.
+# RED before: a block of `pending` was appended
 printf 'x\n' >"$T/desc"
 run FIELDS='{"dod_ac":"to be defined"}' DOD_CLOSE=1 DRY_RUN=0; rc=$?
-[ "$rc" = 3 ] && [ "$(grep -c ': pending$' "$T/desc")" = 6 ] && ! grep -q -- '--status' "$T/calls.log" &&
-  pass "14. every field unset and no block: the pending block is written, no move" || fail "14. ungated (rc $rc): $(cat "$T/o")"
+[ "$rc" = 3 ] && grep -q 'no evidence: AC verified,.*,Deployed$' "$T/o" && ! grep -q '^update' "$T/calls.log" &&
+  pass "14. every field unset and no block: rc 3 names all six, no write, no move" || fail "14. ungated (rc $rc): $(cat "$T/o")"
+
+# 15. a write the hub refuses closes nothing, though every value has evidence
+run FIELDS="$(flds PASS e)" UPD_FAIL=1 DOD_AC=new DOD_CLOSE=1 DRY_RUN=0; rc=$?
+[ "$rc" = 1 ] && grep -q '^update SPL-7 --dod-ac new$' "$T/calls.log" && ! grep -q -- '--status' "$T/calls.log" &&
+  pass "15. a refused write: rc 1, no move" || fail "15. refused write (rc $rc): $(cat "$T/o") // $(cat "$T/calls.log")"
+# 16. DOD_AC='to be defined' is written and is no evidence; several values go in one update
+run FIELDS="$(flds PASS e)" DOD_AC='to be defined' DOD_GO='msg 2' DOD_CLOSE=1 DRY_RUN=0; rc=$?
+[ "$rc" = 3 ] && [ "$(grep '^update' "$T/calls.log")" = 'update SPL-7 --dod-ac to be defined --dod-go msg 2' ] && grep -q 'no evidence: AC verified$' "$T/o" &&
+  pass "16. two values go in one update; 'to be defined' is no evidence: rc 3, no move" || fail "16. to be defined (rc $rc): $(cat "$T/o") // $(cat "$T/calls.log")"
 
 [ "$fails" = 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

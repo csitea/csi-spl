@@ -1,10 +1,10 @@
 #!/bin/bash
 #------------------------------------------------------------------------------
 # @description Writes the Definition of Done evidence on an issue (SPL-8208,
-# @description owner HUM-10 t1 457d4cd2): the six lines of the description's
-# @description `Definition of Done:` block, each set from its DOD_* var (a
-# @description block is appended when the issue has none, the unset lines
-# @description `pending`). The hub refuses a move to done while a line has no
+# @description owner HUM-10 t1 457d4cd2): its six dod_* fields, each set from
+# @description its DOD_* var. The description is not written: an old
+# @description `Definition of Done:` block in it stays as it is (SPL-9355,
+# @description P2-05f). The hub refuses a move to done while a line has no
 # @description evidence (409 dod_incomplete). DOD_CLOSE=1 then moves the
 # @description issue to done; a line still pending prints it and exits 3, the
 # @description issue stays open. The lane runs it in its landed result: the
@@ -28,7 +28,7 @@
 # @param DESK_AGENT (optional) - default the lease's first seated desk on this box
 # @param DESK_BOX (optional) - default this box's desk box
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
-# @param DRY_RUN (optional) - 1 (default) prints the new block, writes nothing; 0 writes
+# @param DRY_RUN (optional) - 1 (default) prints the six values as they would be, writes nothing; 0 writes
 # @example ISSUE_REF=SPL-12 DOD_REVIEW='R7 PASS g-123 msg 1a2b3c4d' DOD_CHECKS='<ci run url>' DOD_CLOSE=1 DRY_RUN=0 ./run -a do_spl_issue_dod
 #------------------------------------------------------------------------------
 do_spl_issue_dod() {
@@ -45,33 +45,33 @@ do_spl_issue_dod() {
   local dry=1
   [[ "${DRY_RUN:-1}" == 0 ]] && dry=0
   spl_lane_issue_desk "${SPOOL_ROOT:-/var/spool-hub}" 0 || return 1
-  local cur new vals rc=0
-  cur="$(mktemp)"; new="$(mktemp)"; vals="$(mktemp)"
-  spl_issue_dod_get "$ISSUE_REF" "$cur" "$vals" || { rm -f "$cur" "$new" "$vals"; return 1; }
-  # only a close, and the fields gate the issue: no block of `pending` is added
-  [[ ${#sets[@]} -eq 0 && -s "$vals" ]] && sets=(--if-block)
-  python3 "$PROJ_PATH/src/bash/scripts/issue-dod.py" fill "$cur" "${sets[@]}" >"$new" || { rm -f "$cur" "$new" "$vals"; return 1; }
   if (( dry )); then
-    python3 "$PROJ_PATH/src/bash/scripts/issue-dod.py" show "$new" || cat "$vals"
-    do_log "INFO dry run: nothing written on $ISSUE_REF (DRY_RUN=0 writes)"
-    rm -f "$cur" "$new" "$vals"; return 0
+    local vals rc=0
+    vals="$(mktemp)"
+    spl_issue_dod_values "$ISSUE_REF" "$vals" &&
+      python3 "$PROJ_PATH/src/bash/scripts/issue-dod.py" fill "$vals" "${sets[@]}" || rc=1
+    rm -f "$vals"
+    (( rc )) || do_log "INFO dry run: nothing written on $ISSUE_REF (DRY_RUN=0 writes)"
+    return $rc
   fi
-  if ! cmp -s "$cur" "$new"; then
-    spl_desk_issue_run update --ref "$ISSUE_REF" --description-file "$new" >/dev/null || rc=1
-    (( rc )) || do_log "OK the Definition of Done of $ISSUE_REF written"
+  if (( ${#sets[@]} )); then
+    local p; local -a up=()
+    for p in "${sets[@]}"; do up+=("--dod-${p%%=*}" "${p#*=}"); done
+    spl_desk_issue_run update --ref "$ISSUE_REF" "${up[@]}" >/dev/null || return 1
+    do_log "OK the Definition of Done of $ISSUE_REF written"
   fi
-  (( rc == 0 )) && [[ "${DOD_CLOSE:-0}" == 1 ]] && { spl_issue_dod_close "$ISSUE_REF" || rc=$?; }
-  rm -f "$cur" "$new" "$vals"
-  return $rc
+  [[ "${DOD_CLOSE:-0}" != 1 ]] || spl_issue_dod_close "$ISSUE_REF"
 }
 
-# spl_issue_dod_sets ARRAY: NAME=EVIDENCE for each set DOD_* var.
+# spl_issue_dod_sets ARRAY: NAME=EVIDENCE for each set DOD_* var. A blank one
+# is not set: it would clear the field. DOD_DEPLOY_SHA makes its own deploy.
 spl_issue_dod_sets() {
   local -n _out="$1"
   local pair v
   for pair in DOD_AC=ac DOD_REVIEW=review DOD_GO=go DOD_CHECKS=checks DOD_TRACE=trace DOD_DEPLOY=deploy; do
     v="${pair%%=*}"; v="${!v:-}"
-    [[ -n "$v" ]] && _out+=("${pair#*=}=$v")
+    [[ "$pair" == *=deploy && -n "${DOD_DEPLOY_SHA:-}" ]] && continue
+    [[ "$v" == *[![:space:]]* ]] && _out+=("${pair#*=}=$v")
   done
   return 0
 }
@@ -116,15 +116,25 @@ spl_issue_dod_get() {
     { do_log "FATAL no description of $1 in the hub answer"; return 1; }
 }
 
+# spl_issue_dod_values KEY FILE: FILE gets the issue's six values as a block:
+# its fields, else the block of its description, else every line `pending`.
+spl_issue_dod_values() {
+  local desc rc=0 dod="$PROJ_PATH/src/bash/scripts/issue-dod.py"
+  desc="$(mktemp)"
+  spl_issue_dod_get "$1" "$desc" "$2" || rc=1
+  (( rc )) || [[ -s "$2" ]] || python3 "$dod" show "$desc" >"$2" || python3 "$dod" skeleton >"$2" || rc=1
+  rm -f "$desc"
+  return $rc
+}
+
 # spl_issue_dod_close KEY: done when every value has evidence, else exit 3. It
-# reads the issue again: the hub has just put the written lines in the fields.
+# reads the issue after the write: the hub's answer decides, not what was sent.
 spl_issue_dod_close() {
-  local miss desc vals rc=0
-  desc="$(mktemp)"; vals="$(mktemp)"
-  spl_issue_dod_get "$1" "$desc" "$vals" || rc=1
-  [[ -s "$vals" ]] || cp "$desc" "$vals"
+  local miss vals rc=0
+  vals="$(mktemp)"
+  spl_issue_dod_values "$1" "$vals" || rc=1
   (( rc )) || miss="$(python3 "$PROJ_PATH/src/bash/scripts/issue-dod.py" missing "$vals")" || rc=1
-  rm -f "$desc" "$vals"
+  rm -f "$vals"
   (( rc == 0 )) || { do_log "WARN $1 stays open: its Definition of Done was not read"; return 1; }
   miss="$(paste -sd, - <<<"$miss")"
   if [[ -n "$miss" ]]; then

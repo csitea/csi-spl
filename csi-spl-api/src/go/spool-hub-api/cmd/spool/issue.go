@@ -27,6 +27,8 @@ const issueUsage = `usage: spool issue <list|get|moved|prio-sync|inherit-priorit
   create    --title T  --discussions <topic id or /t/ link>,..  --epic SPL-1 | --parent SPL-3 (subtask) | --kind epic|feature
             [--description D | --description-file F] [--status S]
             [--priority 1-5] [--level 1-3] [--assignee ID] [--reviewer ID] [--labels a,b] [--deadline 2026-10-01T15:00:00Z]
+            [--context T] [--scope T] [--acceptance T] [--anchor T] [--type Feature|Bug|Chore]
+            [--dod-ac T] [--dod-review T] [--dod-go T] [--dod-checks T] [--dod-trace T] [--dod-deploy T] (write these with do_spl_issue_dod)
   update    --ref SPL-3 [any create flag; only the flags given change; "" clears]
   comment   --ref SPL-3 --body TEXT | --body-file F
   label     --name N [--color #rrggbb]
@@ -62,11 +64,31 @@ func cmdIssue(cfg *config.Config, args []string) int {
 
 var errIssueFlags = errors.New("bad flags")
 
+// dodHow is how the Definition of Done is written, in every --dod-* help.
+const dodHow = "; write it with do_spl_issue_dod (csi-spl-orc), not by hand"
+
+// issueFieldFlags are the flags of the 11 issue fields (spec 135 section
+// 14.1), in store.IssueFieldNames order; "" sends the field empty.
+var issueFieldFlags = [11]struct{ name, help string }{
+	{"context", "Context / Why: why the issue exists"},
+	{"scope", "Scope & Non-Goals: what is in and what is not"},
+	{"acceptance", "Acceptance Criteria: how done is checked"},
+	{"anchor", "Traceability anchor: the spec, plan row or discussion it comes from"},
+	{"type", "Type: Feature, Bug or Chore (the priority stays --priority)"},
+	{"dod-ac", "Definition of Done, AC verified: the evidence" + dodHow},
+	{"dod-review", "Definition of Done, Review passed: the evidence" + dodHow},
+	{"dod-go", "Definition of Done, GO given: the evidence" + dodHow},
+	{"dod-checks", "Definition of Done, Checks green: the evidence" + dodHow},
+	{"dod-trace", "Definition of Done, Traceability complete: the evidence" + dodHow},
+	{"dod-deploy", "Definition of Done, Deployed: the evidence" + dodHow},
+}
+
 // issueFlags are every flag of every issue op; each op reads its own.
 type issueFlags struct {
 	as, ref, title, desc, descFile, status, priority, level, assignee, labels, label, from, to string
 	deadline, parent, epic, kind, before, after, sortBy, body, bodyFile, name, color           string
 	limit, cursor, discussions, discussion, reviewer                                           string
+	fields                                                                                     [11]string // issueFieldFlags order
 	cascade, apply                                                                             bool
 	set                                                                                        map[string]bool // the flags given
 }
@@ -108,6 +130,9 @@ func newIssueFlagSet(op string, f *issueFlags) *flag.FlagSet {
 		{&f.to, "to", "inherit-priority: the live topic id; move-open: the new topic id"},
 	} {
 		fs.StringVar(d.p, d.name, "", d.help)
+	}
+	for k, d := range issueFieldFlags {
+		fs.StringVar(&f.fields[k], d.name, "", "create / update: "+d.help)
 	}
 	fs.BoolVar(&f.apply, "apply", false, "prio-sync: write the changes (default: a dry run that only lists them)")
 	fs.BoolVar(&f.cascade, "cascade", false, "archive/unarchive: include descendants; update: confirm closing an epic with open issues (they are closed and archived)")
@@ -203,6 +228,11 @@ func (f *issueFlags) issueObject(cascade bool) (json.RawMessage, error) {
 		"assignee": f.assignee, "reviewer": f.reviewer, "deadline": f.deadline, "parent": f.parent, "epic": f.epic, "kind": f.kind} {
 		if f.set[key] {
 			obj[key] = v
+		}
+	}
+	for k, d := range issueFieldFlags { // SPL-9355: only the flags given
+		if f.set[d.name] {
+			obj[store.IssueFieldNames[k]] = f.fields[k]
 		}
 	}
 	for key, v := range map[string]string{"priority": f.priority, "level": f.level} {

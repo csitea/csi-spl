@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,11 +13,16 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/config"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/testkit"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/testkit/fakehub"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/wire"
 )
 
 const task = "11111111-1111-4111-8111-111111111111"
@@ -445,6 +452,68 @@ func TestSeatedIssueTool(t *testing.T) {
 	}
 	if out, isErr := callText(t, cs, "spool_issue", map[string]any{"op": "list"}); !isErr || !strings.Contains(out, "hub mode") {
 		t.Fatalf("folder mode: %v %q", isErr, out)
+	}
+}
+
+// issueEchoHub speaks the hub handshake and answers each issue frame with
+// the issue object it received, so a test sees what the tool sent.
+func issueEchoHub(t *testing.T) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow() //nolint:errcheck
+		var f wire.Frame
+		if wsjson.Write(r.Context(), conn, wire.Frame{Type: wire.TChallenge, Nonce: "nonce-nonce-nonce"}) != nil || wsjson.Read(r.Context(), conn, &f) != nil {
+			return
+		}
+		if wsjson.Write(r.Context(), conn, wire.Frame{Type: wire.TWelcome, BoxID: f.BoxID, UploadToken: "tok",
+			UploadTokenExpiresAt: time.Now().Add(time.Hour).UTC().Format(time.RFC3339)}) != nil {
+			return
+		}
+		for wsjson.Read(r.Context(), conn, &f) == nil {
+			if f.Type == wire.TIssue && wsjson.Write(r.Context(), conn, wire.Frame{Type: wire.TIssue, MsgID: f.MsgID, Issue: f.Issue}) != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+// TestIssueToolFields (SPL-9355 P2-04, spec 135 section 14): spool_issue
+// sends the 11 issue fields of its issue object to the hub as given: a value,
+// "" for a field given empty, text with new lines and quotes unchanged, and
+// nothing for a field not given.
+func TestIssueToolFields(t *testing.T) {
+	cfg := testkit.NewConfig(t)
+	(&fakehub.Hub{URL: issueEchoHub(t)}).Wire(t, cfg, "box-a")
+	ctx := context.Background()
+	ct, st := sdk.NewInMemoryTransports()
+	if _, err := NewServerOpts(cfg, "test", Options{Seat: "c-001"}).Connect(ctx, st, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := sdk.NewClient(&sdk.Implementation{Name: "c1", Version: "test"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cs.Close() })
+	all := map[string]any{"attr_context": "why", "attr_scope": "", "attr_acceptance": "a\n\"b\"", "attr_anchor": "spec 135",
+		"attr_type": "Feature", "dod_ac": "ac", "dod_review": "", "dod_go": "go", "dod_checks": "ci", "dod_trace": "sha", "dod_deploy": "dev prd"}
+	for _, c := range []struct {
+		op    string
+		issue map[string]any
+		want  string
+	}{
+		{"create", all, `{"attr_acceptance":"a\n\"b\"","attr_anchor":"spec 135","attr_context":"why","attr_scope":"","attr_type":"Feature",` +
+			`"dod_ac":"ac","dod_checks":"ci","dod_deploy":"dev prd","dod_go":"go","dod_review":"","dod_trace":"sha"}`},
+		{"update", map[string]any{"dod_trace": ""}, `{"dod_trace":""}`},
+	} {
+		if out, isErr := callText(t, cs, "spool_issue", map[string]any{"op": c.op, "ref": "SPL-3", "issue": c.issue}); isErr || out != c.want {
+			t.Errorf("%s: isErr %v\n got %s\nwant %s", c.op, isErr, out, c.want)
+		}
 	}
 }
 

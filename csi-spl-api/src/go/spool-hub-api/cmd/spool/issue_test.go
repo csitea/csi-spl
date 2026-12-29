@@ -68,6 +68,17 @@ func TestParseIssueArgs(t *testing.T) {
 		// SPL-8233: list --discussion is the hub's ?discussion= filter (the issues one topic links)
 		{"list", []string{"--as", "c-001", "--discussion", "feb11733-ec39-490e-a4eb-5ad415c24658", "--status", "done"},
 			`{"op":"list","as":"c-001","query":"discussion=feb11733-ec39-490e-a4eb-5ad415c24658\u0026status=done"}`},
+		// SPL-9355 P2-04: the 11 issue fields of spec 135 section 14.1; each flag gives its field, an empty one gives "",
+		// a flag not given is not sent, text with new lines and quotes is sent as it is.
+		{"create", []string{"--as", "c-001", "--title", "T", "--context", "why", "--scope", "in, not out", "--acceptance", "a\n\"b\"",
+			"--anchor", "spec 135", "--type", "Feature", "--dod-ac", "ac", "--dod-review", "R7 PASS", "--dod-go", "go",
+			"--dod-checks", "ci", "--dod-trace", "sha", "--dod-deploy", "dev prd"},
+			`{"op":"create","as":"c-001","issue":{"attr_acceptance":"a\n\"b\"","attr_anchor":"spec 135","attr_context":"why","attr_scope":"in, not out","attr_type":"Feature","dod_ac":"ac","dod_checks":"ci","dod_deploy":"dev prd","dod_go":"go","dod_review":"R7 PASS","dod_trace":"sha","title":"T"}}`},
+		{"update", []string{"--as", "c-001", "--ref", "SPL-3", "--context", "", "--scope", "", "--acceptance", "", "--anchor", "", "--type", "",
+			"--dod-ac", "", "--dod-review", "", "--dod-go", "", "--dod-checks", "", "--dod-trace", "", "--dod-deploy", ""},
+			`{"op":"update","as":"c-001","ref":"SPL-3","issue":{"attr_acceptance":"","attr_anchor":"","attr_context":"","attr_scope":"","attr_type":"","dod_ac":"","dod_checks":"","dod_deploy":"","dod_go":"","dod_review":"","dod_trace":""}}`},
+		{"update", []string{"--as", "c-001", "--ref", "SPL-3", "--dod-review", "R7 PASS a-1 msg 1a2b3c4d"},
+			`{"op":"update","as":"c-001","ref":"SPL-3","issue":{"dod_review":"R7 PASS a-1 msg 1a2b3c4d"}}`},
 		{"list", []string{"--nope"}, `error: bad flags`},
 	}
 	for _, c := range cases {

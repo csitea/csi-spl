@@ -3188,6 +3188,20 @@ spl_fleet_nolocal_away() {
   spl_fleet_nolocal_say "NO-LOCAL-AGENT $role on $LEASE_MACHINE: ${FH:-nobody} holds $role and has not renewed it for $((FA / 60)) min, its box is $(jq -r --arg b "$hm" '.[$b].state // "sending no beats"' <<<"$v"), no seat here can act ($(spl_fleet_why "$role")), and no other box can take it ($others). Nobody acts as $role until a $role seat is restarted on one of these boxes."
 }
 
+# spl_fleet_standby_text <role> <holder>: what the seat that lost <role> is told.
+# The orch lease decides the cluster role only: an orchestrator that loses it to
+# another box goes on running and filling its own box (SPEC-spool-fleet-roles.md
+# section 1.5, SPL-9373). When the new holder is a seat of this box, that seat
+# runs the box, and the old one stands by in full, as a dispatcher does.
+spl_fleet_standby_text() {
+  local role="$1" holder="$2"
+  if [[ "$role" == orch && "${holder##*@}" != "$LEASE_MACHINE" ]]; then
+    printf '%s' "FLEET LEASE orch: STANDBY for the cluster role only - $holder holds it now. Finish the message in hand. You still run your own box: keep its seats running and fill it to the max of its load band (do_spl_box_pick). Leave to the holder: other boxes and their seats, the network, the infra, the role's asks, and every post in the channels (runbook-orchestrator.md section 4)."
+    return 0
+  fi
+  printf '%s' "FLEET LEASE $role: STANDBY - $holder holds it now. Finish the message in hand, then do not route, spawn or post; read and stay ready."
+}
+
 # Mirror the holder locally and tell the agents a change moves.
 spl_fleet_apply() {
   local role="$1" holder="$2" now="$3" prev id
@@ -3205,7 +3219,7 @@ spl_fleet_apply() {
       [[ "$role" == orch ]] && asks=" and every open ask to the orchestrator (do_spl_orch_inbox: ack, then close each)"
       spl_lease_tell "$id" "FLEET LEASE $role: you are now ACTIVE (fleet $LEASE_FLEET, was ${prev:-none}). Act for the whole fleet until told STANDBY; pick up what the previous holder left unanswered (do_spl_unanswered_sweep)$asks."
     elif [[ "$prev" == "$id@$LEASE_MACHINE" ]]; then
-      spl_lease_tell "$id" "FLEET LEASE $role: STANDBY - $holder holds it now. Finish the message in hand, then do not route, spawn or post; read and stay ready."
+      spl_lease_tell "$id" "$(spl_fleet_standby_text "$role" "$holder")"
     fi
   done
   [[ "$role" == dispatch && "$holder" != "$LEASE_ORCH@$LEASE_MACHINE" ]] &&

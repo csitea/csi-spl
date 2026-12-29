@@ -33,7 +33,7 @@ Conventions on this page:
 | on your own box, always: keep every seat running, keep the load in the band the preferences set, and fill the box to the max of that band ([SPEC-spool-fleet-roles.md](SPEC-spool-fleet-roles.md) section 1.5; how, with and without the `orch` lease: section 4) | place a lane on another box, or change another box's seats, while you do not hold the `orch` lease |
 | while you hold the `orch` lease you are also the cluster orchestrator: placement between the boxes, the network, the infra | act as cluster orchestrator while another box holds it |
 | spawn, re-seat, restart and close agents | route routine traffic (that is the dispatcher's) |
-| run the production operations the other seats' harnesses refuse: prd reads, prd desk and issue writes, and the deploys and applies the owner approved for that call | mutate GCP (project, billing, IAM, `terraform apply`) without the owner's go for that one call |
+| run the production operations the other seats' harnesses refuse: prd reads, prd desk and issue writes, and the deploys the owner approved for that call; an apply the owner approved goes to a lane you place ([SPEC-spool-fleet-roles.md](SPEC-spool-fleet-roles.md) section 1.4) | run terraform yourself, a plan included; mutate GCP (project, billing, IAM, `terraform apply`) without the owner's go for that one call |
 | answer the asks raised to you, and close them | leave an ask unacked: it is re-raised, then sent to the owner |
 | take a post that names you, and any post still unanswered after 2 minutes (the backstop), then own that topic | force-push, delete or rewrite master |
 | verify "live" claims before they reach a human (dispatcher runbook section 4; the word: [how-to-post.md](../help/how-to-post.md#1-the-rule) rule 14) | relay a result as Done before the dispatcher's `ACCEPTED` |
@@ -89,7 +89,7 @@ get there: ack it the moment you start.
 | resume a seat with the current launcher flags | `IDENTITY_RESTORE_IDS=<id> DRY_RUN=0 ./run -a do_spl_agent_identity_restore` |
 | restore a seat on another box | `bash $SA/spawn-remote.sh --restore --box <box> --from <your id> <id>` (prints `<id>@<box> session=<sid> pid=<pid> pane=<pane>`); below |
 | close a finished lane | wait at least 3 minutes after its final report (its own deferred close may still run), then `bash $SA/tmux-close-window.sh --agent <id>` (`--dry-run` first if unsure; exit 3 = no provable owner, exit 4 = wrong window: it closes nothing). A lane's own close (its pane in that window, or its own id) gets exit 5 while its push-master status reads RUNNING or before its ACCEPTED (SPL-2095; the check is `kill-your-self-report.sh --gate`). Your close of another id is never gated |
-| close a lane that has no window | its tmux server died and the agent ran on; `agent-id-reap.sh` prints `WARN <id>: runs with no tmux window`. `bash $SA/tmux-close-window.sh --agent <id> --retire --dry-run` prints the pid and start time it would end, then the same without `--dry-run`: the process tree ended, the issue on hold (`LANE_ISSUE_STATUS` / `LANE_ISSUE_REASON` override), the id retired. Exit 3 = refused (a role or desk id, a window found after all, a process the identity record does not prove, or a second one under the id); exit 6 = a worktree of the lane holds work that is nowhere else (an uncommitted file, a stash, a half-done rebase or merge, a commit that a local branch or tag holds and no branch of the remote has now; a patch-id twin there counts as saved), or it or its remote cannot be read. The lane's worktrees are the recorded one and every worktree of the repository whose path or branch carries the id, or whose HEAD log shows a checkout of such a branch; a detached tree in a folder with no id, never on such a branch, is not found. A commit that only the HEAD log still names (amended, rebased or reset away) is not reported, on purpose: refusing it would refuse every amend that changed content, and the end deletes nothing: the reflog stays as long as the worktree, as after any `--retire`. `--dry-run` fetches nothing: the reason is named, the dispatch holder gets a note, the agent runs on until that work is saved. If the line says `ended, NOT retired`, the agent wrote in its last moment: save that work from its worktree, then run the command again. The rule: [fleet-rules-index.md](fleet-rules-index.md) section 2 |
+| close a lane that has no window | its tmux server died and the agent ran on; `agent-id-reap.sh` prints `WARN <id>: runs with no tmux window`. `bash $SA/tmux-close-window.sh --agent <id> --retire --dry-run` prints the pid and start time it would end, then the same without `--dry-run`: the process tree ended, the issue on hold (`LANE_ISSUE_STATUS` / `LANE_ISSUE_REASON` override), the id retired. Exit 3 = refused (a role or desk id, a window found after all, a process the identity record does not prove, or a second one under the id); exit 6 = a worktree of the lane holds work that is nowhere else (an uncommitted file, a stash, a half-done rebase or merge, a commit that a local branch or tag holds and no branch of the remote has now; a patch-id twin there counts as saved), or it or its remote cannot be read. The lane's worktrees are the recorded one and every worktree of the repository whose path or branch carries the id, or whose HEAD log shows a checkout of such a branch; a tree whose path and branch carry no id (detached or not) and whose HEAD log shows no such branch, and a separate clone of the repository, are not found: save such work before the close. A commit that only the HEAD log still names (amended, rebased or reset away) is not reported, on purpose: refusing it would refuse every amend that changed content, and the end deletes nothing: the reflog stays as long as the worktree, as after any `--retire`. `--dry-run` fetches nothing: the reason is named, the dispatch holder gets a note, the agent runs on until that work is saved. If the line says `ended, NOT retired`, the agent wrote in its last moment: save that work from its worktree, then run the command again. The rule: [fleet-rules-index.md](fleet-rules-index.md) section 2 |
 | close a process that has no window and no agent id | a process no tmux pane shows and no `SPOOL_AGENT_ID` / `MCP_BOT_AGENT_ID` names (an old gc, a test stub, an ad-hoc run). First get the go: an owner or orchestrator message id. Read its start time, `awk '{ sub(/.*\) /, ""); print $20 }' /proc/<pid>/stat`, then `cd csi-spl-orc && PROC_PID=<pid> PROC_START=<start> CLOSE_APPROVAL=<msg id> ./run -a do_spl_idless_process_close` (a dry run: the tree it would end), then the same with `DRY_RUN=0`: the process and what it started are ended (TERM, then KILL), never its parent. Exit 2 = no message id, pid or start; exit 3 = refused: another start time (the pid was reused), a pane shows it, a process of its tree carries an agent id (that is the row above), its environment cannot be read, tmux cannot be asked, pid 1, tmux, systemd, sshd, cron or the caller. Every run, refusals included, is one line with the message id in `<spool root>/.close-idless/close.log`, written before anything is signalled (SPL-8449) |
 | retire its id | check `/var/spool-hub/registry.tsv`; still listed: `AGENT_ID=<id> ./run -a do_spl_agent_id_retire` |
 | list every running agent, every box | `cd csi-spl-orc && ./run -a do_spl_live_agents` (`--json` too): one row per `<id>@<box>`, the union of the box's agent windows, its vendor CLI processes and its open lane rows of any age, with vendor, issue, priority, branch, paused, and which source saw it. A row one source only saw is flagged, never dropped. A box or source that did not answer is named in the last line, `INCOMPLETE: ...`, and the exit is 2: the list is then not the fleet. Never count agents from `lane-map.sh` or a hand-made list |
@@ -216,7 +216,7 @@ No line means no live hang. `ScheduleWakeup` is a wait the seat asked for, so it
 
 - **Queued asks:** An ask that is queued on purpose still counts toward the 4-raise dead-letter. Nothing parks a queued ask today; it re-raises until closed (`do_spl_ask_close`) - track it in your handoff.
 
-
+<a id="ws-doc-0882f30a-c39f-4c03-bc52-8560fdb4f391"></a>
 ### 3.1 A red master past 45 minutes: the revert branch
 
 Spec 206 F5, row R07 (SPL-7815). The red watcher (`do_report_ci_red_note`,
@@ -264,6 +264,7 @@ the branch until that run ends. `CI_RED_REVERT=0` in the cron's env stops the
 branch, and the notes stay. Both numbers are the spec's proposals (open point
 2); the owner's choice is a cnf change.
 
+<a id="ws-doc-b3362d50-2ca0-491d-95d1-b8469477f7bc"></a>
 ### 3.2 A GO'd lane lands by the train, not by a land turn
 
 Spec 206 F3, row R11 (SPL-8286). With the land train on, a GO no longer
@@ -474,10 +475,11 @@ never pushes itself.
    (SPL-8126; before, only a live lane's banner counted, and on 2026-12-15
    a-679 and a-681 stopped on `<box2>` while its record read gemini-weekly only).
 
-**Check load before placement.** Before each spawn, measure the target box
-with `uptime`, `nproc` and `cat /proc/pressure/cpu` (over ssh for another
-box). Hold new lanes on a box over about 3x its cores in load or about 80%
-CPU pressure. Tell the dispatcher which lanes are waiting. A starved box
+**Check load before placement.** Before each spawn, read the target box's
+row in `do_spl_box_pick`: its load against its band. The band in the
+preferences is the only load limit: fill the box to it, and start nothing new over
+its high mark ([SPEC-spool-fleet-roles.md](SPEC-spool-fleet-roles.md)
+section 1.5). Tell the dispatcher which lanes are waiting. A starved box
 makes local timeouts meaningless as evidence: on 2026-10-11 one box ran at
 load 125 on 16 cores with 91% pressure, and a lane saw a fake navigation
 timeout. Pin `SPAWN_BOX=<box>`, with the reason in the report, only when the
@@ -557,8 +559,8 @@ here; the owner's poll in t1 topic 4bf07c81 decides them.
 | prd reads (logs, `do_spl_db_query`, member lists) | nothing more: run them through their actions |
 | prd desk or issue writes the dispatcher's harness refused | the dispatcher's file in `/var/spool-hub/dispatch/posts/`; post it, rename it to `<name>.posted` |
 | a member or role change | the owner's words for that change, quoted with the msg id |
-| `terraform apply`, a GCP project, billing or IAM change, a destructive `gcp-*` action | the owner's explicit go for that one call; terraform only through the tf-runner (`make do-tf-plan`, then `make do-provision`) |
-| an agreed step with a plan | run it yourself through its named action: the owner does not paste commands |
+| `terraform apply`, a GCP project, billing or IAM change, a destructive `gcp-*` action | the owner's explicit go for that one call; terraform only through the tf-runner (`make do-tf-plan`, then `make do-provision`), and only in a lane you place, which carries the go's msg id, re-plans, applies only the plan the owner approved and reports back to you ([SPEC-spool-fleet-roles.md](SPEC-spool-fleet-roles.md) section 1.4) |
+| an agreed step with a plan | its named action: the owner does not paste commands. Run it yourself, unless it runs terraform: that goes to a lane (the row above) |
 | a force-push, a delete or rewrite of master | never by an agent without the owner's approval of that one push, and the owner decides who does it |
 
 **Usage limits and logins.**

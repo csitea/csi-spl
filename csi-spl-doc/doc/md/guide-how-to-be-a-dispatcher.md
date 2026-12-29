@@ -170,8 +170,12 @@ section 3). Today a lane is a row in the spawn queue that the placer
 launches.
 
 1. **One ask, one lane.** Write the brief to
-   `/var/spool-hub/dispatch/briefs/<slug>.md` on the orch box, then
-   `test -s` it: the spawn starts even when the write failed.
+   `/var/spool-hub/dispatch/briefs/<slug>.md` on the box you queue the row
+   from, then `test -s` it: the spawn starts even when the write failed. It
+   need not be the orch box: the enqueue stores the brief at the hub with the
+   row, and the box that places the row fetches it from there (SPL-8520);
+   without the orch role, your box's placer places a row queued on it after 10
+   minutes in line (SPL-7310).
 2. **The brief carries** a line-start `Epic: SPL-<n>`, a `Spec:` folder, a
    `Class:` and a `Kind:`; the scope, the files it must NOT touch, how Done
    is proven, the topic it reports on, and "report to the dispatch lease

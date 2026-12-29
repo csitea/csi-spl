@@ -219,6 +219,19 @@ tick sat 1330; tick sat 1390
 [[ "$(mirror sat)" == CLE-002@pc && "$(sentc sat 'CLE-002 :: FLEET LEASE dispatch: STANDBY')" == 1 &&
    "$(sentc sat 'CLE-001 :: FLEET LEASE orch: STANDBY')" == 1 && "$(hubh dispatch)" == CLE-002@pc ]] &&
   pass "4. the satellite's agents told STANDBY once and the satellite does not grab it back" || fail "4. sat mirror $(mirror sat) sent: $(cat "$T/sat/sent")"
+# SPL-9373: the orch lease decides the cluster role only (roles spec 1.5): the
+# orchestrator that loses it is told to go on with its own box, never "do not
+# spawn"; the dispatcher's text is the full stand-down, word for word.
+so="$(grep 'CLE-001 :: FLEET LEASE orch: STANDBY' "$T/sat/sent")"; sd="$(grep 'CLE-002 :: FLEET LEASE dispatch: STANDBY' "$T/sat/sent")"
+[[ "$so" == *"CLE-001@pc holds it now"* && "$so" == *"You still run your own box"* && "$so" == *do_spl_box_pick* && "$so" != *"do not route, spawn"* ]] &&
+  pass "4. orch STANDBY: the cluster role only, the seat goes on running and filling its own box" || fail "4. orch STANDBY text: $so"
+[[ "$sd" == *"FLEET LEASE dispatch: STANDBY - CLE-002@pc holds it now. Finish the message in hand, then do not route, spawn or post; read and stay ready."* ]] &&
+  pass "4. dispatch STANDBY: do not route, spawn or post, as before" || fail "4. dispatch STANDBY text: $sd"
+# The role moved to another seat of the SAME box: that seat runs the box now, so
+# the old one stands down in full (two seats never fill one box).
+sb="$(env PROJ_PATH="$PROJ_ROOT" LEASE_MACHINE=sat bash -c 'do_log() { :; }; source "$PROJ_PATH/src/bash/run/spl-dispatch-lease.func.sh"; LEASE_MACHINE=sat; spl_fleet_standby_text orch g-001@sat' 2>&1)"
+[[ "$sb" == "FLEET LEASE orch: STANDBY - g-001@sat holds it now. Finish the message in hand, then do not route, spawn or post; read and stay ready." ]] &&
+  pass "4. orch STANDBY to a seat of the same box: the full stand-down" || fail "4. same-box orch STANDBY text: $sb"
 tick pc 1380
 [[ "$(mirror pc)" == CLE-002@pc && "$(mirror pc orch)" == CLE-001@pc && "$(sentc pc 'CLE-002 :: FLEET LEASE dispatch: you are now ACTIVE')" == 2 ]] &&
   pass "4. one LEASE_PERIOD after the handback pc names itself and its master is ACTIVE again" || fail "4. pc mirror $(mirror pc) sent: $(cat "$T/pc/sent")"

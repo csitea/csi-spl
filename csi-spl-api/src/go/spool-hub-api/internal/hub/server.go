@@ -265,9 +265,9 @@ type Options struct {
 	// default): a demo_user membership grants nothing and GET /v1/demo is 404.
 	DemoWorkspace string
 	// CommunityWorkspace is the main workspace (t1), the one a
-	// community_visitor sits in (specs/215, community_gate.go); "" or
-	// CommunityEnabled false (no setting feeds it yet) = such a seat is no
-	// membership anywhere.
+	// community_visitor sits in (specs/215, community_gate.go); "" = no gate,
+	// and such a seat is no membership anywhere. CommunityEnabled false (no
+	// setting feeds it yet) = the same for the seat, with the gate still up.
 	CommunityWorkspace string
 	CommunityEnabled   bool
 	// MarketingWorkspaces is the outer marketing allow-list (spec 090,
@@ -423,7 +423,8 @@ type Server struct {
 	searchPlaces chan struct{} // search_place.go, the searches running now
 	fileUsage    *fileUsage    // fileusage.go, per-tenant stored file bytes
 
-	backfilling sync.Map // backfill.go: [4]string seat -> in flight
+	backfilling   sync.Map // backfill.go: [4]string seat -> in flight
+	communityMiss sync.Map // community_gate.go: HUM-* -> until when "no community seat" holds
 
 	statusSwept statusSweeps // human_status.go: last expiry sweep per tenant, its own lock
 	relayDue    relayCadence // relay.go: when the slow relay sweeps last ran, its own lock
@@ -597,7 +598,7 @@ func (s *Server) Handler() http.Handler {
 	// carries the CORS headers the WUI needs to read it.
 	// frameGuard: no hub response may be framed, bar an embed's chat page
 	// (specs/121 T201, embed_serve.go).
-	inner := frameGuard(etagViews(s.viewDeadline(s.edge.Wrap(mux))))
+	inner := frameGuard(etagViews(s.viewDeadline(s.edge.Wrap(s.communityGate(mux)))))
 	if s.o.Auth != nil {
 		return s.middleware(compressJSON(s.authCORS(inner)))
 	}

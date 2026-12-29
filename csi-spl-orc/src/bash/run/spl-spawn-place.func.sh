@@ -868,6 +868,17 @@ spl_spawn_place_unlaunchable() {  # ROW
   [[ -z "$REPLY" ]]
 }
 
+# ROWS as the priority barrier counts them (SPL-9908): a row that moved up by
+# its waiting time (spl_spawn_q_age) goes first in the order but holds nobody
+# back, so it has the number it was filed with. One a priority 1 row waits on
+# stays 1. Only the ALL side of each barrier rule takes these rows (the level,
+# the rows that cannot start, the grace time, the blockers named, the landings
+# above); the row it judges, held($b), keeps the number it has reached.
+spl_spawn_place_filed() {  # ROWS
+  jq -c 'map(if .filed_priority and .priority != 1 then .priority = .filed_priority else . end)' <<<"$1" 2>/dev/null || printf '%s' "$1"
+}
+
+# ALL: from spl_spawn_place_filed.
 spl_spawn_place_barrier() {  # ALL [EXEMPT]
   jq -r --argjson x "${2:-[]}" "$(spl_spawn_place_prio_jq)"' [.[] | select(.state == "queued") | select(.ask_id as $i | $x | index($i) | not) | eprio]
     | (min // 5) | if . > 5 then 5 elif . < 1 then 1 else . end' <<<"$1" 2>/dev/null || echo 5
@@ -877,6 +888,7 @@ spl_spawn_place_barrier() {  # ALL [EXEMPT]
 # and SPAWN_PLACE_BARRIER of ALL. In the caller's shell, never in $(...): the
 # rest of the tick reads both.
 spl_spawn_place_barrier_read() {  # ALL
+  set -- "$(spl_spawn_place_filed "$1")"
   spl_spawn_place_tier_stuck "$1"
   SPAWN_PLACE_BARRIER="$(spl_spawn_place_barrier "$1" "$(spl_spawn_place_p1_stuck_ids "$1" "$(spl_spawn_place_prio_exempt)")")"
 }
@@ -1026,6 +1038,7 @@ spl_spawn_place_prio_unblock() {  # HOLDER LINE STRICT BAR ALL
 # the home placer: HOME set), then drops the rows the barrier holds.
 spl_spawn_place_tier_line() {  # HOLDER LINE ALL [HOME]
   local strict
+  set -- "$1" "$2" "$(spl_spawn_place_filed "$3")" "${4:-}"
   spl_spawn_place_prio_hold_track "$3"
   strict="$(spl_spawn_place_barrier "$3" "$(spl_spawn_place_p1_stuck_ids "$3")")"
   SPAWN_PLACE_BARRIER="$(spl_spawn_place_barrier "$3" "$(spl_spawn_place_p1_stuck_ids "$3" "$(spl_spawn_place_prio_exempt)")")"

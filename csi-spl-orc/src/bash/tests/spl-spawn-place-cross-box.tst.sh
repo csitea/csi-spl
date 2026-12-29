@@ -115,6 +115,8 @@
 #      the round ends, at most SPAWN_PLACE_HOLD_TRIES acks; (c) the lost row is
 #      the only one: the round ends; (d) CONTROL: another refusal of the ack,
 #      or no answer, ends the round as before
+#  18. SPL-9989: a box whose own run is on (env.box.intake any_row) starts any row
+#      it may run, once; the holder starts nothing there; off = as before
 #------------------------------------------------------------------------------
 set -uo pipefail
 export SPOOL_TEST=1 SPAWN_PLACE_P1_OPEN='{"discussions":0,"issues":0,"topics":[],"keys":[]}'  # SPL-9515: no priority-1 discussion left
@@ -789,6 +791,49 @@ race17 box-b 1 RACE_ACK_BY=c-001@box-a
 for say in "hub refused: bad_frame (400): ask_op" "hub refused: ask_closed (409): already done by c-001@box-a: placed: c-972@box-a" "dial tcp: i/o timeout"; do
   race17 box-b 3 ACK_SAY_ID=98671701 ACK_SAY="$say"
   [[ -z "$got" && "$(lost17)" == 0 ]] && grep -qF "$say" <<<"$out" && pass "17d CONTROL the ack fails with '${say%%(*}': the round ends as before" || fail "17d $say: started '$got' | $out"
+done
+
+# 18. SPL-9989 (spec 157 4.19.10 J2): a box whose own run is on (any_row) takes
+#     any row it may run, whoever queued it; the holder starts nothing there --------
+cat >"$T/bin/pick18" <<'STUB'
+#!/usr/bin/env bash
+for b in box-a box-b; do
+  m=""; [[ " ${BOX_PICK_OWN_RUNS:-} " != *" $b "* ]] || m="  OWN RUN takes its rows itself: not picked"
+  echo "BOX $b  load5 1  cpus 25  4%  x  band 70..85 (box)$m"
+done
+[[ " ${BOX_PICK_OWN_RUNS:-} " == *" box-b "* ]] && echo "pick=box-a reason=x" || echo "pick=box-b reason=x"
+STUB
+chmod +x "$T/bin/pick18"
+cnf18() { printf 'env: {box: {intake: {per_box: {%s}}}}\n' "$1" >"$T/cnf18.yaml"; }
+E18=("${ENV15[@]}" ASKS_HUB_CMD="$T/bin/hub-locked" SPAWN_PLACE_PICK_CMD="$T/bin/pick18" SPAWN_PLACE_CNF="$T/cnf18.yaml" BOX_PICK_CNF="$T/cnf18.yaml" SPL_PRIVATE_CNF="$T/none.yaml")
+one18() { rm -rf "$T"/box-?/spool/asks/.place.* "$T"/box-?/spool/asks/*.json; fresh15; queue15 box-a "$G1" "${2:-claude}" "$1"; brief box-b "$1"; }
+got18() { cat "$T/launch.log"; }
+cnf18 'box-b: {any_row: true}'
+one18 a-row; out="$(tick box-b "${E18[@]}" 2>&1; tick box-b "${E18[@]}" 2>&1; tick box-a "${E18[@]}" 2>&1)"
+[[ "$(got18)" == "box-b box-b a-row" && "$(field "$G1" reason)" == "placed: a-281@box-b" ]] &&
+  pass "18a a row queued on box-a, the holder there: box-b's own run starts it, once" || fail "18a: $out | $(got18)"
+one18 a-row agy; out="$(tick box-a "${E18[@]}" 2>&1)"; [[ "$(got18)" == "box-a "* && "$(got18)" != *" box-b "* ]] &&
+  pass "18b the holder starts nothing on box-b, though the plain pick names it" || fail "18b: $out | $(got18)"
+one18 hand-box-b-far-row; out="$(tick box-a "${E18[@]}" 2>&1)"
+[[ ! -s "$T/launch.log" && "$(field "$G1" state)" == queued && -n "$(waits15 box-a "own run: it is pinned to box-b")" ]] && pass "18c the holder leaves a row pinned to box-b in line, and says why" || fail "18c: $out | $(got18)"
+out="$(tick box-b "${E18[@]}" 2>&1)"; [[ "$(got18)" == "box-b box-b far-row" ]] && pass "18c box-b's own run starts it" || fail "18c own: $out | $(got18)"
+one18 a-row; out="$(on box-b 'spl_asks_holder() { :; }; do_spl_spawn_place' "${E18[@]}" 2>&1)"
+[[ "$(got18)" == "box-b box-b a-row" ]] && pass "18d nobody holds the orch role: box-b's own run starts the row" || fail "18d: $out | $(got18)"
+one18 hand-box-a-pin-row; out="$(tick box-b "${E18[@]}" 2>&1)"
+[[ ! -s "$T/launch.log" && -n "$(waits15 box-b "home placer: it is pinned to box-a")" ]] && pass "18e a row pinned to box-a stays off box-b" || fail "18e: $out | $(got18)"
+one18 a-row; rm "$T/box-b/briefs/a-row.md"; out="$(tick box-b "${E18[@]}" 2>&1)"
+[[ ! -s "$T/launch.log" && "$(field "$G1" state)" == queued ]] && pass "18f its brief is not on box-b yet: not started there, it stays queued" || fail "18f: $out | $(got18)"
+one18 a-row; touch "$T/hub/down"; out="$(tick box-b "${E18[@]}" 2>&1)"; rm "$T/hub/down"
+[[ ! -s "$T/launch.log" ]] && pass "18g the hub is silent: nothing starts" || fail "18g: $out | $(got18)"
+cnf18 ''; printf 'box_pick:\n  - box-b any_row=true\n' >"$T/ov18.yaml"; one18 a-row; out="$(tick box-b "${E18[@]}" SPL_PRIVATE_CNF="$T/ov18.yaml" 2>&1)"
+[[ "$(got18)" == "box-b box-b a-row" ]] && pass "18j the switch in the private overlay's box_pick item counts too" || fail "18j: $out | $(got18)"
+cnf18 'box-a: {any_row: true}, box-b: {any_row: true}'; one18 a-row
+tick box-a "${E18[@]}" >"$T/18a" 2>&1 & tick box-b "${E18[@]}" >"$T/18b" 2>&1 & wait
+[[ "$(grep -c . "$T/launch.log")" == 1 && "$(field "$G1" state)" == "done" ]] && pass "18h both boxes at once: one start" || fail "18h: $(got18) | $(tail -4 "$T/18a") | $(tail -4 "$T/18b")"
+for c18 in '' 'box-b: {any_row: yes-please}'; do
+  cnf18 "$c18"; one18 a-row; out="$(tick box-b "${E18[@]}" 2>&1)"; [[ ! -s "$T/launch.log" ]] || fail "18i ($c18) box-b: $out | $(got18)"
+  one18 hand-box-b-far-row; out="$(tick box-a "${E18[@]}" 2>&1)"
+  [[ "$(got18)" == "box-a box-b far-row" ]] && pass "18i switch off ('$c18'): box-b starts nothing, the holder starts box-b's row there, as before" || fail "18i ($c18) holder: $out | $(got18)"
 done
 
 echo "spl-spawn-place-cross-box: $fails failure(s)"

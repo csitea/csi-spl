@@ -387,13 +387,15 @@ spl_box_pick_held() {
 # ceiling, SPOOL_AGENT_CEILING (40), each held only by its own count (SPL-9352):
 # the boxes BOX_PICK_FULL names (the placer's live window count of its own box)
 # and, for every box but this one (LANE_BOX), its latest sample's agents_live.
+# A box BOX_PICK_OWN_RUNS names starts its rows itself (SPL-9989): left out too.
 # Held like a full disk: review seats and the degraded fallback included. A
 # reason already in HELD stays.
 spl_box_pick_full() {
-  jq -c --argjson h "${2:-{\}}" --arg full "${BOX_PICK_FULL:-}" --arg here "${LANE_BOX:-}" --argjson ceil "${SPOOL_AGENT_CEILING:-40}" '
+  jq -c --argjson h "${2:-{\}}" --arg full "${BOX_PICK_FULL:-}" --arg own "${BOX_PICK_OWN_RUNS:-}" --arg here "${LANE_BOX:-}" --argjson ceil "${SPOOL_AGENT_CEILING:-40}" '
     [$full | splits("[ ,]+") | select(length > 0)] as $f
     | [.rows | group_by(.box)[] | max_by(.at)
-      | .box as $b | if ($f | index([$b])) then {key: $b, value: "WINDOWS at the ceiling \($ceil) on this box"}
+      | .box as $b | if ($own | [splits("[ ,]+")] | index([$b])) then {key: $b, value: "OWN RUN takes its rows itself"}
+        elif ($f | index([$b])) then {key: $b, value: "WINDOWS at the ceiling \($ceil) on this box"}
         elif .box != $here and (.agents_live // 0) >= $ceil then {key: .box, value: "AGENTS \(.agents_live) >= the ceiling \($ceil)"}
         else empty end]
     | from_entries + ($h | with_entries(select(.value != null)))' <<<"$1"

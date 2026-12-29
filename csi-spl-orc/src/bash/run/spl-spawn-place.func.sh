@@ -8,7 +8,8 @@
 # @description the asks tick), and every other machine places only the rows
 # @description queued from it whose brief is there, past SPAWN_PLACE_HOME_MIN
 # @description (the home placer, SPL-7310; spl_spawn_place_home_by), only on
-# @description itself, never on another box (SPL-8809). Each tick, in order:
+# @description itself, never on another box (SPL-8809); with its own run on (cnf
+# @description env.box.intake any_row, SPL-9989) any queued row. Each tick, in order:
 # @description   1. STALLED - a request the placer took (acked, "placing") and
 # @description      not closed within SPAWN_PLACE_LOCK_MIN goes back in line at
 # @description      its old place (enqueued_at is set once), before the asks
@@ -427,16 +428,21 @@ declare -F spl_spawn_place_land_fits >/dev/null || source "$(dirname "${BASH_SOU
 do_spl_spawn_place() {
   spl_asks_init || return 1
   [[ "$LANE_MODE" == hub ]] || { do_log "INFO no fleet hub here: no spawn queue to place"; return 0; }
-  local holder
-  SPAWN_PLACE_SHARE=""
+  local holder own
+  SPAWN_PLACE_SHARE="" SPAWN_PLACE_ANY_ROW=""
+  own=" $(spl_spawn_place_own_runs) "
   holder="$(spl_asks_holder)"
-  [[ -n "$holder" ]] || { do_log "INFO nobody holds the orch role right now: nothing placed"; return 0; }
+  local -x BOX_PICK_OWN_RUNS=""  # SPL-9989: the holder's picks, the launcher's too, leave these boxes out
+  if [[ "${holder##*@}" == "$ASKS_BOX" ]]; then BOX_PICK_OWN_RUNS="$(xargs <<<"${own/" $ASKS_BOX "/ }")"
+  elif [[ "$own" == *" $ASKS_BOX "* ]]; then SPAWN_PLACE_ANY_ROW=1; fi
+  [[ -n "$holder$SPAWN_PLACE_ANY_ROW" ]] || { do_log "INFO nobody holds the orch role right now: nothing placed"; return 0; }
   if [[ "${holder##*@}" != "$ASKS_BOX" ]]; then
     local me; me="$(spl_spawn_place_home_by)" ||
       { do_log "INFO the orch role is held on ${holder##*@} ($holder): its machine places"; return 0; }
     exec 6>>"$(spool_asks_dir)/.place.lock"
     flock -n 6 || { do_log "INFO another placer tick is running: skipped"; return 0; }
-    do_log "INFO the orch role is held on ${holder##*@} ($holder): its machine places; here $me places only the rows queued here whose brief is here"
+    if [[ -n "$SPAWN_PLACE_ANY_ROW" ]]; then do_log "INFO own run (SPL-9989): $me takes any queued row it may run here; the orch role: ${holder:-held by nobody}"
+    else do_log "INFO the orch role is held on ${holder##*@} ($holder): its machine places; here $me places only the rows queued here whose brief is here"; fi
     spl_spawn_place_fill_ticks "$me" home
     spl_spawn_place_home_p1_send "$me"
     return 0
@@ -469,15 +475,33 @@ spl_spawn_place_home_by() {
   printf '%s' "$me"
 }
 
+# OWN RUN (SPL-9989, spec 157 4.19.10 J2). The boxes, space separated, whose own
+# placer run takes any row it may run, whoever queued it and wherever: cnf
+# env.box.intake.per_box.<box>.any_row, or any_row=true in the private overlay's
+# box_pick item, which wins (spl_box_limits). None by default. On such a box the
+# home placer runs with SPAWN_PLACE_ANY_ROW=1, also while nobody holds the orch
+# role; the holder's picks leave the box out (BOX_PICK_OWN_RUNS) and a row
+# pinned to it waits for its own run (spl_spawn_place_home_hold). The hub's
+# claim gives a row to one box. Settings that do not read: none, as before.
+spl_spawn_place_own_runs() {
+  local cnf="${SPAWN_PLACE_CNF:-$APP_PATH/csi-spl-cnf/csi-spl/all.env.yaml}" pub lim
+  [[ -r "$cnf" ]] || return 0
+  declare -F spl_box_limits >/dev/null || source "$PROJ_PATH/lib/bash/funcs/spl-box-limits.func.sh"
+  pub="$(yq -o=json -I=0 '.env.box.intake.per_box // {}' "$cnf" 2>/dev/null)" && lim="$(SPL_PRIVATE_WARN=0 spl_box_limits "$cnf" 2>/dev/null)" &&
+    jq -nr --argjson p "$pub" --argjson l "$lim" '$p * $l | [to_entries[] | select(.value.any_row == true) | .key] | join(" ")' 2>/dev/null ||
+    do_log "WARN env.box.intake or the per-box limits do not read: no box's own run takes any row (SPL-9989)" >&2
+}
+
 # The home placer's rows of ROWS (spl_spawn_q_rows): a queued row with a
 # placement, queued from this box (writer_box) at least SPAWN_PLACE_HOME_MIN
-# (10) ago, whose brief is here; a row this placer BY acked.
+# (10) ago, whose brief is here; a row this placer BY acked. With
+# SPAWN_PLACE_ANY_ROW: queued from any box, at once.
 spl_spawn_place_home_rows() {  # BY ROWS
   local id slug mine=()
   while IFS=$'\t' read -r id slug; do
     spl_spawn_place_brief_r "$slug"; [[ -n "$REPLY" ]] && mine+=("$id")
-  done < <(jq -r --arg box "$ASKS_BOX" --argjson min "$(( ${SPAWN_PLACE_HOME_MIN:-10} * 60 ))" '.[]
-    | select(.state == "queued" and (.placement // "") != "" and (.writer_box // "") == $box and (.wait_s // 0) >= $min)
+  done < <(jq -r --arg box "$ASKS_BOX" --arg any "${SPAWN_PLACE_ANY_ROW:-}" --argjson min "$(( ${SPAWN_PLACE_HOME_MIN:-10} * 60 ))" '.[]
+    | select(.state == "queued" and (.placement // "") != "" and ($any != "" or ((.writer_box // "") == $box and (.wait_s // 0) >= $min)))
     | "\(.ask_id)\t\(.placement | sub("^[^:]*:"; ""))"' <<<"$2")
   jq -c --arg by "$1" --argjson m "$(spl_spawn_place_json_ids "${mine[@]}")" \
     '[.[] | select((.state == "acked" and (.acked_by // "") == $by) or (.ask_id as $i | $m | index($i) != null))]' <<<"$2"
@@ -491,21 +515,27 @@ spl_spawn_place_home_rows() {  # BY ROWS
 # home tick sets SPAWN_PLACE_ONLY_BOX to this box: a row with no pin is judged
 # and launched as one pinned here (spl_spawn_place_pin_r), nothing falls over
 # (spl_spawn_place_pin_fallover), and a row pinned to another box HOLDS here,
-# queued, for the holder. "" in the holder's tick: nothing changes.
+# queued, for the holder. "" in the holder's tick: only a row pinned to a box
+# whose own run is on (BOX_PICK_OWN_RUNS, SPL-9989) holds, for that box.
 # Prints ROWS minus the held ones.
 spl_spawn_place_home_hold() {  # MARKED ROWS
-  local id slug held=()
-  if [[ -n "${SPAWN_PLACE_ONLY_BOX:-}" ]]; then
+  local id slug held=() only="${SPAWN_PLACE_ONLY_BOX:-}"
+  if [[ -n "$only${BOX_PICK_OWN_RUNS:-}" ]]; then
     while IFS=$'\t' read -r id slug; do
       spl_spawn_place_pin_r "$slug"
-      [[ "$REPLY" != "$SPAWN_PLACE_ONLY_BOX" ]] || continue
-      spl_spawn_place_wait "$id" "home placer: it is pinned to $REPLY, and $SPAWN_PLACE_ONLY_BOX does not hold the orch role: the holder places it"
+      if [[ -z "$only" ]]; then
+        [[ -n "$REPLY" && " $BOX_PICK_OWN_RUNS " == *" $REPLY "* ]] || continue
+        spl_spawn_place_wait "$id" "own run: it is pinned to $REPLY, which starts its rows itself (SPL-9989)"
+      else
+        [[ "$REPLY" != "$only" ]] || continue
+        spl_spawn_place_wait "$id" "home placer: it is pinned to $REPLY, and $only does not hold the orch role: ${SPAWN_PLACE_ANY_ROW:+its own run or }the holder places it"
+      fi
       held+=("$id")
     done < <(jq -r '.[] | select(.state == "queued" and ._l) | "\(.ask_id)\t\(.placement | sub("^[^:]*:"; ""))"' <<<"$1")
     (( ${#held[@]} == 0 )) ||
-      do_log "INFO hold: ${#held[@]} row(s) pinned to another box ($(printf '%s\n' "${held[@]}" | cut -c1-8 | paste -sd' ')) stay queued for the orch holder: a home placer starts lanes only on $SPAWN_PLACE_ONLY_BOX (SPL-8809)" >&2
+      do_log "INFO hold: ${#held[@]} row(s) pinned to another box ($(printf '%s\n' "${held[@]}" | cut -c1-8 | paste -sd' ')) stay queued$([[ -n "$only" ]] && echo " for the orch holder: a home placer starts lanes only on $only (SPL-8809)" || echo ": their boxes' own runs start them (SPL-9989)")" >&2
   fi
-  spl_spawn_place_wait_keep held "$(printf '%s\n' "${held[@]}")" "^home placer: "
+  spl_spawn_place_wait_keep held "$(printf '%s\n' "${held[@]}")" "^(home placer|own run): "
   jq -c --argjson h "$(spl_spawn_place_json_ids "${held[@]}")" '[.[] | select(.ask_id as $i | $h | index($i) | not)]' <<<"$1"
 }
 
@@ -2322,7 +2352,7 @@ spl_spawn_place_pin_full() {  # BOX [PICK_OUT]
     if (/DEGRADED/) { printf "box %s is DEGRADED", b; exit 0 }
     if (match($0, /RECOVERING \([^)]*\)/)) { printf "box %s is %s: no new lanes until its hold ends", b, substr($0, RSTART, RLENGTH); exit 0 }
     if (match($0, /DISK [^ ]+ [0-9]+% >= [0-9]+%: not picked/)) { printf "box %s %s", b, substr($0, RSTART, RLENGTH); exit 0 }
-    if (match($0, /  (MEM|LIMITS|WORKSPACE|WINDOWS|AGENTS) [^:]+: not picked/)) { printf "box %s %s", b, substr($0, RSTART + 2, RLENGTH - 2); exit 0 }
+    if (match($0, /  (MEM|LIMITS|WORKSPACE|WINDOWS|AGENTS|OWN RUN) [^:]+: not picked/)) { printf "box %s %s", b, substr($0, RSTART + 2, RLENGTH - 2); exit 0 }
     if (match($0, /  HW THROTTLE [^:]+: not picked/)) { printf "box %s %s", b, substr($0, RSTART + 2, RLENGTH - 2); exit 0 }
     if (match($0, /review-seat overflow [0-9]+%/)) over = substr($0, RSTART + 21) + 0
     if (match($0, /[a-z0-9_-]+ weekly (unknown, its own mark [0-9]+%|[0-9]+% >= [0-9]+%): not picked/)) { printf "box %s %s", b, substr($0, RSTART, RLENGTH); exit 0 }
@@ -3964,9 +3994,9 @@ spl_spawn_place_agy_target() {  # STATE PIN [PICK_OUT]
 
 # The first box of STATE (spl_spawn_place_agy_state) whose agy is WHICH (in,
 # steer), this box first, or nothing; never the box at its agent window
-# ceiling (SPAWN_PLACE_FULL_HERE, SPL-9352).
+# ceiling (SPAWN_PLACE_FULL_HERE, SPL-9352), nor one whose own run is on (SPL-9989).
 spl_spawn_place_agy_alt() {  # STATE WHICH
-  awk -F'\t' -v h="$ASKS_BOX" -v w="$2" -v x="${SPAWN_PLACE_FULL_HERE:-}" '$2 == w && $1 != x { if ($1 == h) { print $1; f = 1; exit } if (!a) a = $1 } END { if (!f && a) print a }' <<<"$1"
+  awk -F'\t' -v h="$ASKS_BOX" -v w="$2" -v x=" ${SPAWN_PLACE_FULL_HERE:-} ${BOX_PICK_OWN_RUNS:-} " '$2 == w && !index(x, " " $1 " ") { if ($1 == h) { print $1; f = 1; exit } if (!a) a = $1 } END { if (!f && a) print a }' <<<"$1"
 }
 
 # The brief file of SLUG on this box, or nothing; a hand-pinned SLUG falls
@@ -4360,7 +4390,7 @@ spl_spawn_place_home_p1_send() {  # ME
   [[ -n "$own" || -s "$sent" ]] || spl_spawn_place_p1sent_due "$sent" || return 0
   rows="$(spl_spawn_q_rows)" || return 0
   spl_spawn_q_p1_r "$rows" 2>/dev/null || :; ex="$SPL_SPAWN_P1_EXEMPT"  # a stuck priority-1 row's prerequisites too (R7 c-839 W1)
-  mine="$(spl_spawn_place_home_rows "$1" "$rows" | jq -c '[.[] | select(.state == "queued") | .ask_id]')" || mine='[]'
+  mine="$(spl_spawn_place_home_rows "$1" "$rows" | jq -c --arg box "$ASKS_BOX" '[.[] | select(.state == "queued" and (.writer_box // "") == $box) | .ask_id]')" || mine='[]'  # never another box's hold line (SPL-9989)
   own="$(jq -R -s -c '[split("\n")[] | split("\t") | select(length >= 2) | {key: .[0], value: (.[1:] | join(" ") | .[0:240])}] | from_entries' <<<"$own")"
   keep="$(spl_spawn_place_p1_still_held "$rows" "$own" "${mine:-[]}")"
   map="$(jq -c -S --argjson own "$own" --argjson mine "${mine:-[]}" --arg box "$ASKS_BOX" --arg ex "$ex" --arg keep "$keep" "$(spl_spawn_place_prio_jq)"' ($ex | split("\n")) as $x | ($keep | split("\n")) as $k

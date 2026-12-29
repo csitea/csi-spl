@@ -954,7 +954,7 @@ Asked for by the reflection of 2026-12-27 (SPL-9787, row 2): SPL-9602 had part 1
 
 ### 4.19 PLAN: every box takes its own jobs every 5 minutes, in code (SPL-9977)
 
-**Status**: a plan, nothing of it is built. The owner (HUM-10, t1 `b6081470`, 2026-12-29) sees it first. His words: "new jobs MUST BE TAKEN EVERY 5 MIN , BUT THERE SHOULD BE A GUARD / GATE WHICH prevents the boxes from overloading" (`9663bc2b`); "must done in code and NOT as prompt" (`4d820663`); "the guard should be the box'es orchestrator" (`bb4f766e`); the start program "works on every machine with a box orchestrator role" (`55967088`); "we MUST REFACTOR THE TAKING IN OF NEW JOBS" (`8b271164`).
+**Status**: the owner (HUM-10, t1 `b6081470`, 2026-12-29) said yes to its four questions (4.19.12). Built: J1 (SPL-9983) and J2 (SPL-9989, `any_row`, off on every box until the dispatch holder turns it on). His words: "new jobs MUST BE TAKEN EVERY 5 MIN , BUT THERE SHOULD BE A GUARD / GATE WHICH prevents the boxes from overloading" (`9663bc2b`); "must done in code and NOT as prompt" (`4d820663`); "the guard should be the box'es orchestrator" (`bb4f766e`); the start program "works on every machine with a box orchestrator role" (`55967088`); "we MUST REFACTOR THE TAKING IN OF NEW JOBS" (`8b271164`).
 
 File and line numbers are those of master `ad737f6135`. `<box-a>`, `<box-b>` and `<box-c>` are the three boxes of today, `<box-d>` the fourth one that is to join.
 
@@ -992,7 +992,7 @@ Today one box, the holder of the orch role, starts jobs for all; the others star
 | 10 | load over the high mark, or in the band | `spl-spawn-place:2248`, `do_spl_box_pick` | code | limit |
 | 11 | CPU idle under 15 %, lanes per core, `max_lanes` | cnf `pick.room`, `lanes_per_core` | code | dropped: one load rule |
 | 12 | memory or disk too low | `spl-spawn-place:2248` | code | limit |
-| 13 | HW THROTTLE | `spl-box-hwload.func.sh` | code, 2 good readings | memory pressure is a limit; CPU pressure is dropped |
+| 13 | HW THROTTLE | `spl-box-hwload.func.sh` | code, 2 good readings | stays a limit, memory and CPU pressure both (order `e9310604`); a review may start a little above the load mark, as today |
 | 14 | box DEGRADED, RECOVERING or silent | `spl-spawn-place:2248`, `spl-spawn-place:4177` | code | dropped: a box that runs its round is up |
 | 15 | CORDONED | `spl-box-cordon:32` | the agent on the box that wrote it: `off` removes a local file only | guard, 10 min, own box only |
 | 16 | the cordon of the CPU guard | `cpu-guard-cron.sh` | code | limit (the same load mark) |
@@ -1028,7 +1028,7 @@ A box cron, every 5 minutes, a different minute on each box, under one lock. It 
 
 1. **Stop?** A valid stop of this box's orchestrator: write the line, end.
 2. **Limits.** Read load, memory, disk, heat, windows. One is over: write which, end. An unreadable load, memory, disk or window count ends the round too, and is told as a defect.
-3. **Room.** Starts allowed = (low mark - load now - load already coming) / load of one start, rounded up. One start counts as 2 of load5 for 10 minutes (cnf `load_per_start`, `coming_min`; measured 0.76 to 2.21, 4.11).
+3. **Room.** Starts allowed = (low mark - load now - load already coming) / load of one start, rounded up. A mark in % of the cores is a load figure as mark x cores / 100 (70 % of 25 cores = 17.5 of load5), the same unit as the load now and the load coming. The rounding up may pass the low mark by less than one start, never the upper mark: a start that would bring load now + load coming + its own load over the upper mark is not allowed. One start counts as 2 of load5 for 10 minutes (cnf `load_per_start`, `coming_min`; measured 0.76 to 2.21, 4.11).
 4. **Queue.** One read of the hub. No answer: end, nothing starts.
 5. **Order.** Priority first (a row that a priority 1 row waits on counts as 1); in one priority trunk red, landing, review, takeover, then new work; then a place given by hand; then the oldest. Trunk red counts as priority 1 and is its first.
 6. **For each row, until the room is used:** `can_run_here` answers yes, or the first reason that says no; a no is written down and the next row goes. Yes: claim, read the limits again, start here, write the result to the row.
@@ -1042,8 +1042,9 @@ A box cron, every 5 minutes, a different minute on each box, under one lock. It 
 
 | input | takes nothing when |
 |---|---|
-| load5 in % of the cores | over the box's upper mark: 80, 85 and 90 % on `<box-a>`, `<box-b>`, `<box-c>` |
+| load5 in % of the cores | over the box's upper mark: 80, 85 and 90 % on `<box-a>`, `<box-b>`, `<box-c>`; a review may start a little above it (`e9310604`) |
 | free memory | under `min_avail_gb` (8 GB, a box may set more), or memory pressure over 5 (`psi_mem_max`) |
+| CPU pressure | over 15 (`psi_cpu_max`), as today (order `e9310604`) |
 | free disk | under the box's `min_free_gb` |
 | heat | hottest core within 10 °C (a proposal) of the critical value its chip reports; no sensor = not judged, said in the report |
 | agent windows | 40 |
@@ -1123,7 +1124,7 @@ Each lands alone, at most about 200 changed lines, and has its own switch in cnf
 | row | what | red test (fails on master) | back |
 |---|---|---|---|
 | J1 | the window count reads the box's configured tmux server | placer user and tmux owner differ, 3 windows: master says "could not be counted" | revert |
-| J2 | **every box's run takes any row it may run**, not only rows queued on it; the holder sends no start to a box whose own run is on | a row queued on box A, holder on A, room on B: B starts it, once; two boxes at once: one start | `any_row: false` |
+| J2 | **every box's run takes any row it may run**, not only rows queued on it; the holder sends no start to a box whose own run is on | a row queued on box A, holder on A, room on B: B starts it, once; two boxes at once: one start | `any_row: false` (built, below) |
 | J3 | order per box: a row that cannot start here holds nothing here, in the placer and at the claim | priority 1 `After:` not landed, priority 2 pinned elsewhere, priority 3 free: 3 starts. Priority 1 that can start here and one place: it goes first | `order_here: false` |
 | J4 | the round writes its line and the reason of every row it did not start, from the cron; the session watch ends | one row each with `After:`, a pin, a missing login, no room: each has its own reason, none says "none-seen"; no agent session: the line is still there | `reasons: false` |
 | J5 | the orchestrator's stop (10 min, own box); a cordon from another box no longer holds; login ended or ending is a test per vendor | a stop of 11 min old holds nothing; login ended: a claude row waits, an agy row starts; good again: starts with no hand step | `own_stop: false` |
@@ -1142,6 +1143,14 @@ Each lands alone, at most about 200 changed lines, and has its own switch in cnf
 
 D rows only delete, so they may pass 200 lines: about 5000 with nothing new to judge. That is a wish against the brief's limit, stated here. J1 to J5 give the owner most of what he asked for; J1 and J2 first. J14 and J15 touch other files than the rest and can be built beside them.
 
+**J2 as built (SPL-9989).** The switch is cnf `env.box.intake.per_box.<box>.any_row: true`; for a box that may not be named in this repository, `any_row=true` in its item of the private overlay's `box_pick` section, which wins, and only once every box runs this code (an older one reads the key as a bad limit and picks that box for nothing). Read once a run (`spl_spawn_place_own_runs`); settings that do not read = off.
+
+- *On a box with it on* the run of a box that does not hold the orch role (`spl_spawn_place_tick` as the home placer) takes the queued rows of every box, at once and also while nobody holds the role. Every other test stays: the brief is here (the fetch refuses a workspace on `never_workspaces`), the pin, pause, vendor, data rule, `After:`, room, and the priority holds until J3. It starts lanes on its own box only.
+- *The orch holder* starts nothing on such a box: its picks and the launcher's leave the box out (`BOX_PICK_OWN_RUNS`, "OWN RUN takes its rows itself: not picked"), and a row pinned to it waits with "own run: it is pinned to `<box>`". So no lane is paused there for a pinned priority 1 row either. The holder's own box takes any row as before, switch or not.
+- *One start*: the hub's claim (`ask_held`). If two boxes read different settings, both may try and one gets the row.
+- *A box with it on that is off or silent*: the rows pinned to it wait, the others start elsewhere.
+- *For J6*: the placer claims a row, then calls `spawn-window.sh` without `SPAWN_ASK_CLAIM=0`, which claims it a second time under the same id. The hub accepts that today; with J6 it refuses it, so the placer must pass `SPAWN_ASK_CLAIM=0` before it uses the new claim.
+
 **Risk of the half-built state**: between J2 and D1 the old and the new way run side by side. The claim keeps one row to one lane; what may happen is one start too many on a box when both count the same room.
 
 **Not in this plan**, named by the orchestrators' analysis of 2026-12-29: raising a lane's memory limit by rule, offering a pinned row to another box, ending left-over processes, cheaper timer jobs. Each needs its own issue.
@@ -1152,7 +1161,12 @@ It is another person's PC. In this order: that person's yes; its join (it is in 
 
 #### 4.19.12 Earlier orders of the owner that this changes
 
-For a form, before J3 is built. The recommended answer to each is yes.
+Settled: the owner answered the form (`31afd75f`) with the recommended choice on all four questions (`d7b8adc4`, 2026-12-29). No form is open.
+
+1. Priority 1 goes first on every box where it can start; other jobs then start if there is still room.
+2. The same for priority 2 over 3.
+3. No fixed wait between two starts; the load of the jobs just started is counted in.
+4. The box the form names starts the jobs pinned to it first and takes other jobs only with the room that is left.
 
 | order | what it says | in the plan |
 |---|---|---|

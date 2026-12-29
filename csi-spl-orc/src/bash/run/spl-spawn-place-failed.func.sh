@@ -159,20 +159,21 @@ spl_spawn_place_failed_last() {  # LAST
 # that take no row now; the picks leave them out (spl_spawn_place_gap_box, the
 # fill, the take). A row whose own box is one of them (its pin, or the box an
 # agy login or a review seat's fall-over chose, _b), or whose start failed and no other box has room, leaves the line
-# with its .place.wait line, so it holds no row behind it. Prints ROWS minus
-# the held ones.
+# with its .place.wait line, so it holds no row behind it. The same for the boxes
+# where a pinned row of a higher priority goes first (_pb, SPL-9956). Prints ROWS
+# minus the held ones.
 spl_spawn_place_failed_hold() {  # MARKED ROWS
-  local f id vendor slug b own at rows why silent held=() rx="^its start failed on |^it goes to [^ ]+, which has not answered"
+  local f id vendor slug b own at pb rows why silent held=() rx="^its start failed on |^it goes to [^ ]+, which has not answered|^it stays off "
   f="$(spool_asks_dir)/.place.failed"
   silent="$(spl_spawn_place_failed_silent)"
-  [[ -s "$f" || -n "$silent" || "$1" == *'"_x"'* ]] || { spl_spawn_place_wait_keep held "" "$rx"; printf '%s' "$1"; return 0; }
+  [[ -s "$f" || -n "$silent" || "$1" == *'"_x"'* || "$1" == *'"_pb"'* ]] || { spl_spawn_place_wait_keep held "" "$rx"; printf '%s' "$1"; return 0; }
   rows="$(jq -c --argjson t "$(( $(date +%s) - $(spl_spawn_place_failed_min) * 60 ))" --arg silent "$silent" --rawfile f <(cat "$f" 2>/dev/null) '
     [$f | split("\n")[] | select(. != "") | split("\t") | select((.[2] | tonumber) > $t and (.[4] == "row" or .[4] == "box"))] as $l
     | ($silent | split(" ") | map(select(. != ""))) as $quiet
-    | map(del(._x, ._xo) | .ask_id as $i | [$l[] | select(.[0] == $i)] as $o | ([$o[], ($l[] | select(.[4] == "box"))] | map(.[1]) + $quiet | unique) as $x
+    | map(del(._x, ._xo) | .ask_id as $i | (._pb // []) as $pb | [$l[] | select(.[0] == $i)] as $o | ([$o[], ($l[] | select(.[4] == "box"))] | map(.[1]) + $quiet + $pb | unique) as $x
       | if ._l and .state == "queued" and ($x | length) > 0 then . + {_x: $x} + (if ($o | length) > 0 then {_xo: ($o | map(.[1] + " (" + .[3] + ")") | join(", "))} else {} end) else . end)' <<<"$1")" ||
     { printf '%s' "$1"; return 0; }
-  while IFS=$'\x1f' read -r id vendor slug b own at; do
+  while IFS=$'\x1f' read -r id vendor slug b own at pb; do
     [[ -n "$id" ]] || continue
     spl_spawn_place_pin_r "$slug"
     if [[ -n "$b" && -z "$REPLY" && "$vendor" != agy && "$vendor" != mistral && " $at " == *" $b "* ]]; then
@@ -185,15 +186,17 @@ spl_spawn_place_failed_hold() {  # MARKED ROWS
       why="its start failed on ${own:-$b, as another row}, the box it goes to"
       [[ -n "$own" || " $silent " != *" $b "* ]] || why="it goes to $b, which has not answered since a start there whose result is not known (SPL-9730)"
     else
-      [[ -n "$own" ]] || continue
+      [[ -n "$own$pb" ]] || continue
       ! spl_spawn_place_gap_box "$(jq -c --arg i "$id" '.[] | select(.ask_id == $i)' <<<"$rows")" >/dev/null || continue
       why="its start failed on $own and no other box has room"
     fi
-    [[ "$why" == "it goes to "* ]] || why+=": tried there again $(spl_spawn_place_failed_min) min after"
+    [[ -n "$own" || -z "$pb" || ( -n "$b" && " $pb " != *" $b "* ) ]] ||
+      why="it stays off $pb, where a pinned row of a higher priority goes first (SPL-9956), and $([[ -n "$b" ]] && printf 'it goes to %s' "$b" || printf 'no other box has room')"
+    [[ "$why" == "it "* ]] || why+=": tried there again $(spl_spawn_place_failed_min) min after"
     spl_spawn_place_wait "$id" "$why"
     do_log "INFO hold: ask ${id:0:8}: $why; it stays queued, the next row goes (SPL-9542)" >&2
     held+=("$id")
-  done < <(jq -r '.[] | select(._x) | [.ask_id, (.placement // "" | sub(":.*$"; "")), (.placement // "" | sub("^[^:]*:"; "")), ._b // "", ._xo // "", (._x | join(" "))] | join("\u001f")' <<<"$rows")
+  done < <(jq -r '.[] | select(._x) | [.ask_id, (.placement // "" | sub(":.*$"; "")), (.placement // "" | sub("^[^:]*:"; "")), ._b // "", ._xo // "", (._x | join(" ")), (._pb // [] | join(" "))] | join("\u001f")' <<<"$rows")
   spl_spawn_place_wait_keep held "$(printf '%s\n' "${held[@]}")" "$rx"
   jq -c --argjson h "$(spl_spawn_place_json_ids "${held[@]}")" '[.[] | select(.ask_id as $i | $h | index($i) | not) | del(._xo)]' <<<"$rows"
 }

@@ -275,7 +275,7 @@ fits() {  # NAME WANT ROW...
   HELD8="$P1 $P1B" tick8 "$(q "$@")"; ex8 "f $n" "$w"
 }
 boxes "$(box boxa 4)" "$(box boxb 8)"
-fits "GUARD the priority 1 row is pinned to a full box -> the landing waits" "" "$(r8 $P1 1 hand-boxb-lane-p1)" "$l3"
+fits "the priority 1 row is pinned to a full box, it could never start on the other -> the landing starts there (SPL-9956)" 3a3a "$(r8 $P1 1 hand-boxb-lane-p1)" "$l3"
 fits "GUARD the landing is pinned to a full box -> it waits" "" "$p1" "$(r8 $L3 3 hand-boxb-l3-land)"
 boxes "$(box boxa 6)" "$(box boxb 6)"
 fits "1 place on each of 2 boxes -> the landing starts" 3a3a "$p1" "$l3"

@@ -430,12 +430,15 @@ spl_spawn_q_p1_waits() {  # ROW BRIEF HOLD
 # priority-1 discussion holds no row; SPL-9515 (msg 682cfe6f) held every
 # lower row on it from 2026-12-25 to 2026-12-26. The hub's p1_open is still
 # read for the queue's first line and spl_spawn_q_p1_promote, never here.
+# SPL-9956: a priority-1 row hand-pinned to one box that can start is not in
+# REPLY either: it holds the lower rows on that box only, as a row of any other
+# priority (SPL_SPAWN_P1_PINS, spl_spawn_place_pin_mark).
 # SPL_SPAWN_P1_WHY = the whole reason a lower row waits.
 spl_spawn_q_p1_r() {  # ROWS
   local lines id slug row ahead="" stuck="" sids=""
   REPLY="" SPL_SPAWN_P1_EXEMPT="" SPL_SPAWN_P1_STUCK="" SPL_SPAWN_P1_STUCK_IDS=""
   SPL_SPAWN_P1_WHY="a queue row could not be read (SPL-8310)"
-  SPL_SPAWN_P1_AHEAD="" SPL_SPAWN_P1_ROOM=""  # the rows of REPLY, one JSON a line, for spl_spawn_q_p1_room (SPL-9429)
+  SPL_SPAWN_P1_AHEAD="" SPL_SPAWN_P1_PINS="" SPL_SPAWN_P1_ROOM=""  # the rows of REPLY, one JSON a line, for spl_spawn_q_p1_room (SPL-9429)
   spl_spawn_q_place_load
   jq -e 'type == "array"' >/dev/null 2>&1 <<<"$1" ||
     { do_log "WARN PRIO-01 first (SPL-8310): the queue rows could not be read: every row below priority 1 holds" >&2; REPLY="the queue rows could not be read"; return 0; }
@@ -446,6 +449,7 @@ spl_spawn_q_p1_r() {  # ROWS
     [[ -n "$id" ]] || continue
     if spl_spawn_q_p1_stuck "$row"; then
       stuck+="${stuck:+$'\n'}${id:0:8} (${slug:-no placement}): $REPLY"; sids+="${sids:+$'\n'}$id"
+    elif spl_spawn_place_pin_line_r "$row"; then SPL_SPAWN_P1_PINS+="$REPLY"$'\n'; sids+="${sids:+$'\n'}$id"
     else ahead+="${ahead:+, }${id:0:8} (${slug:-no placement})"; SPL_SPAWN_P1_AHEAD+="$row"$'\n'; fi
   done <<<"$lines"
   # shellcheck disable=SC2034 # read by spl_spawn_place_p1_hold, spl_spawn_place_p1_stuck_ids

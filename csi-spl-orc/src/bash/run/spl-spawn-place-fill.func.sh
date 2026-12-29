@@ -114,6 +114,7 @@ spl_spawn_place_fill_next() {  # HOLDER [home]
   [[ -n "${2:-}" ]] || SPAWN_PLACE_FULL_HERE="$(spl_spawn_place_full_here)"
   spl_spawn_place_fill_acked "$all" "$rows"
   rows="$(spl_spawn_place_p1_hold "$all" "$rows")"
+  rows="$(spl_spawn_place_pin_mark "$rows")"
   rows="$(spl_spawn_place_work_window_hold "$rows")"
   rows="$(spl_spawn_place_dark_hold "$rows")"
   rows="$(spl_spawn_place_failed_hold "$rows")"

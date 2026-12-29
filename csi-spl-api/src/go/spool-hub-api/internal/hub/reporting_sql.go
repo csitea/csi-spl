@@ -381,14 +381,17 @@ func (s *Server) refuseReportingSQL(w http.ResponseWriter, r *http.Request, rs s
 }
 
 // answerReportingSQL writes the audit row, then the answer; no audit row,
-// no answer (500).
+// no answer (500). The server log line names the refusal's code only: its
+// detail is Postgres's message, which can quote a literal of the query
+// (42601 "syntax error at or near ..."), and stays in the author's audit row.
 func (s *Server) answerReportingSQL(w http.ResponseWriter, r *http.Request, rs store.ReportingSQLStore, a store.ReportingSQLAudit, answer func()) {
 	if err := rs.AuditReportingSQL(r.Context(), a); err != nil {
 		writeErrCause(w, http.StatusInternalServerError, "audit_failed", "the query was not audited, so its result is withheld", err)
 		return
 	}
+	code, _, _ := strings.Cut(a.Error, ":")
 	s.o.Log.Info().Str("tenant", a.Tenant).Str("by", a.Human).Int("rows", a.Rows).Bool("truncated", a.Truncated).
-		Int64("ms", a.Duration.Milliseconds()).Str("error", a.Error).Msg("reporting.sql")
+		Int64("ms", a.Duration.Milliseconds()).Str("error", code).Msg("reporting.sql")
 	answer()
 }
 

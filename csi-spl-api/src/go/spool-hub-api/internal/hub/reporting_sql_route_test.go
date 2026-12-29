@@ -13,6 +13,7 @@ import (
 	"github.com/csitea/csi-spl/spool-hub-api/internal/rbac"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 	"github.com/jackc/pgx/v5"
+	"github.com/rs/zerolog"
 )
 
 // Spec 143 T032 (SPL-2789): POST /v1/reporting/sql. On Postgres
@@ -54,6 +55,7 @@ type sqlEnv struct {
 	whoA      map[string]string
 	adminB    string
 	stub      *sqlStub
+	logs      *syncBuf
 	auditRows func(tenant, human string) []string
 }
 
@@ -61,8 +63,9 @@ type sqlEnv struct {
 // in B.
 func newSQLEnv(t *testing.T) sqlEnv {
 	t.Helper()
-	x := sqlEnv{a: newTenantID("sa"), b: newTenantID("sb"), whoA: map[string]string{}}
+	x := sqlEnv{a: newTenantID("sa"), b: newTenantID("sb"), whoA: map[string]string{}, logs: &syncBuf{}}
 	x.e = rbacEnv(t, func(o *hub.Options) {
+		o.Log = zerolog.New(x.logs)
 		if m, ok := o.Store.(*store.Memory); ok {
 			x.stub = &sqlStub{Memory: m}
 			o.Store = x.stub
@@ -290,5 +293,63 @@ func TestReportingSQLOwnQueries(t *testing.T) {
 	}
 	if r := rows[0].([]any); r[0] != adminA || r[1] != marker || r[2] != "" || r[3] != "1" {
 		t.Errorf("A's own row %v, want %s, the marker, no error, 1 row", r, adminA)
+	}
+}
+
+// TestReportingSQLBankRows (SPL-9928 part 2; HUM-10, csitea d60edc91,
+// ca7e2e00; rule 42924894): the owner C reads the account_transactions rows
+// that name C; a second owner D and an admin of the same workspace read none.
+// The log rows of C's run that succeeds and of C's run that is refused are
+// read by C alone; the server log carries no literal or value of a query.
+// Every value is invented.
+// RED CONTROL: on origin/master C's run is 400 forbidden_relation.
+func TestReportingSQLBankRows(t *testing.T) {
+	x := newSQLEnv(t)
+	pg, ok := x.e.st.(*store.Postgres)
+	if !ok {
+		t.Skip("the stand-in runs no SQL; Postgres (hub-pg.tst.sh) runs this")
+	}
+	ownerC, ownerD, admin := x.whoA[rbac.BizOwner], seat(t, x.e, x.a, rbac.BizOwner), x.whoA[rbac.Admin]
+	ctx := context.Background()
+	err := pgx.BeginFunc(ctx, pg.Pool(), func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true), set_config('app.human_id', $2, true)`, x.a, ownerC); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO account_transactions (tenant_id, owner_human_id, bank, account_number, transaction_key, booking_date, amount)
+			VALUES ($1, $2, 'bank-x', 'acct-1', 'k-1', DATE '2026-01-02', 1.00), ($1, $2, 'bank-x', 'acct-1', 'k-2', DATE '2026-01-03', 2.00)`, x.a, ownerC)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := map[string]any{"query": "SELECT transaction_key, amount FROM account_transactions ORDER BY transaction_key"}
+	for who, h := range map[string]string{"owner C": ownerC, "owner D": ownerD, "admin": admin} {
+		want := 0
+		if h == ownerC {
+			want = 2
+		}
+		if code, body := call(t, x.e, x.a, http.MethodPost, sqlPath, h, read); code != http.StatusOK || len(body["rows"].([]any)) != want {
+			t.Errorf("%s: %d %v, want 200 and %d rows", who, code, body, want)
+		}
+	}
+	if code, body := call(t, x.e, x.a, http.MethodPost, sqlPath, ownerC, map[string]any{"query": "SELECT count(*) FROM netvisor_settings"}); code != http.StatusBadRequest || body["error"] != "forbidden_relation" {
+		t.Errorf("C's netvisor_settings run: %d %v, want 400 forbidden_relation", code, body)
+	}
+	if code, body := call(t, x.e, x.a, http.MethodPost, sqlPath, ownerC, map[string]any{"query": "SELECT 1 'spl9928-lit'"}); code != http.StatusBadRequest {
+		t.Errorf("C's syntax error: %d %v, want 400", code, body)
+	}
+	if got := x.auditRows(x.a, ownerC); len(got) != 3 || got[0] != "" || got[1] == "" || got[2] == "" {
+		t.Errorf("C's own log rows %v, want the clean run, then the two refusals", got)
+	}
+	for _, lit := range []string{"spl9928-lit", "k-1", "acct-1", "2.00"} {
+		if x.logs.contains(lit) {
+			t.Errorf("the server log carries %q of a query or a row", lit)
+		}
+	}
+	logQ := map[string]any{"query": "SELECT count(*) FROM sql_query_audit WHERE human_id = '" + ownerC + "'"}
+	for who, h := range map[string]string{"owner D": ownerD, "admin": admin} {
+		if code, body := call(t, x.e, x.a, http.MethodPost, sqlPath, h, logQ); code != http.StatusOK || body["rows"].([]any)[0].([]any)[0] != "0" {
+			t.Errorf("%s reads C's log rows: %d %v, want 0", who, code, body)
+		}
 	}
 }

@@ -66,10 +66,13 @@ const reportingSQLSecretColumn = `(hash|cipher|secret|passw|sealed|private_key)`
 var reportingSQLOwnerOnly = []string{"income_invoices", "commit_human_time"}
 
 // reportingSQLHumanScoped are the per-human tables the tab opens anyway,
-// because it sets app.human_id to the signed-in human: rdb 0445's query log,
-// each human reads their own rows (SPL-9928). Matched in the hub's schema
-// only, so a same-named table in another schema stays closed.
-var reportingSQLHumanScoped = []string{"sql_query_audit"}
+// because it sets app.human_id to the signed-in human (SPL-9928): rdb 0445's
+// query log, each human reads their own rows, and rdb 0443's bank
+// transactions, a row only for the human it names (owner_human_id; HUM-10,
+// csitea d60edc91, ca7e2e00; finance data for him alone, 42924894). Matched
+// in the hub's schema only, so a same-named table in another schema stays
+// closed. Every other per-member or per-human table stays out.
+var reportingSQLHumanScoped = []string{"sql_query_audit", "account_transactions"}
 
 // pgReportingSQLRelations lists the relations the tab may read: FORCE-RLS
 // tables of the hub's schema with a tenant_id, minus those holding a secret

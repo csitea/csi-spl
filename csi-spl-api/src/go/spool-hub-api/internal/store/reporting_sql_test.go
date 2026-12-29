@@ -339,15 +339,15 @@ func TestSQLAuditAuthorOnly(t *testing.T) {
 }
 
 // TestSQLAuditOpenInPublicOnly (SPL-9928): the tab opens sql_query_audit
-// and no other per-human table; a same-named table in another schema with
-// a per-human policy stays closed.
+// and account_transactions (part 2) and no other per-human table; a
+// same-named table in another schema with a per-human policy stays closed.
 func TestSQLAuditOpenInPublicOnly(t *testing.T) {
 	pg, a, _ := sqlTwoTenants(t)
 	ctx := context.Background()
 	err := pg.reportingSQLTx(ctx, a, sqlTabHuman, func(tx pgx.Tx) error {
 		open, err := reportingSQLRelations(ctx, tx)
-		if err != nil || !open["sql_query_audit"] || open["account_transactions"] || open["netvisor_settings"] {
-			t.Errorf("open: audit %v, account_transactions %v, netvisor_settings %v (%v); want true, false, false",
+		if err != nil || !open["sql_query_audit"] || !open["account_transactions"] || open["netvisor_settings"] {
+			t.Errorf("open: audit %v, account_transactions %v, netvisor_settings %v (%v); want true, true, false",
 				open["sql_query_audit"], open["account_transactions"], open["netvisor_settings"], err)
 		}
 		return err
@@ -363,12 +363,16 @@ func TestSQLAuditOpenInPublicOnly(t *testing.T) {
 	for _, q := range []string{`CREATE SCHEMA spl9928_x`, `CREATE TABLE spl9928_x.sql_query_audit (tenant_id text, human_id text)`,
 		`ALTER TABLE spl9928_x.sql_query_audit ENABLE ROW LEVEL SECURITY`, `ALTER TABLE spl9928_x.sql_query_audit FORCE ROW LEVEL SECURITY`,
 		`CREATE POLICY p ON spl9928_x.sql_query_audit USING (tenant_id = current_setting('app.tenant_id', true) AND human_id = current_setting('app.human_id', true))`,
+		`CREATE TABLE spl9928_x.account_transactions (tenant_id text, owner_human_id text)`,
+		`ALTER TABLE spl9928_x.account_transactions ENABLE ROW LEVEL SECURITY`, `ALTER TABLE spl9928_x.account_transactions FORCE ROW LEVEL SECURITY`,
+		`CREATE POLICY p ON spl9928_x.account_transactions USING (tenant_id = current_setting('app.tenant_id', true) AND owner_human_id = current_setting('app.human_id', true))`,
 		`SET LOCAL search_path = spl9928_x, public`} {
 		if _, err := tx.Exec(ctx, q); err != nil {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
-	if open, err := reportingSQLRelations(ctx, tx); err != nil || open["sql_query_audit"] {
-		t.Errorf("spl9928_x.sql_query_audit open %v (%v), want closed", open["sql_query_audit"], err)
+	if open, err := reportingSQLRelations(ctx, tx); err != nil || open["sql_query_audit"] || open["account_transactions"] {
+		t.Errorf("spl9928_x: sql_query_audit open %v, account_transactions open %v (%v), want both closed",
+			open["sql_query_audit"], open["account_transactions"], err)
 	}
 }

@@ -334,8 +334,10 @@ func TestNetvisorStoreWrites(t *testing.T) {
 // TestNetvisorHumanScopeCallers: app.human_id is set in netvisor_postgres.go,
 // tax_postgres.go (rdb 0326's reader scope) and reporting_sql.go alone, so no
 // other store path can open a Netvisor owner's or the tax index's rows. The
-// SQL tab (rdb 0445, SPL-9928) sets it for its query log only; its catalogue
-// read keeps every other per-human table closed (TestSQLAuditOpenInPublicOnly).
+// SQL tab (SPL-9928) sets it for its query log (rdb 0445) and the bank rows
+// of account_transactions (rdb 0443) only; its catalogue read keeps every
+// other per-human table, the Netvisor ones included, closed
+// (TestSQLHumanOpensOnlyAccountTransactions, TestSQLAuditOpenInPublicOnly).
 func TestNetvisorHumanScopeCallers(t *testing.T) {
 	ents, err := os.ReadDir(".")
 	if err != nil {

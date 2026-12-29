@@ -12,7 +12,7 @@ Today the message page fetches about 190 script files (515 KB), one group after 
 | 3 | Keep file names stable between releases | small edit: 98 KB fetched again | 3 KB | 1 | ~150 | medium: Vite calls it experimental; pages grow 16 KB | re-download check fails |
 
 - Changes 1 and 2 together: first visit 5.19 s to 3.92 s (9 runs each).
-- @@COMBO@@
+- Changes 1 and 3 together: the same small edit still means 3 KB (1 try). An edit inside the frame itself means its whole file, about 128 KB.
 - Change 1 also helps the start page: 4.1 s to 2.8 s (6 runs, slowed phone).
 
 **Not worth doing now**
@@ -23,12 +23,12 @@ Today the message page fetches about 190 script files (515 KB), one group after 
 - Vue 3.6's new mode: still a release candidate, and it must be switched on part by part.
 
 checked: sizes, lab timings on a simulated phone with a slow network, what the live site sends.
-not checked: a real phone, Vite 8.4 and Vue 3.6 builds, all three changes together.
+not checked: a real phone, Vite 8.4 and Vue 3.6 builds, the speed of all three changes together.
 
 === (2) THREE JOBS (no shared file) ===
 JOB 1, app frame in one file. Files: csi-spl-wui/nuxt.config.ts (one more codeSplitting group beside "app-initial"), new tests/unit/app-shell-chunk.test.mjs. My test listed 201 src modules by name; the job needs a rule instead (what the default layout reaches statically and the entry does not). Red test: on a generated bundle, index.html names at most 12 script files (today 110, experiment 6) and ci_home / ci_initial stay in budget. Watch: chunk cycles (onwarnFailAppCycles), and the message page's first visit fetches 590 KB in ~120 files instead of 515 in 189 before the first message unless job 2 is there too.
 JOB 2, preload by address. Files: new csi-spl-wui/modules/channel-preload.ts (Nuxt's documented auto-loaded folder; not tried in this repo), new src/utils/channel-preload.mjs, new tests/unit/channel-preload.test.mjs. Reuses firstScreenChunkGraph and firstScreenFiles unchanged; writes a small inline script into 200.html that adds modulepreload links for /channel/ (and a locale prefix). +1.3 KB gzip. The deploy hashes inline scripts into the CSP by itself (render-wui-firebase-json.sh). Red test: a 200.html without the list fails; a list naming a file outside the page's static import closure fails. My list came from what Chrome fetched, so the closure-built list needs its own measurement.
-JOB 3, stable names. Files: new csi-spl-wui/modules/stable-chunk-names.ts, new tests/unit/stable-chunk-names.test.mjs, new tests/e2e/stable-chunk-names.spec. Sets build.chunkImportMap and merges Vite's importmap.json into the import map Nuxt writes in every html page (Nuxt 4.6.4 leaves it out, and without it the app cannot load those files). Red test: two builds that differ in one dialog re-download under 20 KB of first-screen files (today 98). Watch: old browsers without import maps, and chunk-reload.client.ts, which reads file names.
+JOB 3, stable names. Files: new csi-spl-wui/modules/stable-chunk-names.ts, new tests/unit/stable-chunk-names.test.mjs, new tests/e2e/stable-chunk-names.spec. Sets build.chunkImportMap and merges Vite's importmap.json into the import map Nuxt writes in every html page (Nuxt 4.6.4 leaves it out, and without it the app cannot load those files). The html must carry the full map (981 entries, +16 KB gzip). Red test: two builds that differ in one dialog re-download under 20 KB of first-screen files (today 98). Watch: old browsers without import maps, and chunk-reload.client.ts, which reads file names.
 Order: 2, then 3, then 1 (1 makes release downloads bigger until 3 is live).
 
 === (3) CORRECTIONS AND LIMITS ===

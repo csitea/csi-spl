@@ -11,6 +11,6 @@ cat <<'X'
 Today two files hold the names of the others and change with nearly every release: 93 KB + 39 KB = 132 KB gzip.
 With one frame file they are 91 KB + 128 KB = 219 KB. Computed from one build each, not from real releases.
 The frame file holds 201 of our source files. In the last 7 days 32 of 155 commits under csi-spl-wui/src and i18n touched one of them.
-In the 6 CI steps above, 2 touched one. With stable file names only those would re-download the frame file (reasoned, not built).
+In the 6 CI steps above, 2 touched one. With stable file names only those would re-download the frame file ; built once: with the frame file and stable names, a small settings edit changed 2 of 859 files, 3 KB gzip.
 X
 } > $D/raw-numbers.md

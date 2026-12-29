@@ -98,13 +98,13 @@ first  hint3        n=12 firstMsg 5269 [4884..5651] bars 5053 [4706..5319] busy 
 first  group        n=6 firstMsg 2770 [2720..2968] bars 2773 [2720..2968] busy 897 [862..993] longtask>50 613 [582..676] parse+compile 322 [295..334] bg 5 [5..9] js 33/347KB
 first  lazyhyd      n=6 firstMsg 6659 [6157..7098] bars 6782 [6160..7613] busy 1926 [1793..2158] longtask>50 954 [844..1138] parse+compile 371 [322..426] bg 12 [12..14] js 246/663KB
 first  plain        n=6 firstMsg 4144 [3734..4479] bars 4144 [3736..4479] busy 1170 [1018..1271] longtask>50 777 [604..828] parse+compile 335 [278..353] bg 9 [8..10] js 145/416KB
-repeat group        n=4 firstMsg 1168 [937..1307] bars 1168 [937..1308] busy 961 [849..1023] longtask>50 671 [475..729] parse+compile 329 [268..347] bg 8 [6..26] js 0/0KB
-repeat lazyhyd      n=4 firstMsg 1912 [1825..1951] bars 1912 [1827..1951] busy 1415 [1357..1494] longtask>50 728 [613..773] parse+compile 385 [367..410] bg 22 [14..111] js 0/0KB
-repeat plain        n=4 firstMsg 1838 [1684..2180] bars 1838 [1684..2181] busy 1412 [1339..1457] longtask>50 779 [700..865] parse+compile 332 [330..341] bg 37 [25..48] js 0/0KB
+repeat group        n=6 firstMsg 1142 [937..1307] bars 1142 [937..1308] busy 918 [849..1023] longtask>50 620 [475..729] parse+compile 329 [268..347] bg 10 [6..26] js 0/0KB
+repeat lazyhyd      n=6 firstMsg 1892 [1825..1951] bars 1893 [1827..1951] busy 1360 [1357..1494] longtask>50 710 [613..773] parse+compile 377 [356..410] bg 31 [14..111] js 0/0KB
+repeat plain        n=6 firstMsg 1778 [1684..2180] bars 1778 [1684..2181] busy 1411 [1339..1457] longtask>50 735 [691..865] parse+compile 332 [319..352] bg 35 [23..48] js 0/0KB
 ```
 
 ## One frame file and releases
 Today two files hold the names of the others and change with nearly every release: 93 KB + 39 KB = 132 KB gzip.
 With one frame file they are 91 KB + 128 KB = 219 KB. Computed from one build each, not from real releases.
 The frame file holds 201 of our source files. In the last 7 days 32 of 155 commits under csi-spl-wui/src and i18n touched one of them.
-In the 6 CI steps above, 2 touched one. With stable file names only those would re-download the frame file (reasoned, not built).
+In the 6 CI steps above, 2 touched one. With stable file names only those would re-download the frame file ; built once: with the frame file and stable names, a small settings edit changed 2 of 859 files, 3 KB gzip.

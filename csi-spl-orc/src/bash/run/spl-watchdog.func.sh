@@ -410,11 +410,13 @@ spl_wd_tmux_new_session() {
 # "pid ppid etimes comm" for every process. WD_PS_CMD replaces ps in tests.
 # mistral's vibe renames itself "Vibe CLI" (two words): its comm reads vibe
 # here, so every reader of the dump keeps one word per field (spec 110 T013b).
+# Its compiled front end is named "vibe-rs" (m-382 2026-12-29, SPL-9146): vibe
+# too. This is the ONE list of vibe's names: every reader below knows "vibe".
 spl_wd_ps() {
   local -a cmd=(ps -e -o "pid=,ppid=,etimes=,comm=")
   # shellcheck disable=SC2206 # a command line, split on purpose
   [[ -n "${WD_PS_CMD:-}" ]] && cmd=($WD_PS_CMD)
-  "${cmd[@]}" 2>/dev/null | awk '{c = ($4 == "Vibe" && $5 == "CLI" && NF == 5) ? "vibe" : $4; print $1, $2, $3, c}' || true
+  "${cmd[@]}" 2>/dev/null | awk '{c = (($4 == "Vibe" && $5 == "CLI" && NF == 5) || $4 == "vibe-rs") ? "vibe" : $4; print $1, $2, $3, c}' || true
 }
 
 # ---- the reboot path (spec 102 10.1, T014) -------------------------------------
@@ -1396,7 +1398,9 @@ spl_wd_order_wait() {
 # Debounce, verdict file, act; prints the rest of the agent's verdict line.
 # A pending S2 holds S9 for its tick: S2 never restarts (093 8.1), but it
 # confirms in 2 ticks and S9 in 1, so the restart came first (c-205
-# 2026-10-24, 15 ticks of "pending S2 1/2: kind=limit", SPL-3278). A last
+# 2026-10-24, 15 ticks of "pending S2 1/2: kind=limit", SPL-3278). It holds S1
+# the same way: a restart repairs no login (SPL-9146); an S2 that is gone in
+# the next tick holds nothing, S1 acts then. A last
 # turn that ends waiting on an order holds a confirmed S9 (spl_wd_order_wait).
 spl_wd_judge() {
   local id="$1" pid="$2" pane="$3" now="$4" ctx="$5" code ev cnt need main="" mainev="" pend="" extra="" act s2pend="" s10pend=""
@@ -1427,7 +1431,7 @@ spl_wd_judge() {
   # of an agent that may be outside tmux (SPL-9090)
   [[ -n "$s10pend" ]] && WD_ORDER=""
   for code in $WD_ORDER; do
-    [[ "$code" == S9 && -n "$s2pend" ]] && continue
+    [[ -n "$s2pend" && ( "$code" == S9 || "$code" == S1 ) ]] && continue
     if [[ -n "${WD_CONF[$code]+x}" ]]; then
       main="$code"; mainev="${WD_CONF[$code]}"; break
     fi

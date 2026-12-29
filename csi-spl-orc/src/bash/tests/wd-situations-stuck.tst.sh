@@ -19,7 +19,7 @@
 #      is retried in the episode after WD_TAKEOVER_RETRY, the hourly cap
 #      holds it out with ONE blocker to the orchestrator
 #  10. mistral (spec 110 T013b, measured on m-595, the main box, vibe 2.26.0, n=1):
-#      vibe's process reads "Vibe CLI" (S3 and the pid lookup count it); a
+#      vibe's process reads "Vibe CLI" or "vibe-rs" (S3 and the pid lookup count it); a
 #      dead key (the real 401 pane) is S2 kind=auth: no restart, ONE blocker
 #      to the dispatch lease holder; vibe's 429 text is S2 kind=limit; an
 #      idle m- lane with an unread job rings, and is not taken over while a
@@ -400,6 +400,28 @@ grep -q 'c-954 OK (pending S2 1/2: kind=limit heartbeat' <<<"$out" && [[ ! -s "$
 out="$(NOW=$((P + 660)) TICK=400 wd)"; settle
 grep -q 'c-954 HIT S2 kind=limit .*no restart' <<<"$out" && [[ ! -s "$T/takeovers" ]] &&
   pass "8 S9 the next tick: S2 confirmed wins, no restart" || fail "8 S9 then S2: $out / $(cat "$T/takeovers" 2>/dev/null)"
+# S1 held while S2 is pending (SPL-9146: 96 S1 "would takeover" lines with
+# kind=login in three logs): a job 300 s old on the tick the login dies.
+s1login() {  # s1login <id> <pid> <api_error>: an idle seat, no progress for 400 s, that error
+  reset_box; agent "$1" %1 "$2"
+  echo '{"v":1,"kind":"task","from":"c-002","to":"'"$1"'","body":"do"}' > "$S/$1/inbox/j.json"; touch -d "@$((T0 - 300))" "$S/$1/inbox/j.json"
+  jq -n --arg id "$1" --argjson pid "$2" --arg p "$(iso $((T0 - 400)))" --arg s "$(iso $((T0 - 390)))" --arg e "$3" \
+    '{v: 1, id: $id, pid: $pid, state: "idle", ts: $s, progress_ts: $p, tool: null, tool_since: null, api_error: $e, calls: []}' > "$S/$1/heartbeat.json"
+}
+for k in "c-957 4057 login Please run /login" "c-958 4058 limit Claude usage limit reached. Your limit will reset at 11pm"; do
+  read -r i p kd e <<<"$k"; s1login "$i" "$p" "$e"
+  out="$(wd)"; settle
+  grep -q "$i OK (pending S2 1/2: kind=$kd heartbeat" <<<"$out" && grep -q '^HIT S1 ' "$D/wd/ctx/$i/hits" && [[ ! -s "$T/takeovers" ]] &&
+    pass "8 S1 a pending S2 kind=$kd holds S1 on that tick: no takeover" || fail "8 S1 over pending S2 $kd: $out / $(cat "$T/takeovers" 2>/dev/null)"
+  out="$(NOW=$((T0 + 30)) wd)"; settle
+  grep -q "$i HIT S2 kind=$kd " <<<"$out" && [[ ! -s "$T/takeovers" ]] &&
+    pass "8 S1 the next tick: S2 kind=$kd confirmed wins, no restart" || fail "8 S1 then S2 $kd: $out / $(cat "$T/takeovers" 2>/dev/null)"
+done
+s1login c-959 4059 "Please run /login"; wd >/dev/null
+jq '.api_error = null' "$S/c-959/heartbeat.json" > "$T/hb.json" && mv "$T/hb.json" "$S/c-959/heartbeat.json"
+out="$(NOW=$((T0 + 30)) wd)"; settle
+grep -q 'c-959 HIT S1 age=330 .*-> takeover$' <<<"$out" && grep -qx 'takeover c-959 S1' "$T/takeovers" &&
+  pass "8 S1 control: the login is good in the next tick: S1 takes over as before" || fail "8 S1 login back: $out / $(cat "$T/takeovers" 2>/dev/null)"
 # S9 held while the last turn ends waiting on an order (SPL-9180; deb
 # 2026-12-22, 147 "would takeover" on c-040, holding on c-001's order for a
 # release GO). The same ticks as c-951; the control's last turn ends done.
@@ -547,6 +569,19 @@ mreset; agent m-970 %1 4070 "Vibe CLI"
 out="$(wd)"
 grep -qx "m-970	4070	%1" "$D/wd/tick/agents" && grep -q '^m-970 OK' <<<"$out" && grep -qx '4070 [0-9]* 3600 vibe' "$D/wd/tick/ps" &&
   pass "10 an m- lane whose harness reads 'Vibe CLI' is checked with its pid (dump comm vibe)" || fail "10 vibe pid: $(cat "$D/wd/tick/agents") / $out"
+# SPL-9146: the front end is named vibe-rs (m-382), its app server
+# vibe-app-server; the server alone is no harness (a dead front end is S3's)
+mreset; agent m-968 %1 4068 vibe-rs
+wd >/dev/null; out="$(NOW=$((T0 + 30)) wd)"; settle
+grep -qx "m-968	4068	%1" "$D/wd/tick/agents" && grep -q '^m-968 OK$' <<<"$out" && grep -qx '4068 [0-9]* 3600 vibe' "$D/wd/tick/ps" && [[ ! -s "$T/takeovers" ]] &&
+  pass "10 an m- lane whose harness reads 'vibe-rs' is alive: no S3 in 2 ticks" || fail "10 vibe-rs: $(cat "$D/wd/tick/agents") / $out"
+# the same dump: the boot path calls it running, the fence may TERM its pid
+got="$(PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$S" bash -c 'source "$PROJ_PATH/src/bash/run/spl-watchdog.func.sh"
+  spl_wd_boot_why m-968 "$1" /dev/null 0; spl_wd_fence_pid m-968 4068 "$1"' _ "$D/wd/tick" 2>&1)"
+[[ "$got" == "it runs (a process carries it)"$'\n'4068 ]] && pass "10 the boot path and the fence know vibe-rs too" || fail "10 vibe-rs boot/fence: $got"
+mreset; agent m-969 %1 4069 vibe-app-server
+wd >/dev/null; out="$(NOW=$((T0 + 30)) wd)"; settle
+grep -q 'm-969 HIT S3 .*-> takeover$' <<<"$out" && pass "10 control: only vibe-app-server left: HIT S3, takeover" || fail "10 app server: $out"
 mreset; agent m-971 %1 4071 python3
 out="$(wd)"
 grep -qx "m-971	-	%1" "$D/wd/tick/agents" && grep -q 'm-971 OK (pending S3 1/2' <<<"$out" &&

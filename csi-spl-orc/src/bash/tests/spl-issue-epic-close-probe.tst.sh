@@ -57,7 +57,7 @@ class H(BaseHTTPRequestHandler):
         p, q = self.body(), self.path
         if q == "/api/v1/auth/login": return self.send(200, {}, cookie=True)
         if q == "/v1/issues":
-            seq[0] += 1; k = "SPL-%d" % seq[0]; issues[k] = dict(p, key=k); open(os.environ["FAKE_DESC"], "a").write(p.get("description", "") + "\n"); return self.send(201, {"issue": issues[k]})
+            seq[0] += 1; k = "SPL-%d" % seq[0]; issues[k] = dict(p, key=k); open(os.environ["FAKE_REQ"], "a").write(json.dumps(p) + "\n"); return self.send(201, {"issue": issues[k]})
         m = re.match(r"/v1/issues/(SPL-\d+)/(archive|unarchive)", q)
         if m:
             k, op = m.groups(); ks = self.kids(k)
@@ -91,7 +91,7 @@ trap '[[ -n "$FAKE_PID" ]] && { kill "$FAKE_PID"; wait "$FAKE_PID"; } 2>/dev/nul
 run_fake() { # <cascade 0|1> -> rc of the script; its output in $T/probe.out
   local port _ rc
   rm -f "$T/port"
-  FAKE_DESC="$T/desc.log" FAKE_CASCADE="$1" setpriv --pdeathsig KILL python3 "$T/fakehub.py" "$T/port" & FAKE_PID=$!
+  FAKE_REQ="$T/req.log" FAKE_CASCADE="$1" setpriv --pdeathsig KILL python3 "$T/fakehub.py" "$T/port" & FAKE_PID=$!
   for _ in $(seq 1 50); do [[ -s "$T/port" ]] && break; sleep 0.1; done
   port="$(cat "$T/port")"
   PROBE_API="http://127.0.0.1:$port" PROBE_TENANT=t1 PROBE_EMAIL=e2e@example.com PROBE_PW_FILE="$T/pw" \
@@ -102,11 +102,23 @@ run_fake() { # <cascade 0|1> -> rc of the script; its output in $T/probe.out
 run_fake 1; rc=$?
 [[ $rc -eq 0 ]] && ! grep -q '^FAIL' "$T/probe.out" && grep -q '^PASS h-all-3-restored-done' "$T/probe.out" \
   && pass "a hub that cascades: every step PASS" || fail "cascading hub: rc=$rc $(cat "$T/probe.out")"
-# SPL-8206: each probe issue names its epic. RED without the line in PROBE_ISSUE_DESC.
-[[ "$(grep -c "^Traceability anchor: epic SPL-1, spec csi-spl-doc/specs/135-work-process, the workspace's default discussion\.\$" "$T/desc.log")" == 2 ]] &&
-  pass "SPL-8206: both probe issues carry a Traceability anchor line with the probe's epic" || fail "probe anchor: $(cat "$T/desc.log")"
-[[ "$(grep -cx 'Type & Priority: Chore, prio 5' "$T/desc.log")" == 2 ]] &&
-  pass "SPL-8207: both probe issues carry a Type & Priority line" || fail "probe type: $(cat "$T/desc.log")"
+# SPL-9355 (spec 135 P2-05g): each probe issue sends the five attributes as JSON
+# fields, the anchor with the probe's own epic. RED while they are lines of the
+# description.
+python3 - "$T/req.log" >"$T/o" 2>&1 <<'PY'
+import json, re, sys
+kids = [r for r in map(json.loads, open(sys.argv[1])) if r.get("kind") != "epic"]
+assert len(kids) == 2, kids
+for r in kids:
+    assert r.get("attr_context", "").startswith("a probe issue of the epic close cascade (SPL-1643);"), r
+    assert r.get("attr_scope") == "in scope: the probe's own run; out of scope: every real issue.", r
+    assert r.get("attr_acceptance") == "the probe closes this issue with its epic.", r
+    assert r.get("attr_anchor") == "epic SPL-1, spec csi-spl-doc/specs/135-work-process, the workspace's default discussion.", r
+    assert r.get("attr_type") == "Chore" and "priority" not in r, r
+    assert not re.search(r"(Context / Why|Scope & Non-Goals|Acceptance Criteria|Traceability anchor|Type & Priority):", r.get("description", "")), r
+PY
+rc=$?
+[[ $rc -eq 0 ]] && pass "SPL-9355: both probe issues send the five attributes as fields, no line in the description" || fail "probe attributes: $(tail -1 "$T/o")"
 run_fake 0; rc=$?
 [[ $rc -eq 1 ]] && grep -q '^FAIL f-all-3-archived' "$T/probe.out" \
   && pass "CONTROL a hub without the cascade: rc 1, step f FAIL" || fail "CONTROL no-cascade hub: rc=$rc $(cat "$T/probe.out")"

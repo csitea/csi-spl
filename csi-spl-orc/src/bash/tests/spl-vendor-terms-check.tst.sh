@@ -172,37 +172,41 @@ if grep -q "SPL-2398" "$T/issue.log" &&
 else
   fail "7. opened issue missing required epic, spec, topic or fingerprint: $(cat "$T/issue.log")"
 fi
-# SPL-8203: the description carries its own Context / Why line (the hub
-# refuses a new issue without it). RED without the line in _spl_vendor_terms_create_issue.
-if grep -q "^Context / Why: a vendor's published terms changed or could not be read, so the fleet must re-check" "$T/issue.log"; then
-  pass "8. SPL-8203: the opened issue's description carries a Context / Why line"
-else
-  fail "8. no Context / Why line: $(cat "$T/issue.log")"
-fi
-# SPL-8204: and its Scope & Non-Goals line. RED without it in _spl_vendor_terms_create_issue.
-if grep -q "^Scope & Non-Goals: in scope: re-read that vendor's changed terms" "$T/issue.log"; then
-  pass "8. SPL-8204: the opened issue's description carries a Scope & Non-Goals line"
-else
-  fail "8. no Scope & Non-Goals line: $(cat "$T/issue.log")"
-fi
-# SPL-8205: and its Acceptance Criteria line. RED without it in _spl_vendor_terms_create_issue.
-if grep -q "^Acceptance Criteria: the vendor's current terms are read and recorded" "$T/issue.log"; then
-  pass "8. SPL-8205: the opened issue's description carries an Acceptance Criteria line"
-else
-  fail "8. no Acceptance Criteria line: $(cat "$T/issue.log")"
-fi
-# SPL-8206: and its Traceability anchor line. RED without it in _spl_vendor_terms_create_issue.
-if grep -q "^Traceability anchor: epic SPL-2398, spec csi-spl-doc/specs/159-byo-ai-keys, discussion f8f9dfcc-" "$T/issue.log"; then
-  pass "8. SPL-8206: the opened issue's description carries a Traceability anchor line"
-else
-  fail "8. no Traceability anchor line: $(cat "$T/issue.log")"
-fi
-# SPL-8207: and its Type & Priority line. RED without it in _spl_vendor_terms_create_issue.
-if grep -q "^Type & Priority: Chore, prio 2" "$T/issue.log"; then
-  pass "8. SPL-8207: the opened issue's description carries a Type & Priority line"
-else
-  fail "8. no Type & Priority line: $(cat "$T/issue.log")"
-fi
+# SPL-9355 (spec 135 P2-05g): the five attributes are sent as fields, by both
+# ways of filing, over a caller's own values, and the description has none of
+# the five lines. RED while _spl_vendor_terms_create_issue writes the lines.
+FIVE='(Context / Why|Scope & Non-Goals|Acceptance Criteria|Traceability anchor|Type & Priority):'
+title=$'-x "q" \'s\nnew'
+cat >"$T/want" <<EOFIX
+--context=a vendor's published terms changed or could not be read, so the fleet must re-check that its use of that vendor is still allowed (-x "q" 's|new)
+--scope=in scope: re-read that vendor's changed terms and record whether its use stays allowed; out of scope: changing which vendor does what, its own issue
+--acceptance=the vendor's current terms are read and recorded, with a yes or no on whether the fleet's use of that vendor stays allowed
+--anchor=epic SPL-1, spec csi-spl-doc/specs/159-byo-ai-keys, discussion d1
+--type=Chore
+--priority=5
+--description=Spec: s|rest
+EOFIX
+# shellcheck disable=SC2016 # the snippet is expanded by in_orc's shell
+file_it='do_spl_issue_create() { spl_issue_field_args create | tr "\0\n" "\n|" | paste -d= - - >"$OUT"; }
+  _spl_vendor_terms_create_issue "$VT_TITLE" SPL-1 d1 $'"'Spec: s\nrest'"' t1 c-001'
+cat >"$T/argsissue" <<'EOFIX'
+#!/bin/bash
+shift
+printf '%s\0' "$@" | tr '\0\n' '\n|' | paste -d= - - >"$OUT"
+printf '%s\n' "$ISSUE_CONTEXT" "$ISSUE_SCOPE" "$ISSUE_ACCEPTANCE" "$ISSUE_ANCHOR" "$ISSUE_TYPE_PRIO" >"$OUT.env"
+EOFIX
+chmod +x "$T/argsissue"
+for way in "" "$T/argsissue"; do
+  : >"$T/args"
+  SNIPPET="$file_it" in_orc OUT="$T/args" VT_TITLE="$title" VENDOR_TERMS_ISSUE_CMD="$way" VENDOR_TERMS_PRIORITY=5 \
+    ISSUE_CONTEXT=stale ISSUE_SCOPE=stale ISSUE_ACCEPTANCE=stale ISSUE_ANCHOR=stale ISSUE_TYPE_PRIO=Bug >"$T/o" 2>&1
+  missing="$(grep -vxFf "$T/args" "$T/want")"
+  [[ -z "$missing" ]] && ! grep -qE "$FIVE" "$T/args" &&
+    pass "8. SPL-9355: $([[ -n "$way" ]] && echo VENDOR_TERMS_ISSUE_CMD || echo the action) gets the five as fields, the description has none of their lines" ||
+    fail "8. SPL-9355 (${way:-the action}): not sent: $missing; args: $(cat "$T/args") out: $(cat "$T/o")"
+done
+grep -qxF "Chore, prio 5" "$T/args.env" && ! grep -qx "stale" "$T/args.env" && [[ "$(grep -c . "$T/args.env")" == 6 ]] &&
+  pass "8. SPL-9355: VENDOR_TERMS_ISSUE_CMD has the five in its environment too" || fail "8. env: $(cat "$T/args.env" 2>&1)"
 
 # Test 8: Missing quote (quote removed completely) -> issue opened
 sed -i "/You are welcome to share/d" "$T/fixtures/grok-consumer.html"

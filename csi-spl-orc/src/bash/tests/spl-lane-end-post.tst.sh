@@ -145,7 +145,8 @@ run() {
     do_spl_issue_create() {
       [[ "${CREATE_RC:-0}" == 0 ]] || { echo "FATAL hub away"; return 1; }
       echo "CREATE as=$DESK_AGENT epic=$ISSUE_EPIC topic=$ISSUE_DISCUSSIONS title=$ISSUE_TITLE desc=$(tr "\n" "|" <<<"$ISSUE_DESCRIPTION")" >>"$ISSUE_LOG"
-      spl_issue_field_args create | tr "\0" "\n" | grep -xE -- "--(parent|description-file|labels|assignee)" >>"$ISSUE_LOG.flags"
+      spl_issue_field_args create | tr "\0" "\n" | grep -xE -- "--(parent|description-file|labels|assignee|priority)" >>"$ISSUE_LOG.flags"
+      spl_issue_field_args create | tr "\0\n" "\n|" | paste -d= - - >"$ISSUE_LOG.args"
       [[ -z "${CREATE_LOST:-}" ]] || { echo "FATAL the answer was lost"; return 1; }
       echo "{\"op\":\"create\",\"result\":{\"issue\":{\"key\":\"SPL-9001\"}}}"; echo "OK filed"; }
     "$ACT"' "$FUNC" >"$T/out" 2>&1
@@ -294,30 +295,27 @@ answer "$P1" 99999999-2222-4333-8444-555555555555 HUM-10 "O — Overrule" 020202
 [[ "$(posts)" == 1 && ! -s "$T/issues.log" ]]; ok "8. an answer in another topic files nothing" $?
 answer "$P1" "$TOPIC" HUM-10 "K — Keep" 03030303; run
 [[ ! -s "$T/issues.log" && "$(posts)" == 1 ]] && grep -q 'action=keep .*from=HUM-10' "$LOG"; ok "8. Keep is recorded, files and posts nothing" $?
-answer "$P1" "$TOPIC" HUM-10 "O — Overrule: file a follow-up issue" 04040404; run; run
+answer "$P1" "$TOPIC" HUM-10 "O — Overrule: file a follow-up issue" 04040404
+run ISSUE_CONTEXT=stale ISSUE_SCOPE=stale ISSUE_ACCEPTANCE=stale ISSUE_ANCHOR=stale ISSUE_TYPE_PRIO=Bug ISSUE_PRIORITY=1; run
 [[ "$(lines "$T/issues.log")" == 1 ]] && grep -q "^CREATE as=c-002 epic=SPL-2398 topic=$TOPIC title=Overruled: .*SPL-18.*Spec: $SPEC" "$T/issues.log"
 ok "8. an overrule files ONE issue under the lane's epic and spec, linked to the topic" $?
-# SPL-8203: the follow-up's description carries ONE Context / Why line.
-# RED without the line in _spl_lane_end_file.
-[[ "$(grep -o 'Context / Why: ' "$T/issues.log" | wc -l)" == 1 ]] &&
-  grep -q "|Context / Why: HUM-10 overruled the end of lane c-908 (SPL-18) in discussion $TOPIC, so the work SPL-18 tracked is not finished; " "$T/issues.log"
-ok "8. SPL-8203: the follow-up's description carries one Context / Why line" $?
-# SPL-8204: and ONE Scope & Non-Goals line. RED without it in _spl_lane_end_file.
-[[ "$(grep -o 'Scope & Non-Goals: ' "$T/issues.log" | wc -l)" == 1 ]] &&
-  grep -q "Scope & Non-Goals: in scope: what HUM-10 says must change in the work of SPL-18; " "$T/issues.log"
-ok "8. SPL-8204: the follow-up's description carries one Scope & Non-Goals line" $?
-# SPL-8205: and ONE Acceptance Criteria line. RED without it in _spl_lane_end_file.
-[[ "$(grep -o 'Acceptance Criteria: ' "$T/issues.log" | wc -l)" == 1 ]] &&
-  grep -q "Acceptance Criteria: what HUM-10 says must change in the work of SPL-18 is on master, and HUM-10 accepts it in discussion $TOPIC\." "$T/issues.log"
-ok "8. SPL-8205: the follow-up's description carries one Acceptance Criteria line" $?
-# SPL-8206: and ONE Traceability anchor line. RED without it in _spl_lane_end_file.
-[[ "$(grep -o 'Traceability anchor: ' "$T/issues.log" | wc -l)" == 1 ]] &&
-  grep -q "Traceability anchor: epic SPL-2398, spec $SPEC, discussion /t/$TOPIC, follows SPL-18\." "$T/issues.log"
-ok "8. SPL-8206: the follow-up's description carries one Traceability anchor line" $?
-# SPL-8207: and ONE Type & Priority line. RED without it in _spl_lane_end_file.
-[[ "$(grep -o 'Type & Priority: ' "$T/issues.log" | wc -l)" == 1 ]] && grep -q "Type & Priority: Chore, prio 5 (the default; " "$T/issues.log"
-ok "8. SPL-8207: the follow-up's description carries one Type & Priority line" $?
-[[ -e "$T/issues.log.flags" && ! -s "$T/issues.log.flags" ]]; ok "8. no empty --parent or --description-file goes to the hub" $?
+# SPL-9355 (spec 135 P2-05g): the five attributes go out as flags, one each,
+# and a caller's own values (stale, Bug, prio 1 above) do not get in. RED while
+# _spl_lane_end_file writes them as lines of the description.
+while IFS= read -r want; do
+  grep -qxF -- "$want" "$T/issues.log.args" && [[ "$(grep -c -- "^${want%%=*}=" "$T/issues.log.args")" == 1 ]]
+  ok "8. SPL-9355: the follow-up sends ${want%%=*} as its own field" $?
+done <<EOF_ATTRS
+--context=HUM-10 overruled the end of lane c-908 (SPL-18) in discussion $TOPIC, so the work SPL-18 tracked is not finished; this issue holds what must change.
+--scope=in scope: what HUM-10 says must change in the work of SPL-18; out of scope: SPL-18's other work, already landed or ended.
+--acceptance=what HUM-10 says must change in the work of SPL-18 is on master, and HUM-10 accepts it in discussion $TOPIC.
+--anchor=epic SPL-2398, spec $SPEC, discussion /t/$TOPIC, follows SPL-18.
+--type=Chore
+EOF_ATTRS
+grep -q "desc=Spec: $SPEC||HUM-10 overruled the end of lane c-908 on SPL-18\.||- The end post: " "$T/issues.log" &&
+  ! grep -qE '(Context / Why|Scope & Non-Goals|Acceptance Criteria|Traceability anchor|Type & Priority):' "$T/issues.log"
+ok "8. SPL-9355: the description keeps the rest and has none of the five lines" $?
+[[ -e "$T/issues.log.flags" && ! -s "$T/issues.log.flags" ]]; ok "8. no empty --parent or --description-file and no caller's --priority goes to the hub" $?
 [[ "$(posts)" == 2 ]] && grep -q '^\*\*Planned, not built yet.\*\* .*\[SPL-9001\](https://wui.invalid/issues?issue=SPL-9001)\. ' "$T/posts/002"
 ok "8. one line in the topic names the follow-up" $?
 [[ "$(lines "$T/notes.log")" == 1 ]] && grep -q -- "--to c-002 --kind note --task dispatch-${TOPIC:0:8} .*HUM-10 overruled" "$T/notes.log"

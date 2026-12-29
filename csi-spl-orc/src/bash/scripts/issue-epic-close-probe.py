@@ -24,20 +24,18 @@ API = os.environ.get("PROBE_API", "").rstrip("/")
 AUTH = os.environ.get("PROBE_AUTH", "").rstrip("/") or API
 TENANT = os.environ.get("PROBE_TENANT", "")
 EMAIL = os.environ.get("PROBE_EMAIL", "")
-# SPL-8203..8207: a probe issue's required Context / Why, Scope & Non-Goals,
-# Acceptance Criteria, Traceability anchor and Type & Priority lines (spec
-# 135 section 12);
-# {epic} is the probe's own epic, known once it is created
-PROBE_ISSUE_DESC = (
-    "Context / Why: a probe issue of the epic close cascade (SPL-1643); the"
-    " probe closes it with its epic.\n"
-    "Scope & Non-Goals: in scope: the probe's own run; out of scope: every"
-    " real issue.\n"
-    "Acceptance Criteria: the probe closes this issue with its epic.\n"
-    "Traceability anchor: epic {epic}, spec csi-spl-doc/specs/135-work-process,"
-    " the workspace's default discussion.\n"
-    "Type & Priority: Chore, prio 5"
-)
+# A probe issue's five required attributes, each in its own field of the create
+# request (spec 135 section 14, P2-05g); the probe's epic goes into the anchor
+# once it is created. The priority is not sent: the hub's default.
+PROBE_ISSUE_ATTRS = {
+    "attr_context": "a probe issue of the epic close cascade (SPL-1643); the"
+    " probe closes it with its epic.",
+    "attr_scope": "in scope: the probe's own run; out of scope: every real issue.",
+    "attr_acceptance": "the probe closes this issue with its epic.",
+    "attr_anchor": "epic {epic}, spec csi-spl-doc/specs/135-work-process,"
+    " the workspace's default discussion.",
+    "attr_type": "Chore",
+}
 PW_FILE = os.environ.get("PROBE_PW_FILE", "")
 
 RESULTS = []
@@ -129,7 +127,7 @@ def main():
             "/v1/issues",
             {
                 "title": f"SPL-1643 probe issue {i} {tag}",
-                "description": PROBE_ISSUE_DESC.format(epic=epic),
+                **{k: v.format(epic=epic) for k, v in PROBE_ISSUE_ATTRS.items()},
                 "epic": epic,
                 "status": "todo",
             },

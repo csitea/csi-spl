@@ -443,8 +443,8 @@ it allowed; the value must be on the same line and not empty.
   each created task row, never on an update. The automatic filers write
   their own: the alert issue tick (`ISSUE_CONTEXT`), the vendor terms check,
   the lane-end overrule follow-up (`_spl_lane_end_file`) and the epic close
-  probe. Epics (the spec import's missing epics, the epic backfill) need
-  none.
+  probe (its JSON fields `attr_*`); none writes a line (P2-05g).
+  Epics (the spec import's missing epics, the epic backfill) need none.
 - **WUI "Turn into an issue"** (SPL-8212), a message's AI action, creates
   nothing: it opens the Issues page's new-issue draft prefilled, the
   message's first line as the title, the lines of `ISSUE_ATTR_LINES`

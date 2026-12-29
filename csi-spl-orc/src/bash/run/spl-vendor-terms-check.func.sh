@@ -108,13 +108,15 @@ _spl_vendor_terms_query_existing() {
 _spl_vendor_terms_create_issue() {
   local title="$1" epic="$2" disc="$3" desc="$4" tenant="$5" agent="$6"
   do_log "ALERT vendor terms changed or missing; opening issue: $title"
-  # SPL-8203..8207: the required Context / Why, Scope & Non-Goals, Acceptance
-  # Criteria, Traceability anchor and Type & Priority lines, for both ways of filing
-  desc="$desc"$'\n\n'"Context / Why: a vendor's published terms changed or could not be read, so the fleet must re-check that its use of that vendor is still allowed ($title)"
-  desc="$desc"$'\n'"Scope & Non-Goals: in scope: re-read that vendor's changed terms and record whether its use stays allowed; out of scope: changing which vendor does what, its own issue"
-  desc="$desc"$'\n'"Acceptance Criteria: the vendor's current terms are read and recorded, with a yes or no on whether the fleet's use of that vendor stays allowed"
-  desc="$desc"$'\n'"Traceability anchor: epic $epic, spec csi-spl-doc/specs/159-byo-ai-keys, discussion $disc"
-  desc="$desc"$'\n'"Type & Priority: Chore, prio ${VENDOR_TERMS_PRIORITY:-2}"
+  # The five required attributes (spec 135 section 14, P2-05g) go to their own
+  # fields, never into the description. Exported for both ways of filing, over
+  # a caller's own values.
+  local -x ISSUE_CONTEXT ISSUE_SCOPE ISSUE_ACCEPTANCE ISSUE_ANCHOR ISSUE_TYPE_PRIO
+  ISSUE_CONTEXT="a vendor's published terms changed or could not be read, so the fleet must re-check that its use of that vendor is still allowed ($title)"
+  ISSUE_SCOPE="in scope: re-read that vendor's changed terms and record whether its use stays allowed; out of scope: changing which vendor does what, its own issue"
+  ISSUE_ACCEPTANCE="the vendor's current terms are read and recorded, with a yes or no on whether the fleet's use of that vendor stays allowed"
+  ISSUE_ANCHOR="epic $epic, spec csi-spl-doc/specs/159-byo-ai-keys, discussion $disc"
+  ISSUE_TYPE_PRIO="Chore, prio ${VENDOR_TERMS_PRIORITY:-2}"
   if [[ -n "${VENDOR_TERMS_ISSUE_CMD:-}" ]]; then
     ISSUE_TITLE="$title" \
     ISSUE_EPIC="$epic" \
@@ -129,6 +131,11 @@ _spl_vendor_terms_create_issue() {
       --epic "$epic" \
       --discussions "$disc" \
       --description "$desc" \
+      --context "$ISSUE_CONTEXT" \
+      --scope "$ISSUE_SCOPE" \
+      --acceptance "$ISSUE_ACCEPTANCE" \
+      --anchor "$ISSUE_ANCHOR" \
+      --type "${ISSUE_TYPE_PRIO%%,*}" \
       --priority "${VENDOR_TERMS_PRIORITY:-2}"
   else
     ISSUE_TITLE="$title" \

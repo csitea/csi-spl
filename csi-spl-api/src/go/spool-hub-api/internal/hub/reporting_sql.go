@@ -29,6 +29,8 @@ import (
 //
 // Every attempt by a member, refused ones included, is one sql_query_audit
 // row (rdb 0203); a result whose audit row is not written is not returned.
+// The row keeps the query's text, count and duration only when the plan
+// check proved them safe to show (store.ReportingSQLAudit.Masked, SPL-9928).
 // This file is layers 1 (RBAC) and 2 (the lexical guard, checkReportingSQL);
 // the executor (store/reporting_sql.go) is layers 3-5 and does not rely on
 // this guard.
@@ -350,11 +352,12 @@ func (s *Server) handleReportingSQL(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		res, err = rs.RunReportingSQL(r.Context(), t.ID, run)
 	}
-	audit.Duration, audit.Rows, audit.Truncated = time.Since(start), len(res.Rows), res.Truncated
+	audit.Duration, audit.Rows, audit.Truncated, audit.Shown = time.Since(start), len(res.Rows), res.Truncated, res.Shown
 	if err != nil {
 		status, code, detail := reportingSQLError(err)
-		audit.Error = code + ": " + detail
-		s.answerReportingSQL(w, r, rs, audit, func() { writeErrCause(w, status, code, detail, err) })
+		audit.Error, audit.ErrCode = code+": "+detail, code
+		cause := reportingSQLCause(err, code, audit.Shown)
+		s.answerReportingSQL(w, r, rs, audit, func() { writeErrCause(w, status, code, detail, cause) })
 		return
 	}
 	s.answerReportingSQL(w, r, rs, audit, func() {
@@ -364,15 +367,15 @@ func (s *Server) handleReportingSQL(w http.ResponseWriter, r *http.Request) {
 }
 
 // refuseReportingSQL answers a member who is neither owner nor admin: 403
-// admin_required (the token the page maps), the attempt audited with the query it sent (best effort:
-// a body that does not decode is audited empty; nothing is withheld).
+// admin_required (the token the page maps), the attempt audited (best effort,
+// nothing is withheld), its text masked: no plan proved it safe (SPL-9928).
 func (s *Server) refuseReportingSQL(w http.ResponseWriter, r *http.Request, rs store.ReportingSQLStore, hasSQL bool, a store.ReportingSQLAudit) {
 	if hasSQL {
 		var req struct {
 			Query string `json:"query"`
 		}
 		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, reportingSQLMaxBody)).Decode(&req)
-		a.Query, a.Error = req.Query, "admin_required"
+		a.Query, a.Error, a.ErrCode = req.Query, "admin_required", "admin_required"
 		if err := rs.AuditReportingSQL(r.Context(), a); err != nil {
 			s.o.Log.Error().Err(err).Str("tenant", a.Tenant).Str("by", a.Human).Msg("reporting.sql audit of a refusal failed")
 		}
@@ -381,15 +384,33 @@ func (s *Server) refuseReportingSQL(w http.ResponseWriter, r *http.Request, rs s
 }
 
 // answerReportingSQL writes the audit row, then the answer; no audit row,
-// no answer (500).
+// no answer (500). The log line keeps what the audit keeps (Masked).
 func (s *Server) answerReportingSQL(w http.ResponseWriter, r *http.Request, rs store.ReportingSQLStore, a store.ReportingSQLAudit, answer func()) {
 	if err := rs.AuditReportingSQL(r.Context(), a); err != nil {
 		writeErrCause(w, http.StatusInternalServerError, "audit_failed", "the query was not audited, so its result is withheld", err)
 		return
 	}
-	s.o.Log.Info().Str("tenant", a.Tenant).Str("by", a.Human).Int("rows", a.Rows).Bool("truncated", a.Truncated).
-		Int64("ms", a.Duration.Milliseconds()).Str("error", a.Error).Msg("reporting.sql")
+	m := a.Masked()
+	ev := s.o.Log.Info().Str("tenant", m.Tenant).Str("by", m.Human).Int("rows", m.Rows).Bool("truncated", m.Truncated)
+	if m.Shown {
+		ev = ev.Int64("ms", m.Duration.Milliseconds())
+	}
+	ev.Str("error", m.Error).Msg("reporting.sql")
 	answer()
+}
+
+// reportingSQLCause is the 5xx cause the server log keeps: for a run no plan
+// proved safe, the bare code and SQLSTATE, as Postgres's message can echo a
+// literal of the query.
+func reportingSQLCause(err error, code string, shown bool) error {
+	if shown {
+		return err
+	}
+	var pe interface{ SQLState() string }
+	if errors.As(err, &pe) {
+		return errors.New(code + " (SQLSTATE " + pe.SQLState() + ")")
+	}
+	return errors.New(code)
 }
 
 // reportingSQLError maps a guard or executor refusal to its answer.

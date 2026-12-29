@@ -497,6 +497,8 @@ If 2,000 rows are reached and additional rows exist, `truncated` is marked `true
 
 Every execution attempt (successful or rejected) is audited to a durable table. Policy `tenant_scope` is `FOR ALL` with the 0174 append-only trigger so workspaces can insert their own audit rows while satisfying `TestRLSPoliciesFailClosed` (`0203_sql_query_audit.sql`).
 
+Every admin of the workspace reads this table through the tab, so a row keeps the query's text, the error's text, the row count, the duration and the truncated flag only when the plan check read and accepted the query's plan and that plan reads no per-human table (today `account_transactions`; HUM-10 rule 42924894, SPL-9928). Every other row (refused by the hub's lexer, a Postgres syntax error or unknown table, refused by the plan check, the 403 of a member who is no admin) keeps the human, the time, the client address and the error's code only, under a fixed masked text, with row count 0, duration 0 and truncated false. No rule reads the query's text, so a new way to fail is masked by itself; the price, accepted: a refused or misspelt query shows no text to any admin. The hub's `reporting.sql` log line and a 5xx's logged cause follow the same rule (`store.ReportingSQLAudit.Masked`; tests `TestReportingSQLAuditMasked`, `TestReportingSQLAuditMaskedLog`, `TestSQLAuditMaskedRow`).
+
 ```sql
 -- 0203_sql_query_audit.sql - audit log for reporting SQL queries (spec 143 B10)
 CREATE TABLE sql_query_audit (
@@ -1141,4 +1143,4 @@ Costs pages and the Google Cloud invoice read beside the billing export
 (owner HUM-10, csitea `bc9956bf`, SPL-6086, v0.1 draft):
 [costs-workspace-views.md](costs-workspace-views.md).
 
-<!-- version: 0.4.1 · updated: 2026-11-07 · last-edit: 2026-11-07T06:00:00Z -->
+<!-- version: 0.4.2 · updated: 2026-12-29 · last-edit: 2026-11-07T06:00:00Z -->

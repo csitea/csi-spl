@@ -742,6 +742,14 @@ for m in hang deaf; do
     && pass "26. a hung claude ($m) after a group TERM: the probe's timeout ends it, the lock released" || fail "26. hung, $m ($(sig_state))"
 done
 
+# 31. SPL-10042: the CLI of every probe carries the marker, behind a prefix
+# that drops the environment, as sudo does, and behind timeout
+sig_reset ok
+for m in claude grok; do printf '#!/bin/bash\necho "%s ${SPL_LOGIN_PROBE:-none}" >>"%s/marks"\necho ok\n' "$m" "$T" >"$T/home/.local/bin/$m"; chmod +x "$T/home/.local/bin/$m"; done
+marked() { env -u LOGIN_PROBE_CMD -u LOGIN_CLAUDE_BIN "${RENEW_ENV[@]}" LOGIN_SUDO="env -i PATH=$PATH" LOGIN_KIND="$1" bash "$CRED" "${@:2}" >/dev/null 2>&1; }
+marked claude probe; marked grok probe; marked claude fprobe grok -; marked claude renew
+[ "$(paste -sd, "$T/marks")" = "claude 1,grok 1,grok 1,claude 1" ] && pass "31. the probe of claude and grok, the f-op's and the renewal's carry SPL_LOGIN_PROBE=1" || fail "31. marks: $(paste -sd, "$T/marks")"
+
 # 25. SPL-9185: the tick publishes its state dir in the watchdog dir
 reset; mkdir -p "$T/spool/dispatch/wd"
 out="$(tick)"; rc=$?

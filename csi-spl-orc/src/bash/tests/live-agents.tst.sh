@@ -152,6 +152,15 @@ n="$(noid 2>"$T/noid.err")"
 [[ "$n" == '[{"name":"ad-hoc","vendor":"claude","window":true},{"name":"my-qwen","vendor":"qwen","window":true},{"name":"grok","vendor":"grok","window":false},{"name":"grok-2","vendor":"grok","window":false}]' ]] &&
   pass "2b agents with no id: by --name, by window, by CLI, a second of one name; one with an id and its child are not listed" || fail "2b: $n"
 grep -q 'environment of codex (pid 67) cannot be read' "$T/noid.err" && pass "2b an unreadable environ is no proof of a missing id: left out, said so" || fail "2b unreadable: $(cat "$T/noid.err")"
+# 2c the login check's probe (SPL-10042): its marker hides it, and only it
+mark() { printf 'SPL_LOGIN_PROBE=1\0' >>"$N/$1/environ"; }
+nproc_ 68 1 X=1 claude -p ok; nproc_ 69 1 SPOOL_AGENT_ID=c-308 claude; nproc_ 71 50 X=1 codex
+before="$(noid 2>/dev/null)"; ids="$(on spl_lane_procs_here LANE_PROC_ROOT="$N" 2>/dev/null)"
+mark 68; mark 69; mark 71; after="$(noid 2>/dev/null)"
+[[ "$(jq -c 'map(.name)' <<<"$before")" == '["ad-hoc","my-qwen","grok","grok-2","claude","sudo"]' && "$(jq -c 'map(.name)' <<<"$after")" == '["ad-hoc","my-qwen","grok","grok-2","sudo"]' ]] &&
+  pass "2c the login probe (marker, no id, no window) is not listed; without the marker it is; one in a window still is" || fail "2c: $before / $after"
+[[ "$ids" == *c-308* && "$(on spl_lane_procs_here LANE_PROC_ROOT="$N" 2>/dev/null)" == "$ids" ]] && pass "2c the marker with an agent id changes nothing" || fail "2c ids: $ids"
+rm -rf "$N/68" "$N/69" "$N/71"
 [[ "$(noid LANE_PANE_PIDS_CMD=false 2>/dev/null)" == null && "$(noid LANE_PANE_PIDS_CMD= 2>/dev/null)" == null && "$(noid LANE_PROC_ROOT="$T/none" 2>/dev/null)" == null ]] &&
   pass "2b tmux or /proc not read: null, never 'none'" || fail "2b null"
 printf '#!/usr/bin/env bash\n[[ " $* " != *" --agent "* ]] || printf "%%s\\n" "$@" >>%q\nexec %q "$@"\n' "$T/put" "$T/bin/hub" >"$T/bin/hub-put"; chmod +x "$T/bin/hub-put"

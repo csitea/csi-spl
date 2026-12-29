@@ -64,6 +64,10 @@ world; proc 504 1 SPOOL_TEST=1 claude /tmp/x; proc 505 1 X=1 node /tmp/t.x/claud
 ok "4. one sign alone (the variable, or the path) excuses nothing" '[[ $(all) == 2 && $(sent "pid 504,") == 1 && $(sent "pid 505,") == 1 && $(sent signs) == 0 ]]'
 world; proc 507 1 SPOOL_AGENT_ID=c-107 claude 600; proc 508 1 X=1 claude 600; echo sleep | tee "$P/507/comm" >"$P/508/comm"; ln -s /x/sleep "$P/507/exe"; run
 ok "4. a sleep named claude is no program of a vendor; one whose exe cannot be read is alerted" '[[ $(all) == 1 && $(sent "pid 508,") == 1 ]]'
+world; proc 506 1 SPL_LOGIN_PROBE=1 claude -p x; proc 507 1 SPL_LOGIN_PROBE=1 claude --name c-102@box-a; run
+ok "4. the login check's probe is named in the log only; its marker excuses no agent id" '[[ $(all) == 1 && $(sent "pid 507,") == 1 ]] && grep -q "not alerted.* 506" "$T/out"'
+echo '3720.00 1.00' >"$P/uptime"; run
+ok "4. the marker on a process 61 minutes old: alerted, the line says so" '[[ $(all) == 2 && $(sent "pid 506,.*carries the signs of the login probe") == 1 ]]'
 M=/h/lib/node_modules; n=700
 while read -r v a; do  # vendor, then the command line
   world; read -r -a c <<<"$a"; proc $((++n)) 1 X=1 "${c[@]}"; run

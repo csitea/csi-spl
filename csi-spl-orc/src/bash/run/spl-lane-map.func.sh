@@ -873,6 +873,9 @@ _lane_vendor_procs() {  # ROOT
 # has it one. Read only: a session a person opened by hand is listed, never
 # ended. null when the panes or the processes cannot be read. An environ that
 # cannot be read proves no missing id: that process is left out, one INFO line.
+# Left out too: the login check's probe, a process with SPL_LOGIN_PROBE=1, no id
+# and no window (SPL-10042). Anything that sets it is hidden; only lc_probe and
+# lc_fprobe of agent-login-cred.sh do, on the CLI itself, not on its shell.
 # LANE_PANE_PIDS_CMD ("<pane pid> <window name>" lines) replaces tmux (tests).
 spl_lane_idless_here() {
   local root="${LANE_PROC_ROOT:-/proc}" procs panes pid cli name id up win
@@ -898,6 +901,7 @@ spl_lane_idless_here() {
       [[ ! -d "$root/$pid" ]] || do_log "INFO the environment of $cli (pid $pid) cannot be read: not said to have no agent id" >&2
       continue
     fi
+    [[ -n "$win" || "$(spool_proc_env_get "$root" SPL_LOGIN_PROBE "$pid")" != "$pid 1" ]] || continue
     name="${name%%@*}"; [[ "$name" != - && -n "$name" ]] || name="${win%%@*}"
     name="${name:-$cli}"; name="${name//[^A-Za-z0-9._-]/-}"; name="${name:0:40}"
     used[$name]=$(( ${used[$name]:-0} + 1 )); (( used[$name] == 1 )) || name+="-${used[$name]}"

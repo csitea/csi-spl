@@ -3956,6 +3956,7 @@ so neither `live=` nor a lane row named it.
   its CLI; a second one of a name gets `-2`. The load row carries them before
   `live=`: `noid=<vendor>:<name>:<w|n>,...`, `w` = in a tmux window. A process
   whose environment cannot be read is left out: that proves no missing id.
+  So is the login check's own probe (spec 058 section 12.9, SPL-10042).
 - **The hub.** The operator route gives each one of a fresh report a row: no
   `agent_id`, the name in `brief`, the box, the vendor, `no_lane_row` true, no
   topic, no issue; state `live` in a window, `no_window` without one.

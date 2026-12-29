@@ -2649,7 +2649,7 @@ had waited three days or more (the review, 07:20Z); on 2026-12-29T02:49Z, 48 of
   48 h, a 3 at 96 h, a 2 at 144 h. Only a human makes a row priority 1. The step
   is cnf `env.box.spawn_priority.age_step_h` (`SPAWN_QUEUE_AGE_STEP_H`; 0 = off).
 - **Where:** `spl_spawn_q_age`, in the one read every queue rule uses
-  (`spl_spawn_q_rows_of`): the pick, PRIO-01, the barrier, the claim, the graph.
+  (`spl_spawn_q_rows_of`): the pick, PRIO-01, the claim, the graph.
   Nothing is written: the row carries its own number in `filed_priority` and its
   hub place in `hub_position`. `do_spl_spawn_queue` prints `4>3` and one `AGED`
   line; the web Queue tab shows the hub's numbers. `do_spl_lane_preempt` moves a
@@ -2668,8 +2668,13 @@ had waited three days or more (the review, 07:20Z); on 2026-12-29T02:49Z, 48 of
   the hub's order; review, takeover and LAND rows still go before author rows of
   the same step. A hand position (`queue_rank`) is kept: such a row takes the best
   number of the rows behind it, so none passes it by age, unless it is held itself.
-- **What follows from the barrier:** a row aged to 2 that can start holds every
-  row at 3, 4 and 5, new review seats at 3 included, until it is placed.
+- **It moves up in the order and holds nobody back:** the priority barrier (spec
+  150 section 3.4.1) counts an aged row at its filed number (`spl_spawn_place_filed`:
+  the tick, the fill, the claim, the grace time, the landings) and judges it by
+  the number it has reached. So a row aged 4>2 that no box can start now holds no
+  row filed at 3; when it is first in line and fits, it starts before them. It
+  holds a row filed at 5, as the 4 it was filed at. An aged row that a priority 1
+  row waits on counts as 1.
 - **Undo:** `age_step_h: 0`.
 
 Test: `orc/tests/spl-spawn-queue-age.tst.sh`; red with `SRC_ROOT` on the code before it.

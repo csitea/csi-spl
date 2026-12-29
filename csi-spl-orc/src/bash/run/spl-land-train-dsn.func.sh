@@ -1,7 +1,7 @@
 #!/bin/bash
 #------------------------------------------------------------------------------
 # The way of the land train on LangGraph to the hub Postgres that keeps its
-# checkpoints (SPL-9156, spec 157 section 4.17); called by
+# checkpoints (SPL-9156, spec 157 section 4.23); called by
 # spl-land-train-graph.func.sh.
 #------------------------------------------------------------------------------
 

@@ -1,7 +1,7 @@
 #!/bin/bash
 #------------------------------------------------------------------------------
 # The steps of the land train on LangGraph, done on the box with the functions
-# of the bash train (SPL-9156, spec 157 section 4.17); called by
+# of the bash train (SPL-9156, spec 157 section 4.23); called by
 # spl-land-train-graph.func.sh, which sets LT_DIR, LT_STATE, LT_WT, LT_RESUMED.
 # A step may be asked twice (the run was killed in it): each is safe to repeat.
 #------------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 #!/bin/bash
 #------------------------------------------------------------------------------
 # The host side of the land train on LangGraph (SPL-9156, spec 157 section
-# 4.17), sourced by spl-land-train.func.sh; on when cnf env.land_train.langgraph
+# 4.23), sourced by spl-land-train.func.sh; on when cnf env.land_train.langgraph
 # (LAND_TRAIN_LANGGRAPH) names the environment whose hub Postgres keeps the
 # checkpoints. The graph (delivery_graph.land_train, in the delivery-graph
 # container) decides the next step and saves a checkpoint after each one; the

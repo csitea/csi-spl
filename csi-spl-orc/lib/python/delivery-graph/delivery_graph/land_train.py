@@ -1,4 +1,4 @@
-"""The land train as a LangGraph graph (SPL-9156, spec 157 section 4.17).
+"""The land train as a LangGraph graph (SPL-9156, spec 157 section 4.23).
 
 take -> rebase -> gate -> push -> release, with send_back on a red gate. Each
 gate run is one step, so a bisect of a red train is several steps, and a run

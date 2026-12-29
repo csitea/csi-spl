@@ -98,6 +98,7 @@ func (s *Postgres) RevokeJoinToken(ctx context.Context, tenant, id string, now t
 
 func (s *Postgres) RedeemJoinToken(ctx context.Context, tenant, hash, box string, pub ed25519.PublicKey, mode string, now time.Time) (JoinToken, error) {
 	defer s.hot.forget()
+	ends := s.hasAccessUntil(ctx)
 	var tok JoinToken
 	err := s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
 		var err error
@@ -111,6 +112,16 @@ func (s *Postgres) RedeemJoinToken(ctx context.Context, tenant, hash, box string
 		}
 		if err := tok.redeemable(box, now); err != nil {
 			return err
+		}
+		if ends {
+			var ended bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tenant_memberships
+				WHERE tenant_id = $1 AND human_id = $2 AND access_until <= $3)`, tenant, tok.CreatedBy, now).Scan(&ended); err != nil {
+				return err
+			}
+			if ended {
+				return ErrJoinTokenRevoked
+			}
 		}
 		if err := s.claimKey(ctx, tx, tenant, box, pub); err != nil {
 			return err

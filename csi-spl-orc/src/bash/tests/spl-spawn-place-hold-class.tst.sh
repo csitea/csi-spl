@@ -14,6 +14,7 @@
 #   4. spawn-window's HOLD when the other box did not start the lane
 #   5. a brief this box does not have, may not hold or cannot read; a start that failed
 #   6. the room holds (spl_spawn_place_no_room)
+#   7. the wait behind a pinned row of a higher priority (SPL-9956)
 # No hub, no send. RED: every check marked W1 on 09cdb900b3 (PLACE_PROJ_ROOT).
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -156,5 +157,9 @@ WINDOWS=40 room SPAWN_PLACE_ONLY_BOX=box-a; is "6. every window taken" "window c
 WINDOWS=x room; is "6. the windows could not be counted: a fault, no full box" other 15 30 "could not be counted"
 stats '{"load5": 60}' '{"load5": 60}'; room; is "6. every box past its overflow mark" "CPU overflow" 60 60 "overflow mark"
 stats '{}' '{"agents_live": 45}'; room BOX_PICK_KIND=claude SPAWN_PLACE_LEAVE_OUT=box-a; is "6. every box held by its own limits" "box limits" 60 60 "per-box limits"
+
+# 7. the queue's own order: behind a pinned row of a higher priority (SPL-9956)
+stats '{}'; wrote 'spl_spawn_place_failed_silent() { :; }; spl_spawn_place_failed_hold "$R"' R="$(row claude:hand-box-b-lane '{"_pb": ["box-b"]}')"
+is "7. a row pinned to a box where another goes first" "PRIO-01 first" never never "it stays off box-b, where a pinned row of a higher priority goes first"
 echo "n=$((passes + fails)) checks"
 if (( fails == 0 )); then echo "ALL PASS"; else echo "FAILED: $fails"; exit 1; fi

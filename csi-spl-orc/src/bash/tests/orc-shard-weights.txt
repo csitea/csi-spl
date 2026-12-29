@@ -750,6 +750,7 @@ spl-spawn-place-prio-unblock.tst.sh 9
 spl-spawn-place-review-rows.tst.sh 2
 spl-spawn-place-source-msg.tst.sh 6
 spl-spawn-place-supply.tst.sh 2
+spl-spawn-queue-age.tst.sh 7
 spl-spawn-queue-agy-out.tst.sh 43
 spl-spawn-queue-cron.tst.sh 74
 spl-spawn-queue-dark.tst.sh 70

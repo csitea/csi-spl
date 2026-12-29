@@ -1386,6 +1386,9 @@ on `origin/master` `bf585dc99`):
 | 4 | start when there are resources and no row at 1-3 that can start is queued |
 | 5 | start when there are resources and no row at 1-4 that can start is queued |
 
+A row counts one step higher per 48 h it waited in the queue, never above 2
+(SPL-9908, [spec 206](../206-delivery-throughput/spec.md) section 4n).
+
 **Every priority-1 discussion first: withdrawn (SPL-9581).** Owner HUM-10,
 t1 `2bd9d9df`, 2026-12-26, msg `1b1fa6c9`: "Remove the rule. Start taking
 next wave of priorities". From 2026-12-25 (t1 `587aedf5`, msg `682cfe6f`,

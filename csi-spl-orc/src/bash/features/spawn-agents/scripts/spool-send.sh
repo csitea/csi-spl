@@ -83,7 +83,8 @@
 #   0   delivered and shown in the pane (or --no-poke)
 #   5   delivered; no live window carries <to> — it reads its inbox on its own
 #       (a relay to another machine exits 0: that machine rings the pane)
-#   6   delivered; REFUSED to poke: the pane holds unsent typed text
+#   6   delivered; REFUSED to poke: the pane holds unsent typed text; the line
+#       is queued, the retry daemon rings once the box is empty (SPL-9410)
 #   7   delivered; the pane runs only bare shells (the agent has exited)
 #   2   usage error (nothing sent), also an empty or whitespace-only body
 #       (--body "" or an empty --body-file; a missing --body-file is an error)
@@ -854,6 +855,16 @@ if { [ "$rc" -eq 0 ] || [ "$rc" -eq 6 ]; } && [ -d "$SPOOL_ROOT/$TO" ]; then
   { mkdir -p "${_il%/*}" && echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $_ik" >>"$_il"; } 2>/dev/null || true
   if [ "$(stat -c %s "$_il" 2>/dev/null || echo 0)" -gt 16384 ]; then
     tail -n 200 "$_il" >"$_il.tmp.$$" 2>/dev/null && mv -f "$_il.tmp.$$" "$_il" 2>/dev/null || rm -f "$_il.tmp.$$"
+  fi
+fi
+# A refused ring is a delay, not a loss (SPL-9410): it goes on the retry queue
+# the sidecar uses, under its message id. --poke-only names no message, and a
+# prompt that is off limits (SPOOL_POKE=0, .no-poke) is not offered one later.
+if [ "$rc" -eq 6 ] && [ -n "${MSGID:-}" ] && [ "${SPOOL_POKE:-1}" != 0 ] && ! spool_poke_muted "$TO"; then
+  if spool_poke_queue_add "$TO" "$SPOOL_POKE_LINE" "$MSGID" >/dev/null && spool_poke_retry_ensure "$TO"; then
+    echo "poke: queued for ${TO}; a retry daemon offers it again when the prompt is clear"
+  else
+    echo "poke: could NOT queue the refused line for ${TO}; it waits in ${SPOOL_ROOT}/${TO}/inbox/"
   fi
 fi
 exit "$rc"

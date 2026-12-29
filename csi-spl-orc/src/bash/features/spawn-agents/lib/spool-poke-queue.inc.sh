@@ -58,17 +58,37 @@ spool_poke_seat_id_var() {  # VAR ID
   return 0
 }
 
-# Queue one already-rendered poke line for ID. Prints the entry path.
-spool_poke_queue_add() {  # ID LINE
-  local id="$1" line="$2" dir f
+# Queue one already-rendered poke line for ID. Prints the entry path. MSGID
+# (spool-send.sh) goes into the entry's name: the daemon then drops the entry
+# once that message was handled (spool_poke_entry_done).
+spool_poke_queue_add() {  # ID LINE [MSGID]
+  local id="$1" line="$2" mid="${3:-}" dir f
+  mid="${mid//[^A-Za-z0-9-]/}"
   dir="$(spool_poke_queue_dir "$id")"
   mkdir -p "$dir" 2>/dev/null || return 1
   # The name sorts oldest-first and stays unique per process and nanosecond.
   # ONE clock read: seconds and nanoseconds from two `date` calls straddle a
   # second boundary and sort a later poke first (wf 10 run 38219467553).
-  f="$dir/$(date -u +%Y%m%dT%H%M%S-%N)-$$.poke"
+  f="$dir/$(date -u +%Y%m%dT%H%M%S-%N)-$$${mid:+.$mid}.poke"
   printf '%s\n' "$line" >"$f" || return 1
   printf '%s' "$f"
+}
+
+# 0 when the message an entry's name carries needs no ring any more (SPL-9410):
+# its file left the inbox (archived by `spool recv --ack`, revoked), the
+# agent's hook showed it to the model, or a poke already typed it (the poke
+# ledger's `surfaced` row, its `poke` row with rc 0). An entry whose name
+# carries no message is never done.
+spool_poke_entry_done() {  # ID ENTRY
+  local mid="${2##*/}" d f
+  mid="${mid%.poke}"
+  case "$mid" in *.*) mid="${mid#*.}" ;; *) return 1 ;; esac
+  d="$(spool_poke_queue_dir "$1")"; d="${d%/.pokes}"
+  for f in "$d/inbox/"*"-${mid:0:8}.json"; do
+    [ -e "$f" ] || return 0
+  done
+  awk -F'\t' -v m="$mid" '$4 == m && ($1 == "surfaced" || ($1 == "poke" && $7 == "0")) { f = 1 }
+    END { exit !f }' "$d/lifetime/poke-ledger.tsv" 2>/dev/null
 }
 
 # 0 when a retry daemon for ID is already running.

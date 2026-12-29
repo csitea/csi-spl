@@ -126,11 +126,19 @@ case for the one- and two-line messages agents actually send.
 |---|---|---|
 | `0` | typed into the pane | delivered and visible |
 | `5` | no live window carries `<TO>`; a role seat id (`[acgmq]-00[1-3]`) with no window rings the seat its leases name for that number only when that seat reads `<TO>`'s inbox (no spool entry of its own, or one dir with `<TO>`); two real dirs are two inboxes, so nothing is rung (SPL-1692, SPL-8642) | delivered; read on the next `spool recv` |
-| `6` | REFUSED: the pane holds unsent typed text, or HELD: its poke lock stayed busy (§3.1) | delivered; never clobbered; it waits in the inbox. `spool-notify.sh` (the desk sidecar) and `spool-poke-retry.sh` queue the line for a retry; `spool-send.sh` does not, it logs `refused-<kind>` in `lifetime/input.log` and exits 6 |
+| `6` | REFUSED: the pane holds unsent typed text, or HELD: its poke lock stayed busy (§3.1) | delivered; never clobbered; it waits in the inbox. `spool-notify.sh` (the desk sidecar) and `spool-send.sh` queue the line, and `spool-poke-retry.sh` offers it every 2 s until the box is empty; `spool-send.sh` also logs `refused-<kind>` in `lifetime/input.log` and still exits 6 (SPL-9410) |
 | `7` | the pane runs only shells, or sits at a bare shell prompt (the agent has exited) | delivered |
 
 Every one of them means the file was written: the notification is the second
 leg, and 002 keeps the file as the record.
+
+A line `spool-send.sh` queued carries its message id in the entry's name. The
+retry daemon drops it, unrung, once that message left the inbox (archived,
+revoked), was shown by the agent's hook, or was typed by an earlier poke.
+`--poke-only`, `SPOOL_POKE=0` and a seat's `.no-poke` queue nothing. A box that
+stays busy past `SPOOL_POKE_MAX_AGE` (300 s) loses the ring, never the message:
+the file waits in the inbox until the next ring or `spool recv`. Test:
+`csi-spl-orc/src/bash/features/spawn-agents/tests/test-spool-send-refused-retry.sh`.
 
 ### 3.1 One poke at a time per pane (SPL-7370)
 

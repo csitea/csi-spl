@@ -6,8 +6,9 @@
 # what makes the refusal a DELAY instead of a loss: it re-offers each queued
 # line, oldest first, until the prompt is clear or the deadline passes.
 #
-# It is started by spool-notify.sh (lib/spool-poke-queue.inc.sh), one per
-# recipient, and can be run by hand to flush a queue:
+# It is started by spool-notify.sh and spool-send.sh
+# (lib/spool-poke-queue.inc.sh), one per recipient, and can be run by hand to
+# flush a queue:
 #
 #   spool-poke-retry.sh --to <ID> [--once]
 #
@@ -98,10 +99,17 @@ while :; do
   for f in "${entries[@]}"; do
     desk_quiesce_live "$SPOOL_ROOT" && break
     # Stale entries are dropped, never offered: see SPOOL_POKE_MAX_AGE above.
+    # So is one whose message was read, archived or rung meanwhile (SPL-9410).
     age_of="$(stat -c %Y "$f" 2>/dev/null)" || age_of="$now"
+    why=""
     if [ "$(( now - age_of ))" -gt "${SPOOL_POKE_MAX_AGE:-300}" ]; then
+      why="older than ${SPOOL_POKE_MAX_AGE:-300}s; the message is in its inbox"
+    elif spool_poke_entry_done "$TO" "$f"; then
+      why="whose message was read, archived or rung already"
+    fi
+    if [ -n "$why" ]; then
       rm -f "$f"
-      echo "spool-poke-retry: dropped a poke for ${TO} older than ${SPOOL_POKE_MAX_AGE:-300}s; the message is in its inbox"
+      echo "spool-poke-retry: dropped a poke for ${TO} ${why}"
       continue
     fi
     line="$(cat "$f" 2>/dev/null)" || continue

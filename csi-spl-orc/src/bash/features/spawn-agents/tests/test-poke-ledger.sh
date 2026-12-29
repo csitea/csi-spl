@@ -68,7 +68,8 @@ tty92="$(tmux -S "$SPOOL_TMUX_SOCKET" display-message -p -t "$P92" '#{pane_tty}'
 printf 'welcome\r\n\xe2\x9d\xaf half typed text\r' >"$tty92"
 wait_unsent() { tmux -S "$SPOOL_TMUX_SOCKET" capture-pane -p -t "$P92" | grep 'half typed' >/dev/null; }
 wait_event 5 wait_unsent || nok "refused: the pane never showed the unsent text"
-out="$(bash "$SS" --from CLE-90 --to CLE-92 --kind note --body 'while you type')"; rc=$?
+# no retry daemon here: its via=retry rows would stand beside the send's own
+out="$(SPOOL_POKE_RETRY_CMD=/bin/true bash "$SS" --from CLE-90 --to CLE-92 --kind note --body 'while you type')"; rc=$?
 eq "refused: spool-send.sh exits 6" 6 "$rc"
 M3="$(printf '%s' "$out" | sed -n 's/.*"msg_id" *: *"\([^"]*\)".*/\1/p')"
 eq "refused: ONE poke row" 1 "$(npoke "$L92" "$M3")"

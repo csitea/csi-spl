@@ -187,6 +187,23 @@ replicator's next tick, inside `every_min`, fetches and the real sync copies
 it; login-check probes ok. Red on master before this lane (no enroll, the
 30 min wait): 3 FAIL; `HEAL_RED=noenroll|nowait` replays either gap.
 
+The login check does not wait for the two 5-minute rows either (SPL-10026;
+2026-12-29: a renewal revoked the old login at once, and a machine fed only
+by the hub stayed on it for minutes). On a box with the role `home` or
+`login-replica`, `do_spl_agent_login_check` starts one publish tick right
+after it renewed the login and pushed it to its ssh peers, and one fetch tick
+while its probe says `expired`, at most one a minute, also when the file's
+own expiry is hours away. Both are detached, run the cron rows' scripts and
+write their logs, and take the replicator's lock, so a row in the same second
+does nothing twice. A fetch started this way (`AUTH_REPLICA_DEAD_SHA`) does
+not install the hub's copy when it is the same dead login and restarts no
+seat unless the login changed. A box the hub calls untrusted or revoked
+(`<state>/untrusted`, written by the replicator) starts neither. A box whose
+seats are all idle can still see a revoked login up to `LOGIN_PROBE_EVERY`
+(300 s) late: its last probe is reused until a pane is stuck. A publish or
+fetch that fails is a line in the log; the 5-minute row tries again. Tests:
+`spl-agent-login-check.tst.sh` case 30, `spl-auth-replica.tst.sh` case 17.
+
 ### 2.6 The login is installed on every run (SPL-8156)
 
 Owner HUM-10, t1 45c362c9 (msg 2f0d2487): "I want the login auth to BE

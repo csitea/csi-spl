@@ -77,6 +77,12 @@
 # @description      runs (its checker.lock held) or the sha is the one it
 # @description      fetched (fetched.sha): never two claudes for one renewal.
 # @description      The first sha seen is recorded only.
+# @description   8. the Auth Replicator at once (SPL-10026), on a box with its role
+# @description      (home, login-replica) that the hub trusts: a renewal of 3a
+# @description      starts one publish tick after the push to the peers; a probe
+# @description      that says expired starts one fetch tick, at most one a
+# @description      minute. Both detached, through the cron rows' own scripts,
+# @description      logs and lock; the 5-minute rows go on as before.
 # @description Each tick writes its state dir to <wd>/login-state.dir (SPL-9185),
 # @description where a watchdog run from a private clone finds the probe.
 # @description A healthy box: 0 actions, one summary line. One tick at a time
@@ -92,7 +98,8 @@
 # @param LOGIN_ALERT_TO (optional) - default the dispatch lease holder
 # @param LOGIN_EXPIRY_WARN_MIN (optional) - early warning under this many minutes to expiry, default 60 (0 = off)
 # @param LOGIN_PROBE_KICK_CMD (optional) - tests: replaces the detached start of the post-renewal probe, gets PROBE_VIA as $1
-# @param AUTH_REPLICA_STATE_DIR (optional) - the Auth Replicator's state dir (its checker.lock and fetched.sha), default <SPL_VAR_APP_DIR>/auth-replica
+# @param LOGIN_REPLICA_KICK_CMD (optional) - tests: replaces the detached start of an Auth Replicator tick, gets publish|fetch as $1
+# @param AUTH_REPLICA_STATE_DIR (optional) - the Auth Replicator's state dir (its checker.lock, fetched.sha and untrusted mark), default <SPL_VAR_APP_DIR>/auth-replica
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
 # @param WD_STATE_DIR (optional) - the watchdog dir whose login-state.dir gets this tick's state dir (SPL-9185), default ${LEASE_DIR:-$SPOOL_ROOT/dispatch}/wd
 # @example ./run -a do_spl_agent_login_check
@@ -141,6 +148,7 @@ do_spl_agent_login_check() {
   verdict0="$(_lc_probe "$every" "$stuck0")"
   verdict="$verdict0"
   _lc_peers verdict
+  [[ "${verdict%% *}" != expired ]] || _lc_replica_kick fetch
   _lc_pool
   [[ -n "$stuck0" ]] && _lc_repair "$verdict" "$stuck0" "$wait"
   _lc_expiry
@@ -183,6 +191,45 @@ _lc_probe_kick() {
 _lc_probe_start() {
   ( cd "$PROJ_PATH" && PROBE_VIA="$1" DRY_RUN=0 exec setsid nohup ./run -a do_spl_post_renewal_probe ) \
     >>"$(dirname "$LC_STATE")/post-renewal-probe.out" 2>&1 </dev/null 8>&- &
+}
+
+# _lc_replica_kick publish|fetch (SPL-10026): one Auth Replicator tick now, not
+# at the next 5-minute row: publish after a renewal here, fetch while the login
+# here probes expired (a revoked one looks valid for hours in its file). Only on
+# a box with the replicator's role that the hub did not refuse (<ar>/untrusted,
+# written by the replicator); a fetch at most once a minute (50 s: a cron
+# minute may start late). Its failure is a line of the replicator's own log,
+# never this tick's.
+_lc_replica_kick() {
+  local what="$1" ar at now sha=""
+  [[ "$LC_DRY" == 0 ]] || return 0
+  ar="${AUTH_REPLICA_STATE_DIR:-$(dirname "$LC_STATE")/auth-replica}"
+  [[ ! -e "$ar/untrusted" ]] && spl_box_roles 2>/dev/null | grep -xE 'home|login-replica' >/dev/null || return 0
+  if [[ "$what" == fetch ]]; then
+    sha="$($LC_CRED stat 2>/dev/null | sed -n 1p | cut -d' ' -f1)"
+    [[ "$sha" =~ ^[0-9a-f]{12}$ ]] || return 0
+    now="$(date +%s)"; at="$(cat "$LC_STATE/replica.fetch" 2>/dev/null)"
+    [[ "$at" =~ ^[0-9]+$ ]] && (( now - at < 50 )) && return 0
+    printf '%s\n' "$now" 2>/dev/null >"$LC_STATE/replica.fetch" || return 0
+  fi
+  echo "  auth replica $what started at once ($([[ "$what" == fetch ]] && echo "the login $sha probes expired" || echo "the login was renewed here"))"
+  if [[ -n "${LOGIN_REPLICA_KICK_CMD:-}" ]]; then bash -c "$LOGIN_REPLICA_KICK_CMD \"\$1\"" _ "$what" 8>&-; return 0; fi
+  [[ "${SPOOL_TEST:-}" == 1 ]] && { echo "  auth replica $what NOT started: SPOOL_TEST=1 and no LOGIN_REPLICA_KICK_CMD stub"; return 0; }
+  mkdir -p "$ar" 2>/dev/null; _lc_replica_start "$what" "$ar" "$sha"
+}
+
+# Detached and without this tick's lock (8), as _lc_probe_start: the resume
+# after a fetch waits for that lock. The cron rows' scripts bring the time
+# limit and the masked log. A fetch waits 30 s for the replicator's lock, less
+# than the minute to the next one, so none pile up.
+_lc_replica_start() {
+  local script=auth-replica-publish-cron.sh log=publish.log
+  local -a set=(SPOOL_ROOT="$SPOOL_ROOT")
+  if [[ "$1" == fetch ]]; then
+    script=auth-replicator-cron.sh; log=replicator.log
+    set+=(AUTH_REPLICA_DEAD_SHA="$3" AUTH_REPLICA_LOCK_WAIT_S=30)
+  fi
+  ( exec setsid nohup env "${set[@]}" bash "$PROJ_PATH/src/bash/scripts/$script" ) >>"$2/$log" 2>&1 </dev/null 8>&- &
 }
 
 # The cross-box Claude login failover (SPL-5695, spec 060 add-on
@@ -459,6 +506,7 @@ _lc_renew() {
     LC_NOTE+=("renewed the credential $sha -> ${out%% *}, $((left / 60)) min before its expiry")
     # shellcheck disable=SC2034  # read by name in _lc_peers
     v="ok renewed"; _lc_peers v
+    _lc_replica_kick publish
   elif [[ "$rc" == 3 ]]; then
     rm -f "$LC_STATE/renew"
     _lc_renew_log "NOT started for $sha (${out:-no output}): tried again at the next tick"

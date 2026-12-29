@@ -102,6 +102,11 @@
 #      value that is not 0 or 1 or a box.env that cannot be read writes
 #      nothing; quotes, export, a comment and the last line are read. Another
 #      login lands there and its sha is answered: failed=1, never copied=1
+#  30. SPL-10026 the Auth Replicator at once: a renewal starts one publish,
+#      after the push; a probe that says expired one fetch, at most one a
+#      minute. Controls, nothing started: no role, the untrusted mark, a dry
+#      run, a probe that says ok, limited or unknown. The ticks themselves:
+#      spl-auth-replica.tst.sh case 17
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -503,6 +508,7 @@ PROBE_HERE="if [ -n \"\${LOGIN_RENEW_DIR:-}\" ]; then echo renew-probe >>'$T/cal
   case \$m in dead) cat '$T/here/probe-dead'; exit 1;; same) echo ok; exit 0;; race) sed -i s/rt-GOOD-secret/rt-GOODX-secret/ '$T/here/cred.json';; esac;
   printf '{\"claudeAiOauth\":{\"accessToken\":\"at-NEW\",\"refreshToken\":\"rt-GOODNEW-secret\",\"expiresAt\":%s}}\n' \$(( ($NOW0 + 28800) * 1000 )) >\"\$LOGIN_RENEW_DIR/.credentials.json\"; echo ok;
   else $PROBE_KEEP; fi"
+PROBE_R24="$PROBE_HERE"
 renew_reset() { reset; mkdir -p "$T/home"; echo "${1:-ok}" >"$T/renew-mode"; cred "$T/here/cred.json" GOOD $(( (NOW0 + ${2:-600}) * 1000 )); cred "$T/peer/cred.json" GOOD 2000; }
 renews() { grep -c '^renew-probe$' "$T/calls"; }
 renew_reset ok 600
@@ -837,6 +843,28 @@ for v in '#SPOOL_LOGIN_RENEW=0' 'XSPOOL_LOGIN_RENEW=0' 'SPOOL_LOGIN_RENEW_X=0' '
   fix29 "$v"; put29 <"$T/here/cred.json" >/dev/null; hasrt "$T/peer/cred.json" && grep -q rt-GOOD "$T/peer/cred.json" && n=$((n + 1))
 done
 [ "$n" = 10 ] && pass "29. box.env's forms: 5 read as 0, 5 near misses keep the token" || fail "29. box.env forms ($n of 10)"
+
+# 30. SPL-10026: which ticks start the Auth Replicator (PROBE_HERE of 24)
+PROBE_HERE="$PROBE_R24"
+tick30() { ROLES="${ROLES-login-replica}"; : >"$T/calls"
+  out="$(BOX_CRONS_ROLES="$ROLES" LOGIN_REPLICA_KICK_CMD="f() { echo \"replica \$1\" >>'$T/calls'; }; f" AUTH_REPLICA_STATE_DIR="$T/ar30" NOW=$NOW0 tick)"; unset ROLES; }
+kicked() { grep '^replica ' "$T/calls" | paste -sd, -; }
+rm -rf "$T/ar30"; mkdir "$T/ar30"; renew_reset ok 600; tick30
+[ "$(grep -E '^replica|satellite put' "$T/calls" | paste -sd, -)" = "peer satellite put,replica publish" ] && grep -q 'copied=1 .*failed=0' <<<"$out" \
+  && [ "$(grep -c '^  auth replica publish started at once' <<<"$out")" = 1 ] \
+  && pass "30. a renewal starts one publish, after the push to the peer, one line" || fail "30. publish ($out; $(cat "$T/calls"))"
+renew_reset dead 600; tick30; [ "$(kicked)" != "replica publish" ] && pass "30. a failed renewal publishes nothing" || fail "30. failed renewal ($out)"
+dead30() { reset; cred "$T/here/cred.json" DEAD $(( (NOW0 + 20000) * 1000 )); cp -p "$T/here/cred.json" "$T/peer/cred.json"; [ -z "${1:-}" ] || echo "$1" >"$T/here/probe-dead"; }
+dead30; tick30; k1="$(kicked)"; tick30; k2="$(kicked)"; echo $(( $(date +%s) - 60 )) >"$T/state/replica.fetch"; tick30; k3="$(kicked)"
+[ "$k1|$k2|$k3" = "replica fetch||replica fetch" ] && pass "30. probe expired, hours before the expiry: one fetch, the next one a minute later" || fail "30. fetch ($k1|$k2|$k3; $out)"
+got=""
+dead30; ROLES="desk" tick30; got+="$(kicked)$(grep 'auth replica' <<<"$out")"
+dead30; touch "$T/ar30/untrusted"; tick30; got+="$(kicked)$(grep 'auth replica' <<<"$out")"; rm "$T/ar30/untrusted"
+dead30; DRY=1 tick30; got+="$(kicked)"; [ ! -e "$T/state/replica.fetch" ] || got+=marker
+dead30 "You've hit your limit"; tick30; grep -q probe=limited <<<"$out" || got+="not limited"; got+="$(kicked)"
+dead30 "some other error"; tick30; grep -q probe=unknown <<<"$out" || got+="not unknown"; got+="$(kicked)"
+reset; tick30; got+="$(kicked)"
+[ -z "$got" ] && pass "30. controls: no role, untrusted, a dry run, limited, unknown, ok: nothing started" || fail "30. controls ($got; $out)"
 
 echo "spl-agent-login-check: $fails failed"
 exit $(( fails > 0 ))

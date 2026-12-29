@@ -76,6 +76,12 @@
 # @description stopped (login-check's state dir, stopped.<id>) after a resume that
 # @description ran is tried again by each next tick (SPL-9904), until the resume
 # @description starts it or gives it up with one note.
+# @description A tick the login check starts (SPL-10026, AUTH_REPLICA_DEAD_SHA)
+# @description fetches whatever every_min and the file's expiry say, while the
+# @description login here is still that one; the hub's same dead copy is not
+# @description installed and no seat is restarted onto it. An untrusted or
+# @description revoked answer leaves <state>/untrusted, any other removes it:
+# @description the login check starts nothing while it is there.
 # @description Prints names, the account label and
 # @description times only, never a byte of the sign-in. The login is the fleet
 # @description agent user's (box.env SPOOL_AGENT_USER, passed to the sync as
@@ -92,6 +98,7 @@
 # @description stored yet. Dry run unless DRY_RUN=0.
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @param AUTH_REPLICA_FORCE (optional) - 1 = run now, whatever every_min says
+# @param AUTH_REPLICA_DEAD_SHA (optional) - set by the login check: the sha12 of the login here that probes expired; fetch now, unless another tick replaced it or fetched in the last 50 s
 # @param AUTH_REPLICA_ENV (optional) - dev or prd, default box.env SPOOL_FLEET_ENV, else cnf env.box.auth_replicator.fleet.env
 # @param AUTH_REPLICA_TENANT (optional) - the fleet workspace, default box.env SPOOL_FLEET_TENANT, else cnf env.box.auth_replicator.fleet.tenant
 # @param AUTH_REPLICA_HUB_CMD (optional, tests) - stands in for the hub: gets `auth-replica fetch --kind claude --dir <d>`
@@ -113,7 +120,8 @@ do_spl_auth_replicator() { _arn_locked _ar_run; }
 _ar_run() {
   local rc AR_TRIED=0 AR_RAN=0
   _ar_tick; rc=$?
-  ((AR_TRIED)) || _ar_retry
+  # a tick for a dead login starts no seat: the cron row's own tick retries
+  ((AR_TRIED)) || [[ -n "${AUTH_REPLICA_DEAD_SHA:-}" ]] || _ar_retry
   return "$rc"
 }
 
@@ -130,17 +138,23 @@ _ar_tick() {
   every="$(spl_auth_replica_cnf every_min 30)"
   [[ "$every" =~ ^[1-9][0-9]*$ ]] || { _ar_say "FATAL cnf env.box.auth_replicator.every_min must be minutes, got '$every'"; return 1; }
   now="$(date +%s)"; last="$(cat "$st/replicator.last" 2>/dev/null)"
-  if [[ "${AUTH_REPLICA_FORCE:-0}" != 1 && "$last" =~ ^[0-9]+$ ]] && ((now - last < every * 60)) && ! _ar_expiring "$user" "$now" && ! _arn_hub_newer "$st" "$user"; then
+  if [[ -n "${AUTH_REPLICA_DEAD_SHA:-}" ]]; then
+    _ar_dead_due "$user" "$now" "$last" || return 0
+  elif [[ "${AUTH_REPLICA_FORCE:-0}" != 1 && "$last" =~ ^[0-9]+$ ]] && ((now - last < every * 60)) && ! _ar_expiring "$user" "$now" && ! _arn_hub_newer "$st" "$user"; then
     _ar_say "skip: the last fetch was $(((now - last) / 60)) min ago (every $every min)"; return 0
   fi
   d="$(spl_auth_replica_tmpdir)" || { _ar_say "FATAL no private temp directory"; return 1; }
   ((dry == 0)) && _ar_enroll
   out="$(_ar_fetch "$d")"; rc=$?
   if ((rc != 0)); then rm -rf -- "$d"; _ar_refused "$out" "$now" "$st" "$dry"; return; fi
+  rm -f -- "$st/untrusted"
   _ar_say "fetched $(jq -r '"\(.account_label) expires \(.expires_at), published \(.published_at)"' <<<"$out" 2>/dev/null)"
   _ar_strip_renewal "$d" || { rm -rf -- "$d"; return 1; }
   before="$(spl_auth_replica_cred "$user" stat 2>/dev/null | cut -d' ' -f1)"; bid="$(_ar_ident "$user")"
   fsha="$(sha256sum "$d/$(spl_auth_replica_files files | sed -n 1p)" 2>/dev/null | cut -c1-12)"
+  if [[ -n "${AUTH_REPLICA_DEAD_SHA:-}" && "$fsha" == "$before" ]]; then
+    rm -rf -- "$d"; _ar_say "the hub still holds the login $before, which probes expired here: nothing installed"; return 0
+  fi
   sw="$(_arn_switch "$st" "$user" "$out" "$dry")"
   go=""; tr=""; ((sw)) && { go="$(_ar_go)"; tr="$(_ar_trusted)"; }
   CRED_AGENT_USER="$user" CRED_VENDOR=claude CRED_SRC_BOX=auth-replica CRED_DST_BOX="$here" CRED_PEERS="auth-replica=$d" SPOOL_BOX_TAG="$here" \
@@ -160,8 +174,20 @@ _ar_tick() {
     ch=no; [[ "${before:-none}" != "${after:-none}" ]] && ch=yes
   fi
   _ar_say "login ${before:-none} -> ${after:-none} (id $bid -> $aid), expires $(_ar_utc "$aexp"), changed=$ch"
-  if [[ "$ch" == yes ]]; then _ar_checker "$st" "$user" "$here"; else _ar_resume 0; fi
+  if [[ "$ch" == yes ]]; then _ar_checker "$st" "$user" "$here"; elif [[ -z "${AUTH_REPLICA_DEAD_SHA:-}" ]]; then _ar_resume 0; fi
   return 0
+}
+
+# _ar_dead_due <user> <now> <last>: 0 when a tick the login check started for
+# AUTH_REPLICA_DEAD_SHA has work: that login is still here (the cron row's
+# tick, waited for at the lock, may have replaced it) and no fetch started in
+# the last 50 s.
+_ar_dead_due() {
+  local sha
+  read -r sha _ < <(spl_auth_replica_cred "$1" stat 2>/dev/null)
+  if [[ "$sha" != "$AUTH_REPLICA_DEAD_SHA" ]]; then _ar_say "skip: the login that probed expired ($AUTH_REPLICA_DEAD_SHA) is no longer here (${sha:-none})"; return 1; fi
+  if [[ "$3" =~ ^[0-9]+$ ]] && (($2 - $3 < 50)); then _ar_say "skip: the last fetch was $(($2 - $3)) s ago"; return 1; fi
+  _ar_say "the login here ($sha) probes expired: fetching now"
 }
 
 # _ar_ident <user>: the login's renewal-blind id (agent-login-cred.sh ident);
@@ -401,6 +427,10 @@ _ar_fetch() {
 # is the hub's word, not a failure (exit 0, and the next try waits every_min);
 # anything else fails.
 _ar_refused() {
+  if [[ "$4" == 0 ]]; then
+    if [[ "$1" =~ refused:\ (untrusted|revoked) ]]; then : >"$3/untrusted"
+    elif [[ "$1" == *"refused: "* ]]; then rm -f -- "$3/untrusted"; fi
+  fi
   if [[ "$1" =~ refused:\ (stale_key) ]]; then
     _ar_say "not yet: the hub answers stale_key, the copy's publisher re-seals to this box's key at its next tick; the next tick tries again"
     return 0

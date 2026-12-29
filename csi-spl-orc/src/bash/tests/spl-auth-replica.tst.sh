@@ -93,6 +93,13 @@
 #   16. SPL-9904: RESUME-DONE 1 with stopped.<id> left -> the next tick, inside
 #      every_min, runs the resume again (changed=0), once a tick; no mark left =
 #      no run; a dry run plans it. Red on master: 15 and 16
+#   17. SPL-10026, the login check's own start line through the cron scripts and
+#      the real ./run: a renewal tick leaves the hub's copy newer; a refused
+#      publish changes nothing of the renewal and the push; a probe that says
+#      expired installs the hub's newer login though the last fetch was a minute
+#      ago and the file's expiry is years away. Then the replicator alone: the
+#      hub's same dead copy, a login replaced meanwhile or a fetch just made =
+#      nothing installed, no seat restarted; the untrusted mark comes and goes
 #   CONTROL (red): case 3's copy check fails when the replicator's sync runs
 #   against a directory with an older login (nothing copied)
 #------------------------------------------------------------------------------
@@ -578,6 +585,33 @@ o2="$(t12 DRY_RUN=1)"; l2="$(alog)"; o3="$(t12)"; l3="$(alog)"; o4="$(r11)"; l4=
   && "$l3" == "resume changed=0 dry=0" && "$l4" == "resume changed=0 dry=0" && -z "$l5" ]] \
   && pass "16 a seat still stopped after RESUME-DONE 1: tried again by each next tick, once a tick, until its mark is gone" || { fail "16 left log=$l1/$l2/$l3/$l4/$l5"; echo "$o2"; echo "$o3"; }
 rm -f "$T/checker.rc"
+# 17 (SPL-10026): lc17 = one login check tick; $LC_HOME is the home it checks
+printf '#!/usr/bin/env bash\n[[ "$1" == renew ]] || exec bash %q "$@"\nf=%q; sed -i s/1800000000000/1900000000000/g "$f"; echo "$(sha256sum "$f" | cut -c1-12) 1900000000000"\n' "$T/cred" "$SH/.claude/.credentials.json" >"$T/cred17"
+printf '#!/usr/bin/env bash\necho "$2" >>%q\nf=%q\ncase "$2" in stat | ident) cat "$f" 2>/dev/null || echo "aaaaaaaaaaaa 1" ;; put) s="$(sha256sum | cut -c1-12)"; echo "$s 1900000000000" >"$f"; echo "$s" ;; esac\n' "$T/peer17.log" "$T/peer17.cred" >"$T/peer17"; chmod +x "$T/peer17"
+lc17() { SNIPPET=do_spl_agent_login_check in_orc "${common[@]}" IN_ORC_RUN=spl-agent-login-check BOX_CRONS_ROLES=login-replica LOGIN_STATE_DIR="$T/lc17" LOGIN_AGENTS_CMD=true \
+  LOGIN_CRED_CMD="env CRED_HOME=$LC_HOME bash $T/cred17" LOGIN_PEER_CMD="$T/peer17" LOGIN_PROBE_KICK_CMD=true LOGIN_EXPIRY_WARN_MIN=0 LOGIN_MODE_ENABLED=false LOGIN_PROBE_EVERY=0 \
+  AUTH_REPLICA_ALLOW_WORKTREE=1 AUTH_REPLICA_CRED_CMD="$T/cred" CRED_HOME="$LC_HOME" CRED_AGENT_HOME="$LC_HOME" CRED_SUDO= CRED_SYNC_CNF="$CNF" FETCH_HOME="$SH" \
+  AUTH_REPLICA_CHECKER_CMD="$T/checker" AUTH_REPLICA_RESUME_CMD="$T/resume" SPOOL_TEST= DRY_RUN=0 "$@" 2>&1; }
+sender17() { reset; rm -rf "$T/lc17" "$T/peer17.log" "$T/peer17.cred"; mkclaude "$SH" 1800000000000 u-1; LC_HOME="$SH" lc17 LOGIN_PEERS=sat=satellite LOGIN_NOW=1799999400 "$@"; }
+o="$(sender17)"; rc=$?; ALL+="$o"; wait_event 60 grep -qs "published" "$T/st/publish.log"
+[[ $rc == 0 && "$o" == *"copied=1 "*"failed=0"* ]] && grep -q 1900000000000 "$T/pub/.claude/.credentials.json" && grep -q "published $(lab u-1)" "$T/st/publish.log" \
+  && pass "17a a renewal tick leaves the hub's stored copy newer, no 5-minute row in between" || { fail "17a publish rc=$rc"; echo "$o"; cat "$T/st/publish.log"; }
+ALL+="$(cat "$T/st/publish.log")"
+o="$(sender17 HUB_MODE=down)"; rc=$?; ALL+="$o"; wait_event 60 grep -qs "FAILED" "$T/st/publish.log"
+[[ $rc == 0 && "$o" == *"renewed "*"copied=1 "*"failed=0"* && "$(grep -c "FAILED the hub read" "$T/st/publish.log")" == 1 ]] && grep -qx put "$T/peer17.log" \
+  && pass "17b the hub does not answer the publish: one log line, the renewal and the push count as done" || { fail "17b refused rc=$rc"; echo "$o"; cat "$T/st/publish.log"; }
+reset; rm -rf "$T/lc17"; : >"$T/ar.log"; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 1800000000000 u-1; echo $(($(date +%s) - 60)) >"$T/st/replicator.last"
+o="$(LC_HOME="$HH" lc17 LOGIN_PEERS= FAKE_PROBE=expired)"; ALL+="$o"; wait_event 60 grep -qs "changed=yes\|FAILED\|skip" "$T/st/replicator.log"; wait_event 60 grep -q checker "$T/ar.log"
+cmp -s "$SH/.claude/.credentials.json" "$HH/.claude/.credentials.json" && grep -q "probes expired: fetching now" "$T/st/replicator.log" && [[ "$(alog)" == checker ]] \
+  && pass "17c a probe that says expired installs the hub's newer login at once, a minute after the last fetch" || { fail "17c fetch log=$(alog)"; echo "$o"; cat "$T/st/replicator.log"; }
+wait_event 60 env_idle "LOGIN_STATE_DIR=$T/lc17"; ALL+="$(cat "$T/st/replicator.log")"
+d17() { r11 AUTH_REPLICA_FORCE=0 AUTH_REPLICA_DEAD_SHA="$(sha256sum "$HH/.claude/.credentials.json" | cut -c1-12)" "$@"; }
+reset; mkclaude "$SH" 1900000000000 u-1; cp -a "$SH/.claude" "$SH/.claude.json" "$HH/"; echo 1000 >"$PEND"; o1="$(d17)"; l1="$(alog)"; b1="$(find "$HH" -name '*.bak-cred-*')"; rm "$PEND"
+mkclaude "$HH" 1800000000000 u-1; o2="$(d17 AUTH_REPLICA_DEAD_SHA=aaaaaaaaaaaa)"; date +%s >"$T/st/replicator.last"; o3="$(d17)"; ALL+="$o1$o2$o3"
+[[ "$o1" == *"the hub still holds the login"*"nothing installed"* && -z "$l1$b1" && "$o2" == *"is no longer here"* && "$o3" == *"skip: the last fetch was"*" s ago"* ]] && grep -q 1800000000000 "$HH/.claude/.credentials.json" && [[ -z "$(ls -A "$T/shm")" ]] \
+  && pass "17d the same dead copy, a login replaced meanwhile, a fetch just made: nothing installed, no seat restarted" || { fail "17d log=$l1 bak=$b1"; printf '%s\n---\n%s\n---\n%s\n' "$o1" "$o2" "$o3"; }
+rm "$T/st/replicator.last"; r11 HUB_MODE=untrusted >/dev/null; [[ -e "$T/st/untrusted" ]]; a=$?; r11 HUB_MODE=down >/dev/null; [[ -e "$T/st/untrusted" ]]; b=$?; r11 >/dev/null; [[ ! -e "$T/st/untrusted" ]]; c=$?
+[[ $a$b$c == 000 ]] && pass "17e the untrusted mark: written on the hub's word, kept while it is silent, gone with the next fetch" || fail "17e untrusted mark $a$b$c"
 [[ "$ALL" != *"$SECRET"* ]] && pass "no output line carries the token" || fail "an output line carries the token"
 echo "=== spl-auth-replica: $fails failure(s) ==="
 ((fails == 0))

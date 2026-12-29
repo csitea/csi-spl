@@ -16,6 +16,9 @@
 # the owner's own machines, under its own 45 s (240 + 45 stays inside the 5 min
 # tick). Its lines go to the same log; its exit code is never this script's.
 #
+# A run the login check starts (AUTH_REPLICA_DEAD_SHA set, SPL-10026) is the
+# Claude login's tick alone.
+#
 # Exit: the Claude action's own code: 0 done or nothing to do, 1 it failed,
 # 2 a refusal, 124 the 240 s timeout; 2 also when this script refuses.
 set -uo pipefail
@@ -40,5 +43,5 @@ tick() {
   return "${PIPESTATUS[0]}"
 }
 tick 240 do_spl_auth_replicator; rc=$?
-tick 45 do_spl_auth_replica_github || true
+[ -n "${AUTH_REPLICA_DEAD_SHA:-}" ] || tick 45 do_spl_auth_replica_github || true
 exit "$rc"

@@ -93,7 +93,7 @@ spl_spawn_claim_p1() {  # ROWS ROW
   raw="$(spl_spawn_q_raw)" && rows="$(spl_spawn_q_rows_of "$raw" any)" || rows="$1"
   row="$(jq -c --argjson r "$2" 'map(select(.ask_id == $r.ask_id)) | .[0] // $r' <<<"$rows")"
   spl_spawn_claim_land "$rows" "$row" && return 0
-  spl_spawn_q_p1_r "$rows" && spl_spawn_q_p1_holds "$row" || { spl_spawn_claim_barrier "$rows" "$row"; return; }
+  spl_spawn_q_p1_r "$rows" && spl_spawn_q_p1_holds "$row" || { spl_spawn_claim_barrier "$(spl_spawn_place_filed "$rows")" "$row"; return; }
   if spl_spawn_q_p1_review_pass "$row" &&
     spl_spawn_place_seat_hold "$(SPAWN_PLACE_GAP_MIN=0 SPAWN_PLACE_TIMEOUT=20 spl_spawn_place_no_room)"; then
     do_log "INFO PRIO-01 first (SPL-9429): review row $(jq -r '"\(.ask_id[0:8]) (\(.placement))"' <<<"$2") passes priority-1 row(s) $REPLY, no box has room for them" >&2

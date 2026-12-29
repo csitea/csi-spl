@@ -20,6 +20,9 @@
 #   5. the settings: cnf, enabled: false, a bad value, the env, the report; no
 #      file, key or enabled, or a file that is no YAML: off, one WARN (R7 W3)
 #   6. no refactor row waits: one note a day, however often the check runs
+#   7. a box whose own run is on (any_row, SPL-9989), not the orch holder: it takes
+#      the 24 h sample itself, so the floor holds there; CONTROL: a home placer
+#      without any_row takes none and keeps the queue's order
 # RED control: RUN_DIR=<a src/bash/run of origin/master>.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -214,6 +217,19 @@ age() { local f; for f in "$T/asks"/.share.refactor.*; do touch -d "@$(( $(date 
 rm -f "$T/sent"; supply; check "6 no refactor row waits: one note" 1 "$(grep -c 'no refactor row is queued.*the backlog has no refactor issue' "$T/sent")"
 age 7200; supply; check "6 two hours later: no second one" 1 "$(wc -l <"$T/sent")"
 age 87000; supply; check "6 a day later: the next one" 2 "$(wc -l <"$T/sent")"
+
+# 7. a box's own run (any_row) -------------------------------------------------------
+hist 3; mv "$T/asks/share.24h.tsv" "$T/sample"; cnf '{enabled: true, pct: 10}'; picks "$(box box-a 2)"
+q "$F3" "$R3" | jq -c 'map(. + {writer_box: "box-a", wait_s: 900})' >"$T/q.json"
+echo "# Lane brief: x" >"$T/brief.md"
+own() {  # ANY_ROW: what a tick of box-a's home placer starts, with no sample before it
+  : >"$T/took"; rm -f "$T/asks/share.24h.tsv"
+  run SPAWN_PLACE_ANY_ROW="$1" -- 'spl_spawn_place_brief_r() { REPLY="$T/brief.md"; }
+    spl_spawn_place_band_sample() { cp "$T/sample" "$T/asks/share.24h.tsv"; }; spl_spawn_place_tick c-001@box-a home'
+  paste -sd, "$T/took"
+}
+check "7 any_row on, refactor at 3 %: the own run samples, the refactor row goes first" "r3 box-a" "$(own 1)"
+check "7 CONTROL a home placer without any_row: no sample, the queue's order" "f3 -" "$(own '')"
 
 echo
 ((fails == 0)) && { echo "spl-spawn-place-floor: all passed"; exit 0; }

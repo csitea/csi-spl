@@ -468,8 +468,9 @@ do_spl_spawn_place() {
 # hub refuses an ack of a row another holder acked (ask_held): a row whose
 # brief is on both boxes is placed once, by whichever acks first; the holder
 # gets the first SPAWN_PLACE_HOME_MIN of it. Its holder-only steps (work
-# groups, stalled rows, supply, alarms, the 24 h sample, the holds map) stay
-# the holder's. SPAWN_PLACE_HOME=0 turns it off.
+# groups, stalled rows, supply, alarms, the holds map) stay the holder's, and
+# the 24 h sample too, but an own run (SPAWN_PLACE_ANY_ROW) takes its own.
+# SPAWN_PLACE_HOME=0 turns it off.
 # Prints <ID>@<this box>; 1 when it is off or this box names no orchestrator.
 spl_spawn_place_home_by() {
   local me="${LEASE_ORCH:-${SPOOL_ORCHESTRATOR_ID:-}}"
@@ -622,7 +623,7 @@ spl_spawn_place_tick_start() {  # HOLDER HOME ALL ROWS
   fi
   lead="$rows"  # SPL-9429: the rows that may take a free place
   [[ "$rows" != *'"_pp"'* ]] || lead="$(jq -c '[.[] | select(._pp | not)]' <<<"$rows")"
-  [[ -n "$home" ]] || spl_spawn_place_band_sample
+  [[ -n "$home" && -z "${SPAWN_PLACE_ANY_ROW:-}" ]] || spl_spawn_place_band_sample  # an own run too: its refactor floor reads it (SPL-9837)
   head="$(jq -c '.[0] // empty' <<<"$rows")"
   [[ -n "$head" ]] || { do_log "INFO the spawn queue is empty, or holds only asks for the holder while one is with it, or only asks the priority barrier holds"; return 0; }
   if why="$(spl_spawn_place_fill_why "$head" "$lead")"; then

@@ -61,6 +61,17 @@
 #        2 sends, the log line unchanged; c-595 gone (no registry row) ->
 #        rc 0, no send to it, takeover_rc=gone; c-595 on another box ->
 #        sent to c-595@boxb; the dry run plans it and sends nothing
+#   The close of an accepted seat (SPL-9987), the lease on ANOTHER box:
+#    16. ACCEPTED at t: no close at t+179 s, exactly one at t+180 s (RED on
+#        origin/master: none), none in a second run. Each of these is no
+#        close and one line: an unpushed commit, an uncommitted file, an
+#        unreadable worktree, a newer note of the holder, a newer REJECT, a
+#        role seat, a standing seat, a retire that failed (never tried twice).
+#        No close, silent: an ACCEPTED of another sender whose text names a
+#        dispatch seat, one not first in the text, one older than the seat (a
+#        reused id), a stale lease; the dry run only plans
+#    17. an author that left before the accept step: nothing sent, no refusal
+#    18. the cron script: off by default, on by box.env, a bad switch is named
 #   ACCEPT_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -502,6 +513,79 @@ tk c-595@boxa
 acc DRY_RUN=1; rc=$?
 (( rc == 0 )) && [[ ! -s "$T/sends.log" ]] && grep -q '^PLAN c-002 -> c-595, taken over by c-901 (task dispatch-orig, kind result): ACCEPTED (auto' "$T/out" &&
   pass "15. the dry run plans the ACCEPTED to c-595 and sends nothing" || fail "15. dry: rc=$rc $(cat "$T/out")"
+
+# --- 16. the close, 180 s after the ACCEPTED (SPL-9987) -------------------------------------------
+# the stub close: one line per call, and the id's row leaves registry.tsv
+# shellcheck disable=SC2016 # expanded by the stub
+printf '#!/bin/sh\necho "$*" >>"$SEND_LOG.closed"\n[ -n "$CLOSE_FAILS" ] || sed -i "/^$2\t/d" "$SPOOL_ROOT/registry.tsv"\n' >"$T/close.sh"
+T0="$(date -ud 2026-12-01T10:00:00Z +%s)"
+# mail <seat> <from> <hh:mm:ss> <kind> <body>: one message in the seat's archive
+mail() {
+  mkdir -p "$SP/$1/inbox" "$SP/$1/archive"
+  jq -nc --arg i "m-$RANDOM-$3" --arg f "$2" --arg t "2026-12-01T$3Z" --arg k "$4" --arg b "$5" --arg to "$1" \
+    '{v: 1, msg_id: $i, task_id: "dispatch-x", ts: $t, from: $f, to: $to, kind: $k, body: $b}' >"$SP/$1/archive/$3-$RANDOM.json"
+}
+# seat: a pushed lane c-901, the lease held on another box, an old inbox
+seat() { fresh; : >"$T/sends.log.closed"; printf 'c-003@boxb %s\n' "$(date +%s)" >"$SP/dispatch/lease"; }
+# cl <seconds after T0> [VAR=value]...: one run over all lanes at that time
+cl() { local s="$1"; shift; acc ACCEPT_AUTHOR= ACCEPT_NOW=$((T0 + s)) ACCEPT_CLOSE_CMD="$T/close.sh" "$@"; }
+closes() { grep -c . "$T/sends.log.closed"; }
+notes() { grep -c -- '--to c-003@boxb --kind note --task accepted-close ' "$T/sends.log"; }
+OKM="ACCEPTED: c-003@boxb: taken over. Run /exit-clean."
+seat; mail c-901 c-003@boxb 10:00:00 note "$OKM"
+cl 179; [[ "$(closes)" == 0 ]] && pass "16. ACCEPTED at t: no close at t+179 s" || fail "16. early: $(cat "$T/out")"
+cl 180 DRY_RUN=1; [[ "$(closes)" == 0 ]] && grep -q '^PLAN close and retire c-901' "$T/out" && pass "16. the dry run only plans the close" || fail "16. dry: $(cat "$T/out")"
+cp "$SP/registry.tsv" "$T/reg"; cl 180
+[[ "$(cat "$T/sends.log.closed")" == "--agent c-901 --retire" && "$(notes)" == 0 ]] && pass "16. one close and retire at t+180 s, the lease on another box" || fail "16. t+180: $(cat "$T/out")"
+cp "$T/reg" "$SP/registry.tsv"; cl 240; [[ "$(closes)" == 1 ]] && pass "16. a second run makes no second close, also with the row back" || fail "16. twice: $(cat "$T/out")"
+# stays <label> <verdict> <notes> <words>: two runs, no close, one record and <notes> notes with those words
+stays() {
+  cl 180; cl 240
+  if [[ "$(closes)" == 0 && "$(notes)" == "$3" && "$(grep -cE " $2 note_rc=0 why=.*$4" "$SP/dispatch/accepted-close/closed.log")" == 1 ]]; then pass "16. $1 -> no close, one line ($2)"
+  else fail "16. $1: closes=$(closes) notes=$(notes) log=$(cat "$SP/dispatch/accepted-close/closed.log") out=$(tail -3 "$T/out")"; fi
+}
+seat; mail c-901 c-003@boxb 10:00:00 note "$OKM"; lc 3 alpha "feat(orc, SPL-1): alpha"
+stays "an unpushed commit" held 1 "is on no remote branch"
+git -C "$L" push -q origin HEAD:refs/heads/review/late; cl 300
+[[ "$(closes)" == 1 ]] && pass "16. once that commit is pushed, the next run closes it" || fail "16. after the push: $(cat "$T/out")"
+seat; mail c-901 c-003@boxb 10:00:00 note "$OKM"; echo x >"$L/new.txt"
+stays "an uncommitted file" held 1 "uncommitted work in .*new.txt"
+seat; mail c-901 c-003@boxb 10:00:00 note "$OKM"; rm -rf "$L"
+stays "a worktree that cannot be read" held 1 "cannot be read"
+seat; mail c-901 c-003@boxb 10:00:00 note "$OKM"; mail c-901 c-003@boxb 10:01:00 note "one more thing"
+stays "a newer note of the holder" held 1 "1 newer message"
+seat; mail c-901 c-003@boxb 10:00:00 note "$OKM"; mail c-901 c-001 10:01:00 reject "REJECT: fix it"
+stays "a newer REJECT" held 1 "REJECT .*newer than any ACCEPTED"
+seat; mail c-901 c-003@boxb 10:00:00 note "$OKM"; echo 'c-901@boxa' >"$SP/dispatch/review-standing.conf"
+stays "a standing seat" kept 0 "standing seat"
+seat; printf 'c-001\tclaude\t%%9\t%s\t20261028T000000Z\n' "$L" >>"$SP/registry.tsv"; mail c-001 c-003@boxb 10:00:00 note "$OKM"
+stays "a role seat" kept 0 "role"
+seat; mail c-901 c-003@boxb 10:00:00 note "$OKM"; cl 180 CLOSE_FAILS=1; cl 240 CLOSE_FAILS=1
+[[ "$(closes)" == 1 && "$(notes)" == 1 ]] && grep -q ' failed ' "$SP/dispatch/accepted-close/closed.log" && pass "16. a close that did not retire the id -> one note, never tried twice" || fail "16. failed close: $(cat "$T/out")"
+# quiet <label>: no close, no note
+quiet() { cl 180; [[ "$(closes)" == 0 && ! -s "$T/sends.log" ]] && pass "16. $1 -> no close, nothing sent" || fail "16. $1: $(cat "$T/out")"; }
+seat; mail c-901 g-901 10:00:00 note "$OKM"; quiet "the sender is no dispatch seat, its text names one"
+seat; mail c-901 c-003@boxb 10:00:00 note "Not yet ACCEPTED"; quiet "ACCEPTED is not the first word"
+seat; mail c-901 c-003@boxb 10:00:00 note "$OKM"; sed -i 's/20261028T/20261202T/' "$SP/registry.tsv"; quiet "a reused id, the ACCEPTED older than the seat"
+seat; mail c-901 c-003@boxb 10:00:00 note "$OKM"; echo 'c-003@boxb 1' >"$SP/dispatch/lease"; quiet "a stale lease"
+
+# --- 17. the author left at READY: no ACCEPTED, no refusal (SPL-9987) -------------------------
+fresh; mkdir -p "$SP/dispatch/accepted-close"; echo 2026-01-01T00:00:00Z >"$SP/dispatch/accepted-close/since"
+lc 3 alpha "feat(orc, SPL-1): alpha"; review "$M1"; push || fail "17. push"
+sed -i '/^c-901/d' "$SP/registry.tsv"; printf '%s\tworktree\tc-901\tboxa\tb\t2026-12-01T00:00:00Z\n' "$L" >"$SP/workdirs.tsv"
+acc ACCEPT_AUTHOR=; rc=$?
+(( rc == 0 )) && [[ ! -s "$T/sends.log" ]] && ! grep -q ' accepted-close ' "$LOG" && pass "17. an author that left: nothing sent, no refusal" || fail "17. gone: rc=$rc $(cat "$T/sends.log" "$T/out")"
+
+# --- 18. the cron script's switch -----------------------------------------------------------------
+mkdir -p "$T/box/orc/src/bash/scripts" "$T/box/orc/lib/bash/funcs"
+cp "$PROJ_ROOT/src/bash/scripts/accepted-close-cron.sh" "$T/box/orc/src/bash/scripts/"; cp "$PROJ_ROOT/lib/bash/funcs/spl-cloud-cnf.func.sh" "$T/box/orc/lib/bash/funcs/"
+# shellcheck disable=SC2016 # expanded by the stub
+printf '#!/bin/sh\necho "OK seat $* DRY_RUN=$DRY_RUN S=$ACCEPT_CLOSE_S POST=$LANE_END_POST"\n' >"$T/box/orc/run"; chmod +x "$T/box/orc/run"
+swc() { env ACCEPT_CNF="$APP_ROOT/csi-spl-cnf/csi-spl/all.env.yaml" "$@" bash "$T/box/orc/src/bash/scripts/accepted-close-cron.sh" 2>&1; }
+got="$(swc)"; rc=$?; [[ $rc == 0 && -z "$got" ]] && pass "18. the cnf as committed: off, nothing runs" || fail "18. off: rc=$rc $got"
+echo 'SPOOL_BOX_ACCEPTED_CLOSE=1' >"$T/box.env"; got="$(swc SPOOL_BOX_ENV="$T/box.env")"
+[[ "$got" == *"-a do_spl_accepted_close DRY_RUN=0 S=180 POST=0" ]] && pass "18. on by this box's box.env: a live run, 180 s, no end posts" || fail "18. on: $got"
+got="$(swc ACCEPT_CNF=/nonexistent)"; rc=$?; [[ $rc == 2 && "$got" == *"FATAL no switch"* ]] && pass "18. no cnf -> exit 2, one line that names the switch" || fail "18. bad: rc=$rc $got"
 
 echo "spl-accepted-close: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

@@ -75,7 +75,22 @@
 # @description live run on a box writes it (now), so a first install skips
 # @description every older review silently (no refusal, no note). A one-lane
 # @description run (ACCEPT_AUTHOR) is not cut.
-# @description The cron line: do_spl_accepted_close_install_cron.
+# @description A run over all lanes judges only an author that is still
+# @description registered on this box since before its PASS (SPL-9987): one that
+# @description left at READY (owner order 67117faf) needs no ACCEPTED.
+# @description The close (SPL-9987), first in every run over all lanes, on EVERY
+# @description box, whichever box holds the lease, only while it is fresh: a
+# @description seat of this box whose own mailbox holds an ACCEPTED (first word)
+# @description of a dispatch role seat (002 / 003), newer than the seat, is
+# @description closed and its id retired once (tmux-close-window.sh --agent <id>
+# @description --retire), ACCEPT_CLOSE_S after it. Held, one note to the holder,
+# @description judged again every run: a dispatch seat wrote it again (or anyone
+# @description sent a task), its worktree cannot be read, a commit or a file of it
+# @description is on no remote branch (wls_unsaved), or its exit gate refuses
+# @description (kill-your-self-report.sh --gate). Kept for good, one log line: a
+# @description role, desk or standing seat. Record:
+# @description $LEASE_DIR/accepted-close/closed.log.
+# @description The cron: row accepted-close of cnf/box-crons/box-crons.manifest.
 # @param ACCEPT_AUTHOR (optional) - judge only this lane (bare id); the exit code is its verdict
 # @param ACCEPT_TASK (optional) - with ACCEPT_AUTHOR: only this task
 # @param ACCEPT_FROM (optional) - the audit / refusal note's sender, default lease.conf LEASE_ORCH, else role seat 1
@@ -83,6 +98,8 @@
 # @param ACCEPT_GH (optional) - the gh binary, default gh (tests)
 # @param ACCEPT_FETCH_SCRIPT (optional) - default spawn-agents/scripts/git-fetch-fresh.sh (tests)
 # @param ACCEPT_CANCEL_TICKS (optional) - runs a cancelled workflow defers before the HOLD, default 3
+# @param ACCEPT_CLOSE_S (optional) - seconds from the ACCEPTED to the close, default 180
+# @param ACCEPT_CLOSE_CMD (optional) - replaces tmux-close-window.sh (tests); ACCEPT_NOW pins the clock
 # @param ACCEPT_REMOTE / ACCEPT_BRANCH (optional) - the trunk, default origin / master
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @example ./run -a do_spl_accepted_close
@@ -98,6 +115,7 @@ do_spl_accepted_close() {
   [[ "$ticks" =~ ^[1-9][0-9]?$ ]] || { do_log "FATAL ACCEPT_CANCEL_TICKS must be 1..99, got: '$ticks'"; return 1; }
   spl_lease_init ro || return 1
   spl_lease_conf
+  [[ -n "$one" ]] || _spl_accepted_close_seats "$dry" || do_log "WARN the close of accepted seats did not run; the accept step goes on"
   local holder log="$LEASE_DIR/automation.log" rows rc=0 last=0 n=0 msg task author reviewer sha ts
   holder="$(_spl_accepted_close_holder)" || return 0
   if [[ "$dry" == 0 ]]; then
@@ -107,6 +125,7 @@ do_spl_accepted_close() {
   fi
   rows="$(_spl_accepted_close_rows "$log" "$one" "${ACCEPT_TASK:-}")"
   [[ -n "$one" ]] || rows="$(_spl_accepted_close_since "$dry" "$rows")" || return 1
+  [[ -n "$one" ]] || rows="$(_spl_accepted_close_here "$rows")"
   if [[ -n "$one" && -z "$rows" ]]; then
     echo "REFUSED: no verified PASS record in automation.log for $one${ACCEPT_TASK:+ on $ACCEPT_TASK} (rc 6)"; return 6
   fi
@@ -123,15 +142,21 @@ do_spl_accepted_close() {
   return 0
 }
 
-# _spl_accepted_close_holder: the bare id of the live dispatch lease holder
-# on this machine; 1 with an INFO on stderr otherwise (read only).
-_spl_accepted_close_holder() {
+# _spl_accepted_close_lease: sets LH, the live dispatch lease holder on any
+# machine; 1 with an INFO on stderr when there is none (read only).
+_spl_accepted_close_lease() {
   local show age
   show="$(LEASE_CMD=show do_spl_dispatch_lease 2>/dev/null)" || { do_log "INFO the dispatch lease cannot be read: nothing to do" >&2; return 1; }
   read -r LH age <<<"$show"
   if [[ -z "$LH" || "$LH" == none || ! "$age" =~ ^[0-9]+$ ]] || (( age > LEASE_STALE )); then
     do_log "INFO no live dispatch lease holder (${show:-empty}): nothing to do" >&2; return 1
   fi
+}
+
+# _spl_accepted_close_holder: the bare id of the live dispatch lease holder
+# on this machine; 1 with an INFO on stderr otherwise.
+_spl_accepted_close_holder() {
+  _spl_accepted_close_lease || return 1
   spl_lease_remote && { do_log "INFO the dispatch lease is held by $LH, on another machine: its machine accepts" >&2; return 1; }
   spl_lease_holder_id
 }
@@ -150,6 +175,129 @@ _spl_accepted_close_since() {
     do_log "OK first run: the start watermark is $since; only reviews from then on are judged$([[ "$1" == 1 ]] && echo ' (DRY_RUN: not written)')" >&2
   fi
   [[ -z "$2" ]] || awk -F'\t' -v c="$since" '$6 >= c' <<<"$2"
+}
+
+# _spl_accepted_close_here <rows>: the rows whose author is a seat of this
+# box registered before its PASS; the others left or live elsewhere.
+_spl_accepted_close_here() {
+  [[ -z "$1" ]] || awk -F'\t' 'NR == FNR { at[$1] = $5; next } { t = $6; gsub(/[-:]/, "", t) } $3 in at && at[$3] <= t' \
+    "${SPOOL_ROOT:-/var/spool-hub}/registry.tsv" - <<<"$1"
+}
+
+# _spl_accepted_close_seats <dry>: every seat registered on this box, judged
+# for its close (header, "The close"). 1 for a missing or bad input.
+_spl_accepted_close_seats() {
+  local dry="$1" root="${SPOOL_ROOT:-/var/spool-hub}" id wt since
+  [[ "${ACCEPT_CLOSE_S:-180}" =~ ^[1-9][0-9]*$ ]] || { do_log "FATAL ACCEPT_CLOSE_S must be a positive number of seconds, got: '$ACCEPT_CLOSE_S'"; return 1; }
+  [[ -r "$root/registry.tsv" ]] || { do_log "FATAL cannot read $root/registry.tsv: no seat closed"; return 1; }
+  _spl_accepted_close_lease || return 0
+  ACC_CLOSED="$LEASE_DIR/accepted-close/closed.log"
+  if [[ "$dry" == 0 ]]; then
+    mkdir -p "${ACC_CLOSED%/*}" && touch "$ACC_CLOSED" || { do_log "FATAL cannot write $ACC_CLOSED: no seat closed"; return 1; }
+    exec 6>"$ACC_CLOSED.lock"
+    flock -n 6 || { do_log "INFO another run closes seats ($ACC_CLOSED.lock) - skipped"; return 0; }
+  fi
+  while IFS=$'\037' read -r -u 5 id wt since; do
+    _spl_accepted_close_seat "$dry" "$root" "$id" "$wt" "$since"
+  done 5< <(awk -F'\t' -v OFS='\037' '$1 ~ /^[a-z]-[0-9][0-9][0-9]$/ { r[$1] = $1 OFS $4 OFS $5 } END { for (i in r) print r[i] }' "$root/registry.tsv" | sort)
+  exec 6>&-
+}
+
+# _spl_accepted_close_mail <seat dir> <registered>: `<ts>\037<msg_id>\037<n>`
+# of the newest ACCEPTED (first word) that a dispatch role seat (002 or 003 of
+# any vendor and box, by the envelope's from) sent since the seat registered;
+# n: what a dispatch seat, or anyone as a task, sent it at or after that.
+_spl_accepted_close_mail() {
+  python3 - "$1" "$2" <<'EOF_PY'
+import glob, json, re, sys
+mail = {}
+for f in glob.glob(sys.argv[1] + "/inbox/*.json") + glob.glob(sys.argv[1] + "/archive/*.json"):
+    try:
+        with open(f) as h:
+            m = json.load(h)
+        if re.sub("[-:]", "", m["ts"]) > sys.argv[2]:
+            mail[m["msg_id"]] = (m["ts"], bool(re.fullmatch(r"[a-z]-00[23](@[A-Za-z0-9._-]+)?", m["from"])), m.get("kind"), bool(re.match(r"ACCEPTED\b", m["body"])))
+    except (OSError, ValueError, KeyError, TypeError):
+        continue
+acc = max(((v[0], k) for k, v in mail.items() if v[1] and v[3]), default=None)
+if acc:
+    print(*acc, sum(v[0] >= acc[0] and not v[3] and (v[1] or v[2] == "task") for v in mail.values()), sep="\037")
+EOF_PY
+}
+
+# _spl_accepted_close_seat <dry> <root> <id> <worktree> <registered>
+_spl_accepted_close_seat() {
+  local dry="$1" root="$2" id="$3" wt="$4" since="$5" sa="$PROJ_PATH/src/bash/features/spawn-agents" rc=0 acc ts newer at key why
+  grep -rqsE '"body": *"ACCEPTED' "$root/$id/inbox" "$root/$id/archive" || return 0
+  IFS=$'\037' read -r ts acc newer < <(_spl_accepted_close_mail "$root/$id" "$since")
+  [[ -n "${acc:-}" ]] || return 0
+  at="$(date -ud "$ts" +%s 2>/dev/null)" || { do_log "WARN $id: its ACCEPTED $acc has no readable time ('$ts'): not closed"; return 0; }
+  (( ${ACCEPT_NOW:-$(date +%s)} - at >= ${ACCEPT_CLOSE_S:-180} )) || return 0
+  key="$id $since $acc"
+  grep -qE " $key (closed|failed|kept) " "$ACC_CLOSED" 2>/dev/null && return 0
+  why="$(_spl_accepted_close_stays "$sa" "$root" "$id")" && { _spl_accepted_close_seat_end "$dry" "$key" kept "$why"; return 0; }
+  if (( newer )); then why="$newer newer message(s) of a dispatch seat, or a newer task, after its ACCEPTED"
+  else why="$(_spl_accepted_close_unsaved "$sa" "$wt" "$id" "$dry")"; fi
+  [[ -n "$why" ]] || why="$(_spl_accepted_close_gate "$sa" "$root" "$id" "$wt")"
+  if [[ -n "$why" ]]; then _spl_accepted_close_seat_end "$dry" "$key" held "$why"; return 0; fi
+  if [[ "$dry" == 1 ]]; then echo "PLAN close and retire $id: ACCEPTED $acc at $ts"; return 0; fi
+  [[ "${SPOOL_TEST:-}" != 1 || -n "${ACCEPT_CLOSE_CMD:-}" ]] || { do_log "FATAL SPOOL_TEST=1 and no ACCEPT_CLOSE_CMD: $id is not closed"; return 1; }
+  why="$(SPOOL_ROOT="$root" timeout 300 bash "${ACCEPT_CLOSE_CMD:-$sa/scripts/tmux-close-window.sh}" --agent "$id" --retire 2>&1 </dev/null 6>&-)" || rc=$?
+  # the close tool exits 0 also when only the retire failed: the row tells
+  if (( rc == 0 )) && ! grep -q "^$id"$'\t'".*$since" "$root/registry.tsv"; then _spl_accepted_close_seat_end 0 "$key" closed "ACCEPTED at $ts"
+  else _spl_accepted_close_seat_end 0 "$key" failed "tmux-close-window.sh --retire (rc $rc) did not retire it: ${why##*$'\n'}"; fi
+}
+
+# _spl_accepted_close_stays <spawn-agents dir> <root> <id>: 0 and the why for
+# a seat no ACCEPTED ever closes: a role or desk id, a standing seat.
+_spl_accepted_close_stays() (
+  exec 6>&-
+  _spl_accepted_close_standing "$3" && { echo "a standing seat (review-standing.conf)"; exit 0; }
+  grep -m1 '^# ' "$2/$3/lifetime/brief.md" 2>/dev/null | grep -iE 'standing .*seat' >/dev/null && { echo "a standing seat (its brief)"; exit 0; }
+  grep -qxE "LEASE_(MASTER|FAILOVER|ORCH)=$3" "$LEASE_CONF" 2>/dev/null && { echo "a role seat (lease.conf)"; exit 0; }
+  # shellcheck source=../features/spawn-agents/lib/windowless-seat.inc.sh
+  . "$1/lib/windowless-seat.inc.sh" || { echo "windowless-seat.inc.sh cannot be read"; exit 0; }
+  wls_id_refused "$3"
+)
+
+# _spl_accepted_close_gate <spawn-agents dir> <root> <id> <worktree>: why the
+# exit gate of the lane's own /exit-clean refuses it (a newer REJECT, its
+# issue still open), nothing when it may exit.
+_spl_accepted_close_gate() {
+  local out rc=0
+  out="$(env -u REPORT_TO -u EXIT_CLEAN_BY -u TMUX_PANE SPOOL_ROOT="$2" SPOOL_AGENT_ID="$3" KSR_LEASE_CMD="echo $LH" \
+    timeout 120 bash "$1/scripts/kill-your-self-report.sh" --gate "$4" 2>&1 >/dev/null </dev/null 6>&-)" || rc=$?
+  (( rc == 0 )) || echo "${out:+${out##*$'\n'} }(exit gate rc $rc)"
+}
+
+# _spl_accepted_close_unsaved <spawn-agents dir> <worktree> <id> <dry>: why
+# the seat's work (a commit, an uncommitted file, a stash) may be nowhere else,
+# also when its worktree cannot be read; nothing when it is on a remote branch.
+# tmux-close-window.sh asks this only for a seat with NO window.
+_spl_accepted_close_unsaved() (
+  . "$1/lib/windowless-seat.inc.sh" || { echo "windowless-seat.inc.sh cannot be read, so unsaved work cannot be ruled out"; exit 0; }
+  # shellcheck disable=SC2034 # wls_read_heads reads it
+  WLS_DRY="$4" WLS_HEADS_NOTE=""
+  exec 6>&-
+  wls_git "$2" rev-parse --git-dir >/dev/null 2>&1 || { echo "its worktree '$2' cannot be read, so unsaved work cannot be ruled out"; exit 0; }
+  wls_unsaved "$2" "$3" && echo "${WLS_WHY:-unsaved work}"
+  exit 0
+)
+
+# _spl_accepted_close_seat_end <dry> <id registered acc> <closed|held|failed
+# |kept> <why>: the record, once per key and verdict; held and failed also one
+# note to the lease holder. A held note that was not sent is tried again.
+_spl_accepted_close_seat_end() {
+  local dry="$1" key="$2" what="$3" why="$4" id="${2%% *}" src=0
+  grep -qF " $key $what " "$ACC_CLOSED" 2>/dev/null && return 0
+  if [[ "$dry" == 1 ]]; then echo "PLAN $what $id: $why"; return 0; fi
+  if [[ "$what" == held || "$what" == failed ]]; then
+    _spl_accepted_close_send "${ACCEPT_FROM:-${LEASE_ORCH:-$(spl_role_seat 1)}}" "$LH" note accepted-close \
+      "accepted-close: $id@${LEASE_MACHINE:-$(spl_desk_box_default)} is ACCEPTED (${key##* }) but was not closed ($what): $why" || src=$?
+    case "$src" in 0|5|6|7) ;; *) do_log "WARN the note about $id to $LH failed (rc $src)"; [[ "$what" == failed ]] || return 0 ;; esac
+  fi
+  printf '%s %s %s note_rc=%s why=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$key" "$what" "$src" "${why//$'\n'/ }" >>"$ACC_CLOSED"
+  do_log "$([[ "$what" == closed ]] && echo OK || echo WARN) seat $id $what: $why"
 }
 
 # _spl_accepted_close_rows <log> [author] [task]: one TSV row (msg task
@@ -494,7 +642,7 @@ _spl_accepted_close_superseded() {
 _spl_accepted_close_send() {
   local send="${ACCEPT_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}"
   SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" bash "$send" --from "$1" --to "$2" --kind "$3" --task "$4" --body "$5" \
-    >/dev/null 2>&1 7>&- 8>&- 9>&-
+    >/dev/null 2>&1 6>&- 7>&- 8>&- 9>&-
 }
 
 # _spl_accepted_close_refused <holder> <log> <dry> <rc> <why> <msg> <task>

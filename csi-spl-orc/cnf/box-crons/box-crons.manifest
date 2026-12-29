@@ -100,6 +100,9 @@ scheduled-prompts | * * * * *       | src/bash/features/spawn-agents/scripts/sch
 # No roles: the holder moves, so every box installs it; the cron snitch, missing, calls it MISSING only on the fresh
 # holder's box (SKIPPED reason=acts elsewhere: _chs_acts_here in csi-spl-utl cron-heartbeat-snitch.func.sh, SPL-8474)
 land-train        | * * * * *       | src/bash/scripts/land-train-cron.sh                     | land-train/cron.log   | | desk:any
+# SPL-9987 (spec 157 Rule 2): sends the ACCEPTED of a landed lane (holder's box) and closes a seat 180 s after its ACCEPTED (every
+# box); off until cnf env.box.accepted_close.enabled, or SPOOL_BOX_ACCEPTED_CLOSE=1 in one box's box.env
+accepted-close    | * * * * *       | src/bash/scripts/accepted-close-cron.sh                 | accepted-close/cron.log | | desk
 gc                | * * * * *       | src/bash/scripts/gc-cron.sh                             | gc/cron.log           |
 reverse-tunnel    | * * * * *       | src/bash/scripts/reverse-tunnel-cron.sh                 | reverse-tunnel/cron.log | | | tunnel
 token-burn        | * * * * *       | src/bash/scripts/token-burn-collect-cron.sh             | token-burn/cron.log   | | desk

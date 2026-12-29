@@ -4,6 +4,7 @@ set -uo pipefail
 O="$RUNNER_TEMP/m"; mkdir -p "$O"
 cat >"$O/cmd.sh" <<'IN'
 #!/usr/bin/env bash
+. "$1"
 shard() { mkdir -p "$RUNNER_TEMP/s$1"; RUNNER_TEMP="$RUNNER_TEMP/s$1" E2E_SHARD="$1/8" bash ../csi-spl-orc/src/bash/scripts/wui-e2e-mock-serve.sh pnpm run test:e2e >"$O/s$1.log" 2>&1; }
 case "$MODE" in
   one) shard 1; rc=$? ;;
@@ -15,8 +16,9 @@ C=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
 exit "$rc"
 IN
 export O MODE
+export -p >"$O/env.sh"
 t0=$(date +%s)
-sudo -E env "PATH=$PATH" systemd-run --scope -q --unit=m9921 -p MemoryAccounting=yes --uid="$(id -u)" --gid="$(id -g)" bash "$O/cmd.sh" &
+sudo systemd-run --scope -q --unit=m9921 -p MemoryAccounting=yes --uid="$(id -u)" --gid="$(id -g)" bash "$O/cmd.sh" "$O/env.sh" &
 p=$!
 C=/sys/fs/cgroup/system.slice/m9921.scope
 am=0 fm=0 bm=0 n=0 ls=0 lm=0

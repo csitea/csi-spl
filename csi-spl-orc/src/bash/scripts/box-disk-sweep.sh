@@ -90,6 +90,9 @@
 # crontab, every 15 minutes with BOX_SWEEP_GATE=1, tagged
 # `# csi-spl:box-disk-sweep`: a normal-level tick runs only when the last
 # normal run is BOX_SWEEP_EVERY_MIN (240) old; a low / crit tick always runs.
+# A skipped tick still runs the workdirs step with WORKDIR_SWEEP_PRESS_ONLY=1:
+# it does nothing unless the lane worktrees' disk is over cnf
+# env.box.workdir_sweep.press_used_pct (SPL-9907: / rose 8% between two sweeps).
 #
 #   DRY_RUN=1 (default) | 0           passed to every step
 #   BOX_SWEEP_STEPS        default "sessions tmp worktrees workdirs seatscratch go docker journal runners runlogs vartmp logs"
@@ -306,7 +309,11 @@ if [[ "$level" != normal && " $steps " == *" sessions "* ]]; then
 fi
 stamp="$lock.last-normal" noted="$lock.crit-noted"
 if [[ "$gate" == 1 && "$level" == normal && -f "$stamp" ]] && [[ -n "$(find "$stamp" -mmin -"$every" 2>/dev/null)" ]]; then
-  say "SKIP level=normal free=${fpct}% ($fmount): the last normal sweep is under ${every} min old"; exit 0
+  say "SKIP level=normal free=${fpct}% ($fmount): the last normal sweep is under ${every} min old"
+  [[ " $steps " == *" workdirs "* ]] || exit 0
+  ( cd "$utl" && DRY_RUN="$dry" WORKDIR_SWEEP_PRESS_ONLY=1 WORKDIR_SWEEP_FREE_PCT="$fpct" ./run -a do_sweep_workdirs ) \
+    || { say "FAIL step workdirs rc=$?"; exit 1; }
+  exit 0
 fi
 (( fpct >= crit_pct )) && rm -f "$noted" 2>/dev/null
 

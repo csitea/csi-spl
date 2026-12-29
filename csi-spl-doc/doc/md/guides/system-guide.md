@@ -365,11 +365,11 @@ Until T208 lands nothing on csitea.net calls the hub.
 
 Every box that runs agents has one disk-hygiene component: the box disk sweep (`csi-spl-orc/src/bash/scripts/box-disk-sweep.sh`). It removes data that is safe to remove, so a full disk never stops the fleet.
 
-**How often.** One cron line runs it every 15 minutes. With 15% or more free space it acts once every 4 hours; under 15% it acts on every tick, with shorter age limits.
+**How often.** One cron line runs it every 15 minutes. With 15% or more free space it acts once every 4 hours; under 15% it acts on every tick, with shorter age limits. The check for finished worktrees on a disk over 75% used runs on every tick.
 
 **What it scans.** Old transcripts of dead sessions, idle build and test leftovers in `/tmp`, dead worktrees, the Go build cache, docker images and build cache, the systemd journal and idle GitHub runner scratch. Under disk pressure only, it also scans `/var/tmp` lane leftovers and oversize logs.
 
-**Finished lanes.** A lane does not delete its own work when it ends: a fix after the push may still need it. When the lane's window closes, the retire lists the lane's worktree, its `/tmp` scratch and its `/var/tmp` leftovers in one table per box, `$SPOOL_ROOT/workdirs.tsv`, with the time the lane finished. The sweep's `workdirs` step (`cd csi-spl-utl && ./run -a do_sweep_workdirs`) removes a listed directory once it is 24 hours old. When 8% or less of a disk is free, the limit is 6 hours and the oldest go first.
+**Finished lanes.** A lane does not delete its own work when it ends: a fix after the push may still need it. When the lane's window closes, the retire lists the lane's worktree, its `/tmp` scratch and its `/var/tmp` leftovers in one table per box, `$SPOOL_ROOT/workdirs.tsv`, with the time the lane finished. The sweep's `workdirs` step (`cd csi-spl-utl && ./run -a do_sweep_workdirs`) removes a listed directory once it is 24 hours old. When the disk that holds the worktrees is over 75% used, a finished worktree goes after 6 hours, if every commit is on a remote branch and no window uses it. When 8% or less of a disk is free, the limit is 6 hours and the oldest go first.
 
 **What it never removes.** A directory that a running process uses. A worktree with uncommitted or untracked files. A main checkout. A branch with commits that are not merged. Anything root owns. Anything that no step lists.
 

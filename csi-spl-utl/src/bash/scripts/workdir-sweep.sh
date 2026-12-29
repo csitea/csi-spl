@@ -26,6 +26,11 @@
 #     when WORKDIR_SWEEP_ROOT_RM=1 (off by default) and WORKDIR_SWEEP_SUDO=1,
 #     the path is its own realpath (no symlink on the way) and no entry in
 #     the tree is root's. Off, such a tree stays a WARN, as before.
+# A worktree row on a disk that is over WORKDIR_SWEEP_PRESS_USED_PCT % used
+# (df's Use% of the mount that holds it) goes sooner, after
+# WORKDIR_SWEEP_PRESS_AGE_H hours (SPL-9907). Before the normal limit it must
+# also have no commit that is on no remote branch, no tmux window on this box
+# and no role or desk id. Scratch and var-tmp rows keep the normal limit.
 # A row whose agent a priority 1 ask paused ($SPOOL_ROOT/<agent>/lifetime/
 # paused.json, spec 150 3.4.1, row B16b) is KEEP paused, at any age or disk.
 # Otherwise the row stays and one KEEP line says why. A removed or vanished
@@ -55,6 +60,10 @@
 #   WORKDIR_SWEEP_FREE_PCT     the measured free % (the box sweep passes its
 #                              own; tests plant one); default: measured over
 #                              WORKDIR_SWEEP_MOUNTS ("/ /mnt/data /tmp")
+#   WORKDIR_SWEEP_PRESS_USED_PCT / _PRESS_AGE_H  no default (the action reads
+#                              both from cnf); either one unset: off
+#   WORKDIR_SWEEP_PRESS_ONLY   1: do nothing unless a worktree's disk is over it
+#   WORKDIR_SWEEP_USED_PCT     the used % of every worktree's disk (tests)
 #   WORKDIR_SWEEP_TMP          default /tmp
 #   WORKDIR_SWEEP_VARTMP_ROOT  default /var/tmp
 #   WORKDIR_SWEEP_SUDO         1 (default) | 0: only this user's processes and dirs
@@ -112,10 +121,27 @@ for v in "$age_h" "$crit_age_h" "$crit_pct"; do
   [[ "$v" =~ ^[0-9]+$ ]] && (( v >= 1 )) || refuse "the age and free % limits must be whole numbers >= 1, got '$v'"
 done
 (( crit_age_h <= age_h )) || refuse "WORKDIR_SWEEP_CRIT_AGE_H ($crit_age_h) must not exceed WORKDIR_SWEEP_AGE_H ($age_h)"
+press_pct="${WORKDIR_SWEEP_PRESS_USED_PCT:-}" press_age_h="${WORKDIR_SWEEP_PRESS_AGE_H:-}"
+for v in "$press_pct" "$press_age_h"; do
+  [[ -z "$v" ]] || { [[ "$v" =~ ^[0-9]+$ ]] && (( v >= 1 )); } || refuse "the over-the-limit used % and age must be whole numbers >= 1, got '$v'"
+done
 [[ -f "$register" ]] || refuse "no table writer $register"
 [[ -e "$table" || "$orphans" == 1 ]] || { say "OK no table $table: nothing to sweep"; exit 0; }
 [[ -e "$table" ]] || table=/dev/null
 [[ -r "$table" ]] || refuse "cannot read the table $table"
+
+# pressed[<path>]=<used %>: the listed worktrees whose disk is over press_pct
+declare -A pressed=()
+press_max=0
+if [[ -n "$press_pct" && -n "$press_age_h" ]]; then
+  mapfile -t wt_rows < <(awk -F'\t' '$2 == "worktree" { print $1 }' "$table")
+  while [[ ${#wt_rows[@]} -gt 0 ]] && read -r u p; do
+    u="${WORKDIR_SWEEP_USED_PCT:-${u%\%}}"
+    [[ "$u" =~ ^[0-9]+$ ]] && (( u > press_pct )) || continue
+    pressed["$p"]="$u"; (( u <= press_max )) || press_max="$u"
+  done < <(df --output=pcent,file -- "${wt_rows[@]}" 2>/dev/null | sed 1d)
+fi
+[[ "${WORKDIR_SWEEP_PRESS_ONLY:-0}" != 1 || ${#pressed[@]} -gt 0 ]] || exit 0
 
 # free_pct - "<lowest free %> <its mount>"
 free_pct() {
@@ -154,7 +180,7 @@ windows_list() {
   [[ -S "$sock" ]] || return 0
   as_owner "$u" tmux -u -S "$sock" list-windows -a -F '#{window_name}'
 }
-# orphan_why <id>: empty when an untabled dir of that id may be swept
+# orphan_why <id>: empty when an untabled (or early) dir of that id may be swept
 orphan_why() {
   case "${1#*-}" in 1|01|001|2|02|002|3|03|003) echo "role-id (roles are rotated, never swept)"; return ;; esac
   case " $desk_ids " in *" $1 "*) echo "desk-id"; return ;; esac
@@ -167,6 +193,12 @@ last_active() {
   rl="$(g "$2" "$1" reflog -1 --date=unix --format=%gd 2>/dev/null)"; rl="${rl//[^0-9]/}"
   { stat -c %Y -- "$1" ${gd:+"$gd/HEAD"} 2>/dev/null; [[ -z "$rl" ]] || echo "$rl"; } | sort -n | tail -1
 }
+[[ -z "$press_age_h" ]] || (( press_age_h < limit_h )) || pressed=()
+wins_ok=1
+[[ "$orphans" != 1 && ${#pressed[@]} == 0 ]] || windows_list >"$wins" 2>/dev/null || wins_ok=0
+if [[ "$wins_ok" == 0 && ${#pressed[@]} -gt 0 ]]; then
+  say "WARN cannot read this box's tmux windows: the ${limit_h} h limit holds for every worktree"; pressed=()
+fi
 n_orph=0
 if [[ "$orphans" == 1 ]]; then
   wt_roots="${WORKDIR_SWEEP_WT_ROOT:-}"
@@ -180,7 +212,7 @@ if [[ "$orphans" == 1 ]]; then
       wt_roots="${wt_roots:-${main}-wt}"
     fi
   fi
-  if ! windows_list >"$wins" 2>/dev/null; then say "WARN orphans: cannot read this box's tmux windows: untabled worktrees not swept"
+  if [[ "$wins_ok" == 0 ]]; then say "WARN orphans: cannot read this box's tmux windows: untabled worktrees not swept"
   else
     IFS=: read -r -a wt_root_list <<<"$wt_roots"
     [[ ${#wt_root_list[@]} -gt 0 ]] || wt_root_list=("")
@@ -205,13 +237,14 @@ fi
 
 say "START table=$table dry_run=$dry level=$level free=${fpct}% ($fmount) limit_h=$limit_h rows=$(awk '!/^#/ && NF' "$table" | wc -l) orphans=$n_orph"
 [[ "$level" == crit ]] && say "ALERT critical disk: ${fpct}% free ($fmount) <= ${crit_pct}%: lane workdirs older than ${crit_age_h} h (not ${age_h} h) are removed, oldest first"
+[[ ${#pressed[@]} == 0 ]] || say "ALERT disk over ${press_pct}% used (${press_max}%): finished worktrees older than ${press_age_h} h (not ${limit_h} h) are removed, oldest first"
 
 drop() { [[ "$dry" == 1 ]] && { say "PLAN drop-row $2 $1"; return; }; bash "$register" drop "$1" && say "DROP $2 $1"; }
 
 # worktree_why <path> <owner> <branch> [o]: empty when it may go, else the
-# reason; "o" (an untabled one) also keeps commits on no remote branch
+# reason; "o" (an untabled or an early one) also keeps commits on no remote branch
 worktree_why() {
-  local p="$1" o="$2" br="$3" gd cd cur
+  local p="$1" o="$2" br="$3" gd cd cur un
   gd="$(g "$o" "$p" rev-parse --absolute-git-dir 2>/dev/null)" || { echo "not-a-git-worktree"; return; }
   cd="$(g "$o" "$p" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
   [[ -n "$cd" && "$gd" != "$cd" ]] || { echo "main-checkout (never removed)"; return; }
@@ -219,7 +252,9 @@ worktree_why() {
   cur="$(g "$o" "$p" symbolic-ref -q --short HEAD 2>/dev/null)"
   [[ -z "$br" || "$cur" == "$br" ]] || { echo "reused (now on ${cur:-a detached HEAD}, listed on $br)"; return; }
   [[ -z "$(g "$o" "$p" status --porcelain --untracked-files=all 2>/dev/null)" ]] || { echo "dirty (git status not empty; branch ${cur:-?} not removed)"; return; }
-  [[ "${4:-}" != o || -z "$(g "$o" "$p" rev-list -n 1 HEAD --not --remotes 2>/dev/null)" ]] || echo "unpushed (HEAD has commits on no remote branch)"
+  [[ "${4:-}" == o ]] || return 0
+  un="$(g "$o" "$p" rev-list -n 1 HEAD --not --remotes 2>/dev/null)" || { echo "unpushed-unknown (git cannot tell if HEAD is on a remote branch)"; return; }
+  [[ -z "$un" ]] || echo "unpushed (HEAD has commits on no remote branch)"
 }
 
 n_rm=0 kb_rm=0 n_keep=0
@@ -245,7 +280,11 @@ while IFS=$'\x1f' read -r -u 3 p kind agent box br at src; do
     y) ;;
     *) say "KEEP unknown (cannot see it as $(id -un), not gone) $kind_l $p ($agent)"; n_keep=$((n_keep + 1)); continue ;;
   esac
-  if (( now - t < limit_h * 3600 )); then say "KEEP fresh ${age}h<${limit_h}h $kind_l $p ($agent)"; n_keep=$((n_keep + 1)); continue; fi
+  row_h="$limit_h" strict="$src"
+  if [[ "$src" == t && "$kind" == worktree && -n "${pressed[$p]:-}" ]]; then
+    row_h="$press_age_h"; (( now - t >= limit_h * 3600 )) || strict=o
+  fi
+  if (( now - t < row_h * 3600 )); then say "KEEP fresh ${age}h<${row_h}h $kind_l $p ($agent)"; n_keep=$((n_keep + 1)); continue; fi
   why="" owner="$(stat -c %U -- "$p" 2>/dev/null || as_root stat -c %U -- "$p" 2>/dev/null)" || why="unreadable"
   if [[ -z "$why" ]]; then
     if [[ -L "$p" ]] || as_root test -L "$p"; then why="symlink"
@@ -254,7 +293,8 @@ while IFS=$'\x1f' read -r -u 3 p kind agent box br at src; do
     elif is_held "$p"; then why="in-use (a process has its cwd or an open file under it)"
     else
       case "$kind" in
-        worktree) why="$(worktree_why "$p" "$owner" "$br" "$src")"
+        worktree) [[ "$strict" != o || "$src" == o ]] || why="$(orphan_why "$agent")"
+                  [[ -n "$why" ]] || why="$(worktree_why "$p" "$owner" "$br" "$strict")"
                   [[ "$why" == reused* ]] && { drop "$p" "$why"; continue; } ;;
         scratch)  [[ "${p%/*}" =~ ^"${tmp_root%/}"/claude-[0-9]+$ ]] && as_root test -d "$p" || why="not-a-scratch-dir (not ${tmp_root%/}/claude-<uid>/<name>)" ;;
         var-tmp)  [[ "${p%/*}" == "${vartmp_root%/}" && "${p##*/}" != .* ]] || why="not-a-var-tmp-entry (not a top-level entry of ${vartmp_root%/})" ;;

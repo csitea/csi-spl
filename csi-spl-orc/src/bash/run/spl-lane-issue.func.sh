@@ -25,8 +25,9 @@
 # @description     SPL-74" in spec.md), else the tenant's one epic titled
 # @description     "Spec NNN - ..." (the spec import's mapping). Missing:
 # @description     refused in one FATAL line, nothing filed.
-# @description     The card is followed by the required attribute lines
-# @description     (spl_lane_issue_attrs, SPL-8203: `Context / Why:` from the
+# @description     The required attributes go out as the create's own flags,
+# @description     one field each, and the description gets no line of them
+# @description     (spl_lane_issue_attrs, SPL-9355; `Context / Why:` from the
 # @description     brief's own line, LANE_ISSUE_CONTEXT, or its heading and
 # @description     topic; SPL-8204: `Scope & Non-Goals:` from the brief's own
 # @description     line, LANE_ISSUE_SCOPE, or the brief's scope, a bug's
@@ -35,8 +36,8 @@
 # @description     tests, a bug's reproduction showing the expected result;
 # @description     SPL-8206: `Traceability anchor:` from the brief's own line,
 # @description     LANE_ISSUE_ANCHOR, or its epic, spec and discussion;
-# @description     SPL-8207: `Type & Priority:` from the brief's own line,
-# @description     LANE_ISSUE_TYPE_PRIO, or its class and priority);
+# @description     SPL-8207: the type, the first word of the brief's own
+# @description     `Type & Priority:` line or LANE_ISSUE_TYPE_PRIO, or its class);
 # @description     the hub will refuse a new issue without them (step 2).
 # @description     A brief line `Kind: answer` (or LANE_ISSUE_ANSWER=1) labels
 # @description     a filed issue `answer`: an evaluation or an answer to the owner.
@@ -163,7 +164,7 @@
 # @param LANE_ISSUE_SCOPE (optional) - the issue's `Scope & Non-Goals:` value (SPL-8204; a bug: its reproduction and expected vs actual); default the brief's own line, else a pointer to the brief's scope (place) or the discussion's decision (discussion)
 # @param LANE_ISSUE_ACCEPTANCE (optional) - the issue's `Acceptance Criteria:` value (SPL-8205; what must be true for it to be done); default the brief's own line, else a pointer to the brief's tests (place) or the discussion's decision (discussion)
 # @param LANE_ISSUE_ANCHOR (optional) - the issue's `Traceability anchor:` value (SPL-8206); default the brief's own line, else the epic, the spec and the discussion the issue is filed under
-# @param LANE_ISSUE_TYPE_PRIO (optional) - the issue's `Type & Priority:` value (SPL-8207), e.g. `Bug, prio 2`; default the brief's own line, else its class and priority (spl_lane_issue_type_prio)
+# @param LANE_ISSUE_TYPE_PRIO (optional) - the issue's type, its first word: Feature, Bug or Chore, e.g. `Bug, prio 2` (SPL-8207; the rest is not sent); default the brief's own `Type & Priority:` line, else its class (spl_lane_issue_type)
 # @param LANE_ISSUE_STATUS (optional, end) - diss (default) | onhold (alias paused) | blocked | done (landed in another repo, or applied)
 # @param LANE_ISSUE_REASON (needed, end and drop; optional with done) - why the lane ends without landing, or why its queued row was dropped
 # @param LANE_LANDED_REPO (needed, end done in another repo) - the repo's cnf name, e.g. csi-rel or dvn-web
@@ -530,10 +531,10 @@ spl_lane_issue_place() {
       topic="$(spl_lane_issue_default_topic)"
       do_log "WARN brief $brief names no topic: the issue links the default discussion $topic of $TENANT_ID (SPL-1593)" >&2
     }
+    spl_lane_issue_attrs "$brief" "$topic" "$title"
     desc="$(mktemp)"
     { spl_lane_issue_card '<new>' "$topic" "$brief" 'the lane starts from its brief'
-      spl_lane_issue_attrs "$brief" "$topic" "$title"
-      awk 'NR > 1 && /^## / { exit } NR > 1 { n += length($0) + 1; if (n > 1500) exit; print }' "$brief"
+      spl_lane_issue_text "$brief"
       printf '\n- Lane: %s\n' "$id"
       [[ "$topic" =~ ^[0-9a-f]{8}-[0-9a-f-]{27}$ ]] && printf -- '- Topic: %s\n' "$(spl_lane_issue_link "$topic")"
     } >"$desc"
@@ -563,7 +564,8 @@ spl_lane_issue_place() {
 }
 
 # spl_lane_issue_file STATUS TITLE DESC_FILE [BRIEF] -> "<key>\t<topic>" ("<new>"
-# in a dry run): created with the lane ($id of the caller) assigned, labelled
+# in a dry run): created with the flags of SLI_ATTRS (spl_lane_issue_attrs),
+# the lane ($id of the caller) assigned, labelled
 # `answer` when LANE_ISSUE_ANSWER=1, and with the brief's class when its
 # `Class:` is bug, refactor or alert (spl_lane_issue_class): the hub's prio
 # default reads it (SPL-4725, hub/issue_prio_default.go). <topic> is the discussion the hub linked
@@ -584,17 +586,17 @@ spl_lane_issue_file() {
   [[ -n "${SLI_EPIC:-}" || -z "${SLI_WS:-}" ]] && ep=(--epic "${SLI_EPIC:-}")
   [[ -z "${SLI_PRIO:-}" ]] || lab+=(--priority "$SLI_PRIO")
   err="$(mktemp)"
-  out="$(spl_lane_issue_assign create --title "$2" --description-file "$3" --status "$1" "${lab[@]}" "${ep[@]}" 2>"$err")" || rc=$?
+  out="$(spl_lane_issue_assign create --title "$2" --description-file "$3" "${SLI_ATTRS[@]}" --status "$1" "${lab[@]}" "${ep[@]}" 2>"$err")" || rc=$?
   if (( rc != 0 )) && [[ -n "${SLI_WS:-}" && ${#ep[@]} -gt 0 ]] && grep -q unknown_parent "$err"; then
     do_log "WARN brief ${4:-<none>}: epic $SLI_EPIC is no epic of workspace $SLI_WS (unknown_parent): the issue is filed without one" >&2
-    ep=(); rc=0; out="$(spl_lane_issue_assign create --title "$2" --description-file "$3" --status "$1" "${lab[@]}" 2>"$err")" || rc=$?
+    ep=(); rc=0; out="$(spl_lane_issue_assign create --title "$2" --description-file "$3" "${SLI_ATTRS[@]}" --status "$1" "${lab[@]}" 2>"$err")" || rc=$?
   fi
   def="$(spl_lane_issue_default_topic)"
   if (( rc != 0 )) && [[ "$(cat "$err")" =~ (discussion_required|unknown_discussion|ambiguous_discussion) ]] &&
     ! grep -qx "/t/$def" "$3"; then
     do_log "WARN brief ${4:-<none>}: topic $(sed -n '2p' "$3") did not resolve in $TENANT_ID (${BASH_REMATCH[1]}): the issue links the default discussion $def (SPL-1593)" >&2
     sed -i "2s|.*|/t/$def|" "$3"
-    rc=0; out="$(spl_lane_issue_assign create --title "$2" --description-file "$3" --status "$1" "${lab[@]}" "${ep[@]}" 2>"$err")" || rc=$?
+    rc=0; out="$(spl_lane_issue_assign create --title "$2" --description-file "$3" "${SLI_ATTRS[@]}" --status "$1" "${lab[@]}" "${ep[@]}" 2>"$err")" || rc=$?
   fi
   cat "$err" >&2; rm -f "$err"
   (( rc == 0 )) || return 1
@@ -610,21 +612,19 @@ print(r.get("key", "") + "\t" + (ds[0] if ds else ""))' 2>/dev/null)" || rc=$?
   printf '%s\n' "$key"
 }
 
-# spl_lane_issue_attrs BRIEF TOPIC TITLE: the required attribute lines a
-# filed issue's description carries (SPL-8203, phase 1; the rule:
-# csi-spl-doc/doc/help/issues.md section 7): the hub will refuse a create
-# without them once the doors call its check (step 2). Each value is
-# LANE_ISSUE_<ATTR> when set, else the brief's own `Name: value` line, else
-# derived from the brief (its heading) or, with
-# no brief (LANE_ISSUE_OP=discussion), from the title; both name the topic.
-# SPL-8204: Scope & Non-Goals (a bug's brief: where its reproduction and
-# expected vs actual are). SPL-8205: Acceptance Criteria (a bug's brief:
-# its reproduction shows the expected result). SPL-8206: Traceability anchor
-# (SLI_EPIC and SLI_SPEC as spl_lane_issue_guard set them; a workspace issue
-# may have neither). SPL-8207: Type & Priority (spl_lane_issue_type_prio).
+# spl_lane_issue_attrs BRIEF TOPIC TITLE: sets SLI_ATTRS, the create flags of
+# the five required attributes (SPL-8203..8207, csi-spl-doc/doc/help/issues.md
+# section 7), each a field of its own on the issue: no line goes into the
+# description (SPL-9355, spec 135 section 14.4). Each value is LANE_ISSUE_<ATTR>
+# when set, else the brief's own `Name: value` line, else derived from the
+# brief (its heading; a bug's brief: its reproduction) or, with no brief
+# (LANE_ISSUE_OP=discussion), from the title; both name the topic. The anchor
+# reads SLI_EPIC and SLI_SPEC as spl_lane_issue_guard set them; a workspace
+# issue may have neither.
 spl_lane_issue_attrs() {
   local brief="$1" topic="$2" title="$3" link="none" why scope accept src anchor
   [[ "$topic" =~ ^[0-9a-f]{8}(-[0-9a-f-]{27})?$ ]] && link="$TENANT_ID /t/$topic"
+  SLI_ATTRS=()
   if [[ -r "$brief" ]]; then
     src="the brief of ${SLI_ROW:+the queued row }${SLI_ROW:-lane $id}"
     why="$title. The why: $src and discussion $link."
@@ -639,46 +639,65 @@ spl_lane_issue_attrs() {
     scope="in scope: what discussion $link decides for: $title; out of scope: anything else it raises, filed as its own issue."
     accept="what discussion $link decides for: $title is done, and the answer is posted back there."
   fi
-  spl_lane_issue_attr "$brief" 'Context / Why' "${LANE_ISSUE_CONTEXT:-}" "$why"
-  spl_lane_issue_attr "$brief" 'Scope & Non-Goals' "${LANE_ISSUE_SCOPE:-}" "$scope"
-  spl_lane_issue_attr "$brief" 'Acceptance Criteria' "${LANE_ISSUE_ACCEPTANCE:-}" "$accept"
+  spl_lane_issue_attr --context "$brief" 'Context / Why' "${LANE_ISSUE_CONTEXT:-}" "$why"
+  spl_lane_issue_attr --scope "$brief" 'Scope & Non-Goals' "${LANE_ISSUE_SCOPE:-}" "$scope"
+  spl_lane_issue_attr --acceptance "$brief" 'Acceptance Criteria' "${LANE_ISSUE_ACCEPTANCE:-}" "$accept"
   anchor="${SLI_EPIC:+epic $SLI_EPIC, }${SLI_SPEC:+spec $SLI_SPEC, }discussion $link"
-  spl_lane_issue_attr "$brief" 'Traceability anchor' "${LANE_ISSUE_ANCHOR:-}" "$anchor"
-  spl_lane_issue_attr "$brief" 'Type & Priority' "${LANE_ISSUE_TYPE_PRIO:-}" "$(spl_lane_issue_type_prio "$brief")"
-  printf '\n'
+  spl_lane_issue_attr --anchor "$brief" 'Traceability anchor' "${LANE_ISSUE_ANCHOR:-}" "$anchor"
+  SLI_ATTRS+=(--type "$(spl_lane_issue_type "$brief")")
 }
 
-# spl_lane_issue_type_prio BRIEF -> `<Feature|Bug|Chore>, prio <N>` (SPL-8207):
+# spl_lane_issue_type BRIEF -> Feature, Bug or Chore, the only types the hub
+# takes (SPL-8207): the first word, in any case, of LANE_ISSUE_TYPE_PRIO, else
+# of the brief's own `Type & Priority:` line; when that is none of the three,
 # Bug for a Class: bug or alert brief, Chore for refactor, ci or an answer,
-# else Feature. N is the brief's `Priority:` for a queued row (SLI_ROW, the
-# op that sends it to the hub); every other op names no priority, so N is the
-# class default the hub takes (hub/issue_prio_default.go), and the value says
-# that a priority set on the discussion wins over it.
-spl_lane_issue_type_prio() {
-  local type=Feature prio=5 own=""
+# else Feature. The priority is the issue's own column, never sent from here.
+spl_lane_issue_type() {
+  local v
+  for v in "${LANE_ISSUE_TYPE_PRIO:-}" "$(spl_lane_issue_attr_line "$1" 'Type & Priority')"; do
+    if [[ "${v,,}" =~ ^[[:space:]]*(feature|bug|chore)([^a-z]|$) ]]; then printf '%s' "${BASH_REMATCH[1]^}"; return 0; fi
+  done
   case "$(spl_lane_issue_class "$1")" in
-    bug) type=Bug prio=2 ;;
-    alert) type=Bug prio=1 ;;
-    refactor) type=Chore prio=2 ;;
+    bug | alert) printf Bug ;;
+    refactor) printf Chore ;;
     *) if [[ "${LANE_ISSUE_ANSWER:-0}" == 1 ]] ||
-         { [[ -r "$1" ]] && grep -qiE '^(Kind:[[:space:]]*answer|Class:[[:space:]]*ci)[[:space:]]*$' "$1"; }; then type=Chore; fi ;;
+         { [[ -r "$1" ]] && grep -qiE '^(Kind:[[:space:]]*answer|Class:[[:space:]]*ci)[[:space:]]*$' "$1"; }; then printf Chore; else printf Feature; fi ;;
   esac
-  [[ -z "${SLI_ROW:-}" || ! -r "$1" ]] || own="$(grep -m1 -oE '^Priority:[[:space:]]*[1-5]([^0-9]|$)' "$1" | grep -oE '[1-5]' | sed -n 1p)"
-  if [[ -n "$own" ]]; then printf '%s, prio %s' "$type" "$own"; return 0; fi
-  printf '%s, prio %s (the default; a priority set on the discussion wins)' "$type" "$prio"
 }
 
-# spl_lane_issue_attr BRIEF NAME OVERRIDE DERIVED: one `NAME: value` line,
-# on one line, at most 400 characters: OVERRIDE, else BRIEF's own line (list
-# marker and bold allowed, the name in any case), else DERIVED.
+# spl_lane_issue_attr FLAG BRIEF NAME OVERRIDE DERIVED: adds FLAG and its value
+# to SLI_ATTRS: OVERRIDE, else BRIEF's own line NAME, else DERIVED; on one
+# line, at most 2000 characters, more than spl_lane_issue_text copies.
 spl_lane_issue_attr() {
-  local v="$3" n
-  if [[ -z "$v" && -r "$1" ]]; then
-    n="$(printf '%s' "$2" | sed 's/[][\.*^$/&|()+?{}]/\\&/g')"
-    v="$(grep -m1 -iE "^[[:space:]]*([-*][[:space:]]+)?(\*\*)?$n(\*\*)?[[:space:]]*:" "$1" | sed -E 's/^[^:]*:(\*\*)?[[:space:]]*//')"
-  fi
-  v="$(printf '%s' "${v:-$4}" | tr '\t\r\n' '   ' | sed 's/^ *//; s/ *$//' | cut -c1-400)"
-  printf '%s: %s\n' "$2" "$v"
+  local v="$4"
+  [[ -n "$v" ]] || v="$(spl_lane_issue_attr_line "$2" "$3")"
+  v="$(printf '%s' "${v:-$5}" | tr '\t\r\n' '   ' | sed 's/^ *//; s/ *$//')"
+  SLI_ATTRS+=("$1" "${v:0:2000}")
+}
+
+# spl_lane_issue_attr_line BRIEF NAME -> the value of BRIEF's first
+# `NAME: value` line (list marker and bold allowed, the name in any case).
+spl_lane_issue_attr_line() {
+  local n
+  [[ -r "$1" ]] || return 0
+  n="$(printf '%s' "$2" | sed 's/[][\.*^$/&|()+?{}]/\\&/g')"
+  grep -m1 -iE "^[[:space:]]*([-*][[:space:]]+)?(\*\*)?$n(\*\*)?[[:space:]]*:" "$1" | sed -E 's/^[^:]*:(\*\*)?[[:space:]]*//'
+}
+
+# spl_lane_issue_text BRIEF -> the brief's text for the description: below its
+# heading, up to the first `## `, at most 1500 characters, without the
+# attribute lines spl_lane_issue_attrs reads (the first of each name, when it
+# has a value): that value is a field. A `Type & Priority:` line whose first
+# word is no type stays, no field takes it (spec 135 section 14.1).
+spl_lane_issue_text() {
+  awk 'NR == 1 { next } /^## / { exit }
+    { n += length($0) + 1; if (n > 1500) exit
+      l = tolower($0); sub(/^[ \t]*([-*][ \t]+)?(\*\*)?/, "", l)
+      if (match(l, /^(context \/ why|scope & non-goals|acceptance criteria|traceability anchor|type & priority)(\*\*)?[ \t]*:(\*\*)?[ \t]*/)) {
+        v = substr(l, RLENGTH + 1); name = substr(l, 1, 5)
+        if (!seen[name]++ && v ~ /[^ \t\r]/ && (name != "type " || v ~ /^(feature|bug|chore)([^a-z]|$)/)) next
+      }
+      print }' "$1"
 }
 
 # spl_lane_issue_class BRIEF -> the brief's `Class:` when it is one the hub's
@@ -788,8 +807,8 @@ spl_lane_issue_discussion() {
   spl_lane_issue_guard "${LANE_ISSUE_SPEC:-}" "${LANE_ISSUE_EPIC:-}" || return 1
   desc="$(mktemp)"
   SLI_ORIGIN=""
+  spl_lane_issue_attrs '' "$topic" "$title"
   { spl_lane_issue_card '<new>' "$topic" '' 'the first answer in the topic'
-    spl_lane_issue_attrs '' "$topic" "$title"
     [[ -n "${LANE_ISSUE_TEXT:-}" ]] && printf '%s\n\n' "$LANE_ISSUE_TEXT"
     printf -- '- Taken by: %s\n- Topic: %s\n' "$id" "$(spl_lane_issue_link "$topic")"
   } >"$desc"

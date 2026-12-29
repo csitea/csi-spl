@@ -56,6 +56,11 @@ with the spec 135 section 7.1 card, the owner's words below it:
     - open question: none
     - docs: none yet
 
+The five required attributes ([issues](../help/issues.md) section 7) are not in
+that text: the create sends each as its own field (`--context`, `--scope`,
+`--acceptance`, `--anchor`, `--type`; `spl_lane_issue_attrs`), and a brief's own
+line of one, e.g. `Scope & Non-Goals: ...`, moves into its field.
+
 The key is unknown until the create, so a second `update` writes it into the
 card. Then the filing desk posts the key in the topic
 (`do_spl_desk_reply DESK_TASK=<topic>`), in the state of how-to-post.md rule

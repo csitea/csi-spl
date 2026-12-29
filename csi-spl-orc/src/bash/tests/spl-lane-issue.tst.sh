@@ -67,6 +67,12 @@ spl_desk_issue_run() {
   [[ "$1" == update && "${ARCHIVE_ON_UPDATE:-0}" == 1 ]] && : >"$STUB_LOG.archived"
   if [[ "$1" =~ ^(create|update)$ && -n "${DESC_COPY:-}" ]]; then
     local i; for ((i = 1; i <= $#; i++)); do [[ "${!i}" == --description-file ]] && { i=$((i + 1)); cp "${!i}" "$DESC_COPY.$1"; }; done
+    # SPL-9355: .desc = the description as sent; .create = it plus one line per attribute flag
+    if [[ "$1" == create ]]; then cp "$DESC_COPY.create" "$DESC_COPY.desc"
+      for ((i = 2; i < $#; i += 2)); do local v=$((i + 1)); case "${!i}" in
+        --context) echo "Context / Why: ${!v}" ;; --scope) echo "Scope & Non-Goals: ${!v}" ;; --acceptance) echo "Acceptance Criteria: ${!v}" ;;
+        --anchor) echo "Traceability anchor: ${!v}" ;; --type) echo "Type: ${!v}" ;; esac; done >>"$DESC_COPY.create"
+    fi
   fi
   if [[ "${ROSTER:-1}" == 0 && " $* " == *" --assignee c-123 "* ]]; then echo "FATAL spool issue $1 as c-002: hub refused: bad_assignee"; return 1; fi
   [[ "$1" == link && "${LINK_FAIL:-0}" == 1 ]] && { echo "FATAL spool issue link as c-002: hub refused: unknown_discussion"; return 1; }
@@ -800,8 +806,9 @@ run AGENT_ID=c-128 BRIEF="$T/class.md" DRY_RUN=0
 grep -q '^create|--title|evaluate the bug|.*|--labels|answer,bug|' "$T/calls.log" &&
   pass "Kind: answer + Class: bug: both labels, one --labels" || fail "answer + class (rc=$rc): $(cat "$T/calls.log")"
 
-# SPL-8203 (spec 135 section 12): a filed issue's description carries the
-# required `Context / Why:` line (the hub will refuse one without it, step 2).
+# SPL-8203 (spec 135 section 12): a filed issue carries the required `Context
+# / Why` (the hub will refuse one without it, step 2), as a flag since SPL-9355:
+# a `Name: value` line below is the flag as the stub writes it.
 # RED with spl_lane_issue_attrs removed from the place and discussion ops.
 run AGENT_ID=c-123 BRIEF="$T/brief.md" DESC_COPY="$T/dc.md" LANE_ISSUE_POST=0 DRY_RUN=0
 grep -qx 'Context / Why: make the widget blue (one lane). The why: the brief of lane c-123 and discussion t1 /t/5ea2e615-ca23-451f-9fea-e1b87c369476.' "$T/dc.md.create" &&
@@ -862,25 +869,41 @@ grep -qx 'Traceability anchor: env anchor' "$T/dn2.md.create" &&
 # SPL-8207: the `Type & Priority:` line, right after Traceability anchor: the
 # brief's class and the hub's default priority for it (this op sends none),
 # the brief's own line, or LANE_ISSUE_TYPE_PRIO. RED with its spl_lane_issue_attr call removed.
-tpd='(the default; a priority set on the discussion wins)'
-grep -qx "Type & Priority: Feature, prio 5 $tpd" "$T/dc.md.create" &&
-  [[ "$(grep -A1 '^Traceability anchor:' "$T/dc.md.create" | sed -n 2p)" == 'Type & Priority: '* ]] &&
+grep -qx "Type: Feature" "$T/dc.md.create" &&
+  [[ "$(grep -A1 '^Traceability anchor:' "$T/dc.md.create" | sed -n 2p)" == 'Type: '* ]] &&
   pass "attrs: no line in the brief: Type & Priority is derived, after Traceability anchor (SPL-8207)" || fail "type derived: $(cat "$T/dc.md.create")"
-grep -qx "Type & Priority: Bug, prio 2 $tpd" "$T/db.md.create" &&
+grep -qx "Type: Bug" "$T/db.md.create" &&
   pass "attrs: a Class: bug brief: Type & Priority is Bug, prio 2 (SPL-8207)" || fail "type bug: $(cat "$T/db.md.create")"
-for c in 'alert|Bug, prio 1' 'refactor|Chore, prio 2' 'ci|Chore, prio 5' 'feature|Feature, prio 5' 'bugfix|Feature, prio 5'; do
+for c in 'alert|Bug' 'refactor|Chore' 'ci|Chore' 'feature|Feature' 'bugfix|Feature'; do
   { sed -n 1,2p "$T/brief.md"; printf 'Class: %s\n' "${c%%|*}"; sed -n '3,$p' "$T/brief.md" | grep -v '^Class:'; } >"$T/b-typ.md"
   run AGENT_ID=c-123 BRIEF="$T/b-typ.md" DESC_COPY="$T/dt.md" LANE_ISSUE_POST=0 DRY_RUN=0
-  grep -qx "Type & Priority: ${c#*|} $tpd" "$T/dt.md.create" &&
+  grep -qx "Type: ${c#*|}" "$T/dt.md.create" &&
     pass "attrs: Class: ${c%%|*}: Type & Priority is ${c#*|} (SPL-8207)" || fail "type ${c%%|*}: $(cat "$T/dt.md.create")"
 done
 { sed -n 1,2p "$T/brief.md"; printf -- '- **Type & Priority:** Chore, prio 3\n'; sed -n '3,$p' "$T/brief.md"; } >"$T/b-typ.md"
 run AGENT_ID=c-123 BRIEF="$T/b-typ.md" DESC_COPY="$T/dt.md" LANE_ISSUE_POST=0 DRY_RUN=0
-[[ $rc -eq 0 && "$(grep -c '^Type & Priority:' "$T/dt.md.create")" == 1 ]] && grep -qx 'Type & Priority: Chore, prio 3' "$T/dt.md.create" &&
+[[ $rc -eq 0 ]] && ! grep -q 'Type & Priority' "$T/dt.md.create" && grep -qx 'Type: Chore' "$T/dt.md.create" &&
   pass "attrs: the brief's own Type & Priority line wins, written once (SPL-8207)" || fail "type brief (rc=$rc): $(cat "$T/dt.md.create")"
 run AGENT_ID=c-123 BRIEF="$T/b-typ.md" DESC_COPY="$T/dt2.md" LANE_ISSUE_POST=0 LANE_ISSUE_TYPE_PRIO=$'Bug,\nprio 1' DRY_RUN=0
-grep -qx 'Type & Priority: Bug, prio 1' "$T/dt2.md.create" &&
+grep -qx 'Type: Bug' "$T/dt2.md.create" &&
   pass "attrs: LANE_ISSUE_TYPE_PRIO beats the brief, on one line (SPL-8207)" || fail "type env: $(cat "$T/dt2.md.create")"
+
+# SPL-9355 (spec 135 section 14.4): the 5 values are flags and the description
+# as sent has no line of them. RED before it: the lines were in the description.
+no_line() {  # DESC_COPY: 5 flags, no attribute line
+  [[ -s "$1.desc" && "$(($(wc -l <"$1.create") - $(wc -l <"$1.desc")))" == 5 ]] &&
+    ! grep -qiE '^[[:space:]]*([-*] )?(\*\*)?(Context / Why|Scope & Non-Goals|Acceptance Criteria|Traceability anchor|Type & Priority)(\*\*)?:' "$1.desc"
+}
+no_line "$T/dc.md" && no_line "$T/dw.md" && no_line "$T/dt.md" && grep -q '"make it blue"' "$T/dw.md.desc" &&
+  pass "place: 5 flags, no attribute line in the description, a brief's own line included (SPL-9355)" || fail "place lines: $(cat "$T/dc.md.desc" "$T/dw.md.desc" "$T/dt.md.desc")"
+{ sed -n 1,2p "$T/brief.md"; printf 'Context / Why: -x "the" brief'"'"'s $own\nScope & Non-Goals:\n- the widget\nType & Priority: Bugfix, prio 1\n'; sed -n '3,$p' "$T/brief.md"; } >"$T/b-odd.md"
+run AGENT_ID=c-123 BRIEF="$T/b-odd.md" DESC_COPY="$T/od.md" LANE_ISSUE_POST=0 DRY_RUN=0
+[[ $rc -eq 0 ]] && grep -qx "Context / Why: -x \"the\" brief's \$own" "$T/od.md.create" && grep -q '^Scope & Non-Goals: in scope' "$T/od.md.create" &&
+  grep -qx 'Type: Feature' "$T/od.md.create" && grep -qx -- '- the widget' "$T/od.md.desc" && grep -qx 'Type & Priority: Bugfix, prio 1' "$T/od.md.desc" &&
+  pass "place: a dash and quotes arrive as written; an empty line and a type the hub refuses give the default and stay as text" || fail "odd values (rc=$rc): $(cat "$T/o" "$T/od.md.create")"
+run AGENT_ID=c-123 LANE_ISSUE_KEY=SPL-7 BRIEF="$T/b-odd.md" LANE_ISSUE_CONTEXT=x LANE_ISSUE_POST=0 DRY_RUN=0
+[[ $rc -eq 0 && -s "$T/calls.log" ]] && ! grep -qE '^create|\|--(context|scope|acceptance|anchor|type)\|' "$T/calls.log" &&
+  pass "place: an issue that is only linked keeps its fields" || fail "linked (rc=$rc): $(cat "$T/calls.log")"
 
 # discussion: the first answer files the discussion's issue (owner Q1A).
 run AGENT_ID=c-002 LANE_ISSUE_OP=discussion LANE_ISSUE_TOPIC=5ea2e615-ca23-451f-9fea-e1b87c369476 LANE_ISSUE_TITLE='Evaluate the runner' LANE_ISSUE_TEXT='"is the VM dead?"' LANE_ISSUE_ANSWER=1 LANE_ISSUE_SPEC=csi-spl-doc/specs/135-work-process LANE_ISSUE_EPIC=SPL-1 DESC_COPY="$T/d2.md" DRY_RUN=0
@@ -896,8 +919,9 @@ grep -qx 'Acceptance Criteria: what discussion t1 /t/5ea2e615-ca23-451f-9fea-e1b
   pass "discussion: the issue carries an Acceptance Criteria line from the title and topic (SPL-8205)" || fail "discussion accept: $(cat "$T/d2.md.create")"
 grep -qx 'Traceability anchor: epic SPL-1, spec csi-spl-doc/specs/135-work-process, discussion t1 /t/5ea2e615-ca23-451f-9fea-e1b87c369476' "$T/d2.md.create" &&
   pass "discussion: the issue carries a Traceability anchor line, its epic, spec and topic (SPL-8206)" || fail "discussion anchor: $(cat "$T/d2.md.create")"
-grep -qx "Type & Priority: Chore, prio 5 $tpd" "$T/d2.md.create" &&
+grep -qx "Type: Chore" "$T/d2.md.create" &&
   pass "discussion: an answer's issue carries a Type & Priority line, Chore (SPL-8207)" || fail "discussion type: $(cat "$T/d2.md.create")"
+no_line "$T/d2.md" && pass "discussion: 5 flags, no attribute line in the description (SPL-9355)" || fail "discussion lines: $(cat "$T/d2.md.desc")"
 ! grep -q '^post|.*In progress' "$T/calls.log" &&
   pass "... a discussion's first answer builds nothing: its post-back stays Planned, never In progress (SPL-6912)" || fail "discussion post says In progress: $(cat "$T/calls.log")"
 run AGENT_ID=c-002 LANE_ISSUE_OP=discussion LANE_ISSUE_TOPIC=5ea2e615-ca23-451f-9fea-e1b87c369476 DRY_RUN=0
@@ -1317,8 +1341,9 @@ grep -q '^post|5ea2e615-ca23-451f-9fea-e1b87c369476|0|\*\*Planned, not built yet
   pass "... its topic is told Planned, never In progress" || fail "enqueue post: $(cat "$T/calls.log")"
 grep -qx -- '- Queued as: claude:red-widget, by c-002' "$T/eqd.create" && ! grep -q 'Lane: c-' "$T/eqd.create" && cmp -s "$T/eq.md" "$T/eq.before" && [[ ! -e "$S/c-002/lifetime/issue" ]] &&
   pass "... the description names the row, not a lane; the brief and the dispatcher's own files are untouched" || fail "enqueue desc: $(cat "$T/eqd.create")"
-grep -qx 'Type & Priority: Bug, prio 2' "$T/eqd.create" &&
-  pass "... its Type & Priority is the brief's class and the priority sent to the hub (SPL-8207)" || fail "enqueue type: $(cat "$T/eqd.create")"
+grep -qx 'Type: Bug' "$T/eqd.create" &&
+  pass "... its Type & Priority is the brief's class (SPL-8207)" || fail "enqueue type: $(cat "$T/eqd.create")"
+no_line "$T/eqd" && pass "enqueue: 5 flags, no attribute line in the description (SPL-9355)" || fail "enqueue lines: $(cat "$T/eqd.desc")"
 eq_brief "$T/eq.md" simple_coding "Lane brief: x" 'Issue-Note: the spawn files it ("red widget (again)"); cite the new key'
 eq_run DRY_RUN=0
 grep -q '^create|--title|red widget (again)|' "$T/calls.log" && pass "enqueue: the title is the one Issue-Note: quotes" || fail "enqueue note title: $(head -1 "$T/calls.log")"

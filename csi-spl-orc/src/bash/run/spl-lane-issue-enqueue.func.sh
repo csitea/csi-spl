@@ -32,10 +32,10 @@ spl_lane_issue_enqueue() {
   topic="${LANE_ISSUE_TOPIC:-$(spl_lane_issue_topic "$brief")}"; topic0="$topic"
   topic="${topic:-$(spl_lane_issue_default_topic)}"
   SLI_ORIGIN="$(li_origin_from_brief "$brief" "")"
+  spl_lane_issue_attrs "$brief" "$topic" "$title"
   desc="$(mktemp)" || return 1
   { spl_lane_issue_card '<new>' "$topic" "$brief" 'queued; the lane starts from its brief when a box has room'
-    spl_lane_issue_attrs "$brief" "$topic" "$title"
-    awk 'NR > 1 && /^## / { exit } NR > 1 { n += length($0) + 1; if (n > 1500) exit; print }' "$brief"
+    spl_lane_issue_text "$brief"
     printf '\n- Queued as: %s, by %s\n' "$LANE_ISSUE_PLACEMENT" "$id"
     [[ "$topic" =~ ^[0-9a-f]{8}-[0-9a-f-]{27}$ ]] && printf -- '- Topic: %s\n' "$(spl_lane_issue_link "$topic")"
   } >"$desc"

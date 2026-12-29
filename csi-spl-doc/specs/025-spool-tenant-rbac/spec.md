@@ -878,9 +878,23 @@ that (self-admission, the workspace fence, moderation) stays with 214.
   `auth.signin_refused_access_ended` with the human id, never the address.
 - A sign-in naming no workspace still answers 200: that session is in no
   workspace and reads nothing of it (`TestEndedAdminSessionReadsNothing`).
-- A session opened before the end reads nothing, and a join token the member
-  minted seats no box (410, `TestRedeemRefusesEndedMinter`).
+- A session the member opened before the end reads nothing, and a join token
+  the member minted seats no box, an end of exactly now included (410,
+  `TestRedeemRefusesEndedMinter`).
+- An "act as" session (specs/054) ends with its maker: the clone's
+  seat carries the maker's `access_until`, and a later set, move or clear of
+  the maker's end is written to their live clones. Past it, the clone reads,
+  sends and opens a socket no more, as the ended member
+  (`TestEndedAdminActAsSessionRefused`); the clone still ends at its hour.
+
+What stays open:
+
 - **Accepted limit:** a browser socket opened before the end still receives
   messages until the hub rotates it, `SPOOL_HUB_WS_MAX_LIFE`, 5 minutes.
+- An invite an admin sent before the end still seats its addressee after it.
+- A box already seated with the member's join token stays seated.
+- A hub instance can serve a cached membership for up to 5 seconds after the
+  end (the door cache, `hotCacheTTL`): another instance after an end that was
+  written, any instance when the clock reaches an end set earlier.
 
-<!-- version: 1.7.0 · updated: 2026-12-29 · last-edit: 2026-12-29T10:30:00Z -->
+<!-- version: 1.7.1 · updated: 2026-12-29 · last-edit: 2026-12-29T13:00:00Z -->

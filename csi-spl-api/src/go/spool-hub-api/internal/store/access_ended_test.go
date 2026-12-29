@@ -12,9 +12,10 @@ import (
 
 // SPL-9978: a join token minted before its minter's access ended seats no box
 // after it. CONTROLS: an end still ahead and a minter with no seat there (an
-// operator, a removed member) redeem as before; the refused token stays unused.
+// operator, a removed member) redeem as before; the refused token stays unused
+// and redeems once the end is cleared. An end of exactly now is refused.
 func TestRedeemRefusesEndedMinter(t *testing.T) {
-	ctx, now := context.Background(), time.Now().UTC()
+	ctx, now := context.Background(), time.Now().UTC().Truncate(time.Microsecond)
 	past, future := now.Add(-time.Minute), now.Add(time.Hour)
 	for name, s := range drivers(t) {
 		t.Run(name, func(t *testing.T) {
@@ -29,6 +30,7 @@ func TestRedeemRefusesEndedMinter(t *testing.T) {
 				{"no end", minter, nil, nil},
 				{"end ahead", minter, &future, nil},
 				{"ended", minter, &past, ErrJoinTokenRevoked},
+				{"ends now", minter, &now, ErrJoinTokenRevoked},
 				{"no seat", "HUM-999999999", nil, nil},
 			} {
 				if err := s.(MemberAccess).SetMemberAccessUntil(ctx, tid, minter, c.until); err != nil {
@@ -42,6 +44,15 @@ func TestRedeemRefusesEndedMinter(t *testing.T) {
 				got, err := s.(JoinTokens).RedeemJoinToken(ctx, tid, jt.Hash, jt.BoxID, pubkey(), BoxModeDedicated, now)
 				if !errors.Is(err, c.want) || (err != nil && got.ConsumedAt != nil) {
 					t.Errorf("%s: redeem %v (consumed %v), want %v", c.why, err, got.ConsumedAt, c.want)
+				}
+				if c.want == nil {
+					continue
+				}
+				if err := s.(MemberAccess).SetMemberAccessUntil(ctx, tid, minter, nil); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.(JoinTokens).RedeemJoinToken(ctx, tid, jt.Hash, jt.BoxID, pubkey(), BoxModeDedicated, now); err != nil {
+					t.Errorf("%s: redeem after the end is cleared: %v", c.why, err)
 				}
 			}
 		})

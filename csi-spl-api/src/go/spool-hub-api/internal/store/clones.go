@@ -59,6 +59,10 @@ func cloneDisplayName(target, admin string) string {
 // the target is not an enabled member of the tenant.
 func (s *Postgres) StartClone(ctx context.Context, in CloneStart, now time.Time) (Clone, error) {
 	var cl Clone
+	cols, vals := "", "" // SPL-9978: the clone's seat ends when its maker's seat does
+	if s.hasAccessUntil(ctx) {
+		cols, vals = ", access_until", ", (SELECT access_until FROM tenant_memberships WHERE tenant_id = $1 AND human_id = $5)"
+	}
 	err := s.inTenant(ctx, in.TenantID, func(tx pgx.Tx) error {
 		var role, targetName string
 		var disabled bool
@@ -81,8 +85,8 @@ func (s *Postgres) StartClone(ctx context.Context, in CloneStart, now time.Time)
 			VALUES ($1, true, $2) RETURNING human_id`, name, now).Scan(&clone); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO tenant_memberships (tenant_id, human_id, role, created_at, admitted_by)
-			VALUES ($1, $2, $3, $4, $5)`, in.TenantID, clone, role, now, in.CreatedBy); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO tenant_memberships (tenant_id, human_id, role, created_at, admitted_by`+cols+`)
+			VALUES ($1, $2, $3, $4, $5`+vals+`)`, in.TenantID, clone, role, now, in.CreatedBy); err != nil {
 			return err
 		}
 		// The clone holds the target's whole role set (rdb 0201): the insert's

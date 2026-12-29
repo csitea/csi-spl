@@ -148,8 +148,15 @@ func (s *Postgres) SetMemberAccessUntil(ctx context.Context, tenant, humanID str
 			}
 			at = until.UTC()
 		}
-		_, err = tx.Exec(ctx, `UPDATE tenant_memberships SET access_until = $3::timestamptz
-			WHERE tenant_id = $1 AND human_id = $2`, tenant, humanID, at)
+		if _, err = tx.Exec(ctx, `UPDATE tenant_memberships SET access_until = $3::timestamptz
+			WHERE tenant_id = $1 AND human_id = $2`, tenant, humanID, at); err != nil {
+			return err
+		}
+		// SPL-9978: the live act-as clones this member made end with them; a
+		// cleared end clears theirs, and SweepClones still ends each at its hour.
+		_, err = tx.Exec(ctx, `UPDATE tenant_memberships m SET access_until = $3::timestamptz FROM member_clones c
+			WHERE c.tenant_id = $1 AND c.created_by = $2 AND c.ended_at IS NULL
+			AND m.tenant_id = $1 AND m.human_id = c.clone_hum`, tenant, humanID, at)
 		return err
 	})
 }

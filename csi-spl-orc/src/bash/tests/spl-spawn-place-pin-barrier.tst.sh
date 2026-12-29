@@ -20,6 +20,11 @@
 #   6. a pinned priority 1 row holds a 2 pinned to its box, and no 2 elsewhere;
 #      one with no pin still holds every row
 #   7. the hand claim refuses the rows the placer holds, and no other
+#   8. a reviewed priority 3 landing passes a queued 2, but no 1 pinned to its
+#      box: held there and refused by the claim, with no pin it starts elsewhere.
+#      RED on df73cabbd8. CONTROL: on another box, or with no pinned 1, it starts
+#   9. this box at its window ceiling, the 2 pinned to the least loaded box: a 4
+#      of any vendor starts on the next one. RED on df73cabbd8 for agy, mistral
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -54,12 +59,12 @@ run() {  # CMD: in the placer's shell on box-c
     for f in group_feed brief_fetch brief_missing_warn place_supply place_seat_alarm after_alarm place_dark_alarm place_band_sample; do eval "spl_spawn_$f() { :; }"; done
     for f in replied_close acked_free stalled seat_take preempt_take; do eval "spl_spawn_place_$f() { return 1; }"; done
     for f in paused review_vendor agy away dark after; do eval "spl_spawn_place_${f%_hold}$([[ $f == review_vendor ]] || echo _hold)() { printf %s \"\$1\"; }"; done
-    spl_spawn_place_windows() { echo 3; }; spl_spawn_place_seats() { echo "[]"; }; spl_spawn_place_gap_hold() { return 1; }
+    spl_spawn_place_windows() { echo "${WIN:-3}"; }; spl_spawn_place_agy_state() { printf "box-%s\tin\t\n" a b c; }; spl_spawn_place_seats() { echo "[]"; }; spl_spawn_place_gap_hold() { return 1; }
     spl_spawn_place_pick_out() {  # the first box with room that is not left out, as the real pick names it
       local b x=" ${SPAWN_PLACE_LEAVE_OUT:-} "; cat "$T/pick"
       b="$(awk -v x="$x" "!/not picked|CORDONED/ && \$4 < 9 && !index(x, \" \" \$2 \" \") { print \$2; exit }" "$T/pick")"; echo "pick=${b:-hold} reason=test"; }
     spl_spawn_place_take() {
-      local i b; i="$(jq -r .ask_id <<<"$2")"; [[ "$i" != "${HOLD10:-}" ]] || return 10
+      local i b; i="$(jq -r .ask_id <<<"$2")"; [[ " ${HOLD10:-} " != *" $i "* ]] || return 10
       spl_spawn_place_full_box "$2" || return 10; b="$REPLY"
       [[ -n "$b" ]] || b="$(spl_spawn_place_gap_box "$2")" || return 10
       echo "$i $b" >>"$T/took"; }
@@ -114,6 +119,25 @@ q "$A1" "$A2" "$B2"
 claim "$B2" && ! claim "$A2" && pass "7. a pinned 1: the claim takes the 2 of box-b, refuses the 2 of box-a" || fail "7. claim p1"
 q "$N2" "$P4"
 ! claim "$P4" && pass "7. CONTROL a 2 with no pin refuses the 4" || fail "7. claim control"
+
+# 8. a reviewed landing of priority 3 (SPL-9747) -------------------------------------
+{ box box-a 1; box box-b 10; } >"$T/pick"
+L3A="$(row l3a 3 hand-box-a-l3-land)"; L3B="$(row l3b 3 hand-box-b-l3-land)"; L3="$(row l3 3 l3-land)"
+for s in hand-box-a-l3-land hand-box-b-l3-land l3-land; do echo "PASS, holder GO 0123456789" >>"$T/briefs/$s.md"; done
+q "$A1" "$B2" "$L3A"; HOLD10=a1 tick; is "8. a 1 and a landing pinned to box-a, a 2 queued: the landing waits" ""
+! claim "$L3A" && grep -q "claim refused ask l3a is priority 3" "$T/out" && pass "8. ... and the claim refuses it" || fail "8. claim box-a"
+q "$A1" "$L3A"; HOLD10=a1 tick; is "8. ... with no 2 queued it waits too" ""
+{ box box-a 1; box box-b 2; } >"$T/pick"
+q "$A1" "$B2" "$L3"; HOLD10="a1 b2" tick; is "8. a landing with no pin starts on box-b, never on box-a" "l3 box-b"
+q "$A1" "$B2" "$L3B"; HOLD10="a1 b2" tick; is "8. CONTROL a landing pinned to box-b starts there" "l3b box-b"
+claim "$L3B" && pass "8. CONTROL ... and the claim takes it" || fail "8. claim box-b"
+q "$N2" "$L3A"; HOLD10=n2 tick; is "8. CONTROL no pinned 1: the landing of box-a passes the 2" "l3a box-a"
+
+# 9. this box at its window ceiling (SPL-9352) ----------------------------------------
+{ box box-a 1; box box-b 2; } >"$T/pick"
+for v in agy mistral claude; do
+  q "$A2" "${P4/claude:/$v:}"; WIN=40 HOLD10=a2 tick; is "9. box-c is full: the 4 for $v starts on box-b, not box-a" "p4 box-b"
+done
 
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }

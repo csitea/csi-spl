@@ -880,15 +880,16 @@ spl_spawn_place_pin_line_r() {  # ROW
 # _pb = the boxes of those above it, which every box choice leaves out
 # (spl_spawn_place_failed_hold puts them in _x), or _ph = its own box when that
 # is one of them (its pin; every row's in a home placer): held($b) holds it.
-# A row the barrier never holds (a priority 1 row's prerequisite, _pp, _lp)
-# gets neither. Before, rows pinned to two full boxes held every priority 4 row
+# A row the barrier never holds (a priority 1 row's prerequisite, _pp) gets
+# neither; a landing that passes it (_lp) gets the boxes of the priority 1 rows
+# only. Before, rows pinned to two full boxes held every priority 4 row
 # of a third one at 17 % load (2026-12-29).
 spl_spawn_place_pin_mark() {  # ROWS
   local id slug pb rows own='{}' REPLY PIN_SLUG PIN_KNOWN pins="${SPL_SPAWN_P1_PINS:-}${SPL_SPAWN_TIER_PINS:-}"
   [[ -n "$pins" || "$1" == *'"_pb"'* || "$1" == *'"_ph"'* ]] || { printf '%s' "$1"; return 0; }
   rows="$(jq -c --arg pins "$pins" "$(spl_spawn_place_held_jq)"' ($pins | split("\n") | map(select(. != "") | split("\t"))) as $pins
-    | map(del(._pb, ._ph) | eprio as $p | ([$pins[] | select((.[1] | tonumber) < $p) | .[0]] | unique) as $b
-      | if .state == "queued" and ($b | length) > 0 and (. + {_ph: "x"} | held(5)) then ._pb = $b else . end)' <<<"$1")" || { printf '%s' "$1"; return 0; }
+    | map(del(._pb, ._ph) | (if ._lp then 2 else eprio end) as $p | ([$pins[] | select((.[1] | tonumber) < $p) | .[0]] | unique) as $b
+      | if .state == "queued" and ($b | length) > 0 and (. + {_ph: "x"} | del(._lp) | held(5)) then ._pb = $b else . end)' <<<"$1")" || { printf '%s' "$1"; return 0; }
   while IFS=$'\t' read -r id slug pb; do
     spl_spawn_place_pin_r "$slug"
     [[ -z "$REPLY" || " $pb " != *" $REPLY "* ]] || own="$(jq -c --arg i "$id" --arg b "$REPLY" '.[$i] = $b' <<<"$own")"
@@ -1871,7 +1872,8 @@ spl_spawn_place_full_box() {  # ROW
 # no other box takes (the pick for it, this box left out, names this box, hold,
 # nokind or nothing; agy and mistral are asked with no vendor, as
 # spl_spawn_place_gap_box). Each gets its .place.wait line. Every other
-# unpinned row carries the box the pick named as _b, the launch's SPAWN_BOX.
+# unpinned row carries the box the pick named as _b, the launch's SPAWN_BOX,
+# marked _bf: spl_spawn_place_failed_hold may pick again.
 # When the pick with no vendor names no other box, nothing here: the window
 # hold of spl_spawn_place_no_room holds the line as before. One pick per
 # vendor and seat mark a tick. Prints ROWS minus the held ones.
@@ -1902,7 +1904,7 @@ spl_spawn_place_full_hold() {  # MARKED ROWS
     | "\(.ask_id)\t\(.placement // "" | if test(":") then sub(":.*$"; "") else "" end)\t\(.placement // "" | sub("^[^:]*:"; ""))\t\(._b // "")"' <<<"$1")
   spl_spawn_place_wait_keep held "$(printf '%s\n' "${held[@]}")" "$rx"
   jq -c --argjson h "$(spl_spawn_place_json_ids "${held[@]}")" --argjson to "$to" \
-    '[.[] | select(.ask_id as $i | $h | index($i) | not) | if $to[.ask_id] then ._b = $to[.ask_id] else . end]' <<<"$1"
+    '[.[] | select(.ask_id as $i | $h | index($i) | not) | if $to[.ask_id] then ._b = $to[.ask_id] | ._bf = true else . end]' <<<"$1"
 }
 
 # 3a. The holder's tick on a hold WHY: when spl_spawn_place_preempt paused a

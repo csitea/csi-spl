@@ -1488,6 +1488,8 @@ principle applies for bigger number having of prio jobs" (msg `9edd5141`).
   that box and on no other, whether the box has room or not
   (`spl_spawn_place_pin_mark`): a lower row with no pin starts on another box,
   one pinned to the same box waits, and the hand claim refuses the same rows.
+  A reviewed landing that passes a queued priority 2 row still keeps off the box
+  of a pinned priority 1 row.
 - **What stays.** The Q10 = C / Q12 = C grace time still lets a row past one
   held that long; a priority 1 row's `After:` prerequisites are never held;
   a review seat PRIO-01 lets pass (SPL-9429) is not held. A review seat,

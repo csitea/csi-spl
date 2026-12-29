@@ -32,13 +32,16 @@ spl_spawn_place_land_go() {  # BRIEF
 # a line in SPAWN_PLACE_LAND_PASS; SPAWN_PLACE_LAND_WHY = why the others wait
 # ("<ask8>: <why>", "; " between). After spl_spawn_q_p1_r of ALL; keeps its
 # REPLY. CLAIM 1: ROWS is no placer's line, so nothing starts a priority 1 row
-# first (spl_spawn_place_land_first).
+# first (spl_spawn_place_land_first). A landing pinned to a box where a pinned
+# priority 1 row goes first (SPL_SPAWN_P1_PINS) passes nothing; one with no pin
+# stays off that box (spl_spawn_place_pin_mark, SPL-9956).
 spl_spawn_place_land_pass() {  # ALL ROWS [CLAIM]
   local id slug prio row why p1="${SPL_SPAWN_P1_AHEAD:-}"
   SPAWN_PLACE_LAND_PASS="" SPAWN_PLACE_LAND_WHY=""
   declare -F spl_spawn_q_p1_r >/dev/null || return 0  # the priority 1 rows are not known
   [[ -z "${REPLY:-}" || -n "$p1" ]] || return 0       # nor when the queue could not be read
-  local REPLY
+  # shellcheck disable=SC2034 # spl_spawn_place_pin_r sets them
+  local REPLY PIN_SLUG PIN_KNOWN
   unset SPL_LAND_PICK SPL_LAND_LEFT
   # shellcheck disable=SC2034 # read by spl_spawn_place_land_box and _places
   declare -gA SPL_LAND_PICK=() SPL_LAND_LEFT=()
@@ -47,6 +50,7 @@ spl_spawn_place_land_pass() {  # ALL ROWS [CLAIM]
     spl_spawn_place_brief_r "$slug"
     if ! spl_spawn_place_land_go "$REPLY"; then why="its brief states no PASS and GO"
     elif why="$(spl_spawn_place_land_above "$1" "$2" "$prio")"; then :
+    elif spl_spawn_place_pin_r "$slug"; [[ -n "$REPLY" && $'\n'"${SPL_SPAWN_P1_PINS:-}" == *$'\n'"$REPLY"$'\t'* ]]; then why="a priority 1 row pinned to $REPLY goes first there (SPL-9956)"
     elif [[ -z "$p1" ]]; then why=""
     elif why="$(spl_spawn_place_land_first "$2" "${3:-}")"; then :
     elif spl_spawn_place_land_fits "$row"; then why=""

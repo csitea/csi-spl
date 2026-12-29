@@ -163,7 +163,7 @@ spl_spawn_place_failed_last() {  # LAST
 # where a pinned row of a higher priority goes first (_pb, SPL-9956). Prints ROWS
 # minus the held ones.
 spl_spawn_place_failed_hold() {  # MARKED ROWS
-  local f id vendor slug b own at pb rows why silent held=() rx="^its start failed on |^it goes to [^ ]+, which has not answered|^it stays off "
+  local f id slug b own at pb bf rows why silent held=() rx="^its start failed on |^it goes to [^ ]+, which has not answered|^it stays off "
   f="$(spool_asks_dir)/.place.failed"
   silent="$(spl_spawn_place_failed_silent)"
   [[ -s "$f" || -n "$silent" || "$1" == *'"_x"'* || "$1" == *'"_pb"'* ]] || { spl_spawn_place_wait_keep held "" "$rx"; printf '%s' "$1"; return 0; }
@@ -173,12 +173,12 @@ spl_spawn_place_failed_hold() {  # MARKED ROWS
     | map(del(._x, ._xo) | .ask_id as $i | (._pb // []) as $pb | [$l[] | select(.[0] == $i)] as $o | ([$o[], ($l[] | select(.[4] == "box"))] | map(.[1]) + $quiet + $pb | unique) as $x
       | if ._l and .state == "queued" and ($x | length) > 0 then . + {_x: $x} + (if ($o | length) > 0 then {_xo: ($o | map(.[1] + " (" + .[3] + ")") | join(", "))} else {} end) else . end)' <<<"$1")" ||
     { printf '%s' "$1"; return 0; }
-  while IFS=$'\x1f' read -r id vendor slug b own at pb; do
+  while IFS=$'\x1f' read -r id slug b own at pb bf; do
     [[ -n "$id" ]] || continue
     spl_spawn_place_pin_r "$slug"
-    if [[ -n "$b" && -z "$REPLY" && "$vendor" != agy && "$vendor" != mistral && " $at " == *" $b "* ]]; then
+    if [[ -n "$b" && -z "$REPLY" && "$bf" == true && " $at " == *" $b "* ]]; then
       # only the window ceiling's pick named it (spl_spawn_place_full_hold): pick again
-      b="" rows="$(jq -c --arg i "$id" 'map(if .ask_id == $i then del(._b) else . end)' <<<"$rows")"
+      b="" rows="$(jq -c --arg i "$id" 'map(if .ask_id == $i then del(._b, ._bf) else . end)' <<<"$rows")"
     fi
     b="${b:-$REPLY}"
     if [[ -n "$b" ]]; then
@@ -196,7 +196,7 @@ spl_spawn_place_failed_hold() {  # MARKED ROWS
     spl_spawn_place_wait "$id" "$why"
     do_log "INFO hold: ask ${id:0:8}: $why; it stays queued, the next row goes (SPL-9542)" >&2
     held+=("$id")
-  done < <(jq -r '.[] | select(._x) | [.ask_id, (.placement // "" | sub(":.*$"; "")), (.placement // "" | sub("^[^:]*:"; "")), ._b // "", ._xo // "", (._x | join(" ")), (._pb // [] | join(" "))] | join("\u001f")' <<<"$rows")
+  done < <(jq -r '.[] | select(._x) | [.ask_id, (.placement // "" | sub("^[^:]*:"; "")), ._b // "", ._xo // "", (._x | join(" ")), (._pb // [] | join(" ")), (._bf // false | tostring)] | join("\u001f")' <<<"$rows")
   spl_spawn_place_wait_keep held "$(printf '%s\n' "${held[@]}")" "$rx"
   jq -c --argjson h "$(spl_spawn_place_json_ids "${held[@]}")" '[.[] | select(.ask_id as $i | $h | index($i) | not) | del(._xo)]' <<<"$rows"
 }

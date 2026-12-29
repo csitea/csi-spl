@@ -21,6 +21,13 @@
 #      190, or on a later line, trips it) and the line is built from an
 #      allowlist of tokens, never free text;
 #   N2 a resend of the same msg id writes one line.
+# The follow-ups of that review (SPL-7857), one RED each:
+#   F-N3 a card number, an IBAN (spaced or not), a phone with an area code in
+#      brackets and a hex run of 17 or more trip the scan, no fragment is left;
+#   F-N1 a task id naming ci or a channel, and a brief with a Channel: line,
+#      get no line;
+#   F-N4 a * in the body never lists the files of the current directory;
+#   F-N5 a run killed in the middle of its comment leaves the msg id free.
 # Also: a role seat, a human, the sender itself and any other first word get
 # no line; SPOOL_SEND_ISSUE_LINE=0 turns it off; the key comes from
 # lifetime/issue, else the lane map; no key, no comment.
@@ -88,6 +95,34 @@ home="/""home/someone/x"
 spl_lane_instr_clean "GO see $home"; eq "a hygiene hit (a personal home dir): trips" 1 "$?"
 SPL_LANE_INSTR_WORKFLOW="$T_TMP/none.yml" spl_lane_instr_clean "GO all clean"; eq "no workflow to read the sweep from: trips (fail closed)" 1 "$?"
 
+# ---- F-N3 (SPL-7857): card, IBAN, phone and long hex shapes --------------------
+# the published test card and example IBANs, joined at run time; never a real one
+c4="41""11" c1="11""11"
+card="$c4$c1$c1$c1"
+amex="37""82 822463 10005"
+ib_fi="FI""21 1234 5600 0007 85" ib_gb="GB""29 NWBK 6016 1331 9268 19"
+ib_de="DE""89 3704 0044 0532 0130 00" ib_no="NO""93 8601 1117 947" ib_kz="KZ""86 125K ZT50 0410 0100"
+hex39="$(printf 'ab%.0s' {1..19})c"
+for s in "$card" "$c4 $c1 $c1 $c1" "$c4-$c1-$c1-$c1" "$c4$c1 $c1$c1" "$c4$c1$c1 $c1" "$amex" "${amex// /}" \
+  "$c4 $c1"$'\n'"$c1 $c1" "$ib_fi" "${ib_fi// /}" "${ib_fi// /-}" "${ib_fi,,}" "$ib_gb" "${ib_gb// /}" "$ib_de" "${ib_de// /}" \
+  "$(tr -d ' ' <<<"${ib_de,,}")" "$ib_no" "$ib_kz" "${ib_kz// /}" "+1 (415) 555-1212" "+1 415 555 1212" "+1-(415)-555-1212" \
+  "+358 (0)40 111 4567" "(415) 555-1212" "415 555 1212" "$hex39" "${hex39:0:32}" "${hex39:0:17}" "${hex39^^}"; do
+  spl_lane_instr_clean "GO 02cb4db53b1f: $s"; eq "RED F-N3: ${s//$'\n'/\\n}: scan trips" 1 "$?"
+done
+for s in "GO 02cb4db53b1f: R7 PASS 50/50, 112/112, run 49101490528" "SEND-BACK de12cd34ef56 PASS SPL-7857 W1 N3" \
+  "GO 02cb4db53b1f (msg 5749eb85-1234-4306-8643-496150152273)" "ACCEPTED 2026-12-29T21:40:20Z PR12 PASS, +256 -106" \
+  "QUEUED SPL-7857, 8429cb3f, 12 of 40" "LANDED 02cb4db53b1f, patch-id ${hex39:0:16} unchanged"; do
+  spl_lane_instr_clean "$s"; eq "an everyday instruction stays clean: $s" 0 "$?"
+done
+eq "RED F-N3: a hex run of 16 or more is dropped from the line, not cut" "c-003 -> c-123: GO (msg 3f2a1b4c)" \
+  "$(line c-003 c-123 "$ID" "GO $hex39")"
+eq "RED F-N3: …a 16-hex value too" "c-003 -> c-123: GO (msg 3f2a1b4c)" "$(line c-003 c-123 "$ID" "GO ${hex39:0:16}")"
+
+# ---- F-N4: the line's tokens are split, never globbed --------------------------
+mkdir -p "$T_TMP/glob" && : >"$T_TMP/glob/SPL-99" && : >"$T_TMP/glob/PASS"
+eq "RED F-N4: a * lists no file name of the current directory" "c-003 -> c-123: GO — SPL-1 R7 (msg 3f2a1b4c)" \
+  "$(cd "$T_TMP/glob" && line c-003 c-123 "$ID" "GO SPL-1 * ? SPL-[0-9]* R7")"
+
 # ---- W1: the gate (kind, task) and the lane's brief ---------------------------
 spl_lane_instr_gate c-003 c-123 "$ID" task t1 "GO 02cb4db53b1f"; eq "kind task, a state word to a lane: passes" 0 "$?"
 for k in note result msg blocker; do
@@ -97,7 +132,16 @@ rw="n""ea"  # the retired relay word (SPL-1910), never a literal here
 for t in dispatch-ci-gate lane-secret-rotate "$rw-sweep" "dispatch-$rw"; do
   spl_lane_instr_gate c-003 c-123 "$ID" task "$t" "GO 02cb4db53b1f"; eq "RED W1: task $t: no line" 1 "$?"
 done
-mkdir -p "$SPOOL_ROOT"/{c-301,c-302,c-303,c-304,c-305}/lifetime
+for t in ci-red-fix fix-ci channel-42 owner-channel spool_channel CI-red; do
+  spl_lane_instr_gate c-003 c-123 "$ID" task "$t" "GO 02cb4db53b1f"; eq "RED F-N1: task $t: no line" 1 "$?"
+done
+for t in dispatch-x circuit-7 special-ci2x channeling "$ID"; do
+  spl_lane_instr_gate c-003 c-123 "$ID" task "$t" "GO 02cb4db53b1f"; eq "task $t names neither ci nor a channel: passes" 0 "$?"
+done
+mkdir -p "$SPOOL_ROOT"/{c-301,c-302,c-303,c-304,c-305,c-306,c-307}/lifetime
+for n in 306 307; do echo SPL-1 >"$SPOOL_ROOT/c-$n/lifetime/issue"; done
+printf 'Issue: SPL-1\nChannel: spool-hub\n' >"$SPOOL_ROOT/c-306/lifetime/brief.md"
+printf 'Issue: SPL-1\nChannel: none\n' >"$SPOOL_ROOT/c-307/lifetime/brief.md"
 printf 'Issue: SPL-1\nKind: complex_coding\nIssue-Role: owner\n' >"$SPOOL_ROOT/c-301/lifetime/brief.md"
 printf 'Issue: SPL-1\nIssue-Role: shared\n' >"$SPOOL_ROOT/c-302/lifetime/brief.md"
 printf 'Issue: SPL-1\nKind: secret\n' >"$SPOOL_ROOT/c-303/lifetime/brief.md"
@@ -133,7 +177,12 @@ act() {  # BODY [TO] [KIND] [MSG_ID]: do_spl_lane_instr_line with the desk stubb
     . "$FN"
     spl_lane_issue_life() { echo "$1/$2/lifetime"; }; spl_lane_issue_ws() { :; }
     spl_lane_issue_where() { export ENV=dev TENANT_ID=t1; }; spl_lane_issue_desk() { DESK_AGENT=c-002; }
-    do_spl_issue_comment() { printf '%s|%s|%s\n' "$ISSUE_REF" "$DESK_AGENT" "$ISSUE_BODY" >>"$T_TMP/comments"; return "${COMMENT_RC:-0}"; }
+    do_spl_issue_comment() {
+      [[ -z "${COMMENT_KILL:-}" ]] || kill -s "$COMMENT_KILL" "$BASHPID"
+      [[ -z "${COMMENT_LEFT:-}" ]] || { tail -f /dev/null >/dev/null 2>&1 & echo "$!" >"$COMMENT_LEFT"; }
+      [[ -z "${COMMENT_NEST:-}" ]] || ( COMMENT_NEST="" do_spl_lane_instr_line )
+      printf '%s|%s|%s\n' "$ISSUE_REF" "$DESK_AGENT" "$ISSUE_BODY" >>"$T_TMP/comments"
+      return "${COMMENT_RC:-0}"; }
     LANE_INSTR_FROM=c-003 LANE_INSTR_TO="${2:-c-123}" LANE_INSTR_MSG_ID="${4:-$ID}" LANE_INSTR_BODY="$1" \
       LANE_INSTR_KIND="${3:-task}" DRY_RUN=0 do_spl_lane_instr_line )
   cat "$T_TMP/comments"
@@ -149,10 +198,32 @@ has "…logged withheld" $'c-123\t22222222\t-\twithheld' "$(cat "$SPOOL_ROOT/lan
 eq "RED W1: kind note with a state word: no comment" "" "$(act "GO 02cb4db53b1f" c-123 note 44444444-n1)"
 eq "RED W1: kind result with a state word: no comment" "" "$(act "GO 02cb4db53b1f" c-123 result 44444445-n1)"
 eq "RED W1: a lane whose brief says Issue-Role: shared: no comment" "" "$(act "GO 02cb4db53b1f" c-302 task 55555555-w1)"
+eq "RED F-N1: a brief with Channel: spool-hub: no comment" "" "$(act "GO 02cb4db53b1f" c-306 task 55555556-ch)"
+has "…logged with its reason" $'c-306\t55555556\t-\tskip:a channel' "$(cat "$SPOOL_ROOT/lane-instr-line.log")"
+eq "Channel: none is no channel: one comment" "SPL-1|c-002|c-003 -> c-307: GO 02cb4db53b1f (msg 55555557)" \
+  "$(act "GO 02cb4db53b1f" c-307 task 55555557-ch)"
+spl_lane_instr_lane_skip "$SPOOL_ROOT" c-306 >/dev/null; eq "…and the end post (section 7, same skip) is not affected" 1 "$?"
 eq "RED N2: the same msg id again: no second comment" "" "$(act "GO 02cb4db53b1f: R7 PASS")"
 has "…logged dup" $'c-123\t3f2a1b4c\tSPL-7816\tdup' "$(cat "$SPOOL_ROOT/lane-instr-line.log")"
 eq "a failed comment frees the msg id: a resend tries again" "SPL-7816|c-002|c-003 -> c-123: HOLD (msg 66666666)" \
   "$(COMMENT_RC=1 act "HOLD" c-123 task 66666666-f1 >/dev/null; act "HOLD" c-123 task 66666666-f1)"
+for sig in KILL TERM; do
+  COMMENT_KILL=$sig act "HOLD" c-123 task "88888888-$sig" >/dev/null 2>&1
+  eq "RED F-N5: a run ended by SIG$sig in its comment frees the msg id: a resend writes" \
+    "SPL-7816|c-002|c-003 -> c-123: HOLD (msg 88888888)" "$(act "HOLD" c-123 task "88888888-$sig")"
+  eq "…and only one resend writes" "" "$(act "HOLD" c-123 task "88888888-$sig")"
+done
+# two runs of one msg id at once: the second finds the claim held by the first
+two="$(COMMENT_NEST=1 act "HOLD" c-123 task 99999999-tw)"
+eq "a second run while the first still comments writes nothing" 1 "$(grep -c '99999999' <<<"$two")"
+# a process the comment leaves behind (an ssh master) must not keep the claim
+COMMENT_LEFT="$T_TMP/left.pid" COMMENT_RC=1 act "HOLD" c-123 task bbbbbbbb-bg >/dev/null
+check "a failed comment left a process running" kill -0 "$(cat "$T_TMP/left.pid")"
+eq "RED F-N5: …and it does not hold the msg id: a resend writes" "SPL-7816|c-002|c-003 -> c-123: HOLD (msg bbbbbbbb)" \
+  "$(act "HOLD" c-123 task bbbbbbbb-bg)"
+kill "$(cat "$T_TMP/left.pid")"
+mkdir -p "$SPOOL_ROOT/lane-instr-line.d/aaaaaaaa-old"
+eq "a claim dir of the old code still counts as written" "" "$(act "HOLD" c-123 task aaaaaaaa-old)"
 eq "a note (no state word): no comment" "" "$(act "thanks, all good")"
 eq "a lane with no key: no comment" "" "$(act "GO 02cb4db53b1f" c-777 task 77777777-nk)"
 has "…logged nokey" $'c-777\t77777777\t-\tnokey' "$(cat "$SPOOL_ROOT/lane-instr-line.log")"

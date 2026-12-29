@@ -36,6 +36,8 @@ before(async () => {
     '~/composables/useArchiveUndo': { useArchiveUndo: () => ({ offerUndo: (id, pane) => undos.push([id, pane]) }) },
     '~/composables/useSpoolApi': { useSpoolApi: () => ({ archiveTopic: (id, on) => archiveTopic(id, on) }) },
     '~/composables/errorJournal.mjs': { noteError: () => {} },
+    '~/stores/channel': { useChannelStore: () => ({}) },
+    '~/utils/msg-ai-run': { runAiAction: async () => '' },
   })
 })
 

@@ -9,6 +9,7 @@ import { openingCardId, topicErrorKey } from '~/utils/topic-archive.mjs'
 import { paneOfRow } from '~/utils/reselect-row.mjs'
 import { useArchiveUndo } from '~/composables/useArchiveUndo'
 import { useSpoolApi } from '~/composables/useSpoolApi'
+import { useChannelStore } from '~/stores/channel'
 import { noteError } from '~/composables/errorJournal.mjs'
 import type { useMessageEdit } from '~/composables/useMessageEdit'
 import type { CardMenu } from '~/composables/useCardReactions'
@@ -162,7 +163,7 @@ function messageRowSteps(
   return { onMerge, remove }
 }
 
-/** The AI actions' failure line, and Make an issue, which shows its refusal there. */
+/** The AI actions' failure line, and Make an issue and Shift + I, which show their refusal there. */
 function messageIssueSteps(props: MessageRowProps, closeMenu: CardMenu['close']) {
   const parentDeps = { api: useSpoolApi(), router: useRouter() }
   const localePath = useLocalePath()
@@ -188,7 +189,26 @@ function messageIssueSteps(props: MessageRowProps, closeMenu: CardMenu['close'])
     }
   }
 
-  return { aiError, onAiFail, onMakeIssue }
+  /* SPL-9179: Shift + I runs the menu's Re-incarnate discussion; its code loads
+     on the key. One at a time: a second press while it posts does nothing. */
+  const send = useChannelStore().send
+  let posting = false
+  async function onReincarnate() {
+    if (posting) return
+    posting = true
+    aiError.value = ''
+    try {
+      const { runAiAction } = await import('~/utils/msg-ai-run')
+      aiError.value = await runAiAction('ai-reincarnate', props.msg, { ...parentDeps, localePath, send })
+    } catch (e) {
+      aiError.value = 'feed.msg_menu.ai.failed'
+      noteError({ source: 'ai-reincarnate', message: String(e), error: e })
+    } finally {
+      posting = false
+    }
+  }
+
+  return { aiError, onAiFail, onMakeIssue, onReincarnate }
 }
 
 /** The card a message action acts for: its props, its emit and its edit state. */
@@ -201,8 +221,8 @@ export function useCardMessageActions(
   msgEdit: MsgEdit,
 ) {
   const { onMerge, remove } = messageRowSteps({ props, emit, busy, editing, menu, msgEdit })
-  const { aiError, onAiFail, onMakeIssue } = messageIssueSteps(props, menu.close)
-  return { aiError, onAiFail, onMerge, remove, onMakeIssue }
+  const { aiError, onAiFail, onMakeIssue, onReincarnate } = messageIssueSteps(props, menu.close)
+  return { aiError, onAiFail, onMerge, remove, onMakeIssue, onReincarnate }
 }
 
 /* SPL-3344 (HUM-10 t1 2a9e18c7, msg 3e7fc3b7: "converting a blocker msg

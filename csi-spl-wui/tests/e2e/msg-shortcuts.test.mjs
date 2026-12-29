@@ -14,6 +14,9 @@
 //   - Shift + E in the composer types a capital E and edits nothing
 //   - Shift + F on a reply in the right panel frees that panel's whole
 //     discussion (SPL-9128), as on its topic card in the middle
+//   - Shift + I (SPL-9179) posts Re-incarnate discussion's instruction in the
+//     right panel's topic, from a reply or its heading, and in a middle card's
+//     own topic; two presses at once post it once
 //   - Shift + B on a reply in the topic pane (3rd panel) selects its topic's
 //     first message in the centre list (2nd panel), in view; Shift + U goes
 //     back to that same reply - in the channel view and a direct message
@@ -207,6 +210,14 @@ async function jumpRoundTrip(p, view, opener, reply, listRow) {
   ok(`${view}: Shift + B on the first message does nothing`, (await activeId(p)) === opener, await activeId(p))
 }
 
+/** SPL-9179: how many Re-incarnate instructions the right panel shows that name `task` as the old topic. */
+const rePosts = (p, task) => p.evaluate((task) => [...document.querySelectorAll('.topic article.msg')].filter((e) => /AI action: Re-incarnate discussion/.test(e.textContent || '') && (e.textContent || '').includes(`--from ${task} `)).length, task)
+async function rePostsReach(p, task, n) {
+  for (let i = 0; i < 60 && (await rePosts(p, task)) < n; i++) await sleep(100)
+  await sleep(300)
+  return (await rePosts(p, task)) === n
+}
+
 async function openTopic(p) {
   await p.goto(`${srv.base}/channel/alerts?topic=${TASK}`, { waitUntil: 'networkidle2' })
   await p.waitForSelector('.spool-shell', { timeout: NAV_TIMEOUT })
@@ -256,6 +267,8 @@ try {
   ok('the list names H Hide from flow', helpH === 'Hide from flow', helpH)
   const helpF = await p.$eval('[data-testid=msg-shortcuts-help-F]', (e) => e.textContent.trim()).catch(() => '')
   ok('the list names F Free up resources', helpF === 'Free up resources', helpF)
+  const helpI = await p.$eval('[data-testid=msg-shortcuts-help-I]', (e) => e.textContent.trim()).catch(() => '')
+  ok('the list names I Re-incarnate discussion', helpI === 'Re-incarnate discussion', helpI)
   await p.keyboard.press('Escape')
   ok('Esc closes the list', await until(p, (s) => !document.querySelector(s), help, 4000))
 
@@ -313,6 +326,10 @@ try {
     const valF = await p.evaluate(() => document.activeElement?.value ?? '')
     await sleep(300)
     ok('Shift + F in the composer types F and triggers no free-up toast', /F$/.test(valF) && !(await has(p, '[data-testid=topic-bulk-toast-text]')), valF)
+    await shiftKey(p, 'I')
+    const valI = await p.evaluate(() => document.activeElement?.value ?? '')
+    await sleep(300)
+    ok('Shift + I in the composer types I and posts nothing', /I$/.test(valI) && (await rePosts(p, TASK)) === 0, valI)
     await p.evaluate(() => { const b = document.activeElement; if (b && 'value' in b) { b.value = ''; b.dispatchEvent(new Event('input', { bubbles: true })) } b?.blur() })
   }
 
@@ -352,6 +369,25 @@ try {
   await p.click('[data-testid=topic-bulk-toast-close]').catch(() => {})
   ok('the free-up toast is dismissed before Shift + A', await until(p, (s) => !document.querySelector(s), '[data-testid=topic-bulk-toast]', 5000))
 
+  /* ---- SPL-9179 (owner t1 0ee43db4, msg fa4c4092): Shift + I re-incarnates the discussion ---- */
+  ok('Shift + I: a reply in the right panel is selected', await select(p, card(R1)))
+  await shiftKey(p, 'I')
+  ok('Shift + I on a reply posts the re-incarnate instruction for the panel\'s discussion', await rePostsReach(p, TASK, 1), await rePosts(p, TASK))
+  ok('... titled after the topic, not the reply', await p.evaluate(() => [...document.querySelectorAll('.topic article.msg')].some((e) => /AI action: Re-incarnate discussion/.test(e.textContent) && /titled shortcuts topic starter \d{4}-\d{2}-\d{2}/.test(e.textContent.replace(/\s+/g, ' ')))))
+  ok('... and the focus stays on the reply', (await activeId(p)) === R1, await activeId(p))
+  ok('Shift + I: the panel\'s heading is selected', await select(p, '.topic [data-test=topic-heading]'))
+  await p.evaluate(() => { for (let i = 0; i < 2; i++) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'I', code: 'KeyI', shiftKey: true, bubbles: true, cancelable: true })) })
+  ok('Shift + I on the panel\'s heading posts it too, once for two presses at once', await rePostsReach(p, TASK, 2), await rePosts(p, TASK))
+  ok('Shift + I: a middle topic card is selected', await select(p, midCard(T2)))
+  await shiftKey(p, 'I')
+  await sleep(500)
+  ok('Shift + I on a middle card posts nothing in the open panel\'s other topic', (await rePosts(p, TASK)) === 2, await rePosts(p, TASK))
+  await select(p, midCard(T2))
+  await p.keyboard.press('Enter')
+  ok('... it posts in that card\'s own topic', await rePostsReach(p, T2, 1), await rePosts(p, T2))
+  const reKeys = await menuKeys(p, midCard(T2))
+  ok('the topic card menu shows ⇧I on Re-incarnate discussion', reKeys && reKeys['msg-menu-key-ai-reincarnate'] === '⇧I', reKeys)
+
   /* ---- Shift + A archives the selected middle card ---- */
   ok('the middle card to archive is there', await until(p, visible, midCard(T2), 6000))
   ok('the middle card is selected', await select(p, midCard(T2)))
@@ -376,7 +412,11 @@ try {
   await select(p, card(R1))
   await shiftKey(p, 'B')
   await sleep(400)
+  const offBefore = await rePosts(p, TASK)
   ok('off: Shift + B moves nothing', (await activeId(p)) === R1, await activeId(p))
+  await shiftKey(p, 'I')
+  await sleep(500)
+  ok('off: Shift + I posts nothing', (await rePosts(p, TASK)) === offBefore, { offBefore, now: await rePosts(p, TASK) })
   await shiftKey(p, '?')
   await sleep(400)
   ok('off: Shift + ? opens no list', !(await has(p, help)))

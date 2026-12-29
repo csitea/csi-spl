@@ -6,8 +6,9 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  FLOW_LINE_ACTIONS, FLOW_SHORTCUTS, ISSUE_SHORTCUTS, MSG_SHORTCUTS, NAV_SHORTCUTS, backJump, issueShortcutFor, issueShortcutHint, issueShortcutItem, issueShortcutsSection, flowShortcutFor, flowShortcutHint, flowShortcutItem, flowShortcutsSection, inTypingOrOverlay, listRowFor, mdCell, messageShortcutsSection, offeredItems, parentJump, replyBack, shortcutFor, shortcutHint, shortcutItem, shortcutsOn,
+  FLOW_LINE_ACTIONS, FLOW_SHORTCUTS, ISSUE_SHORTCUTS, MSG_SHORTCUTS, NAV_SHORTCUTS, backJump, canReincarnate, issueShortcutFor, issueShortcutHint, issueShortcutItem, issueShortcutsSection, flowShortcutFor, flowShortcutHint, flowShortcutItem, flowShortcutsSection, inTypingOrOverlay, listRowFor, mdCell, messageShortcutsSection, offeredItems, parentJump, replyBack, shortcutFor, shortcutHint, shortcutItem, shortcutsOn,
 } from '../../src/utils/msg-shortcuts.mjs'
+import { aiMenuItems } from '../../src/utils/msg-ai-actions.mjs'
 import { dropQtoStamp } from '../../src/node/help/sync-help.mjs'
 
 const WUI = join(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -225,6 +226,53 @@ describe('hints, the setting, the catalogue', () => {
         assert.equal(typeof v, 'string', `${f}: ${k}`)
       }
     }
+  })
+})
+
+/* SPL-9179 (HUM-10 t1 0ee43db4, msg fa4c4092; spec 081 FR-019) */
+describe('Shift + I is Re-incarnate discussion (SPL-9179)', () => {
+  const T = '0ee43db4-fad2-4ac1-8187-b38224803029'
+  const opener = { msg_id: T, task_id: T, is_parent: 1, from: 'HUM-1', from_box: 'box-wui', body: 'x' }
+
+  it('runs ai-reincarnate only on a card that says it is offered', () => {
+    assert.deepEqual(shortcutFor(shift('I')), { type: 'action', key: 'I' })
+    assert.equal(shortcutItem('I', offeredItems({ reincarnate: true })), 'ai-reincarnate')
+    assert.equal(shortcutItem('I', offeredItems({ reincarnate: false, editable: true })), '')
+    assert.equal(shortcutItem('I', offeredItems({})), '')
+    assert.equal(shortcutHint('ai-reincarnate'), '⇧I')
+    assert.equal(shortcutHint('ai-debate'), '')
+  })
+
+  it('canReincarnate is the card menu\'s own rule (msg-ai-actions.mjs aiMenuItems)', () => {
+    const table = [
+      [opener, true],
+      [{ ...opener, from: 'c-004' }, true],
+      [{ ...opener, is_parent: '1' }, true],
+      [{ ...opener, task_id: '', parent_task_id: T }, true],
+      [{ ...opener, is_parent: 0 }, false],
+      [{ ...opener, is_parent: undefined }, false],
+      [{ ...opener, pending: true }, false],
+      [{ ...opener, msg_id: '' }, false],
+      [{ ...opener, task_id: '' }, false],
+      [{ ...opener, from: '' }, false],
+      [null, false], ['x', false],
+    ]
+    for (const [m, want] of table) {
+      assert.equal(canReincarnate(m), want, JSON.stringify(m))
+      assert.equal(aiMenuItems(m).some((it) => it.id === 'ai-reincarnate'), want, `menu: ${JSON.stringify(m)}`)
+    }
+  })
+
+  it('follows the typing, overlay, phone, setting and modifier guards; Issue and Flow do not map I', () => {
+    assert.equal(shortcutFor(shift('I'), { enabled: false }), null)
+    assert.equal(shortcutFor(shift('I'), { phone: true }), null)
+    assert.equal(shortcutFor(shift('I'), { overlayOpen: true }), null)
+    assert.equal(shortcutFor(shift('I', { target: el('textarea') })), null)
+    assert.equal(shortcutFor(shift('I', { ctrlKey: true })), null, 'Ctrl + Shift + I stays the browser\'s')
+    assert.equal(shortcutFor(shift('I', { repeat: true })), null, 'a held key posts once')
+    assert.equal(shortcutFor(key('i')), null, 'plain i is no shortcut')
+    assert.equal(issueShortcutFor(shift('I')), null)
+    assert.equal(flowShortcutFor(shift('I')), null)
   })
 })
 

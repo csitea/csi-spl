@@ -38,11 +38,16 @@
 // runs Free up resources on a live topic card the viewer may archive, using
 // topic-pause's gate so topic-free.mjs stays off the first screen.
 //
+// Shift + I (SPL-9179, HUM-10 t1 0ee43db4, msg fa4c4092; spec 081 FR-019)
+// runs the AI action Re-incarnate discussion on a topic card, from the middle
+// pane or from anywhere in that topic's right panel.
+//
 // ArrowUp / ArrowDown and j / k move the selection; Shift + ? lists the keys.
 // The key map and the matching rules live here so node can test them; the
 // listener is composables/useMsgShortcuts.ts.
 import { msgMenuItems } from './msg-menu.mjs'
 import { inTypingOrOverlay } from './msg-shortcuts-core.mjs'
+import { typedByAuthor } from './typed-by.mjs'
 
 // SPL-7606: the switch and the field check live in msg-shortcuts-core.mjs
 // (first-screen code reads them there); named here too for every other importer.
@@ -66,6 +71,7 @@ export const MSG_SHORTCUTS = Object.freeze([
   { key: 'C', items: ['copy'], labelKey: 'feed.msg_menu.copy_link' },
   { key: 'L', items: ['topic-loops'], labelKey: 'feed.msg_menu.topic_loops' },
   { key: 'F', items: ['topic-free'], labelKey: 'feed.shortcuts.free_up' },
+  { key: 'I', items: ['ai-reincarnate'], labelKey: 'feed.msg_menu.ai.reincarnate' },
   { key: 'N', items: ['add-to-note'], labelKey: 'feed.msg_menu.add_to_note' },
   { key: 'K', items: ['kind'], labelKey: 'feed.msg_menu.kind' },
   { key: 'X', items: ['make-task'], labelKey: 'feed.msg_menu.make_task' },
@@ -131,7 +137,7 @@ export function shortcutFor(ev, { enabled = true, phone = false, overlayOpen = f
  * (MessageMenu's props), enabled ones only: the desktop menu and the phone
  * sheet together.
  *
- * @param {Parameters<typeof msgMenuItems>[0]} flags
+ * @param {Parameters<typeof msgMenuItems>[0] & { reincarnate?: boolean }} flags
  * @returns {Set<string>}
  */
 export function offeredItems(flags) {
@@ -143,7 +149,21 @@ export function offeredItems(flags) {
   /* SPL-7655 (spec 186 7.1.9): Free up resources shares topic-pause's exact gate
      (desktop live allowed topic card) without pulling topic-free.mjs into core. */
   if (ids.has('topic-pause')) ids.add('topic-free')
+  /* SPL-9179: the AI actions group is the lazy menu's own (msg-ai-actions.mjs); the card says it (canReincarnate) */
+  if (f.reincarnate) ids.add('ai-reincarnate')
   return ids
+}
+
+/**
+ * SPL-9179: would `msg`'s menu offer Re-incarnate discussion? The rule of
+ * msg-ai-actions.mjs aiMenuItems for a stored topic card, said here because
+ * that module stays off the first screen; msg-shortcuts.test.mjs holds the
+ * two equal.
+ * @param {unknown} msg
+ */
+export function canReincarnate(msg) {
+  const m = msg && typeof msg === 'object' ? /** @type {Record<string, any>} */ (msg) : null
+  return Boolean(m && !m.pending && Number(m.is_parent) === 1 && m.msg_id && (m.task_id || m.parent_task_id) && typedByAuthor(m).id)
 }
 
 /**

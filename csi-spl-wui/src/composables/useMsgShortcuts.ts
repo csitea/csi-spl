@@ -21,7 +21,7 @@ import { useTopicStore } from '~/stores/topic'
 import { usePhone } from '~/composables/useTouchUi'
 import { useMsgShortcutsHelp } from '~/composables/useMsgShortcutsHelp'
 import { offeredItems, shortcutFor, shortcutsOn } from '~/utils/msg-shortcuts.mjs'
-import { cardEnterAction, shortcutAction, wantsPanelCard, wantsPaneFree } from '~/utils/msg-shortcuts-dispatch.mjs'
+import { cardEnterAction, paneTopicItem, shortcutAction, wantsPanelCard } from '~/utils/msg-shortcuts-dispatch.mjs'
 import { OVERLAY_OPEN, PANEL, TOPIC_PANE, backToPane, holdPanelFocus, intoPane, jumpInTopic, stepFeedSelection } from '~/utils/msg-shortcuts-dom.mjs'
 import { COMPOSER_FOCUS_EVENT } from '~/utils/touch-ui'
 import type { Ref } from 'vue'
@@ -78,22 +78,25 @@ function kindCardInPanel(): HTMLElement | null {
   return [...panel.querySelectorAll<HTMLElement>('article.msg')].find(visible) || null
 }
 
-/* SPL-9128 (owner t1 b03670ea, msg 134238fe): Shift + F in the topic pane
-   frees the pane's whole discussion. `from` is the target card, else the
-   focused element, else (focus on <body>) the selected pane. When it is in
-   the pane and its card does not offer Free up resources, the key goes to
-   the pane's card that does: its opening card (LiveFeed gives only that one
-   the topic menu), under that card's own gate. null = the key stays put. */
-function paneFreeCard(hit: Parameters<typeof wantsPaneFree>[0], card: HTMLElement | null, active: HTMLElement | null): HTMLElement | null {
-  const entry = card ? cards.get(card) : undefined
+/** Does this card offer `item` as a topic card (its menu carries the topic locks)? A later level-1 line of a pane does not. */
+function offersAsTopic(entry: CardEntry | undefined, item: string): boolean {
+  const flags = entry?.flags()
+  return Boolean(flags?.locks && offeredItems(flags).has(item))
+}
+
+/* SPL-9128 (owner t1 b03670ea, msg 134238fe), SPL-9179 (t1 0ee43db4, msg
+   fa4c4092): Shift + F and Shift + I in the topic pane act on the pane's
+   whole discussion. `from` is the target card, else the focused element, else
+   (focus on <body>) the selected pane. When it is in the pane and its card
+   does not offer the item, the key goes to the pane's card that does: its
+   opening card (LiveFeed gives only that one the topic menu), under that
+   card's own gate. null = the key stays put. */
+function paneTopicCard(hit: Parameters<typeof paneTopicItem>[0], card: HTMLElement | null, active: HTMLElement | null): HTMLElement | null {
   const from = card || (active && active !== document.body ? active : document.querySelector<HTMLElement>(`${TOPIC_PANE}[data-selected="true"]`))
   const pane = from?.closest<HTMLElement>(TOPIC_PANE) || null
-  const offersFree = () => Boolean(entry && offeredItems(entry.flags()).has('topic-free'))
-  if (!pane || !wantsPaneFree(hit, { inTopicPane: true, offersFree })) return null
-  return [...pane.querySelectorAll<HTMLElement>('article.msg')].find((el) => {
-    const e = cards.get(el)
-    return Boolean(e && !e.busy() && offeredItems(e.flags()).has('topic-free'))
-  }) || null
+  const item = paneTopicItem(hit, { inTopicPane: Boolean(pane), offers: (id) => offersAsTopic(card ? cards.get(card) : undefined, id) })
+  if (!pane || !item) return null
+  return [...pane.querySelectorAll<HTMLElement>('article.msg')].find((el) => !cards.get(el)?.busy() && offersAsTopic(cards.get(el), item)) || null
 }
 
 /** The topic's first message when the feed does not hold it: the open topic's root, else the task id. */
@@ -154,7 +157,7 @@ function onKeydown(ev: KeyboardEvent) {
      heading rather than the card. */
   if (wantsPanelCard(hit, Boolean(card))) card = kindCardInPanel()
   const origin = card || active
-  const opener = paneFreeCard(hit, card, active)
+  const opener = paneTopicCard(hit, card, active)
   if (opener) card = opener
   const entry = card ? cards.get(card) : undefined
   const topicRow = entry ? null : active?.closest?.<HTMLElement>('a.topic-row') || null

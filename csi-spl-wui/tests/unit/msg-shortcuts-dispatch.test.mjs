@@ -3,7 +3,7 @@
 // Run: node tests/unit/msg-shortcuts-dispatch.test.mjs
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { cardEnterAction, shortcutAction, wantsPanelCard, wantsPaneFree } from '../../src/utils/msg-shortcuts-dispatch.mjs'
+import { cardEnterAction, paneTopicItem, shortcutAction, wantsPanelCard } from '../../src/utils/msg-shortcuts-dispatch.mjs'
 
 const enter = (over = {}) => ({ key: 'Enter', defaultPrevented: false, ...over })
 const cardIn = (over = {}) => ({ on: true, overlayOpen: false, isCard: true, inTopicPane: false, inMain: true, busy: false, ...over })
@@ -115,25 +115,30 @@ describe('shortcutAction: a matched shortcut -> what the listener does', () => {
   })
 })
 
-/* SPL-9128 (owner t1 b03670ea, msg 134238fe): Shift + F in the right panel frees its whole discussion */
-describe('wantsPaneFree: Shift + F in the topic pane goes to its opening card', () => {
-  const F = { type: 'action', key: 'F' }
-  it('a reply (or no card) in the pane: the key goes to the opening card', () => {
-    assert.equal(wantsPaneFree(F, { inTopicPane: true, offersFree: false }), true)
-    assert.equal(wantsPaneFree(F, { inTopicPane: true, offersFree: () => false }), true)
-  })
-  it('a card that offers Free up itself keeps the key (the opening card, the middle pane)', () => {
-    assert.equal(wantsPaneFree(F, { inTopicPane: true, offersFree: true }), false)
-    assert.equal(wantsPaneFree(F, { inTopicPane: true, offersFree: () => true }), false)
-  })
-  it('outside the pane the middle pane rule is unchanged', () => {
-    assert.equal(wantsPaneFree(F, { inTopicPane: false, offersFree: false }), false)
-  })
-  it('only Shift + F, and the card menu is read only for it', () => {
+/* SPL-9128 (owner t1 b03670ea, msg 134238fe): Shift + F in the right panel frees its whole discussion;
+   SPL-9179 (t1 0ee43db4, msg fa4c4092): Shift + I re-incarnates it */
+describe('paneTopicItem: Shift + F / I in the topic pane goes to its opening card', () => {
+  const none = () => false
+  for (const [key, item] of [['F', 'topic-free'], ['I', 'ai-reincarnate']]) {
+    const hit = act(key)
+    it(`Shift + ${key}: a reply (or no card) in the pane: the key goes to the opening card`, () => {
+      assert.equal(paneTopicItem(hit, { inTopicPane: true, offers: none }), item)
+    })
+    it(`Shift + ${key}: a topic card that offers its own item keeps the key`, () => {
+      assert.equal(paneTopicItem(hit, { inTopicPane: true, offers: (id) => id === item }), '')
+    })
+    it(`Shift + ${key}: offering only the other key's item does not keep it`, () => {
+      assert.equal(paneTopicItem(hit, { inTopicPane: true, offers: (id) => id !== item }), item)
+    })
+    it(`Shift + ${key}: outside the pane the middle pane rule is unchanged`, () => {
+      assert.equal(paneTopicItem(hit, { inTopicPane: false, offers: none }), '')
+    })
+  }
+  it('no other key, and the card menu is read only for these', () => {
     let read = 0
-    const offersFree = () => { read++; return false }
-    for (const hit of [{ type: 'action', key: 'A' }, { type: 'step', step: 1 }, { type: 'help' }, null]) {
-      assert.equal(wantsPaneFree(hit, { inTopicPane: true, offersFree }), false)
+    const offers = () => { read++; return false }
+    for (const hit of [act('A'), act('L'), { type: 'step', step: 1 }, { type: 'help' }, null]) {
+      assert.equal(paneTopicItem(hit, { inTopicPane: true, offers }), '')
     }
     assert.equal(read, 0)
   })

@@ -1172,7 +1172,7 @@ answer to form `2aa904ee` (msg `be784a9c`).
   SPL-7655; in the right panel, with a reply selected, the focus elsewhere
   in the panel or the panel itself selected, `Shift + F` frees that panel's
   whole discussion: it runs the panel's opening card's item under that
-  card's gate, `msg-shortcuts-dispatch.mjs` `wantsPaneFree`, SPL-9128,
+  card's gate, `msg-shortcuts-dispatch.mjs` `paneTopicItem`, SPL-9128,
   owner t1 `b03670ea` msg `134238fe`) and **Close lanes**, disabled with the pause's reason for a
   viewer the archive setting does not allow, absent while the topic is
   paused (the pause already frees it); then **Close** and **Discard**,

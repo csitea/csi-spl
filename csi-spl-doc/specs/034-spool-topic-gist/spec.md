@@ -135,7 +135,9 @@ old topic is archived at the end (OQ-R4 B).
    `ai-reincarnate`, key `reincarnate`), mode `post` like Debate or Spec: no
    parallel mechanism. It is offered on topic level only: a topic row
    (`ai_kind: topic`) and a topic's opening card (`is_parent = 1`); never on
-   a level-2 line or an issue.
+   a level-2 line or an issue. On a desktop `Shift + I` runs it on the
+   selected topic card, or on the right panel's whole discussion
+   ([081](../081-command-palette-and-pane-keys/spec.md) FR-019, SPL-9179).
 2. **The ask.** The pick posts, as the member's reply in the old topic, the
    instruction the dispatcher desk reads (as every AI action post):
    `**AI action: Re-incarnate discussion** (ai-action=reincarnate): ...`. It

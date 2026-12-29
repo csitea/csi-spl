@@ -104,6 +104,7 @@ These keys act on the **selected message**. They work on a desktop. Turn them of
 | **`Shift + C`** | Selected message, desktop | Copy link |
 | **`Shift + L`** | Selected message, desktop | Discussion loops… |
 | **`Shift + F`** | Selected message, desktop | Free up resources |
+| **`Shift + I`** | Selected message, desktop | Re-incarnate discussion |
 | **`Shift + N`** | Selected message, desktop | Add to note |
 | **`Shift + K`** | Selected message, desktop | Change kind |
 | **`Shift + X`** | Selected message, desktop | Make it a task |
@@ -113,7 +114,7 @@ These keys act on the **selected message**. They work on a desktop. Turn them of
 
 ## 8. When these keys stay quiet
 
-A message shortcut runs only when that menu item would be offered for the selected message. **`Shift + R`** opens the selected message's menu. **`Shift + B`** works on a reply in the topic pane on the right: it selects that topic's first message in the list in the middle (the channel's or the direct messages' card, or the topic's row in the topic view) and scrolls it into view. When the list does not show that topic, it selects the topic's first message in the topic pane instead, reading older replies in when that message is not loaded. **`Shift + U`** on that first message selects the reply you came from again, in the panel it was in, or the topic's latest reply when you did not come from one. On a topic's first message, or a message with no topic, **`Shift + B`** does nothing. It does nothing while you are typing, while a menu or a dialog is open, or while Ctrl, Cmd or Alt is held, and it does nothing on a phone. **`Shift + ?`** opens this list.
+A message shortcut runs only when that menu item would be offered for the selected message. **`Shift + R`** opens the selected message's menu. **`Shift + F`** and **`Shift + I`** act on a whole discussion: on the selected topic card in the middle, or, with anything in the topic pane on the right selected, on the discussion that pane shows. **`Shift + I`** posts the request for the new discussion at once, as the menu item does. **`Shift + B`** works on a reply in the topic pane on the right: it selects that topic's first message in the list in the middle (the channel's or the direct messages' card, or the topic's row in the topic view) and scrolls it into view. When the list does not show that topic, it selects the topic's first message in the topic pane instead, reading older replies in when that message is not loaded. **`Shift + U`** on that first message selects the reply you came from again, in the panel it was in, or the topic's latest reply when you did not come from one. On a topic's first message, or a message with no topic, **`Shift + B`** does nothing. It does nothing while you are typing, while a menu or a dialog is open, or while Ctrl, Cmd or Alt is held, and it does nothing on a phone. **`Shift + ?`** opens this list.
 
 ## 9. Release notes
 

@@ -70,20 +70,31 @@ export function shortcutAction(hit, s) {
 }
 
 /**
+ * The keys that act on the topic pane's whole discussion, whatever is
+ * selected in the pane, and the menu item each runs.
+ * @type {Readonly<Record<string, string>>}
+ */
+const PANE_TOPIC_ITEMS = Object.freeze({ F: 'topic-free', I: 'ai-reincarnate' })
+
+/**
  * SPL-9128 (owner HUM-10, t1 b03670ea, msg 134238fe): "Free-up resources
  * Shift + F , should work also when the right panel is selected for the whole
- * discussion which is on the right panel". Shift + F pressed in the topic pane
- * (the 3rd panel: a reply selected, the focus elsewhere in the pane, or the
- * pane itself selected) frees the pane's whole discussion: the listener runs
- * the pane's opening card's Free up resources, under that card's own gate
- * (offeredItems: a live topic the viewer may archive). True when the key goes
- * to that card: the target card does not offer the item itself (a card that
- * does keeps it, as in the middle pane).
+ * discussion which is on the right panel"; SPL-9179 (t1 0ee43db4, msg
+ * fa4c4092): the same for Shift + I, Re-incarnate discussion. Such a key
+ * pressed in the topic pane (the 3rd panel: a reply selected, the focus
+ * elsewhere in the pane, or the pane itself selected) acts on the pane's
+ * whole discussion: the listener runs the item of the pane's opening card,
+ * under that card's own gate (offeredItems). Returns that item's id when the
+ * key goes to that card, '' when it stays put: another key, outside the pane,
+ * or the target card is a topic card that offers the item itself (as in the
+ * middle pane).
  * @param {{ type: string, key?: string } | null} hit shortcutFor's answer
- * `offersFree` may be a function, read only for a Shift + F in the pane.
- * @param {{ inTopicPane: boolean, offersFree: boolean | (() => boolean) }} s
+ * `offers(item)`: does the target card offer it as a topic card; read only
+ * for such a key in the pane.
+ * @param {{ inTopicPane: boolean, offers: (item: string) => boolean }} s
+ * @returns {string}
  */
-export function wantsPaneFree(hit, s) {
-  if (hit?.type !== 'action' || hit.key !== 'F' || !s?.inTopicPane) return false
-  return !(typeof s.offersFree === 'function' ? s.offersFree() : s.offersFree)
+export function paneTopicItem(hit, s) {
+  const item = hit?.type === 'action' && s?.inTopicPane ? PANE_TOPIC_ITEMS[hit.key || ''] || '' : ''
+  return item && !s.offers(item) ? item : ''
 }

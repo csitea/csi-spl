@@ -2329,7 +2329,8 @@ declare module '~/utils/msg-shortcuts.mjs' {
     ev: unknown,
     ctx?: { enabled?: boolean, phone?: boolean, overlayOpen?: boolean },
   ): { type: 'action', key: string } | { type: 'step', step: 1 | -1 } | { type: 'help' } | null
-  export function offeredItems(flags?: Parameters<typeof import('~/utils/msg-menu.mjs').msgMenuItems>[0]): Set<string>
+  export function offeredItems(flags?: Parameters<typeof import('~/utils/msg-menu.mjs').msgMenuItems>[0] & { reincarnate?: boolean }): Set<string>
+  export function canReincarnate(msg: unknown): boolean
   export function shortcutItem(key: string, offered: Set<string> | string[]): string
   export type FeedRow = { id: string, task: string, opener: boolean, ts?: string }
   export function parentJump(rows: readonly FeedRow[], fromId: string, fallbackId?: string): { parent: string, held: boolean } | null
@@ -2355,7 +2356,7 @@ declare module '~/utils/msg-shortcuts-dispatch.mjs' {
     s: { on: boolean, overlayOpen: boolean, isCard: boolean, inTopicPane: boolean, inMain: boolean, busy: boolean },
   ): 'composer' | 'into-pane' | null
   export function wantsPanelCard(hit: { type: string, key?: string } | null, hasCard: boolean): boolean
-  export function wantsPaneFree(hit: { type: string, key?: string } | null, s: { inTopicPane: boolean, offersFree: boolean | (() => boolean) }): boolean
+  export function paneTopicItem(hit: { type: string, key?: string } | null, s: { inTopicPane: boolean, offers: (item: string) => boolean }): string
   export type KeyAction = { do: 'help' } | { do: 'step', step: number } | { do: 'menu' }
     | { do: 'row-menu' } | { do: 'row-back' } | { do: 'jump', key: 'U' | 'B' } | { do: 'run', id: string }
   export function shortcutAction(

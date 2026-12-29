@@ -664,6 +664,7 @@ import { useCardMove, useCardMoveFlags } from '~/composables/useCardMove'
 import { useCardTouchLift } from '~/composables/useCardTouchLift'
 import { useCardClick, useCardRowPointer } from '~/composables/useCardPointer'
 import { useCardKeys } from '~/composables/useCardKeys'
+import { canReincarnate } from '~/utils/msg-shortcuts.mjs'
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { noteError } from '~/composables/errorJournal.mjs'
 import { useChannelStore } from '~/stores/channel'
@@ -918,6 +919,8 @@ const paneArchiveReply = computed(() => inPane.value && !props.topicMenu && show
 /* SPL-6205: a topic card of a channel / lobby feed (not inside an open topic) exports its whole topic */
 const topicPdf = computed(() => Boolean(props.topicMenu) && !inPane.value && Boolean(props.msg.task_id))
 const showTopicLoops = computed(() => Boolean(props.topicMenu) && !opening.value && mayArchiveTopic(props.msg, editorId.value, access.me))
+/* SPL-9179: Shift + I, where the menu's AI actions group offers Re-incarnate discussion */
+const reincarnatable = computed(() => !props.mirrored && canReincarnate(props.msg))
 const loopsOpen = ref(false)
 /* spec 185 F3 (plan H1 A): Forward… on every desktop card; disabled with the reason when there is nowhere to post */
 const forwardOpen = ref(false)
@@ -935,7 +938,7 @@ const { titleOnly, linkPreviews, title, titleParts, titleText } = useCardTitle(p
 const { clipOn, userPx, clipped, clipStyle, startGrip, onGripClick, onGripKey } = useCardHeight(props, editing, clipEl, clipInner)
 const busyState = { removing, editError }
 const { topicDeleteOpen, topicDeleteMsgId, msgDeleteOpen, onMenuArchive, onMenuDeleteTopic, onTopicDeleted, onMenuDelete } = useCardTopicActions({ props, emit, rowEl }, busyState, menu, msgEdit)
-const { aiError, onAiFail, onMerge, remove, onMakeIssue } = useCardMessageActions({ props, emit, editing }, busyState, menu, msgEdit)
+const { aiError, onAiFail, onMerge, remove, onMakeIssue, onReincarnate } = useCardMessageActions({ props, emit, editing }, busyState, menu, msgEdit)
 /* SPL-5057: Save on an emptied box asks the Delete key's confirm for this row */
 watch(emptyAsk, (asked) => {
   if (!asked) return
@@ -994,10 +997,11 @@ const { onKey } = useCardKeys({
     onMenuLoops: () => { loopsOpen.value = true },
     /* SPL-7655: Shift + F runs Free up resources as the menu item does */
     onTopicFree: () => cardFree.run('all'),
+    onReincarnate,
   },
   flags: {
     showParent, parentKind, showTopicArchive, paneArchiveReply, showTopicDelete, kindSettable,
-    canMoveTopic, canMoveMsg, canPromoteMsg, menuHide, menuLocks, canMakeTask, showTopicLoops, menuPause,
+    canMoveTopic, canMoveMsg, canPromoteMsg, menuHide, menuLocks, canMakeTask, showTopicLoops, menuPause, reincarnatable,
   },
 })
 

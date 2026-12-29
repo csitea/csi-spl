@@ -17,6 +17,9 @@ let mod
 let real
 let makeBlockerIssue
 let pushes
+let runAiAction
+let noted
+const SEND = async () => {}
 
 /** One card: its arguments, and what the handlers did to them. */
 function card(props, msgEdit = {}) {
@@ -46,7 +49,9 @@ before(async () => {
   mod = await importTsStubbed('src/composables/useCardTopicActions.ts', {
     '~/composables/useArchiveUndo': { useArchiveUndo: () => ({}) },
     '~/composables/useSpoolApi': { useSpoolApi: () => ({ makeBlockerIssue: (id) => makeBlockerIssue(id) }) },
-    '~/composables/errorJournal.mjs': { noteError: () => {} },
+    '~/composables/errorJournal.mjs': { noteError: (e) => { noted.push(e.source) } },
+    '~/stores/channel': { useChannelStore: () => ({ send: SEND }) },
+    '~/utils/msg-ai-run': { runAiAction: (id, msg, deps) => runAiAction(id, msg, deps) },
   })
 })
 
@@ -59,6 +64,8 @@ after(() => {
 
 beforeEach(() => {
   pushes = []
+  noted = []
+  runAiAction = async () => ''
   makeBlockerIssue = async () => ({ issue: { key: 'SPL-1' } })
 })
 
@@ -151,5 +158,47 @@ describe('useCardMessageActions: (I) a refused Make an issue', () => {
     assert.equal(actions.aiError.value, 'feed.msg_menu.make_issue_failed')
     assert.deepEqual(closed, ['menu'])
     assert.deepEqual(pushes, [])
+  })
+})
+
+describe('useCardMessageActions: (K) Shift + I, Re-incarnate discussion (SPL-9179)', () => {
+  it('runs the menu\'s action on this row, through the channel store\'s send', async () => {
+    const ran = []
+    runAiAction = async (id, msg, deps) => { ran.push([id, msg, deps.send]); return '' }
+    const { actions } = card({})
+    await actions.onReincarnate()
+    assert.deepEqual(ran, [['ai-reincarnate', ROW, SEND]])
+    assert.equal(actions.aiError.value, '')
+  })
+  it('a second press while the first one posts does nothing; the next one after it runs', async () => {
+    let ran = 0
+    let done
+    runAiAction = () => { ran++; return new Promise((r) => { done = () => r('') }) }
+    const { actions } = card({})
+    const first = actions.onReincarnate()
+    await actions.onReincarnate()
+    while (!done) await new Promise((r) => setImmediate(r))
+    assert.equal(ran, 1)
+    done()
+    await first
+    runAiAction = async () => { ran++; return '' }
+    await actions.onReincarnate()
+    assert.equal(ran, 2)
+  })
+  it('a refused post shows the action\'s key, and the key works again', async () => {
+    runAiAction = async () => 'feed.msg_menu.ai.failed'
+    const { actions } = card({})
+    await actions.onReincarnate()
+    assert.equal(actions.aiError.value, 'feed.msg_menu.ai.failed')
+    runAiAction = async () => ''
+    await actions.onReincarnate()
+    assert.equal(actions.aiError.value, '')
+  })
+  it('a throw (the code did not load) shows the same key and is noted', async () => {
+    runAiAction = async () => { throw new Error('chunk') }
+    const { actions } = card({})
+    await actions.onReincarnate()
+    assert.equal(actions.aiError.value, 'feed.msg_menu.ai.failed')
+    assert.deepEqual(noted, ['ai-reincarnate'])
   })
 })

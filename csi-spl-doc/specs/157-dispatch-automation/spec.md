@@ -1202,6 +1202,24 @@ Settled: the owner answered the form (`31afd75f`) with the recommended choice on
 
 Kept: trunk red first (`53e2a77c`), reviews and takeovers before new work of the same priority (`67117faf`, `a7adc444`), a blocker counts as priority 1 (`5eeda7af`), what may be paused for a priority 1 row (`98ac9978` and SPL-9746), the data rules.
 
+### 4.21 The count of failed reviews acts (SPL-9993)
+
+Owner HUM-10: "if an implementation cannot pass 2 times its review it has to be rewritten"; "stuck in a loop of fails - more than 3 times it is brought to my attention". `do_spl_review_fail_rounds <ISSUE>` counts; with the switch on, each live tick of `do_spl_review_go` acts on the number, once per FAIL message, after the hold note.
+
+| failed rounds of the issue | what it does |
+|---|---|
+| 1 | nothing more: the FAIL is held and the holder told, as before |
+| 2 or 3 | queues ONE rewrite row, `spl<n>-rewrite-r<rounds>`: a fresh claude lane from origin/master, the old shas and the quoted findings in its brief as input only; the holder is told to queue no takeover. The rewrite's own FAILs count on, so a third round queues a third, fresh writing |
+| 4 or more | queues nothing and tells the holder once to ask the owner. The form that goes to him by itself, after his quiet hours, is the next part of SPL-9993; it is not built |
+
+- **Switch**: cnf `env.box.review_go.fail_rounds_act`, `false` as shipped. Off, nothing runs, sends or writes. It goes on only when the form part is on master too.
+- **Once only**: `dispatch/fail-rounds.log`, one row per FAIL message (`<ts> <msg> <task> <issue> <rounds> <act>`), written under the lock of `do_spl_review_go`. The two halves of a round share the review task, so the second half finds the `rewrite` row of its round and does nothing. Only a FAIL of the newest failed round acts, so two rounds read in one tick, or a late half of an older round, queue one row. The ask id is made from the issue and the number: a run cut off before its row, or a second box, gives the same ask.
+- **What counts**: a FAIL whose `do_spl_review_line_check` fails is taken out of the count and the holder told. When the reviewer's log is on another box the check here covers only the form of the line, and the FAIL counts.
+- **No whole count, no action**: an unreadable log, a task whose briefs name no single issue, no `Class:` or no whole discussion uuid in the brief, or an unread spawn queue gives the holder one line and queues nothing.
+- **Two boxes**: the verdict rows are those of the box that held the dispatch role when it read them. Below 4 rounds, a review task of the issue that has a `*-reviewer.md` brief here but no verdict row here makes the count doubtful: one line names the task, nothing is queued. A round whose brief is not on this box either cannot be seen; the count is then too low, and the holder still has the hold note of every FAIL.
+- **Withdrawn FAIL**: a rewrite already queued stays. If the issue reaches the same number again, no second rewrite is queued; the holder is told and decides. A rewrite the holder queued by hand counts as the one rewrite while it is in the queue.
+- **Tests**: `spl-review-go-rounds.tst.sh`.
+
 ---
 
 ### 4.20 The open BLOCKED reports, and who should clear each (SPL-9994)

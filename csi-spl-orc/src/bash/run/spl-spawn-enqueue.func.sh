@@ -140,6 +140,7 @@
 # @param SPAWN_AFTER_DELAY (optional) - whole minutes after that landing before the row is placed, default 0 (none); the rounds rulebook R16 allows 30
 # @param SPAWN_HEADER_CHECK (optional) - the SPAWN_PLACE brief's header lines (spec 193 O3, do_spl_brief_header_check: Issue, Epic, Spec, Kind, Topic): warn (default) logs one WARN naming each missing field and queues; refuse refuses the ask (one FATAL line); off skips it, and the brief contract too
 # @param BRIEF_CONTRACT_CHECK (optional) - a coding brief's contract (spec 208 1.2: Inputs, Outputs, Edge cases, Touched modules, Red test): warn, refuse or off, overriding cnf env.box.brief_contract.mode (default warn)
+# @param BRIEF_TEXT_CHECK (optional) - the brief's text (spec 157 J7.1, do_spl_brief_header_check): off or refuse, overriding cnf env.box.brief_text.mode
 # @param SPAWN_ALLOW_PAUSED_HOLD (optional, internal) - 1: an ask of a paused topic is queued anyway (one INFO line), held by the placer until the resume (spec 179 5.2 row 4); never set by hand
 # @param SPAWN_PLACE_PAUSED_CMD (optional, tests) - as do_spl_spawn_place
 # @param ASK_BY (optional) - the acting agent, <ID>@<box>; default this machine's orchestrator
@@ -535,7 +536,9 @@ spl_spawn_q_enqueue_header() {  # BRIEF
   # spec 208 1.2 (SPL-9259): a coding brief's contract, its own cnf switch
   # (env.box.brief_contract.mode, warn until the dispatch holder's GO); a NEW
   # row only: the placer never reads it, so a queued row is placed as before
-  spl_brief_contract_gate "$1" "$cnf" "ask not queued, brief contract (spec 208 1.2)"
+  spl_brief_contract_gate "$1" "$cnf" "ask not queued, brief contract (spec 208 1.2)" || return 1
+  # spec 157 J7.1 (SPL-9995): the text itself, its own cnf switch (env.box.brief_text.mode)
+  spl_brief_text_gate "$1" "$cnf" "ask not queued, brief text (spec 157 J7.1)"
 }
 
 # SPL-8443: an R7 seat (a placement slug ending in -reviewer) whose brief

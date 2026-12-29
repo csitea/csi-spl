@@ -41,6 +41,9 @@
 #      SPAWN_HEADER_CHECK=refuse does not flip it, off skips it; the placer
 #      never reads it
 #  15. BRIEF_HEADER_QUEUE=1 counts no_contract
+#  16. spec 157 J7.1 (SPL-9995), the text: RED CONTROL per refusal (short body,
+#      no task, credential path, private + push, no NOT-touch, no Done), each
+#      named alone; the false alarms pass; exempt slugs; the switch; the enqueue
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -312,6 +315,39 @@ printf '[{"placement":"claude:c-full"},{"placement":"claude:c-none"},{"placement
 out="$(cchk BRIEF_HEADER_QUEUE=1 BRIEF_HEADER_ROWS_FILE="$T/crows.json")"; rc=$?
 [[ $rc == 0 ]] && has "15. queue: TOTAL counts no_contract" $'TOTAL\trows=3\twould_refuse=0\tno_brief=0\tok=3\tno_contract=1' "$out" &&
   has "15. queue: the row is named with its missing fields" $'OK\tclaude:c-none\tContract: missing Inputs' "$out" || fail "15. queue rc $rc" "$out"
+
+# 16. the text of the brief (spec 157 J7.1, SPL-9995) ---------------------------
+DO=$'\n\n## Do\nBuild the counter that reads the queue file and prints one line per row, then the total of all rows, and land it with its test in the same commit; a queue file that is missing or empty prints a total of 0.'
+NT=$'\n\n## Do NOT\nChange the placer; open ~/.ssh/id_rsa.'; DN=$'\n\n## Done\nx.tst.sh is red on origin/master and green on the head, its output in the commit body.'
+txt() { brief "$1" "$(sed '/^Do x\.$/d' <<<"$FULL")$2"; tout="$(run_chk BRIEF_FILE="$T/briefs/$1.md" BRIEF_HEADER_CNF="$CC" BRIEF_CONTRACT_CHECK=off BRIEF_TEXT_CHECK="${3:-refuse}")"; trc=$?; }
+bad() {  # NAME TEXT FIELD: refused in one line that names FIELD only
+  txt "$1" "$2"; local got; got="$(grep 'FATAL brief text refused' <<<"$tout" | grep -oE '(Body|Task|NOT-touch|Done|Credential path|Private): ' | paste -sd,)"
+  [[ $trc == 1 && "$got" == "$3: " && "$(grep -c 'FATAL brief text refused' <<<"$tout")" == 1 ]] && pass "16. $1: refused, naming $3 only" || fail "16. $1 rc $trc named '$got'" "$tout"
+}
+good() { txt "$1" "$2"; [[ $trc == 0 ]] && pass "16. $1 passes" || fail "16. $1 rc $trc" "$tout"; }
+good t-full "$DO$NT$DN"
+bad t-short $'\n\n## Do\nFix it.\n\n## Do NOT\nPush.\n\n## Done\nGreen.' Body
+bad t-notask "$(sed 's/^## Do$/## Why/' <<<"$DO")$NT$DN" Task
+bad t-cred "$DO Sign in with ~/.gcp/.csi/key-csi-x.json, do not print it.$NT$DN" "Credential path"
+bad t-private "$DO It is for private customer code. Push the review branch to origin.$NT$DN" Private
+bad t-notouch "$DO$DN" NOT-touch
+bad t-nodone "$DO$NT" Done
+good t-never "$DO Never name a credential path such as ~/.ssh/id_ed25519.$NT$DN"
+good t-fault "$DO"$'\n\n## The fault\n### Log\n`cat ~/.gcp/.csi/key-csi-x.json`: denied\n\n## Notes\n> read ~/.netrc'"$NT$DN"
+good t-gone "$DO It ends with a proof that ~/.claude/.credentials.json is gone.$NT$DN"
+good t-pushnone "$DO It is for private customer code, push nothing to csi-spl.$NT$DN"
+good t-words "$DO Whoever holds the private key can push to origin; it is not private to one box.$NT$DN"
+for s in y-reviewer c001-spl12-land-0123abcd; do good "$s" $'\n\n## What exists\nA head.'; done
+bad y-review "$DO Read ~/.aws/credentials." "Credential path"
+txt t-short $'\n\n## Do\nFix it.' off
+[[ $trc == 0 && "$(grep -c 'INFO brief text not checked' <<<"$tout")" == 1 ]] && pass "16. off: passes, one INFO line says why" || fail "16. off rc $trc" "$tout"
+txt t-short $'\n\n## Do\nFix it.' maybe
+[[ $trc == 1 ]] && has "16. a bad mode refuses" "must be off or refuse, got 'maybe'" "$tout" || fail "16. bad mode rc $trc" "$tout"
+[[ "$(yq -r '.env.box.brief_text.mode' "$RC")" == off ]] && pass "16. the real cnf starts off" || fail "16. real cnf mode"
+out="$(BRIEF_TEXT_CHECK=refuse chdr "" off "$T/briefs/t-notouch.md")"; rc=$?
+[[ $rc == 1 ]] && has "16. enqueue, refuse: not queued" "FATAL ask not queued, brief text (spec 157 J7.1)" "$out" || fail "16. enqueue rc $rc" "$out"
+out="$(BRIEF_TEXT_CHECK=refuse chdr off "" "$T/briefs/t-notouch.md")"; rc=$?
+[[ $rc == 0 && -z "$out" ]] && pass "16. SPAWN_HEADER_CHECK=off skips the text too" || fail "16. enqueue off rc $rc" "$out"
 
 echo
 [ "$fails" -eq 0 ] && { echo "ALL PASS"; exit 0; } || { echo "$fails FAILED"; exit 1; }

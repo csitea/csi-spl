@@ -177,6 +177,28 @@ would_refuse=0 no_brief=0 ok=109 no_contract=59`. That is why the mode
 starts at `warn`; the dispatch holder sets `refuse` once new briefs carry
 the fields.
 
+### 3.3 The brief's text (spec 157 row J7.1, SPL-9995)
+
+With cnf `env.box.brief_text.mode: refuse` (`BRIEF_TEXT_CHECK` overrides it
+for one run) the action and the enqueue also refuse a brief, in one FATAL
+line that names each fault:
+
+| fault | refused when |
+|---|---|
+| Body | the text under the header lines is under 200 bytes |
+| Task | there is no task section (`## Do`, `## Task`, `## Scope`, ...) |
+| NOT-touch | no line says what the lane must not do or touch |
+| Done | no line says how the work is proven done or handed over |
+| Credential path | an instruction names a key or login file (`~/.ssh/id_*`, `~/.gcp/...`) |
+| Private | private work together with a push to csi-spl, which is public |
+
+A path in a `do not` or `never` clause or section, in a `>` quote or in a
+section on a fault or finding is no instruction and passes. The slugs of
+`brief_contract.exempt_slugs` (review, land and panel briefs, and those
+written by code) are held to the last two rows only. `off`, the cnf value,
+checks nothing and says so in one INFO line. `SPAWN_HEADER_CHECK=off` skips
+this check too.
+
 ## 4. join.py: the window start for the 14-day re-measure
 
 `join.py` takes an optional third argument, the window start (ISO UTC), for

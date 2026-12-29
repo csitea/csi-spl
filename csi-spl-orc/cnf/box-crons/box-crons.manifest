@@ -176,7 +176,7 @@ gcp-vm-reset       | 3-59/5 * * * *     | src/bash/scripts/gcp-vm-reset-cron.sh 
 # TEMPORARY (SPL-7089, owner t1 a344d18a msg 3cb3d632): every 2 h the orch lease holder's box sends the Qto prompt doc
 # "Orchestrator: 2-hourly spawn-queue review" to the holder; replaced by spec 187 scheduled tasks firing a prompt (SPL-2398)
 orch-prompt-tick   | 13 */2 * * *       | src/bash/scripts/orch-prompt-tick-cron.sh | orch-prompt-tick/cron.log | | desk
-# SPL-9997 (spec 157 section 4.20): read FYI, closed asks and all but the newest scheduled prompt leave the orchestrator's inbox for
+# SPL-9997 (spec 157 section 4.22): read FYI, closed asks and all but the newest scheduled prompt leave the orchestrator's inbox for
 # its archive; acts on the orch lease holder's box, off until cnf env.box.orch_inbox_archive.enabled
 orch-inbox-archive | 27 * * * *         | src/bash/scripts/orch-inbox-archive-cron.sh | orch-inbox-archive/cron.log | | desk
 # SPL-7088 step 2 (owner t1 24e0e5f1, poll 8d367ac8 S, poll 095bb496 3=2): hourly tick; the action runs every cnf

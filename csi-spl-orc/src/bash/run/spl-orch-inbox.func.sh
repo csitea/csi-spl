@@ -52,7 +52,7 @@ do_spl_orch_inbox() {
   rows="$ASKS_ROWS"
   total="$(find "$dir" -maxdepth 1 -name '*.json' | wc -l)"
   msgs="$(spl_orch_inbox_msgs "$dir")"
-  (( $(jq length <<<"$msgs") >= total )) || do_log "WARN orch-inbox: only $(jq length <<<"$msgs") of $total messages could be read (a file that is no JSON hides those after it), the rest stay"
+  (( $(jq length <<<"$msgs") >= total )) || do_log "WARN orch-inbox: only $(jq length <<<"$msgs") of $total messages could be read, the rest stay; first broken file: $(spl_orch_inbox_broken "$dir" "$msgs")"
 
   echo "== 1. OPEN ASKS (do_spl_asks_open) =="
   spl_asks_table "$(jq -c '[.[] | select(.state == "open" or .state == "acked")]' <<<"$rows")"
@@ -97,6 +97,25 @@ spl_orch_inbox_msgs() {
     jq -s -c '.'
 }
 
+# The first file that is no message, of those the read above missed: a broken
+# file hides the ones after it. One with text after its message was read, so
+# the file before a gap is looked at too. A file gone since is not broken.
+spl_orch_inbox_broken() {  # DIR MSGS
+  local f c prev=""
+  local -A seen=()
+  while IFS= read -r f; do seen["$f"]=1; done < <(jq -r '.[].file' <<<"$2")
+  while IFS= read -r -d '' f; do
+    if [[ -n "${seen["$f"]:-}" ]]; then prev="$f"; continue; fi
+    for c in "$prev" "$f"; do
+      [[ -n "$c" && -f "$c" ]] || continue
+      jq -es 'length == 1 and (.[0] | type == "object" and (.body // "" | type == "string"))' "$c" >/dev/null 2>&1 ||
+        { printf '%s' "${c##*/}"; return 0; }
+    done
+    prev=""
+  done < <(find "$1" -maxdepth 1 -name '*.json' -print0 2>/dev/null)
+  printf 'none found'
+}
+
 # The cron's two questions: is it on in the cnf, and is this the box of the
 # orchestrator the fresh lease mirror names? Sets the caller's ORCH_ID.
 # 0 go on; 1 nothing to do (one INFO line); 2 a fault (FATAL).
@@ -122,8 +141,8 @@ spl_orch_inbox_cron_gate() {
   ORCH_ID="${h%@*}"
 }
 
-# <why><TAB><file> per handled message: `ask` its ask is closed, `fyi` older
-# than ORCH_INBOX_KEEP_MIN, `prompt` a scheduled prompt with a newer one of the
+# <why><TAB><file> per handled message: `ask` its ask is closed, `fyi` a note,
+# result, reject or msg (never a question) older than ORCH_INBOX_KEEP_MIN, `prompt` a scheduled prompt with a newer one of the
 # same cron and task. A human's message is only ever `ask`.
 spl_orch_inbox_handled() {  # MSGS ASK-ROWS
   TZ=UTC jq -r --slurpfile asks <(printf '%s' "$2") --argjson keep "$(( ${ORCH_INBOX_KEEP_MIN:-60} * 60 ))" --argjson now "${ORCH_INBOX_NOW:-$(date -u +%s)}" '
@@ -135,15 +154,19 @@ spl_orch_inbox_handled() {  # MSGS ASK-ROWS
         and (($st[.msg_id] // "") | IN("open", "acked") | not))]
       | group_by([.task_id, cron]) | map(sort_by([at, .ts]) | .[:-1][] | {key: .file, value: true}) | from_entries) as $old
     | .[] | (if ($st[.msg_id] // "") | IN("done", "declined", "dead") then "ask"
-        elif .kind != "blocker" and .kind != "task" and (human | not) and $now - (at // $now) >= $keep then "fyi"
+        elif (.kind | IN("note", "result", "reject", "msg")) and (human | not) and $now - (at // $now) >= $keep then "fyi"
         elif $old[.file] then "prompt" else empty end) + "\t" + .file' <<<"$1"
 }
 
 # Moves the handled messages with ORCH_INBOX_ARCHIVE=1, else counts them. 1
 # when they could not be judged or one could not be moved. A file gone since
-# the read was archived by another run (an ack): no failure, not counted.
+# the read was archived by another run (an ack): no failure, not counted. A file
+# of the same name in archive/ is never written over: the message stays, a WARN
+# names it and the run fails like any failed move, as only a person can say
+# which of the two to keep. Some versions of mv -n answer 0 without a move, so
+# the inbox file, not the exit code, says whether it moved.
 spl_orch_inbox_archive() {
-  local dir="$1" files why f err moved=0 bad=0
+  local dir="$1" files why f err rc moved=0 bad=0 failed=0
   local -A n=([ask]=0 [fyi]=0 [prompt]=0)
   files="$(spl_orch_inbox_handled "$2" "$3")" || { do_log "FATAL orch-inbox: the messages of $dir could not be judged, nothing archived"; return 1; }
   if [[ "${ORCH_INBOX_ARCHIVE:-0}" != 1 ]]; then
@@ -153,8 +176,10 @@ spl_orch_inbox_archive() {
   mkdir -p "${dir%/inbox}/archive" || { do_log "FATAL orch-inbox: no ${dir%/inbox}/archive, nothing archived"; return 1; }
   while IFS=$'\t' read -r why f; do
     [[ -n "$f" && -f "$f" ]] || continue
-    if err="$(mv -f "$f" "${dir%/inbox}/archive/" 2>&1)"; then moved=$((moved + 1)); n[$why]=$((n[$why] + 1))
-    elif [[ -f "$f" ]]; then bad=$((bad + 1)); (( bad > 1 )) || do_log "WARN orch-inbox: ${err:0:300}"; fi
+    rc=0; err="$(mv -n "$f" "${dir%/inbox}/archive/" 2>&1)" || rc=$?
+    if [[ ! -f "$f" ]]; then (( rc != 0 )) || { moved=$((moved + 1)); n[$why]=$((n[$why] + 1)); }
+    elif [[ -e "${dir%/inbox}/archive/${f##*/}" ]]; then bad=$((bad + 1)); do_log "WARN orch-inbox: ${f##*/} is already in archive/, not written over, it stays in the inbox"
+    else bad=$((bad + 1)); (( failed++ )) || do_log "WARN orch-inbox: ${f##*/} did not move: ${err:0:300}"; fi
   done <<<"$files"
   do_log "OK archived $moved handled message(s): ${n[fyi]} FYI, ${n[ask]} closed ask(s), ${n[prompt]} older scheduled prompt(s); $(find "$dir" -maxdepth 1 -name '*.json' | wc -l) left in the inbox"
   (( bad == 0 )) || { do_log "FATAL orch-inbox: $bad handled message(s) could not be moved, they stay in the inbox"; return 1; }

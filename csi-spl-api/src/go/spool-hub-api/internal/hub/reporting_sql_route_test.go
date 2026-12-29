@@ -29,9 +29,13 @@ type sqlStub struct {
 	mu       sync.Mutex
 	audits   []store.ReportingSQLAudit
 	failNext bool
+	run      func() (store.ReportingSQLResult, error) // nil = the one answer below
 }
 
 func (s *sqlStub) RunReportingSQL(_ context.Context, tenant, _ string) (store.ReportingSQLResult, error) {
+	if s.run != nil {
+		return s.run()
+	}
 	v := tenant
 	return store.ReportingSQLResult{Columns: []store.ReportingSQLColumn{{Name: "tenant_id", Type: "text"}},
 		Rows: [][]*string{{&v}}}, nil
@@ -58,16 +62,16 @@ type sqlEnv struct {
 }
 
 // newSQLEnv makes workspaces A and B, one member per role in A, an admin
-// in B.
-func newSQLEnv(t *testing.T) sqlEnv {
+// in B; mut changes the hub's options after the stand-in is set.
+func newSQLEnv(t *testing.T, mut ...func(*hub.Options)) sqlEnv {
 	t.Helper()
 	x := sqlEnv{a: newTenantID("sa"), b: newTenantID("sb"), whoA: map[string]string{}}
-	x.e = rbacEnv(t, func(o *hub.Options) {
+	x.e = rbacEnv(t, append([]func(*hub.Options){func(o *hub.Options) {
 		if m, ok := o.Store.(*store.Memory); ok {
 			x.stub = &sqlStub{Memory: m}
 			o.Store = x.stub
 		}
-	})
+	}}, mut...)...)
 	ctx := context.Background()
 	for _, id := range []string{x.a, x.b} {
 		pub, _, _ := ed25519.GenerateKey(nil)

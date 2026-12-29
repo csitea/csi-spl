@@ -66,21 +66,21 @@ Live /_nuxt file: br and gzip only; asked for zstd it answers uncompressed, aske
 
 Fair mode, /channel/alerts, repeat then first visit (u, v); direct comparison of preload and one frame file (w)
 ```
-repeat cmap         n=4 firstMsg 1304 [1211..1364] bars 1090 [1006..1143] busy 772 [707..832] longtask>50 312 [253..380] parse+compile 180 [161..194] bg 38 [30..95] js 0/0KB
-repeat group        n=4 firstMsg 858 [836..874] bars 646 [619..655] busy 618 [589..684] longtask>50 182 [177..193] parse+compile 177 [173..187] bg 21 [13..31] js 0/0KB
-repeat n471         n=4 firstMsg 1230 [1182..1288] bars 1053 [1004..1118] busy 628 [586..670] longtask>50 182 [152..274] parse+compile 29 [17..45] bg 348 [277..526] js 0/0KB
-repeat plain        n=4 firstMsg 1270 [1239..1306] bars 1058 [1025..1078] busy 788 [717..804] longtask>50 282 [265..346] parse+compile 190 [180..198] bg 36 [15..78] js 0/0KB
-repeat rare         n=4 firstMsg 1258 [1212..1363] bars 1026 [1008..1113] busy 788 [768..836] longtask>50 275 [191..387] parse+compile 190 [175..196] bg 32 [19..40] js 0/0KB
-first  cmap         n=4 firstMsg 5103 [4936..5479] bars 4924 [4734..5235] busy 631 [586..699] longtask>50 186 [167..252] parse+compile 142 [138..186] bg 11 [11..14] js 189/513KB
-first  group        n=4 firstMsg 4369 [4101..5392] bars 3629 [3440..3939] busy 717 [706..737] longtask>50 180 [144..199] parse+compile 161 [156..165] bg 9 [8..10] js 121/590KB
-first  n471         n=4 firstMsg 5338 [4862..5499] bars 5034 [4634..5099] busy 535 [507..584] longtask>50 118 [105..130] parse+compile 15 [15..16] bg 103 [99..128] js 189/523KB
-first  plain        n=4 firstMsg 5151 [5106..5465] bars 4949 [4836..5214] busy 634 [600..672] longtask>50 194 [175..205] parse+compile 150 [146..165] bg 12 [11..12] js 189/515KB
-first  rare         n=4 firstMsg 5040 [4891..5228] bars 4783 [4646..4945] busy 630 [620..673] longtask>50 188 [154..206] parse+compile 145 [141..147] bg 11 [10..12] js 187/511KB
+repeat cmap         n=6 firstMsg 1239 [1157..1364] bars 1026 [958..1143] busy 739 [707..832] longtask>50 312 [253..380] parse+compile 178 [161..194] bg 37 [30..95] js 0/0KB
+repeat group        n=6 firstMsg 843 [775..874] bars 631 [578..655] busy 602 [576..684] longtask>50 177 [165..193] parse+compile 174 [164..187] bg 14 [9..31] js 0/0KB
+repeat n471         n=6 firstMsg 1221 [1106..1288] bars 1047 [943..1118] busy 624 [581..670] longtask>50 200 [152..274] parse+compile 24 [17..45] bg 347 [277..526] js 0/0KB
+repeat plain        n=6 firstMsg 1249 [1126..1306] bars 1039 [926..1078] busy 765 [716..804] longtask>50 316 [265..346] parse+compile 189 [180..198] bg 36 [15..78] js 0/0KB
+repeat rare         n=6 firstMsg 1235 [1162..1363] bars 1016 [942..1113] busy 786 [732..836] longtask>50 278 [191..387] parse+compile 190 [172..196] bg 27 [17..40] js 0/0KB
+first  cmap         n=6 firstMsg 5125 [4936..5622] bars 4945 [4734..5382] busy 631 [586..699] longtask>50 186 [146..252] parse+compile 143 [138..186] bg 11 [10..14] js 189/513KB
+first  group        n=6 firstMsg 4217 [4101..5392] bars 3466 [3429..3939] busy 710 [664..737] longtask>50 154 [138..199] parse+compile 159 [148..165] bg 8 [7..10] js 121/590KB
+first  n471         n=6 firstMsg 5287 [4862..5499] bars 4973 [4634..5099] busy 541 [507..584] longtask>50 118 [105..132] parse+compile 15 [15..16] bg 105 [99..128] js 189/523KB
+first  plain        n=6 firstMsg 5151 [5097..5465] bars 4949 [4836..5214] busy 610 [578..672] longtask>50 182 [142..205] parse+compile 148 [134..165] bg 12 [11..12] js 189/515KB
+first  rare         n=6 firstMsg 4928 [4748..5228] bars 4748 [4574..4945] busy 625 [572..673] longtask>50 180 [154..206] parse+compile 145 [140..153] bg 11 [10..12] js 187/511KB
 
-first  base         n=6 firstMsg 5298 [5010..5594] bars 5109 [4830..5267] busy 623 [605..698] longtask>50 191 [184..224] parse+compile 150 [138..156] bg 11 [10..14] js 189/515KB
-first  early        n=6 firstMsg 4681 [4621..4739] bars 4510 [4449..4558] busy 556 [506..598] longtask>50 90 [85..100] parse+compile 138 [134..145] bg 12 [11..17] js 188/513KB
-first  group        n=6 firstMsg 4471 [3918..4758] bars 3585 [3402..3941] busy 720 [593..772] longtask>50 153 [139..229] parse+compile 164 [147..178] bg 8 [7..10] js 126/599KB
-first  groupearly   n=6 firstMsg 3917 [3817..4213] bars 3761 [3662..4048] busy 489 [468..507] longtask>50 84 [79..85] parse+compile 138 [132..140] bg 8 [7..8] js 85/475KB
+first  base         n=9 firstMsg 5188 [4991..5594] bars 5010 [4801..5267] busy 608 [571..698] longtask>50 185 [156..224] parse+compile 148 [135..156] bg 11 [10..14] js 189/515KB
+first  early        n=9 firstMsg 4679 [4611..4739] bars 4502 [4445..4558] busy 542 [506..598] longtask>50 86 [85..100] parse+compile 138 [134..145] bg 12 [11..17] js 188/513KB
+first  group        n=9 firstMsg 4448 [3918..4758] bars 3580 [3402..3941] busy 706 [584..772] longtask>50 150 [139..229] parse+compile 161 [141..178] bg 8 [7..10] js 126/599KB
+first  groupearly   n=9 firstMsg 3919 [3817..4213] bars 3764 [3662..4048] busy 484 [455..523] longtask>50 83 [78..100] parse+compile 137 [131..140] bg 8 [7..9] js 85/475KB
 
 all p+q rounds, n=12
 repeat base         n=12 firstMsg 1274 [1228..1385] bars 1056 [1009..1146] busy 777 [694..878] longtask>50 298 [246..381] parse+compile 182 [168..225] bg 32 [12..48] js 0/0KB
@@ -95,12 +95,12 @@ first  hint3        n=12 firstMsg 5269 [4884..5651] bars 5053 [4706..5319] busy 
 
 4x mode, start page / (m first, n repeat)
 ```
-first  group        n=4 firstMsg 2768 [2720..2968] bars 2770 [2720..2968] busy 897 [862..951] longtask>50 606 [582..676] parse+compile 316 [295..334] bg 5 [5..6] js 33/347KB
-first  lazyhyd      n=4 firstMsg 6655 [6157..7098] bars 6656 [6160..7613] busy 1967 [1817..2158] longtask>50 920 [844..1138] parse+compile 380 [348..426] bg 12 [12..14] js 246/663KB
-first  plain        n=4 firstMsg 4271 [3734..4479] bars 4271 [3736..4479] busy 1197 [1018..1271] longtask>50 795 [604..828] parse+compile 319 [278..341] bg 9 [8..10] js 145/416KB
-repeat group        n=2 firstMsg 1168 [1062..1274] bars 1168 [1062..1274] busy 961 [910..1012] longtask>50 688 [648..729] parse+compile 331 [314..347] bg 16 [6..26] js 0/0KB
-repeat lazyhyd      n=2 firstMsg 1942 [1932..1951] bars 1942 [1932..1951] busy 1481 [1469..1494] longtask>50 768 [764..773] parse+compile 385 [375..396] bg 22 [20..23] js 0/0KB
-repeat plain        n=2 firstMsg 1838 [1803..1873] bars 1838 [1803..1874] busy 1430 [1403..1457] longtask>50 828 [792..865] parse+compile 335 [330..341] bg 37 [25..48] js 0/0KB
+first  group        n=6 firstMsg 2770 [2720..2968] bars 2773 [2720..2968] busy 897 [862..993] longtask>50 613 [582..676] parse+compile 322 [295..334] bg 5 [5..9] js 33/347KB
+first  lazyhyd      n=6 firstMsg 6659 [6157..7098] bars 6782 [6160..7613] busy 1926 [1793..2158] longtask>50 954 [844..1138] parse+compile 371 [322..426] bg 12 [12..14] js 246/663KB
+first  plain        n=6 firstMsg 4144 [3734..4479] bars 4144 [3736..4479] busy 1170 [1018..1271] longtask>50 777 [604..828] parse+compile 335 [278..353] bg 9 [8..10] js 145/416KB
+repeat group        n=4 firstMsg 1168 [937..1307] bars 1168 [937..1308] busy 961 [849..1023] longtask>50 671 [475..729] parse+compile 329 [268..347] bg 8 [6..26] js 0/0KB
+repeat lazyhyd      n=4 firstMsg 1912 [1825..1951] bars 1912 [1827..1951] busy 1415 [1357..1494] longtask>50 728 [613..773] parse+compile 385 [367..410] bg 22 [14..111] js 0/0KB
+repeat plain        n=4 firstMsg 1838 [1684..2180] bars 1838 [1684..2181] busy 1412 [1339..1457] longtask>50 779 [700..865] parse+compile 332 [330..341] bg 37 [25..48] js 0/0KB
 ```
 
 ## One frame file and releases

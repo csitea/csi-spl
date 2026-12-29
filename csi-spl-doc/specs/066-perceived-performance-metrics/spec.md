@@ -539,9 +539,13 @@ and n of `load_messages` (first, repeat and all visits), `switch_view`,
 
 ### 14.2 The limits and where they come from
 
-**Status: proposed. `approved_by` is empty, so no limit alerts anybody until
-HUM-10 has seen them; then his message id goes there.** "Slower than before"
-does not wait for that.
+**Status: approved by HUM-10 on 2026-12-29 (msg
+06aaabba-6302-48fe-a5bf-6e6a38df4f31: "Yes, with these limits"), so a wait over
+one of the seven limits below is one #alerts note (14.3).** `approved_by` holds
+that message id. The approval is for these seven values: a changed limit needs a
+new one, and `spl-wui-wait.tst.sh` pins both. A recalculation (`WAIT_CMD=propose`)
+prints an empty `approved_by`, and a limits file with an empty one alerts nobody
+about a limit. "Slower than before" never needed the approval.
 
 `WAIT_CMD=propose` works them out. It draws whole tabs at random (one tab's
 timings are alike) to a size n, 1000 pairs per n, and takes the smallest n from

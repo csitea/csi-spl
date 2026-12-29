@@ -10,10 +10,12 @@
 #   4. a slowdown is told once, again only after it was over; a failed note is
 #      told again; a limit nobody approved alerts nobody
 #   5. the package: over a ceiling, a jump, and no size recorded
-#   6. propose: a limit from the spread; none from too little or too noisy data
+#   6. propose: a limit from the spread; none from too little or too noisy data;
+#      the shipped limits are the ones the owner's message approved
 #   8. the lab: a change over the noise, one inside it, noise too large, too
 #      few rounds; the lab action's refusals; the cron's command line
-#   7. the action: the SQL is one statement, people only; refusals; dry run
+#   7. the action: the SQL is one statement, people only; refusals; dry run;
+#      over a shipped, approved limit is one note in two runs, under it none
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -110,8 +112,18 @@ doc "$T/late" 'for i in range(400):
 python3 "$PY" propose --input "$T/late" --source test >"$T/out"
 jq -e '.limits["switch_view phone"] | .limit_ms >= 900 and .seen.p75_ms < 600' "$T/out" >/dev/null \
   && pass "6. the last 20 visits were slower: the limit is not under what production does today" || fail "6 late: $(jq -c '.limits["switch_view phone"]' "$T/out")"
-jq -e '.approved_by == "" and (.source | length > 50) and ([.limits[] | select(.limit_ms != null and (.limit_ms < .seen.p75_ms or .limit_ms < .seen.worst_p75_ms or .min_n < 20))] | length == 0)' \
-  "$PROJ_ROOT/cnf/wui-wait/limits.json" >/dev/null && pass "6. the committed limits: a source, not approved, none under what production does today" || fail "6. committed limits"
+# HUM-10 approved these seven values (and that the other five have none) in this
+# message; a later change of a limit needs a new approval, so a new id here.
+SHIPPED="$PROJ_ROOT/cnf/wui-wait/limits.json" OK_MSG=06aaabba-6302-48fe-a5bf-6e6a38df4f31
+jq -e --arg ok "$OK_MSG" '.approved_by == $ok and (.source | length > 50) and ([.limits[] | select(.limit_ms != null and (.limit_ms < .seen.p75_ms or .limit_ms < .seen.worst_p75_ms or .min_n < 20))] | length == 0)' \
+  "$SHIPPED" >/dev/null && pass "6. the committed limits: a source, approved by the owner's message, none under what production does today" || fail "6. committed limits"
+jq -e '(.limits | map_values(.limit_ms)) == {
+  "load_messages phone, first visits": null, "load_messages desktop, first visits": null,
+  "load_messages phone, repeat visits": null, "load_messages desktop, repeat visits": null,
+  "load_messages phone, all visits": 11000, "load_messages desktop, all visits": null,
+  "switch_view phone": 1100, "switch_view desktop": 780, "send_ack phone": 540, "send_ack desktop": 810,
+  "type_next_paint phone": 32, "type_next_paint desktop": 42}' "$SHIPPED" >/dev/null \
+  && pass "6. the committed limits are the seven approved values, the other five are null" || fail "6. a limit changed without a new approval: $(jq -c '.limits | map_values(.limit_ms)' "$SHIPPED")"
 
 # --- 7 --------------------------------------------------------------------------
 act() {
@@ -134,6 +146,15 @@ act ENV=prd WAIT_LIMITS="$T/limits.json" DRY_RUN=0 WAIT_ALERT_CMD='false'; rc=$?
 act ENV=prd WAIT_LIMITS="$T/limits.json" DRY_RUN=0 WAIT_ALERT_CMD="cat >>$T/note"; r1=$?
 act ENV=prd WAIT_LIMITS="$T/limits.json" DRY_RUN=0 WAIT_ALERT_CMD="cat >>$T/note"; r2=$?
 [[ "$r1$r2" == 00 && "$(grep -c 'Slower for people' "$T/note")" == 1 ]] && pass "7. two runs, one note" || fail "7 twice: $r1$r2 $(cat "$T/note")"
+# the shipped file: switch_view phone may take 1100 ms, and 1.1 times the release before is not "slower"
+lim() { rm -rf "$T/state" "$T/note"; : >"$T/note"; for _ in 1 2; do act ENV=prd WAIT_LIMITS="$SHIPPED" WAIT_INPUT="$1" DRY_RUN=0 WAIT_ALERT_CMD="echo NOTE >>$T/note; cat >>$T/note" || return 1; done; }
+doc "$T/lim_over" "$R4; add('1.0.3', 300100, 210, 1050); add('1.0.4', 400100, 210, 1150)"
+lim "$T/lim_over" && has 'OVER the limit 1100 ms' && ! has SLOWER && [[ "$(grep -c '^NOTE' "$T/note")" == 1 && "$(grep -c 'Slower for people' "$T/note")" == 1 ]] \
+  && grep -qF 'switch_view phone, p75 1155 ms (n 210, release 1.0.4) against the limit 1100 ms' "$T/note" \
+  && pass "7. over a shipped, approved limit: one note, none on the second run" || fail "7 over the limit: $(cat "$T/note" "$T/out")"
+doc "$T/lim_under" "$R4; add('1.0.3', 300100, 210, 1000); add('1.0.4', 400100, 210, 1080)"
+lim "$T/lim_under" && has '| 1.0.4 | 210 | 1085 | 1.0.3 | 210 | 1005 | ok |' && [[ ! -s "$T/note" ]] \
+  && pass "7. under the shipped limit, enough visits: no note in two runs" || fail "7 under the limit: $(cat "$T/note" "$T/out")"
 for bad in WAIT_CMD=stop WAIT_DAYS=0 WAIT_DAYS=21 DRY_RUN=2 WAIT_RELEASE=8.8.8; do
   act ENV=prd WAIT_LIMITS="$T/limits.json" "$bad" && fail "7. $bad was taken" || pass "7. $bad is refused"
 done

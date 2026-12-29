@@ -1,5 +1,5 @@
 {
-  "approved_by": "",
+  "approved_by": "06aaabba-6302-48fe-a5bf-6e6a38df4f31",
   "source": "prd wui_perf_samples, 2026-12-14T12:30Z to 2026-12-28T14:14Z, people only: a tab whose requests came from HeadlessChrome in the request log, or that the browser marked as automated, is left out. slower_factor is the smallest change the noise allows (99 of 100 pairs of draws of min_n of these same visits stay under it). limit_ms is the 99th percentile of the p75 of such draws, or the worst p75 of min_n visits in a row when that is higher, so it is not tighter than production is today. null = the spread of these visits supports no limit yet. The first and repeat marks exist since 2026-12-28 only; most of 'all visits' is older than the rule that drops hidden tabs, so its phone limit is loose. How to work them out again: spec 066 section 14.2",
   "limits": {
     "load_messages phone, first visits": {

@@ -19,7 +19,8 @@
 #      dies for another reason is not retried.
 #   6. a caller-set port is used as given on both starts, and never retried.
 # No GCP, no docker, no network beyond 127.0.0.1: gcloud, cloud-sql-proxy and
-# docker are stubs.
+# docker are stubs. The provider is pinned to gcp: under ./run (APP_PATH set) it
+# is else read from the cnf with yq, which the docker cases' short PATH lacks.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -81,7 +82,8 @@ chmod +x "$T/stub/"* "$T/dstub/"*
 # spl_sql_proxy_start; prints its log and "RC=<rc> PORT=<port>".
 start() {
   env T="$T" STUB_LOG="$T/calls.log" SPL_STATE_DIR="$T/state" PATH="$T/stub:$PATH" \
-    GCP_ACCOUNT=sa@example.com SPL_SQL_CONN=p:r:i SPL_ORG_APP=csi-spl ENV=dev SPL_SQL_PROXY_IMAGE=img "$@" bash -c '
+    GCP_ACCOUNT=sa@example.com SPL_SQL_CONN=p:r:i SPL_ORG_APP=csi-spl ENV=dev SPL_SQL_PROXY_IMAGE=img \
+    SPOOL_CLOUD_PROVIDER=gcp "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
     source "$PROJ_ROOT/lib/bash/funcs/spl-cloud-cnf.func.sh"
@@ -171,7 +173,8 @@ chmod +x "$T/lstub/cloud-sql-proxy" "$T/d2stub/docker"
 shell() {
   local script="$1"; shift
   env -u SPL_PROXY_PORT T="$T" STUB_LOG="$T/calls.log" SPL_STATE_DIR="$T/state" PATH="$T/lstub:$PATH" \
-    GCP_ACCOUNT=sa@example.com SPL_SQL_CONN=p:r:i SPL_ORG_APP=csi-spl ENV=dev SPL_SQL_PROXY_IMAGE=img "$@" bash -c '
+    GCP_ACCOUNT=sa@example.com SPL_SQL_CONN=p:r:i SPL_ORG_APP=csi-spl ENV=dev SPL_SQL_PROXY_IMAGE=img \
+    SPOOL_CLOUD_PROVIDER=gcp "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
     source "$PROJ_ROOT/lib/bash/funcs/spl-cloud-cnf.func.sh"

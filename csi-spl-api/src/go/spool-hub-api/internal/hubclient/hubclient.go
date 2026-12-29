@@ -293,13 +293,15 @@ func (c *Client) http() *http.Client {
 // until its 90 s timeout. One connection for every call is also why it needs
 // the health check (h2PingAfter).
 func newDefaultHTTP() *http.Client {
-	d := &net.Dialer{Timeout: defaultDialTimeout}
-	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr, resolver := http.DefaultTransport.(*http.Transport).Clone(), net.DefaultResolver
 	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		if h, p, err := net.SplitHostPort(addr); err == nil && strings.HasSuffix(h, ".localhost") {
 			addr = net.JoinHostPort("127.0.0.1", p)
 		}
-		return d.DialContext(ctx, network, addr)
+		return hedgeDial(ctx, dialHedgeGap, func(ctx context.Context) (net.Conn, error) {
+			d := net.Dialer{Timeout: defaultDialTimeout, Resolver: ownResolver(resolver)}
+			return d.DialContext(ctx, network, addr)
+		})
 	}
 	tr.HTTP2 = &http.HTTP2Config{SendPingTimeout: h2PingAfter, PingTimeout: h2PingTimeout}
 	return &http.Client{Transport: tr, Timeout: 0}

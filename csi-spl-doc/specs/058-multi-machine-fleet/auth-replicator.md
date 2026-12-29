@@ -133,6 +133,18 @@ Until SPL-8158 the source switched the account with a plain publish; it now
 switches it with a sign-in claim like every other box, so a stale source
 cannot put an old account back.
 
+**A copy for some boxes only (SPL-9953).** `spool auth-replica publish` seals
+to every other live trusted box. With `--boxes <a,b>` it seals only to those of
+them it names: a trusted box that is not named holds no key to the copy, and
+its fetch answers `stale_key`. An empty list or an empty name is refused and
+nothing is sent; a named box the hub does not trust is left out. A spool binary
+older than the flag refuses the call. The owner's GitHub token file will use it
+with the cnf list `env.box.auth_replicator.github_token` (`source`, `boxes`),
+which is kept apart from `trust`: a member's box may be trusted with the Claude
+login and must never get that token. Built: the flag and the list. Not built
+yet: the action that sends and installs the file. Test:
+`TestAuthReplicaPublishOnlyListedBoxes` (`internal/action/auth_replica_test.go`).
+
 ### 2.3 The owner routes
 
 | route | does |

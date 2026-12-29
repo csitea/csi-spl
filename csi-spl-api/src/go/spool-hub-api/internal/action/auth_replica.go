@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -57,7 +58,11 @@ type AuthReplicaArgs struct {
 	// before it (SPL-8158, the newest login wins).
 	SignedInAt time.Time
 	BaseGen    int64
-	Hub        *hubclient.Client
+	// Boxes (publish): nil = seal to every other live trusted box; else only
+	// to these of them, so a box trusted with one kind never opens another
+	// (SPL-9953). Empty, or an empty name in it = refused.
+	Boxes []string
+	Hub   *hubclient.Client
 }
 
 func (in AuthReplicaArgs) hub(cfg *config.Config) *hubclient.Client {
@@ -139,9 +144,19 @@ type AuthReplicaPublishResult struct {
 	SigninGen   int64    `json:"signin_gen,omitempty"`
 }
 
+// authReplicaOnly keeps the recipients whose box is in boxes; nil = all.
+func authReplicaOnly(rc []wire.AuthReplicaRecipient, boxes []string) []wire.AuthReplicaRecipient {
+	if boxes == nil {
+		return rc
+	}
+	return slices.DeleteFunc(slices.Clone(rc), func(r wire.AuthReplicaRecipient) bool {
+		return !slices.Contains(boxes, r.Box)
+	})
+}
+
 // AuthReplicaPublish seals in.Dir's files to every other live trusted box
-// and stores the sealed copy; the hub refuses what this box's role may not
-// store (no_blob, other_account, not_newer). No other live trusted box =
+// (in.Boxes: only to those of them) and stores the sealed copy; the hub refuses what this box's role may not
+// store (no_blob, other_account, not_newer). No such box =
 // state no_replicas, nothing sent.
 func AuthReplicaPublish(ctx context.Context, cfg *config.Config, in AuthReplicaArgs) (AuthReplicaPublishResult, error) {
 	res := AuthReplicaPublishResult{Kind: in.Kind, SealedTo: []string{}}
@@ -154,6 +169,9 @@ func AuthReplicaPublish(ctx context.Context, cfg *config.Config, in AuthReplicaA
 	if in.BaseGen < 0 || (in.BaseGen != 0 && in.SignedInAt.IsZero()) {
 		return res, errors.New("--base-gen is a generation and comes with --signed-in-at")
 	}
+	if in.Boxes != nil && (len(in.Boxes) == 0 || slices.Contains(in.Boxes, "")) {
+		return res, errors.New("--boxes must name the boxes to seal to: an empty list or name seals to nobody")
+	}
 	plain, n, err := packAuthReplica(in.Kind, in.Dir)
 	if err != nil {
 		return res, err
@@ -164,6 +182,7 @@ func AuthReplicaPublish(ctx context.Context, cfg *config.Config, in AuthReplicaA
 		return res, err
 	}
 	res.Unenrolled = rc.Unenrolled
+	rc.Recipients = authReplicaOnly(rc.Recipients, in.Boxes)
 	if len(rc.Recipients) == 0 {
 		res.State = "no_replicas"
 		return res, nil

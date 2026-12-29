@@ -202,6 +202,55 @@ func TestAuthReplicaRoundTrip(t *testing.T) {
 	}
 }
 
+// SPL-9953: box-m is trusted with the Claude sign-in and not on the list, so
+// the copy of another kind is not sealed to it and its key does not open it.
+func TestAuthReplicaPublishOnlyListedBoxes(t *testing.T) {
+	h := newARHub(t)
+	cfg := arCfg(t, h)
+	listed, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	member, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.rc = wire.AuthReplicaRecipients{Kind: "github", Recipients: []wire.AuthReplicaRecipient{
+		{Box: "box-m", Recipient: member.Recipient().String()}, {Box: "box-b", Recipient: listed.Recipient().String()}}}
+	for _, c := range []struct {
+		name  string
+		boxes []string
+		state string // "" = refused
+		to    string
+	}{
+		{"no list: every trusted box, as before", nil, "published", "box-m,box-b"},
+		{"the listed box only", []string{"box-b"}, "published", "box-b"},
+		{"a listed box the hub does not trust is not sealed to", []string{"box-b", "box-x"}, "published", "box-b"},
+		{"a prefix of a name is another box", []string{"box"}, "no_replicas", ""},
+		{"an empty list = nobody", []string{}, "", ""},
+		{"an empty name = nobody", []string{""}, "", ""},
+	} {
+		h.put = wire.AuthReplicaPut{}
+		pub, err := AuthReplicaPublish(context.Background(), cfg, AuthReplicaArgs{Kind: "github", Dir: arSrc(t),
+			AccountLabel: "acct-0123abcd", ExpiresAt: time.Now().Add(time.Hour), Boxes: c.boxes})
+		if (err != nil) != (c.state == "") || (err == nil && pub.State != c.state) || strings.Join(pub.SealedTo, ",") != c.to {
+			t.Errorf("%s: %+v %v", c.name, pub, err)
+		}
+		if (h.put.Sealed != "") != (c.state == "published") {
+			t.Errorf("%s: a copy reached the hub: %v", c.name, h.put.Sealed != "")
+		}
+		if c.to != "box-b" {
+			continue
+		}
+		if _, err := openAuthReplica(listed, h.put.Sealed); err != nil {
+			t.Errorf("%s: the listed box cannot open its copy: %v", c.name, err)
+		}
+		if _, err := openAuthReplica(member, h.put.Sealed); err == nil {
+			t.Errorf("%s: the member's box opened the copy", c.name)
+		}
+	}
+}
+
 func TestAuthReplicaRefusals(t *testing.T) {
 	ctx := context.Background()
 	exp := time.Now().Add(time.Hour)

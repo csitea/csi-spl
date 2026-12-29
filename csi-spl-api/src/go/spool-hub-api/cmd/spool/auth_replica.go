@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/action"
@@ -20,12 +21,13 @@ import (
 //	auth-replica recipients --kind claude
 //	auth-replica publish --kind claude --dir <d> --account acct-<8 hex> --expires-at <RFC 3339 | epoch ms>
 //	                     [--signed-in-at <RFC 3339 | epoch ms> --base-gen <n>]   (a sign-in claim, SPL-8158)
+//	                     [--boxes <a,b>]   (seal only to these trusted boxes, SPL-9953)
 //	auth-replica fetch --kind claude --dir <d 0700>
 //
 // Each prints one JSON object (names, counts, the account label and times;
 // never a byte of the sign-in) and exits non-zero on any refusal.
 func cmdAuthReplica(cfg *config.Config, args []string) int {
-	usage := errors.New("usage: spool auth-replica enroll|recipients|publish|fetch --kind claude [--dir <d>] [--account <label> --expires-at <t>]")
+	usage := errors.New("usage: spool auth-replica enroll|recipients|publish|fetch --kind claude [--dir <d>] [--account <label> --expires-at <t>] [--boxes <a,b>]")
 	if len(args) == 0 {
 		return fail(usage)
 	}
@@ -36,10 +38,16 @@ func cmdAuthReplica(cfg *config.Config, args []string) int {
 	expires := fs.String("expires-at", "", "publish: the sign-in's expiry, RFC 3339 or epoch ms")
 	signedIn := fs.String("signed-in-at", "", "publish: a sign-in claim, when a human signed in here, RFC 3339 or epoch ms")
 	baseGen := fs.Int64("base-gen", 0, "publish: with --signed-in-at, the stored sign-in generation this box last saw")
+	boxes := fs.String("boxes", "", "publish: seal only to these trusted boxes, comma separated (not given: to every one; empty: refused)")
 	if err := fs.Parse(args[1:]); err != nil || fs.NArg() > 0 {
 		return fail(usage)
 	}
 	in := action.AuthReplicaArgs{Kind: *kind, Dir: *dir, AccountLabel: *account, BaseGen: *baseGen}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "boxes" {
+			in.Boxes = strings.Split(*boxes, ",")
+		}
+	})
 	ctx, stop := interruptible()
 	defer stop()
 	var out any

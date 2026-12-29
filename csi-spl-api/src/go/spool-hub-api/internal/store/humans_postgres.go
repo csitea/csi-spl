@@ -254,12 +254,15 @@ func (s *Postgres) admitTx(ctx context.Context, tx pgx.Tx, hum, email, tenant st
 	// or fenced seat is refused like a stranger: no cookie `t`, no sign_in row,
 	// no picture under its tenant.
 	var role string
-	var live bool
+	var live, open bool // open: not past its access_until
 	var roles []string
-	err = tx.QueryRow(ctx, `SELECT m.role, `+memberRolesCol+`, (TRUE`+liveSeat(r.seatEnds)+`) FROM tenant_memberships m
-		JOIN humans h ON h.human_id = m.human_id
-		WHERE m.tenant_id = $1 AND m.human_id = $2`, tenant, hum).Scan(&role, &roles, &live)
+	err = tx.QueryRow(ctx, `SELECT m.role, `+memberRolesCol+`, (TRUE`+liveSeat(r.seatEnds)+`), (TRUE`+accessLive(r.seatEnds)+`)
+		FROM tenant_memberships m JOIN humans h ON h.human_id = m.human_id
+		WHERE m.tenant_id = $1 AND m.human_id = $2`, tenant, hum).Scan(&role, &roles, &live, &open)
 	if err == nil {
+		if !open {
+			return &AccessEndedError{HumanID: hum}
+		}
 		if !live || auth.DemoFenced(role, tenant, r.p.OpenWorkspace) || SystemFenced(tenant, orderRoles(role, roles)) {
 			return ErrNotAdmitted
 		}

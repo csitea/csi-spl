@@ -241,6 +241,9 @@ func (s *Memory) admitToTenant(tenant, hum string, id Identity, resolved bool, p
 	// An existing seat admits only when the door would let it in (s077
 	// LEAK-1): live and not a fenced demo seat; else refused like a stranger.
 	if m, member := h.members[[2]string{tenant, hum}]; resolved && member {
+		if lapsed(m.accessUntil, now) {
+			return nil, nil, &AccessEndedError{HumanID: hum}
+		}
 		if !m.live(h.humans[hum], now) || auth.DemoFenced(m.role, tenant, p.OpenWorkspace) || SystemFenced(tenant, m.roleSet()) {
 			return nil, nil, ErrNotAdmitted
 		}

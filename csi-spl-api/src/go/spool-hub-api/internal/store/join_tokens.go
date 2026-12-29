@@ -99,7 +99,9 @@ type JoinTokens interface {
 	// any refusal the token stays unused. The token row is answered when it
 	// was found, so a refusal can name its expiry or its bound box. mode is
 	// the box mode the box declared (BoxModeDedicated, BoxModeShared, or ""
-	// = not declared), recorded on the pin (rdb 0170 pins.box_mode).
+	// = not declared), recorded on the pin (rdb 0170 pins.box_mode). A minter
+	// whose membership of tenant is past its access_until at now is
+	// ErrJoinTokenRevoked (SPL-9978); one with no membership changes nothing.
 	RedeemJoinToken(ctx context.Context, tenant, hash, box string, pub ed25519.PublicKey, mode string, now time.Time) (JoinToken, error)
 	// RevokeSeat revokes box's active pin from a member session
 	// (pins_history.reason wui-revoke). ErrNotFound when absent; an already
@@ -189,6 +191,9 @@ func (s *Memory) RedeemJoinToken(_ context.Context, tenant, hash, box string, pu
 	}
 	if err := t.redeemable(box, now); err != nil {
 		return *t, err
+	}
+	if lapsed(s.hum.members[[2]string{tenant, t.CreatedBy}].accessUntil, now) {
+		return *t, ErrJoinTokenRevoked
 	}
 	if s.keyLiveElsewhere(tenant, box, pub) {
 		return *t, ErrKeyLive

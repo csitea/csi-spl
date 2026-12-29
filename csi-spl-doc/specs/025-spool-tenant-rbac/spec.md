@@ -872,4 +872,17 @@ that (self-admission, the workspace fence, moderation) stays with 214.
   dropped the visitor's insert lands. An admin who takes `visitor` away
   again opens the member's inserts at once (`TestReadOnlyMemberVisitorTakenAway`).
 
-<!-- version: 1.6.1 · updated: 2026-12-27 · last-edit: 2026-12-27T15:00:00Z -->
+## 15. Join tokens and sign-in past `access_until` (SPL-9978, 2026-12-29)
+
+- An unused join token (spec 073) whose minter's `access_until` has passed
+  seats no box, an end of exactly now included. It stays unused and redeems
+  once the end is cleared or moved later (`TestRedeemRefusesEndedMinter`); a
+  redeem that meets the write of an end waits for it (`TestRedeemWaitsForMinterEnd`).
+- A sign-in refused for that reason logs `auth.signin_refused_access_ended`
+  with the human id and the workspace, never the address.
+
+What stays open: an invite the member sent before the end still seats its
+addressee; a box already seated with the member's token stays seated; another
+hub instance can serve a cached membership for up to 5 seconds (`hotCacheTTL`).
+
+<!-- version: 1.7.0 · updated: 2026-12-29 · last-edit: 2026-12-29T16:00:00Z -->

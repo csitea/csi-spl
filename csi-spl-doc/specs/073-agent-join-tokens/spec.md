@@ -182,7 +182,7 @@ Refusals, each naming the fix (072 ranking rule, measure 3):
 | unknown token | 401 `join_token_invalid` | "ask a tenant admin for a join token in Tenant settings -> Agents" |
 | used | 410 `join_token_used` | same |
 | expired | 410 `join_token_expired` | "(expired at <ts>)" + same |
-| revoked | 410 `join_token_revoked` | same |
+| revoked, or its minter's `access_until` has passed (spec 025 section 15) | 410 `join_token_revoked` | same |
 | bound to another box id | 409 `join_token_box_mismatch` | "this token seats <box_id> only" |
 | `for_human` is not a current member | 400 `join_token_member` | "pick a current member in Tenant settings -> Members" |
 | session lacks `agents.join` | 403 | the permission name |
@@ -472,4 +472,4 @@ message; the decision is what is built.
 | v0.3 | 4.10: the token seats the agent in its channels; one box name (SPL-7289) | c-833 |
 | v0.2 | Q1-Q4 decided (msg `b30cc1ef`): `agents.join` admin only; cnf TTL `5m`..`24h` default `1h`; membership-end revoke; connect guide Advanced only | g-242 |
 
-<!-- version: 0.3.0 · updated: 2026-12-05 · last-edit: 2026-12-05T01:30:00Z -->
+<!-- version: 0.3.1 · updated: 2026-12-29 · last-edit: 2026-12-29T16:00:00Z -->

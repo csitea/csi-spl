@@ -75,6 +75,8 @@ discussion-over-limit | 2-59/5 * * * * | src/bash/scripts/discussion-over-limit-
 done-claim-check  | 2-59/5 * * * *  | src/bash/scripts/done-claim-check-cron.sh               | done-claim-check/cron.log |
 # spec 206 F2 row R05 (SPL-7812): a box off the dispatch lease verifies the R7 PASS lines whose reviewer or author is on it; one review-verified: note to the holder, as role seat 1
 review-verify     | 4-59/5 * * * *  | src/bash/scripts/review-verify-cron.sh                  | review-verify/cron.log | | desk
+# SPL-9996 (spec 157 row B9): an ask is closed when the seat on this box that was asked sent its result; off until cnf env.box.asks_auto_close.enabled
+asks-auto-close   | 3-59/5 * * * *  | src/bash/scripts/asks-auto-close-cron.sh                | asks-auto-close/cron.log | | desk
 archived-seats-free | 3-59/5 * * * * | src/bash/scripts/archived-seats-free-cron.sh            | archived-seats-free/cron.log | | desk
 # SPL-9614 (owner msg 0818a9e4): the lanes of an archived discussion are closed 30 s after the archive; ticks every 10 s inside its minute
 archived-seats-tick | * * * * *     | src/bash/scripts/archived-seats-tick-cron.sh            | archived-seats-tick/cron.log | | desk

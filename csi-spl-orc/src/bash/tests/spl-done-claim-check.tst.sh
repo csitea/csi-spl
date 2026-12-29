@@ -860,6 +860,42 @@ run DONE_CLAIM_STATE_DIR="$T/st22" DONE_CLAIM_LOCAL_REPOS="$T/no-list"; rc=$?
   pass "22. DONE_CLAIM_LOCAL_REPOS names the list; a missing list lists none" ||
   fail "22. DONE_CLAIM_LOCAL_REPOS (rc $rc): $(cat "$T/o")"
 
+# 22b. SPL-10019 (note 35ee62d4, n=1; synthetic here): the list names a clone
+# through a link, to keep its real path out of the notes, and the check printed
+# the path the link resolves to. Every output holds the path as listed.
+N="$T/neutral22"
+mkdir -p "$N" "$T/lc/sub"
+ln -s "$T/lc" "$N/one" && ln -s "$T/plain" "$N/two"
+listed22() { # <list line>...: the function's rows and WARNs
+  printf '%s\n' "$@" >"$T/list22"; : >"$T/none22"
+  SNIPPET='spl_done_claim_listed "$L22" "$R22"' in_orc L22="$T/list22" R22="$T/none22" 2>&1
+}
+real22() { grep -qE "$T/(lc|plain)" "$@"; }
+got="$(listed22 "$N/one"; listed22 "$N/one work-22"; listed22 "$N/one/sub"; listed22 "$N/one" "$T/lc"; listed22 "$N/one nope22"; listed22 "$N/two")"
+rg plain config spool.landedOnAnyBranch true
+got+=$'\n'"$(listed22 "$N/two")"
+rg plain config --unset spool.landedOnAnyBranch
+want="$N/one refs/heads/master
+$N/one work-22
+$N/one/sub refs/heads/master
+$N/one refs/heads/master
+WARN $T/list22 names nope22 for $N/one, no commit: skipped
+WARN $T/list22 lists $N/two, which sets neither spool.landedOnAnyBranch nor spool.localTrunk: skipped
+$N/two refs/heads/master"
+[ "$got" = "$want" ] &&
+  pass "22b. SPL-10019: a clone listed through a link, or by a folder below its top, is printed as listed, in the rows and the WARNs; link and real path listed together are one row" ||
+  fail "22b. function output: $got"
+printf '%s\n' "$N/one" "$T/lc" "$N/two" >"$SP/done-claim-local-repos.txt"
+sed 's/^printf .*/cat "$f" >>"$STUB_LOG"/' "$T/send.sh" >"$T/send22.sh"
+run DRY_RUN=0 DONE_CLAIM_TO=c-009 DONE_CLAIM_STATE_DIR="$T/st22b" DONE_CLAIM_SEND="$T/send22.sh"; rc=$?
+v="$(for k in $k22; do printf '%s=%s ' "$k" "$(verdict $k)"; done)"
+[ "$rc" = 0 ] && [ "$v" = "lw=landed ln=alert lp=unchecked " ] &&
+  [ "$(grep -cE "^- checked .*, $N/one refs/heads/master$" "$T/calls.log")" = 1 ] &&
+  grep -q "not checked ($N/one cannot be fetched here)" "$T/o" && grep -q "WARN .* lists $N/two, which" "$T/o" &&
+  ! real22 "$T/o" "$T/calls.log" "$T/st22b/seen.tsv" &&
+  pass "22b. the note, the result rows, the WARN and the ledger hold the link's path, never the clone's; the clone's shas are judged as in 22" ||
+  fail "22b. note (rc $rc) got '$v': $(cat "$T/o") // $(cat "$T/calls.log")"
+
 # 23. SPL-4085 (c-002 msg 60b5dc28, n=3 on 10-28: c-441's 9cf514e0, c-522's
 # f96219df, c-533's fdbbffeb; synthetic here): a patch-id in a table column
 # headed "patch-id", after "patch-ids", or after "patch-id (`git show ...`):"

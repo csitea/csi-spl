@@ -337,7 +337,9 @@ so the `pending` rule of section 1.1 did not hold them.
   `spool.localTrunk`, else it is skipped with a WARN. It is read as it is,
   never fetched. A line naming the clone of a GitHub-only landed repo is
   skipped with a WARN and no git command: that repo is read on GitHub
-  (section 1.3, SPL-5248). The list lives on the box, never in git: this repo names no
+  (section 1.3, SPL-5248). Notes, WARNs and rows print the path as the line
+  gives it, never the one a link resolves to (SPL-10019): list a clone whose
+  path must not be shown through a link with a neutral name. The list lives on the box, never in git: this repo names no
   customer repo or path. Neither the lane's brief nor its workdir names the
   clone, so neither could be the source.
 - **Unfetched clones (SPL-7009).** A sha that is no object in any repo,

@@ -756,7 +756,7 @@ spl_done_claim_named() {
   return 0
 }
 
-# spl_done_claim_listed <list file> <repos file> [gh file]: "<top> <ref>" per clone of
+# spl_done_claim_listed <list file> <repos file> [gh file]: "<path> <ref>" per clone of
 # the box-local <list file> (SPL-4085: one absolute path per line, # a
 # comment) not yet in <repos file> (same git common dir) that sets
 # spool.landedOnAnyBranch true or spool.localTrunk; <ref> its local trunk,
@@ -767,7 +767,9 @@ spl_done_claim_named() {
 # column names <ref> itself, marker or not; one that resolves to no commit
 # is a WARN and the clone is skipped. SPL-5248: a line naming the clone of a
 # GitHub-only repo of [gh file] (spl_done_claim_gh_clone) is a WARN and runs
-# no git command there; that repo's shas are read on GitHub.
+# no git command there; that repo's shas are read on GitHub. SPL-10019: <path>
+# is the line's own path, here and in the WARNs, never the resolved top: a
+# clone listed through a link keeps its real path out of every note and row.
 spl_done_claim_listed() {
   local p want top c have="" ref
   [[ -f "$1" ]] || return 0
@@ -781,18 +783,18 @@ spl_done_claim_listed() {
     c="$(spl_done_claim_common "$top")" && ! grep -qxF -- "$c" <<<"$have" || continue
     have+="$c"$'\n'
     if [[ -n "$want" ]]; then
-      if git -C "$top" rev-parse -q --verify "$want^{commit}" >/dev/null 2>&1; then echo "$top $want"
-      else do_log "WARN $1 names $want for $top, no commit: skipped" >&2; fi
+      if git -C "$top" rev-parse -q --verify "$want^{commit}" >/dev/null 2>&1; then echo "$p $want"
+      else do_log "WARN $1 names $want for $p, no commit: skipped" >&2; fi
       continue
     fi
-    if ref="$(spl_done_claim_local_trunk "$top")"; then echo "$top $ref"; continue; fi
+    if ref="$(spl_done_claim_local_trunk "$top")"; then echo "$p $ref"; continue; fi
     if [[ "$(git -C "$top" config --bool --get spool.landedOnAnyBranch 2>/dev/null)" != true ]]; then
-      do_log "WARN $1 lists $top, which sets neither spool.landedOnAnyBranch nor spool.localTrunk: skipped" >&2; continue
+      do_log "WARN $1 lists $p, which sets neither spool.landedOnAnyBranch nor spool.localTrunk: skipped" >&2; continue
     fi
     for ref in origin/master origin/main refs/heads/master refs/heads/main HEAD; do
       git -C "$top" rev-parse -q --verify "$ref^{commit}" >/dev/null 2>&1 && break
     done
-    echo "$top $ref"
+    echo "$p $ref"
   done < <(sed -e 's/#.*//' "$1")
 }
 

@@ -238,6 +238,14 @@ not by this list.
 - An issue: archive -> `diss`, unarchive restores (`issue_follow.go`); `LANE_ISSUE_OP=end`.
 - An owner order: `ORDER_CMD=lift` with the owner's lifting msg uuid (`spl-owner-order.func.sh:223-239`).
 - A purge: `do_spl_msg_purge` / `do_spl_msg_purge_undo` (undo file first).
+- A name taken out of a whole workspace (SPL-10019):
+  `do_spl_workspace_name_redact` / `do_spl_workspace_name_redact_undo`. It is
+  not a revoke: the card stays, only the name in its text is replaced, in
+  `body`, `msg` and `env` alike (`env` is what the readers of 3.2 show). No
+  box is told, so a copy already delivered (3.3) keeps the old text. No box
+  writes it back either: a message and an ask that exist are never
+  overwritten by a resend (`ON CONFLICT .. DO NOTHING`). Runbook: operations
+  and maintenance guide, section 9.4.
 
 ### 3.5 The gap
 

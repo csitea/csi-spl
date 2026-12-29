@@ -46,6 +46,7 @@ SPOOL_BOX_CPU_HYSTERESIS_PCT may [0-9]{1,2}                              the CPU
 SPOOL_BOX_CPU_UNDO_AFTER may   [0-9]{1,5}                                the CPU guard's undo delay
 SPOOL_BOX_LANE_SHARES    may   (on|off)                                 a cgroup share per lane in the pre-push gate
 SPOOL_LANE_MEM           may   (on|off)                                 off: no memory limit per lane
+SPOOL_DONE_CLAIM_QUIET   may   (on|off)                                 on: no note for a job that commits nothing (SPL-9988)
 AGENT_STEPS_LOG_AGENTS   may   [A-Za-z0-9,@._-]+                         the agents of the steps log
 DOCS_BOX_PREFER          may   [a-z0-9][a-z0-9-]{0,31}                   the box a docs lane goes to first (section 11.4)
 SPL_BOX_OVERLAY          may   /[A-Za-z0-9._/-]+                         the checkout this file comes from

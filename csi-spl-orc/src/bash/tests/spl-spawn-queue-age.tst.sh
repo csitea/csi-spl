@@ -14,9 +14,13 @@
 #      renumbered, the hub's own kept; an acked and a closed ask stay
 #   4. a hand position is kept: no row passes a dragged one by age; CONTROL
 #      without the drag it does; a held dragged row is not lifted
-#   5. the barrier and the claim read the new number: a priority 3 ask waits
-#      behind a row aged to 2; one that cannot start holds none; the bands
-#      take a row filed at 4 before one that aged to it
+#   5. an aged row goes first in the ORDER and holds nobody back: the barrier
+#      counts it at its filed number (the claim, the tick, the fill's read, the
+#      landings), so a filed 3 starts beside a row aged 4>2; the aged row is
+#      judged by its new number. CONTROLS: a FILED 2 in its place holds the 3;
+#      a filed 2 that cannot start is still seen behind an aged one that can;
+#      an aged row a priority 1 row waits on counts as 1. The bands take a row
+#      filed at 4 before one that aged to it
 #   6. the print: "4>3", the AGED line, "1 (row: 5>4)"; nothing is written
 #   7. the step: the env, the cnf, 48 by default, 0 = off, a bad value -> one
 #      WARN and 48; do_spl_lane_preempt reads the hub's own order
@@ -137,13 +141,64 @@ is "4 a dragged row that is held is not lifted" "$(show .priority)" "y:2 x:4"
 # 5
 printf '# Lane brief: x\n' >"$T/briefs/lane-n.md"; cp "$T/briefs/lane-n.md" "$T/briefs/lane-o.md"
 claim() { run spl_spawn_claim_p1 "$(cat "$T/q.json")" "$(jq -c 'map(select(.ask_id == "n"))[0]' "$T/q.json")"; }
+FULL="$(hold 'this box is full: boxa is at its agent window ceiling 40 and it is pinned there (SPL-9352)')"
+takes() { claim && pass "$1" || fail "$1: $(head -c 400 "$T/out") | $(head -c 400 "$T/err")"; }
+waits() { ! claim && [[ "$(grep -c 'n is priority [0-9]: the priority barrier holds it' "$T/out")" == 1 ]] && pass "$1" || fail "$1: $(head -c 400 "$T/out") | $(head -c 400 "$T/err")"; }
+q "$(row n 3 1)" "$(row o 4 100 "$FULL")"
+is "5 the row o is aged, 4>2, and first in line" "$(show '.priority)/\(.filed_priority')" "o:2/4 n:3/null"
+takes "5 claim: a row aged 4>2 that no box can start now does not hold a filed 3"
+q "$(row n 3 1)" "$(row o 2 100 "$FULL")"
+waits "5 CONTROL claim: a FILED 2 in the same place holds the 3"
 q "$(row n 3 1)" "$(row o 4 100)"
-claim && fail "5 the claim of a priority 3 ask behind a row aged to 2: taken" || pass "5 a priority 3 ask waits behind a row aged to 2"
-is "5 ... by the barrier" "$(grep -c 'n is priority 3: the priority barrier holds it' "$T/out")" 1
-q "$(row n 3 1)" "$(row o 4 40)"
-claim && pass "5 CONTROL the row has waited 40 h: claimed" || fail "5 control: $(cat "$T/out" "$T/err")"
-q "$(row n 3 1)" "$(row o 4 100 '.hold_reason = "pinned to boxa: box boxa is CORDONED (do_spl_box_cordon)"')"
-claim && pass "5 an aged row that cannot start holds none" || fail "5 stuck: $(cat "$T/out" "$T/err")"
+takes "5 claim: nor does one that could start"
+q "$(row n 5 1)" "$(row o 4 100)"
+waits "5 claim: it holds a filed 5, as the 4 it was filed at"
+q "$(row n 4 100)" "$(row o 3 1)"
+takes "5 claim: the row aged 4>2 is not held by a filed 3 it has passed"
+q "$(row n 5 100)" "$(row o 2 1)"
+waits "5 claim: a row aged 5>3 waits behind a filed 2"
+q "$(row n 3 1)" "$(row o 4 100)" "$(row p 2 1 '.hold_reason = "pinned to boxa: box boxa is CORDONED (do_spl_box_cordon)"')"
+takes "5 claim: a filed 2 that cannot start holds none, also behind an aged row that can"
+q "$(row n 3 1)" "$(row o 4 100)"
+SPAWN_QUEUE_AGE_STEP_H=0 takes "5 claim, the step off: 3 before 4, as before"
+q "$(row n 4 100)" "$(row o 3 1)"
+SPAWN_QUEUE_AGE_STEP_H=0 waits "5 claim, the step off: the 4 waits behind the 3, as before"
+
+# bar ROW...: the level of the tick's and the fill's barrier step
+bar() { q "$@"; run eval 'spl_spawn_place_barrier_read "$(spl_spawn_q_rows)"; echo "$SPAWN_PLACE_BARRIER"'; tail -1 "$T/out"; }
+is "5 the barrier's level is the filed one: 4>2 and 3" "$(bar "$(row o 4 100)" "$(row n 3 1)")" 3
+is "5 ... a row with no priority counts as 3, aged or not" "$(bar "$(row o null 100)") $(bar "$(row o null 1)")" "3 3"
+is "5 ... a ci row is 1" "$(bar "$(row o 5 100)" "$(row c 4 100 '.class = "ci"')")" 1
+run eval 'SPAWN_PLACE_P1_AHEAD=""; spl_spawn_place_barrier_read "[{\"ask_id\":\"a\",\"state\":\"queued\",\"priority\":1,\"row_priority\":4,\"filed_priority\":5,\"counts_by\":\"z\"}]"; echo "$SPAWN_PLACE_BARRIER"'
+is "5 ... an aged row a priority 1 row waits on is 1, not its filed 5" "$(tail -1 "$T/out")" 1
+
+# tick [HELD]: a whole tick; the pin hold keeps HELD out of the line
+tick() {
+  : >"$T/took"
+  HELD="${1:-}" run eval '
+    spl_ww_state() { :; }; spl_spawn_group_feed() { :; }; spl_spawn_place_stalled() { return 1; }; spl_spawn_place_acked_free() { return 1; }
+    spl_spawn_place_supply() { :; }; spl_spawn_place_mark() { jq -c "map(. + {_l: true, _h: false, _k: false})" <<<"$1"; }
+    spl_spawn_place_seat_alarm() { :; }; spl_spawn_after_alarm() { :; }; spl_spawn_place_dark_alarm() { :; }; spl_spawn_place_full_here() { :; }
+    for f in paused_hold work_window_hold home_hold review_vendor agy_hold away_hold agy_box_hold full_hold dark_hold failed_hold after_hold; do eval "spl_spawn_place_$f() { printf %s \"\$1\"; }"; done
+    spl_spawn_place_pin_hold() { jq -c --arg h "$HELD" "map(select(.ask_id != \$h))" <<<"$1"; }
+    spl_spawn_place_band_sample() { :; }; spl_spawn_place_no_room() { return 1; }
+    spl_spawn_place_take() { jq -r .ask_id <<<"$2" >>"$T/took"; }
+    spl_spawn_place_tick c-001@boxa'
+  paste -sd' ' "$T/took"
+}
+q "$(row n 3 1)" "$(row o 4 100)"
+is "5 tick: a row aged 4>2 held on its full box, the filed 3 starts" "$(tick o)" n
+is "5 tick: with room for both the aged row goes first" "$(tick)" o
+q "$(row n 3 1)" "$(row o 2 100)"
+is "5 CONTROL tick: a FILED 2 held on its full box, the 3 waits" "$(tick o)" ""
+is "5 ... and the barrier line names it" "$(grep -c 'INFO priority barrier: ask n (priority 3) waits: .*: o (priority 2' "$T/err")" 1
+
+printf '# Lane brief: LAND SPL-5\nPASS by a-1, GO given\n' >"$T/briefs/lane-n.md"; cp "$T/briefs/lane-n.md" "$T/briefs/lane-o-land.md"
+q "$(row n 3 1)" "$(row p 2 1)" "$(row o 4 100 '.placement = "claude:lane-o-land"')"
+takes "5 landing: a filed 3 LAND row passes a filed 2; a LAND row aged 4>2 does not hold it"
+q "$(row n 3 1)" "$(row p 2 1)" "$(row o 2 100 '.placement = "claude:lane-o-land"')"
+waits "5 CONTROL landing: a LAND row FILED at 2 goes first"
+printf '# Lane brief: x\n' >"$T/briefs/lane-n.md"
 SHARE='{"by":{"refactor":{"pct":1,"lo":20,"hi":30},"bug":{"pct":25,"lo":20,"hi":30},"feature":{"pct":60,"lo":40,"hi":100}}}'
 q "$(row f 4 1)" "$(row r 5 50 '.class = "refactor"')"; run spl_spawn_q_rows; rows="$(cat "$T/out")"
 SPAWN_PLACE_SHARE="$SHARE" run spl_spawn_place_band "$(jq -c '.[0]' <<<"$rows")" "$rows"

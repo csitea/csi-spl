@@ -654,7 +654,7 @@ spl_lane_seat_gone() {  # ROWS LOAD (spl_lane_load)
 }
 
 # The reserved id of a box's LOAD row in the lane map: one row per box,
-# BOX-0@<box>, scope `mem_kb=<MemAvailable> [ci=<n>] [cli=<kind>,...] [wk=<kind>:<pct>[@<reset epoch>],...] [wkr=...] [wka=claude:<account key>] [cordon=<box>:<until>,...] [hw=<ACTION>:<pct>@<at> [hwby=<mark>:<n>><max>,...]] [noid=<vendor>:<name>:<w|n>,...] live=<id>,...`: the agents
+# BOX-0@<box>, scope `mem_kb=<MemAvailable> [ci=<n>] [gw=<n>] [cli=<kind>,...] [wk=<kind>:<pct>[@<reset epoch>],...] [wkr=...] [wka=claude:<account key>] [cordon=<box>:<until>,...] [hw=<ACTION>:<pct>@<at> [hwby=<mark>:<n>><max>,...]] [noid=<vendor>:<name>:<w|n>,...] live=<id>,...`: the agents
 # with a live tmux pane on that box and its free memory, as that box itself
 # read them. The hub stores it like any lane (no field of its own, no hub
 # change); this action writes it (spl_lane_box_report) and the map never
@@ -902,7 +902,7 @@ _lane_lm_key() { local k; k="$(xargs <<<"$1" | tr ' ' '+')"; echo "${k:--}"; }
 
 spl_lane_box_report() {  # ROWS LIVE_HERE LOAD
   [[ "$LANE_MODE" == hub && "$LANE_HUB_STATE" == ok && "${2:-null}" != null ]] || return 0
-  local age was ci scope out id wk wkr wka="" b cordon wascordon lm waslm hw washw pt noid
+  local age was ci scope out id wk wkr wka="" b cordon wascordon lm waslm hw washw pt noid gw
   ci="$(spl_box_ci_jobs)"
   declare -F spl_claude_login_wk >/dev/null ||
     source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-claude-login.func.sh"
@@ -914,6 +914,9 @@ spl_lane_box_report() {  # ROWS LIVE_HERE LOAD
   declare -F spl_box_hwload_scope >/dev/null ||
     source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-box-hwload.func.sh"
   hw="$(spl_box_hwload_scope)"
+  # gw=<n> (SPL-9951): the gate runs waiting for a slot here
+  declare -F spl_box_gate_line >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-box-gate-line.func.sh"
+  gw="$(spl_box_gate_line)"
   read -r age was wascordon waslm washw < <(jq -r --arg id "$LANE_BOX_ROW_ID" --arg b "$LANE_BOX" \
     '[.[] | select(.agent_id == $id and .agent_box == $b and .state == "live")] | min_by(.age_s)
      | if . == null then "-1 - - - -" else "\(.age_s) \((.scope // "") | [capture("(^| )ci=(?<n>[0-9]+)")][0].n // "0") \((.scope // "") | [capture("(^| )cordon=(?<v>[^ ]*)")][0].v // "-") \((.scope // "") | [scan("(?:^| )((?:acct|lm)=[^ ]*)")] | map(.[0]) | join("+") | if . == "" then "-" else . end) \((.scope // "") | [capture("(^| )hw=(?<v>[A-Z_]+)")][0].v // "-")" end' <<<"$1")
@@ -931,7 +934,7 @@ spl_lane_box_report() {  # ROWS LIVE_HERE LOAD
     wk="${b%%~*}${wk:+,$wk}"; wkr="claude:peer:${b##*~}${wkr:+,$wkr}"
   fi
   [[ ",$wk" == *",claude:"* && "$lm" != *lm=backup* ]] && wka="$(spl_box_quota_acct)" && [[ -n "$wka" ]] && wka="claude:$wka"
-  # ci=<N> only while N > 0, cli=<kinds> ("-" none, left out when unknown)
+  # ci=<N> only while N > 0, gw=<n> left out when it cannot be read, cli=<kinds> ("-" none, left out when unknown)
   # wk=<kind>:<pct>[@<reset>],... (left out when never measured) and cordon=<box>:<until>,...
   # (left out when none), wkr=<kind>:<source>:<read at>,... with wk=,
   # wka=claude:<account key> with a claude wk= (SPL-7104), before live=: the cut below never drops them
@@ -941,8 +944,8 @@ spl_lane_box_report() {  # ROWS LIVE_HERE LOAD
   # tmux window, for the hub's Lanes view (spec 153 3.41.4); left out when none
   noid="$(spl_lane_idless_here | jq -r 'if . == null or length == 0 then "" else
     " noid=" + (map("\(.vendor):\(.name):\(if .window then "w" else "n" end)") | join(",")) end')"
-  scope="$(jq -r --arg b "$LANE_BOX" --argjson ids "$2" --arg ci "$ci" --arg wk "$wk" --arg wkr "$wkr" --arg wka "$wka" --arg cordon "$cordon" --arg lm "$lm" --arg hw "$hw" --arg pt "$pt$noid" \
-    '.[] | select(.box == $b) | "mem_kb=\(.mem_kb // "?")\(if $ci == "0" then "" else " ci=\($ci)" end)\(
+  scope="$(jq -r --arg b "$LANE_BOX" --argjson ids "$2" --arg ci "$ci" --arg wk "$wk" --arg wkr "$wkr" --arg wka "$wka" --arg cordon "$cordon" --arg lm "$lm" --arg hw "$hw" --arg gw "$gw" --arg pt "$pt$noid" \
+    '.[] | select(.box == $b) | "mem_kb=\(.mem_kb // "?")\(if $ci == "0" then "" else " ci=\($ci)" end)\(if $gw == "" then "" else " gw=\($gw)" end)\(
       if .clis == null then "" elif (.clis | length) == 0 then " cli=-" else " cli=\(.clis | join(","))" end)\(
       if $wk == "" then "" else " wk=\($wk)" end)\(if $wk == "" or $wkr == "" then "" else " wkr=\($wkr)" end)\(
       if $wka == "" then "" else " wka=\($wka)" end)\(if $cordon == "" then "" else " cordon=\($cordon)" end)\($lm)\($pt)\($hw) live=\($ids | join(","))"' <<<"$3")"

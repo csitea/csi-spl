@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+#------------------------------------------------------------------------------
+# Purpose: the alert of an agent program outside tmux (SPL-9999, spec 058
+#          section 12.8). A fake /proc, stubbed panes and send; no tmux server,
+#          no real process, no message.
+# RED CONTROL: before SPL-9999 NOWIN_CMD=alert is refused, no alert is sent.
+#------------------------------------------------------------------------------
+# shellcheck disable=SC2016,SC2034  # ok evaluates its quoted condition
+set -uo pipefail
+PROJ_ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+fails=0 rc=0
+T=$(mktemp -d) || exit 1
+trap 'rm -rf "${T:?}"' EXIT
+P="$T/proc" L="$T/spool/dispatch"
+mkdir -p "$L/wd"; echo 'LEASE_ORCH=g-001' >"$L/lease.conf"
+ok() { if eval "$2"; then echo "PASS: $1"; else echo "FAIL: $1: rc=$rc $(cat "$T/out" "$T/sent")"; fails=$((fails + 1)); fi; }
+
+cat >"$T/send" <<'S'
+#!/usr/bin/env bash
+[[ -z "${SEND_FAIL:-}" ]] || exit 11
+printf '%s\n' "$*" >>"$SENT"
+S
+# the pane pids; from the second look on GONE_PID has ended
+cat >"$T/panes" <<'S'
+#!/usr/bin/env bash
+echo x >>"$LOOKS"; n="$(wc -l <"$LOOKS")"
+[[ "$n" -lt 2 || -z "${GONE_PID:-}" ]] || rm -rf "${LANE_PROC_ROOT:?}/$GONE_PID"
+[[ "$n" -lt 2 || -z "${SECOND_FAILS:-}" ]] || exit 1
+cat "$PANES"
+S
+chmod +x "$T/send" "$T/panes"
+world() { rm -rf "$P" "$T/spool/.nowindow" "$L"/wd/*; mkdir -p "$P"; echo 'btime 1798500000' >"$P/stat"; : >"$T/sent"
+  echo '500 c-101 lane' >"$T/panes.txt"; proc 500 1 X=1 bash; proc 501 500 SPOOL_AGENT_ID=c-101 claude --name c-101@box-a; }
+proc() { local pid="$1" ppid="$2" env="$3"; shift 3; mkdir -p "$P/$pid"; printf 'PPid:\t%s\n' "$ppid" >"$P/$pid/status"
+  { printf '%s (x y) S %s' "$pid" "$ppid"; printf ' 0%.0s' {1..17}; echo " $(( ${START_S:-60} * $(getconf CLK_TCK) )) 0"; } >"$P/$pid/stat"
+  echo "0::/${CG:-lane.scope}" >"$P/$pid/cgroup"; printf '%s\0' "$env" >"$P/$pid/environ"; printf '%s\0' "$@" >"$P/$pid/cmdline"; }
+sw() { printf 'env: {box: {nowindow_alert: {enabled: %s}}}\n' "$1" >"$T/cnf.yaml"; }
+run() { : >"$T/looks"
+  env SPOOL_ROOT="$T/spool" SPOOL_TEST=1 LEASE_DIR="$L" SPOOL_DESK_BOX=box-a LANE_PANE_PIDS_CMD="$T/panes" PANES="$T/panes.txt" LOOKS="$T/looks" \
+    LANE_PROC_ROOT="$P" SENT="$T/sent" NOWIN_SEND_CMD="$T/send" NOWIN_CNF="$T/cnf.yaml" NOWIN_LOOK_GAP_S=0 NOWIN_CMD=alert DRY_RUN=0 "$@" \
+    bash -c 'set -uo pipefail; do_log() { echo "$*"; }; PROJ_PATH="$0"; source "$0/src/bash/run/spl-nowindow-check.func.sh"; do_spl_nowindow_check' \
+    "$PROJ_ROOT" >"$T/out" 2>&1; rc=$?; }
+sent() { grep -c -- "$1" "$T/sent" || true; }
+all() { wc -l <"$T/sent"; }
+
+sw true; world; proc 502 1 SPOOL_AGENT_ID=c-102 claude --name c-102@box-a; run
+ok "1. one claude outside, one inside: one alert, from and to the orchestrator, for the first" '[[ $rc == 0 && $(all) == 1 && $(sent "--from g-001 --to orchestrator .*OUTSIDE TMUX on box-a: pid 502, claude, agent id c-102, user $(id -un), started 2026-12-28T23:21:00Z") == 1 ]]'
+run
+ok "1. a second run: none" '[[ $rc == 0 && $(all) == 1 ]]'
+rm -rf "$P/502"; run; run
+ok "2. gone: closed with one note, once" '[[ $(all) == 2 && $(sent "CLOSED on box-a: pid 502") == 1 ]]'
+proc 502 1 X=1 claude; run; START_S=90 proc 502 1 X=1 claude; run
+ok "2. the same pid with another start time is a new process: a new alert, the old one closed" '[[ $(sent "OUTSIDE TMUX on box-a: pid 502, claude, no agent id") == 2 && $(sent CLOSED) == 2 ]]'
+
+world; n=600; for v in vibe vibe-rs grok agy codex qwen; do proc $((n++)) 1 X=1 "/opt/bin/$v"; done; proc 610 1 X=1 node /opt/lib/codex; run
+ok "3. every vendor, with no id, behind node too" '[[ $(all) == 7 && $(sent ", mistral,") == 2 && $(sent ", codex,") == 2 ]]'
+world; proc 510 501 SPOOL_AGENT_ID=c-101 claude -p x; proc 502 1 X=1 claude; proc 503 502 X=1 grok
+proc 504 1 SPOOL_TEST=1 claude; proc 505 1 X=1 node /tmp/t.x/claude; proc 506 1 X=1 bash; run
+ok "4. children belong to their agent; a test's stand-in is named in the log only" '[[ $(all) == 1 && $(sent "pid 502,") == 1 ]] && grep -q "not alerted.*504 505" "$T/out"'
+world; proc 502 1 SPOOL_AGENT_ID=c-101 claude -p x; CG=docker-1f.scope proc 503 1 X=1 claude; run
+ok "5. started detached by an agent that has a window: alerted, with that id; in a container: said" '[[ $(sent "pid 502, claude, agent id c-101") == 1 && $(sent "pid 503.*in a container") == 1 ]]'
+
+world; proc 502 1 X=1 claude; run GONE_PID=502
+ok "6. gone at the second look (a restart, a one-second CLI): nothing sent" '[[ $rc == 0 && $(all) == 0 ]]'
+world; proc 502 1 X=1 claude; run SECOND_FAILS=1
+ok "7. tmux not read at the second look: rc 2, nothing sent" '[[ $rc == 2 && $(all) == 0 ]] && grep -q "^SKIP" "$T/out"'
+run SEND_FAIL=1; a=$rc; run
+ok "8. a failed send is rc 1 and is sent by the next run" '[[ $a == 1 && $rc == 0 && $(all) == 1 ]]'
+run LANE_PANE_PIDS_CMD=false; a=$rc; : >"$T/panes.txt"; run
+ok "7. tmux not read, or no pane at all: said, rc 2, nothing sent or closed" '[[ $a == 2 && $rc == 2 && $(all) == 1 ]] && grep -q "^SKIP" "$T/out"'
+world; proc 502 1 SPOOL_AGENT_ID=c-102 claude; : >"$L/wd/c-102.ep.S10.report"; run
+ok "9. the watchdog (S10) told the orchestrator already: no second alert" '[[ $rc == 0 && $(all) == 0 ]] && grep -q "TOLD.*pid 502" "$T/out"'
+world; proc 502 1 X=1 claude; run DRY_RUN=1
+ok "10. a dry run sends and records nothing" '[[ $(all) == 0 && ! -e "$T/spool/.nowindow/alerts.tsv" ]] && grep -q "^WOULD" "$T/out"'
+sw false; run; a="$(cat "$T/out")"; run NOWIN_CMD=show
+ok "10. switch off: one line says so; show prints the list anyway" '[[ "$a" == SKIP*nowindow_alert.enabled* && $(all) == 0 ]] && grep -q "pid 502, claude" "$T/out"'
+echo "RESULT: $fails failure(s)"
+(( fails == 0 ))

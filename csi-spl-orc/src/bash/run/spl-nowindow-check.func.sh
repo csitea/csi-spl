@@ -20,18 +20,26 @@
 # @description refuses for unsaved work (rc 6) the work is saved with the
 # @description EXISTING do_spl_lane_handover_wip (wip/handover/<id>) and the
 # @description close is asked once more; still refused = KEPT, never forced.
+# @description NOWIN_CMD=alert (SPL-9999, the box cron nowindow-alert, spec 058
+# @description 12.8): every agent program of any vendor outside tmux, with an id
+# @description or without, is ONE alert to the orchestrator, closed when it is
+# @description gone; off until cnf env.box.nowindow_alert.enabled; stops nothing.
+# @description NOWIN_CMD=show prints that list now, whatever the switch says.
 # @description NOWIN_CMD=cron-line prints the timer line (installed by no one
 # @description here). Exit 0 checked, 1 an enforce close or save failed, 2
 # @description tmux or the process table could not be read (nothing decided).
-# @param NOWIN_CMD (optional) - check (default) | cron-line
+# @param NOWIN_CMD (optional) - check (default) | alert | show | cron-line
 # @param NOWIN_MODE (optional) - report (default) | enforce; the way back is report
 # @param NOWIN_LOOK_GAP_S (optional) - seconds between the two looks, default 90
 # @param DRY_RUN (optional) - 1 (default): report only, whatever NOWIN_MODE says
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
+# @param NOWIN_CNF (optional) - the cnf file with the switch, default all.env.yaml of this checkout
+# @param NOWIN_SEND_CMD (optional) - replaces spool-send.sh (tests)
 # @param NOWIN_CLOSE_CMD (optional) - replaces tmux-close-window.sh (tests)
 # @param NOWIN_SAVE_CMD (optional) - replaces ./run -a do_spl_lane_handover_wip (tests)
 # @example ./run -a do_spl_nowindow_check
 # @example NOWIN_MODE=enforce DRY_RUN=0 ./run -a do_spl_nowindow_check
+# @example NOWIN_CMD=show ./run -a do_spl_nowindow_check
 # @example NOWIN_CMD=cron-line ./run -a do_spl_nowindow_check
 #------------------------------------------------------------------------------
 
@@ -43,7 +51,12 @@ do_spl_nowindow_check() {
   case "$cmd" in
     cron-line) nwc_cron_line; return 0 ;;
     check) ;;
-    *) do_log "FATAL NOWIN_CMD must be check or cron-line, got '$cmd'"; return 1 ;;
+    alert | show)
+      nwc_libs || return 1
+      # shellcheck source=/dev/null
+      source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/nowindow-alert.inc.sh" || return 1
+      "nwa_$cmd" "$dry" "$gap"; return ;;
+    *) do_log "FATAL NOWIN_CMD must be check, alert, show or cron-line, got '$cmd'"; return 1 ;;
   esac
   nwc_libs || return 1
   [[ "$dry" == 0 && "$mode" == enforce ]] || mode=report

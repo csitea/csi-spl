@@ -32,6 +32,9 @@
 #        "no deploy" of spl_desk_live_proof); `*` keeps GitHub's one level
 #   Then, shallow-safe, the real action end to end (cnf resolution, both
 #   components, exit code) and its argument validation.
+#    10. SPL-9425: with ENV unset (or empty) `./run` checks dev, then prd, and
+#        exits with the worst of the two; with ENV set it asks that env only.
+#        curl is a stub that answers per host.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -290,6 +293,54 @@ else
   action "a non-numeric GRACE_MINUTES is refused" 1 'GRACE_MINUTES must be' GRACE_MINUTES=soon
   action "a non-numeric LAG_CATCHUP_MINUTES is refused" 1 'LAG_CATCHUP_MINUTES must be' LAG_CATCHUP_MINUTES=soon
   action "a SHA that is not a commit here is refused" 1 'is not a commit in' SHA=deadbeefdeadbeefdeadbeefdeadbeefdeadbeef
+
+  # --- 10. ENV unset: dev, then prd, the worst verdict (SPL-9425) -------------
+  # the real ./run, so its required-param check is in the path. The stub curl
+  # serves $DEV_BODY to a dev host and $PRD_BODY to any other; an empty body =
+  # unreachable. A served commit this checkout lacks, or no answer -> unknown
+  # (1); a synthetic lag needs history, so lagging (3) comes from the stub repo.
+  mkdir -p "$T/curl"
+  cat >"$T/curl/curl" <<'STUB'
+#!/usr/bin/env bash
+url="${!#}"; body="$PRD_BODY"
+[[ "$url" == *://dev.* || "$url" == *.dev.* || "$url" == *-dev.* ]] && body="$DEV_BODY"
+echo "$url" >>"$CURL_LOG"
+[[ -n "$body" ]] || exit 7
+printf '%s' "$body"
+STUB
+  chmod +x "$T/curl/curl"
+  both() { # <label> <want rc> <want "env comp verdict" lines, comma separated> <dev body> <prd body> [env...]
+    local label="$1" want="$2" lines="$3" dev="$4" prd="$5" out rc got; shift 5
+    : >"$T/curl.log"
+    out=$(cd "$PROJ_ROOT" && env -u ENV -u SHA -u COMPONENT -u LAG_HUB_URL -u LAG_WUI_URL HOME="$T/home10" \
+      PATH="$T/curl:$PATH" CURL_LOG="$T/curl.log" DEV_BODY="$dev" PRD_BODY="$prd" "$@" \
+      ./run -a do_check_deploy_lag 2>"$T/err"); rc=$?
+    got=$(grep -oE '(dev|prd) (hub|wui) (current|pending|lagging|unknown)' <<<"$out" | paste -sd,)
+    if [[ $rc -eq $want && "$got" == "$lines" ]]; then pass "10. $label (rc $rc)"
+    else fail "10. $label: rc=$rc want $want, lines='$got' want '$lines', err='$(tail -3 "$T/err")'"; fi
+  }
+  mkdir -p "$T/home10"
+  ok_body="{\"commit\":\"$head_sha\"}"
+  both "ENV unset: dev, then prd, both current" 0 'dev hub current,dev wui current,prd hub current,prd wui current' "$ok_body" "$ok_body"
+  both "ENV empty is ENV unset" 0 'dev hub current,dev wui current,prd hub current,prd wui current' "$ok_body" "$ok_body" ENV=
+  both "ENV unset, only dev unreadable: prd is still asked, exit 1" 1 'dev hub unknown,dev wui unknown,prd hub current,prd wui current' "" "$ok_body"
+  both "ENV unset, only prd unreadable: exit 1" 1 'dev hub current,dev wui current,prd hub unknown,prd wui unknown' "$ok_body" ""
+  both "ENV=dev asks dev only" 0 'dev hub current,dev wui current' "$ok_body" "" ENV=dev
+  both "ENV=prd asks prd only" 1 'prd hub unknown,prd wui unknown' "$ok_body" "" ENV=prd
 fi
+
+# worst <dev rc> <prd rc> <want rc>: the two verdicts folded, the per-env
+# check itself a stub (lagging needs history, a CI checkout has none)
+worst() {
+  local out rc
+  out=$(env -u ENV DEV_RC="$1" PRD_RC="$2" bash -c '
+    source "$0"
+    do_require_bin() { return 0; }
+    do_spl_cloud_cnf() { echo "asked $ENV"; local v="${ENV^^}_RC"; exit "${!v}"; }
+    do_check_deploy_lag' "$PROJ_ROOT/src/bash/run/check-deploy-lag.func.sh" 2>&1); rc=$?
+  [[ $rc -eq $3 && "$out" == $'asked dev\nasked prd' ]] && pass "10. dev rc $1, prd rc $2 -> rc $3" \
+    || fail "10. dev rc $1, prd rc $2: rc=$rc want $3, out='$out'"
+}
+worst 0 0 0; worst 3 0 3; worst 0 3 3; worst 1 0 1; worst 1 3 3; worst 3 1 3
 
 [[ $fails -eq 0 ]] && echo "PASS: all check-deploy-lag assertions" || { echo "FAILED: $fails"; exit 1; }

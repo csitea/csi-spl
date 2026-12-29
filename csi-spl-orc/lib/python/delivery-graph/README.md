@@ -26,7 +26,7 @@ make do-setup-delivery-graph        # build and start the container
 make do-delivery-graph-test         # pytest at 100% branch coverage, ruff, ruff format, mypy; starts a throwaway Postgres
 make do-delivery-graph-export-dot   # rewrite delivery_flow.dot and AGENTS_WORKFLOW.md, render the DOT
 ./run -a do_delivery_graph_export   # the same, as a ./run action; lists the changed files
-./run -a do_delivery_graph_check    # the test target: fails when a generated file drifts
+./run -a do_delivery_graph_check    # the test target: fails when a generated file drifts; with the container down it starts its own and removes it after
 ENV=dev DRY_RUN=0 ./run -a do_spl_langgraph_checkpointer   # write, read and delete one checkpoint in dev
 ```
 

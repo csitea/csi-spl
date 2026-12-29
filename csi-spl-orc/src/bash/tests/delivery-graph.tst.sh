@@ -34,6 +34,13 @@
 #             with docker and make stubs: a container that does not run is
 #             refused before make; each runs its own make target in it; a
 #             make failure is rc != 0 with a FAIL line.
+#          9. SPL-9425: do_delivery_graph_check with no CON_DELIVERY_GRAPH
+#             (docker and make stubs): the default container runs -> checked
+#             in it, nothing started or removed; it does not -> the check
+#             starts its own under its own prefix, checks, and removes it and
+#             its volumes, also when the start or the check fails or the run is
+#             killed; a leftover of a killed run goes first; an image not built
+#             from this tree says it takes minutes; two runs take turns.
 #          6. the container part: when the container CON_DELIVERY_GRAPH
 #             (default con-csi-csi-spl-delivery-graph) runs, make
 #             do-delivery-graph-test and do-delivery-graph-export-dot pass in
@@ -243,6 +250,107 @@ run_action delivery_graph_check true 0 \
   && grep -qx 'make -s do-delivery-graph-test CON_DELIVERY_GRAPH=c-x' "$act/make.log" \
   && pass "do_delivery_graph_check: runs make do-delivery-graph-test in the container" \
   || fail "do_delivery_graph_check: did not run its make target"
+
+# --- 9. the check with nothing set: it starts the default container itself -----
+dg="$T/dg"
+mkdir -p "$dg/bin" "$dg/orc"
+# $DG/shared: the default container, absent | false | true (.State.Running);
+# $DG/own: the check's own, a file while it is there. Every call that changes
+# one of them, and every make call, is a line of $DG/log
+cat >"$dg/bin/docker" <<'STUB'
+#!/bin/bash
+case "$*" in
+  "inspect -f"*con-csi-csi-spl-delivery-graph) s=$(cat "$DG/shared"); [[ $s != absent ]] && echo "$s" ;;
+  "image inspect"*) echo "${DG_IMAGE_DIR:-$PROJ_PATH/lib/python/delivery-graph}" ;;
+  "rm -f con-csi-csi-spl-dgcheck-delivery-graph") [[ -e "$DG/own" ]] && { echo rm >>"$DG/log"; rm "$DG/own"; } ;;
+  "volume ls -q --filter label=com.docker.compose.project=con-csi-csi-spl-dgcheck") [[ -e "$DG/vol" ]] && printf '%s\n' v1 v2 ;;
+  "volume rm -f v1 v2") echo volrm >>"$DG/log"; rm "$DG/vol" ;;
+  inspect*) exit 1 ;;
+  *) echo "UNEXPECTED docker $*" >>"$DG/log" ;;
+esac
+STUB
+cat >"$dg/bin/make" <<'STUB'
+#!/bin/bash
+case "$*" in
+  "-s do-setup-delivery-graph CON_PREFIX=con-csi-csi-spl-dgcheck COMPOSE_PROJECT_NAME=con-csi-csi-spl-dgcheck")
+    echo setup >>"$DG/log"
+    [[ "${DG_SETUP:-ok}" == never ]] && exit 2
+    [[ -e "$DG/own" ]] && { echo "setup over a live one" >>"$DG/log"; exit 2; }
+    : >"$DG/own"; : >"$DG/vol"
+    [[ "${DG_SETUP:-ok}" == ok ]] ;;
+  "-s do-delivery-graph-test CON_DELIVERY_GRAPH="*)
+    con="${*##*=}"
+    if [[ $con == *dgcheck* ]]; then echo "test own" >>"$DG/log"; else echo "test shared" >>"$DG/log"; fi
+    if [[ -n "${DG_HOLD:-}" ]]; then : >"$DG/in-test"; read -r _ <"$DG/go"; fi
+    [[ $con != *dgcheck* || -e "$DG/own" ]] || exit 9
+    exit "${DG_TEST_RC:-0}" ;;
+  *) echo "UNEXPECTED make $*" >>"$DG/log"; exit 9 ;;
+esac
+STUB
+chmod +x "$dg/bin/docker" "$dg/bin/make"
+dg_run() {  # [VAR=value]... -> rc; output in $dg/out
+  env -i PATH="$dg/bin:/usr/bin:/bin" HOME="$dg" PROJ_PATH="$dg/orc" DG="$dg" \
+    DELIVERY_GRAPH_LOCK="$dg/lock/check.lock" "$@" \
+    bash -c 'do_log() { echo "$*"; }; source "$1"; do_delivery_graph_check' _ \
+    "$ORC/src/bash/run/delivery-graph-check.func.sh" >"${DG_OUT:-$dg/out}" 2>&1
+}
+# dg_case <label> <shared container> <want rc> <want log> <want output re> [VAR=value]...
+dg_case() {
+  local label="9. $1" shared="$2" want="$3" log="$4" re="$5" rc got; shift 5
+  echo "$shared" >"$dg/shared"; : >"$dg/log"
+  dg_run "$@"; rc=$?
+  got=$(paste -sd, "$dg/log")
+  if [[ $rc -eq $want && "$got" == "$log" && "$(cat "$dg/shared")" == "$shared" && ! -e "$dg/own" && ! -e "$dg/vol" ]] \
+    && grep -qE "$re" "$dg/out"; then pass "$label"
+  else fail "$label: rc=$rc want $want, log='$got' want '$log', left='$(cd "$dg" && ls own vol 2>/dev/null | paste -sd,)', out='$(tail -3 "$dg/out")'"; fi
+}
+all='setup,test own,rm,volrm'
+dg_case "no default container: its own is started, checked, removed" absent 0 "$all" '^OK delivery-graph'
+grep -q 'takes some minutes' "$dg/out" && fail "9. an image of this tree claims a long build" || pass "9. an image of this tree claims no long build"
+dg_case "the image is of another tree, or none: one line says the build takes minutes" absent 0 "$all" 'takes some minutes' DG_IMAGE_DIR=/elsewhere
+dg_case "a stopped default container is left alone" false 0 "$all" '^OK delivery-graph'
+dg_case "a running default container is used, nothing started or removed" true 0 'test shared' '^OK delivery-graph'
+dg_case "the check fails: rc 1, removed" absent 1 "$all" '^FAIL delivery-graph' DG_TEST_RC=1
+dg_case "the start fails with nothing started: rc 1, no check" absent 1 'setup' '^FATAL .*did not start' DG_SETUP=never
+dg_case "the start fails half way: rc 1, no check, removed" absent 1 'setup,rm,volrm' '^FATAL .*did not start' DG_SETUP=half
+: >"$dg/own"; : >"$dg/vol"
+dg_case "what a killed run left is removed before the start" absent 0 "rm,volrm,$all" '^OK delivery-graph'
+dg_case "an explicit container that does not run is refused" absent 1 '' '^FATAL container c-x does not run' CON_DELIVERY_GRAPH=c-x
+
+# two runs at once: the second waits for the first to finish
+# shellcheck source=wait-event.inc.sh
+source "$TEST_DIR/wait-event.inc.sh"
+mkfifo "$dg/go"
+release() { timeout 30 bash -c 'echo >"$1"' _ "$dg/go"; }  # let a held check go on
+echo absent >"$dg/shared"; : >"$dg/log"; rm -f "$dg/in-test"
+DG_OUT="$dg/out1" dg_run DG_HOLD=1 & p1=$!
+if wait_event 20 test -e "$dg/in-test"; then
+  DG_OUT="$dg/out2" dg_run & p2=$!
+  wait_event 20 grep -q waiting "$dg/out2"
+  release
+  wait "$p1"; r1=$?; wait "$p2"; r2=$?
+  got=$(paste -sd, "$dg/log")
+  [[ $r1 -eq 0 && $r2 -eq 0 && "$got" == "$all,$all" && ! -e "$dg/own" ]] \
+    && pass "9. two runs at once take turns, both pass" || fail "9. two runs at once: rc $r1/$r2 log='$got' out2='$(tail -2 "$dg/out2")'"
+else
+  wait "$p1"; fail "9. two runs at once: the first never reached its check: $(tail -2 "$dg/out1")"
+fi
+
+# the run is killed in the middle of the check: its container is still removed
+echo absent >"$dg/shared"; : >"$dg/log"; rm -f "$dg/in-test"
+env -i PATH="$dg/bin:/usr/bin:/bin" HOME="$dg" PROJ_PATH="$dg/orc" DG="$dg" DG_HOLD=1 DELIVERY_GRAPH_LOCK="$dg/lock/check.lock" \
+  bash -c 'do_log() { echo "$*"; }; source "$1"; do_delivery_graph_check; exit $?' _ \
+  "$ORC/src/bash/run/delivery-graph-check.func.sh" >"$dg/out" 2>&1 & p1=$!
+if wait_event 20 test -e "$dg/in-test"; then
+  kill -TERM "$p1"
+  wait "$p1"; r1=$?
+  release
+  wait_event 20 grep -qx volrm "$dg/log"
+  [[ $r1 -eq 143 && ! -e "$dg/own" && ! -e "$dg/vol" ]] && pass "9. killed during the check: rc $r1, the container is removed again" \
+    || fail "9. killed during the check: rc $r1 log=$(paste -sd, "$dg/log")"
+else
+  wait "$p1"; fail "9. killed during the check: it never reached its check: $(tail -2 "$dg/out")"
+fi
 
 # --- 6. the container part ----------------------------------------------------
 con="${CON_DELIVERY_GRAPH:-con-csi-csi-spl-delivery-graph}"

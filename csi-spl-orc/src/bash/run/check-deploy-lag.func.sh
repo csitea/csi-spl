@@ -55,9 +55,11 @@
 # @description   3 lagging  - it changed, the grace has passed, and it is not live
 # @description   1          - cannot tell (no endpoint, junk body, commit not in
 # @description                this checkout -- a shallow clone, so fetch-depth 0)
+# @description With ENV unset it checks dev, then prd (one line per env and
+# @description component), and exits with the worst of the two verdicts.
 # @description Reads only: one HTTPS GET per component and local git. No GCP
 # @description call, no credential, nothing mutated.
-# @param ENV (required) - dev or prd
+# @param ENV (optional) - dev or prd; default: both, dev first
 # @param SHA - optional: the commit that must be live (default: HEAD)
 # @param COMPONENT - optional: hub | wui | all (default all)
 # @param GRACE_MINUTES - optional: minutes of grace for a fresh commit (default 45)
@@ -67,10 +69,12 @@
 # @param LAG_TRUNK - optional: the branch whose pushes date a landing (default master)
 # @param HUB_DEPLOY_COALESCE_MIN - optional: hub rollout hold in minutes (default 30, 0 = off); a younger served build reads pending held=<m> (SPL-5641)
 # @param LAG_CATCHUP_MINUTES - optional: minutes after the hold a hub lag still reads pending catchup=<m> while 21's catch-up rolls it (default 70: a tick gap up to ~25 min + a roll up to ~42 min; 0 = off, and off with the hold; the dispatchers, 21 and do_spl_box_update, pass 0: they ARE the catch-up) (SPL-6310)
+# @example ./run -a do_check_deploy_lag
 # @example ENV=dev ./run -a do_check_deploy_lag
 # @example ENV=prd SHA=$(git rev-parse origin/master) GRACE_MINUTES=60 ./run -a do_check_deploy_lag
 #------------------------------------------------------------------------------
 do_check_deploy_lag() {
+  [[ -n "${ENV:-}" ]] || { _spl_lag_both_envs; return; }
   do_require_bin yq jq curl git || return 1
   do_spl_cloud_cnf || return 1
 
@@ -127,6 +131,17 @@ do_check_deploy_lag() {
   fi
   # 3 (lagging) is the verdict worth acting on; 1 (cannot tell) must not mask it
   (( worst == 1 )) && return 1
+  return "$worst"
+}
+
+# _spl_lag_both_envs -> the check for dev, then prd, each in a subshell (its cnf
+# vars stay there); the worst verdict: 3 lagging, else 1 cannot tell, else 0
+_spl_lag_both_envs() {
+  local e rc worst=0
+  for e in dev prd; do
+    (export ENV="$e"; do_check_deploy_lag); rc=$?
+    (( rc > worst )) && worst=$rc
+  done
   return "$worst"
 }
 

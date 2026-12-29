@@ -25,7 +25,7 @@ spl_spawn_place_floor_pick() {  # HEAD ROWS
   [[ " ${SPAWN_PLACE_P1_EXEMPT:-} " != *" $(jq -r .ask_id <<<"$1") "* ]] || return 0
   cand="$(jq -c --argjson h "$1" "$(spl_spawn_place_prio_jq)"'($h | eprio) as $hp
     | [.[] | select($hp > 1 and .state == "queued" and ._l != false and .class == "refactor" and eprio == $hp)]
-    | sort_by(.enqueued_at // "", .position) | .[]' <<<"$2")"
+    | sort_by(.filed_priority != null, .enqueued_at // "", .position) | .[]' <<<"$2")"  # an aged row after those filed at this number (SPL-9908)
   [[ -n "$cand" ]] || return 0
   floor="$(spl_spawn_share_floor)"
   jq -e '.under' >/dev/null <<<"$floor" || return 0

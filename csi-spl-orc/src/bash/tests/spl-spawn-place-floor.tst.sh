@@ -9,7 +9,8 @@
 #   2. a box in its band or over it: no floor pick; two boxes: the start goes to
 #      the one under its band; a pin to the box in its band: none
 #   3. never past a higher priority; the oldest refactor row goes; a head a
-#      priority 1 row waits on is not passed; a review seat still goes before;
+#      priority 1 row waits on is not passed; one filed at the priority goes before
+#      one that aged to it (SPL-9908); a review seat still goes before;
 #      a refactor row no box takes leaves the turn to the next one; its failed
 #      boxes and its hold box are kept; after one row the launcher held, the
 #      tick goes on in the queue's order (R7 W2), also on the fill's path
@@ -106,6 +107,8 @@ check "2 a row pinned to the box in its band: none" "" "$(cat "$T/out")"
 picks "$(box box-a 2)"
 check "3 a priority 2 feature row goes before the priority 3 refactor row" "f2 -" "$(tick "$(q "$(row f2 2 feature 5)" "$F3" "$R3")")"
 check "3 of two refactor rows the oldest" "r3 box-a" "$(tick "$(q "$F3" "$(row r9 3 refactor 7)" "$R3")")"
+AGED="$(row r0 3 refactor 0 | jq -c '.filed_priority = 4')"
+check "3 a refactor row that aged to this priority goes after one filed at it (SPL-9908)" "r3 box-a" "$(tick "$(q "$F3" "$AGED" "$R3")")"
 check "3 a review seat of the same priority still goes before" "s3 -" "$(tick "$(q "$F3" "$R3" "$(row s3 3 feature 8 grok:x-r7)")")"
 run SPAWN_PLACE_P1_EXEMPT=f3 -- "spl_spawn_place_floor_pick '$(jq -c '.[0]' <<<"$rows")' '$rows'"
 check "3 a head a priority 1 row waits on is not passed" "" "$(cat "$T/out")"

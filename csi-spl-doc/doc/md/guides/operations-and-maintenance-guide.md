@@ -356,6 +356,18 @@ Nobody is pinged, no message moves, and no edit mark, revision or issue history 
 
 The files in the state directory hold the old text (mode 0600). Delete the directory once the result is accepted; after that there is no undo.
 
+## 9.5 Replace the name in the stored briefs of queue rows
+
+`do_spl_workspace_brief_redact` is the second half of 9.4. A queue row's brief is a file of the hub's files bucket, named by its own sha256 in `fleet_asks.brief_sha`, so a changed brief is a new file. The action puts the new file, moves `brief_sha` in one transaction and deletes the old file last, and only when no row and no message names it. A row that is being placed is skipped and printed as `SKIPPED`, rc 1: run it again a few minutes later.
+
+```bash
+cd <CHECKOUT>/csi-spl-orc && ENV=<env> TENANT_ID=<workspace> NAME_FILE=<file> REPLACE_WITH="<text>" ./run -a do_spl_workspace_brief_redact
+cd <CHECKOUT>/csi-spl-orc && ENV=<env> TENANT_ID=<workspace> NAME_FILE=<file> REPLACE_WITH="<text>" EXPECT_N=<rows> DRY_RUN=0 ./run -a do_spl_workspace_brief_redact
+cd <CHECKOUT>/csi-spl-orc && ENV=<env> TENANT_ID=<workspace> BRIEF_UNDO_DIR=<directory of the run> DRY_RUN=0 ./run -a do_spl_workspace_brief_redact
+```
+
+The old briefs stay in `<state dir>/workspace-brief-redact/<env>-<tenant>-<utc>/` (mode 0600) for the undo: delete it once the result is accepted. The bucket itself keeps a deleted file for 7 more days (soft delete). A copy of a brief in a machine's own briefs directory is not changed, and queuing that copy again would store the old text again.
+
 <a id="ws-doc-ef327e69-7c29-4904-8f06-25665a12395a"></a>
 # 10 Gaps
 

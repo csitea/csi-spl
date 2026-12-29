@@ -12,9 +12,14 @@
 //   tags    no tag field until +T; +T shows the tags with the field focused,
 //           +T with text saves it and keeps them open, +T with none hides
 //           them, Escape hides them and focuses +T; nothing moves the title
+//   close   SPL-9047: +T with a refused word, a tag the document has, or a
+//           save the hub refuses, empties the field, so the next +T hides the
+//           tags, as on a topic; the same steps run on a topic as the control
 //   list    a phone's list keeps its floating 56 px + (SPL-992) and no +T
 // Control: on master 99da6937b the bar has no plus and no +T, so order, look,
-// new and tags FAIL, and height measures 69 / 45.
+// new and tags FAIL, and height measures 69 / 45. On master 29ff7edbe the
+// docs' close checks FAIL (the text stays, +T never hides the tags) and the
+// topic's pass.
 //
 //   BASE_URL=<generated mock bundle> node tests/e2e/docs-head-bar.test.mjs
 import { createRequire } from 'node:module'
@@ -32,6 +37,7 @@ const ADD = '[data-test=ws-docs-tag-add]'
 const BOOK = '[data-test=ws-doc-toc-toggle]'
 const FILE = '[data-test=ws-doc-file-btn]'
 const INPUT = '[data-test=doc-tag-input]'
+const TOPIC_ID = 'ffffffff-ffff-4fff-8fff-ffffffffffff' // a topic of #alerts (mock-ids.ts)
 const results = []
 function check(name, pass, ev) {
   results.push({ name, ok: Boolean(pass) })
@@ -146,6 +152,37 @@ async function tagChecks(p, at) {
   check(`${at} tags: shown again they hold the saved tag; Escape hides them, the focus on +T`, kept && esc && (await focused(p)) === 'ws-docs-tag-add', { kept, esc, focus: await focused(p) })
 }
 
+const DOCS = { name: 'docs', add: ADD, bar: '[data-test=doc-tags]', input: INPUT, chip: '[data-test=doc-tag-chip]' }
+const TOPIC = {
+  name: 'topic', add: 'aside[data-pane=topic] [data-testid=topic-tag-add-btn]', bar: '[data-testid=topic-tags-bar]',
+  input: '[data-testid=topic-tag-input]', chip: '[data-testid=topic-tag-chip]',
+}
+
+/** open the tags, type `text`, click +T: the field is empty and the tags still open; one more +T hides them */
+async function closesAfter(p, at, ui, what, text) {
+  if (!(await seen(p, ui.bar))) await click(p, ui.add)
+  await p.waitForSelector(ui.input, { visible: true, timeout: STEP }).catch(() => null)
+  await p.focus(ui.input).catch(() => null)
+  await p.keyboard.type(text)
+  await click(p, ui.add)
+  const emptied = await until(p, (sel) => { const e = document.querySelector(sel); return Boolean(e) && e.value === '' && !e.disabled }, ui.input, 3000)
+  await click(p, ui.add)
+  const hidden = await until(p, (sel) => !document.querySelector(sel), ui.bar, 3000)
+  check(`${at} close, ${ui.name}: after +T on ${what} the field is empty and the next +T hides the tags`, emptied && hidden, { emptied, hidden })
+  if (hidden) return
+  /* leave no text behind for the next check */
+  await p.focus(ui.input).catch(() => null)
+  await p.keyboard.press('Escape')
+}
+
+/** a topic and a document close their tags the same way (SPL-9047) */
+async function closeChecks(p, at, ui) {
+  check(`${at} close, ${ui.name}: the tags are hidden on load`, await p.waitForSelector(ui.add, { visible: true, timeout: STEP }).then(Boolean, () => false) && !(await seen(p, ui.bar)))
+  await closesAfter(p, at, ui, 'a refused word', '!!!')
+  await closesAfter(p, at, ui, 'a new tag', 'zeta')
+  await closesAfter(p, at, ui, 'a tag it has', 'zeta')
+}
+
 async function run(browser, viewport) {
   const at = String(viewport.width)
   const phone = viewport.width <= 820
@@ -175,9 +212,25 @@ async function run(browser, viewport) {
   const mine = await look(p, PLUS)
 
   await tagChecks(p, at)
+  await p.reload({ waitUntil: 'networkidle2', timeout: NAV })
+  await closeChecks(p, at, DOCS)
 
   await click(p, PLUS)
   check(`${at} new: the plus opens the new-document dialog`, await p.waitForSelector('[data-test=ws-docs-new-title]', { visible: true, timeout: 5000 }).then(Boolean, () => false))
+
+  /* the hub refuses the write: the document was deleted under the open page */
+  await p.goto(`${server.base}/workspace/docs?doc=${id}&view=doc`, { waitUntil: 'networkidle2', timeout: NAV })
+  await p.waitForSelector(ADD, { visible: true, timeout: STEP }).catch(() => null)
+  const gone = await p.evaluate(async (id) => {
+    const call = window.__wsDocTreeCall
+    await call('DELETE', `/${id}?rev=${(await call('GET', '/' + id)).rev}`)
+    return call('GET', '/' + id).then(() => false, () => true)
+  }, id)
+  check(`${at} close, docs: the document is gone at the hub, its page still open`, gone && await seen(p, ADD), { gone })
+  await closesAfter(p, at, DOCS, 'a save the hub refuses', 'omega')
+
+  await p.goto(`${server.base}/channel/alerts?topic=${TOPIC_ID}`, { waitUntil: 'networkidle2', timeout: NAV })
+  await closeChecks(p, at, TOPIC)
 
   await p.goto(`${server.base}/channel/alerts`, { waitUntil: 'networkidle2', timeout: NAV })
   await p.waitForSelector('[data-test=feed-header-new-topic]', { visible: true, timeout: STEP }).catch(() => null)

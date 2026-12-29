@@ -89,12 +89,18 @@ async function load(doc: string) {
 }
 watch(() => props.doc, load, { immediate: true })
 
+/* the field is emptied whatever the outcome, as on a topic (TopicTagsBar
+   commit): text left in it would make the next +T save again, never hide */
 async function add() {
-  const want = splitTagInput(query.value).filter((s) => !tags.value.includes(s))
+  const typed = splitTagInput(query.value)
+  const want = typed.filter((s) => !tags.value.includes(s))
   if (!want.length) {
-    if (query.value.trim()) note.value = t('topic_tags.error_bad_tag')
+    if (query.value.trim()) note.value = typed.length ? '' : t('topic_tags.error_bad_tag')
+    query.value = ''
+    void nextTick(focusInput)
     return
   }
+  query.value = ''
   busy.value = true
   note.value = ''
   try {
@@ -105,7 +111,6 @@ async function add() {
       }
       tags.value = (await props.client.addTag(props.doc, s)).tags
     }
-    query.value = ''
   } catch (e) {
     failed(e)
   } finally {
@@ -114,9 +119,8 @@ async function add() {
   }
 }
 
-/** +T on the open tags: true when it saves the typed text (or a save runs), false when there is none (+T hides them) */
+/** +T on the open tags: true when it takes the typed text, false when there is none (+T hides them) */
 function save(): boolean {
-  if (busy.value) return true
   if (full.value || !query.value.trim()) return false
   void add()
   return true

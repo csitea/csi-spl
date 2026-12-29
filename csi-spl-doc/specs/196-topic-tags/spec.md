@@ -846,7 +846,9 @@ named by the owner).
     an add field and a remove button on each chip (the topic chips' look and
     rules: lower case, at most 10, `#` stripped); with text in the field it
     saves that tag and keeps them open, with none it hides them, and so does
-    Escape. A chip opens the search `tag:<slug>`. Loaded lazily, off the home
+    Escape. +T and Enter empty the field whatever the outcome (saved, a word
+    the rule refuses, a tag the document has, a refusal of the hub), so the
+    next +T always hides the tags, as on a topic (SPL-9047). A chip opens the search `tag:<slug>`. Loaded lazily, off the home
     chunk. The field has no suggestion list, unlike a topic's.
   - Their slot is one fixed row (2rem; 48 px on a phone, for 44 px taps; more
     chips scroll sideways) hung under the bar, over the document, outside its

@@ -66,13 +66,15 @@ spl_spawn_place_flight_collect() {  # [home]
 # one whose result is not known: that one holds its own row and its box only
 # (SPL-9730). The fifth failure in a row holds from now (.place.agent older).
 spl_spawn_place_flight_land() {  # DIR ASK_ID
-  local d rc=0 was sent=0 before=0 SPAWN_PLACE_FILL_STARTS=0 SPAWN_PLACE_FILL_NOW=""
+  local d rc=0 was sent=0 before=0 floor="" SPAWN_PLACE_FILL_STARTS=0 SPAWN_PLACE_FILL_NOW=""
   SPAWN_PLACE_FAILED_ASK=""
   d="$(spool_asks_dir)"; was="$(stat -c %Y "$d/.place.agent" 2>/dev/null || echo 0)"
   [[ ! -s "$1/stamp" ]] || read -r sent before <"$1/stamp"
   do_log "INFO ask ${2:0:8}: its start in flight to $(cat "$1/box" 2>/dev/null || echo "?") ended at $(date -u -r "$1/rc" +%H:%M:%SZ), exit $(<"$1/rc") (SPL-9542)"
   touch -d @0 "$d/.place.agent"
+  ! grep -qa '"_f":true' "$1/args" 2>/dev/null || floor=1  # a refactor floor pick (SPL-9837)
   spl_spawn_place_landed "$1" || rc=$?
+  (( rc != 10 )) || SPAWN_PLACE_FLOOR_HELD="${floor:-${SPAWN_PLACE_FLOOR_HELD:-}}"
   (( $(stat -c %Y "$d/.place.agent") == 0 )) || return 0
   (( rc == 10 || rc == 11 )) || { touch "$d/.place.last"; return 0; }
   touch -d "@$was" "$d/.place.agent"

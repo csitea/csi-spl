@@ -58,21 +58,11 @@ func TestRepoSyncGapIsAnError(t *testing.T) {
 	}
 }
 
-// countTargets counts the RepoSyncTargets reads of the memory store.
-type countTargets struct {
-	*store.Memory
-	n atomic.Int64
-}
-
-func (c *countTargets) RepoSyncTargets(ctx context.Context) ([]store.RepoSyncTarget, error) {
-	c.n.Add(1)
-	return c.Memory.RepoSyncTargets(ctx)
-}
-
 // N2: one tick reads the targets once, not once more per repo. RED
 // CONTROL: part 1's RepoSyncOnce (SyncRepo per target) reads 1 + 3 here.
 func TestRepoSyncOnceReadsTargetsOnce(t *testing.T) {
-	var cs *countTargets
+	var reads atomic.Int64 // RepoSyncTargets reads of the memory store
+	onMemory := false
 	fake := githubtest.NewRepos(t)
 	app, err := github.NewRepoApp(github.RepoAppConfig{API: fake.URL, AppID: githubtest.AppID, Key: fake.KeyPEM})
 	if err != nil {
@@ -80,22 +70,25 @@ func TestRepoSyncOnceReadsTargetsOnce(t *testing.T) {
 	}
 	e, tid, _ := releaseEnv(t, func(o *hub.Options) {
 		if m, ok := o.Store.(*store.Memory); ok {
-			cs = &countTargets{Memory: m}
-			o.Store = cs
+			onMemory = true
+			o.Store = &fakeMemory{Memory: m, repoSyncTargets: func(ctx context.Context) ([]store.RepoSyncTarget, error) {
+				reads.Add(1)
+				return m.RepoSyncTargets(ctx)
+			}}
 		}
 		o.RepoSync = hub.GitHubRepoSync(app, githubtest.InstallationID)
 	})
-	if cs == nil {
+	if !onMemory {
 		t.Skip("memory store only")
 	}
 	for _, n := range []string{"api", "wui"} {
 		registerRepo(t, e, tid, repoOf(tid, n), false)
 	}
-	cs.n.Store(0)
+	reads.Store(0)
 	if err := e.srv.RepoSyncOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if got := cs.n.Load(); got != 1 {
+	if got := reads.Load(); got != 1 {
 		t.Errorf("one tick over 3 repos read the targets %d times, want 1", got)
 	}
 }

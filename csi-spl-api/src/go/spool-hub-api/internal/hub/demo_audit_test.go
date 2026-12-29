@@ -113,25 +113,14 @@ func TestDemoAuditPost(t *testing.T) {
 	}
 }
 
-// auditBreakMem / auditBreakPg fail AppendDemoAudit while brk is set; every
-// other store call is the wrapped store's.
-type auditBreakMem struct {
-	*store.Memory
-	brk *atomic.Bool
-}
+// auditBreakPg fails AppendDemoAudit while brk is set; every other store call
+// is the wrapped store's (on the memory store: fakeMemory).
 type auditBreakPg struct {
 	*store.Postgres
 	brk *atomic.Bool
 }
 
 var errAuditDown = errors.New("audit store down")
-
-func (s auditBreakMem) AppendDemoAudit(ctx context.Context, e store.DemoAudit) error {
-	if s.brk.Load() {
-		return errAuditDown
-	}
-	return s.Memory.AppendDemoAudit(ctx, e)
-}
 
 func (s auditBreakPg) AppendDemoAudit(ctx context.Context, e store.DemoAudit) error {
 	if s.brk.Load() {
@@ -149,7 +138,12 @@ func TestDemoAuditFailClosed(t *testing.T) {
 	e, demo := quotaEnv(t, func(o *hub.Options) {
 		switch s := o.Store.(type) {
 		case *store.Memory:
-			o.Store = auditBreakMem{s, brk}
+			o.Store = &fakeMemory{Memory: s, appendDemoAudit: func(ctx context.Context, e store.DemoAudit) error {
+				if brk.Load() {
+					return errAuditDown
+				}
+				return s.AppendDemoAudit(ctx, e)
+			}}
 		case *store.Postgres:
 			o.Store = auditBreakPg{s, brk}
 		}

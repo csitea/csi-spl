@@ -985,9 +985,19 @@ has run well for a day.
 `NOWIN_CMD=alert DRY_RUN=0 ./run -a do_spl_nowindow_check` looks at this box only and stops nothing. `NOWIN_CMD=show` prints the list now.
 
 - **Who**: a program of any vendor (`vibe-rs` too), with an agent id or without, the role seats too, that has no tmux pane among its parents at two looks 90 s apart. The id does not count as proof: what an agent starts detached inherits the id of that agent, which has a window.
-- **Not alerted**: a program under another vendor program (it belongs to that one); a test's stand-in in its first 60 minutes, which the log names. A stand-in has both signs, `SPOOL_TEST=1` and a program file below `/tmp` or `/var/tmp`; one sign excuses nothing, and after 60 minutes it is alerted and its line says that it carries the signs of a test.
+- **Not alerted**: a program under another vendor program (it belongs to that one); a test's stand-in in its first 60 minutes, which the log names. A stand-in has both signs, `SPOOL_TEST=1` and a program file below `/tmp` or `/var/tmp`; one sign excuses nothing, and after 60 minutes it is alerted and its line says that it carries the signs of a test. The login check's probe (12.9) is treated the same way.
 - **How a program is known**: by its file name, also behind `env`, `node`, `bun`, `deno` or `python` and their flags, by `python -m vibe`, and by its package path (`@openai/codex`, `@qwen-code/qwen-code`), never by a bare `cli-entry.js`. A name in an argument (`vim claude.md`) is no program. The lane map keeps its own, narrower match.
 - **What**: one note to the orchestrator per process (box, pid, vendor, agent id, user, start time, container), one more when it is gone. State: `$SPOOL_ROOT/.nowindow/alerts.tsv`. An id the watchdog already reported (S10) gets no second note.
 - **Cannot be read**: tmux or the process table unread = one `SKIP` line and exit 2, never "all outside". A note that was not sent is sent by the next run.
 - **Switch**: cnf `env.box.nowindow_alert.enabled`; without it, off. The timer is the next part.
 - **Test**: `csi-spl-orc/src/bash/tests/spl-nowindow-alert.tst.sh`.
+
+### 12.9 The login check's probe is no agent (SPL-10042)
+
+The login check starts a vendor CLI from cron, for at most 120 s, with no agent id and no window. Seen on one box on 2026-12-29: four in 16 minutes, one at a time; one box report or alert look in such a second counts it as an agent.
+
+- **The marker**: `SPL_LOGIN_PROBE=1` in the environment of the CLI. Only `agent-login-cred.sh` sets it (`lc_probe`, `lc_fprobe`): the probe of every vendor, of both slots, and of a renewal in its copy folder. It is set behind `sudo`, which drops the caller's environment, and on the CLI alone: another program started from the probe's shell does not have it.
+- **The list of agents with no id** (`spl_lane_idless_here`, spec 153 section 3.41.4) leaves out a process with the marker, no agent id and no tmux window. With an id or in a window it is counted as before.
+- **The alert** (12.8) would find a probe that hangs: its limit is 120 s, the two looks are 90 s apart. With the marker and no agent id it is named in the log only, for its first 60 minutes; after that it is alerted.
+- **The limit of this**: anything that sets the marker is hidden in the same way. No other code may set it.
+- **Tests**: `live-agents.tst.sh` (2c), `spl-nowindow-alert.tst.sh` (4), `spl-agent-login-check.tst.sh` (31).

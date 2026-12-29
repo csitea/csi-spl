@@ -378,6 +378,8 @@ do_spl_review_go() {
   _spl_review_go_landed "$holder" "$log" "$dry"
   _spl_review_go_overdue "$holder" "$log" "$dry"
   _spl_review_go_pairs "$holder" "$dry"
+  declare -F _spl_review_go_rounds >/dev/null || source "$PROJ_PATH/src/bash/run/spl-review-go-rounds.func.sh"
+  _spl_review_go_rounds "$holder" "$dry" "$rows" # the FAIL count acts (SPL-9993); off = nothing
   _spl_review_go_lost_lib && _spl_review_go_lost "$holder" "$log" "$dry"
   do_log "OK review GO: holder $holder, $n GO(s) sent$([[ "$dry" == 1 ]] && echo ' (DRY_RUN: planned, nothing sent)')"
 }

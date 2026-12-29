@@ -620,6 +620,11 @@
       "additionalProperties": false,
       "description": "The owner-go paths of the automatic GO, one glob per line.",
       "properties": {
+        "fail_rounds_act": {
+          "default": false,
+          "title": "Fail Rounds Act",
+          "type": "boolean"
+        },
         "owner_go_paths": {
           "items": {
             "pattern": "^[A-Za-z0-9._/*-]+$",

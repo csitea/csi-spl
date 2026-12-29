@@ -12,4 +12,5 @@ GLOB_RX = r"^[A-Za-z0-9._/*-]+$"
 class ReviewGo(BaseModel, extra=Extra.forbid):
     """The owner-go paths of the automatic GO, one glob per line."""
 
+    fail_rounds_act: bool = False  # the count of failed reviews acts, spec 157 4.21
     owner_go_paths: conlist(constr(regex=GLOB_RX), min_items=1)

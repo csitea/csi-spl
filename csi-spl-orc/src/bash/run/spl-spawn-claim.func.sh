@@ -40,6 +40,9 @@
 # @description A reviewed landing (LAND row) of priority 2 or 3 passes both while a box
 # @description has room for it beside every priority 1 row that can start (SPL-9747;
 # @description spl_spawn_claim_land).
+# @description On a box with env.box.intake order_here on, an ask that would start
+# @description there is refused only while a queued row of a higher priority can
+# @description start on that box (SPL-9990; spl_spawn_claim_ahead_here).
 # @description Exit: 0 ok, none or released; 3 refused; 1 the hub could not judge.
 # @param ASK_ID (optional) - the ask id, or its first 8 hex digits
 # @param CLAIM_SLUG (optional) - the placement slug to find the ask by, when ASK_ID is unset
@@ -87,20 +90,60 @@ do_spl_spawn_claim() {
 # issue of a priority-1 discussion); such an open issue refuses no ask
 # (SPL-9581).
 spl_spawn_claim_p1() {  # ROWS ROW
-  local raw rows row
+  local raw rows row rule="PRIO-01 first, "
   spl_spawn_q_place_load
   jq -e "$(spl_spawn_place_prio_jq)"' .state == "acked" or eprio == 1' >/dev/null 2>&1 <<<"$2" && return 0
   raw="$(spl_spawn_q_raw)" && rows="$(spl_spawn_q_rows_of "$raw" any)" || rows="$1"
   row="$(jq -c --argjson r "$2" 'map(select(.ask_id == $r.ask_id)) | .[0] // $r' <<<"$rows")"
-  spl_spawn_claim_land "$rows" "$row" && return 0
-  spl_spawn_q_p1_r "$rows" && spl_spawn_q_p1_holds "$row" || { spl_spawn_claim_barrier "$rows" "$row"; return; }
+  if spl_spawn_claim_order_here "$row"; then
+    spl_spawn_claim_ahead_here "$rows" "$row" || return 0
+    rule=""
+  else
+    spl_spawn_claim_land "$rows" "$row" && return 0
+    spl_spawn_q_p1_r "$rows" && spl_spawn_q_p1_holds "$row" || { spl_spawn_claim_barrier "$rows" "$row"; return; }
+  fi
   if spl_spawn_q_p1_review_pass "$row" &&
     spl_spawn_place_seat_hold "$(SPAWN_PLACE_GAP_MIN=0 SPAWN_PLACE_TIMEOUT=20 spl_spawn_place_no_room)"; then
     do_log "INFO PRIO-01 first (SPL-9429): review row $(jq -r '"\(.ask_id[0:8]) (\(.placement))"' <<<"$2") passes priority-1 row(s) $REPLY, no box has room for them" >&2
     return 0
   fi
-  echo "claim refused ask $(jq -r '"\(.ask_id[0:8]) is priority \(.priority // 3)"' <<<"$row"): PRIO-01 first, $SPL_SPAWN_P1_WHY"
+  echo "claim refused ask $(jq -r '"\(.ask_id[0:8]) is priority \(.priority // 3)"' <<<"$row"): $rule$SPL_SPAWN_P1_WHY"
   return 1
+}
+
+# SPL-9990 (spec 157 4.19.10 J3): 0 = ROW is judged by the order of this box: its
+# switch env.box.intake order_here is on, and ROW is not pinned to another box
+# (what can start there is not known here: the rules of before).
+spl_spawn_claim_order_here() {  # ROW
+  # shellcheck disable=SC2034 # spl_spawn_place_pin_r sets them
+  local REPLY PIN_SLUG PIN_KNOWN
+  [[ -n "${ASKS_BOX:-}" ]] || return 1
+  spl_spawn_place_pin_r "$(jq -r '.placement // "" | sub("^[^:]*:"; "")' <<<"$1")"
+  [[ -z "$REPLY" || "$REPLY" == "$ASKS_BOX" ]] && [[ " $(spl_spawn_place_own_runs order_here) " == *" $ASKS_BOX "* ]]
+}
+
+# 0 = a queued row of ROWS above ROW's priority can start on this box now, or
+# waits only for room here: it goes first. REPLY names those rows, and
+# SPL_SPAWN_P1_AHEAD holds them for the review seat's pass. Judged now: the
+# brief and the pin, After:, work window, pause. From this box's last tick: a
+# hold of the row itself (its vendor, workspace, cordon, failed start); any other
+# line is room. Another box's word (hold_reason) does not count.
+spl_spawn_claim_ahead_here() {  # ROWS ROW
+  # shellcheck disable=SC2034 # read by spl_spawn_q_p1_here and the hold tests, in this scope
+  local id row names="" SPAWN_PLACE_ONLY_BOX="$ASKS_BOX" SPAWN_PLACE_ANY_ROW=1
+  # shellcheck disable=SC2034 # read by spl_spawn_q_p1_room
+  SPL_SPAWN_P1_AHEAD="" SPL_SPAWN_P1_ROOM=""
+  while IFS=$'\x1f' read -r id row; do
+    [[ -n "$id" ]] && spl_spawn_q_p1_here "$row" && ! spl_spawn_q_p1_stuck "$row" || continue
+    spl_spawn_q_p1_why_r "$row"
+    [[ "$REPLY" == "no room: "* ]] || case "$(spl_spawn_place_hold_class "$REPLY")" in
+      "vendor CLI missing"|"workspace box rule"|"weekly quota"|"agy quota") continue ;;  # of the row, not of the box
+    esac
+    names+="${names:+, }$id" SPL_SPAWN_P1_AHEAD+="$row"$'\n'
+  done < <(jq -r --argjson r "$2" "$(spl_spawn_place_prio_jq)"' ($r | eprio) as $p | map(select(.state == "queued" and eprio < $p)) | sort_by(eprio, .position // 0)
+    | .[] | ["\(.ask_id[0:8]) (priority \(eprio), \(.placement // "no placement"))", (del(.hold_reason) | tojson)] | join("\u001f")' <<<"$1")
+  REPLY="$names" SPL_SPAWN_P1_WHY="what can start on $ASKS_BOX goes first there: $names (SPL-9990)"
+  [[ -n "$names" ]]
 }
 
 # SPL-9747: 0 = ROW is a reviewed landing of priority 2 or 3 the placer would

@@ -25,6 +25,10 @@
 #      RED on df73cabbd8. CONTROL: on another box, or with no pinned 1, it starts
 #   9. this box at its window ceiling, the 2 pinned to the least loaded box: a 4
 #      of any vendor starts on the next one. RED on df73cabbd8 for agy, mistral
+#  10. SPL-9990 (spec 157 4.19.10 J3), env.box.intake order_here on, the own run of
+#      box-c: a row that cannot start there holds nothing there; one that can goes
+#      first; of one priority the pinned rows first; the claim judges the same.
+#      CONTROL: off, as before
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -58,7 +62,8 @@ run() {  # CMD: in the placer's shell on box-c
     spl_box_cordon_says() { echo "$1 is CORDONED (until later)"; }
     for f in group_feed brief_fetch brief_missing_warn place_supply place_seat_alarm after_alarm place_dark_alarm place_band_sample; do eval "spl_spawn_$f() { :; }"; done
     for f in replied_close acked_free stalled seat_take preempt_take; do eval "spl_spawn_place_$f() { return 1; }"; done
-    for f in paused review_vendor agy away dark after; do eval "spl_spawn_place_${f%_hold}$([[ $f == review_vendor ]] || echo _hold)() { printf %s \"\$1\"; }"; done
+    [[ -z "${OH:-}" ]] || spl_spawn_after_judge() { grep -q "^After: " "$1" && [[ ! -e "$T/landed" ]] && printf "held\twaiting on x-1: not landed\n" || printf "free\tlanded\n"; }
+    for f in paused review_vendor agy away dark $([[ -n "${OH:-}" ]] || echo after); do eval "spl_spawn_place_${f%_hold}$([[ $f == review_vendor ]] || echo _hold)() { printf %s \"\$1\"; }"; done
     spl_spawn_place_windows() { echo "${WIN:-3}"; }; spl_spawn_place_agy_state() { printf "box-%s\tin\t\n" a b c; }; spl_spawn_place_seats() { echo "[]"; }; spl_spawn_place_gap_hold() { return 1; }
     spl_spawn_place_pick_out() {  # the first box with room that is not left out, as the real pick names it
       local b x=" ${SPAWN_PLACE_LEAVE_OUT:-} "; cat "$T/pick"
@@ -138,6 +143,41 @@ q "$N2" "$L3A"; HOLD10=n2 tick; is "8. CONTROL no pinned 1: the landing of box-a
 for v in agy mistral claude; do
   q "$A2" "${P4/claude:/$v:}"; WIN=40 HOLD10=a2 tick; is "9. box-c is full: the 4 for $v starts on box-b, not box-a" "p4 box-b"
 done
+
+# 10. the order of one box (SPL-9990) --------------------------------------------------
+export OH=1 SPAWN_PLACE_ANY_ROW=1 SPAWN_PLACE_CNF="$T/cnf.yaml" SPL_PRIVATE_CNF="$T/none.yaml" SPL_PRIVATE_WARN=0
+sw() { export SPAWN_PLACE_ORDER_HERE="${1:-}"; printf 'env: {box: {intake: {per_box: {box-c: {order_here: %s}}}}}\n' "$([[ -n "${1:-}" ]] && echo true || echo false)" >"$T/cnf.yaml"; }
+own() { rm -f "$T/asks/.place.wait"; run 'spl_spawn_place_tick c-001@box-c home'; run 'spl_spawn_place_tick c-001@box-c home'; }
+{ box box-a 1; box box-b 1; box box-c 1; } >"$T/pick"
+W1="$(row w1 1)"; printf 'After: x-1\n' >>"$T/briefs/lane-w1.md"; N1="$(row n1 1)"; P3="$(row p3 3)"; P5="$(row p5 5)"
+F2="$(row f2 2 | jq -c '.writer_box = "box-b"')"; rm "$T/briefs/lane-f2.md"  # its brief is on box-b only
+C3="$(row c3 3 hand-box-c-three)"; R3="$(row r3 3 x-r7-reviewer)"
+sw 1
+q "$W1" "$A2" "$P3"; own; is "10. a 1 waits on its After:, a 2 is pinned to box-a: the 3 starts" "p3 box-c"
+q "$F2" "$P3"; own; is "10. a 2 whose brief is on another box holds nothing here" "p3 box-c"
+q "$W1" "$F2" "$P3" "$P5"; HOLD10=p3 own; is "10. ... nor does a 3 its launcher held: the 5 starts" "p5 box-c"
+q "$P3" "$N1" "$N2"; own; is "10. a 1 that can start goes first" "n1 box-c"
+q "$P3" "$N2"; own; is "10. ... then the 2, before the 3" "n2 box-c"
+q "$P3" "$C3"; own; is "10. of one priority the pinned row goes before an older one with no pin" "c3 box-c"
+q "$R3" "$C3"; own; is "10. ... also before a review with no pin" "c3 box-c"
+q "$P3" "$R3"; own; is "10. ... with no pin the review goes before new work" "r3 box-c"
+q "$C3" "$N2"; own; is "10. a 2 with no pin goes before a pinned 3" "n2 box-c"
+q "$(row c1 1 hand-box-c-one)" "$(jq -c '.class = "ci"' <<<"$P5")"; own; is "10. trunk red goes before a pinned 1" "p5 box-c"
+{ box box-a 1; box box-b 1; box box-c 10; } >"$T/pick"; q "$N1" "$P3"; own; is "10. no room: nothing starts" ""
+q "$N1" "$P3"; ! claim "$P3" && grep -q "ask p3 is priority 3: what can start on box-c goes first there: n1 (priority 1, claude:lane-n1) (SPL-9990)" "$T/out" &&
+  pass "10. the claim refuses a 3 while a 1 waits for room here" || fail "10. claim room"
+rm -f "$T/asks/.place.wait"; q "$W1" "$A2" "$F2" "$P3"; claim "$P3" && pass "10. the claim takes the 3 when no higher row can start here" || fail "10. claim free"
+printf 'w1\t1\theld: waiting on x-1: not landed\n' >"$T/asks/.place.wait"; touch "$T/landed"
+! claim "$P3" && pass "10. the 1 landed its After: since the tick: the claim refuses the 3" || fail "10. claim landed"
+claim "$(jq -c '.state = "acked"' <<<"$P3")" && pass "10. ... a row the placer holds is not judged again" || fail "10. claim acked"
+q "$N1" "$P3"; printf 'n1\t1\tits start failed on box-c 2 min ago\n' >"$T/asks/.place.wait"
+claim "$P3" && pass "10. the 1 failed to start here: the claim takes the 3" || fail "10. claim failed start"
+printf 'n1\t1\tno box to start claude on: x\n' >"$T/asks/.place.wait"; claim "$P3" && pass "10. no CLI for the 1 here: the claim takes the 3" || fail "10. claim cli"
+rm -f "$T/asks/.place.wait"; q "$N1" "$B4"; ! claim "$B4" && pass "10. a row pinned to another box: the claim judges it as before" || fail "10. claim far"
+sw; { box box-a 1; box box-b 1; box box-c 1; } >"$T/pick"
+q "$F2" "$P3"; own; is "10. CONTROL off: the 2 holds the 3" ""
+q "$P3" "$C3"; own; is "10. CONTROL off: the older 3 first" "p3 box-c"
+q "$F2" "$P3"; ! claim "$P3" && pass "10. CONTROL off: the claim refuses the 3" || fail "10. claim off"
 
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }

@@ -3,15 +3,19 @@
 # @description Replace one name in every text of ONE workspace of a cloud env
 # @description (SPL-10019): messages, issues, queue rows, every column the
 # @description schema has. Case-insensitive; the rest of a text stays byte for
-# @description byte. One transaction under the workspace's RLS context, through
-# @description the proxy as the env's project service account. Nobody is
+# @description byte. Under the workspace's RLS context, through the proxy as the
+# @description env's project service account. The scan locks no row; the write
+# @description is short transactions of REDACT_BATCH rows that give way to a
+# @description person's lock (SPL-10035): a row changed, gone or held since the
+# @description scan is left, rc 1, run again. Nobody is
 # @description pinged and no message moves: no edit mark, no revision, no
 # @description issue history row. A changed message keeps its old signature,
 # @description so a box refuses it if it is sent again; the web UI shows it.
 # @description DRY_RUN=1 (default) changes nothing: it prints the rows per table
 # @description and column and writes the ids to REDACT_DIR/<env>-<tenant>-<utc>.ids.tsv.
 # @description DRY_RUN=0 writes the full old rows to the .undo.tsv beside it
-# @description first (do_spl_workspace_name_redact_undo puts them back), then
+# @description first (do_spl_workspace_name_redact_undo puts them back, also after
+# @description a run that stopped half way), prints how long the write took, then
 # @description counts again: rc 1 when a hit is left. Both files are 0600.
 # @param ENV (required) - dev or prd
 # @param TENANT_ID (required) - the workspace
@@ -20,6 +24,7 @@
 # @param EXPECT_N (optional) - the rows to change, as the dry run counted them; needed with DRY_RUN=0
 # @param DELETE_IDS_FILE (optional) - message ids, one per line, deleted instead of changed; their topics are not archived
 # @param DRY_RUN (optional) - 1 (default) or 0
+# @param REDACT_BATCH (optional) - rows per write transaction, 1..2000, default 200
 # @param REDACT_DIR (optional) - default: $SPL_STATE_DIR/workspace-name-redact
 # @param SPL_PROXY_PORT (optional) - local proxy port, default: a free port
 # @example ENV=dev TENANT_ID=t1 NAME_FILE=~/name.txt REPLACE_WITH="the customer repository" ./run -a do_spl_workspace_name_redact
@@ -49,6 +54,7 @@ _spl_name_redact_args() {
     { do_log "FATAL NAME_FILE must hold one line, 4..64 of A-Z a-z 0-9 space . _ -, a letter or digit at both ends"; return 1; }
   [[ "$to" =~ ^[A-Za-z0-9\ ._-]{1,64}$ ]] || { do_log "FATAL REPLACE_WITH must be 1..64 of A-Z a-z 0-9 space . _ -"; return 1; }
   [[ "${to,,}" != *"${name,,}"* ]] || { do_log "FATAL REPLACE_WITH holds the name itself"; return 1; }
+  [[ "${REDACT_BATCH:-200}" =~ ^[1-9][0-9]{0,3}$ ]] && (( ${REDACT_BATCH:-200} <= 2000 )) || { do_log "FATAL REDACT_BATCH must be 1..2000"; return 1; }
   (( dry )) || [[ "${EXPECT_N:-}" =~ ^[0-9]+$ ]] || { do_log "FATAL DRY_RUN=0 needs EXPECT_N, the rows the dry run counted"; return 1; }
 }
 
@@ -69,6 +75,7 @@ _spl_name_redact_del() {
 _spl_name_redact_sql() {
   (umask 077; spl_pg_env "$SPL_PROXY_DSN" psql -X -q -At -v ON_ERROR_STOP=1 -v tenant="$TENANT_ID" -v name_file="$NAME_FILE" \
     -v to="$REPLACE_WITH" -v dry="$1" -v del="$2" -v ids="$3" -v journal="$4" -v expect="${EXPECT_N:-0}" \
+    -v batch="${REDACT_BATCH:-200}" ${SPL_NR_PAUSE:+-v pause="$SPL_NR_PAUSE"} \
     -f "$PROJ_PATH/src/sql/workspace-name-redact/redact.sql" </dev/null)
 }
 
@@ -89,11 +96,17 @@ _spl_name_redact_all() {
   fi
   if ! grep -qx COMMITTED <<<"$out"; then
     rm -f "$journal"
-    do_log "FATAL $at: n=$n, EXPECT_N=$EXPECT_N, $(grep '^PUT|' <<<"$out"): refused, nothing changed"
+    do_log "FATAL $at: n=$n, EXPECT_N=$EXPECT_N, or a message to delete held by another writer: refused, nothing changed"
     return 1
   fi
-  do_log "OK $at: $n row(s) changed, $ndel message(s) deleted ($GCP_ACCOUNT); undo: ENV=$ENV JOURNAL=$journal ./run -a do_spl_workspace_name_redact_undo"
+  local put left wb nb secs maxms
+  IFS='|' read -r _ put left < <(grep '^PUT|' <<<"$out"); IFS='|' read -r _ wb nb secs maxms < <(grep '^WRITE|' <<<"$out")
+  do_log "INFO $at: the write took $secs s, $wb of $nb batch(es) of at most ${REDACT_BATCH:-200} row(s) written, the longest ${maxms} ms"
+  do_log "OK $at: $put row(s) changed, $ndel message(s) deleted ($GCP_ACCOUNT); undo: ENV=$ENV JOURNAL=$journal ./run -a do_spl_workspace_name_redact_undo"
+  grep '^SKIP|' <<<"$out" | tr '|' ' '
+  (( left == 0 )) || do_log "FATAL $at: $left row(s) left: changed, gone or held by another writer since the scan; run again (dry run first)"
   out="$(_spl_name_redact_sql 1 "" "$SPL_NR_BASE.left.tsv" /dev/null)" || { do_log "FATAL the count after the change failed on $at"; return 1; }
   ! grep '^HIT|' <<<"$out" | tr '|' ' ' | grep . || { do_log "FATAL $at: the hits above are left (ids: $SPL_NR_BASE.left.tsv)"; return 1; }
+  (( left == 0 )) || return 1
   do_log "OK $at: counted again, no hit left"
 }

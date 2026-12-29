@@ -115,6 +115,24 @@ q -c "UPDATE fleet_asks SET summary = 'norcorp-x' || repeat('y', 485)" >/dev/nul
 run 1 0 "$A3"; rc=$?; refused "a text that would break its length limit" "BAD fleet_asks fleet_asks_summary_check 1"
 q -c "UPDATE fleet_asks SET summary = 'queue row for norcorp-x'" >/dev/null; snap t2 >"$T/before"
 
+# SPL-10035: while a real run is between its scan and its write, a person's lock
+# on a hit row (a message, an issue, a lane) does not wait for it. Another session
+# holds the message to delete, so the run stops at its delete.
+hold() { mkfifo "$T/hold"; q <"$T/hold" >/dev/null 2>&1 & HOLD=$!; exec 7>"$T/hold"; echo "BEGIN; $1" >&7; }
+unhold() { echo "SELECT pg_advisory_unlock_all(); COMMIT;" >&7; exec 7>&-; wait "$HOLD"; rm -f "$T/hold"; }
+waiting() { q -c "DO \$\$ BEGIN FOR i IN 1..3000 LOOP PERFORM pg_stat_clear_snapshot(); EXIT WHEN EXISTS (SELECT 1 FROM pg_stat_activity
+  WHERE usename = 'spool_rt' AND wait_event_type = 'Lock'); PERFORM pg_sleep(0.01); END LOOP; END \$\$" >/dev/null; }
+hold "SELECT 1 FROM messages WHERE msg_id = '$A3' FOR KEY SHARE;"
+run 0 6 "$A3" 7>&- & RUNP=$!; RUNS=$((RUNS + 1))
+waiting; t0=$(date +%s%N)
+q -c "SET lock_timeout = '3s'" -c "BEGIN; SELECT 1 FROM messages WHERE msg_id = '$B0' FOR NO KEY UPDATE;
+  SELECT 1 FROM issues WHERE tenant_id = 't2' AND number = 1 FOR NO KEY UPDATE; SELECT 1 FROM fleet_lanes WHERE tenant_id = 't2' FOR NO KEY UPDATE; COMMIT" >"$T/w" 2>&1; wrc=$?
+ms=$(( ($(date +%s%N) - t0) / 1000000 ))
+for _ in $(seq 1 100); do kill -0 "$RUNP" 2>/dev/null || break; sleep 0.1; done
+unhold; wait "$RUNP"; rc=$?
+[[ $wrc -eq 0 && $ms -lt 1000 ]] && pass "a lock on a hit row while the run waits after its scan: ${ms} ms, no wait" || fail "a lock on a hit row waited ${ms} ms for the run: $(cat "$T/w")"
+refused "a message to delete held by another session: the run gives way" "refused, nothing changed"
+
 run 0 6 "$A3"; rc=$?
 J="$T/j/r$RUNS.undo.tsv"
 [[ $rc -ne 0 ]] && has "6 row(s) changed, 1 message(s) deleted" && has "HIT topic_tags slug 1 LEFT:key" && has "the hits above are left" \
@@ -167,5 +185,30 @@ run 0 8 ""; q -c "UPDATE issues SET title = 'edited since' WHERE number = 1 AND 
 undo 0 "$T/j/r$RUNS.undo.tsv"; rc=$?
 [[ $rc -ne 0 ]] && has "1 row(s) were changed again since" && [[ "$(q -c "SELECT title FROM issues WHERE tenant_id = 't2' AND number = 1")" == "edited since" ]] \
   && [[ "$(q -c "SELECT body FROM messages WHERE msg_id = '$A1'")" == "$BODY1" ]] && pass "undo leaves a row edited since as it is, restores the rest, rc 1" || fail "kept: rc=$rc $(cat "$T/out")"
+
+# SPL-10035: 3000 more hit messages, written in batches of 200. A row held by
+# another session fails its batch only; the undo of that half-way run is whole.
+q -c "INSERT INTO messages (tenant_id, msg_id, task_id, ts, received_at, from_box, from_id, to_box, to_id, kind, body, msg, env_sig, env, expires_at, is_parent)
+  SELECT tenant_id, gen_random_uuid(), task_id, ts, received_at + g * interval '1 ms', from_box, from_id, to_box, to_id, kind, body, msg, env_sig, env, expires_at, 0
+  FROM messages, generate_series(1, 3000) g WHERE msg_id = '$A1'" >/dev/null
+count() { run 1 0 ""; sed -n 's/.*dev\/t2: \([0-9]*\) row(s) to change.*/\1/p' "$T/out"; }
+N=$(count); snap t2 >"$T/before"
+hold "SELECT 1 FROM messages WHERE msg_id = '$A1' FOR SHARE;"
+run 0 "$N" ""; rc=$?; unhold; J="$T/j/r$RUNS.undo.tsv"; cp "$T/out" "$T/out.half"
+[[ $rc -ne 0 ]] && has "row(s) left: changed, gone or held" && grep -qE "the write took [0-9.]+ s, [0-9]+ of [0-9]+ batch" "$T/out" \
+  && [[ "$(q -c "SELECT body FROM messages WHERE msg_id = '$A1'")" == "$BODY1" && "$(q -c "SELECT count(*) FROM messages WHERE tenant_id = 't2' AND body LIKE '%$TO%'")" -gt 2000 ]] \
+  && pass "a row held by another session: its batch gives way, the others are written, rc 1: $(grep -o 'the write took.*' "$T/out")" || fail "half: rc=$rc $(cat "$T/out")"
+undo 0 "$J"; rc=$?
+[[ $rc -eq 0 ]] && has "row(s) the run never wrote" && snap t2 >"$T/undone" && cmp -s <(strip "$T/undone") <(strip "$T/before") \
+  && pass "the undo of a run that stopped half way puts every row back, rc 0" || fail "half undo: rc=$rc $(cat "$T/out")"
+
+# A row changed and a row deleted between the scan and the write: left alone, counted.
+hold "SELECT pg_advisory_lock(10035);"
+SPL_NR_PAUSE=10035 run 0 "$N" "" 7>&- & RUNP=$!; RUNS=$((RUNS + 1))
+waiting; q -c "UPDATE fleet_asks SET summary = 'edited norcorp-x' WHERE tenant_id = 't2'" -c "DELETE FROM fleet_lanes WHERE tenant_id = 't2'" >/dev/null
+unhold; wait "$RUNP"; rc=$?
+[[ $rc -ne 0 ]] && has "2 row(s) left" && has "SKIP fleet_asks 1" && has "SKIP fleet_lanes 1" && [[ "$(q -c "SELECT summary FROM fleet_asks WHERE tenant_id = 't2'")" == "edited norcorp-x" \
+  && "$(q -c "SELECT body FROM messages WHERE msg_id = '$A1'")" == "$WANT1" ]] \
+  && pass "a row changed and a row deleted since the scan: left, counted, the rest written, rc 1" || fail "since: rc=$rc $(cat "$T/out")"
 
 done_line

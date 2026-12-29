@@ -3,7 +3,8 @@
 # @description Undo one do_spl_workspace_name_redact run from its journal: each
 # @description changed column gets its old text back and each deleted message
 # @description returns with its cascade children. ONE transaction under the
-# @description workspace's RLS. A row changed again since, or gone, stays as it
+# @description workspace's RLS. A row the run never wrote (it stopped half way)
+# @description counts as back. A row changed again since, or gone, stays as it
 # @description is and is counted: rc 1. Refused when a deleted message exists
 # @description again. DRY_RUN=1 (default): does it, prints the counts, rolls back.
 # @param ENV (required) - dev or prd
@@ -25,16 +26,16 @@ do_spl_workspace_name_redact_undo() {
 }
 
 _spl_name_redact_undo_run() {
-  local out n ndel ok put at="$ENV/$SPL_NR_TENANT"
+  local out n ndel ok put same at="$ENV/$SPL_NR_TENANT"
   out="$(sed 's/\\/\\\\/g' "$SPL_NR_J" | spl_pg_env "$SPL_PROXY_DSN" psql -X -q -At -v ON_ERROR_STOP=1 \
     -v tenant="$SPL_NR_TENANT" -v dry="$SPL_NR_DRY" -f "$PROJ_PATH/src/sql/workspace-name-redact/undo.sql")" ||
     { do_log "FATAL the undo failed on $at"; return 1; }
   IFS='|' read -r _ n ndel ok < <(grep '^J|' <<<"$out")
   [[ "$ok" == t ]] || { do_log "FATAL $SPL_NR_J is not this workspace's, or a deleted message is back already: refused, nothing changed"; return 1; }
-  put="$(sed -n 's/^PUT|//p' <<<"$out")"
-  do_log "INFO $at: $put of $n changed row(s) and $(sed -n 's/^BACK|//p' <<<"$out") of $ndel deleted message(s) put back"
+  IFS='|' read -r _ put same < <(grep '^PUT|' <<<"$out")
+  do_log "INFO $at: $put of $n changed row(s) and $(sed -n 's/^BACK|//p' <<<"$out") of $ndel deleted message(s) put back; $same row(s) the run never wrote"
   if (( SPL_NR_DRY )); then do_log "OK DRY_RUN rolled back: nothing changed in $at. Re-run with DRY_RUN=0."; return 0; fi
   grep -qx COMMITTED <<<"$out" || { do_log "FATAL $at: not committed"; return 1; }
-  [[ "$put" == "$n" ]] || { do_log "FATAL $at: $((n - put)) row(s) were changed again since, or are gone: left as they are"; return 1; }
+  (( put + same == n )) || { do_log "FATAL $at: $((n - put - same)) row(s) were changed again since, or are gone: left as they are"; return 1; }
   do_log "OK undone in $at ($GCP_ACCOUNT)"
 }

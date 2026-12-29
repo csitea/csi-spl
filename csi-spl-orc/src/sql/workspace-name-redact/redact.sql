@@ -1,10 +1,14 @@
 -- workspace-name-redact/redact.sql: replace one name in every text of ONE
--- tenant, in ONE transaction under its RLS context
--- (do_spl_workspace_name_redact, src/bash/run/spl-workspace-name-redact.func.sh).
+-- tenant under its RLS context (do_spl_workspace_name_redact,
+-- src/bash/run/spl-workspace-name-redact.func.sh). The scan takes no row lock
+-- (SPL-10035): a sign-in or a message never waits for it. The write is short
+-- transactions of :batch rows each, after the journal of every row is on disk;
+-- each gives way (lock_timeout, statement_timeout) instead of the people.
 --
 -- psql variables: tenant, name_file (line 1 = the name; read here, so it is on
 -- no command line), to (the replacement), del ("<msg_id>,..." or empty),
--- expect (rows to change), dry (1|0), ids and journal (files; /dev/null).
+-- expect (rows to change), dry (1|0), ids and journal (files; /dev/null),
+-- batch (rows per write transaction), pause (optional: a test's advisory lock).
 --
 -- The columns come from the catalog: every text, varchar, char, text[], jsonb
 -- and bytea column of every table with a tenant_id. bytea counts because
@@ -13,15 +17,19 @@
 -- (append-only), no UPDATE right (no-right), no primary key (no-key).
 -- Output: HIT|table|column|rows|change or LEFT:why, CUT|issues|title|rows,
 -- BAD|table|constraint|rows,
--- PENDING|n, N|rows|deleted|asked|ok, and on a real run PUT|n, COMMITTED.
+-- PENDING|n, N|rows|deleted|asked|ok, and on a real run PUT|written|left,
+-- SKIP|table|rows left,
+-- WRITE|batches written|batches|seconds|longest batch ms, COMMITTED (the write
+-- step ran; a row changed, gone or locked since the scan is left: PUT left).
 \set VERBOSITY terse
 \set name `head -n 1 :'name_file'`
-BEGIN;
-SET LOCAL app.tenant_id = :'tenant';
-SET LOCAL statement_timeout = '30min';
+\set wait '500ms'
+\set stmt '3s'
+SET app.tenant_id = :'tenant';
+SET statement_timeout = '30min';
 -- Later statements read the settings, so no slow-query log repeats the name.
-SELECT set_config('app.nr_low', lower(:'name'), true) IS NULL OR set_config('app.nr_to', :'to', true) IS NULL
-    OR set_config('app.nr_pat', replace(:'name', '.', '\.'), true) IS NULL AS unset \gset
+SELECT set_config('app.nr_low', lower(:'name'), false) IS NULL OR set_config('app.nr_to', :'to', false) IS NULL
+    OR set_config('app.nr_pat', replace(:'name', '.', '\.'), false) IS NULL AS unset \gset
 -- In JSON text a match right after an odd run of backslashes starts inside an
 -- escape (\n + "ame"), so it is not the name. bytea goes through LATIN1: every
 -- byte maps to one character and back.
@@ -38,15 +46,15 @@ $$ SELECT convert_to(pg_temp.nr_json(convert_from(x, 'LATIN1')), 'LATIN1') $$;
 CREATE FUNCTION pg_temp.nr(x text[]) RETURNS text[] LANGUAGE sql STABLE AS
 $$ SELECT array_agg(pg_temp.nr(e) ORDER BY o) FROM unnest(x) WITH ORDINALITY AS u(e, o) $$;
 
-CREATE TEMP TABLE nr_del ON COMMIT DROP AS SELECT DISTINCT unnest(string_to_array(:'del', ','))::uuid AS msg_id;
+CREATE TEMP TABLE nr_del AS SELECT DISTINCT unnest(string_to_array(:'del', ','))::uuid AS msg_id;
 -- messages and its cascade children: the columns that hold tenant_id and msg_id.
-CREATE TEMP TABLE nr_fk ON COMMIT DROP AS
+CREATE TEMP TABLE nr_fk AS
 SELECT 'messages'::regclass AS rel, 'c'::"char" AS del, 'tenant_id'::name AS tcol, 'msg_id'::name AS mcol UNION ALL
 SELECT k.conrelid::regclass, k.confdeltype, max(a.attname) FILTER (WHERE f.attname = 'tenant_id'), max(a.attname) FILTER (WHERE f.attname = 'msg_id')
   FROM pg_constraint k, unnest(k.conkey, k.confkey) AS u(ck, fk), pg_attribute a, pg_attribute f
  WHERE k.contype = 'f' AND k.confrelid = 'messages'::regclass AND a.attrelid = k.conrelid AND a.attnum = u.ck
    AND f.attrelid = k.confrelid AND f.attnum = u.fk GROUP BY k.oid, k.conrelid, k.confdeltype;
-CREATE TEMP TABLE nr_col ON COMMIT DROP AS
+CREATE TEMP TABLE nr_col AS
 SELECT c.oid::regclass AS rel, c.relpages, a.attname AS col, p.pk,
        format(CASE format_type(a.atttypid, NULL) WHEN 'bytea' THEN 'encode(t.%I, ''escape'')' ELSE 't.%I::text' END, a.attname) AS txt,
        CASE WHEN p.pk IS NULL THEN 'no-key'
@@ -64,26 +72,26 @@ SELECT c.oid::regclass AS rel, c.relpages, a.attname AS col, p.pk,
    AND format_type(a.atttypid, NULL) IN ('text', 'character varying', 'character', 'text[]', 'jsonb', 'bytea');
 
 -- Every row with a hit: all its hit columns, its key, the whole old row and the
--- new values of the columns to change. A real run locks it. The biggest table
--- goes first, so the small busy ones are locked for the shortest time.
-CREATE TEMP TABLE nr_row (rel text, cols text[], pk jsonb, old jsonb, new jsonb) ON COMMIT DROP;
-SELECT format('INSERT INTO nr_row SELECT %1$L, h.cols, jsonb_build_object(%2$s), to_jsonb(t), ''{}''::jsonb%3$s FROM %1$s t, '
+-- new values of the columns to change. No row lock: put.sql writes a row only
+-- where it still holds what the scan read.
+CREATE TEMP TABLE nr_row (rel text, cols text[], pk jsonb, old jsonb, new jsonb, i bigserial, b int, done boolean NOT NULL DEFAULT false);
+SELECT format('INSERT INTO nr_row (rel, cols, pk, old, new) SELECT %1$L, h.cols, jsonb_build_object(%2$s), to_jsonb(t), ''{}''::jsonb%3$s FROM %1$s t, '
               'LATERAL (SELECT array_remove(ARRAY[%4$s]::text[], NULL) AS cols) h WHERE t.tenant_id = %5$L AND cardinality(h.cols) > 0%6$s%7$s',
          rel, (SELECT string_agg(format('%1$L, t.%1$I', k), ', ') FROM unnest(pk) k),
          string_agg(format(' || CASE WHEN %1$L = ANY (h.cols) THEN jsonb_build_object(%1$L, pg_temp.%2$I(t.%1$I)) ELSE ''{}'' END', col,
                            CASE WHEN rel::text || '.' || col IN ('fleet_asks.placement', 'fleet_lanes.branch', 'fleet_lanes.repo') THEN 'nr_slug' ELSE 'nr' END), '') FILTER (WHERE why = ''),
          string_agg(format('CASE WHEN strpos(lower(%1$s), current_setting(''app.nr_low'')) > 0 AND pg_temp.nr(t.%2$I) IS DISTINCT FROM t.%2$I THEN %2$L END', txt, col), ', '),
-         :'tenant', (SELECT string_agg(format(' AND NOT EXISTS (SELECT 1 FROM nr_del d WHERE d.msg_id = t.%I)', f.mcol), '') FROM nr_fk f WHERE f.rel = c.rel),
-         CASE WHEN :dry = 0 AND bool_or(why = '') THEN ' FOR NO KEY UPDATE OF t' END)
+         :'tenant', (SELECT string_agg(format(' AND NOT EXISTS (SELECT 1 FROM nr_del d WHERE d.msg_id = t.%I)', f.mcol), '') FROM nr_fk f WHERE f.rel = c.rel), '')
   FROM nr_col c GROUP BY rel, relpages, pk ORDER BY relpages DESC, rel::text \gexec
 ANALYZE nr_row;
 -- An issue title at its limit gets too long: its end is cut, as its writers do.
 UPDATE nr_row SET new = jsonb_set(new, '{title}', to_jsonb(left(new->>'title', 254) || '…')) WHERE rel = 'issues' AND length(new->>'title') > 255;
 SELECT 'CUT|issues|title|' || :ROW_COUNT WHERE :ROW_COUNT > 0;
+UPDATE nr_row y SET b = q.r / :batch FROM (SELECT i, row_number() OVER (ORDER BY rel, i) - 1 AS r FROM nr_row WHERE new <> '{}') q WHERE y.i = q.i;
 SELECT concat_ws('|', 'HIT', x.rel, h, count(*), CASE c.why WHEN '' THEN 'change' ELSE 'LEFT:' || c.why END)
   FROM nr_row x, unnest(x.cols) h, nr_col c WHERE c.rel::text = x.rel AND c.col = h GROUP BY x.rel, h, c.why ORDER BY x.rel, h;
 -- A CHECK the new text would break (a length limit), found before any write.
-CREATE TEMP TABLE nr_bad (rel text, con text, n bigint) ON COMMIT DROP;
+CREATE TEMP TABLE nr_bad (rel text, con text, n bigint);
 SELECT format('INSERT INTO nr_bad SELECT %1$L, %2$L, count(*) FROM (SELECT r.* FROM nr_row x, LATERAL jsonb_populate_record(NULL::%1$s, x.old || x.new) r WHERE x.rel = %1$L) q WHERE (%3$s) IS FALSE',
               k.conrelid::regclass, k.conname, pg_get_expr(k.conbin, k.conrelid))
   FROM pg_constraint k WHERE k.contype = 'c' AND k.conrelid::regclass::text IN (SELECT rel FROM nr_row WHERE new <> '{}') \gexec
@@ -114,18 +122,33 @@ SELECT format('SELECT %L || E''\t'' || to_jsonb(c)::text FROM %s c WHERE c.%I = 
               rel::text, rel, tcol, :'tenant', mcol) FROM nr_fk ORDER BY rel <> 'messages'::regclass, rel::text \gexec
 SELECT '=upd' || E'\t' || jsonb_build_object('rel', rel, 'pk', pk, 'old', old, 'new', new)::text FROM nr_row WHERE new <> '{}';
 \o
+-- A test holds the run here, between its scan and its write.
+\if :{?pause}
+SELECT pg_advisory_lock(:pause), pg_advisory_unlock(:pause) \g /dev/null
+\endif
+-- Each write gives way: an error ends its own transaction only.
+\set ON_ERROR_STOP 0
+\set del_ok false
+BEGIN;
+SET LOCAL lock_timeout = :'wait';
+SET LOCAL statement_timeout = :'stmt';
 DELETE FROM messages WHERE tenant_id = :'tenant' AND msg_id IN (SELECT msg_id FROM nr_del);
 SELECT :ROW_COUNT = :ndel AS del_ok \gset
-\set was old
-\set will new
-\ir put.sql
-SELECT :done = :n AND :'del_ok'::boolean AS same \gset
-\if :same
+\if :del_ok
 COMMIT;
+\ir put.sql
+SELECT clock_timestamp() AS t0 \gset
+SELECT 'BEGIN', format('SET LOCAL lock_timeout = %L', :'wait'), format('SET LOCAL statement_timeout = %L', :'stmt'),
+       format('CALL pg_temp.nr_put(''old'', ''new'', %s)', b), 'COMMIT' FROM (SELECT DISTINCT b FROM nr_row WHERE new <> '{}') s ORDER BY b \gexec
+\set ON_ERROR_STOP 1
+SELECT count(*) FILTER (WHERE done) AS done, count(*) FILTER (WHERE NOT done) AS nleft, count(DISTINCT b) AS nb FROM nr_row WHERE new <> '{}' \gset
+SELECT count(*) AS wb, round(extract(epoch FROM clock_timestamp() - :'t0'::timestamptz), 3) AS secs, round(COALESCE(max(ms), 0)) AS maxms FROM nr_done \gset
+\echo PUT|:done|:nleft
+SELECT concat_ws('|', 'SKIP', rel, count(*)) FROM nr_row WHERE new <> '{}' AND NOT done GROUP BY rel ORDER BY rel;
+\echo WRITE|:wb|:nb|:secs|:maxms
 \echo COMMITTED
 \else
 ROLLBACK;
 \endif
-\else
-ROLLBACK;
+\set ON_ERROR_STOP 1
 \endif

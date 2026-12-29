@@ -878,13 +878,14 @@ func TestWorkspaceDocVersionDeleteRace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer hold.Rollback(ctx) //nolint:errcheck // a missed wait below: pg.Close waits for every open transaction
 	if _, err := hold.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 205))`, doc); err != nil {
 		t.Fatal(err)
 	}
 	edit, del := make(chan error, 1), make(chan error, 1)
 	go func() { edit <- wsVerEditErr(pg, tid, doc, "HUM-2", secs[0], "body", "racing the delete") }()
 	wsVerWaitLock(t, pg, `%hashtextextended($1, 205)%`)
-	go func() { del <- wsVerDeleteDoc(pg, tid, doc, nil) }()
+	go func() { del <- wsVerDeleteDoc(pg, tid, doc, nil, nil) }()
 	wsVerWaitLock(t, pg, `DELETE FROM workspace_doc WHERE id = $1%`)
 	if err := hold.Commit(ctx); err != nil {
 		t.Fatal(err)
@@ -897,12 +898,20 @@ func TestWorkspaceDocVersionDeleteRace(t *testing.T) {
 		t.Fatalf("a save after the delete committed: %v, want 404", err)
 	}
 	doc2, _, secs2 := wsVerDoc(t, pg, tid, "HUM-1", 1)
-	release := make(chan struct{})
-	go func() { del <- wsVerDeleteDoc(pg, tid, doc2, release) }()
-	wsVerWaitIdle(t, pg)
+	held, release := make(chan struct{}), make(chan struct{})
+	letGo := sync.OnceFunc(func() { close(release) })
+	defer letGo() // on every way out: pg.Close waits for the delete
+	go func() { del <- wsVerDeleteDoc(pg, tid, doc2, held, release) }()
+	select {
+	case <-held:
+	case d := <-del:
+		t.Fatalf("the delete ended before it held the doc row: %v", d)
+	case <-time.After(wsVerWaitCap):
+		t.Fatalf("the delete did not hold the doc row within %s", wsVerWaitCap)
+	}
 	go func() { edit <- wsVerEditErr(pg, tid, doc2, "HUM-2", secs2[0], "body", "racing") }()
 	wsVerWaitLock(t, pg, `SELECT 1 FROM workspace_doc WHERE id = $1 FOR KEY SHARE%`)
-	close(release)
+	letGo()
 	if d, e := <-del, <-edit; d != nil || !errors.Is(e, ErrDocNotFound) {
 		t.Fatalf("a save racing an uncommitted delete: delete %v, save %v; want the save ErrDocNotFound (404)", d, e)
 	}
@@ -910,8 +919,11 @@ func TestWorkspaceDocVersionDeleteRace(t *testing.T) {
 
 // wsVerDeleteDoc deletes doc as the four deleters outside lock 113 do (the
 // doc row deleted with no doc lock, its rdb 0165 node gap closed); with
-// release it holds the transaction open until release closes.
-func wsVerDeleteDoc(pg *Postgres, tid, doc string, release chan struct{}) error {
+// release it closes held once the DELETE has run, and holds the transaction
+// open until release closes. Only the caller of the DELETE knows that it ran:
+// pgx prepares it first, and between the two pg_stat_activity already shows
+// "idle in transaction" with its text, the doc row not locked yet.
+func wsVerDeleteDoc(pg *Postgres, tid, doc string, held, release chan struct{}) error {
 	ctx := context.Background()
 	return pg.inTenant(ctx, tid, func(tx pgx.Tx) error {
 		gap, err := docNodeGapOpen(ctx, tx, tid, doc)
@@ -922,33 +934,26 @@ func wsVerDeleteDoc(pg *Postgres, tid, doc string, release chan struct{}) error 
 			return err
 		}
 		if release != nil {
+			close(held)
 			<-release
 		}
 		return gap.close(ctx, tx)
 	})
 }
 
-// wsVerWaitLock waits until a backend runs a statement like pattern and
-// waits on a lock: the event, never a nap.
+// wsVerWaitCap bounds a wait of the delete race; it is a cap, not the wait.
+const wsVerWaitCap = 30 * time.Second
+
+// wsVerWaitLock waits until a backend of this database (the server holds the
+// other suites' too) runs a statement like pattern and waits on a lock: the
+// event, never a nap.
 func wsVerWaitLock(t *testing.T, pg *Postgres, pattern string) {
 	t.Helper()
-	wsVerWait(t, pg, `SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE $1`, pattern)
-}
-
-// wsVerWaitIdle waits until a backend sits idle in a transaction that ran
-// the doc delete (it holds the doc row).
-func wsVerWaitIdle(t *testing.T, pg *Postgres) {
-	t.Helper()
-	wsVerWait(t, pg, `SELECT count(*) FROM pg_stat_activity WHERE state = 'idle in transaction' AND query LIKE $1`,
-		`DELETE FROM workspace_doc WHERE id = $1%`)
-}
-
-func wsVerWait(t *testing.T, pg *Postgres, sql, pattern string) {
-	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
+	deadline := time.Now().Add(wsVerWaitCap)
 	for time.Now().Before(deadline) {
 		var n int
-		if err := pg.Pool().QueryRow(context.Background(), sql, pattern).Scan(&n); err != nil {
+		if err := pg.Pool().QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE $1`, pattern).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		if n > 0 {
@@ -956,12 +961,12 @@ func wsVerWait(t *testing.T, pg *Postgres, sql, pattern string) {
 		}
 		wsVerPollPause()
 	}
-	t.Fatalf("no backend reached %q within 30 s", pattern)
+	t.Fatalf("no backend reached %q within %s", pattern, wsVerWaitCap)
 }
 
 // wsVerPollPause is the gap between two polls of pg_stat_activity: the
 // wait is on the event (a backend waiting on its lock), bounded by
-// wsVerWait's cap, as wait_event in the bash tests.
+// wsVerWaitCap, as wait_event in the bash tests.
 func wsVerPollPause() { time.Sleep(5 * time.Millisecond) }
 
 // TestWorkspaceDocVersionSealTiming (spec 205 2.3.1, row V2 Done): a seal

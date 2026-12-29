@@ -151,7 +151,18 @@ func TestMessagesHasPollTrigger(t *testing.T) {
 	}
 }
 
-// A tenant's poll read under RLS uses the partial index, and not without it.
+// hasPollRivals drops, in trControl's rolled-back transaction, every index of
+// messages but messages_with_polls and the unique ones. Which of them the
+// planner takes for a small tenant hangs on the statistics of the whole table,
+// so on the rows other tests left (SPL-9943: messages_expires won in CI).
+const hasPollRivals = `DO $$ DECLARE i text; BEGIN
+	FOR i IN SELECT indexrelid::regclass::text FROM pg_index WHERE indrelid = 'messages'::regclass AND NOT indisunique LOOP
+		IF i <> 'messages_with_polls' THEN EXECUTE 'DROP INDEX ' || i; END IF;
+	END LOOP; END $$;`
+
+// The partial index serves a tenant's poll read under RLS, its filter and its
+// order (no other index left gives the order, and a sort is off), and not
+// without it.
 func TestMessagesHasPollIndex(t *testing.T) {
 	pg := rlsStore(t)
 	ctx := context.Background()
@@ -165,7 +176,7 @@ func TestMessagesHasPollIndex(t *testing.T) {
 	}
 	plan := func(ddl string) (out string) {
 		if err := trControl(t, pg, tenant, ddl, func(tx pgx.Tx) error {
-			if _, err := tx.Exec(ctx, `SELECT set_config(s, 'off', true) FROM unnest(ARRAY['enable_seqscan', 'enable_bitmapscan']) s`); err != nil { // a small test table
+			if _, err := tx.Exec(ctx, `SELECT set_config(s, 'off', true) FROM unnest(ARRAY['enable_seqscan', 'enable_bitmapscan', 'enable_sort']) s`); err != nil { // never by cost
 				return err
 			}
 			rows, err := tx.Query(ctx, `EXPLAIN (COSTS OFF) SELECT msg_id FROM messages
@@ -182,10 +193,10 @@ func TestMessagesHasPollIndex(t *testing.T) {
 		return out
 	}
 	const scan = "Index Scan using messages_with_polls on messages"
-	if got := plan(`ANALYZE messages`); !strings.Contains(got, scan) {
+	if got := plan(hasPollRivals); !strings.Contains(got, scan) {
 		t.Errorf("plan has no %q:\n%s", scan, got)
 	}
-	if got := plan(`DROP INDEX IF EXISTS messages_with_polls`); strings.Contains(got, "messages_with_polls") {
+	if got := plan(hasPollRivals + ` DROP INDEX IF EXISTS messages_with_polls`); strings.Contains(got, "messages_with_polls") {
 		t.Errorf("control: the plan names a dropped index:\n%s", got)
 	}
 }

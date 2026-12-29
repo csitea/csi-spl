@@ -2637,6 +2637,43 @@ to other changes of its files (form 269fdb8a, measured by c-002@sat).
 
 Test: `orc/tests/spl-land-hold.tst.sh`; red with `LAND_HOLD_RUN_DIR` on the code before it.
 
+## 4n. A job that waited 48 h moves up one priority step (SPL-9908)
+
+Owner HUM-10, 2026-12-28T16:07Z (msg `8e8916d1`, form `bcb5e6cc`, answer A):
+"Yes, file it and queue it". Of the 55 jobs at priority 4 and 5 that morning, 51
+had waited three days or more (the review, 07:20Z); on 2026-12-29T02:49Z, 48 of
+69 rows move up by this rule, 43 of them to 2 (n = 1 read).
+
+- **The rule:** a queued row counts one priority step higher after 48 h in the
+  queue, and one more after each further 48 h, never above 2: a 5 is a 4 at
+  48 h, a 3 at 96 h, a 2 at 144 h. Only a human makes a row priority 1. The step
+  is cnf `env.box.spawn_priority.age_step_h` (`SPAWN_QUEUE_AGE_STEP_H`; 0 = off).
+- **Where:** `spl_spawn_q_age`, in the one read every queue rule uses
+  (`spl_spawn_q_rows_of`): the pick, PRIO-01, the barrier, the claim, the graph.
+  Nothing is written: the row carries its own number in `filed_priority` and its
+  hub place in `hub_position`. `do_spl_spawn_queue` prints `4>3` and one `AGED`
+  line; the web Queue tab shows the hub's numbers. `do_spl_lane_preempt` moves a
+  resume ask by the hub's own order.
+- **What counts as waiting:** from `enqueued_at`. Not the time held on `After:`:
+  the clock starts when that landed and its `After-Delay:` ran. Not the time a
+  topic is paused: the row keeps the steps it had at the pause. A row whose
+  issue is on hold keeps its filed number (the hub's list, read once per 5 min;
+  the time on hold counts once it is over: the hub gives no start of a hold). A
+  hold on room, a box cordon, a vendor quota, a work window or PRIO-01 is waiting.
+- **Two limits of what the hub records:** the hub gives an ask it paused with its
+  discussion a new `enqueued_at` at the resume (spec 179), so its clock starts
+  again there; and it keeps no end of a pause, so a row that stayed queued while
+  a topic only its brief names was paused counts that pause once it is over.
+- **Order:** inside a step the rows filed there come first, then the aged ones in
+  the hub's order; review, takeover and LAND rows still go before author rows of
+  the same step. A hand position (`queue_rank`) is kept: such a row takes the best
+  number of the rows behind it, so none passes it by age, unless it is held itself.
+- **What follows from the barrier:** a row aged to 2 that can start holds every
+  row at 3, 4 and 5, new review seats at 3 included, until it is placed.
+- **Undo:** `age_step_h: 0`.
+
+Test: `orc/tests/spl-spawn-queue-age.tst.sh`; red with `SRC_ROOT` on the code before it.
+
 ## 5. Open points for the panel and the owner
 
 1. F2's rc 2 (57 holds a week on one box, a reviewer of the author's vendor)

@@ -474,6 +474,8 @@ Crucially, `app.rls_scope = 'operator'` is **NEVER** set for queries executed th
 - A query such as `SELECT * FROM messages WHERE tenant_id = 'other-workspace'` returns zero rows.
 - System catalogue tables and unshared metadata are protected by database role privileges.
 
+**The session's human (SPL-9928).** The same statement also sets `app.human_id` to the signed-in human of the session, taken by the hub from the authenticated actor, never from the query or the body (a body with any field but `query` is refused, 400). A table whose policy reads `app.member_id`, `app.person_id` or `app.human_id` stays closed to the tab, except the ones named in `reportingSQLHumanOpen` (`csi-spl-api/src/go/spool-hub-api/internal/store/reporting_sql.go`): today only `account_transactions` (rdb 0443), so its owner reads their own bank transactions there without signing in to the bank each time (HUM-10, csitea d60edc91). Its RESTRICTIVE `owner_scope` shows a row only to the human named on it: another owner or admin of the workspace, and the same human in another workspace, read 0 rows. The Netvisor tables (rdb 0255), the hours tables (rdb 0176, 0295) and every other per-human table stay refused with a human set. The query text cannot change the setting: `set_config` is off the function list (the hub's lexer and the plan check refuse it) and `SET` / `RESET` are refused by the lexer (3.2 item 3). The audit row (3.5) is unchanged. Tests: `store/reporting_sql_human_test.go`, hub `TestSQLStaticGuard` and `TestReportingSQLRoute`.
+
 ### 3.4 Row cap & truncation
 
 The engine caps results at **2,000 rows**.

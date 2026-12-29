@@ -28,10 +28,14 @@ type sqlStub struct {
 	*store.Memory
 	mu       sync.Mutex
 	audits   []store.ReportingSQLAudit
+	humans   []string // the human the hub passed to each run (SPL-9928)
 	failNext bool
 }
 
-func (s *sqlStub) RunReportingSQL(_ context.Context, tenant, _ string) (store.ReportingSQLResult, error) {
+func (s *sqlStub) RunReportingSQL(_ context.Context, tenant, human, _ string) (store.ReportingSQLResult, error) {
+	s.mu.Lock()
+	s.humans = append(s.humans, human)
+	s.mu.Unlock()
 	v := tenant
 	return store.ReportingSQLResult{Columns: []store.ReportingSQLColumn{{Name: "tenant_id", Type: "text"}},
 		Rows: [][]*string{{&v}}}, nil
@@ -146,6 +150,19 @@ func TestReportingSQLRoute(t *testing.T) {
 	}
 	if got := x.auditRows(x.b, x.whoA[rbac.Admin]); len(got) != 0 {
 		t.Errorf("B's audit holds A's run: %v", got)
+	}
+	// SPL-9928: the executor runs as the session's human; a body that
+	// names one is refused before any run (400 bad_json).
+	if code, body := call(t, x.e, x.a, http.MethodPost, sqlPath, x.whoA[rbac.Admin], map[string]any{"query": "SELECT 1", "human_id": x.adminB}); code != http.StatusBadRequest {
+		t.Errorf("a body naming human_id: %d %v, want 400", code, body)
+	}
+	if x.stub != nil {
+		x.stub.mu.Lock()
+		got := x.stub.humans
+		x.stub.mu.Unlock()
+		if len(got) != 1 || got[0] != x.whoA[rbac.Admin] {
+			t.Errorf("the human passed to the executor: %v, want only the session's %s", got, x.whoA[rbac.Admin])
+		}
 	}
 	code, body = call(t, x.e, x.b, http.MethodPost, sqlPath, x.adminB, q)
 	if rows, _ := body["rows"].([]any); code != http.StatusOK || len(rows) != 1 || rows[0].([]any)[0] != x.b {

@@ -27,7 +27,7 @@ func sqlTwoTenants(t *testing.T) (*Postgres, string, string) {
 
 func runSQL(t *testing.T, pg *Postgres, tenant, q string) (ReportingSQLResult, error) {
 	t.Helper()
-	return pg.RunReportingSQL(context.Background(), tenant, q)
+	return pg.RunReportingSQL(context.Background(), tenant, "", q)
 }
 
 // one reads a single-cell answer.
@@ -70,7 +70,7 @@ func TestSQLExecutorOperatorScopeControl(t *testing.T) {
 	const lift = `SELECT set_config('app.rls_scope', 'operator', true), (SELECT count(*) FROM messages)`
 	var scope string
 	var n int64
-	err := pg.reportingSQLTx(ctx, a, func(tx pgx.Tx) error { return tx.QueryRow(ctx, lift).Scan(&scope, &n) })
+	err := pg.reportingSQLTx(ctx, a, "", func(tx pgx.Tx) error { return tx.QueryRow(ctx, lift).Scan(&scope, &n) })
 	if err != nil || n < 2 {
 		t.Fatalf("control: bypassed envelope read %d messages (%v); want both tenants', or this test proves nothing", n, err)
 	}
@@ -94,7 +94,7 @@ func TestSQLExecutorReadOnlyAtDatabase(t *testing.T) {
 		`CREATE TABLE sql_tab_probe (x int)`,
 		`ALTER TABLE messages NO FORCE ROW LEVEL SECURITY`,
 	} {
-		err := pg.reportingSQLTx(ctx, a, func(tx pgx.Tx) error { _, err := tx.Exec(ctx, q); return err })
+		err := pg.reportingSQLTx(ctx, a, "", func(tx pgx.Tx) error { _, err := tx.Exec(ctx, q); return err })
 		if !errors.Is(reportingSQLErr(err), ErrReportingSQLReadOnly) {
 			t.Errorf("bypassed envelope %q: %v, want the read-only refusal", q, err)
 		}
@@ -256,7 +256,7 @@ func TestSQLExecutorErrors(t *testing.T) {
 	if _, err := runSQL(t, pg, a, `SELECT 1/0`); !errors.As(err, &qe) || qe.Code != "query_error" {
 		t.Errorf("1/0: %v, want query_error", err)
 	}
-	if _, err := pg.RunReportingSQL(context.Background(), "", `SELECT 1`); !errors.Is(err, ErrNoTenant) {
+	if _, err := pg.RunReportingSQL(context.Background(), "", "", `SELECT 1`); !errors.Is(err, ErrNoTenant) {
 		t.Errorf("no tenant: %v, want ErrNoTenant", err)
 	}
 }

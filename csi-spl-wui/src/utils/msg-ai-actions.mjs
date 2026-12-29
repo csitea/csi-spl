@@ -316,31 +316,25 @@ function titleOf(m) {
   return first.length > TITLE_MAX ? `${first.slice(0, TITLE_MAX - 1)}…` : first
 }
 
-/** SPL-8212: the attribute whose value is the message's link, when the list has it */
-export const TRACE_ATTR = 'Traceability anchor'
-
 /**
  * SPL-8212: the new-issue draft an `issue` action opens on /issues, for the
  * member to fill in and Create (nothing is created on the pick): the
- * message's first line as the title; the required attribute lines
- * (utils/issue-attrs.ts ISSUE_ATTR_LINES, passed in), `Traceability anchor`
- * carrying the message's link; then the message's text and its source.
+ * message's first line as the title, its text and source as the description,
+ * its link as the `attr_anchor` field (SPL-9355).
  * @param {unknown} msg
  * @param {{ workspace?: string, link?: string }} [where]
- * @param {readonly string[]} [attrs] the attribute names, in their order
- * @returns {{ title: string, description: string, discussions: string[] }}
+ * @returns {{ title: string, description: string, discussions: string[], attrs: { attr_anchor: string } }}
  */
-export function aiIssueDraft(msg, where = {}, attrs = []) {
+export function aiIssueDraft(msg, where = {}) {
   const m = msg && typeof msg === 'object' ? msg : {}
   const body = String(m.body || '').trim()
-  const link = String((where && where.link) || '')
-  const lines = (Array.isArray(attrs) ? attrs : []).map((n) => `${n}: ${n === TRACE_ATTR ? link : ''}`)
   /* SPL-1593: the issue links the topic the message is in */
   const topic = String(m.task_id || '')
   return {
     title: titleOf(m),
-    description: [lines.join('\n'), body, '---', sourceLine(m, where)].filter(Boolean).join('\n\n'),
+    description: [body, '---', sourceLine(m, where)].filter(Boolean).join('\n\n'),
     discussions: topic ? [topic] : [],
+    attrs: { attr_anchor: String((where && where.link) || '') },
   }
 }
 

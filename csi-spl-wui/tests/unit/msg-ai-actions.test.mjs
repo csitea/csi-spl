@@ -13,7 +13,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  AI_ACTIONS, AI_SUBJECT_KINDS, STATUS_PROMPT_DOC_TITLE, aiActionPost, isTopicLevel, reincarnatePost, reincarnateTitle, aiCalendarRoute, aiEventBody, TRACE_ATTR, aiIssueDraft, aiIssueDraftRoute, aiMenuItems, aiPostTarget, aiSubject, createCalendarEvent, offersAiActions, pickPromptDoc, withAiItems,
+  AI_ACTIONS, AI_SUBJECT_KINDS, STATUS_PROMPT_DOC_TITLE, aiActionPost, isTopicLevel, reincarnatePost, reincarnateTitle, aiCalendarRoute, aiEventBody, aiIssueDraft, aiIssueDraftRoute, aiMenuItems, aiPostTarget, aiSubject, createCalendarEvent, offersAiActions, pickPromptDoc, withAiItems,
 } from '../../src/utils/msg-ai-actions.mjs'
 import { setTimeZoneSource } from '../../src/utils/date-iso.mjs'
 import { calEventDay } from '../../src/utils/calendar-drag.mjs'
@@ -171,17 +171,16 @@ describe('Turn into an issue (SPL-8212: a prefilled draft)', () => {
     assert.equal(aiIssueDraft({ ...person, body: '' }).title, 'Message m-1')
     assert.deepEqual(aiIssueDraft(person, where).discussions, [TASK])
   })
-  it('opens with the attribute lines, the message link under Traceability anchor', () => {
-    const lines = aiIssueDraft(person, where, ['Context / Why', TRACE_ATTR]).description.split('\n')
-    assert.equal(TRACE_ATTR, 'Traceability anchor')
-    assert.deepEqual(lines.slice(0, 3), ['Context / Why: ', `Traceability anchor: ${where.link}`, ''])
-    assert.equal(aiIssueDraft(person, where, ['Context / Why']).description.split('\n')[0], 'Context / Why: ')
+  it('puts the message link in attr_anchor, no attribute line in the description (SPL-9355)', () => {
+    const b = aiIssueDraft(person, where)
+    assert.deepEqual(b.attrs, { attr_anchor: where.link })
+    assert.doesNotMatch(b.description, /Context \/ Why|Traceability anchor/)
   })
   it('opens /issues, never an issue key: nothing is created on the pick', () => {
     assert.deepEqual(aiIssueDraftRoute(), { path: '/issues', query: {} })
     const run = src('src/utils/msg-ai-run.ts')
     assert.doesNotMatch(run, /createIssue/)
-    assert.match(run, /holdIssueDraft\(aiIssueDraft\(msg, where, ISSUE_ATTR_LINES\)\)/)
+    assert.match(run, /holdIssueDraft\(aiIssueDraft\(msg, where\)\)/)
   })
 })
 

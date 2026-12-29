@@ -2,7 +2,7 @@ import type { ComputedRef, Ref } from 'vue'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
 import { ISSUE_STATUSES, PRIO_DEFAULT, isTopKind, normalizeIssue, type EpicSummary, type Issue } from '~/utils/issues.mjs'
 import { deadlineToLocalInput, localInputToDeadline } from '~/utils/issues-view.mjs'
-import { issueAttrsTemplate } from '~/utils/issue-attrs'
+import { ISSUE_ATTRS, emptyIssueAttrs, filledIssueAttrs } from '~/utils/issue-attrs'
 import { deadlineOverdue, issueCalendarHref } from '~/utils/issue-calendar-link.mjs'
 import type { IssueSave, IssuesApi } from '~/composables/issuesPageTypes'
 import type { IssueDraft } from '~/composables/useIssuePicker'
@@ -36,12 +36,13 @@ export type IssueDetailFormOpts = {
 
 function newDraft(): IssueDraft {
   return {
-    /* SPL-8203: the required attribute lines (utils/issue-attrs.ts), for the person to fill in */
-    title: '', description: issueAttrsTemplate(), status: 'todo', priority: PRIO_DEFAULT,
+    title: '', description: '', status: 'todo', priority: PRIO_DEFAULT,
     assignee: '', reviewer: '', labels: [], deadlineLocal: '',
     epic: '', kind: 'issue',
     /* SPL-1593: the discussions the new issue links (topic ids, short ids) */
     discussions: [],
+    /* SPL-9355: the required attributes, each its own input */
+    attrs: emptyIssueAttrs(),
   }
 }
 
@@ -183,7 +184,10 @@ function createBody(draft: IssueDraft, title: string): Record<string, unknown> {
   /* The label and parent forms work on every hub since 0.7.0 (issues-v1 §8:
      the epic label makes an epic, parent is the epic). */
   if (isTopKind(draft.kind)) body.kind = draft.kind
-  else if (draft.epic) body.parent = draft.epic /* W16: no epic = a lone level-2 issue */
+  else {
+    if (draft.epic) body.parent = draft.epic /* W16: no epic = a lone level-2 issue */
+    Object.assign(body, filledIssueAttrs(draft.attrs))
+  }
   const deadline = localInputToDeadline(draft.deadlineLocal)
   if (deadline) body.deadline = deadline
   return body
@@ -207,7 +211,8 @@ function useCreate(o: IssueDetailFormOpts, draft: IssueDraft) {
       const data = await withSessionRetry(o.api, () => o.api.createIssue(body))
       const created = normalizeIssue(data.issue)
       o.hold(created)
-      void o.poke({ text: `${title}\n${String(body.description || '')}`, where: { issue: true, issueKey: created.key } })
+      const texts = [title, body.description, ...ISSUE_ATTRS.map((f) => body[f])].filter(Boolean)
+      void o.poke({ text: texts.join('\n'), where: { issue: true, issueKey: created.key } })
       o.creating.value = false
       o.created(created)
     } catch (e) {

@@ -817,8 +817,8 @@ trap - RETURN
 [[ $rc != 0 && ! -s "$PLAN_CALLS" ]] && grep -q 'no discussion' <<<"$out" &&
   pass "C126 N3 action: a plan with no discussion is refused, nothing filed" || fail "C126 N3 action no discussion: rc=$rc $out | $(cat "$PLAN_CALLS")"
 
-# SPL-8203: a created task row carries the required Context / Why line
-# (ISSUE_CONTEXT, which do_spl_issue_create appends); an update sets none, so
+# SPL-8203: a created task row carries the required Context / Why value
+# (ISSUE_CONTEXT, which do_spl_issue_create sends as --context); an update sets none, so
 # an issue already filed is not rewritten; an epic needs none. RED with the
 # _spl_spec_attrs_env call removed from _spl_spec_apply_row.
 ATTR_WORK="$FIX_TMP/attrs"; mkdir -p "$ATTR_WORK"; : >"$ATTR_WORK/keys.tsv"; : >"$ATTR_WORK/desc.md"
@@ -831,7 +831,7 @@ _spl_spec_apply_row "$ATTR_WORK" 0 "$(attr_row create '' task)" >/dev/null 2>&1
 _spl_spec_apply_row "$ATTR_WORK" 0 "$(attr_row update SPL-91 task)" >/dev/null 2>&1
 _spl_spec_apply_row "$ATTR_WORK" 0 "$(attr_row create '' epic)" >/dev/null 2>&1
 [[ "$(sed -n 1p "$ATTR_WORK/calls")" == 'create|a task of spec 135-work-process under epic SPL-50, imported from its tasks.md (do_spl_spec_import_issues); the why is the spec'"'"'s' ]] &&
-  pass "SPL-8203: a created task row carries ISSUE_CONTEXT (its Context / Why line)" || fail "attrs create: $(cat "$ATTR_WORK/calls")"
+  pass "SPL-8203: a created task row carries ISSUE_CONTEXT (its Context / Why value)" || fail "attrs create: $(cat "$ATTR_WORK/calls")"
 [[ "$(sed -n 2p "$ATTR_WORK/calls")" == 'update|<none>' && "$(sed -n 3p "$ATTR_WORK/calls")" == 'create|<none>' ]] &&
   pass "SPL-8203: an update and an epic carry none (nothing already filed is rewritten)" || fail "attrs update/epic: $(cat "$ATTR_WORK/calls")"
 # SPL-8204: the created task row carries ISSUE_SCOPE too. RED without it in _spl_spec_attrs_env.
@@ -839,27 +839,51 @@ do_spl_issue_create() { printf 'create|%s\n' "${ISSUE_SCOPE:-<none>}" >>"$ATTR_W
 : >"$ATTR_WORK/scope"
 _spl_spec_apply_row "$ATTR_WORK" 0 "$(attr_row create '' task)" >/dev/null 2>&1
 [[ "$(sed -n 1p "$ATTR_WORK/scope")" == 'create|in scope: this task'"'"'s line of 135-work-process/tasks.md; out of scope: the spec'"'"'s other tasks, each its own issue' ]] &&
-  pass "SPL-8204: a created task row carries ISSUE_SCOPE (its Scope & Non-Goals line)" || fail "scope create: $(cat "$ATTR_WORK/scope")"
+  pass "SPL-8204: a created task row carries ISSUE_SCOPE (its Scope & Non-Goals value)" || fail "scope create: $(cat "$ATTR_WORK/scope")"
 # SPL-8205: and ISSUE_ACCEPTANCE. RED without it in _spl_spec_attrs_env.
 do_spl_issue_create() { printf 'create|%s\n' "${ISSUE_ACCEPTANCE:-<none>}" >>"$ATTR_WORK/accept"; printf '{"op":"create","result":{"issue":{"key":"SPL-92"}}}\n'; }
 : >"$ATTR_WORK/accept"
 _spl_spec_apply_row "$ATTR_WORK" 0 "$(attr_row create '' task)" >/dev/null 2>&1
 [[ "$(sed -n 1p "$ATTR_WORK/accept")" == 'create|this task'"'"'s line of 135-work-process/tasks.md is done as written there and ticked' ]] &&
-  pass "SPL-8205: a created task row carries ISSUE_ACCEPTANCE (its Acceptance Criteria line)" || fail "accept create: $(cat "$ATTR_WORK/accept")"
+  pass "SPL-8205: a created task row carries ISSUE_ACCEPTANCE (its Acceptance Criteria value)" || fail "accept create: $(cat "$ATTR_WORK/accept")"
 # SPL-8206: and ISSUE_ANCHOR, with the discussion when the run names one. RED without it in _spl_spec_attrs_env.
 do_spl_issue_create() { printf 'create|%s\n' "${ISSUE_ANCHOR:-<none>}" >>"$ATTR_WORK/anchor"; printf '{"op":"create","result":{"issue":{"key":"SPL-93"}}}\n'; }
 : >"$ATTR_WORK/anchor"
 ISSUE_DISCUSSIONS=/t/5ea2e615 _spl_spec_apply_row "$ATTR_WORK" 0 "$(attr_row create '' task)" >/dev/null 2>&1
 ISSUE_DISCUSSIONS='' _spl_spec_apply_row "$ATTR_WORK" 0 "$(attr_row create '' task)" >/dev/null 2>&1
 [[ "$(cat "$ATTR_WORK/anchor")" == $'create|epic SPL-50, spec csi-spl-doc/specs/135-work-process, discussion /t/5ea2e615\ncreate|epic SPL-50, spec csi-spl-doc/specs/135-work-process' ]] &&
-  pass "SPL-8206: a created task row carries ISSUE_ANCHOR (its Traceability anchor line)" || fail "anchor create: $(cat "$ATTR_WORK/anchor")"
+  pass "SPL-8206: a created task row carries ISSUE_ANCHOR (its Traceability anchor value)" || fail "anchor create: $(cat "$ATTR_WORK/anchor")"
 # SPL-8207: and ISSUE_TYPE_PRIO, from the row's labels. RED without it in _spl_spec_attrs_env.
 for l in task bug,task refactor debug; do
   (_spl_spec_attrs_env task "$l" SPL-50 135-work-process; printf '%s|%s\n' "$l" "${ISSUE_TYPE_PRIO:-<none>}")
 done >"$ATTR_WORK/type"
 d='(the default; a priority set on the discussion wins)'
 [[ "$(cat "$ATTR_WORK/type")" == "task|Feature, prio 5 $d"$'\n'"bug,task|Bug, prio 2 $d"$'\n'"refactor|Chore, prio 2 $d"$'\n'"debug|Feature, prio 5 $d" ]] &&
-  pass "SPL-8207: a created row carries ISSUE_TYPE_PRIO from its labels (its Type & Priority line)" || fail "type create: $(cat "$ATTR_WORK/type")"
+  pass "SPL-8207: a created row carries ISSUE_TYPE_PRIO from its labels (its Type & Priority value)" || fail "type create: $(cat "$ATTR_WORK/type")"
+
+# SPL-9355: through the real do_spl_issue_create the five are flags, the
+# description is sent as given; an update sends none. RED on the code before
+# it: the lines are in the description.
+printf 'the task card\n' >"$ATTR_WORK/desc.md"; : >"$ATTR_WORK/sent"; : >"$ATTR_WORK/sent-desc"
+(
+  # shellcheck source=../../../lib/bash/funcs/spl-desk-issue.func.sh
+  . "$PROJ_ROOT/lib/bash/funcs/spl-desk-issue.func.sh"
+  . "$PROJ_ROOT/src/bash/run/spl-issue-create.func.sh"
+  . "$PROJ_ROOT/src/bash/run/spl-issue-update.func.sh"
+  spl_issue_create_epic_spec() { :; }
+  spl_desk_issue() {
+    local p='' x
+    for x in "$@"; do [[ "$p" == --description-file ]] && cat "$x" >>"$ATTR_WORK/sent-desc"; p="$x"; done
+    { printf '%s|' "$@"; echo; } >>"$ATTR_WORK/sent"
+  }
+  export ISSUE_DISCUSSIONS=/t/5ea2e615
+  _spl_spec_apply_row "$ATTR_WORK" 0 "$(attr_row create '' task)"
+  _spl_spec_apply_row "$ATTR_WORK" 0 "$(attr_row update SPL-91 task)"
+) >/dev/null 2>&1
+grep -qE '^create\|.*\|--context\|a task of spec .*\|--scope\|in scope: .*\|--acceptance\|this task.*\|--anchor\|epic SPL-50, .*\|--type\|Feature\|$' "$ATTR_WORK/sent" &&
+  ! grep -qE '^update\|.*--(context|scope|acceptance|anchor|type)\|' "$ATTR_WORK/sent" && [[ "$(grep -c '^update|' "$ATTR_WORK/sent")" == 1 ]] &&
+  [[ "$(cat "$ATTR_WORK/sent-desc")" == $'the task card\nthe task card' ]] &&
+  pass "SPL-9355: a created row sends the attributes as flags, its description has no line; an update sends none" || fail "attrs flags: $(cat "$ATTR_WORK/sent" "$ATTR_WORK/sent-desc")"
 
 echo "=== $([[ $fails -eq 0 ]] && echo 'spec-import-issues: ALL PASS' || echo "$fails FAILED")"
 [[ $fails -eq 0 ]]

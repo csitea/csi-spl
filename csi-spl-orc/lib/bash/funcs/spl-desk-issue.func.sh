@@ -132,15 +132,34 @@ spl_desk_issue_list_hop() {
 # split a multi-line ISSUE_DESCRIPTION into several argv words and spool's flag
 # parser dropped every flag after it (SPL-1130). `create` adds
 # ISSUE_DISCUSSIONS as --discussions: the hub links them at create only.
+# The five attributes go to their own fields (spec 135 section 14, P2-05a),
+# never into the description; ISSUE_TYPE_PRIO as its type alone. A blank one
+# is not sent on create: it would clear the line the description carries.
 spl_issue_field_args() {
-  local v flag extra=""
-  [[ "${1:-}" == create ]] && extra=DISCUSSIONS:discussions
+  local v flag val op="${1:-}" extra=""
+  [[ "$op" == create ]] && extra=DISCUSSIONS:discussions
   for v in TITLE:title DESCRIPTION:description STATUS:status PRIORITY:priority LEVEL:level \
            ASSIGNEE:assignee LABELS:labels DEADLINE:deadline PARENT:parent EPIC:epic KIND:kind DESCRIPTION_FILE:description-file $extra; do
     flag="${v#*:}"; v="ISSUE_${v%%:*}"
     [[ -n "${!v+x}" ]] && printf -- '--%s\0%s\0' "$flag" "${!v}"
   done
+  for v in CONTEXT:context SCOPE:scope ACCEPTANCE:acceptance ANCHOR:anchor TYPE_PRIO:type; do
+    flag="${v#*:}"; v="ISSUE_${v%%:*}"
+    [[ -n "${!v+x}" ]] || continue
+    val="${!v}"
+    [[ "$op" == create && -z "${val//[[:space:]]/}" ]] && continue
+    [[ "$flag" == type ]] && val="$(spl_issue_type_word "$val")"
+    printf -- '--%s\0%s\0' "$flag" "$val"
+  done
   return 0
+}
+
+# spl_issue_type_word <Type & Priority value>: its type, `Bug` of `Bug, prio 2`
+# (the hub's issueTypeRe ends the word the same way); `to be defined` whole.
+spl_issue_type_word() {
+  local t="${1#"${1%%[![:space:]]*}"}"
+  [[ "$t" =~ ^to\ be\ defined[[:space:]]*$ ]] && t='to be defined' || t="${t%%[[:space:],;:.(]*}"
+  printf '%s' "$t"
 }
 
 # spl_issue_status_alias STATUS -> STATUS with each paused, in a comma list
@@ -168,6 +187,9 @@ spl_issue_check_fields() {
     { do_log "FATAL ISSUE_KIND must be epic, feature or issue, got: '$ISSUE_KIND'"; return 1; }
   [[ -z "${ISSUE_EPIC:-}" || "$ISSUE_EPIC" =~ ^([A-Za-z][A-Za-z0-9]{0,9}-)?[1-9][0-9]*$ ]] ||
     { do_log "FATAL ISSUE_EPIC must be an epic's key like SPL-17, got: '$ISSUE_EPIC'"; return 1; }
+  local t="${ISSUE_TYPE_PRIO:-}"
+  [[ -z "${t//[[:space:]]/}" || "$(spl_issue_type_word "$t")" =~ ^(Feature|Bug|Chore|to\ be\ defined)$ ]] ||
+    { do_log "FATAL ISSUE_TYPE_PRIO must start with Feature, Bug or Chore, in that spelling, got: '$t'"; return 1; }
   [[ -z "${ISSUE_DESCRIPTION_FILE:-}" || -r "$ISSUE_DESCRIPTION_FILE" ]] ||
     { do_log "FATAL ISSUE_DESCRIPTION_FILE is not a readable file: '$ISSUE_DESCRIPTION_FILE'"; return 1; }
   return 0

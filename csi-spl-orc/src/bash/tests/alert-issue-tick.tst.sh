@@ -120,6 +120,11 @@ case "\$a" in
     echo "accept=\${ISSUE_ACCEPTANCE:-}" >>"$T/accept.log"
     echo "anchor=\${ISSUE_ANCHOR:-}" >>"$T/anchor.log"
     echo "type=\${ISSUE_TYPE_PRIO:-} prio=\${ISSUE_PRIORITY:-}" >>"$T/type.log"
+    ( . "$PROJ_ROOT/lib/bash/funcs/spl-desk-issue.func.sh"; . "$PROJ_ROOT/src/bash/run/spl-issue-create.func.sh"
+      do_log() { :; }; spl_issue_create_epic_spec() { :; }
+      spl_desk_issue() { local p=; for x in "\$@"; do [ "\$p" = --description-file ] && cat "\$x" >>"$T/sent-desc.log"; p="\$x"; done
+        printf '%s|' "\$@" >>"$T/sent.log"; echo >>"$T/sent.log"; }
+      do_spl_issue_create )
     n=\$(cat "$T/n" 2>/dev/null || echo 100); n=\$((n + 1)); echo \$n >"$T/n"
     echo "{\"result\":{\"issue\":{\"key\":\"SPL-\$n\"}}}"
     [ -f "$T/move.after.create" ] && echo "c-001@box-b 1" >"$SP/dispatch/lease.orch"
@@ -221,7 +226,7 @@ u='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
   grep -qE "^do_spl_ask_put .* topic=0b9e4c1a-1111-4aaa-8bbb-000000000001 " "$T/calls.log" &&
   pass "3. every ask topic is a full uuid (the lane row's discussion): an #alerts lane its topic" || fail "3. ask topics: $(grep ask_put "$T/calls.log")"
 # SPL-8203: each filed alert issue carries its Context / Why value
-# (ISSUE_CONTEXT, appended by do_spl_issue_create). RED without it in spl_ai_file.
+# (ISSUE_CONTEXT, a flag of do_spl_issue_create). RED without it in spl_ai_file.
 [[ "$(grep -c '^ctx=alert fp:[0-9a-f]* from .* fired [0-9]* time(s); an alert is a fault someone must fix: ' "$T/ctx.log")" -ge 1 ]] &&
   ! grep -qx 'ctx=' "$T/ctx.log" && pass "3. SPL-8203: every filed alert issue passes ISSUE_CONTEXT" || fail "3. ctx: $(cat "$T/ctx.log" 2>&1)"
 # SPL-8204: and its Scope & Non-Goals value, a bug's reproduction and
@@ -240,6 +245,11 @@ u='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
 # (ISSUE_TYPE_PRIO). RED without it in spl_ai_file.
 [[ "$(sort -u "$T/type.log")" == 'type=Bug, prio 1 prio=1' ]] &&
   pass "3. SPL-8207: every filed alert issue passes ISSUE_TYPE_PRIO, its own priority" || fail "3. type: $(cat "$T/type.log" 2>&1)"
+# SPL-9355: through the real do_spl_issue_create the five are flags and the
+# description has no line of them. RED on the code before it: it has.
+[[ "$(grep -cE '\|--context\|alert fp:.*\|--scope\|a bug: .*\|--acceptance\|alert fp:.*\|--anchor\|epic SPL-2364, .*\|--type\|Bug\|$' "$T/sent.log")" == 4 ]] &&
+  [[ -s "$T/sent-desc.log" ]] && ! grep -qE '^(Context / Why|Scope & Non-Goals|Acceptance Criteria|Traceability anchor|Type & Priority):' "$T/sent-desc.log" &&
+  pass "3. SPL-9355: the 4 issues send the attributes as flags, no line in the description" || fail "3. flags: $(cat "$T/sent.log" "$T/sent-desc.log" 2>&1)"
 [[ "$(grep -c "^alert-lane-at: $NOW\$" "$T/desc.log")" == 3 ]] && pass "3. the 3 lane issues record alert-lane-at in their description, the 4th none" ||
   fail "3. lane markers: $(grep -c alert-lane-at "$T/desc.log")"
 [[ "$(jq '[.fps[] | select(.key | test("^SPL-"))] | length' "$ST")" == 4 ]] && pass "3. the state maps 4 fingerprints to their keys" ||

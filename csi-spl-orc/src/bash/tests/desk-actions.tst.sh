@@ -861,41 +861,35 @@ es_refused "do_spl_issue_create refuses a spec folder that is not on origin/mast
 dfile="$T/desc-spec.md"; printf 'card\n\n%s\n' "$SPEC_LINE" >"$dfile"
 es_create ISSUE_EPIC=SPL-1 ISSUE_DESCRIPTION_FILE="$dfile"
 [[ $rc -eq 0 ]] && grep -q -- '|--epic|SPL-1|' "$T/issue.log" && pass "control: the epic and a spec in ISSUE_DESCRIPTION_FILE file it" || fail "es control (rc=$rc): $(cat "$T/o")"
-# SPL-8203: ISSUE_CONTEXT is appended as the description's `Context / Why:`
-# line (the hub will refuse a new issue without it, step 2), to the file that is sent
-# (a copy: the caller's file is not changed) or to ISSUE_DESCRIPTION, on one
-# line. RED with the spl_issue_attrs_append call removed.
+# SPL-9355 (spec 135 section 14, P2-05a): the five attributes go out as flags,
+# each to its own field, and the description is sent as given: no line is added.
+# RED on the code before it: the lines are in the description, no flag is sent.
+ATTR_LINE='Context / Why|Scope & Non-Goals|Acceptance Criteria|Traceability anchor|Type & Priority'
 rm -f "$T/issue.log.desc"
-es_create ISSUE_EPIC=SPL-1 ISSUE_DESCRIPTION_FILE="$dfile" ISSUE_CONTEXT=$'the relay\nkey is old'
-[[ $rc -eq 0 && "$(tail -1 "$T/issue.log.desc" 2>/dev/null)" == 'Context / Why: the relay key is old' ]] && [[ "$(head -1 "$T/issue.log.desc")" == card ]] &&
-  [[ "$(cat "$dfile")" == $'card\n\n'"$SPEC_LINE" ]] &&
-  pass "ISSUE_CONTEXT: appended to a copy of ISSUE_DESCRIPTION_FILE as its Context / Why line" || fail "ctx file (rc=$rc): $(cat "$T/issue.log.desc" 2>/dev/null) / $(cat "$T/o")"
-es_create ISSUE_EPIC=SPL-1 ISSUE_DESCRIPTION="$SPEC_LINE" ISSUE_CONTEXT='the relay key is old'
-[[ "$(cat "$T/issue.log")" == *"|$SPEC_LINE"$'\n\nContext / Why: the relay key is old\n|'* ]] &&
-  pass "ISSUE_CONTEXT: appended to ISSUE_DESCRIPTION" || fail "ctx desc: $(cat "$T/issue.log")"
+es_create ISSUE_EPIC=SPL-1 ISSUE_DESCRIPTION_FILE="$dfile" ISSUE_CONTEXT='the key is old' ISSUE_SCOPE='the key only' ISSUE_ACCEPTANCE='it works' ISSUE_ANCHOR='epic SPL-1' ISSUE_TYPE_PRIO='Bug, prio 2'
+[[ $rc -eq 0 && "$(cat "$T/issue.log")" == *'|--context|the key is old|--scope|the key only|--acceptance|it works|--anchor|epic SPL-1|--type|Bug|' ]] && ! grep -q -- '--priority' "$T/issue.log" &&
+  pass "create: the five ISSUE_* attributes are flags, the type is its first word, no --priority" || fail "attr flags (rc=$rc): $(cat "$T/issue.log") / $(cat "$T/o")"
+cmp -s "$T/issue.log.desc" "$dfile" && ! grep -qE "$ATTR_LINE" "$T/issue.log.desc" &&
+  pass "create: ISSUE_DESCRIPTION_FILE is sent byte for byte, no attribute line" || fail "attr desc file: $(cat "$T/issue.log.desc" 2>&1)"
+es_create ISSUE_EPIC=SPL-1 ISSUE_DESCRIPTION="$SPEC_LINE" ISSUE_CONTEXT=$'- it\'s "old"\nand $HOME `x`' ISSUE_SCOPE='' ISSUE_TYPE_PRIO=' '
+[[ $rc -eq 0 && "$(cat "$T/issue.log")" == *"|--description|$SPEC_LINE|--epic|"*$'|--context|- it\'s "old"\nand $HOME `x`|' ]] &&
+  pass "create: quotes, a line break and a leading dash arrive as given; a blank or unset one sends no flag" || fail "attr value (rc=$rc): $(cat "$T/issue.log") / $(cat "$T/o")"
 es_create ISSUE_EPIC=SPL-1 ISSUE_DESCRIPTION="$SPEC_LINE"
-grep -qF -- "|$SPEC_LINE|" "$T/issue.log" && ! grep -q 'Context / Why' "$T/issue.log" &&
-  pass "control: no ISSUE_CONTEXT, the description is sent as given" || fail "ctx control: $(cat "$T/issue.log")"
-# SPL-8204: ISSUE_SCOPE is appended as the `Scope & Non-Goals:` line, after
-# Context / Why, on one line. RED with its pair removed from spl_issue_attrs_append.
-es_create ISSUE_EPIC=SPL-1 ISSUE_DESCRIPTION="$SPEC_LINE" ISSUE_CONTEXT='the relay key is old' ISSUE_SCOPE=$'the key\nonly'
-[[ "$(cat "$T/issue.log")" == *"|$SPEC_LINE"$'\n\nContext / Why: the relay key is old\nScope & Non-Goals: the key only\n|'* ]] &&
-  pass "ISSUE_SCOPE: appended as the Scope & Non-Goals line after Context / Why (SPL-8204)" || fail "scope desc: $(cat "$T/issue.log")"
-# SPL-8205: ISSUE_ACCEPTANCE is appended as the `Acceptance Criteria:` line,
-# after Scope & Non-Goals, on one line. RED with its pair removed from spl_issue_attrs_append.
-es_create ISSUE_EPIC=SPL-1 ISSUE_DESCRIPTION="$SPEC_LINE" ISSUE_CONTEXT='the relay key is old' ISSUE_SCOPE='the key only' ISSUE_ACCEPTANCE=$'the relay\nworks'
-[[ "$(cat "$T/issue.log")" == *"|$SPEC_LINE"$'\n\nContext / Why: the relay key is old\nScope & Non-Goals: the key only\nAcceptance Criteria: the relay works\n|'* ]] &&
-  pass "ISSUE_ACCEPTANCE: appended as the Acceptance Criteria line after Scope & Non-Goals (SPL-8205)" || fail "accept desc: $(cat "$T/issue.log")"
-# SPL-8206: ISSUE_ANCHOR is appended as the `Traceability anchor:` line,
-# after Acceptance Criteria, on one line. RED with its pair removed from spl_issue_attrs_append.
-es_create ISSUE_EPIC=SPL-1 ISSUE_DESCRIPTION="$SPEC_LINE" ISSUE_ACCEPTANCE='the relay works' ISSUE_ANCHOR=$'epic SPL-1,\nits topic'
-[[ "$(cat "$T/issue.log")" == *"|$SPEC_LINE"$'\n\nAcceptance Criteria: the relay works\nTraceability anchor: epic SPL-1, its topic\n|'* ]] &&
-  pass "ISSUE_ANCHOR: appended as the Traceability anchor line after Acceptance Criteria (SPL-8206)" || fail "anchor desc: $(cat "$T/issue.log")"
-# SPL-8207: ISSUE_TYPE_PRIO is appended as the `Type & Priority:` line, last,
-# and sends no --priority. RED with its pair removed from spl_issue_attrs_append.
-es_create ISSUE_EPIC=SPL-1 ISSUE_DESCRIPTION="$SPEC_LINE" ISSUE_ANCHOR='epic SPL-1' ISSUE_TYPE_PRIO=$'Bug,\nprio 2'
-[[ "$(cat "$T/issue.log")" == *"|$SPEC_LINE"$'\n\nTraceability anchor: epic SPL-1\nType & Priority: Bug, prio 2\n|'* ]] && ! grep -q -- '--priority' "$T/issue.log" &&
-  pass "ISSUE_TYPE_PRIO: appended as the Type & Priority line after Traceability anchor (SPL-8207)" || fail "type desc: $(cat "$T/issue.log")"
+grep -qF -- "|$SPEC_LINE|" "$T/issue.log" && ! grep -qE -- "--(context|scope|acceptance|anchor|type)\||$ATTR_LINE" "$T/issue.log" &&
+  pass "control: no attribute set, no flag and no line" || fail "attr control: $(cat "$T/issue.log")"
+for v in Bugfix 'bug, prio 2' ', prio 2' 'Feature/Bug'; do
+  es_create ISSUE_EPIC=SPL-1 ISSUE_DESCRIPTION="$SPEC_LINE" ISSUE_TYPE_PRIO="$v"
+  [[ $rc -ne 0 && ! -s "$T/issue.log" ]] && grep -q 'FATAL ISSUE_TYPE_PRIO must start with' "$T/o" &&
+    pass "create refuses ISSUE_TYPE_PRIO='$v'" || fail "type '$v' (rc=$rc): $(cat "$T/issue.log") / $(cat "$T/o")"
+done
+es_update() { : >"$T/issue.log"; SNIPPET="${ISS}do_spl_issue_update" in_orc FAKE="$T/fakeissue" FAKE_LOG="$T/issue.log" TENANT_ID=t1 DESK_AGENT=CLE-00 \
+  ISSUE_REF=SPL-7 DRY_RUN=0 "$@" >"$T/o" 2>&1; rc=$?; }
+es_update ISSUE_DESCRIPTION=card ISSUE_CONTEXT='' ISSUE_ANCHOR='-x' ISSUE_TYPE_PRIO='to be defined'
+[[ $rc -eq 0 && "$(cat "$T/issue.log")" == 'issue|update|--as|CLE-00|--ref|SPL-7|--description|card|--context||--anchor|-x|--type|to be defined|' ]] &&
+  pass "update: an empty attribute is sent empty (clears), an unset one not at all, beside the description" || fail "attr update (rc=$rc): $(cat "$T/issue.log") / $(cat "$T/o")"
+es_update ISSUE_SCOPE='the key only'
+[[ $rc -eq 0 && "$(cat "$T/issue.log")" == 'issue|update|--as|CLE-00|--ref|SPL-7|--scope|the key only|' ]] &&
+  pass "update: one attribute alone is a change" || fail "attr alone (rc=$rc): $(cat "$T/issue.log") / $(cat "$T/o")"
 # A workspace of the box map (its own repo, workspace-repo.inc.sh): the epic
 # is still needed, no csi-spl spec.
 printf 'acme\tdev\tacme-site\t/srv/acme\t-\thttps://site.example.com\tCLE-00\tbox-desk\n' >"$T/ws-map.tsv"

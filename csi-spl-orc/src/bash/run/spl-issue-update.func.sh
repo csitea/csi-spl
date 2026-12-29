@@ -3,7 +3,7 @@
 # @description Advance an issue from a desk agent's pane (specs/039 FR-008):
 # @description `spool issue update --as <agent> --ref <key>` with every ISSUE_*
 # @description variable that is SET - an empty value clears (assignee,
-# @description deadline, parent, labels). Typical: ISSUE_STATUS=wip
+# @description deadline, parent, labels, an attribute's field). Typical: ISSUE_STATUS=wip
 # @description when work starts; the hourly do_spl_issue_close_landed moves
 # @description it to done when its commit lands. qas holds only a review a
 # @description human asked for (spec 135 Q7): ISSUE_STATUS=qas needs
@@ -15,6 +15,7 @@
 # @param DESK_AGENT (required) - the agent (the pane's id)
 # @param ISSUE_REF (required) - the issue key, e.g. SPL-12
 # @param ISSUE_TITLE ISSUE_DESCRIPTION ISSUE_DESCRIPTION_FILE ISSUE_STATUS ISSUE_PRIORITY ISSUE_LEVEL ISSUE_ASSIGNEE ISSUE_LABELS ISSUE_DEADLINE ISSUE_EPIC ISSUE_KIND (optional) - as for do_spl_issue_create (ISSUE_EPIC moves it to another epic)
+# @param ISSUE_CONTEXT ISSUE_SCOPE ISSUE_ACCEPTANCE ISSUE_ANCHOR ISSUE_TYPE_PRIO (optional) - as for do_spl_issue_create, each to its own field; empty clears the field and its line in the description
 # @param ISSUE_QAS_ASKED_BY (optional) - needed with ISSUE_STATUS=qas: the human (HUM-n) or the msg id that asked for the review
 # @param DESK_BOX (optional) - default box-desk
 # @param DRY_RUN (optional) - 1 (default) or 0

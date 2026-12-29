@@ -415,7 +415,8 @@ An attribute lane adds its line in three places that list the same names:
 `csi-spl-wui/src/utils/issue-attrs.ts` (the new-issue template; its unit
 test compares the two lists) and the agents' filing
 (`spl_lane_issue_attrs` in `orc/run/spl-lane-issue.func.sh`,
-`spl_issue_attrs_append` in `orc/run/spl-issue-create.func.sh`,
+`spl_issue_field_args` in
+`csi-spl-orc/lib/bash/funcs/spl-desk-issue.func.sh`, which sends flags, not lines,
 `_spl_spec_attrs_env` in `orc/run/spl-spec-import-issues.func.sh`). A check
 that needs more than a present line (a value from a fixed set, an epic, a
 linked discussion) goes in `issueAttrChecks`; it may read a line with
@@ -437,7 +438,8 @@ it allowed; the value must be on the same line and not empty.
 - **Agents:** `do_spl_lane_issue` writes the line from `LANE_ISSUE_CONTEXT`,
   else the brief's own `Context / Why:` line, else derived from the
   brief's heading and topic (place) or the title and topic (discussion);
-  `do_spl_issue_create` appends `ISSUE_CONTEXT`; the spec import sets it on
+  `do_spl_issue_create` and `do_spl_issue_update` send `ISSUE_CONTEXT` as
+  `--context`, to its own field (14.4, P2-05a); the spec import sets it on
   each created task row, never on an update. The automatic filers write
   their own: the alert issue tick (`ISSUE_CONTEXT`), the vendor terms check,
   the lane-end overrule follow-up (`_spl_lane_end_file`) and the epic close
@@ -465,7 +467,7 @@ and its expected vs actual result.
   the brief's own `Scope & Non-Goals:` line, else a pointer to the brief's
   scope (a `Class: bug` brief: to its reproduction and expected vs actual)
   or, with no brief, to what the discussion decides; `do_spl_issue_create`
-  appends `ISSUE_SCOPE` after `ISSUE_CONTEXT`; the spec import sets it on
+  sends `ISSUE_SCOPE` as `--scope`; the spec import sets it on
   each created task row. The alert issue tick writes a bug's value
   (reproduction: the alert's source and fingerprint; expected no alert,
   actual its count); the vendor terms check, the lane-end overrule
@@ -483,7 +485,7 @@ third line of `IssueAttrLines`, matched as 12.1.
   touch are unchanged (a `Class: bug` brief: its reproduction shows the
   expected result and a test that was red on the bug is green) or, with no
   brief, what the discussion decides is done and answered there;
-  `do_spl_issue_create` appends `ISSUE_ACCEPTANCE` after `ISSUE_SCOPE`; the
+  `do_spl_issue_create` sends `ISSUE_ACCEPTANCE` as `--acceptance`; the
   spec import sets it on each created task row (its `tasks.md` line done
   and ticked). The alert issue tick writes "the alert no longer fires after
   the fix, and a test that reproduces it is green"; the vendor terms check,
@@ -550,8 +552,8 @@ Tests: `api/internal/hub/issue_attr_defaults_internal_test.go`
   "Turn into an issue" (12.1) fills it with the message's link.
 - **Agents:** `do_spl_lane_issue` writes it from `LANE_ISSUE_ANCHOR`, else
   the brief's own `Traceability anchor:` line, else the epic, spec and
-  discussion it files under; `do_spl_issue_create` appends `ISSUE_ANCHOR`
-  after `ISSUE_ACCEPTANCE`; the spec import, the alert issue tick, the
+  discussion it files under; `do_spl_issue_create` sends `ISSUE_ANCHOR`
+  as `--anchor`; the spec import, the alert issue tick, the
   vendor terms check, the lane-end overrule follow-up and the epic close
   probe write their own epic, spec and discussion.
 
@@ -575,8 +577,8 @@ Tests: `api/internal/hub/issue_attr_defaults_internal_test.go`
   the brief's own `Type & Priority:` line, else from the brief: `Class: bug`
   or `alert` is Bug, `refactor`, `ci` or an answer is Chore, the rest is
   Feature; a queued row's priority is the brief's `Priority:`, which the
-  enqueue sends to the hub. `do_spl_issue_create` appends `ISSUE_TYPE_PRIO`
-  after `ISSUE_ANCHOR`; the spec import takes the type from the row's
+  enqueue sends to the hub. `do_spl_issue_create` sends the first
+  word of `ISSUE_TYPE_PRIO` as `--type` and refuses any but the three types; the spec import takes the type from the row's
   labels; the alert issue tick writes `Bug, prio 1`; the vendor terms check,
   the lane-end overrule follow-up and the epic close probe write Chore. A
   filer that names no priority writes the hub's class default and says that

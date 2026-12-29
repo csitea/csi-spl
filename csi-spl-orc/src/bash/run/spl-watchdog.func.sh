@@ -539,7 +539,7 @@ spl_wd_boot_queue() {
     esac
     if spl_wd_boot_seat "$id"; then seat=""; spl_wd_is_role_seat "$id" && stop="its restart of $id holds rotate.hold"
     else lanes=$((lanes - 1)); fi
-  done < <(spl_wd_boot_ids | spl_wd_boot_order)
+  done < <(spl_registry_ids_here | spl_wd_boot_order)
   if (( n + q + fly == 0 )); then
     # the done line and boot.result count the whole boot, every tick of it
     if [[ "${DRY_RUN:-1}" != 1 ]]; then
@@ -726,12 +726,6 @@ spl_wd_boot_seen() {
   echo "$1" > "$WD_DIR/boot.seen"
   find "$WD_DIR" -maxdepth 1 \( -name 'boot.*.seen' ! -name "boot.$1.seen" -o -name 'boot.*.tally' -o -name 'boot.*.wait' \) -delete 2>/dev/null || true
   return 0
-}
-
-# The ids of the open registry rows of this box (<id> or <id>@<this box>).
-spl_wd_boot_ids() {
-  awk -F'\t' -v b="$ROTATE_BOX" -v t="${SPOOL_BOX_TAG:-}" '{i = $1; h = ""; if (i ~ /@/) {h = i; sub(/^[^@]*@/, "", h); sub(/@.*/, "", i)}
-    if (h == "" || h == b || h == t) print i}' "$SPOOL_ROOT/registry.tsv" 2>/dev/null | grep -xE '[acgqm]-[0-9]{3}' | sort -u || true
 }
 
 # Why <id> is not restarted by this boot; nothing when it is. An m- seat runs

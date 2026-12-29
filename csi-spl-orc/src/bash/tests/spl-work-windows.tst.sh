@@ -505,8 +505,8 @@ out="$(rtick 2026-12-01T19:00Z)"
   pass "4 a reboot inside the hold (no window, no process): at 19:59 still held, at 20:00 the real restart gate takes c-100 (WD_BOOT_ID) and restores it" ||
   fail "4 reboot restore: 19:59 '$a', record $([[ -f "$RREC" ]] && cat "$RREC"), runs '$(cat "$R/run.log" 2>/dev/null)': $out"
 rbox; out="$(VARIANT=noboot rtick 2026-12-01T19:00Z)"
-[[ ! -e "$R/run.log" ]] && grep -q "REFUSED c-100: not an agent of this box" <<<"$out" &&
-  pass "5 RED CONTROL the restart without WD_BOOT_ID: the gate refuses c-100 'not an agent of this box', nothing restored (the reboot case goes red)" ||
+[[ ! -e "$R/run.log" ]] && grep -q "REFUSED c-100: registered on this box, but it has no window" <<<"$out" &&
+  pass "5 RED CONTROL the restart without WD_BOOT_ID: the gate refuses c-100 as registered with no window, nothing restored (the reboot case goes red)" ||
   fail "5 RED CONTROL noboot not seen: runs '$(cat "$R/run.log" 2>/dev/null)': $out"
 # retired during its hold: rc 3, the record goes, no blocker, no retry
 rbox; : >"$R/spool/registry.tsv"; printf 'c-100\tclaude\t%%9\t%s\t20261201T0600Z\n' "$R/wt/c-100" >"$R/spool/registry.retired.tsv"

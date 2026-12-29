@@ -434,6 +434,13 @@ rc="$(go ID=c-938 CAUSE=S3 DRY_RUN=0)"
 cp "$S/registry.retired.tsv" "$S/registry.tsv"
 rc="$(go ID=c-938 CAUSE=S3 DRY_RUN=0)"
 [[ "$rc" == 0 ]] && pass "9. control: a reused id with a live registry row runs" || fail "9. reused rc=$rc: $(tail -3 "$T/o")"
+# SPL-7744: an open row, no window, no process; control: no row at all
+world; printf 'c-939\tclaude\t%%39\t%s\t20270115T0600Z\n' "$T" > "$S/registry.tsv"
+rc="$(go ID=c-939 CAUSE=gc DRY_RUN=0)"
+[[ "$rc" == 3 && ! -e "$T/spawn.log" ]] && grep -q 'REFUSED c-939: registered on this box.*no window.*IDENTITY_RESTORE_IDS=c-939 ' "$T/o" && ! grep -q 'not an agent of this box' "$T/o" &&
+  pass "9. registered, no window, no process: exit 3, its restore named" || fail "9. windowless rc=$rc: $(cat "$T/o")"
+rc="$(go ID=c-998 CAUSE=gc DRY_RUN=0)"
+[[ "$rc" == 3 ]] && grep -q 'REFUSED c-998: not an agent of this box' "$T/o" && pass "9. control: an unknown id is not an agent of this box (exit 3)" || fail "9. unknown rc=$rc: $(cat "$T/o")"
 world; lane c-939 %39 -; rm -rf "$S/c-939/handoff"; echo x > "$S/c-939/handoff"
 rc="$(go ID=c-939 CAUSE=S3 DRY_RUN=0)"
 [[ "$rc" == 1 && ! -e "$T/spawn.log" ]] && grep -q 'RS-HANDOFF FAIL' "$D/rotate.log" && ! grep -q 'RS-HANDOFF OK' "$D/rotate.log" &&

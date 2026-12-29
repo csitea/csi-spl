@@ -168,7 +168,8 @@ spl_ars_gate() {
   spl_wd_tmux_lists "$tick"
   spl_wd_agents "$tick" > "$tick/agents"
   row="$(awk -F'\t' -v i="$id" '$1 == i {print; exit}' "$tick/agents")"
-  [[ -n "$row" ]] || { spl_ars_refuse "$id" 3 "not an agent of this box (no window, no process carries it)"; return; }
+  [[ -n "$row" ]] || { why="$(spl_windowless_why "$id")" || why="not an agent of this box (no window, no process carries it)"
+    spl_ars_refuse "$id" 3 "$why"; return; }
   IFS=$'\t' read -r _ ARS_PID ARS_PANE <<<"$row"
   [[ "$ARS_PID" == - ]] && ARS_PID=""
   [[ "$ARS_PANE" == - ]] && ARS_PANE=""

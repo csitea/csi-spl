@@ -460,7 +460,10 @@ spl_gc_step() {
   id="${id%@*}"
   [[ "$id" =~ ^[acgqm]-[0-9]{3}$ ]] || { do_log "FATAL AGENT_ID must be an agent id (c-NNN), got: '${AGENT_ID:-}'"; return 1; }
   if [[ -n "$box" ]] && ! spl_gc_this_box "$box"; then spl_gc_other_box "$cmd" "$id" "$box"; return; fi
-  [[ -n "$(spl_gc_pane_of "$id")" ]] || { spl_gc_log "NONE $cmd $id: not an agent of this box"; echo "NONE $id: not an agent of this box"; return 3; }
+  if [[ -z "$(spl_gc_pane_of "$id")" ]]; then
+    why="$(spl_windowless_why "$id")" || why="not an agent of this box"
+    spl_gc_log "NONE $cmd $id: $why"; echo "NONE $id: $why"; return 3
+  fi
   if [[ "$cmd" == begin ]]; then spl_gc_begin "$id"; return; fi
   spl_gc_cap "$cmd" "$id" || return
   if spl_is_role_seat "$id"; then spl_gc_refuse "$cmd" "$id" "a role seat: rotation and the watchdog own it"; return; fi

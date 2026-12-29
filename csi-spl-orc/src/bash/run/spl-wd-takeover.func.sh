@@ -115,7 +115,8 @@ spl_wdt_gate() {
   spl_wd_tmux_lists "$tick"
   spl_wd_agents "$tick" > "$tick/agents"
   row="$(awk -F'\t' -v i="$id" '$1 == i {print; exit}' "$tick/agents")"
-  [[ -n "$row" ]] || { spl_wdt_refuse "$id" 3 "not an agent of this box (no window, no process carries it)"; return; }
+  [[ -n "$row" ]] || { why="$(spl_windowless_why "$id")" || why="not an agent of this box (no window, no process carries it)"
+    spl_wdt_refuse "$id" 3 "$why"; return; }
   IFS=$'\t' read -r _ WDT_PID WDT_PANE <<<"$row"
   [[ "$WDT_PID" == - ]] && WDT_PID=""
   [[ "$WDT_PANE" == - ]] && WDT_PANE=""

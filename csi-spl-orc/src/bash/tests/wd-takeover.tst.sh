@@ -344,8 +344,8 @@ grep -q '^## A. Your seat: c-001@box1, the orchestrator' "$seed9" && grep -q 'FR
   pass "9. the seed is a fresh seat seed + the handoff, not the stale session's brief" || fail "9. seed: $(head -20 "$seed9" 2>/dev/null)"
 world; seat c-001; printf '%s\tclaude\t%%72\t%s\t20270115T0600Z\n' c-920 "$T/wt" >> "$S/registry.tsv"
 rc="$(take ID=c-920 REASON=S3 DRY_RUN=0)"
-[[ "$rc" == 3 && ! -e "$T/spawn.log" ]] && grep -q 'not an agent of this box' "$T/o" &&
-  pass "9. control: a lane with an open row and no window is no expected seat (exit 3)" || fail "9. lane rc=$rc: $(cat "$T/o")"
+[[ "$rc" == 3 && ! -e "$T/spawn.log" ]] && grep -q 'REFUSED c-920: registered on this box.*no window.*IDENTITY_RESTORE_IDS=c-920 ' "$T/o" && ! grep -q 'not an agent of this box' "$T/o" &&
+  pass "9. control: a lane with an open row and no window is no expected seat (exit 3), its restore named (SPL-7744)" || fail "9. lane rc=$rc: $(cat "$T/o")"
 cp "$S/box.env" "$T/box.env.keep"; grep -v '^SPOOL_AGENT_USER=' "$T/box.env.keep" > "$S/box.env"
 rc="$(take ID=c-001 REASON=S3 DRY_RUN=0 SPOOL_AGENT_USER="$(id -un)")"
 cp "$T/box.env.keep" "$S/box.env"

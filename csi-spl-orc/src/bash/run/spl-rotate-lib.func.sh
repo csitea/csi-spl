@@ -2111,6 +2111,28 @@ spl_rotate_registry_dir() {
   awk -F'\t' -v id="$1" '$1 == id {r = $4} END {print r}' "$SPOOL_ROOT/registry.tsv" 2>/dev/null || true
 }
 
+# The ids of the open registry rows of this box (<id> or <id>@<this box>).
+spl_registry_ids_here() {
+  awk -F'\t' -v b="$ROTATE_BOX" -v t="${SPOOL_BOX_TAG:-}" '{i = $1; h = ""; if (i ~ /@/) {h = i; sub(/^[^@]*@/, "", h); sub(/@.*/, "", i)}
+    if (h == "" || h == b || h == t) print i}' "$SPOOL_ROOT/registry.tsv" 2>/dev/null | grep -xE '[acgqm]-[0-9]{3}' | sort -u || true
+}
+
+# Why ID, which no window carries, cannot be restarted, and what brings it
+# back (SPL-7744): registered on this box = held by its work window (wait), or
+# its identity restore. Return 1, nothing printed, when no open registry row
+# of this box names it: it is not an agent of this box.
+spl_windowless_why() {  # ID
+  local w
+  grep -qx -- "$1" <<<"$(spl_registry_ids_here)" || return 1
+  declare -F spl_work_window_lane_why >/dev/null ||
+    source "$(dirname "${BASH_SOURCE[0]}")/spl-work-windows.func.sh"
+  if w="$(spl_work_window_lane_why "$1")"; then
+    echo "registered on this box, but it has no window: $w; wait for that"
+  else
+    echo "registered on this box, but it has no window: restore it with IDENTITY_RESTORE_IDS=$1 DRY_RUN=0 ./run -a do_spl_agent_identity_restore"
+  fi
+}
+
 # The old process's cwd: read plainly, else as root (ROTATE_PRIV).
 spl_rotate_old_cwd() {
   local f="${LEASE_PROC_ROOT:-/proc}/${ROTATE_OLD_PID:-}/cwd"

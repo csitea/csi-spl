@@ -81,6 +81,10 @@
 #  15. close-ask with a landed claim (SPL-3270), in a throwaway repo: a sha
 #      on origin/master = sent; a sha on a side branch only = refused, nothing
 #      sent; an 8-hex msg id that is no commit = sent; no sha = sent
+#  22. a seat registered on this box with no window (SPL-7744) = NONE, exit 3,
+#      naming its restore; held by its work window = NONE, wait for the open
+#      edge. CONTROL: no registry row, a retired row only, or a row of
+#      another box = "not an agent of this box"
 #------------------------------------------------------------------------------
 # shellcheck disable=SC2034 # rc, old, gp and out are read inside the check strings (eval)
 set -uo pipefail
@@ -676,6 +680,24 @@ gc scan $(( H0 + 1000 )); : >"$T/send.log"; cp "$T/out" "$T/scan21"; steps21 c-9
 check "21. CONTROL: no line starting LAND FREEZE (one quoted mid-line) = silent, all three steps as today (exits $r21)" 'grep -q "^== c-950@box-a .*hint=silent" "$T/scan21" && [ "$r21" = 000 ] && [ "$(sent "--to c-950 ")" = 1 ]'
 check "21. the GC prompt says a lander that waits for its turn is not stuck" 'tr "\n" " " <"$PROJ_ROOT/src/bash/features/gc/gc-prompt.md" | grep -q "hint=waits for its turn"'
 check "21. no ERR trap fired" '! grep -q ERRTRAP "$T/all.out"'
+
+# --- 22. a registered seat with no window (SPL-7744) ----------------------------------
+# reg <row id> [file]: a registry row, no window
+reg() { printf '%s\tclaude\t%%9\t%s\t20261211T1800Z\n' "$1" "$T" >>"$S/${2:-registry.tsv}"; mkdir -p "$S/${1%@*}/lifetime"; }
+reset; gc start "$H0"
+reg c-645; reg c-646; reg c-647@box-b; reg c-648 registry.retired.tsv; reg c-649@box-a
+printf 'class=refactor\nlabel=work window refactor\nheld_at=%s\nopens_at=%s\ntries=0\n' "$H0" $(( H0 + 3600 )) >"$S/c-646/lifetime/work-window-held"
+for i in c-645 c-649; do
+  gc restart $(( H0 + 60 )) AGENT_ID="$i"
+  check "22. $i registered here, no window = exit 3, the refusal names the identity restore" '[ "$rc" = 3 ] && grep -q "^NONE $i: registered on this box.*no window.*IDENTITY_RESTORE_IDS=$i DRY_RUN=0 ./run -a do_spl_agent_identity_restore" "$T/out" && ! grep -q "not an agent of this box" "$T/out" && grep -q "NONE restart $i: registered on this box" "$D/gc/gc.log"'
+done
+gc restart $(( H0 + 60 )) AGENT_ID=c-646
+check "22. held by its work window = exit 3, wait for the open edge, no restore command" '[ "$rc" = 3 ] && grep -q "^NONE c-646: registered on this box.*held by its work window refactor.*restored at 2026-10-15T22:00Z" "$T/out" && ! grep -q "IDENTITY_RESTORE_IDS" "$T/out"'
+for i in c-999 c-647 c-648; do
+  gc restart $(( H0 + 60 )) AGENT_ID="$i"
+  check "22. CONTROL: $i (no row / a row of box-b / retired) = not an agent of this box, exit 3" '[ "$rc" = 3 ] && grep -q "^NONE $i: not an agent of this box" "$T/out"'
+done
+check "22. nothing restarted, no ERR trap fired" '[ ! -s "$T/restart.log" ] && ! grep -q ERRTRAP "$T/all.out"'
 
 echo "---"
 if [ "$fails" -eq 0 ]; then echo "gc-agent: all checks passed"; exit 0; fi

@@ -146,6 +146,15 @@ An id with 2+ panes is judged in the pane whose process carries `SPOOL_AGENT_ID=
   both seats; it is never stripped to this box's `<id>`. A poke's `GC_HINT`
   writes every agent as `<id>@<box>`: a bare id, or the poked id at another
   box, refuses the poke.
+- **A registered seat with no window** (SPL-7744): an id with an open registry
+  row of this box and no window (closed by hand, a crash, its work window)
+  refuses every step, exit 3, and the refusal says what brings it back:
+  "held by its work window ... restored at ..." (wait), else the
+  `IDENTITY_RESTORE_IDS=<id> ... do_spl_agent_identity_restore` command. "not
+  an agent of this box" means no open registry row of this box names the id.
+  `do_spl_agent_restart` and `do_spl_wd_takeover` refuse with the same words
+  (`spl_windowless_why`); 12-11, c-645 was called unknown a minute before its
+  work window restored it.
 - **An owner pane seat is idle by design**: a seat whose brief forbids posting
   unless the owner says so (it answers the owner in its pane) is hinted
   `idle by design` and scanned only: `poke`, `restart` and `close-ask` refuse.

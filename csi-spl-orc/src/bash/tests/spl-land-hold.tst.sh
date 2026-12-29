@@ -70,11 +70,13 @@ kill -9 "$(tr -d " " <"$T/sid.a")"
 ok "2. A's worker is killed: B goes on and lands" wait_event "$W" landed b
 ok "2. and C, which waited too" wait_event "$W" landed c
 
-# 3. the maximum wait
-git -C "$S" pull -q origin master; sed -i 's/max_s: 60/max_s: 4/' "$S/csi-spl-cnf/csi-spl/all.env.yaml"; git -C "$S" commit -qam max; git -C "$S" push -q origin HEAD:master
+# 3. the maximum wait. B must look at A's record and wait max_s before the record is 2 x max_s old and dropped
+# as a dead box's, with no WARN: a machine may be up to max_s slow. 2 x max_s stays under the stub gate's 60 s.
+max=25
+git -C "$S" pull -q origin master; sed -i "s/max_s: 60/max_s: $max/" "$S/csi-spl-cnf/csi-spl/all.env.yaml"; git -C "$S" commit -qam max; git -C "$S" push -q origin HEAD:master
 start_a a3; commit b b3 a.txt:30; touch "$T/go.b"; run b >/dev/null
 ok "3. B lands after the maximum wait, A still in its gate" wait_event "$W" landed b
-[ "$(grep -c 'WARN land hold: waited 4 s' "$T/st-b/log")" = 1 ] && pass "3. it says so in one line" || fail "3. WARN: $(cat "$T/st-b/log")"
+[ "$(grep -c "WARN land hold: waited $max s" "$T/st-b/log")" = 1 ] && pass "3. it says so in one line" || fail "3. WARN: $(cat "$T/st-b/log")"
 touch "$T/go.a"; ok "3. A lands too" wait_event "$W" landed a
 
 # 4. a revert, 5. the remote does not answer

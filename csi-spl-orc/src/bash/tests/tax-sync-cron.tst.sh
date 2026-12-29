@@ -14,6 +14,10 @@
 #   6. SPL-9637: a standby box runs only while the primary box is off; on,
 #      just back, briefly silent, unknown, stale or a hub stall: no run
 #   7. a standby box with no (other) primary, or no box tag: refused (exit 2)
+#   8. SPL-9637: the send of the index to the stand-in box runs after the
+#      sync, also when dev failed or this year has no index; its failure is
+#      one WARN line and never changes the exit code; off without
+#      TAX_INDEX_PUSH_SSH; a standby box never sends
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -29,6 +33,15 @@ D="$T/spool/dispatch"
 NOW="$(date -u -d '2026-12-23T04:43:00Z' +%s)"   # a Wednesday
 printf 'SPOOL_BOX_TAG=box-a\nBOX_CRONS_ROLES=finance\n' >"$T/spool/box.env"
 cp "$PROJ_ROOT/src/bash/scripts/tax-sync-cron.sh" "$ORC/src/bash/scripts/"
+# the send step's stand-in: records its call and its data dir, fails on demand
+cat >"$ORC/src/bash/scripts/tax-index-send.sh" <<'STUB'
+#!/usr/bin/env bash
+# off like the real one: no TAX_INDEX_PUSH_SSH in the box.env the cron exported
+grep -q '^TAX_INDEX_PUSH_SSH=.' "$SPOOL_BOX_ENV" 2>/dev/null || exit 0
+echo "send $1" >>"$CALLS"
+[[ -n "${STUB_SEND_FAIL:-}" ]] && { echo "WARN tax index 2026 not sent: stub; tried again next week"; exit 1; }
+echo "OK tax index 2026 unchanged on the stand-in box"
+STUB
 cat >"$ORC/run" <<'STUB'
 #!/usr/bin/env bash
 echo "$ENV $TAX_INDEX_FILE $DRY_RUN $*" >>"$CALLS"
@@ -135,5 +148,25 @@ done
 rm -f "$T/spool/box.env"; cron; rc=$?; [[ $rc -eq 2 && ! -s "$T/calls" ]] || bad+=" [no box.env rc=$rc]"
 standby_env; rm -f "$ORC/lib/bash/funcs/spl-box-standby.func.sh"; cron; rc=$?; [[ $rc -eq 2 && ! -s "$T/calls" ]] || bad+=" [no rule rc=$rc]"
 [[ -z "$bad" ]] && pass "7. no other primary, no box tag, no box.env, no rule file: refused" || fail "7. refusals:$bad"
+
+# --- 8. the send step ---------------------------------------------------------------
+bad=""
+cp "$PROJ_ROOT/lib/bash/funcs/spl-box-standby.func.sh" "$ORC/lib/bash/funcs/"
+printf 'SPOOL_BOX_TAG=box-a\nBOX_CRONS_ROLES=finance\nTAX_INDEX_PUSH_SSH=standin\n' >"$T/spool/box.env"
+cron; rc=$?
+[[ $rc -eq 0 && "$(tail -n 1 "$T/calls")" == "send $T/data" && "$(wc -l <"$T/calls")" == 3 ]] \
+  && grep -q "send OK tax index 2026 unchanged" "$T/o" || bad+=" [after sync rc=$rc $(cat "$T/calls")]"
+cron STUB_SEND_FAIL=1; rc=$?
+[[ $rc -eq 0 ]] && [[ "$(grep -c "WARN" "$T/o")" == 1 ]] && grep -q "send WARN tax index 2026 not sent" "$T/o" || bad+=" [send fails rc=$rc]"
+cron STUB_FAIL_ENV=dev STUB_SEND_FAIL=1; rc=$?
+[[ $rc -eq 1 && "$(tail -n 1 "$T/calls")" == "send $T/data" ]] || bad+=" [dev fails rc=$rc]"
+mv "$T/data/2026" "$T/data/x2026"; cron; rc=$?; mv "$T/data/x2026" "$T/data/2026"
+[[ $rc -eq 0 && "$(cat "$T/calls")" == "send $T/data" ]] && grep -q "SKIP no readable tax index for 2026" "$T/o" || bad+=" [no index rc=$rc $(cat "$T/calls")]"
+printf 'SPOOL_BOX_TAG=box-a\nBOX_CRONS_ROLES=finance\n' >"$T/spool/box.env"
+cron; [[ "$(grep -c '^send' "$T/calls")" == 0 ]] || bad+=" [off: $(cat "$T/calls")]"
+printf 'SPOOL_BOX_TAG=box-b\nBOX_CRONS_ROLES=finance-standby\nFINANCE_PRIMARY_BOX=box-a\nTAX_INDEX_PUSH_SSH=standin\n' >"$T/spool/box.env"
+bench 1200; health 30 "$SILENT"; cron; rc=$?
+[[ $rc -eq 0 && "$(wc -l <"$T/calls")" == 2 ]] && ! grep -q '^send' "$T/calls" || bad+=" [standby rc=$rc $(cat "$T/calls" "$T/o")]"
+[[ -z "$bad" ]] && pass "8. the send runs after the sync (also after a failed dev or with no index), its failure is one WARN and no exit change; off by default; never on a standby box" || fail "8. send:$bad"
 
 (( fails == 0 )) && echo "ALL PASS: tax-sync-cron" || { echo "FAILED: $fails"; exit 1; }

@@ -24,6 +24,11 @@
 # index (every box but the main one) logs one SKIP line and exits 0. Nothing
 # logged carries a row's value: the action prints counts and the snapshot id.
 #
+# Then (SPL-9637) the main box sends a changed index of this year, the one
+# before or after, to the stand-in box: tax-index-send.sh, off unless box.env
+# sets TAX_INDEX_PUSH_SSH; its lines start with "send"; it never changes the
+# exit code below, and a standby box never sends.
+#
 # Env: TAX_SYNC_NOW (epoch s, tests), SPOOL_ROOT (default /var/spool-hub),
 # SPOOL_BOX_ENV (default $SPOOL_ROOT/box.env).
 #
@@ -60,7 +65,9 @@ primary="$(spl_box_key FINANCE_PRIMARY_BOX)"
 me="$(spl_box_key SPOOL_BOX_TAG)"
 # no tag = no readable box.env: a standby box would pass for the primary
 [ -n "$me" ] || { say "FATAL no SPOOL_BOX_TAG in $SPOOL_BOX_ENV: nothing run"; exit 2; }
+standby=0
 if [[ " ${roles//,/ } " == *" finance-standby "* ]] || [[ -n "$primary" && "$primary" != "$me" ]]; then
+  standby=1
   [[ "$primary" =~ ^[a-z0-9][a-z0-9-]*$ && "$primary" != "$me" ]] ||
     { say "FATAL a standby box needs FINANCE_PRIMARY_BOX (another box) in box.env: nothing run"; exit 2; }
   why="$(spl_box_primary_off "$root/dispatch" "$primary" "$me" "$NOW")" || { say "SKIP standby: $why"; exit 0; }
@@ -70,14 +77,25 @@ fi
 data="${TAX_SYNC_DATA_DIR:-${VERO_DATA_DIR:-$HOME/var/csi-tax/vero}}"
 year="${TAX_SYNC_YEAR:-$(date -u +%Y)}"
 index="$data/$year/index.tsv"
-[ -r "$index" ] || { say "SKIP no readable tax index for $year on this box"; exit 0; }
+sync_rc=0
+if [ -r "$index" ]; then
+  for env in ${TAX_SYNC_ENVS:-dev prd}; do
+    out="$(env ENV="$env" TAX_INDEX_FILE="$index" DRY_RUN=0 timeout 300 nice -n 10 ./run -a do_spl_tax_sync 2>&1)"
+    rc=$?
+    while IFS= read -r line; do
+      case "$line" in *OK*|*WARN*|*FATAL*) say "$env $line" ;; esac
+    done <<<"$out"
+    [ "$rc" = 0 ] || { say "WARN do_spl_tax_sync failed in $env (rc $rc); the envs after it were not run"; sync_rc=1; break; }
+  done
+else
+  say "SKIP no readable tax index for $year on this box"
+fi
 
-for env in ${TAX_SYNC_ENVS:-dev prd}; do
-  out="$(env ENV="$env" TAX_INDEX_FILE="$index" DRY_RUN=0 timeout 300 nice -n 10 ./run -a do_spl_tax_sync 2>&1)"
-  rc=$?
-  while IFS= read -r line; do
-    case "$line" in *OK*|*WARN*|*FATAL*) say "$env $line" ;; esac
-  done <<<"$out"
-  [ "$rc" = 0 ] || { say "WARN do_spl_tax_sync failed in $env (rc $rc); the envs after it were not run"; exit 1; }
-done
-exit 0
+# SPL-9637: the main box sends a changed index to the stand-in box
+# (tax-index-send.sh; off unless box.env sets TAX_INDEX_PUSH_SSH). After the
+# sync, whatever it did; a failed send is its WARN line, tried again next
+# week, and never changes this job's exit code. A standby box never sends.
+if [ "$standby" = 0 ]; then
+  while IFS= read -r line; do say "send $line"; done < <(timeout 600 bash "$ORC/src/bash/scripts/tax-index-send.sh" "$data" 2>&1)
+fi
+exit "$sync_rc"

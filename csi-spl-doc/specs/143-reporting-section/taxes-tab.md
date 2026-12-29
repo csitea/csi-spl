@@ -207,6 +207,49 @@ that is cut off from the hub; the sync needs the hub too, so a double run is
 unlikely then, not impossible. The keys and the index are not part of this:
 without an index the standby logs SKIP.
 
+**The index reaches the standby box by itself (SPL-9637).** Owner HUM-10,
+t1 1dfda844, msg e2cc82e9, to "May <main box> send the changed tax index to <standby box> by
+itself, with a key that can write only that file?": "A — Yes (recommended)".
+After its sync, the primary's `tax-sync-cron.sh` runs
+`csi-spl-orc/src/bash/scripts/tax-index-send.sh`: for this UTC year, the one
+before and the one after, when the primary has that year's index, it asks
+the standby for the file's sha256 and sends the file only when it differs,
+then compares the sha256 the standby answers. A failure is one
+`send WARN ...` line in the tax-sync cron log, tried again next week; it
+never changes the job's exit code. A standby box never sends. So the next
+year's index needs no hand copy in January.
+
+- **Off by default.** Only the primary's `box.env` key
+  `TAX_INDEX_PUSH_SSH=<ssh host alias>` switches it on. The alias, in the box
+  user's ssh config, holds the route (the jump host and port), the login, a
+  key pair made only for this (private half 0600 on the primary) and the
+  standby's pinned host key in its own known_hosts file. None of these is in
+  the repository. The key opens nothing on the jump host: it is offered
+  only to the standby.
+- **The standby's side** is one `authorized_keys` line with a forced command:
+  `restrict,command="TAX_SYNC_DATA_DIR=<data dir> <checkout>/csi-spl-orc/src/bash/scripts/tax-index-receive.sh" ssh-ed25519 <public key> <comment>`.
+  `restrict` turns off the pty, every forward, the agent and X11. The
+  script reads only `SSH_ORIGINAL_COMMAND` and stdin, and takes exactly
+  `sum YYYY` (it answers the sha256, or `none`) or `put YYYY` (stdin becomes
+  that year's index; it answers `OK <sha256>`), for the current year, the
+  year before or the year after. Anything else gets one `REFUSED <reason>`
+  line and exit 2. No answer carries a row or a value of the index.
+- **put**, under one flock on the year dir: stdin goes into a 0600 temp file
+  `.index.tsv.in.XXXXXX` in the year dir (at most 1 MiB). The file must be
+  UTF-8 with no NUL byte, have the nine-column header of `do_spl_tax_sync`,
+  9 tab fields in every row and at most 10000 rows. Then the old index is
+  hard-linked to `.index.tsv.prev`, the temp file is renamed over
+  `index.tsv` (atomic) and hashed again. The old copy is removed only when
+  the hash holds; otherwise it is put back. The next run cleans up after a
+  killed run: it removes a left temp file, and removes the old copy (or puts
+  it back when the index is missing).
+- **Backup.** The index stays out of the standby's backup because its folder
+  is not one of the backup's source folders, not because of an exclusion
+  entry. That list takes exact file names only and could not name the random
+  temp file (the standby box's orchestrator, 2026-12-29, msg 3556ab0f).
+- Tests: `csi-spl-orc/src/bash/tests/tax-index-receive.tst.sh`,
+  `tax-index-send.tst.sh`, `tax-sync-cron.tst.sh` case 8.
+
 Dates in the index may be `YYYY-MM-DD` or `D.M.YYYY`.
 
 The WUI mock plays the tax workspace only while the browser's

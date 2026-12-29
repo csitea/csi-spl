@@ -187,12 +187,12 @@ cat >"$T/want" <<EOFIX
 --description=Spec: s|rest
 EOFIX
 # shellcheck disable=SC2016 # the snippet is expanded by in_orc's shell
-file_it='do_spl_issue_create() { spl_issue_field_args create | tr "\0\n" "\n|" | paste -d= - - >"$OUT"; }
+file_it='do_spl_issue_create() { spl_issue_field_args create | tr "\0\n" "\n|" | sed "N;s/\n/=/" >"$OUT"; }
   _spl_vendor_terms_create_issue "$VT_TITLE" SPL-1 d1 $'"'Spec: s\nrest'"' t1 c-001'
 cat >"$T/argsissue" <<'EOFIX'
 #!/bin/bash
 shift
-printf '%s\0' "$@" | tr '\0\n' '\n|' | paste -d= - - >"$OUT"
+printf '%s\0' "$@" | tr '\0\n' '\n|' | sed "N;s/\n/=/" >"$OUT"
 printf '%s\n' "$ISSUE_CONTEXT" "$ISSUE_SCOPE" "$ISSUE_ACCEPTANCE" "$ISSUE_ANCHOR" "$ISSUE_TYPE_PRIO" >"$OUT.env"
 EOFIX
 chmod +x "$T/argsissue"

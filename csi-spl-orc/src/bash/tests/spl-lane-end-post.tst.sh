@@ -146,7 +146,7 @@ run() {
       [[ "${CREATE_RC:-0}" == 0 ]] || { echo "FATAL hub away"; return 1; }
       echo "CREATE as=$DESK_AGENT epic=$ISSUE_EPIC topic=$ISSUE_DISCUSSIONS title=$ISSUE_TITLE desc=$(tr "\n" "|" <<<"$ISSUE_DESCRIPTION")" >>"$ISSUE_LOG"
       spl_issue_field_args create | tr "\0" "\n" | grep -xE -- "--(parent|description-file|labels|assignee|priority)" >>"$ISSUE_LOG.flags"
-      spl_issue_field_args create | tr "\0\n" "\n|" | paste -d= - - >"$ISSUE_LOG.args"
+      spl_issue_field_args create | tr "\0\n" "\n|" | sed "N;s/\n/=/" >"$ISSUE_LOG.args"
       [[ -z "${CREATE_LOST:-}" ]] || { echo "FATAL the answer was lost"; return 1; }
       echo "{\"op\":\"create\",\"result\":{\"issue\":{\"key\":\"SPL-9001\"}}}"; echo "OK filed"; }
     "$ACT"' "$FUNC" >"$T/out" 2>&1

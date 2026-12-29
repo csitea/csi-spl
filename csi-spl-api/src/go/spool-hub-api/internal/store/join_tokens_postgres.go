@@ -98,9 +98,15 @@ func (s *Postgres) RevokeJoinToken(ctx context.Context, tenant, id string, now t
 
 func (s *Postgres) RedeemJoinToken(ctx context.Context, tenant, hash, box string, pub ed25519.PublicKey, mode string, now time.Time) (JoinToken, error) {
 	defer s.hot.forget()
+	ends := s.hasAccessUntil(ctx) // before the transaction holds a connection
 	var tok JoinToken
 	err := s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
-		var err error
+		// Waits for a membership write in flight (memberTx's FOR UPDATE), so
+		// minterEndedTx reads the end it sets; redeems do not block each other.
+		_, err := tx.Exec(ctx, `SELECT 1 FROM tenants WHERE tenant_id = $1 FOR KEY SHARE`, tenant)
+		if err != nil {
+			return err
+		}
 		tok, err = scanJoinToken(tx.QueryRow(ctx, `SELECT `+joinRowCols+` FROM agent_join_tokens
 			WHERE tenant_id = $1 AND token_hash = $2 FOR UPDATE`, tenant, hash))
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -111,6 +117,11 @@ func (s *Postgres) RedeemJoinToken(ctx context.Context, tenant, hash, box string
 		}
 		if err := tok.redeemable(box, now); err != nil {
 			return err
+		}
+		if ends {
+			if err := minterEndedTx(ctx, tx, tenant, tok.CreatedBy, now); err != nil {
+				return err
+			}
 		}
 		if err := s.claimKey(ctx, tx, tenant, box, pub); err != nil {
 			return err
@@ -130,6 +141,18 @@ func (s *Postgres) RedeemJoinToken(ctx context.Context, tenant, hash, box string
 		return err
 	})
 	return tok, err
+}
+
+// minterEndedTx is ErrJoinTokenRevoked when the membership of the token's
+// minter is past its access_until at now (SPL-9978). No membership: nil.
+func minterEndedTx(ctx context.Context, tx pgx.Tx, tenant, minter string, now time.Time) error {
+	var ended bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tenant_memberships
+		WHERE tenant_id = $1 AND human_id = $2 AND access_until <= $3)`, tenant, minter, now).Scan(&ended)
+	if err == nil && ended {
+		return ErrJoinTokenRevoked
+	}
+	return err
 }
 
 // joinPin is PutPin without force for a redeem: the same key on the active

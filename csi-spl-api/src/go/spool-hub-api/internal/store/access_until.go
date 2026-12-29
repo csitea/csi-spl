@@ -19,6 +19,13 @@ import (
 // (rdb 0113 not applied). The hub answers 503 not_migrated.
 var ErrAccessUntilUnavailable = errors.New("store: membership expiry needs rdb 0113")
 
+// AccessEndedError is Admit's refusal of a member whose access_until has
+// passed: ErrNotAdmitted to every caller, with the human for the hub's log.
+type AccessEndedError struct{ HumanID string }
+
+func (e *AccessEndedError) Error() string { return "store: access ended" }
+func (e *AccessEndedError) Unwrap() error { return ErrNotAdmitted }
+
 // MemberAccess is implemented by Memory and Postgres.
 type MemberAccess interface {
 	// SetMemberAccessUntil sets (non-nil) or clears (nil) the instant the

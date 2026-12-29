@@ -1716,7 +1716,7 @@ spl_spawn_place_seat_take() {  # HOLDER ROWS WHY
 spl_spawn_place_hold_class() {  # WHY
   case "$1" in
     "held: waiting on "*|"on "*": held: waiting on "*) echo "After: prerequisite" ;;
-    "PRIO-01 first: "*) echo "PRIO-01 first" ;;  # SPL-9930: before the rest, its line names slugs
+    "PRIO-01 first: "*|"it stays off "*" goes first "*) echo "PRIO-01 first" ;;  # before the rest, its line names slugs; the 2nd: SPL-9956
     "topic "*" paused by "*) echo "paused" ;;
     "work window "*) echo "work window" ;;
     "held: its brief"*) echo "brief not readable" ;;

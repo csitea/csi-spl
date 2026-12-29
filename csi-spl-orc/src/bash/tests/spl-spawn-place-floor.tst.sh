@@ -24,6 +24,8 @@
 #   7. a box whose own run is on (any_row, SPL-9989), not the orch holder: it takes
 #      the 24 h sample itself, so the floor holds there; CONTROL: a home placer
 #      without any_row takes none and keeps the queue's order
+#   8. that box's own line (order_here, SPL-9990): its pinned rows go before a refactor
+#      row that is not pinned, and among them the refactor row first; CONTROL: off
 # RED control: RUN_DIR=<a src/bash/run of origin/master>.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -233,6 +235,20 @@ own() {  # ANY_ROW: what a tick of box-a's home placer starts, with no sample be
 }
 check "7 any_row on, refactor at 3 %: the own run samples, the refactor row goes first" "r3 box-a" "$(own 1)"
 check "7 CONTROL a home placer without any_row: no sample, the queue's order" "f3 -" "$(own '')"
+
+# 8. a box's own line (order_here) ---------------------------------------------------
+PF="$(row h3 3 feature 5 claude:hand-box-a-h3)"; PR="$(row h4 3 refactor 6 claude:hand-box-a-h4)"
+here() {  # ORDER_HERE ROW...: what that box's own tick starts
+  local o="$1"; shift; q "$@" | jq -c 'map(. + {writer_box: "box-a", wait_s: 900})' >"$T/q.json"
+  : >"$T/took"; rm -f "$T/asks/share.24h.tsv"
+  run SPAWN_PLACE_ANY_ROW=1 SPAWN_PLACE_ORDER_HERE="$o" SPAWN_PLACE_BOXES="box-a box-b" -- 'spl_spawn_place_brief_r() { REPLY="$T/brief.md"; }
+    spl_spawn_place_band_sample() { cp "$T/sample" "$T/asks/share.24h.tsv"; }; spl_spawn_place_tick c-001@box-a home'
+  paste -sd, "$T/took"
+}
+check "8 order_here on: a row pinned to the box goes before a refactor row that is not" "h3 -" "$(here 1 "$F3" "$R3" "$PF")"
+check "8 and of its pinned rows the refactor row goes first" "h4 box-a" "$(here 1 "$F3" "$R3" "$PF" "$PR")"
+check "8 no pinned row: the refactor row goes first" "r3 box-a" "$(here 1 "$F3" "$R3")"
+check "8 CONTROL order_here off: the refactor row goes before the pinned one" "r3 box-a" "$(here "" "$F3" "$R3" "$PF")"
 
 echo
 ((fails == 0)) && { echo "spl-spawn-place-floor: all passed"; exit 0; }

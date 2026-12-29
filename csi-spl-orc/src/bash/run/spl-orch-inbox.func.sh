@@ -16,10 +16,20 @@
 # @description <inbox>/../archive/ every FYI message older than
 # @description ORCH_INBOX_KEEP_MIN minutes and every blocker / task whose ask is
 # @description closed. Without it, it only says how many it would move.
-# @description An open ask's message is never archived.
+# @description Of the scheduled prompts of one box cron (tasks headed "Scheduled
+# @description prompt (box cron <name>") only the newest stays. An open ask's
+# @description message, a human's message and a message that arrives during the
+# @description run stay. Moved, never deleted; a move that fails is a FATAL, rc 1.
+# @description ORCH_INBOX_CRON=1 is the hourly box cron row orch-inbox-archive
+# @description (SPL-9997): only when cnf env.box.orch_inbox_archive.enabled is true
+# @description and a fresh lease.orch names an orchestrator on this box, whose
+# @description inbox it cleans; else one line says why it did nothing.
 # @param ORCH_ID (optional) - whose inbox; default this machine's orchestrator (LEASE_ORCH, else SPOOL_ORCHESTRATOR_ID)
 # @param ORCH_INBOX_ARCHIVE (optional) - 1 moves the handled messages to archive/
 # @param ORCH_INBOX_KEEP_MIN (optional) - FYI messages younger than this stay, default 60
+# @param ORCH_INBOX_CRON (optional) - 1: the cron's rules above; default 0
+# @param ORCH_INBOX_CNF (optional, tests) - default <checkout>/<org>-<app>-cnf/<org>-<app>/all.env.yaml
+# @param ORCH_INBOX_NOW (optional, tests) - the clock, epoch seconds
 # @param ORCH_INBOX_UNTRACKED (optional) - how many untracked asks to list, default 20
 # @param ASKS_FLEET ASKS_ENV ASKS_TENANT ASKS_DESK_BOX ASKS_HUB_CMD (optional) - as do_spl_asks_open
 # @example ./run -a do_spl_orch_inbox
@@ -27,15 +37,22 @@
 #------------------------------------------------------------------------------
 
 do_spl_orch_inbox() {
+  local ORCH_ID="${ORCH_ID:-}" gate=0
+  if [[ "${ORCH_INBOX_CRON:-0}" == 1 ]]; then
+    spl_orch_inbox_cron_gate || gate=$?
+    (( gate == 0 )) || return $(( gate - 1 ))
+  fi
   spl_asks_init || return 1
-  local id="${ORCH_ID:-${LEASE_ORCH:-${SPOOL_ORCHESTRATOR_ID:-}}}" dir msgs rows
+  local id="${ORCH_ID:-${LEASE_ORCH:-${SPOOL_ORCHESTRATOR_ID:-}}}" dir msgs rows total
   declare -F spl_is_agent_id >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh"
   spl_is_participant_id "$id" || { do_log "FATAL ORCH_ID must be an agent id, got '$id'"; return 1; }
   dir="$(spl_orch_inbox_dir "$id")" || { do_log "FATAL no inbox for $id under $SPOOL_ROOT"; return 1; }
   spl_asks_sync_pending
   spl_asks_load || return 1
   rows="$ASKS_ROWS"
+  total="$(find "$dir" -maxdepth 1 -name '*.json' | wc -l)"
   msgs="$(spl_orch_inbox_msgs "$dir")"
+  (( $(jq length <<<"$msgs") >= total )) || do_log "WARN orch-inbox: only $(jq length <<<"$msgs") of $total messages could be read (a file that is no JSON hides those after it), the rest stay"
 
   echo "== 1. OPEN ASKS (do_spl_asks_open) =="
   spl_asks_table "$(jq -c '[.[] | select(.state == "open" or .state == "acked")]' <<<"$rows")"
@@ -80,24 +97,65 @@ spl_orch_inbox_msgs() {
     jq -s -c '.'
 }
 
-# The handled messages: FYI older than ORCH_INBOX_KEEP_MIN, and blocker/task
-# whose ask is closed. Moved only with ORCH_INBOX_ARCHIVE=1.
-spl_orch_inbox_archive() {
-  local dir="$1" files n f moved=0
-  files="$(TZ=UTC jq -r --slurpfile asks <(printf '%s' "$3") --argjson keep "$(( ${ORCH_INBOX_KEEP_MIN:-60} * 60 ))" --argjson now "$(date -u +%s)" '
+# The cron's two questions: is it on in the cnf, and is this the box of the
+# orchestrator the fresh lease mirror names? Sets the caller's ORCH_ID.
+# 0 go on; 1 nothing to do (one INFO line); 2 a fault (FATAL).
+spl_orch_inbox_cron_gate() {
+  local root="${SPOOL_ROOT:-/var/spool-hub}" cnf="${ORCH_INBOX_CNF:-}" oa on h="" at="" box
+  oa="$(basename "$PROJ_PATH")"; oa="${oa%-orc}"
+  [[ -n "$cnf" ]] || cnf="$(dirname "$PROJ_PATH")/$oa-cnf/$oa/all.env.yaml"
+  on="$(yq -r '.env.box.orch_inbox_archive.enabled' "$cnf" 2>/dev/null)" || on=""
+  case "$on" in
+    true) ;;
+    false) do_log "INFO orch-inbox: off in the cnf (env.box.orch_inbox_archive.enabled), nothing archived"; return 1 ;;
+    *) do_log "FATAL orch-inbox: env.box.orch_inbox_archive.enabled in $cnf must be true or false, read '$on'"; return 2 ;;
+  esac
+  read -r h at _ 2>/dev/null <"$root/dispatch/lease.orch" || true
+  box="$(spl_desk_box_default)"
+  if ! [[ "$h" =~ ^[a-z]-[0-9]{3}@[a-z0-9][a-z0-9-]*$ && "$at" =~ ^[0-9]+$ ]]; then
+    do_log "INFO orch-inbox: lease.orch names no orchestrator ('${h:0:60}'), nothing archived"; return 1
+  elif (( ${ORCH_INBOX_NOW:-$(date +%s)} - at > 180 )); then
+    do_log "INFO orch-inbox: lease.orch ($h) is older than 180s, nothing archived"; return 1
+  elif [[ "${h##*@}" != "$box" ]]; then
+    do_log "INFO orch-inbox: the orchestrator is $h, not on $box: nothing archived here"; return 1
+  fi
+  ORCH_ID="${h%@*}"
+}
+
+# <why><TAB><file> per handled message: `ask` its ask is closed, `fyi` older
+# than ORCH_INBOX_KEEP_MIN, `prompt` a scheduled prompt with a newer one of the
+# same cron and task. A human's message is only ever `ask`.
+spl_orch_inbox_handled() {  # MSGS ASK-ROWS
+  TZ=UTC jq -r --slurpfile asks <(printf '%s' "$2") --argjson keep "$(( ${ORCH_INBOX_KEEP_MIN:-60} * 60 ))" --argjson now "${ORCH_INBOX_NOW:-$(date -u +%s)}" '
     (($asks[0] // []) | map({key: .ask_id, value: .state}) | from_entries) as $st
-    | .[] | select(
-        (.kind != "blocker" and .kind != "task" and ($now - ((.ts | sub("\\.[0-9]+"; "") | fromdateiso8601? ) // $now)) >= $keep) # TZ=UTC jq
-        or (($st[.msg_id] // "") | IN("done", "declined", "dead")))
-    | .file' <<<"$2")"
-  n="$(grep -c . <<<"$files")"
+    | def at: (.ts | sub("\\.[0-9]+"; "") | fromdateiso8601?) // null; # TZ=UTC jq
+      def human: .from | test("^(HUM|GST)-");
+      def cron: (.line | capture("^Scheduled prompt \\(box cron (?<n>[a-z0-9-]+)") | .n) // null;
+    ([.[] | select(.kind == "task" and (human | not) and cron != null and at != null
+        and (($st[.msg_id] // "") | IN("open", "acked") | not))]
+      | group_by([.task_id, cron]) | map(sort_by([at, .ts]) | .[:-1][] | {key: .file, value: true}) | from_entries) as $old
+    | .[] | (if ($st[.msg_id] // "") | IN("done", "declined", "dead") then "ask"
+        elif .kind != "blocker" and .kind != "task" and (human | not) and $now - (at // $now) >= $keep then "fyi"
+        elif $old[.file] then "prompt" else empty end) + "\t" + .file' <<<"$1"
+}
+
+# Moves the handled messages with ORCH_INBOX_ARCHIVE=1, else counts them. 1
+# when they could not be judged or one could not be moved. A file gone since
+# the read was archived by another run (an ack): no failure, not counted.
+spl_orch_inbox_archive() {
+  local dir="$1" files why f err moved=0 bad=0
+  local -A n=([ask]=0 [fyi]=0 [prompt]=0)
+  files="$(spl_orch_inbox_handled "$2" "$3")" || { do_log "FATAL orch-inbox: the messages of $dir could not be judged, nothing archived"; return 1; }
   if [[ "${ORCH_INBOX_ARCHIVE:-0}" != 1 ]]; then
-    do_log "INFO $n handled message(s) can move to archive/ (FYI older than ${ORCH_INBOX_KEEP_MIN:-60} min, closed asks): ORCH_INBOX_ARCHIVE=1 moves them"
+    do_log "INFO $(grep -c . <<<"$files") handled message(s) can move to archive/ (FYI older than ${ORCH_INBOX_KEEP_MIN:-60} min, closed asks, older scheduled prompts): ORCH_INBOX_ARCHIVE=1 moves them"
     return 0
   fi
-  mkdir -p "${dir%/inbox}/archive" || return 1
-  while IFS= read -r f; do
-    [[ -n "$f" && -f "$f" ]] && mv -f "$f" "${dir%/inbox}/archive/" && moved=$((moved + 1))
+  mkdir -p "${dir%/inbox}/archive" || { do_log "FATAL orch-inbox: no ${dir%/inbox}/archive, nothing archived"; return 1; }
+  while IFS=$'\t' read -r why f; do
+    [[ -n "$f" && -f "$f" ]] || continue
+    if err="$(mv -f "$f" "${dir%/inbox}/archive/" 2>&1)"; then moved=$((moved + 1)); n[$why]=$((n[$why] + 1))
+    elif [[ -f "$f" ]]; then bad=$((bad + 1)); (( bad > 1 )) || do_log "WARN orch-inbox: ${err:0:300}"; fi
   done <<<"$files"
-  do_log "OK archived $moved handled message(s); $(find "$dir" -maxdepth 1 -name '*.json' | wc -l) left in the inbox"
+  do_log "OK archived $moved handled message(s): ${n[fyi]} FYI, ${n[ask]} closed ask(s), ${n[prompt]} older scheduled prompt(s); $(find "$dir" -maxdepth 1 -name '*.json' | wc -l) left in the inbox"
+  (( bad == 0 )) || { do_log "FATAL orch-inbox: $bad handled message(s) could not be moved, they stay in the inbox"; return 1; }
 }

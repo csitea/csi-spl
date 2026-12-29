@@ -84,7 +84,7 @@ spl_spawn_qg_waits() {  # ROWS
     if (( ${#SPL_ROW_TOPICS[@]} > 0 )) && spl_spawn_paused_why "live" "${SPL_ROW_TOPICS[@]}" 2>/dev/null; then why="its discussion is paused"
     elif spl_ww_ask_held_r "$row" 2>/dev/null; then why="outside the hours of its kind of work"
     elif [[ -z "$why" ]]; then case "$hold" in  # PRIO-01 first is the order itself, no wait of its own
-      ""|"PRIO-01 first: "*|"home placer: "*|*"held: waiting on"*|*" paused by "*|"work window "*|"refactor workday"*) ;;
+      ""|"PRIO-01 first: "*|"home placer: "*|"own run: "*|*"held: waiting on"*|*" paused by "*|"work window "*|"refactor workday"*) ;;
       "no room: "*) why="no room now, $(spl_spawn_place_hold_class "$hold")" ;;
       *) why="held by the placer, $(spl_spawn_place_hold_class "$hold")" ;;
     esac; why="${why%, other}"; fi

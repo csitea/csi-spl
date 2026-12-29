@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #------------------------------------------------------------------------------
 # Purpose: the host side of the land train on LangGraph (SPL-9156, spec 157
-# section 4.17): spl-land-train-graph.func.sh on a temp origin. A bash script
+# section 4.23): spl-land-train-graph.func.sh on a temp origin. A bash script
 # plays the graph: it asks for the steps a case names. The graph itself is
 # lib/python/delivery-graph/tests/test_land_train.py, both together on a real
 # Postgres is land-train-graph-e2e.sh (run by that module's tests).

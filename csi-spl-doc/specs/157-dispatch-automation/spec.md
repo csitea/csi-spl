@@ -1275,6 +1275,22 @@ flowchart TD
 2. **Fail Closed**: Any network timeout, git ambiguity, missing file, or unexpected exit code immediately halts automation and leaves state untouched.
 3. **Comprehensive Audit Trail**: Every automated action must write a structured log entry to `$SPOOL_ROOT/dispatch/automation.log` specifying timestamp, message ID, action taken, actor, input SHAs, and verification receipts. The log file and directory `$SPOOL_ROOT/dispatch/` are initialized on first append (`mkdir -p "$SPOOL_ROOT/dispatch" && touch ...`) introduced in build row B4 upon its first logged event and used by B4, B5, and B6.
 
+### 4.21 The count of failed reviews acts (SPL-9993)
+
+Owner HUM-10: "if an implementation cannot pass 2 times its review it has to be rewritten"; "stuck in a loop of fails - more than 3 times it is brought to my attention". With the switch on, each live tick of `do_spl_review_go` judges each FAIL once by the number of `do_spl_review_fail_rounds <ISSUE>`:
+
+| failed rounds | what it does |
+|---|---|
+| 1 | nothing more than the hold note |
+| 2 or 3, plain work | queues ONE rewrite row, `spl<n>-rewrite-r<rounds>`: a fresh lane from origin/master, the old shas and the quoted findings as input only; no takeover |
+| 2 or 3, other work | nothing queued, one line to the holder with the reason |
+| 4 or more | nothing queued, one line to the holder: ask the owner (the form is the next part, not built) |
+
+- **Switch**: cnf `env.box.review_go.fail_rounds_act`, `false` as shipped. Off, missing or unreadable: no row, no message, no file.
+- **Plain work**: every brief of the issue on this box, the author brief among them, can be read, and none has (in any letter case) a hand pin in its file name or placement slug, a `Box:`, `Data:` or `Data rule:` line, `Kind: secret` or `orchestration`, or the word customer. No author brief, or one with no `Kind:`, is not plain. The new brief carries no bound.
+- **Once only**: `dispatch/fail-rounds.log`, one row per FAIL; the two halves of a round share the task, and only the newest failed round acts. A `queuing` row stands before the enqueue: a run cut off there queues no second lane, the holder is told unless the queue shows the row.
+- **No whole count, no action**, one line: unreadable verdicts, a task of no single issue, a `*-reviewer.md` brief of the issue with no verdict on this box (read on another box, or still open). A FAIL whose line check failed, or a withdrawn one, is not counted; one whose brief is not on this box cannot be seen. Tests: `spl-review-go-rounds.tst.sh`.
+
 ---
 
 ## 6. Implementation Plan: Build Rows B1..B6 & Extension Rows

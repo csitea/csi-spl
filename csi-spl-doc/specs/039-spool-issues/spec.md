@@ -1082,7 +1082,8 @@ links its workspace's "Issue backlog" topic, t1 included since rdb 0310
 A key shows the workspace's CURRENT prefix (`issue_counters.prefix`), so a
 prefix change (csitea `SPL` -> `CSI`, owner HUM-10, csitea topic 26a21b5a)
 renames every key in the Issues view at once. The text written before it,
-messages, issue titles and descriptions, workspace docs, still says
+messages, issue titles, descriptions and the 11 fields of spec 135 section
+14.1 (SPL-9355), workspace docs, still says
 `SPL-n`, and t1 uses `SPL` for its own numbers: csitea's old `SPL-44` and
 t1's `SPL-44` are different issues. A blind replace would break every t1
 reference.
@@ -1097,7 +1098,7 @@ sorts each old key into one of three classes, rules in
 | rewrite | the key is the workspace's own | `link` (an issues link on its own host, or its markdown label, n within the workspace's counter), `named` (the line names the workspace), `plain` (a live number, and no key above the workspace's range in that text) |
 | keep | not the workspace's | `other-link` (an issues link on another host), `foreign-link` (an issues link on its own host, n above the counter: rewritten it would be a dead link, SPL-5073; every one is listed), `not-ours` (n above the workspace's counter) |
 | ambiguous | listed apart, never rewritten | `mixed` (the text also holds a t1-range key), `names-other` (t1, the spool-hub project, "on dev"), `commit` (a commit scope or `Closes:` trailer), `deleted` |
-| archived | a would-be rewrite key in the title or description of an archived or deleted issue: listed apart, never in the plan | the hub's update path finds only live issues and answers `not_found` (csitea CSI-20, SPL-3821) |
+| archived | a would-be rewrite key in the title, description or a field of an archived or deleted issue: listed apart, never in the plan | the hub's update path finds only live issues and answers `not_found` (csitea CSI-20, SPL-3821) |
 
 It prints the counts per source, samples per class and every ambiguous, archived and foreign-link hit,
 and writes a plan (ids and offsets, no text) for a writer. It writes nothing:
@@ -1117,7 +1118,7 @@ at its offset, prints before/after per key and routes the field
 | route | the field | with DRY_RUN=0 |
 |---|---|---|
 | edit | a message this host's desk box sent | `do_spl_desk_edit` as its author; the hub keeps the old body as a revision |
-| issue | an issue title or description | `do_spl_issue_update` as `ISSUE_AGENT`, only when it is set; an agent this box's desk announces, else the hub refuses `from_not_announced` |
+| issue | an issue title, description or field | `spool issue update` as `ISSUE_AGENT`, each field by its own flag, only when it is set; a description goes out with the issue's set fields, so that the hub does not copy a renamed old line over a newer field (spec 135 section 14.4, rule 2); an agent this box's desk announces, else the hub refuses `from_not_announced` |
 | other-box | a message another live desk box sent | nothing: run the action on that box |
 | human | a message typed in the WUI (`box-wui`) | nothing: its author, the owner or an admin edits it in the WUI |
 | no-pin | a message from a box whose pin is revoked | nothing: no box can re-sign it |
@@ -1128,4 +1129,4 @@ Only the planned keys change; every other byte stays. A plan holding a key
 above the workspace's `last_number` is refused whole (exit 2, SPL-5073). Dry run unless
 `DRY_RUN=0`. Test: `csi-spl-orc/src/bash/tests/spl-issue-ref-rewrite.tst.sh`.
 
-<!-- version: 0.12.1 · updated: 2026-12-20 · last-edit: 2026-12-20T21:30:00Z -->
+<!-- version: 0.12.2 · updated: 2026-12-29 · last-edit: 2026-12-29T05:00:00Z -->

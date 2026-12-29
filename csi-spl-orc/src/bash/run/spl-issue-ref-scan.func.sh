@@ -4,8 +4,8 @@
 # @description a workspace after its issue prefix changed (csitea SPL -> CSI,
 # @description owner HUM-10, csitea topic 26a21b5a, SPL-3570). Reads, inside
 # @description one READ ONLY transaction as the env's project service account,
-# @description the workspace's message bodies, its issues' titles and
-# @description descriptions, and its workspace docs (doc tree titles and
+# @description the workspace's message bodies, its issues' titles,
+# @description descriptions and 11 fields (SPL-9355), and its workspace docs (doc tree titles and
 # @description descriptions, doc item titles and bodies), then sorts each key
 # @description into rewrite / keep / ambiguous / archived
 # @description (src/bash/scripts/issue-ref-scan.py says how). Another workspace
@@ -71,6 +71,25 @@ _spl_issue_ref_scan_rows() {
   printf '%s\n' "$out" >"$1"
 }
 
+# spl_issue_ref_fields -> the 11 issue fields (spec 135 section 14.1), one a
+# line: the columns the scan reads and do_spl_issue_ref_rewrite writes.
+spl_issue_ref_fields() {
+  printf '%s\n' attr_context attr_scope attr_acceptance attr_anchor attr_type \
+    dod_ac dod_review dod_go dod_checks dod_trace dod_deploy
+}
+
+# spl_issue_ref_fields_sql <tenant> <condition> -> the SELECT of the 11 fields,
+# one row per issue and field (f.name, f.val) that meets the condition.
+spl_issue_ref_fields_sql() {
+  local vals
+  vals="$(spl_issue_ref_fields | sed "s/.*/('&', &)/" | paste -sd,)"
+  cat <<EOF_SQL
+SELECT json_build_object('src', 'issue', 'id', number, 'field', f.name, 'text', f.val,
+    'archived', archived_at IS NOT NULL OR deleted_at IS NOT NULL)
+  FROM issues CROSS JOIN LATERAL (VALUES $vals) AS f(name, val) WHERE tenant_id = '$1' AND $2
+EOF_SQL
+}
+
 # spl_issue_ref_scan_sql <tenant> <old> -> the one SELECT (both checked by
 # spl_issue_ref_scan_args).
 spl_issue_ref_scan_sql() {
@@ -88,6 +107,7 @@ UNION ALL SELECT json_build_object('src', 'issue', 'id', number, 'field', 'title
 UNION ALL SELECT json_build_object('src', 'issue', 'id', number, 'field', 'description', 'text', description,
     'archived', archived_at IS NOT NULL OR deleted_at IS NOT NULL)
   FROM issues WHERE tenant_id = '$t' AND description ~ '$rx'
+UNION ALL $(spl_issue_ref_fields_sql "$t" "f.val ~ '$rx'")
 UNION ALL SELECT json_build_object('src', 'doc_item', 'id', id, 'field', 'title', 'text', title)
   FROM workspace_doc_item WHERE tenant_id = '$t' AND title ~ '$rx'
 UNION ALL SELECT json_build_object('src', 'doc_item', 'id', id, 'field', 'body', 'text', body)

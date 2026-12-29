@@ -23,6 +23,11 @@
 #   8. a hand-made plan with a key above the workspace's last_number is refused
 #      whole (SPL-5073), a key at last_number passes, and a meta row with no
 #      last_number is refused; the SQL reads the counter
+#   9. the 11 issue fields (SPL-9355, spec 135 section 14): each planned field
+#      goes out as its own flag, byte for byte; a description goes out WITH the
+#      issue's set fields, else the hub copies its changed line over a newer
+#      field (14.4 rule 2); an unset field is never sent (rule 3 would clear
+#      its line); a dry run sends nothing; a refused flag is a counted failure
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -123,9 +128,9 @@ o=$(act 'do_spl_issue_ref_rewrite' TENANT_ID=t1 SCAN_PLAN="$T/plan.json"); rc=$?
 [[ ! -s "$T/calls.log" ]] && pass "CONTROL: no cloud call before the refusals" || fail "calls: $(cat "$T/calls.log")"
 sql=$(act "spl_issue_ref_rewrite_sql csitea $T/plan.json")
 grep -qiE '\b(insert|update|delete|truncate|drop|alter|grant|create)\b' <<<"$sql" && fail "the SQL holds a write verb: $sql" || pass "the SQL holds no write verb"
-[[ $(grep -c "tenant_id = 'csitea'" <<<"$sql") == 6 ]] && pass "every read is scoped to the tenant" || fail "tenant scope: $sql"
+[[ $(grep -c "tenant_id = 'csitea'" <<<"$sql") == 7 ]] && pass "every read is scoped to the tenant" || fail "tenant scope: $sql"
 grep -q "msg_id IN ('$U1','$U2'," <<<"$sql" && grep -q "number IN (45,46)" <<<"$sql" && pass "the SQL reads the plan's ids" || fail "ids: $sql"
-[[ $(grep -c "'archived', archived_at IS NOT NULL OR deleted_at IS NOT NULL" <<<"$sql") == 2 ]] \
+[[ $(grep -c "'archived', archived_at IS NOT NULL OR deleted_at IS NOT NULL" <<<"$sql") == 3 ]] \
   && pass "the SQL flags archived and deleted issues" || fail "archived flag: $sql"
 grep -q "BEGIN TRANSACTION READ ONLY" "$PROJ_ROOT/src/bash/run/spl-issue-ref-rewrite.func.sh" && pass "the read runs in a READ ONLY transaction" || fail "no READ ONLY"
 
@@ -133,7 +138,10 @@ grep -q "BEGIN TRANSACTION READ ONLY" "$PROJ_ROOT/src/bash/run/spl-issue-ref-rew
 STUBS='do_spl_cloud_cnf() { SPL_CNF=x; }; do_gcp_pin_account() { GCP_ACCOUNT=sa; }; do_gcp_require_live_account() { :; }
   spl_via_proxy() { shift; cat "$ROWS" >"$1"; }
   do_spl_desk_edit() { echo "DESK $DESK_AGENT $DESK_BOX $MSG_ID $DRY_RUN $(cat "$DESK_BODY_FILE")" >>"$STUB_LOG"; [[ "$MSG_ID" != "${FAIL_ID:-}" ]]; }
-  do_spl_issue_update() { echo "ISSUE $DESK_AGENT $DESK_BOX $ISSUE_REF $DRY_RUN $(cat "$ISSUE_DESCRIPTION_FILE")" >>"$STUB_LOG"; }'
+  spl_desk_issue() {
+    local a=("$@") i; for i in "${!a[@]}"; do [[ "${a[i]}" != --description-file ]] || a[i+1]="$(cat "${a[i+1]}")"; done
+    printf "ISSUE $DESK_AGENT $DESK_BOX $DRY_RUN" >>"$STUB_LOG"; printf " <%s>" "${a[@]}" >>"$STUB_LOG"; echo >>"$STUB_LOG"
+    [[ " $* " != *" ${FAIL_FLAG:-none} "* ]]; }'
 o=$(act "$STUBS; do_spl_issue_ref_rewrite" TENANT_ID=csitea ROWS="$T/rows.jsonl" SCAN_PLAN="$T/plan.json"); rc=$?
 [[ $rc == 0 && "$o" == *"OK DRY_RUN nothing was edited in csitea"* && ! -s "$T/calls.log" ]] \
   && pass "DRY_RUN=1 reports and calls no edit path" || fail "dry rc=$rc: $o / $(cat "$T/calls.log" 2>/dev/null)"
@@ -143,11 +151,11 @@ o=$(act "$STUBS; do_spl_issue_ref_rewrite" TENANT_ID=csitea ROWS="$T/rows.jsonl"
   && pass "DRY_RUN=0 edits only this box's message, as its author; issues wait for ISSUE_AGENT" || fail "apply rc=$rc: $o / $(cat "$T/calls.log")"
 : >"$T/calls.log"
 o=$(act "$STUBS; do_spl_issue_ref_rewrite" TENANT_ID=csitea ROWS="$T/rows.jsonl" SCAN_PLAN="$T/plan.json" DRY_RUN=0 ISSUE_AGENT=c-002 FAIL_ID=$U1); rc=$?
-[[ $rc != 0 && "$o" == *"rewrote 1 field(s) in csitea, 1 failed"* ]] && grep -qx "ISSUE c-002 box-a CSI-45 0 Parent CSI-43, see t1 SPL-2398" "$T/calls.log" \
+[[ $rc != 0 && "$o" == *"rewrote 1 field(s) in csitea, 1 failed"* ]] && grep -qx "ISSUE c-002 box-a 0 <update> <--ref> <CSI-45> <--description-file> <Parent CSI-43, see t1 SPL-2398>" "$T/calls.log" \
   && pass "with ISSUE_AGENT the issue is updated by key; a failed edit is counted and the rest still runs" || fail "issue rc=$rc: $o / $(cat "$T/calls.log")"
 
-grep -q "CSI-46" "$T/calls.log" && fail "the archived issue was sent to do_spl_issue_update: $(cat "$T/calls.log")" \
-  || pass "the archived issue is never sent to do_spl_issue_update"
+grep -q "CSI-46" "$T/calls.log" && fail "the archived issue was sent to the hub: $(cat "$T/calls.log")" \
+  || pass "the archived issue is never sent to the hub"
 
 # --- 8. a key above the counter ---------------------------------------------------
 planned() { python3 - "$T/$1" "$2" <<'EOF_PY'
@@ -165,5 +173,47 @@ o=$(python3 "$PY" --plan "$T/at.json" --box box-a --out "$T/out" <"$T/rows.jsonl
 o=$(sed 's/"last_number":49,//' "$T/rows.jsonl" | python3 "$PY" --plan "$T/at.json" --box box-a --out "$T/out"); rc=$?
 [[ $rc == 2 && "$o" == *"FATAL no meta row"* ]] && pass "a meta row with no last_number is refused" || fail "no last rc=$rc: $o"
 grep -q "'last_number', (SELECT last_number FROM issue_counters WHERE tenant_id = 'csitea')" <<<"$sql" && pass "the SQL reads last_number" || fail "last_number: $sql"
+
+# --- 9. the 11 issue fields -------------------------------------------------------
+{
+  echo '{"src":"meta","tenant":"csitea","prefix":"CSI","last_number":49,"pins":["box-a"]}'
+  row issue 45 description $'Scope & Non-Goals: old SPL-3\nReview passed: SPL-4'
+  row issue 45 attr_scope $'- SPL-3 only, not XSPL-3\n'
+  row issue 45 attr_context 'newer than its line'
+  row issue 45 attr_anchor 'To be defined'
+  row issue 45 dod_review ' '
+  row issue 45 dod_trace 'for SPL-3'
+  row issue 7 attr_context 'another issue'
+} >"$T/f.jsonl"
+python3 - "$T/f.jsonl" "$T/f.json" <<'EOF_PY'
+import json, re, sys
+fs = []
+for r in map(json.loads, open(sys.argv[1])):
+    es = [{"offset": m.start(), "old": m[0], "new": "CSI" + m[0][3:], "reason": "plain"} for m in re.finditer(r"\bSPL-\d+", r.get("text", ""))]
+    if es:
+        fs.append({"src": "issue", "id": int(r["id"]), "field": r["field"], "text_len": len(r["text"]), "edits": es})
+json.dump({"tenant": "csitea", "old": "SPL", "new": "CSI", "fields": fs}, open(sys.argv[2], "w"))
+EOF_PY
+fields() { : >"$T/calls.log"; o=$(act "$STUBS; do_spl_issue_ref_rewrite" TENANT_ID=csitea ROWS="$T/f.jsonl" SCAN_PLAN="$T/f.json" ISSUE_AGENT=c-002 "$@"); rc=$?; }
+fields
+[[ $rc == 0 && "$o" == *"EDIT issue issue:45:attr_scope @2 SPL-3 -> CSI-3"* && ! -s "$T/calls.log" ]] \
+  && pass "a dry run shows the field's rewrite and sends nothing" || fail "fields dry rc=$rc: $o / $(cat "$T/calls.log")"
+fields DRY_RUN=0
+u="ISSUE c-002 box-a 0 <update> <--ref> <CSI-45>"
+want="$u <--description-file> <Scope & Non-Goals: old CSI-3
+Review passed: CSI-4> <--scope> <- SPL-3 only, not XSPL-3
+> <--context> <newer than its line> <--dod-trace> <for SPL-3>
+$u <--scope> <- CSI-3 only, not XSPL-3
+>
+$u <--dod-trace> <for CSI-3>"
+[[ $rc == 0 && "$(cat "$T/calls.log")" == "$want" && "$o" == *"rewrote 3 field(s)"* ]] \
+  && pass "each field is its own flag, byte for byte; the description carries the set fields, no unset one, none of another issue" || fail "fields rc=$rc: $o / $(cat "$T/calls.log")"
+fields DRY_RUN=0 FAIL_FLAG=--dod-trace
+[[ $rc != 0 && "$o" == *"rewrote 1 field(s) in csitea, 2 failed"* ]] && pass "a spool program without the flag: a counted failure, not a lost value" || fail "old program rc=$rc: $o"
+sed 's/"attr_scope"/"assignee"/' "$T/f.json" >"$T/f-bad.json"
+o=$(act 'do_spl_issue_ref_rewrite' TENANT_ID=csitea SCAN_PLAN="$T/f-bad.json"); rc=$?
+[[ $rc != 0 && "$o" == *"is not a csitea plan"* ]] && pass "a plan with another issue column is refused" || fail "bad field rc=$rc: $o"
+miss=""; for f in attr_{context,scope,acceptance,anchor,type} dod_{ac,review,go,checks,trace,deploy}; do grep -qF "('$f', $f)" <<<"$sql" || miss+=" $f"; done
+[[ -z "$miss" ]] && pass "the SQL reads all 11 fields" || fail "the SQL does not read:$miss"
 
 [[ $fails == 0 ]] && { echo "ALL PASS"; exit 0; } || { echo "$fails FAIL"; exit 1; }

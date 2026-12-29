@@ -28,6 +28,9 @@
 #      last_number is keep/foreign-link, listed in full and NOT in the plan
 #      (SPL-5073: it would become a dead link); a link at last_number stays
 #      rewrite/link
+#  11. the scan reads the 11 issue fields (SPL-9355, spec 135 section 14): an
+#      old key that stands only in attr_scope is in the plan; one inside a
+#      longer word, or a field `to be defined`, is not
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -130,7 +133,7 @@ o=$(act 'do_spl_issue_ref_scan' TENANT_ID=csitea "OLD_PREFIX=SPL'"); rc=$?
 [[ ! -s "$T/calls.log" ]] && pass "CONTROL: no cloud call before the refusals" || fail "calls: $(cat "$T/calls.log")"
 sql=$(act 'spl_issue_ref_scan_sql csitea SPL')
 grep -qiE '\b(insert|update|delete|truncate|drop|alter|grant|create)\b' <<<"$sql" && fail "the scan SQL holds a write verb: $sql" || pass "the scan SQL holds no write verb"
-[[ $(grep -c "tenant_id = 'csitea'" <<<"$sql") == 10 ]] && pass "every read is scoped to the tenant" || fail "tenant scope: $sql"
+[[ $(grep -c "tenant_id = 'csitea'" <<<"$sql") == 11 ]] && pass "every read is scoped to the tenant" || fail "tenant scope: $sql"
 grep -q "BEGIN TRANSACTION READ ONLY" "$PROJ_ROOT/src/bash/run/spl-issue-ref-scan.func.sh" && pass "the read runs in a READ ONLY transaction" || fail "no READ ONLY"
 o=$(act 'do_spl_cloud_cnf() { SPL_CNF=x; }; do_gcp_pin_account() { GCP_ACCOUNT=sa; }; do_gcp_require_live_account() { :; }
   spl_via_proxy() { shift; cat "$ROWS" >"$1"; }; do_spl_issue_ref_scan' TENANT_ID=csitea ROWS="$T/rows.jsonl" SCAN_PLAN="$T/plan2.json"); rc=$?
@@ -145,7 +148,7 @@ import json, sys
 ids = {(f["src"], str(f["id"])) for f in json.load(open(sys.argv[1]))["fields"]}
 sys.exit(0 if ("issue", "21") in ids and ("issue", "20") not in ids else 1)
 EOF_PY
-[[ $(grep -c "'archived', archived_at IS NOT NULL OR deleted_at IS NOT NULL" <<<"$sql") == 2 ]] \
+[[ $(grep -c "'archived', archived_at IS NOT NULL OR deleted_at IS NOT NULL" <<<"$sql") == 3 ]] \
   && pass "the scan SQL flags archived and deleted issues" || fail "archived flag: $sql"
 
 # --- 8. still on the old prefix ---------------------------------------------------
@@ -166,5 +169,24 @@ has "KEEP foreign-link SPL-15 msg:m-own" "the first key above last_number is for
 has "COUNT total 2 4 0 0" "foreign totals: 2 rewrite (label + url at last_number), 4 keep"
 plan_keys=$(python3 -c 'import json,sys; print(" ".join(e["old"] for f in json.load(open(sys.argv[1]))["fields"] for e in f["edits"]))' "$T/foreign.json")
 [[ "$plan_keys" == "SPL-14 SPL-14" ]] && pass "the plan holds only the keys at or below last_number" || fail "plan keys: $plan_keys"
+
+# --- 11. the 11 issue fields ------------------------------------------------------
+# the proxy stub plays the hub: it answers a field only when the SQL names its column
+{
+  echo "$META"
+  row issue 30 description 'no key here'
+  row issue 30 attr_scope 'Only the parent SPL-7; not XSPL-8 or SPL-9a'
+  row issue 30 dod_trace 'landed for SPL-7'
+  row issue 31 attr_context 'to be defined'
+} >"$T/fields.jsonl"
+o=$(act 'do_spl_cloud_cnf() { SPL_CNF=x; }; do_gcp_pin_account() { GCP_ACCOUNT=sa; }; do_gcp_require_live_account() { :; }
+  spl_via_proxy() { shift; spl_issue_ref_scan_sql "$TENANT_ID" "$OLD_PREFIX" >"$T/q.sql"; grep "\"meta\"" "$ROWS" >"$1"
+    local f; for f in description attr_scope dod_trace attr_context; do grep -qw "$f" "$T/q.sql" && grep "\"field\": \"$f\"" "$ROWS" >>"$1"; done; :; }
+  do_spl_issue_ref_scan' TENANT_ID=csitea T="$T" ROWS="$T/fields.jsonl" SCAN_PLAN="$T/fields.json"); rc=$?
+got=$(python3 -c 'import json,sys; print(" ".join("%s:%s:%s" % (f["id"], f["field"], e["new"]) for f in json.load(open(sys.argv[1]))["fields"] for e in f["edits"]))' "$T/fields.json" 2>&1)
+[[ $rc == 0 && "$got" == "30:attr_scope:CSI-7 30:dod_trace:CSI-7" ]] \
+  && pass "an old key only in attr_scope or dod_trace is in the plan; one in a longer word and an unset field are not" || fail "fields rc=$rc plan '$got': $o"
+miss=""; for f in attr_{context,scope,acceptance,anchor,type} dod_{ac,review,go,checks,trace,deploy}; do grep -qF "('$f', $f)" <<<"$sql" || miss+=" $f"; done
+[[ -z "$miss" ]] && pass "the scan SQL reads all 11 fields" || fail "the scan SQL does not read:$miss"
 
 [[ $fails == 0 ]] && { echo "ALL PASS"; exit 0; } || { echo "$fails FAIL"; exit 1; }

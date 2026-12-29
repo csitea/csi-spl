@@ -62,6 +62,15 @@
 #      a row whose queued brief title is the lane's scope, no scope, no queued
 #      brief here, a long title, a hand pin: the row counts; the newest of two
 #      rows wins; RED CONTROL the titles not read -> refactor (today's bug)
+#  19. the bypass list holds the last 24 h (SPL-9911): of a 23 h and a 25 h old
+#      row only the first is printed (md, json), both with
+#      SPAWN_SHARE_BYPASS_HOURS=48; the total (first md line, the line) counts
+#      both; a row with no time stays; a window with no row says so; a window
+#      that is no whole number of hours is refused
+#  20. the refactor work window (SPL-9911): inside the hold the refactor row
+#      of the line and the md names it, from the placer's own table (a cnf
+#      with other hours moves it); outside it, and for bug and feature, the
+#      text is as before
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -407,6 +416,50 @@ check "18 the titles map: the newest row of each live lane with a queued brief h
   "$(SPOOL_ROOT="$S18/spool" bash -c 'source "$1/src/bash/run/spl-spawn-share.func.sh"
      spl_spawn_share_titles "$2" <(jq -c "[.lanes[] | {agent_id, agent_box}]" "$3")' _ "$PROJ_ROOT" "$S18/asks.json" "$S18/lanes.json" | jq -S -c .)"
 
+# 19. the bypass list: the last 24 h, the total of all time -----------------------
+mkdir -p "$T/fx19"
+cp "$T/fx/lanes.json" "$T/fx/briefs.json" "$T/fx/asks.json" "$T/fx19/"
+# DAY is 2026-01-15T12:00Z: h23 is 23 h old, h25 is 25 h old.
+jq -n -c '[{at: "2026-01-14T11:00:00Z", ask: "h25-old", msg: "m25", by: "c-001@boxa", state: "logged", lane: "", summary: "s"},
+ {at: "2026-01-14T13:00:00Z", ask: "h23-new", msg: "m23", by: "c-001@boxa", state: "logged", lane: "", summary: "s"}]' >"$T/fx19/log.json"
+asks19='.bypasses | map(.ask) | join(",")'
+rows19='spl_spawn_share_md "$SHARE" | grep -oE "^\| m2[35] " | tr -d "| \n"'
+check "19 json: the 23 h old row only" "h23-new" "$(shr "$DAY" 'jq -r "$Q" <<<"$SHARE"' FX="$T/fx19" Q="$asks19")"
+check "19 md: the 23 h old row only" "m23" "$(shr "$DAY" "$rows19" FX="$T/fx19")"
+check "19 a 48 h window: both rows (json)" "h25-old,h23-new" "$(shr "$DAY" 'jq -r "$Q" <<<"$SHARE"' FX="$T/fx19" Q="$asks19" SPAWN_SHARE_BYPASS_HOURS=48)"
+check "19 a 48 h window: both rows (md)" "m25m23" "$(shr "$DAY" "$rows19" FX="$T/fx19" SPAWN_SHARE_BYPASS_HOURS=48)"
+for h in 24 48; do
+  check "19 window $h h: the first md line and the line count both rows" "1 1" \
+    "$(shr "$DAY" 'printf "%s %s" "$(spl_spawn_share_md "$SHARE" | head -1 | grep -c "; 2 bypass(es) of all time")" "$(spl_spawn_share_line "$SHARE" | grep -c "; 2 bypass(es);")"' FX="$T/fx19" SPAWN_SHARE_BYPASS_HOURS="$h")"
+done
+check "19 no row in the window: the md says so, with the total" "**Bypasses:** none in the last 1 h (2 of all time; more: SPAWN_SHARE_BYPASS_HOURS=<hours>)." \
+  "$(shr "$DAY" 'spl_spawn_share_md "$SHARE" | grep "^\*\*Bypasses"' FX="$T/fx19" SPAWN_SHARE_BYPASS_HOURS=1)"
+check "19 CONTROL no bypass at all: as before" "**Bypasses:** none recorded." "$(shr "$DAY" 'spl_spawn_share_md "$SHARE" | grep "^\*\*Bypasses"')"
+jq -c '. + [{at: null, ask: "h-none", msg: "m0", by: "", state: "logged", lane: "", summary: ""}]' "$T/fx19/log.json" >"$T/fx19/l" && mv "$T/fx19/l" "$T/fx19/log.json"
+check "19 a row with no time is not hidden" "h-none,h23-new" "$(shr "$DAY" 'jq -r "$Q" <<<"$SHARE"' FX="$T/fx19" Q="$asks19")"
+for h in 0 1.5 x -3 '24 '; do
+  check "19 SPAWN_SHARE_BYPASS_HOURS='$h' is refused" "1 1" \
+    "$(shr "$DAY" 'spl_spawn_q_init() { :; }; spl_spawn_share() { printf "%s" "$SHARE"; }; o="$(do_spl_spawn_share 2>&1)"; printf "%s %s" "$?" "$(grep -c "FATAL SPAWN_SHARE_BYPASS_HOURS" <<<"$o")"' SPAWN_SHARE_BYPASS_HOURS="$h")"
+done
+
+# 20. the refactor work window --------------------------------------------------------
+# No cnf under APP_PATH: the default table, Mon-Fri 08-20 Europe/Berlin. DAY is a
+# Thursday 13:00 there; SAT the Saturday after, same hour (day phase, no hold).
+SAT=2026-01-17T12:00Z
+W20='held: work window refactor (08-20 Mon-Fri Europe/Berlin)'
+ref20='spl_spawn_share_line "$SHARE" | grep -oE "refactor 3 30% \(band.*bug 2 20% \([^)]*\)"'
+md20='spl_spawn_share_md "$SHARE" | grep -E "^\| (refactor \| 3|bug \| 2|feature \| 5) " | cut -d"|" -f6 | tr -d "\n"'
+check "20 the line inside the hold: refactor names it, bug does not" "refactor 3 30% (band 10-20%: OVER, $W20), bug 2 20% (band 15-20%: ok)" "$(shr "$DAY" "$ref20")"
+check "20 the line on Saturday: as before" "refactor 3 30% (band 10-20%: OVER), bug 2 20% (band 15-20%: ok)" "$(shr "$SAT" "$ref20")"
+check "20 the md inside the hold" " OVER, $W20  ok  UNDER " "$(shr "$DAY" "$md20")"
+check "20 the md on Saturday: as before" " OVER  ok  UNDER " "$(shr "$SAT" "$md20")"
+check "20 UNDER inside the hold is not only UNDER" "refactor 3 30% (band 40-50%: UNDER, $W20), bug 2 20% (band 15-20%: ok)" \
+  "$(shr "$DAY" "$ref20" SPAWN_SHARE_BANDS='{"refactor": [40, 50], "bug": [15, 20], "feature": [60, 100]}')"
+if command -v yq >/dev/null; then
+  printf 'env:\n  rhythm:\n    timezone: Europe/Berlin\n    work_windows:\n      refactor: {enabled: true, start: 14, end: 16, days: [1, 2, 3, 4, 5]}\n' >"$T/ww.yaml"
+  check "20 the hours are the cnf table's: 13:00 is outside 14-16" "OVER)" "$(shr "$DAY" 'spl_spawn_share_line "$SHARE" | grep -oE "OVER[^b]*\)"' RHYTHM_CNF="$T/ww.yaml" | cut -d')' -f1))"
+  check "20 14:30 is inside 14-16" "1" "$(shr 2026-01-15T13:30Z 'spl_spawn_share_line "$SHARE" | grep -cF "held: work window refactor (14-16 Mon-Fri Europe/Berlin)"' RHYTHM_CNF="$T/ww.yaml")"
+else fail "20 yq is required to read the work window table"; fi
 
 echo "$fails failure(s)"
 ((fails == 0))

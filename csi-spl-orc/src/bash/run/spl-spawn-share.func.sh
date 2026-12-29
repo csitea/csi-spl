@@ -9,8 +9,11 @@
 # @description the dispatcher posts for the owner: the live lanes by class with
 # @description their %, the band verdict per class, the lanes whose class is
 # @description unknown (placed before the class existed: left out of the
-# @description denominator), and every recorded feature bypass (the owner msg
-# @description id, the ask, the lane, who set it, when).
+# @description denominator), and the feature bypasses of the last
+# @description SPAWN_SHARE_BYPASS_HOURS (the owner msg id, the ask, the lane, who
+# @description set it, when; md and json, SPL-9911) with the count of all time.
+# @description While the refactor work window holds refactor work (the placer's
+# @description table, do_spl_work_windows), the refactor row says so.
 # @description A live lane's class: its spawn-queue row (closed "placed:
 # @description <ID>@<box>", the hub keeps it a week; the newest such row of
 # @description the id), else a `Class: <class>` line in its brief (<spool
@@ -34,6 +37,7 @@
 # @description At night a refactor or bug class whose 24 h share has reached its
 # @description 24 h top is marked capped: the placer stops preferring it.
 # @param SPAWN_SHARE_FORMAT (optional) - md (default), line (one line, the GC summary's) or json
+# @param SPAWN_SHARE_BYPASS_HOURS (optional) - the bypasses listed: those of the last N hours, a whole number, default 24
 # @param SPAWN_SHARE_SAMPLE_MIN (optional) - minutes between two 24 h samples, default 10
 # @param RHYTHM_NOW RHYTHM_CNF (optional) - as do_spl_rhythm_phase (the phase, and the samples' clock)
 # @param SPAWN_SHARE_BANDS (optional, tests) - one bands JSON for every phase, in place of SPL_SPAWN_BANDS_DAY / _NIGHT
@@ -41,6 +45,7 @@
 # @param ASKS_FLEET ASKS_ENV ASKS_TENANT ASKS_DESK_BOX ASKS_HUB_CMD (optional) - as do_spl_asks_open
 # @example ./run -a do_spl_spawn_share
 # @example SPAWN_SHARE_FORMAT=json ./run -a do_spl_spawn_share
+# @example SPAWN_SHARE_BYPASS_HOURS=168 ./run -a do_spl_spawn_share
 #------------------------------------------------------------------------------
 
 # The bands: class lower upper (percent of the known live lanes). The rule's
@@ -57,6 +62,8 @@ declare -F do_spl_rhythm_phase >/dev/null ||
 do_spl_spawn_share() {
   local fmt="${SPAWN_SHARE_FORMAT:-md}" share
   [[ "$fmt" =~ ^(md|line|json)$ ]] || { do_log "FATAL SPAWN_SHARE_FORMAT must be md, line or json"; return 1; }
+  [[ "${SPAWN_SHARE_BYPASS_HOURS:-24}" =~ ^[1-9][0-9]{0,4}$ ]] ||
+    { do_log "FATAL SPAWN_SHARE_BYPASS_HOURS must be a whole number of hours, 1 to 99999, got: '$SPAWN_SHARE_BYPASS_HOURS'"; return 1; }
   spl_spawn_q_init || return 1
   share="$(spl_spawn_share)" || { do_log "FATAL the live share could not be read (hub or lane map)"; return 1; }
   if [[ "$fmt" == json ]]; then printf '%s\n' "$share"; return 0; fi
@@ -65,7 +72,9 @@ do_spl_spawn_share() {
 }
 
 # The share as JSON: {known, unknown, by: {refactor|bug|feature: {n, pct,
-# lo, hi, verdict}}, lanes: [{id, class}], bypasses: [...]}.
+# lo, hi, verdict}}, lanes: [{id, class}], bypasses: [...] (the last
+# bypass_hours only), bypass_total}; .by.refactor.held = the work window's
+# label, only while it holds refactor work.
 # The inputs go to jq as files, never as arguments: the hub's asks list (all
 # states, a week of closed rows) is far over one argument's size limit
 # (MAX_ARG_STRLEN, 128 KiB; 779 KB on sat 2026-10-14, "Argument list too long").
@@ -94,6 +103,14 @@ spl_spawn_share_phase() {
   [[ "$p" == day || "$p" == night ]] || { do_log "WARN the rhythm phase could not be read: the day bands" >&2; p=unknown; }
   if [[ "$p" == night ]]; then b="$SPL_SPAWN_BANDS_NIGHT"; else b="$SPL_SPAWN_BANDS_DAY"; fi
   printf '%s %s' "$p" "$(jq -c . <<<"${SPAWN_SHARE_BANDS:-$b}")"
+}
+
+# The label of the work window that holds refactor work now, "" when it is
+# open: the placer's own verdict (spl_ww_held, SPL-9911). A table that cannot
+# be read holds nothing (its WARN).
+spl_spawn_share_held() {
+  declare -F spl_ww_held >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-work-windows.func.sh"
+  ! spl_ww_held refactor || spl_ww_label refactor
 }
 
 # The samples' clock, epoch seconds (RHYTHM_NOW in tests).
@@ -152,8 +169,10 @@ spl_spawn_share_sample_due() {
 # A bypass log line's ask is looked up in an index of the asks built once,
 # keyed by the id's tojson (a null id is a key too, as == matches it), the
 # first row kept (perf round 23 row 02): no scan of the asks per log line.
+# The times are UTC ISO strings, compared as such; a row with no time stays.
 spl_spawn_share_jq() {  # DIR
-  local phase bands
+  local phase bands hours="${SPAWN_SHARE_BYPASS_HOURS:-24}" since
+  since="$(date -u -d "@$(($(spl_spawn_share_now) - hours * 3600))" +%FT%TZ)"
   read -r phase bands < <(spl_spawn_share_phase)
   [[ -s "$1/hist.json" ]] || spl_spawn_share_hist >"$1/hist.json" || printf '[]' >"$1/hist.json"
   [[ -s "$1/seats.json" ]] || printf '{}' >"$1/seats.json"
@@ -161,7 +180,7 @@ spl_spawn_share_jq() {  # DIR
   jq -e -c -n --slurpfile lanes "$1/lanes.json" --slurpfile asks "$1/asks.json" --argjson bands "$bands" \
     --arg phase "$phase" --argjson owner "$SPL_SPAWN_BANDS" --slurpfile hist "$1/hist.json" \
     --slurpfile briefs "$1/briefs.json" --slurpfile log "$1/log.json" --slurpfile seats "$1/seats.json" \
-    --slurpfile titles "$1/titles.json" '
+    --slurpfile titles "$1/titles.json" --arg held "$(spl_spawn_share_held)" --arg since "$since" --argjson hours "$hours" '
     def cls: if . == "ci" then "bug" else . end;
     def verdict($none; $p; $b): if $none then "no data" elif $p < $b[0] then "UNDER" elif $p > $b[1] then "OVER" else "ok" end;
     $lanes[0] as $lanes | $asks[0] as $asks | $briefs[0] as $briefs | $log[0] as $log | $hist[0] as $hist
@@ -192,7 +211,10 @@ spl_spawn_share_jq() {  # DIR
                   + [$log[] | $ix[.ask | tojson] as $h
                      | select(($h.flag // "") != "bypass")
                      | if $h then . + {state: $h.state, lane: (if $h.state == "done" then ($h.reason // "" | sub("^placed: "; "")) else "" end)} else . end]
-                  | sort_by(.at))}'
+                  | sort_by(.at))}
+    | if $held == "" then . else .by.refactor.held = $held end
+    | . + {bypass_total: (.bypasses | length), bypass_hours: $hours}
+    | .bypasses |= map(select((.at // "") == "" or .at >= $since))'
 }
 
 # The live lanes of the fleet map as a JSON array ({agent_id, agent_box,
@@ -337,8 +359,8 @@ spl_spawn_share_bypass_record() {
 # One line for the queue view and the logs.
 spl_spawn_share_line() {  # SHARE
   jq -r '"share of \(.known) known live lanes (\(.unknown) unknown, left out): "
-    + ([.by | to_entries[] | "\(.key) \(.value.n) \(.value.pct)% (band \(.value.lo)-\(if .value.hi >= 100 then "" else "\(.value.hi)" end)%: \(.value.verdict)\(if .value.capped then ", 24 h top reached" else "" end))"] | join(", "))
-    + "; \(.bypasses | length) bypass(es)"
+    + ([.by | to_entries[] | "\(.key) \(.value.n) \(.value.pct)% (band \(.value.lo)-\(if .value.hi >= 100 then "" else "\(.value.hi)" end)%: \(.value.verdict)\(if .value.capped then ", 24 h top reached" else "" end)\(if .value.held then ", held: \(.value.held)" else "" end))"] | join(", "))
+    + "; \(.bypass_total // (.bypasses | length)) bypass(es)"
     + (if .phase then "; phase \(.phase); last 24 h (\(.h24.samples) sample(s)): "
          + ([.h24.by | to_entries[] | "\(.key) \(if .value.pct == null then "-" else "\(.value.pct)%" end) (band \(.value.lo)-\(if .value.hi >= 100 then "" else "\(.value.hi)" end)%: \(.value.verdict))"] | join(", "))
        else "" end)' <<<"$1"
@@ -348,9 +370,9 @@ spl_spawn_share_line() {  # SHARE
 spl_spawn_share_md() {  # SHARE
   jq -r '
     def band: "\(.lo)-\(if .hi >= 100 then "" else "\(.hi)" end)%";
-    "**Work share of the live lanes** (\(.known) with a class, \(.unknown) placed before the class existed, left out; phase **\(.phase // "day")**\(if .phase == "unknown" then " (unread: the day bands)" else ", its bands" end); rule: fleet-rules-index.md, owner msg 8cb6cc7d, spec 166)\n",
+    "**Work share of the live lanes** (\(.known) with a class, \(.unknown) placed before the class existed, left out; phase **\(.phase // "day")**\(if .phase == "unknown" then " (unread: the day bands)" else ", its bands" end); rule: fleet-rules-index.md, owner msg 8cb6cc7d, spec 166); \(.bypass_total) bypass(es) of all time\n",
     "| class | live lanes | share | band | verdict |", "|---|---|---|---|---|",
-    (.by | to_entries[] | "| \(.key) | \(.value.n) | \(.value.pct)% | \(.value | band) | \(.value.verdict)\(if .value.capped then ", 24 h top reached: not preferred tonight" else "" end) |"),
+    (.by | to_entries[] | "| \(.key) | \(.value.n) | \(.value.pct)% | \(.value | band) | \(.value.verdict)\(if .value.capped then ", 24 h top reached: not preferred tonight" else "" end)\(if .value.held then ", held: \(.value.held)" else "" end) |"),
     "",
     (if .h24 then "**Last 24 h** (\(.h24.samples) sample(s) of the live share, against the owner'"'"'s 24 h bands):\n",
       "| class | 24 h share | band | verdict |", "|---|---|---|---|",
@@ -358,8 +380,10 @@ spl_spawn_share_md() {  # SHARE
      else empty end),
     (if .unknown == 0 then "**No class:** none." else "**No class** (placed before the class existed, or outside the queue: an unrecorded placement once the old lanes are gone): \([.lanes[] | select(.class == "unknown") | .id] | join(", "))." end),
     "",
-    (if (.bypasses | length) == 0 then "**Bypasses:** none recorded."
-     else "**Bypasses** (a feature placed outside the bands, only on the owner'"'"'s explicit ask):\n",
+    "\(.bypass_total) of all time; more: SPAWN_SHARE_BYPASS_HOURS=<hours>" as $of
+    | (if .bypass_total == 0 then "**Bypasses:** none recorded."
+     elif (.bypasses | length) == 0 then "**Bypasses:** none in the last \(.bypass_hours) h (\($of))."
+     else "**Bypasses** of the last \(.bypass_hours) h (\(.bypasses | length) of \($of)): a feature placed outside the bands, only on the owner'"'"'s explicit ask:\n",
           "| owner msg | ask | lane | set by | when |", "|---|---|---|---|---|",
           (.bypasses[] | "| \(.msg[0:8]) | \(.ask[0:8]) | \(if .lane == "" then .state else .lane end) | \(.by) | \(.at) |")
      end)' <<<"$1"

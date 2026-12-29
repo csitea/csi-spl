@@ -246,6 +246,14 @@ a brief with a `Blocker: <why>` header line is never held or closed by one,
 and its queued row is placed ahead of the class bands (msg ae03e77c: "it gets
 prioritized").
 
+**The share report** (`do_spl_spawn_share`, SPL-9911, owner msg 8e8916d1):
+while the refactor window holds, the refactor row of the live share says
+`held: work window refactor (<window>)` after its verdict, read from the same
+table as the placer. The bypass list (markdown and json) holds the last 24 h;
+`SPAWN_SHARE_BYPASS_HOURS=<hours>` lists more. The first line of the markdown
+report, the one-line format and the json's `bypass_total` count every bypass
+of all time (the hub's rows and this box's bypass log).
+
 ### 3.2 A zombie discussion, measurably
 
 A **zombie discussion** is a topic whose topic head (rdb `topic_heads`)

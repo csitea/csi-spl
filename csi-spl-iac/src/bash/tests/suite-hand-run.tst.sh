@@ -16,7 +16,8 @@
 #   4. RED CONTROL: the runner with its guard line removed (origin/master
 #      before SPL-8968) runs a hand run at the caller's priority, in parallel
 #   api: the hand run sets go -p=1 and HUB_PG_GROUP_JOBS=1 (its stub
-#   toolchain records the niceness); orc: --background is guarded too.
+#   toolchain records the niceness), the gate's run is at nice 19 with go -p
+#   from the cores (SPL-10028), CI's is unchanged; orc: --background is guarded too.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -122,6 +123,7 @@ cp "$T/orc-bg.result.log" "$T/orc-bg.out" 2>/dev/null
 
 # --- api -----------------------------------------------------------------------
 tree api
+cp "$ROOT/csi-spl-api/src/bash/tests/hub-pg-pool.inc.sh" "$T/api/csi-spl-api/src/bash/tests/"
 mkdir -p "$T/api/csi-spl-api/src/go/spool-hub-api"
 cat >"$T/api/csi-spl-api/src/bash/use-go-toolchain.sh" <<'EOF'
 spl_export_go_path() { echo "toolchain ni=$(ps -o ni= -p $$ | tr -d ' ')"; }
@@ -134,20 +136,22 @@ grep -q '^suite: started by hand' "$T/api-hand.out" && grep -qx 'nice -n 19 .*' 
   && grep -qx 'toolchain ni=19' "$T/api-hand.out" && grep -qx 'SPL_API_TEST_JOBS=1: go -p=1, HUB_PG_GROUP_JOBS=1' "$T/api-hand.out" \
   && grep -q '^ALL csi-spl-api TESTS PASSED' "$T/api-hand.out" \
   && pass "1. api by hand: nice 19, go -p=1, one Postgres group at a time" || fail "1. api by hand" "$(show api-hand)"
-for c in gate ci; do
-  if [[ $c == gate ]]; then e=SPL_SUITE_CALLER=gate; else e=GITHUB_ACTIONS=true; fi
-  run "api-$c" "$R" "${A[@]}" "$e"
-  ! grep -q '^suite: \|^SPL_API_TEST_JOBS=' "$T/api-$c.out" && [[ ! -s "$T/api-$c.calls" ]] \
-    && grep -q '^ALL csi-spl-api TESTS PASSED' "$T/api-$c.out" \
-    && pass "2. api from the $c: unchanged (no nice, no -p)" || fail "2. api from the $c" "$(show "api-$c")"
-done
+run api-ci "$R" "${A[@]}" GITHUB_ACTIONS=true
+! grep -q '^suite: \|^SPL_API_TEST_JOBS=' "$T/api-ci.out" && grep -qx "toolchain ni=$(ps -o ni= -p $$ | tr -d ' ')" "$T/api-ci.out" \
+  && grep -q '^ALL csi-spl-api TESTS PASSED' "$T/api-ci.out" \
+  && pass "2. api from the ci: unchanged (no nice, no -p)" || fail "2. api from the ci" "$(show api-ci)"
+run api-gate "$R" "${A[@]}" SPL_SUITE_CALLER=gate
+! grep -q '^suite: ' "$T/api-gate.out" && grep -qx 'toolchain ni=19' "$T/api-gate.out" \
+  && grep -qx 'SPL_API_TEST_JOBS=\([1-4]\): go -p=\1, HUB_PG_GROUP_JOBS=\1' "$T/api-gate.out" \
+  && grep -q '^ALL csi-spl-api TESTS PASSED' "$T/api-gate.out" \
+  && pass "2. api from the gate: no re-run, nice 19, go -p from the cores" || fail "2. api from the gate" "$(show api-gate)"
 run api-jobs "$R" "${A[@]}" SPL_API_TEST_JOBS=3
 grep -qx 'SPL_API_TEST_JOBS=3: go -p=3, HUB_PG_GROUP_JOBS=3' "$T/api-jobs.out" && grep -qx 'toolchain ni=19' "$T/api-jobs.out" \
   && pass "3. api by hand with SPL_API_TEST_JOBS=3: niced, taken as given" || fail "3. api SPL_API_TEST_JOBS=3" "$(show api-jobs)"
 run api-bad "$R" "${A[@]}" SPL_API_TEST_JOBS=x
 [[ "$(cat "$T/api-bad.rc")" == 2 ]] && grep -q 'SPL_API_TEST_JOBS must be 1..99' "$T/api-bad.out" \
   && pass "3. api: a bad SPL_API_TEST_JOBS is refused" || fail "3. api bad SPL_API_TEST_JOBS" "$(show api-bad)"
-sed -i '/suite_hand_run_guard "/d' "$R"
+sed -i '/suite_hand_run_guard "/d; /^if .*GITHUB_ACTIONS/,/^fi/d' "$R"
 run api-red "$R" "${A[@]}"
 ! grep -q '^suite: \|^SPL_API_TEST_JOBS=' "$T/api-red.out" && [[ ! -s "$T/api-red.calls" ]] \
   && pass "4. RED CONTROL: api without the guard runs a hand run unniced, go -p unset" || fail "4. RED CONTROL: api" "$(show api-red)"

@@ -31,6 +31,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../use-go-toolchain.sh
 source "$HERE/../use-go-toolchain.sh"
 spl_export_go_path
+# shellcheck source=hub-pg-pool.inc.sh
+source "$HERE/hub-pg-pool.inc.sh"
 MOD="$HERE/../../go/spool-hub-api"
 SQL_DIR="$(cd "$HERE/../../../../csi-spl-rdb/src/sql/postgres/spool-hub" && pwd)"
 PG_IMAGE="${SPOOL_TEST_PG_IMAGE:-postgres:16-alpine}"
@@ -41,6 +43,8 @@ if [ "${1:-}" = --have-postgres ]; then
   if have_pg_bin || have_pg_image; then exit 0; fi
   exit 1
 fi
+pg_box_limits # before the first compile and the local Postgres
+echo "limits - at most $HUB_PG_GROUP_JOBS go runs at once, GOMAXPROCS=${GOMAXPROCS:-unset}, nice $(nice)"
 
 WORK="$(mktemp -d)"
 PGDATA="$WORK/pgdata"
@@ -270,12 +274,11 @@ group_db() { # <db> <dir>: a fresh database, migrated, DML granted to RT_ROLE
 # p14-02 (SPL-5819): the store and the hub groups run side by side in ONE
 # pool of HUB_PG_GROUP_JOBS slots (hub-pg-pool.inc.sh), each list still in
 # its order; a group takes a slot before its database and frees it at its end.
-# Default 4: the CI hub-pg job (hosted runner) at 4 kept its slowest group at
-# 430 s, under half the 20m GO_TEST_TIMEOUT; 8 was faster on a 16-cpu box but
+# SPL-10028: the side suites and the hub compile take a slot of it too. Only
+# the chains wait for a slot, and they hold none, so a pool of 1 ends.
+# Default on a box: from its cores (pg_box_limits). In CI 4:
+# the CI hub-pg job (hosted runner) at 4 kept its slowest group at 430 s, under half the 20m GO_TEST_TIMEOUT; 8 was faster on a 16-cpu box but
 # put every group near 700-830 s (the timings: the commit that added the pool).
-HUB_PG_GROUP_JOBS="${HUB_PG_GROUP_JOBS:-4}"
-# shellcheck source=hub-pg-pool.inc.sh
-source "$HERE/hub-pg-pool.inc.sh"
 pg_pool_open "$WORK" "$HUB_PG_GROUP_JOBS"
 store_group() { # <g>: one store group on its own fresh database, its ok/FAIL line with its seconds
   local g="$1" t0="$SECONDS" m
@@ -300,8 +303,17 @@ hub_group() { # <g>: one hub group on its own fresh database, its ok/FAIL line w
 }
 hub_groups() { # every hub group in the shared pool, each on its own database; a red group does not stop the next
   local g
-  pg_compile hub || return 1 # beside the store groups, which are past their compile by now
+  pg_pool_run pg_compile hub # beside the store groups, which are past their compile by now
+  pg_pool_wait || return 1
   for g in "${HUB_PG_GROUPS[@]}"; do pg_pool_run hub_group "$g"; done
+  pg_pool_wait
+}
+side_suite() { # <db> <dir> <cover tag> [go test selection]: one suite that has no groups; red, it says its name
+  local t0="$SECONDS"
+  pg_go_test "$@" || { group_fail side "$3" "$t0" "$3"; return 1; }
+}
+side_chain() { # <side_suite args>: that suite in a slot of the shared pool
+  pg_pool_run side_suite "$@"
   pg_pool_wait
 }
 pg_compile store || { echo "FAIL - Postgres package suites"; exit 1; } # the store groups and wsdoc start together
@@ -316,9 +328,9 @@ for pkg in store wsdoc hub auth repodocs channelmove workspacedel; do # repodocs
   [ "$dir" != store ] || db_lock public_logins "$db" # the second run: idempotent
   case "$pkg" in
     store) store_groups & ;;
-    wsdoc) pg_go_test "$db" store wsdoc -run "$STORE_PG_WSDOC" & ;;
+    wsdoc) side_chain "$db" store wsdoc -run "$STORE_PG_WSDOC" & ;;
     hub) hub_groups & ;;
-    *) pg_go_test "$db" "$pkg" "$pkg" & ;;
+    *) side_chain "$db" "$pkg" "$pkg" & ;;
   esac
   pids+=("$!")
 done

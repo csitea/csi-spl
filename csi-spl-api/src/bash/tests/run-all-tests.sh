@@ -19,7 +19,8 @@
 # runs both in the old order with the old output (pre-push, wf 20, local).
 #
 # SPL_API_TEST_JOBS=<n> (SPL-8968): go -p=<n> and HUB_PG_GROUP_JOBS=<n> (unless
-# set). Unset by the gate and CI; a hand run defaults it to 1 (see below).
+# set). Unset by the gate and CI; a hand run defaults it to 1, the gate's run
+# on a box to the size of the Postgres pool (see below).
 set -euo pipefail
 
 tier="${SPL_API_TEST_TIER:-full}"
@@ -111,6 +112,15 @@ if [ -f "$GSLIB" ]; then
   # shellcheck source=../../../../csi-spl-iac/lib/bash/funcs/gate-slot.func.sh
   . "$GSLIB"
   gate_slot_acquire "api suite $(basename "$(cd "$HERE/../../../.." && pwd)")" || true
+fi
+# SPL-10028: on a box go builds and tests at most half the cores' worth at
+# nice 19 (the numbers of the Postgres pool); in CI nothing changes.
+if [ "${GITHUB_ACTIONS:-}" != true ]; then
+  # shellcheck source=hub-pg-pool.inc.sh
+  source "$HERE/hub-pg-pool.inc.sh"
+  HUB_PG_GROUP_JOBS="${HUB_PG_GROUP_JOBS:-${SPL_API_TEST_JOBS:-}}"
+  pg_box_limits
+  SPL_API_TEST_JOBS="${SPL_API_TEST_JOBS:-$HUB_PG_GROUP_JOBS}"
 fi
 # shellcheck source=../use-go-toolchain.sh
 source "$HERE/../use-go-toolchain.sh"

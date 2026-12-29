@@ -411,7 +411,8 @@ header says `# pre-push-tier: slow` (terraform validate, tpl-gen renders).
   iac and orc pools run one file at a time and the api suite sets
   `SPL_API_TEST_JOBS=1` (go `-p=1`, `HUB_PG_GROUP_JOBS=1`), unless the
   caller set `IAC_TEST_JOBS`, `ORC_TEST_JOBS` or `SPL_API_TEST_JOBS`. The
-  gate's own runs are unchanged: `do_check_pre_push` exports
+  gate's own runs are not re-run (its api parts have the limits of 1.5):
+  `do_check_pre_push` exports
   `SPL_SUITE_CALLER=gate`, a gate slot exports `SPL_GATE_SLOT_HELD`, and CI
   sets `GITHUB_ACTIONS`. Run single tests by hand; the gate runs the
   suites. Code `csi-spl-iac/lib/bash/funcs/suite-hand-run.func.sh`, test
@@ -1008,6 +1009,14 @@ correctness parts. Three switches of `do_check_pre_push`:
   `api_pg_cap` 4050 s) are estimates. The first landing that runs `api-pg`
   reports its real gate time on its issue; that number then replaces this
   paragraph and sets the two limits.
+  **At most half the cores, at nice 19** (SPL-10028: one check ran 9
+  `go test -race` at once at nice 0 on a 25-core box, load 45): on a box the
+  parts `api` and `api-pg` run N go processes at once with `GOMAXPROCS` M,
+  N x M at most half the cores and N at most 4 (16 cores: 4 x 2, 25: 4 x 3,
+  1 or 2: 1 x 1). Every suite and the hub compile of `hub-pg.tst.sh` take a
+  slot of the one pool; `HUB_PG_GROUP_JOBS` sets N by hand. CI
+  (`GITHUB_ACTIONS=true`) keeps N = 4, no `GOMAXPROCS`, no nice. Code
+  `csi-spl-api/src/bash/tests/hub-pg-pool.inc.sh`, test `hub-pg-pool.tst.sh`.
 - `PRE_PUSH_TIER=auto`, what the push worker, the hook and the land train pass
   for `master`, is `fast`. `PRE_PUSH_TIER=full` is only a person's own choice,
   by hand: no rule, seed or review check asks a lane for it.

@@ -1891,8 +1891,22 @@ it is reclaimed first), `memory_max: 12G` (only a runaway reaches it),
 of the box). A whole push gate with the Go and Postgres parts, run at 16G on a
 tree with `pg_compile`, held at most 6.3 GB of anon and shared memory together,
 with no memory stall (n=1, 2026-12-28, load 27; its store group a ran into go
-test's 20 min limit, the other 7 groups passed). The web UI e2e tests were not
-measured in a scope: their lanes' session peaks are in the last row.
+test's 20 min limit, the other 7 groups passed).
+
+The steps that table lacks, measured 2026-12-29, two runs each, one at a time
+([build memory note](../016-spool-testability/build-memory-2026-12-28.md)):
+
+| what | anon at most | CPU | wall | box load (avg) |
+|---|---|---|---|---|
+| the type check (`pnpm run typecheck`, 4096 MB heap limit) | 3.29 / 3.27 GB | 208 / 145 s | 178 / 117 s | 18.6 / 17.7 |
+| one compile of `internal/hub` tests after a change to `hub` | 4.57 / 4.39 GB, nearly all of it the one process that compiles `hub_test` | 253 / 214 s | 192 / 163 s | 10.4 / 12.6 |
+| one browser test shard (1 of 8), on a hosted 4-CPU runner | 1.65 / 1.51 GB | 2820 / 3273 s | 1781 / 1950 s | 4.1 / 3.9 |
+| two such shards at once, same runner | 2.80 / 2.63 GB | 3737 / 4007 s | 1742 / 1790 s | 6.8 / 6.5 |
+
+None of them needs another limit. On a box the limit does not hold a browser:
+Chrome moves itself into a scope of its own unless
+`DBUS_SESSION_BUS_ADDRESS=disabled:` is set, so it is neither counted nor
+capped in the lane's scope.
 
 ### 11.3 No delegation: no limit, with a WARN
 

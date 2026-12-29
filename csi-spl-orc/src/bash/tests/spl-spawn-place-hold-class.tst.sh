@@ -27,16 +27,23 @@ for b in jq yq; do command -v "$b" >/dev/null || { echo "FAIL: $b is required"; 
 T=$(mktemp -d)
 trap 'rm -rf "${T:?}"' EXIT
 export SPOOL_TEST=1 T PROJ_ROOT
-A="$T/asks"; mkdir -p "$A" "$T/spool" "$T/briefs" "$T/bin"
+A="$T/asks"; mkdir -p "$A" "$T/spool" "$T/briefs" "$T/bin" "$T/home" "$T/cli"
+# a vendor CLI of the test's own, so the box it runs on needs none (a CI runner
+# has none): the pick asks box-a's login shell, whose PATH $T/home sets, and
+# reads box-b's from its BOX-0 row (the hub stub's cli=)
+printf '#!/bin/sh\nexit 0\n' >"$T/cli/claude"; chmod +x "$T/cli/claude"
+printf 'PATH="%s:$PATH"\n' "$T/cli" >"$T/home/.bash_profile"
 
 cat >"$T/bin/hub" <<'STUB'
 #!/usr/bin/env bash
-case "$1" in fleet-load) cat "$T/target.json" ;; box-stats) cat "$T/stats.json" ;; box-beat) echo '{"rows":[]}' ;; lane) echo '{"lanes":[]}' ;; esac
+case "$1" in fleet-load) cat "$T/target.json" ;; box-stats) cat "$T/stats.json" ;; box-beat) echo '{"rows":[]}' ;; lane) echo '{"lanes":[{"agent_id":"BOX-0","agent_box":"box-b","state":"live","age_s":1,"scope":"cli=claude"}]}' ;; esac
 STUB
 # the real pick on the planted samples: the placer's own call hands it the BOX_PICK_* env
 cat >"$T/bin/pick" <<'STUB'
 #!/usr/bin/env bash
 export SPOOL_ROOT="$T/spool" SPOOL_DESK_BOX=box-a LANE_BOX=box-a LANE_FLEET=main LANE_HUB_CMD="$T/bin/hub" BOX_PICK_CNF="$T/cnf.yaml" LOGIN_STATE_DIR="$T/login"
+export HOME="$T/home" SPOOL_AGENT_USER="$(id -un)" CLAUDE_BIN=claude
+unset SPOOL_VENDOR_CLIS_CMD
 export SPL_PRIVATE_CNF="$T/none.yaml" SPL_PRIVATE_WARN=0 LANE_CI_CMD="echo 0" LANE_QUOTA_CMD="echo" PROJ_PATH=/x/csi-spl-orc APP_PATH=/x
 do_log() { echo "$*"; }; do_require_bin() { command -v "$1" >/dev/null; }
 source "$PROJ_ROOT/src/bash/run/spl-box-pick.func.sh"; do_spl_box_pick

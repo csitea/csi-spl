@@ -405,10 +405,13 @@ head -c 2097152 /dev/zero >"$G2/big.log"; echo x >"$G2/small.log"; : >"$G2/calls
 out="$(lsw DRY_RUN=1)"
 [ ! -s "$G2/calls" ] && [ "$(stat -c %s "$G2/big.log")" = 2097152 ] && grep -q "PLAN logrotate -f $G2/conf ($G2/big.log is 2097152 bytes > 1M)" <<<"$out" \
   && pass "3e. the dry run plans the forced rotation and touches nothing" || fail "3e. dry ($out)"
+# an empty dir is 0 bytes to du 9.7 and 4096 (ext4) or 40 (tmpfs) to du 9.1:
+# measured as log-sweep.sh does, never assumed (SPL-9393)
+apt_b="$(du -scb "$G2/apt" | tail -1 | cut -f1)"
 out="$(lsw DRY_RUN=0)"; rc=$?
 after="$(du -scb "$G2"/big.log* "$G2"/small.log* | tail -1 | cut -f1)"
 [ "$rc" = 0 ] && [ "$(grep -c . "$G2/calls")" = 1 ] && grep -q "logrotate -f $G2/conf" "$G2/calls" && [ ! -s "$G2/big.log" ] \
-  && grep -q "DONE log sweep rc=0 log_bytes=2097154->$after apt_bytes=0->0 freed_bytes=$((2097154 - after))\$" <<<"$out" \
+  && grep -q "DONE log sweep rc=0 log_bytes=2097154->$after apt_bytes=$apt_b->$apt_b freed_bytes=$((2097154 - after))\$" <<<"$out" \
   && pass "3e. a planted 2 MB log over 1M is rotated once and the DONE line reports the real delta ($((2097154 - after)) B)" || fail "3e. live (rc $rc: $out / $(cat "$G2/calls"))"
 rm -f "$G2"/*.gz; echo x >"$G2/big.log"; : >"$G2/calls"
 out="$(lsw DRY_RUN=0)"

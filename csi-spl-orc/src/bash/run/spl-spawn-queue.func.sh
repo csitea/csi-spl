@@ -270,7 +270,8 @@ spl_spawn_q_age_step_h() {
 # queue, never above 2: only a human makes a row priority 1. A ci row is 1
 # already. Computed at every read, never written to the hub: the row's own
 # number is in filed_priority, its place on the hub in hub_position. Every
-# rule reads these rows (the pick, PRIO-01, the barrier, the claim).
+# rule reads these rows; the priority barrier counts an aged one at its filed
+# number (spl_spawn_place_filed): it goes first in the order, holds nobody back.
 #   - The clock starts at enqueued_at. A row held on its After: line has not
 #     aged; once that landed (and its After-Delay: ran) the clock starts there
 #     (spl_spawn_q_age_after). A row whose topic is paused ages up to the

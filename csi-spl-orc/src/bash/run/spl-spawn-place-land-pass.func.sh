@@ -39,6 +39,7 @@ spl_spawn_place_land_pass() {  # ALL ROWS [CLAIM]
   declare -F spl_spawn_q_p1_r >/dev/null || return 0  # the priority 1 rows are not known
   [[ -z "${REPLY:-}" || -n "$p1" ]] || return 0       # nor when the queue could not be read
   local REPLY
+  set -- "$(spl_spawn_place_filed "$1")" "$2" "${3:-}"  # a LAND row aged above another holds it no more than the barrier does (SPL-9908)
   unset SPL_LAND_PICK SPL_LAND_LEFT
   # shellcheck disable=SC2034 # read by spl_spawn_place_land_box and _places
   declare -gA SPL_LAND_PICK=() SPL_LAND_LEFT=()

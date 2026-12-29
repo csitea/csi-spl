@@ -143,12 +143,13 @@ func retryAfterOf(err error) time.Duration {
 func (c *Client) dialWS(ctx context.Context, wsURL string, retries int) (*websocket.Conn, error) {
 	b := newBackoff(dialRetryBase, dialRetryMax, dialRetryAfterMax)
 	for attempt := 0; ; attempt++ {
-		conn, resp, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPClient: c.http(), HTTPHeader: c.TenantHeader()})
+		var step dialStep
+		conn, resp, err := websocket.Dial(step.trace(ctx), wsURL, &websocket.DialOptions{HTTPClient: c.http(), HTTPHeader: c.TenantHeader()})
 		if err == nil {
 			return conn, nil
 		}
 		if resp == nil || resp.StatusCode == http.StatusSwitchingProtocols {
-			return nil, fmt.Errorf("%w: %w", ErrUnreachable, err)
+			return nil, fmt.Errorf("%w: %w", ErrUnreachable, step.wrap(ctx, err))
 		}
 		se := &DialStatusError{Status: resp.StatusCode, RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), time.Now()), Err: err}
 		if !se.retryable() || attempt >= retries {

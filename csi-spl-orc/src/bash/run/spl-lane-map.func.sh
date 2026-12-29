@@ -58,6 +58,7 @@
 # @param LANE_WT_JOBS (optional) - how many lane worktrees --check reads at a time, default 8
 # @param LANE_HUB_CMD (optional, tests) - replaces the hub call: gets `lane <args>`, prints the hub's answer
 # @param LANE_HUB_TRIES / LANE_HUB_BACKOFF / LANE_HUB_BUDGET (optional) - the hub read: tries (default 3), seconds between them (default "1 2"), total seconds (default 24: 7 s a try)
+# @param LANE_HTTPS_CMD (optional, tests) - replaces the plain https request to the hub beside the last try; exit 0: the hub answered
 # @param LANE_ALERT_GAP_S (optional) - an open alert record with no post id is posted again after this many seconds, default 900
 # @param LANE_ALERT_DIR (optional) - where the alert's per-box stamp lives, default <spool root>/dispatch
 # @param LANE_ALERT_AGENT (optional) - the alert's author, default lease.conf LEASE_ORCH
@@ -218,7 +219,7 @@ spl_lane_conf() {
 # pane, with LANE_DONE=1 too; 0 when no try answered: the local map stays whole.
 spl_lane_hub_read() {
   local tries="${LANE_HUB_TRIES:-3}" budget="${LANE_HUB_BUDGET:-24}" max="${LANE_TIMEOUT:-30}" start=$SECONDS left n out wait
-  local share waits=0 w cut rc errf
+  local share waits=0 w cut rc errf web=""
   local -a back st=()
   read -r -a back <<<"${LANE_HUB_BACKOFF:-1 2}"
   [[ "$tries" =~ ^[1-9][0-9]*$ ]] || tries=3
@@ -232,13 +233,14 @@ spl_lane_hub_read() {
   share=$(( (budget - waits) / tries ))
   (( share >= 1 )) || share=1
   (( share <= max )) || share=$max
-  LANE_HUB_JSON="" LANE_HUB_TRY=0 LANE_HUB_TRIED=0 LANE_HUB_SECS=0 LANE_HUB_WHY="no try made" LANE_HUB_LIVE=0
+  LANE_HUB_JSON="" LANE_HUB_TRY=0 LANE_HUB_TRIED=0 LANE_HUB_SECS=0 LANE_HUB_WHY="no try made" LANE_HUB_LIVE=0 LANE_HUB_WEB=0
   [[ "$(spl_lane_read_scope)" == all ]] || st=(--state live)
   errf="$(mktemp)" || errf=/dev/null
   for (( n = 1; n <= tries; n++ )); do
     left=$(( budget - (SECONDS - start) ))
     (( left > 0 )) || break
     LANE_HUB_TRIED=$n cut=$(( left < share ? left : share )) rc=0
+    (( n < tries )) || { spl_lane_hub_web "$cut" & web=$!; }
     out="$(LANE_TIMEOUT=$cut spl_lane_hub --fleet "$LANE_FLEET" "${st[@]}" 2>"$errf")" || rc=$?
     if (( rc == 0 )) && jq -e '.lanes | type == "array"' >/dev/null 2>&1 <<<"$out"; then
       LANE_HUB_JSON="$out" LANE_HUB_TRY=$n LANE_HUB_SECS=$(( SECONDS - start )) LANE_HUB_LIVE=$(( ${LANE_ALL:-0} != 1 ))
@@ -253,10 +255,23 @@ spl_lane_hub_read() {
     (( wait < budget - (SECONDS - start) )) || break
     sleep "$wait"
   done
+  [[ -z "$web" ]] || { wait "$web" && LANE_HUB_WEB=1; }
   LANE_HUB_SECS=$(( SECONDS - start ))
   [[ "$errf" == /dev/null ]] || rm -f "$errf"
   return 1
 }
+
+# spl_lane_hub_web <s>: 0 when the hub answers one plain https request in <s>
+# seconds. It runs beside the last try, so it takes nothing from the budget.
+spl_lane_hub_web() {
+  if [[ -n "${LANE_HTTPS_CMD:-}" ]]; then "$LANE_HTTPS_CMD"; return; fi
+  [[ -z "${LANE_HUB_CMD:-}" ]] && curl -fsS -o /dev/null -m "$1" "$SPL_HUB_URL/version" 2>/dev/null
+}
+
+# 0 when the last try ran out of time while the hub answered plain https: this
+# machine's network is slow, the hub is up (SPL-10013). A try the hub refused
+# is no slow network.
+spl_lane_hub_slow() { [[ "${LANE_HUB_WEB:-0}" == 1 && "${LANE_HUB_WHY:-}" == "timed out after "* ]]; }
 
 # spl_lane_hub_why <rc> <cut s> <stderr file>: one line, what a failed try did:
 # a timeout (rc 124, or 137 when `timeout -k` had to kill), any other rc, or
@@ -306,6 +321,8 @@ spl_lane_read_scope() { [[ "${LANE_ALL:-0}" == 1 || "${LANE_DONE:-0}" == 1 ]] &&
 spl_lane_local_only_line() {
   if spl_lane_hub_offline; then
     echo "LOCAL-ONLY: $LANE_BOX is offline (no DNS or no route), not the hub, after $LANE_HUB_TRIED tries; this map is $LANE_BOX's own lanes, not the fleet's"
+  elif spl_lane_hub_slow; then
+    echo "LOCAL-ONLY: slow network of $LANE_BOX, not the hub, after $LANE_HUB_TRIED tries; this map is $LANE_BOX's own lanes, not the fleet's"
   elif spl_lane_hub_cut; then
     echo "LOCAL-ONLY: the hub's answer was over the frame limit, $LANE_HUB_TRIED tries; this map is $LANE_BOX's own lanes, not the fleet's"
   else
@@ -388,13 +405,16 @@ spl_lane_alert_post_bg() {
 }
 
 # The alert's text: "<box> offline, not the hub" when the last try said this
-# machine has no DNS or no route (spl_lane_box_offline), else the hub's.
+# machine has no DNS or no route (spl_lane_box_offline), "slow network of
+# <box>" when the hub answered plain https (spl_lane_hub_slow), else the hub's.
 spl_lane_hub_down_text() {
   local tail="(last try ${LANE_HUB_WHY:-unknown}; fleet $LANE_FLEET), so the lane map and \`lane-map.sh --check\` there see that machine only and say LOCAL-ONLY (exit 5, not free)."
   local end
   end="One alert per outage, edited to Cleared when the hub answers again (the next complete read of the $(spl_lane_read_scope) rows)."
   if spl_lane_hub_offline; then
     echo "**ALERT** lane map on $LANE_BOX: $LANE_BOX offline, not the hub: no DNS or no route for ${LANE_HUB_SECS:-?} s, $LANE_HUB_TRIED tries $tail Do: check the network of $LANE_BOX (link, resolv.conf, sleep). $end"
+  elif spl_lane_hub_slow; then
+    echo "**ALERT** lane map on $LANE_BOX: slow network of $LANE_BOX, not the hub: the hub answered a plain https request, but no lane read in ${LANE_HUB_SECS:-?} s, $LANE_HUB_TRIED tries $tail Do: check the network of $LANE_BOX (link, DNS server). $end"
   else
     echo "**ALERT** lane map on $LANE_BOX: no complete answer from the hub in ${LANE_HUB_SECS:-?} s, $LANE_HUB_TRIED tries $tail Do: check the hub (\`./run -a do_check_hub_deploy\`) and the desk of $LANE_BOX. $end"
   fi

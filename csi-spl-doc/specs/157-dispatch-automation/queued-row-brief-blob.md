@@ -31,8 +31,8 @@ Measured on deb at origin/master c5e3c97a0, n=47
 | orc, enqueue | `do_spl_spawn_enqueue` passes the SPAWN_PLACE brief's `Issue:` key and the brief file (`spl_spawn_q_enqueue_op`); a hub or desk binary that refuses them queues the row without them, with one WARN line |
 | orc, placer | at the start of each tick, `spl_spawn_brief_fetch` (`csi-spl-orc/src/bash/run/spl-spawn-brief-fetch.func.sh`) writes each queued or acked row's missing brief into this box's briefs dir (mode 0660) through `spool hub-get-file`, only when its bytes hash to the row's `brief_sha`; a blob that does not come or does not match is one WARN line and the row is held as before. `SPAWN_BRIEF_FETCH=0` turns it off |
 
-A brief that is already in the briefs dir is never overwritten. The fetch
-runs before SPL-8503's missing-brief WARN, so that WARN names only the rows
+The placer never overwrites a brief that is already in the briefs dir (the
+cron of section 2.2 does). The fetch runs before SPL-8503's missing-brief WARN, so that WARN names only the rows
 whose brief still did not come.
 
 ### 2.1 A box kept out of a workspace fetches none of its briefs (SPL-9386)
@@ -64,6 +64,44 @@ deleted there came back while the row was queued.
   keeps its enqueue-filed issue open, with one WARN line.
 - It deletes nothing: a brief already on the box stays.
 
+### 2.2 Every box, every minute, by itself (SPL-9986)
+
+The hub had every brief: of the 915 rows queued in the 48 h before 2026-12-29
+10:10Z none lacked its `brief_sha` (`spool ask list --role orch --all`). But the
+placer fetches a missing brief only, so a box kept an older copy, and briefs
+were still copied by hand: 640 "BRIEF COPY" messages to one orchestrator in the
+same 48 h, 386 with the very sha of the row, 242 with another one (a brief
+edited around its enqueue). The cron `brief-fetch` (`do_spl_spawn_brief_fetch`, every minute,
+every box) makes the row's `brief_sha` the truth, for queued rows:
+
+| on this box | what it does |
+|---|---|
+| no brief | fetches it (section 2, with the refusals of 2.1) |
+| not the row's `brief_sha` | replaces it by the hub's, the old text kept as `<slug>.md.old`. The key lines a placer adds at the end (`Issue:`, `Issue-Filed:`, `Ask-Topic:`) are no difference |
+| the same, on the box that queued or last wrote the row | keeps it and says so: queue the same ask again to send it |
+| a row that is being placed (acked) | nothing: the launch writes into the brief. The swap waits for the placer's lock for the same reason |
+| two rows with one slug | the newest row's brief |
+
+**A line to the dispatch holder**, once per row, all of a run in one note: the
+row has no brief on the hub (said by the box that last wrote the row), the blob
+did not come or has a wrong checksum, the writer's file differs, or the row is
+pinned to a box that may not hold its brief. A line goes out when two runs in a
+row see it; one that could not be sent is tried again. What was told is in
+`<asks dir>/.brief-fetch.told`.
+
+**A brief edited after its enqueue** (the 242): the hub's copy wins on every
+box but the writer's, because the row names that checksum and every box can
+check it; a file alone does not say which edit is the newer one. The edit is
+lost nowhere: the writer's file stays and is named to the holder, a replaced
+copy is kept as `.old`. Queue the same ask again and the edit is the hub's copy,
+on every box a minute later (case 19).
+
+**On and off**: cnf `env.box.brief_fetch.boxes`, a list of box ids or `all`;
+`[]`, as shipped, is off. `./run -a do_spl_spawn_brief_fetch` lists what it
+would do on a box where it is off too. **Before it is on**, a brief that was
+changed after its enqueue and copied by hand must be queued again: the hub
+still has the old text, and the cron would bring that back.
+
 ## 3. Tests
 
 - `csi-spl-api/src/go/spool-hub-api/internal/hub/fleet_ask_brief_test.go`:
@@ -75,4 +113,5 @@ deleted there came back while the row was queued.
   box-b is placed by the holder on box-a once its brief came from the hub
   (RED CONTROL: `SPAWN_BRIEF_FETCH=0` holds it); a mismatched blob is refused;
   a local brief is kept; an old hub queues the row without the two fields.
-  Cases 7 to 13 are section 2.1, with a count of the workspace reads.
+  Cases 7 to 13 are section 2.1, with a count of the workspace reads. Cases 14
+  to 19 are section 2.2 (RED CONTROL: on a tree without it the old file stays).

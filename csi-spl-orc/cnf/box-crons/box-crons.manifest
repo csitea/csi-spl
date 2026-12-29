@@ -100,6 +100,8 @@ scheduled-prompts | * * * * *       | src/bash/features/spawn-agents/scripts/sch
 # No roles: the holder moves, so every box installs it; the cron snitch, missing, calls it MISSING only on the fresh
 # holder's box (SKIPPED reason=acts elsewhere: _chs_acts_here in csi-spl-utl cron-heartbeat-snitch.func.sh, SPL-8474)
 land-train        | * * * * *       | src/bash/scripts/land-train-cron.sh                     | land-train/cron.log   | | desk:any
+# SPL-9986 (spec 157): each queued row's brief on this box is the one on the hub; acts only on a box of cnf env.box.brief_fetch.boxes
+brief-fetch       | * * * * *       | src/bash/scripts/brief-fetch-cron.sh                    | brief-fetch/cron.log  | | desk:any
 gc                | * * * * *       | src/bash/scripts/gc-cron.sh                             | gc/cron.log           |
 reverse-tunnel    | * * * * *       | src/bash/scripts/reverse-tunnel-cron.sh                 | reverse-tunnel/cron.log | | | tunnel
 token-burn        | * * * * *       | src/bash/scripts/token-burn-collect-cron.sh             | token-burn/cron.log   | | desk

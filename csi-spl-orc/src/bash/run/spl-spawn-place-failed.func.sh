@@ -191,7 +191,7 @@ spl_spawn_place_failed_hold() {  # MARKED ROWS
       why="its start failed on $own and no other box has room"
     fi
     [[ -n "$own" || -z "$pb" || ( -n "$b" && " $pb " != *" $b "* ) ]] ||
-      why="it stays off $pb, where a pinned row of a higher priority goes first (SPL-9956), and $([[ -n "$b" ]] && printf 'it goes to %s' "$b" || printf 'no other box has room')"
+      why="it stays off $pb, where a pinned row goes first (SPL-9956), and $([[ -n "$b" ]] && printf 'it goes to %s' "$b" || printf 'no other box has room')"
     [[ "$why" == "it "* ]] || why+=": tried there again $(spl_spawn_place_failed_min) min after"
     spl_spawn_place_wait "$id" "$why"
     do_log "INFO hold: ask ${id:0:8}: $why; it stays queued, the next row goes (SPL-9542)" >&2

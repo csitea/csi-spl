@@ -807,11 +807,12 @@ spl_spawn_place_prio_jq() { printf '%s' 'def eprio: if (.class // "") == "ci" th
 # but for a review seat PRIO-01 let pass (_pp, SPL-9429) and a reviewed
 # priority 2 or 3 landing (_lp, SPL-9747, spl_spawn_place_land_pass).
 # A row pinned to a box where a pinned row of a higher priority waits (_ph,
-# spl_spawn_place_pin_mark, SPL-9956) is held whatever $b is.
+# spl_spawn_place_pin_mark, SPL-9956) is held whatever $b is. A pinned row
+# (_pin) is held by no row without a pin below priority 1: its box takes none.
 spl_spawn_place_held_jq() {
   spl_spawn_place_prio_jq
   # shellcheck disable=SC2086 # one ask id per word
-  printf ' def p1pre: %s; def held($b): eprio as $p | (._pp | not) and (._lp | not) and (.ask_id as $i | p1pre | index($i) | not) and ((._ph // "") != "" or ($p >= 3 and $p > $b));' \
+  printf ' def p1pre: %s; def held($b): eprio as $p | (._pp | not) and (._lp | not) and (.ask_id as $i | p1pre | index($i) | not) and ((._ph // "") != "" or ($p >= 3 and $p > $b and (._pin != true or $b == 1)));' \
     "$(spl_spawn_place_json_ids ${SPAWN_PLACE_P1_EXEMPT:-})"
 }
 
@@ -850,15 +851,13 @@ spl_spawn_place_held_jq() {
 # higher numbers on its box only (SPL_SPAWN_TIER_PINS, spl_spawn_place_pin_mark).
 spl_spawn_place_tier_stuck() {  # ALL
   local id row REPLY ids=""
-  SPL_SPAWN_TIER_STUCK_IDS="" SPL_SPAWN_TIER_PINS=""
+  SPL_SPAWN_TIER_STUCK_IDS=""
+  spl_spawn_place_pin_scan "$1"
   [[ -z "${SPL_SPAWN_P1_AHEAD:-}" ]] || return 0
   declare -F spl_spawn_q_p1_stuck >/dev/null || return 0  # ./run loads it; sourcing it here would redefine the caller's queue functions
   while IFS=$'\x1f' read -r id row; do
     [[ -n "$id" ]] || continue
-    if ! spl_spawn_place_unlaunchable "$row" && ! spl_spawn_q_p1_stuck "$row"; then
-      spl_spawn_place_pin_line_r "$row" || break
-      SPL_SPAWN_TIER_PINS+="$REPLY"$'\n'
-    fi
+    spl_spawn_place_unlaunchable "$row" || spl_spawn_q_p1_stuck "$row" || spl_spawn_place_pin_line_r "$row" || break
     ids+="${ids:+$'\n'}$id"
   done < <(jq -r "$(spl_spawn_place_prio_jq)"' [.[] | select(.state == "queued")] | (map(eprio) | max) as $mx | [.[] | select(eprio >= 2 and eprio < $mx)] | sort_by(eprio, .position // 0) | .[] | [.ask_id, tojson] | join("\u001f")' <<<"$1" 2>/dev/null)
   SPL_SPAWN_TIER_STUCK_IDS="$ids"
@@ -873,27 +872,59 @@ spl_spawn_place_pin_line_r() {  # ROW
   [[ -n "$REPLY" ]] && REPLY+=$'\t'"$prio"$'\t'"$id"
 }
 
+# SPL_SPAWN_TIER_PINS = a line (spl_spawn_place_pin_line_r) per queued row of ALL
+# below priority 1 that is hand-pinned and can start: those that wait for room on
+# their box. One held on its After: line, a pause or a cordon does not wait for it.
+spl_spawn_place_pin_scan() {  # ALL
+  local row REPLY
+  SPL_SPAWN_TIER_PINS=""
+  declare -F spl_spawn_q_p1_stuck >/dev/null || return 0
+  while IFS= read -r row; do
+    spl_spawn_place_pin_line_r "$row" || continue
+    local line="$REPLY"
+    spl_spawn_place_unlaunchable "$row" || spl_spawn_q_p1_stuck "$row" || SPL_SPAWN_TIER_PINS+="$line"$'\n'
+  done < <(jq -c "$(spl_spawn_place_prio_jq)"' .[] | select(.state == "queued" and eprio > 1 and (.placement // "" | test("hand-")))' <<<"$1" 2>/dev/null)
+}
+
 # 2d. A PINNED ROW HOLDS ON ITS BOX ONLY (SPL-9956; owner HUM-10, t1 2bd9d9df,
 # msgs d02b43dd, 9edd5141). The pinned rows that can start, of every priority 1
 # to 4 (SPL_SPAWN_P1_PINS of spl_spawn_q_p1_r, SPL_SPAWN_TIER_PINS), are in no
 # fleet-wide barrier. Instead each queued row of ROWS below one of them gets
 # _pb = the boxes of those above it, which every box choice leaves out
-# (spl_spawn_place_failed_hold puts them in _x), or _ph = its own box when that
-# is one of them (its pin; every row's in a home placer): held($b) holds it.
+# (spl_spawn_place_failed_hold puts them in _x, and holds a row with no other
+# box, as in a home placer), or _ph = the box it is pinned to when that is one of
+# them: held($b) holds it.
 # A row the barrier never holds (a priority 1 row's prerequisite, _pp, _lp)
 # gets neither. Before, rows pinned to two full boxes held every priority 4 row
 # of a third one at 17 % load (2026-12-29).
+# AND ITS BOX TAKES NO ROW ANOTHER BOX CAN RUN (owner HUM-10, t1 b6081470, msg
+# 7a505fc2): a row with no pin gets the boxes of every pinned row in _pb,
+# whatever the two priorities are; a ci or priority 1 row only while another box
+# has room for it. A landing (_lp) and a prerequisite too. The normal pick, the
+# fill and the home placer read the same marks.
 spl_spawn_place_pin_mark() {  # ROWS
-  local id slug pb rows own='{}' REPLY PIN_SLUG PIN_KNOWN pins="${SPL_SPAWN_P1_PINS:-}${SPL_SPAWN_TIER_PINS:-}"
-  [[ -n "$pins" || "$1" == *'"_pb"'* || "$1" == *'"_ph"'* ]] || { printf '%s' "$1"; return 0; }
+  local id slug pb p1 rows free=() pinned=() own='{}' REPLY PIN_SLUG PIN_KNOWN pins="${SPL_SPAWN_P1_PINS:-}${SPL_SPAWN_TIER_PINS:-}"
+  [[ -n "$pins" || "$1" == *'"_pb"'* || "$1" == *'"_ph"'* || "$1" == *'"_pin"'* ]] || { printf '%s' "$1"; return 0; }
   rows="$(jq -c --arg pins "$pins" "$(spl_spawn_place_held_jq)"' ($pins | split("\n") | map(select(. != "") | split("\t"))) as $pins
-    | map(del(._pb, ._ph) | eprio as $p | ([$pins[] | select((.[1] | tonumber) < $p) | .[0]] | unique) as $b
-      | if .state == "queued" and ($b | length) > 0 and (. + {_ph: "x"} | held(5)) then ._pb = $b else . end)' <<<"$1")" || { printf '%s' "$1"; return 0; }
-  while IFS=$'\t' read -r id slug pb; do
-    spl_spawn_place_pin_r "$slug"
+    | map(del(._pb, ._ph, ._pin) | eprio as $p | ([$pins[] | select((.[1] | tonumber) < $p) | .[0]] | unique) as $b
+      | if .state == "queued" then ._pa = ([$pins[][0]] | unique) | ._pb = (if (. + {_ph: "x"} | held(5)) then $b else [] end) else . end)' <<<"$1")" || { printf '%s' "$1"; return 0; }
+  while IFS=$'\x1f' read -r id slug p1 pb; do
+    SPAWN_PLACE_ONLY_BOX="" spl_spawn_place_pin_r "$slug"
+    if [[ -n "$REPLY" ]]; then pinned+=("$id")
+    else
+      [[ "$p1" != true ]] || spl_spawn_place_pin_else "$(jq -c --arg i "$id" 'first(.[] | select(.ask_id == $i))' <<<"$rows")" || continue
+      free+=("$id"); continue
+    fi
     [[ -z "$REPLY" || " $pb " != *" $REPLY "* ]] || own="$(jq -c --arg i "$id" --arg b "$REPLY" '.[$i] = $b' <<<"$own")"
-  done < <(jq -r '.[] | select(._pb) | "\(.ask_id)\t\(.placement // "" | sub("^[^:]*:"; ""))\t\(._pb | join(" "))"' <<<"$rows")
-  jq -c --argjson o "$own" 'map(if $o[.ask_id] then ._ph = $o[.ask_id] | del(._pb) else . end)' <<<"$rows"
+  done < <(jq -r "$(spl_spawn_place_prio_jq)"' .[] | select((._pa // []) != []) | [.ask_id, (.placement // "" | sub("^[^:]*:"; "")), (eprio == 1 | tostring), (._pb | join(" "))] | join("\u001f")' <<<"$rows")
+  jq -c --argjson o "$own" --argjson f "$(spl_spawn_place_json_ids "${free[@]}")" --argjson h "$(spl_spawn_place_json_ids "${pinned[@]}")" 'map(.ask_id as $i
+    | (if ($f | index($i)) != null then ._pb = ._pa else . end) | (if ($h | index($i)) != null then ._pin = true else . end)
+    | (if $o[$i] then ._ph = $o[$i] | del(._pb) else . end) | del(._pa) | if ._pb == [] then del(._pb) else . end)' <<<"$rows"
+}
+
+# 0 = a box other than those of ROW's _pa has room for ROW, a row with no pin.
+spl_spawn_place_pin_else() {  # ROW
+  SPAWN_PLACE_ONLY_BOX="" spl_spawn_place_gap_box "$(jq -c 'del(._b) | ._x = ((._x // []) + ._pa | unique)' <<<"$1")" >/dev/null
 }
 
 # 0 = nobody can launch ROW as it is queued: it has no placement, or its brief

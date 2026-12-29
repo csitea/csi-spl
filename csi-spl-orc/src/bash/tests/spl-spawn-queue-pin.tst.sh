@@ -398,7 +398,7 @@ on pc do_spl_spawn_enqueue ASK_ID="$W2" SPAWN_CLASS=bug SPAWN_PLACE=claude:qto-g
 rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
 out="$(on pc do_spl_spawn_place "PICK_BOXES=$SAT_FULL" LAUNCH_ID=c-503 2>&1)"
 [[ "$(jq -r .state <<<"$(hubrow "$W1")")" == queued && "$(jq -r .reason <<<"$(hubrow "$W2")")" == "placed: c-503@box-desk" ]] &&
-  grep -qx "claude auto $T $T/briefs/qto-gap.md qto-gap" "$T/launch.log" &&
+  grep -qx "claude auto $T $T/briefs/qto-gap.md qto-gap SPAWN_BOX=box-desk" "$T/launch.log" &&
   grep -q "ask ${W1:0:8} is pinned to sat: box sat at 180% is past its overflow mark" <<<"$out" &&
   [[ "$(pinwait "$W1")" == "pinned to sat: box sat at 180% is past its overflow mark"* ]] &&
   pass "12b. the head pinned to a full sat blocks nothing: the unpinned row behind it is placed, the pinned one stays queued with its WAIT line (SPL-4009)" ||

@@ -123,7 +123,7 @@ for c in "a timeout|exit 124" "a session stopped on a dialog|exit 11" "the same 
   reset; boxes box-b box-a; q "$(row r1 1)" "$(row r2 1)"; how r1@box-b "${c#*|}"; run BEAT=box-b "$LOW"; run BEAT=box-b "$LOW" SPAWN_PLACE_GAP_MIN=0
   [[ "$(sent)" == r1@box-b,r2@box-* && "$(state r1)" == acked ]] && pass "2 ${c%%|*}: it holds its own row only" || fail "2 ${c%%|*}"
 done
-reset; boxes box-b box-a; q "$(row r1 1)" "$(row r2 1 claude:hand-box-b-y)" "$(row r3 1)"; how r1@box-b 'exit 124'; run; run
+reset; boxes box-b box-a; q "$(row r1 1 claude:hand-box-b-x)" "$(row r2 1 claude:hand-box-b-y)" "$(row r3 1)"; how r1@box-b 'exit 124'; run; run
 is "2 its box has not answered: a row pinned to it waits, the row behind goes to the other box" "r1@box-b,r3@box-a"
 said "2 and the pinned row's wait line says why" $'^r2\t.*it goes to box-b, which has not answered since a start there whose result is not known' asks/.place.wait
 run BEAT=box-b "$LOW" SPAWN_PLACE_GAP_MIN=0
@@ -173,7 +173,7 @@ reset; boxes box-b; q "$(row r1 1)" "$(row r2 1)"; how r1@box-b 'exit 12'; run
 is "4 only the failed box has room: the next row starts there, the failed one waits" "r1@box-b,r2@box-b"
 in_gap "r1@box-b,r2@box-b" SPAWN_PLACE_GAP_MIN=0 && pass "4 and is not sent there again at once" || fail "4 only box"
 reset; boxes box-b box-a; q "$(row r1 1 claude:hand-box-b-x)" "$(row r2 1)"; how r1@box-b 'exit 12'; run
-is "4 a pinned row goes nowhere else, the next row goes" "r1@box-b,r2@box-b"
+is "4 a pinned row goes nowhere else, the next row goes to the other box (SPL-9956)" "r1@box-b,r2@box-a"
 said "4 its wait line says so" $'^r1\t.*its start failed on box-b \\(exit 12\\), the box it goes to' asks/.place.wait
 reset; boxes box-b box-a; q "$(row r1 1)" "$(row r2 1)"; how r1@box-b 'exit 12'; run STUCK=r1; run STUCK=r1 SPAWN_PLACE_GAP_MIN=0
 [[ "$(sent)" == "r1@box-b,r2@box-b" && "$(state r1)" == acked ]] && pass "4 its claim is still held at the hub: it is not started a second time, the next row goes" || fail "4 claim"

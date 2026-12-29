@@ -21,8 +21,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/nowindow-procs.inc.sh" || return 1
 # or the processes cannot be read (no pane at all proves nothing either).
 nwa_look() {
   local root="${LANE_PROC_ROOT:-/proc}"
-  local panes procs pid cli name file id up btime hz age signs stand=""
-  local -a st=() pids=()
+  local panes procs pid cli name file id up btime hz ticks age signs stand=""
+  local -a pids=()
   local -A at=() known=() cliof=() idof=() tmp=() fake=()
   panes="$(nwc_panes)" && [[ -n "$panes" ]] || return 1
   procs="$(nwa_procs "$root")" || return 1
@@ -39,22 +39,21 @@ nwa_look() {
   while read -r pid id; do [[ "$id" != 1 || -z "${tmp[$pid]:-}" ]] || fake[$pid]="a test"; done < <(spool_proc_env_get "$root" SPOOL_TEST "${pids[@]}")
   while read -r pid id; do [[ "$id" != 1 || -n "${idof[$pid]:-}" ]] || fake[$pid]="the login probe"; done < <(spool_proc_env_get "$root" SPL_LOGIN_PROBE "${pids[@]}")
   btime="$(awk '$1 == "btime" { print $2 }' "$root/stat")" hz="$(getconf CLK_TCK)"
-  age="$(cut -d. -f1 "$root/uptime" 2>/dev/null)"
   for pid in "${pids[@]}"; do
     up="$(awk '/^PPid:/ { print $2; exit }' "$root/$pid/status" 2>/dev/null)"
     [[ -n "$up" && -z "${at[$pid]:-}" ]] && ! nwc_under_pane "$root" "$up" known || continue
-    read -r -a st < <(sed 's/^.*) //' "$root/$pid/stat" 2>/dev/null)
-    [[ "${st[19]:-}" =~ ^[0-9]+$ ]] || continue  # it ended meanwhile
+    read -r ticks age < <(_lane_proc_age "$root" "$pid")
+    [[ "$ticks" != - ]] || continue  # it ended meanwhile
     signs=""
     if [[ -n "${fake[$pid]:-}" ]]; then  # an age that cannot be read excuses nothing
-      if [[ "$age" =~ ^[0-9]+$ ]] && (( age - st[19] / hz <= 3600 )); then stand+=" $pid"; continue; fi
+      if [[ "$age" != - ]] && (( age <= LANE_STANDIN_MAX_S )); then stand+=" $pid"; continue; fi
       signs=", carries the signs of ${fake[$pid]} but has run for more than 60 minutes"
     fi
     cli="${cliof[$pid]}"
     case "$cli" in antigravity) cli=agy ;; vibe | vibe-rs | Vibe-CLI) cli=mistral ;; esac
     id="${idof[$pid]:-}"
-    printf '%s:%s\tpid %s, %s, %s, user %s, started %s%s%s\n' "$pid" "${st[19]}" "$pid" "$cli" "${id:+agent id }${id:-no agent id}" \
-      "$(stat -c %U "$root/$pid" 2>/dev/null)" "$(date -u -d "@$(( btime + st[19] / hz ))" +%FT%TZ)" \
+    printf '%s:%s\tpid %s, %s, %s, user %s, started %s%s%s\n' "$pid" "$ticks" "$pid" "$cli" "${id:+agent id }${id:-no agent id}" \
+      "$(stat -c %U "$root/$pid" 2>/dev/null)" "$(date -u -d "@$(( btime + ticks / hz ))" +%FT%TZ)" \
       "$(! grep -qE 'docker|containerd|kubepods|libpod|lxc' "$root/$pid/cgroup" 2>/dev/null || echo ', in a container')" "$signs"
   done
   [[ -z "$stand" ]] || echo "INFO stand-ins of a test or login probes, not alerted: pid$stand" >&2

@@ -1678,27 +1678,37 @@ spl_spawn_place_seat_take() {  # HOLDER ROWS WHY
 
 # 2a. The class of a hold line WHY, from a fixed list: the one part of a hold
 # the #alerts post may carry (a hold line can name a slug, a brief or a box).
+# The class also sets the minutes (spl_spawn_place_alarm_min_r), so a line no
+# pattern knows alarms as "other". The first match wins: a line that quotes
+# another (PRIO-01 first, a full box and the pick without it, a list of boxes)
+# comes before the one it quotes. A new hold line needs its case in
+# spl-spawn-place-hold-class.tst.sh, which feeds the lines as the code writes them.
 spl_spawn_place_hold_class() {  # WHY
   case "$1" in
-    "held: waiting on "*) echo "After: prerequisite" ;;
+    "held: waiting on "*|"on "*": held: waiting on "*) echo "After: prerequisite" ;;
     "PRIO-01 first: "*) echo "PRIO-01 first" ;;  # SPL-9930: before the rest, its line names slugs
     "topic "*" paused by "*) echo "paused" ;;
-    *"no reply from"*) echo "silent box" ;;
-    *"no box to start"*|*"agy program"*) echo "vendor CLI missing" ;;
+    "work window "*) echo "work window" ;;
+    "held: its brief"*) echo "brief not readable" ;;
+    "this box is full: "*) echo "window ceiling" ;;
+    "its start failed on "*) echo "failed start" ;;
+    *"no reply from"*|"it goes to "*" has not answered"*) echo "silent box" ;;
+    *"no box to start"*|*"agy program"*|*"no "[a-z]*" CLI"*) echo "vendor CLI missing" ;;
     *"it was queued on"*) echo "brief on another box" ;;
     *"agy "*quota*) echo "agy quota" ;;
-    *weekly*) echo "weekly quota" ;;
-    *"agent windows"*) echo "window ceiling" ;;
+    *" weekly "*) echo "weekly quota" ;;  # with its spaces: a slug may hold the word
     *CORDONED*) echo "box cordoned" ;;
-    *"never runs on"*|*"WORKSPACE "*" never runs here"*) echo "workspace box rule" ;;
+    *"could not read the lane map"*) echo "lane map unread" ;;
+    *"never runs on"*|*"WORKSPACE "*" never runs here"*|*"its brief is kept off "*) echo "workspace box rule" ;;
     *"HW THROTTLE"*) echo "hardware load" ;;
-    *"per-box limits"*|*": box "*" MEM "*|*": box "*" LIMITS "*) echo "box limits" ;;
+    *"per-box limits"*|*": box "*" MEM "*|*": box "*" LIMITS "*|*"takes none: MEM "*|*"takes none: LIMITS "*) echo "box limits" ;;
+    *"agent windows "[0-9]*|*"WINDOWS at the ceiling"*|*"AGENTS "*">= the ceiling"*|*"its sample names "*"the ceiling is"*) echo "window ceiling" ;;
     *"disk headroom"*|*DISK*) echo "disk" ;;
     *DEGRADED*|*RECOVERING*|*"recovering hold"*) echo "box health" ;;
-    *"has free capacity"*) echo "no free capacity" ;;
-    *"overflow mark"*|*"load mark"*) echo "CPU overflow" ;;
+    *"has free capacity"*|*"NO ROOM ("*|*" in flight to "*) echo "no free capacity" ;;
+    *"overflow mark"*|*"load mark"*|*"over its high mark"*|*"not under its load band"*) echo "CPU overflow" ;;
     *"per-core lane cap"*|*"AT LANE CAP"*) echo "lane cap" ;;
-    *"CI-busy"*) echo "CI cap" ;;
+    *"CI-busy"*|*", AT CAP"*) echo "CI cap" ;;
     *) echo "other" ;;
   esac
 }

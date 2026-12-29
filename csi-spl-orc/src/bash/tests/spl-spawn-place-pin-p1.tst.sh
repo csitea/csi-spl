@@ -43,7 +43,8 @@
 #      start: silent; a priority 1 row that cannot: one alarm that names it and
 #      its cause within 15 min, past the gap of a seat alarm; an After: line
 #      and a pause: silent; capacity 60 min; a quota only when another vendor
-#      can review; the rest 30 min. RED on origin/master c8d6619b14
+#      can review; the rest 30 min. RED on origin/master c8d6619b14. A full
+#      pinned box on the line the real hold writes: RED on 09cdb900b3
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -273,7 +274,30 @@ fresh; al "$(rows "$(ar $A1 1 claude:paused-p1 90)")" PAUSED=$TP; quiet "a prior
 fresh; al "$(rows "$(ar $A1 1 claude:lane-p1 90)")"; quiet "a priority 1 row with no hold"
 fresh; held $A1 "pinned to x: box x DISK / 97%: not picked"; al "$(rows "$(ar $A1 1 claude:hand-x-lane-p1 16)")"
 fires "a priority 1 row held by its box's full disk, which holds the queue: it alarms" "cannot start: pinned to x: box x DISK" "cannot start: disk;"
-fresh; held $A1 "pinned to x: box x WINDOWS 40 >= 40, agent windows 40: not picked"; al "$(rows "$(ar $A1 1 claude:hand-x-lane-p1 59)")"; quiet "a priority 1 row on a full pinned box, 59 min"
+# capacity: the hold line spl_spawn_place_pin_hold itself writes, not a copy of it (R7 a-349 W1; every class: spl-spawn-place-hold-class.tst.sh)
+C1="$(ar $A1 1 claude:hand-x-lane-p1 0)"
+full() {  # MIN [CLASS]: the row MIN min in line on the pick of $T/pick, held by the real hold
+  rm -f "$T/alarm" "$T/wait" "$T/asks/".place.*; hold "$(rows "$C1")" ASKS_BOX=x
+  held $A1 "$(sed "s/^[^|]*|//" "$T/wait")"
+  al "$(rows "$(jq -c --argjson m "$1" --arg c "${2:-feature}" '.wait_s = $m * 60 | .class = $c' <<<"$C1")")"
+}
+while IFS='|' read -r n pct mark cls; do
+  fresh; { box x "$pct" "$mark"; box y 60%; } >"$T/pick"
+  full 59; grep -q "pinned to x: box x" "$T/asks/.place.wait" && quiet "a priority 1 row pinned to a box $n, 59 min" || fail "10. $n is not held: $(cat "$T/err")"
+  full 60; fires "... and at 60 min it alarms" "60 min in line, cannot start: pinned to x: box x" "60 min in line, cannot start: $cls;"
+done <<'CAP'
+at its high mark|95%||CPU overflow
+at its window ceiling|50%|  WINDOWS at the ceiling 40 on this box: not picked|window ceiling
+with 40 agents|50%|  AGENTS 40 >= the ceiling 40: not picked|window ceiling
+with no free CPU|50%|  NO ROOM (idle 10% < 20%): not picked|no free capacity
+CAP
+fresh; { box x 95%; box y 60%; } >"$T/pick"; C1="$(jq -c '.priority = 3' <<<"$C1")"
+full 59 ci; quiet "a ci row of priority 3 (it counts as 1) on a full pinned box, 59 min"
+full 61 ci; fires "... and at 61 min it alarms as a priority 1 row" "1 priority 1 row.*61 min in line, cannot start: pinned to x: box x at 95%" "cannot start: CPU overflow;"
+WW=(SPL_WW_HELD=" feature " SPL_WW_NOW="$(date +%s)")
+fresh; al "$(rows "$(ar $A1 1 claude:lane-p1 14)")" "${WW[@]}"; quiet "a priority 1 row its work window holds, 14 min"
+fresh; al "$(rows "$(ar $A1 1 claude:lane-p1 16)")" "${WW[@]}"
+fires "a priority 1 row its work window holds: 15 min" "16 min in line, cannot start: work window feature" "cannot start: work window;"
 
 fresh; held $S2 "no reply from y since 10:00"; al "$(rows "$(seat 31)")"
 fires "CONTROL a seat on a silent box alarms after 30 min" "cccccccc \(claude:s-reviewer\), 31 min in line: no reply from y" "held by: silent box;"

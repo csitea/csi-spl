@@ -701,12 +701,12 @@ routes of 2.3: the operator path through the Cloud SQL proxy as the env's
 project service account (like `do_spl_tenant_member_remove`), one
 transaction, every value a psql variable, `DRY_RUN=1` by default. The desks
 it trusts are cnf `env.box.auth_replicator.trust` (`source`, `replicas`),
-set per env (prd: the owner's three boxes, poll 884e6c2e); each must be a
+set per env (prd: the owner's three boxes, poll 884e6c2e, and a member's PC, 3.1); each must be a
 live pin of the workspace, and another live source is refused. `TRUST_BY`
 is the owner's or an admin's `HUM-<n>`, the audit actor.
 
 A box id that may not stand in this public repo is written there as a
-placeholder, `box-hidden-NN` (prd: the source and one replica). The action
+placeholder, `box-hidden-NN` (prd: the source and two replicas). The action
 maps it through the private overlay of SPL-1874
 (`csi-spl-doc/doc/md/private-overlay.md`), section `boxes:`, one
 `  box-hidden-NN: <desk id>` line per placeholder. An unmapped placeholder,
@@ -733,6 +733,107 @@ The first source tick after step 1 publishes; each replica takes it within
 `every_min`, and a renewal on any box reaches the others the same way.
 The ssh copy of the home box's login (`SPOOL_LOGIN_PEERS`) stays until the
 owner drops it.
+
+### 3.1 A member's PC the owner trusts (SPL-9889)
+
+The same two cron rows on one more box, no new program. `box-hidden-03` is
+that box in the prd trust list. It is in the workspace through `spool join`
+(`~/.spool`), so it has a pinned key but no desk directory, no box.env and no
+checkout; the steps make those three. Steps 1 to 7 and 9 to 11 run in ONE
+shell on the PC, as its agent user (cnf
+`env.steps.060-gcp-vm-satellite.box_agent_user`, with sudo). Step 8 runs on
+the box that runs the trust. None of this was run on such a PC yet.
+
+1. What the PC has: `t1`, one box id, one `box-<id>.key`. Stop if the key ends
+   in `.key.enc` (sealed), or `/var/spool-hub/box.env` or `/opt/csi/csi-spl`
+   exists.
+   ```bash
+   J=<OS user that ran the join>; H="$(getent passwd "$J" | cut -d: -f6)"; BOX="$(sudo bash -c '. "$1"; echo "$SPOOL_BOX_ID"' _ "$H/.spool/env")"; sudo grep SPOOL_TENANT= "$H/.spool/env"; echo "box $BOX"; sudo ls "$H/.spool/keys"; ls -d /var/spool-hub/box.env /opt/csi/csi-spl
+   ```
+2. The programs, on the PATH a cron job has. Every line must be a path; `yq`
+   is the mikefarah v4 one; `go` at least the version of the api `go.mod`
+   (a Go under the member's `~/.local/go`: `sudo cp -a "$H/.local/go" /usr/local/go`).
+   ```bash
+   for p in git jq yq python3 flock crontab tmux; do PATH=/usr/local/bin:/usr/bin:/bin command -v $p || echo "MISSING $p"; done; ls /usr/local/go/bin/go ~/.local/bin/claude
+   ```
+3. The checkout and the state directory, owned by the agent user.
+   ```bash
+   sudo install -d -o "$(id -un)" -g "$(id -gn)" /opt/csi /var/csi/csi-spl /var/spool-hub && git clone https://github.com/csitea/csi-spl /opt/csi/csi-spl && cd /opt/csi/csi-spl/csi-spl-orc
+   ```
+4. box.env; no secret is in it. `SPOOL_LOGIN_RENEW=0`: this box never holds
+   the renewal token (2.6).
+   ```bash
+   printf '%s\n' "SPOOL_BOX_TAG=$BOX" "SPOOL_DESK_BOX=$BOX" "SPOOL_AGENT_USER=$(id -un)" SPOOL_FLEET_ENV=prd SPOOL_FLEET_TENANT=t1 BOX_CRONS_ROLES=login-replica SPOOL_LOGIN_RENEW=0 >/var/spool-hub/box.env; cat /var/spool-hub/box.env
+   ```
+5. The desk directory: a copy of the box's signing key, readable by the agent
+   user only, never printed. The X25519 key is not copied: step 6 makes one.
+   Not `do_spl_desk_up`: it starts a second `hub-run` for the box.
+   ```bash
+   D="$HOME/.local/share/csi-spl/cloud/prd/desk/t1/$BOX"; (umask 077; mkdir -p "$D/keys" "$D/spool/.hub"; sudo cat "$H/.spool/keys/box-$BOX.key" >"$D/keys/box-$BOX.key"); ls -l "$D/keys"
+   ```
+6. One real run BEFORE the trust: it builds the spool (minutes, once), makes
+   the box's own X25519 key and asks the hub, which hands an untrusted box
+   nothing. Proof that key, box id and hub fit: `nothing to do: the hub answers
+   untrusted`. (A dry run makes no key and ends in `no desk identity`.)
+   ```bash
+   DRY_RUN=0 ./run -a do_spl_auth_replicator
+   ```
+7. The Claude login already there: `none`, or the label `AUTH_REPLICA_OP=list`
+   shows for the stored copy. Any other label is refused in step 9: with every
+   Claude closed, move `~/.claude/.credentials.json` away and delete
+   `oauthAccount` from `~/.claude.json`, both. One of the two is not enough.
+   ```bash
+   bash src/bash/scripts/agent-login-cred.sh acct
+   ```
+8. On the trust box, with the owner's go: the overlay line
+   `  box-hidden-03: <desk id>` under `boxes:`, then the plan, the same with
+   `DRY_RUN=0`, and the list. Proof: one `trusted | <desk> | replica` line.
+   ```bash
+   ENV=prd AUTH_REPLICA_OP=trust TRUST_BY=HUM-<n> ./run -a do_spl_auth_replica_trust
+   ```
+9. The first fetch. The first run says `registered this box's desk key` and
+   `not yet: the hub answers stale_key`; run it again after the source's
+   recheck (up to 15 min): `copied acct-...; the claude -p proof is ok`.
+   ```bash
+   AUTH_REPLICA_FORCE=1 DRY_RUN=0 ./run -a do_spl_auth_replicator
+   ```
+10. The two rows, and only these: without `BOX_CRONS_ONLY` every row with no
+    role is installed too (58 rows, n=1). So never run
+    `do_spl_box_login_provision` here without `BOX_PROV_INSTALL=0`. The plan
+    shows two `+` lines; then again with `DRY_RUN=0`.
+    ```bash
+    BOX_CRONS_ONLY=auth-replica-pub,auth-replicator ./run -a do_install_box_crons
+    ```
+11. The proof, 35 min later: a fetch by the cron, `ok`, and `false` (no
+    renewal token).
+    ```bash
+    tail -n 5 /var/csi/csi-spl/auth-replica/replicator.log; bash src/bash/scripts/agent-login-cred.sh probe; jq '.claudeAiOauth | has("refreshToken")' ~/.claude/.credentials.json
+    ```
+12. The way back. First on the trust box `AUTH_REPLICA_OP=revoke
+    AUTH_REPLICA_BOX=<desk id>` (section 3), and the placeholder out of the
+    cnf: a later trust run renews a revoked box that is still listed. Then on
+    the PC; the login it held works until its access token expires.
+    ```bash
+    BOX_CRONS_ACTION=remove BOX_CRONS_ONLY=auth-replica-pub,auth-replicator DRY_RUN=0 ./run -a do_install_box_crons && rm -rf -- "$D" && rm -f ~/.claude/.credentials.json*
+    ```
+
+What to know:
+
+- **Off for days:** the access token has expired and there is no renewal
+  token, so its Claude asks for a sign-in. Nobody signs in: the first tick
+  after the start fetches at once (2.5), within 5 min while the hub is reached.
+- **Nobody runs `/login` there.** A sign-in on any trusted box is a sign-in
+  claim (2.8): it replaces the hub's copy for the whole fleet.
+- **The owner switches to another account:** the PC refuses the new one, as it
+  has no `claude_trusted_accounts`; step 7 (both files), then the next fetch.
+  Do not give it an overlay with that section alone: `do_spl_cloud_cnf` then
+  fails on the unmapped `ws-hidden-NN` and the replicator stops.
+- **The box joins again with a new key:** repeat step 5.
+- **An overlay without the new line** stops only `AUTH_REPLICA_OP=trust`
+  (FATAL, before any call). No cron row runs it; publish and fetch never read
+  the list, and a box trusted before keeps its role.
+- **No tmux session on the PC:** the login is installed, but the resume (2.7)
+  logs `did NOT run` at each tick; there is no seat to restart.
 
 ## 4. Edge cases (SPL-8157)
 

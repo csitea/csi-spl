@@ -111,7 +111,7 @@ var cascadeTables = concat(
 		"delivery_live_acks", "demo_bans", "embed_customers", "embed_visitors", "fallback_deliveries",
 		"flow_events", "flow_watches", "message_answers", "message_kind_changes", "message_labels",
 		"message_moderation", "message_period_counts", "message_reactions", "message_revisions",
-		"message_tag_stamps", "messages", "topic_free_requests", "topic_head_parts", "topic_head_tenants",
+		"message_tag_stamps", "messages", "topic_box_pins", "topic_free_requests", "topic_head_parts", "topic_head_tenants",
 		"topic_heads", "topic_labels", "topic_loop_runs", "topic_loops", "topic_pause_issues", "topic_pauses",
 		"topic_priorities", "topic_tag_links", "topic_tag_stamps", "topic_tags"),
 	cascade("issues, tasks, projects and the calendar",

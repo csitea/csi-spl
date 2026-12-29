@@ -25,6 +25,7 @@ var stampTables = []string{
 	"rbac_roles", "read_marks", "tenant_member_roles", "tenant_memberships", "topic_priorities",
 	"topic_pauses",                  // rdb 0297, spec 179 B1
 	"topic_loops",                   // rdb 0301, spec 182 L1
+	"topic_box_pins",                // rdb 0448, spec 164 D1
 	"topic_tags", "topic_tag_links", // rdb 0328, spec 196 T1
 	"channel_loops", "channel_loop_state", // rdb 0338, spec 182 C1
 	"topic_labels", "message_labels", // rdb 0361, spec 187 S11

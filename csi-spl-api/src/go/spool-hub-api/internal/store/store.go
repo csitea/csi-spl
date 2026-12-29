@@ -391,5 +391,9 @@ type Store interface {
 	// rdb 0246, spec 164 3.4).
 	ChannelBoxPins
 
+	// The boxes a discussion is pinned to; nil = its channel's pins
+	// (topic_box_pins.go, rdb 0448, spec 164 11.2).
+	TopicBoxPins
+
 	Close()
 }

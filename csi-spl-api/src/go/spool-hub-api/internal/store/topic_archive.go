@@ -281,6 +281,9 @@ func (s *Memory) DeleteTopic(_ context.Context, tenant, msgID, ownTask, by strin
 	}
 	set.Followed = s.followLocked(tenant, set.TaskIDs, IssueFollowDelete, by, at)
 	s.dropTopicTagsLocked(tenant, set.TaskIDs)
+	for _, task := range set.TaskIDs {
+		delete(s.topicBoxPins, [2]string{tenant, task})
+	}
 	for _, id := range set.MsgIDs {
 		k := [2]string{tenant, id}
 		delete(s.messages, k)

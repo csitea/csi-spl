@@ -181,6 +181,9 @@ func (s *Postgres) DeleteTopic(ctx context.Context, tenant, msgID, ownTask, by s
 		if err = dropTopicTagsTx(ctx, tx, tenant, set.TaskIDs); err != nil {
 			return err
 		}
+		if err = dropTopicBoxPinsTx(ctx, tx, tenant, set.TaskIDs); err != nil { // spec 164 11.2
+			return err
+		}
 		_, err = tx.Exec(ctx, `DELETE FROM messages WHERE tenant_id = $1 AND msg_id = ANY($2::uuid[])`, tenant, set.MsgIDs)
 		return err
 	})

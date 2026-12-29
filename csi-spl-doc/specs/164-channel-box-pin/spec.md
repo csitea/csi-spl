@@ -1,7 +1,7 @@
 # 164 Channel Box Pin: Pin a Channel to Chosen Boxes (Default: Any Box of the Fleet)
 
-Version: v1.4.2 (2026-12-28).
-Status: **Draft v1.3**, rows B1 (SPL-4438), B2 (SPL-4866), B3 (SPL-4899), B4 (SPL-5559) and B6 (SPL-5560) built, B5, B7 and B8 planned; section 11 (discussion pins, rows D1..D6, SPL-9040) planned (Placement slug `c003-channel-box-pin-spec`, Issue SPL-4171, Epic SPL-2398).
+Version: v1.4.3 (2026-12-30).
+Status: **Draft v1.3**, rows B1 (SPL-4438), B2 (SPL-4866), B3 (SPL-4899), B4 (SPL-5559) and B6 (SPL-5560) built, B5, B7 and B8 planned; section 11 (discussion pins, SPL-9040): row D1 (SPL-9335) built, D2..D6 planned (Placement slug `c003-channel-box-pin-spec`, Issue SPL-4171, Epic SPL-2398).
 Class: feature.
 Kind: specs_and_docs.
 
@@ -326,7 +326,7 @@ Decided in this spec, no owner question (each can be reversed by a later spec):
 
 Owner HUM-10, prd t1 topic `5457039c-2f2a-4ceb-b71a-b5c388fb3b2d`, msg `7fa8874d` (2026-12-22 13:34:55Z), verbatim: *"add the right click and pin to box for a discussion"*.
 
-Status: **Planned**. No row of this section is built. Every `file:line` below was read on origin/master `b0ae8d6e5` (2026-12-23); a build row re-reads them before it edits.
+Status: row D1 (table and store, SPL-9335) is built, D2..D6 are **Planned**; no route, reader or screen uses the table yet. Every `file:line` below was read on origin/master `b0ae8d6e5` (2026-12-23); a build row re-reads them before it edits.
 
 ### 11.1 What a Discussion Pin Is
 - A discussion (a topic: `(tenant_id, task_id)`, where `task_id` is the topic's id, the `parent_task_id` of every message in it) may carry its own list of boxes, apart from its channel's (section 3).
@@ -340,10 +340,10 @@ Status: **Planned**. No row of this section is built. Every `file:line` below wa
 - **Channel pins do not change**: the routes, refusals and readers of sections 3 to 6 stay as built.
 
 ### 11.2 Data Model (row D1)
-A new forward-only migration, `rdb/<next>_topic_box_pins.sql`; the number is claimed with `cd csi-spl-orc && DRY_RUN=0 ./run -a do_rdb_migration_next` when D1 is built (the head on `b0ae8d6e5` is `rdb/0413_fleet_asks_brief_priority.sql`).
+A forward-only migration, built as `rdb/0448_topic_box_pins.sql` (SPL-9335).
 
 ```sql
--- <next>_topic_box_pins.sql: discussion-level box pins (spec 164 section 11, SPL-9040).
+-- 0448_topic_box_pins.sql: discussion-level box pins (spec 164 section 11, SPL-9040).
 -- No row for a topic = the channel's pins (section 3.3).
 CREATE TABLE IF NOT EXISTS topic_box_pins (
     tenant_id  text        NOT NULL REFERENCES tenants (tenant_id) ON DELETE CASCADE,
@@ -358,6 +358,8 @@ CREATE INDEX IF NOT EXISTS topic_box_pins_box ON topic_box_pins (tenant_id, box_
 -- RLS: tenant_scope + operator_scope + FORCE, the block of section 3.1.
 -- change_stamp trigger (rdb 0103), as topic_pauses (rdb 0297): a pin moves the
 -- tenant's stamp, so a stamped topic-list read never answers 304 with the old badge.
+-- GRANT SELECT to spool_workspace_counter (rdb 0414), as rdb 0423: without it the
+-- workspace delete's count refuses every workspace.
 ```
 
 - **No foreign key to a topic**: there is no topics table; `topic_heads` is a trigger projection of `messages` (rdb 0144). `topic_pauses` (`rdb/0297_topic_pauses.sql`) and `topic_priorities` (rdb 0214) are keyed the same way, with no topic foreign key.
@@ -367,8 +369,9 @@ CREATE INDEX IF NOT EXISTS topic_box_pins_box ON topic_box_pins (tenant_id, box_
   SetTopicBoxPins(ctx context.Context, tenant, taskID string, boxes []string, by string) error  // [] clears
   ListTopicBoxPins(ctx context.Context, tenant string, taskIDs []string) (map[string][]string, error) // the list badge
   ```
-- **Spec 169 channel move**: one `internal/channelmove/catalogue.go` line, class `Rewritten` like `channel_box_pins` (`catalogue.go:164`): a pin names the source workspace's boxes, so it is not carried. The table has no channel column, so its set is `task_id = ANY(@tasks)`, as `topic_pauses` (`catalogue.go:186`). If `TestChannelCopyRulesMatchCatalogue` (`store/channel_copy_apply_postgres_test.go:465`) asks for a copy rule too, D1 adds it.
-- **Topic delete**: the path that deletes a topic's other per-topic rows deletes these too; D1 finds it (`git grep -n topic_pauses -- csi-spl-api` lists every reader of the sibling table) and a test proves a deleted topic leaves no `topic_box_pins` row.
+- **Spec 169 channel move**: one `internal/channelmove/catalogue.go` line, class `Rewritten` like `channel_box_pins` (`catalogue.go:164`): a pin names the source workspace's boxes, so it is not carried. The table has no channel column, so its `Refs` is `task_id = ANY(@tasks)`, the predicate of `topic_pauses`. No foreign key cascades the rows, so the move deletes them itself (`mvPrepare` in `store/topic_box_pins.go`); the P7 proof counts any left in the source. A copy carries none: only a `Moved` table needs a copy rule.
+- **Topic delete**: the path that deletes a topic's other per-topic rows deletes these too: `DeleteTopic` (`store/topic_archive_postgres.go`, `store/topic_archive.go`), and `TestTopicBoxPinsStore` proves a deleted topic leaves no `topic_box_pins` row. `DeleteChannel`, a merge and the retention sweep leave the rows of the topics they end, as they leave `topic_priorities` and `topic_pauses`; no reader reaches them.
+- **Two writers**: `SetTopicBoxPins` replaces the list under a per-topic advisory lock, so two sets started together leave one list, never the union (`TestTopicBoxPinsTwoWriters`).
 
 ### 11.3 Hub: One Effective-Pins Helper (rows D2, D3)
 - **D3, the readers**: a new `s.boxPinsFor(ctx, tenant, channel, task)` in `hub/channels.go` answers the effective list of 11.1 and replaces `s.channelBoxPins` wherever a reader has the topic. On `b0ae8d6e5` the readers are (`git grep -n 'channelBoxPins(\|channelBoxAllowed(\|channelBoxRefusal(' -- csi-spl-api | grep -v _test`):
@@ -412,7 +415,7 @@ Each row is one small lane with its own issue. Files are disjoint across rows; e
 
 | Row | Status | Kind | What | Files (only these) | Needs | Tests and red control |
 |---|---|---|---|---|---|---|
-| **D1** | Planned | complex_coding | Table and store | `rdb/<next>_topic_box_pins.sql`<br>`store/store.go`<br>`store/topic_box_pins.go`<br>`store/memory.go`<br>`store/topic_box_pins_test.go`<br>`store/crosstenant_test.go` (the per-tenant seed)<br>`internal/channelmove/catalogue.go` (one `Rewritten` line)<br>the topic delete path's file (11.2) | none (no owner answer changes the table) | `TestTopicBoxPinsStore`, `TestRLSTopicBoxPins`, `TestRLSCoversEveryTenantTable`, `TestCrossTenantEveryTable`, on PostgreSQL (`PRE_PUSH_TIER=full`).<br>**Red**: pins written in tenant A, read through the runtime login in A's scope -> the same rows, in B's scope -> 0; a box with no `pins` row -> FK error; a deleted topic keeps a row; `[]` leaves a row. |
+| **D1** | Built (SPL-9335) | complex_coding | Table and store | `rdb/0448_topic_box_pins.sql`<br>`store/store.go`<br>`store/topic_box_pins.go`<br>`store/memory.go`<br>`store/topic_box_pins_test.go`<br>`store/crosstenant_test.go` (the per-tenant seed)<br>`internal/channelmove/catalogue.go` (one `Rewritten` line)<br>`store/topic_archive_postgres.go`, `store/topic_archive.go` (topic delete, 11.2)<br>`internal/workspacedel/catalogue.go`, `store/rls_test.go`, `store/change_stamp_test.go` (the gates' table lists) | none (no owner answer changes the table) | `TestTopicBoxPinsStore`, `TestRLSTopicBoxPins`, `TestRLSCoversEveryTenantTable`, `TestCrossTenantEveryTable`, on PostgreSQL (`PRE_PUSH_TIER=full`).<br>**Red**: pins written in tenant A, read through the runtime login in A's scope -> the same rows, in B's scope -> 0; a box with no `pins` row -> FK error; a deleted topic keeps a row; `[]` leaves a row. |
 | **D2** | Planned | complex_coding | Hub REST routes, list field | `hub/topic_box_pins.go`<br>`hub/topic_box_pins_test.go`<br>`hub/server.go` (route lines)<br>`hub/openapi.json`<br>the topic-list view file(s) that add `box_pins` | D1 on master; QD1 and QD2 answered | `TestTopicBoxPinsAPI`.<br>**Red**: a member without `TenantSettings` -> 403, not 200; a topic the caller cannot read -> 404; an unknown or revoked box -> 400; a topic list row without `box_pins`; the QD1 / QD2 refusal as answered. |
 | **D3** | Planned | complex_coding | Hub enforcement: `boxPinsFor` at every reader of 11.3 | `hub/channels.go`<br>`hub/ws.go`<br>`hub/dispatch.go`<br>`hub/fallback.go`<br>`hub/box_archive.go`<br>`hub/tail_count_door.go`<br>`hub/topic_box_pins_route_test.go` | D2 on master | `TestRouteTopicBoxPin`, `TestSendTopicBoxPin`, `TestDispatchTopicBoxPin`, `TestRecvTopicBoxPin`, `TestFallbackTopicBoxPin`, `TestAgentInTopicBoxPin`; every B3 test stays green (channel pins unchanged).<br>**Red**: a topic pinned to box-y in an unpinned channel is queued for a box-x member; a reply in that topic from box-x is accepted; a row queued for box-x before the topic pin reaches it; a fallback picks box-x; a topic-pin lookup error delivers or allows; a topic with no rows in a pinned channel stops obeying the channel's list. |
 | **D4** | Planned | simple_coding | Box read `--topic` | `api/cmd/spool/channel_pins.go`<br>`api/cmd/spool/channel_pins_test.go`<br>`api/internal/action/channel_pins.go`<br>`hub/box_channel_pins.go`<br>`hub/box_channel_pins_test.go`<br>`hub/box_lane.go` (one dispatch line) | D3 on master | `TestBoxTopicPins`, `TestChannelPinsCLI`.<br>**Red**: a box of tenant B reads tenant A's topic pins; the CLI exits 0 on no hub or on an unknown topic; the answer is the topic's rows, not the effective list. |
@@ -463,5 +466,6 @@ Decided here, no owner question (a later spec may reverse each):
 | v1.4.0 | Section 11, discussion pins (SPL-9040, owner HUM-10 msg `7fa8874d`: "add the right click and pin to box for a discussion"): a topic's own box list and its effective list over the channel's, table `topic_box_pins`, one hub helper at every reader, `PUT /v1/topics/{task_id}/box-pins`, `spool channel-pins --topic`, the placer after B5, the WUI right-click / long-press / card-menu item, dialog and badge; build rows D1..D6, all planned; owner questions QD1 and QD2 in one form. The change log is now section 12. |
 | v1.4.1 | Bug SPL-9880: a post in a channel pinned to one box reached no agent while the role lease was held on another box (the pin dropped the holder's box, the lease dropped the role agent on the listed one). 5.1 says the order: pins first, then leases (`pinnedMembers` in `hub/channels.go`, `narrow` in `hub/role_group.go`). |
 | v1.4.2 | Section 5.5 item 6 (SPL-9384): the workspace of the lane's discussion on the hub counts beside the brief's words; an unknown one is kept off every box with a list; the answer travels with a remote spawn, and a standing reviewer seat gets no such round. |
+| v1.4.3 | Row D1 built (SPL-9335): `rdb/0448_topic_box_pins.sql`, `store/topic_box_pins.go`. **As built**, beyond the plan: the table grants `spool_workspace_counter` SELECT (rdb 0414), the channel move deletes the moved topics' rows itself (no foreign key to a topic), a set takes a per-topic lock, and the workspace-delete, RLS and change-stamp table lists name the table. |
 
-<!-- version: 1.4.1 · updated: 2026-12-28 -->
+<!-- version: 1.4.3 · updated: 2026-12-30 -->

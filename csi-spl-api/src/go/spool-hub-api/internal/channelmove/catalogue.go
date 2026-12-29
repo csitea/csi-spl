@@ -165,6 +165,8 @@ var rewrittenTables = []Entry{
 		Reason: "spec 196 2.2 (rdb 0328): not carried as it is, its tag_id is a <SRC> tag; the topic_tag_stamps part relinks each slug of the topics and their messages (spec 212 3.3, rdb 0423) to <DST>'s tag (made when missing), keeping each link's kind and source, and deletes the <SRC> links, pruning unused tags; a doc's links (section 9, rdb 0383) are relinked by the workspace_doc part, and the <SRC> doc's and entry's delete triggers drop theirs"},
 	{Table: "channel_box_pins", Class: Rewritten, Refs: `channel_id = @channel`,
 		Reason: "spec 164 B1 (rdb 0246): not carried, its boxes are <SRC> pins; the <DST> channel starts unpinned (any box, 164 3.3) and the <SRC> rows go with the channel's delete (FK cascade)"},
+	{Table: "topic_box_pins", Class: Rewritten, Refs: `task_id = ANY(@tasks)`,
+		Reason: "spec 164 D1 (rdb 0448): not carried, its boxes are <SRC> pins; the moved topics start with no pin of their own and the <SRC> rows are deleted by the move (store/topic_box_pins.go; no FK to a topic)"},
 	{Table: "scheduled_tasks", Class: Rewritten, Refs: `@channel = ANY(scope_where) OR (action_kind = 'move' AND action_spec->>'channel' = @channel) OR ` +
 		search.ChannelTermSQL("scope_query", "@channel"),
 		Reason: "spec 187 8.1 (rdb 0331, 0333): not carried; the moved channel's id is removed from a staying task's scope_where and from a move action's target, its in: terms from scope_query (SPL-6692), and a task left with no channel, or limited to it by its query, is paused (channel_moved)"},

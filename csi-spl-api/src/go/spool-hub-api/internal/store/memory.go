@@ -120,6 +120,9 @@ type Memory struct {
 	// channel_box_pins.go (rdb 0246, spec 164 B1): (tenant, channel) -> its
 	// sorted boxes, nil until the first pin; guarded by mu
 	chBoxPins map[[2]string][]string
+	// topic_box_pins.go (rdb 0448, spec 164 D1): (tenant, task) -> its
+	// sorted boxes, nil until the first pin; guarded by mu
+	topicBoxPins map[[2]string][]string
 	// channel_invites.go (rdb 0231, spec 025 section 11): pending channel
 	// rows of an invited address -> added_by, nil until the first add; guarded by mu
 	chInvites map[memChannelInviteKey]string

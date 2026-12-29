@@ -161,6 +161,9 @@ func seedTenantAll(t *testing.T, pg *Postgres) crossSeed {
 	if err := pg.SetChannelBoxPins(ctx, s.tenant, s.channelID, []string{"box-a"}, "HUM-1"); err != nil { // channel_box_pins (rdb 0246)
 		t.Fatal(err)
 	}
+	if err := pg.SetTopicBoxPins(ctx, s.tenant, s.taskID, []string{"box-a"}, "HUM-1"); err != nil { // topic_box_pins (rdb 0448)
+		t.Fatal(err)
+	}
 	hum, err := pg.Admit(ctx, Identity{Provider: "google", Subject: "sub-" + s.tenant, Email: s.tenant + "@example.com", Name: "FirstName LastName"},
 		s.tenant, AdmitPolicy{BootstrapOwner: true}, now) // tenant_memberships
 	if err != nil {

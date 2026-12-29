@@ -475,7 +475,9 @@ automatically".
   never does by itself and only a decision names.
 - **Every issue under an epic** (SPL-2354, spec 135): `ENV=prd TENANT_ID=<ws>
   DESK_AGENT=<id> ./run -a do_spl_issue_epic_backfill` (csi-spl-orc) plans
-  the epic of each orphan level-2 issue (its spec's epic, else one new
+  the epic of each orphan level-2 issue (the epic of the spec its
+  description names, or, when it names none, its `attr_anchor`, read by one
+  issue get; an issue whose get fails is left out of the run; else one new
   `Spec NNN - <heading>` epic, else an `Area: ...` epic) and links it with
   `DRY_RUN=0`, in batches of `ISSUE_BACKFILL_LIMIT`, open issues first. A
   link the hub answers with an archived `epic_closed` (SPL-1729: an open
@@ -483,4 +485,4 @@ automatically".
   stays closed. `ISSUE_BACKFILL_CMD=verify` fails on an orphan left, a second
   epic for one spec, or a written link (`tried.tsv`) that did not land.
 
-<!-- version: 0.10.0 · updated: 2026-12-03 · last-edit: 2026-12-03T12:40:00Z -->
+<!-- version: 0.10.1 · updated: 2026-12-29 · last-edit: 2026-12-29T05:00:00Z -->

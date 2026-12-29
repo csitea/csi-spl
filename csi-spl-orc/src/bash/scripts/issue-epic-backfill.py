@@ -9,7 +9,8 @@ An orphan is a live level-2 issue with no epic and no parent. Its epic, in
 this order:
   spec      its description names a spec folder <doc>/specs/NNN-... (the
             restart card's "- spec:" line first, else the first mention)
-            and that spec has an epic: that epic.
+            and that spec has an epic: that epic. When the description names
+            none, its attr_anchor is looked in the same way (SPL-9355).
   spec-new  the spec has no epic: ONE new epic per spec, titled from the
             spec's own heading, "Spec NNN - <heading>" (the title
             do_spl_spec_import_issues matches).
@@ -29,8 +30,11 @@ A new epic whose planned issues are all closed is created closed (done when
 any is done, else diss), so a closed issue linked to it closes nothing.
 Within an epic, open issues are linked before closed ones.
 
-  plan    --list L --specs DIR --out-dir D  writes D/epics.tsv, D/links.tsv
-          and prints the summary.
+  needs   --list L --specs DIR  prints the orphans whose description names no
+          spec: a list row carries no field, so the caller gets each of them.
+  plan    --list L --specs DIR --gets G --out-dir D  writes D/epics.tsv,
+          D/links.tsv and prints the summary. G holds those gets, one JSON
+          line each; an issue that is not in it is left out, not guessed.
   verify  --list L --specs DIR [--landed F]...  exit 1 when an orphan is
           left, two live epics share a title (a second epic for one spec), or
           a link an apply wrote (F: its tried.tsv, "<issue> TAB <epic>") did
@@ -216,12 +220,37 @@ def num(key) -> int:
         return 0
 
 
-def _groups(rows: list, tree: dict, root: str) -> tuple:
+def load_gets(path: str) -> dict:
+    """key -> attr_anchor, from the issue gets of the `needs` keys."""
+    out = {}
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        res = json.loads(line).get("result") if line.startswith("{") else None
+        row = (res.get("issue") or res) if isinstance(res, dict) else {}
+        if row.get("key"):
+            out[row["key"]] = row.get("attr_anchor") or ""
+    return out
+
+
+def needs(rows: list, tree: dict, root: str) -> list:
+    return [
+        r["key"]
+        for r in rows
+        if is_orphan(r) and not spec_of(r.get("description") or "", root, tree)[0]
+    ]
+
+
+def _groups(rows: list, tree: dict, root: str, anchors: dict) -> tuple:
     groups, notes = {}, []
     for r in sorted((r for r in rows if is_orphan(r)), key=lambda r: num(r["key"])):
         d, note = spec_of(r.get("description") or "", root, tree)
+        if not d and r["key"] not in anchors:
+            notes.append((r["key"], "its issue get failed: left out, run again"))
+            continue
+        if not d:
+            d, why = spec_of(anchors[r["key"]], root, tree)
+            note = "" if d else note or why
         if note:
-            notes.append((r["key"], note))
+            notes.append((r["key"], note + " (grouped by area)"))
         if d:
             g = groups.setdefault(
                 "spec:" + d, {"label": d, "rows": [], "title": spec_title(tree[d])}
@@ -235,7 +264,7 @@ def _groups(rows: list, tree: dict, root: str) -> tuple:
     return groups, notes
 
 
-def plan(rows: list, tree: dict, root: str) -> dict:
+def plan(rows: list, tree: dict, root: str, anchors: dict) -> dict:
     epics = sorted(
         (r for r in rows if is_epic(r) and not r.get("parent")),
         key=lambda e: num(e["key"]),
@@ -248,7 +277,7 @@ def plan(rows: list, tree: dict, root: str) -> dict:
     for r in rows:
         if r.get("epic") and r.get("status") not in CLOSED:
             open_kids[r["epic"]] = open_kids.get(r["epic"], 0) + 1
-    groups, notes = _groups(rows, tree, root)
+    groups, notes = _groups(rows, tree, root, anchors)
     named = [g["label"] for k, g in groups.items() if k.startswith("spec:")]
     assigned = (
         SII._assign_epics({"specs": [tree[d] for d in named]}, epics) if named else {}
@@ -321,8 +350,15 @@ def write_tsv(path: Path, rows: list) -> None:
             f.write("\t".join(one_line(c) for c in r) + "\n")
 
 
+def cmd_needs(a) -> int:
+    for key in needs(load_rows(a.list), spec_tree(Path(a.specs)), a.root):
+        print(key)
+    return 0
+
+
 def cmd_plan(a) -> int:
-    p = plan(load_rows(a.list), spec_tree(Path(a.specs)), a.root)
+    rows, tree = load_rows(a.list), spec_tree(Path(a.specs))
+    p = plan(rows, tree, a.root, load_gets(a.gets))
     out = Path(a.out_dir)
     write_tsv(out / "epics.tsv", p["epics"])
     write_tsv(out / "links.tsv", p["links"])
@@ -341,7 +377,7 @@ def cmd_plan(a) -> int:
         for area, keys in sorted(p["areas"].items()):
             print(f"- {AREA_NAMES[area]} ({len(keys)}): {' '.join(keys)}")
     for key, note in p["notes"]:
-        print(f"note {key}: {note} (grouped by area)")
+        print(f"note {key}: {note}")
     for key in p["closes"]:
         print(
             f"closes {key}: an open epic with no open issue gets only closed ones; "
@@ -391,7 +427,7 @@ def cmd_verify(a) -> int:
 def main(argv: list) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("plan", "verify"):
+    for name in ("needs", "plan", "verify"):
         s = sub.add_parser(name)
         s.add_argument("--list", required=True)
         s.add_argument("--specs", required=True)
@@ -399,13 +435,14 @@ def main(argv: list) -> int:
         s.add_argument("--tenant", default="")
         if name == "plan":
             s.add_argument("--out-dir", required=True)
-        else:
+            s.add_argument("--gets", required=True)
+        elif name == "verify":
             s.add_argument("--landed", action="append")
     a = p.parse_args(argv)
     if not a.root:
         base = Path(a.specs).resolve()
         a.root = f"{base.parent.name}/{base.name}"
-    return cmd_plan(a) if a.cmd == "plan" else cmd_verify(a)
+    return {"needs": cmd_needs, "plan": cmd_plan, "verify": cmd_verify}[a.cmd](a)
 
 
 if __name__ == "__main__":

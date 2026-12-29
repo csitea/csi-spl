@@ -7,7 +7,9 @@
 # @description level-2 issue with no epic and no parent; done issues are
 # @description linked too, their status untouched. Its epic, in this order:
 # @description the epic of the spec folder its description names
-# @description (csi-spl-doc/specs/NNN-...), else ONE new 'Spec NNN - <heading>'
+# @description (csi-spl-doc/specs/NNN-...), or, when it names none, its
+# @description attr_anchor field (one issue get each, SPL-9355; a failed get
+# @description leaves the issue out of the run), else ONE new 'Spec NNN - <heading>'
 # @description epic per spec, else an 'Area: <name> - issues with no spec'
 # @description epic (title scope, unanswered blocker, owner answer, the repo
 # @description dir it names most, other). A spec is never guessed. The rules
@@ -76,7 +78,8 @@ do_spl_issue_epic_backfill() {
   fi
   dir="${ISSUE_PLAN_DIR:-${SPL_STATE_DIR}/epic-backfill/${TENANT_ID}-$(date -u +%Y%m%dT%H%M%SZ)}"
   (umask 077; mkdir -p "$dir") || { rm -f "$all"; return 1; }
-  if (umask 077; python3 "$py" plan --list "$all" --specs "$specs" --tenant "$TENANT_ID" --out-dir "$dir" >"$dir/plan.md"); then
+  if (umask 077; spl_epic_backfill_gets "$py" "$all" "$specs" "$dir/gets.jsonl" &&
+    python3 "$py" plan --list "$all" --gets "$dir/gets.jsonl" --specs "$specs" --tenant "$TENANT_ID" --out-dir "$dir" >"$dir/plan.md"); then
     cat "$dir/plan.md"
     if (( dry )); then
       do_log "OK DRY_RUN nothing was written. PLAN $dir"
@@ -88,6 +91,17 @@ do_spl_issue_epic_backfill() {
   fi
   rm -f "$all"
   return $rc
+}
+
+# spl_epic_backfill_gets PY LIST SPECS OUT: the issue get of every orphan whose
+# description names no spec, one JSON line each (a list row has no attr_anchor).
+spl_epic_backfill_gets() {
+  local key keys
+  keys="$(python3 "$1" needs --list "$2" --specs "$3")" || return 1
+  : >"$4" || return 1
+  for key in $keys; do
+    spl_desk_issue_run get --ref "$key" </dev/null >>"$4" || do_log "WARN $key: its issue get failed: left out of the plan" >&2
+  done
 }
 
 # spl_epic_backfill_create DIR ID: create the planned epic ID (epics.tsv) with

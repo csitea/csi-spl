@@ -25,16 +25,17 @@ printf '# Spec 102: Beta thing\n' >"$T/csi-spl-doc/specs/102-beta/spec.md"
 printf '# 103 Gamma thing\n' >"$T/csi-spl-doc/specs/103-gamma/spec.md"
 printf '# Delta thing\n' >"$T/csi-spl-doc/specs/104-delta/spec.md"
 
-# seed FILE ROW...: ROW is key|kind|level|status|epic|parent|labels|title|description
+# seed FILE ROW...: ROW is key|kind|level|status|epic|parent|labels|title|description[|attr_anchor]
 seed() {
   local f="$1"; shift
   python3 - "$f" "$@" <<'PY'
 import json, sys
 rows = []
 for spec in sys.argv[2:]:
-    k, kind, lvl, st, ep, par, lab, title, desc = spec.split("|")
+    k, kind, lvl, st, ep, par, lab, title, desc, anchor = (spec + "|").split("|")[:10]
     rows.append({"key": k, "kind": kind, "level": int(lvl), "status": st, "epic": ep, "parent": par,
                  "labels": [x for x in lab.split(",") if x], "title": title, "description": desc.replace("\\n", "\n"),
+                 "attr_anchor": anchor or "to be defined",
                  "discussions": [{"task_id": "0f8fad5b-d9cb-469f-a165-7086772895%02d" % int(k.split("-")[1])}]})
 json.dump({"rows": rows, "next": 100}, open(sys.argv[1], "w"))
 PY
@@ -75,7 +76,11 @@ by = {r["key"]: r for r in live}
 CLOSED = ("done", "diss")
 def save(): json.dump(st, open(os.environ["FAKE_STATE"], "w"))
 if op == "list":
-    print(json.dumps({"issues": [r for r in live if r["status"] == flags.get("status")], "next_cursor": ""}))
+    print(json.dumps({"issues": [{k: v for k, v in r.items() if k != "attr_anchor"} for r in live if r["status"] == flags.get("status")], "next_cursor": ""}))
+elif op == "get":
+    if flags["ref"] == os.environ.get("FAKE_GET_FAIL") or flags["ref"] not in by:
+        print("not_found", file=sys.stderr); sys.exit(1)
+    print(json.dumps({"issue": by[flags["ref"]]}))
 elif op == "create":
     k = "SPL-%d" % st["next"]; st["next"] += 1
     r = {"key": k, "kind": flags.get("kind", "issue"), "level": 1 if flags.get("kind") == "epic" else 2,
@@ -225,6 +230,23 @@ mkdir -p "$T/state/dev/epic-backfill" && rm -rf "$T/state/dev/epic-backfill/t1-r
 KEEP_PLAN=1 run ISSUE_BACKFILL_CMD=verify ISSUE_PLAN_DIR=
 [[ $RC -ne 0 ]] && grep -q '^links not landed: SPL-2->SPL-1(not live)$' "$T/o" &&
   pass "verify with no ISSUE_PLAN_DIR reads every run of the workspace" || fail "verify default runs (rc=$RC): $(cat "$T/o")"
+
+# SPL-9355 (spec 135 14.5): the list carries no field; an issue whose description
+# names no spec is read by get and its attr_anchor is looked in
+seed "$T/state.json" "SPL-1|epic|1|wip|||epic|Spec 101 - Alpha thing|" \
+  "SPL-2|issue|2|wip||||fix(orc, SPL-2): two|no spec here|epic SPL-1, spec $SPEC/101-alpha" \
+  "SPL-3|issue|2|wip||||fix(orc, SPL-3): three|no spec here" \
+  "SPL-4|issue|2|wip||||lane four|- spec: $SPEC/102-beta|$SPEC/101-alpha" \
+  "SPL-5|issue|2|wip||||fix(orc, SPL-5): five|no spec here|$SPEC/999-gone"
+run
+links=$(cut -f1,3,4 "$T/plan/links.tsv" | tr '\t\n' ': ')
+[[ $RC -eq 0 && "$links" == "SPL-2:SPL-1:spec SPL-4:new:1:spec-new SPL-3:new:2:area-new SPL-5:new:2:area-new " ]] &&
+  [[ "$(grep -c '|get|' "$T/issue.log")" == 3 ]] && ! grep -q '|get|.*|SPL-4|' "$T/issue.log" && grep -q 'SPL-5: names csi-spl-doc/specs/999-gone' "$T/o" &&
+  pass "a spec only in attr_anchor gives its epic, not an area; unset or not in the tree: area; a description's spec wins and costs no get" ||
+  fail "anchor (rc=$RC) '$links': $(cat "$T/o") / $(cat "$T/issue.log")"
+run FAKE_GET_FAIL=SPL-2 DRY_RUN=0
+[[ $RC -eq 0 ]] && ! grep -qE '\|update\|.*\|SPL-2\|' "$T/issue.log" && [[ "$(grep -c '|update|' "$T/issue.log")" == 3 ]] && grep -q '^note SPL-2: .*left out' "$T/o" &&
+  pass "a failed get leaves its issue out of the run, never under a guessed area" || fail "get failed (rc=$RC): $(cat "$T/o") / $(cat "$T/issue.log")"
 
 # e2e and bad input
 run TENANT_ID=e2e DRY_RUN=0

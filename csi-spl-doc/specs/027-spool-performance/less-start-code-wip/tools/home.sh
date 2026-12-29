@@ -1,0 +1,4 @@
+#!/bin/bash
+cd /tmp/claude-1004/s/468006579506/scratchpad; export P=/ SEL='.spool-shell nav.sidebar a'
+for i in 1 2 3; do VISITS=first N=2 ARMS=plain=/tmp/claude-1004/s/468006579506/scratchpad/dist/x-plain,lazyhyd=/tmp/claude-1004/s/468006579506/scratchpad/dist/x-lazyhyd,group=/tmp/claude-1004/s/468006579506/scratchpad/dist/x-group ./tr.sh /tmp/claude-1004/s/468006579506/scratchpad/m$i.json >/tmp/claude-1004/s/468006579506/scratchpad/m.txt 2>&1; VISITS=repeat N=2 ARMS=plain=/tmp/claude-1004/s/468006579506/scratchpad/dist/x-plain,lazyhyd=/tmp/claude-1004/s/468006579506/scratchpad/dist/x-lazyhyd,group=/tmp/claude-1004/s/468006579506/scratchpad/dist/x-group ./tr.sh /tmp/claude-1004/s/468006579506/scratchpad/n$i.json >/tmp/claude-1004/s/468006579506/scratchpad/n.txt 2>&1; done
+python3 sum.py m1.json m2.json m3.json n1.json n2.json n3.json; tail -3 m.txt n.txt | cut -c1-200

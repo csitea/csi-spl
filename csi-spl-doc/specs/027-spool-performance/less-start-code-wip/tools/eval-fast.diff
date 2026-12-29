@@ -1,0 +1,13 @@
+diff --git a/csi-spl-wui/nuxt.config.ts b/csi-spl-wui/nuxt.config.ts
+index a30a7c27e0..67e013d4d2 100644
+--- a/csi-spl-wui/nuxt.config.ts
++++ b/csi-spl-wui/nuxt.config.ts
+@@ -1005,7 +1005,7 @@ export default defineNuxtConfig({
+       : {},
+     prerender: {
+       crawlLinks: false,
+-      routes: [
++      routes: process.env.EVAL_FAST ? ["/", "/login", "/channel/alerts", "/channel/general"] : [
+         ...PRERENDER_PAGES.flatMap((p) =>
+           I18N_LOCALES.map((l) => (l.code === DEFAULT_LOCALE ? p : `/${l.code}${p === "/" ? "" : p}`)),
+         ),

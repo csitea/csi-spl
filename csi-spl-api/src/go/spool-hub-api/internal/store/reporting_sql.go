@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -133,6 +134,9 @@ type ReportingSQLResult struct {
 	Columns   []ReportingSQLColumn
 	Rows      [][]*string
 	Truncated bool
+	// HumanScoped: the plan read a table of reportingSQLHumanOpen, set
+	// also when the run then failed (SPL-9928 W1: its audit is masked).
+	HumanScoped bool
 }
 
 // ReportingSQLAudit is one rdb 0203 row.
@@ -143,6 +147,41 @@ type ReportingSQLAudit struct {
 	Rows                 int
 	Truncated            bool
 	Error, ClientIP      string
+	HumanScoped          bool // the run read a per-human table (ReportingSQLResult.HumanScoped)
+}
+
+// ReportingSQLMaskedQuery is the query text the audit keeps of a run that
+// names or reads a table of reportingSQLHumanOpen (SPL-9928 W1).
+const ReportingSQLMaskedQuery = "[masked: the query names or reads a table that belongs to one human (SPL-9928)]"
+
+// Sensitive: the run read a per-human table, or its text names one (any
+// case, quoted or schema-qualified; a refused or failed text can still
+// hold the owner's literals). HUM-10 rule 42924894: finance data is for
+// him alone, by id, so another admin of the workspace, who reads
+// sql_query_audit through the tab, must not learn its text or its size.
+func (a ReportingSQLAudit) Sensitive() bool {
+	if a.HumanScoped {
+		return true
+	}
+	q := strings.ToLower(a.Query)
+	for _, rel := range reportingSQLHumanOpen {
+		if strings.Contains(q, rel) {
+			return true
+		}
+	}
+	return false
+}
+
+// Masked is the audit row of a Sensitive run: the human, the time and the
+// outcome (the error's code, never its text) only; any other run's row
+// is returned as it is.
+func (a ReportingSQLAudit) Masked() ReportingSQLAudit {
+	if !a.Sensitive() {
+		return a
+	}
+	code, _, _ := strings.Cut(a.Error, ":")
+	a.Query, a.Error, a.Rows, a.Truncated, a.Duration, a.HumanScoped = ReportingSQLMaskedQuery, code, 0, false, 0, true
+	return a
 }
 
 // ReportingSQLStore is the store side of POST /v1/reporting/sql; only the
@@ -162,14 +201,16 @@ var reportingSQLBudget = ReportingSQLTimeout
 // session's, "" for none), read only.
 func (s *Postgres) RunReportingSQL(ctx context.Context, tenant, human, query string) (ReportingSQLResult, error) {
 	var out ReportingSQLResult
+	scoped := false
 	err := s.reportingSQLTx(ctx, tenant, human, func(tx pgx.Tx) error {
-		if err := reportingSQLPlanCheck(ctx, tx, query); err != nil {
+		var err error
+		if scoped, err = reportingSQLPlanCheck(ctx, tx, query); err != nil {
 			return err
 		}
-		var err error
 		out, err = reportingSQLFetch(ctx, tx, query)
 		return err
 	})
+	out.HumanScoped = scoped
 	return out, reportingSQLErr(err)
 }
 
@@ -218,21 +259,46 @@ func reportingSQLErr(err error) error {
 }
 
 // reportingSQLPlanCheck reads EXPLAIN's plan of query and refuses a relation
-// or a function the tab does not open.
-func reportingSQLPlanCheck(ctx context.Context, tx pgx.Tx, query string) error {
+// or a function the tab does not open; scoped says the plan reads a table
+// of reportingSQLHumanOpen (through a view or a CTE too), refused or not.
+func reportingSQLPlanCheck(ctx context.Context, tx pgx.Tx, query string) (scoped bool, err error) {
 	var raw []byte
 	if err := tx.QueryRow(ctx, "EXPLAIN (VERBOSE, FORMAT JSON) "+query, pgx.QueryExecModeExec).Scan(&raw); err != nil {
-		return err
+		return false, err
 	}
 	var plan any
 	if err := json.Unmarshal(raw, &plan); err != nil {
-		return err
+		return false, err
 	}
+	scoped = planReadsHumanOpen(plan)
 	open, err := reportingSQLRelations(ctx, tx)
 	if err != nil {
-		return err
+		return scoped, err
 	}
-	return planWalk(plan, open)
+	return scoped, planWalk(plan, open)
+}
+
+// planReadsHumanOpen: some node of the plan reads a reportingSQLHumanOpen
+// table.
+func planReadsHumanOpen(v any) bool {
+	switch x := v.(type) {
+	case []any:
+		for _, e := range x {
+			if planReadsHumanOpen(e) {
+				return true
+			}
+		}
+	case map[string]any:
+		if rel, ok := x["Relation Name"].(string); ok && slices.Contains(reportingSQLHumanOpen, rel) {
+			return true
+		}
+		for _, e := range x {
+			if planReadsHumanOpen(e) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // reportingSQLRelations is the set of relations the tab may read, read
@@ -468,7 +534,9 @@ func reportingSQLTypes(ctx context.Context, tx pgx.Tx, cols []ReportingSQLColumn
 }
 
 // AuditReportingSQL writes one rdb 0203 row in the workspace's own scope.
+// A Sensitive run's row is Masked here too, whoever the caller.
 func (s *Postgres) AuditReportingSQL(ctx context.Context, a ReportingSQLAudit) error {
+	a = a.Masked()
 	q, e, ip := clip(a.Query, ReportingSQLMaxQuery), clip(a.Error, 2000), clip(a.ClientIP, 64)
 	_, err := s.execTenant(ctx, a.Tenant, `INSERT INTO sql_query_audit
 		(audit_id, tenant_id, human_id, query_text, executed_at, duration_ms, row_count, truncated, error_message, client_ip)

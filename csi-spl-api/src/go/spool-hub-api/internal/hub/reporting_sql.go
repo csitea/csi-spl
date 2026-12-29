@@ -350,11 +350,15 @@ func (s *Server) handleReportingSQL(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		res, err = rs.RunReportingSQL(r.Context(), t.ID, a.HumanID, run)
 	}
-	audit.Duration, audit.Rows, audit.Truncated = time.Since(start), len(res.Rows), res.Truncated
+	audit.Duration, audit.Rows, audit.Truncated, audit.HumanScoped = time.Since(start), len(res.Rows), res.Truncated, res.HumanScoped
 	if err != nil {
 		status, code, detail := reportingSQLError(err)
 		audit.Error = code + ": " + detail
-		s.answerReportingSQL(w, r, rs, audit, func() { writeErrCause(w, status, code, detail, err) })
+		cause := err
+		if audit.Sensitive() { // Postgres's message can echo the owner's literals into the 5xx log (SPL-9928)
+			cause = errors.New(code)
+		}
+		s.answerReportingSQL(w, r, rs, audit, func() { writeErrCause(w, status, code, detail, cause) })
 		return
 	}
 	s.answerReportingSQL(w, r, rs, audit, func() {
@@ -373,6 +377,7 @@ func (s *Server) refuseReportingSQL(w http.ResponseWriter, r *http.Request, rs s
 		}
 		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, reportingSQLMaxBody)).Decode(&req)
 		a.Query, a.Error = req.Query, "admin_required"
+		a = a.Masked()
 		if err := rs.AuditReportingSQL(r.Context(), a); err != nil {
 			s.o.Log.Error().Err(err).Str("tenant", a.Tenant).Str("by", a.Human).Msg("reporting.sql audit of a refusal failed")
 		}
@@ -381,8 +386,10 @@ func (s *Server) refuseReportingSQL(w http.ResponseWriter, r *http.Request, rs s
 }
 
 // answerReportingSQL writes the audit row, then the answer; no audit row,
-// no answer (500).
+// no answer (500). A run that names or reads a per-human table is audited
+// and logged Masked: the human, the time and the outcome only (SPL-9928).
 func (s *Server) answerReportingSQL(w http.ResponseWriter, r *http.Request, rs store.ReportingSQLStore, a store.ReportingSQLAudit, answer func()) {
+	a = a.Masked()
 	if err := rs.AuditReportingSQL(r.Context(), a); err != nil {
 		writeErrCause(w, http.StatusInternalServerError, "audit_failed", "the query was not audited, so its result is withheld", err)
 		return

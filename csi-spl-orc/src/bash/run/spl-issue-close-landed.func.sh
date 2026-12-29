@@ -441,9 +441,11 @@ spl_icl_apply() {
   (( failed == 0 ))
 }
 
-# spl_icl_move KEY SHAS SUBJECT WUI: the audit comment, then status done.
+# spl_icl_move KEY SHAS SUBJECT WUI: the trace of a gated issue, the audit
+# comment, then status done. An issue that was not read gets none of them.
 spl_icl_move() {
   local key="$1" shas="$2" subject="$3" wui="$4" body s lines="" ans
+  spl_icl_trace "$key" "$shas" || return 1
   if [[ -n "${ICL_WS:-}" ]]; then
     for s in ${shas//,/ }; do lines+="- $(wr_field "$ICL_WS_ROW" 2) ${s:0:12}"$'\n'; done
     body="Landed on $(wr_field "$ICL_WS_ROW" 2) ${ICL_WS_REF#origin/}, so done, by do_spl_issue_close_landed.
@@ -470,23 +472,40 @@ Reopen it if it is not done: the same commit never closes it again."
   spl_icl_keep_epic "$key" "$ans"
 }
 
-# spl_icl_done KEY SHAS -> the hub's answer to the move to done. An issue with
-# a Definition of Done block (SPL-8208) first gets its Traceability line from
-# the landed sha(s). A move the hub refuses for a line with no evidence
-# (dod_incomplete) returns 4 after one comment naming the lines: the issue
-# waits for the lane's evidence (do_spl_issue_dod DOD_CLOSE=1), not a retry.
-spl_icl_done() {
-  local key="$1" shas="$2" cur new err ans rc=0 s list=""
-  declare -F spl_issue_dod_desc >/dev/null || source "$PROJ_PATH/src/bash/run/spl-issue-dod.func.sh"
-  for s in ${shas//,/ }; do list+="${list:+, }${s:0:12}"; done
-  cur="$(mktemp)"; new="$(mktemp)"; err="$(mktemp)"
-  if spl_issue_dod_desc "$key" >"$cur" 2>/dev/null &&
-     python3 "$PROJ_PATH/src/bash/scripts/issue-dod.py" fill "$cur" --if-block \
-       "trace=$list cites $key, landed on ${ICL_WS_REF:-origin/master} (do_spl_issue_close_landed)" >"$new" &&
-     ! cmp -s "$cur" "$new"; then
-    spl_desk_issue_run update --ref "$key" --description-file "$new" >/dev/null ||
-      do_log "WARN $key: its Traceability line was not written"
+# spl_icl_trace KEY SHAS: an issue gated by its Definition of Done (SPL-8208: a
+# dod_* field is set, or its description has the block; spec 135 section 14.4)
+# gets the landed sha(s) in dod_trace, and in the block's Traceability line
+# where there is a block. An ungated issue gets no write. 1 = the issue was not
+# read. A `spool` older than --dod-trace refuses the flag: the line goes alone.
+spl_icl_trace() {
+  local key="$1" shas="$2" cur new vals s text="" rc=0 dod="$PROJ_PATH/src/bash/scripts/issue-dod.py"
+  local -a up=()
+  declare -F spl_issue_dod_get >/dev/null || source "$PROJ_PATH/src/bash/run/spl-issue-dod.func.sh"
+  for s in ${shas//,/ }; do text+="${text:+, }${s:0:12}"; done
+  text+=" cites $key, landed on ${ICL_WS_REF:-origin/master} (do_spl_issue_close_landed)"
+  cur="$(mktemp)"; new="$(mktemp)"; vals="$(mktemp)"
+  if ! spl_issue_dod_get "$key" "$cur" "$vals" >&2; then
+    rc=1
+  elif [[ -s "$vals" ]] || python3 "$dod" show "$cur" >/dev/null; then
+    python3 "$dod" fill "$cur" --if-block "trace=$text" >"$new" && ! cmp -s "$cur" "$new" && up=(--description-file "$new")
+    if (( ${#up[@]} )) || ! grep -qxF -- "- Traceability complete: $text" "$vals"; then
+      spl_desk_issue_run update --ref "$key" "${up[@]}" --dod-trace "$text" >/dev/null ||
+        { (( ${#up[@]} )) && spl_desk_issue_run update --ref "$key" "${up[@]}" >/dev/null; } ||
+        do_log "WARN $key: its Traceability evidence was not written" >&2
+    fi
   fi
+  rm -f "$cur" "$new" "$vals"
+  return $rc
+}
+
+# spl_icl_done KEY SHAS -> the hub's answer to the move to done. A move the hub
+# refuses for a line with no evidence (dod_incomplete) returns 4 after one
+# comment naming the lines: the issue waits for the lane's evidence
+# (do_spl_issue_dod DOD_CLOSE=1), not a retry.
+spl_icl_done() {
+  local key="$1" shas="$2" err ans rc=0 s list=""
+  for s in ${shas//,/ }; do list+="${list:+, }${s:0:12}"; done
+  err="$(mktemp)"
   ans="$(spl_desk_issue_run update --ref "$key" --status "done" 2>"$err")" || rc=1
   if (( rc )) && grep -q 'dod_incomplete' "$err"; then
     spl_desk_issue_run comment --ref "$key" --body "Landed ($list), but it is NOT done yet: done waits on its Definition of Done (SPL-8208), $(grep -m1 -o 'missing: [^(]*' "$err" | sed 's/ *$//'). Write the evidence and close it: \`ISSUE_REF=$key DOD_AC=.. DOD_REVIEW=.. DOD_GO=.. DOD_CHECKS=.. DOD_DEPLOY_SHA=<sha> DOD_CLOSE=1 DRY_RUN=0 ./run -a do_spl_issue_dod\` (csi-spl-orc)." >/dev/null
@@ -494,7 +513,7 @@ spl_icl_done() {
   elif (( rc )); then
     cat "$err" >&2
   fi
-  rm -f "$cur" "$new" "$err"
+  rm -f "$err"
   (( rc == 0 )) && printf '%s\n' "$ans"
   return $rc
 }

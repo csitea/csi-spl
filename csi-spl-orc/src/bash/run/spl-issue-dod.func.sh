@@ -11,7 +11,9 @@
 # @description closer (do_spl_issue_close_landed) writes the Traceability line
 # @description when the citing commit lands. The doc:
 # @description csi-spl-doc/doc/md/issue-definition-of-done.md. The block
-# @description parse: scripts/issue-dod.py. A line that does not apply says
+# @description parse: scripts/issue-dod.py. What has evidence is read from the
+# @description issue's dod_* fields (SPL-9355, spec 135 section 14.4), from the
+# @description block only when no field is set. A line that does not apply says
 # @description why, `n/a (docs-only push, no deploy)`; a bare n/a is no evidence.
 # @param ISSUE_REF (required) - the issue key, e.g. SPL-12
 # @param DOD_AC (optional) - AC verified: the test output, screenshot or log that proves each acceptance criterion
@@ -43,21 +45,23 @@ do_spl_issue_dod() {
   local dry=1
   [[ "${DRY_RUN:-1}" == 0 ]] && dry=0
   spl_lane_issue_desk "${SPOOL_ROOT:-/var/spool-hub}" 0 || return 1
-  local cur new rc=0
-  cur="$(mktemp)"; new="$(mktemp)"
-  spl_issue_dod_desc "$ISSUE_REF" >"$cur" || { rm -f "$cur" "$new"; return 1; }
-  python3 "$PROJ_PATH/src/bash/scripts/issue-dod.py" fill "$cur" "${sets[@]}" >"$new" || { rm -f "$cur" "$new"; return 1; }
+  local cur new vals rc=0
+  cur="$(mktemp)"; new="$(mktemp)"; vals="$(mktemp)"
+  spl_issue_dod_get "$ISSUE_REF" "$cur" "$vals" || { rm -f "$cur" "$new" "$vals"; return 1; }
+  # only a close, and the fields gate the issue: no block of `pending` is added
+  [[ ${#sets[@]} -eq 0 && -s "$vals" ]] && sets=(--if-block)
+  python3 "$PROJ_PATH/src/bash/scripts/issue-dod.py" fill "$cur" "${sets[@]}" >"$new" || { rm -f "$cur" "$new" "$vals"; return 1; }
   if (( dry )); then
-    python3 "$PROJ_PATH/src/bash/scripts/issue-dod.py" show "$new"
+    python3 "$PROJ_PATH/src/bash/scripts/issue-dod.py" show "$new" || cat "$vals"
     do_log "INFO dry run: nothing written on $ISSUE_REF (DRY_RUN=0 writes)"
-    rm -f "$cur" "$new"; return 0
+    rm -f "$cur" "$new" "$vals"; return 0
   fi
   if ! cmp -s "$cur" "$new"; then
     spl_desk_issue_run update --ref "$ISSUE_REF" --description-file "$new" >/dev/null || rc=1
     (( rc )) || do_log "OK the Definition of Done of $ISSUE_REF written"
   fi
-  (( rc == 0 )) && [[ "${DOD_CLOSE:-0}" == 1 ]] && { spl_issue_dod_close "$ISSUE_REF" "$new" || rc=$?; }
-  rm -f "$cur" "$new"
+  (( rc == 0 )) && [[ "${DOD_CLOSE:-0}" == 1 ]] && { spl_issue_dod_close "$ISSUE_REF" || rc=$?; }
+  rm -f "$cur" "$new" "$vals"
   return $rc
 }
 
@@ -94,18 +98,35 @@ spl_issue_dod_served() {
   return 3
 }
 
-# spl_issue_dod_desc KEY -> the issue's description, from the hub.
-spl_issue_dod_desc() {
+# spl_issue_dod_get KEY DESC_FILE VALUES_FILE: one read of the issue. DESC_FILE
+# gets its description; VALUES_FILE its six dod_* fields as a block (the form
+# issue-dod.py reads, one line each), or nothing when every field is unset.
+# The issue is gated when VALUES_FILE is not empty or DESC_FILE has a block.
+spl_issue_dod_get() {
   local out
   out="$(spl_desk_issue_run get --ref "$1")" || return 1
-  tail -n 1 <<<"$out" | jq -er '(.result.issue // .result) | .description // ""' 2>/dev/null ||
+  out="$(tail -n 1 <<<"$out")"
+  jq -er '(.result.issue // .result) | .description // ""' <<<"$out" >"$2" 2>/dev/null &&
+    jq -r '(.result.issue // .result) as $i
+      | [["dod_ac", "AC verified"], ["dod_review", "Review passed"], ["dod_go", "GO given"],
+         ["dod_checks", "Checks green"], ["dod_trace", "Traceability complete"], ["dod_deploy", "Deployed"]]
+      | map([.[1], ($i[.[0]] // "" | gsub("\\s+"; " ") | ltrimstr(" ") | rtrimstr(" "))])
+      | if all(.[]; .[1] | ascii_downcase | . == "" or . == "to be defined") then empty
+        else "Definition of Done:", (.[] | "- \(.[0]): \(.[1])") end' <<<"$out" >"$3" 2>/dev/null ||
     { do_log "FATAL no description of $1 in the hub answer"; return 1; }
 }
 
-# spl_issue_dod_close KEY DESC_FILE: done when no line is pending, else exit 3.
+# spl_issue_dod_close KEY: done when every value has evidence, else exit 3. It
+# reads the issue again: the hub has just put the written lines in the fields.
 spl_issue_dod_close() {
-  local miss
-  miss="$(python3 "$PROJ_PATH/src/bash/scripts/issue-dod.py" missing "$2" | paste -sd, -)"
+  local miss desc vals rc=0
+  desc="$(mktemp)"; vals="$(mktemp)"
+  spl_issue_dod_get "$1" "$desc" "$vals" || rc=1
+  [[ -s "$vals" ]] || cp "$desc" "$vals"
+  (( rc )) || miss="$(python3 "$PROJ_PATH/src/bash/scripts/issue-dod.py" missing "$vals")" || rc=1
+  rm -f "$desc" "$vals"
+  (( rc == 0 )) || { do_log "WARN $1 stays open: its Definition of Done was not read"; return 1; }
+  miss="$(paste -sd, - <<<"$miss")"
   if [[ -n "$miss" ]]; then
     do_log "WARN $1 stays open: the Definition of Done lines with no evidence: $miss"
     return 3

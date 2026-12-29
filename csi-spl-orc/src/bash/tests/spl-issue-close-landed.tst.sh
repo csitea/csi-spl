@@ -83,7 +83,8 @@ spl_desk_issue_run() {
       SPL-11) echo "{\"result\":{\"issue\":{\"status\":\"todo\"}}}" ;;
       SPL-12) echo "{\"result\":{\"issue\":{\"status\":\"diss\"}}}" ;;
       SPL-25) echo "{\"result\":{\"issue\":{\"status\":\"qas\"}}}" ;;
-      *) echo "FATAL not found"; return 1 ;;
+      *) [[ -z "${GET_404:-}" ]] || { echo "FATAL not found"; return 1; }
+        echo "{\"result\":{\"issue\":{\"description\":\"\"}}}" ;;
     esac
   fi
   return 0
@@ -153,7 +154,7 @@ chk ISSUE_CLOSE_SHAS="$S10 $S11" DRY_RUN=0; rc=$?
 [ "$rc" = 3 ] && grep -qx "SPL-10	closed-by-rule	$S10" "$T/o" && grep -q "^SPL-11	OPEN	todo (reopened after the rule closed it by ${S11B:0:12})" "$T/o" &&
   grep -qx 'SPL-12	diss' "$T/o" &&
   pass "7. the exit check names closed-by-rule, closed by hand and OPEN (reopened), and refuses (3)" || fail "7. check (rc $rc): $(cat "$T/o")"
-chk ISSUE_CLOSE_SHAS="$S16" DRY_RUN=0; rc=$?
+chk ISSUE_CLOSE_SHAS="$S16" GET_404=1 DRY_RUN=0; rc=$?
 [ "$rc" = 1 ] && grep -q '^SPL-16	unknown' "$T/o" && pass "8. a failed hub read is unknown, rc 1, never a pass" || fail "8. unknown (rc $rc): $(cat "$T/o")"
 chk ISSUE_CLOSE_SHAS="$(g log -1 --format=%H --grep='docs never close') $(g log -1 --format=%H --grep='Refs: SPL-15')" DRY_RUN=0; rc=$?
 [ "$rc" = 0 ] && ! grep -q '^hub' "$T/calls.log" && pass "9. commits that name nothing by the rule pass with no hub call" || fail "9. none named (rc $rc): $(cat "$T/o")"
@@ -682,5 +683,70 @@ do_spl_issue_close_landed" in_orc APP_PATH="$R" LIST="$T/list26.json" TENANT_ID=
   [ "$(row SPL-42)" = moved ] && [ ! -e "$T/desc-SPL-42" ] && [ "$(cat "$ST26/cursor")" = "$S42" ] &&
   pass "26. SPL-8208: the closer writes the Traceability line, a dod_incomplete refusal is a dod-wait ledger row with a comment (the cursor moves on), no block = no description write" ||
   fail "26. DoD (rc $rc): $(cat "$T/o") // $(cat "$T/calls.log")"
+
+# 27. SPL-9355 (spec 135 section 14.4): the closer reads "is it gated" from the
+# dod_* fields of the get. SPL-43 has no block, only fields: its trace goes out
+# as --dod-trace and it closes (RED before: dod-wait). SPL-44 has every field
+# unset: no write but the move. SPL-45 has a block: the line and the flag.
+# SPL-46: its get fails, so nothing is written on it and the cursor stays.
+S43=$(commit "fix(orc, SPL-43): gated by its fields only")
+commit "fix(orc, SPL-44): not gated" >/dev/null
+S45=$(commit "fix(orc, SPL-45): gated by its block")
+S46=$(commit "fix(orc, SPL-46): its get fails")
+flds27() { # DEFAULT: the six fields as the hub answers them, dod_trace unset
+  printf '"dod_ac":"%s","dod_review":"%s","dod_go":"%s","dod_checks":"%s","dod_trace":"to be defined","dod_deploy":"%s"' "$1" "$1" "$1" "$1" "$1"
+}
+STUBS27='spl_issue_list_fetch() { cat "$LIST"; }
+spl_desk_issue_run() {
+  local op="$1" key="${3:-}" d="${STUB_LOG%/*}"
+  [[ "$op" == moved ]] && { echo "{\"result\":{\"moved\":[]}}"; return 0; }
+  echo "hub $*" >>"$STUB_LOG"
+  if [[ "$op" == get ]]; then
+    case "$key" in
+      SPL-43) printf "{\"result\":{\"issue\":{\"description\":\"x\",%s}}}\n" "$(flds27 "ok 1")" ;;
+      SPL-44) printf "{\"result\":{\"issue\":{\"description\":\"x\",%s}}}\n" "$(flds27 "to be defined")" ;;
+      SPL-45) printf "{\"result\":{\"issue\":{\"description\":\"%s\",%s}}}\n" "$(dod26 "R7 PASS")" "$(flds27 "ok 1")" ;;
+      *) return 1 ;;
+    esac
+    return
+  fi
+  [[ -n "${OLD_SPOOL:-}" && "$*" == *--dod-trace* ]] && return 1
+  [[ "$op" == update && "$*" == *"cites $key"* ]] && : >"$d/traced-$key"
+  [[ "${4:-}" == --description-file ]] && cp "$5" "$d/desc-$key" && : >"$d/traced-$key"
+  if [[ "$key ${4:-}" == "SPL-43 --status" && ! -e "$d/traced-$key" ]]; then
+    echo "FATAL hub refused: dod_incomplete (missing: Traceability complete (SPL-8208))" >&2; return 1
+  fi
+  return 0
+}
+'"$(declare -f dod26 flds27)"
+run27() { # KEYS [VAR=val...]
+  local k="$1" l=""; shift
+  for k in $k; do l+="${l:+,}$(issue "$k" wip issue)"; done
+  printf '{"env":"dev","result":{"next_cursor":"","issues":[%s]}}\n' "$l" >"$T/list27.json"
+  rm -rf "$T/state27" "$T"/desc-SPL-4[3-6] "$T"/traced-*; : >"$T/calls.log"
+  SNIPPET="${STUBS27}
+do_spl_issue_close_landed" in_orc APP_PATH="$R" LIST="$T/list27.json" TENANT_ID=t1 DESK_AGENT=c-684 \
+    ISSUE_CLOSE_REF=master ISSUE_CLOSE_FETCH=0 ISSUE_CLOSE_STATE_DIR="$T/state27" ISSUE_CLOSE_WUI_URL=https://wui.example.com \
+    ISSUE_CLOSE_SINCE="$S42" DRY_RUN=0 "$@" >"$T/o" 2>&1
+}
+run27 "SPL-43 SPL-44 SPL-45"; rc=$?
+[ "$rc" = 0 ] && [ "$(row SPL-43)" = moved ] && [ ! -e "$T/desc-SPL-43" ] &&
+  grep -q "^hub update --ref SPL-43 --dod-trace ${S43:0:12} cites SPL-43, landed on origin/master" "$T/calls.log" &&
+  pass "27. gated only by its fields: the trace goes out as --dod-trace, no description is sent, the issue closes" ||
+  fail "27. fields only (rc $rc): $(cat "$T/o") // $(cat "$T/calls.log")"
+[ "$(row SPL-44)" = moved ] && [ "$(grep '^hub update --ref SPL-44' "$T/calls.log")" = "hub update --ref SPL-44 --status done" ] &&
+  pass "27. every field unset and no block: not gated, the move is its only update" || fail "27. ungated: $(cat "$T/calls.log")"
+[ "$(row SPL-45)" = moved ] && grep -q "^- Traceability complete: ${S45:0:12} cites SPL-45" "$T/desc-SPL-45" &&
+  grep -q "^hub update --ref SPL-45 --description-file .* --dod-trace ${S45:0:12} cites SPL-45" "$T/calls.log" &&
+  pass "27. a block: the line and the field are written in one update" || fail "27. block: $(cat "$T/calls.log")"
+run27 "SPL-43 SPL-45" OLD_SPOOL=1; rc=$?
+[ "$rc" = 0 ] && [ "$(row SPL-43)" = dod-wait ] && [ "$(row SPL-45)" = moved ] && grep -q "^- Traceability complete: ${S45:0:12} cites" "$T/desc-SPL-45" &&
+  pass "27. a spool program without --dod-trace: the block still gets its line and closes; fields only is a dod-wait, as before" ||
+  fail "27. old spool (rc $rc): $(cat "$T/o") // $(cat "$T/calls.log")"
+run27 "SPL-46 SPL-44"; rc=$?
+[ "$rc" -ne 0 ] && [ "$(row SPL-46)" = failed ] && [ "$(row SPL-44)" = moved ] && ! grep -q 'hub [cu].* SPL-46' "$T/calls.log" &&
+  ! grep -q "$S46" "$T/state27/closed.tsv" && [ ! -e "$T/state27/cursor" ] &&
+  pass "27. a get that fails closes nothing: no comment, no update, retried by the next run" ||
+  fail "27. failed get (rc $rc): $(cat "$T/o") // $(cat "$T/calls.log")"
 
 [ "$fails" = 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

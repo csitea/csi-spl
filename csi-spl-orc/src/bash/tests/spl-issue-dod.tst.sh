@@ -16,7 +16,8 @@ STUBS='spl_lane_issue_desk() { :; }
 spl_desk_issue_run() {
   echo "$1 $3 ${4:-}" >>"$STUB_LOG"
   case "$1" in
-    get) python3 -c "import json,sys; print(json.dumps({\"result\":{\"issue\":{\"description\":open(sys.argv[1]).read()}}}))" "$DESC" ;;
+    get) [[ "$(grep -c "^get" "$STUB_LOG")" != "${GET_FAIL:-0}" ]] || return 1
+      python3 -c "import json,sys; print(json.dumps({\"result\":{\"issue\":dict(json.loads(sys.argv[2]), description=open(sys.argv[1]).read())}}))" "$DESC" "${FIELDS:-{\}}" ;;
     update) [[ "${4:-}" == --description-file ]] && cp "$5" "$DESC"; return 0 ;;
   esac
 }
@@ -130,5 +131,42 @@ dod10 '- Deployed: 1a2b' '' '## Definition of Done'; edge10 'markdown heading' '
 dod10 '- Deployed: 1a2b' '' 'Definition of Done: see below'; edge10 'head with text after it is no head' 'noblock'
 dod10 '- Deployed: 1a2b' '' 'Our Definition of Done:'; edge10 'head inside a sentence is no head' 'noblock'
 dod10 '' $'\nlater:\n- Deployed: 1a2b'; edge10 'a line after the block ends is not read' 'Deployed'
+
+# 11. SPL-9355 (spec 135 section 14.4): the dod_* fields of the get are the truth.
+# RED before: DOD_CLOSE=1 read the block only, so it appended a pending one, rc 3
+flds() { # REVIEW TRACE: the six fields as the hub answers them
+  jq -nc --arg r "$1" --arg t "$2" '{dod_ac: "test\nok", dod_review: $r, dod_go: "msg 1", dod_checks: "ci 1", dod_trace: $t, dod_deploy: "lag 0"}'
+}
+printf 'Context / Why: x\n' >"$T/desc"; cp "$T/desc" "$T/before"
+run FIELDS="$(flds PASS 'abc cites SPL-7')" DOD_CLOSE=1 DRY_RUN=0; rc=$?
+[ "$rc" = 0 ] && cmp -s "$T/desc" "$T/before" && [ "$(grep '^update' "$T/calls.log")" = 'update SPL-7 --status' ] &&
+  pass "11. gated only by its fields, all with evidence: closed, no block written" || fail "11. fields only (rc $rc): $(cat "$T/o") // $(cat "$T/desc")"
+run FIELDS="$(flds PASS 'to be defined')" DOD_CLOSE=1 DRY_RUN=0; rc=$?
+[ "$rc" = 3 ] && grep -q 'no evidence: Traceability complete$' "$T/o" && ! grep -q '^update' "$T/calls.log" &&
+  pass "11. a field that reads 'to be defined' is no evidence: rc 3 names only it, no write" || fail "11. unset field (rc $rc): $(cat "$T/o")"
+run FIELDS="$(flds PASS 'to be defined')" DOD_CLOSE=1; rc=$?
+[ "$rc" = 0 ] && grep -qx -- '- AC verified: test ok' "$T/o" && ! grep -q '^update' "$T/calls.log" &&
+  pass "11. a dry run with no block prints the fields' values" || fail "11. dry fields (rc $rc): $(cat "$T/o")"
+
+# 12. a block and a field that differ: the field decides, both ways
+printf 'Definition of Done:\n- AC verified: a\n- Review passed: b\n- GO given: c\n- Checks green: d\n- Traceability complete: e\n- Deployed: f\n' >"$T/desc"
+run FIELDS="$(flds pending e)" DOD_CLOSE=1 DRY_RUN=0; rc=$?
+[ "$rc" = 3 ] && grep -q 'no evidence: Review passed$' "$T/o" && ! grep -q '^update' "$T/calls.log" &&
+  pass "12. the field is pending, the line has evidence: rc 3, no move" || fail "12. field pending (rc $rc): $(cat "$T/o")"
+sed -i 's/passed: b/passed: pending/' "$T/desc"
+run FIELDS="$(flds PASS e)" DOD_CLOSE=1 DRY_RUN=0; rc=$?
+[ "$rc" = 0 ] && grep -q '^update SPL-7 --status' "$T/calls.log" &&
+  pass "12. the field has evidence, the line is pending: closed" || fail "12. line pending (rc $rc): $(cat "$T/o")"
+
+# 13. a get that fails closes nothing: the first one, and the one before the move
+for n in 1 2; do
+  run FIELDS="$(flds PASS e)" GET_FAIL=$n DOD_CLOSE=1 DRY_RUN=0; rc=$?
+  [ "$rc" = 1 ] && ! grep -q -- '--status' "$T/calls.log" && pass "13. get $n fails: rc 1, no move" || fail "13. get $n (rc $rc): $(cat "$T/o")"
+done
+# 14. not gated: DOD_CLOSE=1 still asks for evidence first, as before
+printf 'x\n' >"$T/desc"
+run FIELDS='{"dod_ac":"to be defined"}' DOD_CLOSE=1 DRY_RUN=0; rc=$?
+[ "$rc" = 3 ] && [ "$(grep -c ': pending$' "$T/desc")" = 6 ] && ! grep -q -- '--status' "$T/calls.log" &&
+  pass "14. every field unset and no block: the pending block is written, no move" || fail "14. ungated (rc $rc): $(cat "$T/o")"
 
 [ "$fails" = 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

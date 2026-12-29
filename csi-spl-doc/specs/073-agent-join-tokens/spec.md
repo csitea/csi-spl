@@ -182,7 +182,7 @@ Refusals, each naming the fix (072 ranking rule, measure 3):
 | unknown token | 401 `join_token_invalid` | "ask a tenant admin for a join token in Tenant settings -> Agents" |
 | used | 410 `join_token_used` | same |
 | expired | 410 `join_token_expired` | "(expired at <ts>)" + same |
-| revoked | 410 `join_token_revoked` | same |
+| revoked, or its minter's membership is past `access_until` (SPL-9978) | 410 `join_token_revoked` | same |
 | bound to another box id | 409 `join_token_box_mismatch` | "this token seats <box_id> only" |
 | `for_human` is not a current member | 400 `join_token_member` | "pick a current member in Tenant settings -> Members" |
 | session lacks `agents.join` | 403 | the permission name |

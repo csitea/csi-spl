@@ -25,6 +25,9 @@ type MemberAccess interface {
 	// membership stops granting access. The last-owner and last-admin guards
 	// apply to a set as to a suspension. ErrNotFound: not a member.
 	SetMemberAccessUntil(ctx context.Context, tenant, humanID string, until *time.Time) error
+	// EndedHuman is the human a (provider, subject) identity names when their
+	// membership in tenant is past its access_until, else "" (SPL-9978).
+	EndedHuman(ctx context.Context, tenant, provider, subject string) (string, error)
 }
 
 var (
@@ -78,6 +81,31 @@ func (s *Postgres) hasAccessUntil(ctx context.Context) bool {
 			WHERE attrelid = to_regclass('tenant_memberships') AND attname = 'access_until' AND NOT attisdropped)`).Scan(&ok)
 		return ok, err
 	}, s.now())
+}
+
+func (s *Memory) EndedHuman(_ context.Context, tenant, provider, subject string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.hum.init()
+	id := s.hum.identities[[2]string{provider, subject}]
+	if id == nil || !lapsed(s.hum.members[[2]string{tenant, id.human}].accessUntil, s.now()) {
+		return "", nil
+	}
+	return id.human, nil
+}
+
+func (s *Postgres) EndedHuman(ctx context.Context, tenant, provider, subject string) (hum string, err error) {
+	if !s.hasAccessUntil(ctx) {
+		return "", nil
+	}
+	err = s.queryRowTenant(ctx, tenant, `SELECT m.human_id FROM tenant_memberships m
+		JOIN human_identities i ON i.human_id = m.human_id
+		WHERE m.tenant_id = $1 AND i.provider = $2 AND i.subject = $3 AND m.access_until <= now()`,
+		[]any{tenant, provider, subject}, &hum)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return hum, err
 }
 
 func (s *Memory) SetMemberAccessUntil(_ context.Context, tenant, humanID string, until *time.Time) error {

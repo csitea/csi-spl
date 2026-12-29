@@ -354,6 +354,8 @@ func authOptions(hc *config.Hub, log zerolog.Logger, st store.Store, bs blob.Sto
 		OpenMaxStay: hc.DemoMaxStay, OpenVisitsPerDay: hc.DemoVisitsPerDay, OpenSignupsPerIP: hc.DemoSignupsPerIP},
 		Blob: bs, AvatarErr: func(hum string, err error) {
 			log.Warn().Err(err).Str("human_id", hum).Msg("auth.avatar_not_stored")
+		}, AccessEnded: func(hum, tenant string) {
+			log.Warn().Str("human_id", hum).Str("tenant", tenant).Msg("auth.signin_refused_access_ended")
 		}}
 	// preferred_locale lives on the human (rdb 0017); the default
 	// locale is cnf, validated by LoadHub.

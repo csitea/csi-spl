@@ -137,7 +137,7 @@ type quotaTake struct {
 	limit                int
 }
 
-// quotaLog collects the TakeQuota calls of quotaRecMem / quotaRecPg.
+// quotaLog collects the TakeQuota calls of fakeMemory / quotaRecPg.
 type quotaLog struct {
 	mu    sync.Mutex
 	takes []quotaTake
@@ -155,20 +155,11 @@ func (l *quotaLog) all() []quotaTake {
 	return append([]quotaTake(nil), l.takes...)
 }
 
-// quotaRecMem / quotaRecPg record every TakeQuota; every store call is the
-// wrapped store's.
-type quotaRecMem struct {
-	*store.Memory
-	log *quotaLog
-}
+// quotaRecPg records every TakeQuota; every store call is the wrapped
+// store's (on the memory store: fakeMemory).
 type quotaRecPg struct {
 	*store.Postgres
 	log *quotaLog
-}
-
-func (s quotaRecMem) TakeQuota(ctx context.Context, tenant, member, kind string, window time.Time, limit int) (int, bool, error) {
-	s.log.add(tenant, member, kind, window, limit)
-	return s.Memory.TakeQuota(ctx, tenant, member, kind, window, limit)
 }
 
 func (s quotaRecPg) TakeQuota(ctx context.Context, tenant, member, kind string, window time.Time, limit int) (int, bool, error) {
@@ -187,7 +178,10 @@ func TestDemoQuotaTakes(t *testing.T) {
 		o.DemoAgentTurns, o.DemoPostsPerDay = 7, 333
 		switch s := o.Store.(type) {
 		case *store.Memory:
-			o.Store = quotaRecMem{s, rec}
+			o.Store = &fakeMemory{Memory: s, takeQuota: func(ctx context.Context, tenant, member, kind string, window time.Time, limit int) (int, bool, error) {
+				rec.add(tenant, member, kind, window, limit)
+				return s.TakeQuota(ctx, tenant, member, kind, window, limit)
+			}}
 		case *store.Postgres:
 			o.Store = quotaRecPg{s, rec}
 		}

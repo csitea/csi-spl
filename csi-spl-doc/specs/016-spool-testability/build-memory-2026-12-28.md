@@ -141,6 +141,8 @@ package, because the tests do not compile without them. The first step of that
 issue is to convert some ten fakes and measure again; under 0.5 GB saved, stop.
 A new test that needs a fake should reuse one from today on.
 
+Measured in the real package (SPL-9957, tree `f88e49ab3f`, `hub` changed, `-race` and coverage, n=2, 25 CPUs, `GOMAXPROCS=4`, `-p 2`, 1 GB = 10^9 bytes): ten `*store.Memory` fakes made into one take the anon from 4.86 / 4.71 to 4.10 / 3.92 GB, 0.77 GB less, where the estimate for nine types fewer is 0.72; **no CPU gain was measured**: 210 / 195 seconds before, 233 / 176 after, where the estimate for nine types is 16 seconds less (load 16.7 / 14.9, then 15.6 / 15.8).
+
 ## 6. `check:generate-heap`
 
 - Nothing calls it. `git grep generate-heap origin/master -- .github csi-spl-iac

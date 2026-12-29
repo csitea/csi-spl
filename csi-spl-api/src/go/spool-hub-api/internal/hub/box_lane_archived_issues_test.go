@@ -15,22 +15,23 @@ import (
 	"github.com/csitea/csi-spl/spool-hub-api/internal/uid"
 )
 
-// laneReads counts the issue and prefix reads; fail fails the issue reads.
+// laneReads counts the issue and prefix reads of the memory store st (nil on
+// Postgres); fail fails the issue reads.
 type laneReads struct {
-	*store.Memory
+	st   *store.Memory
 	n    int
 	fail error
 }
 
-func (c *laneReads) GetIssueAnyState(ctx context.Context, w string, n int) (store.Issue, error) {
-	c.n++
-	i, err := c.Memory.GetIssueAnyState(ctx, w, n)
-	return i, errors.Join(c.fail, err)
-}
-
-func (c *laneReads) IssuePrefix(ctx context.Context, w string) (string, error) {
-	c.n++
-	return c.Memory.IssuePrefix(ctx, w)
+func (c *laneReads) fake() *fakeMemory {
+	return &fakeMemory{Memory: c.st, getIssueAnyState: func(ctx context.Context, w string, n int) (store.Issue, error) {
+		c.n++
+		i, err := c.st.GetIssueAnyState(ctx, w, n)
+		return i, errors.Join(c.fail, err)
+	}, issuePrefix: func(ctx context.Context, w string) (string, error) {
+		c.n++
+		return c.st.IssuePrefix(ctx, w)
+	}}
 }
 
 // SPL-9613: one box's open lanes whose own issue is archived; a doubt answers
@@ -40,7 +41,8 @@ func TestFleetLaneArchivedIssues(t *testing.T) {
 	c := &laneReads{}
 	r := newWSLanesRig(t, func(o *hub.Options) {
 		if m, ok := o.Store.(*store.Memory); ok {
-			c.Memory, o.Store = m, c
+			c.st = m
+			o.Store = c.fake()
 		}
 	})
 	ctx, now, is := context.Background(), time.Now().UTC().Truncate(time.Second), r.e.st.(store.Issues)
@@ -92,7 +94,7 @@ func TestFleetLaneArchivedIssues(t *testing.T) {
 	check("box-b", r.opBox, "box-b", "c-940 wip@,")
 	laneAt(t, r.fleetTokensRig, "c-941", "box-b", r.opTopic, gone, now)
 	check("two lanes, one key", r.opBox, "box-b", "c-940 wip@,c-941 wip@,")
-	if c.Memory != nil && c.n != 2*4 { // a frame: 1 key, the prefixes of 3 workspaces with issues
+	if c.st != nil && c.n != 2*4 { // a frame: 1 key, the prefixes of 3 workspaces with issues
 		t.Errorf("two frames: %d reads, want 8", c.n)
 	}
 	newWS := func() string {
@@ -124,11 +126,11 @@ func TestFleetLaneArchivedIssues(t *testing.T) {
 	laneAt(t, r.fleetTokensRig, "c-949", "box-g", r.opTopic, issue(d1, "", "wip", true), now)
 	issue(d2, "", "wip", false)
 	check("a default key two workspaces handed out", r.opBox, "box-f", "")
-	if c.Memory != nil { // on Postgres other tests' workspaces hand out SPL-2 too
+	if c.st != nil { // on Postgres other tests' workspaces hand out SPL-2 too
 		check("a default key one workspace handed out", r.opBox, "box-g", "c-949 wip@,")
 	}
 	c.fail = errors.New("planted read failure")
-	if _, err := r.opBox.c.Lane(ctx, "archived_issues", "main", []byte(`{"agent_box":"box-a"}`)); c.Memory != nil && err == nil {
+	if _, err := r.opBox.c.Lane(ctx, "archived_issues", "main", []byte(`{"agent_box":"box-a"}`)); c.st != nil && err == nil {
 		t.Error("a failed issue read answered a list")
 	}
 }

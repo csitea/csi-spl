@@ -139,7 +139,8 @@ rm "$T/spool/box.env"
 band '{"low":50,"high":75,"boxes":{}}'; is "8. under the band: built" "$(counts)" "7/2"
 
 # 10. the reader: a second fixture, under the names the reader looks for
-stale() { bash -c 'source "$1"; _spool_bin_stale "$2" "$3"' _ "$ORC/src/bash/features/spawn-agents/lib/spool-env.inc.sh" "$1" "$2" 2>&1; echo "rc=$?"; }
+# the suite exports SPOOL_BIN_STALE_WARN=0 (SPL-2911); the WARN is what case 10 reads
+stale() { SPOOL_BIN_STALE_WARN=1 bash -c 'source "$1"; _spool_bin_stale "$2" "$3"' _ "$ORC/src/bash/features/spawn-agents/lib/spool-env.inc.sh" "$1" "$2" 2>&1; echo "rc=$?"; }
 S="$T/csi-spl"; mkdir -p "$S"; cp -a "$R/csi-x-api" "$S/csi-spl-api"; mkdir -p "$S/csi-spl-orc/src/rust/spl-run-path"
 rm -rf "$S/csi-spl-api/src/go/spool-hub-api/bin"; cp "$R/.gitignore" "$S/"; cp "$R/csi-x-orc/run" "$S/csi-spl-orc/"; echo x >"$S/csi-spl-orc/src/rust/spl-run-path/main.rs"
 git init -q -b master "$S"; R="$S"; g add -A; g commit -q -m init

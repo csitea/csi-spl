@@ -51,7 +51,7 @@ func (s *Server) access(ctx context.Context, hum, tenant string) (rbac.Access, e
 		return a, err
 	}
 	a, err := s.o.Authorizer.Access(ctx, hum, tenant)
-	if err == nil && (s.demoFenced(a, tenant) || s.systemFenced(ctx, a, tenant, hum)) { // specs/077, SPL-8295
+	if err == nil && (s.demoFenced(a, tenant) || s.communityFenced(ctx, a, tenant) || s.systemFenced(ctx, a, tenant, hum)) { // specs/077, 215, SPL-8295
 		a, err = rbac.Access{}, rbac.ErrNotMember
 	}
 	mm.putAccess(tenant, hum, a, err)

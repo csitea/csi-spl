@@ -389,9 +389,10 @@ func DemoFenced(role, tenant, demoWS string) bool {
 	return role == rbac.DemoUser && (demoWS == "" || tenant != demoWS)
 }
 
-// fenced reports whether t is a demo_user seat outside the open demo workspace.
+// fenced reports whether t is a demo_user seat outside the open demo workspace,
+// or a community_visitor seat: the community (specs/215) is not open yet.
 func (h *Handler) fenced(t TenantRole) bool {
-	return DemoFenced(t.Role, t.TenantID, h.demoWS)
+	return t.Role == rbac.CommunityVisitor || DemoFenced(t.Role, t.TenantID, h.demoWS)
 }
 
 // seats lists the human's memberships without the fenced demo seats.

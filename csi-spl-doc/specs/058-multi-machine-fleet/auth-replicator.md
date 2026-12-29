@@ -820,11 +820,12 @@ trust. None of this was run on such a PC yet.
     (
       set -e; cd /opt/csi/csi-spl/csi-spl-orc; SPOOL_DESK_BOX=; . /var/spool-hub/box.env
       BOX="${SPOOL_DESK_BOX:?is empty in box.env: stop, nothing removed}"
+      [[ "$BOX" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { echo "STOP: the box id in box.env is not valid, nothing removed"; exit 1; }
       [ "$(id -un)" = "$SPOOL_AGENT_USER" ] || { echo "STOP: run this as $SPOOL_AGENT_USER, nothing removed"; exit 1; }
       D="$HOME/.local/share/csi-spl/cloud/prd/desk/t1/$BOX"
       BOX_CRONS_ACTION=remove BOX_CRONS_ONLY=auth-replica-pub,auth-replicator DRY_RUN=0 ./run -a do_install_box_crons
       rm -rf -- "$D"; rm -f ~/.claude/.credentials.json*
-      if ls -d "$D" ~/.claude/.credentials.json* 2>/dev/null; then echo "STILL THERE: the paths above"; exit 1; fi
+      if { ls -d "$D" ~/.claude/.credentials.json* 2>/dev/null || :; } | grep .; then echo "STILL THERE: the paths above"; exit 1; fi
       echo "GONE: $D and ~/.claude/.credentials.json*"
     )
     ```

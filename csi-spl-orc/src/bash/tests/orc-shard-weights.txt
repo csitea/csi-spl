@@ -656,6 +656,7 @@ spl-model-prices-sync.tst.sh 13
 spl-msg-move.tst.sh 30
 spl-native-lockout-clear.tst.sh 0
 spl-n-notes-queue.tst.sh 1
+spl-nowindow-alert.tst.sh 3
 spl-numbered-id-check.tst.sh 5
 spl-offsite.tst.sh 10
 spl-orch-prompt-tick.tst.sh 1

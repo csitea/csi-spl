@@ -979,3 +979,14 @@ has run well for a day.
 | 3 | the constraint, `NOT VALID` | rdb migration | a store test: a live row with no window and no reason is refused; `BOX-0`, paused and done rows pass |
 | 4 | the API refusals behind the switch | `onLane`, `onSend`, `onClaim` | hub tests: report mode logs and passes; refuse mode answers `no_window` with the text above; a late box report refuses only rows with no fresh window of their own |
 | 5 | the timer and the day of report | the cron install action for `NOWIN_CMD=cron-line`; then `NOWIN_MODE=enforce` | an install test: one tagged line, idempotent; the switch to enforce after a day of clean reports, on the owner's go |
+
+### 12.8 The alert: every agent program outside tmux, once (SPL-9999)
+
+`NOWIN_CMD=alert DRY_RUN=0 ./run -a do_spl_nowindow_check` looks at this box only and stops nothing. `NOWIN_CMD=show` prints the list now.
+
+- **Who**: a program of any vendor (`vibe-rs` too), with an agent id or without, the role seats too, that has no tmux pane among its parents at two looks 90 s apart. The id does not count as proof: what an agent starts detached inherits the id of that agent, which has a window.
+- **Not alerted**: a program under another vendor program (it belongs to that one); a test's stand-in (`SPOOL_TEST=1`, or a program below `/tmp` or `/var/tmp`), which the log names.
+- **What**: one note to the orchestrator per process (box, pid, vendor, agent id, user, start time, container), one more when it is gone. State: `$SPOOL_ROOT/.nowindow/alerts.tsv`. An id the watchdog already reported (S10) gets no second note.
+- **Cannot be read**: tmux or the process table unread = one `SKIP` line and exit 2, never "all outside". A note that was not sent is sent by the next run.
+- **Switch**: cnf `env.box.nowindow_alert.enabled`; without it, off. The timer is the next part.
+- **Test**: `csi-spl-orc/src/bash/tests/spl-nowindow-alert.tst.sh`.

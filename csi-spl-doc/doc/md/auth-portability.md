@@ -210,6 +210,9 @@ to the other trusted boxes' keys and cannot read it.
   are cnf `env.box.auth_replicator.trust`, per env. With the owner's go,
   `ENV=<env> AUTH_REPLICA_OP=trust TRUST_BY=HUM-<n> DRY_RUN=0 ./run -a do_spl_auth_replica_trust`
   applies them; each must be a live pin of the workspace.
+- **A member's PC the owner trusts** runs the same two rows; its setup, step by
+  step, and the way back:
+  [auth-replicator.md](../../specs/058-multi-machine-fleet/auth-replicator.md) section 3.1.
 - **Revoke:** `AUTH_REPLICA_OP=revoke AUTH_REPLICA_BOX=<desk>` in the same
   action. The box's next fetch and publish are refused and the next seal leaves
   its key out. It does not remove the login the box already holds: to end that

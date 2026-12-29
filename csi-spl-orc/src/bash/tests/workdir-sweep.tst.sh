@@ -39,6 +39,11 @@
 #      a priority 1 ask paused (<spool>/<id>/lifetime/paused.json) is KEEP
 #      paused, its row stays, at critical disk too (CONTROL: paused.json
 #      gone, the same worktree goes)
+#  14. SPL-9907: the disk that holds a worktree over press_used_pct (75) %
+#      used: a 7 h clean, pushed one goes; one in use, dirty, with an untracked
+#      file, with an unpushed commit, with a live window, or 5 h old stays and
+#      is listed; a scratch dir keeps the 24 h limit (CONTROL: at 75% used, or
+#      with no threshold set, nothing goes); PRESS_ONLY=1 does nothing under it
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -293,6 +298,43 @@ rm -f "$T/spool/c-960/lifetime/paused.json"
 out="$(sweep DRY_RUN=0 SPOOL_ROOT="$T/spool")"
 [ ! -e "$W/c-960" ] && [ -z "$(row "$W/c-960")" ] \
   && pass "13. CONTROL: paused.json gone, the same worktree goes" || fail "13. control ($out)"
+
+# ---- 14. the disk over its used % limit: finished worktrees go sooner (SPL-9907) --
+P="$T/press.tsv"; printf 'c-976@tb >\n' >"$T/windows14"
+for i in 970 971 972 973 974 975 976; do lane "c-$i"; WORKDIR_TABLE="$P" add worktree "c-$i" 7 "$W/c-$i" "c-$i-x"; done
+WORKDIR_TABLE="$P" add worktree c-975 5 "$W/c-975" c-975-x
+echo x >"$W/c-971/new.txt"
+gq -C "$W/c-972" commit --allow-empty -m unpushed972
+echo a >"$W/c-973/f"; gq -C "$W/c-973" add f; gq -C "$W/c-973" commit -m f; gq -C "$W/c-973" push origin HEAD:refs/heads/c-973-x; echo b >"$W/c-973/f"
+lane c-978; WORKDIR_TABLE="$P" add worktree c-978 7 "$W/c-978" c-978-x; git -C "$T/repo" update-ref -d refs/heads/c-978-x
+S14="$TMPR/claude-$(id -u)/-repo-wt-c-977"; mkdir -p "$S14"; WORKDIR_TABLE="$P" add scratch c-977 7 "$S14"
+( cd "$W/c-974" && exec sleep 600 ) >/dev/null 2>&1 & hold=$!
+for _ in $(seq 300); do [ "$(readlink "/proc/$hold/cwd")" = "$W/c-974" ] && break; sleep 0.1; done
+psweep() { WORKDIR_TABLE="$P" sweep DRY_RUN=0 WORKDIR_SWEEP_WINDOWS="$T/windows14" WORKDIR_SWEEP_PRESS_USED_PCT=75 WORKDIR_SWEEP_PRESS_AGE_H=6 "$@"; }
+kept14() { local i; for i in "$@"; do [ -d "$W/c-$i" ] || { echo "c-$i gone"; return 1; }; done; }
+out="$(psweep WORKDIR_SWEEP_USED_PCT=75)"
+kept14 970 971 972 973 974 975 976 && grep -q "DONE .* removed=0 " <<<"$out" && ! grep -q "ALERT" <<<"$out" \
+  && pass "14. CONTROL: at 75% used nothing goes" || fail "14. under ($out)"
+out="$(psweep WORKDIR_SWEEP_USED_PCT=90 WORKDIR_SWEEP_PRESS_USED_PCT=)"
+kept14 970 && grep -q "DONE .* removed=0 " <<<"$out" && pass "14. CONTROL: no threshold set, 90% used: nothing goes" || fail "14. off ($out)"
+out="$(psweep WORKDIR_SWEEP_USED_PCT=75 WORKDIR_SWEEP_PRESS_ONLY=1)"; rc=$?
+[ "$rc" = 0 ] && kept14 970 && [ -z "$out" ] && pass "14. PRESS_ONLY=1 under the threshold does nothing and prints nothing" || fail "14. press only ($rc $out)"
+out="$(psweep WORKDIR_SWEEP_USED_PCT=76 DRY_RUN=1)"
+grep -q "PLAN remove [0-9]*KB worktree $W/c-970 " <<<"$out" && kept14 970 && pass "14. over it, the dry run plans the 7 h worktree and removes nothing" || fail "14. dry ($out)"
+out="$(psweep WORKDIR_SWEEP_USED_PCT=76 WORKDIR_SWEEP_PRESS_ONLY=1)"
+[ ! -e "$W/c-970" ] && ! in_list "$W/c-970" && grep -q "REMOVE [0-9]*KB worktree $W/c-970 (c-970, 7h)" <<<"$out" \
+  && grep -q "ALERT disk over 75% used" <<<"$out" && pass "14. at 76% used the 7 h clean, pushed worktree goes, an ALERT says why" || fail "14. over ($out)"
+kept14 971 972 973 974 975 976 978 && pass "14. the other seven stay" || fail "14. a kept one is gone ($out)"
+for k in "dirty 971" "unpushed 972" "dirty 973" "in-use 974" "fresh 975" "live-window 976" "unpushed-unknown 978"; do
+  grep -q "KEEP ${k% *} .*worktree $W/c-${k#* } " <<<"$out" && pass "14. c-${k#* } is listed: KEEP ${k% *}" || fail "14. $k ($out)"
+done
+[ -d "$S14" ] && grep -q "KEEP fresh 7h<24h scratch $S14 " <<<"$out" && pass "14. a 7 h scratch dir keeps the 24 h limit" || fail "14. scratch ($out)"
+out="$(FREE=8 psweep WORKDIR_SWEEP_USED_PCT=92 DRY_RUN=1)"
+grep -q "ALERT critical disk" <<<"$out" && ! grep -q "ALERT disk over" <<<"$out" && pass "14. a critical disk has its own limit and one ALERT" || fail "14. crit ($out)"
+kill "$hold" 2>/dev/null; wait "$hold" 2>/dev/null
+printf 'env:\n  box:\n    workdir_sweep:\n      press_used_pct: 60\n      press_age_h: 4\n' >"$T/cnf-p.yaml"
+out="$(cd "$UTL" && WORKDIR_TABLE="$P" WORKDIR_SWEEP_CNF="$T/cnf-p.yaml" WORKDIR_SWEEP_FREE_PCT=50 WORKDIR_SWEEP_USED_PCT=61 WORKDIR_SWEEP_WINDOWS="$T/windows14" ./run -a do_sweep_workdirs 2>&1)"
+grep -q "PLAN remove [0-9]*KB worktree $W/c-975 (c-975, 5h)" <<<"$out" && pass "14. ./run -a do_sweep_workdirs takes both limits from cnf" || fail "14. cnf ($out)"
 
 echo "workdir-sweep: $fails failure(s)"
 [ "$fails" = 0 ]

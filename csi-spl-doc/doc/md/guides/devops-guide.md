@@ -905,6 +905,8 @@ Thresholds of the `workdirs` step, cnf `env.box.workdir_sweep` in `csi-spl-cnf/c
 | `age_h` | 24 | a listed directory is removed this many hours after its lane finished |
 | `crit_age_h` | 6 | the limit when the disk is critical |
 | `crit_free_pct` | 8 | critical: the lowest free % of `/`, `/mnt/data` and `/tmp` is at or under this |
+| `press_used_pct` | 75 | over this used % (`df`) of the disk that holds a finished worktree, the worktree goes after `press_age_h`; checked on every 15-minute tick |
+| `press_age_h` | 6 | the limit for such a worktree; it also needs every commit on a remote branch and no tmux window |
 
 The sweep's other limits are env vars on the cron line (`BOX_SWEEP_LOW_FREE_PCT` 15, `BOX_SWEEP_CRIT_FREE_PCT` 7, the age of each step): see the header of `box-disk-sweep.sh`.
 

@@ -205,7 +205,7 @@ for s in spl-session-prune tmp-stale-sweep wt-dead-sweep prune-docker-images jou
   printf '#!/bin/sh\necho "%s DRY_RUN=$DRY_RUN UNTIL=${PRUNE_UNTIL:-}" >>%q\n[ %s != tmp-stale-sweep ]\n' "$s" "$L" "$s" >"$F/$s.sh"
 done
 printf '#!/bin/sh\necho "go $* DRY_RUN=$DRY_RUN AGE=${GO_CACHE_MAX_AGE_MIN:-} CAP=${GO_CACHE_CAP_GB:-}" >>%q\n' "$L" >"$O/run"; chmod +x "$O/run"
-printf '#!/bin/sh\necho "workdirs $* DRY_RUN=$DRY_RUN FREE=$WORKDIR_SWEEP_FREE_PCT" >>%q\n' "$L" >"$U/run"; chmod +x "$U/run"
+printf '#!/bin/sh\necho "workdirs $* DRY_RUN=$DRY_RUN FREE=$WORKDIR_SWEEP_FREE_PCT${WORKDIR_SWEEP_PRESS_ONLY:+ PRESS_ONLY=$WORKDIR_SWEEP_PRESS_ONLY}" >>%q\n' "$L" >"$U/run"; chmod +x "$U/run"
 printf '#!/bin/sh\necho "send $*" >>%q\n' "$T/sent" >"$T/send"
 bsw() { SNIPPET='do_box_disk_sweep' in_orc BOX_SWEEP_SCRIPTS="$F" BOX_SWEEP_ORC="$O" BOX_SWEEP_UTL="$U" BOX_SWEEP_LOCK="$T/sweep.lock" BOX_SWEEP_MOUNTS="$T" \
   BOX_SWEEP_SEND="$T/send" BOX_SWEEP_FREE_PCT="${FREE:-50}" "$@" 2>&1; }
@@ -262,8 +262,10 @@ rm -f "$T/sweep.lock.crit-noted"; : >"$T/sent"; out="$(FREE=3 bsw)"
 [ ! -s "$T/sent" ] && grep -q 'PLAN note to orchestrator: CRITICAL' <<<"$out" && pass "3b. the dry run only plans the note" || fail "3b. dry note ($out)"
 rm -f "$T/sweep.lock.last-normal"; FREE=50 bsw DRY_RUN=0 BOX_SWEEP_GATE=1 >/dev/null; : >"$L"
 out="$(FREE=50 bsw DRY_RUN=0 BOX_SWEEP_GATE=1)"; rc=$?
-[ "$rc" = 0 ] && grep -q 'SKIP level=normal free=50%' <<<"$out" && [ ! -s "$L" ] \
-  && pass "3b. the gate skips a normal tick when the last normal sweep is under 4 h old" || fail "3b. gate (rc $rc: $out)"
+[ "$rc" = 0 ] && grep -q 'SKIP level=normal free=50%' <<<"$out" && [ "$(cat "$L")" = "workdirs -a do_sweep_workdirs DRY_RUN=0 FREE=50 PRESS_ONLY=1" ] \
+  && pass "3b. the gate skips a normal tick when the last normal sweep is under 4 h old, but for the over-the-limit workdirs pass" || fail "3b. gate (rc $rc: $out)"
+: >"$L"; FREE=50 bsw DRY_RUN=0 BOX_SWEEP_GATE=1 BOX_SWEEP_STEPS=tmp >/dev/null
+[ ! -s "$L" ] && pass "3b. ...and not that pass either when workdirs is not in the steps" || fail "3b. gate steps ($(cat "$L"))"
 out="$(FREE=10 bsw DRY_RUN=0 BOX_SWEEP_GATE=1)"
 grep -q 'level=low' <<<"$out" && [ -s "$L" ] && pass "3b. ...but never a low-space tick" || fail "3b. gate low ($out)"
 touch -d '5 hours ago' "$T/sweep.lock.last-normal"; : >"$L"

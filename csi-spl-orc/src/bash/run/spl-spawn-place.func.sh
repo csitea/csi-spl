@@ -383,7 +383,7 @@
 # @param SPAWN_PLACE_BOXES (optional) - more box ids a hand pin may name, comma or space separated, beside this box and lease.conf's LEASE_PRIORITY* / LEASE_INTERMITTENT (SPL-7944)
 # @param SPAWN_PLACE_CNF (optional) - the cnf whose mistral_ui_allowed and mistral_coding_allowed the UI and coding rules read, default <APP_PATH>/csi-spl-cnf/csi-spl/all.env.yaml
 # @param SPAWN_PLACE_WORKDIR (optional) - the launcher's WORKDIR, default the checkout this action runs from
-# @param SPAWN_PLACE_TMUX_SOCKET (optional) - the box user's tmux socket, default /tmp/tmux-<uid>/default
+# @param SPOOL_TMUX_SOCKET (optional) - the box's tmux server, whose agent windows are counted, else box.env's, else /tmp/tmux-<uid of the box user>/default
 # @param SPAWN_PLACE_WINDOWS_CMD SPAWN_PLACE_PICK_CMD SPAWN_PLACE_LAUNCH_CMD (optional, tests) - print the window count / the box pick / run the launch
 # @param SPAWN_SHARE_SUPPLY_MIN (optional) - minutes between two supply blockers of one class, default 60
 # @param SPAWN_SHARE_HELD_REPEAT_MIN (optional) - minutes between two supply blockers of one class naming the same held rows (After:), default 360
@@ -1827,7 +1827,7 @@ spl_spawn_place_unread_keep() {  # ROWS
 spl_spawn_place_no_room() {
   local n ceil="${SPOOL_AGENT_CEILING:-40}" pick="" full=""
   n="$(spl_spawn_place_windows)"
-  [[ "$n" =~ ^[0-9]+$ ]] || { printf 'the agent windows could not be counted'; return 0; }
+  [[ "$n" =~ ^[0-9]+$ ]] || { printf 'the agent windows could not be counted%s' "${n:+ ($n)}"; return 0; }
   if (( n >= ceil )); then
     full=", this box full"
     [[ -z "${SPAWN_PLACE_ONLY_BOX:-}" ]] && pick="$(SPAWN_PLACE_FULL_HERE="${ASKS_BOX:-}" spl_spawn_place_pick)" &&
@@ -2145,14 +2145,23 @@ spl_spawn_place_burn_hub() {
 
 # The agent windows on this box (the fleet's ceiling count). The id letters
 # come from their one home, SPOOL_AGENT_ID_NEW_RX (SPL-5576: o- codex was not counted).
+# Counted on the box's one tmux server (spool_tmux_argv: SPOOL_TMUX_SOCKET, as
+# the box user), never on the caller's own (SPL-9983: a cron whose user is not
+# the box user counted nothing and every row held). A server that does not
+# answer prints its socket and the users in place of a number, so the callers
+# hold. Call it as $(...): spool_env_resolve sets variables and may exit.
 spl_spawn_place_windows() {
   if [[ -n "${SPAWN_PLACE_WINDOWS_CMD:-}" ]]; then
     # shellcheck disable=SC2086 # a command line, split on purpose
     $SPAWN_PLACE_WINDOWS_CMD; return
   fi
-  local sock="${SPAWN_PLACE_TMUX_SOCKET:-/tmp/tmux-$(id -u)/default}" names
-  names="$(tmux -S "$sock" list-windows -a -F '#{window_name}' 2>/dev/null)" || return 0
-  [[ -n "${SPOOL_AGENT_ID_NEW_RX:-}" ]] || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh"
+  local names
+  declare -F spool_tmux_argv >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh"
+  SPOOL_ENV_NO_BINS=1 spool_env_resolve
+  spool_tmux_argv
+  [[ "${SPOOL_TM[0]}" != sudo ]] || SPOOL_TM=(sudo -n "${SPOOL_TM[@]:1}")  # never a password prompt
+  names="$("${SPOOL_TM[@]}" list-windows -a -F '#{window_name}' 2>/dev/null)" ||
+    { printf 'tmux server %s of %s, asked by %s' "$SPOOL_TMUX_SOCKET" "$SPOOL_BOX_USER" "$(id -un)"; return 0; }
   grep -cE "^([A-Za-z0-9][A-Za-z0-9._-]*: )?(${SPOOL_AGENT_ID_NEW_RX}|(CLE|GRK|AGY|QWN)-[0-9]+)" <<<"$names"
 }
 

@@ -231,7 +231,9 @@ spl_spawn_place_fill_pick() {  # HEAD ROWS
     do_log "INFO fill: ask ${SPAWN_PLACE_FILL_ROW:0:8} ($place) starts now on $n: $REPLY (SPL-9542)"
     return 0
   done
-  return 1
+  # a box kept for its pinned rows (SPL-9956) is filled by them, not left idle
+  rows="$(jq -c 'map(select(._pin))' <<<"$rows")"
+  [[ "$rows" != '[]' && "$rows" != "$(jq -c . <<<"$2")" ]] && spl_spawn_place_fill_pick "$1" "$rows"
 }
 
 # BOX's load in PICK_OUT with the starts that are coming: "<load5 %> <% with

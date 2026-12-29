@@ -940,10 +940,14 @@ export default defineNuxtConfig({
             // SPL-5070). Keep the two vendor chunks, and put every other
             // module the entry loads statically into one chunk, like Rollup's
             // entry chunk under Nuxt 3. Lazy chunks keep automatic splitting.
+            // The app frame (the default layout with the bars and the channel
+            // list) is one file more: what the layout imports statically and the
+            // groups above did not take (SPL-9968). Lazy parts stay outside.
             codeSplitting: {
               groups: [
                 { name: (id: string) => vendorChunk(id) ?? null, priority: 2 },
                 { name: "app-initial", tags: ["$initial"], test: (id: string) => !BARREL_ONLY_INITIAL.test(id), priority: 1 },
+                { name: "app-frame", test: /\/src\/layouts\/default\.vue$/, priority: 0, includeDependenciesRecursively: true },
               ],
             },
           },

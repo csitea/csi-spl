@@ -872,4 +872,15 @@ that (self-admission, the workspace fence, moderation) stays with 214.
   dropped the visitor's insert lands. An admin who takes `visitor` away
   again opens the member's inserts at once (`TestReadOnlyMemberVisitorTakenAway`).
 
-<!-- version: 1.6.1 · updated: 2026-12-27 · last-edit: 2026-12-27T15:00:00Z -->
+## 15. What a membership past `access_until` still opens (SPL-9978, 2026-12-29)
+
+- A sign-in naming the workspace is refused, and the hub logs
+  `auth.signin_refused_access_ended` with the human id, never the address.
+- A sign-in naming no workspace still answers 200: that session is in no
+  workspace and reads nothing of it (`TestEndedAdminSessionReadsNothing`).
+- A session opened before the end reads nothing, and a join token the member
+  minted seats no box (410, `TestRedeemRefusesEndedMinter`).
+- **Accepted limit:** a browser socket opened before the end still receives
+  messages until the hub rotates it, `SPOOL_HUB_WS_MAX_LIFE`, 5 minutes.
+
+<!-- version: 1.7.0 · updated: 2026-12-29 · last-edit: 2026-12-29T10:30:00Z -->

@@ -26,6 +26,9 @@ type AuthHooks struct {
 	// AvatarErr, when set, is told why a fetched picture was not stored.
 	// A picture never blocks the sign-in.
 	AvatarErr func(humanID string, err error)
+	// AccessEnded, when set, is told of a sign-in refused because the human's
+	// access to tenant has ended (access_until, SPL-9978).
+	AccessEnded func(humanID, tenant string)
 }
 
 var (
@@ -74,6 +77,11 @@ func (a AuthHooks) Register(ctx context.Context, id auth.Identity, tenant string
 	// A new seat over the M4 cap (009 D-6): the redirect has no status, so it
 	// is not_allowed, and nothing was written.
 	if errors.Is(err, ErrNotAdmitted) || errors.Is(err, ErrSeatQuota) {
+		if ma, ok := a.H.(MemberAccess); ok && a.AccessEnded != nil {
+			if ended, _ := ma.EndedHuman(ctx, tenant, id.Provider, id.Subject); ended != "" {
+				a.AccessEnded(ended, tenant)
+			}
+		}
 		return "", auth.ErrNotAllowed
 	}
 	if err != nil {

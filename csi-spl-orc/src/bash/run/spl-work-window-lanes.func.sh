@@ -250,7 +250,7 @@ spl_wwl_no_cli() {  # ID OUT
 # The restart of ID in a subshell, the tick's lock fd closed. WD_BOOT_ID
 # lists the id in the restart's gate (spl_wd_boot_listed), as the boot pass
 # does: after a reboot the held lane has no window and no process, and
-# without it the gate refuses "not an agent of this box" (rc 3).
+# without it the gate refuses "registered on this box, but it has no window" (rc 3).
 spl_wwl_restart() {  # ID
   if [[ -n "${WORK_WINDOW_LANES_RESTORE_CMD:-}" ]]; then $WORK_WINDOW_LANES_RESTORE_CMD "$1" {WWL_LOCK}>&-; return; fi
   declare -F do_spl_agent_restart >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-agent-restart.func.sh"

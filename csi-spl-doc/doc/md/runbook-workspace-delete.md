@@ -157,9 +157,18 @@ every deletion that is due, so it asks for no workspace. The box needs the
 service account keys of the environment and of the backup project.
 
 The daily run is the row `workspace-offsite-scrub` of the box cron manifest. It
-is **not installed**: a box takes it once its `box.env` `BOX_CRONS_ROLES` names
-`offsite-scrub` and `do_install_box_crons` ran there, after the owner's go.
-Until then run the command by hand.
+runs for **`dev` only**, the owner's go of 2026-12-29 (msg `0ca3eea3`). `prd`
+waits for a new go, asked after the first real erase, which is due on `dev` on
+or after 2027-01-27. Until then run the command by hand for `prd`.
+
+- **Which environments**: the line `SCRUB_ENVS=(dev)` of
+  `csi-spl-orc/src/bash/scripts/workspace-offsite-scrub-cron.sh`. No variable,
+  argument or `box.env` key changes it; `prd` is added there by a reviewed
+  commit. An empty list or an unknown name runs nothing (exit 2).
+- **Which box**: one takes the row once its `box.env` `BOX_CRONS_ROLES` names
+  `offsite-scrub` and `do_install_box_crons` ran there. Until a box has it,
+  nothing runs daily and `dev` is by hand too. The user whose crontab gets the
+  row must be able to read the key of `dev` and of the backup project.
 
 A live run that did not finish posts one note in #alerts with the
 `deletion_id`, never the workspace's name:

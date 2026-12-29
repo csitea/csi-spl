@@ -206,5 +206,6 @@ cost-check-poke    | 0 5-7 * * 1        | src/bash/scripts/cost-check-poke-cron.
 # spec 066 section 14 (SPL-9763, owner t1 c5378883): is the newest prd web UI release slower for people than the one before; one #alerts note per slowdown
 wui-wait           | 11,41 * * * *      | src/bash/scripts/wui-wait-cron.sh | wui-wait/cron.log | | desk | home
 # spec 203 row B10 (SPL-9846, decision D7): the files of a deleted workspace leave the off-site backup 30 days after the deletion;
-# on no box until the owner says go and one box.env BOX_CRONS_ROLES names offsite-scrub
+# dev only since the owner's go (2026-12-29, msg 0ca3eea3): the list SCRUB_ENVS in the script. prd waits for a new go after the
+# first real erase, due on dev on or after 2027-01-27. Runs on a box only once its box.env BOX_CRONS_ROLES names offsite-scrub
 workspace-offsite-scrub | 37 5 * * *    | src/bash/scripts/workspace-offsite-scrub-cron.sh | workspace-offsite-scrub/cron.log | | desk | offsite-scrub

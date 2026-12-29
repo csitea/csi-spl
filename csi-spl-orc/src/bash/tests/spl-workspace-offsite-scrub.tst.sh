@@ -16,7 +16,8 @@
 #   5. two due rows, one failing: the other is done and marked
 #   6. a second run at the same time does nothing
 #   7. the identity: storage as the backup SA only, --account on every call
-#   8. the schedule: the cron script and its manifest row, on no box today
+#   8. the schedule: the cron script and its manifest row, on no box today;
+#      as shipped it runs dev alone, and a bad list of envs runs nothing
 #   9. RED CONTROLS: guards taken out of a copy; the same checks then fail
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -197,10 +198,37 @@ row="$(grep -E '^workspace-offsite-scrub ' "$PROJ_ROOT/cnf/box-crons/box-crons.m
 is "the manifest row: once a day, only a box with the role offsite-scrub" "$row" \
   "workspace-offsite-scrub | 37 5 * * * | src/bash/scripts/workspace-offsite-scrub-cron.sh | workspace-offsite-scrub/cron.log | | desk | offsite-scrub"
 printf '#!/bin/sh\necho "$ENV $DRY_RUN $*" >>"$T/cron.calls"\n[ "$ENV" != "${BAD_ENV:-}" ]\n' >"$T/run"; chmod +x "$T/run"
+A="-a do_spl_workspace_offsite_scrub"
+# cron [VAR=value]... [-- arg...] -> $o, $rc, $calls; CRON_AT=<path> runs that copy
+cron() {
+  local -a e=()
+  while (($#)) && [[ "$1" != -- ]]; do e+=("$1"); shift; done
+  shift || true
+  : >"$T/cron.calls"
+  o="$(env "${e[@]}" WOS_RUN="$T/run" bash "${CRON_AT:-$CRON}" "$@" 2>&1)"; rc=$?
+  calls="$(paste -sd, "$T/cron.calls")"
+}
+# cron_list <bash words>: a copy of the cron script whose list of envs is this,
+# as a change in git would make it
+mkdir -p "$T/orc/src/bash/scripts"; COPY="$T/orc/src/bash/scripts/cron.sh"
+cron_list() {
+  sed "s/^SCRUB_ENVS=(.*)$/SCRUB_ENVS=($1)/" "$CRON" >"$COPY"
+  grep -qxF "SCRUB_ENVS=($1)" "$COPY" || fail "the cron script has no line SCRUB_ENVS=(...) to change to ($1)"
+}
+cron
+is "the cron as shipped runs dev, live, and never prd" "$rc $calls" "0 dev 0 $A"
+cron BAD_ENV=dev
+is "dev fails: exit 1, and still no prd" "$rc $calls" "1 dev 0 $A"
+cron ENV=prd SCRUB_ENVS=prd WOS_ENVS=prd -- prd
+is "a box cannot add prd: neither a variable nor an argument reaches the list" "$rc $calls" "0 dev 0 $A"
+for l in '' '""' '" "' prod PRD 'dev prod' 'prod dev' '"dev prd"' '"dev "' 'dev ""' '"*"'; do
+  cron_list "$l"; CRON_AT="$COPY" cron
+  is "the list ($l) is refused: exit 2, nothing runs, dev neither" "$rc $calls" "2 "
+done
+cron_list 'dev prd'
 for e in '' dev prd; do
-  : >"$T/cron.calls"; o="$(BAD_ENV="$e" WOS_RUN="$T/run" bash "$CRON" 2>&1)"; rc=$?
-  is "the cron runs dev, then prd, live; failing env '$e' stops neither" "$rc $(paste -sd, "$T/cron.calls")" \
-    "$([[ -z "$e" ]] && echo 0 || echo 1) dev 0 -a do_spl_workspace_offsite_scrub,prd 0 -a do_spl_workspace_offsite_scrub"
+  CRON_AT="$COPY" cron BAD_ENV="$e"
+  is "the list (dev prd): both, dev first; failing env '$e' stops neither" "$rc $calls" "$([[ -z "$e" ]] && echo 0 || echo 1) dev 0 $A,prd 0 $A"
 done
 [[ -x "$CRON" ]] && pass "the cron script is executable" || fail "the cron script is not executable"
 
@@ -215,5 +243,7 @@ world; due "$I1" acme; MUT='s/_spl_wsgcs_ls "\(.*\)" "\$d\/\(t\|tmp\)" ||/_spl_w
 is "RED CONTROL: a listing error taken as 0 -> marked with everything still there" "$(marks) $(left)" "$I1 4"
 world; due "$I1" acme; MUT='s/\$b\/t\/\$ws\//$b\/t\/$ws/; s/\/t\/\$2\/\*\*/\/t\/$2**/' run DRY_RUN=0
 is "RED CONTROL: a prefix without its end slash -> the neighbour acme-2 loses its copies" "$(grep -c /t/acme-2/ "$T/objs")" 0
+cron_list 'dev prod'; sed -i 's/^    dev | prd) ;;$/    *) ;;/' "$COPY"; CRON_AT="$COPY" cron
+is "RED CONTROL: no check of the list -> a typo reaches the action" "$calls" "dev 0 $A,prod 0 $A"
 
 if (( fails == 0 )); then echo "OK spl-workspace-offsite-scrub: all checks passed"; else echo "FAIL spl-workspace-offsite-scrub: $fails check(s)"; exit 1; fi

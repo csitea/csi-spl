@@ -225,7 +225,8 @@ spl_blog_served_deck() {
 # page that turns right has its og:image asked in the same round. Sets
 # SPL_BLOG_LEFT to the entries still wrong after the last round, and to the
 # ones past BLOG_SERVED_REASK_URLS, never retried. Longest: the waits (75 s by
-# default) + (rounds + 1) x the URLs x 2 asks x MAX_TIME.
+# default) + (rounds + 1) x the URLs x 2 asks x MAX_TIME, about 49 min; wf 30
+# ends the step after 5 min (SPL-7765).
 spl_blog_served_retry() {
   local tries="${BLOG_SERVED_RETRIES:-5}" max="${BLOG_SERVED_REASK_URLS:-12}" r s e k id u got og
   local -a left=("$@") next=()

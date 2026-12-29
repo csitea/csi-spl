@@ -670,8 +670,12 @@ jobs:
       # blog/img answers 404 (200 with the site's HTML before SPL-5012), so the post and its link
       # preview (LinkedIn) show none; that shipped green for
       # 2026-10-25-the-ai-software-making-machine. Reads only.
+      # The step's own limit (SPL-7765): retries that all time out take ~49 min,
+      # so without it the job's limit could cancel the leg, the deploy record
+      # below included. A normal run takes 28 s (41 s at most, n=73).
       - name: Check the served blog pictures (do_check_blog_media_served)
         if: steps.ver.outputs.stale != 'true' && steps.fwd.outputs.ok == 'true'
+        timeout-minutes: 5
         env:
           ENV: ${{ matrix.environment }}
           SITE: ${{ steps.cfg.outputs.site }}

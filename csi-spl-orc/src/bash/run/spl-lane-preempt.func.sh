@@ -433,11 +433,12 @@ spl_lane_preempt_op() {  # METHOD PATH BODY
   [[ "${SPL_HUB_OP_STATUS:-}" =~ ^2 ]] || { PREEMPT_OP_WHY="$1 $2 answered HTTP ${SPL_HUB_OP_STATUS:-?}: $(cut -c1-160 <<<"${SPL_HUB_OP_BODY:-}")"; return 1; }
 }
 
-# B16c. The queue rows (spl_spawn_q_rows, the placer's read), else 1.
+# B16c. The queue rows (spl_spawn_q_rows, the placer's read), else 1; by their
+# own priority and hub position (no age step, SPL-9908): a move names neighbours.
 spl_lane_preempt_queue() {
   declare -F spl_spawn_q_rows >/dev/null || return 1
   [[ -n "${LANE_FLEET:-}" ]] || ! declare -F spl_spawn_q_init >/dev/null || spl_spawn_q_init >&2 || return 1
-  spl_spawn_q_rows
+  SPAWN_QUEUE_AGE_STEP_H=0 spl_spawn_q_rows
 }
 
 # B16c. One ./run action, its output and rc (PREEMPT_RUN replaces ./run in tests).

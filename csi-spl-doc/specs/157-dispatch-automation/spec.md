@@ -682,7 +682,7 @@ Origin: HUM-10, 2026-12-28, t1 `d6d26697`, msgs `e6c61900`, `acffa90f`, `65be26c
 
 | hold class | alert | minutes in line | cnf `env.box.seat_alarm` |
 |---|---|---|---|
-| seat behind a priority 1 row (`PRIO-01 first`) | no | never | |
+| seat behind a priority 1 row, or behind a pinned row of a higher priority (`PRIO-01 first`) | no | never | |
 | any row held by a `pause` | no | never | |
 | any row held by its `After:` line | only by the alarm rule of section 4.2 | | |
 | priority 1 row that cannot start | yes, naming that row and its cause | 15 | `p1_stuck_min` |

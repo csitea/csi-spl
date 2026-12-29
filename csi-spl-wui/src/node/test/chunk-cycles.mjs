@@ -39,8 +39,13 @@ export function staticImports(src) {
 /** Map chunk file name -> its static imports, for every *.js in dir. */
 export function chunkGraph(dir) {
   const graph = new Map()
+  // SPL-9967: a chunk names its imports by key; the import map in each page says which file that is
+  const page = join(dir, '../200.html')
+  const map = existsSync(page) && /<script type="importmap">(.*?)<\/script>/.exec(readFileSync(page, 'utf8'))
+  const imports = map ? JSON.parse(map[1]).imports : {}
+  const fileOf = (n) => (imports[`/_nuxt/${n}`] || n).split('/').pop()
   for (const f of readdirSync(dir).filter((n) => n.endsWith('.js')).sort()) {
-    graph.set(f, staticImports(readFileSync(join(dir, f), 'utf8')))
+    graph.set(f, staticImports(readFileSync(join(dir, f), 'utf8')).map(fileOf))
   }
   return graph
 }

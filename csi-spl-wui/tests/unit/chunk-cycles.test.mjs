@@ -4,7 +4,7 @@
 // itself on the generated bundle (10_ci-quality.yml, job wui-generate).
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { staticImports, findCycles, checkChunkCycles } from '../../src/node/test/chunk-cycles.mjs'
@@ -57,6 +57,14 @@ describe('checkChunkCycles on a bundle dir', () => {
     const r = checkChunkCycles(dir)
     assert.equal(r.code, 1)
     assert.match(r.lines.join('\n'), /CYCLE .*Composer\.js -> TopBar\.js -> Composer\.js/)
+  })
+  it('RED (control): a cycle whose chunks name each other by import map key (SPL-9967)', () => {
+    const dir = join(bundle({}), '_nuxt')
+    mkdirSync(dir)
+    writeFileSync(join(dir, 'A1.js'), 'import{b}from"./keyB.js";export const a=1;')
+    writeFileSync(join(dir, 'B1.js'), 'import{a}from"./keyA.js";export const b=a;')
+    writeFileSync(join(dir, '../200.html'), '<script type="importmap">{"imports":{"/_nuxt/keyA.js":"/_nuxt/A1.js","/_nuxt/keyB.js":"/_nuxt/B1.js"}}</script>')
+    assert.match(checkChunkCycles(dir).lines.join('\n'), /CYCLE .*A1\.js -> B1\.js -> A1\.js/)
   })
   it('an empty or missing dir never passes', () => {
     assert.equal(checkChunkCycles(bundle({ 'x.css': '' })).code, 1)

@@ -46,6 +46,8 @@ const ok = (name, pass, ev) => {
 const shell = await (await fetch(`${BASE}/200.html`)).text()
 const CSS = /<link rel="stylesheet" href="\/_nuxt\/(entry\.[\w-]+\.css)"/.exec(shell)?.[1]
 const JS = /"#entry":"\/_nuxt\/([\w-]+\.js)"/.exec(shell)?.[1]
+/* SPL-9967: a chunk names the stylesheet by its import map key */
+const KEY = /"\/_nuxt\/([\w-]+\.css)":"\/_nuxt\/entry\./.exec(shell)?.[1] || CSS
 if (!CSS || !JS) throw new Error(`200.html names no entry stylesheet or no #entry: ${CSS} ${JS}`)
 
 /** A front for the bundle; `site.age` is how many deploys old the served build is. */
@@ -167,10 +169,10 @@ async function openTab(browser) {
   await shot(p, 'T-after')
   ok('T: the open tab keeps one main stylesheet, its own', s.sheets.length === 1 && s.sheets[0] === 'entry.Earlier1.css', s)
   ok('T: no reload', await p.evaluate(() => window.__mark === 1))
-  const lists = await p.evaluate(async (files) => {
+  const lists = await p.evaluate(async (files, key) => {
     const texts = await Promise.all(files.map((f) => fetch(`/_nuxt/${f}`).then((r) => r.text())))
-    return texts.filter((t) => /entry\.[\w-]+\.css/.test(t)).length
-  }, site.asked.filter((a) => a.age === 0 && a.file.endsWith('.js')).map((a) => a.file))
+    return texts.filter((t) => t.includes(key)).length
+  }, site.asked.filter((a) => a.age === 0 && a.file.endsWith('.js')).map((a) => a.file), KEY)
   ok('T: control: a chunk of the new build that the tab loaded names a main stylesheet', lists > 0, lists)
   await p.done()
   site.stop()

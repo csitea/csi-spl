@@ -746,6 +746,7 @@ tests/e2e/shift-r-menu.test.mjs 5
 tests/e2e/sidebar-footer.test.mjs 16
 tests/e2e/signed-out-member-pages.test.mjs 24
 tests/e2e/snackbar-top-mobile.test.mjs 5
+tests/e2e/stable-chunk-names.test.mjs 5
 tests/e2e/status-prompt-phone-bulk.test.mjs 37
 tests/e2e/submit-key-default.test.mjs 15
 tests/e2e/swipe-archive.test.mjs 19

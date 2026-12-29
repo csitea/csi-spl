@@ -54,7 +54,8 @@ spl_spawn_place_fill_ticks() {  # HOLDER [home]
   local i n max held="${SPAWN_PLACE_HOLD_TRIES:-5}" step=spl_spawn_place_tick
   spl_spawn_place_fill_cnf
   max="${SPAWN_PLACE_FILL_CNF[starts_per_tick]}"
-  SPAWN_PLACE_FILL_MORE="" SPAWN_PLACE_FILL_SKIP='[]' SPAWN_PLACE_FILL_STARTS=0
+  # shellcheck disable=SC2034 # SPAWN_PLACE_FLOOR_HELD is read by spl_spawn_place_floor_pick
+  SPAWN_PLACE_FILL_MORE="" SPAWN_PLACE_FILL_SKIP='[]' SPAWN_PLACE_FILL_STARTS=0 SPAWN_PLACE_FLOOR_HELD=""
   SPAWN_PLACE_RUN_DIR="$(spool_asks_dir)/.place.run"
   rm -rf "${SPAWN_PLACE_RUN_DIR:?}"; mkdir "$SPAWN_PLACE_RUN_DIR" || SPAWN_PLACE_RUN_DIR=""
   spl_spawn_place_clock_start
@@ -228,7 +229,7 @@ spl_spawn_place_fill_pick() {  # HEAD ROWS
     SPAWN_PLACE_FILL_ROW="$(jq -r '.ask_id' <<<"$pick")" SPAWN_PLACE_FILL_NOW="$n"
     # shellcheck disable=SC2034 # read by spl_spawn_place_tick
     SPAWN_PLACE_GAP_PICK="$(jq -c --arg b "$n" '._b = $b' <<<"$pick")"
-    do_log "INFO fill: ask ${SPAWN_PLACE_FILL_ROW:0:8} ($place) starts now on $n: $REPLY (SPL-9542)"
+    do_log "INFO fill: ask ${SPAWN_PLACE_FILL_ROW:0:8} ($place) starts now on $n: $REPLY (SPL-9542)$([[ "$pick" != *'"_f":true'* ]] || echo ", the refactor floor pick (SPL-9837)")"
     return 0
   done
   return 1

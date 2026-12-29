@@ -14,9 +14,14 @@
 # highest priority in line that can start (spl_spawn_place_top), so none of a
 # higher priority is passed; HEAD at priority 1, or one a priority 1 row waits
 # on (SPAWN_PLACE_P1_EXEMPT), is never passed. The cheap reads come first: the
-# box pick is asked only while the share is under the floor.
+# box pick is asked only while the share is under the floor. The row carries _f:
+# when the launcher holds it (spl_spawn_place_take_next, or later
+# spl_spawn_place_flight_land for a start on another box), SPAWN_PLACE_FLOOR_HELD
+# ends the floor picks of this run, and it goes on in the queue's order: at most
+# one held floor row, or a few of them would stop every other row (R7 W2).
 spl_spawn_place_floor_pick() {  # HEAD ROWS
   local cand row box floor
+  [[ -z "${SPAWN_PLACE_FLOOR_HELD:-}" ]] || return 0
   [[ " ${SPAWN_PLACE_P1_EXEMPT:-} " != *" $(jq -r .ask_id <<<"$1") "* ]] || return 0
   cand="$(jq -c --argjson h "$1" "$(spl_spawn_place_prio_jq)"'($h | eprio) as $hp
     | [.[] | select($hp > 1 and .state == "queued" and ._l != false and .class == "refactor" and eprio == $hp)]
@@ -27,7 +32,7 @@ spl_spawn_place_floor_pick() {  # HEAD ROWS
   while IFS= read -r row; do
     box="$(spl_spawn_place_floor_box "$row")" || continue
     do_log "INFO refactor floor pick: ask $(jq -r '"\(.ask_id[0:8]) (\(.placement // ""), priority \(.priority // 3), queue position \(.position))"' <<<"$row") goes first in its priority on $box: refactor is $(jq -r '"\(.now)% of the last 24 h, under \(.pct)%"' <<<"$floor") (SPL-9837)" >&2
-    jq -c --arg b "$box" '._b = $b' <<<"$row"; return 0
+    jq -c --arg b "$box" '._b = $b | ._f = true' <<<"$row"; return 0
   done <<<"$cand"
 }
 

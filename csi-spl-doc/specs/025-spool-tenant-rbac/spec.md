@@ -880,9 +880,47 @@ that (self-admission, the workspace fence, moderation) stays with 214.
   redeem that meets the write of an end waits for it (`TestRedeemWaitsForMinterEnd`).
 - A sign-in refused for that reason logs `auth.signin_refused_access_ended`
   with the human id and the workspace, never the address.
+- An act-as session (spec 054, a clone) holds only while the seat of the
+  admin who started it does. The door's membership read (`liveSeat`,
+  `makerLive` in `internal/store/access_until.go`) reads the maker's row in
+  the same query: once the maker's `access_until` has passed (exactly now
+  included), or the maker is suspended or removed, that read refuses the
+  clone, so it reads nothing of the workspace, opens no socket and sends
+  nothing, apart from the door cache below and what stays open; nothing is
+  copied onto the clone. An end cleared or moved later gives the clone back
+  within its hour
+  (`TestCloneSeatFollowsMaker`, `TestCloneSeatEndsOnMakersClock`,
+  `TestCloneSeatEndWrittenDuringStart`, `TestActAsEndsWithMaker`).
+- How soon an end holds, for the maker and for the clone alike: a view read
+  and a send on an open socket may take the seat from the hub instance's door
+  cache (`internal/store/hotcache.go`), which keeps a live seat for up to 5
+  seconds (`hotCacheTTL`) and is cleared early only by a write made through
+  that instance.
+  - An end, a suspension or a removal WRITTEN through an instance holds at
+    once on that instance: from its next request or frame. Another instance
+    can serve its cached membership for up to 5 seconds.
+  - An end reached by the CLOCK writes nothing, so ANY instance, the one that
+    stored the end included, can serve reads, and sends on an open socket,
+    for up to 5 seconds after it.
+- An act-as session may not start another one: `members.impersonate`
+  refused (403 `forbidden`), so a chain of sessions gets no fresh hour.
 
-What stays open: an invite the member sent before the end still seats its
-addressee; a box already seated with the member's token stays seated; another
-hub instance can serve a cached membership for up to 5 seconds (`hotCacheTTL`).
+What stays open:
 
-<!-- version: 1.7.0 · updated: 2026-12-29 · last-edit: 2026-12-29T16:00:00Z -->
+- An invite the member sent before the end still seats its addressee.
+- A box already seated with the member's token stays seated.
+- An unused join token that an act-as session minted before its maker's end
+  still seats a box until the token expires or is revoked: the redeem reads
+  the end of the clone's own row, which has none (`minterEndedTx`).
+- `Memberships()` still lists the workspace for a clone whose maker has ended
+  (`GET /api/v1/auth/session` shows its id and role), with no read or send
+  through it.
+- A clone's socket opened before its maker's end is refused every send, as
+  soon as the bullet above says, but still receives the new messages of its
+  channels until it is closed at its max life (4 to 5 minutes,
+  `SPOOL_HUB_WS_MAX_LIFE`); its redial is refused.
+- A role taken from the maker (an admin made a plain member) does not reach
+  the clone: it keeps the target's roles until it is stopped or its hour ends
+  (on a socket opened before that: until its max life at the latest).
+
+<!-- version: 1.8.1 · updated: 2026-12-29 · last-edit: 2026-12-29T21:16:00Z -->

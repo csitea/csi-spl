@@ -58,10 +58,26 @@ func accessLive(withAccess bool) string {
 }
 
 // liveSeat is the door's rule for a membership (aliased m, its human joined as
-// h): neither suspended, nor past its access_until. MemberRole and admission
-// (s077 LEAK-1) both use it, so a seat the door refuses never re-admits.
+// h): neither suspended, nor past its access_until, nor an act-as clone whose
+// maker's seat is not live. MemberRole and admission (s077 LEAK-1) both use
+// it, so a seat the door refuses never re-admits.
 func liveSeat(withAccess bool) string {
-	return ` AND h.disabled_at IS NULL AND m.disabled_at IS NULL` + accessLive(withAccess)
+	return ` AND h.disabled_at IS NULL AND m.disabled_at IS NULL` + accessLive(withAccess) + makerLive(withAccess)
+}
+
+// makerLive (SPL-9978): an act-as clone's seat (a member_clones row) holds
+// only while the seat of the admin who made it is live: not past its
+// access_until, not suspended, not removed. The maker's row is read in the
+// same query, so nothing is copied onto the clone and nothing goes stale.
+func makerLive(withAccess bool) string {
+	end := ""
+	if withAccess {
+		end = ` AND (mm.access_until IS NULL OR mm.access_until > now())`
+	}
+	return ` AND NOT EXISTS (SELECT 1 FROM member_clones mc WHERE mc.tenant_id = m.tenant_id
+		AND mc.clone_hum = m.human_id AND NOT EXISTS (SELECT 1 FROM tenant_memberships mm
+		JOIN humans mh ON mh.human_id = mm.human_id WHERE mm.tenant_id = mc.tenant_id
+		AND mm.human_id = mc.created_by AND mh.disabled_at IS NULL AND mm.disabled_at IS NULL` + end + `))`
 }
 
 // live is the memory store's liveSeat: hm the member's human (nil = none).

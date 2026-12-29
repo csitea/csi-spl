@@ -1253,6 +1253,7 @@ flowchart LR
 - **Row B7 (C1 Standby Auto-Archive)**: `csi-spl-orc/src/bash/run/spl-standby-archive.func.sh` — background daemon auto-archiving unaddressed notifications for standby seats.
 - **Row B8 (C3 Cross-Box Relay Inliner)**: `csi-spl-orc/src/bash/features/spawn-agents/scripts/spool-fleet-relay.sh` — embeds local file attachments into payloads crossing between `sat` and `<box-far>`. (Enhancement to relay inlining; independent of placer brief reading).
 - **Row B9 (C4 Ask Auto-Closer)**: `csi-spl-orc/src/bash/run/spl-asks-auto-close.func.sh` — marks open asks `done` ONLY upon successful outbound message of kind `result` (or verified task completion) on the matching task ID.
+  - The asks tick and a queued ask (SPL-9996): an ask in state `queued` is not raised and not dead-lettered. The fallback reads the book again before it acts, as the re-raise does, so an ask queued (or closed) after the tick's first read keeps its place (`spl_asks_fallback`, `spl-asks-tick.func.sh`; test `spl-asks-tick-queued.tst.sh`).
 - **Row B10 (C6 Standby Handoff Synthesizer)**: `csi-spl-orc/src/bash/run/spl-handoff-render.func.sh` — generates standby handover markdown from live queue and ask registries.
 
 ---

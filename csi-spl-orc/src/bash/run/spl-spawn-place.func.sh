@@ -310,8 +310,9 @@
 # @description      holds it at cnf env.box.quota.review_seat_max_pct (95, at most
 # @description      99), not at weekly_max_pct. At that mark, at 100%, and on every
 # @description      other hold (window ceiling, load, disk, cordon, pin, agy out) it
-# @description      stays queued like any lane; held SPAWN_PLACE_SEAT_ALARM_MIN (30)
-# @description      or more in line, the dispatch lease holder gets ONE blocker naming
+# @description      stays queued like any lane; held past its hold class's time in
+# @description      line (cnf env.box.seat_alarm, spec 157 4.2a, SPL-9930), the
+# @description      dispatch lease holder gets ONE blocker naming
 # @description      the seat and the hold, #alerts one post with neither, only
 # @description      the hold's class from a fixed list (spl_spawn_place_hold_class,
 # @description      SPL-5686: "CPU overflow", "weekly quota", ...) and what the
@@ -350,7 +351,6 @@
 # @description      spool binary that refuses the op: one WARN per map, the
 # @description      placing goes on as before
 # @description Installed by do_spl_spawn_place_install_cron (every minute).
-# @param SPAWN_PLACE_SEAT_ALARM_MIN (optional) - minutes in line after which a held logged review seat alarms, default 30
 # @param SPAWN_PLACE_SEAT_OVERFLOW (optional) - the review seats' overflow mark, % of a box's high, overrides cnf env.box.fleet_load.review_seat_overflow_pct; must be above BOX_PICK_OVERFLOW (200); unset in both = that mark
 # @param SPAWN_PLACE_SEAT_ALARM_GAP_MIN (optional) - minutes between two such alarms at least; a seat due meanwhile goes in the next one, default 30
 # @param SPAWN_PLACE_LOCK_MIN (optional) - minutes a placing request may stay unclosed before it goes back in line, default 30
@@ -1711,10 +1711,12 @@ spl_spawn_place_seat_take() {  # HOLDER ROWS WHY
 spl_spawn_place_hold_class() {  # WHY
   case "$1" in
     "held: waiting on "*) echo "After: prerequisite" ;;
+    "PRIO-01 first: "*) echo "PRIO-01 first" ;;  # SPL-9930: before the rest, its line names slugs
+    "topic "*" paused by "*) echo "paused" ;;
     *"no reply from"*) echo "silent box" ;;
-    *"no box to start"*) echo "vendor CLI missing" ;;
+    *"no box to start"*|*"agy program"*) echo "vendor CLI missing" ;;
     *"it was queued on"*) echo "brief on another box" ;;
-    *"agy "*quota*|*"agy program"*) echo "agy quota" ;;
+    *"agy "*quota*) echo "agy quota" ;;
     *weekly*) echo "weekly quota" ;;
     *"agent windows"*) echo "window ceiling" ;;
     *CORDONED*) echo "box cordoned" ;;
@@ -1756,11 +1758,127 @@ spl_spawn_place_seat_what() {  # PLACEMENT
   printf '%s' "$out"
 }
 
+# 2a. The alarm times (SPL-9930, spec 157 4.2a part 1), minutes in line, from cnf
+# env.box.seat_alarm into SPAWN_PLACE_ALARM_MIN[<key>]; the defaults are here
+# only. No whole number: one WARN, that key's default.
+spl_spawn_place_alarm_cnf() {
+  local cnf="${SPAWN_PLACE_CNF:-$APP_PATH/csi-spl-cnf/csi-spl/all.env.yaml}" j="" kv k v
+  declare -gA SPAWN_PLACE_ALARM_MIN=()
+  [[ ! -r "$cnf" ]] || j="$(yq -r '.env.box.seat_alarm // {} | to_entries | .[] | .key + "=" + (.value | tostring)' "$cnf" 2>/dev/null)"
+  for kv in p1_stuck_min=15 capacity_min=60 quota_min=30 other_min=30; do
+    k="${kv%=*}"; v="$(sed -n "s/^$k=//p" <<<"$j")"
+    [[ "${v:=${kv#*=}}" =~ ^(0|[1-9][0-9]{0,4})$ ]] ||
+      { do_log "WARN env.box.seat_alarm.$k '$v' is not a whole number of minutes: ${kv#*=}" >&2; v="${kv#*=}"; }
+    SPAWN_PLACE_ALARM_MIN[$k]="$v"
+  done
+}
+
+# 2a. REPLY = the minutes in line after which a hold of class CLS alarms, "" =
+# never: the queue's order, a pause, an After: line (its own alarm, 4.2). KEY:
+# the time of every class but capacity (p1_stuck_min for a priority 1 row).
+spl_spawn_place_alarm_min_r() {  # CLS [KEY]
+  case "$1" in
+    "PRIO-01 first"|paused|"After: prerequisite") REPLY="" ;;
+    "CPU overflow"|"lane cap"|"no free capacity"|"window ceiling"|"CI cap"|"box limits"|"hardware load") REPLY="${SPAWN_PLACE_ALARM_MIN[capacity_min]}" ;;
+    "agy quota"|"weekly quota") REPLY="${SPAWN_PLACE_ALARM_MIN[${2:-quota_min}]}" ;;
+    *) REPLY="${SPAWN_PLACE_ALARM_MIN[${2:-other_min}]}" ;;
+  esac
+}
+
+# 2a. 0 = another allowed vendor can take the review seat PLACEMENT, held on the
+# quota line WHY: one of its review order (spl_spawn_place_review_pick) but the
+# vendor WHY names, else the seat's own. A brief not readable here: 0.
+spl_spawn_place_quota_other() {  # PLACEMENT WHY
+  local brief skip="${1%%:*}"
+  spl_spawn_place_brief_r "${1#*:}"; brief="$REPLY"
+  [[ -n "$brief" && -r "$brief" ]] || return 0
+  [[ ! "$2" =~ ([a-z]+)\ weekly\  ]] || skip="${BASH_REMATCH[1]}"
+  spl_spawn_place_pin_r "${1#*:}"
+  spl_spawn_place_review_pick "$brief" "$skip" "$REPLY" >/dev/null
+}
+
+# 2a. Sends the alarm TEXT as a blocker to the dispatch lease holder (none:
+# HOLDER) and POST to #alerts. 1 = neither channel took it.
+spl_spawn_place_alarm_send() {  # HOLDER TEXT POST
+  local to out ok=1
+  to="$(spl_spawn_place_dispatch)"
+  spl_spawn_q_send "$1" "${to:-$1}" blocker spawn-queue "$2" && ok=0
+  if out="$(spl_asks_alert_post "${1%@*}" "$3" 6>&-)"; then ok=0; else do_log "WARN the review-seat alarm did not post in #alerts: ${out:0:200}"; fi
+  (( ok == 0 )) || do_log "WARN the review-seat alarm reached nobody: retried next tick"
+  return "$ok"
+}
+
+# 2a. REPLY = why the queued priority 1 row ID (PLACEMENT) cannot start, "" when
+# it can or nobody has to act; ALARM_CLS = its class, from a fixed list. The
+# cause is this tick's of the PRIO-01 rule (spl_spawn_q_p1_r), else this box's
+# own hold line, but for a room hold and one the rule reads as startable.
+spl_spawn_place_p1_cause_r() {  # ID PLACEMENT
+  local l why=""
+  ALARM_CLS="" REPLY=""
+  while IFS= read -r l; do
+    [[ "$l" != "${1:0:8} (${2:-no placement}): "* ]] || why="${l#"${1:0:8} (${2:-no placement}): "}"
+  done <<<"${SPL_SPAWN_P1_STUCK:-}"
+  case "$why" in
+    "held on "*|"topic "*" paused by "*) return 0 ;;
+    "") why="$(spl_spawn_place_wait_why "$1")"
+      case "$why" in ""|"no room: "*|"home placer: "*|"work window "*) return 0 ;; esac
+      [[ -z "$(spl_spawn_q_p1_hold_class "$why")" ]] || return 0
+      ALARM_CLS="$(spl_spawn_place_hold_class "$why")" ;;
+    "work window "*) ALARM_CLS="work window" ;;
+    "nobody can launch it"*) ALARM_CLS="no placement or brief" ;;
+    "its brief "*) ALARM_CLS="brief not readable" ;;
+    *) ALARM_CLS="${why%%: *}" ;;  # spl_spawn_q_p1_hold_r: "<class>: <why>"
+  esac
+  REPLY="$why"
+}
+
+# 2a. 0 = the hold WHY is a cordon of one box that the box pick no longer shows:
+# it ended after the last tick wrote the line, and this tick drops it.
+spl_spawn_place_cordon_over() {  # WHY
+  local REPLY
+  [[ "$1" == *CORDONED* ]] || return 1
+  declare -F spl_box_hold_box_r >/dev/null || source "$PROJ_PATH/src/bash/run/spl-box-cordon.func.sh"
+  spl_box_hold_box_r "$1"
+  [[ -n "$REPLY" ]] && awk -v b="$REPLY" '$1 == "BOX" && $2 == b { f = 1; if (/CORDONED/) c = 1 } END { exit !(f && !c) }' <<<"$(spl_spawn_place_pick_out)"
+}
+
+# 2a. A PRIORITY 1 ROW THAT CANNOT START (SPL-9930, spec 157 4.2a; HUM-10, t1
+# d6d26697): one alarm per ask names the row and its cause, whether or not a
+# review seat waits behind it, outside the gap between seat alarms. The #alerts
+# post never carries the slug or the hold line (as below).
+spl_spawn_place_p1_alarm() {  # HOLDER MARKED_ROWS SEEN_FILE
+  local id place min why what lines="" plines="" fired=() REPLY ALARM_CLS
+  while IFS=$'\x1f' read -r id place min; do
+    spl_spawn_place_p1_cause_r "$id" "$place"
+    why="$REPLY"
+    [[ -n "$why" ]] || continue
+    spl_spawn_place_alarm_min_r "$ALARM_CLS" p1_stuck_min
+    [[ -n "$REPLY" ]] && (( min >= REPLY )) || continue
+    ! spl_spawn_place_cordon_over "$why" || continue
+    what="$(spl_spawn_place_seat_what "$place")"; what="${what/#reviews: /row: }"
+    lines+=$'\n'"- ask ${id:0:8} (${place:-no placement}), $min min in line, cannot start: $why; $what"
+    plines+=$'\n'"- ask ${id:0:8}, $min min in line, cannot start: $ALARM_CLS; $what"
+    fired+=("$id")
+  done < <(jq -r --rawfile seen "$3" "$(spl_spawn_place_prio_jq)"' ($seen | split("\n")) as $d
+    | .[] | select(.state == "queued" and eprio == 1 and (.ask_id as $a | $d | index($a) | not))
+    | [.ask_id, .placement // "", ((.wait_s // 0) / 60 | floor)] | join("\u001f")' <<<"$2")
+  (( ${#fired[@]} > 0 )) || return 0
+  what="**SPAWN QUEUE: ${#fired[@]} priority 1 row(s) cannot start and need somebody to act.**"
+  spl_spawn_place_alarm_send "$1" "$what$lines"$'\n\n'"The queue: \`./run -a do_spl_spawn_queue\`." \
+    "$what$plines"$'\n\n'"The dispatch lease holder has the row and the whole cause in a blocker." || return 0
+  printf '%s\n' "${fired[@]}" >>"$3"
+  do_log "ALERT priority 1 row(s) cannot start:$(tr '\n' ' ' <<<"$lines")"
+}
+
 # 2a. A logged review seat under a hold: on 11-06 three R7 seats waited 320-406
 # min under the weekly hold and their authors sat on written work (spec 146,
-# what-broke-20261106 3.2). A seat SPAWN_PLACE_SEAT_ALARM_MIN (30) or more in line
-# (wait_s: enqueued_at, kept across a re-queue) that a hold stops alarms ONCE per
-# ask: one blocker to the dispatch lease holder (none: HOLDER), one #alerts post.
+# what-broke-20261106 3.2). A seat a hold stops alarms ONCE per ask, when it is
+# its hold class's minutes in line (wait_s: enqueued_at, kept across a re-queue;
+# spl_spawn_place_alarm_min_r, SPL-9930): one blocker to the dispatch lease
+# holder (none: HOLDER), one #alerts post. A seat behind a priority 1 row
+# (PRIO-01 first) never does; a priority 1 row that cannot start has its own
+# alarm (spl_spawn_place_p1_alarm). A quota hold does only when another vendor
+# can take the review (spl_spawn_place_quota_other).
 # The post is ask id8, minutes, count, the hold's class and what the seat is
 # (spl_spawn_place_seat_what: issue key, brief heading, vendor, author; SPL-6219),
 # never the slug or the hold line: a hold line can hold the slug, a brief path or a
@@ -1775,15 +1893,16 @@ spl_spawn_place_seat_what() {  # PLACEMENT
 # alarm per SPAWN_PLACE_SEAT_ALARM_GAP_MIN; a seat due meanwhile goes in the next.
 # Neither channel took it: retried next tick. Never stops the tick.
 spl_spawn_place_seat_alarm() {  # HOLDER MARKED_ROWS
-  local d f now gap=$(( ${SPAWN_PLACE_SEAT_ALARM_GAP_MIN:-30} * 60 )) id place min why room="" to text post tail ok=0 lines="" plines="" fired=() out what
-  d="$(spool_asks_dir)"; f="$d/.place.seat-alarm"; now="$(date +%s)"
-  (( now - $(stat -c %Y "$f.last" 2>/dev/null || echo 0) >= gap )) || return 0
+  local d f gap=$(( ${SPAWN_PLACE_SEAT_ALARM_GAP_MIN:-30} * 60 )) id place min why room="" text post tail lines="" plines="" fired=() what cls
+  d="$(spool_asks_dir)"; f="$d/.place.seat-alarm"
+  spl_spawn_place_alarm_cnf
   [[ -e "$f" ]] || : >"$f"
   grep -xF -f <(jq -r '.[].ask_id' <<<"$2") "$f" 2>/dev/null | sort -u >"$f.$$"; mv -f "$f.$$" "$f"
-  while IFS=$'	' read -r id place min; do
+  spl_spawn_place_p1_alarm "$1" "$2" "$f"
+  (( $(date +%s) - $(stat -c %Y "$f.last" 2>/dev/null || echo 0) >= gap )) || return 0
+  while IFS=$'\t' read -r id place min; do
     spl_spawn_after_held "$place" && continue
-    why="$(awk -F'	' -v i="$id" '$1 == i { print $3; exit }' "$d/.place.wait" 2>/dev/null)"
-    [[ "$why" != "PRIO-01 first: "*"(SPL-9515)" ]] || continue  # a wait line of the withdrawn SPL-9515 hold (SPL-9581), not a box
+    why="$(spl_spawn_place_wait_why "$id")"
     [[ "$why" != "no room: "* ]] || why=""  # the room hold's own line (gap 4): judged afresh, without the gap
     if [[ -z "$why" ]]; then
       [[ -n "$room" ]] || room="$(SPAWN_PLACE_GAP_MIN=0 spl_spawn_place_no_room)" || room="-"
@@ -1791,36 +1910,27 @@ spl_spawn_place_seat_alarm() {  # HOLDER MARKED_ROWS
       why="$room"
       spl_spawn_place_seat_past "$place" "$why" >/dev/null && continue
     fi
+    cls="$(spl_spawn_place_hold_class "$why")"
+    spl_spawn_place_alarm_min_r "$cls"
+    [[ -n "$REPLY" ]] && (( min >= REPLY )) || continue
+    [[ "$cls" != *" quota" ]] || spl_spawn_place_quota_other "$place" "$why" || continue
     what="$(spl_spawn_place_seat_what "$place")"
-    lines+=$'
-'"- ask ${id:0:8} ($place), $min min in line: $why; $what"
-    plines+=$'
-'"- ask ${id:0:8}, $min min in line, held by: $(spl_spawn_place_hold_class "$why"); $what"
+    lines+=$'\n'"- ask ${id:0:8} ($place), $min min in line: $why; $what"
+    plines+=$'\n'"- ask ${id:0:8}, $min min in line, held by: $cls; $what"
     fired+=("$id")
-  done < <(spl_spawn_place_seats "$2" | jq -r --argjson s "$(( ${SPAWN_PLACE_SEAT_ALARM_MIN:-30} * 60 ))" --rawfile seen "$f" \
+  done < <(spl_spawn_place_seats "$2" | jq -r --argjson s "$(printf '%s\n' "${SPAWN_PLACE_ALARM_MIN[@]}" | sort -n | sed -n 1p)" --rawfile seen "$f" \
       --argjson bar "${SPAWN_PLACE_BARRIER:-5}" "$(spl_spawn_place_held_jq)"'
-    ($seen | split("
-")) as $d | .[] | select((.wait_s // 0) >= $s and (.ask_id as $a | $d | index($a) | not))
+    ($seen | split("\n")) as $d | .[] | select((.wait_s // 0) >= $s * 60 and (.ask_id as $a | $d | index($a) | not))
     | select(held($bar) | not)
-    | "\(.ask_id)	\(.placement)	\(.wait_s / 60 | floor)"')
+    | "\(.ask_id)\t\(.placement)\t\(.wait_s / 60 | floor)"')
   (( ${#fired[@]} > 0 )) || return 0
   tail="A logged seat passes a weekly hold below env.box.quota.review_seat_max_pct, never at 100%, the lane-cap and free-capacity holds, and a CPU overflow hold only below its own mark (env.box.fleet_load.review_seat_overflow_pct, unset = none); no other hold is passed. The queue: \`./run -a do_spl_spawn_queue\`."
-  text="**SPAWN QUEUE: ${#fired[@]} review seat(s) held ${SPAWN_PLACE_SEAT_ALARM_MIN:-30} min or more, and their authors wait on them.**"
-  post="$text$plines"$'
-
-'"The dispatch lease holder has the seat and the hold in a blocker. $tail"
-  text+="$lines"$'
-
-'"$tail"
-  to="$(spl_spawn_place_dispatch)"
-  spl_spawn_q_send "$1" "${to:-$1}" blocker spawn-queue "$text" && ok=1
-  if out="$(spl_asks_alert_post "${1%@*}" "$post" 6>&-)"; then ok=1; else do_log "WARN the review-seat alarm did not post in #alerts: ${out:0:200}"; fi
-  (( ok == 1 )) || { do_log "WARN the review-seat alarm reached nobody: retried next tick"; return 0; }
-  printf '%s
-' "${fired[@]}" >>"$f"
+  text="**SPAWN QUEUE: ${#fired[@]} review seat(s) held past the time of their hold, and their authors wait on them.**"
+  post="$text$plines"$'\n\n'"The dispatch lease holder has the seat and the hold in a blocker. $tail"
+  spl_spawn_place_alarm_send "$1" "$text$lines"$'\n\n'"$tail" "$post" || return 0
+  printf '%s\n' "${fired[@]}" >>"$f"
   touch "$f.last"
-  do_log "ALERT review seat(s) held:$(tr '
-' ' ' <<<"$lines")"
+  do_log "ALERT review seat(s) held:$(tr '\n' ' ' <<<"$lines")"
 }
 
 # 1. Placing requests quiet SPAWN_PLACE_LOCK_MIN go back in line, but for a

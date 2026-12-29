@@ -13,18 +13,8 @@ import (
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 )
 
-// boxesCountingMem / boxesCountingPG count ViewBoxes reads that reach the
-// store, keeping every other interface of the concrete store (Searcher).
-type boxesCountingMem struct {
-	*store.Memory
-	n *atomic.Int64
-}
-
-func (c boxesCountingMem) ViewBoxes(ctx context.Context, tenant string) ([]store.ViewBox, error) {
-	c.n.Add(1)
-	return c.Memory.ViewBoxes(ctx, tenant)
-}
-
+// boxesCountingPG counts ViewBoxes reads that reach the store, keeping every
+// other interface of the concrete store (on the memory store: fakeMemory).
 type boxesCountingPG struct {
 	*store.Postgres
 	n *atomic.Int64
@@ -47,7 +37,10 @@ func TestSearchReadsBoxesOncePerRequest(t *testing.T) {
 		o.SessionID = func(r *http.Request, _ string) (string, error) { return r.Header.Get("X-Test-Human"), nil }
 		switch st := o.Store.(type) {
 		case *store.Memory:
-			o.Store = boxesCountingMem{st, &cnt}
+			o.Store = &fakeMemory{Memory: st, viewBoxes: func(ctx context.Context, tenant string) ([]store.ViewBox, error) {
+				cnt.Add(1)
+				return st.ViewBoxes(ctx, tenant)
+			}}
 		case *store.Postgres:
 			o.Store = boxesCountingPG{st, &cnt}
 		default:

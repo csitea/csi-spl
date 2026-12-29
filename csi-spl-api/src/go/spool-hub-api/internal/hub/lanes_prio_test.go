@@ -24,16 +24,6 @@ import (
 // one read of issue status and prio.
 type laneIssueReads struct{ n atomic.Int64 }
 
-type countingMemory struct {
-	*store.Memory
-	c *laneIssueReads
-}
-
-func (m countingMemory) FleetLaneIssues(ctx context.Context, tenant string, topics []string, numbers []int) (map[string][]int, map[int]store.FleetLaneIssue, error) {
-	m.c.n.Add(1)
-	return m.Memory.FleetLaneIssues(ctx, tenant, topics, numbers)
-}
-
 type countingPostgres struct {
 	*store.Postgres
 	c *laneIssueReads
@@ -50,7 +40,10 @@ func countLaneIssueReads(c *laneIssueReads) func(*hub.Options) {
 	return func(o *hub.Options) {
 		switch st := o.Store.(type) {
 		case *store.Memory:
-			o.Store = countingMemory{st, c}
+			o.Store = &fakeMemory{Memory: st, fleetLaneIssues: func(ctx context.Context, tenant string, topics []string, numbers []int) (map[string][]int, map[int]store.FleetLaneIssue, error) {
+				c.n.Add(1)
+				return st.FleetLaneIssues(ctx, tenant, topics, numbers)
+			}}
 		case *store.Postgres:
 			o.Store = countingPostgres{st, c}
 		}

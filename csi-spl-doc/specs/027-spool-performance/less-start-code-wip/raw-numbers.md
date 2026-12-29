@@ -61,3 +61,50 @@ Live /lobby and /channel/general: 3 modulepreload, 1 stylesheet, 190 held prefet
 Changed KB: 139, 133, 152, 0, 178, 167. With a delta: 0.8, 0.7, 3.4, 0, 8.5, 5.7.
 Small settings edit: 98 KB in 3 files today, 3 KB in 2 files with chunkImportMap (n=1).
 Live /_nuxt file: br and gzip only; asked for zstd it answers uncompressed, asked for dcb/dcz it answers br.
+
+## Later rounds, straight from tools/sum.py (median [min..max])
+
+Fair mode, /channel/alerts, repeat then first visit (u, v); direct comparison of preload and one frame file (w)
+```
+repeat cmap         n=4 firstMsg 1304 [1211..1364] bars 1090 [1006..1143] busy 772 [707..832] longtask>50 312 [253..380] parse+compile 180 [161..194] bg 38 [30..95] js 0/0KB
+repeat group        n=4 firstMsg 858 [836..874] bars 646 [619..655] busy 618 [589..684] longtask>50 182 [177..193] parse+compile 177 [173..187] bg 21 [13..31] js 0/0KB
+repeat n471         n=4 firstMsg 1230 [1182..1288] bars 1053 [1004..1118] busy 628 [586..670] longtask>50 182 [152..274] parse+compile 29 [17..45] bg 348 [277..526] js 0/0KB
+repeat plain        n=4 firstMsg 1270 [1239..1306] bars 1058 [1025..1078] busy 788 [717..804] longtask>50 282 [265..346] parse+compile 190 [180..198] bg 36 [15..78] js 0/0KB
+repeat rare         n=4 firstMsg 1258 [1212..1363] bars 1026 [1008..1113] busy 788 [768..836] longtask>50 275 [191..387] parse+compile 190 [175..196] bg 32 [19..40] js 0/0KB
+first  cmap         n=4 firstMsg 5103 [4936..5479] bars 4924 [4734..5235] busy 631 [586..699] longtask>50 186 [167..252] parse+compile 142 [138..186] bg 11 [11..14] js 189/513KB
+first  group        n=4 firstMsg 4369 [4101..5392] bars 3629 [3440..3939] busy 717 [706..737] longtask>50 180 [144..199] parse+compile 161 [156..165] bg 9 [8..10] js 121/590KB
+first  n471         n=4 firstMsg 5338 [4862..5499] bars 5034 [4634..5099] busy 535 [507..584] longtask>50 118 [105..130] parse+compile 15 [15..16] bg 103 [99..128] js 189/523KB
+first  plain        n=4 firstMsg 5151 [5106..5465] bars 4949 [4836..5214] busy 634 [600..672] longtask>50 194 [175..205] parse+compile 150 [146..165] bg 12 [11..12] js 189/515KB
+first  rare         n=4 firstMsg 5040 [4891..5228] bars 4783 [4646..4945] busy 630 [620..673] longtask>50 188 [154..206] parse+compile 145 [141..147] bg 11 [10..12] js 187/511KB
+
+first  base         n=6 firstMsg 5298 [5010..5594] bars 5109 [4830..5267] busy 623 [605..698] longtask>50 191 [184..224] parse+compile 150 [138..156] bg 11 [10..14] js 189/515KB
+first  early        n=6 firstMsg 4681 [4621..4739] bars 4510 [4449..4558] busy 556 [506..598] longtask>50 90 [85..100] parse+compile 138 [134..145] bg 12 [11..17] js 188/513KB
+first  group        n=6 firstMsg 4471 [3918..4758] bars 3585 [3402..3941] busy 720 [593..772] longtask>50 153 [139..229] parse+compile 164 [147..178] bg 8 [7..10] js 126/599KB
+first  groupearly   n=6 firstMsg 3917 [3817..4213] bars 3761 [3662..4048] busy 489 [468..507] longtask>50 84 [79..85] parse+compile 138 [132..140] bg 8 [7..8] js 85/475KB
+
+all p+q rounds, n=12
+repeat base         n=12 firstMsg 1274 [1228..1385] bars 1056 [1009..1146] busy 777 [694..878] longtask>50 298 [246..381] parse+compile 182 [168..225] bg 32 [12..48] js 0/0KB
+repeat early        n=12 firstMsg 1231 [1190..1254] bars 1047 [1004..1075] busy 740 [633..936] longtask>50 236 [137..429] parse+compile 182 [152..240] bg 55 [25..123] js 0/0KB
+repeat hint         n=12 firstMsg 1259 [1210..1321] bars 1068 [1029..1124] busy 693 [610..779] longtask>50 250 [154..344] parse+compile 16 [10..38] bg 448 [344..578] js 0/0KB
+repeat hint3        n=12 firstMsg 1276 [1204..1327] bars 1060 [989..1111] busy 730 [655..785] longtask>50 264 [214..368] parse+compile 94 [82..121] bg 88 [63..119] js 0/0KB
+first  base         n=12 firstMsg 5331 [5090..5581] bars 5073 [4842..5396] busy 648 [571..672] longtask>50 192 [179..206] parse+compile 148 [135..161] bg 12 [11..17] js 189/515KB
+first  early        n=12 firstMsg 4681 [4615..4911] bars 4498 [4428..4730] busy 569 [538..599] longtask>50 94 [87..104] parse+compile 138 [132..162] bg 13 [12..16] js 188/513KB
+first  hint         n=12 firstMsg 5211 [4964..5489] bars 4821 [4705..5217] busy 562 [516..615] longtask>50 140 [101..188] parse+compile 11 [10..20] bg 118 [112..150] js 189/519KB
+first  hint3        n=12 firstMsg 5269 [4884..5651] bars 5053 [4706..5319] busy 600 [530..630] longtask>50 154 [124..193] parse+compile 79 [73..94] bg 47 [46..51] js 189/515KB
+```
+
+4x mode, start page / (m first, n repeat)
+```
+first  group        n=4 firstMsg 2768 [2720..2968] bars 2770 [2720..2968] busy 897 [862..951] longtask>50 606 [582..676] parse+compile 316 [295..334] bg 5 [5..6] js 33/347KB
+first  lazyhyd      n=4 firstMsg 6655 [6157..7098] bars 6656 [6160..7613] busy 1967 [1817..2158] longtask>50 920 [844..1138] parse+compile 380 [348..426] bg 12 [12..14] js 246/663KB
+first  plain        n=4 firstMsg 4271 [3734..4479] bars 4271 [3736..4479] busy 1197 [1018..1271] longtask>50 795 [604..828] parse+compile 319 [278..341] bg 9 [8..10] js 145/416KB
+repeat group        n=2 firstMsg 1168 [1062..1274] bars 1168 [1062..1274] busy 961 [910..1012] longtask>50 688 [648..729] parse+compile 331 [314..347] bg 16 [6..26] js 0/0KB
+repeat lazyhyd      n=2 firstMsg 1942 [1932..1951] bars 1942 [1932..1951] busy 1481 [1469..1494] longtask>50 768 [764..773] parse+compile 385 [375..396] bg 22 [20..23] js 0/0KB
+repeat plain        n=2 firstMsg 1838 [1803..1873] bars 1838 [1803..1874] busy 1430 [1403..1457] longtask>50 828 [792..865] parse+compile 335 [330..341] bg 37 [25..48] js 0/0KB
+```
+
+## One frame file and releases
+Today two files hold the names of the others and change with nearly every release: 93 KB + 39 KB = 132 KB gzip.
+With one frame file they are 91 KB + 128 KB = 219 KB. Computed from one build each, not from real releases.
+The frame file holds 201 of our source files. In the last 7 days 32 of 155 commits under csi-spl-wui/src and i18n touched one of them.
+In the 6 CI steps above, 2 touched one. With stable file names only those would re-download the frame file (reasoned, not built).

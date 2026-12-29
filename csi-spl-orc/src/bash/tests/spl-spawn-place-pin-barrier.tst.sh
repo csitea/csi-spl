@@ -20,6 +20,13 @@
 #   6. a pinned priority 1 row holds a 2 pinned to its box, and no 2 elsewhere;
 #      one with no pin still holds every row
 #   7. the hand claim refuses the rows the placer holds, and no other
+#   8. (HUM-10, t1 b6081470, msg 7a505fc2) a box where a pinned row waits takes
+#      no row another box can run, whatever the priorities; a priority 1 or ci
+#      row with no pin only when no other box has room; a pinned row held on
+#      its own After: keeps no box
+#   9. the fill obeys 8 (2026-12-29: it put an unpinned review row on a box
+#      under its band past three rows that can only run there), and fills that
+#      box with the pinned row; 10. so does a home placer
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -80,7 +87,7 @@ q "$A2" "$P4"
 tick; is "2. box-a has room: the pinned 2 starts there first" "a2 box-a"
 HOLD10=a2 tick; is "2. the 2 is held by its launcher: the 4 starts on box-b, never on box-a" "p4 box-b"
 { box box-a 1; box box-b 10; } >"$T/pick"; HOLD10=a2 tick; is "2. box-b full: the 4 waits, not on box-a" ""
-grep -q $'^p4\t.*\tit stays off box-a, where a pinned row of a higher priority goes first (SPL-9956), and no other box has room$' "$T/asks/.place.wait" &&
+grep -q $'^p4\t.*\tit stays off box-a, where a pinned row goes first (SPL-9956), and no other box has room$' "$T/asks/.place.wait" &&
   pass "2. ... and its wait line says why" || fail "2. wait: $(cat "$T/asks/.place.wait")"
 
 # 3. lower rows with a pin ----------------------------------------------------------
@@ -90,8 +97,8 @@ grep -q "INFO priority barrier: ask a4 (priority 4) waits for box-a, where a pin
   pass "3. ... and the line names the 2 for the 4 of box-a only" || fail "3. line"
 
 # 4. a 2 with no pin ----------------------------------------------------------------
-{ box box-a 10; box box-b 1; } >"$T/pick"; q "$A2" "$N2" "$P4" "$B4"
-HOLD10=n2 tick; is "4. CONTROL a 2 with no pin that can start holds the 4s everywhere" ""
+{ box box-a 10; box box-b 1; } >"$T/pick"; q "$A2" "$N2" "$P4"
+HOLD10=n2 tick; is "4. CONTROL a 2 with no pin that can start holds the 4 everywhere" ""
 grep -q "priority barrier.*n2 (priority 2" "$T/out" && ! grep -q "priority barrier.*a2 (priority 2" "$T/out" &&
   pass "4. ... and the line names it, not the 2 pinned to box-a" || fail "4. line"
 
@@ -114,6 +121,29 @@ q "$A1" "$A2" "$B2"
 claim "$B2" && ! claim "$A2" && pass "7. a pinned 1: the claim takes the 2 of box-b, refuses the 2 of box-a" || fail "7. claim p1"
 q "$N2" "$P4"
 ! claim "$P4" && pass "7. CONTROL a 2 with no pin refuses the 4" || fail "7. claim control"
+
+# 8. a box where a pinned row waits takes no other row -------------------------------
+A3="$(row a3 3 hand-box-a-three)"; q "$N2" "$A3"
+{ box box-a 1; box box-b 2; } >"$T/pick"; tick; is "8. a pinned 3 waits for box-a: the 2 with no pin goes to box-b" "n2 box-b"
+q "$A3"; tick; is "8. ... then the 3 starts on box-a" "a3 box-a"
+{ box box-a 1; box box-b 10; } >"$T/pick"; q "$N2" "$A3"; tick; is "8. ... box-b full: the 2 waits and the 3 starts on box-a" "a3 box-a"
+for r in "$(row n1 1)" "$(row n1 5 | jq -c '.class = "ci"')"; do
+  q "$r" "$A3"; tick; is "8. ... box-b full: a $(jq -r 'if .class == "ci" then "ci row" else "1" end' <<<"$r") with no pin takes box-a" "n1 box-a"
+done
+{ box box-a 1; box box-b 2; } >"$T/pick"; q "$(row n1 1)" "$A3"; tick; is "8. ... box-b has room: the 1 goes there" "n1 box-b"
+q "$N2" "$(jq -c '.hold_reason = "held: waiting on x (SPL-1): not landed" | .placement = "claude:hand-box-a-nobrief"' <<<"$A3")"
+tick; is "8. CONTROL the pinned 3 waits on its After: line: the 2 takes box-a" "n2 box-a"
+
+# 9. the fill ------------------------------------------------------------------------
+fill() { run 'spl_spawn_place_fill_cnf; SPAWN_PLACE_FILL_MORE=1; spl_lane_spool() { jq -n "{rows: [\"box-a\", \"box-b\" | {box: ., at: \"2026-01-01T00:00:00Z\", agents_live: 3}]}"; }; spl_spawn_place_tick c-001@box-c'; }
+{ box box-a 1; box box-b 8; } >"$T/pick"; q "$N2" "$A3"; fill; is "9. the fill: box-a is under its band, box-b is not: the pinned 3 starts there, not the 2" "a3 box-a"
+q "$N2"; fill; is "9. CONTROL no pinned row waits: the fill puts the 2 on box-a" "n2 box-a"
+
+# 10. a home placer on box-c ----------------------------------------------------------
+{ box box-a 1; box box-b 1; box box-c 1; } >"$T/pick"; W='.writer_box = "box-c" | .wait_s = 9999'
+home() { run 'SPAWN_PLACE_HOME_MIN=0 spl_spawn_place_tick c-001@box-c home'; }
+q "$(jq -c "$W" <<<"$N2")" "$(row c3 3 hand-box-c-three | jq -c "$W")"; home; is "10. a home placer starts its pinned 3, not the 2 with no pin" "c3 box-c"
+q "$(jq -c "$W" <<<"$N2")"; home; is "10. CONTROL no pinned row: it starts the 2" "n2 box-c"
 
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }

@@ -1488,6 +1488,13 @@ principle applies for bigger number having of prio jobs" (msg `9edd5141`).
   that box and on no other, whether the box has room or not
   (`spl_spawn_place_pin_mark`): a lower row with no pin starts on another box,
   one pinned to the same box waits, and the hand claim refuses the same rows.
+- **A box with a waiting pinned row takes no other (SPL-9956).** Owner HUM-10,
+  t1 `b6081470`, 2026-12-29, msg `7a505fc2`: "So [the box] shoul not run non [box]
+  private lanes in this case !!!". While a pinned row that can start waits for
+  its box, a row with no pin goes to another box or waits, whatever the two
+  priorities are, and holds no pinned row. A priority 1 or ci row with no pin
+  takes that box only when no other has room. The normal pick, the fill and the
+  home placer obey it; a row held on `After:` or a pause keeps no box.
 - **What stays.** The Q10 = C / Q12 = C grace time still lets a row past one
   held that long; a priority 1 row's `After:` prerequisites are never held;
   a review seat PRIO-01 lets pass (SPL-9429) is not held. A review seat,

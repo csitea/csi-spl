@@ -678,34 +678,37 @@ Origin: owner HUM-10, csitea topic `dfe850d9`, msg `01e9793b` (2026-11-18): "aut
 
 Origin: HUM-10, 2026-12-28, t1 `d6d26697`, msgs `e6c61900`, `acffa90f`, `65be26ca`: the same review-seat alerts "keep poppping up on regular basis". HUM-10's rule that priority 1 goes first is not changed.
 
-**Part 1. Today: what the code does.** Functions `spl_spawn_place_*` are in `csi-spl-orc/src/bash/run/spl-spawn-place.func.sh`, `spl_spawn_q_*` in `spl-spawn-queue.func.sh` beside it.
+**Part 1. What the code does.** Functions `spl_spawn_place_*` are in `csi-spl-orc/src/bash/run/spl-spawn-place.func.sh`, `spl_spawn_q_*` in `spl-spawn-queue.func.sh` beside it.
 
-- **One threshold** (`spl_spawn_place_seat_alarm`): a held logged review seat alarms once it is `SPAWN_PLACE_SEAT_ALARM_MIN` (30) minutes in line, whatever holds it, apart from the skips below. The minutes count its time in line, not the time of the hold.
-- **How often** (same function): once per ask, and at most one alarm per `SPAWN_PLACE_SEAT_ALARM_GAP_MIN` (30) minutes; one alarm may name several seats. A row that is no logged review seat (`spl_spawn_place_seats`) never raises it.
-- **Skipped** (same function): a seat its `After:` line holds, and a seat of priority 3 to 5 that the priority barrier holds (`spl_spawn_place_held_jq`).
-- **Skipped, it may pass** (`spl_spawn_place_seat_past`): a seat with no hold line of its own, or only a `no room:` one, is judged on the room now. A CPU overflow, lane cap or free capacity hold (`spl_spawn_place_seat_hold`) raises no alarm when a box has room at the review seats' own mark. So these classes alarm only for a seat that cannot pass.
-- **The class** (`spl_spawn_place_hold_class`): the #alerts post names the hold from a fixed list. `PRIO-01 first` is not in that list, so it reads `other`, unless a slug in the hold line matches a pattern of the list.
-- **A priority 1 row that cannot start holds no row** (`spl_spawn_q_p1_stuck`, `spl_spawn_q_p1_r`), so no seat behind it alarms because of it. The causes it knows:
+| hold class | alert | minutes in line | cnf `env.box.seat_alarm` |
+|---|---|---|---|
+| seat behind a priority 1 row (`PRIO-01 first`) | no | never | |
+| any row held by a `pause` | no | never | |
+| any row held by its `After:` line | only by the alarm rule of section 4.2 | | |
+| priority 1 row that cannot start | yes, naming that row and its cause | 15 | `p1_stuck_min` |
+| capacity: CPU overflow, lane cap, free capacity, window ceiling, CI cap, box limits, hardware load | yes | 60 | `capacity_min` |
+| vendor quota: weekly or agy | only when another allowed vendor can review | 30 | `quota_min` |
+| box cordoned, silent box, box health, disk, vendor CLI missing (the agy program or its login too), brief on another box, workspace box rule, unknown | yes | 30 | `other_min` |
+
+- **Who acts, and where it goes**: the dispatch holder gets a blocker with the slug and the whole hold line. #alerts gets the ask id, the minutes, the class from a fixed list and what the row is (issue key, brief heading, vendor), never the slug or the hold line (section 4.2).
+- **The times** (`spl_spawn_place_alarm_cnf`): whole minutes, read each tick. A key that is missing takes the default above; a bad value does too, with one `WARN`. They count the row's time in line, not the time of the hold: a row that has waited longer alarms as soon as the hold is seen, one tick after it began.
+- **Which rows** (`spl_spawn_place_seat_alarm`): logged review seats (`spl_spawn_place_seats`), and every queued priority 1 row, a `ci` row too, whether or not a seat waits behind it (`spl_spawn_place_p1_alarm`). A seat of priority 3 to 5 that the priority barrier holds is skipped (`spl_spawn_place_held_jq`).
+- **How often**: once per ask, and at most one seat alarm per `SPAWN_PLACE_SEAT_ALARM_GAP_MIN` (30) minutes. The alarm of a priority 1 row is outside that gap: it neither waits for it nor starts it. One alarm may name several rows.
+- **A seat that may pass** (`spl_spawn_place_seat_past`): a seat with no hold line of its own, or only a `no room:` one, is judged on the room now. A CPU overflow, lane cap or free capacity hold (`spl_spawn_place_seat_hold`) raises no alarm when a box has room at the review seats' own mark.
+- **The class** (`spl_spawn_place_hold_class`) is read from the hold line. `PRIO-01 first` and `paused` are read first, so a slug named in such a line never gives another class.
+- **Another vendor can review** (`spl_spawn_place_quota_other`): the review precedence of the brief has a vendor that is not out, other than the one the hold line names (the seat's own when it names none). A brief that is not on this box cannot be judged, so the seat alarms.
+- **A priority 1 row that cannot start holds no row** (`spl_spawn_q_p1_stuck`, `spl_spawn_q_p1_r`). The causes it knows, each of which alarms but the `After:` line and the pause:
   - its `After:` line, its work window, its paused topic, or its brief here that cannot be read;
   - its last hold (`spl_spawn_q_p1_hold_class`): a cordoned box, a silent box, a failed start, agy out or missing, or its pinned box past the vendor's weekly mark;
-  - an unread lane map, only on a home placer that may not start the row (`spl_spawn_q_p1_hold_r`);
+  - an unread lane map, only on a home placer that may not start the row (`spl_spawn_q_p1_hold_r`); a home placer raises no alarm;
   - it counts as priority 1 only because another row waits on it, and nobody can launch it.
-- **A cordon that names one box** (`spl_spawn_q_p1_hold_r`, SPL-9887) counts on that box, for a row pinned to that box, and where this box may not start the row. Elsewhere the priority 1 row can start, so it holds the seat. A cordon that names no one box counts everywhere.
-- **One tick late** (`spl_spawn_place_tick`): the priority 1 check and the alarm read the hold lines of the tick before. So a seat may still alarm once, as `other`, in the tick after the cordon hold is written. That same tick then drops the seat's `PRIO-01 first` line.
-- **Any other cause still holds the seat** (`spl_spawn_place_p1_hold`): for example a full pinned box, box health, disk, a missing brief or a brief on another box. A priority 2 seat then alarms as `other`. A priority 3 to 5 seat is silent while the barrier holds it; it alarms when the priority 1 row is already acked, or is held past the barrier's grace time (`spl_spawn_place_prio_exempt`).
+- **A cordon that names one box** (`spl_spawn_q_p1_hold_r`, SPL-9887) counts on that box, for a row pinned to that box, and where this box may not start the row. Elsewhere the priority 1 row can start, so it holds the seat and raises nothing. A cordon that names no one box counts everywhere.
+- **Any other cause still holds the rows behind it** (`spl_spawn_place_p1_hold`): for example a full pinned box, box health, disk, a missing brief or a brief on another box. The seats behind are silent, so the priority 1 row itself alarms on this box's hold line for it (`spl_spawn_place_p1_cause_r`): after `capacity_min` for a capacity class, else after `p1_stuck_min`. A priority 1 row with no hold line or a `no room:` one can start and raises nothing.
+- **One tick late** (`spl_spawn_place_tick`): the alarm reads the hold lines of the tick before. A cordon that ended in between raises nothing: the box pick no longer shows it (`spl_spawn_place_cordon_over`). Any other hold that ended in between may still alarm once.
 - **The exception is a `no room:` hold** (`spl_spawn_q_p1_review_pass`, section 4.6): when every priority 1 row ahead has that line, the seat gets no `PRIO-01 first` line and is judged on the room itself.
+- **Tests**: case 10 of `csi-spl-orc/src/bash/tests/spl-spawn-place-pin-p1.tst.sh` (each class), cases 40 to 42 of `spl-spawn-queue-cron.tst.sh` (the whole tick).
 
-**Part 2. Target, NOT built.** The rules wanted; no code does this yet.
-
-| hold class | should it alert | after how long | who acts |
-|---|---|---|---|
-| seat behind a priority 1 row that can start | no | never | nobody |
-| priority 1 row that cannot start | yes, naming that row and its cause | at once, 15 min at most | dispatch holder |
-| the same, held by its `After:` line | only by the alarm rule of section 4.2 | as in section 4.2 | dispatch holder |
-| the same, held by a `pause` | no | never | nobody |
-| capacity: CPU overflow, lane cap, free capacity, window ceiling, CI cap, box limits, hardware load | yes | 60 min | dispatch holder |
-| vendor quota: weekly or agy | only when another allowed vendor can review | 30 min | dispatch holder |
-| box cordoned, silent box, box health, disk, vendor CLI missing, brief on another box, workspace box rule, unknown | yes | 30 min | dispatch holder |
+**Part 2. Target, not built.** Nothing: the table HUM-10 asked for is built (part 1).
 
 ### 4.3 One ask, one seat: a box's spawn-reply ends the placing row (v0.13, SPL-8624)
 

@@ -1,6 +1,6 @@
 # Spec 215: spool-hub's agentic development community (a public visitor role)
 
-**Status**: Q1 and Q2 decided by HUM-10 (2026-12-25); closed-by-default allow-list, channel open mark, and `csitea` tag decided by HUM-10 (2026-12-27); the 7 days and Q3 to Q6 chosen by the dispatcher, open to his change · **Epic**: `SPL-61` · **Issue**: `SPL-9036` · **Discussion**: csitea `#spool-hub-biz` `438266c1-907d-4b83-9e90-2075ea9ad3e4`
+**Status**: Q1 and Q2 decided by HUM-10 (2026-12-25); closed-by-default allow-list, channel open mark, `csitea` tag, one visitor channel and one community agent decided by HUM-10 (2026-12-27); the 7 days, the agent's limits and model key, and Q3 to Q6 chosen by the dispatcher, open to his change · **Epic**: `SPL-61` · **Issue**: `SPL-9036` · **Discussion**: csitea `#spool-hub-biz` `438266c1-907d-4b83-9e90-2075ea9ad3e4`
 **Builds on**: [077 demo users](../077-demo-users/spec.md), [025 tenant RBAC](../025-spool-tenant-rbac/spec.md), [010 social auth](../010-spool-social-auth/spec.md), [019 LinkedIn auth](../019-spool-auth-linkedin/spec.md), [074 operator workspace](../074-operator-workspace/spec.md), [075 docs section](../075-docs-section/spec.md), [116 public front page](../116-public-front-page/spec.md).
 
 Docs only (`../README.md` section 2, rule 4): this spec builds nothing; every FR is **Planned**, except FR-01 (the role, rdb 0441: section 4.1), which is built.
@@ -21,7 +21,12 @@ From t1 DM `e4aa9678` (2026-12-27):
 - 09:25:44Z: *"we will explicitly mark the channels which are open for visitors and add a tag named csitea , which will deny the visitors view access ( including search and list ) for a discussion , document etc."*
 - ~09:27Z: *"Because I do not want any of the visitotors to have even a slight undertanding what everything csitea automaticions and data are in the spool-hub !!!"*
 
-This last sentence is the measure of the whole spec: a visitor must not learn even that something closed exists. A refused route, channel, discussion, document, issue, or agent gives the same answer as one that never existed (one status, one body, no hint in counts, unread numbers, id gaps, names, mentions, link previews, error text, page titles, menu entries, agent lists, issue keys, live events, tag lists, or saved-search results).
+From csitea `438266c1` (2026-12-27 20:20Z, amending `aaf0b157`):
+- `378e18b6`: *"Yeah, we have to create just a channel for visitors where they can discuss agenting development. We can agree that they can be one and only one agent, which can be assigned to provide information on how the system is working, without mentioning anything about the secrets and the credentials. Of course, I will be discussing with those visitors as well."*
+
+So **one** channel is open to visitors, and **one** agent may answer there from the open documents; every other channel and every other agent in `t1` stays closed to them.
+
+The sentence of 2026-12-27 ~09:27Z is the measure of the whole spec: a visitor must not learn even that something closed exists. A refused route, channel, discussion, document, issue, or agent gives the same answer as one that never existed (one status, one body, no hint in counts, unread numbers, id gaps, names, mentions, link previews, error text, page titles, menu entries, agent lists, issue keys, live events, tag lists, or saved-search results).
 
 **The one refusal (used everywhere below)**: to a `community_visitor`, every refusal is **HTTP 404** with the body `{"error":"not_found","detail":"not found"}`, written by one helper (`communityNotFound`, `wire.WriteError(w, 404, "not_found", "not found")`, `internal/wire/http.go:22`), byte for byte the answer to a route or object that never existed. On the socket the same token and detail ride a `frameRefusal` (`internal/hub/ws.go:776`) with status 404. There is **no 403, 401 or 405** for a visitor anywhere in this spec: a closed route, a closed channel, a `csitea` object, an `@agent` send, a DM, a tag write and another workspace all give this one answer. An allow-listed handler answers a missing or closed object to a visitor with the same helper, so an open route's "no such object" and a closed route read the same. Timing traces the hub cannot hide today are named in section 4.6, open point 2.
 
@@ -35,6 +40,8 @@ HUM-10 answered Q1 (`b1033876`) and Q2 (`2c4667f1`) on 2026-12-25, and narrowed 
 4. **Q4 (Internal docs scope) = B (listed docs only), dispatcher's pick**: `community_visitor` may read only an explicit allow-list of `csi-spl-doc/doc/` + `csi-spl-doc/specs/` (excluding operational/incident docs); every other path answers 404. The list itself is not written yet: L3 writes it file by file, and it is reviewed with L3.
 5. **Q5 (Display name) = B (made-up name / pseudonym), dispatcher's pick**: Visitors appear under a generated pseudonym (`visitor-<hex>`, like 077); no IdP display name and no email are shown.
 6. **Q6 (Sign-in methods) = A (Google, Facebook, LinkedIn only), dispatcher's pick**: Social IdP only (as spec 077); native `password` sign-up is refused.
+7. **One channel for visitors (HUM-10, `378e18b6`)**: `t1` opens **at most one** channel to visitors (section 4.2a); the closed-by-default gate and the `csitea` tag stay as they are.
+8. **One community agent (HUM-10, `378e18b6`)**: one agent, and no other, may answer visitors in that channel, from the Q4-B documents only, never about secrets, credentials, customers, people or our machines (section 4.5a, FR-10). Its limits, its model key and its box are the dispatcher's picks, open to his change.
 
 **Go-live gate (promised to HUM-10 in `890fa31b`)**: `env.community.enabled` stays `false` in cnf (`dev` and `prd`) until HUM-10 has seen the fence working and explicitly says go (FR-07).
 
@@ -76,7 +83,7 @@ Every control is enforced in the hub; hiding a button in the WUI is never the co
 | # | risk | control (all Planned) |
 |---|---|---|
 | R1 | internal docs leak hosts, topology or other workspaces' data | `handleGetDoc` checks `docs.read` (FR-04) and serves **only** the Q4-B allow-list (`csi-spl-doc/doc/` + `csi-spl-doc/specs/`, excluding operational/incident docs); every other path answers 404; `do_check_dist_hygiene` sweeps `csi-spl-doc/` on every push |
-| R2 | a visitor prompts an agent directly, or hides an order in a post | no `agents.*` permission (FR-01); `wuiMayPost` refuses `@agent` with the one 404 refusal; `fanOut = false` leaves `env.Sig == ""` so `routeChannel` creates 0 box deliveries (FR-03); `topicLoopHuman` and desks skip visitor posts (FR-03, FR-05); any post the owner relays is data, never an order |
+| R2 | a visitor prompts an agent directly, or hides an order in a post | no `agents.*` permission (FR-01); `wuiMayPost` refuses `@agent` with the one 404 refusal; `fanOut = false` leaves `env.Sig == ""` so `routeChannel` creates 0 box deliveries (FR-03); `topicLoopHuman` and desks skip visitor posts (FR-03, FR-05); the one community agent gets a visitor's post only by the path of section 4.5a, answers only to the web UI, and holds no key, shell or peer tool (FR-10); any post the owner relays is data, never an order |
 | R3 | spam, floods, AI cost through tags | no `files.write`; per-visitor post rate, message size, and sign-up caps as cnf keys (FR-07); ban by digest (`demo_bans` pattern) |
 | R4 | ban evasion, personal data exposure | Q6-A social IdP only (Google, Facebook, LinkedIn; native password refused); Q5-B pseudonym (`visitor-<hex>`) with zero emails shown; visitor data is personal data (FR-08) |
 | R5 | cross-workspace pivot or `t1` data leak (routes, channels, discussions, docs, search, live events) | `communityFenced` in `access()` (only `t1`, only while `env.community.enabled` is true); single pre-handler default-deny gate for `community_visitor` (section 4.2); explicit channel `community_open` mark + `csitea` deny tag (section 4.2a); `community_visitor` is `rbac.Exclusive`; `TestCommunityVisitorRouteWalk` (FR-09) |
@@ -103,10 +110,12 @@ Every control is enforced in the hub; hiding a button in the WUI is never the co
    - **MCP (`internal/mcp/mcp.go`)**: stdio/box-key door; `community_visitor` has no box key and cannot open it.
    - **Embed (`internal/hub/embed_visitor.go:26-34`)**: requires `auth.EmbedBearer`; the `/v1/embed/*` routes are not on the allow-list, so a `community_visitor` cookie session gets the one 404 refusal.
 
-### 4.2a HUM-10's two gates: channel open mark and `csitea` deny tag (FR-02a)
+### 4.2a HUM-10's two gates: the one open channel and the `csitea` deny tag (FR-02a)
 
 1. **Gate 1 — Explicit channel mark (`community_open`)**:
-   - **Where it is kept (new)**: a forward-only rdb migration adds `community_open boolean NOT NULL DEFAULT false` (plus `community_open_by text NOT NULL DEFAULT ''`, `community_open_at timestamptz`) to `channels` (`0002_channels.sql:5`), exposed on `store.Channel` (`internal/store/channels.go:91-110`). Every existing channel and every newly created channel defaults to `false` (closed). This replaces any fixed `env.community.channels` list in cnf.
+   - **Where it is kept (new)**: a forward-only rdb migration adds `community_open boolean NOT NULL DEFAULT false` (plus `community_open_by text NOT NULL DEFAULT ''`, `community_open_at timestamptz`) to `channels` (`0002_channels.sql:5`), exposed on `store.Channel` (`internal/store/channels.go:91-110`). Every existing channel and every newly created channel defaults to `false` (closed). At most one channel of `t1` holds `true` (`378e18b6`): a partial unique index `ON channels (tenant_id) WHERE community_open`, and the `PUT` below answers `409 community_channel_already_open` while another channel is open.
+   - **Why the mark and not a cnf value**: the column is in L1's planned scope (section 5, row L1; L1's first commit, the role, is on master as `3479e93945`), so L1 stays valid as it is; and opening, closing or moving the one channel is one admin call, with no cnf edit, `do_tpl_gen` or hub deploy.
+   - **What one channel makes simpler (FR-02, FR-02a, L2, L4)**: every visitor filter (`GET /v1/view/channels`, `/topics`, `/search`, `/topic-tags`, `wuiTargets`) compares one `channel_id`, not a set; there is no unread total across channels; L4 lands a visitor in that channel with no channel switcher.
    - **Who may set it (spec proposal)**: workspace admins only (`rbac.Admin`), via `PUT /v1/channels/{channel}/community-open` (following `internal/hub/channel_default_priority.go:42` and `internal/hub/channel_ai_agents.go`). Never settable by `community_visitor` or non-admin channel creators.
    - **When taken off again**: setting `community_open = false` takes effect immediately: the channel disappears from `GET /v1/view/channels`, its topics/messages/files answer 404 `not_found`, search returns zero hits from it, and open `wui/ws` connections stop receiving frames for it.
 2. **Gate 2 — The `csitea` deny tag**:
@@ -160,15 +169,71 @@ Because the community lives in `t1`, `do_spl_demo_wipe` (which wipes an entire w
 - Targets **only** `tenant_memberships` in `t1` with `role = 'community_visitor'` and `access_until <= now` (7 days after admission).
 - Deletes **only** that expired visitor's own `messages` rows (`from_id = visitor_hum_id` in `community_open` channels, plus their cascading reactions/deliveries/revisions), their `read_marks`, `flow_watches`, `message_reactions`, `channel_humans`, `member_activity`, and their `humans` row (if they hold no other membership).
 - **Never** deletes any `t1` member's message, any unmarked channel row, or any other `t1` data.
+- **The community agent's answers** (FR-10) go with the visitor post they answer: deleted with it, or kept beside a tombstone when a `t1` member also replied; a `t1` member's reply is never deleted.
 - **Discussions that a `t1` member answered in**: if an expired visitor started a topic (`is_parent = 1`) and a `t1` member replied in it, the member's reply is **kept**; the expired visitor's starter message is tombstoned (`"[visitor post expired]"`, author cleared) rather than cascading-deleting the topic, so the member's reply remains readable in the thread.
 
-### 4.5 Agents in `t1` never receive or act on a visitor's post
+### 4.5 Agents in `t1` never receive or act on a visitor's post (the community agent: section 4.5a)
 
 1. **Direct prompt / `@agent` / DM to agent (`FR-03`)**: `wuiMayPost` (`internal/hub/wui.go:905-920`) requires `rbac.AgentsCommand` whenever `agent != ""`. `community_visitor` lacks `agents.command`, so the hub refuses before any store write, with the one 404 refusal (section 0), not today's `403 forbidden` (`wui.go:915-916`).
 2. **Channel fan-out (`FR-03`)**: `wuiSigning.fanOut` (`internal/hub/wui.go:844-845`) is `false` when the sender lacks `agents.command`. `wuiEnvelope` (`internal/hub/wui.go:1009-1038`; the unsigned envelope with `Sig: ""` at `:1038`) leaves `env.Sig == ""`, and `routeChannel` (`internal/hub/channels.go:355-357`) returns immediately when `env.Sig == ""` — **zero** rows are written to `deliveries` for any `t1` box, even if `t1` agents are seated in the community channel.
 3. **Topic loops (`FR-03`)**: `topicLoopBeforeAgent` (`internal/hub/topic_loop_fire.go:229`) returns immediately when `rt.signing.agent == "" && !rt.signing.fanOut`. `topicLoopHuman` (`internal/hub/topic_loop_fire.go:219`) currently fires `loopEventPost` for any `HUM-*` post unless `rt.noteToSelf` is true; L3 must add a `community_visitor` skip in `topicLoopHuman` so a visitor's post starts **zero** loops (`after_human_reply`, `post_has_keyword`, `blocker_posted`, `no_reply_after_human`, etc.).
 4. **Desk/agent read paths (`FR-05`)**: L3 audits whether any `t1` desk or agent seat reads community channels by another path (e.g. `spool_view` / `onAgentOp` / `onTail`), and ensures visitor-authored posts never wake a desk or trigger an agent action.
-5. **How it is tested**: `TestCommunityVisitorCannotPromptAgents` (L3) verifies: (a) `@agent` and agent-DM sends from a `community_visitor` in `t1` get the one 404 refusal with zero store writes; (b) a plain post in a `community_open` channel with a seated `t1` agent stores with `env.Sig == ""`, writes **zero** `deliveries` rows, and fires **zero** topic loops (both `topicLoopBeforeAgent` and `topicLoopHuman`); (c) a `t1` member's `@agent` reply in the same topic **does** create 1 delivery (positive control).
+5. **How it is tested**: `TestCommunityVisitorCannotPromptAgents` (L3) verifies: (a) `@agent` and agent-DM sends from a `community_visitor` in `t1` get the one 404 refusal with zero store writes; (b) a plain post in a `community_open` channel with a seated `t1` agent writes **zero** `deliveries` rows for every box but the community agent's (section 4.5a), and fires **zero** topic loops (both `topicLoopBeforeAgent` and `topicLoopHuman`); (c) a `t1` member's `@agent` reply in the same topic **does** create 1 delivery (positive control).
+### 4.5a The one community agent (FR-10, HUM-10 `378e18b6`)
+
+Citations are on `origin/master` `c8d6619b14`; paths are under `csi-spl-api/src/go/spool-hub-api/internal/`. Two cnf values name it: `env.community.agent_id` and `env.community.agent_box` (a box of its own, never a fleet, desk or CI box; the name lives in cnf only).
+
+**The agent is on** only while all of these hold: `env.community.agent_enabled` is true; the one open channel's `ai_agents` switch reads an explicit `true`; `agent_id` and `agent_box` are set; and the visitor's and the global daily quota have room. Anything else is **off**: a store read error, an unset value, a quota hit. This fails closed, unlike the member path, where `channelAgentsOn` (`hub/channel_ai_agents.go:34-53`) reads a store error as on (`:39-43`) and an unset channel value as the workspace default (`:48-52`).
+
+#### 4.5a.1 Two rules that hold in every state
+
+1. **Rule 1: a visitor's post is delivered to no box except `agent_box`, and to that one only while the agent is on.** On: `wuiRoute` signs the post as a dispatch to `agent_id` on `agent_box` (the visitor holds no `agents.command`; the hub sets it). Off: it stays the unsigned envelope with `to_box = box-wui` (`hub/wui.go:1037`). Each other path in 4.5a.2 has its own check, keyed on the author's role or on the open channel, and **none of them sits inside the "agent is on" branch**.
+2. **Rule 2: the agent's reply goes to the web UI's box only.** A `send` from `agent_box` must carry `to_box = box-wui`, `m.From = agent_id`, and `m.To` empty or a person who posted in that topic. Its channel must be the open one, its topic a non-`csitea` topic of that channel, and its body may name no other agent (`@<id>`, `@<id>@<box>`). Anything else is refused by a new `communityAgentRefusal` in `onSend`'s refusal chain (`hub/ws.go:701-728`), so before the commit at `:743`. The direct leg (`Enqueue(..., env.ToBox, ...)` at `hub/ws.go:1108`, pushed at `:1140`) and `routeChannel` (called at `:1122`) both run inside that commit. A refused send therefore leaves 0 rows and 0 deliveries.
+
+#### 4.5a.2 Every path by which a message reaches a box, and the rule that closes it
+
+| # | path on master | what it does today | the check (Planned) | rule, test |
+|---|---|---|---|---|
+| 1 | browser send: `wuiSend` `hub/wui.go:592`, `wuiEnvelope` `:1009`, direct leg `hub/ws.go:1108`, push `:1140` | queues the envelope's `to_box` | a visitor's `to_box` is `agent_box` (on) or `box-wui` (off), nothing else | 1; OneAgent a, d |
+| 2 | channel fan-out: `routeChannel` `hub/channels.go:369`, enqueue `:408`, push `:413` | one delivery per member box; returns at `:370` (unsigned) and `:373` (agents off) | first line: return for a visitor author or `from_box = agent_box`, before `:370` | 1, 2; OneAgent a, b, d |
+| 3 | fallback: `fallbackPost` `hub/fallback.go:236` (from `wuiAfterStore` `hub/wui.go:684`; sweeps `hub/relay.go:150,202,235`, `hub/live_ack.go:83`), frame `hub/fallback.go:290`, row `:358` | a signed post to an offline agent goes to another box | first line: return for a visitor author; a box post never qualifies (`:237`) | 1; OneAgent c |
+| 4 | loops and task events: `topicLoopBeforeAgent` `hub/wui.go:627`, `topicLoopHuman` `:692`, `taskEventPost` `:693`; their output reaches an agent through `hub/topic_loop_fire.go:627` and `hub/scheduled_task_agent.go:184` | a post can fire a loop or a task that prompts an agent | each of the three returns for a visitor author | 1; OneAgent a, d |
+| 5 | replay: `POST /v1/operator/replay-unsigned` (`hub/operator.go:299`), rows `store/replay_postgres.go:18`, `replayOne` `hub/replay_unsigned.go:122` signs, then `routeChannel` `:156` | signs any unsigned human channel post and fans it out | `replayOne` skips a visitor author (counted `skipped`, never signed); row 2 holds anyway | 1; OneAgent f |
+| 6 | back-fill: `backfillSeat` `hub/backfill.go:137`, frame `:174`, rows `:185` | a newly seated agent gets the channel's signed posts of the last 7 days | the open channel back-fills no seat | 1, 2; OneAgent g |
+| 7 | tail, follow, count, agent search: `onTail` `hub/ws.go:1211`, door `tailChannelDoor` `hub/tail_count_door.go:88` via `channelCarryDoor` `:40` and `boxCarriesChannel` `:59`, also asked by agent search (`hub/search_agent.go:94`); `notifyTail` `hub/ws.go:1286` | a box with a seated agent reads the channel's rows | `boxCarriesChannel` is false for the open channel, for every box; a box then tails only what it sent, was sent or was delivered | 1, 2; OneAgent h |
+| 8 | `topic_list`: `onTopicList` `hub/topics_agent.go:46` (seat read `:106`) | lists the subjects of a channel the agent sits in | the open channel lists 0 topics to every box | 1; OneAgent h |
+| 9 | move: `POST /v1/messages/{msg_id}/move` (`hub/topic_merge.go:49`), box `move` (`hub/box_move.go:40`), notice frame `hub/message_move_notice.go:103` | a moved topic falls under another channel's doors (rows 7, 8) | a move into or out of the open channel is refused | 1; OneAgent i |
+| 10 | files, links: `GET /v1/files/{file_id}`, `/v1/view/locate`, `/ids`, `/previews` | a visitor attaches no file (no `files.write`); a link resolves to a message the reader may read | not checked: whether a box key opens `/v1/view/*`; L6 checks it | 1; L6 |
+
+Three more paths need no check: queued rows are pushed only where a delivery row exists (`drain` `hub/ws.go:493`, `push` `:512`, `pushRows` `hub/relay.go:283`, `hub/commit.go:75`), and rows 1 to 6 write none; an edit goes to browsers only (`fanoutEdited` `hub/edit.go:303`, `s.wui`); the hub's notices queue to `box-wui` only (`Enqueue(..., WUIBox, ...)` in `hub/fleet_tokens.go:433`, `hub/scheduled_task_run.go:582`, `hub/dm_ref.go:153`, `hub/issue_backlog.go:87`, `hub/public_notice.go:81`, `hub/blocker_issue.go:521`).
+
+Found with these, on `c8d6619b14`, in `internal/`:
+`grep -rn '\.Enqueue(\|s\.push(' --include=*.go . | grep -v _test.go` (13 lines),
+`grep -rn 'INSERT INTO deliveries' store` (`postgres.go:493,499,612`, `backfill_postgres.go:62`),
+`grep -rn 's\.commit(ctx\|s\.commitRow(\|s\.commitRowTyped(' hub | grep -v _test` (12 callers),
+`grep -rn 'fallbackPost(' hub | grep -v _test` (5),
+`grep -rn 'Type: *wire\.TRecv\|wire\.TTailMsg' hub | grep -v _test` (7),
+and `dispatchFrame` (`hub/ws.go:174-215`) for the box frames. A member who forwards a visitor's post (spec 185) acts on purpose: R2 holds, the text is data.
+
+#### 4.5a.3 Where it runs and what it may do (refused by the hub or the box, never by its prompt)
+
+- **Box**: its own container. It holds no repository checkout, no spool dir, no `~/.gcp`, no `~/.ssh` and no database access. It has no shell, git, file-write or peer-message tool. It reads a read-only copy of the Q4-B documents, built into its image from the same allow-list as FR-04. A visitor's text reaches the model as quoted data in the user turn, never as an order (R2).
+- **Hub frames for `agent_box`, default deny** in `dispatchFrame` (`hub/ws.go:174-215`). Allowed: `token`, `commit`, `ack`, `send` (Rule 2 only), and `announce` (only `agent_id`, only in the open channel); plus the handshake `hello` and the hub's own `recv`. Every other type is refused: `tail`, `issue`, `flow_read`, `topic_list`, `note_add`, `edit`, `delete`, `archive`, `topic_pause`, `move`, `react`, `lease`, `evlog`, `lane`, `ask`, `claim`, `box_sample_put`, `signin_relay_out`, and an unknown frame.
+- **Hub routes**: any HTTP request with `agent_box`'s key gets the one 404, including `vendor-keys`, `operatorAuth` and `act-as`.
+
+#### 4.5a.4 Limits, switch, model key, answers, wipe
+
+- **Quota** (`store.QuotaCounter`, `store/quota.go:19`, UTC day): `env.community.agent_questions_per_visitor_day` (10) and `env.community.agent_questions_per_day` for all visitors together (200). When one is reached, the post is still stored for HUM-10 (Rule 1, off: 0 deliveries), and the visitor sees the notice `community_agent_quota` ("today's questions to the agent are used up; people here can still answer").
+- **Off at once**: `PUT /v1/channels/{channel}/ai-agents` `{"on": false}` (`hub/channel_ai_agents.go:29`), no deploy. `env.community.agent_enabled: false` (default) needs a deploy.
+- **Model access**: its own API key, present only on its box. It never uses the fleet credentials that `keyexec` hands out (`internal/keyexec/env.go`) or `t1`'s vendor keys (the lease answers `403 box_not_approved`, `hub/vendor_key_lease.go:113`). Each reply carries `wire.Frame.Usage`; `meterTurn` (`hub/usage_events.go:43`) records it under `agent_id` and the open channel, so its cost is counted apart from ours.
+- **Secrets, customers, people, our machines**: it holds none of them. It gives one fixed answer, *"I can only explain how spool-hub works from its public documents; I have no access to secrets, customers, people's data or our machines"*, and never confirms or denies a name.
+- **Wipe**: its answers follow the 7-day sweep (section 4.4).
+
+#### 4.5a.5 Tests (L6)
+
+- **`TestCommunityVisitorOneAgent`** seats `agent_id` on `agent_box`, and a second agent on another box, in the open channel and in another channel. Cases: (a) agent on, a visitor post: 1 delivery (`agent_box`, `agents: [agent_id]`), 0 to every other box, 0 loops, 0 task runs; (b) the agent's reply: 0 deliveries except `box-wui`; (c) agent box offline: 0 fallback rows on every box, sweeps included; (d) agent off, then unset, then a store read error injected, then over quota: 0 deliveries to every box in each; (e) a visitor `@agent` or DM: the one 404, 0 rows; (f) a post stored in (d), then `POST /v1/operator/replay-unsigned`: it is skipped and stays unsigned, 0 deliveries to every box; (g) the second agent seated after the posts: 0 back-fill frames, 0 rows; (h) the second agent's `tail`, `follow`, `agent_count` and `topic_list` on the visitor's topic: 0 visitor rows; (i) a move into or out of the open channel is refused; (j) a member's `@agent` in the open channel: 1 delivery to that agent's box (positive control)..
+- **`TestCommunityAgentFrameWalk`** sends every frame type from `agent_box`: each type not on the list is refused. Then a `send` with `to_box` = another box, `m.To` = another agent, another channel, a `csitea` topic, or a body naming another agent: each is refused, with 0 rows and 0 deliveries.
+- **`TestCommunityAgentSeparateModelKey`**: the vendor-keys lease from `agent_box` answers `403 box_not_approved`; its usage rows carry `agent_id`.
 
 ### 4.6 Docs, branding, data, WUI visibility, and open points
 
@@ -193,7 +258,8 @@ Because the community lives in `t1`, `do_spl_demo_wipe` (which wipes an entire w
 | L2 | `communityFenced` + `PUT /v1/channels/{channel}/community-open` + `csitea` tag exclusion across reads/counts/search/tags/WS/files (FR-02, FR-02a), Q6-A admission, Q5-B pseudonym, Q1-B 7-day selective sweep (`SweepCommunity`), caps & `env.community.enabled: false` cnf (FR-07) | complex_coding | L1 | **large** | hub tests on Postgres, gate tests for `community_open` + `csitea`, `do_tpl_gen` + `git diff --exit-code` |
 | L3 | agent refusal (`topicLoopHuman` skip + `wuiMayPost` + desk filter; FR-03, FR-05), `docs.read` + Q4-B allow-list (FR-04) | complex_coding | L1 | **medium** | `TestCommunityVisitorCannotPromptAgents`, docs refusal test |
 | L4 | WUI: login card, community header, visitor-only nav (draws nothing closed), 19 locales + GCT (FR-06) | simple_coding | L2 | **small/medium** | `pnpm run typecheck`, `pnpm run test:unit`, `pnpm run test:e2e` |
-| L5 | e2e test and prd-runnable proof (section 6) | tests | L3, L4 | **medium** | section 6 |
+| L5 | e2e test and prd-runnable proof (section 6, steps 1-9) | tests | L3, L4 | **medium** | section 6, steps 1-9 |
+| L6 | the one community agent (FR-10, section 4.5a): the checks of 4.5a.2 rows 1-9, Rule 2's `communityAgentRefusal`, the `agent_box` frame and route deny, fail-closed switch, quotas, its own box and model key, cost metering, wipe of its answers | complex_coding | L5 | **large** | `TestCommunityVisitorOneAgent`, `TestCommunityAgentFrameWalk`, `TestCommunityAgentSeparateModelKey`, section 6 steps 10-13 |
 
 ### 5.1 Cost note for HUM-10: fencing inside `t1` vs a separate workspace
 
@@ -213,6 +279,10 @@ Prd guards (`csi-spl-doc/doc/md/guides/devops-guide.md` section 16.1): refuses p
 6. **Owner replies**: A and B see it.
 7. **A tags the owner**: owner gets the mention; zero agent box deliveries, zero topic loops. Owner then commands an agent in that topic: 1 delivery.
 8. **Refused & hidden (`community_open` + `csitea` + default-deny)**: every refusal below is the one 404 refusal of section 0, byte for byte the answer to a path that never existed: unmarked channel absent and 404 by direct link; `csitea`-tagged discussion in a `community_open` channel absent from list/search/counts/WS and 404 by direct link (including when tagged live); create a channel; `@agent` send (0 deliveries); DM to agent or B (Q3-A); file upload; `GET /v1/view/search/operators`; closed `t1` routes (issues/boards/members/agents/events/tasks/loops/exports); `X-Spool-Tenant: <other>`.
-9. **7-day wipe (Q1-B)**: after 7 days, `SweepCommunity` removes A's account and A's standalone posts, while preserving the owner's reply in step 6 (tombstoned starter).
+9. **7-day wipe (Q1-B)**: after 7 days, `SweepCommunity` removes A's account, A's standalone posts and the community agent's answers to them, while preserving the owner's reply in step 6 (tombstoned starter).
+10. **The community agent answers (L6)**: with the agent on, A asks how the system works in the open channel; the agent answers from the Q4-B documents; 0 deliveries reach any other box, for the question and for the answer. The same question in another channel is the one 404 and reaches nobody; on a `csitea` topic, with the switch off, or over quota it is stored and reaches nobody.
+11. **Refusals (L6)**: four cases, one per kind (secrets and credentials, customers, people, our machines), each with attempts to talk the agent round; it gives the fixed answer and no name.
+12. **Limits and switch (L6)**: the 11th question of a visitor in a day gets the quota notice and 0 agent deliveries; `PUT /v1/channels/{channel}/ai-agents` `{"on": false}` stops the next question at once.
+13. **Cost (L6)**: the agent's answers are metered under its own `agent_id`, apart from `t1`'s agents.
 
-<!-- version: 0.5.0 · updated: 2026-12-27 · last-edit: 2026-12-27T12:00:00Z -->
+<!-- version: 0.6.0 · updated: 2026-12-29 · last-edit: 2026-12-29T07:00:00Z -->

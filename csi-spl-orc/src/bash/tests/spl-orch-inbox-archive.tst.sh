@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 #------------------------------------------------------------------------------
 # Purpose: the orchestrator's inbox is cleaned by a timer (SPL-9997, spec 157
-# section 4.20). do_spl_orch_inbox through ./run on a sandbox spool root, a
+# section 4.22). do_spl_orch_inbox through ./run on a sandbox spool root, a
 # stub hub and a fixed clock.
 # 1-3 what goes, what stays, the count line; 4-5 the cron form's switch and
-# box rule; 6 an archive that takes no file; 7 the manifest row and the cnf.
+# box rule; 6 an archive that takes no file, or has one of that name, a broken
+# message file; 7 the manifest row and the cnf.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -58,6 +59,9 @@ has "$IN" blocker task-untracked ask-open note-young && has "$AR" note-old ask-d
   pass "3. nothing is deleted, one line has the counts" || fail "3. $(count "$AR") + $(count "$IN"): $out"
 out="$(inbox)"; grep -q 'OK archived 0 .*; 7 left' <<<"$out" && pass "3. a second run moves nothing" || fail "3. second run: $out"
 
+seed; msg question 02:00 question c-009 t "which one?"; msg ask-done 09:00 question c-009 t "a closed ask"; out="$(inbox)"
+has "$IN" question && has "$AR" ask-done note-old && pass "3. an old question stays, one whose ask is closed goes" || fail "3. question: $out"
+
 quiet() { # <name> <rc> <line> [env]...
   local name="$1" want="$2" line="$3"; shift 3
   out="$(inbox ORCH_INBOX_CRON=1 "$@")"; rc=$?
@@ -79,8 +83,23 @@ out="$(inbox PATH="$T/bin:$PATH")"; rc=$?
 [ "$rc" != 0 ] && [ "$(count "$IN")" = 10 ] && grep -q 'WARN orch-inbox: .*No space left' <<<"$out" && grep -q 'FATAL orch-inbox: 3 handled message(s) could not be moved' <<<"$out" &&
   pass "6. an archive that takes no file: a failed run, the messages stay" || fail "6. (rc=$rc): $out"
 
-seed; echo '{broken' >"$IN/broken.json"; out="$(inbox)"
-[ -f "$IN/broken.json" ] && grep -qE 'WARN orch-inbox: only [0-9]+ of 11 messages could be read' <<<"$out" && pass "6. a broken message file stays and is named by a WARN" || fail "6. broken file: $out"
+printf '#!/bin/sh\nexit 0\n' >"$T/bin/mv"; out="$(inbox PATH="$T/bin:$PATH")"; rc=$?
+[ "$rc" != 0 ] && [ "$(count "$IN")" = 10 ] && grep -q 'OK archived 0 ' <<<"$out" && grep -q 'FATAL orch-inbox: 3 handled' <<<"$out" &&
+  pass "6. a mv that answers 0 and moves nothing is a failed move" || fail "6. mv answers 0 (rc=$rc): $out"
+
+seed; mkdir -p "$AR"; echo first >"$AR/note-old.json"; out="$(inbox)"; rc=$?
+[ "$rc" != 0 ] && [ "$(cat "$AR/note-old.json")" = first ] && has "$IN" note-old && has "$AR" ask-done prompt-old &&
+  grep -q 'OK archived 2 handled message(s): 0 FYI' <<<"$out" && [ "$(grep -c 'WARN orch-inbox: note-old.json is already in archive/' <<<"$out")" = 1 ] &&
+  pass "6. a file of that name in archive/ is not written over: the message stays, a WARN names it, the run fails" || fail "6. same name (rc=$rc): $out"
+
+broken() { # <name> <content>
+  seed; printf '%s' "$2" >"$IN/broken.json"; out="$(inbox)"
+  [ -f "$IN/broken.json" ] && has "$IN" prompt-new prompt-other ask-open task-untracked blocker human note-young &&
+    [ $(($(count "$IN") + $(count "$AR"))) = 11 ] && grep -qE 'WARN orch-inbox: only [0-9]+ of 11 messages .*: broken\.json$' <<<"$out" &&
+    pass "6. $1 stays, a WARN names it, nothing else moves by mistake" || fail "6. $1: $out"
+}
+broken "a broken message file" '{broken'
+broken "an empty message file" ''
 
 grep -qE '^orch-inbox-archive +\| 27 \* \* \* \* +\| src/bash/scripts/orch-inbox-archive-cron.sh +\| orch-inbox-archive/cron.log +\| +\| desk$' "$PROJ_ROOT/cnf/box-crons/box-crons.manifest" &&
   [ -x "$PROJ_ROOT/src/bash/scripts/orch-inbox-archive-cron.sh" ] && pass "7. the manifest row runs the cron script hourly" || fail "7. manifest row"

@@ -243,6 +243,7 @@ named the box's clone, which is never fetched, so its `origin/master` was
   makes every sha known nowhere else `unchecked`, "not checked (<repo> not
   read (gh failed))" in the row, never an alert; a box-side row is named
   `a workspace repo` there.
+- A clone of the workspace box map or a box-side row is `a workspace repo` (`spl_landed_repo_shown`) wherever text leaves the check: the note's `on:` line, the rows, the WARNs and a lane's own repo (SPL-10019); its path stays in the check's own repos file.
 
 **A sha GitHub knows off the trunk (SPL-6460).** c-114's sha 97172761de60
 alerted "not an object in any repository" (c-001 alert 0d040018,

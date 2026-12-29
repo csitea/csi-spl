@@ -1195,6 +1195,46 @@ run28 DONE_CLAIM_STATE_DIR="$T/st28b" SPOOL_LANDED_REPOS_FILE="$T/box28.yaml" DR
   fail "28. box-side row note (rc $rc): $(cat "$T/o") // $(cat "$T/calls.log")"
 rm -f "$T/stub/gh"
 
+# 34. SPL-10019 (five notes of 12-29 printed a workspace clone's path in their
+# "on:" line, n=5): a clone of the workspace box map is "a workspace repo" in
+# the note's "on:" line, the rows and the WARNs, also as a lane's own repo whose
+# fetch failed; a public clone keeps its path; a sha on the map clone's trunk
+# is still landed.
+SP="$T/spool34"
+mkdir -p "$SP"
+mkrepo ws34; mkrepo wsb34
+rg ws34 commit -q --allow-empty -m "ws landed" && lettered ws34 12 "ws landed" && rg ws34 push -q origin HEAD:master
+WS34=$(rg ws34 rev-parse HEAD)
+rg wsb34 worktree add -q -b c-952-c002-x "$T/wt34/c-952" origin/master 2>/dev/null
+rg wsb34 remote set-url origin "$T/no-such-origin.git"
+row34() { printf 'ws-%s\tprd\tsite-%s\t%s\tmaster\thttps://%s.example.com\tc-90%s\tbox-a\n' "$1" "$1" "$2" "$1" "$3"; }
+row34 a "$T/ws34" 1 >"$T/ws34-map.tsv"
+{ row34 a "$T/ws34" 1; row34 b "$T/wsb34" 2; } >"$T/wsb34-map.tsv"
+printf 'c-951\tclaude\t%%9\t%s\t-\nc-952\tclaude\t%%9\t%s\t-\n' "$T/wt/c-563" "$T/wt34/c-952" >"$SP/registry.tsv"
+msg c-002/archive ws34 c-951 c-002 30 "- sha: ${WS34:0:12}"
+msg c-002/archive unk34 c-951 c-002 30 "- sha: feedface0134"
+run DONE_CLAIM_STATE_DIR="$T/st34" SPOOL_WORKSPACE_REPOS_MAP="$T/ws34-map.tsv" SPOOL_BOX_TAG=box-a; rc=$?
+v="$(for k in ws34 unk34; do printf '%s=%s ' "$k" "$(verdict $k)"; done)"
+[ "$rc" = 0 ] && [ "$v" = "ws34=landed unk34=would-alert " ] && ! grep -q "$T/ws34" "$T/o" &&
+  pass "34. SPL-10019: a sha on a map clone's trunk is landed, an unknown sha still alerts; no output names the clone's path" ||
+  fail "34. map clone (rc $rc) got '$v': $(cat "$T/o")"
+printf '%s origin/master\n%s origin/master\n' "$T/ws34" "$T/spl" >"$T/repos34"
+SNIPPET='spl_done_claim_note c-951 unk34 ts task feedface0134 "$R34"' in_orc SPOOL_TEST=1 R34="$T/repos34" \
+  SPOOL_WORKSPACE_REPOS_MAP="$T/ws34-map.tsv" >"$T/o" 2>&1
+grep -qx -- "- checked 15 min after the result, on: a workspace repo origin/master, $T/spl origin/master" "$T/o" &&
+  ! grep -q "$T/ws34" "$T/o" &&
+  pass "34. SPL-10019: the note's 'on:' line names a map clone 'a workspace repo', a public clone by its path" ||
+  fail "34. note on: line: $(cat "$T/o")"
+printf 'x\tc-952@box-a\n' >"$T/due34"; : >"$T/repos34b"; : >"$T/unchk34"
+SNIPPET='spl_done_claim_lane_repos "$SP" "$T/due34" "$T/repos34b" "$T/unchk34" >"$T/stale34" && spl_done_claim_stale "$T/stale34" c-952@box-a' \
+  in_orc SPOOL_TEST=1 SP="$SP" T="$T" SPOOL_WORKSPACE_REPOS_MAP="$T/wsb34-map.tsv" >"$T/o" 2>&1
+[ "$(cat "$T/repos34b")" = "$T/wsb34 origin/master" ] &&
+  grep -qx "own repo a workspace repo not fetched, judged on its last fetched origin/master" "$T/o" &&
+  grep -q "WARN git fetch origin failed in a workspace repo (c-952's own repo)" "$T/o" &&
+  grep -qx "R	$T/wsb34	git fetch failed in a workspace repo" "$T/unchk34" && ! grep -q "$T/wsb34" "$T/o" &&
+  pass "34. SPL-10019: a lane's own repo that is a map clone: the repos file keeps its path, its WARN, R row and stale text read 'a workspace repo'" ||
+  fail "34. lane own map clone: $(cat "$T/o") // $(cat "$T/repos34b") // $(cat "$T/unchk34")"
+
 # 29. SPL-6934 (c-752's results a3370ef8, 278dc427 and e1125d65 of 11-30, n=3,
 # alerted "not an object in any repository"): a run-on-box command id
 # written as "job <12 hex>" or as a bare old->new resend pair, with no

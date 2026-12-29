@@ -554,14 +554,14 @@ spl_done_claim_lane_repos() {
     ref=""
     for ref in origin/master origin/main; do git -C "$top" rev-parse -q --verify "$ref^{commit}" >/dev/null 2>&1 && break; ref=""; done
     if [[ -z "$ref" ]]; then
-      do_log "WARN $id's own repo $top has neither origin/master nor origin/main: not read" >&2
-      printf 'L\t%s\town repo %s has no trunk\n' "$id" "$top" >>"${4:-/dev/null}"; continue
+      do_log "WARN $id's own repo $(spl_landed_repo_shown "$top" "$top") has neither origin/master nor origin/main: not read" >&2
+      printf 'L\t%s\town repo %s has no trunk\n' "$id" "$(spl_landed_repo_shown "$top" "$top")" >>"${4:-/dev/null}"; continue
     fi
     if [[ "${DONE_CLAIM_FETCH:-1}" == 1 ]] &&
       ! GIT_TERMINAL_PROMPT=0 timeout 60 git -C "$top" fetch -q origin </dev/null >/dev/null 2>&1; then
-      do_log "WARN git fetch origin failed in $top ($id's own repo): its last fetched $ref counts" >&2
+      do_log "WARN git fetch origin failed in $(spl_landed_repo_shown "$top" "$top") ($id's own repo): its last fetched $ref counts" >&2
       stale+="$c"$'\t'"$top $ref"$'\n'
-      printf 'R\t%s\tgit fetch failed in %s\n' "$top" "$top" >>"${4:-/dev/null}"
+      printf 'R\t%s\tgit fetch failed in %s\n' "$top" "$(spl_landed_repo_shown "$top" "$top")" >>"${4:-/dev/null}"
       printf '%s\t%s %s\n' "$id" "$top" "$ref"
     fi
     echo "$top $ref" >>"$3"
@@ -584,9 +584,12 @@ spl_done_claim_common() {
 }
 
 # spl_done_claim_stale <stale file> <from>: "own repo <top> not fetched,
-# judged on its last fetched <trunk>" when the lane's own repo failed its fetch.
+# judged on its last fetched <trunk>" when the lane's own repo failed its fetch;
+# a workspace clone reads "a workspace repo" (spl_landed_repo_shown, SPL-10019).
 spl_done_claim_stale() {
-  awk -F'\t' -v id="${2%@*}" '$1 == id { split($2, a, " "); print "own repo " a[1] " not fetched, judged on its last fetched " a[2]; exit }' "$1"
+  local top ref
+  read -r top ref < <(awk -F'\t' -v id="${2%@*}" '$1 == id { print $2; exit }' "$1") || return 0
+  echo "own repo $(spl_landed_repo_shown "$top" "$top") not fetched, judged on its last fetched $ref"
 }
 
 # spl_done_claim_landed_repos "<tops already listed> ": "<clone> origin/<trunk>"
@@ -829,7 +832,7 @@ spl_done_claim_unchecked() {
     if (( ! hit )); then
       why="$lw"
       [[ -n "$why" ]] || why="$(awk -F'\t' '$1 == "R" { printf "%s%s", (n++ ? ", " : ""), $3 }' "$2" 2>/dev/null)"
-      [[ -n "$why" ]] || why="$(awk 'NF { printf "%s%s cannot be fetched here", (n++ ? ", " : ""), $1 }' "${5:-/dev/null}" 2>/dev/null)"
+      [[ -n "$why" ]] || why="$(spl_done_claim_on "${5:-/dev/null}" " cannot be fetched here")"
     fi
     if [[ -n "$why" ]]; then printf '%s\t%s\n' "$s" "$why"; fi
   done
@@ -1227,12 +1230,24 @@ spl_done_claim_note() {
   [[ -n "$gone" ]] && what+=("sha ${gone// /, } not an object in any repository (a pre-rebase sha?)")
   w="${what[*]/%/;}"
   printf 'done-claim check: %s result %s (%s, task %s): %s\n\n' "$1" "$2" "$3" "${4:-none}" "${w%;}"
-  printf -- '- checked %s min after the result, on: %s\n' "${DONE_CLAIM_AGE_MIN:-15}" \
-    "$(awk '{ printf "%s%s %s", (NR > 1 ? ", " : ""), $1, $2 }' "$6")"
+  printf -- '- checked %s min after the result, on: %s\n' "${DONE_CLAIM_AGE_MIN:-15}" "$(spl_done_claim_on "$6")"
   w="$(spl_done_claim_stale "${7:-/dev/null}" "$1")"
   [[ -n "$w" ]] && printf -- '- %s (git fetch failed)\n' "$w"
   [[ -n "${8:-}" ]] && printf -- '- not counted above: %s\n' "$(spl_done_claim_unchk_text "$8")"
   printf -- '- rule: a lane result names a sha on the trunk (SPL-2265); one note per message\n'
+}
+
+# spl_done_claim_on <repos file> [suffix]: "<top> <trunk>, ..." as a note
+# shows it ([suffix] in place of " <trunk>"); a workspace clone (box map or
+# box-side row) reads "a workspace repo" (spl_landed_repo_shown, SPL-10019).
+# The repos file keeps the raw path: every git -C needs it.
+spl_done_claim_on() {
+  local top ref txt=""
+  [[ -r "$1" ]] || return 0
+  while read -r top ref; do
+    [[ -n "$top" ]] && txt+="${txt:+, }$(spl_landed_repo_shown "$top" "$top")${2- $ref}"
+  done <"$1"
+  printf '%s' "$txt"
 }
 
 # spl_done_claim_send <to> <body file> [task]: one spool note on task done-claim-check.

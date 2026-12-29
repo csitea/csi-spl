@@ -138,11 +138,10 @@ to every other live trusted box. With `--boxes <a,b>` it seals only to those of
 them it names: a trusted box that is not named holds no key to the copy, and
 its fetch answers `stale_key`. An empty list or an empty name is refused and
 nothing is sent; a named box the hub does not trust is left out. A spool binary
-older than the flag refuses the call. The owner's GitHub token file will use it
+older than the flag refuses the call. The owner's GitHub token file uses it (2.9)
 with the cnf list `env.box.auth_replicator.github_token` (`source`, `boxes`),
 which is kept apart from `trust`: a member's box may be trusted with the Claude
-login and must never get that token. Built: the flag and the list. Not built
-yet: the action that sends and installs the file. Test:
+login and must never get that token. Test:
 `TestAuthReplicaPublishOnlyListedBoxes` (`internal/action/auth_replica_test.go`).
 
 ### 2.3 The owner routes
@@ -657,6 +656,42 @@ The code: `internal/store/auth_replica.go` (`AuthReplicaGuard`),
 tests `internal/store/auth_replica_guard_test.go`,
 `internal/hub/auth_replica_newest_test.go`,
 `csi-spl-orc/src/bash/tests/spl-auth-replica-newest.tst.sh`.
+
+### 2.9 The GitHub token file on the owner's own machines (SPL-9953)
+
+Owner HUM-10, t1 b8b8a8f6: "we should add the auth replicator a func to sync
+those too". `do_spl_auth_replica_github` (csi-spl-orc) keeps
+`$HOME/.github/.csi/crs` the same on the machines that cnf
+`env.box.auth_replicator.github_token` names. `auth-replicator-cron.sh` runs it
+after the Claude part, under its own 45 s; its exit code is never the cron's.
+It has its own lock (`<state>/github.lock`) and is a dry run unless `DRY_RUN=0`.
+
+| who | what |
+|---|---|
+| a machine not on the list, trusted or not; an empty or unreadable list; a placeholder the private overlay does not map | nothing, no hub call |
+| the source | asks GitHub about its box user's token, installs it for its agent user, and publishes kind `github` with `--boxes <the list>` when the token or the listed boxes' keys changed. It looks at the file at every 5 min tick and asks GitHub and the hub again only when the token changed or `every_min` passed. It never writes the box user's file |
+| a listed box | every `every_min`: takes the copy only when the source published it (`published_by`), asks GitHub about it, installs it for its box user and its agent user. It never publishes |
+
+**GitHub decides.** `gh api -i user`, the token in the environment of that one
+call: 200 with an account id = accepted; 401 = refused, never sent or
+installed; anything else = could not ask, nothing changes, the next tick tries
+again. An old token is replaced only by one of the same account. When GitHub
+refuses the old one, the account it last accepted there
+(`<state>/github.account.<user>`) is compared; no record = nothing changes and
+the log says so. A user with no file gets one.
+
+**The write** runs as the file's user: a temp file in the same folder, then
+`mv`; folder 700, file 600; the `ALL_CSI_GITHUB_TOKEN` and `GITHUB_TOKEN` lines
+change, the others stay; the old file is kept once as `crs.replaced`
+(`crs.prev` belongs to `do_gh_box_token_put`). A file that changed since it was
+read, or a symlink, is left alone. On its way the token is only in a 0700
+directory on tmpfs, removed on every path; no tmpfs = refused.
+
+Not built: setting gh's stored login when GitHub refuses it, and the one note
+when no machine has a token GitHub accepts. Until then such a state shows only
+in `replicator.log`. A new GitHub account is not followed: the hub answers
+`other_account`. The source needs a spool binary that knows `--boxes`.
+Test: `csi-spl-orc/src/bash/tests/spl-auth-replica-github.tst.sh`.
 
 ## 3. Switching it on (the owner's go)
 

@@ -126,7 +126,7 @@ owner's go for that step.
 |---|---|---|---|---|
 | 1 | per-env project SA key, prd first (Q2) | `do_gcp_sa_key_rotate` (csi-spl-iac, built: 5.1); the copy to the other box `do_box_copy_gcp_key FORCE=1` (csi-spl-orc) | key mint and key delete: owner go per step, prd per step | `ROTATE_STEP=prove` proof id on both boxes + a green CI run on the new key, then `status` shows one key |
 | 2 | unused credentials: dry-run list (Q3) | `do_spl_secret_unused_list` (csi-spl-iac, read-only, SPL-2896): the SA keys, empty secret containers, GitHub token files and seat credential backups, each with its verdict and evidence; removal is a second step | the list is shown to the owner before anything is removed; each removal (IAM / Secret Manager / GitHub) is owner go | the list, then the same list empty |
-| 3 | one fine-grained GitHub token per box (Q4) | `do_gh_box_token_put` (stdin only) + `do_gh_box_token_check` (read-only) (csi-spl-iac, SPL-2897: 5.2); the org-wide token goes in row 2 | a GitHub token is minted by the owner | each box's `gh api` call answers with its own token; the old token revoked |
+| 3 | one fine-grained GitHub token per box (Q4), except the owner's own machines, which share one (5.2) | `do_gh_box_token_put` (stdin only) + `do_gh_box_token_check` (read-only) (csi-spl-iac, SPL-2897: 5.2); the org-wide token goes in row 2 | a GitHub token is minted by the owner | each box's `gh api` call answers with its own token; the old token revoked |
 | 4 | DB passwords: `csi-spl-hub-db-dsn`, 90 d | `do_spl_secret_rotate` (section 2); the new password + DSN version still by hand, a seed action to build | Cloud SQL user change, Secret Manager version, 030 apply: owner go each | `ROTATE_STEP=verify`, `do_check_hub_deploy`, `do_spl_secret_age_report` exit 0 |
 | 5 | vendor and payment keys, 180 d | the seed actions of section 4, then `do_spl_secret_rotate` | made at the vendor by the owner; 030 apply owner go | `ROTATE_STEP=verify`, the age report shows none `OVER` |
 | 6 | root and desk box keys (Q5) | to build: a box-key rotate action, new key before old | rehearsal on dev; prd one workspace at a time, owner go per workspace | each workspace's desk answers on the new key before the old one is removed |
@@ -167,6 +167,15 @@ Undo before step 5: put `<file>.prev` back as the key file; the old key is
 still valid. After step 5 the old key is gone: mint again.
 
 ### 5.2 Per-box GitHub token (row 3)
+
+**The owner's own machines share one token** (HUM-10, t1 b8b8a8f6, SPL-9953):
+the machines of cnf `env.box.auth_replicator.github_token` get the source's
+token file through the Auth Replicator
+([auth-replicator.md](../../specs/058-multi-machine-fleet/auth-replicator.md)
+2.9), so there the new token is put on the source only. The owner's token is a
+classic one: `do_gh_box_token_check` exits 1 on those machines ("not
+fine-grained"), and `do_gh_box_token_put` still refuses a classic token. The
+rest of this section, one fine-grained token per box, is for every other box.
 
 `do_gh_box_token_put` and `do_gh_box_token_check` (csi-spl-iac, SPL-2897,
 `src/bash/run/gh-box-token-put.func.sh` and `gh-box-token-check.func.sh`, one

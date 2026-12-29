@@ -12,7 +12,11 @@
 # Every kept line is masked first: an e-mail address, a Claude token
 # (sk-ant-...) and any 32+ character run of key material read <redacted>.
 #
-# Exit: the action's own code: 0 done or nothing to do, 1 it failed,
+# Then do_spl_auth_replica_github (SPL-9953), the owner's GitHub token file on
+# the owner's own machines, under its own 45 s (240 + 45 stays inside the 5 min
+# tick). Its lines go to the same log; its exit code is never this script's.
+#
+# Exit: the Claude action's own code: 0 done or nothing to do, 1 it failed,
 # 2 a refusal, 124 the 240 s timeout; 2 also when this script refuses.
 set -uo pipefail
 PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin${PATH:+:$PATH}"
@@ -26,10 +30,15 @@ case "$ORC" in
 esac
 [ -x "$ORC/run" ] || { say "FATAL $ORC/run not found or not executable"; exit 2; }
 
-( cd "$ORC" && env SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" DRY_RUN="${AUTH_REPLICA_CRON_DRY_RUN:-0}" timeout 240 ./run -a do_spl_auth_replicator 2>&1 ) |
-  grep -E '^(auth-replicator: |cred-sync\[[^]]*\]: |FATAL )' |
-  sed -E -e 's/[[:alnum:]._%+-]+@[[:alnum:].-]+\.[[:alpha:]]{2,}/<redacted>/g' \
-    -e 's/sk-ant-[[:alnum:]_-]+/<redacted>/g' -e 's/[[:alnum:]_+=]{32,}/<redacted>/g' \
-    -e "s/^/$(date -u +%Y-%m-%dT%H:%M:%SZ) /"
-rc="${PIPESTATUS[0]}"
+# tick <seconds> <action>: one action, its kept lines masked and dated; the action's code.
+tick() {
+  ( cd "$ORC" && env SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" DRY_RUN="${AUTH_REPLICA_CRON_DRY_RUN:-0}" timeout "$1" ./run -a "$2" 2>&1 ) |
+    grep -E '^(auth-replicator: |auth-replica-github: |cred-sync\[[^]]*\]: |FATAL )' |
+    sed -E -e 's/[[:alnum:]._%+-]+@[[:alnum:].-]+\.[[:alpha:]]{2,}/<redacted>/g' \
+      -e 's/sk-ant-[[:alnum:]_-]+/<redacted>/g' -e 's/[[:alnum:]_+=]{32,}/<redacted>/g' \
+      -e "s/^/$(date -u +%Y-%m-%dT%H:%M:%SZ) /"
+  return "${PIPESTATUS[0]}"
+}
+tick 240 do_spl_auth_replicator; rc=$?
+tick 45 do_spl_auth_replica_github || true
 exit "$rc"

@@ -331,9 +331,11 @@ func TestNetvisorStoreWrites(t *testing.T) {
 	}
 }
 
-// TestNetvisorHumanScopeCallers: app.human_id is set in netvisor_postgres.go
-// and tax_postgres.go (rdb 0326's reader scope) alone, so no other store
-// path can open a Netvisor owner's or the tax index's rows.
+// TestNetvisorHumanScopeCallers: app.human_id is set in netvisor_postgres.go,
+// tax_postgres.go (rdb 0326's reader scope) and reporting_sql.go alone, so no
+// other store path can open a Netvisor owner's or the tax index's rows.
+// reporting_sql.go sets the session's human (SPL-9928) and refuses the
+// Netvisor and tax tables whole (TestSQLHumanOpensNoOtherTable).
 func TestNetvisorHumanScopeCallers(t *testing.T) {
 	ents, err := os.ReadDir(".")
 	if err != nil {
@@ -352,8 +354,8 @@ func TestNetvisorHumanScopeCallers(t *testing.T) {
 		has := strings.Contains(string(b), "app.human_id")
 		seen = seen || (has && name == "netvisor_postgres.go")
 		// tax_postgres.go (rdb 0326, SPL-6438) sets the Taxes page's reader scope.
-		if has && name != "netvisor_postgres.go" && name != "tax_postgres.go" {
-			t.Errorf("%s names app.human_id: only netvisor_postgres.go and tax_postgres.go set a human scope", name)
+		if has && name != "netvisor_postgres.go" && name != "tax_postgres.go" && name != "reporting_sql.go" {
+			t.Errorf("%s names app.human_id: only netvisor_postgres.go, tax_postgres.go and reporting_sql.go set a human scope", name)
 		}
 	}
 	if !seen {

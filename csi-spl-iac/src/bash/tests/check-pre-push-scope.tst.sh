@@ -31,7 +31,10 @@
 #        cnf part, as does a rename into cnf from outside (SPL-5409);
 #        conf-validator code (csi-spl-cnf/src) runs the iac suite, not the cnf part
 #    15. the real cnf part (do_tpl_gen stubbed): an unchanged render PASSES, a
-#        stale one FAILS naming the env; CONTROL: no tpl-gen venv is a FAIL
+#        stale one FAILS naming the env; CONTROL: no tpl-gen venv is a FAIL.
+#        (SPL-10022) a venv that imports nothing fails on trunk alike: a push
+#        of a cnf file is a FAIL with the repair command, never a WARN; a push
+#        of no cnf file is not held up; a clone off the pin is named too
 #    16. (2026-10-10, c-786) a push changing ONE spec .md selects no wui part,
 #        though a build module reads that dir under a PARAMETER
 #        (sync-roadmap.mjs: existsSync(join(repo, 'csi-spl-doc/specs')));
@@ -403,6 +406,31 @@ grep -qx 'a = 7' "$R/csi-spl-cnf/csi-spl/prd/tf/s.vars.tfvars" && pass "15. ... 
 git -C "$R" commit -qam "prd render"
 TPL_GEN_PATH="$ROOT/none" real_cnf; eq "15. CONTROL: no tpl-gen venv -> FAIL" 1 "$?"
 eq "15. ... and the preflight names it" tpl-gen "$(_pp_missing_tools cnf "$R" | grep -o '^tpl-gen')"
+
+real_gate() {  # the whole gate on $R with the real cnf part and preflight; do_tpl_gen runs the venv's python
+  ( env TPL_GEN_PATH="$DEAD" PRE_PUSH_TREE="$R" PRE_PUSH_BASE=trunk PRE_PUSH_LOG="$R.log" PRE_PUSH_CACHE="$R.cache" \
+      bash -c '. "$0"; _ppl_plan() { _PPL_SELECTED=""; }; _pp_release_note() { return 0; }; do_log() { echo "$*"; }
+        do_check_dist_hygiene() { return 0; }; _pp_part_orc() { return 0; }
+        do_tpl_gen() { "$TPL_GEN_PATH/src/python/tpl-gen/.venv/bin/python" -c "import jinja2, yaml, jq"; }
+        do_check_pre_push' "$FUNC" ) >"$R.out" 2>&1
+}
+DEAD="$ROOT/dead-tpl-gen"; mkdir -p "$DEAD/src/python/tpl-gen"
+python3 -m venv --without-pip "$DEAD/src/python/tpl-gen/.venv"  # its python runs and imports no package
+R="$ROOT/r15b"; mkcnf "$R" >/dev/null 2>&1
+echo 'a: 2' >"$R/csi-spl-cnf/csi-spl/dev.env.yaml"; git -C "$R" commit -qam "cnf value"
+real_gate; eq "15. a venv that imports nothing + a cnf file -> REFUSED" 1 "$?"
+eq "15. ... cnf logged FAIL, not WARN-pre-existing" FAIL "$(verdict "$R" cnf)"
+grep -q "No module named .*TPL_GEN_PATH=$DEAD TPL_GEN_REPO_URL=[^ ]* ./run -a do_setup_tpl_gen" "$R.out" \
+  && pass "15. ... with the reason and the command that repairs it" || fail "15. ... with the reason and the command that repairs it" "$(grep pre-push: "$R.out")"
+R="$ROOT/r15c"; mkcnf "$R" >/dev/null 2>&1
+echo y >"$R/csi-spl-orc/a.sh"; git -C "$R" add -A; git -C "$R" commit -qm orc
+real_gate; eq "15. CONTROL: the same venv, no cnf file touched -> passes" 0 "$?"
+eq "15. ... cnf logged SKIP-untouched" SKIP-untouched "$(verdict "$R" cnf)"
+git init -q "$TG"; git -C "$TG" commit -q --allow-empty -m tip; mkdir -p "$R/csi-spl-iac/cnf"
+git -C "$TG" rev-parse HEAD >"$R/csi-spl-iac/cnf/tpl-gen.ref"
+eq "15. a clone at the pin whose venv renders -> nothing missing" "" "$(TPL_GEN_PATH="$TG" _pp_missing_tools cnf "$R")"
+echo 0123456789abcdef0123456789abcdef01234567 >"$R/csi-spl-iac/cnf/tpl-gen.ref"
+eq "15. a clone off the pin -> the preflight names it" tpl-gen "$(TPL_GEN_PATH="$TG" _pp_missing_tools cnf "$R" | grep -o '^tpl-gen')"
 
 # 16. c-786: a spec-only push; the dirs a build module reads for real still count
 R="$ROOT/r16"; mkwui "$R" >/dev/null 2>&1; : >"$COUNT"

@@ -681,7 +681,7 @@ _pp_cache_add() {  # <key>
 # or PRE_PUSH_LINT_ONLY (fewer parts than the hook would run), and only when
 # the key still holds at the end.
 _pp_gate_id() {
-  cat "$_PP_SELF_DIR/check-pre-push.func.sh" "$_PP_SELF_DIR/check-pre-push-lint.func.sh" \
+  cat "$_PP_SELF_DIR/check-pre-push.func.sh" "$_PP_SELF_DIR/check-pre-push-lint.func.sh" "$_PP_SELF_DIR/setup-tpl-gen.func.sh" \
     "$_PP_SELF_DIR/check-release-note.func.sh" "$_PP_SELF_DIR/check-pre-push-stale-tree.func.sh" \
     "$_PP_SELF_DIR/check-pre-push-e2e.func.sh" "$_PP_SELF_DIR/check-pre-push-features.func.sh" \
     "$_PP_SELF_DIR/check-pre-push-cross.func.sh" "$_PP_SELF_DIR/check-pre-push-lang-review.func.sh" \
@@ -1316,7 +1316,8 @@ _pp_missing_tools() {  # <part> <tree>
       _pp_need perl "apt-get install perl" ;;
     cnf)
       _pp_need yq "install mikefarah yq v4 (https://github.com/mikefarah/yq) into /usr/local/bin"
-      _pp_tpl_gen_dir "$tree" >/dev/null || echo "tpl-gen -- cd csi-spl-iac && ./run -a do_setup_tpl_gen (in the main checkout)" ;;
+      _pp_need jq "apt-get install jq"
+      _pp_tpl_gen_fault "$tree" ;;
     wui)
       _pp_pnpm >/dev/null || echo "pnpm -- corepack enable pnpm, or install it into ~/.local/bin"
       _pp_need node "install Node (the version in csi-spl-wui/package.json engines)" ;;
@@ -1741,15 +1742,34 @@ _pp_part_blog() {  # <tree>
   ( cd "$1/csi-spl-orc" && BLOG_TREE="$1" BLOG_FILES="${files:-none}" BLOG_CHECK_REF="$base" \
       BLOG_CHECK_RANGE="$base..HEAD" timeout -k 10 "$(_pp_budget _pp_part_blog)" ./run -a do_spl_blog_check )
 }
-# The tpl-gen clone with a venv: TPL_GEN_PATH, the tree's own, else the main
-# checkout's (a lane worktree carries none; it is git-ignored).
+# The tpl-gen clone whose venv can render (_tpl_gen_venv_ok): TPL_GEN_PATH, the
+# tree's own, else the main checkout's (a lane worktree carries none; it is
+# git-ignored). None: rc 1 and "<clone>: <why>".
 _pp_tpl_gen_dir() {  # <tree>
-  local c main
+  local c main why bad=""
+  # shellcheck source=/dev/null
+  declare -F _tpl_gen_venv_ok >/dev/null || . "$_PP_SELF_DIR/setup-tpl-gen.func.sh"
   main="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null | xargs -r dirname)"
   for c in "${TPL_GEN_PATH:-}" "$1/tpl-gen" "${main:+$main/tpl-gen}"; do
-    [[ -n "$c" && -x "$c/src/python/tpl-gen/.venv/bin/python" ]] && { printf '%s' "$c"; return 0; }
+    [[ -n "$c" && -d "$c" ]] || continue
+    why="$(_tpl_gen_venv_ok "$c/src/python/tpl-gen/.venv")" && { printf '%s' "$c"; return 0; }
+    bad="${bad:-$c: $why}"
   done
+  printf '%s' "${bad:-${TPL_GEN_PATH:-${main:-$1}/tpl-gen}: no tpl-gen clone}"
   return 1
+}
+# Why this box cannot render, with the command that repairs it; nothing when it
+# can. Asked before the part runs: a fault of the box is red on trunk too, and
+# the trunk compare then called it WARN-pre-existing (SPL-10022).
+_pp_tpl_gen_fault() {  # <tree>
+  local d want have
+  d="$(_pp_tpl_gen_dir "$1")" || {
+    echo "tpl-gen -- $d; repair it: cd csi-spl-iac && TPL_GEN_PATH=${d%%: *} TPL_GEN_REPO_URL=https://github.com/csitea/tpl-gen.git ./run -a do_setup_tpl_gen"
+    return 0
+  }
+  want="$(cat "$1/csi-spl-iac/cnf/tpl-gen.ref" 2>/dev/null)" have="$(git -C "$d" rev-parse HEAD 2>/dev/null)"
+  [[ -z "$want" || "$want" == "$have" ]] ||
+    echo "tpl-gen -- $d is at ${have:-no commit}, not the pinned $want; repair it: git -C $d fetch origin && git -C $d checkout $want"
 }
 # The content id of an env's rendered files in the working tree.
 _pp_cnf_render_id() {  # <tree> <env>
@@ -1780,7 +1800,7 @@ _pp_cnf_entry_check() {  # <tree>
 # render is left re-rendered in the tree, ready to commit. Then the entry check.
 _pp_part_cnf() {  # <tree>
   local tree="$1" tg env before rc=0
-  tg="$(_pp_tpl_gen_dir "$tree")" || { echo "FAIL: tpl-gen render -- no tpl-gen venv"; return 1; }
+  tg="$(_pp_tpl_gen_dir "$tree")" || { echo "FAIL: tpl-gen render -- $tg"; return 1; }
   for env in dev prd; do
     before="$(_pp_cnf_render_id "$tree" "$env")"
     if ! ( APP_PATH="$tree" PROJ_PATH="$tree/csi-spl-iac" ENV="$env" TPL_GEN_PATH="$tg" do_tpl_gen ); then

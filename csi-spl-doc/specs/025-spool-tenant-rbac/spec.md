@@ -883,4 +883,15 @@ that (self-admission, the workspace fence, moderation) stays with 214.
 - **Accepted limit:** a browser socket opened before the end still receives
   messages until the hub rotates it, `SPOOL_HUB_WS_MAX_LIFE`, 5 minutes.
 
-<!-- version: 1.7.0 · updated: 2026-12-29 · last-edit: 2026-12-29T10:30:00Z -->
+### 15.1 The Test Admin account is open only during a test
+
+Workflows 23 (join check) and 24 (hub load test, dev) sign in as one `admin`
+of `t1` (cnf `env.box.join_check_email`, `join_check_human`). It keeps its
+role; its resting state is an `access_until` in the past. The job opens it with
+`do_spl_test_admin_window` for at most 20 minutes and closes it in a step that
+also runs on a failure or a cancel; a killed job leaves the end time to close
+it. The two workflows share one concurrency group on dev. Whoever holds the
+project key can open the account by hand; that key can already do more than
+this account.
+
+<!-- version: 1.7.1 · updated: 2026-12-29 · last-edit: 2026-12-29T10:30:00Z -->

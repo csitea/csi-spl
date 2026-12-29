@@ -10,6 +10,15 @@
 # @description   unreadable (EACCES) for other users' processes, preventing
 # @description   positive AGENT_ID provenance inspection.
 # @description   Example: cd csi-spl-utl && ./run -a do_fleet_orphan_process_reap
+# @description   The agent user's own processes are as unreadable to the box user
+# @description   (SPL-9487), so their cwd, and their AGENT_ID / SPOOL_AGENT_ID /
+# @description   SPOOL_TEST, are read by three read-only calls as that user
+# @description   (sudo -n -u $SPOOL_AGENT_USER ls / grep, all pids per call). With
+# @description   no sudo right, no such user or root, the run goes on without
+# @description   them. A process read this way is listed only when its environ,
+# @description   its cmdline, its start time and the id's retire time are known.
+# @description   A cwd that still cannot be read is counted, by owner uid, in one
+# @description   WARN line (on stderr under --json), and "0 found" then says so.
 # @description
 # @description Identifies detached runner processes using positive provenance:
 # @description   1. Process environment contains AGENT_ID (or SPOOL_AGENT_ID, the
@@ -112,6 +121,7 @@
 # @param ORPHAN_PROCESS_SEND_CMD (optional) - sender override for tests
 # @param ORPHAN_PROCESS_SEND_TIMEOUT (optional) - default 20
 # @param ORPHAN_PROCESS_ALERT_TO / _FROM / _TASK (optional) - alert routing
+# @param SPOOL_AGENT_USER (optional) - the agent user (name or uid), default box.env; its processes are read as that user through sudo -n
 # @param DRY_RUN (optional) - 1 (default) plans the alert (and the kill); 0 sends it (and kills with ORPHAN_PROCESS_KILL=1)
 # @param ORPHAN_TEST_TMUX_SOCKS (optional) - space list of globs for a test tmux socket, default "*/ppf.*/*tmux.sock */tmp.*/tmux.sock"
 # @example cd csi-spl-utl && ./run -a do_fleet_orphan_process_reap
@@ -345,7 +355,7 @@ orphan_process_test_fixture() {
     [[ "$ppid" != "$cur" ]] || break
     cur="$ppid"
   done
-  grep -qszx 'SPOOL_TEST=1' "$proc_dir/$2/environ" 2>/dev/null || return 1
+  [[ -n "${agent_env_test[$2]:-}" ]] || grep -qszx 'SPOOL_TEST=1' "$proc_dir/$2/environ" 2>/dev/null || return 1
   printf 'SPOOL_TEST=1'
 }
 
@@ -500,15 +510,17 @@ orphan_process_start_ticks() {
 
 # True when the pid started after the retire: it cannot be that retired lane's
 # process, it is a new spawn of the reused id that has no registry row yet.
-# Unknown start or retire time -> false, so the process stays flagged.
-# Reads proc_dir, boot_s, clk_tck; caches in the caller's retired_epoch.
+# Unknown start or retire time -> false, so the process stays flagged; true for
+# a pid read as the agent user, which fails closed (SPL-9487).
+# Reads proc_dir, boot_s, clk_tck, agent_read; caches in the caller's retired_epoch.
 orphan_process_started_after_retire() {
-  local pid="$1" r_ts="$2" start_ticks
-  [[ "$boot_s" =~ ^[0-9]+$ && "$r_ts" != 0 ]] || return 1
+  local pid="$1" r_ts="$2" start_ticks unknown=1
+  [[ -n "${agent_read[$pid]:-}" ]] && unknown=0
+  [[ "$boot_s" =~ ^[0-9]+$ && "$r_ts" != 0 ]] || return "$unknown"
   start_ticks="$(orphan_process_start_ticks "$proc_dir" "$pid")"
-  [[ -n "$start_ticks" ]] || return 1
+  [[ -n "$start_ticks" ]] || return "$unknown"
   if [[ -z "${retired_epoch[$r_ts]:-}" ]]; then
-    retired_epoch["$r_ts"]="$(date -u -d "${r_ts:0:4}-${r_ts:4:2}-${r_ts:6:2}T${r_ts:9:2}:${r_ts:11:2}:${r_ts:13:2}Z" +%s 2>/dev/null)" || return 1
+    retired_epoch["$r_ts"]="$(date -u -d "${r_ts:0:4}-${r_ts:4:2}-${r_ts:6:2}T${r_ts:9:2}:${r_ts:11:2}:${r_ts:13:2}Z" +%s 2>/dev/null)" || return "$unknown"
   fi
   ((boot_s + start_ticks / clk_tck > retired_epoch[$r_ts]))
 }
@@ -544,7 +556,10 @@ orphan_process_environ_candidates() {
       candidate_provenance["$p_pid"]="retired-agent:$a_id"
       candidate_agent["$p_pid"]="$a_id"
     fi
-  done < <(grep -s -z -H -E '^(SPOOL_)?AGENT_ID=' "${p_dirs[@]/%//environ}" 2>/dev/null | tr '\0' '\n' | grep -E ':(SPOOL_)?AGENT_ID=')
+  done < <(
+    grep -s -z -H -E '^(SPOOL_)?AGENT_ID=' "${p_dirs[@]/%//environ}" 2>/dev/null | tr '\0' '\n' | grep -E ':(SPOOL_)?AGENT_ID='
+    ((${#agent_env_lines[@]})) && printf '%s\n' "${agent_env_lines[@]}"
+  )
 }
 
 # Provenance 2b: cwd in the kept worktree <wt_root>/<id>/... of a retired id (SPL-7124).
@@ -594,8 +609,12 @@ orphan_process_tmp_clone_candidate() {
     rest="${rest#*"${BASH_REMATCH[1]}$t_id"}"
   done
   [[ -n "$hit" ]] || return 0
-  [[ -r "$proc_dir/$c_pid/environ" ]] || return 0
-  env_raw="$(tr '\0' '\n' <"$proc_dir/$c_pid/environ" 2>/dev/null)" || return 0
+  if [[ -n "${agent_read[$c_pid]:-}" ]]; then
+    env_raw="${agent_env_ids[$c_pid]:-}"  # the filter drops a pid whose environ was not read
+  else
+    [[ -r "$proc_dir/$c_pid/environ" ]] || return 0
+    env_raw="$(tr '\0' '\n' <"$proc_dir/$c_pid/environ" 2>/dev/null)" || return 0
+  fi
   while IFS= read -r e_id; do
     [[ "$e_id" =~ ^(SPOOL_)?AGENT_ID=([^@]*) ]] || continue
     [[ -z "${BASH_REMATCH[2]}" || "${BASH_REMATCH[2]}" == "$hit" ]] || return 0
@@ -612,11 +631,11 @@ orphan_process_tmp_clone_candidate() {
 
 # Provenance 2: Process working directory points to a removed worktree ((deleted)),
 # or (2b) into a retired id's kept worktree, or (2c) into a retired id's tmp clone.
-# Reads the p_dirs of orphan_process_dirs; fills candidate_cwd / candidate_provenance.
+# Reads the cwd_lines of orphan_process_cwd_read; fills candidate_cwd / candidate_provenance.
 orphan_process_cwd_candidates() {
   local wt_root="$1"
   local cwd_line c_target link_path c_pid c_clean path_agent
-  while IFS= read -r cwd_line; do
+  for cwd_line in "${cwd_lines[@]}"; do
     [[ "$cwd_line" == *" -> "* ]] || continue
     c_target="${cwd_line##*-> }"
     c_target="${c_target#\'}"; c_target="${c_target%\'}"
@@ -654,7 +673,94 @@ orphan_process_cwd_candidates() {
     else
       candidate_provenance["$c_pid"]="deleted-worktree:$c_target"
     fi
-  done < <(ls -l "${p_dirs[@]/%//cwd}" 2>/dev/null)
+  done
+}
+
+# orphan_process_cwd_read <proc dir>: fills cwd_lines with the `ls -l` line of
+# each pid's cwd link, and cwd_unread (pid -> owner uid, 0 when the real or the
+# effective uid is 0) with each pid whose link could not be read: ls prints it
+# with no " -> ". A pid that ended meanwhile has no status and is not counted.
+orphan_process_cwd_read() {
+  local line
+  local -a st_files=()
+  mapfile -t cwd_lines < <(ls -l "${p_dirs[@]/%//cwd}" 2>/dev/null)
+  for line in "${cwd_lines[@]}"; do
+    [[ "$line" != *" -> "* && "$line" =~ /([0-9]+)/cwd$ ]] && st_files+=("$1/${BASH_REMATCH[1]}/status")
+  done
+  ((${#st_files[@]})) || return 0
+  while IFS= read -r line; do
+    [[ "$line" =~ /([0-9]+)/status:Uid:[[:space:]]+([0-9]+)[[:space:]]+([0-9]+) ]] || continue
+    cwd_unread["${BASH_REMATCH[1]}"]="${BASH_REMATCH[2]}"
+    [[ "${BASH_REMATCH[3]}" == 0 ]] && cwd_unread["${BASH_REMATCH[1]}"]=0
+  done < <(grep -s -H -m1 '^Uid:' "${st_files[@]}" 2>/dev/null)
+  return 0
+}
+
+# orphan_process_agent_read <proc dir>: the cwd links of SPOOL_AGENT_USER's
+# processes that orphan_process_cwd_read could not read, read as that user in
+# one call (SPL-9487). Adds them to cwd_lines and agent_read and drops them from
+# cwd_unread; then reads their environ. Nothing when the user is unset, root,
+# unknown or the caller, or when sudo is refused.
+orphan_process_agent_read() {
+  local u uid pid line
+  local -a dirs=() lines=() as
+  u="$(spl_box_key SPOOL_AGENT_USER)"
+  [[ -n "$u" ]] || return 0
+  if [[ "$u" =~ ^[0-9]+$ ]]; then uid="$u" u="#$u"; else uid="$(id -u -- "$u" 2>/dev/null)"; fi
+  [[ "$uid" =~ ^[0-9]+$ && "$uid" != 0 && "$uid" != "$(id -u)" ]] || return 0
+  for pid in "${!cwd_unread[@]}"; do
+    [[ "${cwd_unread[$pid]}" == "$uid" ]] && dirs+=("$1/$pid")
+  done
+  ((${#dirs[@]})) || return 0
+  as=(timeout -k 2 20 sudo -n -u "$u")
+  mapfile -t lines < <("${as[@]}" ls -l "${dirs[@]/%//cwd}" 2>/dev/null </dev/null)
+  dirs=()
+  for line in "${lines[@]}"; do
+    [[ "${line% -> *}" =~ /([0-9]+)/cwd$ && "$line" == *" -> "* ]] || continue
+    pid="${BASH_REMATCH[1]}"
+    [[ "${cwd_unread[$pid]:-}" == "$uid" ]] || continue
+    unset "cwd_unread[$pid]"
+    agent_read["$pid"]=1; cwd_lines+=("$line"); dirs+=("$1/$pid")
+  done
+  ((${#dirs[@]})) || return 0
+  orphan_process_agent_environ
+}
+
+# The environ of the agent_read pids, as the same user: only the id variables
+# and SPOOL_TEST=1 are asked for. Reads as, dirs of orphan_process_agent_read;
+# fills agent_env_lines (for provenance 1), agent_env_ids (for 2c),
+# agent_env_test, and agent_env_ok: the environ could be read, asked after the
+# values, so a pid with no id in the maps has none, not an unread one.
+orphan_process_agent_environ() {
+  local rec pid rx=$'^[^:]*/([0-9]+)/environ:((SPOOL_)?AGENT_ID=[^\n]*|SPOOL_TEST=1$)'
+  while IFS= read -r -d '' rec; do
+    [[ "$rec" =~ $rx ]] || continue
+    pid="${BASH_REMATCH[1]}"
+    if [[ "${BASH_REMATCH[2]}" == SPOOL_TEST=1 ]]; then agent_env_test["$pid"]=1; continue; fi
+    agent_env_ids["$pid"]+="${BASH_REMATCH[2]}"$'\n'
+    agent_env_lines+=("${BASH_REMATCH[0]}")
+  done < <("${as[@]}" grep -s -z -H -E '^((SPOOL_)?AGENT_ID=|SPOOL_TEST=1$)' "${dirs[@]/%//environ}" 2>/dev/null </dev/null)
+  while IFS= read -r rec; do
+    [[ "$rec" =~ /([0-9]+)/environ:[0-9]+$ ]] && agent_env_ok["${BASH_REMATCH[1]}"]=1
+  done < <("${as[@]}" grep -s -z -c -H '' "${dirs[@]/%//environ}" 2>/dev/null </dev/null)
+  return 0
+}
+
+# One WARN line: how many processes have a cwd nobody could read, by owner uid
+# (SPL-9487), on stderr under --json. Reads cwd_unread.
+orphan_process_unread_report() {
+  local pid uid line=""
+  local -A by_uid=()
+  ((${#cwd_unread[@]})) || return 0
+  for pid in "${!cwd_unread[@]}"; do
+    uid="${cwd_unread[$pid]}"
+    by_uid["$uid"]=$((${by_uid[$uid]:-0} + 1))
+  done
+  while IFS= read -r uid; do
+    line+="${line:+, }uid $uid: ${by_uid[$uid]}"
+  done < <(printf '%s\n' "${!by_uid[@]}" | sort -n)
+  line="WARN orphan-process could not read the cwd of ${#cwd_unread[@]} process(es), not checked by cwd: $line"
+  if (($1)); then do_log "$line" >&2; else do_log "$line"; fi
 }
 
 # 3. Gather process directories
@@ -668,13 +774,16 @@ orphan_process_dirs() {
   # Start-time state of orphan_process_started_after_retire, shared by both scans
   local boot_s clk_tck
   local -A retired_epoch=()
-  local -a tmp_roots
+  local -a tmp_roots cwd_lines=() agent_env_lines=()
+  local -A agent_env_ids=()
   read -ra tmp_roots <<<"${ORPHAN_TMP_ROOTS:-/tmp /var/tmp}"
   boot_s="$(awk '$1 == "btime" { print $2; exit }' "$proc_dir/stat" 2>/dev/null)"
   clk_tck="$(getconf CLK_TCK 2>/dev/null)"
   [[ "$clk_tck" =~ ^[1-9][0-9]*$ ]] || clk_tck=100
 
   if ((scanned_pids > 0)); then
+    orphan_process_cwd_read "$proc_dir"
+    orphan_process_agent_read "$proc_dir"
     orphan_process_environ_candidates
     orphan_process_cwd_candidates "$wt_root"
   fi
@@ -746,6 +855,10 @@ orphan_process_filter() {
     [[ "$cand_pid" == "$$" || "$cand_pid" == "${BASHPID:-$$}" ]] && continue
     # Its own environ names an active seat: never an orphan, whatever its cwd (SPL-7680)
     [[ -n "${active_env_pids[$cand_pid]:-}" ]] && continue
+    # Read as the agent user: every fact the spare rules need must be readable (SPL-9487)
+    if [[ -n "${agent_read[$cand_pid]:-}" ]]; then
+      [[ -n "${agent_env_ok[$cand_pid]:-}" && -r "$proc_dir/$cand_pid/cmdline" && -n "${orphan_start[$cand_pid]:-}" ]] || continue
+    fi
 
     p_comm=""
     if [[ -r "$proc_dir/$cand_pid/comm" ]]; then
@@ -931,13 +1044,18 @@ orphan_process_emit() {
   local orphan_count=${#orphan_pids[@]}
 
   orphan_process_spared "$json_mode"
+  orphan_process_unread_report "$json_mode"
   if ((json_mode)); then
     orphan_process_json
     if ((orphan_count == 0)); then return 0; else return 1; fi
   fi
 
   if ((orphan_count == 0)); then
-    do_log "INFO orphan-process OK: 0 orphan processes found (scanned $scanned_pids pids in ${ms} ms)"
+    if ((${#cwd_unread[@]})); then
+      do_log "INFO orphan-process: 0 orphan processes found, but the cwd of ${#cwd_unread[@]} of $scanned_pids pids could not be read (${ms} ms)"
+    else
+      do_log "INFO orphan-process OK: 0 orphan processes found (scanned $scanned_pids pids in ${ms} ms)"
+    fi
     orphan_process_clear "$dry"
     return 0
   fi
@@ -976,6 +1094,8 @@ do_fleet_orphan_process_reap() {
   #   active_agents, retired_agents     agent id sets (steps 1, 2)
   #   candidate_provenance / _agent / _cwd   per-pid candidates (step 3, read by 4)
   #   active_env_pids                   pids whose environ names an active id (step 3)
+  #   cwd_unread                        pid -> owner uid of each cwd nobody could read (step 3, SPL-9487)
+  #   agent_read / agent_env_ok / _test   pids whose cwd, environ, SPOOL_TEST=1 the agent user read (step 3)
   #   orphan_pids, orphan_comm / _cmdline / _ppid / _prov / _start   the kept orphans (step 4)
   #   spared_profile / spared_pids      owner UI trees left alone (step 4, SPL-8455)
   #   ui_uid / ui_user, spared_user_pids   the owner's UI user and its pids left alone (step 4, SPL-8509)
@@ -983,6 +1103,7 @@ do_fleet_orphan_process_reap() {
   #   scanned_pids                      the pid count (step 3)
   local -A active_agents=() retired_agents=() live_tmux_pane_pids=()
   local -A candidate_provenance=() candidate_agent=() candidate_cwd=() active_env_pids=()
+  local -A cwd_unread=() agent_read=() agent_env_ok=() agent_env_test=()
   local -a orphan_pids=()
   local -A orphan_comm=() orphan_cmdline=() orphan_ppid=() orphan_prov=() orphan_start=()
   local -A spared_profile=() spared_pids=()

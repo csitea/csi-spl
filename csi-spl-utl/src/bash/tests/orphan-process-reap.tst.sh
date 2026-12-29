@@ -94,6 +94,14 @@
 #      SPARED in one tree with the rule 5 user rule OFF (51) and ON (52); a
 #      crashpad handler no owner browser names is listed and killed. Red
 #      control: the reaper without the crashpad link kills both handlers.
+#  56-61. The agent user's processes read through sudo (SPL-9487): a box-user
+#      run cannot read their cwd or environ; a stub sudo answers from a second
+#      proc dir. 56: one in a retired id's kept worktree is listed; one of a
+#      live id, one started after the retire and one of the owner's UI user are
+#      not. 57: every spare rule holds, and a fact that cannot be read fails
+#      closed. 58: the environ (rule 1, tmp clone, SPOOL_TEST=1), no value
+#      printed. 59: no sudo right or no such user: rc unchanged, the count of
+#      unread cwds per uid, no OK line. 60: --json. 61: red controls.
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -1238,6 +1246,159 @@ if ((rc == 1)) && [[ "$out" != *"orphan pid=2201"* && "$out" != *"orphan pid=220
 else
   fail "55. Live tmux pane (rc=$rc kills=$kills out=$out)"
 fi
+
+# ---- 56-61. The agent user's processes, read through sudo (SPL-9487) ---------
+# $PROC is what the box user sees: a cwd ls prints with no " -> " (a plain file
+# here) and no environ. $AGENT_VIEW is what the agent user sees of the same pids.
+AGENT_VIEW="$T/agent-view" SUDO_CALLS="$T/sudo-calls.log" SUDO_OK="$T/sudo-ok"
+AGENT_USER_NAME=daemon AGENT_USER_UID="$(id -u daemon)" UI2_UID=$(($(id -u) + 7))
+export AGENT_VIEW SUDO_CALLS SUDO_OK
+cat >"$BIN/sudo" <<'SEOF'
+#!/bin/bash
+printf '%s\n' "$*" >>"$SUDO_CALLS"
+[[ -e "$SUDO_OK" && "$1" == -n && "$2" == -u ]] || exit 1
+shift 3
+"${@/#$ORPHAN_PROC_DIR\//$AGENT_VIEW/}" | sed -z "s#$AGENT_VIEW/#$ORPHAN_PROC_DIR/#g"
+SEOF
+chmod 755 "$BIN/sudo"
+AGENT_ENV="$T/agent-box.env"
+printf 'SPOOL_BOX_USER=box-u\nSPOOL_AGENT_USER=%s\nSPOOL_UI_USER=%s\n' "$AGENT_USER_NAME" "$UI2_UID" >"$AGENT_ENV"
+
+# plant_hidden <pid> <uid> <cwd> <environ, \0 as in printf> [cmdline] [comm] [start]
+plant_hidden() {
+  local pid="$1" uid="$2"
+  plant_proc "$pid" "${6:-chrome}" "${5:-/opt/google/chrome/chrome --headless}" "" "" 1
+  plant_started "$pid" "${6:-chrome}" "${7:-2026-10-02T11:00:00Z}"
+  printf 'Name:\tx\nUid:\t%s\t%s\t%s\t%s\n' "$uid" "$uid" "$uid" "$uid" >"$PROC/$pid/status"
+  rm -f "${PROC:?}/${pid:?}/environ"
+  : >"$PROC/$pid/cwd"
+  mkdir -p "$AGENT_VIEW/$pid"
+  ln -s "$3" "$AGENT_VIEW/$pid/cwd"
+  # shellcheck disable=SC2059  # the \0 separators come in the format
+  printf "$4" >"$AGENT_VIEW/$pid/environ"
+}
+clear_hidden() {
+  clear_procs
+  mkdir -p "$AGENT_VIEW"
+  find "${AGENT_VIEW:?}" -mindepth 1 -delete
+  : >"$SUDO_CALLS"; : >"$SUDO_OK"; : >"$KILL_LOG"
+  rm -f "${STAMP:?}"
+}
+listed() { grep -o 'orphan pid=[0-9]*' <<<"$1" | cut -d= -f2 | sort -n | tr '\n' ' '; }
+
+plant_agent_basic() {
+  clear_hidden
+  plant_hidden 2301 "$AGENT_USER_UID" "$UI_WT" 'X=1\0'
+  plant_hidden 2302 "$AGENT_USER_UID" "/opt/csi/csi-spl-wt/c-500/x" 'X=1\0'
+  plant_hidden 2303 "$AGENT_USER_UID" "$UI_WT" 'X=1\0' "" "" "2026-10-02T13:00:00Z"
+  plant_hidden 2304 "$UI2_UID" "$UI_WT" 'X=1\0' "/usr/lib/chromium/chromium"
+}
+plant_agent_basic
+out=$(SPOOL_BOX_ENV="$AGENT_ENV" run_check 1 2>&1); rc=$?
+calls=$(wc -l <"$SUDO_CALLS")
+if ((rc == 1 && calls == 3)) && [[ "$(listed "$out")" == "2301 " &&
+  "$out" == *"orphan pid=2301"*"agent=c-004"*"provenance=retired-worktree:$UI_WT "* &&
+  "$out" == *"could not read the cwd of 1 process(es), not checked by cwd: uid $UI2_UID: 1"* ]] &&
+  ! grep -vqE "^-n -u $AGENT_USER_NAME (ls -l|grep -s) " "$SUDO_CALLS" && ! grep -q '/2304/' "$SUDO_CALLS"; then
+  pass "56. Agent-user process with an unreadable cwd in a retired id's kept worktree: listed; a live id's, one started after the retire and the owner's UI user's are not; 3 read-only sudo calls for all pids"
+else
+  fail "56. Agent-user cwd (rc=$rc calls=$(cat "$SUDO_CALLS") out=$out)"
+fi
+
+# 2407 is a live seat's pane; 2402 has no readable environ, 2403 no start time,
+# 2404 a retire row with no time; 2401 names a live id, 2408 another lane's id
+plant_agent_closed() {
+  clear_hidden
+  plant_hidden 2401 "$AGENT_USER_UID" "$UI_WT" 'X=1\0SPOOL_AGENT_ID=c-500@PC\0'
+  plant_hidden 2402 "$AGENT_USER_UID" "$UI_WT" 'X=1\0'
+  rm -f "${AGENT_VIEW:?}/2402/environ"
+  plant_hidden 2403 "$AGENT_USER_UID" "$UI_WT" 'X=1\0'
+  echo "2403 (chrome) S 1 0 0" >"$PROC/2403/stat"
+  plant_hidden 2404 "$AGENT_USER_UID" "/opt/csi/csi-spl-wt/c-436" 'X=1\0'
+  plant_hidden 2405 "$AGENT_USER_UID" "$UI_WT" 'X=1\0' "/usr/lib/chromium/chromium --user-data-dir=$UI_PROF"
+  plant_hidden 2406 "$AGENT_USER_UID" "$UI_WT" 'X=1\0' "tmux -S /tmp/tmux-1/default" "tmux: server"
+  plant_hidden 2407 "$AGENT_USER_UID" "$UI_WT" 'X=1\0' "bash"
+  plant_hidden 2408 "$AGENT_USER_UID" "/tmp/r7-c-004-review" 'AGENT_ID=q-777\0'
+}
+printf 'c-436\tclaude\t%%1\t/w\t20261002T080000Z\n' >>"$RETIRED_TSV"
+printf '2407\t0\t=c-500\t=c-500@PC\n' >"$TMUX_PANES"
+plant_agent_closed
+out=$(SPOOL_BOX_ENV="$AGENT_ENV" ORPHAN_PROCESS_KILL=1 ORPHAN_PROCESS_KILL_CMD="$BIN/kill-stub" run_check 0 2>&1); rc=$?
+if ((rc == 0)) && [[ -z "$(listed "$out")" && ! -s "$KILL_LOG" && "$out" == *"SPARED owner-ui tree root=2405"* &&
+  "$out" == *"orphan-process OK: 0 orphan processes found"* ]]; then
+  pass "57. Every spare rule holds for an agent-user read, and an unreadable environ, start or retire time fails closed: none listed or killed"
+else
+  fail "57. Agent-user spare rules (rc=$rc kills=$(cat "$KILL_LOG") out=$out)"
+fi
+
+clear_hidden
+plant_hidden 2501 "$AGENT_USER_UID" "/srv/x" 'NOTE=planted-value\0AGENT_ID=c-004\0'
+plant_hidden 2502 "$AGENT_USER_UID" "/tmp/r7-c-004-review" 'NOTE=planted-value\0'
+plant_hidden 2503 "$AGENT_USER_UID" "$UI_WT" 'NOTE=planted-value\0SPOOL_TEST=1\0'
+plant_hidden 2504 "$AGENT_USER_UID" "/srv/x" 'NOTE=a\nAGENT_ID=c-004\0'
+out=$(SPOOL_BOX_ENV="$AGENT_ENV" run_check 1 2>&1); rc=$?
+if ((rc == 1)) && [[ "$(listed "$out")" == "2501 2502 2503 " && "$out" == *"pid=2501"*"provenance=retired-agent:c-004 "* &&
+  "$out" == *"pid=2502"*"provenance=retired-tmp-clone:"* && "$out" == *"pid=2503"*"kind=test-fixture"* &&
+  "$out" != *planted-value* ]]; then
+  pass "58. The agent user's environ: a retired AGENT_ID alone is listed, a tmp clone too, SPOOL_TEST=1 is a test-fixture, an id inside another value is no id, no environ value printed"
+else
+  fail "58. Agent-user environ (rc=$rc out=$out)"
+fi
+
+plant_agent_basic
+printf 'Name:\tx\nUid:\t0\t0\t0\t0\n' >"$PROC/2302/status"
+rm -f "${SUDO_OK:?}"
+deny_ok=1 deny_log=""
+want="WARN orphan-process could not read the cwd of 4 process(es), not checked by cwd: uid 0: 1, uid $AGENT_USER_UID: 2, uid $UI2_UID: 1"
+for who in "$AGENT_USER_NAME" "" root "$(id -un)" no-such-user-x9; do
+  printf 'SPOOL_AGENT_USER=%s\n' "$who" >"$T/deny.env"
+  : >"$SUDO_CALLS"
+  out=$(SPOOL_BOX_ENV="$T/deny.env" run_check 1 2>&1); rc=$?
+  deny_n=$(wc -l <"$SUDO_CALLS")
+  [[ "$who" == "$AGENT_USER_NAME" ]] && want_n=1 || want_n=0
+  if ((rc != 0 || deny_n != want_n)) || [[ "$out" != *"$want"* || "$out" == *"orphan-process OK"* ||
+    "$out" != *"0 orphan processes found, but the cwd of 4 of 4 pids could not be read"* ]]; then
+    deny_ok=0; deny_log+=" [user='$who' rc=$rc sudo calls=$deny_n out=$out]"
+  fi
+done
+if ((deny_ok)); then
+  pass "59. sudo refused (one try), or the agent user unset, root, the caller or unknown (no try): rc 0, the count per owner uid, and no OK line"
+else
+  fail "59. No agent-user read:$deny_log"
+fi
+
+plant_agent_basic
+json_out=$(SPOOL_BOX_ENV="$AGENT_ENV" run_check 1 --json 2>"$T/json.err"); rc=$?
+json_ok=$(python3 -c "import json, sys; d=json.loads(sys.stdin.read()); print([x['pid'] for x in d] == [2301])" <<<"$json_out" 2>/dev/null || echo "False")
+if ((rc == 1)) && [[ "$json_ok" == True && "$(cat "$T/json.err")" == *"could not read the cwd of 1 process(es)"* ]]; then
+  pass "60. --json: the array holds the agent user's orphan, the could-not-read line is on stderr"
+else
+  fail "60. Agent-user --json (rc=$rc json=$json_out err=$(cat "$T/json.err"))"
+fi
+
+# 61: <sed that removes a guard>|<the pids then listed>
+red_ok=1 red_log="" red_n=0
+while IFS='|' read -r red_sed red_want; do
+  red_n=$((red_n + 1))
+  red_func="$T/orphan-process-reap.red-agent.func.sh"
+  sed "$red_sed" "$FUNC_SH" >"$red_func"
+  plant_agent_closed
+  red_out=$( (source "$FUNC_SH"; source "$red_func"; SPOOL_BOX_ENV="$AGENT_ENV" DRY_RUN=1 do_fleet_orphan_process_reap) 2>&1)
+  if cmp -s "$FUNC_SH" "$red_func" || [[ "$(listed "$red_out")" != "$red_want " ]]; then
+    red_ok=0; red_log+=" [$red_sed: listed '$(listed "$red_out")' want '$red_want']"
+  fi
+done <<'REDS'
+s/\[\[ -n "${agent_env_ok\[$cand_pid\]:-}" && /[[ /|2402
+s/ && unknown=0$//;s/ && -n "${orphan_start\[$cand_pid\]:-}" \]\]/ ]]/|2403 2404
+s/^    ((${#agent_env_lines\[@\]})) && .*$/    :/|2401
+s/env_raw="${agent_env_ids\[$c_pid\]:-}"/env_raw=""/|2408
+REDS
+if ((red_ok && red_n == 4)); then
+  pass "61. Red controls: without the environ check, the known-time checks, the active-id environ or the clone's environ id, each lists the process it spares"
+else
+  fail "61. Red controls ($red_n run):$red_log"
+fi
+sed -i '/^c-436/d' "$RETIRED_TSV"; : >"$TMUX_PANES"; rm -f "${BIN:?}/sudo"
 
 rm -f "$STAMP"; unset KILL_LOG_FILE
 

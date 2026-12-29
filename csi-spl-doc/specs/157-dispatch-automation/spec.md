@@ -1218,10 +1218,10 @@ Nobody stays blocked over 4 hours was a prompt line of the orchestrator; no prog
 
 ### 4.22 The orchestrator's inbox is cleaned by a timer (SPL-9997)
 
-The hourly cron row `orch-inbox-archive` runs `do_spl_orch_inbox` with `ORCH_INBOX_ARCHIVE=1 ORCH_INBOX_CRON=1`. It moves to the archive, and never deletes: FYI (note, result, reject, msg) older than 60 min, messages whose ask is closed, and every scheduled prompt of a box cron but the newest. A human's message, an open ask, a blocker and any other task stay.
+The hourly cron row `orch-inbox-archive` runs `do_spl_orch_inbox` with `ORCH_INBOX_ARCHIVE=1 ORCH_INBOX_CRON=1`. It moves to the archive, and never deletes: FYI (note, result, reject, msg) older than 60 min, messages whose ask is closed, and every scheduled prompt of a box cron but the newest. A human's message, an open ask, a question, a blocker and any other task stay.
 
 - **Where**: the box of the fresh orch lease holder, on that holder's inbox. Every box installs the row; elsewhere one line says why nothing was done.
-- **Switch**: cnf `env.box.orch_inbox_archive.enabled`, `false` until the owner's or the holder's go. A message that cannot be moved stays, and the run fails with a FATAL line.
+- **Switch**: cnf `env.box.orch_inbox_archive.enabled`, `false` until the owner's or the holder's go. A message that cannot be moved, also because `archive/` already holds a file of that name, stays, and the run fails with a FATAL line.
 - **Test**: `spl-orch-inbox-archive.tst.sh`.
 
 ## 5. Boundary Matrix: Deterministic Script vs. Model Intelligence

@@ -911,6 +911,29 @@ for i in 1 2 3; do on pc do_spl_lane_map "${F[@]}" "${DNS_A[@]}" LANE_ALERT_GAP_
 out="$(on pc do_spl_lane_map "${F[@]}" "${E[@]}" LANE_HUB_CMD="$T/bin/hub-124" 2>&1)"
 [[ "$out" != *"offline, not the hub"* ]] && pass "control: a timeout stderr is not called offline" || fail "timeout called offline: $out"
 rm -rf "$T/alert-dir-err" "$T/alert-dir-dns"
+# 18b2. the tries time out while the hub answers plain https: "slow network of
+# <box>" and the step, never "check the hub" (SPL-10013). Controls: https fails
+# too, a refusal, and a try that waited for the hub's own answer (both with
+# https up) are the hub's alert as before.
+cat >"$T/bin/hub-step" <<'STUB'
+#!/usr/bin/env bash
+case " $* " in *" --agent "*) exit 0 ;; esac
+echo 'spool: hub unreachable: no answer in the '"${STEP//_/ }"': failed to WebSocket dial: terminated signal received' >&2
+exit "${STEP_RC:-124}"
+STUB
+chmod +x "$T/bin/hub-step"
+slow() { rm -rf "$T/alerts-slow" "$T/alert-dir-slow"
+  on pc do_spl_lane_map "${F[@]}" LANE_ALERT_CMD="tee -a $T/alerts-slow" LANE_ALERT_DIR="$T/alert-dir-slow" LANE_HUB_CMD="$T/bin/hub-step" "$@" 2>&1; }
+out="$(slow LANE_HTTPS_CMD=true STEP=name_lookup)"; a="$(cat "$T/alerts-slow")"
+[[ "$out" == *"LOCAL-ONLY: slow network of box-desk, not the hub, after 3 tries"* && "$a" == "**ALERT** lane map on box-desk: slow network of box-desk, not the hub:"* &&
+  "$a" == *"no answer in the name lookup"* && "$a" != *do_check_hub_deploy* ]] &&
+  pass "https answers, the tries time out: slow network of box-desk, the step named, no one sent to the hub" || fail "slow network: $out / $a"
+for c in "LANE_HTTPS_CMD=false STEP=name_lookup" "LANE_HTTPS_CMD=true STEP=name_lookup STEP_RC=1" "LANE_HTTPS_CMD=true STEP=upgrade_answer"; do
+  # shellcheck disable=SC2086 # settings, split on purpose
+  out="$(slow $c)"; a="$(cat "$T/alerts-slow")"
+  [[ "$out" == *"LOCAL-ONLY: the hub did not answer after 3 tries"* && "$a" == *do_check_hub_deploy* && "$a" != *"slow network"* ]] &&
+    pass "control ($c): the hub's alert as before" || fail "slow control ($c): $out / $a"
+done
 # 18c. only a complete read of the same scope clears the alert (SPL-9379).
 # The stub fails the every-row read (no --state) while $HUB_DIR/all-bad is
 # there and the live read while live-bad is, with the stderr in that file.

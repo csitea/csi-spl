@@ -58,10 +58,19 @@ func TestReportingSQLAuditMasked(t *testing.T) {
 		{first, `SELECT amount FROM public.account_transactions WHERE counterparty_name = '` + m + `'`, "forbidden_relation"},
 		{first, `SELECT amount FROM account_transactions WHERE counterparty_name = '` + m + `' AND`, "syntax_error"},
 		{first, `SET app.human_id = '` + m + `'`, "read_only_violation"},
-		{dev, `SELECT '` + m + `'`, "admin_required"},
+		// W1 (c-455, d6eb5e9a): the planner prunes these per-human scans, so
+		// only the relations Postgres resolves from the text can tell; "" = 200.
+		{first, `WITH x AS (SELECT * FROM account_transactions WHERE counterparty_name = '` + m + `' AND amount = -4711.00) SELECT count(*) FROM messages`, ""},
+		{first, `SELECT count(*) FROM messages WHERE false AND EXISTS (SELECT 1 FROM account_transactions WHERE counterparty_name = '` + m + `')`, ""},
+		{first, `SELECT count(*) FROM messages LEFT JOIN account_transactions x ON false AND x.amount = 4711.00 AND x.counterparty_name = '` + m + `'`, ""},
+		{first, `SELECT s.a FROM (SELECT 1 AS a, (SELECT amount FROM account_transactions WHERE counterparty_name = '` + m + `' LIMIT 1) AS b) s`, ""},
+		{first, `SELECT count(*) FROM messages WHERE tableoid <> 'account_transactions'::regclass AND '` + m + `' <> ''`, ""},
+		{first, `SELECT amount FROM account_transactions WHERE counterparty_name = '` + m + `' LIMIT 0`, "forbidden_relation"},
+		{dev, `SELECT '` + m + `'`, "admin_required"}, // last: its row is read apart
 	}
 	for _, c := range cases {
-		if code, body := call(t, x.e, x.a, http.MethodPost, sqlPath, c.as, map[string]any{"query": c.q}); body["error"] != c.code {
+		code, body := call(t, x.e, x.a, http.MethodPost, sqlPath, c.as, map[string]any{"query": c.q})
+		if got, _ := body["error"].(string); got != c.code || (c.code == "") != (code == http.StatusOK) {
 			t.Fatalf("%q: %d %v, want %s", c.q, code, body, c.code)
 		}
 	}

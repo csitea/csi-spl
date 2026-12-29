@@ -69,3 +69,27 @@ func TestSQLAuditMaskedRow(t *testing.T) {
 		t.Errorf("refused run: Shown=%v %v, want false and an error", r.Shown, err)
 	}
 }
+
+// TestSQLNamedNotShown (Postgres; RED on 95309bc2f4, c-455 W1): a text that
+// names a per-human table is not Shown when the planner prunes the scan;
+// the relations come from Postgres's own resolution of the text. A pinned
+// system catalog (pg_catalog) records no dependency, so it is not seen here;
+// a per-human table is a user table and is never pinned.
+func TestSQLNamedNotShown(t *testing.T) {
+	pg, a, _ := sqlTwoTenants(t)
+	for _, q := range []string{
+		`WITH x AS (SELECT * FROM account_transactions WHERE amount = 4711.00) SELECT count(*) FROM messages`,
+		`SELECT count(*) FROM messages WHERE false AND EXISTS (SELECT 1 FROM "account_transactions")`,
+		`SELECT count(*) FROM messages LEFT JOIN public.account_transactions x ON false AND x.amount = 4711.00`,
+		`SELECT count(*) FROM messages WHERE false AND EXISTS (SELECT 1 FROM U&"\0061ccount_transactions")`,
+		`SELECT count(*) FROM messages WHERE tableoid <> 'account_transactions'::regclass`,
+		`SELECT count(*) FROM messages WHERE false AND EXISTS (SELECT 1 FROM information_schema.tables)`,
+	} {
+		if r, err := runSQL(t, pg, a, q); err != nil || r.Shown {
+			t.Errorf("%s: Shown=%v %v, want false and no error", q, r.Shown, err)
+		}
+	}
+	if r, err := runSQL(t, pg, a, "SELECT count(*), count(*) FROM messages -- a trailing comment"); err != nil || !r.Shown {
+		t.Errorf("ordinary run, two like-named columns and a comment: Shown=%v %v, want true", r.Shown, err)
+	}
+}

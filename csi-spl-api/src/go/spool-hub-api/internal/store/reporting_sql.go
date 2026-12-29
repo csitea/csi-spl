@@ -120,8 +120,9 @@ type ReportingSQLColumn struct {
 
 // ReportingSQLResult is one query's answer, each value in Postgres's text
 // form (nil = NULL), at most ReportingSQLRowCap rows. Shown: the plan check
-// read and accepted the query's plan and it reads no per-human table, so its
-// text may stand in the audit; set even when the run then fails.
+// read and accepted the query's plan, it reads no per-human table, and every
+// relation the text names is open and not per-human (reportingSQLNamesOpen),
+// so its text may stand in the audit; set even when the run then fails.
 type ReportingSQLResult struct {
 	Columns   []ReportingSQLColumn
 	Rows      [][]*string
@@ -187,8 +188,59 @@ func (s *Postgres) RunReportingSQL(ctx context.Context, tenant, query string) (R
 		out.Shown = shown
 		return err
 	})
+	out.Shown = out.Shown && s.reportingSQLNamesOpen(ctx, query)
 	return out, reportingSQLErr(err)
 }
+
+// pgReportingSQLNamed lists the relations the temporary view below depends
+// on, as Postgres resolved them from the text before any planning: a scan
+// the planner prunes (an unused CTE, a false qual or join, an unused
+// column) and a regclass literal are still named here. A relation outside
+// the hub's schema comes back qualified, so it is never open. A pinned
+// system catalog records no dependency; no per-human table is pinned.
+const pgReportingSQLNamed = `SELECT DISTINCT CASE WHEN n.nspname = current_schema() THEN c.relname ELSE n.nspname || '.' || c.relname END
+	FROM pg_depend d JOIN pg_rewrite r ON r.oid = d.objid
+	JOIN pg_class c ON c.oid = d.refobjid JOIN pg_namespace n ON n.oid = c.relnamespace
+	WHERE d.classid = 'pg_rewrite'::regclass AND d.refclassid = 'pg_class'::regclass
+	  AND r.ev_class = 'pg_temp.reporting_sql_named'::regclass AND d.refobjid <> r.ev_class`
+
+// reportingSQLNamesOpen reports whether every relation query names is open
+// to the tab and none is per-human (SPL-9928 W1: the plan is no proof of
+// what the text names). The text is only parsed, into a temporary view of
+// a transaction that is always rolled back; a view runs nothing. It fails
+// closed: any error, a text a view cannot hold included, is false.
+func (s *Postgres) reportingSQLNamesOpen(ctx context.Context, query string) bool {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	budget := strconv.FormatInt(max(reportingSQLBudget.Milliseconds(), 1), 10)
+	if _, err := tx.Exec(ctx, `SELECT set_config('statement_timeout', $1, true)`, budget); err != nil {
+		return false
+	}
+	view := "CREATE TEMPORARY VIEW reporting_sql_named AS SELECT FROM (\n" + query + "\n) reporting_sql_q"
+	if _, err := tx.Exec(ctx, view, pgx.QueryExecModeExec); err != nil {
+		return false
+	}
+	open, err := reportingSQLRelations(ctx, tx)
+	if err != nil {
+		return false
+	}
+	err = eachRow(ctx, tx, pgReportingSQLNamed, nil, func(r pgx.Rows) error {
+		var name string
+		if err := r.Scan(&name); err != nil {
+			return err
+		}
+		if !open[name] || slices.Contains(reportingSQLPerHuman, name) {
+			return errReportingSQLNotOpen
+		}
+		return nil
+	})
+	return err == nil
+}
+
+var errReportingSQLNotOpen = errors.New("the query names a relation that is not open")
 
 // reportingSQLTx is the envelope: a READ ONLY transaction in tenant's scope
 // alone, under the budget, always rolled back.

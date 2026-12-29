@@ -220,8 +220,8 @@ grep -q "format('SPL_PROBE_ADMIN_PW_{0}'" "$WF" && grep -q 'run: ./csi-spl-orc/r
   && pass "workflow 23 maps SPL_PROBE_ADMIN_PW_<ENV> and runs do_spl_join_check" || fail "workflow 23 is not wired"
 grep -E 'echo .*SPL_PROBE_ADMIN|run:.*secrets' "$WF" | grep -v '^\s*#' >/dev/null \
   && fail "workflow 23 echoes the secret or puts it on a run line" || pass "workflow 23 passes the secret only through env"
-[[ "$(grep -oE 'secrets(\.[A-Za-z0-9_]+|\[[^]]*\])' "$WF" | sort -u)" == "secrets[format('SPL_PROBE_ADMIN_PW_{0}', matrix.environment == 'dev' && 'DEV' || 'PRD')]" ]] \
-  && pass "workflow 23 reads no other secret" || fail "workflow 23 reads: $(grep -oE 'secrets(\.[A-Za-z0-9_]+|\[[^]]*\])' "$WF" | sort -u)"
+[[ "$(grep -oE 'secrets(\.[A-Za-z0-9_]+|\[[^]]*\])' "$WF" | sort -u)" == "secrets[format('GCP_KEY_CSI_SPL_{0}', matrix.environment == 'dev' && 'DEV' || 'PRD')]"$'\n'"secrets[format('SPL_PROBE_ADMIN_PW_{0}', matrix.environment == 'dev' && 'DEV' || 'PRD')]" ]] \
+  && pass "workflow 23 reads the password and the project key, no other secret" || fail "workflow 23 reads: $(grep -oE 'secrets(\.[A-Za-z0-9_]+|\[[^]]*\])' "$WF" | sort -u)"
 
 echo
 [[ $fails -eq 0 ]] && echo "ALL PASS" || echo "$fails FAILED"

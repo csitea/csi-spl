@@ -15,6 +15,12 @@
 # env.box.join_check_email / join_check_tenant. An absent secret skips with
 # a ::notice::; a check that runs and fails fails the job.
 #
+# THE ACCOUNT IS CLOSED outside a test (SPL-9978, spec 025 section 15.1): the job
+# opens it for at most 20 minutes and closes it in a step that also runs on a
+# failure or a cancel (do_spl_test_admin_window, as the env's project key
+# GCP_KEY_CSI_SPL_<ENV>, handed over on stdin). The job's group is shared with
+# 24 on dev, so neither closes the account under the other.
+#
 # WHEN: daily, on a dispatch, and on a push that changes the check or the
 # installer. Not on every hub deploy: the mint window is 30 per admin per
 # hour and the redeem window 20 per address per hour.
@@ -57,11 +63,17 @@ jobs:
     if: vars.SPOOL_ESTATE == 'true' || github.repository == 'csitea/csi-spl'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    concurrency:
+      group: test-admin-${{ matrix.environment }}
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
         environment: ${{ fromJson((github.event_name == 'workflow_dispatch' && github.event.inputs.environment != 'all') && format('["{0}"]', github.event.inputs.environment) || '["dev","prd"]') }}
+    env:
+      ENV: ${{ matrix.environment }}
+      HAS_PW: ${{ secrets[format('SPL_PROBE_ADMIN_PW_{0}', matrix.environment == 'dev' && 'DEV' || 'PRD')] != '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -71,9 +83,25 @@ jobs:
           go-version-file: csi-spl-api/src/go/spool-hub-api/go.mod
           cache: false
 
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+        if: env.HAS_PW == 'true'
+
+      - name: Open the Test Admin account
+        if: env.HAS_PW == 'true'
+        env:
+          TEST_ADMIN_WINDOW: open
+          TEST_ADMIN_SA_KEY: ${{ secrets[format('GCP_KEY_CSI_SPL_{0}', matrix.environment == 'dev' && 'DEV' || 'PRD')] }}
+        run: printf '%s' "$TEST_ADMIN_SA_KEY" | env -u TEST_ADMIN_SA_KEY TEST_ADMIN_KEY_STDIN=1 DRY_RUN=0 ./csi-spl-orc/run -a do_spl_test_admin_window
+
       - name: Mint, join, verify, remove (do_spl_join_check)
         env:
-          ENV: ${{ matrix.environment }}
           SPOOL_INSTALL_CLI: build
           SPL_PROBE_ADMIN_PW: ${{ secrets[format('SPL_PROBE_ADMIN_PW_{0}', matrix.environment == 'dev' && 'DEV' || 'PRD')] }}
         run: ./csi-spl-orc/run -a do_spl_join_check
+
+      - name: Close the Test Admin account
+        if: always() && env.HAS_PW == 'true'
+        env:
+          TEST_ADMIN_WINDOW: close
+          TEST_ADMIN_SA_KEY: ${{ secrets[format('GCP_KEY_CSI_SPL_{0}', matrix.environment == 'dev' && 'DEV' || 'PRD')] }}
+        run: printf '%s' "$TEST_ADMIN_SA_KEY" | env -u TEST_ADMIN_SA_KEY TEST_ADMIN_KEY_STDIN=1 DRY_RUN=0 ./csi-spl-orc/run -a do_spl_test_admin_window

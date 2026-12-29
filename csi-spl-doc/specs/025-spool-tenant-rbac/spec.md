@@ -923,4 +923,26 @@ What stays open:
   the clone: it keeps the target's roles until it is stopped or its hour ends
   (on a socket opened before that: until its max life at the latest).
 
-<!-- version: 1.8.1 · updated: 2026-12-29 · last-edit: 2026-12-29T21:16:00Z -->
+### 15.1 The Test Admin account is open only during a test
+
+Workflows 23 (join check, dev and prd) and 24 (hub load test, dev) sign in as
+one `admin` of `t1` (cnf `env.box.join_check_email`, its human id per env in
+`join_check_human`). It keeps its role; its resting state is an `access_until`
+in the past.
+
+- The job opens the account with `do_spl_test_admin_window` (`access_until` 19
+  minutes ahead) and closes it in a step that also runs when the open or the
+  test failed or the job was cancelled. The close step fails unless the hub
+  answers that the access has ended.
+- A killed job runs no close step: the end time closes the account, 20 minutes
+  after the open at the latest. The end is read off the runner's clock; 1 of
+  the 20 minutes is kept for its error and for the door cache above.
+- One concurrency group per environment (`test-admin-<env>`) holds both
+  workflows, so neither closes the account under the other. GitHub keeps one
+  waiting job per group and drops an older one: no more than one job of each
+  workflow is ever in the group, because each workflow also runs one run at a
+  time, so none is dropped here.
+- A run of either test by hand needs the account opened first. Whoever holds
+  the project key can do that; that key can already do more than this account.
+
+<!-- version: 1.9.0 · updated: 2026-12-30 · last-edit: 2026-12-30T00:42:00Z -->

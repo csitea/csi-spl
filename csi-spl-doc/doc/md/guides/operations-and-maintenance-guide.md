@@ -337,6 +337,27 @@ Puts the journaled rows back with every column they had and clears the archive s
 cd <CHECKOUT>/csi-spl-orc && ENV=<env> JOURNAL=<file.undo.tsv> DRY_RUN=0 ./run -a do_spl_msg_purge_undo
 ```
 
+## 9.4 Replace one name in a whole workspace
+
+`do_spl_workspace_name_redact` (SPL-10019) replaces one name in every text of one workspace: messages, issues, queue rows and every other text, list, JSON or byte column of a table with a `tenant_id`, found in the database's own catalog. The name comes from a file (`NAME_FILE`, one line), so it is on no command line and in no log. Matching ignores upper and lower case; the rest of a text stays byte for byte. Message ids in `DELETE_IDS_FILE` are deleted instead, and their topics are not archived.
+
+1. **Dry run** (the default): prints the rows per table and column and writes the row keys to `<state dir>/workspace-name-redact/<env>-<tenant>-<utc>.ids.tsv`. A `BAD` line is a length limit the new text would break: choose a shorter `REPLACE_WITH`. A `CUT` line counts the issue titles that would pass 255 characters: their end is cut and closed with `…`. A lane's branch and repo and a queue row's placement get the text in lower case with hyphens, as they take no spaces. A `LEFT:` column is counted, never changed: a key, an append-only table, a table with no primary key or one the hub may not write.
+2. **Real run** with `EXPECT_N`, the dry run's count: one transaction, refused when the count differs. It counts again at the end; rc 1 names each hit that is left.
+
+```bash
+cd <CHECKOUT>/csi-spl-orc && ENV=<env> TENANT_ID=<workspace> NAME_FILE=<file> REPLACE_WITH="<text>" DELETE_IDS_FILE=<ids> ./run -a do_spl_workspace_name_redact
+cd <CHECKOUT>/csi-spl-orc && ENV=<env> TENANT_ID=<workspace> NAME_FILE=<file> REPLACE_WITH="<text>" DELETE_IDS_FILE=<ids> EXPECT_N=<rows> DRY_RUN=0 ./run -a do_spl_workspace_name_redact
+cd <CHECKOUT>/csi-spl-orc && ENV=<env> JOURNAL=<file.undo.tsv> DRY_RUN=0 ./run -a do_spl_workspace_name_redact_undo
+```
+
+Nobody is pinged, no message moves, and no edit mark, revision or issue history row is written. A changed message keeps its old signature, which no longer fits its text: the web UI shows it, a box refuses it if the hub sends it again. The undo puts each changed column back where nobody has changed it since. A label's tag is made again with a new id.
+
+A lane that is still running writes its own scope, branch and repo again from its machine: run the action once more when such lanes have ended.
+
+**Not reached:** rows the database hides from the hub's own login (each person's private notes and contacts, finance and tax tables, locked documents, the query log), file contents, sealed messages, other spellings of the name, and every copy already on a machine (inbox and archive files, local briefs, transcripts). An open browser tab shows the old text until it is reloaded.
+
+The files in the state directory hold the old text (mode 0600). Delete the directory once the result is accepted; after that there is no undo.
+
 <a id="ws-doc-ef327e69-7c29-4904-8f06-25665a12395a"></a>
 # 10 Gaps
 

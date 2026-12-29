@@ -214,6 +214,13 @@ func (a *actAs) StartActAs(ctx context.Context, tenant, admin, adminName, target
 	if !adminAcc.Can(rbac.MembersImpersonate) {
 		return auth.ActAsResult{}, auth.ErrActAsForbidden
 	}
+	// SPL-9978: an act-as session starts no other one, so no chain of clones
+	// outlives its maker or takes a fresh hour. Any clone row refuses.
+	if _, err := a.clones.Clone(ctx, tenant, admin); err == nil {
+		return auth.ActAsResult{}, auth.ErrActAsForbidden
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return auth.ActAsResult{}, err
+	}
 	if target == admin {
 		return auth.ActAsResult{}, auth.ErrActAsCeiling
 	}

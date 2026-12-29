@@ -880,9 +880,25 @@ that (self-admission, the workspace fence, moderation) stays with 214.
   redeem that meets the write of an end waits for it (`TestRedeemWaitsForMinterEnd`).
 - A sign-in refused for that reason logs `auth.signin_refused_access_ended`
   with the human id and the workspace, never the address.
+- An act-as session (spec 054, a clone) holds only while the seat of the
+  admin who started it does. The door's membership read (`liveSeat`,
+  `makerLive` in `internal/store/access_until.go`) reads the maker's row in
+  the same query: once the maker's `access_until` has passed (exactly now
+  included), or the maker is suspended or removed, the clone reads nothing,
+  opens no socket and sends nothing, as the maker would; nothing is copied
+  onto the clone. An end cleared or moved later gives the clone back
+  (`TestCloneSeatFollowsMaker`, `TestCloneSeatEndsOnMakersClock`,
+  `TestCloneSeatEndWrittenDuringStart`, `TestActAsEndsWithMaker`).
+- An act-as session may not start another one: `members.impersonate`
+  refused (403 `forbidden`), so no clone outlives its first hour.
 
 What stays open: an invite the member sent before the end still seats its
 addressee; a box already seated with the member's token stays seated; another
 hub instance can serve a cached membership for up to 5 seconds (`hotCacheTTL`).
+A clone's socket opened before its maker's end refuses every send at once,
+but still receives the new messages of its channels until it is closed at its
+max life (4 to 5 minutes, `SPOOL_HUB_WS_MAX_LIFE`); its redial is refused. A
+role taken from the maker (an admin made a plain member) does not reach the
+clone: it keeps the target's roles until its hour ends or it is stopped.
 
-<!-- version: 1.7.0 · updated: 2026-12-29 · last-edit: 2026-12-29T16:00:00Z -->
+<!-- version: 1.8.0 · updated: 2026-12-29 · last-edit: 2026-12-29T20:45:00Z -->

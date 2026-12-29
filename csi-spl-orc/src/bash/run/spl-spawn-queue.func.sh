@@ -51,6 +51,10 @@
 # @description chain) counts as priority 1 while it waits (SPL-9674): PRIO reads
 # @description "1 (row: 5)" and one COUNTS line says "<ask8> counts as 1: ask
 # @description <ask8> waits on it". Its stored priority is never written.
+# @description A row that waited 48 h in the queue counts one priority step
+# @description higher, one more per further 48 h, never above 2 (SPL-9908,
+# @description spl_spawn_q_age): PRIO reads "4>3", its own number first, and
+# @description POS is its place by the new one, behind the rows filed at it.
 # @description The order is the hub's (priority, then class, then time in
 # @description line: spec 150 3.4, poll Q5 A); the placer
 # @description may take a lower row to keep the bands (do_spl_spawn_place).
@@ -59,6 +63,7 @@
 # @param SPAWN_QUEUE_ARCHIVED (optional) - 0 skips the archive read of the queued rows' topics (one hub read for all of them)
 # @param SPAWN_QUEUE_PAUSED (optional) - 0 skips the pause read of the queued rows' topics (one hub read for all of them, spec 179)
 # @param SPAWN_QUEUE_WAIT_STALE_MIN (optional) - a WAIT line older than this many minutes is marked STALE, default 15
+# @param SPAWN_QUEUE_AGE_STEP_H (optional) - hours in the queue per priority step, default cnf env.box.spawn_priority.age_step_h (48); 0 = off
 # @param ASKS_FLEET ASKS_ENV ASKS_TENANT ASKS_DESK_BOX ASKS_HUB_CMD (optional) - as do_spl_asks_open
 # @example ./run -a do_spl_spawn_queue
 # @example SPAWN_QUEUE_FORMAT=json ./run -a do_spl_spawn_queue
@@ -80,16 +85,18 @@ do_spl_spawn_queue() {
   jq -r --argjson k "$(spl_spawn_q_blockers "$rows")" '
     def cut($n): if length > $n then .[0:$n-1] + "~" else . end;
     def dur: if . == null then "-" elif . < 3600 then "\(. / 60 | floor)m" elif . < 172800 then "\(. / 3600 | floor)h" else "\(. / 86400 | floor)d" end;
+    def filed: if .filed_priority then "\(.filed_priority)>" else "" end;
     (["POS", "PRIO", "CLASS", "ASK", "FROM", "AGE", "IN LINE", "PLACEMENT", "TOPIC", "SUMMARY"] | @tsv),
     (.[] | [ (if .state == "acked" then "placing" else "\(.position)/\(.queue_len)" end),
-             ((.priority // null | if type == "number" and . >= 1 and . <= 5 then tostring else "-" end)
-              + (if has("row_priority") then " (row: \(.row_priority // "-"))" else "" end)
+             ((if has("row_priority") then "" else filed end) + (.priority // null | if type == "number" and . >= 1 and . <= 5 then tostring else "-" end)
+              + (if has("row_priority") then " (row: \(filed)\(.row_priority // "-"))" else "" end)
               + (if (.blocks // 0) > 0 then " blocks: \(.blocks)" else "" end)),
              ((.class // "" | if . == "" then "?" else . end) + (if (.flag // "") != "" then "+" + .flag else "" end)
               + (.ask_id as $i | if $k | index($i) then "+blocker" else "" end)), .ask_id[0:8], .from,
              (.age_s | dur), (.wait_s | dur), (.placement // "" | if . == "" then "-" else . end),
              (.topic | cut(12)), (.summary | cut(70)) ] | @tsv)' <<<"$rows" | column -t -s $'\t' -c 1000
   jq -r '.[] | select(.counts_by) | "COUNTS \(.ask_id[0:8]) counts as 1: ask \(.counts_by[0:8]) waits on it (its own priority: \(.row_priority // "none"), SPL-9674)"' <<<"$rows"
+  jq -r --arg h "$(spl_spawn_q_age_step_h)" 'map(select(.filed_priority)) | if length > 0 then "AGED \(length) row(s) moved up, one priority step per \($h) h in the queue, never above 2 (PRIO filed>now; SPL-9908)" else empty end' <<<"$rows"
   spl_spawn_q_waits "$rows"
   [[ "${SPAWN_QUEUE_PAUSED:-1}" == 0 ]] || spl_spawn_q_paused "$rows"
   declare -F spl_spawn_q_afters >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-after.func.sh"
@@ -243,8 +250,100 @@ spl_spawn_q_rows_of() {  # RAW [any]
      | . + {wait_s: ((.enqueued_at | secs) as $e | if $e == null then null else $now - $e end),
             p1_open: ($o | if . == null then null else {discussions, issues} end)}]
     | sort_by((if .state == "acked" then 0 else 1 end), (.position // 0))' <<<"$1" 2>/dev/null)" || return 1
+  rows="$(spl_spawn_q_age "$rows")"
   if jq -e '.issues > 0' >/dev/null 2>&1 <<<"$open"; then rows="$(spl_spawn_q_p1_promote "$rows" "$open")"; fi
   spl_spawn_q_p1_count "$rows"
+}
+
+# The hours a row waits per priority step (SPL-9908): SPAWN_QUEUE_AGE_STEP_H,
+# else cnf env.box.spawn_priority.age_step_h, else 48; 0 = off.
+spl_spawn_q_age_step_h() {
+  local v="${SPAWN_QUEUE_AGE_STEP_H-}" cnf="${SPAWN_PLACE_CNF:-${APP_PATH:-}/csi-spl-cnf/csi-spl/all.env.yaml}"
+  [[ -n "$v" || ! -r "$cnf" ]] || v="$(yq -r '.env.box.spawn_priority.age_step_h // ""' "$cnf" 2>/dev/null)"
+  [[ "${v:=48}" =~ ^[0-9]{1,5}$ ]] ||
+    { do_log "WARN the queue age step '$v' (SPAWN_QUEUE_AGE_STEP_H / env.box.spawn_priority.age_step_h) is not a whole number of hours: 48" >&2; v=48; }
+  printf '%s' "$((10#$v))"
+}
+
+# A ROW THAT WAITS MOVES UP (SPL-9908; owner HUM-10, 2026-12-28, msg 8e8916d1):
+# ROWS with each row one priority step higher per age step (48 h) waited in the
+# queue, never above 2: only a human makes a row priority 1. A ci row is 1
+# already. Computed at every read, never written to the hub: the row's own
+# number is in filed_priority, its place on the hub in hub_position. Every
+# rule reads these rows (the pick, PRIO-01, the barrier, the claim).
+#   - The clock starts at enqueued_at. A row held on its After: line has not
+#     aged; once that landed (and its After-Delay: ran) the clock starts there
+#     (spl_spawn_q_age_after). A row whose topic is paused ages up to the
+#     pause; the hub sets enqueued_at anew when a paused ask resumes. A row
+#     whose issue is on hold keeps its own number until the hold ends.
+#   - The rows are in line again by the new number, the rows filed at a number
+#     before the rows that aged to it, each in the hub's order.
+#   - A hand position (queue_rank: a dragged row and the rows a drag ranked)
+#     is kept: such a row takes the best number of the rows behind it, so none
+#     passes it by age; not while it is held itself.
+spl_spawn_q_age() {  # ROWS
+  local h from onhold
+  h="$(spl_spawn_q_age_step_h)"
+  (( h > 0 )) && from="$(spl_spawn_q_age_after "$1" "$(( h * 3600 ))")" || { printf '%s\n' "$1"; return 0; }
+  onhold="$(spl_spawn_q_age_onhold "$1" "$(( h * 3600 ))")"
+  TZ=UTC jq -c --argjson step "$(( h * 3600 ))" --argjson from "$from" --argjson onhold "$onhold" '
+    def heldnow: $from[.ask_id] == "held" or (.issue_key // "" | IN($onhold[]));
+    def secs: sub("\\.[0-9]+"; "") | try fromdateiso8601 catch null; # TZ=UTC jq
+    def pausedat: (.hold_reason // "") | (capture("(^|; )topic [0-9a-f]+ paused by .* since (?<at>[0-9TZ:.-]+)") | .at | secs) // null;
+    def aged: (.priority // 3) as $p
+      | if (.state != "queued" and .state != "acked") or .wait_s == null or .class == "ci" or $p <= 2 or heldnow then $p
+        else (.enqueued_at | secs) as $q | ([$q, $from[.ask_id] // 0] | max) as $s
+        | ((pausedat // ($q + .wait_s)) - $s) as $w
+        | [$p - ([$w, 0] | max / $step | floor), 2] | max end;
+    . as $rows | map(. + {_p: (.priority // 3), _e: aged, _h: (heldnow or pausedat != null)})
+    | . as $r | map(if .state == "queued" and (.queue_rank // 0) > 0 and (._h | not) and ._p > 2 and .class != "ci"
+        then .position as $n | ._e = ([._e, ($r[] | select(.state == "queued" and .position > $n) | ._e)] | min | [., 2] | max) else . end)
+    | if all(.[]; ._e == ._p) then $rows else
+        ([.[] | select(.state != "queued")]
+         + ([.[] | select(.state == "queued")] | sort_by(._e, ._e != ._p, .position // 0) | to_entries | map(.value + {hub_position: .value.position, position: (.key + 1)})))
+        | map((if ._e != ._p then . + {filed_priority: ._p, priority: ._e} else . end) | del(._p, ._e, ._h)) end' <<<"$1" 2>/dev/null ||
+    { do_log "WARN the waiting time of the queue rows could not be read: each keeps its own priority (SPL-9908)" >&2; printf '%s\n' "$1"; }
+}
+
+# {ask id: "held" | the epoch its After: target freed it} of the rows of ROWS
+# in line for STEP seconds or more (a younger one has no step to lose) or with
+# a hand position. The brief here says it (spl_spawn_after_state), else the hub's hold reason.
+spl_spawn_q_age_after() {  # ROWS STEP
+  local id slug hold st at delay
+  while IFS=$'\x1f' read -r id slug hold; do
+    spl_spawn_q_place_load
+    declare -F spl_spawn_after_of_r >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-after.func.sh"
+    spl_spawn_place_brief_r "$slug"; at="$REPLY"
+    spl_spawn_after_of_r "$at"; delay="${REPLY#*$'\t'}"
+    if [[ -z "$REPLY" ]]; then
+      [[ "$hold" != *"held: waiting on "* ]] || printf '%s\theld\n' "$id"
+      continue
+    fi
+    # in a placer run as every other reader of the tick (one fetch, one answer), else read only
+    st="$(SPAWN_AFTER_READONLY="$([[ -d "${SPAWN_PLACE_RUN_DIR:-}" ]] && echo "${SPAWN_AFTER_READONLY:-0}" || echo 1)" spl_spawn_after_state "$at" 2>/dev/null)"
+    if [[ "$st" =~ ^free$'\t'.*\ landed\ ([0-9T:-]+Z)$ ]] && at="$(date -u -d "${BASH_REMATCH[1]}" +%s 2>/dev/null)"; then
+      printf '%s\t%s\n' "$id" "$(( at + delay * 60 ))"
+    else printf '%s\theld\n' "$id"; fi
+  done < <(jq -r --argjson s "$2" '.[] | select((.state == "queued" or .state == "acked") and .class != "ci" and (.priority // 3) > 2 and ((.wait_s // 0) >= $s or (.queue_rank // 0) > 0))
+    | [.ask_id, (.placement // "" | sub("^[^:]*:"; "")), (.hold_reason // "" | gsub("[\u001f\n]"; " "))] | join("\u001f")' <<<"$1" 2>/dev/null) |
+    jq -R -s -c '[split("\n")[] | select(. != "") | split("\t") | {key: .[0], value: (.[1] | tonumber? // "held")}] | from_entries'
+}
+
+# The keys of the issues on hold, a JSON array, when a row of ROWS that could
+# age has an issue. One hub read per 5 min a box (.queue.onhold in the asks
+# dir). A read that fails: one WARN, no key, so the rows age.
+spl_spawn_q_age_onhold() {  # ROWS STEP
+  local f keys
+  f="$(spool_asks_dir)/.queue.onhold"
+  if ! jq -e --argjson s "$2" 'any(.[]; (.issue_key // "") != "" and .class != "ci" and (.priority // 3) > 2 and ((.wait_s // 0) >= $s or (.queue_rank // 0) > 0))' >/dev/null 2>&1 <<<"$1" ||
+    [[ "${SPOOL_TEST:-}" == 1 && -z "${SPAWN_FILL_ISSUES_CMD:-}" ]]; then echo '[]'; return 0; fi
+  if [[ -n "$(find "$f" -mmin -5 2>/dev/null)" ]] && jq -e -c 'arrays' "$f" 2>/dev/null; then return 0; fi
+  declare -F spl_spawn_fill_issues >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-fill.func.sh"
+  if ! keys="$(SPAWN_FILL_STATUS=onhold spl_spawn_fill_issues 2>/dev/null | jq -e -c '[.result.issues[] | select(.status == "onhold") | .key]' 2>/dev/null)"; then
+    do_log "WARN the issues on hold could not be read: a row whose issue is on hold ages like the others (SPL-9908)" >&2; echo '[]'; return 0
+  fi
+  { printf '%s\n' "$keys" >"$f.$BASHPID" && chmod 0664 "$f.$BASHPID" && mv -f "$f.$BASHPID" "$f"; } 2>/dev/null || rm -f "$f.$BASHPID" 2>/dev/null
+  printf '%s\n' "$keys"
 }
 
 # The hub answer RAW's p1_open object, "null" when it has none or one that

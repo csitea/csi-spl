@@ -11,6 +11,7 @@
 #------------------------------------------------------------------------------
 set -uo pipefail
 export SPOOL_TEST=1 WORK_WINDOW_FORCE=open SPAWN_PLACE_P1_OPEN='{"discussions":0,"issues":0,"topics":[],"keys":[]}'
+export SPAWN_QUEUE_AGE_STEP_H=0  # the rows' fixed dates must not age (SPL-9908)
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 fails=0

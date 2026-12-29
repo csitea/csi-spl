@@ -1989,7 +1989,9 @@ no link, and is never guessed from the summary.
 
 Only `role = 'orch'` rows in state `queued`, or `acked` with an `enqueued_at`,
 exactly as `spl_spawn_q_rows` reads them, so the tab and `do_spl_spawn_queue`
-agree (C103).
+agree (C103). The same rows; since SPL-9908 a box counts a row one priority
+step higher per 48 h in the queue and puts it there in line, the tab shows the
+filed priority and the hub's order ([spec 206](../206-delivery-throughput/spec.md) 4n).
 
 #### 3.22.5 Plans
 

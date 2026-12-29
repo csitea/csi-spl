@@ -143,7 +143,7 @@ if [ -n "$holder" ] && [ -n "${HUB_RACE:-}" ]; then g=$((g + 1)); h="$HUB_RACE";
 won=false
 if [ -n "$holder" ] && [ "$ifgen" = "$g" ]; then g=$((g + 1)); h="$holder"; at="$HUB_NOW"; echo "$h $g $at" >"$f"; won=true; fi
 age=-1; [ "$g" -gt 0 ] && age=$((HUB_NOW - at))
-printf '{"fleet":"%s","role":"%s","holder":"%s","box":"b","gen":%s,"age_s":%s,"won":%s}\n' "$fleet" "$role" "$h" "$g" "$age" "$won"
+printf '{"fleet":"%s","role":"%s","holder":"%s","box":"%s","gen":%s,"age_s":%s,"won":%s}\n' "$fleet" "$role" "$h" "${h##*@}" "$g" "$age" "$won"
 STUB
 # The pane stub (LEASE_PANE_CMD): the screen of pid N is $T/pane/N; none = able.
 mkdir -p "$T/pane"

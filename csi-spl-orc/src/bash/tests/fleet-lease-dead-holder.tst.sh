@@ -32,6 +32,12 @@
 #   8. the holder's box is off: the first healthy box with no able seat raises
 #      the alert once per episode, a third box nothing; CONTROLS: the holder's
 #      box beats healthy, the row is fresh, another box's seat may still take it
+#   9. SPL-9974 (2026-12-29 07:59:01Z: sat's limit HANDOFF wrote orch to a box
+#      off for 2 h, nobody acted for 7 min): the limit hand-off passes over a
+#      silent box; CONTROL: all alive = the first ranked; none alive = the row
+#      stays, HANDOFF-NONE once; a box that beats while its seat is on a limit
+#      too still gets the row (one hop, then the stale path); the take-over
+#      notice names the box that handed over, not the box that was off
 #  Fixtures only in a mktemp root: the test refuses to run where its roots
 #  could reach the live /var/spool-hub.
 #------------------------------------------------------------------------------
@@ -55,18 +61,18 @@ to="" body=""
 while [ $# -gt 0 ]; do case "$1" in --to) to="$2"; shift 2 ;; --body) body="$2"; shift 2 ;; *) shift ;; esac; done
 echo "$to :: $body" >>"$SENT"
 STUB
-# the hub stub of fleet-lease.tst.sh: "holder gen at" per fleet+role, HUB_NOW its clock
+# the hub stub of fleet-lease.tst.sh: "holder gen at box" per fleet+role (box = who wrote it), HUB_NOW its clock
 cat >"$T/bin/hub" <<'STUB'
 #!/bin/sh
 shift
 fleet="" role="" holder="" ifgen=""
 while [ $# -gt 0 ]; do case "$1" in --fleet) fleet="$2";; --role) role="$2";; --holder) holder="$2";; --if-gen) ifgen="$2";; esac; shift 2; done
-f="$HUB_DIR/$fleet.$role"; h="" g=0 at=0
-[ -s "$f" ] && read -r h g at <"$f"
+f="$HUB_DIR/$fleet.$role"; h="" g=0 at=0 b=""
+[ -s "$f" ] && read -r h g at b <"$f"
 won=false
-if [ -n "$holder" ] && [ "$ifgen" = "$g" ]; then g=$((g + 1)); h="$holder"; at="$HUB_NOW"; echo "$h $g $at" >"$f"; won=true; fi
+if [ -n "$holder" ] && [ "$ifgen" = "$g" ]; then g=$((g + 1)); h="$holder"; at="$HUB_NOW" b="$LEASE_MACHINE"; echo "$h $g $at $b" >"$f"; won=true; fi
 age=-1; [ "$g" -gt 0 ] && age=$((HUB_NOW - at))
-printf '{"fleet":"%s","role":"%s","holder":"%s","box":"b","gen":%s,"age_s":%s,"won":%s}\n' "$fleet" "$role" "$h" "$g" "$age" "$won"
+printf '{"fleet":"%s","role":"%s","holder":"%s","box":"%s","gen":%s,"age_s":%s,"won":%s}\n' "$fleet" "$role" "$h" "$b" "$g" "$age" "$won"
 STUB
 printf '#!/bin/sh\nf="$PANE_DIR/$1"; [ -e "$f" ] || exit 1; exec cat "$f"\n' >"$T/bin/pane"
 printf '#!/bin/sh\nf="$TR_DIR/$1"; [ -e "$f" ] || exit 1; exec cat "$f"\n' >"$T/bin/tr"
@@ -261,6 +267,30 @@ run_to 500780 500900 "pc ox"
 [[ "$(al 'NO-LOCAL-AGENT orch on pc') $(al 'on ox')" == "1 0" ]] && pass "8. nobody took it in the time every able seat has had (LEASE_SILENT_ALERT, 780 s): the alert, whatever the roster says" || fail "8. bound: $(cat "$T/alerts" 2>&1)"
 dead pc ox; beat_to 496000 503000 sat pc ox; echo '{"pc":["c-778"]}' >"$T/roster.json"; run_to 500120 501080 "pc ox" 120
 [[ "$(al NO-LOCAL-AGENT)" == 0 ]] && pass "8. CONTROL: the holder's box beats healthy: its own alert is the one, the others say nothing" || fail "8. healthy holder: $(cat "$T/alerts")"
+
+# 9. SPL-9974: pc ranks first, sat holds both roles and hits a limit an hour away
+PRIO=pc,sat,ox
+echo '{"sat":["c-001","c-002","c-003"],"pc":["c-001","c-002","c-003"],"ox":["c-001","c-002","c-003"]}' >"$T/roster.json"
+# lim9 <box beating to the end>...: sat renews at 510000, then its limit; pc's last beat is 2 h old unless named
+lim9() {
+  dead; rm -f "$T/hub/"*; beat_to 502000 502800 pc; mv "$T/beats.json" "$T/b1.json"
+  beat_to 506000 512000 "$@"; jq -s add "$T/b1.json" "$T/beats.json" >"$T/b2.json"; mv "$T/b2.json" "$T/beats.json"
+  t3 sat 510000
+  on_limit sat 510060 513600 c-001 c-002 c-003; t3 sat 510060
+}
+lim9 sat ox
+[[ "$(hub2)" == "c-001@ox c-002@ox" ]] && pass "9. RED CONTROL: pc, ranked first, silent for 2 h: sat's limit hand-off gives orch and dispatch to ox, the next box that is alive" || fail "9. silent box: hub $(hub2) $(lease_log sat | tail -4)"
+lim9 sat pc ox
+[[ "$(hub2)" == "c-001@pc c-002@pc" ]] && pass "9. CONTROL: all alive: the rows go to pc, the first ranked" || fail "9. all alive: hub $(hub2) $(lease_log sat | tail -4)"
+on_limit pc 510060 513600 c-001 c-002 c-003; t3 pc 510060; t3 pc 510120
+[[ "$(hub2) $(gen orch) $(logc pc 'HANDOFF orch')" == "c-001@pc c-002@pc 2 0" ]] && pass "9. pc beats but its seats are on a limit too: it got the rows, renews nothing and hands nothing on (the stale path)" || fail "9. limited box: hub $(hub2) gen $(gen orch) $(lease_log pc | tail -4)"
+lim9 sat; on_limit sat 510120 513600 c-001 c-002 c-003; t3 sat 510120
+[[ "$(hub2) $(gen orch)" == "c-001@sat c-002@sat 1" && "$(logc sat 'HANDOFF-NONE orch: .*(pc: no beats, ox: no beats)') $(logc sat 'HANDOFF-NONE dispatch') $(logc sat 'NO-LOCAL-AGENT orch')" == "1 1 1" ]] &&
+  pass "9. every other box off: sat keeps both rows, HANDOFF-NONE names the boxes once, NO-LOCAL-AGENT as before" || fail "9. none alive: hub $(hub2) gen $(gen orch) $(lease_log sat | tail -6)"
+dead; beat_to 496000 503000 sat ox; echo "c-001@pc 8 500000 sat" >"$T/hub/main.orch"; t3 ox 500240
+dm="$(cat "$T/owner-dm" 2>/dev/null)"
+[[ "$(hubh orch)" == c-001@ox && "$dm" == *"c-001@ox took over, nobody renewed the role for 240s: sat handed it over because no orch seat on sat could act"* && "$dm" != *"@pc"* && "$dm" != *"box pc"* ]] &&
+  pass "9. the take-over notice names sat, which handed the role over, and why; not pc, which was off" || fail "9. notice: hub $(hubh orch) '$dm'"
 
 echo "---"
 (( fails == 0 )) && { echo "ALL PASS"; exit 0; }

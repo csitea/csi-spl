@@ -1361,12 +1361,13 @@ spl_fleet_mirror_out() {
   return 0
 }
 
-# spl_fleet_read <json>: sets FH (holder), FG (gen), FA (age_s), FW (won).
+# spl_fleet_read <json>: sets FH (holder), FG (gen), FA (age_s), FW (won), FB
+# (the box whose session wrote the row: not the holder's box after a hand-off).
 spl_fleet_read() {
   local line
   # "|", not @tsv: a tab is IFS whitespace, so an empty holder would collapse
-  line="$(jq -r '[.holder // "", .gen // 0, .age_s // -1, .won // false] | map(tostring) | join("|")' <<<"$1" 2>/dev/null)" || return 1
-  IFS='|' read -r FH FG FA FW <<<"$line"
+  line="$(jq -r '[.holder // "", .gen // 0, .age_s // -1, .won // false, .box // ""] | map(tostring) | join("|")' <<<"$1" 2>/dev/null)" || return 1
+  IFS='|' read -r FH FG FA FW FB <<<"$line"
   [[ "$FG" =~ ^[0-9]+$ && "$FA" =~ ^-?[0-9]+$ ]]
 }
 
@@ -1423,7 +1424,7 @@ spl_fleet_pin_on() {
 # pinned to, empty for none; a change (an expiry too) is logged once.
 spl_fleet_pin() {
   local role="$1" f="$LEASE_DIR/fleet.$1.pin" now at=0 h=- a=-1 prev out ttl="${LEASE_PIN_TTL:-86400}" box=""
-  local FH FG FA FW
+  local FH FG FA FW FB
   spl_fleet_pin_on || { printf -v "LEASE_PIN_BOX_${role^^}" '%s' ""; return 0; }
   now="$(spl_lease_now)"
   [[ -s "$f" ]] && read -r at h a < "$f"
@@ -2598,10 +2599,10 @@ spl_fleet_role_hub() {
   fi
   [[ -n "$want" || -z "$cand" ]] && rm -f "$LEASE_DIR/fleet.$role.hold" "$LEASE_DIR/fleet.$role.hold-int" "$LEASE_DIR/fleet.$role.fallback-wait" "$LEASE_DIR/fleet.$role.last-rank"
   [[ "$hm" == "$me" ]] || rm -f "$LEASE_DIR/fleet.$role.nolocal" "$LEASE_DIR/fleet.$role.nolocal-limit"
-  [[ "$hm" == "$me" && -z "$cand" ]] || rm -f "$LEASE_DIR/fleet.$role.nolocal-alert" "$LEASE_DIR/fleet.$role.nolocal-ticks" "$LEASE_DIR/fleet.$role.nolocal-hold"
+  [[ "$hm" == "$me" && -z "$cand" ]] || rm -f "$LEASE_DIR/fleet.$role.nolocal-alert" "$LEASE_DIR/fleet.$role.nolocal-ticks" "$LEASE_DIR/fleet.$role.nolocal-hold" "$LEASE_DIR/fleet.$role.handoff-none"
   local won=false
   if [[ -n "$want" ]]; then
-    local before="$FH" age="$FA" why
+    local before="$FH" age="$FA" by="$FB" why
     why="$(spl_fleet_cas_reason "$before" "$want" "$handback" "$ct" "$ht" "$age")"
     if out="$(spl_fleet_hub --fleet "$LEASE_FLEET" --role "$role" --holder "$want" --if-gen "$FG" ${why:+--reason "$why"} 2>&1)" && spl_fleet_read "$out"; then
       [[ "$FW" == true ]] && { echo "$now" > "$ok"; echo "$FG" > "$ok.gen"; won=true; }
@@ -2612,7 +2613,7 @@ spl_fleet_role_hub() {
       # a failover (not a priority handback) of the orchestrator: tell the owner
       # once; a switch to a fallback vendor on the same machine is one too
       [[ "$FW" == true && "$role" == orch && -n "$before" ]] && { [[ "${before##*@}" != "$me" ]] || (( ct != ht )); } && (( age > LEASE_STALE )) &&
-        spl_fleet_owner_dm "$want" "Orchestrator failover: $want took over from $before, silent ${age}s: $(spl_fleet_takeover_cause "$before" "$age"). $want acts for the fleet now and hands back when $before is able again."
+        spl_fleet_owner_dm "$want" "$(spl_fleet_takeover_text "$want" "$before" "$age" "$by")"
     else
       spl_fleet_unreachable "$role" "$now" "$out"; return 0
     fi
@@ -2670,6 +2671,19 @@ spl_fleet_takeover_cause() {
     echo "$id on this box cannot act (${st:-no verdict recorded})"
   else
     echo "its box ${1##*@} renewed the row for none of the last ${2}s (LEASE_STALE ${LEASE_STALE}s); the cause is in that box's dispatch/lease.log"
+  fi
+}
+
+# spl_fleet_takeover_text <want> <before> <silent s> <writer box>: the notice.
+# A row another box wrote for <before> was handed over (the two hand-offs, or
+# do_spl_box_leave) and never renewed since: the notice names the box that
+# handed it over, not the box that never had it (SPL-9974, 2026-12-29: the
+# notice blamed a box that was off for 2 h, the row was written by another).
+spl_fleet_takeover_text() {
+  if [[ -n "$4" && "${2##*@}" != "$4" && "${2##*@}" != "$LEASE_MACHINE" ]]; then
+    echo "Orchestrator failover: $1 took over, nobody renewed the role for ${3}s: $4 handed it over because no orch seat on $4 could act (a usage limit or a dead seat; the HANDOFF line in $4's dispatch/lease.log says which) or $4 was leaving the fleet, and the box it was handed to never took it up. $1 acts for the fleet now and hands back when a box ranked before it is able again."
+  else
+    echo "Orchestrator failover: $1 took over from $2, silent ${3}s: $(spl_fleet_takeover_cause "$2" "$3"). $1 acts for the fleet now and hands back when $2 is able again."
   fi
 }
 
@@ -2742,7 +2756,8 @@ spl_fleet_seat_move() {
 # kind=limit verdict (able.<id> "wd S2: HIT", <wd dir>/<id>.limit) that resets
 # more than LEASE_STALE from now, the holder box writes the hub row over to
 # the role's seat on the next box of the role's ranking (LEASE_ORCH /
-# LEASE_MASTER: ids 001-003 exist on every box). That box's able seat renews
+# LEASE_MASTER: ids 001-003 exist on every box) that spl_fleet_next_box finds
+# alive (SPL-9974; none: HANDOFF-NONE, the row stays). That box's able seat renews
 # it on its next tick, as its own row; a box whose seat cannot act lets it go
 # stale as before. ONE hop only: a box hands off only a row its own last write
 # made (fleet.<role>.ok), never one handed to it, so two limited boxes never
@@ -2797,26 +2812,30 @@ spl_fleet_seat_dead() {
   echo "for $((now - since))s"
 }
 
+# spl_fleet_next_box <role>: prints the box a hand-off goes to, the first
+# other box of the ranking that beats healthy and may have an able seat
+# (spl_fleet_fresh_other); with no verdicts, the next ranked one not known
+# seatless; rc 1 when there is none.
+spl_fleet_next_box() {
+  local role="$1" m ros rc=0 k="LEASE_PRIORITY_${1^^}"
+  spl_fleet_fresh_other "$role" || rc=$?
+  (( rc == 2 )) || return "$rc"
+  [[ -n "${!k:-}" ]] || k=LEASE_PRIORITY
+  ros="$(spl_fleet_roster)" || ros=""
+  IFS=, read -ra _ranked <<<"${!k:-}"
+  for m in "${_ranked[@]}"; do [[ -n "$m" && "$m" != "$LEASE_MACHINE" ]] && ! spl_fleet_seatless "$role" "$m" "$ros" && { echo "$m"; return 0; }; done
+  return 1
+}
+
 # spl_fleet_dead_handoff <role> <now> <dead for>: prints the new holder and
 # returns 0 when this machine hands its dead seat's <role> over; 1 when not.
 spl_fleet_dead_handoff() {
-  local role="$1" now="$2" last="" box="" seat m ros k="LEASE_PRIORITY_${1^^}" f="$LEASE_DIR/fleet.$1.dead-handoff" rc=0
+  local role="$1" now="$2" last="" box seat f="$LEASE_DIR/fleet.$1.dead-handoff"
   [[ "${LEASE_HANDOFF:-1}" == 1 ]] || return 1
   read -r last < "$f" 2>/dev/null || true
   [[ "$last" =~ ^[0-9]+$ ]] && (( now - last < ${LEASE_DEAD_HANDOFF_EVERY:-600} )) && return 1
-  # every other box judged unhealthy by the beats, or with no able seat: no
-  # box to go to, the NO-LOCAL alert says so (spl_fleet_nolocal); no verdicts =
-  # the next ranked
-  box="$(spl_fleet_fresh_other "$role")" || rc=$?
-  (( rc == 1 )) && return 1
-  (( rc == 0 )) || box=""
-  if [[ -z "$box" ]]; then
-    [[ -n "${!k:-}" ]] || k=LEASE_PRIORITY
-    ros="$(spl_fleet_roster)" || ros=""
-    IFS=, read -ra _ranked <<<"${!k:-}"
-    for m in "${_ranked[@]}"; do [[ -n "$m" && "$m" != "$LEASE_MACHINE" ]] && ! spl_fleet_seatless "$role" "$m" "$ros" && { box="$m"; break; }; done
-  fi
-  [[ -n "$box" ]] || return 1
+  # no box to go to: the NO-LOCAL alert says so (spl_fleet_nolocal)
+  box="$(spl_fleet_next_box "$role")" || return 1
   case "$role" in orch) seat="$LEASE_ORCH" ;; dispatch) seat="$LEASE_MASTER" ;; *) return 1 ;; esac
   echo "$now" > "$f"
   spl_fleet_handed_note "$role" "$box"
@@ -2864,7 +2883,7 @@ spl_fleet_role_limit() {
 # spl_fleet_handoff <role> <now>: prints the new holder and returns 0 when
 # this machine hands <role> over; 1 when it does not.
 spl_fleet_handoff() {
-  local role="$1" now="$2" id why r until="" won="" box="" k="LEASE_PRIORITY_${1^^}" seat m
+  local role="$1" now="$2" id why r until="" won="" box seat
   [[ "${LEASE_HANDOFF:-1}" == 1 ]] || return 1
   read -r won < "$LEASE_DIR/fleet.$role.ok" 2>/dev/null || return 1
   [[ "$won" =~ ^[0-9]+$ ]] && spl_fleet_age_known && (( now - FA - won <= LEASE_PERIOD / 2 )) || return 1
@@ -2879,10 +2898,10 @@ spl_fleet_handoff() {
     [[ -z "$until" ]] || (( r < until )) && until="$r"
   done
   [[ -n "$until" ]] || return 1
-  [[ -n "${!k:-}" ]] || k=LEASE_PRIORITY
-  IFS=, read -ra _ranked <<<"${!k:-}"
-  for m in "${_ranked[@]}"; do [[ -n "$m" && "$m" != "$LEASE_MACHINE" ]] && { box="$m"; break; }; done
-  [[ -n "$box" ]] || return 1
+  if ! box="$(spl_fleet_next_box "$role")"; then
+    spl_fleet_once "$role.handoff-none" "HANDOFF-NONE $role: no seat of $role here can act until $(spl_fleet_utc "$until") (watchdog S2 kind=limit) and no other box can take it ($(spl_fleet_others "$role" "$(spl_fleet_health_get)")): $LEASE_MACHINE keeps the row until it goes stale"
+    return 1
+  fi
   case "$role" in orch) seat="$LEASE_ORCH" ;; dispatch) seat="$LEASE_MASTER" ;; *) return 1 ;; esac
   spl_fleet_handed_note "$role" "$box"
   spl_lease_log "HANDOFF $role: $(spl_fleet_role_seat "$role") cannot act until $(date -u -d "@$until" +%FT%TZ) (watchdog S2 kind=limit) and no seat of $role here can: the hub row goes to $seat@$box now, not after LEASE_STALE"

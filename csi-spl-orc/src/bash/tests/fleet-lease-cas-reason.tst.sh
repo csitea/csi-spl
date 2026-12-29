@@ -47,7 +47,7 @@ f="$HUB_DIR/$fleet.$role"; h="" g=0 at=0
 won=false
 if [ -n "$holder" ] && [ "$ifgen" = "$g" ]; then g=$((g + 1)); h="$holder"; at="$HUB_NOW"; echo "$h $g $at" >"$f"; won=true; fi
 age=-1; [ "$g" -gt 0 ] && age=$((HUB_NOW - at))
-printf '{"fleet":"%s","role":"%s","holder":"%s","box":"b","gen":%s,"age_s":%s,"won":%s}\n' "$fleet" "$role" "$h" "$g" "$age" "$won"
+printf '{"fleet":"%s","role":"%s","holder":"%s","box":"%s","gen":%s,"age_s":%s,"won":%s}\n' "$fleet" "$role" "$h" "${h##*@}" "$g" "$age" "$won"
 STUB
 printf '#!/bin/sh\nf="$PANE_DIR/$1"; [ -e "$f" ] || exit 1; exec cat "$f"\n' >"$T/bin/pane"
 printf '#!/bin/sh\nf="$TR_DIR/$1"; [ -e "$f" ] || exit 1; exec cat "$f"\n' >"$T/bin/tr"

@@ -34,6 +34,8 @@ set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 source "$TEST_DIR/test-lib.inc.sh"
 fails=0
+# source only the run files the check calls, not all of them (perf p15-01)
+export IN_ORC_RUN="spl-done-claim-check spl-lane-issue spl-dispatch-lease spl-brief-header-check spl-lane-mix"
 
 # mkrepo <name>: a clone of a bare origin with one pushed commit; prints nothing.
 mkrepo() {
@@ -1401,4 +1403,66 @@ run DRY_RUN=0 DONE_CLAIM_TO=c-009 DONE_CLAIM_STATE_DIR="$T/st32"; rc=$?
   grep "c-986 result w1d " "$T/calls.log" | grep "${H32:0:10}" >/dev/null &&
   pass "32. a retired lane's READY naming its review-branch head is verdict review (no note), its LANDED naming a trunk sha and its own pre-rebase review head (same subject and paths) is landed (no note); a result whose only sha is on no trunk, a READY whose head is on no branch, a trunk sha beside a sha on no branch (prose or sha line), beside another change's review head, or a sha line with a pre-rebase head, still note" ||
   fail "32 (rc $rc) got '$(v32)': $(cat "$T/o") // $(cat "$T/calls.log")"
+
+# 33. SPL-9988 (467 of 523 notes in 48 h only said "names no sha"): with the
+# switch on, a job that commits nothing is no-code, a live coding lane is asked
+# itself, and only its silence (or a gone lane, no brief, no Kind:) is a note.
+SP="$T/spool33" ST33="$T/st33" NOW=$(date +%s)
+U33=$(rg spl commit-tree -p HEAD -m "never pushed 33, on no branch" "HEAD^{tree}")
+mkdir -p "$SP"
+utc() { date -u -d "@$1" +%Y%m%dT%H%M%SZ; }
+# brief33 <dir under the spool root> <title> [Kind]
+brief33() { mkdir -p "$SP/$1/lifetime" "$SP/$1/outbox"; printf '# %s\n\n%s\n' "$2" "${3:+Kind: $3}" >"$SP/$1/lifetime/brief.md"; }
+for l in "601 specs_and_docs" "602 complex_coding" "603 simple_coding" "605 " "606 complex_coding" "607 complex_coding" "608 tests" "610 complex-coding"; do
+  brief33 "c-${l% *}" "Lane brief: a job" "${l#* }"
+  printf 'c-%s\tclaude\t%%1\t%s\t%s\n' "${l% *}" "$T/wt/c-563" "$(utc $((NOW - 7200)))"
+done >"$SP/registry.tsv"
+brief33 c-604 "R7 of SPL-1, CODE half" complex_coding
+printf 'c-604\tclaude\t%%1\t%s\t%s\n' "$T/wt/c-563" "$(utc $((NOW - 7200)))" >>"$SP/registry.tsv"
+# c-609: a coding lane that left; c-606's id was a mail seat before (the older result is that one's)
+brief33 ".retired/c-609.$(utc $((NOW - 9000)))" "Lane brief: a job" complex_coding
+brief33 ".retired/c-606.$(utc $((NOW - 20000)))" "Lane brief: mail" orchestration
+msg c-002/inbox docs33  c-601 c-002 30 "the plan is written"
+msg c-002/inbox docsha  c-601 c-002 30 "landed $U33"
+msg c-002/inbox code33  c-602 c-002 30 "done, all green"
+msg c-002/inbox cc33    c-602 c-001 29 "copy: done, all green"
+msg c-002/inbox false33 c-603 c-002 30 "done, landed $U33"
+msg c-002/inbox r7half  c-604 c-002 30 "SPL-1 R7 CODE half: PASS $U33"
+msg c-002/inbox nokind  c-605 c-002 30 "done, all green"
+msg c-002/inbox reused  c-606 c-002 200 "mail sent"
+msg c-002/inbox block33 c-607 c-002 30 "BLOCKED BY c-1 IN SPL-1, BECAUSE x"
+msg c-002/inbox pass33  c-608 c-002 30 "PASS: the numbers hold"
+msg c-002/inbox gone33  c-609 c-002 30 "done, all green"
+msg c-002/inbox badkind c-610 c-002 30 "done, all green"
+msg c-002/inbox nobrief c-611 c-002 30 "done, all green"
+msg c-002/inbox silent  c-603 c-002 30 "done, all green"
+k33="docs33 docsha code33 cc33 false33 r7half nokind reused block33 pass33 gone33 badkind nobrief silent"
+v33() { for k in $k33; do printf '%s=%s ' "$k" "$(verdict $k)"; done; }
+run33() { run SPOOL_DONE_CLAIM_QUIET=on DONE_CLAIM_TO=c-009 DONE_CLAIM_STATE_DIR="$ST33" "$@"; }
+run33; rc=$?
+[ "$rc" = 0 ] && [ "$(verdict code33) $(verdict docs33)" = "would-ask no-code" ] && [ ! -s "$T/calls.log" ] && [ ! -e "$ST33" ] &&
+  pass "33a. dry run: would-ask and no-code, nothing sent, nothing written" || fail "33a (rc $rc): $(cat "$T/o") // $(cat "$T/calls.log")"
+run33 DRY_RUN=0; rc=$?
+want="docs33=no-code docsha=alert code33=asked cc33=asked false33=alert r7half=no-code nokind=alert reused=no-code block33=alert pass33=no-code gone33=alert badkind=alert nobrief=alert silent=asked "
+[ "$rc" = 0 ] && [ "$(v33)" = "$want" ] && [ "$(grep -c '^docs33	no-code	' "$ST33/seen.tsv")" = 1 ] && ! grep -q '^code33	' "$ST33/seen.tsv" &&
+  [ "$(grep -c '^SEND c-602 dispatch-b61851fb done-claim check: your result code33 .* names no sha$' "$T/calls.log")" = 1 ] &&
+  [ "$(grep -c '^SEND c-60[0-9] ' "$T/calls.log")" = 2 ] && [ "$(grep -c '^SEND c-009 ' "$T/calls.log")" = 7 ] && ! grep -qE 'SEND c-009 .*(docs33|code33|cc33|r7half|reused|pass33) ' "$T/calls.log" &&
+  grep -q "^SEND c-009 .*c-603 result false33 .*: sha $U33 not in the repository" "$T/calls.log" &&
+  grep -q 'WARN no brief found for c-611' "$T/o" && grep -q "WARN .*c-605/lifetime/brief.md has no known Kind" "$T/o" &&
+  pass "33b. a docs lane, a review seat naming its sha, a PASS and an older generation's mail job are no-code (ledger, no note); a live coding lane is asked once on its own task, the holder not; a sha not on trunk, no brief, no known Kind, a blocker and a lane that left still reach the holder" ||
+  fail "33b (rc $rc) got '$(v33)': $(cat "$T/o") // $(cat "$T/calls.log")"
+# the next round: c-602 answered "no commit", c-603 only sent a bare result again
+msg c-602/outbox ans33 c-602 c-002 -1 "no commit: the lane only measured"
+msg c-603/outbox bare33 c-603 c-002 -1 "still done"
+run33 DRY_RUN=0 DONE_CLAIM_NOW=$((NOW + 300)); rc=$?
+[ "$rc" = 0 ] && [ "$(verdict code33) $(verdict cc33) $(verdict silent)" = "answered answered alert" ] &&
+  [ "$(grep -c '^SEND' "$T/calls.log")" = 1 ] && grep -q '^SEND c-009 .*c-603 result silent ' "$T/calls.log" &&
+  pass "33c. the next round: an answer closes the ask with no note; a lane that gave none is the holder's note, never asked twice" ||
+  fail "33c (rc $rc): $(cat "$T/o") // $(cat "$T/calls.log")"
+run33 SPOOL_DONE_CLAIM_QUIET=off DRY_RUN=0 DONE_CLAIM_STATE_DIR="$T/st33off"; rc=$?
+[ "$rc" = 0 ] && ! grep -qE '	(no-code|asked|answered)	' "$T/o" && [ "$(verdict docs33) $(verdict code33)" = "alert alert" ] && ! grep -q '^SEND c-60' "$T/calls.log" &&
+  pass "33d. switched off: every one is the holder's note, as before" || fail "33d (rc $rc): $(cat "$T/o") // $(cat "$T/calls.log")"
+run33 SPOOL_DONE_CLAIM_QUIET=maybe DONE_CLAIM_STATE_DIR="$T/st33e"; rc=$?
+[ "$rc" = 0 ] && [ "$(grep -c "WARN SPOOL_DONE_CLAIM_QUIET .* is 'maybe'" "$T/o")" = 1 ] && [ "$(verdict docs33)" = would-alert ] &&
+  pass "33e. a switch that is neither on nor off is one WARN and the rule stays off" || fail "33e (rc $rc): $(cat "$T/o")"
 exit "$fails"

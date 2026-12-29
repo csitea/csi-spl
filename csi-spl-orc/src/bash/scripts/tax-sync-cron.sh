@@ -95,7 +95,9 @@ fi
 # (tax-index-send.sh; off unless box.env sets TAX_INDEX_PUSH_SSH). After the
 # sync, whatever it did; a failed send is its WARN line, tried again next
 # week, and never changes this job's exit code. A standby box never sends.
+# 780 s: more than its 3 years x 2 calls x 120 s (TAX_INDEX_SSH_TIMEOUT), so a
+# slow year never cuts off the next one.
 if [ "$standby" = 0 ]; then
-  while IFS= read -r line; do say "send $line"; done < <(timeout 600 bash "$ORC/src/bash/scripts/tax-index-send.sh" "$data" 2>&1)
+  while IFS= read -r line; do say "send $line"; done < <(timeout 780 bash "$ORC/src/bash/scripts/tax-index-send.sh" "$data" 2>&1)
 fi
 exit "$sync_rc"

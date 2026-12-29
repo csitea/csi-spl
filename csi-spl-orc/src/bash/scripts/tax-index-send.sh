@@ -12,14 +12,16 @@
 #
 # For each year of the current UTC year, the one before and the one after
 # whose <data dir>/<year>/index.tsv exists here: ask the stand-in for its
-# sha256 ("sum YYYY"); equal = nothing sent; else "put YYYY" with the file on
-# stdin and compare the sha256 it answers. Printed: one line a year, "OK ..."
-# or "WARN ..."; never a row, a value, a path or the alias. A failed year is
+# sha256 ("sum YYYY"); equal = nothing sent; else "put YYYY <sha256>" with the
+# file on stdin, the sha256 being the whole file's here, so the stand-in refuses
+# one that arrives cut off; then compare the sha256 it answers. Printed: one
+# line a year, "OK ..." or "WARN ..."; never a row, a value, a path or the alias. A failed year is
 # tried again at the next weekly run.
 #
 # Env: TAX_INDEX_PUSH_SSH (box.env key, empty = off), TAX_INDEX_SSH (the ssh
 # program, default ssh; tests), TAX_INDEX_SEND_NOW (epoch s, tests),
-# TAX_INDEX_SSH_TIMEOUT (s a call, default 120).
+# TAX_INDEX_SSH_TIMEOUT (s a call, default 120; at most 6 calls a run, and
+# tax-sync-cron.sh's limit on this script covers them all).
 # Exit: 0 every year sent or unchanged (or off), 1 a year failed.
 set -uo pipefail
 
@@ -34,9 +36,9 @@ now="${TAX_INDEX_SEND_NOW:-$EPOCHSECONDS}"
 [[ "$now" =~ ^[0-9]+$ ]] || { echo "WARN tax index not sent: TAX_INDEX_SEND_NOW must be whole seconds"; exit 1; }
 tmo="${TAX_INDEX_SSH_TIMEOUT:-120}"
 
-call() { # VERB YEAR < stdin -> the stand-in's one answer line
+call() { # "sum YYYY" | "put YYYY <sha256>" < stdin -> the stand-in's one answer line
   timeout "$tmo" "${TAX_INDEX_SSH:-ssh}" -T -o BatchMode=yes -o ConnectTimeout=30 \
-    -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$alias_" "$1 $2" 2>/dev/null | sed -n 1p
+    -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$alias_" "$1" 2>/dev/null | sed -n 1p
 }
 why() { # ANSWER -> a reason safe to log
   if [[ "$1" =~ ^REFUSED\ [a-z0-9\ ,-]{1,80}$ ]]; then echo "the stand-in ${1,,}"
@@ -47,10 +49,10 @@ why() { # ANSWER -> a reason safe to log
 send_year() { # YEAR FILE
   local y="$1" f="$2" mine theirs ans
   mine="$(sha256sum "$f" | cut -d' ' -f1)"
-  theirs="$(call sum "$y" </dev/null)"
+  theirs="$(call "sum $y" </dev/null)"
   [[ "$theirs" =~ ^([0-9a-f]{64}|none)$ ]] || { echo "WARN tax index $y not sent: $(why "$theirs"); tried again next week"; return 1; }
   [[ "$theirs" == "$mine" ]] && { echo "OK tax index $y unchanged on the stand-in box"; return 0; }
-  ans="$(call put "$y" <"$f")"
+  ans="$(call "put $y $mine" <"$f")"
   [[ "$ans" =~ ^OK\ [0-9a-f]{64}$ ]] || { echo "WARN tax index $y not sent: $(why "$ans"); tried again next week"; return 1; }
   [[ "${ans#OK }" == "$mine" ]] || { echo "WARN tax index $y sent but the stand-in's sha256 differs; tried again next week"; return 1; }
   echo "OK tax index $y sent to the stand-in box, sha256 match"

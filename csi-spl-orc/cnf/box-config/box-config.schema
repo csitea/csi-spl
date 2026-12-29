@@ -35,6 +35,7 @@ CODEX_BIN                may   /[A-Za-z0-9._/-]+                         the sam
 BOX_CRONS_ROLES          may   [a-z0-9-]+(,[a-z0-9-]+)*                  the box's cron roles; login-replica is derived (section 11.2)
 BOX_CRONS_SKIP           may   [a-z0-9-]+(,[a-z0-9-]+)*                  cron rows this box does not run
 FINANCE_PRIMARY_BOX      may   [a-z0-9][a-z0-9-]{0,31}                   a finance-standby box: the box whose finance cron rows it takes while that box is off (SPL-9637)
+TAX_INDEX_PUSH_SSH       may   [A-Za-z0-9][A-Za-z0-9._-]*                the main finance box: the ssh host alias it sends a changed tax index to; unset = no send (SPL-9637)
 BOX_EXEC_FROM_BOXES      may   [a-z0-9-]+(,[a-z0-9-]+)*                  the boxes that may run actions here
 SPOOL_LOGIN_PEERS        may   (none|[a-z0-9-]+=[A-Za-z0-9@._-]+(,[a-z0-9-]+=[A-Za-z0-9@._-]+)*)  overrides the cnf's login peers (section 11.3)
 SPOOL_LOGIN2_PEER        may   [a-z0-9-]+=[A-Za-z0-9@._-]+               the peer with an account of its own

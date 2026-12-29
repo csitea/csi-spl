@@ -214,13 +214,15 @@ After its sync, the primary's `tax-sync-cron.sh` runs
 `csi-spl-orc/src/bash/scripts/tax-index-send.sh`: for this UTC year, the one
 before and the one after, when the primary has that year's index, it asks
 the standby for the file's sha256 and sends the file only when it differs,
-then compares the sha256 the standby answers. A failure is one
+naming the sha256 of the whole file, then compares the sha256 the standby
+answers. A failure is one
 `send WARN ...` line in the tax-sync cron log, tried again next week; it
 never changes the job's exit code. A standby box never sends. So the next
 year's index needs no hand copy in January.
 
 - **Off by default.** Only the primary's `box.env` key
-  `TAX_INDEX_PUSH_SSH=<ssh host alias>` switches it on. The alias, in the box
+  `TAX_INDEX_PUSH_SSH=<ssh host alias>` (a row of
+  `csi-spl-orc/cnf/box-config/box-config.schema`) switches it on. The alias, in the box
   user's ssh config, holds the route (the jump host and port), the login, a
   key pair made only for this (private half 0600 on the primary) and the
   standby's pinned host key in its own known_hosts file. None of these is in
@@ -230,12 +232,19 @@ year's index needs no hand copy in January.
   `restrict,command="TAX_SYNC_DATA_DIR=<data dir> <checkout>/csi-spl-orc/src/bash/scripts/tax-index-receive.sh" ssh-ed25519 <public key> <comment>`.
   `restrict` turns off the pty, every forward, the agent and X11. The
   script reads only `SSH_ORIGINAL_COMMAND` and stdin, and takes exactly
-  `sum YYYY` (it answers the sha256, or `none`) or `put YYYY` (stdin becomes
-  that year's index; it answers `OK <sha256>`), for the current year, the
+  `sum YYYY` (it answers the sha256, or `none`) or `put YYYY <sha256>`
+  (64 lower-case hex digits, the whole file's; stdin becomes that year's
+  index; it answers `OK <sha256>`), for the current year, the
   year before or the year after. Anything else gets one `REFUSED <reason>`
-  line and exit 2. No answer carries a row or a value of the index.
+  line and exit 2. No answer carries a row or a value of the index,
+  or a tool's error text.
 - **put**, under one flock on the year dir: stdin goes into a 0600 temp file
-  `.index.tsv.in.XXXXXX` in the year dir (at most 1 MiB). The file must be
+  `.index.tsv.in.XXXXXX` in the year dir (at most 1 MiB, all of it within
+  45 s, so a silent caller never holds the lock for longer than another call
+  waits for it). A write that fails is refused, and so is a file whose sha256
+  is not the announced one: a dropped connection looks like a normal end of
+  input, and only the sha256 tells a cut-off index from a whole one. Up to
+  here and through the checks below `index.tsv` is not touched. The file must be
   UTF-8 with no NUL byte, have the nine-column header of `do_spl_tax_sync`,
   9 tab fields in every row and at most 10000 rows. Then the old index is
   hard-linked to `.index.tsv.prev`, the temp file is renamed over

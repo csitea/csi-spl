@@ -17,7 +17,8 @@
 #   8. SPL-9637: the send of the index to the stand-in box runs after the
 #      sync, also when dev failed or this year has no index; its failure is
 #      one WARN line and never changes the exit code; off without
-#      TAX_INDEX_PUSH_SSH; a standby box never sends
+#      TAX_INDEX_PUSH_SSH; a standby box never sends; its time limit covers
+#      every call it can make (3 years, 2 calls each)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -167,6 +168,9 @@ cron; [[ "$(grep -c '^send' "$T/calls")" == 0 ]] || bad+=" [off: $(cat "$T/calls
 printf 'SPOOL_BOX_TAG=box-b\nBOX_CRONS_ROLES=finance-standby\nFINANCE_PRIMARY_BOX=box-a\nTAX_INDEX_PUSH_SSH=standin\n' >"$T/spool/box.env"
 bench 1200; health 30 "$SILENT"; cron; rc=$?
 [[ $rc -eq 0 && "$(wc -l <"$T/calls")" == 2 ]] && ! grep -q '^send' "$T/calls" || bad+=" [standby rc=$rc $(cat "$T/calls" "$T/o")]"
+step="$(sed -n 's/.*timeout \([0-9]*\) bash .*tax-index-send\.sh.*/\1/p' "$PROJ_ROOT/src/bash/scripts/tax-sync-cron.sh")"
+one="$(sed -n 's/.*TAX_INDEX_SSH_TIMEOUT:-\([0-9]*\)}.*/\1/p' "$PROJ_ROOT/src/bash/scripts/tax-index-send.sh")"
+(( ${step:-0} > 3 * 2 * ${one:-9999} )) || bad+=" [step limit ${step:-none} s, 6 calls of ${one:-none} s]"
 [[ -z "$bad" ]] && pass "8. the send runs after the sync (also after a failed dev or with no index), its failure is one WARN and no exit change; off by default; never on a standby box" || fail "8. send:$bad"
 
 (( fails == 0 )) && echo "ALL PASS: tax-sync-cron" || { echo "FAILED: $fails"; exit 1; }

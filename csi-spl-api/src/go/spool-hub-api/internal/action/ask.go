@@ -54,6 +54,8 @@ type AskArgs struct {
 	Flag     string // queue: urgent | bypass
 	FlagMsg  string // queue, bypass: the owner message id
 	All      bool
+	// ack: only while the row is queued; a second claim is refused (SPL-9991)
+	OnlyQueued bool
 	// role od
 	Gen         int64
 	Refuse      string
@@ -241,6 +243,9 @@ func askOpBody(in AskArgs) (map[string]any, error) {
 	if (in.Class != "" || in.Flag != "") && in.Op != store.AskQueue {
 		return nil, fmt.Errorf("ask: --class and --flag go with queue only")
 	}
+	if in.OnlyQueued && in.Op != store.AskAck {
+		return nil, fmt.Errorf("ask: --only-queued goes with ack only")
+	}
 	if why := store.CheckAskBrief(in.Op, in.IssueKey, in.BriefSHA); why != "" {
 		return nil, fmt.Errorf("ask: %s", why)
 	}
@@ -264,6 +269,9 @@ func askOpBody(in AskArgs) (map[string]any, error) {
 	}
 	if in.Refuse != "" {
 		m["refuse"] = in.Refuse
+	}
+	if in.OnlyQueued {
+		m["only_queued"] = true
 	}
 	return m, nil
 }

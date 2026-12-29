@@ -138,6 +138,9 @@ type AskUpdate struct {
 	BriefPriority                int    // AskQueue: the brief's Priority: 1..5, 0 keeps the stored one (rdb 0413, SPL-8975)
 	Gen                          int64  // role od: the holder's fence (renew, done, decline, release)
 	Refuse                       string // role od release: the holder's harness joins not_by
+	// AskAck: claim the row only while it is queued (SPL-9991, spec 157
+	// 4.19.6 J6): a second claim is refused, by the same id too; false = as before
+	OnlyQueued bool
 }
 
 // The shapes 0097's CHECKs enforce, so a refusal is a 400, not a 500.

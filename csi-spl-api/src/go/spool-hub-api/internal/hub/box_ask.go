@@ -31,6 +31,9 @@ import (
 //	                  unfinished issues of the priority-1 discussions
 //	                  (SPL-9515, fleet_prio_one_open.go)
 //	ask_op ack      - in progress, by <ID>@<box>
+//	                  {only_queued: true} takes only a queued row: a
+//	                  second claim, by the same id too, is 409 ask_held
+//	                  (SPL-9991); without it an ack by the holder repeats
 //	ask_op done     - closed, reason optional
 //	ask_op decline  - closed, reason required
 //	ask_op raise    - the lease tick re-raised it (raised_n + 1)
@@ -155,6 +158,9 @@ type askUpdate struct {
 	Page          bool   `json:"page"`   // list: answer one page, Next names the rest (SPL-4018)
 	After         string `json:"after"`  // list, page: the Next of the page before
 	Stream        bool   `json:"stream"` // list, page: send every page of this one read, unasked (SPL-9765)
+	// ack: take the row only while it is queued; a second claim, by the same id
+	// too, is 409 ask_held (SPL-9991, spec 157 4.19.6 J6). Absent = as before
+	OnlyQueued bool `json:"only_queued"`
 }
 
 // odEnqueue is an enqueue request's Ask object.
@@ -445,6 +451,9 @@ func (s *Server) askUpdate(ctx context.Context, x *session, f wire.Frame) (askAn
 	if (in.Class != "" || in.Flag != "") && f.AskOp != store.AskQueue {
 		return askAnswer{}, &issueErr{http.StatusBadRequest, "bad_frame", "class and flag go with a queue op only"}
 	}
+	if in.OnlyQueued && f.AskOp != store.AskAck {
+		return askAnswer{}, &issueErr{http.StatusBadRequest, "bad_frame", "only_queued goes with an ack only"}
+	}
 	if why := store.CheckAskBrief(f.AskOp, in.IssueKey, in.BriefSHA); why != "" {
 		return askAnswer{}, &issueErr{http.StatusBadRequest, "bad_frame", why}
 	}
@@ -457,7 +466,7 @@ func (s *Server) askUpdate(ctx context.Context, x *session, f wire.Frame) (askAn
 		}
 	}
 	u := store.AskUpdate{Fleet: f.Fleet, AskID: in.AskID, Op: f.AskOp, By: in.By, Reason: in.Reason, Placement: in.Placement,
-		Class: in.Class, Flag: in.Flag, FlagMsg: in.FlagMsg, IssueKey: in.IssueKey, BriefSHA: in.BriefSHA, BriefPriority: in.BriefPriority, Gen: in.Gen, Refuse: in.Refuse}
+		Class: in.Class, Flag: in.Flag, FlagMsg: in.FlagMsg, IssueKey: in.IssueKey, BriefSHA: in.BriefSHA, BriefPriority: in.BriefPriority, Gen: in.Gen, Refuse: in.Refuse, OnlyQueued: in.OnlyQueued}
 	got, err := s.o.Store.UpdateFleetAsk(ctx, x.tenant, u, x.box, s.o.Now())
 	switch {
 	case errors.Is(err, store.ErrNotFound):

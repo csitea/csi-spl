@@ -213,8 +213,11 @@ func askGate(a FleetAsk, u AskUpdate, now time.Time) error {
 				return ErrAskRole
 			}
 		case AskAck:
-			if a.State == "paused" {
+			if a.State == "paused" || u.OnlyQueued && a.State != "queued" && a.State != "acked" {
 				return ErrAskRole
+			}
+			if u.OnlyQueued && a.State == "acked" { // J6: a second claim, whoever sends it
+				return ErrAskHeld
 			}
 			// another holder's live lock: a book ack holds until the tick
 			// releases it (no lock_until), an od lock until lock_until

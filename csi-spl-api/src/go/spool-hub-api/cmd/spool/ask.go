@@ -46,6 +46,7 @@ func cmdAsk(cfg *config.Config, args []string) int {
 	workKind := fs.String("work-kind", "", "category: the brief's work kind (spec 143 4.4), e.g. complex_coding")
 	category := fs.String("category", "", "category: the brief's category path, e.g. coding/hard")
 	all := fs.Bool("all", false, "list: also the closed asks of the last week")
+	onlyQueued := fs.Bool("only-queued", false, "ack: claim only while the ask is queued; a second claim, by the same id too, is refused ask_held (SPL-9991)")
 	// role od (spec 134, rdb 0183)
 	gen := fs.Int64("gen", 0, "renew|done|decline|release of an od job: the gen lock-next gave the holder")
 	refuse := fs.String("refuse", "", "release of an od job: the harness that refuses it joins not_by (claude, grok, vibe)")
@@ -82,7 +83,7 @@ func cmdAsk(cfg *config.Config, args []string) int {
 	ctx, stop := interruptible()
 	defer stop()
 	out, err := action.Ask(ctx, cfg, action.AskArgs{Fleet: *fleet, Op: op, AskID: *id, Role: *role, Kind: *kind, From: *from,
-		Topic: *topic, Discussion: *discussion, SourceMsgIDs: sourceMsgs, Summary: *summary, Deadline: *deadline, By: *by, Reason: *reason, Place: *placement, All: *all,
+		Topic: *topic, Discussion: *discussion, SourceMsgIDs: sourceMsgs, Summary: *summary, Deadline: *deadline, By: *by, Reason: *reason, Place: *placement, All: *all, OnlyQueued: *onlyQueued,
 		Class: *class, Flag: *flagF, FlagMsg: *flagMsg,
 		Gen: *gen, Refuse: *refuse, Free: *free, Seat: *seat, Vendor: *vendor, Harness: *harness, Caps: splitList(*caps),
 		IssueKey: *issue, DedupeKey: *dedupe, VendorAllow: *vendorAllow, Needs: *needs, LeaseS: *lease, NeedsOwner: *needsOwner,

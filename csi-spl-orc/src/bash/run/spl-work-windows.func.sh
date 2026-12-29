@@ -198,12 +198,12 @@ spl_ww_class_r() {  # BRIEF PRIMARY FALLBACK
 # A blocker (SPL-7709; owner HUM-10, csitea 50e26cfe, msg 6ab8dfbf: "The
 # rule should be for non-blockers only", msg ae03e77c: "it gets
 # prioritized"): BRIEF's `Blocker: <why>` header line, bare or bold, in the
-# lines before the first "## " heading. REPLY = <why> trimmed of markdown
+# lines before the first "## " heading. REPLY = <why> trimmed of blanks and markdown
 # marks ("" for an empty line); rc 1 and REPLY "" when there is no such line.
 # A blocker lane is never closed or held by a work window and its queued row
 # places ahead of the bands; do_spl_brief_header_check refuses an empty one.
 spl_ww_blocker_r() {  # BRIEF
-  local l rx='^[-*_ >]*Blocker[*_ ]*:[*_` ]*(.*)$' tr='^(.*[^*_` ])[*_` ]*$'
+  local l rx='^[-*_ >]*Blocker[*_ ]*:[*_`[:blank:]]*(.*)$' tr='^(.*[^*_`[:blank:]])[*_`[:blank:]]*$'
   REPLY=""
   [[ -f "$1" && -r "$1" ]] || return 1
   while IFS= read -r l || [[ -n "$l" ]]; do

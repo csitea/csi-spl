@@ -24,7 +24,8 @@
 #      and prints window_start; a start after the end is refused
 #  10. Blocker: (SPL-7709): `Blocker: <why>` and bold `**Blocker:** <why>`
 #      pass; an empty `Blocker:` is refused and named; a Blocker: line below
-#      the first "## " heading is not a header line (passes)
+#      the first "## " heading is not a header line (passes); a tab-only
+#      `Blocker:<TAB>` is empty, tabs around <why> are trimmed (SPL-7716)
 #  11. spec 208 1.2 (SPL-9259), the coding contract: Inputs, Outputs, Edge
 #      cases, Touched modules, Red test as a section, a bold or list line, a
 #      numbered heading; RED CONTROL: refuse names all five on a brief with
@@ -194,6 +195,14 @@ out="$(run_chk BRIEF_FILE="$T/briefs/blkb.md")"; rc=$?
 brief blke "$(sed 's/^Kind: alpha$/Kind: alpha\nBlocker:  /' <<<"$FULL")"
 out="$(run_chk BRIEF_FILE="$T/briefs/blke.md")"; rc=$?
 [[ $rc == 1 ]] && has "10. an empty Blocker: is refused" "Blocker: empty (want 'Blocker: <why>'" "$out" || fail "10. empty Blocker rc $rc" "$out"
+brief blkt "$FULL"$'\nBlocker:\t'
+out="$(run_chk BRIEF_FILE="$T/briefs/blkt.md")"; rc=$?
+[[ $rc == 1 ]] && has "10. a tab-only Blocker:<TAB> is refused as empty (SPL-7716)" "Blocker: empty (want 'Blocker: <why>'" "$out" || fail "10. tab-only Blocker rc $rc" "$out"
+brief blktw "$FULL"$'\nBlocker:\tthroughput\t'
+out="$(run_chk BRIEF_FILE="$T/briefs/blktw.md")"; rc=$?
+[[ $rc == 0 ]] && has "10. Blocker:<TAB><why><TAB> passes" "OK brief" "$out" || fail "10. tab Blocker why rc $rc" "$out"
+r="$(cd "$PROJ_ROOT" && bash -c 'source src/bash/run/spl-work-windows.func.sh; spl_ww_blocker_r "$1"; printf %s "$REPLY"' _ "$T/briefs/blktw.md" 2>&1)"
+[[ "$r" == throughput ]] && pass "10. spl_ww_blocker_r trims tabs around <why>" || fail "10. tab trim" "[$r]"
 brief blkd "$FULL"$'\n\n## Notes\nBlocker:'
 out="$(run_chk BRIEF_FILE="$T/briefs/blkd.md")"; rc=$?
 [[ $rc == 0 ]] && has "10. an empty Blocker: below the first ## heading is no header line" "OK brief" "$out" || fail "10. body Blocker rc $rc" "$out"

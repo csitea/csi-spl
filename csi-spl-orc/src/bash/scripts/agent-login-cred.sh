@@ -439,6 +439,11 @@ lc_acctput() {
   lc_acct
 }
 
+# Every probe's CLI carries this in its environment (SPL-10042): no agent, so
+# spl_lane_idless_here and the alert of spec 058 12.8 leave it out. Set behind
+# LC_SU: sudo drops the caller's environment. Nothing else may set it.
+LC_PROBE_MARK="SPL_LOGIN_PROBE=1"
+
 lc_probe() {
   local out rc cmd bin v LC_PROBE_UNSET=()
   for v in $(compgen -e); do [[ "$v" =~ ^(SPOOL_|CLAUDE|ANTHROPIC_|TMUX) ]] && LC_PROBE_UNSET+=(-u "$v"); done
@@ -447,10 +452,10 @@ lc_probe() {
   else
     if [ "$LC_KIND" = claude ]; then
       bin="${LOGIN_CLAUDE_BIN:-$LC_HOME/.local/bin/claude}"
-      cmd="$LC_SU env HOME=$LC_HOME${LC_DIR2:+ CLAUDE_CONFIG_DIR=$LC_DIR2} timeout ${LOGIN_RENEW_DIR:+-k 10} ${LOGIN_PROBE_TIMEOUT:-120} $bin -p 'Reply with the single word ok.' --model haiku"
+      cmd="$LC_SU env $LC_PROBE_MARK HOME=$LC_HOME${LC_DIR2:+ CLAUDE_CONFIG_DIR=$LC_DIR2} timeout ${LOGIN_RENEW_DIR:+-k 10} ${LOGIN_PROBE_TIMEOUT:-120} $bin -p 'Reply with the single word ok.' --model haiku"
     else
       bin="$LC_KIND"; lc_as test -x "$LC_HOME/.local/bin/$LC_KIND" && bin="$LC_HOME/.local/bin/$LC_KIND"
-      cmd="$LC_SU env HOME=$LC_HOME timeout ${LOGIN_PROBE_TIMEOUT:-120} $bin -p 'Reply with the single word ok.'"
+      cmd="$LC_SU env $LC_PROBE_MARK HOME=$LC_HOME timeout ${LOGIN_PROBE_TIMEOUT:-120} $bin -p 'Reply with the single word ok.'"
     fi
   fi
   # a renewal's probe runs in its own session: sudo passes a TERM of our group
@@ -633,7 +638,7 @@ lc_fprobe() {
     *) [[ "$ev" =~ ^[A-Z_][A-Z0-9_]*=[A-Za-z0-9._/-]+$ ]] || { echo "usage: ENV is NAME=<dir> or -, got: '$ev'" >&2; exit 2; }
        ev=" ${ev%%=*}=$(lc_rel "${ev#*=}")" ;;
   esac
-  LC_PROBE_LINE="$LC_SU env HOME=$LC_HOME$ev timeout ${LOGIN_PROBE_TIMEOUT:-120} $bin -p 'Reply with the single word ok.'${*:+ $*}"
+  LC_PROBE_LINE="$LC_SU env $LC_PROBE_MARK HOME=$LC_HOME$ev timeout ${LOGIN_PROBE_TIMEOUT:-120} $bin -p 'Reply with the single word ok.'${*:+ $*}"
   lc_probe
 }
 

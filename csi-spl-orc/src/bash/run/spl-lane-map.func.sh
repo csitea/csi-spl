@@ -29,20 +29,17 @@
 # @description same rows, live or every (spl_lane_hub_down_alert, SPL-5685,
 # @description SPL-9379); an answer over the CLI's frame limit posts none.
 # @description A try whose stderr says this machine has no DNS or no route reads `<box> offline, not the hub`.
-# @description The default table hides the rows 2 h old or older, and those with
-# @description no age while the hub answered, behind a footer
-# @description `N older rows hidden (--all)`; LANE_ALL=1 shows every row.
-# @description A row whose agent its box's window reading names is never hidden
-# @description (SPL-9519); hidden rows on a box with no window reading are named
-# @description in one line before the footer. The whole list of running agents:
-# @description do_spl_live_agents.
+# @description The default map is every live row, however old (SPL-9838: a cut at
+# @description 2 h once hid 17 running agents from a pause order); only done and
+# @description gone rows leave it. LANE_DONE=1 adds the done rows, LANE_ALL=1
+# @description shows every row. The whole list of running agents: do_spl_live_agents.
 # @description A hub row of another box, or a done one here, does not hide a lane
-# @description with a live pane on this box (SPL-5003): the local row shows (src local, shown
-# @description by default, --check reads its worktree). With no pane, or tmux
+# @description with a live pane on this box (SPL-5003): the local row shows (src local,
+# @description --check reads its worktree). With no pane, or tmux
 # @description unreadable, the done row wins: a closed lane's worktree stays 24 h.
 # @description The read asks the hub for the live rows only (`--state live`,
-# @description SPL-4630: done rows were 88 % of the answer); LANE_ALL=1 reads
-# @description every row. A worktree here with no live hub row then counts only
+# @description SPL-4630: done rows were 88 % of the answer); LANE_DONE=1 and
+# @description LANE_ALL=1 read every row. A worktree here with no live hub row then counts only
 # @description while its pane is live (a closed lane's done row is not read),
 # @description and stays when tmux is unreadable: unsure is not free.
 # @description A role seat's row never goes done (the successor keeps the lane), so
@@ -52,7 +49,8 @@
 # @param LANE_ENV / LANE_TENANT (optional) - the hub env (dev|prd|self) and the tenant holding the map; default LEASE_ENV / LEASE_TENANT
 # @param LANE_DESK_BOX (optional) - the pinned desk box whose key signs the calls; default LEASE_DESK_BOX, then spl_desk_box_default
 # @param LANE_FORMAT (optional) - table (default) or json
-# @param LANE_ALL (optional) - 1 also lists done rows (the hub keeps them a week) and the older rows the table hides
+# @param LANE_DONE (optional) - 1 lists the live rows and the done ones (the hub keeps them a week)
+# @param LANE_ALL (optional) - 1 lists every row: live, done, gone, and the worktrees here with no row and no pane; wins over LANE_DONE
 # @param LANE_CHECK (optional) - comma-separated paths the caller is about to own; exit 3 on an overlap with another live lane, exit 4 when none overlaps but a live build lane has no files recorded
 # @param LANE_AGENT (optional) - the caller's own id, skipped by LANE_CHECK
 # @param LANE_ARCHIVED_TOPICS (optional) - comma-separated discussion ids: print only their archive state, one `<id> TAB <rc> TAB <at>` line each (spl_lane_topics_archived, SPL-8774), no map
@@ -103,7 +101,7 @@ do_spl_lane_map() {
   # the box rows feed the load only: they are no lane
   rows="$(jq -c --arg b "$LANE_BOX_ROW_ID" '[.[] | select(.agent_id != $b)]' <<<"$rows")"
   rows="$(spl_lane_seat_gone "$rows" "$load")"
-  [[ "${LANE_ALL:-0}" == 1 ]] || rows="$(jq -c '[.[] | select(.state == "live")]' <<<"$rows")"
+  [[ "${LANE_ALL:-0}" == 1 ]] || rows="$(jq -c --arg d "${LANE_DONE:-0}" '[.[] | select(.state == "live" or ($d == "1" and .state == "done"))]' <<<"$rows")"
 
   if [[ "$fmt" == json ]]; then
     jq -c --arg f "${LANE_FLEET:-}" --arg h "$LANE_HUB_STATE" --argjson t "${LANE_HUB_TRIED:-0}" --argjson load "$load" \
@@ -111,7 +109,7 @@ do_spl_lane_map() {
   elif [[ -z "${LANE_CHECK:-}" ]]; then
     [[ "$LANE_HUB_STATE" == unreachable ]] && spl_lane_local_only_line
     spl_lane_load_header "$load"
-    spl_lane_table_recent "$rows" "$load"
+    spl_lane_table "$rows"
   fi
   if [[ -n "${LANE_CHECK:-}" ]]; then
     spl_lane_check "$rows" "$load" || rc=$?
@@ -215,8 +213,9 @@ spl_lane_conf() {
 # try did (its rc and its last stderr line). Each failed try is logged with its
 # rc and error: the tries used to go to /dev/null, so an alert could not say
 # whether the hub refused, timed out or sent a partial answer (SPL-4626).
-# LANE_HUB_LIVE=1: the read that answered asked the live rows only (no
-# LANE_ALL=1, SPL-4630); 0 when no try answered, so the local map stays whole.
+# LANE_HUB_LIVE=1: the read that answered is for a map of the live lanes (no
+# LANE_ALL=1, SPL-4630), so spl_lane_merge drops a worktree with no row and no
+# pane, with LANE_DONE=1 too; 0 when no try answered: the local map stays whole.
 spl_lane_hub_read() {
   local tries="${LANE_HUB_TRIES:-3}" budget="${LANE_HUB_BUDGET:-24}" max="${LANE_TIMEOUT:-30}" start=$SECONDS left n out wait
   local share waits=0 w cut rc errf
@@ -234,7 +233,7 @@ spl_lane_hub_read() {
   (( share >= 1 )) || share=1
   (( share <= max )) || share=$max
   LANE_HUB_JSON="" LANE_HUB_TRY=0 LANE_HUB_TRIED=0 LANE_HUB_SECS=0 LANE_HUB_WHY="no try made" LANE_HUB_LIVE=0
-  [[ "${LANE_ALL:-0}" == 1 ]] || st=(--state live)
+  [[ "$(spl_lane_read_scope)" == all ]] || st=(--state live)
   errf="$(mktemp)" || errf=/dev/null
   for (( n = 1; n <= tries; n++ )); do
     left=$(( budget - (SECONDS - start) ))
@@ -242,7 +241,7 @@ spl_lane_hub_read() {
     LANE_HUB_TRIED=$n cut=$(( left < share ? left : share )) rc=0
     out="$(LANE_TIMEOUT=$cut spl_lane_hub --fleet "$LANE_FLEET" "${st[@]}" 2>"$errf")" || rc=$?
     if (( rc == 0 )) && jq -e '.lanes | type == "array"' >/dev/null 2>&1 <<<"$out"; then
-      LANE_HUB_JSON="$out" LANE_HUB_TRY=$n LANE_HUB_SECS=$(( SECONDS - start )) LANE_HUB_LIVE=$(( ${#st[@]} > 0 ))
+      LANE_HUB_JSON="$out" LANE_HUB_TRY=$n LANE_HUB_SECS=$(( SECONDS - start )) LANE_HUB_LIVE=$(( ${LANE_ALL:-0} != 1 ))
       [[ "$errf" == /dev/null ]] || rm -f "$errf"
       return 0
     fi
@@ -299,8 +298,8 @@ spl_lane_hub_offline() { [[ "${LANE_HUB_WHY:-}" == "$LANE_BOX offline, not the h
 # (hubclient ErrFrameTooLarge, SPL-9286): the hub answered, it is not down.
 spl_lane_hub_cut() { [[ "${LANE_HUB_WHY:-}" == *"hub answer over the frame limit"* ]]; }
 
-# The rows this run's hub read asks for: `all` (LANE_ALL=1) or `live`.
-spl_lane_read_scope() { [[ "${LANE_ALL:-0}" == 1 ]] && echo all || echo live; }
+# The rows this run's hub read asks for: `all` (LANE_ALL=1, LANE_DONE=1) or `live`.
+spl_lane_read_scope() { [[ "${LANE_ALL:-0}" == 1 || "${LANE_DONE:-0}" == 1 ]] && echo all || echo live; }
 
 # The marker of a one-box map: the first line of the table, and of the
 # check's verdict. A caller must never read "free" or "every lane" from it.
@@ -534,7 +533,7 @@ spl_lane_local_row() {
 # row for is kept, marked src local. So is one with no live hub row on its own
 # box while its pane is live here (LIVE_HERE, spl_lane_live_here; SPL-5003): it
 # replaces the done row of this box, the rows of other boxes stay (an id can
-# have a row on two boxes), and pane_here marks it for the default table. A
+# have a row on two boxes), and pane_here marks it. A
 # live pane is an open window, not proof of a running agent (the notice strip is
 # a pane too), which fails safe: a clean tree reads free. A worktree alone is no lane: it
 # stays 24 h after the close, every one reads state live, so with no pane or no
@@ -587,48 +586,6 @@ spl_lane_table() {
              (if .age_s < 0 then "-" elif .age_s < 3600 then "\(.age_s / 60 | floor)m" else "\(.age_s / 3600 | floor)h" end),
              .repo, (.branch | cut(40)), (.topic | cut(12)), (.files | join(",") | cut(60)), (.scope | cut(60)), .src ] | @tsv)' <<<"$1" |
     column -t -s $'\t'
-}
-
-# The default table: rows younger than LANE_RECENT_S (2 h), plus the rows
-# with no age when the hub did not answer (then they are the whole map), the
-# lanes whose pane outranks the hub rows (pane_here, spl_lane_merge: their pane
-# is live, they just have no age), and a footer counting the rest. LANE_ALL=1
-# prints every row, as before.
-# A live role seat stays too, on every box. The id is bare (c-001, c-002,
-# c-003, the same three spool_spawn_is_seat tests); the box is agent_box.
-# One select keeps the input order, so two boxes of one id both stay.
-# Done rows never reach this filter.
-# A LIVE row is never hidden (SPL-9519, owner t1 587aedf5 msg ef587468: "How
-# they can miss 17 on deb"): a row whose agent the box's own window reading
-# names (LOAD, spl_lane_load: busy_ids of a panes or BOX-0 source) stays
-# whatever its age; on 2026-12-25 the short map hid 24 of 29 deb rows behind
-# the footer, a dispatcher read it as complete and a pause order missed 17.
-# Old rows of agents their box no longer names may still hide; when some of
-# them sit on a box with no window reading, one line before the footer names
-# those boxes: they may be live (do_spl_live_agents reads every source).
-spl_lane_table_recent() {  # ROWS [LOAD (spl_lane_load)]
-  local shown hidden unread
-  if [[ "${LANE_ALL:-0}" == 1 ]]; then spl_lane_table "$1"; return; fi
-  declare -F spl_is_role_seat >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh"
-  shown="$(jq -c --argjson max "${LANE_RECENT_S:-7200}" --arg h "$LANE_HUB_STATE" --arg seat "^${SPL_ROLE_SEAT_RX}$" \
-    --argjson load "${2:-[]}" \
-    '[.[] | select(
-        (.state == "live" and (.agent_id | test($seat)))
-        or .pane_here == true
-        or .src == "window"
-        or (. as $r | any($load[]; .box == $r.agent_box and (.src == "panes" or .src == "box")
-                                   and ((.busy_ids // []) | index($r.agent_id)) != null))
-        or (.age_s >= 0 and .age_s < $max)
-        or (.age_s < 0 and $h != "ok"))]' <<<"$1")"
-  spl_lane_table "$shown"
-  hidden=$(( $(jq length <<<"$1") - $(jq length <<<"$shown") ))
-  (( hidden == 0 )) && return 0
-  unread="$(jq -r --argjson s "$shown" --argjson load "${2:-[]}" \
-    '([$load[] | select(.src == "panes" or .src == "box") | .box]) as $read
-     | [.[] | select(. as $r | ($s | index($r)) == null) | .agent_box | select(. as $b | $read | index($b) == null)]
-     | if length == 0 then "" else "\(length) of them on \(unique | join(",")), with no window reading: they may be live (do_spl_live_agents)" end' <<<"$1")"
-  [[ -z "$unread" ]] || echo "$unread"
-  echo "$hidden older rows hidden (--all)"
 }
 
 # A live seat the box's window report names keeps a live row (SPL-7785). The

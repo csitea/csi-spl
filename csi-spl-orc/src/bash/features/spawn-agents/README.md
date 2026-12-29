@@ -489,7 +489,11 @@ a clean worktree reads free. A worktree with no pane stays `done`: it is kept
 Only the box of that pane sees this: another box has just the hub rows, so its
 `--check` still says `free`.
 
-#### 3.11.1 Read it (live lanes; `--all` adds done, `--json` for scripts)
+#### 3.11.1 Read it (live lanes; `--done` adds the finished ones, `--all` every row, `--json` for scripts)
+
+The default is every live row, however old it is; only `done` and `gone` rows
+leave it. A lane that ended minutes ago still shows, `src window`, until its
+window closes: the default read has no done row to tell; `--done` has.
 
 ```bash
 bash scripts/lane-map.sh
@@ -514,7 +518,7 @@ bash scripts/lane-map.sh done --agent c-007
 ```
 
 The same reads and writes as run actions: `./run -a do_spl_lane_map`
-(`LANE_CHECK`, `LANE_AGENT`, `LANE_ALL`, `LANE_FORMAT`) and `./run -a
+(`LANE_CHECK`, `LANE_AGENT`, `LANE_DONE`, `LANE_ALL`, `LANE_FORMAT`) and `./run -a
 do_spl_lane_put` (`LANE_AGENT`, `LANE_STATE`, ...). Test:
 `csi-spl-orc/src/bash/tests/lane-map.tst.sh` (two simulated machines).
 

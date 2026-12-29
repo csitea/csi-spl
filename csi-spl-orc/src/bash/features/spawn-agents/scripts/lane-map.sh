@@ -6,10 +6,10 @@
 # which sees this machine's lanes only.
 #
 # Usage:
-#   lane-map.sh [list] [--check <path,...>] [--agent <ID>] [--json] [--all]
-#       print the live lanes younger than 2 h, and every older one its box's
-#       windows name (<ID>@<box>, state, age, repo, branch, topic, files, scope,
-#       src); --all: every row, done and gone ones too. NOT the list of all
+#   lane-map.sh [list] [--check <path,...>] [--agent <ID>] [--json] [--done|--all]
+#       print every live lane, however old (<ID>@<box>, state, age, repo,
+#       branch, topic, files, scope, src); --done: the done ones too; --all:
+#       every row, gone ones and leftover worktrees too. NOT the list of all
 #       running agents: that is `./run -a do_spl_live_agents` (SPL-9519);
 #       --check prints ONLY `free` (exit 0), or `<path> owned by <ID>@<box>
 #       <branch>` per overlap (exit 3; an empty row's worktree edits count),
@@ -66,6 +66,7 @@ while [ $# -gt 0 ]; do
     --origin-issue) vars+=("LANE_ORIGIN_ISSUE=${2:-}"); shift 2 ;;
     --topics) vars+=("LANE_ARCHIVED_TOPICS=${2:-}"); shift 2 ;;
     --json)   vars+=("LANE_FORMAT=json"); shift ;;
+    --done)   vars+=("LANE_DONE=1"); shift ;;
     --all)    vars+=("LANE_ALL=1"); shift ;;
     *) echo "lane-map.sh: unknown argument '$1'" >&2; usage ;;
   esac

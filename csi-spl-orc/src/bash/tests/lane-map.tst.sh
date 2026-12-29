@@ -13,15 +13,14 @@
 #      own lane do not. The table form prints ONLY the verdict: `free`, or
 #      `<path> owned by <ID>@<box> <branch>` per overlap, never the map
 #   4. a lane spawned before the map existed (local worktree, no hub row)
-#      shows with LANE_ALL=1, src local; the default map hides it (no age)
-#      behind the `N older rows hidden (--all)` footer
-#   4b. the default map hides rows 2 h old or older; LANE_ALL=1 prints every
-#      row, the same table as before the hiding
-#   4c. a live role seat (c-001, c-002, c-003) stays in the default view past
-#      2 h, including when the same id has a row on two boxes; a non-seat
-#      of that age stays hidden
+#      shows, src local, by default too (tmux unreadable: unsure is not hidden)
+#   4b. SPL-9838: the default map shows every live row, however old, and no
+#      footer; LANE_ALL=1 prints every row
+#   4c. role seats and plain lanes days old, one id on two boxes: all shown,
+#      by lane-map.sh too
 #   5. exit-clean: done keeps the row's fields; the default map hides it,
-#      LANE_ALL=1 shows it, and it no longer collides
+#      LANE_DONE=1 (lane-map.sh --done) and LANE_ALL=1 show it, and it no
+#      longer collides
 #   6. the hub down: WARN, the map falls back to this machine's worktrees,
 #      a put is exit 2
 #   7. json output carries fleet, hub state and the rows
@@ -275,18 +274,18 @@ lane pc c-930 old-lane
 out="$(on pc do_spl_lane_map "${F[@]}" LANE_ALL=1)"
 grep -E '^c-930@box-desk .* local$' <<<"$out" >/dev/null && pass "a worktree with no hub row shows with LANE_ALL=1, src local" || fail "local-only lane: $out"
 out="$(on pc do_spl_lane_map "${F[@]}")"
-[[ "$out" != *c-930* && "$out" == *c-101@sat* && "$(tail -1 <<<"$out")" == "1 older rows hidden (--all)" ]] &&
-  pass "the default map hides a row with no age while the hub answers, footer '1 older rows hidden (--all)'" || fail "no-age row hidden: $out"
+[[ "$out" == *c-930@box-desk* && "$out" == *c-101@sat* && "$out" != *hidden* ]] &&
+  pass "the default map shows it too, no age and tmux unreadable" || fail "no-age row: $out"
 out="$(on sat do_spl_lane_map "${F[@]}")"
 [[ "$out" != *c-930* ]] && pass "...and only on its own machine until it is written" || fail "sat sees an unwritten lane"
 
-# 4b. age: a row 2 h old or older is hidden by default, LANE_ALL=1 prints it
+# 4b. age: a live row is shown however old it is (SPL-9838), no window names it
 cp "$T/hub/main.json" "$T/hub/main.json.keep"
 jq -c '.lanes |= map(if .agent_id == "c-101" then .age_s = 7200 elif .agent_id == "c-920" then .age_s = 7199 else . end)' \
   "$T/hub/main.json.keep" >"$T/hub/main.json"
 out="$(on sat do_spl_lane_map "${F[@]}")"
-[[ "$out" == *c-920@box-desk* && "$out" != *c-101@sat* && "$(tail -1 <<<"$out")" == "1 older rows hidden (--all)" ]] &&
-  pass "the default map shows a 1h59m row, hides a 2h one, footer counts it" || fail "age hiding: $out"
+[[ "$out" == *c-920@box-desk* && "$out" == *c-101@sat* && "$out" != *hidden* ]] &&
+  pass "the default map shows a 1h59m row and a 2h one, no footer" || fail "age hiding: $out"
 all="$(on sat do_spl_lane_map "${F[@]}" LANE_ALL=1)"
 [[ "$(grep -c '^BOX ' <<<"$all")" == 2 ]] && pass "the map opens with one BOX load line per box" || fail "BOX header: $all"
 all="$(grep -v '^BOX ' <<<"$all")"
@@ -295,9 +294,8 @@ want="$(on sat 'spl_lane_init; spl_lane_table "$(spl_lane_merge "$(spl_lane_hub 
   pass "LANE_ALL=1 prints every row, the whole table with no footer" || fail "LANE_ALL table: $all /// $want"
 mv "$T/hub/main.json.keep" "$T/hub/main.json"
 
-# 4c. role seats: a live bare id c-001, c-002 or c-003 is always shown, even
-# when age_s >= LANE_RECENT_S (7200). The same id on two boxes is two rows.
-# A non-seat of that age stays hidden. The hub file is restored afterwards.
+# 4c. old live rows, seats and a plain lane; the same id on two boxes is two
+# rows. The hub file is restored afterwards.
 cp "$T/hub/main.json" "$T/hub/main.json.keep"
 jq -c '.lanes += [
     {agent_id:"c-002", agent_box:"sat", repo:"csi-spl", branch:"b", scope:"", files:[], topic:"", state:"live", age_s:21600},
@@ -306,9 +304,8 @@ jq -c '.lanes += [
     {agent_id:"c-002", agent_box:"box-desk", repo:"csi-spl", branch:"b", scope:"", files:[], topic:"", state:"live", age_s:21600}
   ]' "$T/hub/main.json.keep" >"$T/hub/main.json"
 out="$(on sat do_spl_lane_map "${F[@]}")"
-[[ "$out" == *c-002@sat* && "$out" == *c-003@sat* && "$out" != *c-900@sat* && "$(tail -1 <<<"$out")" == "1 older rows hidden (--all)" ]] &&
-  pass "role seats: default view shows c-002@sat and c-003@sat, hides c-900@sat" ||
-  fail "role seats must be shown even when old; run the test with -v to see the map"
+[[ "$out" == *c-002@sat* && "$out" == *c-003@sat* && "$out" == *c-900@sat* && "$out" != *hidden* ]] &&
+  pass "old rows: the default view shows the seats c-002@sat, c-003@sat and the 6 h old lane c-900@sat" || fail "old live rows: $out"
 [[ "$out" == *c-002@sat* && "$out" == *c-002@box-desk* ]] &&
   pass "role seats: c-002 on sat and c-002 on box-desk are both in the default view" ||
   fail "two-box role seat: default view dropped one box: $out"
@@ -324,6 +321,20 @@ out="$(on sat do_spl_lane_map "${F[@]}")"
 [[ "$out" != *c-920@* ]] && pass "the default map hides a done lane" || fail "done shown: $out"
 out="$(on sat do_spl_lane_map "${F[@]}" LANE_ALL=1)"
 grep -E '^c-920@box-desk +done' <<<"$out" >/dev/null && pass "LANE_ALL=1 shows it" || fail "LANE_ALL: $out"
+# --done adds the done rows to the default ones: old live, new live, done
+cp "$T/hub/main.json" "$T/hub/main.json.keep"
+jq -c '.lanes += [{agent_id:"c-900", agent_box:"sat", repo:"csi-spl", branch:"b", scope:"", files:[], topic:"", state:"live", age_s:864000}]' \
+  "$T/hub/main.json.keep" >"$T/hub/main.json"
+lm_ids() { on sat "bash '$PROJ_ROOT/src/bash/features/spawn-agents/scripts/lane-map.sh' $1" "${F[@]}" LANE_MAP_ORC="$T/orc-ids" 2>/dev/null | awk '$2 ~ /^(live|done)$/ { print $1, $2 }' | sort | paste -sd,; }
+mkdir -p "$T/orc-ids"
+printf '#!/usr/bin/env bash\nset -uo pipefail\ndo_log() { :; }\nsource "%s/src/bash/run/spl-lane-map.func.sh"\n"$2"\n' "$PROJ_ROOT" >"$T/orc-ids/run"
+chmod +x "$T/orc-ids/run"
+dflt="$(lm_ids "")" dn="$(lm_ids --done)"
+[[ "$dflt" == *"c-101@sat live"* && "$dflt" == *"c-900@sat live"* && "$dflt" != *" done"* ]] &&
+  pass "lane-map.sh: the default shows the new and the 10 days old live row, no done one" || fail "default rows: $dflt"
+[[ "$(tr ',' '\n' <<<"$dn" | grep ' live$' | paste -sd,)" == "$dflt" && "$dn" == *"c-920@box-desk done"* ]] &&
+  pass "lane-map.sh --done: the same live rows and the done one" || fail "--done rows: $dn /// $dflt"
+mv "$T/hub/main.json.keep" "$T/hub/main.json"
 out="$(on sat 'LANE_CHECK=csi-spl-doc/specs/058-multi-machine-fleet/ do_spl_lane_map' "${F[@]}" LANE_AGENT=c-102)"; rc=$?
 [[ $rc -eq 0 ]] && pass "a done lane no longer collides" || fail "done collides (rc=$rc): $out"
 
@@ -961,6 +972,9 @@ grep -qx -- '--fleet dn --state live' "$T/hub/calls" && pass "the map's hub read
 on pc do_spl_lane_map "${D[@]}" LANE_ALL=1 >/dev/null
 grep -qx -- '--fleet dn' "$T/hub/calls" && ! grep -q -- '--state' "$T/hub/calls" &&
   pass "LANE_ALL=1 reads every row: no --state" || fail "all read: $(cat "$T/hub/calls")"
+: >"$T/hub/calls"
+on pc do_spl_lane_map "${D[@]}" LANE_DONE=1 >/dev/null
+grep -qx -- '--fleet dn' "$T/hub/calls" && pass "LANE_DONE=1 reads every row: no --state" || fail "done read: $(cat "$T/hub/calls")"
 out="$(on pc 'LANE_FORMAT=json do_spl_lane_map' "${D[@]}" LANE_PANES_CMD="cat $T/panes-d" | tail -1 |
   jq -c '[.lanes[] | select(.agent_id == "c-741" or .agent_id == "c-743") | "\(.agent_id) \(.state) \(.src)"]')"
 [[ "$out" == '["c-741 live local"]' ]] &&
@@ -979,6 +993,8 @@ out="$(on pc 'LANE_FORMAT=json do_spl_lane_map' "${D[@]}" LANE_PANES_CMD="cat $T
 [[ "$out" == '[]' ]] && pass "known limit: the live map drops a no-row worktree whose pane is dead" || fail "no row, dead pane, live read: $out"
 out="$(dn_row c-751 LANE_PANES_CMD="cat $T/panes-n")"
 [[ "$out" == '["box-desk live local"]' ]] && pass "control: LANE_ALL=1 shows it, src local" || fail "no row, dead pane, every row: $out"
+out="$(on pc 'LANE_FORMAT=json LANE_DONE=1 do_spl_lane_map' "${D[@]}" LANE_PANES_CMD="cat $T/panes-n" | tail -1 | jq -c '[any(.lanes[]; .agent_id == "c-751"), any(.lanes[]; .state == "done")]')"
+[[ "$out" == '[false,true]' ]] && pass "LANE_DONE=1 leaves it out as the default does, and lists done rows" || fail "no row, dead pane, LANE_DONE: $out"
 out="$(dchk pc n/no-row.txt "cat $T/panes-n")"; rc=$?
 out2="$(dchk pc n/no-row.txt "cat $T/panes-n" LANE_ALL=1)"; rc2=$?
 # the live read also names c-745 (live pane, its done row not read: SPL-7785);

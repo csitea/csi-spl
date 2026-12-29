@@ -221,7 +221,8 @@ answer against a 4 s cut per try, on a box whose link has slow moments.
   it; any other state is `bad_frame`. With no `--state` a list reads every
   row, as before. A hub before this ignores the object and answers every row.
 - The map's read (`spl_lane_hub_read`, `csi-spl-orc/src/bash/run/spl-lane-map.func.sh`)
-  passes `--state live`; `LANE_ALL=1` reads every row. Callers that pass
+  passes `--state live`; `LANE_ALL=1` and `LANE_DONE=1` (`lane-map.sh --done`,
+  SPL-9838: the live rows and the done ones) read every row. Callers that pass
   `LANE_ALL=1` (the review cron's read, `_spl_review_go_lanes` and its
   fallback; the spawn share; the epic stall check) read as before: a
   reviewer that ended has a done row only (R7 W1).

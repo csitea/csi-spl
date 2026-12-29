@@ -52,7 +52,7 @@ Conventions on this page:
 | the raw inbox | `$SPOOL recv --as c-001` (list again right before any `--ack`: it archives everything in the inbox) |
 | a topic, oldest first | `$SPOOL tail --task <task id>` |
 | the leases | `cat /var/spool-hub/dispatch/lease.orch`; `LEASE_CMD=show ./run -a do_spl_dispatch_lease`; history in `/var/spool-hub/dispatch/lease.log` |
-| every live lane, every box | `bash $SA/lane-map.sh` (or `./run -a do_spl_lane_map`) |
+| every live lane, every box | `bash $SA/lane-map.sh` (or `./run -a do_spl_lane_map`): every live row, however old; `--done` adds the finished ones, `--all` prints every row |
 | who owns a path | `bash $SA/lane-map.sh --check <path,...> --agent c-001` (exit 3 = owned, exit 4 = unknown lanes: ask them, exit 5 = `LOCAL-ONLY`: the hub did not answer 3 tries in 24 s, other machines unread, not free; ONE #alerts note per box per outage, edited to Cleared when the hub answers; a DNS or no-route error reads `<box> offline`, not the hub) |
 | live agent windows (ceiling 40) | the count command in the global rule `20-spawn-an-agent.md` |
 | dispatcher seats and gaps | `./run -a do_spl_dispatch_check` |
@@ -101,8 +101,8 @@ our answer that we would build the full list by hand: "Is not enough. Codify
 this list creation" (msg 6769a975). On 2026-12-25 a pause order to all agents
 missed 17 seats on one box: the short `lane-map.sh` table hid 24 of that box's
 29 rows behind its footer `N older rows hidden (--all)`, and the sender read it
-as the fleet. The short table now keeps every row its box's windows name; the
-list of all agents is `do_spl_live_agents`, and an order to them is
+as the fleet. The short table now shows every live row, however old, and has no
+such footer (SPL-9838); the list of all agents is `do_spl_live_agents`, and an order to them is
 `do_spl_live_order`, with its waves: on the same day waking 17 seats at once
 took one box's load to 47.
 

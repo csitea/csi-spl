@@ -7,11 +7,9 @@
 #          table, on three simulated boxes (pc here, sat and deb through the
 #          hub stub), a fake /proc and a stubbed tmux. No real agent is
 #          contacted: the sends and answers are stubs, the hub a file.
-#   1. the short lane map never hides a LIVE row: a 3 h old row whose box's
-#      window reading (its BOX-0 live=) names it is shown without --all (RED
-#      on the map before SPL-9519: hidden behind the footer, the deb case);
-#      an old row its box no longer names still hides; an old row on a box
-#      with no window reading is named in one line before the footer
+#   1. the default lane map never hides a LIVE row (SPL-9519, SPL-9838): 3 h
+#      old rows are shown without --all, whether their box's window reading
+#      names them, no longer names them, or is missing
 #   2. the process reading: a vendor CLI by --name (claude), one behind a node
 #      loader (qwen) or plain (codex) by its SPOOL_AGENT_ID; a shell child
 #      with an id, a non-vendor process, a bad id are not agents; the BOX-0 tokens pn= /
@@ -121,9 +119,8 @@ on() {
 out="$(on do_spl_lane_map 2>/dev/null)"
 grep -qE '^c-101@sat +live' <<<"$out" && pass "a 3 h old live row its box's windows name is shown without --all (the deb case)" ||
   fail "the old live row c-101@sat is hidden: $out"
-[[ "$out" != *c-102@sat* ]] && pass "an old row its box no longer names still hides" || fail "c-102@sat shown: $out"
-[[ "$(tail -1 <<<"$out")" == "2 older rows hidden (--all)" && "$(tail -2 <<<"$out" | sed -n 1p)" == "1 of them on deb, with no window reading: they may be live (do_spl_live_agents)" ]] &&
-  pass "the footer counts 2 hidden rows, and one line before it names deb, which has no window reading" || fail "footer: $(tail -3 <<<"$out")"
+[[ "$out" == *c-102@sat* && "$out" == *c-202@deb* && "$out" != *hidden* ]] &&
+  pass "so are an old live row its box no longer names and one on a box with no window reading, no footer" || fail "old live rows: $out"
 all="$(on do_spl_lane_map LANE_ALL=1 2>/dev/null)"
 [[ "$all" == *c-102@sat* && "$all" == *c-202@deb* && "$all" != *"rows hidden"* ]] && pass "--all still prints every row, no footer" || fail "--all: $all"
 

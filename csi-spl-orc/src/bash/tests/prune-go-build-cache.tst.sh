@@ -273,14 +273,17 @@ cp "$PROJ_ROOT/src/bash/scripts/prune-go-build-cache-cron.sh" "$SH/csi-spl-orc/s
 cp "$PROJ_ROOT/lib/bash/funcs/spl-run-paths.func.sh" "$SH/csi-spl-orc/lib/bash/funcs/"
 printf '#!/usr/bin/env bash\nprintf "DRY_RUN=%%s GATE=%%s LOCK=%%s args=%%s\\n" "${DRY_RUN:-}" "${GO_CACHE_GATE:-}" "${GO_CACHE_LOCK_FILE:-}" "$*" >>"%s/calls"\nexit "${RUN_RC:-0}"\n' "$T" >"$SH/csi-spl-orc/run"
 chmod +x "$SH/csi-spl-orc/run" "$SH/csi-spl-orc/src/bash/scripts/prune-go-build-cache-cron.sh"
+# the second call of a tick (SPL-9839): the checkout's own programs
+builds="DRY_RUN=0 GATE= LOCK= args=-a do_spl_box_programs_build"
 out="$(GO_CACHE_LOG_DIR="$T/log" bash "$SH/csi-spl-orc/src/bash/scripts/prune-go-build-cache-cron.sh" 2>&1)"; rc=$?
-[[ $rc -eq 0 && "$(cat "$T/calls")" == "DRY_RUN=0 GATE=1 LOCK=$T/log/prune.lock args=-a do_prune_go_build_cache" ]] &&
-  pass "the cron script runs the prune with DRY_RUN=0 and the gate on" ||
+[[ $rc -eq 0 && "$(cat "$T/calls")" == "DRY_RUN=0 GATE=1 LOCK=$T/log/prune.lock args=-a do_prune_go_build_cache"$'\n'"$builds" ]] &&
+  pass "the cron script runs the prune with DRY_RUN=0 and the gate on, then the program build" ||
   fail "cron run (rc=$rc): $out / $(cat "$T/calls" 2>&1)"
 : >"$T/calls"
 out="$(RUN_RC=1 GO_CACHE_LOG_DIR="$T/log" bash "$SH/csi-spl-orc/src/bash/scripts/prune-go-build-cache-cron.sh" 2>&1)"; rc=$?
 [[ $rc -eq 1 && "$out" == *'FAIL go build cache prune rc=1'* ]] &&
-  pass "a failed prune: exit 1, one FAIL line" ||
+  grep -qxF "$builds" "$T/calls" &&
+  pass "a failed prune: exit 1, one FAIL line, the program build still runs" ||
   fail "cron fail (rc=$rc): $out"
 WT="$T/csi-spl-wt/g-9"; mkdir -p "$WT"
 cp -a "$SH/csi-spl-orc" "$WT/"
@@ -766,7 +769,7 @@ out="$(env -u GO_CACHE_LOCK_FILE PATH="$T/noflock:$PATH" PROJ_PATH="$PROJ_ROOT" 
 # $SPL_VAR_APP_DIR/go-cache-prune/prune.lock (the stub run only records it).
 : >"$T/calls"
 out="$(env -u GO_CACHE_LOG_DIR SPL_VAR_APP_DIR="$T/var" bash "$SH/csi-spl-orc/src/bash/scripts/prune-go-build-cache-cron.sh" 2>&1)"; rc=$?
-[[ $rc -eq 0 && "$(cat "$T/calls")" == "DRY_RUN=0 GATE=1 LOCK=$T/var/go-cache-prune/prune.lock args=-a do_prune_go_build_cache" ]] &&
+[[ $rc -eq 0 && "$(head -n 1 "$T/calls")" == "DRY_RUN=0 GATE=1 LOCK=$T/var/go-cache-prune/prune.lock args=-a do_prune_go_build_cache" ]] &&
   pass "12. the cron script with no GO_CACHE_LOG_DIR: LOCK=\$SPL_VAR_APP_DIR/go-cache-prune/prune.lock" ||
   fail "12. cron default lock (rc=$rc): $out / $(cat "$T/calls" 2>&1)"
 

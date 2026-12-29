@@ -25,6 +25,8 @@
 #      sibling and the crontab's self-updating checkouts, each once, in both
 #      line forms: the new `cd <dir> && d="$(git rev-parse ...)" && flock`
 #      (SPL-8698) and the old `cd <dir> && flock`
+#  17. SPL-9839: a failure mark of do_spl_box_programs_build -> DRIFT, one
+#      `WARN program <why>` line, exit 1; red control: no mark -> OK
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -75,7 +77,7 @@ export FAKE_DIR="$T" FAKE_LOG="$T/fake.log" SEND_LOG="$T/send.log"
 run_check() { # [VAR=val ...]
   env BOX_OS_CHECK_IAC="$T/iac" BOX_OS_CHECK_ORC="$T/orc" BOX_OS_CHECK_STATE_DIR="$STATE" \
     BOX_OS_CHECK_SEND_CMD="$T/send" BOX_OS_CHECK_ALERT_FROM=c-001 SPOOL_ROOT="$T/spool" SPOOL_DESK_BOX=testbox \
-    BOX_OS_CHECK_GIT_TREES="$T/full" PROJ_PATH="$UTL_ROOT" "$@" bash -c 'source "$1"; do_box_os_daily_check' _ "$FUNC_SH" 2>&1
+    BOX_OS_CHECK_GIT_TREES="$T/full" BOX_OS_CHECK_PROGRAMS_DIR="$T/programs" PROJ_PATH="$UTL_ROOT" "$@" bash -c 'source "$1"; do_box_os_daily_check' _ "$FUNC_SH" 2>&1
 }
 sends() { [[ -f "$SEND_LOG" ]] && grep -c '^SEND ' "$SEND_LOG" || echo 0; }
 
@@ -190,5 +192,16 @@ grep -qx "$T/dcnew" <<<"$got" && pass "16. a new-form line (cd && d=... && flock
 grep -qx "$T/dc" <<<"$got" && pass "16. an old-form line (cd && flock) is among the trees" || fail "16. old-form tree $T/dc missing: [$got]"
 got="$(BOX_OS_CHECK_GIT_TREES='' PATH="$T/bin:$PATH" bash -c 'source "$1"; box_os_check_git_trees "$2"' _ "$FUNC_SH" "$T/full")"
 [[ -z "$got" ]] && pass "16. set empty: no tree" || fail "16. empty: [$got]"
+
+# 17. SPL-9839: a program build that failed is a finding until it works again
+rm -f "$STAMP"; set_drift 0 "$OKD"; set_seat pass pass 0; mkdir -p "$T/programs"
+out="$(run_check DRY_RUN=1)"; rc=$?
+[[ "$rc" == 0 ]] && grep -q 'box-os OK .* build_fail=0$' <<<"$out" \
+  && pass "17. red control: no failure mark -> OK, build_fail=0" || fail "17. no mark (rc $rc: $out)"
+printf '%s\n' 1700000000 'ab cd' 'the build of spool failed in /x' >"$T/programs/spool.x.failed"
+out="$(run_check DRY_RUN=1)"; rc=$?
+[[ "$rc" == 1 ]] && grep -q 'box-os DRIFT .* build_fail=1$' <<<"$out" \
+  && [[ "$(grep -cx 'WARN program the build of spool failed in /x' <<<"$out")" == 1 ]] \
+  && pass "17. a failure mark -> DRIFT, one WARN program line" || fail "17. mark (rc $rc: $out)"
 echo "box-os-daily-check: ${fails} failure(s)"
 [[ "$fails" -eq 0 ]]

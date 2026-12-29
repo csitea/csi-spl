@@ -9,13 +9,15 @@
 # @description tree of the box must be a full clone; `git rev-parse
 # @description --is-shallow-repository` printing true is a `WARN shallow <path>`
 # @description finding (on a shallow clone every is-ancestor / landed? /
-# @description rev-list count past the boundary is wrong). It prints one
-# @description summary line:
-# @description   box-os <STATE> drift=<n> seat_fail=<n> errors=<n> shallow=<n>
-# @description   OK     the baseline matches, every seat check passes and no
-# @description          tree is shallow
-# @description   DRIFT  a drift / missing line, a failing seat check or a
-# @description          shallow tree
+# @description rev-list count past the boundary is wrong). A fourth reads the
+# @description failure marks of do_spl_box_programs_build (SPL-9839): each is a
+# @description `WARN program <why>` finding until that program builds again.
+# @description It prints one summary line:
+# @description   box-os <STATE> drift=<n> seat_fail=<n> errors=<n> shallow=<n> build_fail=<n>
+# @description   OK     the baseline matches, every seat check passes, no
+# @description          tree is shallow and no program build failed
+# @description   DRIFT  a drift / missing line, a failing seat check, a
+# @description          shallow tree or a failed program build
 # @description   ERROR  a check could not run (no BOX_CLASS, a check's
 # @description          rc outside its contract): the box was not measured
 # @description followed by one line per finding (`drift ...`, `missing ...`,
@@ -34,6 +36,8 @@
 # @param   git common dir), its <shared>-desk-cron sibling when it exists, and
 # @param   every `cd <dir> && [d=... &&] flock ... desk-cron-checkout.lock` tree of the
 # @param   running user's crontab; set empty: the step reads none
+# @param BOX_OS_CHECK_PROGRAMS_DIR (optional) - the marks' dir, default
+# @param   $SPL_VAR_APP_DIR/box-programs (spl_run_paths)
 # @param BOX_OS_CHECK_TIMEOUT (optional) - seconds per check, default 120
 # @param BOX_OS_CHECK_STATE_DIR (optional) - default <SPL_STATE_DIR or
 # @param   $HOME/.local/state/csi-spl>/box-os-check
@@ -54,17 +58,18 @@ type do_log &>/dev/null || do_log() { echo "$*"; }
 declare -F spl_box_name >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-orc/lib/bash/funcs/spl-desk-box.func.sh"
 
 do_box_os_daily_check() {
-  local dry="${DRY_RUN:-1}" repo state n_drift=0 n_seat=0 n_err=0 n_shallow=0
+  local dry="${DRY_RUN:-1}" repo state n_drift=0 n_seat=0 n_err=0 n_shallow=0 n_build=0
   local -a found=()
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 2; }
   repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
   box_os_check_drift "${BOX_OS_CHECK_IAC:-$repo/csi-spl-iac}"
   box_os_check_seat "${BOX_OS_CHECK_ORC:-$repo/csi-spl-orc}"
   box_os_check_shallow "$repo"
+  box_os_check_programs
   state=OK
-  ((n_drift + n_seat + n_shallow)) && state=DRIFT
+  ((n_drift + n_seat + n_shallow + n_build)) && state=DRIFT
   ((n_err)) && state=ERROR
-  printf 'box-os %s drift=%s seat_fail=%s errors=%s shallow=%s\n' "$state" "$n_drift" "$n_seat" "$n_err" "$n_shallow"
+  printf 'box-os %s drift=%s seat_fail=%s errors=%s shallow=%s build_fail=%s\n' "$state" "$n_drift" "$n_seat" "$n_err" "$n_shallow" "$n_build"
   ((${#found[@]})) && printf '%s\n' "${found[@]}"
   if [[ "$state" == OK ]]; then
     [[ "$dry" == 0 ]] && rm -f "$(box_os_check_dir)/last-alert.stamp" 2>/dev/null
@@ -126,6 +131,21 @@ box_os_check_shallow() {
       *) found+=("error shallow check: git cannot read $t"); n_err=$((n_err + 1)) ;;
     esac
   done < <(box_os_check_git_trees "$1")
+  return 0
+}
+
+# box_os_check_programs - SPL-9839: a `WARN program <why>` finding per failure
+# mark of do_spl_box_programs_build (line 3 of the mark, no time in it, so the
+# note is not repeated each day); a build that works removes its mark
+box_os_check_programs() {
+  local dir="${BOX_OS_CHECK_PROGRAMS_DIR:-}" f why
+  declare -F spl_var_app_subdir >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-orc/lib/bash/funcs/spl-run-paths.func.sh"
+  [[ -n "$dir" ]] || spl_var_app_subdir dir box-programs || return 0
+  for f in "$dir"/*.failed; do
+    [[ -f "$f" ]] || continue
+    why="$(sed -n 3p "$f" 2>/dev/null)"
+    found+=("WARN program ${why:-$f cannot be read}"); n_build=$((n_build + 1))
+  done
   return 0
 }
 

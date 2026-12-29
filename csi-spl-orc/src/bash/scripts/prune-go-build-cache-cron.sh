@@ -11,6 +11,12 @@
 # filesystem. cron.out gets one CACHE line per cache and a WARN for any user
 # whose cache cannot be read, after one timestamped START line per run.
 #
+# After the prune, whatever its result, the same tick builds the two programs
+# of this checkout that git does not carry, when their sources changed
+# (do_spl_box_programs_build, SPL-9839): this line runs from the checkout that
+# git alone moves, and a long build here delays only the next prune. Its lines
+# go to the same cron.out; it never changes the exit code.
+#
 #   prune-go-build-cache-cron.sh
 #
 # Exit: 0 pruned or nothing to do, 1 the prune failed, 2 a refusal.
@@ -39,4 +45,5 @@ mkdir -p "$lockdir" 2>/dev/null || true
 say "START go build cache prune pid=$$"
 ( cd "$ORC" && DRY_RUN=0 GO_CACHE_GATE=1 GO_CACHE_LOCK_FILE="$lockdir/prune.lock" ./run -a do_prune_go_build_cache )
 rc=$?
+( cd "$ORC" && DRY_RUN=0 ./run -a do_spl_box_programs_build ) || say "WARN the build of the checkout's programs could not run"
 [ "$rc" = 0 ] || { say "FAIL go build cache prune rc=$rc"; exit 1; }

@@ -1,5 +1,14 @@
 # 125 Netvisor integration: test company first, then production
 
+Version v0.6 (2026-12-30, `SPL-10153`): agents WRITE to Netvisor for two
+things only: they enter purchase invoices and prepare payments (section
+13). The owner (`HUM-10`, `csitea` topic `cbae4271`, poll `4193e135`,
+answer `msg:23761980`): "Направете записа и през API, с таксата за всяка
+фактура" ("make the entry through the API too, with the fee per
+invoice"). It replaces the read-only answer of 2026-10-16 (D5, section
+1.5) for purchase invoices and payments, nothing else. A person still
+approves each invoice and confirms each payment in Netvisor.
+
 Version v0.5 (2026-12-21, `SPL-8827`): every agent of the `csitea`
 workspace reads the figures. The owner (`HUM-10`, `csitea` topic
 `2405a5ac`): "no no all of the agents should be able to see everything"
@@ -941,3 +950,120 @@ first creation, on prd, was by hand on the owner's order (`msg:097e37b8`:
 commit on the lane later one"); `0443` carries the same DDL, so on prd it
 changes no column or row and on dev it builds the table, plus the counting
 door's grant and policy, which the hand DDL lacked.
+
+## 13. Writing to Netvisor: purchase invoices in, payments prepared (v0.6, `SPL-10153`)
+
+Plan only: nothing in this section is built yet, and no Netvisor call was
+made to write it. The rows are W1..W10 ([tasks.md](tasks.md) section 9);
+the design per row is in [plan.md](plan.md) section 5.
+
+### 13.1 The owner's words, with their message ids
+
+| msg | where | the owner's words | what it decides |
+|---|---|---|---|
+| `msg:23761980` | `csitea` topic `cbae4271`, poll `4193e135`, answer B | "Направете записа и през API, с таксата за всяка фактура" ("make the entry through the API too, with the fee per invoice") | agents write purchase invoices and prepare payments through the API, and the fee per imported invoice is accepted; replaces D5 ("for now read-oly", section 1.5) for these two things only |
+| `msg:3acba3ee` | the same topic | "не върши механичната работа , казвай му какво да прави , той да си ги попълва и само накрая му ги одобрявай" ("don't do the mechanical work, tell it what to do, it fills them in, and only at the end you approve them") | the agent ENTERS; a person APPROVES |
+| `msg:f268fd30` | the same topic | "If the api function does not exist and CAN be coded in our api , spawn another discussion - a tecnical one , in the spool-hub channel of this workspace with the issues to create it" | the technical discussion `2cc8ded0` and one issue per row (13.6) |
+| `msg:6ce21860` | `csitea` topic `2cc8ded0` | "yes , add them and ad the end tell [`HUM-24`] how-to use the prompt to use those functions" | row W10, the last: a how-to for `HUM-24` |
+| `msg:9995129b` | the same topic | "and she should be able to call them ,but the api calls shuld happen only on the [main] box , aka if the [main] box is offline a msg tag to me , do not transfer the calls on the [satellite] box" | requirements R10..R13 |
+
+### 13.2 Scope
+
+In scope, and only this:
+1. **Enter a purchase invoice** (`purchaseinvoice.nv`), with its PDF, in
+   the status a person still has to approve.
+2. **Attach a PDF** to an invoice already in Netvisor
+   (`purchaseinvoiceattachment.nv`).
+3. **Name who checks and who approves** an entered invoice
+   (`purchaseinvoicecirculation.nv`), only if W3 shows an imported invoice
+   reaches no person's approval list by itself (13.5).
+4. **Prepare a payment** of an invoice a person has approved
+   (`payment.nv`): a bank transfer that waits in Netvisor until a person
+   confirms it.
+5. **Read whether a prepared payment still waits**
+   (`unprocessedoutgoingpayments.nv`).
+
+Out of scope: approving or posting an invoice by API
+(`purchaseinvoicepostingdata.nv`), confirming or sending a payment, any
+other write resource (`accounting.nv`, `eScan.nv`, `salesinvoice.nv`,
+vendors), and every read that sections 3 to 11 already cover.
+
+### 13.3 What exists today (read 2026-12-30)
+
+| what | state | evidence |
+|---|---|---|
+| The box fetcher | it is the private repository's `do_nvs_*` actions (`csitea/csi-int-nvs`, `csi-int-nvs-utl/src/bash/run/`), not a csi-spl action. The name `do_spl_netvisor_read` was only a planned name in [research.md](research.md) section 6 (option B, v1.2, commit `2b219b5184`) and was never built under it; the owner's code-location rule (section 1.1 item 4) put the Netvisor client in the private repository, so it is not, and never will be, on csi-spl's `master` | `git log --all -S do_spl_netvisor_read` in csi-spl -> research commits only; `csitea/csi-int-nvs` `origin/master` `1243997` holds `do_nvs_api_call`, `do_nvs_sync`, `do_nvs_cash_forecast`, `do_nvs_card_costs`, `do_nvs_private_cost` |
+| One write already exists | `do_nvs_private_cost` books one invoice paid with a private card as a trip expense (`tripexpense.nv`, `CSI-280`, `SPL-9832`): a dry run by default, a send only with `DRY_RUN=0` and the owner's go message id, a local 0600 record written BEFORE the send so the same invoice (seller + number) is never sent twice, a call lock, no figure on the console. W1 starts from it | `csi-int-nvs-utl/src/bash/run/nvs-private-cost.func.sh` header, `csitea/csi-int-nvs` `1243997` |
+| A box check | none: no action checks which box it runs on; only the key file's place keeps the calls on the main box (C6) | `git grep -n -i hostname -- csi-int-nvs-utl/src` in `csitea/csi-int-nvs` -> `run.sh` sets `HOST_NAME` only |
+| The write calls | none of the six resources of 13.2 is called by any code | the same repository, `git grep -n 'purchaseinvoice\.nv\|payment\.nv'` -> 0 lines in code |
+| Rights in the production company | allowed: `purchaseinvoicelist`, `getpurchaseinvoice`, `paymentlist`, `accountbalance`; **blocked**: `purchaseinvoice`, `purchaseinvoicepostingdata`, `purchaseinvoicecirculation`, `purchaseinvoiceattachment`, `payment`, `unprocessedoutgoingpayments`, `accounting`, `escan`. The integration-specific column was not read | an agent's read-only look at Netvisor's rights page, 2026-12-30 (`99348bb8`) |
+| The test company | the integration is registered there "with all API resource access rights switched on" (2026-11-03); the private actions take `--env test` | section 2.2; `csi-int-nvs-doc/netvisor-integration.md`. Whether that still holds for the write resources: **not checked** (no call made) |
+| Who is offline | the hub marks a box `offline` when its connection ends (`internal/hub/presence.go`); the spawn placer holds a lane hand-pinned to a box that cannot take it, with no fall-over (`spl-spawn-place.func.sh`, SPL-2088, SPL-9529) | `origin/master` `11f1597e73` |
+
+### 13.4 Requirements (each with its test)
+
+| # | requirement | the test that proves it (row) |
+|---|---|---|
+| R1 | **An agent enters, a person approves** (`msg:3acba3ee`): an invoice is entered only in the status a person still approves; the code never sends an approved or accepted status | a fixture whose status is approved: the request builder refuses, nothing is sent (W3) |
+| R2 | **A person confirms each payment**: the code only prepares a transfer; it never confirms or sends one, and it prepares one only for an invoice a person has approved | a fixture invoice still `open` in approval: the payment action refuses (W6) |
+| R3 | **No approve or posting right is asked for** unless a row shows why it is needed: `purchaseinvoicepostingdata` is in no row's rights list | the rights table of 13.5; review |
+| R4 | **The same invoice is never entered twice**: before an entry, Netvisor is read for the same supplier and invoice number, and the local record is checked; either hit refuses the entry | a fixture list holding the same supplier + number: refused before any POST (W2, W3) |
+| R5 | **A dry run is the default**: every write action builds its request and a summary and sends nothing unless `DRY_RUN=0` and the id of the asker's go message are given | no `DRY_RUN`: the stub transport counts 0 calls (W1) |
+| R6 | **Every write is logged without a key, an amount or a name** in any public place (console, log, spool post, issue, git): resource, status, request id and counts only; the request and the summary go to 0600 files on the main box | a planted amount in the log line: the log-hygiene test fails (W1) |
+| R7 | **Keys stay in the 0600 file on the main box** (C6); a write action refuses a settings file of any other mode | a 0644 test settings file: refused before any call (W1) |
+| R8 | **The test company first**: each write row is proven with `--env test`; `--env prd` only after the admin switched that row's right on (13.5) and the owner's go | the row's `--env test` proof (W3..W7) |
+| R9 | **The fee is counted**: each real entry's summary says that one imported invoice is charged (13.5) | the summary fixture (W3) |
+| R10 | **`HUM-24` may ask for every function, as `HUM-10` may** (`msg:9995129b`): a request from either is queued and run the same way; another person's is refused with a reason | two asks, from `HUM-10` and `HUM-24`, queue the same row; a third person's is refused (W8) |
+| R11 | **The calls run only on the main box**: every write action, and every read action W2 and W7 add, refuses on any other box before it reads the keys; no queue, placer or fall-over moves such a request to another box | **red test**: the action run with the box id of another box exits non-zero with 0 transport calls (W1); **red test**: a queued request pinned to the main box, main box offline, stays queued over N placer ticks and is launched nowhere else (W8) |
+| R12 | **Main box offline = one post that tags `HUM-10`**: when a request comes while the main box is offline, ONE post in the asker's discussion tags `HUM-10` and says the request waits; it runs when the main box is back, or not at all, never elsewhere. The post is sent by the spawn placer of the box that holds the dispatch lease (never the main box, which is down). Not checked: how soon the lease moves off a box that stops renewing it | **red test**: main box offline over N ticks -> exactly 1 post, from the placer of the other box; without the once-marker the test sees N posts and fails (W9) |
+| R13 | **After an outage a waiting request runs once, never twice**: the queue row is launched once, and the write action's local record refuses a second run of the same request id | replay the same request after the outage: the second run is refused and the transport counts 1 call in all (W1, W9) |
+
+### 13.5 Rights and fees
+
+**For the FIRST row in the order, W1: no right.** W1 builds the write gate
+and calls nothing in Netvisor. W2 reads only resources already allowed in
+production (`purchaseinvoicelist`, `getpurchaseinvoice`).
+
+**For the first row that writes, W3, the admin switches on ONE right**, on
+Netvisor's page "Rajapintaresurssien käyttöoikeudet" (Company menu > Access
+rights for interface resources): `purchaseinvoice` from blocked to
+"Sallittu" (allowed), in the company's column and in the integration's own
+column. That is the whole list for W3; nothing else is switched on before a
+later row needs it.
+
+| row | right switched on (the name on Netvisor's page) | when |
+|---|---|---|
+| W1, W2 | none | |
+| W3 | `purchaseinvoice` | before W3's first `--env prd` run |
+| W4 | `purchaseinvoiceattachment` | before W4's first `--env prd` run |
+| W5 | `purchaseinvoicecirculation` | only if W5 is needed (13.2 item 3) |
+| W6 | `payment` | before W6's first `--env prd` run |
+| W7 | `unprocessedoutgoingpayments` | before W7's first `--env prd` run |
+| never | `purchaseinvoicepostingdata`, `accounting`, `escan` | R3 |
+
+**The fee per invoice**: every purchase invoice imported with
+`purchaseinvoice.nv` is charged as an e-invoice transaction; the price list
+in force on 1.10.2026 has e-invoice reception at 0.87 to 0.34 € per invoice
+by monthly volume band, excl. VAT, and the vendor's API pricing page says
+the interface may be priced per transaction at the e-invoice price
+([research.md](research.md) section 2.1, sources S5, S22). The rate for this
+company's contract was not read. No fee was found for `payment.nv`,
+`purchaseinvoiceattachment.nv` or `purchaseinvoicecirculation.nv` (S5 lists
+fees on `accounting.nv` with attachment, `purchaseinvoice.nv` and
+`eScan.nv` only).
+
+**Not checked** (each needs a person in Netvisor, or a page not yet read):
+the API user's profile and rights; the integration-specific rights column;
+whether confirming an API payment in Netvisor needs a bank sign-in; whether
+`purchaseinvoicelist.nv` filters by invoice number (W2 compares in code if
+not); whether `payment.nv` links the transfer to the purchase invoice (W6
+records the link locally if not).
+
+### 13.6 Rows and their issues
+
+The rows, in order, are [tasks.md](tasks.md) section 9 (W1..W10), each one
+lane and one issue under epic `SPL-2400`, linked to the discussion
+`2cc8ded0`. Against the six issues first planned there: issue 1 is W1;
+issue 2 is cut in two, W2 (the duplicate check, a read) and W3 (the entry
+with its PDF); issues 3 to 6 are W4 to W7; W8 and W9 are new (R10 to R13);
+W10 is the how-to for `HUM-24`, last.

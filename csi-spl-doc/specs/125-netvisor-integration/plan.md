@@ -124,3 +124,135 @@ parallel with phase 1; they SHIP to the owner in this order.
   double-counts against spec 123 until the card is booked per line.
 - B9 before B11 would put the figures where agent seats read: B9's gate
   refuses any document not in `persons` mode.
+
+## 5. Writing to Netvisor (spec section 13, `SPL-10153`)
+
+Plan only, base `origin/master` `11f1597e73` and `csitea/csi-int-nvs`
+`origin/master` `1243997` (2026-12-30). W1..W7 and W10 live in the private
+repository `csitea/csi-int-nvs` (spec 1.1 item 4); W8 and W9 are csi-spl
+orchestration code and name no provider (spec 11, answer B): they speak of
+a box-only request, not of Netvisor. Kind `secret` for every row (finance
+data and keys): `claude` main, `grok` backup, never `agy`, `qwen` or
+`mistral` for code. Every row that reads the keys runs on the main box.
+
+### 5.1 W1, the write gate (no Netvisor call)
+
+One file `csi-int-nvs-utl/src/bash/run/nvs-write-gate.func.sh` that every
+write action calls first, taken from `do_nvs_private_cost` (it already has
+the dry run, the go id, the record written before the send and the call
+lock), so that action can move onto it later:
+1. **Box**: the settings file names the one box the calls may run on
+   (`NVS_WRITE_BOX`); this box's id (`SPOOL_DESK_BOX`, else the short host
+   name) must equal it, else exit 14 before the keys are read. An unset
+   `NVS_WRITE_BOX` refuses too (no default box).
+2. **Settings file mode** `0600`, else exit 11 (C6).
+3. **Dry run** unless `DRY_RUN=0`; a send also needs `NVS_REQ_MSG_ID`, the
+   id of the asker's go message (a uuid), and `NVS_REQ_BY`, a person in the
+   settings file's `NVS_WRITE_ASKERS` (`HUM-10`, `HUM-24`).
+4. **Run once**: a 0600 record per request id (the go message id), written
+   BEFORE the send; a second run of the same id refuses; a send with no
+   readable answer stays `unconfirmed` and refuses every rerun until a
+   person resolves it (the private-cost pattern).
+5. **The POST**: signed like the GETs, under the call lock; the answer to a
+   0600 file; the log line holds resource, Netvisor status, request id and
+   byte count only.
+
+Tests: a stub transport counts calls. Red controls: another box id -> 0
+calls and exit 14 (R11); `DRY_RUN` unset -> 0 calls (R5); the same request
+id twice -> 1 call (R13); 0644 settings -> 0 calls (R7); an amount planted
+in the log line -> the log-hygiene test fails (R6). What can break: the
+existing reads, if the shared signer changes; the gate adds a function and
+changes none.
+
+### 5.2 W2, the duplicate check (reads only)
+
+`do_nvs_purchase_invoice_find --supplier <business id> --number <invoice
+number>` reads `purchaseinvoicelist.nv` over the invoice-date window of the
+invoice (and `getpurchaseinvoice.nv` for each candidate when the list lacks
+the number) and answers `found:<netvisor key>` or `none`; the numbers it
+compares never reach the console. Runs under W1's box check (R11).
+Red control: a fixture list holding the same supplier and number answers
+`found`; drop the number compare and the test fails. Not checked: whether
+the list filters by invoice number (the docs read so far do not say).
+
+### 5.3 W3, enter a purchase invoice with its PDF
+
+`do_nvs_purchase_invoice --invoice-file <json> --pdf <file> --env
+test|prd` builds `purchaseinvoice.nv` XML in the status a person still
+approves (never approved or accepted, R1), with the PDF as its attachment,
+runs W2 first and refuses a hit (R4), and sends through W1. The summary
+(0600) names the fee: one imported invoice charged (R9). Proven on
+`--env test`; `--env prd` after `purchaseinvoice` is allowed (spec 13.5)
+and the owner's go. It also records, on the test company, whether the
+entered invoice reaches a person's approval list by itself: that decides
+W5. Red controls: approved status in the fixture -> refused; a W2 hit ->
+refused before the POST. What can break: a wrong invoice in the books, and
+the fee, both only on a real `DRY_RUN=0` send: risk high.
+
+### 5.4 W4, attach a PDF to an invoice already in Netvisor
+
+`purchaseinvoiceattachment.nv` for an invoice entered by hand or whose PDF
+came later; refuses an invoice key that W2 cannot read back, and a second
+attach of the same file to the same invoice (hash in the record). Red
+control: the same file twice -> 1 call.
+
+### 5.5 W5, who checks and who approves (only if needed)
+
+`purchaseinvoicecirculation.nv`, only if W3 showed that an imported invoice
+reaches no person's approval list; else W5 ends unbuilt with that reason.
+The checker and approver come from the settings file, never from the
+asker's text. Red control: a circulation naming an approver not in the
+settings file is refused.
+
+### 5.6 W6, prepare a payment
+
+`do_nvs_payment --invoice-key <key>` reads the invoice with
+`getpurchaseinvoice.nv`, refuses unless a person approved it (R2), builds
+`payment.nv` from the invoice's own payee data (never from the asker's
+text), and sends through W1, once per invoice (the record). The transfer
+then waits in Netvisor for a person to confirm it. Red controls: an invoice
+still open in approval -> refused; the same invoice twice -> 1 call. Risk
+high (money leaves when the person confirms). Not checked: whether
+confirming needs a bank sign-in, and whether `payment.nv` keeps the link to
+the invoice.
+
+### 5.7 W7, is a prepared payment still waiting
+
+`unprocessedoutgoingpayments.nv` read: per prepared payment of the record,
+waiting, done or error (`Status` 2 / 3, [research.md](research.md) 3.2),
+counts only on the console. Red control: a fixture with status 3 is
+reported as error.
+
+### 5.8 W8, box-only requests in the queue (csi-spl orc)
+
+A brief line `Box-only: <box>` (the box from the private settings, never a
+literal in csi-spl): `do_spl_spawn_enqueue` refuses such a row unless its
+slug is hand-pinned to that box (`hand-<box>-<slug>`, SPL-2088); the
+placer gives it no fall-over of any kind (overflow, review seat, vendor
+out) and holds it while the box cannot take it. An ask from `HUM-24` is
+queued as one from `HUM-10` (R10). Files: `spl-spawn-enqueue.func.sh`,
+`spl-spawn-place.func.sh` and their tests. Red test (R11): main box
+offline in the stub box pick over N ticks -> the row stays queued, 0
+launches; planting the fall-over launches it on the other box and the test
+fails. What can break: every hand-pinned row's placement; risk medium.
+
+### 5.9 W9, the offline post and the run once (csi-spl orc)
+
+When a `Box-only:` row holds because its box is offline, the placer of the
+box holding the dispatch lease posts ONE note in the ask's discussion that
+tags `HUM-10`: the request's short id, that it waits for its box, and that
+it runs there when the box is back, never elsewhere. A marker per row and
+outage keeps it to one post; the marker clears when the row launches. Red
+test (R12): offline over N ticks -> 1 post; without the marker -> N posts
+and the test fails. R13: the row is acked once at launch, and W1's record
+refuses a replay. Not checked: whether the other box's placer reads a row
+the dispatcher queued there while the main box is down (the expected path).
+
+### 5.10 W10, the how-to for `HUM-24` (last)
+
+After W1..W9 work: a short how-to in Bulgarian in `csi-int-nvs-doc`: what
+to write to the agent to enter a purchase invoice, attach its PDF and
+prepare a payment, with examples to copy, each one tried on the test
+company first; and what stays for a person: approve the invoice, confirm
+the payment. Its text passes `do_spl_lang_review_gct`. The dispatch holder
+posts it to `HUM-24`; no lane does.

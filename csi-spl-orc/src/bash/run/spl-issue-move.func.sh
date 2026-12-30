@@ -36,12 +36,14 @@
 # @param TO_TENANT (required) - the target workspace, e.g. csitea; needs a box-map row
 # @param FROM_TENANT (optional) - default the lease's LEASE_TENANT
 # @param FROM_DESK_AGENT (optional) - the FROM desk that reads and closes; default its map row's, else the lease's LEASE_MASTER
+# @param TO_EPIC (optional) - an epic key of the target workspace: every moved non-epic hangs under it, replacing its old epic link (that epic then need not move)
 # @param TO_DISCUSSION (optional) - the topic uuid the new issues link
 # @param ISSUE_MOVE_JOURNAL (optional) - default <spool root>/dispatch/issue-moves.tsv
 # @param DESK_BOX (optional) - the FROM desk's box, default this box's desk box
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @example ISSUE_KEY=SPL-2398,SPL-9903 TO_TENANT=csitea DRY_RUN=1 ./run -a do_spl_issue_move
+# @example ISSUE_KEY=SPL-9903,SPL-9924 TO_TENANT=csitea TO_EPIC=CSI-12 DRY_RUN=1 ./run -a do_spl_issue_move
 # @example ISSUE_KEY=SPL-9903 TO_TENANT=csitea DRY_RUN=0 ./run -a do_spl_issue_move
 #------------------------------------------------------------------------------
 do_spl_issue_move() {
@@ -52,7 +54,7 @@ do_spl_issue_move() {
   if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi
   SIM_DRY="$dry" SIM_ROOT="${SPOOL_ROOT:-/var/spool-hub}" SIM_PY="$PROJ_PATH/src/bash/scripts/issue-move.py"
   SIM_JOURNAL="${ISSUE_MOVE_JOURNAL:-$SIM_ROOT/dispatch/issue-moves.tsv}"
-  sim_sides || return 1
+  sim_sides && sim_to_epic_ok || return 1
   SIM_TMP="$(mktemp -d)" || return 1
   IFS=, read -r -a keys <<<"${ISSUE_KEY//[[:space:]]/}"
   for k in "${keys[@]}"; do

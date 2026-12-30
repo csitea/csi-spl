@@ -84,7 +84,7 @@ def cmd_desc(path, comments, src, note):
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     print(
         "Moved from workspace %s as %s on %s (do_spl_issue_move, SPL-10083). Created %s by %s; "
-        "assignee %s; reviewer %s; status there %s. Its %d comments follow in order, each with "
+        "assignee %s; reviewer %s; status there %s; epic there %s. Its %d comments follow in order, each with "
         "its author and time.%s"
         % (
             src,
@@ -95,6 +95,7 @@ def cmd_desc(path, comments, src, note):
             i.get("assignee") or "none",
             i.get("reviewer") or "none",
             i.get("status") or "-",
+            i.get("epic") or "none",
             n,
             note,
         )

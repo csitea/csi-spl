@@ -5,10 +5,12 @@
 # stopped move resumes at the step it stopped in. The JSON side:
 # csi-spl-orc/src/bash/scripts/issue-move.py.
 
-# sim_epic_of KEY -> the TO key of KEY's epic (journal or marker); "" for no
-# epic; rc 1: its epic is not moved yet.
+# sim_epic_of KEY -> the TO key of KEY's epic: TO_EPIC for every non-epic when
+# set (it replaces the old link), else the moved epic's key (journal or
+# marker); "" for no epic; rc 1: its epic is not moved yet.
 sim_epic_of() {
   local ep j
+  [[ -n "${TO_EPIC:-}" && "$(sim_field "$1" kind)" != epic ]] && { printf '%s' "$TO_EPIC"; return 0; }
   ep="$(sim_field "$1" epic)"; [[ -n "$ep" && "$ep" != "$1" ]] || return 0
   if j="$(sim_journal_get "$ep")"; then printf '%s' "${j%%$'\t'*}"; return 0; fi
   [[ -e "$SIM_TMP/$ep.comments" ]] || sim_get "$ep" >/dev/null 2>&1 || return 1
@@ -36,6 +38,9 @@ sim_plan() {
     "${2:--}" "$(sim_field "$1" title)" "${3:+	(resumes: $3 at step $4, $5 comments copied)}"
   do_log "OK DRY_RUN $1 -> $SIM_TO_TENANT; nothing written" >&2
 }
+
+# sim_to_epic_ok: TO_EPIC is empty or an issue key.
+sim_to_epic_ok() { [[ -z "${TO_EPIC:-}" || "$TO_EPIC" =~ ^[A-Za-z][A-Za-z0-9]{0,9}-[1-9][0-9]*$ ]] || { do_log "FATAL refused, nothing moved: TO_EPIC must be an issue key of $SIM_TO_TENANT like CSI-12, got: '$TO_EPIC'"; return 1; }; }
 
 # sim_discussion KEY -> the TO topic the new issue links: TO_DISCUSSION, else
 # the first topic uuid the old issue names (its discussions, description,

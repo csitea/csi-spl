@@ -44,7 +44,7 @@
 #                                       BOX_SWEEP_LOG_MAX (256M), apt-get clean;
 #                                       low / crit level only
 #   homescratch csi-spl-utl do_sweep_home_review_scratch  the old review copies of
-#                                       the repo in the home of each runlogs user, AS
+#                                       the repo in the home of each runlogs user but root, AS
 #                                       that user, with that action's own KEEP rules
 #                                       (idle 24 h, unheld, clean, on origin); at most
 #                                       once per BOX_SWEEP_HOME_SCRATCH_EVERY_MIN
@@ -254,15 +254,18 @@ home_scratch_due() {
 # homescratch_step - do_sweep_home_review_scratch once per runlogs user, AS that
 # user: it judges only its running user's files, with that user's git access.
 # HOME_SCRATCH_NOGIT stays 0. /mnt/data/tmp joins the temp dirs searched for a
-# borrower (lanes keep clones there): it can only keep more (SPL-10161)
+# borrower (lanes keep clones there): it can only keep more (SPL-10161).
+# Every HOME_SCRATCH_* variable of the caller is dropped first, by prefix, so one
+# added later is too: each can loosen a KEEP rule. Root (uid 0) is skipped
 homescratch_step() {
   local me u out r rc=0 as envs
   me="$(id -un)"
   envs=(DRY_RUN="$dry" HOME_SCRATCH_NOGIT=0 HOME_SCRATCH_TMP_ROOTS="/tmp /var/tmp /mnt/data/tmp" SPOOL_ROOT="$SPOOL_ROOT")
   touch "$lock.home-scratch.$dry" 2>/dev/null || say "WARN homescratch: cannot write $lock.home-scratch.$dry, the next tick runs it again"
   while read -r u; do
+    if [[ "$u" == root || "$(id -u "${u#\#}" 2>/dev/null)" == 0 ]]; then say "SKIP homescratch user=$u: never as root"; continue; fi
     as=(); [[ "$u" == "$me" ]] || as=("${sudo_cmd[@]}" -u "$u" -H)
-    out="$(cd "$utl" && "${as[@]}" env "${envs[@]}" ./run -a do_sweep_home_review_scratch </dev/null 2>&1)"; r=$?
+    out="$(cd "$utl" && unset "${!HOME_SCRATCH_@}" && "${as[@]}" env "${envs[@]}" ./run -a do_sweep_home_review_scratch </dev/null 2>&1)"; r=$?
     grep -E ' (PLAN|REMOVE|WARN|REFUSE) ' <<<"$out"
     say "HOME-SCRATCH user=$u rc=$r $(awk '
       / KEEP / { sub(/.* KEEP /, ""); sub(/[: ].*/, ""); if (!n[$0]++) k[++c] = $0 }

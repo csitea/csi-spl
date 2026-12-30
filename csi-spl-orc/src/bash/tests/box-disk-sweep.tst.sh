@@ -63,7 +63,8 @@
 #      default; on, it runs do_sweep_home_review_scratch once per user, as that
 #      user, and logs one HOME-SCRATCH line each; under the gate it is due, then
 #      not due, then due again a day later; a dry run does not use up the live
-#      day; a failing user stops neither the next user nor the next step
+#      day; a failing user stops neither the next user nor the next step;
+#      no HOME_SCRATCH_* variable of the caller arrives; root is skipped
 #   4. do_box_disk_sweep_install_cron: the dry run prints the 15-min gated line
 #      and changes nothing; DRY_RUN=0 adds ONE tagged line, every other kept;
 #      a second install is a no-op; remove restores the crontab byte for byte
@@ -492,6 +493,7 @@ cat >"$HU/run" <<EOF
 #!/bin/sh
 echo "\${AS_USER:-self} \$* DRY_RUN=\$DRY_RUN NOGIT=\$HOME_SCRATCH_NOGIT" >>$HL
 echo "\$HOME_SCRATCH_TMP_ROOTS" >$HL.tmp
+env | grep '^HOME_SCRATCH_' | sort | sed "s/^/\${AS_USER:-self} /" >>$HL.env
 [ "\${AS_USER:-}" = agenta ] && { echo "t REFUSE no sudo -n: nothing removed"; exit 2; }
 echo "t REMOVE 5MB /h/rv-1 kind=git:1 proof=on-origin wt=0"
 echo "t KEEP recent 1MB /h/rv-2"; echo "t KEEP unpushed 0123456789ab:sub 1MB /h/rv-3"; echo "t KEEP recent 1MB /h/rv-4"
@@ -519,6 +521,15 @@ out="$(hs BOX_SWEEP_GATE=0)"
 touch -d '25 hours ago' "$HS.0"; out="$(hs BOX_SWEEP_RUNLOG_USERS="agenta $me")"; rc=$?
 [ "$rc" = 1 ] && grep -q 'HOME-SCRATCH user=agenta rc=2 no DONE line' <<<"$out" && grep -q 'REFUSE no sudo -n' <<<"$out" && grep -q "HOME-SCRATCH user=$me rc=0 removed=1" <<<"$out" \
   && grep -q 'FAIL step homescratch rc=1' <<<"$out" && grep -q journal-sweep "$L" && pass "3h. due a day later; a failing user is a FAIL step, the next user and the next step still run" || fail "3h. failing (rc $rc: $out)"
+# R7 W1: the fake sudo keeps the whole environment, the worst case of a real one (env_keep)
+: >"$HL.env"; out="$(hs BOX_SWEEP_GATE=0 BOX_SWEEP_RUNLOG_USERS="$me agentb" HOME_SCRATCH_AGE_H=1 HOME_SCRATCH_RE=. HOME_SCRATCH_ROOTS=/h HOME_SCRATCH_LINK_ROOTS=/h \
+  HOME_SCRATCH_TWIN_DAYS=999 HOME_SCRATCH_SUDO=0 HOME_SCRATCH_LANES=/h/l HOME_SCRATCH_REPO=/h/r HOME_SCRATCH_NOGIT=1 HOME_SCRATCH_TMP_ROOTS=/h HOME_SCRATCH_ADDED_LATER=1)"
+want="$(for u in self agentb; do printf '%s HOME_SCRATCH_NOGIT=0\n%s HOME_SCRATCH_TMP_ROOTS=/tmp /var/tmp /mnt/data/tmp\n' "$u" "$u"; done)"
+[ "$(cat "$HL.env")" = "$want" ] && pass "3h. no HOME_SCRATCH_* variable of the caller reaches the action, for the caller and another user" || fail "3h. caller's variables ($(cat "$HL.env") / $out)"
+# R7 W2
+out="$(hs BOX_SWEEP_GATE=0 BOX_SWEEP_RUNLOG_USERS="root $me")"; rc=$?
+[ "$rc" = 0 ] && [ "$(cat "$HL")" = "self $act DRY_RUN=0 NOGIT=0" ] && [ "$(grep -c 'user=root' <<<"$out")" = 1 ] && grep -q 'SKIP homescratch user=root: ' <<<"$out" \
+  && pass "3h. root is skipped, also when named, with one log line; the next user still runs" || fail "3h. root (rc $rc: $out / $(cat "$HL"))"
 for kv in BOX_SWEEP_HOME_SCRATCH=yes BOX_SWEEP_HOME_SCRATCH_EVERY_MIN=1d; do
   out="$(hs "$kv")"; rc=$?
   [ "$rc" = 2 ] && grep -q "FAIL ${kv%=*} must be" <<<"$out" && [ ! -s "$HL" ] && pass "3h. $kv is refused" || fail "3h. $kv (rc $rc: $out)"

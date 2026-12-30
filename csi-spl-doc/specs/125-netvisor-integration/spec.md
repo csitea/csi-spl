@@ -1,5 +1,10 @@
 # 125 Netvisor integration: test company first, then production
 
+Version v0.6 (2026-12-30, `SPL-10153`, part 1 of 2): agents WRITE
+purchase invoices to Netvisor through its API; a person approves each one
+(section 13). It replaces the read-only answer D5 (section 1.5) for
+purchase invoices and payments, nothing else. Payments are part 2.
+
 Version v0.5 (2026-12-21, `SPL-8827`): every agent of the `csitea`
 workspace reads the figures. The owner (`HUM-10`, `csitea` topic
 `2405a5ac`): "no no all of the agents should be able to see everything"
@@ -246,7 +251,7 @@ bookkeeping and invoice resources, with no bank API and no bank account number
 | **Booked bank balance today** | start | `accountbalance.nv` | `AccountNumber` (the single bank bookkeeping account, C3), `balancedates=<today>`, `Balance` | Keyed by bookkeeping account number from `accountlist.nv` / settings, never IBAN ([research.md](research.md) 4.2). |
 | **Bank statement booking freshness** | metadata | `accountingledger.nv` | newest `VoucherDate` on the bank bookkeeping account | Shown beside the bank balance so `HUM-10` sees immediately if bank statement matching lags today ([research.md](research.md) 4.1). |
 | **Open sales receivables due by month end** | `+` | `salesinvoicelist.nv` (`invoicestatus=open`), optional detail `getsalesinvoice.nv` | `InvoiceDueDate`, `OpenSum` (incl. VAT), `InvoiceStatus` | Sum `OpenSum` where `InvoiceDueDate <= month_end`. Overdue receivables (`InvoiceDueDate < today`) are totalled both in the sum and in a separate "of which overdue" line ([research.md](research.md) 4.4). |
-| **Open purchase payables due by month end** | `-` | `purchaseinvoicelist.nv` (unpaid) + `getpurchaseinvoice.nv` per open invoice | `PurchaseInvoiceDueDate`, `OpenSum`, `InvoiceStatus`, `ApprovalStatus` | Bills are assumed paid on `PurchaseInvoiceDueDate` (owner poll answer 8). Split into **approved** vs **not yet approved** so unapproved bills are visible ([research.md](research.md) 4.4). |
+| **Open purchase payables due by month end** | `-` | `purchaseinvoicelist.nv` (unpaid) + `getpurchaseinvoice.nv` per open invoice | `PurchaseInvoiceDueDate`, `OpenSum`, `InvoiceStatus` (Open, Paid, Overdue, Allocated, Unallocated), `ApprovalStatus` | Bills are assumed paid on `PurchaseInvoiceDueDate` (owner poll answer 8). Split into **approved** (`ApprovalStatus` `accepted`; `approved` means IN approval, [research.md](research.md) 3.2) vs **not yet approved** so unapproved bills are visible ([research.md](research.md) 4.4). |
 | **Payments made after the bank balance voucher date** | `-` (deduped) | `paymentlist.nv` | `Date`, `HomeCurrencySum`, linked purchase invoice key | Any payment with `Date > newest_bank_voucher_date` is subtracted once from the starting balance, and its linked purchase invoice is excluded from open payables so it is never subtracted twice ([research.md](research.md) 4.4). |
 | **Salaries and payslips in the month** | `-` | `getpayrollpaycheckbatchlist.nv` + `getpayrollpaycheckbatch.nv` | payment date in current month, status `Open`/`Confirmed`/`Paid`, net pay lines | Net pay due in the current month; employer contributions and withholding fall on the tax liability accounts below ([research.md](research.md) 4.4). |
 | **VAT payable and employer/tax-account liabilities** | `-` | `accountbalance.nv` | configured VAT payable and tax-liability bookkeeping accounts, `balancedates=<today>` | Balances on the configured tax and VAT liability accounts ([research.md](research.md) 4.4, 8.2 item 6). |
@@ -941,3 +946,109 @@ first creation, on prd, was by hand on the owner's order (`msg:097e37b8`:
 commit on the lane later one"); `0443` carries the same DDL, so on prd it
 changes no column or row and on dev it builds the table, plus the counting
 door's grant and policy, which the hand DDL lacked.
+
+## 13. Writing to Netvisor, part 1: the guard and the purchase invoices (v0.6, `SPL-10153`)
+
+Plan only: nothing here is built, and no Netvisor call was made to write
+it. Rows: [tasks.md](tasks.md) section 9; design: [plan.md](plan.md)
+section 5. **Payments are part 2**, a later change: nothing in part 1 can
+prepare, send or confirm a payment, and no part 1 row asks for the
+`payment` right.
+
+### 13.1 The owner's words (each read on the hub on 2026-12-30)
+
+| msg, topic | words | decides |
+|---|---|---|
+| `23761980`, `cbae4271` (poll `4193e135`, B) | "Направете записа и през API, с таксата за всяка фактура" ("make the entry through the API too, with the fee per invoice") | agents write; the fee per invoice is accepted |
+| `3acba3ee`, `cbae4271` | "не върши механичната работа , казвай му какво да прави , той да си ги попълва и само накрая му ги одобрявай" ("don't do the mechanical work, tell it what to do, it fills them in, and only at the end you approve them") | an agent ENTERS, a person APPROVES |
+| `f268fd30`, `cbae4271` | "If the api function does not exist and CAN be coded in our api , spawn another discussion - a tecnical one , in the spool-hub channel of this workspace with the issues to create it" | discussion `2cc8ded0`, one issue per row |
+| `6ce21860`, `2cc8ded0` | "yes , add them and ad the end tell [`HUM-24`] how-to use the prompt to use those functions" | row W10, last |
+| `9995129b`, `2cc8ded0` | "and she should be able to call them ,but the api calls shuld happen only on the [main] box , aka if the [main] box is offline a msg tag to me , do not transfer the calls on the [satellite] box" | R10..R13 |
+| `e3f7c28a`, `b71ced9e` | "so the same principle as before - the agents do most of the cognitive and mechanical work - the humans the last decision with minimun effort !!!" | 13.5: the person's steps are counted |
+
+### 13.2 Scope of part 1
+
+1. **The guard** (W1) every write goes through; the queue and the offline
+   message for box-only requests (W8, W9).
+2. **Find** the same supplier + invoice number in Netvisor (W2, reads).
+3. **Enter** a purchase invoice with its PDF, status `open` (W3,
+   `purchaseinvoice.nv`); **attach** a PDF later (W4); **name** checker
+   and approver, only if needed (W5, `purchaseinvoicecirculation.nv`).
+4. **The how-to** for `HUM-24` (W10), after part 2.
+
+Out: approving, posting or `readyforaccounting` by API
+(`purchaseinvoicepostingdata.nv`), every payment resource (part 2), any
+other write resource.
+
+### 13.3 What exists (read 2026-12-30)
+
+The box fetcher is the private repository's `do_nvs_*` actions
+(`csitea/csi-int-nvs` `1243997`); `do_spl_netvisor_read` was only a planned
+name ([research.md](research.md) section 6), so it is not on csi-spl's
+`master` (section 1.1 item 4). The one write there, `do_nvs_private_cost`
+(dry run, go id, 0600 record before the send, call lock), is W1's start;
+no action checks its box, and no code calls `purchaseinvoice.nv`.
+
+### 13.4 Requirements (R2, the payments, is part 2)
+
+| # | requirement | red test (row) |
+|---|---|---|
+| R1 | **An agent enters, a person approves**: status `open` only; a request with status `approved` or `accepted`, or with `readyforaccounting`, is refused before the call ("If given (and invoices status is approved/accepted), interface will approve / accept it and form a voucher for accounting", S33) | each of the three -> refused, 0 calls (W3) |
+| R3 | **No approve or posting right is asked for**: `purchaseinvoicepostingdata` is in no row | review of 13.6 |
+| R4 | **Never entered twice**: Netvisor is read for the supplier + number, and W1's record by that business key; either hit refuses | same pair in a fixture -> 0 POSTs (W2, W3); two go ids, one pair -> 1 call (W1) |
+| R5 | **Dry run by default; a send needs a person's go for THIS request**: W1 reads the go message on the hub; its author is in the askers list, it is in the request's discussion and answers the go form naming this request key | no `DRY_RUN=0` -> 0 calls; an agent's message; another key's form; a free-text go -> 0 calls each (W1) |
+| R6 | **No key, amount or name in a public place**: logs hold resource, status, request id, counts | planted amount -> the log test fails (W1) |
+| R7 | **Keys stay in the 0600 file** (C6) | 0644 settings -> 0 calls (W1) |
+| R8 | **Test company first**; `--env prd` after the row's right (13.6) and the owner's go | the row's `--env test` proof |
+| R9 | **The fee is counted** in each entry's summary | summary fixture (W3) |
+| R10 | **`HUM-24` may ask for every function, as `HUM-10` may**; another person's ask is refused | third person -> refused (W8) |
+| R11 | **The calls run only on the main box**: refused on any other box before the keys are read; no queue, placer or fall-over moves a request | other box id -> exit 14, 0 calls (W1); main box offline over N ticks -> queued, 0 launches elsewhere (W8) |
+| R12 | **Main box offline = ONE post that tags `HUM-10`** in the asker's discussion, sent by the placer of the box holding the dispatch lease; the request runs there when the box is back, or not at all | offline over N ticks -> 1 post; marker removed -> N posts, fails (W9) |
+| R13 | **After an outage a waiting request runs once** | replay -> refused, 1 call in all (W1, W9) |
+| R14 | **Who clears `unconfirmed`**: only `HUM-10` (the settings' resolvers list, separate from the askers list), by a go checked as in R5, or a read-back that FINDS the record; `sending` with no live run counts as `unconfirmed` | a clearing by `HUM-24`, by an agent, and a read-back that finds nothing -> still `unconfirmed`, 0 calls (W1) |
+
+### 13.5 The person's steps per invoice (`e3f7c28a`)
+
+From the vendor's pages, read 2026-12-30 ([research.md](research.md) 3.3):
+
+| step | where | clicks | source |
+|---|---|---|---|
+| 1. the go for the entry | the go form in the asker's discussion | 1 | ours (R5) |
+| 2. factual verification | Purchases > Open purchase invoices, or Financial management > Accounts payable > Purchase invoices > the invoice; the green button | 1 | path S37, S36; S36: "Approval is only possible when the invoice has been factual verified in advance" |
+| 3. posting (accounts) | the invoice; "Posting is not possible in bulk" | per invoice, if Netvisor does not pre-post it: **not checked** | S37 |
+| 4. approval | the same green button, "depending on the ledger rights" | 1 | S36 |
+
+**In plain words: today it is at least three clicks per invoice, not one**,
+plus the posting if Netvisor leaves it to the person. **The one change that
+cuts it**: one go form per ask, covering all its invoices, and the
+person's bulk "factually verify and approve" from the menu next to
+"Process x invoices" (S37); a batch then costs three clicks, not three per
+invoice. Not checked: whether the green button approves an unverified
+invoice for a person with both rights (S36 says both "verified or approved
+directly" and "only possible when ... factual verified"); W3 records it
+on the test company. The holder puts this count to `HUM-10`.
+
+### 13.6 Rights and the fee
+
+| row | right switched on (Netvisor's API rights page, company and integration column) |
+|---|---|
+| W1, W2, W8, W9, W10 | none (W2 reads `purchaseinvoicelist`, `getpurchaseinvoice`, already allowed) |
+| W3 | `purchaseinvoice`, before its first `--env prd` run: the **first right** |
+| W4 | `purchaseinvoiceattachment` |
+| W5 | `purchaseinvoicecirculation`, only if needed |
+| never | `purchaseinvoicepostingdata` (R3) |
+
+Rights allowed and blocked today: an agent's read-only look at the rights
+page, `99348bb8` (2026-12-30); its integration column: **not checked**.
+**The fee**: "An e-invoice transaction payment will be charged for each
+purchase invoice imported to Netvisor via API" (S33); the vendor's list
+price: [research.md](research.md) 2.1; the company's own rate: not read.
+
+**Not checked**: the API user's profile; whether `purchaseinvoicelist.nv`
+filters by invoice number (W2 compares in code); whether
+`purchaseinvoiceattachment.nv` adds a PDF to an invoice already in
+Netvisor (no vendor page, W4 reads it on the test company first); whether
+an imported invoice reaches a person's list by itself (decides W5);
+whether an API-entered invoice arrives posted (13.5 step 3).
+
+Part 2 (payments) adds its section after this one.

@@ -103,7 +103,11 @@ spl_box_quota_parse() {
 # entry. Prints the newest such "You've hit your weekly limit · resets ..."
 # text in DIR's transcripts of the last MIN minutes, then that entry's
 # timestamp on a line of its own, or nothing when a real model answer is newer
-# (the limit was lifted). Runs as the agent user (spl_box_quota_log).
+# (the limit was lifted). The first newer answer decides: the files are read
+# newest first and the read stops there (SPL-10227: it read them all to the
+# end, gigabytes on each lane map). The stop kills grep and xargs with SIGPIPE,
+# so awk's output is the answer, never the pipeline's status.
+# Runs as the agent user (spl_box_quota_log).
 spl_box_quota_log_scan() {
   local d="$1" min="$2" last ts
   [ -d "$d" ] || return 0
@@ -112,9 +116,12 @@ spl_box_quota_log_scan() {
       | "\(.timestamp)\t\(.message.content[0].text // "" | split("\n")[0])"' 2>/dev/null | sort | tail -n 1)"
   [ -n "$last" ] || return 0
   ts="${last%%$'\t'*}"
-  find "$d" -name '*.jsonl' -newermt "$ts" -print0 2>/dev/null | xargs -0 -r grep -h -F '"type":"assistant"' 2>/dev/null |
-    grep -v -F '"model":"<synthetic>"' | grep -oE '"timestamp":"[^"]+"' | cut -d'"' -f4 |
-    awk -v t="$ts" '$0 > t { f = 1 } END { exit !f }' && return 0
+  [ -z "$(find "$d" -name '*.jsonl' -newermt "$ts" -printf '%T@ %p\0' 2>/dev/null | sort -zrn | cut -z -d' ' -f2- |
+    xargs -0 -r grep -h -F '"type":"assistant"' 2>/dev/null | awk -v t="$ts" -v k='"timestamp":"' '
+      index($0, "\"model\":\"<synthetic>\"") { next }
+      { while (i = index($0, k)) {
+          $0 = substr($0, i + length(k)); n = index($0, "\"")
+          if (n > 1 && substr($0, 1, n - 1) "" > t "") { print 1; exit } } }')" ] || return 0
   printf '%s\n%s\n' "${last#*$'\t'}" "$ts"
 }
 

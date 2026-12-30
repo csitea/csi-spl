@@ -85,9 +85,14 @@ do_spl_lane_instr_line() {
 
 # spl_lane_instr_first BODY -> its first non-blank line, CR and edge blanks dropped.
 spl_lane_instr_first() {
-  local l="${1//$'\r'/}"
-  l="${l#"${l%%[![:space:]]*}"}"; l="${l%%$'\n'*}"
-  printf '%s\n' "${l%"${l##*[![:space:]]}"}"
+  local l=""  # read, then trim by one: ${l##*[!...]} takes 0.3 s on a 100 KB line
+  while IFS=$' \t' read -r l || [[ -n "$l" ]]; do
+    l="${l//$'\r'/}"
+    while [[ "$l" == [[:space:]]* ]]; do l="${l#?}"; done
+    while [[ "$l" == *[[:space:]] ]]; do l="${l%?}"; done
+    [[ -n "$l" ]] && break
+  done <<<"$1"
+  printf '%s\n' "$l"
 }
 
 # spl_lane_instr_word BODY -> the state word its first line opens with

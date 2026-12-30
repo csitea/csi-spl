@@ -1290,6 +1290,21 @@
       "closed": "Tēma slēgta: tā ir arhivēta, un tās aģenti saglabā savu darbu un apstājas.",
       "discarded": "Tēma atmesta: tās gaidošo aģentu pieprasījumi ir atcelti, tā ir arhivēta un tās aģentu darbība ir pārtraukta."
     },
+    "box_pins": {
+      "menu": "Piespraust kastei…",
+      "title": "Piespraust kastei",
+      "same": "Tāpat kā kanālam (noklusējums)",
+      "channel_runs": "Kanāls #{channel} darbojas tikai šajās kastēs: {boxes}",
+      "channel_any": "Kanāls #{channel} darbojas jebkurā kastē.",
+      "gone": "Vairs nav šajā darbvietā",
+      "outside": "Nav starp kanāla kastēm",
+      "no_box": "Tā nedarbojas nevienā kastē: tās un kanāla kastēm nav nevienas kopīgas.",
+      "unpinned": "Atsprausta: diskusijai nav savu kastu.",
+      "err": {
+        "outside": "Kanāls ir piesprausts citām kastēm: izvēlieties tikai kastes no tā saraksta.",
+        "unknown_topic": "Šī diskusija vairs nepastāv, vai arī jūs to nevarat lasīt."
+      }
+    },
     "close_confirm": {
       "close_title": "Vai aizvērt tēmas ( {count} )?",
       "close_body": "Tie ir arhivēti, un viņu aģenti saglabā savu darbu un tagad apstājas. Arhīva lapa tos atjauno.",

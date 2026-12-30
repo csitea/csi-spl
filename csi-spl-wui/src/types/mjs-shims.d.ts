@@ -179,6 +179,8 @@ declare module '~/utils/spool-client.mjs' {
     listPins(uploadToken?: string): Promise<{ pins?: Array<{ box_id: string, pubkey?: string }> }>
     getChannelBoxPins(channel: string): Promise<{ channel?: string, box_pins?: string[], is_pinned?: boolean }>
     setChannelBoxPins(channel: string, boxes: string[]): Promise<{ channel?: string, box_pins?: string[], is_pinned?: boolean }>
+    getTopicBoxPins(taskId: string): Promise<{ task_id: string, channel: string, box_pins: string[], is_pinned: boolean, channel_box_pins: string[], effective: string[] }>
+    setTopicBoxPins(taskId: string, boxes: string[]): Promise<{ task_id: string, channel: string, box_pins: string[], is_pinned: boolean, channel_box_pins: string[], effective: string[] }>
     /* spec 169 T18: the Move to workspace probe (hub route of T14) */
     channelWorkspaceMoveProbe(channel: string): Promise<{ allowed?: boolean, targets?: Array<{ slug?: string, name?: string }> }>
     /* spec 169 T19: the dialog's plan, confirm and status (hub routes of T14, T15, T17) */
@@ -497,6 +499,8 @@ declare module '~/utils/flow-fold.mjs' {
     issue?: number
     hidden?: boolean
     where?: string
+    /** spec 164 11.3: the discussion's own box pins; absent = not told */
+    box_pins?: string[]
     version_from?: string
     version_to?: string
     versions?: number

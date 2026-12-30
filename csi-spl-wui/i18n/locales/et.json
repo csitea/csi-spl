@@ -1290,6 +1290,21 @@
       "closed": "Teema suletud: see on arhiveeritud ja selle agendid salvestavad oma töö ning peatuvad.",
       "discarded": "Teema hüljatud: selle ooteagendi taotlused tühistatakse, see arhiveeritakse ja selle agendid peatatakse."
     },
+    "box_pins": {
+      "menu": "Kinnita kasti külge…",
+      "title": "Kinnita kasti külge",
+      "same": "Sama mis kanalil (vaikimisi)",
+      "channel_runs": "Kanal #{channel} töötab ainult nendes kastides: {boxes}",
+      "channel_any": "Kanal #{channel} töötab mis tahes kastis.",
+      "gone": "Pole enam selles tööruumis",
+      "outside": "Ei ole kanali kastide seas",
+      "no_box": "See ei tööta üheski kastis: sellel ja kanalil pole ühtegi ühist kasti.",
+      "unpinned": "Kinnitus eemaldatud: arutelul pole oma kaste.",
+      "err": {
+        "outside": "Kanal on kinnitatud teiste kastide külge: vali ainult kaste selle loendist.",
+        "unknown_topic": "Seda arutelu enam ei ole või sa ei saa seda lugeda."
+      }
+    },
     "close_confirm": {
       "close_title": "Kas sulgeda teemad ( {count} )?",
       "close_body": "Need on arhiveeritud ja nende agendid salvestavad oma töö ning peatavad nüüd töö. Arhiivileht taastab need.",

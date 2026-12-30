@@ -91,6 +91,8 @@ export function parseFlowLine(raw) {
     hidden: raw.hidden === true,
     /* MOCK / an events-only hub: the DM peer label the fold kept, for the line's place */
     where: String(raw.where || ''),
+    /* the discussion's own box pins (spec 164 11.3); absent from an older hub and the mock */
+    ...(Array.isArray(raw.box_pins) ? { box_pins: raw.box_pins.map(String) } : {}),
   }
   if (!line.link) line.link = `/t/${task}#${msg}`
   if (!line.mark) line.mark = 't:' + task

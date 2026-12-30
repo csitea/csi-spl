@@ -1290,6 +1290,21 @@
       "closed": "Ämnet avslutat: det är arkiverat och dess agenter sparar sitt arbete och stoppar.",
       "discarded": "Ämnet har raderats: dess väntande agentförfrågningar har avbrutits, det har arkiverats och dess agenter har upphört."
     },
+    "box_pins": {
+      "menu": "Fäst vid maskin…",
+      "title": "Fäst vid maskin",
+      "same": "Samma som kanalen (standard)",
+      "channel_runs": "Kanalen #{channel} körs bara på: {boxes}",
+      "channel_any": "Kanalen #{channel} körs på vilken maskin som helst.",
+      "gone": "Finns inte längre i den här arbetsytan",
+      "outside": "Inte en av kanalens maskiner",
+      "no_box": "Den körs inte på någon maskin: den och kanalen har ingen maskin gemensam.",
+      "unpinned": "Lösgjord: diskussionen har inga egna maskiner.",
+      "err": {
+        "outside": "Kanalen är fäst vid andra maskiner: välj bara maskiner från dess lista.",
+        "unknown_topic": "Den här diskussionen finns inte längre, eller så kan du inte läsa den."
+      }
+    },
     "close_confirm": {
       "close_title": "Stäng ämnena ( {count} )?",
       "close_body": "De är arkiverade och deras agenter sparar sitt arbete och stoppar nu. Arkivsidan återställer dem.",

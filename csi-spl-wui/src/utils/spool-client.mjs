@@ -179,6 +179,8 @@ const LAZY_METHODS = [
   'listPins',
   'getChannelBoxPins',
   'setChannelBoxPins',
+  'getTopicBoxPins',
+  'setTopicBoxPins',
   'channelWorkspaceMoveProbe',
   'channelWorkspaceMovePlan',
   'channelWorkspaceMoveConfirm',

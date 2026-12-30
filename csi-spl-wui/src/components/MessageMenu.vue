@@ -35,6 +35,7 @@ import { useAddToNote, useScheduledTasksDialog } from '~/composables/useAddToNot
 import { msgNoteLink } from '~/utils/add-to-note.mjs'
 import { useTopicLane } from '~/composables/useTopicLane'
 import { JUMP_LANE_KEY, withJumpLane } from '~/utils/topic-lane.mjs'
+import { useTopicBoxPins } from '~/composables/useTopicBoxPins'
 import { isTopicCard } from '~/utils/topic-archive.mjs'
 
 const props = defineProps<{
@@ -181,7 +182,9 @@ note.probe()
 const laneTopic = props.locks && isTopicCard(props.aiMsg) ? String((props.aiMsg as SpoolMessage).task_id || '') : ''
 const lane = useTopicLane()
 if (laneTopic && !sheet.value) void lane.probe(laneTopic)
-const laneItems = computed(() => withJumpLane(topicItems.value, laneTopic && !sheet.value && te(JUMP_LANE_KEY) ? lane.state.value : ''))
+/* spec 164 11.7 (SPL-10183): Pin to box… / Unpin on a topic card, desktop and phone */
+const boxPins = useTopicBoxPins(laneTopic)
+const laneItems = computed(() => boxPins.items(withJumpLane(topicItems.value, laneTopic && !sheet.value && te(JUMP_LANE_KEY) ? lane.state.value : '')))
 const items = computed(() => withKeys(props.readonly ? withSelect(laneItems.value) : ai.items(withSelect(laneItems.value))))
 /* spec 186 4.6 (H4): "Select" ticks this topic card and starts the select
    phase. It heads the desktop menu; on the phone sheet it follows Archive,
@@ -269,6 +272,7 @@ function choose(id: string) {
   /* a topic card (its menu carries the topic locks) adds its topic, any other line the message */
   else if (id === 'topic-tasks') openTopicTasks()
   else if (id === 'add-to-note') note.open(msgNoteLink(props.aiMsg as SpoolMessage, { topic: Boolean(props.locks), workspace: note.workspace() }))
+  else if (boxPins.run(id)) { /* the dialog opens, or the pin is cleared */ }
   else if (ai.more(id)) { /* the sheet now shows the seven actions */ }
   else if (id.startsWith('ai-')) void runAi(id)
 }
@@ -306,5 +310,20 @@ function choose(id: string) {
    page (phone-card-menu.test.mjs) */
 @media (max-height: 700px) {
   :root .msg-menu.touch-sheet.touch-sheet:has([data-testid="msg-menu-topic-select"]) [role="menuitem"] { min-height: 36px; padding-block: 2px; }
+}
+/* spec 164 11.7 (SPL-10183): an admin's sheet carries Pin to box…, and Unpin
+   on a pinned discussion: a reason keeps one line, and on a short phone the
+   rows tighten once more, so the workspace owner's sheet still fits whole above
+   the 44 px strip (topic-box-pins e2e, case 6) */
+:root .msg-menu.touch-sheet.touch-sheet:has([data-testid="msg-menu-topic-box-pins"]) [role="menuitem"] { padding-block: 4px; }
+:root .msg-menu.touch-sheet.touch-sheet:has([data-testid="msg-menu-topic-box-pins"]) .point-menu__why { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+@media (max-height: 760px) {
+  :root .msg-menu.touch-sheet.touch-sheet:has([data-testid="msg-menu-topic-box-pins"]) [role="menuitem"] { min-height: 38px; padding-block: 2px; }
+}
+@media (max-height: 700px) {
+  :root .msg-menu.touch-sheet.touch-sheet:has([data-testid="msg-menu-topic-box-pins"]) [role="menuitem"] { min-height: 34px; padding-block: 1px; }
+}
+@media (max-height: 650px) {
+  :root .msg-menu.touch-sheet.touch-sheet:has([data-testid="msg-menu-topic-box-unpin"]) [role="menuitem"] { min-height: 32px; }
 }
 </style>

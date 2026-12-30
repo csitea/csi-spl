@@ -1290,6 +1290,21 @@
       "closed": "Onderwerp afgesloten: het is gearchiveerd en de beheerders hebben hun werk opgeslagen en zijn gestopt.",
       "discarded": "Onderwerp verwijderd: de wachtende agentverzoeken zijn geannuleerd, het onderwerp is gearchiveerd en de agenten zijn gestopt."
     },
+    "box_pins": {
+      "menu": "Vastzetten op box…",
+      "title": "Vastzetten op box",
+      "same": "Zelfde als het kanaal (standaard)",
+      "channel_runs": "Het kanaal #{channel} draait alleen op: {boxes}",
+      "channel_any": "Het kanaal #{channel} draait op elke box.",
+      "gone": "Niet meer in deze werkruimte",
+      "outside": "Niet een van de boxen van het kanaal",
+      "no_box": "De discussie draait op geen enkele box: haar boxen en die van het kanaal hebben er geen gemeen.",
+      "unpinned": "Losgemaakt: de discussie heeft geen eigen boxen.",
+      "err": {
+        "outside": "Het kanaal is op andere boxen vastgezet: kies alleen boxen uit de lijst van het kanaal.",
+        "unknown_topic": "Deze discussie bestaat niet meer, of je kunt haar niet lezen."
+      }
+    },
     "close_confirm": {
       "close_title": "Onderwerpen sluiten ( {count} )?",
       "close_body": "Ze zijn gearchiveerd en hun agenten hebben hun werk opgeslagen en zijn nu gestopt. De archiefpagina herstelt ze.",

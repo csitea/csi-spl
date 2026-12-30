@@ -1290,6 +1290,21 @@
       "closed": "Konu kapatıldı: arşivlendi ve ilgili kişiler çalışmalarını kaydedip faaliyetlerini durdurdu.",
       "discarded": "Konu kapatıldı: bekleyen aracı istekleri iptal edildi, arşivlendi ve aracıları durduruldu."
     },
+    "box_pins": {
+      "menu": "Kutuya sabitle…",
+      "title": "Kutuya sabitle",
+      "same": "Kanalla aynı (varsayılan)",
+      "channel_runs": "#{channel} kanalı yalnızca şu kutularda çalışır: {boxes}",
+      "channel_any": "#{channel} kanalı herhangi bir kutuda çalışır.",
+      "gone": "Artık bu çalışma alanında değil",
+      "outside": "Kanalın kutularından biri değil",
+      "no_box": "Hiçbir kutuda çalışmıyor: kendi kutuları ile kanalın kutuları arasında ortak kutu yok.",
+      "unpinned": "Sabitleme kaldırıldı: tartışmanın kendi kutusu yok.",
+      "err": {
+        "outside": "Kanal başka kutulara sabitlenmiş: yalnızca onun listesindeki kutuları seçin.",
+        "unknown_topic": "Bu tartışma artık yok ya da onu okuyamazsınız."
+      }
+    },
     "close_confirm": {
       "close_title": "Konuları kapat ( {count} )?",
       "close_body": "Bunlar arşivlenir ve temsilcileri çalışmalarını kaydeder ve şimdi dururlar. Arşiv sayfası bunları geri yükler.",

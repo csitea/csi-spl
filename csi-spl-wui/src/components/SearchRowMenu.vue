@@ -24,6 +24,7 @@
 <script setup lang="ts">
 import type { PointMenuItem } from '~/components/UiPointMenu.vue'
 import { useAiMenuGroup } from '~/composables/useAiMenuGroup'
+import { useTopicBoxPins } from '~/composables/useTopicBoxPins'
 
 const props = defineProps<{
   open: boolean
@@ -34,6 +35,9 @@ const props = defineProps<{
   aiMsg?: unknown
   label?: string
   testid?: string
+  /** spec 164 11.7 (SPL-10183): a Flow line's discussion, for Pin to box… / Unpin, and its row's pins */
+  pinTopic?: string
+  rowPins?: string[]
 }>()
 const emit = defineEmits<{
   close: []
@@ -42,9 +46,11 @@ const emit = defineEmits<{
 }>()
 const { t } = useI18n({ useScope: 'global' })
 const ai = useAiMenuGroup(() => props.aiMsg)
-const shown = computed(() => ai.items(props.items) as PointMenuItem[])
+/* the parent mounts the menu per open, so its discussion does not change */
+const boxPins = useTopicBoxPins(props.pinTopic || '', props.rowPins)
+const shown = computed(() => ai.items(boxPins.items(props.items)) as PointMenuItem[])
 function choose(id: string) {
-  if (!ai.more(id)) emit('choose', id)
+  if (!ai.more(id) && !boxPins.run(id)) emit('choose', id)
 }
 function onClose() {
   if (!ai.keep()) emit('close')

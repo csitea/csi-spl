@@ -1290,6 +1290,21 @@
       "closed": "Aihe suljettu: se on arkistoitu ja sen agentit tallentavat työnsä ja pysähtyvät.",
       "discarded": "Aihe hylätty: sen odottavat agenttipyynnöt peruutetaan, se arkistoidaan ja sen agentit pysähtyvät."
     },
+    "box_pins": {
+      "menu": "Kiinnitä koneeseen…",
+      "title": "Kiinnitä koneeseen",
+      "same": "Sama kuin kanavalla (oletus)",
+      "channel_runs": "Kanava #{channel} toimii vain näillä koneilla: {boxes}",
+      "channel_any": "Kanava #{channel} toimii millä tahansa koneella.",
+      "gone": "Ei ole enää tässä työtilassa",
+      "outside": "Ei kuulu kanavan koneisiin",
+      "no_box": "Se ei toimi millään koneella: sillä ja kanavalla ei ole yhtään yhteistä konetta.",
+      "unpinned": "Kiinnitys poistettu: keskustelulla ei ole omia koneita.",
+      "err": {
+        "outside": "Kanava on kiinnitetty muihin koneisiin: valitse vain koneita sen luettelosta.",
+        "unknown_topic": "Tätä keskustelua ei ole enää, tai et voi lukea sitä."
+      }
+    },
     "close_confirm": {
       "close_title": "Suljetaanko aiheet ( {count} )?",
       "close_body": "Ne arkistoidaan ja heidän agenttinsa tallentavat työnsä ja lopettavat nyt. Arkisto-sivu palauttaa ne.",

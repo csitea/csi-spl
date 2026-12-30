@@ -56,6 +56,13 @@ eq('"1,234" alone stays a thousand', parseCell('1,234'), { kind: 'num', v: 1234 
 eq('"1,234" in a decimal comma column is a decimal', parseCell('1,234', true), { kind: 'num', v: 1.234 })
 eq('"1.234" in a decimal comma column is a thousand', parseCell('1.234', true), { kind: 'num', v: 1234 })
 eq('"1,234,567" stays groups in a decimal comma column', parseCell('1,234,567', true), { kind: 'num', v: 1234567 })
+// an exponent is read with its digits in one step: 1.15 * 1e2 is 114.99999999999999
+eq('an exponent rounds nothing', parseCell('1.15e2'), { kind: 'num', v: 115 })
+eq('a negative exponent rounds nothing', parseCell('2.3e-1'), { kind: 'num', v: 0.23 })
+eq('an exponent after a decimal comma', parseCell('1,15e2', true), { kind: 'num', v: 115 })
+eq('a unit after the exponent', parseCell('1.15e2 KB'), { kind: 'num', v: 115000 })
+eq('an exponent out of range is text', parseCell('1e400'), null)
+ok('"0" and "-0" are zero', parseCell('0')?.v === 0 && parseCell('-0')?.v === 0)
 for (const s of ['FR-ML-001', 'dbafa68e', '1.2.3', '1.234.567', '1,2,3', '12,', '1,2.3,4', '1 2', 'v2', '20 per path', 'abc', '%', '25:00']) {
   eq(`"${s}" is text`, parseCell(s), null)
 }
@@ -95,6 +102,8 @@ eq('one clear decimal comma settles "1,234" and "1.234" for the column', sorted(
 eq('a column of thousands stays thousands', sorted(['1,234', '999', '12,000', '1.5']), ['1.5', '999', '1,234', '12,000'])
 eq('ties keep the author\'s order (stable)', sortOrder(['b', 'a', 'B', 'A'], 'ascending', 'en'), [1, 3, 0, 2])
 eq('ties keep the author\'s order descending too', sortOrder(['1', '2', '1', '2'], 'descending', 'en'), [1, 3, 0, 2])
+eq('a tie written with an exponent keeps the author\'s order', sortOrder(['115', '1.15e2'], 'ascending', 'en'), [0, 1])
+eq('the same tie in a decimal comma column', sortOrder(['115', '1,15e2', '12,50'], 'ascending', 'en'), [2, 0, 1])
 eq('an unknown locale falls back to the default collator', sorted(['b', 'a'], 'ascending', 'xx-invalid-@@'), ['a', 'b'])
 
 console.log(failed ? `\ntable-sort: ${failed} FAILED` : '\ntable-sort: all OK')

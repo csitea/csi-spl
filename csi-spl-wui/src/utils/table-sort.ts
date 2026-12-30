@@ -55,15 +55,16 @@ export function isEmptyCell(s: string): boolean {
   return EMPTY.has(String(s).trim().toLowerCase())
 }
 
-const joined = (whole: string, decimals = ''): number => Number(`${whole.replace(/\D/g, '') || '0'}.${decimals || '0'}`)
+const joined = (whole: string, decimals = ''): string => `${whole.replace(/\D/g, '') || '0'}.${decimals || '0'}`
 
 /**
- * The digits of a number cell, null when they are not one number. "1,234"
- * and "1.234" read two ways: `comma` (the column writes decimal commas, see
- * decimalComma) says which mark is the decimal one; without it the comma
- * splits thousands, as in "1,234,567".
+ * The digits of a number cell as decimal text ("5321.47"), so parseCell reads
+ * them and the exponent in one Number() with no rounding between; null when
+ * they are not one number. "1,234" and "1.234" read two ways: `comma` (the
+ * column writes decimal commas, see decimalComma) says which mark is the
+ * decimal one; without it the comma splits thousands, as in "1,234,567".
  */
-function readDigits(raw: string, comma: boolean): number | null {
+function readDigits(raw: string, comma: boolean): string | null {
   const s = raw.replace(/\s/g, ' ')
   const byComma = COMMA_GROUPS.exec(s)
   const byPoint = POINT_GROUPS.exec(s)
@@ -110,7 +111,7 @@ export function parseCell(s: string, comma = false): CellKey | null {
   const m = NUM.exec(t)
   const digits = m && readDigits(m[2], comma)
   if (!m || digits === null) return null
-  const v = digits * Number(`1e${m[3] || 0}`) * (SCALE[m[4].toLowerCase()] ?? 1)
+  const v = Number(`${digits}e${m[3] || 0}`) * (SCALE[m[4].toLowerCase()] ?? 1)
   return Number.isFinite(v) ? { kind: 'num', v: m[1] === '-' || m[1] === '−' ? -v : v } : null
 }
 

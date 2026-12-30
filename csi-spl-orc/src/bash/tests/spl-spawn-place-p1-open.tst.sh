@@ -188,6 +188,7 @@ none; queue table; grep -q '^PRIO-01: no priority-1 discussion has an unfinished
 # 7
 alarm() {  # WAIT_REASON
   rm -f "$T"/asks/.place.seat-alarm* "$T/sent"; printf '%s\t1765000000\t%s\n' "$R" "$1" >"$T/asks/.place.wait"
+  printf '%s\t%s\t%(%s)T\n' "$R" "$(( $(date +%s) - 3600 ))" -1 >"$T/asks/.place.seat-held"
   row $R 3 claude:a-reviewer ".flag = \"bypass\" | .flag_msg = \"$GO\" | .wait_s = 3600" | jq -c '[. + {position: 1, queue_len: 1}]' >"$T/a.json"
   SPAWN_PLACE_BARRIER=5 run eval '
     spl_spawn_after_held() { return 1; }; spl_spawn_place_seat_past() { return 1; }; spl_spawn_place_seat_what() { printf "reviews: X"; }

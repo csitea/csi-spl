@@ -44,7 +44,9 @@
 #      its cause within 15 min, past the gap of a seat alarm; an After: line
 #      and a pause: silent; capacity 60 min; a quota only when another vendor
 #      can review; the rest 30 min. RED on origin/master c8d6619b14. A full
-#      pinned box on the line the real hold writes: RED on 09cdb900b3
+#      pinned box on the line the real hold writes: RED on 09cdb900b3.
+#      SPL-10058: a seat's minutes are those it was held, not in line; RED on
+#      c9b464b3b6: 133 min in line and 4 min cordoned alarmed
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -249,6 +251,7 @@ TP=7c0de153-0000-4000-8000-000000009930; printf '# Lane brief: paused\nTopic: %s
 A1=aaaaaaaa-0000-4000-8000-000000000001 B1=bbbbbbbb-0000-4000-8000-000000000001 S2=cccccccc-0000-4000-8000-000000000002
 CORD="pinned to x: box x is CORDONED (do_spl_box_cordon): not picked"
 seat() { ar $S2 2 claude:s-reviewer "$1"; }
+since() { printf '%s\t%s\t%s\n' $S2 "$(( $(date +%s) - $1 * 60 ))" "$(( $(date +%s) - ${2:-1} * 60 ))" >"$T/asks/.place.seat-held"; }  # MIN [LAST]: held MIN minutes, last tick LAST ago
 cord() { { box x 10% "  CORDONED (until 2030-01-15T23:00:00Z)"; box y 60%; } >"$T/pick"; }
 
 fresh; held $S2 "PRIO-01 first: priority-1 row(s) not started: aaaaaaaa (claude:weekly-disk-p1) (SPL-8310)"
@@ -299,20 +302,43 @@ fresh; al "$(rows "$(ar $A1 1 claude:lane-p1 14)")" "${WW[@]}"; quiet "a priorit
 fresh; al "$(rows "$(ar $A1 1 claude:lane-p1 16)")" "${WW[@]}"
 fires "a priority 1 row its work window holds: 15 min" "16 min in line, cannot start: work window feature" "cannot start: work window;"
 
-fresh; held $S2 "no reply from y since 10:00"; al "$(rows "$(seat 31)")"
-fires "CONTROL a seat on a silent box alarms after 30 min" "cccccccc \(claude:s-reviewer\), 31 min in line: no reply from y" "held by: silent box;"
-fresh; held $S2 "no reply from y since 10:00"; al "$(rows "$(seat 29)")"; quiet "CONTROL the same seat at 29 min"
-fresh; al "$(rows "$(seat 40)")" ROOM="agent windows 40 >= the ceiling 40"; quiet "a full fleet at 40 min"
-fresh; al "$(rows "$(seat 61)")" ROOM="agent windows 40 >= the ceiling 40"
-fires "CONTROL a full fleet at 61 min alarms" "61 min in line: agent windows 40" "held by: window ceiling;"
+fresh; held $S2 "no reply from y since 10:00"; since 31; al "$(rows "$(seat 31)")"
+fires "CONTROL a seat on a silent box alarms after 30 min" "cccccccc \(claude:s-reviewer\), 31 min in line, held 31 min: no reply from y" "31 min in line, held 31 min by: silent box;"
+fresh; held $S2 "no reply from y since 10:00"; since 29; al "$(rows "$(seat 29)")"; quiet "CONTROL the same seat at 29 min"
+fresh; since 40; al "$(rows "$(seat 40)")" ROOM="agent windows 40 >= the ceiling 40"; quiet "a full fleet at 40 min"
+fresh; since 61; al "$(rows "$(seat 61)")" ROOM="agent windows 40 >= the ceiling 40"
+fires "CONTROL a full fleet at 61 min alarms" "61 min in line, held 61 min: agent windows 40" "min by: window ceiling;"
 W="waiting: claude weekly >= 90% on box x"
-fresh; held $S2 "$W"; al "$(rows "$(seat 90)")" OUT="agy grok"; quiet "a seat out of quota, every other vendor out too"
-fresh; held $S2 "$W"; al "$(rows "$(seat 31)")" OUT="agy"
-fires "a seat out of quota while grok can review: 30 min" "waiting: claude weekly" "held by: weekly quota;"
-fresh; held $S2 "placed as agy, and the agy program or its login is missing on x"; al "$(rows "$(seat 31)")" OUT="agy grok claude"
-fires "a missing agy program is no quota: it alarms whoever else is out" "agy program" "held by: vendor CLI missing;"
+fresh; held $S2 "$W"; since 90; al "$(rows "$(seat 90)")" OUT="agy grok"; quiet "a seat out of quota, every other vendor out too"
+fresh; held $S2 "$W"; since 31; al "$(rows "$(seat 31)")" OUT="agy"
+fires "a seat out of quota while grok can review: 30 min" "waiting: claude weekly" "min by: weekly quota;"
+fresh; held $S2 "placed as agy, and the agy program or its login is missing on x"; since 31; al "$(rows "$(seat 31)")" OUT="agy grok claude"
+fires "a missing agy program is no quota: it alarms whoever else is out" "agy program" "min by: vendor CLI missing;"
 printf 'env:\n  box:\n    seat_alarm: {capacity_min: 20, other_min: soon}\n' >"$T/cnf.yaml"
-fresh; al "$(rows "$(seat 21)")" ROOM="agent windows 40 >= the ceiling 40" SPAWN_PLACE_CNF="$T/cnf.yaml"
+fresh; since 21; al "$(rows "$(seat 21)")" ROOM="agent windows 40 >= the ceiling 40" SPAWN_PLACE_CNF="$T/cnf.yaml"
 [[ "$(said)" == 1 ]] && grep -q "WARN env.box.seat_alarm.other_min 'soon' is not a whole number of minutes: 30" "$T/err" && pass "10. the times are read from cnf env.box.seat_alarm, a bad one warns and keeps its default" || fail "10. cnf: $(cat "$T/alarm" "$T/err" 2>/dev/null)"
+# SPL-10058: the minutes of the hold. older: MIN more minutes of ticks went by
+older() { awk -F'\t' -v OFS='\t' -v m="$1" '{ $2 -= m * 60 } 1' "$T/asks/.place.seat-held" >"$T/h" 2>/dev/null; cp "$T/h" "$T/asks/.place.seat-held"; }
+why() { rm -f "$T/asks/.place.wait"; [[ -z "$1" ]] || held $S2 "$1"; }
+SIL="no reply from y since 10:00" FULL="agent windows 40 >= the ceiling 40" P1ST="PRIO-01 first: priority-1 row(s) not started: aaaaaaaa"
+fresh; why "$CORD"; since 4; al "$(rows "$(seat 133)")"; quiet "a seat 133 min in line and 4 min under a cordon"
+fresh; why "$CORD"; al "$(rows "$(seat 133)")"; quiet "no record of the hold (a new file, the lease came from another box): it counts from now"
+older 29; al "$(rows "$(seat 162)")"; quiet "... and 29 min later"
+older 1; al "$(rows "$(seat 163)")"
+fires "... and at 30 min it alarms, with both times" "163 min in line, held 30 min: pinned to x: box x is CORDONED" "163 min in line, held 30 min by: box cordoned;"
+fresh; why "$CORD"; al "$(rows "$(seat 60)")"; older 20; why "$SIL"; touch "$T/asks/.place.seat-alarm.last"; al "$(rows "$(seat 80)")"
+quiet "held 20 min, now for another reason, inside the gap between alarms"
+rm "$T/asks/.place.seat-alarm.last"; older 11; al "$(rows "$(seat 91)")"
+fires "a hold that changed its reason and class goes on counting" "91 min in line, held 31 min: no reply from y" "held 31 min by: silent box;"
+fresh; why "$CORD"; since 50; why ""; al "$(rows "$(seat 90)")"; why "$CORD"; al "$(rows "$(seat 91)")"; quiet "a tick in which it could start ended the hold"
+for f in dark failed; do
+  fresh; since 50; printf '%s\ty\t1\n' $S2 >"$T/asks/.place.$f"; al "$(rows "$(seat 90)")"; quiet "the next try of a silent box or a failed start ($f)"
+  why "$SIL"; al "$(rows "$(seat 91)")"; fires "... does not end the hold" "held 50 min: no reply" "held 50 min by"
+done
+fresh; why "$P1ST"; since 20 10; al "$(rows "$(seat 90)")"; why "$CORD"; al "$(rows "$(seat 91)")"; quiet "10 min behind a priority 1 row do not count"
+older 20; al "$(rows "$(seat 111)")"; fires "... and do not take away the 10 before them" "held 30 min: pinned to x" "held 30 min by"
+fresh; why "$CORD"; since 90 31; al "$(rows "$(seat 133)")"; quiet "a record with no tick for 31 min (the lease was on another box)"
+fresh; why "$CORD"; since 90 -5; al "$(rows "$(seat 133)")"; quiet "a record of the future"
+fresh; since 59; al "$(rows "$(seat 200)")" ROOM="$FULL"; quiet "a full fleet for 59 min, 200 min in line"
 echo "n=$((passes + fails)) checks"
 if (( fails == 0 )); then echo "ALL PASS"; else echo "FAILED: $fails"; exit 1; fi

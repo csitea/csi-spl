@@ -171,6 +171,7 @@ done
 # alarm BAR [BLOCKER_PRIO SEAT SEAT_PRIO]: the seat 60 min in line behind the blocker.
 alarm() {
   rm -f "$T/asks/.place.seat-alarm" "$T/asks/.place.seat-alarm.last" "$T/sent"
+  printf '%s\t%s\t%(%s)T\n' "${3:-$SEAT5}" "$(( $(date +%s) - 3600 ))" -1 >"$T/asks/.place.seat-held"
   q "$(row $A4 "${2:-4}")" "$(row "${3:-$SEAT5}" "${4:-5}" bug agy:s-reviewer)" | jq -c '.[1].wait_s = 3600' >"$T/a.json"
   SPAWN_PLACE_BARRIER="$1" run eval '
     spl_spawn_after_held() { return 1; }; spl_spawn_place_no_room() { printf "agent windows 40 >= the ceiling 40"; }

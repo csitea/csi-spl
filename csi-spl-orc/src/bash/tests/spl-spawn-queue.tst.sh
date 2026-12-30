@@ -1648,7 +1648,7 @@ printf '#!/usr/bin/env bash\nexit 1\n' >"$T/bin/alert-no"; printf '#!/usr/bin/en
 Q40="$T/pc/spool/asks"
 seat_clear() {  # no other queued row in the way, no alarm or wait state
   jq 'map(if .state == "queued" or .state == "acked" then .state = "done" else . end)' "$T/hub/main.json" >"$T/h.$$" && mv "$T/h.$$" "$T/hub/main.json"
-  rm -f "$Q40/.place.seat-alarm" "$Q40/.place.seat-alarm.last" "$Q40/.place.wait" "$Q40/.place.last" "$AS" "$T/send.log" "$T/launch.log.seat"
+  rm -f "$Q40/.place.seat-alarm" "$Q40/.place.seat-alarm.last" "$Q40/.place.seat-held" "$Q40/.place.wait" "$Q40/.place.last" "$AS" "$T/send.log" "$T/launch.log.seat"
   N40=$((N40 + 1))  # the stub takes an ask id once: each case its own
   K1="$(printf '40%06d-0000-4000-8000-000000000001' "$N40")"; K2="$(printf '40%06d-0000-4000-8000-000000000002' "$N40")"; K3="$(printf '40%06d-0000-4000-8000-000000000003' "$N40")"
 }
@@ -1734,7 +1734,8 @@ if [ -z "$nc" ] && [ $((237 * 100)) -lt $((90 * o)) ]; then echo "pick=box-b rea
 else echo "pick=hold reason=no box with a sample is below its overflow mark (${o}% of its high): queue the lane, spawn nothing"; fi
 STUB
 chmod +x "$T/bin/pick-fall"
-fall_q() {  # ASK VENDOR SLUG MIN HEADING: brief SLUG, queued pinned as VENDOR:hand-sat-SLUG, MIN minutes ago
+fall_q() {  # ASK VENDOR SLUG MIN HEADING: brief SLUG, queued pinned as VENDOR:hand-sat-SLUG, MIN minutes ago, held since (SPL-10058)
+  printf '%s\t%s\t%s\n' "$1" "$(( $(date +%s) - $4 * 60 ))" "$(date +%s)" >>"$Q40/.place.seat-held"
   printf '# Lane brief: %s\nClass: bug\n%s\n' "$5" "$ES" >"$T/briefs/$3.md"
   put "$1" c-002@box-desk "dispatch-$3" "SPAWN REQUEST hand-sat-$3"
   on pc do_spl_spawn_enqueue ASK_ID="$1" SPAWN_CLASS=bug SPAWN_PLACE="$2:hand-sat-$3" >/dev/null 2>&1

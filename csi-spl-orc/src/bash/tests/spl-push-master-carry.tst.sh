@@ -49,6 +49,15 @@
 #  13. _spl_push_master_moved on its own: the hook's would-drop line is a
 #      move; its delete and cannot-be-resolved lines are not; a would-drop
 #      line followed by a later hook refusal (a test's text) is not
+#  14. the REAL hook, a carried pass and migrations (SPL-10057): the lane adds
+#      0446, master gets 0447 during the gate -> REFUSED in one line naming
+#      the file and 0447, nothing lands. RED on origin/master: PUSHED, 0446
+#      below 0447 (8cec2358e1 landed so)
+#  15. control: the lane adds 0448, master moves on another path -> carried,
+#      PUSHED on 1 gate run
+#  16. ppm_check on its own: a number of master's or below, or twice in the
+#      push -> refused; a hole, an edit of an old file, no migration, a
+#      review branch -> nothing said
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -91,7 +100,8 @@ echo "\$tree" >>"\$PRE_PUSH_PASS"; echo "INFO pre-push: all parts PASSED -- safe
 STUB
 chmod +x "$L/csi-spl-iac/run"
 seq 1 30 | sed 's/^/line-/' >"$L/shared.txt"
-git -C "$L" add --chmod=+x csi-spl-iac/run && git -C "$L" add shared.txt && git -C "$L" "${G[@]}" commit -qm base && git -C "$L" push -q origin HEAD:master
+M=csi-spl-rdb/src/sql/postgres/spool-hub; mkdir -p "$L/$M"; echo "select 1;" >"$L/$M/0445_base.sql"
+git -C "$L" add --chmod=+x csi-spl-iac/run && git -C "$L" add shared.txt "$M" && git -C "$L" "${G[@]}" commit -qm base && git -C "$L" push -q origin HEAD:master
 git "${G[@]}" clone -q "$B" "$O" 2>/dev/null
 git -C "$L" switch -q -c lane-branch
 # The stub hook, as the real one: the carried push passes, else the gate.
@@ -129,7 +139,7 @@ round() {
   rm -f "$T/gate.calls" "$T/hook.calls" "$T/moved.sha" "$S/status" "$S/log"
   rm -f "$T/move"; [ "${mv%% *}" = - ] || echo "$mv" >"$T/move"
   git -C "$L" pull -q --rebase origin master 2>/dev/null
-  if [ "$ll" = 0 ]; then R=$((R + 1)); echo "lane $R" >"$L/lane-$R.txt"; git -C "$L" add "lane-$R.txt"
+  if [ "$ll" = 0 ]; then R=$((R + 1)); local lf="${LANE_FILE:-lane-$R.txt}"; echo "lane $R" >"$L/$lf"; git -C "$L" add "$lf"
   else sed -i "${ll}s/.*/lane-$ll-$RANDOM/" "$L/shared.txt"; git -C "$L" add shared.txt; fi
   git -C "$L" "${G[@]}" commit -qm "lane round"
   run "$@" >/dev/null; V="$(verdict)"; VRC=$?
@@ -273,6 +283,44 @@ mv13 " ! [rejected]        HEAD -> master (fetch first)"; m_git=$?
 [ "$m_drop" -eq 0 ] && [ "$m_del" -ne 0 ] && [ "$m_unres" -ne 0 ] && [ "$m_later" -ne 0 ] && [ "$m_git" -eq 0 ] \
   && pass "13. _spl_push_master_moved: the hook's would-drop line and git's [rejected] are a move; delete, unresolved and a later refusal are not" \
   || fail "13. _spl_push_master_moved (drop $m_drop, delete $m_del, unresolved $m_unres, later refusal $m_later, git $m_git)"
+
+# 14
+LIB=csi-spl-orc/src/bash/features/spawn-agents/lib/pre-push-migration.inc.sh
+git -C "$L" pull -q --rebase origin master; mkdir -p "$L/csi-spl-orc/src/bash/run" "$L/${LIB%/*}"
+cp "$F" "$L/csi-spl-orc/src/bash/run/spl-push-master.func.sh"; cp "$PROJ_ROOT/${LIB#*/}" "$L/$LIB" 2>/dev/null
+git -C "$L" add csi-spl-orc && git -C "$L" "${G[@]}" commit -qm "the real push code" && git -C "$L" push -q --no-verify origin HEAD:master
+cp "$H" "$T/hooks/pre-push"
+LANE_FILE="$M/0446_lane.sql" round "$M/0447_other.sql" 1 0
+said="$(grep '^pre-push: REFUSED -- migration ' "$S/log")"
+[ "$VRC" -ne 0 ] && [ -n "$MOVED" ] && ! on_master "$SHA" && [ "$FULL" = 1 ] && grep -q 'carry 1/3' "$S/log" \
+  && [ "$(grep -c . <<<"$said")" = 1 ] && [[ "$said" == *"$M/0446_lane.sql"*"0447, the highest on master"* ]] \
+  && pass "14. 0446 carried over a master that got 0447 -> REFUSED by the hook, nothing landed" \
+  || fail "14. migration order (rc $VRC: $V | full=$FULL moved=$MOVED said=$said on master: $(git --git-dir="$B" ls-tree --name-only master "$M/" | paste -sd' ' -))"
+git -C "$L" reset -q --hard origin/master
+
+# 15
+LANE_FILE="$M/0448_lane.sql" round "other-15.txt" 1 0
+[ "$VRC" -eq 0 ] && on_master "$SHA" && [ "$FULL" = 1 ] && grep -qx "carried=1 last onto=$MOVED" <<<"$V" \
+  && pass "15. 0448 over 0447, master moved elsewhere -> carried and PUSHED on 1 gate run" \
+  || fail "15. good migration (rc $VRC: $V | full=$FULL)"
+
+# 16
+b16="$(git -C "$L" rev-parse HEAD)"
+c16() {  # <want rc> <name> <ref> <file>... - a commit of the files on b16, pushed to <ref>
+  local want="$1" name="$2" ref="$3" f out rc; shift 3
+  git -C "$L" reset -q --hard "$b16"
+  for f in "$@"; do echo "-- $name" >>"$L/$f"; git -C "$L" add "$f"; done
+  git -C "$L" "${G[@]}" commit -qm "$name"
+  out="$(cd "$L" && bash -c '. "$1"; ppm_check : <<<"HEAD $(git rev-parse HEAD) $2 $3"' _ "$PROJ_ROOT/${LIB#*/}" "$ref" "$b16" 2>&1)"; rc=$?
+  [ "$rc" = "$want" ] && [ "$(grep -c . <<<"$out")" = "$want" ] && pass "16. $name -> rc $want" || fail "16. $name" "rc=$rc $out"
+}
+m=refs/heads/master
+c16 1 "the number of master's highest" "$m" "$M/0448_twin.sql"
+c16 1 "a number twice in the push" "$m" "$M/0449_a.sql" "$M/0449_b.sql"
+c16 0 "a hole and two in order" "$m" "$M/0450_a.sql" "$M/0451_b.sql"
+c16 0 "an edit of an old migration" "$m" "$M/0445_base.sql"
+c16 0 "no migration" "$m" plain.txt
+c16 0 "a review branch" refs/heads/review/x "$M/0440_x.sql"
 
 echo "spl-push-master-carry: $fails failure(s)"
 [ "$fails" -eq 0 ]

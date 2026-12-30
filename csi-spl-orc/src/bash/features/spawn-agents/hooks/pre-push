@@ -131,6 +131,17 @@ if [ -r "$_pp_rb" ]; then
   ppr_behind_check "${1:-origin}" _pp_rblog <<<"$_pp_refs" || exit 1
 fi
 
+# Migration order (SPL-10057) -- every push to master, also one on a carried
+# gate PASS and under every override: a migration it adds is numbered above
+# master's highest. The ONE copy is ppm_check in the pushing tree's
+# pre-push-migration.inc.sh; a tree without it is not asked.
+_pp_mo="$(git rev-parse --show-toplevel 2>/dev/null)/csi-spl-orc/src/bash/features/spawn-agents/lib/pre-push-migration.inc.sh"
+if [ -r "$_pp_mo" ]; then
+  # shellcheck source=/dev/null
+  . "$_pp_mo"
+  ppm_check _pp_rblog <<<"$_pp_refs" || exit 1
+fi
+
 # R7 review line on round rows (r11-05) -- also before every override branch:
 # a hand `git push` must not skip the check do_spl_push_master runs. The ONE
 # copy of it is _spl_push_master_unreviewed in the pushing tree's

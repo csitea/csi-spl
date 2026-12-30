@@ -2359,6 +2359,18 @@ fetch right before the push was not chosen: master can move after it too,
 and the hook already fetches. Retry limits and carry conditions unchanged.
 Test: `orc/tests/spl-push-master-carry.tst.sh` cases 11 to 13.
 
+A carried pass does not cover a new migration's number (SPL-10057). A new
+file shares no path with another new file, so the carry held while master got
+a higher number: 0446 landed after 0447 (`8cec2358e1`, 2026-12-29, n=1, no
+harm). The pre-push hook now checks every push to master, carried or not:
+each migration the push adds is numbered above the highest one on master, and
+no number stands twice; else one `pre-push: REFUSED -- migration <file>` line
+says the highest number and what to do. It reads the two shas git names, with
+no fetch of its own; a push that adds no migration sees no difference. Code:
+`ppm_check` in
+`csi-spl-orc/src/bash/features/spawn-agents/lib/pre-push-migration.inc.sh`.
+Test: `orc/tests/spl-push-master-carry.tst.sh` cases 14 to 16.
+
 The land train itself (`do_spl_land_train`) is not changed: it already
 rebases its entries (S1) and gates the stack once per tree.
 

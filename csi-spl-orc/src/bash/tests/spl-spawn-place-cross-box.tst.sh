@@ -127,6 +127,10 @@
 #      the same tick; (d) CONTROL a review seat the tick itself moves off a
 #      vendor that is out (grok -> agy) starts in the same tick (RED with the
 #      _hp of spl_spawn_place_review_vendor taken out: never started)
+#      (e) the read before the ack and (f) the read after it keep the fields of
+#      a row apart whose acked_by is null, "" or set and whose placement is null,
+#      "" or holds spaces (RED on 709cdf1344: with acked_by "" the placement was
+#      read as the holder, so a queued row never started)
 #------------------------------------------------------------------------------
 set -uo pipefail
 export SPOOL_TEST=1 SPAWN_PLACE_P1_OPEN='{"discussions":0,"issues":0,"topics":[],"keys":[]}'  # SPL-9515: no priority-1 discussion left
@@ -891,6 +895,35 @@ HUB_DIR="$T/hub" SPOOL_DESK_BOX=box-a "$T/bin/hub" ask queue --fleet main --id "
 out="$(tick19 SPAWN_PLACE_PICK_CMD="$T/bin/pick19" 2>&1)"
 grep -q "review seat placed as grok, goes on as agy" <<<"$out" && [[ "$(vendors)" == "agy:c919-reviewer" ]] &&
   pass "19d CONTROL a review seat the tick itself moved grok -> agy starts in the same tick" || fail "19d: $(vendors) | $out | $(hubrow "$V2")"
+
+# (e), (f): the two reads alone, on a hub answer that carries acked_by as it is
+# (the hub stub above drops an empty one). read19 ROW CALL -> "<rc> | <log>"
+# shellcheck disable=SC2016 # expanded by the stub, not here
+printf '#!/usr/bin/env bash\nprintf "{\\"asks\\":[%%s]}\\n" "$ROW19"\n' >"$T/bin/hub19"; chmod +x "$T/bin/hub19"
+read19() { local o rc=0; o="$(on box-a "$2" LANE_FLEET=main ASKS_HUB_CMD="$T/bin/hub19" ROW19="$1" 2>&1)" || rc=$?; echo "$rc | $o"; }
+row19() { printf '{"ask_id":"%s","state":"%s","acked_by":%s,"placement":%s}' "$V1" "$1" "$2" "$3"; }
+want19() {  # NAME ROW CALL RC LOG_PART
+  local got; got="$(read19 "$2" "$3")"
+  if [[ "$got" == "$4 | "* && "$got" == *"$5"* && ( -n "$5" || "$got" == "$4 | " ) ]]; then pass "$1"; else fail "$1: $got"; fi
+}
+before() { printf 'spl_spawn_place_unclaimed %s "%s"' "$V1" "$1"; }
+after() { printf 'spl_spawn_place_still_ours c-001@box-a %s "%s"' "$V1" "$1"; }
+for by in '""' null '"c-009@box-b"'; do
+  want19 "19e queued, acked_by $by, same placement: started" "$(row19 queued "$by" '"agy:vendor-row"')" "$(before agy:vendor-row)" 0 ""
+done
+want19 '19e queued, acked_by "", another placement: not started, the log names both' "$(row19 queued '""' '"claude:vendor-row"')" "$(before agy:vendor-row)" 10 "queued again as claude:vendor-row since this tick read it as agy:vendor-row"
+want19 '19e queued, acked_by "", a placement with spaces: started' "$(row19 queued '""' '"agy:a  b "')" "$(before 'agy:a  b ')" 0 ""
+for p in '""' null; do
+  want19 "19e queued, acked_by \"\", placement $p, read as none: started" "$(row19 queued '""' "$p")" "$(before '')" 0 ""
+done
+want19 '19e the row is not in the list: not started' '' "$(before agy:vendor-row)" 10 "left the queue since this tick read it: not placed (closed"
+want19 '19f back in line since the ack, acked_by "": not launched, the placement is not named as its holder' "$(row19 queued '""' '"agy:vendor-row"')" "$(after agy:vendor-row)" 10 "(queued, acked by -)"
+want19 '19f acked, acked_by "": not launched, the placement is not named as its holder' "$(row19 acked '""' '"agy:vendor-row"')" "$(after agy:vendor-row)" 10 "(acked, acked by -)"
+want19 '19f acked by this placer, a placement with spaces: launched' "$(row19 acked '"c-001@box-a"' '"agy:a  b "')" "$(after 'agy:a  b ')" 0 ""
+for p in '""' null; do
+  want19 "19f acked by this placer, placement $p, read as none: launched" "$(row19 acked '"c-001@box-a"' "$p")" "$(after '')" 0 ""
+done
+want19 '19f the row is not in the list: not launched' '' "$(after agy:vendor-row)" 10 "(closed, acked by -)"
 
 echo "spl-spawn-place-cross-box: $fails failure(s)"
 (( fails == 0 ))

@@ -2706,12 +2706,13 @@ spl_spawn_place_take() {  # HOLDER HEAD
 # another placement than HUB_PLACEMENT, the one this tick read at the hub
 # (SPL-7786: agy -> claude, seated as agy 58 s later); the holds judged the old
 # vendor and box, so the next tick judges the new one.
+# The fields are joined with \x1f: an empty acked_by folds away between blanks.
 spl_spawn_place_unclaimed() {  # ASK_ID HUB_PLACEMENT
   local out state by now
   out="$(spl_asks_hub list --fleet "$LANE_FLEET" --role orch 2>/dev/null)" &&
-    out="$(jq -er --arg i "$1" '.asks | arrays | (map(select(.ask_id == $i)) | .[0] // {}) | "\(.state // "closed") \(.acked_by // "?") \(.placement // "")"' <<<"$out" 2>/dev/null)" ||
+    out="$(jq -er --arg i "$1" '.asks | arrays | (map(select(.ask_id == $i)) | .[0] // {}) | [.state // "closed", .acked_by // "?", .placement // ""] | join("\u001f")' <<<"$out" 2>/dev/null)" ||
     { do_log "WARN the hub did not answer the read of ask ${1:0:8} before its launch: nothing placed this tick"; return 1; }
-  read -r state by now <<<"$out"
+  IFS=$'\x1f' read -r state by now <<<"$out"
   case "$state" in
     queued)
       [[ "$now" != "$2" ]] || return 0
@@ -2753,11 +2754,11 @@ spl_spawn_place_ack() {  # ASK_ID HOLDER
 spl_spawn_place_still_ours() {  # HOLDER ASK_ID HUB_PLACEMENT
   local out state by now seat
   out="$(spl_asks_hub list --fleet "$LANE_FLEET" --role orch 2>/dev/null)" &&
-    out="$(jq -er --arg i "$2" '.asks | arrays | (map(select(.ask_id == $i)) | .[0] // {}) | "\(.state // "closed") \(.acked_by // "-") \(.placement // "")"' <<<"$out" 2>/dev/null)" ||
+    out="$(jq -er --arg i "$2" '.asks | arrays | (map(select(.ask_id == $i)) | .[0] // {}) | [.state // "closed", .acked_by // "-", .placement // ""] | join("\u001f")' <<<"$out" 2>/dev/null)" ||
     { do_log "WARN the hub did not answer the read of ask ${2:0:8} after its ack: not launched this tick, it stays placing (SPL-8624)"; return 1; }
-  read -r state by now <<<"$out"
+  IFS=$'\x1f' read -r state by now <<<"$out"
   if [[ "$state" != acked || "$by" != "$1" ]]; then
-    do_log "INFO ask ${2:0:8} is no longer this placer's since its ack ($state, acked by $by): not launched (SPL-8624)"
+    do_log "INFO ask ${2:0:8} is no longer this placer's since its ack ($state, acked by ${by:--}): not launched (SPL-8624)"
     return 10
   fi
   if [[ "$now" != "$3" ]]; then
